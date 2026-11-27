@@ -242,7 +242,7 @@ func (a *App) showAfter(sp *space.Space, rel string) {
 func (a *App) openBefore(p place) (string, bool) {
 	sp := a.state.Get(p.space)
 	ok := func(q place) bool {
-		if q == p || q.space != p.space || a.state.IsFavorite(q.space, q.rel) {
+		if q.rel == "" || q == p || q.space != p.space || a.state.IsFavorite(q.space, q.rel) {
 			return false
 		}
 		if inPins(sp, q.rel) && a.openDocs[q] == nil {

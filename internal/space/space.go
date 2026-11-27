@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Space is one workspace: a folder of Markdown files and how it looks.
@@ -78,6 +79,16 @@ type Space struct {
 	// PerDocAssets keeps new attachments in <document>.assets/ beside each
 	// document instead of a shared assets/ folder (version 11).
 	PerDocAssets bool `json:"perDocAssets,omitempty"`
+	// Dashboard enables an optional overview home page for the space showing
+	// customizable widgets (version 12).
+	Dashboard bool `json:"dashboard,omitempty"`
+	// DashboardNotes holds per-space freeform text for Space Note widgets,
+	// keyed by the synced widget ID.
+	DashboardNotes map[string]string `json:"dashboardNotes,omitempty"`
+	// RecentOpened records the last open time (Unix nanoseconds) of each
+	// document in the space, for sorting Recent Documents on the Space
+	// Dashboard (version 12).
+	RecentOpened map[string]int64 `json:"recentOpened,omitempty"`
 }
 
 // Sorts are the ways a folder may sort, beside its own order ("").
@@ -273,7 +284,55 @@ func (s *Space) Renamed(from, to string) {
 	for i, p := range s.Expanded {
 		s.Expanded[i] = re(p)
 	}
+	if len(s.RecentOpened) > 0 {
+		next := make(map[string]int64, len(s.RecentOpened))
+		for k, ts := range s.RecentOpened {
+			next[re(k)] = ts
+		}
+		s.RecentOpened = next
+	}
 	s.LastOpen = re(s.LastOpen)
+}
+
+// OpenedAt returns when the document at rel was last opened in this space, or
+// the zero Time if it has not been recorded.
+func (s *Space) OpenedAt(rel string) time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+	if ns := s.RecentOpened[rel]; ns > 0 {
+		return time.Unix(0, ns)
+	}
+	return time.Time{}
+}
+
+// RecordOpen updates the last-opened timestamp of rel in this space. When two
+// opens occur within the same clock tick, the timestamp advances monotonically
+// by 1 ns so the newly opened document always ranks first.
+func (s *Space) RecordOpen(rel string, at time.Time) {
+	if s == nil || rel == "" {
+		return
+	}
+	if at.IsZero() {
+		at = time.Now()
+	}
+	ns := at.UnixNano()
+	if ns <= 0 {
+		ns = 1
+	}
+	var newest int64
+	for _, ts := range s.RecentOpened {
+		if ts > newest {
+			newest = ts
+		}
+	}
+	if ns <= newest {
+		ns = newest + 1
+	}
+	if s.RecentOpened == nil {
+		s.RecentOpened = make(map[string]int64)
+	}
+	s.RecentOpened[rel] = ns
 }
 
 // IsPinned reports whether rel is pinned at the top of the space's list.
@@ -312,6 +371,11 @@ func (s *Space) Forget(rel string) {
 		}
 	}
 	s.Expanded = slices.DeleteFunc(s.Expanded, func(p string) bool { return under(p, rel) })
+	for k := range s.RecentOpened {
+		if under(k, rel) {
+			delete(s.RecentOpened, k)
+		}
+	}
 	if under(s.LastOpen, rel) {
 		s.LastOpen = ""
 	}
@@ -431,6 +495,14 @@ func (st *State) MovedAcross(fromID, from, toID, to string) {
 				dst.SetSort(re(k), mode)
 			}
 		}
+		for k, ts := range src.RecentOpened {
+			if under(k, from) {
+				if dst.RecentOpened == nil {
+					dst.RecentOpened = map[string]int64{}
+				}
+				dst.RecentOpened[re(k)] = ts
+			}
+		}
 	}
 	if src != nil {
 		src.Forget(from)
@@ -495,6 +567,13 @@ type State struct {
 	FavoritesHintDismissed bool `json:"favoritesHintDismissed,omitempty"`
 	// Bookmarks are the places marked in documents, oldest first.
 	Bookmarks []Bookmark `json:"bookmarks,omitempty"`
+	// DashboardWidgets lists the synced widget layout shared across every
+	// space's Space Dashboard; when empty and DashboardCustom is false,
+	// DefaultDashboardWidgets applies.
+	DashboardWidgets []DashboardWidget `json:"dashboardWidgets,omitempty"`
+	// DashboardCustom records that the user explicitly customized the synced
+	// widget layout (distinguishing an intentionally empty canvas from default).
+	DashboardCustom bool `json:"dashboardCustom,omitempty"`
 }
 
 // CurrentVersion is the version of the state's JSON format. Version 2
@@ -512,7 +591,10 @@ type State struct {
 // Space.AttachmentsDir, the folder new attachments go in; empty means an
 // assets folder beside each document, as before. Version 11 added
 // Space.PerDocAssets for <document>.assets/ folders beside each document.
-const CurrentVersion = 11
+// Version 12 added Space.Dashboard, Space.DashboardNotes, Space.RecentOpened,
+// and State.DashboardWidgets for the optional Space Dashboard; older spaces
+// default to off.
+const CurrentVersion = 12
 
 // ErrNotFound reports a space ID the state does not have.
 var ErrNotFound = errors.New("space: not found")

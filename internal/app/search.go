@@ -560,7 +560,7 @@ func (a *App) recentPlaces(n int) []place {
 	}
 	for i := len(a.history) - 1; i >= 0 && len(out) < n; i-- {
 		p := a.history[i]
-		if seen[p] || a.state.Get(p.space) == nil {
+		if p.rel == "" || seen[p] || a.state.Get(p.space) == nil {
 			continue
 		}
 		seen[p] = true

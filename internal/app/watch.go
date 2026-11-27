@@ -145,6 +145,7 @@ func (a *App) externalChanged(sp *space.Space, rel, full string, events []mygo.F
 			a.withDocument(d, a.checkDisk)
 		}
 	}
+	a.invalidateDashboard(sp.ID)
 	a.refreshExternalTree(sp)
 }
 
@@ -216,6 +217,7 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 	}
 	if len(events) > 0 {
 		a.invalidatePageDBCache(id)
+		a.invalidateDashboard(id)
 		a.refreshOpenDatabases(id)
 	}
 

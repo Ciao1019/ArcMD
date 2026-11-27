@@ -643,9 +643,15 @@ func (a *App) spaceHeader(c *ui.Context, sp *space.Space, live bool) {
 	}
 	over := live && a.dropZone(h, "")
 	lit := live && h.Hovered()
+	dashOn := sp == a.state.ActiveSpace() && a.showingDashboard()
 	switch {
 	case over:
 		h.Background(t.Accent.Alpha(0.16))
+	case dashOn:
+		h.Background(glass(t))
+		if !t.Dark {
+			h.Shadow(0, 1, 3, 0, black.Alpha(0.06))
+		}
 	case lit && t.Dark:
 		h.Background(white.Alpha(0.1))
 	case lit:
@@ -654,6 +660,9 @@ func (a *App) spaceHeader(c *ui.Context, sp *space.Space, live bool) {
 	ink := t.TextMuted
 	if t.Dark {
 		ink = white.Alpha(0.45)
+	}
+	if dashOn {
+		ink = t.Text
 	}
 	collapsed := sp.PinsCollapsed
 	h.Children(func() {
@@ -683,13 +692,21 @@ func (a *App) spaceHeader(c *ui.Context, sp *space.Space, live bool) {
 		if live && f.open && f.id == sp.ID && f.edit == "name" {
 			a.spaceNameField(c, f)
 		} else {
-			name := ui.Box(c.Key("space-title")).Grow(1).MinWidth(0).Height(30).Justify(ui.Center).Margin(0, 0, 0, 5)
+			name := ui.Box(c.Key("space-title")).Grow(1).MinWidth(0).Height(30).Justify(ui.Center).Margin(0, 0, 0, 5).
+				Background(ui.Transparent).TextColor(ink)
 			if live {
 				name.Label(sp.Name)
+				if sp.Dashboard {
+					name.Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Tooltip(i18n.T("空间首页"))
+				}
 			}
 			name.Children(func() {
 				ui.Text(c, sp.Name).FontSize(13).FontWeight(600).TextColor(ink).SingleLine().MinWidth(0)
 			})
+			if live && sp.Dashboard && name.Clicked() {
+				a.dismissPreview()
+				a.openDashboard()
+			}
 		}
 		more := iconButton(c, "space-more", iconEllipsis, i18n.T("空间菜单"), i18n.T("空间菜单"), false).Size(24, 24).Shrink(0)
 		if !lit {
@@ -1580,6 +1597,9 @@ func (a *App) spaceEditMenu(m *ui.Menu, sp *space.Space) {
 	}
 	if menuItem(m, iconPalette, i18n.T("编辑主题颜色…")).Chosen() {
 		a.editSpace(sp)
+	}
+	if m.Item(i18n.T("空间首页")).Checked(sp.Dashboard).Chosen() {
+		a.toggleSpaceDashboard(sp)
 	}
 	folder := attachmentFolder(sp)
 	perDoc := perDocAssets(sp)

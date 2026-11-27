@@ -87,6 +87,8 @@ func (a *App) openInWindow(sp *space.Space, rel string) {
 	w := &docWindow{doc: d}
 	w.win = a.makeWindow(docName(d.title()), func(c *ui.Context) { a.windowView(c, w) }, func() bool { return a.closeWindow(w) })
 	a.windows = append(a.windows, w)
+	a.recordDocOpen(sp, rel)
+	a.saveState()
 }
 
 // makeWindow opens a system window titled title that shows view; closing
