@@ -8,9 +8,9 @@ import (
 
 // fixed measures every rune half its size wide, reaching 0.8 of it up and
 // 0.2 down, as a monospace font would.
-func fixed(s string, size float32, italic, bold bool) (float32, float32, float32) {
+var fixed = Measure{Text: func(s string, size float32, italic, bold bool) (float32, float32, float32) {
 	return float32(utf8.RuneCountInString(s)) * size * 0.5, size * 0.8, size * 0.2
-}
+}}
 
 func texts(b Box) []string {
 	var out []string
@@ -120,6 +120,99 @@ func TestStructures(t *testing.T) {
 		t.Errorf("second line not below: %+v", lines)
 	}
 	layout(t, `\lim_{x \to 0} \frac{\sin x}{x} = 1, \hat{x}, \vec{v}, \overline{AB}, \mathbb{R}, \binom{n}{k}, \int_0^1 x\,dx`)
+}
+
+func TestFractionBarClearsNumeratorAndDenominator(t *testing.T) {
+	for _, tc := range []struct {
+		source   string
+		numIndex int
+	}{
+		{`b=\frac{1}{\sqrt3}`, 2},
+		{`\frac{k}{\theta}`, 0},
+		{`\frac{g}{\theta}`, 0},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			for _, display := range []bool{false, true} {
+				b, err := layoutMode(tc.source, 20, fixed, display)
+				if err != nil {
+					t.Fatal(err)
+				}
+				bar := b.Ops[len(b.Ops)-1]
+				num := b.Ops[tc.numIndex]
+				if bar.Kind != "rule" || bar.Y+bar.H/2 != -20*axisHeight || num.Kind != "text" || bar.Y-(num.Y+num.Size*.2) < 1 {
+					t.Fatalf("display=%v: fraction bar %+v too close to numerator %+v", display, bar, num)
+				}
+				for _, op := range b.Ops[tc.numIndex+1 : len(b.Ops)-1] {
+					lowerEdge := bar.Y + bar.H
+					switch op.Kind {
+					case "text":
+						if op.Y-op.Size*.8-lowerEdge < 1 {
+							t.Fatalf("display=%v: fraction bar %+v too close to denominator %+v", display, bar, op)
+						}
+					case "path":
+						for _, p := range op.Points {
+							if p[1]-op.Width/2-lowerEdge < 1 {
+								t.Fatalf("display=%v: fraction bar %+v too close to radical %+v", display, bar, op)
+							}
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRadicalBarClearsNestedAccents(t *testing.T) {
+	b := layout(t, `\sqrt{\overline{\vec{F}}}`)
+	radical, overline := b.Ops[0], b.Ops[len(b.Ops)-1]
+	if radical.Kind != "path" || len(radical.Points) < 2 || overline.Kind != "rule" {
+		t.Fatalf("missing radical or overline: %+v", b.Ops)
+	}
+	barStart, barEnd := radical.Points[len(radical.Points)-2], radical.Points[len(radical.Points)-1]
+	if barStart[1] != barEnd[1] || overline.Y-(barEnd[1]+radical.Width/2) < 1 || barStart[0] > overline.X || barEnd[0] < overline.X+overline.W {
+		t.Fatalf("radical bar does not clear and cover the overline: %+v, %+v", radical, overline)
+	}
+}
+
+func TestAboveAccentsClearTheirBase(t *testing.T) {
+	for _, tc := range []struct {
+		source, base string
+		marks        int
+	}{
+		{`\vec{F}`, "F", 2},
+		{`\hat\theta`, "θ", 1},
+		{`\overline{\vec{F}}`, "F", 3},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			b := layout(t, tc.source)
+			if len(b.Ops) != tc.marks+1 || b.Ops[0].Text != tc.base || b.Ops[0].Y != 0 {
+				t.Fatalf("unexpected base or accents: %+v", b.Ops)
+			}
+			top := -b.Ops[0].Size * .8
+			for _, op := range b.Ops[1:] {
+				switch op.Kind {
+				case "path":
+					for _, p := range op.Points {
+						if p[1]+op.Width/2 >= top || p[1]-op.Width/2 < -b.Ascent-.001 || p[0]-op.Width/2 < -.001 || p[0]+op.Width/2 > b.W+.001 {
+							t.Fatalf("accent stroke overlaps the base or exceeds its box: %+v", op)
+						}
+					}
+				case "text":
+					if op.Y+op.Size*.2 >= top || op.Y-op.Size*.8 < -b.Ascent-.001 || op.X < 0 {
+						t.Fatalf("accent glyph overlaps the base or exceeds its box: %+v", op)
+					}
+				case "rule":
+					for _, arrow := range b.Ops[1:3] {
+						for _, p := range arrow.Points {
+							if op.Y+op.H >= p[1]-arrow.Width/2 {
+								t.Fatalf("overline overlaps the arrow: %+v", op)
+							}
+						}
+					}
+				}
+			}
+		})
+	}
 }
 
 func TestBoxed(t *testing.T) {
