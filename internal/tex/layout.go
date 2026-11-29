@@ -70,6 +70,17 @@ func class(n *node) string {
 		return n.kind
 	case "xarrow":
 		return "rel"
+	case "bmod":
+		return "bin"
+	case "stacklabel":
+		if n.text == "stackrel" {
+			return "rel"
+		}
+		if body := n.args[0]; len(body) > 0 {
+			if c := class(body[0]); c == "bin" || c == "rel" {
+				return c
+			}
+		}
 	case "not":
 		if len(n.args) > 0 && len(n.args[0]) == 1 {
 			return class(n.args[0][0])
@@ -79,7 +90,7 @@ func class(n *node) string {
 		return "op"
 	case "space":
 		return "space"
-	case "delim", "frac":
+	case "delim", "frac", "hbrace":
 		return "inner"
 	}
 	return "ord"
@@ -276,6 +287,29 @@ func (l *layouter) atom(n *node, size float32, display bool) Box {
 		return Box{W: n.space * size}
 	case "boxed":
 		base = boxed(l.list(n.args[0], size, true), size)
+	case "mod", "pmod", "pod":
+		base.W = size
+		if !display {
+			base.W = size * (8.0 / 18)
+			if n.kind == "mod" {
+				base.W = size * (12.0 / 18)
+			}
+		}
+		if n.kind != "mod" {
+			base.place(l.text("(", size, false, false), base.W, 0)
+		}
+		if n.kind != "pod" {
+			base.place(l.text("mod", size, false, false), base.W, 0)
+			base.W += size / 3
+		}
+		base.place(l.list(n.args[0], size, display), base.W, 0)
+		if n.kind != "mod" {
+			base.place(l.text(")", size, false, false), base.W, 0)
+		}
+	case "bmod":
+		// With normal binary spacing (4 mu), this leaves 5 mu on each side.
+		base.place(l.text("mod", size, false, false), size/18, 0)
+		base.W += size / 18
 	case "frac":
 		base = l.fraction(n, size, display)
 	case "sqrt":
@@ -284,6 +318,16 @@ func (l *layouter) atom(n *node, size float32, display bool) Box {
 		base = l.bigOperator(n.text, size, display)
 	case "accent":
 		base = l.accent(n, size, display)
+	case "hbrace":
+		base = l.horizontalBrace(n, size)
+	case "stacklabel":
+		base = l.list(n.args[0], size, display)
+		if len(n.args[1]) > 0 {
+			label := l.list(n.args[1], smaller(size, scriptScale), false)
+			base = l.annotate(base, label, size, n.text == "underset")
+		}
+	case "substack":
+		base = l.substack(n, size)
 	case "delim":
 		inner := l.list(n.args[0], size, display)
 		base = l.delimited(inner, n.open, n.close, size)
@@ -315,6 +359,20 @@ func (l *layouter) atom(n *node, size float32, display bool) Box {
 	if n.hasSub {
 		b := l.list(n.sub, ss, false)
 		sub = &b
+	}
+	if n.kind == "hbrace" {
+		if strings.HasPrefix(n.text, "under") {
+			if sub != nil {
+				base = l.annotate(base, *sub, size, true)
+				sub = nil
+			}
+		} else if sup != nil {
+			base = l.annotate(base, *sup, size, false)
+			sup = nil
+		}
+		if sup == nil && sub == nil {
+			return base
+		}
 	}
 	// A styled single atom keeps its operator geometry. Stop at an inner
 	// script: outer scripts then belong to the whole already-scripted box.
@@ -398,6 +456,10 @@ func (l *layouter) scripts(base Box, sup, sub *Box, size, correction float32) Bo
 		if want := size * 0.12; gap < want {
 			down += want - gap
 		}
+		// Full ink bounds also keep a multiline script clear of its neighbor.
+		_, supBottom := l.verticalInk(*sup)
+		subTop, _ := l.verticalInk(*sub)
+		down = max(down, supBottom-up-subTop+size*0.08)
 	}
 	w := float32(0)
 	if sup != nil {
@@ -424,11 +486,16 @@ func (l *layouter) limits(base Box, sup, sub *Box, size float32) Box {
 	out := Box{}
 	out.place(base, (w-base.W)/2, 0)
 	gap := size * 0.1
+	baseTop, baseBottom := l.verticalInk(base)
 	if sup != nil {
-		out.place(*sup, (w-sup.W)/2, -(base.Ascent + gap + sup.Descent*0.6))
+		_, bottom := l.verticalInk(*sup)
+		y := min(-(base.Ascent + gap + sup.Descent*0.6), baseTop-gap-bottom)
+		out.place(*sup, (w-sup.W)/2, y)
 	}
 	if sub != nil {
-		out.place(*sub, (w-sub.W)/2, base.Descent+gap+sub.Ascent*0.7)
+		top, _ := l.verticalInk(*sub)
+		y := max(base.Descent+gap+sub.Ascent*0.7, baseBottom+gap-top)
+		out.place(*sub, (w-sub.W)/2, y)
 	}
 	out.W = w
 	return out
@@ -570,18 +637,8 @@ func (l *layouter) accent(n *node, size float32, display bool) Box {
 		y := bottom + gap
 		out.Ops = append(out.Ops, Op{Kind: "rule", Y: y, W: base.W, H: th})
 		out.Descent = max(out.Descent, y+th)
-	case "arrow":
-		w := max(base.W, size*0.5)
-		out.place(base, (w-base.W)/2, 0)
-		head := size * 0.14
-		wing := head * 0.7
-		y := top - gap - wing - th/2
-		left, right := th/2, w-th/2
-		out.Ops = append(out.Ops,
-			Op{Kind: "path", Width: th, Points: [][2]float32{{left, y}, {right, y}}},
-			Op{Kind: "path", Width: th, Points: [][2]float32{{right - head, y - wing}, {right, y}, {right - head, y + wing}}})
-		out.Ascent = max(out.Ascent, -y+wing+th/2)
-		out.W = w
+	case "arrow", "overleftarrow", "overleftrightarrow", "underleftarrow", "underrightarrow", "underleftrightarrow":
+		return l.accentArrow(base, n.text, size, top, bottom)
 	default:
 		mark := l.text(n.text, size*0.9, false, false)
 		inkTop, inkBottom := l.textInk(mark.Ops[0])
