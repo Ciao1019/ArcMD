@@ -17,7 +17,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
-	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -25,6 +25,7 @@ import (
 
 type pdfExport struct {
 	source                          *document
+	outputRoot, outputDir           string
 	title                           string
 	ed                              *editor.Editor
 	opts                            editor.Options
@@ -54,8 +55,12 @@ func (a *App) startPDF(printing bool) {
 		a.notify("导出 PDF 失败。%v", err)
 		return
 	}
-	source := &document{space: &space.Space{ID: d.space.ID, Root: root}, rel: rel}
-	dir := filepath.Dir(d.fullPath())
+	full, err := vault.Resolve(root, rel)
+	if err != nil {
+		a.notify("导出 PDF 失败。%v", err)
+		return
+	}
+	dir := filepath.Dir(full)
 	if printing {
 		dir = filepath.Join(os.TempDir(), i18n.T("ArcMD 打印"))
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -75,8 +80,10 @@ func (a *App) startPDF(printing bool) {
 		w.RegisterFontData(pdf.FontMathItalic, false, true, it)
 		w.RegisterFontData(pdf.FontMathItalic, true, true, boldIt)
 	}
-	a.pdfExport = &pdfExport{source: source, title: d.title(), ed: editor.FromDocument(d.committedForRead()), file: file,
-		writer: w, open: true, printing: printing, next: a.now.Add(time.Millisecond)}
+	source := &document{space: d.space, rel: d.rel}
+	a.pdfExport = &pdfExport{source: source, outputRoot: root, outputDir: path.Dir(rel), title: d.title(),
+		ed: editor.FromDocument(d.committedForRead()), file: file, writer: w,
+		open: true, printing: printing, next: a.now.Add(time.Millisecond)}
 }
 
 func (a *App) cancelPDF() {
@@ -221,23 +228,22 @@ func (a *App) finishPDF(job *pdfExport) {
 		}
 		return
 	}
-	var rel string
+	var rel, full string
+	stem := sanitizeName(job.title)
 	for i := 1; i < 1000; i++ {
-		name := sanitizeName(job.title)
+		name := stem
 		if i > 1 {
-			name = fmt.Sprintf("%s %d", name, i)
+			name = fmt.Sprintf("%s %d", stem, i)
 		}
-		rel = path.Join(path.Dir(job.source.rel), name+".pdf")
-		full, resolveErr := resolveFile(job.source.space, rel)
-		if resolveErr != nil {
-			err = resolveErr
+		rel = path.Join(job.outputDir, name+".pdf")
+		full, err = vault.Resolve(job.outputRoot, rel)
+		if err != nil {
 			break
 		}
 		err = os.Link(job.file.Name(), full)
-		if errors.Is(err, fs.ErrExist) {
-			continue
+		if !errors.Is(err, fs.ErrExist) {
+			break
 		}
-		break
 	}
 	a.discardPDF(job)
 	if err != nil {
@@ -245,15 +251,13 @@ func (a *App) finishPDF(job *pdfExport) {
 		return
 	}
 	a.notify("已导出 %s（%d 页）", rel, len(job.tops))
-	if full, rErr := resolveFile(job.source.space, rel); rErr == nil {
-		if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() && sp.Root != "" {
-			if job.source.space.ID == sp.ID || isInsideDir(sp.Root, full) {
-				a.refreshTree()
-			}
+	if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() && sp.Root != "" {
+		if job.source.space.ID == sp.ID || isInsideDir(sp.Root, full) {
+			a.refreshTree()
 		}
-		if a.win != nil {
-			mygo.Shell.ShowItemInFolder(full)
-		}
+	}
+	if a.win != nil {
+		mygo.Shell.ShowItemInFolder(full)
 	}
 }
 
