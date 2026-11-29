@@ -21,9 +21,10 @@ import (
 )
 
 type importedChunk struct {
-	from, to  int
-	raw       string
-	sepBefore string
+	from, to    int
+	raw         string
+	sepBefore   string
+	isEmptyPara bool
 }
 
 type parsedMarkdown struct {
@@ -193,9 +194,42 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 				if node.Ordered {
 					kind = "numbered"
 				}
+				listResolvedEnd, listSpanOK := resolveContainerSpanEnd(parsed, index, node.End)
+				segStartIdx := startCount
+				segStartOff := node.Start
+				prevItemEnd := -1
+				emitListSeg := func(endOff int) {
+					if forSearch || parent != 0 || !listSpanOK || len(out) <= segStartIdx || endOff < segStartOff {
+						return
+					}
+					for k := segStartIdx; k < len(out); k++ {
+						s, e := -1, -1
+						if k == segStartIdx {
+							s = segStartOff
+						}
+						if k == len(out)-1 {
+							e = endOff
+						}
+						topSpans = append(topSpans, rawSpan{out[k], s, e})
+					}
+				}
 				firstItem := true
 				for item := range parsed.Children(index) {
 					it := parsed.Block(item)
+					itemEnd, itemSpanOK := resolveContainerSpanEnd(parsed, item, it.End)
+					splitFromPrev := false
+					if !forSearch && parent == 0 && listSpanOK && prevItemEnd >= 0 && it.Start >= prevItemEnd && len(out) > segStartIdx {
+						gap := text[prevItemEnd:it.Start]
+						if nl, ok := countWhitespaceNewlines(gap); ok && nl >= 3 {
+							emitListSeg(prevItemEnd)
+							for k := 0; k < nl-2; k++ {
+								out = append(out, &document.Block{ID: nextID(), Kind: "paragraph"})
+							}
+							segStartIdx = len(out)
+							segStartOff = it.Start
+							splitFromPrev = true
+						}
+					}
 					itemKind := kind
 					if it.Task != parser.NoTask {
 						itemKind = "task"
@@ -223,31 +257,34 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 							child.Checked = it.Task == parser.Checked
 						}
 					}
-					if node.Ordered && firstItem && len(children) > 0 && children[0].Kind == "numbered" && children[0].Indent == d {
-						if node.Number > 1 {
-							children[0].Start = node.Number
-						} else if prevNum, adj := document.PreviousListNumber(append(append([]*document.Block(nil), out...), children[0]), len(out)); adj && prevNum > 0 {
-							children[0].Start = 1
+					if node.Ordered && len(children) > 0 && children[0].Kind == "numbered" && children[0].Indent == d {
+						if firstItem {
+							if node.Number > 1 {
+								children[0].Start = node.Number
+							} else if prevNum, adj := document.PreviousListNumber(append(append([]*document.Block(nil), out...), children[0]), len(out)); adj && prevNum > 0 {
+								children[0].Start = 1
+							}
+						} else if splitFromPrev && it.Start < itemEnd && itemEnd <= len(text) {
+							if num := parseOrderedMarkerNumber(text[it.Start:itemEnd]); num > 1 {
+								children[0].Start = num
+							}
 						}
 					}
 					firstItem = false
 					out = append(out, children...)
-				}
-				listEnd = node.End
-				if !forSearch && parent == 0 && len(out) > startCount {
-					if resolvedEnd, ok := resolveContainerSpanEnd(parsed, index, node.End); ok {
-						for k := startCount; k < len(out); k++ {
-							s, e := -1, -1
-							if k == startCount {
-								s = node.Start
-							}
-							if k == len(out)-1 {
-								e = resolvedEnd
-							}
-							topSpans = append(topSpans, rawSpan{out[k], s, e})
+					if !forSearch && parent == 0 && itemSpanOK && len(children) > 0 && itemEnd >= it.Start && itemEnd <= len(text) {
+						rawItem := strings.TrimRight(text[it.Start:itemEnd], "\r\n")
+						if rawItem != "" {
+							prevItemEnd = it.Start + len(rawItem)
+						} else {
+							prevItemEnd = -1
 						}
+					} else {
+						prevItemEnd = -1
 					}
 				}
+				listEnd = node.End
+				emitListSeg(listResolvedEnd)
 				continue
 			case parser.FootnoteDefinition:
 				b.Kind, b.NoteLabel = "footnote", node.Label()
@@ -367,14 +404,127 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 	structured, chunks := buildStructuredBlocks(rawBlocks, topSpans, text, forSearch, explicitLeft)
 	result.Blocks = structured
 	if len(result.Blocks) == 0 {
-		result.Blocks = []*document.Block{document.NewBlock("paragraph", strings.TrimRight(text, "\r\n"))}
+		if !forSearch {
+			if nl, ok := countWhitespaceNewlines(text); ok && nl >= 3 {
+				count := nl - 1
+				result.Blocks = make([]*document.Block, count)
+				for i := range count {
+					result.Blocks[i] = document.NewBlock("paragraph", "")
+				}
+			}
+		}
+		if len(result.Blocks) == 0 {
+			result.Blocks = []*document.Block{document.NewBlock("paragraph", strings.TrimRight(text, "\r\n"))}
+		}
 		chunks = nil
 	}
 	return parsedMarkdown{doc: result, rawFrontmatter: rawFM, chunks: chunks}
 }
 
+// countWhitespaceNewlines reports whether s consists exclusively of ASCII
+// spaces, tabs, and line breaks, returning the number of line breaks (\n or
+// \r\n counted as one).
+func countWhitespaceNewlines(s string) (int, bool) {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ' ', '\t', '\r':
+		case '\n':
+			n++
+		default:
+			return 0, false
+		}
+	}
+	return n, true
+}
+
+func parseOrderedMarkerNumber(raw string) int {
+	s := strings.TrimLeft(raw, " \t")
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' && i < 9 {
+		i++
+	}
+	if i == 0 || i >= len(s) || (s[i] != '.' && s[i] != ')') {
+		return 0
+	}
+	n, err := strconv.Atoi(s[:i])
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+func trimmedSpanEnd(text string, start, end int) int {
+	if end < 0 || end > len(text) {
+		return -1
+	}
+	if start < 0 {
+		start = 0
+	}
+	if end < start {
+		return -1
+	}
+	raw := strings.TrimRight(text[start:end], "\r\n")
+	return start + len(raw)
+}
+
+func insertBlankParagraphsBetween(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int, text string, indent int) []*document.Block {
+	if spanStart == nil || len(blocks) < 2 {
+		return blocks
+	}
+	var out []*document.Block
+	prevEnd := -1
+	prevGroupEndOut := -1
+	for i := 0; i < len(blocks); {
+		s, hasStart := spanStart[blocks[i]]
+		if !hasStart || s < 0 {
+			out = append(out, blocks[i])
+			i++
+			continue
+		}
+		j := i
+		e := spanEnd[blocks[i]]
+		for e < 0 && j+1 < len(blocks) {
+			j++
+			e = spanEnd[blocks[j]]
+		}
+		if blocks[i].Kind == "toggle" {
+			for j+1 < len(blocks) && blocks[j+1].Kind != "heading" && blocks[j+1].Indent > blocks[i].Indent {
+				j++
+				if endJ := spanEnd[blocks[j]]; endJ > e {
+					e = endJ
+				}
+			}
+		}
+		if e >= s && e <= len(text) {
+			raw := strings.TrimRight(text[s:e], "\r\n")
+			if raw != "" {
+				if prevEnd >= 0 && prevGroupEndOut == len(out) && s >= prevEnd {
+					gap := text[prevEnd:s]
+					if nl, ok := countWhitespaceNewlines(gap); ok && nl >= 3 {
+						for k := 0; k < nl-2; k++ {
+							p := document.NewBlock("paragraph", "")
+							p.Indent = indent
+							out = append(out, p)
+						}
+					}
+				}
+				out = append(out, blocks[i:j+1]...)
+				prevEnd = s + len(raw)
+				prevGroupEndOut = len(out)
+				i = j + 1
+				continue
+			}
+		}
+		out = append(out, blocks[i:j+1]...)
+		i = j + 1
+	}
+	return out
+}
+
 // buildStructuredBlocks resolves multi-block HTML wrappers (columns, details,
-// aligned containers) while tracking source byte ranges for top-level chunks.
+// aligned containers), restores explicit extra blank lines (N >= 3 newlines ->
+// N - 2 empty paragraphs), and tracks source byte ranges for top-level chunks.
 func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text string, forSearch bool, explicitLeft map[*document.Block]bool) ([]*document.Block, []importedChunk) {
 	var spanStart, spanEnd map[*document.Block]int
 	if !forSearch {
@@ -387,8 +537,8 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 	}
 
 	blocks = importDatabaseViews(blocks, spanStart, spanEnd)
-	blocks = importColumns(blocks, spanStart, spanEnd, explicitLeft)
-	blocks = importDetails(blocks, spanStart, spanEnd)
+	blocks = importColumns(blocks, spanStart, spanEnd, explicitLeft, text)
+	blocks = importDetails(blocks, spanStart, spanEnd, text)
 	wrapped := make(map[*document.Block]bool)
 	blocks = importAlignedWrappers(blocks, spanStart, spanEnd, explicitLeft, wrapped)
 	normalizeWrappedNumberedStarts(blocks, wrapped)
@@ -396,11 +546,14 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 	if forSearch {
 		return blocks, nil
 	}
+	var outBlocks []*document.Block
 	var chunks []importedChunk
-	prevEnd, prevTo := -1, -1
+	prevEnd, prevChunkEndOut := -1, -1
+	sawFirstChunk := false
 	for i := 0; i < len(blocks); {
 		s, ok := spanStart[blocks[i]]
 		if !ok || s < 0 {
+			outBlocks = append(outBlocks, blocks[i])
 			i++
 			continue
 		}
@@ -423,20 +576,57 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 			raw := strings.TrimRight(text[s:e], "\r\n")
 			if raw != "" {
 				var sepBefore string
-				if prevEnd >= 0 && prevTo == i && s >= prevEnd {
+				if !sawFirstChunk {
+					sawFirstChunk = true
+					if len(outBlocks) == 0 && s > 0 {
+						if nl, ok := countWhitespaceNewlines(text[:s]); ok && nl > 0 {
+							for k := 0; k < nl; k++ {
+								idx := len(outBlocks)
+								outBlocks = append(outBlocks, document.NewBlock("paragraph", ""))
+								chunks = append(chunks, importedChunk{from: idx, to: idx + 1, isEmptyPara: true})
+							}
+						}
+					}
+				} else if prevEnd >= 0 && prevChunkEndOut == len(outBlocks) && s >= prevEnd {
 					gap := text[prevEnd:s]
-					if strings.Trim(gap, " \t\r\n") == "" && strings.Contains(gap, "\n") {
-						sepBefore = strings.ReplaceAll(gap, "\r\n", "\n")
+					if nl, ok := countWhitespaceNewlines(gap); ok && nl > 0 {
+						if nl >= 3 {
+							for k := 0; k < nl-2; k++ {
+								idx := len(outBlocks)
+								outBlocks = append(outBlocks, document.NewBlock("paragraph", ""))
+								chunks = append(chunks, importedChunk{from: idx, to: idx + 1, isEmptyPara: true})
+							}
+						} else {
+							sepBefore = strings.ReplaceAll(gap, "\r\n", "\n")
+						}
 					}
 				}
-				chunks = append(chunks, importedChunk{from: i, to: j + 1, raw: raw, sepBefore: sepBefore})
+				fromIdx := len(outBlocks)
+				outBlocks = append(outBlocks, blocks[i:j+1]...)
+				toIdx := len(outBlocks)
+				if toIdx-fromIdx == 1 && isPlainEmptyParagraph(outBlocks[fromIdx]) {
+					outBlocks[fromIdx].RawSpacer = true
+				}
+				chunks = append(chunks, importedChunk{from: fromIdx, to: toIdx, raw: raw, sepBefore: sepBefore})
 				prevEnd = s + len(raw)
-				prevTo = j + 1
+				prevChunkEndOut = toIdx
+				i = j + 1
+				continue
 			}
 		}
+		outBlocks = append(outBlocks, blocks[i:j+1]...)
 		i = j + 1
 	}
-	return blocks, chunks
+	// Preserve explicit extra trailing blank lines at EOF (N >= 3 -> N - 2),
+	// leaving standard single \n and \n\n (including "# Title\n\n") untouched.
+	if prevEnd >= 0 && prevEnd < len(text) && prevChunkEndOut == len(outBlocks) {
+		if nl, ok := countWhitespaceNewlines(text[prevEnd:]); ok && nl >= 3 {
+			for k := 0; k < nl-2; k++ {
+				outBlocks = append(outBlocks, document.NewBlock("paragraph", ""))
+			}
+		}
+	}
+	return outBlocks, chunks
 }
 
 func splitFrontmatter(source string) (body, rawFM, userFM, icon, cover string, coverY float64, goal int) {
@@ -2318,35 +2508,99 @@ func ensureTrailingNewline(s string) string {
 	return s + "\n"
 }
 
+func hasInlineImageRun(runs []document.Run) bool {
+	for _, r := range runs {
+		if r.IsImage() {
+			return true
+		}
+	}
+	return false
+}
+
+func isPlainEmptyParagraph(b *document.Block) bool {
+	return b != nil &&
+		b.Kind == "paragraph" &&
+		b.Text() == "" &&
+		!hasInlineImageRun(b.Runs) &&
+		len(b.Comments) == 0 &&
+		normCellAlign(b.Align) == "" &&
+		b.Indent == 0 &&
+		b.Background == "" &&
+		len(b.Children) == 0
+}
+
 func hasTrailingBlankBody(blocks []*document.Block) bool {
 	if len(blocks) < 2 {
 		return false
 	}
 	last := blocks[len(blocks)-1]
 	prev := blocks[len(blocks)-2]
-	return prev.Kind == "heading" && last.Kind == "paragraph" && last.Text() == "" &&
-		normCellAlign(last.Align) == "" && last.Indent == 0 && last.Background == "" && len(last.Children) == 0
+	return prev.Kind == "heading" && isPlainEmptyParagraph(last)
+}
+
+func trimTrailingEmptyParagraphs(blocks []*document.Block) (trimmed []*document.Block, trailingBlankHeading bool, trailingEmpty, allEmpty int) {
+	if len(blocks) == 0 {
+		return nil, false, 0, 0
+	}
+	onlyEmpty := true
+	for _, b := range blocks {
+		if !isPlainEmptyParagraph(b) {
+			onlyEmpty = false
+			break
+		}
+	}
+	if onlyEmpty {
+		return nil, false, 0, len(blocks)
+	}
+	if hasTrailingBlankBody(blocks) {
+		return blocks[:len(blocks)-1], true, 0, 0
+	}
+	trimmed = blocks
+	for len(trimmed) > 0 && isPlainEmptyParagraph(trimmed[len(trimmed)-1]) {
+		trimmed = trimmed[:len(trimmed)-1]
+		trailingEmpty++
+	}
+	return trimmed, false, trailingEmpty, 0
+}
+
+func formatExportedMarkdown(fm, body string, trailingBlankHeading bool, trailingEmpty, allEmpty int) string {
+	if allEmpty > 0 {
+		if allEmpty <= 1 {
+			if fm != "" {
+				return fm + "\n"
+			}
+			return "\n"
+		}
+		if fm != "" {
+			return fm + "\n\n" + strings.Repeat("\n", allEmpty+1)
+		}
+		return strings.Repeat("\n", allEmpty+1)
+	}
+	bodyStr := strings.TrimRight(body, "\n")
+	tail := "\n"
+	switch {
+	case trailingBlankHeading:
+		tail = "\n\n"
+	case trailingEmpty > 0:
+		tail = strings.Repeat("\n", 2+trailingEmpty)
+	}
+	if fm != "" {
+		if bodyStr == "" {
+			return fm + "\n"
+		}
+		return fm + "\n\n" + bodyStr + tail
+	}
+	return bodyStr + tail
 }
 
 func exportFreshMarkdown(doc *document.Document) string {
 	fm := exportFrontmatter(doc)
-	blocks := doc.Blocks
-	trailingBlank := hasTrailingBlankBody(blocks)
-	if trailingBlank {
-		blocks = blocks[:len(blocks)-1]
+	blocks, trailingBlank, trailingEmpty, allEmpty := trimTrailingEmptyParagraphs(doc.Blocks)
+	if allEmpty > 0 {
+		return formatExportedMarkdown(fm, "", false, 0, allEmpty)
 	}
-	body := strings.TrimRight(renderMarkdownBlockList(blocks), "\n")
-	tail := "\n"
-	if trailingBlank {
-		tail = "\n\n"
-	}
-	if fm != "" {
-		if body == "" {
-			return fm + "\n"
-		}
-		return fm + "\n\n" + body + tail
-	}
-	return body + tail
+	body := renderMarkdownBlockList(blocks)
+	return formatExportedMarkdown(fm, body, trailingBlank, trailingEmpty, 0)
 }
 
 func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets map[uint64][]int) string {
@@ -2358,25 +2612,27 @@ func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets
 		fm = exportFrontmatter(doc)
 	}
 
-	blocks := doc.Blocks
-	trailingBlank := hasTrailingBlankBody(blocks)
-	if trailingBlank {
-		blocks = blocks[:len(blocks)-1]
+	blocks, trailingBlank, trailingEmpty, allEmpty := trimTrailingEmptyParagraphs(doc.Blocks)
+	if allEmpty > 0 {
+		return formatExportedMarkdown(fm, "", false, 0, allEmpty)
 	}
 
 	used := make([]bool, len(orig.chunks))
 	cursors := make(map[uint64]int, len(buckets))
 	type emittedItem struct {
-		text     string
-		isList   bool
-		chunkIdx int
+		text        string
+		isList      bool
+		isEmptyPara bool
+		chunkIdx    int
 	}
 	items := make([]emittedItem, 0, len(blocks))
 	numberedSeq := map[int]int{}
 	numberedDelim := map[int]byte{}
 	listCols := map[int]int{}
+	lastMatchedChunk := -1
 
 	for i := 0; i < len(blocks); {
+		plainEmpty := isPlainEmptyParagraph(blocks[i])
 		matched := -1
 		h := blockSemanticHash(blocks[i])
 		bucket := buckets[h]
@@ -2395,6 +2651,34 @@ func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets
 			if spanLen <= 0 || i+spanLen > len(blocks) {
 				continue
 			}
+			// A plain empty paragraph only matches an original chunk (such as
+			// a standalone <br> or imported blank line) when provenance agrees
+			// and it is anchored to its immediate predecessor or successor
+			// chunk, preventing newly typed blank lines from stealing or
+			// reordering a <br> chunk.
+			if plainEmpty {
+				if ci <= lastMatchedChunk {
+					continue
+				}
+				if !ch.isEmptyPara {
+					if orig.doc.Blocks[ch.from].RawSpacer && !blocks[i].RawSpacer {
+						continue
+					}
+					anchoredPrev := ci == lastMatchedChunk+1
+					anchoredNext := false
+					if !anchoredPrev && ci+1 < len(orig.chunks) && i+1 < len(blocks) {
+						nextCh := orig.chunks[ci+1]
+						nextLen := nextCh.to - nextCh.from
+						if !nextCh.isEmptyPara && nextLen > 0 && i+1+nextLen <= len(blocks) &&
+							sameBlockSliceSemantics(blocks[i+1:i+1+nextLen], orig.doc.Blocks[nextCh.from:nextCh.to]) {
+							anchoredNext = true
+						}
+					}
+					if !anchoredPrev && !anchoredNext {
+						continue
+					}
+				}
+			}
 			// Do not reuse a toggle chunk if new indented blocks were added right after it.
 			if blocks[i].Kind == "toggle" && i+spanLen < len(blocks) &&
 				blocks[i+spanLen].Kind != "heading" && blocks[i+spanLen].Indent > blocks[i].Indent {
@@ -2407,8 +2691,17 @@ func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets
 		}
 		if matched >= 0 {
 			used[matched] = true
+			lastMatchedChunk = matched
 			ch := orig.chunks[matched]
 			spanLen := ch.to - ch.from
+			if ch.isEmptyPara {
+				clear(listCols)
+				clear(numberedSeq)
+				clear(numberedDelim)
+				items = append(items, emittedItem{isEmptyPara: true, chunkIdx: -1})
+				i += spanLen
+				continue
+			}
 			firstKind := blocks[i].Kind
 			lastBlk := blocks[i+spanLen-1]
 			trimmedRaw := strings.TrimSpace(ch.raw)
@@ -2435,36 +2728,46 @@ func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets
 			i += spanLen
 			continue
 		}
+		if plainEmpty {
+			clear(listCols)
+			clear(numberedSeq)
+			clear(numberedDelim)
+			items = append(items, emittedItem{isEmptyPara: true, chunkIdx: -1})
+			i++
+			continue
+		}
 		text, consumed, isList := renderSingleMarkdownItem(blocks, i, numberedSeq, listCols, numberedDelim)
 		items = append(items, emittedItem{text: text, isList: isList, chunkIdx: -1})
 		i += consumed
 	}
 
 	var body strings.Builder
+	seenContent := false
 	for idx, it := range items {
 		if idx > 0 {
-			if it.chunkIdx >= 0 && items[idx-1].chunkIdx >= 0 && it.chunkIdx == items[idx-1].chunkIdx+1 && orig.chunks[it.chunkIdx].sepBefore != "" {
+			switch {
+			case it.isEmptyPara:
+				body.WriteByte('\n')
+			case items[idx-1].isEmptyPara:
+				if seenContent {
+					body.WriteString("\n\n")
+				} else {
+					body.WriteByte('\n')
+				}
+			case it.chunkIdx >= 0 && items[idx-1].chunkIdx >= 0 && it.chunkIdx == items[idx-1].chunkIdx+1 && orig.chunks[it.chunkIdx].sepBefore != "":
 				body.WriteString(orig.chunks[it.chunkIdx].sepBefore)
-			} else if items[idx-1].isList && it.isList {
-				body.WriteString("\n")
-			} else {
+			case items[idx-1].isList && it.isList:
+				body.WriteByte('\n')
+			default:
 				body.WriteString("\n\n")
 			}
 		}
+		if !it.isEmptyPara {
+			seenContent = true
+		}
 		body.WriteString(it.text)
 	}
-	bodyStr := strings.TrimRight(body.String(), "\n")
-	tail := "\n"
-	if trailingBlank {
-		tail = "\n\n"
-	}
-	if fm != "" {
-		if bodyStr == "" {
-			return fm + "\n"
-		}
-		return fm + "\n\n" + bodyStr + tail
-	}
-	return bodyStr + tail
+	return formatExportedMarkdown(fm, body.String(), trailingBlank, trailingEmpty, 0)
 }
 
 // MarkdownPart is the Markdown of one top-level block, a toggle's with the
@@ -2500,23 +2803,45 @@ func renderMarkdownBlockList(blocks []*document.Block) string {
 	numberedDelim := map[int]byte{}
 	listCols := map[int]int{}
 	type item struct {
-		text   string
-		isList bool
+		text        string
+		isList      bool
+		isEmptyPara bool
 	}
 	var items []item
 	for i := 0; i < len(blocks); {
+		if isPlainEmptyParagraph(blocks[i]) {
+			clear(listCols)
+			clear(numberedSeq)
+			clear(numberedDelim)
+			items = append(items, item{isEmptyPara: true})
+			i++
+			continue
+		}
 		text, consumed, isList := renderSingleMarkdownItem(blocks, i, numberedSeq, listCols, numberedDelim)
 		items = append(items, item{text: text, isList: isList})
 		i += consumed
 	}
 	var out strings.Builder
+	seenContent := false
 	for idx, it := range items {
 		if idx > 0 {
-			if items[idx-1].isList && it.isList {
-				out.WriteString("\n")
-			} else {
+			switch {
+			case it.isEmptyPara:
+				out.WriteByte('\n')
+			case items[idx-1].isEmptyPara:
+				if seenContent {
+					out.WriteString("\n\n")
+				} else {
+					out.WriteByte('\n')
+				}
+			case items[idx-1].isList && it.isList:
+				out.WriteByte('\n')
+			default:
 				out.WriteString("\n\n")
 			}
+		}
+		if !it.isEmptyPara {
+			seenContent = true
 		}
 		out.WriteString(it.text)
 	}
@@ -3640,7 +3965,7 @@ func normalizeWrappedNumberedStarts(blocks []*document.Block, wrapped map[*docum
 	}
 }
 
-func importColumns(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int, explicitLeft map[*document.Block]bool) []*document.Block {
+func importColumns(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int, explicitLeft map[*document.Block]bool, text string) []*document.Block {
 	var out []*document.Block
 	for i := 0; i < len(blocks); i++ {
 		b := blocks[i]
@@ -3653,7 +3978,7 @@ func importColumns(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 			out = append(out, b)
 			continue
 		}
-		cols, nextIdx, ok := parseColumnsGroup(blocks, i, m[1] != "", spanStart, spanEnd, explicitLeft)
+		cols, nextIdx, ok := parseColumnsGroup(blocks, i, m[1] != "", spanStart, spanEnd, explicitLeft, text)
 		if !ok {
 			out = append(out, b)
 			continue
@@ -3723,17 +4048,18 @@ func parseColumnsOpenWidths(tag string, expected int) []float32 {
 	return parseDataWidthsAttr(m[1], expected)
 }
 
-func parseColumnsGroup(blocks []*document.Block, start int, firstColOpened bool, spanStart, spanEnd map[*document.Block]int, explicitLeft map[*document.Block]bool) (*document.Block, int, bool) {
+func parseColumnsGroup(blocks []*document.Block, start int, firstColOpened bool, spanStart, spanEnd map[*document.Block]int, explicitLeft map[*document.Block]bool, text string) (*document.Block, int, bool) {
 	var columns []*document.Block
 	var cur []*document.Block
 	inCol := firstColOpened
 	nestedDivs := 0
 
 	finishCol := func() {
-		inner := importDetails(cur, spanStart, spanEnd)
+		inner := importDetails(cur, spanStart, spanEnd, text)
 		colWrapped := make(map[*document.Block]bool)
 		inner = importAlignedWrappers(inner, spanStart, spanEnd, explicitLeft, colWrapped)
 		normalizeWrappedNumberedStarts(inner, colWrapped)
+		inner = insertBlankParagraphsBetween(inner, spanStart, spanEnd, text, 0)
 		if len(inner) == 0 {
 			inner = []*document.Block{document.NewBlock("paragraph", "")}
 		}
@@ -3880,17 +4206,37 @@ func importDatabaseViews(blocks []*document.Block, spanStart, spanEnd map[*docum
 // importDetails turns HTML disclosures, kept as raw blocks, into toggles:
 // what is between <details><summary>…</summary> and </details> becomes
 // the toggle's content, indented under it. Unbalanced ones stay raw.
-func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int) []*document.Block {
+func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int, text string) []*document.Block {
 	type openToggle struct {
-		block *document.Block
-		openB *document.Block
+		block        *document.Block
+		openB        *document.Block
+		lastChildEnd int
+		inWrapper    int
 	}
 	var out []*document.Block
 	var open []openToggle
+	maybeInsertToggleBlanks := func(top *openToggle, nextStart int, depth int) {
+		if spanStart == nil || top.inWrapper > 0 || top.lastChildEnd < 0 || nextStart < top.lastChildEnd || nextStart > len(text) {
+			return
+		}
+		gap := text[top.lastChildEnd:nextStart]
+		if nl, ok := countWhitespaceNewlines(gap); ok && nl >= 3 {
+			for k := 0; k < nl-2; k++ {
+				p := document.NewBlock("paragraph", "")
+				p.Indent = min(12, depth)
+				out = append(out, p)
+			}
+		}
+	}
 	for _, b := range blocks {
 		if b.Kind == "raw" {
 			if m := detailsOpen.FindStringSubmatch(b.Text()); m != nil {
 				if node, ok := isHTMLOpenTag(m[1], atom.Details); ok {
+					if len(open) > 0 && spanStart != nil {
+						if s, ok := spanStart[b]; ok && s >= 0 {
+							maybeInsertToggleBlanks(&open[len(open)-1], s, len(open))
+						}
+					}
 					t := document.NewBlock("toggle", "")
 					t.Runs, t.Comments = parseInlineHTMLFragment(strings.TrimSpace(m[2]))
 					t.Indent = len(open)
@@ -3908,7 +4254,7 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 						spanEnd[t] = -1
 					}
 					out = append(out, t)
-					open = append(open, openToggle{block: t, openB: b})
+					open = append(open, openToggle{block: t, openB: b, lastChildEnd: -1})
 					continue
 				}
 			}
@@ -3917,11 +4263,34 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 				open = open[:len(open)-1]
 				if spanEnd != nil {
 					spanEnd[top.block] = spanEnd[b]
+					if len(open) > 0 {
+						open[len(open)-1].lastChildEnd = trimmedSpanEnd(text, spanStart[b], spanEnd[b])
+					}
 				}
 				continue
 			}
 		}
 		if len(open) > 0 {
+			top := &open[len(open)-1]
+			if spanStart != nil {
+				s, hasStart := spanStart[b]
+				if hasStart && s >= 0 {
+					maybeInsertToggleBlanks(top, s, len(open))
+				}
+				if b.Kind == "raw" {
+					txt := b.Text()
+					if _, _, _, _, isOpenWrap := parseAlignedWrapperOpen(txt); isOpenWrap {
+						top.inWrapper++
+					} else if top.inWrapper > 0 && (divCloseRe.MatchString(txt) || centerCloseRe.MatchString(txt)) {
+						top.inWrapper--
+					}
+				}
+				if e, hasEnd := spanEnd[b]; hasEnd && e >= 0 {
+					top.lastChildEnd = trimmedSpanEnd(text, s, e)
+				} else {
+					top.lastChildEnd = -1
+				}
+			}
 			b.Indent = min(12, b.Indent+len(open))
 		}
 		out = append(out, b)

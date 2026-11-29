@@ -262,7 +262,16 @@ func TestMapHeaderControlsEmptyStateAndArrowNav(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	betaID := ed.Doc.Blocks[5].ID
+	betaID := ""
+	for _, b := range ed.Doc.Blocks {
+		if b.Kind == "heading" && b.Text() == "Beta" {
+			betaID = b.ID
+			break
+		}
+	}
+	if betaID == "" {
+		t.Fatal("missing Beta heading block")
+	}
 	if m.selected != betaID {
 		t.Fatalf("ArrowDown from Alpha selected %q; want Beta %q", m.selected, betaID)
 	}

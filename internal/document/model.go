@@ -156,6 +156,7 @@ type InlineComment struct {
 
 type Block struct {
 	MapList     *ListPlacement  `json:"-"`
+	RawSpacer   bool            `json:"-"`                     // Transient import provenance for standalone HTML spacers (e.g. <br>).
 	ImageWidth  float32         `json:"imageWidth,omitempty"`  // Preferred DIP width; zero is natural.
 	ImageHeight float32         `json:"imageHeight,omitempty"` // Preferred DIP height; zero is natural (version 11).
 	NoteLabel   string          `json:"noteLabel,omitempty"`   // Footnote definition label (version 6).

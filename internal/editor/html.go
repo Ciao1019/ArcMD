@@ -895,6 +895,17 @@ func (h *htmlImporter) walk(n *html.Node, style document.Style) {
 					h.flush()
 					return
 				}
+				if h.kind == "" && !h.inTableCell && isBlankBreakParagraph(n) {
+					h.flush()
+					b := document.NewBlock("paragraph", "")
+					b.Align = h.align
+					b.Indent = h.indent
+					if document.AllowsBlockBackground(b.Kind) {
+						b.Background = h.bg
+					}
+					h.appendBlock(b)
+					return
+				}
 				h.block(h.kind, h.level, func() { h.children(n, style) })
 			})
 		})
@@ -1038,6 +1049,34 @@ func (h *htmlImporter) walk(n *html.Node, style document.Style) {
 		return
 	}
 	h.children(n, style)
+}
+
+func isBlankBreakParagraph(n *html.Node) bool {
+	if n == nil || n.Type != html.ElementNode || n.DataAtom != atom.P {
+		return false
+	}
+	brCount := 0
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		switch c.Type {
+		case html.TextNode:
+			if strings.TrimSpace(c.Data) != "" {
+				return false
+			}
+		case html.ElementNode:
+			if c.DataAtom == atom.Br {
+				brCount++
+				if brCount > 1 {
+					return false
+				}
+			} else {
+				return false
+			}
+		case html.CommentNode:
+		default:
+			return false
+		}
+	}
+	return brCount == 1
 }
 
 func htmlElementHidden(n *html.Node) bool {

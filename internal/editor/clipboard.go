@@ -95,8 +95,9 @@ func (e *Editor) selectionPlainText(r ui.TextInputRange, fragment *document.Docu
 }
 
 type plainTextItem struct {
-	text   string
-	isList bool
+	text        string
+	isList      bool
+	isEmptyPara bool
 }
 
 func exportFragmentPlainText(doc *document.Document) string {
@@ -106,13 +107,26 @@ func exportFragmentPlainText(doc *document.Document) string {
 	var items []plainTextItem
 	collectPlainTextBlocks(doc.Blocks, &items)
 	var out strings.Builder
+	seenContent := false
 	for i, it := range items {
 		if i > 0 {
-			if items[i-1].isList && it.isList {
+			switch {
+			case it.isEmptyPara:
 				out.WriteByte('\n')
-			} else {
+			case items[i-1].isEmptyPara:
+				if seenContent {
+					out.WriteString("\n\n")
+				} else {
+					out.WriteByte('\n')
+				}
+			case items[i-1].isList && it.isList:
+				out.WriteByte('\n')
+			default:
 				out.WriteString("\n\n")
 			}
+		}
+		if !it.isEmptyPara {
+			seenContent = true
 		}
 		out.WriteString(it.text)
 	}
@@ -156,8 +170,9 @@ func collectPlainTextBlocks(blocks []*document.Block, out *[]plainTextItem) {
 		default:
 			isList := b.Kind == "bullet" || b.Kind == "numbered" || b.Kind == "task"
 			*out = append(*out, plainTextItem{
-				text:   runsPlainText(b.Runs),
-				isList: isList,
+				text:        runsPlainText(b.Runs),
+				isList:      isList,
+				isEmptyPara: isPlainEmptyParagraph(b),
 			})
 		}
 	}
