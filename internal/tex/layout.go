@@ -17,27 +17,25 @@ const (
 	minSize     = 6
 )
 
-// moved returns ops moved by dx, dy.
-func moved(ops []Op, dx, dy float32) []Op {
-	out := make([]Op, len(ops))
-	for i, op := range ops {
-		op.X += dx
-		op.Y += dy
-		if op.Points != nil {
-			pts := make([][2]float32, len(op.Points))
-			for j, p := range op.Points {
-				pts[j] = [2]float32{p[0] + dx, p[1] + dy}
-			}
-			op.Points = pts
-		}
-		out[i] = op
-	}
-	return out
-}
-
-// place adds b's ops to box with b's baseline origin at x, y.
+// place adds c's ops to the box with c's baseline origin at x, y.
 func (b *Box) place(c Box, x, y float32) {
-	b.Ops = append(b.Ops, moved(c.Ops, x, y)...)
+	start := len(b.Ops)
+	b.Ops = append(b.Ops, c.Ops...)
+	if x != 0 || y != 0 {
+		for i := start; i < len(b.Ops); i++ {
+			op := &b.Ops[i]
+			op.X += x
+			op.Y += y
+			if len(op.Points) != 0 {
+				// Stroke points are absolute; the child box remains unchanged.
+				points := make([][2]float32, len(op.Points))
+				for j, p := range op.Points {
+					points[j] = [2]float32{p[0] + x, p[1] + y}
+				}
+				op.Points = points
+			}
+		}
+	}
 	b.Ascent = max(b.Ascent, c.Ascent-y)
 	b.Descent = max(b.Descent, c.Descent+y)
 	b.W = max(b.W, x+c.W)
@@ -452,15 +450,25 @@ func (l *layouter) scripts(base Box, sup, sub *Box, size, correction float32) Bo
 	x := base.W
 	up := max(size*0.4, base.Ascent-size*0.48)
 	down := max(size*0.2, base.Descent-size*0.12)
+	// Anchor the near edge of each script to its own side of the math axis.
+	// A substack is centered internally, so shifting only its baseline lets
+	// additional rows grow through the operator in the wrong direction.
+	axis := size * axisHeight
+	var supBottom, subTop float32
+	if sup != nil {
+		_, supBottom = l.verticalInk(*sup)
+		up = max(up, supBottom+axis)
+	}
+	if sub != nil {
+		subTop, _ = l.verticalInk(*sub)
+		down = max(down, -axis-subTop)
+	}
 	if sup != nil && sub != nil {
 		// Keep a little room between them.
 		gap := (down - sub.Ascent*0.7) - (-up + sup.Descent*0.5)
 		if want := size * 0.12; gap < want {
 			down += want - gap
 		}
-		// Full ink bounds also keep a multiline script clear of its neighbor.
-		_, supBottom := l.verticalInk(*sup)
-		subTop, _ := l.verticalInk(*sub)
 		down = max(down, supBottom-up-subTop+size*0.08)
 	}
 	w := float32(0)

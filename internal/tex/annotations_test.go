@@ -219,6 +219,28 @@ func TestSubstackProduct(t *testing.T) {
 	}
 }
 
+func TestInlineSubstackStaysOnItsSideOfMathAxis(t *testing.T) {
+	const size = 20
+	const upper = `^{\substack{a\\b\\c\\d\\e}}`
+	const lower = `_{\substack{f\\g\\h\\i\\j}}`
+	for _, tc := range []struct{ scripts, rows string }{{upper, "abcde"}, {lower, "fghij"}, {upper + lower, "abcdefghij"}} {
+		b, err := LayoutInline(`\sum`+tc.scripts, size, fixed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(texts(b), ""); got != "∑"+tc.rows {
+			t.Fatalf("%s: missing substack rows: %q", tc.scripts, got)
+		}
+		for _, op := range b.Ops[1:] {
+			_, asc, desc := fixed.Text(op.Text, op.Size, op.Italic, op.Bold)
+			isUpper := strings.Contains("abcde", op.Text)
+			if isUpper && op.Y+desc > -size*axisHeight+.001 || !isUpper && op.Y-asc < -size*axisHeight-.001 {
+				t.Errorf("%s: row %q crosses the math axis: ink [%.2f, %.2f]", tc.scripts, op.Text, op.Y-asc, op.Y+desc)
+			}
+		}
+	}
+}
+
 func TestSubstackNestedAndIncomplete(t *testing.T) {
 	b := layout(t, `\sum_{\substack{\frac{1}{m}\\[.3em]n>0\\}}^k`)
 	if got := strings.Join(texts(b), ""); got != "∑k1mn>0" || kinds(b, "rule") != 1 || b.Ops[5].Y <= b.Ops[3].Y {

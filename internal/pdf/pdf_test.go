@@ -138,6 +138,24 @@ func TestVectorPDFOutlinesLinksAndType3(t *testing.T) {
 	}
 }
 
+func TestItalicMathFallsBackToEmbeddedUprightOutline(t *testing.T) {
+	var out bytes.Buffer
+	w := NewWriter(&out, "Math fallback")
+	w.fm.sysFaces = nil // No installed font may hide a missing embedded outline.
+	w.RegisterFontData(FontMath, false, false, goregular.TTF)
+	w.RegisterFontData(FontMath, true, false, gobold.TTF)
+	for _, bold := range []bool{false, true} {
+		upright, ok := w.fm.resolveRune('Ω', TextStyle{Family: FontMath, Bold: bold}, w.allocID)
+		if !ok {
+			t.Fatal("missing reference glyph")
+		}
+		italic, ok := w.fm.resolveRune('Ω', TextStyle{Family: FontMathItalic, Bold: bold, Italic: true}, w.allocID)
+		if !ok || italic != upright || !bytes.Contains(italic.subset.glyphs[italic.code-1].stream, []byte("h f\n")) {
+			t.Errorf("bold=%v: italic math did not embed the matching upright outline", bold)
+		}
+	}
+}
+
 func TestRegisteredBoldFontSelection(t *testing.T) {
 	var out bytes.Buffer
 	w := NewWriter(&out, "Bold Math")

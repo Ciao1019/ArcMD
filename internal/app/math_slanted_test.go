@@ -15,7 +15,7 @@ func TestSlantedInequalitiesRenderAndExport(t *testing.T) {
 Inline: $a \leqslant b \geqslant c$.
 
 $$
-a \leqslant b \geqslant c \qquad a \leq b \geq c
+a \leqslant b \geqslant c \qquad a \leq b \geq c \qquad \mathit{a⩽b⩾c}
 $$
 `
 	if err := writeNative(root(a), "Slanted inequalities.arcmd", source); err != nil {
@@ -37,8 +37,8 @@ $$
 	defer doc.Close()
 	text := doc.PageText(0)
 	for _, r := range "⩽⩾" {
-		if n := strings.Count(text, string(r)); n != 2 {
-			t.Errorf("want %c from both inline and display math, got %d occurrences in %q", r, n, text)
+		if n := strings.Count(text, string(r)); n != 3 {
+			t.Errorf("want %c from inline, display and italic math, got %d occurrences in %q", r, n, text)
 		}
 	}
 }

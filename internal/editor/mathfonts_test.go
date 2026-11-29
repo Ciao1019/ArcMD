@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/tex"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
@@ -17,6 +18,57 @@ func TestSlantedInequalitiesUseEmbeddedAMS(t *testing.T) {
 func TestIntegralGlyphsUseEmbeddedFallback(t *testing.T) {
 	assertMathGlyphAdvances(t, "KaTeX_Main-Regular", "∫")
 	assertMathGlyphAdvances(t, "KaTeX_Size1-Regular", "∬∭∮")
+}
+
+func TestMathTextRunDecorationHeight(t *testing.T) {
+	e := New("")
+	layout := func(src string) tex.Box {
+		t.Helper()
+		b, err := tex.LayoutInline(src, 20, e.mathMeasurer())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	one, two := layout(`\overline{\mathrm{e}}`), layout(`\overline{\mathrm{ee}}`)
+	a, b := one.Ops[len(one.Ops)-1], two.Ops[len(two.Ops)-1]
+	if a.Kind != "rule" || b.Kind != "rule" || a.Y != b.Y || b.W <= a.W {
+		t.Errorf("repeating a letter should only widen its overline: %+v, %+v", a, b)
+	}
+	one, two = layout(`\left(\mathrm{e}\right)`), layout(`\left(\mathrm{ee}\right)`)
+	if one.Ops[0].Kind != two.Ops[0].Kind || one.Ascent != two.Ascent || one.Descent != two.Descent {
+		t.Errorf("repeating a letter changed its fences: %s [%.2f, %.2f], %s [%.2f, %.2f]", one.Ops[0].Kind, one.Ascent, one.Descent, two.Ops[0].Kind, two.Ascent, two.Descent)
+	}
+}
+
+func TestMathInkUnionAcrossFaces(t *testing.T) {
+	// The italic A, descender and upright AMS symbol share a baseline.
+	const run = "Ag⩽"
+	var top, bottom float32
+	for i, r := range run {
+		lo, hi, ok := mathGlyphInk(string(r), 20, true, false)
+		if !ok {
+			t.Fatalf("missing embedded ink for %c", r)
+		}
+		if i == 0 {
+			top, bottom = lo, hi
+		} else {
+			top, bottom = min(top, lo), max(bottom, hi)
+		}
+	}
+	for _, scale := range []float32{1, 2} {
+		if lo, hi, ok := mathGlyphInk(" "+run+" ", 20*scale, true, false); !ok || lo != top*scale || hi != bottom*scale {
+			t.Errorf("%q ink at %gx = [%.2f, %.2f], %v; want [%.2f, %.2f]", run, scale, lo, hi, ok, top*scale, bottom*scale)
+		}
+	}
+	for _, text := range []string{run + "汉", "e\u0301"} {
+		if _, _, ok := mathGlyphInk(text, 20, true, false); ok {
+			t.Errorf("%q needs shaped metrics", text)
+		}
+	}
+	if lo, hi, ok := mathGlyphInk("  ", 20, true, false); !ok || lo != 0 || hi != 0 {
+		t.Errorf("spaces cover no ink, got [%.2f, %.2f], %v", lo, hi, ok)
+	}
 }
 
 func assertMathGlyphAdvances(t *testing.T, faceName, symbols string) {

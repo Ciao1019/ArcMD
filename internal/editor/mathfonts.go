@@ -3,11 +3,11 @@ package editor
 import (
 	"embed"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/pdf"
 	"github.com/egoist/mygo/ui"
-	"golang.org/x/image/font"
 	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
 )
@@ -34,18 +34,81 @@ func MathFontData() (regular, bold, mathItalic, mathBoldItalic []byte) {
 	return regular, bold, mathItalic, mathBoldItalic
 }
 
-var mathInkFaces = sync.OnceValue(func() [4]*sfnt.Font {
-	r, b, i, bi := MathFontData()
-	var faces [4]*sfnt.Font
-	for index, data := range [4][]byte{r, b, i, bi} {
-		faces[index], _ = sfnt.Parse(data)
+const mathInkEm = 1000
+
+type mathInkBounds struct {
+	top, bottom fixed.Int26_6
+	ok          bool
+}
+
+// mathInkSet caches unscaled bounds for each style's embedded font cascade.
+// An array covers common Latin runs; only supported runes enter the map.
+type mathInkSet struct {
+	mu    sync.Mutex
+	faces []*sfnt.Font
+	ascii [utf8.RuneSelf]mathInkBounds
+	other map[rune]mathInkBounds
+	buf   sfnt.Buffer
+}
+
+var mathInkSets = sync.OnceValue(func() *[4]mathInkSet {
+	parse := func(data []byte) *sfnt.Font {
+		face, _ := sfnt.Parse(data)
+		return face
 	}
-	return faces
+	r, b, i, bi := MathFontData()
+	reg, bold := parse(r), parse(b)
+	sets := &[4]mathInkSet{
+		{faces: []*sfnt.Font{reg}}, {faces: []*sfnt.Font{bold}},
+		{faces: []*sfnt.Font{parse(i), reg}}, {faces: []*sfnt.Font{parse(bi), bold}},
+	}
+	for i := range sets {
+		sets[i].other = make(map[rune]mathInkBounds)
+	}
+	for _, name := range mathFallbackFaces {
+		data, _ := mathFonts.ReadFile("fonts/" + name + ".ttf")
+		face := parse(data)
+		for i := range sets {
+			sets[i].faces = append(sets[i].faces, face)
+		}
+	}
+	return sets
 })
 
+// loadGlyph is called with the set locked. Marks need the system shaper's
+// positioning, and a run with any unsupported glyph needs shaped metrics.
+func (s *mathInkSet) loadGlyph(r rune) mathInkBounds {
+	if unicode.IsMark(r) {
+		return mathInkBounds{}
+	}
+	for _, face := range s.faces {
+		if face == nil {
+			continue
+		}
+		glyph, err := face.GlyphIndex(&s.buf, r)
+		if err != nil || glyph == 0 {
+			continue
+		}
+		segments, err := face.LoadGlyph(&s.buf, glyph, fixed.I(mathInkEm), nil)
+		if err != nil {
+			return mathInkBounds{}
+		}
+		ink := mathInkBounds{ok: true}
+		if box := segments.Bounds(); !box.Empty() {
+			ink.top, ink.bottom = box.Min.Y, box.Max.Y
+		}
+		if r < utf8.RuneSelf {
+			s.ascii[r] = ink
+		} else {
+			s.other[r] = ink
+		}
+		return ink
+	}
+	return mathInkBounds{}
+}
+
 func mathGlyphInk(text string, size float32, italic, bold bool) (top, bottom float32, ok bool) {
-	r, n := utf8.DecodeRuneInString(text)
-	if n == 0 || n != len(text) {
+	if text == "" {
 		return 0, 0, false
 	}
 	index := 0
@@ -55,22 +118,35 @@ func mathGlyphInk(text string, size float32, italic, bold bool) (top, bottom flo
 	if italic {
 		index += 2
 	}
-	face := mathInkFaces()[index]
-	if face == nil {
-		return 0, 0, false
+	set := &mathInkSets()[index]
+	set.mu.Lock()
+	defer set.mu.Unlock()
+	var run mathInkBounds
+	for _, r := range text {
+		var ink mathInkBounds
+		if r < utf8.RuneSelf {
+			ink = set.ascii[r]
+		} else {
+			ink = set.other[r]
+		}
+		if !ink.ok {
+			ink = set.loadGlyph(r)
+			if !ink.ok {
+				return 0, 0, false
+			}
+		}
+		if ink.top == ink.bottom {
+			continue
+		}
+		if run.top == run.bottom {
+			run = ink
+		} else {
+			run.top = min(run.top, ink.top)
+			run.bottom = max(run.bottom, ink.bottom)
+		}
 	}
-	var buf sfnt.Buffer
-	glyph, err := face.GlyphIndex(&buf, r)
-	if err != nil || glyph == 0 {
-		return 0, 0, false
-	}
-	units := int(face.UnitsPerEm())
-	bounds, _, err := face.GlyphBounds(&buf, glyph, fixed.I(units), font.HintingNone)
-	if err != nil {
-		return 0, 0, false
-	}
-	scale := size / (64 * float32(units))
-	return float32(bounds.Min.Y) * scale, float32(bounds.Max.Y) * scale, true
+	scale := size / (64 * mathInkEm)
+	return float32(run.top) * scale, float32(run.bottom) * scale, true
 }
 
 // RegisterMathPDFFonts registers the native formula faces in fallback order.

@@ -300,17 +300,21 @@ func (fm *fontManager) registerFont(family FontFamily, bold, italic bool, data [
 
 func (fm *fontManager) candidatesFor(style TextStyle) []*faceEntry {
 	var out []*faceEntry
-	// Registered embedded fonts (e.g. KaTeX) first: exact bold match before
-	// same-family weight fallback.
-	for _, fe := range fm.regFaces {
-		if fe.family == style.Family && fe.bold == style.Bold {
-			out = append(out, fe)
+	// Keep the requested weight first within each embedded family. As on
+	// screen, a missing math italic glyph falls back to upright math (Main,
+	// AMS and the size faces) before consulting any installed fonts.
+	appendFamily := func(family FontFamily) {
+		for _, bold := range [...]bool{style.Bold, !style.Bold} {
+			for _, fe := range fm.regFaces {
+				if fe.family == family && fe.bold == bold {
+					out = append(out, fe)
+				}
+			}
 		}
 	}
-	for _, fe := range fm.regFaces {
-		if fe.family == style.Family && fe.bold != style.Bold {
-			out = append(out, fe)
-		}
+	appendFamily(style.Family)
+	if style.Family == FontMathItalic {
+		appendFamily(FontMath)
 	}
 	// System faces scored by matching family, bold, italic, and CJK affinity.
 	type scored struct {

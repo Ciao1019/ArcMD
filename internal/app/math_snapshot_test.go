@@ -26,7 +26,7 @@ func TestMathSnapshot(t *testing.T) {
 			prose := "公式与文字一起，留在纸面上。"
 			if name == "accents" {
 				source = `\vec{F} \quad \hat\theta \quad \hat{x} \quad \ddot{y} \quad \overline{\vec{F}} \quad \widehat{\frac{a}{b}}`
-				prose = `行内公式：$\vec{F}$ 和 $\hat\theta$。`
+				prose = `行内公式：$\vec{F}$、$\hat\theta$、$\overline{\mathrm{e}}$、$\overline{\mathrm{ee}}$ 与 $\left(\mathrm{ee}\right)$。`
 			}
 			if name == "fractions" {
 				source = `b=\frac{1}{\sqrt3} \quad \frac{k}{\theta} \quad \sqrt{\overline{\vec{F}}}`
