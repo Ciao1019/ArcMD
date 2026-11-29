@@ -11,13 +11,18 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
+func TestMathDelimitersAndEmptySetFaces(t *testing.T) {
+	assertMathGlyphAdvances(t, tex.FaceDefault, "KaTeX_Main-Regular", "∣∥∅")
+	assertMathGlyphAdvances(t, tex.FaceAMS, "KaTeX_AMS-Regular", "∅")
+}
+
 func TestSlantedInequalitiesUseEmbeddedAMS(t *testing.T) {
-	assertMathGlyphAdvances(t, "KaTeX_AMS-Regular", "⩽⩾")
+	assertMathGlyphAdvances(t, tex.FaceDefault, "KaTeX_AMS-Regular", "⩽⩾")
 }
 
 func TestIntegralGlyphsUseEmbeddedFallback(t *testing.T) {
-	assertMathGlyphAdvances(t, "KaTeX_Main-Regular", "∫")
-	assertMathGlyphAdvances(t, "KaTeX_Size1-Regular", "∬∭∮")
+	assertMathGlyphAdvances(t, tex.FaceDefault, "KaTeX_Main-Regular", "∫")
+	assertMathGlyphAdvances(t, tex.FaceDefault, "KaTeX_Size1-Regular", "∬∭∮")
 }
 
 func TestMathTextRunDecorationHeight(t *testing.T) {
@@ -46,7 +51,7 @@ func TestMathInkUnionAcrossFaces(t *testing.T) {
 	const run = "Ag⩽"
 	var top, bottom float32
 	for i, r := range run {
-		lo, hi, ok := mathGlyphInk(string(r), 20, true, false)
+		lo, hi, ok := mathGlyphInk(tex.FaceDefault, string(r), 20, true, false)
 		if !ok {
 			t.Fatalf("missing embedded ink for %c", r)
 		}
@@ -57,21 +62,21 @@ func TestMathInkUnionAcrossFaces(t *testing.T) {
 		}
 	}
 	for _, scale := range []float32{1, 2} {
-		if lo, hi, ok := mathGlyphInk(" "+run+" ", 20*scale, true, false); !ok || lo != top*scale || hi != bottom*scale {
+		if lo, hi, ok := mathGlyphInk(tex.FaceDefault, " "+run+" ", 20*scale, true, false); !ok || lo != top*scale || hi != bottom*scale {
 			t.Errorf("%q ink at %gx = [%.2f, %.2f], %v; want [%.2f, %.2f]", run, scale, lo, hi, ok, top*scale, bottom*scale)
 		}
 	}
 	for _, text := range []string{run + "汉", "e\u0301"} {
-		if _, _, ok := mathGlyphInk(text, 20, true, false); ok {
+		if _, _, ok := mathGlyphInk(tex.FaceDefault, text, 20, true, false); ok {
 			t.Errorf("%q needs shaped metrics", text)
 		}
 	}
-	if lo, hi, ok := mathGlyphInk("  ", 20, true, false); !ok || lo != 0 || hi != 0 {
+	if lo, hi, ok := mathGlyphInk(tex.FaceDefault, "  ", 20, true, false); !ok || lo != 0 || hi != 0 {
 		t.Errorf("spaces cover no ink, got [%.2f, %.2f], %v", lo, hi, ok)
 	}
 }
 
-func assertMathGlyphAdvances(t *testing.T, faceName, symbols string) {
+func assertMathGlyphAdvances(t *testing.T, family tex.Face, faceName, symbols string) {
 	t.Helper()
 	if err := loadMathFonts(); err != nil {
 		t.Fatal(err)
@@ -103,7 +108,7 @@ func assertMathGlyphAdvances(t *testing.T, faceName, symbols string) {
 		if runtime.GOOS == "linux" {
 			want = math.Round(want)
 		}
-		got, _ := e.glyphs(string(r), size, false, false).Size()
+		got, _ := e.glyphs(family, string(r), size, false, false).Size()
 		if math.Abs(float64(got)-want) > .05 {
 			t.Errorf("%c advances %g, want %g from %s", r, got, want, faceName)
 		}

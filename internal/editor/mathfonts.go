@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/pdf"
+	"github.com/Ciao1019/ArcMD/internal/tex"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
@@ -21,7 +22,9 @@ import (
 //go:embed fonts/KaTeX_Size1-Regular.ttf fonts/KaTeX_Size2-Regular.ttf
 var mathFonts embed.FS
 
-var mathFallbackFaces = [...]string{"KaTeX_AMS-Regular", "KaTeX_Size1-Regular", "KaTeX_Size2-Regular"}
+const mathAMSFamily = "KaTeX_AMS"
+
+var mathFallbackFaces = [...]string{mathAMSFamily + "-Regular", "KaTeX_Size1-Regular", "KaTeX_Size2-Regular"}
 
 // MathFontData returns the raw TTF bytes of the embedded KaTeX faces
 // (Main Regular, Main Bold, Math Italic, and Math BoldItalic) for vector PDF
@@ -51,25 +54,28 @@ type mathInkSet struct {
 	buf   sfnt.Buffer
 }
 
-var mathInkSets = sync.OnceValue(func() *[4]mathInkSet {
+var mathInkSets = sync.OnceValue(func() *[5]mathInkSet {
 	parse := func(data []byte) *sfnt.Font {
 		face, _ := sfnt.Parse(data)
 		return face
 	}
 	r, b, i, bi := MathFontData()
 	reg, bold := parse(r), parse(b)
-	sets := &[4]mathInkSet{
+	sets := &[5]mathInkSet{
 		{faces: []*sfnt.Font{reg}}, {faces: []*sfnt.Font{bold}},
 		{faces: []*sfnt.Font{parse(i), reg}}, {faces: []*sfnt.Font{parse(bi), bold}},
 	}
 	for i := range sets {
 		sets[i].other = make(map[rune]mathInkBounds)
 	}
-	for _, name := range mathFallbackFaces {
+	for i, name := range mathFallbackFaces {
 		data, _ := mathFonts.ReadFile("fonts/" + name + ".ttf")
 		face := parse(data)
-		for i := range sets {
-			sets[i].faces = append(sets[i].faces, face)
+		for j := range sets[:4] {
+			sets[j].faces = append(sets[j].faces, face)
+		}
+		if i == 0 {
+			sets[4].faces = []*sfnt.Font{face, reg}
 		}
 	}
 	return sets
@@ -107,7 +113,7 @@ func (s *mathInkSet) loadGlyph(r rune) mathInkBounds {
 	return mathInkBounds{}
 }
 
-func mathGlyphInk(text string, size float32, italic, bold bool) (top, bottom float32, ok bool) {
+func mathGlyphInk(face tex.Face, text string, size float32, italic, bold bool) (top, bottom float32, ok bool) {
 	if text == "" {
 		return 0, 0, false
 	}
@@ -117,6 +123,9 @@ func mathGlyphInk(text string, size float32, italic, bold bool) (top, bottom flo
 	}
 	if italic {
 		index += 2
+	}
+	if face == tex.FaceAMS {
+		index = 4
 	}
 	set := &mathInkSets()[index]
 	set.mu.Lock()
@@ -159,6 +168,9 @@ func RegisterMathPDFFonts(w *pdf.Writer) {
 	for _, name := range mathFallbackFaces {
 		data, _ := mathFonts.ReadFile("fonts/" + name + ".ttf")
 		w.RegisterFontData(pdf.FontMath, false, false, data)
+		if name == mathAMSFamily+"-Regular" {
+			w.RegisterFontData(pdf.FontMathAMS, false, false, data)
+		}
 	}
 }
 

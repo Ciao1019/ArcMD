@@ -59,7 +59,7 @@ func TestHorizontalBracesAndBrackets(t *testing.T) {
 			shifted, label := labeled.Ops[3], labeled.Ops[4]
 			l, r := shifted.Points[0][0], shifted.Points[len(shifted.Points)-1][0]
 			span := path.Points[len(path.Points)-1][0] - path.Points[0][0]
-			labelW, _, _ := fixed.Text(label.Text, label.Size, false, false)
+			labelW, _, _ := fixed.Text(label.Face, label.Text, label.Size, false, false)
 			if math.Abs(float64(r-l-span)) > 0.001 || math.Abs(float64((l+r)/2-label.X-labelW/2)) > 0.001 || labeled.Ops[0].Y != 0 {
 				t.Fatalf("long label should be centered without stretching the mark or shifting the baseline: %+v", labeled)
 			}
@@ -166,7 +166,7 @@ func TestRelatedModuloCommands(t *testing.T) {
 					t.Fatalf("got %q, want %q", got, tc.want)
 				}
 				x, mark, n := b.Ops[0], b.Ops[1], b.Ops[2]
-				markW, _, _ := fixed.Text(mark.Text, mark.Size, false, false)
+				markW, _, _ := fixed.Text(mark.Face, mark.Text, mark.Size, false, false)
 				left := tc.left
 				if display && tc.left != 5 {
 					left = 18
@@ -196,11 +196,11 @@ func TestSubstackProduct(t *testing.T) {
 			}
 		}
 		prod := b.Ops[5]
-		prodWidth, _, _ := fixed.Text(prod.Text, prod.Size, false, false)
+		prodWidth, _, _ := fixed.Text(prod.Face, prod.Text, prod.Size, false, false)
 		prevBottom := float32(0)
 		for i, row := range [][]Op{b.Ops[6:9], b.Ops[9:11], b.Ops[11:14]} {
 			first, last := row[0], row[len(row)-1]
-			lastWidth, _, _ := fixed.Text(last.Text, last.Size, last.Italic, last.Bold)
+			lastWidth, _, _ := fixed.Text(last.Face, last.Text, last.Size, last.Italic, last.Bold)
 			if last.Italic {
 				lastWidth += last.Size * .04
 			}
@@ -232,7 +232,7 @@ func TestInlineSubstackStaysOnItsSideOfMathAxis(t *testing.T) {
 			t.Fatalf("%s: missing substack rows: %q", tc.scripts, got)
 		}
 		for _, op := range b.Ops[1:] {
-			_, asc, desc := fixed.Text(op.Text, op.Size, op.Italic, op.Bold)
+			_, asc, desc := fixed.Text(op.Face, op.Text, op.Size, op.Italic, op.Bold)
 			isUpper := strings.Contains("abcde", op.Text)
 			if isUpper && op.Y+desc > -size*axisHeight+.001 || !isUpper && op.Y-asc < -size*axisHeight-.001 {
 				t.Errorf("%s: row %q crosses the math axis: ink [%.2f, %.2f]", tc.scripts, op.Text, op.Y-asc, op.Y+desc)

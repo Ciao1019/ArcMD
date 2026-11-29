@@ -635,7 +635,9 @@ func (e *Editor) exportVectorFormula(
 				col = t.Danger
 			}
 			st := pdf.TextStyle{Family: pdf.FontMath, Bold: op.Bold, Italic: op.Italic}
-			if op.Italic {
+			if op.Face == tex.FaceAMS {
+				st.Family = pdf.FontMathAMS
+			} else if op.Italic {
 				st.Family = pdf.FontMathItalic
 			}
 			if op.Unicode != 0 {

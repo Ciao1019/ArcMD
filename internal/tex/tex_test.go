@@ -8,7 +8,7 @@ import (
 
 // fixed measures every rune half its size wide, reaching 0.8 of it up and
 // 0.2 down, as a monospace font would.
-var fixed = Measure{Text: func(s string, size float32, italic, bold bool) (float32, float32, float32) {
+var fixed = Measure{Text: func(_ Face, s string, size float32, italic, bold bool) (float32, float32, float32) {
 	return float32(utf8.RuneCountInString(s)) * size * 0.5, size * 0.8, size * 0.2
 }}
 
@@ -479,11 +479,11 @@ func TestStandaloneVertDelimiters(t *testing.T) {
 	}
 
 	// \lvert A \rvert emits single vertical bars; \lVert x \rVert emits double bars.
-	if got := strings.Join(texts(layout(t, `\lvert A \rvert`)), ""); got != "|A|" {
-		t.Fatalf("\\lvert A \\rvert texts = %q, want %q", got, "|A|")
+	if got := strings.Join(texts(layout(t, `\lvert A \rvert`)), ""); got != "∣A∣" {
+		t.Fatalf("\\lvert A \\rvert texts = %q, want %q", got, "∣A∣")
 	}
-	if got := strings.Join(texts(layout(t, `\lVert x \rVert`)), ""); got != "‖x‖" {
-		t.Fatalf("\\lVert x \\rVert texts = %q, want %q", got, "‖x‖")
+	if got := strings.Join(texts(layout(t, `\lVert x \rVert`)), ""); got != "∥x∥" {
+		t.Fatalf("\\lVert x \\rVert texts = %q, want %q", got, "∥x∥")
 	}
 
 	// Inside \lvert -x \rvert, '-' acts as unary sign (tighter than binary operator).
@@ -494,7 +494,7 @@ func TestStandaloneVertDelimiters(t *testing.T) {
 		if op.Text == "−" {
 			ux = op.X
 		}
-		if op.Text == "|" && ul == 0 {
+		if op.Text == "∣" && ul == 0 {
 			ul = op.X
 		}
 	}
@@ -512,13 +512,63 @@ func TestStandaloneVertDelimiters(t *testing.T) {
 	}
 }
 
+func TestVerticalDelimitersUseMathGlyphs(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`|x|`, "∣x∣"},
+		{`\vert x\vert`, "∣x∣"},
+		{`\left|x\right|`, "∣x∣"},
+		{`‖x‖`, "∥x∥"},
+		{`\|x\|`, "∥x∥"},
+		{`\Vert x\Vert`, "∥x∥"},
+		{`\left\|x\right\|`, "∥x∥"},
+		{`\left\lVert x \right\rVert`, "∥x∥"},
+		{`\big|x\big|`, "∣x∣"},
+		{`\text{|x| ‖x‖}`, "|x| ‖x‖"},
+	} {
+		if got := strings.Join(texts(layout(t, tc.src)), ""); got != tc.want {
+			t.Fatalf("%s: got %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
+
+func TestEmptySetCommandsUseSameAMSFace(t *testing.T) {
+	var textFaces, inkFaces []Face
+	m := Measure{
+		Text: func(face Face, text string, size float32, italic, bold bool) (float32, float32, float32) {
+			textFaces = append(textFaces, face)
+			return fixed.Text(face, text, size, italic, bold)
+		},
+		Ink: func(face Face, text string, size float32, italic, bold bool) (float32, float32, bool) {
+			inkFaces = append(inkFaces, face)
+			return -size / 2, 0, true
+		},
+	}
+	b, err := Layout(`\overline{\emptyset}\quad\overline{\varnothing}`, 20, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Ops) != 4 || b.Ops[0].Text != "∅" || b.Ops[2].Text != "∅" {
+		t.Fatalf("expected two empty-set glyphs and their overlines: %+v", b.Ops)
+	}
+	for _, op := range []Op{b.Ops[0], b.Ops[2]} {
+		if op.Face != FaceAMS || op.Error {
+			t.Fatalf("expected an AMS empty-set glyph: %+v", op)
+		}
+	}
+	for i, faces := range [][]Face{textFaces, inkFaces} {
+		if len(faces) != 2 || faces[0] != FaceAMS || faces[1] != FaceAMS {
+			t.Errorf("measurement %d did not use the drawn glyph faces: %v", i, faces)
+		}
+	}
+}
+
 func TestNotInOverlaysMembership(t *testing.T) {
 	m := fixed
-	m.Text = func(text string, size float32, italic, bold bool) (float32, float32, float32) {
+	m.Text = func(face Face, text string, size float32, italic, bold bool) (float32, float32, float32) {
 		if strings.ContainsRune(text, '∉') {
 			t.Fatal("notin should not request a glyph for ∉")
 		}
-		return fixed.Text(text, size, italic, bold)
+		return fixed.Text(face, text, size, italic, bold)
 	}
 	for _, bold := range []bool{false, true} {
 		parse := func(symbol string) Box {

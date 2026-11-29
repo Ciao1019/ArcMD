@@ -72,8 +72,8 @@ func TestBoldsymbolUsesEmbeddedBoldFaces(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			regular := e.glyphs(tc.text, 40, tc.italic, false)
-			bold := e.glyphs(tc.text, 40, tc.italic, true)
+			regular := e.glyphs(tex.FaceDefault, tc.text, 40, tc.italic, false)
+			bold := e.glyphs(tex.FaceDefault, tc.text, 40, tc.italic, true)
 			got, _ := bold.Size()
 			want := float64(advance) / 64
 			if runtime.GOOS == "linux" {
@@ -83,7 +83,7 @@ func TestBoldsymbolUsesEmbeddedBoldFaces(t *testing.T) {
 			if math.Abs(float64(got)-want) > .05 {
 				t.Fatalf("bold advance %g does not match embedded face %g", got, want)
 			}
-			if regular == bold || e.glyphs(tc.text, 40, tc.italic, false) != regular {
+			if regular == bold || e.glyphs(tex.FaceDefault, tc.text, 40, tc.italic, false) != regular {
 				t.Fatal("bold and regular glyphs share a cache entry")
 			}
 		})

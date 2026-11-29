@@ -232,7 +232,7 @@ func TestMathFractionsHaveVisibleClearance(t *testing.T) {
 }
 
 func TestBoxedBorderKeepsPixelWidthAtFractionalOffsets(t *testing.T) {
-	formula, err := tex.Layout(`\boxed{}`, 24, tex.Measure{Text: func(_ string, size float32, _, _ bool) (float32, float32, float32) {
+	formula, err := tex.Layout(`\boxed{}`, 24, tex.Measure{Text: func(_ tex.Face, _ string, size float32, _, _ bool) (float32, float32, float32) {
 		return size * 0.5, size * 0.8, size * 0.2
 	}})
 	if err != nil {

@@ -26,6 +26,7 @@ const (
 	FontMono
 	FontMath
 	FontMathItalic
+	FontMathAMS
 )
 
 // TextStyle controls Type 3 / Base-14 font lookup for PDF vector text.
@@ -313,7 +314,7 @@ func (fm *fontManager) candidatesFor(style TextStyle) []*faceEntry {
 		}
 	}
 	appendFamily(style.Family)
-	if style.Family == FontMathItalic {
+	if style.Family == FontMathItalic || style.Family == FontMathAMS {
 		appendFamily(FontMath)
 	}
 	// System faces scored by matching family, bold, italic, and CJK affinity.
@@ -430,7 +431,7 @@ func (fm *fontManager) base14For(style TextStyle, allocID func() int) (alias, pd
 		default:
 			pdfName = "Courier"
 		}
-	case FontSerif, FontMath, FontMathItalic:
+	case FontSerif, FontMath, FontMathItalic, FontMathAMS:
 		switch {
 		case style.Bold && (style.Italic || style.Family == FontMathItalic):
 			pdfName = "Times-BoldItalic"

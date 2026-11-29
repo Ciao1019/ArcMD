@@ -20,11 +20,11 @@ func init() {
 	for name, s := range map[string]string{
 		"Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ",
 		"Upsilon": "Υ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
-		"infty": "∞", "partial": "∂", "nabla": "∇", "emptyset": "∅", "varnothing": "∅", "forall": "∀", "exists": "∃",
+		"infty": "∞", "partial": "∂", "nabla": "∇", "forall": "∀", "exists": "∃",
 		"nexists": "∄", "neg": "¬", "lnot": "¬", "ldots": "…", "cdots": "⋯", "vdots": "⋮", "ddots": "⋱", "dots": "…",
 		"prime": "′", "angle": "∠", "degree": "°", "hbar": "ℏ", "ell": "ℓ", "Re": "ℜ", "Im": "ℑ", "aleph": "ℵ",
 		"top": "⊤", "bot": "⊥", "triangle": "△", "square": "□", "checkmark": "✓", "star": "⋆", "dagger": "†",
-		"#": "#", "$": "$", "%": "%", "_": "_", "&": "&", "|": "‖", "vert": "|", "Vert": "‖",
+		"#": "#", "$": "$", "%": "%", "_": "_", "&": "&", "|": "∥", "vert": "∣", "Vert": "∥",
 	} {
 		symbols[name] = symbol{"ord", s, false}
 	}
@@ -55,10 +55,10 @@ func init() {
 	} {
 		symbols[name] = symbol{"rel", s, false}
 	}
-	for name, s := range map[string]string{"{": "{", "lbrace": "{", "langle": "⟨", "lfloor": "⌊", "lceil": "⌈", "lvert": "|", "lVert": "‖"} {
+	for name, s := range map[string]string{"{": "{", "lbrace": "{", "langle": "⟨", "lfloor": "⌊", "lceil": "⌈", "lvert": "∣", "lVert": "∥"} {
 		symbols[name] = symbol{"open", s, false}
 	}
-	for name, s := range map[string]string{"}": "}", "rbrace": "}", "rangle": "⟩", "rfloor": "⌋", "rceil": "⌉", "rvert": "|", "rVert": "‖"} {
+	for name, s := range map[string]string{"}": "}", "rbrace": "}", "rangle": "⟩", "rfloor": "⌋", "rceil": "⌉", "rvert": "∣", "rVert": "∥"} {
 		symbols[name] = symbol{"close", s, false}
 	}
 }

@@ -10,7 +10,7 @@ func (l *layouter) delimiter(d string, ext, size float32, left bool) Box {
 	}
 	h := 2 * ext
 	w := min(size*0.54, size*0.28+ext*0.10)
-	if d == "|" {
+	if d == "∣" {
 		w = size * 0.26
 	}
 	stem := size * 0.068
@@ -117,9 +117,9 @@ func (l *layouter) delimiter(d string, ext, size float32, left bool) Box {
 		add(PathLine, middle+stem, ext)
 		add(PathLine, tip, 0)
 		closePath()
-	case "|":
+	case "∣":
 		rect((w-stem)/2, (w+stem)/2)
-	case "‖":
+	case "∥":
 		first, second := (w-stem)/2-size*0.08, (w-stem)/2+size*0.08
 		rect(first, first+stem)
 		rect(second, second+stem)

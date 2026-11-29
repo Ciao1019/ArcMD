@@ -18,9 +18,17 @@ import (
 
 // Measure supplies advance and line metrics, plus optional ink bounds for accents.
 type Measure struct {
-	Text func(text string, size float32, italic, bold bool) (w, ascent, descent float32)
-	Ink  func(text string, size float32, italic, bold bool) (top, bottom float32, ok bool)
+	Text func(face Face, text string, size float32, italic, bold bool) (w, ascent, descent float32)
+	Ink  func(face Face, text string, size float32, italic, bold bool) (top, bottom float32, ok bool)
 }
+
+// Face selects a specific family instead of the default math font cascade.
+type Face uint8
+
+const (
+	FaceDefault Face = iota
+	FaceAMS
+)
 
 // Op is one thing a formula draws, in DIPs from the origin of its box, the
 // left end of its baseline, y growing downwards.
@@ -33,6 +41,7 @@ type Op struct {
 	Text string
 	// Unicode overrides a glyph's extracted text when the visible symbol is composed.
 	Unicode rune
+	Face    Face
 	Size    float32
 	Italic  bool
 	Bold    bool
@@ -120,6 +129,7 @@ type node struct {
 	text string
 	// italic is a variable's style.
 	italic bool
+	face   Face
 	// args holds the math lists in a command's arguments or a substack's rows.
 	args [][]*node
 	sup  []*node
@@ -133,6 +143,7 @@ type node struct {
 	rows    [][][]*node
 	rowGaps []float32
 	env     string
+	array   *arrayFormat
 	// open and close are a delimited list's delimiters; space a space's
 	// width in em.
 	open, close string
@@ -475,17 +486,27 @@ func (p *parser) delimiter() (string, error) {
 	if r == '.' {
 		return "", nil
 	}
-	return string(r), nil
+	return mathChar(r), nil
 }
 
 var delimiters = map[string]string{
-	"{": "{", "}": "}", "|": "‖", "langle": "⟨", "rangle": "⟩", "lfloor": "⌊", "rfloor": "⌋",
-	"lceil": "⌈", "rceil": "⌉", "vert": "|", "Vert": "‖", "lbrace": "{", "rbrace": "}",
-	"lvert": "|", "rvert": "|", "lVert": "‖", "rVert": "‖",
+	"{": "{", "}": "}", "|": "∥", "langle": "⟨", "rangle": "⟩", "lfloor": "⌊", "rfloor": "⌋",
+	"lceil": "⌈", "rceil": "⌉", "vert": "∣", "Vert": "∥", "lbrace": "{", "rbrace": "}",
+	"lvert": "∣", "rvert": "∣", "lVert": "∥", "rVert": "∥",
+}
+
+func mathChar(r rune) string {
+	switch r {
+	case '|':
+		return "∣"
+	case '‖':
+		return "∥"
+	}
+	return string(r)
 }
 
 func charNode(r rune) *node {
-	s := string(r)
+	s := mathChar(r)
 	switch {
 	case unicode.IsLetter(r) && r < 0x2000:
 		return &node{kind: "ord", text: s, italic: r < 0x370 || r >= 0x3b1 && r <= 0x3c9}
@@ -611,6 +632,8 @@ func (p *parser) commandNode(name string) (*node, error) {
 			return nil, err
 		}
 		return &node{kind: "sqrt", args: [][]*node{radicand, index}}, nil
+	case "emptyset", "varnothing":
+		return &node{kind: "ord", text: "∅", face: FaceAMS}, nil
 	case "text", "textrm", "mathrm", "operatorname", "textit", "mbox", "mathbf", "textbf", "mathit", "mathsf", "mathtt", "mathcal", "mathbb":
 		raw, err := p.rawArgument()
 		if err != nil {
@@ -694,8 +717,14 @@ func (p *parser) commandNode(name string) (*node, error) {
 		if err != nil {
 			return nil, err
 		}
+		var array *arrayFormat
 		if env == "array" {
-			if _, err := p.rawArgument(); err != nil {
+			spec, err := p.rawArgument()
+			if err != nil {
+				return nil, err
+			}
+			array, err = parseArrayFormat(spec)
+			if err != nil {
 				return nil, err
 			}
 		}
@@ -703,11 +732,17 @@ func (p *parser) commandNode(name string) (*node, error) {
 		var rowGaps []float32
 		var row [][]*node
 		for {
+			if array != nil && len(row) == 0 {
+				array.horizontal = append(array.horizontal, p.arrayRowRules())
+			}
 			cell, end, err := p.list()
 			if err != nil {
 				return nil, err
 			}
 			row = append(row, cell)
+			if array != nil && len(row) > len(array.align) {
+				return nil, errors.New("tex: too many cells in array row")
+			}
 			if end == "&" {
 				continue
 			}
@@ -732,7 +767,7 @@ func (p *parser) commandNode(name string) (*node, error) {
 			rows = rows[:len(rows)-1]
 			rowGaps = rowGaps[:len(rows)]
 		}
-		return &node{kind: "matrix", env: env, rows: rows, rowGaps: rowGaps}, nil
+		return &node{kind: "matrix", env: env, rows: rows, rowGaps: rowGaps, array: array}, nil
 	}
 	return &node{kind: "error", text: `\` + name}, nil
 }

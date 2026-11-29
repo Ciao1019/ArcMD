@@ -79,13 +79,13 @@ func (e *Editor) exitDisplayMath() bool {
 }
 
 // glyphs shapes a piece of a formula's text, kept for drawing.
-func (e *Editor) glyphs(text string, size float32, italic, bold bool) *ui.TextLayout {
+func (e *Editor) glyphs(face tex.Face, text string, size float32, italic, bold bool) *ui.TextLayout {
 	// A registration failure still leaves the system serif fallbacks usable.
 	_ = loadMathFonts()
 	if size > 0 {
 		size = float32(math.Round(float64(size)*20)) / 20
 	}
-	key := fmt.Sprintf("%s|%g|%v|%v", text, size, italic, bold)
+	key := fmt.Sprintf("%d|%s|%g|%v|%v", face, text, size, italic, bold)
 	if l, ok := e.mathGlyphs[key]; ok {
 		return l
 	}
@@ -93,7 +93,9 @@ func (e *Editor) glyphs(text string, size float32, italic, bold bool) *ui.TextLa
 		e.mathGlyphs = map[string]*ui.TextLayout{}
 	}
 	family := mathFont
-	if italic {
+	if face == tex.FaceAMS {
+		family = mathAMSFamily + ", " + family
+	} else if italic {
 		family = "KaTeX_Math, " + family
 	}
 	weight := 400
@@ -105,8 +107,8 @@ func (e *Editor) glyphs(text string, size float32, italic, bold bool) *ui.TextLa
 	return l
 }
 
-func (e *Editor) measureMath(text string, size float32, italic, bold bool) (w, ascent, descent float32) {
-	l := e.glyphs(text, size, italic, bold)
+func (e *Editor) measureMath(face tex.Face, text string, size float32, italic, bold bool) (w, ascent, descent float32) {
+	l := e.glyphs(face, text, size, italic, bold)
 	w, h := l.Size()
 	if lines := l.Lines(); len(lines) > 0 {
 		return w, lines[0].Ascent, lines[0].Descent
@@ -289,7 +291,7 @@ func (e *Editor) paintFormulaScaled(p *ui.Painter, box tex.Box, x, y, scale floa
 	for _, op := range box.Ops {
 		switch op.Kind {
 		case "text":
-			l := e.glyphs(op.Text, max(4, op.Size*scale), op.Italic, op.Bold)
+			l := e.glyphs(op.Face, op.Text, max(4, op.Size*scale), op.Italic, op.Bold)
 			baseline := float32(0)
 			if lines := l.Lines(); len(lines) > 0 {
 				baseline = lines[0].Baseline

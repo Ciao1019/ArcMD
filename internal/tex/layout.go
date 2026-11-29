@@ -42,15 +42,20 @@ func (b *Box) place(c Box, x, y float32) {
 }
 
 func (l *layouter) text(s string, size float32, italic, bad bool) Box {
+	return l.textIn(s, size, italic, bad, FaceDefault)
+}
+
+func (l *layouter) textIn(s string, size float32, italic, bad bool, face Face) Box {
 	if s == "" {
 		return Box{}
 	}
-	w, a, d := l.m.Text(s, size, italic, l.bold)
+	bold := l.bold && face != FaceAMS
+	w, a, d := l.m.Text(face, s, size, italic, bold)
 	if italic {
 		// Room for the slant of the last letter.
 		w += size * 0.04
 	}
-	return Box{W: w, Ascent: a, Descent: d, Ops: []Op{{Kind: "text", Text: s, Size: size, Italic: italic, Bold: l.bold, Error: bad}}}
+	return Box{W: w, Ascent: a, Descent: d, Ops: []Op{{Kind: "text", Text: s, Size: size, Italic: italic, Bold: bold, Error: bad, Face: face}}}
 }
 
 func smaller(size, scale float32) float32 { return max(minSize, size*scale) }
@@ -155,7 +160,7 @@ func (l *layouter) placeAtoms(atoms []Box, classes []string, size float32) Box {
 	}
 	if len(atoms) == 0 {
 		// An empty list keeps the height of a line, as "{}" does.
-		_, a, d := l.m.Text("x", size, false, l.bold)
+		_, a, d := l.m.Text(FaceDefault, "x", size, false, l.bold)
 		out.Ascent, out.Descent = a*0.6, d*0.2
 	}
 	return out
@@ -268,10 +273,10 @@ func (l *layouter) atom(n *node, size float32, display bool) Box {
 		case "∉":
 			base = l.notIn(size)
 		case "":
-			_, a, d := l.m.Text("x", size, false, l.bold)
+			_, a, d := l.m.Text(FaceDefault, "x", size, false, l.bold)
 			base = Box{Ascent: a * .6, Descent: d * .2}
 		default:
-			base = l.text(n.text, size, n.italic, false)
+			base = l.textIn(n.text, size, n.italic, false, n.face)
 		}
 	case "error":
 		base = l.text(n.text, size, false, true)
@@ -610,7 +615,7 @@ func (l *layouter) bigOperator(s string, size float32, display bool) Box {
 			gs = size * 1.9
 		}
 	}
-	w, a, d := l.m.Text(s, gs, false, l.bold)
+	w, a, d := l.m.Text(FaceDefault, s, gs, false, l.bold)
 	axis := size * axisHeight
 	// The glyph's ink is about its em box's middle 80%, centered there.
 	dy := -axis - (d-a)/2 - gs*0.08
@@ -619,11 +624,11 @@ func (l *layouter) bigOperator(s string, size float32, display bool) Box {
 
 func (l *layouter) textInk(op Op) (top, bottom float32) {
 	if l.m.Ink != nil {
-		if top, bottom, ok := l.m.Ink(op.Text, op.Size, op.Italic, op.Bold); ok {
+		if top, bottom, ok := l.m.Ink(op.Face, op.Text, op.Size, op.Italic, op.Bold); ok {
 			return top, bottom
 		}
 	}
-	_, ascent, descent := l.m.Text(op.Text, op.Size, op.Italic, op.Bold)
+	_, ascent, descent := l.m.Text(op.Face, op.Text, op.Size, op.Italic, op.Bold)
 	return -ascent, descent
 }
 
@@ -872,6 +877,9 @@ func (l *layouter) matrixWithWidth(n *node, size, lineWidth float32, display boo
 		}
 		cols = max(cols, len(row))
 	}
+	if n.array != nil {
+		cols = len(n.array.align)
+	}
 	widths := make([]float32, cols)
 	for _, row := range rows {
 		for j, b := range row {
@@ -900,6 +908,12 @@ func (l *layouter) matrixWithWidth(n *node, size, lineWidth float32, display boo
 	for _, w := range widths {
 		gridW += w
 	}
+	var colStarts, verticalRules []float32
+	th := max(1, size*0.04)
+	if n.array != nil {
+		gridW, colStarts, verticalRules = n.array.columns(widths, size, th)
+		align = func(j int) alignment { return n.array.align[j] }
+	}
 	totalW, gridX := gridW, float32(0)
 	canFlushTags := anyTag && n.env != "pmatrix" && n.env != "bmatrix" && n.env != "Bmatrix" && n.env != "vmatrix" && n.env != "Vmatrix" && n.env != "cases"
 	if anyTag {
@@ -917,6 +931,7 @@ func (l *layouter) matrixWithWidth(n *node, size, lineWidth float32, display boo
 	}
 	out := Box{}
 	y := float32(0)
+	var gridTop float32
 	for i, row := range rows {
 		a, d := size*0.7, size*0.25
 		for _, b := range row {
@@ -931,10 +946,27 @@ func (l *layouter) matrixWithWidth(n *node, size, lineWidth float32, display boo
 			if i-1 < len(n.rowGaps) {
 				extra = n.rowGaps[i-1] * size
 			}
-			y += max(0, a+size*0.25+extra)
+			rowGap := size*0.25 + extra
+			if n.array != nil {
+				if count := n.array.rowRules(i); count > 0 {
+					rowGap = max(rowGap, arrayRuleBand(count, th)+size*0.16)
+					out.arrayHorizontalRules(count, y+rowGap/2, gridX, gridW, th)
+				}
+			}
+			y += max(0, a+rowGap)
+		} else if n.array != nil {
+			gridTop = -a
+			if count := n.array.rowRules(0); count > 0 {
+				band := arrayRuleBand(count, th)
+				gridTop -= band + size*0.12
+				out.arrayHorizontalRules(count, gridTop+band/2, gridX, gridW, th)
+			}
 		}
 		x := gridX
 		for j, b := range row {
+			if colStarts != nil {
+				x = gridX + colStarts[j]
+			}
 			cx := x
 			switch align(j) {
 			case alignCenter:
@@ -951,6 +983,18 @@ func (l *layouter) matrixWithWidth(n *node, size, lineWidth float32, display boo
 		}
 		y += d
 	}
+	if n.array != nil {
+		if count := n.array.rowRules(len(rows)); count > 0 {
+			band := arrayRuleBand(count, th)
+			y += size * 0.12
+			out.arrayHorizontalRules(count, y+band/2, gridX, gridW, th)
+			y += band
+		}
+		for _, x := range verticalRules {
+			out.Ops = append(out.Ops, Op{Kind: "rule", X: gridX + x, Y: gridTop, W: th, H: y - gridTop})
+		}
+		out.Ascent, out.Descent = max(out.Ascent, -gridTop), max(out.Descent, y)
+	}
 	out.W = totalW
 	// Center the rows on the math axis.
 	shift := (out.Descent-out.Ascent)/2 + size*axisHeight
@@ -965,9 +1009,9 @@ func (l *layouter) matrixWithWidth(n *node, size, lineWidth float32, display boo
 	case "Bmatrix":
 		return l.delimited(centered, "{", "}", size)
 	case "vmatrix":
-		return l.delimited(centered, "|", "|", size)
+		return l.delimited(centered, "∣", "∣", size)
 	case "Vmatrix":
-		return l.delimited(centered, "‖", "‖", size)
+		return l.delimited(centered, "∥", "∥", size)
 	case "cases":
 		return l.delimited(centered, "{", "", size)
 	}
