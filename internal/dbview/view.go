@@ -122,7 +122,7 @@ func renderDatabaseHeader(c *ui.Context, st *State, db *database.Database, view 
 		}
 
 		if st.EditingTitle && !opts.ReadOnly {
-			in := ui.TextInput(c.Key("db-title-in"), &st.TitleDraft).
+			in := dbTextInput(c.Key("db-title-in"), &st.TitleDraft).
 				FontSize(19).FontWeight(700).TextColor(pal.Text).
 				Grow(1).MinWidth(120).Height(34).Padding(2, 8).Radius(7).
 				Background(pal.Surface).Border(1, pal.Accent).AutoFocus().Label(i18n.T("数据库名称"))
@@ -266,16 +266,17 @@ func renderViewToolbar(c *ui.Context, st *State, db *database.Database, view dat
 						renaming := st.RenameViewID == vc.ID
 
 						if renaming {
-							in := ui.TextInput(c.Key("vren:"+vc.ID), &st.RenameViewText).
-								Width(120).Height(28).Padding(2, 8).Radius(6).
+							in, menuOpen := dbTextInputMenu(c.Key("vren:"+vc.ID), &st.RenameViewText)
+							in.Width(120).Height(28).Padding(2, 8).Radius(6).
 								Background(pal.Surface).Border(1, pal.Accent).TextColor(pal.Text).AutoFocus().Label(i18n.T("视图名称"))
 							if st.RenameViewPending {
 								in.Focus()
 								st.RenameViewPending = false
 							}
-							if in.Shortcut(0, ui.KeyEscape) {
+							focused := in.Focused() || menuOpen
+							if !menuOpen && in.Shortcut(0, ui.KeyEscape) {
 								st.RenameViewID = ""
-							} else if in.Submitted() || (!in.Focused() && !st.RenameViewPending) {
+							} else if (!menuOpen && in.Submitted()) || (!focused && !st.RenameViewPending) {
 								next := strings.TrimSpace(st.RenameViewText)
 								st.RenameViewID = ""
 								if next != "" && next != vc.Name {
@@ -325,30 +326,33 @@ func renderViewToolbar(c *ui.Context, st *State, db *database.Database, view dat
 							}
 						}
 						isPrimary := db.IsPrimaryView(vc.ID)
-						tab.ContextMenu(func(m *ui.Menu) {
+						tab.PopoverMenu(func(m *ui.Menu) {
 							if !opts.ReadOnly {
-								if m.Item(i18n.T("重命名视图…")).Chosen() {
+								if dbMenuItem(m, iconViewForm, i18n.T("重命名视图…")).Chosen() {
 									st.RenameViewID = vc.ID
 									st.RenameViewText = vc.Name
 									st.RenameViewPending = true
 								}
-								if m.Item(i18n.T("复制视图")).Chosen() {
+								if dbMenuItem(m, iconLayers, i18n.T("复制视图")).Chosen() {
 									if _, err := st.Store.DuplicateView(vc.ID); err == nil && opts.OnChanged != nil {
 										opts.OnChanged(nil)
 									}
 								}
-								m.Submenu(i18n.T("默认打开方式"), func(sub *ui.Menu) {
+								dbSubmenuItem(m, iconPanelRight, i18n.T("默认打开方式"), func(sub *ui.Menu) {
 									curMode := vc.OpenMode
 									if curMode == "" {
 										curMode = OpenSidePeek
 									}
-									for _, om := range []struct{ id, label string }{
-										{OpenSidePeek, i18n.T("侧边预览")},
-										{OpenCenterPeek, i18n.T("居中弹窗")},
-										{OpenFullPage, i18n.T("整页打开")},
+									for _, om := range []struct {
+										id, label string
+										icon      *ui.SVG
+									}{
+										{OpenSidePeek, i18n.T("侧边预览"), iconPanelRight},
+										{OpenCenterPeek, i18n.T("居中弹窗"), iconLayout},
+										{OpenFullPage, i18n.T("整页打开"), iconFileDoc},
 									} {
 										mode := om
-										if sub.Item(mode.label).Checked(curMode == mode.id).Chosen() {
+										if dbMenuItem(sub, mode.icon, mode.label).Checked(curMode == mode.id).Chosen() {
 											updated := vc.Clone()
 											updated.OpenMode = mode.id
 											saveViewAndNotify(st, updated, opts)
@@ -357,14 +361,14 @@ func renderViewToolbar(c *ui.Context, st *State, db *database.Database, view dat
 								})
 								if len(db.Views) > 1 && !isPrimary {
 									m.Separator()
-									if m.Item(i18n.T("删除视图")).Chosen() {
+									if dbDangerMenuItem(m, iconTrash, i18n.T("删除视图")).Chosen() {
 										if err := st.Store.DeleteView(vc.ID); err == nil && opts.OnChanged != nil {
 											opts.OnChanged(nil)
 										}
 									}
 								}
 							}
-						})
+						}, dbGlassMenuOptions(c))
 					}
 
 					if !opts.ReadOnly {
@@ -548,7 +552,7 @@ func renderBulkActionBar(c *ui.Context, st *State, db *database.Database, res *d
 							}
 						}
 					}
-				})
+				}, dbGlassMenuBtnOptions(c))
 				break
 			}
 		}

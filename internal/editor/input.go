@@ -320,9 +320,7 @@ func (e *Editor) command(command string, read func() string, write func(string))
 			return true
 		}
 		startID := e.Engine.LeafAt(e.Caret).Block.ID
-		e.UnmarkText()
-		e.clearBlocks()
-		e.Buffer.ReplaceText(nil, read())
+		e.pastePlainSelection(read)
 		e.dismissInlineMenusOnPaste(startID)
 	case "undo":
 		e.Undo()

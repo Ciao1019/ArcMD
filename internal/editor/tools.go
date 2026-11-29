@@ -114,9 +114,9 @@ func (e *Editor) Corner(c *ui.Context) {
 // block offers. What the selection bar or a shortcut already does (bold
 // and the other marks, undo and redo) is not repeated here.
 func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
-	toolButton(c, "more", iconFormat, i18n.T("更多格式"), false).Menu(func(m *ui.Menu) {
+	toolButton(c, "more", iconFormat, i18n.T("更多格式"), false).PopoverMenuButton(func(m *ui.Menu) {
 		style := e.Engine.CurrentStyle()
-		m.Submenu(i18n.T("文字"), func(sub *ui.Menu) {
+		GlassSubmenuItem(m, iconType, i18n.T("文字"), func(sub *ui.Menu) {
 			if sub.Item(i18n.T("上标")).Checked(style.Script == "sup").Chosen() {
 				e.SetScript("sup")
 			}
@@ -127,7 +127,7 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 				e.Wrap("<kbd>")
 			}
 		})
-		m.Submenu(i18n.T("手绘标注"), func(sub *ui.Menu) {
+		GlassSubmenuItem(m, iconPencil, i18n.T("手绘标注"), func(sub *ui.Menu) {
 			for _, name := range document.Annotations {
 				if sub.Item(i18n.T(AnnotationNames[name])).Checked(style.Annotation == name).Chosen() {
 					e.Annotate(name, style.AnnotationColor)
@@ -138,7 +138,7 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 				e.Annotate("", "")
 			}
 		})
-		m.Submenu(i18n.T("段落"), func(sub *ui.Menu) {
+		GlassSubmenuItem(m, iconParagraph, i18n.T("段落"), func(sub *ui.Menu) {
 			for _, a := range []struct{ name, value string }{{i18n.T("左对齐"), "left"}, {i18n.T("居中"), "center"}, {i18n.T("右对齐"), "right"}} {
 				on := leaf.Block.Align == a.value || a.value == "left" && leaf.Block.Align == ""
 				if sub.Item(a.name).Radio(on).Chosen() {
@@ -147,11 +147,15 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 				}
 			}
 			sub.Separator()
-			menuAction(sub, i18n.T("增加缩进"), func() { e.Engine.Indent(1) })
-			menuAction(sub, i18n.T("减少缩进"), func() { e.Engine.Indent(-1) })
+			if GlassMenuItem(sub, iconIndent, i18n.T("增加缩进")).Chosen() {
+				e.Engine.Indent(1)
+			}
+			if GlassMenuItem(sub, iconOutdent, i18n.T("减少缩进")).Chosen() {
+				e.Engine.Indent(-1)
+			}
 			if document.AllowsBlockBackground(leaf.Block.Kind) {
 				sub.Separator()
-				sub.Submenu(i18n.T("背景颜色"), func(bg *ui.Menu) {
+				GlassSubmenuItem(sub, iconPalette, i18n.T("背景颜色"), func(bg *ui.Menu) {
 					for _, name := range append([]string{""}, document.TextHighlights...) {
 						label := i18n.T("无")
 						if name != "" {
@@ -165,19 +169,32 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 				})
 			}
 		})
-		m.Submenu(i18n.T("插入"), func(sub *ui.Menu) {
-			menuAction(sub, i18n.T("行内公式"), e.InsertInlineMath)
-			menuAction(sub, i18n.T("流程图"), e.InsertMermaidFlowchart)
-			menuAction(sub, i18n.T("时序图"), e.InsertMermaidSequence)
-			menuAction(sub, i18n.T("状态图"), e.InsertMermaidState)
-			menuAction(sub, i18n.T("脚注"), func() { e.InsertFootnote(); e.RequestFocus, e.reveal = true, true })
+		GlassSubmenuItem(m, iconPlus, i18n.T("插入"), func(sub *ui.Menu) {
+			if GlassMenuItem(sub, iconSigma, i18n.T("行内公式")).Chosen() {
+				e.InsertInlineMath()
+			}
+			if GlassMenuItem(sub, iconWorkflow, i18n.T("流程图")).Chosen() {
+				e.InsertMermaidFlowchart()
+			}
+			if GlassMenuItem(sub, iconSequence, i18n.T("时序图")).Chosen() {
+				e.InsertMermaidSequence()
+			}
+			if GlassMenuItem(sub, iconState, i18n.T("状态图")).Chosen() {
+				e.InsertMermaidState()
+			}
+			if GlassMenuItem(sub, iconBookmark, i18n.T("脚注")).Chosen() {
+				e.InsertFootnote()
+				e.RequestFocus, e.reveal = true, true
+			}
 			sub.Separator()
-			menuAction(sub, i18n.T("跳转脚注 / 返回正文"), func() { e.FollowFootnote() })
+			if GlassMenuItem(sub, iconArrowDown, i18n.T("跳转脚注 / 返回正文")).Chosen() {
+				e.FollowFootnote()
+			}
 		})
 		switch leaf.Block.Kind {
 		case "callout":
 			m.Separator()
-			m.Submenu(i18n.T("高亮块颜色"), func(sub *ui.Menu) {
+			GlassSubmenuItem(m, iconPalette, i18n.T("高亮块颜色"), func(sub *ui.Menu) {
 				for _, tone := range document.CalloutColors {
 					if sub.Item(CalloutName(tone)).Radio(leaf.Block.Color == tone).Chosen() {
 						e.Engine.SetColor(leaf.Block.ID, tone)
@@ -189,18 +206,20 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 			if !isWhiteboardBlock(leaf.Block) {
 				m.Separator()
 				if !isMermaidBlock(leaf.Block) {
-					if m.Item(i18n.T("自动换行")).Checked(!e.isCodeNoWrap(leaf.Block)).Chosen() {
+					if GlassMenuItem(m, iconWrapText, i18n.T("自动换行")).Checked(!e.isCodeNoWrap(leaf.Block)).Chosen() {
 						e.ToggleCodeWrap(leaf.Block.ID)
 						e.RequestFocus = true
 					}
 				}
-				menuAction(m, i18n.T("复制代码"), func() { e.copyBlock(leaf.Block.ID) })
+				if GlassMenuItem(m, iconCopy, i18n.T("复制代码")).Chosen() {
+					e.copyBlock(leaf.Block.ID)
+				}
 			}
 		case "cell":
 			m.Separator()
-			m.Submenu(i18n.T("表格"), func(sub *ui.Menu) {
+			GlassSubmenuItem(m, iconTable, i18n.T("表格"), func(sub *ui.Menu) {
 				if table, row, col, ok := e.Doc.CellAt(leaf.Block.ID); ok {
-					sub.Submenu(i18n.T("单元格背景颜色"), func(fill *ui.Menu) {
+					GlassSubmenuItem(sub, iconPaintBucket, i18n.T("单元格背景颜色"), func(fill *ui.Menu) {
 						for _, name := range append([]string{""}, document.TextHighlights...) {
 							label := i18n.T("无")
 							if name != "" {
@@ -212,21 +231,33 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 						}
 					})
 					if cols, rows := document.Span(leaf.Block); cols > 1 || rows > 1 {
-						menuAction(sub, i18n.T("拆分单元格"), func() { e.Engine.SplitCell(leaf.Block.ID) })
+						if GlassMenuItem(sub, iconSplit, i18n.T("拆分单元格")).Chosen() {
+							e.Engine.SplitCell(leaf.Block.ID)
+						}
 					}
 					sub.Separator()
 				}
-				menuAction(sub, i18n.T("增加一行"), func() { e.Engine.ResizeTable(true, 1) })
-				menuAction(sub, i18n.T("增加一列"), func() { e.Engine.ResizeTable(false, 1) })
-				menuAction(sub, i18n.T("删除末行"), func() { e.Engine.ResizeTable(true, -1) })
-				menuAction(sub, i18n.T("删除末列"), func() { e.Engine.ResizeTable(false, -1) })
+				if GlassMenuItem(sub, iconInsertBelow, i18n.T("增加一行")).Chosen() {
+					e.Engine.ResizeTable(true, 1)
+				}
+				if GlassMenuItem(sub, iconInsertRight, i18n.T("增加一列")).Chosen() {
+					e.Engine.ResizeTable(false, 1)
+				}
+				if GlassDangerMenuItem(sub, iconTrash, i18n.T("删除末行")).Chosen() {
+					e.Engine.ResizeTable(true, -1)
+				}
+				if GlassDangerMenuItem(sub, iconTrash, i18n.T("删除末列")).Chosen() {
+					e.Engine.ResizeTable(false, -1)
+				}
 			})
 		}
 		if e.onCustomizeToolbar != nil {
 			m.Separator()
-			menuAction(m, i18n.T("自定义工具栏…"), e.onCustomizeToolbar)
+			if GlassMenuItem(m, iconFormat, i18n.T("自定义工具栏…")).Chosen() {
+				e.onCustomizeToolbar()
+			}
 		}
-	})
+	}, GlassPopoverMenuButtonOptions(c.Theme(), e.page, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd}))
 }
 
 // calloutEmoji are the icons a callout can take.
@@ -753,39 +784,39 @@ func (e *Editor) wordButton(c *ui.Context) {
 			}
 		})
 	})
-	b.Menu(func(m *ui.Menu) {
+	b.PopoverMenuButton(func(m *ui.Menu) {
 		e.sync()
-		m.Item(fmt.Sprintf(i18n.T("约 %d 分钟读完"), e.readingMinutes())).Disabled(true)
+		GlassMenuItem(m, iconClock, fmt.Sprintf(i18n.T("约 %d 分钟读完"), e.readingMinutes())).Disabled(true)
 		if goal > 0 {
 			left := goal - words
 			if left > 0 {
-				m.Item(fmt.Sprintf(i18n.T("距离目标还差 %d 字"), left)).Disabled(true)
+				GlassMenuItem(m, iconTarget, fmt.Sprintf(i18n.T("距离目标还差 %d 字"), left)).Disabled(true)
 			} else {
-				m.Item(i18n.T("已达成字数目标 🎉")).Disabled(true)
+				GlassMenuItem(m, iconCheck, i18n.T("已达成字数目标 🎉")).Disabled(true)
 			}
 		}
 		if e.ReadOnly {
 			return
 		}
 		m.Separator()
-		m.Submenu(i18n.T("字数目标"), func(sub *ui.Menu) {
+		GlassSubmenuItem(m, iconTarget, i18n.T("字数目标"), func(sub *ui.Menu) {
 			for _, n := range goalPresets {
-				if sub.Item(fmt.Sprintf(i18n.T("%d 字"), n)).Checked(goal == n).Chosen() {
+				if GlassMenuItem(sub, nil, fmt.Sprintf(i18n.T("%d 字"), n)).Checked(goal == n).Chosen() {
 					e.Engine.SetGoal(n)
 				}
 			}
 			sub.Separator()
-			if sub.Item(i18n.T("自定义…")).Chosen() {
+			if GlassMenuItem(sub, iconPencil, i18n.T("自定义…")).Chosen() {
 				e.goalEditing, e.goalText = true, ""
 				if goal > 0 {
 					e.goalText = fmt.Sprint(goal)
 				}
 			}
-			if sub.Item(i18n.T("移除目标")).Disabled(goal == 0).Chosen() {
+			if GlassMenuItem(sub, iconClose, i18n.T("移除目标")).Disabled(goal == 0).Chosen() {
 				e.Engine.SetGoal(0)
 			}
 		})
-	})
+	}, GlassPopoverMenuButtonOptions(c.Theme(), e.page, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd}))
 	if e.goalEditing {
 		e.goalPopover(c, b)
 	}
@@ -803,7 +834,7 @@ func (e *Editor) goalPopover(c *ui.Context, anchor ui.Element) {
 		panel := ui.Column(c.Key("goal-popover")).Absolute().Left(max(8, min(r.X+r.W-220, windowW-228))).Top(r.Y + r.H + 6).Width(220).Padding(12).Gap(8)
 		e.popover(c, panel).Children(func() {
 			ui.Text(c, i18n.T("字数目标")).FontSize(12).TextColor(e.page.Caption)
-			in := ui.TextInput(c.Key("goal-input"), &e.goalText).Placeholder(i18n.T("例如 1500")).AutoFocus().Label(i18n.T("字数目标"))
+			in := e.textInput(c.Key("goal-input"), &e.goalText).Placeholder(i18n.T("例如 1500")).AutoFocus().Label(i18n.T("字数目标"))
 			set := func() {
 				n, err := strconv.Atoi(strings.TrimSpace(e.goalText))
 				if err == nil && n >= 0 && n <= 1000000 {

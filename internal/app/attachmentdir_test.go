@@ -40,6 +40,7 @@ func TestAttachmentsFolderInSpaceMenu(t *testing.T) {
 	if !slices.Contains(tt.Menu(), "附件目录") {
 		t.Fatalf("space menu has no attachments folder: %q", tt.Menu())
 	}
+	tt.Key(0, ui.KeyEscape)
 	// Choosing the default folder resets a folder chosen before.
 	testAttachmentFolder(t, a, "附件")
 	if saved, err := a.store.Load(); err != nil || saved.Get(sp.ID).AttachmentsDir != "附件" {

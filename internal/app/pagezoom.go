@@ -111,6 +111,6 @@ func (a *App) pageZoomButton(c *ui.Context, d *document) ui.Element {
 	b.Children(func() {
 		ui.Text(c, fmt.Sprintf("%d%%", pct)).FontSize(12).FontWeight(500).TextColor(t.Text).NoWrap()
 	})
-	b.PopoverMenuButton(a.pageZoomMenu)
+	a.menuButton(c, b, a.pageZoomMenu)
 	return b
 }

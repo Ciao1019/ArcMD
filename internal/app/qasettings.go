@@ -39,7 +39,7 @@ func (a *App) settingsAI(c *ui.Context) {
 	settingsGroup(c, "ai", func() {
 		row("address", "Base URL", i18n.T("模型服务的 API 根地址"), func() {
 			before := ai.BaseURL
-			ui.TextInput(c.Key("field"), &ai.BaseURL).Grow(1).MinWidth(0).Placeholder("https://api.example.com/v1").Label(i18n.T("服务地址"))
+			a.textInput(c.Key("field"), &ai.BaseURL).Grow(1).MinWidth(0).Placeholder("https://api.example.com/v1").Label(i18n.T("服务地址"))
 			if ai.BaseURL != before {
 				ai.Provider = agent.Custom
 				for _, p := range agent.Presets {
@@ -76,7 +76,7 @@ func (a *App) settingsAI(c *ui.Context) {
 				if local {
 					placeholder = i18n.T("本机服务可以不填")
 				}
-				in := ui.TextInput(c.Key("field"), &a.qa.keyInput).Password().Grow(1).MinWidth(0).
+				in := a.glassInput(c, ui.TextInput(c.Key("field"), &a.qa.keyInput).Password()).Grow(1).MinWidth(0).
 					Placeholder(placeholder).Label(i18n.T("粘贴 API Key"))
 				if in.Submitted() {
 					a.saveAIKey()
@@ -101,7 +101,7 @@ func (a *App) settingsAI(c *ui.Context) {
 				if placeholder == "" {
 					placeholder = i18n.T("模型名称")
 				}
-				ui.TextInput(c.Key("field"), &ai.Model).Grow(1).MinWidth(0).Placeholder(placeholder).Label(i18n.T("输入模型名称"))
+				a.textInput(c.Key("field"), &ai.Model).Grow(1).MinWidth(0).Placeholder(placeholder).Label(i18n.T("输入模型名称"))
 			}
 			if ai.Model != before {
 				a.savePrefs()

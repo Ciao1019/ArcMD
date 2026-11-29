@@ -192,7 +192,7 @@ func (a *App) spaceColumn(c *ui.Context, sp *space.Space, live, header bool) {
 				over := a.listDrag(c, tree, prev)
 				a.slot, restingPins = a.computeSlot(sp, pins, over)
 				highlight = a.dropSection(a.listDrop)
-				tree.ContextMenu(func(m *ui.Menu) { a.listMenu(m, sp) })
+				a.contextMenu(c, tree, func(m *ui.Menu) { a.listMenu(m, sp) })
 				if tree.FocusWithin() && a.renaming == "" && !c.FocusTakesText() && !a.modalBlocksSidebarKeys() {
 					if tree.Shortcut(ui.Cmd, ui.KeyBackspace) {
 						if group := a.activePickedGroup(); len(group) > 0 {
@@ -495,7 +495,7 @@ func (a *App) spaceHeader(c *ui.Context, sp *space.Space, live bool) {
 			more.Opacity(0)
 		}
 		if live {
-			more.Menu(func(m *ui.Menu) { a.listMenu(m, sp) })
+			a.menuButton(c, more, func(m *ui.Menu) { a.listMenu(m, sp) })
 		}
 		addLabel, addTip := i18n.T("快速新建"), i18n.T("新建文档、数据库或白板")
 		if sp.IsExternal() {
@@ -518,7 +518,7 @@ func (a *App) spaceHeader(c *ui.Context, sp *space.Space, live bool) {
 	if !live {
 		return
 	}
-	h.ContextMenu(func(m *ui.Menu) { a.listMenu(m, sp) })
+	a.contextMenu(c, h, func(m *ui.Menu) { a.listMenu(m, sp) })
 	if f := &a.spaceForm; f.open && f.id == sp.ID && f.edit == "theme" {
 		a.themeCard(c, f, h)
 	}
@@ -1067,7 +1067,7 @@ func (a *App) nodeRow(c *ui.Context, sp *space.Space, n *vault.Node, depth int, 
 	if !live {
 		return
 	}
-	row.ContextMenu(func(m *ui.Menu) {
+	a.contextMenu(c, row, func(m *ui.Menu) {
 		if raw := a.rawGroupFor(sp.ID, n.Path); len(raw) > 1 {
 			a.pickedMenu(m, sp, raw)
 			return
@@ -1113,58 +1113,60 @@ func (a *App) nodeRow(c *ui.Context, sp *space.Space, n *vault.Node, depth int, 
 // it keeps the name, Escape gives up.
 func (a *App) renameField(c *ui.Context) {
 	h := min(float32(26), a.sidebarRowHeight()-4)
-	in := ui.TextInput(c.Key("rename"), &a.newName).Grow(1).MinWidth(0).Height(h).Padding(2, 6).
+	in, menuOpen := a.textInputMenu(c.Key("rename"), &a.newName)
+	in.Grow(1).MinWidth(0).Height(h).Padding(2, 6).
 		TextColor(c.Theme().Text).AutoFocus().Label(i18n.T("名称"))
+	focused := in.Focused() || menuOpen
 	switch {
-	case in.Shortcut(0, ui.KeyEscape), c.Shortcut(0, ui.KeyEscape):
+	case !menuOpen && (in.Shortcut(0, ui.KeyEscape) || c.Shortcut(0, ui.KeyEscape)):
 		a.renaming = ""
 		a.openAfterRename = ""
 		a.flushPendingDupUndo("", "")
-	case in.Submitted():
+	case !menuOpen && in.Submitted():
 		a.commitRename()
-	case a.renameFocused && !in.Focused():
+	case a.renameFocused && !focused:
 		a.finishRename(false)
 	}
-	a.renameFocused = in.Focused()
+	a.renameFocused = focused
 }
 
 // nodeMenu is the context menu of a folder's or document's row, as Cra's
 // tab and folder menus.
 func (a *App) nodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
-	pin := i18n.T("置顶")
+	pin, pinIcon := i18n.T("置顶"), iconPin
 	if sp.IsPinned(n.Path) {
-		pin = i18n.T("取消置顶")
+		pin, pinIcon = i18n.T("取消置顶"), iconPinOff
 	}
 	if n.Dir {
-		if m.Item(i18n.T("重命名…")).Chosen() {
+		if menuItem(m, iconPencil, i18n.T("重命名…")).Chosen() {
 			a.renameIn(sp, n.Path)
 		}
-		if m.Item(i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+		if menuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
 			a.copyEntries(sp, []string{n.Path})
 		}
 		if !sp.IsExternal() {
-			if m.Item(i18n.T("创建副本")).Chosen() {
+			if menuItem(m, iconCopyPlus, i18n.T("创建副本")).Chosen() {
 				a.duplicateEntry(sp, n.Path)
 			}
-			if m.Item(a.pasteMenuLabel()).Shortcut(ui.Cmd, ui.KeyV).Disabled(!a.canPasteInto(sp, n.Path)).Chosen() {
+			if menuItem(m, iconClipboard, a.pasteMenuLabel()).Shortcut(ui.Cmd, ui.KeyV).Disabled(!a.canPasteInto(sp, n.Path)).Chosen() {
 				a.pasteInto(sp, n.Path, "")
 			}
 		}
 		m.Separator()
-		if m.Item(i18n.T("新建文档")).Chosen() {
+		if menuItem(m, iconFilePlus, i18n.T("新建文档")).Chosen() {
 			a.newDoc(n.Path)
 		}
-		if a.menuKey(m.Item(i18n.T("新建白板")), "new-board").Chosen() {
+		if a.menuKey(menuItem(m, iconWhiteboard, i18n.T("新建白板")), "new-board").Chosen() {
 			a.newWhiteboard(n.Path)
 		}
-		if a.menuKey(m.Item(i18n.T("新建数据库")), "new-database").Chosen() {
+		if a.menuKey(menuItem(m, iconDatabase, i18n.T("新建数据库")), "new-database").Chosen() {
 			a.newDatabase(n.Path)
 		}
 		a.templateMenu(m, n.Path)
-		if m.Item(i18n.T("在其中新建文件夹")).Chosen() {
+		if menuItem(m, iconFolderPlus, i18n.T("在其中新建文件夹")).Chosen() {
 			a.newFolder(n.Path)
 		}
-		if m.Item(pin).Chosen() {
+		if menuItem(m, pinIcon, pin).Chosen() {
 			a.togglePin(sp, n.Path)
 		}
 		a.sortMenu(m, sp, n.Path)
@@ -1178,9 +1180,9 @@ func (a *App) nodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 		}
 		if hasTarget && !sp.IsExternal() {
 			m.Separator()
-			m.Submenu(i18n.T("移到文件夹"), func(sub *ui.Menu) {
+			submenuItem(m, iconFolderInput, i18n.T("移到文件夹"), func(sub *ui.Menu) {
 				if parentDir(n.Path) != "" {
-					if sub.Item(i18n.T("根目录")).Chosen() {
+					if menuItem(sub, iconFolder, i18n.T("根目录")).Chosen() {
 						a.placeEntry(n.Path, "", len(a.childrenOf("")))
 					}
 					if len(folders) > 0 {
@@ -1188,7 +1190,7 @@ func (a *App) nodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 					}
 				}
 				for _, f := range folders {
-					if sub.Item(folderMenuLabel(f.Path)).Disabled(under(f.Path, n.Path) || parentDir(n.Path) == f.Path && !sp.IsPinned(n.Path)).Chosen() {
+					if menuItem(sub, iconFolder, folderMenuLabel(f.Path)).Disabled(under(f.Path, n.Path) || parentDir(n.Path) == f.Path && !sp.IsPinned(n.Path)).Chosen() {
 						if sp.IsPinned(n.Path) {
 							sp.Unpin(n.Path)
 						}
@@ -1198,43 +1200,43 @@ func (a *App) nodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 			})
 		}
 	} else {
-		if m.Item(i18n.T("在分屏中打开")).Disabled(a.doc == nil && a.split == nil).Chosen() {
+		if menuItem(m, iconColumns2, i18n.T("在分屏中打开")).Disabled(a.doc == nil && a.split == nil).Chosen() {
 			a.openSplit(sp, n.Path, false, false)
 		}
-		if m.Item(i18n.T("在新窗口中打开")).Chosen() {
+		if menuItem(m, iconAppWindow, i18n.T("在新窗口中打开")).Chosen() {
 			a.openInWindow(sp, n.Path)
 		}
 		if vault.IsDatabase(n.Path) {
 			a.databaseNodeMenu(m, sp, n)
 		}
 		if inPins(sp, n.Path) && a.isOpen(sp, n.Path) {
-			if m.Item(i18n.T("关闭并保持置顶")).Chosen() {
+			if menuItem(m, iconCircleX, i18n.T("关闭并保持置顶")).Chosen() {
 				a.closeOpen(sp, n.Path)
 			}
 			m.Separator()
 		}
-		if m.Item(pin).Chosen() {
+		if menuItem(m, pinIcon, pin).Chosen() {
 			a.togglePin(sp, n.Path)
 		}
-		fav := i18n.T("添加到收藏")
+		fav, favIcon := i18n.T("添加到收藏"), iconStar
 		if a.state.IsFavorite(sp.ID, n.Path) {
-			fav = i18n.T("从收藏中移除")
+			fav, favIcon = i18n.T("从收藏中移除"), iconStarOff
 		}
-		if m.Item(fav).Chosen() {
+		if menuItem(m, favIcon, fav).Chosen() {
 			a.toggleFavorite(sp, n.Path)
 		}
 		m.Separator()
-		if m.Item(i18n.T("重命名…")).Chosen() {
+		if menuItem(m, iconPencil, i18n.T("重命名…")).Chosen() {
 			a.renameIn(sp, n.Path)
 		}
-		if m.Item(i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+		if menuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
 			a.copyEntries(sp, []string{n.Path})
 		}
 		if !sp.IsExternal() {
-			if m.Item(i18n.T("创建副本")).Chosen() {
+			if menuItem(m, iconCopyPlus, i18n.T("创建副本")).Chosen() {
 				a.duplicateEntry(sp, n.Path)
 			}
-			if m.Item(a.pasteMenuLabel()).Shortcut(ui.Cmd, ui.KeyV).Disabled(!a.canPasteInto(sp, parentDir(n.Path))).Chosen() {
+			if menuItem(m, iconClipboard, a.pasteMenuLabel()).Shortcut(ui.Cmd, ui.KeyV).Disabled(!a.canPasteInto(sp, parentDir(n.Path))).Chosen() {
 				a.pasteInto(sp, parentDir(n.Path), n.Path)
 			}
 		}
@@ -1242,19 +1244,19 @@ func (a *App) nodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 		if sp.IsExternal() {
 			a.spacesMenu(m, sp, n.Path)
 			m.Separator()
-			if m.Item(i18n.T("在访达中显示")).Chosen() {
+			if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 				a.revealIn(sp, n.Path)
 			}
-			if m.Item(i18n.T("从外部空间移除")).Chosen() {
+			if menuDangerItem(m, iconTrash, i18n.T("从外部空间移除")).Chosen() {
 				a.forgetExternal(sp, n.Path)
 			}
 			return
 		}
 		folders := collectFolders(a.tree)
 		if len(folders) > 0 || parentDir(n.Path) != "" {
-			m.Submenu(i18n.T("移到文件夹"), func(sub *ui.Menu) {
+			submenuItem(m, iconFolderInput, i18n.T("移到文件夹"), func(sub *ui.Menu) {
 				if parentDir(n.Path) != "" {
-					if sub.Item(i18n.T("根目录")).Chosen() {
+					if menuItem(sub, iconFolder, i18n.T("根目录")).Chosen() {
 						if sp.IsPinned(n.Path) {
 							sp.Unpin(n.Path)
 						}
@@ -1265,7 +1267,7 @@ func (a *App) nodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 					}
 				}
 				for _, f := range folders {
-					if sub.Item(folderMenuLabel(f.Path)).Disabled(parentDir(n.Path) == f.Path && !sp.IsPinned(n.Path)).Chosen() {
+					if menuItem(sub, iconFolder, folderMenuLabel(f.Path)).Disabled(parentDir(n.Path) == f.Path && !sp.IsPinned(n.Path)).Chosen() {
 						if sp.IsPinned(n.Path) {
 							sp.Unpin(n.Path)
 						}
@@ -1274,16 +1276,16 @@ func (a *App) nodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 				}
 			})
 		}
-		if m.Item(i18n.T("新建包含此文档的文件夹")).Chosen() {
+		if menuItem(m, iconFolderPlus, i18n.T("新建包含此文档的文件夹")).Chosen() {
 			a.newFolderWith(n.Path)
 		}
 	}
 	a.spacesMenu(m, sp, n.Path)
 	m.Separator()
-	if m.Item(i18n.T("在访达中显示")).Chosen() {
+	if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 		a.revealInFinder(n.Path)
 	}
-	if m.Item(i18n.T("移到废纸篓")).Chosen() {
+	if menuDangerItem(m, iconTrash, i18n.T("移到废纸篓")).Chosen() {
 		a.trash(n.Path)
 	}
 }
@@ -1294,40 +1296,40 @@ func (a *App) listMenu(m *ui.Menu, sp *space.Space) {
 	a.spaceEditMenu(m, sp)
 	m.Separator()
 	if sp.IsExternal() {
-		if m.Item(i18n.T("打开文件…")).Chosen() {
+		if menuItem(m, iconFolderOpen, i18n.T("打开文件…")).Chosen() {
 			a.chooseExternalFiles()
 		}
-		if m.Item(a.externalCleanMenuLabel(sp)).Disabled(len(sp.ExternalFiles) == 0).Chosen() {
+		if menuItem(m, iconBroom, a.externalCleanMenuLabel(sp)).Disabled(len(sp.ExternalFiles) == 0).Chosen() {
 			a.cleanMissingExternal(sp)
 		}
 		a.sortMenu(m, sp, "")
 		return
 	}
-	if m.Item(i18n.T("新建文档")).Shortcut(ui.Cmd, ui.KeyN).Chosen() {
+	if menuItem(m, iconFilePlus, i18n.T("新建文档")).Shortcut(ui.Cmd, ui.KeyN).Chosen() {
 		a.newDoc("")
 	}
-	if a.menuKey(m.Item(i18n.T("新建白板")), "new-board").Chosen() {
+	if a.menuKey(menuItem(m, iconWhiteboard, i18n.T("新建白板")), "new-board").Chosen() {
 		a.newWhiteboard("")
 	}
-	if a.menuKey(m.Item(i18n.T("新建数据库")), "new-database").Chosen() {
+	if a.menuKey(menuItem(m, iconDatabase, i18n.T("新建数据库")), "new-database").Chosen() {
 		a.newDatabase("")
 	}
 	a.templateMenu(m, "")
 	a.sortMenu(m, sp, "")
-	if m.Item(i18n.T("今日笔记")).Shortcut(ui.Cmd|ui.Alt, ui.KeyT).Chosen() {
+	if menuItem(m, iconCalendar, i18n.T("今日笔记")).Shortcut(ui.Cmd|ui.Alt, ui.KeyT).Chosen() {
 		a.openDaily()
 	}
-	if m.Item(i18n.T("新建文件夹")).Shortcut(ui.Cmd|ui.Shift, ui.KeyN).Chosen() {
+	if menuItem(m, iconFolderPlus, i18n.T("新建文件夹")).Shortcut(ui.Cmd|ui.Shift, ui.KeyN).Chosen() {
 		a.newFolder("")
 	}
-	if m.Item(a.pasteMenuLabel()).Shortcut(ui.Cmd, ui.KeyV).Disabled(!a.canPasteInto(sp, "")).Chosen() {
+	if menuItem(m, iconClipboard, a.pasteMenuLabel()).Shortcut(ui.Cmd, ui.KeyV).Disabled(!a.canPasteInto(sp, "")).Chosen() {
 		a.pasteInto(sp, "", "")
 	}
 	m.Separator()
-	if m.Item(i18n.T("在访达中显示")).Chosen() {
+	if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 		revealDir(sp.Root)
 	}
-	if m.Item(i18n.T("最近删除…")).Chosen() {
+	if menuItem(m, iconTrash, i18n.T("最近删除…")).Chosen() {
 		a.openTrash()
 	}
 }
@@ -1336,13 +1338,13 @@ func (a *App) listMenu(m *ui.Menu, sp *space.Space) {
 // the header and the space switcher's context menus, and the folder new
 // attachments go in.
 func (a *App) spaceEditMenu(m *ui.Menu, sp *space.Space) {
-	if m.Item(i18n.T("更改空间图标…")).Chosen() {
+	if menuItem(m, iconSmile, i18n.T("更改空间图标…")).Chosen() {
 		a.editSpaceProperty(sp, "icon")
 	}
-	if m.Item(i18n.T("重命名空间…")).Disabled(sp.IsExternal()).Chosen() {
+	if menuItem(m, iconPencil, i18n.T("重命名空间…")).Disabled(sp.IsExternal()).Chosen() {
 		a.editSpaceProperty(sp, "name")
 	}
-	if m.Item(i18n.T("编辑主题颜色…")).Chosen() {
+	if menuItem(m, iconPalette, i18n.T("编辑主题颜色…")).Chosen() {
 		a.editSpace(sp)
 	}
 	folder := attachmentFolder(sp)
@@ -1350,7 +1352,7 @@ func (a *App) spaceEditMenu(m *ui.Menu, sp *space.Space) {
 	if label == "" {
 		label = i18n.T("文档旁的 assets")
 	}
-	attachments := m.Submenu(i18n.T("附件目录"), func(sub *ui.Menu) {
+	attachments := submenuItem(m, iconPaperclip, i18n.T("附件目录"), func(sub *ui.Menu) {
 		if sub.Item(i18n.T("文档旁的 assets（默认）")).Radio(folder == "").Chosen() {
 			a.setAttachmentsFolder(sp, "")
 		}
@@ -1409,18 +1411,18 @@ func (a *App) spaceBar(c *ui.Context) {
 						b.Background(hoverFill(t))
 					}
 					b.Children(func() { a.spaceBarGlyph(c, s.Icon, s.Symbol, s.Name, on, b.Hovered()) })
-					b.ContextMenu(func(m *ui.Menu) {
+					a.contextMenu(c, b, func(m *ui.Menu) {
 						a.spaceEditMenu(m, s)
 						m.Separator()
 						if s.IsExternal() {
-							if m.Item(a.externalCleanMenuLabel(s)).Disabled(len(s.ExternalFiles) == 0).Chosen() {
+							if menuItem(m, iconBroom, a.externalCleanMenuLabel(s)).Disabled(len(s.ExternalFiles) == 0).Chosen() {
 								a.cleanMissingExternal(s)
 							}
-						} else if m.Item(i18n.T("在访达中显示")).Chosen() {
+						} else if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 							revealDir(s.Root)
 						}
 						m.Separator()
-						if m.Item(i18n.T("从 ArcMD 移除")).Disabled(s.IsExternal() || len(a.state.Spaces) < 2).Chosen() {
+						if menuDangerItem(m, iconTrash, i18n.T("从 ArcMD 移除")).Disabled(s.IsExternal() || len(a.state.Spaces) < 2).Chosen() {
 							a.removeSpace(s.ID)
 						}
 					})
@@ -1532,7 +1534,7 @@ var sortNames = map[string]string{"": "手动排序", "name": "按名称", "modi
 // sortMenu adds 排序方式 ▸ to a folder's menu: its own order, which
 // dragging leaves, by name, or newest first.
 func (a *App) sortMenu(m *ui.Menu, sp *space.Space, dir string) {
-	m.Submenu(i18n.T("排序方式"), func(sub *ui.Menu) {
+	submenuItem(m, iconArrowUpDown, i18n.T("排序方式"), func(sub *ui.Menu) {
 		for _, mode := range space.Sorts {
 			if sub.Item(i18n.T(sortNames[mode])).Checked(sp.SortOf(dir) == mode).Chosen() {
 				a.setSort(sp, dir, mode)

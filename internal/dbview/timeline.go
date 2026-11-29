@@ -616,7 +616,7 @@ func renderTimelineRecordRow(
 					})
 				}
 				applyCardHoverLift(bar, barHovered && !draggingThis, false)
-				attachRecordContextMenu(bar, st, rec, opts)
+				attachRecordContextMenu(c, bar, st, rec, opts)
 
 				bar.Children(func() {
 					// Left resize grip.
@@ -692,7 +692,7 @@ func renderTimelineRecordRow(
 			if scrollX > 0.5 {
 				fz.Shadow(2, 0, 8, 0, pal.ShadowEdge)
 			}
-			attachRecordContextMenu(fz, st, rec, opts)
+			attachRecordContextMenu(c, fz, st, rec, opts)
 
 			var consumedTitle bool
 			fz.Children(func() {

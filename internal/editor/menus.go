@@ -746,7 +746,7 @@ func (e *Editor) copyBlockContent(id string) {
 // link, then the block's other actions.
 func (e *Editor) selectionBar(c *ui.Context, surface ui.Element) {
 	sel := e.Selection().Range
-	if !e.focused || sel.Start == sel.End || e.dragging || e.slashOpen || e.mark != nil || e.menuOpen || e.linkOpen {
+	if !e.focused || sel.Start == sel.End || e.dragging || e.slashOpen || e.mark != nil || e.menuOpen || e.linkOpen || e.ctxMenuOpen || !e.canInlineFormat() {
 		e.annotatePanel = false
 		return
 	}
@@ -790,7 +790,7 @@ func (e *Editor) selectionBar(c *ui.Context, surface ui.Element) {
 				if b.Hovered() {
 					b.Background(e.page.Hover)
 				}
-				b.Menu(build)
+				b.PopoverMenuButton(build, GlassPopoverMenuButtonOptions(c.Theme(), e.page))
 				b.Children(func() {
 					ui.Row(c).Grow(1).Gap(6).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, icon).FontSize(18).TextColor(e.page.CodeText)

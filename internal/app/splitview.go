@@ -143,7 +143,7 @@ func (a *App) paneToolbar(c *ui.Context, s *splitGroup, pane *splitPane, index i
 	t := c.Theme()
 	bar := ui.Row(c.Key("pane-toolbar")).Height(36).Padding(0, 5+caption, 0, 5).Gap(2).MinWidth(0).AlignItems(ui.Center)
 	if d != nil && d.loadErr == nil && !d.isPDF() && !d.isBook() && !d.isMDZ() && !d.isDatabase() && !d.isWhiteboard() {
-		bar.ContextMenu(a.customToolbarContextMenu)
+		a.contextMenu(c, bar, a.customToolbarContextMenu)
 	}
 	width -= caption
 	full := s.active == index || bar.Hovered()
@@ -189,7 +189,7 @@ func (a *App) paneToolbar(c *ui.Context, s *splitGroup, pane *splitPane, index i
 		}
 		if full {
 			options := iconButton(c, "options", iconSplit, fmt.Sprintf(i18n.T("分屏 %d 选项"), index+1), i18n.T("分屏选项"), false).Size(26, 26)
-			options.PopoverMenuButton(func(m *ui.Menu) { a.splitMenu(m, index) })
+			a.menuButton(c, options, func(m *ui.Menu) { a.splitMenu(m, index) })
 		}
 		if iconButton(c, "close", iconX, fmt.Sprintf(i18n.T("关闭分屏 %d"), index+1), a.withKey(i18n.T("关闭此分屏"), "split-close"), false).Size(26, 26).Clicked() {
 			a.closePane(index)
@@ -495,10 +495,10 @@ func (a *App) splitSidebarRow(c *ui.Context, sp *space.Space) {
 				}
 				ui.Text(c, name).FontSize(12).SingleLine().Grow(1).MinWidth(0)
 			})
-			cell.ContextMenu(func(m *ui.Menu) {
+			a.contextMenu(c, cell, func(m *ui.Menu) {
 				if a.split == s {
 					a.splitMenu(m, i)
-				} else if m.Item(i18n.T("打开分屏组")).Chosen() {
+				} else if menuItem(m, iconColumns2, i18n.T("打开分屏组")).Chosen() {
 					a.restoreSplit(s, i)
 				}
 			})

@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
@@ -70,11 +69,11 @@ func TestContextMenuClearFormattingAndReadOnly(t *testing.T) {
 		t.Fatal("missing bounds for selection start")
 	}
 	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
-	if !slices.Contains(tt.Menu(), "清除样式") {
-		t.Fatalf("context menu missing 清除样式: %v", tt.Menu())
+	if _, ok := tt.Access("清除样式"); !ok {
+		t.Fatalf("context menu missing 清除样式")
 	}
-	if err := tt.ChooseMenuItem("清除样式"); err != nil {
-		t.Fatalf("choose 清除样式: %v", err)
+	if err := tt.Click("清除样式"); err != nil {
+		t.Fatalf("click 清除样式: %v", err)
 	}
 	tt.Frame()
 
@@ -93,9 +92,11 @@ func TestContextMenuClearFormattingAndReadOnly(t *testing.T) {
 	e.ReadOnly = true
 	tt.Frame()
 	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
-	if slices.Contains(tt.Menu(), "清除样式") {
-		t.Fatalf("read-only menu should hide 清除样式: %v", tt.Menu())
+	if _, ok := tt.Access("清除样式"); ok {
+		t.Fatalf("read-only menu should hide 清除样式")
 	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyBackslash)
 	tt.Frame()
 	if !e.Doc.Blocks[0].Runs[0].Style.Bold {

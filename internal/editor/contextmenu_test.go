@@ -1,0 +1,255 @@
+package editor
+
+import (
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func TestGlassContextMenuQuickFormatSwatchesBookmarkAndInsert(t *testing.T) {
+	marks := map[string]string{}
+	e := New("Hello world\n\nSecond paragraph")
+	tt := ui.NewTester(func(c *ui.Context) {
+		w, _ := c.Size()
+		View(c, e, Options{
+			Width:       w,
+			Theme:       c.Theme(),
+			Bookmarks:   marks,
+			BookmarkKey: "Ctrl+D",
+			ToggleBookmark: func(id string) {
+				if _, ok := marks[id]; ok {
+					delete(marks, id)
+				} else {
+					marks[id] = ""
+				}
+			},
+		})
+	}, 960, 680)
+	focus(e, tt)
+
+	start := ui.UTF16Len("Hello ")
+	end := ui.UTF16Len("Hello world")
+	e.SetSelection(start, end)
+	tt.Frame()
+	rect, _, ok := e.BoundsForRange(ui.TextInputRange{Start: start, End: start})
+	if !ok {
+		t.Fatal("missing bounds for selection")
+	}
+
+	// Quick format strip applies bold and closes the menu.
+	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	if !e.ctxMenuOpen {
+		t.Fatal("expected glass context menu to open on right click")
+	}
+	if err := tt.Click("加粗"); err != nil {
+		t.Fatalf("click 加粗: %v", err)
+	}
+	tt.Frame()
+	if e.ctxMenuOpen {
+		t.Fatal("expected context menu to close after clicking 加粗")
+	}
+	if len(e.Doc.Blocks[0].Runs) < 2 || !e.Doc.Blocks[0].Runs[1].Style.Bold {
+		t.Fatalf("expected bold run, got %+v", e.Doc.Blocks[0].Runs)
+	}
+
+	// Inline circular block background swatches stay open (KeepOpen) for live switching.
+	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	if err := tt.Click("块背景色：深紫"); err != nil {
+		t.Fatalf("click 块背景色：深紫: %v", err)
+	}
+	tt.Frame()
+	if got := e.Doc.Blocks[0].Background; got != "purple" {
+		t.Fatalf("block 0 background = %q; want purple", got)
+	}
+	if !e.ctxMenuOpen {
+		t.Fatal("expected swatch click to keep glass context menu open")
+	}
+	if err := tt.Click("块背景色：深蓝"); err != nil {
+		t.Fatalf("click 块背景色：深蓝: %v", err)
+	}
+	tt.Frame()
+	if got := e.Doc.Blocks[0].Background; got != "blue" {
+		t.Fatalf("block 0 background after switch = %q; want blue", got)
+	}
+	if err := tt.Click("清除背景"); err != nil {
+		t.Fatalf("click 清除背景: %v", err)
+	}
+	tt.Frame()
+	if got := e.Doc.Blocks[0].Background; got != "" {
+		t.Fatalf("block 0 background after clear = %q; want empty", got)
+	}
+
+	// Toggle bookmark from the context menu.
+	if err := tt.Click("添加书签"); err != nil {
+		t.Fatalf("click 添加书签: %v", err)
+	}
+	tt.Frame()
+	if _, marked := marks[e.Doc.Blocks[0].ID]; !marked {
+		t.Fatal("expected block 0 to be bookmarked")
+	}
+
+	// Reopening shows 移除书签, and hovering/clicking 插入元素 reveals the submenu.
+	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	if _, ok := tt.Access("移除书签"); !ok {
+		t.Fatal("expected 移除书签 when block is already bookmarked")
+	}
+	if err := tt.Click("插入元素"); err != nil {
+		t.Fatalf("open 插入元素 submenu: %v", err)
+	}
+	tt.Frame()
+	for _, want := range []string{"表格", "代码块", "公式", "高亮块", "引用", "分隔线"} {
+		if _, ok := tt.Access(want); !ok {
+			t.Fatalf("insert submenu missing %q", want)
+		}
+	}
+	if err := tt.Click("表格"); err != nil {
+		t.Fatalf("click 表格 in insert submenu: %v", err)
+	}
+	tt.Frame()
+	foundTable := false
+	for _, b := range e.Doc.Blocks {
+		if b.Kind == "table" {
+			foundTable = true
+			break
+		}
+	}
+	if !foundTable {
+		t.Fatalf("expected table inserted from context submenu, blocks=%d", len(e.Doc.Blocks))
+	}
+
+	// Multi-block selection updates every selected block via inline circular swatch.
+	e.SelectBlocks(e.Doc.Blocks[0].ID, e.Doc.Blocks[len(e.Doc.Blocks)-1].ID)
+	tt.Frame()
+	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	if err := tt.Click("块背景色：深绿"); err != nil {
+		t.Fatalf("multi-block swatch click: %v", err)
+	}
+	tt.Frame()
+	if got := e.Doc.Blocks[0].Background; got != "green" {
+		t.Fatalf("multi-block[0] background = %q; want green", got)
+	}
+	if got := e.Doc.Blocks[len(e.Doc.Blocks)-1].Background; got != "green" {
+		t.Fatalf("multi-block[last] background = %q; want green", got)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if e.ctxMenuOpen {
+		t.Fatal("expected Escape to close glass context menu")
+	}
+}
+
+func TestGlassContextMenuQARegressions(t *testing.T) {
+	// P1-1: Copying rich formatted text inside ArcMD and choosing "粘贴为纯文本"
+	// pastes clean plain text without Markdown syntax markers (** / * / []()).
+	e, tt := newTester("含 **加粗文字**、*斜体文字* 与 [一个链接](https://example.com)\n\n目标行")
+	focus(e, tt)
+
+	firstLeaf := e.Engine.LeafAtIndex(0)
+	e.SetSelection(firstLeaf.Start, firstLeaf.End)
+	tt.Frame()
+	r0, _, ok := e.BoundsForRange(ui.TextInputRange{Start: firstLeaf.Start + 2, End: firstLeaf.Start + 2})
+	if !ok {
+		t.Fatal("missing bounds for first paragraph")
+	}
+	tt.RightClickAt(r0.X+4, r0.Y+r0.H/2)
+	if err := tt.Click("复制"); err != nil {
+		t.Fatalf("click 复制: %v", err)
+	}
+
+	secondLeaf := e.Engine.LeafAtIndex(1)
+	e.SetSelection(secondLeaf.End, secondLeaf.End)
+	tt.Frame()
+	r1, _, ok := e.BoundsForRange(ui.TextInputRange{Start: secondLeaf.End, End: secondLeaf.End})
+	if !ok {
+		t.Fatal("missing bounds for second paragraph")
+	}
+	tt.RightClickAt(r1.X+2, r1.Y+r1.H/2)
+	if err := tt.Click("粘贴为纯文本"); err != nil {
+		t.Fatalf("click 粘贴为纯文本: %v", err)
+	}
+	wantPlain := "目标行含 加粗文字、斜体文字 与 一个链接"
+	if got := e.Doc.Blocks[1].Text(); got != wantPlain {
+		t.Fatalf("paste plain from in-app rich copy = %q; want %q", got, wantPlain)
+	}
+	for _, run := range e.Doc.Blocks[1].Runs {
+		if run.Style.Bold || run.Style.Italic || run.Style.Link != "" {
+			t.Fatalf("paste plain should not carry rich styles: %+v", e.Doc.Blocks[1].Runs)
+		}
+	}
+
+	// P2-1 & P2-3: Submenu leaves a visible ~4 DIP gap when opening right AND
+	// when flipping left near the right window edge, and omits ambiguous ">" hint.
+	tt.RightClickAt(220, 120)
+	if err := tt.Click("插入元素"); err != nil {
+		t.Fatalf("open 插入元素 submenu (right): %v", err)
+	}
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	if tt.HasText(">") {
+		t.Fatalf("insert submenu should not render ambiguous '>' hint text; texts=%q", tt.Texts())
+	}
+	triggerR, ok1 := tt.Find("插入元素")
+	tableR, ok2 := tt.Find("表格")
+	if !ok1 || !ok2 {
+		t.Fatalf("missing submenu rects: trigger=%v table=%v", ok1, ok2)
+	}
+	// Main panel right edge is trigger right edge + 6px padding + 1px border;
+	// submenu panel left edge is table item left edge - 6px padding - 1px border.
+	mainRight := triggerR.X + triggerR.W + 7
+	subLeft := tableR.X - 7
+	if gap := subLeft - mainRight; gap < 3 || gap > 5 {
+		t.Fatalf("right-opening submenu gap = %.2f DIP (mainRight=%.1f subLeft=%.1f); want ~4 DIP", gap, mainRight, subLeft)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// Near right window edge (width=900): submenu flips to the left with ~4 DIP gap too.
+	tt.RightClickAt(600, 120)
+	if err := tt.Click("插入元素"); err != nil {
+		t.Fatalf("open 插入元素 submenu (left flip): %v", err)
+	}
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	triggerL, ok1 := tt.Find("插入元素")
+	tableL, ok2 := tt.Find("表格")
+	if !ok1 || !ok2 {
+		t.Fatalf("missing flipped submenu rects: trigger=%v table=%v", ok1, ok2)
+	}
+	mainLeft := triggerL.X - 7
+	subRight := tableL.X + tableL.W + 7
+	if gap := mainLeft - subRight; gap < 3 || gap > 5 {
+		t.Fatalf("left-flipped submenu gap = %.2f DIP (subRight=%.1f mainLeft=%.1f); want ~4 DIP", gap, subRight, mainLeft)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// P2-2: Inside a code block, hide the quick-formatting strip (and color dots)
+	// while keeping clipboard & insert actions available.
+	ce, ctt := newTester("```go\nfunc main() {}\n```")
+	focus(ce, ctt)
+	codeStart := ui.UTF16Len("func ")
+	codeEnd := ui.UTF16Len("func main")
+	ce.SetSelection(codeStart, codeEnd)
+	ctt.Frame()
+	if _, found := ctt.Access("加粗"); found {
+		t.Fatal("code block selection should not show floating selection bar")
+	}
+	cr, _, ok := ce.BoundsForRange(ui.TextInputRange{Start: codeStart, End: codeStart})
+	if !ok {
+		t.Fatal("missing bounds inside code block")
+	}
+	ctt.RightClickAt(cr.X+4, cr.Y+cr.H/2)
+	for _, hidden := range []string{"加粗", "斜体", "下划线", "删除线", "行内代码", "添加链接", "清除样式", "清除背景"} {
+		if _, found := ctt.Access(hidden); found {
+			t.Fatalf("code block context menu should hide %q", hidden)
+		}
+	}
+	for _, shown := range []string{"剪切", "复制", "粘贴", "粘贴为纯文本", "插入元素", "全选"} {
+		if _, found := ctt.Access(shown); !found {
+			t.Fatalf("code block context menu missing %q", shown)
+		}
+	}
+}

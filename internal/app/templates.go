@@ -189,16 +189,16 @@ openNote:
 // to make a document in dir, then where to keep them.
 func (a *App) templateMenu(m *ui.Menu, dir string) {
 	list := a.spaceTemplates(a.state.ActiveSpace())
-	m.Submenu(i18n.T("从模板新建"), func(sub *ui.Menu) {
+	submenuItem(m, iconLayoutTemplate, i18n.T("从模板新建"), func(sub *ui.Menu) {
 		for _, t := range list {
-			if sub.Item(t.Name).Chosen() {
+			if menuItem(sub, iconFile, t.Name).Chosen() {
 				a.newFromTemplate(dir, t)
 			}
 		}
 		if len(list) > 0 {
 			sub.Separator()
 		}
-		if sub.Item(i18n.T("打开模板文件夹")).Chosen() {
+		if menuItem(sub, iconFolderOpen, i18n.T("打开模板文件夹")).Chosen() {
 			a.openTemplatesFolder()
 		}
 	})

@@ -309,7 +309,7 @@ func (e *Editor) findBox(c *ui.Context) {
 		return b
 	}
 	field := func(key, placeholder string, value *string, focus bool) ui.Element {
-		in := ui.TextInput(c.Key(key), value).Placeholder(placeholder).Label(placeholder).FontSize(14).Padding(5, 8).Grow(1).MinWidth(0)
+		in := e.textInput(c.Key(key), value).Placeholder(placeholder).Label(placeholder).FontSize(14).Padding(5, 8).Grow(1).MinWidth(0)
 		if focus {
 			in.Focus()
 		}

@@ -565,23 +565,27 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 				e.FocusBlock(id)
 				e.RequestFocus = true
 			}
-			status.ContextMenu(func(m *ui.Menu) {
+			status.PopoverMenu(func(m *ui.Menu) {
 				if !e.ReadOnly && o.ReplaceImage != nil {
-					menuAction(m, i18n.T("重新选择图片…"), func() { o.ReplaceImage(id, src) })
+					if GlassMenuItem(m, iconImage, i18n.T("重新选择图片…")).Chosen() {
+						o.ReplaceImage(id, src)
+					}
 				}
 				if o.RevealImage != nil && f.resource.Local {
-					menuAction(m, i18n.T("在文件夹中显示"), func() { o.RevealImage(src) })
+					if GlassMenuItem(m, iconExternalLink, i18n.T("在文件夹中显示")).Chosen() {
+						o.RevealImage(src)
+					}
 				}
 				if !e.ReadOnly {
 					if o.ReplaceImage != nil || (o.RevealImage != nil && f.resource.Local) {
 						m.Separator()
 					}
-					menuAction(m, i18n.T("删除"), func() {
+					if GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).Chosen() {
 						e.deleteAtomicBlock(id, true)
 						e.RequestFocus = true
-					})
+					}
 				}
-			})
+			}, GlassPopoverMenuOptions(c.Theme(), e.page))
 		}
 		for _, action := range f.actions {
 			b := e.imageButton(key.Key(action.key), action.label, action.bounds)
@@ -650,31 +654,41 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 		if picture.Focused() {
 			picture.Border(2, c.Theme().Accent).Radius(8)
 		}
-		picture.ContextMenu(func(m *ui.Menu) {
-			menuAction(m, i18n.T("放大查看"), open)
+		picture.PopoverMenu(func(m *ui.Menu) {
+			if GlassMenuItem(m, iconMaximize, i18n.T("放大查看")).Chosen() {
+				open()
+			}
 			if f.expandable {
 				toggleLabel := i18n.T("展开完整图片")
 				if !f.compact {
 					toggleLabel = i18n.T("收起图片")
 				}
-				menuAction(m, toggleLabel, func() { e.ToggleImageExpand(id) })
+				if GlassMenuItem(m, iconFit, toggleLabel).Chosen() {
+					e.ToggleImageExpand(id)
+				}
 			}
 			if !e.ReadOnly {
-				menuAction(m, i18n.T("编辑图片说明…"), func() {
+				if GlassMenuItem(m, iconPencil, i18n.T("编辑图片说明…")).Chosen() {
 					e.FocusBlock(id)
 					e.imageCaptionID, e.ready, e.RequestFocus = id, false, true
-				})
+				}
 			}
 			if o.ReplaceImage != nil {
-				menuAction(m, i18n.T("重新选择图片…"), func() { o.ReplaceImage(id, src) })
+				if GlassMenuItem(m, iconImage, i18n.T("重新选择图片…")).Chosen() {
+					o.ReplaceImage(id, src)
+				}
 			}
 			if o.CropImage != nil && f.resource.Local && len(f.resource.Frames) == 0 {
-				menuAction(m, i18n.T("裁剪图片…"), func() { e.openCropper(id, src, f.resource.Bitmap) })
+				if GlassMenuItem(m, iconFrame, i18n.T("裁剪图片…")).Chosen() {
+					e.openCropper(id, src, f.resource.Bitmap)
+				}
 			}
 			if o.RevealImage != nil && f.resource.Local {
-				menuAction(m, i18n.T("在文件夹中显示"), func() { o.RevealImage(src) })
+				if GlassMenuItem(m, iconExternalLink, i18n.T("在文件夹中显示")).Chosen() {
+					o.RevealImage(src)
+				}
 			}
-		})
+		}, GlassPopoverMenuOptions(c.Theme(), e.page))
 		e.imageHandles(c, row)
 		if (picture.Hovered() || picture.Focused() || e.hovered(r, 0)) && r.W >= 100 && r.H >= 56 {
 			button := e.imageButton(key.Key("zoom"), i18n.T("放大查看"), ui.Rect{X: r.X + r.W - 82, Y: r.Y + 8, W: 74, H: 28})

@@ -86,7 +86,7 @@ func (a *App) spacesMenu(m *ui.Menu, sp *space.Space, rel string) {
 	if len(a.state.Spaces) < 2 {
 		return
 	}
-	m.Submenu(i18n.T("移到空间"), func(sub *ui.Menu) {
+	submenuItem(m, iconLayers, i18n.T("移到空间"), func(sub *ui.Menu) {
 		for _, s := range a.state.Spaces {
 			if s.IsExternal() {
 				continue

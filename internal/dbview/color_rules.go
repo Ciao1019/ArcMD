@@ -171,7 +171,7 @@ func colorRulesPopover(
 									if *slot == "" && !r.Value.IsEmpty() {
 										*slot = r.Value.PlainString()
 									}
-									in := ui.TextInput(c.Key("val"), slot).
+									in := dbTextInput(c.Key("val"), slot).
 										Placeholder(i18n.T("条件匹配值…")).Label(fmt.Sprintf("%s: %s", i18n.T("条件匹配值"), cur.ID)).
 										Height(28).Padding(2, 8).Radius(6).Background(pal.Paper).Border(1, pal.Border).TextColor(pal.Text)
 									if in.Changed() || in.Submitted() {

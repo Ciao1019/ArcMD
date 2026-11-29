@@ -5,6 +5,7 @@
 package i18n
 
 import (
+	"runtime"
 	"strings"
 	"sync/atomic"
 )
@@ -56,4 +57,43 @@ func Pick(preferred []string) string {
 		}
 	}
 	return "en"
+}
+
+// RevealInFileManager returns the platform-appropriate label for revealing a
+// file or folder in the system file manager.
+func RevealInFileManager() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return T("在访达中显示")
+	case "windows":
+		return T("在资源管理器中显示")
+	default:
+		return T("在文件管理器中显示")
+	}
+}
+
+// RevealInFileManagerPrefix returns the platform-appropriate label prefix
+// before a named item (for example in accessibility labels).
+func RevealInFileManagerPrefix() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return T("在访达中显示 ")
+	case "windows":
+		return T("在资源管理器中显示 ")
+	default:
+		return T("在文件管理器中显示 ")
+	}
+}
+
+// RevealDocumentInFileManager returns the platform-appropriate label for
+// revealing the active document in the system file manager.
+func RevealDocumentInFileManager() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return T("在访达中显示文档")
+	case "windows":
+		return T("在资源管理器中显示文档")
+	default:
+		return T("在文件管理器中显示文档")
+	}
 }

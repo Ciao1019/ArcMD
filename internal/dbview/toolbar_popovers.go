@@ -303,7 +303,7 @@ func filterRuleValueEditor(
 		draft = rule.Value.PlainString()
 		st.FilterDrafts[rule.ID] = draft
 	}
-	in := ui.TextInput(c.Key("fval"), &draft).
+	in := dbTextInput(c.Key("fval"), &draft).
 		Placeholder(i18n.T("输入值…")).Label(i18n.T("筛选值")).
 		Grow(1).MinWidth(0).Height(28).Padding(2, 8).Radius(6).Background(pal.Surface).TextColor(pal.Text)
 	if in.Changed() || in.Submitted() {
@@ -747,7 +747,7 @@ func addPropertyPopover(
 
 		ui.Column(c.Key("add-prop-box")).Width(240).Gap(8).Padding(6).Children(func() {
 			ui.Text(c, i18n.T("新建属性")).FontSize(13).FontWeight(600).TextColor(pal.Text)
-			in := ui.TextInput(c.Key("new-prop-name"), &st.NewPropName).
+			in := dbTextInput(c.Key("new-prop-name"), &st.NewPropName).
 				Placeholder(i18n.T("属性名称…")).Label(i18n.T("属性名称")).
 				Height(30).Padding(4, 8).Radius(6).Background(pal.Surface).TextColor(pal.Text).AutoFocus()
 			if in.Submitted() {
@@ -770,7 +770,7 @@ func addPropertyPopover(
 						st.NewPropType = cand
 					}
 				}
-			})
+			}, dbGlassMenuBtnOptions(c))
 
 			ui.Row(c).Justify(ui.End).Gap(6).Children(func() {
 				if ui.Button(c.Key("np-cancel"), i18n.T("取消")).Height(28).Padding(0, 10).Clicked() {
@@ -825,7 +825,7 @@ func newViewPopover(
 
 		ui.Column(c.Key("new-view-box")).Width(336).Gap(8).Padding(6).Children(func() {
 			ui.Text(c, i18n.T("新建视图")).FontSize(13).FontWeight(600).TextColor(pal.Text)
-			in := ui.TextInput(c.Key("nv-name"), &st.NewViewName).
+			in := dbTextInput(c.Key("nv-name"), &st.NewViewName).
 				Placeholder(i18n.T("视图名称…")).Label(i18n.T("视图名称")).
 				Height(30).Padding(4, 8).Radius(6).Background(pal.Surface).TextColor(pal.Text).AutoFocus()
 			if in.Submitted() {

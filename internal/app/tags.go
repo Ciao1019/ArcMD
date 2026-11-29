@@ -173,7 +173,7 @@ func (a *App) tagRenameView(c *ui.Context) {
 			ui.Text(c, i18n.T("重命名标签 #")+r.from).FontSize(16).FontWeight(600)
 			ui.Text(c, fmt.Sprintf(i18n.T("%d 篇文档使用这个标签；其下的标签（#%s/…）一起改名。代码中的不变。"), a.tagCount(r.from), r.from)).
 				FontSize(12).TextColor(t.TextMuted)
-			in := ui.TextInput(c.Key("tag-rename-to"), &r.to).AutoFocus().Placeholder(i18n.T("新的标签名")).Label(i18n.T("新的标签名"))
+			in := a.textInput(c.Key("tag-rename-to"), &r.to).AutoFocus().Placeholder(i18n.T("新的标签名")).Label(i18n.T("新的标签名"))
 			name := strings.TrimPrefix(strings.TrimSpace(r.to), "#")
 			valid := wiki.ValidTag(name) && name != r.from
 			hint := ""

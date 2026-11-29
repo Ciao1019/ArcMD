@@ -247,7 +247,7 @@ func (a *App) documentCornerWidth(c *ui.Context, d *document, cardWidth float32)
 		return
 	}
 	row := ui.Row(c.Key("doc-corner")).Gap(2).AlignItems(ui.Center)
-	row.ContextMenu(a.customToolbarContextMenu)
+	a.contextMenu(c, row, a.customToolbarContextMenu)
 	row.Children(func() {
 		if d.source {
 			a.customToolbarCorner(c, d, cardWidth)

@@ -1202,7 +1202,7 @@ func (a *App) databasePeekContent(c *ui.Context, dbDoc *document, width float32)
 
 	// Inline database record body editor.
 	ui.Column(c.Key("peek-inline-body")).Grow(1).MinWidth(0).MinHeight(0).Padding(16).Children(func() {
-		ta := ui.TextArea(c.Key("inline-body"), &a.dbPeek.inlineBody).Grow(1).MinHeight(120).
+		ta := a.textArea(c.Key("inline-body"), &a.dbPeek.inlineBody).Grow(1).MinHeight(120).
 			Placeholder(i18n.T("行内笔记内容…")).Padding(10).Radius(8).
 			Background(t.Text.Alpha(0.03)).Border(1, t.Border).TextColor(t.Text)
 		if ta.Changed() && !opts.ReadOnly {
@@ -1541,7 +1541,7 @@ func (a *App) databaseNodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 		return
 	}
 	if !sp.IsExternal() {
-		m.Submenu(i18n.T("新建视图"), func(sub *ui.Menu) {
+		submenuItem(m, iconPlus, i18n.T("新建视图"), func(sub *ui.Menu) {
 			for _, spec := range dbview.EnabledViewSpecs() {
 				vt := spec.Type
 				if sub.Item(spec.Label()).Chosen() {
@@ -1550,11 +1550,11 @@ func (a *App) databaseNodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 			}
 		})
 	}
-	viewLabel := i18n.T("展开视图")
+	viewLabel, viewIcon := i18n.T("展开视图"), iconChevronDown
 	if sp.IsExpanded(n.Path) {
-		viewLabel = i18n.T("收起视图")
+		viewLabel, viewIcon = i18n.T("收起视图"), iconChevronUp
 	}
-	if m.Item(viewLabel).Chosen() {
+	if menuItem(m, viewIcon, viewLabel).Chosen() {
 		sp.SetExpanded(n.Path, !sp.IsExpanded(n.Path))
 		a.saveState()
 	}
@@ -1599,17 +1599,18 @@ func (a *App) databaseViewTree(c *ui.Context, sp *space.Space, n *vault.Node, de
 					Margin(0, 0, 0, indent).Padding(0, 8, 0, 10).Radius(8).Gap(7).
 					Background(glass(t)).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, dbview.ViewIcon(vw.Type)).FontSize(13).TextColor(t.Accent)
-					in := ui.TextInput(c.Key("dbv-in:"+vw.ID), &a.dbViewRename.draft).
-						Grow(1).MinWidth(0).Height(24).Padding(0, 6).Radius(5).
+					in, menuOpen := a.textInputMenu(c.Key("dbv-in:"+vw.ID), &a.dbViewRename.draft)
+					in.Grow(1).MinWidth(0).Height(24).Padding(0, 6).Radius(5).
 						Background(t.Background).Border(1, t.Accent).FontSize(13).TextColor(t.Text).
 						AutoFocus().Label(i18n.T("视图名称"))
 					if a.dbViewRename.pending {
 						in.Focus()
 						a.dbViewRename.pending = false
 					}
-					if in.Shortcut(0, ui.KeyEscape) {
+					focused := in.Focused() || menuOpen
+					if !menuOpen && in.Shortcut(0, ui.KeyEscape) {
 						a.dbViewRename = sidebarDBViewRename{}
-					} else if in.Submitted() || (!in.Focused() && !a.dbViewRename.pending) {
+					} else if (!menuOpen && in.Submitted()) || (!focused && !a.dbViewRename.pending) {
 						next := a.dbViewRename.draft
 						a.dbViewRename = sidebarDBViewRename{}
 						a.renameDatabaseViewInSidebar(sp, n.Path, vw.ID, next)
@@ -1649,8 +1650,8 @@ func (a *App) databaseViewTree(c *ui.Context, sp *space.Space, n *vault.Node, de
 				a.openDatabaseView(sp, n.Path, vw.ID)
 			}
 			if live && !sp.IsExternal() {
-				row.ContextMenu(func(m *ui.Menu) {
-					if m.Item(i18n.T("重命名视图…")).Chosen() {
+				a.contextMenu(c, row, func(m *ui.Menu) {
+					if menuItem(m, iconPencil, i18n.T("重命名视图…")).Chosen() {
 						a.dbViewRename = sidebarDBViewRename{
 							spaceID: sp.ID,
 							dbRel:   n.Path,
@@ -1659,12 +1660,12 @@ func (a *App) databaseViewTree(c *ui.Context, sp *space.Space, n *vault.Node, de
 							pending: true,
 						}
 					}
-					if m.Item(i18n.T("复制视图")).Chosen() {
+					if menuItem(m, iconCopyPlus, i18n.T("复制视图")).Chosen() {
 						a.duplicateDatabaseViewInSidebar(sp, n.Path, vw.ID)
 					}
 					if !vw.Primary && len(views) > 1 {
 						m.Separator()
-						if m.Item(i18n.T("删除视图")).Chosen() {
+						if menuDangerItem(m, iconTrash, i18n.T("删除视图")).Chosen() {
 							a.deleteDatabaseViewInSidebar(sp, n.Path, vw.ID)
 						}
 					}
@@ -1684,7 +1685,7 @@ func (a *App) databaseViewTree(c *ui.Context, sp *space.Space, n *vault.Node, de
 				ui.Icon(c, iconPlus).FontSize(12).TextColor(t.TextMuted)
 				ui.Text(c, i18n.T("新建视图")).FontSize(12).TextColor(t.TextMuted).SingleLine()
 			})
-			addRow.PopoverMenuButton(func(m *ui.Menu) {
+			a.menuButton(c, addRow, func(m *ui.Menu) {
 				for _, spec := range dbview.EnabledViewSpecs() {
 					vt := spec.Type
 					if m.Item(spec.Label()).Chosen() {

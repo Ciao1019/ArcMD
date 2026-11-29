@@ -384,7 +384,7 @@ func (a *App) newModalView(c *ui.Context) {
 					// 1. Top input bar (50px height, 16px search icon, right space chip, 18px inset hairline).
 					ui.Row(c.Key("new-modal-head")).Height(50).Padding(0, 12, 0, 18).Gap(12).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, iconSearch).FontSize(16).TextColor(pal.muted)
-						in := ui.TextInput(c.Key("new-modal-input"), &m.query).
+						in := a.textInput(c.Key("new-modal-input"), &m.query).
 							Placeholder(i18n.T("输入名称，或选择要新建的类型…")).
 							AutoFocus().Label(i18n.T("新建")).FontSize(15).FontWeight(500).
 							TextColor(pal.text).Background(ui.Transparent).BorderWidth(0).

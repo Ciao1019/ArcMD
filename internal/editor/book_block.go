@@ -764,40 +764,48 @@ func (e *Editor) bookControls(c *ui.Context, o Options) {
 			}
 			return false
 		})
-		hit.ContextMenu(func(m *ui.Menu) {
+		hit.PopoverMenu(func(m *ui.Menu) {
 			curCh := e.bookCurrentChapterForBlock(b, r.bookDoc)
-			menuAction(m, i18n.T("全屏阅读"), func() { e.openBookModal(id) })
-			menuAction(m, i18n.T("内联浏览"), func() { e.startBookBrowsing(id) })
+			if GlassMenuItem(m, iconMaximize, i18n.T("全屏阅读")).Chosen() {
+				e.openBookModal(id)
+			}
+			if GlassMenuItem(m, iconBookOpen, i18n.T("内联浏览")).Chosen() {
+				e.startBookBrowsing(id)
+			}
 			if e.openBook != nil {
-				menuAction(m, i18n.T("在分屏中阅读"), func() {
+				if GlassMenuItem(m, iconExternalSplit, i18n.T("在分屏中阅读")).Chosen() {
 					e.openBook(e.bookURLAtCurrentChapter(id, b.URL), true)
-				})
-				menuAction(m, openLabel, func() {
+				}
+				if GlassMenuItem(m, iconFileDoc, openLabel).Chosen() {
 					e.openBook(e.bookURLAtCurrentChapter(id, b.URL), false)
-				})
+				}
 			}
 			if !e.ReadOnly && isEPUB {
 				m.Separator()
-				menuAction(m, fmt.Sprintf(i18n.T("在文档中固定第 %d 章"), curCh+1), func() {
+				if GlassMenuItem(m, iconBookmark, fmt.Sprintf(i18n.T("在文档中固定第 %d 章"), curCh+1)).Chosen() {
 					e.pinBookBlockChapter(id, curCh+1)
-				})
+				}
 			}
 			if !isEPUB && e.openBookInBrowser != nil {
 				m.Separator()
-				menuAction(m, i18n.T("在默认浏览器中打开"), func() { e.openBookInBrowser(clean) })
+				if GlassMenuItem(m, iconGlobe, i18n.T("在默认浏览器中打开")).Chosen() {
+					e.openBookInBrowser(clean)
+				}
 			}
 			if o.RevealImage != nil {
 				m.Separator()
-				menuAction(m, i18n.T("在文件夹中显示"), func() { o.RevealImage(clean) })
+				if GlassMenuItem(m, iconExternalLink, i18n.T("在文件夹中显示")).Chosen() {
+					o.RevealImage(clean)
+				}
 			}
 			if !e.ReadOnly {
 				m.Separator()
-				menuAction(m, i18n.T("删除"), func() {
+				if GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).Chosen() {
 					e.deleteAtomicBlock(id, true)
 					e.RequestFocus = true
-				})
+				}
 			}
-		})
+		}, GlassPopoverMenuOptions(c.Theme(), e.page))
 
 		wb := e.page.Whiteboard
 		bg := wb.IslandFill

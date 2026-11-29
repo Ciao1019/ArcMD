@@ -73,9 +73,9 @@ func BoardView(c *ui.Context, b *Board, o BoardOptions) ui.Element {
 		canvas.HandleInput(func(ev ui.InputEvent) bool {
 			return b.handleInput(ev, b.lastRect, services.ReadClipboard, services.WriteClipboard, o)
 		})
-		canvas.ContextMenu(func(m *ui.Menu) {
+		canvas.PopoverMenu(func(m *ui.Menu) {
 			b.buildContextMenu(m, services.ReadClipboard, services.WriteClipboard, o)
-		})
+		}, GlassPopoverMenuOptions(o.Theme, pg))
 		canvas.Draw(func(p *ui.Painter, r ui.Rect) {
 			b.lastRect = r
 			b.ensureViewportFit(r.W, r.H)
@@ -599,7 +599,7 @@ func (b *Board) inlineTextOverlay(c *ui.Context, wb WhiteboardStyle, o BoardOpti
 	col := ui.Column(c.Key("board-text-edit:"+el.ID)).Absolute().Left(sx).Top(sy).Width(sw).MinHeight(sh).
 		Radius(8).Background(bg).Border(1.5, wb.Selection).Shadow(0, 4, 14, 0, wb.IslandShadow).Padding(4)
 	col.Children(func() {
-		ta := ui.TextArea(c.Key("ta:"+el.ID), &b.editText).Width(sw - 8).MinHeight(sh - 8).
+		ta := glassTextArea(c.Key("ta:"+el.ID), &b.editText).Width(sw - 8).MinHeight(sh - 8).
 			FontSize(max(13, el.FontSize*min(1.4, b.Zoom))).Font(boardFontFamily(el.FontFamily))
 		if b.editJustOpened {
 			ta.Focus()
@@ -1701,10 +1701,10 @@ func (b *Board) buildContextMenu(m *ui.Menu, readClip func() string, writeClip f
 	if len(b.Selected) == 1 {
 		el := b.selectedList()[0]
 		if target, _, ok := el.LinkTarget(); ok && o.OpenWiki != nil {
-			if m.Item(i18n.T("打开关联文档") + " · " + target).Chosen() {
+			if GlassMenuItem(m, iconFileDoc, i18n.T("打开关联文档")+" · "+target).Chosen() {
 				o.OpenWiki(target, false)
 			}
-			if m.Item(i18n.T("在分屏中打开关联文档")).Chosen() {
+			if GlassMenuItem(m, iconExternalSplit, i18n.T("在分屏中打开关联文档")).Chosen() {
 				o.OpenWiki(target, true)
 			}
 			m.Separator()
@@ -1712,18 +1712,18 @@ func (b *Board) buildContextMenu(m *ui.Menu, readClip func() string, writeClip f
 	}
 	hasClipboardMenu := false
 	if len(b.Selected) > 0 {
-		if m.Item(i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+		if GlassMenuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
 			b.copySelected(writeClip)
 		}
 		hasClipboardMenu = true
 		if !b.ReadOnly {
-			if m.Item(i18n.T("剪切")).Shortcut(ui.Cmd, ui.KeyX).Chosen() {
+			if GlassMenuItem(m, iconScissors, i18n.T("剪切")).Shortcut(ui.Cmd, ui.KeyX).Chosen() {
 				b.cutSelected(writeClip, o)
 			}
 		}
 	}
 	if !b.ReadOnly && readClip != nil && strings.TrimSpace(readClip()) != "" {
-		if m.Item(i18n.T("粘贴")).Shortcut(ui.Cmd, ui.KeyV).Chosen() {
+		if GlassMenuItem(m, iconClipboard, i18n.T("粘贴")).Shortcut(ui.Cmd, ui.KeyV).Chosen() {
 			b.pasteFromClipboard(readClip, o)
 		}
 		hasClipboardMenu = true
@@ -1732,24 +1732,24 @@ func (b *Board) buildContextMenu(m *ui.Menu, readClip func() string, writeClip f
 		m.Separator()
 	}
 	if !b.ReadOnly && len(b.Selected) > 0 {
-		if m.Item(i18n.T("创建副本")).Shortcut(ui.Cmd, ui.KeyD).Chosen() {
+		if GlassMenuItem(m, iconDuplicate, i18n.T("创建副本")).Shortcut(ui.Cmd, ui.KeyD).Chosen() {
 			if b.duplicateSelected() && o.OnChange != nil {
 				o.OnChange()
 			}
 		}
-		if m.Item(i18n.T("置顶一层")).Chosen() {
+		if GlassMenuItem(m, iconArrowUp, i18n.T("置顶一层")).Chosen() {
 			b.zOrderSelected(true)
 			if o.OnChange != nil {
 				o.OnChange()
 			}
 		}
-		if m.Item(i18n.T("置底一层")).Chosen() {
+		if GlassMenuItem(m, iconArrowDown, i18n.T("置底一层")).Chosen() {
 			b.zOrderSelected(false)
 			if o.OnChange != nil {
 				o.OnChange()
 			}
 		}
-		if m.Item(i18n.T("删除")).Shortcut(0, ui.KeyBackspace).Chosen() {
+		if GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).Shortcut(0, ui.KeyBackspace).Chosen() {
 			if b.deleteSelected() && o.OnChange != nil {
 				o.OnChange()
 			}
@@ -1757,7 +1757,7 @@ func (b *Board) buildContextMenu(m *ui.Menu, readClip func() string, writeClip f
 		selNow := b.selectedList()
 		if sharedGID := whiteboard.SharedGroupID(selNow, b.editingGroupID); sharedGID != "" {
 			m.Separator()
-			if m.Item(i18n.T("进入组内编辑")).Shortcut(0, ui.KeyEnter).Chosen() {
+			if GlassMenuItem(m, iconGroup, i18n.T("进入组内编辑")).Shortcut(0, ui.KeyEnter).Chosen() {
 				b.enterGroup(sharedGID, "")
 			}
 		}
@@ -1765,13 +1765,13 @@ func (b *Board) buildContextMenu(m *ui.Menu, readClip func() string, writeClip f
 			if whiteboard.SharedGroupID(selNow, b.editingGroupID) == "" {
 				m.Separator()
 			}
-			if m.Item(i18n.T("编组")).Shortcut(ui.Cmd, ui.KeyG).Chosen() {
+			if GlassMenuItem(m, iconGroup, i18n.T("编组")).Shortcut(ui.Cmd, ui.KeyG).Chosen() {
 				b.groupSelected(o)
 			}
 		}
 		for _, el := range selNow {
 			if len(el.GroupIDs) > 0 {
-				if m.Item(i18n.T("取消编组")).Shortcut(ui.Cmd|ui.Shift, ui.KeyG).Chosen() {
+				if GlassMenuItem(m, iconGroup, i18n.T("取消编组")).Shortcut(ui.Cmd|ui.Shift, ui.KeyG).Chosen() {
 					b.ungroupSelected(o)
 				}
 				break
@@ -1780,20 +1780,20 @@ func (b *Board) buildContextMenu(m *ui.Menu, readClip func() string, writeClip f
 		m.Separator()
 	}
 	if !b.ReadOnly && b.editingGroupID != "" {
-		if m.Item(i18n.T("退出组内编辑")).Shortcut(0, ui.KeyEscape).Chosen() {
+		if GlassMenuItem(m, iconClose, i18n.T("退出组内编辑")).Shortcut(0, ui.KeyEscape).Chosen() {
 			b.exitGroup(true)
 		}
 		m.Separator()
 	}
-	if m.Item(i18n.T("适应画布")).Chosen() {
+	if GlassMenuItem(m, iconFit, i18n.T("适应画布")).Chosen() {
 		b.FitToContent(b.lastRect)
 	}
-	if m.Item(i18n.T("重置缩放")).Chosen() {
+	if GlassMenuItem(m, iconRefreshCW, i18n.T("重置缩放")).Chosen() {
 		b.zoomToAtCenter(1)
 	}
 	if o.ExportSVG != nil {
 		m.Separator()
-		if m.Item(i18n.T("导出 SVG")).Chosen() {
+		if GlassMenuItem(m, iconExternalLink, i18n.T("导出 SVG")).Chosen() {
 			o.ExportSVG()
 		}
 	}

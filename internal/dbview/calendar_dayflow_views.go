@@ -923,7 +923,7 @@ func renderTimedEventBlock(
 	} else if blk.Hovered() && !isSelected {
 		blk.Background(bg.Mix(pal.Text, 0.05))
 	}
-	attachRecordContextMenu(blk, st, ev.rec, opts)
+	attachRecordContextMenu(c, blk, st, ev.rec, opts)
 
 	tp := db.TitleProperty()
 	editingTitle := tp != nil && st.Editing && st.EditRecordID == ev.rec.ID && st.EditPropID == tp.ID && !opts.ReadOnly
@@ -1487,7 +1487,7 @@ func renderAgendaView(
 						if row.Hovered() {
 							row.Background(pal.RowHover)
 						}
-						attachRecordContextMenu(row, st, item.rec, opts)
+						attachRecordContextMenu(c, row, st, item.rec, opts)
 						row.Children(func() {
 							ui.Box(c).Width(3).Height(18).Radius(1.5).Background(evCol.line).Shrink(0)
 							ui.Text(c, formatEventTimeRange(item)).FontSize(12).FontWeight(500).TextColor(pal.TextMuted).Width(94).NoWrap()

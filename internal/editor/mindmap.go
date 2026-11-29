@@ -1471,9 +1471,9 @@ func (m *MindMap) View(c *ui.Context, e *Editor, o Options, width float32, color
 			c.After(0)
 		}
 		viewRoot, viewItems, crumbs := m.viewTree()
-		sc.ContextMenu(func(menu *ui.Menu) {
+		sc.PopoverMenu(func(menu *ui.Menu) {
 			m.buildCanvasMenu(menu, viewItems, bothSides, setBothSides, c)
-		})
+		}, GlassPopoverMenuOptions(t, e.page))
 		if dx, dy, held := sc.Dragged(); held && (dx != 0 || dy != 0) {
 			m.pan(dx, dy)
 			sc.Cursor(ui.CursorGrabbing)
@@ -1553,6 +1553,9 @@ func (m *MindMap) View(c *ui.Context, e *Editor, o Options, width float32, color
 				},
 				NodeMenu: func(menu *ui.Menu, nodeID string) {
 					m.buildNodeMenu(menu, c, e, nodeID, viewItems)
+				},
+				MenuOptions: func(ctx *ui.Context) ui.PopoverMenuOptions {
+					return GlassPopoverMenuOptions(ctx.Theme(), e.page)
 				},
 				FoldLabel: i18n.T("折叠"), UnfoldLabel: i18n.T("展开"),
 			})

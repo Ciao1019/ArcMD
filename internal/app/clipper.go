@@ -970,7 +970,7 @@ func (a *App) settingsWebClipper(c *ui.Context, sep func(), row func(key, label,
 		})
 		sep()
 		row("clipper-ext-ids", i18n.T("附加扩展 ID（可选）"), i18n.T("官方扩展开箱即用；自定义打包时可填逗号分隔的 32 位扩展 ID 并重新安装"), func() {
-			ui.TextInput(c.Key("clipper-ext-input"), &a.clipperExtInput).Width(320).
+			a.textInput(c.Key("clipper-ext-input"), &a.clipperExtInput).Width(320).
 				Placeholder(clipper.DefaultExtensionID).Label(i18n.T("附加扩展 ID"))
 		})
 	})

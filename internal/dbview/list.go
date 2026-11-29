@@ -238,7 +238,7 @@ func renderListRecordRow(
 		}
 	}
 
-	attachRecordContextMenu(row, st, rec, opts)
+	attachRecordContextMenu(c, row, st, rec, opts)
 
 	var consumedTitle, consumedProps bool
 	row.Children(func() {

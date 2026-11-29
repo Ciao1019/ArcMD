@@ -108,6 +108,28 @@ func (e *Editor) writeClipboard(fragment *document.Document, data, text string) 
 	)))
 }
 
+func (e *Editor) pastePlainSelection(read func() string) {
+	if e.ReadOnly {
+		return
+	}
+	offered := e.services.ClipboardFormats()
+	hasFragment := len(offered) == 0 || slices.Contains(offered, fragmentFormat)
+	if hasFragment {
+		if data, err := e.services.ReadClipboardData(fragmentFormat).Read(fragmentFormat); err == nil && len(data) > 0 && len(data) < 16<<20 {
+			if doc, err := document.Decode(string(data)); err == nil {
+				plain := strings.ReplaceAll(doc.PlainText(), "\u2028", "\n")
+				e.UnmarkText()
+				e.clearBlocks()
+				e.Buffer.ReplaceText(nil, plain)
+				return
+			}
+		}
+	}
+	e.UnmarkText()
+	e.clearBlocks()
+	e.Buffer.ReplaceText(nil, read())
+}
+
 func (e *Editor) pasteSelection(read func() string) {
 	if e.ReadOnly {
 		return
