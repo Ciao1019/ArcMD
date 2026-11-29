@@ -133,7 +133,7 @@ func renderRelationConfigSection(
 					saveProp(next)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 
 	limitOne := cfg.LimitOne
@@ -228,7 +228,7 @@ func renderRollupConfigSection(
 					saveProp(next)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 
 	var targetProps []database.Property
@@ -270,7 +270,7 @@ func renderRollupConfigSection(
 					saveProp(next)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 
 	rollupAggs := []database.AggregationType{
@@ -307,7 +307,7 @@ func renderRollupConfigSection(
 					saveProp(next)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 }
 
@@ -429,7 +429,7 @@ func renderNumberFormatSection(
 					saveProp(next)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 
 	styles := []struct{ id, label string }{

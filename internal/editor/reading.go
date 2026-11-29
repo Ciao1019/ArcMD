@@ -16,7 +16,7 @@ func (e *Editor) SetReadOnly(on bool) {
 	e.ReadOnly = on
 	e.readOnlySpace = false
 	e.ready = false
-	e.slashOpen, e.linkOpen, e.menuOpen, e.colorOpen, e.langOpen = false, false, false, false, false
+	e.slashOpen, e.linkOpen, e.menuOpen, e.ctxMenuOpen, e.colorOpen, e.langOpen = false, false, false, false, false, false
 	e.cellFillOpen, e.annotatePanel = false, false
 	e.find.replace = false
 	e.pairs = nil

@@ -144,7 +144,7 @@ func renderBoardSubToolbar(
 					addDefaultStatusProperty(st, db, *view, opts)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 
 		assigneeLabel := i18n.T("关闭")
 		if personProp != nil {
@@ -173,7 +173,7 @@ func renderBoardSubToolbar(
 					}
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 
 		// Overlapping Circular Assignee Filter Avatars matching DayFlow .df-board-people.
 		if personProp != nil && len(assignees) > 0 {

@@ -269,7 +269,7 @@ func renderCalendarBindingBar(
 			}, func() {
 				addDefaultDateProperty(st, db, view, opts)
 			})
-		})
+		}, dbGlassMenuBtnOptions(c))
 
 		colorBtn := renderFieldBindingPill(c, "cal-bind-color", i18n.T("分类着色"), colorName, catProp == nil, pal)
 		colorBtn.PopoverMenuButton(func(m *ui.Menu) {
@@ -280,7 +280,7 @@ func renderCalendarBindingBar(
 			}, func() {
 				addDefaultStatusProperty(st, db, view, opts)
 			})
-		})
+		}, dbGlassMenuBtnOptions(c))
 
 		ui.Spacer(c)
 

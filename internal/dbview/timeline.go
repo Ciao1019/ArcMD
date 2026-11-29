@@ -237,7 +237,7 @@ func renderTimelineSubToolbar(
 			}, func() {
 				addDefaultDateProperty(st, db, *view, opts)
 			})
-		})
+		}, dbGlassMenuBtnOptions(c))
 
 		colorLabel := i18n.T("无")
 		if colorProp != nil {
@@ -252,7 +252,7 @@ func renderTimelineSubToolbar(
 			}, func() {
 				addDefaultStatusProperty(st, db, *view, opts)
 			})
-		})
+		}, dbGlassMenuBtnOptions(c))
 
 		ui.Spacer(c)
 
@@ -302,7 +302,7 @@ func renderTimelineSubToolbar(
 					saveViewAndNotify(st, vc, opts)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 }
 

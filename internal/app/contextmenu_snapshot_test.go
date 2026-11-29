@@ -325,6 +325,23 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "source-readonly-dark",
+			dark: true,
+			open: func(t *testing.T, a *App, tt *ui.Tester) {
+				a.toggleSource()
+				a.doc.ed.SetReadOnly(true)
+				settle(tt)
+				if r, ok := tt.Find("Markdown 源码编辑器"); ok {
+					tt.RightClickAt(r.X+64, r.Y+48)
+					settle(tt)
+				}
+				if r, ok := tt.Find("全选"); ok {
+					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					settle(tt)
+				}
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := newTestApp(t)

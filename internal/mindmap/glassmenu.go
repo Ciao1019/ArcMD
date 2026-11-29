@@ -87,17 +87,22 @@ func mindmapGlassMenuOptions(c *ui.Context) ui.PopoverMenuOptions {
 				}
 				panel.AttachEdgeMargin(15)
 				at, self := panel.AttachedAnchors()
-				openedLeft := at == ui.AnchorTopStart || at == ui.AnchorBottomStart || at == ui.AnchorTopLeft || at == ui.AnchorBottomLeft ||
-					self == ui.AnchorTopEnd || self == ui.AnchorBottomEnd || self == ui.AnchorTopRight || self == ui.AnchorBottomRight
+				openedLeft := mindmapSubmenuOpenedLeft(at, self)
+				openedBottom := mindmapSubmenuOpenedBottom(at)
 				dx := subOffset
 				if openedLeft {
 					dx = -subOffset
 				}
 				dy := float32(-2)
-				if at == ui.AnchorBottomEnd || at == ui.AnchorBottomStart || at == ui.AnchorBottomLeft || at == ui.AnchorBottomRight {
+				if openedBottom {
 					dy = 2
 				}
-				panel.Left(dx).Top(dy)
+				panel.Left(dx).Top(dy).DrawOver(func(pt *ui.Painter, _ ui.Rect) {
+					curAt, curSelf := panel.AttachedAnchors()
+					if mindmapSubmenuOpenedLeft(curAt, curSelf) != openedLeft || mindmapSubmenuOpenedBottom(curAt) != openedBottom {
+						pt.After(0)
+					}
+				})
 				prevSubOpenedLeft = openedLeft
 			}
 		},
@@ -105,4 +110,13 @@ func mindmapGlassMenuOptions(c *ui.Context) ui.PopoverMenuOptions {
 			item.Height(30).Padding(0, 10).Radius(8)
 		},
 	}
+}
+
+func mindmapSubmenuOpenedLeft(at, self ui.Anchor) bool {
+	return at == ui.AnchorTopStart || at == ui.AnchorBottomStart || at == ui.AnchorTopLeft || at == ui.AnchorBottomLeft ||
+		self == ui.AnchorTopEnd || self == ui.AnchorBottomEnd || self == ui.AnchorTopRight || self == ui.AnchorBottomRight
+}
+
+func mindmapSubmenuOpenedBottom(at ui.Anchor) bool {
+	return at == ui.AnchorBottomEnd || at == ui.AnchorBottomStart || at == ui.AnchorBottomLeft || at == ui.AnchorBottomRight
 }

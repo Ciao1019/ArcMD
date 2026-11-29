@@ -697,7 +697,7 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 			}
 		})
 
-		ta := ui.TextAreaBase(c.Key("source-editor:"+d.viewKey()), &d.preview).
+		ta := a.glassInput(c, ui.TextAreaBase(c.Key("source-editor:"+d.viewKey()), &d.preview).
 			Grow(1).MinWidth(0).MinHeight(0).
 			Font("monospace").FontSize(fontSize).LineHeight(lineHeightMult).
 			TextColor(pg.CodeText).Background(ui.Transparent).Border(0, ui.Transparent).
@@ -705,7 +705,7 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 			ReadOnly(d.ed.ReadOnly).
 			TrackScroll(&d.previewScroll).
 			TrackLines(&d.sourceLines).
-			Label(i18n.T("Markdown 源码编辑器"))
+			Label(i18n.T("Markdown 源码编辑器")))
 
 		ta.OnTextKey(func(k ui.TextKey) bool {
 			if d.ed.ReadOnly {

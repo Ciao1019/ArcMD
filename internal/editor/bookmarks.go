@@ -124,6 +124,11 @@ func BlockExcerpt(b *document.Block) string {
 // BookmarkTarget is the top-level block a bookmark at the caret marks.
 func (e *Editor) BookmarkTarget() *document.Block {
 	e.sync()
+	if len(e.blocks.ids) > 0 {
+		if b := e.blockByID(e.blocks.ids[0]); b != nil {
+			return b
+		}
+	}
 	return e.blockByID(e.Engine.LeafAt(e.Caret).Owner)
 }
 

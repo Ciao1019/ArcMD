@@ -226,8 +226,8 @@ func (e *Editor) frontmatterControls(c *ui.Context) {
 		}
 	})
 
-	ta := ui.TextAreaBase(c.Key("frontmatter-input"), &h.fmDraft).
-		Absolute().Left(r.X).Top(r.Y+h.fmBarH).Width(r.W).Height(max(1, r.H-h.fmBarH)).
+	ta, menuOpen := GlassTextInputWithMenu(ui.TextAreaBase(c.Key("frontmatter-input"), &h.fmDraft), c.Theme(), e.page)
+	ta.Absolute().Left(r.X).Top(r.Y+h.fmBarH).Width(r.W).Height(max(1, r.H-h.fmBarH)).
 		Font("monospace").FontSize(13*z).LineHeight(1.55).
 		TextColor(e.page.CodeText).Background(ui.Transparent).
 		Padding(10*z, 14*z, 12*z, 14*z).FocusRing(false).
@@ -237,10 +237,10 @@ func (e *Editor) frontmatterControls(c *ui.Context) {
 		ta.Focus()
 		h.fmFocusPending = false
 	}
-	if ta.Shortcut(ui.Cmd, ui.KeyEnter) || ta.Shortcut(ui.Ctrl, ui.KeyEnter) {
+	if !menuOpen && (ta.Shortcut(ui.Cmd, ui.KeyEnter) || ta.Shortcut(ui.Ctrl, ui.KeyEnter)) {
 		e.commitFrontmatterEdit()
 		e.RequestFocus = true
-	} else if ta.Shortcut(0, ui.KeyEscape) {
+	} else if !menuOpen && ta.Shortcut(0, ui.KeyEscape) {
 		e.cancelFrontmatterEdit()
 		e.RequestFocus = true
 	}

@@ -261,7 +261,10 @@ func (e *Editor) pastePlainSelection(read func() string) {
 	if hasFragment {
 		if data, err := e.services.ReadClipboardData(fragmentFormat).Read(fragmentFormat); err == nil && len(data) > 0 && len(data) < 16<<20 {
 			if doc, err := document.Decode(string(data)); err == nil {
-				plain := strings.ReplaceAll(doc.PlainText(), "\u2028", "\n")
+				plain := exportFragmentPlainText(doc)
+				if len(doc.Blocks) == 1 && !isAtomicVisualBlock(doc.Blocks[0]) && literalBlock(doc.Blocks[0].Kind) {
+					plain = strings.ReplaceAll(doc.VisiblePlainText(), "\u2028", "\n")
+				}
 				e.UnmarkText()
 				e.clearBlocks()
 				e.Buffer.ReplaceText(nil, plain)

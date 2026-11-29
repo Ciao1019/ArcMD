@@ -543,3 +543,53 @@ func TestApplyLanguageSyncsMyGoLocale(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkdownSourceModeAndReadOnlyGlassEditMenu(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1200, 760)
+	tt.SetDark(true)
+	settle(tt)
+
+	// Switch active document to Markdown Source Mode.
+	a.toggleSource()
+	settle(tt)
+	if a.doc == nil || !a.doc.source {
+		t.Fatal("expected Markdown source mode to be active")
+	}
+
+	edR, ok := tt.Find("Markdown 源码编辑器")
+	if !ok {
+		t.Fatalf("missing Markdown 源码编辑器; texts=%q", tt.Texts())
+	}
+
+	// Editable source editor opens Liquid Glass edit menu with Cut/Copy/Paste/Select All.
+	tt.RightClickAt(edR.X+40, edR.Y+30)
+	settle(tt)
+	if !tt.HasText("粘贴") && !tt.HasText("Paste") {
+		t.Fatalf("expected editable source editor glass menu to contain Paste; texts=%q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+
+	// Lock document ReadOnly: right-clicking source editor shows 2-item read-only
+	// Liquid Glass menu (Copy + Select All) without Cut/Paste.
+	a.doc.ed.SetReadOnly(true)
+	settle(tt)
+	tt.RightClickAt(edR.X+40, edR.Y+30)
+	settle(tt)
+	if tt.HasText("粘贴") || tt.HasText("Paste") || tt.HasText("剪切") || tt.HasText("Cut") {
+		t.Fatalf("read-only source editor menu should omit Cut/Paste; texts=%q", tt.Texts())
+	}
+	selectAllR, ok := tt.Find("全选")
+	if !ok {
+		selectAllR, ok = tt.Find("Select All")
+	}
+	if !ok {
+		t.Fatalf("expected Select All in read-only source editor menu; texts=%q", tt.Texts())
+	}
+	// Verify dark Liquid Glass panel (not unstyled white box).
+	c := tt.Image().RGBAAt(int(selectAllR.X+selectAllR.W-6), int(selectAllR.Y+selectAllR.H/2))
+	if c.R > 200 && c.G > 200 && c.B > 200 {
+		t.Fatalf("read-only source editor menu rendered opaque white (%+v); expected dark Liquid Glass", c)
+	}
+}

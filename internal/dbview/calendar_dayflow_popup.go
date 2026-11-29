@@ -138,7 +138,7 @@ func renderCalendarEventDetailPopover(
 									st.setCellAndNotify(ev.rec.ID, catProp.ID, database.EmptyValue(), opts)
 								}
 							}
-						})
+						}, dbGlassMenuBtnOptions(c))
 					} else {
 						ui.Box(c).Size(24, 24).Radius(6).Background(evCol.bg).Center().Children(func() {
 							ui.Box(c).Size(10, 10).Radius(3).Background(evCol.line)

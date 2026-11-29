@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
@@ -164,22 +165,39 @@ func styleGlassMenuPanel(panel ui.Element, width float32, pal glassMenuPalette) 
 // to GlassPopoverMenuOptions.Item (invoked immediately after during drawn menu
 // layout on the same UI thread) so hovered destructive items render a crisp
 // red capsule without affecting non-danger rows or expanded submenu triggers.
-var glassDangerTracker struct {
-	submenuDepth int
-	hiActive     bool
-	hiDepth      int
+var (
+	glassDangerMu      sync.Mutex
+	glassDangerTracker = struct {
+		submenuDepth int
+		hiActive     bool
+		hiDepth      int
+	}{hiDepth: -1}
+)
+
+func resetGlassDangerHighlight() {
+	glassDangerMu.Lock()
+	glassDangerTracker.submenuDepth = 0
+	glassDangerTracker.hiActive = false
+	glassDangerTracker.hiDepth = -1
+	glassDangerMu.Unlock()
 }
 
 func consumeGlassDangerHighlight() (active bool, depth int) {
+	glassDangerMu.Lock()
 	active, depth = glassDangerTracker.hiActive, glassDangerTracker.hiDepth
 	glassDangerTracker.hiActive = false
 	glassDangerTracker.hiDepth = -1
+	glassDangerMu.Unlock()
 	return active, depth
 }
 
 func submenuAnchorOpenedLeft(at, self ui.Anchor) bool {
 	return at == ui.AnchorTopStart || at == ui.AnchorBottomStart || at == ui.AnchorTopLeft || at == ui.AnchorBottomLeft ||
 		self == ui.AnchorTopEnd || self == ui.AnchorBottomEnd || self == ui.AnchorTopRight || self == ui.AnchorBottomRight
+}
+
+func submenuAnchorOpenedBottom(at ui.Anchor) bool {
+	return at == ui.AnchorBottomEnd || at == ui.AnchorBottomStart || at == ui.AnchorBottomLeft || at == ui.AnchorBottomRight
 }
 
 func applyGlassSubmenuGap(panel ui.Element, preferLeft bool) (openedLeft bool) {
@@ -189,15 +207,21 @@ func applyGlassSubmenuGap(panel ui.Element, preferLeft bool) (openedLeft bool) {
 	panel.AttachEdgeMargin(15)
 	at, self := panel.AttachedAnchors()
 	openedLeft = submenuAnchorOpenedLeft(at, self)
+	openedBottom := submenuAnchorOpenedBottom(at)
 	dx := contextSubMenuOffset
 	if openedLeft {
 		dx = -contextSubMenuOffset
 	}
 	dy := float32(-2)
-	if at == ui.AnchorBottomEnd || at == ui.AnchorBottomStart || at == ui.AnchorBottomLeft || at == ui.AnchorBottomRight {
+	if openedBottom {
 		dy = 2
 	}
-	panel.Left(dx).Top(dy)
+	panel.Left(dx).Top(dy).DrawOver(func(pt *ui.Painter, _ ui.Rect) {
+		curAt, curSelf := panel.AttachedAnchors()
+		if submenuAnchorOpenedLeft(curAt, curSelf) != openedLeft || submenuAnchorOpenedBottom(curAt) != openedBottom {
+			pt.After(0)
+		}
+	})
 	return openedLeft
 }
 
@@ -209,6 +233,7 @@ func GlassPopoverMenuOptions(t *ui.Theme, pg Page) ui.PopoverMenuOptions {
 }
 
 func glassPopoverMenuOptions(t *ui.Theme, pg Page, preferLeftSubmenus bool) ui.PopoverMenuOptions {
+	resetGlassDangerHighlight()
 	pal := glassMenuColors(t, pg)
 	panelLevel := -1
 	dangerActive := false
@@ -284,12 +309,26 @@ func glassEditRowSpecs() []glassEditRowSpec {
 	}
 }
 
+func glassReadOnlyEditRowSpecs() []glassEditRowSpec {
+	if runtime.GOOS == "darwin" {
+		return []glassEditRowSpec{
+			{iconCopy, "⌘C"},
+			{iconSelectAll, "⌘A"},
+		}
+	}
+	return []glassEditRowSpec{
+		{iconCopy, "Ctrl+C"},
+		{iconSelectAll, "Ctrl+A"},
+	}
+}
+
 // GlassEditMenuOptions returns Liquid Glass styling for ui.TextInput and
 // ui.TextArea editing menus built with ui.Menu.EditItems, adding aligned
 // vector Lucide icons and platform shortcut labels.
 func GlassEditMenuOptions(t *ui.Theme, pg Page) ui.PopoverMenuOptions {
 	pal := glassMenuColors(t, pg)
 	specs := glassEditRowSpecs()
+	roSpecs := glassReadOnlyEditRowSpecs()
 	rowIdx := 0
 	return ui.PopoverMenuOptions{
 		Panel: func(panel ui.Element) {
@@ -300,10 +339,6 @@ func GlassEditMenuOptions(t *ui.Theme, pg Page) ui.PopoverMenuOptions {
 			idx := rowIdx
 			rowIdx++
 			item.Height(contextRowHeight).Padding(0, 64, 0, 33).Radius(contextRowRadius).FontSize(13)
-			if idx >= len(specs) {
-				return
-			}
-			spec := specs[idx]
 			disabled := item.IsDisabled()
 			highlighted := item.Highlighted()
 			iconCol, mutCol := pal.icon, pal.muted
@@ -314,6 +349,14 @@ func GlassEditMenuOptions(t *ui.Theme, pg Page) ui.PopoverMenuOptions {
 				iconCol, mutCol = pal.onAccent, pal.onAccentMuted
 			}
 			item.Draw(func(pt *ui.Painter, r ui.Rect) {
+				activeSpecs := specs
+				if rowIdx == len(roSpecs) {
+					activeSpecs = roSpecs
+				}
+				if idx >= len(activeSpecs) {
+					return
+				}
+				spec := activeSpecs[idx]
 				if spec.icon != nil {
 					pt.Icon(spec.icon, ui.Rect{X: r.X + 10, Y: r.Y + (r.H-14.5)/2, W: 14.5, H: 14.5}, iconCol)
 				}
@@ -437,8 +480,10 @@ func GlassMenuItem(m *ui.Menu, icon *ui.SVG, label string) *ui.MenuItem {
 func GlassDangerMenuItem(m *ui.Menu, icon *ui.SVG, label string) *ui.MenuItem {
 	it := m.Item(label).Danger().Content(glassMenuItemContent(icon, ui.Color{}, label, true, true))
 	if it.Highlighted() {
+		glassDangerMu.Lock()
 		glassDangerTracker.hiActive = true
 		glassDangerTracker.hiDepth = glassDangerTracker.submenuDepth
+		glassDangerMu.Unlock()
 	}
 	return it
 }
@@ -452,9 +497,15 @@ func GlassMenuItemTinted(m *ui.Menu, icon *ui.SVG, tint ui.Color, label string) 
 // GlassSubmenuItem adds a submenu trigger item with a crisp vector Lucide icon.
 func GlassSubmenuItem(m *ui.Menu, icon *ui.SVG, label string, build func(*ui.Menu)) *ui.MenuItem {
 	return m.Submenu(label, func(sub *ui.Menu) {
+		glassDangerMu.Lock()
 		glassDangerTracker.submenuDepth++
+		glassDangerMu.Unlock()
+		defer func() {
+			glassDangerMu.Lock()
+			glassDangerTracker.submenuDepth--
+			glassDangerMu.Unlock()
+		}()
 		build(sub)
-		glassDangerTracker.submenuDepth--
 	}).Content(glassMenuItemContent(icon, ui.Color{}, label, true, false))
 }
 
@@ -515,15 +566,7 @@ func blockSupportsInlineFormat(b *document.Block) bool {
 }
 
 func (e *Editor) canInlineFormat() bool {
-	if e.ReadOnly {
-		return false
-	}
-	if len(e.blocks.ids) > 0 {
-		for _, id := range e.blocks.ids {
-			if b := e.blockByID(id); b != nil && blockSupportsInlineFormat(b) {
-				return true
-			}
-		}
+	if e.ReadOnly || len(e.blocks.ids) > 0 {
 		return false
 	}
 	sel := e.Selection().Range
@@ -597,7 +640,7 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 
 	var bmTarget *document.Block
 	var bmMarked bool
-	if !e.ReadOnly && e.bookmarks.toggle != nil {
+	if e.bookmarks.toggle != nil {
 		bmTarget = e.BookmarkTarget()
 		if bmTarget != nil {
 			_, bmMarked = e.bookmarks.marks[bmTarget.ID]
@@ -743,10 +786,10 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 			}
 		}
 
-		if !e.ReadOnly {
+		if bmTarget != nil || !e.ReadOnly {
 			glassMenuSeparator(c, pal)
 
-			// Bookmark toggle for the target block.
+			// Bookmark toggle for the target block (also available on locked read-only pages).
 			if bmTarget != nil {
 				bmIcon := iconBookmark
 				bmColor := ui.Color{}
@@ -763,84 +806,90 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 				}
 			}
 
-			// Inline circular block background color swatches (KeepOpen for live glass preview).
-			if bgSupported {
-				m.Group(func(row ui.Element) {
-					row.Label(i18n.T("块背景色")).Padding(4, 6).Justify(ui.SpaceBetween).AlignItems(ui.Center)
-					for _, name := range contextBgSwatches {
-						selected := currentBg == name
-						label := i18n.T("清除背景")
-						if name != "" {
-							label = i18n.T("块背景色：") + ColorName(name, true)
-						}
-						dot := m.RadioItem(selected).KeepOpen().Size(24, 24).Radius(12).Center().
-							Label(label).Tooltip(strings.TrimPrefix(label, i18n.T("块背景色："))).Cursor(ui.CursorPointer)
-						fill, checkInk, border := glassSwatchDotColor(name, pal, e.page)
-						if dot.Highlighted() {
-							dot.Border(1.5, pal.accent)
-						} else if selected {
-							dot.Border(1.5, pal.ringColor)
-						}
-						dot.Children(func() {
-							circle := ui.Box(c).Size(18, 18).Radius(9).Center().Background(fill).Border(0.75, border)
-							circle.Children(func() {
-								if selected {
-									ui.Icon(c, iconCheck).FontSize(11).TextColor(checkInk)
-								}
-							})
-						})
-						if dot.Clicked() {
-							if len(blockIDs) > 0 {
-								e.Engine.SetBlocksBackground(blockIDs, name)
-							} else if bgBlockID != "" {
-								e.Engine.SetBlockBackground(bgBlockID, name)
+			if !e.ReadOnly {
+				// Inline circular block background color swatches (KeepOpen for live glass preview).
+				if bgSupported {
+					m.Group(func(row ui.Element) {
+						row.Label(i18n.T("块背景色")).Padding(4, 6).Justify(ui.SpaceBetween).AlignItems(ui.Center)
+						for _, name := range contextBgSwatches {
+							selected := currentBg == name
+							label := i18n.T("清除背景")
+							if name != "" {
+								label = i18n.T("块背景色：") + ColorName(name, true)
 							}
+							dot := m.RadioItem(selected).KeepOpen().Size(24, 24).Radius(12).Center().
+								Label(label).Tooltip(strings.TrimPrefix(label, i18n.T("块背景色："))).Cursor(ui.CursorPointer)
+							fill, checkInk, border := glassSwatchDotColor(name, pal, e.page)
+							if dot.Highlighted() {
+								dot.Border(1.5, pal.accent)
+							} else if selected {
+								dot.Border(1.5, pal.ringColor)
+							}
+							dot.Children(func() {
+								circle := ui.Box(c).Size(18, 18).Radius(9).Center().Background(fill).Border(0.75, border)
+								circle.Children(func() {
+									if selected {
+										ui.Icon(c, iconCheck).FontSize(11).TextColor(checkInk)
+									}
+								})
+							})
+							if dot.Clicked() {
+								if len(blockIDs) > 0 {
+									e.Engine.SetBlocksBackground(blockIDs, name)
+								} else if bgBlockID != "" {
+									e.Engine.SetBlockBackground(bgBlockID, name)
+								}
+								e.sync()
+							}
+						}
+					})
+				}
+
+				// Insert submenu with softly tinted Lucide icons.
+				insertTrigger := menuRow(m.SubmenuItem(), iconSquarePlus, ui.Color{}, i18n.T("插入元素"), "", false, true)
+				m.Submenu(insertTrigger, func(subPanel ui.Element) {
+					styleGlassMenuPanel(subPanel, contextSubMenuWidth, pal)
+					subPanel.AttachEdgeMargin(15).Margin(-7, 0, 0, 0).MarginStart(contextSubMenuOffset)
+					addInsert := func(label, mdHint string, icon *ui.SVG, tintName string, run func()) {
+						it := menuRow(m.Item(), icon, e.tint(tintName), label, "", false, false)
+						if mdHint != "" {
+							it.Tooltip(label + "\n" + i18n.T("Markdown：") + i18n.T(mdHint))
+						}
+						if it.Clicked() {
+							if len(blockIDs) > 0 {
+								e.Engine.FocusBlock(blockIDs[len(blockIDs)-1])
+								e.clearBlocks()
+							}
+							run()
+							e.RequestFocus, e.reveal = true, true
 							e.sync()
 						}
 					}
+					addInsert(i18n.T("表格"), "", iconTable, "teal", func() {
+						e.Engine.Insert(document.Table(3, 3))
+					})
+					addInsert(i18n.T("代码块"), "``` 空格", iconCodeBlock, "green", func() {
+						e.Engine.Insert(document.NewBlock("code", ""))
+					})
+					addInsert(i18n.T("公式"), "$$", iconSigma, "teal", func() {
+						e.Engine.Insert(document.NewBlock("math", ""))
+					})
+					addInsert(i18n.T("高亮块"), "", iconBulb, "orange", func() {
+						e.Engine.Insert(document.NewBlock("callout", ""))
+					})
+					addInsert(i18n.T("引用"), "> 空格", iconQuote, "blue", func() {
+						e.Engine.Insert(document.NewBlock("quote", ""))
+					})
+					addInsert(i18n.T("分隔线"), "---", iconRule, "orange", func() {
+						e.Engine.Insert(document.NewBlock("rule", ""))
+					})
+					if e.attach != nil {
+						addInsert(i18n.T("图片"), "", iconImage, "yellow", func() {
+							e.attach()
+						})
+					}
 				})
 			}
-
-			// Insert submenu with softly tinted Lucide icons.
-			insertTrigger := menuRow(m.SubmenuItem(), iconSquarePlus, ui.Color{}, i18n.T("插入元素"), "", false, true)
-			m.Submenu(insertTrigger, func(subPanel ui.Element) {
-				styleGlassMenuPanel(subPanel, contextSubMenuWidth, pal)
-				subPanel.Margin(-7, 0, 0, 0).MarginStart(contextSubMenuOffset)
-				addInsert := func(label, mdHint string, icon *ui.SVG, tintName string, run func()) {
-					it := menuRow(m.Item(), icon, e.tint(tintName), label, "", false, false)
-					if mdHint != "" {
-						it.Tooltip(label + "\n" + i18n.T("Markdown：") + i18n.T(mdHint))
-					}
-					if it.Clicked() {
-						run()
-						e.RequestFocus, e.reveal = true, true
-						e.sync()
-					}
-				}
-				addInsert(i18n.T("表格"), "", iconTable, "teal", func() {
-					e.Engine.Insert(document.Table(3, 3))
-				})
-				addInsert(i18n.T("代码块"), "``` 空格", iconCodeBlock, "green", func() {
-					e.Engine.Insert(document.NewBlock("code", ""))
-				})
-				addInsert(i18n.T("公式"), "$$", iconSigma, "teal", func() {
-					e.Engine.Insert(document.NewBlock("math", ""))
-				})
-				addInsert(i18n.T("高亮块"), "", iconBulb, "orange", func() {
-					e.Engine.Insert(document.NewBlock("callout", ""))
-				})
-				addInsert(i18n.T("引用"), "> 空格", iconQuote, "blue", func() {
-					e.Engine.Insert(document.NewBlock("quote", ""))
-				})
-				addInsert(i18n.T("分隔线"), "---", iconRule, "orange", func() {
-					e.Engine.Insert(document.NewBlock("rule", ""))
-				})
-				if e.attach != nil {
-					addInsert(i18n.T("图片"), "", iconImage, "yellow", func() {
-						e.attach()
-					})
-				}
-			})
 		}
 
 		glassMenuSeparator(c, pal)

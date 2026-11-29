@@ -238,7 +238,7 @@ func renderChartSubToolbar(
 					saveViewAndNotify(st, vc, opts)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 
 		// Quick Y-axis metric selector.
 		yLabel := i18n.T("记录数")
@@ -275,7 +275,7 @@ func renderChartSubToolbar(
 					saveViewAndNotify(st, vc, opts)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 }
 

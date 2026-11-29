@@ -86,12 +86,16 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 		if ev.Button == 1 {
 			if _, composing := e.MarkedRange(); composing {
 				DismissNativeIME()
+				e.UnmarkText()
 			}
 			if e.Anchor == e.Caret && len(e.blocks.ids) == 0 && !e.inSideMargin(ev.X, ev.Y) {
 				if at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y}); ok {
 					e.UnmarkText()
 					e.SetSelection(at, at)
 					e.vertical = false
+					if leaf := e.Engine.LeafAt(e.Caret); e.isCodeFolded(leaf.Block) {
+						e.revealKey = [2]uint64{e.Revision(), uint64(e.Caret)}
+					}
 				}
 			}
 			return false

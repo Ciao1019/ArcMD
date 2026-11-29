@@ -2,6 +2,7 @@ package dbview
 
 import (
 	"runtime"
+	"sync"
 	"time"
 
 	uiglass "github.com/egoist/mygo/plugins/glass"
@@ -18,22 +19,39 @@ var dbGlassTransition = ui.ElementTransition{
 	Enter:    &ui.Motion{Opacity: 0.9, Scale: 0.96, Y: 3},
 }
 
-var dbDangerTracker struct {
-	submenuDepth int
-	hiActive     bool
-	hiDepth      int
+var (
+	dbDangerMu      sync.Mutex
+	dbDangerTracker = struct {
+		submenuDepth int
+		hiActive     bool
+		hiDepth      int
+	}{hiDepth: -1}
+)
+
+func resetDBDangerHighlight() {
+	dbDangerMu.Lock()
+	dbDangerTracker.submenuDepth = 0
+	dbDangerTracker.hiActive = false
+	dbDangerTracker.hiDepth = -1
+	dbDangerMu.Unlock()
 }
 
 func consumeDBDangerHighlight() (active bool, depth int) {
+	dbDangerMu.Lock()
 	active, depth = dbDangerTracker.hiActive, dbDangerTracker.hiDepth
 	dbDangerTracker.hiActive = false
 	dbDangerTracker.hiDepth = -1
+	dbDangerMu.Unlock()
 	return active, depth
 }
 
 func dbSubmenuOpenedLeft(at, self ui.Anchor) bool {
 	return at == ui.AnchorTopStart || at == ui.AnchorBottomStart || at == ui.AnchorTopLeft || at == ui.AnchorBottomLeft ||
 		self == ui.AnchorTopEnd || self == ui.AnchorBottomEnd || self == ui.AnchorTopRight || self == ui.AnchorBottomRight
+}
+
+func dbSubmenuOpenedBottom(at ui.Anchor) bool {
+	return at == ui.AnchorBottomEnd || at == ui.AnchorBottomStart || at == ui.AnchorBottomLeft || at == ui.AnchorBottomRight
 }
 
 func applyDBSubmenuGap(panel ui.Element, preferLeft bool) (openedLeft bool) {
@@ -43,15 +61,21 @@ func applyDBSubmenuGap(panel ui.Element, preferLeft bool) (openedLeft bool) {
 	panel.AttachEdgeMargin(15)
 	at, self := panel.AttachedAnchors()
 	openedLeft = dbSubmenuOpenedLeft(at, self)
+	openedBottom := dbSubmenuOpenedBottom(at)
 	dx := dbSubMenuOffset
 	if openedLeft {
 		dx = -dbSubMenuOffset
 	}
 	dy := float32(-2)
-	if at == ui.AnchorBottomEnd || at == ui.AnchorBottomStart || at == ui.AnchorBottomLeft || at == ui.AnchorBottomRight {
+	if openedBottom {
 		dy = 2
 	}
-	panel.Left(dx).Top(dy)
+	panel.Left(dx).Top(dy).DrawOver(func(pt *ui.Painter, _ ui.Rect) {
+		curAt, curSelf := panel.AttachedAnchors()
+		if dbSubmenuOpenedLeft(curAt, curSelf) != openedLeft || dbSubmenuOpenedBottom(curAt) != openedBottom {
+			pt.After(0)
+		}
+	})
 	return openedLeft
 }
 
@@ -125,6 +149,7 @@ func dbGlassMenuOptions(c *ui.Context) ui.PopoverMenuOptions {
 }
 
 func dbGlassMenuOptionsWithDir(c *ui.Context, preferLeftSubmenus bool) ui.PopoverMenuOptions {
+	resetDBDangerHighlight()
 	t := c.Theme()
 	stylePanel := dbGlassPanelStyle(t, 0)
 	dangerFill := ui.RGB(220, 38, 38)
@@ -201,6 +226,19 @@ func dbEditRowSpecs() []dbEditRowSpec {
 	}
 }
 
+func dbReadOnlyEditRowSpecs() []dbEditRowSpec {
+	if runtime.GOOS == "darwin" {
+		return []dbEditRowSpec{
+			{iconCopy, "⌘C"},
+			{iconSelectAll, "⌘A"},
+		}
+	}
+	return []dbEditRowSpec{
+		{iconCopy, "Ctrl+C"},
+		{iconSelectAll, "Ctrl+A"},
+	}
+}
+
 type dbEditMenuKey struct{}
 
 type dbEditMenuState struct {
@@ -214,6 +252,7 @@ func dbGlassInputWithMenu(c *ui.Context, el ui.Element) (ui.Element, bool) {
 	t := c.Theme()
 	stylePanel := dbGlassPanelStyle(t, 204)
 	specs := dbEditRowSpecs()
+	roSpecs := dbReadOnlyEditRowSpecs()
 	white := ui.RGB(255, 255, 255)
 	textCol := t.Text
 	if t.Dark {
@@ -240,10 +279,6 @@ func dbGlassInputWithMenu(c *ui.Context, el ui.Element) (ui.Element, bool) {
 			idx := rowIdx
 			rowIdx++
 			item.Height(30).Padding(0, 64, 0, 33).Radius(8).FontSize(13)
-			if idx >= len(specs) {
-				return
-			}
-			spec := specs[idx]
 			disabled := item.IsDisabled()
 			highlighted := item.Highlighted()
 			iconCol, mutCol := textCol.Alpha(0.84), textCol.Alpha(0.54)
@@ -254,6 +289,14 @@ func dbGlassInputWithMenu(c *ui.Context, el ui.Element) (ui.Element, bool) {
 				iconCol, mutCol = onAccent, onAccent.Alpha(0.84)
 			}
 			item.Draw(func(pt *ui.Painter, r ui.Rect) {
+				activeSpecs := specs
+				if rowIdx == len(roSpecs) {
+					activeSpecs = roSpecs
+				}
+				if idx >= len(activeSpecs) {
+					return
+				}
+				spec := activeSpecs[idx]
 				if spec.icon != nil {
 					pt.Icon(spec.icon, ui.Rect{X: r.X + 10, Y: r.Y + (r.H-14.5)/2, W: 14.5, H: 14.5}, iconCol)
 				}
@@ -326,17 +369,25 @@ func dbMenuItem(m *ui.Menu, icon *ui.SVG, label string) *ui.MenuItem {
 func dbDangerMenuItem(m *ui.Menu, icon *ui.SVG, label string) *ui.MenuItem {
 	it := m.Item(label).Danger().Content(dbMenuItemContent(icon, label, true))
 	if it.Highlighted() {
+		dbDangerMu.Lock()
 		dbDangerTracker.hiActive = true
 		dbDangerTracker.hiDepth = dbDangerTracker.submenuDepth
+		dbDangerMu.Unlock()
 	}
 	return it
 }
 
 func dbSubmenuItem(m *ui.Menu, icon *ui.SVG, label string, build func(*ui.Menu)) *ui.MenuItem {
 	return m.Submenu(label, func(sub *ui.Menu) {
+		dbDangerMu.Lock()
 		dbDangerTracker.submenuDepth++
+		dbDangerMu.Unlock()
+		defer func() {
+			dbDangerMu.Lock()
+			dbDangerTracker.submenuDepth--
+			dbDangerMu.Unlock()
+		}()
 		build(sub)
-		dbDangerTracker.submenuDepth--
 	}).Content(dbMenuItemContent(icon, label, false))
 }
 

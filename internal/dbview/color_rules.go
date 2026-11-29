@@ -84,7 +84,7 @@ func colorRulesPopover(
 												saveColors(next)
 											}
 										}
-									})
+									}, dbGlassMenuBtnOptions(c))
 
 									// Property picker.
 									pBtn := ui.Button(c.Key("prop"), prop.Name).Height(26).Padding(0, 8)
@@ -104,7 +104,7 @@ func colorRulesPopover(
 												saveColors(next)
 											}
 										}
-									})
+									}, dbGlassMenuBtnOptions(c))
 
 									// Operator picker.
 									ops := filterOpsForType(prop.Type)
@@ -134,7 +134,7 @@ func colorRulesPopover(
 												saveColors(next)
 											}
 										}
-									})
+									}, dbGlassMenuBtnOptions(c))
 
 									ui.Spacer(c)
 
