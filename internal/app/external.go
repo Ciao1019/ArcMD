@@ -94,6 +94,10 @@ func (d *document) localImage(url string) (string, error) {
 	return resolveSpaceImage(d.space, d.rel, url)
 }
 
+func (d *document) displayImage(url string) (string, error) {
+	return resolveDisplayImage(d.space, d.rel, url)
+}
+
 // forgetExternal removes only the reference. Saving and conflict handling are
 // identical to leaving a normal document; no user's file goes to the trash.
 func (a *App) forgetExternal(sp *space.Space, rel string) {

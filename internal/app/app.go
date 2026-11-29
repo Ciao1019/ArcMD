@@ -901,7 +901,7 @@ func (a *App) imageResourceFor(d *document, url string) editor.ImageResource {
 	key := imageKey{doc: d, url: url}
 	res, ok := a.imgResolved[key]
 	if !ok {
-		full, err := d.localImage(url)
+		full, err := d.displayImage(url)
 		res = resolvedImage{full: full, err: err}
 		if a.documentContext > 0 || a.isResidentDocument(d) {
 			if a.imgResolved == nil {

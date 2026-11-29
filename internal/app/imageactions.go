@@ -122,7 +122,7 @@ func (a *App) pickReplacementImage(d *document, id, expected string) {
 }
 
 func (a *App) revealImage(d *document, src string) {
-	file, err := d.localImage(src)
+	file, err := d.displayImage(src)
 	if err != nil {
 		return
 	}
@@ -151,15 +151,17 @@ func (a *App) cropImage(d *document, id, expected string, r image.Rectangle) {
 	if d == nil || d.ed.ReadOnly || d.loadErr != nil || d.source {
 		return
 	}
-	full, err := d.localImage(expected)
+	full, err := d.displayImage(expected)
 	if err != nil {
 		a.notify("无法裁剪这张图片。%v", err)
 		return
 	}
-	data, err := os.ReadFile(full)
+	data, _, ok := readRegularImageFile(full, maxLocalImageBytes)
 	var src image.Image
-	if err == nil {
+	if ok {
 		src, _, err = image.Decode(bytes.NewReader(data))
+	} else {
+		err = errors.New("unreadable image")
 	}
 	if err != nil {
 		a.notify("无法裁剪这张图片。%v", err)

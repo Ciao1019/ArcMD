@@ -382,6 +382,7 @@ func imageName(src string) string {
 	if decoded, err := url.PathUnescape(src); err == nil {
 		src = decoded
 	}
+	src = strings.ReplaceAll(src, `\`, "/")
 	if name := path.Base(src); name != "." && name != "/" && name != "" {
 		return name
 	}

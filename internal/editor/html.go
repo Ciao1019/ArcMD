@@ -1519,10 +1519,6 @@ func parseImageAlign(n *html.Node) string {
 	return ""
 }
 
-func validImportedImageSrc(src string) bool {
-	return safeImageURL(src)
-}
-
 func parseHTMLInlineImage(img *html.Node) (document.InlineImage, string, bool) {
 	if img == nil || img.Type != html.ElementNode || img.DataAtom != atom.Img {
 		return document.InlineImage{}, "", false
