@@ -161,7 +161,7 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 						if name != "" {
 							label = ColorName(name, true)
 						}
-						if bg.Item(label).Radio(leaf.Block.Background == name).Chosen() {
+						if GlassColorMenuItem(bg, e.highlightDotColor(name), name == "", label).Checked(leaf.Block.Background == name).Chosen() {
 							e.Engine.SetBlockBackground(leaf.Block.ID, name)
 							e.RequestFocus = true
 						}
@@ -196,7 +196,7 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 			m.Separator()
 			GlassSubmenuItem(m, iconPalette, i18n.T("高亮块颜色"), func(sub *ui.Menu) {
 				for _, tone := range document.CalloutColors {
-					if sub.Item(CalloutName(tone)).Radio(leaf.Block.Color == tone).Chosen() {
+					if GlassColorMenuItem(sub, e.calloutDotColor(tone), false, CalloutName(tone)).Checked(leaf.Block.Color == tone).Chosen() {
 						e.Engine.SetColor(leaf.Block.ID, tone)
 						e.RequestFocus = true
 					}
@@ -225,7 +225,7 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 							if name != "" {
 								label = ColorName(name, true)
 							}
-							if fill.Item(label).Radio(leaf.Block.Background == name).Chosen() {
+							if GlassColorMenuItem(fill, e.highlightDotColor(name), name == "", label).Checked(leaf.Block.Background == name).Chosen() {
 								e.Engine.SetCellBackground(table.ID, document.CellRange{Row0: row, Col0: col, Row1: row, Col1: col}, name)
 							}
 						}
@@ -258,6 +258,28 @@ func (e *Editor) moreMenu(c *ui.Context, leaf document.Leaf) {
 			}
 		}
 	}, GlassPopoverMenuButtonOptions(c.Theme(), e.page, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd}))
+}
+
+func (e *Editor) highlightDotColor(name string) ui.Color {
+	if col, ok := e.page.Highlights[name]; ok && col.A != 0 {
+		return col
+	}
+	if col, ok := e.page.CellFills[name]; ok && col.A != 0 {
+		return col
+	}
+	return e.page.TextColors[name]
+}
+
+func (e *Editor) calloutDotColor(tone string) ui.Color {
+	if co, ok := e.page.Callouts[tone]; ok {
+		if co.Icon.A != 0 {
+			return co.Icon
+		}
+		if co.Border.A != 0 {
+			return co.Border
+		}
+	}
+	return e.page.Marker
 }
 
 // calloutEmoji are the icons a callout can take.

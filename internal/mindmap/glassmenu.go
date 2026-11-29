@@ -59,9 +59,13 @@ func mindmapGlassMenuOptions(c *ui.Context) ui.PopoverMenuOptions {
 	const radius float32 = 14
 	const subOffset float32 = 11
 	panelLevel := -1
+	prevSubOpenedLeft := false
 	return ui.PopoverMenuOptions{
 		Panel: func(panel ui.Element) {
 			panelLevel++
+			if panelLevel == 0 {
+				prevSubOpenedLeft = false
+			}
 			panel.MinWidth(188).Background(ui.Transparent).NoShadow().Radius(radius).Padding(6).Gap(2).
 				Material(uiglass.Glass{Style: uiglass.Regular, Tint: tint, Clarity: clarity}).
 				BorderWidth(1).BorderLinearGradient(rimGrad).
@@ -78,11 +82,15 @@ func mindmapGlassMenuOptions(c *ui.Context) ui.PopoverMenuOptions {
 				}).
 				Transition(mindmapGlassTransition)
 			if panelLevel > 0 {
+				if panelLevel >= 2 && prevSubOpenedLeft {
+					panel.Attach(ui.AnchorTopStart, ui.AnchorTopEnd)
+				}
 				panel.AttachEdgeMargin(15)
 				at, self := panel.AttachedAnchors()
+				openedLeft := at == ui.AnchorTopStart || at == ui.AnchorBottomStart || at == ui.AnchorTopLeft || at == ui.AnchorBottomLeft ||
+					self == ui.AnchorTopEnd || self == ui.AnchorBottomEnd || self == ui.AnchorTopRight || self == ui.AnchorBottomRight
 				dx := subOffset
-				if at == ui.AnchorTopStart || at == ui.AnchorBottomStart || at == ui.AnchorTopLeft || at == ui.AnchorBottomLeft ||
-					self == ui.AnchorTopEnd || self == ui.AnchorBottomEnd || self == ui.AnchorTopRight || self == ui.AnchorBottomRight {
+				if openedLeft {
 					dx = -subOffset
 				}
 				dy := float32(-2)
@@ -90,6 +98,7 @@ func mindmapGlassMenuOptions(c *ui.Context) ui.PopoverMenuOptions {
 					dy = 2
 				}
 				panel.Left(dx).Top(dy)
+				prevSubOpenedLeft = openedLeft
 			}
 		},
 		Item: func(item ui.Element) {

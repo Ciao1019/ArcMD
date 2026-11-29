@@ -1353,7 +1353,7 @@ func (a *App) spaceEditMenu(m *ui.Menu, sp *space.Space) {
 		label = i18n.T("文档旁的 assets")
 	}
 	attachments := submenuItem(m, iconPaperclip, i18n.T("附件目录"), func(sub *ui.Menu) {
-		if sub.Item(i18n.T("文档旁的 assets（默认）")).Radio(folder == "").Chosen() {
+		if sub.Item(i18n.T("文档旁的 assets（默认）")).Checked(folder == "").Chosen() {
 			a.setAttachmentsFolder(sp, "")
 		}
 		sub.Separator()

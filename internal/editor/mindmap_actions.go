@@ -622,13 +622,13 @@ func (m *MindMap) buildNodeMenu(menu *ui.Menu, c *ui.Context, e *Editor, nodeID 
 	}
 	if hasKids && !isRoot && !isFocusedRoot {
 		if m.tree.IsFolded(nodeID) {
-			if GlassMenuItem(menu, iconMapExpand, i18n.T("展开子分支")).Chosen() {
+			if GlassMenuItem(menu, iconChevron, i18n.T("展开子分支")).Chosen() {
 				m.tree.SetFolded(nodeID, false)
 				m.locatePending = true
 				c.After(0)
 			}
 		} else {
-			if GlassMenuItem(menu, iconMapCollapse, i18n.T("折叠子分支")).Chosen() {
+			if GlassMenuItem(menu, iconChevronUp, i18n.T("折叠子分支")).Chosen() {
 				m.tree.SetFolded(nodeID, true)
 				m.locatePending = true
 				c.After(0)

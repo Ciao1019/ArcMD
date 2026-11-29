@@ -633,12 +633,12 @@ func (a *App) installedPluginCard(c *ui.Context, p *plugin.Installed) {
 					if p.Enabled {
 						for _, pc := range m.Contributes.Commands {
 							cmd := pc
-							if menu.Item(i18n.T(cmd.Title)).Disabled(st.busy).Chosen() {
+							if menuItem(menu, iconPlugins, i18n.T(cmd.Title)).Disabled(st.busy).Chosen() {
 								a.runPluginCommand(p, cmd.ID, nil, false)
 							}
 						}
 						if len(m.Contributes.Settings) > 0 {
-							if menu.Item(i18n.T("设置…")).Chosen() {
+							if menuItem(menu, iconSettings, i18n.T("设置…")).Chosen() {
 								a.openPluginSettings(m.ID)
 							}
 						}

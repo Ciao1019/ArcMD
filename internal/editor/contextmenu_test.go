@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -251,5 +252,132 @@ func TestGlassContextMenuQARegressions(t *testing.T) {
 		if _, found := ctt.Access(shown); !found {
 			t.Fatalf("code block context menu missing %q", shown)
 		}
+	}
+}
+
+func TestWhiteboardInlineTextRightClickStaysOpen(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		name := "light"
+		if dark {
+			name = "dark"
+		}
+		t.Run(name, func(t *testing.T) {
+			scene := whiteboard.NewScene()
+			box := whiteboard.NewElement(whiteboard.KindRectangle, 220, 180, 220, 100)
+			box.Text = "Hello board"
+			scene.Elements = append(scene.Elements, box)
+
+			board := NewBoard(scene)
+			tt := ui.NewTester(func(c *ui.Context) {
+				BoardView(c, board, BoardOptions{Theme: c.Theme()})
+			}, 960, 640)
+			if dark {
+				tt.SetDark(true)
+			}
+			board.RequestFocus = true
+			tt.Frame()
+			tt.Frame()
+
+			board.startTextEdit(box)
+			tt.Frame()
+			tt.Frame()
+			if board.editingID != box.ID {
+				t.Fatalf("expected inline text edit to be active for %q, got %q", box.ID, board.editingID)
+			}
+
+			// Right-click inside the inline TextArea: must keep editing open and show the glass edit menu.
+			cx, cy := whiteboard.ElementBounds(box).Center()
+			sx, sy := board.sceneToScreen(board.lastRect, cx, cy)
+			tt.RightClickAt(sx, sy)
+			tt.Advance(250 * time.Millisecond)
+			tt.Frame()
+			if board.editingID != box.ID {
+				t.Fatalf("right-clicking whiteboard inline TextArea prematurely exited editing (dark=%v)", dark)
+			}
+			selectAllR, ok := tt.Find("全选")
+			if !ok {
+				selectAllR, ok = tt.Find("Select All")
+			}
+			if !ok {
+				t.Fatalf("expected Liquid Glass edit menu on whiteboard inline TextArea; texts=%q", tt.Texts())
+			}
+
+			// Clicking 全选 closes the menu, returns focus to the TextArea, and keeps editing active.
+			tt.ClickAt(selectAllR.X+selectAllR.W/2, selectAllR.Y+selectAllR.H/2)
+			tt.Advance(250 * time.Millisecond)
+			tt.Frame()
+			if board.editingID != box.ID {
+				t.Fatalf("clicking 全选 inside whiteboard TextArea menu exited editing")
+			}
+
+			// Re-open edit menu and press Escape once: must close ONLY the menu, keeping editing active.
+			tt.RightClickAt(sx, sy)
+			tt.Advance(250 * time.Millisecond)
+			tt.Frame()
+			if !tt.HasText("全选") && !tt.HasText("Select All") {
+				t.Fatalf("whiteboard edit menu did not reopen; texts=%q", tt.Texts())
+			}
+			tt.Key(0, ui.KeyEscape)
+			tt.Advance(250 * time.Millisecond)
+			tt.Frame()
+			if board.editingID != box.ID {
+				t.Fatalf("first Escape closed whiteboard inline text edit instead of only closing the edit menu")
+			}
+			if tt.HasText("全选") || tt.HasText("Select All") {
+				t.Fatal("Escape did not close the whiteboard TextArea edit menu")
+			}
+
+			// Clicking outside commits and exits inline text editing cleanly.
+			tt.ClickAt(40, 40)
+			tt.Advance(250 * time.Millisecond)
+			tt.Frame()
+			if board.editingID != "" {
+				t.Fatalf("clicking outside did not commit whiteboard inline text edit (editingID=%q)", board.editingID)
+			}
+		})
+	}
+}
+
+func TestGlassContextMenuRightClickDuringIMEComposition(t *testing.T) {
+	e, tt := newTester("Hello")
+	focus(e, tt)
+
+	end := e.Len()
+	e.SetSelection(end, end)
+	e.SetMarkedText(nil, "nihao", ui.TextInputRange{Start: 5, End: 5})
+	tt.Frame()
+
+	if _, marked := e.MarkedRange(); !marked {
+		t.Fatal("expected active marked text before right-click")
+	}
+
+	r, _, ok := e.BoundsForRange(ui.TextInputRange{Start: end, End: end})
+	if !ok {
+		t.Fatal("missing bounds for composing range")
+	}
+
+	tt.RightClickAt(r.X+4, r.Y+r.H/2)
+	if _, marked := e.MarkedRange(); marked {
+		t.Fatal("expected marked text to be cleared once context menu opened")
+	}
+	if !e.ctxMenuOpen {
+		t.Fatal("expected glass context menu to be open")
+	}
+	if _, found := tt.Access("粘贴为纯文本"); !found {
+		t.Fatalf("expected glass context menu items after right-click; texts=%q", tt.Texts())
+	}
+	if got := e.Doc.Blocks[0].Text(); got != "Hellonihao" {
+		t.Fatalf("document text after IME right-click = %q; want %q", got, "Hellonihao")
+	}
+
+	// Escape closes the menu and restores active IME text input on the editor.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if e.ctxMenuOpen {
+		t.Fatal("expected Escape to close context menu")
+	}
+	active, noIME := tt.TextInputActive()
+	if !active || noIME {
+		t.Fatalf("after Escape: TextInputActive = (%v, %v); want (true, false)", active, noIME)
 	}
 }

@@ -177,12 +177,20 @@ func consumeGlassDangerHighlight() (active bool, depth int) {
 	return active, depth
 }
 
-func applyGlassSubmenuGap(panel ui.Element) {
+func submenuAnchorOpenedLeft(at, self ui.Anchor) bool {
+	return at == ui.AnchorTopStart || at == ui.AnchorBottomStart || at == ui.AnchorTopLeft || at == ui.AnchorBottomLeft ||
+		self == ui.AnchorTopEnd || self == ui.AnchorBottomEnd || self == ui.AnchorTopRight || self == ui.AnchorBottomRight
+}
+
+func applyGlassSubmenuGap(panel ui.Element, preferLeft bool) (openedLeft bool) {
+	if preferLeft {
+		panel.Attach(ui.AnchorTopStart, ui.AnchorTopEnd)
+	}
 	panel.AttachEdgeMargin(15)
 	at, self := panel.AttachedAnchors()
+	openedLeft = submenuAnchorOpenedLeft(at, self)
 	dx := contextSubMenuOffset
-	if at == ui.AnchorTopStart || at == ui.AnchorBottomStart || at == ui.AnchorTopLeft || at == ui.AnchorBottomLeft ||
-		self == ui.AnchorTopEnd || self == ui.AnchorBottomEnd || self == ui.AnchorTopRight || self == ui.AnchorBottomRight {
+	if openedLeft {
 		dx = -contextSubMenuOffset
 	}
 	dy := float32(-2)
@@ -190,25 +198,32 @@ func applyGlassSubmenuGap(panel ui.Element) {
 		dy = 2
 	}
 	panel.Left(dx).Top(dy)
+	return openedLeft
 }
 
 // GlassPopoverMenuOptions returns Liquid Glass panel and row styling for
 // ui.PopoverMenu, matching the editor's body context menu across light, dark,
 // and custom paper themes.
 func GlassPopoverMenuOptions(t *ui.Theme, pg Page) ui.PopoverMenuOptions {
+	return glassPopoverMenuOptions(t, pg, false)
+}
+
+func glassPopoverMenuOptions(t *ui.Theme, pg Page, preferLeftSubmenus bool) ui.PopoverMenuOptions {
 	pal := glassMenuColors(t, pg)
 	panelLevel := -1
 	dangerActive := false
 	dangerDepth := -1
+	prevSubOpenedLeft := false
 	return ui.PopoverMenuOptions{
 		Panel: func(panel ui.Element) {
 			panelLevel++
 			if panelLevel == 0 {
 				dangerActive, dangerDepth = consumeGlassDangerHighlight()
+				prevSubOpenedLeft = preferLeftSubmenus
 			}
 			styleGlassMenuPanel(panel, 0, pal)
 			if panelLevel > 0 {
-				applyGlassSubmenuGap(panel)
+				prevSubOpenedLeft = applyGlassSubmenuGap(panel, prevSubOpenedLeft)
 			}
 		},
 		Item: func(item ui.Element) {
@@ -227,7 +242,9 @@ func GlassPopoverMenuButtonOptions(t *ui.Theme, pg Page, base ...ui.PopoverMenuB
 	if len(base) > 0 {
 		out = base[0]
 	}
-	opts := GlassPopoverMenuOptions(t, pg)
+	preferLeft := out.Self == ui.AnchorTopEnd || out.Self == ui.AnchorBottomEnd ||
+		out.Self == ui.AnchorTopRight || out.Self == ui.AnchorBottomRight
+	opts := glassPopoverMenuOptions(t, pg, preferLeft)
 	out.Panel = opts.Panel
 	out.Item = opts.Item
 	return out
@@ -331,6 +348,7 @@ func GlassTextInputWithMenu(el ui.Element, t *ui.Theme, pg Page) (ui.Element, bo
 		open = true
 		if !st.wasOpen {
 			st.closedOutside = false
+			DismissNativeIME()
 		} else if panel.PressedOutside() {
 			st.closedOutside = true
 		}
@@ -440,6 +458,30 @@ func GlassSubmenuItem(m *ui.Menu, icon *ui.SVG, label string, build func(*ui.Men
 	}).Content(glassMenuItemContent(icon, ui.Color{}, label, true, false))
 }
 
+// GlassColorMenuItem adds a menu item with a circular color dot (or a hollow
+// neutral ring when none is true) beside label.
+func GlassColorMenuItem(m *ui.Menu, fill ui.Color, none bool, label string) *ui.MenuItem {
+	return m.Item(label).Content(func(mc ui.MenuItemContent) {
+		ui.Row(mc.Context).AlignItems(ui.Center).Gap(8).MinWidth(0).Children(func() {
+			dot := ui.Box(mc.Context).Size(10, 10).Radius(5).Shrink(0)
+			if none {
+				ring := mc.Text.Alpha(0.45)
+				if mc.Highlighted {
+					ring = ui.RGB(255, 255, 255).Alpha(0.80)
+				}
+				dot.Border(1.25, ring)
+			} else {
+				borderCol := mc.Text.Alpha(0.18)
+				if mc.Highlighted {
+					borderCol = ui.RGB(255, 255, 255).Alpha(0.55)
+				}
+				dot.Background(fill).Border(0.75, borderCol)
+			}
+			ui.Text(mc.Context, label).FontSize(13).TextColor(mc.Text).SingleLine().MinWidth(0)
+		})
+	})
+}
+
 func glassMenuSeparator(c *ui.Context, pal glassMenuPalette) {
 	ui.Box(c).Height(1).Margin(3, 6).Background(pal.sep).Shrink(0)
 }
@@ -522,6 +564,8 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 	wasOpen := e.ctxMenuOpen
 	m := ui.ContextMenuBase(c, surface, &e.ctxMenuOpen)
 	if !wasOpen && e.ctxMenuOpen {
+		DismissNativeIME()
+		e.UnmarkText()
 		e.closeTransientPopupsForContextMenu()
 	}
 	if !m.Open() {

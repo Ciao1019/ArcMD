@@ -31,12 +31,20 @@ func consumeDBDangerHighlight() (active bool, depth int) {
 	return active, depth
 }
 
-func applyDBSubmenuGap(panel ui.Element) {
+func dbSubmenuOpenedLeft(at, self ui.Anchor) bool {
+	return at == ui.AnchorTopStart || at == ui.AnchorBottomStart || at == ui.AnchorTopLeft || at == ui.AnchorBottomLeft ||
+		self == ui.AnchorTopEnd || self == ui.AnchorBottomEnd || self == ui.AnchorTopRight || self == ui.AnchorBottomRight
+}
+
+func applyDBSubmenuGap(panel ui.Element, preferLeft bool) (openedLeft bool) {
+	if preferLeft {
+		panel.Attach(ui.AnchorTopStart, ui.AnchorTopEnd)
+	}
 	panel.AttachEdgeMargin(15)
 	at, self := panel.AttachedAnchors()
+	openedLeft = dbSubmenuOpenedLeft(at, self)
 	dx := dbSubMenuOffset
-	if at == ui.AnchorTopStart || at == ui.AnchorBottomStart || at == ui.AnchorTopLeft || at == ui.AnchorBottomLeft ||
-		self == ui.AnchorTopEnd || self == ui.AnchorBottomEnd || self == ui.AnchorTopRight || self == ui.AnchorBottomRight {
+	if openedLeft {
 		dx = -dbSubMenuOffset
 	}
 	dy := float32(-2)
@@ -44,6 +52,7 @@ func applyDBSubmenuGap(panel ui.Element) {
 		dy = 2
 	}
 	panel.Left(dx).Top(dy)
+	return openedLeft
 }
 
 func dbGlassPanelStyle(t *ui.Theme, width float32) func(ui.Element) {
@@ -112,6 +121,10 @@ func dbGlassPanelStyle(t *ui.Theme, width float32) func(ui.Element) {
 }
 
 func dbGlassMenuOptions(c *ui.Context) ui.PopoverMenuOptions {
+	return dbGlassMenuOptionsWithDir(c, false)
+}
+
+func dbGlassMenuOptionsWithDir(c *ui.Context, preferLeftSubmenus bool) ui.PopoverMenuOptions {
 	t := c.Theme()
 	stylePanel := dbGlassPanelStyle(t, 0)
 	dangerFill := ui.RGB(220, 38, 38)
@@ -119,15 +132,17 @@ func dbGlassMenuOptions(c *ui.Context) ui.PopoverMenuOptions {
 	panelLevel := -1
 	dangerActive := false
 	dangerDepth := -1
+	prevSubOpenedLeft := false
 	return ui.PopoverMenuOptions{
 		Panel: func(panel ui.Element) {
 			panelLevel++
 			if panelLevel == 0 {
 				dangerActive, dangerDepth = consumeDBDangerHighlight()
+				prevSubOpenedLeft = preferLeftSubmenus
 			}
 			stylePanel(panel)
 			if panelLevel > 0 {
-				applyDBSubmenuGap(panel)
+				prevSubOpenedLeft = applyDBSubmenuGap(panel, prevSubOpenedLeft)
 			}
 		},
 		Item: func(item ui.Element) {
@@ -144,7 +159,9 @@ func dbGlassMenuBtnOptions(c *ui.Context, base ...ui.PopoverMenuButtonOptions) u
 	if len(base) > 0 {
 		out = base[0]
 	}
-	opts := dbGlassMenuOptions(c)
+	preferLeft := out.Self == ui.AnchorTopEnd || out.Self == ui.AnchorBottomEnd ||
+		out.Self == ui.AnchorTopRight || out.Self == ui.AnchorBottomRight
+	opts := dbGlassMenuOptionsWithDir(c, preferLeft)
 	out.Panel = opts.Panel
 	out.Item = opts.Item
 	return out
@@ -212,6 +229,7 @@ func dbGlassInputWithMenu(c *ui.Context, el ui.Element) (ui.Element, bool) {
 			open = true
 			if !st.wasOpen {
 				st.closedOutside = false
+				dismissNativeIME()
 			} else if panel.PressedOutside() {
 				st.closedOutside = true
 			}
@@ -325,13 +343,23 @@ func dbSubmenuItem(m *ui.Menu, icon *ui.SVG, label string, build func(*ui.Menu))
 func dbColorMenuItem(m *ui.Menu, dark bool, colorName string) *ui.MenuItem {
 	label := colorLabel(colorName)
 	dotCol := StatusDotColor(dark, colorName)
+	isDefault := colorName == "default"
 	return m.Item(label).Content(func(mc ui.MenuItemContent) {
 		ui.Row(mc.Context).AlignItems(ui.Center).Gap(8).MinWidth(0).Children(func() {
-			borderCol := mc.Text.Alpha(0.18)
-			if mc.Highlighted {
-				borderCol = ui.RGB(255, 255, 255).Alpha(0.55)
+			dot := ui.Box(mc.Context).Size(10, 10).Radius(5).Shrink(0)
+			if isDefault {
+				ring := mc.Text.Alpha(0.45)
+				if mc.Highlighted {
+					ring = ui.RGB(255, 255, 255).Alpha(0.80)
+				}
+				dot.Border(1.25, ring)
+			} else {
+				borderCol := mc.Text.Alpha(0.18)
+				if mc.Highlighted {
+					borderCol = ui.RGB(255, 255, 255).Alpha(0.55)
+				}
+				dot.Background(dotCol).Border(0.75, borderCol)
 			}
-			ui.Box(mc.Context).Size(10, 10).Radius(5).Background(dotCol).Border(0.75, borderCol).Shrink(0)
 			ui.Text(mc.Context, label).FontSize(13).TextColor(mc.Text).SingleLine().MinWidth(0)
 		})
 	})

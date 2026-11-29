@@ -130,6 +130,114 @@ func TestGlassMenuTitleBarHoverAndSubmenus(t *testing.T) {
 	_ = a
 }
 
+func TestGlassMenuNestedThirdLevelSubmenuKeepsDirection(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1280, 780)
+	tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
+
+	if err := vault.Write(root(a), "NestedMenu.md", "Regular paragraph\n\n| A | B |\n| --- | --- |\n| Cell 1 | Cell 2 |\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.open("NestedMenu.md")
+	settle(tt)
+	focusDocument(a, tt)
+
+	// Place caret inside the first body table cell so "更多格式" exposes "表格 → 单元格背景颜色".
+	ed := a.doc.ed
+	var cellID string
+	for i := 0; i < ed.Engine.LeafCount(); i++ {
+		leaf := ed.Engine.LeafAtIndex(i)
+		if leaf.Block != nil && leaf.Block.Kind == "cell" && leaf.Block.Text() == "Cell 1" {
+			cellID = leaf.Block.ID
+			ed.SetSelection(leaf.Start, leaf.Start)
+			break
+		}
+	}
+	if cellID == "" {
+		t.Fatal("missing table cell leaf")
+	}
+	settle(tt)
+
+	if err := tt.Click("更多格式"); err != nil {
+		t.Fatalf("click 更多格式: %v", err)
+	}
+	settle(tt)
+
+	tableR, ok := tt.Find("表格")
+	if !ok {
+		t.Fatalf("missing 表格 in 更多格式 menu; texts=%q", tt.Texts())
+	}
+	tt.Move(tableR.X+tableR.W/2, tableR.Y+tableR.H/2)
+	settle(tt)
+
+	cellBgR, ok := tt.Find("单元格背景颜色")
+	if !ok {
+		t.Fatalf("hovering 表格 did not open level-1 submenu; texts=%q", tt.Texts())
+	}
+	// Level 1 must open to the LEFT of Level 0 with ~4 DIP gap.
+	lvl0Left := tableR.X - 7
+	lvl1Right := cellBgR.X + cellBgR.W + 7
+	if gap01 := lvl0Left - lvl1Right; gap01 < 2.5 || gap01 > 5.5 {
+		t.Fatalf("level 0->1 submenu gap = %.2f DIP (lvl1Right=%.1f lvl0Left=%.1f); want ~4 DIP", gap01, lvl1Right, lvl0Left)
+	}
+
+	// Hover level-1 trigger "单元格背景颜色": level-2 submenu MUST continue opening LEFT
+	// (keeping ~4 DIP gap from level 1) instead of flipping right onto level 0.
+	tt.Move(cellBgR.X+cellBgR.W/2, cellBgR.Y+cellBgR.H/2)
+	settle(tt)
+
+	redR, ok := tt.Find("浅红")
+	if !ok {
+		t.Fatalf("hovering 单元格背景颜色 did not open level-2 submenu; texts=%q", tt.Texts())
+	}
+	lvl1Left := cellBgR.X - 7
+	lvl2Right := redR.X + redR.W + 7
+	if lvl2Right > lvl1Left {
+		t.Fatalf("level-2 submenu overlapped level-1/level-0 (lvl2Right=%.1f lvl1Left=%.1f lvl0Left=%.1f)", lvl2Right, lvl1Left, lvl0Left)
+	}
+	if gap12 := lvl1Left - lvl2Right; gap12 < 2.5 || gap12 > 5.5 {
+		t.Fatalf("level 1->2 submenu gap = %.2f DIP (lvl2Right=%.1f lvl1Left=%.1f); want ~4 DIP", gap12, lvl2Right, lvl1Left)
+	}
+
+	// Clicking 浅红 applies the cell background color cleanly.
+	tt.ClickAt(redR.X+redR.W/2, redR.Y+redR.H/2)
+	settle(tt)
+	leaf, ok := ed.Engine.LeafByID(cellID)
+	if !ok || leaf.Block.Background != "light-red" {
+		t.Fatalf("expected cell background light-red after choosing 浅红, got %+v", leaf.Block)
+	}
+
+	// Also verify "更多格式 → 段落 → 背景颜色" on a regular paragraph keeps left cascade.
+	firstLeaf := ed.Engine.LeafAtIndex(0)
+	ed.SetSelection(firstLeaf.Start, firstLeaf.Start)
+	settle(tt)
+	if err := tt.Click("更多格式"); err != nil {
+		t.Fatalf("click 更多格式 (paragraph): %v", err)
+	}
+	settle(tt)
+	paraR, ok := tt.Find("段落")
+	if !ok {
+		t.Fatal("missing 段落 in 更多格式 menu")
+	}
+	tt.Move(paraR.X+paraR.W/2, paraR.Y+paraR.H/2)
+	settle(tt)
+	bgR, ok := tt.Find("背景颜色")
+	if !ok {
+		t.Fatalf("missing 背景颜色 in 段落 submenu; texts=%q", tt.Texts())
+	}
+	tt.Move(bgR.X+bgR.W/2, bgR.Y+bgR.H/2)
+	settle(tt)
+	blueR, ok := tt.Find("浅蓝")
+	if !ok {
+		t.Fatalf("hovering 背景颜色 did not open level-2 submenu; texts=%q", tt.Texts())
+	}
+	pLvl1Left := bgR.X - 7
+	pLvl2Right := blueR.X + blueR.W + 7
+	if gap := pLvl1Left - pLvl2Right; gap < 2.5 || gap > 5.5 {
+		t.Fatalf("paragraph level 1->2 submenu gap = %.2f DIP (pLvl2Right=%.1f pLvl1Left=%.1f); want ~4 DIP", gap, pLvl2Right, pLvl1Left)
+	}
+}
+
 func TestGlassMenuDangerHoverAndSidebarSubmenuGap(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		name := "light"

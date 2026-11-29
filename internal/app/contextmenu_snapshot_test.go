@@ -292,6 +292,39 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "nested-cellcolor-light",
+			dark: false,
+			open: func(t *testing.T, a *App, tt *ui.Tester) {
+				if err := vault.Write(root(a), "TableShot.md", "# Table\n\n| A | B |\n| --- | --- |\n| Cell 1 | Cell 2 |\n"); err != nil {
+					t.Fatal(err)
+				}
+				a.open("TableShot.md")
+				settle(tt)
+				focusDocument(a, tt)
+				ed := a.doc.ed
+				for i := 0; i < ed.Engine.LeafCount(); i++ {
+					leaf := ed.Engine.LeafAtIndex(i)
+					if leaf.Block != nil && leaf.Block.Kind == "cell" && leaf.Block.Text() == "Cell 1" {
+						ed.SetSelection(leaf.Start, leaf.Start)
+						break
+					}
+				}
+				settle(tt)
+				if err := tt.Click("更多格式"); err != nil {
+					t.Fatalf("click 更多格式: %v", err)
+				}
+				settle(tt)
+				if r, ok := tt.Find("表格"); ok {
+					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					settle(tt)
+				}
+				if r, ok := tt.Find("单元格背景颜色"); ok {
+					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					settle(tt)
+				}
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := newTestApp(t)

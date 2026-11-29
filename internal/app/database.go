@@ -1544,7 +1544,7 @@ func (a *App) databaseNodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 		submenuItem(m, iconPlus, i18n.T("新建视图"), func(sub *ui.Menu) {
 			for _, spec := range dbview.EnabledViewSpecs() {
 				vt := spec.Type
-				if sub.Item(spec.Label()).Chosen() {
+				if menuItem(sub, dbview.ViewIcon(vt), spec.Label()).Chosen() {
 					a.addDatabaseViewInSidebar(sp, n.Path, vt)
 				}
 			}
@@ -1559,11 +1559,11 @@ func (a *App) databaseNodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 		a.saveState()
 	}
 	if mdir := a.managedFolderFor(sp, n); mdir != nil && !sp.IsPinned(mdir.Path) {
-		label := i18n.T("展开数据文件")
+		label, dataIcon := i18n.T("展开数据文件"), iconFolder
 		if sp.IsExpanded(mdir.Path) {
-			label = i18n.T("收起数据文件")
+			label, dataIcon = i18n.T("收起数据文件"), iconFolderOpen
 		}
-		if m.Item(label).Chosen() {
+		if menuItem(m, dataIcon, label).Chosen() {
 			sp.SetExpanded(mdir.Path, !sp.IsExpanded(mdir.Path))
 			a.saveState()
 		}
@@ -1688,7 +1688,7 @@ func (a *App) databaseViewTree(c *ui.Context, sp *space.Space, n *vault.Node, de
 			a.menuButton(c, addRow, func(m *ui.Menu) {
 				for _, spec := range dbview.EnabledViewSpecs() {
 					vt := spec.Type
-					if m.Item(spec.Label()).Chosen() {
+					if menuItem(m, dbview.ViewIcon(vt), spec.Label()).Chosen() {
 						a.addDatabaseViewInSidebar(sp, n.Path, vt)
 					}
 				}

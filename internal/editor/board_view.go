@@ -580,6 +580,7 @@ func (b *Board) inlineTextOverlay(c *ui.Context, wb WhiteboardStyle, o BoardOpti
 		return
 	}
 	t := o.Theme
+	pg := pageOf(o.Page, t)
 	eb := whiteboard.ElementBounds(el)
 	if eb.W < 140 {
 		eb.W = 180
@@ -599,7 +600,8 @@ func (b *Board) inlineTextOverlay(c *ui.Context, wb WhiteboardStyle, o BoardOpti
 	col := ui.Column(c.Key("board-text-edit:"+el.ID)).Absolute().Left(sx).Top(sy).Width(sw).MinHeight(sh).
 		Radius(8).Background(bg).Border(1.5, wb.Selection).Shadow(0, 4, 14, 0, wb.IslandShadow).Padding(4)
 	col.Children(func() {
-		ta := glassTextArea(c.Key("ta:"+el.ID), &b.editText).Width(sw - 8).MinHeight(sh - 8).
+		ta, menuOpen := GlassTextInputWithMenu(ui.TextArea(c.Key("ta:"+el.ID), &b.editText), t, pg)
+		ta.Width(sw - 8).MinHeight(sh - 8).
 			FontSize(max(13, el.FontSize*min(1.4, b.Zoom))).Font(boardFontFamily(el.FontFamily))
 		if b.editJustOpened {
 			ta.Focus()
@@ -647,8 +649,8 @@ func (b *Board) inlineTextOverlay(c *ui.Context, wb WhiteboardStyle, o BoardOpti
 			}
 		}
 
-		focused := col.FocusWithin()
-		if c.Shortcut(0, ui.KeyEscape) || c.Shortcut(ui.Cmd, ui.KeyEnter) || (b.editWasFocused && !focused) {
+		focused := col.FocusWithin() || menuOpen
+		if (!menuOpen && (c.Shortcut(0, ui.KeyEscape) || c.Shortcut(ui.Cmd, ui.KeyEnter))) || (b.editWasFocused && !focused) {
 			b.commitTextEdit(o)
 			b.RequestFocus = true
 			return
@@ -673,6 +675,7 @@ func (b *Board) commitTextEdit(o BoardOptions) {
 	if b.editingID == "" {
 		return
 	}
+	DismissNativeIME()
 	el := b.Scene.ElementByID(b.editingID)
 	if el != nil {
 		el.Text = b.editText
