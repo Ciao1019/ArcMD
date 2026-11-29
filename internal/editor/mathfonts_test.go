@@ -11,10 +11,20 @@ import (
 )
 
 func TestSlantedInequalitiesUseEmbeddedAMS(t *testing.T) {
+	assertMathGlyphAdvances(t, "KaTeX_AMS-Regular", "⩽⩾")
+}
+
+func TestIntegralGlyphsUseEmbeddedFallback(t *testing.T) {
+	assertMathGlyphAdvances(t, "KaTeX_Main-Regular", "∫")
+	assertMathGlyphAdvances(t, "KaTeX_Size1-Regular", "∬∭∮")
+}
+
+func assertMathGlyphAdvances(t *testing.T, faceName, symbols string) {
+	t.Helper()
 	if err := loadMathFonts(); err != nil {
 		t.Fatal(err)
 	}
-	data, err := mathFonts.ReadFile("fonts/KaTeX_AMS-Regular.ttf")
+	data, err := mathFonts.ReadFile("fonts/" + faceName + ".ttf")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,14 +34,14 @@ func TestSlantedInequalitiesUseEmbeddedAMS(t *testing.T) {
 	}
 	e := New("")
 	const size = 40
-	for _, r := range "⩽⩾" {
+	for _, r := range symbols {
 		glyph, err := face.GlyphIndex(nil, r)
 		if err != nil || glyph == 0 {
-			t.Fatalf("AMS font is missing %c: %v", r, err)
+			t.Fatalf("%s is missing %c: %v", faceName, r, err)
 		}
 		outline, err := face.LoadGlyph(nil, glyph, fixed.I(size), nil)
 		if err != nil || len(outline) == 0 {
-			t.Fatalf("AMS font has no outline for %c: %v", r, err)
+			t.Fatalf("%s has no outline for %c: %v", faceName, r, err)
 		}
 		advance, err := face.GlyphAdvance(nil, glyph, fixed.I(size), font.HintingNone)
 		if err != nil {
@@ -43,7 +53,7 @@ func TestSlantedInequalitiesUseEmbeddedAMS(t *testing.T) {
 		}
 		got, _ := e.glyphs(string(r), size, false, false).Size()
 		if math.Abs(float64(got)-want) > .05 {
-			t.Errorf("%c advances %g, want embedded AMS advance %g", r, got, want)
+			t.Errorf("%c advances %g, want %g from %s", r, got, want, faceName)
 		}
 	}
 }

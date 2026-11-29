@@ -18,7 +18,10 @@ import (
 //go:embed fonts/KaTeX_Main-Regular.ttf fonts/KaTeX_Math-Italic.ttf
 //go:embed fonts/KaTeX_Main-Bold.ttf fonts/KaTeX_Math-BoldItalic.ttf
 //go:embed fonts/KaTeX_AMS-Regular.ttf
+//go:embed fonts/KaTeX_Size1-Regular.ttf fonts/KaTeX_Size2-Regular.ttf
 var mathFonts embed.FS
+
+var mathFallbackFaces = [...]string{"KaTeX_AMS-Regular", "KaTeX_Size1-Regular", "KaTeX_Size2-Regular"}
 
 // MathFontData returns the raw TTF bytes of the embedded KaTeX faces
 // (Main Regular, Main Bold, Math Italic, and Math BoldItalic) for vector PDF
@@ -77,12 +80,15 @@ func RegisterMathPDFFonts(w *pdf.Writer) {
 	w.RegisterFontData(pdf.FontMath, true, false, bold)
 	w.RegisterFontData(pdf.FontMathItalic, false, true, it)
 	w.RegisterFontData(pdf.FontMathItalic, true, true, boldIt)
-	ams, _ := mathFonts.ReadFile("fonts/KaTeX_AMS-Regular.ttf")
-	w.RegisterFontData(pdf.FontMath, false, false, ams)
+	for _, name := range mathFallbackFaces {
+		data, _ := mathFonts.ReadFile("fonts/" + name + ".ttf")
+		w.RegisterFontData(pdf.FontMath, false, false, data)
+	}
 }
 
 var loadMathFonts = sync.OnceValue(func() error {
-	for _, name := range []string{"KaTeX_Main-Regular", "KaTeX_Math-Italic", "KaTeX_Main-Bold", "KaTeX_Math-BoldItalic", "KaTeX_AMS-Regular"} {
+	primary := []string{"KaTeX_Main-Regular", "KaTeX_Math-Italic", "KaTeX_Main-Bold", "KaTeX_Math-BoldItalic"}
+	for _, name := range append(primary, mathFallbackFaces[:]...) {
 		data, err := mathFonts.ReadFile("fonts/" + name + ".ttf")
 		if err != nil {
 			return err
