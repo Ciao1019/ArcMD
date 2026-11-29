@@ -648,6 +648,23 @@ func (e *Editor) exportVectorFormula(
 			}
 			stroke := min(max(0.5, float64(op.Width)*sc), min(w, h)/2)
 			vp.StrokeRect(px(op.X)+stroke/2, py(op.Y)+stroke/2, max(0, w-stroke), max(0, h-stroke), 0, stroke, pdfRGBA(t.Text), false)
+		case "outline":
+			segs := make([]pdf.PathSegment, 0, len(op.Outline))
+			for _, step := range op.Outline {
+				x, y := px(op.X+step.P[0]), py(op.Y+step.P[1])
+				switch step.Verb {
+				case tex.PathMove:
+					segs = append(segs, pdf.PathSegment{Op: 0, X0: x, Y0: y})
+				case tex.PathLine:
+					segs = append(segs, pdf.PathSegment{Op: 1, X0: x, Y0: y})
+				case tex.PathCurve:
+					segs = append(segs, pdf.PathSegment{Op: 3, X0: px(op.X + step.C1[0]), Y0: py(op.Y + step.C1[1]),
+						X1: px(op.X + step.C2[0]), Y1: py(op.Y + step.C2[1]), X2: x, Y2: y})
+				case tex.PathClose:
+					segs = append(segs, pdf.PathSegment{Op: 4})
+				}
+			}
+			vp.DrawPath(segs, pdfRGBA(t.Text), [4]uint8{}, 0, false)
 		case "path":
 			if len(op.Points) < 2 {
 				continue

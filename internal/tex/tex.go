@@ -25,10 +25,10 @@ type Measure struct {
 // Op is one thing a formula draws, in DIPs from the origin of its box, the
 // left end of its baseline, y growing downwards.
 type Op struct {
-	// Kind is "text", "rule" (a filled rectangle), "frame" (an outline), or "path" (a polyline).
+	// Kind is "text", "rule", "frame", "path" (a stroked polyline), or "outline" (a filled contour).
 	Kind string
-	// X and Y place text by its baseline's left end, and a rule or frame by
-	// its top left corner.
+	// X and Y place text by its baseline's left end, and a rule, frame or
+	// outline by its top left corner.
 	X, Y   float32
 	Text   string
 	Size   float32
@@ -36,11 +36,30 @@ type Op struct {
 	Bold   bool
 	// Error marks text TeX did not understand, drawn as a warning.
 	Error bool
-	// W and H are a rule's or frame's size.
+	// W and H are a rule's, frame's or outline's size.
 	W, H float32
 	// Points are a path's; Width is the stroke width of a path or frame.
 	Points [][2]float32
 	Width  float32
+	// Outline is a filled path in local coordinates relative to X, Y.
+	Outline []PathStep
+}
+
+// PathVerb is a command in a filled outline.
+type PathVerb uint8
+
+const (
+	PathMove PathVerb = iota
+	PathLine
+	PathCurve
+	PathClose
+)
+
+// PathStep uses P for the end point of a move, line or cubic Bézier.
+// C1 and C2 are the cubic's control points.
+type PathStep struct {
+	Verb      PathVerb
+	P, C1, C2 [2]float32
 }
 
 // Box is a laid out formula: its width, how far it reaches above and below

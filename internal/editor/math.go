@@ -312,6 +312,23 @@ func (e *Editor) paintFormulaScaled(p *ui.Painter, box tex.Box, x, y, scale floa
 			p.Fill(ui.Rect{X: x + op.X*scale, Y: y + op.Y*scale, W: op.W * scale, H: h}, t.Text, 0)
 		case "frame":
 			p.Stroke(ui.Rect{X: x + op.X*scale, Y: y + op.Y*scale, W: op.W * scale, H: op.H * scale}, t.Text, 0, op.Width*scale)
+		case "outline":
+			var path ui.Path
+			px := func(u float32) float32 { return x + (op.X+u)*scale }
+			py := func(v float32) float32 { return y + (op.Y+v)*scale }
+			for _, step := range op.Outline {
+				switch step.Verb {
+				case tex.PathMove:
+					path.MoveTo(px(step.P[0]), py(step.P[1]))
+				case tex.PathLine:
+					path.LineTo(px(step.P[0]), py(step.P[1]))
+				case tex.PathCurve:
+					path.CubeTo(px(step.C1[0]), py(step.C1[1]), px(step.C2[0]), py(step.C2[1]), px(step.P[0]), py(step.P[1]))
+				case tex.PathClose:
+					path.Close()
+				}
+			}
+			p.FillPath(&path, t.Text)
 		case "path":
 			pts := make([][2]float32, len(op.Points))
 			for i, pt := range op.Points {

@@ -1,9 +1,6 @@
 package tex
 
-import (
-	"math"
-	"strings"
-)
+import "strings"
 
 type layouter struct {
 	m    Measure
@@ -92,6 +89,11 @@ func class(n *node) string {
 		return "space"
 	case "delim", "frac", "hbrace":
 		return "inner"
+	case "matrix":
+		switch n.env {
+		case "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix", "cases":
+			return "inner"
+		}
 	}
 	return "ord"
 }
@@ -607,7 +609,7 @@ func (l *layouter) verticalInk(b Box) (top, bottom float32) {
 		case "text":
 			lo, hi := l.textInk(op)
 			top, bottom = min(top, op.Y+lo), max(bottom, op.Y+hi)
-		case "rule", "frame":
+		case "rule", "frame", "outline":
 			top, bottom = min(top, op.Y), max(bottom, op.Y+op.H)
 		case "path":
 			for _, p := range op.Points {
@@ -654,7 +656,10 @@ func (l *layouter) accent(n *node, size float32, display bool) Box {
 // the math axis: glyphs while that is about a line, drawn beyond.
 func (l *layouter) delimited(inner Box, open, closing string, size float32) Box {
 	axis := size * axisHeight
-	ext := max(inner.Ascent*0.8-axis, inner.Descent*0.8+axis, size*0.5)
+	top, bottom := l.verticalInk(inner)
+	ink := max(-top-axis, bottom+axis)
+	// A tall matrix's first and last rows must fit inside the fences.
+	ext := max(inner.Ascent*0.8-axis, inner.Descent*0.8+axis, ink+size*0.06, size*0.5)
 	out := Box{}
 	x := float32(0)
 	draw := func(d string, left bool) {
@@ -672,63 +677,6 @@ func (l *layouter) delimited(inner Box, open, closing string, size float32) Box 
 	draw(closing, false)
 	out.W = x
 	return out
-}
-
-// delimiter is a delimiter reaching ext above and below the math axis.
-func (l *layouter) delimiter(d string, ext, size float32, left bool) Box {
-	axis := size * axisHeight
-	if ext <= size*0.62 {
-		b := l.text(d, size, false, false)
-		return b
-	}
-	top, bottom := -axis-ext, -axis+ext
-	th := max(1, size*0.06)
-	w := min(size*0.45, size*0.25+ext*0.08)
-	var pts [][2]float32
-	edge := func(x float32) float32 {
-		if left {
-			return x
-		}
-		return w - x
-	}
-	switch d {
-	case "(", ")":
-		// A shallow arc.
-		for i := 0; i <= 16; i++ {
-			t := float64(i) / 16
-			y := float64(top) + (float64(bottom)-float64(top))*t
-			bulge := float32(math.Sin(t*math.Pi)) * w * 0.7
-			pts = append(pts, [2]float32{edge(w*0.85 - bulge), float32(y)})
-		}
-	case "[", "]", "⌊", "⌋", "⌈", "⌉":
-		in, out := edge(w*0.25), edge(w*0.85)
-		switch d {
-		case "[", "]":
-			pts = [][2]float32{{out, top}, {in, top}, {in, bottom}, {out, bottom}}
-		case "⌊", "⌋":
-			pts = [][2]float32{{in, top}, {in, bottom}, {out, bottom}}
-		default:
-			pts = [][2]float32{{out, top}, {in, top}, {in, bottom}}
-		}
-	case "{", "}":
-		mid := -axis
-		in, tip, out := edge(w*0.45), edge(w*0.1), edge(w*0.9)
-		pts = [][2]float32{{out, top}, {in, top + ext*0.12}, {in, mid - ext*0.15}, {tip, mid}, {in, mid + ext*0.15}, {in, bottom - ext*0.12}, {out, bottom}}
-	case "⟨", "⟩":
-		pts = [][2]float32{{edge(w * 0.85), top}, {edge(w * 0.2), -axis}, {edge(w * 0.85), bottom}}
-	case "|", "‖":
-		x := w * 0.5
-		pts = [][2]float32{{x, top}, {x, bottom}}
-		if d == "‖" {
-			b := Box{W: w, Ascent: -top, Descent: bottom}
-			b.Ops = []Op{{Kind: "path", Width: th, Points: [][2]float32{{x - size*0.07, top}, {x - size*0.07, bottom}}},
-				{Kind: "path", Width: th, Points: [][2]float32{{x + size*0.07, top}, {x + size*0.07, bottom}}}}
-			return b
-		}
-	default:
-		return l.text(d, size, false, false)
-	}
-	return Box{W: w, Ascent: -top, Descent: bottom, Ops: []Op{{Kind: "path", Width: th, Points: pts}}}
 }
 
 type alignment int

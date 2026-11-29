@@ -124,16 +124,16 @@ func TestStructures(t *testing.T) {
 		t.Errorf("sum %+v, lower limit %+v", op, lower)
 	}
 	m := layout(t, `\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}`)
-	if strings.Join(texts(m), "") != "1234" || kinds(m, "path") != 2 {
-		t.Errorf("matrix %q, %d paths", texts(m), kinds(m, "path"))
+	if strings.Join(texts(m), "") != "1234" || kinds(m, "outline") != 2 {
+		t.Errorf("matrix %q, %d outlines", texts(m), kinds(m, "outline"))
 	}
 	cases := layout(t, `f(x) = \begin{cases} 1 & x > 0 \\ 0 & \text{otherwise} \end{cases}`)
 	if !strings.Contains(strings.Join(texts(cases), ""), "otherwise") {
 		t.Errorf("cases %q", texts(cases))
 	}
 	left := layout(t, `\left( \frac{1}{2} \right)`)
-	if kinds(left, "path") != 2 {
-		t.Errorf("tall delimiters drawn as %d paths", kinds(left, "path"))
+	if kinds(left, "outline") != 2 {
+		t.Errorf("tall delimiters drawn as %d outlines", kinds(left, "outline"))
 	}
 	lines := layout(t, `a = b \\ c = d`)
 	if lines.Descent < 20 {
