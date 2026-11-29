@@ -2,6 +2,8 @@ package editor
 
 import (
 	"embed"
+	"encoding/binary"
+	"fmt"
 	"sync"
 	"unicode"
 	"unicode/utf8"
@@ -24,6 +26,7 @@ var mathFonts embed.FS
 
 const mathAMSFamily = "KaTeX_AMS"
 
+var mathPrimaryFaces = [...]string{"KaTeX_Main-Regular", "KaTeX_Math-Italic", "KaTeX_Main-Bold", "KaTeX_Math-BoldItalic"}
 var mathFallbackFaces = [...]string{mathAMSFamily + "-Regular", "KaTeX_Size1-Regular", "KaTeX_Size2-Regular"}
 
 // MathFontData returns the raw TTF bytes of the embedded KaTeX faces
@@ -114,7 +117,7 @@ func (s *mathInkSet) loadGlyph(r rune) mathInkBounds {
 }
 
 func mathGlyphInk(face tex.Face, text string, size float32, italic, bold bool) (top, bottom float32, ok bool) {
-	if text == "" {
+	if text == "" || loadMathFonts() != nil {
 		return 0, 0, false
 	}
 	index := 0
@@ -174,16 +177,55 @@ func RegisterMathPDFFonts(w *pdf.Writer) {
 	}
 }
 
-var loadMathFonts = sync.OnceValue(func() error {
-	primary := []string{"KaTeX_Main-Regular", "KaTeX_Math-Italic", "KaTeX_Main-Bold", "KaTeX_Math-BoldItalic"}
-	for _, name := range append(primary, mathFallbackFaces[:]...) {
+// mathFontCollection packages the original faces without changing their names
+// or outlines. TTC directories use offsets from the start of the collection.
+func mathFontCollection() ([]byte, error) {
+	files := append(mathPrimaryFaces[:], mathFallbackFaces[:]...)
+	const header = 12
+	start := header + 4*len(files)
+	size := start
+	fonts := make([][]byte, len(files))
+	for i, name := range files {
 		data, err := mathFonts.ReadFile("fonts/" + name + ".ttf")
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if err := ui.RegisterFont(data, ""); err != nil {
-			return err
-		}
+		fonts[i] = data
+		size += (len(data) + 3) &^ 3
 	}
-	return nil
+	be := binary.BigEndian
+	collection := make([]byte, size)
+	copy(collection, "ttcf\x00\x01\x00\x00")
+	be.PutUint32(collection[8:], uint32(len(fonts)))
+	for i, data := range fonts {
+		if len(data) < header || string(data[:4]) != "\x00\x01\x00\x00" {
+			return nil, fmt.Errorf("invalid TrueType header for %s", files[i])
+		}
+		end := header + 16*int(be.Uint16(data[4:]))
+		if end > len(data) {
+			return nil, fmt.Errorf("invalid TrueType directory for %s", files[i])
+		}
+		be.PutUint32(collection[header+4*i:], uint32(start))
+		copy(collection[start:], data)
+		for j := header; j < end; j += 16 {
+			off := be.Uint32(data[j+8:])
+			length := be.Uint32(data[j+12:])
+			if uint64(off)+uint64(length) > uint64(len(data)) {
+				return nil, fmt.Errorf("invalid TrueType table for %s", files[i])
+			}
+			be.PutUint32(collection[start+j+8:], uint32(start)+off)
+		}
+		start += (len(data) + 3) &^ 3
+	}
+	return collection, nil
+}
+
+// Register the collection on first use, not at startup. One registration
+// lets the text backend build its font collection only once.
+var loadMathFonts = sync.OnceValue(func() error {
+	data, err := mathFontCollection()
+	if err != nil {
+		return err
+	}
+	return ui.RegisterFont(data, "")
 })

@@ -303,7 +303,7 @@ type Editor struct {
 	onCustomizeToolbar          func()
 	openWiki, openTag           func(string)
 	maths                       map[string]mathShape
-	mathGlyphs                  map[string]*ui.TextLayout
+	mathGlyphs                  map[mathGlyphKey]mathGlyph
 	tableWidths                 map[string]cachedTableWidths
 	mermaids                    map[string]mermaidShape
 	mermaidLayouts              map[string]*ui.TextLayout

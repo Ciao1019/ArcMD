@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"fmt"
 	"math"
 	"strings"
 
@@ -78,20 +77,33 @@ func (e *Editor) exitDisplayMath() bool {
 	return true
 }
 
-// glyphs shapes a piece of a formula's text, kept for drawing.
-func (e *Editor) glyphs(face tex.Face, text string, size float32, italic, bold bool) *ui.TextLayout {
-	// A registration failure still leaves the system serif fallbacks usable.
-	_ = loadMathFonts()
+type mathGlyphKey struct {
+	text         string
+	size         float32
+	face         tex.Face
+	italic, bold bool
+}
+
+type mathGlyph struct {
+	layout                           *ui.TextLayout
+	width, ascent, descent, baseline float32
+}
+
+// glyphs keeps a formula run's layout and line metrics for both measurement
+// and painting, which would otherwise each copy the layout's lines.
+func (e *Editor) glyphs(face tex.Face, text string, size float32, italic, bold bool) mathGlyph {
 	if size > 0 {
 		size = float32(math.Round(float64(size)*20)) / 20
 	}
-	key := fmt.Sprintf("%d|%s|%g|%v|%v", face, text, size, italic, bold)
-	if l, ok := e.mathGlyphs[key]; ok {
-		return l
+	key := mathGlyphKey{text, size, face, italic, bold}
+	if glyph, ok := e.mathGlyphs[key]; ok {
+		return glyph
 	}
 	if e.mathGlyphs == nil || len(e.mathGlyphs) > 4096 {
-		e.mathGlyphs = map[string]*ui.TextLayout{}
+		e.mathGlyphs = map[mathGlyphKey]mathGlyph{}
 	}
+	// A registration failure still leaves the system serif fallbacks usable.
+	_ = loadMathFonts()
 	family := mathFont
 	if face == tex.FaceAMS {
 		family = mathAMSFamily + ", " + family
@@ -102,26 +114,23 @@ func (e *Editor) glyphs(face tex.Face, text string, size float32, italic, bold b
 	if bold {
 		weight = 700
 	}
-	l := ui.ShapeRichText([]ui.Span{{Text: text, Size: size, Italic: italic, Weight: weight}}, ui.Font{Family: family, Size: size, Italic: italic, Weight: weight}, 0)
-	e.mathGlyphs[key] = l
-	return l
+	layout := ui.ShapeText(text, ui.Font{Family: family, Size: size, Italic: italic, Weight: weight}, 0)
+	w, h := layout.Size()
+	glyph := mathGlyph{layout: layout, width: w, ascent: h * .8, descent: h * .2}
+	if lines := layout.Lines(); len(lines) > 0 {
+		glyph.ascent, glyph.descent, glyph.baseline = lines[0].Ascent, lines[0].Descent, lines[0].Baseline
+	}
+	e.mathGlyphs[key] = glyph
+	return glyph
 }
 
 func (e *Editor) measureMath(face tex.Face, text string, size float32, italic, bold bool) (w, ascent, descent float32) {
-	l := e.glyphs(face, text, size, italic, bold)
-	w, h := l.Size()
-	if lines := l.Lines(); len(lines) > 0 {
-		return w, lines[0].Ascent, lines[0].Descent
-	}
-	return w, h * .8, h * .2
+	glyph := e.glyphs(face, text, size, italic, bold)
+	return glyph.width, glyph.ascent, glyph.descent
 }
 
 func (e *Editor) mathMeasurer() tex.Measure {
-	m := tex.Measure{Text: e.measureMath}
-	if loadMathFonts() == nil {
-		m.Ink = mathGlyphInk
-	}
-	return m
+	return tex.Measure{Text: e.measureMath, Ink: mathGlyphInk}
 }
 
 // formula lays out the formula of a math block, kept while its TeX is
@@ -291,16 +300,12 @@ func (e *Editor) paintFormulaScaled(p *ui.Painter, box tex.Box, x, y, scale floa
 	for _, op := range box.Ops {
 		switch op.Kind {
 		case "text":
-			l := e.glyphs(op.Face, op.Text, max(4, op.Size*scale), op.Italic, op.Bold)
-			baseline := float32(0)
-			if lines := l.Lines(); len(lines) > 0 {
-				baseline = lines[0].Baseline
-			}
+			glyph := e.glyphs(op.Face, op.Text, max(4, op.Size*scale), op.Italic, op.Bold)
 			color := t.Text
 			if op.Error {
 				color = t.Danger
 			}
-			p.TextLayout(l, x+op.X*scale, y+op.Y*scale-baseline, color)
+			p.TextLayout(glyph.layout, x+op.X*scale, y+op.Y*scale-glyph.baseline, color)
 		case "rule":
 			h := op.H * scale
 			if op.H > 0 && scale < 1 {

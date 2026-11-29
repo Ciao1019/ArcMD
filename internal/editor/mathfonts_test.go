@@ -6,10 +6,45 @@ import (
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/tex"
+	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
 )
+
+func TestMathFontCollectionPreservesFaces(t *testing.T) {
+	data, err := mathFontCollection()
+	if err != nil {
+		t.Fatal(err)
+	}
+	collection, err := sfnt.ParseCollection(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := append(mathPrimaryFaces[:], mathFallbackFaces[:]...)
+	if collection.NumFonts() != len(files) {
+		t.Fatalf("collection has %d faces, want %d", collection.NumFonts(), len(files))
+	}
+	for i, r := range []rune{'M', 'A', 'B', 'C', '∅', '∮', '('} {
+		file := files[i]
+		face, err := collection.Font(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name, err := face.Name(nil, sfnt.NameIDPostScript)
+		if err != nil || name != file {
+			t.Fatalf("face %d: PostScript name = %q, want %q (%v)", i, name, file, err)
+		}
+		// Exercise cmap and outline tables after rebasing their offsets.
+		glyph, err := face.GlyphIndex(nil, r)
+		if err != nil || glyph == 0 {
+			t.Fatalf("%s: glyph for %c = %d (%v)", file, r, glyph, err)
+		}
+		if outline, err := face.LoadGlyph(nil, glyph, fixed.I(20), nil); err != nil || len(outline) == 0 {
+			t.Fatalf("%s: no outline for %c (%v)", file, r, err)
+		}
+	}
+}
 
 func TestMathDelimitersAndEmptySetFaces(t *testing.T) {
 	assertMathGlyphAdvances(t, tex.FaceDefault, "KaTeX_Main-Regular", "∣∥∅")
@@ -76,6 +111,35 @@ func TestMathInkUnionAcrossFaces(t *testing.T) {
 	}
 }
 
+func TestMathGlyphCacheKeepsMetricsAndFallback(t *testing.T) {
+	if err := loadMathFonts(); err != nil {
+		t.Fatal(err)
+	}
+	e := New("")
+	const text = "  Zμ汉e\u0301  "
+	const size = 19.35
+	glyph := e.glyphs(tex.FaceDefault, text, size, true, true)
+	if same := e.glyphs(tex.FaceDefault, text, size+.01, true, true); same != glyph {
+		t.Fatal("rounding to the same size should reuse the layout and metrics")
+	}
+	if other := e.glyphs(tex.FaceDefault, text, size+.05, true, true); other.layout == glyph.layout {
+		t.Fatal("different sizes should not share a layout")
+	}
+
+	if main, ams := e.glyphs(tex.FaceDefault, "∅", size, false, false), e.glyphs(tex.FaceAMS, "∅", size, false, false); main.layout == ams.layout {
+		t.Fatal("different faces should not share a layout")
+	}
+
+	style := ui.Font{Family: "KaTeX_Math, " + mathFont, Size: size, Italic: true, Weight: 700}
+	rich := ui.ShapeRichText([]ui.Span{{Text: text, Size: size, Italic: true, Weight: 700}}, style, 0)
+	w, _ := rich.Size()
+	line := rich.Lines()[0]
+	if glyph.width != w || glyph.ascent != line.Ascent || glyph.descent != line.Descent || glyph.baseline != line.Baseline {
+		t.Errorf("cached (width, ascent, descent, baseline) = (%g, %g, %g, %g), want (%g, %g, %g, %g)",
+			glyph.width, glyph.ascent, glyph.descent, glyph.baseline, w, line.Ascent, line.Descent, line.Baseline)
+	}
+}
+
 func assertMathGlyphAdvances(t *testing.T, family tex.Face, faceName, symbols string) {
 	t.Helper()
 	if err := loadMathFonts(); err != nil {
@@ -108,7 +172,7 @@ func assertMathGlyphAdvances(t *testing.T, family tex.Face, faceName, symbols st
 		if runtime.GOOS == "linux" {
 			want = math.Round(want)
 		}
-		got, _ := e.glyphs(family, string(r), size, false, false).Size()
+		got := e.glyphs(family, string(r), size, false, false).width
 		if math.Abs(float64(got)-want) > .05 {
 			t.Errorf("%c advances %g, want %g from %s", r, got, want, faceName)
 		}
