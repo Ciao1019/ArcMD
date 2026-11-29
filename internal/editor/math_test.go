@@ -2,6 +2,7 @@ package editor
 
 import (
 	"bytes"
+	"image"
 	"math"
 	"reflect"
 	"strings"
@@ -84,21 +85,66 @@ func TestMathAccentsHaveVisibleClearance(t *testing.T) {
 				tt.SetScale(scale)
 				tt.Frame()
 				img := tt.Image()
-				prev := -1
-				var gaps []int
-				for y := range img.Bounds().Dy() {
-					for x := range img.Bounds().Dx() {
-						if img.RGBAAt(x, y).R < 200 {
-							if prev >= 0 && y > prev+1 {
-								gaps = append(gaps, y-prev-1)
-							}
-							prev = y
-							break
-						}
-					}
-				}
+				gaps := formulaInkGaps(img, 0, img.Bounds().Dx())
 				if len(gaps) != 1 || gaps[0] > int(4*scale) {
 					t.Fatalf("at %.0fx, want a small gap between the accent and its base; got %v", scale, gaps)
+				}
+			}
+		})
+	}
+}
+
+func formulaInkGaps(img *image.RGBA, left, right int) []int {
+	prev := -1
+	var gaps []int
+	for y := range img.Bounds().Dy() {
+		for x := left; x < right; x++ {
+			if img.RGBAAt(x, y).R < 200 {
+				if prev >= 0 && y > prev+1 {
+					gaps = append(gaps, y-prev-1)
+				}
+				prev = y
+				break
+			}
+		}
+	}
+	return gaps
+}
+
+func TestMathFractionsHaveVisibleClearance(t *testing.T) {
+	for _, src := range []string{`b=\frac{1}{\sqrt3}`, `\frac{k}{\theta}`} {
+		t.Run(src, func(t *testing.T) {
+			ed := New("")
+			for _, mode := range []struct {
+				size   float32
+				layout func(string, float32, tex.Measure) (tex.Box, error)
+			}{
+				{16 * 1.1, tex.LayoutInline},
+				{mathSize, tex.Layout},
+			} {
+				formula, err := mode.layout(src, mode.size, ed.mathMeasurer())
+				if err != nil {
+					t.Fatal(err)
+				}
+				bar := formula.Ops[len(formula.Ops)-1]
+				if bar.Kind != "rule" {
+					t.Fatalf("fraction bar missing: %+v", bar)
+				}
+				const originX, originY = 16, 40
+				theme := ui.LightTheme()
+				tt := ui.NewTester(func(c *ui.Context) {
+					ui.Box(c).Size(100, 80).Background(ui.RGB(255, 255, 255)).Draw(func(p *ui.Painter, bounds ui.Rect) {
+						ed.paintFormula(p, formula, bounds.X+originX, bounds.Y+originY, theme)
+					})
+				}, 100, 80)
+				for _, scale := range []float32{1, 2} {
+					tt.SetScale(scale)
+					tt.Frame()
+					left := int(math.Ceil(float64((originX + bar.X) * scale)))
+					right := int((originX + bar.X + bar.W) * scale)
+					if gaps := formulaInkGaps(tt.Image(), left, right); len(gaps) != 2 {
+						t.Fatalf("size %.2f at %.0fx: want visible gaps above and below the fraction bar, got %v", mode.size, scale, gaps)
+					}
 				}
 			}
 		})

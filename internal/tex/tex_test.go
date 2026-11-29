@@ -122,6 +122,58 @@ func TestStructures(t *testing.T) {
 	layout(t, `\lim_{x \to 0} \frac{\sin x}{x} = 1, \hat{x}, \vec{v}, \overline{AB}, \mathbb{R}, \binom{n}{k}, \int_0^1 x\,dx`)
 }
 
+func TestFractionBarClearsNumeratorAndDenominator(t *testing.T) {
+	for _, tc := range []struct {
+		source   string
+		numIndex int
+	}{
+		{`b=\frac{1}{\sqrt3}`, 2},
+		{`\frac{k}{\theta}`, 0},
+		{`\frac{g}{\theta}`, 0},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			for _, display := range []bool{false, true} {
+				b, err := layoutMode(tc.source, 20, fixed, display)
+				if err != nil {
+					t.Fatal(err)
+				}
+				bar := b.Ops[len(b.Ops)-1]
+				num := b.Ops[tc.numIndex]
+				if bar.Kind != "rule" || bar.Y+bar.H/2 != -20*axisHeight || num.Kind != "text" || bar.Y-(num.Y+num.Size*.2) < 1 {
+					t.Fatalf("display=%v: fraction bar %+v too close to numerator %+v", display, bar, num)
+				}
+				for _, op := range b.Ops[tc.numIndex+1 : len(b.Ops)-1] {
+					lowerEdge := bar.Y + bar.H
+					switch op.Kind {
+					case "text":
+						if op.Y-op.Size*.8-lowerEdge < 1 {
+							t.Fatalf("display=%v: fraction bar %+v too close to denominator %+v", display, bar, op)
+						}
+					case "path":
+						for _, p := range op.Points {
+							if p[1]-op.Width/2-lowerEdge < 1 {
+								t.Fatalf("display=%v: fraction bar %+v too close to radical %+v", display, bar, op)
+							}
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRadicalBarClearsNestedAccents(t *testing.T) {
+	b := layout(t, `\sqrt{\overline{\vec{F}}}`)
+	radical, overline := b.Ops[0], b.Ops[len(b.Ops)-1]
+	if radical.Kind != "path" || len(radical.Points) < 2 || overline.Kind != "rule" {
+		t.Fatalf("missing radical or overline: %+v", b.Ops)
+	}
+	barStart, barEnd := radical.Points[len(radical.Points)-2], radical.Points[len(radical.Points)-1]
+	if barStart[1] != barEnd[1] || overline.Y-(barEnd[1]+radical.Width/2) < 1 || barStart[0] > overline.X || barEnd[0] < overline.X+overline.W {
+		t.Fatalf("radical bar does not clear and cover the overline: %+v, %+v", radical, overline)
+	}
+}
+
 func TestAboveAccentsClearTheirBase(t *testing.T) {
 	for _, tc := range []struct {
 		source, base string

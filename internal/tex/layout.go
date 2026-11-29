@@ -453,18 +453,21 @@ func (l *layouter) fraction(n *node, size float32, display bool) Box {
 	}
 	num := l.list(n.args[0], fs, false)
 	den := l.list(n.args[1], fs, false)
-	axis := size * axisHeight
+	_, numBottom := l.verticalInk(num)
+	denTop, _ := l.verticalInk(den)
 	th := max(1, size*0.055)
+	barY := -size*axisHeight - th/2
 	gap := size * 0.06
+	clearance := inkClearance(size)
 	pad := size * 0.12
 	w := max(num.W, den.W) + 2*pad
 	out := Box{}
-	out.place(num, (w-num.W)/2, -axis-th/2-gap-num.Descent*0.75)
-	out.place(den, (w-den.W)/2, -axis+th/2+gap+den.Ascent*0.85)
+	out.place(num, (w-num.W)/2, barY-max(gap+num.Descent*0.75, clearance+numBottom))
+	out.place(den, (w-den.W)/2, barY+th+max(gap+den.Ascent*0.85, clearance-denTop))
 	if n.text == "binom" {
 		return l.delimited(out, "(", ")", size)
 	}
-	out.Ops = append(out.Ops, Op{Kind: "rule", X: pad * 0.4, Y: -axis - th/2, W: w - pad*0.8, H: th})
+	out.Ops = append(out.Ops, Op{Kind: "rule", X: pad * 0.4, Y: barY, W: w - pad*0.8, H: th})
 	out.W = w
 	return out
 }
@@ -472,10 +475,11 @@ func (l *layouter) fraction(n *node, size float32, display bool) Box {
 // root sets a radicand under a radical sign, an index in its crook.
 func (l *layouter) root(n *node, size float32, display bool) Box {
 	inner := l.list(n.args[0], size, display)
+	innerTop, innerBottom := l.verticalInk(inner)
 	th := max(1, size*0.06)
 	pad := size * 0.1
-	top := -(inner.Ascent*0.85 + pad)
-	bottom := inner.Descent*0.6 + size*0.04
+	top := min(-(inner.Ascent*0.85 + pad), innerTop-inkClearance(size)-th/2)
+	bottom := max(inner.Descent*0.6, innerBottom) + size*0.04
 	sign := size * 0.55
 	mid := top + (bottom-top)*0.58
 	lead := float32(0)
@@ -495,7 +499,7 @@ func (l *layouter) root(n *node, size float32, display bool) Box {
 		out.place(index, x0+sign*0.5-index.W, mid-size*0.12-index.Descent)
 	}
 	out.Ascent = max(out.Ascent, -top+th)
-	out.Descent = max(out.Descent, bottom)
+	out.Descent = max(out.Descent, bottom+th/2)
 	out.W = end + th
 	return out
 }
@@ -547,11 +551,13 @@ func (l *layouter) verticalInk(b Box) (top, bottom float32) {
 	return top, bottom
 }
 
+func inkClearance(size float32) float32 { return max(1.5, size*0.08) }
+
 // accent draws a mark over (or a line under) its base.
 func (l *layouter) accent(n *node, size float32, display bool) Box {
 	base := l.list(n.args[0], size, display)
 	top, bottom := l.verticalInk(base)
-	th, gap := max(1, size*0.05), max(1.5, size*0.08)
+	th, gap := max(1, size*0.05), inkClearance(size)
 	var out Box
 	switch n.text {
 	case "line":
