@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.4
+
+本版本修复了文档中**本机绝对路径图片**（含中文、连字符 `-`、空格及字面 `%` 字符）无法显示的问题，在保持空间相对路径安全边界不受影响的前提下，为正文、缩略图、PDF 导出与图片交互提供安全只读的绝对路径图片渲染与完整 Markdown/HTML 解析支持。
+
+### 关键修复与安全加固
+
+- **本机绝对路径图片安全只读渲染（`internal/app/document.go`、`app.go`、`external.go`、`imageactions.go`）**：新增只读图片显示解析链路 `resolveDisplayImage` / `localDisplayImageFile` / `readRegularImageFile`，支持 POSIX 绝对路径（`/...`）、空主机本地 `file:///...` URI 与 Windows 盘符路径（`C:/...`、`C:\...`），兼容中文、`-`、百分号编码与含字面 `%`（如 `50%-中文.png`）的文件名，完整接入正文渲染、缩略图预览、矢量 PDF 导出、在访达/资源管理器中显示与裁剪（裁剪结果仅写入当前空间 `assets/` 目录，不修改或删除外部源文件）；严格拒绝 UNC/网络共享与设备路径（`//server/...`、`\\server\...`、`\\?\...`、`\\.\...`、`file://host/...`）、NTFS 备用数据流、控制/NUL 字符、非常规文件（FIFO/目录/设备节点，`os.Stat` 先于 `os.Open` 防阻塞）、超过 64 MiB 的大文件及非图片文件。既有 `localImageFile` / `resolveSpaceImage` 严格空间边界保持不变，`.mdz` 导出、图床上传、文档链接跳转、文件移动/复制、多维数据库及非图片查看器均维持零额外暴露。
+- **绝对路径、未转义空格与 Windows 路径图片解析与往返（`internal/editor/markdown.go`、`htmlexport.go`、`mdstyle.go`、`html.go`、`images.go`）**：支持块级图片、行内图片、HTML `<img>`/`<picture>` 与 Obsidian 嵌入语法（`![[/...]]`、`![[C:\...\图.png]]`）解析 POSIX 绝对路径、本地 `file:///...`、Windows `C:/...` 与 `C:\...`、中文、`-`、裸空格（如 `![说明](/Users/.../中文 - 截图.png)`）及字面 `%`；Markdown 导出自动以 `<...>` 包裹含空格目标并保持未改动文档的 `ImportSource` 无损往返；同时维持 `safeImageURL`、`safeLinkURL` 与 `safeHTMLURL` 严格策略，HTML 与 PDF 导出继续彻底阻断 `file://` 等危险协议泄漏。
+
+### 下载说明
+
+提供 macOS（Apple Silicon / Intel）、Windows x64 与 Linux（x64 `.deb` / `.tar.gz` / Arch Linux `.pkg.tar.zst`，ARM64 `.deb` / `.tar.gz`）原生安装包，可使用 `SHA256SUMS.txt` 校验完整性，已安装版本支持应用内签名自动更新。官方插件可在应用「设置 › 插件」按需从 [`Ciao1019/arcmd-plugins`](https://github.com/Ciao1019/arcmd-plugins) 下载或更新。
+
 ## 0.5.3
 
 本版本将全应用 50 余处右键菜单、弹出菜单与输入框编辑菜单统一升级为纯 Go **Liquid Glass 液态玻璃设计体系**（[#103](https://github.com/Ciao1019/ArcMD/pull/103)，感谢 `@tajiaoyezi`），推出 **Ray.so 风格代码块卡片与 120 Hz 平滑折叠/展开**（[#101](https://github.com/Ciao1019/ArcMD/pull/101)）、**段落与文本块 15 色背景颜色**（[#9](https://github.com/Ciao1019/ArcMD/issues/9)、[#99](https://github.com/Ciao1019/ArcMD/pull/99)，感谢 `@tajiaoyezi`）、**Markdown 块间显式空行 1:1 无损保留与独立 `<br>` 占位**（[#102](https://github.com/Ciao1019/ArcMD/issues/102)、[#104](https://github.com/Ciao1019/ArcMD/pull/104)，感谢 `@tajiaoyezi`）以及 **行内 HTML `<img>` / `<picture>` 与纯 Go 原生 `<svg>` 渲染**（[#94](https://github.com/Ciao1019/ArcMD/issues/94)、[#96](https://github.com/Ciao1019/ArcMD/pull/96)，感谢 `@tajiaoyezi`）；同时支持 **便携目录 `style.json` 优先加载、TeX 公式底色配置与像素对齐 `\boxed`**（[#98](https://github.com/Ciao1019/ArcMD/pull/98)，感谢 `@DevilGenius`）、**「复制为纯文本」（`⇧⌘C`）与默认纯文本复制开关**（[#68](https://github.com/Ciao1019/ArcMD/issues/68)、[#97](https://github.com/Ciao1019/ArcMD/pull/97)，感谢 `@tajiaoyezi`）和 **顶部工具栏地址胶囊紧凑化拖拽留白**（[#100](https://github.com/Ciao1019/ArcMD/pull/100)），并完成了多轮跨特性安全、输入法与无损往返加固。
