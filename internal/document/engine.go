@@ -662,6 +662,19 @@ func (e *Engine) Enter(soft bool) {
 		e.enterToggle(b)
 		return
 	}
+	// On a fresh title-only page (e.g. Cmd+N's [heading, empty paragraph]),
+	// pressing Enter at the end of the title moves into the waiting empty body
+	// paragraph instead of inserting a duplicate and pushing an invisible blank
+	// paragraph to the end of the file.
+	if !soft && leaf.Block.Kind == "heading" && e.Anchor == e.Caret && e.Caret == leaf.End &&
+		leaf.Parent != nil && leaf.Index == 0 && len(*leaf.Parent) == 2 {
+		if next := (*leaf.Parent)[1]; next.Kind == "paragraph" && next.Text() == "" &&
+			!slices.ContainsFunc(next.Runs, Run.IsImage) && len(next.Comments) == 0 &&
+			next.Indent == 0 && next.Align == "" && next.Background == "" && len(next.Children) == 0 {
+			e.FocusBlock(next.ID)
+			return
+		}
+	}
 	a, z := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
 	first := e.LeafAt(a)
 	if first.Block.Kind == "code" && e.LeafAt(z).Block.ID == first.Block.ID && !isWhiteboardBlockLang(first.Block) {

@@ -356,6 +356,9 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 			if len(attrParts) > 0 {
 				attrs = " " + strings.Join(attrParts, " ")
 			}
+			if b.Kind == "paragraph" && body == "" {
+				body = "<br>"
+			}
 			out.WriteString("<" + tag + attrs + ">" + body + "</" + tag + ">")
 		}
 		return out.String()
