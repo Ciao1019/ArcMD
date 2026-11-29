@@ -373,12 +373,15 @@ func isHTMLList(b *document.Block) bool {
 var htmlLexerPage = Page{
 	CodeText: ui.RGB(0, 0, 0),
 	Tokens: CodeTokens{
-		Comment:  ui.RGB(1, 0, 0),
-		Keyword:  ui.RGB(2, 0, 0),
-		String:   ui.RGB(3, 0, 0),
-		Number:   ui.RGB(4, 0, 0),
-		Type:     ui.RGB(5, 0, 0),
-		Function: ui.RGB(6, 0, 0),
+		Comment:   ui.RGB(1, 0, 0),
+		Keyword:   ui.RGB(2, 0, 0),
+		String:    ui.RGB(3, 0, 0),
+		Number:    ui.RGB(4, 0, 0),
+		Type:      ui.RGB(5, 0, 0),
+		Function:  ui.RGB(6, 0, 0),
+		Constant:  ui.RGB(7, 0, 0),
+		Decorator: ui.RGB(8, 0, 0),
+		Operator:  ui.RGB(9, 0, 0),
 	},
 }
 
@@ -412,6 +415,12 @@ func htmlTokenClass(c ui.Color) string {
 		return "arcmd-tok-type"
 	case htmlLexerPage.Tokens.Function:
 		return "arcmd-tok-function"
+	case htmlLexerPage.Tokens.Constant:
+		return "arcmd-tok-const"
+	case htmlLexerPage.Tokens.Decorator:
+		return "arcmd-tok-deco"
+	case htmlLexerPage.Tokens.Operator:
+		return "arcmd-tok-op"
 	}
 	return ""
 }
@@ -457,9 +466,15 @@ func CodeTokenCSS(tokens CodeTokens) string {
 		{"number", tokens.Number},
 		{"type", tokens.Type},
 		{"function", tokens.Function},
+		{"const", tokOr(tokens.Constant, tokens.Number)},
+		{"deco", tokOr(tokens.Decorator, tokens.Keyword)},
+		{"op", tokens.Operator},
 	}
 	var b strings.Builder
 	for _, c := range classes {
+		if c.color == (ui.Color{}) {
+			continue
+		}
 		fmt.Fprintf(&b, "pre code .arcmd-tok-%s { color: %s; }\n", c.name, cssColor(c.color))
 	}
 	return b.String()

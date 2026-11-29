@@ -58,6 +58,7 @@ type Page struct {
 	// Covers are the two colors, top-left to bottom-right, of each of
 	// document.CoverGradients.
 	Covers     map[string][2]ui.Color
+	CodeCard   CodeCardStyle
 	Tokens     CodeTokens
 	Callouts   map[string]Callout
 	Whiteboard WhiteboardStyle
@@ -98,9 +99,36 @@ type WhiteboardStyle struct {
 	Fills        map[string]ui.Color
 }
 
+// CodeCardStyle holds the ray.so-inspired window card, header chrome, dot,
+// pill, and gutter design tokens for code blocks.
+type CodeCardStyle struct {
+	Shadow         ui.Color // Soft outer elevation shadow (1px Y offset)
+	InnerRim       ui.Color // 1px crisp inner top/perimeter glass highlight
+	BorderHover    ui.Color // Tactile card border lift on hover (replaces loud full-blue border)
+	HeaderFill     ui.Color // Dedicated window header bar background
+	HeaderDivider  ui.Color // 1px bottom hairline divider under header bar
+	HeaderInk      ui.Color // Header language pill & control text at rest
+	HeaderMuted    ui.Color // Fold chevron, line-count badge & folded 1-line preview muted ink
+	PillFill       ui.Color // Subtle pill fill at rest
+	PillHover      ui.Color // Header/footer pill hover fill
+	ActivePillFill ui.Color // Active toggle pill fill (e.g. Wrap ON)
+	ActivePillInk  ui.Color // Active toggle pill text/icon ink
+	BadgeFill      ui.Color // Folded "N 行" pill badge fill
+	CopiedFill     ui.Color // "已复制" feedback pill fill
+	CopiedInk      ui.Color // "已复制" checkmark & label ink
+	DotRest        ui.Color // Monochrome traffic-light dot fill at rest
+	DotClose       ui.Color // Hover macOS coral (#FF5F56)
+	DotMinimize    ui.Color // Hover macOS amber (#FFBD2E)
+	DotExpand      ui.Color // Hover macOS emerald (#27C93F)
+	DotRim         ui.Color // 1px subtle border on traffic-light dots
+	LineNumber     ui.Color // Right-aligned gutter line-number ink
+	PreviewHover   ui.Color // Subtle hover fill on folded preview strip
+}
+
 // CodeTokens color the tokens of a code block.
 type CodeTokens struct {
 	Comment, Keyword, String, Number, Type, Function ui.Color
+	Constant, Decorator, Operator                    ui.Color
 }
 
 // Callout is the look of a callout's tone.
@@ -156,11 +184,58 @@ func pageOf(p Page, t *ui.Theme) Page {
 		}
 	}
 	set(&p.Tokens.Comment, t.TextMuted)
-	set(&p.Tokens.Keyword, t.Accent)
+	set(&p.Tokens.Keyword, t.Danger)
 	set(&p.Tokens.String, t.Success)
 	set(&p.Tokens.Number, t.Warning)
 	set(&p.Tokens.Type, t.Accent)
-	set(&p.Tokens.Function, t.Text)
+	set(&p.Tokens.Function, t.Accent.Mix(t.Danger, 0.35))
+	set(&p.Tokens.Constant, t.Warning.Mix(t.Danger, 0.35))
+	set(&p.Tokens.Decorator, t.Danger.Mix(t.Accent, 0.45))
+	set(&p.Tokens.Operator, t.TextMuted.Mix(t.Text, 0.45))
+
+	cc := &p.CodeCard
+	if t.Dark {
+		set(&cc.Shadow, ui.RGBA(0, 0, 0, .26))
+		set(&cc.InnerRim, ui.RGBA(255, 255, 255, .06))
+		set(&cc.BorderHover, p.CodeBorder.Mix(ui.RGBA(255, 255, 255, 1), .18))
+		set(&cc.HeaderFill, p.CodeFill.Mix(ui.RGBA(255, 255, 255, 1), .035))
+		set(&cc.HeaderDivider, p.CodeBorder)
+		set(&cc.HeaderInk, p.CodeText.Alpha(.84))
+		set(&cc.HeaderMuted, p.CodeText.Alpha(.58))
+		set(&cc.PillFill, ui.RGBA(255, 255, 255, .04))
+		set(&cc.PillHover, ui.RGBA(255, 255, 255, .08))
+		set(&cc.ActivePillFill, t.Accent.Alpha(.18))
+		set(&cc.ActivePillInk, t.Accent)
+		set(&cc.BadgeFill, ui.RGBA(255, 255, 255, .07))
+		set(&cc.CopiedFill, t.Success.Alpha(.16))
+		set(&cc.CopiedInk, t.Success)
+		set(&cc.DotRest, p.CodeBorder.Mix(ui.RGBA(255, 255, 255, 1), .12))
+		set(&cc.DotRim, ui.RGBA(255, 255, 255, .10))
+		set(&cc.LineNumber, p.CodeText.Alpha(.38))
+		set(&cc.PreviewHover, ui.RGBA(255, 255, 255, .04))
+	} else {
+		set(&cc.Shadow, ui.RGBA(0, 0, 0, .05))
+		set(&cc.InnerRim, ui.RGBA(255, 255, 255, .80))
+		set(&cc.BorderHover, p.CodeBorder.Mix(p.CodeText, .22))
+		set(&cc.HeaderFill, p.CodeFill.Mix(ui.RGBA(0, 0, 0, 1), .032))
+		set(&cc.HeaderDivider, p.CodeBorder)
+		set(&cc.HeaderInk, p.CodeText.Alpha(.78))
+		set(&cc.HeaderMuted, p.CodeText.Alpha(.55))
+		set(&cc.PillFill, p.CodeText.Alpha(.035))
+		set(&cc.PillHover, p.CodeText.Alpha(.07))
+		set(&cc.ActivePillFill, t.Accent.Alpha(.12))
+		set(&cc.ActivePillInk, t.Accent)
+		set(&cc.BadgeFill, p.CodeText.Alpha(.055))
+		set(&cc.CopiedFill, t.Success.Alpha(.12))
+		set(&cc.CopiedInk, t.Success)
+		set(&cc.DotRest, p.CodeBorder.Mix(p.CodeText, .14))
+		set(&cc.DotRim, ui.RGBA(0, 0, 0, .08))
+		set(&cc.LineNumber, p.CodeText.Alpha(.42))
+		set(&cc.PreviewHover, p.CodeText.Alpha(.035))
+	}
+	set(&cc.DotClose, t.Danger)
+	set(&cc.DotMinimize, t.Warning)
+	set(&cc.DotExpand, t.Success)
 	if p.TextColors == nil {
 		p.TextColors = map[string]ui.Color{"gray": t.TextMuted, "red": t.Danger, "orange": t.Warning, "yellow": t.Warning, "green": t.Success, "blue": t.Accent, "purple": t.Accent}
 	}
@@ -280,6 +355,7 @@ func samePage(a, b Page) bool {
 		a.TableHeaderText == b.TableHeaderText &&
 		a.TableStripe == b.TableStripe &&
 		a.HighlightDefault == b.HighlightDefault &&
+		a.CodeCard == b.CodeCard &&
 		a.Tokens == b.Tokens &&
 		maps.Equal(a.Tints, b.Tints) &&
 		maps.Equal(a.TextColors, b.TextColors) &&

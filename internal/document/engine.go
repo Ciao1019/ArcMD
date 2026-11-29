@@ -125,7 +125,7 @@ func dropStrayColors(blocks []*Block) {
 		if b.Background != "" && !AllowsBackground(b.Kind) {
 			b.Background = ""
 		}
-		if b.Kind != "heading" && !isListKind(b.Kind) && b.Kind != "toggle" {
+		if !canHoldFold(b) {
 			b.Folded = false
 		}
 		if b.Kind == "table" {

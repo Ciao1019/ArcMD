@@ -186,17 +186,34 @@ func (e *Editor) exportVectorDecorations(
 		}
 		x, y, w, h := px(d.rect.X), py(d.rect.Y), pw(d.rect.W), ph(d.rect.H)
 		switch d.kind {
-		case "code", "raw":
+		case "code":
+			rad := 12 * sc
+			vp.FillRect(x, y, w, h, rad, pdfRGBA(pg.CodeFill))
+			const headerH = float32(36)
+			if d.rect.H > headerH+2 {
+				vp.PushClip(x, y, w, h, rad)
+				vp.FillRect(x, y, w, ph(headerH), 0, pdfRGBA(pg.CodeCard.HeaderFill))
+				vp.Line(x, py(d.rect.Y+headerH), x+w, py(d.rect.Y+headerH), 1*sc, pdfRGBA(pg.CodeCard.HeaderDivider), false)
+				vp.PopClip()
+			}
+			vp.StrokeRect(x, y, w, h, rad, 1*sc, pdfRGBA(pg.CodeBorder), false)
+			labelX := d.rect.X + 16
+			if d.rect.W >= 240 {
+				for di := 0; di < 3; di++ {
+					cx := px(d.rect.X + 19 + float32(di)*16)
+					cy := py(d.rect.Y + 18)
+					vp.DrawCircle(cx, cy, 4.5*sc, pdfRGBA(pg.CodeCard.DotRest), pdfRGBA(pg.CodeCard.DotRim), 0.75*sc)
+				}
+				labelX = d.rect.X + 64
+			}
+			label := CodeLanguageLabel(d.label)
+			vp.DrawText(label, px(labelX), py(d.rect.Y+22.5), 0, 12*sy, pdf.TextStyle{Family: pdf.FontSans, Bold: true}, pdfRGBA(pg.CodeCard.HeaderInk))
+			e.exportVectorLineNumbers(vp, d, pg, top, bottom, sx, sy, px, py)
+
+		case "raw":
 			vp.FillRect(x, y, w, h, 8*sc, pdfRGBA(pg.CodeFill))
 			vp.StrokeRect(x, y, w, h, 8*sc, 1*sc, pdfRGBA(pg.CodeBorder), false)
-			if d.kind == "code" {
-				label := languageLabel(d.label)
-				if label == "纯文本" || label == "Plain Text" || label == "" {
-					label = "Plain Text"
-				}
-				vp.DrawText(label, px(d.rect.X+16), py(d.rect.Y+22), 0, 14*sy, pdf.TextStyle{Family: pdf.FontSans}, pdfRGBA(t.Text))
-				e.exportVectorLineNumbers(vp, d, pg, top, bottom, sx, sy, px, py)
-			} else if d.label != "" {
+			if d.label != "" {
 				vp.DrawText(d.label, px(d.rect.X+20), py(d.rect.Y+20), 0, 11*sy, pdf.TextStyle{Family: pdf.FontSans}, pdfRGBA(pg.Caption))
 			}
 
@@ -305,6 +322,14 @@ func (e *Editor) exportVectorLineNumbers(
 	text := r.leaf.Block.Text()
 	pos := 0
 	at := 0
+	numSize := float32(14)
+	gutterX := float32(36)
+	numCol := pg.Caption
+	if d.kind == "code" {
+		numSize = 12
+		gutterX = 38
+		numCol = pg.CodeCard.LineNumber
+	}
 	for i := 0; ; i++ {
 		nl := strings.IndexByte(text[pos:], '\n')
 		var line string
@@ -320,9 +345,9 @@ func (e *Editor) exportVectorLineNumbers(
 		}
 		if lineY+max(caret.H, 22) >= top-4 {
 			num := fmt.Sprintf("%d", i+1)
-			span := ui.Span{Text: num, Font: "monospace", Size: 14, Features: "tnum"}
-			w, _ := ui.ShapeRichText([]ui.Span{span}, ui.Font{Family: "monospace", Size: 14}, 0).Size()
-			vp.DrawText(num, px(d.rect.X+36-w), py(lineY+15), float64(w)*sx, 14*sy, pdf.TextStyle{Family: pdf.FontMono}, pdfRGBA(pg.Caption))
+			span := ui.Span{Text: num, Font: "monospace", Size: numSize, Features: "tnum"}
+			w, _ := ui.ShapeRichText([]ui.Span{span}, ui.Font{Family: "monospace", Size: numSize}, 0).Size()
+			vp.DrawText(num, px(d.rect.X+gutterX-w), py(lineY+15), float64(w)*sx, float64(numSize)*sy, pdf.TextStyle{Family: pdf.FontMono}, pdfRGBA(numCol))
 		}
 		if nl < 0 {
 			break

@@ -430,6 +430,7 @@ type row struct {
 	codeViewH      float32
 	codeCompact    bool
 	codeExpandable bool
+	codeFolded     bool
 
 	yApplied float64
 }
@@ -476,6 +477,12 @@ type decoration struct {
 	bookEmbed      bool
 	bookURL        string
 	dbEmbed        bool
+	codeZoom       float32
+	codeFolded     bool
+	codeCompact    bool
+	codeExpandable bool
+	codeLineCount  int
+	codeNoWrap     bool
 	yApplied       float64
 }
 
@@ -535,7 +542,10 @@ func (e *Editor) hovered(r ui.Rect, slack float32) bool {
 
 // copyButton is where a code block shows its copy button.
 func copyButton(d decoration) ui.Rect {
-	return ui.Rect{X: d.rect.X + d.rect.W - 76, Y: d.rect.Y + 7, W: 66, H: 22}
+	z := codeDecZoom(d)
+	w := codeCopyPillWidth(z)
+	h := 24 * z
+	return ui.Rect{X: d.rect.X + d.rect.W - 10*z - w, Y: d.rect.Y + (codeHeaderHeight(z)-h)/2, W: w, H: h}
 }
 
 // languageButton is where a code block shows and picks its language.
@@ -543,7 +553,7 @@ func languageButton(d decoration) ui.Rect {
 	if d.kind == "mermaid" {
 		return mermaidLanguageButton(d)
 	}
-	return ui.Rect{X: d.rect.X + 12, Y: d.rect.Y + 7, W: 104, H: 22}
+	return codeLanguagePillRect(d, false)
 }
 
 // codeLanguages are the languages the picker offers, by fence name.
@@ -868,6 +878,28 @@ func (e *Editor) insertParagraphAfterLeaf(leaf document.Leaf) {
 	e.sync()
 }
 
+func (e *Editor) revealFoldedCodeForEdit(r *ui.TextInputRange) {
+	unfoldAt := func(pos int) {
+		if leaf := e.Engine.LeafAt(pos); e.isCodeFolded(leaf.Block) {
+			if e.Engine.Reveal(leaf.Block.ID) {
+				e.unfoldPending = true
+				e.sync()
+				e.ready = false
+			}
+		}
+	}
+	unfoldAt(e.Caret)
+	if e.Anchor != e.Caret {
+		unfoldAt(e.Anchor)
+	}
+	if r != nil {
+		unfoldAt(r.Start)
+		if r.End != r.Start {
+			unfoldAt(r.End)
+		}
+	}
+}
+
 func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 	if e.ReadOnly {
 		if e.readOnlySpace && text == " " && r == nil {
@@ -879,6 +911,7 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 		return
 	}
 	e.readOnlySpace = false
+	e.revealFoldedCodeForEdit(r)
 	if !e.Composing() && r == nil && e.Anchor == e.Caret && text != "" {
 		if leaf := e.Engine.LeafAt(e.Caret); isAtomicVisualBlock(leaf.Block) {
 			e.insertParagraphAfterLeaf(leaf)
@@ -911,6 +944,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		return
 	}
 	e.readOnlySpace = false
+	e.revealFoldedCodeForEdit(r)
 	if !e.Composing() && r == nil && e.Anchor == e.Caret && text != "" {
 		if leaf := e.Engine.LeafAt(e.Caret); isAtomicVisualBlock(leaf.Block) {
 			e.insertParagraphAfterLeaf(leaf)
@@ -1516,7 +1550,9 @@ func (e *Editor) layout(o Options) {
 		}
 		// The handle sits beside the block's first line.
 		hy := y + 2
-		if start < len(e.rows) && e.rows[start].layout != nil {
+		if start < len(e.rows) && e.rows[start].codeFolded {
+			hy = y + codeHeaderHeight(z)/2 - 12
+		} else if start < len(e.rows) && e.rows[start].layout != nil {
 			r := e.rows[start]
 			c := r.layout.Caret(0)
 			hy = r.y + c.Y + max(c.H, 20)/2 - 12
@@ -1527,7 +1563,7 @@ func (e *Editor) layout(o Options) {
 			// row bar.
 			hx, hy = bx-48, y+22-21
 		}
-		if foldable[b.ID] {
+		if foldable[b.ID] && b.Kind != "code" {
 			// The fold triangle sits just left of the block, 20
 			// left of the text; the handle further out.
 			fx := e.padding - 22
@@ -1725,7 +1761,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		if laid == nil && deferShape {
 			estH := e.estimateBlockHeight(b, font, e.hintWidthFor(b, shapeWidth))
 			total := top + max(estH, font.Size*font.LineHeight) + bottom
-			if b.Kind == "math" || isMermaidBlock(b) || isWhiteboardBlock(b) {
+			if b.Kind == "math" || isMermaidBlock(b) || isWhiteboardBlock(b) || e.isCodeFolded(b) {
 				total = estH
 			}
 			if y+total < winTop || y > winBottom {
@@ -1737,6 +1773,8 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 					row.mathHidden = true
 				} else if isMermaidBlock(b) {
 					row.mermaidHidden = true
+				} else if e.isCodeFolded(b) {
+					row.codeFolded = true
 				}
 				e.rows = append(e.rows, row)
 				if b.Kind == "code" || b.Kind == "raw" || b.Kind == "math" || b.Kind == "quote" || b.Kind == "callout" || isWhiteboardEmbed(b) || isPDFEmbed(b) || isBookEmbed(b) {
@@ -1752,7 +1790,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 					} else if isMermaidBlock(b) {
 						d.kind, d.label, d.id, d.mermaidHidden = "mermaid", b.Language, b.ID, true
 					} else if b.Kind == "code" {
-						d.label, d.id = b.Language, b.ID
+						e.populateCodeDecoration(&d, b, row)
 					} else if isDatabaseBlock(b) {
 						d.kind, d.id, d.dbEmbed = "database", b.ID, true
 					} else if b.Kind == "raw" && isHTMLCommentBlock(b.Text()) {
@@ -1841,7 +1879,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 				d.kind, d.label, d.id = "mermaid", b.Language, b.ID
 				d.mermaidHidden, d.mermaidWellOff = row.mermaidHidden, mermaidWellOff
 			} else if b.Kind == "code" {
-				d.label, d.id = b.Language, b.ID
+				e.populateCodeDecoration(&d, b, row)
 			} else if isDatabaseBlock(b) {
 				d.kind, d.id, d.dbEmbed = "database", b.ID, true
 				d.rect = row.dbRect
@@ -1951,6 +1989,11 @@ func (e *Editor) BoundsForRange(r ui.TextInputRange) (ui.Rect, ui.TextInputRange
 		rect := ui.Rect{X: row.dbRect.X, Y: row.dbRect.Y, W: 2, H: 20}
 		return rect, ui.TextInputRange{Start: row.leaf.Start, End: row.leaf.Start}, true
 	}
+	if row.codeFolded {
+		z := e.zoomFactor()
+		rect := ui.Rect{X: row.rect.X + 16*z, Y: row.rect.Y + codeHeaderHeight(z) + 6*z, W: 2, H: 20 * z}
+		return rect, ui.TextInputRange{Start: row.leaf.Start + local, End: row.leaf.Start + local}, true
+	}
 	rect := row.layout.Caret(local)
 	rect.X += row.x
 	rect.Y += row.y
@@ -1968,7 +2011,7 @@ func (e *Editor) IndexForPoint(point ui.Point) (int, bool) {
 		return 0, false
 	}
 	best := e.ensureRow(e.rowSpace.nearest(point))
-	if (best.picture != nil && !e.captionVisible(best.leaf.Block)) || best.mermaidHidden || isWhiteboardBlock(best.leaf.Block) || best.boardEmbed || best.dbEmbed {
+	if (best.picture != nil && !e.captionVisible(best.leaf.Block)) || best.mermaidHidden || isWhiteboardBlock(best.leaf.Block) || best.boardEmbed || best.dbEmbed || best.codeFolded {
 		return best.leaf.Start, true
 	}
 	px := point.X - best.x
@@ -2066,21 +2109,13 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				if !e.printing {
 					e.paintColumn(p, r, d)
 				}
-			case "code", "raw":
+			case "code":
+				e.paintCodeCardDecoration(p, bounds, d, ddx, ddy, t)
+			case "raw":
 				pg := e.page
-				border := pg.CodeBorder
-				if d.kind == "code" && (e.hovered(d.rect, 0) || e.langOpen && e.langID == d.id) {
-					border = pg.CodeHover
-				}
 				p.Fill(r, pg.CodeFill, 8)
-				p.Stroke(r, border, 8, 1)
-				if d.kind == "code" {
-					lb := languageButton(d)
-					lb.X += bounds.X + ddx
-					lb.Y += bounds.Y + ddy
-					e.paintLanguage(p, lb, d, t)
-					e.paintLineNumbers(p, ui.Rect{X: bounds.X + ddx, Y: bounds.Y + ddy, W: bounds.W, H: bounds.H}, d)
-				} else if d.label != "" {
+				p.Stroke(r, pg.CodeBorder, 8, 1)
+				if d.label != "" {
 					lw, _ := p.MeasureText(0, ui.Span{Text: d.label, Font: "system-ui", Size: 11})
 					p.Text(r.X+r.W-lw-14, r.Y+10, d.label, 11, pg.Caption)
 				}
@@ -2302,15 +2337,44 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			}
 			_, hClipBox, _, _, scrollX, noWrap := e.codeScrollFor(r)
 			_, vClipBox, _, _, scrollY, compact := e.codeVScrollFor(r)
-			if noWrap || compact {
+			var cardClip ui.Rect
+			hasCardClip := false
+			if isNormalCodeBlock(r.leaf.Block) {
+				if di, ok := e.decorationIDs[r.leaf.Block.ID]; ok {
+					dc := *e.indexedDecoration(di)
+					cardH, openT, _ := e.codeVisualMetrics(dc)
+					if openT <= 0.01 {
+						continue
+					}
+					if openT < 0.999 || math.Abs(float64(cardH-dc.rect.H)) > 0.5 {
+						hh := codeHeaderHeight(codeDecZoom(dc))
+						cardClip = ui.Rect{
+							X: dc.rect.X + 1,
+							Y: dc.rect.Y + hh,
+							W: max(0, dc.rect.W-2),
+							H: max(0, cardH-hh-1),
+						}
+						hasCardClip = true
+					}
+				}
+			}
+			if noWrap || compact || hasCardClip {
 				var clip ui.Rect
 				switch {
 				case noWrap && compact:
 					clip = intersectRect(hClipBox, vClipBox)
 				case noWrap:
 					clip = hClipBox
-				default:
+				case compact:
 					clip = vClipBox
+				default:
+					clip = cardClip
+				}
+				if hasCardClip && (noWrap || compact) {
+					clip = intersectRect(clip, cardClip)
+				}
+				if clip.W <= 0 || clip.H <= 0 {
+					continue
 				}
 				clip.X += bounds.X + dx
 				clip.Y += bounds.Y + dy
@@ -2323,6 +2387,9 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 		}
 	}
 	paintRowPass(false)
+	if !e.printing {
+		e.paintCodeCardOverlays(p, bounds, t, plan, false)
+	}
 	if plan.active && !e.printing {
 		card := ui.Rect{
 			X: bounds.X + e.padding - 8,
@@ -2335,6 +2402,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 		p.Stroke(card, t.Accent.Alpha(0.45), 10, 1.25)
 		paintDecorationPass(true)
 		paintRowPass(true)
+		e.paintCodeCardOverlays(p, bounds, t, plan, true)
 	}
 	e.paintDim(p, bounds, t)
 	if e.printing {
@@ -2411,7 +2479,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	inlineCaretDoc, hasInlineCaret := e.paintInlineMathPopover(p, bounds, t)
 	caretMoving := false
 	caretBlock := e.Engine.LeafAt(e.Caret).Block
-	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) {
+	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) {
 		var targetDoc ui.Rect
 		hasTarget := false
 		if hasInlineCaret {
@@ -2440,9 +2508,8 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 }
 
 // paintHoverControls draws the controls a block shows under the pointer:
-// a code block's copy button. Tables draw their bars in paintTables.
+// code card overlays and controls. Tables draw their bars in paintTables.
 func (e *Editor) paintHoverControls(p *ui.Painter, bounds ui.Rect, t *ui.Theme) {
-	offset := func(r ui.Rect) ui.Rect { r.X += bounds.X; r.Y += bounds.Y; return r }
 	// The copied indicator expires even if its code block was scrolled away.
 	if i, ok := e.decorationIDs[e.copiedID]; ok {
 		if dc := e.indexedDecoration(i); (dc.kind == "code" || dc.kind == "mermaid") && p.Now().Sub(e.copiedAt) < 1500*time.Millisecond {
@@ -2460,61 +2527,32 @@ func (e *Editor) paintHoverControls(p *ui.Painter, bounds ui.Rect, t *ui.Theme) 
 			e.paintPDFHover(p, bounds, d, t)
 		case d.kind == "book-embed" && d.id != "":
 			e.paintBookHover(p, bounds, d, t)
-		case d.kind == "code" && d.id != "":
-			if idx, ok := e.rowIDs[d.id]; ok {
-				barBox, _, availW, contentW, scrollX, noWrap := e.codeScrollFor(*e.indexedRow(idx))
-				if noWrap && contentW > availW+1 && (e.hovered(d.rect, 0) || e.codeBarDrag == d.id || scrollX > 0) {
-					barBox.X += bounds.X
-					barBox.Y += bounds.Y + e.ownerVisualDY(d.ownerID)
-					p.Scrollbar(ui.Scrollbar{Box: barBox, Horizontal: true, View: availW, Content: contentW, Offset: scrollX}, ui.ScrollbarState{Dragging: e.codeBarDrag == d.id})
-				}
-			}
-			e.paintCodeCompactChrome(p, bounds, d, t)
-			e.paintCodeWrapButton(p, bounds, d, t)
-			copied := d.id == e.copiedID && p.Now().Sub(e.copiedAt) < 1500*time.Millisecond
-			if !copied && !e.hovered(d.rect, 0) {
-				continue
-			}
-			if copied {
-				p.After(1500*time.Millisecond - p.Now().Sub(e.copiedAt))
-			}
-			// A flat header button: icon and
-			// caption text, a fill only under the pointer.
-			r := offset(copyButton(d))
-			ddy := e.ownerVisualDY(d.ownerID)
-			r.Y += ddy
-			if e.hovered(copyButton(d), 0) {
-				p.Fill(r, e.page.Hover, 4)
-			}
-			icon, label := iconCopy, i18n.T("复制")
-			fg := e.page.Caption
-			scale := float32(1)
-			if copied {
-				icon, label = iconCheck, i18n.T("已复制")
-				fg = t.Accent
-				if elapsed := p.Now().Sub(e.copiedAt); elapsed >= 0 && elapsed < 160*time.Millisecond && !e.reduceMotion {
-					u := float64(elapsed) / float64(160*time.Millisecond)
-					scale = 1 + 0.08*float32(math.Sin(math.Pi*u))
-					p.AnimationFrame()
-				}
-			}
-			drawBtn := func() {
-				p.Icon(icon, ui.Rect{X: r.X + 4, Y: r.Y + 3, W: 16, H: 16}, fg)
-				span := ui.Span{Text: label, Size: 14, Color: fg}
-				_, h := p.MeasureText(0, span)
-				p.RichText(r.X+24, r.Y+(r.H-h)/2, 0, span)
-			}
-			if scale != 1 {
-				p.Transform(ui.Scaling(scale, scale), r.X+r.W/2, r.Y+r.H/2, drawBtn)
-			} else {
-				drawBtn()
-			}
 		}
 	}
 }
 
+func (e *Editor) paintCodeCardOverlays(p *ui.Painter, bounds ui.Rect, t *ui.Theme, plan dragPlan, draggedOnly bool) {
+	decSlack := max(float32(8), 4*e.zoomFactor())
+	if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
+		decSlack = 160
+	}
+	for i := range e.visibleDecorations(decSlack) {
+		d := *e.indexedDecoration(i)
+		if d.kind != "code" || d.id == "" {
+			continue
+		}
+		if d.rect.Y+d.rect.H < e.Scroll.Y-decSlack || d.rect.Y > e.Scroll.Y+e.viewport+decSlack {
+			continue
+		}
+		if plan.active && e.isDraggedOwner(d.ownerID, plan) != draggedOnly {
+			continue
+		}
+		e.paintCodeCardOverlay(p, bounds, d, t)
+	}
+}
+
 // hoverControl runs the hover control under a press, if any.
-func (e *Editor) hoverControl(x, y float32) bool {
+func (e *Editor) hoverControl(x, y float32, clicks int) bool {
 	in := func(r ui.Rect) bool { return x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H }
 	fs, fe := e.visibleFoldRange(y-24, y+24)
 	for i := fs; i < fe; i++ {
@@ -2531,18 +2569,7 @@ func (e *Editor) hoverControl(x, y float32) bool {
 			e.colorOpen = !(e.colorOpen && e.colorID == d.id)
 			e.colorID, e.colorAt = d.id, e.calloutIconBox(d)
 			return true
-		case d.kind == "code" && d.id != "" && in(languageButton(d)):
-			e.langOpen = !(e.langOpen && e.langID == d.id)
-			e.langID, e.langAt = d.id, languageButton(d)
-			return true
-		case d.kind == "code" && d.id != "" && canShowWrapButton(d) && in(wrapButton(d)) && (e.hovered(d.rect, 0) || e.isCodeNoWrap(e.blockByID(d.id))):
-			e.ToggleCodeWrap(d.id)
-			return true
-		case d.kind == "code" && d.id != "" && e.hasCodeExpandButton(d) && in(e.codeExpandRect(d)):
-			e.ToggleCodeExpand(d.id)
-			return true
-		case d.kind == "code" && d.id != "" && in(copyButton(d)) && e.hovered(d.rect, 0):
-			e.copyBlock(d.id)
+		case d.kind == "code" && d.id != "" && e.handleCodeCardPointer(d, x, y, clicks):
 			return true
 		case d.kind == "mermaid" && d.id != "" && !d.mermaidHidden && in(mermaidLanguageButton(d)):
 			e.langOpen = !(e.langOpen && e.langID == d.id)
@@ -2740,9 +2767,17 @@ func (e *Editor) paintMarker(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 	}
 }
 
-// paintLineNumbers numbers a code block's lines in its left 36; a
+// paintLineNumbers numbers a Mermaid source well's lines in its left 36; a
 // wrapped line keeps one number.
 func (e *Editor) paintLineNumbers(p *ui.Painter, bounds ui.Rect, d decoration) {
+	e.paintGutterLineNumbers(p, bounds, d, 14, 36, e.page.Caption)
+}
+
+func (e *Editor) paintCodeLineNumbers(p *ui.Painter, bounds ui.Rect, d decoration, alpha float32) {
+	e.paintGutterLineNumbers(p, bounds, d, 12, 38, scaleColorAlpha(e.page.CodeCard.LineNumber, alpha))
+}
+
+func (e *Editor) paintGutterLineNumbers(p *ui.Painter, bounds ui.Rect, d decoration, baseFontSize, baseGutterX float32, numColor ui.Color) {
 	idx, ok := e.rowIDs[d.id]
 	if !ok {
 		return
@@ -2756,9 +2791,9 @@ func (e *Editor) paintLineNumbers(p *ui.Painter, bounds ui.Rect, d decoration) {
 	visTop := e.Scroll.Y - 40
 	visBot := e.Scroll.Y + e.viewport + 40
 	z := e.zoomFactor()
-	lineSize := 14 * z
+	lineSize := baseFontSize * z
 	lineH := 22 * z
-	gutterX := max(float32(28), 36*z)
+	gutterX := max(float32(28), baseGutterX*z)
 	clipW := max(float32(40), 54*z)
 	_, vClipBox, viewH, _, scrollY, compact := e.codeVScrollFor(*r)
 	drawNums := func() {
@@ -2779,7 +2814,7 @@ func (e *Editor) paintLineNumbers(p *ui.Painter, bounds ui.Rect, d decoration) {
 					break
 				}
 				if caret.Y+max(caret.H, lineH) >= scrollY-24 {
-					span := ui.Span{Text: strconv.Itoa(i + 1), Font: "monospace", Size: lineSize, Color: e.page.Caption, Features: "tnum"}
+					span := ui.Span{Text: strconv.Itoa(i + 1), Font: "monospace", Size: lineSize, Color: numColor, Features: "tnum"}
 					w, h := p.MeasureText(0, span)
 					p.RichText(bounds.X+d.rect.X+gutterX-w, bounds.Y+lineY+(lineH-h)/2, 0, span)
 				}
@@ -2788,7 +2823,7 @@ func (e *Editor) paintLineNumbers(p *ui.Painter, bounds ui.Rect, d decoration) {
 					break
 				}
 				if !clip || lineY+max(caret.H, lineH) >= visTop {
-					span := ui.Span{Text: strconv.Itoa(i + 1), Font: "monospace", Size: lineSize, Color: e.page.Caption, Features: "tnum"}
+					span := ui.Span{Text: strconv.Itoa(i + 1), Font: "monospace", Size: lineSize, Color: numColor, Features: "tnum"}
 					w, h := p.MeasureText(0, span)
 					p.RichText(bounds.X+d.rect.X+gutterX-w, bounds.Y+lineY+(lineH-h)/2, 0, span)
 				}
@@ -2876,19 +2911,7 @@ func (e *Editor) structuralPointer(ev ui.InputEvent) bool {
 					}
 					continue
 				}
-				if d.kind != "code" {
-					continue
-				}
-				if canShowWrapButton(d) && in(wrapButton(d)) && (e.hovered(d.rect, 0) || e.isCodeNoWrap(e.blockByID(d.id))) {
-					e.ToggleCodeWrap(d.id)
-					return true
-				}
-				if e.hasCodeExpandButton(d) && in(e.codeExpandRect(d)) {
-					e.ToggleCodeExpand(d.id)
-					return true
-				}
-				if in(copyButton(d)) && e.hovered(d.rect, 0) {
-					e.copyBlock(d.id)
+				if d.kind == "code" && e.handleCodeCardPointer(d, ev.X, ev.Y, ev.Clicks) {
 					return true
 				}
 			}
@@ -2898,7 +2921,7 @@ func (e *Editor) structuralPointer(ev ui.InputEvent) bool {
 	if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 		e.commitFrontmatterEdit()
 		e.closeHeader()
-		if e.hoverControl(ev.X, ev.Y) {
+		if e.hoverControl(ev.X, ev.Y, ev.Clicks) {
 			return true
 		}
 		if g, ok := e.gapAt(ev.X, ev.Y); ok && ev.Mods == 0 {
@@ -3180,30 +3203,40 @@ func (e *Editor) revealCaret() {
 	if e.Engine.Reveal(leaf.Owner) || e.Engine.Reveal(leaf.Block.ID) {
 		e.unfoldPending = true
 		e.sync()
+		e.ready = false
 		e.revealKey = [2]uint64{e.Revision(), uint64(e.Caret)}
 	}
 }
 
-// ToggleFoldAtCaret folds or unfolds the heading or list item holding the
-// caret.
+// ToggleFoldAtCaret folds or unfolds the heading, list item, toggle or code
+// block holding the caret.
 func (e *Editor) ToggleFoldAtCaret() {
 	leaf := e.Engine.LeafAt(e.Caret)
+	if isNormalCodeBlock(leaf.Block) {
+		e.ToggleCodeFold(leaf.Block.ID)
+		return
+	}
 	e.toggleFold(leaf.Block.ID)
 }
 
-// UnfoldAll opens every folded heading and list item.
+// UnfoldAll opens every folded heading, list item, toggle and code block.
 func (e *Editor) UnfoldAll() {
+	changed := false
 	var walk func([]*document.Block)
 	walk = func(blocks []*document.Block) {
 		for _, b := range blocks {
 			if b.Folded {
 				e.unfoldPending = true
 				e.Engine.ToggleFold(b.ID)
+				changed = true
 			}
 			walk(b.Children)
 		}
 	}
 	walk(e.Doc.Blocks)
+	if changed {
+		e.ready = false
+	}
 	e.sync()
 }
 

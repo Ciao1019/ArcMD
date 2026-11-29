@@ -51,32 +51,54 @@ func (e *Editor) hintWidthFor(b *document.Block, shapeWidth float32) float32 {
 }
 
 func wrapButton(d decoration) ui.Rect {
-	return ui.Rect{X: d.rect.X + d.rect.W - 166, Y: d.rect.Y + 7, W: 86, H: 22}
+	if d.kind != "code" || d.codeFolded {
+		return ui.Rect{}
+	}
+	z := codeDecZoom(d)
+	rightEdge := copyButton(d).X
+	if exp := codeHeaderExpandButton(d); exp.W > 0 {
+		rightEdge = exp.X
+	}
+	wWrap, _ := measureCodeUILabel(i18n.T("自动换行"), 11.5*z, 500)
+	wNoWrap, _ := measureCodeUILabel(i18n.T("不换行"), 11.5*z, 500)
+	w := max(wWrap, wNoWrap) + 12.5*z + 4*z + 16*z
+	h := 24 * z
+	return ui.Rect{X: rightEdge - 6*z - w, Y: d.rect.Y + (codeHeaderHeight(z)-h)/2, W: w, H: h}
 }
 
 func canShowWrapButton(d decoration) bool {
+	if d.kind != "code" || d.codeFolded {
+		return false
+	}
 	lb := languageButton(d)
 	wb := wrapButton(d)
-	return wb.X > lb.X+lb.W+4
+	return wb.W > 0 && wb.X > lb.X+lb.W+6*codeDecZoom(d)
 }
 
 func (e *Editor) codeScrollFor(r row) (barBox ui.Rect, clipBox ui.Rect, availW, contentW, scrollX float32, noWrap bool) {
 	b := r.leaf.Block
-	if !e.isCodeNoWrap(b) || r.layout == nil {
+	if r.codeFolded || !e.isCodeNoWrap(b) || r.layout == nil {
 		return ui.Rect{}, ui.Rect{}, 0, 0, 0, false
 	}
-	availW = max(24, r.rect.X+r.rect.W-r.x-20*e.zoomFactor())
+	z := e.zoomFactor()
+	availW = max(0, min(r.rect.X+r.rect.W-r.x, max(24, r.rect.X+r.rect.W-r.x-18*z)))
 	contentW, _ = r.layout.Size()
 	maxScroll := max(0, contentW-availW)
 	if e.codeScrollX != nil {
 		scrollX = min(max(0, e.codeScrollX[b.ID]), maxScroll)
 	}
-	barH := max(20, r.rect.H-8-40)
+	headerH := codeHeaderHeight(z)
+	gap := 8 * z
+	barH := max(20, (r.rect.H-gap)-headerH-4*z)
 	if r.codeExpandable {
-		barH = max(20, r.codeViewH+22)
+		if r.codeCompact {
+			barH = max(20, (r.y-(r.rect.Y+headerH))+r.codeViewH+10*z)
+		} else {
+			barH = max(20, (r.rect.H-gap-28*z)-headerH)
+		}
 	}
-	barBox = ui.Rect{X: r.x, Y: r.rect.Y + 40, W: availW, H: barH}
-	clipBox = ui.Rect{X: r.x - 2, Y: r.rect.Y, W: availW + 4, H: r.rect.H}
+	barBox = ui.Rect{X: r.x, Y: r.rect.Y + headerH, W: availW, H: barH}
+	clipBox = ui.Rect{X: r.x - 2, Y: r.rect.Y + headerH, W: availW + 4, H: max(0, r.rect.H-headerH)}
 	return barBox, clipBox, availW, contentW, scrollX, true
 }
 
@@ -212,33 +234,4 @@ func boolToInt(b bool) int {
 		return 1
 	}
 	return 0
-}
-
-func (e *Editor) paintCodeWrapButton(p *ui.Painter, bounds ui.Rect, d decoration, t *ui.Theme) {
-	if !canShowWrapButton(d) || isMermaidBlock(e.blockByID(d.id)) {
-		return
-	}
-	b := e.blockByID(d.id)
-	noWrap := e.isCodeNoWrap(b)
-	if !noWrap && !e.hovered(d.rect, 0) {
-		return
-	}
-	r := wrapButton(d)
-	r.X += bounds.X
-	r.Y += bounds.Y + e.ownerVisualDY(d.ownerID)
-	if e.hovered(wrapButton(d), 0) {
-		p.Fill(r, e.page.Hover, 4)
-	} else if noWrap {
-		p.Fill(r, t.Accent.Alpha(0.08), 4)
-	}
-	fg := e.page.Caption
-	label := i18n.T("自动换行")
-	if noWrap {
-		fg = t.Accent
-		label = i18n.T("不换行")
-	}
-	p.Icon(iconWrapText, ui.Rect{X: r.X + 4, Y: r.Y + 3, W: 16, H: 16}, fg)
-	span := ui.Span{Text: label, Size: 13, Color: fg}
-	_, h := p.MeasureText(0, span)
-	p.RichText(r.X+24, r.Y+(r.H-h)/2, 0, span)
 }

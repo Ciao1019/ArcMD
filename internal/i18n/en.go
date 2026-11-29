@@ -2395,4 +2395,12 @@ var en = map[string]string{
 	"块背景：":   "Block Background: ",
 	"块背景色：":  "Block Background: ",
 	"清除块背景色": "Clear Block Background",
+
+	// Ray.so Code Card & Code Folding
+	"折叠代码":        "Fold Code",
+	"展开代码":        "Expand Code",
+	"收起高度":        "Collapse Height",
+	"展开全部 (%d 行)": "Expand All (%d lines)",
+	"展开全部 %d 行":   "Expand All %d lines",
+	"空代码块":        "Empty code block",
 }

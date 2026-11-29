@@ -671,7 +671,11 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 		m.gap = 8 * z
 		m.left, m.right, m.top, m.bottom = 20*z, 20*z, 16*z, 16*z+m.gap
 		if b.Kind == "code" {
-			m.left, m.top, m.bottom = max(float32(44), 60*z), 40, 26*z+m.gap
+			if isNormalCodeBlock(b) {
+				m.left, m.right, m.top, m.bottom = max(float32(48), 56*z), 18*z, 48*z, 14*z+m.gap
+			} else {
+				m.left, m.top, m.bottom = max(float32(44), 60*z), 40, 26*z+m.gap
+			}
 		} else if b.Kind == "raw" && isHTMLCommentBlock(b.Text()) {
 			m.top = 34
 		}
@@ -843,6 +847,10 @@ func (e *Editor) recordExactHeight(id string, width, height float32, font ui.Fon
 // or allocating span slices. Exact measurements and unchanged heuristic estimates
 // are reused via heightHints while content, font, and wrap width match.
 func (e *Editor) estimateBlockHeight(b *document.Block, font ui.Font, shapeWidth float32) float32 {
+	if e.isCodeFolded(b) {
+		z := e.zoomFactor()
+		return codeFoldedCardHeight(z) + 8*z
+	}
 	lineH := font.Size * font.LineHeight
 	fHash := fontStamp(font)
 	stamp := makeRunsStamp(b.Runs)
@@ -1240,6 +1248,8 @@ func (e *Editor) materializeRows(targets []int, theme *ui.Theme) int {
 			} else if isMermaidBlock(b) {
 				dc.mermaidHidden = r.mermaidHidden
 				dc.mermaidWellOff = wellOff
+			} else if b.Kind == "code" {
+				e.populateCodeDecoration(dc, b, *r)
 			}
 			e.decorationSpace.update(di, dc.rect)
 			decStart, decEnd = di, di+1
@@ -1249,8 +1259,12 @@ func (e *Editor) materializeRows(targets []int, theme *ui.Theme) int {
 		if hi, hasH := e.handleIDs[b.ID]; hasH {
 			hd := e.indexedHandle(hi)
 			prevY := hd.rect.Y
-			caret := cached.layout.Caret(0)
-			hd.rect.Y = r.y + caret.Y + max(caret.H, 20)/2 - 12
+			if r.codeFolded {
+				hd.rect.Y = origY + codeHeaderHeight(e.zoomFactor())/2 - 12
+			} else {
+				caret := cached.layout.Caret(0)
+				hd.rect.Y = r.y + caret.Y + max(caret.H, 20)/2 - 12
+			}
 			handleShift = hd.rect.Y - prevY
 		}
 		dy := newH - origH

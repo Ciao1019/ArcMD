@@ -869,7 +869,7 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 		if b.Color != "" && (b.Kind != "callout" || !validCalloutColor(b.Color)) {
 			return errors.New("document: invalid block color")
 		}
-		if b.Folded && b.Kind != "heading" && b.Kind != "bullet" && b.Kind != "numbered" && b.Kind != "task" && b.Kind != "toggle" {
+		if b.Folded && !canHoldFold(b) {
 			return errors.New("document: only headings and list items fold")
 		}
 		if (b.ColSpan != 0 || b.RowSpan != 0) && b.Kind != "cell" {
