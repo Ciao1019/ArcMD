@@ -4,6 +4,7 @@ import (
 	"embed"
 	"sync"
 
+	"github.com/Ciao1019/ArcMD/internal/pdf"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,6 +13,7 @@ import (
 //
 //go:embed fonts/KaTeX_Main-Regular.ttf fonts/KaTeX_Math-Italic.ttf
 //go:embed fonts/KaTeX_Main-Bold.ttf fonts/KaTeX_Math-BoldItalic.ttf
+//go:embed fonts/KaTeX_AMS-Regular.ttf
 var mathFonts embed.FS
 
 // MathFontData returns the raw TTF bytes of the embedded KaTeX faces
@@ -25,8 +27,19 @@ func MathFontData() (regular, bold, mathItalic, mathBoldItalic []byte) {
 	return regular, bold, mathItalic, mathBoldItalic
 }
 
+// RegisterMathPDFFonts registers the native formula faces in fallback order.
+func RegisterMathPDFFonts(w *pdf.Writer) {
+	reg, bold, it, boldIt := MathFontData()
+	w.RegisterFontData(pdf.FontMath, false, false, reg)
+	w.RegisterFontData(pdf.FontMath, true, false, bold)
+	w.RegisterFontData(pdf.FontMathItalic, false, true, it)
+	w.RegisterFontData(pdf.FontMathItalic, true, true, boldIt)
+	ams, _ := mathFonts.ReadFile("fonts/KaTeX_AMS-Regular.ttf")
+	w.RegisterFontData(pdf.FontMath, false, false, ams)
+}
+
 var loadMathFonts = sync.OnceValue(func() error {
-	for _, name := range []string{"KaTeX_Main-Regular", "KaTeX_Math-Italic", "KaTeX_Main-Bold", "KaTeX_Math-BoldItalic"} {
+	for _, name := range []string{"KaTeX_Main-Regular", "KaTeX_Math-Italic", "KaTeX_Main-Bold", "KaTeX_Math-BoldItalic", "KaTeX_AMS-Regular"} {
 		data, err := mathFonts.ReadFile("fonts/" + name + ".ttf")
 		if err != nil {
 			return err

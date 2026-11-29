@@ -69,12 +69,7 @@ func (a *App) startPDF(printing bool) {
 		return
 	}
 	w := pdf.NewWriter(file, d.title())
-	if reg, bold, it, boldIt := editor.MathFontData(); len(reg) > 0 {
-		w.RegisterFontData(pdf.FontMath, false, false, reg)
-		w.RegisterFontData(pdf.FontMath, true, false, bold)
-		w.RegisterFontData(pdf.FontMathItalic, false, true, it)
-		w.RegisterFontData(pdf.FontMathItalic, true, true, boldIt)
-	}
+	editor.RegisterMathPDFFonts(w)
 	a.pdfExport = &pdfExport{source: source, title: d.title(), ed: editor.FromDocument(d.committedForRead()), file: file,
 		writer: w, open: true, printing: printing, next: a.now.Add(time.Millisecond)}
 }

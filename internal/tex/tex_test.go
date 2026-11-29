@@ -70,6 +70,26 @@ func TestSymbolsAndScripts(t *testing.T) {
 	}
 }
 
+func TestSlantedInequalities(t *testing.T) {
+	for _, tc := range []struct{ command, glyph string }{
+		{`\leqslant`, "⩽"},
+		{`\geqslant`, "⩾"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			relation := layout(t, "a=b")
+			for _, in := range []string{tc.command + " ", tc.glyph} {
+				b := layout(t, "a"+in+"b")
+				if len(b.Ops) != 3 || b.Ops[1].Text != tc.glyph || b.Ops[1].Error || b.Ops[1].Italic {
+					t.Fatalf("expected an upright %s glyph: %+v", tc.glyph, b.Ops)
+				}
+				if b.W != relation.W || b.Ops[1].X != relation.Ops[1].X || b.Ops[2].X != relation.Ops[2].X {
+					t.Fatalf("%s does not use relation spacing: %+v", in, b.Ops)
+				}
+			}
+		})
+	}
+}
+
 func TestStructures(t *testing.T) {
 	frac := layout(t, `\frac{a+b}{2}`)
 	if kinds(frac, "rule") != 1 {
