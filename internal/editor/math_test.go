@@ -66,10 +66,49 @@ func TestMathReadingAndEditing(t *testing.T) {
 	}
 }
 
+func TestMathAccentsHaveVisibleClearance(t *testing.T) {
+	for _, src := range []string{`\vec{F}`, `\hat\theta`, `\hat{x}`, `\boldsymbol{\hat\theta}`} {
+		t.Run(src, func(t *testing.T) {
+			ed := New("")
+			formula, err := tex.LayoutInline(src, 20, ed.mathMeasurer())
+			if err != nil {
+				t.Fatal(err)
+			}
+			theme := ui.LightTheme()
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Box(c).Size(80, 64).Background(ui.RGB(255, 255, 255)).Draw(func(p *ui.Painter, bounds ui.Rect) {
+					ed.paintFormula(p, formula, bounds.X+24, bounds.Y+40, theme)
+				})
+			}, 80, 64)
+			for _, scale := range []float32{1, 2} {
+				tt.SetScale(scale)
+				tt.Frame()
+				img := tt.Image()
+				prev := -1
+				var gaps []int
+				for y := range img.Bounds().Dy() {
+					for x := range img.Bounds().Dx() {
+						if img.RGBAAt(x, y).R < 200 {
+							if prev >= 0 && y > prev+1 {
+								gaps = append(gaps, y-prev-1)
+							}
+							prev = y
+							break
+						}
+					}
+				}
+				if len(gaps) != 1 || gaps[0] > int(4*scale) {
+					t.Fatalf("at %.0fx, want a small gap between the accent and its base; got %v", scale, gaps)
+				}
+			}
+		})
+	}
+}
+
 func TestBoxedBorderKeepsPixelWidthAtFractionalOffsets(t *testing.T) {
-	formula, err := tex.Layout(`\boxed{}`, 24, func(_ string, size float32, _, _ bool) (float32, float32, float32) {
+	formula, err := tex.Layout(`\boxed{}`, 24, tex.Measure{Text: func(_ string, size float32, _, _ bool) (float32, float32, float32) {
 		return size * 0.5, size * 0.8, size * 0.2
-	})
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

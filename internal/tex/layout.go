@@ -50,7 +50,7 @@ func (l *layouter) text(s string, size float32, italic, bad bool) Box {
 	if s == "" {
 		return Box{}
 	}
-	w, a, d := l.m(s, size, italic, l.bold)
+	w, a, d := l.m.Text(s, size, italic, l.bold)
 	if italic {
 		// Room for the slant of the last letter.
 		w += size * 0.04
@@ -144,7 +144,7 @@ func (l *layouter) placeAtoms(atoms []Box, classes []string, size float32) Box {
 	}
 	if len(atoms) == 0 {
 		// An empty list keeps the height of a line, as "{}" does.
-		_, a, d := l.m("x", size, false, l.bold)
+		_, a, d := l.m.Text("x", size, false, l.bold)
 		out.Ascent, out.Descent = a*0.6, d*0.2
 	}
 	return out
@@ -255,7 +255,7 @@ func (l *layouter) atom(n *node, size float32, display bool) Box {
 	case "ord", "bin", "rel", "open", "close", "punct":
 		base = l.text(n.text, size, n.italic, false)
 		if n.text == "" {
-			_, a, d := l.m("x", size, false, l.bold)
+			_, a, d := l.m.Text("x", size, false, l.bold)
 			base = Box{Ascent: a * .6, Descent: d * .2}
 		}
 	case "error":
@@ -510,40 +510,79 @@ func (l *layouter) bigOperator(s string, size float32, display bool) Box {
 			gs = size * 1.9
 		}
 	}
-	w, a, d := l.m(s, gs, false, l.bold)
+	w, a, d := l.m.Text(s, gs, false, l.bold)
 	axis := size * axisHeight
 	// The glyph's ink is about its em box's middle 80%, centered there.
 	dy := -axis - (d-a)/2 - gs*0.08
 	return Box{W: w, Ascent: a - dy - gs*0.1, Descent: dy + d, Ops: []Op{{Kind: "text", Text: s, Size: gs, Y: dy, Bold: l.bold}}}
 }
 
+func (l *layouter) textInk(op Op) (top, bottom float32) {
+	if l.m.Ink != nil {
+		if top, bottom, ok := l.m.Ink(op.Text, op.Size, op.Italic, op.Bold); ok {
+			return top, bottom
+		}
+	}
+	_, ascent, descent := l.m.Text(op.Text, op.Size, op.Italic, op.Bold)
+	return -ascent, descent
+}
+
+func (l *layouter) verticalInk(b Box) (top, bottom float32) {
+	if len(b.Ops) == 0 {
+		return -b.Ascent, b.Descent
+	}
+	for _, op := range b.Ops {
+		switch op.Kind {
+		case "text":
+			lo, hi := l.textInk(op)
+			top, bottom = min(top, op.Y+lo), max(bottom, op.Y+hi)
+		case "rule", "frame":
+			top, bottom = min(top, op.Y), max(bottom, op.Y+op.H)
+		case "path":
+			for _, p := range op.Points {
+				top, bottom = min(top, p[1]-op.Width/2), max(bottom, p[1]+op.Width/2)
+			}
+		}
+	}
+	return top, bottom
+}
+
 // accent draws a mark over (or a line under) its base.
 func (l *layouter) accent(n *node, size float32, display bool) Box {
 	base := l.list(n.args[0], size, display)
-	out := Box{}
-	out.place(base, 0, 0)
-	th := max(1, size*0.05)
+	top, bottom := l.verticalInk(base)
+	th, gap := max(1, size*0.05), max(1.5, size*0.08)
+	var out Box
 	switch n.text {
 	case "line":
-		y := -(base.Ascent*0.82 + size*0.06)
-		out.Ops = append(out.Ops, Op{Kind: "rule", X: size * 0.02, Y: y - th, W: base.W - size*0.04, H: th})
-		out.Ascent = max(out.Ascent, -y+th)
+		out.place(base, 0, 0)
+		y := top - gap - th
+		out.Ops = append(out.Ops, Op{Kind: "rule", Y: y, W: base.W, H: th})
+		out.Ascent = max(out.Ascent, -y)
 	case "under":
-		y := base.Descent*0.6 + size*0.06
-		out.Ops = append(out.Ops, Op{Kind: "rule", X: 0, Y: y, W: base.W, H: th})
+		out.place(base, 0, 0)
+		y := bottom + gap
+		out.Ops = append(out.Ops, Op{Kind: "rule", Y: y, W: base.W, H: th})
 		out.Descent = max(out.Descent, y+th)
 	case "arrow":
-		y := -(base.Ascent*0.82 + size*0.1)
-		head := size * 0.14
 		w := max(base.W, size*0.5)
+		out.place(base, (w-base.W)/2, 0)
+		head := size * 0.14
+		wing := head * 0.7
+		y := top - gap - wing - th/2
+		left, right := th/2, w-th/2
 		out.Ops = append(out.Ops,
-			Op{Kind: "path", Width: th, Points: [][2]float32{{0, y}, {w, y}}},
-			Op{Kind: "path", Width: th, Points: [][2]float32{{w - head, y - head*0.7}, {w, y}, {w - head, y + head*0.7}}})
-		out.Ascent = max(out.Ascent, -y+head)
-		out.W = max(out.W, w)
+			Op{Kind: "path", Width: th, Points: [][2]float32{{left, y}, {right, y}}},
+			Op{Kind: "path", Width: th, Points: [][2]float32{{right - head, y - wing}, {right, y}, {right - head, y + wing}}})
+		out.Ascent = max(out.Ascent, -y+wing+th/2)
+		out.W = w
 	default:
 		mark := l.text(n.text, size*0.9, false, false)
-		out.place(mark, (base.W-mark.W)/2+size*0.04, -(base.Ascent - size*0.55))
+		inkTop, inkBottom := l.textInk(mark.Ops[0])
+		mark.Ascent, mark.Descent = -inkTop, inkBottom
+		w := max(base.W, mark.W)
+		out.place(base, (w-base.W)/2, 0)
+		out.place(mark, (w-mark.W)/2, top-gap-inkBottom)
 	}
 	return out
 }

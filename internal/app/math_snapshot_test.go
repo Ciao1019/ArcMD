@@ -13,7 +13,7 @@ import (
 
 func TestMathSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render formulas")
-	for _, name := range []string{"reading", "editing", "editing-dark", "editing-narrow", "error", "empty"} {
+	for _, name := range []string{"reading", "editing", "editing-dark", "editing-narrow", "error", "empty", "accents"} {
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
 			source := `\int_0^\infty x^2 e^{-x} dx = 2`
@@ -23,7 +23,12 @@ func TestMathSnapshot(t *testing.T) {
 			if name == "empty" {
 				source = ""
 			}
-			doc := editor.ImportMarkdown("# 数学笔记\n\n从一个积分开始。\n\n$$\n" + source + "\n$$\n\n公式与文字一起，留在纸面上。\n\n$$\ne^{ix} = \\cos x + i \\sin x\n$$\n\n$$\n\\frac{a+b}{2} + \\sqrt{x^2+y^2}\n$$")
+			prose := "公式与文字一起，留在纸面上。"
+			if name == "accents" {
+				source = `\vec{F} \quad \hat\theta \quad \hat{x} \quad \ddot{y} \quad \overline{\vec{F}} \quad \widehat{\frac{a}{b}}`
+				prose = `行内公式：$\vec{F}$ 和 $\hat\theta$。`
+			}
+			doc := editor.ImportMarkdown("# 数学笔记\n\n从一个积分开始。\n\n$$\n" + source + "\n$$\n\n" + prose + "\n\n$$\ne^{ix} = \\cos x + i \\sin x\n$$\n\n$$\n\\frac{a+b}{2} + \\sqrt{x^2+y^2}\n$$")
 			encoded, err := doc.Encode()
 			if err != nil {
 				t.Fatal(err)
@@ -40,7 +45,7 @@ func TestMathSnapshot(t *testing.T) {
 			if strings.Contains(name, "narrow") {
 				tt.SetSize(540, 780)
 			}
-			if name != "reading" {
+			if name != "reading" && name != "accents" {
 				focusDocument(a, tt)
 				for _, leaf := range a.doc.ed.Doc.Leaves() {
 					if leaf.Block.Kind == "math" {

@@ -8,9 +8,9 @@ import (
 
 // fixed measures every rune half its size wide, reaching 0.8 of it up and
 // 0.2 down, as a monospace font would.
-func fixed(s string, size float32, italic, bold bool) (float32, float32, float32) {
+var fixed = Measure{Text: func(s string, size float32, italic, bold bool) (float32, float32, float32) {
 	return float32(utf8.RuneCountInString(s)) * size * 0.5, size * 0.8, size * 0.2
-}
+}}
 
 func texts(b Box) []string {
 	var out []string
@@ -120,6 +120,47 @@ func TestStructures(t *testing.T) {
 		t.Errorf("second line not below: %+v", lines)
 	}
 	layout(t, `\lim_{x \to 0} \frac{\sin x}{x} = 1, \hat{x}, \vec{v}, \overline{AB}, \mathbb{R}, \binom{n}{k}, \int_0^1 x\,dx`)
+}
+
+func TestAboveAccentsClearTheirBase(t *testing.T) {
+	for _, tc := range []struct {
+		source, base string
+		marks        int
+	}{
+		{`\vec{F}`, "F", 2},
+		{`\hat\theta`, "θ", 1},
+		{`\overline{\vec{F}}`, "F", 3},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			b := layout(t, tc.source)
+			if len(b.Ops) != tc.marks+1 || b.Ops[0].Text != tc.base || b.Ops[0].Y != 0 {
+				t.Fatalf("unexpected base or accents: %+v", b.Ops)
+			}
+			top := -b.Ops[0].Size * .8
+			for _, op := range b.Ops[1:] {
+				switch op.Kind {
+				case "path":
+					for _, p := range op.Points {
+						if p[1]+op.Width/2 >= top || p[1]-op.Width/2 < -b.Ascent-.001 || p[0]-op.Width/2 < -.001 || p[0]+op.Width/2 > b.W+.001 {
+							t.Fatalf("accent stroke overlaps the base or exceeds its box: %+v", op)
+						}
+					}
+				case "text":
+					if op.Y+op.Size*.2 >= top || op.Y-op.Size*.8 < -b.Ascent-.001 || op.X < 0 {
+						t.Fatalf("accent glyph overlaps the base or exceeds its box: %+v", op)
+					}
+				case "rule":
+					for _, arrow := range b.Ops[1:3] {
+						for _, p := range arrow.Points {
+							if op.Y+op.H >= p[1]-arrow.Width/2 {
+								t.Fatalf("overline overlaps the arrow: %+v", op)
+							}
+						}
+					}
+				}
+			}
+		})
+	}
 }
 
 func TestBoxed(t *testing.T) {

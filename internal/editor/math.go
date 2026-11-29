@@ -114,6 +114,14 @@ func (e *Editor) measureMath(text string, size float32, italic, bold bool) (w, a
 	return w, h * .8, h * .2
 }
 
+func (e *Editor) mathMeasurer() tex.Measure {
+	m := tex.Measure{Text: e.measureMath}
+	if loadMathFonts() == nil {
+		m.Ink = mathGlyphInk
+	}
+	return m
+}
+
 // formula lays out the formula of a math block, kept while its TeX is
 // unchanged.
 func (e *Editor) formula(id, src string) mathShape {
@@ -128,7 +136,7 @@ func (e *Editor) formulaWidth(id, src string, lineWidth float32) mathShape {
 	if e.maths == nil {
 		e.maths = map[string]mathShape{}
 	}
-	box, err := tex.LayoutWidth(src, mathSize*z, lineWidth, e.measureMath)
+	box, err := tex.LayoutWidth(src, mathSize*z, lineWidth, e.mathMeasurer())
 	s := mathShape{src: src, width: lineWidth, zoom: z, box: box, err: err}
 	e.maths[id] = s
 	return s

@@ -16,11 +16,11 @@ import (
 	"unicode/utf8"
 )
 
-// Measure returns the advance width of text at size, and how far its
-// glyphs reach above and below the baseline. Italic is a variable's style;
-// Upright text (numbers, names, \text) is not. Bold selects the matching
-// bold face for both measurement and drawing.
-type Measure func(text string, size float32, italic, bold bool) (w, ascent, descent float32)
+// Measure supplies advance and line metrics, plus optional ink bounds for accents.
+type Measure struct {
+	Text func(text string, size float32, italic, bold bool) (w, ascent, descent float32)
+	Ink  func(text string, size float32, italic, bold bool) (top, bottom float32, ok bool)
+}
 
 // Op is one thing a formula draws, in DIPs from the origin of its box, the
 // left end of its baseline, y growing downwards.
