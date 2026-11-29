@@ -264,10 +264,14 @@ func (l *layouter) atom(n *node, size float32, display bool) Box {
 	var base Box
 	switch n.kind {
 	case "ord", "bin", "rel", "open", "close", "punct":
-		base = l.text(n.text, size, n.italic, false)
-		if n.text == "" {
+		switch n.text {
+		case "∉":
+			base = l.notIn(size)
+		case "":
 			_, a, d := l.m.Text("x", size, false, l.bold)
 			base = Box{Ascent: a * .6, Descent: d * .2}
+		default:
+			base = l.text(n.text, size, n.italic, false)
 		}
 	case "error":
 		base = l.text(n.text, size, false, true)
@@ -482,6 +486,21 @@ func (l *layouter) scripts(base Box, sup, sub *Box, size, correction float32) Bo
 	}
 	out.W = x + w + size*0.03
 	return out
+}
+
+func (l *layouter) notIn(size float32) Box {
+	b := l.text("∈", size, false, false)
+	b.Ops[0].Unicode = '∉'
+	width := size * 0.04
+	if l.bold {
+		width = size * 0.055
+	}
+	x, y := b.W/2, -size*axisHeight
+	dx, dy := size*0.17, size*0.46
+	b.Ops = append(b.Ops, Op{Kind: "path", Width: width, Points: [][2]float32{{x - dx, y + dy}, {x + dx, y - dy}}})
+	b.Ascent = max(b.Ascent, dy-y+width/2)
+	b.Descent = max(b.Descent, y+dy+width/2)
+	return b
 }
 
 // limits sets scripts above and below a big operator, centered.

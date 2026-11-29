@@ -512,6 +512,43 @@ func TestStandaloneVertDelimiters(t *testing.T) {
 	}
 }
 
+func TestNotInOverlaysMembership(t *testing.T) {
+	m := fixed
+	m.Text = func(text string, size float32, italic, bold bool) (float32, float32, float32) {
+		if strings.ContainsRune(text, '∉') {
+			t.Fatal("notin should not request a glyph for ∉")
+		}
+		return fixed.Text(text, size, italic, bold)
+	}
+	for _, bold := range []bool{false, true} {
+		parse := func(symbol string) Box {
+			t.Helper()
+			if bold {
+				symbol = `\boldsymbol{` + symbol + `}`
+			}
+			b, err := LayoutInline("x "+symbol+" A", 20, m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b
+		}
+		plain := parse(`\in`)
+		for _, variant := range []string{`\notin`, `\not\in`, "∉"} {
+			got := parse(variant)
+			if got.W != plain.W || len(got.Ops) != 4 || got.Ops[3].X != plain.Ops[2].X {
+				t.Fatalf("%s (bold=%v) changed the width or spacing: %+v", variant, bold, got)
+			}
+			base, slash := got.Ops[1], got.Ops[2]
+			if base.Text != "∈" || base.Unicode != '∉' || base.X != plain.Ops[1].X || base.Y != plain.Ops[1].Y || base.Bold != bold || base.Italic {
+				t.Fatalf("%s (bold=%v) did not reuse the membership glyph: %+v", variant, bold, base)
+			}
+			if slash.Kind != "path" || len(slash.Points) != 2 || slash.Width <= 0 || slash.Points[0][0] >= slash.Points[1][0] || slash.Points[0][1] <= slash.Points[1][1] {
+				t.Fatalf("%s (bold=%v) did not draw a slash: %+v", variant, bold, slash)
+			}
+		}
+	}
+}
+
 func TestNegatedSymbolsAndExtensibleArrows(t *testing.T) {
 	for _, src := range []string{
 		`A \nRightarrow B`,

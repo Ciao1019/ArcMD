@@ -348,16 +348,15 @@ func (fm *fontManager) candidatesFor(style TextStyle) []*faceEntry {
 	return out
 }
 
-// resolveRune finds a Type 3 glyph for r under style, loading outline segments
-// from sfnt into a document-shared Type 3 subset font.
-func (fm *fontManager) resolveRune(r rune, style TextStyle, allocID func() int) (glyphRef, bool) {
+// resolveRune writes a Type 3 glyph with the outline of glyph and maps it to r.
+func (fm *fontManager) resolveRune(r, glyph rune, style TextStyle, allocID func() int) (glyphRef, bool) {
 	cands := fm.candidatesFor(style)
 	for _, fe := range cands {
 		f, err := fe.getFont()
 		if err != nil || f == nil {
 			continue
 		}
-		gid, err := f.GlyphIndex(&fm.buf, r)
+		gid, err := f.GlyphIndex(&fm.buf, glyph)
 		if err != nil || gid == 0 {
 			continue
 		}

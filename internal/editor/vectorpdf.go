@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
@@ -637,7 +638,12 @@ func (e *Editor) exportVectorFormula(
 			if op.Italic {
 				st.Family = pdf.FontMathItalic
 			}
-			vp.DrawText(op.Text, px(op.X), py(op.Y), 0, float64(op.Size*scale)*sy, st, pdfRGBA(col))
+			if op.Unicode != 0 {
+				glyph, _ := utf8.DecodeRuneInString(op.Text)
+				vp.DrawMappedGlyph(glyph, op.Unicode, px(op.X), py(op.Y), float64(op.Size*scale)*sy, st, pdfRGBA(col))
+			} else {
+				vp.DrawText(op.Text, px(op.X), py(op.Y), 0, float64(op.Size*scale)*sy, st, pdfRGBA(col))
+			}
 		case "rule":
 			vp.FillRect(px(op.X), py(op.Y), float64(op.W*scale)*sx, float64(op.H*scale)*sy, 0, pdfRGBA(t.Text))
 		case "frame":

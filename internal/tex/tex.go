@@ -29,11 +29,13 @@ type Op struct {
 	Kind string
 	// X and Y place text by its baseline's left end, and a rule, frame or
 	// outline by its top left corner.
-	X, Y   float32
-	Text   string
-	Size   float32
-	Italic bool
-	Bold   bool
+	X, Y float32
+	Text string
+	// Unicode overrides a glyph's extracted text when the visible symbol is composed.
+	Unicode rune
+	Size    float32
+	Italic  bool
+	Bold    bool
 	// Error marks text TeX did not understand, drawn as a warning.
 	Error bool
 	// W and H are a rule's, frame's or outline's size.
@@ -495,7 +497,7 @@ func charNode(r rune) *node {
 			s = "∗"
 		}
 		return &node{kind: "bin", text: s}
-	case strings.ContainsRune("=<>≤≥⩽⩾≠≈≡∼:", r):
+	case strings.ContainsRune("=<>≤≥⩽⩾≠≈≡∼∈∉:", r):
 		return &node{kind: "rel", text: s}
 	case strings.ContainsRune("([", r):
 		return &node{kind: "open", text: s}
