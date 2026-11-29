@@ -67,6 +67,54 @@ func TestMathReadingAndEditing(t *testing.T) {
 	}
 }
 
+func TestSubstackMathEditingAndRoundTrip(t *testing.T) {
+	const source = `r(x)=\prod_{\substack{p\le A\\ p\text{ 为素数}\\p\mid x}}p,`
+	const md = "Before $" + source + "$ after.\n\n$$\n" + source + "\n$$"
+	e, tt := newTester(md)
+	check := func(e *Editor) {
+		t.Helper()
+		if len(e.rows) != 2 || len(e.rows[0].layout.objects) != 1 || e.rows[1].math == nil || e.rows[1].mathErr != "" {
+			t.Fatal("expected the substack to render inline and as display math")
+		}
+		o := e.rows[0].layout.objects[0]
+		if o.box == nil || e.rows[1].leaf.Block.Text() != source {
+			t.Fatal("formula source did not survive import")
+		}
+		for _, box := range []*tex.Box{o.box, e.rows[1].math} {
+			var rowBaselines []float32
+			for _, op := range box.Ops {
+				if op.Error {
+					t.Fatalf("unrendered TeX command %q", op.Text)
+				}
+				if op.Text == "≤" || op.Text == " 为素数" || op.Text == "∣" {
+					rowBaselines = append(rowBaselines, op.Y)
+				}
+			}
+			if len(rowBaselines) != 3 || rowBaselines[0] >= rowBaselines[1] || rowBaselines[1] >= rowBaselines[2] {
+				t.Fatalf("expected three distinct rows, got baselines %v", rowBaselines)
+			}
+		}
+	}
+	check(e)
+	r := e.rows[0]
+	o := r.layout.objects[0]
+	bounds, _ := tt.Find("文档")
+	tt.ClickAt(bounds.X+r.x+o.rect.X+o.rect.W/2, bounds.Y+r.y+o.rect.Y+o.rect.H/2)
+	tt.Frame()
+	if e.inlineMath.blockID != r.leaf.Block.ID || e.inlineMath.source != source {
+		t.Fatal("click did not reveal the original substack's inline source")
+	}
+	e.SetSelection(r.leaf.End, r.leaf.End)
+	tt.Frame()
+	tt.Type("!")
+	out := ExportMarkdown(e.Doc)
+	if !strings.Contains(out, "$"+source+"$ after.!") {
+		t.Fatalf("editing prose escaped the formula's line breaks: %q", out)
+	}
+	roundTrip, _ := newTester(out)
+	check(roundTrip)
+}
+
 func TestMathAccentsHaveVisibleClearance(t *testing.T) {
 	for _, src := range []string{`\vec{F}`, `\hat\theta`, `\hat{x}`, `\boldsymbol{\hat\theta}`} {
 		t.Run(src, func(t *testing.T) {

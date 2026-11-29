@@ -99,8 +99,7 @@ type node struct {
 	text string
 	// italic is a variable's style.
 	italic bool
-	// args are a fraction's numerator and denominator, a root's radicand
-	// and index, an accent's base, a group's or delimited list's content.
+	// args holds the math lists in a command's arguments or a substack's rows.
 	args [][]*node
 	sup  []*node
 	sub  []*node
@@ -108,8 +107,8 @@ type node struct {
 	hasSup, hasSub bool
 	// limits puts a big operator's scripts above and below it.
 	limits bool
-	// rows are a matrix's cells; rowGaps is extra spacing (in em) after each row;
-	// env its environment.
+	// rows are a matrix's cells and env its environment. rowGaps is extra
+	// spacing (in em) after each row of a matrix or substack.
 	rows    [][][]*node
 	rowGaps []float32
 	env     string
@@ -527,12 +526,32 @@ func (p *parser) commandNode(name string) (*node, error) {
 		return n, nil
 	case "tag":
 		return p.tagNode()
-	case "boxed":
+	case "boxed", "mod", "pmod", "pod":
 		body, err := p.argument()
 		if err != nil {
 			return nil, err
 		}
-		return &node{kind: "boxed", args: [][]*node{body}}, nil
+		return &node{kind: name, args: [][]*node{body}}, nil
+	case "bmod":
+		return &node{kind: "bmod"}, nil
+	case "overbrace", "underbrace", "overbracket", "underbracket":
+		body, err := p.argument()
+		if err != nil {
+			return nil, err
+		}
+		return &node{kind: "hbrace", text: name, args: [][]*node{body}}, nil
+	case "overset", "underset", "stackrel":
+		label, err := p.argument()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.argument()
+		if err != nil {
+			return nil, err
+		}
+		return &node{kind: "stacklabel", text: name, args: [][]*node{body, label}}, nil
+	case "substack":
+		return p.substack()
 	case "frac", "dfrac", "tfrac", "binom", "cfrac":
 		num, err := p.argument()
 		if err != nil {
@@ -695,6 +714,37 @@ func (p *parser) commandNode(name string) (*node, error) {
 		return &node{kind: "matrix", env: env, rows: rows, rowGaps: rowGaps}, nil
 	}
 	return &node{kind: "error", text: `\` + name}, nil
+}
+
+func (p *parser) substack() (*node, error) {
+	p.skipSpace()
+	out := &node{kind: "substack"}
+	if p.peek() != '{' {
+		body, err := p.argument()
+		out.args = [][]*node{body}
+		return out, err
+	}
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer func() { p.depth-- }()
+	p.pos++
+	var stop string
+	lines, err := p.lines(&stop)
+	if err != nil {
+		return nil, err
+	}
+	if stop != "}" {
+		return nil, errors.New(`tex: expected } after \substack rows`)
+	}
+	if len(lines) > 1 && len(lines[len(lines)-1].nodes) == 0 {
+		lines = lines[:len(lines)-1]
+	}
+	for _, line := range lines {
+		out.args = append(out.args, line.nodes)
+		out.rowGaps = append(out.rowGaps, line.gapAfter)
+	}
+	return out, nil
 }
 
 func (p *parser) optionalBracketArg() ([]*node, bool, error) {

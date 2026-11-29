@@ -83,7 +83,7 @@ var functions = map[string]bool{
 	"sin": true, "cos": true, "tan": true, "cot": true, "sec": true, "csc": true, "arcsin": true, "arccos": true,
 	"arctan": true, "sinh": true, "cosh": true, "tanh": true, "log": true, "ln": true, "lg": true, "exp": true,
 	"lim": true, "limsup": true, "liminf": true, "max": true, "min": true, "sup": true, "inf": true, "det": true,
-	"dim": true, "ker": true, "deg": true, "gcd": true, "arg": true, "Pr": true, "mod": true, "bmod": true,
+	"dim": true, "ker": true, "deg": true, "gcd": true, "arg": true, "Pr": true,
 }
 
 var limitFunctions = map[string]bool{
@@ -101,7 +101,9 @@ var spaces = map[string]float32{
 var accents = map[string]string{
 	"hat": "ˆ", "widehat": "ˆ", "bar": "line", "overline": "line", "vec": "arrow", "overrightarrow": "arrow",
 	"dot": "˙", "ddot": "¨", "tilde": "˜", "widetilde": "˜", "acute": "´", "grave": "`", "check": "ˇ", "breve": "˘",
-	"underline": "under",
+	"underline":     "under",
+	"overleftarrow": "overleftarrow", "overleftrightarrow": "overleftrightarrow",
+	"underleftarrow": "underleftarrow", "underrightarrow": "underrightarrow", "underleftrightarrow": "underleftrightarrow",
 }
 
 var blackboard = map[rune]rune{
