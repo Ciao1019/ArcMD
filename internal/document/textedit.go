@@ -22,10 +22,11 @@ func (e *Engine) TextChangeSince(revision uint64) (TextChange, bool) {
 // Text-only history owns a copy of the affected runs. Structural transactions
 // retain full snapshots; neither representation aliases mutable document data.
 type historyEntry struct {
-	state    Snapshot
-	blockID  string
-	runs     []Run
-	comments []InlineComment
+	state     Snapshot
+	blockID   string
+	runs      []Run
+	comments  []InlineComment
+	rawSpacer bool
 }
 
 func (e *Engine) recordUndo(entry historyEntry) {
@@ -40,7 +41,13 @@ func (e *Engine) recordUndo(entry historyEntry) {
 func (e *Engine) captureHistory(id string) historyEntry {
 	if id != "" {
 		if leaf, ok := e.LeafByID(id); ok {
-			return historyEntry{Snapshot{Anchor: e.Anchor, Caret: e.Caret, Typing: e.Typing, Explicit: e.Explicit}, id, slices.Clone(leaf.Block.Runs), slices.Clone(leaf.Block.Comments)}
+			return historyEntry{
+				state:     Snapshot{Anchor: e.Anchor, Caret: e.Caret, Typing: e.Typing, Explicit: e.Explicit},
+				blockID:   id,
+				runs:      slices.Clone(leaf.Block.Runs),
+				comments:  slices.Clone(leaf.Block.Comments),
+				rawSpacer: leaf.Block.RawSpacer,
+			}
 		}
 	}
 	return historyEntry{state: e.Capture()}
@@ -64,6 +71,7 @@ func (e *Engine) restoreHistory(entry historyEntry) {
 	before := leaf.Block.Text()
 	leaf.Block.Runs = slices.Clone(entry.runs)
 	leaf.Block.Comments = slices.Clone(entry.comments)
+	leaf.Block.RawSpacer = entry.rawSpacer
 	e.publishTextChange(i, before, leaf.Block.Text())
 	e.Anchor, e.Caret, e.Typing, e.Explicit = entry.state.Anchor, entry.state.Caret, entry.state.Typing, entry.state.Explicit
 }
@@ -74,6 +82,7 @@ type LeafState struct {
 	BlockID       string
 	Runs          []Run
 	Comments      []InlineComment
+	RawSpacer     bool
 	Anchor, Caret int
 	Typing        Style
 	Explicit      bool
@@ -124,19 +133,27 @@ func (e *Engine) replaceTextWithOptions(a, z int, text string, committed, allowA
 		}
 	}
 	nextComments := ShiftComments(b.Comments, a-first.Start, z-first.Start, Len(text), (first.End-first.Start)-(z-a)+Len(text))
+	nextRawSpacer := b.RawSpacer && !runsHasText(runs) && !slices.ContainsFunc(runs, Run.IsImage) && len(nextComments) == 0
 	var entry historyEntry
 	if committed {
-		entry = historyEntry{Snapshot{Anchor: e.Anchor, Caret: e.Caret, Typing: e.Typing, Explicit: e.Explicit}, b.ID, slices.Clone(b.Runs), slices.Clone(b.Comments)}
+		entry = historyEntry{
+			state:     Snapshot{Anchor: e.Anchor, Caret: e.Caret, Typing: e.Typing, Explicit: e.Explicit},
+			blockID:   b.ID,
+			runs:      slices.Clone(b.Runs),
+			comments:  slices.Clone(b.Comments),
+			rawSpacer: b.RawSpacer,
+		}
 	}
 	e.Anchor, e.Caret = a+Len(text), a+Len(text)
 	e.applyTypingAfterReplace(text, style, false)
-	if slices.Equal(b.Runs, runs) && slices.Equal(b.Comments, nextComments) {
+	if slices.Equal(b.Runs, runs) && slices.Equal(b.Comments, nextComments) && b.RawSpacer == nextRawSpacer {
 		return true
 	}
 	e.notifyBeforeLeafChange(b.ID, b.Runs)
 	i := e.leafIDs[first.Block.ID]
 	b.Runs = runs
 	b.Comments = nextComments
+	b.RawSpacer = nextRawSpacer
 	if committed {
 		e.recordUndo(entry)
 		e.version++
@@ -161,13 +178,14 @@ func (e *Engine) CaptureLeaf(a, z int) (LeafState, bool) {
 		return LeafState{}, false
 	}
 	return LeafState{
-		BlockID:  b.ID,
-		Runs:     slices.Clone(b.Runs),
-		Comments: slices.Clone(b.Comments),
-		Anchor:   e.Anchor,
-		Caret:    e.Caret,
-		Typing:   e.Typing,
-		Explicit: e.Explicit,
+		BlockID:   b.ID,
+		Runs:      slices.Clone(b.Runs),
+		Comments:  slices.Clone(b.Comments),
+		RawSpacer: b.RawSpacer,
+		Anchor:    e.Anchor,
+		Caret:     e.Caret,
+		Typing:    e.Typing,
+		Explicit:  e.Explicit,
 	}, true
 }
 
@@ -193,6 +211,7 @@ func (e *Engine) RestoreLeaf(s LeafState) bool {
 	before := leaf.Block.Text()
 	leaf.Block.Runs = slices.Clone(s.Runs)
 	leaf.Block.Comments = slices.Clone(s.Comments)
+	leaf.Block.RawSpacer = s.RawSpacer
 	e.Anchor, e.Caret = s.Anchor, s.Caret
 	e.Typing, e.Explicit = s.Typing, s.Explicit
 	e.publishTextChange(i, before, leaf.Block.Text())
@@ -240,22 +259,30 @@ func (e *Engine) CommitLeaf(s LeafState, a, z int, text string) bool {
 	style.NoMath = false
 	runs := Compact(append(append(SliceRuns(b.Runs, 0, a-leaf.Start), Run{Text: text, Style: style}), SliceRuns(b.Runs, z-leaf.Start, leaf.End-leaf.Start)...))
 	nextComments := ShiftComments(b.Comments, a-leaf.Start, z-leaf.Start, Len(text), (leaf.End-leaf.Start)-(z-a)+Len(text))
+	nextRawSpacer := s.RawSpacer && !runsHasText(runs) && !slices.ContainsFunc(runs, Run.IsImage) && len(nextComments) == 0
 	e.Anchor, e.Caret = a+Len(text), a+Len(text)
 	e.applyTypingAfterReplace(text, style, false)
 
-	netChanged := !slices.Equal(s.Runs, runs) || !slices.Equal(s.Comments, nextComments)
-	previewChanged := !slices.Equal(b.Runs, runs) || !slices.Equal(b.Comments, nextComments)
+	netChanged := !slices.Equal(s.Runs, runs) || !slices.Equal(s.Comments, nextComments) || s.RawSpacer != nextRawSpacer
+	previewChanged := !slices.Equal(b.Runs, runs) || !slices.Equal(b.Comments, nextComments) || b.RawSpacer != nextRawSpacer
 	if netChanged || previewChanged {
 		e.notifyBeforeLeafChange(s.BlockID, s.Runs)
 	}
 	if netChanged {
-		entry := historyEntry{Snapshot{Anchor: s.Anchor, Caret: s.Caret, Typing: s.Typing, Explicit: s.Explicit}, s.BlockID, slices.Clone(s.Runs), slices.Clone(s.Comments)}
+		entry := historyEntry{
+			state:     Snapshot{Anchor: s.Anchor, Caret: s.Caret, Typing: s.Typing, Explicit: s.Explicit},
+			blockID:   s.BlockID,
+			runs:      slices.Clone(s.Runs),
+			comments:  slices.Clone(s.Comments),
+			rawSpacer: s.RawSpacer,
+		}
 		e.recordUndo(entry)
 		e.version++
 	}
 	if previewChanged {
 		b.Runs = runs
 		b.Comments = nextComments
+		b.RawSpacer = nextRawSpacer
 	}
 	if previewChanged || netChanged {
 		// Even when UnmarkText commits identical preview text (netChanged && !previewChanged),
@@ -279,14 +306,22 @@ func (e *Engine) ReplaceBlockRuns(id string, runs []Run, anchor, caret int, typi
 	leaf := e.leafAtIndex(i)
 	b := leaf.Block
 	next := Compact(runs)
-	if !slices.Equal(b.Runs, next) {
+	before := b.Text()
+	after := blockText(next)
+	nextComments := shiftCommentsByDiff(b.Comments, before, after)
+	nextRawSpacer := b.RawSpacer && !runsHasText(next) && !slices.ContainsFunc(next, Run.IsImage) && len(nextComments) == 0
+	if !slices.Equal(b.Runs, next) || b.RawSpacer != nextRawSpacer {
 		e.notifyBeforeLeafChange(id, b.Runs)
-		before := b.Text()
-		after := blockText(next)
-		nextComments := shiftCommentsByDiff(b.Comments, before, after)
-		entry := historyEntry{Snapshot{Anchor: e.Anchor, Caret: e.Caret, Typing: e.Typing, Explicit: e.Explicit}, id, slices.Clone(b.Runs), slices.Clone(b.Comments)}
+		entry := historyEntry{
+			state:     Snapshot{Anchor: e.Anchor, Caret: e.Caret, Typing: e.Typing, Explicit: e.Explicit},
+			blockID:   id,
+			runs:      slices.Clone(b.Runs),
+			comments:  slices.Clone(b.Comments),
+			rawSpacer: b.RawSpacer,
+		}
 		b.Runs = next
 		b.Comments = nextComments
+		b.RawSpacer = nextRawSpacer
 		e.recordUndo(entry)
 		e.version++
 		e.publishTextChange(i, before, after)
@@ -314,13 +349,21 @@ func (e *Engine) ReplaceBlockRunsAndComments(id string, runs []Run, comments []I
 	if !AllowsInlineComments(b.Kind) {
 		nextComments = nil
 	}
-	if !slices.Equal(b.Runs, next) || !slices.Equal(b.Comments, nextComments) {
+	nextRawSpacer := b.RawSpacer && !runsHasText(next) && !slices.ContainsFunc(next, Run.IsImage) && len(nextComments) == 0
+	if !slices.Equal(b.Runs, next) || !slices.Equal(b.Comments, nextComments) || b.RawSpacer != nextRawSpacer {
 		e.notifyBeforeChange()
 		before := b.Text()
 		after := blockText(next)
-		entry := historyEntry{Snapshot{Anchor: e.Anchor, Caret: e.Caret, Typing: e.Typing, Explicit: e.Explicit}, id, slices.Clone(b.Runs), slices.Clone(b.Comments)}
+		entry := historyEntry{
+			state:     Snapshot{Anchor: e.Anchor, Caret: e.Caret, Typing: e.Typing, Explicit: e.Explicit},
+			blockID:   id,
+			runs:      slices.Clone(b.Runs),
+			comments:  slices.Clone(b.Comments),
+			rawSpacer: b.RawSpacer,
+		}
 		b.Runs = next
 		b.Comments = nextComments
+		b.RawSpacer = nextRawSpacer
 		e.recordUndo(entry)
 		e.version++
 		e.publishTextChange(i, before, after)

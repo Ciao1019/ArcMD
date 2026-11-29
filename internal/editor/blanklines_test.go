@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
@@ -518,5 +519,248 @@ func TestBlankLinesSnapshot(t *testing.T) {
 	defer f.Close()
 	if err := png.Encode(f, img); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBlankLinesBoundsCapAndSublinearChunkExport(t *testing.T) {
+	// 1. Oversized contiguous blank-line runs in Markdown and HTML are capped at
+	// maxExplicitBlankLines while unedited ImportSource still round-trips verbatim.
+	hugeGap := "Alpha" + strings.Repeat("\n", 2500) + "Beta\n"
+	doc := ImportMarkdown(hugeGap)
+	if got, want := len(doc.Blocks), maxExplicitBlankLines+2; got != want {
+		t.Fatalf("huge gap block count = %d; want %d", got, want)
+	}
+	if got := ExportMarkdown(doc); got != hugeGap {
+		t.Fatal("unedited huge-gap document did not preserve ImportSource verbatim")
+	}
+
+	allBlank := ImportMarkdown(strings.Repeat("\n", 2500))
+	if got := len(allBlank.Blocks); got != maxExplicitBlankLines {
+		t.Fatalf("all-whitespace capped block count = %d; want %d", got, maxExplicitBlankLines)
+	}
+
+	hugeHTML := "<p>Start</p>" + strings.Repeat("<p><br></p>", 2000) + "<p>End</p>"
+	htmlDoc := ImportHTML(hugeHTML)
+	if got, want := len(htmlDoc.Blocks), maxExplicitBlankLines+2; got != want {
+		t.Fatalf("huge HTML <p><br></p> block count = %d; want %d", got, want)
+	}
+
+	// 2. Deleting an early blank line in a document with thousands of blank-line
+	// chunks stays fast via binary search instead of degrading to O(M^2).
+	var sb strings.Builder
+	sb.WriteString("\n")
+	for i := range 600 {
+		sb.WriteString("Section\n\n\n\n")
+		_ = i
+	}
+	manyDoc := ImportMarkdown(sb.String())
+	// Remove the leading blank paragraph so bucket[0] stays unused while all
+	// subsequent blank paragraphs must skip past lastMatchedChunk.
+	manyDoc.Blocks = manyDoc.Blocks[1:]
+	start := time.Now()
+	exported := ExportMarkdown(manyDoc)
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("exportWithSourceChunks took %v on 1,200 blank chunks; expected sublinear binary search", elapsed)
+	}
+	if strings.HasPrefix(exported, "\n") {
+		t.Fatalf("expected deleted leading blank line to be removed, got prefix %q", exported[:16])
+	}
+}
+
+func TestBlankLinesPlainCopyAndPastePlainSelectionParity(t *testing.T) {
+	// 1. Normal Cmd+C on plain paragraphs with explicit blank lines (!rich) must
+	// write k+2 newlines ("第一段\n\n\n第二段"), never 2+2k ("第一段\n\n\n\n第二段").
+	srcEd, srcTT := newTester("第一段\n\n\n第二段\n")
+	focus(srcEd, srcTT)
+	srcEd.SetSelection(0, srcEd.Len())
+	srcTT.Frame()
+	srcTT.Key(ui.Cmd, ui.KeyC)
+	if got, want := srcTT.Clipboard(), "第一段\n\n\n第二段"; got != want {
+		t.Fatalf("normal Cmd+C plain clipboard = %q; want %q", got, want)
+	}
+
+	// 2. Copying [heading, paragraph] (0 blank lines) + Paste as Plain Text into a
+	// paragraph creates 2 plain paragraphs with 0 phantom blank lines.
+	richEd, richTT := newTester("# 标题\n\n**正文**")
+	focus(richEd, richTT)
+	richEd.SetSelection(0, richEd.Len())
+	richTT.Frame()
+	richEd.command("copy", richTT.Clipboard, richTT.SetClipboard)
+
+	dstEd, dstTT := newTester("")
+	dstEd.services = richEd.services
+	focus(dstEd, dstTT)
+	dstTT.SetClipboardData(richTT.ClipboardData())
+	dstEd.command("pasteAndMatchStyle", dstTT.Clipboard, dstTT.SetClipboard)
+	if got := strings.Join(blockKindsAndTexts(dstEd.Doc.Blocks), "|"); got != "paragraph:标题|paragraph:正文" {
+		t.Fatalf("paste plain [heading, paragraph] blocks = %q; want paragraph:标题|paragraph:正文", got)
+	}
+
+	// 3. Copying 1 explicit blank line + Paste as Plain Text preserves exact 1 blank
+	// paragraph in prose AND exact "A\n\n\nB" inside a code block.
+	spacedRich, spacedTT := newTester("**第一段**\n\n\n*第二段*\n")
+	focus(spacedRich, spacedTT)
+	spacedRich.SetSelection(0, spacedRich.Len())
+	spacedTT.Frame()
+	spacedRich.command("copy", spacedTT.Clipboard, spacedTT.SetClipboard)
+
+	dstProse, dstProseTT := newTester("")
+	focus(dstProse, dstProseTT)
+	dstProseTT.SetClipboardData(spacedTT.ClipboardData())
+	dstProse.command("pasteAndMatchStyle", dstProseTT.Clipboard, dstProseTT.SetClipboard)
+	if got := strings.Join(blockKindsAndTexts(dstProse.Doc.Blocks), "|"); got != "paragraph:第一段|paragraph:|paragraph:第二段" {
+		t.Fatalf("paste plain with 1 blank line blocks = %q; want 1 blank paragraph", got)
+	}
+
+	dstCode, dstCodeTT := newTester("```txt\n\n```")
+	focus(dstCode, dstCodeTT)
+	dstCodeTT.SetClipboardData(spacedTT.ClipboardData())
+	codeLeaf := dstCode.Doc.Leaves()[0]
+	dstCode.SetSelection(codeLeaf.Start, codeLeaf.Start)
+	dstCode.command("pasteAndMatchStyle", dstCodeTT.Clipboard, dstCodeTT.SetClipboard)
+	if got, want := dstCode.Doc.Blocks[0].Text(), "第一段\n\n\n第二段"; got != want {
+		t.Fatalf("paste plain with 1 blank line into code block = %q; want %q", got, want)
+	}
+}
+
+func TestBlankLinesRawSpacerFastPathUndoTrailingNeighborsAndFragments(t *testing.T) {
+	// 1. Fast-path single-leaf typing into an imported <br> clears RawSpacer so
+	// Home + Enter inserts a plain blank line instead of <br>, and Undo x2 restores <br>.
+	src := "上文\n\n<br>\n\n下文\n"
+	ed, tt := newTester(src)
+	focus(ed, tt)
+	brLeaf := ed.Doc.Leaves()[1]
+	if !brLeaf.Block.RawSpacer {
+		t.Fatal("expected imported <br> block to have RawSpacer=true")
+	}
+	ed.SetSelection(brLeaf.Start, brLeaf.Start)
+	tt.Frame()
+	tt.Type("新内容")
+	tt.Frame()
+	if ed.Doc.Blocks[1].RawSpacer {
+		t.Fatal("fast-path typing into <br> must clear RawSpacer")
+	}
+	typedLeaf := ed.Doc.Leaves()[1]
+	ed.SetSelection(typedLeaf.Start, typedLeaf.Start)
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	wantSplit := "上文\n\n\n新内容\n\n下文\n"
+	if got := ExportMarkdown(ed.Doc); got != wantSplit {
+		t.Fatalf("Home+Enter after typing into <br>:\n got: %q\nwant: %q", got, wantSplit)
+	}
+	ed.Engine.Undo() // undo Enter split
+	ed.Engine.Undo() // undo typing "新内容" (may undo per grapheme/transaction)
+	for ed.Engine.CanUndo() {
+		ed.Engine.Undo()
+	}
+	ed.sync()
+	if !ed.Doc.Blocks[1].RawSpacer {
+		t.Fatal("full Undo did not restore RawSpacer=true on <br> block")
+	}
+	if got := ExportMarkdown(ed.Doc); got != src {
+		t.Fatalf("after full Undo:\n got: %q\nwant: %q", got, src)
+	}
+
+	// 2. Trailing <br> after prose or heading survives edits to earlier blocks.
+	trailingBr := ImportMarkdown("Alpha\n\nBeta\n\n<br>\n")
+	trailingBr.Blocks[0].Runs = []document.Run{{Text: "Alpha edited"}}
+	if got, want := ExportMarkdown(trailingBr), "Alpha edited\n\nBeta\n\n<br>\n"; got != want {
+		t.Fatalf("trailing <br> after prose edit:\n got: %q\nwant: %q", got, want)
+	}
+	headingBr := ImportMarkdown("# Title\n\n<br>\n")
+	headingBr.Blocks[0].Runs = []document.Run{{Text: "Updated Title"}}
+	if got, want := ExportMarkdown(headingBr), "# Updated Title\n\n<br>\n"; got != want {
+		t.Fatalf("trailing <br> after heading edit:\n got: %q\nwant: %q", got, want)
+	}
+
+	// 3. Editing BOTH neighbors around <br> still preserves the untouched <br>.
+	bothEdited := ImportMarkdown("Alpha\n\n<br>\n\nBeta\n")
+	bothEdited.Blocks[0].Runs = []document.Run{{Text: "Alpha 2"}}
+	bothEdited.Blocks[2].Runs = []document.Run{{Text: "Beta 2"}}
+	if got, want := ExportMarkdown(bothEdited), "Alpha 2\n\n<br>\n\nBeta 2\n"; got != want {
+		t.Fatalf("editing both neighbors around <br>:\n got: %q\nwant: %q", got, want)
+	}
+
+	// 4. Full-document Fragment() and BlocksFragment() clear RawSpacer on copies.
+	fragEng := document.NewEngine(ImportMarkdown("Alpha\n\n<br>\n\nBeta\n"))
+	end := document.Len(fragEng.Doc.PlainText())
+	fragEng.SetSelection(0, end)
+	fullFrag := fragEng.Fragment()
+	for _, b := range fullFrag.Blocks {
+		if b.RawSpacer {
+			t.Fatal("full-doc Fragment() leaked RawSpacer=true")
+		}
+	}
+	blkFrag := fragEng.BlocksFragment([]string{fragEng.Doc.Blocks[1].ID})
+	if blkFrag.Blocks[0].RawSpacer {
+		t.Fatal("BlocksFragment() leaked RawSpacer=true")
+	}
+}
+
+func TestBlankLinesToggleBoundariesPartsAndEnterGuards(t *testing.T) {
+	// 1. Toggle (<details>) preserves leading, trailing, and sole-empty blank lines.
+	for _, tc := range []struct {
+		name string
+		md   string
+		want string
+	}{
+		{
+			name: "leading and trailing blank lines inside toggle",
+			md:   "<details open>\n<summary>详情</summary>\n\n\n第一行\n\n\n</details>\n",
+			want: "toggle:详情|paragraph:|paragraph:第一行|paragraph:",
+		},
+		{
+			name: "sole empty line inside open toggle",
+			md:   "<details open>\n<summary>空展开</summary>\n\n\n</details>\n",
+			want: "toggle:空展开|paragraph:",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := ImportMarkdown(tc.md)
+			if got := strings.Join(blockKindsAndTexts(doc.Blocks), "|"); got != tc.want {
+				t.Fatalf("imported blocks = %q; want %q", got, tc.want)
+			}
+			fresh := doc.Clone()
+			fresh.ImportSource = ""
+			if out := ExportMarkdown(fresh); out != tc.md {
+				t.Fatalf("fresh export:\n got: %q\nwant: %q", out, tc.md)
+			}
+		})
+	}
+
+	// 2. ExportMarkdownParts resets numbered list sequence across explicit blank lines.
+	numDoc := ImportMarkdown("1. one\n2. two\n\n\n1. restart\n")
+	parts := ExportMarkdownParts(numDoc)
+	if len(parts) != 4 || parts[2].Text != "" || parts[3].Text != "1. restart" {
+		t.Fatalf("ExportMarkdownParts across blank line = %+v", parts)
+	}
+
+	// 3. Engine.Enter heading shortcut guards ReadOnly, Folded, and RawSpacer (<br>).
+	roEng := document.NewEngine(document.New())
+	h := document.NewBlock("heading", "Title")
+	h.Level = 1
+	roEng.Doc.Blocks = []*document.Block{h, document.NewBlock("paragraph", "")}
+	titleEnd := roEng.Doc.Leaves()[0].End
+	roEng.SetSelection(titleEnd, titleEnd)
+	roEng.ReadOnly = true
+	roEng.Enter(false)
+	if roEng.Caret != titleEnd {
+		t.Fatalf("ReadOnly Enter moved caret from %d to %d", titleEnd, roEng.Caret)
+	}
+
+	roEng.ReadOnly = false
+	roEng.Doc.Blocks[0].Folded = true
+	roEng.SetSelection(titleEnd, titleEnd)
+	roEng.Enter(false)
+	if len(roEng.Doc.Blocks) != 3 {
+		t.Fatalf("Enter on folded heading should split/insert instead of jumping into hidden block, got %d blocks", len(roEng.Doc.Blocks))
+	}
+
+	brHeading := document.NewEngineOwned(ImportMarkdown("# Title\n\n<br>\n"))
+	hEnd := brHeading.Doc.Leaves()[0].End
+	brHeading.SetSelection(hEnd, hEnd)
+	brHeading.Enter(false)
+	if got := ExportMarkdown(brHeading.Doc); got != "# Title\n\n\n<br>\n" {
+		t.Fatalf("Enter after heading before <br>:\n got: %q\nwant: %q", got, "# Title\n\n\n<br>\n")
 	}
 }

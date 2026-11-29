@@ -367,7 +367,7 @@ func (e *Engine) replace(a, z int, text string) {
 			blocks := make([]*Block, 0, len(split))
 			for i, lineRuns := range split {
 				block := first.Block.Clone()
-				if i > 0 || runsHasText(lineRuns) {
+				if i > 0 || runsHasText(lineRuns) || slices.ContainsFunc(lineRuns, Run.IsImage) {
 					block.RawSpacer = false
 				}
 				if i > 0 {
@@ -384,6 +384,9 @@ func (e *Engine) replace(a, z int, text string) {
 				block.Runs = lineRuns
 				if i < len(splitComments) {
 					block.Comments = splitComments[i]
+					if len(block.Comments) > 0 {
+						block.RawSpacer = false
+					}
 				} else {
 					block.Comments = nil
 				}
@@ -395,7 +398,7 @@ func (e *Engine) replace(a, z int, text string) {
 			}
 		}
 	}
-	if !splitBlocks && runsHasText(runs) {
+	if !splitBlocks && (runsHasText(runs) || slices.ContainsFunc(runs, Run.IsImage) || len(mergedComments) > 0) {
 		first.Block.RawSpacer = false
 	}
 	caret := a + Len(normText)
@@ -672,9 +675,10 @@ func (e *Engine) Enter(soft bool) {
 	// pressing Enter at the end of the title moves into the waiting empty body
 	// paragraph instead of inserting a duplicate and pushing an invisible blank
 	// paragraph to the end of the file.
-	if !soft && leaf.Block.Kind == "heading" && e.Anchor == e.Caret && e.Caret == leaf.End &&
-		leaf.Parent != nil && leaf.Index == 0 && len(*leaf.Parent) == 2 {
-		if next := (*leaf.Parent)[1]; next.Kind == "paragraph" && next.Text() == "" &&
+	if !soft && !e.ReadOnly && leaf.Block.Kind == "heading" && !leaf.Block.Folded &&
+		e.Anchor == e.Caret && e.Caret == leaf.End &&
+		leaf.Parent == &e.Doc.Blocks && leaf.Index == 0 && len(*leaf.Parent) == 2 {
+		if next := (*leaf.Parent)[1]; next.Kind == "paragraph" && !next.RawSpacer && next.Text() == "" &&
 			!slices.ContainsFunc(next.Runs, Run.IsImage) && len(next.Comments) == 0 &&
 			next.Indent == 0 && next.Align == "" && next.Background == "" && len(next.Children) == 0 {
 			e.FocusBlock(next.ID)
@@ -745,11 +749,23 @@ func (e *Engine) enterToggle(b *Block) {
 	})
 }
 
+func clearRawSpacers(blocks []*Block) {
+	for _, b := range blocks {
+		if b == nil {
+			continue
+		}
+		b.RawSpacer = false
+		clearRawSpacers(b.Children)
+	}
+}
+
 // Fragment captures selected structure for ArcMD's clipboard representation.
 func (e *Engine) Fragment() *Document {
 	a, z := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
 	if a == 0 && z == Len(e.Doc.PlainText()) {
-		return e.Doc.Clone()
+		out := e.Doc.Clone()
+		clearRawSpacers(out.Blocks)
+		return out
 	}
 	out := New()
 	out.Blocks = nil
@@ -797,6 +813,7 @@ func (e *Engine) Fragment() *Document {
 		out.Blocks = append(out.Blocks, b)
 	}
 	dropStrayColors(out.Blocks)
+	clearRawSpacers(out.Blocks)
 	if len(out.Blocks) == 0 {
 		out.Blocks = []*Block{NewBlock("paragraph", "")}
 	}
@@ -1047,7 +1064,13 @@ func (e *Engine) applyFormat(change func(*Style)) {
 				if !slices.Equal(runs, next) {
 					e.notifyBeforeLeafChange(first.Block.ID, runs)
 					i := e.leafIDs[first.Block.ID]
-					entry := historyEntry{Snapshot{Anchor: e.Anchor, Caret: e.Caret, Typing: e.Typing, Explicit: e.Explicit}, first.Block.ID, slices.Clone(runs), slices.Clone(first.Block.Comments)}
+					entry := historyEntry{
+						state:     Snapshot{Anchor: e.Anchor, Caret: e.Caret, Typing: e.Typing, Explicit: e.Explicit},
+						blockID:   first.Block.ID,
+						runs:      slices.Clone(runs),
+						comments:  slices.Clone(first.Block.Comments),
+						rawSpacer: first.Block.RawSpacer,
+					}
 					first.Block.Runs = next
 					e.recordUndo(entry)
 					e.version++

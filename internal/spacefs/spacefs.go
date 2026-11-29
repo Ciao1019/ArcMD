@@ -72,14 +72,29 @@ type Location struct {
 // keeps which lines each came from.
 func PageOf(name string, parts []Part) *Page {
 	p := &Page{Title: vault.Title(name)}
+	seenContent := false
+	prevEmpty := false
 	for i, part := range parts {
+		isEmpty := part.Text == ""
 		if i > 0 {
-			p.Lines = append(p.Lines, "")
+			switch {
+			case isEmpty:
+			case prevEmpty:
+				if seenContent {
+					p.Lines = append(p.Lines, "")
+				}
+			default:
+				p.Lines = append(p.Lines, "")
+			}
 		}
 		lines := strings.Split(strings.TrimRight(part.Text, "\n"), "\n")
 		from := len(p.Lines) + 1
 		p.Lines = append(p.Lines, lines...)
 		p.Spans = append(p.Spans, Span{Block: part.Block, Index: i, From: from, To: len(p.Lines)})
+		if !isEmpty {
+			seenContent = true
+		}
+		prevEmpty = isEmpty
 	}
 	p.PlainLines = make([]string, len(p.Lines))
 	for i, l := range p.Lines {

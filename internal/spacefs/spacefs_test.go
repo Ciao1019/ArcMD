@@ -81,6 +81,31 @@ func TestPageOfMapsLinesToBlocks(t *testing.T) {
 	}
 }
 
+func TestPageOfBlankLinesMatchMarkdownLineNumbers(t *testing.T) {
+	// Leading blank line + 1 explicit blank line between Alpha and Beta:
+	// L1: "" (b0)
+	// L2: "Alpha" (b1)
+	// L3: "" (b2)
+	// L4: "" (separator before Beta)
+	// L5: "Beta" (b3)
+	p := PageOf("spaced.md", []Part{
+		{Block: "b0", Text: ""},
+		{Block: "b1", Text: "Alpha"},
+		{Block: "b2", Text: ""},
+		{Block: "b3", Text: "Beta"},
+	})
+	want := []string{"", "Alpha", "", "", "Beta"}
+	if strings.Join(p.Lines, "|") != strings.Join(want, "|") {
+		t.Fatalf("PageOf blank lines = %q; want %q", p.Lines, want)
+	}
+	if s, ok := p.Locate(2); !ok || s.Block != "b1" {
+		t.Fatalf("Locate(2) = %+v, %v; want b1", s, ok)
+	}
+	if s, ok := p.Locate(5); !ok || s.Block != "b3" {
+		t.Fatalf("Locate(5) = %+v, %v; want b3", s, ok)
+	}
+}
+
 func TestGlob(t *testing.T) {
 	fs := space(t, map[string]string{
 		"工作/周报 1.md":   "# 周报一",

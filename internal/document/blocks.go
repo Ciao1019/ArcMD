@@ -43,6 +43,7 @@ func (e *Engine) BlocksFragment(ids []string) *Document {
 	for _, i := range e.topSet(ids) {
 		out.Blocks = append(out.Blocks, e.Doc.Blocks[i].Clone())
 	}
+	clearRawSpacers(out.Blocks)
 	if len(out.Blocks) == 0 {
 		out.Blocks = []*Block{NewBlock("paragraph", "")}
 	}

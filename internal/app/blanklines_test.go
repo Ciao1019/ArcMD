@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
@@ -118,5 +119,42 @@ func TestBlankLinesNewDocEnterSaveReopenAndPasteNoTrailingGhost(t *testing.T) {
 	want3 := "# 粘贴目标\n\n段落 A\n\n\n段落 B\n"
 	if disk3 != want3 {
 		t.Fatalf("new doc paste saved markdown:\n got: %q\nwant: %q", disk3, want3)
+	}
+}
+
+func TestBlankLinesQACitationAndSourceModeSync(t *testing.T) {
+	// 1. spacefs pageOfDocument preserves exact 1:1 Markdown line numbers across
+	// explicit blank lines so QA citations ([Note.md#L7]) jump to the right block.
+	md := "# 标题\n\n第一段\n\n\n\n第二段目标\n"
+	doc := editor.ImportMarkdown(md)
+	page := pageOfDocument("Note.md", doc)
+	// Lines: 1="# 标题", 2="", 3="第一段", 4="", 5="", 6="", 7="第二段目标"
+	if len(page.Lines) != 7 || page.Lines[6] != "第二段目标" {
+		t.Fatalf("pageOfDocument lines = %q; want 7 lines ending with 第二段目标", page.Lines)
+	}
+	span, ok := page.Locate(7)
+	if !ok || span.Block != doc.Blocks[len(doc.Blocks)-1].ID {
+		t.Fatalf("Locate(7) = %+v, %v; want last block %q", span, ok, doc.Blocks[len(doc.Blocks)-1].ID)
+	}
+
+	// 2. Source-mode <-> Rich-mode offset helpers skip YAML frontmatter and
+	// advance monotonically across explicit blank paragraphs.
+	fmMD := "---\ntitle: 第一段\n---\n\n\n第一段\n\n\n\n第二段\n"
+	fmDoc := editor.ImportMarkdown(fmMD)
+	// Caret at rune 5 (inside YAML frontmatter) must report atOrBeforeFirst=true.
+	if _, beforeFirst := markdownBlockAtRuneOffsetWithFirst(fmDoc, fmMD, 5); !beforeFirst {
+		t.Fatal("caret inside YAML frontmatter should report atOrBeforeFirst=true")
+	}
+	// Monotonic rune offsets across leading blank, 第一段, two blank lines, and 第二段.
+	prevOff := 0
+	for i := 1; i < len(fmDoc.Blocks); i++ {
+		off := markdownBlockRuneOffset(fmDoc, fmMD, fmDoc.Blocks[i].ID)
+		if off <= prevOff {
+			t.Fatalf("block[%d] (%s:%q) rune offset = %d; want > %d", i, fmDoc.Blocks[i].Kind, fmDoc.Blocks[i].Text(), off, prevOff)
+		}
+		if gotID := markdownBlockAtRuneOffset(fmDoc, fmMD, off); gotID != fmDoc.Blocks[i].ID {
+			t.Fatalf("markdownBlockAtRuneOffset(%d) = %q; want block[%d] %q", off, gotID, i, fmDoc.Blocks[i].ID)
+		}
+		prevOff = off
 	}
 }

@@ -699,6 +699,69 @@ func abs32Doc(v float32) float32 {
 	return v
 }
 
+func markdownBodyStartByte(md string) int {
+	if !strings.HasPrefix(md, "---\n") && !strings.HasPrefix(md, "---\r\n") {
+		return 0
+	}
+	nl := strings.IndexByte(md, '\n')
+	if nl < 0 {
+		return 0
+	}
+	end := nl + 1
+	for end < len(md) {
+		lineEnd := strings.IndexByte(md[end:], '\n')
+		var line string
+		if lineEnd >= 0 {
+			line = md[end : end+lineEnd+1]
+			end += lineEnd + 1
+		} else {
+			line = md[end:]
+			end = len(md)
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "---" || trimmed == "..." {
+			if strings.HasPrefix(md[end:], "\r\n") {
+				end += 2
+			} else if strings.HasPrefix(md[end:], "\n") {
+				end++
+			}
+			return end
+		}
+	}
+	return 0
+}
+
+func stepPastLineBreak(md string, at int) int {
+	for at < len(md) && (md[at] == ' ' || md[at] == '\t') {
+		at++
+	}
+	if strings.HasPrefix(md[at:], "\r\n") {
+		return at + 2
+	}
+	if at < len(md) && md[at] == '\n' {
+		return at + 1
+	}
+	return at
+}
+
+func advanceMarkdownPartOffset(md string, byteAt int, text string, afterContentLine bool) (partPos, nextByteAt int, nextAfterContent, ok bool) {
+	if text == "" {
+		if afterContentLine {
+			byteAt = stepPastLineBreak(md, byteAt)
+		}
+		if byteAt > len(md) {
+			return 0, byteAt, false, false
+		}
+		return byteAt, stepPastLineBreak(md, byteAt), false, true
+	}
+	pos := strings.Index(md[byteAt:], text)
+	if pos < 0 {
+		return 0, byteAt, afterContentLine, false
+	}
+	partPos = byteAt + pos
+	return partPos, partPos + len(text), true, true
+}
+
 func markdownBlockRuneOffset(doc *model.Document, md, blockID string) int {
 	if blockID == "" || md == "" || doc == nil {
 		return 0
@@ -727,16 +790,18 @@ func markdownBlockRuneOffset(doc *model.Document, md, blockID string) int {
 	if targetPart <= 0 {
 		return 0
 	}
-	byteAt := 0
+	byteAt := markdownBodyStartByte(md)
+	afterContent := false
 	for i := 0; i <= targetPart && i < len(parts); i++ {
-		pos := strings.Index(md[byteAt:], parts[i].Text)
-		if pos < 0 {
+		partPos, nextByteAt, nextAfter, ok := advanceMarkdownPartOffset(md, byteAt, parts[i].Text, afterContent)
+		if !ok {
 			continue
 		}
 		if i == targetPart {
-			return utf8.RuneCountInString(md[:byteAt+pos])
+			return utf8.RuneCountInString(md[:partPos])
 		}
-		byteAt += pos + len(parts[i].Text)
+		byteAt = nextByteAt
+		afterContent = nextAfter
 	}
 	return 0
 }
@@ -759,15 +824,16 @@ func markdownBlockAtRuneOffsetWithFirst(doc *model.Document, md string, targetRu
 	if len(parts) == 0 {
 		return "", true
 	}
-	byteAt := 0
+	byteAt := markdownBodyStartByte(md)
+	afterContent := false
 	chosen := parts[0].Block
 	beforeFirst := true
 	for i, p := range parts {
-		pos := strings.Index(md[byteAt:], p.Text)
-		if pos < 0 {
+		partPos, nextByteAt, nextAfter, ok := advanceMarkdownPartOffset(md, byteAt, p.Text, afterContent)
+		if !ok {
 			continue
 		}
-		startRune := utf8.RuneCountInString(md[:byteAt+pos])
+		startRune := utf8.RuneCountInString(md[:partPos])
 		if i == 0 && targetRune >= startRune {
 			beforeFirst = false
 		}
@@ -776,7 +842,8 @@ func markdownBlockAtRuneOffsetWithFirst(doc *model.Document, md string, targetRu
 		} else {
 			break
 		}
-		byteAt += pos + len(p.Text)
+		byteAt = nextByteAt
+		afterContent = nextAfter
 	}
 	return chosen, beforeFirst
 }

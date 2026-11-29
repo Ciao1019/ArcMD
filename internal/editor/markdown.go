@@ -55,6 +55,15 @@ type rawSpan struct {
 
 const arcmdMarkdownExtensions = (parser.Default &^ (parser.ExtAlerts | parser.ExtMentions | parser.ExtReferences)) | parser.ExtDollarMath
 
+// maxExplicitBlankLines caps synthesized blank-line paragraphs per contiguous
+// whitespace run so untrusted Markdown or HTML with megabytes of line breaks
+// cannot exhaust memory or stall 120 Hz layout.
+const maxExplicitBlankLines = 1024
+
+func clampBlankCount(n int) int {
+	return min(max(0, n), maxExplicitBlankLines)
+}
+
 func parseMarkdownSource(source string) parsedMarkdown {
 	return parseMarkdownSourceMode(source, false)
 }
@@ -222,8 +231,9 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 						gap := text[prevItemEnd:it.Start]
 						if nl, ok := countWhitespaceNewlines(gap); ok && nl >= 3 {
 							emitListSeg(prevItemEnd)
-							for k := 0; k < nl-2; k++ {
-								out = append(out, &document.Block{ID: nextID(), Kind: "paragraph"})
+							count := clampBlankCount(nl - 2)
+							for range count {
+								out = append(out, &document.Block{ID: nextID(), Kind: "paragraph", Runs: []document.Run{{Text: ""}}})
 							}
 							segStartIdx = len(out)
 							segStartOff = it.Start
@@ -406,7 +416,7 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 	if len(result.Blocks) == 0 {
 		if !forSearch {
 			if nl, ok := countWhitespaceNewlines(text); ok && nl >= 3 {
-				count := nl - 1
+				count := clampBlankCount(nl - 1)
 				result.Blocks = make([]*document.Block, count)
 				for i := range count {
 					result.Blocks[i] = document.NewBlock("paragraph", "")
@@ -502,7 +512,8 @@ func insertBlankParagraphsBetween(blocks []*document.Block, spanStart, spanEnd m
 				if prevEnd >= 0 && prevGroupEndOut == len(out) && s >= prevEnd {
 					gap := text[prevEnd:s]
 					if nl, ok := countWhitespaceNewlines(gap); ok && nl >= 3 {
-						for k := 0; k < nl-2; k++ {
+						count := clampBlankCount(nl - 2)
+						for range count {
 							p := document.NewBlock("paragraph", "")
 							p.Indent = indent
 							out = append(out, p)
@@ -580,7 +591,8 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 					sawFirstChunk = true
 					if len(outBlocks) == 0 && s > 0 {
 						if nl, ok := countWhitespaceNewlines(text[:s]); ok && nl > 0 {
-							for k := 0; k < nl; k++ {
+							count := clampBlankCount(nl)
+							for range count {
 								idx := len(outBlocks)
 								outBlocks = append(outBlocks, document.NewBlock("paragraph", ""))
 								chunks = append(chunks, importedChunk{from: idx, to: idx + 1, isEmptyPara: true})
@@ -591,7 +603,8 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 					gap := text[prevEnd:s]
 					if nl, ok := countWhitespaceNewlines(gap); ok && nl > 0 {
 						if nl >= 3 {
-							for k := 0; k < nl-2; k++ {
+							count := clampBlankCount(nl - 2)
+							for range count {
 								idx := len(outBlocks)
 								outBlocks = append(outBlocks, document.NewBlock("paragraph", ""))
 								chunks = append(chunks, importedChunk{from: idx, to: idx + 1, isEmptyPara: true})
@@ -621,7 +634,8 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 	// leaving standard single \n and \n\n (including "# Title\n\n") untouched.
 	if prevEnd >= 0 && prevEnd < len(text) && prevChunkEndOut == len(outBlocks) {
 		if nl, ok := countWhitespaceNewlines(text[prevEnd:]); ok && nl >= 3 {
-			for k := 0; k < nl-2; k++ {
+			count := clampBlankCount(nl - 2)
+			for range count {
 				outBlocks = append(outBlocks, document.NewBlock("paragraph", ""))
 			}
 		}
@@ -2529,22 +2543,26 @@ func isPlainEmptyParagraph(b *document.Block) bool {
 		len(b.Children) == 0
 }
 
-func hasTrailingBlankBody(blocks []*document.Block) bool {
+func isTrimmedEmptyParagraph(b *document.Block, keepRawSpacer bool) bool {
+	return isPlainEmptyParagraph(b) && (!keepRawSpacer || !b.RawSpacer)
+}
+
+func hasTrailingBlankBody(blocks []*document.Block, keepRawSpacer bool) bool {
 	if len(blocks) < 2 {
 		return false
 	}
 	last := blocks[len(blocks)-1]
 	prev := blocks[len(blocks)-2]
-	return prev.Kind == "heading" && isPlainEmptyParagraph(last)
+	return prev.Kind == "heading" && isTrimmedEmptyParagraph(last, keepRawSpacer)
 }
 
-func trimTrailingEmptyParagraphs(blocks []*document.Block) (trimmed []*document.Block, trailingBlankHeading bool, trailingEmpty, allEmpty int) {
+func trimTrailingEmptyParagraphs(blocks []*document.Block, keepRawSpacer bool) (trimmed []*document.Block, trailingBlankHeading bool, trailingEmpty, allEmpty int) {
 	if len(blocks) == 0 {
 		return nil, false, 0, 0
 	}
 	onlyEmpty := true
 	for _, b := range blocks {
-		if !isPlainEmptyParagraph(b) {
+		if !isTrimmedEmptyParagraph(b, keepRawSpacer) {
 			onlyEmpty = false
 			break
 		}
@@ -2552,11 +2570,11 @@ func trimTrailingEmptyParagraphs(blocks []*document.Block) (trimmed []*document.
 	if onlyEmpty {
 		return nil, false, 0, len(blocks)
 	}
-	if hasTrailingBlankBody(blocks) {
+	if hasTrailingBlankBody(blocks, keepRawSpacer) {
 		return blocks[:len(blocks)-1], true, 0, 0
 	}
 	trimmed = blocks
-	for len(trimmed) > 0 && isPlainEmptyParagraph(trimmed[len(trimmed)-1]) {
+	for len(trimmed) > 0 && isTrimmedEmptyParagraph(trimmed[len(trimmed)-1], keepRawSpacer) {
 		trimmed = trimmed[:len(trimmed)-1]
 		trailingEmpty++
 	}
@@ -2595,7 +2613,7 @@ func formatExportedMarkdown(fm, body string, trailingBlankHeading bool, trailing
 
 func exportFreshMarkdown(doc *document.Document) string {
 	fm := exportFrontmatter(doc)
-	blocks, trailingBlank, trailingEmpty, allEmpty := trimTrailingEmptyParagraphs(doc.Blocks)
+	blocks, trailingBlank, trailingEmpty, allEmpty := trimTrailingEmptyParagraphs(doc.Blocks, false)
 	if allEmpty > 0 {
 		return formatExportedMarkdown(fm, "", false, 0, allEmpty)
 	}
@@ -2612,7 +2630,7 @@ func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets
 		fm = exportFrontmatter(doc)
 	}
 
-	blocks, trailingBlank, trailingEmpty, allEmpty := trimTrailingEmptyParagraphs(doc.Blocks)
+	blocks, trailingBlank, trailingEmpty, allEmpty := trimTrailingEmptyParagraphs(doc.Blocks, true)
 	if allEmpty > 0 {
 		return formatExportedMarkdown(fm, "", false, 0, allEmpty)
 	}
@@ -2641,7 +2659,16 @@ func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets
 			start++
 		}
 		cursors[h] = start
-		for k := start; k < len(bucket); k++ {
+		searchStart := start
+		if plainEmpty && lastMatchedChunk >= 0 && searchStart < len(bucket) && bucket[searchStart] <= lastMatchedChunk {
+			pos, found := slices.BinarySearch(bucket[searchStart:], lastMatchedChunk)
+			if found {
+				searchStart += pos + 1
+			} else {
+				searchStart += pos
+			}
+		}
+		for k := searchStart; k < len(bucket); k++ {
 			ci := bucket[k]
 			if used[ci] {
 				continue
@@ -2653,29 +2680,35 @@ func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets
 			}
 			// A plain empty paragraph only matches an original chunk (such as
 			// a standalone <br> or imported blank line) when provenance agrees
-			// and it is anchored to its immediate predecessor or successor
-			// chunk, preventing newly typed blank lines from stealing or
-			// reordering a <br> chunk.
+			// and, for non-RawSpacer chunks, it is anchored to its immediate
+			// predecessor or successor chunk, preventing newly typed blank
+			// lines from stealing or reordering a <br> chunk.
 			if plainEmpty {
 				if ci <= lastMatchedChunk {
 					continue
 				}
-				if !ch.isEmptyPara {
-					if orig.doc.Blocks[ch.from].RawSpacer && !blocks[i].RawSpacer {
+				if ch.isEmptyPara {
+					if blocks[i].RawSpacer {
 						continue
 					}
-					anchoredPrev := ci == lastMatchedChunk+1
-					anchoredNext := false
-					if !anchoredPrev && ci+1 < len(orig.chunks) && i+1 < len(blocks) {
-						nextCh := orig.chunks[ci+1]
-						nextLen := nextCh.to - nextCh.from
-						if !nextCh.isEmptyPara && nextLen > 0 && i+1+nextLen <= len(blocks) &&
-							sameBlockSliceSemantics(blocks[i+1:i+1+nextLen], orig.doc.Blocks[nextCh.from:nextCh.to]) {
-							anchoredNext = true
+				} else {
+					if orig.doc.Blocks[ch.from].RawSpacer != blocks[i].RawSpacer {
+						continue
+					}
+					if !blocks[i].RawSpacer {
+						anchoredPrev := ci == lastMatchedChunk+1
+						anchoredNext := false
+						if !anchoredPrev && ci+1 < len(orig.chunks) && i+1 < len(blocks) {
+							nextCh := orig.chunks[ci+1]
+							nextLen := nextCh.to - nextCh.from
+							if !nextCh.isEmptyPara && nextLen > 0 && i+1+nextLen <= len(blocks) &&
+								sameBlockSliceSemantics(blocks[i+1:i+1+nextLen], orig.doc.Blocks[nextCh.from:nextCh.to]) {
+								anchoredNext = true
+							}
 						}
-					}
-					if !anchoredPrev && !anchoredNext {
-						continue
+						if !anchoredPrev && !anchoredNext {
+							continue
+						}
 					}
 				}
 			}
@@ -2787,6 +2820,14 @@ func ExportMarkdownParts(doc *document.Document) []MarkdownPart {
 	listCols := map[int]int{}
 	for i := 0; i < len(doc.Blocks); {
 		b := doc.Blocks[i]
+		if isPlainEmptyParagraph(b) {
+			clear(listCols)
+			clear(numberedSeq)
+			clear(numberedDelim)
+			top = append(top, MarkdownPart{Block: b.ID, Text: ""})
+			i++
+			continue
+		}
 		text, consumed, _ := renderSingleMarkdownItem(doc.Blocks, i, numberedSeq, listCols, numberedDelim)
 		top = append(top, MarkdownPart{Block: b.ID, Text: text})
 		i += consumed
@@ -2946,7 +2987,18 @@ func renderSingleMarkdownItem(blocks []*document.Block, i int, numberedSeq, list
 		summary := exportHTMLRunsWithComments(b.Runs, b.Comments, true)
 		text = open + "\n<summary>" + summary + "</summary>\n\n"
 		if len(body) > 0 {
-			text += renderMarkdownBlockList(body) + "\n"
+			allBodyEmpty := true
+			for _, cb := range body {
+				if !isPlainEmptyParagraph(cb) {
+					allBodyEmpty = false
+					break
+				}
+			}
+			if allBodyEmpty {
+				text += strings.Repeat("\n", len(body))
+			} else {
+				text += renderMarkdownBlockList(body) + "\n"
+			}
 		}
 		text += "</details>"
 	case "footnote":
@@ -4221,7 +4273,8 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 		}
 		gap := text[top.lastChildEnd:nextStart]
 		if nl, ok := countWhitespaceNewlines(gap); ok && nl >= 3 {
-			for k := 0; k < nl-2; k++ {
+			count := clampBlankCount(nl - 2)
+			for range count {
 				p := document.NewBlock("paragraph", "")
 				p.Indent = min(12, depth)
 				out = append(out, p)
@@ -4249,16 +4302,23 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 					}
 					t.Folded = !isOpen
 					t.Background = parseBlockBackground(node)
+					openEnd := -1
 					if spanStart != nil {
+						openEnd = trimmedSpanEnd(text, spanStart[b], spanEnd[b])
 						spanStart[t] = spanStart[b]
 						spanEnd[t] = -1
 					}
 					out = append(out, t)
-					open = append(open, openToggle{block: t, openB: b, lastChildEnd: -1})
+					open = append(open, openToggle{block: t, openB: b, lastChildEnd: openEnd})
 					continue
 				}
 			}
 			if detailsClose.MatchString(b.Text()) && len(open) > 0 {
+				if spanStart != nil {
+					if s, ok := spanStart[b]; ok && s >= 0 {
+						maybeInsertToggleBlanks(&open[len(open)-1], s, len(open))
+					}
+				}
 				top := open[len(open)-1]
 				open = open[:len(open)-1]
 				if spanEnd != nil {

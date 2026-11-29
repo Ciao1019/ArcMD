@@ -81,6 +81,7 @@ type htmlImporter struct {
 	title       string
 	classes     map[string]map[string]string
 	inTableCell bool
+	blankRun    int
 
 	blocks []*document.Block
 	// cur is the block text goes in, made on the first text.
@@ -523,6 +524,11 @@ func (h *htmlImporter) appendBlock(b *document.Block) {
 	if b == nil {
 		return
 	}
+	if isPlainEmptyParagraph(b) {
+		h.blankRun++
+	} else {
+		h.blankRun = 0
+	}
 	h.bindPendingIDs(b.ID)
 	h.blocks = append(h.blocks, b)
 }
@@ -902,6 +908,9 @@ func (h *htmlImporter) walk(n *html.Node, style document.Style) {
 					b.Indent = h.indent
 					if document.AllowsBlockBackground(b.Kind) {
 						b.Background = h.bg
+					}
+					if isPlainEmptyParagraph(b) && h.blankRun >= maxExplicitBlankLines {
+						return
 					}
 					h.appendBlock(b)
 					return

@@ -133,6 +133,22 @@ func exportFragmentPlainText(doc *document.Document) string {
 	return out.String()
 }
 
+func exportFragmentPlainBlocksForPaste(doc *document.Document) string {
+	if doc == nil {
+		return ""
+	}
+	var items []plainTextItem
+	collectPlainTextBlocks(doc.Blocks, &items)
+	var out strings.Builder
+	for i, it := range items {
+		if i > 0 {
+			out.WriteByte('\n')
+		}
+		out.WriteString(it.text)
+	}
+	return out.String()
+}
+
 func collectPlainTextBlocks(blocks []*document.Block, out *[]plainTextItem) {
 	for _, b := range blocks {
 		if b == nil || b.Kind == "rule" || isAtomicVisualBlock(b) {
@@ -204,11 +220,7 @@ func inlineLiteralRuns(b *document.Block, from, to int) bool {
 }
 
 func plainFragmentText(doc *document.Document) string {
-	parts := make([]string, 0, len(doc.Blocks))
-	for _, b := range doc.Blocks {
-		parts = append(parts, runsPlainText(b.Runs))
-	}
-	return strings.Join(parts, "\n\n")
+	return exportFragmentPlainText(doc)
 }
 
 func exportCellRangePlainText(table *document.Block, cr document.CellRange) string {
@@ -261,12 +273,17 @@ func (e *Editor) pastePlainSelection(read func() string) {
 	if hasFragment {
 		if data, err := e.services.ReadClipboardData(fragmentFormat).Read(fragmentFormat); err == nil && len(data) > 0 && len(data) < 16<<20 {
 			if doc, err := document.Decode(string(data)); err == nil {
-				plain := exportFragmentPlainText(doc)
-				if len(doc.Blocks) == 1 && !isAtomicVisualBlock(doc.Blocks[0]) && literalBlock(doc.Blocks[0].Kind) {
-					plain = strings.ReplaceAll(doc.VisiblePlainText(), "\u2028", "\n")
-				}
 				e.UnmarkText()
 				e.clearBlocks()
+				targetKind := e.Engine.LeafAt(min(e.Anchor, e.Caret)).Block.Kind
+				var plain string
+				if len(doc.Blocks) == 1 && !isAtomicVisualBlock(doc.Blocks[0]) && literalBlock(doc.Blocks[0].Kind) {
+					plain = strings.ReplaceAll(doc.VisiblePlainText(), "\u2028", "\n")
+				} else if literalBlock(targetKind) || targetKind == "cell" {
+					plain = exportFragmentPlainText(doc)
+				} else {
+					plain = exportFragmentPlainBlocksForPaste(doc)
+				}
 				e.Buffer.ReplaceText(nil, plain)
 				return
 			}
