@@ -367,6 +367,9 @@ func (e *Engine) replace(a, z int, text string) {
 			blocks := make([]*Block, 0, len(split))
 			for i, lineRuns := range split {
 				block := first.Block.Clone()
+				if i > 0 || runsHasText(lineRuns) {
+					block.RawSpacer = false
+				}
 				if i > 0 {
 					block.ID = NewID()
 					block.Checked = false
@@ -391,6 +394,9 @@ func (e *Engine) replace(a, z int, text string) {
 				*parent = append(append(append([]*Block(nil), (*parent)[:index]...), blocks...), (*parent)[index+1:]...)
 			}
 		}
+	}
+	if !splitBlocks && runsHasText(runs) {
+		first.Block.RawSpacer = false
 	}
 	caret := a + Len(normText)
 	e.Anchor, e.Caret = caret, caret
@@ -781,6 +787,7 @@ func (e *Engine) Fragment() *Document {
 		b := leaf.Block.Clone()
 		b.Runs = SliceRuns(b.Runs, max(0, a-leaf.Start), min(z, leaf.End)-leaf.Start)
 		b.Comments = SliceComments(leaf.Block.Comments, max(0, a-leaf.Start), min(z, leaf.End)-leaf.Start)
+		b.RawSpacer = false
 		if b.Kind == "cell" || a > leaf.Start || z < leaf.End {
 			b.Kind = "paragraph"
 			b.Level, b.NoteLabel, b.ImageWidth, b.ImageHeight, b.URL = 0, "", 0, 0, ""

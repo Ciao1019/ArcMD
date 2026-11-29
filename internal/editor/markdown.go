@@ -604,6 +604,9 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 				fromIdx := len(outBlocks)
 				outBlocks = append(outBlocks, blocks[i:j+1]...)
 				toIdx := len(outBlocks)
+				if toIdx-fromIdx == 1 && isPlainEmptyParagraph(outBlocks[fromIdx]) {
+					outBlocks[fromIdx].RawSpacer = true
+				}
 				chunks = append(chunks, importedChunk{from: fromIdx, to: toIdx, raw: raw, sepBefore: sepBefore})
 				prevEnd = s + len(raw)
 				prevChunkEndOut = toIdx
@@ -2649,14 +2652,18 @@ func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets
 				continue
 			}
 			// A plain empty paragraph only matches an original chunk (such as
-			// a standalone <br> or imported blank line) when anchored to its
-			// immediate predecessor or successor chunk, preventing newly typed
-			// blank lines from stealing a distant <br> chunk.
+			// a standalone <br> or imported blank line) when provenance agrees
+			// and it is anchored to its immediate predecessor or successor
+			// chunk, preventing newly typed blank lines from stealing or
+			// reordering a <br> chunk.
 			if plainEmpty {
 				if ci <= lastMatchedChunk {
 					continue
 				}
 				if !ch.isEmptyPara {
+					if orig.doc.Blocks[ch.from].RawSpacer && !blocks[i].RawSpacer {
+						continue
+					}
 					anchoredPrev := ci == lastMatchedChunk+1
 					anchoredNext := false
 					if !anchoredPrev && ci+1 < len(orig.chunks) && i+1 < len(blocks) {

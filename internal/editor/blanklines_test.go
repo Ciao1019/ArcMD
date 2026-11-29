@@ -222,6 +222,58 @@ func TestBlankLinesPartialEditDeleteInsertAndStandaloneBr(t *testing.T) {
 	if got := ExportMarkdown(insBeforeBr); got != wantInsBeforeBr {
 		t.Fatalf("inserting blank before <br>:\n got: %q\nwant: %q", got, wantInsBeforeBr)
 	}
+
+	// 4. Inserting a new blank paragraph immediately before, after, or on both sides of
+	// a standalone <br> preserves the exact relative order between blank lines and <br>.
+	brDocSrc := "Setext Heading\n==============\n\n保留 _斜体_\n\n<br>\n\n尾段\n"
+	brDoc := ImportMarkdown(brDocSrc)
+	// Insert immediately BEFORE <br> (e.g. pressing Enter at end of "保留 _斜体_").
+	beforeBr := brDoc.Clone()
+	beforeBr.Blocks = []*document.Block{beforeBr.Blocks[0], beforeBr.Blocks[1], document.NewBlock("paragraph", ""), beforeBr.Blocks[2], beforeBr.Blocks[3]}
+	wantBeforeBr := "Setext Heading\n==============\n\n保留 _斜体_\n\n\n<br>\n\n尾段\n"
+	if got := ExportMarkdown(beforeBr); got != wantBeforeBr {
+		t.Fatalf("inserting blank immediately before <br>:\n got: %q\nwant: %q", got, wantBeforeBr)
+	}
+	// Insert immediately AFTER <br> (e.g. pressing Enter on the <br> spacer line).
+	afterBr := brDoc.Clone()
+	afterBr.Blocks = []*document.Block{afterBr.Blocks[0], afterBr.Blocks[1], afterBr.Blocks[2], document.NewBlock("paragraph", ""), afterBr.Blocks[3]}
+	wantAfterBr := "Setext Heading\n==============\n\n保留 _斜体_\n\n<br>\n\n\n尾段\n"
+	if got := ExportMarkdown(afterBr); got != wantAfterBr {
+		t.Fatalf("inserting blank immediately after <br>:\n got: %q\nwant: %q", got, wantAfterBr)
+	}
+	// Insert on BOTH sides of <br> interactively via Engine.Enter.
+	brEd, brTT := newTester(brDocSrc)
+	focus(brEd, brTT)
+	paraLeaf := brEd.Doc.Leaves()[1]
+	brEd.SetSelection(paraLeaf.End, paraLeaf.End)
+	brTT.Key(0, ui.KeyEnter) // inserts blank line BEFORE <br>
+	brTT.Frame()
+	if got := ExportMarkdown(brEd.Doc); got != wantBeforeBr {
+		t.Fatalf("interactive Enter before <br>:\n got: %q\nwant: %q", got, wantBeforeBr)
+	}
+	brLeaf := brEd.Doc.Leaves()[3] // the original <br> block, now at index 3
+	brEd.SetSelection(brLeaf.Start, brLeaf.Start)
+	brTT.Key(0, ui.KeyEnter) // inserts blank line AFTER <br>
+	brTT.Frame()
+	wantBothBr := "Setext Heading\n==============\n\n保留 _斜体_\n\n\n<br>\n\n\n尾段\n"
+	if got := ExportMarkdown(brEd.Doc); got != wantBothBr {
+		t.Fatalf("interactive Enter before and after <br>:\n got: %q\nwant: %q", got, wantBothBr)
+	}
+	// Deleting <br> and undoing must restore <br> provenance verbatim.
+	brEd2, brTT2 := newTester(brDocSrc)
+	focus(brEd2, brTT2)
+	origBrLeaf := brEd2.Doc.Leaves()[2]
+	brEd2.SetSelection(origBrLeaf.Start, origBrLeaf.Start)
+	brTT2.Key(0, ui.KeyBackspace)
+	brTT2.Frame()
+	if got := ExportMarkdown(brEd2.Doc); got != "Setext Heading\n==============\n\n保留 _斜体_\n\n尾段\n" {
+		t.Fatalf("after deleting <br>:\n got: %q", got)
+	}
+	brEd2.Engine.Undo()
+	brEd2.sync()
+	if got := ExportMarkdown(brEd2.Doc); got != brDocSrc {
+		t.Fatalf("after undoing <br> delete:\n got: %q\nwant: %q", got, brDocSrc)
+	}
 }
 
 func TestBlankLinesSafetyBoundariesAndContainers(t *testing.T) {
