@@ -221,12 +221,8 @@ func (e *Editor) paintInlineTexBackgrounds(p *ui.Painter, bounds ui.Rect, r row)
 	}
 }
 
-// paintMath draws a math block's formula and unified editing card, reporting
-// whether it stands for the block's TeX (which then is not drawn).
-func (e *Editor) paintMath(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) bool {
-	if r.leaf.Block.Kind != "math" {
-		return false
-	}
+// paintMath draws the formula preview and its editing card, when shown.
+func (e *Editor) paintMath(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) {
 	dx, dy := e.visualOffset(r)
 	x, y := bounds.X+r.rect.X+dx, bounds.Y+r.rect.Y+dy
 
@@ -261,7 +257,7 @@ func (e *Editor) paintMath(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) bo
 	if r.mathError != nil {
 		ew, _ := r.mathError.Size()
 		p.TextLayout(r.mathError, x+(r.rect.W-ew)/2, y+r.mathTop, t.Danger)
-		return false
+		return
 	}
 	if r.math == nil {
 		if !e.printing {
@@ -269,14 +265,13 @@ func (e *Editor) paintMath(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) bo
 			hw, hh := hint.Size()
 			p.TextLayout(hint, x+(r.rect.W-hw)/2, y+r.mathTop+(26-hh)/2, e.page.Placeholder)
 		}
-		return r.mathHidden
+		return
 	}
 	box, scale := r.math, r.mathScale
 	w := box.W * scale
 	fx := x + (r.rect.W-w)/2
 	fy := y + r.mathTop
 	e.paintFormulaScaled(p, *box, fx, fy+box.Ascent*scale, scale, t)
-	return r.mathHidden
 }
 
 func (e *Editor) paintFormula(p *ui.Painter, box tex.Box, x, y float32, t *ui.Theme) {

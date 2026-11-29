@@ -54,6 +54,55 @@ func TestInlineMathUTF16EditingAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestInlineMathSourceDragSelection(t *testing.T) {
+	const formula = `\frac{x^2}{2}`
+	e, tt := newTester("😀 before $" + formula + "$ after.\n\nAnother paragraph.")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	r := e.rows[0]
+	o := r.layout.objects[0]
+	bounds, _ := tt.Find("文档")
+	tt.ClickAt(bounds.X+r.x+o.rect.X+o.rect.W/2, bounds.Y+r.y+o.rect.Y+o.rect.H/2)
+	if e.inlinePopLayout == nil {
+		t.Fatal("source popover did not open")
+	}
+	start := e.inlinePopStart
+	x, y := bounds.X+e.inlinePopTextX, bounds.Y+e.inlinePopRect.Y+e.inlinePopRect.H/2
+	point := func(i int) float32 { return x + e.inlinePopLayout.Caret(i).X }
+	a, z := point(6), point(9)
+	tt.Press(a, y)
+	tt.Move(z, y)
+	tt.Release(z, y)
+	if got := e.Selection().Range; got.Start != start+6 || got.End != start+9 {
+		t.Fatalf("wrong source selection: %+v", got)
+	}
+	tt.Key(ui.Cmd, ui.KeyC)
+	if got := tt.Clipboard(); got != "x^2" {
+		t.Fatalf("copied %q, want x^2", got)
+	}
+
+	// A reverse drag beyond the popover stays in the TeX rather than
+	// selecting the paragraph behind it or including the opening dollar.
+	tt.Press(z, y)
+	tt.Move(x-30, y+40)
+	tt.Release(x-30, y+40)
+	if e.Anchor != start+9 || e.Caret != start || e.inlinePopLayout == nil {
+		t.Fatalf("reverse drag left the TeX source: anchor %d, caret %d", e.Anchor, e.Caret)
+	}
+
+	tt.Advance(600 * time.Millisecond)
+	tt.ClickAtWith(ui.Shift, point(len(formula)), y)
+	if e.Anchor != start+9 || e.Caret != start+len(formula) {
+		t.Fatalf("Shift-click did not extend the TeX selection: anchor %d, caret %d", e.Anchor, e.Caret)
+	}
+
+	tt.Advance(600 * time.Millisecond)
+	tt.ClickAt(a, y)
+	tt.ClickAt(a, y)
+	if got := e.Selection().Range; got.Start != start || got.End != start+len(formula) {
+		t.Fatalf("double-click should select the TeX token without delimiters: %+v", got)
+	}
+}
+
 func TestInlineMathDigitStartAndAdjacentLiteralDollarRoundTrip(t *testing.T) {
 	// Issue #91: digit-starting inline formulas ($1$, $0$, $1 \le i \le n$)
 	// followed by $a_i$, plus adjacent escaped/code '$' and spaced \(...\)/$$...$$.

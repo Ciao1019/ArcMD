@@ -353,7 +353,6 @@ type Editor struct {
 	inlinePopRect   ui.Rect
 	inlinePopLayout *ui.TextLayout
 	inlinePopTextX  float32
-	inlinePopTextY  float32
 	inlinePopStart  int
 	inlinePopLen    int
 	smartBack       smartRollback
@@ -2214,6 +2213,10 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					e.paintInlineTexBackgrounds(p, shiftedBounds, r)
 				}
 				e.paintKeycaps(p, shiftedBounds, r)
+				if r.leaf.Block.Kind == "math" && !r.mathHidden {
+					// The source well is a background, below the selection and TeX.
+					e.paintMath(p, bounds, r, t)
+				}
 				if (e.focused || e.ctxMenuOpen) && len(e.blocks.ids) == 0 && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID {
 					if r.mathHidden && r.math != nil {
 						w, h := r.math.W*r.mathScale, (r.math.Ascent+r.math.Descent)*r.mathScale
@@ -2231,7 +2234,8 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 						}
 					}
 				}
-				if e.paintMath(p, bounds, r, t) {
+				if r.mathHidden {
+					e.paintMath(p, bounds, r, t)
 					return
 				}
 				if e.paintMermaid(p, bounds, r, t) {

@@ -13,7 +13,7 @@ import (
 
 func TestMathSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render formulas")
-	for _, name := range []string{"reading", "editing", "editing-dark", "editing-narrow", "error", "empty", "accents", "fractions"} {
+	for _, name := range []string{"reading", "editing", "editing-selection", "editing-dark", "editing-narrow", "error", "empty", "accents", "fractions"} {
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
 			source := `\int_0^\infty x^2 e^{-x} dx = 2`
@@ -53,7 +53,11 @@ func TestMathSnapshot(t *testing.T) {
 				focusDocument(a, tt)
 				for _, leaf := range a.doc.ed.Doc.Leaves() {
 					if leaf.Block.Kind == "math" {
-						a.doc.ed.SetSelection(leaf.End, leaf.End)
+						if name == "editing-selection" {
+							a.doc.ed.SetSelection(leaf.Start, leaf.Start+len(`\int_0^\infty`))
+						} else {
+							a.doc.ed.SetSelection(leaf.End, leaf.End)
+						}
 						break
 					}
 				}

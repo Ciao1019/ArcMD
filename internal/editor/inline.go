@@ -922,7 +922,6 @@ func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.The
 		srcLen := document.Len(o.source)
 		e.inlinePopRect = ui.Rect{X: pop.X - bounds.X, Y: pop.Y - bounds.Y, W: pop.W, H: pop.H}
 		e.inlinePopTextX = textX - bounds.X
-		e.inlinePopTextY = textY - bounds.Y
 		e.inlinePopLayout = srcLayout
 		e.inlinePopStart = srcStart
 		e.inlinePopLen = srcLen
@@ -952,16 +951,9 @@ func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.The
 	return ui.Rect{}, false
 }
 
-func (e *Editor) clickInlineMathPopover(x, y float32) bool {
-	pop := e.inlinePopRect
-	if e.inlinePopLayout == nil || pop.W <= 0 || x < pop.X || x > pop.X+pop.W || y < pop.Y || y > pop.Y+pop.H {
-		return false
-	}
-	idx := e.inlinePopLayout.IndexAt(ui.Point{X: x - e.inlinePopTextX, Y: y - e.inlinePopTextY})
-	pos := e.inlinePopStart + max(0, min(e.inlinePopLen, idx))
-	e.SetSelection(pos, pos)
-	e.reveal = false
-	return true
+func (e *Editor) inlineMathSourceIndex(x float32) int {
+	idx := e.inlinePopLayout.IndexAt(ui.Point{X: x - e.inlinePopTextX})
+	return e.inlinePopStart + max(0, min(e.inlinePopLen, idx))
 }
 
 func (e *Editor) exitInlineMath() bool {

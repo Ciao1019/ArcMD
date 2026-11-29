@@ -758,7 +758,8 @@ func (e *Editor) copyBlockContent(id string) {
 // link, then the block's other actions.
 func (e *Editor) selectionBar(c *ui.Context, surface ui.Element) {
 	sel := e.Selection().Range
-	if !e.focused || sel.Start == sel.End || e.dragging || e.slashOpen || e.mark != nil || e.menuOpen || e.linkOpen || e.ctxMenuOpen || !e.canInlineFormat() {
+	// TeX source has no rich-text marks, and the bar can cover its popover.
+	if !e.focused || sel.Start == sel.End || e.dragging || e.inlineEditing != "" || e.slashOpen || e.mark != nil || e.menuOpen || e.linkOpen || e.ctxMenuOpen || !e.canInlineFormat() {
 		e.annotatePanel = false
 		return
 	}

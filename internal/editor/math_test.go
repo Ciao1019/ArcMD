@@ -67,6 +67,38 @@ func TestMathReadingAndEditing(t *testing.T) {
 	}
 }
 
+func TestDisplayMathSourceDragSelection(t *testing.T) {
+	e, tt := newTester("Before\n\n" + integralMarkdown + "\n\nAfter")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	bounds, _ := tt.Find("文档")
+	r := e.rows[1]
+	tt.ClickAt(bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8)
+	r = e.rows[1]
+	if r.mathHidden || r.mathPanel == 0 {
+		t.Fatal("source did not open")
+	}
+	const selected = "x^2"
+	start := strings.Index(integralSource, selected)
+	end := start + len(selected)
+	a, z := r.layout.Caret(start), r.layout.Caret(end)
+	x, y := bounds.X+r.x, bounds.Y+r.y
+	sampleX, sampleY := int(x+(a.X+z.X)/2), int(y+a.Y+a.H-2)
+	before := tt.Image().RGBAAt(sampleX, sampleY)
+	tt.Press(x+a.X, y+a.Y+a.H/2)
+	tt.Move(x+z.X, y+z.Y+z.H/2)
+	tt.Release(x+z.X, y+z.Y+z.H/2)
+	if got := e.Selection().Range; got.Start != r.leaf.Start+start || got.End != r.leaf.Start+end {
+		t.Fatalf("wrong source selection: %+v", got)
+	}
+	if after := tt.Image().RGBAAt(sampleX, sampleY); after == before {
+		t.Fatal("source selection is not visible above the editing card")
+	}
+	tt.Key(ui.Cmd, ui.KeyC)
+	if got := tt.Clipboard(); got != selected {
+		t.Fatalf("copied %q, want %q", got, selected)
+	}
+}
+
 func TestSubstackMathEditingAndRoundTrip(t *testing.T) {
 	const source = `r(x)=\prod_{\substack{p\le A\\ p\text{ 为素数}\\p\mid x}}p,`
 	const md = "Before $" + source + "$ after.\n\n$$\n" + source + "\n$$"
