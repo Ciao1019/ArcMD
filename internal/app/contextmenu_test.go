@@ -471,3 +471,75 @@ func TestPlatformRevealLabelAndEnglishTitleCase(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyLanguageSyncsMyGoLocale(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLanguage("zh-Hans") })
+
+	for _, tc := range []struct {
+		name       string
+		prefLang   string
+		preferred  []string
+		wantI18n   string
+		wantLocale string
+	}{
+		{
+			name:       "explicit zh overrides stale locale before window exists",
+			prefLang:   "zh-Hans",
+			preferred:  []string{"en-US"},
+			wantI18n:   "zh-Hans",
+			wantLocale: "zh-Hans",
+		},
+		{
+			name:       "explicit en sets en locale",
+			prefLang:   "en",
+			preferred:  []string{"zh-Hans-CN"},
+			wantI18n:   "en",
+			wantLocale: "en",
+		},
+		{
+			name:       "follow system on Chinese OS clears saved override",
+			prefLang:   "",
+			preferred:  []string{"zh-Hans-CN", "en-US"},
+			wantI18n:   "zh-Hans",
+			wantLocale: "",
+		},
+		{
+			name:       "follow system on English OS clears saved override",
+			prefLang:   "",
+			preferred:  []string{"en-US"},
+			wantI18n:   "en",
+			wantLocale: "",
+		},
+		{
+			name:       "follow system on unsupported OS keeps MyGo aligned with English fallback",
+			prefLang:   "",
+			preferred:  []string{"ja-JP"},
+			wantI18n:   "en",
+			wantLocale: "en",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _ := newTestApp(t)
+			var gotLocale string
+			called := false
+			a.setLocale = func(tag string) {
+				called = true
+				gotLocale = tag
+			}
+			a.prefs.Language = tc.prefLang
+			a.systemLanguages = tc.preferred
+			a.systemLanguage = i18n.Pick(tc.preferred)
+			a.applyLanguage()
+
+			if !called {
+				t.Fatal("applyLanguage did not call setLocale when wired")
+			}
+			if got := i18n.Language(); got != tc.wantI18n {
+				t.Fatalf("i18n.Language() = %q; want %q", got, tc.wantI18n)
+			}
+			if gotLocale != tc.wantLocale {
+				t.Fatalf("setLocale called with %q; want %q", gotLocale, tc.wantLocale)
+			}
+		})
+	}
+}
