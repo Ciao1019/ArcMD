@@ -49,8 +49,8 @@ func TestHTMLPageStylesCodeAndDiagrams(t *testing.T) {
 		`<pre><code class="language-go"><span class="arcmd-tok-keyword">func</span></code></pre>`)
 	for _, want := range []string{
 		"<title>Title</title>",
-		".arcmd-tok-keyword { color: #b2565c; }",
-		".arcmd-tok-keyword { color: #e8838a; }",
+		".arcmd-tok-keyword { color: #cf222e; }",
+		".arcmd-tok-keyword { color: #ff7b72; }",
 		"figure.arcmd-mermaid svg { max-width: 100%; height: auto; }",
 		"figure.arcmd-mermaid .arcmd-diagram-dark { display: none; }",
 		"figure.arcmd-mermaid .arcmd-diagram-light { display: none; }",

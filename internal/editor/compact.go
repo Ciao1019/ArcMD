@@ -21,9 +21,17 @@ func (e *Editor) applyCodeCompact(r *row, top, bottom, gap, contentH float32) fl
 	r.codeViewH = contentH
 	r.codeCompact = false
 	r.codeExpandable = false
+	r.codeFolded = false
+	if e.isCodeFolded(b) {
+		r.codeFolded = true
+		r.codeViewH = 0
+		total = codeFoldedCardHeight(e.zoomFactor()) + gap
+		r.rect.H = total
+		return total
+	}
 	if e.isCodeCompactEligible(b) && contentH > e.codeMaxHeight {
 		r.codeExpandable = true
-		const footerExtra = float32(20)
+		footerExtra := 28 * e.zoomFactor()
 		if !e.codeExpanded[b.ID] {
 			r.codeCompact = true
 			r.codeViewH = e.codeMaxHeight
@@ -93,7 +101,7 @@ func (e *Editor) IsImageCompact(id string) bool {
 }
 
 func (e *Editor) codeVScrollFor(r row) (barBox, clipBox ui.Rect, viewH, contentH, scrollY float32, compact bool) {
-	if !r.codeCompact || r.layout == nil || r.leaf.Block == nil || e.printing {
+	if r.codeFolded || !r.codeCompact || r.layout == nil || r.leaf.Block == nil || e.printing {
 		return ui.Rect{}, ui.Rect{}, 0, 0, 0, false
 	}
 	viewH = r.codeViewH
@@ -105,8 +113,9 @@ func (e *Editor) codeVScrollFor(r row) (barBox, clipBox ui.Rect, viewH, contentH
 	if e.codeScrollY != nil {
 		scrollY = min(max(0, e.codeScrollY[r.leaf.Block.ID]), maxScroll)
 	}
+	z := e.zoomFactor()
 	barBox = ui.Rect{X: r.rect.X + r.rect.W - 14, Y: r.y, W: 14, H: max(20, viewH)}
-	clipBox = ui.Rect{X: r.rect.X, Y: r.y - 2, W: r.rect.W, H: viewH + 4}
+	clipBox = ui.Rect{X: r.rect.X, Y: r.y - 2, W: r.rect.W, H: viewH + 14*z}
 	return barBox, clipBox, viewH, contentH, scrollY, true
 }
 
@@ -347,25 +356,47 @@ func intersectRect(a, b ui.Rect) ui.Rect {
 }
 
 func (e *Editor) hasCodeExpandButton(d decoration) bool {
-	if d.id == "" {
+	if d.id == "" || d.codeFolded {
 		return false
 	}
 	idx, ok := e.rowIDs[d.id]
 	if !ok {
 		return false
 	}
-	return e.indexedRow(idx).codeExpandable && e.codeExpandRect(d).W > 0
+	r := e.indexedRow(idx)
+	return !r.codeFolded && r.codeExpandable && e.codeExpandRect(d).W > 0
 }
 
 func (e *Editor) codeExpandRect(d decoration) ui.Rect {
-	w := min(d.rect.W-24, float32(188))
-	if idx, ok := e.rowIDs[d.id]; ok && !e.indexedRow(idx).codeCompact {
-		w = min(d.rect.W-24, float32(116))
-	}
-	if w < 64 {
+	if d.codeFolded {
 		return ui.Rect{}
 	}
-	return ui.Rect{X: d.rect.X + (d.rect.W-w)/2, Y: d.rect.Y + d.rect.H - 28, W: w, H: 22}
+	z := codeDecZoom(d)
+	compact := d.codeCompact
+	lines := max(1, d.codeLineCount)
+	if idx, ok := e.rowIDs[d.id]; ok {
+		r := e.indexedRow(idx)
+		compact = r.codeCompact
+		if r.leaf.Block != nil {
+			lines = codeLineCount(r.leaf.Block.Text())
+		}
+	}
+	label := i18n.T("收起高度")
+	if compact {
+		label = fmt.Sprintf(i18n.T("展开全部 (%d 行)"), lines)
+	}
+	tw, _ := measureCodeUILabel(label, 11.5*z, 500)
+	w := min(d.rect.W-24*z, max(96*z, tw+12.5*z+4*z+24*z))
+	if w < 64*z {
+		return ui.Rect{}
+	}
+	h := 24 * z
+	return ui.Rect{
+		X: d.rect.X + (d.rect.W-w)/2,
+		Y: d.rect.Y + d.rect.H - 8*z - h,
+		W: w,
+		H: h,
+	}
 }
 
 func codeLineCount(text string) int {
@@ -387,7 +418,7 @@ func paintBottomFade(p *ui.Painter, rect ui.Rect, base ui.Color, maxAlpha float3
 }
 
 func (e *Editor) paintCodeCompactChrome(p *ui.Painter, bounds ui.Rect, d decoration, t *ui.Theme) {
-	if e.printing || d.id == "" {
+	if e.printing || d.id == "" || d.codeFolded {
 		return
 	}
 	idx, ok := e.rowIDs[d.id]
@@ -395,23 +426,33 @@ func (e *Editor) paintCodeCompactChrome(p *ui.Painter, bounds ui.Rect, d decorat
 		return
 	}
 	r := *e.indexedRow(idx)
-	if !r.codeExpandable {
+	if r.codeFolded || !r.codeExpandable {
 		return
 	}
-	ddy := e.ownerVisualDY(d.ownerID)
+	z := codeDecZoom(d)
+	ddx, ddy := e.decorationOffset(d)
+	cc := e.page.CodeCard
 	barBox, _, viewH, contentH, scrollY, compact := e.codeVScrollFor(r)
 	if compact {
 		if scrollY < contentH-viewH-1 {
-			fadeH := min(float32(32), viewH)
+			fadeTop := min(26*z, viewH)
+			fadeX := bounds.X + d.rect.X + ddx + 1
+			fadeW := max(0, d.rect.W-2)
 			paintBottomFade(p, ui.Rect{
-				X: bounds.X + d.rect.X + 1,
-				Y: bounds.Y + r.y + viewH - fadeH + ddy,
-				W: max(0, d.rect.W-2),
-				H: fadeH,
-			}, e.page.CodeFill, 0.92)
+				X: fadeX,
+				Y: bounds.Y + r.y + viewH - fadeTop + ddy,
+				W: fadeW,
+				H: fadeTop + 14*z,
+			}, e.page.CodeFill, 1.0)
+			p.Fill(ui.Rect{
+				X: fadeX,
+				Y: bounds.Y + r.y + viewH + 12*z + ddy,
+				W: fadeW,
+				H: 6 * z,
+			}, e.page.CodeFill, 0)
 		}
 		if e.hovered(d.rect, 0) || e.codeVBarDrag == d.id || scrollY > 0 {
-			barBox.X += bounds.X
+			barBox.X += bounds.X + ddx
 			barBox.Y += bounds.Y + ddy
 			p.Scrollbar(ui.Scrollbar{Box: barBox, Horizontal: false, View: viewH, Content: contentH, Offset: scrollY}, ui.ScrollbarState{Dragging: e.codeVBarDrag == d.id})
 		}
@@ -421,31 +462,28 @@ func (e *Editor) paintCodeCompactChrome(p *ui.Painter, bounds ui.Rect, d decorat
 	if btn.W <= 0 {
 		return
 	}
-	label := i18n.T("收起代码")
+	label := i18n.T("收起高度")
+	icon := iconMapCollapse
 	if compact {
-		label = fmt.Sprintf(i18n.T("展开完整代码（共 %d 行）"), codeLineCount(r.leaf.Block.Text()))
-	}
-	span := ui.Span{Text: label, Size: 12, Color: e.page.Caption}
-	tw, th := p.MeasureText(0, span)
-	pillW := min(d.rect.W-24, max(tw+24, float32(84)))
-	localPill := ui.Rect{
-		X: d.rect.X + (d.rect.W-pillW)/2,
-		Y: btn.Y,
-		W: pillW,
-		H: btn.H,
+		label = fmt.Sprintf(i18n.T("展开全部 (%d 行)"), codeLineCount(r.leaf.Block.Text()))
+		icon = iconMapExpand
 	}
 	pill := ui.Rect{
-		X: bounds.X + localPill.X,
-		Y: bounds.Y + localPill.Y + ddy,
-		W: localPill.W,
-		H: localPill.H,
+		X: bounds.X + btn.X + ddx,
+		Y: bounds.Y + btn.Y + ddy,
+		W: btn.W,
+		H: btn.H,
 	}
-	fill := e.page.Popover.Alpha(0.92)
-	if e.hovered(localPill, 0) || e.hovered(btn, 0) {
-		fill = e.page.Hover
-		span.Color = t.Text
+	fill := cc.HeaderFill
+	border := e.page.CodeBorder
+	ink := cc.HeaderInk
+	if e.hovered(btn, 0) {
+		fill = cc.PillHover
+		border = cc.BorderHover
 	}
-	p.Fill(pill, fill, 11)
-	p.Stroke(pill, e.page.CodeBorder, 11, 1)
-	p.RichText(pill.X+(pill.W-min(tw, pill.W-12))/2, pill.Y+(pill.H-th)/2, max(1, pill.W-12), span)
+	rad := pill.H / 2
+	p.Fill(pill, fill, rad)
+	p.Stroke(pill, border, rad, 1)
+	e.paintCodeHeaderActionContent(p, pill, icon, label, ink, z)
+	_ = t
 }

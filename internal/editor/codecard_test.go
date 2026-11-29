@@ -1,0 +1,335 @@
+package editor
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Ciao1019/ArcMD/internal/pdf"
+	"github.com/egoist/mygo/ui"
+)
+
+func findCodeDecoration(t *testing.T, e *Editor, id string) decoration {
+	t.Helper()
+	for i := range e.decorations {
+		d := *e.indexedDecoration(i)
+		if d.kind == "code" && (id == "" || d.id == id) {
+			return d
+		}
+	}
+	t.Fatalf("missing code decoration for id=%q", id)
+	return decoration{}
+}
+
+func doubleClickAt(tt *ui.Tester, x, y float32) {
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
+}
+
+func TestCodeCardFoldChevronPreviewBadgeAndHeaderDoubleClick(t *testing.T) {
+	md := "# Title\n\n```go\npackage main\n\nfunc greet() string {\n\treturn \"hello\"\n}\n```\n\nSibling paragraph stays visible."
+	e, tt := newTester(md)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+
+	bounds, _ := tt.Find("文档")
+	codeBlock := e.Doc.Blocks[1]
+	siblingBlock := e.Doc.Blocks[2]
+
+	unfoldedDec := findCodeDecoration(t, e, codeBlock.ID)
+	unfoldedH := unfoldedDec.rect.H
+	if unfoldedH <= 100 {
+		t.Fatalf("expected multi-line unfolded card height > 100, got %v", unfoldedH)
+	}
+
+	// 1. Click fold chevron -> folds card to 68px without hiding sibling paragraph.
+	fb := codeFoldButton(unfoldedDec)
+	tt.ClickAt(bounds.X+fb.X+fb.W/2, bounds.Y+fb.Y+fb.H/2)
+	tt.Frame()
+
+	if !e.IsCodeFolded(codeBlock.ID) || !codeBlock.Folded {
+		t.Fatal("expected code block to be folded after clicking fold chevron")
+	}
+	if _, hidden := e.Doc.HiddenBlocks()[siblingBlock.ID]; hidden {
+		t.Fatal("folding a code block must never hide sibling blocks")
+	}
+	if _, ok := e.rowIDs[siblingBlock.ID]; !ok {
+		t.Fatal("sibling paragraph row disappeared when code block folded")
+	}
+	foldedDec := findCodeDecoration(t, e, codeBlock.ID)
+	if math.Abs(float64(foldedDec.rect.H-68)) > 0.5 {
+		t.Fatalf("expected folded card height 68, got %v", foldedDec.rect.H)
+	}
+	badge := codeFoldedBadgeRect(foldedDec)
+	if badge.W <= 0 {
+		t.Fatal("expected folded line-count badge rect to be visible")
+	}
+
+	// 2. Click folded 1-line preview strip -> unfolds card.
+	preview := codeFoldedPreviewRect(foldedDec)
+	tt.ClickAt(bounds.X+preview.X+preview.W/2, bounds.Y+preview.Y+preview.H/2)
+	tt.Frame()
+	if e.IsCodeFolded(codeBlock.ID) {
+		t.Fatal("expected clicking folded preview strip to unfold code block")
+	}
+	if gotH := findCodeDecoration(t, e, codeBlock.ID).rect.H; math.Abs(float64(gotH-unfoldedH)) > 0.5 {
+		t.Fatalf("expected unfolded height %v, got %v", unfoldedH, gotH)
+	}
+
+	// 3. Double-click empty header space -> folds, and double-click again -> unfolds!
+	curDec := findCodeDecoration(t, e, codeBlock.ID)
+	lb := languageButton(curDec)
+	cb := copyButton(curDec)
+	emptyHeaderX := (lb.X + lb.W + cb.X) / 2
+	emptyHeaderY := curDec.rect.Y + 18
+
+	doubleClickAt(tt, bounds.X+emptyHeaderX, bounds.Y+emptyHeaderY)
+	tt.Frame()
+	if !e.IsCodeFolded(codeBlock.ID) {
+		t.Fatal("expected double-clicking empty header space to fold code block")
+	}
+
+	foldedDec = findCodeDecoration(t, e, codeBlock.ID)
+	badge = codeFoldedBadgeRect(foldedDec)
+	emptyFoldedX := (lb.X + lb.W + badge.X) / 2
+	doubleClickAt(tt, bounds.X+emptyFoldedX, bounds.Y+foldedDec.rect.Y+18)
+	tt.Frame()
+	if e.IsCodeFolded(codeBlock.ID) {
+		t.Fatal("expected double-clicking empty header space on folded card to unfold")
+	}
+
+	// 4. Fold again, then click the "N 行" badge -> unfolds.
+	e.ToggleCodeFold(codeBlock.ID)
+	tt.Frame()
+	foldedDec = findCodeDecoration(t, e, codeBlock.ID)
+	badge = codeFoldedBadgeRect(foldedDec)
+	tt.ClickAt(bounds.X+badge.X+badge.W/2, bounds.Y+badge.Y+badge.H/2)
+	tt.Frame()
+	if e.IsCodeFolded(codeBlock.ID) {
+		t.Fatal("expected clicking folded line-count badge to unfold")
+	}
+}
+
+func TestCodeCardFoldWithCaretInsideAndAutoUnfoldOnEditFindAndMenu(t *testing.T) {
+	md := "Before\n\n```python\ndef compute(x):\n    return x * 42\n```\n\nAfter"
+	e, tt := newTester(md)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	focus(e, tt)
+
+	bounds, _ := tt.Find("文档")
+	codeBlock := e.Doc.Blocks[1]
+	codeLeaf, ok := e.Engine.LeafByID(codeBlock.ID)
+	if !ok {
+		t.Fatal("missing code leaf")
+	}
+
+	// Place caret inside the code block, then fold via header chevron:
+	// it MUST stay folded across frames without revealCaret bouncing it back open!
+	e.SetSelection(codeLeaf.Start+3, codeLeaf.Start+3)
+	tt.Frame()
+
+	d := findCodeDecoration(t, e, codeBlock.ID)
+	fb := codeFoldButton(d)
+	tt.ClickAt(bounds.X+fb.X+fb.W/2, bounds.Y+fb.Y+fb.H/2)
+	for range 3 {
+		tt.Frame()
+	}
+	if !e.IsCodeFolded(codeBlock.ID) {
+		t.Fatal("folding while caret is inside code block must not bounce back open")
+	}
+
+	// Typing while caret is inside the folded code block immediately unfolds and inserts text.
+	tt.Type("_ok")
+	tt.Frame()
+	if e.IsCodeFolded(codeBlock.ID) {
+		t.Fatal("typing inside folded code block should auto-unfold it")
+	}
+	if !strings.Contains(e.Doc.Blocks[1].Text(), "def_ok compute") {
+		t.Fatalf("unexpected text after auto-unfold edit: %q", e.Doc.Blocks[1].Text())
+	}
+
+	// Fold via ToggleFoldAtCaret, then jump via FindText -> auto-unfolds!
+	e.ToggleFoldAtCaret()
+	tt.Frame()
+	if !e.IsCodeFolded(codeBlock.ID) {
+		t.Fatal("expected ToggleFoldAtCaret to fold active code block")
+	}
+	e.FindText("42")
+	tt.Frame()
+	if e.IsCodeFolded(codeBlock.ID) {
+		t.Fatal("expected FindText matching inside folded code block to auto-unfold it")
+	}
+	e.closeFind()
+	tt.Frame()
+
+	// Fold via Block Menu ("折叠代码") and unfold via Block Menu ("展开代码").
+	e.OpenBlockMenu(codeBlock.ID, "")
+	tt.Frame()
+	if err := tt.Click("折叠代码"); err != nil {
+		t.Fatalf("click 折叠代码 in block menu: %v", err)
+	}
+	tt.Frame()
+	if !e.IsCodeFolded(codeBlock.ID) {
+		t.Fatal("expected block menu 折叠代码 to fold code block")
+	}
+
+	e.OpenBlockMenu(codeBlock.ID, "")
+	tt.Frame()
+	if err := tt.Click("展开代码"); err != nil {
+		t.Fatalf("click 展开代码 in block menu: %v", err)
+	}
+	tt.Frame()
+	if e.IsCodeFolded(codeBlock.ID) {
+		t.Fatal("expected block menu 展开代码 to unfold code block")
+	}
+
+	// Programmatic text edit on a folded code block preserves incremental vs full handle Y.
+	e.ToggleCodeFold(codeBlock.ID)
+	tt.Frame()
+	if leaf, ok := e.Engine.LeafByID(codeBlock.ID); ok {
+		e.Engine.Replace(leaf.End, leaf.End, "\n    pass")
+		e.sync()
+		e.revealKey = [2]uint64{e.Revision(), uint64(e.Caret)}
+		tt.Frame()
+		incHandleY := e.handles[1].rect.Y
+		e.ready = false
+		tt.Frame()
+		fullHandleY := e.handles[1].rect.Y
+		if math.Abs(float64(incHandleY-fullHandleY)) > 0.01 {
+			t.Fatalf("folded code incremental handle Y = %v, want full %v", incHandleY, fullHandleY)
+		}
+		e.ToggleCodeFold(codeBlock.ID)
+		tt.Frame()
+	}
+
+	// Fold again, move caret to "Before", then press Down arrow into code block -> auto-unfolds!
+	e.ToggleCodeFold(codeBlock.ID)
+	e.SetSelection(0, 0)
+	e.revealKey = [2]uint64{e.Revision(), 0}
+	tt.Frame()
+	if !e.IsCodeFolded(codeBlock.ID) {
+		t.Fatal("expected code block to remain folded while caret is in Before paragraph")
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if e.IsCodeFolded(codeBlock.ID) {
+		t.Fatal("expected arrow navigation into folded code block to auto-unfold it")
+	}
+}
+
+func TestCodeCardFluidMotionAndHeaderHeightToggle(t *testing.T) {
+	var lines []string
+	for i := 1; i <= 20; i++ {
+		lines = append(lines, fmt.Sprintf("const item%02d = %d;", i, i*10))
+	}
+	md := "```ts\n" + strings.Join(lines, "\n") + "\n```\n\nBelow block"
+	e, tt := compactTester(md, 920, 160, 0, ImageResource{})
+	codeID := e.Doc.Blocks[0].ID
+
+	// Hovering card animates hoverT smoothly (0 -> 1) when reduceMotion is false.
+	d := findCodeDecoration(t, e, codeID)
+	tt.Move(d.rect.X+40, d.rect.Y+18)
+	tt.Frame()
+	tt.Advance(45 * time.Millisecond)
+	tt.Frame()
+	_, _, midHover := e.codeVisualMetrics(findCodeDecoration(t, e, codeID))
+	if midHover <= 0 || midHover >= 1 {
+		t.Fatalf("expected intermediate hover animation value in (0,1), got %v", midHover)
+	}
+	tt.Advance(350 * time.Millisecond)
+	tt.Frame()
+	_, _, endHover := e.codeVisualMetrics(findCodeDecoration(t, e, codeID))
+	if endHover < 0.99 {
+		t.Fatalf("expected hover animation to settle at 1, got %v", endHover)
+	}
+
+	// Clicking header height-toggle pill expands tall block and animates card height smoothly.
+	d = findCodeDecoration(t, e, codeID)
+	hexp := codeHeaderExpandButton(d)
+	if hexp.W <= 0 {
+		t.Fatal("expected header expand button on tall compact code card")
+	}
+	tt.ClickAt(hexp.X+hexp.W/2, hexp.Y+hexp.H/2)
+	tt.Frame()
+	if e.IsCodeCompact(codeID) {
+		t.Fatal("expected header expand pill click to expand tall code block")
+	}
+	dExpanded := findCodeDecoration(t, e, codeID)
+	tt.Advance(35 * time.Millisecond)
+	tt.Frame()
+	animH, _, _ := e.codeVisualMetrics(dExpanded)
+	if animH <= 200 || animH >= dExpanded.rect.H-1 {
+		t.Fatalf("expected smooth intermediate expanded card height between 200 and %v, got %v", dExpanded.rect.H, animH)
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	settledH, _, _ := e.codeVisualMetrics(findCodeDecoration(t, e, codeID))
+	if math.Abs(float64(settledH-dExpanded.rect.H)) > 0.5 {
+		t.Fatalf("expected settled height %v, got %v", dExpanded.rect.H, settledH)
+	}
+
+	// Folding animates openT (1 -> 0) and visual height smoothly, then settles at 68.
+	e.ToggleCodeFold(codeID)
+	tt.Frame()
+	tt.Advance(35 * time.Millisecond)
+	tt.Frame()
+	foldAnimH, foldOpenT, _ := e.codeVisualMetrics(findCodeDecoration(t, e, codeID))
+	if foldOpenT <= 0.01 || foldOpenT >= 0.99 || foldAnimH <= 70 {
+		t.Fatalf("expected smooth fold transition in progress, got H=%v openT=%v", foldAnimH, foldOpenT)
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	finalH, finalOpenT, _ := e.codeVisualMetrics(findCodeDecoration(t, e, codeID))
+	if math.Abs(float64(finalH-68)) > 0.5 || finalOpenT != 0 {
+		t.Fatalf("expected settled folded card (68, openT=0), got H=%v openT=%v", finalH, finalOpenT)
+	}
+	if e.motion.moving {
+		t.Fatal("expected motion loop to stop once fold animation settled")
+	}
+}
+
+func TestCodeCardExportsHTMLTokensAndVectorPDFUnfolded(t *testing.T) {
+	md := "```python\n@dataclass\nclass Box:\n    ok = True\n    val = 1 + 2\n```\n"
+	e := New(md)
+	e.ToggleCodeFold(e.Doc.Blocks[0].ID)
+
+	htmlOut := ExportHTMLPage(e.Doc, testHTMLTheme())
+	for _, want := range []string{
+		`arcmd-tok-deco`,
+		`arcmd-tok-const`,
+		`arcmd-tok-op`,
+	} {
+		if !strings.Contains(htmlOut, want) {
+			t.Fatalf("expected exported HTML to contain %q:\n%s", want, htmlOut)
+		}
+	}
+	css := CodeTokenCSS(pageOf(Page{}, ui.LightTheme()).Tokens)
+	for _, want := range []string{".arcmd-tok-const", ".arcmd-tok-deco", ".arcmd-tok-op"} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("expected CodeTokenCSS to include %q:\n%s", want, css)
+		}
+	}
+
+	// Vector PDF export forces printing=true, unfolding folded code blocks to full height.
+	light := ui.LightTheme()
+	opts := Options{Width: 820, Theme: light, CodeMaxHeight: 80}
+	e.printing = true
+	e.ready = false
+	e.layout(opts)
+	if e.rows[0].codeFolded || e.rows[0].codeCompact || e.rows[0].rect.H < 120 {
+		t.Fatalf("expected printing layout to render folded code block at full unfolded height, got %+v", e.rows[0])
+	}
+	var pdfBuf strings.Builder
+	pw := pdf.NewWriter(&pdfBuf, "CodeCard")
+	pw.ReservePages(1)
+	vp := pw.NewVectorPage(595, 842)
+	e.ExportVectorPage(vp, opts, 0, 760, 0, 1, []float32{0}, 820, 1160, 40)
+	if err := pw.FinishVectorPage(vp); err != nil {
+		t.Fatalf("FinishVectorPage: %v", err)
+	}
+	if err := pw.Close(); err != nil || pdfBuf.Len() == 0 {
+		t.Fatalf("expected valid vector PDF output, err=%v", err)
+	}
+}

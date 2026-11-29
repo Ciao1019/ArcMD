@@ -268,7 +268,7 @@ func TestImageHostUploadsLocalInlineImages(t *testing.T) {
 	if !foundRemote {
 		t.Fatalf("inline image URL was not rewritten to remote S3 URL: %+v", runs)
 	}
-	if len(trashed) != 1 || !strings.HasSuffix(trashed[0], "/assets/badge.png") {
+	if len(trashed) != 1 || !strings.HasSuffix(filepath.ToSlash(trashed[0]), "/assets/badge.png") {
 		t.Fatalf("expected unreferenced local inline image trashed, got %v", trashed)
 	}
 }

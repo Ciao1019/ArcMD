@@ -25,17 +25,26 @@ func TestPerLanguageSyntaxHighlightingAndNoLimit(t *testing.T) {
 		return false
 	}
 
-	// Rust: #[derive(Debug)] must NOT be treated as a comment!
-	rustSrc := "#[derive(Debug)]\nfn main() {\n    let s = r#\"hello # not comment\"#;\n    // real comment\n}"
-	rustSpans := codeSpansFor("b1", "rust", rustSrc, pg, nil)
+	// Rust: #[derive(Debug)] and lifetimes use Decorator, NOT Comment; macros & raw strings work.
+	rustSrc := "#[derive(Debug)]\nfn parse<'a>(input: &'a str) -> Option<&'a str> {\n    let s = r#\"hello # not comment\"#;\n    println!(\"{}\", s);\n    None // real comment\n}"
+	rustSpans := CodeSpansFor("rust", rustSrc, pg)
 	if concat(rustSpans) != rustSrc {
 		t.Fatal("rust spans altered text")
 	}
-	if !hasSpan(rustSpans, "#[derive(Debug)]", pg.Tokens.Keyword) {
-		t.Fatalf("rust attribute not highlighted as keyword: %+v", rustSpans)
+	if !hasSpan(rustSpans, "#[derive(Debug)]", pg.Tokens.Decorator) {
+		t.Fatalf("rust attribute not highlighted as decorator: %+v", rustSpans)
 	}
 	if hasSpan(rustSpans, "#[derive(Debug)]", pg.Tokens.Comment) {
 		t.Fatal("rust attribute misclassified as comment")
+	}
+	if !hasSpan(rustSpans, "'a", pg.Tokens.Decorator) {
+		t.Fatalf("rust lifetime not highlighted as decorator: %+v", rustSpans)
+	}
+	if !hasSpan(rustSpans, "parse", pg.Tokens.Function) || !hasSpan(rustSpans, "println", pg.Tokens.Function) {
+		t.Fatalf("rust function/macro not highlighted: %+v", rustSpans)
+	}
+	if !hasSpan(rustSpans, "None", pg.Tokens.Constant) {
+		t.Fatalf("rust None not highlighted as constant: %+v", rustSpans)
 	}
 	if !hasSpan(rustSpans, "r#\"hello # not comment\"#", pg.Tokens.String) {
 		t.Fatalf("rust raw string misclassified: %+v", rustSpans)
@@ -44,37 +53,126 @@ func TestPerLanguageSyntaxHighlightingAndNoLimit(t *testing.T) {
 		t.Fatal("rust line comment missed")
 	}
 
-	// CSS: #fff hex color must NOT be treated as a comment!
-	cssSrc := ".card {\n  color: #1f2023;\n  /* comment */\n}"
-	cssSpans := codeSpansFor("b2", "css", cssSrc, pg, nil)
+	// Go: method receivers, anonymous func return types, generics, constants, operators.
+	goSrc := "const MAX_RETRY = 3\nfunc (e *Editor) Map[T any](fn func(int) error) bool {\n\tx := true\n\treturn x && e != nil\n}"
+	goSpans := CodeSpansFor("golang", goSrc, pg)
+	if concat(goSpans) != goSrc {
+		t.Fatal("go spans altered text")
+	}
+	if !hasSpan(goSpans, "MAX_RETRY", pg.Tokens.Constant) || !hasSpan(goSpans, "true", pg.Tokens.Constant) || !hasSpan(goSpans, "nil", pg.Tokens.Constant) {
+		t.Fatalf("go constants not highlighted: %+v", goSpans)
+	}
+	if !hasSpan(goSpans, "Map", pg.Tokens.Function) {
+		t.Fatalf("go method name after receiver not highlighted as function: %+v", goSpans)
+	}
+	if !hasSpan(goSpans, "error", pg.Tokens.Type) || !hasSpan(goSpans, "Editor", pg.Tokens.Type) {
+		t.Fatalf("go types misclassified: %+v", goSpans)
+	}
+	if !hasSpan(goSpans, ":=", pg.Tokens.Operator) || !hasSpan(goSpans, "&&", pg.Tokens.Operator) {
+		t.Fatalf("go symbolic operators not highlighted: %+v", goSpans)
+	}
+
+	// TypeScript: @Decorator, regex literal with // inside, arrow =>, generics.
+	tsSrc := "@Injectable()\nexport const matchUrl = (s: string): Promise<boolean> => /^https?:\\/\\/arcmd\\.dev/i.test(s ?? undefined);"
+	tsSpans := CodeSpansFor("ts", tsSrc, pg)
+	if concat(tsSpans) != tsSrc {
+		t.Fatal("ts spans altered text")
+	}
+	if !hasSpan(tsSpans, "@Injectable", pg.Tokens.Decorator) {
+		t.Fatalf("ts decorator missed: %+v", tsSpans)
+	}
+	if !hasSpan(tsSpans, "/^https?:\\/\\/arcmd\\.dev/i", pg.Tokens.String) {
+		t.Fatalf("ts regex literal with slashes misclassified: %+v", tsSpans)
+	}
+	if !hasSpan(tsSpans, "undefined", pg.Tokens.Constant) || !hasSpan(tsSpans, "Promise", pg.Tokens.Type) || !hasSpan(tsSpans, "=>", pg.Tokens.Operator) {
+		t.Fatalf("ts constant/type/operator missed: %+v", tsSpans)
+	}
+
+	// Python: @decorator, f-string prefix, self/None/True constants.
+	pySrc := "@dataclass\ndef load(self, path: str) -> bool:\n    msg = f\"path={path}\"\n    return True if path is not None else False\n"
+	pySpans := CodeSpansFor("py", pySrc, pg)
+	if concat(pySpans) != pySrc {
+		t.Fatal("python spans altered text")
+	}
+	if !hasSpan(pySpans, "@dataclass", pg.Tokens.Decorator) || !hasSpan(pySpans, "load", pg.Tokens.Function) || !hasSpan(pySpans, "self", pg.Tokens.Constant) || !hasSpan(pySpans, "None", pg.Tokens.Constant) {
+		t.Fatalf("python tokens incorrect: %+v", pySpans)
+	}
+
+	// CSS: .card selector, property Type, #1f2023 hex Number, !important Decorator.
+	cssSrc := ".card {\n  color: #1f2023 !important;\n  /* comment */\n}"
+	cssSpans := CodeSpansFor("css", cssSrc, pg)
 	if concat(cssSpans) != cssSrc {
 		t.Fatal("css spans altered text")
+	}
+	if !hasSpan(cssSpans, ".card", pg.Tokens.Function) {
+		t.Fatalf("css class selector not highlighted: %+v", cssSpans)
 	}
 	if !hasSpan(cssSpans, "#1f2023", pg.Tokens.Number) {
 		t.Fatalf("css hex color not highlighted as number: %+v", cssSpans)
 	}
-	if !hasSpan(cssSpans, "color", pg.Tokens.Type) {
-		t.Fatalf("css property not highlighted as type: %+v", cssSpans)
+	if !hasSpan(cssSpans, "color", pg.Tokens.Type) || !hasSpan(cssSpans, "!important", pg.Tokens.Decorator) {
+		t.Fatalf("css property/important not highlighted: %+v", cssSpans)
 	}
 
-	// JSON: keys vs string values vs boolean/null.
+	// JSON & YAML: keys MUST stay pg.Tokens.Type; booleans/null use Constant.
 	jsonSrc := "{\n  \"name\": \"ArcMD\",\n  \"count\": 42,\n  \"ok\": true\n}"
-	jsonSpans := codeSpansFor("b3", "json", jsonSrc, pg, nil)
+	jsonSpans := CodeSpansFor("json", jsonSrc, pg)
 	if concat(jsonSpans) != jsonSrc {
 		t.Fatal("json spans altered text")
 	}
-	if !hasSpan(jsonSpans, "\"name\"", pg.Tokens.Type) || !hasSpan(jsonSpans, "\"ArcMD\"", pg.Tokens.String) || !hasSpan(jsonSpans, "true", pg.Tokens.Keyword) {
+	if !hasSpan(jsonSpans, "\"name\"", pg.Tokens.Type) || !hasSpan(jsonSpans, "\"ArcMD\"", pg.Tokens.String) || !hasSpan(jsonSpans, "true", pg.Tokens.Constant) {
 		t.Fatalf("json spans incorrect: %+v", jsonSpans)
 	}
 
-	// SQL: -- comment and case-insensitive keywords.
-	sqlSrc := "-- list notes\nselect id, title from notes where active = 1;"
-	sqlSpans := codeSpansFor("b4", "sql", sqlSrc, pg, nil)
-	if concat(sqlSpans) != sqlSrc {
-		t.Fatal("sql spans altered text")
+	// HTML: tag Type, attribute Decorator, value String, comment Comment.
+	htmlSrc := "<!-- header -->\n<div class=\"ray-card\" data-open='true'>Hello</div>"
+	htmlSpans := CodeSpansFor("html", htmlSrc, pg)
+	if concat(htmlSpans) != htmlSrc {
+		t.Fatal("html spans altered text")
 	}
-	if !hasSpan(sqlSpans, "-- list notes", pg.Tokens.Comment) || !hasSpan(sqlSpans, "select", pg.Tokens.Keyword) {
+	if !hasSpan(htmlSpans, "div", pg.Tokens.Type) || !hasSpan(htmlSpans, "class", pg.Tokens.Decorator) || !hasSpan(htmlSpans, "\"ray-card\"", pg.Tokens.String) {
+		t.Fatalf("html spans incorrect: %+v", htmlSpans)
+	}
+
+	// SQL & newly supported languages (Zig, Lua, GraphQL, Protobuf, Terraform).
+	sqlSrc := "-- list notes\nselect id, title from notes where active = true;"
+	sqlSpans := CodeSpansFor("sql", sqlSrc, pg)
+	if concat(sqlSpans) != sqlSrc || !hasSpan(sqlSpans, "-- list notes", pg.Tokens.Comment) || !hasSpan(sqlSpans, "select", pg.Tokens.Keyword) || !hasSpan(sqlSpans, "true", pg.Tokens.Constant) {
 		t.Fatalf("sql spans incorrect: %+v", sqlSpans)
+	}
+	for _, tc := range []struct{ lang, src string }{
+		{"zig", "const std = @import(\"std\");\npub fn main() !void {}"},
+		{"lua", "--[[\nblock\n]]\nlocal function greet() return nil end"},
+		{"graphql", "query GetDoc($id: ID!) @cached { doc(id: $id) { title } }"},
+		{"proto", "syntax = \"proto3\";\nmessage Note { repeated string tags = 1; }"},
+		{"hcl", "resource \"aws_s3_bucket\" \"docs\" {\n  bucket = \"arcmd\"\n  versioning = true\n}"},
+	} {
+		sp := CodeSpansFor(tc.lang, tc.src, pg)
+		if concat(sp) != tc.src {
+			t.Fatalf("%s altered text", tc.lang)
+		}
+	}
+
+	// Zero-value fallback for legacy 6-field CodeTokens callers.
+	legacyPg := Page{
+		CodeText: ui.RGB(10, 10, 10),
+		Tokens: CodeTokens{
+			Comment:  ui.RGB(1, 0, 0),
+			Keyword:  ui.RGB(2, 0, 0),
+			String:   ui.RGB(3, 0, 0),
+			Number:   ui.RGB(4, 0, 0),
+			Type:     ui.RGB(5, 0, 0),
+			Function: ui.RGB(6, 0, 0),
+		},
+	}
+	legacySpans := CodeSpansFor("rust", "#[inline]\nfn f() -> bool { true }", legacyPg)
+	for _, sp := range legacySpans {
+		if sp.Color == (ui.Color{}) {
+			t.Fatalf("zero-alpha fallback color emitted for legacy CodeTokens: %+v", legacySpans)
+		}
+	}
+	if !hasSpan(legacySpans, "#[inline]", legacyPg.Tokens.Keyword) || !hasSpan(legacySpans, "true", legacyPg.Tokens.Number) {
+		t.Fatalf("legacy CodeTokens fallback mapping unexpected: %+v", legacySpans)
 	}
 
 	// Plain text: no false-positive keyword coloring.
@@ -82,6 +180,21 @@ func TestPerLanguageSyntaxHighlightingAndNoLimit(t *testing.T) {
 	plainSpans := codeSpansFor("b5", "", plainSrc, pg, nil)
 	if len(plainSpans) != 1 || plainSpans[0].Text != plainSrc || plainSpans[0].Color != pg.CodeText {
 		t.Fatalf("plain text unexpectedly colored: %+v", plainSpans)
+	}
+
+	// Canonical language labels.
+	for in, want := range map[string]string{
+		"":       "Plain Text",
+		"  ":     "Plain Text",
+		"golang": "Go",
+		"py":     "Python",
+		"ts":     "TypeScript",
+		"rs":     "Rust",
+		"yml":    "YAML",
+	} {
+		if got := CodeLanguageLabel(in); got != want {
+			t.Fatalf("CodeLanguageLabel(%q) = %q, want %q", in, got, want)
+		}
 	}
 
 	// Over 64 KB code block must still be highlighted (64 KB limit removed), and incremental cache must match full lexing.
@@ -106,6 +219,20 @@ func TestPerLanguageSyntaxHighlightingAndNoLimit(t *testing.T) {
 	for i := range incSpans {
 		if incSpans[i] != freshSpans[i] {
 			t.Fatalf("incremental span %d differs: %+v vs %+v", i, incSpans[i], freshSpans[i])
+		}
+	}
+}
+
+func TestHighlightDarkThemeContrastTokens(t *testing.T) {
+	pg := pageOf(Page{}, ui.DarkTheme())
+	src := "package demo\nfunc Run() { return }"
+	spans := CodeSpansFor("go", src, pg)
+	if len(spans) < 3 {
+		t.Fatalf("expected multiple highlighted spans in dark theme, got %+v", spans)
+	}
+	for _, sp := range spans {
+		if sp.Color.A == 0 {
+			t.Fatalf("transparent span color in dark theme: %+v", sp)
 		}
 	}
 }
