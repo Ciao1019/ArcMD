@@ -143,7 +143,7 @@ func (a *App) paneToolbar(c *ui.Context, s *splitGroup, pane *splitPane, index i
 	t := c.Theme()
 	bar := ui.Row(c.Key("pane-toolbar")).Height(36).Padding(0, 5+caption, 0, 5).Gap(2).MinWidth(0).AlignItems(ui.Center)
 	if d != nil && d.loadErr == nil && !d.isPDF() && !d.isBook() && !d.isMDZ() && !d.isDatabase() && !d.isWhiteboard() {
-		bar.ContextMenu(a.customToolbarContextMenu)
+		a.contextMenu(c, bar, a.customToolbarContextMenu)
 	}
 	width -= caption
 	full := s.active == index || bar.Hovered()
@@ -189,7 +189,7 @@ func (a *App) paneToolbar(c *ui.Context, s *splitGroup, pane *splitPane, index i
 		}
 		if full {
 			options := iconButton(c, "options", iconSplit, fmt.Sprintf(i18n.T("分屏 %d 选项"), index+1), i18n.T("分屏选项"), false).Size(26, 26)
-			options.PopoverMenuButton(func(m *ui.Menu) { a.splitMenu(m, index) })
+			a.menuButton(c, options, func(m *ui.Menu) { a.splitMenu(m, index) })
 		}
 		if iconButton(c, "close", iconX, fmt.Sprintf(i18n.T("关闭分屏 %d"), index+1), a.withKey(i18n.T("关闭此分屏"), "split-close"), false).Size(26, 26).Clicked() {
 			a.closePane(index)
@@ -202,11 +202,11 @@ func (a *App) splitMenu(m *ui.Menu, index int) {
 	if s == nil {
 		return
 	}
-	if a.menuKey(m.Item(i18n.T("添加分屏")), "split-add").Disabled(len(s.panes) >= splitLimit).Chosen() {
+	if a.menuKey(menuItem(m, iconPlus, i18n.T("添加分屏")), "split-add").Disabled(len(s.panes) >= splitLimit).Chosen() {
 		a.focusPane(index, false)
 		a.addSplitPane()
 	}
-	if m.Item(i18n.T("从分屏中分离")).Chosen() {
+	if menuItem(m, iconExternalLink, i18n.T("从分屏中分离")).Chosen() {
 		a.focusPane(index, false)
 		a.separateSplit()
 	}
@@ -214,20 +214,20 @@ func (a *App) splitMenu(m *ui.Menu, index int) {
 	if s.vertical {
 		label = i18n.T("切换为左右分屏")
 	}
-	if m.Item(label).Chosen() {
+	if menuItem(m, iconColumns2, label).Chosen() {
 		s.vertical = !s.vertical
 	}
-	if m.Item(i18n.T("均分所有分屏")).Chosen() {
+	if menuItem(m, iconArrowLeftRight, i18n.T("均分所有分屏")).Chosen() {
 		a.equalSplit()
 	}
-	if m.Item(i18n.T("向前移动此分屏")).Disabled(index == 0).Chosen() {
+	if menuItem(m, iconBack, i18n.T("向前移动此分屏")).Disabled(index == 0).Chosen() {
 		a.movePane(index, index-1)
 	}
-	if m.Item(i18n.T("向后移动此分屏")).Disabled(index == len(s.panes)-1).Chosen() {
+	if menuItem(m, iconForward, i18n.T("向后移动此分屏")).Disabled(index == len(s.panes)-1).Chosen() {
 		a.movePane(index, index+1)
 	}
 	m.Separator()
-	if a.menuKey(m.Item(i18n.T("关闭此分屏")), "split-close").Chosen() {
+	if a.menuKey(menuItem(m, iconX, i18n.T("关闭此分屏")), "split-close").Chosen() {
 		a.closePane(index)
 	}
 }
@@ -495,10 +495,10 @@ func (a *App) splitSidebarRow(c *ui.Context, sp *space.Space) {
 				}
 				ui.Text(c, name).FontSize(12).SingleLine().Grow(1).MinWidth(0)
 			})
-			cell.ContextMenu(func(m *ui.Menu) {
+			a.contextMenu(c, cell, func(m *ui.Menu) {
 				if a.split == s {
 					a.splitMenu(m, i)
-				} else if m.Item(i18n.T("打开分屏组")).Chosen() {
+				} else if menuItem(m, iconColumns2, i18n.T("打开分屏组")).Chosen() {
 					a.restoreSplit(s, i)
 				}
 			})

@@ -301,7 +301,7 @@ func (a *App) runToolbarItem(d *document, id string) {
 }
 
 func (a *App) customToolbarContextMenu(m *ui.Menu) {
-	if m.Item(i18n.T("自定义工具栏…")).Chosen() {
+	if menuItem(m, iconSliders, i18n.T("自定义工具栏…")).Chosen() {
 		a.openCustomToolbar()
 	}
 }
@@ -324,7 +324,7 @@ func (a *App) customToolbarCorner(c *ui.Context, d *document, cardWidth float32)
 	}
 	t := c.Theme()
 	row := ui.Row(c.Key("custom-toolbar-strip")).Gap(2).AlignItems(ui.Center)
-	row.ContextMenu(a.customToolbarContextMenu)
+	a.contextMenu(c, row, a.customToolbarContextMenu)
 	row.Children(func() {
 		for _, id := range items[:maxInline] {
 			def, ok := toolbarItemByID[id]
@@ -339,7 +339,7 @@ func (a *App) customToolbarCorner(c *ui.Context, d *document, cardWidth float32)
 				tip = i18n.T("只读时不能修改格式")
 			}
 			btn := iconButton(c, "quick-"+id, def.icon, i18n.T(def.label), tip, disabled)
-			btn.ContextMenu(a.customToolbarContextMenu)
+			a.contextMenu(c, btn, a.customToolbarContextMenu)
 			if !disabled && a.toolbarItemActive(d, id) {
 				if !a.inWindow(d) && a.split == nil {
 					btn.Background(glass(t))
@@ -354,8 +354,8 @@ func (a *App) customToolbarCorner(c *ui.Context, d *document, cardWidth float32)
 		if maxInline < len(items) {
 			rest := items[maxInline:]
 			more := iconButton(c, "quick-overflow", iconChevronsRight, i18n.T("更多快捷工具"), i18n.T("更多快捷工具"), false).Role(ui.RoleMenuButton)
-			more.ContextMenu(a.customToolbarContextMenu)
-			more.PopoverMenuButton(func(m *ui.Menu) {
+			a.contextMenu(c, more, a.customToolbarContextMenu)
+			a.menuButton(c, more, func(m *ui.Menu) {
 				for _, id := range rest {
 					def, ok := toolbarItemByID[id]
 					if !ok {
@@ -366,7 +366,7 @@ func (a *App) customToolbarCorner(c *ui.Context, d *document, cardWidth float32)
 					if id == "source" && d.source {
 						label = i18n.T("返回富文本编辑")
 					}
-					item := m.Item(label).Disabled(disabled).Checked(!disabled && a.toolbarItemActive(d, id))
+					item := menuItem(m, def.icon, label).Disabled(disabled).Checked(!disabled && a.toolbarItemActive(d, id))
 					if def.shortcut != "" {
 						item = a.menuKey(item, def.shortcut)
 					}
@@ -375,7 +375,7 @@ func (a *App) customToolbarCorner(c *ui.Context, d *document, cardWidth float32)
 					}
 				}
 				m.Separator()
-				if m.Item(i18n.T("自定义工具栏…")).Chosen() {
+				if menuItem(m, iconSettings, i18n.T("自定义工具栏…")).Chosen() {
 					a.openCustomToolbar()
 				}
 			})

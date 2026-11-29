@@ -13,21 +13,23 @@ import (
 // spaceNameField occupies the title's original bounds. Enter or blur
 // commits a nonempty name; Escape restores the saved name.
 func (a *App) spaceNameField(c *ui.Context, f *spaceForm) {
-	in := ui.TextInput(c.Key("space-name"), &f.name).Grow(1).MinWidth(0).Height(30).
+	in, menuOpen := a.textInputMenu(c.Key("space-name"), &f.name)
+	in.Grow(1).MinWidth(0).Height(30).
 		Margin(0, 0, 0, 5).Padding(2, 0).FontSize(13).FontWeight(600).Radius(5).
 		Background(field(c.Theme())).Border(0, ui.Transparent).AutoFocus().Label(i18n.T("空间名称"))
 	if !f.focused {
 		in.SetTextSelection(0, utf8.RuneCountInString(f.name))
 	}
+	focused := in.Focused() || menuOpen
 	switch {
-	case c.Shortcut(0, ui.KeyEscape):
+	case !menuOpen && c.Shortcut(0, ui.KeyEscape):
 		a.cancelSpaceForm()
-	case in.Submitted():
+	case !menuOpen && in.Submitted():
 		a.submitSpace()
-	case f.focused && !in.Focused():
+	case f.focused && !focused:
 		a.finishSpaceEdit()
 	}
-	f.focused = in.Focused()
+	f.focused = focused
 }
 
 // spaceDraft fills the sidebar while a new space is made, as Arc's
@@ -89,7 +91,7 @@ func (a *App) spaceDraft(c *ui.Context, f *spaceForm) {
 			}
 			a.iconPicker(c, f, icon)
 
-			name := ui.TextInput(c.Key("space-name"), &f.name).Grow(1).MinWidth(0).Height(fieldH).Padding(0, 2).FontSize(13).
+			name := a.textInput(c.Key("space-name"), &f.name).Grow(1).MinWidth(0).Height(fieldH).Padding(0, 2).FontSize(13).
 				Placeholder(i18n.T("空间名称")).Label(i18n.T("名称")).AutoFocus().Background(ui.Transparent).Border(0, ui.Transparent)
 			if name.Submitted() {
 				a.submitSpace()

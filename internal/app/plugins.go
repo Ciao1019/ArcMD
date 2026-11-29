@@ -387,7 +387,7 @@ func (a *App) libraryPlugins(c *ui.Context) {
 		ui.Row(c.Key("plugins-search")).Height(36).Grow(1).MinWidth(0).Radius(10).PaddingX(12).Gap(10).
 			AlignItems(ui.Center).Background(librarySearch(t)).Children(func() {
 			ui.Icon(c, iconSearch).FontSize(14).TextColor(ink.Alpha(0.5))
-			ui.TextInput(c.Key("plugins-query"), &a.pluginsUI.query).Grow(1).MinWidth(0).Height(24).Padding(0).
+			a.textInput(c.Key("plugins-query"), &a.pluginsUI.query).Grow(1).MinWidth(0).Height(24).Padding(0).
 				Placeholder(i18n.T("搜索插件…")).Label(i18n.T("搜索插件")).TextColor(ink.Alpha(0.82)).
 				Background(ui.Transparent).Border(0, ui.Transparent).FontSize(13)
 		})
@@ -628,26 +628,26 @@ func (a *App) installedPluginCard(c *ui.Context, p *plugin.Installed) {
 				ui.Text(c, i18n.T("已停用")).FontSize(12).TextColor(ink.Alpha(0.45))
 			}
 			ui.Spacer(c)
-			iconButton(c, "menu-"+m.ID, iconEllipsis, name+i18n.T(" 的菜单"), i18n.T("更多"), false).Size(28, 28).
-				PopoverMenuButton(func(menu *ui.Menu) {
+			a.menuButton(c, iconButton(c, "menu-"+m.ID, iconEllipsis, name+i18n.T(" 的菜单"), i18n.T("更多"), false).Size(28, 28),
+				func(menu *ui.Menu) {
 					if p.Enabled {
 						for _, pc := range m.Contributes.Commands {
 							cmd := pc
-							if menu.Item(i18n.T(cmd.Title)).Disabled(st.busy).Chosen() {
+							if menuItem(menu, iconPlugins, i18n.T(cmd.Title)).Disabled(st.busy).Chosen() {
 								a.runPluginCommand(p, cmd.ID, nil, false)
 							}
 						}
 						if len(m.Contributes.Settings) > 0 {
-							if menu.Item(i18n.T("设置…")).Chosen() {
+							if menuItem(menu, iconSettings, i18n.T("设置…")).Chosen() {
 								a.openPluginSettings(m.ID)
 							}
 						}
 						menu.Separator()
 					}
-					if menu.Item(i18n.T("在访达中显示")).Chosen() {
+					if menuItem(menu, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 						revealDir(p.Dir)
 					}
-					if menu.Item(i18n.T("卸载插件")).Chosen() {
+					if menuDangerItem(menu, iconTrash, i18n.T("卸载插件")).Chosen() {
 						a.uninstallPlugin(m.ID)
 					}
 				})
@@ -1289,7 +1289,7 @@ func (a *App) pluginSettingRow(c *ui.Context, f plugin.SettingField) {
 			})
 			ui.Row(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 				before := *ptr
-				ui.TextInput(c.Key("in-"+f.ID), ptr).Grow(1).MinWidth(0).
+				a.textInput(c.Key("in-"+f.ID), ptr).Grow(1).MinWidth(0).
 					Placeholder(i18n.T(f.Placeholder)).Label(label)
 				if *ptr != before {
 					a.savePluginSettings()
@@ -1330,7 +1330,7 @@ func (a *App) pluginSettingRow(c *ui.Context, f plugin.SettingField) {
 					}
 					return
 				}
-				in := ui.TextInput(c.Key("sec-"+f.ID), ptr).Password().Grow(1).MinWidth(0).
+				in := a.glassInput(c, ui.TextInput(c.Key("sec-"+f.ID), ptr).Password()).Grow(1).MinWidth(0).
 					Placeholder(i18n.T(f.Placeholder)).Label(label)
 				if in.Submitted() {
 					a.savePluginSecret(f.ID)

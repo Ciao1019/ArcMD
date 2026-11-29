@@ -372,26 +372,26 @@ func renderExpandedBoardColumn(
 							menuBtn.Children(func() { ui.Icon(c, iconMoreHoriz).FontSize(13).TextColor(colAccent) })
 						}
 						menuBtn.PopoverMenuButton(func(m *ui.Menu) {
-							if m.Item(i18n.T("重命名列")).Chosen() {
+							if dbMenuItem(m, iconViewForm, i18n.T("重命名列")).Chosen() {
 								st.BoardRenamingColKey = g.Key
 								st.BoardRenamingColDraft = g.Label
 								st.BoardRenamingColPending = true
 							}
-							m.Submenu(i18n.T("更改颜色"), func(sub *ui.Menu) {
+							dbSubmenuItem(m, iconPalette, i18n.T("更改颜色"), func(sub *ui.Menu) {
 								for _, colName := range database.OptionColors {
 									cn := colName
-									if sub.Item(i18n.T(cn)).Checked(g.Color == cn).Chosen() {
+									if dbColorMenuItem(sub, pal.Dark, cn).Checked(g.Color == cn).Chosen() {
 										updateBoardOptionColor(st, groupProp, g.Key, cn, opts)
 									}
 								}
 							})
 							m.Separator()
-							if m.Item(i18n.T("折叠此列")).Chosen() && view.Group != nil {
+							if dbMenuItem(m, iconChevronLeft, i18n.T("折叠此列")).Chosen() && view.Group != nil {
 								vc := view.Clone()
 								vc.Group.Collapsed = toggleStringInSlice(slices.Clone(vc.Group.Collapsed), g.Key)
 								saveViewAndNotify(st, vc, opts)
 							}
-						})
+						}, dbGlassMenuBtnOptions(c))
 					}
 				}
 
@@ -633,7 +633,7 @@ func renderBoardCard(
 		}
 	}
 
-	attachRecordContextMenu(card, st, rec, opts)
+	attachRecordContextMenu(c, card, st, rec, opts)
 
 	var consumedTitle, consumedProps, consumedDF bool
 	card.Children(func() {
@@ -1012,7 +1012,7 @@ func renderAddBoardGroupSlot(
 			Animation: &dbSpringSnappy,
 			Enter:     &ui.Motion{Scale: 0.96, Opacity: 0},
 		}).Children(func() {
-		in := ui.TextInput(c.Key("board-new-grp-in"), &st.NewGroupName).
+		in := dbTextInput(c.Key("board-new-grp-in"), &st.NewGroupName).
 			Placeholder(i18n.T("分组名称…")).Label(i18n.T("分组名称")).
 			Height(30).Padding(4, 8).Radius(6).Background(pal.Paper).TextColor(pal.Text).AutoFocus()
 		if st.NewGroupFocusPending {

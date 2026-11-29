@@ -59,10 +59,10 @@ func templatesPopover(
 				})
 
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c.Key("tpl-icon"), &st.TplIconDraft).
+					dbTextInput(c.Key("tpl-icon"), &st.TplIconDraft).
 						Placeholder("🚀").Label(i18n.T("图标")).
 						Width(52).Height(30).Padding(4, 8).Radius(6).Background(pal.Surface).Border(1, pal.Border).TextColor(pal.Text)
-					ui.TextInput(c.Key("tpl-name"), &st.TplNameDraft).
+					dbTextInput(c.Key("tpl-name"), &st.TplNameDraft).
 						Placeholder(i18n.T("模板名称（支持 {{date}}）")).Label(i18n.T("模板名称")).
 						Grow(1).MinWidth(0).Height(30).Padding(4, 8).Radius(6).Background(pal.Surface).Border(1, pal.Border).TextColor(pal.Text)
 				})
@@ -89,7 +89,7 @@ func templatesPopover(
 										st.TplStatusDraft = cand.Name
 									}
 								}
-							})
+							}, dbGlassMenuBtnOptions(c))
 						})
 						break
 					}
@@ -97,7 +97,7 @@ func templatesPopover(
 
 				ui.Column(c).Gap(4).Children(func() {
 					ui.Text(c, i18n.T("模板正文")).FontSize(12).FontWeight(600).TextColor(pal.TextMuted)
-					ui.TextArea(c.Key("tpl-body"), &st.TplBodyDraft).
+					dbTextArea(c.Key("tpl-body"), &st.TplBodyDraft).
 						MinHeight(92).Padding(8, 10).Radius(6).
 						Background(pal.Surface).Border(1, pal.Border).TextColor(pal.Text).
 						Placeholder("## " + i18n.T("目标") + "\n{{title}} - {{date}}").Label(i18n.T("模板正文"))

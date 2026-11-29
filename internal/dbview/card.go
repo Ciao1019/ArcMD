@@ -36,31 +36,31 @@ func resolveCardOpenMode(view database.ViewConfig) string {
 	return view.OpenMode
 }
 
-func attachRecordContextMenu(el ui.Element, st *State, rec *database.Record, opts Options) {
+func attachRecordContextMenu(c *ui.Context, el ui.Element, st *State, rec *database.Record, opts Options) {
 	if rec == nil {
 		return
 	}
-	el.ContextMenu(func(m *ui.Menu) {
+	el.PopoverMenu(func(m *ui.Menu) {
 		if opts.OnOpenRecord != nil {
-			if m.Item(i18n.T("在侧边栏预览")).Chosen() {
+			if dbMenuItem(m, iconPanelRight, i18n.T("在侧边栏预览")).Chosen() {
 				opts.OnOpenRecord(rec, OpenSidePeek)
 			}
-			if m.Item(i18n.T("居中弹窗打开")).Chosen() {
+			if dbMenuItem(m, iconLayout, i18n.T("居中弹窗打开")).Chosen() {
 				opts.OnOpenRecord(rec, OpenCenterPeek)
 			}
 			if rec.Path != "" {
-				if m.Item(i18n.T("整页打开")).Chosen() {
+				if dbMenuItem(m, iconFileDoc, i18n.T("整页打开")).Chosen() {
 					opts.OnOpenRecord(rec, OpenFullPage)
 				}
 			}
 			m.Separator()
 		}
 		if !opts.ReadOnly {
-			if m.Item(i18n.T("移到废纸篓")).Chosen() {
+			if dbDangerMenuItem(m, iconTrash, i18n.T("移到废纸篓")).Chosen() {
 				trashSingleRecord(st, rec, opts)
 			}
 		}
-	})
+	}, dbGlassMenuOptions(c))
 }
 
 func resolveCoverImageURL(db *database.Database, rec *database.Record, coverSource string) string {
@@ -189,23 +189,24 @@ func renderCardTitleRow(
 	tp := db.TitleProperty()
 	editing := tp != nil && st.Editing && st.EditRecordID == rec.ID && st.EditPropID == tp.ID && !opts.ReadOnly
 	if editing {
-		in := ui.TextInput(c.Key("card-title-in:"+rec.ID), &st.EditText).
-			Grow(1).MinWidth(0).Height(26).Padding(2, 6).Radius(5).
+		in, menuOpen := dbTextInputMenu(c.Key("card-title-in:"+rec.ID), &st.EditText)
+		in.Grow(1).MinWidth(0).Height(26).Padding(2, 6).Radius(5).
 			Background(pal.Paper).Border(1, pal.Accent).TextColor(pal.Text).
 			AutoFocus().Label(tp.Name)
 		if st.EditFocusPending {
 			in.Focus()
 			st.EditFocusPending = false
 		}
+		focused := in.Focused() || menuOpen
 		switch {
-		case in.Shortcut(0, ui.KeyEscape):
+		case !menuOpen && in.Shortcut(0, ui.KeyEscape):
 			st.CancelEdit()
-		case in.Submitted():
+		case !menuOpen && in.Submitted():
 			st.CommitTextEdit(opts)
-		case st.EditWasFocused && !in.Focused():
+		case st.EditWasFocused && !focused:
 			st.CommitTextEdit(opts)
 		}
-		st.EditWasFocused = in.Focused()
+		st.EditWasFocused = focused
 		return true
 	}
 

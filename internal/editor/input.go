@@ -84,6 +84,9 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		if ev.Button == 1 {
+			if _, composing := e.MarkedRange(); composing {
+				DismissNativeIME()
+			}
 			if e.Anchor == e.Caret && len(e.blocks.ids) == 0 && !e.inSideMargin(ev.X, ev.Y) {
 				if at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y}); ok {
 					e.UnmarkText()
@@ -338,9 +341,7 @@ func (e *Editor) command(command string, read func() string, write func(string))
 			return true
 		}
 		startID := e.Engine.LeafAt(e.Caret).Block.ID
-		e.UnmarkText()
-		e.clearBlocks()
-		e.Buffer.ReplaceText(nil, read())
+		e.pastePlainSelection(read)
 		e.dismissInlineMenusOnPaste(startID)
 	case "undo":
 		e.Undo()

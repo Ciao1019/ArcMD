@@ -1,7 +1,6 @@
 package editor
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -136,27 +135,34 @@ func TestCopyPlainTextContextMenuBlockMenusReadOnlyAndRebind(t *testing.T) {
 
 	// Empty selection disables 复制为纯文本 in right-click context menu.
 	e.SetSelection(0, 0)
+	tt.SetClipboard("empty-selection")
 	tt.Frame()
 	rect, _, ok := e.BoundsForRange(ui.TextInputRange{Start: 0, End: 0})
 	if !ok {
 		t.Fatal("missing bounds for selection start")
 	}
 	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
-	if !slices.Contains(tt.Menu(), "复制为纯文本") {
-		t.Fatalf("context menu %v missing 复制为纯文本", tt.Menu())
+	node, ok := tt.Access("复制为纯文本")
+	if !ok {
+		t.Fatal("context menu missing 复制为纯文本")
 	}
-	if err := tt.ChooseMenuItem("复制为纯文本"); err == nil {
+	if !node.Disabled {
 		t.Fatal("expected 复制为纯文本 to be disabled with empty selection")
 	}
-	tt.CloseMenu()
+	_ = tt.Click("复制为纯文本")
+	if got := tt.Clipboard(); got != "empty-selection" {
+		t.Fatalf("disabled 复制为纯文本 altered clipboard: %q", got)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 
 	// Selecting the two list items and choosing 复制为纯文本 strips "- " and "**".
 	leaves := e.Doc.Leaves()
 	e.SetSelection(leaves[0].Start, leaves[1].End)
 	tt.Frame()
 	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
-	if err := tt.ChooseMenuItem("复制为纯文本"); err != nil {
-		t.Fatalf("choose 复制为纯文本: %v", err)
+	if err := tt.Click("复制为纯文本"); err != nil {
+		t.Fatalf("click 复制为纯文本: %v", err)
 	}
 	if got, want := tt.Clipboard(), "第一项\n第二项"; got != want {
 		t.Fatalf("context menu plain copy = %q; want %q", got, want)
@@ -167,11 +173,11 @@ func TestCopyPlainTextContextMenuBlockMenusReadOnlyAndRebind(t *testing.T) {
 	tt.SetClipboard("stale")
 	tt.Frame()
 	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
-	if !slices.Contains(tt.Menu(), "复制为纯文本") {
-		t.Fatalf("read-only menu %v missing 复制为纯文本", tt.Menu())
+	if _, ok := tt.Access("复制为纯文本"); !ok {
+		t.Fatal("read-only context menu missing 复制为纯文本")
 	}
-	if err := tt.ChooseMenuItem("复制为纯文本"); err != nil {
-		t.Fatalf("read-only choose 复制为纯文本: %v", err)
+	if err := tt.Click("复制为纯文本"); err != nil {
+		t.Fatalf("read-only click 复制为纯文本: %v", err)
 	}
 	if got, want := tt.Clipboard(), "第一项\n第二项"; got != want {
 		t.Fatalf("read-only menu plain copy = %q; want %q", got, want)
@@ -194,7 +200,7 @@ func TestCopyPlainTextContextMenuBlockMenusReadOnlyAndRebind(t *testing.T) {
 	}
 	tt.SetClipboard("stale5")
 	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
-	if err := tt.ChooseMenuItem("复制为纯文本"); err != nil {
+	if err := tt.Click("复制为纯文本"); err != nil {
 		t.Fatalf("multi-block context menu 复制为纯文本: %v", err)
 	}
 	if got, want := tt.Clipboard(), "第一项\n第二项"; got != want {

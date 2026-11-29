@@ -281,10 +281,10 @@ func (e *Editor) linkPopover(c *ui.Context, surface ui.Element) {
 				if e.linkImage {
 					labelTitle = i18n.T("图片说明")
 				}
-				label := ui.TextInput(c.Key("link-label"), &e.linkText).Label(labelTitle).Placeholder(labelTitle)
+				label := e.textInput(c.Key("link-label"), &e.linkText).Label(labelTitle).Placeholder(labelTitle)
 				labelSubmitted = label.Submitted()
 			}
-			address := ui.TextInput(c.Key("link-address"), &e.linkURL).Label(i18n.T("链接地址")).Placeholder("https://")
+			address := e.textInput(c.Key("link-address"), &e.linkURL).Label(i18n.T("链接地址")).Placeholder("https://")
 			if !e.linkOpened {
 				address.Focus()
 				e.linkOpened = true

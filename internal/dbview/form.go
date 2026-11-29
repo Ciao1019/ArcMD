@@ -272,9 +272,9 @@ func renderFormFillCard(
 		// Optional Body Note.
 		ui.Column(c.Key("ff-body-box")).Gap(6).Children(func() {
 			ui.Text(c, i18n.T("正文内容")).FontSize(13).FontWeight(600).TextColor(pal.Text)
-			ui.TextArea(c.Key("ff-body"), formDraftPtr(st.FormTextDrafts, "_body")).MinHeight(88).Padding(8, 10).Radius(7).
+			dbGlassInput(c, ui.TextArea(c.Key("ff-body"), formDraftPtr(st.FormTextDrafts, "_body")).MinHeight(88).Padding(8, 10).Radius(7).
 				Background(pal.Surface).Border(1, pal.Border).TextColor(pal.Text).
-				Placeholder(i18n.T("可选补充正文（Markdown）…")).Label(i18n.T("正文内容")).Disabled(opts.ReadOnly)
+				Placeholder(i18n.T("可选补充正文（Markdown）…")).Label(i18n.T("正文内容")).Disabled(opts.ReadOnly))
 		})
 
 		if !opts.ReadOnly {
@@ -424,18 +424,18 @@ func renderFormFieldInput(
 			startPtr := formDraftPtr(st.FormTextDrafts, prop.ID)
 			endPtr := formDraftPtr(st.FormDateEndDrafts, prop.ID)
 			ui.Row(c.Key("ff-date:" + prop.ID)).Gap(6).AlignItems(ui.Center).Children(func() {
-				sin := ui.TextInput(c.Key("ff-ds:"+prop.ID), startPtr).
+				sin := dbGlassInput(c, ui.TextInput(c.Key("ff-ds:"+prop.ID), startPtr).
 					Placeholder("YYYY-MM-DD").Label(lbl).
 					Grow(1).MinWidth(0).Height(32).Padding(4, 10).Radius(7).
-					Background(pal.Surface).Border(1, borderCol).TextColor(pal.Text).Disabled(opts.ReadOnly)
+					Background(pal.Surface).Border(1, borderCol).TextColor(pal.Text).Disabled(opts.ReadOnly))
 				if sin.Changed() {
 					delete(st.FormErrors, prop.ID)
 				}
 				ui.Text(c, "–").FontSize(13).TextColor(pal.TextMuted)
-				ein := ui.TextInput(c.Key("ff-de:"+prop.ID), endPtr).
+				ein := dbGlassInput(c, ui.TextInput(c.Key("ff-de:"+prop.ID), endPtr).
 					Placeholder(i18n.T("结束日期（可选）")).Label(lbl+" "+i18n.T("结束日期")).
 					Grow(1).MinWidth(0).Height(32).Padding(4, 10).Radius(7).
-					Background(pal.Surface).Border(1, pal.Border).TextColor(pal.Text).Disabled(opts.ReadOnly)
+					Background(pal.Surface).Border(1, pal.Border).TextColor(pal.Text).Disabled(opts.ReadOnly))
 				if ein.Changed() {
 					delete(st.FormErrors, prop.ID)
 				}
@@ -458,10 +458,10 @@ func renderFormFieldInput(
 			} else if prop.Type == database.PropPerson || prop.Type == database.PropFiles || prop.Type == database.PropRelation {
 				ph = i18n.T("多个条目可用逗号分隔…")
 			}
-			in := ui.TextInput(c.Key("ff-in:"+prop.ID), formDraftPtr(st.FormTextDrafts, prop.ID)).
+			in := dbGlassInput(c, ui.TextInput(c.Key("ff-in:"+prop.ID), formDraftPtr(st.FormTextDrafts, prop.ID)).
 				Placeholder(ph).Label(lbl).
 				Height(34).Padding(4, 10).Radius(7).
-				Background(pal.Surface).Border(1, borderCol).TextColor(pal.Text).Disabled(opts.ReadOnly)
+				Background(pal.Surface).Border(1, borderCol).TextColor(pal.Text).Disabled(opts.ReadOnly))
 			if in.Changed() {
 				delete(st.FormErrors, prop.ID)
 			}
@@ -651,7 +651,7 @@ func renderFormBuilderCard(
 
 		ui.Column(c).Gap(6).Children(func() {
 			ui.Text(c, i18n.T("表单标题")).FontSize(12.5).FontWeight(600).TextColor(pal.Text)
-			in := ui.TextInput(c.Key("fb-title"), &st.FormTitleDraft).
+			in := dbTextInput(c.Key("fb-title"), &st.FormTitleDraft).
 				Height(32).Padding(4, 10).Radius(6).Background(pal.Surface).TextColor(pal.Text)
 			if in.Changed() || in.Submitted() {
 				next := st.FormTitleDraft
@@ -661,7 +661,7 @@ func renderFormBuilderCard(
 
 		ui.Column(c).Gap(6).Children(func() {
 			ui.Text(c, i18n.T("表单说明")).FontSize(12.5).FontWeight(600).TextColor(pal.Text)
-			in := ui.TextInput(c.Key("fb-desc"), &st.FormDescDraft).
+			in := dbTextInput(c.Key("fb-desc"), &st.FormDescDraft).
 				Placeholder(i18n.T("向填写者展示的说明文字…")).
 				Height(32).Padding(4, 10).Radius(6).Background(pal.Surface).TextColor(pal.Text)
 			if in.Changed() || in.Submitted() {
@@ -673,7 +673,7 @@ func renderFormBuilderCard(
 		ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, i18n.T("提交按钮文案")).FontSize(12.5).FontWeight(600).TextColor(pal.Text)
-				in := ui.TextInput(c.Key("fb-subtxt"), &st.FormSubmitTextDraft).
+				in := dbTextInput(c.Key("fb-subtxt"), &st.FormSubmitTextDraft).
 					Height(30).Padding(4, 8).Radius(6).Background(pal.Surface).TextColor(pal.Text)
 				if in.Changed() || in.Submitted() {
 					next := st.FormSubmitTextDraft

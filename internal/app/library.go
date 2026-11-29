@@ -547,12 +547,12 @@ func (a *App) spaceCard(c *ui.Context, s *space.Space, moved bool) ui.Element {
 				ui.Text(c, hint).FontSize(11.5).FontWeight(600).TextColor(t.Accent).NoWrap()
 				ui.Spacer(c)
 			}
-			iconButton(c, "menu", iconEllipsis, s.Name+i18n.T(" 的菜单"), i18n.T("更多"), false).Size(28, 28).Menu(func(m *ui.Menu) {
-				if m.Item(i18n.T("编辑空间…")).Chosen() {
+			a.menuButton(c, iconButton(c, "menu", iconEllipsis, s.Name+i18n.T(" 的菜单"), i18n.T("更多"), false).Size(28, 28), func(m *ui.Menu) {
+				if menuItem(m, iconPalette, i18n.T("编辑空间…")).Chosen() {
 					a.closeLibrary()
 					a.editSpace(s)
 				}
-				if m.Item(i18n.T("新建文档")).Disabled(s.IsExternal()).Chosen() {
+				if menuItem(m, iconFilePlus, i18n.T("新建文档")).Disabled(s.IsExternal()).Chosen() {
 					a.switchSpace(s.ID)
 					if a.state.ActiveSpace() == s {
 						a.closeLibrary()
@@ -560,14 +560,14 @@ func (a *App) spaceCard(c *ui.Context, s *space.Space, moved bool) ui.Element {
 					}
 				}
 				if s.IsExternal() {
-					if m.Item(a.externalCleanMenuLabel(s)).Disabled(len(s.ExternalFiles) == 0).Chosen() {
+					if menuItem(m, iconBroom, a.externalCleanMenuLabel(s)).Disabled(len(s.ExternalFiles) == 0).Chosen() {
 						a.cleanMissingExternal(s)
 					}
-				} else if m.Item(i18n.T("在访达中显示")).Chosen() {
+				} else if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 					revealDir(s.Root)
 				}
 				m.Separator()
-				if m.Item(i18n.T("从 ArcMD 移除")).Disabled(s.IsExternal() || len(a.state.Spaces) < 2).Chosen() {
+				if menuDangerItem(m, iconTrash, i18n.T("从 ArcMD 移除")).Disabled(s.IsExternal() || len(a.state.Spaces) < 2).Chosen() {
 					a.removeSpace(s.ID)
 					a.loadLibrary()
 				}
@@ -738,7 +738,7 @@ func (a *App) libraryTrash(c *ui.Context) {
 	ui.Row(c.Key("trash-search")).Height(36).Shrink(0).Margin(10, 8, 0, 7).Radius(10).PaddingX(12).Gap(10).
 		AlignItems(ui.Center).Background(librarySearch(t)).Children(func() {
 		ui.Icon(c, iconSearch).FontSize(14).TextColor(ink.Alpha(0.5))
-		ui.TextInput(c.Key("trash-query"), &l.query).Grow(1).MinWidth(0).Height(24).Padding(0).
+		a.textInput(c.Key("trash-query"), &l.query).Grow(1).MinWidth(0).Height(24).Padding(0).
 			Placeholder(i18n.T("搜索最近删除…")).Label(i18n.T("搜索最近删除")).TextColor(ink.Alpha(0.82)).
 			Background(ui.Transparent).Border(0, ui.Transparent).FontSize(14).AutoFocus()
 	})

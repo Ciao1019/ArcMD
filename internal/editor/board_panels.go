@@ -117,7 +117,7 @@ func (b *Board) mermaidPopover(c *ui.Context, wb WhiteboardStyle, o BoardOptions
 					b.mermaidErr = ""
 				}
 			})
-			ui.TextArea(c.Key("mmd-src"), &b.mermaidInput).Width(340).MinHeight(112).FontSize(12).Font("ui-monospace, monospace")
+			glassTextArea(c.Key("mmd-src"), &b.mermaidInput).Width(340).MinHeight(112).FontSize(12).Font("ui-monospace, monospace")
 			if b.mermaidErr != "" {
 				ui.Text(c, b.mermaidErr).FontSize(11).TextColor(t.Danger)
 			}

@@ -113,6 +113,7 @@ type Editor struct {
 	resizing                                       *columnHandle
 	resizeX                                        float32
 	menuOpen                                       bool
+	ctxMenuOpen                                    bool
 	menuID                                         string
 	menuSub                                        string
 	menuScroll                                     ui.ScrollState
@@ -1206,9 +1207,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 				surface.HandleInput(func(ev ui.InputEvent) bool {
 					return e.input(ev, services.ReadClipboard, services.WriteClipboard, o.OpenLink)
 				})
-				surface.ContextMenu(func(menu *ui.Menu) {
-					e.buildContextMenu(menu, services.ReadClipboard, services.WriteClipboard)
-				})
+				e.bodyContextMenu(c, surface, services.ReadClipboard, services.WriteClipboard)
 				caret := !e.ReadOnly && e.focused && (c.Now().Sub(e.lastInput) < time.Second || c.Now().UnixMilli()/530%2 == 0)
 				if e.focused {
 					c.After(530 * time.Millisecond)
@@ -1258,67 +1257,6 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	e.pdfModalView(c, o)
 	e.bookModalView(c, o)
 	return pane
-}
-
-func (e *Editor) buildContextMenu(menu *ui.Menu, read func() string, write func(string)) {
-	hasSelection := e.Anchor != e.Caret || len(e.blocks.ids) > 0
-	if !e.ReadOnly {
-		if menu.Item(i18n.T("剪切")).Shortcut(ui.Cmd, ui.KeyX).Disabled(!hasSelection).Chosen() {
-			e.command("cut", read, write)
-			e.RequestFocus = true
-		}
-	}
-	if menu.Item(i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Disabled(!hasSelection).Chosen() {
-		e.command("copy", read, write)
-		e.RequestFocus = true
-	}
-	copyPlainItem := menu.Item(i18n.T("复制为纯文本")).Disabled(!hasSelection)
-	if combo := e.binding("copy-plain"); combo.Valid() {
-		copyPlainItem.Shortcut(combo.Mods, combo.Key)
-	}
-	if copyPlainItem.Chosen() {
-		e.command("copyPlain", read, write)
-		e.RequestFocus = true
-	}
-	if !e.ReadOnly {
-		if menu.Item(i18n.T("粘贴")).Shortcut(ui.Cmd, ui.KeyV).Chosen() {
-			e.command("paste", read, write)
-			e.RequestFocus = true
-		}
-		if menu.Item(i18n.T("粘贴为纯文本")).Shortcut(ui.Cmd|ui.Shift, ui.KeyV).Chosen() {
-			e.command("pasteAndMatchStyle", read, write)
-			e.RequestFocus = true
-		}
-	}
-	menu.Separator()
-	if menu.Item(i18n.T("全选")).Shortcut(ui.Cmd, ui.KeyA).Disabled(e.Len() == 0 && len(e.blocks.ids) == 0).Chosen() {
-		if len(e.blocks.ids) > 0 {
-			e.SelectAllBlocks()
-		} else {
-			e.SetSelection(0, e.Len())
-			e.vertical = false
-		}
-		e.RequestFocus = true
-	}
-	if !e.ReadOnly {
-		menu.Separator()
-		if menu.Item(i18n.T("加粗")).Shortcut(ui.Cmd, ui.KeyB).Chosen() {
-			e.Wrap("**")
-			e.RequestFocus = true
-		}
-		if menu.Item(i18n.T("斜体")).Shortcut(ui.Cmd, ui.KeyI).Chosen() {
-			e.Wrap("*")
-			e.RequestFocus = true
-		}
-		clearItem := menu.Item(i18n.T("清除样式"))
-		if combo := e.binding("clear-format"); combo.Valid() {
-			clearItem.Shortcut(combo.Mods, combo.Key)
-		}
-		if clearItem.Chosen() {
-			e.ClearFormatting()
-		}
-		menuAction(menu, i18n.T("插入表格"), func() { e.Engine.Insert(document.Table(3, 3)); e.RequestFocus = true })
-	}
 }
 
 // footerTop is where the host's footer goes: below the last block, and
@@ -2276,7 +2214,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					e.paintInlineTexBackgrounds(p, shiftedBounds, r)
 				}
 				e.paintKeycaps(p, shiftedBounds, r)
-				if e.focused && len(e.blocks.ids) == 0 && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID {
+				if (e.focused || e.ctxMenuOpen) && len(e.blocks.ids) == 0 && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID {
 					if r.mathHidden && r.math != nil {
 						w, h := r.math.W*r.mathScale, (r.math.Ascent+r.math.Descent)*r.mathScale
 						p.Fill(ui.Rect{X: bounds.X + r.rect.X + dx + (r.rect.W-w)/2 - 3, Y: bounds.Y + r.rect.Y + dy + r.mathTop - 2, W: w + 6, H: h + 4}, t.Selection, 3)
@@ -3128,6 +3066,7 @@ func (e *Editor) blur() {
 	e.wiki.open = false
 	e.complete.open = false
 	e.menuOpen, e.menuID, e.menuSub = false, "", ""
+	e.ctxMenuOpen = false
 	e.colorOpen, e.langOpen, e.listNumOpen = false, false, false
 	e.linkOpen = false
 	e.markPop = markPopover{}

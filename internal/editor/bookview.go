@@ -800,7 +800,7 @@ func BookView(c *ui.Context, v *BookViewer, opts BookOptions) ui.Element {
 							btn.Background(pg.Hover)
 						}
 						btn.Children(func() {
-							ui.Text(c, i18n.T("在访达中显示")).FontSize(12.5).TextColor(t.Text)
+							ui.Text(c, i18n.RevealInFileManager()).FontSize(12.5).TextColor(t.Text)
 						})
 						if btn.Clicked() {
 							opts.RevealFile()
@@ -1243,7 +1243,7 @@ func (v *BookViewer) findBarView(c *ui.Context, t *ui.Theme, pg Page) {
 
 	bar.Children(func() {
 		ui.Icon(c, iconSearchPDF).FontSize(14).TextColor(t.TextMuted)
-		in := ui.TextInput(c.Key("book-find-input"), &v.FindQuery).
+		in := GlassTextInput(ui.TextInput(c.Key("book-find-input"), &v.FindQuery), t, pg).
 			Placeholder(i18n.T("在文档中查找…")).Label(i18n.T("在文档中查找")).
 			FontSize(13).Padding(4, 4).Grow(1).MinWidth(0)
 		if v.FindFocus {

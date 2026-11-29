@@ -420,27 +420,27 @@ func (e *Editor) databaseControls(c *ui.Context, o Options) {
 			// Compact card header bound to a single linked view.
 			hdr := ui.Row(c.Key("hdr")).Height(34).Padding(0, 8, 0, 12).Gap(6).AlignItems(ui.Center).
 				Background(t.Background.Mix(t.Text, 0.025)).BorderWidth(0, 0, 1, 0).BorderColor(t.Border)
-			hdr.ContextMenu(func(m *ui.Menu) {
+			hdr.PopoverMenu(func(m *ui.Menu) {
 				if !e.ReadOnly && spec.Target != "" {
-					if m.Item(i18n.T("刷新快照")).Chosen() {
+					if GlassMenuItem(m, iconRefreshCW, i18n.T("刷新快照")).Chosen() {
 						refreshSnapshot()
 					}
 				}
 				if e.openDatabase != nil && spec.Target != "" {
-					if m.Item(i18n.T("全屏打开")).Chosen() {
+					if GlassMenuItem(m, iconMaximize, i18n.T("全屏打开")).Chosen() {
 						e.openDatabase(spec.Target, curViewID, false)
 					}
-					if m.Item(i18n.T("分屏打开")).Chosen() {
+					if GlassMenuItem(m, iconExternalSplit, i18n.T("分屏打开")).Chosen() {
 						e.openDatabase(spec.Target, curViewID, true)
 					}
 				}
 				if !e.ReadOnly {
 					m.Separator()
-					if m.Item(i18n.T("删除")).Chosen() {
+					if GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).Chosen() {
 						e.DeleteBlock(id)
 					}
 				}
-			})
+			}, GlassPopoverMenuOptions(t, e.page))
 			hdr.Children(func() {
 				ui.Icon(c, iconDatabase).FontSize(13.5).TextColor(t.Accent)
 				ui.Text(c, displayTitle).FontSize(12.5).FontWeight(600).TextColor(t.Text).SingleLine().MinWidth(0)
@@ -509,7 +509,7 @@ func (e *Editor) databaseControls(c *ui.Context, o Options) {
 								m.Item(i18n.T("空间中暂无其他数据库")).Disabled(true)
 							}
 						}
-					})
+					}, GlassPopoverMenuButtonOptions(t, e.page))
 				}
 
 				if !e.ReadOnly && spec.Target != "" {
@@ -591,7 +591,7 @@ func (e *Editor) databaseControls(c *ui.Context, o Options) {
 											selectEmbeddedView(dbi.RelPath, "")
 										}
 									}
-								})
+								}, GlassPopoverMenuButtonOptions(t, e.page))
 							}
 							delBtn := dbHeaderBtn(c, "del-missing", nil, i18n.T("删除"), "", t, e.page)
 							if delBtn.Clicked() {
@@ -704,7 +704,7 @@ func (e *Editor) databasePickerControl(c *ui.Context, surface ui.Element, o Opti
 		panel := ui.Column(c.Key("db-picker")).Absolute().Left(x).Top(y).Width(pickerW).MaxHeight(maxH).
 			Padding(8).Gap(6)
 		e.popover(c, panel).Children(func() {
-			in := ui.TextInput(c.Key("db-pick-q"), &e.dbPickerQuery).
+			in := e.textInput(c.Key("db-pick-q"), &e.dbPickerQuery).
 				Placeholder(i18n.T("搜索要关联的数据库或视图…")).Label(i18n.T("搜索要关联的数据库或视图")).
 				Height(30).Padding(4, 8).Radius(6).Background(t.Background).TextColor(t.Text).AutoFocus()
 			if in.Shortcut(0, ui.KeyEscape) {

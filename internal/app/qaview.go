@@ -167,7 +167,7 @@ func (a *App) qaBody(c *ui.Context, spaceID, name string, s *qaSession) {
 
 	ui.Box(c).Height(1).Background(separator(t))
 	ui.Row(c.Key("qa-input")).Padding(10).Gap(8).AlignItems(ui.Center).Children(func() {
-		in := ui.TextInput(c.Key("qa-question"), &a.qa.input).Grow(1).MinWidth(0).Height(36).Radius(10).PaddingX(12).
+		in := a.textInput(c.Key("qa-question"), &a.qa.input).Grow(1).MinWidth(0).Height(36).Radius(10).PaddingX(12).
 			Background(field(t)).Placeholder(fmt.Sprintf(i18n.T("询问「%s」…"), name)).Label(i18n.T("问题"))
 		if a.qa.focusInput {
 			a.qa.focusInput = false

@@ -386,28 +386,28 @@ func renderColumnHeaderCell(
 
 	buildColMenu := func(m *ui.Menu) {
 		if !opts.ReadOnly {
-			if m.Item(i18n.T("在左侧插入列")).Chosen() {
+			if dbMenuItem(m, iconPlus, i18n.T("在左侧插入列")).Chosen() {
 				insertColumnRelative(st, view, db, prop.ID, -1, opts)
 			}
-			if m.Item(i18n.T("在右侧插入列")).Chosen() {
+			if dbMenuItem(m, iconPlus, i18n.T("在右侧插入列")).Chosen() {
 				insertColumnRelative(st, view, db, prop.ID, 1, opts)
 			}
 			m.Separator()
-			if m.Item(i18n.T("重命名属性…")).Chosen() {
+			if dbMenuItem(m, iconViewForm, i18n.T("重命名属性…")).Chosen() {
 				st.RenamingPropID = prop.ID
 				st.RenamingPropText = prop.Name
 				st.RenamingPropPending = true
 			}
 			if prop.Type == database.PropRelation || prop.Type == database.PropRollup || prop.Type == database.PropFormula || prop.Type == database.PropNumber {
-				if m.Item(i18n.T("编辑属性配置…")).Chosen() {
+				if dbMenuItem(m, iconSliders, i18n.T("编辑属性配置…")).Chosen() {
 					st.OpenPropertyConfig(prop)
 				}
 			}
 			if prop.Type != database.PropTitle {
-				m.Submenu(i18n.T("修改属性类型"), func(sub *ui.Menu) {
+				dbSubmenuItem(m, iconSettings, i18n.T("修改属性类型"), func(sub *ui.Menu) {
 					for _, pt := range creatablePropertyTypes() {
 						cand := pt
-						if sub.Item(propertyTypeLabel(cand)).Checked(prop.Type == cand).Chosen() {
+						if dbMenuItem(sub, PropertyIcon(cand), propertyTypeLabel(cand)).Checked(prop.Type == cand).Chosen() {
 							updated := prop.Clone()
 							updated.Type = cand
 							if cand == database.PropDate && updated.Date == nil {
@@ -423,24 +423,24 @@ func renderColumnHeaderCell(
 			}
 			m.Separator()
 		}
-		if m.Item(i18n.T("升序排序")).Checked(isSorted && !sortDesc).Chosen() {
+		if dbMenuItem(m, iconArrowUp, i18n.T("升序排序")).Checked(isSorted && !sortDesc).Chosen() {
 			vc := view.Clone()
 			vc.Sorts = []database.SortRule{{PropertyID: prop.ID, Desc: false}}
 			saveViewAndNotify(st, vc, opts)
 		}
-		if m.Item(i18n.T("降序排序")).Checked(isSorted && sortDesc).Chosen() {
+		if dbMenuItem(m, iconArrowDown, i18n.T("降序排序")).Checked(isSorted && sortDesc).Chosen() {
 			vc := view.Clone()
 			vc.Sorts = []database.SortRule{{PropertyID: prop.ID, Desc: true}}
 			saveViewAndNotify(st, vc, opts)
 		}
 		if isSorted {
-			if m.Item(i18n.T("清除排序")).Chosen() {
+			if dbMenuItem(m, iconX, i18n.T("清除排序")).Chosen() {
 				vc := view.Clone()
 				vc.Sorts = nil
 				saveViewAndNotify(st, vc, opts)
 			}
 		}
-		if m.Item(i18n.T("按此列分组")).Chosen() {
+		if dbMenuItem(m, iconGroup, i18n.T("按此列分组")).Chosen() {
 			vc := view.Clone()
 			vc.Group = &database.GroupConfig{PropertyID: prop.ID}
 			if prop.Type == database.PropStatus {
@@ -456,13 +456,13 @@ func renderColumnHeaderCell(
 			if col.wrap {
 				wrapLabel = i18n.T("关闭列内容换行")
 			}
-			if m.Item(wrapLabel).Chosen() {
+			if dbMenuItem(m, iconPropText, wrapLabel).Chosen() {
 				toggleViewColumnWrap(st, view, db, prop.ID, opts)
 			}
-			if m.Item(i18n.T("隐藏此列")).Chosen() {
+			if dbMenuItem(m, iconEyeOff, i18n.T("隐藏此列")).Chosen() {
 				hideViewColumn(st, view, db, prop.ID, opts)
 			}
-			if m.Item(i18n.T("删除属性")).Chosen() {
+			if dbDangerMenuItem(m, iconTrash, i18n.T("删除属性")).Chosen() {
 				affected, err := st.Store.DeleteProperty(prop.ID)
 				if err == nil && opts.OnChanged != nil {
 					opts.OnChanged(affected)
@@ -511,16 +511,18 @@ func renderColumnHeaderCell(
 			}
 
 			if renaming {
-				in := ui.TextInput(c.Key("hdr-ren"), &st.RenamingPropText).Grow(1).MinWidth(0).Height(28).
+				in, menuOpen := dbTextInputMenu(c.Key("hdr-ren"), &st.RenamingPropText)
+				in.Grow(1).MinWidth(0).Height(28).
 					Padding(2, 6).Radius(6).Background(be.cardBg).Border(1, be.primary).
 					TextColor(pal.Text).AutoFocus().Label(i18n.T("属性名称"))
 				if st.RenamingPropPending {
 					in.Focus()
 					st.RenamingPropPending = false
 				}
-				if in.Shortcut(0, ui.KeyEscape) {
+				focused := in.Focused() || menuOpen
+				if !menuOpen && in.Shortcut(0, ui.KeyEscape) {
 					st.RenamingPropID = ""
-				} else if in.Submitted() || (!in.Focused() && !st.RenamingPropPending) {
+				} else if (!menuOpen && in.Submitted()) || (!focused && !st.RenamingPropPending) {
 					nextName := strings.TrimSpace(st.RenamingPropText)
 					st.RenamingPropID = ""
 					if nextName != "" && nextName != prop.Name {
@@ -601,7 +603,7 @@ func renderColumnHeaderCell(
 			colHandle.Children(func() {
 				ui.Icon(c, iconMoreHoriz).FontSize(10).TextColor(be.primaryFg)
 			})
-			colHandle.PopoverMenuButton(buildColMenu, ui.PopoverMenuButtonOptions{Open: &colOpen})
+			colHandle.PopoverMenuButton(buildColMenu, dbGlassMenuBtnOptions(c, ui.PopoverMenuButtonOptions{Open: &colOpen}))
 			if colOpen {
 				st.TableColMenuPropID = prop.ID
 				st.TableColMenuOpen = true
@@ -631,7 +633,7 @@ func renderColumnHeaderCell(
 	})
 
 	if !renaming {
-		cell.ContextMenu(buildColMenu)
+		cell.PopoverMenu(buildColMenu, dbGlassMenuOptions(c))
 	}
 }
 
@@ -827,23 +829,23 @@ func renderRecordRow(
 
 	buildRowMenu := func(m *ui.Menu) {
 		if !opts.ReadOnly {
-			if m.Item(i18n.T("在上方插入行")).Chosen() {
+			if dbMenuItem(m, iconPlus, i18n.T("在上方插入行")).Chosen() {
 				insertRecordRelative(st, view, db, res, rec, it.groupProp, it.groupValue, -1, opts)
 			}
-			if m.Item(i18n.T("在下方插入行")).Chosen() {
+			if dbMenuItem(m, iconPlus, i18n.T("在下方插入行")).Chosen() {
 				insertRecordRelative(st, view, db, res, rec, it.groupProp, it.groupValue, 1, opts)
 			}
 			m.Separator()
 		}
 		if opts.OnOpenRecord != nil {
-			if m.Item(i18n.T("在侧边栏预览")).Chosen() {
+			if dbMenuItem(m, iconPanelRight, i18n.T("在侧边栏预览")).Chosen() {
 				opts.OnOpenRecord(rec, OpenSidePeek)
 			}
-			if m.Item(i18n.T("居中弹窗打开")).Chosen() {
+			if dbMenuItem(m, iconLayout, i18n.T("居中弹窗打开")).Chosen() {
 				opts.OnOpenRecord(rec, OpenCenterPeek)
 			}
 			if rec.Path != "" {
-				if m.Item(i18n.T("整页打开")).Chosen() {
+				if dbMenuItem(m, iconFileDoc, i18n.T("整页打开")).Chosen() {
 					opts.OnOpenRecord(rec, OpenFullPage)
 				}
 			}
@@ -852,12 +854,12 @@ func renderRecordRow(
 			}
 		}
 		if !opts.ReadOnly {
-			if m.Item(i18n.T("删除行")).Chosen() {
+			if dbDangerMenuItem(m, iconTrash, i18n.T("删除行")).Chosen() {
 				trashSingleRecord(st, rec, opts)
 			}
 		}
 	}
-	row.ContextMenu(buildRowMenu)
+	row.PopoverMenu(buildRowMenu, dbGlassMenuOptions(c))
 
 	row.Children(func() {
 		// Right scrollable columns (borderless vertical columns matching beUI).
@@ -949,7 +951,7 @@ func renderRecordRow(
 					rowHandle.Children(func() {
 						ui.Icon(c, iconMoreVert).FontSize(10).TextColor(be.primaryFg)
 					})
-					rowHandle.PopoverMenuButton(buildRowMenu, ui.PopoverMenuButtonOptions{Open: &rowOpen})
+					rowHandle.PopoverMenuButton(buildRowMenu, dbGlassMenuBtnOptions(c, ui.PopoverMenuButtonOptions{Open: &rowOpen}))
 					if rowOpen {
 						st.TableRowMenuRecordID = rec.ID
 						st.TableRowMenuOpen = true
@@ -1106,7 +1108,7 @@ func renderAggFooterCell(
 				saveViewAndNotify(st, vc, opts)
 			}
 		}
-	})
+	}, dbGlassMenuBtnOptions(c))
 }
 
 func aggregationShortPrefix(agg database.AggregationType) string {

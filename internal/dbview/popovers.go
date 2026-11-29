@@ -105,7 +105,7 @@ func optionCellPopover(
 	}
 
 	ui.Column(c.Key("opt-pop")).Width(248).Gap(6).Padding(4).Children(func() {
-		in := ui.TextInput(c.Key("opt-search"), &st.EditOptionQuery).
+		in := dbTextInput(c.Key("opt-search"), &st.EditOptionQuery).
 			Placeholder(i18n.T("搜索或输入新选项…")).Label(i18n.T("选项搜索")).
 			Height(30).Padding(4, 8).Radius(6).Background(pal.Surface).TextColor(pal.Text).AutoFocus()
 		if in.Submitted() {
@@ -147,10 +147,10 @@ func optionCellPopover(
 							ui.Text(c, "•••").FontSize(11).TextColor(pal.TextMuted)
 						})
 						menuBtn.PopoverMenuButton(func(m *ui.Menu) {
-							m.Submenu(i18n.T("标签颜色"), func(sub *ui.Menu) {
+							dbSubmenuItem(m, iconPalette, i18n.T("标签颜色"), func(sub *ui.Menu) {
 								for _, col := range database.OptionColors {
 									colName := col
-									if sub.Item(colorLabel(colName)).Checked(opt.Color == colName).Chosen() {
+									if dbColorMenuItem(sub, pal.Dark, colName).Checked(opt.Color == colName).Chosen() {
 										updated := prop.Clone()
 										if idx < len(updated.Options) {
 											updated.Options[idx].Color = colName
@@ -163,7 +163,7 @@ func optionCellPopover(
 								}
 							})
 							if prop.Type == database.PropStatus {
-								m.Submenu(i18n.T("所属状态组"), func(sub *ui.Menu) {
+								dbSubmenuItem(m, iconLayers, i18n.T("所属状态组"), func(sub *ui.Menu) {
 									for _, sg := range []struct {
 										g     database.StatusGroup
 										label string
@@ -186,7 +186,7 @@ func optionCellPopover(
 								})
 							}
 							m.Separator()
-							if m.Item(i18n.T("删除选项")).Chosen() {
+							if dbDangerMenuItem(m, iconTrash, i18n.T("删除选项")).Chosen() {
 								updated := prop.Clone()
 								if idx < len(updated.Options) {
 									updated.Options = slices.Delete(updated.Options, idx, idx+1)
@@ -196,7 +196,7 @@ func optionCellPopover(
 									}
 								}
 							}
-						})
+						}, dbGlassMenuBtnOptions(c))
 					})
 					if row.Clicked() {
 						commitOption(opt.Name)
@@ -301,7 +301,7 @@ func dateCellPopover(
 
 	ui.Column(c.Key("date-pop")).Width(272).Gap(8).Padding(6).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			startIn := ui.TextInput(c.Key("date-start"), &st.EditDateStart).
+			startIn := dbTextInput(c.Key("date-start"), &st.EditDateStart).
 				Placeholder("YYYY-MM-DD").Label(i18n.T("开始日期")).
 				Grow(1).MinWidth(0).Height(28).Padding(2, 8).Radius(6).Background(pal.Surface).TextColor(pal.Text)
 			if startIn.Focused() {
@@ -312,7 +312,7 @@ func dateCellPopover(
 			}
 			if st.EditDateHasEnd {
 				ui.Text(c, "→").FontSize(12).TextColor(pal.TextMuted)
-				endIn := ui.TextInput(c.Key("date-end"), &st.EditDateEnd).
+				endIn := dbTextInput(c.Key("date-end"), &st.EditDateEnd).
 					Placeholder("YYYY-MM-DD").Label(i18n.T("结束日期")).
 					Grow(1).MinWidth(0).Height(28).Padding(2, 8).Radius(6).Background(pal.Surface).TextColor(pal.Text)
 				if endIn.Focused() {
@@ -422,7 +422,7 @@ func listCellPopover(
 
 	ui.Column(c.Key("list-pop")).Width(240).Gap(6).Padding(6).Children(func() {
 		ui.Row(c).Gap(6).Children(func() {
-			in := ui.TextInput(c.Key("list-add-in"), &st.EditListItemDraft).
+			in := dbTextInput(c.Key("list-add-in"), &st.EditListItemDraft).
 				Placeholder(i18n.T("输入名称后回车添加…")).Label(prop.Name).
 				Grow(1).MinWidth(0).Height(28).Padding(2, 8).Radius(6).Background(pal.Surface).TextColor(pal.Text).AutoFocus()
 			if in.Submitted() {
@@ -560,7 +560,7 @@ func relationCellPopover(
 			})
 		}
 
-		in := ui.TextInput(c.Key("rel-search"), &st.RelationQuery).
+		in := dbTextInput(c.Key("rel-search"), &st.RelationQuery).
 			Placeholder(i18n.T("搜索关联记录…")).Label(i18n.T("搜索关联记录")).
 			Height(30).Padding(4, 8).Radius(6).Background(pal.Surface).TextColor(pal.Text).AutoFocus()
 

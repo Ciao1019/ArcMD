@@ -272,11 +272,11 @@ func (a *App) replaceView(c *ui.Context) {
 			ui.Text(c, i18n.T("在所有文档中查找和替换")).FontSize(16).FontWeight(600)
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, i18n.T("查找")).Width(36).TextColor(t.TextMuted)
-				ui.TextInput(c.Key("replace-find"), &r.find).Grow(1).AutoFocus().Placeholder(i18n.T("要查找的文字（不区分大小写）")).Label(i18n.T("查找"))
+				a.textInput(c.Key("replace-find"), &r.find).Grow(1).AutoFocus().Placeholder(i18n.T("要查找的文字（不区分大小写）")).Label(i18n.T("查找"))
 			})
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, i18n.T("替换")).Width(36).TextColor(t.TextMuted)
-				ui.TextInput(c.Key("replace-with"), &r.with).Grow(1).Placeholder(i18n.T("替换为（留空即删除）")).Label(i18n.T("替换为"))
+				a.textInput(c.Key("replace-with"), &r.with).Grow(1).Placeholder(i18n.T("替换为（留空即删除）")).Label(i18n.T("替换为"))
 			})
 			scope := 0
 			if r.everywhere {

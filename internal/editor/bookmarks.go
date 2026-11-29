@@ -396,22 +396,24 @@ func (e *Editor) bookmarkSection(c *ui.Context) {
 			}
 		}
 		if b.renaming == id {
-			input := ui.TextInput(c.Key("bookmark-name:"+id), &b.name).Placeholder(BlockExcerpt(block)).
+			input, menuOpen := e.textInputMenu(c.Key("bookmark-name:"+id), &b.name)
+			input.Placeholder(BlockExcerpt(block)).
 				Label(i18n.T("书签名称")).FontSize(14).Padding(4, 8)
 			// The field asks for the focus until it has it; only then does
 			// leaving it keep the name.
 			if !b.focused {
 				input.Focus()
 			}
-			left := b.focused && !input.Focused()
-			if input.Focused() {
+			focused := input.Focused() || menuOpen
+			left := b.focused && !focused
+			if focused {
 				b.focused = true
 			}
 			switch {
-			case input.Submitted():
+			case !menuOpen && input.Submitted():
 				b.label(id, strings.TrimSpace(b.name))
 				b.renaming = ""
-			case c.Shortcut(0, ui.KeyEscape):
+			case !menuOpen && c.Shortcut(0, ui.KeyEscape):
 				b.renaming = ""
 			case left:
 				// Leaving the field keeps what was typed, as the sidebar's
@@ -427,14 +429,14 @@ func (e *Editor) bookmarkSection(c *ui.Context) {
 		if hovered {
 			row.Background(t.Text.Alpha(.05))
 		}
-		row.ContextMenu(func(m *ui.Menu) {
-			if m.Item(i18n.T("重命名…")).Chosen() {
+		row.PopoverMenu(func(m *ui.Menu) {
+			if GlassMenuItem(m, iconPencil, i18n.T("重命名…")).Chosen() {
 				b.renaming, b.name, b.focused = id, b.marks[id], false
 			}
-			if m.Item(i18n.T("移除书签")).Chosen() {
+			if GlassDangerMenuItem(m, iconTrash, i18n.T("移除书签")).Chosen() {
 				b.toggle(id)
 			}
-		})
+		}, GlassPopoverMenuOptions(c.Theme(), e.page))
 		removed := false
 		row.Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {

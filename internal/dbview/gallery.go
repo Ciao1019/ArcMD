@@ -245,7 +245,7 @@ func renderGalleryCard(
 		}
 	}
 
-	attachRecordContextMenu(card, st, rec, opts)
+	attachRecordContextMenu(c, card, st, rec, opts)
 
 	var consumedTitle, consumedProps bool
 	card.Children(func() {

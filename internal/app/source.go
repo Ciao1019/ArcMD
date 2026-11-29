@@ -568,7 +568,7 @@ func (a *App) sourceFindBar(c *ui.Context, d *document, pg editor.Page) {
 					f.replace = !f.replace
 				}
 			}
-			in := ui.TextInput(c.Key("source-find-query"), &f.query).Width(240).Height(28).
+			in := a.textInput(c.Key("source-find-query"), &f.query).Width(240).Height(28).
 				Placeholder(i18n.T("在源码中查找…")).Label(i18n.T("查找")).FontSize(12.5)
 			if f.focusQuery {
 				in.Focus()
@@ -621,7 +621,7 @@ func (a *App) sourceFindBar(c *ui.Context, d *document, pg editor.Page) {
 		if f.replace && !d.ed.ReadOnly {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Width(26)
-				rin := ui.TextInput(c.Key("source-find-with"), &f.with).Width(240).Height(28).
+				rin := a.textInput(c.Key("source-find-with"), &f.with).Width(240).Height(28).
 					Placeholder(i18n.T("替换为…")).Label(i18n.T("替换为")).FontSize(12.5)
 				if rin.Submitted() && len(f.matches) > 0 {
 					f.replaceOne = true

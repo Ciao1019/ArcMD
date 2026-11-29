@@ -251,20 +251,21 @@ func (a *App) favoriteTile(c *ui.Context, i int, f space.Favorite, g favoriteGri
 	if sp != nil && a.renameSpace == sp.ID && a.renaming == f.Path {
 		a.renameUnder(c, tile)
 	}
-	tile.ContextMenu(func(m *ui.Menu) {
-		if m.Item(i18n.T("在分屏中打开")).Disabled(sp == nil || a.doc == nil && a.split == nil).Chosen() {
+	a.contextMenu(c, tile, func(m *ui.Menu) {
+		if menuItem(m, iconColumns2, i18n.T("在分屏中打开")).Disabled(sp == nil || a.doc == nil && a.split == nil).Chosen() {
 			a.openSplit(sp, f.Path, false, false)
 		}
-		if m.Item(i18n.T("重命名…")).Disabled(sp == nil).Chosen() {
+		if menuItem(m, iconPencil, i18n.T("重命名…")).Disabled(sp == nil).Chosen() {
 			a.renameIn(sp, f.Path)
 		}
-		if m.Item(i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Disabled(sp == nil).Chosen() {
+		if menuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Disabled(sp == nil).Chosen() {
 			a.copyEntries(sp, []string{f.Path})
 		}
-		if m.Item(i18n.T("从收藏中移除")).Chosen() {
+		if menuItem(m, iconStarOff, i18n.T("从收藏中移除")).Chosen() {
 			a.toggleFavorite(sp, f.Path)
 		}
-		if m.Item(i18n.T("在访达中显示")).Disabled(sp == nil).Chosen() {
+		m.Separator()
+		if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Disabled(sp == nil).Chosen() {
 			a.revealIn(sp, f.Path)
 		}
 	})

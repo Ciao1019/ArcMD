@@ -60,6 +60,7 @@ type Options struct {
 	Prepare                func(index int) bool // measure a newly visible rich node
 	FoldLabel, UnfoldLabel string
 	NodeMenu               func(*ui.Menu, string)
+	MenuOptions            func(*ui.Context) ui.PopoverMenuOptions
 }
 
 type node struct {
@@ -774,9 +775,13 @@ func View(c *ui.Context, s *State, rootItem Item, items []Item, o Options) ui.El
 				}
 				if o.NodeMenu != nil {
 					nodeID := item.ID
-					el.ContextMenu(func(m *ui.Menu) {
+					opts := mindmapGlassMenuOptions(c)
+					if o.MenuOptions != nil {
+						opts = o.MenuOptions(c)
+					}
+					el.PopoverMenu(func(m *ui.Menu) {
 						o.NodeMenu(m, nodeID)
-					})
+					}, opts)
 				}
 				if s.dragID == item.ID && !el.Pressed() {
 					s.dragID = ""

@@ -76,6 +76,7 @@ func (a *App) View(c *ui.Context) {
 	}
 	t := spaceTheme(base, a.look)
 	c.SetTheme(t)
+	c.SetMenuPresentation(ui.PopoverMenus)
 	a.syncTree()
 	a.syncWatches()
 	post := a.asyncPost()
@@ -530,7 +531,7 @@ func (a *App) toolbar(c *ui.Context, compact bool, caption, cardWidth float32) {
 	right += caption
 	toolbar := ui.Row(c.Key("toolbar")).Height(max(bar.Height, 46)).Padding(0, right, 0, 0).Gap(2).AlignItems(ui.Center).DragWindow()
 	if a.doc != nil && a.doc.loadErr == nil && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() && !a.doc.isWhiteboard() {
-		toolbar.ContextMenu(a.customToolbarContextMenu)
+		a.contextMenu(c, toolbar, a.customToolbarContextMenu)
 	}
 	if a.qa.shown > 0.5 {
 		// A narrow document's controls must not paint or receive clicks over

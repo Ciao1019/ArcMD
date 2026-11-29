@@ -636,7 +636,7 @@ func (a *App) actions() []action {
 			cmd(i18n.T("导出 MDZip (.mdz)"), "", a.exportMDZ)
 		}
 		cmd(i18n.T("在新窗口中打开当前文档"), "", func() { a.openInWindow(sp, rel) })
-		cmd(i18n.T("在访达中显示文档"), "", func() { a.revealIn(sp, rel) })
+		cmd(i18n.RevealDocumentInFileManager(), "", func() { a.revealIn(sp, rel) })
 	}
 	for _, p := range a.installed {
 		if !p.Enabled {
@@ -832,7 +832,7 @@ func (a *App) paletteView(c *ui.Context) {
 			placeholder = i18n.T("搜索书签")
 		}
 		ui.Column(c).Width(width).Gap(6).Children(func() {
-			input := ui.TextInput(c.Key("query"), &p.query).Placeholder(placeholder).
+			input := a.textInput(c.Key("query"), &p.query).Placeholder(placeholder).
 				AutoFocus().Label(i18n.T("命令栏")).FontSize(16).Padding(10, 12)
 			if input.Submitted() && len(res) > 0 {
 				run(res[p.index])

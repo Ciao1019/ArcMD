@@ -874,7 +874,7 @@ func (a *App) pickedMenu(m *ui.Menu, sp *space.Space, rawGroup []string) {
 	}
 
 	if !anyDir && len(docPaths) >= 2 {
-		if m.Item(i18n.T("在分屏中打开")).Disabled(len(docPaths) > splitLimit).Chosen() {
+		if menuItem(m, iconColumns2, i18n.T("在分屏中打开")).Disabled(len(docPaths) > splitLimit).Chosen() {
 			a.openPickedInSplit(sp, docPaths)
 		}
 	}
@@ -886,7 +886,7 @@ func (a *App) pickedMenu(m *ui.Menu, sp *space.Space, rawGroup []string) {
 		}
 	}
 	if len(openPins) > 0 {
-		if m.Item(i18n.T("关闭并保持置顶")).Chosen() {
+		if menuItem(m, iconCircleX, i18n.T("关闭并保持置顶")).Chosen() {
 			// Close the active document last so focus hops once at the end.
 			for _, p := range openPins {
 				if !a.isShown(sp, p) {
@@ -913,11 +913,11 @@ func (a *App) pickedMenu(m *ui.Menu, sp *space.Space, rawGroup []string) {
 			break
 		}
 	}
-	pinLabel := i18n.T("置顶")
+	pinLabel, pinIcon := i18n.T("置顶"), iconPin
 	if allPinned {
-		pinLabel = i18n.T("取消置顶")
+		pinLabel, pinIcon = i18n.T("取消置顶"), iconPinOff
 	}
-	if m.Item(pinLabel).Chosen() {
+	if menuItem(m, pinIcon, pinLabel).Chosen() {
 		if allPinned {
 			for _, p := range group {
 				sp.Unpin(p)
@@ -942,11 +942,11 @@ func (a *App) pickedMenu(m *ui.Menu, sp *space.Space, rawGroup []string) {
 				break
 			}
 		}
-		favLabel := i18n.T("添加到收藏")
+		favLabel, favIcon := i18n.T("添加到收藏"), iconStar
 		if allFav {
-			favLabel = i18n.T("从收藏中移除")
+			favLabel, favIcon = i18n.T("从收藏中移除"), iconStarOff
 		}
-		if m.Item(favLabel).Chosen() {
+		if menuItem(m, favIcon, favLabel).Chosen() {
 			for _, p := range docPaths {
 				if allFav {
 					if a.state.IsFavorite(sp.ID, p) {
@@ -963,18 +963,18 @@ func (a *App) pickedMenu(m *ui.Menu, sp *space.Space, rawGroup []string) {
 	}
 
 	m.Separator()
-	if m.Item(i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+	if menuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
 		a.copyEntries(sp, group)
 	}
 	if sp.IsExternal() {
 		a.spacesGroupMenu(m, sp, group)
 		m.Separator()
-		if m.Item(i18n.T("在访达中显示")).Chosen() {
+		if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 			for _, p := range group {
 				a.revealIn(sp, p)
 			}
 		}
-		if m.Item(i18n.T("从外部空间移除")).Chosen() {
+		if menuDangerItem(m, iconTrash, i18n.T("从外部空间移除")).Chosen() {
 			a.trashGroup(group)
 		}
 		return
@@ -989,9 +989,9 @@ func (a *App) pickedMenu(m *ui.Menu, sp *space.Space, rawGroup []string) {
 		}
 	}
 	if len(folders) > 0 || anyNested {
-		m.Submenu(i18n.T("移到文件夹"), func(sub *ui.Menu) {
+		submenuItem(m, iconFolderInput, i18n.T("移到文件夹"), func(sub *ui.Menu) {
 			if anyNested {
-				if sub.Item(i18n.T("根目录")).Chosen() {
+				if menuItem(sub, iconFolder, i18n.T("根目录")).Chosen() {
 					a.placeEntries(group, "", len(a.childrenOf("")))
 				}
 				if len(folders) > 0 {
@@ -1010,24 +1010,24 @@ func (a *App) pickedMenu(m *ui.Menu, sp *space.Space, rawGroup []string) {
 						allAlreadyThere = false
 					}
 				}
-				if sub.Item(folderMenuLabel(f.Path)).Disabled(invalid || allAlreadyThere).Chosen() {
+				if menuItem(sub, iconFolder, folderMenuLabel(f.Path)).Disabled(invalid || allAlreadyThere).Chosen() {
 					a.placeEntries(group, f.Path, len(a.childrenOf(f.Path)))
 				}
 			}
 		})
 	}
-	if m.Item(fmt.Sprintf(i18n.T("新建包含这 %d 项的文件夹"), n)).Chosen() {
+	if menuItem(m, iconFolderPlus, fmt.Sprintf(i18n.T("新建包含这 %d 项的文件夹"), n)).Chosen() {
 		a.newFolderWithGroup(group)
 	}
 	a.spacesGroupMenu(m, sp, group)
 
 	m.Separator()
-	if m.Item(i18n.T("在访达中显示")).Chosen() {
+	if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 		for _, p := range group {
 			a.revealIn(sp, p)
 		}
 	}
-	if m.Item(i18n.T("移到废纸篓")).Chosen() {
+	if menuDangerItem(m, iconTrash, i18n.T("移到废纸篓")).Chosen() {
 		a.trashGroup(group)
 	}
 }
@@ -1038,7 +1038,7 @@ func (a *App) spacesGroupMenu(m *ui.Menu, sp *space.Space, group []string) {
 	if len(a.state.Spaces) < 2 {
 		return
 	}
-	m.Submenu(i18n.T("移到空间"), func(sub *ui.Menu) {
+	submenuItem(m, iconLayers, i18n.T("移到空间"), func(sub *ui.Menu) {
 		for _, s := range a.state.Spaces {
 			if s.IsExternal() {
 				continue

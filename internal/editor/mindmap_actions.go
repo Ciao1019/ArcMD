@@ -603,32 +603,32 @@ func (m *MindMap) buildNodeMenu(menu *ui.Menu, c *ui.Context, e *Editor, nodeID 
 	writeClip := c.Services().WriteClipboard
 
 	if nodeID != "__map_root__" {
-		if menu.Item(i18n.T("在文档中编辑")).Chosen() {
+		if GlassMenuItem(menu, iconPencil, i18n.T("在文档中编辑")).Chosen() {
 			m.selected = nodeID
 			e.RevealBlock(nodeID)
 			c.After(0)
 		}
 	}
 	if isFocusedRoot {
-		if menu.Item(i18n.T("退出聚焦")).Chosen() {
+		if GlassMenuItem(menu, iconClose, i18n.T("退出聚焦")).Chosen() {
 			m.setFocusRoot("")
 			c.After(0)
 		}
 	} else if !isRoot && hasChildInFull {
-		if menu.Item(i18n.T("聚焦此分支")).Chosen() {
+		if GlassMenuItem(menu, iconMapCenter, i18n.T("聚焦此分支")).Chosen() {
 			m.setFocusRoot(nodeID)
 			c.After(0)
 		}
 	}
 	if hasKids && !isRoot && !isFocusedRoot {
 		if m.tree.IsFolded(nodeID) {
-			if menu.Item(i18n.T("展开子分支")).Chosen() {
+			if GlassMenuItem(menu, iconChevron, i18n.T("展开子分支")).Chosen() {
 				m.tree.SetFolded(nodeID, false)
 				m.locatePending = true
 				c.After(0)
 			}
 		} else {
-			if menu.Item(i18n.T("折叠子分支")).Chosen() {
+			if GlassMenuItem(menu, iconChevronUp, i18n.T("折叠子分支")).Chosen() {
 				m.tree.SetFolded(nodeID, true)
 				m.locatePending = true
 				c.After(0)
@@ -637,13 +637,13 @@ func (m *MindMap) buildNodeMenu(menu *ui.Menu, c *ui.Context, e *Editor, nodeID 
 	}
 	if m.tree.HasFoldableDescendant(nodeID) {
 		if m.tree.HasFoldedDescendant(viewItems, nodeID) {
-			if menu.Item(i18n.T("展开所有子分支")).Chosen() {
+			if GlassMenuItem(menu, iconMapExpand, i18n.T("展开所有子分支")).Chosen() {
 				m.tree.FoldSubtree(viewItems, nodeID, false)
 				m.locatePending = true
 				c.After(0)
 			}
 		} else {
-			if menu.Item(i18n.T("折叠所有子分支")).Chosen() {
+			if GlassMenuItem(menu, iconMapCollapse, i18n.T("折叠所有子分支")).Chosen() {
 				m.tree.FoldSubtree(viewItems, nodeID, true)
 				m.locatePending = true
 				c.After(0)
@@ -653,18 +653,18 @@ func (m *MindMap) buildNodeMenu(menu *ui.Menu, c *ui.Context, e *Editor, nodeID 
 
 	if canEdit {
 		menu.Separator()
-		menu.Submenu(i18n.T("添加"), func(sub *ui.Menu) {
-			if sub.Item(i18n.T("添加子节点")).Chosen() {
+		GlassSubmenuItem(menu, iconPlus, i18n.T("添加"), func(sub *ui.Menu) {
+			if GlassMenuItem(sub, iconPlus, i18n.T("添加子节点")).Chosen() {
 				m.addChildNode(e, nodeID, "auto")
 				c.After(0)
 			}
 			if !isRoot {
-				if sub.Item(i18n.T("添加同级节点")).Chosen() {
+				if GlassMenuItem(sub, iconPlus, i18n.T("添加同级节点")).Chosen() {
 					m.addSiblingNode(e, nodeID)
 					c.After(0)
 				}
 			}
-			if sub.Item(i18n.T("添加子任务")).Chosen() {
+			if GlassMenuItem(sub, iconTodo, i18n.T("添加子任务")).Chosen() {
 				m.addChildNode(e, nodeID, "todo")
 				c.After(0)
 			}
@@ -672,11 +672,11 @@ func (m *MindMap) buildNodeMenu(menu *ui.Menu, c *ui.Context, e *Editor, nodeID 
 		if !isRoot {
 			canUp := m.siblingNodeID(nodeID, -1) != ""
 			canDown := m.siblingNodeID(nodeID, 1) != ""
-			if menu.Item(i18n.T("上移分支")).Disabled(!canUp).Chosen() {
+			if GlassMenuItem(menu, iconArrowUp, i18n.T("上移分支")).Disabled(!canUp).Chosen() {
 				m.moveBranch(e, nodeID, -1)
 				c.After(0)
 			}
-			if menu.Item(i18n.T("下移分支")).Disabled(!canDown).Chosen() {
+			if GlassMenuItem(menu, iconArrowDown, i18n.T("下移分支")).Disabled(!canDown).Chosen() {
 				m.moveBranch(e, nodeID, 1)
 				c.After(0)
 			}
@@ -685,7 +685,7 @@ func (m *MindMap) buildNodeMenu(menu *ui.Menu, c *ui.Context, e *Editor, nodeID 
 
 	menu.Separator()
 	if canEdit && !isRoot {
-		if menu.Item(i18n.T("剪切分支")).Chosen() {
+		if GlassMenuItem(menu, iconScissors, i18n.T("剪切分支")).Chosen() {
 			if md := m.branchMarkdown(e, nodeID, false); md != "" && writeClip != nil {
 				writeClip(md)
 			}
@@ -693,41 +693,41 @@ func (m *MindMap) buildNodeMenu(menu *ui.Menu, c *ui.Context, e *Editor, nodeID 
 			c.After(0)
 		}
 	}
-	menu.Submenu(i18n.T("复制分支为"), func(sub *ui.Menu) {
-		if sub.Item("Markdown").Chosen() {
+	GlassSubmenuItem(menu, iconCopy, i18n.T("复制分支为"), func(sub *ui.Menu) {
+		if GlassMenuItem(sub, iconFileCode, "Markdown").Chosen() {
 			if md := m.branchMarkdown(e, nodeID, false); md != "" && writeClip != nil {
 				writeClip(md)
 				m.notify(i18n.T("已复制分支 Markdown"))
 			}
 		}
-		if sub.Item(i18n.T("纯文本大纲")).Chosen() {
+		if GlassMenuItem(sub, iconOutline, i18n.T("纯文本大纲")).Chosen() {
 			if txt := m.branchPlainOutline(nodeID); txt != "" && writeClip != nil {
 				writeClip(txt)
 				m.notify(i18n.T("已复制纯文本大纲"))
 			}
 		}
 		if m.actions.CopyPNG != nil {
-			if sub.Item(i18n.T("PNG 图片")).Chosen() {
+			if GlassMenuItem(sub, iconImage, i18n.T("PNG 图片")).Chosen() {
 				m.actions.CopyPNG(nodeID)
 			}
 		}
 	})
 	if m.actions.ExportPNG != nil || m.actions.ExportSVG != nil {
-		menu.Submenu(i18n.T("导出分支为"), func(sub *ui.Menu) {
+		GlassSubmenuItem(menu, iconExternalLink, i18n.T("导出分支为"), func(sub *ui.Menu) {
 			if m.actions.ExportPNG != nil {
-				if sub.Item(i18n.T("PNG 图片…")).Chosen() {
+				if GlassMenuItem(sub, iconImage, i18n.T("PNG 图片…")).Chosen() {
 					m.actions.ExportPNG(nodeID)
 				}
 			}
 			if m.actions.ExportSVG != nil {
-				if sub.Item(i18n.T("SVG 矢量图…")).Chosen() {
+				if GlassMenuItem(sub, iconFileCode, i18n.T("SVG 矢量图…")).Chosen() {
 					m.actions.ExportSVG(nodeID)
 				}
 			}
 		})
 	}
 	if canEdit && !isRoot && m.actions.ExtractBranch != nil {
-		if menu.Item(i18n.T("提取为新文档")).Chosen() {
+		if GlassMenuItem(menu, iconFileDoc, i18n.T("提取为新文档")).Chosen() {
 			m.extractBranch(e, nodeID)
 			c.After(0)
 		}
@@ -735,12 +735,12 @@ func (m *MindMap) buildNodeMenu(menu *ui.Menu, c *ui.Context, e *Editor, nodeID 
 
 	if canEdit && !isRoot {
 		menu.Separator()
-		if menu.Item(i18n.T("删除整个分支")).Chosen() {
+		if GlassDangerMenuItem(menu, iconTrash, i18n.T("删除整个分支")).Chosen() {
 			m.deleteBranch(e, nodeID)
 			c.After(0)
 		}
 		if hasChildInFull {
-			if menu.Item(i18n.T("仅删除当前节点")).Chosen() {
+			if GlassDangerMenuItem(menu, iconTrash, i18n.T("仅删除当前节点")).Chosen() {
 				m.deleteOnlyNode(e, nodeID)
 				c.After(0)
 			}
@@ -749,7 +749,7 @@ func (m *MindMap) buildNodeMenu(menu *ui.Menu, c *ui.Context, e *Editor, nodeID 
 }
 
 func (m *MindMap) buildCanvasMenu(menu *ui.Menu, viewItems []mindmap.Item, bothSides bool, setBothSides func(bool), c *ui.Context) {
-	menu.Submenu(i18n.T("显示层级"), func(sub *ui.Menu) {
+	GlassSubmenuItem(menu, iconOutline, i18n.T("显示层级"), func(sub *ui.Menu) {
 		if sub.Item(i18n.T("仅显示第 1 层")).Chosen() {
 			m.tree.ShowDepth(viewItems, 1)
 			m.locatePending = true
@@ -772,37 +772,37 @@ func (m *MindMap) buildCanvasMenu(menu *ui.Menu, viewItems []mindmap.Item, bothS
 			c.After(0)
 		}
 	})
-	if menu.Item(i18n.T("仅看标题大纲")).Checked(m.headingsOnly).Chosen() {
+	if GlassMenuItem(menu, iconHeading1, i18n.T("仅看标题大纲")).Checked(m.headingsOnly).Chosen() {
 		m.setHeadingsOnly(!m.headingsOnly)
 		c.After(0)
 	}
 	if m.focusRoot != "" {
-		if menu.Item(i18n.T("退出聚焦")).Chosen() {
+		if GlassMenuItem(menu, iconClose, i18n.T("退出聚焦")).Chosen() {
 			m.setFocusRoot("")
 			c.After(0)
 		}
 	}
 
 	menu.Separator()
-	if menu.Item(i18n.T("单侧布局")).Checked(!bothSides).Chosen() {
+	if GlassMenuItem(menu, iconMapOneSide, i18n.T("单侧布局")).Checked(!bothSides).Chosen() {
 		if bothSides && setBothSides != nil {
 			setBothSides(false)
 			m.locatePending = true
 			c.After(0)
 		}
 	}
-	if menu.Item(i18n.T("双侧布局")).Checked(bothSides).Chosen() {
+	if GlassMenuItem(menu, iconMapBothSides, i18n.T("双侧布局")).Checked(bothSides).Chosen() {
 		if !bothSides && setBothSides != nil {
 			setBothSides(true)
 			m.locatePending = true
 			c.After(0)
 		}
 	}
-	if menu.Item(i18n.T("居中并适应画布")).Chosen() {
+	if GlassMenuItem(menu, iconMapCenter, i18n.T("居中并适应画布")).Chosen() {
 		m.CenterAndFit()
 		c.After(0)
 	}
-	if menu.Item(i18n.T("重置缩放 (100%)")).Chosen() {
+	if GlassMenuItem(menu, iconFit, i18n.T("重置缩放 (100%)")).Chosen() {
 		m.autoFit = false
 		m.fitRequested = false
 		m.zoom = 1
@@ -813,19 +813,19 @@ func (m *MindMap) buildCanvasMenu(menu *ui.Menu, viewItems []mindmap.Item, bothS
 	if m.actions.CopyPNG != nil || m.actions.ExportPNG != nil || m.actions.ExportSVG != nil {
 		menu.Separator()
 		targetID := m.focusRoot
-		menu.Submenu(i18n.T("导出导图"), func(sub *ui.Menu) {
+		GlassSubmenuItem(menu, iconExternalLink, i18n.T("导出导图"), func(sub *ui.Menu) {
 			if m.actions.CopyPNG != nil {
-				if sub.Item(i18n.T("复制为 PNG 图片")).Chosen() {
+				if GlassMenuItem(sub, iconCopy, i18n.T("复制为 PNG 图片")).Chosen() {
 					m.actions.CopyPNG(targetID)
 				}
 			}
 			if m.actions.ExportPNG != nil {
-				if sub.Item(i18n.T("导出 PNG…")).Chosen() {
+				if GlassMenuItem(sub, iconImage, i18n.T("导出 PNG…")).Chosen() {
 					m.actions.ExportPNG(targetID)
 				}
 			}
 			if m.actions.ExportSVG != nil {
-				if sub.Item(i18n.T("导出 SVG…")).Chosen() {
+				if GlassMenuItem(sub, iconFileCode, i18n.T("导出 SVG…")).Chosen() {
 					m.actions.ExportSVG(targetID)
 				}
 			}

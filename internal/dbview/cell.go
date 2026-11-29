@@ -126,28 +126,30 @@ func cellViewStyled(
 				inH, inPadX, inRad = 32, 8, 6
 				inBg, inBorder = be.headerBg, be.primary
 			}
-			in := ui.TextInput(c.Key("in"), &st.EditText).Grow(1).MinWidth(0).Height(inH).Padding(2, inPadX).
+			in, menuOpen := dbTextInputMenu(c.Key("in"), &st.EditText)
+			in.Grow(1).MinWidth(0).Height(inH).Padding(2, inPadX).
 				TextColor(pal.Text).Background(inBg).Radius(inRad).Border(1, inBorder).
 				AutoFocus().Label(prop.Name)
 			if st.EditFocusPending {
 				in.Focus()
 				st.EditFocusPending = false
 			}
+			focused := in.Focused() || menuOpen
 			switch {
-			case in.Shortcut(0, ui.KeyEscape):
+			case !menuOpen && in.Shortcut(0, ui.KeyEscape):
 				st.CancelEdit()
-			case in.Shortcut(ui.Shift, ui.KeyTab):
+			case !menuOpen && in.Shortcut(ui.Shift, ui.KeyTab):
 				st.CommitTextEdit(opts)
 				out.tabDir = -1
-			case in.Shortcut(0, ui.KeyTab):
+			case !menuOpen && in.Shortcut(0, ui.KeyTab):
 				st.CommitTextEdit(opts)
 				out.tabDir = 1
-			case in.Submitted():
+			case !menuOpen && in.Submitted():
 				st.CommitTextEdit(opts)
-			case st.EditWasFocused && !in.Focused():
+			case st.EditWasFocused && !focused:
 				st.CommitTextEdit(opts)
 			}
-			st.EditWasFocused = in.Focused()
+			st.EditWasFocused = focused
 		})
 		return out
 	}
