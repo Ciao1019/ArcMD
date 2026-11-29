@@ -54,7 +54,7 @@ func (e *Editor) relayoutText(o Options) bool {
 		// The heading's identity and level did not change; only its label
 		// and presence in the outline can change in a text transaction.
 		at := slices.IndexFunc(e.outline, func(item outlineItem) bool { return item.id == b.ID })
-		text := b.Text()
+		text := b.VisibleText()
 		switch {
 		case at >= 0 && text == "":
 			if e.hasLazyY {
@@ -74,9 +74,13 @@ func (e *Editor) relayoutText(o Options) bool {
 	handleShift := float32(0)
 	if j, ok := e.handleIDs[b.ID]; ok {
 		h := e.indexedHandle(j)
-		caret := updated.layout.Caret(0)
 		previous := h.rect.Y
-		h.rect.Y = updated.y + caret.Y + max(caret.H, 20)/2 - 12
+		if updated.codeFolded {
+			h.rect.Y = old.rect.Y + codeHeaderHeight(e.zoomFactor())/2 - 12
+		} else {
+			caret := updated.layout.Caret(0)
+			h.rect.Y = updated.y + caret.Y + max(caret.H, 20)/2 - 12
+		}
 		handleShift = h.rect.Y - previous
 	}
 	e.shiftFollowing(i+1, old.rect.Y+old.rect.H, dy, decStart, decEnd, b.ID, handleShift)

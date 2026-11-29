@@ -248,7 +248,7 @@ func TestGlassContextMenuQARegressions(t *testing.T) {
 			t.Fatalf("code block context menu should hide %q", hidden)
 		}
 	}
-	for _, shown := range []string{"剪切", "复制", "粘贴", "粘贴为纯文本", "插入元素", "全选"} {
+	for _, shown := range []string{"剪切", "复制", "复制为纯文本", "粘贴", "粘贴为纯文本", "插入元素", "全选"} {
 		if _, found := ctt.Access(shown); !found {
 			t.Fatalf("code block context menu missing %q", shown)
 		}

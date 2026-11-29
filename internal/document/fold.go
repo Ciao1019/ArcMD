@@ -1,12 +1,35 @@
 package document
 
+import "strings"
+
 // Folding: a folded heading hides what follows it up to the next
 // heading of its level or above; a folded list item or toggle hides the
-// blocks after it indented deeper, which for a toggle are its content. Whether a block is folded is saved with the document
-// but kept out of the undo history, so undo never folds or unfolds.
+// blocks after it indented deeper, which for a toggle are its content; a
+// folded code block collapses its own body without hiding sibling blocks.
+// Whether a block is folded is saved with the document but kept out of the
+// undo history, so undo never folds or unfolds.
 
 func isListKind(kind string) bool {
 	return kind == "bullet" || kind == "numbered" || kind == "task"
+}
+
+// IsFoldableCodeLanguage reports whether a code block with fence language lang
+// supports code-card folding (diagrams and whiteboards manage their own views).
+func IsFoldableCodeLanguage(lang string) bool {
+	switch strings.ToLower(strings.TrimSpace(lang)) {
+	case "mermaid", "excalidraw", "whiteboard":
+		return false
+	default:
+		return true
+	}
+}
+
+func isFoldableCode(b *Block) bool {
+	return b != nil && b.Kind == "code" && IsFoldableCodeLanguage(b.Language)
+}
+
+func canHoldFold(b *Block) bool {
+	return b != nil && (b.Kind == "heading" || isListKind(b.Kind) || b.Kind == "toggle" || isFoldableCode(b))
 }
 
 // foldReach is how many blocks after blocks[i] it hides when folded.
@@ -45,8 +68,8 @@ func siblingLists(d *Document) [][]*Block {
 	return out
 }
 
-// CanFold reports whether block id can fold: a heading, or a list item with
-// deeper items after it (or one already folded).
+// CanFold reports whether block id can fold: a heading, a toggle, a normal
+// code block, or a list item with deeper items after it (or one already folded).
 func (d *Document) CanFold(id string) bool {
 	for _, list := range siblingLists(d) {
 		for i, b := range list {
@@ -54,7 +77,7 @@ func (d *Document) CanFold(id string) bool {
 				continue
 			}
 			switch {
-			case b.Kind == "heading" || b.Kind == "toggle":
+			case b.Kind == "heading" || b.Kind == "toggle" || isFoldableCode(b):
 				return true
 			case isListKind(b.Kind):
 				return b.Folded || i+1 < len(list) && list[i+1].Kind != "heading" && list[i+1].Indent > b.Indent
@@ -71,7 +94,7 @@ func (d *Document) FoldableBlocks() map[string]bool {
 	out := make(map[string]bool)
 	for _, list := range siblingLists(d) {
 		for i, b := range list {
-			if b.Kind == "heading" || b.Kind == "toggle" || isListKind(b.Kind) && (b.Folded || i+1 < len(list) && list[i+1].Kind != "heading" && list[i+1].Indent > b.Indent) {
+			if b.Kind == "heading" || b.Kind == "toggle" || isFoldableCode(b) || isListKind(b.Kind) && (b.Folded || i+1 < len(list) && list[i+1].Kind != "heading" && list[i+1].Indent > b.Indent) {
 				out[b.ID] = true
 			}
 		}
@@ -119,10 +142,21 @@ func (e *Engine) ToggleFold(id string) {
 	}
 }
 
-// Reveal unfolds whatever hides block id, as when the caret or a search
-// moves into a folded section. It reports whether anything unfolded.
+// Reveal unfolds whatever hides block id (including a folded code block itself),
+// as when the caret or a search moves into a folded section. It reports whether
+// anything unfolded.
 func (e *Engine) Reveal(id string) bool {
 	changed := false
+	if parent, index := e.find(id); parent != nil {
+		b := (*parent)[index]
+		if isFoldableCode(b) && b.Folded {
+			e.notifyBeforeChange()
+			b.Folded = false
+			e.version++
+			e.revision++
+			changed = true
+		}
+	}
 	for {
 		by, ok := e.hiddenBlocks()[id]
 		if !ok {
@@ -161,7 +195,7 @@ func (e *Engine) keepFolds(folded map[string]bool) {
 	var walk func([]*Block)
 	walk = func(blocks []*Block) {
 		for _, b := range blocks {
-			b.Folded = folded[b.ID] && (b.Kind == "heading" || isListKind(b.Kind) || b.Kind == "toggle")
+			b.Folded = folded[b.ID] && canHoldFold(b)
 			walk(b.Children)
 		}
 	}

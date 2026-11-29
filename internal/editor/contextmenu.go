@@ -721,6 +721,15 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 			e.command("copy", read, write)
 			e.RequestFocus = true
 		}
+		copyPlainKey := ""
+		if combo := e.binding("copy-plain"); combo.Valid() {
+			copyPlainKey = combo.Label()
+		}
+		copyPlainItem := menuRow(m.Item(), iconFileDoc, ui.Color{}, i18n.T("复制为纯文本"), copyPlainKey, !hasSelection, false)
+		if copyPlainItem.Clicked() {
+			e.command("copyPlain", read, write)
+			e.RequestFocus = true
+		}
 		if !e.ReadOnly {
 			paste := menuRow(m.Item(), iconClipboard, ui.Color{}, i18n.T("粘贴"), (Combo{Mods: ui.Cmd, Key: ui.KeyV}).Label(), false, false)
 			if paste.Clicked() {

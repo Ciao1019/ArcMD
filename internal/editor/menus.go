@@ -470,8 +470,11 @@ func (e *Editor) blockMenuHeight(b *document.Block) float32 {
 	if b.Kind == "numbered" {
 		h += 32
 	}
-	if b.Kind == "code" && !isMermaidBlock(b) && !isWhiteboardBlock(b) {
-		h += 32
+	if isNormalCodeBlock(b) {
+		h += 64
+		if idx, ok := e.rowIDs[b.ID]; ok && !b.Folded && e.indexedRow(idx).codeExpandable {
+			h += 32
+		}
 	}
 	if e.bookmarks.toggle != nil {
 		h += 32
@@ -564,11 +567,20 @@ func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
 					if b.Kind == "numbered" {
 						hover(e.menuRow(c, "bm-listnum", iconOrdered, e.page.CodeText, i18n.T("编号设置"), "›", e.menuSub == "listnum"), "listnum")
 					}
-					if b.Kind == "code" && !isMermaidBlock(b) && !isWhiteboardBlock(b) {
+					if isNormalCodeBlock(b) {
+						foldLabel := i18n.T("折叠代码")
+						foldIcon := iconChevron
+						if b.Folded {
+							foldLabel = i18n.T("展开代码")
+							foldIcon = iconChevronRight
+						}
+						if hover(e.menuRow(c, "bm-code-fold", foldIcon, e.page.CodeText, foldLabel, "", b.Folded), "").Clicked() {
+							act(func() { e.ToggleCodeFold(id) })()
+						}
 						if hover(e.menuRow(c, "bm-wrap", iconWrapText, e.page.CodeText, i18n.T("自动换行"), "", !e.isCodeNoWrap(b)), "").Clicked() {
 							act(func() { e.ToggleCodeWrap(id) })()
 						}
-						if idx, ok := e.rowIDs[id]; ok && e.indexedRow(idx).codeExpandable {
+						if idx, ok := e.rowIDs[id]; ok && !b.Folded && e.indexedRow(idx).codeExpandable {
 							label := i18n.T("收起代码")
 							if e.indexedRow(idx).codeCompact {
 								label = i18n.T("展开完整代码")

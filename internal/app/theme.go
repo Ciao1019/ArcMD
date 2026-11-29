@@ -763,6 +763,12 @@ func pageStyleWith(dark bool, cfg *prefs.StyleConfig) editor.Page {
 	if col, ok := styleColor(pal.Accent); ok {
 		p.Marker = col
 		p.CodeHover = col
+		pillAlpha := float32(0.14)
+		if dark {
+			pillAlpha = 0.20
+		}
+		p.CodeCard.ActivePillFill = col.Alpha(pillAlpha)
+		p.CodeCard.ActivePillInk = col
 	}
 	if col, ok := styleColor(pal.TableHeader); ok {
 		p.TableHeader = col
@@ -794,20 +800,49 @@ func pageStyleWith(dark bool, cfg *prefs.StyleConfig) editor.Page {
 			p.CellFills[k] = col
 		}
 	}
+	codeOverridden := false
 	if col, ok := styleColor(pal.CodeFill); ok {
 		p.CodeFill = col
+		codeOverridden = true
 	}
 	if col, ok := styleColor(pal.CodeBorder); ok {
 		p.CodeBorder = col
+		codeOverridden = true
 	}
 	if col, ok := styleColor(pal.CodeText); ok {
 		p.CodeText = col
+		codeOverridden = true
+	}
+	if codeOverridden {
+		if dark {
+			p.CodeCard.HeaderFill = p.CodeFill.Mix(white, 0.035)
+			p.CodeCard.HeaderDivider = p.CodeBorder
+			p.CodeCard.BorderHover = p.CodeBorder.Mix(white, 0.18)
+			p.CodeCard.HeaderInk = p.CodeText.Alpha(0.84)
+			p.CodeCard.HeaderMuted = p.CodeText.Alpha(0.58)
+			p.CodeCard.LineNumber = p.CodeText.Alpha(0.38)
+			p.CodeCard.DotRest = p.CodeBorder.Mix(white, 0.12)
+		} else {
+			p.CodeCard.HeaderFill = p.CodeFill.Mix(black, 0.032)
+			p.CodeCard.HeaderDivider = p.CodeBorder
+			p.CodeCard.BorderHover = p.CodeBorder.Mix(p.CodeText, 0.22)
+			p.CodeCard.HeaderInk = p.CodeText.Alpha(0.78)
+			p.CodeCard.HeaderMuted = p.CodeText.Alpha(0.55)
+			p.CodeCard.LineNumber = p.CodeText.Alpha(0.42)
+			p.CodeCard.DotRest = p.CodeBorder.Mix(p.CodeText, 0.14)
+		}
 	}
 	if col, ok := styleColor(pal.InlineCodeFill); ok {
 		p.InlineFill = col
 	}
 	if col, ok := styleColor(pal.InlineCodeText); ok {
 		p.InlineText = col
+	}
+	if col, ok := styleColor(pal.InlineTexFill); ok {
+		p.InlineTexFill = col
+	}
+	if col, ok := styleColor(pal.TexBlockFill); ok {
+		p.TexBlockFill = col
 	}
 	if col, ok := styleColor(pal.QuoteBar); ok {
 		p.QuoteBar = col
@@ -835,10 +870,33 @@ func pageStyle(dark bool) editor.Page {
 		TaskDone:    ui.Hex("#646A73B3"),
 		QuoteBar:    ui.Hex("#BBBFC4"),
 		Rule:        ui.Hex("#1F232926"),
-		CodeFill:    ui.Hex("#F5F6F7"),
-		CodeBorder:  ui.Hex("#DEE0E3"),
-		CodeText:    ui.Hex("#2B2F36"),
+		CodeFill:    ui.Hex("#F8F9FB"),
+		CodeBorder:  ui.Hex("#E2E5EC"),
+		CodeText:    ui.Hex("#24292F"),
 		CodeHover:   ui.Hex("#336DF4"),
+		CodeCard: editor.CodeCardStyle{
+			Shadow:         ui.Hex("#0F172A0D"),
+			InnerRim:       ui.Hex("#FFFFFFCC"),
+			BorderHover:    ui.Hex("#C8CFD9"),
+			HeaderFill:     ui.Hex("#F1F3F7"),
+			HeaderDivider:  ui.Hex("#E3E6EE"),
+			HeaderInk:      ui.Hex("#4B5262"),
+			HeaderMuted:    ui.Hex("#7A8291"),
+			PillFill:       ui.Hex("#1F232908"),
+			PillHover:      ui.Hex("#1F232912"),
+			ActivePillFill: ui.Hex("#336DF41A"),
+			ActivePillInk:  ui.Hex("#245BDB"),
+			BadgeFill:      ui.Hex("#1F23290D"),
+			CopiedFill:     ui.Hex("#16A34A17"),
+			CopiedInk:      ui.Hex("#15803D"),
+			DotRest:        ui.Hex("#D2D6DF"),
+			DotClose:       ui.Hex("#FF5F56"),
+			DotMinimize:    ui.Hex("#FFBD2E"),
+			DotExpand:      ui.Hex("#27C93F"),
+			DotRim:         ui.Hex("#00000014"),
+			LineNumber:     ui.Hex("#98A0AE"),
+			PreviewHover:   ui.Hex("#1F232909"),
+		},
 		InlineFill:  ui.Hex("#F2F3F5"),
 		InlineText:  ui.Hex("#2B2F36"),
 		TableLine:   ui.Hex("#DEE0E3"),
@@ -883,12 +941,15 @@ func pageStyle(dark bool) editor.Page {
 			"orange": ui.Hex("#FF811A"), "teal": ui.Hex("#2DBEAB"), "yellow": ui.Hex("#FFC60A"), "wathet": ui.Hex("#1295CA"),
 		},
 		Tokens: editor.CodeTokens{
-			Comment:  ui.Hex("#8D9096"),
-			Keyword:  ui.Hex("#B2565C"),
-			String:   ui.Hex("#89713A"),
-			Number:   ui.Hex("#9759B3"),
-			Type:     ui.Hex("#3878B1"),
-			Function: ui.Hex("#5F7E43"),
+			Comment:   ui.Hex("#848D97"),
+			Keyword:   ui.Hex("#CF222E"),
+			String:    ui.Hex("#0A6847"),
+			Number:    ui.Hex("#7C3AED"),
+			Type:      ui.Hex("#0550AE"),
+			Function:  ui.Hex("#8250DF"),
+			Constant:  ui.Hex("#B45309"),
+			Decorator: ui.Hex("#C026D3"),
+			Operator:  ui.Hex("#57606A"),
 		},
 		// Keyed as document.CalloutColors: the GitHub alert tones in
 		// Feishu's light callout fills, borders and text colors.
@@ -952,19 +1013,42 @@ func searchMark(t *ui.Theme) ui.Color {
 // as the same color on either paper.
 func darkPageStyle() editor.Page {
 	return editor.Page{
-		MathBorder:   ui.Hex("#393B40"),
-		MathShadow:   ui.Hex("#00000059"),
-		Marker:       ui.Hex("#4C88FF"),
-		Caption:      ui.Hex("#A2A5AB"),
-		Placeholder:  ui.Hex("#61646B"),
-		TaskBorder:   ui.Hex("#FFFFFF4D"),
-		TaskDone:     ui.Hex("#BCC0C7"),
-		QuoteBar:     ui.Hex("#9A9FA8"),
-		Rule:         ui.Hex("#FFFFFF26"),
-		CodeFill:     ui.Hex("#27282C"),
-		CodeBorder:   ui.Hex("#36383D"),
-		CodeText:     ui.Hex("#D5D7DB"),
-		CodeHover:    ui.Hex("#4C88FF"),
+		MathBorder:  ui.Hex("#393B40"),
+		MathShadow:  ui.Hex("#00000059"),
+		Marker:      ui.Hex("#4C88FF"),
+		Caption:     ui.Hex("#A2A5AB"),
+		Placeholder: ui.Hex("#61646B"),
+		TaskBorder:  ui.Hex("#FFFFFF4D"),
+		TaskDone:    ui.Hex("#BCC0C7"),
+		QuoteBar:    ui.Hex("#9A9FA8"),
+		Rule:        ui.Hex("#FFFFFF26"),
+		CodeFill:    ui.Hex("#16171B"),
+		CodeBorder:  ui.Hex("#2C2F37"),
+		CodeText:    ui.Hex("#E5E7EB"),
+		CodeHover:   ui.Hex("#5B93FF"),
+		CodeCard: editor.CodeCardStyle{
+			Shadow:         ui.Hex("#00000042"),
+			InnerRim:       ui.Hex("#FFFFFF10"),
+			BorderHover:    ui.Hex("#3F4452"),
+			HeaderFill:     ui.Hex("#1C1E24"),
+			HeaderDivider:  ui.Hex("#282B34"),
+			HeaderInk:      ui.Hex("#C9CDD6"),
+			HeaderMuted:    ui.Hex("#858B98"),
+			PillFill:       ui.Hex("#FFFFFF0A"),
+			PillHover:      ui.Hex("#FFFFFF14"),
+			ActivePillFill: ui.Hex("#4C88FF29"),
+			ActivePillInk:  ui.Hex("#79ACFF"),
+			BadgeFill:      ui.Hex("#FFFFFF12"),
+			CopiedFill:     ui.Hex("#22C55E24"),
+			CopiedInk:      ui.Hex("#4ADE80"),
+			DotRest:        ui.Hex("#383C47"),
+			DotClose:       ui.Hex("#FF5F56"),
+			DotMinimize:    ui.Hex("#FFBD2E"),
+			DotExpand:      ui.Hex("#27C93F"),
+			DotRim:         ui.Hex("#FFFFFF1A"),
+			LineNumber:     ui.Hex("#585E6D"),
+			PreviewHover:   ui.Hex("#FFFFFF09"),
+		},
 		InlineFill:   ui.Hex("#303136"),
 		InlineText:   ui.Hex("#D5D7DB"),
 		TableLine:    ui.Hex("#393B40"),
@@ -1004,12 +1088,15 @@ func darkPageStyle() editor.Page {
 			"orange": ui.Hex("#FF9233"), "teal": ui.Hex("#35C9B5"), "yellow": ui.Hex("#FFC60A"), "wathet": ui.Hex("#2AA8DA"),
 		},
 		Tokens: editor.CodeTokens{
-			Comment:  ui.Hex("#7F848E"),
-			Keyword:  ui.Hex("#E8838A"),
-			String:   ui.Hex("#D6B66E"),
-			Number:   ui.Hex("#C495E6"),
-			Type:     ui.Hex("#72A9DB"),
-			Function: ui.Hex("#9CC56F"),
+			Comment:   ui.Hex("#6E7681"),
+			Keyword:   ui.Hex("#FF7B72"),
+			String:    ui.Hex("#7EE787"),
+			Number:    ui.Hex("#D2A8FF"),
+			Type:      ui.Hex("#79C0FF"),
+			Function:  ui.Hex("#C084FC"),
+			Constant:  ui.Hex("#FFA657"),
+			Decorator: ui.Hex("#F472B6"),
+			Operator:  ui.Hex("#9CA3AF"),
 		},
 		Callouts: map[string]editor.Callout{
 			"":       {Fill: ui.Hex("#222D44"), Border: ui.Hex("#2F4880"), Icon: ui.Hex("#5B93FF")},
@@ -1263,6 +1350,12 @@ func qaCitationColors(t *ui.Theme) qaCitationLook {
 		arrowInk:       pick(t, ui.Hex("#A1A1AA"), ui.Hex("#71717A")),
 		arrowHover:     pick(t, ui.Hex("#52525B"), ui.Hex("#E4E4E7")),
 	}
+}
+
+// qaCodePage returns the ray.so code card and syntax token palette for Space Q&A
+// blocks, matching the surrounding panel appearance.
+func qaCodePage(t *ui.Theme) editor.Page {
+	return pageStyle(t.Dark)
 }
 
 // versionDiffHighlight returns the intra-line emphasis background behind
