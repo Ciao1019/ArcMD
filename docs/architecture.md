@@ -197,6 +197,35 @@ Autosave waits 700 ms using the frame clock. Writes use atomic replacement.
 New files use atomic exclusive publication to avoid import/export collisions.
 Switching documents, switching Spaces and closing the window flush first.
 
+### Note section transclusion
+
+Standalone `![[note#heading]]` paragraphs reuse the atomic image-block model,
+but retain their Obsidian syntax on Markdown export. `internal/wiki` parses
+section references without treating them as ordinary backlinks;
+`internal/document.NamedSection` clones the first matching heading and its
+descendants up to the next same-or-higher-level heading. Matching uses visible
+heading text with NFC and whitespace normalization.
+
+`internal/app/note_section.go` resolves source-relative paths and note names,
+prefers resident rich/source-mode edits over disk, and caches source documents
+and selected sections by revision. It injects source-relative resource loaders
+through `editor.Options.LoadNoteSection`, keeping filesystem and Space policy
+out of the editor. Source-header navigation returns to the original heading.
+
+`internal/editor/note_section.go` lays out a cloned read-only child editor in a
+themed card. It never adds the expanded content to the host document or undo
+history. Revision changes, missing/recovered sources and pending images trigger
+refresh; canonical source/heading ancestry prevents cycles and limits nesting
+to eight levels. Initial child layout is complete; painting restricts child
+rows to the host viewport. Mind maps and vector PDF export reuse the same
+section layout, with translated geometry, selectable text and page breaks.
+
+Rename/move/copy handlers rebase references rather than copying notes as image
+attachments. Bare names retain ordinary wiki lookup's source-Space preference
+and cross-Space fallback; this is not a new globally unique reference scheme.
+Heading renames have no stable-ID redirect, and expanded content is not
+recursively added to the host's search/backlink index.
+
 ### Spaces
 
 A space is a folder plus a name, glyph, color and attachments folder, kept in

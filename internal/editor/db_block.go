@@ -166,6 +166,20 @@ func (e *Editor) layoutDatabaseBlock(r *row, o Options, gap float32) float32 {
 	b := r.leaf.Block
 	spec, snapMD, _ := ParseDatabaseEmbed(b.Text())
 	availW := r.rect.W
+	if spec.Target != "" && (o.DatabaseSnapshot != nil || o.LoadDatabase != nil) {
+		if e.databaseSnapshots == nil {
+			e.databaseSnapshots = map[string]databaseResourceState{}
+		}
+		key := spec.Target + "\x00" + spec.ViewID
+		state := databaseResourceState{target: spec.Target, viewID: spec.ViewID}
+		if o.DatabaseSnapshot != nil {
+			state.snapshot = o.DatabaseSnapshot(spec.Target, spec.ViewID)
+		}
+		if o.LoadDatabase != nil {
+			_, _, state.revision, _ = o.LoadDatabase(spec.Target)
+		}
+		e.databaseSnapshots[key] = state
+	}
 
 	if e.printing {
 		title, rows := resolveDatabasePrintTable(spec, snapMD, o)

@@ -48,6 +48,7 @@ func (a *App) startPDF(printing bool) {
 		return
 	}
 	d.ed.UnmarkText()
+	d.ed.FlushNoteSection()
 	root, rel, err := fileLocation(d.space, d.rel)
 	if err != nil {
 		a.notify("导出 PDF 失败。%v", err)
@@ -132,14 +133,15 @@ func (a *App) pdfExportView(c *ui.Context) {
 	job.next = c.Now().Add(time.Millisecond)
 	if job.tops == nil {
 		job.opts = editor.Options{
-			Width:          paperWidth,
-			Theme:          documentTheme(false),
-			Page:           pageStyle(false),
-			LoadImage:      job.source.imageResource,
-			LoadRawImage:   job.source.rawImage,
-			LoadWhiteboard: func(url string) (*whiteboard.Scene, uint64, error) { return a.loadWhiteboardFor(job.source, url) },
-			LoadPDF:        func(url string) (*pdfdoc.Document, uint64, error) { return a.loadPDFFor(job.source, url) },
-			LoadBook:       func(url string) (*bookdoc.Document, uint64, error) { return a.loadBookFor(job.source, url) },
+			Width:           paperWidth,
+			Theme:           documentTheme(false),
+			Page:            pageStyle(false),
+			LoadImage:       job.source.imageResource,
+			LoadRawImage:    job.source.rawImage,
+			LoadNoteSection: func(ref string) (editor.NoteSection, error) { return a.loadNoteSectionFor(job.source, ref) },
+			LoadWhiteboard:  func(url string) (*whiteboard.Scene, uint64, error) { return a.loadWhiteboardFor(job.source, url) },
+			LoadPDF:         func(url string) (*pdfdoc.Document, uint64, error) { return a.loadPDFFor(job.source, url) },
+			LoadBook:        func(url string) (*bookdoc.Document, uint64, error) { return a.loadBookFor(job.source, url) },
 			LoadDatabase: func(target string) (*database.Store, dbview.Options, uint64, error) {
 				return a.loadDatabaseFor(job.source, target)
 			},

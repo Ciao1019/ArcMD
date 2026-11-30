@@ -605,6 +605,10 @@ func parseObsidianImageEmbed(line string) (url, alt string, width float32, ok bo
 		return "", "", 0, false
 	}
 	inner := s[3 : len(s)-2]
+	if _, _, section := wiki.ParseSectionRef(inner); section {
+		ref, label, _ := strings.Cut(inner, "|")
+		return strings.TrimSpace(ref), strings.TrimSpace(label), 0, true
+	}
 	if inner == "" || strings.ContainsAny(inner, "[]\r\n") {
 		return "", "", 0, false
 	}
@@ -2208,6 +2212,13 @@ func formatAlignedBlockHTML(tag, align string, indent int, inner string) string 
 }
 
 func exportImageMarkdown(b *document.Block, align string) string {
+	if _, _, ok := wiki.ParseSectionRef(b.URL); ok {
+		ref := b.URL
+		if b.Text() != "" {
+			ref += "|" + b.Text()
+		}
+		return "![[" + ref + "]]"
+	}
 	if b.ImageWidth == 0 && align == "" && b.Indent == 0 {
 		dest := b.URL
 		if strings.ContainsAny(dest, " ()\t") && !strings.ContainsAny(dest, "<>\r\n") {

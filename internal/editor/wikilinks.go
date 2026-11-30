@@ -20,14 +20,21 @@ type WikiItem struct {
 // offset of its "[[", typed what follows up to the caret, and dismissed the
 // start Escape closed it at.
 type wikiState struct {
-	open      bool
-	start     int
-	typed     string
-	index     int
-	dismissed int
-	items     []WikiItem
-	reveal    bool
-	scroll    ui.ScrollState
+	open          bool
+	start         int
+	typed         string
+	index         int
+	dismissed     int
+	items         []WikiItem
+	reveal        bool
+	scroll        ui.ScrollState
+	embed         bool
+	heading       bool
+	replace       int
+	target        string
+	raw           string
+	dismissedRaw  string
+	dismissSticky bool
 }
 
 // wikiSpans splits a run's span where it holds [[links]] and #tags, which
@@ -182,11 +189,11 @@ func (e *Editor) tagAtPoint(x, y float32) string {
 
 // watchWiki opens the completion list while a [[link]] is typed before a
 // collapsed caret.
-func (e *Editor) watchWiki(suggest func(string) []WikiItem) {
+func (e *Editor) watchWiki(suggest func(string) []WikiItem, suggestHeadings func(target, typed string) []WikiItem) {
 	w := &e.wiki
 	wasOpen := w.open
 	w.open = false
-	if suggest == nil || !e.focused || e.Anchor != e.Caret || e.mark != nil || e.slashOpen {
+	if (suggest == nil && suggestHeadings == nil) || !e.focused || e.Anchor != e.Caret || e.mark != nil || e.slashOpen {
 		return
 	}
 	leaf := e.Engine.LeafAt(e.Caret)
@@ -195,17 +202,34 @@ func (e *Editor) watchWiki(suggest func(string) []WikiItem) {
 	}
 	text := leaf.Block.Text()
 	before := text[:document.ByteOffset(text, e.Caret-leaf.Start)]
-	at, typed, ok := wiki.Open(before)
+	at, typed, embed, ok := wiki.Open(before)
 	if !ok {
 		return
 	}
 	start := leaf.Start + document.Len(before[:at])
-	if start == w.dismissed {
+	raw := typed
+	if start == w.dismissed && (w.dismissSticky || raw == w.dismissedRaw) {
 		return
 	}
-	if typed != w.typed || start != w.start || w.items == nil {
-		w.items = suggest(typed)
-		if t := strings.TrimSpace(typed); t != "" {
+	heading := false
+	target := ""
+	replace := start + 2
+	if embed {
+		if name, rest, has := strings.Cut(typed, "#"); has {
+			target, typed = strings.TrimSpace(name), strings.TrimSpace(rest)
+			heading = true
+			replace = start + 2 + document.Len(name) + 1
+		}
+	}
+	if typed != w.typed || start != w.start || w.items == nil || heading != w.heading {
+		w.items = nil
+		switch {
+		case heading && suggestHeadings != nil:
+			w.items = suggestHeadings(target, typed)
+		case !heading && suggest != nil:
+			w.items = suggest(typed)
+		}
+		if t := strings.TrimSpace(typed); t != "" && !heading && suggest != nil {
 			exact := false
 			for _, it := range w.items {
 				exact = exact || wiki.Same(it.Name, t)
@@ -218,6 +242,7 @@ func (e *Editor) watchWiki(suggest func(string) []WikiItem) {
 		w.reveal = true
 		w.scroll = ui.ScrollState{}
 	}
+	w.embed, w.heading, w.replace, w.target, w.raw = embed, heading, replace, target, raw
 	w.start, w.typed, w.open = start, typed, len(w.items) > 0
 	if w.open && !wasOpen {
 		w.reveal = true
@@ -229,17 +254,25 @@ func (e *Editor) watchWiki(suggest func(string) []WikiItem) {
 // completeWiki finishes the link being typed with the item's name.
 func (e *Editor) completeWiki(it WikiItem) {
 	w := &e.wiki
-	from := w.start + 2
+	from := w.replace
 	text := e.Engine.LeafAt(e.Caret).Block.Text()
 	leaf := e.Engine.LeafAt(e.Caret)
 	after := text[document.ByteOffset(text, e.Caret-leaf.Start):]
 	end, insert := e.Caret, it.Name+"]]"
-	if strings.HasPrefix(after, "]]") {
+	if w.embed && strings.HasPrefix(after, "]]") {
+		// Keep the caret inside the auto-paired brackets so typing "#"
+		// continues the embed.
+		insert = it.Name
+	} else if strings.HasPrefix(after, "]]") {
 		end += 2
 	}
 	e.ReplaceText(&ui.TextInputRange{Start: from, End: end}, insert)
 	w.open, w.items, w.typed = false, nil, ""
-	w.dismissed = w.start
+	w.dismissed, w.dismissedRaw = w.start, it.Name
+	w.dismissSticky = false
+	if w.heading {
+		w.dismissedRaw = w.target + "#" + it.Name
+	}
 }
 
 // wikiKeys moves through the completion list: the arrows step, Enter and
@@ -251,7 +284,8 @@ func (e *Editor) wikiKeys(ev ui.InputEvent) bool {
 	}
 	switch ev.Key {
 	case ui.KeyEscape:
-		w.open, w.dismissed = false, w.start
+		w.open, w.dismissed, w.dismissedRaw = false, w.start, w.raw
+		w.dismissSticky = true
 	case ui.KeyDown:
 		if len(w.items) == 0 {
 			return false
@@ -291,10 +325,17 @@ func (e *Editor) wikiMenu(c *ui.Context, surface ui.Element) {
 	height := float32(min(len(w.items), 8))*rowH + 40
 	anchor := ui.Rect{X: bounds.X + caret.X, Y: bounds.Y + caret.Y, W: caret.W, H: caret.H}
 	x, y, maxH := placeMenu(anchor, width, height, 4, windowW, windowH)
+	title, label := i18n.T("链接到文档"), func(it WikiItem) string { return i18n.T("链接到 ") + it.Name }
+	if w.embed {
+		title, label = i18n.T("嵌入文档"), func(it WikiItem) string { return i18n.T("嵌入 ") + it.Name }
+	}
+	if w.heading {
+		title, label = i18n.T("选择标题"), func(it WikiItem) string { return i18n.T("嵌入标题 ") + it.Name }
+	}
 	ui.Overlay(c, func() {
 		menu := ui.Column(c.Key("wiki-menu")).Absolute().Left(x).Top(y).Width(width).Padding(1)
 		e.popover(c, menu).Children(func() {
-			ui.Text(c, i18n.T("链接到文档")).FontSize(12).TextColor(e.page.Caption).Padding(8, 12, 2, 12).AlignSelf(ui.Start)
+			ui.Text(c, title).FontSize(12).TextColor(e.page.Caption).Padding(8, 12, 2, 12).AlignSelf(ui.Start)
 			ui.Scroll(c.Key("wiki-scroll")).MaxHeight(min(8*rowH+10, max(rowH, maxH-30))).TrackScroll(&w.scroll).Children(func() {
 				topAnchor := ui.Box(c.Key("wiki-top")).Height(0)
 				var selectedEl ui.Element
@@ -303,7 +344,7 @@ func (e *Editor) wikiMenu(c *ui.Context, surface ui.Element) {
 					for i, it := range w.items {
 						selected := i == w.index
 						row := ui.ButtonBase(c.Key("wiki-row:" + it.Name + it.Hint)).Height(rowH).PaddingX(8).Gap(8).Radius(4).
-							KeepFocus().Label(i18n.T("链接到 ") + it.Name).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+							KeepFocus().Label(label(it)).Cursor(ui.CursorPointer).AlignItems(ui.Center)
 						if !selected && row.Hovered() {
 							row.Background(e.page.Hover)
 						}

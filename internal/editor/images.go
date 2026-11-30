@@ -73,6 +73,12 @@ func (e *Editor) ClearImages() {
 	}
 	clear(e.books)
 	e.books = nil
+	for _, section := range e.noteSections {
+		if section.editor != nil {
+			section.editor.ClearImages()
+		}
+	}
+	clear(e.noteSections)
 }
 
 type imageEnterState struct {
@@ -100,7 +106,7 @@ func (e *Editor) FocusInsertedImage(id string) {
 }
 
 func (e *Editor) captionVisible(b *document.Block) bool {
-	if e.printing || b == nil || isWhiteboardEmbed(b) || isPDFEmbed(b) || isBookEmbed(b) {
+	if e.printing || b == nil || isAtomicVisualBlock(b) {
 		return false
 	}
 	if e.imageCaptionID == b.ID {
@@ -715,7 +721,7 @@ func (e *Editor) imageButton(c *ui.Context, label string, r ui.Rect) ui.Element 
 // Explicit typing reveals the editable description; reading and pasting keep
 // filenames and alt text out of a successfully loaded picture's layout.
 func (e *Editor) editImageCaption() {
-	if b := e.Engine.LeafAt(e.Caret).Block; b.Kind == "image" && !isWhiteboardEmbed(b) && !isPDFEmbed(b) && !isBookEmbed(b) {
+	if b := e.Engine.LeafAt(e.Caret).Block; b.Kind == "image" && !isAtomicVisualBlock(b) {
 		if e.captionedImages == nil {
 			e.captionedImages = map[string]bool{}
 		}

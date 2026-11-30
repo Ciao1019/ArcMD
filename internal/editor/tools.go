@@ -485,6 +485,7 @@ func (e *Editor) dismissInlineMenusOnPaste(startID string) {
 	e.dismissSlash(startID, afterID)
 	if e.wiki.open {
 		e.wiki.open, e.wiki.dismissed = false, e.wiki.start
+		e.wiki.dismissSticky = true
 	}
 	if e.complete.open {
 		e.complete.open, e.complete.dismissed = false, e.complete.start

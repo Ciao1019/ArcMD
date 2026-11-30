@@ -17,6 +17,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/Ciao1019/ArcMD/internal/wiki"
 )
 
 type movingDocument struct {
@@ -39,6 +40,17 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 	docs, err := a.movingDocuments(src, rel)
 	if err != nil {
 		return "", false, err
+	}
+	sectionTargets := map[*movingDocument]map[string]place{}
+	for _, doc := range docs {
+		for raw := range doc.urls {
+			if sp, target, _, err := a.resolveNoteSection(&document{space: src, rel: doc.rel}, raw); err == nil {
+				if sectionTargets[doc] == nil {
+					sectionTargets[doc] = map[string]place{}
+				}
+				sectionTargets[doc][raw] = place{sp.ID, target}
+			}
+		}
 	}
 	sourceRoot, sourcePath, err := fileLocation(src, rel)
 	if err != nil {
@@ -92,6 +104,16 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 		target := to + d.rel[len(rel):]
 		targetDir := path.Dir(target)
 		for old := range d.urls {
+			if _, _, section := wiki.ParseSectionRef(old); section {
+				if source, ok := sectionTargets[d][old]; ok {
+					sp, targetRel := a.state.Get(source.space), source.rel
+					if sp == src && within(targetRel, rel) {
+						sp, targetRel = dst, to+targetRel[len(rel):]
+					}
+					d.urls[old] = noteSectionURL(old, sp, targetRel, dst)
+				}
+				continue
+			}
 			oldBase, oldFrag, hasFrag := strings.Cut(old, "#")
 			if vault.IsWhiteboard(oldBase) || vault.IsPDF(oldBase) || vault.IsBook(oldBase) {
 				clean := strings.TrimPrefix(path.Clean(unescapeImagePath(oldBase)), "/")
@@ -224,6 +246,7 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 		a.notify("文档和历史已移动；原位置的历史副本未能清理。%v", cleanupErr)
 	}
 	a.invalidateResolvedImages()
+	a.relinkNoteSectionFiles(noteSectionMove{src, dst, rel, to}, true)
 	return to, copied, nil
 }
 
@@ -254,6 +277,9 @@ func (a *App) movingDocuments(sp *space.Space, rel string) ([]*movingDocument, e
 		live := a.residentDocument(sp.ID, p.Path)
 		if live != nil {
 			live.waitAsyncSave()
+			if live.sourceHasPendingEdits() {
+				live.syncSourceToModel()
+			}
 		}
 		if vault.IsPDF(p.Path) || vault.IsBook(p.Path) || vault.IsMDZ(p.Path) {
 			docs = append(docs, &movingDocument{rel: p.Path, urls: map[string]string{}, live: live})

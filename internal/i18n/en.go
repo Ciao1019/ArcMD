@@ -2,9 +2,15 @@ package i18n
 
 // en translates the interface's messages into English, by their Chinese.
 var en = map[string]string{
-	"调整思维导图宽度": "Resize mind map",
-	"调整思维导图高度": "Resize mind map",
-	"思维导图画布":   "Mind map canvas",
+	"打开引用章节":      "Open referenced section",
+	"打开源文档并定位章节":  "Open source document at heading",
+	"无法读取引用章节":    "Unable to read referenced section",
+	"章节引用循环或层数过深": "Circular section reference or nesting limit reached",
+	"找不到引用文档":     "Referenced document not found",
+	"找不到引用标题":     "Referenced heading not found",
+	"调整思维导图宽度":    "Resize mind map",
+	"调整思维导图高度":    "Resize mind map",
+	"思维导图画布":      "Mind map canvas",
 
 	"单侧布局":         "One-sided layout",
 	"双侧布局":         "Two-sided layout",
@@ -910,6 +916,11 @@ var en = map[string]string{
 	"重新选择图片…":       "Choose Image Again…",
 	"重置":            "Reset",
 	"链接到 ":          "Link to ",
+	"嵌入 ":           "Embed ",
+	"嵌入文档":          "Embed Document",
+	"嵌入标题 ":         "Embed heading ",
+	"选择标题":          "Choose Heading",
+	"%d 级标题":        "Level %d heading",
 	"链接到其他文档":       "Link to another document",
 	"链接到文档":         "Link to Document",
 	"链接地址":          "Link address",

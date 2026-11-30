@@ -112,6 +112,9 @@ type App struct {
 	doc             *document
 	movingDoc       *document
 	wbCache         map[string]cachedWhiteboard
+	noteCache       map[string]cachedNoteSource
+	noteRevision    uint64
+	noteCacheClock  uint64
 	wbOrder         []string
 	wbLib           whiteboardLibState
 	pdfCache        map[string]cachedPDFDoc
@@ -826,6 +829,11 @@ func (a *App) retireClosedDocuments(candidates ...*document) {
 	resident := make(map[*document]bool, 8)
 	for _, d := range a.residentDocuments() {
 		resident[d] = true
+	}
+	for _, cached := range a.noteCache {
+		if cached.resource != nil {
+			resident[cached.resource] = true
+		}
 	}
 	if a.movingDoc != nil {
 		resident[a.movingDoc] = true
@@ -1880,6 +1888,7 @@ func (a *App) exportMarkdown() {
 		return
 	}
 	a.doc.ed.UnmarkText()
+	a.doc.ed.FlushNoteSection()
 	root, name, err := fileLocation(a.doc.space, a.doc.rel)
 	if err != nil {
 		a.notify("导出失败。%v", err)

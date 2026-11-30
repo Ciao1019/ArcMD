@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/Ciao1019/ArcMD/internal/wiki"
 )
 
 // Sidebar copy, paste and duplicate: documents and folders copied from the
@@ -422,6 +423,10 @@ func (a *App) copyWithResources(src *space.Space, rel string, dst *space.Space, 
 		sameDir := src.ID == dst.ID && targetDir == srcDir
 		if !sameDir {
 			for old := range d.urls {
+				if _, _, section := wiki.ParseSectionRef(old); section {
+					d.urls[old] = a.rebaseNoteSection(old, src, d.rel, dst, noteSectionMove{src, dst, rel, copiedTo})
+					continue
+				}
 				oldBase, oldFrag, hasFrag := strings.Cut(old, "#")
 				if vault.IsWhiteboard(oldBase) || vault.IsPDF(oldBase) || vault.IsBook(oldBase) {
 					clean := strings.TrimPrefix(path.Clean(unescapeImagePath(oldBase)), "/")

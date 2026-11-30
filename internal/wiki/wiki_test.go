@@ -40,8 +40,8 @@ func TestObsidianEmbedsIgnoredByWikiLinks(t *testing.T) {
 	if renamed, ok := Rename("![[chart.png]] and [[chart.png]]", "chart.png", "diagram.png"); !ok || renamed != "![[chart.png]] and [[diagram.png]]" {
 		t.Fatalf("Rename altered embed: %q (ok=%v)", renamed, ok)
 	}
-	if _, _, ok := Open("![[Pasted"); ok {
-		t.Fatal("Open triggered on Obsidian embed prefix ![[")
+	if _, _, embed, ok := Open("![[Pasted"); !ok || !embed {
+		t.Fatal("Open did not recognize Obsidian embed prefix ![[")
 	}
 }
 
@@ -71,13 +71,13 @@ func TestTags(t *testing.T) {
 }
 
 func TestOpen(t *testing.T) {
-	if at, typed, ok := Open("see [[Pro"); !ok || at != 4 || typed != "Pro" {
+	if at, typed, embed, ok := Open("see [[Pro"); !ok || embed || at != 4 || typed != "Pro" {
 		t.Errorf("open = %d %q %v", at, typed, ok)
 	}
-	if _, _, ok := Open("see [[Done]] after"); ok {
+	if _, _, _, ok := Open("see [[Done]] after"); ok {
 		t.Error("a finished link is open")
 	}
-	if _, typed, ok := Open("[["); !ok || typed != "" {
+	if _, typed, _, ok := Open("[["); !ok || typed != "" {
 		t.Error("just the brackets")
 	}
 }

@@ -323,6 +323,7 @@ func (e *Editor) command(command string, read func() string, write func(string))
 		e.UnmarkText()
 		e.clearBlocks()
 		e.Buffer.ReplaceText(nil, read())
+		e.promoteNoteSection()
 		e.dismissInlineMenusOnPaste(startID)
 	case "undo":
 		e.Undo()
@@ -571,6 +572,7 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 		return true
 	case ui.KeyEnter:
 		e.UnmarkText()
+		e.FlushNoteSection()
 		e.refused = e.refused || e.ReadOnly
 		if !shift && mods == 0 && !e.ReadOnly {
 			if e.consumeMathFenceEnter() || e.exitInlineMath() || e.cellEnter() {

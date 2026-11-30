@@ -649,6 +649,7 @@ func (d *document) toggleMode() {
 		return
 	}
 	d.ed.UnmarkText()
+	d.ed.FlushNoteSection()
 	d.modeSwitchPending = true
 	d.modeAt = time.Time{}
 	if !d.source {
@@ -960,6 +961,7 @@ func (d *document) write(force bool) error {
 	if d.loadErr != nil {
 		return d.loadErr
 	}
+	d.ed.FlushNoteSection()
 	if !force {
 		if d.conflict {
 			return errConflict
@@ -1212,6 +1214,7 @@ func (d *document) startAsyncAutosave(post func(func())) {
 	if d.loadErr != nil {
 		return
 	}
+	d.ed.FlushNoteSection()
 	if d.isWhiteboard() {
 		d.startAsyncWhiteboardAutosave(post)
 		return
