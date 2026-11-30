@@ -568,7 +568,7 @@ func (a *App) sourceFindBar(c *ui.Context, d *document, pg editor.Page) {
 					f.replace = !f.replace
 				}
 			}
-			in := ui.TextInput(c.Key("source-find-query"), &f.query).Width(240).Height(28).
+			in := a.textInput(c.Key("source-find-query"), &f.query).Width(240).Height(28).
 				Placeholder(i18n.T("在源码中查找…")).Label(i18n.T("查找")).FontSize(12.5)
 			if f.focusQuery {
 				in.Focus()
@@ -621,7 +621,7 @@ func (a *App) sourceFindBar(c *ui.Context, d *document, pg editor.Page) {
 		if f.replace && !d.ed.ReadOnly {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Width(26)
-				rin := ui.TextInput(c.Key("source-find-with"), &f.with).Width(240).Height(28).
+				rin := a.textInput(c.Key("source-find-with"), &f.with).Width(240).Height(28).
 					Placeholder(i18n.T("替换为…")).Label(i18n.T("替换为")).FontSize(12.5)
 				if rin.Submitted() && len(f.matches) > 0 {
 					f.replaceOne = true
@@ -697,7 +697,7 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 			}
 		})
 
-		ta := ui.TextAreaBase(c.Key("source-editor:"+d.viewKey()), &d.preview).
+		ta := a.glassInput(c, ui.TextAreaBase(c.Key("source-editor:"+d.viewKey()), &d.preview).
 			Grow(1).MinWidth(0).MinHeight(0).
 			Font("monospace").FontSize(fontSize).LineHeight(lineHeightMult).
 			TextColor(pg.CodeText).Background(ui.Transparent).Border(0, ui.Transparent).
@@ -705,7 +705,7 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 			ReadOnly(d.ed.ReadOnly).
 			TrackScroll(&d.previewScroll).
 			TrackLines(&d.sourceLines).
-			Label(i18n.T("Markdown 源码编辑器"))
+			Label(i18n.T("Markdown 源码编辑器")))
 
 		ta.OnTextKey(func(k ui.TextKey) bool {
 			if d.ed.ReadOnly {

@@ -113,7 +113,7 @@ func renderFeedQuickCompose(
 	ui.Row(c.Key("feed-compose")).Padding(10, 12).Radius(11).
 		Background(pal.Paper).Border(1, pal.Border).Gap(8).AlignItems(ui.Center).
 		Shadow(0, 1, 3, 0, pal.ShadowEdge).Children(func() {
-		in := ui.TextInput(c.Key("feed-quick-in"), &st.FeedQuickDraft).
+		in := dbTextInput(c.Key("feed-quick-in"), &st.FeedQuickDraft).
 			Placeholder(i18n.T("快速发布一条动态，回车创建…")).Label(i18n.T("快速发布")).
 			Grow(1).MinWidth(0).Height(32).Padding(4, 10).Radius(7).
 			Background(pal.Surface).TextColor(pal.Text)
@@ -187,7 +187,7 @@ func renderFeedCard(
 		card.Border(1, pal.BorderStrong).Shadow(0, 6, 16, -3, pal.ShadowEdge)
 	}
 	applyCardHoverLift(card, hovered, false)
-	attachRecordContextMenu(card, st, rec, opts)
+	attachRecordContextMenu(c, card, st, rec, opts)
 
 	var consumedTitle, consumedProps bool
 	card.Children(func() {

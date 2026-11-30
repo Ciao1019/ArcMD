@@ -38,7 +38,7 @@ import (
 )
 
 // Version is ArcMD's version, which plugins' engines are checked against.
-const Version = "0.5.7"
+const Version = "0.5.5"
 
 // Config says where ArcMD keeps its files.
 type Config struct {
@@ -260,8 +260,11 @@ type App struct {
 	// tagRename is the window renaming a #tag everywhere (tags.go).
 	tagRename tagRename
 	// systemLanguage is the language the system prefers of those the
-	// interface is written in.
-	systemLanguage string
+	// interface is written in; systemLanguages are the raw OS preferences
+	// and setLocale synchronizes MyGo's built-in controls and menus.
+	systemLanguage  string
+	systemLanguages []string
+	setLocale       func(string)
 	// windows are the documents shown in windows of their own
 	// (windows.go); newWindow, when set, makes them in tests.
 	windows   []*docWindow
@@ -463,6 +466,7 @@ func (a *App) Run() error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
+	a.styleCfg.portablePath = discoverPortableStylePathFor(a.cfg)
 	var pending []string
 	if !mygo.App.IsPackaged() {
 		wd, _ := os.Getwd()
@@ -511,9 +515,14 @@ func (a *App) Run() error {
 		a.showMainWindow()
 	})
 	mygo.App.SetLanguages(i18n.Languages...)
-	a.systemLanguage = i18n.Pick(mygo.App.PreferredLanguages())
+	a.systemLanguages = mygo.App.PreferredLanguages()
+	a.systemLanguage = i18n.Pick(a.systemLanguages)
 	a.applyLanguage()
 	mygo.App.WhenReady(func() {
+		a.setLocale = mygo.App.SetLocale
+		a.systemLanguages = mygo.App.PreferredLanguages()
+		a.systemLanguage = i18n.Pick(a.systemLanguages)
+		a.applyLanguage()
 		windowItems := []*mygo.MenuItem{
 			{Role: mygo.RoleMinimize},
 			{Role: mygo.RoleZoom},
@@ -905,7 +914,7 @@ func (a *App) imageResourceFor(d *document, url string) editor.ImageResource {
 	key := imageKey{doc: d, url: url}
 	res, ok := a.imgResolved[key]
 	if !ok {
-		full, err := d.localImage(url)
+		full, err := d.displayImage(url)
 		res = resolvedImage{full: full, err: err}
 		if a.documentContext > 0 || a.isResidentDocument(d) {
 			if a.imgResolved == nil {
@@ -1988,6 +1997,25 @@ func (a *App) exportMarkdown() {
 	a.notify("已导出 %s", rel)
 }
 
+// mygoLocaleTag returns the tag to pass to mygo.App.SetLocale so MyGo's
+// built-in controls and editing menus always match ArcMD's active language.
+// When following the system (prefLang == "") and the OS preferences already
+// name Chinese or English, returning "" clears any previously saved override
+// file so MyGo tracks OS language changes; otherwise the resolved ArcMD tag is
+// passed explicitly so MyGo does not fall back to a different language.
+func mygoLocaleTag(prefLang string, preferred []string, resolved string) string {
+	if prefLang != "" {
+		return resolved
+	}
+	for _, p := range preferred {
+		low := strings.ToLower(p)
+		if strings.HasPrefix(low, "zh") || strings.HasPrefix(low, "en") {
+			return ""
+		}
+	}
+	return resolved
+}
+
 // applyLanguage shows the interface in the language the preferences pick,
 // or the system's.
 func (a *App) applyLanguage() {
@@ -2001,7 +2029,10 @@ func (a *App) applyLanguage() {
 			sp.Name = i18n.T("外部空间")
 		}
 	}
-	if a.win != nil {
-		mygo.App.SetLocale(i18n.Language())
+	locale := mygoLocaleTag(a.prefs.Language, a.systemLanguages, i18n.Language())
+	if a.setLocale != nil {
+		a.setLocale(locale)
+	} else if a.win != nil {
+		mygo.App.SetLocale(locale)
 	}
 }

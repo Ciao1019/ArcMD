@@ -634,7 +634,7 @@ func (a *App) folderPreview(c *ui.Context) {
 		ui.Box(c).Width(previewIconCenter - 7)
 		ui.Icon(c, iconSearch).FontSize(13).TextColor(p.col.muted)
 		ui.Box(c).Width(previewTextX - previewIconCenter - 7)
-		in := ui.TextInput(c.Key("preview-query"), &p.query).Grow(1).MinWidth(0).Height(24).Padding(0).
+		in := a.textInput(c.Key("preview-query"), &p.query).Grow(1).MinWidth(0).Height(24).Padding(0).
 			Placeholder(i18n.T("搜索 ")+path.Base(t.rel)+"…").Label(i18n.T("搜索文件夹")).TextColor(p.col.title).
 			Background(ui.Transparent).Border(0, ui.Transparent).FontSize(13)
 		if !p.closing {
@@ -687,12 +687,12 @@ func (a *App) folderPreview(c *ui.Context) {
 			if i == p.selected {
 				row.ScrollIntoView()
 			}
-			row.ContextMenu(func(m *ui.Menu) {
+			a.contextMenu(c, row, func(m *ui.Menu) {
 				p.extended = true
-				if m.Item(i18n.T("打开")).Chosen() {
+				if menuItem(m, iconFile, i18n.T("打开")).Chosen() {
 					a.pickPreview(c, it.rel)
 				}
-				if m.Item(i18n.T("在访达中显示")).Chosen() {
+				if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 					a.revealIn(t.space, it.rel)
 				}
 			})

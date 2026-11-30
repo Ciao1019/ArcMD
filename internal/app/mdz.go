@@ -412,7 +412,7 @@ func (a *App) mdzLoadImageFrom(d *document, basePage, rawURL string, allowManife
 		return editor.ImageResource{Problem: editor.ImageRemote}
 	}
 	if strings.HasPrefix(strings.ToLower(trimmed), "https://") {
-		return a.remoteImageResource(d, trimmed)
+		return a.remoteImageResourceWithScheme(d, trimmed, true)
 	}
 	var targetPath string
 	if link := m.archive.ResolveLink(basePage, trimmed); link.Kind == mdz.LinkInternal && link.Found {
@@ -437,17 +437,7 @@ func (a *App) mdzLoadImageFrom(d *document, basePage, rawURL string, allowManife
 		m.images[targetPath] = res
 		return res
 	}
-	bmp, err := ui.DecodeBitmap(data)
-	if err != nil {
-		res := editor.ImageResource{Problem: editor.ImageUnsupported, Local: true}
-		m.images[targetPath] = res
-		return res
-	}
-	w, h := bmp.Size()
-	res := editor.ImageResource{Bitmap: bmp, Width: w, Height: h, Local: true}
-	if frames, delays, ok := gifFrames(data); ok {
-		res.Frames, res.Delays = frames, delays
-	}
+	res := decodeImageBytes(data, true)
 	m.images[targetPath] = res
 	return res
 }
@@ -751,7 +741,7 @@ func (a *App) mdzView(c *ui.Context, d *document, width float32, focus bool) {
 			ui.Text(c, i18n.T("无法打开 MDZip 文档")).FontSize(16).FontWeight(600).TextColor(dt.Text)
 			ui.Text(c, mdzErrorMessage(m.loadErr)).FontSize(13).TextColor(dt.TextMuted).MaxWidth(440).TextAlign(ui.Center)
 			if d.space != nil && d.rel != "" {
-				if ui.Button(c.Key("mdz-err-reveal"), i18n.T("在访达中显示")).Clicked() {
+				if ui.Button(c.Key("mdz-err-reveal"), i18n.RevealInFileManager()).Clicked() {
 					a.revealIn(d.space, d.rel)
 				}
 			}
@@ -767,7 +757,7 @@ func (a *App) mdzView(c *ui.Context, d *document, width float32, focus bool) {
 				ui.Text(c, i18n.T("压缩包内没有 Markdown 文档")).FontSize(16).FontWeight(600).TextColor(dt.Text)
 				ui.Text(c, i18n.T("该 .mdz 归档中未找到可阅读的 .md 或 .markdown 文件。")).FontSize(13).TextColor(dt.TextMuted).MaxWidth(420).TextAlign(ui.Center)
 				if d.space != nil && d.rel != "" {
-					if ui.Button(c.Key("mdz-empty-reveal"), i18n.T("在访达中显示")).Clicked() {
+					if ui.Button(c.Key("mdz-empty-reveal"), i18n.RevealInFileManager()).Clicked() {
 						a.revealIn(d.space, d.rel)
 					}
 				}
@@ -1184,6 +1174,12 @@ func (a *App) exportMDZ() {
 				}
 			}
 			for i := range b.Runs {
+				if b.Runs[i].Image.URL != "" {
+					if nextURL, _, changed := addAsset(b.Runs[i].Image.URL, false); changed {
+						b.Runs[i].Image.URL = nextURL
+						anyRewritten = true
+					}
+				}
 				if b.Runs[i].Style.Link != "" {
 					if nextURL, _, changed := addAsset(b.Runs[i].Style.Link, true); changed {
 						b.Runs[i].Style.Link = nextURL
@@ -1373,6 +1369,12 @@ func (a *App) unpackMDZAsDocument(d *document) {
 				}
 			}
 			for i := range b.Runs {
+				if b.Runs[i].Image.URL != "" {
+					if nextURL, changed := extractAsset(b.Runs[i].Image.URL, false, false); changed {
+						b.Runs[i].Image.URL = nextURL
+						anyRewritten = true
+					}
+				}
 				if b.Runs[i].Style.Link != "" {
 					if nextURL, changed := extractAsset(b.Runs[i].Style.Link, true, false); changed {
 						b.Runs[i].Style.Link = nextURL

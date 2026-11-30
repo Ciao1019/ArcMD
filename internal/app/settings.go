@@ -34,7 +34,7 @@ func (a *App) openSettings(tab string) {
 // app-wide tools without repeating their individual pages here.
 func (a *App) moreMenu(c *ui.Context) {
 	b := iconButton(c, "more", iconEllipsis, i18n.T("更多"), i18n.T("更多"), false).Role(ui.RoleMenuButton)
-	b.PopoverMenuButton(func(m *ui.Menu) {
+	a.menuButton(c, b, func(m *ui.Menu) {
 		d := a.doc
 		noDoc := d == nil || d.loadErr != nil
 		wb := a.doc != nil && a.doc.isWhiteboard()
@@ -42,10 +42,10 @@ func (a *App) moreMenu(c *ui.Context) {
 		isBook := a.doc != nil && a.doc.isBook()
 		isMDZ := a.doc != nil && a.doc.isMDZ()
 		isDB := a.doc != nil && a.doc.isDatabase()
-		if a.menuKey(m.Item(i18n.T("专注模式")), "focus").Checked(a.focus).Chosen() {
+		if a.menuKey(menuItem(m, iconMaximize2, i18n.T("专注模式")), "focus").Checked(a.focus).Chosen() {
 			a.toggleFocus()
 		}
-		if a.menuKey(m.Item(i18n.T("目录")), "outline").Checked(a.outlineOpen()).Disabled(noDoc || a.doc.source || wb || isDB || (isMDZ && !a.doc.mdz.hasActivePage())).Chosen() {
+		if a.menuKey(menuItem(m, iconAlignJustify, i18n.T("目录")), "outline").Checked(a.outlineOpen()).Disabled(noDoc || a.doc.source || wb || isDB || (isMDZ && !a.doc.mdz.hasActivePage())).Chosen() {
 			a.toggleOutline()
 		}
 
@@ -53,80 +53,80 @@ func (a *App) moreMenu(c *ui.Context) {
 		if a.doc != nil && a.doc.source {
 			mode = i18n.T("返回富文本编辑")
 		}
-		if a.menuKey(m.Item(mode), "source").Disabled(noDoc || wb || isPDF || isBook || isMDZ || isDB).Chosen() {
+		if a.menuKey(menuItem(m, iconCode, mode), "source").Disabled(noDoc || wb || isPDF || isBook || isMDZ || isDB).Chosen() {
 			a.toggleSource()
 		}
-		if a.menuKey(m.Item(i18n.T("添加分屏")), "split-add").Disabled(a.doc == nil).Chosen() {
+		if a.menuKey(menuItem(m, iconColumns2, i18n.T("添加分屏")), "split-add").Disabled(a.doc == nil).Chosen() {
 			a.addSplitPane()
 		}
 		m.Separator()
-		if a.menuKey(m.Item(i18n.T("版本历史…")), "history").Disabled(noDoc || isPDF || isBook || isMDZ).Chosen() {
+		if a.menuKey(menuItem(m, iconHistory, i18n.T("版本历史…")), "history").Disabled(noDoc || isPDF || isBook || isMDZ).Chosen() {
 			a.openVersions()
 		}
 		sp := a.state.ActiveSpace()
 		if !noDoc && d.space != nil {
 			sp = d.space
 		}
-		m.Submenu(i18n.T("导出"), func(sub *ui.Menu) {
+		submenuItem(m, iconUpload, i18n.T("导出"), func(sub *ui.Menu) {
 			if wb {
-				if sub.Item(i18n.T("导出 SVG 文件")).Disabled(noDoc).Chosen() {
+				if menuItem(sub, iconWhiteboard, i18n.T("导出 SVG 文件")).Disabled(noDoc).Chosen() {
 					a.exportWhiteboardSVG(d)
 				}
 			}
 			if isDB {
-				if sub.Item(i18n.T("导出 CSV 文件")).Disabled(noDoc).Chosen() {
+				if menuItem(sub, iconDatabase, i18n.T("导出 CSV 文件")).Disabled(noDoc).Chosen() {
 					_, _ = a.exportDatabaseCSV(d)
 				}
 			}
-			if sub.Item(i18n.T("导出 Markdown 文件")).Disabled(noDoc || wb || isPDF || isBook || isMDZ || isDB).Chosen() {
+			if menuItem(sub, iconFile, i18n.T("导出 Markdown 文件")).Disabled(noDoc || wb || isPDF || isBook || isMDZ || isDB).Chosen() {
 				a.exportMarkdown()
 			}
-			if a.menuKey(sub.Item(i18n.T("导出 PDF")), "export-pdf").Disabled(noDoc || isPDF || isBook || isMDZ || isDB).Chosen() {
+			if a.menuKey(menuItem(sub, iconFilePDF, i18n.T("导出 PDF")), "export-pdf").Disabled(noDoc || isPDF || isBook || isMDZ || isDB).Chosen() {
 				a.exportPDF()
 			}
-			if sub.Item(i18n.T("导出 HTML 网页")).Disabled(noDoc || wb || isPDF || isBook || isMDZ || isDB).Chosen() {
+			if menuItem(sub, iconFileCode, i18n.T("导出 HTML 网页")).Disabled(noDoc || wb || isPDF || isBook || isMDZ || isDB).Chosen() {
 				a.exportHTML()
 			}
-			if sub.Item(i18n.T("导出 MDZip (.mdz)")).Disabled(noDoc || wb || isPDF || isBook || isMDZ || isDB).Chosen() {
+			if menuItem(sub, iconFileArchive, i18n.T("导出 MDZip (.mdz)")).Disabled(noDoc || wb || isPDF || isBook || isMDZ || isDB).Chosen() {
 				a.exportMDZ()
 			}
 		}).Disabled(noDoc || isPDF || isBook || isMDZ)
-		m.Submenu(i18n.T("导入数据"), func(sub *ui.Menu) {
-			if sub.Item(i18n.T("从 CSV 导入数据库…")).Chosen() {
+		submenuItem(m, iconDownload, i18n.T("导入数据"), func(sub *ui.Menu) {
+			if menuItem(sub, iconDatabase, i18n.T("从 CSV 导入数据库…")).Chosen() {
 				a.pickAndImportCSV(nil)
 			}
 			if isDB {
-				if sub.Item(i18n.T("向当前数据库导入 CSV…")).Chosen() {
+				if menuItem(sub, iconDatabase, i18n.T("向当前数据库导入 CSV…")).Chosen() {
 					a.pickAndImportCSV(d)
 				}
 			}
 			sub.Separator()
-			if sub.Item(i18n.T("从 Notion 导出导入 (ZIP)…")).Chosen() {
+			if menuItem(sub, iconFileArchive, i18n.T("从 Notion 导出导入 (ZIP)…")).Chosen() {
 				a.pickAndImportNotionZIP()
 			}
-			if sub.Item(i18n.T("从 Notion 导出导入 (文件夹)…")).Chosen() {
+			if menuItem(sub, iconFolder, i18n.T("从 Notion 导出导入 (文件夹)…")).Chosen() {
 				a.pickAndImportNotionFolder()
 			}
 		}).Disabled(sp == nil || sp.IsExternal())
-		if a.menuKey(m.Item(i18n.T("思维导图")), "mindmap").Checked(!noDoc && d.mindMap != nil).Disabled(noDoc || wb || isPDF || isBook || isMDZ || isDB || d.source).Chosen() {
+		if a.menuKey(menuItem(m, iconMindMap, i18n.T("思维导图")), "mindmap").Checked(!noDoc && d.mindMap != nil).Disabled(noDoc || wb || isPDF || isBook || isMDZ || isDB || d.source).Chosen() {
 			a.toggleDocumentMap(d)
 		}
-		m.Submenu(i18n.T("页面宽度"), a.pageWidthMenu).Disabled(!a.canAdjustPageWidth(d))
-		m.Submenu(i18n.T("页面缩放"), a.pageZoomMenu).Disabled(!a.canZoomPage(d))
-		if m.Item(i18n.T("打印…")).Disabled(noDoc || isBook || isMDZ || isDB).Chosen() {
+		submenuItem(m, iconUnfoldHorizontal, i18n.T("页面宽度"), a.pageWidthMenu).Disabled(!a.canAdjustPageWidth(d))
+		submenuItem(m, iconZoomIn, i18n.T("页面缩放"), a.pageZoomMenu).Disabled(!a.canZoomPage(d))
+		if menuItem(m, iconPrinter, i18n.T("打印…")).Disabled(noDoc || isBook || isMDZ || isDB).Chosen() {
 			a.printDoc()
 		}
-		if m.Item(i18n.T("在访达中显示文档")).Disabled(noDoc).Chosen() {
+		if menuItem(m, iconFolderOpen, i18n.RevealDocumentInFileManager()).Disabled(noDoc).Chosen() {
 			a.revealIn(a.doc.space, a.doc.rel)
 		}
 		m.Separator()
-		if a.menuKey(m.Item(i18n.T("资料库")), "library").Chosen() {
+		if a.menuKey(menuItem(m, iconSpaces, i18n.T("资料库")), "library").Chosen() {
 			a.toggleLibrary()
 		}
-		if a.menuKey(m.Item(i18n.T("设置…")), "settings").Chosen() {
+		if a.menuKey(menuItem(m, iconSettings, i18n.T("设置…")), "settings").Chosen() {
 			a.openSettings(tabGeneral)
 		}
-	})
+	}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
 }
 
 // settingsView is the settings window: its tabs down the left, as Zen's
@@ -225,7 +225,7 @@ func folderRow(c *ui.Context, key, label, dir string) {
 			ui.Text(c, label)
 			ui.Text(c, shortPath(dir)).FontSize(12).TextColor(t.TextMuted).SingleLine().Tooltip(dir)
 		})
-		if ui.Button(c.Key("open"), i18n.T("在访达中显示")).Clicked() {
+		if ui.Button(c.Key("open"), i18n.RevealInFileManager()).Clicked() {
 			os.MkdirAll(dir, 0o755)
 			revealDir(dir)
 		}
@@ -275,6 +275,8 @@ func (a *App) settingsGeneral(c *ui.Context) {
 		}
 		ui.Box(c).Height(1).Margin(0, 12).Background(t.Text.Alpha(0.06))
 		toggleRow(c, "auto-space", i18n.T("中英文之间自动加空格"), i18n.T("输入时在汉字与英文字母、数字之间加一个空格；代码与公式不受影响。"), &a.prefs.AutoSpace, a.savePrefs)
+		ui.Box(c).Height(1).Margin(0, 12).Background(t.Text.Alpha(0.06))
+		toggleRow(c, "copy-plain-text", i18n.T("默认复制去除 Markdown 格式"), i18n.T("常规复制到其他应用时去除列表符号、标题与样式标记；在 ArcMD 内粘贴仍保留格式。"), &a.prefs.CopyPlainText, a.savePrefs)
 		ui.Box(c).Height(1).Margin(0, 12).Background(t.Text.Alpha(0.06))
 		codeWrap := !a.prefs.CodeNoWrap
 		toggleRow(c, "code-wrap", i18n.T("代码块自动换行"), i18n.T("关闭后长代码行横向滚动，也可在单个代码块右上角单独切换。"), &codeWrap, nil)
@@ -331,7 +333,8 @@ func (a *App) compactHeightRow(c *ui.Context, key, label, note string, presets [
 				ui.Text(c, note).FontSize(12).TextColor(t.TextMuted)
 			})
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				inp := ui.TextInput(c.Key("input"), buf).Width(64).Placeholder("0").Label(label + " (px)")
+				inp, menuOpen := a.textInputMenu(c.Key("input"), buf)
+				inp.Width(64).Placeholder("0").Label(label + " (px)")
 				ui.Text(c, "px").FontSize(12).TextColor(t.TextMuted)
 				commit := func() {
 					raw := strings.TrimSpace(*buf)
@@ -361,9 +364,9 @@ func (a *App) compactHeightRow(c *ui.Context, key, label, note string, presets [
 						a.savePrefs()
 					}
 				}
-				if inp.Submitted() {
+				if !menuOpen && inp.Submitted() {
 					commit()
-				} else if !inp.Focused() && strings.TrimSpace(*buf) != formatted {
+				} else if !inp.Focused() && !menuOpen && strings.TrimSpace(*buf) != formatted {
 					commit()
 				}
 			})
@@ -443,8 +446,8 @@ func (a *App) settingsAppearance(c *ui.Context) {
 		choice("sidebar-density", i18n.T("侧边栏行高"), prefs.SidebarDensities, []string{i18n.T("紧凑"), i18n.T("标准"), i18n.T("舒适")}, &a.prefs.SidebarDensity, nil)
 		sep()
 		curPreset := a.paperPreset()
-		ui.Row(c.Key("paper-preset")).Padding(10, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("纸面配色")).Grow(1).MinWidth(0)
+		ui.Column(c.Key("paper-preset")).Padding(10, 12).Gap(8).Children(func() {
+			ui.Text(c, i18n.T("纸面配色")).NoWrap()
 			ui.Row(c.Key("paper-preset-swatches")).Gap(6).AlignItems(ui.Center).Role(ui.RoleRadioGroup).Label(i18n.T("纸面配色")).Children(func() {
 				for _, opt := range paperPresetChoices {
 					presetID := opt.id
@@ -611,7 +614,7 @@ func (a *App) settingsSpaces(c *ui.Context) {
 					a.settingsOpen = false
 					a.editSpace(s)
 				}
-				if ui.Button(c.Key("reveal"), i18n.T("显示")).Label(i18n.T("在访达中显示 ") + s.Name).Disabled(s.IsExternal()).Clicked() {
+				if ui.Button(c.Key("reveal"), i18n.T("显示")).Label(i18n.RevealInFileManagerPrefix() + s.Name).Disabled(s.IsExternal()).Clicked() {
 					revealDir(s.Root)
 				}
 				if ui.Button(c.Key("remove"), i18n.T("移除")).Label(i18n.T("从 ArcMD 移除 ") + s.Name).Disabled(s.IsExternal() || len(a.state.Spaces) < 2).

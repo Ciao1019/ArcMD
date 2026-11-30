@@ -111,6 +111,7 @@ func dropStrayColors(blocks []*Block) {
 	for _, b := range blocks {
 		if b.Kind != "image" {
 			b.ImageWidth = 0
+			b.ImageHeight = 0
 		}
 		if b.Kind != "numbered" {
 			b.Start = 0
@@ -121,7 +122,10 @@ func dropStrayColors(blocks []*Block) {
 		if b.Kind != "callout" {
 			b.Color, b.Emoji = "", ""
 		}
-		if b.Kind != "heading" && !isListKind(b.Kind) && b.Kind != "toggle" {
+		if b.Background != "" && !AllowsBackground(b.Kind) {
+			b.Background = ""
+		}
+		if !canHoldFold(b) {
 			b.Folded = false
 		}
 		if b.Kind == "table" {
@@ -129,6 +133,28 @@ func dropStrayColors(blocks []*Block) {
 		}
 		if len(b.Comments) > 0 && (len(b.Children) > 0 || b.Kind == "code" || b.Kind == "raw" || b.Kind == "math" || b.Kind == "rule" || b.Kind == "image") {
 			b.Comments = nil
+		}
+		if len(b.Children) > 0 || !AllowsInlineComments(b.Kind) {
+			hasInlineImg := false
+			for _, r := range b.Runs {
+				if !r.Image.IsZero() {
+					hasInlineImg = true
+					break
+				}
+			}
+			if hasInlineImg {
+				cleaned := make([]Run, 0, len(b.Runs))
+				for _, r := range b.Runs {
+					if !r.Image.IsZero() {
+						if r.Image.Alt != "" {
+							cleaned = append(cleaned, Run{Text: r.Image.Alt, Style: r.Style})
+						}
+						continue
+					}
+					cleaned = append(cleaned, r)
+				}
+				b.Runs = Compact(cleaned)
+			}
 		}
 		dropStrayColors(b.Children)
 	}
@@ -146,6 +172,23 @@ func (e *Engine) SetColor(id, color string) {
 	e.Edit(func() {
 		if parent, index := e.find(id); parent != nil && (*parent)[index].Kind == "callout" {
 			(*parent)[index].Color = color
+		}
+	})
+}
+
+// SetBlockBackground fills the text block id (or the caret's block when id is
+// empty) with a color from TextHighlights, or clears it when background is "".
+// Table cells use SetCellBackground instead.
+func (e *Engine) SetBlockBackground(id, background string) {
+	if background != "" && !oneOf(background, TextHighlights) {
+		return
+	}
+	if id == "" {
+		id = e.LeafAt(e.Caret).Block.ID
+	}
+	e.Edit(func() {
+		if parent, index := e.find(id); parent != nil && AllowsBlockBackground((*parent)[index].Kind) {
+			(*parent)[index].Background = background
 		}
 	})
 }
@@ -207,7 +250,7 @@ func styleAtRange(runs []Run, start, a, z int) Style {
 			if a == z && s.Link != "" {
 				atLinkStart := at == runStart && (i == 0 || runs[i-1].Style.Link != s.Link)
 				atLinkEnd := at == position && (i+1 >= len(runs) || runs[i+1].Style.Link != s.Link)
-				if atLinkStart || atLinkEnd {
+				if !run.Image.IsZero() || atLinkStart || atLinkEnd {
 					s.Link = ""
 				}
 			}
@@ -304,7 +347,7 @@ func (e *Engine) replace(a, z int, text string) {
 		if first.Block != last.Block && a == first.Start && (isRule(first.Block) || isMedia(first.Block) || isWhiteboardBlockLang(first.Block)) {
 			// A rule or attachment selected whole goes with the selection
 			// rather than taking the text after it.
-			first.Block.Kind, first.Block.URL, first.Block.Language, first.Block.ImageWidth = "paragraph", "", "", 0
+			first.Block.Kind, first.Block.URL, first.Block.Language, first.Block.ImageWidth, first.Block.ImageHeight = "paragraph", "", "", 0, 0
 		}
 		first.Block.Runs = runs
 		first.Block.Comments = mergedComments
@@ -324,10 +367,16 @@ func (e *Engine) replace(a, z int, text string) {
 			blocks := make([]*Block, 0, len(split))
 			for i, lineRuns := range split {
 				block := first.Block.Clone()
+				if i > 0 || runsHasText(lineRuns) || slices.ContainsFunc(lineRuns, Run.IsImage) {
+					block.RawSpacer = false
+				}
 				if i > 0 {
 					block.ID = NewID()
 					block.Checked = false
 					block.Start = 0
+					if first.Block.Kind == "heading" || !runsHasText(lineRuns) {
+						block.Background = ""
+					}
 					if block.Kind != "bullet" && block.Kind != "numbered" && block.Kind != "task" && block.Kind != "quote" {
 						block.Kind, block.Level = "paragraph", 0
 					}
@@ -335,6 +384,9 @@ func (e *Engine) replace(a, z int, text string) {
 				block.Runs = lineRuns
 				if i < len(splitComments) {
 					block.Comments = splitComments[i]
+					if len(block.Comments) > 0 {
+						block.RawSpacer = false
+					}
 				} else {
 					block.Comments = nil
 				}
@@ -345,6 +397,9 @@ func (e *Engine) replace(a, z int, text string) {
 				*parent = append(append(append([]*Block(nil), (*parent)[:index]...), blocks...), (*parent)[index+1:]...)
 			}
 		}
+	}
+	if !splitBlocks && (runsHasText(runs) || slices.ContainsFunc(runs, Run.IsImage) || len(mergedComments) > 0) {
+		first.Block.RawSpacer = false
 	}
 	caret := a + Len(normText)
 	e.Anchor, e.Caret = caret, caret
@@ -395,6 +450,10 @@ func splitRunsByNewline(runs []Run) [][]Run {
 	var out [][]Run
 	var cur []Run
 	for _, run := range runs {
+		if !run.Image.IsZero() {
+			cur = append(cur, run)
+			continue
+		}
 		rest := run.Text
 		for {
 			idx := strings.IndexByte(rest, '\n')
@@ -484,7 +543,7 @@ func (e *Engine) autoformat(inserted string) {
 		return
 	}
 	for _, r := range SliceRuns(b.Runs, 0, prefixUnits) {
-		if r.Style.Code || r.Style.Kbd || r.Style.Link != "" {
+		if r.Style.Code || r.Style.Kbd || r.Style.Link != "" || !r.Image.IsZero() {
 			return
 		}
 	}
@@ -538,6 +597,10 @@ func (e *Engine) autoformat(inserted string) {
 	if kind == "code" || kind == "math" {
 		var plain strings.Builder
 		for _, r := range rest {
+			if !r.Image.IsZero() {
+				plain.WriteString(r.Image.Alt)
+				continue
+			}
 			plain.WriteString(r.Text)
 		}
 		if s := plain.String(); s != "" {
@@ -608,6 +671,20 @@ func (e *Engine) Enter(soft bool) {
 		e.enterToggle(b)
 		return
 	}
+	// On a fresh title-only page (e.g. Cmd+N's [heading, empty paragraph]),
+	// pressing Enter at the end of the title moves into the waiting empty body
+	// paragraph instead of inserting a duplicate and pushing an invisible blank
+	// paragraph to the end of the file.
+	if !soft && !e.ReadOnly && leaf.Block.Kind == "heading" && !leaf.Block.Folded &&
+		e.Anchor == e.Caret && e.Caret == leaf.End &&
+		leaf.Parent == &e.Doc.Blocks && leaf.Index == 0 && len(*leaf.Parent) == 2 {
+		if next := (*leaf.Parent)[1]; next.Kind == "paragraph" && !next.RawSpacer && next.Text() == "" &&
+			!slices.ContainsFunc(next.Runs, Run.IsImage) && len(next.Comments) == 0 &&
+			next.Indent == 0 && next.Align == "" && next.Background == "" && len(next.Children) == 0 {
+			e.FocusBlock(next.ID)
+			return
+		}
+	}
 	a, z := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
 	first := e.LeafAt(a)
 	if first.Block.Kind == "code" && e.LeafAt(z).Block.ID == first.Block.ID && !isWhiteboardBlockLang(first.Block) {
@@ -672,11 +749,23 @@ func (e *Engine) enterToggle(b *Block) {
 	})
 }
 
+func clearRawSpacers(blocks []*Block) {
+	for _, b := range blocks {
+		if b == nil {
+			continue
+		}
+		b.RawSpacer = false
+		clearRawSpacers(b.Children)
+	}
+}
+
 // Fragment captures selected structure for ArcMD's clipboard representation.
 func (e *Engine) Fragment() *Document {
 	a, z := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
 	if a == 0 && z == Len(e.Doc.PlainText()) {
-		return e.Doc.Clone()
+		out := e.Doc.Clone()
+		clearRawSpacers(out.Blocks)
+		return out
 	}
 	out := New()
 	out.Blocks = nil
@@ -714,15 +803,17 @@ func (e *Engine) Fragment() *Document {
 		b := leaf.Block.Clone()
 		b.Runs = SliceRuns(b.Runs, max(0, a-leaf.Start), min(z, leaf.End)-leaf.Start)
 		b.Comments = SliceComments(leaf.Block.Comments, max(0, a-leaf.Start), min(z, leaf.End)-leaf.Start)
+		b.RawSpacer = false
 		if b.Kind == "cell" || a > leaf.Start || z < leaf.End {
 			b.Kind = "paragraph"
-			b.Level, b.NoteLabel, b.ImageWidth, b.URL = 0, "", 0, ""
+			b.Level, b.NoteLabel, b.ImageWidth, b.ImageHeight, b.URL = 0, "", 0, 0, ""
 			b.Background, b.ColSpan, b.RowSpan = "", 0, 0
 			b.Align, b.Indent, b.Checked, b.Language, b.MapList = "", 0, false, "", nil
 		}
 		out.Blocks = append(out.Blocks, b)
 	}
 	dropStrayColors(out.Blocks)
+	clearRawSpacers(out.Blocks)
 	if len(out.Blocks) == 0 {
 		out.Blocks = []*Block{NewBlock("paragraph", "")}
 	}
@@ -738,6 +829,10 @@ func (e *Engine) Paste(fragment *Document) {
 		// A formula remains a block even when it is the only copied item.
 		if len(fragment.Blocks) == 1 && len(fragment.Blocks[0].Children) == 0 && (fragment.Blocks[0].Kind == "paragraph" || isVerbatim(leaf.Block) || leaf.Block.Kind == "cell") {
 			insert := fragment.Blocks[0]
+			if isVerbatim(leaf.Block) && slices.ContainsFunc(insert.Runs, Run.IsImage) {
+				e.replace(a, z, insert.VisibleText())
+				return
+			}
 			replaceWhole := leaf.Block.Kind == "paragraph" && a == leaf.Start && z == leaf.End
 			e.replace(a, z, insert.Text())
 			for _, target := range e.Doc.Leaves() {
@@ -751,6 +846,9 @@ func (e *Engine) Paste(fragment *Document) {
 				if replaceWhole && insert.Align != "" && target.Block.Kind == "paragraph" {
 					target.Block.Align = insert.Align
 				}
+				if replaceWhole && insert.Background != "" && target.Block.Kind == "paragraph" {
+					target.Block.Background = insert.Background
+				}
 				if len(insert.Comments) > 0 {
 					midC := SliceComments(insert.Comments, start-a, end-a)
 					if len(midC) > 0 {
@@ -761,7 +859,7 @@ func (e *Engine) Paste(fragment *Document) {
 			return
 		}
 		if leaf.Block.Kind == "cell" {
-			e.replace(a, z, fragment.PlainText())
+			e.replace(a, z, fragment.VisiblePlainText())
 			return
 		}
 		e.replace(a, z, "")
@@ -966,7 +1064,13 @@ func (e *Engine) applyFormat(change func(*Style)) {
 				if !slices.Equal(runs, next) {
 					e.notifyBeforeLeafChange(first.Block.ID, runs)
 					i := e.leafIDs[first.Block.ID]
-					entry := historyEntry{Snapshot{Anchor: e.Anchor, Caret: e.Caret, Typing: e.Typing, Explicit: e.Explicit}, first.Block.ID, slices.Clone(runs), slices.Clone(first.Block.Comments)}
+					entry := historyEntry{
+						state:     Snapshot{Anchor: e.Anchor, Caret: e.Caret, Typing: e.Typing, Explicit: e.Explicit},
+						blockID:   first.Block.ID,
+						runs:      slices.Clone(runs),
+						comments:  slices.Clone(first.Block.Comments),
+						rawSpacer: first.Block.RawSpacer,
+					}
 					first.Block.Runs = next
 					e.recordUndo(entry)
 					e.version++

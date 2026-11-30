@@ -1483,7 +1483,7 @@ func (a *App) mergeView(c *ui.Context) {
 			if ms.editMode == 1 {
 				ui.Column(c.Key("merge-raw-editor")).Grow(1).MinHeight(0).Radius(10).
 					Border(1, ml.border).Background(ml.centerBg).Padding(10).Children(func() {
-					ui.TextArea(c.Key("merge-raw-textarea"), &ms.rawResult).
+					a.textArea(c.Key("merge-raw-textarea"), &ms.rawResult).
 						Font("monospace").FontSize(13).Grow(1).Label(i18n.T("合并结果全文编辑"))
 				})
 			} else {
@@ -1799,7 +1799,7 @@ func (a *App) renderCenterResultLines(c *ui.Context, lines []string, ml mergeLoo
 				ui.Box(c).Width(34).Shrink(0).PaddingEnd(6).AlignItems(ui.End).Children(func() {
 					ui.Text(c, strconv.Itoa(ln)).Font("monospace").FontSize(11).TextColor(t.Accent).NoWrap()
 				})
-				in := ui.TextInput(c.Key("C-in-"+strconv.Itoa(ln)), &ms.lineBuf).
+				in := a.textInput(c.Key("C-in-"+strconv.Itoa(ln)), &ms.lineBuf).
 					Font("monospace").FontSize(12).Height(20).Padding(0, 4).Grow(1).MinWidth(0).
 					AutoFocus().Label(fmt.Sprintf(i18n.T("编辑第 %d 行"), ln))
 				if in.Submitted() {

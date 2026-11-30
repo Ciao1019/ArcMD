@@ -269,7 +269,7 @@ func renderCalendarBindingBar(
 			}, func() {
 				addDefaultDateProperty(st, db, view, opts)
 			})
-		})
+		}, dbGlassMenuBtnOptions(c))
 
 		colorBtn := renderFieldBindingPill(c, "cal-bind-color", i18n.T("分类着色"), colorName, catProp == nil, pal)
 		colorBtn.PopoverMenuButton(func(m *ui.Menu) {
@@ -280,7 +280,7 @@ func renderCalendarBindingBar(
 			}, func() {
 				addDefaultStatusProperty(st, db, view, opts)
 			})
-		})
+		}, dbGlassMenuBtnOptions(c))
 
 		ui.Spacer(c)
 
@@ -1182,7 +1182,7 @@ func renderSpanningEventBar(
 	if bar.Hovered() && !isSelected {
 		bar.Background(bg.Mix(pal.Text, 0.06))
 	}
-	attachRecordContextMenu(bar, st, ev.rec, opts)
+	attachRecordContextMenu(c, bar, st, ev.rec, opts)
 
 	tp := db.TitleProperty()
 	editingTitle := tp != nil && st.Editing && st.EditRecordID == ev.rec.ID && st.EditPropID == tp.ID && !opts.ReadOnly
@@ -1268,23 +1268,24 @@ func renderCalendarEventTitleInput(
 	opts Options,
 	height float32,
 ) {
-	in := ui.TextInput(c.Key(key), &st.EditText).
-		Grow(1).MinWidth(0).Height(height).Padding(0, 4).Radius(3).
+	in, menuOpen := dbTextInputMenu(c.Key(key), &st.EditText)
+	in.Grow(1).MinWidth(0).Height(height).Padding(0, 4).Radius(3).
 		Background(pal.Paper).Border(1, pal.Accent).TextColor(pal.Text).
 		AutoFocus().Label(tp.Name)
 	if st.EditFocusPending {
 		in.Focus()
 		st.EditFocusPending = false
 	}
+	focused := in.Focused() || menuOpen
 	switch {
-	case in.Shortcut(0, ui.KeyEscape):
+	case !menuOpen && in.Shortcut(0, ui.KeyEscape):
 		st.CancelEdit()
-	case in.Submitted():
+	case !menuOpen && in.Submitted():
 		st.CommitTextEdit(opts)
-	case st.EditWasFocused && !in.Focused():
+	case st.EditWasFocused && !focused:
 		st.CommitTextEdit(opts)
 	}
-	st.EditWasFocused = in.Focused()
+	st.EditWasFocused = focused
 }
 
 func renderCalendarEventChip(
@@ -1338,7 +1339,7 @@ func renderCalendarEventChip(
 		}
 	}
 	chip.Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Colors: true})
-	attachRecordContextMenu(chip, st, rec, opts)
+	attachRecordContextMenu(c, chip, st, rec, opts)
 
 	tp := db.TitleProperty()
 	editingTitle := tp != nil && st.Editing && st.EditRecordID == rec.ID && st.EditPropID == tp.ID && !opts.ReadOnly
@@ -1463,7 +1464,7 @@ func renderCalendarUnscheduledDrawer(
 					if !readOnlyDate {
 						card.Drag(calEventDrag{recordID: rec.ID})
 					}
-					attachRecordContextMenu(card, st, rec, opts)
+					attachRecordContextMenu(c, card, st, rec, opts)
 
 					var consumed bool
 					card.Children(func() {

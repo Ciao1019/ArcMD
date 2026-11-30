@@ -358,11 +358,11 @@ func (a *App) bookmarkResults(q string) []action {
 func (a *App) bookmarkRow(c *ui.Context, row ui.Element, act action) bool {
 	p := &a.palette
 	b := *act.bookmark
-	row.ContextMenu(func(m *ui.Menu) {
-		if m.Item(i18n.T("重命名…")).Chosen() {
+	a.contextMenu(c, row, func(m *ui.Menu) {
+		if menuItem(m, iconPencil, i18n.T("重命名…")).Chosen() {
 			p.renaming, p.renameOn, p.newLabel, p.renameFocused = b, true, b.Label, false
 		}
-		if m.Item(i18n.T("移除书签")).Chosen() {
+		if menuDangerItem(m, iconTrash, i18n.T("移除书签")).Chosen() {
 			a.removeBookmark(b)
 		}
 	})
@@ -371,17 +371,19 @@ func (a *App) bookmarkRow(c *ui.Context, row ui.Element, act action) bool {
 	}
 	row.Children(func() {
 		ui.Text(c, act.kind).FontSize(11).TextColor(c.Theme().TextMuted).Width(64).NoWrap()
-		input := ui.TextInput(c.Key("bookmark-label"), &p.newLabel).Placeholder(b.Excerpt).Label(i18n.T("书签名称")).Grow(1).Padding(4, 8)
+		input, menuOpen := a.textInputMenu(c.Key("bookmark-label"), &p.newLabel)
+		input.Placeholder(b.Excerpt).Label(i18n.T("书签名称")).Grow(1).Padding(4, 8)
 		// The field asks for the focus until it has it; only then does
 		// leaving it keep the name.
 		if !p.renameFocused {
 			input.Focus()
 		}
-		left := p.renameFocused && !input.Focused()
-		if input.Focused() {
+		focused := input.Focused() || menuOpen
+		left := p.renameFocused && !focused
+		if focused {
 			p.renameFocused = true
 		}
-		if input.Submitted() || left {
+		if (!menuOpen && input.Submitted()) || left {
 			if live, ok := a.liveBookmark(b); ok {
 				a.labelBookmark(live.Space, live.Path, live.Block, strings.TrimSpace(p.newLabel))
 			}

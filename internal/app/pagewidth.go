@@ -102,6 +102,6 @@ func (a *App) pageWidthButton(c *ui.Context, d *document) ui.Element {
 			b.Background(c.Theme().Accent.Alpha(.14))
 		}
 	}
-	b.PopoverMenuButton(a.pageWidthMenu)
+	a.menuButton(c, b, a.pageWidthMenu)
 	return b
 }

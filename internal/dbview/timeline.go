@@ -237,7 +237,7 @@ func renderTimelineSubToolbar(
 			}, func() {
 				addDefaultDateProperty(st, db, *view, opts)
 			})
-		})
+		}, dbGlassMenuBtnOptions(c))
 
 		colorLabel := i18n.T("无")
 		if colorProp != nil {
@@ -252,7 +252,7 @@ func renderTimelineSubToolbar(
 			}, func() {
 				addDefaultStatusProperty(st, db, *view, opts)
 			})
-		})
+		}, dbGlassMenuBtnOptions(c))
 
 		ui.Spacer(c)
 
@@ -302,7 +302,7 @@ func renderTimelineSubToolbar(
 					saveViewAndNotify(st, vc, opts)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 }
 
@@ -616,7 +616,7 @@ func renderTimelineRecordRow(
 					})
 				}
 				applyCardHoverLift(bar, barHovered && !draggingThis, false)
-				attachRecordContextMenu(bar, st, rec, opts)
+				attachRecordContextMenu(c, bar, st, rec, opts)
 
 				bar.Children(func() {
 					// Left resize grip.
@@ -692,7 +692,7 @@ func renderTimelineRecordRow(
 			if scrollX > 0.5 {
 				fz.Shadow(2, 0, 8, 0, pal.ShadowEdge)
 			}
-			attachRecordContextMenu(fz, st, rec, opts)
+			attachRecordContextMenu(c, fz, st, rec, opts)
 
 			var consumedTitle bool
 			fz.Children(func() {

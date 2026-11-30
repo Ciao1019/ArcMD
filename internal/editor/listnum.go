@@ -198,7 +198,7 @@ func (e *Editor) listNumPopover(c *ui.Context, surface ui.Element) {
 				val, valid := parseListStartInput(e.listNumText)
 				var apply bool
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					inp := ui.TextInput(c.Key("list-num-input"), &e.listNumText).Grow(1).MinWidth(0).
+					inp := e.textInput(c.Key("list-num-input"), &e.listNumText).Grow(1).MinWidth(0).
 						Label(i18n.T("修改编号值")).Placeholder("1")
 					if e.listNumFocusInput && !e.listNumOpened {
 						inp.Focus()

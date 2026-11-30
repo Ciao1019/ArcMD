@@ -102,7 +102,7 @@ func renderCalendarEventDetailPopover(
 				ui.Text(c, i18n.T("事件标题")).FontSize(11.5).FontWeight(500).TextColor(pal.TextMuted)
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					if !opts.ReadOnly && tp != nil {
-						tin := ui.TextInput(c.Key("cdp-tin"), &st.CalendarDetailTitleDraft).
+						tin := dbTextInput(c.Key("cdp-tin"), &st.CalendarDetailTitleDraft).
 							Grow(1).MinWidth(0).Height(32).Padding(0, 10).Radius(8).
 							Background(pal.Paper).Border(1, pal.BorderStrong).TextColor(pal.Text).
 							Label(i18n.T("事件标题"))
@@ -138,7 +138,7 @@ func renderCalendarEventDetailPopover(
 									st.setCellAndNotify(ev.rec.ID, catProp.ID, database.EmptyValue(), opts)
 								}
 							}
-						})
+						}, dbGlassMenuBtnOptions(c))
 					} else {
 						ui.Box(c).Size(24, 24).Radius(6).Background(evCol.bg).Center().Children(func() {
 							ui.Box(c).Size(10, 10).Radius(3).Background(evCol.line)

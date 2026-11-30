@@ -1,0 +1,595 @@
+package app
+
+import (
+	"image"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/ui"
+)
+
+func hasRedCapsulePixel(img *image.RGBA, r ui.Rect) bool {
+	if img == nil {
+		return false
+	}
+	b := img.Bounds()
+	x0 := max(b.Min.X, int(r.X)+4)
+	x1 := min(b.Max.X, int(r.X+r.W)-4)
+	y0 := max(b.Min.Y, int(r.Y)+4)
+	y1 := min(b.Max.Y, int(r.Y+r.H)-4)
+	redCount := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			c := img.RGBAAt(x, y)
+			if c.R >= 180 && c.G <= 85 && c.B <= 85 {
+				redCount++
+				if redCount >= 24 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func TestGlassMenuTitleBarHoverAndSubmenus(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1280, 780)
+	// Windows-style right-side window buttons over the titlebar toolbar.
+	tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
+	settle(tt)
+
+	// 1. "更多" menu in titlebar: hover opens "导出" submenu, then moving hover to
+	// "页面宽度" switches submenu without needing any click.
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("click 更多: %v", err)
+	}
+	settle(tt)
+	exportR, ok := tt.Find("导出")
+	if !ok {
+		t.Fatalf("missing 导出 in 更多 menu; texts=%q", tt.Texts())
+	}
+	tt.Move(exportR.X+exportR.W/2, exportR.Y+exportR.H/2)
+	settle(tt)
+	if !tt.HasText("导出 PDF") {
+		t.Fatalf("hovering 导出 did not open submenu; texts=%q", tt.Texts())
+	}
+
+	// Verify left-flipped submenu gap is ~4 DIP (no overlap with main panel).
+	pdfR, ok := tt.Find("导出 PDF")
+	if !ok {
+		t.Fatal("missing 导出 PDF rect")
+	}
+	mainLeft := exportR.X - 7
+	subRight := pdfR.X + pdfR.W + 7
+	if gap := mainLeft - subRight; gap < 2.5 || gap > 5.5 {
+		t.Fatalf("left-flipped toolbar submenu gap = %.2f DIP (subRight=%.1f mainLeft=%.1f); want ~4 DIP", gap, subRight, mainLeft)
+	}
+
+	// Hover another submenu item ("页面宽度") directly: highlight & submenu must follow.
+	widthR, ok := tt.Find("页面宽度")
+	if !ok {
+		t.Fatal("missing 页面宽度 in 更多 menu")
+	}
+	tt.Move(widthR.X+widthR.W/2, widthR.Y+widthR.H/2)
+	tt.Advance(350 * time.Millisecond) // past submenu aiming grace
+	settle(tt)
+	if !tt.HasText("标准") {
+		t.Fatalf("hovering 页面宽度 did not switch submenu; texts=%q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+
+	// 2. Word-count dropdown in titlebar: hover opens "字数目标" submenu.
+	var wordLabel string
+	for _, txt := range tt.Texts() {
+		if strings.HasSuffix(txt, " 字") {
+			wordLabel = txt
+			break
+		}
+	}
+	if wordLabel == "" {
+		t.Fatalf("missing word-count button; texts=%q", tt.Texts())
+	}
+	if err := tt.Click(wordLabel); err != nil {
+		t.Fatalf("click word-count %q: %v", wordLabel, err)
+	}
+	settle(tt)
+	goalR, ok := tt.Find("字数目标")
+	if !ok {
+		t.Fatalf("missing 字数目标 in word-count menu; texts=%q", tt.Texts())
+	}
+	tt.Move(goalR.X+goalR.W/2, goalR.Y+goalR.H/2)
+	settle(tt)
+	if !tt.HasText("500 字") {
+		t.Fatalf("hovering 字数目标 did not open submenu; texts=%q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+
+	// 3. "更多格式" button in titlebar: hover opens "插入" submenu.
+	if err := tt.Click("更多格式"); err != nil {
+		t.Fatalf("click 更多格式: %v", err)
+	}
+	settle(tt)
+	insR, ok := tt.Find("插入")
+	if !ok {
+		t.Fatalf("missing 插入 in 更多格式 menu; texts=%q", tt.Texts())
+	}
+	tt.Move(insR.X+insR.W/2, insR.Y+insR.H/2)
+	settle(tt)
+	if !tt.HasText("行内公式") {
+		t.Fatalf("hovering 插入 did not open submenu; texts=%q", tt.Texts())
+	}
+	_ = a
+}
+
+func TestGlassMenuNestedThirdLevelSubmenuKeepsDirection(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1280, 780)
+	tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
+
+	if err := vault.Write(root(a), "NestedMenu.md", "Regular paragraph\n\n| A | B |\n| --- | --- |\n| Cell 1 | Cell 2 |\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.open("NestedMenu.md")
+	settle(tt)
+	focusDocument(a, tt)
+
+	// Place caret inside the first body table cell so "更多格式" exposes "表格 → 单元格背景颜色".
+	ed := a.doc.ed
+	var cellID string
+	for i := 0; i < ed.Engine.LeafCount(); i++ {
+		leaf := ed.Engine.LeafAtIndex(i)
+		if leaf.Block != nil && leaf.Block.Kind == "cell" && leaf.Block.Text() == "Cell 1" {
+			cellID = leaf.Block.ID
+			ed.SetSelection(leaf.Start, leaf.Start)
+			break
+		}
+	}
+	if cellID == "" {
+		t.Fatal("missing table cell leaf")
+	}
+	settle(tt)
+
+	if err := tt.Click("更多格式"); err != nil {
+		t.Fatalf("click 更多格式: %v", err)
+	}
+	settle(tt)
+
+	tableR, ok := tt.Find("表格")
+	if !ok {
+		t.Fatalf("missing 表格 in 更多格式 menu; texts=%q", tt.Texts())
+	}
+	tt.Move(tableR.X+tableR.W/2, tableR.Y+tableR.H/2)
+	settle(tt)
+
+	cellBgR, ok := tt.Find("单元格背景颜色")
+	if !ok {
+		t.Fatalf("hovering 表格 did not open level-1 submenu; texts=%q", tt.Texts())
+	}
+	// Level 1 must open to the LEFT of Level 0 with ~4 DIP gap.
+	lvl0Left := tableR.X - 7
+	lvl1Right := cellBgR.X + cellBgR.W + 7
+	if gap01 := lvl0Left - lvl1Right; gap01 < 2.5 || gap01 > 5.5 {
+		t.Fatalf("level 0->1 submenu gap = %.2f DIP (lvl1Right=%.1f lvl0Left=%.1f); want ~4 DIP", gap01, lvl1Right, lvl0Left)
+	}
+
+	// Hover level-1 trigger "单元格背景颜色": level-2 submenu MUST continue opening LEFT
+	// (keeping ~4 DIP gap from level 1) instead of flipping right onto level 0.
+	tt.Move(cellBgR.X+cellBgR.W/2, cellBgR.Y+cellBgR.H/2)
+	settle(tt)
+
+	redR, ok := tt.Find("浅红")
+	if !ok {
+		t.Fatalf("hovering 单元格背景颜色 did not open level-2 submenu; texts=%q", tt.Texts())
+	}
+	lvl1Left := cellBgR.X - 7
+	lvl2Right := redR.X + redR.W + 7
+	if lvl2Right > lvl1Left {
+		t.Fatalf("level-2 submenu overlapped level-1/level-0 (lvl2Right=%.1f lvl1Left=%.1f lvl0Left=%.1f)", lvl2Right, lvl1Left, lvl0Left)
+	}
+	if gap12 := lvl1Left - lvl2Right; gap12 < 2.5 || gap12 > 5.5 {
+		t.Fatalf("level 1->2 submenu gap = %.2f DIP (lvl2Right=%.1f lvl1Left=%.1f); want ~4 DIP", gap12, lvl2Right, lvl1Left)
+	}
+
+	// Clicking 浅红 applies the cell background color cleanly.
+	tt.ClickAt(redR.X+redR.W/2, redR.Y+redR.H/2)
+	settle(tt)
+	leaf, ok := ed.Engine.LeafByID(cellID)
+	if !ok || leaf.Block.Background != "light-red" {
+		t.Fatalf("expected cell background light-red after choosing 浅红, got %+v", leaf.Block)
+	}
+
+	// Also verify "更多格式 → 段落 → 背景颜色" on a regular paragraph keeps left cascade.
+	firstLeaf := ed.Engine.LeafAtIndex(0)
+	ed.SetSelection(firstLeaf.Start, firstLeaf.Start)
+	settle(tt)
+	if err := tt.Click("更多格式"); err != nil {
+		t.Fatalf("click 更多格式 (paragraph): %v", err)
+	}
+	settle(tt)
+	paraR, ok := tt.Find("段落")
+	if !ok {
+		t.Fatal("missing 段落 in 更多格式 menu")
+	}
+	tt.Move(paraR.X+paraR.W/2, paraR.Y+paraR.H/2)
+	settle(tt)
+	bgR, ok := tt.Find("背景颜色")
+	if !ok {
+		t.Fatalf("missing 背景颜色 in 段落 submenu; texts=%q", tt.Texts())
+	}
+	tt.Move(bgR.X+bgR.W/2, bgR.Y+bgR.H/2)
+	settle(tt)
+	blueR, ok := tt.Find("浅蓝")
+	if !ok {
+		t.Fatalf("hovering 背景颜色 did not open level-2 submenu; texts=%q", tt.Texts())
+	}
+	pLvl1Left := bgR.X - 7
+	pLvl2Right := blueR.X + blueR.W + 7
+	if gap := pLvl1Left - pLvl2Right; gap < 2.5 || gap > 5.5 {
+		t.Fatalf("paragraph level 1->2 submenu gap = %.2f DIP (pLvl2Right=%.1f pLvl1Left=%.1f); want ~4 DIP", gap, pLvl2Right, pLvl1Left)
+	}
+}
+
+func TestGlassMenuDangerHoverAndSidebarSubmenuGap(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		name := "light"
+		if dark {
+			name = "dark"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			tt.SetSize(1200, 760)
+			if dark {
+				tt.SetDark(true)
+			}
+			// Create a folder so "移到文件夹" submenu has an item.
+			if _, err := vault.Mkdir(root(a), "", "Notes"); err != nil {
+				t.Fatal(err)
+			}
+			a.reload()
+			settle(tt)
+
+			if err := tt.RightClick("Ideas"); err != nil {
+				t.Fatalf("right-click Ideas: %v", err)
+			}
+			settle(tt)
+
+			// Right-opening submenu gap: hover "移到文件夹" and verify ~4 DIP gap.
+			moveR, ok := tt.Find("移到文件夹")
+			if !ok {
+				t.Fatalf("missing 移到文件夹; texts=%q", tt.Texts())
+			}
+			tt.Move(moveR.X+moveR.W/2, moveR.Y+moveR.H/2)
+			settle(tt)
+			topR, ok := tt.Find("根目录")
+			if !ok {
+				t.Fatalf("missing 根目录 submenu item under 移到文件夹; texts=%q", tt.Texts())
+			}
+			mainRight := moveR.X + moveR.W + 7
+			subLeft := topR.X - 7
+			if gap := subLeft - mainRight; gap < 2.5 || gap > 5.5 {
+				t.Fatalf("right-opening sidebar submenu gap = %.2f DIP (mainRight=%.1f subLeft=%.1f); want ~4 DIP", gap, mainRight, subLeft)
+			}
+
+			// Hover non-danger row first -> should NOT be red.
+			renR, ok := tt.Find("重命名…")
+			if !ok {
+				t.Fatal("missing 重命名…")
+			}
+			tt.Move(renR.X+renR.W/2, renR.Y+renR.H/2)
+			tt.Advance(350 * time.Millisecond)
+			settle(tt)
+			if hasRedCapsulePixel(tt.Image(), renR) {
+				t.Fatalf("non-danger hovered row 重命名… unexpectedly rendered red")
+			}
+
+			// Hover danger row "移到废纸篓" -> MUST render crisp red capsule.
+			trashR, ok := tt.Find("移到废纸篓")
+			if !ok {
+				t.Fatal("missing 移到废纸篓")
+			}
+			tt.Move(trashR.X+trashR.W/2, trashR.Y+trashR.H/2)
+			settle(tt)
+			if !hasRedCapsulePixel(tt.Image(), trashR) {
+				t.Fatalf("danger hovered row 移到废纸篓 did not render red capsule (dark=%v)", dark)
+			}
+		})
+	}
+}
+
+func TestGlassTextInputContextMenu(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1200, 760)
+	tt.SetDark(true)
+	settle(tt)
+
+	// Open command palette and type text into its ui.TextInput.
+	a.openPalette()
+	a.palette.query = "ArcMD glass menu"
+	settle(tt)
+
+	inR, ok := tt.Find("命令栏")
+	if !ok {
+		t.Fatalf("missing 命令栏 text input; texts=%q", tt.Texts())
+	}
+	tt.RightClickAt(inR.X+24, inR.Y+inR.H/2)
+	settle(tt)
+
+	selectAllR, ok := tt.Find("全选")
+	if !ok {
+		selectAllR, ok = tt.Find("Select All")
+	}
+	if !ok {
+		t.Fatalf("expected glass edit menu on palette TextInput; texts=%q", tt.Texts())
+	}
+
+	// Verify dark theme edit menu is NOT opaque bright white (old default Look).
+	img := tt.Image()
+	c := img.RGBAAt(int(selectAllR.X+selectAllR.W-6), int(selectAllR.Y+selectAllR.H/2))
+	if c.R > 200 && c.G > 200 && c.B > 200 {
+		t.Fatalf("dark mode TextInput menu appears opaque white (%+v); expected dark Liquid Glass", c)
+	}
+
+	// Clicking 全选 closes the menu cleanly.
+	tt.ClickAt(selectAllR.X+selectAllR.W/2, selectAllR.Y+selectAllR.H/2)
+	settle(tt)
+}
+
+func TestGlassTextInputInlineRenameRightClickStaysOpen(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		name := "light"
+		if dark {
+			name = "dark"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			tt.SetSize(1200, 760)
+			if dark {
+				tt.SetDark(true)
+			}
+			settle(tt)
+
+			// Trigger inline rename on sidebar document "Ideas".
+			if err := tt.RightClick("Ideas"); err != nil {
+				t.Fatalf("right-click Ideas: %v", err)
+			}
+			settle(tt)
+			renR, ok := tt.Find("重命名…")
+			if !ok {
+				t.Fatalf("missing 重命名…; texts=%q", tt.Texts())
+			}
+			tt.ClickAt(renR.X+renR.W/2, renR.Y+renR.H/2)
+			settle(tt)
+			if a.renaming == "" {
+				t.Fatal("expected inline rename to be active")
+			}
+
+			inR, ok := tt.Find("名称")
+			if !ok {
+				t.Fatalf("missing inline rename input; texts=%q", tt.Texts())
+			}
+
+			// Right-click inside the rename input: rename must stay open and show the glass edit menu.
+			tt.RightClickAt(inR.X+24, inR.Y+inR.H/2)
+			settle(tt)
+			if a.renaming == "" {
+				t.Fatalf("right-clicking inline rename input closed renaming prematurely")
+			}
+			selectAllR, ok := tt.Find("全选")
+			if !ok {
+				selectAllR, ok = tt.Find("Select All")
+			}
+			if !ok {
+				t.Fatalf("expected glass edit menu on inline rename input; texts=%q", tt.Texts())
+			}
+
+			// Clicking "全选" closes the edit menu and returns focus to the rename input (still open!).
+			tt.ClickAt(selectAllR.X+selectAllR.W/2, selectAllR.Y+selectAllR.H/2)
+			settle(tt)
+			if a.renaming == "" {
+				t.Fatal("clicking 全选 inside rename edit menu closed inline rename")
+			}
+			if !tt.Focused("名称") {
+				t.Fatal("rename input did not regain focus after clicking 全选")
+			}
+
+			// Re-open edit menu and press Escape once: must close ONLY the menu, keeping rename open.
+			inR, ok = tt.Find("名称")
+			if !ok {
+				t.Fatal("rename input disappeared after 全选")
+			}
+			tt.RightClickAt(inR.X+24, inR.Y+inR.H/2)
+			settle(tt)
+			if !tt.HasText("全选") && !tt.HasText("Select All") {
+				t.Fatalf("edit menu did not re-open; texts=%q", tt.Texts())
+			}
+			tt.Key(0, ui.KeyEscape)
+			settle(tt)
+			if a.renaming == "" {
+				t.Fatal("first Escape closed inline rename instead of only closing the edit menu")
+			}
+			if tt.HasText("全选") || tt.HasText("Select All") {
+				t.Fatal("Escape did not close the edit menu")
+			}
+
+			// Clicking outside the rename box commits and ends renaming as usual.
+			tt.ClickAt(700, 320)
+			settle(tt)
+			if a.renaming != "" {
+				t.Fatalf("clicking outside did not end inline rename (renaming=%q)", a.renaming)
+			}
+		})
+	}
+}
+
+func TestPlatformRevealLabelAndEnglishTitleCase(t *testing.T) {
+	i18n.SetLanguage("zh-Hans")
+	t.Cleanup(func() { i18n.SetLanguage("zh-Hans") })
+
+	gotZH := i18n.RevealInFileManager()
+	gotDocZH := i18n.RevealDocumentInFileManager()
+	switch runtime.GOOS {
+	case "darwin":
+		if gotZH != "在访达中显示" || gotDocZH != "在访达中显示文档" {
+			t.Fatalf("darwin ZH reveal labels = %q, %q", gotZH, gotDocZH)
+		}
+	case "windows":
+		if gotZH != "在资源管理器中显示" || gotDocZH != "在资源管理器中显示文档" {
+			t.Fatalf("windows ZH reveal labels = %q, %q", gotZH, gotDocZH)
+		}
+	default:
+		if gotZH != "在文件管理器中显示" || gotDocZH != "在文件管理器中显示文档" {
+			t.Fatalf("linux ZH reveal labels = %q, %q", gotZH, gotDocZH)
+		}
+	}
+
+	i18n.SetLanguage("en")
+	gotEN := i18n.RevealInFileManager()
+	if runtime.GOOS == "windows" && gotEN != "Show in Explorer" {
+		t.Fatalf("windows EN reveal label = %q; want Show in Explorer", gotEN)
+	}
+	for zh, wantEN := range map[string]string{
+		"导入数据":        "Import Data",
+		"思维导图":        "Mind Map",
+		"页面宽度":        "Page Width",
+		"升序排序":        "Sort Ascending",
+		"删除属性":        "Delete Property",
+		"更改颜色":        "Change Color",
+		"折叠此列":        "Collapse Column",
+		"重置缩放 (100%)": "Reset Zoom (100%)",
+	} {
+		if got := i18n.T(zh); got != wantEN {
+			t.Errorf("i18n.T(%q) in EN = %q; want %q", zh, got, wantEN)
+		}
+	}
+}
+
+func TestApplyLanguageSyncsMyGoLocale(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLanguage("zh-Hans") })
+
+	for _, tc := range []struct {
+		name       string
+		prefLang   string
+		preferred  []string
+		wantI18n   string
+		wantLocale string
+	}{
+		{
+			name:       "explicit zh overrides stale locale before window exists",
+			prefLang:   "zh-Hans",
+			preferred:  []string{"en-US"},
+			wantI18n:   "zh-Hans",
+			wantLocale: "zh-Hans",
+		},
+		{
+			name:       "explicit en sets en locale",
+			prefLang:   "en",
+			preferred:  []string{"zh-Hans-CN"},
+			wantI18n:   "en",
+			wantLocale: "en",
+		},
+		{
+			name:       "follow system on Chinese OS clears saved override",
+			prefLang:   "",
+			preferred:  []string{"zh-Hans-CN", "en-US"},
+			wantI18n:   "zh-Hans",
+			wantLocale: "",
+		},
+		{
+			name:       "follow system on English OS clears saved override",
+			prefLang:   "",
+			preferred:  []string{"en-US"},
+			wantI18n:   "en",
+			wantLocale: "",
+		},
+		{
+			name:       "follow system on unsupported OS keeps MyGo aligned with English fallback",
+			prefLang:   "",
+			preferred:  []string{"ja-JP"},
+			wantI18n:   "en",
+			wantLocale: "en",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _ := newTestApp(t)
+			var gotLocale string
+			called := false
+			a.setLocale = func(tag string) {
+				called = true
+				gotLocale = tag
+			}
+			a.prefs.Language = tc.prefLang
+			a.systemLanguages = tc.preferred
+			a.systemLanguage = i18n.Pick(tc.preferred)
+			a.applyLanguage()
+
+			if !called {
+				t.Fatal("applyLanguage did not call setLocale when wired")
+			}
+			if got := i18n.Language(); got != tc.wantI18n {
+				t.Fatalf("i18n.Language() = %q; want %q", got, tc.wantI18n)
+			}
+			if gotLocale != tc.wantLocale {
+				t.Fatalf("setLocale called with %q; want %q", gotLocale, tc.wantLocale)
+			}
+		})
+	}
+}
+
+func TestMarkdownSourceModeAndReadOnlyGlassEditMenu(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1200, 760)
+	tt.SetDark(true)
+	settle(tt)
+
+	// Switch active document to Markdown Source Mode.
+	a.toggleSource()
+	settle(tt)
+	if a.doc == nil || !a.doc.source {
+		t.Fatal("expected Markdown source mode to be active")
+	}
+
+	edR, ok := tt.Find("Markdown 源码编辑器")
+	if !ok {
+		t.Fatalf("missing Markdown 源码编辑器; texts=%q", tt.Texts())
+	}
+
+	// Editable source editor opens Liquid Glass edit menu with Cut/Copy/Paste/Select All.
+	tt.RightClickAt(edR.X+40, edR.Y+30)
+	settle(tt)
+	if !tt.HasText("粘贴") && !tt.HasText("Paste") {
+		t.Fatalf("expected editable source editor glass menu to contain Paste; texts=%q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+
+	// Lock document ReadOnly: right-clicking source editor shows 2-item read-only
+	// Liquid Glass menu (Copy + Select All) without Cut/Paste.
+	a.doc.ed.SetReadOnly(true)
+	settle(tt)
+	tt.RightClickAt(edR.X+40, edR.Y+30)
+	settle(tt)
+	if tt.HasText("粘贴") || tt.HasText("Paste") || tt.HasText("剪切") || tt.HasText("Cut") {
+		t.Fatalf("read-only source editor menu should omit Cut/Paste; texts=%q", tt.Texts())
+	}
+	selectAllR, ok := tt.Find("全选")
+	if !ok {
+		selectAllR, ok = tt.Find("Select All")
+	}
+	if !ok {
+		t.Fatalf("expected Select All in read-only source editor menu; texts=%q", tt.Texts())
+	}
+	// Verify dark Liquid Glass panel (not unstyled white box).
+	c := tt.Image().RGBAAt(int(selectAllR.X+selectAllR.W-6), int(selectAllR.Y+selectAllR.H/2))
+	if c.R > 200 && c.G > 200 && c.B > 200 {
+		t.Fatalf("read-only source editor menu rendered opaque white (%+v); expected dark Liquid Glass", c)
+	}
+}

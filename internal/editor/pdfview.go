@@ -726,7 +726,7 @@ func PDFView(c *ui.Context, v *PDFViewer, opts PDFOptions) ui.Element {
 						btn.Background(pg.Hover)
 					}
 					btn.Children(func() {
-						ui.Text(c, i18n.T("在访达中显示")).FontSize(12.5).TextColor(t.Text)
+						ui.Text(c, i18n.RevealInFileManager()).FontSize(12.5).TextColor(t.Text)
 					})
 					if btn.Clicked() {
 						opts.RevealFile()
@@ -882,9 +882,9 @@ func PDFView(c *ui.Context, v *PDFViewer, opts PDFOptions) ui.Element {
 			scroll.HandleInput(func(ev ui.InputEvent) bool {
 				return v.handleViewportInput(ev, availH, opts)
 			})
-			scroll.ContextMenu(func(m *ui.Menu) {
+			scroll.PopoverMenu(func(m *ui.Menu) {
 				v.buildContextMenu(m, opts)
-			})
+			}, GlassPopoverMenuOptions(t, pg))
 
 			//Compute max content width for horizontal scroll when zoomed in > 100%.
 			maxContentW := availW
@@ -1070,41 +1070,51 @@ func (v *PDFViewer) zoomPercentLabel() string {
 }
 
 func (v *PDFViewer) buildContextMenu(m *ui.Menu, opts PDFOptions) {
-	menuAction(m, i18n.T("查找…"), func() { v.OpenFind() })
+	if GlassMenuItem(m, iconBookOpen, i18n.T("查找…")).Chosen() {
+		v.OpenFind()
+	}
 	if !opts.Compact {
 		label := i18n.T("展开缩略图与目录")
 		if v.SidebarOpen {
 			label = i18n.T("收起缩略图与目录")
 		}
-		menuAction(m, label, func() { v.ToggleOutline() })
+		if GlassMenuItem(m, iconOutline, label).Chosen() {
+			v.ToggleOutline()
+		}
 	}
 	m.Separator()
-	menuAction(m, i18n.T("适应宽度"), func() {
+	if GlassMenuItem(m, iconFit, i18n.T("适应宽度")).Chosen() {
 		v.FitMode = PDFFitWidth
 		v.Zoom = 1.0
-	})
-	menuAction(m, i18n.T("适应整页"), func() {
+	}
+	if GlassMenuItem(m, iconMaximize, i18n.T("适应整页")).Chosen() {
 		v.FitMode = PDFFitPage
-	})
+	}
 	if !opts.Compact {
 		spreadLabel := i18n.T("双页并排视图")
 		if v.TwoPage {
 			spreadLabel = i18n.T("单页连续视图")
 		}
-		menuAction(m, spreadLabel, func() {
+		if GlassMenuItem(m, iconColumns, spreadLabel).Chosen() {
 			v.TwoPage = !v.TwoPage
 			v.pendingJumpPage = v.CurrentPage
 			v.pendingInstant = true
-		})
+		}
 	}
-	menuAction(m, i18n.T("顺时针旋转 90°"), func() { v.RotateCW() })
+	if GlassMenuItem(m, iconRefreshCW, i18n.T("顺时针旋转 90°")).Chosen() {
+		v.RotateCW()
+	}
 	if opts.OpenSplit != nil {
 		m.Separator()
-		menuAction(m, i18n.T("在分屏中阅读"), func() { opts.OpenSplit(v.CurrentPage + 1) })
+		if GlassMenuItem(m, iconExternalSplit, i18n.T("在分屏中阅读")).Chosen() {
+			opts.OpenSplit(v.CurrentPage + 1)
+		}
 	}
 	if opts.RevealFile != nil {
 		m.Separator()
-		menuAction(m, i18n.T("在访达中显示"), opts.RevealFile)
+		if GlassMenuItem(m, iconExternalLink, i18n.RevealInFileManager()).Chosen() {
+			opts.RevealFile()
+		}
 	}
 }
 
@@ -1266,7 +1276,7 @@ func (v *PDFViewer) findBarView(c *ui.Context, t *ui.Theme, pg Page, invalidate 
 
 	bar.Children(func() {
 		ui.Icon(c, iconSearchPDF).FontSize(14).TextColor(t.TextMuted)
-		in := ui.TextInput(c.Key("pdf-find-input"), &v.FindQuery).
+		in := GlassTextInput(ui.TextInput(c.Key("pdf-find-input"), &v.FindQuery), t, pg).
 			Placeholder(i18n.T("在 PDF 中查找…")).Label(i18n.T("在 PDF 中查找")).
 			FontSize(13).Padding(4, 4).Grow(1).MinWidth(0)
 		if v.FindFocus {
@@ -1352,7 +1362,7 @@ func (v *PDFViewer) floatingIslandView(c *ui.Context, t *ui.Theme, pg Page, wb W
 			}
 
 			if v.PageInputOpen {
-				pin := ui.TextInput(c.Key("pdf-page-in"), &v.PageInputText).Width(56).FontSize(12.5).
+				pin := GlassTextInput(ui.TextInput(c.Key("pdf-page-in"), &v.PageInputText), t, pg).Width(56).FontSize(12.5).
 					Padding(2, 6).Label(i18n.T("跳转到页码"))
 				if v.PageInputFocus {
 					pin.Focus()

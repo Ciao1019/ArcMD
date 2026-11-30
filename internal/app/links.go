@@ -350,12 +350,12 @@ func (a *App) pageFooterFor(c *ui.Context, d *document) {
 						a.activateDocument(d)
 						a.openTag(tag)
 					}
-					chip.ContextMenu(func(m *ui.Menu) {
-						if m.Item(i18n.T("查看使用此标签的文档")).Chosen() {
+					a.contextMenu(c, chip, func(m *ui.Menu) {
+						if menuItem(m, iconHash, i18n.T("查看使用此标签的文档")).Chosen() {
 							a.activateDocument(d)
 							a.openTag(tag)
 						}
-						if m.Item(i18n.T("重命名或合并标签…")).Chosen() {
+						if menuItem(m, iconPencil, i18n.T("重命名或合并标签…")).Chosen() {
 							a.openTagRename(tag)
 						}
 					})

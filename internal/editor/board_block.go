@@ -817,46 +817,60 @@ func (e *Editor) boardControls(c *ui.Context, o Options) {
 			}
 			return false
 		})
-		hit.ContextMenu(func(m *ui.Menu) {
+		hit.PopoverMenu(func(m *ui.Menu) {
 			hasItems := false
 			if r.boardEmbed {
 				if !e.ReadOnly && e.saveWhiteboard != nil {
-					menuAction(m, i18n.T("编辑画布"), func() { e.startBoardEditing(id) })
-					menuAction(m, i18n.T("放大画布"), func() { e.openBoardModal(id) })
+					if GlassMenuItem(m, iconPencil, i18n.T("编辑画布")).Chosen() {
+						e.startBoardEditing(id)
+					}
+					if GlassMenuItem(m, iconMaximize, i18n.T("放大画布")).Chosen() {
+						e.openBoardModal(id)
+					}
 					hasItems = true
 				}
 				if e.openWhiteboard != nil {
-					menuAction(m, i18n.T("打开白板"), func() { e.openWhiteboard(b.URL, false) })
-					menuAction(m, i18n.T("在分屏中编辑"), func() { e.openWhiteboard(b.URL, true) })
+					if GlassMenuItem(m, iconWhiteboard, i18n.T("打开白板")).Chosen() {
+						e.openWhiteboard(b.URL, false)
+					}
+					if GlassMenuItem(m, iconExternalSplit, i18n.T("在分屏中编辑")).Chosen() {
+						e.openWhiteboard(b.URL, true)
+					}
 					hasItems = true
 				}
 				if o.RevealImage != nil {
 					if hasItems {
 						m.Separator()
 					}
-					menuAction(m, i18n.T("在文件夹中显示"), func() { o.RevealImage(b.URL) })
+					if GlassMenuItem(m, iconExternalLink, i18n.T("在文件夹中显示")).Chosen() {
+						o.RevealImage(b.URL)
+					}
 					hasItems = true
 				}
 			} else {
 				if !e.ReadOnly {
-					menuAction(m, i18n.T("编辑画布"), func() { e.startBoardEditing(id) })
-					menuAction(m, i18n.T("放大画布"), func() { e.openBoardModal(id) })
+					if GlassMenuItem(m, iconPencil, i18n.T("编辑画布")).Chosen() {
+						e.startBoardEditing(id)
+					}
+					if GlassMenuItem(m, iconMaximize, i18n.T("放大画布")).Chosen() {
+						e.openBoardModal(id)
+					}
 					hasItems = true
 					if e.saveBlockAsWhiteboard != nil && r.boardError == nil {
-						menuAction(m, i18n.T("存为独立白板"), func() {
+						if GlassMenuItem(m, iconFileDoc, i18n.T("存为独立白板")).Chosen() {
 							if scene, err := e.whiteboardSceneFor(id, b.Text()); err == nil {
 								e.saveBlockAsWhiteboard(id, scene.Clone())
 							}
-						})
+						}
 					}
 				}
 				if r.boardError == nil {
-					menuAction(m, i18n.T("复制 SVG"), func() {
+					if GlassMenuItem(m, iconCopy, i18n.T("复制 SVG")).Chosen() {
 						if scene, err := e.whiteboardSceneFor(id, b.Text()); err == nil && services != (ui.Services{}) {
 							services.WriteClipboard(whiteboard.ExportSVG(scene, whiteboard.DefaultLightPalette()))
 							e.copiedID, e.copiedAt = id, c.Now()
 						}
-					})
+					}
 					hasItems = true
 				}
 			}
@@ -864,12 +878,12 @@ func (e *Editor) boardControls(c *ui.Context, o Options) {
 				if hasItems {
 					m.Separator()
 				}
-				menuAction(m, i18n.T("删除"), func() {
+				if GlassDangerMenuItem(m, iconTrash, i18n.T("删除")).Chosen() {
 					e.deleteAtomicBlock(id, true)
 					e.RequestFocus = true
-				})
+				}
 			}
-		})
+		}, GlassPopoverMenuOptions(c.Theme(), e.page))
 
 		type restPill struct {
 			key    string

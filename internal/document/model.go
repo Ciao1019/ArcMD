@@ -26,9 +26,10 @@ import (
 // emoji, version 5 the page's icon and cover, version 6 scripts, image widths
 // and footnotes, version 7 hand-drawn text annotations, version 8 toggle
 // blocks and the word goal, version 9 keyboard key marks, version 10 ordered
-// list start numbers. Older documents are read and migrated in memory, and
-// written back as the current version only when edited.
-const CurrentVersion = 10
+// list start numbers, version 11 inline images, image heights, and text block
+// backgrounds. Older documents are read and migrated in memory, and written
+// back as the current version only when edited.
+const CurrentVersion = 11
 
 // CoverGradients are the covers drawn rather than pictured, as
 // "gradient:name" in Document.Cover.
@@ -69,6 +70,23 @@ func validCalloutColor(color string) bool {
 	return false
 }
 
+// AllowsBlockBackground reports whether a non-cell block kind may carry a
+// block background tint.
+func AllowsBlockBackground(kind string) bool {
+	switch kind {
+	case "paragraph", "heading", "bullet", "numbered", "task", "quote", "toggle", "footnote":
+		return true
+	default:
+		return false
+	}
+}
+
+// AllowsBackground reports whether a block kind may carry Background (either
+// a table cell fill or a text block background).
+func AllowsBackground(kind string) bool {
+	return kind == "cell" || AllowsBlockBackground(kind)
+}
+
 type Style struct {
 	NoMath    bool   `json:"noMath,omitempty"` // Literal dollar signs from Markdown escapes.
 	Script    string `json:"script,omitempty"` // "sup" or "sub" (version 6).
@@ -90,9 +108,35 @@ type Style struct {
 	AnnotationColor string `json:"annotationColor,omitempty"`
 }
 
+// InlineImagePlaceholder is the single UTF-16 object replacement character
+// carried by a Run that represents an inline image (version 11).
+const InlineImagePlaceholder = "\ufffc"
+
+// InlineImage describes a picture embedded inline within a text block (version
+// 11). Keeping it as a comparable value field on Run (outside Style) keeps Run
+// slices value-comparable and prevents typed text next to an image from
+// inheriting image attributes.
+type InlineImage struct {
+	URL    string  `json:"url,omitempty"`
+	Alt    string  `json:"alt,omitempty"`
+	Width  float32 `json:"width,omitempty"`
+	Height float32 `json:"height,omitempty"`
+}
+
+func (img InlineImage) IsZero() bool { return img == (InlineImage{}) }
+
 type Run struct {
-	Text  string `json:"text"`
-	Style Style  `json:"style,omitempty"`
+	Text  string      `json:"text"`
+	Style Style       `json:"style,omitempty"`
+	Image InlineImage `json:"image,omitzero"`
+}
+
+// IsImage reports whether this run holds an inline image.
+func (r Run) IsImage() bool { return r.Image.URL != "" }
+
+// InlineImageRun creates a canonical single-placeholder Run for an inline image.
+func InlineImageRun(img InlineImage, style Style) Run {
+	return Run{Text: InlineImagePlaceholder, Style: style, Image: img}
 }
 
 // ListPlacement retains view-only Markdown container information when the
@@ -111,28 +155,30 @@ type InlineComment struct {
 }
 
 type Block struct {
-	MapList    *ListPlacement  `json:"-"`
-	ImageWidth float32         `json:"imageWidth,omitempty"` // Preferred DIP width; zero is natural.
-	NoteLabel  string          `json:"noteLabel,omitempty"`  // Footnote definition label (version 6).
-	ID         string          `json:"id"`
-	Kind       string          `json:"kind"`
-	Runs       []Run           `json:"runs,omitempty"`
-	Comments   []InlineComment `json:"comments,omitempty"` // Preserved inline HTML comments (version 9).
-	Level      int             `json:"level,omitempty"`
-	Indent     int             `json:"indent,omitempty"`
-	Start      int             `json:"start,omitempty"`
-	Checked    bool            `json:"checked,omitempty"`
-	Language   string          `json:"language,omitempty"`
-	URL        string          `json:"url,omitempty"`
-	Align      string          `json:"align,omitempty"`
-	Widths     []float32       `json:"widths,omitempty"`
+	MapList     *ListPlacement  `json:"-"`
+	RawSpacer   bool            `json:"-"`                     // Transient import provenance for standalone HTML spacers (e.g. <br>).
+	ImageWidth  float32         `json:"imageWidth,omitempty"`  // Preferred DIP width; zero is natural.
+	ImageHeight float32         `json:"imageHeight,omitempty"` // Preferred DIP height; zero is natural (version 11).
+	NoteLabel   string          `json:"noteLabel,omitempty"`   // Footnote definition label (version 6).
+	ID          string          `json:"id"`
+	Kind        string          `json:"kind"`
+	Runs        []Run           `json:"runs,omitempty"`
+	Comments    []InlineComment `json:"comments,omitempty"` // Preserved inline HTML comments (version 9).
+	Level       int             `json:"level,omitempty"`
+	Indent      int             `json:"indent,omitempty"`
+	Start       int             `json:"start,omitempty"`
+	Checked     bool            `json:"checked,omitempty"`
+	Language    string          `json:"language,omitempty"`
+	URL         string          `json:"url,omitempty"`
+	Align       string          `json:"align,omitempty"`
+	Widths      []float32       `json:"widths,omitempty"`
 	// Color is a callout's color, one of CalloutColors (version 2).
 	Color string `json:"color,omitempty"`
 	// Folded hides what a heading or list item holds (version 4).
 	Folded bool `json:"folded,omitempty"`
-	// Background is a table cell's fill, one of TextHighlights; ColSpan
-	// and RowSpan merge it with the cells right of and below it, which then
-	// stay empty and out of the text (version 4).
+	// Background is a table cell's (version 4) or text block's (version 11)
+	// fill, one of TextHighlights; ColSpan and RowSpan merge a cell with the
+	// cells right of and below it, which then stay empty and out of the text.
 	Background string `json:"background,omitempty"`
 	ColSpan    int    `json:"colspan,omitempty"`
 	RowSpan    int    `json:"rowspan,omitempty"`
@@ -193,6 +239,28 @@ func NewBlock(kind, text string) *Block {
 
 func New() *Document {
 	return &Document{Format: "arcmd", Version: CurrentVersion, Blocks: []*Block{NewBlock("paragraph", "")}}
+}
+
+func RunsVisibleText(runs []Run) string {
+	if len(runs) == 1 {
+		if runs[0].IsImage() {
+			return runs[0].Image.Alt
+		}
+		return runs[0].Text
+	}
+	var out strings.Builder
+	for _, run := range runs {
+		if run.IsImage() {
+			out.WriteString(run.Image.Alt)
+		} else {
+			out.WriteString(run.Text)
+		}
+	}
+	return out.String()
+}
+
+func (b *Block) VisibleText() string {
+	return RunsVisibleText(b.Runs)
 }
 
 func (b *Block) Text() string {
@@ -417,6 +485,29 @@ func (d *Document) migrate() error {
 	if d.Version < 10 && v10(d.Blocks) {
 		return errors.New("document: ordered list start values require version 10")
 	}
+	var v11 func([]*Block) bool
+	v11 = func(blocks []*Block) bool {
+		for _, b := range blocks {
+			if b == nil {
+				continue
+			}
+			if b.ImageHeight != 0 || (b.Background != "" && b.Kind != "cell") {
+				return true
+			}
+			for _, r := range b.Runs {
+				if !r.Image.IsZero() {
+					return true
+				}
+			}
+			if v11(b.Children) {
+				return true
+			}
+		}
+		return false
+	}
+	if d.Version < 11 && v11(d.Blocks) {
+		return errors.New("document: inline images, image heights and block backgrounds require version 11")
+	}
 	d.Version = CurrentVersion
 	return nil
 }
@@ -512,6 +603,11 @@ func (dh *docHasher) runs(runs []Run) {
 		dh.str(st.Highlight)
 		dh.str(st.Annotation)
 		dh.str(st.AnnotationColor)
+		img := &r.Image
+		dh.str(img.URL)
+		dh.str(img.Alt)
+		dh.float32(img.Width)
+		dh.float32(img.Height)
 	}
 }
 
@@ -542,6 +638,7 @@ func (dh *docHasher) block(b *Block, includeLeafRuns bool, leafOverrides map[str
 	}
 	dh.bool(true)
 	dh.float32(b.ImageWidth)
+	dh.float32(b.ImageHeight)
 	dh.str(b.NoteLabel)
 	dh.str(b.ID)
 	dh.str(b.Kind)
@@ -685,7 +782,7 @@ func SameBlock(a, b *Block) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	if a.ImageWidth != b.ImageWidth || a.NoteLabel != b.NoteLabel ||
+	if a.ImageWidth != b.ImageWidth || a.ImageHeight != b.ImageHeight || a.NoteLabel != b.NoteLabel ||
 		a.ID != b.ID || a.Kind != b.Kind ||
 		a.Level != b.Level || a.Indent != b.Indent || a.Start != b.Start ||
 		a.Checked != b.Checked || a.Language != b.Language ||
@@ -773,14 +870,19 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 		if b.Color != "" && (b.Kind != "callout" || !validCalloutColor(b.Color)) {
 			return errors.New("document: invalid block color")
 		}
-		if b.Folded && b.Kind != "heading" && b.Kind != "bullet" && b.Kind != "numbered" && b.Kind != "task" && b.Kind != "toggle" {
+		if b.Folded && !canHoldFold(b) {
 			return errors.New("document: only headings and list items fold")
 		}
-		if (b.Background != "" || b.ColSpan != 0 || b.RowSpan != 0) && b.Kind != "cell" {
+		if (b.ColSpan != 0 || b.RowSpan != 0) && b.Kind != "cell" {
 			return errors.New("document: cell attributes outside a cell")
 		}
-		if b.Background != "" && !oneOf(b.Background, TextHighlights) {
-			return errors.New("document: invalid cell background")
+		if b.Background != "" {
+			if !AllowsBackground(b.Kind) {
+				return errors.New("document: background on unsupported block kind")
+			}
+			if !oneOf(b.Background, TextHighlights) {
+				return errors.New("document: invalid background")
+			}
 		}
 		if b.ColSpan < 0 || b.RowSpan < 0 || b.ColSpan > 64 || b.RowSpan > 64 {
 			return errors.New("document: invalid cell span")
@@ -790,6 +892,9 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 		}
 		if !(b.ImageWidth >= 0 && b.ImageWidth <= 10000) || b.ImageWidth != 0 && b.Kind != "image" {
 			return errors.New("document: invalid image width")
+		}
+		if !(b.ImageHeight >= 0 && b.ImageHeight <= 10000) || b.ImageHeight != 0 && b.Kind != "image" {
+			return errors.New("document: invalid image height")
 		}
 		if b.Kind == "footnote" && (b.NoteLabel == "" || len(b.NoteLabel) > 1000 || strings.ContainsAny(b.NoteLabel, "[]\n\r\t ")) || b.Kind != "footnote" && b.NoteLabel != "" {
 			return errors.New("document: invalid footnote label")
@@ -810,6 +915,16 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 			if r.Style.Annotation != "" && !oneOf(r.Style.Annotation, Annotations) ||
 				r.Style.AnnotationColor != "" && (r.Style.Annotation == "" || !oneOf(r.Style.AnnotationColor, TextColors)) {
 				return errors.New("document: invalid annotation")
+			}
+			if !r.Image.IsZero() {
+				if len(b.Children) > 0 || !AllowsInlineComments(b.Kind) {
+					return errors.New("document: inline image not allowed in block")
+				}
+				if r.Image.URL == "" || r.Text != InlineImagePlaceholder ||
+					!(r.Image.Width >= 0 && r.Image.Width <= 10000) ||
+					!(r.Image.Height >= 0 && r.Image.Height <= 10000) {
+					return errors.New("document: invalid inline image")
+				}
 			}
 		}
 		if len(b.Comments) > 0 {
@@ -1025,7 +1140,7 @@ func SliceRuns(runs []Run, start, end int) []Run {
 		n := Len(run.Text)
 		a, z := max(0, start-position), min(n, end-position)
 		if z > a {
-			out = append(out, Run{Text: run.Text[ByteOffset(run.Text, a):ByteOffset(run.Text, z)], Style: run.Style})
+			out = append(out, Run{Text: run.Text[ByteOffset(run.Text, a):ByteOffset(run.Text, z)], Style: run.Style, Image: run.Image})
 		}
 		position += n
 	}
@@ -1038,7 +1153,7 @@ func Compact(runs []Run) []Run {
 	}
 	clean := true
 	for i, run := range runs {
-		if run.Text == "" || (i > 0 && runs[i-1].Style == run.Style) {
+		if run.Text == "" || (i > 0 && runs[i-1].Style == run.Style && runs[i-1].Image.IsZero() && run.Image.IsZero()) {
 			clean = false
 			break
 		}
@@ -1052,10 +1167,15 @@ func Compact(runs []Run) []Run {
 			i++
 			continue
 		}
+		if !runs[i].Image.IsZero() {
+			out = append(out, runs[i])
+			i++
+			continue
+		}
 		style := runs[i].Style
 		j := i + 1
 		nonEmpty := 1
-		for j < len(runs) && (runs[j].Text == "" || runs[j].Style == style) {
+		for j < len(runs) && runs[j].Image.IsZero() && (runs[j].Text == "" || runs[j].Style == style) {
 			if runs[j].Text != "" {
 				nonEmpty++
 			}
@@ -1149,6 +1269,42 @@ func (d *Document) PlainText() string {
 			first = false
 			for _, run := range block.Runs {
 				out.WriteString(run.Text)
+			}
+		}
+	}
+	walk(d.Blocks, nil)
+	return out.String()
+}
+
+// VisiblePlainText returns the human-readable text of the document, expanding
+// inline images to their alt text instead of InlineImagePlaceholder ("\ufffc").
+func (d *Document) VisiblePlainText() string {
+	var out strings.Builder
+	first := true
+	var walk func([]*Block, map[*Block]bool)
+	walk = func(blocks []*Block, covered map[*Block]bool) {
+		for _, block := range blocks {
+			if covered[block] {
+				continue
+			}
+			if len(block.Children) > 0 {
+				inner := covered
+				if block.Kind == "table" {
+					inner = CoveredCells(block)
+				}
+				walk(block.Children, inner)
+				continue
+			}
+			if !first {
+				out.WriteByte('\n')
+			}
+			first = false
+			for _, run := range block.Runs {
+				if run.IsImage() {
+					out.WriteString(run.Image.Alt)
+				} else {
+					out.WriteString(run.Text)
+				}
 			}
 		}
 	}
@@ -1356,7 +1512,7 @@ func MapBlockRunText(b *Block, filter func(Run) bool, change func(string) string
 	for i := range b.Runs {
 		oldText := b.Runs[i].Text
 		oldLen := Len(oldText)
-		if filter != nil && !filter(b.Runs[i]) {
+		if !b.Runs[i].Image.IsZero() || (filter != nil && !filter(b.Runs[i])) {
 			runStart += oldLen
 			continue
 		}

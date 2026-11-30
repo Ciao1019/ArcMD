@@ -133,7 +133,7 @@ func renderRelationConfigSection(
 					saveProp(next)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 
 	limitOne := cfg.LimitOne
@@ -156,7 +156,7 @@ func renderRelationConfigSection(
 				})
 			}
 		})
-		ui.TextInput(c.Key("cfg-rel-back"), &st.EditRelationBackName).
+		dbTextInput(c.Key("cfg-rel-back"), &st.EditRelationBackName).
 			Placeholder(i18n.T("对端属性名称…")).Label(i18n.T("对端属性名称")).
 			Height(30).Padding(4, 8).Radius(6).Background(pal.Paper).Border(1, pal.Border).TextColor(pal.Text)
 		if ui.PrimaryButton(c.Key("cfg-rel-sync"), i18n.T("启用双向关联")).Height(28).Padding(0, 12).Clicked() {
@@ -228,7 +228,7 @@ func renderRollupConfigSection(
 					saveProp(next)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 
 	var targetProps []database.Property
@@ -270,7 +270,7 @@ func renderRollupConfigSection(
 					saveProp(next)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 
 	rollupAggs := []database.AggregationType{
@@ -307,7 +307,7 @@ func renderRollupConfigSection(
 					saveProp(next)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 }
 
@@ -322,7 +322,7 @@ func renderFormulaConfigSection(
 ) {
 	ui.Column(c).Gap(6).Children(func() {
 		ui.Text(c, i18n.T("公式表达式")).FontSize(12.5).FontWeight(600).TextColor(pal.Text)
-		ui.TextArea(c.Key("cfg-fm-expr"), &st.EditFormulaExpr).
+		dbTextArea(c.Key("cfg-fm-expr"), &st.EditFormulaExpr).
 			MinHeight(82).Padding(8, 10).Radius(7).
 			Background(pal.Surface).Border(1, pal.Border).TextColor(pal.Text).
 			Placeholder(i18n.T(`if(prop("权重") >= 80, "高优", "常规")`)).Label(i18n.T("公式表达式"))
@@ -429,7 +429,7 @@ func renderNumberFormatSection(
 					saveProp(next)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 
 	styles := []struct{ id, label string }{

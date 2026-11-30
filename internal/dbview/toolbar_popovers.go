@@ -101,7 +101,7 @@ func filterPopover(
 								saveViewAndNotify(st, view, opts)
 							}
 						}
-					})
+					}, dbGlassMenuBtnOptions(c))
 
 					// Operator selector.
 					ops := filterOpsForType(prop.Type)
@@ -127,7 +127,7 @@ func filterPopover(
 								saveViewAndNotify(st, view, opts)
 							}
 						}
-					})
+					}, dbGlassMenuBtnOptions(c))
 
 					// Value input / picker.
 					filterRuleValueEditor(c, st, rule, *prop, func() {
@@ -231,7 +231,7 @@ func filterRuleValueEditor(
 					commit()
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 		return
 	case database.OpStatusGroupIs, database.OpStatusGroupNot:
 		groups := []struct {
@@ -264,7 +264,7 @@ func filterRuleValueEditor(
 					commit()
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 		return
 	}
 
@@ -294,7 +294,7 @@ func filterRuleValueEditor(
 					commit()
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 		return
 	}
 
@@ -303,7 +303,7 @@ func filterRuleValueEditor(
 		draft = rule.Value.PlainString()
 		st.FilterDrafts[rule.ID] = draft
 	}
-	in := ui.TextInput(c.Key("fval"), &draft).
+	in := dbTextInput(c.Key("fval"), &draft).
 		Placeholder(i18n.T("输入值…")).Label(i18n.T("筛选值")).
 		Grow(1).MinWidth(0).Height(28).Padding(2, 8).Radius(6).Background(pal.Surface).TextColor(pal.Text)
 	if in.Changed() || in.Submitted() {
@@ -376,7 +376,7 @@ func sortPopover(
 								saveViewAndNotify(st, view, opts)
 							}
 						}
-					})
+					}, dbGlassMenuBtnOptions(c))
 
 					dirLabel := i18n.T("升序")
 					if sr.Desc {
@@ -486,7 +486,7 @@ func groupPopover(
 						saveViewAndNotify(st, view, opts)
 					}
 				}
-			})
+			}, dbGlassMenuBtnOptions(c))
 
 			if grp != nil && curProp != nil {
 				if curProp.Type == database.PropStatus {
@@ -508,7 +508,7 @@ func groupPopover(
 								view.Group = grp
 								saveViewAndNotify(st, view, opts)
 							}
-						})
+						}, dbGlassMenuBtnOptions(c))
 					})
 				}
 
@@ -539,7 +539,7 @@ func groupPopover(
 									saveViewAndNotify(st, view, opts)
 								}
 							}
-						})
+						}, dbGlassMenuBtnOptions(c))
 					})
 				}
 
@@ -566,7 +566,7 @@ func groupPopover(
 								saveViewAndNotify(st, view, opts)
 							}
 						}
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -747,7 +747,7 @@ func addPropertyPopover(
 
 		ui.Column(c.Key("add-prop-box")).Width(240).Gap(8).Padding(6).Children(func() {
 			ui.Text(c, i18n.T("新建属性")).FontSize(13).FontWeight(600).TextColor(pal.Text)
-			in := ui.TextInput(c.Key("new-prop-name"), &st.NewPropName).
+			in := dbTextInput(c.Key("new-prop-name"), &st.NewPropName).
 				Placeholder(i18n.T("属性名称…")).Label(i18n.T("属性名称")).
 				Height(30).Padding(4, 8).Radius(6).Background(pal.Surface).TextColor(pal.Text).AutoFocus()
 			if in.Submitted() {
@@ -770,7 +770,7 @@ func addPropertyPopover(
 						st.NewPropType = cand
 					}
 				}
-			})
+			}, dbGlassMenuBtnOptions(c))
 
 			ui.Row(c).Justify(ui.End).Gap(6).Children(func() {
 				if ui.Button(c.Key("np-cancel"), i18n.T("取消")).Height(28).Padding(0, 10).Clicked() {
@@ -825,7 +825,7 @@ func newViewPopover(
 
 		ui.Column(c.Key("new-view-box")).Width(336).Gap(8).Padding(6).Children(func() {
 			ui.Text(c, i18n.T("新建视图")).FontSize(13).FontWeight(600).TextColor(pal.Text)
-			in := ui.TextInput(c.Key("nv-name"), &st.NewViewName).
+			in := dbTextInput(c.Key("nv-name"), &st.NewViewName).
 				Placeholder(i18n.T("视图名称…")).Label(i18n.T("视图名称")).
 				Height(30).Padding(4, 8).Radius(6).Background(pal.Surface).TextColor(pal.Text).AutoFocus()
 			if in.Submitted() {
@@ -1125,7 +1125,7 @@ func layoutPopover(
 							saveViewAndNotify(st, vc, opts)
 						}
 					}
-				})
+				}, dbGlassMenuBtnOptions(c))
 			})
 
 			switch view.Type {
@@ -1230,7 +1230,7 @@ func layoutPopover(
 								saveViewAndNotify(st, vc, opts)
 							}
 						}
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 				if bcfg.SubGroup != nil && bcfg.SubGroup.PropertyID != "" {
 					hideSub := bcfg.SubGroup.HideEmpty
@@ -1292,7 +1292,7 @@ func layoutPopover(
 								}
 							}
 						}
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				curPri := resolveBoardPriorityProp(db, *bcfg, cardPropsAll)
@@ -1309,7 +1309,7 @@ func layoutPopover(
 							ensureBoardConfig(&vc).PriorityPropID = propID
 							saveViewAndNotify(st, vc, opts)
 						}, nil)
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				curBDate := resolveBoardDateProp(db, *bcfg, cardPropsAll)
@@ -1334,7 +1334,7 @@ func layoutPopover(
 						}, func() {
 							addDefaultDateProperty(st, db, view, opts)
 						})
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 			case database.ViewGallery:
@@ -1403,7 +1403,7 @@ func layoutPopover(
 						}, func() {
 							addDefaultDateProperty(st, db, view, opts)
 						})
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				resolvedColor := resolveColorProp(db, ccfg.ColorPropID)
@@ -1422,7 +1422,7 @@ func layoutPopover(
 						}, func() {
 							addDefaultStatusProperty(st, db, view, opts)
 						})
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -1540,7 +1540,7 @@ func layoutPopover(
 						}, func() {
 							addDefaultDateProperty(st, db, view, opts)
 						})
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				resolvedTLColor := resolveColorProp(db, tcfg.ColorPropID)
@@ -1559,7 +1559,7 @@ func layoutPopover(
 						}, func() {
 							addDefaultStatusProperty(st, db, view, opts)
 						})
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 					ui.Text(c, i18n.T("结束日期属性")).FontSize(12.5).TextColor(pal.Text)
@@ -1582,7 +1582,7 @@ func layoutPopover(
 								saveViewAndNotify(st, vc, opts)
 							}
 						}
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -1598,7 +1598,7 @@ func layoutPopover(
 								saveViewAndNotify(st, vc, opts)
 							}
 						}
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				showTbl := tcfg.ShowTable
@@ -1623,7 +1623,7 @@ func layoutPopover(
 								saveViewAndNotify(st, vc, opts)
 							}
 						}
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				// X-axis property selector.
@@ -1645,7 +1645,7 @@ func layoutPopover(
 								saveViewAndNotify(st, vc, opts)
 							}
 						}
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				if xProp != nil && (xProp.Type == database.PropDate || xProp.Type == database.PropCreatedTime || xProp.Type == database.PropEditedTime) {
@@ -1674,7 +1674,7 @@ func layoutPopover(
 									saveViewAndNotify(st, vc, opts)
 								}
 							}
-						})
+						}, dbGlassMenuBtnOptions(c))
 					})
 				}
 
@@ -1704,7 +1704,7 @@ func layoutPopover(
 								saveViewAndNotify(st, vc, opts)
 							}
 						}
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				// Y-axis mode + numeric property selector.
@@ -1736,7 +1736,7 @@ func layoutPopover(
 							}
 							saveViewAndNotify(st, vc, opts)
 						}
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				if chCfg.YMode == "prop" {
@@ -1760,7 +1760,7 @@ func layoutPopover(
 									saveViewAndNotify(st, vc, opts)
 								}
 							}
-						})
+						}, dbGlassMenuBtnOptions(c))
 					})
 
 					aggLbl := aggregationLabel(chCfg.YAgg)
@@ -1782,7 +1782,7 @@ func layoutPopover(
 									saveViewAndNotify(st, vc, opts)
 								}
 							}
-						})
+						}, dbGlassMenuBtnOptions(c))
 					})
 				}
 
@@ -1812,7 +1812,7 @@ func layoutPopover(
 									saveViewAndNotify(st, vc, opts)
 								}
 							}
-						})
+						}, dbGlassMenuBtnOptions(c))
 					})
 				}
 
@@ -1863,7 +1863,7 @@ func layoutPopover(
 						}, func() {
 							addDefaultStatusProperty(st, db, view, opts)
 						})
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				feedDate := resolveFeedDateProp(db, *fcfg)
@@ -1888,7 +1888,7 @@ func layoutPopover(
 						}, func() {
 							addDefaultDateProperty(st, db, view, opts)
 						})
-					})
+					}, dbGlassMenuBtnOptions(c))
 				})
 
 				showEx := fcfg.ShowExcerpt
@@ -2011,7 +2011,7 @@ func renderCoverSourceSelector(c *ui.Context, key string, db *database.Database,
 					onPick(cand.id)
 				}
 			}
-		})
+		}, dbGlassMenuBtnOptions(c))
 	})
 }
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"net/url"
+	"path"
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
@@ -27,16 +28,173 @@ func isSafeLangClass(lang string) bool {
 	return true
 }
 
+func hasURLControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func extractURIScheme(s string) (string, bool) {
+	if len(s) == 0 {
+		return "", false
+	}
+	c0 := s[0]
+	if !((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z')) {
+		return "", false
+	}
+	i := 1
+	for i < len(s) {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.' {
+			i++
+			continue
+		}
+		if c == ':' {
+			return strings.ToLower(s[:i]), true
+		}
+		return "", false
+	}
+	return "", false
+}
+
 func safeHTMLURL(s string) bool {
-	u, err := url.Parse(strings.TrimSpace(s))
-	if err != nil {
+	trimmed := strings.TrimSpace(s)
+	if hasURLControlChars(trimmed) {
 		return false
 	}
-	switch strings.ToLower(u.Scheme) {
-	case "", "http", "https", "mailto", "file", "tel":
+	if trimmed == "" {
+		return true
+	}
+	scheme, hasScheme := extractURIScheme(trimmed)
+	if !hasScheme {
+		return true
+	}
+	switch scheme {
+	case "http", "https", "mailto", "tel":
 		return true
 	}
 	return false
+}
+
+func safeLinkURL(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	return trimmed != "" && safeHTMLURL(trimmed)
+}
+
+func safeImageURL(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" || hasURLControlChars(trimmed) {
+		return false
+	}
+	scheme, hasScheme := extractURIScheme(trimmed)
+	if !hasScheme {
+		return true
+	}
+	return scheme == "http" || scheme == "https"
+}
+
+func isWindowsDrivePath(s string) bool {
+	if len(s) < 3 {
+		return false
+	}
+	c := s[0]
+	if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+		return false
+	}
+	return s[1] == ':' && (s[2] == '/' || s[2] == '\\')
+}
+
+func hasImageFileExt(p string) bool {
+	p = strings.ReplaceAll(p, `\`, "/")
+	base := path.Base(p)
+	ext := strings.ToLower(path.Ext(base))
+	if base == "" || base == "." || base == ".." || len(base) <= len(ext) {
+		return false
+	}
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".ico", ".tif", ".tiff", ".avif":
+		return true
+	default:
+		return false
+	}
+}
+
+func isImageFileExt(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	if hasImageFileExt(trimmed) {
+		return true
+	}
+	if decoded, err := url.PathUnescape(trimmed); err == nil && hasImageFileExt(decoded) {
+		return true
+	}
+	clean, _, _ := strings.Cut(trimmed, "#")
+	clean, _, _ = strings.Cut(clean, "?")
+	if hasImageFileExt(clean) {
+		return true
+	}
+	if decoded, err := url.PathUnescape(clean); err == nil && hasImageFileExt(decoded) {
+		return true
+	}
+	return false
+}
+
+// isLocalFileImageURL reports whether s is a local file:/// URL with an empty
+// host pointing to an image file (rejecting file://host/..., UNC, and non-image
+// targets such as file:///etc/passwd).
+func isLocalFileImageURL(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	if len(trimmed) < 8 || !strings.EqualFold(trimmed[:8], "file:///") || hasURLControlChars(trimmed) {
+		return false
+	}
+	rest := trimmed[7:] // starts with '/'
+	if strings.HasPrefix(rest, "//") || strings.HasPrefix(rest, `/\`) {
+		return false
+	}
+	if decoded, err := url.PathUnescape(rest); err == nil {
+		if hasURLControlChars(decoded) || strings.HasPrefix(decoded, "//") || strings.HasPrefix(decoded, `\\`) || strings.HasPrefix(decoded, `/\`) {
+			return false
+		}
+	}
+	return isImageFileExt(rest)
+}
+
+// isWindowsImagePath reports whether s is a Windows drive-letter absolute image
+// path (e.g. C:\dir\图-1.png or C:/dir/图-1.png), rejecting NTFS alternate data
+// streams and non-image targets.
+func isWindowsImagePath(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	if !isWindowsDrivePath(trimmed) || hasURLControlChars(trimmed) {
+		return false
+	}
+	if strings.Contains(trimmed[2:], ":") {
+		return false
+	}
+	return isImageFileExt(trimmed)
+}
+
+// validImportedImageSrc reports whether src may be imported into the document
+// model and round-tripped in Markdown as an image URL. HTML/PDF exports still
+// apply the stricter safeImageURL / safeLinkURL filters so file:// never leaks.
+func validImportedImageSrc(src string) bool {
+	trimmed := strings.TrimSpace(src)
+	if trimmed == "" || hasURLControlChars(trimmed) {
+		return false
+	}
+	// Reject UNC, device, and leading-backslash paths (//server/..., \\server\...,
+	// or CommonMark-unescaped \server\...).
+	if strings.HasPrefix(trimmed, `\`) || strings.HasPrefix(trimmed, "//") {
+		return false
+	}
+	if isWindowsImagePath(trimmed) || isLocalFileImageURL(trimmed) {
+		return true
+	}
+	return safeImageURL(trimmed)
 }
 
 // ExportHTML supplies semantic clipboard content without depending on a web
@@ -110,7 +268,12 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 							break
 						}
 						firstAtDepth = false
-						out.WriteString("<li>")
+						hasChildren := i+1 < len(bs) && isHTMLList(bs[i+1]) && bs[i+1].Indent > depth
+						if hasChildren && item.Background != "" {
+							out.WriteString("<li><div" + blockBgAttrString(item.Background, theme) + ">")
+						} else {
+							out.WriteString("<li" + blockBgAttrString(item.Background, theme) + ">")
+						}
 						if item.Kind == "task" {
 							if item.Checked {
 								out.WriteString("☑ ")
@@ -119,6 +282,9 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 							}
 						}
 						out.WriteString(runs(item.Runs))
+						if hasChildren && item.Background != "" {
+							out.WriteString("</div>")
+						}
 						i++
 						for i < len(bs) && isHTMLList(bs[i]) && bs[i].Indent > depth {
 							list(bs[i].Indent)
@@ -165,7 +331,7 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 				if !b.Folded {
 					open = " open"
 				}
-				out.WriteString("<details" + open + "><summary>" + body + "</summary>" + blocks(inner) + "</details>")
+				out.WriteString("<details" + open + "><summary" + blockBgAttrString(b.Background, theme) + ">" + body + "</summary>" + blocks(inner) + "</details>")
 				continue
 			case "raw":
 				if spec, snapMD, ok := ParseDatabaseEmbed(b.Text()); ok {
@@ -184,7 +350,7 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 				out.WriteString("<hr>")
 				continue
 			case "image":
-				if safeHTMLURL(b.URL) {
+				if safeImageURL(b.URL) {
 					if IsPDFURL(b.URL) {
 						h := float32(480)
 						out.WriteString(`<figure class="arcmd-pdf"><object data="` + html.EscapeString(b.URL) + `" type="application/pdf" width="100%" height="` + fmt.Sprintf("%.0f", h) + `"><a href="` + html.EscapeString(b.URL) + `">` + html.EscapeString(imageName(b.URL)) + `</a></object></figure>`)
@@ -197,6 +363,12 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 					out.WriteString("<img src=\"" + html.EscapeString(b.URL) + "\" alt=\"" + html.EscapeString(b.Text()) + "\"")
 					if b.ImageWidth > 0 {
 						fmt.Fprintf(&out, " width=\"%.0f\"", b.ImageWidth)
+					}
+					if b.ImageHeight > 0 {
+						fmt.Fprintf(&out, " height=\"%.0f\"", b.ImageHeight)
+					}
+					if b.Align == "left" || b.Align == "right" {
+						out.WriteString(` align="` + b.Align + `"`)
 					}
 					out.WriteString(">")
 				}
@@ -271,9 +443,24 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 			if b.Kind == "heading" && theme != nil && theme.Light.Page.HeadingWeight > 0 {
 				styles = append(styles, fmt.Sprintf("font-weight:%d", theme.Light.Page.HeadingWeight))
 			}
-			attrs := ""
+			var attrParts []string
+			if b.Background != "" && document.AllowsBlockBackground(b.Kind) && cellFillHex[b.Background] != "" {
+				if theme != nil {
+					attrParts = append(attrParts, `class="arcmd-bg arcmd-bg-`+b.Background+`"`)
+				} else if hex := cellFillHex[b.Background]; hex != "" {
+					styles = append(styles, "background-color:"+hex)
+				}
+				attrParts = append(attrParts, `data-bg="`+b.Background+`"`)
+			}
 			if len(styles) > 0 {
-				attrs = ` style="` + strings.Join(styles, ";") + `"`
+				attrParts = append(attrParts, `style="`+strings.Join(styles, ";")+`"`)
+			}
+			attrs := ""
+			if len(attrParts) > 0 {
+				attrs = " " + strings.Join(attrParts, " ")
+			}
+			if b.Kind == "paragraph" && body == "" {
+				body = "<br>"
 			}
 			out.WriteString("<" + tag + attrs + ">" + body + "</" + tag + ">")
 		}
@@ -292,12 +479,15 @@ func isHTMLList(b *document.Block) bool {
 var htmlLexerPage = Page{
 	CodeText: ui.RGB(0, 0, 0),
 	Tokens: CodeTokens{
-		Comment:  ui.RGB(1, 0, 0),
-		Keyword:  ui.RGB(2, 0, 0),
-		String:   ui.RGB(3, 0, 0),
-		Number:   ui.RGB(4, 0, 0),
-		Type:     ui.RGB(5, 0, 0),
-		Function: ui.RGB(6, 0, 0),
+		Comment:   ui.RGB(1, 0, 0),
+		Keyword:   ui.RGB(2, 0, 0),
+		String:    ui.RGB(3, 0, 0),
+		Number:    ui.RGB(4, 0, 0),
+		Type:      ui.RGB(5, 0, 0),
+		Function:  ui.RGB(6, 0, 0),
+		Constant:  ui.RGB(7, 0, 0),
+		Decorator: ui.RGB(8, 0, 0),
+		Operator:  ui.RGB(9, 0, 0),
 	},
 }
 
@@ -331,8 +521,41 @@ func htmlTokenClass(c ui.Color) string {
 		return "arcmd-tok-type"
 	case htmlLexerPage.Tokens.Function:
 		return "arcmd-tok-function"
+	case htmlLexerPage.Tokens.Constant:
+		return "arcmd-tok-const"
+	case htmlLexerPage.Tokens.Decorator:
+		return "arcmd-tok-deco"
+	case htmlLexerPage.Tokens.Operator:
+		return "arcmd-tok-op"
 	}
 	return ""
+}
+
+func blockBgAttrString(bg string, theme *HTMLTheme) string {
+	if bg == "" || cellFillHex[bg] == "" {
+		return ""
+	}
+	var parts []string
+	if theme != nil {
+		parts = append(parts, `class="arcmd-bg arcmd-bg-`+bg+`"`)
+	} else if hex := cellFillHex[bg]; hex != "" {
+		parts = append(parts, `style="background-color:`+hex+`"`)
+	}
+	parts = append(parts, `data-bg="`+bg+`"`)
+	return " " + strings.Join(parts, " ")
+}
+
+// BlockBackgroundCSS writes the CSS rules that color .arcmd-bg-<name> elements
+// emitted by ExportHTMLPage, using the paper theme's CellFills palette so
+// exported pages follow the reader's light or dark system appearance.
+func BlockBackgroundCSS(fills map[string]ui.Color) string {
+	var b strings.Builder
+	for _, name := range document.TextHighlights {
+		if c, ok := fills[name]; ok && c.A > 0 {
+			fmt.Fprintf(&b, ".arcmd-bg-%s { background-color: %s; }\n", name, cssColor(c))
+		}
+	}
+	return b.String()
 }
 
 // CodeTokenCSS writes the rules that color the token classes htmlCode emits,
@@ -349,9 +572,15 @@ func CodeTokenCSS(tokens CodeTokens) string {
 		{"number", tokens.Number},
 		{"type", tokens.Type},
 		{"function", tokens.Function},
+		{"const", tokOr(tokens.Constant, tokens.Number)},
+		{"deco", tokOr(tokens.Decorator, tokens.Keyword)},
+		{"op", tokens.Operator},
 	}
 	var b strings.Builder
 	for _, c := range classes {
+		if c.color == (ui.Color{}) {
+			continue
+		}
 		fmt.Fprintf(&b, "pre code .arcmd-tok-%s { color: %s; }\n", c.name, cssColor(c.color))
 	}
 	return b.String()
