@@ -98,6 +98,8 @@ func (a *App) ctlWhiteboardWrite(raw []byte) (any, error) {
 		if embedDocRel != "" {
 			if attachDir != "" {
 				boardRel = path.Join(attachDir, stem+vault.ExtWhiteboard)
+			} else if perDocAssets(sp) {
+				boardRel = path.Join(vault.DocAssetsRel(embedDocRel), stem+vault.ExtWhiteboard)
 			} else {
 				docDir := cleanRelDir(path.Dir(embedDocRel))
 				boardRel = path.Join(docDir, assetsDir, stem+vault.ExtWhiteboard)

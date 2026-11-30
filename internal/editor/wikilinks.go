@@ -20,14 +20,21 @@ type WikiItem struct {
 // offset of its "[[", typed what follows up to the caret, and dismissed the
 // start Escape closed it at.
 type wikiState struct {
-	open      bool
-	start     int
-	typed     string
-	index     int
-	dismissed int
-	items     []WikiItem
-	reveal    bool
-	scroll    ui.ScrollState
+	open          bool
+	start         int
+	typed         string
+	index         int
+	dismissed     int
+	items         []WikiItem
+	reveal        bool
+	scroll        ui.ScrollState
+	embed         bool
+	heading       bool
+	replace       int
+	target        string
+	raw           string
+	dismissedRaw  string
+	dismissSticky bool
 }
 
 // wikiSpans splits a run's span where it holds [[links]] and #tags, which
@@ -182,11 +189,11 @@ func (e *Editor) tagAtPoint(x, y float32) string {
 
 // watchWiki opens the completion list while a [[link]] is typed before a
 // collapsed caret.
-func (e *Editor) watchWiki(suggest func(string) []WikiItem) {
+func (e *Editor) watchWiki(suggest func(string) []WikiItem, suggestHeadings func(target, typed string) []WikiItem) {
 	w := &e.wiki
 	wasOpen := w.open
 	w.open = false
-	if suggest == nil || !e.focused || e.Anchor != e.Caret || e.mark != nil || e.slashOpen {
+	if (suggest == nil && suggestHeadings == nil) || !e.focused || e.Anchor != e.Caret || e.mark != nil || e.slashOpen {
 		return
 	}
 	leaf := e.Engine.LeafAt(e.Caret)
@@ -195,17 +202,34 @@ func (e *Editor) watchWiki(suggest func(string) []WikiItem) {
 	}
 	text := leaf.Block.Text()
 	before := text[:document.ByteOffset(text, e.Caret-leaf.Start)]
-	at, typed, ok := wiki.Open(before)
+	at, typed, embed, ok := wiki.Open(before)
 	if !ok {
 		return
 	}
 	start := leaf.Start + document.Len(before[:at])
-	if start == w.dismissed {
+	raw := typed
+	if start == w.dismissed && (w.dismissSticky || raw == w.dismissedRaw) {
 		return
 	}
-	if typed != w.typed || start != w.start || w.items == nil {
-		w.items = suggest(typed)
-		if t := strings.TrimSpace(typed); t != "" {
+	heading := false
+	target := ""
+	replace := start + 2
+	if embed {
+		if name, rest, has := strings.Cut(typed, "#"); has {
+			target, typed = strings.TrimSpace(name), strings.TrimSpace(rest)
+			heading = true
+			replace = start + 2 + document.Len(name) + 1
+		}
+	}
+	if typed != w.typed || start != w.start || w.items == nil || heading != w.heading || embed != w.embed {
+		w.items = nil
+		switch {
+		case heading && suggestHeadings != nil:
+			w.items = suggestHeadings(target, typed)
+		case !heading && suggest != nil:
+			w.items = suggest(typed)
+		}
+		if t := strings.TrimSpace(typed); t != "" && !heading && !embed && suggest != nil {
 			exact := false
 			for _, it := range w.items {
 				exact = exact || wiki.Same(it.Name, t)
@@ -218,6 +242,7 @@ func (e *Editor) watchWiki(suggest func(string) []WikiItem) {
 		w.reveal = true
 		w.scroll = ui.ScrollState{}
 	}
+	w.embed, w.heading, w.replace, w.target, w.raw = embed, heading, replace, target, raw
 	w.start, w.typed, w.open = start, typed, len(w.items) > 0
 	if w.open && !wasOpen {
 		w.reveal = true
@@ -229,17 +254,34 @@ func (e *Editor) watchWiki(suggest func(string) []WikiItem) {
 // completeWiki finishes the link being typed with the item's name.
 func (e *Editor) completeWiki(it WikiItem) {
 	w := &e.wiki
-	from := w.start + 2
-	text := e.Engine.LeafAt(e.Caret).Block.Text()
+	from := w.replace
 	leaf := e.Engine.LeafAt(e.Caret)
+	text := leaf.Block.Text()
 	after := text[document.ByteOffset(text, e.Caret-leaf.Start):]
 	end, insert := e.Caret, it.Name+"]]"
-	if strings.HasPrefix(after, "]]") {
+	keepInside := false
+	if w.embed && strings.HasPrefix(after, "]]") {
+		// Keep the caret inside the auto-paired brackets so typing "#"
+		// continues the embed.
+		insert = it.Name
+	} else if w.embed && !w.heading {
+		// When auto-pairing is off, close the brackets and place the caret
+		// before "]]" so typing "#" opens heading suggestions immediately.
+		keepInside = true
+	} else if strings.HasPrefix(after, "]]") {
 		end += 2
 	}
 	e.ReplaceText(&ui.TextInputRange{Start: from, End: end}, insert)
+	if keepInside {
+		pos := from + document.Len(it.Name)
+		e.SetSelection(pos, pos)
+	}
 	w.open, w.items, w.typed = false, nil, ""
-	w.dismissed = w.start
+	w.dismissed, w.dismissedRaw = w.start, it.Name
+	w.dismissSticky = false
+	if w.heading {
+		w.dismissedRaw = w.target + "#" + it.Name
+	}
 }
 
 // wikiKeys moves through the completion list: the arrows step, Enter and
@@ -251,7 +293,8 @@ func (e *Editor) wikiKeys(ev ui.InputEvent) bool {
 	}
 	switch ev.Key {
 	case ui.KeyEscape:
-		w.open, w.dismissed = false, w.start
+		w.open, w.dismissed, w.dismissedRaw = false, w.start, w.raw
+		w.dismissSticky = true
 	case ui.KeyDown:
 		if len(w.items) == 0 {
 			return false
@@ -275,50 +318,64 @@ func (e *Editor) wikiKeys(ev ui.InputEvent) bool {
 	return true
 }
 
-type wikiPillMatch struct{ ed *Editor }
-
 // wikiMenu is the completion list under the caret.
 func (e *Editor) wikiMenu(c *ui.Context, surface ui.Element) {
 	w := &e.wiki
 	if !w.open || !e.focused {
 		return
 	}
-	t := c.Theme()
 	bounds := e.surfaceBounds(surface)
 	caret, _, _ := e.BoundsForRange(e.Selection().Range)
 	windowW, windowH := c.Size()
 	const width, rowH = 280, 36
-	height := float32(min(len(w.items), 8))*rowH + 40
+	height := float32(min(len(w.items), 8))*(rowH+2) + 44
 	anchor := ui.Rect{X: bounds.X + caret.X, Y: bounds.Y + caret.Y, W: caret.W, H: caret.H}
 	x, y, maxH := placeMenu(anchor, width, height, 4, windowW, windowH)
+	title, label := i18n.T("链接到文档"), func(it WikiItem) string { return i18n.T("链接到 ") + it.Name }
+	if w.embed {
+		title, label = i18n.T("嵌入文档"), func(it WikiItem) string { return i18n.T("嵌入 ") + it.Name }
+	}
+	if w.heading {
+		title, label = i18n.T("选择标题"), func(it WikiItem) string { return i18n.T("嵌入标题 ") + it.Name }
+	}
 	ui.Overlay(c, func() {
-		menu := ui.Column(c.Key("wiki-menu")).Absolute().Left(x).Top(y).Width(width).Padding(1)
-		e.popover(c, menu).Children(func() {
-			ui.Text(c, i18n.T("链接到文档")).FontSize(12).TextColor(e.page.Caption).Padding(8, 12, 2, 12).AlignSelf(ui.Start)
-			ui.Scroll(c.Key("wiki-scroll")).MaxHeight(min(8*rowH+10, max(rowH, maxH-30))).TrackScroll(&w.scroll).Children(func() {
+		menu := ui.Column(c.Key("wiki-menu")).Absolute().Left(x).Top(y).Width(width)
+		panel, pal := e.glassPopover(c, menu)
+		panel.Children(func() {
+			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(pal.muted).Padding(8, 12, 5, 12).AlignSelf(ui.Start)
+			ui.Box(c).Height(1).Margin(0, 6).Background(pal.sep).Shrink(0)
+			ui.Scroll(c.Key("wiki-scroll")).MaxHeight(min(8*(rowH+2)+10, max(rowH, maxH-34))).TrackScroll(&w.scroll).Children(func() {
 				topAnchor := ui.Box(c.Key("wiki-top")).Height(0)
 				var selectedEl ui.Element
 				var hasSelected bool
-				ui.Column(c).Padding(4, 6, 6, 6).Children(func() {
+				ui.Column(c).Padding(4, 6, 6, 6).Gap(2).Children(func() {
 					for i, it := range w.items {
 						selected := i == w.index
-						row := ui.ButtonBase(c.Key("wiki-row:" + it.Name + it.Hint)).Height(rowH).PaddingX(8).Gap(8).Radius(4).
-							KeepFocus().Label(i18n.T("链接到 ") + it.Name).Cursor(ui.CursorPointer).AlignItems(ui.Center)
-						if !selected && row.Hovered() {
-							row.Background(e.page.Hover)
+						isNew := it.Hint == i18n.T("新建文档")
+						row := ui.ButtonBase(c.Key("wiki-row:"+it.Name+it.Hint)).Height(rowH).Padding(0, 10).Gap(9).Radius(contextRowRadius).
+							KeepFocus().Label(label(it)).Cursor(ui.CursorPointer).AlignItems(ui.Center)
+						fg, ic, mut := pal.text, pal.muted, pal.muted
+						if isNew {
+							ic = pal.accent
+						}
+						if selected {
+							row.Background(pal.accent)
+							fg, ic, mut = pal.onAccent, pal.onAccent, pal.onAccentMuted
+						} else if row.Hovered() {
+							row.Background(pal.hoverBg)
+							if !isNew {
+								ic = pal.icon
+							}
 						}
 						row.Children(func() {
-							if selected {
-								slidingPill(c, wikiPillMatch{e}, e.page.Hover, 4)
-							}
 							icon := iconLink
-							if it.Hint == i18n.T("新建文档") {
+							if isNew {
 								icon = iconPlus
 							}
-							ui.Icon(c, icon).FontSize(15).TextColor(e.page.Caption)
-							ui.Text(c, it.Name).FontSize(14).TextColor(t.Text).SingleLine().Grow(1).MinWidth(0)
+							ui.Icon(c, icon).FontSize(15).TextColor(ic).Shrink(0)
+							ui.Text(c, it.Name).FontSize(13).TextColor(fg).SingleLine().Grow(1).MinWidth(0)
 							if it.Hint != "" {
-								ui.Text(c, it.Hint).FontSize(12).TextColor(e.page.Caption).SingleLine().Shrink(1).MinWidth(0)
+								ui.Text(c, it.Hint).FontSize(11.5).TextColor(mut).SingleLine().Shrink(1).MinWidth(0)
 							}
 						})
 						if selected {

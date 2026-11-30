@@ -42,37 +42,7 @@ func CopyTo(from, rel, to, dir string) (string, error) {
 	}
 	base := path.Base(rel)
 	if fi.IsDir() {
-		if sameOrInsideDir(src, dstParent) {
-			return "", errors.New("vault: a folder can't copy into itself")
-		}
-		walkSrc := src
-		if eval, evalErr := filepath.EvalSymlinks(src); evalErr == nil {
-			walkSrc = eval
-		}
-		for i := 1; i < 1000; i++ {
-			name := base
-			if i > 1 {
-				name = fmt.Sprintf("%s %d", base, i)
-			}
-			dest := path.Join(dir, name)
-			dst, err := Resolve(to, dest)
-			if err != nil {
-				return "", err
-			}
-			err = os.Mkdir(dst, 0o755)
-			if errors.Is(err, fs.ErrExist) {
-				continue
-			}
-			if err != nil {
-				return "", err
-			}
-			if err := copyFolderContents(walkSrc, dst); err != nil {
-				_ = os.RemoveAll(dst) // only what this call created
-				return "", err
-			}
-			return dest, nil
-		}
-		return "", errors.New("vault: too many folders with that name")
+		return copyDirUnique(src, dstParent, to, dir, base)
 	}
 
 	return copyFileUnique(src, to, dir, base)
@@ -93,6 +63,68 @@ func ImportFile(src, root, dir string) (string, error) {
 		return "", err
 	}
 	return copyFileUnique(src, root, dir, filepath.Base(src))
+}
+
+// ImportFolder copies an external directory at src into the folder dir
+// ("" for the root) of the vault at root, choosing an unused numbered name
+// when the name is taken, and returns its vault-relative path. Symbolic links,
+// hidden entries, non-regular files and dependency folders (node_modules) are
+// left out. A folder cannot be imported into itself or one of its subfolders.
+func ImportFolder(src, root, dir string) (string, error) {
+	fi, err := os.Stat(src)
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() {
+		return "", fmt.Errorf("vault: %s is not a folder", filepath.Base(src))
+	}
+	clean := filepath.Clean(src)
+	base := filepath.Base(clean)
+	if base == "" || base == "." || base == ".." || base == "/" || base == string(filepath.Separator) || base == filepath.VolumeName(clean) {
+		return "", fmt.Errorf("vault: invalid folder %q", src)
+	}
+	if skipDir(base) || base == "assets" {
+		return "", fmt.Errorf("vault: cannot import folder %q", base)
+	}
+	dstParent, err := resolveTargetDir(root, dir)
+	if err != nil {
+		return "", err
+	}
+	return copyDirUnique(clean, dstParent, root, dir, base)
+}
+
+func copyDirUnique(src, dstParent, to, dir, base string) (string, error) {
+	if sameOrInsideDir(src, dstParent) {
+		return "", errors.New("vault: a folder can't copy into itself")
+	}
+	walkSrc := src
+	if eval, evalErr := filepath.EvalSymlinks(src); evalErr == nil {
+		walkSrc = eval
+	}
+	for i := 1; i < 1000; i++ {
+		name := base
+		if i > 1 {
+			name = fmt.Sprintf("%s %d", base, i)
+		}
+		dest := path.Join(dir, name)
+		dst, err := Resolve(to, dest)
+		if err != nil {
+			return "", err
+		}
+		err = os.Mkdir(dst, 0o755)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if err := copyFolderContents(walkSrc, dst); err != nil {
+			_ = os.RemoveAll(dst) // only what this call created
+			return "", err
+		}
+		return dest, nil
+	}
+	return "", errors.New("vault: too many folders with that name")
 }
 
 func resolveTargetDir(root, dir string) (string, error) {
@@ -201,6 +233,9 @@ func walkCopy(src, dst string, skipHidden bool) error {
 		out := filepath.Join(dst, rel)
 		if d.IsDir() {
 			return os.MkdirAll(out, 0o755)
+		}
+		if !d.Type().IsRegular() {
+			return nil
 		}
 		return copyFileExclusive(p, out)
 	})

@@ -614,7 +614,7 @@ func (a *App) trashDatabaseBackingPath(sp *space.Space, rel string) bool {
 	}
 	kept, ok := a.keepDeleted(sp.ID, sp.Name, sp.Root, rel)
 	a.releasePDFHandles(sp, rel)
-	if err := a.trashItem(p); err != nil {
+	if err := a.trashDocOrItem(sp, rel, p); err != nil {
 		a.reopenResidentPDFs(sp, rel)
 		if ok {
 			a.bin.Forget(kept)

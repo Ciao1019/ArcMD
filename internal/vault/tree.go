@@ -108,7 +108,7 @@ func readBranch(root, dir, rel string, anc *treeAncestors) ([]*Node, error) {
 		}
 		switch {
 		case isDir:
-			if skipDir(name) || name == "assets" {
+			if skipDir(name) || IsAssetsDirName(name) {
 				continue
 			}
 			childDir := filepath.Join(dir, name)

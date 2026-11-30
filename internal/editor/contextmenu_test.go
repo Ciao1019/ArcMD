@@ -646,3 +646,308 @@ func TestFrontmatterInlineEditorGlassMenuAndSubmenuReduceMotionFlip(t *testing.T
 	}
 	wg.Wait()
 }
+
+func TestSelectionBarDropdownMenusStayOpenAndRestoreFocus(t *testing.T) {
+	e := New("asdfasdf\n\nasdfa")
+	extQuery := ""
+	tt := ui.NewTester(func(c *ui.Context) {
+		w, _ := c.Size()
+		ui.TextInput(c.Key("ext-input"), &extQuery).Absolute().Left(8).Top(8).Width(120).Label("外部输入框")
+		View(c, e, Options{Width: w, Theme: c.Theme()})
+	}, 960, 680)
+	focus(e, tt)
+
+	leaves := e.Doc.Leaves()
+	if len(leaves) < 2 {
+		t.Fatalf("expected 2 leaves, got %d", len(leaves))
+	}
+	start := leaves[1].Start + 2
+	end := leaves[1].End
+	e.SetSelection(start, end)
+	tt.Frame()
+
+	if _, ok := tt.Access("转换为"); !ok {
+		t.Fatal("expected selection bar 转换为 button to be visible")
+	}
+	if _, ok := tt.Access("对齐方式"); !ok {
+		t.Fatal("expected selection bar 对齐方式 button to be visible")
+	}
+
+	// 1. Clicking 转换为 keeps the dropdown open across frames and applies block type.
+	if err := tt.Click("转换为"); err != nil {
+		t.Fatalf("click 转换为: %v", err)
+	}
+	tt.Frame()
+	tt.Advance(150 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("二级标题") {
+		t.Fatalf("转换为 dropdown flashed closed after click; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("二级标题"); err != nil {
+		t.Fatalf("choose 二级标题: %v", err)
+	}
+	tt.Frame()
+	if b := e.Doc.Blocks[len(e.Doc.Blocks)-1]; b.Kind != "heading" || b.Level != 2 {
+		t.Fatalf("expected heading level 2, got kind=%q level=%d", b.Kind, b.Level)
+	}
+	if !e.Focused() {
+		t.Fatal("expected editor surface to regain focus after choosing from 转换为")
+	}
+
+	// 2. Clicking 对齐方式 keeps the dropdown open across frames and applies alignment.
+	if err := tt.Click("对齐方式"); err != nil {
+		t.Fatalf("click 对齐方式: %v", err)
+	}
+	tt.Frame()
+	tt.Advance(150 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("居中对齐") {
+		t.Fatalf("对齐方式 dropdown flashed closed after click; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("居中对齐"); err != nil {
+		t.Fatalf("choose 居中对齐: %v", err)
+	}
+	tt.Frame()
+	if b := e.Doc.Blocks[len(e.Doc.Blocks)-1]; b.Align != "center" {
+		t.Fatalf("expected align=center, got %q", b.Align)
+	}
+	if !e.Focused() {
+		t.Fatal("expected editor surface to regain focus after choosing from 对齐方式")
+	}
+
+	// 3. Switching directly from 转换为 to 对齐方式, then dismissing with Escape.
+	if err := tt.Click("转换为"); err != nil {
+		t.Fatalf("reopen 转换为: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("二级标题") {
+		t.Fatal("expected 转换为 menu open")
+	}
+	if err := tt.Click("对齐方式"); err != nil {
+		t.Fatalf("switch to 对齐方式: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("右对齐") {
+		t.Fatalf("expected 对齐方式 menu open after direct switch; texts=%q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tt.HasText("右对齐") {
+		t.Fatal("expected Escape to close 对齐方式 menu")
+	}
+	if !e.Focused() {
+		t.Fatal("expected editor surface to regain focus after Escape")
+	}
+	if _, ok := tt.Access("转换为"); !ok {
+		t.Fatal("expected selection bar to stay visible after Escape closes dropdown")
+	}
+
+	// 4. Toggling closed by clicking 转换为 again keeps selection bar and restores focus.
+	if err := tt.Click("转换为"); err != nil {
+		t.Fatalf("open 转换为 to toggle: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("二级标题") {
+		t.Fatal("expected 转换为 menu open before toggle close")
+	}
+	if err := tt.Click("转换为"); err != nil {
+		t.Fatalf("click 转换为 again to close: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("二级标题") {
+		t.Fatal("expected second click on 转换为 to close menu")
+	}
+	if !e.Focused() {
+		t.Fatal("expected editor surface to regain focus after toggling 转换为 closed")
+	}
+
+	// 5. Clicking another selection-bar button (加粗) while 转换为 is open closes menu and formats text.
+	if err := tt.Click("转换为"); err != nil {
+		t.Fatalf("open 转换为 before clicking 加粗: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("加粗"); err != nil {
+		t.Fatalf("click 加粗 while 转换为 open: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("二级标题") {
+		t.Fatal("expected 转换为 menu to close when clicking 加粗")
+	}
+	lastBlock := e.Doc.Blocks[len(e.Doc.Blocks)-1]
+	hasBold := false
+	for _, run := range lastBlock.Runs {
+		if run.Style.Bold {
+			hasBold = true
+			break
+		}
+	}
+	if !hasBold {
+		t.Fatalf("expected selected run to become bold, got runs=%+v", lastBlock.Runs)
+	}
+	if !e.Focused() {
+		t.Fatal("expected editor surface to remain focused after clicking 加粗")
+	}
+
+	// 6. Clicking an external input while 对齐方式 is open closes the menu without stealing focus back.
+	if err := tt.Click("对齐方式"); err != nil {
+		t.Fatalf("open 对齐方式 before external click: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("外部输入框"); err != nil {
+		t.Fatalf("click 外部输入框: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("居中对齐") {
+		t.Fatal("expected 对齐方式 menu to close when clicking external input")
+	}
+	if e.Focused() {
+		t.Fatal("expected editor surface not to steal focus from external input")
+	}
+
+	// 7. SetReadOnly(true) while 转换为 is open clears dropdown state immediately.
+	focus(e, tt)
+	e.SetSelection(start, end)
+	tt.Frame()
+	if err := tt.Click("转换为"); err != nil {
+		t.Fatalf("open 转换为 before SetReadOnly: %v", err)
+	}
+	tt.Frame()
+	if !e.selTurnOpen {
+		t.Fatal("expected selTurnOpen to be true")
+	}
+	e.SetReadOnly(true)
+	tt.Frame()
+	if e.selTurnOpen || tt.HasText("二级标题") {
+		t.Fatal("SetReadOnly(true) did not close selection-bar dropdown")
+	}
+}
+
+func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
+	// Checks that a rendered selected accent capsule contains both strong accent
+	// background pixels and bright contrasting glyph pixels (guarding against any
+	// overlay pill covering white text/icons).
+	assertAccentCapsuleLegible := func(t *testing.T, tt *ui.Tester, label string) {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing %q", label)
+		}
+		img := tt.Image()
+		b := img.Bounds()
+		x0 := max(b.Min.X, int(r.X)+2)
+		y0 := max(b.Min.Y, int(r.Y)+2)
+		x1 := min(b.Max.X, int(r.X+r.W)-2)
+		y1 := min(b.Max.Y, int(r.Y+r.H)-2)
+		var accentPx, brightPx int
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				cr, cg, cb, _ := img.At(x, y).RGBA()
+				r8, g8, b8 := cr>>8, cg>>8, cb>>8
+				if b8 > 180 && b8 > r8+60 {
+					accentPx++
+				}
+				if r8 > 220 && g8 > 220 && b8 > 220 {
+					brightPx++
+				}
+			}
+		}
+		if accentPx < 40 || brightPx < 12 {
+			t.Fatalf("%q selected capsule legibility check failed in %+v: accentPx=%d brightPx=%d", label, r, accentPx, brightPx)
+		}
+	}
+
+	for _, dark := range []bool{false, true} {
+		name := "light"
+		if dark {
+			name = "dark"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := New("First paragraph\n\nSecond paragraph")
+			tt := ui.NewTester(func(c *ui.Context) {
+				w, _ := c.Size()
+				View(c, e, Options{
+					Width:  w,
+					Theme:  c.Theme(),
+					Attach: func() {},
+					WikiSuggest: func(string) []WikiItem {
+						return []WikiItem{
+							{Name: "Project Plan", Hint: "Work"},
+							{Name: "Roadmap", Hint: "Work"},
+						}
+					},
+					EmojiSuggest: func(string) []EmojiItem {
+						return []EmojiItem{{Emoji: "✨", Name: "sparkles"}}
+					},
+				})
+			}, 900, 680)
+			if dark {
+				tt.SetDark(true)
+			}
+			tt.Frame()
+			focus(e, tt)
+
+			// 1. Slash menu: selected grid cell & selected common row both show accent capsule + legible white glyphs.
+			e.SetSelection(e.Len(), e.Len())
+			tt.Key(0, ui.KeyEnter)
+			tt.Type("/")
+			tt.Advance(150 * time.Millisecond)
+			tt.Key(0, ui.KeyRight)
+			tt.Frame()
+			assertAccentCapsuleLegible(t, tt, "二级标题")
+			entries := e.slashEntries()
+			for e.slashIndex < len(entries)-1 && entries[e.slashIndex].item.name != "表格" {
+				tt.Key(0, ui.KeyDown)
+			}
+			tt.Frame()
+			if entries[e.slashIndex].item.name != "表格" {
+				t.Fatalf("failed to navigate to 表格, stopped at %q", entries[e.slashIndex].item.name)
+			}
+			assertAccentCapsuleLegible(t, tt, "表格")
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			if e.slashOpen || e.Doc.Blocks[len(e.Doc.Blocks)-1].Kind != "table" {
+				t.Fatalf("slash Enter did not insert table: open=%v kind=%q", e.slashOpen, e.Doc.Blocks[len(e.Doc.Blocks)-1].Kind)
+			}
+
+			// 2. Wiki completion menu: selected row shows accent capsule + legible white text.
+			e.SetSelection(0, 0)
+			tt.Key(0, ui.KeyEnter)
+			tt.Key(0, ui.KeyUp)
+			tt.Type("[[")
+			tt.Advance(150 * time.Millisecond)
+			assertAccentCapsuleLegible(t, tt, "链接到 Project Plan")
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			if e.wiki.open || !strings.Contains(e.Text(), "[[Project Plan]]") {
+				t.Fatalf("wiki completion failed: open=%v text=%q", e.wiki.open, e.Text())
+			}
+
+			// 3. Mention/emoji completion menu: selected row shows accent capsule + legible white text.
+			tt.Type(" :sp")
+			tt.Advance(150 * time.Millisecond)
+			assertAccentCapsuleLegible(t, tt, ":sparkles:")
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			if e.complete.open || !strings.Contains(e.Text(), "✨") {
+				t.Fatalf("emoji completion failed: open=%v text=%q", e.complete.open, e.Text())
+			}
+
+			// 4. Block menu: active submenu trigger shows accent capsule + legible white label,
+			// and clicking alignment in the side submenu updates block alignment.
+			e.Scroll.Y = 0
+			tt.Frame()
+			firstID := e.Doc.Blocks[0].ID
+			e.OpenBlockMenu(firstID, "indent")
+			tt.Frame()
+			tt.Advance(150 * time.Millisecond)
+			assertAccentCapsuleLegible(t, tt, "缩进和对齐")
+			if err := tt.Click("居中对齐"); err != nil {
+				t.Fatalf("click 居中对齐 in glass block side menu: %v", err)
+			}
+			tt.Frame()
+			if e.menuOpen || e.Doc.Blocks[0].Align != "center" {
+				t.Fatalf("block side menu align failed: open=%v align=%q", e.menuOpen, e.Doc.Blocks[0].Align)
+			}
+		})
+	}
+}

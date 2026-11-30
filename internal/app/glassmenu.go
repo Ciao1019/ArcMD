@@ -27,6 +27,10 @@ func menuItem(m *ui.Menu, icon *ui.SVG, label string) *ui.MenuItem {
 	return editor.GlassMenuItem(m, icon, label)
 }
 
+func menuCheckItem(m *ui.Menu, icon *ui.SVG, label string, checked bool) *ui.MenuItem {
+	return editor.GlassCheckMenuItem(m, icon, label, checked)
+}
+
 func menuDangerItem(m *ui.Menu, icon *ui.SVG, label string) *ui.MenuItem {
 	return editor.GlassDangerMenuItem(m, icon, label)
 }

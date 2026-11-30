@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/history"
 	"github.com/Ciao1019/ArcMD/internal/space"
@@ -432,7 +433,7 @@ func TestPaletteHasAttachmentCommands(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyK)
 	a.palette.query = "附件"
 	tt.Frame()
-	if !a.palette.open || !tt.HasText("选择附件目录…") || !tt.HasText("恢复默认附件目录") {
+	if !a.palette.open || !tt.HasText("选择附件目录…") || !tt.HasText("使用文档同名的 .assets 附件目录") || !tt.HasText("恢复默认附件目录") {
 		t.Fatalf("command bar misses the attachment commands: %v", tt.Texts())
 	}
 }
@@ -480,5 +481,135 @@ func TestMissingImageResolutionRefreshes(t *testing.T) {
 	a.filesChanged(sp.ID, []mygo.FileEvent{{Op: mygo.FileCreate, Path: "附件/ghost.png"}})
 	if res := a.imageResourceFor(a.doc, "附件/ghost.png"); res.Bitmap == nil {
 		t.Fatal("the cached miss survived the file change")
+	}
+}
+
+func TestPerDocumentAssetsLifecycle(t *testing.T) {
+	a, tt := dropApp(t)
+	settle(tt)
+	sp := a.state.ActiveSpace()
+
+	// 1. Choose "文档同名的 .assets" from the Space menu and verify persistence.
+	if err := tt.RightClick(sp.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("附件目录", "文档同名的 .assets"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !sp.PerDocAssets || sp.AttachmentsDir != "" {
+		t.Fatalf("menu did not enable PerDocAssets: %+v", sp)
+	}
+	if saved, err := a.store.Load(); err != nil || !saved.Get(sp.ID).PerDocAssets {
+		t.Fatalf("PerDocAssets was not persisted: %+v, %v", saved, err)
+	}
+
+	// 2. Insert image into a newly created untitled document, then let title auto-rename it.
+	a.newDoc("")
+	tt.Frame()
+	if a.doc == nil || a.doc.rel != "未命名.md" {
+		t.Fatalf("expected 未命名.md, got %+v", a.doc)
+	}
+	img, data := pngFile(t, "diagram.png")
+	a.insertImages([]string{img}, -1)
+	if !a.flush() {
+		t.Fatal("flush after image insert failed")
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "未命名.assets", "diagram.png")); err != nil {
+		t.Fatalf("expected 未命名.assets/diagram.png: %v", err)
+	}
+	if vault.Find(a.tree, "未命名.assets") != nil {
+		t.Fatal("sidebar tree exposed 未命名.assets folder")
+	}
+
+	// Type H1 title so followTitle renames 未命名.md -> Issue #108 方案.md.
+	a.doc.ed.SetSelection(0, 0)
+	a.doc.ed.RequestFocus = true
+	tt.Frame()
+	tt.Type("Issue #108 方案")
+	saveSettle(tt)
+	if a.doc.rel != "Issue #108 方案.md" {
+		t.Fatalf("unexpected doc rel after title sync: %q", a.doc.rel)
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "未命名.assets")); !os.IsNotExist(err) {
+		t.Fatalf("old 未命名.assets remained: %v", err)
+	}
+	stored, err := os.ReadFile(filepath.Join(sp.Root, "Issue #108 方案.assets", "diagram.png"))
+	if err != nil || string(stored) != string(data) {
+		t.Fatalf("renamed .assets missing diagram.png: %v", err)
+	}
+	expectedURL := "Issue%20%23108%20方案.assets/diagram.png"
+	if got := blockList(a); !slices.Contains(got, "image:"+expectedURL) {
+		t.Fatalf("blocks after title rename = %q, want image:%s", got, expectedURL)
+	}
+	if a.doc.loadImage(expectedURL) == nil {
+		t.Fatalf("image failed to resolve at %q", expectedURL)
+	}
+
+	// 3. Inline rename Issue #108 方案.md -> 架构总结.md updates .assets, disk text, and history.
+	_ = history.Record(sp.Root, a.doc.rel, a.doc.diskText, time.Now(), true)
+	a.startRename("Issue #108 方案.md")
+	a.newName = "架构总结"
+	a.commitRename()
+	if a.doc.rel != "架构总结.md" {
+		t.Fatalf("after commitRename: %q", a.doc.rel)
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "架构总结.assets", "diagram.png")); err != nil {
+		t.Fatalf("expected 架构总结.assets/diagram.png: %v", err)
+	}
+	diskMD, err := vault.Read(sp.Root, "架构总结.md")
+	if err != nil || !strings.Contains(diskMD, "架构总结.assets/diagram.png") {
+		t.Fatalf("disk markdown not updated on rename: %q, %v", diskMD, err)
+	}
+
+	// 4. Duplicate in the same folder creates an independent <copy>.assets directory.
+	dupRel, err := a.copyWithResources(sp, "架构总结.md", sp, "")
+	if err != nil || dupRel != "架构总结 2.md" {
+		t.Fatalf("copyWithResources = %q, %v", dupRel, err)
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "架构总结 2.assets", "diagram.png")); err != nil {
+		t.Fatalf("duplicate missing 架构总结 2.assets/diagram.png: %v", err)
+	}
+	dupMD, err := vault.Read(sp.Root, "架构总结 2.md")
+	if err != nil || !strings.Contains(dupMD, "架构总结%202.assets/diagram.png") {
+		t.Fatalf("duplicate markdown = %q, %v", dupMD, err)
+	}
+
+	// 5. Move 架构总结.md into subfolder Archive moves 架构总结.assets along with it.
+	if _, err := vault.Mkdir(sp.Root, "", "Archive"); err != nil {
+		t.Fatal(err)
+	}
+	a.moveInto("架构总结.md", "Archive")
+	if _, err := os.Stat(filepath.Join(sp.Root, "架构总结.assets")); !os.IsNotExist(err) {
+		t.Fatalf("old root 架构总结.assets remained after move: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "Archive", "架构总结.assets", "diagram.png")); err != nil {
+		t.Fatalf("moved Archive/架构总结.assets/diagram.png missing: %v", err)
+	}
+
+	// 6. Trashing Archive/架构总结.md trashes its .assets too; restoring when name is taken re-numbers both.
+	var trashedPaths []string
+	a.trashFile = func(p string) error {
+		trashedPaths = append(trashedPaths, p)
+		return os.RemoveAll(p)
+	}
+	a.trash("Archive/架构总结.md")
+	if len(trashedPaths) != 2 {
+		t.Fatalf("expected both doc and .assets to be trashed, got %v", trashedPaths)
+	}
+	if err := vault.Write(sp.Root, "Archive/架构总结.md", "# Placeholder\n"); err != nil {
+		t.Fatal(err)
+	}
+	items, err := a.bin.List(time.Now())
+	if err != nil || len(items) == 0 {
+		t.Fatalf("trashbin empty: %+v, %v", items, err)
+	}
+	a.restoreDeleted(items[0])
+	restoredMD, err := vault.Read(sp.Root, "Archive/架构总结 2.md")
+	if err != nil || !strings.Contains(restoredMD, "架构总结%202.assets/diagram.png") {
+		t.Fatalf("restored numbered doc did not rewrite .assets URL: %q, %v", restoredMD, err)
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "Archive", "架构总结 2.assets", "diagram.png")); err != nil {
+		t.Fatalf("restored Archive/架构总结 2.assets/diagram.png missing: %v", err)
 	}
 }

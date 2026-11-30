@@ -293,4 +293,27 @@ func TestStoreAttachmentsDirRoundTripAndSanitizes(t *testing.T) {
 	if err != nil || got.Spaces[0].AttachmentsDir != "" {
 		t.Fatalf("unsafe folder survived load: %+v, %v", got, err)
 	}
+
+	s = got.Spaces[0]
+	s.SetPerDocAssets(true)
+	if !s.PerDocAssets || s.AttachmentsDir != "" {
+		t.Fatalf("SetPerDocAssets(true) = %+v", s)
+	}
+	if !s.SetAttachmentsDir("素材") || s.PerDocAssets || s.AttachmentsDir != "素材" {
+		t.Fatalf("SetAttachmentsDir did not clear PerDocAssets: %+v", s)
+	}
+	s.SetPerDocAssets(true)
+	if err := store.Save(got); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := store.Load()
+	if err != nil || reloaded.Version != CurrentVersion || !reloaded.Spaces[0].PerDocAssets || reloaded.Spaces[0].AttachmentsDir != "" {
+		t.Fatalf("PerDocAssets round trip = %+v, %v", reloaded, err)
+	}
+	// Conflicting JSON keeps AttachmentsDir and clears PerDocAssets on migrate.
+	os.WriteFile(path, []byte(`{"version":11,"spaces":[{"id":"a","name":"A","root":"/a","attachmentsDir":"附件","perDocAssets":true}]}`), 0o644)
+	sanitized, err := store.Load()
+	if err != nil || sanitized.Spaces[0].AttachmentsDir != "附件" || sanitized.Spaces[0].PerDocAssets {
+		t.Fatalf("conflicting PerDocAssets survived load: %+v, %v", sanitized, err)
+	}
 }

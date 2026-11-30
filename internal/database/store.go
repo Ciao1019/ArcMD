@@ -298,7 +298,7 @@ func (s *Store) Refresh(live []LiveDoc) (bool, error) {
 			if d.IsDir() {
 				if p != scanRoot {
 					name := d.Name()
-					if strings.HasPrefix(name, ".") || name == "node_modules" || name == "assets" {
+					if strings.HasPrefix(name, ".") || name == "node_modules" || vault.IsAssetsDirName(name) {
 						return filepath.SkipDir
 					}
 					if !recursive {

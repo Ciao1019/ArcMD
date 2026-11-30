@@ -223,21 +223,16 @@ var materialScrim = ui.RGB(66, 66, 66).Alpha(0.3)
 
 func lookOf(t space.Theme, systemDark bool) spaceLook {
 	l := spaceLook{Look: t.Look(systemDark), systemDark: systemDark}
-	// Opaque themes: intensity 1 is the colors as they are, lower pulls
-	// them toward white (light) or black (dark).
-	pull, toward := float32(0), white
-	if l.Dark {
-		toward = black
-	}
-	if !l.Solid {
-		k := float32(0.6)
-		if l.Dark {
-			k = 0.35
-		}
-		pull = float32(1-l.Intensity) * k
+	// Light opaque gradients: intensity 1 is the colors as they are, lower
+	// pulls them toward white. Dark looks already apply intensity in
+	// space.Theme.Look so intensity 0 stays neutral charcoal instead of
+	// collapsing toward pure black.
+	pull := float32(0)
+	if !l.Solid && !l.Dark {
+		pull = float32(1-l.Intensity) * 0.6
 	}
 	for _, c := range l.Colors {
-		col := ui.Hex(c).Mix(toward, pull)
+		col := ui.Hex(c).Mix(white, pull)
 		if l.Solid {
 			col = col.Alpha(float32(space.SolidAlpha(l.Intensity)))
 		}
@@ -1535,4 +1530,483 @@ func ideaMergeColors(t *ui.Theme, l spaceLook) mergeLook {
 		actionHover: pick(t, white.Alpha(0.92), white.Alpha(0.24)),
 		actionInk:   t.Text,
 	}
+}
+
+// moreMenuLook holds the color tokens for the top-right "More" quick-control
+// popover (quick view tiles, inline page width & zoom controls, and compact
+// document actions). Its frosted surface stays opaque enough over dense page
+// text to avoid bleed-through while keeping Liquid Glass depth.
+type moreMenuLook struct {
+	dark bool
+
+	glassTint            ui.Color
+	clarity              float32
+	surfaceTop           ui.Color
+	surfaceBot           ui.Color
+	sheenTop, sheenBot   ui.Color
+	rimGrad              ui.LinearGradient
+	shadow               ui.Color
+	text, muted          ui.Color
+	icon, disabled       ui.Color
+	sep, sectionInk      ui.Color
+	accent, onAccent     ui.Color
+	onAccentMuted        ui.Color
+	tileBg, tileHover    ui.Color
+	tileBorder           ui.Color
+	tileActiveBg         ui.Color
+	tileActiveRim        ui.Color
+	tileActiveInk        ui.Color
+	tileDot              ui.Color
+	trackBg, trackBorder ui.Color
+	segActiveBg          ui.Color
+	segActiveRim         ui.Color
+	segActiveInk         ui.Color
+	segActiveShadow      ui.Color
+	segHoverBg           ui.Color
+	stepperBtnHover      ui.Color
+	badgeBg, badgeInk    ui.Color
+}
+
+func moreMenuColors(t *ui.Theme, l spaceLook, pg editor.Page) moreMenuLook {
+	face := l.opaqueTop()
+	accent := pg.Marker
+	if accent.A == 0 {
+		accent = t.Accent
+	}
+	onAccent := pg.OnMarker
+	if onAccent.A == 0 {
+		onAccent = white
+	}
+	if t.Dark {
+		base := ui.Hex("#20222A").Mix(face.Over(ui.Hex("#23252E")), 0.18)
+		text := ui.Hex("#ECEDF2")
+		activeInk := accent.Mix(white, 0.40)
+		return moreMenuLook{
+			dark:       true,
+			glassTint:  base.Alpha(0.92),
+			clarity:    0.16,
+			surfaceTop: base.Mix(white, 0.04).Alpha(0.94),
+			surfaceBot: base.Mix(black, 0.08).Alpha(0.96),
+			sheenTop:   white.Alpha(0.08),
+			sheenBot:   white.Alpha(0.015),
+			rimGrad: ui.LinearGradient{
+				Angle: 145,
+				Stops: []ui.GradientStop{
+					{Color: white.Alpha(0.28), At: 0},
+					{Color: white.Alpha(0.10), At: 0.48},
+					{Color: white.Alpha(0.18), At: 1},
+				},
+			},
+			shadow:          black.Alpha(0.56),
+			text:            text,
+			muted:           text.Alpha(0.56),
+			icon:            text.Alpha(0.84),
+			disabled:        text.Alpha(0.32),
+			sep:             white.Alpha(0.10),
+			sectionInk:      text.Alpha(0.48),
+			accent:          accent,
+			onAccent:        onAccent,
+			onAccentMuted:   onAccent.Alpha(0.84),
+			tileBg:          white.Alpha(0.065),
+			tileHover:       white.Alpha(0.125),
+			tileBorder:      white.Alpha(0.085),
+			tileActiveBg:    accent.Alpha(0.24),
+			tileActiveRim:   accent.Alpha(0.54),
+			tileActiveInk:   activeInk,
+			tileDot:         activeInk,
+			trackBg:         black.Alpha(0.28),
+			trackBorder:     white.Alpha(0.07),
+			segActiveBg:     white.Alpha(0.17),
+			segActiveRim:    white.Alpha(0.18),
+			segActiveInk:    white,
+			segActiveShadow: black.Alpha(0.30),
+			segHoverBg:      white.Alpha(0.08),
+			stepperBtnHover: white.Alpha(0.12),
+			badgeBg:         accent.Alpha(0.22),
+			badgeInk:        activeInk,
+		}
+	}
+
+	tintWhite := white.Mix(face, 0.045)
+	ink := ui.Hex("#1A1D24")
+	return moreMenuLook{
+		dark:       false,
+		glassTint:  tintWhite.Alpha(0.92),
+		clarity:    0.12,
+		surfaceTop: white.Alpha(0.96),
+		surfaceBot: tintWhite.Alpha(0.94),
+		sheenTop:   white.Alpha(0.45),
+		sheenBot:   white.Alpha(0.06),
+		rimGrad: ui.LinearGradient{
+			Angle: 145,
+			Stops: []ui.GradientStop{
+				{Color: white.Alpha(0.96), At: 0},
+				{Color: black.Alpha(0.10), At: 0.48},
+				{Color: white.Alpha(0.80), At: 1},
+			},
+		},
+		shadow:          ui.RGBA(15, 23, 42, 0.20),
+		text:            ink,
+		muted:           ink.Alpha(0.54),
+		icon:            ink.Alpha(0.78),
+		disabled:        ink.Alpha(0.32),
+		sep:             black.Alpha(0.08),
+		sectionInk:      ink.Alpha(0.48),
+		accent:          accent,
+		onAccent:        onAccent,
+		onAccentMuted:   onAccent.Alpha(0.86),
+		tileBg:          black.Alpha(0.038),
+		tileHover:       black.Alpha(0.075),
+		tileBorder:      black.Alpha(0.065),
+		tileActiveBg:    accent.Alpha(0.13),
+		tileActiveRim:   accent.Alpha(0.40),
+		tileActiveInk:   accent,
+		tileDot:         accent,
+		trackBg:         black.Alpha(0.052),
+		trackBorder:     black.Alpha(0.055),
+		segActiveBg:     white.Alpha(0.98),
+		segActiveRim:    black.Alpha(0.08),
+		segActiveInk:    ink,
+		segActiveShadow: black.Alpha(0.09),
+		segHoverBg:      black.Alpha(0.04),
+		stepperBtnHover: black.Alpha(0.07),
+		badgeBg:         accent.Alpha(0.12),
+		badgeInk:        accent,
+	}
+}
+
+func paintMoreMenuPanel(p *ui.Painter, r ui.Rect, radius float32, pal moreMenuLook) {
+	p.FillGradient(r, ui.LinearGradient{
+		Angle: 170,
+		Stops: []ui.GradientStop{
+			{Color: pal.surfaceTop, At: 0},
+			{Color: pal.surfaceBot, At: 1},
+		},
+	}, radius)
+	p.FillGradient(r, ui.LinearGradient{
+		Angle: 135,
+		Stops: []ui.GradientStop{
+			{Color: pal.sheenTop, At: 0},
+			{Color: ui.Transparent, At: 0.48},
+			{Color: pal.sheenBot, At: 1},
+		},
+	}, radius)
+}
+
+// settingsLook holds the neutral studio color tokens for the Settings modal,
+// modeled after Skylight's inset white sheet inside a soft gray shell and
+// Brainwave 2.0's borderless hairline rows and tactile icon-tile sidebar.
+type settingsLook struct {
+	dark bool
+
+	backdrop    ui.Color
+	shellBg     ui.Color
+	shellBorder ui.Color
+	shadow      ui.Color
+
+	sheetBg     ui.Color
+	sheetBorder ui.Color
+	sheetShadow ui.Color
+	headerLine  ui.Color
+
+	navGroupInk     ui.Color
+	navText         ui.Color
+	navActiveText   ui.Color
+	navIcon         ui.Color
+	navActiveIcon   ui.Color
+	navHoverBg      ui.Color
+	navActiveBg     ui.Color
+	navIconTileBg   ui.Color
+	navIconTileRim  ui.Color
+	navIconTileShad ui.Color
+
+	text, muted     ui.Color
+	sectionInk      ui.Color
+	rowLine         ui.Color
+	rowHover        ui.Color
+	wellBg, wellRim ui.Color
+	switchAccent    ui.Color
+	switchOffBg     ui.Color
+	switchOffRim    ui.Color
+	switchKnobShad  ui.Color
+	accent, linkInk ui.Color
+	accentSoftBg    ui.Color
+	accentSoftRim   ui.Color
+
+	primaryTop, primaryBot           ui.Color
+	primaryHoverTop, primaryHoverBot ui.Color
+	primaryRim, primaryShadow        ui.Color
+	primaryText                      ui.Color
+
+	btnTop, btnBot            ui.Color
+	btnHover, btnPressed      ui.Color
+	btnBorder, btnHoverBorder ui.Color
+	btnShadow, btnText        ui.Color
+
+	dangerBg, dangerHoverBg         ui.Color
+	dangerBorder, dangerHoverBorder ui.Color
+	dangerInk                       ui.Color
+
+	segTrackBg, segTrackRim ui.Color
+	segThumbBg, segThumbRim ui.Color
+	segThumbShadow          ui.Color
+	segHoverBg              ui.Color
+
+	inputBg, inputBorder ui.Color
+	inputShadow          ui.Color
+
+	infoBg, infoRim, infoIcon, infoInk ui.Color
+	okDot, okBg, okInk                 ui.Color
+	warnDot, warnBg, warnInk           ui.Color
+	errDot, errBg, errInk              ui.Color
+
+	kbdTop, kbdBot, kbdBorder, kbdShadow, kbdInk ui.Color
+	searchFocusRim                               ui.Color
+	closeHoverBg                                 ui.Color
+
+	// Editorial About page palette (aligned with ArcMD's official site).
+	aboutPaperBg                 ui.Color
+	aboutAuraRose, aboutAuraBlue ui.Color
+	aboutAuraWarm                ui.Color
+	aboutPillBg, aboutPillRim    ui.Color
+	aboutPillInk, aboutDot       ui.Color
+	aboutHeading, aboutSubtext   ui.Color
+	aboutRule, aboutRose         ui.Color
+	aboutQuote, aboutSign        ui.Color
+}
+
+func settingsColors(t *ui.Theme, l spaceLook) settingsLook {
+	navInk := l.text
+	if navInk.A == 0 {
+		navInk = t.Text
+	}
+	if l.Dark || t.Dark {
+		accent := ui.Hex("#5B8DEF")
+		return settingsLook{
+			dark:              true,
+			backdrop:          black.Alpha(0.56),
+			shellBg:           ui.Hex("#141317"),
+			shellBorder:       white.Alpha(0.12),
+			shadow:            black.Alpha(0.64),
+			sheetBg:           ui.Hex("#1C1B20"),
+			sheetBorder:       white.Alpha(0.09),
+			sheetShadow:       black.Alpha(0.36),
+			headerLine:        white.Alpha(0.075),
+			navGroupInk:       white.Alpha(0.42),
+			navText:           white.Alpha(0.72),
+			navActiveText:     white.Alpha(0.95),
+			navIcon:           white.Alpha(0.56),
+			navActiveIcon:     white.Alpha(0.95),
+			navHoverBg:        white.Alpha(0.07),
+			navActiveBg:       white.Alpha(0.14),
+			navIconTileBg:     white.Alpha(0.12),
+			navIconTileRim:    white.Alpha(0.15),
+			navIconTileShad:   black.Alpha(0.32),
+			text:              ui.Hex("#F2F0EB"),
+			muted:             ui.Hex("#918C85"),
+			sectionInk:        ui.Hex("#827D76"),
+			rowLine:           white.Alpha(0.065),
+			rowHover:          white.Alpha(0.025),
+			wellBg:            ui.Hex("#151419"),
+			wellRim:           white.Alpha(0.08),
+			switchAccent:      accent,
+			switchOffBg:       ui.Hex("#34333C"),
+			switchOffRim:      white.Alpha(0.09),
+			switchKnobShad:    black.Alpha(0.42),
+			accent:            accent,
+			linkInk:           ui.Hex("#7CA8FA"),
+			accentSoftBg:      accent.Alpha(0.16),
+			accentSoftRim:     accent.Alpha(0.44),
+			primaryTop:        ui.Hex("#6092F3"),
+			primaryBot:        ui.Hex("#497BE2"),
+			primaryHoverTop:   ui.Hex("#6E9DF6"),
+			primaryHoverBot:   ui.Hex("#5485E8"),
+			primaryRim:        white.Alpha(0.20),
+			primaryShadow:     ui.RGBA(47, 96, 183, 0.42),
+			primaryText:       white,
+			btnTop:            ui.Hex("#2B2A32"),
+			btnBot:            ui.Hex("#24232A"),
+			btnHover:          ui.Hex("#32313B"),
+			btnPressed:        ui.Hex("#1F1E24"),
+			btnBorder:         white.Alpha(0.12),
+			btnHoverBorder:    white.Alpha(0.18),
+			btnShadow:         black.Alpha(0.34),
+			btnText:           ui.Hex("#EFECE6"),
+			dangerBg:          ui.Hex("#EF4444").Alpha(0.10),
+			dangerHoverBg:     ui.Hex("#EF4444").Alpha(0.18),
+			dangerBorder:      ui.Hex("#F87171").Alpha(0.26),
+			dangerHoverBorder: ui.Hex("#F87171").Alpha(0.42),
+			dangerInk:         ui.Hex("#FCA5A5"),
+			segTrackBg:        ui.Hex("#141318"),
+			segTrackRim:       white.Alpha(0.075),
+			segThumbBg:        ui.Hex("#31303A"),
+			segThumbRim:       white.Alpha(0.13),
+			segThumbShadow:    black.Alpha(0.40),
+			segHoverBg:        white.Alpha(0.055),
+			inputBg:           ui.Hex("#141318"),
+			inputBorder:       white.Alpha(0.13),
+			inputShadow:       black.Alpha(0.24),
+			infoBg:            white.Alpha(0.04),
+			infoRim:           white.Alpha(0.07),
+			infoIcon:          ui.Hex("#918C85"),
+			infoInk:           ui.Hex("#ABA69F"),
+			okDot:             ui.Hex("#34D399"),
+			okBg:              ui.Hex("#10B981").Alpha(0.15),
+			okInk:             ui.Hex("#6EE7B7"),
+			warnDot:           ui.Hex("#FBBF24"),
+			warnBg:            ui.Hex("#F59E0B").Alpha(0.15),
+			warnInk:           ui.Hex("#FDE68A"),
+			errDot:            ui.Hex("#F87171"),
+			errBg:             ui.Hex("#EF4444").Alpha(0.15),
+			errInk:            ui.Hex("#FCA5A5"),
+			kbdTop:            ui.Hex("#2D2C34"),
+			kbdBot:            ui.Hex("#232229"),
+			kbdBorder:         white.Alpha(0.13),
+			kbdShadow:         black.Alpha(0.54),
+			kbdInk:            ui.Hex("#E8E5DE"),
+			searchFocusRim:    accent.Alpha(0.75),
+			closeHoverBg:      white.Alpha(0.08),
+			aboutPaperBg:      ui.Hex("#1A191D"),
+			aboutAuraRose:     ui.RGBA(232, 146, 138, 0.095),
+			aboutAuraBlue:     ui.RGBA(218, 168, 114, 0.06),
+			aboutAuraWarm:     ui.RGBA(190, 154, 120, 0.02),
+			aboutPillBg:       white.Alpha(0.06),
+			aboutPillRim:      white.Alpha(0.10),
+			aboutPillInk:      ui.Hex("#B8B1A6"),
+			aboutDot:          ui.Hex("#E36D9E"),
+			aboutHeading:      ui.Hex("#F4F1EC"),
+			aboutSubtext:      ui.Hex("#A19B91"),
+			aboutRule:         white.Alpha(0.085),
+			aboutRose:         ui.Hex("#FB7185"),
+			aboutQuote:        ui.Hex("#D4CEC5"),
+			aboutSign:         ui.Hex("#958F86"),
+		}
+	}
+
+	accent := ui.Hex("#3B6EC8")
+	return settingsLook{
+		dark:              false,
+		backdrop:          ui.RGBA(20, 19, 17, 0.28),
+		shellBg:           ui.Hex("#F5F2EC"),
+		shellBorder:       black.Alpha(0.13),
+		shadow:            ui.RGBA(20, 19, 17, 0.22),
+		sheetBg:           white,
+		sheetBorder:       black.Alpha(0.08),
+		sheetShadow:       black.Alpha(0.08),
+		headerLine:        ui.Hex("#EFECE5"),
+		navGroupInk:       navInk.Alpha(0.48),
+		navText:           navInk.Alpha(0.76),
+		navActiveText:     navInk,
+		navIcon:           navInk.Alpha(0.64),
+		navActiveIcon:     navInk,
+		navHoverBg:        black.Alpha(0.055),
+		navActiveBg:       white.Alpha(0.76),
+		navIconTileBg:     white.Alpha(0.92),
+		navIconTileRim:    black.Alpha(0.07),
+		navIconTileShad:   black.Alpha(0.08),
+		text:              ui.Hex("#1C1A17"),
+		muted:             ui.Hex("#757068"),
+		sectionInk:        ui.Hex("#8B857B"),
+		rowLine:           ui.Hex("#F1EEE8"),
+		rowHover:          ui.Hex("#FAF8F4"),
+		wellBg:            ui.Hex("#F6F3ED"),
+		wellRim:           ui.Hex("#EAE5DC"),
+		switchAccent:      accent,
+		switchOffBg:       ui.Hex("#DED9CF"),
+		switchOffRim:      ui.RGBA(28, 25, 23, 0.08),
+		switchKnobShad:    ui.RGBA(28, 25, 23, 0.22),
+		accent:            accent,
+		linkInk:           ui.Hex("#2E5EB3"),
+		accentSoftBg:      accent.Alpha(0.085),
+		accentSoftRim:     accent.Alpha(0.34),
+		primaryTop:        ui.Hex("#4377D1"),
+		primaryBot:        ui.Hex("#3263BA"),
+		primaryHoverTop:   ui.Hex("#3A6EC7"),
+		primaryHoverBot:   ui.Hex("#2A58AD"),
+		primaryRim:        white.Alpha(0.22),
+		primaryShadow:     ui.RGBA(47, 96, 183, 0.30),
+		primaryText:       white,
+		btnTop:            white,
+		btnBot:            ui.Hex("#F9F7F3"),
+		btnHover:          ui.Hex("#F6F3ED"),
+		btnPressed:        ui.Hex("#EFEBE3"),
+		btnBorder:         ui.RGBA(28, 25, 23, 0.13),
+		btnHoverBorder:    ui.RGBA(28, 25, 23, 0.21),
+		btnShadow:         ui.RGBA(28, 25, 23, 0.06),
+		btnText:           ui.Hex("#26231F"),
+		dangerBg:          ui.Hex("#FFF7F7"),
+		dangerHoverBg:     ui.Hex("#FEECEC"),
+		dangerBorder:      ui.Hex("#DC2626").Alpha(0.22),
+		dangerHoverBorder: ui.Hex("#DC2626").Alpha(0.36),
+		dangerInk:         ui.Hex("#C81E1E"),
+		segTrackBg:        ui.Hex("#EFECE5"),
+		segTrackRim:       ui.RGBA(28, 25, 23, 0.06),
+		segThumbBg:        white,
+		segThumbRim:       ui.RGBA(28, 25, 23, 0.08),
+		segThumbShadow:    ui.RGBA(28, 25, 23, 0.11),
+		segHoverBg:        ui.RGBA(28, 25, 23, 0.045),
+		inputBg:           white,
+		inputBorder:       ui.Hex("#DCD7CD"),
+		inputShadow:       ui.RGBA(28, 25, 23, 0.045),
+		infoBg:            ui.Hex("#F7F4EE"),
+		infoRim:           ui.Hex("#ECE7DD"),
+		infoIcon:          ui.Hex("#7A746B"),
+		infoInk:           ui.Hex("#5F5A52"),
+		okDot:             ui.Hex("#10B981"),
+		okBg:              ui.Hex("#ECFDF5"),
+		okInk:             ui.Hex("#047857"),
+		warnDot:           ui.Hex("#D97706"),
+		warnBg:            ui.Hex("#FFFBEB"),
+		warnInk:           ui.Hex("#B45309"),
+		errDot:            ui.Hex("#DC2626"),
+		errBg:             ui.Hex("#FEF2F2"),
+		errInk:            ui.Hex("#B91C1C"),
+		kbdTop:            white,
+		kbdBot:            ui.Hex("#F4F1EA"),
+		kbdBorder:         ui.Hex("#DCD7CD"),
+		kbdShadow:         ui.RGBA(28, 25, 23, 0.10),
+		kbdInk:            ui.Hex("#2E2B26"),
+		searchFocusRim:    accent.Alpha(0.65),
+		closeHoverBg:      ui.RGBA(28, 25, 23, 0.055),
+		aboutPaperBg:      ui.Hex("#FAF9F5"),
+		aboutAuraRose:     ui.RGBA(244, 186, 174, 0.14),
+		aboutAuraBlue:     ui.RGBA(238, 214, 182, 0.16),
+		aboutAuraWarm:     ui.RGBA(238, 224, 200, 0.06),
+		aboutPillBg:       white.Alpha(0.84),
+		aboutPillRim:      black.Alpha(0.08),
+		aboutPillInk:      ui.Hex("#5A554D"),
+		aboutDot:          ui.Hex("#B03E74"),
+		aboutHeading:      ui.Hex("#141311"),
+		aboutSubtext:      ui.Hex("#756F65"),
+		aboutRule:         black.Alpha(0.075),
+		aboutRose:         ui.Hex("#BE123C"),
+		aboutQuote:        ui.Hex("#45413A"),
+		aboutSign:         ui.Hex("#6B655B"),
+	}
+}
+
+// settingsContentTheme builds a clean high-contrast warm-studio ui.Theme for
+// the right inset sheet so MyGo built-in widgets (TextInput, Combobox,
+// Scrollbar) match the tactile light/dark sheet.
+func settingsContentTheme(base *ui.Theme, pal settingsLook) *ui.Theme {
+	cp := *base
+	cp.Dark = pal.dark
+	cp.Background = pal.sheetBg
+	cp.Surface = pal.inputBg
+	if pal.dark {
+		cp.SurfaceHover = ui.Hex("#2A2932")
+		cp.SurfacePressed = ui.Hex("#32313B")
+	} else {
+		cp.SurfaceHover = ui.Hex("#F7F5F0")
+		cp.SurfacePressed = ui.Hex("#EFECE5")
+	}
+	cp.Border = pal.inputBorder
+	cp.Text = pal.text
+	cp.TextMuted = pal.muted
+	cp.Accent = pal.accent
+	cp.AccentHover = pal.accent.Mix(white, 0.10)
+	cp.AccentPressed = pal.accent.Mix(black, 0.14)
+	cp.Focus = pal.accent.Alpha(0.55)
+	cp.Selection = pal.accent.Alpha(0.22)
+	return &cp
 }

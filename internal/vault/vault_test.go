@@ -188,26 +188,42 @@ func TestAmphibiousWhiteboardSVGVaultAndAssetsTree(t *testing.T) {
 	if err := Write(root, "assets/Inline-Board.excalidraw.svg", svgPayload); err != nil {
 		t.Fatal(err)
 	}
-	// Tree hides assets/ from the sidebar while List still includes assets/*.excalidraw.svg for search/QA.
+	if err := Write(root, "Design/Flow.assets/PerDoc-Board.excalidraw.svg", svgPayload); err != nil {
+		t.Fatal(err)
+	}
+	// Tree hides assets/ and *.assets/ from the sidebar while List still includes *.excalidraw.svg for search/QA.
 	tree, err := Tree(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if Find(tree, "assets") != nil {
-		t.Fatalf("expected Tree to skip assets folder, got %+v", tree)
+	if Find(tree, "assets") != nil || Find(tree, "Design/Flow.assets") != nil {
+		t.Fatalf("expected Tree to skip assets and *.assets folders, got %+v", tree)
 	}
+	if aRel, _, ok := ExclusiveDocAssets(root, "Design/Flow.excalidraw.svg"); !ok || aRel != "Design/Flow.assets" {
+		t.Fatalf("ExclusiveDocAssets = %q, %v; want Design/Flow.assets, true", aRel, ok)
+	}
+	if err := Write(root, "Design/Flow.md", "# Sibling\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := ExclusiveDocAssets(root, "Design/Flow.excalidraw.svg"); ok {
+		t.Fatal("ExclusiveDocAssets should be false when another sibling document shares the same stem")
+	}
+	_ = os.Remove(filepath.Join(root, "Design", "Flow.md"))
 	docs, err := List(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	foundAsset := false
+	foundAsset, foundPerDocAsset := false, false
 	for _, d := range docs {
 		if d.Path == "assets/Inline-Board.excalidraw.svg" {
 			foundAsset = true
 		}
+		if d.Path == "Design/Flow.assets/PerDoc-Board.excalidraw.svg" {
+			foundPerDocAsset = true
+		}
 	}
-	if !foundAsset {
-		t.Fatalf("expected List to include assets whiteboard: %+v", docs)
+	if !foundAsset || !foundPerDocAsset {
+		t.Fatalf("expected List to include assets and *.assets whiteboards: %+v", docs)
 	}
 
 	renamed, err := Rename(root, rel, "Architecture")

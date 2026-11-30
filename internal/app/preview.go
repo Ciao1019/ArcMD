@@ -877,10 +877,11 @@ func (a *App) docPreview(c *ui.Context) {
 				Size(previewThumbW, previewThumbH/scale).TransformOrigin(0, 0).Scale(scale, scale).Disabled(true)
 			page.Children(func() {
 				editor.View(c.Key("thumb-editor"), d.ed, editor.Options{
-					Width:     previewThumbW,
-					Theme:     dt,
-					Page:      pageStyle(a.paperDark),
-					LoadImage: d.thumbImageResource,
+					Width:           previewThumbW,
+					Theme:           dt,
+					Page:            pageStyle(a.paperDark),
+					LoadImage:       d.thumbImageResource,
+					LoadNoteSection: func(ref string) (editor.NoteSection, error) { return a.loadNoteSectionFor(d, ref) },
 				})
 			})
 		})

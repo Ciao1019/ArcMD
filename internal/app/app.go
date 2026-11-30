@@ -15,6 +15,8 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,7 +38,7 @@ import (
 )
 
 // Version is ArcMD's version, which plugins' engines are checked against.
-const Version = "0.5.4"
+const Version = "0.5.5"
 
 // Config says where ArcMD keeps its files.
 type Config struct {
@@ -112,6 +114,10 @@ type App struct {
 	doc             *document
 	movingDoc       *document
 	wbCache         map[string]cachedWhiteboard
+	noteCache       map[string]cachedNoteSource
+	noteResolved    map[noteResolveKey]resolvedNoteTarget
+	noteRevision    uint64
+	noteCacheClock  uint64
 	wbOrder         []string
 	wbLib           whiteboardLibState
 	pdfCache        map[string]cachedPDFDoc
@@ -215,6 +221,7 @@ type App struct {
 	fileDrop     fileDropState
 	newDocPulse  time.Time
 	favDrop      *favDrop
+	favStripOver bool
 	// preview is the card a folder or a document shows when the pointer
 	// rests on it (preview.go).
 	preview preview
@@ -224,6 +231,8 @@ type App struct {
 	// settingsOpen shows the settings window on settingsTab.
 	settingsOpen    bool
 	settingsTab     string
+	shortcutQuery   string
+	moreMenuOpen    bool
 	codeMaxHBuf     string
 	imageMaxHBuf    string
 	codeMaxHSynced  float32
@@ -382,6 +391,9 @@ func New(cfg Config) (*App, error) {
 	if p := a.searchCachePath(); p != "" {
 		if ix, err := search.LoadCache(p); err == nil {
 			a.search.index = ix
+			// Loading hands the decoder many short-lived string buffers;
+			// return them before the window starts allocating.
+			debug.FreeOSMemory()
 		}
 	}
 	if sp := st.Get(space.ExternalID); sp != nil {
@@ -836,6 +848,11 @@ func (a *App) retireClosedDocuments(candidates ...*document) {
 	for _, d := range a.residentDocuments() {
 		resident[d] = true
 	}
+	for _, cached := range a.noteCache {
+		if cached.resource != nil {
+			resident[cached.resource] = true
+		}
+	}
 	if a.movingDoc != nil {
 		resident[a.movingDoc] = true
 	}
@@ -922,7 +939,10 @@ func (a *App) imageResourceFor(d *document, url string) editor.ImageResource {
 
 // invalidateResolvedImages drops the cached picture resolutions, as after a
 // file or folder of the space changed.
-func (a *App) invalidateResolvedImages() { a.imgResolved = nil }
+func (a *App) invalidateResolvedImages() {
+	a.imgResolved = nil
+	a.invalidateNoteTargets()
+}
 
 func (a *App) session(id string) *spaceSession {
 	s := a.sessions[id]
@@ -937,6 +957,7 @@ func (a *App) session(id string) *spaceSession {
 func (a *App) refreshTree() {
 	a.treeFor = ""
 	a.invalidatePageDBCache("")
+	a.invalidateNoteTargets()
 	a.syncTree()
 }
 
@@ -1415,13 +1436,17 @@ func (a *App) followTitle() {
 		return // nothing to do, or done for this title already
 	}
 	sp := d.space
+	untitled := isUntitled(name)
+	var sources map[string]bool
+	if !untitled {
+		sources = a.renameSources(sp, d.rel)
+	}
 	for i := 1; i < 100; i++ {
 		want := title
 		if i > 1 {
 			want = fmt.Sprintf("%s %d", title, i)
 		}
-		sources := a.renameSources(sp, d.rel)
-		to, err := renameFile(sp, d.rel, want)
+		to, err := a.renameWithResources(sp, d.rel, want)
 		if errors.Is(err, vault.ErrExists) {
 			continue
 		}
@@ -1435,8 +1460,8 @@ func (a *App) followTitle() {
 		from := d.rel
 		d.named, d.namedFor = vault.Title(to), title
 		if to != from {
-			a.moved(sp, from, to)
-			if !isUntitled(name) {
+			a.movedKeepingTree(sp, from, to, !untitled)
+			if !untitled {
 				a.relink(name, vault.Title(to), sources)
 			}
 		}
@@ -1559,7 +1584,7 @@ func (a *App) finishRename(openDuplicated bool) {
 	}
 	sources := a.renameSources(sp, rel)
 	a.releasePDFHandles(sp, rel)
-	to, err := renameFile(sp, rel, name)
+	to, err := a.renameWithResources(sp, rel, name)
 	if err != nil {
 		a.reopenResidentPDFs(sp, rel)
 		a.notify("重命名 %s 失败。%v", path.Base(rel), err)
@@ -1570,9 +1595,6 @@ func (a *App) finishRename(openDuplicated bool) {
 	}
 	if to != rel {
 		a.moved(sp, rel, to)
-		if vault.IsWhiteboard(rel) || vault.IsPDF(rel) || vault.IsBook(rel) {
-			a.relinkWhiteboardEmbed(sp, rel, to)
-		}
 		if vault.IsDocument(rel) {
 			a.relink(vault.Title(rel), vault.Title(to), sources)
 		}
@@ -1614,12 +1636,28 @@ func (a *App) moveInto(rel, dir string) {
 	if dir != "" {
 		sp.SetExpanded(dir, true)
 	}
-	a.moved(sp, rel, to)
+	a.movedAfterRelocate(sp, rel, to)
 }
 
 // moved follows a file or folder of the space sp that moved from one path
 // to another.
 func (a *App) moved(sp *space.Space, from, to string) {
+	a.movedImpl(sp, from, to, true, true)
+}
+
+// movedAfterRelocate follows a move already handled by moveWithResources,
+// which already rewrote note section references for the move.
+func (a *App) movedAfterRelocate(sp *space.Space, from, to string) {
+	a.movedImpl(sp, from, to, true, false)
+}
+
+// movedKeepingTree is moved for a title-following rename: the sidebar node
+// is updated in place instead of re-reading the whole space folder.
+func (a *App) movedKeepingTree(sp *space.Space, from, to string, relinkSections bool) {
+	a.movedImpl(sp, from, to, false, relinkSections)
+}
+
+func (a *App) movedImpl(sp *space.Space, from, to string, refreshTree, relinkSections bool) {
 	if sp.IsExternal() && from != to {
 		delete(sp.ExternalFiles, from)
 	}
@@ -1636,7 +1674,92 @@ func (a *App) moved(sp *space.Space, from, to string) {
 	a.followSplitPaths(sp.ID, from, sp.ID, to)
 	a.followDatabaseRecordMove(sp, from, to)
 	a.saveState()
-	a.refreshTree()
+	if refreshTree {
+		a.refreshTree()
+	} else {
+		a.invalidatePageDBCache("")
+		a.renameTreeInPlace(sp, from, to)
+	}
+	a.relinkWhiteboardEmbed(sp, from, to)
+	if relinkSections {
+		a.relinkNoteSectionFiles(noteSectionMove{sp, sp, from, to}, false)
+	}
+}
+
+// renameTreeInPlace updates a single renamed document in the already-read
+// active-space tree, avoiding a full directory walk on every title change.
+func (a *App) renameTreeInPlace(sp *space.Space, from, to string) {
+	a.invalidateNoteTargets()
+	if sp == nil {
+		a.refreshTree()
+		return
+	}
+	if a.treeFor != sp.ID {
+		delete(a.pageTrees, sp.ID)
+		return
+	}
+	if a.treeErr != nil || path.Dir(from) != path.Dir(to) {
+		a.refreshTree()
+		return
+	}
+	node, parent := removeTreeNode(&a.tree, from)
+	if node == nil {
+		a.refreshTree()
+		return
+	}
+	node.Name = path.Base(to)
+	node.Path = to
+	*parent = append(*parent, node)
+	sortTreeNodes(*parent)
+
+	a.docs = a.docs[:0]
+	var walk func([]*vault.Node)
+	walk = func(nodes []*vault.Node) {
+		for _, n := range nodes {
+			if n.Dir {
+				walk(n.Children)
+			} else {
+				a.docs = append(a.docs, n)
+			}
+		}
+	}
+	walk(a.tree)
+}
+
+// removeTreeNode finds rel in nodes and removes it, returning the node and
+// the slice it was removed from.
+func removeTreeNode(nodes *[]*vault.Node, rel string) (*vault.Node, *[]*vault.Node) {
+	kids := *nodes
+	for i, n := range kids {
+		if n.Path == rel {
+			copy(kids[i:], kids[i+1:])
+			kids[len(kids)-1] = nil
+			*nodes = kids[:len(kids)-1]
+			return n, nodes
+		}
+		if n.Dir && strings.HasPrefix(rel, n.Path+"/") {
+			if child, parent := removeTreeNode(&n.Children, rel); child != nil {
+				return child, parent
+			}
+		}
+	}
+	return nil, nil
+}
+
+// sortTreeNodes orders folders first, then files, matching vault.Tree.
+func sortTreeNodes(nodes []*vault.Node) {
+	byName := func(a, b *vault.Node) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	}
+	slices.SortStableFunc(nodes, func(a, b *vault.Node) int {
+		if a.Dir != b.Dir {
+			if a.Dir {
+				return -1
+			}
+			return 1
+		}
+		return byName(a, b)
+	})
 }
 
 // switchSpaceOnly makes the space with the ID active, without opening a
@@ -1792,7 +1915,7 @@ func (a *App) trash(rel string) {
 	}
 	kept, ok := a.keepDeleted(sp.ID, sp.Name, sp.Root, rel)
 	a.releasePDFHandles(sp, rel)
-	if err := a.trashItem(p); err != nil {
+	if err := a.trashDocOrItem(sp, rel, p); err != nil {
 		a.reopenResidentPDFs(sp, rel)
 		if ok {
 			a.bin.Forget(kept)
@@ -1839,6 +1962,15 @@ func (a *App) reloadPlugins() {
 	a.invalidateConflictsCache()
 }
 
+// defaultSpacesDir returns the parent folder where newly created spaces go by
+// default: the user's chosen directory in preferences, or cfg.DocumentsDir.
+func (a *App) defaultSpacesDir() string {
+	if a.prefs != nil && strings.TrimSpace(a.prefs.SpacesDir) != "" {
+		return a.prefs.SpacesDir
+	}
+	return a.cfg.DocumentsDir
+}
+
 // defaultRoot returns the folder a new space named name gets by default.
 func (a *App) defaultRoot(name string) string {
 	name = strings.Map(func(r rune) rune {
@@ -1850,7 +1982,7 @@ func (a *App) defaultRoot(name string) string {
 	if name == "" {
 		name = i18n.T("空间")
 	}
-	return filepath.Join(a.cfg.DocumentsDir, name)
+	return filepath.Join(a.defaultSpacesDir(), name)
 }
 
 const welcome = `# Welcome to ArcMD
@@ -1889,6 +2021,7 @@ func (a *App) exportMarkdown() {
 		return
 	}
 	a.doc.ed.UnmarkText()
+	a.doc.ed.FlushNoteSection()
 	root, name, err := fileLocation(a.doc.space, a.doc.rel)
 	if err != nil {
 		a.notify("导出失败。%v", err)

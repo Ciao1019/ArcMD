@@ -97,7 +97,8 @@ func Tools() []Tool {
 				"appearance":     enumProp("Theme appearance.", "auto", "light", "dark"),
 				"intensity":      numProp("Theme intensity (0..1)."),
 				"noise":          numProp("Theme grain/noise (0..1)."),
-				"attachmentsDir": strProp("Space-relative folder for new attachments ('' for per-doc assets/, '.' for Space root)."),
+				"attachmentsDir": strProp("Space-relative folder for new attachments ('' for shared assets/, '*.assets' for per-doc <doc>.assets/, '.' for Space root)."),
+				"perDocAssets":   boolProp("Place new attachments in <document>.assets/ beside each document."),
 				"switch":         boolProp("Also make this Space active."),
 			}),
 		},
@@ -327,7 +328,7 @@ type rpcError struct {
 // and Content-Length header framing.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, version string, caller ToolCaller) error {
 	if version == "" {
-		version = "0.5.4"
+		version = "0.5.5"
 	}
 	br := bufio.NewReaderSize(in, 64*1024)
 	var writeMu sync.Mutex

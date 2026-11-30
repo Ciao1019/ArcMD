@@ -268,6 +268,68 @@ func (e *Editor) handleCodeCardPointer(d decoration, x, y float32, clicks int) b
 	return false
 }
 
+func (e *Editor) codeCardCursor(x, y float32) (ui.Cursor, bool) {
+	in := func(r ui.Rect) bool {
+		return r.W > 0 && r.H > 0 && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
+	}
+	for i := range e.decorationSpace.between(y-28, y+28) {
+		d := *e.indexedDecoration(i)
+		if d.kind != "code" || d.id == "" {
+			continue
+		}
+		if in(codeFoldButton(d)) {
+			return ui.CursorPointer, true
+		}
+		if !e.ReadOnly && in(codeLanguagePillRect(d, false)) {
+			return ui.CursorPointer, true
+		}
+		if in(copyButton(d)) {
+			return ui.CursorPointer, true
+		}
+		if d.codeFolded && in(codeFoldedBadgeRect(d)) {
+			return ui.CursorPointer, true
+		}
+		if !d.codeFolded && in(codeHeaderExpandButton(d)) && (e.hovered(d.rect, 0) || !d.codeCompact) {
+			return ui.CursorPointer, true
+		}
+		if !d.codeFolded && canShowWrapButton(d) && in(wrapButton(d)) && (e.hovered(d.rect, 0) || e.isCodeNoWrap(e.blockByID(d.id))) {
+			return ui.CursorPointer, true
+		}
+		if codeHasWindowDots(d) {
+			if in(codeWindowDotRect(d, 1)) {
+				return ui.CursorPointer, true
+			}
+			if in(codeWindowDotRect(d, 2)) && (d.codeFolded || d.codeExpandable) {
+				return ui.CursorPointer, true
+			}
+		}
+		if !d.codeFolded && e.hasCodeExpandButton(d) && in(e.codeExpandRect(d)) {
+			return ui.CursorPointer, true
+		}
+		if d.codeFolded && in(codeFoldedPreviewRect(d)) {
+			return ui.CursorPointer, true
+		}
+		if in(codeHeaderRect(d)) {
+			return ui.CursorDefault, true
+		}
+		if !d.codeFolded {
+			if idx, ok := e.rowIDs[d.id]; ok {
+				r := *e.indexedRow(idx)
+				if barBox, _, availW, contentW, _, noWrap := e.codeScrollFor(r); noWrap && contentW > availW+1 {
+					track := ui.Rect{X: barBox.X, Y: barBox.Y + barBox.H - 14, W: barBox.W, H: 14}
+					if in(track) {
+						return ui.CursorDefault, true
+					}
+				}
+				if barBox, _, _, _, _, compact := e.codeVScrollFor(r); compact && in(barBox) {
+					return ui.CursorDefault, true
+				}
+			}
+		}
+	}
+	return ui.CursorDefault, false
+}
+
 func scaleColorAlpha(c ui.Color, factor float32) ui.Color {
 	if factor >= 1 {
 		return c
@@ -432,8 +494,9 @@ func (e *Editor) paintCodeHeaderLeft(p *ui.Painter, bounds ui.Rect, d decoration
 
 	lbDoc := codeLanguagePillRect(d, e.ReadOnly || e.printing)
 	lb := ui.Rect{X: lbDoc.X + bounds.X + ddx, Y: lbDoc.Y + bounds.Y + ddy, W: lbDoc.W, H: lbDoc.H}
+	langHot := !e.printing && !e.ReadOnly && ((e.langOpen && e.langID == d.id) || e.hovered(lbDoc, 0))
 	if !e.printing && !e.ReadOnly {
-		if (e.langOpen && e.langID == d.id) || e.hovered(lbDoc, 0) {
+		if langHot {
 			p.Fill(lb, cc.PillHover, 6*z)
 		} else if cc.PillFill.A > 0 {
 			p.Fill(lb, cc.PillFill, 6*z)
@@ -452,7 +515,11 @@ func (e *Editor) paintCodeHeaderLeft(p *ui.Painter, bounds ui.Rect, d decoration
 	startX := lb.X + max(6*z, (lb.W-contentW)/2)
 	p.RichText(startX, lb.Y+(lb.H-th)/2, max(1, lb.W-12*z), span)
 	if showChev {
-		p.Icon(iconChevron, ui.Rect{X: startX + tw + gap, Y: lb.Y + (lb.H-chevS)/2, W: chevS, H: chevS}, cc.HeaderMuted)
+		chevInk := cc.HeaderMuted
+		if langHot {
+			chevInk = cc.HeaderInk
+		}
+		p.Icon(iconChevron, ui.Rect{X: startX + tw + gap, Y: lb.Y + (lb.H-chevS)/2, W: chevS, H: chevS}, chevInk)
 	}
 }
 

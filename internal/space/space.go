@@ -72,9 +72,12 @@ type Space struct {
 	// "modified", newest first (version 8).
 	Sort map[string]string `json:"sort,omitempty"`
 	// AttachmentsDir is the folder the space keeps attachments in, as a
-	// slash-separated path relative to Root (version 10). Empty keeps the
-	// older arrangement: an assets folder beside each document.
+	// slash-separated path relative to Root (version 10). Empty keeps
+	// attachments beside each document (assets/ or <doc>.assets/).
 	AttachmentsDir string `json:"attachmentsDir,omitempty"`
+	// PerDocAssets keeps new attachments in <document>.assets/ beside each
+	// document instead of a shared assets/ folder (version 11).
+	PerDocAssets bool `json:"perDocAssets,omitempty"`
 }
 
 // Sorts are the ways a folder may sort, beside its own order ("").
@@ -119,7 +122,18 @@ func (s *Space) SetAttachmentsDir(dir string) bool {
 		return false
 	}
 	s.AttachmentsDir = clean
+	s.PerDocAssets = false
 	return true
+}
+
+// SetPerDocAssets configures whether new attachments go into a per-document
+// <document>.assets/ folder beside each document. Enabling it clears any
+// space-wide AttachmentsDir.
+func (s *Space) SetPerDocAssets(on bool) {
+	s.PerDocAssets = on
+	if on {
+		s.AttachmentsDir = ""
+	}
 }
 
 // SetSort sets how the folder dir sorts; "" goes back to its own order.
@@ -452,6 +466,9 @@ func (st *State) migrate() {
 		} else {
 			s.AttachmentsDir = ""
 		}
+		if s.AttachmentsDir != "" {
+			s.PerDocAssets = false
+		}
 		for _, rel := range s.Pinned {
 			if !st.IsFavorite(s.ID, rel) {
 				st.Favorites = append(st.Favorites, Favorite{s.ID, rel})
@@ -493,8 +510,9 @@ type State struct {
 // external space and its explicit ExternalFiles collection; older states
 // acquire it on the first external open. Version 10 added
 // Space.AttachmentsDir, the folder new attachments go in; empty means an
-// assets folder beside each document, as before.
-const CurrentVersion = 10
+// assets folder beside each document, as before. Version 11 added
+// Space.PerDocAssets for <document>.assets/ folders beside each document.
+const CurrentVersion = 11
 
 // ErrNotFound reports a space ID the state does not have.
 var ErrNotFound = errors.New("space: not found")

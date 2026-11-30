@@ -727,7 +727,7 @@ func (a *App) placeEntry(rel, dir string, index int) {
 	if dir != "" {
 		sp.SetExpanded(dir, true)
 	}
-	a.moved(sp, rel, to)
+	a.movedAfterRelocate(sp, rel, to)
 	sp.Place(dir, names, path.Base(to), index)
 	a.saveState()
 	a.refreshTree()

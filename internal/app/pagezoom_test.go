@@ -124,22 +124,39 @@ func TestPageZoomMoreMenuPaletteFocusWindowAndIsolation(t *testing.T) {
 	tt.SetSize(1500, 860)
 	settle(tt)
 
-	// More menu -> 页面缩放 -> 125%.
+	// More menu inline zoom stepper keeps the popover open for repeated taps and resets cleanly.
 	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("页面缩放"); err != nil {
+	if err := tt.Click("放大页面"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("125%"); err != nil {
+	if a.pageZoom() != 1.1 {
+		t.Fatalf("first inline zoom-in = %v; want 1.1", a.pageZoom())
+	}
+	if !a.moreMenuOpen {
+		t.Fatal("more menu closed after KeepOpen zoom step")
+	}
+	if err := tt.Click("放大页面"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.pageZoom() != 1.25 {
-		t.Fatalf("more menu zoom = %v; want 1.25", a.pageZoom())
+	if a.pageZoom() != 1.2 {
+		t.Fatalf("second inline zoom-in = %v; want 1.2", a.pageZoom())
 	}
+	if err := tt.Click("重置为 100%"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.pageZoom() != 1.0 {
+		t.Fatalf("inline zoom reset = %v; want 1.0", a.pageZoom())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	a.setPageZoom(1.25)
+	tt.Frame()
 
 	// Command palette zoom in (125% -> 130%) and reset (130% -> 100%).
 	a.openPalette()

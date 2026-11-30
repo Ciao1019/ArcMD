@@ -79,7 +79,7 @@ func IsSyncPathIn(rel, attachmentsDir string) bool {
 			}
 		}
 		dirParts := parts[2 : len(parts)-1]
-		if slices.Contains(dirParts, "assets") || containsDirSeq(dirParts, attParts) {
+		if slices.ContainsFunc(dirParts, vault.IsAssetsDirName) || containsDirSeq(dirParts, attParts) {
 			return true
 		}
 		return vault.IsDocument(base) || isSyncAttachment(base)
@@ -90,7 +90,7 @@ func IsSyncPathIn(rel, attachmentsDir string) bool {
 		}
 	}
 	dirParts := parts[:len(parts)-1]
-	if slices.Contains(dirParts, "assets") || containsDirSeq(dirParts, attParts) {
+	if slices.ContainsFunc(dirParts, vault.IsAssetsDirName) || containsDirSeq(dirParts, attParts) {
 		return true
 	}
 	return vault.IsDocument(base) || isSyncAttachment(base)

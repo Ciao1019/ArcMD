@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/fuzzy"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/egoist/mygo/ui"
 )
@@ -413,76 +414,182 @@ func reservedCombos() []editor.Combo {
 	return out
 }
 
-// settingsShortcuts lists the shortcuts; a click on one records a new key
-// for it.
-func (a *App) settingsShortcuts(c *ui.Context) {
-	t := c.Theme()
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			settingsHeading(c, i18n.T("快捷键"), i18n.T("点击快捷键后按下新的组合键；Esc 取消，⌫ 清除。所有功能也都能从命令栏找到。"))
-		})
-		ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c.Key("keys-typora-headings"), i18n.T("Typora 标题键")).
-				Tooltip(i18n.T("将标题 1–6 设为 ⌘1–⌘6（切换空间仍可用 ⌃1–⌃9）")).
-				Disabled(a.prefs == nil).Clicked() {
-				a.applyTyporaHeadings()
-			}
-			if ui.Button(c.Key("keys-reset-all"), i18n.T("全部恢复默认")).Disabled(a.prefs == nil || len(a.prefs.Keys) == 0).Clicked() {
-				a.resetKeys("")
-				a.recording = ""
-			}
-		})
-	})
-	settingsGroup(c, "shortcut-list", func() {
-		for i, b := range bindings {
-			id := b.id
-			row := ui.Row(c.Key("key-row:" + id)).Height(36).PaddingX(12).Gap(8).AlignItems(ui.Center)
-			if i%2 == 1 {
-				row.Background(t.Text.Alpha(0.025))
-			}
-			row.Children(func() {
-				ui.Text(c, i18n.T(b.label)).Grow(1).MinWidth(0)
-				_, custom := a.prefs.Keys[id]
-				if custom && a.recording != id {
-					reset := ui.ButtonBase(c.Key("key-reset:" + id)).Height(24).PaddingX(6).Radius(5).Label(i18n.T("恢复默认：") + i18n.T(b.label)).Cursor(ui.CursorPointer)
-					if reset.Hovered() {
-						reset.Background(hoverFill(t))
-					}
-					reset.Children(func() { ui.Text(c, i18n.T("恢复默认")).FontSize(12).TextColor(t.TextMuted) })
-					if reset.Clicked() {
-						a.resetKeys(id)
-					}
-				}
-				a.keyField(c, b)
-			})
-		}
-	})
-	settingsGroup(c, "shortcut-fixed", func() {
-		for i, s := range fixedShortcuts {
-			keys := s.keys
-			if s.label == "切换到第 N 个空间" {
-				keys = a.spaceSwitchShortcutKeys()
-			}
-			row := ui.Row(c.Key(s.label)).Height(34).PaddingX(12).AlignItems(ui.Center)
-			if i%2 == 1 {
-				row.Background(t.Text.Alpha(0.025))
-			}
-			row.Children(func() {
-				ui.Text(c, i18n.T(s.label)).Grow(1).MinWidth(0)
-				ui.Text(c, i18n.T(keys)).FontSize(12).TextColor(t.TextMuted).NoWrap()
-			})
-		}
-	})
+func shortcutGroupOf(b binding) string {
+	if b.editor {
+		return "writing"
+	}
+	switch b.id {
+	case "sidebar", "focus", "source", "outline", "mindmap", "full-width",
+		"zoom-in", "zoom-out", "zoom-reset",
+		"split-add", "split-close", "split-next",
+		"bookmark", "bookmarks", "prev-bookmark", "next-bookmark":
+		return "view"
+	default:
+		return "general"
+	}
 }
 
-// keyField shows a command's keys; clicked, it takes the next key pressed.
-func (a *App) keyField(c *ui.Context, b binding) {
-	t := c.Theme()
+func matchShortcut(query, label, rawLabel, keys string) bool {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return true
+	}
+	if _, ok := fuzzy.Score(q, label+" "+rawLabel+" "+keys); ok {
+		return true
+	}
+	ql := strings.ToLower(q)
+	return strings.Contains(strings.ToLower(label), ql) ||
+		strings.Contains(strings.ToLower(rawLabel), ql) ||
+		strings.Contains(strings.ToLower(keys), ql)
+}
+
+// settingsShortcuts lists the shortcuts with live search and open hairline
+// sections directly on the clean settings sheet.
+func (a *App) settingsShortcuts(c *ui.Context, pal settingsLook) {
+	settingsLead(c, pal, i18n.T("点击快捷键后按下新的组合键；Esc 取消，⌫ 清除。所有功能也都能从命令栏找到。"))
+
+	// Crisp framed search bar matching the Settings input language.
+	ui.Box(c.Key("shortcut-search-wrap")).Padding(12, 0, 4, 0).Children(func() {
+		searchBox := ui.Row(c.Key("shortcut-search-box")).Height(34).
+			Padding(0, 8, 0, 11).Gap(8).Radius(9).AlignItems(ui.Center).
+			Background(pal.inputBg).Border(1, pal.inputBorder).
+			Shadow(0, 1, 2, 0, pal.inputShadow)
+		searchBox.Children(func() {
+			ui.Icon(c, iconSearch).FontSize(14).TextColor(pal.muted).Shrink(0)
+			inp := a.textInput(c.Key("shortcut-search"), &a.shortcutQuery).
+				Placeholder(i18n.T("搜索快捷键或命令…")).Label(i18n.T("搜索快捷键")).
+				FontSize(13).Background(ui.Transparent).BorderWidth(0).
+				Padding(4, 0).Grow(1).MinWidth(0)
+			if inp.Focused() {
+				searchBox.Border(1.5, pal.searchFocusRim)
+			}
+			if a.shortcutQuery != "" {
+				clr := ui.ButtonBase(c.Key("shortcut-search-clear")).Size(20, 20).Radius(5).Center().
+					Cursor(ui.CursorPointer).Label(i18n.T("清除搜索"))
+				if clr.Hovered() {
+					clr.Background(pal.segHoverBg)
+				}
+				clr.Children(func() {
+					ui.Icon(c, iconX).FontSize(12).TextColor(pal.muted)
+				})
+				if clr.Clicked() {
+					a.shortcutQuery = ""
+				}
+			}
+		})
+	})
+
+	renderBindingRow := func(b binding) {
+		id := b.id
+		row := ui.Row(c.Key("key-row:" + id)).Height(42).Gap(8).AlignItems(ui.Center)
+		row.Children(func() {
+			ui.Text(c, i18n.T(b.label)).FontSize(13.5).TextColor(pal.text).Grow(1).MinWidth(0).SingleLine()
+			_, custom := a.prefs.Keys[id]
+			if custom && a.recording != id {
+				reset := ui.ButtonBase(c.Key("key-reset:" + id)).Height(24).PaddingX(8).Radius(6).
+					Label(i18n.T("恢复默认：") + i18n.T(b.label)).Cursor(ui.CursorPointer)
+				if reset.Hovered() {
+					reset.Background(pal.segHoverBg)
+				}
+				reset.Children(func() { ui.Text(c, i18n.T("恢复默认")).FontSize(11.5).TextColor(pal.muted).NoWrap() })
+				if reset.Clicked() {
+					a.resetKeys(id)
+				}
+			}
+			a.keyField(c, pal, b)
+		})
+	}
+
+	q := strings.TrimSpace(a.shortcutQuery)
+	totalMatched := 0
+
+	if q == "" {
+		groups := []struct {
+			id    string
+			title string
+		}{
+			{"general", i18n.T("文档与导航")},
+			{"view", i18n.T("视图与分屏")},
+			{"writing", i18n.T("写作与格式")},
+		}
+		for _, g := range groups {
+			var items []binding
+			for _, b := range bindings {
+				if shortcutGroupOf(b) == g.id {
+					items = append(items, b)
+				}
+			}
+			if len(items) == 0 {
+				continue
+			}
+			totalMatched += len(items)
+			settingsSection(c, pal, g.title, "")
+			for i, b := range items {
+				if i > 0 {
+					settingsDivider(c, pal)
+				}
+				renderBindingRow(b)
+			}
+		}
+	} else {
+		var matched []binding
+		for _, b := range bindings {
+			if matchShortcut(q, i18n.T(b.label), b.label, a.keyLabel(b.id)) {
+				matched = append(matched, b)
+			}
+		}
+		if len(matched) > 0 {
+			totalMatched += len(matched)
+			ui.Box(c).Height(6)
+			for i, b := range matched {
+				if i > 0 {
+					settingsDivider(c, pal)
+				}
+				renderBindingRow(b)
+			}
+		}
+	}
+
+	var matchedFixed []struct{ keys, label string }
+	for _, s := range fixedShortcuts {
+		keys := s.keys
+		if s.label == "切换到第 N 个空间" {
+			keys = a.spaceSwitchShortcutKeys()
+		}
+		if matchShortcut(q, i18n.T(s.label), s.label, i18n.T(keys)) {
+			matchedFixed = append(matchedFixed, struct{ keys, label string }{keys: keys, label: s.label})
+		}
+	}
+	if len(matchedFixed) > 0 {
+		totalMatched += len(matchedFixed)
+		settingsSection(c, pal, i18n.T("固定快捷键"), "")
+		for i, s := range matchedFixed {
+			if i > 0 {
+				settingsDivider(c, pal)
+			}
+			ui.Row(c.Key(s.label)).Height(42).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, i18n.T(s.label)).FontSize(13.5).TextColor(pal.text).Grow(1).MinWidth(0).SingleLine()
+				settingsKbd(c, pal, i18n.T(s.keys))
+			})
+		}
+	}
+
+	if totalMatched == 0 {
+		ui.Row(c.Key("shortcut-empty")).Padding(32, 0).Center().Children(func() {
+			ui.Text(c, i18n.T("没有匹配的快捷键")).FontSize(13).TextColor(pal.muted)
+		})
+	}
+}
+
+// keyField shows a command's keys as a compact sculptural keycap; clicked, it records the next key pressed.
+func (a *App) keyField(c *ui.Context, pal settingsLook, b binding) {
+	const r float32 = 7
 	recording := a.recording == b.id
-	f := ui.Box(c.Key("key-field:" + b.id)).Height(26).MinWidth(96).PaddingX(10).Radius(6).Center().Focusable().
-		Role(ui.RoleButton).Label(i18n.T("更改快捷键：") + i18n.T(b.label)).Cursor(ui.CursorPointer).Background(t.Text.Alpha(0.06))
-	if recording {
-		f.Border(1.5, t.Accent).Background(t.Accent.Alpha(0.1))
+	f := ui.Box(c.Key("key-field:"+b.id)).Height(26).MinWidth(40).Padding(0, 9.5).Radius(r).Center().Focusable().
+		Role(ui.RoleButton).Label(i18n.T("更改快捷键：") + i18n.T(b.label)).Cursor(ui.CursorPointer).Shrink(0)
+	switch {
+	case recording:
+		f.Background(pal.accentSoftBg).Border(1.5, pal.accent)
 		if a.recordFocus {
 			f.Focus()
 			a.recordFocus = !f.Focused()
@@ -512,17 +619,29 @@ func (a *App) keyField(c *ui.Context, b binding) {
 			// Focus went elsewhere: stop recording.
 			a.recording = ""
 		}
-	} else if f.Hovered() {
-		f.Background(t.Text.Alpha(0.1))
+	case f.Hovered():
+		f.Background(pal.btnHover).Border(1, pal.accent.Alpha(0.60)).Shadow(0, 1.5, 0, 0, pal.kbdShadow)
+	default:
+		f.Shadow(0, 1.5, 0, 0, pal.kbdShadow).
+			Draw(func(pt *ui.Painter, rect ui.Rect) {
+				pt.FillGradient(rect, ui.LinearGradient{
+					Angle: 180,
+					Stops: []ui.GradientStop{
+						{Color: pal.kbdTop, At: 0},
+						{Color: pal.kbdBot, At: 1},
+					},
+				}, r)
+				pt.Stroke(rect, pal.kbdBorder, r, 1)
+			})
 	}
 	f.Children(func() {
 		switch label := a.keyLabel(b.id); {
 		case recording:
-			ui.Text(c, i18n.T("按下快捷键…")).FontSize(12).TextColor(t.Accent).NoWrap()
+			ui.Text(c, i18n.T("按下快捷键…")).FontSize(11.5).FontWeight(600).TextColor(pal.accent).NoWrap()
 		case label == "":
-			ui.Text(c, i18n.T("未设置")).FontSize(12).TextColor(t.TextMuted).NoWrap()
+			ui.Text(c, i18n.T("未设置")).FontSize(11.5).TextColor(pal.muted).NoWrap()
 		default:
-			ui.Text(c, label).FontSize(12).NoWrap()
+			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(pal.kbdInk).NoWrap()
 		}
 	})
 	if f.Clicked() && !recording {

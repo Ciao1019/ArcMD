@@ -143,7 +143,7 @@ func (a *App) moveInSpace(sp *space.Space, rel, dir string) string {
 	if dir != "" {
 		sp.SetExpanded(dir, true)
 	}
-	a.moved(sp, rel, to)
+	a.movedAfterRelocate(sp, rel, to)
 	delete(a.pageTrees, sp.ID)
 	if a.library.open && a.library.page == libSpaces {
 		a.loadLibrary()

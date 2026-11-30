@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -521,6 +522,9 @@ func (a *App) relinkWhiteboardEmbed(sp *space.Space, oldRel, newRel string) {
 	if sp == nil || oldRel == "" || newRel == "" || oldRel == newRel {
 		return
 	}
+	if !vault.IsWhiteboard(oldRel) && !vault.IsPDF(oldRel) && !vault.IsBook(oldRel) {
+		return
+	}
 	oldBase := path.Base(oldRel)
 	newBase := path.Base(newRel)
 	matchURL := func(docRel, raw string) (string, bool) {
@@ -599,6 +603,222 @@ func (a *App) relinkWhiteboardEmbed(sp *space.Space, oldRel, newRel string) {
 		if len(urls) > 0 {
 			d.ed.RelocateImages(urls)
 			_ = d.save()
+		}
+	}
+}
+
+type noteSectionMove struct {
+	src, dst *space.Space
+	from, to string
+}
+
+func noteSectionURL(raw string, targetSpace *space.Space, targetRel string, hostSpace *space.Space) string {
+	target, _, ok := wiki.ParseSectionRef(raw)
+	if !ok {
+		return raw
+	}
+	if !vault.IsMarkdown(target) && strings.EqualFold(path.Ext(targetRel), ".md") {
+		stripped := strings.TrimSuffix(targetRel, path.Ext(targetRel))
+		if _, _, valid := wiki.ParseSectionRef(stripped + "#h"); valid {
+			targetRel = stripped
+		}
+	}
+	if targetSpace == hostSpace {
+		targetRel = "/" + targetRel
+	} else {
+		targetRel = path.Base(targetRel)
+	}
+	_, suffix, _ := strings.Cut(raw, "#")
+	return targetRel + "#" + suffix
+}
+
+func (a *App) rebaseNoteSection(raw string, src *space.Space, hostRel string, dst *space.Space, move noteSectionMove) string {
+	sp, rel, _, err := a.resolveNoteSection(&document{space: src, rel: hostRel}, raw)
+	if err != nil {
+		return raw
+	}
+	if sp == move.src && within(rel, move.from) {
+		sp, rel = move.dst, move.to+rel[len(move.from):]
+	}
+	return noteSectionURL(raw, sp, rel, dst)
+}
+
+func (a *App) noteSectionBeforeMove(source *document, raw string, move noteSectionMove, spaceDocs func(*space.Space) []vault.Doc) (*space.Space, string, bool) {
+	target, _, ok := wiki.ParseSectionRef(raw)
+	if !ok {
+		return nil, "", false
+	}
+	exists := func(sp *space.Space, rel string) bool {
+		if !isNoteSectionDocument(rel) {
+			return false
+		}
+		physicalSpace, physicalRel := sp, rel
+		if sp == move.src && within(rel, move.from) {
+			physicalSpace, physicalRel = move.dst, move.to+rel[len(move.from):]
+		} else if sp == move.dst && within(rel, move.to) {
+			return false
+		}
+		full, err := resolveFile(physicalSpace, physicalRel)
+		if err != nil {
+			return false
+		}
+		info, err := os.Stat(full)
+		return err == nil && !info.IsDir()
+	}
+	if !source.space.IsExternal() {
+		docDir := path.Dir(source.rel)
+		if docDir == "." {
+			docDir = ""
+		}
+		var candidates []string
+		rootRel := strings.TrimPrefix(target, "/")
+		if !strings.HasPrefix(target, "/") && docDir != "" {
+			candidates = append(candidates, path.Join(docDir, target))
+		}
+		if len(candidates) == 0 || candidates[0] != rootRel {
+			candidates = append(candidates, rootRel)
+		}
+		for _, candidate := range candidates {
+			for _, rel := range noteTargetCandidates(candidate) {
+				if exists(source.space, rel) {
+					return source.space, rel, true
+				}
+			}
+		}
+	}
+	if strings.Contains(target, "/") {
+		return nil, "", false
+	}
+	lookup := noteLookupName(target)
+	var candidates []place
+	for _, sp := range a.state.Spaces {
+		for _, doc := range spaceDocs(sp) {
+			id, rel := sp.ID, doc.Path
+			if sp == move.dst && within(rel, move.to) {
+				id, rel = move.src.ID, move.from+rel[len(move.to):]
+			}
+			if wiki.Same(vault.Title(rel), lookup) {
+				candidates = append(candidates, place{id, rel})
+			}
+		}
+	}
+	priority := func(id string) int {
+		if id == source.space.ID {
+			return -1
+		}
+		return slices.IndexFunc(a.state.Spaces, func(sp *space.Space) bool { return sp.ID == id })
+	}
+	slices.SortFunc(candidates, func(first, second place) int {
+		if diff := priority(first.space) - priority(second.space); diff != 0 {
+			return diff
+		}
+		return strings.Compare(first.rel, second.rel)
+	})
+	if len(candidates) == 0 {
+		return nil, "", false
+	}
+	first := candidates[0]
+	if !isNoteSectionDocument(first.rel) {
+		return nil, "", false
+	}
+	return a.state.Get(first.space), first.rel, true
+}
+
+func (a *App) relinkNoteSectionFiles(move noteSectionMove, skipMoving bool) {
+	if move.src == nil || move.dst == nil || move.src.IsExternal() || move.dst.IsExternal() || vault.IsDocument(move.from) && !vault.IsMarkdown(move.from) {
+		return
+	}
+	cachedDocs := map[string][]vault.Doc{}
+	spaceDocs := func(sp *space.Space) []vault.Doc {
+		if docs, ok := cachedDocs[sp.ID]; ok {
+			return docs
+		}
+		var docs []vault.Doc
+		if sp.IsExternal() {
+			for rel := range sp.ExternalFiles {
+				docs = append(docs, vault.Doc{Path: rel})
+			}
+		} else if list, err := vault.List(sp.Root); err == nil {
+			docs = list
+		}
+		cachedDocs[sp.ID] = docs
+		return docs
+	}
+	resident := map[place]bool{}
+	rewrite := func(d *document) bool {
+		if d.loadErr != nil || d.isWhiteboard() || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() || d.ed.ReadOnly {
+			return false
+		}
+		before := &document{space: d.space, rel: d.rel}
+		if d.space == move.dst && within(d.rel, move.to) {
+			before.space, before.rel = move.src, move.from+d.rel[len(move.to):]
+		}
+		urls := map[string]string{}
+		references := d.ed.ImageURLs()
+		if d.sourceHasPendingEdits() {
+			doc := editor.ImportMarkdown(d.preview)
+			doc.MapImages(func(raw string) string {
+				if !slices.Contains(references, raw) {
+					references = append(references, raw)
+				}
+				return raw
+			})
+		}
+		for _, raw := range references {
+			sp, rel, ok := a.noteSectionBeforeMove(before, raw, move, spaceDocs)
+			if !ok || sp != move.src || !within(rel, move.from) {
+				continue
+			}
+			next := noteSectionURL(raw, move.dst, move.to+rel[len(move.from):], d.space)
+			if next != raw {
+				urls[raw] = next
+			}
+		}
+		if len(urls) == 0 {
+			return false
+		}
+		if d.sourceHasPendingEdits() {
+			d.syncSourceToModel()
+		}
+		d.ed.RelocateImages(urls)
+		if d.source {
+			d.refreshSourceFromModel()
+		}
+		return true
+	}
+	for _, d := range a.residentDocuments() {
+		resident[place{d.space.ID, d.rel}] = true
+		if skipMoving && (d.space == move.src && within(d.rel, move.from) || d.space == move.dst && within(d.rel, move.to)) {
+			continue
+		}
+		rewrite(d)
+	}
+	for _, sp := range a.state.Spaces {
+		if sp.IsExternal() {
+			continue
+		}
+		for _, info := range spaceDocs(sp) {
+			isArcmd := strings.EqualFold(path.Ext(info.Path), ".arcmd")
+			if resident[place{sp.ID, info.Path}] || skipMoving && sp == move.dst && within(info.Path, move.to) || (!vault.IsMarkdown(info.Path) && !isArcmd) {
+				continue
+			}
+			text, err := readFile(sp, info.Path)
+			if err != nil {
+				continue
+			}
+			if isArcmd {
+				if !strings.Contains(text, "#") || !strings.Contains(text, `"image"`) {
+					continue
+				}
+			} else if !strings.Contains(text, "![[") || !strings.Contains(text, "#") {
+				continue
+			}
+			d := openDocument(sp, info.Path, text, false)
+			if rewrite(d) {
+				if err := d.save(); err != nil {
+					a.notify("更新 %s 的双链失败。%v", info.Path, err)
+				}
+			}
 		}
 	}
 }

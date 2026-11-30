@@ -79,7 +79,7 @@ func ListSpaceDatabases(spaceRoot string) ([]SpaceDBInfo, error) {
 		if d.IsDir() {
 			if p != spaceRoot {
 				name := d.Name()
-				if strings.HasPrefix(name, ".") || name == "assets" || name == "node_modules" {
+				if strings.HasPrefix(name, ".") || vault.IsAssetsDirName(name) || name == "node_modules" {
 					return filepath.SkipDir
 				}
 			}

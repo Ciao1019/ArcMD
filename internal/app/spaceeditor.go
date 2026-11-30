@@ -228,6 +228,7 @@ func (a *App) colorPad(c *ui.Context, f *spaceForm, ink ui.Color, size float32) 
 			turn(0, -0.05)
 		}
 
+		preview := lookOf(*th, a.docTheme.Dark)
 		for i, hex := range th.Colors {
 			d, ring := float32(knobOther), float32(2.5)
 			if i == 0 {
@@ -236,7 +237,15 @@ func (a *App) colorPad(c *ui.Context, f *spaceForm, ink ui.Color, size float32) 
 			k := ui.Box(c.Key(fmt.Sprintf("knob%d", i))).Absolute().PassThrough()
 			d *= scale * k.Animate("scale", knobScale(f.knob == i, hovered == i && f.knob < 0), 120*time.Millisecond)
 			x, y := knobAt(hex)
-			k.Left(half+x*scale-d/2).Top(half+y*scale-d/2).Size(d, d).Radius(d/2).Background(ui.Hex(hex)).
+			fill := ui.Hex(hex)
+			if i < len(preview.stops) {
+				if preview.Solid {
+					fill = preview.stops[i].Over(materialGrey(preview.systemDark))
+				} else {
+					fill = preview.stops[i]
+				}
+			}
+			k.Left(half+x*scale-d/2).Top(half+y*scale-d/2).Size(d, d).Radius(d/2).Background(fill).
 				Border(ring, white).Shadow(0, 2, 6, 0, black.Alpha(0.28))
 		}
 

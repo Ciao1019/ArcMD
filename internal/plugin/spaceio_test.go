@@ -217,11 +217,14 @@ func TestIsSyncPathInAndCustomAttachmentsDir(t *testing.T) {
 		!IsSyncPathIn("Notes/attachments/clip.bin", "attachments") ||
 		!IsSyncPathIn("Files/Media/clip.mp4", "Files/Media") ||
 		!IsSyncPathIn("Files/Media/2026/clip.mp4", "Files/Media/") ||
-		!IsSyncPathIn(".arcmd/templates/attachments/clip.bin", "attachments") {
-		t.Fatal("IsSyncPathIn rejected valid custom attachment paths")
+		!IsSyncPathIn(".arcmd/templates/attachments/clip.bin", "attachments") ||
+		!IsSyncPath("Notes/周报.assets/diagram.png") ||
+		!IsSyncPath("Notes/周报.assets/embed.pdf") {
+		t.Fatal("IsSyncPathIn rejected valid custom or per-document .assets paths")
 	}
 	if IsSyncPathIn("Notes/archive.zip", "") ||
 		IsSyncPathIn("Notes/archive.zip", ".") ||
+		IsSyncPath("Notes/.assets/secret.png") ||
 		IsSyncPathIn("attachments/.DS_Store", "attachments") ||
 		IsSyncPathIn("Notes/archive.zip", "../escape") {
 		t.Fatal("IsSyncPathIn accepted disallowed or unsafe paths")

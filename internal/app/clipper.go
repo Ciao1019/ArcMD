@@ -59,6 +59,7 @@ type clipSpaceContext struct {
 	Symbol         string                `json:"symbol,omitempty"`
 	Color          string                `json:"color,omitempty"`
 	AttachmentsDir string                `json:"attachmentsDir,omitempty"`
+	PerDocAssets   bool                  `json:"perDocAssets,omitempty"`
 	Active         bool                  `json:"active"`
 	Folders        []string              `json:"folders"`
 	Templates      []string              `json:"templates"`
@@ -199,6 +200,7 @@ func (a *App) ctlClipContext() (any, error) {
 			Symbol:         sp.Symbol,
 			Color:          primaryColor,
 			AttachmentsDir: sp.AttachmentsDir,
+			PerDocAssets:   sp.PerDocAssets,
 			Active:         sp.ID == activeID,
 			Folders:        folders,
 			Templates:      tmplNames,
@@ -357,6 +359,7 @@ func (a *App) ctlClipUploadAsset(raw []byte) (any, error) {
 	var p struct {
 		Space      string `json:"space"`
 		DocDir     string `json:"docDir"`
+		DocPath    string `json:"docPath"`
 		Filename   string `json:"filename"`
 		MimeType   string `json:"mimeType"`
 		DataBase64 string `json:"dataBase64"`
@@ -397,10 +400,19 @@ func (a *App) ctlClipUploadAsset(raw []byte) (any, error) {
 	if docDir == "." {
 		docDir = ""
 	}
+	docPath := strings.Trim(strings.ReplaceAll(strings.TrimSpace(p.DocPath), `\`, "/"), "/")
 	writeDir, urlDir := path.Join(docDir, assetsDir), assetsDir
 	folderMode := false
 	if folder := attachmentFolder(sp); folder != "" {
 		writeDir, urlDir, folderMode = folder, folder, true
+	} else if perDocAssets(sp) && docPath != "" {
+		if d := path.Dir(docPath); d != "." {
+			docDir = d
+		} else {
+			docDir = ""
+		}
+		docAssets := vault.DocAssetsDirName(docPath)
+		writeDir, urlDir = path.Join(docDir, docAssets), docAssets
 	}
 
 	base := assetName(safeName)
@@ -419,7 +431,7 @@ func (a *App) ctlClipUploadAsset(raw []byte) (any, error) {
 		if fi, stErr := os.Lstat(full); stErr == nil {
 			if fi.Mode().IsRegular() && fi.Size() == int64(len(data)) {
 				if existing, rErr := os.ReadFile(full); rErr == nil && bytes.Equal(existing, data) {
-					relURL := path.Join(urlDir, cand)
+					relURL := escapeImagePath(path.Join(urlDir, cand))
 					if folderMode {
 						relURL = docRelativeURL(docDir, path.Join(urlDir, cand))
 					}
@@ -444,7 +456,7 @@ func (a *App) ctlClipUploadAsset(raw []byte) (any, error) {
 		}
 		a.markSelfWrite(full)
 		a.invalidateResolvedImages()
-		relURL := path.Join(urlDir, cand)
+		relURL := escapeImagePath(path.Join(urlDir, cand))
 		if folderMode {
 			relURL = docRelativeURL(docDir, path.Join(urlDir, cand))
 		}
@@ -522,9 +534,20 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 		if dir == "." {
 			dir = ""
 		}
-		finalRel, cErr := vault.CreateFile(sp.Root, dir, title, ".md", body)
+		finalRel, cErr := vault.CreateFile(sp.Root, dir, title, ".md", "")
 		if cErr != nil {
 			return nil, cErr
+		}
+		if perDocAssets(sp) {
+			if rebased, changed := a.relocateClipAssetsToPerDoc(sp, dir, finalRel, body); changed {
+				body = rebased
+			}
+		}
+		if wErr := vault.Write(sp.Root, finalRel, body); wErr != nil {
+			if full, rErr := vault.Resolve(sp.Root, finalRel); rErr == nil {
+				_ = os.Remove(full)
+			}
+			return nil, wErr
 		}
 		_ = history.Record(sp.Root, finalRel, body, now, false)
 		a.noteExternalWrite(sp, finalRel)
@@ -563,6 +586,12 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 				initial = insertClipChunk(initial, clipChunk, p.DailyPosition)
 			}
 			initial = applyMetadataPatch(initial, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), nil, nil, p.Frontmatter)
+			if perDocAssets(sp) {
+				dailyDir := cleanRelDir(path.Dir(rel))
+				if rebased, changed := a.relocateClipAssetsToPerDoc(sp, dailyDir, rel, initial); changed {
+					initial = rebased
+				}
+			}
 			full, rErr := vault.Resolve(sp.Root, rel)
 			if rErr != nil {
 				return nil, rErr
@@ -587,6 +616,12 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 				next = insertClipChunk(cur, clipChunk, p.DailyPosition)
 			}
 			next = applyMetadataPatch(next, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), nil, nil, p.Frontmatter)
+			if perDocAssets(sp) {
+				dailyDir := cleanRelDir(path.Dir(rel))
+				if rebased, changed := a.relocateClipAssetsToPerDoc(sp, dailyDir, rel, next); changed {
+					next = rebased
+				}
+			}
 			if err := a.commitMarkdownForControl(sp, rel, next); err != nil {
 				return nil, err
 			}
@@ -621,6 +656,12 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 			next = insertClipChunk(cur, clipChunk, p.AppendPosition)
 		}
 		next = applyMetadataPatch(next, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), nil, nil, p.Frontmatter)
+		if perDocAssets(sp) {
+			appendDir := cleanRelDir(path.Dir(rel))
+			if rebased, changed := a.relocateClipAssetsToPerDoc(sp, appendDir, rel, next); changed {
+				next = rebased
+			}
+		}
 		if err := a.commitMarkdownForControl(sp, rel, next); err != nil {
 			return nil, err
 		}
@@ -932,8 +973,8 @@ func (a *App) uninstallClipperHostAction() {
 	a.notify("已移除 %d 个浏览器的剪藏连接。", removed)
 }
 
-func (a *App) settingsWebClipper(c *ui.Context, sep func(), row func(key, label, note string, control func())) {
-	settingsHeading(c, i18n.T("浏览器剪藏 (Web Clipper)"), i18n.T("搭配 Chrome / Edge / Arc / Brave 扩展一键剪藏网页正文、高亮批注与防盗链图片到本地空间或多维数据库，离线亦可静默写入。"))
+func (a *App) settingsWebClipper(c *ui.Context, pal settingsLook, sep func(), row func(key, label, note string, control func())) {
+	settingsSection(c, pal, i18n.T("浏览器剪藏 (Web Clipper)"), i18n.T("搭配 Chrome / Edge / Arc / Brave 扩展一键剪藏网页正文、高亮批注与防盗链图片到本地空间或多维数据库，离线亦可静默写入。"))
 	if !a.clipperChecked {
 		a.refreshClipperTargets()
 	}
@@ -954,24 +995,112 @@ func (a *App) settingsWebClipper(c *ui.Context, sep func(), row func(key, label,
 		hostNote = fmt.Sprintf(i18n.T("已检测到 %s，点击即可一键安装连接"), strings.Join(detectedNames, " / "))
 	}
 
-	settingsGroup(c, "web-clipper", func() {
-		row("clipper-host", i18n.T("浏览器连接宿主"), hostNote, func() {
-			if ui.Button(c.Key("install-clipper"), i18n.T("一键安装连接")).Clicked() {
-				a.installClipperHostAction()
+	row("clipper-host", i18n.T("浏览器连接宿主"), hostNote, func() {
+		if settingsBtn(c, pal, "install-clipper", i18n.T("一键安装连接"), sbtnPrimary, false).Clicked() {
+			a.installClipperHostAction()
+		}
+		if len(installedNames) > 0 {
+			if settingsBtn(c, pal, "uninstall-clipper", i18n.T("卸载"), sbtnDanger, false).Clicked() {
+				a.uninstallClipperHostAction()
 			}
-			if len(installedNames) > 0 {
-				if ui.Button(c.Key("uninstall-clipper"), i18n.T("卸载")).Clicked() {
-					a.uninstallClipperHostAction()
-				}
-			}
-			if ui.Button(c.Key("open-clipper-repo"), i18n.T("获取扩展")).Clicked() {
-				_ = mygo.Shell.OpenExternal(clipper.ExtensionRepoURL)
-			}
-		})
-		sep()
-		row("clipper-ext-ids", i18n.T("附加扩展 ID（可选）"), i18n.T("官方扩展开箱即用；自定义打包时可填逗号分隔的 32 位扩展 ID 并重新安装"), func() {
-			a.textInput(c.Key("clipper-ext-input"), &a.clipperExtInput).Width(320).
-				Placeholder(clipper.DefaultExtensionID).Label(i18n.T("附加扩展 ID"))
-		})
+		}
+		if settingsBtn(c, pal, "open-clipper-repo", i18n.T("获取扩展"), sbtnSecondary, false).Clicked() {
+			_ = mygo.Shell.OpenExternal(clipper.ExtensionRepoURL)
+		}
 	})
+	sep()
+	row("clipper-ext-ids", i18n.T("附加扩展 ID（可选）"), i18n.T("官方扩展开箱即用；自定义打包时可填逗号分隔的 32 位扩展 ID 并重新安装"), func() {
+		settingsInputStyle(a.textInput(c.Key("clipper-ext-input"), &a.clipperExtInput), pal).Grow(1).MinWidth(0).
+			Placeholder(clipper.DefaultExtensionID).Label(i18n.T("附加扩展 ID"))
+	})
+}
+
+func (a *App) relocateClipAssetsToPerDoc(sp *space.Space, docDir, docRel, md string) (string, bool) {
+	doc := editor.ImportMarkdown(md)
+	destDir := vault.DocAssetsRel(docRel)
+	urlDir := vault.DocAssetsDirName(docRel)
+	rewritten := map[string]string{}
+	var movedSrcDirs []string
+	changed := false
+
+	doc.MapImages(func(raw string) string {
+		if to, ok := rewritten[raw]; ok {
+			return to
+		}
+		base, frag, hasFrag := strings.Cut(raw, "#")
+		clean := path.Clean(strings.ReplaceAll(unescapeImagePath(base), `\`, "/"))
+		if !strings.HasPrefix(clean, assetsDir+"/") {
+			return raw
+		}
+		fileName := strings.TrimPrefix(clean, assetsDir+"/")
+		if fileName == "" || strings.Contains(fileName, "/") {
+			return raw
+		}
+		srcRel := path.Join(docDir, clean)
+		srcFull, err := vault.Resolve(sp.Root, srcRel)
+		if err != nil {
+			return raw
+		}
+		data, err := os.ReadFile(srcFull)
+		if err != nil {
+			return raw
+		}
+		ext := vault.FileExt(fileName)
+		stem := strings.TrimSuffix(assetName(fileName), ext)
+		var chosen string
+		for i := 1; i < 1000; i++ {
+			cand := assetName(fileName)
+			if i > 1 {
+				cand = fmt.Sprintf("%s-%d%s", stem, i, ext)
+			}
+			dstFull, rErr := vault.Resolve(sp.Root, path.Join(destDir, cand))
+			if rErr != nil {
+				return raw
+			}
+			if existing, rErr := os.ReadFile(dstFull); rErr == nil {
+				if bytes.Equal(existing, data) {
+					chosen = cand
+					break
+				}
+				continue
+			}
+			if mkErr := os.MkdirAll(filepath.Dir(dstFull), 0o755); mkErr != nil {
+				return raw
+			}
+			if cErr := fsutil.CreateFileAtomic(dstFull, data, 0o644); errors.Is(cErr, fs.ErrExist) {
+				continue
+			} else if cErr != nil {
+				return raw
+			}
+			a.markSelfWrite(dstFull)
+			chosen = cand
+			break
+		}
+		if chosen == "" {
+			return raw
+		}
+		if a.countLocalImageReferences(sp, canonicalPath(srcFull)) == 0 {
+			_ = os.Remove(srcFull)
+			movedSrcDirs = append(movedSrcDirs, filepath.Dir(srcFull))
+		}
+		next := escapeImagePath(path.Join(urlDir, chosen))
+		if hasFrag {
+			next += "#" + frag
+		}
+		rewritten[raw] = next
+		if next != raw {
+			changed = true
+		}
+		return next
+	})
+	for _, d := range movedSrcDirs {
+		if entries, err := os.ReadDir(d); err == nil && len(entries) == 0 {
+			_ = os.Remove(d)
+		}
+	}
+	if !changed {
+		return md, false
+	}
+	a.invalidateResolvedImages()
+	return editor.ExportMarkdown(doc), true
 }

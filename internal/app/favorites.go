@@ -102,12 +102,32 @@ func (g favoriteGrid) slotAt(x, y float32) int {
 	return min(row*g.cols+col, g.n-1)
 }
 
+// favoritesVisible reports whether the favorites section takes space above
+// the space header: whenever favorites exist, the empty hint card is still
+// shown, or a drag is holding open a favorites slot.
+func (a *App) favoritesVisible() bool {
+	return len(a.state.Favorites) > 0 || !a.state.FavoritesHintDismissed || a.favDrop != nil
+}
+
+// acceptsFavoriteDrop reports whether d contains at least one document not yet
+// in the favorites.
+func (a *App) acceptsFavoriteDrop(d dragged) bool {
+	for _, p := range a.dragDocsOf(d) {
+		if !a.state.IsFavorite(d.space, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // favorites builds the favorites: the grid and the strip under it, or the
-// card standing for none.
-func (a *App) favorites(c *ui.Context) {
+// card standing for none. When forceStrip is true (dragging a document over
+// the top bar while favorites are hidden), the drop strip opens immediately.
+func (a *App) favorites(c *ui.Context, forceStrip bool) {
 	favs := a.state.Favorites
 	drop := a.favDrop
 	if len(favs) == 0 && !a.state.FavoritesHintDismissed {
+		a.favStripOver = false
 		a.favoritesCard(c)
 		return
 	}
@@ -157,7 +177,7 @@ func (a *App) favorites(c *ui.Context) {
 		if len(favs) > 0 {
 			ui.Box(c).Height(4)
 		}
-		a.favoritesStrip(c, len(favs) > 0)
+		a.favoritesStrip(c, len(favs) > 0, forceStrip)
 	})
 }
 
@@ -291,30 +311,25 @@ func (a *App) renameUnder(c *ui.Context, tile ui.Element) {
 	})
 }
 
-// favoritesStrip is the strip under the tiles: 6 DIPs of nothing (8 with no
-// favorites), 36 saying "添加到收藏" while a document not pinned yet is
-// dragged over it.
-func (a *App) favoritesStrip(c *ui.Context, has bool) {
+// favoritesStrip is the strip under the tiles: 6 DIPs of nothing (0 while
+// favorites are hidden at rest), 36 saying "添加到收藏" while a document not
+// pinned yet is dragged over it.
+func (a *App) favoritesStrip(c *ui.Context, has, forceTarget bool) {
 	t := c.Theme()
-	h := float32(8)
+	h := float32(0)
 	if has {
 		h = 6
 	}
 	strip := ui.Box(c.Key("favorites-strip")).Radius(10).Center()
-	accepts := func(d dragged) bool {
-		for _, p := range a.dragDocsOf(d) {
-			if !a.state.IsFavorite(d.space, p) {
-				return true
-			}
-		}
-		return false
-	}
-	if d, ok := ui.Drop[dragged](strip); ok && accepts(d) {
+	if d, ok := ui.Drop[dragged](strip); ok && a.acceptsFavoriteDrop(d) {
+		a.dragGrab.consumed = true
 		a.pinAt(d, len(a.state.Favorites))
 		a.listDrop = nil
+		a.favStripOver = false
 	}
 	d, over := ui.DragOver[dragged](strip)
-	targeted := over && accepts(d)
+	targeted := forceTarget || (over && a.acceptsFavoriteDrop(d))
+	a.favStripOver = targeted
 	if targeted {
 		h = 36
 		strip.Background(hoverFill(t)).Draw(func(p *ui.Painter, r ui.Rect) {

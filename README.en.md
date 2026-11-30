@@ -6,7 +6,7 @@
 
 [简体中文](README.md) · English
 
-<a href="mygo.json"><img src="https://img.shields.io/badge/version-0.5.4-F21158" alt="Version 0.5.4"></a>
+<a href="mygo.json"><img src="https://img.shields.io/badge/version-0.5.5-F21158" alt="Version 0.5.5"></a>
 <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-F25F11" alt="macOS, Windows and Linux">
 <a href="https://github.com/egoist/mygo"><img src="https://img.shields.io/badge/built%20with-Go%20%2B%20MyGo-00ADD8?logo=go&amp;logoColor=white" alt="Built natively with Go and MyGo"></a>
 <a href=".github/workflows/build.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088ff?logo=githubactions&amp;logoColor=white" alt="CI workflow configuration"></a>
@@ -27,7 +27,7 @@
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-windows-en.svg" height="56" alt="Download ArcMD for Windows — x64 installer and ZIP"></a>
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-linux-en.svg" height="56" alt="Download ArcMD for Linux — x64 and ARM64, DEB and TAR.GZ"></a>
 
-<sub>The current version is 0.5.4. The buttons open the releases page, or you can <a href="#build-from-source">build from source</a>.</sub>
+<sub>The current version is 0.5.5. The buttons open the releases page, or you can <a href="#build-from-source">build from source</a>.</sub>
 
 <br><br>
 
@@ -118,6 +118,8 @@ ArcMD edits and autosaves standard **`.md` Markdown** files (`.md`, `.markdown`,
 | **Space Q&A & Cloud Sync** | Press <kbd>⌘J</kbd> for a zero-index Space research panel streaming cited answers with inline monogram chips, gliding source previews, OpenAI / DeepSeek / OpenRouter / local Ollama presets, streaming Chat Completions & Responses protocol selection, and `arcmd ask -protocol` / `ARCMD_AI_PROTOCOL`; built-in `arcmd mcp` and CLI control for local coding agents; pure-Go `wazero` WASM plugin sandbox with on-demand marketplace plugins including **Cloud Sync** (S3 / R2 / OSS / COS / MinIO & WebDAV 3-way incremental sync) and **Image Host**. |
 
 **Small core, extensible by design**: ArcMD builds in a read-only Space Q&A agent, local CLI/MCP agent control, and a pure-Go `wazero` WASM plugin sandbox (with permission prompts, isolated secrets, verified marketplace downloads, and local `.zip` install), while official plugins live in [`Ciao1019/arcmd-plugins`](https://github.com/Ciao1019/arcmd-plugins) for on-demand installation so the core editor stays fast and lean. See the [plugin specification](docs/plugins.md).
+
+**Section transclusion**: Write `![[Design Notes#Architecture]]` or `![[notes/Design Notes.md#Architecture]]` on its own paragraph to embed that heading and its sub-sections read-only in place up to the next heading of the same or higher level. Typing `![[` autocompletes existing notes, and typing `#` after picking a note lists its H1–H6 headings. Embeds reflect live unsaved edits in resident documents, open the source heading or reveal the source file in one click, preserve Obsidian syntax on save, and render in Mind Map and vector PDF exports.
 
 ---
 

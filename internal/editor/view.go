@@ -57,20 +57,33 @@ const (
 	blurHold
 )
 
+type databaseResourceState struct {
+	target, viewID string
+	revision       uint64
+	snapshot       string
+}
+
 type Editor struct {
-	notesDoc      *document.Document
-	notesRevision uint64
-	notesKey      string
-	noteRefs      []noteReferences
-	noteOrder     []string
-	imageResize   imageResize
-	linkRevision  uint64
-	wikiHover     wikiHoverState
-	services      ui.Services
-	pairs         []autoPair
-	pairRevision  uint64
-	noAutoPair    bool
-	hoverID       string
+	noteSections    map[string]*noteSectionCache
+	loadNoteSection func(string) (NoteSection, error)
+	openNoteSection func(string)
+	notePendingID   string
+	notePendingAt   time.Time
+	notePendingWait bool
+	noteAncestors   map[string]bool
+	notesDoc        *document.Document
+	notesRevision   uint64
+	notesKey        string
+	noteRefs        []noteReferences
+	noteOrder       []string
+	imageResize     imageResize
+	linkRevision    uint64
+	wikiHover       wikiHoverState
+	services        ui.Services
+	pairs           []autoPair
+	pairRevision    uint64
+	noAutoPair      bool
+	hoverID         string
 	*Buffer
 	Scroll                                         ui.ScrollState
 	RequestFocus                                   bool
@@ -114,6 +127,7 @@ type Editor struct {
 	resizeX                                        float32
 	menuOpen                                       bool
 	ctxMenuOpen                                    bool
+	selTurnOpen, selAlignOpen                      bool
 	menuID                                         string
 	menuSub                                        string
 	menuScroll                                     ui.ScrollState
@@ -217,12 +231,13 @@ type Editor struct {
 	footerH float32
 	// printing paints for paper: no caret, hints, controls or hover
 	// (print.go).
-	printing        bool
-	printPageH      float32
-	mapTablePreview bool // compact cell metrics for read-only document map previews
-	mapMathPreview  bool // compact formula width (no full-column \tag stretch) in document map
-	mapListNumber   int  // explicit numbered-list ordinal for single-block document map previews
-	mapListIndent   int  // original list indent level for numbered-list marker style (1., a., i.)
+	printing         bool
+	noteSectionChild bool
+	printPageH       float32
+	mapTablePreview  bool // compact cell metrics for read-only document map previews
+	mapMathPreview   bool // compact formula width (no full-column \tag stretch) in document map
+	mapListNumber    int  // explicit numbered-list ordinal for single-block document map previews
+	mapListIndent    int  // original list indent level for numbered-list marker style (1., a., i.)
 	// typewriter keeps the caret's line at the middle of the page; dim
 	// fades the blocks but the caret's, as focus mode does.
 	typewriter, dim bool
@@ -279,6 +294,7 @@ type Editor struct {
 	books                       map[string]*BookViewer
 	bookEmbedRev                map[string]uint64
 	embedBooks                  map[string]embedBookCache
+	databaseSnapshots           map[string]databaseResourceState
 	loadBook                    func(string) (*bookdoc.Document, uint64, error)
 	openBook                    func(string, bool)
 	openBookInBrowser           func(string)
@@ -370,12 +386,14 @@ type Editor struct {
 }
 
 type row struct {
-	leafRevision uint64
-	leaf         document.Leaf
-	layout       *textLayout
-	rect         ui.Rect
-	x, y         float32
-	picture      *imageFigure
+	noteSection    *noteSectionCache
+	noteSectionKey string
+	leafRevision   uint64
+	leaf           document.Leaf
+	layout         *textLayout
+	rect           ui.Rect
+	x, y           float32
+	picture        *imageFigure
 	// number is the position of a numbered item in its list, from 1.
 	number int
 	// size is the font size, which sizes the row's hand-drawn marks.
@@ -765,6 +783,9 @@ type Options struct {
 	OpenWiki    func(name string)
 	OpenTag     func(tag string)
 	WikiSuggest func(typed string) []WikiItem
+	// WikiHeadingSuggest lists the headings of target, by what is typed
+	// after its "#", to complete an embed being typed.
+	WikiHeadingSuggest func(target, typed string) []WikiItem
 	// EmojiSuggest lists the emoji whose shortcodes match what is typed
 	// after a colon, the best first.
 	EmojiSuggest func(typed string) []EmojiItem
@@ -822,10 +843,13 @@ type Options struct {
 	SaveWhiteboardLib     func([]whiteboard.LibraryItem)
 	ImportWhiteboardLib   func(onLoad func([]whiteboard.LibraryItem))
 	// PDF embed integration callbacks.
-	LoadPDF   func(url string) (*pdfdoc.Document, uint64, error)
-	OpenPDF   func(url string, split bool)
-	AttachPDF func()
-	AsyncPDF  bool
+	LoadPDF           func(url string) (*pdfdoc.Document, uint64, error)
+	LoadNoteSection   func(ref string) (NoteSection, error)
+	OpenNoteSection   func(ref string)
+	RevealNoteSection func(ref string)
+	OpenPDF           func(url string, split bool)
+	AttachPDF         func()
+	AsyncPDF          bool
 	// HTML / EPUB embed integration callbacks.
 	LoadBook            func(url string) (*bookdoc.Document, uint64, error)
 	OpenBook            func(url string, split bool)
@@ -928,9 +952,10 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 			text = e.spaced(text, e.Caret)
 		}
 	}
-	if !e.pairInput(r, text) {
+	if !e.skipNoteSectionCloser(r, text) && !e.pairInput(r, text) {
 		e.Buffer.ReplaceText(r, text)
 	}
+	e.promoteNoteSection()
 	e.reveal, e.vertical = true, false
 	leaf := e.Engine.LeafAt(e.Caret)
 	if e.isSlashDismissed(leaf.Block.ID) && (!strings.HasPrefix(leaf.Block.Text(), "/") || (text == "/" && leaf.Block.Text() == "/")) {
@@ -957,6 +982,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 
 func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	e.services = c.Services()
+	e.promoteIdleNoteSection(c)
 	e.asyncPDF = o.AsyncPDF && !c.Instant()
 	// Native window drags do not go through a split divider or the host's
 	// panel animation. Detect them here, including in detached windows.
@@ -995,6 +1021,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	e.boardWikiSuggest = o.BoardWikiSuggest
 	e.openWikiSplit = o.OpenWikiSplit
 	e.loadPDF = o.LoadPDF
+	e.loadNoteSection, e.openNoteSection = o.LoadNoteSection, o.OpenNoteSection
 	e.openPDF = o.OpenPDF
 	e.attachPDF = o.AttachPDF
 	e.loadBook = o.LoadBook
@@ -1039,7 +1066,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	e.pruneBlocks()
 	e.announceBlocks(c)
 	e.watchSlash()
-	e.watchWiki(o.WikiSuggest)
+	e.watchWiki(o.WikiSuggest, o.WikiHeadingSuggest)
 	e.watchComplete(c.Now(), o.EmojiSuggest, o.WikiSuggest)
 	var surface ui.Element
 	pane.Children(func() {
@@ -1188,7 +1215,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 					// Keep the text cursor while dragging a text selection across margins.
 				case e.resizing != nil || e.hoveredResizer() != nil:
 					surface.Cursor(ui.CursorResizeEW)
-				case e.dragID != "" || e.tableDrag.holding || e.tableColDrag.holding || e.blocks.marquee:
+				case e.dragID != "" || e.tableDrag.holding || e.tableColDrag.holding || e.blocks.marquee || e.codeBarDrag != "" || e.codeVBarDrag != "":
 					surface.Cursor(ui.CursorDefault)
 				case hoveredDirectLink:
 					surface.Cursor(ui.CursorPointer)
@@ -1197,8 +1224,12 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 				case hoveredGap:
 					// A click here adds a paragraph rather than placing the caret.
 					surface.Cursor(ui.CursorPointer)
-				case inside && !e.inInlineMathPopover(px, py) && e.inSideMargin(px, py):
-					surface.Cursor(ui.CursorDefault)
+				case inside && !e.inInlineMathPopover(px, py):
+					if cur, ok := e.codeCardCursor(px, py); ok {
+						surface.Cursor(cur)
+					} else if e.inSideMargin(px, py) {
+						surface.Cursor(ui.CursorDefault)
+					}
 				}
 				e.hoverID = ""
 				e.boardHoverID = ""
@@ -1229,6 +1260,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 				e.boardControls(c, o)
 				e.pdfControls(c, o)
 				e.bookControls(c, o)
+				e.noteSectionControls(c, o)
 				e.databaseControls(c, o)
 				e.bookmarkMarks(c)
 				if o.Footer != nil {
@@ -1303,7 +1335,7 @@ func clampPageZoom(z float32) float32 {
 }
 
 func (e *Editor) zoomFactor() float32 {
-	if e.printing || e.mapTablePreview || e.pageZoom <= 0 {
+	if e.printing && !e.noteSectionChild || e.mapTablePreview || e.pageZoom <= 0 {
 		return 1
 	}
 	return clampPageZoom(e.pageZoom)
@@ -1357,7 +1389,7 @@ func (e *Editor) layout(o Options) {
 	if e.find.open {
 		findKey = e.find.query
 	}
-	embedStale := false
+	embedStale := e.noteSectionsStale()
 	if e.loadWhiteboard != nil && len(e.embedBoards) > 0 {
 		for url, cached := range e.embedBoards {
 			if _, rev, err := e.loadWhiteboard(url); err == nil && rev != cached.rev {
@@ -1439,7 +1471,10 @@ func (e *Editor) layout(o Options) {
 	} else {
 		centerPad = (o.Width - e.column) / 2
 	}
-	if e.printing {
+	if e.noteSectionChild {
+		e.padding = 16
+		e.rightPadding = 16
+	} else if e.printing {
 		e.padding = max(46, centerPad)
 		e.rightPadding = e.padding
 	} else if o.CompactMargins {
@@ -1569,6 +1604,20 @@ func (e *Editor) layout(o Options) {
 			delete(e.cache, id)
 		}
 	}
+	usedSections := map[string]bool{}
+	for _, r := range e.rows {
+		if r.noteSection != nil {
+			usedSections[r.noteSectionKey] = true
+		}
+	}
+	for cacheKey, cached := range e.noteSections {
+		if !usedSections[cacheKey] {
+			if cached.editor != nil {
+				cached.editor.ClearImages()
+			}
+			delete(e.noteSections, cacheKey)
+		}
+	}
 	if len(e.heightHints) > len(e.rows)+cacheTrimHysteresis {
 		for id := range e.heightHints {
 			if _, hasDec := e.decorationIDs[id]; !hasDec && !e.Engine.HasLeaf(id) {
@@ -1608,20 +1657,21 @@ func (e *Editor) layout(o Options) {
 
 func (e *Editor) layoutOptions() Options {
 	return Options{
-		Theme:          &e.cacheTheme,
-		Page:           e.page,
-		Width:          e.width,
-		FontSize:       e.readingSize,
-		LineHeight:     e.readingLine,
-		Zoom:           e.pageZoom,
-		FontFamily:     e.fontFamily,
-		Column:         e.laidPage.column,
-		FullWidth:      e.laidPage.fullWidth,
-		CodeNoWrap:     e.codeNoWrap,
-		CodeMaxHeight:  e.codeMaxHeight,
-		ImageMaxHeight: e.imageMaxHeight,
-		LoadImage:      e.loadImage,
-		LoadWhiteboard: e.loadWhiteboard,
+		Theme:           &e.cacheTheme,
+		Page:            e.page,
+		Width:           e.width,
+		FontSize:        e.readingSize,
+		LineHeight:      e.readingLine,
+		Zoom:            e.pageZoom,
+		FontFamily:      e.fontFamily,
+		Column:          e.laidPage.column,
+		FullWidth:       e.laidPage.fullWidth,
+		CodeNoWrap:      e.codeNoWrap,
+		CodeMaxHeight:   e.codeMaxHeight,
+		ImageMaxHeight:  e.imageMaxHeight,
+		LoadImage:       e.loadImage,
+		LoadWhiteboard:  e.loadWhiteboard,
+		LoadNoteSection: e.loadNoteSection,
 	}
 }
 
@@ -1767,7 +1817,9 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		h = max(h, font.Size*font.LineHeight)
 		row := row{leafRevision: e.Revision(), leaf: leaf, layout: laid, rect: ui.Rect{X: x, Y: y, W: w}, x: x + left, y: y + top, number: number, size: font.Size, tableHeader: header}
 		total := e.applyCodeCompact(&row, top, bottom, gap, h)
-		if isWhiteboardEmbed(b) {
+		if isNoteSectionEmbed(b) {
+			total = e.layoutNoteSection(&row, o, gap)
+		} else if isWhiteboardEmbed(b) {
 			total = e.layoutWhiteboardEmbed(&row, o, gap)
 		} else if isPDFEmbed(b) {
 			total = e.layoutPDFEmbed(&row, o, gap)
@@ -2222,14 +2274,14 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					// The source well is a background, below the selection and TeX.
 					e.paintMath(p, bounds, r, t)
 				}
-				if (e.focused || e.ctxMenuOpen) && len(e.blocks.ids) == 0 && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID {
+				if (e.focused || e.ctxMenuOpen || e.selMenuOpen()) && len(e.blocks.ids) == 0 && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID {
 					if r.mathHidden && r.math != nil {
 						w, h := r.math.W*r.mathScale, (r.math.Ascent+r.math.Descent)*r.mathScale
 						p.Fill(ui.Rect{X: bounds.X + r.rect.X + dx + (r.rect.W-w)/2 - 3, Y: bounds.Y + r.rect.Y + dy + r.mathTop - 2, W: w + 6, H: h + 4}, t.Selection, 3)
 					} else if r.mermaidHidden && r.mermaid != nil {
 						mw, mh := r.mermaid.W*r.mermaidScale, r.mermaid.H*r.mermaidScale
 						p.Fill(ui.Rect{X: bounds.X + r.rect.X + dx + (r.rect.W-mw)/2 - 3, Y: bounds.Y + r.rect.Y + dy + r.mermaidTop - 2, W: mw + 6, H: mh + 4}, t.Selection, 4)
-					} else if !isWhiteboardBlock(r.leaf.Block) && !r.boardEmbed && !r.pdfEmbed && !r.bookEmbed && !r.dbEmbed {
+					} else if !isWhiteboardBlock(r.leaf.Block) && !r.boardEmbed && !r.pdfEmbed && !r.bookEmbed && !r.dbEmbed && r.noteSection == nil {
 						local := ui.TextInputRange{Start: max(0, selection.Start-r.leaf.Start), End: min(r.leaf.End, selection.End) - r.leaf.Start}
 						for _, rect := range r.layout.SelectionRects(local) {
 							rect.X += bounds.X + r.x + dx - scrollX - 1.5
@@ -2253,6 +2305,9 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					return
 				}
 				if e.paintBookRow(p, bounds, r, t) {
+					return
+				}
+				if e.paintNoteSection(p, bounds, r, t) {
 					return
 				}
 				if e.paintDatabaseRow(p, bounds, r, t) {
@@ -3058,6 +3113,7 @@ func (e *Editor) inInlineMathPopover(x, y float32) bool {
 // dismissing transient block, formula, and menu states.
 func (e *Editor) blur() {
 	e.UnmarkText()
+	e.FlushNoteSection()
 	if e.Anchor != e.Caret {
 		e.SetSelection(e.Caret, e.Caret)
 	}
@@ -3076,6 +3132,7 @@ func (e *Editor) blur() {
 	e.complete.open = false
 	e.menuOpen, e.menuID, e.menuSub = false, "", ""
 	e.ctxMenuOpen = false
+	e.selTurnOpen, e.selAlignOpen = false, false
 	e.colorOpen, e.langOpen, e.listNumOpen = false, false, false
 	e.linkOpen = false
 	e.markPop = markPopover{}
