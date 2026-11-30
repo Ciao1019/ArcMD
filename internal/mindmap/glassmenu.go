@@ -60,12 +60,18 @@ func mindmapGlassMenuOptions(c *ui.Context) ui.PopoverMenuOptions {
 	const subOffset float32 = 11
 	panelLevel := -1
 	prevSubOpenedLeft := false
+	var levels []*mmMenuPanelFrame
 	return ui.PopoverMenuOptions{
 		Panel: func(panel ui.Element) {
 			panelLevel++
 			if panelLevel == 0 {
 				prevSubOpenedLeft = false
+				levels = levels[:0]
 			}
+			level := panelLevel
+			frame := &mmMenuPanelFrame{level: level}
+			levels = append(levels, frame)
+			pillSt := ui.Local(panel, mmMenuPillKey{}, func() mmMenuPillState { return mmMenuPillState{} })
 			panel.MinWidth(188).Background(ui.Transparent).NoShadow().Radius(radius).Padding(6).Gap(2).
 				Material(uiglass.Glass{Style: uiglass.Regular, Tint: tint, Clarity: clarity}).
 				BorderWidth(1).BorderLinearGradient(rimGrad).
@@ -79,6 +85,9 @@ func mindmapGlassMenuOptions(c *ui.Context) ui.PopoverMenuOptions {
 							{Color: sheenBot, At: 1},
 						},
 					}, radius)
+					childHi := level+1 < len(levels) && levels[level+1].hasHi
+					tgt := frame.resolveTarget(r, childHi, t.Accent, t.SurfaceHover)
+					paintMMMenuPill(pt, r, radius, pillSt, tgt)
 				}).
 				Transition(mindmapGlassTransition)
 			if panelLevel > 0 {
@@ -108,6 +117,18 @@ func mindmapGlassMenuOptions(c *ui.Context) ui.PopoverMenuOptions {
 		},
 		Item: func(item ui.Element) {
 			item.Height(30).Padding(0, 10).Radius(8)
+			if panelLevel < 0 || panelLevel >= len(levels) {
+				return
+			}
+			frame := levels[panelLevel]
+			idx := frame.rowCount
+			frame.rowCount++
+			if item.Highlighted() && !item.IsDisabled() {
+				frame.hasHi = true
+				frame.hiItem = item
+				frame.hiRow = idx
+				item.Background(ui.Transparent)
+			}
 		},
 	}
 }

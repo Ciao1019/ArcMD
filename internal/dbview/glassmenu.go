@@ -79,7 +79,7 @@ func applyDBSubmenuGap(panel ui.Element, preferLeft bool) (openedLeft bool) {
 	return openedLeft
 }
 
-func dbGlassPanelStyle(t *ui.Theme, width float32) func(ui.Element) {
+func dbGlassPanelStyle(t *ui.Theme, width float32) func(ui.Element, ...func(*ui.Painter, ui.Rect)) {
 	white := ui.RGB(255, 255, 255)
 	black := ui.RGB(0, 0, 0)
 	var (
@@ -120,11 +120,15 @@ func dbGlassPanelStyle(t *ui.Theme, width float32) func(ui.Element) {
 		shadow = t.Text.Alpha(0.16)
 	}
 	const radius float32 = 14
-	return func(panel ui.Element) {
+	return func(panel ui.Element, drawExtra ...func(*ui.Painter, ui.Rect)) {
 		if width > 0 {
 			panel.Width(width)
 		} else {
 			panel.MinWidth(188)
+		}
+		var extra func(*ui.Painter, ui.Rect)
+		if len(drawExtra) > 0 {
+			extra = drawExtra[0]
 		}
 		panel.Background(ui.Transparent).NoShadow().Radius(radius).Padding(6).Gap(2).
 			Material(uiglass.Glass{Style: uiglass.Regular, Tint: tint, Clarity: clarity}).
@@ -139,6 +143,9 @@ func dbGlassPanelStyle(t *ui.Theme, width float32) func(ui.Element) {
 						{Color: sheenBot, At: 1},
 					},
 				}, radius)
+				if extra != nil {
+					extra(pt, r)
+				}
 			}).
 			Transition(dbGlassTransition)
 	}
@@ -158,22 +165,46 @@ func dbGlassMenuOptionsWithDir(c *ui.Context, preferLeftSubmenus bool) ui.Popove
 	dangerActive := false
 	dangerDepth := -1
 	prevSubOpenedLeft := false
+	var levels []*dbMenuPanelFrame
 	return ui.PopoverMenuOptions{
 		Panel: func(panel ui.Element) {
 			panelLevel++
 			if panelLevel == 0 {
 				dangerActive, dangerDepth = consumeDBDangerHighlight()
 				prevSubOpenedLeft = preferLeftSubmenus
+				levels = levels[:0]
 			}
-			stylePanel(panel)
+			level := panelLevel
+			frame := &dbMenuPanelFrame{level: level}
+			levels = append(levels, frame)
+			pillSt := ui.Local(panel, dbMenuPillKey{}, func() dbMenuPillState { return dbMenuPillState{} })
+			stylePanel(panel, func(pt *ui.Painter, r ui.Rect) {
+				childHi := level+1 < len(levels) && levels[level+1].hasHi
+				tgt := frame.resolveTarget(r, childHi, t.Accent, dangerFill, t.SurfaceHover)
+				paintDBMenuPill(pt, r, 14, pillSt, tgt)
+			})
 			if panelLevel > 0 {
 				prevSubOpenedLeft = applyDBSubmenuGap(panel, prevSubOpenedLeft)
 			}
 		},
 		Item: func(item ui.Element) {
 			item.Height(30).Padding(0, 10).Radius(8)
-			if dangerActive && panelLevel == dangerDepth && item.Highlighted() && !item.IsDisabled() {
-				item.Background(dangerFill).TextColor(white)
+			if panelLevel < 0 || panelLevel >= len(levels) {
+				return
+			}
+			frame := levels[panelLevel]
+			idx := frame.rowCount
+			frame.rowCount++
+			if item.Highlighted() && !item.IsDisabled() {
+				isDanger := dangerActive && panelLevel == dangerDepth
+				frame.hasHi = true
+				frame.hiItem = item
+				frame.hiRow = idx
+				frame.hiDanger = isDanger
+				item.Background(ui.Transparent)
+				if isDanger {
+					item.TextColor(white)
+				}
 			}
 		},
 	}
@@ -263,6 +294,7 @@ func dbGlassInputWithMenu(c *ui.Context, el ui.Element) (ui.Element, bool) {
 		onAccent = white
 	}
 	rowIdx := 0
+	var frame *dbMenuPanelFrame
 	el.PopoverMenu(func(m *ui.Menu) { m.EditItems() }, ui.PopoverMenuOptions{
 		Panel: func(panel ui.Element) {
 			open = true
@@ -273,7 +305,13 @@ func dbGlassInputWithMenu(c *ui.Context, el ui.Element) (ui.Element, bool) {
 				st.closedOutside = true
 			}
 			rowIdx = 0
-			stylePanel(panel)
+			f := &dbMenuPanelFrame{}
+			frame = f
+			pillSt := ui.Local(panel, dbMenuPillKey{}, func() dbMenuPillState { return dbMenuPillState{} })
+			stylePanel(panel, func(pt *ui.Painter, r ui.Rect) {
+				tgt := f.resolveTarget(r, false, t.Accent, ui.RGB(220, 38, 38), t.SurfaceHover)
+				paintDBMenuPill(pt, r, 14, pillSt, tgt)
+			})
 		},
 		Item: func(item ui.Element) {
 			idx := rowIdx
@@ -287,6 +325,12 @@ func dbGlassInputWithMenu(c *ui.Context, el ui.Element) (ui.Element, bool) {
 				iconCol, mutCol = textCol.Alpha(0.35), textCol.Alpha(0.35)
 			case highlighted:
 				iconCol, mutCol = onAccent, onAccent.Alpha(0.84)
+				if frame != nil {
+					frame.hasHi = true
+					frame.hiItem = item
+					frame.hiRow = idx
+					item.Background(ui.Transparent)
+				}
 			}
 			item.Draw(func(pt *ui.Painter, r ui.Rect) {
 				activeSpecs := specs
