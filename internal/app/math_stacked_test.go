@@ -16,7 +16,7 @@ const stackedMathSource = `r(x)=\prod_{\substack{p\le A\\ p\text{ 为素数}\\p\
 
 const stackedMathMarkdown = `# 公式标注
 
-行内：$` + stackedMathSource + `$ 与 $a\overset{!}{=}b$，以及 $a\equiv b\pmod{5}$。
+行内：$` + stackedMathSource + `$ 与 $a\overset{!}{=}b$，以及 $a\equiv b\mod -1$。
 
 $$
 ` + stackedMathSource + `
@@ -36,6 +36,8 @@ $$
 
 $$
 a\equiv b\pmod{5}\quad a\equiv b\mod{6}\quad a\equiv b\pod{7}\quad a\bmod 8
+\\
+a\equiv b\mod p^2\quad (\mod)
 $$
 `
 
@@ -78,7 +80,7 @@ func TestStackedMathVectorPDF(t *testing.T) {
 	}
 	defer pdf.Close()
 	text := strings.Join(strings.Fields(pdf.PlainText(pdf.PageCount())), "")
-	for _, want := range []string{"∏", "≤", "为素数", "∣", "三项", "def", "!", "(mod5)", "mod6", "(7)", "amod8"} {
+	for _, want := range []string{"∏", "≤", "为素数", "∣", "三项", "def", "!", "(mod5)", "mod6", "(7)", "amod8", "mod−1", "modp2", "(mod)"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("PDF text %q does not contain %q", text, want)
 		}

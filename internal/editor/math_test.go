@@ -286,6 +286,22 @@ func TestMathFenceTyping(t *testing.T) {
 	}
 }
 
+func TestBareModStaysRenderableWhileTyping(t *testing.T) {
+	e, tt := newTester("")
+	focus(e, tt)
+	typeKeys(tt, "$$")
+	typeKeys(tt, `\mod`)
+	if r := e.rows[0]; r.math == nil || r.mathErr != "" || len(r.math.Ops) != 1 || r.math.Ops[0].Text != "mod" {
+		t.Fatalf("bare \\mod must render while editing: %+v", r)
+	}
+	const suffix = ` p^2`
+	typeKeys(tt, suffix)
+	tt.Key(0, ui.KeyTab)
+	if r := e.rows[0]; r.math == nil || r.mathErr != "" || len(r.math.Ops) != 3 || r.leaf.Block.Text() != `\mod`+suffix {
+		t.Fatalf("modulus must render after leaving the source: %+v", r)
+	}
+}
+
 func TestMathPasteContexts(t *testing.T) {
 	for _, kind := range []string{"paragraph", "code", "raw", "math", "cell"} {
 		t.Run(kind, func(t *testing.T) {

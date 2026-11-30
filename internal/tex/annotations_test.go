@@ -142,8 +142,10 @@ func TestParenthesizedModulo(t *testing.T) {
 	if got := strings.Join(texts(layout(t, `x\pmod n`)), ""); got != "x(modn)" {
 		t.Errorf("unbraced argument: %q", got)
 	}
-	if _, err := Layout(`a\pmod`, 20, fixed); err == nil {
-		t.Error("missing argument should be an error")
+	for _, cmd := range []string{`\pmod`, `\pod`} {
+		if _, err := Layout(`a`+cmd, 20, fixed); err == nil {
+			t.Errorf("%s: missing argument should be an error", cmd)
+		}
 	}
 }
 
@@ -153,6 +155,7 @@ func TestRelatedModuloCommands(t *testing.T) {
 		left, right float32
 	}{
 		{`x\mod{n}`, "xmodn", 12, 6},
+		{`x\mod n`, "xmodn", 12, 6},
 		{`x\pod{n}`, "x(n)", 8, 0},
 		{`x\bmod n`, "xmodn", 5, 5},
 	} {
@@ -177,6 +180,48 @@ func TestRelatedModuloCommands(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestModDoesNotConsumeFollowingAtoms(t *testing.T) {
+	const size = 20
+	for _, display := range []bool{false, true} {
+		parse := func(src string) Box {
+			t.Helper()
+			b, err := layoutMode(src, size, fixed, display)
+			if err != nil {
+				t.Fatalf("display=%v, %s: %v", display, src, err)
+			}
+			return b
+		}
+		for _, tc := range [][2]string{{`\mod`, "mod"}, {`(\mod)`, "(mod)"}, {`{\mod}`, "mod"}, {`a\equiv b\mod`, "a≡bmod"}, {`a\mod{6}`, "amod6"}, {`a\mod 6`, "amod6"}} {
+			if got := strings.Join(texts(parse(tc[0])), ""); got != tc[1] {
+				t.Errorf("display=%v, %s: got %q, want %q", display, tc[0], got, tc[1])
+			}
+		}
+
+		want := parse(`p^2`)
+		for _, src := range []string{`a\equiv b\mod p^2`, `a\equiv b\mod{p^2}`} {
+			b := parse(src)
+			if got := strings.Join(texts(b), ""); got != "a≡bmodp2" {
+				t.Fatalf("display=%v, %s: got %q", display, src, got)
+			}
+			p, sup := b.Ops[4], b.Ops[5]
+			if !p.Italic || sup.Y != want.Ops[1].Y || math.Abs(float64((sup.X-p.X)-want.Ops[1].X)) > .001 {
+				t.Errorf("display=%v, %s: p^2 must keep its own baseline and italic correction: %+v", display, src, b.Ops)
+			}
+		}
+
+		b := parse(`a\equiv b\mod -1`)
+		if got := strings.Join(texts(b), ""); got != "a≡bmod−1" {
+			t.Fatalf("display=%v: signed operand = %q", display, got)
+		}
+		mod, minus, digit := b.Ops[3], b.Ops[4], b.Ops[5]
+		modW, _, _ := fixed.Text(mod.Face, mod.Text, mod.Size, false, false)
+		wantMinus := parse(`-1`)
+		if math.Abs(float64(minus.X-mod.X-modW)-size/3.0) > .001 || math.Abs(float64(digit.X-minus.X-wantMinus.Ops[1].X)) > .001 {
+			t.Errorf("display=%v: the minus must use unary spacing: %+v", display, b.Ops)
+		}
 	}
 }
 

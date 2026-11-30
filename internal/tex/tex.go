@@ -568,14 +568,14 @@ func (p *parser) commandNode(name string) (*node, error) {
 		return n, nil
 	case "tag":
 		return p.tagNode()
-	case "boxed", "mod", "pmod", "pod":
+	case "boxed", "pmod", "pod":
 		body, err := p.argument()
 		if err != nil {
 			return nil, err
 		}
 		return &node{kind: name, args: [][]*node{body}}, nil
-	case "bmod":
-		return &node{kind: "bmod"}, nil
+	case "mod", "bmod":
+		return &node{kind: name}, nil
 	case "overbrace", "underbrace", "overbracket", "underbracket":
 		body, err := p.argument()
 		if err != nil {

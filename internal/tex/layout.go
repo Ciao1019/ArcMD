@@ -66,7 +66,7 @@ func class(n *node) string {
 		return class(n.args[0][0])
 	}
 	switch n.kind {
-	case "bin", "rel", "open", "close", "punct":
+	case "bin", "rel", "open", "close", "punct", "mod":
 		return n.kind
 	case "xarrow":
 		return "rel"
@@ -104,7 +104,7 @@ func class(n *node) string {
 // spacing is the space between atoms of classes a and b, in em.
 func spacing(a, b string) float32 {
 	switch {
-	case a == "" || a == "space" || b == "space":
+	case a == "" || a == "space" || b == "space" || a == "mod" || b == "mod":
 		return 0
 	case a == "rel" && b == "rel":
 		return 0
@@ -129,7 +129,7 @@ func atomClasses(nodes []*node) []string {
 		classes[i] = class(n)
 	}
 	// A binary operator with nothing to join on its left or right is a
-	// sign: "-x", "(+1)", "a = -b".
+	// sign: "-x", "(+1)", "a = -b", or "a mod -1".
 	for i, c := range classes {
 		if c != "bin" {
 			continue
@@ -141,7 +141,8 @@ func atomClasses(nodes []*node) []string {
 		if i+1 < len(classes) {
 			next = classes[i+1]
 		}
-		if prev == "" || prev == "bin" || prev == "rel" || prev == "open" || prev == "punct" || prev == "op" || next == "" || next == "rel" || next == "close" || next == "punct" {
+		if prev == "" || prev == "bin" || prev == "rel" || prev == "open" || prev == "punct" || prev == "op" || prev == "mod" ||
+			next == "" || next == "rel" || next == "close" || next == "punct" || next == "mod" {
 			classes[i] = "ord"
 		}
 	}
@@ -296,25 +297,25 @@ func (l *layouter) atom(n *node, size float32, display bool) Box {
 		return Box{W: n.space * size}
 	case "boxed":
 		base = boxed(l.list(n.args[0], size, true), size)
-	case "mod", "pmod", "pod":
-		base.W = size
+	case "mod":
+		lead := size
 		if !display {
-			base.W = size * (8.0 / 18)
-			if n.kind == "mod" {
-				base.W = size * (12.0 / 18)
-			}
+			lead = size * (12.0 / 18)
 		}
-		if n.kind != "mod" {
-			base.place(l.text("(", size, false, false), base.W, 0)
+		base.place(l.text("mod", size, false, false), lead, 0)
+		base.W += size / 3
+	case "pmod", "pod":
+		lead := size
+		if !display {
+			lead = size * (8.0 / 18)
 		}
-		if n.kind != "pod" {
+		base.place(l.text("(", size, false, false), lead, 0)
+		if n.kind == "pmod" {
 			base.place(l.text("mod", size, false, false), base.W, 0)
 			base.W += size / 3
 		}
 		base.place(l.list(n.args[0], size, display), base.W, 0)
-		if n.kind != "mod" {
-			base.place(l.text(")", size, false, false), base.W, 0)
-		}
+		base.place(l.text(")", size, false, false), base.W, 0)
 	case "bmod":
 		// With normal binary spacing (4 mu), this leaves 5 mu on each side.
 		base.place(l.text("mod", size, false, false), size/18, 0)
