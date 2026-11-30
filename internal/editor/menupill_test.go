@@ -59,19 +59,23 @@ func TestGlassMenuPillStateMotionClampingScrollAndReduceMotion(t *testing.T) {
 		t.Fatalf("settled danger = rect=%v col=%v vis=%v anim=%v; want settled red at row2", rSettled, cSettled, vis, anim)
 	}
 
-	// 4. Long vertical jump across disabled items clamps starting Y near target.
+	// 4. Long vertical jump across disabled items glides continuously at full alpha with quartic ease-out.
 	rowFar := glassMenuPillTarget{active: true, rowID: 8, rect: ui.Rect{X: 6, Y: 262, W: 220, H: 30}, color: accent, radius: 8}
 	rFarStart, cFarStart, _, vis, anim := st.step(t0.Add(140*time.Millisecond), pos, rowFar, false)
 	if !vis || !anim {
 		t.Fatalf("long jump start: vis=%v anim=%v; want visible & animating", vis, anim)
 	}
-	if wantY := rowFar.rect.Y - menuPillClampOffset; rFarStart.Y != wantY {
-		t.Fatalf("long jump clamped start Y = %.2f; want %.2f", rFarStart.Y, wantY)
+	if rFarStart.Y != row2Danger.rect.Y {
+		t.Fatalf("long jump start Y = %.2f; want continuous from %.2f", rFarStart.Y, row2Danger.rect.Y)
 	}
-	if cFarStart.A < 70 || cFarStart.A > 110 {
-		t.Fatalf("long jump clamped start alpha = %d; want translucent glide-in around 90", cFarStart.A)
+	if cFarStart.A != 255 {
+		t.Fatalf("long jump start alpha = %d; want full 255 opacity", cFarStart.A)
 	}
-	rFarEnd, cFarEnd, _, _, anim := st.step(t0.Add(240*time.Millisecond), pos, rowFar, false)
+	rFarMid, _, _, vis, anim := st.step(t0.Add(172*time.Millisecond), pos, rowFar, false)
+	if !vis || !anim || rFarMid.Y <= 180 || rFarMid.Y >= 262 {
+		t.Fatalf("long jump mid (32ms): Y=%.2f anim=%v; want fast quartic progress in (180, 262)", rFarMid.Y, anim)
+	}
+	rFarEnd, cFarEnd, _, _, anim := st.step(t0.Add(260*time.Millisecond), pos, rowFar, false)
 	if anim || rFarEnd != rowFar.rect || cFarEnd != accent {
 		t.Fatalf("long jump settled = rect=%v col=%v anim=%v; want settled at rowFar", rFarEnd, cFarEnd, anim)
 	}
@@ -79,7 +83,7 @@ func TestGlassMenuPillStateMotionClampingScrollAndReduceMotion(t *testing.T) {
 	// 5. Same-row scroll tracks immediately without lag.
 	rowScrolled := rowFar
 	rowScrolled.rect.Y -= 24
-	rScr, _, _, _, anim := st.step(t0.Add(250*time.Millisecond), pos, rowScrolled, false)
+	rScr, _, _, _, anim := st.step(t0.Add(270*time.Millisecond), pos, rowScrolled, false)
 	if anim || rScr != rowScrolled.rect {
 		t.Fatalf("same-row scroll = rect=%v anim=%v; want immediate tracking at %v", rScr, anim, rowScrolled.rect)
 	}
@@ -87,27 +91,27 @@ func TestGlassMenuPillStateMotionClampingScrollAndReduceMotion(t *testing.T) {
 	// 6. Same-row color dim (entering submenu) transitions smoothly to parentHover.
 	rowDim := rowScrolled
 	rowDim.color = parentHover
-	_, _, _, _, anim = st.step(t0.Add(260*time.Millisecond), pos, rowDim, false)
+	_, _, _, _, anim = st.step(t0.Add(280*time.Millisecond), pos, rowDim, false)
 	if !anim {
 		t.Fatal("expected color dim transition to animate")
 	}
-	_, cDimEnd, _, vis, anim := st.step(t0.Add(360*time.Millisecond), pos, rowDim, false)
+	_, cDimEnd, _, vis, anim := st.step(t0.Add(380*time.Millisecond), pos, rowDim, false)
 	if !vis || anim || cDimEnd != parentHover {
 		t.Fatalf("settled parent dim = col=%v vis=%v anim=%v; want %v", cDimEnd, vis, anim, parentHover)
 	}
 
 	// 7. Unhighlighting fades out smoothly and stops animating.
-	_, _, _, vis, anim = st.step(t0.Add(370*time.Millisecond), pos, glassMenuPillTarget{}, false)
+	_, _, _, vis, anim = st.step(t0.Add(390*time.Millisecond), pos, glassMenuPillTarget{}, false)
 	if !vis || !anim {
 		t.Fatalf("fade-out start: vis=%v anim=%v; want visible & animating", vis, anim)
 	}
-	_, _, _, vis, anim = st.step(t0.Add(460*time.Millisecond), pos, glassMenuPillTarget{}, false)
+	_, _, _, vis, anim = st.step(t0.Add(470*time.Millisecond), pos, glassMenuPillTarget{}, false)
 	if vis || anim {
 		t.Fatalf("fade-out settled: vis=%v anim=%v; want hidden & stopped", vis, anim)
 	}
 
 	// 8. Re-anchoring panel (switching to another submenu) snaps without sliding.
-	_, _, _, _, _ = st.step(t0.Add(470*time.Millisecond), pos, row0, false)
+	_, _, _, _, _ = st.step(t0.Add(480*time.Millisecond), pos, row0, false)
 	_, _, _, _, _ = st.step(t0.Add(560*time.Millisecond), pos, row0, false)
 	newPos := ui.Point{X: 200, Y: 220}
 	rRe, _, _, vis, anim := st.step(t0.Add(570*time.Millisecond), newPos, row1, false)

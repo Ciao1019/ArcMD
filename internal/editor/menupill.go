@@ -9,11 +9,10 @@ import (
 
 const (
 	menuPillDuration       = 90 * time.Millisecond
-	menuPillFadeDuration   = 75 * time.Millisecond
-	menuPillMaxGlideDist   = float32(76)
-	menuPillClampOffset    = float32(20)
-	menuPillStripOffset    = float32(14)
-	menuPillClampAlpha     = float32(0.35)
+	menuPillMaxDuration    = 140 * time.Millisecond
+	menuPillFadeDuration   = 65 * time.Millisecond
+	menuPillLongDist       = float32(64)
+	menuPillEntryAlpha     = float32(0.78)
 	menuPillReanchorThresh = float32(24)
 )
 
@@ -42,6 +41,7 @@ type glassMenuPillState struct {
 	targetRad  float32
 
 	moving   bool
+	quartic  bool
 	start    time.Time
 	dur      time.Duration
 	fromRect ui.Rect
@@ -127,7 +127,10 @@ func (st *glassMenuPillState) advance(now time.Time) {
 	}
 	u := float32(elapsed) / float32(st.dur)
 	inv := 1 - u
-	k := 1 - inv*inv*inv // cubic ease-out
+	k := 1 - inv*inv*inv // cubic ease-out for short hops
+	if st.quartic {
+		k = 1 - inv*inv*inv*inv // snappier quartic ease-out for long glides & morphs
+	}
 	st.curRect = menuPillLerpRect(st.fromRect, st.targetRect, k)
 	st.curCol = menuPillMixColor(st.fromCol, st.targetCol, k)
 	st.curA = st.fromA + (st.toA-st.fromA)*k
@@ -173,6 +176,7 @@ func (st *glassMenuPillState) step(now time.Time, panelPos ui.Point, tgt glassMe
 			st.hasTarget = false
 			if st.curA > 0.005 {
 				st.moving = true
+				st.quartic = false
 				st.start = now
 				st.dur = menuPillFadeDuration
 				st.fromRect = st.curRect
@@ -200,10 +204,11 @@ func (st *glassMenuPillState) step(now time.Time, panelPos ui.Point, tgt glassMe
 			st.curRect = tgt.rect
 			st.fromCol = tgt.color
 			st.curCol = tgt.color
-			st.fromA = menuPillClampAlpha
-			st.curA = menuPillClampAlpha
+			st.fromA = menuPillEntryAlpha
+			st.curA = menuPillEntryAlpha
 			st.start = now
 			st.dur = menuPillFadeDuration
+			st.quartic = false
 			st.moving = true
 		} else {
 			st.beginMove(now, tgt)
@@ -234,6 +239,7 @@ func (st *glassMenuPillState) step(now time.Time, panelPos ui.Point, tgt glassMe
 			st.toA = 1
 			st.start = now
 			st.dur = menuPillDuration
+			st.quartic = false
 			st.moving = true
 		}
 
@@ -256,43 +262,34 @@ func (st *glassMenuPillState) beginMove(now time.Time, tgt glassMenuPillTarget) 
 	dy := tgt.rect.Y - st.curRect.Y
 	dx := tgt.rect.X - st.curRect.X
 	dw := menuPillAbs(tgt.rect.W - st.curRect.W)
+	dist := float32(math.Hypot(float64(dx), float64(dy)))
 
-	switch {
-	case menuPillAbs(dy) > menuPillMaxGlideDist && menuPillAbs(dx) < 20:
-		// Jumping across multiple disabled rows or wrapping Home/End: clamp the
-		// slide distance and fade in so light-mode white text never sits over
-		// an uncovered light glass row while a capsule travels 200+ DIPs.
-		startRect := tgt.rect
-		if dy > 0 {
-			startRect.Y -= menuPillClampOffset
-		} else {
-			startRect.Y += menuPillClampOffset
-		}
-		st.fromRect = startRect
-		st.fromCol = tgt.color
-		st.fromA = menuPillClampAlpha
-	case dw > 80:
-		// Transitioning between compact quick-format icon strip and full-width
-		// rows: short vertical glide-in at target width keeps labels legible.
-		startRect := tgt.rect
-		if dy > 0 {
-			startRect.Y -= menuPillStripOffset
-		} else if dy < 0 {
-			startRect.Y += menuPillStripOffset
-		}
-		st.fromRect = startRect
-		st.fromCol = tgt.color
-		st.fromA = menuPillClampAlpha
-	default:
-		st.fromRect = st.curRect
-		st.fromCol = st.curCol
-		st.fromA = st.curA
-	}
+	st.fromRect = st.curRect
+	st.fromCol = st.curCol
+	st.fromA = st.curA
 	st.curRect = st.fromRect
 	st.curCol = st.fromCol
 	st.curA = st.fromA
 	st.start = now
-	st.dur = menuPillDuration
+	dur := menuPillDuration
+	switch {
+	case dist > menuPillLongDist:
+		// Scale glide duration gently with distance and use quartic ease-out so
+		// long jumps across disabled items swoosh continuously instead of
+		// teleporting or flashing over intermediate rows.
+		extra := (dist - menuPillLongDist) / 360
+		if extra > 1 {
+			extra = 1
+		}
+		dur += time.Duration(extra * float32(menuPillMaxDuration-menuPillDuration))
+		st.quartic = true
+	case dw > 80:
+		dur = 100 * time.Millisecond
+		st.quartic = true
+	default:
+		st.quartic = false
+	}
+	st.dur = dur
 	st.moving = true
 }
 

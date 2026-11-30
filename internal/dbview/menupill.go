@@ -9,10 +9,10 @@ import (
 
 const (
 	dbMenuPillDuration       = 90 * time.Millisecond
-	dbMenuPillFadeDuration   = 75 * time.Millisecond
-	dbMenuPillMaxGlideDist   = float32(76)
-	dbMenuPillClampOffset    = float32(20)
-	dbMenuPillClampAlpha     = float32(0.35)
+	dbMenuPillMaxDuration    = 140 * time.Millisecond
+	dbMenuPillFadeDuration   = 65 * time.Millisecond
+	dbMenuPillLongDist       = float32(64)
+	dbMenuPillEntryAlpha     = float32(0.78)
 	dbMenuPillReanchorThresh = float32(24)
 	dbMenuRowRadius          = float32(8)
 )
@@ -38,6 +38,7 @@ type dbMenuPillState struct {
 	targetRad  float32
 
 	moving   bool
+	quartic  bool
 	start    time.Time
 	dur      time.Duration
 	fromRect ui.Rect
@@ -111,6 +112,9 @@ func (st *dbMenuPillState) advance(now time.Time) {
 	u := float32(elapsed) / float32(st.dur)
 	inv := 1 - u
 	k := 1 - inv*inv*inv
+	if st.quartic {
+		k = 1 - inv*inv*inv*inv
+	}
 	st.curRect = dbLerpRect(st.fromRect, st.targetRect, k)
 	st.curCol = dbMixPremulColor(st.fromCol, st.targetCol, k)
 	st.curA = st.fromA + (st.toA-st.fromA)*k
@@ -153,6 +157,7 @@ func (st *dbMenuPillState) step(now time.Time, panelPos ui.Point, tgt dbMenuPill
 			st.hasTarget = false
 			if st.curA > 0.005 {
 				st.moving = true
+				st.quartic = false
 				st.start = now
 				st.dur = dbMenuPillFadeDuration
 				st.fromRect = st.curRect
@@ -180,10 +185,11 @@ func (st *dbMenuPillState) step(now time.Time, panelPos ui.Point, tgt dbMenuPill
 			st.curRect = tgt.rect
 			st.fromCol = tgt.color
 			st.curCol = tgt.color
-			st.fromA = dbMenuPillClampAlpha
-			st.curA = dbMenuPillClampAlpha
+			st.fromA = dbMenuPillEntryAlpha
+			st.curA = dbMenuPillEntryAlpha
 			st.start = now
 			st.dur = dbMenuPillFadeDuration
+			st.quartic = false
 			st.moving = true
 		} else {
 			st.beginMove(now, tgt)
@@ -212,6 +218,7 @@ func (st *dbMenuPillState) step(now time.Time, panelPos ui.Point, tgt dbMenuPill
 			st.toA = 1
 			st.start = now
 			st.dur = dbMenuPillDuration
+			st.quartic = false
 			st.moving = true
 		}
 
@@ -233,26 +240,26 @@ func (st *dbMenuPillState) step(now time.Time, panelPos ui.Point, tgt dbMenuPill
 func (st *dbMenuPillState) beginMove(now time.Time, tgt dbMenuPillTarget) {
 	dy := tgt.rect.Y - st.curRect.Y
 	dx := tgt.rect.X - st.curRect.X
-	if dbAbs32(dy) > dbMenuPillMaxGlideDist && dbAbs32(dx) < 20 {
-		startRect := tgt.rect
-		if dy > 0 {
-			startRect.Y -= dbMenuPillClampOffset
-		} else {
-			startRect.Y += dbMenuPillClampOffset
-		}
-		st.fromRect = startRect
-		st.fromCol = tgt.color
-		st.fromA = dbMenuPillClampAlpha
-	} else {
-		st.fromRect = st.curRect
-		st.fromCol = st.curCol
-		st.fromA = st.curA
-	}
+	dist := float32(math.Hypot(float64(dx), float64(dy)))
+	st.fromRect = st.curRect
+	st.fromCol = st.curCol
+	st.fromA = st.curA
 	st.curRect = st.fromRect
 	st.curCol = st.fromCol
 	st.curA = st.fromA
 	st.start = now
-	st.dur = dbMenuPillDuration
+	dur := dbMenuPillDuration
+	if dist > dbMenuPillLongDist {
+		extra := (dist - dbMenuPillLongDist) / 360
+		if extra > 1 {
+			extra = 1
+		}
+		dur += time.Duration(extra * float32(dbMenuPillMaxDuration-dbMenuPillDuration))
+		st.quartic = true
+	} else {
+		st.quartic = false
+	}
+	st.dur = dur
 	st.moving = true
 }
 
