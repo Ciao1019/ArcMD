@@ -234,3 +234,49 @@ func TestSearchMultiAndDiskCache(t *testing.T) {
 		t.Fatal("expected LoadCache to reject corrupt data")
 	}
 }
+
+func TestCacheStreamsLargeTextAndRejectsTrailingBytes(t *testing.T) {
+	dir := t.TempDir()
+	text := strings.Repeat("chapter text\n", 100_000)
+	k := key{"s", "Big.md"}
+	ix := &Index{
+		entries: map[key]*entry{
+			k: {
+				file:  filepath.Join(dir, "Big.md"),
+				text:  text,
+				size:  int64(len(text)),
+				mod:   time.Unix(1, 0),
+				space: "s",
+				path:  "Big.md",
+			},
+		},
+		order: []key{k},
+	}
+	cachePath := filepath.Join(dir, "search-cache.bin")
+	if err := SaveCache(cachePath, ix); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadCache(cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := loaded.entries[k]
+	if got == nil {
+		t.Fatal("large text entry missing from the cache")
+	}
+	if got.text != text {
+		t.Fatalf("large text did not survive the cache: %d bytes", len(got.text))
+	}
+
+	data, err := os.ReadFile(cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, 0)
+	if err := os.WriteFile(cachePath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadCache(cachePath); err == nil {
+		t.Fatal("expected LoadCache to reject trailing bytes")
+	}
+}

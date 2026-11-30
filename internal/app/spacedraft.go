@@ -101,15 +101,16 @@ func (a *App) spaceDraft(c *ui.Context, f *spaceForm) {
 		tile(ui.Row(c.Key("draft-folder-row")), false).Padding(0, 5, 0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, i18n.T("文件夹")).FontSize(13).TextColor(t.Text).Shrink(0)
 			ui.Spacer(c)
-			pill := ui.Row(c.Key("draft-folder")).Height(fieldH - 12).MinWidth(0).Shrink(1).PaddingX(12).Gap(6).Radius(8).
+			pill := ui.Row(c.Key("draft-folder")).Height(fieldH - 12).MinWidth(0).Shrink(1).PaddingX(10).Gap(5).Radius(8).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
-				Label(i18n.T("选择文件夹…")).Tooltip(root).Background(hoverFill(t))
+				Label(i18n.T("选择文件夹…")).Tooltip(shortPath(root) + " · " + i18n.T("点击更改或选择已有文件夹")).Background(hoverFill(t))
 			if pill.Hovered() {
 				pill.Background(hoverFill(t).Mix(t.Text, 0.08))
 			}
 			pill.Children(func() {
 				ui.Icon(c, iconFolder).FontSize(13).TextColor(t.Accent).Shrink(0)
 				ui.Text(c, filepath.Base(root)).FontSize(12).TextColor(t.Text).SingleLine().Shrink(1).MinWidth(0)
+				ui.Icon(c, iconChevronsUpDown).FontSize(11).TextColor(t.TextMuted).Shrink(0)
 			})
 			if pill.Clicked() {
 				a.chooseFolder()

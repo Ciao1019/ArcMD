@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 )
@@ -103,6 +104,9 @@ type Prefs struct {
 	// ClipperExtensionIDs holds optional additional Chromium extension IDs
 	// allowed to connect to ArcMD's Native Messaging host alongside the built-in default.
 	ClipperExtensionIDs []string `json:"clipperExtensionIds,omitempty"`
+	// SpacesDir overrides the default parent folder for newly created spaces;
+	// "" uses the built-in default (~/.arcmd/spaces).
+	SpacesDir string `json:"spacesDir,omitempty"`
 }
 
 // AI selects a model service and its streaming protocol.
@@ -330,6 +334,16 @@ func (p *Prefs) normalize() {
 	p.CodeMaxHeight = sanitizeMaxHeight(p.CodeMaxHeight)
 	p.ImageMaxHeight = sanitizeMaxHeight(p.ImageMaxHeight)
 	p.ToolbarItems = normalizeToolbarItems(p.ToolbarItems)
+	if d := strings.TrimSpace(p.SpacesDir); d != "" {
+		d = filepath.Clean(d)
+		if filepath.IsAbs(d) {
+			p.SpacesDir = d
+		} else {
+			p.SpacesDir = ""
+		}
+	} else {
+		p.SpacesDir = ""
+	}
 }
 
 func normalizeToolbarItems(items []string) []string {

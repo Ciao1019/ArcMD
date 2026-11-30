@@ -13,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -80,13 +81,17 @@ func (a *App) setFileDropOver(kind fileDropKind, dir, name string) {
 }
 
 // existingSpaceRel reports whether src already resides inside dir of sp.Root
-// so dropping a file onto its own folder opens it instead of duplicating it.
+// so dropping a file or folder onto its own directory avoids duplicating it.
 func existingSpaceRel(sp *space.Space, dir, src string) (string, bool) {
 	if sp == nil || sp.IsExternal() {
 		return "", false
 	}
 	srcAbs, err := filepath.Abs(src)
 	if err != nil {
+		return "", false
+	}
+	base := filepath.Base(srcAbs)
+	if strings.HasPrefix(base, ".") || base == "node_modules" || base == "assets" {
 		return "", false
 	}
 	srcDir := filepath.Dir(srcAbs)
@@ -109,16 +114,16 @@ func existingSpaceRel(sp *space.Space, dir, src string) (string, bool) {
 	if err1 != nil || err2 != nil || !os.SameFile(srcInfo, dstInfo) {
 		return "", false
 	}
-	rel := filepath.Base(srcAbs)
+	rel := base
 	if dir != "" {
 		rel = path.Join(dir, rel)
 	}
 	return rel, true
 }
 
-// importDroppedFiles copies external .md and .pdf files into dir of sp (or
-// registers them for the external space), rejecting any other file types or
-// folders with a notice, then opens the first imported document.
+// importDroppedFiles copies external folders and supported document files into
+// dir of sp (or registers dropped files in the external space), skipping
+// unsupported entries with a notice, then opens the first imported document.
 func (a *App) importDroppedFiles(sp *space.Space, dir string, paths []string) {
 	if sp == nil || len(paths) == 0 {
 		return
@@ -127,9 +132,37 @@ func (a *App) importDroppedFiles(sp *space.Space, dir string, paths []string) {
 		return
 	}
 	var created, existing, skipped []string
+	var createdDirs, existingDirs []string
+	createdDirSet := map[string]bool{}
+	existingDirSet := map[string]bool{}
 	for _, src := range paths {
 		info, err := os.Stat(src)
-		if err != nil || !info.Mode().IsRegular() || !isImportableDoc(src) {
+		if err != nil {
+			skipped = append(skipped, filepath.Base(src))
+			continue
+		}
+		if info.IsDir() {
+			if sp.IsExternal() {
+				skipped = append(skipped, filepath.Base(src))
+				continue
+			}
+			if rel, ok := existingSpaceRel(sp, dir, src); ok {
+				existing = append(existing, rel)
+				existingDirs = append(existingDirs, rel)
+				existingDirSet[rel] = true
+				continue
+			}
+			rel, err := vault.ImportFolder(src, sp.Root, dir)
+			if err != nil {
+				a.notify("导入 %s 失败。%v", filepath.Base(src), err)
+				continue
+			}
+			created = append(created, rel)
+			createdDirs = append(createdDirs, rel)
+			createdDirSet[rel] = true
+			continue
+		}
+		if !info.Mode().IsRegular() || !isImportableDoc(src) {
 			skipped = append(skipped, filepath.Base(src))
 			continue
 		}
@@ -157,13 +190,23 @@ func (a *App) importDroppedFiles(sp *space.Space, dir string, paths []string) {
 		created = append(created, rel)
 	}
 	if len(skipped) > 0 {
-		a.notify("仅支持拖入 Markdown (.md)、MDZip (.mdz)、PDF、HTML 和 EPUB 文档：%s 未导入。", strings.Join(skipped, "、"))
+		if sp.IsExternal() {
+			a.notify("仅支持拖入 Markdown (.md)、MDZip (.mdz)、PDF、HTML 和 EPUB 文档：%s 未导入。", strings.Join(skipped, "、"))
+		} else {
+			a.notify("仅支持拖入文件夹及 Markdown (.md)、MDZip (.mdz)、PDF、HTML 和 EPUB 文档：%s 未导入。", strings.Join(skipped, "、"))
+		}
 	}
 	if len(created) == 0 && len(existing) == 0 {
 		return
 	}
 	if len(created) > 0 {
 		expandDirChain(sp, dir)
+		for _, d := range createdDirs {
+			sp.SetExpanded(d, true)
+		}
+		for _, d := range existingDirs {
+			sp.SetExpanded(d, true)
+		}
 		a.clearPicks("")
 		a.dismissPreview()
 		a.saveState()
@@ -177,7 +220,6 @@ func (a *App) importDroppedFiles(sp *space.Space, dir string, paths []string) {
 			for _, rel := range created {
 				a.fileDrop.pulse[place{sp.ID, rel}] = a.now
 			}
-			a.fileDrop.landAt = a.now
 		}
 		if !sp.IsExternal() {
 			targets := a.trackUndoCopies(sp.ID, created)
@@ -185,26 +227,131 @@ func (a *App) importDroppedFiles(sp *space.Space, dir string, paths []string) {
 				a.trashCopied(targets)
 			})
 		}
-	} else if dir != "" {
-		expandDirChain(sp, dir)
-	}
-	firstRel := ""
-	if len(created) > 0 {
-		firstRel = created[0]
 	} else {
-		firstRel = existing[0]
+		if dir != "" {
+			expandDirChain(sp, dir)
+		}
+		for _, d := range existingDirs {
+			sp.SetExpanded(d, true)
+		}
+		if len(existingDirs) > 0 {
+			a.saveState()
+		}
 	}
-	a.openIn(sp, firstRel)
+	firstDoc := a.firstImportedDoc(sp, created, createdDirSet)
+	if firstDoc == "" {
+		firstDoc = a.firstImportedDoc(sp, existing, existingDirSet)
+	}
+	if firstDoc != "" {
+		if len(created) > 0 && !a.now.IsZero() {
+			a.fileDrop.landAt = a.now
+		}
+		a.openIn(sp, firstDoc)
+	}
+}
+
+func (a *App) firstImportedDoc(sp *space.Space, rels []string, dirs map[string]bool) string {
+	for _, rel := range rels {
+		if !dirs[rel] {
+			return rel
+		}
+		if sp == a.state.ActiveSpace() {
+			if node := vault.Find(a.tree, rel); node != nil {
+				if doc := firstTreeDoc(node); doc != "" {
+					return doc
+				}
+				continue
+			}
+		}
+		if full, err := vault.Resolve(sp.Root, rel); err == nil {
+			if docs, err := vault.List(full); err == nil && len(docs) > 0 {
+				return path.Join(rel, docs[0].Path)
+			}
+		}
+	}
+	return ""
+}
+
+func firstTreeDoc(n *vault.Node) string {
+	if n == nil {
+		return ""
+	}
+	if !n.Dir {
+		return n.Path
+	}
+	for _, ch := range n.Children {
+		if !ch.Dir {
+			return ch.Path
+		}
+	}
+	for _, ch := range n.Children {
+		if ch.Dir {
+			if doc := firstTreeDoc(ch); doc != "" {
+				return doc
+			}
+		}
+	}
+	return ""
+}
+
+// pickAndImportFolder opens a system directory picker and copies the selected
+// folder into the active space's current folder.
+func (a *App) pickAndImportFolder() {
+	sp := a.state.ActiveSpace()
+	if sp == nil || sp.IsExternal() || a.win == nil {
+		return
+	}
+	spaceID := sp.ID
+	dir := a.currentDir()
+	win := a.win
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:    win,
+			Title:     i18n.T("选择要导入的文件夹…"),
+			Directory: true,
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		p := paths[0]
+		win.Update(func() {
+			cur := a.state.Get(spaceID)
+			if cur == nil || cur.IsExternal() {
+				return
+			}
+			targetDir := dir
+			if targetDir != "" {
+				if full, err := vault.Resolve(cur.Root, targetDir); err != nil {
+					targetDir = ""
+				} else if fi, err := os.Stat(full); err != nil || !fi.IsDir() {
+					targetDir = ""
+				}
+			}
+			a.importDroppedFiles(cur, targetDir, []string{p})
+		})
+	}()
 }
 
 // handleEditorFileDrop routes files dropped onto an open document editor:
-// images keep inline insertion, Markdown drops import into the active space,
-// and remaining drops fall back to insertImages (PDF blocks / skip notice).
+// images keep inline insertion, Markdown/MDZ/folder drops import into the
+// active space, and remaining drops fall back to insertImages (PDF/book blocks
+// or skip notice).
 func (a *App) handleEditorFileDrop(paths []string, at int) {
-	hasImage, hasMD := false, false
+	hasImage, hasImportable := false, false
+	sp := a.state.ActiveSpace()
+	allowDir := sp != nil && !sp.IsExternal()
 	for _, p := range paths {
 		info, err := os.Stat(p)
-		if err != nil || !info.Mode().IsRegular() {
+		if err != nil {
+			continue
+		}
+		if info.IsDir() {
+			if allowDir {
+				hasImportable = true
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
 			continue
 		}
 		if isImage(p) {
@@ -212,14 +359,14 @@ func (a *App) handleEditorFileDrop(paths []string, at int) {
 			break
 		}
 		if isMarkdownFile(p) || vault.IsMDZ(p) {
-			hasMD = true
+			hasImportable = true
 		}
 	}
-	if hasImage || !hasMD {
+	if hasImage || !hasImportable {
 		a.insertImages(paths, at)
 		return
 	}
-	a.importDroppedFiles(a.state.ActiveSpace(), a.currentDir(), paths)
+	a.importDroppedFiles(sp, a.currentDir(), paths)
 }
 
 // applyImportPulse animates a freshly imported sidebar row sliding in and
@@ -304,6 +451,15 @@ func (a *App) fileDropOverlayView(c *ui.Context) {
 			c.AnimationFrame()
 		}
 
+		sp := a.state.ActiveSpace()
+		external := sp != nil && sp.IsExternal()
+		windowHint := i18n.T("支持文件夹、Markdown (.md)、PDF、HTML 和 EPUB")
+		sidebarHint := i18n.T("文件夹 / .md / .pdf 等")
+		if external {
+			windowHint = i18n.T("仅支持 Markdown (.md)、PDF、HTML 和 EPUB")
+			sidebarHint = i18n.T("仅支持 .md / .pdf / .html / .epub")
+		}
+
 		switch kind {
 		case fileDropWindow:
 			scrimAlpha := float32(0.14)
@@ -331,7 +487,7 @@ func (a *App) fileDropOverlayView(c *ui.Context) {
 					})
 					ui.Text(c, fmt.Sprintf(i18n.T("松手导入到「%s」"), name)).
 						FontSize(15).FontWeight(600).TextColor(cols.title).SingleLine()
-					ui.Text(c, i18n.T("仅支持 Markdown (.md)、PDF、HTML 和 EPUB")).
+					ui.Text(c, windowHint).
 						FontSize(12).TextColor(cols.muted).SingleLine()
 				})
 			})
@@ -355,7 +511,7 @@ func (a *App) fileDropOverlayView(c *ui.Context) {
 					ui.Column(c.Key("file-drop-pill-text")).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Text(c, fmt.Sprintf(i18n.T("导入到「%s」"), name)).
 							FontSize(12.5).FontWeight(600).TextColor(cols.title).SingleLine()
-						ui.Text(c, i18n.T("仅支持 .md / .pdf / .html / .epub")).
+						ui.Text(c, sidebarHint).
 							FontSize(11).TextColor(cols.muted).SingleLine()
 					})
 				})

@@ -22,6 +22,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/text/cases"
@@ -1168,9 +1169,11 @@ func (a *App) exportMDZ() {
 				continue
 			}
 			if b.Kind == "image" && b.URL != "" {
-				if nextURL, _, changed := addAsset(b.URL, false); changed {
-					b.URL = nextURL
-					anyRewritten = true
+				if _, _, isSection := wiki.ParseSectionRef(b.URL); !isSection {
+					if nextURL, _, changed := addAsset(b.URL, false); changed {
+						b.URL = nextURL
+						anyRewritten = true
+					}
 				}
 			}
 			for i := range b.Runs {
@@ -1305,6 +1308,18 @@ func (a *App) unpackMDZAsDocument(d *document) {
 		fromManifestCover = true
 	}
 
+	title := docName(d.title())
+	if len(m.pages) > 1 && pagePath != m.archive.EntryPoint() {
+		if subTitle := strings.TrimSpace(vault.Title(pagePath)); subTitle != "" {
+			title = title + " - " + subTitle
+		}
+	}
+	newRel, err := vault.CreateFile(targetSp.Root, dir, title, ".md", "")
+	if err != nil {
+		a.notify("解包失败。%v", err)
+		return
+	}
+
 	extracted := make(map[string]string) // archive path -> relative URL from unpacked .md
 	anyRewritten := false
 	extractAsset := func(rawRef string, isLink, allowManifestCover bool) (string, bool) {
@@ -1336,7 +1351,7 @@ func (a *App) unpackMDZAsDocument(d *document) {
 			if rErr != nil {
 				return rawRef, false
 			}
-			writtenURL, wErr := writeUnpackedAsset(targetSp, dir, path.Base(targetArch), data)
+			writtenURL, wErr := writeUnpackedAsset(targetSp, dir, newRel, path.Base(targetArch), data)
 			if wErr != nil {
 				return rawRef, false
 			}
@@ -1363,9 +1378,11 @@ func (a *App) unpackMDZAsDocument(d *document) {
 				continue
 			}
 			if b.Kind == "image" && b.URL != "" {
-				if nextURL, changed := extractAsset(b.URL, false, false); changed {
-					b.URL = nextURL
-					anyRewritten = true
+				if _, _, isSection := wiki.ParseSectionRef(b.URL); !isSection {
+					if nextURL, changed := extractAsset(b.URL, false, false); changed {
+						b.URL = nextURL
+						anyRewritten = true
+					}
 				}
 			}
 			for i := range b.Runs {
@@ -1394,14 +1411,10 @@ func (a *App) unpackMDZAsDocument(d *document) {
 	}
 	outMD := editor.ExportMarkdown(doc)
 
-	title := docName(d.title())
-	if len(m.pages) > 1 && pagePath != m.archive.EntryPoint() {
-		if subTitle := strings.TrimSpace(vault.Title(pagePath)); subTitle != "" {
-			title = title + " - " + subTitle
+	if err := vault.Write(targetSp.Root, newRel, outMD); err != nil {
+		if full, rErr := vault.Resolve(targetSp.Root, newRel); rErr == nil {
+			_ = os.Remove(full)
 		}
-	}
-	newRel, err := vault.CreateFile(targetSp.Root, dir, title, ".md", outMD)
-	if err != nil {
 		a.notify("解包失败。%v", err)
 		return
 	}
@@ -1412,12 +1425,15 @@ func (a *App) unpackMDZAsDocument(d *document) {
 	a.notify("已解包为 %s", newRel)
 }
 
-func writeUnpackedAsset(sp *space.Space, docDir, origName string, data []byte) (string, error) {
+func writeUnpackedAsset(sp *space.Space, docDir, docRel, origName string, data []byte) (string, error) {
 	writeDir := path.Join(docDir, assetsDir)
 	urlDir := assetsDir
 	folderMode := false
 	if folder := attachmentFolder(sp); folder != "" {
 		writeDir, urlDir, folderMode = folder, folder, true
+	} else if perDocAssets(sp) && docRel != "" {
+		docAssets := vault.DocAssetsDirName(docRel)
+		writeDir, urlDir = path.Join(docDir, docAssets), docAssets
 	}
 	base := assetName(origName)
 	ext := vault.FileExt(base)

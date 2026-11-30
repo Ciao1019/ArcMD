@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -168,5 +169,34 @@ func TestTitleFollowKeepsComposition(t *testing.T) {
 	tt.Frame()
 	if got := docTitle(a.doc.ed.Doc); got != "旅行计划啊" {
 		t.Fatalf("title %q", got)
+	}
+}
+
+// Naming a new page by its title updates the already-read sidebar tree
+// without re-reading the whole space folder.
+func TestTitleRenameUpdatesSidebarTreeInPlace(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Key(ui.Cmd, ui.KeyN)
+	tt.Frame()
+	tt.Type("Trip")
+	saveSettle(tt)
+	if a.doc == nil || a.doc.rel != "Trip.md" {
+		t.Fatalf("file %q, want Trip.md", a.doc.rel)
+	}
+	if vault.Find(a.tree, "Trip.md") == nil {
+		t.Fatal("sidebar tree missed the renamed document")
+	}
+	if vault.Find(a.tree, "未命名.md") != nil {
+		t.Fatal("sidebar tree still holds the untitled document")
+	}
+	found := false
+	for _, n := range a.docs {
+		if n.Path == "Trip.md" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("docs list missed the renamed document")
 	}
 }

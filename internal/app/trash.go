@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/trashbin"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 )
@@ -26,6 +27,25 @@ func (a *App) keepDeleted(spaceID, spaceName, root, rel string) (trashbin.Item, 
 	return it, true
 }
 
+// trashDocOrItem moves full to the system trash and, when rel exclusively owns
+// a sibling "<stem>.assets" directory on disk, moves that directory to the
+// trash alongside it.
+func (a *App) trashDocOrItem(sp *space.Space, rel, full string) error {
+	var assetsFull string
+	if sp != nil && !sp.IsExternal() {
+		if _, af, ok := vault.ExclusiveDocAssets(sp.Root, rel); ok {
+			assetsFull = af
+		}
+	}
+	if err := a.trashItem(full); err != nil {
+		return err
+	}
+	if assetsFull != "" {
+		_ = a.trashItem(assetsFull)
+	}
+	return nil
+}
+
 // restoreDeleted puts the item back in its space, numbered when its name
 // is taken, and opens it when it is a document of the active space.
 func (a *App) restoreDeleted(it trashbin.Item) {
@@ -39,6 +59,10 @@ func (a *App) restoreDeleted(it trashbin.Item) {
 		a.notify("恢复「%s」失败。%v", it.Name(), err)
 		return
 	}
+	if it.Assets && rel != it.Path && vault.IsDocument(rel) {
+		rewriteRestoredDocAssets(sp.Root, it.Path, rel)
+	}
+	a.invalidateResolvedImages()
 	a.invalidateConflictsCache()
 	a.library.items, a.library.err = a.bin.List(time.Now())
 	if sp == a.state.ActiveSpace() {

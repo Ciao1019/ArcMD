@@ -1,12 +1,13 @@
 package app
 
 import (
-	"github.com/Ciao1019/ArcMD/internal/i18n"
-	"github.com/Ciao1019/ArcMD/internal/vault"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 )
 
@@ -179,16 +180,57 @@ func (a *App) removeSpace(id string) {
 	}
 }
 
+// setDraftFolder assigns the chosen directory to the new-space draft and fills
+// an empty space name with the folder's base name.
+func (a *App) setDraftFolder(dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return
+	}
+	clean := filepath.Clean(dir)
+	a.spaceForm.root = clean
+	if strings.TrimSpace(a.spaceForm.name) == "" {
+		base := filepath.Base(clean)
+		if base != "" && base != "." && base != ".." && base != "/" && base != string(filepath.Separator) && base != filepath.VolumeName(clean) {
+			a.spaceForm.name = base
+		}
+	}
+}
+
 // chooseFolder asks for the new space's folder, off the main thread as
 // the dialog blocks.
 func (a *App) chooseFolder() {
+	if a.win == nil {
+		return
+	}
 	win := a.win
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: i18n.T("选择空间文件夹"), Directory: true})
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		win.Update(func() { a.spaceForm.root = paths[0] })
+		chosen := paths[0]
+		win.Update(func() { a.setDraftFolder(chosen) })
+	}()
+}
+
+// openFolderAsSpace asks for an existing local folder and opens the new-space
+// draft prefilled with its path and name.
+func (a *App) openFolderAsSpace() {
+	if a.win == nil {
+		return
+	}
+	win := a.win
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: i18n.T("打开文件夹作为空间…"), Directory: true})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		chosen := paths[0]
+		win.Update(func() {
+			a.newSpaceForm()
+			a.setDraftFolder(chosen)
+		})
 	}()
 }
 

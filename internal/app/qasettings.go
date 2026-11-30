@@ -16,141 +16,137 @@ import (
 // up: the service's address (typed, or filled from a preset), its API key,
 // kept in the local credential store, then the model, chosen from the
 // list the service gives when asked, or typed.
-func (a *App) settingsAI(c *ui.Context) {
-	t := c.Theme()
-	settingsHeading(c, i18n.T("AI 问答"), fmt.Sprintf(i18n.T("在问答面板（%s）里向当前空间提问。模型会搜索、阅读空间里的文档后回答并标出出处，不建立向量索引。"), a.keyLabel("ask")))
+func (a *App) settingsAI(c *ui.Context, pal settingsLook) {
+	settingsLead(c, pal, fmt.Sprintf(i18n.T("在问答面板（%s）里向当前空间提问。模型会搜索、阅读空间里的文档后回答并标出出处，不建立向量索引。"), a.keyLabel("ask")))
 	ai := &a.prefs.AI
 	if ai.BaseURL == "" && ai.Provider != agent.Custom {
 		ai.BaseURL = aiPreset(ai.Provider).BaseURL
 	}
 	a.dropStaleModels()
-	sep := func() { ui.Box(c).Height(1).Margin(0, 12).Background(t.Text.Alpha(0.06)) }
+	sep := func() { settingsDivider(c, pal) }
 	row := func(key, label, note string, control func()) {
-		ui.Column(c.Key(key)).Padding(10, 12).Gap(6).Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, label)
+		ui.Column(c.Key(key)).Padding(14, 0).Gap(8).Children(func() {
+			ui.Column(c).Gap(2.5).Children(func() {
+				ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(pal.text)
 				if note != "" {
-					ui.Text(c, note).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(c, note).FontSize(12).LineHeight(1.45).TextColor(pal.muted)
 				}
 			})
 			ui.Row(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(control)
 		})
 	}
-	settingsGroup(c, "ai", func() {
-		row("address", "Base URL", i18n.T("模型服务的 API 根地址"), func() {
-			before := ai.BaseURL
-			a.textInput(c.Key("field"), &ai.BaseURL).Grow(1).MinWidth(0).Placeholder("https://api.example.com/v1").Label(i18n.T("服务地址"))
-			if ai.BaseURL != before {
-				ai.Provider = agent.Custom
-				for _, p := range agent.Presets {
-					if p.BaseURL != "" && strings.TrimSpace(ai.BaseURL) == p.BaseURL {
-						ai.Provider = p.ID
-					}
-				}
-				a.savePrefs()
-			}
-			ui.MenuButton(c.Key("presets"), i18n.T("常用服务"), func(m *ui.Menu) {
-				for _, p := range agent.Presets {
-					if p.BaseURL == "" {
-						continue
-					}
-					if m.Item(p.Name).Checked(ai.Provider == p.ID).Chosen() {
-						ai.Provider, ai.BaseURL = p.ID, p.BaseURL
-						a.savePrefs()
-					}
-				}
-			}).Label(i18n.T("常用服务"))
-		})
-		sep()
-		settings := a.qaSettings()
-		local := agent.IsLocal(settings.BaseURL)
-		row("key", "API Key", i18n.T("保存在本机配置目录"), func() {
-			switch {
-			case a.qa.key != "":
-				ui.Text(c, i18n.T("已保存")+" ••••"+lastRunes(a.qa.key, 4)).TextColor(t.TextMuted).NoWrap().Grow(1)
-				if ui.Button(c.Key("remove"), i18n.T("移除")).Clicked() {
-					a.removeAIKey()
-				}
-			default:
-				placeholder := i18n.T("粘贴 API Key")
-				if local {
-					placeholder = i18n.T("本机服务可以不填")
-				}
-				in := a.glassInput(c, ui.TextInput(c.Key("field"), &a.qa.keyInput).Password()).Grow(1).MinWidth(0).
-					Placeholder(placeholder).Label(i18n.T("粘贴 API Key"))
-				if in.Submitted() {
-					a.saveAIKey()
-				}
-				if ui.Button(c.Key("save"), i18n.T("保存")).Disabled(strings.TrimSpace(a.qa.keyInput) == "").Clicked() {
-					a.saveAIKey()
+	row("address", "Base URL", i18n.T("模型服务的 API 根地址"), func() {
+		before := ai.BaseURL
+		settingsInputStyle(a.textInput(c.Key("field"), &ai.BaseURL), pal).Grow(1).MinWidth(0).
+			Placeholder("https://api.example.com/v1").Label(i18n.T("服务地址"))
+		if ai.BaseURL != before {
+			ai.Provider = agent.Custom
+			for _, p := range agent.Presets {
+				if p.BaseURL != "" && strings.TrimSpace(ai.BaseURL) == p.BaseURL {
+					ai.Provider = p.ID
 				}
 			}
-		})
-		sep()
-		row("model", i18n.T("模型名称"), a.modelsNote(), func() {
-			before := ai.Model
-			if len(a.qa.models) > 0 && !a.qa.manualModel {
-				options := a.qa.models
-				if ai.Model != "" && !slices.Contains(options, ai.Model) {
-					options = append([]string{ai.Model}, options...)
+			a.savePrefs()
+		}
+		settingsMenuBtn(c, pal, "presets", i18n.T("常用服务"), func(m *ui.Menu) {
+			for _, p := range agent.Presets {
+				if p.BaseURL == "" {
+					continue
 				}
-				ui.Combobox(c.Key("choice"), &ai.Model, options).Grow(1).MinWidth(0).
-					Placeholder(i18n.T("选择模型")).Label(i18n.T("选择模型"))
-			} else {
-				placeholder := aiPreset(ai.Provider).Example
-				if placeholder == "" {
-					placeholder = i18n.T("模型名称")
+				if m.Item(p.Name).Checked(ai.Provider == p.ID).Chosen() {
+					ai.Provider, ai.BaseURL = p.ID, p.BaseURL
+					a.savePrefs()
 				}
-				a.textInput(c.Key("field"), &ai.Model).Grow(1).MinWidth(0).Placeholder(placeholder).Label(i18n.T("输入模型名称"))
-			}
-			if ai.Model != before {
-				a.savePrefs()
-			}
-			if len(a.qa.models) > 0 {
-				label := i18n.T("手动输入")
-				if a.qa.manualModel {
-					label = i18n.T("从列表选择")
-				}
-				if ui.Button(c.Key("manual"), label).Clicked() {
-					a.qa.manualModel = !a.qa.manualModel
-				}
-			}
-			label := i18n.T("获取模型")
-			if a.qa.modelsBusy {
-				label = i18n.T("获取中…")
-			}
-			if ui.Button(c.Key("fetch"), label).Disabled(a.qa.modelsBusy || a.modelListSettings().CheckService() != nil).
-				Tooltip(i18n.T("从服务拉取可用的模型列表")).Clicked() {
-				a.fetchModels()
-			}
-		})
-		sep()
-		protocols := []string{"", agent.ProtocolChat, agent.ProtocolResponses}
-		names := []string{i18n.T("自动选择"), "Chat Completions", "Responses"}
-		effective := names[slices.Index(protocols, settings.EffectiveProtocol())]
-		row("protocol", i18n.T("接口协议"), fmt.Sprintf(i18n.T("当前使用 %s，流式输出"), effective), func() {
-			at := max(0, slices.Index(protocols, ai.Protocol))
-			before := at
-			ui.Segmented(c.Key("choice"), &at, names...).Label(i18n.T("接口协议"))
-			if at != before {
-				ai.Protocol = protocols[at]
-				a.savePrefs()
 			}
 		})
 	})
-	status := i18n.T("可以提问了。")
-	color := t.TextMuted
-	if err := a.qaReady(); err != nil {
-		status, color = err.Error(), t.Danger
-	}
-	ui.Text(c.Key("ai-status"), status).FontSize(12).TextColor(color)
+	sep()
+	settings := a.qaSettings()
+	local := agent.IsLocal(settings.BaseURL)
+	row("key", "API Key", i18n.T("保存在本机配置目录"), func() {
+		switch {
+		case a.qa.key != "":
+			ui.Row(c).Grow(1).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(6.5, 6.5).Radius(3.5).Background(pal.okDot).Shrink(0)
+				ui.Text(c, i18n.T("已保存")+" ••••"+lastRunes(a.qa.key, 4)).FontSize(12.5).TextColor(pal.muted).NoWrap()
+			})
+			if settingsBtn(c, pal, "remove", i18n.T("移除"), sbtnDanger, false).Clicked() {
+				a.removeAIKey()
+			}
+		default:
+			placeholder := i18n.T("粘贴 API Key")
+			if local {
+				placeholder = i18n.T("本机服务可以不填")
+			}
+			in := settingsInputStyle(a.glassInput(c, ui.TextInput(c.Key("field"), &a.qa.keyInput).Password()), pal).Grow(1).MinWidth(0).
+				Placeholder(placeholder).Label(i18n.T("粘贴 API Key"))
+			if in.Submitted() {
+				a.saveAIKey()
+			}
+			if settingsBtn(c, pal, "save", i18n.T("保存"), sbtnPrimary, strings.TrimSpace(a.qa.keyInput) == "").Clicked() {
+				a.saveAIKey()
+			}
+		}
+	})
+	sep()
+	row("model", i18n.T("模型名称"), a.modelsNote(), func() {
+		before := ai.Model
+		if len(a.qa.models) > 0 && !a.qa.manualModel {
+			options := a.qa.models
+			if ai.Model != "" && !slices.Contains(options, ai.Model) {
+				options = append([]string{ai.Model}, options...)
+			}
+			ui.Combobox(c.Key("choice"), &ai.Model, options).Height(32).Radius(8.5).Grow(1).MinWidth(0).
+				Placeholder(i18n.T("选择模型")).Label(i18n.T("选择模型"))
+		} else {
+			placeholder := aiPreset(ai.Provider).Example
+			if placeholder == "" {
+				placeholder = i18n.T("模型名称")
+			}
+			settingsInputStyle(a.textInput(c.Key("field"), &ai.Model), pal).Grow(1).MinWidth(0).
+				Placeholder(placeholder).Label(i18n.T("输入模型名称"))
+		}
+		if ai.Model != before {
+			a.savePrefs()
+		}
+		if len(a.qa.models) > 0 {
+			label := i18n.T("手动输入")
+			if a.qa.manualModel {
+				label = i18n.T("从列表选择")
+			}
+			if settingsBtn(c, pal, "manual", label, sbtnSecondary, false).Clicked() {
+				a.qa.manualModel = !a.qa.manualModel
+			}
+		}
+		label := i18n.T("获取模型")
+		if a.qa.modelsBusy {
+			label = i18n.T("获取中…")
+		}
+		if settingsBtn(c, pal, "fetch", label, sbtnSecondary, a.qa.modelsBusy || a.modelListSettings().CheckService() != nil).
+			Tooltip(i18n.T("从服务拉取可用的模型列表")).Clicked() {
+			a.fetchModels()
+		}
+	})
+	sep()
+	protocols := []string{"", agent.ProtocolChat, agent.ProtocolResponses}
+	names := []string{i18n.T("自动选择"), "Chat Completions", "Responses"}
+	effective := names[slices.Index(protocols, settings.EffectiveProtocol())]
+	row("protocol", i18n.T("接口协议"), fmt.Sprintf(i18n.T("当前使用 %s，流式输出"), effective), func() {
+		at := max(0, slices.Index(protocols, ai.Protocol))
+		before := at
+		settingsSegmented(c, pal, "choice", i18n.T("接口协议"), &at, names...)
+		if at != before {
+			ai.Protocol = protocols[at]
+			a.savePrefs()
+		}
+	})
+
 	if err := a.qa.modelsErr; err != nil {
-		ui.Text(c.Key("models-error"), i18n.T("获取模型列表失败：")+qaErrorText(err)).FontSize(12).TextColor(t.TextMuted).Selectable()
+		ui.Text(c.Key("models-error"), i18n.T("获取模型列表失败：")+qaErrorText(err)).FontSize(12).TextColor(pal.errInk).Padding(4, 0).Selectable()
 	}
-	ui.Text(c, i18n.T("提问时，问题和模型读到的文档片段会发送给上面的服务；服务地址须为 https（本机服务除外）。ArcMD 不会把文档发到别处。")).
-		FontSize(12).TextColor(t.TextMuted)
-	a.settingsLocalAgents(c, sep, row)
-	a.settingsWebClipper(c, sep, row)
+	settingsCallout(c, pal, "ai-privacy", iconLock, i18n.T("提问时，问题和模型读到的文档片段会发送给上面的服务；服务地址须为 https（本机服务除外）。ArcMD 不会把文档发到别处。"))
+	a.settingsLocalAgents(c, pal, sep, row)
+	a.settingsWebClipper(c, pal, sep, row)
 }
 
 func (a *App) agentCommandPath() string {
@@ -189,8 +185,8 @@ func (a *App) installAgentSkillsAction() {
 	a.notify("已安装 ArcMD Skill 到 %d 个 Agent 目录。", len(paths))
 }
 
-func (a *App) settingsLocalAgents(c *ui.Context, sep func(), row func(key, label, note string, control func())) {
-	settingsHeading(c, i18n.T("本地 Agent 接入"), i18n.T("允许 Claude Code、Codex、Cursor、Antigravity 等本机 Agent 通过 CLI 或 MCP 操作空间、富文本文档、手绘白板与多维数据库。"))
+func (a *App) settingsLocalAgents(c *ui.Context, pal settingsLook, sep func(), row func(key, label, note string, control func())) {
+	settingsSection(c, pal, i18n.T("本地 Agent 接入"), i18n.T("允许 Claude Code、Codex、Cursor、Antigravity 等本机 Agent 通过 CLI 或 MCP 操作空间、富文本文档、手绘白板与多维数据库。"))
 	if !a.agentSkillsChecked {
 		a.refreshAgentSkillsCache()
 	}
@@ -205,27 +201,25 @@ func (a *App) settingsLocalAgents(c *ui.Context, sep func(), row func(key, label
 		skillNote = fmt.Sprintf(i18n.T("已检测到 %s，点击即可安装或更新"), strings.Join(detected, " / "))
 	}
 	binCmd := a.agentCommandPath()
-	settingsGroup(c, "local-agent", func() {
-		row("agent-skill", i18n.T("Agent Skill 技能包"), skillNote, func() {
-			if ui.Button(c.Key("install-skill"), i18n.T("一键安装 Skill")).Clicked() {
-				a.installAgentSkillsAction()
-			}
-			if ui.Button(c.Key("copy-skill"), i18n.T("复制 Skill 内容")).Clicked() {
-				c.WriteClipboard(agentmcp.SkillMarkdown(binCmd))
-				a.notify("已复制 Agent Skill 内容。")
-			}
-		})
-		sep()
-		row("agent-mcp", i18n.T("MCP Server 配置"), i18n.T("通过 arcmd mcp 接入；窗口打开时经本机 IPC 实时刷新并保留 ⌘Z 撤销"), func() {
-			if ui.Button(c.Key("copy-mcp"), i18n.T("复制 MCP 配置")).Clicked() {
-				c.WriteClipboard(agentmcp.MCPConfigJSON(binCmd))
-				a.notify("已复制 MCP 配置 JSON。")
-			}
-			if ui.Button(c.Key("copy-format-spec"), i18n.T("复制富格式规范")).Clicked() {
-				c.WriteClipboard(agentmcp.FormatGuide("all"))
-				a.notify("已复制 ArcMD 富格式规范。")
-			}
-		})
+	row("agent-skill", i18n.T("Agent Skill 技能包"), skillNote, func() {
+		if settingsBtn(c, pal, "install-skill", i18n.T("一键安装 Skill"), sbtnPrimary, false).Clicked() {
+			a.installAgentSkillsAction()
+		}
+		if settingsBtn(c, pal, "copy-skill", i18n.T("复制 Skill 内容"), sbtnSecondary, false).Clicked() {
+			c.WriteClipboard(agentmcp.SkillMarkdown(binCmd))
+			a.notify("已复制 Agent Skill 内容。")
+		}
+	})
+	sep()
+	row("agent-mcp", i18n.T("MCP Server 配置"), i18n.T("通过 arcmd mcp 接入；窗口打开时经本机 IPC 实时刷新并保留 ⌘Z 撤销"), func() {
+		if settingsBtn(c, pal, "copy-mcp", i18n.T("复制 MCP 配置"), sbtnSecondary, false).Clicked() {
+			c.WriteClipboard(agentmcp.MCPConfigJSON(binCmd))
+			a.notify("已复制 MCP 配置 JSON。")
+		}
+		if settingsBtn(c, pal, "copy-format-spec", i18n.T("复制富格式规范"), sbtnSecondary, false).Clicked() {
+			c.WriteClipboard(agentmcp.FormatGuide("all"))
+			a.notify("已复制 ArcMD 富格式规范。")
+		}
 	})
 }
 

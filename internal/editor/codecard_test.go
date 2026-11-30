@@ -333,3 +333,101 @@ func TestCodeCardExportsHTMLTokensAndVectorPDFUnfolded(t *testing.T) {
 		t.Fatalf("expected valid vector PDF output, err=%v", err)
 	}
 }
+
+func TestCodeCardCursorFeedback(t *testing.T) {
+	md := "# Title\n\n```java\npackage com.example;\n\nclass App {\n    public static void main(String[] args) {}\n}\n```\n\nAfter."
+	e, tt := newTester(md)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+
+	bounds, _ := tt.Find("文档")
+	codeID := e.Doc.Blocks[1].ID
+	d := findCodeDecoration(t, e, codeID)
+
+	checkCursor := func(name string, x, y float32, want ui.Cursor) {
+		t.Helper()
+		tt.Move(bounds.X+x, bounds.Y+y)
+		tt.Frame()
+		if got := tt.Cursor(); got != want {
+			t.Fatalf("%s: cursor = %v, want %v", name, got, want)
+		}
+	}
+	center := func(r ui.Rect) (float32, float32) {
+		return r.X + r.W/2, r.Y + r.H/2
+	}
+
+	// Unfolded editable code card controls.
+	fb := codeFoldButton(d)
+	checkCursor("fold chevron", fb.X+fb.W/2, fb.Y+fb.H/2, ui.CursorPointer)
+	lb := codeLanguagePillRect(d, false)
+	checkCursor("language pill", lb.X+lb.W/2, lb.Y+lb.H/2, ui.CursorPointer)
+	cb := copyButton(d)
+	checkCursor("copy pill", cb.X+cb.W/2, cb.Y+cb.H/2, ui.CursorPointer)
+	if canShowWrapButton(d) {
+		wb := wrapButton(d)
+		checkCursor("wrap pill", wb.X+wb.W/2, wb.Y+wb.H/2, ui.CursorPointer)
+	}
+	if codeHasWindowDots(d) {
+		x, y := center(codeWindowDotRect(d, 0))
+		checkCursor("red dot", x, y, ui.CursorDefault)
+		x, y = center(codeWindowDotRect(d, 1))
+		checkCursor("yellow dot", x, y, ui.CursorPointer)
+		x, y = center(codeWindowDotRect(d, 2))
+		checkCursor("green dot (non-expandable unfolded)", x, y, ui.CursorDefault)
+	}
+	// Empty header space uses default arrow rather than text I-beam.
+	checkCursor("empty header bar", (lb.X+lb.W+cb.X)/2, d.rect.Y+codeHeaderHeight(1)/2, ui.CursorDefault)
+	// Editable code body keeps text I-beam cursor.
+	checkCursor("code body text", d.rect.X+60, d.rect.Y+codeHeaderHeight(1)+24, ui.CursorText)
+
+	// Read-only mode: language label is non-interactive, while fold and copy remain pointers.
+	e.ReadOnly = true
+	tt.Frame()
+	checkCursor("read-only language label", lb.X+lb.W/2, lb.Y+lb.H/2, ui.CursorDefault)
+	checkCursor("read-only fold chevron", fb.X+fb.W/2, fb.Y+fb.H/2, ui.CursorPointer)
+	checkCursor("read-only copy pill", cb.X+cb.W/2, cb.Y+cb.H/2, ui.CursorPointer)
+	e.ReadOnly = false
+	tt.Frame()
+
+	// Folded code card: badge, preview bar, fold button, and green dot are pointers.
+	e.ToggleCodeFold(codeID)
+	tt.Frame()
+	fd := findCodeDecoration(t, e, codeID)
+	x, y := center(codeFoldButton(fd))
+	checkCursor("folded chevron", x, y, ui.CursorPointer)
+	if badge := codeFoldedBadgeRect(fd); badge.W > 0 {
+		x, y = center(badge)
+		checkCursor("folded badge", x, y, ui.CursorPointer)
+	}
+	x, y = center(codeFoldedPreviewRect(fd))
+	checkCursor("folded preview strip", x, y, ui.CursorPointer)
+	if codeHasWindowDots(fd) {
+		x, y = center(codeWindowDotRect(fd, 2))
+		checkCursor("green dot (folded)", x, y, ui.CursorPointer)
+	}
+
+	// Tall compact code card: header expand pill, footer expand pill, and green dot are pointers.
+	var tall []string
+	for i := 1; i <= 20; i++ {
+		tall = append(tall, fmt.Sprintf("const item%02d = %d;", i, i))
+	}
+	ce, ctt := compactTester("```ts\n"+strings.Join(tall, "\n")+"\n```\n", 920, 160, 0, ImageResource{})
+	ctt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	ctt.Frame()
+	cBounds, _ := ctt.Find("文档")
+	cd := findCodeDecoration(t, ce, ce.Doc.Blocks[0].ID)
+	checkCompact := func(name string, r ui.Rect, want ui.Cursor) {
+		t.Helper()
+		if r.W <= 0 || r.H <= 0 {
+			t.Fatalf("%s: empty rect", name)
+		}
+		ctt.Move(cBounds.X+r.X+r.W/2, cBounds.Y+r.Y+r.H/2)
+		ctt.Frame()
+		if got := ctt.Cursor(); got != want {
+			t.Fatalf("%s: cursor = %v, want %v", name, got, want)
+		}
+	}
+	checkCompact("header expand pill", codeHeaderExpandButton(cd), ui.CursorPointer)
+	checkCompact("footer expand pill", ce.codeExpandRect(cd), ui.CursorPointer)
+	checkCompact("green dot (expandable)", codeWindowDotRect(cd, 2), ui.CursorPointer)
+}

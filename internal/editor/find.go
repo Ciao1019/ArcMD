@@ -102,6 +102,7 @@ func (e *Editor) OpenFind(replace bool) {
 			e.find.query = text
 		}
 	}
+	e.selTurnOpen, e.selAlignOpen = false, false
 	e.find.open, e.find.replace, e.find.focus = true, replace || e.find.replace && e.find.open, true
 	e.find.key = ""
 }

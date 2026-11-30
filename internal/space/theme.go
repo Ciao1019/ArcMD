@@ -193,15 +193,45 @@ func (t Theme) Look(systemDark bool) Look {
 	return t.light()
 }
 
-// light is the half shown while the system is light: the colors
-// themselves, lifted to HSL lightness 0.9 when they would read as dark.
-// One color is a flat fill.
-func (t Theme) light() Look {
-	cs := append([]string(nil), t.Colors...)
-	if IsDarkHex(cs[0]) {
-		for i, c := range cs {
-			cs[i] = Shade(c, 0.9)
+// lightMinLuminance is the minimum Rec. 709 luma of a light theme stop
+// (above IsDarkHex's 0.45 threshold) so dark chrome text stays legible
+// without a sudden lightness cliff while sweeping hue or saturation.
+const lightMinLuminance = 0.48
+
+// liftForLight raises a dark color continuously until its Rec. 709 luma
+// reaches lightMinLuminance: first scaling RGB proportionally to preserve
+// saturation (up to max channel 0.95), then blending toward white if
+// saturated reds/blues/violets or near-blacks still fall short.
+func liftForLight(hex string) string {
+	r, g, b := Components(hex)
+	luma := 0.2126*r + 0.7152*g + 0.0722*b
+	if luma >= lightMinLuminance {
+		return hex
+	}
+	if mx := max(r, g, b); mx > 1e-5 && luma > 1e-5 {
+		scale := min(lightMinLuminance/luma, 0.95/mx)
+		if scale > 1 {
+			r, g, b = r*scale, g*scale, b*scale
+			luma = 0.2126*r + 0.7152*g + 0.0722*b
 		}
+	}
+	if luma < lightMinLuminance {
+		t := (lightMinLuminance - luma) / (1 - luma)
+		r += (1 - r) * t
+		g += (1 - g) * t
+		b += (1 - b) * t
+	}
+	return HexOf(r, g, b)
+}
+
+// light is the half shown while the system is light: each stop keeps its
+// color when light enough for dark text, or is lifted continuously to
+// lightMinLuminance so sweeping the wheel never flashes or jumps. One color
+// is a flat fill.
+func (t Theme) light() Look {
+	cs := make([]string, len(t.Colors))
+	for i, c := range t.Colors {
+		cs[i] = liftForLight(c)
 	}
 	l := Look{Colors: cs, Accent: cs[0], Intensity: t.Intensity, Noise: t.Noise}
 	if len(cs) == 1 {
@@ -211,25 +241,48 @@ func (t Theme) light() Look {
 	return l
 }
 
-// dark is the half shown while the system is dark: the key's hue at HSL
-// lightness 0.064, drawn as Arc draws its opaque dark halves, 27% of the
-// color over #2B2632.
+// darkStop derives a calm dark theme stop from hex at the given intensity:
+// neutral charcoal (#222327) at zero intensity or zero saturation, blending
+// smoothly toward a perceptually balanced dark shade of hex's hue and HSB
+// saturation (Rec. 709 luma <= 0.17) as intensity approaches 1.
+func darkStop(hex string, intensity float64) string {
+	h, s, _ := HSB(Components(hex))
+	ds := 0.0
+	if s > 0 {
+		ds = min(0.72, math.Pow(s, 0.75)*0.72)
+	}
+	lo, hi := 0.10, 0.22
+	for range 20 {
+		mid := (lo + hi) / 2
+		cr, cg, cb := fromHSL(h/360, ds, mid)
+		if 0.2126*cr+0.7152*cg+0.0722*cb < 0.165 {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	cr, cg, cb := fromHSL(h/360, ds, lo)
+	const br, bg, bb = 34.0 / 255, 35.0 / 255, 39.0 / 255
+	f := 0.12 + 0.88*clamp01(intensity)
+	return HexOf(br+(cr-br)*f, bg+(cg-bg)*f, bb+(cb-bb)*f)
+}
+
+// dark is the half shown while the system is dark: each stop keeps its hue
+// and scales smoothly with both saturation and intensity while remaining dark
+// enough for crisp white chrome text.
 func (t Theme) dark() Look {
 	cs := make([]string, len(t.Colors))
 	accent := ""
 	for i, c := range t.Colors {
-		base := Shade(c, 0.064)
 		if i == 0 {
-			accent = base
+			accent = Shade(c, 0.064)
 		}
-		r, g, b := Components(base)
-		ch := func(v, over float64) float64 { return (v*255*0.27 + over) / 255 }
-		cs[i] = HexOf(ch(r, 43), ch(g, 38), ch(b, 50))
+		cs[i] = darkStop(c, t.Intensity)
 	}
 	if len(cs) == 1 {
 		cs = append(cs, cs[0])
 	}
-	return Look{Colors: cs, Accent: accent, Dark: true, Intensity: 1, Noise: t.Noise}
+	return Look{Colors: cs, Accent: accent, Dark: true, Intensity: t.Intensity, Noise: t.Noise}
 }
 
 // SolidAlpha is how opaque a solid theme's color is over its material,
@@ -358,7 +411,14 @@ func Shade(hex string, lightness float64) string {
 		}
 		h = math.Mod(h/6+1, 1)
 	}
-	q := (1 - math.Abs(2*lightness-1)) * min(1, s)
+	return HexOf(fromHSL(h, min(1, s), lightness))
+}
+
+// fromHSL converts HSL (h in [0,1), s and l in [0,1]) to sRGB channels.
+func fromHSL(h, s, lightness float64) (r, g, b float64) {
+	h = math.Mod(math.Mod(h, 1)+1, 1)
+	s, lightness = clamp01(s), clamp01(lightness)
+	q := (1 - math.Abs(2*lightness-1)) * s
 	x := q * (1 - math.Abs(math.Mod(h*6, 2)-1))
 	m := lightness - q/2
 	var rr, gg, bb float64
@@ -376,7 +436,7 @@ func Shade(hex string, lightness float64) string {
 	default:
 		rr, gg, bb = q, 0, x
 	}
-	return HexOf(rr+m, gg+m, bb+m)
+	return rr + m, gg + m, bb + m
 }
 
 // InkHex is the text over a light theme: the accent pushed to 13.5% of its

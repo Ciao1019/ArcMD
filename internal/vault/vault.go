@@ -35,7 +35,89 @@ const (
 	ExtHTM           = ".htm"
 	ExtEPUB          = ".epub"
 	ExtMDZ           = ".mdz"
+	AssetsSuffix     = ".assets"
 )
+
+// IsAssetsDirName reports whether a folder name is a shared "assets" directory
+// or a Typora-style per-document "<stem>.assets" directory (excluding ".assets"
+// dotfiles, which skipDir already treats as hidden).
+func IsAssetsDirName(name string) bool {
+	if name == "assets" {
+		return true
+	}
+	return len(name) > len(AssetsSuffix) && !strings.HasPrefix(name, ".") &&
+		strings.EqualFold(name[len(name)-len(AssetsSuffix):], AssetsSuffix)
+}
+
+// DocAssetsDirName returns the per-document ".assets" folder name for docRel
+// (for example, "notes/Plan.md" -> "Plan.assets").
+func DocAssetsDirName(docRel string) string {
+	stem := Title(filepath.ToSlash(docRel))
+	if stem == "" || stem == "." || stem == ".." {
+		return "assets"
+	}
+	return stem + AssetsSuffix
+}
+
+// DocAssetsRel returns the space-relative path of docRel's per-document
+// ".assets" folder (for example, "notes/Plan.md" -> "notes/Plan.assets").
+func DocAssetsRel(docRel string) string {
+	clean := path.Clean(filepath.ToSlash(docRel))
+	dir := path.Dir(clean)
+	if dir == "." {
+		dir = ""
+	}
+	return path.Join(dir, DocAssetsDirName(clean))
+}
+
+// ExclusiveDocAssets returns docRel's sibling "<stem>.assets" directory (both
+// space-relative and absolute disk path) when docRel is a document, that
+// directory exists as a real folder on disk, and no other sibling document in
+// the same folder shares the same title stem (case-insensitively).
+func ExclusiveDocAssets(root, docRel string, ignoreBase ...string) (assetsRel, assetsFull string, ok bool) {
+	clean := path.Clean(filepath.ToSlash(docRel))
+	if !IsDocument(clean) {
+		return "", "", false
+	}
+	docFull, err := Resolve(root, clean)
+	if err != nil {
+		return "", "", false
+	}
+	if fi, stErr := os.Lstat(docFull); stErr == nil && fi.IsDir() {
+		return "", "", false
+	}
+	stem := Title(clean)
+	if stem == "" || stem == "." || stem == ".." {
+		return "", "", false
+	}
+	assetsRel = DocAssetsRel(clean)
+	assetsFull, err = Resolve(root, assetsRel)
+	if err != nil {
+		return "", "", false
+	}
+	afi, err := os.Lstat(assetsFull)
+	if err != nil || !afi.IsDir() {
+		return "", "", false
+	}
+	entries, err := os.ReadDir(filepath.Dir(docFull))
+	if err != nil {
+		return "", "", false
+	}
+	docBase := path.Base(clean)
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if name == docBase || slices.Contains(ignoreBase, name) {
+			continue
+		}
+		if !strings.HasPrefix(name, ".") && IsDocument(name) && strings.EqualFold(Title(name), stem) {
+			return "", "", false
+		}
+	}
+	return assetsRel, assetsFull, true
+}
 
 // FileExt returns the document extension of name, recognizing compound
 // ".excalidraw.svg" and ".db.md" files before falling back to path.Ext.

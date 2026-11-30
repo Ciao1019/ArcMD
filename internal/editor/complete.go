@@ -207,20 +207,17 @@ func (e *Editor) completeKeys(ev ui.InputEvent) bool {
 	return true
 }
 
-type completePillMatch struct{ ed *Editor }
-
 // completeMenu is the list under the caret.
 func (e *Editor) completeMenu(c *ui.Context, surface ui.Element) {
 	m := &e.complete
 	if !m.open || !e.focused {
 		return
 	}
-	t := c.Theme()
 	bounds := e.surfaceBounds(surface)
 	caret, _, _ := e.BoundsForRange(e.Selection().Range)
 	windowW, windowH := c.Size()
 	const width, rowH = 280, 34
-	height := float32(min(len(m.items), 8))*rowH + 40
+	height := float32(min(len(m.items), 8))*(rowH+2) + 44
 	anchor := ui.Rect{X: bounds.X + caret.X, Y: bounds.Y + caret.Y, W: caret.W, H: caret.H}
 	x, y, maxH := placeMenu(anchor, width, height, 4, windowW, windowH)
 	title := i18n.T("表情")
@@ -228,33 +225,37 @@ func (e *Editor) completeMenu(c *ui.Context, surface ui.Element) {
 		title = i18n.T("提及日期或文档")
 	}
 	ui.Overlay(c, func() {
-		menu := ui.Column(c.Key("complete-menu")).Absolute().Left(x).Top(y).Width(width).Padding(1)
-		e.popover(c, menu).Children(func() {
-			ui.Text(c, title).FontSize(12).TextColor(e.page.Caption).Padding(8, 12, 2, 12).AlignSelf(ui.Start)
-			ui.Scroll(c.Key("complete-scroll")).MaxHeight(min(8*rowH+10, max(rowH, maxH-30))).TrackScroll(&m.scroll).Children(func() {
+		menu := ui.Column(c.Key("complete-menu")).Absolute().Left(x).Top(y).Width(width)
+		panel, pal := e.glassPopover(c, menu)
+		panel.Children(func() {
+			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(pal.muted).Padding(8, 12, 5, 12).AlignSelf(ui.Start)
+			ui.Box(c).Height(1).Margin(0, 6).Background(pal.sep).Shrink(0)
+			ui.Scroll(c.Key("complete-scroll")).MaxHeight(min(8*(rowH+2)+10, max(rowH, maxH-34))).TrackScroll(&m.scroll).Children(func() {
 				topAnchor := ui.Box(c.Key("complete-top")).Height(0)
 				var selectedEl ui.Element
 				var hasSelected bool
-				ui.Column(c).Padding(4, 6, 6, 6).Children(func() {
+				ui.Column(c).Padding(4, 6, 6, 6).Gap(2).Children(func() {
 					for i, it := range m.items {
 						selected := i == m.index
-						row := ui.ButtonBase(c.Key("complete-row:" + it.label + it.hint)).Height(rowH).PaddingX(8).Gap(8).Radius(4).
+						row := ui.ButtonBase(c.Key("complete-row:"+it.label+it.hint)).Height(rowH).Padding(0, 10).Gap(9).Radius(contextRowRadius).
 							KeepFocus().Label(it.label).Cursor(ui.CursorPointer).AlignItems(ui.Center)
-						if !selected && row.Hovered() {
-							row.Background(e.page.Hover)
+						fg, ic, mut := pal.text, pal.muted, pal.muted
+						if selected {
+							row.Background(pal.accent)
+							fg, ic, mut = pal.onAccent, pal.onAccent, pal.onAccentMuted
+						} else if row.Hovered() {
+							row.Background(pal.hoverBg)
+							ic = pal.icon
 						}
 						row.Children(func() {
-							if selected {
-								slidingPill(c, completePillMatch{e}, e.page.Hover, 4)
-							}
 							if it.icon != "" {
-								ui.Text(c, it.icon).FontSize(16).Width(20).NoWrap()
+								ui.Text(c, it.icon).FontSize(16).Width(20).NoWrap().Shrink(0)
 							} else {
-								ui.Box(c).Width(20).Center().Children(func() { ui.Icon(c, iconLink).FontSize(15).TextColor(e.page.Caption) })
+								ui.Box(c).Width(20).Center().Shrink(0).Children(func() { ui.Icon(c, iconLink).FontSize(15).TextColor(ic) })
 							}
-							ui.Text(c, it.label).FontSize(14).TextColor(t.Text).SingleLine().Grow(1).MinWidth(0)
+							ui.Text(c, it.label).FontSize(13).TextColor(fg).SingleLine().Grow(1).MinWidth(0)
 							if it.hint != "" {
-								ui.Text(c, it.hint).FontSize(12).TextColor(e.page.Caption).SingleLine().Shrink(1).MinWidth(0)
+								ui.Text(c, it.hint).FontSize(11.5).TextColor(mut).SingleLine().Shrink(1).MinWidth(0)
 							}
 						})
 						if selected {

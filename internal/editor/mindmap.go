@@ -539,6 +539,12 @@ func (b *mapBody) needsMeasure(o Options) bool {
 	if b.editor == nil {
 		return true
 	}
+	if len(b.editor.noteSections) > 0 || isNoteSectionEmbed(b.source) {
+		b.editor.loadNoteSection = o.LoadNoteSection
+		if b.editor.noteSectionsStale() {
+			return true
+		}
+	}
 	if isWhiteboardEmbed(b.source) && o.LoadWhiteboard != nil {
 		scene, rev, err := o.LoadWhiteboard(b.source.URL)
 		cached, ok := b.editor.embedBoards[b.source.URL]
@@ -565,7 +571,7 @@ func (b *mapBody) needsMeasure(o Options) bool {
 		}
 		return !ok || doc != cached.doc || rev != cached.rev
 	}
-	if b.source.Kind == "image" && !isPDFEmbed(b.source) && !isBookEmbed(b.source) && o.LoadImage != nil && len(b.editor.rows) == 1 {
+	if b.source.Kind == "image" && !isNoteSectionEmbed(b.source) && !isPDFEmbed(b.source) && !isBookEmbed(b.source) && o.LoadImage != nil && len(b.editor.rows) == 1 {
 		fig := b.editor.rows[0].picture
 		return fig != nil && fig.resource.Loading && !o.LoadImage(b.source.URL).Loading
 	}
@@ -721,7 +727,7 @@ func (b *mapBody) measure(o Options) {
 		b.span = ed.rows[0].bookRect
 		b.w = b.span.W
 	}
-	if block.Kind == "image" && !isWhiteboardEmbed(block) && !isPDFEmbed(block) && !isBookEmbed(block) && len(ed.rows) == 1 {
+	if block.Kind == "image" && !isNoteSectionEmbed(block) && !isWhiteboardEmbed(block) && !isPDFEmbed(block) && !isBookEmbed(block) && len(ed.rows) == 1 {
 		row := ed.rows[0]
 		if fig := row.picture; fig != nil && !ed.captionVisible(block) {
 			b.span = fig.bounds

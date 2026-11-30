@@ -351,7 +351,7 @@ func runSpace(args []string, cfg app.Config, stdout, stderr io.Writer) int {
 		symbol := fs.String("symbol", "", "New Lucide symbol ('-' clears)")
 		color := fs.String("color", "", "Comma-separated 1-3 hex colors (#RRGGBB)")
 		appearance := fs.String("appearance", "", "auto, light, or dark")
-		attachments := fs.String("attachments", "\x00", "Relative attachments folder ('-' resets to per-doc assets/)")
+		attachments := fs.String("attachments", "\x00", "Relative attachments folder ('*.assets' for per-doc .assets, '-' resets to assets/)")
 		doSwitch := fs.Bool("switch", false, "Switch to this Space")
 		asJSON := fs.Bool("json", false, "print JSON output")
 		if err := parseFlexible(fs, rest); err != nil {

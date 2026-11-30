@@ -149,7 +149,7 @@ func TestMoreMenuWithoutUsableDocument(t *testing.T) {
 // TestSettingsSnapshot renders the ⋯ menu and each settings tab, for review.
 func TestSettingsSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the settings")
-	for _, name := range []string{"more-menu", "more-menu@dark", "more-menu@narrow", "export-menu", tabGeneral, tabAppearance, tabSpaces, tabShortcuts, tabAbout, "about@dark", "about@narrow"} {
+	for _, name := range []string{"more-menu", "more-menu@dark", "more-menu@narrow", "export-menu", tabGeneral, "general@dark", tabAppearance, "appearance@dark", tabSpaces, tabShortcuts, "shortcuts@dark", tabAbout, "about@dark", "about@narrow"} {
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
 			tt.SetSize(1240, 760)
@@ -304,8 +304,11 @@ func TestMoreMenuHoverDoesNotLeakToEditor(t *testing.T) {
 		t.Fatal("hovering over more menu leaked to underlying editor block")
 	}
 
-	tt.CloseMenu()
+	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
+	if a.moreMenuOpen {
+		t.Fatal("Escape did not close more menu")
+	}
 	docRect, ok := tt.Find("文档")
 	if !ok {
 		t.Fatal("missing editor surface")
@@ -314,5 +317,207 @@ func TestMoreMenuHoverDoesNotLeakToEditor(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find("添加书签"); !ok {
 		t.Fatal("expected editor hover to resume after closing more menu")
+	}
+}
+
+func TestMoreMenuQuickControlsAndRowAlignment(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1120, 760)
+	settle(tt)
+
+	// Open the outline so "目录" is active inside the More quick-control popover.
+	if !a.outlineOpen() {
+		a.toggleOutline()
+		settle(tt)
+	}
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+
+	// Top quick view tiles align on a single horizontal strip with proper checkbox state.
+	focusTile, ok := tt.AccessByRole(ui.RoleMenuItemCheckBox, "专注模式")
+	if !ok || focusTile.Checked {
+		t.Fatalf("专注模式 tile = %+v, ok=%v; want unchecked RoleMenuItemCheckBox", focusTile, ok)
+	}
+	outlineTile, ok := tt.AccessByRole(ui.RoleMenuItemCheckBox, "目录")
+	if !ok || !outlineTile.Checked {
+		t.Fatalf("目录 tile = %+v, ok=%v; want checked RoleMenuItemCheckBox", outlineTile, ok)
+	}
+	if d := focusTile.Bounds.Y - outlineTile.Bounds.Y; d < -2 || d > 2 {
+		t.Fatalf("quick tiles not on same row: focusY=%.1f outlineY=%.1f", focusTile.Bounds.Y, outlineTile.Bounds.Y)
+	}
+
+	// Inline page width radio segments switch live without closing the popover.
+	if err := tt.Click("较宽"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if a.prefs.Page != "wide" || !a.moreMenuOpen {
+		t.Fatalf("inline page width failed: page=%q open=%v", a.prefs.Page, a.moreMenuOpen)
+	}
+
+	// Compare the horizontal offset of the first dark icon pixel inside a main
+	// More menu action row ("添加分屏") against the "导出" submenu row ("导出 Markdown 文件"):
+	// they must align closely without any extra 24-DIP left checkmark gutter.
+	if err := tt.Click("导出"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+
+	mainRow, ok := tt.Find("添加分屏")
+	if !ok {
+		t.Fatal("missing 添加分屏 row")
+	}
+	subRow, ok := tt.Find("导出 Markdown 文件")
+	if !ok {
+		t.Fatal("missing 导出 Markdown 文件 submenu row")
+	}
+	img := tt.Image()
+	firstInkOffset := func(r ui.Rect) int {
+		b := img.Bounds()
+		y0 := max(b.Min.Y, int(r.Y)+4)
+		y1 := min(b.Max.Y, int(r.Y+r.H)-4)
+		x0 := max(b.Min.X, int(r.X)+2)
+		x1 := min(b.Max.X, int(r.X)+48)
+		for x := x0; x < x1; x++ {
+			for y := y0; y < y1; y++ {
+				px := img.RGBAAt(x, y)
+				if px.R < 200 && px.G < 200 && px.B < 200 {
+					return x - int(r.X)
+				}
+			}
+		}
+		return -1
+	}
+	mainOff := firstInkOffset(mainRow)
+	subOff := firstInkOffset(subRow)
+	if mainOff < 0 || subOff < 0 {
+		t.Fatalf("failed to find icon pixels: mainOff=%d subOff=%d", mainOff, subOff)
+	}
+	if d := mainOff - subOff; d < -3 || d > 3 {
+		t.Fatalf("more menu icon left offset=%d differs from submenu offset=%d (diff=%d)", mainOff, subOff, d)
+	}
+}
+
+func TestSettingsCloseButtonAndShortcutSearch(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1200, 760)
+	settle(tt)
+
+	a.openSettings(tabShortcuts)
+	settle(tt)
+
+	// Search filters both customizable and fixed shortcuts live.
+	if err := tt.Click("搜索快捷键"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("导出 PDF")
+	settle(tt)
+	if !tt.HasText("导出 PDF") {
+		t.Fatalf("expected matching shortcut 导出 PDF; texts=%q", tt.Texts())
+	}
+	if tt.HasText("今日笔记") {
+		t.Fatalf("unrelated shortcut 今日笔记 should be filtered out; texts=%q", tt.Texts())
+	}
+
+	// Clearing search restores full grouped list.
+	if err := tt.Click("清除搜索"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if !tt.HasText("今日笔记") || !tt.HasText("文档与导航") {
+		t.Fatalf("clearing search did not restore grouped shortcuts; texts=%q", tt.Texts())
+	}
+
+	// Floating close button closes Settings cleanly.
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if a.settingsOpen {
+		t.Fatal("settings close button did not close settings modal")
+	}
+}
+
+func TestSettingsDefaultSpacesDirChangeAndReset(t *testing.T) {
+	a, tt := newTestApp(t)
+	origPersonalRoot := a.state.ActiveSpace().Root
+	a.openSettings(tabGeneral)
+	tt.Frame()
+
+	if !tt.HasText("新空间的默认位置") || !tt.HasText("更改…") {
+		t.Fatalf("expected default spaces row with Change button: %q", tt.Texts())
+	}
+	if tt.HasText("恢复默认") {
+		t.Fatalf("Reset button should be hidden when using default location: %q", tt.Texts())
+	}
+
+	// Setting an invalid path leaves the setting unchanged and notifies.
+	notDir := filepath.Join(t.TempDir(), "file.txt")
+	if err := os.WriteFile(notDir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.setDefaultSpacesDir(notDir)
+	tt.Frame()
+	if a.prefs.SpacesDir != "" || !tt.HasText("所选路径不是有效文件夹。") {
+		t.Fatalf("invalid folder should be rejected, SpacesDir=%q texts=%q", a.prefs.SpacesDir, tt.Texts())
+	}
+
+	// Setting a valid custom folder persists to prefs.json, shows Reset, and applies to new spaces only.
+	customDir := filepath.Join(t.TempDir(), "CloudSpaces")
+	if err := os.MkdirAll(customDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a.setDefaultSpacesDir(customDir)
+	tt.Frame()
+	if got := a.defaultSpacesDir(); got != customDir {
+		t.Fatalf("defaultSpacesDir = %q, want %q", got, customDir)
+	}
+	if got := a.defaultRoot("Work"); got != filepath.Join(customDir, "Work") {
+		t.Fatalf("defaultRoot(Work) = %q, want %q", got, filepath.Join(customDir, "Work"))
+	}
+	if !tt.HasText("恢复默认") || !tt.HasText(shortPath(customDir)) {
+		t.Fatalf("expected Reset button and custom path in general settings: %q", tt.Texts())
+	}
+	loadedPrefs, err := a.prefStore.Load()
+	if err != nil || loadedPrefs.SpacesDir != customDir {
+		t.Fatalf("persisted SpacesDir = %q, err = %v", loadedPrefs.SpacesDir, err)
+	}
+
+	// Creating a new space uses the custom default directory without moving existing spaces.
+	a.settingsOpen = false
+	a.newSpaceForm()
+	a.spaceForm.name = "Work"
+	a.submitSpace()
+	tt.Frame()
+	if sp := a.state.ActiveSpace(); sp.Name != "Work" || sp.Root != filepath.Join(customDir, "Work") {
+		t.Fatalf("new space = %+v, want root %q", sp, filepath.Join(customDir, "Work"))
+	}
+	if a.state.Spaces[0].Root != origPersonalRoot {
+		t.Fatalf("existing Personal space root changed: %q -> %q", origPersonalRoot, a.state.Spaces[0].Root)
+	}
+
+	// Clicking Reset in General settings restores cfg.DocumentsDir.
+	a.openSettings(tabGeneral)
+	tt.Frame()
+	if err := tt.Click("恢复默认"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.prefs.SpacesDir != "" || a.defaultSpacesDir() != a.cfg.DocumentsDir {
+		t.Fatalf("reset failed: prefs=%q effective=%q", a.prefs.SpacesDir, a.defaultSpacesDir())
+	}
+	if tt.HasText("恢复默认") {
+		t.Fatalf("Reset button should hide after resetting: %q", tt.Texts())
+	}
+
+	// Explicitly choosing the built-in default keeps SpacesDir empty.
+	if err := os.MkdirAll(a.cfg.DocumentsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a.setDefaultSpacesDir(a.cfg.DocumentsDir)
+	if a.prefs.SpacesDir != "" {
+		t.Fatalf("picking built-in default should clear override, got %q", a.prefs.SpacesDir)
 	}
 }

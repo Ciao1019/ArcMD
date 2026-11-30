@@ -651,6 +651,7 @@ func (d *document) toggleMode() {
 		return
 	}
 	d.ed.UnmarkText()
+	d.ed.FlushNoteSection()
 	d.modeSwitchPending = true
 	d.modeAt = time.Time{}
 	if !d.source {
@@ -1029,6 +1030,7 @@ func (d *document) write(force bool) error {
 	if d.loadErr != nil {
 		return d.loadErr
 	}
+	d.ed.FlushNoteSection()
 	if !force {
 		if d.conflict {
 			return errConflict
@@ -1281,6 +1283,7 @@ func (d *document) startAsyncAutosave(post func(func())) {
 	if d.loadErr != nil {
 		return
 	}
+	d.ed.FlushNoteSection()
 	if d.isWhiteboard() {
 		d.startAsyncWhiteboardAutosave(post)
 		return
@@ -2283,7 +2286,11 @@ func lookupSpaceFallbackImage(sp *space.Space, root, docRel, url, decoded string
 	}
 	if !strings.Contains(decoded, "/") {
 		docDir := path.Dir(filepath.ToSlash(docRel))
-		for _, candRel := range []string{path.Join(docDir, "assets", decoded), path.Join("assets", decoded)} {
+		for _, candRel := range []string{
+			path.Join(docDir, vault.DocAssetsDirName(docRel), decoded),
+			path.Join(docDir, "assets", decoded),
+			path.Join("assets", decoded),
+		} {
 			if cand, rErr := vault.Resolve(root, candRel); rErr == nil {
 				if info, stErr := os.Stat(cand); stErr == nil && !info.IsDir() {
 					return cand, true

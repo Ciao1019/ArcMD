@@ -58,11 +58,74 @@ func TestLook(t *testing.T) {
 	if l := pair.Look(false); l.Dark || l.Solid || l.Colors[1] != "#7F7EDC" {
 		t.Errorf("light half = %+v", l)
 	}
-	if l := pair.Look(true); !l.Dark || l.Intensity != 1 || Luminance(l.Colors[0]) > 0.2 {
+	if l := pair.Look(true); !l.Dark || l.Intensity != 0.5 || Luminance(l.Colors[0]) > 0.2 {
 		t.Errorf("dark half = %+v", l)
 	}
 	if l := (Theme{Colors: []string{"#26456B", "#226149"}, Appearance: AppearanceLight}).Look(true); l.Dark || IsDarkHex(l.Colors[0]) {
 		t.Errorf("a Light theme of dark colors should be lifted: %+v", l)
+	}
+}
+
+func TestDarkIntensityAndSaturation(t *testing.T) {
+	low := Theme{Colors: []string{"#34E895"}, Intensity: 0, Appearance: AppearanceDark}.Look(true)
+	mid := Theme{Colors: []string{"#34E895"}, Intensity: 0.5, Appearance: AppearanceDark}.Look(true)
+	high := Theme{Colors: []string{"#34E895"}, Intensity: 1, Appearance: AppearanceDark}.Look(true)
+	if low.Intensity != 0 || mid.Intensity != 0.5 || high.Intensity != 1 {
+		t.Fatalf("dark look lost intensity: low=%v mid=%v high=%v", low.Intensity, mid.Intensity, high.Intensity)
+	}
+	if low.Colors[0] == high.Colors[0] || low.Colors[0] == mid.Colors[0] || mid.Colors[0] == high.Colors[0] {
+		t.Fatalf("dark look should vary with intensity: low=%s mid=%s high=%s", low.Colors[0], mid.Colors[0], high.Colors[0])
+	}
+	for name, l := range map[string]Look{"low": low, "mid": mid, "high": high} {
+		if Luminance(l.Colors[0]) > 0.2 {
+			t.Errorf("%s dark look too bright: %s (luma %.3f)", name, l.Colors[0], Luminance(l.Colors[0]))
+		}
+	}
+	// Increasing wheel saturation in dark mode should produce a visibly richer tint.
+	grey := Theme{Colors: []string{WheelColor(0, 0)}, Intensity: 0.8, Appearance: AppearanceDark}.Look(true)
+	vivid := Theme{Colors: []string{WheelColor(0, 1)}, Intensity: 0.8, Appearance: AppearanceDark}.Look(true)
+	gr, gg, gb := Components(grey.Colors[0])
+	vr, vg, vb := Components(vivid.Colors[0])
+	if (vr-vg) <= (gr-gg)+0.15 || (vr-vb) <= (gr-gb)+0.15 {
+		t.Errorf("dark saturation range too flat: grey=%s vivid=%s", grey.Colors[0], vivid.Colors[0])
+	}
+}
+
+func TestLightSweepContinuous(t *testing.T) {
+	// Sweeping hue around the wheel at high saturation should never jump
+	// sharply in luminance (the old IsDarkHex cliff jumped 0.45 -> 0.88).
+	for _, sat := range []float64{0.8, 1.0} {
+		var prev float64
+		for step := 0; step <= 72; step++ {
+			c := WheelColor(float64(step*5), sat)
+			l := Theme{Colors: []string{c}, Intensity: 0.8, Appearance: AppearanceLight}.Look(false)
+			if IsDarkHex(l.Colors[0]) {
+				t.Fatalf("hue=%d sat=%.1f stayed dark: %s (luma %.3f)", step*5, sat, l.Colors[0], Luminance(l.Colors[0]))
+			}
+			luma := Luminance(l.Colors[0])
+			if step > 0 && math.Abs(luma-prev) > 0.08 {
+				t.Fatalf("hue cliff at %d° sat=%.1f: prev=%.3f cur=%.3f (%s)", step*5, sat, prev, luma, l.Colors[0])
+			}
+			prev = luma
+		}
+	}
+	// Dragging radially on low-luminance hues (red, blue, violet) should never
+	// snap backward to near-white pastel.
+	for _, hue := range []float64{0, 240, 290} {
+		var prev float64
+		for step := 0; step <= 20; step++ {
+			sat := float64(step) / 20
+			c := WheelColor(hue, sat)
+			l := Theme{Colors: []string{c}, Intensity: 0.8, Appearance: AppearanceLight}.Look(false)
+			if IsDarkHex(l.Colors[0]) {
+				t.Fatalf("hue=%.0f sat=%.2f stayed dark: %s", hue, sat, l.Colors[0])
+			}
+			luma := Luminance(l.Colors[0])
+			if step > 0 && luma-prev > 0.03 {
+				t.Fatalf("radial jump brighter at hue=%.0f sat=%.2f: prev=%.3f cur=%.3f (%s)", hue, sat, prev, luma, l.Colors[0])
+			}
+			prev = luma
+		}
 	}
 }
 

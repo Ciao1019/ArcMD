@@ -16,6 +16,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/Ciao1019/ArcMD/internal/wiki"
 )
 
 type pendingImage struct {
@@ -243,6 +244,9 @@ func (a *App) uploadCurrentDocumentImages(p *plugin.Installed) {
 			editor.IsPDFURL(u) || editor.IsBookURL(u) || vault.IsWhiteboard(u) {
 			return
 		}
+		if _, _, isSection := wiki.ParseSectionRef(u); isSection {
+			return
+		}
 		seen[u] = true
 		full, rerr := d.localImage(u)
 		if rerr != nil {
@@ -410,6 +414,9 @@ func (a *App) countLocalImageReferences(sp *space.Space, targetEval string) int 
 		}
 		checkURL := func(raw string) {
 			if raw == "" || isRemoteImageURL(raw) || strings.HasPrefix(raw, "data:") {
+				return
+			}
+			if _, _, isSection := wiki.ParseSectionRef(raw); isSection {
 				return
 			}
 			if full, err := resolveSpaceImage(sp, rel, raw); err == nil && canonicalPath(full) == targetEval {

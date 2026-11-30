@@ -158,3 +158,43 @@ func TestRestoreCleansUpPartialTargetOnFailure(t *testing.T) {
 		t.Fatalf("retry file restore = %q, %v", rel, err)
 	}
 }
+
+func TestAddAndRestoreExclusiveDocAssets(t *testing.T) {
+	root := t.TempDir()
+	bin := Bin{Dir: filepath.Join(t.TempDir(), "trash")}
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+
+	if err := os.MkdirAll(filepath.Join(root, "notes", "Plan.assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "notes", "Plan.md"), []byte("# Plan\n\n![](Plan.assets/pic.png)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "notes", "Plan.assets", "pic.png"), []byte("pngbytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	it, err := bin.Add("sp1", "Work", root, "notes/Plan.md", now)
+	if err != nil || !it.Assets {
+		t.Fatalf("Add with exclusive .assets = %+v, %v", it, err)
+	}
+	_ = os.Remove(filepath.Join(root, "notes", "Plan.md"))
+	_ = os.RemoveAll(filepath.Join(root, "notes", "Plan.assets"))
+
+	// Create a new Plan.md AND a stray Plan 2.assets directory so Restore must pick Plan 3.md + Plan 3.assets.
+	if err := os.WriteFile(filepath.Join(root, "notes", "Plan.md"), []byte("# New\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "notes", "Plan 2.assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	restoredRel, err := bin.Restore(it, root)
+	if err != nil || restoredRel != "notes/Plan 3.md" {
+		t.Fatalf("Restore = %q, %v; want notes/Plan 3.md", restoredRel, err)
+	}
+	gotPic, err := os.ReadFile(filepath.Join(root, "notes", "Plan 3.assets", "pic.png"))
+	if err != nil || string(gotPic) != "pngbytes" {
+		t.Fatalf("restored Plan 3.assets/pic.png = %q, %v", gotPic, err)
+	}
+}

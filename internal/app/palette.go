@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -261,6 +262,7 @@ func (a *App) actions() []action {
 		cmd(i18n.T("新建文档"), a.keyLabel("new-doc"), func() { a.newDoc(dir) })
 		cmd(i18n.T("新建白板"), a.keyLabel("new-board"), func() { a.newWhiteboard(dir) })
 		cmd(i18n.T("新建数据库"), a.keyLabel("new-database"), func() { a.newDatabase(dir) })
+		cmd(i18n.T("导入文件夹…"), "", a.pickAndImportFolder)
 		cmd(i18n.T("从 CSV 导入数据库…"), "", func() { a.pickAndImportCSV(nil) })
 		cmd(i18n.T("从 Notion 导出导入 (ZIP)…"), "", a.pickAndImportNotionZIP)
 		cmd(i18n.T("从 Notion 导出导入 (文件夹)…"), "", a.pickAndImportNotionFolder)
@@ -275,12 +277,14 @@ func (a *App) actions() []action {
 		cmd(i18n.T("打开模板文件夹"), "", a.openTemplatesFolder)
 	}
 	cmd(i18n.T("新建空间…"), "", a.newSpaceForm)
+	cmd(i18n.T("打开文件夹作为空间…"), "", a.openFolderAsSpace)
 	if active != nil {
 		cmd(i18n.T("编辑主题颜色…"), "", func() { a.editSpace(active) })
 		cmd(i18n.T("更改空间图标…"), "", func() { a.editSpaceProperty(active, "icon") })
 		if !active.IsExternal() {
 			cmd(i18n.T("重命名空间…"), "", func() { a.editSpaceProperty(active, "name") })
 			cmd(i18n.T("选择附件目录…"), "", func() { a.chooseAttachmentsFolder(active) })
+			cmd(i18n.T("使用文档同名的 .assets 附件目录"), "", func() { a.setPerDocAssets(active, true) })
 			cmd(i18n.T("恢复默认附件目录"), "", func() { a.setAttachmentsFolder(active, "") })
 		}
 	}
@@ -1078,6 +1082,8 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 		cmd(i18n.T("代码块：切换自动换行"), "", after(func() { ed.ToggleCodeWrap(b.ID) }))
 	}
 	if b := ed.Engine.LeafAt(ed.Caret).Block; b.Kind == "image" && !vault.IsWhiteboard(b.URL) && !editor.IsPDFURL(b.URL) && !editor.IsBookURL(b.URL) {
-		cmd(i18n.T("裁剪图片…"), "", func() { ed.OpenCropper(b.ID) })
+		if _, _, isSection := wiki.ParseSectionRef(b.URL); !isSection {
+			cmd(i18n.T("裁剪图片…"), "", func() { ed.OpenCropper(b.ID) })
+		}
 	}
 }

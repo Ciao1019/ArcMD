@@ -43,8 +43,8 @@ func TestGlassMenuTitleBarHoverAndSubmenus(t *testing.T) {
 	tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
 	settle(tt)
 
-	// 1. "更多" menu in titlebar: hover opens "导出" submenu, then moving hover to
-	// "页面宽度" switches submenu without needing any click.
+	// 1. "更多" quick-control popover in titlebar: hover opens "导出" submenu,
+	// then moving hover to "导入数据" switches submenu without needing any click.
 	if err := tt.Click("更多"); err != nil {
 		t.Fatalf("click 更多: %v", err)
 	}
@@ -59,27 +59,27 @@ func TestGlassMenuTitleBarHoverAndSubmenus(t *testing.T) {
 		t.Fatalf("hovering 导出 did not open submenu; texts=%q", tt.Texts())
 	}
 
-	// Verify left-flipped submenu gap is ~4 DIP (no overlap with main panel).
+	// Verify left-flipped submenu gap is ~4 DIP (7px padding + 1px border = 8 DIP inset per panel).
 	pdfR, ok := tt.Find("导出 PDF")
 	if !ok {
 		t.Fatal("missing 导出 PDF rect")
 	}
-	mainLeft := exportR.X - 7
-	subRight := pdfR.X + pdfR.W + 7
+	mainLeft := exportR.X - 8
+	subRight := pdfR.X + pdfR.W + 8
 	if gap := mainLeft - subRight; gap < 2.5 || gap > 5.5 {
 		t.Fatalf("left-flipped toolbar submenu gap = %.2f DIP (subRight=%.1f mainLeft=%.1f); want ~4 DIP", gap, subRight, mainLeft)
 	}
 
-	// Hover another submenu item ("页面宽度") directly: highlight & submenu must follow.
-	widthR, ok := tt.Find("页面宽度")
+	// Hover another submenu item ("导入数据") directly: highlight & submenu must follow.
+	importR, ok := tt.Find("导入数据")
 	if !ok {
-		t.Fatal("missing 页面宽度 in 更多 menu")
+		t.Fatal("missing 导入数据 in 更多 menu")
 	}
-	tt.Move(widthR.X+widthR.W/2, widthR.Y+widthR.H/2)
+	tt.Move(importR.X+importR.W/2, importR.Y+importR.H/2)
 	tt.Advance(350 * time.Millisecond) // past submenu aiming grace
 	settle(tt)
-	if !tt.HasText("标准") {
-		t.Fatalf("hovering 页面宽度 did not switch submenu; texts=%q", tt.Texts())
+	if !tt.HasText("导入文件夹…") {
+		t.Fatalf("hovering 导入数据 did not switch submenu; texts=%q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Key(0, ui.KeyEscape)

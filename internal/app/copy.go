@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/Ciao1019/ArcMD/internal/wiki"
 )
 
 // Sidebar copy, paste and duplicate: documents and folders copied from the
@@ -304,7 +305,7 @@ func (a *App) trashCopied(targets []*place) {
 			a.openAfterRename = ""
 		}
 		kept, ok := a.keepDeleted(sp.ID, sp.Name, sp.Root, t.rel)
-		if err := a.trashItem(p); err != nil {
+		if err := a.trashDocOrItem(sp, t.rel, p); err != nil {
 			if ok {
 				a.bin.Forget(kept)
 			}
@@ -419,13 +420,34 @@ func (a *App) copyWithResources(src *space.Space, rel string, dst *space.Space, 
 			srcDir = ""
 		}
 		coverURLs := map[string]string{}
-		sameDir := src.ID == dst.ID && targetDir == srcDir
+		srcDocAssets := vault.DocAssetsDirName(d.rel)
+		usesPerDocAssets := perDocAssets(dst)
+		if !usesPerDocAssets {
+			for old := range d.urls {
+				if _, _, section := wiki.ParseSectionRef(old); section {
+					continue
+				}
+				oldBase, _, _ := strings.Cut(old, "#")
+				cleanRel := path.Clean(strings.ReplaceAll(unescapeImagePath(oldBase), `\`, "/"))
+				if firstPathSegEqualFold(cleanRel, srcDocAssets) {
+					usesPerDocAssets = true
+					break
+				}
+			}
+		}
+		sameDir := src.ID == dst.ID && targetDir == srcDir && !usesPerDocAssets
 		if !sameDir {
 			for old := range d.urls {
+				if _, _, section := wiki.ParseSectionRef(old); section {
+					if src.ID != dst.ID || targetDir != srcDir {
+						d.urls[old] = a.rebaseNoteSection(old, src, d.rel, dst, noteSectionMove{src, dst, rel, copiedTo})
+					}
+					continue
+				}
 				oldBase, oldFrag, hasFrag := strings.Cut(old, "#")
 				if vault.IsWhiteboard(oldBase) || vault.IsPDF(oldBase) || vault.IsBook(oldBase) {
 					clean := strings.TrimPrefix(path.Clean(unescapeImagePath(oldBase)), "/")
-					if !underAttachmentFolder(clean, assetsDir) && !underAttachmentFolder(clean, attachmentFolder(src)) {
+					if !underAssetsOrAttachmentFolder(clean, attachmentFolder(src)) {
 						continue
 					}
 				}
@@ -456,10 +478,14 @@ func (a *App) copyWithResources(src *space.Space, rel string, dst *space.Space, 
 				default:
 					folderMode := attachmentFolder(dst) != ""
 					destDir, useFolder := targetDir, false
+					destAssetsName := assetsDir
 					orig := oldBase
+					rebasedOrig := false
+					cleanRel := path.Clean(strings.ReplaceAll(unescapeImagePath(oldBase), `\`, "/"))
+					fromDocAssets := firstPathSegEqualFold(cleanRel, srcDocAssets)
 					if folderMode {
 						destDir, useFolder = attachmentFolder(dst), true
-						clean := path.Clean(strings.ReplaceAll(unescapeImagePath(oldBase), `\`, "/"))
+						clean := cleanRel
 						for strings.HasPrefix(clean, "../") {
 							clean = strings.TrimPrefix(clean, "../")
 						}
@@ -467,11 +493,21 @@ func (a *App) copyWithResources(src *space.Space, rel string, dst *space.Space, 
 						switch {
 						case attachmentFolder(src) != "" && attachmentFolder(src) != "." && strings.HasPrefix(asset, attachmentFolder(src)+"/"):
 							orig = strings.TrimPrefix(asset, attachmentFolder(src)+"/")
-						case strings.HasPrefix(clean, assetsDir+"/"):
-							orig = strings.TrimPrefix(clean, assetsDir+"/")
+						default:
+							if rest, stripped := stripLeadingAssetsSegment(clean); stripped {
+								orig = rest
+							}
 						}
+					} else if perDocAssets(dst) || fromDocAssets {
+						destAssetsName = vault.DocAssetsDirName(target)
+						rest := path.Base(cleanRel)
+						if r, stripped := stripLeadingAssetsSegment(cleanRel); stripped {
+							rest = r
+						}
+						orig = path.Join(destAssetsName, rest)
+						rebasedOrig = true
 					}
-					fileRel, made, firstUsed, copyErr := publishCopy(dst.Root, destDir, orig, data, useFolder)
+					fileRel, made, firstUsed, copyErr := publishCopyIn(dst.Root, destDir, orig, destAssetsName, data, useFolder)
 					if copyErr != nil {
 						return "", copyErr
 					}
@@ -484,10 +520,15 @@ func (a *App) copyWithResources(src *space.Space, rel string, dst *space.Space, 
 						newURL = docRelativeURL(targetDir, fileRel)
 						coverURL = escapeImagePath(fileRel)
 					case firstUsed:
-						newURL = oldBase
-						coverURL = oldBase
+						if !rebasedOrig {
+							newURL = oldBase
+							coverURL = oldBase
+						} else {
+							newURL = escapeImagePath(orig)
+							coverURL = newURL
+						}
 					default:
-						newURL = path.Join(assetsDir, path.Base(fileRel))
+						newURL = escapeImagePath(path.Join(destAssetsName, path.Base(fileRel)))
 						coverURL = newURL
 					}
 				}

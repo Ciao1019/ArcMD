@@ -1,8 +1,8 @@
 package editor
 
-// The slash menu, the block menu and the bar over a selection: a 247 wide
-// popover with an icon grid of the basic blocks and tinted rows below, 32
-// tall rows with an 18 icon, and a 40 tall bar of 24 buttons.
+// The slash menu, the block menu and the bar over a selection: a 248 wide
+// Liquid Glass popover with an icon grid of the basic blocks and tinted rows
+// below, 32 tall rows, and a 40 tall bar of 24 buttons.
 
 import (
 	"fmt"
@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	menuWidth = 247
+	menuWidth = 248
 	slashMaxH = 351
 	gridCols  = 6
 )
@@ -153,8 +153,6 @@ var popoverTransition = ui.ElementTransition{
 	Enter:    &ui.Motion{Opacity: 0.9, Scale: 0.96, Y: 3},
 }
 
-type slashPillMatch struct{ ed *Editor }
-
 func slidingPill(c *ui.Context, match any, fill ui.Color, radius float32) {
 	ui.Box(c.Key("active-pill")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 		Radius(radius).Background(fill).PassThrough().
@@ -196,49 +194,100 @@ func menuSeparator(c *ui.Context) {
 	ui.Box(c).Height(1).Margin(4, 0).Background(c.Theme().Border)
 }
 
+type glassRowOpts struct {
+	subOpen bool
+	checked bool
+	danger  bool
+}
+
+// glassMenuRow is a 32 tall Liquid Glass menu row matching bodyContextMenu:
+// 15px Lucide icon, 13px label, optional shortcut/chevron or trailing check,
+// accent capsule highlight on hover/active submenu, and red danger capsule.
+func (e *Editor) glassMenuRow(c *ui.Context, key string, icon *ui.SVG, iconTint ui.Color, label, hint string, opts glassRowOpts, pal glassMenuPalette) ui.Element {
+	row := ui.ButtonBase(c.Key(key)).Height(32).Padding(0, 10).Radius(contextRowRadius).KeepFocus().Label(label).Cursor(ui.CursorPointer)
+	hi := opts.subOpen || row.Hovered()
+	fg, ic, mut := pal.text, iconTint, pal.muted
+	if ic.A == 0 {
+		ic = pal.icon
+	}
+	checkCol := pal.accent
+	switch {
+	case opts.danger && hi:
+		row.Background(pal.dangerFill)
+		fg, ic, mut = pal.onDanger, pal.onDanger, pal.onDanger.Alpha(0.84)
+	case opts.danger:
+		fg, ic = pal.dangerInk, pal.dangerInk
+	case hi:
+		row.Background(pal.accent)
+		fg, ic, mut, checkCol = pal.onAccent, pal.onAccent, pal.onAccentMuted, pal.onAccent
+	case opts.checked && iconTint.A == 0:
+		ic = pal.accent
+	}
+	row.Children(func() {
+		ui.Row(c).Grow(1).Gap(10).AlignItems(ui.Center).MinWidth(0).Children(func() {
+			ui.Icon(c, icon).FontSize(15).TextColor(ic).Shrink(0)
+			ui.Text(c, label).FontSize(13).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
+			if opts.checked {
+				ui.Icon(c, iconCheck).FontSize(13.5).TextColor(checkCol).Shrink(0)
+			}
+			switch hint {
+			case "":
+			case "›":
+				ui.Icon(c, iconChevronRight).FontSize(13).TextColor(mut).Shrink(0)
+			default:
+				ui.Text(c, hint).FontSize(11.5).TextColor(mut).NoWrap().Shrink(0)
+			}
+		})
+	})
+	return row
+}
+
 // groupTitle names a group of the slash menu.
-func (e *Editor) groupTitle(c *ui.Context, title string) {
-	ui.Row(c).Height(32).PaddingX(4).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(14).TextColor(e.page.Caption)
+func (e *Editor) groupTitle(c *ui.Context, title string, pal glassMenuPalette) {
+	ui.Row(c).Height(24).Padding(0, 10).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(pal.muted).SingleLine()
 	})
 }
 
-// gridCell is a 24 icon button of the slash and block menus' grids.
-func (e *Editor) gridCell(c *ui.Context, key string, it insertion, on, active bool) ui.Element {
+// gridCell is a 30×28 icon button of the slash and block menus' grids,
+// matching bodyContextMenu's quick-format strip geometry and capsule states.
+func (e *Editor) gridCell(c *ui.Context, key string, it insertion, selected, active, pointerAccent bool, pal glassMenuPalette) ui.Element {
 	tip := it.label()
 	if it.md != "" {
 		tip += "\nMarkdown：" + it.md
 	}
-	cell := ui.ButtonBase(c.Key(key)).Size(24, 24).Radius(4).Center().Label(it.label()).Tooltip(tip).KeepFocus().Cursor(ui.CursorPointer)
+	cell := ui.ButtonBase(c.Key(key)).Size(30, 28).Radius(contextRowRadius).Center().Label(it.label()).Tooltip(tip).KeepFocus().Cursor(ui.CursorPointer)
+	color := pal.icon
 	switch {
+	case selected:
+		cell.Background(pal.accent)
+		color = pal.onAccent
+	case pointerAccent && cell.Hovered():
+		cell.Background(pal.accent)
+		color = pal.onAccent
 	case active:
-		cell.Background(e.page.TurnActive)
-	case !on && cell.Hovered():
-		cell.Background(e.page.Hover)
-	}
-	color := e.page.CodeText
-	if active {
-		color = e.page.Marker
+		cell.Background(pal.quickActiveBg)
+		color = pal.quickActiveInk
+	case cell.Hovered():
+		cell.Background(pal.hoverBg)
+		color = pal.text
 	}
 	cell.Children(func() {
-		if on && !active {
-			slidingPill(c, slashPillMatch{e}, e.page.Hover, 4)
-		}
-		ui.Icon(c, it.icon).FontSize(18).TextColor(color)
+		ui.Icon(c, it.icon).FontSize(16).TextColor(color)
 	})
 	return cell
 }
 
 // iconGrid lays cells out six to a row, spread across the menu.
 func iconGrid[T any](c *ui.Context, items []T, cell func(i int, item T)) {
-	ui.Column(c).Gap(12).PaddingX(4).Margin(0, 0, 8, 0).Children(func() {
+	ui.Column(c).Gap(4).PaddingX(2).Margin(0, 0, 4, 0).Children(func() {
 		for start := 0; start < len(items); start += gridCols {
 			ui.Row(c.Key(start)).Justify(ui.SpaceBetween).Children(func() {
 				for i := start; i < min(start+gridCols, len(items)); i++ {
 					cell(i, items[i])
 				}
 				for i := len(items); i < start+gridCols; i++ {
-					ui.Box(c.Key(i)).Size(24, 24)
+					ui.Box(c.Key(i)).Size(30, 28)
 				}
 			})
 		}
@@ -293,7 +342,6 @@ func (e *Editor) slashMenu(c *ui.Context, surface ui.Element) {
 	if !e.slashOpen || !e.focused {
 		return
 	}
-	t := c.Theme()
 	bounds := e.surfaceBounds(surface)
 	caret, _, _ := e.BoundsForRange(e.Selection().Range)
 	entries := e.slashEntries()
@@ -301,21 +349,22 @@ func (e *Editor) slashMenu(c *ui.Context, surface ui.Element) {
 	windowW, windowH := c.Size()
 	naturalH := float32(slashMaxH)
 	if strings.TrimSpace(e.slashQuery) != "" {
-		naturalH = min(float32(slashMaxH), float32(max(1, len(entries)))*32+20)
+		naturalH = min(float32(slashMaxH), float32(max(1, len(entries)))*34+14)
 	}
 	anchor := ui.Rect{X: bounds.X + caret.X, Y: bounds.Y + caret.Y, W: caret.W, H: caret.H}
 	x, y, maxH := placeMenu(anchor, menuWidth, naturalH, 4, windowW, windowH)
 	ui.Overlay(c, func() {
-		menu := ui.Column(c.Key("slash-menu")).Absolute().Left(x).Top(y).Width(menuWidth).Padding(1)
-		e.popover(c, menu).Children(func() {
-			ui.Scroll(c.Key("slash-scroll")).MaxHeight(min(float32(slashMaxH), maxH) - 4).TrackScroll(&e.slashScroll).Children(func() {
+		menu := ui.Column(c.Key("slash-menu")).Absolute().Left(x).Top(y).Width(menuWidth)
+		panel, pal := e.glassPopover(c, menu)
+		panel.Children(func() {
+			ui.Scroll(c.Key("slash-scroll")).MaxHeight(min(float32(slashMaxH), maxH) - 2).TrackScroll(&e.slashScroll).Children(func() {
 				topAnchor := ui.Box(c.Key("slash-top")).Height(0)
 				var selectedEl ui.Element
 				var hasSelected bool
-				ui.Column(c).Padding(8).Children(func() {
+				ui.Column(c).Padding(6).Gap(2).Children(func() {
 					if len(entries) == 0 {
-						ui.Row(c).Height(32).PaddingX(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, i18n.T("未能找到相关结果")).FontSize(14).TextColor(e.page.Caption)
+						ui.Row(c).Height(32).Padding(0, 10).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, i18n.T("未能找到相关结果")).FontSize(13).TextColor(pal.muted)
 						})
 						return
 					}
@@ -327,10 +376,10 @@ func (e *Editor) slashMenu(c *ui.Context, surface ui.Element) {
 						}
 					}
 					if len(grid) > 0 {
-						e.groupTitle(c, i18n.T(slashGroups[0].title))
+						e.groupTitle(c, i18n.T(slashGroups[0].title), pal)
 						iconGrid(c, grid, func(_ int, i int) {
 							it := entries[i].item
-							cell := e.gridCell(c, "slash:"+it.label(), it, i == e.slashIndex, false)
+							cell := e.gridCell(c, "slash:"+it.label(), it, i == e.slashIndex, false, false, pal)
 							if i == e.slashIndex {
 								selectedEl, hasSelected = cell, true
 							}
@@ -338,6 +387,9 @@ func (e *Editor) slashMenu(c *ui.Context, surface ui.Element) {
 								run(it)
 							}
 						})
+						if len(grid) < len(entries) {
+							glassMenuSeparator(c, pal)
+						}
 					}
 					group := -1
 					for i, en := range entries {
@@ -346,23 +398,24 @@ func (e *Editor) slashMenu(c *ui.Context, surface ui.Element) {
 						}
 						if en.item.group != group && e.slashQuery == "" {
 							group = en.item.group
-							e.groupTitle(c, i18n.T(slashGroups[group].title))
+							e.groupTitle(c, i18n.T(slashGroups[group].title), pal)
 						}
 						it := en.item
 						selected := i == e.slashIndex
-						row := ui.ButtonBase(c.Key("slash-row:" + it.label())).Height(32).PaddingX(4).Radius(4).KeepFocus().Label(it.label()).Cursor(ui.CursorPointer)
-						if !selected && row.Hovered() {
-							row.Background(e.page.Hover)
+						row := ui.ButtonBase(c.Key("slash-row:"+it.label())).Height(32).Padding(0, 10).Radius(contextRowRadius).KeepFocus().Label(it.label()).Cursor(ui.CursorPointer)
+						fg, ic := pal.text, e.tint(it.tint)
+						if selected {
+							row.Background(pal.accent)
+							fg, ic = pal.onAccent, pal.onAccent
+						} else if row.Hovered() {
+							row.Background(pal.hoverBg)
 						}
 						row.Children(func() {
-							if selected {
-								slidingPill(c, slashPillMatch{e}, e.page.Hover, 4)
-							}
-							ui.Row(c).Grow(1).AlignItems(ui.Center).Children(func() {
-								ui.Box(c).Size(24, 24).Center().Children(func() {
-									ui.Icon(c, it.icon).FontSize(18).TextColor(e.tint(it.tint))
+							ui.Row(c).Grow(1).Gap(10).AlignItems(ui.Center).MinWidth(0).Children(func() {
+								ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
+									ui.Icon(c, it.icon).FontSize(15.5).TextColor(ic)
 								})
-								ui.Text(c, it.label()).FontSize(14).TextColor(t.Text).Margin(0, 0, 0, 16).Grow(1)
+								ui.Text(c, it.label()).FontSize(13).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 							})
 						})
 						if selected {
@@ -455,29 +508,29 @@ func sameKind(b *document.Block, it insertion) bool {
 
 // blockMenuHeight returns the natural outer height of the block menu for b.
 func (e *Editor) blockMenuHeight(b *document.Block) float32 {
-	// Border(1) + inner Padding(8), indent row, 3 separators, 4 edit rows, 2 move rows, add-below row.
-	h := float32(301)
+	// Border(1) + inner Padding(6), 8 base rows (32) + 3 separators (7) + 10 inner gaps (2).
+	h := float32(311)
 	if items := turnItems(b); len(items) > 0 {
 		rows := (len(items) + gridCols - 1) / gridCols
-		h += float32(rows)*36 + 5
+		h += float32(rows)*32 + 11
 	}
 	if b.Kind == "callout" {
-		h += 32
+		h += 34
 	}
 	if document.AllowsBlockBackground(b.Kind) {
-		h += 32
+		h += 34
 	}
 	if b.Kind == "numbered" {
-		h += 32
+		h += 34
 	}
 	if isNormalCodeBlock(b) {
-		h += 64
+		h += 68
 		if idx, ok := e.rowIDs[b.ID]; ok && !b.Folded && e.indexedRow(idx).codeExpandable {
-			h += 32
+			h += 34
 		}
 	}
 	if e.bookmarks.toggle != nil {
-		h += 32
+		h += 34
 	}
 	return h
 }
@@ -486,7 +539,7 @@ func (e *Editor) blockMenuHeight(b *document.Block) float32 {
 // submenu panel.
 func blockSideMenuHeight(b *document.Block, sub string) float32 {
 	if sub == "color" {
-		return 70
+		return 72
 	}
 	if sub == "bg" {
 		return 108
@@ -494,9 +547,9 @@ func blockSideMenuHeight(b *document.Block, sub string) float32 {
 	if sub == "listnum" {
 		return 114
 	}
-	h := float32(82)
+	h := float32(80)
 	if b.Kind != "code" && b.Kind != "callout" && b.Kind != "rule" && b.Kind != "table" && b.Kind != "columns" {
-		h += 105
+		h += 111
 	}
 	return h
 }
@@ -522,7 +575,6 @@ func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
 		e.blocksMenu(c, surface, handle)
 		return
 	}
-	t := c.Theme()
 	bounds := e.surfaceBounds(surface)
 	id := e.menuID
 	done := func() { e.menuOpen, e.menuSub = false, ""; e.RequestFocus = true; e.sync() }
@@ -537,19 +589,20 @@ func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
 	x, y, maxH := placeMenu(anchor, menuWidth, e.blockMenuHeight(b), 4, windowW, windowH)
 	ui.Overlay(c, func() {
 		menu := ui.Column(c.Key("block-menu")).Absolute().Left(x).Top(y).Width(menuWidth)
-		e.popover(c, menu).Children(func() {
+		panel, pal := e.glassPopover(c, menu)
+		panel.Children(func() {
 			ui.Scroll(c.Key("block-menu-scroll")).MaxHeight(maxH - 2).TrackScroll(&e.menuScroll).Children(func() {
-				ui.Column(c).Padding(8).Children(func() {
+				ui.Column(c).Padding(6).Gap(2).Children(func() {
 					if items := turnItems(b); len(items) > 0 {
 						iconGrid(c, items, func(_ int, it insertion) {
-							if e.gridCell(c, "turn:"+it.label(), it, false, sameKind(b, it)).Clicked() {
+							if e.gridCell(c, "turn:"+it.label(), it, false, sameKind(b, it), true, pal).Clicked() {
 								e.Engine.FocusBlock(id)
 								e.sync()
 								e.insertItem(it)
 								done()
 							}
 						})
-						menuSeparator(c)
+						glassMenuSeparator(c, pal)
 					}
 					hover := func(row ui.Element, sub string) ui.Element {
 						if row.Hovered() || (sub != "" && row.Clicked()) {
@@ -557,15 +610,15 @@ func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
 						}
 						return row
 					}
-					hover(e.menuRow(c, "bm-indent", iconIndent, e.page.CodeText, i18n.T("缩进和对齐"), "›", e.menuSub == "indent"), "indent")
+					hover(e.glassMenuRow(c, "bm-indent", iconIndent, ui.Color{}, i18n.T("缩进和对齐"), "›", glassRowOpts{subOpen: e.menuSub == "indent"}, pal), "indent")
 					if b.Kind == "callout" {
-						hover(e.menuRow(c, "bm-color", iconPalette, e.page.CodeText, i18n.T("颜色"), "›", e.menuSub == "color"), "color")
+						hover(e.glassMenuRow(c, "bm-color", iconPalette, ui.Color{}, i18n.T("颜色"), "›", glassRowOpts{subOpen: e.menuSub == "color"}, pal), "color")
 					}
 					if document.AllowsBlockBackground(b.Kind) {
-						hover(e.menuRow(c, "bm-bg", iconPaintBucket, e.page.CodeText, i18n.T("背景颜色"), "›", e.menuSub == "bg"), "bg")
+						hover(e.glassMenuRow(c, "bm-bg", iconPaintBucket, ui.Color{}, i18n.T("背景颜色"), "›", glassRowOpts{subOpen: e.menuSub == "bg"}, pal), "bg")
 					}
 					if b.Kind == "numbered" {
-						hover(e.menuRow(c, "bm-listnum", iconOrdered, e.page.CodeText, i18n.T("编号设置"), "›", e.menuSub == "listnum"), "listnum")
+						hover(e.glassMenuRow(c, "bm-listnum", iconOrdered, ui.Color{}, i18n.T("编号设置"), "›", glassRowOpts{subOpen: e.menuSub == "listnum"}, pal), "listnum")
 					}
 					if isNormalCodeBlock(b) {
 						foldLabel := i18n.T("折叠代码")
@@ -574,10 +627,10 @@ func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
 							foldLabel = i18n.T("展开代码")
 							foldIcon = iconChevronRight
 						}
-						if hover(e.menuRow(c, "bm-code-fold", foldIcon, e.page.CodeText, foldLabel, "", b.Folded), "").Clicked() {
+						if hover(e.glassMenuRow(c, "bm-code-fold", foldIcon, ui.Color{}, foldLabel, "", glassRowOpts{}, pal), "").Clicked() {
 							act(func() { e.ToggleCodeFold(id) })()
 						}
-						if hover(e.menuRow(c, "bm-wrap", iconWrapText, e.page.CodeText, i18n.T("自动换行"), "", !e.isCodeNoWrap(b)), "").Clicked() {
+						if hover(e.glassMenuRow(c, "bm-wrap", iconWrapText, ui.Color{}, i18n.T("自动换行"), "", glassRowOpts{checked: !e.isCodeNoWrap(b)}, pal), "").Clicked() {
 							act(func() { e.ToggleCodeWrap(id) })()
 						}
 						if idx, ok := e.rowIDs[id]; ok && !b.Folded && e.indexedRow(idx).codeExpandable {
@@ -585,49 +638,54 @@ func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
 							if e.indexedRow(idx).codeCompact {
 								label = i18n.T("展开完整代码")
 							}
-							if hover(e.menuRow(c, "bm-code-expand", iconChevron, e.page.CodeText, label, "", !e.indexedRow(idx).codeCompact), "").Clicked() {
+							if hover(e.glassMenuRow(c, "bm-code-expand", iconChevron, ui.Color{}, label, "", glassRowOpts{}, pal), "").Clicked() {
 								act(func() { e.ToggleCodeExpand(id) })()
 							}
 						}
 					}
-					menuSeparator(c)
+					glassMenuSeparator(c, pal)
 					for _, row := range []struct {
 						key, label string
 						icon       *ui.SVG
+						danger     bool
 						run        func()
 					}{
-						{"bm-cut", i18n.T("剪切"), iconScissors, func() { e.copyBlockContent(id); e.Engine.DeleteBlock(id) }},
-						{"bm-copy", i18n.T("复制"), iconCopy, func() { e.copyBlockContent(id) }},
-						{"bm-duplicate", i18n.T("创建副本"), iconDuplicate, func() { e.Engine.Duplicate(id) }},
-						{"bm-delete", i18n.T("删除"), iconTrash, func() { e.Engine.DeleteBlock(id) }},
+						{"bm-cut", i18n.T("剪切"), iconScissors, false, func() { e.copyBlockContent(id); e.Engine.DeleteBlock(id) }},
+						{"bm-copy", i18n.T("复制"), iconCopy, false, func() { e.copyBlockContent(id) }},
+						{"bm-duplicate", i18n.T("创建副本"), iconDuplicate, false, func() { e.Engine.Duplicate(id) }},
+						{"bm-delete", i18n.T("删除"), iconTrash, true, func() { e.Engine.DeleteBlock(id) }},
 					} {
-						if hover(e.menuRow(c, row.key, row.icon, e.page.CodeText, row.label, "", false), "").Clicked() {
+						if hover(e.glassMenuRow(c, row.key, row.icon, ui.Color{}, row.label, "", glassRowOpts{danger: row.danger}, pal), "").Clicked() {
 							act(row.run)()
 						}
 					}
-					menuSeparator(c)
+					glassMenuSeparator(c, pal)
 					for _, row := range []struct {
 						key, label string
 						icon       *ui.SVG
 						delta      int
 					}{{"bm-up", i18n.T("上移"), iconArrowUp, -1}, {"bm-down", i18n.T("下移"), iconArrowDown, 1}} {
-						if hover(e.menuRow(c, row.key, row.icon, e.page.CodeText, row.label, "", false), "").Clicked() {
+						if hover(e.glassMenuRow(c, row.key, row.icon, ui.Color{}, row.label, "", glassRowOpts{}, pal), "").Clicked() {
 							act(func() { e.Engine.MoveBlock(id, handle.index+row.delta) })()
 						}
 					}
-					menuSeparator(c)
+					glassMenuSeparator(c, pal)
 					if e.bookmarks.toggle != nil {
 						_, marked := e.bookmarks.marks[id]
+						bmIcon := iconBookmark
+						bmTint := ui.Color{}
 						label := i18n.T("添加书签")
 						if marked {
+							bmIcon = iconBookmarkFilled
+							bmTint = pal.accent
 							label = i18n.T("移除书签")
 						}
-						if hover(e.menuRow(c, "bm-bookmark", iconBookmark, e.page.CodeText, label, e.bookmarks.key, false), "").Clicked() {
+						if hover(e.glassMenuRow(c, "bm-bookmark", bmIcon, bmTint, label, e.bookmarks.key, glassRowOpts{}, pal), "").Clicked() {
 							toggle := e.bookmarks.toggle
 							act(func() { toggle(id) })()
 						}
 					}
-					if hover(e.menuRow(c, "bm-add", iconSquarePlus, e.page.CodeText, i18n.T("在下方添加"), "", false), "").Clicked() {
+					if hover(e.glassMenuRow(c, "bm-add", iconSquarePlus, ui.Color{}, i18n.T("在下方添加"), "", glassRowOpts{}, pal), "").Clicked() {
 						e.menuOpen, e.menuSub = false, ""
 						e.insertAfter(id)
 					}
@@ -638,16 +696,16 @@ func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
 		// The side panel of a "›" row opens beside the menu, flipping to the
 		// opposite side or clamping inside the window when space is tight.
 		if e.menuSub != "" {
-			rowOffset := float32(0)
+			rowOffset := float32(7)
 			if n := len(turnItems(b)); n > 0 {
-				rowOffset += float32((n+gridCols-1)/gridCols)*36 + 5
+				rowOffset += float32((n+gridCols-1)/gridCols)*32 + 11
 			}
 			if e.menuSub == "color" || e.menuSub == "bg" {
-				rowOffset += 32
+				rowOffset += 34
 			} else if e.menuSub == "listnum" {
-				rowOffset += 32
+				rowOffset += 34
 				if document.AllowsBlockBackground(b.Kind) {
-					rowOffset += 32
+					rowOffset += 34
 				}
 			}
 			sideX := x + menuWidth + 4
@@ -660,35 +718,36 @@ func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
 			}
 			sideMaxH := max(48, windowH-16)
 			sideH := min(blockSideMenuHeight(b, e.menuSub), sideMaxH)
-			alignedY := max(y, y+rowOffset-e.menuScroll.Y)
+			alignedY := max(y, y+rowOffset-7-e.menuScroll.Y)
 			sideY := max(8, min(alignedY, windowH-8-sideH))
 			side := ui.Column(c.Key("block-menu-side")).Absolute().Left(sideX).Top(sideY).Width(menuWidth)
-			e.popover(c, side).Children(func() {
+			sidePanel, _ := e.glassPopover(c, side)
+			sidePanel.Children(func() {
 				ui.Scroll(c.Key("block-menu-side-scroll")).MaxHeight(sideMaxH - 2).Children(func() {
-					ui.Column(c).Padding(8).Children(func() {
+					ui.Column(c).Padding(6).Gap(2).Children(func() {
 						switch e.menuSub {
 						case "indent":
 							if b.Kind != "code" && b.Kind != "callout" && b.Kind != "rule" && b.Kind != "table" && b.Kind != "columns" {
 								for _, a := range []struct{ key, label, value string }{{"al-l", i18n.T("左对齐"), "left"}, {"al-c", i18n.T("居中对齐"), "center"}, {"al-r", i18n.T("右对齐"), "right"}} {
 									on := b.Align == a.value || a.value == "left" && b.Align == ""
 									icon := map[string]*ui.SVG{"left": iconAlignLeft, "center": iconAlignCenter, "right": iconAlignRight}[a.value]
-									if e.menuRow(c, a.key, icon, e.page.CodeText, a.label, "", on).Clicked() {
+									if e.glassMenuRow(c, a.key, icon, ui.Color{}, a.label, "", glassRowOpts{checked: on}, pal).Clicked() {
 										act(func() { e.Engine.FocusBlock(id); e.Engine.Align(a.value) })()
 									}
 								}
-								menuSeparator(c)
+								glassMenuSeparator(c, pal)
 							}
-							if e.menuRow(c, "in-inc", iconIndent, e.page.CodeText, i18n.T("增加缩进"), "Tab", false).Clicked() {
+							if e.glassMenuRow(c, "in-inc", iconIndent, ui.Color{}, i18n.T("增加缩进"), "Tab", glassRowOpts{}, pal).Clicked() {
 								act(func() { e.Engine.FocusBlock(id); e.Engine.Indent(1) })()
 							}
-							if e.menuRow(c, "in-dec", iconOutdent, e.page.CodeText, i18n.T("减少缩进"), "Shift + Tab", false).Clicked() {
+							if e.glassMenuRow(c, "in-dec", iconOutdent, ui.Color{}, i18n.T("减少缩进"), "Shift + Tab", glassRowOpts{}, pal).Clicked() {
 								act(func() { e.Engine.FocusBlock(id); e.Engine.Indent(-1) })()
 							}
 						case "color":
-							ui.Text(c, i18n.T("高亮块颜色")).FontSize(12).TextColor(t.Text).Margin(0, 0, 6, 0)
+							ui.Text(c, i18n.T("高亮块颜色")).FontSize(12).FontWeight(500).TextColor(pal.muted).Padding(2, 4, 4, 4)
 							e.colorSwatches(c, id, done)
 						case "bg":
-							ui.Text(c, i18n.T("背景颜色")).FontSize(12).TextColor(t.Text).Margin(0, 0, 6, 0)
+							ui.Text(c, i18n.T("背景颜色")).FontSize(12).FontWeight(500).TextColor(pal.muted).Padding(2, 4, 4, 4)
 							e.blockBgSwatches(c, b.Background, func(name string) {
 								act(func() { e.Engine.SetBlockBackground(id, name) })()
 							})
@@ -696,17 +755,17 @@ func (e *Editor) blockMenu(c *ui.Context, surface ui.Element) {
 							_, curNum, prevNum, adjacent := e.listNumInfo(id)
 							if prevNum > 0 && (!adjacent || b.Start > 0) {
 								hint := listNumber(prevNum+1, b.Indent) + "."
-								if e.menuRow(c, "ln-side-continue", iconOrdered, e.page.CodeText, i18n.T("继续之前的编号"), hint, false).Clicked() {
+								if e.glassMenuRow(c, "ln-side-continue", iconOrdered, ui.Color{}, i18n.T("继续之前的编号"), hint, glassRowOpts{}, pal).Clicked() {
 									act(func() { e.Engine.ContinueListNumbering(id) })()
 								}
 							}
 							if curNum > 1 {
 								hint := listNumber(1, b.Indent) + "."
-								if e.menuRow(c, "ln-side-restart", iconSquarePlus, e.page.CodeText, i18n.T("开始新列表"), hint, false).Clicked() {
+								if e.glassMenuRow(c, "ln-side-restart", iconSquarePlus, ui.Color{}, i18n.T("开始新列表"), hint, glassRowOpts{}, pal).Clicked() {
 									act(func() { e.Engine.SetListStart(id, 1) })()
 								}
 							}
-							if e.menuRow(c, "ln-side-edit", iconPencil, e.page.CodeText, i18n.T("修改编号值…"), "", false).Clicked() {
+							if e.glassMenuRow(c, "ln-side-edit", iconPencil, ui.Color{}, i18n.T("修改编号值…"), "", glassRowOpts{}, pal).Clicked() {
 								mr := anchor
 								if idx, ok := e.rowIDs[id]; ok {
 									r := *e.indexedRow(idx)
@@ -753,17 +812,22 @@ func (e *Editor) copyBlockContent(id string) {
 	e.SetSelection(start, start)
 }
 
+func (e *Editor) selMenuOpen() bool { return e.selTurnOpen || e.selAlignOpen }
+
 // selectionBar floats over selected text once the pointer lets go:
 // block type and alignment menus, the marks, the
 // link, then the block's other actions.
 func (e *Editor) selectionBar(c *ui.Context, surface ui.Element) {
 	sel := e.Selection().Range
-	if !e.focused || sel.Start == sel.End || e.dragging || e.slashOpen || e.mark != nil || e.menuOpen || e.linkOpen || e.ctxMenuOpen || !e.canInlineFormat() {
+	menuWasOpen := e.selMenuOpen()
+	if (!e.focused && !menuWasOpen) || sel.Start == sel.End || e.dragging || e.slashOpen || e.mark != nil || e.menuOpen || e.linkOpen || e.ctxMenuOpen || !e.canInlineFormat() {
+		e.selTurnOpen, e.selAlignOpen = false, false
 		e.annotatePanel = false
 		return
 	}
 	if _, _, across := e.cellRange(); across {
 		// Cells selected across get the cell toolbar instead.
+		e.selTurnOpen, e.selAlignOpen = false, false
 		e.annotatePanel = false
 		return
 	}
@@ -796,13 +860,30 @@ func (e *Editor) selectionBar(c *ui.Context, surface ui.Element) {
 	style := e.Engine.CurrentStyle()
 	ui.Overlay(c, func() {
 		bar := ui.Row(c.Key("selection-bar")).Absolute().Left(x).Top(y).Height(height).PaddingX(8).Gap(8).AlignItems(ui.Center)
+		panelBuilt, outsidePanel := false, false
 		e.popover(c, bar).Children(func() {
-			drop := func(key, tip string, icon *ui.SVG, build func(m *ui.Menu)) {
+			drop := func(key, tip string, icon *ui.SVG, open *bool, build func(m *ui.Menu)) {
+				was := *open
 				b := ui.ButtonBase(c.Key(key)).Size(44, 24).Radius(4).Label(tip).Tooltip(tip).KeepFocus().Cursor(ui.CursorPointer)
-				if b.Hovered() {
+				if b.Hovered() || was {
 					b.Background(e.page.Hover)
 				}
-				b.PopoverMenuButton(build, GlassPopoverMenuButtonOptions(c.Theme(), e.page))
+				opts := GlassPopoverMenuButtonOptions(c.Theme(), e.page, ui.PopoverMenuButtonOptions{Open: open})
+				origPanel := opts.Panel
+				opts.Panel = func(panel ui.Element) {
+					panelBuilt = true
+					if panel.PressedOutside() {
+						outsidePanel = true
+					}
+					if origPanel != nil {
+						origPanel(panel)
+					}
+				}
+				b.PopoverMenuButton(build, opts)
+				if !was && *open {
+					DismissNativeIME()
+					e.annotatePanel = false
+				}
 				b.Children(func() {
 					ui.Row(c).Grow(1).Gap(6).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 						ui.Icon(c, icon).FontSize(18).TextColor(e.page.CodeText)
@@ -811,7 +892,7 @@ func (e *Editor) selectionBar(c *ui.Context, surface ui.Element) {
 				})
 			}
 			sep := func() { ui.Box(c).Size(1, 20).Background(c.Theme().Border) }
-			drop("float:turn", i18n.T("转换为"), kindIcon(leaf.Block), func(m *ui.Menu) {
+			drop("float:turn", i18n.T("转换为"), kindIcon(leaf.Block), &e.selTurnOpen, func(m *ui.Menu) {
 				for _, it := range turnItems(leaf.Block) {
 					if m.Item(it.label()).Checked(sameKind(leaf.Block, it)).Chosen() {
 						e.insertItem(it)
@@ -823,7 +904,7 @@ func (e *Editor) selectionBar(c *ui.Context, surface ui.Element) {
 			if align == nil {
 				align = iconAlignLeft
 			}
-			drop("float:align", i18n.T("对齐方式"), align, func(m *ui.Menu) {
+			drop("float:align", i18n.T("对齐方式"), align, &e.selAlignOpen, func(m *ui.Menu) {
 				for _, a := range []struct{ name, value string }{{i18n.T("左对齐"), "left"}, {i18n.T("居中对齐"), "center"}, {i18n.T("右对齐"), "right"}} {
 					if m.Item(a.name).Checked(leaf.Block.Align == a.value || a.value == "left" && leaf.Block.Align == "").Chosen() {
 						e.Engine.Align(a.value)
@@ -857,6 +938,11 @@ func (e *Editor) selectionBar(c *ui.Context, surface ui.Element) {
 				e.ClearFormatting()
 			}
 		})
+		if menuWasOpen && !e.selMenuOpen() && ((panelBuilt && !outsidePanel) || bar.PressedInside()) {
+			surface.Focus(ui.FocusOptions{PreventScroll: true})
+			e.focused = true
+			c.After(0)
+		}
 		if e.annotatePanel {
 			// Below the bar, or above it when the window ends first.
 			py := y + height + 4
@@ -944,7 +1030,6 @@ func (e *Editor) blocksBackgroundState(ids []string) (supported bool, common str
 func (e *Editor) blocksMenu(c *ui.Context, surface ui.Element, handle *blockHandle) {
 	ids := e.BlockSelection()
 	bounds := e.surfaceBounds(surface)
-	t := c.Theme()
 	done := func() { e.menuOpen, e.menuSub = false, ""; e.RequestFocus = true; e.sync() }
 	// The types every selected text block can take.
 	var items []insertion
@@ -956,11 +1041,10 @@ func (e *Editor) blocksMenu(c *ui.Context, surface ui.Element, handle *blockHand
 	}
 	canBg, commonBg := e.blocksBackgroundState(ids)
 	rows := (len(items) + gridCols - 1) / gridCols
-	// Keep compact height (<= 397px) so short viewports fit every row without clipping:
-	// "缩进 ›" (32px) + optional "背景颜色 ›" (32px) match the previous two indent rows.
-	menuH := float32(18 + 28 + rows*36 - 4 + 9 + 32 + 9 + 128 + 9 + 64)
+	// Keep compact height so short viewports fit every row without clipping.
+	menuH := float32(307 + rows*32)
 	if canBg {
-		menuH += 32
+		menuH += 34
 	}
 	windowW, windowH := c.Size()
 	anchor := ui.Rect{
@@ -972,55 +1056,57 @@ func (e *Editor) blocksMenu(c *ui.Context, surface ui.Element, handle *blockHand
 	x, y, maxH := placeMenu(anchor, menuWidth, menuH, 4, windowW, windowH)
 	ui.Overlay(c, func() {
 		menu := ui.Column(c.Key("blocks-menu")).Absolute().Left(x).Top(y).Width(menuWidth)
-		e.popover(c, menu).Children(func() {
+		panel, pal := e.glassPopover(c, menu)
+		panel.Children(func() {
 			ui.Scroll(c.Key("blocks-menu-scroll")).MaxHeight(maxH - 2).TrackScroll(&e.menuScroll).Children(func() {
-				ui.Column(c).Padding(8).Children(func() {
-					ui.Row(c).Height(28).PaddingX(4).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, fmt.Sprintf(i18n.T("已选 %d 个内容块"), len(ids))).FontSize(12).TextColor(e.page.Caption)
+				ui.Column(c).Padding(6).Gap(2).Children(func() {
+					ui.Row(c).Height(26).Padding(0, 10).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, fmt.Sprintf(i18n.T("已选 %d 个内容块"), len(ids))).FontSize(12).FontWeight(500).TextColor(pal.muted)
 					})
 					iconGrid(c, items, func(_ int, it insertion) {
-						if e.gridCell(c, "turn-all:"+it.label(), it, false, false).Clicked() {
+						if e.gridCell(c, "turn-all:"+it.label(), it, false, false, true, pal).Clicked() {
 							e.Engine.SetBlocksKind(ids, it.kind, it.level)
 							done()
 						}
 					})
-					menuSeparator(c)
+					glassMenuSeparator(c, pal)
 					hover := func(row ui.Element, sub string) ui.Element {
 						if row.Hovered() || (sub != "" && row.Clicked()) {
 							e.menuSub = sub
 						}
 						return row
 					}
-					hover(e.menuRow(c, "bms-indent", iconIndent, e.page.CodeText, i18n.T("缩进"), "›", e.menuSub == "indent"), "indent")
+					hover(e.glassMenuRow(c, "bms-indent", iconIndent, ui.Color{}, i18n.T("缩进"), "›", glassRowOpts{subOpen: e.menuSub == "indent"}, pal), "indent")
 					if canBg {
-						hover(e.menuRow(c, "bms-bg", iconPaintBucket, e.page.CodeText, i18n.T("背景颜色"), "›", e.menuSub == "bg"), "bg")
+						hover(e.glassMenuRow(c, "bms-bg", iconPaintBucket, ui.Color{}, i18n.T("背景颜色"), "›", glassRowOpts{subOpen: e.menuSub == "bg"}, pal), "bg")
 					}
-					menuSeparator(c)
+					glassMenuSeparator(c, pal)
 					for _, row := range []struct {
 						key, label, hint string
 						icon             *ui.SVG
+						danger           bool
 						run              func()
 					}{
-						{"bms-cut", i18n.T("剪切"), (Combo{Mods: ui.Cmd, Key: ui.KeyX}).Label(), iconScissors, func() {
+						{"bms-cut", i18n.T("剪切"), (Combo{Mods: ui.Cmd, Key: ui.KeyX}).Label(), iconScissors, false, func() {
 							e.copyBlocks(ids, e.services.WriteClipboard)
 							e.Engine.DeleteBlocks(ids)
 							e.clearBlocks()
 						}},
-						{"bms-copy", i18n.T("复制"), (Combo{Mods: ui.Cmd, Key: ui.KeyC}).Label(), iconCopy, func() { e.copyBlocks(ids, e.services.WriteClipboard) }},
-						{"bms-duplicate", i18n.T("创建副本"), "", iconDuplicate, func() {
+						{"bms-copy", i18n.T("复制"), (Combo{Mods: ui.Cmd, Key: ui.KeyC}).Label(), iconCopy, false, func() { e.copyBlocks(ids, e.services.WriteClipboard) }},
+						{"bms-duplicate", i18n.T("创建副本"), "", iconDuplicate, false, func() {
 							if copies := e.Engine.DuplicateBlocks(ids); len(copies) > 0 {
 								// The copies are selected once they are laid out.
 								e.blocks.pending = [2]string{copies[0], copies[len(copies)-1]}
 							}
 						}},
-						{"bms-delete", i18n.T("删除"), (Combo{Key: ui.KeyBackspace}).Label(), iconTrash, func() { e.Engine.DeleteBlocks(ids); e.clearBlocks() }},
+						{"bms-delete", i18n.T("删除"), (Combo{Key: ui.KeyBackspace}).Label(), iconTrash, true, func() { e.Engine.DeleteBlocks(ids); e.clearBlocks() }},
 					} {
-						if hover(e.menuRow(c, row.key, row.icon, e.page.CodeText, row.label, row.hint, false), "").Clicked() {
+						if hover(e.glassMenuRow(c, row.key, row.icon, ui.Color{}, row.label, row.hint, glassRowOpts{danger: row.danger}, pal), "").Clicked() {
 							row.run()
 							done()
 						}
 					}
-					menuSeparator(c)
+					glassMenuSeparator(c, pal)
 					for _, row := range []struct {
 						key, label, hint string
 						icon             *ui.SVG
@@ -1029,7 +1115,7 @@ func (e *Editor) blocksMenu(c *ui.Context, surface ui.Element, handle *blockHand
 						{"bms-up", i18n.T("上移"), (Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyUp}).Label(), iconArrowUp, -1},
 						{"bms-down", i18n.T("下移"), (Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyDown}).Label(), iconArrowDown, 1},
 					} {
-						if hover(e.menuRow(c, row.key, row.icon, e.page.CodeText, row.label, row.hint, false), "").Clicked() {
+						if hover(e.glassMenuRow(c, row.key, row.icon, ui.Color{}, row.label, row.hint, glassRowOpts{}, pal), "").Clicked() {
 							e.Engine.ShiftBlocks(ids, row.delta)
 							done()
 						}
@@ -1039,10 +1125,10 @@ func (e *Editor) blocksMenu(c *ui.Context, surface ui.Element, handle *blockHand
 		})
 		outside := menu.PressedOutside()
 		if e.menuSub == "indent" || (canBg && e.menuSub == "bg") {
-			rowOffset := float32(9 + 28 + rows*36 - 4 + 9)
-			sideNaturalH := float32(82)
+			rowOffset := float32(46 + rows*32)
+			sideNaturalH := float32(80)
 			if e.menuSub == "bg" {
-				rowOffset += 32
+				rowOffset += 34
 				sideNaturalH = 108
 			}
 			sideX := x + menuWidth + 4
@@ -1055,24 +1141,25 @@ func (e *Editor) blocksMenu(c *ui.Context, surface ui.Element, handle *blockHand
 			}
 			sideMaxH := max(48, windowH-16)
 			sideH := min(sideNaturalH, sideMaxH)
-			alignedY := max(y, y+rowOffset-e.menuScroll.Y)
+			alignedY := max(y, y+rowOffset-7-e.menuScroll.Y)
 			sideY := max(8, min(alignedY, windowH-8-sideH))
 			side := ui.Column(c.Key("blocks-menu-side")).Absolute().Left(sideX).Top(sideY).Width(menuWidth)
-			e.popover(c, side).Children(func() {
+			sidePanel, _ := e.glassPopover(c, side)
+			sidePanel.Children(func() {
 				ui.Scroll(c.Key("blocks-menu-side-scroll")).MaxHeight(sideMaxH - 2).Children(func() {
-					ui.Column(c).Padding(8).Children(func() {
+					ui.Column(c).Padding(6).Gap(2).Children(func() {
 						switch e.menuSub {
 						case "indent":
-							if e.menuRow(c, "bms-in-inc", iconIndent, e.page.CodeText, i18n.T("增加缩进"), "Tab", false).Clicked() {
+							if e.glassMenuRow(c, "bms-in-inc", iconIndent, ui.Color{}, i18n.T("增加缩进"), "Tab", glassRowOpts{}, pal).Clicked() {
 								e.Engine.IndentBlocks(ids, 1)
 								done()
 							}
-							if e.menuRow(c, "bms-in-dec", iconOutdent, e.page.CodeText, i18n.T("减少缩进"), "Shift + Tab", false).Clicked() {
+							if e.glassMenuRow(c, "bms-in-dec", iconOutdent, ui.Color{}, i18n.T("减少缩进"), "Shift + Tab", glassRowOpts{}, pal).Clicked() {
 								e.Engine.IndentBlocks(ids, -1)
 								done()
 							}
 						case "bg":
-							ui.Text(c, i18n.T("背景颜色")).FontSize(12).TextColor(t.Text).Margin(0, 0, 6, 0)
+							ui.Text(c, i18n.T("背景颜色")).FontSize(12).FontWeight(500).TextColor(pal.muted).Padding(2, 4, 4, 4)
 							e.blockBgSwatches(c, commonBg, func(name string) {
 								e.Engine.SetBlocksBackground(ids, name)
 								done()

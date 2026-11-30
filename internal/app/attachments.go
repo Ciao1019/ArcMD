@@ -242,6 +242,9 @@ func (a *App) writeAssetFor(d *document, dir, name string, data []byte) (string,
 		writeDir = path.Join(path.Dir(nameOnDisk), assetsDir)
 	} else if folder := attachmentFolder(d.space); folder != "" {
 		writeDir, urlDir, folderMode = folder, folder, true
+	} else if perDocAssets(d.space) {
+		docAssets := vault.DocAssetsDirName(d.rel)
+		writeDir, urlDir = path.Join(dir, docAssets), docAssets
 	}
 	base := assetName(name)
 	ext := vault.FileExt(base)
@@ -271,6 +274,8 @@ func (a *App) writeAssetFor(d *document, dir, name string, data []byte) (string,
 		a.markSelfWrite(full)
 		if folderMode {
 			rel = docRelativeURL(dir, path.Join(urlDir, name))
+		} else {
+			rel = escapeImagePath(rel)
 		}
 		return rel, nil
 	}

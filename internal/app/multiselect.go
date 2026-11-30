@@ -458,7 +458,7 @@ func (a *App) placeEntriesWithUndo(group []string, dir string, index int, withUn
 			a.notify("移动 %s 失败。%v", path.Base(rel), err)
 			continue
 		}
-		a.moved(sp, rel, to)
+		a.movedAfterRelocate(sp, rel, to)
 		movedItems = append(movedItems, batchMoved{from: rel, to: to, oldDir: oldDir, oldBack: max(0, back), wasPin: wasPin})
 		finalNames = append(finalNames, path.Base(to))
 	}
@@ -566,7 +566,7 @@ func (a *App) moveGroupAcross(fromID string, group []string, toID, dir string) [
 		}
 		if copied {
 			if p, err := resolveFile(src, rel); err == nil {
-				if err := a.trashItem(p); err != nil {
+				if err := a.trashDocOrItem(src, rel, p); err != nil {
 					a.notify("已复制 %s 到「%s」，但未能将原件移到废纸篓。%v", path.Base(rel), dst.Name, err)
 				}
 			}
@@ -749,7 +749,7 @@ func (a *App) trashGroup(group []string) {
 		}
 		kept, ok := a.keepDeleted(sp.ID, sp.Name, sp.Root, rel)
 		a.releasePDFHandles(sp, rel)
-		if err := a.trashItem(p); err != nil {
+		if err := a.trashDocOrItem(sp, rel, p); err != nil {
 			a.reopenResidentPDFs(sp, rel)
 			if ok {
 				a.bin.Forget(kept)

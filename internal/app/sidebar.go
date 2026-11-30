@@ -85,13 +85,25 @@ func (a *App) sidebar(c *ui.Context, floating bool) {
 	bar := c.TitleBar()
 	// The strip of spaces runs edge to edge, so the sidebar's margins are
 	// its parts' own.
-	col := ui.Column(c.Key("sidebar")).Grow(1).MinHeight(0).Padding(0, 0, 10, 0).Gap(6)
+	col := ui.Column(c.Key("sidebar")).Grow(1).MinHeight(0).Padding(0, 0, 10, 0)
 	// A sideways swipe over the sidebar pages through the spaces.
 	col.HandleInput(a.pagerScroll)
 	col.Children(func() {
 		top := ui.Row(c).Height(max(bar.Height, 46)).PaddingX(10).AlignItems(ui.Center)
 		if !floating {
 			top.PaddingStart(bar.Left).DragWindow()
+		}
+		topFavOver := false
+		if sp != nil && !a.favoritesVisible() {
+			if d, ok := ui.Drop[dragged](top); ok && a.acceptsFavoriteDrop(d) {
+				a.dragGrab.consumed = true
+				a.pinAt(d, 0)
+				a.listDrop = nil
+				a.favStripOver = false
+			}
+			if d, ok := ui.DragOver[dragged](top); ok && a.acceptsFavoriteDrop(d) {
+				topFavOver = true
+			}
 		}
 		top.Children(func() {
 			ui.Spacer(c)
@@ -108,20 +120,31 @@ func (a *App) sidebar(c *ui.Context, floating bool) {
 		}
 		padded := func(key string, fn func()) { ui.Column(c.Key(key)).PaddingX(10).Children(fn) }
 		if f := &a.spaceForm; f.open && f.id == "" {
-			ui.Column(c.Key("space-form-pad")).Grow(1).MinHeight(0).PaddingX(10).Children(func() { a.spaceDraft(c, f) })
+			ui.Column(c.Key("space-form-pad")).Grow(1).MinHeight(0).Margin(6, 0, 6, 0).PaddingX(10).Children(func() { a.spaceDraft(c, f) })
 			padded("foot", func() { a.spaceBar(c) })
 			return
 		}
-		a.favorites(c)
-		a.pagerView(c)
-		a.updateBanner(c)
-		padded("foot", func() { a.spaceBar(c) })
+		favShown := a.favoritesVisible() || topFavOver || a.favStripOver
+		body := ui.Column(c.Key("sidebar-body")).Grow(1).MinHeight(0).Gap(6)
+		if favShown {
+			body.Margin(6, 0, 0, 0)
+		}
+		body.Children(func() {
+			if favShown {
+				a.favorites(c, topFavOver)
+			} else {
+				a.favStripOver = false
+			}
+			a.pagerView(c, favShown)
+			a.updateBanner(c)
+			padded("foot", func() { a.spaceBar(c) })
+		})
 	})
 }
 
 // pagerView is the strip of spaces, each a page as wide as the sidebar, at
 // the place the pager shows; only the pages in view are built.
-func (a *App) pagerView(c *ui.Context) {
+func (a *App) pagerView(c *ui.Context, favShown bool) {
 	box := ui.Column(c.Key("pager")).Grow(1).MinHeight(0).Clip()
 	a.tourMark("swipe", box)
 	b := box.LayoutBounds()
@@ -147,7 +170,7 @@ func (a *App) pagerView(c *ui.Context) {
 				page.Grow(1).MinHeight(0) // the first frame, before the strip's size is known
 			}
 			live := i == active && !moving
-			page.Children(func() { a.spaceColumn(c, s, live, true) })
+			page.Children(func() { a.spaceColumn(c, s, live, true, favShown) })
 		}
 	})
 }
@@ -155,14 +178,18 @@ func (a *App) pagerView(c *ui.Context) {
 // spaceColumn is a space's page: its header, its pinned documents and
 // folders, Cra's line, and the rest of its folders, in its own look. live
 // is the active space at rest, whose rows act; the others show only.
-func (a *App) spaceColumn(c *ui.Context, sp *space.Space, live, header bool) {
+func (a *App) spaceColumn(c *ui.Context, sp *space.Space, live, header, favShown bool) {
 	build := func() {
 		t := c.Theme()
-		// Cra's column: the header 8 DIPs under the favorites, the list
-		// from just under it.
+		// Cra's column: the header 8 DIPs under the favorites when shown, or
+		// aligned flush with the main card's top edge when favorites are hidden.
 		ui.Column(c.Key("column")).Grow(1).MinHeight(0).PaddingX(rowInset).Children(func() {
 			if header {
-				ui.Column(c.Key("header-pad")).Margin(8, 0, 0, 0).Children(func() { a.spaceHeader(c, sp, live) })
+				pad := ui.Column(c.Key("header-pad"))
+				if favShown {
+					pad.Margin(8, 0, 0, 0)
+				}
+				pad.Children(func() { a.spaceHeader(c, sp, live) })
 			}
 			nodes, err := a.treeOf(sp)
 			if sp.IsExternal() {
@@ -1348,13 +1375,14 @@ func (a *App) spaceEditMenu(m *ui.Menu, sp *space.Space) {
 		a.editSpace(sp)
 	}
 	folder := attachmentFolder(sp)
-	label := folder
-	if label == "" {
-		label = i18n.T("文档旁的 assets")
-	}
+	perDoc := perDocAssets(sp)
+	label := attachmentModeLabel(sp)
 	attachments := submenuItem(m, iconPaperclip, i18n.T("附件目录"), func(sub *ui.Menu) {
-		if sub.Item(i18n.T("文档旁的 assets（默认）")).Checked(folder == "").Chosen() {
+		if sub.Item(i18n.T("文档旁的 assets（默认）")).Checked(folder == "" && !perDoc).Chosen() {
 			a.setAttachmentsFolder(sp, "")
+		}
+		if sub.Item(i18n.T("文档同名的 .assets")).Checked(perDoc).Chosen() {
+			a.setPerDocAssets(sp, true)
 		}
 		sub.Separator()
 		if sub.Item(i18n.T("选择文件夹…")).Chosen() {

@@ -342,6 +342,133 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "selection-bar-turn-light",
+			dark: false,
+			open: func(t *testing.T, a *App, tt *ui.Tester) {
+				focusDocument(a, tt)
+				ed := a.doc.ed
+				leaves := ed.Doc.Leaves()
+				for _, lf := range leaves {
+					if lf.Block != nil && lf.Block.Kind == "paragraph" && lf.End > lf.Start+3 {
+						ed.SetSelection(lf.Start, lf.Start+4)
+						break
+					}
+				}
+				settle(tt)
+				if err := tt.Click("转换为"); err != nil {
+					t.Fatalf("click 转换为: %v", err)
+				}
+				settle(tt)
+				if r, ok := tt.Find("二级标题"); ok {
+					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					settle(tt)
+				}
+			},
+		},
+		{
+			name: "slash-light",
+			dark: false,
+			open: func(t *testing.T, a *App, tt *ui.Tester) {
+				focusDocument(a, tt)
+				ed := a.doc.ed
+				ed.SetSelection(ed.Len(), ed.Len())
+				tt.Key(0, ui.KeyEnter)
+				tt.Type("/")
+				settle(tt)
+				// Move selection down into the tinted common rows so both the top icon grid
+				// and the accent capsule highlight over a tinted row are visible.
+				for range 13 {
+					tt.Key(0, ui.KeyDown)
+				}
+				settle(tt)
+			},
+		},
+		{
+			name: "slash-dark",
+			dark: true,
+			open: func(t *testing.T, a *App, tt *ui.Tester) {
+				focusDocument(a, tt)
+				ed := a.doc.ed
+				ed.SetSelection(ed.Len(), ed.Len())
+				tt.Key(0, ui.KeyEnter)
+				tt.Type("/")
+				settle(tt)
+				// Select the 2nd grid cell (二级标题) so the accent capsule inside the 2D grid is visible.
+				tt.Key(0, ui.KeyRight)
+				settle(tt)
+			},
+		},
+		{
+			name: "slash-filtered-dark",
+			dark: true,
+			open: func(t *testing.T, a *App, tt *ui.Tester) {
+				focusDocument(a, tt)
+				ed := a.doc.ed
+				ed.SetSelection(ed.Len(), ed.Len())
+				tt.Key(0, ui.KeyEnter)
+				tt.Type("/图")
+				settle(tt)
+			},
+		},
+		{
+			name: "blockmenu-dark",
+			dark: true,
+			open: func(t *testing.T, a *App, tt *ui.Tester) {
+				focusDocument(a, tt)
+				ed := a.doc.ed
+				if len(ed.Doc.Blocks) > 1 {
+					ed.OpenBlockMenu(ed.Doc.Blocks[1].ID, "indent")
+				}
+				settle(tt)
+				if r, ok := tt.Find("居中对齐"); ok {
+					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					settle(tt)
+				}
+			},
+		},
+		{
+			name: "blockmenu-danger-light",
+			dark: false,
+			open: func(t *testing.T, a *App, tt *ui.Tester) {
+				focusDocument(a, tt)
+				ed := a.doc.ed
+				if len(ed.Doc.Blocks) > 1 {
+					ed.OpenBlockMenu(ed.Doc.Blocks[1].ID, "")
+				}
+				settle(tt)
+				if r, ok := tt.Find("删除"); ok {
+					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					settle(tt)
+				}
+			},
+		},
+		{
+			name: "wiki-complete-dark",
+			dark: true,
+			open: func(t *testing.T, a *App, tt *ui.Tester) {
+				focusDocument(a, tt)
+				ed := a.doc.ed
+				ed.SetSelection(ed.Len(), ed.Len())
+				tt.Key(0, ui.KeyEnter)
+				tt.Type("[[")
+				settle(tt)
+			},
+		},
+		{
+			name: "mention-complete-light",
+			dark: false,
+			open: func(t *testing.T, a *App, tt *ui.Tester) {
+				focusDocument(a, tt)
+				ed := a.doc.ed
+				ed.SetSelection(ed.Len(), ed.Len())
+				tt.Key(0, ui.KeyEnter)
+				tt.Type("@")
+				settle(tt)
+				tt.Key(0, ui.KeyDown)
+				settle(tt)
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := newTestApp(t)

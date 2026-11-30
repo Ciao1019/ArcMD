@@ -44,10 +44,12 @@ type glassMenuPalette struct {
 	accent         ui.Color
 	onAccent       ui.Color
 	onAccentMuted  ui.Color
+	dangerInk      ui.Color
 	dangerFill     ui.Color
 	onDanger       ui.Color
 	quickActiveBg  ui.Color
 	quickActiveInk ui.Color
+	hoverBg        ui.Color
 	ringColor      ui.Color
 }
 
@@ -59,10 +61,18 @@ func glassMenuColors(t *ui.Theme, pg Page) glassMenuPalette {
 		accent = t.Accent
 	}
 	onAccent := pg.OnMarker
-	if onAccent.A == 0 {
+	if onAccent.A == 0 || (t.Dark && onAccent == t.Background) {
 		onAccent = white
 	}
 	dangerFill := ui.RGB(220, 38, 38)
+	dangerInk := t.Danger
+	if dangerInk.A == 0 {
+		if t.Dark {
+			dangerInk = ui.RGB(248, 113, 113)
+		} else {
+			dangerInk = dangerFill
+		}
+	}
 	if t.Dark {
 		text := t.Text.Mix(white, 0.22)
 		return glassMenuPalette{
@@ -88,10 +98,12 @@ func glassMenuColors(t *ui.Theme, pg Page) glassMenuPalette {
 			accent:         accent,
 			onAccent:       onAccent,
 			onAccentMuted:  onAccent.Alpha(0.84),
+			dangerInk:      dangerInk,
 			dangerFill:     dangerFill,
 			onDanger:       white,
 			quickActiveBg:  accent.Alpha(0.26),
 			quickActiveInk: accent.Mix(onAccent, 0.42),
+			hoverBg:        white.Alpha(0.10),
 			ringColor:      white.Alpha(0.92),
 		}
 	}
@@ -130,21 +142,18 @@ func glassMenuColors(t *ui.Theme, pg Page) glassMenuPalette {
 		accent:         accent,
 		onAccent:       onAccent,
 		onAccentMuted:  onAccent.Alpha(0.86),
+		dangerInk:      dangerInk,
 		dangerFill:     dangerFill,
 		onDanger:       white,
 		quickActiveBg:  accent.Alpha(0.14),
 		quickActiveInk: accent,
+		hoverBg:        t.Text.Alpha(0.06),
 		ringColor:      t.Text.Alpha(0.72),
 	}
 }
 
-func styleGlassMenuPanel(panel ui.Element, width float32, pal glassMenuPalette) {
-	if width > 0 {
-		panel.Width(width)
-	} else {
-		panel.MinWidth(196)
-	}
-	panel.Background(ui.Transparent).NoShadow().Radius(contextMenuRadius).Padding(6).Gap(2).
+func styleGlassSurface(panel ui.Element, pal glassMenuPalette) ui.Element {
+	return panel.Background(ui.Transparent).NoShadow().Radius(contextMenuRadius).
 		Material(uiglass.Glass{Style: uiglass.Regular, Tint: pal.glassTint, Clarity: pal.clarity}).
 		BorderWidth(1).BorderLinearGradient(pal.rimGrad).
 		Shadow(0, 14, 34, -6, pal.shadow).
@@ -159,6 +168,23 @@ func styleGlassMenuPanel(panel ui.Element, width float32, pal glassMenuPalette) 
 			}, contextMenuRadius)
 		}).
 		Transition(popoverTransition)
+}
+
+func styleGlassMenuPanel(panel ui.Element, width float32, pal glassMenuPalette) {
+	if width > 0 {
+		panel.Width(width)
+	} else {
+		panel.MinWidth(196)
+	}
+	styleGlassSurface(panel.Padding(6).Gap(2), pal)
+}
+
+// glassPopover styles a custom overlay menu panel with the same Liquid Glass
+// surface, rounded corner clipping, and focus-preserving behavior as the
+// editor's context menus.
+func (e *Editor) glassPopover(c *ui.Context, el ui.Element) (ui.Element, glassMenuPalette) {
+	pal := glassMenuColors(c.Theme(), e.page)
+	return styleGlassSurface(el, pal).Clip().KeepFocus(), pal
 }
 
 // glassDangerTracker bridges GlassDangerMenuItem (invoked during Menu build)
@@ -439,7 +465,7 @@ func glassTextArea(c *ui.Context, value *string) ui.Element {
 	return GlassTextInput(ui.TextArea(c, value), c.Theme(), Page{})
 }
 
-func glassMenuItemContent(icon *ui.SVG, tint ui.Color, label string, reserveIcon, danger bool) func(ui.MenuItemContent) {
+func glassMenuItemContent(icon *ui.SVG, tint ui.Color, label string, reserveIcon, danger, checked bool) func(ui.MenuItemContent) {
 	white := ui.RGB(255, 255, 255)
 	return func(mc ui.MenuItemContent) {
 		ui.Row(mc.Context).AlignItems(ui.Center).Gap(9).MinWidth(0).Children(func() {
@@ -447,6 +473,7 @@ func glassMenuItemContent(icon *ui.SVG, tint ui.Color, label string, reserveIcon
 			if danger && mc.Highlighted && !mc.Disabled {
 				textCol = white
 			}
+			accent := mc.Context.Theme().Accent
 			if icon != nil {
 				iconCol := textCol
 				switch {
@@ -454,6 +481,8 @@ func glassMenuItemContent(icon *ui.SVG, tint ui.Color, label string, reserveIcon
 					iconCol = textCol
 				case tint.A != 0:
 					iconCol = tint
+				case checked:
+					iconCol = accent
 				case danger:
 					iconCol = textCol
 				default:
@@ -463,7 +492,15 @@ func glassMenuItemContent(icon *ui.SVG, tint ui.Color, label string, reserveIcon
 			} else if reserveIcon {
 				ui.Box(mc.Context).Size(14.5, 14.5).Shrink(0)
 			}
-			ui.Text(mc.Context, label).FontSize(13).TextColor(textCol).SingleLine().MinWidth(0)
+			txt := ui.Text(mc.Context, label).FontSize(13).TextColor(textCol).SingleLine().MinWidth(0)
+			if checked {
+				txt.Grow(1)
+				checkCol := accent
+				if mc.Highlighted || mc.Disabled {
+					checkCol = textCol
+				}
+				ui.Icon(mc.Context, iconCheck).FontSize(13.5).TextColor(checkCol).Shrink(0)
+			}
 		})
 	}
 }
@@ -472,13 +509,21 @@ func glassMenuItemContent(icon *ui.SVG, tint ui.Color, label string, reserveIcon
 // spacer when icon is nil) while preserving label matching for accessibility
 // and ui.Tester.ChooseMenuItem.
 func GlassMenuItem(m *ui.Menu, icon *ui.SVG, label string) *ui.MenuItem {
-	return m.Item(label).Content(glassMenuItemContent(icon, ui.Color{}, label, true, false))
+	return m.Item(label).Content(glassMenuItemContent(icon, ui.Color{}, label, true, false, false))
+}
+
+// GlassCheckMenuItem adds a toggle menu item with a leading vector Lucide icon
+// and an inline trailing check glyph when checked is true. It avoids calling
+// ui.MenuItem.Checked so MyGo does not prepend an empty 24-DIP left checkmark
+// gutter across every row of an icon-bearing menu.
+func GlassCheckMenuItem(m *ui.Menu, icon *ui.SVG, label string, checked bool) *ui.MenuItem {
+	return m.Item(label).Content(glassMenuItemContent(icon, ui.Color{}, label, true, false, checked))
 }
 
 // GlassDangerMenuItem adds a destructive menu item that shows red text/icon at
 // rest and switches to a crisp red capsule with white text/icon when hovered.
 func GlassDangerMenuItem(m *ui.Menu, icon *ui.SVG, label string) *ui.MenuItem {
-	it := m.Item(label).Danger().Content(glassMenuItemContent(icon, ui.Color{}, label, true, true))
+	it := m.Item(label).Danger().Content(glassMenuItemContent(icon, ui.Color{}, label, true, true, false))
 	if it.Highlighted() {
 		glassDangerMu.Lock()
 		glassDangerTracker.hiActive = true
@@ -491,7 +536,7 @@ func GlassDangerMenuItem(m *ui.Menu, icon *ui.SVG, label string) *ui.MenuItem {
 // GlassMenuItemTinted adds a menu item with a softly tinted vector Lucide icon
 // that switches cleanly to the highlight contrast color on hover.
 func GlassMenuItemTinted(m *ui.Menu, icon *ui.SVG, tint ui.Color, label string) *ui.MenuItem {
-	return m.Item(label).Content(glassMenuItemContent(icon, tint, label, true, false))
+	return m.Item(label).Content(glassMenuItemContent(icon, tint, label, true, false, false))
 }
 
 // GlassSubmenuItem adds a submenu trigger item with a crisp vector Lucide icon.
@@ -506,7 +551,7 @@ func GlassSubmenuItem(m *ui.Menu, icon *ui.SVG, label string, build func(*ui.Men
 			glassDangerMu.Unlock()
 		}()
 		build(sub)
-	}).Content(glassMenuItemContent(icon, ui.Color{}, label, true, false))
+	}).Content(glassMenuItemContent(icon, ui.Color{}, label, true, false, false))
 }
 
 // GlassColorMenuItem adds a menu item with a circular color dot (or a hollow
@@ -598,6 +643,7 @@ func (e *Editor) closeTransientPopupsForContextMenu() {
 	e.slashOpen = false
 	e.linkOpen = false
 	e.annotatePanel = false
+	e.selTurnOpen, e.selAlignOpen = false, false
 	e.colorOpen, e.langOpen, e.listNumOpen = false, false, false
 	e.cellFillOpen = false
 	e.markPop = markPopover{}

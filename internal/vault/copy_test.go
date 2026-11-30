@@ -178,3 +178,94 @@ func TestImportFile(t *testing.T) {
 		t.Error("expected non-existent dir import to fail")
 	}
 }
+
+func TestImportFolder(t *testing.T) {
+	srcBase, root := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "Archive"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(base, rel, text string) {
+		t.Helper()
+		full := filepath.Join(base, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	notesDir := filepath.Join(srcBase, "MyNotes")
+	write(notesDir, "Intro.md", "# Intro\n")
+	write(notesDir, "Sub/Deep.md", "# Deep\n")
+	write(notesDir, "assets/pic.png", "pngbytes")
+	write(notesDir, ".hidden.md", "secret")
+	write(notesDir, ".git/HEAD", "ref: refs/heads/main")
+	write(notesDir, "node_modules/pkg/index.js", "js")
+	if err := os.MkdirAll(filepath.Join(notesDir, "Empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Importing a folder copies docs, assets, and empty subfolders while skipping hidden entries and node_modules.
+	got, err := ImportFolder(notesDir, root, "")
+	if err != nil || got != "MyNotes" {
+		t.Fatalf("ImportFolder root = %q, %v", got, err)
+	}
+	if text, err := Read(root, "MyNotes/Intro.md"); err != nil || text != "# Intro\n" {
+		t.Fatalf("imported Intro.md = %q, %v", text, err)
+	}
+	if text, err := Read(root, "MyNotes/Sub/Deep.md"); err != nil || text != "# Deep\n" {
+		t.Fatalf("imported Deep.md = %q, %v", text, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "MyNotes", "assets", "pic.png")); err != nil || string(data) != "pngbytes" {
+		t.Fatalf("imported asset = %q, %v", data, err)
+	}
+	if st, err := os.Stat(filepath.Join(root, "MyNotes", "Empty")); err != nil || !st.IsDir() {
+		t.Fatalf("empty subfolder missing: %v", err)
+	}
+	for _, skipped := range []string{"MyNotes/.hidden.md", "MyNotes/.git", "MyNotes/node_modules"} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(skipped))); !os.IsNotExist(err) {
+			t.Errorf("expected %s to be skipped, stat err = %v", skipped, err)
+		}
+	}
+
+	// Importing again chooses a numbered name without overwriting.
+	got2, err := ImportFolder(notesDir, root, "")
+	if err != nil || got2 != "MyNotes 2" {
+		t.Fatalf("ImportFolder collision = %q, %v", got2, err)
+	}
+
+	// Importing into a subfolder places the folder inside it.
+	gotSub, err := ImportFolder(notesDir, root, "Archive")
+	if err != nil || gotSub != "Archive/MyNotes" {
+		t.Fatalf("ImportFolder sub = %q, %v", gotSub, err)
+	}
+
+	// Importing a folder into itself or a descendant must fail.
+	if _, err := ImportFolder(root, root, ""); err == nil {
+		t.Error("expected importing vault root into itself to fail")
+	}
+	if _, err := ImportFolder(filepath.Join(root, "MyNotes"), root, "MyNotes/Sub"); err == nil {
+		t.Error("expected importing folder into its descendant to fail")
+	}
+
+	// Regular files, hidden/excluded top-level folders, and invalid destinations must fail.
+	if _, err := ImportFolder(filepath.Join(notesDir, "Intro.md"), root, ""); err == nil {
+		t.Error("expected regular file import to fail")
+	}
+	for _, bad := range []string{".hidden", "node_modules", "assets"} {
+		badDir := filepath.Join(srcBase, bad)
+		if err := os.MkdirAll(badDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ImportFolder(badDir, root, ""); err == nil {
+			t.Errorf("expected top-level %q import to fail", bad)
+		}
+	}
+	if _, err := ImportFolder(notesDir, root, "../escape"); err == nil {
+		t.Error("expected escape dir import to fail")
+	}
+	if _, err := ImportFolder(notesDir, root, "NoSuchDir"); err == nil {
+		t.Error("expected non-existent dir import to fail")
+	}
+}

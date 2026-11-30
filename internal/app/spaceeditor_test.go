@@ -1,6 +1,9 @@
 package app
 
 import (
+	"image/color"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -187,5 +190,108 @@ func TestNewSpaceThemeButtonTogglesCard(t *testing.T) {
 	tt.Frame()
 	if a.spaceForm.open {
 		t.Fatal("cancel should drop the draft")
+	}
+}
+
+func TestDarkThemeKnobMatchesRenderedChrome(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1120, 760)
+	sp := a.state.ActiveSpace()
+	a.editSpace(sp)
+	a.spaceForm.theme = space.Theme{
+		Colors:     []string{"#34E895"},
+		Intensity:  0.9,
+		Appearance: space.AppearanceDark,
+	}
+	settle(tt)
+
+	sampleKnob := func() (got color.NRGBA, want ui.Color) {
+		wheel, ok := tt.Find("空间颜色")
+		if !ok {
+			t.Fatal("missing 空间颜色 wheel")
+		}
+		kx, ky := knobAt(a.spaceForm.theme.Colors[0])
+		scale := wheel.W / padSize
+		px := int(wheel.X + wheel.W/2 + kx*scale)
+		py := int(wheel.Y + wheel.H/2 + ky*scale)
+		got = color.NRGBAModel.Convert(tt.Image().At(px, py)).(color.NRGBA)
+		want = a.look.stops[0]
+		return got, want
+	}
+	nearColor := func(got color.NRGBA, want ui.Color) bool {
+		diff := func(a, b uint8) int {
+			if a > b {
+				return int(a - b)
+			}
+			return int(b - a)
+		}
+		return diff(got.R, want.R) <= 4 && diff(got.G, want.G) <= 4 && diff(got.B, want.B) <= 4
+	}
+
+	gotHigh, wantHigh := sampleKnob()
+	if !nearColor(gotHigh, wantHigh) {
+		t.Fatalf("dark knob color %v does not match rendered chrome %v", gotHigh, wantHigh)
+	}
+
+	// Lowering intensity in dark mode should visibly change both the chrome and the knob.
+	a.spaceForm.theme.Intensity = 0.05
+	settle(tt)
+	gotLow, wantLow := sampleKnob()
+	if wantLow == wantHigh {
+		t.Fatalf("dark chrome did not respond to intensity: stayed %v", wantLow)
+	}
+	if !nearColor(gotLow, wantLow) {
+		t.Fatalf("dark knob color at low intensity %v does not match chrome %v", gotLow, wantLow)
+	}
+}
+
+func TestDraftFolderAutoFillsNameAndMountsExistingDir(t *testing.T) {
+	a, tt := newTestApp(t)
+	existing := filepath.Join(t.TempDir(), "ObsidianVault")
+	if err := os.MkdirAll(existing, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(existing, "Existing.md"), []byte("# Keep Me\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Choosing a folder with an empty name auto-fills the folder name and enables creation.
+	a.newSpaceForm()
+	tt.Frame()
+	a.setDraftFolder(existing)
+	tt.Frame()
+	if a.spaceForm.name != "ObsidianVault" || a.spaceForm.root != existing {
+		t.Fatalf("draft = name:%q root:%q", a.spaceForm.name, a.spaceForm.root)
+	}
+	if err := tt.Click("创建空间"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if sp := a.state.ActiveSpace(); sp.Name != "ObsidianVault" || sp.Root != existing {
+		t.Fatalf("created space = %+v, want ObsidianVault at %q", sp, existing)
+	}
+	if text, err := os.ReadFile(filepath.Join(existing, "Existing.md")); err != nil || string(text) != "# Keep Me\n" {
+		t.Fatalf("existing file disturbed: %q, %v", text, err)
+	}
+
+	// Choosing a folder after typing a custom name preserves the custom name.
+	other := filepath.Join(t.TempDir(), "RawFolderName")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a.newSpaceForm()
+	a.spaceForm.name = "读书笔记"
+	a.setDraftFolder(other)
+	if a.spaceForm.name != "读书笔记" || a.spaceForm.root != other {
+		t.Fatalf("custom name overwritten: name=%q root=%q", a.spaceForm.name, a.spaceForm.root)
+	}
+	a.cancelSpaceForm()
+
+	// Command palette exposes Open Folder as Space.
+	a.openPalette()
+	a.palette.query = "打开文件夹作为空间"
+	tt.Frame()
+	if !tt.HasText("打开文件夹作为空间…") {
+		t.Fatalf("expected Open Folder as Space in palette: %q", tt.Texts())
 	}
 }

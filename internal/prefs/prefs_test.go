@@ -350,3 +350,25 @@ func TestCopyPlainTextRoundTrip(t *testing.T) {
 		t.Fatalf("false CopyPlainText should be omitted from json: %s", raw)
 	}
 }
+
+func TestSpacesDirRoundTripAndNormalize(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	custom := filepath.Join(t.TempDir(), "my-spaces")
+	p := &Prefs{SpacesDir: "  " + custom + string(filepath.Separator) + "  "}
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := s.Load()
+	if err != nil || loaded.SpacesDir != filepath.Clean(custom) {
+		t.Fatalf("loaded SpacesDir = %q, err = %v; want %q", loaded.SpacesDir, err, filepath.Clean(custom))
+	}
+
+	// Relative paths are rejected during normalization.
+	if err := os.WriteFile(s.Path, []byte(`{"version":1,"spacesDir":"relative/spaces"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sanitized, err := s.Load()
+	if err != nil || sanitized.SpacesDir != "" {
+		t.Fatalf("relative SpacesDir should normalize to empty, got %q err=%v", sanitized.SpacesDir, err)
+	}
+}

@@ -43,6 +43,7 @@ type Item struct {
 	SpaceName string    `json:"spaceName"`
 	Path      string    `json:"path"`
 	Dir       bool      `json:"dir,omitempty"`
+	Assets    bool      `json:"assets,omitempty"`
 	Deleted   time.Time `json:"deleted"`
 }
 
@@ -64,10 +65,28 @@ func (b Bin) Add(space, spaceName, root, rel string, now time.Time) (Item, error
 	if err != nil {
 		return Item{}, err
 	}
-	if size(src) > MaxSize {
+	total := size(src)
+	var assetsSrc string
+	if !info.IsDir() {
+		if _, afull, ok := vault.ExclusiveDocAssets(root, rel); ok {
+			assetsSrc = afull
+			if total <= MaxSize {
+				total += size(assetsSrc)
+			}
+		}
+	}
+	if total > MaxSize {
 		return Item{}, errTooLarge
 	}
-	it := Item{ID: document.NewID()[:16], Space: space, SpaceName: spaceName, Path: rel, Dir: info.IsDir(), Deleted: now}
+	it := Item{
+		ID:        document.NewID()[:16],
+		Space:     space,
+		SpaceName: spaceName,
+		Path:      rel,
+		Dir:       info.IsDir(),
+		Assets:    assetsSrc != "",
+		Deleted:   now,
+	}
 	dir := filepath.Join(b.Dir, it.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Item{}, err
@@ -75,6 +94,12 @@ func (b Bin) Add(space, spaceName, root, rel string, now time.Time) (Item, error
 	if err := copyAll(src, filepath.Join(dir, "item")); err != nil {
 		os.RemoveAll(dir)
 		return Item{}, err
+	}
+	if assetsSrc != "" {
+		if err := copyAll(assetsSrc, filepath.Join(dir, "assets")); err != nil {
+			os.RemoveAll(dir)
+			return Item{}, err
+		}
 	}
 	meta, _ := json.MarshalIndent(it, "", "  ")
 	if err := fsutil.WriteFileAtomic(filepath.Join(dir, "item.json"), meta, 0o644); err != nil {
@@ -226,12 +251,38 @@ func (b Bin) Restore(it Item, root string) (string, error) {
 		if _, err := os.Lstat(target); err == nil {
 			continue
 		}
+		var assetsTarget string
+		hasSavedAssets := false
+		if it.Assets && !it.Dir {
+			savedAssets := filepath.Join(dir, "assets")
+			if st, stErr := os.Stat(savedAssets); stErr == nil && st.IsDir() {
+				hasSavedAssets = true
+				aTarget, rErr := vault.Resolve(root, vault.DocAssetsRel(rel))
+				if rErr != nil {
+					return "", rErr
+				}
+				if _, lErr := os.Lstat(aTarget); lErr == nil {
+					continue
+				}
+				assetsTarget = aTarget
+			}
+		}
 		if err := copyAll(filepath.Join(dir, "item"), target); err != nil {
 			if errors.Is(err, fs.ErrExist) {
 				continue
 			}
 			_ = os.RemoveAll(target)
 			return "", err
+		}
+		if hasSavedAssets {
+			if err := copyAll(filepath.Join(dir, "assets"), assetsTarget); err != nil {
+				_ = os.RemoveAll(target)
+				_ = os.RemoveAll(assetsTarget)
+				if errors.Is(err, fs.ErrExist) {
+					continue
+				}
+				return "", err
+			}
 		}
 		os.RemoveAll(dir)
 		return rel, nil

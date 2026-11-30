@@ -45,13 +45,29 @@ type attachmentRewrite struct {
 }
 
 // attachmentFolder is the folder the space keeps its attachments in, as a
-// slash path relative to the space's root. Empty keeps the older
-// arrangement: an assets folder beside each document.
+// slash path relative to the space's root. Empty keeps attachments beside each
+// document (assets/ or <document>.assets/).
 func attachmentFolder(sp *space.Space) string {
 	if sp == nil || sp.IsExternal() {
 		return ""
 	}
 	return sp.AttachmentsDir
+}
+
+// perDocAssets reports whether sp places new attachments in a per-document
+// <document>.assets/ folder beside each document.
+func perDocAssets(sp *space.Space) bool {
+	return sp != nil && !sp.IsExternal() && sp.AttachmentsDir == "" && sp.PerDocAssets
+}
+
+func attachmentModeLabel(sp *space.Space) string {
+	if folder := attachmentFolder(sp); folder != "" {
+		return folder
+	}
+	if perDocAssets(sp) {
+		return i18n.T("文档同名的 .assets")
+	}
+	return i18n.T("文档旁的 assets")
 }
 
 // docRelativeURL is the Markdown URL of a space-relative file as the
@@ -96,10 +112,19 @@ func slashRel(base, target string) (string, bool) {
 	return strings.Repeat("../", len(bSegs)-common) + strings.Join(tSegs[common:], "/"), true
 }
 
-// escapeImagePath keeps URLs Markdown links can hold: spaces become %20,
-// which reading unescapes again.
+var imagePathEscaper = strings.NewReplacer(
+	"%", "%25",
+	" ", "%20",
+	"#", "%23",
+	"?", "%3F",
+	"<", "%3C",
+	">", "%3E",
+)
+
+// escapeImagePath keeps URLs Markdown links can hold: spaces and URL
+// metacharacters become percent escapes, which reading unescapes again.
 func escapeImagePath(rel string) string {
-	return strings.ReplaceAll(rel, " ", "%20")
+	return imagePathEscaper.Replace(rel)
 }
 
 // folderPath returns the disk path of a slash folder relative to root; "."
@@ -189,11 +214,22 @@ func (a *App) setAttachmentsFolder(sp *space.Space, dir string) {
 	if sp == a.state.ActiveSpace() {
 		a.refreshTree()
 	}
-	label := sp.AttachmentsDir
-	if label == "" {
-		label = i18n.T("文档旁的 assets")
+	a.notify("附件目录已设为「%s」。", attachmentModeLabel(sp))
+}
+
+func (a *App) setPerDocAssets(sp *space.Space, on bool) {
+	if sp == nil || sp.IsExternal() {
+		return
 	}
-	a.notify("附件目录已设为「%s」。", label)
+	sp.SetPerDocAssets(on)
+	a.saveState()
+	a.invalidateResolvedImages()
+	delete(a.attachmentRelinks, sp.ID)
+	delete(a.pageTrees, sp.ID)
+	if sp == a.state.ActiveSpace() {
+		a.refreshTree()
+	}
+	a.notify("附件目录已设为「%s」。", attachmentModeLabel(sp))
 }
 
 // attachmentMatches lists where url may live under the space's attachment
@@ -238,8 +274,8 @@ func attachmentMatches(sp *space.Space, root, docRel, url string) []string {
 		add(path.Join(folder, strings.TrimPrefix(clean, folder+"/")))
 	}
 	add(path.Join(folder, base))
-	if strings.HasPrefix(clean, assetsDir+"/") {
-		add(path.Join(folder, strings.TrimPrefix(clean, assetsDir+"/")))
+	if seg, rest, ok := strings.Cut(clean, "/"); ok && vault.IsAssetsDirName(seg) {
+		add(path.Join(folder, rest))
 	}
 	if len(matches) > 0 {
 		return matches
@@ -707,7 +743,7 @@ func (a *App) attachmentsTouched(sp *space.Space, events []mygo.FileEvent) bool 
 		if under(e.Path) || under(e.OldPath) {
 			return true
 		}
-		if e.Op == mygo.FileRename && path.Base(e.OldPath) == assetsDir {
+		if e.Op == mygo.FileRename && vault.IsAssetsDirName(path.Base(e.OldPath)) {
 			return true
 		}
 	}

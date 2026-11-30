@@ -129,7 +129,8 @@ func TestPinFromTree(t *testing.T) {
 	}
 }
 
-// The empty card closes for good with its ×.
+// The empty card closes for good with its ×, and once favorites are hidden the
+// space header aligns flush with the top edge of the main document card.
 func TestFavoritesCardDismiss(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.state.Favorites = nil
@@ -138,8 +139,54 @@ func TestFavoritesCardDismiss(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	tt.Frame()
 	if !a.state.FavoritesHintDismissed || tt.HasText("拖动以添加收藏") {
 		t.Fatal("the card stayed")
+	}
+	header, ok := tt.Find("空间标题")
+	if !ok {
+		t.Fatal("missing 空间标题")
+	}
+	doc, ok := tt.Find("文档")
+	if !ok {
+		t.Fatal("missing 文档")
+	}
+	// The document card has a 1-DIP border around the editor surface, so the
+	// space header top edge (Y=46) aligns with the card's outer top edge
+	// (doc.Y - 1 = 46), not 28 DIP lower.
+	diff := header.Y - (doc.Y - 1)
+	if diff < -1.5 || diff > 1.5 {
+		t.Fatalf("space header top Y=%.1f not aligned with main card top Y=%.1f (diff=%.1f)", header.Y, doc.Y-1, diff)
+	}
+
+	// Dragging a document up to the sidebar top bar while favorites are hidden
+	// still opens the "添加到收藏" strip and pins it on drop.
+	sp := a.state.ActiveSpace()
+	var target ui.Rect
+	for _, r := range a.rows {
+		if r.rel == "Welcome.md" {
+			target = r.r
+		}
+	}
+	if target.H == 0 {
+		t.Fatal("missing Welcome row")
+	}
+	x0, y0 := target.X+30, target.Y+target.H/2
+	x1, y1 := x0, float32(24)
+	tt.Press(x0, y0)
+	for i := 1; i <= 6; i++ {
+		k := float32(i) / 6
+		tt.Move(x0+(x1-x0)*k, y0+(y1-y0)*k)
+		tt.Frame()
+	}
+	tt.Frame()
+	if !tt.HasText("添加到收藏") {
+		t.Fatalf("dragging to top bar did not reveal 添加到收藏 strip: %q", tt.Texts())
+	}
+	tt.Release(x1, y1)
+	tt.Frame()
+	if !a.state.IsFavorite(sp.ID, "Welcome.md") {
+		t.Fatalf("dropping onto top bar did not pin Welcome.md: %v", a.state.Favorites)
 	}
 }
 
