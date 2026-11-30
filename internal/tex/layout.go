@@ -634,21 +634,32 @@ func (l *layouter) textInk(op Op) (top, bottom float32) {
 }
 
 func (l *layouter) verticalInk(b Box) (top, bottom float32) {
-	if len(b.Ops) == 0 {
-		return -b.Ascent, b.Descent
+	var hasInk bool
+	add := func(lo, hi float32) {
+		if lo >= hi {
+			return
+		}
+		if !hasInk {
+			top, bottom, hasInk = lo, hi, true
+			return
+		}
+		top, bottom = min(top, lo), max(bottom, hi)
 	}
 	for _, op := range b.Ops {
 		switch op.Kind {
 		case "text":
 			lo, hi := l.textInk(op)
-			top, bottom = min(top, op.Y+lo), max(bottom, op.Y+hi)
+			add(op.Y+lo, op.Y+hi)
 		case "rule", "dash-h", "dash-v", "frame", "outline":
-			top, bottom = min(top, op.Y), max(bottom, op.Y+op.H)
+			add(op.Y, op.Y+op.H)
 		case "path":
 			for _, p := range op.Points {
-				top, bottom = min(top, p[1]-op.Width/2), max(bottom, p[1]+op.Width/2)
+				add(p[1]-op.Width/2, p[1]+op.Width/2)
 			}
 		}
+	}
+	if !hasInk {
+		return -b.Ascent, b.Descent
 	}
 	return top, bottom
 }

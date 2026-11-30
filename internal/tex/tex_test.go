@@ -183,6 +183,57 @@ func TestFractionBarClearsNumeratorAndDenominator(t *testing.T) {
 	}
 }
 
+func TestVerticalInkUsesVisibleBounds(t *testing.T) {
+	m := fixed
+	m.Ink = func(_ Face, s string, _ float32, _, _ bool) (float32, float32, bool) {
+		switch s {
+		case "=":
+			return -7, -4, true
+		case " ":
+			return 0, 0, true
+		default:
+			return 0, 0, false
+		}
+	}
+	l := layouter{m: m}
+	for _, tc := range []struct {
+		name        string
+		ops         []Op
+		top, bottom float32
+	}{
+		{"above baseline", []Op{{Kind: "text", Text: "=", Y: -2}}, -9, -6},
+		{"below baseline", []Op{{Kind: "rule", Y: 3, H: 2}}, 3, 5},
+		{"visible ops only", []Op{{Kind: "text", Text: " ", Y: -30}, {Kind: "rule", Y: 3, H: 2}, {Kind: "path", Points: [][2]float32{{0, 7}, {3, 9}}, Width: 2}}, 3, 10},
+		{"blank text", []Op{{Kind: "text", Text: " ", Size: 20}}, -16, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			top, bottom := l.verticalInk(Box{Ascent: 16, Descent: 4, Ops: tc.ops})
+			if top != tc.top || bottom != tc.bottom {
+				t.Errorf("vertical ink = (%g, %g), want (%g, %g)", top, bottom, tc.top, tc.bottom)
+			}
+		})
+	}
+
+	b, err := Layout(`\overset{=}{x}`, 20, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Ops) != 2 || b.Ops[1].Text != "=" {
+		t.Fatalf("missing overset label: %+v", b.Ops)
+	}
+	if gap := -16 - (b.Ops[1].Y - 4); math.Abs(float64(gap-20*0.14)) > 0.01 {
+		t.Errorf("overset gap to the bottom of the label ink = %g", gap)
+	}
+
+	b, err = Layout(`\overline{\text{ }}`, 20, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Ops) != 2 || b.Ops[1].Kind != "rule" || b.Ops[1].Y+b.Ops[1].H >= -16 {
+		t.Errorf("overline should clear the blank text box: %+v", b.Ops)
+	}
+}
+
 func TestRadicalBarClearsNestedAccents(t *testing.T) {
 	b := layout(t, `\sqrt{\overline{\vec{F}}}`)
 	radical, overline := b.Ops[0], b.Ops[len(b.Ops)-1]

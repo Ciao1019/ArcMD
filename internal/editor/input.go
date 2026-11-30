@@ -105,6 +105,9 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 				DismissNativeIME()
 				e.UnmarkText()
 			}
+			if e.inInlineMathPopover(ev.X, ev.Y) {
+				return false
+			}
 			if e.Anchor == e.Caret && len(e.blocks.ids) == 0 && !e.inSideMargin(ev.X, ev.Y) {
 				if at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y}); ok {
 					e.UnmarkText()

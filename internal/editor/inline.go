@@ -282,7 +282,9 @@ func (e *Editor) watchInline() {
 	prev := e.inlineMath
 	e.inlineEditing = ""
 	e.inlineMath = inlineMathEdit{}
-	if !e.focused || e.ReadOnly || e.printing {
+	// The context menu takes focus temporarily without leaving the TeX source.
+	active := e.focused || (e.ctxMenuOpen && prev.blockID != "")
+	if !active || e.ReadOnly || e.printing {
 		return
 	}
 	lo, hi := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
@@ -871,7 +873,7 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.Theme) (ui.Rect, bool) {
 	e.inlinePopRect = ui.Rect{}
 	e.inlinePopLayout = nil
-	if e.printing || e.ReadOnly || !e.focused || e.inlineMath.blockID == "" {
+	if e.printing || e.ReadOnly || (!e.focused && !e.ctxMenuOpen) || e.inlineMath.blockID == "" {
 		return ui.Rect{}, false
 	}
 	idx, ok := e.rowIDs[e.inlineMath.blockID]

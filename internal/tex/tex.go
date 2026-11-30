@@ -16,7 +16,8 @@ import (
 	"unicode/utf8"
 )
 
-// Measure supplies advance and line metrics, plus optional ink bounds for accents.
+// Measure supplies advance and line metrics, plus optional vertical ink bounds.
+// Ink may report equal bounds with ok=true for text with no visible ink.
 type Measure struct {
 	Text func(face Face, text string, size float32, italic, bold bool) (w, ascent, descent float32)
 	Ink  func(face Face, text string, size float32, italic, bold bool) (top, bottom float32, ok bool)

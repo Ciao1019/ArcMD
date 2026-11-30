@@ -27,7 +27,7 @@ $$
 $$
 
 $$
-a\overset{!}{=}b\quad a\underset{i}{\to}b\quad a\stackrel{\text{def}}{=}b
+a\overset{!}{=}b\quad a\underset{i}{\to}b\quad a\stackrel{\text{def}}{=}b\quad \overset{=}{x}\quad \overline{\text{ }}
 $$
 
 $$
