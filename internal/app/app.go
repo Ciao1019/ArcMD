@@ -15,6 +15,8 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -382,6 +384,9 @@ func New(cfg Config) (*App, error) {
 	if p := a.searchCachePath(); p != "" {
 		if ix, err := search.LoadCache(p); err == nil {
 			a.search.index = ix
+			// Loading hands the decoder many short-lived string buffers;
+			// return them before the window starts allocating.
+			debug.FreeOSMemory()
 		}
 	}
 	if sp := st.Get(space.ExternalID); sp != nil {
@@ -1434,7 +1439,7 @@ func (a *App) followTitle() {
 		from := d.rel
 		d.named, d.namedFor = vault.Title(to), title
 		if to != from {
-			a.moved(sp, from, to)
+			a.movedKeepingTree(sp, from, to)
 			if !isUntitled(name) {
 				a.relink(name, vault.Title(to), sources)
 			}
@@ -1569,9 +1574,6 @@ func (a *App) finishRename(openDuplicated bool) {
 	}
 	if to != rel {
 		a.moved(sp, rel, to)
-		if vault.IsWhiteboard(rel) || vault.IsPDF(rel) || vault.IsBook(rel) {
-			a.relinkWhiteboardEmbed(sp, rel, to)
-		}
 		if vault.IsDocument(rel) {
 			a.relink(vault.Title(rel), vault.Title(to), sources)
 		}
@@ -1619,6 +1621,16 @@ func (a *App) moveInto(rel, dir string) {
 // moved follows a file or folder of the space sp that moved from one path
 // to another.
 func (a *App) moved(sp *space.Space, from, to string) {
+	a.movedImpl(sp, from, to, true)
+}
+
+// movedKeepingTree is moved for a title-following rename: the sidebar node
+// is updated in place instead of re-reading the whole space folder.
+func (a *App) movedKeepingTree(sp *space.Space, from, to string) {
+	a.movedImpl(sp, from, to, false)
+}
+
+func (a *App) movedImpl(sp *space.Space, from, to string, refreshTree bool) {
 	if sp.IsExternal() && from != to {
 		delete(sp.ExternalFiles, from)
 	}
@@ -1635,7 +1647,80 @@ func (a *App) moved(sp *space.Space, from, to string) {
 	a.followSplitPaths(sp.ID, from, sp.ID, to)
 	a.followDatabaseRecordMove(sp, from, to)
 	a.saveState()
-	a.refreshTree()
+	if refreshTree {
+		a.refreshTree()
+	} else {
+		a.invalidatePageDBCache("")
+		a.renameTreeInPlace(sp, from, to)
+	}
+	a.relinkWhiteboardEmbed(sp, from, to)
+}
+
+// renameTreeInPlace updates a single renamed document in the already-read
+// active-space tree, avoiding a full directory walk on every title change.
+func (a *App) renameTreeInPlace(sp *space.Space, from, to string) {
+	if sp == nil || a.treeFor != sp.ID || a.treeErr != nil {
+		a.syncTree()
+		return
+	}
+	node, parent := removeTreeNode(&a.tree, from)
+	if node == nil {
+		a.syncTree()
+		return
+	}
+	node.Name = path.Base(to)
+	node.Path = to
+	*parent = append(*parent, node)
+	sortTreeNodes(*parent)
+
+	a.docs = a.docs[:0]
+	var walk func([]*vault.Node)
+	walk = func(nodes []*vault.Node) {
+		for _, n := range nodes {
+			if n.Dir {
+				walk(n.Children)
+			} else {
+				a.docs = append(a.docs, n)
+			}
+		}
+	}
+	walk(a.tree)
+}
+
+// removeTreeNode finds rel in nodes and removes it, returning the node and
+// the slice it was removed from.
+func removeTreeNode(nodes *[]*vault.Node, rel string) (*vault.Node, *[]*vault.Node) {
+	kids := *nodes
+	for i, n := range kids {
+		if n.Path == rel {
+			copy(kids[i:], kids[i+1:])
+			kids[len(kids)-1] = nil
+			*nodes = kids[:len(kids)-1]
+			return n, nodes
+		}
+		if n.Dir && strings.HasPrefix(rel, n.Path+"/") {
+			if child, parent := removeTreeNode(&n.Children, rel); child != nil {
+				return child, parent
+			}
+		}
+	}
+	return nil, nil
+}
+
+// sortTreeNodes orders folders first, then files, matching vault.Tree.
+func sortTreeNodes(nodes []*vault.Node) {
+	byName := func(a, b *vault.Node) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	}
+	slices.SortStableFunc(nodes, func(a, b *vault.Node) int {
+		if a.Dir != b.Dir {
+			if a.Dir {
+				return -1
+			}
+			return 1
+		}
+		return byName(a, b)
+	})
 }
 
 // switchSpaceOnly makes the space with the ID active, without opening a

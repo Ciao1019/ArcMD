@@ -4,7 +4,9 @@ import (
 	"maps"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/bookdoc"
 	"github.com/Ciao1019/ArcMD/internal/database"
@@ -38,6 +40,8 @@ type searchState struct {
 	// hits were found for hitsKey.
 	hits    []search.Hit
 	hitsKey hitsKey
+	// lastRelease throttles returning index-refresh garbage to the OS.
+	lastRelease time.Time
 }
 
 type liveStamp struct {
@@ -187,6 +191,10 @@ func (a *App) refreshSearch() {
 	s.busy = true
 	done := func(ix *search.Index) {
 		s.index, s.indexedSeq, s.busy = ix, snapSeq, false
+		if s.async && time.Since(s.lastRelease) >= 30*time.Second {
+			s.lastRelease = time.Now()
+			time.AfterFunc(2*time.Second, debug.FreeOSMemory)
+		}
 		if s.again {
 			s.again = false
 			a.refreshSearch()
