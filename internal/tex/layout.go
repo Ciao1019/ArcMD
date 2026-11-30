@@ -641,7 +641,7 @@ func (l *layouter) verticalInk(b Box) (top, bottom float32) {
 		case "text":
 			lo, hi := l.textInk(op)
 			top, bottom = min(top, op.Y+lo), max(bottom, op.Y+hi)
-		case "rule", "frame", "outline":
+		case "rule", "dash-h", "dash-v", "frame", "outline":
 			top, bottom = min(top, op.Y), max(bottom, op.Y+op.H)
 		case "path":
 			for _, p := range op.Points {
@@ -878,7 +878,7 @@ func (l *layouter) matrixWithWidth(n *node, size, lineWidth float32, display boo
 		cols = max(cols, len(row))
 	}
 	if n.array != nil {
-		cols = len(n.array.align)
+		cols = max(cols, len(n.array.align))
 	}
 	widths := make([]float32, cols)
 	for _, row := range rows {
@@ -908,11 +908,12 @@ func (l *layouter) matrixWithWidth(n *node, size, lineWidth float32, display boo
 	for _, w := range widths {
 		gridW += w
 	}
-	var colStarts, verticalRules []float32
+	var colStarts []float32
+	var verticalRules []arrayVerticalRule
 	th := max(1, size*0.04)
-	if n.array != nil {
+	if n.array != nil && len(n.array.align) > 0 {
 		gridW, colStarts, verticalRules = n.array.columns(widths, size, th)
-		align = func(j int) alignment { return n.array.align[j] }
+		align = n.array.columnAlignment
 	}
 	totalW, gridX := gridW, float32(0)
 	canFlushTags := anyTag && n.env != "pmatrix" && n.env != "bmatrix" && n.env != "Bmatrix" && n.env != "vmatrix" && n.env != "Vmatrix" && n.env != "cases"
@@ -948,18 +949,18 @@ func (l *layouter) matrixWithWidth(n *node, size, lineWidth float32, display boo
 			}
 			rowGap := size*0.25 + extra
 			if n.array != nil {
-				if count := n.array.rowRules(i); count > 0 {
-					rowGap = max(rowGap, arrayRuleBand(count, th)+size*0.16)
-					out.arrayHorizontalRules(count, y+rowGap/2, gridX, gridW, th)
+				if rules := n.array.rowRules(i); rules != "" {
+					rowGap = max(rowGap, arrayRuleBand(len(rules), th)+size*0.16)
+					out.arrayHorizontalRules(rules, y+rowGap/2, gridX, gridW, th)
 				}
 			}
 			y += max(0, a+rowGap)
 		} else if n.array != nil {
 			gridTop = -a
-			if count := n.array.rowRules(0); count > 0 {
-				band := arrayRuleBand(count, th)
+			if rules := n.array.rowRules(0); rules != "" {
+				band := arrayRuleBand(len(rules), th)
 				gridTop -= band + size*0.12
-				out.arrayHorizontalRules(count, gridTop+band/2, gridX, gridW, th)
+				out.arrayHorizontalRules(rules, gridTop+band/2, gridX, gridW, th)
 			}
 		}
 		x := gridX
@@ -984,14 +985,18 @@ func (l *layouter) matrixWithWidth(n *node, size, lineWidth float32, display boo
 		y += d
 	}
 	if n.array != nil {
-		if count := n.array.rowRules(len(rows)); count > 0 {
-			band := arrayRuleBand(count, th)
+		if rules := n.array.rowRules(len(rows)); rules != "" {
+			band := arrayRuleBand(len(rules), th)
 			y += size * 0.12
-			out.arrayHorizontalRules(count, y+band/2, gridX, gridW, th)
+			out.arrayHorizontalRules(rules, y+band/2, gridX, gridW, th)
 			y += band
 		}
-		for _, x := range verticalRules {
-			out.Ops = append(out.Ops, Op{Kind: "rule", X: gridX + x, Y: gridTop, W: th, H: y - gridTop})
+		for _, rule := range verticalRules {
+			op := Op{Kind: "rule", X: gridX + rule.x, Y: gridTop, W: th, H: y - gridTop}
+			if rule.dashed {
+				op.Kind = "dash-v"
+			}
+			out.Ops = append(out.Ops, op)
 		}
 		out.Ascent, out.Descent = max(out.Ascent, -gridTop), max(out.Descent, y)
 	}

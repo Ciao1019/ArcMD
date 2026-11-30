@@ -33,10 +33,10 @@ const (
 // Op is one thing a formula draws, in DIPs from the origin of its box, the
 // left end of its baseline, y growing downwards.
 type Op struct {
-	// Kind is "text", "rule", "frame", "path" (a stroked polyline), or "outline" (a filled contour).
+	// Kind is "text", "rule", "dash-h", "dash-v", "frame", "path" (a stroked polyline), or "outline" (a filled contour).
 	Kind string
-	// X and Y place text by its baseline's left end, and a rule, frame or
-	// outline by its top left corner.
+	// X and Y place text by its baseline's left end, and a rule (solid or
+	// dashed), frame or outline by its top left corner.
 	X, Y float32
 	Text string
 	// Unicode overrides a glyph's extracted text when the visible symbol is composed.
@@ -723,26 +723,25 @@ func (p *parser) commandNode(name string) (*node, error) {
 			if err != nil {
 				return nil, err
 			}
-			array, err = parseArrayFormat(spec)
-			if err != nil {
-				return nil, err
-			}
+			array = parseArrayFormat(spec)
 		}
 		var rows [][][]*node
 		var rowGaps []float32
 		var row [][]*node
 		for {
 			if array != nil && len(row) == 0 {
-				array.horizontal = append(array.horizontal, p.arrayRowRules())
+				if rules := p.arrayRowRules(); rules != "" {
+					for len(array.horizontal) <= len(rows) {
+						array.horizontal = append(array.horizontal, "")
+					}
+					array.horizontal[len(rows)] = rules
+				}
 			}
 			cell, end, err := p.list()
 			if err != nil {
 				return nil, err
 			}
 			row = append(row, cell)
-			if array != nil && len(row) > len(array.align) {
-				return nil, errors.New("tex: too many cells in array row")
-			}
 			if end == "&" {
 				continue
 			}
@@ -766,6 +765,9 @@ func (p *parser) commandNode(name string) (*node, error) {
 		if last := rows[len(rows)-1]; len(rows) > 1 && len(last) == 1 && len(last[0]) == 0 {
 			rows = rows[:len(rows)-1]
 			rowGaps = rowGaps[:len(rows)]
+		}
+		if array != nil && len(array.align) == 0 && len(array.horizontal) == 0 {
+			array = nil
 		}
 		return &node{kind: "matrix", env: env, rows: rows, rowGaps: rowGaps, array: array}, nil
 	}

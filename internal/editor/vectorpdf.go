@@ -627,6 +627,9 @@ func (e *Editor) exportVectorFormula(
 	sc := min(sx, sy) * float64(scale)
 	px := func(x float32) float64 { return float64(docX+x*scale) * sx }
 	py := func(y float32) float64 { return float64(docY+(box.Ascent+y)*scale-top+paperMargin) * sy }
+	drawRule := func(x, y, w, h float32) {
+		vp.FillRect(px(x), py(y), float64(w*scale)*sx, float64(h*scale)*sy, 0, pdfRGBA(t.Text))
+	}
 	for _, op := range box.Ops {
 		switch op.Kind {
 		case "text":
@@ -647,7 +650,9 @@ func (e *Editor) exportVectorFormula(
 				vp.DrawText(op.Text, px(op.X), py(op.Y), 0, float64(op.Size*scale)*sy, st, pdfRGBA(col))
 			}
 		case "rule":
-			vp.FillRect(px(op.X), py(op.Y), float64(op.W*scale)*sx, float64(op.H*scale)*sy, 0, pdfRGBA(t.Text))
+			drawRule(op.X, op.Y, op.W, op.H)
+		case "dash-h", "dash-v":
+			op.DashRects(drawRule)
 		case "frame":
 			w := float64(op.W*scale) * sx
 			h := float64(op.H*scale) * sy

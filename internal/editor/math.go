@@ -297,6 +297,13 @@ func (e *Editor) paintFormulaScaled(p *ui.Painter, box tex.Box, x, y, scale floa
 	if scale <= 0 {
 		return
 	}
+	drawRule := func(rx, ry, w, h float32) {
+		sh := h * scale
+		if h > 0 && scale < 1 {
+			sh = max(min(h, 0.85), sh)
+		}
+		p.Fill(ui.Rect{X: x + rx*scale, Y: y + ry*scale, W: w * scale, H: sh}, t.Text, 0)
+	}
 	for _, op := range box.Ops {
 		switch op.Kind {
 		case "text":
@@ -307,11 +314,9 @@ func (e *Editor) paintFormulaScaled(p *ui.Painter, box tex.Box, x, y, scale floa
 			}
 			p.TextLayout(glyph.layout, x+op.X*scale, y+op.Y*scale-glyph.baseline, color)
 		case "rule":
-			h := op.H * scale
-			if op.H > 0 && scale < 1 {
-				h = max(min(op.H, 0.85), h)
-			}
-			p.Fill(ui.Rect{X: x + op.X*scale, Y: y + op.Y*scale, W: op.W * scale, H: h}, t.Text, 0)
+			drawRule(op.X, op.Y, op.W, op.H)
+		case "dash-h", "dash-v":
+			op.DashRects(drawRule)
 		case "frame":
 			p.Stroke(ui.Rect{X: x + op.X*scale, Y: y + op.Y*scale, W: op.W * scale, H: op.H * scale}, t.Text, 0, op.Width*scale)
 		case "outline":
