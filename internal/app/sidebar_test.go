@@ -398,6 +398,7 @@ func TestSidebarHeaderNewAndDensitySetting(t *testing.T) {
 	// Switch sidebar row height in Settings -> Appearance.
 	a.openSettings(tabAppearance)
 	tt.Frame()
+	scrollSettingsTo(t, tt, "紧凑")
 	if err := tt.Click("紧凑"); err != nil {
 		t.Fatal(err)
 	}
@@ -405,6 +406,7 @@ func TestSidebarHeaderNewAndDensitySetting(t *testing.T) {
 	if a.prefs.SidebarDensity != "compact" || rowHeightOf("Journal") != 28 {
 		t.Fatalf("compact density: pref=%q height=%v", a.prefs.SidebarDensity, rowHeightOf("Journal"))
 	}
+	scrollSettingsTo(t, tt, "舒适")
 	if err := tt.Click("舒适"); err != nil {
 		t.Fatal(err)
 	}
