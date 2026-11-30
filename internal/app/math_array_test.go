@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,7 +26,7 @@ $$
 
 $$
 \begin{array}{c|c|c}
-a & b & c\\
+x & y & z\\
 \hline
 1 & 2 & 3\\
 4 & 5 & 6
@@ -39,7 +40,7 @@ $$
 a_1 & a_2 & a_3 & a_4 & a_5 & a_6 & a_7 & a_8\\
 b_1 & b_2 & b_3 & b_4 & b_5 & b_6 & b_7 & b_8\\
 \hdashline
-c_1 & c_2 & c_3 & c_4 & \frac{m}{n} & c_6 & c_7 & c_8\\
+c_1 & c_2 & c_3 & c_4 & \frac{M}{N} & c_6 & c_7 & c_8\\
 d_1 & d_2 & d_3 & d_4 & d_5 & d_6 & d_7 & d_8 & d_9\\
 \hline
 \end{array}
@@ -87,9 +88,27 @@ $$
 	if strings.ContainsAny(text, "|‖") {
 		t.Errorf("PDF contains non-math bars: %q", text)
 	}
-	for _, want := range []string{"∣x∣", "∥x∥", "abc123456", "a1a2a3a4a5a6a7a8", "c4mn", "d7d8d9", "qr", "∅∅"} {
+	for _, want := range []string{"∣x∣", "∥x∥", "xyz123456", "qr", "∅∅"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("PDF text %q does not contain %q", text, want)
+		}
+	}
+
+	// PDF extractors can group a wide array by columns rather than rows.
+	for row, cols := range []int{8, 8, 8, 9} {
+		for col := 1; col <= cols; col++ {
+			if row == 2 && col == 5 {
+				continue // The fraction replaces c5.
+			}
+			cell := fmt.Sprintf("%c%d", 'a'+row, col)
+			if n := strings.Count(text, cell); n != 1 {
+				t.Errorf("PDF text %q contains %d copies of cell %q, want 1", text, n, cell)
+			}
+		}
+	}
+	for _, glyph := range []string{"M", "N"} {
+		if n := strings.Count(text, glyph); n != 1 {
+			t.Errorf("PDF text %q contains %d copies of fraction glyph %q, want 1", text, n, glyph)
 		}
 	}
 }
