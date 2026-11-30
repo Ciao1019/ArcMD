@@ -265,7 +265,7 @@ const footerSettle = 400 * time.Millisecond
 
 // footerLong is how many bytes of text make a page long enough for the
 // footers to wait for it; a shorter page is reread at each keystroke.
-const footerLong = 64 << 10
+const footerLong = 8 << 10
 
 // settledFooter is footerData, except that while a long page is being
 // typed in, footers keep what they last read until the typing pauses.

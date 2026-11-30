@@ -937,6 +937,52 @@ func (a *App) imageResourceFor(d *document, url string) editor.ImageResource {
 	return d.imageResourceFrom(res.full, url, a.asyncPost())
 }
 
+func (a *App) probeImageResourceFor(d *document, url string) editor.ImageResource {
+	if d == nil || d.closed.Load() {
+		return editor.ImageResource{}
+	}
+	if isRemoteImageURL(url) {
+		if cachePath := a.remoteImageCachePath(url); cachePath != "" {
+			if info, err := os.Stat(cachePath); err == nil && info.Mode().IsRegular() {
+				out := d.probeImageFrom(cachePath, url)
+				out.Local = false
+				return out
+			}
+		}
+		a.remoteImages.mu.Lock()
+		failed := a.remoteImages.failed[url]
+		loading := a.remoteImages.loading[url]
+		a.remoteImages.mu.Unlock()
+		if failed || a.asyncPost() == nil {
+			return editor.ImageResource{Problem: editor.ImageRemote}
+		}
+		if loading {
+			return editor.ImageResource{Loading: true}
+		}
+		return editor.ImageResource{Deferred: true}
+	}
+	key := imageKey{doc: d, url: url}
+	res, ok := a.imgResolved[key]
+	if !ok {
+		full, err := d.displayImage(url)
+		res = resolvedImage{full: full, err: err}
+		if a.documentContext > 0 || a.isResidentDocument(d) {
+			if a.imgResolved == nil {
+				a.imgResolved = map[imageKey]resolvedImage{}
+			}
+			a.imgResolved[key] = res
+		}
+	}
+	if res.err != nil {
+		problem := editor.ImageInvalid
+		if strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") {
+			problem = editor.ImageRemote
+		}
+		return editor.ImageResource{Problem: problem}
+	}
+	return d.probeImageFrom(res.full, url)
+}
+
 // invalidateResolvedImages drops the cached picture resolutions, as after a
 // file or folder of the space changed.
 func (a *App) invalidateResolvedImages() {

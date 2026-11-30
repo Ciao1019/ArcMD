@@ -409,7 +409,7 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font ui.Font, s
 		for _, r := range b.Runs {
 			n := document.Len(r.Text)
 			if r.IsImage() && n > 0 {
-				res := e.imageResource(r.Image.URL, Options{LoadImage: e.loadImage})
+				res := e.probeImageResource(r.Image.URL, Options{LoadImage: e.loadImage, ProbeImage: e.probeImage})
 				w, h, descent, chip := e.inlineImageMetrics(r.Image, res, font, shape.Width)
 				l.objects = append(l.objects, inlineObject{
 					start:      runOff,

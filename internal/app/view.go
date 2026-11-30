@@ -80,6 +80,10 @@ func (a *App) View(c *ui.Context) {
 	a.syncTree()
 	a.syncWatches()
 	post := a.asyncPost()
+	visibleDocs := make(map[*document]bool, 4)
+	for _, vd := range a.visibleDocuments() {
+		visibleDocs[vd] = true
+	}
 	for _, d := range a.residentDocuments() {
 		a.withDocument(d, func() {
 			if a.autosaveEnabled() {
@@ -91,7 +95,9 @@ func (a *App) View(c *ui.Context) {
 			a.followTitle()
 			a.syncExcerpts(a.doc)
 		})
-		if a.win != nil {
+		if !visibleDocs[d] {
+			d.evictBackgroundImages()
+		} else if a.win != nil {
 			d.releaseShownImagePixels(c.Now())
 		}
 		if d.justSaved {

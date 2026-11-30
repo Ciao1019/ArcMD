@@ -29,6 +29,16 @@ const cropMin = 8
 
 // openCropper opens the dialog for picture id at url, framing all of it.
 func (e *Editor) openCropper(id, url string, b *ui.Bitmap) {
+	if e.loadRawImage != nil {
+		if res, ok := e.images[url]; ok && res.Local && len(res.Frames) == 0 {
+			bw, bh := b.Size()
+			if (res.Width > bw || res.Height > bh) && res.Width > 0 && res.Height > 0 {
+				if raw := e.loadRawImage(url); raw != nil {
+					b = ui.NewBitmap(raw)
+				}
+			}
+		}
+	}
 	w, h := b.Size()
 	e.cropper = imageCropper{open: true, id: id, url: url, bitmap: b, x1: float32(w), y1: float32(h)}
 }
@@ -66,6 +76,7 @@ func (k *imageCropper) resize(corner int, dx, dy float32) {
 func (e *Editor) cropView(c *ui.Context) {
 	k := &e.cropper
 	if !k.open || k.bitmap == nil {
+		k.bitmap = nil
 		return
 	}
 	t := c.Theme()

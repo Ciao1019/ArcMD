@@ -285,6 +285,7 @@ func (a *App) syncSourcePreview(c *ui.Context, d *document) {
 		ed.SetReadOnly(true)
 		d.sourcePreviewEd = ed
 		d.sourcePreviewText = d.preview
+		d.sourcePreviewMap = editor.BuildMarkdownSourceMap(d.preview)
 		d.sourcePreviewDirty = false
 		d.sourcePreviewAt = time.Time{}
 		updated = true
@@ -303,6 +304,7 @@ func (a *App) syncSourcePreview(c *ui.Context, d *document) {
 			d.sourcePreviewEd.SetReadOnly(true)
 			d.sourcePreviewEd.Scroll = prevScroll
 			d.sourcePreviewText = d.preview
+			d.sourcePreviewMap = editor.BuildMarkdownSourceMap(d.preview)
 			d.sourcePreviewDirty = false
 			d.sourcePreviewAt = time.Time{}
 			updated = true
@@ -317,11 +319,16 @@ func (a *App) syncSourcePreview(c *ui.Context, d *document) {
 			d.sourcePreviewLine = curLine
 			if d.sourceCaret <= 0 || curLine <= 1 {
 				d.sourcePreviewEd.Scroll.Y = 0
-			} else if id, first := markdownBlockAtRuneOffsetWithFirst(d.sourcePreviewEd.Doc, d.sourcePreviewText, d.sourceCaret); id != "" {
-				if first && d.sourcePreviewEd.Doc.Frontmatter != "" {
-					d.sourcePreviewEd.Scroll.Y = 0
-				} else {
-					d.sourcePreviewEd.ScrollToBlock(id)
+			} else {
+				if d.sourcePreviewMap == nil {
+					d.sourcePreviewMap = editor.BuildMarkdownSourceMap(d.sourcePreviewText)
+				}
+				if id, first := d.sourcePreviewMap.BlockAtRuneOffset(d.sourcePreviewEd.Doc, d.sourceCaret); id != "" {
+					if first && d.sourcePreviewEd.Doc.Frontmatter != "" {
+						d.sourcePreviewEd.Scroll.Y = 0
+					} else {
+						d.sourcePreviewEd.ScrollToBlock(id)
+					}
 				}
 			}
 		}
@@ -659,7 +666,26 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 		winH = 800
 	}
 
-	ui.Row(c.Key("source-body")).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+	body := ui.Row(c.Key("source-body")).Grow(1).MinHeight(0).AlignItems(ui.Stretch)
+	justCentered := false
+	if !d.previewCaretPending && d.previewScrollCenterPending {
+		d.previewScrollCenterPending = false
+		if d.sourceCaret == d.previewCaret && d.previewScroll.MaxY > 0 && d.sourceLines.Count() > 0 {
+			viewH := body.LayoutBounds().H - padTop - padBottom
+			if viewH <= 0 {
+				viewH = max(float32(200), winH-120)
+			}
+			lineIdx := max(0, min(curLine-1, d.sourceLines.Count()-1))
+			lineTop := d.sourceLines.Top(lineIdx)
+			lineH := d.sourceLines.Top(lineIdx+1) - lineTop
+			if lineH <= viewH*0.65 {
+				d.previewScroll.Y = min(d.previewScroll.MaxY, max(float32(0), lineTop-viewH*0.30))
+				justCentered = true
+				c.After(0)
+			}
+		}
+	}
+	body.Children(func() {
 		// Synchronized line-number gutter painted directly from d.sourceLines & d.previewScroll.
 		gutter := ui.Box(c.Key("source-gutter")).Width(gutterW).Shrink(0).
 			BorderWidth(0, 1, 0, 0).BorderColor(t.Border.Alpha(0.45)).Clip()
@@ -783,7 +809,7 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 		if d.previewCaretPending {
 			d.previewCaretPending = false
 			ta.SetTextSelection(d.previewCaret, d.previewCaret)
-		} else if d.previewEnteredY < 0 {
+		} else if !justCentered && d.previewEnteredY < 0 {
 			d.previewEnteredY = d.previewScroll.Y
 		}
 		if d.sourceFocusPending && !d.sourceFind.open {

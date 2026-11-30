@@ -280,3 +280,38 @@ func TestCacheStreamsLargeTextAndRejectsTrailingBytes(t *testing.T) {
 		t.Fatal("expected LoadCache to reject trailing bytes")
 	}
 }
+
+func TestSearchUTF8ZeroCopyAndLiveOverlay(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "A.md", "第一行标题\n第二行包含 Windows Direct3D 11 纹理与 [[B]] 链接 #Perf/GPU\n第三行结尾")
+	write(t, dir, "B.md", "普通笔记内容")
+	roots := []Root{{Space: "s", Path: dir}}
+	base := Refresh(nil, roots, func(_, s string) (Extracted, error) { return Extracted{Text: s}, nil })
+
+	hits := base.SearchMulti("direct3d 纹理", nil, 5)
+	if len(hits) != 1 || hits[0].Path != "A.md" {
+		t.Fatalf("SearchMulti hits = %+v", hits)
+	}
+	gotMatch := hits[0].Snippet[hits[0].Match[0]:hits[0].Match[1]]
+	if !strings.EqualFold(gotMatch, "Direct3D") && gotMatch != "纹理" {
+		t.Fatalf("unexpected snippet match %q in %q", gotMatch, hits[0].Snippet)
+	}
+
+	over := base.WithLive([]Live{
+		{Space: "s", Path: "B.md", Text: "未保存修改包含 Direct3D 纹理"},
+		{Space: "s", Path: "NewUnsaved.md", Text: "新建未落盘 Direct3D 纹理"},
+	})
+	if over.Len() != 3 {
+		t.Fatalf("expected overlay Len() == 3, got %d", over.Len())
+	}
+	if txt, ok := over.TextOf("s", "B.md"); !ok || !strings.Contains(txt, "未保存修改") {
+		t.Fatalf("expected overlay TextOf B.md, got %q (%v)", txt, ok)
+	}
+	if txt, _ := base.TextOf("s", "B.md"); txt != "普通笔记内容" {
+		t.Fatalf("base index mutated by WithLive: %q", txt)
+	}
+	liveHits := over.SearchMulti("direct3d 纹理", nil, 10)
+	if len(liveHits) != 3 {
+		t.Fatalf("expected 3 hits across base + modified + unsaved live docs, got %+v", liveHits)
+	}
+}

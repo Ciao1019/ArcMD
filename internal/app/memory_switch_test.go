@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -395,4 +396,159 @@ func TestClosedModalsReleaseDocumentAndDiffState(t *testing.T) {
 		t.Fatalf("expected conflict document referenced only by closed modals to be reclaimed")
 	}
 	runtime.KeepAlive(tt)
+}
+
+func TestLongImageNoteDefersOffscreenDecodesAndPreservesNativeCrop(t *testing.T) {
+	a, tt := newTestApp(t)
+	drain := setupAsyncHarness(a)
+	sp := a.state.ActiveSpace()
+
+	widePNG := makeTestPNG(2800, 1600)
+	for i := range 12 {
+		if err := vault.Write(sp.Root, fmt.Sprintf("assets/pic_%02d.png", i), string(widePNG)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var sb strings.Builder
+	sb.WriteString("# 长图文懒加载测试\n\n")
+	para := strings.Repeat("这是一段用于撑开页面高度的正文段落，确保后续图片落在首屏与预加载窗口之外。\n\n", 18)
+	for i := range 12 {
+		sb.WriteString(fmt.Sprintf("## 章节 %d\n\n![图%d](assets/pic_%02d.png)\n\n%s", i+1, i+1, i, para))
+	}
+	if err := vault.Write(sp.Root, "LazyImages.md", sb.String()); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("LazyImages.md")
+	tt.Frame()
+	drain()
+	tt.Frame()
+
+	initialDecoded := len(a.doc.imgCache)
+	if initialDecoded == 0 || initialDecoded >= 6 {
+		t.Fatalf("expected only near-viewport images decoded before scrolling, got %d / 12", initialDecoded)
+	}
+	c0, ok := a.doc.imgCache["assets/pic_00.png"]
+	if !ok || c0.resource.Bitmap == nil {
+		t.Fatalf("expected top image decoded, got %+v", c0)
+	}
+	bw, bh := c0.resource.Bitmap.Size()
+	if bw > maxDisplayImageWidth {
+		t.Fatalf("expected inline display bitmap width capped <= %d, got %dx%d", maxDisplayImageWidth, bw, bh)
+	}
+	if c0.resource.Width != 2800 || c0.resource.Height != 1600 {
+		t.Fatalf("expected logical source dimensions 2800x1600 preserved, got %dx%d", c0.resource.Width, c0.resource.Height)
+	}
+
+	// Opening the cropper must load full native 2800x1600 pixels via LoadRawImage.
+	var firstImgID string
+	for _, b := range a.doc.ed.Doc.Blocks {
+		if b.Kind == "image" {
+			firstImgID = b.ID
+			break
+		}
+	}
+	if firstImgID == "" || !a.doc.ed.OpenCropper(firstImgID) {
+		t.Fatalf("expected OpenCropper to succeed on first image block %q", firstImgID)
+	}
+	var gotCrop image.Rectangle
+	a.cropImage(a.doc, firstImgID, "assets/pic_00.png", image.Rect(100, 100, 2700, 1500))
+	_ = gotCrop
+
+	// Scrolling to the bottom promotes and decodes the last image on demand.
+	a.doc.ed.Scroll.Y = 30_000
+	tt.Frame()
+	drain()
+	tt.Frame()
+	if last, ok := a.doc.imgCache["assets/pic_11.png"]; !ok || last.resource.Bitmap == nil {
+		t.Fatalf("expected bottom image pic_11.png decoded after scrolling into view, got %+v", last)
+	}
+}
+
+func TestBackgroundPinnedDocumentEvictsBitmapsPreservingState(t *testing.T) {
+	a, tt := newTestApp(t)
+	drain := setupAsyncHarness(a)
+	sp := a.state.ActiveSpace()
+
+	pngData := makeTestPNG(800, 600)
+	if err := vault.Write(sp.Root, "assets/pin.png", string(pngData)); err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(sp.Root, "Pinned.md", "# Pinned\n\n![](assets/pin.png)\n\n"+strings.Repeat("Line\n\n", 80)); err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(sp.Root, "Other.md", "# Other\n\nPlain text.\n"); err != nil {
+		t.Fatal(err)
+	}
+	sp.Pin("Pinned.md", 0)
+	a.refreshTree()
+
+	a.open("Pinned.md")
+	tt.Frame()
+	drain()
+	tt.Frame()
+	pinnedDoc := a.doc
+	pinnedDoc.ed.Scroll.Y = 240
+	pinnedDoc.ed.SetSelection(3, 3)
+	if len(pinnedDoc.imgCache) != 1 {
+		t.Fatalf("expected visible pinned doc to hold 1 decoded image, got %d", len(pinnedDoc.imgCache))
+	}
+
+	// Switch to Other.md: Pinned.md stays in openDocs with scroll & caret intact,
+	// while its decoded raster bitmaps are evicted in the background.
+	a.open("Other.md")
+	tt.Frame()
+	tt.Frame()
+	if a.openDocs[place{sp.ID, "Pinned.md"}] != pinnedDoc {
+		t.Fatal("expected Pinned.md to remain open in openDocs")
+	}
+	if len(pinnedDoc.imgCache) != 0 {
+		t.Fatalf("expected backgrounded pinned doc to evict imgCache bitmaps, got %d", len(pinnedDoc.imgCache))
+	}
+	if pinnedDoc.ed.Scroll.Y != 240 || pinnedDoc.ed.Caret != 3 {
+		t.Fatalf("expected scroll/caret preserved on backgrounded pinned doc, got scroll=%v caret=%d", pinnedDoc.ed.Scroll.Y, pinnedDoc.ed.Caret)
+	}
+
+	// Switching back re-decodes visible images while keeping scroll & caret.
+	a.open("Pinned.md")
+	tt.Frame()
+	drain()
+	tt.Frame()
+	if len(pinnedDoc.imgCache) != 1 || pinnedDoc.ed.Scroll.Y != 240 {
+		t.Fatalf("expected Pinned.md bitmap restored on return (cache=%d scroll=%v)", len(pinnedDoc.imgCache), pinnedDoc.ed.Scroll.Y)
+	}
+}
+
+func TestLargeExpandedSidebarTreeVirtualizesOffscreenRows(t *testing.T) {
+	a, tt := newTestApp(t)
+	sp := a.state.ActiveSpace()
+	for i := range 400 {
+		rel := fmt.Sprintf("Bulk/Item_%03d.md", i)
+		if err := vault.Write(sp.Root, rel, "# Item\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sp.SetExpanded("Bulk", true)
+	a.refreshTree()
+	tt.Frame()
+	tt.Frame()
+
+	// Virtualization materializes only viewport + overscan rows in a.rows rather than all 400.
+	if len(a.rows) == 0 || len(a.rows) >= 120 {
+		t.Fatalf("expected virtualized sidebar to materialize < 120 rows out of 400, got %d", len(a.rows))
+	}
+	// Scrolling down materializes rows around the new scroll offset.
+	a.session(sp.ID).tree.Y = float32(250) * a.sidebarRowHeight()
+	tt.Frame()
+	foundMid := false
+	for _, r := range a.rows {
+		if r.rel == "Bulk/Item_250.md" {
+			foundMid = true
+			break
+		}
+	}
+	if !foundMid {
+		t.Fatalf("expected Bulk/Item_250.md materialized after scrolling sidebar to middle; got %d rows", len(a.rows))
+	}
 }

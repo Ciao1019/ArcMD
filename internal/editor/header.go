@@ -69,14 +69,12 @@ func (e *Editor) layoutHeader(o Options) float32 {
 	if cover := e.Doc.Cover; cover != "" {
 		h.coverRect = ui.Rect{X: 0, Y: 0, W: o.Width, H: coverHeight}
 		if !strings.HasPrefix(cover, "gradient:") {
-			bitmap := e.imageResource(cover, o).Bitmap
-			h.coverImage = bitmap
-			if bitmap != nil {
-				// As much of the picture as its proportions ask for, within
-				// bounds: a wide one whole, a tall one a band of it.
-				if iw, ih := bitmap.Size(); iw > 0 && ih > 0 {
-					h.coverRect.H = min(max(o.Width*float32(ih)/float32(iw), coverHeight), coverMax)
-				}
+			res := e.layoutImageResource(cover, 0, o)
+			h.coverImage = res.Bitmap
+			// As much of the picture as its proportions ask for, within
+			// bounds: a wide one whole, a tall one a band of it.
+			if iw, ih := res.IntrinsicSize(); iw > 0 && ih > 0 {
+				h.coverRect.H = min(max(o.Width*ih/iw, coverHeight), coverMax)
 			}
 		}
 		y = h.coverRect.H + 40

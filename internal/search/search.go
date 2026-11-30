@@ -32,6 +32,12 @@ type Root struct {
 // model and the Markdown importer live above this package.
 type Extract func(name, content string) (Extracted, error)
 
+// ExtractFile optionally extracts searchable text directly from an on-disk file
+// path (such as streaming ZIP-backed EPUB/MDZ archives or PDF files without
+// reading the entire binary into a Go string first). Returning handled=false
+// falls back to reading content via vault.Read and calling Extract.
+type ExtractFile func(name, fullPath string, size int64) (ex Extracted, handled bool, err error)
+
 // Extracted is what the index keeps of a document: its plain text and its
 // page icon, an emoji or "".
 type Extracted struct {
@@ -53,7 +59,9 @@ type entry struct {
 // Index is a snapshot of the documents' text. The zero value is empty.
 type Index struct {
 	entries map[key]*entry
-	order   []key // spaces in the order given, then by path
+	order   []key          // spaces in the order given, then by path
+	overlay map[key]string // optional live text overrides sharing immutable entries
+	extra   []key          // live keys not present in entries
 }
 
 // Refresh reads the roots' documents into a new Index, reusing what prev
@@ -70,7 +78,21 @@ func Refresh(prev *Index, roots []Root, extract Extract) *Index {
 // resulting snapshot differs from prev (new/modified entries or changed order),
 // allowing callers to skip unnecessary disk cache writes when nothing changed.
 func RefreshChanged(prev *Index, roots []Root, extract Extract) (*Index, bool) {
-	next := &Index{entries: map[key]*entry{}}
+	return RefreshChangedWithFile(prev, roots, extract, nil)
+}
+
+// RefreshChangedWithFile behaves like RefreshChanged, consulting extractFile
+// first when non-nil so binary formats (PDF, EPUB, MDZ) and large files can be
+// indexed directly from disk without allocating intermediate whole-file strings.
+func RefreshChangedWithFile(prev *Index, roots []Root, extract Extract, extractFile ExtractFile) (*Index, bool) {
+	prevCap := 0
+	if prev != nil {
+		prevCap = len(prev.entries)
+	}
+	next := &Index{
+		entries: make(map[key]*entry, prevCap),
+		order:   make([]key, 0, prevCap),
+	}
 	changed := false
 	for _, r := range roots {
 		var docs []vault.DocStat
@@ -107,16 +129,29 @@ func RefreshChanged(prev *Index, roots []Root, extract Extract) (*Index, bool) {
 					continue
 				}
 			}
-			// Huge PDFs, EPUBs, and HTML files remain discoverable by title without
-			// loading tens of megabytes into memory during background indexing.
+			// Huge files remain discoverable by title without loading tens of
+			// megabytes into memory during background indexing.
 			if (vault.IsPDF(d.Path) && d.Size > 32<<20) ||
 				(vault.IsEPUB(d.Path) && d.Size > 32<<20) ||
 				(vault.IsMDZ(d.Path) && d.Size > 32<<20) ||
-				(vault.IsHTML(d.Path) && d.Size > 16<<20) {
+				(vault.IsHTML(d.Path) && d.Size > 16<<20) ||
+				d.Size > 32<<20 {
 				changed = true
 				next.entries[k] = &entry{file: fullFile, size: d.Size, mod: d.Modified, space: r.Space, path: d.Path}
 				next.order = append(next.order, k)
 				continue
+			}
+			if extractFile != nil {
+				ex, handled, fErr := extractFile(d.Path, fullFile, d.Size)
+				if handled {
+					if fErr != nil {
+						continue
+					}
+					changed = true
+					next.entries[k] = &entry{file: fullFile, text: ex.Text, icon: ex.Icon, size: d.Size, mod: d.Modified, space: r.Space, path: d.Path}
+					next.order = append(next.order, k)
+					continue
+				}
 			}
 			content, err := vault.Read(root, rel)
 			if err != nil {
@@ -142,7 +177,7 @@ func (ix *Index) Len() int {
 	if ix == nil {
 		return 0
 	}
-	return len(ix.entries)
+	return len(ix.entries) + len(ix.extra)
 }
 
 // Hit is a document whose text holds the query.
@@ -194,29 +229,14 @@ func (ix *Index) Search(query string, live *Live, limit int) []Hit {
 		return nil
 	}
 	var hits []Hit
-	seenLive := false
-	look := func(space, path, text string) {
+	ix.each(live, func(space, path, text string) {
 		count, first := find(text, q)
 		if count == 0 {
 			return
 		}
 		snippet, match := snip(text, first, len(q))
 		hits = append(hits, Hit{Space: space, Path: path, Count: count, Snippet: snippet, Match: match, Term: trimmed})
-	}
-	if ix != nil {
-		for _, k := range ix.order {
-			e := ix.entries[k]
-			if live != nil && live.Space == e.space && live.Path == e.path {
-				seenLive = true
-				look(e.space, e.path, live.Text)
-				continue
-			}
-			look(e.space, e.path, e.text)
-		}
-	}
-	if live != nil && !seenLive {
-		look(live.Space, live.Path, live.Text)
-	}
+	})
 	slices.SortStableFunc(hits, func(a, b Hit) int { return b.Count - a.Count })
 	return hits[:min(len(hits), limit)]
 }
@@ -250,9 +270,9 @@ func (ix *Index) SearchMulti(query string, live *Live, limit int) []Hit {
 		score int
 	}
 	var results []ranked
+	firstHits := make([]int, len(runes))
 	ix.each(live, func(space, path, text string) {
 		totalCount := 0
-		firstHits := make([]int, len(runes))
 		for i, q := range runes {
 			c, first := find(text, q)
 			if c == 0 {
@@ -341,28 +361,63 @@ func findRunesFirst(hay, needle []rune) int {
 	return -1
 }
 
+func lowerRune(r rune) rune {
+	if r < utf8.RuneSelf {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}
+	return unicode.ToLower(r)
+}
+
+func decodeRuneAt(s string, pos int) (rune, int) {
+	b := s[pos]
+	if b < utf8.RuneSelf {
+		return rune(b), 1
+	}
+	return utf8.DecodeRuneInString(s[pos:])
+}
+
 // find counts the non-overlapping matches of q (lowered) in text and
-// returns the rune index of the first.
+// returns the rune index of the first without allocating a []rune copy of text.
 func find(text string, q []rune) (count, first int) {
-	runes := []rune(text)
 	first = -1
-	for i := 0; i+len(q) <= len(runes); {
-		ok := true
-		for j, r := range q {
-			if unicode.ToLower(runes[i+j]) != r {
-				ok = false
-				break
+	qLen := len(q)
+	if qLen == 0 || len(text) < qLen {
+		return 0, -1
+	}
+	q0 := q[0]
+	bytePos := 0
+	runeIdx := 0
+	for bytePos < len(text) {
+		r, w := decodeRuneAt(text, bytePos)
+		if lowerRune(r) == q0 {
+			curByte := bytePos + w
+			ok := true
+			for j := 1; j < qLen; j++ {
+				if curByte >= len(text) {
+					return count, first
+				}
+				rj, wj := decodeRuneAt(text, curByte)
+				if lowerRune(rj) != q[j] {
+					ok = false
+					break
+				}
+				curByte += wj
+			}
+			if ok {
+				if first < 0 {
+					first = runeIdx
+				}
+				count++
+				bytePos = curByte
+				runeIdx += qLen
+				continue
 			}
 		}
-		if ok {
-			if first < 0 {
-				first = i
-			}
-			count++
-			i += len(q)
-			continue
-		}
-		i++
+		bytePos += w
+		runeIdx++
 	}
 	return count, first
 }
@@ -377,23 +432,58 @@ const (
 // line, whitespace runs as one space, and returns it with the match's byte
 // range in it.
 func snip(text string, at, n int) (string, [2]int) {
-	runes := []rune(text)
-	start := max(0, at-before)
+	wantStart := max(0, at-before)
+	prevPos := max(0, wantStart-1)
+	wantEnd := at + n + after
+
+	var prevRune rune
+	hasPrev := wantStart > 0
+	window := make([]rune, 0, before+n+after+4)
+
+	bytePos := 0
+	runeIdx := 0
+	moreAfter := false
+	for bytePos < len(text) {
+		r, w := decodeRuneAt(text, bytePos)
+		if hasPrev && runeIdx == prevPos {
+			prevRune = r
+		}
+		if runeIdx >= wantStart {
+			if runeIdx >= wantEnd {
+				moreAfter = true
+				break
+			}
+			window = append(window, r)
+		}
+		bytePos += w
+		runeIdx++
+	}
+
+	localAt := min(at-wantStart, len(window))
+	localEnd := min(localAt+n, len(window))
+	localStart := 0
 	// Start at the line the match is on when it begins close by.
-	for i := at - 1; i >= start; i-- {
-		if runes[i] == '\n' {
-			start = i + 1
+	for i := localAt - 1; i >= 0; i-- {
+		if window[i] == '\n' {
+			localStart = i + 1
 			break
 		}
 	}
-	end := min(len(runes), at+n+after)
-	head := strings.TrimLeft(collapse(runes[start:at]), " ")
-	if start > 0 && runes[start-1] != '\n' {
-		head = "…" + head // cut inside a block, not at its start
+	head := strings.TrimLeft(collapse(window[localStart:localAt]), " ")
+	if wantStart+localStart > 0 {
+		var beforeStart rune
+		if localStart > 0 {
+			beforeStart = window[localStart-1]
+		} else {
+			beforeStart = prevRune
+		}
+		if beforeStart != '\n' {
+			head = "…" + head // cut inside a block, not at its start
+		}
 	}
-	match := collapse(runes[at : at+n])
-	tail := strings.TrimRight(collapse(runes[at+n:end]), " ")
-	if end < len(runes) {
+	match := collapse(window[localAt:localEnd])
+	tail := strings.TrimRight(collapse(window[localEnd:]), " ")
+	if moreAfter {
 		tail += "…"
 	}
 	return head + match + tail, [2]int{len(head), len(head) + len(match)}
@@ -429,7 +519,19 @@ func (ix *Index) each(live *Live, fn func(space, path, text string)) {
 				fn(e.space, e.path, live.Text)
 				continue
 			}
+			if over, ok := ix.overlay[k]; ok {
+				fn(e.space, e.path, over)
+				continue
+			}
 			fn(e.space, e.path, e.text)
+		}
+		for _, k := range ix.extra {
+			if live != nil && live.Space == k.space && live.Path == k.path {
+				seenLive = true
+				fn(k.space, k.path, live.Text)
+				continue
+			}
+			fn(k.space, k.path, ix.overlay[k])
 		}
 	}
 	if live != nil && !seenLive {
@@ -454,7 +556,11 @@ func (ix *Index) TextOf(space, path string) (string, bool) {
 	if ix == nil {
 		return "", false
 	}
-	if e, ok := ix.entries[key{space, path}]; ok {
+	k := key{space, path}
+	if over, ok := ix.overlay[k]; ok {
+		return over, true
+	}
+	if e, ok := ix.entries[k]; ok {
 		return e.text, true
 	}
 	return "", false
@@ -557,29 +663,34 @@ func (ix *Index) Tags(live *Live) []TagCount {
 	return out
 }
 
-// WithLive overlays several open documents without changing the indexed
-// snapshot. Search, tags and backlinks all see the same unsaved text.
+// WithLive overlays several open documents without changing or copying the
+// underlying indexed snapshot. Search, tags and backlinks all see the same
+// unsaved text in O(len(live)) memory rather than cloning the workspace map.
 func (ix *Index) WithLive(live []Live) *Index {
 	if len(live) == 0 {
 		return ix
 	}
-	next := &Index{entries: map[key]*entry{}}
+	next := &Index{
+		overlay: make(map[key]string, len(live)),
+	}
 	if ix != nil {
-		for k, e := range ix.entries {
-			next.entries[k] = e
+		next.entries = ix.entries
+		next.order = ix.order
+		for k, v := range ix.overlay {
+			next.overlay[k] = v
 		}
-		next.order = slices.Clone(ix.order)
+		if len(ix.extra) > 0 {
+			next.extra = slices.Clone(ix.extra)
+		}
 	}
 	for _, d := range live {
 		k := key{d.Space, d.Path}
-		e := entry{space: d.Space, path: d.Path}
-		if old := next.entries[k]; old != nil {
-			e = *old
-		} else {
-			next.order = append(next.order, k)
+		_, inBase := next.entries[k]
+		_, inOver := next.overlay[k]
+		if !inBase && !inOver {
+			next.extra = append(next.extra, k)
 		}
-		e.text = d.Text
-		next.entries[k] = &e
+		next.overlay[k] = d.Text
 	}
 	return next
 }

@@ -24,7 +24,138 @@ const (
 	rowIndent = 16
 	rowGap    = 1
 	rowInset  = 8 // the rows' margin from the sidebar's edges
+
+	sidebarVirtualThreshold = 160
+	sidebarVirtualOverscan  = 480
 )
+
+type sidebarVirtual struct {
+	winTop     float32
+	winBottom  float32
+	curY       float32
+	inColumn   bool
+	skipH      float32
+	skipCount  int
+	spacerSeq  int
+	sectionKey string
+}
+
+func (v *sidebarVirtual) beginSection(key string) {
+	if v == nil {
+		return
+	}
+	v.sectionKey = key
+	v.inColumn = false
+	v.skipH = 0
+	v.skipCount = 0
+	v.spacerSeq = 0
+}
+
+func (v *sidebarVirtual) flush(c *ui.Context) {
+	if v == nil || v.skipCount == 0 {
+		return
+	}
+	h := v.skipH + float32(v.skipCount-1)*rowGap
+	ui.Box(c.Key(fmt.Sprintf("%s-spacer-%d", v.sectionKey, v.spacerSeq))).Height(h)
+	v.spacerSeq++
+	v.skipH = 0
+	v.skipCount = 0
+	v.inColumn = true
+}
+
+func (v *sidebarVirtual) step(c *ui.Context, h float32, mustKeep bool) bool {
+	if v == nil {
+		return true
+	}
+	if v.inColumn || v.skipCount > 0 {
+		v.curY += rowGap
+	}
+	y0 := v.curY
+	v.curY += h
+	if mustKeep || (y0+h >= v.winTop && y0 <= v.winBottom) {
+		v.flush(c)
+		v.inColumn = true
+		return true
+	}
+	v.skipH += h
+	v.skipCount++
+	return false
+}
+
+func (v *sidebarVirtual) noteZeroHeightEmit(c *ui.Context) {
+	if v == nil {
+		return
+	}
+	// Do not flush into the column or add rowGap: a zero-sized absolute drag
+	// source takes no flow space in the column.
+	_ = c
+}
+
+func (a *App) countVisibleSidebarRows(sp *space.Space, pins, nodes []*vault.Node, limit int) int {
+	count := 0
+	var walk func(items []*vault.Node, rootPins bool)
+	walk = func(items []*vault.Node, rootPins bool) {
+		for _, n := range items {
+			if count > limit {
+				return
+			}
+			if rootPins {
+				if sp.PinsCollapsed && !a.holdsOpen(sp, n.Path) {
+					continue
+				}
+			} else if a.hidden(sp, n) {
+				continue
+			}
+			count++
+			if n.Dir {
+				if sp.IsExpanded(n.Path) {
+					if len(n.Children) == 0 {
+						count++
+					} else {
+						walk(n.Children, false)
+					}
+				} else if a.holdsOpen(sp, n.Path) && (a.doc != nil && a.doc.rel != n.Path) {
+					count++
+				}
+			} else if vault.IsDatabase(n.Path) {
+				if mdir := a.managedFolderFor(sp, n); mdir != nil && !sp.IsPinned(mdir.Path) && sp.IsExpanded(mdir.Path) {
+					count += 1 + len(mdir.Children)
+				}
+			}
+		}
+	}
+	walk(pins, true)
+	if count <= limit {
+		walk(nodes, false)
+	}
+	return count
+}
+
+func (a *App) isDraggedSidebarSource(sp *space.Space, rel string, live bool) bool {
+	if a.carried != nil && *a.carried == (dragged{sp.ID, rel}) {
+		return true
+	}
+	if a.carrying != nil && *a.carrying == (dragged{sp.ID, rel}) {
+		return true
+	}
+	return live && a.dragGrab.active && a.dragGrab.space == sp.ID && a.dragGrab.rel == rel
+}
+
+func (a *App) mustKeepSidebarRow(sp *space.Space, n *vault.Node, live bool) bool {
+	if vault.IsDatabase(n.Path) {
+		return true
+	}
+	if a.isDraggedSidebarSource(sp, n.Path, live) {
+		return true
+	}
+	if live && a.dragSettle.active && a.dragSettle.space == sp.ID && a.dragSettle.rel == n.Path {
+		return true
+	}
+	if live && a.renameSpace == sp.ID && a.renaming == n.Path {
+		return true
+	}
+	return false
+}
 
 func (a *App) sidebarDensity() string {
 	if a.prefs == nil {
@@ -238,14 +369,36 @@ func (a *App) spaceColumn(c *ui.Context, sp *space.Space, live, header, favShown
 					}
 				}
 			}
+			var virt *sidebarVirtual
+			if a.countVisibleSidebarRows(sp, pins, nodes, sidebarVirtualThreshold) > sidebarVirtualThreshold {
+				scrollY := a.session(sp.ID).tree.Y
+				viewH := tree.LayoutBounds().H
+				if viewH <= 0 {
+					_, viewH = c.Size()
+				}
+				if viewH <= 0 {
+					viewH = 900
+				}
+				virt = &sidebarVirtual{
+					winTop:    scrollY - sidebarVirtualOverscan,
+					winBottom: scrollY + viewH + sidebarVirtualOverscan,
+				}
+			}
+			rh := a.sidebarRowHeight()
 			tree.Children(func() {
 				if err != nil {
 					ui.Text(c, i18n.T("读取文件夹失败。")+err.Error()).TextColor(t.Danger).FontSize(12).Padding(4, 10)
+					if virt != nil {
+						virt.curY += 28
+					}
 				}
 				// Cra's sections: 3 DIPs on top, the pinned rows (with the
 				// placeholder taking a drag while there are none), the line,
 				// then the rest. The section a drop pins or unpins into lights up.
 				ui.Box(c).Height(3)
+				if virt != nil {
+					virt.curY += 3
+				}
 				// The sections, the line and the rows all move as Cra's list
 				// moves its views: rows coming fade in, rows going fade out
 				// where they were, the rest slide, over 0.22 s.
@@ -257,6 +410,7 @@ func (a *App) spaceColumn(c *ui.Context, sp *space.Space, live, header, favShown
 					a.tourMark("pinned", pinned)
 				}
 				pinned.Children(func() {
+					virt.beginSection("pinned")
 					slotHere := live && a.slot.active && a.slot.parent == pinRoot
 					for i, n := range pins {
 						// Folded, the section keeps only the pin holding the
@@ -265,38 +419,58 @@ func (a *App) spaceColumn(c *ui.Context, sp *space.Space, live, header, favShown
 							continue
 						}
 						if slotHere && !a.slot.emitted && a.slot.index <= i {
+							virt.step(c, rh, true)
 							a.dragSlot(c, 0, pinRoot, a.slot.index, a.slot.self)
 							a.slot.emitted = true
 						}
-						a.nodeRow(c, sp, n, 0, pinRoot, i, live, prev)
+						if a.isDraggedSidebarSource(sp, n.Path, live) {
+							virt.noteZeroHeightEmit(c)
+							a.nodeRowWith(c, sp, n, 0, pinRoot, i, live, prev, virt != nil)
+						} else if virt.step(c, rh, a.mustKeepSidebarRow(sp, n, live)) {
+							a.nodeRowWith(c, sp, n, 0, pinRoot, i, live, prev, virt != nil)
+						}
 						if n.Dir {
-							a.folderContent(c, sp, n, 1, live, prev)
+							a.folderContent(c, sp, n, 1, live, prev, virt)
 						} else if vault.IsDatabase(n.Path) {
 							a.databaseViewTree(c, sp, n, 1, live)
 							if mdir := a.managedFolderFor(sp, n); mdir != nil && !sp.IsPinned(mdir.Path) {
-								a.databaseManagedFolderContent(c, sp, mdir, 1, live, prev)
+								a.databaseManagedFolderContent(c, sp, mdir, 1, live, prev, virt)
 							}
 						}
 					}
 					if slotHere && !a.slot.emitted {
+						virt.step(c, rh, true)
 						a.dragSlot(c, 0, pinRoot, a.slot.index, a.slot.self)
 						a.slot.emitted = true
 					}
 					if live && a.listDragging && restingPins == 0 && !(a.slot.active && a.slot.parent == pinRoot) {
+						virt.step(c, rh, true)
 						a.pinPlaceholder(c, highlight == sectionPinned)
 					}
+					virt.flush(c)
 				})
 				today := a.showsAny(sp, nodes) || live && a.slot.active && a.slot.parent != pinRoot
 				a.divider(c, live, today)
+				if virt != nil && today {
+					virt.curY += 18
+				}
 				rest := ui.Column(c.Key("today")).Gap(rowGap).Radius(10).Transition(sectionMove)
 				if highlight == sectionToday {
 					rest.Background(hoverFill(t))
 				}
 				rest.Children(func() {
+					virt.beginSection("today")
 					if live {
 						a.splitSidebarRow(c, sp)
+						if virt != nil {
+							if s := a.session(sp.ID).split; s != nil && len(s.panes) >= 2 {
+								virt.curY += rh + 6
+								virt.inColumn = true
+							}
+						}
 					}
-					a.nodes(c, sp, nodes, 0, "", live, prev)
+					a.nodes(c, sp, nodes, 0, "", live, prev, virt)
+					virt.flush(c)
 					if err == nil && live {
 						a.newDocRow(c)
 					}
@@ -585,27 +759,35 @@ func (a *App) dropZone(e ui.Element, dir string) bool {
 // nodes builds the rows of folders and documents of the folder parent, the
 // open folders' children under them. What is pinned or a favorite shows
 // there alone: it has no row here.
-func (a *App) nodes(c *ui.Context, sp *space.Space, nodes []*vault.Node, depth int, parent string, live bool, prev []rowFrame) {
+func (a *App) nodes(c *ui.Context, sp *space.Space, nodes []*vault.Node, depth int, parent string, live bool, prev []rowFrame, virt *sidebarVirtual) {
+	rh := a.sidebarRowHeight()
 	slotHere := live && a.slot.active && a.slot.parent == parent
 	for i, n := range nodes {
 		if a.hidden(sp, n) {
 			continue
 		}
 		if slotHere && !a.slot.emitted && a.slot.index <= i {
+			virt.step(c, rh, true)
 			a.dragSlot(c, depth, parent, a.slot.index, a.slot.self)
 			a.slot.emitted = true
 		}
-		a.nodeRow(c, sp, n, depth, parent, i, live, prev)
+		if a.isDraggedSidebarSource(sp, n.Path, live) {
+			virt.noteZeroHeightEmit(c)
+			a.nodeRowWith(c, sp, n, depth, parent, i, live, prev, virt != nil)
+		} else if virt.step(c, rh, a.mustKeepSidebarRow(sp, n, live)) {
+			a.nodeRowWith(c, sp, n, depth, parent, i, live, prev, virt != nil)
+		}
 		if n.Dir {
-			a.folderContent(c, sp, n, depth+1, live, prev)
+			a.folderContent(c, sp, n, depth+1, live, prev, virt)
 		} else if vault.IsDatabase(n.Path) {
 			a.databaseViewTree(c, sp, n, depth+1, live)
 			if mdir := a.managedFolderFor(sp, n); mdir != nil && !sp.IsPinned(mdir.Path) {
-				a.databaseManagedFolderContent(c, sp, mdir, depth+1, live, prev)
+				a.databaseManagedFolderContent(c, sp, mdir, depth+1, live, prev, virt)
 			}
 		}
 	}
 	if slotHere && !a.slot.emitted {
+		virt.step(c, rh, true)
 		a.dragSlot(c, depth, parent, a.slot.index, a.slot.self)
 		a.slot.emitted = true
 	}
@@ -631,14 +813,15 @@ func (a *App) holdsOpen(sp *space.Space, rel string) bool {
 // when collapsed it peeks only the active open record (Arc FolderPeek); when
 // expanded it shows a collapsible header row so the user can fold the raw data
 // files away in one click without collapsing the database's views.
-func (a *App) databaseManagedFolderContent(c *ui.Context, sp *space.Space, mdir *vault.Node, depth int, live bool, prev []rowFrame) {
+func (a *App) databaseManagedFolderContent(c *ui.Context, sp *space.Space, mdir *vault.Node, depth int, live bool, prev []rowFrame, virt *sidebarVirtual) {
 	if mdir == nil || sp.IsPinned(mdir.Path) {
 		return
 	}
 	if !sp.IsExpanded(mdir.Path) {
-		a.folderContent(c, sp, mdir, depth, live, prev)
+		a.folderContent(c, sp, mdir, depth, live, prev, virt)
 		return
 	}
+	virt.step(c, 30, true)
 	t := c.Theme()
 	indent := float32(depth * rowIndent)
 	count := docCount(mdir)
@@ -661,15 +844,15 @@ func (a *App) databaseManagedFolderContent(c *ui.Context, sp *space.Space, mdir 
 		sp.SetExpanded(mdir.Path, false)
 		a.saveState()
 	}
-	a.folderBody(c, sp, mdir, depth+1, live, prev)
+	a.folderBody(c, sp, mdir, depth+1, live, prev, virt)
 }
 
 // folderContent is what a folder shows under its row: open, its rows; closed,
 // the open document when it holds it, one level in, as Arc keeps the open
 // tab of a closed folder in sight.
-func (a *App) folderContent(c *ui.Context, sp *space.Space, n *vault.Node, depth int, live bool, prev []rowFrame) {
+func (a *App) folderContent(c *ui.Context, sp *space.Space, n *vault.Node, depth int, live bool, prev []rowFrame, virt *sidebarVirtual) {
 	if sp.IsExpanded(n.Path) {
-		a.folderBody(c, sp, n, depth, live, prev)
+		a.folderBody(c, sp, n, depth, live, prev, virt)
 		return
 	}
 	if !a.holdsOpen(sp, n.Path) || a.doc.rel == n.Path {
@@ -692,7 +875,12 @@ func (a *App) folderContent(c *ui.Context, sp *space.Space, n *vault.Node, depth
 			}
 		}
 	}
-	a.nodeRow(c, sp, doc, depth, parent, index, live, prev)
+	if a.isDraggedSidebarSource(sp, doc.Path, live) {
+		virt.noteZeroHeightEmit(c)
+		a.nodeRowWith(c, sp, doc, depth, parent, index, live, prev, virt != nil)
+	} else if virt.step(c, a.sidebarRowHeight(), a.mustKeepSidebarRow(sp, doc, live)) {
+		a.nodeRowWith(c, sp, doc, depth, parent, index, live, prev, virt != nil)
+	}
 }
 
 // columnLook is the look a space's page is drawn in.
@@ -704,19 +892,24 @@ func (a *App) columnLook(sp *space.Space) spaceLook {
 }
 
 // folderBody is an open folder's rows, or a line saying it is empty.
-func (a *App) folderBody(c *ui.Context, sp *space.Space, n *vault.Node, depth int, live bool, prev []rowFrame) {
+func (a *App) folderBody(c *ui.Context, sp *space.Space, n *vault.Node, depth int, live bool, prev []rowFrame, virt *sidebarVirtual) {
 	if !a.showsAny(sp, n.Children) {
 		if live && a.slot.active && a.slot.parent == n.Path && !a.slot.emitted {
+			virt.step(c, a.sidebarRowHeight(), true)
 			a.dragSlot(c, depth, n.Path, a.slot.index, a.slot.self)
 			a.slot.emitted = true
 			return
 		}
-		ui.Text(c.Key("empty:"+n.Path), i18n.T("空文件夹")).FontSize(12).TextColor(c.Theme().TextMuted).
-			PaddingStart(float32(10 + depth*rowIndent + 27)).Height(28).
-			Transition(ui.ElementTransition{Animation: &listAnim, Position: true, Enter: &ui.Motion{Y: -6}, Exit: &ui.Motion{}})
+		if virt.step(c, 28, false) {
+			txt := ui.Text(c.Key("empty:"+n.Path), i18n.T("空文件夹")).FontSize(12).TextColor(c.Theme().TextMuted).
+				PaddingStart(float32(10 + depth*rowIndent + 27)).Height(28)
+			if virt == nil {
+				txt.Transition(ui.ElementTransition{Animation: &listAnim, Position: true, Enter: &ui.Motion{Y: -6}, Exit: &ui.Motion{}})
+			}
+		}
 		return
 	}
-	a.nodes(c, sp, n.Children, depth, n.Path, live, prev)
+	a.nodes(c, sp, n.Children, depth, n.Path, live, prev, virt)
 }
 
 // docCount is how many documents a folder holds, at any depth, as a closed
@@ -738,6 +931,10 @@ func docCount(n *vault.Node) int {
 // dashed slot holds where it will land in the list, into a folder, across
 // the divider to pin or unpin, or onto the favorites.
 func (a *App) nodeRow(c *ui.Context, sp *space.Space, n *vault.Node, depth int, parent string, index int, live bool, prev []rowFrame) {
+	a.nodeRowWith(c, sp, n, depth, parent, index, live, prev, false)
+}
+
+func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth int, parent string, index int, live bool, prev []rowFrame, virtualized bool) {
 	t := c.Theme()
 	rh, rad, insetY := a.sidebarRowHeight(), a.sidebarRowRadius(), a.sidebarRowInsetY()
 	fontSize, iconSize := a.sidebarRowFontSize(), a.sidebarRowIconSize()
@@ -867,6 +1064,16 @@ func (a *App) nodeRow(c *ui.Context, sp *space.Space, n *vault.Node, depth int, 
 
 	if justLanded {
 		row.Transition(ui.ElementTransition{Colors: true})
+	} else if virtualized {
+		if a.listDragging {
+			row.Transition(ui.ElementTransition{Animation: &listAnim, Position: true})
+		} else if chosen && !a.newDocPulse.IsZero() {
+			row.Transition(ui.ElementTransition{
+				Animation: &listAnim,
+				Position:  true,
+				Enter:     &ui.Motion{Y: -6, Scale: 0.97},
+			})
+		}
 	} else {
 		enter := &ui.Motion{}
 		if depth > 0 {

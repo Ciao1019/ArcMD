@@ -30,20 +30,22 @@ type importedChunk struct {
 type parsedMarkdown struct {
 	doc            *document.Document
 	rawFrontmatter string
+	bodyOffset     int
 	chunks         []importedChunk
+	blockSpans     map[*document.Block][2]int
 }
 
 // ImportMarkdown adapts Markdown (with GFM, TeX math, YAML frontmatter and
 // semantic HTML extensions) to the native document tree. The original text is
 // retained in ImportSource so unedited blocks preserve their author formatting.
 func ImportMarkdown(source string) *document.Document {
-	return parseMarkdownSourceMode(source, false).doc
+	return parseMarkdownSourceMode(source, false, false).doc
 }
 
 // ExtractMarkdownText extracts plain block text and the page icon for search
 // indexing without allocating unique block IDs, source chunks, or keeping ImportSource.
 func ExtractMarkdownText(source string) (text, icon string) {
-	doc := parseMarkdownSourceMode(source, true).doc
+	doc := parseMarkdownSourceMode(source, true, false).doc
 	return doc.PlainText(), doc.Icon
 }
 
@@ -65,10 +67,14 @@ func clampBlankCount(n int) int {
 }
 
 func parseMarkdownSource(source string) parsedMarkdown {
-	return parseMarkdownSourceMode(source, false)
+	return parseMarkdownSourceMode(source, false, false)
 }
 
-func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
+func parseMarkdownWithSpans(source string) parsedMarkdown {
+	return parseMarkdownSourceMode(source, false, true)
+}
+
+func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsedMarkdown {
 	result := document.New()
 	result.Blocks = nil
 	if !forSearch {
@@ -76,6 +82,7 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 	}
 
 	text, rawFM, fm, icon, cover, coverY, goal := splitFrontmatter(source)
+	bodyOffset := len(source) - len(text)
 	result.Frontmatter = fm
 	result.Icon = icon
 	result.Cover = cover
@@ -95,6 +102,18 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 	}
 
 	var topSpans []rawSpan
+	var blockSpans map[*document.Block][2]int
+	if captureSpans {
+		blockSpans = make(map[*document.Block][2]int)
+	}
+	recordSpan := func(blk *document.Block, start, end int) {
+		if blockSpans == nil || blk == nil || start < 0 {
+			return
+		}
+		start = min(start, len(text))
+		end = min(max(end, start), len(text))
+		blockSpans[blk] = [2]int{start, end}
+	}
 	var tailItem document.ListPlacement
 	explicitLeft := make(map[*document.Block]bool)
 
@@ -115,6 +134,7 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 				if node.Kind == parser.Paragraph && context == "" {
 					if img, ok := tryImportInlineImageBlock(in, explicitLeft); ok && indent == 0 {
 						out = append(out, img)
+						recordSpan(img, node.Start, node.End)
 						if !forSearch && parent == 0 {
 							topSpans = append(topSpans, rawSpan{img, node.Start, node.End})
 						}
@@ -122,6 +142,11 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 					}
 					if split := splitFloatingImageParagraph(in, indent, nextID, explicitLeft); len(split) > 0 {
 						out = append(out, split...)
+						if blockSpans != nil {
+							for k := startCount; k < len(out); k++ {
+								recordSpan(out[k], node.Start, node.End)
+							}
+						}
 						if !forSearch && parent == 0 {
 							for k := startCount; k < len(out); k++ {
 								s, e := -1, -1
@@ -138,6 +163,11 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 					}
 					if split := splitObsidianImageParagraph(text, node.Start, node.End, origIn, indent, nextID, explicitLeft); len(split) > 0 {
 						out = append(out, split...)
+						if blockSpans != nil {
+							for k := startCount; k < len(out); k++ {
+								recordSpan(out[k], node.Start, node.End)
+							}
+						}
 						if !forSearch && parent == 0 && len(out) > startCount {
 							for k := startCount; k < len(out); k++ {
 								s, e := -1, -1
@@ -181,6 +211,16 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 							children[1].Comments = document.MergeComments(children[0].Comments, 0, children[1].Comments)
 						}
 						children = children[1:]
+					}
+				}
+				if blockSpans != nil {
+					for _, child := range children {
+						if sp, ok := blockSpans[child]; ok {
+							sp[0] = expandQuoteLineStart(text, node.Start, sp[0])
+							blockSpans[child] = sp
+						} else {
+							recordSpan(child, node.Start, node.End)
+						}
 					}
 				}
 				out = append(out, children...)
@@ -233,8 +273,16 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 						if nl, ok := countWhitespaceNewlines(gap); ok && nl >= 3 {
 							emitListSeg(prevItemEnd)
 							count := clampBlankCount(nl - 2)
-							for range count {
-								out = append(out, &document.Block{ID: nextID(), Kind: "paragraph", Runs: []document.Run{{Text: ""}}})
+							var blankOffs []int
+							if blockSpans != nil {
+								blankOffs = blankLineByteOffsets(text, prevItemEnd, it.Start, 2, count)
+							}
+							for bi := range count {
+								blank := &document.Block{ID: nextID(), Kind: "paragraph", Runs: []document.Run{{Text: ""}}}
+								out = append(out, blank)
+								if bi < len(blankOffs) {
+									recordSpan(blank, blankOffs[bi], blankOffs[bi])
+								}
 							}
 							segStartIdx = len(out)
 							segStartOff = it.Start
@@ -253,6 +301,16 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 					// The last source item can be empty and therefore absent from out.
 					tailItem = document.ListPlacement{Depth: d, Item: it.Next == item+1}
 					children := blocks(item, itemKind, d)
+					if blockSpans != nil && len(children) > 0 {
+						if sp, ok := blockSpans[children[0]]; ok {
+							if it.Start <= sp[0] && it.Start >= 0 && sp[0] <= len(text) && !strings.ContainsRune(text[it.Start:sp[0]], '\n') {
+								sp[0] = it.Start
+								blockSpans[children[0]] = sp
+							}
+						} else {
+							recordSpan(children[0], it.Start, itemEnd)
+						}
+					}
 					if !forSearch && len(children) > 0 {
 						if !isList(children[0].Kind) && children[0].Indent == d && children[0].MapList == nil {
 							children[0].MapList = &document.ListPlacement{Depth: d, Item: true}
@@ -326,6 +384,16 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 				b.Kind, b.Runs = "table", nil
 				for row := range parsed.Children(index) {
 					tr := &document.Block{ID: nextID(), Kind: "row"}
+					if blockSpans != nil {
+						rn := parsed.Block(row)
+						rEnd := rn.End
+						if rEnd > rn.Start && rEnd <= len(text) && text[rEnd-1] != '\n' {
+							for rEnd < len(text) && text[rEnd] != '\n' && text[rEnd] != '\r' {
+								rEnd++
+							}
+						}
+						recordSpan(tr, rn.Start, rEnd)
+					}
 					col := 0
 					for cell := range parsed.Children(row) {
 						runs, comments := importBlockInlines(parsed, cell, document.Style{}, "\n")
@@ -343,6 +411,10 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 								td.Align = "right"
 							}
 						}
+						if blockSpans != nil {
+							cn := parsed.Block(cell)
+							recordSpan(td, cn.Start, cn.End)
+						}
 						tr.Children = append(tr.Children, td)
 						col++
 					}
@@ -358,6 +430,9 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 						hbs[0].Kind = context
 					}
 					out = append(out, hbs...)
+					if blockSpans != nil {
+						recordHTMLBlockSpans(blockSpans, hbs, text, node.Start, node.End)
+					}
 					if !forSearch && parent == 0 {
 						if len(hbs) == 1 {
 							topSpans = append(topSpans, rawSpan{hbs[0], node.Start, node.End})
@@ -375,7 +450,7 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 				b.Runs = []document.Run{{Text: raw}}
 			}
 			out = append(out, b)
-			if !forSearch && parent == 0 {
+			if (!forSearch && parent == 0) || blockSpans != nil {
 				endOff := node.End
 				includeSpan := true
 				switch node.Kind {
@@ -403,7 +478,10 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 						}
 					}
 				}
-				if includeSpan {
+				if blockSpans != nil {
+					recordSpan(b, node.Start, endOff)
+				}
+				if !forSearch && parent == 0 && includeSpan {
 					topSpans = append(topSpans, rawSpan{b, node.Start, endOff})
 				}
 			}
@@ -412,24 +490,38 @@ func parseMarkdownSourceMode(source string, forSearch bool) parsedMarkdown {
 	}
 
 	rawBlocks := blocks(0, "", 0)
-	structured, chunks := buildStructuredBlocks(rawBlocks, topSpans, text, forSearch, explicitLeft)
+	structured, chunks := buildStructuredBlocks(rawBlocks, topSpans, text, forSearch, explicitLeft, blockSpans)
 	result.Blocks = structured
 	if len(result.Blocks) == 0 {
 		if !forSearch {
 			if nl, ok := countWhitespaceNewlines(text); ok && nl >= 3 {
 				count := clampBlankCount(nl - 1)
+				var blankOffs []int
+				if blockSpans != nil {
+					blankOffs = blankLineByteOffsets(text, 0, len(text), 0, count)
+				}
 				result.Blocks = make([]*document.Block, count)
 				for i := range count {
 					result.Blocks[i] = document.NewBlock("paragraph", "")
+					if i < len(blankOffs) {
+						recordSpan(result.Blocks[i], blankOffs[i], blankOffs[i])
+					}
 				}
 			}
 		}
 		if len(result.Blocks) == 0 {
-			result.Blocks = []*document.Block{document.NewBlock("paragraph", strings.TrimRight(text, "\r\n"))}
+			fallback := document.NewBlock("paragraph", strings.TrimRight(text, "\r\n"))
+			result.Blocks = []*document.Block{fallback}
+			recordSpan(fallback, 0, len(text))
 		}
 		chunks = nil
 	}
-	return parsedMarkdown{doc: result, rawFrontmatter: rawFM, chunks: chunks}
+	if blockSpans != nil && bodyOffset > 0 {
+		for blk, sp := range blockSpans {
+			blockSpans[blk] = [2]int{sp[0] + bodyOffset, sp[1] + bodyOffset}
+		}
+	}
+	return parsedMarkdown{doc: result, rawFrontmatter: rawFM, bodyOffset: bodyOffset, chunks: chunks, blockSpans: blockSpans}
 }
 
 // countWhitespaceNewlines reports whether s consists exclusively of ASCII
@@ -479,7 +571,7 @@ func trimmedSpanEnd(text string, start, end int) int {
 	return start + len(raw)
 }
 
-func insertBlankParagraphsBetween(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int, text string, indent int) []*document.Block {
+func insertBlankParagraphsBetween(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int, text string, indent int, blockSpans map[*document.Block][2]int) []*document.Block {
 	if spanStart == nil || len(blocks) < 2 {
 		return blocks
 	}
@@ -514,10 +606,17 @@ func insertBlankParagraphsBetween(blocks []*document.Block, spanStart, spanEnd m
 					gap := text[prevEnd:s]
 					if nl, ok := countWhitespaceNewlines(gap); ok && nl >= 3 {
 						count := clampBlankCount(nl - 2)
-						for range count {
+						var blankOffs []int
+						if blockSpans != nil {
+							blankOffs = blankLineByteOffsets(text, prevEnd, s, 2, count)
+						}
+						for bi := range count {
 							p := document.NewBlock("paragraph", "")
 							p.Indent = indent
 							out = append(out, p)
+							if bi < len(blankOffs) {
+								blockSpans[p] = [2]int{blankOffs[bi], blankOffs[bi]}
+							}
 						}
 					}
 				}
@@ -537,7 +636,7 @@ func insertBlankParagraphsBetween(blocks []*document.Block, spanStart, spanEnd m
 // buildStructuredBlocks resolves multi-block HTML wrappers (columns, details,
 // aligned containers), restores explicit extra blank lines (N >= 3 newlines ->
 // N - 2 empty paragraphs), and tracks source byte ranges for top-level chunks.
-func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text string, forSearch bool, explicitLeft map[*document.Block]bool) ([]*document.Block, []importedChunk) {
+func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text string, forSearch bool, explicitLeft map[*document.Block]bool, blockSpans map[*document.Block][2]int) ([]*document.Block, []importedChunk) {
 	var spanStart, spanEnd map[*document.Block]int
 	if !forSearch {
 		spanStart = make(map[*document.Block]int, len(spans))
@@ -548,9 +647,9 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 		}
 	}
 
-	blocks = importDatabaseViews(blocks, spanStart, spanEnd)
-	blocks = importColumns(blocks, spanStart, spanEnd, explicitLeft, text)
-	blocks = importDetails(blocks, spanStart, spanEnd, text)
+	blocks = importDatabaseViews(blocks, spanStart, spanEnd, blockSpans)
+	blocks = importColumns(blocks, spanStart, spanEnd, explicitLeft, text, blockSpans)
+	blocks = importDetails(blocks, spanStart, spanEnd, text, blockSpans)
 	wrapped := make(map[*document.Block]bool)
 	blocks = importAlignedWrappers(blocks, spanStart, spanEnd, explicitLeft, wrapped)
 	normalizeWrappedNumberedStarts(blocks, wrapped)
@@ -593,9 +692,17 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 					if len(outBlocks) == 0 && s > 0 {
 						if nl, ok := countWhitespaceNewlines(text[:s]); ok && nl > 0 {
 							count := clampBlankCount(nl)
-							for range count {
+							var blankOffs []int
+							if blockSpans != nil {
+								blankOffs = blankLineByteOffsets(text, 0, s, 0, count)
+							}
+							for bi := range count {
 								idx := len(outBlocks)
-								outBlocks = append(outBlocks, document.NewBlock("paragraph", ""))
+								p := document.NewBlock("paragraph", "")
+								outBlocks = append(outBlocks, p)
+								if bi < len(blankOffs) {
+									blockSpans[p] = [2]int{blankOffs[bi], blankOffs[bi]}
+								}
 								chunks = append(chunks, importedChunk{from: idx, to: idx + 1, isEmptyPara: true})
 							}
 						}
@@ -605,9 +712,17 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 					if nl, ok := countWhitespaceNewlines(gap); ok && nl > 0 {
 						if nl >= 3 {
 							count := clampBlankCount(nl - 2)
-							for range count {
+							var blankOffs []int
+							if blockSpans != nil {
+								blankOffs = blankLineByteOffsets(text, prevEnd, s, 2, count)
+							}
+							for bi := range count {
 								idx := len(outBlocks)
-								outBlocks = append(outBlocks, document.NewBlock("paragraph", ""))
+								p := document.NewBlock("paragraph", "")
+								outBlocks = append(outBlocks, p)
+								if bi < len(blankOffs) {
+									blockSpans[p] = [2]int{blankOffs[bi], blankOffs[bi]}
+								}
 								chunks = append(chunks, importedChunk{from: idx, to: idx + 1, isEmptyPara: true})
 							}
 						} else {
@@ -636,8 +751,16 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 	if prevEnd >= 0 && prevEnd < len(text) && prevChunkEndOut == len(outBlocks) {
 		if nl, ok := countWhitespaceNewlines(text[prevEnd:]); ok && nl >= 3 {
 			count := clampBlankCount(nl - 2)
-			for range count {
-				outBlocks = append(outBlocks, document.NewBlock("paragraph", ""))
+			var blankOffs []int
+			if blockSpans != nil {
+				blankOffs = blankLineByteOffsets(text, prevEnd, len(text), 2, count)
+			}
+			for bi := range count {
+				p := document.NewBlock("paragraph", "")
+				outBlocks = append(outBlocks, p)
+				if bi < len(blankOffs) {
+					blockSpans[p] = [2]int{blankOffs[bi], blankOffs[bi]}
+				}
 			}
 		}
 	}
@@ -4343,7 +4466,7 @@ func normalizeWrappedNumberedStarts(blocks []*document.Block, wrapped map[*docum
 	}
 }
 
-func importColumns(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int, explicitLeft map[*document.Block]bool, text string) []*document.Block {
+func importColumns(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int, explicitLeft map[*document.Block]bool, text string, blockSpans map[*document.Block][2]int) []*document.Block {
 	var out []*document.Block
 	for i := 0; i < len(blocks); i++ {
 		b := blocks[i]
@@ -4356,7 +4479,7 @@ func importColumns(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 			out = append(out, b)
 			continue
 		}
-		cols, nextIdx, ok := parseColumnsGroup(blocks, i, m[1] != "", spanStart, spanEnd, explicitLeft, text)
+		cols, nextIdx, ok := parseColumnsGroup(blocks, i, m[1] != "", spanStart, spanEnd, explicitLeft, text, blockSpans)
 		if !ok {
 			out = append(out, b)
 			continue
@@ -4426,18 +4549,18 @@ func parseColumnsOpenWidths(tag string, expected int) []float32 {
 	return parseDataWidthsAttr(m[1], expected)
 }
 
-func parseColumnsGroup(blocks []*document.Block, start int, firstColOpened bool, spanStart, spanEnd map[*document.Block]int, explicitLeft map[*document.Block]bool, text string) (*document.Block, int, bool) {
+func parseColumnsGroup(blocks []*document.Block, start int, firstColOpened bool, spanStart, spanEnd map[*document.Block]int, explicitLeft map[*document.Block]bool, text string, blockSpans map[*document.Block][2]int) (*document.Block, int, bool) {
 	var columns []*document.Block
 	var cur []*document.Block
 	inCol := firstColOpened
 	nestedDivs := 0
 
 	finishCol := func() {
-		inner := importDetails(cur, spanStart, spanEnd, text)
+		inner := importDetails(cur, spanStart, spanEnd, text, blockSpans)
 		colWrapped := make(map[*document.Block]bool)
 		inner = importAlignedWrappers(inner, spanStart, spanEnd, explicitLeft, colWrapped)
 		normalizeWrappedNumberedStarts(inner, colWrapped)
-		inner = insertBlankParagraphsBetween(inner, spanStart, spanEnd, text, 0)
+		inner = insertBlankParagraphsBetween(inner, spanStart, spanEnd, text, 0, blockSpans)
 		if len(inner) == 0 {
 			inner = []*document.Block{document.NewBlock("paragraph", "")}
 		}
@@ -4489,6 +4612,15 @@ func parseColumnsGroup(blocks []*document.Block, start int, firstColOpened bool,
 						spanStart[res] = spanStart[blocks[start]]
 						spanEnd[res] = spanEnd[b]
 					}
+					if blockSpans != nil {
+						if s0, ok0 := blockSpans[blocks[start]]; ok0 {
+							e1 := s0[1]
+							if s1, ok1 := blockSpans[b]; ok1 && s1[1] >= s0[0] {
+								e1 = s1[1]
+							}
+							blockSpans[res] = [2]int{s0[0], e1}
+						}
+					}
 					return res, j + 1, true
 				}
 				return nil, 0, false
@@ -4518,6 +4650,15 @@ func parseColumnsGroup(blocks []*document.Block, start int, firstColOpened bool,
 						spanStart[res] = spanStart[blocks[start]]
 						spanEnd[res] = spanEnd[b]
 					}
+					if blockSpans != nil {
+						if s0, ok0 := blockSpans[blocks[start]]; ok0 {
+							e1 := s0[1]
+							if s1, ok1 := blockSpans[b]; ok1 && s1[1] >= s0[0] {
+								e1 = s1[1]
+							}
+							blockSpans[res] = [2]int{s0[0], e1}
+						}
+					}
 					return res, j + 1, true
 				}
 				return nil, 0, false
@@ -4539,7 +4680,7 @@ func parseColumnsGroup(blocks []*document.Block, start int, firstColOpened bool,
 // importDatabaseViews collapses balanced amphibious database embed fences
 // ("<!-- arcmd-db:view ... -->" ... "<!-- /arcmd-db:view -->") into a single
 // raw block while preserving its original source span.
-func importDatabaseViews(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int) []*document.Block {
+func importDatabaseViews(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int, blockSpans map[*document.Block][2]int) []*document.Block {
 	var out []*document.Block
 	for i := 0; i < len(blocks); {
 		b := blocks[i]
@@ -4569,6 +4710,15 @@ func importDatabaseViews(blocks []*document.Block, spanStart, spanEnd map[*docum
 						spanStart[merged] = spanStart[b]
 						spanEnd[merged] = spanEnd[blocks[closeIdx]]
 					}
+					if blockSpans != nil {
+						if s0, ok0 := blockSpans[b]; ok0 {
+							e1 := s0[1]
+							if s1, ok1 := blockSpans[blocks[closeIdx]]; ok1 && s1[1] >= s0[0] {
+								e1 = s1[1]
+							}
+							blockSpans[merged] = [2]int{s0[0], e1}
+						}
+					}
 					out = append(out, merged)
 					i = closeIdx + 1
 					continue
@@ -4584,7 +4734,7 @@ func importDatabaseViews(blocks []*document.Block, spanStart, spanEnd map[*docum
 // importDetails turns HTML disclosures, kept as raw blocks, into toggles:
 // what is between <details><summary>…</summary> and </details> becomes
 // the toggle's content, indented under it. Unbalanced ones stay raw.
-func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int, text string) []*document.Block {
+func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int, text string, blockSpans map[*document.Block][2]int) []*document.Block {
 	type openToggle struct {
 		block        *document.Block
 		openB        *document.Block
@@ -4600,10 +4750,17 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 		gap := text[top.lastChildEnd:nextStart]
 		if nl, ok := countWhitespaceNewlines(gap); ok && nl >= 3 {
 			count := clampBlankCount(nl - 2)
-			for range count {
+			var blankOffs []int
+			if blockSpans != nil {
+				blankOffs = blankLineByteOffsets(text, top.lastChildEnd, nextStart, 2, count)
+			}
+			for bi := range count {
 				p := document.NewBlock("paragraph", "")
 				p.Indent = min(12, depth)
 				out = append(out, p)
+				if bi < len(blankOffs) {
+					blockSpans[p] = [2]int{blankOffs[bi], blankOffs[bi]}
+				}
 			}
 		}
 	}
@@ -4633,6 +4790,11 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 						openEnd = trimmedSpanEnd(text, spanStart[b], spanEnd[b])
 						spanStart[t] = spanStart[b]
 						spanEnd[t] = -1
+					}
+					if blockSpans != nil {
+						if sp, ok := blockSpans[b]; ok {
+							blockSpans[t] = sp
+						}
 					}
 					out = append(out, t)
 					open = append(open, openToggle{block: t, openB: b, lastChildEnd: openEnd})
