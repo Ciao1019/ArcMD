@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/tex"
@@ -64,6 +65,46 @@ func TestMathReadingAndEditing(t *testing.T) {
 	tt.Frame()
 	if !e.rows[1].mathHidden || e.rows[1].mathPanel != 0 {
 		t.Fatal("source panel remained after leaving the formula")
+	}
+}
+
+func TestDisplayMathOpensOnFirstFocus(t *testing.T) {
+	const source = `\begin{array}{c|c|c}
+a & b & c\\
+\hline
+1 & 2 & 3\\
+4 & 5 & 6
+\end{array}`
+	for _, method := range []string{"click", "request focus"} {
+		t.Run(method, func(t *testing.T) {
+			e := New("Before\n\n$$\n" + source + "\n$$\n\nAfter")
+			tt := ui.NewTesterWith(func(c *ui.Context) {
+				w, _ := c.Size()
+				View(c, e, Options{Width: w, Theme: c.Theme()})
+			}, 900, 650, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			r := e.rows[1]
+			if e.Focused() || !r.mathHidden || r.math == nil || r.mathErr != "" {
+				t.Fatal("expected an unfocused, collapsed array")
+			}
+			switch method {
+			case "click":
+				bounds, ok := tt.Find("文档")
+				if !ok {
+					t.Fatal("no writing surface")
+				}
+				tt.Press(bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8)
+			case "request focus":
+				e.SetSelection(r.leaf.Start, r.leaf.Start)
+				e.RequestFocus = true
+				tt.Frame()
+			}
+			// Advance only scheduled frames; a forced Frame masks a missed request.
+			tt.Advance(32 * time.Millisecond)
+			r = e.rows[1]
+			if !e.Focused() || r.mathHidden || r.mathPanel == 0 || e.Caret < r.leaf.Start || e.Caret > r.leaf.End {
+				t.Fatalf("array did not open on first focus: focused=%v hidden=%v panel=%g caret=%d", e.Focused(), r.mathHidden, r.mathPanel, e.Caret)
+			}
+		})
 	}
 }
 

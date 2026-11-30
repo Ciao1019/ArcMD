@@ -1145,10 +1145,15 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 					ui.Box(c.Key("blur-sink")).Hidden(true)
 					e.blurStage = blurIdle
 				}
+				wasFocused := e.focused
 				if e.blocks.marqueeArm && !e.blocks.marquee {
 					e.focused = e.focused && surface.Focused()
 				} else {
 					e.focused = surface.Focused()
+				}
+				// Layout used the old focus. Rebuild now if the TeX source panel should change.
+				if wasFocused != e.focused && e.activeDisplayMath() != e.mathEditing {
+					c.After(0)
 				}
 				px, py, geomInside := surface.PointerPosition()
 				inside := geomInside && content.Hovered()

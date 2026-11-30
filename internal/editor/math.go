@@ -37,13 +37,17 @@ type mathShape struct {
 
 // watchMath notes the math block the caret is in, which shows its TeX.
 func (e *Editor) watchMath() {
-	e.mathEditing = ""
+	e.mathEditing = e.activeDisplayMath()
+}
+
+func (e *Editor) activeDisplayMath() string {
 	if !e.focused || e.printing || e.ReadOnly {
-		return
+		return ""
 	}
 	if leaf := e.Engine.LeafAt(e.Caret); leaf.Block.Kind == "math" && e.Anchor >= leaf.Start && e.Anchor <= leaf.End {
-		e.mathEditing = leaf.Block.ID
+		return leaf.Block.ID
 	}
+	return ""
 }
 
 // exitDisplayMath jumps out of a display math block onto the block below (or
