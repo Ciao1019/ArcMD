@@ -24,7 +24,7 @@ const (
 )
 
 // mathFont is the family formulas are set in: a book face, as TeX's.
-const mathFont = "KaTeX_Main, KaTeX_AMS, KaTeX_Size1, KaTeX_Size2, Times New Roman, STIX Two Text, Noto Serif, serif"
+const mathFont = "KaTeX_Main, KaTeX_AMS, KaTeX_Size1, Times New Roman, STIX Two Text, Noto Serif, serif"
 
 // mathShape is a math block's formula, laid out for its TeX.
 type mathShape struct {

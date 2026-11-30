@@ -25,7 +25,8 @@ func TestMathSnapshot(t *testing.T) {
 			}
 			prose := "公式与文字一起，留在纸面上。"
 			if name == "accents" {
-				source = `\vec{F} \quad \hat\theta \quad \hat{x} \quad \ddot{y} \quad \overline{\vec{F}} \quad \widehat{\frac{a}{b}}`
+				source = `\vec{F} \quad \hat\theta \quad \hat{x} \quad \ddot{y} \quad \overline{\vec{F}} \quad \widehat{\frac{a}{b}} \\` + "\n" +
+					`e^{\hat{x}} \quad a_{\dot{y}} \quad a_{b_{\dot{y}}} \quad a_{b_{c_{d_{\hat{x}}}}}`
 				prose = `行内公式：$\vec{F}$、$\hat\theta$、$\overline{\mathrm{e}}$、$\overline{\mathrm{ee}}$ 与 $\left(\mathrm{ee}\right)$。`
 			}
 			if name == "fractions" {

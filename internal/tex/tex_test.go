@@ -1,6 +1,7 @@
 package tex
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -230,6 +231,35 @@ func TestAboveAccentsClearTheirBase(t *testing.T) {
 						}
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestGlyphAccentClearanceScalesWithScriptSize(t *testing.T) {
+	const size = 20
+	for _, tc := range []struct {
+		src      string
+		base     string
+		wantSize float32
+	}{
+		{`\hat{x}`, "x", size},
+		{`e^{\hat{x}}`, "x", size * scriptScale},
+		{`a_{b_{\dot{y}}}`, "y", size * scriptScale * scriptScale},
+		{`a_{b_{c_{d_{\hat{x}}}}}`, "x", minSize},
+	} {
+		t.Run(tc.src, func(t *testing.T) {
+			b := layout(t, tc.src)
+			if len(b.Ops) < 2 {
+				t.Fatalf("missing accent or base: %+v", b.Ops)
+			}
+			base, mark := b.Ops[len(b.Ops)-2], b.Ops[len(b.Ops)-1]
+			if base.Text != tc.base || mark.Kind != "text" || math.Abs(float64(base.Size-tc.wantSize)) > .001 {
+				t.Fatalf("expected a glyph accent on %s at %g DIP: %+v", tc.base, tc.wantSize, b.Ops)
+			}
+			gap := (base.Y - base.Size*.8) - (mark.Y + mark.Size*.2)
+			if want := 3 * base.Size / size; math.Abs(float64(gap-want)) > .001 {
+				t.Fatalf("at %g DIP: accent gap = %g, want %g", base.Size, gap, want)
 			}
 		})
 	}

@@ -680,7 +680,7 @@ func (l *layouter) accent(n *node, size float32, display bool) Box {
 		mark.Ascent, mark.Descent = -inkTop, inkBottom
 		w := max(base.W, mark.W)
 		out.place(base, (w-base.W)/2, 0)
-		out.place(mark, (w-mark.W)/2, top-max(gap, 3)-inkBottom)
+		out.place(mark, (w-mark.W)/2, top-size*0.15-inkBottom)
 	}
 	return out
 }

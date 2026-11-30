@@ -25,7 +25,7 @@ func TestMathFontCollectionPreservesFaces(t *testing.T) {
 	if collection.NumFonts() != len(files) {
 		t.Fatalf("collection has %d faces, want %d", collection.NumFonts(), len(files))
 	}
-	for i, r := range []rune{'M', 'A', 'B', 'C', '∅', '∮', '('} {
+	for i, r := range []rune{'M', 'A', 'B', 'C', '∅', '∮'} {
 		file := files[i]
 		face, err := collection.Font(i)
 		if err != nil {
@@ -108,6 +108,45 @@ func TestMathInkUnionAcrossFaces(t *testing.T) {
 	}
 	if lo, hi, ok := mathGlyphInk(tex.FaceDefault, "  ", 20, true, false); !ok || lo != 0 || hi != 0 {
 		t.Errorf("spaces cover no ink, got [%.2f, %.2f], %v", lo, hi, ok)
+	}
+}
+
+func TestMathInkCachesMissingRunes(t *testing.T) {
+	for _, r := range []rune{'\x1b', '为', '🧪', '\u0301'} {
+		for range 2 {
+			if top, bottom, ok := mathGlyphInk(tex.FaceDefault, string(r), 20, false, false); ok || top != 0 || bottom != 0 {
+				t.Fatalf("%U should use shaped metrics, got %g, %g, %v", r, top, bottom, ok)
+			}
+		}
+		set := &mathInkSets()[0]
+		set.mu.Lock()
+		var ink mathInkBounds
+		if r < rune(len(set.ascii)) {
+			ink = set.ascii[r]
+		} else {
+			ink = set.other[r]
+		}
+		set.mu.Unlock()
+		if ink.state != mathInkMissing {
+			t.Errorf("%U: fallback was not cached: %+v", r, ink)
+		}
+	}
+}
+
+func TestMathInkOtherCacheStaysBounded(t *testing.T) {
+	set := mathInkSet{other: make(map[rune]mathInkBounds)}
+	set.loadGlyph('A')
+	const first rune = 0x4e00
+	for r := first; r <= first+2*mathInkOtherLimit; r++ {
+		if ink := set.loadGlyph(r); ink.state != mathInkMissing || set.other[r] != ink {
+			t.Fatalf("%U: did not record the new miss", r)
+		}
+		if n := len(set.other); n > mathInkOtherLimit {
+			t.Fatalf("non-ASCII cache grew to %d entries", n)
+		}
+	}
+	if set.other[first].state != mathInkUnchecked || set.ascii['A'].state != mathInkMissing {
+		t.Fatal("resetting the non-ASCII cache must discard stale entries without touching ASCII")
 	}
 }
 

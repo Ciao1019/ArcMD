@@ -129,7 +129,7 @@ func TestVectorPDFOutlinesLinksMathAndMermaid(t *testing.T) {
 | --- | --- |
 | PDF | 纯 Go 矢量导出 |
 
-` + "```go\nfunc main() { println(\"ok\") }\n```\n\nInline bold symbol $\\boldsymbol{\\mu}$ in prose.\n\n$$\n\\boldsymbol{\\sum}_{i=1}^{n} \\boldsymbol{z}_i + z_i\n$$\n\n```mermaid\nflowchart LR\n  A[输入] --> B(排版)\n```\n"
+` + "```go\nfunc main() { println(\"ok\") }\n```\n\nInline bold symbol $\\boldsymbol{\\mu}$ in prose.\n\n$$\n\\boldsymbol{\\sum}_{i=1}^{n} \\boldsymbol{z}_i + z_i + e^{\\hat{x}} + a_{b_{\\dot{y}}}\n$$\n\n```mermaid\nflowchart LR\n  A[输入] --> B(排版)\n```\n"
 	if err := writeNative(root(a), "VectorSpec.arcmd", md); err != nil {
 		t.Fatal(err)
 	}

@@ -21,13 +21,13 @@ import (
 //go:embed fonts/KaTeX_Main-Regular.ttf fonts/KaTeX_Math-Italic.ttf
 //go:embed fonts/KaTeX_Main-Bold.ttf fonts/KaTeX_Math-BoldItalic.ttf
 //go:embed fonts/KaTeX_AMS-Regular.ttf
-//go:embed fonts/KaTeX_Size1-Regular.ttf fonts/KaTeX_Size2-Regular.ttf
+//go:embed fonts/KaTeX_Size1-Regular.ttf
 var mathFonts embed.FS
 
 const mathAMSFamily = "KaTeX_AMS"
 
 var mathPrimaryFaces = [...]string{"KaTeX_Main-Regular", "KaTeX_Math-Italic", "KaTeX_Main-Bold", "KaTeX_Math-BoldItalic"}
-var mathFallbackFaces = [...]string{mathAMSFamily + "-Regular", "KaTeX_Size1-Regular", "KaTeX_Size2-Regular"}
+var mathFallbackFaces = [...]string{mathAMSFamily + "-Regular", "KaTeX_Size1-Regular"}
 
 // MathFontData returns the raw TTF bytes of the embedded KaTeX faces
 // (Main Regular, Main Bold, Math Italic, and Math BoldItalic) for vector PDF
@@ -40,15 +40,26 @@ func MathFontData() (regular, bold, mathItalic, mathBoldItalic []byte) {
 	return regular, bold, mathItalic, mathBoldItalic
 }
 
-const mathInkEm = 1000
+const (
+	mathInkEm         = 1000
+	mathInkOtherLimit = 4096
+)
+
+type mathInkState uint8
+
+const (
+	mathInkUnchecked mathInkState = iota
+	mathInkPresent
+	mathInkMissing
+)
 
 type mathInkBounds struct {
 	top, bottom fixed.Int26_6
-	ok          bool
+	state       mathInkState
 }
 
 // mathInkSet caches unscaled bounds for each style's embedded font cascade.
-// An array covers common Latin runs; only supported runes enter the map.
+// Both the fast ASCII array and the bounded non-ASCII map keep misses.
 type mathInkSet struct {
 	mu    sync.Mutex
 	faces []*sfnt.Font
@@ -84,36 +95,37 @@ var mathInkSets = sync.OnceValue(func() *[5]mathInkSet {
 	return sets
 })
 
-// loadGlyph is called with the set locked. Marks need the system shaper's
-// positioning, and a run with any unsupported glyph needs shaped metrics.
+// loadGlyph is called on cache misses with the set locked. Marks need the
+// system shaper's positioning even when an embedded font contains them.
 func (s *mathInkSet) loadGlyph(r rune) mathInkBounds {
-	if unicode.IsMark(r) {
-		return mathInkBounds{}
+	ink := mathInkBounds{state: mathInkMissing}
+	if !unicode.IsMark(r) {
+		for _, face := range s.faces {
+			if face == nil {
+				continue
+			}
+			glyph, err := face.GlyphIndex(&s.buf, r)
+			if err != nil || glyph == 0 {
+				continue
+			}
+			if segments, err := face.LoadGlyph(&s.buf, glyph, fixed.I(mathInkEm), nil); err == nil {
+				ink.state = mathInkPresent
+				if box := segments.Bounds(); !box.Empty() {
+					ink.top, ink.bottom = box.Min.Y, box.Max.Y
+				}
+			}
+			break
+		}
 	}
-	for _, face := range s.faces {
-		if face == nil {
-			continue
+	if r < utf8.RuneSelf {
+		s.ascii[r] = ink
+	} else {
+		if len(s.other) >= mathInkOtherLimit {
+			clear(s.other)
 		}
-		glyph, err := face.GlyphIndex(&s.buf, r)
-		if err != nil || glyph == 0 {
-			continue
-		}
-		segments, err := face.LoadGlyph(&s.buf, glyph, fixed.I(mathInkEm), nil)
-		if err != nil {
-			return mathInkBounds{}
-		}
-		ink := mathInkBounds{ok: true}
-		if box := segments.Bounds(); !box.Empty() {
-			ink.top, ink.bottom = box.Min.Y, box.Max.Y
-		}
-		if r < utf8.RuneSelf {
-			s.ascii[r] = ink
-		} else {
-			s.other[r] = ink
-		}
-		return ink
+		s.other[r] = ink
 	}
-	return mathInkBounds{}
+	return ink
 }
 
 func mathGlyphInk(face tex.Face, text string, size float32, italic, bold bool) (top, bottom float32, ok bool) {
@@ -141,9 +153,11 @@ func mathGlyphInk(face tex.Face, text string, size float32, italic, bold bool) (
 		} else {
 			ink = set.other[r]
 		}
-		if !ink.ok {
-			ink = set.loadGlyph(r)
-			if !ink.ok {
+		if ink.state != mathInkPresent {
+			if ink.state == mathInkUnchecked {
+				ink = set.loadGlyph(r)
+			}
+			if ink.state != mathInkPresent {
 				return 0, 0, false
 			}
 		}
