@@ -593,3 +593,103 @@ func TestMarkdownSourceModeAndReadOnlyGlassEditMenu(t *testing.T) {
 		t.Fatalf("read-only source editor menu rendered opaque white (%+v); expected dark Liquid Glass", c)
 	}
 }
+
+func countMatchingPixels(img *image.RGBA, r ui.Rect, target ui.Color) int {
+	if img == nil {
+		return 0
+	}
+	b := img.Bounds()
+	x0 := max(b.Min.X, int(r.X)+4)
+	x1 := min(b.Max.X, int(r.X+r.W)-4)
+	y0 := max(b.Min.Y, int(r.Y)+2)
+	y1 := min(b.Max.Y, int(r.Y+r.H)-2)
+	n := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			c := img.RGBAAt(x, y)
+			dr := int(c.R) - int(target.R)
+			dg := int(c.G) - int(target.G)
+			db := int(c.B) - int(target.B)
+			if dr < 0 {
+				dr = -dr
+			}
+			if dg < 0 {
+				dg = -dg
+			}
+			if db < 0 {
+				db = -db
+			}
+			if dr <= 36 && dg <= 36 && db <= 36 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func TestGlassMoreMenuSlidingHighlightPill(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1200, 760)
+	tt.SetDark(true)
+	a.doc = nil // Reproduce Issue #105: empty space with disabled rows between enabled items.
+	settle(tt)
+
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("open 更多 menu: %v", err)
+	}
+	settle(tt)
+
+	focusR, ok1 := tt.Find("专注模式")
+	importR, ok2 := tt.Find("导入数据")
+	setR, ok3 := tt.Find("设置…")
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("missing 更多 menu items: focus=%v import=%v set=%v", ok1, ok2, ok3)
+	}
+	// The sidebar footer also has a "资料库" icon button, so locate the menu's
+	// adjacent "资料库" row directly above "设置…" (30 DIP row + 2 DIP gap).
+	libR := ui.Rect{X: setR.X, Y: setR.Y - 32, W: setR.W, H: setR.H}
+
+	// Hover 资料库 and settle so we can sample the live space accent capsule color.
+	tt.Move(libR.X+libR.W/2, libR.Y+libR.H/2)
+	tt.Advance(150 * time.Millisecond)
+	tt.Frame()
+	imgLib := tt.Image()
+	pillSample := imgLib.RGBAAt(int(libR.X+libR.W/2), int(libR.Y+4))
+	if pillSample.R < 50 && pillSample.G < 50 && pillSample.B < 50 {
+		t.Fatalf("expected bright accent capsule on hovered 资料库, sampled %+v", pillSample)
+	}
+	pillCol := ui.RGB(pillSample.R, pillSample.G, pillSample.B)
+
+	// Move to adjacent 设置…: mid-transition (20ms) the capsule glides across the gap,
+	// then settles cleanly on 设置… with 资料库 cleared.
+	tt.Move(setR.X+setR.W/2, setR.Y+setR.H/2)
+	tt.Advance(20 * time.Millisecond)
+	midImg := tt.Image()
+	boundary := ui.Rect{X: libR.X, Y: libR.Y + libR.H - 6, W: libR.W, H: 14}
+	if got := countMatchingPixels(midImg, boundary, pillCol); got < 24 {
+		t.Fatalf("expected sliding highlight capsule across 资料库/设置… boundary at 20ms, got %d pixels", got)
+	}
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	settledImg := tt.Image()
+	if got := countMatchingPixels(settledImg, setR, pillCol); got < 80 {
+		t.Fatalf("expected settled capsule on 设置…, got %d matching pixels", got)
+	}
+	if got := countMatchingPixels(settledImg, libR, pillCol); got > 0 {
+		t.Fatalf("expected 资料库 capsule cleared after settle, still had %d matching pixels", got)
+	}
+
+	// Long jump across disabled rows (设置… -> 专注模式 -> 导入数据): settles cleanly each time.
+	tt.Move(focusR.X+focusR.W/2, focusR.Y+focusR.H/2)
+	tt.Advance(150 * time.Millisecond)
+	tt.Frame()
+	if got := countMatchingPixels(tt.Image(), focusR, pillCol); got < 80 {
+		t.Fatalf("expected settled capsule on 专注模式 after long jump, got %d matching pixels", got)
+	}
+	tt.Move(importR.X+importR.W/2, importR.Y+importR.H/2)
+	tt.Advance(150 * time.Millisecond)
+	tt.Frame()
+	if got := countMatchingPixels(tt.Image(), importR, pillCol); got < 80 {
+		t.Fatalf("expected settled capsule on 导入数据 after long jump, got %d matching pixels", got)
+	}
+}

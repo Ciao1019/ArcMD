@@ -117,3 +117,38 @@ func TestGlassMenuDatabaseColumnGapDangerAndBoardColors(t *testing.T) {
 		}
 	}
 }
+
+func TestGlassMenuDatabaseSlidingPillReduceMotion(t *testing.T) {
+	st := buildTestStore(t)
+	_, tt, _, _, _ := makeTesterWithOptions(t, st, nil)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+
+	colR, ok := tt.Find("状态")
+	if !ok {
+		t.Fatalf("missing 状态 column header; texts=%q", tt.Texts())
+	}
+	tt.RightClickAt(colR.X+colR.W/2, colR.Y+colR.H/2)
+	tt.Frame()
+
+	delR, ok := tt.Find("删除属性")
+	if !ok {
+		t.Fatal("missing 删除属性 in column menu")
+	}
+	// Under ReduceMotion, hovering 删除属性 snaps immediately to red without advancing time.
+	tt.Move(delR.X+delR.W/2, delR.Y+delR.H/2)
+	tt.Frame()
+	img := tt.Image()
+	redCount := 0
+	for y := int(delR.Y) + 4; y < int(delR.Y+delR.H)-4; y++ {
+		for x := int(delR.X) + 4; x < int(delR.X+delR.W)-4; x++ {
+			c := img.RGBAAt(x, y)
+			if c.R >= 180 && c.G <= 85 && c.B <= 85 {
+				redCount++
+			}
+		}
+	}
+	if redCount < 24 {
+		t.Fatalf("ReduceMotion hovered 删除属性 should snap immediately to red capsule (redPixels=%d)", redCount)
+	}
+}
