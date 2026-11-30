@@ -409,3 +409,74 @@ func TestGlassBodyContextMenuSubmenuParentDimming(t *testing.T) {
 		})
 	}
 }
+
+func TestGlassBodyContextMenuLeaveToClearAndKeyboard(t *testing.T) {
+	e := New("Hello world paragraph")
+	accent := ui.RGB(16, 185, 129)
+	tt := ui.NewTester(func(c *ui.Context) {
+		th := *c.Theme()
+		th.Accent = accent
+		th.AccentText = ui.RGB(255, 255, 255)
+		c.SetTheme(&th)
+		w, _ := c.Size()
+		View(c, e, Options{Width: w, Theme: &th})
+	}, 960, 680)
+	focus(e, tt)
+
+	// Collapse selection so 剪切 / 复制 / 复制为纯文本 are disabled rows.
+	rect, _, ok := e.BoundsForRange(ui.TextInputRange{Start: 0, End: 0})
+	if !ok {
+		t.Fatal("missing caret bounds")
+	}
+	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	tt.Advance(150 * time.Millisecond)
+	tt.Frame()
+
+	boldR, ok1 := tt.Find("加粗")
+	copyR, ok2 := tt.Find("复制")
+	pasteR, ok3 := tt.Find("粘贴")
+	pastePlainR, ok4 := tt.Find("粘贴为纯文本")
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		t.Fatalf("missing items: %v %v %v %v", ok1, ok2, ok3, ok4)
+	}
+
+	// 1. Hover 加粗 -> accent capsule visible.
+	tt.Move(boldR.X+boldR.W/2, boldR.Y+boldR.H/2)
+	tt.Advance(100 * time.Millisecond)
+	tt.Frame()
+	if got := countAccentPixels(tt.Image(), boldR, accent); got < 40 {
+		t.Fatalf("expected accent on 加粗, got %d pixels", got)
+	}
+
+	// 2. Move off 加粗 onto disabled 复制 -> highlight clears promptly.
+	tt.Move(copyR.X+copyR.W/2, copyR.Y+copyR.H/2)
+	tt.Advance(100 * time.Millisecond)
+	tt.Frame()
+	if got := countAccentPixels(tt.Image(), boldR, accent); got > 0 {
+		t.Fatalf("expected 加粗 highlight to clear when pointer moves onto disabled 复制, still had %d accent pixels", got)
+	}
+
+	// 3. Move onto 粘贴 -> appears cleanly on 粘贴.
+	tt.Move(pasteR.X+pasteR.W/2, pasteR.Y+pasteR.H/2)
+	tt.Advance(100 * time.Millisecond)
+	tt.Frame()
+	if got := countAccentPixels(tt.Image(), pasteR, accent); got < 40 {
+		t.Fatalf("expected accent on 粘贴, got %d pixels", got)
+	}
+
+	// 4. Move onto disabled 复制 again -> 粘贴 clears.
+	tt.Move(copyR.X+copyR.W/2, copyR.Y+copyR.H/2)
+	tt.Advance(100 * time.Millisecond)
+	tt.Frame()
+	if got := countAccentPixels(tt.Image(), pasteR, accent); got > 0 {
+		t.Fatalf("expected 粘贴 highlight to clear on disabled row, still had %d accent pixels", got)
+	}
+
+	// 5. While pointer stays on disabled 复制, keyboard Down advances highlight visibly.
+	tt.Key(0, ui.KeyDown)
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	if got := countAccentPixels(tt.Image(), pastePlainR, accent); got < 40 {
+		t.Fatalf("expected keyboard Down to highlight 粘贴为纯文本 while pointer rests on disabled row, got %d pixels", got)
+	}
+}

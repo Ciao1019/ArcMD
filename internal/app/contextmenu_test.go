@@ -639,15 +639,19 @@ func TestGlassMoreMenuSlidingHighlightPill(t *testing.T) {
 	}
 	settle(tt)
 
-	focusR, ok1 := tt.Find("专注模式")
-	importR, ok2 := tt.Find("导入数据")
+	importR, ok1 := tt.Find("导入数据")
+	printR, ok2 := tt.Find("打印…")
 	setR, ok3 := tt.Find("设置…")
 	if !ok1 || !ok2 || !ok3 {
-		t.Fatalf("missing 更多 menu items: focus=%v import=%v set=%v", ok1, ok2, ok3)
+		t.Fatalf("missing 更多 menu items: import=%v print=%v set=%v", ok1, ok2, ok3)
 	}
 	// The sidebar footer also has a "资料库" icon button, so locate the menu's
-	// adjacent "资料库" row directly above "设置…" (30 DIP row + 2 DIP gap).
-	libR := ui.Rect{X: setR.X, Y: setR.Y - 32, W: setR.W, H: setR.H}
+	// adjacent "资料库" row directly above "设置…" (28 DIP row + 3 DIP gap).
+	libR := ui.Rect{X: setR.X, Y: setR.Y - 31, W: setR.W, H: setR.H}
+
+	// Capture baseline before hovering so ClearType subpixel glyph fringes are
+	// accounted for exactly while guaranteeing zero residual capsule pixels.
+	openImg := tt.Image()
 
 	// Hover 资料库 and settle so we can sample the live space accent capsule color.
 	tt.Move(libR.X+libR.W/2, libR.Y+libR.H/2)
@@ -659,8 +663,11 @@ func TestGlassMoreMenuSlidingHighlightPill(t *testing.T) {
 		t.Fatalf("expected bright accent capsule on hovered 资料库, sampled %+v", pillSample)
 	}
 	pillCol := ui.RGB(pillSample.R, pillSample.G, pillSample.B)
+	baseLib := countMatchingPixels(openImg, libR, pillCol)
+	baseSet := countMatchingPixels(openImg, setR, pillCol)
+	baseImport := countMatchingPixels(openImg, importR, pillCol)
 
-	// Move to adjacent 设置…: mid-transition (20ms) the capsule glides across the gap,
+	// 1. Move to adjacent 设置…: mid-transition (20ms) the capsule glides across the gap,
 	// then settles cleanly on 设置… with 资料库 cleared.
 	tt.Move(setR.X+setR.W/2, setR.Y+setR.H/2)
 	tt.Advance(20 * time.Millisecond)
@@ -672,24 +679,56 @@ func TestGlassMoreMenuSlidingHighlightPill(t *testing.T) {
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
 	settledImg := tt.Image()
-	if got := countMatchingPixels(settledImg, setR, pillCol); got < 80 {
-		t.Fatalf("expected settled capsule on 设置…, got %d matching pixels", got)
+	if got := countMatchingPixels(settledImg, setR, pillCol); got < baseSet+200 {
+		t.Fatalf("expected settled capsule on 设置…, got %d matching pixels (baseline %d)", got, baseSet)
 	}
-	if got := countMatchingPixels(settledImg, libR, pillCol); got > 0 {
-		t.Fatalf("expected 资料库 capsule cleared after settle, still had %d matching pixels", got)
+	if got := countMatchingPixels(settledImg, libR, pillCol); got > baseLib {
+		t.Fatalf("expected 资料库 capsule cleared after settle, got %d matching pixels (baseline %d)", got, baseLib)
 	}
 
-	// Long jump across disabled rows (设置… -> 专注模式 -> 导入数据): settles cleanly each time.
-	tt.Move(focusR.X+focusR.W/2, focusR.Y+focusR.H/2)
-	tt.Advance(150 * time.Millisecond)
+	// 2. Leave-to-clear: moving off 设置… onto disabled 打印… clears 设置… immediately
+	// so the highlight never sticks while traversing disabled rows.
+	tt.Move(printR.X+printR.W/2, printR.Y+printR.H/2)
+	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if got := countMatchingPixels(tt.Image(), focusR, pillCol); got < 80 {
-		t.Fatalf("expected settled capsule on 专注模式 after long jump, got %d matching pixels", got)
+	if got := countMatchingPixels(tt.Image(), setR, pillCol); got > baseSet {
+		t.Fatalf("expected 设置… capsule cleared when pointer moved onto disabled 打印…, got %d matching pixels (baseline %d)", got, baseSet)
 	}
+
+	// 3. Keyboard navigation works while pointer rests on disabled 打印….
+	tt.Key(0, ui.KeyUp)
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	if got := countMatchingPixels(tt.Image(), libR, pillCol); got < baseLib+200 {
+		t.Fatalf("expected keyboard Up to highlight 资料库 while pointer rests on disabled row, got %d matching pixels (baseline %d)", got, baseLib)
+	}
+
+	// 4. Move onto 导入数据 -> opens submenu; hovering submenu item dims parent 导入数据;
+	// pressing Left closes submenu and restores bright accent on 导入数据.
 	tt.Move(importR.X+importR.W/2, importR.Y+importR.H/2)
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
-	if got := countMatchingPixels(tt.Image(), importR, pillCol); got < 80 {
-		t.Fatalf("expected settled capsule on 导入数据 after long jump, got %d matching pixels", got)
+	if got := countMatchingPixels(tt.Image(), importR, pillCol); got < baseImport+200 {
+		t.Fatalf("expected bright accent capsule on 导入数据, got %d matching pixels (baseline %d)", got, baseImport)
+	}
+	folderR, ok := tt.Find("导入文件夹…")
+	if !ok {
+		t.Fatalf("missing 导入文件夹… in 导入数据 submenu; texts=%q", tt.Texts())
+	}
+	tt.Move(folderR.X+folderR.W/2, folderR.Y+folderR.H/2)
+	tt.Advance(150 * time.Millisecond)
+	tt.Frame()
+	subImg := tt.Image()
+	if got := countMatchingPixels(subImg, folderR, pillCol); got < 200 {
+		t.Fatalf("expected bright accent capsule on submenu item 导入文件夹…, got %d matching pixels", got)
+	}
+	if got := countMatchingPixels(subImg, importR, pillCol); got > baseImport+20 {
+		t.Fatalf("expected parent 导入数据 to dim out of bright accent while submenu item is highlighted, got %d pixels (baseline %d)", got, baseImport)
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Advance(150 * time.Millisecond)
+	tt.Frame()
+	if got := countMatchingPixels(tt.Image(), importR, pillCol); got < baseImport+200 {
+		t.Fatalf("expected 导入数据 to restore bright accent after exiting submenu with Left, got %d matching pixels (baseline %d)", got, baseImport)
 	}
 }

@@ -693,7 +693,12 @@ func (e *Editor) closeTransientPopupsForContextMenu() {
 	e.markPop = markPopover{}
 }
 
-type glassBodySubHiKey struct{}
+type glassBodySubKey struct{}
+
+type glassBodySubState struct {
+	openRow int
+	subHi   bool
+}
 
 func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() string, write func(string)) {
 	wasOpen := e.ctxMenuOpen
@@ -740,10 +745,12 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 	}
 
 	var curPanelFrame *glassMenuPanelFrame
-	var subHiState *bool
+	var curHover *GlassMenuHover
+	var subState *glassBodySubState
+	curSubOpen := -1
 	curSubHi := false
 
-	menuRow := func(item ui.Element, icon *ui.SVG, iconTint ui.Color, label, shortcut string, disabled, submenu bool) ui.Element {
+	menuRow := func(item ui.Element, icon *ui.SVG, iconTint ui.Color, label, shortcut string, disabled, submenu bool) (ui.Element, int) {
 		item.Height(contextRowHeight).Padding(0, 10).Radius(contextRowRadius).
 			AlignItems(ui.Center).Gap(10).Label(label).Disabled(disabled).Shrink(0)
 		if !disabled {
@@ -758,11 +765,12 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 		if ic.A == 0 {
 			ic = pal.icon
 		}
+		holdSub := submenu && subState != nil && curPanelFrame != nil && curPanelFrame.level == 0 && subState.openRow == rowID
 		switch {
 		case disabled:
 			fg, ic, mut = pal.disabled, pal.disabled, pal.disabled
-		case item.Highlighted():
-			dimmed := submenu && subHiState != nil && *subHiState && curPanelFrame != nil && curPanelFrame.level == 0
+		case curHover.ItemActive(item, rowID, disabled, holdSub):
+			dimmed := holdSub && subState.subHi
 			pillCol := pal.accent
 			if dimmed {
 				pillCol = t.SurfaceHover
@@ -791,15 +799,16 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 				ui.Icon(c, iconChevronRight).FontSize(13).TextColor(mut).Shrink(0)
 			}
 		})
-		return item
+		return item, rowID
 	}
 
 	m.Popup(func(panel ui.Element) {
 		mainFrame := &glassMenuPanelFrame{level: 0}
 		curPanelFrame = mainFrame
+		curHover = LocalGlassMenuHover(panel)
 		mainPill := ui.Local(panel, glassMenuPillKey{}, func() glassMenuPillState { return glassMenuPillState{} })
-		subHiState = ui.Local(panel, glassBodySubHiKey{}, func() bool { return false })
-		dimParent := *subHiState
+		subState = ui.Local(panel, glassBodySubKey{}, func() glassBodySubState { return glassBodySubState{openRow: -1} })
+		dimParent := subState.subHi
 		styleGlassMenuPanel(panel, contextMenuWidth, pal, func(pt *ui.Painter, r ui.Rect) {
 			tgt := mainFrame.resolveTarget(r, dimParent, pal.accent, pal.dangerFill, t.SurfaceHover)
 			paintGlassMenuPill(pt, r, contextMenuRadius, mainPill, tgt)
@@ -832,7 +841,7 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 						Label(label).Tooltip(tip).Cursor(ui.CursorPointer)
 					icColor := pal.icon
 					switch {
-					case btn.Highlighted():
+					case curHover.ItemActive(btn, btnID, false, false):
 						mainFrame.hasHi = true
 						mainFrame.hiItem = btn
 						mainFrame.hiRow = btnID
@@ -881,13 +890,13 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 
 		// Clipboard actions.
 		if !e.ReadOnly {
-			cut := menuRow(m.Item(), iconScissors, ui.Color{}, i18n.T("剪切"), (Combo{Mods: ui.Cmd, Key: ui.KeyX}).Label(), !hasSelection, false)
+			cut, _ := menuRow(m.Item(), iconScissors, ui.Color{}, i18n.T("剪切"), (Combo{Mods: ui.Cmd, Key: ui.KeyX}).Label(), !hasSelection, false)
 			if cut.Clicked() {
 				e.command("cut", read, write)
 				e.RequestFocus = true
 			}
 		}
-		copyItem := menuRow(m.Item(), iconCopy, ui.Color{}, i18n.T("复制"), (Combo{Mods: ui.Cmd, Key: ui.KeyC}).Label(), !hasSelection, false)
+		copyItem, _ := menuRow(m.Item(), iconCopy, ui.Color{}, i18n.T("复制"), (Combo{Mods: ui.Cmd, Key: ui.KeyC}).Label(), !hasSelection, false)
 		if copyItem.Clicked() {
 			e.command("copy", read, write)
 			e.RequestFocus = true
@@ -896,18 +905,18 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 		if combo := e.binding("copy-plain"); combo.Valid() {
 			copyPlainKey = combo.Label()
 		}
-		copyPlainItem := menuRow(m.Item(), iconFileDoc, ui.Color{}, i18n.T("复制为纯文本"), copyPlainKey, !hasSelection, false)
+		copyPlainItem, _ := menuRow(m.Item(), iconFileDoc, ui.Color{}, i18n.T("复制为纯文本"), copyPlainKey, !hasSelection, false)
 		if copyPlainItem.Clicked() {
 			e.command("copyPlain", read, write)
 			e.RequestFocus = true
 		}
 		if !e.ReadOnly {
-			paste := menuRow(m.Item(), iconClipboard, ui.Color{}, i18n.T("粘贴"), (Combo{Mods: ui.Cmd, Key: ui.KeyV}).Label(), false, false)
+			paste, _ := menuRow(m.Item(), iconClipboard, ui.Color{}, i18n.T("粘贴"), (Combo{Mods: ui.Cmd, Key: ui.KeyV}).Label(), false, false)
 			if paste.Clicked() {
 				e.command("paste", read, write)
 				e.RequestFocus = true
 			}
-			pastePlain := menuRow(m.Item(), iconClipboardType, ui.Color{}, i18n.T("粘贴为纯文本"), (Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyV}).Label(), false, false)
+			pastePlain, _ := menuRow(m.Item(), iconClipboardType, ui.Color{}, i18n.T("粘贴为纯文本"), (Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyV}).Label(), false, false)
 			if pastePlain.Clicked() {
 				e.command("pasteAndMatchStyle", read, write)
 				e.RequestFocus = true
@@ -927,7 +936,7 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 					bmColor = pal.accent
 					bmLabel = i18n.T("移除书签")
 				}
-				bm := menuRow(m.Item(), bmIcon, bmColor, bmLabel, e.bookmarks.key, false, false)
+				bm, _ := menuRow(m.Item(), bmIcon, bmColor, bmLabel, e.bookmarks.key, false, false)
 				if bm.Clicked() {
 					e.bookmarks.toggle(bmTarget.ID)
 					e.RequestFocus = true
@@ -945,10 +954,12 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 							if name != "" {
 								label = i18n.T("块背景色：") + ColorName(name, true)
 							}
+							dotID := mainFrame.rowCount
+							mainFrame.rowCount++
 							dot := m.RadioItem(selected).KeepOpen().Size(24, 24).Radius(12).Center().
 								Label(label).Tooltip(strings.TrimPrefix(label, i18n.T("块背景色："))).Cursor(ui.CursorPointer)
 							fill, checkInk, border := glassSwatchDotColor(name, pal, e.page)
-							if dot.Highlighted() {
+							if curHover.ItemActive(dot, dotID, false, false) {
 								dot.Border(1.5, pal.accent)
 							} else if selected {
 								dot.Border(1.5, pal.ringColor)
@@ -974,12 +985,18 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 				}
 
 				// Insert submenu with softly tinted Lucide icons.
-				insertTrigger := menuRow(m.SubmenuItem(), iconSquarePlus, ui.Color{}, i18n.T("插入元素"), "", false, true)
+				insertTrigger, insertRowID := menuRow(m.SubmenuItem(), iconSquarePlus, ui.Color{}, i18n.T("插入元素"), "", false, true)
 				m.Submenu(insertTrigger, func(subPanel ui.Element) {
+					curSubOpen = insertRowID
 					savedFrame := curPanelFrame
+					savedHover := curHover
 					subFrame := &glassMenuPanelFrame{level: 1}
 					curPanelFrame = subFrame
-					defer func() { curPanelFrame = savedFrame }()
+					curHover = LocalGlassMenuHover(subPanel)
+					defer func() {
+						curPanelFrame = savedFrame
+						curHover = savedHover
+					}()
 					subPill := ui.Local(subPanel, glassMenuPillKey{}, func() glassMenuPillState { return glassMenuPillState{} })
 					styleGlassMenuPanel(subPanel, contextSubMenuWidth, pal, func(pt *ui.Painter, r ui.Rect) {
 						tgt := subFrame.resolveTarget(r, false, pal.accent, pal.dangerFill, t.SurfaceHover)
@@ -987,7 +1004,7 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 					})
 					subPanel.AttachEdgeMargin(15).Margin(-7, 0, 0, 0).MarginStart(contextSubMenuOffset)
 					addInsert := func(label, mdHint string, icon *ui.SVG, tintName string, run func()) {
-						it := menuRow(m.Item(), icon, e.tint(tintName), label, "", false, false)
+						it, _ := menuRow(m.Item(), icon, e.tint(tintName), label, "", false, false)
 						if mdHint != "" {
 							it.Tooltip(label + "\n" + i18n.T("Markdown：") + i18n.T(mdHint))
 						}
@@ -1031,7 +1048,7 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 
 		glassMenuSeparator(c, pal)
 
-		selectAll := menuRow(m.Item(), iconSelectAll, ui.Color{}, i18n.T("全选"), (Combo{Mods: ui.Cmd, Key: ui.KeyA}).Label(), noContent, false)
+		selectAll, _ := menuRow(m.Item(), iconSelectAll, ui.Color{}, i18n.T("全选"), (Combo{Mods: ui.Cmd, Key: ui.KeyA}).Label(), noContent, false)
 		if selectAll.Clicked() {
 			if len(e.blocks.ids) > 0 {
 				e.SelectAllBlocks()
@@ -1042,8 +1059,9 @@ func (e *Editor) bodyContextMenu(c *ui.Context, surface ui.Element, read func() 
 			e.RequestFocus = true
 		}
 	})
-	if subHiState != nil && *subHiState != curSubHi {
-		*subHiState = curSubHi
+	if subState != nil && (subState.openRow != curSubOpen || subState.subHi != curSubHi) {
+		subState.openRow = curSubOpen
+		subState.subHi = curSubHi
 		c.AnimationFrame()
 	}
 }

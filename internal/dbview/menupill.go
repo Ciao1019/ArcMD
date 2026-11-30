@@ -8,13 +8,15 @@ import (
 )
 
 const (
-	dbMenuPillDuration       = 90 * time.Millisecond
-	dbMenuPillMaxDuration    = 140 * time.Millisecond
-	dbMenuPillFadeDuration   = 65 * time.Millisecond
-	dbMenuPillLongDist       = float32(64)
-	dbMenuPillEntryAlpha     = float32(0.78)
-	dbMenuPillReanchorThresh = float32(24)
-	dbMenuRowRadius          = float32(8)
+	dbMenuPillDuration        = 90 * time.Millisecond
+	dbMenuPillMaxDuration     = 140 * time.Millisecond
+	dbMenuPillFadeInDuration  = 55 * time.Millisecond
+	dbMenuPillFadeOutDuration = 45 * time.Millisecond
+	dbMenuPillLongDist        = float32(64)
+	dbMenuPillReattachDist    = float32(48)
+	dbMenuPillEntryAlpha      = float32(0.78)
+	dbMenuPillReanchorThresh  = float32(24)
+	dbMenuRowRadius           = float32(8)
 )
 
 type dbMenuPillKey struct{}
@@ -159,7 +161,7 @@ func (st *dbMenuPillState) step(now time.Time, panelPos ui.Point, tgt dbMenuPill
 				st.moving = true
 				st.quartic = false
 				st.start = now
-				st.dur = dbMenuPillFadeDuration
+				st.dur = dbMenuPillFadeOutDuration
 				st.fromRect = st.curRect
 				st.targetRect = st.curRect
 				st.fromCol = st.curCol
@@ -180,7 +182,8 @@ func (st *dbMenuPillState) step(now time.Time, panelPos ui.Point, tgt dbMenuPill
 		st.targetCol = tgt.color
 		st.targetRad = tgt.radius
 		st.toA = 1
-		if st.curA <= 0.05 {
+		reattachDist := float32(math.Hypot(float64(tgt.rect.X-st.curRect.X), float64(tgt.rect.Y-st.curRect.Y)))
+		if st.curA <= 0.05 || reattachDist > dbMenuPillReattachDist {
 			st.fromRect = tgt.rect
 			st.curRect = tgt.rect
 			st.fromCol = tgt.color
@@ -188,7 +191,7 @@ func (st *dbMenuPillState) step(now time.Time, panelPos ui.Point, tgt dbMenuPill
 			st.fromA = dbMenuPillEntryAlpha
 			st.curA = dbMenuPillEntryAlpha
 			st.start = now
-			st.dur = dbMenuPillFadeDuration
+			st.dur = dbMenuPillFadeInDuration
 			st.quartic = false
 			st.moving = true
 		} else {

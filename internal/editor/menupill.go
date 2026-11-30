@@ -8,15 +8,121 @@ import (
 )
 
 const (
-	menuPillDuration       = 90 * time.Millisecond
-	menuPillMaxDuration    = 140 * time.Millisecond
-	menuPillFadeDuration   = 65 * time.Millisecond
-	menuPillLongDist       = float32(64)
-	menuPillEntryAlpha     = float32(0.78)
-	menuPillReanchorThresh = float32(24)
+	menuPillDuration        = 90 * time.Millisecond
+	menuPillMaxDuration     = 140 * time.Millisecond
+	menuPillFadeInDuration  = 55 * time.Millisecond
+	menuPillFadeOutDuration = 45 * time.Millisecond
+	menuPillLongDist        = float32(64)
+	menuPillReattachDist    = float32(48)
+	menuPillEntryAlpha      = float32(0.78)
+	menuPillReanchorThresh  = float32(24)
 )
 
 type glassMenuPillKey struct{}
+type glassMenuHoverKey struct{}
+
+// GlassMenuHover tracks whether a MenuBase / ContextMenuBase highlight was
+// activated by pointer hover so moving off an enabled item onto a disabled
+// item, separator, or outside the panel clears the visual highlight right away
+// without disturbing keyboard navigation or open submenu parents.
+type GlassMenuHover struct {
+	pointerOwned bool
+	heldSubmenu  bool
+	lastHiID     int
+}
+
+// LocalGlassMenuHover returns the per-panel hover ownership state stored via
+// ui.Local on panel.
+func LocalGlassMenuHover(panel ui.Element) *GlassMenuHover {
+	return ui.Local(panel, glassMenuHoverKey{}, func() GlassMenuHover {
+		return GlassMenuHover{lastHiID: -1}
+	})
+}
+
+// ItemActive reports whether item (identified by rowID within its panel)
+// should render its highlighted state this frame. When holdForSubmenu is true,
+// the parent highlight stays anchored while its submenu is open and restores
+// cleanly if the submenu closes via keyboard (Left/Escape).
+func (h *GlassMenuHover) ItemActive(item ui.Element, rowID int, disabled, holdForSubmenu bool) bool {
+	if disabled || !item.Highlighted() {
+		return false
+	}
+	// Reading Hovered() while highlighted ensures MyGo rebuilds the frame as
+	// soon as the pointer leaves this row onto a disabled row, separator, or
+	// outside the menu panel.
+	hov := item.Hovered()
+	if h == nil {
+		return true
+	}
+	if hov {
+		h.pointerOwned = true
+		h.heldSubmenu = holdForSubmenu
+		h.lastHiID = rowID
+		return true
+	}
+	if holdForSubmenu {
+		h.heldSubmenu = true
+		h.lastHiID = rowID
+		return true
+	}
+	if h.heldSubmenu && rowID == h.lastHiID {
+		h.heldSubmenu = false
+		h.pointerOwned = false
+		return true
+	}
+	if rowID != h.lastHiID {
+		h.pointerOwned = false
+		h.heldSubmenu = false
+		h.lastHiID = rowID
+		return true
+	}
+	return !h.pointerOwned
+}
+
+// GlassMenuPanel coordinates the sliding highlight capsule for a custom
+// MenuBase / ContextMenuBase panel (e.g. top-right More menu and its submenus).
+type GlassMenuPanel struct {
+	frame       glassMenuPanelFrame
+	pill        *glassMenuPillState
+	panelRadius float32
+}
+
+// NewGlassMenuPanel binds a per-panel sliding highlight capsule to panel.
+func NewGlassMenuPanel(panel ui.Element, panelRadius float32) *GlassMenuPanel {
+	return &GlassMenuPanel{
+		pill:        ui.Local(panel, glassMenuPillKey{}, func() glassMenuPillState { return glassMenuPillState{} }),
+		panelRadius: panelRadius,
+	}
+}
+
+// TrackHighlight records item as the active sliding-pill target for the
+// current build frame.
+func (p *GlassMenuPanel) TrackHighlight(item ui.Element, rowID int, color ui.Color, radius float32) {
+	if p == nil {
+		return
+	}
+	p.frame.hasHi = true
+	p.frame.hiItem = item
+	p.frame.hiRow = rowID
+	p.frame.hiColor = color
+	p.frame.hiRadius = radius
+	p.frame.hiResolved = false
+}
+
+// HasHighlight reports whether any row in this panel recorded an active
+// highlight during the current build frame.
+func (p *GlassMenuPanel) HasHighlight() bool {
+	return p != nil && p.frame.hasHi
+}
+
+// Paint renders the sliding highlight capsule behind the panel's children.
+func (p *GlassMenuPanel) Paint(pt *ui.Painter, panelRect ui.Rect, fallbackColor ui.Color) {
+	if p == nil || p.pill == nil {
+		return
+	}
+	tgt := p.frame.resolveTarget(panelRect, false, fallbackColor, fallbackColor, fallbackColor)
+	paintGlassMenuPill(pt, panelRect, p.panelRadius, p.pill, tgt)
+}
 
 // glassMenuPillTarget describes the highlighted item inside a single glass menu
 // panel for the current frame, in panel-local DIP coordinates.
@@ -178,7 +284,7 @@ func (st *glassMenuPillState) step(now time.Time, panelPos ui.Point, tgt glassMe
 				st.moving = true
 				st.quartic = false
 				st.start = now
-				st.dur = menuPillFadeDuration
+				st.dur = menuPillFadeOutDuration
 				st.fromRect = st.curRect
 				st.targetRect = st.curRect
 				st.fromCol = st.curCol
@@ -199,7 +305,8 @@ func (st *glassMenuPillState) step(now time.Time, panelPos ui.Point, tgt glassMe
 		st.targetCol = tgt.color
 		st.targetRad = tgt.radius
 		st.toA = 1
-		if st.curA <= 0.05 {
+		reattachDist := float32(math.Hypot(float64(tgt.rect.X-st.curRect.X), float64(tgt.rect.Y-st.curRect.Y)))
+		if st.curA <= 0.05 || reattachDist > menuPillReattachDist {
 			st.fromRect = tgt.rect
 			st.curRect = tgt.rect
 			st.fromCol = tgt.color
@@ -207,7 +314,7 @@ func (st *glassMenuPillState) step(now time.Time, panelPos ui.Point, tgt glassMe
 			st.fromA = menuPillEntryAlpha
 			st.curA = menuPillEntryAlpha
 			st.start = now
-			st.dur = menuPillFadeDuration
+			st.dur = menuPillFadeInDuration
 			st.quartic = false
 			st.moving = true
 		} else {
