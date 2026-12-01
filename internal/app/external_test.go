@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/spacefs"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -912,5 +913,300 @@ func TestExternalMissingSnapshot(t *testing.T) {
 			tt.Frame()
 			savePNG(t, filepath.Join(dir, tc.name+".png"), tt)
 		})
+	}
+}
+
+func TestClearAndHideExternalSpace(t *testing.T) {
+	a, tt := newTestApp(t)
+	first := externalFile(t, "First.md", "# First\n\nFirst body\n")
+	second := externalFile(t, "Second.md", "# Second\n\nSecond body\n")
+	if !a.openSystemFile(first) || !a.openSystemFile(second) {
+		t.Fatal("open external files")
+	}
+	sp := a.state.Get(space.ExternalID)
+	if sp == nil || len(sp.ExternalFiles) != 2 {
+		t.Fatalf("external collection: %+v", sp)
+	}
+	a.doc.ed.ReplaceText(nil, "Edited ")
+	a.clearAndHideExternal()
+	if a.state.Get(space.ExternalID) != nil {
+		t.Fatal("external space still present")
+	}
+	for _, d := range a.residentDocuments() {
+		if d.space != nil && d.space.IsExternal() {
+			t.Fatal("external editor still open")
+		}
+	}
+	b, err := os.ReadFile(second)
+	if err != nil || !strings.Contains(string(b), "Edited") {
+		t.Fatalf("dirty external edit not saved: %q %v", b, err)
+	}
+	for _, file := range []string{first, second} {
+		if _, err := os.Stat(file); err != nil {
+			t.Fatalf("clear removed %s: %v", file, err)
+		}
+	}
+	tt.Frame()
+	tt.Advance(7 * time.Second)
+	tt.Frame()
+	if tt.HasText("外部空间") {
+		t.Fatalf("external space still shown: %q", tt.Texts())
+	}
+	if !a.openSystemFile(second) {
+		t.Fatal("reopen external file")
+	}
+	sp = a.state.Get(space.ExternalID)
+	if sp == nil || len(sp.ExternalFiles) != 1 {
+		t.Fatalf("external space not recreated: %+v", sp)
+	}
+}
+
+func TestClearAndHideExternalPromptsWhenAutosaveOff(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.prefs.NoAutosave = true
+	file := externalFile(t, "Manual.md", "# Manual\n\nOriginal\n")
+	if !a.openSystemFile(file) {
+		t.Fatal("open external file")
+	}
+	a.doc.ed.ReplaceText(nil, "Unsaved ")
+	a.clearAndHideExternal()
+	tt.Frame()
+	if !a.unsaved.open || a.state.Get(space.ExternalID) == nil {
+		t.Fatalf("autosave-off clear: prompt %v, space present %v", a.unsaved.open, a.state.Get(space.ExternalID) != nil)
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.unsaved.open || a.state.Get(space.ExternalID) == nil {
+		t.Fatal("cancel did not keep the external space")
+	}
+	a.clearAndHideExternal()
+	tt.Frame()
+	if err := tt.Click("不保存"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.state.Get(space.ExternalID) != nil {
+		t.Fatal("don't-save did not hide the external space")
+	}
+	b, err := os.ReadFile(file)
+	if err != nil || strings.Contains(string(b), "Unsaved") {
+		t.Fatalf("don't-save wrote the edit: %q %v", b, err)
+	}
+}
+
+func TestClearAndHideExternalFromSettings(t *testing.T) {
+	a, tt := newTestApp(t)
+	file := externalFile(t, "Settings.md", "# Settings\n")
+	if !a.openSystemFile(file) {
+		t.Fatal("open external file")
+	}
+	a.openSettings(tabSpaces)
+	scrollSettingsTo(t, tt, "清空并隐藏 外部空间")
+	if !tt.HasText("清空并隐藏 外部空间") {
+		t.Fatalf("missing clear-and-hide action: %q", tt.Texts())
+	}
+	if err := tt.Click("清空并隐藏 外部空间"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.state.Get(space.ExternalID) != nil {
+		t.Fatal("settings action kept the external space")
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal("settings action removed the file")
+	}
+}
+
+func TestClearAndHideExternalPaletteCommand(t *testing.T) {
+	a, tt := newTestApp(t)
+	if !a.openSystemFile(externalFile(t, "Palette.md", "# Palette\n")) {
+		t.Fatal("open external file")
+	}
+	settle(tt)
+	a.openPalette()
+	a.palette.query = "清空并隐藏"
+	tt.Frame()
+	if !tt.HasText("清空并隐藏外部空间") {
+		t.Fatalf("missing clear-and-hide command: %q", tt.Texts())
+	}
+	found := false
+	for _, act := range a.actions() {
+		if act.title == "清空并隐藏外部空间" {
+			found = true
+			if !act.danger {
+				t.Fatal("clearing a non-empty collection should ask for confirmation")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("clear-and-hide action missing from the command bar model")
+	}
+}
+
+func TestExternalCannotLeaveZeroSpaces(t *testing.T) {
+	a, _ := newTestApp(t)
+	personal := a.state.ActiveSpace()
+	if !a.openSystemFile(externalFile(t, "Only.md", "# Only\n")) {
+		t.Fatal("open external file")
+	}
+	if a.regularSpaceCount() != 1 {
+		t.Fatalf("regular spaces = %d, want 1", a.regularSpaceCount())
+	}
+	a.removeSpace(personal.ID)
+	if a.state.Get(personal.ID) == nil {
+		t.Fatal("removed the last ordinary space while the external space existed")
+	}
+	// A state that already lost its ordinary spaces (for example one written by
+	// an older build) must not lose the external space too.
+	if err := a.state.Remove(personal.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.clearAndHideExternal()
+	if a.state.Get(space.ExternalID) == nil {
+		t.Fatal("hid the only remaining space")
+	}
+}
+
+func TestClearAndHideExternalSaveConflictKeepsSpace(t *testing.T) {
+	a, _ := newTestApp(t)
+	if !a.openSystemFile(externalFile(t, "Conflict.md", "# Conflict\n\nOriginal\n")) {
+		t.Fatal("open external file")
+	}
+	sp := a.state.Get(space.ExternalID)
+	a.doc.ed.ReplaceText(nil, "Changed ")
+	a.doc.conflict = true
+	a.clearAndHideExternal()
+	if a.state.Get(space.ExternalID) == nil {
+		t.Fatal("hid the space after a failed save")
+	}
+	if _, ok := sp.ExternalFiles[a.doc.rel]; !ok {
+		t.Fatal("dropped the reference after a failed save")
+	}
+	if a.doc == nil {
+		t.Fatal("closed the conflicted document")
+	}
+}
+
+func TestClearAndHideExternalDoesNotSaveOtherSpaces(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.prefs.NoAutosave = true
+	personal := a.state.ActiveSpace()
+	if !a.openSystemFile(externalFile(t, "External.md", "# External\n")) {
+		t.Fatal("open external file")
+	}
+	ext := a.state.Get(space.ExternalID)
+	extRel := a.doc.rel
+	a.switchSpace(personal.ID)
+	if a.state.ActiveSpace() != personal || a.doc == nil {
+		t.Fatal("did not return to the ordinary space")
+	}
+	a.doc.ed.ReplaceText(nil, "Unsaved change ")
+	if !a.doc.dirty() {
+		t.Fatal("edit did not dirty the ordinary document")
+	}
+	if !a.switchSpaceOnly(ext.ID) {
+		t.Fatal("switch to external")
+	}
+	a.openIn(ext, extRel)
+	if a.doc == nil || a.doc.space != ext {
+		t.Fatal("external document not reopened")
+	}
+	a.clearAndHideExternal()
+	if a.state.Get(space.ExternalID) != nil {
+		t.Fatal("external space still present")
+	}
+	b, err := os.ReadFile(filepath.Join(personal.Root, "Welcome.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "Unsaved change") {
+		t.Fatal("hiding saved another space's unsaved edit")
+	}
+}
+
+func TestClearAndHideExternalCancelsSpaceForm(t *testing.T) {
+	a, _ := newTestApp(t)
+	if !a.openSystemFile(externalFile(t, "Form.md", "# Form\n")) {
+		t.Fatal("open external file")
+	}
+	sp := a.state.Get(space.ExternalID)
+	a.editSpace(sp)
+	if !a.spaceForm.open || a.spaceForm.id != sp.ID {
+		t.Fatal("theme form did not open")
+	}
+	a.clearAndHideExternal()
+	if a.spaceForm.open {
+		t.Fatal("theme form survived hiding")
+	}
+	// A form whose space vanished must never create an ordinary space on the
+	// internal metadata folder.
+	before := len(a.state.Spaces)
+	a.spaceForm = spaceForm{open: true, id: sp.ID, name: "External", root: sp.Root, cardOpen: true}
+	a.submitSpace()
+	if len(a.state.Spaces) != before {
+		t.Fatal("stale form created a new space")
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "Welcome.md")); !os.IsNotExist(err) {
+		t.Fatal("stale form wrote a starter document into the metadata folder")
+	}
+}
+
+func TestClearAndHideExternalClearsFixedIDState(t *testing.T) {
+	a, _ := newTestApp(t)
+	if !a.openSystemFile(externalFile(t, "Panels.md", "# Panels\n")) {
+		t.Fatal("open external file")
+	}
+	sp := a.state.Get(space.ExternalID)
+	a.versions = versionsState{open: true, for_: a.doc}
+	a.mergeUI = threeWayMergeState{open: true, spaceID: sp.ID, diskConflictDoc: a.doc}
+	a.qa.sessions = map[string]*qaSession{sp.ID: {}}
+	a.qa.spaces = map[string]*spacefs.FS{sp.ID: nil}
+	a.clearAndHideExternal()
+	if a.versions.open || a.mergeUI.open {
+		t.Fatal("document panels survived the hidden space")
+	}
+	if _, ok := a.qa.sessions[sp.ID]; ok {
+		t.Fatal("QA session survived the hidden space")
+	}
+	if _, ok := a.qa.spaces[sp.ID]; ok {
+		t.Fatal("QA view survived the hidden space")
+	}
+	if a.state.Get(space.ExternalID) != nil {
+		t.Fatal("external space still present")
+	}
+}
+
+func TestClearAndHideExternalRestoresSplit(t *testing.T) {
+	a, _ := newTestApp(t)
+	personal := a.state.ActiveSpace()
+	if !a.beginSplit() {
+		t.Fatal("begin split")
+	}
+	a.addSplitPane()
+	a.palette.open = false
+	a.palette.pane = nil
+	if !a.fillPane(a.split.panes[1], personal.ID, "Journal/Ideas.md") {
+		t.Fatal("fill second pane")
+	}
+	if a.split == nil || len(a.split.panes) != 2 {
+		t.Fatalf("split setup: %+v", a.split)
+	}
+	if !a.openSystemFile(externalFile(t, "Split.md", "# Split\n")) {
+		t.Fatal("open external file")
+	}
+	if !a.session(personal.ID).splitShown {
+		t.Fatal("personal split not recorded before leaving")
+	}
+	a.clearAndHideExternal()
+	if a.state.ActiveSpace() != personal {
+		t.Fatalf("active space = %v", a.state.ActiveSpace())
+	}
+	if a.split == nil || len(a.split.panes) != 2 {
+		t.Fatalf("split not restored: %+v", a.split)
+	}
+	if a.doc == nil || a.doc.space != personal {
+		t.Fatalf("unexpected active document: %+v", a.doc)
 	}
 }

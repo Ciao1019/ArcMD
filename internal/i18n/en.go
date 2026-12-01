@@ -80,6 +80,11 @@ var en = map[string]string{
 	"已清理外部空间中 1 个不存在的文件。":     "Cleaned 1 missing file from External.",
 	"已清理外部空间中 %d 个不存在的文件。":    "Cleaned %d missing files from External.",
 	"已清理外部空间中 %d 个不存在的文件，另有 %d 个因存在未保存修改已跳过。": "Cleaned %d missing file(s) from External; skipped %d with unsaved changes.",
+	"清空并隐藏":     "Clear and Hide",
+	"清空并隐藏 ":    "Clear and hide ",
+	"清空并隐藏外部空间": "Clear and Hide External Space",
+	"移除所有外部文件引用并隐藏此空间，文件保留在原位置": "Remove all external file references and hide this space; files stay where they are",
+	"已清空并隐藏外部空间，文件保留在原位置。":      "External space cleared and hidden. Files stay where they are.",
 
 	" %d 个月前":       " %d months ago",
 	" %d 分钟前":       " %d min ago",

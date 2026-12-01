@@ -573,6 +573,21 @@ func (st *State) Remove(id string) error {
 	if id == ExternalID {
 		return ErrBuiltIn
 	}
+	return st.remove(id)
+}
+
+// HideExternal removes the built-in external collection after its entries have
+// been cleared. The metadata folder stays on disk, and opening another external
+// file creates the collection again. Unlike Remove, this is the explicit
+// clear-and-hide action the interface offers for the built-in space.
+func (st *State) HideExternal() error {
+	if st.Get(ExternalID) == nil {
+		return ErrNotFound
+	}
+	return st.remove(ExternalID)
+}
+
+func (st *State) remove(id string) error {
 	i := slices.IndexFunc(st.Spaces, func(s *Space) bool { return s.ID == id })
 	if i < 0 {
 		return ErrNotFound

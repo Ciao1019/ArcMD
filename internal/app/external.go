@@ -125,6 +125,127 @@ func (a *App) forgetExternal(sp *space.Space, rel string) {
 	a.refreshSearch()
 }
 
+// clearAndHideExternal drops every registered external file and then hides the
+// built-in collection. The files stay where they are; opening one again creates
+// the collection anew. Open editors are saved first (or the usual Save / Don't
+// Save / Cancel prompt decides), and a failed save or conflict stops the action
+// before any reference is dropped.
+func (a *App) clearAndHideExternal() {
+	sp := a.state.Get(space.ExternalID)
+	if sp == nil || a.regularSpaceCount() == 0 {
+		return
+	}
+	var docs []*document
+	for _, d := range a.residentDocuments() {
+		if d.space == sp {
+			docs = append(docs, d)
+		}
+	}
+	if !a.confirmLeaveDocs(docs, func() { a.clearAndHideExternal() }) {
+		return
+	}
+	if a.spaceForm.open && a.spaceForm.id == sp.ID {
+		a.cancelSpaceForm()
+	}
+	if active := a.state.ActiveSpace(); active != nil && active.IsExternal() {
+		a.suspendSplit()
+	}
+	a.dismissPreview()
+	a.releasePDFHandles(sp, "")
+	rels := make([]string, 0, len(sp.ExternalFiles))
+	for rel := range sp.ExternalFiles {
+		rels = append(rels, rel)
+	}
+	// Drop panels that would otherwise keep an external document resident, so
+	// replaceReferences can close every editor below. A document held only by
+	// one of these panels is not in residentDocuments, so retire it explicitly.
+	var panelDocs []*document
+	if a.versions.open && a.versions.for_ != nil && a.versions.for_.space == sp {
+		panelDocs = append(panelDocs, a.versions.for_)
+		a.versions = versionsState{}
+	}
+	if a.mergeUI.open && (a.mergeUI.spaceID == sp.ID || (a.mergeUI.diskConflictDoc != nil && a.mergeUI.diskConflictDoc.space == sp)) {
+		if a.mergeUI.diskConflictDoc != nil && a.mergeUI.diskConflictDoc.space == sp {
+			panelDocs = append(panelDocs, a.mergeUI.diskConflictDoc)
+		}
+		a.mergeUI = threeWayMergeState{}
+	}
+	a.retireClosedDocuments(panelDocs...)
+	for _, d := range a.residentDocuments() {
+		if d.space == sp {
+			a.replaceReferences(d, nil)
+		}
+	}
+	for _, rel := range rels {
+		if a.renameSpace == sp.ID && a.renaming == rel {
+			a.renaming = ""
+		}
+		a.forgetPicks(sp.ID, rel)
+		a.forgetCopied(sp.ID, rel)
+		a.state.Forget(sp.ID, rel)
+		delete(sp.ExternalFiles, rel)
+		_ = history.Forget(sp.Root, rel)
+	}
+	if a.state.HideExternal() != nil {
+		return
+	}
+	if s := a.qa.sessions[sp.ID]; s != nil {
+		if s.cancel != nil {
+			s.cancel()
+		}
+		delete(a.qa.sessions, sp.ID)
+	}
+	delete(a.qa.spaces, sp.ID)
+	delete(a.library.trees, sp.ID)
+	delete(a.library.errs, sp.ID)
+	a.forgetHistorySpace(sp.ID)
+	a.invalidateConflictsCache()
+	a.forgetCopiedSpace(sp.ID)
+	delete(a.sessions, sp.ID)
+	delete(a.pageTrees, sp.ID)
+	a.saveState()
+	a.refreshTree()
+	a.refreshSearch()
+	if a.library.open {
+		a.loadLibrary()
+	}
+	if next := a.state.ActiveSpace(); next != nil {
+		a.ensureSplitRestored(next)
+		if session := a.session(next.ID); a.doc == nil && session.splitShown && session.split != nil {
+			a.restoreSplit(session.split, session.split.active)
+		} else if a.doc == nil && next.LastOpen != "" {
+			a.open(next.LastOpen)
+		}
+	}
+	a.notify("已清空并隐藏外部空间，文件保留在原位置。")
+}
+
+// forgetHistorySpace drops navigation entries of a hidden space and keeps the
+// current index on the nearest surviving entry.
+func (a *App) forgetHistorySpace(id string) {
+	if len(a.history) == 0 {
+		return
+	}
+	at := a.at
+	kept := make([]place, 0, len(a.history))
+	nextAt := 0
+	for i, p := range a.history {
+		if p.space == id {
+			continue
+		}
+		kept = append(kept, p)
+		if i <= at {
+			nextAt = len(kept) - 1
+		}
+	}
+	a.history = kept
+	if len(kept) == 0 {
+		a.at = 0
+		return
+	}
+	a.at = min(max(nextAt, 0), len(kept)-1)
+}
+
 func (a *App) chooseExternalFiles() {
 	if a.win == nil {
 		return
