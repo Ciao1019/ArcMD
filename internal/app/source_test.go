@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -596,5 +597,249 @@ func TestSourceModeSplitSnapshot(t *testing.T) {
 			}
 			writePNG(t, filepath.Join(dir, tc.name+".png"), tt.Image())
 		})
+	}
+}
+
+func TestSourceModeToggleLocatesCurrentLineAcrossTriggers(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("---\ntitle: Long Non-Canonical\n---\n\n")
+	b.WriteString("# Heading After Frontmatter ##\n\n")
+	for i := 1; i <= 30; i++ {
+		fmt.Fprintf(&b, "* star bullet %02d with _italic_ text\n", i)
+	}
+	b.WriteString("\n|ColA|ColB|\n|---|---|\n|Row1|Val1|\n|RowTarget|ValTarget|\n\n")
+	b.WriteString("~~~go\nfunc lineOne() {\n    targetCodeLine()\n}\n~~~\n\n")
+	for i := 1; i <= 25; i++ {
+		fmt.Fprintf(&b, "Paragraph %02d with __bold__ text.\n\n", i)
+	}
+	b.WriteString("```broken\nunclosed line 1\nunclosed target line\n")
+	raw := b.String()
+
+	lineOf := func(needle string) int {
+		idx := strings.Index(raw, needle)
+		if idx < 0 {
+			t.Fatalf("missing %q", needle)
+		}
+		return 1 + strings.Count(raw[:idx], "\n")
+	}
+	wantTableLine := lineOf("|RowTarget|ValTarget|")
+	wantCodeLine := lineOf("targetCodeLine()")
+	wantBrokenLine := lineOf("unclosed target line")
+	wantFirstHeadingLine := lineOf("# Heading After Frontmatter ##")
+
+	a, tt := newTestApp(t)
+	tt.SetSize(1240, 760)
+	if err := vault.Write(root(a), "Locate.md", raw); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("Locate.md")
+	tt.Frame()
+
+	// 1. Block 0 after YAML frontmatter via ⇧⌘M must jump to the heading line, not line 1.
+	focusDocument(a, tt)
+	leaf0, _ := a.doc.ed.Engine.LeafByID(a.doc.ed.Doc.Blocks[0].ID)
+	a.doc.ed.SetSelection(leaf0.Start, leaf0.Start)
+	tt.Frame()
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	for range 4 {
+		tt.Frame()
+	}
+	if !a.doc.source {
+		t.Fatal("⇧⌘M did not enter source mode")
+	}
+	if line, _ := lineColAtRune(a.doc.preview, a.doc.sourceCaret); line != wantFirstHeadingLine {
+		t.Fatalf("block 0 after frontmatter landed on line %d, want %d", line, wantFirstHeadingLine)
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	tt.Frame()
+
+	// 2. Compact table row 2 cell 2 via ⇧⌘M: caret lands on exact table row, scrolls into view, and accepts typing there!
+	var tblBlk *model.Block
+	for _, blk := range a.doc.ed.Doc.Blocks {
+		if blk.Kind == "table" {
+			tblBlk = blk
+			break
+		}
+	}
+	if tblBlk == nil {
+		t.Fatal("missing table block")
+	}
+	cell := tblBlk.Children[2].Children[1]
+	cellLeaf, ok := a.doc.ed.Engine.LeafByID(cell.ID)
+	if !ok {
+		t.Fatal("missing table cell leaf")
+	}
+	a.doc.ed.RevealBlock(tblBlk.ID)
+	tt.Frame()
+	a.doc.ed.SetSelection(cellLeaf.Start, cellLeaf.Start)
+	tt.Frame()
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	for range 4 {
+		tt.Frame()
+	}
+	gotLine, _ := lineColAtRune(a.doc.preview, a.doc.sourceCaret)
+	if gotLine != wantTableLine {
+		t.Fatalf("compact table caret landed on line %d, want %d", gotLine, wantTableLine)
+	}
+	if a.doc.previewScroll.Y <= 0 {
+		t.Fatalf("source editor did not scroll down to table line %d: scrollY=%v", wantTableLine, a.doc.previewScroll.Y)
+	}
+	// Target line should sit comfortably in the upper portion of the viewport (not pinned to line 1 or clipped off-screen).
+	if lineTop := a.doc.sourceLines.Top(wantTableLine - 1); lineTop < a.doc.previewScroll.Y || lineTop > a.doc.previewScroll.Y+420 {
+		t.Fatalf("table line %d top=%v not positioned near upper viewport (scrollY=%v)", wantTableLine, lineTop, a.doc.previewScroll.Y)
+	}
+	// Verify live keyboard typing inserts at the exact target line (focus + live TextArea caret).
+	tt.Type("X")
+	tt.Frame()
+	lines := strings.Split(a.doc.preview, "\n")
+	if !strings.Contains(lines[wantTableLine-1], "X") {
+		t.Fatalf("typing after ⇧⌘M did not land on line %d: got %q", wantTableLine, lines[wantTableLine-1])
+	}
+	// Undo the marker edit and verify split preview syncs directly to the compact table block.
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Frame()
+	a.toggleSourceSplit(a.doc)
+	for range 3 {
+		tt.Frame()
+	}
+	if a.doc.sourcePreviewEd == nil || a.doc.sourcePreviewEd.Scroll.Y <= 0 {
+		t.Fatalf("split preview did not scroll to compact table block: ed=%v scrollY=%v", a.doc.sourcePreviewEd, func() float32 {
+			if a.doc.sourcePreviewEd == nil {
+				return -1
+			}
+			return a.doc.sourcePreviewEd.Scroll.Y
+		}())
+	}
+	a.toggleSourceSplit(a.doc)
+	tt.Frame()
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	tt.Frame()
+
+	// 3. Tilde code block line 2 via "⋯" more menu -> "源码".
+	var codeBlk *model.Block
+	for _, blk := range a.doc.ed.Doc.Blocks {
+		if blk.Kind == "code" && strings.Contains(blk.Text(), "targetCodeLine") {
+			codeBlk = blk
+			break
+		}
+	}
+	if codeBlk == nil {
+		t.Fatal("missing tilde code block")
+	}
+	codeLeaf, _ := a.doc.ed.Engine.LeafByID(codeBlk.ID)
+	codePos := strings.Index(codeBlk.Text(), "targetCodeLine")
+	a.doc.ed.RevealBlock(codeBlk.ID)
+	tt.Frame()
+	a.doc.ed.SetSelection(codeLeaf.Start+model.Len(codeBlk.Text()[:codePos]), codeLeaf.Start+model.Len(codeBlk.Text()[:codePos]))
+	tt.Frame()
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("click 更多: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Markdown 源码模式"); err != nil {
+		t.Fatalf("click Markdown 源码模式 in more menu: %v", err)
+	}
+	for range 4 {
+		tt.Frame()
+	}
+	if !a.doc.source {
+		t.Fatal("more menu did not enter source mode")
+	}
+	if gotLine, _ := lineColAtRune(a.doc.preview, a.doc.sourceCaret); gotLine != wantCodeLine {
+		t.Fatalf("more menu -> tilde code line landed on line %d, want %d", gotLine, wantCodeLine)
+	}
+	// Verify header status bar reports the target line and live typing works immediately.
+	if !tt.HasText(fmt.Sprintf("第 %d 行", wantCodeLine)) {
+		t.Fatalf("header status bar does not report 第 %d 行; texts=%q", wantCodeLine, tt.Texts())
+	}
+	tt.Type("Y")
+	tt.Frame()
+	lines = strings.Split(a.doc.preview, "\n")
+	if !strings.Contains(lines[wantCodeLine-1], "Y") {
+		t.Fatalf("typing after more-menu source switch did not land on line %d: got %q", wantCodeLine, lines[wantCodeLine-1])
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Frame()
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	tt.Frame()
+
+	// 4. Unclosed broken code fence at bottom via toolbar button "源码模式" (when enabled) / palette.
+	var brokenBlk *model.Block
+	for _, blk := range a.doc.ed.Doc.Blocks {
+		if blk.Kind == "code" && strings.Contains(blk.Text(), "unclosed target line") {
+			brokenBlk = blk
+			break
+		}
+	}
+	if brokenBlk == nil {
+		t.Fatal("missing broken unclosed code block")
+	}
+	brokenLeaf, _ := a.doc.ed.Engine.LeafByID(brokenBlk.ID)
+	brokenPos := strings.Index(brokenBlk.Text(), "unclosed target line")
+	a.doc.ed.RevealBlock(brokenBlk.ID)
+	tt.Frame()
+	a.doc.ed.SetSelection(brokenLeaf.Start+model.Len(brokenBlk.Text()[:brokenPos]), brokenLeaf.Start+model.Len(brokenBlk.Text()[:brokenPos]))
+	tt.Frame()
+	// Open command palette and run "Markdown 源码模式".
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Frame()
+	tt.Type("Markdown 源码模式")
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	for range 4 {
+		tt.Frame()
+	}
+	if !a.doc.source {
+		t.Fatal("command palette did not enter source mode")
+	}
+	if gotLine, _ := lineColAtRune(a.doc.preview, a.doc.sourceCaret); gotLine != wantBrokenLine {
+		t.Fatalf("palette -> unclosed broken code line landed on line %d, want %d", gotLine, wantBrokenLine)
+	}
+	tt.Type("Z")
+	tt.Frame()
+	lines = strings.Split(a.doc.preview, "\n")
+	if !strings.Contains(lines[wantBrokenLine-1], "Z") {
+		t.Fatalf("typing after palette source switch did not land on line %d: got %q", wantBrokenLine, lines[wantBrokenLine-1])
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Frame()
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	tt.Frame()
+
+	// 5. Custom toolbar "源码模式" button preserves current caret line after mouse click.
+	a.setToolbarItems([]string{"source"})
+	tt.Frame()
+	a.doc.ed.RevealBlock(codeBlk.ID)
+	tt.Frame()
+	a.doc.ed.SetSelection(codeLeaf.Start+model.Len(codeBlk.Text()[:codePos]), codeLeaf.Start+model.Len(codeBlk.Text()[:codePos]))
+	tt.Frame()
+	if err := tt.Click("源码模式"); err != nil {
+		t.Fatalf("click 源码模式 toolbar button: %v", err)
+	}
+	for range 4 {
+		tt.Frame()
+	}
+	if !a.doc.source {
+		t.Fatal("toolbar 源码模式 button did not enter source mode")
+	}
+	if gotLine, _ := lineColAtRune(a.doc.preview, a.doc.sourceCaret); gotLine != wantCodeLine {
+		t.Fatalf("toolbar button -> code line landed on line %d, want %d", gotLine, wantCodeLine)
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	tt.Frame()
+
+	// 6. Scrolled-down viewport with caret left at top (read-only browsing): lands on visible block, not line 1.
+	a.doc.ed.SetSelection(0, 0)
+	a.doc.ed.ScrollToBlock(brokenBlk.ID)
+	for range 3 {
+		tt.Frame()
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	for range 4 {
+		tt.Frame()
+	}
+	if gotLine, _ := lineColAtRune(a.doc.preview, a.doc.sourceCaret); gotLine < wantCodeLine {
+		t.Fatalf("scrolled viewport without moving caret landed on line %d, expected visible block >= %d", gotLine, wantCodeLine)
 	}
 }

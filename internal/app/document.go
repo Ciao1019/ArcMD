@@ -1,6 +1,8 @@
 package app
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -72,51 +74,53 @@ type document struct {
 	baselineSkeleton [32]byte
 	baselinePending  bool
 	// dirtyRev, dirtyKnown and dirtyNow remember dirty for a revision.
-	dirtyRev            uint64
-	dirtyVersion        uint64
-	dirtyKnown          bool
-	dirtyNow            bool
-	textDirtyKnown      bool
-	skeletonDirty       bool
-	textDirty           map[string]bool
-	baselineRuns        map[string][16]byte
-	baselineOrigRuns    map[string][]model.Run
-	loadErr             error
-	preview             string
-	previewScroll       ui.ScrollState
-	previewCaret        int
-	previewCaretPending bool
-	previewEnteredY     float32
-	sourceInit          bool
-	sourceSynced        string
-	sourceObserved      string
-	sourceSavedText     string
-	sourceSavedKnown    bool
-	sourceBaselineStale bool
-	sourceVersion       uint64
-	sourceComposing     bool
-	sourceFocusPending  bool
-	sourceCaret         int
-	sourceSelStart      int
-	sourceSelEnd        int
-	sourceCaretMoved    bool
-	sourceLines         ui.TextLines
-	sourcePlain         string
-	sourcePlainVer      uint64
-	sourcePlainKnown    bool
-	sourceTabOp         int
-	sourceFind          sourceFindState
-	sourceHighlight     *editor.SourceHighlightCache
-	sourceSplit         bool
-	sourceSplitFrac     float32
-	sourceSplitVFrac    float32
-	sourcePreviewEd     *editor.Editor
-	sourcePreviewText   string
-	sourcePreviewAt     time.Time
-	sourcePreviewDirty  bool
-	sourcePreviewLine   int
-	modeSwitchPending   bool
-	modeAt              time.Time
+	dirtyRev                   uint64
+	dirtyVersion               uint64
+	dirtyKnown                 bool
+	dirtyNow                   bool
+	textDirtyKnown             bool
+	skeletonDirty              bool
+	textDirty                  map[string]bool
+	baselineRuns               map[string][16]byte
+	baselineOrigRuns           map[string][]model.Run
+	loadErr                    error
+	preview                    string
+	previewScroll              ui.ScrollState
+	previewCaret               int
+	previewCaretPending        bool
+	previewScrollCenterPending bool
+	previewEnteredY            float32
+	sourceInit                 bool
+	sourceSynced               string
+	sourceObserved             string
+	sourceSavedText            string
+	sourceSavedKnown           bool
+	sourceBaselineStale        bool
+	sourceVersion              uint64
+	sourceComposing            bool
+	sourceFocusPending         bool
+	sourceCaret                int
+	sourceSelStart             int
+	sourceSelEnd               int
+	sourceCaretMoved           bool
+	sourceLines                ui.TextLines
+	sourcePlain                string
+	sourcePlainVer             uint64
+	sourcePlainKnown           bool
+	sourceTabOp                int
+	sourceFind                 sourceFindState
+	sourceHighlight            *editor.SourceHighlightCache
+	sourceSplit                bool
+	sourceSplitFrac            float32
+	sourceSplitVFrac           float32
+	sourcePreviewEd            *editor.Editor
+	sourcePreviewText          string
+	sourcePreviewMap           *editor.MarkdownSourceMap
+	sourcePreviewAt            time.Time
+	sourcePreviewDirty         bool
+	sourcePreviewLine          int
+	modeSwitchPending          bool
+	modeAt                     time.Time
 	// conflict is set when the file changed elsewhere while the document
 	// has unsaved edits, diskNow holding what the file says; missing when
 	// the file went. Saving waits for the user either way (conflictBar).
@@ -134,6 +138,8 @@ type document struct {
 	justSaved bool
 	// Async image decode cache keyed by document-relative URL.
 	imgCache map[string]cachedImage
+	imgDims  map[string]cachedImageDim
+	imgClock uint64
 	// closed is set once the document is no longer resident, cancelling any
 	// queued background image decodes and releasing cached bitmaps.
 	closed atomic.Bool
@@ -621,7 +627,14 @@ type cachedImage struct {
 	size           int64
 	loading        bool
 	pixelsReleased bool
+	lastUsed       uint64
 	resource       editor.ImageResource
+}
+
+type cachedImageDim struct {
+	modNano       int64
+	size          int64
+	width, height int
 }
 
 // changed hashes the document and compares it with the saved baseline.
@@ -655,14 +668,16 @@ func (d *document) toggleMode() {
 	d.modeSwitchPending = true
 	d.modeAt = time.Time{}
 	if !d.source {
-		targetID := d.ed.ActiveOrTopBlockID()
+		anchor := d.ed.SourceAnchor()
 		richDirty := d.dirty()
 		doc := d.ed.Committed()
 		d.initSourceBuffer(d.diskText, richDirty)
-		d.previewCaret = markdownBlockRuneOffset(doc, d.preview, targetID)
+		d.previewCaret = editor.MarkdownSourceOffset(doc, d.preview, anchor)
 		d.sourceCaret = d.previewCaret
 		d.sourceSelStart, d.sourceSelEnd = d.previewCaret, d.previewCaret
+		d.previewScroll.Y = 0
 		d.previewCaretPending = true
+		d.previewScrollCenterPending = d.previewCaret > 0
 		d.sourceFocusPending = true
 		d.previewEnteredY = -1
 		d.source = true
@@ -674,6 +689,7 @@ func (d *document) toggleMode() {
 	changed := d.syncSourceToModel()
 	d.sourceFind.open = false
 	d.sourceComposing = false
+	d.previewScrollCenterPending = false
 	d.releaseSourcePreview()
 	doc := d.ed.Committed()
 	if caretMoved || changed {
@@ -682,6 +698,13 @@ func (d *document) toggleMode() {
 			if changed {
 				if leaf, ok := d.ed.Engine.LeafByID(id); ok {
 					d.ed.SetSelection(leaf.Start, leaf.Start)
+				} else {
+					for i := 0; i < d.ed.Engine.LeafCount(); i++ {
+						if leaf := d.ed.Engine.LeafAtIndex(i); leaf.Owner == id {
+							d.ed.SetSelection(leaf.Start, leaf.Start)
+							break
+						}
+					}
 				}
 			}
 		}
@@ -702,111 +725,8 @@ func abs32Doc(v float32) float32 {
 	return v
 }
 
-func markdownBodyStartByte(md string) int {
-	if !strings.HasPrefix(md, "---\n") && !strings.HasPrefix(md, "---\r\n") {
-		return 0
-	}
-	nl := strings.IndexByte(md, '\n')
-	if nl < 0 {
-		return 0
-	}
-	end := nl + 1
-	for end < len(md) {
-		lineEnd := strings.IndexByte(md[end:], '\n')
-		var line string
-		if lineEnd >= 0 {
-			line = md[end : end+lineEnd+1]
-			end += lineEnd + 1
-		} else {
-			line = md[end:]
-			end = len(md)
-		}
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "---" || trimmed == "..." {
-			if strings.HasPrefix(md[end:], "\r\n") {
-				end += 2
-			} else if strings.HasPrefix(md[end:], "\n") {
-				end++
-			}
-			return end
-		}
-	}
-	return 0
-}
-
-func stepPastLineBreak(md string, at int) int {
-	for at < len(md) && (md[at] == ' ' || md[at] == '\t') {
-		at++
-	}
-	if strings.HasPrefix(md[at:], "\r\n") {
-		return at + 2
-	}
-	if at < len(md) && md[at] == '\n' {
-		return at + 1
-	}
-	return at
-}
-
-func advanceMarkdownPartOffset(md string, byteAt int, text string, afterContentLine bool) (partPos, nextByteAt int, nextAfterContent, ok bool) {
-	if text == "" {
-		if afterContentLine {
-			byteAt = stepPastLineBreak(md, byteAt)
-		}
-		if byteAt > len(md) {
-			return 0, byteAt, false, false
-		}
-		return byteAt, stepPastLineBreak(md, byteAt), false, true
-	}
-	pos := strings.Index(md[byteAt:], text)
-	if pos < 0 {
-		return 0, byteAt, afterContentLine, false
-	}
-	partPos = byteAt + pos
-	return partPos, partPos + len(text), true, true
-}
-
 func markdownBlockRuneOffset(doc *model.Document, md, blockID string) int {
-	if blockID == "" || md == "" || doc == nil {
-		return 0
-	}
-	parts := editor.ExportMarkdownParts(doc)
-	if len(parts) == 0 {
-		return 0
-	}
-	partByID := make(map[string]int, len(parts))
-	for i, p := range parts {
-		partByID[p.Block] = i
-	}
-	targetPart := -1
-	if idx, ok := partByID[blockID]; ok {
-		targetPart = idx
-	} else {
-		for _, b := range doc.Blocks {
-			if idx, ok := partByID[b.ID]; ok {
-				targetPart = idx
-			}
-			if b.ID == blockID {
-				break
-			}
-		}
-	}
-	if targetPart <= 0 {
-		return 0
-	}
-	byteAt := markdownBodyStartByte(md)
-	afterContent := false
-	for i := 0; i <= targetPart && i < len(parts); i++ {
-		partPos, nextByteAt, nextAfter, ok := advanceMarkdownPartOffset(md, byteAt, parts[i].Text, afterContent)
-		if !ok {
-			continue
-		}
-		if i == targetPart {
-			return utf8.RuneCountInString(md[:partPos])
-		}
-		byteAt = nextByteAt
-		afterContent = nextAfter
-	}
-	return 0
+	return editor.MarkdownSourceOffset(doc, md, editor.SourceAnchor{BlockID: blockID})
 }
 
 func markdownBlockAtFraction(doc *model.Document, md string, frac float32) string {
@@ -820,35 +740,7 @@ func markdownBlockAtRuneOffset(doc *model.Document, md string, targetRune int) s
 }
 
 func markdownBlockAtRuneOffsetWithFirst(doc *model.Document, md string, targetRune int) (blockID string, atOrBeforeFirst bool) {
-	if doc == nil || len(doc.Blocks) == 0 {
-		return "", true
-	}
-	parts := editor.ExportMarkdownParts(doc)
-	if len(parts) == 0 {
-		return "", true
-	}
-	byteAt := markdownBodyStartByte(md)
-	afterContent := false
-	chosen := parts[0].Block
-	beforeFirst := true
-	for i, p := range parts {
-		partPos, nextByteAt, nextAfter, ok := advanceMarkdownPartOffset(md, byteAt, p.Text, afterContent)
-		if !ok {
-			continue
-		}
-		startRune := utf8.RuneCountInString(md[:partPos])
-		if i == 0 && targetRune >= startRune {
-			beforeFirst = false
-		}
-		if startRune <= targetRune {
-			chosen = p.Block
-		} else {
-			break
-		}
-		byteAt = nextByteAt
-		afterContent = nextAfter
-	}
-	return chosen, beforeFirst
+	return editor.MarkdownBlockAtRuneOffset(doc, md, targetRune)
 }
 
 func (d *document) pollAsyncSave() {
@@ -1644,9 +1536,11 @@ func (d *document) startAsyncDatabaseAutosave(post func(func())) {
 // imageDecodeSem bounds concurrent background image decodes so rapid navigation
 // across image-heavy documents cannot fan out hundreds of simultaneous decoders.
 var (
-	imageDecodeSem     = make(chan struct{}, 4)
+	imageDecodeSem     = make(chan struct{}, 2)
 	activeImageDecodes atomic.Int32
 )
+
+const maxResidentDocImages = 16
 
 func (d *document) close() {
 	if d == nil {
@@ -1655,6 +1549,8 @@ func (d *document) close() {
 	d.closed.Store(true)
 	clear(d.imgCache)
 	d.imgCache = nil
+	clear(d.imgDims)
+	d.imgDims = nil
 	if d.pdf != nil {
 		d.pdf.Close()
 	}
@@ -1670,6 +1566,74 @@ func (d *document) close() {
 	d.releaseSourcePreview()
 }
 
+// evictBackgroundImages releases decoded raster bitmaps for a pinned or inactive
+// resident document that is not currently visible in any pane or window, while
+// keeping its scroll position, caret, undo stack, and header dimensions intact.
+func (d *document) evictBackgroundImages() {
+	if d == nil || (len(d.imgCache) == 0 && (d.ed == nil)) {
+		return
+	}
+	if len(d.imgCache) > 0 {
+		for _, c := range d.imgCache {
+			if c.loading {
+				return
+			}
+		}
+		clear(d.imgCache)
+		d.imgCache = nil
+	}
+	if d.ed != nil {
+		d.ed.EvictBitmaps()
+	}
+	if d.sourcePreviewEd != nil {
+		d.sourcePreviewEd.EvictBitmaps()
+	}
+}
+
+func (d *document) trimImages(keep map[string]bool) []string {
+	if d == nil || d.sourceSplit || len(d.imgCache) == 0 {
+		return nil
+	}
+	d.imgClock++
+	for u := range keep {
+		if c, ok := d.imgCache[u]; ok {
+			c.lastUsed = d.imgClock
+			d.imgCache[u] = c
+		}
+	}
+	if len(d.imgCache) <= maxResidentDocImages {
+		return nil
+	}
+	type cand struct {
+		url      string
+		lastUsed uint64
+	}
+	var cands []cand
+	for u, c := range d.imgCache {
+		if c.loading || keep[u] || d.imgClock-c.lastUsed <= 4 {
+			continue
+		}
+		cands = append(cands, cand{url: u, lastUsed: c.lastUsed})
+	}
+	slices.SortFunc(cands, func(a, b cand) int {
+		if a.lastUsed < b.lastUsed {
+			return -1
+		}
+		if a.lastUsed > b.lastUsed {
+			return 1
+		}
+		return strings.Compare(a.url, b.url)
+	})
+	need := len(d.imgCache) - maxResidentDocImages
+	var evicted []string
+	for i := 0; i < len(cands) && i < need; i++ {
+		u := cands[i].url
+		delete(d.imgCache, u)
+		evicted = append(evicted, u)
+	}
+	return evicted
+}
+
 func (d *document) releaseSourcePreview() {
 	if d == nil {
 		return
@@ -1679,6 +1643,7 @@ func (d *document) releaseSourcePreview() {
 		d.sourcePreviewEd = nil
 	}
 	d.sourcePreviewText = ""
+	d.sourcePreviewMap = nil
 	d.sourcePreviewDirty = false
 	d.sourcePreviewAt = time.Time{}
 	d.sourcePreviewLine = 0
@@ -1833,16 +1798,12 @@ func (d *document) imageResourceFrom(full, url string, post func(func())) editor
 		d.imgCache = make(map[string]cachedImage)
 	}
 	if c, ok := d.imgCache[url]; ok && c.modNano == modNano && c.size == size {
+		c.lastUsed = d.imgClock
+		d.imgCache[url] = c
 		return c.resource
 	}
 
-	w, h := 0, 0
-	if f, openErr := os.Open(full); openErr == nil {
-		if cfg, _, cfgErr := image.DecodeConfig(f); cfgErr == nil {
-			w, h = cfg.Width, cfg.Height
-		}
-		_ = f.Close()
-	}
+	w, h := d.probeLocalImageDims(full, modNano, size)
 	placeholder := editor.ImageResource{
 		Width:   w,
 		Height:  h,
@@ -1853,6 +1814,7 @@ func (d *document) imageResourceFrom(full, url string, post func(func())) editor
 		modNano:  modNano,
 		size:     size,
 		loading:  true,
+		lastUsed: d.imgClock,
 		resource: placeholder,
 	}
 	activeImageDecodes.Add(1)
@@ -1884,12 +1846,114 @@ func (d *document) imageResourceFrom(full, url string, post func(func())) editor
 			d.imgCache[url] = cachedImage{
 				modNano:  modNano,
 				size:     size,
+				lastUsed: d.imgClock,
 				resource: decoded,
 			}
 			d.invalidateImage(url)
 		})
 	}()
 	return placeholder
+}
+
+func (d *document) probeImageFrom(full, url string) editor.ImageResource {
+	if d == nil || d.closed.Load() {
+		return editor.ImageResource{}
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		problem := editor.ImageUnreadable
+		if errors.Is(err, os.ErrNotExist) {
+			problem = editor.ImageMissing
+		}
+		return editor.ImageResource{Problem: problem, Local: true}
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxLocalImageBytes {
+		return editor.ImageResource{Problem: editor.ImageUnreadable, Local: true}
+	}
+	modNano, size := info.ModTime().UnixNano(), info.Size()
+	if c, ok := d.imgCache[url]; ok && c.modNano == modNano && c.size == size {
+		return c.resource
+	}
+	w, h := d.probeLocalImageDims(full, modNano, size)
+	return editor.ImageResource{
+		Width:    w,
+		Height:   h,
+		Deferred: true,
+		Local:    true,
+	}
+}
+
+func (d *document) probeLocalImageDims(full string, modNano, size int64) (w, h int) {
+	if d.imgDims != nil {
+		if dim, ok := d.imgDims[full]; ok && dim.modNano == modNano && dim.size == size {
+			return dim.width, dim.height
+		}
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		return 0, 0
+	}
+	defer func() { _ = f.Close() }()
+	head := make([]byte, min(size, int64(64<<10)))
+	n, _ := io.ReadFull(f, head)
+	head = head[:n]
+	if _, err := f.Seek(0, io.SeekStart); err == nil {
+		if cfg, _, cfgErr := image.DecodeConfig(f); cfgErr == nil && cfg.Width > 0 && cfg.Height > 0 {
+			w, h = cfg.Width, cfg.Height
+			if jpegOrientation(head) >= 5 {
+				w, h = h, w
+			}
+		}
+	}
+	if d.imgDims == nil {
+		d.imgDims = make(map[string]cachedImageDim)
+	}
+	d.imgDims[full] = cachedImageDim{modNano: modNano, size: size, width: w, height: h}
+	return w, h
+}
+
+func jpegOrientation(jpg []byte) int {
+	if len(jpg) < 4 || jpg[0] != 0xff || jpg[1] != 0xd8 {
+		return 0
+	}
+	for i := 2; i+4 <= len(jpg); {
+		if jpg[i] != 0xff {
+			return 0
+		}
+		marker, size := jpg[i+1], int(binary.BigEndian.Uint16(jpg[i+2:]))
+		if marker == 0xda || size < 2 || i+2+size > len(jpg) {
+			return 0
+		}
+		seg := jpg[i+4 : i+2+size]
+		if marker == 0xe1 && len(seg) > 14 && string(seg[:6]) == "Exif\x00\x00" {
+			t := seg[6:]
+			var bo binary.ByteOrder
+			switch string(t[:2]) {
+			case "II":
+				bo = binary.LittleEndian
+			case "MM":
+				bo = binary.BigEndian
+			default:
+				return 0
+			}
+			ifd := int(bo.Uint32(t[4:]))
+			if ifd < 8 || ifd+2 > len(t) {
+				return 0
+			}
+			n := int(bo.Uint16(t[ifd:]))
+			for e := ifd + 2; e+12 <= len(t) && n > 0; e, n = e+12, n-1 {
+				if bo.Uint16(t[e:]) == 0x0112 && bo.Uint16(t[e+2:]) == 3 {
+					if o := int(bo.Uint16(t[e+8:])); o >= 1 && o <= 8 {
+						return o
+					}
+					return 0
+				}
+			}
+			return 0
+		}
+		i += 2 + size
+	}
+	return 0
 }
 
 func looksLikeSVG(data []byte) bool {
@@ -1921,7 +1985,28 @@ func looksLikeSVG(data []byte) bool {
 	}
 }
 
+const (
+	maxDisplayImageWidth  = 2400
+	maxDisplayImageHeight = 8192
+)
+
 func decodeImageBytes(data []byte, local bool) editor.ImageResource {
+	if cfg, fmtName, cfgErr := image.DecodeConfig(bytes.NewReader(data)); cfgErr == nil && cfg.Width > 0 && cfg.Height > 0 {
+		origW, origH := cfg.Width, cfg.Height
+		if jpegOrientation(data) >= 5 {
+			origW, origH = origH, origW
+		}
+		// Downscale oversized photos/screenshots for inline page display while
+		// keeping tall stitched screenshots sharp up to maxDisplayImageHeight.
+		// Lightbox zoom and cropping load native pixels on demand via LoadRawImage.
+		if fmtName != "gif" && (origW > maxDisplayImageWidth || origH > maxDisplayImageHeight || len(data) > 6<<20 && origW*origH > maxDisplayImageWidth*1440) {
+			scale := min(float64(maxDisplayImageWidth)/float64(origW), float64(maxDisplayImageHeight)/float64(origH), 1.0)
+			maxSide := max(int(float64(max(origW, origH))*scale+0.5), 1)
+			if bmp, err := ui.DecodeBitmapScaled(data, maxSide); err == nil {
+				return editor.ImageResource{Bitmap: bmp, Width: origW, Height: origH, Local: local}
+			}
+		}
+	}
 	if bmp, err := ui.DecodeBitmap(data); err == nil {
 		w, h := bmp.Size()
 		res := editor.ImageResource{Bitmap: bmp, Width: w, Height: h, Local: local}

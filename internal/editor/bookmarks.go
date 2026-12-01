@@ -167,31 +167,97 @@ func (e *Editor) ScrollToBlock(id string) {
 	e.bookmarks.quiet = true
 }
 
-// ActiveOrTopBlockID returns the top-level block owning the caret when it is
-// currently in view, or else the topmost block visible in the viewport.
-func (e *Editor) ActiveOrTopBlockID() string {
-	owner := e.Engine.LeafAt(e.Caret).Owner
-	if len(e.handles) == 0 {
-		if owner != "" {
-			return owner
-		}
-		if len(e.Doc.Blocks) > 0 {
-			return e.Doc.Blocks[0].ID
-		}
-		return ""
-	}
+// SourceAnchor describes the user's current position in the rich editor for
+// locating the corresponding line and offset in Markdown source mode.
+type SourceAnchor struct {
+	BlockID   string
+	LeafID    string
+	UTF16Off  int
+	FromCaret bool
+}
+
+// SourceAnchor returns the active reading or editing position in the rich
+// editor: the selected block when block selection is in view, the caret's leaf
+// and UTF-16 offset when the caret is in view, or else the topmost visible
+// top-level block in the viewport.
+func (e *Editor) SourceAnchor() SourceAnchor {
 	viewY := e.Scroll.Y
 	if e.scrollGlide.active {
 		viewY = e.scrollGlide.to
 	}
-	if owner != "" && e.Caret > 0 && viewY == 0 {
-		return owner
+	if e.outlineState.jump.id != "" {
+		viewY = e.outlineState.jump.to
 	}
-	if owner != "" && e.viewport > 0 {
-		if span, ok := e.blockSpan(owner); ok {
-			if span.Y+span.H >= viewY-32 && span.Y <= viewY+e.viewport+32 {
-				return owner
+	if e.bookmarks.reveal != "" {
+		if hi, ok := e.handleIDs[e.bookmarks.reveal]; ok {
+			viewY = max(0, e.indexedHandle(hi).top-24)
+		}
+	}
+	inView := func(id string) bool {
+		if id == "" {
+			return false
+		}
+		if len(e.handles) == 0 {
+			return true
+		}
+		if e.viewport <= 0 {
+			return false
+		}
+		span, ok := e.blockSpan(id)
+		return ok && span.Y+span.H >= viewY-32 && span.Y <= viewY+e.viewport+32
+	}
+	if len(e.blocks.ids) > 0 {
+		id := e.blocks.ids[0]
+		if e.blockByID(id) != nil && (len(e.handles) == 0 || viewY == 0 || inView(id)) {
+			return SourceAnchor{BlockID: id}
+		}
+	}
+	leaf := e.Engine.LeafAt(e.Caret)
+	owner := leaf.Owner
+	leafID := ""
+	if leaf.Block != nil {
+		leafID = leaf.Block.ID
+	}
+	caretAnchor := SourceAnchor{
+		BlockID:   owner,
+		LeafID:    leafID,
+		UTF16Off:  max(0, e.Caret-leaf.Start),
+		FromCaret: owner != "",
+	}
+	if len(e.handles) == 0 {
+		if owner != "" {
+			return caretAnchor
+		}
+		if len(e.Doc.Blocks) > 0 {
+			return SourceAnchor{BlockID: e.Doc.Blocks[0].ID}
+		}
+		return SourceAnchor{}
+	}
+	if owner != "" && e.Caret > 0 && viewY == 0 {
+		return caretAnchor
+	}
+	if owner != "" && inView(owner) {
+		// For tall blocks (such as long code blocks or tables) whose top is
+		// scrolled above the viewport, confirm the caret row itself is in view
+		// before preferring the caret over the topmost visible block.
+		if leafID != "" && e.viewport > 0 {
+			if ri, ok := e.rowIDs[leafID]; ok {
+				r := e.indexedRow(ri)
+				caretY, caretH := r.y, max(r.rect.H, 20)
+				if r.layout != nil {
+					c := r.layout.Caret(max(0, e.Caret-leaf.Start))
+					caretY, caretH = r.y+c.Y, max(c.H, 20)
+				}
+				if caretY+caretH >= viewY-32 && caretY <= viewY+e.viewport+32 {
+					return caretAnchor
+				}
+				// Caret is scrolled off-screen inside a tall block; fall
+				// through to the topmost visible block.
+			} else {
+				return caretAnchor
 			}
+		} else {
+			return caretAnchor
 		}
 	}
 	for j := range e.handles {
@@ -201,10 +267,16 @@ func (e *Editor) ActiveOrTopBlockID() string {
 			bottom = e.indexedHandle(j + 1).top
 		}
 		if bottom >= viewY+16 {
-			return h.id
+			return SourceAnchor{BlockID: h.id}
 		}
 	}
-	return e.handles[len(e.handles)-1].id
+	return SourceAnchor{BlockID: e.handles[len(e.handles)-1].id}
+}
+
+// ActiveOrTopBlockID returns the top-level block owning the caret when it is
+// currently in view, or else the topmost block visible in the viewport.
+func (e *Editor) ActiveOrTopBlockID() string {
+	return e.SourceAnchor().BlockID
 }
 
 // revealPending scrolls to the block RevealBlock asked for, once the page
@@ -216,7 +288,22 @@ func (e *Editor) revealPending(c *ui.Context) {
 	}
 	id, quiet := b.reveal, b.quiet
 	b.reveal, b.quiet = "", false
-	if hi, ok := e.handleIDs[id]; ok {
+	hi, ok := e.handleIDs[id]
+	if !ok && quiet {
+		// Hidden under a folded heading or toggle: scroll to the nearest preceding visible block.
+		for i, blk := range e.Doc.Blocks {
+			if blk.ID == id {
+				for k := i - 1; k >= 0; k-- {
+					if prev, has := e.handleIDs[e.Doc.Blocks[k].ID]; has {
+						hi, ok = prev, true
+						break
+					}
+				}
+				break
+			}
+		}
+	}
+	if ok {
 		h := *e.indexedHandle(hi)
 		if quiet {
 			e.scrollGlide = scrollGlideState{}

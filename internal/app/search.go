@@ -1,10 +1,14 @@
 package app
 
 import (
+	"bufio"
+	"io"
 	"maps"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/bookdoc"
 	"github.com/Ciao1019/ArcMD/internal/database"
@@ -111,6 +115,143 @@ func extractText(name, content string) (search.Extracted, error) {
 	return search.Extracted{Text: text, Icon: icon}, nil
 }
 
+const (
+	largeMarkdownThreshold = 512 << 10
+	maxIndexedPlainBytes   = 2 << 20
+)
+
+func extractDocumentFile(name, fullPath string, size int64) (search.Extracted, bool, error) {
+	if vault.IsPDF(name) {
+		doc, err := pdfdoc.Open(fullPath)
+		if err != nil {
+			return search.Extracted{}, true, nil
+		}
+		defer doc.Close()
+		return search.Extracted{Text: doc.PlainText(200)}, true, nil
+	}
+	if vault.IsBook(name) {
+		doc, err := bookdoc.Open(fullPath)
+		if err != nil {
+			return search.Extracted{}, true, nil
+		}
+		defer doc.Close()
+		return search.Extracted{Text: doc.PlainText(200)}, true, nil
+	}
+	if vault.IsMDZ(name) {
+		arc, err := mdz.Open(fullPath)
+		if arc == nil {
+			_ = err
+			return search.Extracted{}, true, nil
+		}
+		defer arc.Close()
+		return search.Extracted{Text: arc.PlainText(maxIndexedPlainBytes)}, true, nil
+	}
+	if vault.IsMarkdown(name) && size > largeMarkdownThreshold {
+		ex, err := extractLargeMarkdownFile(fullPath)
+		return ex, true, err
+	}
+	return search.Extracted{}, false, nil
+}
+
+func extractLargeMarkdownFile(fullPath string) (search.Extracted, error) {
+	f, err := os.Open(fullPath)
+	if err != nil {
+		return search.Extracted{}, err
+	}
+	defer func() { _ = f.Close() }()
+
+	r := bufio.NewReaderSize(f, 64<<10)
+	var b strings.Builder
+	var fmBuf strings.Builder
+	inFM := false
+	firstLine := true
+	icon := ""
+
+	for b.Len() < maxIndexedPlainBytes {
+		line, readErr := r.ReadString('\n')
+		if len(line) > 0 {
+			trimmed := strings.TrimRight(line, "\r\n")
+			if firstLine {
+				firstLine = false
+				trimmed = strings.TrimPrefix(trimmed, "\xef\xbb\xbf")
+				if trimmed == "---" {
+					inFM = true
+					fmBuf.WriteString("---\n")
+					if readErr != nil {
+						break
+					}
+					continue
+				}
+			} else if inFM {
+				fmBuf.WriteString(trimmed)
+				fmBuf.WriteByte('\n')
+				if trimmed == "---" || trimmed == "..." {
+					inFM = false
+					if fm, _, hasFM, _ := database.SplitFrontmatter(fmBuf.String()); hasFM && fm != nil {
+						if ic, ok := fm.Get("icon"); ok {
+							icon = strings.TrimSpace(ic.Scalar)
+						}
+						if fmText := extractFrontmatterSearchText(fm); fmText != "" {
+							b.WriteString(fmText)
+							b.WriteByte('\n')
+						}
+					}
+				} else if fmBuf.Len() > 64<<10 {
+					inFM = false
+				}
+				if readErr != nil {
+					break
+				}
+				continue
+			}
+
+			cleaned := stripDataURIs(trimmed)
+			if cleaned != "" {
+				rem := maxIndexedPlainBytes - b.Len()
+				if len(cleaned) > rem {
+					for rem > 0 && !utf8.RuneStart(cleaned[rem]) {
+						rem--
+					}
+					cleaned = cleaned[:rem]
+				}
+				b.WriteString(cleaned)
+				b.WriteByte('\n')
+			}
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
+				break
+			}
+			return search.Extracted{}, readErr
+		}
+	}
+	return search.Extracted{Text: strings.TrimSpace(b.String()), Icon: icon}, nil
+}
+
+func stripDataURIs(line string) string {
+	idx := strings.Index(line, "data:")
+	if idx < 0 {
+		return line
+	}
+	var out strings.Builder
+	s := line
+	for {
+		i := strings.Index(s, "data:")
+		if i < 0 {
+			out.WriteString(s)
+			break
+		}
+		out.WriteString(s[:i])
+		rest := s[i:]
+		end := strings.IndexAny(rest, ") \t\"'>")
+		if end < 0 {
+			break
+		}
+		s = rest[end:]
+	}
+	return out.String()
+}
+
 func extractFrontmatterSearchText(fm *database.FrontmatterDoc) string {
 	if fm == nil || fm.IsEmpty() {
 		return ""
@@ -197,7 +338,7 @@ func (a *App) refreshSearch() {
 		post = a.win.Update
 	}
 	if !s.async || post == nil {
-		ix, changed := search.RefreshChanged(prev, roots, extractText)
+		ix, changed := search.RefreshChangedWithFile(prev, roots, extractText, extractDocumentFile)
 		if changed && cachePath != "" {
 			_ = search.SaveCache(cachePath, ix)
 		}
@@ -205,7 +346,7 @@ func (a *App) refreshSearch() {
 		return
 	}
 	go func() {
-		ix, changed := search.RefreshChanged(prev, roots, extractText)
+		ix, changed := search.RefreshChangedWithFile(prev, roots, extractText, extractDocumentFile)
 		if changed && cachePath != "" {
 			_ = search.SaveCache(cachePath, ix)
 		}

@@ -287,15 +287,18 @@ func (a *App) loadNoteSectionWithMode(source *document, ref string, forPDF bool)
 	}
 	resource := cached.resource
 	loadImage := func(url string) editor.ImageResource { return a.imageResourceFor(resource, url) }
+	probeImage := func(url string) editor.ImageResource { return a.probeImageResourceFor(resource, url) }
 	loadRawImage := resource.rawImage
 	loadNested := func(ref string) (editor.NoteSection, error) { return a.loadNoteSectionFor(resource, ref) }
 	if forPDF {
 		loadImage = func(url string) editor.ImageResource { return a.pdfImageResource(resource, url) }
+		probeImage = nil
 		loadRawImage = func(url string) image.Image { return a.pdfRawImage(resource, url) }
 		loadNested = func(ref string) (editor.NoteSection, error) { return a.loadNoteSectionForPDF(resource, ref) }
 	}
 	result.Options = editor.Options{
 		LoadImage:       loadImage,
+		ProbeImage:      probeImage,
 		LoadRawImage:    loadRawImage,
 		LoadNoteSection: loadNested,
 		LoadWhiteboard:  func(url string) (*whiteboard.Scene, uint64, error) { return a.loadWhiteboardFor(resource, url) },

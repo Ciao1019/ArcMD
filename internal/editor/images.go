@@ -68,6 +68,7 @@ type ImageResource struct {
 	SVGDark       *ui.SVG
 	Width, Height int
 	Loading       bool
+	Deferred      bool
 	LoadedAt      time.Time
 	Problem       ImageProblem
 	Local         bool
@@ -109,14 +110,8 @@ func (r ImageResource) HasVisual() bool {
 }
 
 // IntrinsicSize returns the picture's natural DIP width and height, preferring
-// decoded Bitmap or SVG metrics and falling back to pre-decode header sizes.
+// explicit source dimensions or SVG metrics and falling back to Bitmap pixels.
 func (r ImageResource) IntrinsicSize() (float32, float32) {
-	if r.Bitmap != nil {
-		w, h := r.Bitmap.Size()
-		if w > 0 && h > 0 {
-			return float32(w), float32(h)
-		}
-	}
 	if r.SVG != nil {
 		if vw, vh, ok := validSVGDimensions(r.SVG.Size()); ok {
 			return vw, vh
@@ -126,6 +121,12 @@ func (r ImageResource) IntrinsicSize() (float32, float32) {
 	if r.Width > 0 && r.Height > 0 {
 		if vw, vh, ok := validSVGDimensions(float32(r.Width), float32(r.Height)); ok {
 			return vw, vh
+		}
+	}
+	if r.Bitmap != nil {
+		w, h := r.Bitmap.Size()
+		if w > 0 && h > 0 {
+			return float32(w), float32(h)
 		}
 	}
 	return 0, 0
@@ -150,6 +151,58 @@ func (e *Editor) InvalidateImage(src string) {
 		if runsReferenceImage(cached.runs, src) {
 			delete(e.cache, id)
 			delete(e.heightHints, id)
+		}
+	}
+	e.ready = false
+}
+
+// EvictBitmaps drops decoded raster bitmaps while preserving scroll, caret,
+// undo history, and embedded PDF/book viewer state (such as for backgrounded
+// pinned documents).
+func (e *Editor) EvictBitmaps() {
+	if e == nil {
+		return
+	}
+	if len(e.images) > 0 {
+		clear(e.images)
+	}
+	for id, cached := range e.cache {
+		if runsReferenceImage(cached.runs, "") {
+			delete(e.cache, id)
+		}
+	}
+	for i := range e.rows {
+		if f := e.rows[i].picture; f != nil && (f.resource.Bitmap != nil || len(f.resource.Frames) > 0) {
+			f.resource.Bitmap = nil
+			f.resource.Frames = nil
+			f.resource.Delays = nil
+			f.resource.Deferred = true
+		}
+		if l := e.rows[i].layout; l != nil {
+			for j := range l.objects {
+				if obj := &l.objects[j]; obj.hasImage && (obj.imageRes.Bitmap != nil || len(obj.imageRes.Frames) > 0) {
+					obj.imageRes.Bitmap = nil
+					obj.imageRes.Frames = nil
+					obj.imageRes.Delays = nil
+					obj.imageRes.Deferred = true
+				}
+			}
+		}
+	}
+	e.header.coverImage = nil
+	for _, v := range e.pdfs {
+		if v != nil {
+			v.ClearBitmaps()
+		}
+	}
+	for _, v := range e.books {
+		if v != nil {
+			v.ClearBitmaps()
+		}
+	}
+	for _, section := range e.noteSections {
+		if section.editor != nil {
+			section.editor.EvictBitmaps()
 		}
 	}
 	e.ready = false
@@ -410,37 +463,197 @@ func (p ImageProblem) text() string {
 	}
 }
 
+func normalizeSVGResource(resource ImageResource) ImageResource {
+	if resource.SVG != nil {
+		if !resource.HasValidSVG() {
+			resource.SVG = nil
+			resource.SVGDark = nil
+			if resource.Bitmap == nil && !resource.Loading && !resource.Deferred {
+				resource.Problem = ImageUnsupported
+			}
+		} else if resource.SVGDark == nil {
+			resource.SVGDark = resource.SVG.WithDark(true)
+			resource.SVG = resource.SVG.WithDark(false)
+		}
+	}
+	return resource
+}
+
 func (e *Editor) imageResource(src string, o Options) ImageResource {
-	if resource, ok := e.images[src]; ok && !resource.Loading {
+	if resource, ok := e.images[src]; ok && !resource.Loading && !resource.Deferred {
 		return resource
 	}
 	resource := ImageResource{}
 	if o.LoadImage != nil {
-		resource = o.LoadImage(src)
-		if resource.SVG != nil {
-			if !resource.HasValidSVG() {
-				resource.SVG = nil
-				resource.SVGDark = nil
-				if resource.Bitmap == nil && !resource.Loading {
-					resource.Problem = ImageUnsupported
-				}
-			} else if resource.SVGDark == nil {
-				resource.SVGDark = resource.SVG.WithDark(true)
-				resource.SVG = resource.SVG.WithDark(false)
-			}
+		resource = normalizeSVGResource(o.LoadImage(src))
+		if e.images == nil {
+			e.images = make(map[string]ImageResource)
 		}
 		e.images[src] = resource
 	}
 	return resource
 }
 
+func (e *Editor) probeImageResource(src string, o Options) ImageResource {
+	if resource, ok := e.images[src]; ok && !resource.Loading && !resource.Deferred {
+		return resource
+	}
+	if e.printing || o.ProbeImage == nil {
+		return e.imageResource(src, o)
+	}
+	if resource, ok := e.images[src]; ok && resource.Deferred {
+		return resource
+	}
+	resource := normalizeSVGResource(o.ProbeImage(src))
+	if e.images == nil {
+		e.images = make(map[string]ImageResource)
+	}
+	e.images[src] = resource
+	return resource
+}
+
+func (e *Editor) imagePreloadOverscan() float32 {
+	vp := e.viewport
+	if vp <= 0 {
+		vp = 900
+	}
+	return max(float32(1200), vp)
+}
+
+func (e *Editor) layoutImageResource(src string, y float32, o Options) ImageResource {
+	if e.printing || o.ProbeImage == nil {
+		return e.imageResource(src, o)
+	}
+	vp := max(e.viewport, 900)
+	overscan := e.imagePreloadOverscan()
+	if y <= e.Scroll.Y+vp+overscan && y+vp >= e.Scroll.Y-overscan {
+		return e.imageResource(src, o)
+	}
+	return e.probeImageResource(src, o)
+}
+
+func (e *Editor) syncViewportImages(c *ui.Context, o Options) {
+	if e.printing || o.ProbeImage == nil || o.LoadImage == nil {
+		return
+	}
+	overscan := e.imagePreloadOverscan()
+	vp := max(e.viewport, 900)
+	winTop, winBottom := e.Scroll.Y-overscan, e.Scroll.Y+vp+overscan
+
+	if cover := e.Doc.Cover; cover != "" && !strings.HasPrefix(cover, "gradient:") {
+		cr := e.header.coverRect
+		if cr.Y+cr.H >= winTop && cr.Y <= winBottom && e.header.coverImage == nil {
+			res := e.imageResource(cover, o)
+			if res.Bitmap != nil {
+				e.header.coverImage = res.Bitmap
+			}
+		}
+	}
+
+	needRelayout := false
+	for i := range e.visibleRows(overscan) {
+		ir := e.indexedRow(i)
+		if ir.rect.Y+ir.rect.H < winTop || ir.rect.Y > winBottom {
+			continue
+		}
+		r := &e.rows[i]
+		if f := r.picture; f != nil && f.resource.Deferred {
+			oldW, oldH := f.resource.IntrinsicSize()
+			res := e.imageResource(r.leaf.Block.URL, o)
+			f.resource = res
+			newW, newH := res.IntrinsicSize()
+			if (oldW != newW || oldH != newH) || (!res.Loading && !res.Deferred && !res.HasVisual()) {
+				needRelayout = true
+			}
+		}
+		if l := r.layout; l != nil {
+			for j := range l.objects {
+				obj := &l.objects[j]
+				if !obj.hasImage || !obj.imageRes.Deferred {
+					continue
+				}
+				oldW, oldH := obj.imageRes.IntrinsicSize()
+				res := e.imageResource(obj.image.URL, o)
+				obj.imageRes = res
+				newW, newH := res.IntrinsicSize()
+				if (oldW != newW || oldH != newH) || (!res.Loading && !res.Deferred && !res.HasVisual()) {
+					e.InvalidateImage(obj.image.URL)
+					needRelayout = true
+				}
+			}
+		}
+	}
+	if needRelayout {
+		e.ready = false
+		c.After(0)
+	}
+
+	if o.TrimImages != nil {
+		keepMargin := max(float32(3200), vp*3.5)
+		keepTop, keepBottom := e.Scroll.Y-keepMargin, e.Scroll.Y+vp+keepMargin
+		keep := make(map[string]bool, 16)
+		if cover := e.Doc.Cover; cover != "" && !strings.HasPrefix(cover, "gradient:") {
+			cr := e.header.coverRect
+			if cr.Y+cr.H >= keepTop && cr.Y <= keepBottom {
+				keep[cover] = true
+			}
+		}
+		for i := range e.visibleRows(keepMargin) {
+			ir := e.indexedRow(i)
+			if ir.rect.Y+ir.rect.H < keepTop || ir.rect.Y > keepBottom {
+				continue
+			}
+			r := &e.rows[i]
+			if r.picture != nil {
+				keep[r.leaf.Block.URL] = true
+			}
+			if r.layout != nil {
+				for j := range r.layout.objects {
+					if obj := &r.layout.objects[j]; obj.hasImage {
+						keep[obj.image.URL] = true
+					}
+				}
+			}
+		}
+		if evicted := o.TrimImages(keep); len(evicted) > 0 {
+			evictSet := make(map[string]bool, len(evicted))
+			for _, u := range evicted {
+				evictSet[u] = true
+				delete(e.images, u)
+			}
+			if cover := e.Doc.Cover; evictSet[cover] {
+				e.header.coverImage = nil
+			}
+			for i := range e.rows {
+				r := &e.rows[i]
+				if f := r.picture; f != nil && evictSet[r.leaf.Block.URL] {
+					f.resource.Bitmap = nil
+					f.resource.Frames = nil
+					f.resource.Delays = nil
+					f.resource.Deferred = true
+				}
+				if l := r.layout; l != nil {
+					for j := range l.objects {
+						if obj := &l.objects[j]; obj.hasImage && evictSet[obj.image.URL] {
+							obj.imageRes.Bitmap = nil
+							obj.imageRes.Frames = nil
+							obj.imageRes.Delays = nil
+							obj.imageRes.Deferred = true
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 func (e *Editor) layoutImage(r *row, o Options) float32 {
 	b := r.leaf.Block
-	f := &imageFigure{resource: e.imageResource(b.URL, o), name: imageName(b.URL)}
+	f := &imageFigure{resource: e.layoutImageResource(b.URL, r.rect.Y, o), name: imageName(b.URL)}
 	r.picture = f
 	x, y, w := r.rect.X, r.rect.Y+16, r.rect.W
 	iw, ih := f.resource.IntrinsicSize()
-	if iw > 0 && ih > 0 && (f.resource.HasVisual() || f.resource.Loading) {
+	if iw > 0 && ih > 0 && (f.resource.HasVisual() || f.resource.Loading || f.resource.Deferred) {
 		z := e.zoomFactor()
 		var pw, ph float32
 		preferredW := b.ImageWidth * z
@@ -502,7 +715,7 @@ func (e *Editor) layoutImage(r *row, o Options) float32 {
 		r.rect.H = bottom - r.rect.Y + 18
 		return r.rect.H
 	}
-	if f.resource.Loading {
+	if f.resource.Loading || f.resource.Deferred {
 		ph := min(float32(220), max(96, w*0.42))
 		f.bounds = ui.Rect{X: x, Y: y, W: w, H: ph}
 		r.x, r.y = x, y+ph+8
@@ -651,7 +864,7 @@ func (e *Editor) paintImage(p *ui.Painter, bounds ui.Rect, row row, t *ui.Theme)
 				p.Fill(pill, e.page.Scrim.Alpha(0.75), pill.H/2)
 				p.TextLayout(txt, pill.X+10, pill.Y+(pill.H-th)/2, e.page.OnScrim)
 			}
-		} else if f.resource.Loading {
+		} else if f.resource.Loading || f.resource.Deferred {
 			p.Fill(r, e.page.CodeFill, 8)
 			p.Stroke(r, e.page.CodeBorder, 8, 1)
 			ic := min(float32(20), min(r.W, r.H)/2)
@@ -764,7 +977,7 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 		f := row.picture
 		id, src := row.leaf.Block.ID, row.leaf.Block.URL
 		key := c.Key("image:" + id)
-		if f.resource.Loading {
+		if f.resource.Loading || f.resource.Deferred {
 			continue
 		}
 		if !f.resource.HasVisual() {
@@ -814,7 +1027,7 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 				}
 			}
 		}
-		if f.resource.Loading {
+		if f.resource.Loading || f.resource.Deferred {
 			continue
 		}
 		if !f.resource.HasVisual() {
@@ -857,10 +1070,19 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 			return true
 		})
 		open := func() {
+			bmp := f.resource.Bitmap
+			if o.LoadRawImage != nil && f.resource.Local && bmp != nil && len(f.resource.Frames) == 0 {
+				bw, bh := bmp.Size()
+				if (f.resource.Width > bw || f.resource.Height > bh) && f.resource.Width > 0 && f.resource.Height > 0 {
+					if raw := o.LoadRawImage(src); raw != nil {
+						bmp = ui.NewBitmap(raw)
+					}
+				}
+			}
 			e.imageViewer = imageViewer{
 				open:     true,
 				name:     f.name,
-				bitmap:   f.resource.Bitmap,
+				bitmap:   bmp,
 				svg:      f.resource.SVGFor(false),
 				svgDark:  f.resource.SVGFor(true),
 				origin:   picture.Bounds(),
@@ -962,6 +1184,9 @@ func (e *Editor) editImageCaption() {
 func (e *Editor) imagePreview(c *ui.Context) {
 	v := &e.imageViewer
 	if !v.open || !v.hasVisual() {
+		v.bitmap = nil
+		v.svg = nil
+		v.svgDark = nil
 		return
 	}
 	w, h := c.Size()
