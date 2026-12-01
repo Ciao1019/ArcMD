@@ -189,6 +189,8 @@ type App struct {
 	newModal newModalState
 	// qa is the panel of questions about the space (qa.go).
 	qa qaState
+	// dashboard caches the optional per-space overview page (dashboard.go).
+	dashboard dashboardState
 	// pager is the strip of spaces the sidebar pages along (spaceswitch.go),
 	// and pageTrees the folders of the spaces it shows beside the active
 	// one; now and reduceMotion are this frame's clock and the system's
@@ -1004,6 +1006,7 @@ func (a *App) refreshTree() {
 	a.treeFor = ""
 	a.invalidatePageDBCache("")
 	a.invalidateNoteTargets()
+	a.invalidateDashboard("")
 	a.syncTree()
 }
 
@@ -1017,12 +1020,22 @@ func (a *App) syncTree() {
 	a.tree, a.treeErr = readTree(sp)
 	if a.treeErr == nil {
 		// Pins of what is gone go with it.
+		stateChanged := false
 		kept := pinnedNodes(sp, a.tree)
 		if len(kept) != len(sp.Pins) {
 			sp.Pins = sp.Pins[:0]
 			for _, n := range kept {
 				sp.Pins = append(sp.Pins, n.Path)
 			}
+			stateChanged = true
+		}
+		for rel := range sp.RecentOpened {
+			if vault.Find(a.tree, rel) == nil {
+				delete(sp.RecentOpened, rel)
+				stateChanged = true
+			}
+		}
+		if stateChanged {
 			a.saveState()
 		}
 	}
@@ -1242,7 +1255,15 @@ func (a *App) showIn(sp *space.Space, rel string) bool {
 		// The backlinks below the document read the index.
 		a.refreshSearch()
 	}
+	recorded := false
+	if !restoring || sp.OpenedAt(rel).IsZero() {
+		a.recordDocOpen(sp, rel)
+		recorded = true
+	}
 	if !active {
+		if recorded {
+			a.saveState()
+		}
 		return true // a favorite of another space leaves that space as it was
 	}
 	if !restoring {
@@ -1250,9 +1271,26 @@ func (a *App) showIn(sp *space.Space, rel string) bool {
 	}
 	if sp.LastOpen != rel {
 		sp.LastOpen = rel
+		recorded = true
+	}
+	if recorded {
 		a.saveState()
 	}
 	return true
+}
+
+func (a *App) openNow() time.Time {
+	if !a.now.IsZero() {
+		return a.now
+	}
+	return time.Now()
+}
+
+func (a *App) recordDocOpen(sp *space.Space, rel string) {
+	if sp == nil || rel == "" {
+		return
+	}
+	sp.RecordOpen(rel, a.openNow())
 }
 
 // reveal opens the folders holding rel in the sidebar. Folded database
@@ -1307,6 +1345,16 @@ func (a *App) goHistory(step int) {
 			continue
 		}
 		sp := a.state.Get(p.space)
+		if p.rel == "" {
+			if a.split == nil && sp.Dashboard {
+				a.switchSpaceOnly(p.space)
+				if a.showDashboard(false) {
+					a.navDir, a.navAt = step, time.Time{}
+					return
+				}
+			}
+			continue
+		}
 		if a.state.IsFavorite(p.space, p.rel) {
 			// A favorite opens where the window is, as from its tile.
 			if a.showIn(sp, p.rel) {
@@ -1859,6 +1907,19 @@ func (a *App) switchSpace(id string) {
 			s.doc = nil
 			a.retireClosedDocuments(old)
 		}
+	}
+	if sp != nil && sp.Dashboard {
+		a.invalidateDashboard(sp.ID)
+		p := place{sp.ID, ""}
+		if !(a.at < len(a.history) && a.history[a.at] == p) {
+			if len(a.history) > 0 {
+				a.history = a.history[:a.at+1]
+			}
+			a.history = append(a.history, p)
+			a.at = len(a.history) - 1
+		}
+		clearSessionDoc()
+		return
 	}
 	if session := a.session(id); session.splitShown && session.split != nil {
 		a.restoreSplit(session.split, session.split.active)

@@ -232,6 +232,8 @@ func (a *App) openSplit(sp *space.Space, rel string, leading bool, vertical bool
 	}
 	a.equalSplit()
 	a.focusPane(index, true)
+	a.recordDocOpen(sp, rel)
+	a.saveState()
 }
 
 func (a *App) closePane(index int) {

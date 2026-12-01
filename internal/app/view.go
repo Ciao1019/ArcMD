@@ -104,6 +104,7 @@ func (a *App) View(c *ui.Context) {
 			d.justSaved = false
 			if d.space != nil {
 				a.onDocumentSaved(d.space.ID)
+				a.invalidateDashboard(d.space.ID)
 				if !d.isDatabase() {
 					a.refreshOpenDatabases(d.space.ID)
 				}
@@ -202,6 +203,7 @@ func (a *App) View(c *ui.Context) {
 	a.updateToast(c)
 	a.settingsView(c)
 	a.customToolbarView(c)
+	a.dashboardWidgetGalleryView(c)
 	a.replaceView(c)
 	a.tagRenameView(c)
 	a.versionsView(c)
@@ -301,6 +303,8 @@ func (a *App) shortcuts(c *ui.Context) {
 		a.openVersions()
 	case a.pressed(c, "ask"):
 		a.toggleQA()
+	case a.pressed(c, "dashboard"):
+		a.openDashboard()
 	case a.pressed(c, "export-pdf"):
 		a.exportPDF()
 	}
@@ -430,6 +434,10 @@ func (a *App) documentContent(c *ui.Context, d *document, cardWidth float32) {
 		return
 	}
 	if d == nil {
+		if a.showingDashboard() {
+			a.dashboardView(c, cardWidth)
+			return
+		}
 		a.emptyState(c)
 		return
 	}
@@ -608,6 +616,13 @@ func (a *App) address(c *ui.Context, reserveDrag bool) {
 			return
 		}
 		if a.doc == nil {
+			if a.showingDashboard() {
+				sp := a.state.ActiveSpace()
+				ui.Icon(c, iconDashboard).FontSize(14).TextColor(t.Accent).Shrink(0)
+				ui.Text(c, sp.Name+" /").TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(c, i18n.T("空间首页")).FontWeight(500).SingleLine().Shrink(1).MinWidth(0)
+				return
+			}
 			ui.Icon(c, iconSearch).FontSize(14).TextColor(t.TextMuted).Shrink(0)
 			ui.Text(c, i18n.T("搜索或打开文档")).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
 			return

@@ -279,6 +279,12 @@ func (a *App) actions() []action {
 	cmd(i18n.T("新建空间…"), "", a.newSpaceForm)
 	cmd(i18n.T("打开文件夹作为空间…"), "", a.openFolderAsSpace)
 	if active != nil {
+		cmd(i18n.T("打开空间首页"), a.keyLabel("dashboard"), a.openDashboard)
+		dashToggle := i18n.T("开启空间首页")
+		if active.Dashboard {
+			dashToggle = i18n.T("关闭空间首页")
+		}
+		cmd(dashToggle, "", func() { a.toggleSpaceDashboard(active) })
 		cmd(i18n.T("编辑主题颜色…"), "", func() { a.editSpace(active) })
 		cmd(i18n.T("更改空间图标…"), "", func() { a.editSpaceProperty(active, "icon") })
 		if !active.IsExternal() {

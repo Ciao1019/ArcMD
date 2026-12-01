@@ -2010,3 +2010,138 @@ func settingsContentTheme(base *ui.Theme, pal settingsLook) *ui.Theme {
 	cp.Selection = pal.accent.Alpha(0.22)
 	return &cp
 }
+
+// dashboardLook holds the color tokens for the optional Space Dashboard card,
+// harmonizing a softly tinted canvas with lifted widget cards and the active
+// space's accent hue.
+type dashboardLook struct {
+	canvasBg                    ui.Color
+	iconBg, iconBorder          ui.Color
+	sectionBg, sectionBorder    ui.Color
+	cardShadow                  ui.Color
+	cardBg, cardHover           ui.Color
+	cardBorder, cardHoverBorder ui.Color
+	rowHover                    ui.Color
+	pillBg, pillHover           ui.Color
+	pillActiveBg, pillActiveInk ui.Color
+	accent, accentSoft          ui.Color
+	accentBtnBg, accentBtnHover ui.Color
+	accentBtnInk                ui.Color
+	progressTrack, progressFill ui.Color
+	doneInk                     ui.Color
+	checkBorder, checkHover     ui.Color
+	checkBg, checkMark          ui.Color
+	docChipBg, docChipHover     ui.Color
+	divider, emptyBg, emptyDash ui.Color
+	openDot                     ui.Color
+	heat                        [5]ui.Color
+	searchBg, searchBorder      ui.Color
+	searchFocusBorder           ui.Color
+	searchShadow                ui.Color
+}
+
+func dashboardColors(paperDark bool, l spaceLook) dashboardLook {
+	acc := ui.Hex(space.ToolbarHex(l.Look.Accent, false))
+	if paperDark {
+		acc = ui.Hex(space.MidToneHex(l.Look.Accent))
+	}
+	if acc.A == 0 {
+		acc = documentTheme(paperDark).Accent
+	}
+	if paperDark {
+		done := ui.Hex("#4ADE80")
+		return dashboardLook{
+			canvasBg:        ui.Hex("#1B1C1F").Mix(acc, 0.03),
+			iconBg:          acc.Alpha(0.18),
+			iconBorder:      acc.Alpha(0.28),
+			sectionBg:       ui.Hex("#24262B"),
+			sectionBorder:   white.Alpha(0.075),
+			cardShadow:      black.Alpha(0.20),
+			cardBg:          ui.Hex("#24262B"),
+			cardHover:       ui.Hex("#2B2E35"),
+			cardBorder:      white.Alpha(0.08),
+			cardHoverBorder: acc.Alpha(0.42),
+			rowHover:        white.Alpha(0.06),
+			pillBg:          white.Alpha(0.07),
+			pillHover:       white.Alpha(0.12),
+			pillActiveBg:    acc.Alpha(0.22),
+			pillActiveInk:   acc,
+			accent:          acc,
+			accentSoft:      acc.Alpha(0.18),
+			accentBtnBg:     acc,
+			accentBtnHover:  acc.Mix(white, 0.14),
+			accentBtnInk:    white,
+			progressTrack:   white.Alpha(0.10),
+			progressFill:    acc,
+			doneInk:         done,
+			checkBorder:     white.Alpha(0.32),
+			checkHover:      acc,
+			checkBg:         acc,
+			checkMark:       white,
+			docChipBg:       white.Alpha(0.07),
+			docChipHover:    white.Alpha(0.12),
+			divider:         white.Alpha(0.075),
+			emptyBg:         white.Alpha(0.025),
+			emptyDash:       white.Alpha(0.14),
+			openDot:         done,
+			heat: [5]ui.Color{
+				white.Alpha(0.065),
+				acc.Alpha(0.26),
+				acc.Alpha(0.48),
+				acc.Alpha(0.72),
+				acc,
+			},
+			searchBg:          ui.Hex("#2A2D34"),
+			searchBorder:      acc.Alpha(0.32),
+			searchFocusBorder: acc.Alpha(0.85),
+			searchShadow:      black.Alpha(0.30),
+		}
+	}
+	done := ui.Hex("#16A34A")
+	return dashboardLook{
+		canvasBg:        ui.Hex("#F4F6F8").Mix(acc, 0.025),
+		iconBg:          acc.Alpha(0.11),
+		iconBorder:      acc.Alpha(0.18),
+		sectionBg:       white,
+		sectionBorder:   black.Alpha(0.065),
+		cardShadow:      black.Alpha(0.035),
+		cardBg:          white,
+		cardHover:       white.Mix(acc, 0.035),
+		cardBorder:      black.Alpha(0.07),
+		cardHoverBorder: acc.Alpha(0.34),
+		rowHover:        black.Alpha(0.04),
+		pillBg:          black.Alpha(0.048),
+		pillHover:       black.Alpha(0.085),
+		pillActiveBg:    acc.Alpha(0.12),
+		pillActiveInk:   acc,
+		accent:          acc,
+		accentSoft:      acc.Alpha(0.11),
+		accentBtnBg:     acc,
+		accentBtnHover:  acc.Mix(black, 0.10),
+		accentBtnInk:    white,
+		progressTrack:   black.Alpha(0.07),
+		progressFill:    acc,
+		doneInk:         done,
+		checkBorder:     black.Alpha(0.26),
+		checkHover:      acc,
+		checkBg:         acc,
+		checkMark:       white,
+		docChipBg:       black.Alpha(0.048),
+		docChipHover:    black.Alpha(0.085),
+		divider:         black.Alpha(0.065),
+		emptyBg:         black.Alpha(0.015),
+		emptyDash:       black.Alpha(0.13),
+		openDot:         done,
+		heat: [5]ui.Color{
+			black.Alpha(0.055),
+			acc.Alpha(0.22),
+			acc.Alpha(0.45),
+			acc.Alpha(0.70),
+			acc,
+		},
+		searchBg:          white,
+		searchBorder:      acc.Alpha(0.24),
+		searchFocusBorder: acc.Alpha(0.75),
+		searchShadow:      acc.Alpha(0.10),
+	}
+}

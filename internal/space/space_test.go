@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestStateLifecycle(t *testing.T) {
@@ -280,11 +281,12 @@ func TestStoreAttachmentsDirRoundTripAndSanitizes(t *testing.T) {
 	}
 	s := st.Add("Notes", "/n")
 	s.AttachmentsDir = "附件"
+	s.Dashboard = true
 	if err := store.Save(st); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.Load()
-	if err != nil || got.Version != CurrentVersion || got.Spaces[0].AttachmentsDir != "附件" {
+	if err != nil || got.Version != CurrentVersion || got.Spaces[0].AttachmentsDir != "附件" || !got.Spaces[0].Dashboard {
 		t.Fatalf("round trip = %+v, %v", got, err)
 	}
 	// A path that leaves the space never reaches the document layer.
@@ -315,5 +317,93 @@ func TestStoreAttachmentsDirRoundTripAndSanitizes(t *testing.T) {
 	sanitized, err := store.Load()
 	if err != nil || sanitized.Spaces[0].AttachmentsDir != "附件" || sanitized.Spaces[0].PerDocAssets {
 		t.Fatalf("conflicting PerDocAssets survived load: %+v, %v", sanitized, err)
+	}
+}
+
+func TestRecentOpenedLifecycle(t *testing.T) {
+	st := &State{}
+	a := st.Add("A", t.TempDir())
+	b := st.Add("B", t.TempDir())
+	t0 := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+
+	// Monotonic ordering even when opened at the same instant.
+	a.RecordOpen("Dir/One.md", t0)
+	a.RecordOpen("Dir/Two.md", t0)
+	if !a.OpenedAt("Dir/Two.md").After(a.OpenedAt("Dir/One.md")) {
+		t.Fatalf("expected Two > One: %v vs %v", a.OpenedAt("Dir/Two.md"), a.OpenedAt("Dir/One.md"))
+	}
+
+	// Follows renames and cross-space moves, and forgets deleted paths.
+	a.Renamed("Dir", "Folder")
+	if a.OpenedAt("Dir/One.md") != (time.Time{}) || a.OpenedAt("Folder/One.md").IsZero() {
+		t.Fatalf("rename did not update RecentOpened: %+v", a.RecentOpened)
+	}
+	st.MovedAcross(a.ID, "Folder", b.ID, "Inbox/Folder")
+	if len(a.RecentOpened) != 0 || b.OpenedAt("Inbox/Folder/Two.md").IsZero() {
+		t.Fatalf("MovedAcross failed: a=%v b=%v", a.RecentOpened, b.RecentOpened)
+	}
+	b.Forget("Inbox/Folder")
+	if len(b.RecentOpened) != 0 {
+		t.Fatalf("Forget left stale entries: %v", b.RecentOpened)
+	}
+}
+
+func TestDashboardWidgetsLifecycle(t *testing.T) {
+	st := &State{}
+	s1 := st.Add("Personal", t.TempDir())
+	s2 := st.Add("Work", t.TempDir())
+
+	// Defaults before customization: pinned, recent, tasks, activity (synced across all spaces).
+	defs := st.Widgets()
+	if len(defs) != 4 || defs[0].Kind != WidgetPinned || defs[1].Kind != WidgetRecent || defs[2].Kind != WidgetTasks || defs[3].Kind != WidgetActivity {
+		t.Fatalf("unexpected defaults: %+v", defs)
+	}
+	// Single-instance widget cannot be duplicated.
+	if _, added := st.AddWidget(WidgetPinned); added {
+		t.Fatal("duplicate single-instance widget was added")
+	}
+	// Optional Stats widget can be added once.
+	if _, added := st.AddWidget(WidgetStats); !added {
+		t.Fatal("failed to add optional stats widget")
+	}
+	if _, added := st.AddWidget(WidgetStats); added {
+		t.Fatal("duplicate stats widget was added")
+	}
+	// Multi-instance widget (note) syncs layout across spaces while storing note text per space.
+	n1, ok1 := st.AddWidget(WidgetNote)
+	n2, ok2 := st.AddWidget(WidgetNote)
+	if !ok1 || !ok2 || n1.ID == n2.ID {
+		t.Fatalf("note widgets: %+v %v / %+v %v", n1, ok1, n2, ok2)
+	}
+	if !s1.SetDashboardNote(n1.ID, "Personal goals") || !s2.SetDashboardNote(n1.ID, "Work roadmap") {
+		t.Fatal("SetDashboardNote failed")
+	}
+	if s1.DashboardNote(n1.ID) != "Personal goals" || s2.DashboardNote(n1.ID) != "Work roadmap" {
+		t.Fatalf("per-space notes collided: s1=%q s2=%q", s1.DashboardNote(n1.ID), s2.DashboardNote(n1.ID))
+	}
+	if !st.SetWidgetSpan(n1.ID, 2) {
+		t.Fatal("SetWidgetSpan failed")
+	}
+	if !st.MoveWidget(n1.ID, WidgetPinned) || st.Widgets()[0].ID != n1.ID {
+		t.Fatalf("MoveWidget failed: %+v", st.Widgets())
+	}
+	if !st.StepWidget(n1.ID, 1) || st.Widgets()[1].ID != n1.ID {
+		t.Fatalf("StepWidget failed: %+v", st.Widgets())
+	}
+	// Removing a note widget cleans up its per-space notes.
+	if !st.RemoveWidget(n1.ID) || s1.DashboardNote(n1.ID) != "" || s2.DashboardNote(n1.ID) != "" {
+		t.Fatalf("RemoveWidget did not clean up per-space notes: s1=%v s2=%v", s1.DashboardNotes, s2.DashboardNotes)
+	}
+	// Removing every widget preserves intentional empty canvas.
+	for _, w := range slices.Clone(st.Widgets()) {
+		st.RemoveWidget(w.ID)
+	}
+	if len(st.Widgets()) != 0 || !st.DashboardCustom {
+		t.Fatalf("expected empty custom canvas, got %+v custom=%v", st.Widgets(), st.DashboardCustom)
+	}
+	// Reset restores defaults.
+	st.ResetDashboardWidgets()
+	if len(st.Widgets()) != 4 || st.DashboardCustom {
+		t.Fatalf("reset failed: %+v custom=%v", st.Widgets(), st.DashboardCustom)
 	}
 }

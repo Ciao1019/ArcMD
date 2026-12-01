@@ -34,6 +34,7 @@ type spaceSummary struct {
 	Root           string      `json:"root"`
 	AttachmentsDir string      `json:"attachmentsDir,omitempty"`
 	PerDocAssets   bool        `json:"perDocAssets,omitempty"`
+	Dashboard      bool        `json:"dashboard,omitempty"`
 	Active         bool        `json:"active"`
 	IsExternal     bool        `json:"isExternal,omitempty"`
 	Pins           []string    `json:"pins,omitempty"`
@@ -58,6 +59,7 @@ func (a *App) summarizeSpace(sp *space.Space, activeID string) spaceSummary {
 		Root:           sp.Root,
 		AttachmentsDir: sp.AttachmentsDir,
 		PerDocAssets:   sp.PerDocAssets,
+		Dashboard:      sp.Dashboard,
 		Active:         sp.ID == activeID,
 		IsExternal:     sp.IsExternal(),
 		Pins:           slices.Clone(sp.Pins),
