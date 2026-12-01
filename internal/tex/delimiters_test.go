@@ -59,6 +59,21 @@ func TestMatrixDelimiterOutlines(t *testing.T) {
 	}
 }
 
+func TestStretchedDoubleBarsKeepFixedWidth(t *testing.T) {
+	const size = 20
+	for _, src := range []string{
+		`\left\|\frac{x}{y}\right\|`,
+		`\begin{Vmatrix} x&y \\ a&b \\ c&d \\ e&f \\ g&h \end{Vmatrix}`,
+	} {
+		b := layout(t, src)
+		for _, fence := range []Op{b.Ops[0], b.Ops[len(b.Ops)-1]} {
+			if want := float32(size * (0.36 + 0.10)); fence.Kind != "outline" || math.Abs(float64(fence.W-want)) > .001 {
+				t.Fatalf("%s: fence kind=%s width=%g, want outline of width %g", src, fence.Kind, fence.W, want)
+			}
+		}
+	}
+}
+
 func TestAdjacentMatricesHaveThinSpace(t *testing.T) {
 	const matrix = `\begin{pmatrix}a&b\\c&d\end{pmatrix}`
 	one := layout(t, matrix)

@@ -10,8 +10,11 @@ func (l *layouter) delimiter(d string, ext, size float32, left bool) Box {
 	}
 	h := 2 * ext
 	w := min(size*0.54, size*0.28+ext*0.10)
-	if d == "∣" {
+	switch d {
+	case "∣":
 		w = size * 0.26
+	case "∥":
+		w = size * 0.36
 	}
 	stem := size * 0.068
 	if l.bold {
