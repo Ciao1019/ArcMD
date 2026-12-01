@@ -33,6 +33,8 @@ func main() {
 	if !app.AcquireSingleInstance(cfg) {
 		return
 	}
+	_ = installCrashLog(cfg.ConfigDir)
+	cfg.StartupGuard = true
 	a, err := app.New(cfg)
 	if err != nil {
 		log.Fatal(err)

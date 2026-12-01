@@ -385,19 +385,19 @@ func (a *App) saveBlockAsWhiteboard(d *document, blockID string, scene *whiteboa
 	// Replace inline block with standard image syntax referencing .excalidraw.svg
 	// so external viewers (Typora, GitHub) render the SVG natively.
 	ref := path.Base(rel)
-	if !d.ed.ReadOnly {
-		d.ed.Engine.Edit(func() {
-			for i, blk := range d.ed.Doc.Blocks {
+	if ed := d.activeRichEditor(); ed != nil && !ed.ReadOnly {
+		ed.Engine.Edit(func() {
+			for i, blk := range ed.Doc.Blocks {
 				if blk.ID == blockID {
 					img := model.NewBlock("image", vault.Title(rel))
 					img.URL = ref
-					d.ed.Doc.Blocks[i] = img
-					d.ed.Engine.FocusBlock(img.ID)
+					ed.Doc.Blocks[i] = img
+					ed.Engine.FocusBlock(img.ID)
 					break
 				}
 			}
 		})
-		d.ed.RequestFocus = true
+		ed.RequestFocus = true
 	}
 	a.refreshTree()
 	a.refreshSearch()

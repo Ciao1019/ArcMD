@@ -817,59 +817,29 @@ func (a *App) docPreview(c *ui.Context) {
 				return
 			}
 			d.mdz.ensurePreview()
-			pad := float32(12)
-			x, y, w := r.X+pad, r.Y+pad, max(20, r.W-2*pad)
-			if bmp := d.mdz.previewCover; bmp != nil {
-				covW, covH := float32(46), float32(66)
-				cov := ui.Rect{X: x, Y: y, W: covW, H: covH}
-				pt.Clip(cov, 3, func() { pt.Image(bmp, cov, ui.Cover) })
-				pt.Stroke(cov, dt.Border, 3, 1)
-				x += covW + 10
-				w = max(20, w-covW-10)
-			}
 			title := d.mdz.previewTitle
 			if title == "" {
 				title = docName(d.title())
 			}
-			head := ui.ShapeText("MDZ · "+title, ui.Font{Family: "system-ui", Size: 11, Weight: 600}, w)
-			_, hh := head.Size()
-			pt.TextLayout(head, x, y, dt.Text)
-			y += hh + 6
-			if d.mdz.previewExcerpt != "" {
-				body := ui.ShapeText(d.mdz.previewExcerpt, ui.Font{Family: "system-ui", Size: 9.5, LineHeight: 1.45}, w)
-				pt.TextLayout(body, x, y, dt.TextMuted)
-			}
+			paintExcerptPreview(pt, r, dt, d.mdz.previewCover, "MDZ", title, d.mdz.previewExcerpt)
 		})
 	} else if d.isBook() {
 		paper.Draw(func(pt *ui.Painter, r ui.Rect) {
 			if d.book == nil || d.book.Doc == nil || d.book.ChapterCount() == 0 {
 				return
 			}
-			pad := float32(12)
-			x, y, w := r.X+pad, r.Y+pad, max(20, r.W-2*pad)
-			if d.book.IsEPUB() {
-				if bmp := d.book.CoverBitmap(); bmp != nil {
-					covW, covH := float32(46), float32(66)
-					cov := ui.Rect{X: x, Y: y, W: covW, H: covH}
-					pt.Clip(cov, 3, func() { pt.Image(bmp, cov, ui.Cover) })
-					pt.Stroke(cov, dt.Border, 3, 1)
-					x += covW + 10
-					w = max(20, w-covW-10)
-				}
-			}
+			var cover *ui.Bitmap
 			tag := "HTML"
 			if d.book.IsEPUB() {
 				tag = "EPUB"
+				cover = d.book.CoverBitmap()
 			}
-			head := ui.ShapeText(tag+" · "+d.book.Doc.Title(), ui.Font{Family: "system-ui", Size: 11, Weight: 600}, w)
-			_, hh := head.Size()
-			pt.TextLayout(head, x, y, dt.Text)
-			y += hh + 6
+			title := d.book.Doc.Title()
+			if title == "" {
+				title = docName(d.title())
+			}
 			_, paras := d.book.Doc.ChapterPreview(d.book.CurrentChapter, 3)
-			if len(paras) > 0 {
-				body := ui.ShapeText(strings.Join(paras, "\n"), ui.Font{Family: "system-ui", Size: 9.5, LineHeight: 1.45}, w)
-				pt.TextLayout(body, x, y, dt.TextMuted)
-			}
+			paintExcerptPreview(pt, r, dt, cover, tag, title, strings.Join(paras, "\n"))
 		})
 	} else {
 		paper.Children(func() {
@@ -908,6 +878,56 @@ func (a *App) docPreview(c *ui.Context) {
 			}
 			ui.Text(c, where).FontSize(11).TextColor(p.col.muted).SingleLine()
 		})
+	})
+}
+
+// paintExcerptPreview draws a thumbnail card for HTML, EPUB and MDZ documents
+// strictly clipped inside the paper rect, with a bottom fade when the excerpt
+// exceeds the card height so text never bleeds over the footer row.
+func paintExcerptPreview(pt *ui.Painter, r ui.Rect, dt *ui.Theme, cover *ui.Bitmap, tag, title, excerpt string) {
+	inner, rad := r, float32(6)
+	if dt.Dark {
+		inner = ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: max(0, r.H-2)}
+		rad = 5
+	}
+	pt.Clip(inner, rad, func() {
+		pad := float32(12)
+		x, y, w := r.X+pad, r.Y+pad, max(20, r.W-2*pad)
+		if cover != nil {
+			covW, covH := float32(46), float32(66)
+			cov := ui.Rect{X: x, Y: y, W: covW, H: covH}
+			pt.Clip(cov, 3, func() { pt.Image(cover, cov, ui.Cover) })
+			pt.Stroke(cov, dt.Border, 3, 1)
+			x += covW + 10
+			w = max(20, w-covW-10)
+		}
+		heading := tag
+		if title != "" {
+			heading = tag + " · " + title
+		}
+		head := ui.ShapeText(heading, ui.Font{Family: "system-ui", Size: 11, Weight: 600}, w)
+		_, hh := head.Size()
+		pt.TextLayout(head, x, y, dt.Text)
+		y += hh + 6
+		bottom := y
+		if excerpt != "" {
+			body := ui.ShapeText(excerpt, ui.Font{Family: "system-ui", Size: 9.5, LineHeight: 1.45}, w)
+			_, bh := body.Size()
+			pt.TextLayout(body, x, y, dt.TextMuted)
+			bottom = y + bh
+		}
+		if bottom > r.Y+r.H-pad {
+			fadeH := min(float32(28), r.H*0.35)
+			fade := ui.Rect{X: inner.X, Y: inner.Y + inner.H - fadeH, W: inner.W, H: fadeH}
+			pt.FillGradient(fade, ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: dt.Background.Alpha(0), At: 0},
+					{Color: dt.Background, At: 0.78},
+					{Color: dt.Background, At: 1},
+				},
+			}, 0)
+		}
 	})
 }
 

@@ -1536,11 +1536,11 @@ func (a *App) listMenu(m *ui.Menu, sp *space.Space) {
 		if menuItem(m, iconBroom, a.externalCleanMenuLabel(sp)).Disabled(len(sp.ExternalFiles) == 0).Chosen() {
 			a.cleanMissingExternal(sp)
 		}
+		a.sortMenu(m, sp, "")
 		m.Separator()
 		if menuDangerItem(m, iconTrash, i18n.T("清空并隐藏外部空间")).Disabled(a.regularSpaceCount() == 0).Chosen() {
 			a.clearAndHideExternal()
 		}
-		a.sortMenu(m, sp, "")
 		return
 	}
 	if menuItem(m, iconFilePlus, i18n.T("新建文档")).Shortcut(ui.Cmd, ui.KeyN).Chosen() {

@@ -50,6 +50,11 @@ func (a *App) startPDF(printing bool) {
 	}
 	d.ed.UnmarkText()
 	d.ed.FlushNoteSection()
+	if d.sourcePreviewEd != nil {
+		d.sourcePreviewEd.UnmarkText()
+		d.sourcePreviewEd.FlushNoteSection()
+	}
+	d.flushSourcePreviewEdits(false)
 	root, rel, err := fileLocation(d.space, d.rel)
 	if err != nil {
 		a.notify("导出 PDF 失败。%v", err)

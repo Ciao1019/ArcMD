@@ -14,7 +14,57 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const sourcePreviewDebounce = 120 * time.Millisecond
+const (
+	sourcePreviewDebounce      = 120 * time.Millisecond
+	sourceRichSyncImmediateMax = 32 * 1024
+	sourceFlashHold            = editor.FlashHold
+	sourceFlashFade            = editor.FlashFade
+)
+
+type sourceActiveSide uint8
+
+const (
+	sourceSideCode sourceActiveSide = iota
+	sourceSidePreview
+)
+
+type sourceFlashState struct {
+	active    bool
+	startLine int
+	endLine   int
+	at        time.Time
+}
+
+func (f *sourceFlashState) trigger(now time.Time, startLine, endLine int) {
+	if startLine > endLine {
+		startLine, endLine = endLine, startLine
+	}
+	f.active = true
+	f.startLine = max(0, startLine)
+	f.endLine = max(f.startLine, endLine)
+	f.at = now
+}
+
+func (f *sourceFlashState) progress(now time.Time) (k float32, active bool) {
+	if !f.active {
+		return 0, false
+	}
+	if f.at.IsZero() {
+		f.at = now
+	}
+	since := now.Sub(f.at)
+	if since < 0 {
+		return 1, true
+	}
+	if since >= sourceFlashHold+sourceFlashFade {
+		f.active = false
+		return 0, false
+	}
+	if since <= sourceFlashHold {
+		return 1, true
+	}
+	return 1 - float32(since-sourceFlashHold)/float32(sourceFlashFade), true
+}
 
 // sourceFindState holds the inline find & replace state of Markdown source mode.
 type sourceFindState struct {
@@ -112,6 +162,7 @@ func (a *App) openSourceFind(d *document, replace bool) {
 	f.replace = replace || (f.replace && f.open)
 	f.focusQuery = true
 	f.cacheQuery = ""
+	d.sourceActiveSide = sourceSideCode
 	f.refresh(d.preview)
 	if len(f.matches) > 0 {
 		// Jump to first match at or after caret.
@@ -131,6 +182,7 @@ func (a *App) closeSourceFind(d *document) {
 		return
 	}
 	d.sourceFind.open = false
+	d.sourceActiveSide = sourceSideCode
 	d.sourceFocusPending = true
 }
 
@@ -140,9 +192,15 @@ func (a *App) toggleSourceSplit(d *document) {
 	}
 	d.sourceSplit = !d.sourceSplit
 	if !d.sourceSplit {
+		d.flushSourcePreviewEdits(true)
 		d.releaseSourcePreview()
 	} else {
 		d.sourcePreviewLine = 0
+		d.sourcePreviewCaret = -1
+		d.sourcePreviewBlock = ""
+		d.sourceActiveSide = sourceSideCode
+		d.sourceClickPending = false
+		d.previewClickPending = false
 	}
 }
 
@@ -201,9 +259,10 @@ func (a *App) sourceView(c *ui.Context, d *document, cardWidth float32) ui.Eleme
 
 func (a *App) sourceHeaderBar(c *ui.Context, d *document, pg editor.Page, cardWidth float32) {
 	t := c.Theme()
-	line, col := lineColAtRune(d.preview, d.sourceCaret)
-	totalLines := 1 + strings.Count(d.preview, "\n")
-	totalChars := utf8.RuneCountInString(d.preview)
+	srcText := d.sourceEffectiveText()
+	line, col := lineColAtRune(srcText, d.sourceCaret)
+	totalLines := 1 + strings.Count(srcText, "\n")
+	totalChars := utf8.RuneCountInString(srcText)
 	compact := cardWidth > 0 && cardWidth < 680
 
 	ui.Row(c.Key("source-header")).Height(40).Padding(0, 14, 0, 16).Gap(6).AlignItems(ui.Center).
@@ -257,6 +316,9 @@ func (a *App) sourceHeaderBar(c *ui.Context, d *document, pg editor.Page, cardWi
 		if lockBtn.Clicked() {
 			a.activateDocument(d)
 			d.ed.SetReadOnly(!d.ed.ReadOnly)
+			if d.sourcePreviewEd != nil {
+				d.sourcePreviewEd.SetReadOnly(d.ed.ReadOnly)
+			}
 			if d.ed.ReadOnly {
 				d.sourceFind.replace = false
 			}
@@ -273,64 +335,187 @@ func (a *App) sourceHeaderBar(c *ui.Context, d *document, pg editor.Page, cardWi
 	})
 }
 
-func (a *App) syncSourcePreview(c *ui.Context, d *document) {
+func (a *App) ensureSourcePreviewEditor(d *document) bool {
 	if !d.sourceSplit {
-		return
+		return false
 	}
-	now := c.Now()
-	updated := false
 	if d.sourcePreviewEd == nil {
-		doc := editor.ImportMarkdown(d.preview)
+		raw := d.sourceEffectiveText()
+		doc := editor.ImportMarkdown(raw)
 		ed := editor.FromOwnedDocument(doc)
-		ed.SetReadOnly(true)
+		ed.SetReadOnly(d.ed.ReadOnly)
 		d.sourcePreviewEd = ed
-		d.sourcePreviewText = d.preview
-		d.sourcePreviewMap = editor.BuildMarkdownSourceMap(d.preview)
+		d.sourcePreviewText = raw
+		d.sourcePreviewRawBase = raw
+		d.sourcePreviewSyncedVer = ed.Version()
+		d.sourcePreviewMap = editor.BuildMarkdownSourceMap(raw)
 		d.sourcePreviewDirty = false
 		d.sourcePreviewAt = time.Time{}
-		updated = true
-	} else if d.preview != d.sourcePreviewText {
-		if !d.sourcePreviewDirty {
-			d.sourcePreviewDirty = true
-			d.sourcePreviewAt = now
+		d.sourcePreviewRichDirty = false
+		d.sourcePreviewRichAt = time.Time{}
+		d.sourcePreviewCaret = ed.Caret
+		d.sourcePreviewBlock = ed.CaretSourceAnchor().BlockID
+		d.sourcePreviewClickSeq = 0
+		return true
+	}
+	d.sourcePreviewEd.SetReadOnly(d.ed.ReadOnly)
+	return false
+}
+
+func (a *App) flushPendingCodeToPreview(d *document) {
+	if d.sourcePreviewEd == nil || d.sourcePreviewEd.Composing() || d.sourceRichReplacePending || d.preview == d.sourcePreviewText {
+		return
+	}
+	prevScroll := d.sourcePreviewEd.Scroll
+	nextDoc := editor.ImportMarkdown(d.preview)
+	wasRO := d.sourcePreviewEd.ReadOnly
+	d.sourcePreviewEd.SetReadOnly(false)
+	d.sourcePreviewEd.Engine.ReplaceDocument(nextDoc)
+	d.sourcePreviewEd.SetReadOnly(wasRO)
+	d.sourcePreviewEd.Scroll = prevScroll
+	d.sourcePreviewText = d.preview
+	d.sourcePreviewRawBase = d.preview
+	d.sourcePreviewSyncedVer = d.sourcePreviewEd.Version()
+	d.sourcePreviewMap = editor.BuildMarkdownSourceMap(d.preview)
+	d.sourcePreviewDirty = false
+	d.sourcePreviewAt = time.Time{}
+	d.sourcePreviewCaret = d.sourcePreviewEd.Caret
+	d.sourcePreviewBlock = d.sourcePreviewEd.CaretSourceAnchor().BlockID
+}
+
+func (a *App) syncPreviewToCode(c *ui.Context, d *document) {
+	if !d.sourceSplit || d.sourcePreviewEd == nil {
+		return
+	}
+	// If the user typed in source and immediately clicked over to the rendered
+	// pane before the 120ms debounce elapsed (without making a rich edit yet),
+	// flush the pending source text into the rendered editor first.
+	if (d.previewClickPending || d.sourceActiveSide == sourceSidePreview) &&
+		d.sourcePreviewDirty && !d.sourceRichReplacePending && d.preview != d.sourcePreviewText &&
+		d.sourcePreviewEd.Version() == d.sourcePreviewSyncedVer {
+		a.flushPendingCodeToPreview(d)
+	}
+
+	richEdited := false
+	if !d.sourcePreviewEd.Composing() && d.sourcePreviewEd.Version() != d.sourcePreviewSyncedVer {
+		now := c.Now()
+		immediate := len(d.preview) <= sourceRichSyncImmediateMax || d.previewClickPending
+		if !immediate {
+			if !d.sourcePreviewRichDirty {
+				d.sourcePreviewRichDirty = true
+				d.sourcePreviewRichAt = now
+			}
+			if wait := sourcePreviewDebounce - now.Sub(d.sourcePreviewRichAt); wait > 0 {
+				c.After(wait)
+			} else {
+				immediate = true
+			}
 		}
-		if wait := sourcePreviewDebounce - now.Sub(d.sourcePreviewAt); wait > 0 {
-			c.After(wait)
-		} else {
-			prevScroll := d.sourcePreviewEd.Scroll
-			nextDoc := editor.ImportMarkdown(d.preview)
-			d.sourcePreviewEd.SetReadOnly(false)
-			d.sourcePreviewEd.Engine.ReplaceDocument(nextDoc)
-			d.sourcePreviewEd.SetReadOnly(true)
-			d.sourcePreviewEd.Scroll = prevScroll
-			d.sourcePreviewText = d.preview
-			d.sourcePreviewMap = editor.BuildMarkdownSourceMap(d.preview)
-			d.sourcePreviewDirty = false
-			d.sourcePreviewAt = time.Time{}
-			updated = true
+		if immediate {
+			richEdited = d.flushSourcePreviewEdits(false)
 		}
+	}
+
+	clicked := d.previewClickPending
+	d.previewClickPending = false
+	curCaret := d.sourcePreviewEd.Caret
+	curAnchor := d.sourcePreviewEd.CaretSourceAnchor()
+	caretMoved := d.sourceActiveSide == sourceSidePreview &&
+		(curCaret != d.sourcePreviewCaret || curAnchor.BlockID != d.sourcePreviewBlock)
+	d.sourcePreviewCaret = curCaret
+	d.sourcePreviewBlock = curAnchor.BlockID
+
+	if !clicked && !richEdited && !caretMoved {
+		return
+	}
+
+	anchor := curAnchor
+	if clicked {
+		anchor = d.sourcePreviewEd.ResolveClickAnchor(&d.sourcePreviewClickSeq)
 	} else {
+		_ = d.sourcePreviewEd.ResolveClickAnchor(&d.sourcePreviewClickSeq)
+	}
+	activeSrc := d.sourceEffectiveText()
+	if d.sourcePreviewMap == nil || d.sourcePreviewText != activeSrc {
+		d.sourcePreviewMap = editor.BuildMarkdownSourceMap(activeSrc)
+	}
+	committed := d.sourcePreviewEd.Committed()
+	targetOff := 0
+	if anchor.BlockID != "" {
+		targetOff = d.sourcePreviewMap.SourceOffset(committed, anchor)
+	}
+	d.previewCaret = targetOff
+	d.previewCaretPending = true
+	d.sourceCaret = targetOff
+	d.sourceSelStart, d.sourceSelEnd = targetOff, targetOff
+	d.sourceCaretMoved = true
+	curLine, _ := lineColAtRune(activeSrc, targetOff)
+	d.sourcePreviewLine = curLine
+	if d.sourceLines.Count() > 0 {
+		lineIdx := max(0, min(curLine-1, d.sourceLines.Count()-1))
+		lineTop := d.sourceLines.Top(lineIdx)
+		lineBot := d.sourceLines.Top(lineIdx + 1)
+		if lineTop < d.previewScroll.Y+16 || (d.sourceViewHeight > 0 && lineBot > d.previewScroll.Y+d.sourceViewHeight-16) {
+			d.previewScrollCenterPending = true
+		}
+	} else if targetOff > 0 {
+		d.previewScrollCenterPending = true
+	}
+	if clicked {
+		if sLine, eLine, ok := d.sourcePreviewMap.SourceLineSpan(committed, anchor); ok {
+			d.sourceFlash.trigger(c.Now(), sLine, eLine)
+		}
+	}
+	c.After(0)
+}
+
+func (a *App) syncCodeToPreview(c *ui.Context, d *document, created bool) {
+	if !d.sourceSplit || d.sourcePreviewEd == nil {
+		return
+	}
+	if !created && d.sourceActiveSide != sourceSideCode && !d.sourceClickPending {
+		return
+	}
+	clicked := d.sourceClickPending
+	d.sourceClickPending = false
+	now := c.Now()
+	updated := created
+	if !created && !d.sourceRichReplacePending && d.preview != d.sourcePreviewText {
+		if !d.sourcePreviewEd.Composing() {
+			if !d.sourcePreviewDirty {
+				d.sourcePreviewDirty = true
+				d.sourcePreviewAt = now
+			}
+			wait := sourcePreviewDebounce - now.Sub(d.sourcePreviewAt)
+			if !clicked && wait > 0 {
+				c.After(wait)
+			} else {
+				a.flushPendingCodeToPreview(d)
+				updated = true
+			}
+		}
+	} else if d.preview == d.sourcePreviewText {
 		d.sourcePreviewDirty = false
 	}
 
-	if d.sourcePreviewEd != nil {
-		curLine, _ := lineColAtRune(d.preview, d.sourceCaret)
-		if updated || curLine != d.sourcePreviewLine {
-			d.sourcePreviewLine = curLine
-			if d.sourceCaret <= 0 || curLine <= 1 {
-				d.sourcePreviewEd.Scroll.Y = 0
-			} else {
-				if d.sourcePreviewMap == nil {
-					d.sourcePreviewMap = editor.BuildMarkdownSourceMap(d.sourcePreviewText)
-				}
-				if id, first := d.sourcePreviewMap.BlockAtRuneOffset(d.sourcePreviewEd.Doc, d.sourceCaret); id != "" {
-					if first && d.sourcePreviewEd.Doc.Frontmatter != "" {
-						d.sourcePreviewEd.Scroll.Y = 0
-					} else {
-						d.sourcePreviewEd.ScrollToBlock(id)
-					}
-				}
+	curLine, _ := lineColAtRune(d.preview, d.sourceCaret)
+	if clicked || updated || (d.sourceActiveSide == sourceSideCode && curLine != d.sourcePreviewLine) {
+		d.sourcePreviewLine = curLine
+		if !clicked && (d.sourceCaret <= 0 || curLine <= 1) {
+			d.sourcePreviewEd.Scroll.Y = 0
+		} else {
+			if d.sourcePreviewMap == nil {
+				d.sourcePreviewMap = editor.BuildMarkdownSourceMap(d.sourcePreviewText)
 			}
+			id, first, frac := d.sourcePreviewMap.BlockAndFractionAtRuneOffset(d.sourcePreviewEd.Doc, d.sourceCaret)
+			if first && d.sourcePreviewEd.Doc.Frontmatter != "" {
+				d.sourcePreviewEd.LocateFrontmatter(clicked)
+			} else if id != "" {
+				d.sourcePreviewEd.LocateBlock(id, frac, clicked)
+			}
+		}
+		if clicked {
+			c.After(0)
 		}
 	}
 }
@@ -342,6 +527,8 @@ func (a *App) sourcePreviewOptions(c *ui.Context, d *document, width float32) ed
 	opts.SetOutline = nil
 	opts.Footer = nil
 	opts.Typewriter = false
+	opts.DisableFind = true
+	opts.HideReadOnlyNotice = true
 	opts.Bookmarks = nil
 	opts.ToggleBookmark = nil
 	opts.LabelBookmark = nil
@@ -353,7 +540,12 @@ func (a *App) sourceWorkspace(c *ui.Context, d *document, pg editor.Page, cardWi
 		a.sourceEditorBody(c, d, pg)
 		return
 	}
-	a.syncSourcePreview(c, d)
+	created := a.ensureSourcePreviewEditor(d)
+	if created {
+		a.syncCodeToPreview(c, d, true)
+	} else {
+		a.syncPreviewToCode(c, d)
+	}
 	if d.sourceSplitFrac == 0 {
 		d.sourceSplitFrac = 0.50
 	}
@@ -363,11 +555,25 @@ func (a *App) sourceWorkspace(c *ui.Context, d *document, pg editor.Page, cardWi
 	swapped := a.sourceSplitSwapped()
 
 	renderPreview := func(w float32) {
-		ui.Column(c.Key("source-preview-pane:" + d.viewKey())).Grow(1).MinWidth(0).MinHeight(0).Clip().Children(func() {
+		pane := ui.Column(c.Key("source-preview-pane:" + d.viewKey())).Grow(1).MinWidth(0).MinHeight(0).Clip()
+		paneW := pane.LayoutBounds().W
+		pane.ObserveInput(func(ev ui.InputEvent) {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				if ev.Button == 0 && (paneW <= 0 || ev.X < paneW-14) {
+					d.sourceActiveSide = sourceSidePreview
+					d.previewClickPending = true
+				}
+			case ui.InputKeyDown, ui.InputText, ui.InputCommand:
+				d.sourceActiveSide = sourceSidePreview
+			}
+		})
+		pane.Children(func() {
 			if d.sourcePreviewEd != nil {
 				editor.View(c.Key("source-preview:"+d.viewKey()), d.sourcePreviewEd, a.sourcePreviewOptions(c, d, w))
 			}
 		})
+		a.syncPreviewToCode(c, d)
 	}
 	renderSource := func() {
 		ui.Column(c.Key("source-editor-pane:" + d.viewKey())).Grow(1).MinWidth(0).MinHeight(0).Clip().Children(func() {
@@ -666,12 +872,15 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 		winH = 800
 	}
 
-	body := ui.Row(c.Key("source-body")).Grow(1).MinHeight(0).AlignItems(ui.Stretch)
+	body := ui.Row(c.Key("source-body")).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Clip()
+	viewH := body.LayoutBounds().H - padTop - padBottom
+	if viewH > 0 {
+		d.sourceViewHeight = viewH
+	}
 	justCentered := false
 	if !d.previewCaretPending && d.previewScrollCenterPending {
 		d.previewScrollCenterPending = false
 		if d.sourceCaret == d.previewCaret && d.previewScroll.MaxY > 0 && d.sourceLines.Count() > 0 {
-			viewH := body.LayoutBounds().H - padTop - padBottom
 			if viewH <= 0 {
 				viewH = max(float32(200), winH-120)
 			}
@@ -705,6 +914,7 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 			yOffset := (lineH - numSize*lineHeightMult) * 0.5
 			mutedColor := t.TextMuted.Alpha(0.6)
 			activeColor := t.Text
+			flashK, flashing := d.sourceFlash.progress(p.Now())
 			for i := first; i <= last; i++ {
 				y := b.Y + padTop + lines.Top(i) - scrollY
 				if y+lineH < b.Y || y > b.Y+b.H {
@@ -715,6 +925,9 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 				if i+1 == curLine {
 					fnt = activeFont
 					col = activeColor
+				} else if flashing && i >= d.sourceFlash.startLine && i <= d.sourceFlash.endLine {
+					fnt = activeFont
+					col = t.Accent.Alpha(0.55 + 0.45*flashK)
 				}
 				tl := ui.ShapeText(strconv.Itoa(i+1), fnt, 0)
 				tw, _ := tl.Size()
@@ -732,6 +945,42 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 			TrackScroll(&d.previewScroll).
 			TrackLines(&d.sourceLines).
 			Label(i18n.T("Markdown 源码编辑器")))
+		taW := ta.LayoutBounds().W
+		ta.ObserveInput(func(ev ui.InputEvent) {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				if ev.Button == 0 && (taW <= 0 || ev.X < taW-14) {
+					d.sourceActiveSide = sourceSideCode
+					d.sourceClickPending = true
+				}
+			case ui.InputKeyDown, ui.InputText, ui.InputCommand:
+				d.sourceActiveSide = sourceSideCode
+			}
+		})
+		ta.Draw(func(p *ui.Painter, b ui.Rect) {
+			flashK, ok := d.sourceFlash.progress(p.Now())
+			if !ok {
+				return
+			}
+			count := d.sourceLines.Count()
+			if count <= 0 {
+				return
+			}
+			sLine := max(0, min(d.sourceFlash.startLine, count-1))
+			eLine := max(sLine, min(d.sourceFlash.endLine, count-1))
+			y0 := b.Y + padTop + d.sourceLines.Top(sLine) - d.previewScroll.Y - 2
+			y1 := b.Y + padTop + d.sourceLines.Top(eLine+1) - d.previewScroll.Y + 2
+			cy0 := max(b.Y, y0)
+			cy1 := min(b.Y+b.H, y1)
+			if cy1 > cy0 {
+				col := pg.FindMatch
+				alpha := float32(col.A) / 255 * flashK * 0.7
+				rx := b.X + padLeft - 8
+				rw := max(float32(0), b.W-padLeft-padRight+16)
+				p.Fill(ui.Rect{X: rx, Y: cy0, W: rw, H: cy1 - cy0}, col.Alpha(alpha), 6)
+			}
+			p.After(0)
+		})
 
 		ta.OnTextKey(func(k ui.TextKey) bool {
 			if d.ed.ReadOnly {
@@ -763,11 +1012,20 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 			}
 		}
 
+		if d.sourceRichReplacePending {
+			rep := d.sourceRichReplaceText
+			d.sourceRichReplacePending = false
+			d.sourceRichReplaceText = ""
+			ta.ReplaceText(0, utf8.RuneCountInString(d.preview), rep)
+			d.sourcePreviewText = d.preview
+		}
+
 		f := &d.sourceFind
 		if f.open {
 			f.refresh(d.preview)
 			if f.replaceOne && !d.ed.ReadOnly {
 				f.replaceOne = false
+				d.sourceActiveSide = sourceSideCode
 				if len(f.matches) > 0 && f.current >= 0 && f.current < len(f.matches) {
 					m := f.matches[f.current]
 					ta.ReplaceText(m[0], m[1], f.with)
@@ -788,6 +1046,7 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 			}
 			if f.replaceAll && !d.ed.ReadOnly {
 				f.replaceAll = false
+				d.sourceActiveSide = sourceSideCode
 				if replaced, n := replaceFold(d.preview, f.query, f.with); n > 0 {
 					ta.ReplaceText(0, utf8.RuneCountInString(d.preview), replaced)
 					f.cacheText = ""
@@ -796,6 +1055,7 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 			}
 			if f.jumpPending {
 				f.jumpPending = false
+				d.sourceActiveSide = sourceSideCode
 				if len(f.matches) > 0 && f.current >= 0 && f.current < len(f.matches) {
 					m := f.matches[f.current]
 					ta.SetTextSelection(m[0], m[1])
@@ -803,6 +1063,9 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 			}
 		}
 
+		if d.sourceSplit && d.preview != d.sourcePreviewText {
+			d.sourceInRichStreak = false
+		}
 		d.sourceComposing = ta.Composing()
 		d.noteSourceText()
 
@@ -824,6 +1087,9 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 		}
 		d.sourceCaret = caret
 		d.sourceSelStart, d.sourceSelEnd = selA, selB
+		if d.sourceSplit {
+			a.syncCodeToPreview(c, d, false)
+		}
 
 		// Submit syntax highlighting only for visible lines (+ margin) so large files stay 120 Hz.
 		visTop := max(float32(0), d.previewScroll.Y-padTop)

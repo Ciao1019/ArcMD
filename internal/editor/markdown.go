@@ -43,10 +43,10 @@ func ImportMarkdown(source string) *document.Document {
 }
 
 // ExtractMarkdownText extracts plain block text and the page icon for search
-// indexing without allocating unique block IDs, source chunks, or keeping ImportSource.
+// indexing without building a Markdown AST, allocating unique block IDs, or
+// retaining ImportSource.
 func ExtractMarkdownText(source string) (text, icon string) {
-	doc := parseMarkdownSourceMode(source, true, false).doc
-	return doc.PlainText(), doc.Icon
+	return extractMarkdownPlain(source)
 }
 
 type rawSpan struct {
@@ -201,16 +201,22 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 				children := blocks(index, "quote", indent)
 				if color, emoji, align, ok := alertMetadata(children); ok {
 					for _, child := range children {
+						if len(child.Children) > 0 || (child.Kind != "quote" && child.Kind != "paragraph") {
+							continue
+						}
 						child.Kind, child.Color, child.Emoji = "callout", color, emoji
+						child.Background = ""
 						if align != "" {
 							child.Align = align
 						}
 					}
-					if len(children) > 1 && children[0].Text() == "" {
-						if len(children[0].Comments) > 0 {
+					if len(children) > 1 && children[0].Kind == "callout" && children[0].Text() == "" {
+						if len(children[0].Comments) == 0 {
+							children = children[1:]
+						} else if len(children[1].Children) == 0 && document.AllowsInlineComments(children[1].Kind) {
 							children[1].Comments = document.MergeComments(children[0].Comments, 0, children[1].Comments)
+							children = children[1:]
 						}
-						children = children[1:]
 					}
 				}
 				if blockSpans != nil {
@@ -4159,6 +4165,9 @@ func alertMetadata(children []*document.Block) (color, emoji, align string, ok b
 		return "", "", "", false
 	}
 	first := children[0]
+	if first.Kind != "quote" || len(first.Children) > 0 {
+		return "", "", "", false
+	}
 	text := first.Text()
 	end := strings.Index(text, "]")
 	if !strings.HasPrefix(text, "[!") || end < 0 || strings.ContainsAny(text[:end], " \n") {

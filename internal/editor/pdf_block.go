@@ -477,12 +477,14 @@ func (e *Editor) pdfURLAtCurrentPage(id, rawURL string) string {
 }
 
 // pdfControls renders rest-mode page steppers, context menus, recovery buttons,
-// or the live inline PDFView when e.pdfBrowsing is active.
-func (e *Editor) pdfControls(c *ui.Context, o Options) {
+// or the live inline PDFView when e.pdfBrowsing is active, returning the block
+// ID rendered inline in this build pass (if any).
+func (e *Editor) pdfControls(c *ui.Context, o Options) string {
 	if e.printing {
-		return
+		return ""
 	}
 	t := o.Theme
+	var inlineID string
 
 	// 1. Rest-mode controls for visible PDF embeds (page stepper, double-click to expand, context menu, error recovery).
 	for i := range e.visibleRows(1) {
@@ -501,6 +503,7 @@ func (e *Editor) pdfControls(c *ui.Context, o Options) {
 			if v == nil {
 				continue
 			}
+			inlineID = id
 			if e.pdfFocusPending {
 				v.RequestFocus = true
 				e.pdfFocusPending = false
@@ -785,6 +788,7 @@ func (e *Editor) pdfControls(c *ui.Context, o Options) {
 			})
 		}
 	}
+	return inlineID
 }
 
 func (e *Editor) stepRestPDFPage(b *document.Block, doc *pdfdoc.Document, delta int) {

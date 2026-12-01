@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"unicode/utf8"
 
@@ -103,16 +104,23 @@ func extractText(name, content string) (search.Extracted, error) {
 		return search.Extracted{Text: doc.PlainText(), Icon: doc.Icon}, nil
 	}
 	text, icon := editor.ExtractMarkdownText(content)
-	if fm, _, hasFM, _ := database.SplitFrontmatter(content); hasFM && fm != nil && !fm.IsEmpty() {
-		if fmText := extractFrontmatterSearchText(fm); fmText != "" {
-			if text != "" {
-				text += "\n" + fmText
-			} else {
-				text = fmText
+	if hasFrontmatterHeader(content) {
+		if fm, _, hasFM, _ := database.SplitFrontmatter(content); hasFM && fm != nil && !fm.IsEmpty() {
+			if fmText := extractFrontmatterSearchText(fm); fmText != "" {
+				if text != "" {
+					text += "\n" + fmText
+				} else {
+					text = fmText
+				}
 			}
 		}
 	}
 	return search.Extracted{Text: text, Icon: icon}, nil
+}
+
+func hasFrontmatterHeader(s string) bool {
+	s = strings.TrimPrefix(s, "\xef\xbb\xbf")
+	return strings.HasPrefix(s, "---\n") || strings.HasPrefix(s, "---\r\n")
 }
 
 const (
@@ -338,17 +346,14 @@ func (a *App) refreshSearch() {
 		post = a.win.Update
 	}
 	if !s.async || post == nil {
-		ix, changed := search.RefreshChangedWithFile(prev, roots, extractText, extractDocumentFile)
-		if changed && cachePath != "" {
-			_ = search.SaveCache(cachePath, ix)
-		}
+		ix, _ := search.RefreshToCache(prev, roots, cachePath, extractText, extractDocumentFile)
 		done(ix)
 		return
 	}
 	go func() {
-		ix, changed := search.RefreshChangedWithFile(prev, roots, extractText, extractDocumentFile)
-		if changed && cachePath != "" {
-			_ = search.SaveCache(cachePath, ix)
+		ix, changed := search.RefreshToCache(prev, roots, cachePath, extractText, extractDocumentFile)
+		if changed && ix != nil && ix.Len() >= 100 {
+			debug.FreeOSMemory()
 		}
 		post(func() { done(ix) })
 	}()
@@ -591,7 +596,7 @@ func (a *App) liveIndex() *search.Index {
 		if d.loadErr != nil {
 			continue
 		}
-		_, indexed := s.index.TextOf(d.space.ID, d.rel)
+		indexed := s.index.Has(d.space.ID, d.rel)
 		stale := d.savedSeq > s.indexedSeq
 		if !d.dirty() && !stale && (indexed || !visible[d]) {
 			continue

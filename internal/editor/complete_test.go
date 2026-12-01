@@ -160,7 +160,15 @@ func TestSlashMenuInEnglish(t *testing.T) {
 	focus(e, tt)
 	tt.Type("/")
 	tt.Frame()
-	if !tt.HasText("Basic") || !tt.HasText("Table") || !tt.HasText("Toggle") {
+	if !tt.HasText("Table") || !tt.HasText("Toggle") || !tt.HasText("Columns") || !tt.HasText("Formula") || !tt.HasText("Diagrams & Board") {
+		t.Fatal(tt.Texts())
+	}
+	// Opening the Diagrams & Board submenu exposes Flowchart & Whiteboard in English.
+	if err := tt.Click("Diagrams & Board"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("Flowchart") || !tt.HasText("Whiteboard") {
 		t.Fatal(tt.Texts())
 	}
 	tt.Type("tab")

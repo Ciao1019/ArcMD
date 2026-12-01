@@ -1454,3 +1454,223 @@ func TestWhiteboardBrokenSVGRegularSVGColumnsReadOnlyAndMenu(t *testing.T) {
 		t.Fatalf("context menu 删除 did not delete whiteboard embed: %+v", eCtx.Doc.Blocks)
 	}
 }
+
+func TestInlineBoardEditClickExpandModalDoesNotDoubleMount(t *testing.T) {
+	scene := whiteboard.StarterScene()
+	stored := map[string]*whiteboard.Scene{"assets/inline.excalidraw.svg": scene}
+	e, tt := makeWhiteboardDocTester(t, "![手绘白板](assets/inline.excalidraw.svg)", stored, nil, nil)
+	blockID := e.Doc.Blocks[0].ID
+
+	e.startBoardEditing(blockID)
+	tt.Frame()
+	if e.boardEditing != blockID {
+		t.Fatalf("expected inline whiteboard editing active, got %q", e.boardEditing)
+	}
+
+	doneRect, ok := tt.Find("完成")
+	if !ok {
+		t.Fatalf("expected inline whiteboard toolbar '完成' button, got %v", tt.Texts())
+	}
+	tt.ClickAt(doneRect.X-26, doneRect.Y+doneRect.H/2)
+	tt.Frame()
+	if e.boardModalID != blockID {
+		t.Fatalf("expected fullscreen whiteboard modal to open for %q, got %q", blockID, e.boardModalID)
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if e.boardModalID != "" || e.boardEditing != blockID {
+		t.Fatalf("expected Escape to return to inline editing, modal=%q editing=%q", e.boardModalID, e.boardEditing)
+	}
+}
+
+func TestBoardArrowBindingExcalidrawParity(t *testing.T) {
+	scene := whiteboard.NewScene()
+	// Keep shapes well right of the left floating style panel (x=14..216) and below top tool island.
+	boxA := whiteboard.NewElement(whiteboard.KindRectangle, 340, 120, 220, 90)
+	boxA.ID = "box-a"
+	boxB := whiteboard.NewElement(whiteboard.KindRectangle, 340, 320, 220, 90)
+	boxB.ID = "box-b"
+	scene.Elements = []*whiteboard.Element{boxA, boxB}
+
+	board := NewBoard(scene)
+	board.Zoom = 1
+	board.PanX = 0
+	board.PanY = 0
+	board.fitted = true
+	board.userViewport = true
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		BoardView(c, board, BoardOptions{Theme: c.Theme()})
+	}, 1100, 720)
+	board.RequestFocus = true
+	tt.Frame()
+	tt.Frame()
+
+	toScr := func(sx, sy float32) (float32, float32) {
+		return board.sceneToScreen(board.lastRect, sx, sy)
+	}
+
+	// 1. Starting inside boxA and dragging inside boxA must stay forward (BindInside) and never flip backwards,
+	//    then smoothly switch to BindOrbit once dragged outside boxA.
+	tt.Key(0, ui.KeyA)
+	tt.Frame()
+	x0, y0 := toScr(400, 165)
+	xIn, yIn := toScr(480, 165)
+	xOut, yOut := toScr(640, 165)
+	tt.Press(x0, y0)
+	tt.Move(xIn, yIn)
+	tt.Frame()
+	arr1 := board.Scene.Elements[len(board.Scene.Elements)-1]
+	if arr1.Kind != whiteboard.KindArrow {
+		t.Fatalf("expected newly created arrow, got %q", arr1.Kind)
+	}
+	if arr1.StartBinding == nil || arr1.StartBinding.Mode != whiteboard.BindInside {
+		t.Fatalf("expected BindInside while dragging within start shape, got %+v", arr1.StartBinding)
+	}
+	if arr1.W <= 0 || math.Abs(float64(arr1.X-400)) > 2 {
+		t.Fatalf("arrow jumped or flipped backwards inside start shape: X=%v W=%v", arr1.X, arr1.W)
+	}
+	tt.Move(xOut, yOut)
+	tt.Release(xOut, yOut)
+	tt.Frame()
+	if arr1.StartBinding == nil || arr1.StartBinding.Mode != whiteboard.BindOrbit {
+		t.Fatalf("expected BindOrbit once dragged outside start shape, got %+v", arr1.StartBinding)
+	}
+	if arr1.X < boxA.X+boxA.W {
+		t.Fatalf("expected orbit start outside right edge of boxA, got X=%v (right=%v)", arr1.X, boxA.X+boxA.W)
+	}
+
+	// 2. Two parallel arrows from left & right sides of boxA bottom edge to boxB top edge stay separated.
+	drawArrow := func(sx0, sy0, sx1, sy1 float32, mods ui.Modifiers) *whiteboard.Element {
+		tt.Key(0, ui.KeyA)
+		tt.Frame()
+		p0x, p0y := toScr(sx0, sy0)
+		p1x, p1y := toScr(sx1, sy1)
+		if mods == 0 {
+			tt.Press(p0x, p0y)
+			tt.Move(p1x, p1y)
+			tt.Release(p1x, p1y)
+		} else {
+			// Tester.Press/Move emit Mods:0, so feed modifier-bearing pointer events directly.
+			board.handleInput(ui.InputEvent{Kind: ui.InputPointerDown, X: p0x - board.lastRect.X, Y: p0y - board.lastRect.Y, Button: 0, Mods: mods}, board.lastRect, nil, nil, BoardOptions{})
+			board.handleInput(ui.InputEvent{Kind: ui.InputPointerMove, X: p1x - board.lastRect.X, Y: p1y - board.lastRect.Y, Button: 0, Mods: mods}, board.lastRect, nil, nil, BoardOptions{})
+			board.handleInput(ui.InputEvent{Kind: ui.InputPointerUp, X: p1x - board.lastRect.X, Y: p1y - board.lastRect.Y, Button: 0, Mods: mods}, board.lastRect, nil, nil, BoardOptions{})
+		}
+		tt.Frame()
+		return board.Scene.Elements[len(board.Scene.Elements)-1]
+	}
+
+	arrLeft := drawArrow(380, 214, 380, 316, 0)
+	arrRight := drawArrow(520, 214, 520, 316, 0)
+	if arrLeft.StartBinding == nil || arrLeft.EndBinding == nil || arrRight.StartBinding == nil || arrRight.EndBinding == nil {
+		t.Fatalf("expected both parallel arrows bound on both ends: L=(%v,%v) R=(%v,%v)",
+			arrLeft.StartBinding, arrLeft.EndBinding, arrRight.StartBinding, arrRight.EndBinding)
+	}
+	if math.Abs(float64(arrRight.X-arrLeft.X)) < 100 {
+		t.Fatalf("parallel arrows collapsed together: left.X=%v right.X=%v", arrLeft.X, arrRight.X)
+	}
+
+	// 3. Dragging HandleEnd along boxB's top edge moves the arrowhead freely instead of locking to center.
+	board.Selected = map[string]bool{arrLeft.ID: true}
+	tt.Frame()
+	hEnd := whiteboard.HandlePoints(arrLeft)[whiteboard.HandleEnd]
+	hx0, hy0 := toScr(hEnd[0], hEnd[1])
+	// Drag toward top midpoint (450, 320) -> snaps cleanly to top midpoint [0.5, 0].
+	hxMid, hyMid := toScr(452, 315)
+	tt.Press(hx0, hy0)
+	tt.Move(hxMid, hyMid)
+	tt.Release(hxMid, hyMid)
+	tt.Frame()
+	if arrLeft.EndBinding == nil || arrLeft.EndBinding.FixedPoint == nil ||
+		math.Abs(float64(arrLeft.EndBinding.FixedPoint[0]-0.5)) > 0.02 ||
+		math.Abs(float64(arrLeft.EndBinding.FixedPoint[1]-0.0)) > 0.02 {
+		t.Fatalf("expected HandleEnd near top midpoint to snap to [0.5, 0], got %+v", arrLeft.EndBinding)
+	}
+	// Drag clearly inside boxB -> BindInside follows cursor inside boxB.
+	hEnd = whiteboard.HandlePoints(arrLeft)[whiteboard.HandleEnd]
+	hx0, hy0 = toScr(hEnd[0], hEnd[1])
+	hxIn, hyIn := toScr(490, 370)
+	tt.Press(hx0, hy0)
+	tt.Move(hxIn, hyIn)
+	tt.Release(hxIn, hyIn)
+	tt.Frame()
+	if arrLeft.EndBinding == nil || arrLeft.EndBinding.Mode != whiteboard.BindInside {
+		t.Fatalf("expected HandleEnd dragged inside boxB to switch to BindInside, got %+v", arrLeft.EndBinding)
+	}
+	tip := whiteboard.HandlePoints(arrLeft)[whiteboard.HandleEnd]
+	if math.Abs(float64(tip[0]-490)) > 2 || math.Abs(float64(tip[1]-370)) > 2 {
+		t.Fatalf("inside-bound arrowhead did not stay at cursor (490,370), got %v", tip)
+	}
+
+	// 4. Holding Cmd disables binding completely when drawing near shapes.
+	arrNoBind := drawArrow(420, 214, 420, 316, ui.Cmd)
+	if arrNoBind.StartBinding != nil || arrNoBind.EndBinding != nil {
+		t.Fatalf("expected Cmd-drag arrow to disable binding, got start=%+v end=%+v", arrNoBind.StartBinding, arrNoBind.EndBinding)
+	}
+
+	// 5. Dragging a selected bound arrow body (away from HandleMid at 50%) unbinds it and moves it freely.
+	board.Selected = map[string]bool{arrRight.ID: true}
+	tt.Frame()
+	shaftX := arrRight.X + arrRight.Points[len(arrRight.Points)-1][0]*0.25
+	shaftY := arrRight.Y + arrRight.Points[len(arrRight.Points)-1][1]*0.25
+	mx0, my0 := toScr(shaftX, shaftY)
+	mx1, my1 := toScr(shaftX+120, shaftY)
+	origRightX := arrRight.X
+	tt.Press(mx0, my0)
+	tt.Move(mx1, my1)
+	tt.Release(mx1, my1)
+	tt.Frame()
+	if arrRight.StartBinding != nil || arrRight.EndBinding != nil {
+		t.Fatalf("expected dragging bound arrow alone to unbind it, got start=%+v end=%+v", arrRight.StartBinding, arrRight.EndBinding)
+	}
+	if math.Abs(float64(arrRight.X-(origRightX+120))) > 8 {
+		t.Fatalf("expected dragged arrow to move by +120, origX=%v gotX=%v", origRightX, arrRight.X)
+	}
+
+	// 6. Line tool (L) does not magnetically bind to shapes (matching Excalidraw).
+	tt.Key(0, ui.KeyL)
+	tt.Frame()
+	lx0, ly0 := toScr(380, 214)
+	lx1, ly1 := toScr(380, 316)
+	tt.Press(lx0, ly0)
+	tt.Move(lx1, ly1)
+	tt.Release(lx1, ly1)
+	tt.Frame()
+	lineEl := board.Scene.Elements[len(board.Scene.Elements)-1]
+	if lineEl.Kind != whiteboard.KindLine || lineEl.StartBinding != nil || lineEl.EndBinding != nil {
+		t.Fatalf("expected KindLine not to auto-bind, got kind=%q start=%+v end=%+v", lineEl.Kind, lineEl.StartBinding, lineEl.EndBinding)
+	}
+
+	// 7. Shift locks arrow angle to 15-degree increments.
+	arrShift := drawArrow(700, 150, 800, 157, ui.Shift)
+	if math.Abs(float64(arrShift.H)) > 1 {
+		t.Fatalf("expected Shift-locked near-horizontal arrow to snap to 0 deg (H≈0), got W=%v H=%v", arrShift.W, arrShift.H)
+	}
+
+	// Optional visual verification snapshot: Diamond contour + midpoint snap highlight.
+	if shotPath := os.Getenv("ARCMD_WB_BIND_SHOT"); shotPath != "" {
+		dia := whiteboard.NewElement(whiteboard.KindDiamond, 680, 260, 180, 120)
+		dia.ID = "dia-shot"
+		dia.Text = "菱形轮廓"
+		dia.StrokeColor = "orange"
+		dia.FillColor = "orange"
+		board.Scene.Elements = append(board.Scene.Elements, dia)
+		board.Selected = map[string]bool{}
+		tt.Key(0, ui.KeyA)
+		tt.Frame()
+		// Hover right at Diamond's top vertex midpoint to inspect shape-accurate contour + single snap dot.
+		hx, hy := toScr(770, 255)
+		tt.Move(hx, hy)
+		tt.Frame()
+		f, err := os.Create(shotPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+}

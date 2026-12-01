@@ -317,7 +317,7 @@ func (e *Editor) findBox(c *ui.Context) {
 		return in
 	}
 	// Not e.popover: its fields must take the keyboard.
-	box := ui.Column(c.Key("find-box")).Absolute().Right(16).Top(12).Width(404).Padding(8).Gap(8).
+	box := ui.Column(c.Key("find-box")).Absolute().Right(e.findBoxRight()).Top(12).Width(404).Padding(8).Gap(8).
 		Background(pg.Popover).Border(1, t.Border).Radius(8).Shadow(0, 4, 16, 0, t.Text.Alpha(.12)).
 		Transition(ui.ElementTransition{
 			Duration: 120 * time.Millisecond,

@@ -442,27 +442,50 @@ func (a *App) moreMenu(c *ui.Context) {
 		exportTrigger, exportRowID := actionRow(m.SubmenuItem(), iconUpload, i18n.T("导出"), "", noDoc || isPDF || isBook || isMDZ, true)
 		m.Submenu(exportTrigger, func(subPanel ui.Element) {
 			withSubmenuPanel(exportRowID, subPanel, moreSubMenuWidth, func() {
-				if wb {
+				switch {
+				case wb:
+					if r, _ := actionRow(m.Item(), iconImage, i18n.T("导出 PNG 图片"), "", noDoc, false); r.Clicked() {
+						a.exportWhiteboardPNG(d)
+					}
+					if r, _ := actionRow(m.Item(), iconCopy, i18n.T("复制为 PNG 图片"), "", noDoc, false); r.Clicked() {
+						a.copyWhiteboardPNG(d)
+					}
+					divider()
 					if r, _ := actionRow(m.Item(), iconWhiteboard, i18n.T("导出 SVG 文件"), "", noDoc, false); r.Clicked() {
 						a.exportWhiteboardSVG(d)
 					}
-				}
-				if isDB {
+					if r, _ := actionRow(m.Item(), iconFilePDF, i18n.T("导出 PDF"), a.firstKey("export-pdf"), noDoc, false); r.Clicked() {
+						a.exportPDF()
+					}
+				case isDB:
 					if r, _ := actionRow(m.Item(), iconDatabase, i18n.T("导出 CSV 文件"), "", noDoc, false); r.Clicked() {
 						_, _ = a.exportDatabaseCSV(d)
 					}
-				}
-				if r, _ := actionRow(m.Item(), iconFile, i18n.T("导出 Markdown 文件"), "", noDoc || wb || isPDF || isBook || isMDZ || isDB, false); r.Clicked() {
-					a.exportMarkdown()
-				}
-				if r, _ := actionRow(m.Item(), iconFilePDF, i18n.T("导出 PDF"), a.firstKey("export-pdf"), noDoc || isPDF || isBook || isMDZ || isDB, false); r.Clicked() {
-					a.exportPDF()
-				}
-				if r, _ := actionRow(m.Item(), iconFileCode, i18n.T("导出 HTML 网页"), "", noDoc || wb || isPDF || isBook || isMDZ || isDB, false); r.Clicked() {
-					a.exportHTML()
-				}
-				if r, _ := actionRow(m.Item(), iconFileArchive, i18n.T("导出 MDZip (.mdz)"), "", noDoc || wb || isPDF || isBook || isMDZ || isDB, false); r.Clicked() {
-					a.exportMDZ()
+				default:
+					mdDisabled := noDoc || isPDF || isBook || isMDZ || isDB
+					if r, _ := actionRow(m.Item(), iconFilePDF, i18n.T("导出 PDF"), a.firstKey("export-pdf"), mdDisabled, false); r.Clicked() {
+						a.exportPDF()
+					}
+					if r, _ := actionRow(m.Item(), iconFileType, i18n.T("导出 Word (.docx)"), "", mdDisabled, false); r.Clicked() {
+						a.exportDOCX()
+					}
+					divider()
+					if r, _ := actionRow(m.Item(), iconImage, i18n.T("导出长图片…"), "", mdDisabled, false); r.Clicked() {
+						a.openLongImageExport()
+					}
+					if r, _ := actionRow(m.Item(), iconCopy, i18n.T("复制为长图片"), "", mdDisabled, false); r.Clicked() {
+						a.copyLongImage()
+					}
+					divider()
+					if r, _ := actionRow(m.Item(), iconFileCode, i18n.T("导出 HTML 网页"), "", mdDisabled, false); r.Clicked() {
+						a.exportHTML()
+					}
+					if r, _ := actionRow(m.Item(), iconFile, i18n.T("导出 Markdown 文件"), "", mdDisabled, false); r.Clicked() {
+						a.exportMarkdown()
+					}
+					if r, _ := actionRow(m.Item(), iconFileArchive, i18n.T("导出 MDZip (.mdz)"), "", mdDisabled, false); r.Clicked() {
+						a.exportMDZ()
+					}
 				}
 			})
 		})

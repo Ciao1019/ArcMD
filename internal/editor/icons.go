@@ -26,6 +26,7 @@ var (
 	iconChevronUp        = lucide(`<path d="m18 15-6-6-6 6"/>`)
 	iconChevronRight     = lucide(`<path d="m9 18 6-6-6-6"/>`)
 	iconChevronsLeft     = lucide(`<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>`)
+	iconChevronsRight    = lucide(`<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>`)
 	iconOutline          = lucide(`<path d="M21 5H3"/><path d="M15 12H3"/><path d="M17 19H3"/>`)
 	iconAlignLeft        = lucide(`<path d="M21 5H3"/><path d="M15 12H3"/><path d="M17 19H3"/>`)
 	iconAlignCenter      = lucide(`<path d="M21 5H3"/><path d="M17 12H7"/><path d="M19 19H5"/>`)

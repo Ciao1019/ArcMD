@@ -644,3 +644,56 @@ func TestBookViewWebViewCallbacksAndInlineSlots(t *testing.T) {
 		}
 	})
 }
+
+func TestInlineBookBrowseClickExpandModalDoesNotPanic(t *testing.T) {
+	epubDoc := buildTestEPUBDoc(t)
+	doc := ImportMarkdown("# 读书笔记\n\n![体系手册](assets/handbook.epub)\n")
+	e := FromDocument(doc)
+	blockID := e.Doc.Blocks[1].ID
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, e, Options{
+			Theme: c.Theme(),
+			Width: 880,
+			LoadBook: func(src string) (*bookdoc.Document, uint64, error) {
+				if src == "assets/handbook.epub" {
+					return epubDoc, 1, nil
+				}
+				return nil, 0, os.ErrNotExist
+			},
+		})
+	}, 960, 760)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	stepRect, ok := tt.Find("第 1 / 3 章")
+	if !ok {
+		t.Fatalf("expected rest-mode book card, got %v", tt.Texts())
+	}
+	tt.Move(stepRect.X, stepRect.Y)
+	tt.Frame()
+	if err := tt.Click("内联浏览"); err != nil {
+		t.Fatalf("Click 内联浏览: %v", err)
+	}
+	tt.Frame()
+	if e.bookBrowsing != blockID {
+		t.Fatalf("expected inline book browsing active, got %q", e.bookBrowsing)
+	}
+
+	doneRect, ok := tt.Find("完成")
+	if !ok {
+		t.Fatalf("expected inline book toolbar '完成' button, got %v", tt.Texts())
+	}
+	tt.ClickAt(doneRect.X-31, doneRect.Y+doneRect.H/2)
+	tt.Frame()
+
+	if e.bookModalID != blockID || !tt.HasText("handbook.epub") || !tt.HasText("完成") {
+		t.Fatalf("expected fullscreen book modal to open for %q, modal=%q texts=%v", blockID, e.bookModalID, tt.Texts())
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if e.bookModalID != "" || e.bookBrowsing != blockID {
+		t.Fatalf("expected Escape to return to inline browsing, modal=%q browsing=%q", e.bookModalID, e.bookBrowsing)
+	}
+}

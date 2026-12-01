@@ -589,4 +589,29 @@ td {color:black;font-weight:400;font-style:normal;text-decoration:none;text-alig
 			t.Fatalf("PasteAsTable blocks = %+v", e.Doc.Blocks)
 		}
 	})
+
+	t.Run("pasting rich HTML with extensionless remote img creates an image block, not a link", func(t *testing.T) {
+		e, tt := newTester("")
+		focus(e, tt)
+		imgURL := "https://cdn.example.com/2335/f4cfba3e-48e8-496b-98c2-a036b424d923"
+		richHTML := `<ol start="3"><li>让人做审美裁判，让 AI 做编码打手</li></ol><p>从小处着手</p><p><img alt="image.png" src="` + imgURL + `"></p>`
+		tt.SetClipboardData(transfer.New(transfer.NewItem(
+			transfer.Bytes(transfer.HTML, []byte(richHTML)),
+			transfer.Bytes(transfer.Text, []byte("3. 让人做审美裁判，让 AI 做编码打手\n从小处着手\n")),
+		)))
+		tt.Key(ui.Cmd, ui.KeyV)
+		if err := e.Doc.Validate(); err != nil {
+			t.Fatalf("Validate: %v", err)
+		}
+		if len(e.Doc.Blocks) != 3 {
+			t.Fatalf("blocks = %d; want 3 (%+v)", len(e.Doc.Blocks), e.Doc.Blocks)
+		}
+		img := e.Doc.Blocks[2]
+		if img.Kind != "image" || img.URL != imgURL || img.Text() != "image.png" {
+			t.Fatalf("pasted image block = {Kind:%q URL:%q Text:%q Runs:%+v}; want image block", img.Kind, img.URL, img.Text(), img.Runs)
+		}
+		if md := ExportMarkdown(e.Doc); !strings.Contains(md, "![image.png]("+imgURL+")") {
+			t.Fatalf("ExportMarkdown did not emit image syntax:\n%s", md)
+		}
+	})
 }

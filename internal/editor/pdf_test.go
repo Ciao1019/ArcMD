@@ -275,3 +275,78 @@ func TestInlinePDFBlockStepperPinModalAndExport(t *testing.T) {
 		t.Fatalf("exported vector PDF suspiciously small: %d bytes", pdfBuf.Len())
 	}
 }
+
+func TestInlinePDFBrowseClickExpandModalDoesNotPanic(t *testing.T) {
+	_, pdfDoc := buildTestPDF(t)
+	doc := ImportMarkdown("# 架构说明\n\n![系统规范](assets/spec.pdf)\n")
+	e := FromDocument(doc)
+	blockID := e.Doc.Blocks[1].ID
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		View(c, e, Options{
+			Theme: c.Theme(),
+			Width: 880,
+			LoadPDF: func(src string) (*pdfdoc.Document, uint64, error) {
+				if src == "assets/spec.pdf" {
+					return pdfDoc, 1, nil
+				}
+				return nil, 0, os.ErrNotExist
+			},
+		})
+	}, 960, 760)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	// Hover rest-mode PDF card and click "内联浏览" pill.
+	stepRect, ok := tt.Find("第 1 / 3 页")
+	if !ok {
+		t.Fatalf("expected rest-mode PDF card, got %v", tt.Texts())
+	}
+	tt.Move(stepRect.X, stepRect.Y)
+	tt.Frame()
+	if err := tt.Click("内联浏览"); err != nil {
+		t.Fatalf("Click 内联浏览: %v", err)
+	}
+	tt.Frame()
+	if e.pdfBrowsing != blockID {
+		t.Fatalf("expected inline PDF browsing active, got %q", e.pdfBrowsing)
+	}
+
+	// Click the fullscreen expand icon button immediately left of the "完成" button
+	// in the inline floating toolbar (issue #116).
+	doneRect, ok := tt.Find("完成")
+	if !ok {
+		t.Fatalf("expected inline PDF toolbar '完成' button, got %v", tt.Texts())
+	}
+	tt.ClickAt(doneRect.X-31, doneRect.Y+doneRect.H/2)
+	tt.Frame()
+
+	if e.pdfModalID != blockID || !tt.HasText("spec.pdf") || !tt.HasText("完成") {
+		t.Fatalf("expected fullscreen PDF modal to open for %q, modal=%q texts=%v", blockID, e.pdfModalID, tt.Texts())
+	}
+
+	// Closing the modal via Escape returns cleanly to inline browsing without panic.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if e.pdfModalID != "" || e.pdfBrowsing != blockID {
+		t.Fatalf("expected Escape to return to inline browsing, modal=%q browsing=%q", e.pdfModalID, e.pdfBrowsing)
+	}
+
+	// Re-expanding from inline browsing and closing via the modal "完成" button also succeeds.
+	doneRect, ok = tt.Find("完成")
+	if !ok {
+		t.Fatalf("expected inline PDF toolbar '完成' button after closing modal, got %v", tt.Texts())
+	}
+	tt.ClickAt(doneRect.X-31, doneRect.Y+doneRect.H/2)
+	tt.Frame()
+	if e.pdfModalID != blockID {
+		t.Fatalf("expected second inline->modal expand to open for %q, got %q", blockID, e.pdfModalID)
+	}
+	if err := tt.Click("完成"); err != nil {
+		t.Fatalf("Click modal 完成: %v", err)
+	}
+	tt.Frame()
+	if e.pdfModalID != "" || e.pdfBrowsing != blockID {
+		t.Fatalf("expected modal 完成 to return to inline browsing, modal=%q browsing=%q", e.pdfModalID, e.pdfBrowsing)
+	}
+}

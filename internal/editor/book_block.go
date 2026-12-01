@@ -530,11 +530,12 @@ func (e *Editor) bookURLAtCurrentChapter(id, rawURL string) string {
 	return rawURL
 }
 
-func (e *Editor) bookControls(c *ui.Context, o Options) {
+func (e *Editor) bookControls(c *ui.Context, o Options) string {
 	if e.printing {
-		return
+		return ""
 	}
 	t := o.Theme
+	var inlineID string
 
 	for i := range e.visibleRows(1) {
 		r := *e.indexedRow(i)
@@ -555,6 +556,7 @@ func (e *Editor) bookControls(c *ui.Context, o Options) {
 			if v == nil {
 				continue
 			}
+			inlineID = id
 			if e.bookFocusPending {
 				v.RequestFocus = true
 				e.bookFocusPending = false
@@ -909,6 +911,7 @@ func (e *Editor) bookControls(c *ui.Context, o Options) {
 			})
 		}
 	}
+	return inlineID
 }
 
 func (e *Editor) stepRestBookChapter(b *document.Block, doc *bookdoc.Document, delta int) {

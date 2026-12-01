@@ -253,14 +253,18 @@ func (a *App) actions() []action {
 	}
 	dir := a.currentDir()
 	cmd(i18n.T("打开文件…"), "", a.chooseExternalFiles)
-	if ext := a.state.Get(space.ExternalID); ext != nil && a.regularSpaceCount() > 0 {
+	if ext := a.state.Get(space.ExternalID); ext != nil {
 		if len(ext.ExternalFiles) > 0 {
 			cmd(i18n.T("清理外部空间中不存在的文件"), "", func() { a.cleanMissingExternal(ext) })
-			// Clearing a non-empty collection also drops its history and
-			// references, so the command bar asks for a second Enter.
-			danger(i18n.T("清空并隐藏外部空间"), "", a.clearAndHideExternal)
-		} else {
-			cmd(i18n.T("清空并隐藏外部空间"), "", a.clearAndHideExternal)
+		}
+		if a.regularSpaceCount() > 0 {
+			if len(ext.ExternalFiles) > 0 {
+				// Clearing a non-empty collection also drops its history and
+				// references, so the command bar asks for a second Enter.
+				danger(i18n.T("清空并隐藏外部空间"), "", a.clearAndHideExternal)
+			} else {
+				cmd(i18n.T("清空并隐藏外部空间"), "", a.clearAndHideExternal)
+			}
 		}
 	}
 	cmd(i18n.T("打开 PDF 文件…"), "", a.choosePDFFile)
@@ -310,6 +314,26 @@ func (a *App) actions() []action {
 		}
 		cmd(outline, a.keyLabel("outline"), a.toggleOutline)
 	}
+	outlineLayoutCmds := func() {
+		sideCmd := i18n.T("目录：移到右侧")
+		if a.prefs.OutlineOnRight() {
+			sideCmd = i18n.T("目录：移到左侧")
+		}
+		cmd(sideCmd, "", func() {
+			if a.prefs.OutlineOnRight() {
+				a.prefs.OutlinePosition = ""
+			} else {
+				a.prefs.OutlinePosition = "right"
+			}
+			a.savePrefs()
+		})
+		if a.prefs.OutlineWidth != 0 {
+			cmd(i18n.T("目录：恢复默认宽度"), "", func() {
+				a.prefs.OutlineWidth = 0
+				a.savePrefs()
+			})
+		}
+	}
 	if a.doc != nil && a.doc.isBook() && a.doc.loadErr == nil {
 		outline := i18n.T("展开目录")
 		if a.outlineOpen() {
@@ -323,6 +347,9 @@ func (a *App) actions() []action {
 			outline = i18n.T("收起目录")
 		}
 		cmd(outline, a.keyLabel("outline"), a.toggleOutline)
+		if len(a.doc.mdz.pages) <= 1 || !a.doc.mdz.sidebarOpen || a.focus {
+			outlineLayoutCmds()
+		}
 	}
 	if a.doc != nil && !a.doc.isWhiteboard() && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() && a.doc.loadErr == nil && !a.doc.source {
 		outline := i18n.T("展开目录")
@@ -330,6 +357,7 @@ func (a *App) actions() []action {
 			outline = i18n.T("收起目录")
 		}
 		cmd(outline, a.keyLabel("outline"), a.toggleOutline)
+		outlineLayoutCmds()
 		mm := i18n.T("展开思维导图")
 		if a.doc.mindMap != nil {
 			mm = i18n.T("收起思维导图")
@@ -555,7 +583,12 @@ func (a *App) actions() []action {
 				cmd(i18n.T("MDZip：解包另存为文档"), "", func() { a.unpackMDZAsDocument(mdzDoc) })
 			}
 		} else if a.doc.isWhiteboard() {
-			cmd(i18n.T("导出 SVG 文件"), "", func() { a.exportWhiteboardSVG(a.doc) })
+			wbDoc := a.doc
+			if wbDoc.loadErr == nil {
+				cmd(i18n.T("导出 PNG 图片"), "", func() { a.exportWhiteboardPNG(wbDoc) })
+				cmd(i18n.T("复制为 PNG 图片"), "", func() { a.copyWhiteboardPNG(wbDoc) })
+			}
+			cmd(i18n.T("导出 SVG 文件"), "", func() { a.exportWhiteboardSVG(wbDoc) })
 			cmd(i18n.T("适应画布"), "", func() { a.doc.board.FitToContent(ui.Rect{}) })
 			if !a.doc.boardReadOnly {
 				cmd(i18n.T("撤销"), "⌘Z", func() { a.doc.board.Undo() })
@@ -641,6 +674,11 @@ func (a *App) actions() []action {
 			a.editorActions(cmd)
 		}
 		if !a.doc.isWhiteboard() && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() {
+			if a.doc.loadErr == nil {
+				cmd(i18n.T("导出 Word (.docx)"), "", a.exportDOCX)
+				cmd(i18n.T("导出长图片…"), "", a.openLongImageExport)
+				cmd(i18n.T("复制为长图片"), "", a.copyLongImage)
+			}
 			cmd(i18n.T("导出 Markdown 文件"), "", a.exportMarkdown)
 			cmd(i18n.T("将当前文档存为模板"), "", a.saveAsTemplate)
 			cmd(i18n.T("导出 HTML 网页"), "", a.exportHTML)

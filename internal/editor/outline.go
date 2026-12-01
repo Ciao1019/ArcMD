@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,35 +13,72 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The outline lists the page title and the headings left of the page, as
-// Feishu's documents do. Collapsed, a button at the page's top left opens
-// it; open, it takes room beside the page, which slides over to make it,
-// and its « button collapses it again. The reader's choice is the host's
-// to keep (Options.Outline / SetOutline). A pane too narrow to give up the
-// room opens the outline over the page instead, until a press elsewhere.
+// The outline lists the page title and the headings beside the page (left by
+// default, or right when Options.OutlineRight is set), as Feishu's documents
+// do. Collapsed, a button at the page's top corner opens it; open, it takes
+// room beside the page, which slides over to make it, and its chevron button
+// collapses it again. The reader's choice is the host's to keep
+// (Options.Outline / SetOutline / SetOutlineWidth). A pane too narrow to give
+// up the room opens the outline over the page instead, until a press elsewhere.
 
 const (
-	// outlineWidth is the room the open outline takes.
-	outlineWidth = 248
+	// outlineWidth is the default room the open outline takes; drag resize
+	// clamps within [outlineMinWidth, outlineMaxWidth].
+	outlineWidth    = 248
+	outlineMinWidth = 160
+	outlineMaxWidth = 400
 	// outlineMinPage is the narrowest page the outline makes room beside;
 	// narrower panes float it over the page. Once floated, widening waits
-	// until outlineUnfoldPage so the outline coming back never makes the
+	// until outlineMinPage+width+2 so the outline coming back never makes the
 	// page narrower than before it folded.
-	outlineMinPage    = 600
-	outlineUnfoldPage = outlineMinPage + outlineWidth + 2
-	// outlineRow is the height of an entry.
+	outlineMinPage = 600
+	// outlineRow is the standard height of an entry.
 	outlineRow = 28
 	// outlineAll is how many headings the outline builds every row for;
 	// a longer one builds those in view and outlineSpare on either side.
 	outlineAll   = 36
 	outlineSpare = 12
-	// outlineIndent is how far each heading level steps in.
+	// outlineIndent is the standard step-in per heading level.
 	outlineIndent = 12
 	// outlineSlide is how long the page takes to slide over.
 	outlineSlide = 220 * time.Millisecond
 	// jumpDuration is how long a click on an entry scrolls for.
 	jumpDuration = 320 * time.Millisecond
 )
+
+type outlineMetrics struct {
+	row      float32
+	fontSize float32
+	indent   float32
+	radius   float32
+	barInset float32
+}
+
+func outlineMetricsFor(density string) outlineMetrics {
+	switch density {
+	case "compact":
+		return outlineMetrics{row: 24, fontSize: 13, indent: 8, radius: 5, barInset: 4.5}
+	case "comfortable":
+		return outlineMetrics{row: 34, fontSize: 14.5, indent: 14, radius: 7, barInset: 7}
+	default:
+		return outlineMetrics{row: outlineRow, fontSize: 14, indent: outlineIndent, radius: 6, barInset: 6}
+	}
+}
+
+func (e *Editor) outlineMetrics() outlineMetrics {
+	if e.outlineState.metrics.row <= 0 {
+		return outlineMetricsFor("")
+	}
+	return e.outlineState.metrics
+}
+
+func clampOutlineWidth(w float32) float32 {
+	if math.IsNaN(float64(w)) || math.IsInf(float64(w), 0) || w <= 0 {
+		return outlineWidth
+	}
+	d := float32(math.Round(float64(w)))
+	return min(outlineMaxWidth, max(outlineMinWidth, d))
+}
 
 type outlineMode int
 
@@ -51,14 +89,23 @@ const (
 )
 
 type outlineState struct {
-	open     bool // the host's choice, for outlineBeside
-	set      func(bool)
-	mode     outlineMode
-	floating bool    // the floating outline is showing
-	target   float32 // the room the outline is to take
-	slide    outlineSlideState
-	toggled  bool // the reader opened or collapsed it since the last frame
-	// buttonTop is where both the « and the ≡ buttons sit, so collapsing
+	open       bool // the host's choice, for outlineBeside
+	set        func(bool)
+	setWidth   func(float32)
+	right      bool
+	width      float32
+	room       float32
+	metrics    outlineMetrics
+	resizing   bool
+	dragWidth  float32
+	dragOrigin float32
+	dragDist   float32
+	mode       outlineMode
+	floating   bool    // the floating outline is showing
+	target     float32 // the room the outline is to take
+	slide      outlineSlideState
+	toggled    bool // the reader opened or collapsed it since the last frame
+	// buttonTop is where both the collapse and the ≡ buttons sit, so collapsing
 	// and opening keep the pointer on the button.
 	buttonTop float32
 	scrollMax float32
@@ -77,9 +124,11 @@ type outlineState struct {
 }
 
 type outlineMathKey struct {
-	text   string
-	weight int
-	mask   uint64
+	text     string
+	weight   int
+	mask     uint64
+	row      float32
+	fontSize float32
 }
 
 type outlineMathObj struct {
@@ -151,7 +200,13 @@ func (e *Editor) hasBookmarks() bool {
 // the room it takes beside the page now, moving to it.
 func (e *Editor) outlineReserve(c *ui.Context, o Options) float32 {
 	s := &e.outlineState
-	s.open, s.set = o.Outline, o.SetOutline
+	s.open, s.set, s.setWidth = o.Outline, o.SetOutline, o.SetOutlineWidth
+	s.right = o.OutlineRight
+	s.metrics = outlineMetricsFor(o.OutlineDensity)
+	w := clampOutlineWidth(o.OutlineWidth)
+	if s.resizing && s.set != nil && s.setWidth != nil && o.Outline {
+		w = s.dragWidth
+	}
 	was := s.mode
 	s.mode = outlineOff
 	if s.set != nil && (e.hasHeadings() || e.hasBookmarks()) {
@@ -159,12 +214,16 @@ func (e *Editor) outlineReserve(c *ui.Context, o Options) float32 {
 		minPage := float32(outlineMinPage)
 		unfolding := was == outlineFloating && s.open
 		if unfolding {
-			minPage = outlineUnfoldPage
+			minPage = outlineMinPage + w + 2
 		}
-		if (!unfolding || !o.Resizing) && o.Width-outlineWidth >= minPage {
+		if (!unfolding || !o.Resizing) && o.Width-w >= minPage {
 			s.mode = outlineBeside
 		}
 	}
+	if s.mode != outlineBeside || !s.open || s.setWidth == nil {
+		s.resizing = false
+	}
+	s.width = w
 	if s.mode != outlineFloating {
 		s.floating = false
 	}
@@ -181,9 +240,18 @@ func (e *Editor) outlineReserve(c *ui.Context, o Options) float32 {
 	}
 	s.target = 0
 	if s.mode == outlineBeside && s.open {
-		s.target = outlineWidth
+		s.target = w
 	}
-	return e.outlineRoom(c)
+	s.room = e.outlineRoom(c)
+	return s.room
+}
+
+func (e *Editor) findBoxRight() float32 {
+	s := &e.outlineState
+	if !s.right || s.mode == outlineOff {
+		return 16
+	}
+	return max(16+s.room, 52)
 }
 
 // outlineRoom is the room the outline takes now. Only the reader opening
@@ -278,14 +346,22 @@ func (e *Editor) stepJump(c *ui.Context) {
 
 // outlineView draws the collapsed outline's button or the outline; reserve
 // is the room it has beside the page now.
-func (e *Editor) outlineView(c *ui.Context, pane ui.Element, reserve float32) {
+func (e *Editor) outlineView(c *ui.Context, pane ui.Element, reserve, paneWidth float32) {
 	s := &e.outlineState
 	if s.mode == outlineOff {
+		s.resizing = false
 		return
 	}
 	t := c.Theme()
+	panelW := s.width
+	if panelW <= 0 {
+		panelW = outlineWidth
+	}
+	if s.mode == outlineFloating && paneWidth > 0 {
+		panelW = min(panelW, max(float32(outlineMinWidth), paneWidth-32))
+	}
 	// shown is how far the outline has come in, 0 to 1.
-	shown := reserve / outlineWidth
+	shown := reserve / panelW
 	if s.mode == outlineFloating {
 		target := float32(0)
 		if s.floating {
@@ -294,8 +370,13 @@ func (e *Editor) outlineView(c *ui.Context, pane ui.Element, reserve float32) {
 		shown = pane.Animate("outline-float", target, 160*time.Millisecond)
 	}
 	if shown < 1 {
-		open := ui.ButtonBase(c.Key("outline-open")).Absolute().Left(16).Top(s.buttonTop).Size(28, 28).Radius(6).Center().
+		open := ui.ButtonBase(c.Key("outline-open")).Absolute().Top(s.buttonTop).Size(28, 28).Radius(6).Center().
 			Label(i18n.T("展开目录")).Tooltip(i18n.T("展开目录")).KeepFocus().Cursor(ui.CursorPointer).Opacity(1 - shown)
+		if s.right {
+			open.Right(16)
+		} else {
+			open.Left(16)
+		}
 		color := t.Text.Alpha(.55)
 		if open.Hovered() {
 			open.Background(t.Text.Alpha(.06))
@@ -307,29 +388,133 @@ func (e *Editor) outlineView(c *ui.Context, pane ui.Element, reserve float32) {
 		}
 	}
 	if shown <= 0 {
+		s.resizing = false
 		return
 	}
-	panel := ui.Column(c.Key("outline")).Absolute().Left(0).Top(0).Width(outlineWidth).Height(e.viewport).
-		Padding(s.buttonTop, 12, 16, 16).Gap(8).Opacity(shown).Translate((shown-1)*24, 0)
+	slideX := (shown - 1) * 24
+	padRight, padLeft := float32(12), float32(16)
+	closeAlign := ui.Start
+	closeIcon := iconChevronsLeft
+	shadowX := float32(4)
+	if s.right {
+		slideX = (1 - shown) * 24
+		padRight, padLeft = 16, 12
+		closeAlign = ui.End
+		closeIcon = iconChevronsRight
+		shadowX = -4
+	}
+	panel := ui.Column(c.Key("outline")).Absolute().Top(0).Width(panelW).Height(e.viewport).
+		Padding(s.buttonTop, padRight, 16, padLeft).Gap(8).Opacity(shown).Translate(slideX, 0)
+	if s.right {
+		panel.Right(0)
+	} else {
+		panel.Left(0)
+	}
 	if s.mode == outlineFloating {
-		panel.Background(e.page.Popover).Shadow(4, 0, 24, 0, t.Text.Alpha(.12)).KeepFocus()
+		panel.Background(e.page.Popover).Shadow(shadowX, 0, 24, 0, t.Text.Alpha(.12)).KeepFocus()
 	}
 	panel.Children(func() {
-		close := ui.ButtonBase(c.Key("outline-close")).Size(28, 28).Radius(6).Center().AlignSelf(ui.Start).
+		close := ui.ButtonBase(c.Key("outline-close")).Size(28, 28).Radius(6).Center().AlignSelf(closeAlign).
 			Label(i18n.T("收起目录")).Tooltip(i18n.T("收起目录")).KeepFocus().Cursor(ui.CursorPointer)
 		color := t.Text.Alpha(.55)
 		if close.Hovered() {
 			close.Background(t.Text.Alpha(.06))
 			color = t.Accent
 		}
-		close.Children(func() { ui.Icon(c, iconChevronsLeft).FontSize(18).TextColor(color) })
+		close.Children(func() { ui.Icon(c, closeIcon).FontSize(18).TextColor(color) })
 		if close.Clicked() {
 			e.ToggleOutline()
 		}
 		e.outlineList(c)
+		if s.mode == outlineBeside && shown >= 1 && s.set != nil && s.setWidth != nil {
+			e.outlineResizeHandle(c, paneWidth)
+		} else {
+			s.resizing = false
+		}
 	})
 	if s.mode == outlineFloating && s.floating && panel.PressedOutside() {
 		s.floating = false
+	}
+}
+
+func (e *Editor) outlineResizeHandle(c *ui.Context, paneWidth float32) {
+	s := &e.outlineState
+	t := c.Theme()
+	div := ui.Box(c.Key("outline-resize")).Absolute().Top(0).Width(7).Height(e.viewport).Center().
+		Focusable().Role(ui.RoleSplitter).
+		Label(i18n.T("调整目录宽度")).Tooltip(i18n.T("拖动调整宽度；双击恢复默认")).
+		Cursor(ui.CursorResizeEW)
+	if s.right {
+		div.Left(0)
+	} else {
+		div.Right(0)
+	}
+	maxW := float32(outlineMaxWidth)
+	if paneWidth > 0 {
+		maxW = min(maxW, max(float32(outlineMinWidth), float32(math.Floor(float64(paneWidth-outlineMinPage)))))
+	}
+	clamp := func(w float32) float32 {
+		return min(maxW, max(float32(outlineMinWidth), float32(math.Round(float64(w)))))
+	}
+	dx, _, held := div.Dragged()
+	if held {
+		if !s.resizing {
+			s.resizing = true
+			s.dragOrigin = s.width
+			s.dragWidth = s.width
+			s.dragDist = 0
+			c.After(0)
+		}
+		delta := dx
+		if s.right {
+			delta = -dx
+		}
+		if delta != 0 {
+			s.dragDist += delta
+			if next := clamp(s.dragOrigin + s.dragDist); next != s.dragWidth {
+				s.dragWidth = next
+				c.After(0)
+			}
+		}
+	} else if s.resizing {
+		s.resizing = false
+		finalW := s.dragWidth
+		s.width = finalW
+		s.setWidth(finalW)
+		c.After(0)
+	}
+	step := func(delta float32) {
+		if s.right {
+			delta = -delta
+		}
+		next := clamp(s.width + delta)
+		if next != s.width {
+			s.width = next
+			s.setWidth(next)
+			c.After(0)
+		}
+	}
+	if div.Shortcut(0, ui.KeyLeft) {
+		step(-12)
+	}
+	if div.Shortcut(0, ui.KeyRight) {
+		step(12)
+	}
+	if div.DoubleClicked() {
+		s.resizing = false
+		def := min(maxW, float32(outlineWidth))
+		s.width = def
+		s.setWidth(outlineWidth)
+		c.After(0)
+	}
+	active := held || s.resizing || div.Hovered() || div.Pressed() || div.Focused()
+	if active {
+		div.Children(func() {
+			ui.Box(c).Width(1).HeightPercent(100).Background(t.Accent.Alpha(.45))
+		})
+		div.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X + (r.W-3)/2, Y: r.Y + (r.H-28)/2, W: 3, H: 28}, t.Accent.Alpha(.72), 1.5)
+		})
 	}
 }
 
@@ -341,6 +526,7 @@ type outlineBarMatch struct{ ed *Editor }
 // its section before it.
 func (e *Editor) outlineList(c *ui.Context) {
 	t := c.Theme()
+	m := e.outlineMetrics()
 	title := ""
 	if e.Doc.HasPageTitle() {
 		title = e.Doc.Blocks[0].ID
@@ -367,8 +553,8 @@ func (e *Editor) outlineList(c *ui.Context) {
 		// Y may be set past the end (the container clamps it as it lays
 		// out); MaxY is how far the last frame let it go.
 		y := max(0, min(s.list.Y, s.list.MaxY))
-		from = min(len(e.outline), max(0, int(y/outlineRow)-outlineSpare))
-		to = min(len(e.outline), from+int(e.viewport/outlineRow)+2*outlineSpare)
+		from = min(len(e.outline), max(0, int(y/m.row)-outlineSpare))
+		to = min(len(e.outline), from+int(e.viewport/m.row)+2*outlineSpare)
 	}
 	dragAt := -1
 	if s.dragging != "" {
@@ -389,13 +575,13 @@ func (e *Editor) outlineList(c *ui.Context) {
 				return
 			}
 			if a > cursor {
-				ui.Box(c.Key("outline-gap:" + strconv.Itoa(cursor))).Height(float32(a-cursor) * outlineRow)
+				ui.Box(c.Key("outline-gap:" + strconv.Itoa(cursor))).Height(float32(a-cursor) * m.row)
 			}
 			for i := a; i < z; i++ {
 				item := *e.indexedOutline(i)
 				on := i == active
-				row := ui.ButtonBase(c.Key("outline:"+item.id)).Height(outlineRow).Radius(6).
-					Padding(0, 8, 0, 8+float32(min(item.level-top, 4))*outlineIndent).
+				row := ui.ButtonBase(c.Key("outline:"+item.id)).Height(m.row).Radius(m.radius).
+					Padding(0, 8, 0, 8+float32(min(item.level-top, 4))*m.indent).
 					Label(i18n.T("跳到 ") + item.text).Tooltip(item.text).KeepFocus().Cursor(ui.CursorPointer)
 				if item.id != title {
 					row.Drag(outlineDrag{item.id})
@@ -424,17 +610,17 @@ func (e *Editor) outlineList(c *ui.Context) {
 				}
 				row.Children(func() {
 					if on {
-						slidingPill(c, outlinePillMatch{e}, t.Accent.Alpha(0.08), 6)
-						ui.Box(c.Key("active-bar")).Absolute().Left(1).Top(6).Bottom(6).Width(2.5).
+						slidingPill(c, outlinePillMatch{e}, t.Accent.Alpha(0.08), m.radius)
+						ui.Box(c.Key("active-bar")).Absolute().Left(1).Top(m.barInset).Bottom(m.barInset).Width(2.5).
 							Radius(1.5).Background(t.Accent).PassThrough().
 							Transition(ui.ElementTransition{Duration: 120 * time.Millisecond, Match: outlineBarMatch{e}})
 					}
 					ui.Row(c).Grow(1).MinWidth(0).Justify(ui.Start).AlignItems(ui.Center).Children(func() {
 						if om := e.outlineMathRow(item, weight); om != nil {
-							ui.Box(c.Key("outline-math:" + item.id)).Height(outlineRow).MinWidth(0).Shrink(1).Grow(1).
+							ui.Box(c.Key("outline-math:" + item.id)).Height(m.row).MinWidth(0).Shrink(1).Grow(1).
 								Draw(func(p *ui.Painter, r ui.Rect) { e.paintOutlineMath(p, r, om, color, weight, t) })
 						} else {
-							ui.Text(c, item.text).FontSize(14).FontWeight(weight).TextColor(color).SingleLine().MinWidth(0).Shrink(1)
+							ui.Text(c, item.text).FontSize(m.fontSize).FontWeight(weight).TextColor(color).SingleLine().MinWidth(0).Shrink(1)
 						}
 					})
 				})
@@ -452,7 +638,7 @@ func (e *Editor) outlineList(c *ui.Context) {
 			rows(dragAt, dragAt+1)
 		}
 		if cursor < len(e.outline) {
-			ui.Box(c.Key("outline-gap:" + strconv.Itoa(cursor))).Height(float32(len(e.outline)-cursor) * outlineRow)
+			ui.Box(c.Key("outline-gap:" + strconv.Itoa(cursor))).Height(float32(len(e.outline)-cursor) * m.row)
 		}
 		// Below the last heading: the end of the document.
 		end := ui.Box(c.Key("outline-end")).Height(16)
@@ -474,6 +660,7 @@ func (e *Editor) outlineMathRow(item outlineItem, weight int) *outlineMathLayout
 	if !strings.ContainsRune(item.text, '$') {
 		return nil
 	}
+	m := e.outlineMetrics()
 	leaf, hasLeaf := e.Engine.LeafByID(item.id)
 	rawText := item.text
 	if hasLeaf {
@@ -511,7 +698,7 @@ func (e *Editor) outlineMathRow(item outlineItem, weight int) *outlineMathLayout
 		return nil
 	}
 	useCache := cand <= 64
-	key := outlineMathKey{text: item.text, weight: weight, mask: mask}
+	key := outlineMathKey{text: item.text, weight: weight, mask: mask, row: m.row, fontSize: m.fontSize}
 	if useCache {
 		if cached, ok := e.outlineState.mathCache[key]; ok {
 			return cached
@@ -525,9 +712,9 @@ func (e *Editor) outlineMathRow(item outlineItem, weight int) *outlineMathLayout
 		return rawText[a:z]
 	}
 
-	font := ui.Font{Family: "system-ui", Size: 14, Weight: weight}
-	mathFontSize := float32(14 * 1.05)
-	maxMathH := float32(outlineRow - 4)
+	font := ui.Font{Family: "system-ui", Size: m.fontSize, Weight: weight}
+	mathFontSize := m.fontSize * 1.05
+	maxMathH := m.row - 4
 
 	var spans []ui.Span
 	var objs []outlineMathObj
@@ -587,12 +774,13 @@ func (e *Editor) paintOutlineMath(p *ui.Painter, r ui.Rect, om *outlineMathLayou
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
+	m := e.outlineMetrics()
 	tw, th := om.layout.Size()
 	y := r.Y + (r.H-th)/2
 	clip := r
 	var ellipsis *ui.TextLayout
 	if tw > r.W {
-		ellipsis = ui.ShapeText("…", ui.Font{Family: "system-ui", Size: 14, Weight: weight}, 0)
+		ellipsis = ui.ShapeText("…", ui.Font{Family: "system-ui", Size: m.fontSize, Weight: weight}, 0)
 		ew, _ := ellipsis.Size()
 		clip.W = max(0, r.W-ew-2)
 	}

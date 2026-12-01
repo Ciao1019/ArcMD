@@ -622,3 +622,220 @@ func TestResizeLibraryComponentsAndGroups(t *testing.T) {
 			startWorldX, endWorldX, dbM.X+dbM.W, dbR.X)
 	}
 }
+
+func TestExcalidrawFixedPointParallelArrowsAndRoundTrip(t *testing.T) {
+	s := NewScene()
+	top := NewElement(KindRectangle, 100, 100, 240, 80)
+	top.ID = "top"
+	bot := NewElement(KindRectangle, 100, 280, 240, 80)
+	bot.ID = "bot"
+
+	// Left parallel arrow (x=140) and right parallel arrow (x=300) between the same two boxes.
+	arrL := NewElement(KindArrow, 140, 185, 0, 90)
+	arrL.ID = "arr-left"
+	fpLS := NormalizeFixedPoint(top, 140, 180)
+	arrL.StartBinding = &Binding{ElementID: top.ID, Gap: DefaultBindingGap(top), FixedPoint: &fpLS, Mode: BindOrbit}
+	fpLE := ComputeOrbitFixedPoint(s, arrL, bot, false, 140, 275)
+	arrL.EndBinding = &Binding{ElementID: bot.ID, Gap: DefaultBindingGap(bot), FixedPoint: &fpLE, Mode: BindOrbit}
+
+	arrR := NewElement(KindArrow, 300, 185, 0, 90)
+	arrR.ID = "arr-right"
+	fpRS := NormalizeFixedPoint(top, 300, 180)
+	arrR.StartBinding = &Binding{ElementID: top.ID, Gap: DefaultBindingGap(top), FixedPoint: &fpRS, Mode: BindOrbit}
+	fpRE := ComputeOrbitFixedPoint(s, arrR, bot, false, 300, 275)
+	arrR.EndBinding = &Binding{ElementID: bot.ID, Gap: DefaultBindingGap(bot), FixedPoint: &fpRE, Mode: BindOrbit}
+
+	s.Elements = []*Element{top, bot, arrL, arrR}
+	UpdateBindings(s)
+
+	if math.Abs(float64(arrL.X-140)) > 2 || math.Abs(float64(arrR.X-300)) > 2 {
+		t.Fatalf("parallel arrows collapsed toward center: arrL.X=%v arrR.X=%v", arrL.X, arrR.X)
+	}
+	endLX := arrL.X + arrL.Points[len(arrL.Points)-1][0]
+	endRX := arrR.X + arrR.Points[len(arrR.Points)-1][0]
+	if math.Abs(float64(endLX-140)) > 2 || math.Abs(float64(endRX-300)) > 2 {
+		t.Fatalf("parallel arrow tips did not stay separated: endLX=%v endRX=%v", endLX, endRX)
+	}
+
+	// Moving bottom box shifts both arrows while keeping them separated.
+	MoveElements(s, []string{bot.ID}, 40, 0)
+	newEndLX := arrL.X + arrL.Points[len(arrL.Points)-1][0]
+	newEndRX := arrR.X + arrR.Points[len(arrR.Points)-1][0]
+	if newEndRX-newEndLX < 100 {
+		t.Fatalf("expected parallel arrows to remain separated after move: left=%v right=%v", newEndLX, newEndRX)
+	}
+
+	// FixedPoint and Mode round-trip cleanly through Excalidraw v2 JSON.
+	raw, err := s.Encode()
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	dec, err := Decode(raw)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	decL := dec.ElementByID(arrL.ID)
+	if decL == nil || decL.StartBinding == nil || decL.StartBinding.FixedPoint == nil || decL.StartBinding.Mode != BindOrbit {
+		t.Fatalf("decoded binding lost FixedPoint/Mode: %+v", decL)
+	}
+}
+
+func TestBindTargetShapeAccuracyNestedAndLocked(t *testing.T) {
+	s := NewScene()
+	// 1. Diamond: empty AABB corner far from slanted edge must not trigger binding.
+	dia := NewElement(KindDiamond, 100, 100, 200, 200)
+	dia.ID = "dia"
+	s.Elements = []*Element{dia}
+	if got := FindBindTarget(s, "", 105, 105, MaxBindingDistance(1)); got != nil {
+		t.Fatalf("expected empty AABB corner of diamond not to match, got %q", got.ID)
+	}
+	// Just outside top-right slanted edge: midpoint of edge is (250, 150), outward normal (1, -1)/sqrt(2).
+	if got := FindBindTarget(s, "", 256, 144, MaxBindingDistance(1)); got == nil || got.ID != dia.ID {
+		t.Fatalf("expected point near diamond slanted edge to match %q, got %v", dia.ID, got)
+	}
+
+	// 2. Nested shapes: outer container behind smaller inner node must NOT steal binding.
+	outer := NewElement(KindRectangle, 400, 100, 320, 220)
+	outer.ID = "outer"
+	outer.FillColor = ""
+	outer.FillStyle = FillNone
+	inner := NewElement(KindRectangle, 480, 160, 120, 70)
+	inner.ID = "inner"
+	s.Elements = []*Element{outer, inner}
+	if got := FindBindTarget(s, "", 540, 195, MaxBindingDistance(1)); got == nil || got.ID != inner.ID {
+		t.Fatalf("expected inner nested node %q over outer container, got %v", inner.ID, got)
+	}
+	// Even when transparent outer container is ABOVE inner node in z-order, smaller inner wins.
+	s.Elements = []*Element{inner, outer}
+	if got := FindBindTarget(s, "", 540, 195, MaxBindingDistance(1)); got == nil || got.ID != inner.ID {
+		t.Fatalf("expected smaller inner node %q under transparent container, got %v", inner.ID, got)
+	}
+
+	// 3. Locked shapes cannot be bound to, and opaque locked shapes occlude shapes behind them.
+	lockedCover := NewElement(KindRectangle, 480, 160, 120, 70)
+	lockedCover.ID = "locked-cover"
+	lockedCover.Locked = true
+	lockedCover.FillColor = "blue"
+	lockedCover.FillStyle = FillSolid
+	s.Elements = []*Element{inner, lockedCover}
+	if got := FindBindTarget(s, "", 540, 195, MaxBindingDistance(1)); got != nil {
+		t.Fatalf("expected opaque locked shape to block binding, got %q", got.ID)
+	}
+
+	// 4. MaxBindingDistance stays calm across zoom levels (15..30).
+	if d := MaxBindingDistance(1); d != 15 {
+		t.Fatalf("MaxBindingDistance(1) = %v, want 15", d)
+	}
+	if d := MaxBindingDistance(0.25); d != 30 {
+		t.Fatalf("MaxBindingDistance(0.25) = %v, want 30", d)
+	}
+}
+
+func TestBindInsideNonInversionCurvedAndMoveUnbind(t *testing.T) {
+	s := NewScene()
+	boxA := NewElement(KindRectangle, 100, 100, 160, 80)
+	boxA.ID = "a"
+	boxB := NewElement(KindRectangle, 340, 100, 160, 80)
+	boxB.ID = "b"
+
+	// 1. Inside-bound endpoint stays proportionally anchored on move and resize.
+	fpIn := [2]float32{0.25, 0.75}
+	arrIn := NewElement(KindArrow, 20, 140, 120, 20)
+	arrIn.ID = "arr-in"
+	arrIn.EndBinding = &Binding{ElementID: boxA.ID, Gap: 6, FixedPoint: &fpIn, Mode: BindInside}
+	s.Elements = []*Element{boxA, boxB, arrIn}
+	UpdateBindings(s)
+
+	tipX := arrIn.X + arrIn.Points[len(arrIn.Points)-1][0]
+	tipY := arrIn.Y + arrIn.Points[len(arrIn.Points)-1][1]
+	if math.Abs(float64(tipX-140)) > 0.5 || math.Abs(float64(tipY-160)) > 0.5 {
+		t.Fatalf("inside binding tip = (%v,%v), want (140,160)", tipX, tipY)
+	}
+	MoveElements(s, []string{boxA.ID}, 50, 30)
+	tipX = arrIn.X + arrIn.Points[len(arrIn.Points)-1][0]
+	tipY = arrIn.Y + arrIn.Points[len(arrIn.Points)-1][1]
+	if math.Abs(float64(tipX-190)) > 0.5 || math.Abs(float64(tipY-190)) > 0.5 {
+		t.Fatalf("inside binding after move = (%v,%v), want (190,190)", tipX, tipY)
+	}
+
+	// 2. Two very close boxes (4px apart) must not invert a bound orbit arrow.
+	boxA.X, boxA.Y = 100, 100
+	boxB.X, boxB.Y = 264, 100
+	arrClose := NewElement(KindArrow, 260, 140, 4, 0)
+	arrClose.ID = "arr-close"
+	arrClose.StartBinding = &Binding{ElementID: boxA.ID, Gap: 6, Mode: BindOrbit}
+	arrClose.EndBinding = &Binding{ElementID: boxB.ID, Gap: 6, Mode: BindOrbit}
+	s.Elements = []*Element{boxA, boxB, arrClose}
+	UpdateBindings(s)
+	if arrClose.Points[len(arrClose.Points)-1][0] <= 0 {
+		t.Fatalf("close boxes inverted arrow backwards: points=%+v", arrClose.Points)
+	}
+
+	// 3. Curved 3-point arrow endpoints aim toward the middle control point instead of center-to-center.
+	boxB.X, boxB.Y = 400, 100
+	arrCurve := NewElement(KindArrow, 266, 140, 128, 0)
+	arrCurve.ID = "arr-curve"
+	arrCurve.Smooth = true
+	arrCurve.StartBinding = &Binding{ElementID: boxA.ID, Gap: 6, Mode: BindOrbit}
+	arrCurve.EndBinding = &Binding{ElementID: boxB.ID, Gap: 6, Mode: BindOrbit}
+	s.Elements = []*Element{boxA, boxB, arrCurve}
+	UpdateBindings(s)
+	origStartY := arrCurve.Y
+	orig := arrCurve.Clone()
+	ResizeElement(arrCurve, orig, HandleMid, 0, -90, false)
+	UpdateBindings(s)
+	if arrCurve.Y >= origStartY-10 {
+		t.Fatalf("expected curved arrow start to orbit upward toward HandleMid, origY=%v gotY=%v", origStartY, arrCurve.Y)
+	}
+
+	// 4. Explicitly moving a bound arrow alone unbinds it and translates it freely.
+	beforeY := arrCurve.Y
+	MoveElements(s, []string{arrCurve.ID}, 0, 80)
+	if arrCurve.StartBinding != nil || arrCurve.EndBinding != nil {
+		t.Fatalf("expected moving bound arrow alone to unbind both ends: start=%+v end=%+v", arrCurve.StartBinding, arrCurve.EndBinding)
+	}
+	if math.Abs(float64(arrCurve.Y-(beforeY+80))) > 0.5 {
+		t.Fatalf("expected unbound arrow to move by +80, beforeY=%v afterY=%v", beforeY, arrCurve.Y)
+	}
+}
+
+func TestElbowArrowFaceBindingsAndSameSideRouting(t *testing.T) {
+	s := NewScene()
+	a := NewElement(KindRectangle, 100, 100, 140, 80)
+	a.ID = "ea"
+	b := NewElement(KindRectangle, 100, 260, 140, 80)
+	b.ID = "eb"
+
+	// Connect East midpoint of A to East midpoint of B (same face C-route).
+	fpA := ComputeElbowFixedPoint(a, a.X+a.W+6, a.Y+a.H/2, true)
+	fpB := ComputeElbowFixedPoint(b, b.X+b.W+6, b.Y+b.H/2, true)
+	arr := NewElement(KindArrow, 0, 0, 10, 10)
+	arr.ID = "e-arr"
+	arr.Elbowed = true
+	arr.StartBinding = &Binding{ElementID: a.ID, Gap: 6, FixedPoint: &fpA, Mode: BindOrbit}
+	arr.EndBinding = &Binding{ElementID: b.ID, Gap: 6, FixedPoint: &fpB, Mode: BindOrbit}
+	s.Elements = []*Element{a, b, arr}
+	UpdateBindings(s)
+
+	if len(arr.Points) != 4 {
+		t.Fatalf("expected 4-point C-route for East->East elbow arrow, got %+v", arr.Points)
+	}
+	for i := 1; i < len(arr.Points); i++ {
+		p0, p1 := arr.Points[i-1], arr.Points[i]
+		if abs32(p1[0]-p0[0]) > 0.5 && abs32(p1[1]-p0[1]) > 0.5 {
+			t.Fatalf("non-orthogonal elbow segment %d: %v -> %v", i, p0, p1)
+		}
+	}
+	// First segment must step strictly outward to the right (never into box A).
+	if arr.Points[1][0] <= 0 {
+		t.Fatalf("expected East->East C-route to step outward right, got points=%+v", arr.Points)
+	}
+
+	// Resizing A wider must preserve exact gap (6px) on the East face.
+	a.W = 240
+	UpdateBindings(s)
+	wantX := a.X + a.W + 6
+	if math.Abs(float64(arr.X-wantX)) > 0.5 {
+		t.Fatalf("resized elbow start X = %v, want %v (constant gap)", arr.X, wantX)
+	}
+}

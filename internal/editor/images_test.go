@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -169,5 +170,19 @@ func TestAnimatedFrameAt(t *testing.T) {
 	}
 	if f, next := (ImageResource{Bitmap: a}).frameAt(base); f != a || next != 0 {
 		t.Fatal("still")
+	}
+}
+
+func TestImageRemoteErrorMessage(t *testing.T) {
+	prev := i18n.Language()
+	t.Cleanup(func() { i18n.SetLanguage(prev) })
+
+	i18n.SetLanguage("zh-Hans")
+	if got := ImageRemote.text(); got != "无法加载网络图片，请检查网络、访问权限或替换为本地图片。" {
+		t.Fatalf("zh ImageRemote.text() = %q", got)
+	}
+	i18n.SetLanguage("en")
+	if got := ImageRemote.text(); got != "Couldn't load the web image; check the network, access permissions, or choose a local image." {
+		t.Fatalf("en ImageRemote.text() = %q", got)
 	}
 }

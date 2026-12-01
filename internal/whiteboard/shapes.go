@@ -407,7 +407,8 @@ func roughCloudCmds(w, h float32, rough int, singlePass bool, rng *prng) []PathC
 }
 
 // RouteElbowArrow computes clean 90-degree orthogonal waypoints for el.Points
-// between (0,0) and its current endpoint when el.Elbowed is true.
+// between (0,0) and its current endpoint when el.Elbowed is true, honoring
+// bound cardinal face normals so connectors leave and enter shapes cleanly.
 func RouteElbowArrow(scene *Scene, el *Element) {
 	if el == nil || (el.Kind != KindArrow && el.Kind != KindLine) || !el.Elbowed {
 		return
@@ -418,46 +419,167 @@ func RouteElbowArrow(scene *Scene, el *Element) {
 		dy = el.Points[n-1][1] - el.Points[0][1]
 	}
 
-	faceIsHoriz := func(binding *Binding, sx, sy float32, fallbackHoriz bool) bool {
-		if scene == nil || binding == nil {
-			return fallbackHoriz
+	faceNormal := func(face int) (float32, float32) {
+		switch face {
+		case 0:
+			return 0, -1
+		case 1:
+			return 1, 0
+		case 2:
+			return 0, 1
+		default:
+			return -1, 0
 		}
-		target := scene.ElementByID(binding.ElementID)
-		if target == nil {
-			return fallbackHoriz
+	}
+
+	var startTarget, endTarget *Element
+	if scene != nil {
+		if el.StartBinding != nil {
+			startTarget = scene.ElementByID(el.StartBinding.ElementID)
 		}
-		tb := ElementBounds(target)
-		cx, cy := tb.Center()
-		nx := abs32(sx-cx) / max(1, tb.W/2)
-		ny := abs32(sy-cy) / max(1, tb.H/2)
-		return nx >= ny
+		if el.EndBinding != nil {
+			endTarget = scene.ElementByID(el.EndBinding.ElementID)
+		}
 	}
 
 	domHoriz := abs32(dx) >= abs32(dy)
-	startHoriz := faceIsHoriz(el.StartBinding, el.X, el.Y, domHoriz)
-	endHoriz := faceIsHoriz(el.EndBinding, el.X+dx, el.Y+dy, domHoriz)
+	var sFace, eFace int
+	if startTarget != nil && el.StartBinding.Mode != BindInside {
+		sFace, _ = elbowBoundFaceAndPoint(startTarget, el.StartBinding, [2]float32{el.X + dx, el.Y + dy})
+	} else if domHoriz {
+		if dx >= 0 {
+			sFace = 1
+		} else {
+			sFace = 3
+		}
+	} else {
+		if dy >= 0 {
+			sFace = 2
+		} else {
+			sFace = 0
+		}
+	}
+	if endTarget != nil && el.EndBinding.Mode != BindInside {
+		eFace, _ = elbowBoundFaceAndPoint(endTarget, el.EndBinding, [2]float32{el.X, el.Y})
+	} else if domHoriz {
+		if dx >= 0 {
+			eFace = 3
+		} else {
+			eFace = 1
+		}
+	} else {
+		if dy >= 0 {
+			eFace = 0
+		} else {
+			eFace = 2
+		}
+	}
+
+	snx, sny := faceNormal(sFace)
+	enx, eny := faceNormal(eFace)
+	sHoriz := sFace == 1 || sFace == 3
+	eHoriz := eFace == 1 || eFace == 3
+	const stub = float32(20)
 
 	raw := [][2]float32{{0, 0}}
 	switch {
-	case abs32(dx) < 2 || abs32(dy) < 2:
+	case startTarget == nil && endTarget == nil && (abs32(dx) < 2 || abs32(dy) < 2):
 		raw = append(raw, [2]float32{dx, dy})
-	case startHoriz && endHoriz:
-		midX := dx * 0.5
-		raw = append(raw, [2]float32{midX, 0}, [2]float32{midX, dy}, [2]float32{dx, dy})
-	case !startHoriz && !endHoriz:
-		midY := dy * 0.5
-		raw = append(raw, [2]float32{0, midY}, [2]float32{dx, midY}, [2]float32{dx, dy})
-	case startHoriz && !endHoriz:
-		raw = append(raw, [2]float32{dx, 0}, [2]float32{dx, dy})
-	default:
-		raw = append(raw, [2]float32{0, dy}, [2]float32{dx, dy})
+	case sHoriz && eHoriz:
+		switch {
+		case snx == -enx && snx*dx > 0:
+			if abs32(dy) < 1 {
+				raw = append(raw, [2]float32{dx, dy})
+			} else {
+				midX := dx * 0.5
+				raw = append(raw, [2]float32{midX, 0}, [2]float32{midX, dy}, [2]float32{dx, dy})
+			}
+		case snx == enx:
+			outX := max(0, dx) + stub
+			if snx < 0 {
+				outX = min(0, dx) - stub
+			}
+			raw = append(raw, [2]float32{outX, 0}, [2]float32{outX, dy}, [2]float32{dx, dy})
+		default:
+			sOutX := snx * stub
+			eOutX := dx + enx*stub
+			midY := dy * 0.5
+			if abs32(dy) < 40 && startTarget != nil {
+				sb := ElementBounds(startTarget)
+				topY := sb.Y - el.Y - stub
+				botY := sb.Y + sb.H - el.Y + stub
+				if abs32(topY) <= abs32(botY) {
+					midY = topY
+				} else {
+					midY = botY
+				}
+			}
+			raw = append(raw, [2]float32{sOutX, 0}, [2]float32{sOutX, midY}, [2]float32{eOutX, midY}, [2]float32{eOutX, dy}, [2]float32{dx, dy})
+		}
+	case !sHoriz && !eHoriz:
+		switch {
+		case sny == -eny && sny*dy > 0:
+			if abs32(dx) < 1 {
+				raw = append(raw, [2]float32{dx, dy})
+			} else {
+				midY := dy * 0.5
+				raw = append(raw, [2]float32{0, midY}, [2]float32{dx, midY}, [2]float32{dx, dy})
+			}
+		case sny == eny:
+			outY := max(0, dy) + stub
+			if sny < 0 {
+				outY = min(0, dy) - stub
+			}
+			raw = append(raw, [2]float32{0, outY}, [2]float32{dx, outY}, [2]float32{dx, dy})
+		default:
+			sOutY := sny * stub
+			eOutY := dy + eny*stub
+			midX := dx * 0.5
+			if abs32(dx) < 40 && startTarget != nil {
+				sb := ElementBounds(startTarget)
+				leftX := sb.X - el.X - stub
+				rightX := sb.X + sb.W - el.X + stub
+				if abs32(leftX) <= abs32(rightX) {
+					midX = leftX
+				} else {
+					midX = rightX
+				}
+			}
+			raw = append(raw, [2]float32{0, sOutY}, [2]float32{midX, sOutY}, [2]float32{midX, eOutY}, [2]float32{dx, eOutY}, [2]float32{dx, dy})
+		}
+	case sHoriz && !eHoriz:
+		if snx*dx > 0 && eny*dy < 0 {
+			raw = append(raw, [2]float32{dx, 0}, [2]float32{dx, dy})
+		} else {
+			sOutX := snx * stub
+			eOutY := dy + eny*stub
+			raw = append(raw, [2]float32{sOutX, 0}, [2]float32{sOutX, eOutY}, [2]float32{dx, eOutY}, [2]float32{dx, dy})
+		}
+	default: // !sHoriz && eHoriz
+		if sny*dy > 0 && enx*dx < 0 {
+			raw = append(raw, [2]float32{0, dy}, [2]float32{dx, dy})
+		} else {
+			sOutY := sny * stub
+			eOutX := dx + enx*stub
+			raw = append(raw, [2]float32{0, sOutY}, [2]float32{eOutX, sOutY}, [2]float32{eOutX, dy}, [2]float32{dx, dy})
+		}
 	}
 
+	// Deduplicate coincident and collinear intermediate waypoints.
 	cleaned := make([][2]float32, 0, len(raw))
 	for _, pt := range raw {
 		if len(cleaned) > 0 {
 			prev := cleaned[len(cleaned)-1]
 			if abs32(pt[0]-prev[0]) < 0.5 && abs32(pt[1]-prev[1]) < 0.5 {
+				continue
+			}
+		}
+		if len(cleaned) >= 2 {
+			a := cleaned[len(cleaned)-2]
+			b := cleaned[len(cleaned)-1]
+			if (abs32(a[0]-b[0]) < 0.5 && abs32(b[0]-pt[0]) < 0.5) ||
+				(abs32(a[1]-b[1]) < 0.5 && abs32(b[1]-pt[1]) < 0.5) {
+				cleaned[len(cleaned)-1] = pt
 				continue
 			}
 		}

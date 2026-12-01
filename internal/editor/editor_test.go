@@ -1211,39 +1211,49 @@ func TestSlashAndCompletionMenusFollowArrowKeys(t *testing.T) {
 		}
 	}
 
-	// 1. Slash menu: arrow down to bottom items ("公式", "链接到文档") scrolls them into full view,
-	// arrow up back to index 0 returns to the top ("基础", "一级标题"), and manual scroll stays put.
+	// 1. Slash menu: compact default layout fits all top-level entries cleanly on 900x650
+	// without scrolling; in a constrained short viewport, arrowing down/up scrolls items
+	// into full view and manual scroll stays put.
 	tt.Type("/")
 	tt.Advance(150 * time.Millisecond)
 	if !e.slashOpen {
 		t.Fatal("slash menu did not open")
 	}
-	if r, ok := tt.Find("链接到文档"); ok && r.H >= 32 {
-		t.Fatalf("expected 链接到文档 to initially start clipped below slash scroll, got %+v", r)
+	assertRowVisible("一级标题", 24, 900, 650)
+	assertRowVisible("表格", 30, 900, 650)
+	assertRowVisible("折叠块", 30, 900, 650)
+	assertRowVisible("分栏", 30, 900, 650)
+	assertRowVisible("公式", 30, 900, 650)
+	assertRowVisible("链接到文档", 30, 900, 650)
+	assertRowVisible("图表与白板", 30, 900, 650)
+	if e.slashScroll.Y != 0 {
+		t.Fatalf("expected compact slash menu without scroll on 900x650, got scroll.Y=%v", e.slashScroll.Y)
 	}
+
+	// Constrain viewport height so slash menu scrolls via inner Scroll container.
+	tt.SetSize(900, 210)
+	tt.Advance(150 * time.Millisecond)
 	entries := e.slashEntries()
 	for i := 0; i < len(entries)-1; i++ {
 		tt.Key(0, ui.KeyDown)
-		if entries[e.slashIndex].item.name == "公式" {
-			assertRowVisible("公式", 32, 900, 650)
-		}
 	}
+	tt.Frame()
 	if e.slashScroll.Y <= 0 {
-		t.Fatalf("expected slash menu to scroll down, got scroll.Y=%v", e.slashScroll.Y)
+		t.Fatalf("expected constrained slash menu to scroll down, got scroll.Y=%v", e.slashScroll.Y)
 	}
-	assertRowVisible("链接到文档", 32, 900, 650)
+	assertRowVisible("图表与白板", 30, 900, 210)
 
 	for i := 0; i < len(entries)-1; i++ {
 		tt.Key(0, ui.KeyUp)
 	}
+	tt.Frame()
 	if e.slashIndex != 0 {
 		t.Fatalf("expected slashIndex 0 after arrowing back up, got %d", e.slashIndex)
 	}
 	if e.slashScroll.Y != 0 {
 		t.Fatalf("expected slashScroll.Y=0 at top, got %v", e.slashScroll.Y)
 	}
-	assertRowVisible("基础", 14, 900, 650)
-	assertRowVisible("一级标题", 24, 900, 650)
+	assertRowVisible("一级标题", 24, 900, 210)
 
 	e.slashScroll.Y = 40
 	tt.Frame()
@@ -1251,6 +1261,8 @@ func TestSlashAndCompletionMenusFollowArrowKeys(t *testing.T) {
 		t.Fatalf("expected manual slash scroll to persist, got %v", e.slashScroll.Y)
 	}
 
+	tt.SetSize(900, 650)
+	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Key(0, ui.KeyBackspace)
 

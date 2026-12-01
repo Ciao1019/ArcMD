@@ -376,12 +376,31 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				tt.Key(0, ui.KeyEnter)
 				tt.Type("/")
 				settle(tt)
-				// Move selection down into the tinted common rows so both the top icon grid
-				// and the accent capsule highlight over a tinted row are visible.
-				for range 13 {
-					tt.Key(0, ui.KeyDown)
-				}
+				// Step down past the 2×6 quick-insert strip onto 表格 so both the top icon
+				// strip and the Liquid Glass sliding accent pill on a tinted row are visible.
+				tt.Key(0, ui.KeyDown)
+				tt.Key(0, ui.KeyDown)
 				settle(tt)
+			},
+		},
+		{
+			name: "slash-sub-light",
+			dark: false,
+			open: func(t *testing.T, a *App, tt *ui.Tester) {
+				focusDocument(a, tt)
+				ed := a.doc.ed
+				ed.SetSelection(ed.Len(), ed.Len())
+				tt.Key(0, ui.KeyEnter)
+				tt.Type("/")
+				settle(tt)
+				if r, ok := tt.Find("媒体与文档"); ok {
+					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					settle(tt)
+				}
+				if r, ok := tt.Find("PDF 文档"); ok {
+					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					settle(tt)
+				}
 			},
 		},
 		{
@@ -394,9 +413,29 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				tt.Key(0, ui.KeyEnter)
 				tt.Type("/")
 				settle(tt)
-				// Select the 2nd grid cell (二级标题) so the accent capsule inside the 2D grid is visible.
+				// Select the 2nd quick-strip button (二级标题) so the accent capsule inside the strip is visible.
 				tt.Key(0, ui.KeyRight)
 				settle(tt)
+			},
+		},
+		{
+			name: "slash-sub-dark",
+			dark: true,
+			open: func(t *testing.T, a *App, tt *ui.Tester) {
+				focusDocument(a, tt)
+				ed := a.doc.ed
+				ed.SetSelection(ed.Len(), ed.Len())
+				tt.Key(0, ui.KeyEnter)
+				tt.Type("/")
+				settle(tt)
+				if r, ok := tt.Find("图表与白板"); ok {
+					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					settle(tt)
+				}
+				if r, ok := tt.Find("流程图"); ok {
+					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					settle(tt)
+				}
 			},
 		},
 		{

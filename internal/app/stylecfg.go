@@ -34,6 +34,10 @@ type styleConfigState struct {
 	mergedFile   *prefs.StyleConfig
 	merged       *prefs.StyleConfig
 	mergedValid  bool
+	themeValid   [2]bool
+	cachedTheme  [2]*ui.Theme
+	pageValid    [2]bool
+	cachedPage   [2]editor.Page
 	// openFile substitutes for the platform file opener in tests.
 	openFile func(path string)
 }
@@ -196,15 +200,35 @@ func (a *App) activeStyleConfig() *prefs.StyleConfig {
 	a.styleCfg.mergedFile = fileCfg
 	a.styleCfg.merged = merged
 	a.styleCfg.mergedValid = true
+	a.styleCfg.themeValid = [2]bool{}
+	a.styleCfg.pageValid = [2]bool{}
 	return merged
 }
 
 func (a *App) documentTheme(dark bool) *ui.Theme {
-	return documentThemeWith(dark, a.activeStyleConfig())
+	cfg := a.activeStyleConfig()
+	idx := 0
+	if dark {
+		idx = 1
+	}
+	if !a.styleCfg.themeValid[idx] {
+		a.styleCfg.cachedTheme[idx] = documentThemeWith(dark, cfg)
+		a.styleCfg.themeValid[idx] = true
+	}
+	return a.styleCfg.cachedTheme[idx]
 }
 
 func (a *App) pageStyle(dark bool) editor.Page {
-	return pageStyleWith(dark, a.activeStyleConfig())
+	cfg := a.activeStyleConfig()
+	idx := 0
+	if dark {
+		idx = 1
+	}
+	if !a.styleCfg.pageValid[idx] {
+		a.styleCfg.cachedPage[idx] = pageStyleWith(dark, cfg)
+		a.styleCfg.pageValid[idx] = true
+	}
+	return a.styleCfg.cachedPage[idx]
 }
 
 // styleConfigTick lazily loads style.json on the first frame and polls its

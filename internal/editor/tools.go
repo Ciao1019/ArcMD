@@ -53,6 +53,7 @@ func (e *Editor) insertItemAfter(prepare func(), item insertion) {
 		}
 	})
 	e.slashOpen = false
+	e.resetSlashSub()
 	if leaf := e.Engine.LeafAt(e.Caret); strings.HasPrefix(leaf.Block.Text(), "/") {
 		e.dismissSlash(leaf.Block.ID)
 	} else {
@@ -572,12 +573,19 @@ func toolSeparator(c *ui.Context) {
 	ui.Box(c).Width(1).Height(16).Margin(0, 6).Background(c.Theme().Border)
 }
 
+func (e *Editor) resetSlashSub() {
+	e.slashSub = ""
+	e.slashSubIndex = -1
+	e.slashSubKey = false
+}
+
 func (e *Editor) isSlashDismissed(id string) bool {
 	return id != "" && (id == e.slashDismissed[0] || id == e.slashDismissed[1])
 }
 
 func (e *Editor) dismissSlash(ids ...string) {
 	e.slashOpen = false
+	e.resetSlashSub()
 	var kept [2]string
 	n := 0
 	for _, id := range ids {
@@ -626,11 +634,13 @@ func (e *Editor) watchSlash() {
 	show := !e.ReadOnly && !e.isSlashDismissed(leaf.Block.ID) && e.Anchor == e.Caret && e.Caret > leaf.Start && (leaf.Block.Kind == "paragraph" || leaf.Block.Kind == "heading") && strings.HasPrefix(text, "/") && !strings.Contains(text, "\n")
 	if !show {
 		e.slashOpen = false
+		e.resetSlashSub()
 		return
 	}
 	query := strings.TrimPrefix(text, "/")
 	if !wasOpen || query != e.slashQuery {
 		e.slashIndex = 0
+		e.resetSlashSub()
 		e.slashReveal = true
 		e.slashScroll = ui.ScrollState{}
 	}

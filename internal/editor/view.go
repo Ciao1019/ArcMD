@@ -164,6 +164,9 @@ type Editor struct {
 	slashOpen                 bool
 	slashQuery                string
 	slashIndex                int
+	slashSub                  string
+	slashSubIndex             int
+	slashSubKey               bool
 	slashDismissed            [2]string
 	slashReveal               bool
 	slashScroll               ui.ScrollState
@@ -199,6 +202,8 @@ type Editor struct {
 	outlineState              outlineState
 	pointer                   ui.Point
 	pointerInside             bool
+	clickSeq                  uint64
+	clickPoint                ui.Point
 	copiedID                  string
 	copiedAt                  time.Time
 	page                      Page
@@ -819,11 +824,15 @@ type Options struct {
 	// keys; a command left out keeps its default.
 	Bindings           map[string]Combo
 	OnCustomizeToolbar func()
-	// Outline opens the outline left of the page; SetOutline, when set,
+	// Outline opens the outline beside the page; SetOutline, when set,
 	// shows the outline's buttons and keeps what the reader picks. Without
 	// it the page has no outline, as in thumbnails.
-	Outline    bool
-	SetOutline func(open bool)
+	Outline         bool
+	SetOutline      func(open bool)
+	OutlineWidth    float32
+	SetOutlineWidth func(width float32)
+	OutlineDensity  string
+	OutlineRight    bool
 	// Bookmarks are the top-level blocks bookmarked, by ID, with the label
 	// the reader gave each ("" for none). ToggleBookmark, when set, shows
 	// them: a mark beside each, which takes it away, and a section of the
@@ -1058,13 +1067,18 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	e.watchMermaid()
 	e.watchInline()
 	pane := ui.Column(c).Grow(1).MinHeight(0).MinWidth(0)
-	// The outline, open, takes room left of the page: the page slides over
+	// The outline, open, takes room beside the page: the page slides over
 	// as it opens, keeping offscreen shaping while it moves.
+	paneWidth := o.Width
 	reserve := e.outlineReserve(c, o)
+	leftReserve, rightReserve := reserve, float32(0)
+	if e.outlineState.right {
+		leftReserve, rightReserve = 0, reserve
+	}
 	if reserve > 0 {
 		o.Width -= reserve
 	}
-	if reserve != e.outlineState.target {
+	if reserve != e.outlineState.target || e.outlineState.resizing {
 		o.Resizing = true
 	}
 	e.reduceMotion = c.Preferences().ReduceMotion
@@ -1079,6 +1093,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	e.watchWiki(o.WikiSuggest, o.WikiHeadingSuggest)
 	e.watchComplete(c.Now(), o.EmojiSuggest, o.WikiSuggest)
 	var surface ui.Element
+	var inlineBoard, inlinePDF, inlineBook string
 	pane.Children(func() {
 		if e.viewport > 0 {
 			height := e.scrollContentHeight(o.Footer != nil)
@@ -1119,6 +1134,9 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 			e.reveal = false
 		}
 		scroll := ui.Scroll(c.Key("page-scroll")).Grow(1).MinHeight(0)
+		if rightReserve > 0 {
+			scroll.MarginEnd(rightReserve)
+		}
 		// Bounds are the last frame's: none yet in the first frame of a new
 		// document, where the window's height stands in, or painting would
 		// cull every row as out of view and nothing would draw until
@@ -1130,8 +1148,8 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 			_, e.viewport = c.Size()
 		}
 		e.scrollBounds = scroll.Bounds()
-		e.surfaceReserve = reserve
-		e.stepSelectionDrag(c, scroll, reserve)
+		e.surfaceReserve = leftReserve
+		e.stepSelectionDrag(c, scroll, leftReserve)
 		scroll.TrackScroll(&e.Scroll)
 		e.syncViewportImages(c, o)
 		scroll.Children(func() {
@@ -1141,7 +1159,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 			// out, not where it scrolled to.
 			e.outlineState.scrollMax = max(0, max(height, e.viewport)-e.viewport)
 			e.revealPending(c)
-			content := ui.Box(c.Key("page-content")).Width(o.Width).Height(max(height, e.viewport)).Shrink(0).MarginStart(reserve)
+			content := ui.Box(c.Key("page-content")).Width(o.Width).Height(max(height, e.viewport)).Shrink(0).MarginStart(leftReserve)
 			content.Children(func() {
 				surface = ui.Box(c.Key("writing-surface")).Width(o.Width).Height(max(height, e.viewport)).Shrink(0).
 					HandleTextInput(e).Role(ui.RoleTextField).Label(i18n.T("文档")).FocusRing(false)
@@ -1263,9 +1281,9 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 				}
 				e.frontmatterControls(c)
 				e.imageControls(c, o)
-				e.boardControls(c, o)
-				e.pdfControls(c, o)
-				e.bookControls(c, o)
+				inlineBoard = e.boardControls(c, o)
+				inlinePDF = e.pdfControls(c, o)
+				inlineBook = e.bookControls(c, o)
 				e.noteSectionControls(c, o)
 				e.databaseControls(c, o)
 				e.bookmarkMarks(c)
@@ -1279,7 +1297,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 				}
 			})
 		})
-		e.outlineView(c, pane, reserve)
+		e.outlineView(c, pane, reserve, paneWidth)
 		if !e.disableFind {
 			e.findBox(c)
 		}
@@ -1295,9 +1313,25 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	e.mermaidPreview(c)
 	e.cropView(c)
 	e.wikiPreview(c, surface, o.PreviewWiki)
-	e.boardModalView(c, o)
-	e.pdfModalView(c, o)
-	e.bookModalView(c, o)
+	// Never mount a fullscreen modal in the same build pass where the inline
+	// viewer for the same block already rendered (and bound shared ScrollState
+	// handles); clicking "全屏阅读" / "放大画布" consumes the click so MyGo runs
+	// the next pass immediately with the inline viewer unmounted.
+	if e.boardModalID != "" && e.boardModalID == inlineBoard {
+		c.After(0)
+	} else {
+		e.boardModalView(c, o)
+	}
+	if e.pdfModalID != "" && e.pdfModalID == inlinePDF {
+		c.After(0)
+	} else {
+		e.pdfModalView(c, o)
+	}
+	if e.bookModalID != "" && e.bookModalID == inlineBook {
+		c.After(0)
+	} else {
+		e.bookModalView(c, o)
+	}
 	return pane
 }
 
@@ -1446,6 +1480,7 @@ func (e *Editor) layout(o Options) {
 	} else {
 		pageKey.page = e.laidPage.page
 	}
+	wasReady := e.ready
 	if !e.ready {
 		e.Engine.InvalidateIndex()
 	}
@@ -1503,7 +1538,21 @@ func (e *Editor) layout(o Options) {
 	e.handles = e.handles[:0]
 	e.resizers = e.resizers[:0]
 	hidden, foldable := inputs.hidden, inputs.foldable
-	blockLayout := e.blockLayouter(o, func(id string) document.Leaf { l, _ := e.Engine.LeafByID(id); return l }, hidden, false)
+	reindexed := !wasReady
+	leafOf := func(id string) document.Leaf {
+		if l, ok := e.Engine.LeafByID(id); ok {
+			return l
+		}
+		if !reindexed {
+			reindexed = true
+			e.Engine.InvalidateIndex()
+			if l, ok := e.Engine.LeafByID(id); ok {
+				return l
+			}
+		}
+		return document.Leaf{}
+	}
+	blockLayout := e.blockLayouter(o, leafOf, hidden, false)
 	y := e.layoutHeader(o)
 	anchorPlaced := false
 	e.outline = e.outline[:0]
@@ -1605,7 +1654,9 @@ func (e *Editor) layout(o Options) {
 	}
 	clear(e.rowIDs)
 	for i, r := range e.rows {
-		e.rowIDs[r.leaf.Block.ID] = i
+		if r.leaf.Block != nil {
+			e.rowIDs[r.leaf.Block.ID] = i
+		}
 	}
 	for id := range e.cache {
 		if _, ok := e.rowIDs[id]; !ok {
@@ -1695,6 +1746,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 	// position to tell whether a cell is on screen.
 	cellTop := float32(0)
 	virtualize := !forceShape && e.shouldVirtualize()
+	inColumns := false
 	var winTop, winBottom float32
 	var caretID, anchorID, revealID, caretOwner, anchorOwner, revealOwner string
 	if virtualize {
@@ -1707,12 +1759,16 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 			return 0
 		}
 		if b.Kind == "columns" {
-			return e.layoutColumns(b, x, y, w, hidden, blockLayout)
+			prev := inColumns
+			inColumns = true
+			h := e.layoutColumns(b, x, y, w, hidden, blockLayout)
+			inColumns = prev
+			return h
 		}
 		if b.Kind == "table" {
 			tableActive := virtualize && (b.ID == e.dragID || b.ID == caretOwner || b.ID == anchorOwner || b.ID == revealOwner)
 			counters = nil
-			return e.layoutTable(b, x, y, w, virtualize && !tableActive, winTop, winBottom, leafOf, &cellTop, &header, blockLayout)
+			return e.layoutTable(b, x, y, w, virtualize && !tableActive && !inColumns, winTop, winBottom, leafOf, &cellTop, &header, blockLayout)
 		}
 		if b.Kind != "bullet" && b.Kind != "numbered" && b.Kind != "task" && b.Kind != "toggle" && b.Indent > 0 {
 			indent := min(float32(b.Indent)*20, max(0, w-80))
@@ -1728,6 +1784,9 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 			number = e.mapListNumber
 		}
 		leaf := leafOf(b.ID)
+		if leaf.Block == nil {
+			return 0
+		}
 		key := e.blockShapeKey(b, font, header)
 		cached, ok := e.cache[b.ID]
 		sameShape := ok && cached.key == key && slices.Equal(cached.runs, b.Runs)
@@ -1940,8 +1999,10 @@ func (e *Editor) indexedRow(i int) *row {
 		}
 	}
 	if r.leafRevision != e.Revision() {
-		if leaf, ok := e.Engine.LeafByID(r.leaf.Block.ID); ok {
-			r.leaf = leaf
+		if r.leaf.Block != nil {
+			if leaf, ok := e.Engine.LeafByID(r.leaf.Block.ID); ok {
+				r.leaf = leaf
+			}
 		}
 		r.leafRevision = e.Revision()
 	}
@@ -3133,6 +3194,7 @@ func (e *Editor) blur() {
 	e.mathEditing = ""
 	e.mermaidEditing = ""
 	e.slashOpen = false
+	e.resetSlashSub()
 	e.wiki.open = false
 	e.complete.open = false
 	e.menuOpen, e.menuID, e.menuSub = false, "", ""

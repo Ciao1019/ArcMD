@@ -38,7 +38,7 @@ import (
 )
 
 // Version is ArcMD's version, which plugins' engines are checked against.
-const Version = "0.5.5"
+const Version = "0.5.6"
 
 // Config says where ArcMD keeps its files.
 type Config struct {
@@ -50,6 +50,10 @@ type Config struct {
 	// (~/Documents/ArcMD). On startup, non-external spaces still rooted inside
 	// it are migrated into DocumentsDir.
 	LegacyDocumentsDir string
+	// StartupGuard, when true, writes a sentinel while restoring startup
+	// documents and clears it once the first frame completes so a crash during
+	// restore does not trap subsequent launches in a crash loop.
+	StartupGuard bool
 }
 
 // DefaultConfig returns the user's usual places: the system's
@@ -92,6 +96,7 @@ type App struct {
 	bookmarkGen uint64
 
 	cfg                 Config
+	startupPending      string
 	win                 *mygo.Window
 	testCaptionWindow   captionWindow
 	quitting            bool
@@ -303,8 +308,14 @@ type App struct {
 	bin        trashbin.Bin
 	// printFile, when set, takes the PDF to print in place of the system's
 	// viewer: tests answer it.
-	pdfExport *pdfExport
-	printFile func(path string)
+	services            ui.Services
+	pdfExport           *pdfExport
+	imgExport           *imgExport
+	docxExport          *docxExport
+	writeImageClip      func(data []byte) error
+	longImageMaxPartPx  int
+	longImageBandHeight int
+	printFile           func(path string)
 	// trashFile, when set, moves a file to the trash in place of the
 	// system: tests answer it.
 	trashFile func(path string) error
@@ -412,20 +423,52 @@ func New(cfg Config) (*App, error) {
 	a.initPlugins()
 	a.reloadPlugins()
 	a.syncTree()
-	if sp := a.state.ActiveSpace(); sp != nil {
-		if sp.Split != nil && sp.Split.Shown && len(sp.Split.Panes) >= 2 && len(sp.Split.Panes) <= splitLimit {
-			a.restoreSplits()
-			if a.split == nil && sp.LastOpen != "" {
-				a.open(sp.LastOpen)
+	skipRestore := false
+	if guard := a.startupGuardPath(); guard != "" {
+		if _, err := os.Stat(guard); err == nil {
+			_ = os.Remove(guard)
+			skipRestore = true
+			if sp := a.state.ActiveSpace(); sp != nil {
+				changed := false
+				if sp.LastOpen != "" {
+					sp.LastOpen = ""
+					changed = true
+				}
+				if sp.Split != nil {
+					sp.Split = nil
+					changed = true
+				}
+				if changed {
+					a.saveState()
+				}
+			}
+			a.notifyDeferred("上次启动时恢复文档发生异常，已跳过自动恢复。")
+		}
+	}
+	if !skipRestore {
+		if sp := a.state.ActiveSpace(); sp != nil {
+			hasSavedSplit := sp.Split != nil && len(sp.Split.Panes) >= 2 && len(sp.Split.Panes) <= splitLimit
+			if guard := a.startupGuardPath(); guard != "" && (sp.LastOpen != "" || hasSavedSplit) {
+				if err := os.MkdirAll(cfg.ConfigDir, 0o700); err == nil {
+					if err := os.WriteFile(guard, []byte(sp.LastOpen), 0o600); err == nil {
+						a.startupPending = guard
+					}
+				}
+			}
+			if hasSavedSplit && sp.Split.Shown {
+				a.restoreSplits()
+				if a.split == nil && sp.LastOpen != "" {
+					a.open(sp.LastOpen)
+				}
+			} else {
+				if sp.LastOpen != "" {
+					a.open(sp.LastOpen)
+				}
+				a.restoreSplits()
 			}
 		} else {
-			if sp.LastOpen != "" {
-				a.open(sp.LastOpen)
-			}
 			a.restoreSplits()
 		}
-	} else {
-		a.restoreSplits()
 	}
 	// The tour shows until it was seen once. Preferences that cannot be
 	// saved could not remember that, and would show it at every launch.
@@ -613,8 +656,26 @@ func (a *App) Run() error {
 		})
 	})
 	err := mygo.App.Run()
+	a.clearStartupGuard()
 	a.stopAgentIPC()
 	return err
+}
+
+func (a *App) startupGuardPath() string {
+	if !a.cfg.StartupGuard || a.cfg.ConfigDir == "" {
+		return ""
+	}
+	return filepath.Join(a.cfg.ConfigDir, "startup.pending")
+}
+
+// clearStartupGuard removes the startup restoration sentinel once the first
+// frame (or a clean shutdown) has completed without panicking.
+func (a *App) clearStartupGuard() {
+	if a.startupPending == "" {
+		return
+	}
+	_ = os.Remove(a.startupPending)
+	a.startupPending = ""
 }
 
 type mainWindow interface {
@@ -675,6 +736,8 @@ func (a *App) closeMain(w mainWindow, goos string) bool {
 		return false
 	}
 	a.cancelPDF()
+	a.cancelLongImage()
+	a.cancelDOCX()
 	a.clearDBThumbCache("")
 	a.stopAgentIPC()
 	a.closePlugins()
@@ -1467,7 +1530,7 @@ func (a *App) followTitle() {
 	if d == nil || d.isWhiteboard() || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() || d.space.IsExternal() || d.loadErr != nil || d.conflict || d.missing || !vault.IsDocument(d.rel) || d.dirty() {
 		return
 	}
-	if d.source && d.sourceComposing {
+	if d.sourceModeComposing() {
 		return
 	}
 	if _, composing := d.ed.MarkedRange(); composing {
@@ -1512,7 +1575,11 @@ func (a *App) followTitle() {
 			}
 		}
 		if d.source {
-			d.sourceFocusPending = true
+			if d.sourceSplit && d.sourcePreviewEd != nil && d.sourceActiveSide == sourceSidePreview {
+				d.sourcePreviewEd.RequestFocus = true
+			} else {
+				d.sourceFocusPending = true
+			}
 		} else {
 			d.ed.RequestFocus = focus
 		}
@@ -2068,6 +2135,11 @@ func (a *App) exportMarkdown() {
 	}
 	a.doc.ed.UnmarkText()
 	a.doc.ed.FlushNoteSection()
+	if a.doc.sourcePreviewEd != nil {
+		a.doc.sourcePreviewEd.UnmarkText()
+		a.doc.sourcePreviewEd.FlushNoteSection()
+	}
+	a.doc.flushSourcePreviewEdits(false)
 	root, name, err := fileLocation(a.doc.space, a.doc.rel)
 	if err != nil {
 		a.notify("导出失败。%v", err)

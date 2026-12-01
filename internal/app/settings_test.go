@@ -105,6 +105,9 @@ func TestMoreMenuExport(t *testing.T) {
 				t.Fatal("export submenu did not show both formats")
 			}
 			if keyboard {
+				for range 5 {
+					tt.Key(0, ui.KeyDown)
+				}
 				tt.Key(0, ui.KeyEnter)
 			} else if err := tt.Click("导出 Markdown 文件"); err != nil {
 				t.Fatal(err)

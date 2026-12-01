@@ -98,7 +98,7 @@ func invokeImageHostUpload(ctx context.Context, inst plugin.Instance, item pendi
 // image-host plugin without writing anything inside the Space folder, and
 // inserts remote image URLs into d (falling back locally only if configured).
 func (a *App) uploadImagesViaHost(d *document, items []pendingImage, at int) {
-	if d == nil || d.loadErr != nil || d.source || d.ed.ReadOnly || len(items) == 0 {
+	if d == nil || d.loadErr != nil || d.activeRichEditor() == nil || d.ed.ReadOnly || len(items) == 0 {
 		return
 	}
 	p, cfg := a.activeImageHost()
@@ -143,7 +143,7 @@ func (a *App) uploadImagesViaHost(d *document, items []pendingImage, at int) {
 	}
 
 	apply := func(results []uploadImageResult) {
-		if d.closed.Load() || d.loadErr != nil || d.source || d.ed.ReadOnly || a.residentDocument(d.space.ID, d.rel) != d {
+		if d.closed.Load() || d.loadErr != nil || d.activeRichEditor() == nil || d.ed.ReadOnly || a.residentDocument(d.space.ID, d.rel) != d {
 			return
 		}
 		var blocks []*model.Block

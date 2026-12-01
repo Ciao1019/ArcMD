@@ -435,3 +435,71 @@ func TestSourceAnchorBlockSelectionAndHTMLTable(t *testing.T) {
 		t.Fatalf("<br> next line landed on line %d, want 11", line)
 	}
 }
+
+func TestSourceLineSpanAndBlockFraction(t *testing.T) {
+	md := strings.Join([]string{
+		"---",
+		"title: Flash Span",
+		"---",
+		"",
+		"# Heading",
+		"",
+		"- Bullet A",
+		"  - Sub Bullet B",
+		"",
+		"**Hermes 侧要求**: 第一行内容，",
+		"第二行收尾。",
+		"",
+		"---",
+		"",
+		"| K | V |",
+		"| --- | --- |",
+		"| R1 | 10 |",
+		"| R2 | 20 |",
+	}, "\n") + "\n"
+
+	doc := ImportMarkdown(md)
+	sm := BuildMarkdownSourceMap(md)
+
+	// Frontmatter span (0-based lines 0..2, excluding blank line 3).
+	if s, e, ok := sm.SourceLineSpan(doc, SourceAnchor{}); !ok || s != 0 || e != 2 {
+		t.Fatalf("frontmatter span = (%d, %d, %v), want (0, 2, true)", s, e, ok)
+	}
+
+	// Two-line paragraph span excludes trailing blank separator line (lines 9..10).
+	var paraBlk, ruleBlk, tblBlk *document.Block
+	for _, b := range doc.Blocks {
+		switch {
+		case b.Kind == "paragraph" && strings.Contains(b.Text(), "Hermes"):
+			paraBlk = b
+		case b.Kind == "rule":
+			ruleBlk = b
+		case b.Kind == "table":
+			tblBlk = b
+		}
+	}
+	if paraBlk == nil || ruleBlk == nil || tblBlk == nil {
+		t.Fatalf("missing expected blocks: para=%v rule=%v tbl=%v", paraBlk, ruleBlk, tblBlk)
+	}
+	if s, e, ok := sm.SourceLineSpan(doc, SourceAnchor{BlockID: paraBlk.ID}); !ok || s != 9 || e != 10 {
+		t.Fatalf("two-line paragraph span = (%d, %d, %v), want (9, 10, true)", s, e, ok)
+	}
+	if s, e, ok := sm.SourceLineSpan(doc, SourceAnchor{BlockID: ruleBlk.ID}); !ok || s != 12 || e != 12 {
+		t.Fatalf("rule span = (%d, %d, %v), want (12, 12, true)", s, e, ok)
+	}
+
+	// Table cell narrows to its specific row line (R2 is 0-based line 17).
+	r2c2 := tblBlk.Children[2].Children[1]
+	if s, e, ok := sm.SourceLineSpan(doc, SourceAnchor{BlockID: tblBlk.ID, LeafID: r2c2.ID, FromCaret: true}); !ok || s != 17 || e != 17 {
+		t.Fatalf("table row 2 span = (%d, %d, %v), want (17, 17, true)", s, e, ok)
+	}
+
+	// Fraction increases from top to bottom of the table span.
+	r1Off := utf8.RuneCountInString(md[:strings.Index(md, "| K | V |")])
+	r2Off := utf8.RuneCountInString(md[:strings.Index(md, "| R2 | 20 |")])
+	id1, _, f1 := sm.BlockAndFractionAtRuneOffset(doc, r1Off)
+	id2, _, f2 := sm.BlockAndFractionAtRuneOffset(doc, r2Off)
+	if id1 != tblBlk.ID || id2 != tblBlk.ID || !(f2 > f1 && f1 == 0 && f2 <= 1) {
+		t.Fatalf("table fractions = (%q,%v) -> (%q,%v)", id1, f1, id2, f2)
+	}
+}

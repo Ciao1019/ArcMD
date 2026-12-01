@@ -79,11 +79,33 @@ const (
 	ArrowDot      Arrowhead = "dot"
 )
 
+// BindMode specifies how an arrow endpoint attaches to its bound shape.
+type BindMode string
+
+const (
+	BindOrbit  BindMode = "orbit"  // snaps to the shape's outer perimeter + gap
+	BindInside BindMode = "inside" // stays anchored proportionally inside the shape
+)
+
 // Binding connects an arrow/line endpoint to a target shape element.
 type Binding struct {
-	ElementID string  `json:"elementId"`
-	Focus     float32 `json:"focus,omitempty"`
-	Gap       float32 `json:"gap,omitempty"`
+	ElementID  string      `json:"elementId"`
+	Focus      float32     `json:"focus,omitempty"`
+	Gap        float32     `json:"gap,omitempty"`
+	FixedPoint *[2]float32 `json:"fixedPoint,omitempty"`
+	Mode       BindMode    `json:"mode,omitempty"`
+}
+
+func cloneBinding(b *Binding) *Binding {
+	if b == nil {
+		return nil
+	}
+	cp := *b
+	if b.FixedPoint != nil {
+		fp := *b.FixedPoint
+		cp.FixedPoint = &fp
+	}
+	return &cp
 }
 
 // SemanticColors are the theme-adaptive color names shared by light and dark paper.
@@ -322,14 +344,8 @@ func (el *Element) Clone() *Element {
 	if el.CustomData != nil {
 		cp.CustomData = maps.Clone(el.CustomData)
 	}
-	if el.StartBinding != nil {
-		b := *el.StartBinding
-		cp.StartBinding = &b
-	}
-	if el.EndBinding != nil {
-		b := *el.EndBinding
-		cp.EndBinding = &b
-	}
+	cp.StartBinding = cloneBinding(el.StartBinding)
+	cp.EndBinding = cloneBinding(el.EndBinding)
 	return &cp
 }
 
@@ -644,12 +660,16 @@ func fromRawElement(re rawElement) *Element {
 	}
 	var startB, endB *Binding
 	if re.StartBinding != nil && re.StartBinding.ElementID != "" {
-		b := *re.StartBinding
-		startB = &b
+		startB = cloneBinding(re.StartBinding)
+		if startB.Mode != BindInside && startB.Mode != BindOrbit {
+			startB.Mode = ""
+		}
 	}
 	if re.EndBinding != nil && re.EndBinding.ElementID != "" {
-		b := *re.EndBinding
-		endB = &b
+		endB = cloneBinding(re.EndBinding)
+		if endB.Mode != BindInside && endB.Mode != BindOrbit {
+			endB.Mode = ""
+		}
 	}
 	var pts [][2]float32
 	if len(re.Points) > 0 {

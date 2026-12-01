@@ -50,6 +50,7 @@ func BoardView(c *ui.Context, b *Board, o BoardOptions) ui.Element {
 	pg := pageOf(o.Page, o.Theme)
 	wb := pg.Whiteboard
 	b.ReadOnly = o.ReadOnly
+	b.liveMods = c.Modifiers()
 
 	root := ui.Box(c.Key("whiteboard-root")).Grow(1).WidthPercent(100).MinWidth(0).MinHeight(0).Clip()
 	root.Children(func() {
@@ -1105,12 +1106,166 @@ func (b *Board) newElementFromDefaults(kind whiteboard.ElementKind, x, y float32
 	return el
 }
 
-func (b *Board) startBoundArrowCreate(el *whiteboard.Element, sx, sy, startX, startY float32, startBindID string) {
+func (b *Board) clearBindPreview() {
+	b.bindPreviewID = ""
+	b.bindPreviewInside = false
+	b.bindPreviewMidpoint = [2]float32{}
+	b.bindPreviewHasMid = false
+	b.bindPreviewElbow = false
+}
+
+func (b *Board) resolveArrowEndBinding(el *whiteboard.Element, isStart bool, px, py, rawX, rawY float32, mods ui.Modifiers) {
+	b.clearBindPreview()
+	setBinding := func(bind *whiteboard.Binding) {
+		if isStart {
+			el.StartBinding = bind
+		} else {
+			el.EndBinding = bind
+		}
+	}
+	if el == nil || el.Kind != whiteboard.KindArrow {
+		setBinding(nil)
+		return
+	}
+	// Cmd/Ctrl disables binding completely (matching Excalidraw).
+	if mods&(ui.Cmd|ui.Ctrl) != 0 {
+		setBinding(nil)
+		return
+	}
+	angleLocked := mods&ui.Shift != 0
+	altInside := mods&ui.Alt != 0
+
+	var otherID string
+	if len(el.Points) <= 2 && !altInside {
+		if isStart && el.EndBinding != nil {
+			otherID = el.EndBinding.ElementID
+		} else if !isStart && el.StartBinding != nil {
+			otherID = el.StartBinding.ElementID
+		}
+	}
+
+	hitX, hitY := px, py
+	if angleLocked {
+		hitX, hitY = rawX, rawY
+	}
+	target := whiteboard.FindBindTargetExcluding(b.Scene, hitX, hitY, whiteboard.MaxBindingDistance(b.Zoom), el.ID, otherID)
+	if target == nil {
+		setBinding(nil)
+		return
+	}
+
+	b.bindPreviewID = target.ID
+	b.bindPreviewElbow = el.Elbowed
+	inside := whiteboard.IsPointStrictlyInsideElement(target, hitX, hitY)
+	gap := whiteboard.DefaultBindingGap(target)
+	fromConnectPort := b.dragMode == dragCreate && b.arrowStartPort >= 0
+
+	if altInside || (inside && !el.Elbowed && !fromConnectPort) {
+		fp := whiteboard.NormalizeFixedPoint(target, px, py)
+		b.bindPreviewInside = true
+		setBinding(&whiteboard.Binding{
+			ElementID:  target.ID,
+			Gap:        gap,
+			FixedPoint: &fp,
+			Mode:       whiteboard.BindInside,
+		})
+		return
+	}
+
+	var fp [2]float32
+	if !angleLocked {
+		if midPt, _, snapped := whiteboard.SnapToMidpoint(target, px, py, b.Zoom, el.Elbowed); snapped {
+			b.bindPreviewMidpoint = midPt
+			b.bindPreviewHasMid = true
+			if el.Elbowed {
+				fp = whiteboard.ComputeElbowFixedPoint(target, midPt[0], midPt[1], true)
+			} else {
+				fp = whiteboard.NormalizeFixedPoint(target, midPt[0], midPt[1])
+			}
+			setBinding(&whiteboard.Binding{
+				ElementID:  target.ID,
+				Gap:        gap,
+				FixedPoint: &fp,
+				Mode:       whiteboard.BindOrbit,
+			})
+			return
+		}
+	}
+
+	if el.Elbowed {
+		fp = whiteboard.ComputeElbowFixedPoint(target, px, py, false)
+	} else {
+		fp = whiteboard.ComputeOrbitFixedPoint(b.Scene, el, target, isStart, px, py)
+	}
+	setBinding(&whiteboard.Binding{
+		ElementID:  target.ID,
+		Gap:        gap,
+		FixedPoint: &fp,
+		Mode:       whiteboard.BindOrbit,
+	})
+}
+
+func (b *Board) startBoundArrowCreate(el *whiteboard.Element, sx, sy, startX, startY float32, startBindID string, portIdx int, mods ui.Modifiers) {
+	b.clearBindPreview()
+	b.arrowStartPort = -1
+	b.arrowStartInitialID = ""
+	b.arrowStartWasInside = false
+	b.arrowStartAltInside = false
+
 	if startBindID != "" {
-		el.StartBinding = &whiteboard.Binding{ElementID: startBindID, Gap: 6}
-	} else if el.Kind == whiteboard.KindArrow || el.Kind == whiteboard.KindLine {
-		if target := whiteboard.FindBindTarget(b.Scene, el.ID, sx, sy, 18/max(0.25, b.Zoom)); target != nil {
-			el.StartBinding = &whiteboard.Binding{ElementID: target.ID, Gap: 6}
+		st := b.Scene.ElementByID(startBindID)
+		fp := whiteboard.ConnectPortFixedPoint(st, portIdx, el.Elbowed)
+		el.StartBinding = &whiteboard.Binding{
+			ElementID:  startBindID,
+			Gap:        whiteboard.DefaultBindingGap(st),
+			FixedPoint: &fp,
+			Mode:       whiteboard.BindOrbit,
+		}
+		b.arrowStartPort = portIdx
+		b.arrowStartInitialID = startBindID
+	} else if el.Kind == whiteboard.KindArrow && mods&(ui.Cmd|ui.Ctrl) == 0 {
+		if target := whiteboard.FindBindTarget(b.Scene, el.ID, sx, sy, whiteboard.MaxBindingDistance(b.Zoom)); target != nil {
+			inside := whiteboard.IsPointStrictlyInsideElement(target, sx, sy)
+			altInside := mods&ui.Alt != 0
+			gap := whiteboard.DefaultBindingGap(target)
+			b.arrowStartInitialID = target.ID
+			b.arrowStartWasInside = inside
+			b.arrowStartAltInside = altInside
+			if inside || altInside {
+				fp := whiteboard.NormalizeFixedPoint(target, sx, sy)
+				el.StartBinding = &whiteboard.Binding{
+					ElementID:  target.ID,
+					Gap:        gap,
+					FixedPoint: &fp,
+					Mode:       whiteboard.BindInside,
+				}
+			} else if midPt, _, snapped := whiteboard.SnapToMidpoint(target, sx, sy, b.Zoom, el.Elbowed); snapped {
+				var fp [2]float32
+				if el.Elbowed {
+					fp = whiteboard.ComputeElbowFixedPoint(target, midPt[0], midPt[1], true)
+				} else {
+					fp = whiteboard.NormalizeFixedPoint(target, midPt[0], midPt[1])
+				}
+				el.StartBinding = &whiteboard.Binding{
+					ElementID:  target.ID,
+					Gap:        gap,
+					FixedPoint: &fp,
+					Mode:       whiteboard.BindOrbit,
+				}
+			} else {
+				var fp [2]float32
+				if el.Elbowed {
+					fp = whiteboard.ComputeElbowFixedPoint(target, sx, sy, false)
+				} else {
+					fp = whiteboard.ComputeOrbitFixedPoint(b.Scene, el, target, true, sx, sy)
+				}
+				el.StartBinding = &whiteboard.Binding{
+					ElementID:  target.ID,
+					Gap:        gap,
+					FixedPoint: &fp,
+					Mode:       whiteboard.BindOrbit,
+				}
+			}
 		}
 	}
 	b.Scene.Elements = append(b.Scene.Elements, el)
@@ -1170,7 +1325,7 @@ func (b *Board) handlePointerDown(ev ui.InputEvent, rect ui.Rect, o BoardOptions
 	}
 
 	tol := 6 / max(0.25, b.Zoom)
-	if ev.Mods&ui.Cmd != 0 {
+	if ev.Mods&ui.Cmd != 0 && (b.Tool == ToolSelect || b.ReadOnly) {
 		if hit := whiteboard.HitTest(b.Scene, sx, sy, tol); hit != nil {
 			if target, _, ok := hit.LinkTarget(); ok && o.OpenWiki != nil {
 				o.OpenWiki(target, ev.Mods&ui.Alt != 0)
@@ -1244,7 +1399,7 @@ func (b *Board) handlePointerDown(ev ui.InputEvent, rect ui.Rect, o BoardOptions
 		if b.editingGroupID != "" {
 			el.GroupIDs = whiteboard.GroupChainFor(b.Scene, b.editingGroupID)
 		}
-		b.startBoundArrowCreate(el, sx, sy, sx, sy, "")
+		b.startBoundArrowCreate(el, sx, sy, sx, sy, "", -1, ev.Mods)
 		return true
 	}
 
@@ -1297,14 +1452,14 @@ func (b *Board) handlePointerDown(ev ui.InputEvent, rect ui.Rect, o BoardOptions
 			b.dragMoved = false
 			return true
 		}
-		if portPt, ok := whiteboard.HitConnectPort(sel[0], sx, sy, b.Zoom); ok {
+		if portPt, portIdx, ok := whiteboard.HitConnectPortIndex(sel[0], sx, sy, b.Zoom); ok {
 			b.userViewport = true
 			b.History.Begin(b.Scene)
 			el := b.newElementFromDefaults(whiteboard.KindArrow, portPt[0], portPt[1])
 			if b.editingGroupID != "" && whiteboard.ElementInGroup(sel[0], b.editingGroupID) {
 				el.GroupIDs = whiteboard.GroupChainFor(b.Scene, b.editingGroupID)
 			}
-			b.startBoundArrowCreate(el, sx, sy, portPt[0], portPt[1], sel[0].ID)
+			b.startBoundArrowCreate(el, sx, sy, portPt[0], portPt[1], sel[0].ID, portIdx, ev.Mods)
 			return true
 		}
 	} else if len(sel) >= 2 && hasUnlockedElements(sel) {
@@ -1470,6 +1625,12 @@ func (b *Board) handlePointerMove(ev ui.InputEvent, o BoardOptions) bool {
 		b.Selected = whiteboard.ExpandGroupSelectionWithin(b.Scene, b.Selected, b.editingGroupID)
 		return true
 	case dragMove:
+		selNow := b.selectedList()
+		singleBoundArrow := len(selNow) == 1 && (selNow[0].Kind == whiteboard.KindArrow || selNow[0].Kind == whiteboard.KindLine) &&
+			(selNow[0].StartBinding != nil || selNow[0].EndBinding != nil)
+		if singleBoundArrow && !b.dragMoved && absf(sx-b.dragStartScene[0]) <= 4 && absf(sy-b.dragStartScene[1]) <= 4 {
+			return true
+		}
 		dx := sx - b.dragLastScene[0]
 		dy := sy - b.dragLastScene[1]
 		if !b.dragMoved && (absf(sx-b.dragStartScene[0]) > 2 || absf(sy-b.dragStartScene[1]) > 2) {
@@ -1504,27 +1665,37 @@ func (b *Board) handlePointerMove(ev ui.InputEvent, o BoardOptions) bool {
 			return true
 		}
 		whiteboard.ResizeElement(el, b.resizeOrig, b.dragHandle, dx, dy, ev.Mods&ui.Shift != 0)
-		b.bindPreviewID = ""
+		b.clearBindPreview()
 		if (el.Kind == whiteboard.KindArrow || el.Kind == whiteboard.KindLine) && (b.dragHandle == whiteboard.HandleStart || b.dragHandle == whiteboard.HandleEnd) {
-			var otherID string
-			if b.dragHandle == whiteboard.HandleStart && el.EndBinding != nil {
-				otherID = el.EndBinding.ElementID
-			} else if b.dragHandle == whiteboard.HandleEnd && el.StartBinding != nil {
-				otherID = el.StartBinding.ElementID
+			isStart := b.dragHandle == whiteboard.HandleStart
+			if el.Elbowed && len(el.Points) >= 2 {
+				last := el.Points[len(el.Points)-1]
+				el.Points = [][2]float32{{0, 0}, last}
+				el.W, el.H = last[0], last[1]
 			}
-			target := whiteboard.FindBindTargetExcluding(b.Scene, sx, sy, 20/max(0.25, b.Zoom), el.ID, otherID)
-			var bind *whiteboard.Binding
-			if target != nil {
-				b.bindPreviewID = target.ID
-				bind = &whiteboard.Binding{ElementID: target.ID, Gap: 6}
-			}
-			if b.dragHandle == whiteboard.HandleStart {
-				el.StartBinding = bind
+			var hx, hy float32
+			if isStart {
+				hx, hy = el.X+el.Points[0][0], el.Y+el.Points[0][1]
 			} else {
-				el.EndBinding = bind
+				last := el.Points[len(el.Points)-1]
+				hx, hy = el.X+last[0], el.Y+last[1]
 			}
+			if el.Kind == whiteboard.KindArrow {
+				b.resolveArrowEndBinding(el, isStart, hx, hy, sx, sy, ev.Mods)
+			} else {
+				if isStart {
+					el.StartBinding = nil
+				} else {
+					el.EndBinding = nil
+				}
+			}
+			whiteboard.UpdateElementBinding(b.Scene, el)
+			if el.Elbowed && el.StartBinding == nil && el.EndBinding == nil {
+				whiteboard.RouteElbowArrow(b.Scene, el)
+			}
+		} else {
+			whiteboard.UpdateBindings(b.Scene)
 		}
-		whiteboard.UpdateBindings(b.Scene)
 		b.bump(false)
 		return true
 	case dragCreate:
@@ -1544,21 +1715,68 @@ func (b *Board) handlePointerMove(ev ui.InputEvent, o BoardOptions) bool {
 				el.Version++
 			}
 		case whiteboard.KindArrow, whiteboard.KindLine:
-			dx, dy := sx-el.X, sy-el.Y
-			el.Points = [][2]float32{{0, 0}, {dx, dy}}
-			el.W, el.H = dx, dy
-			b.bindPreviewID = ""
-			var startID string
-			if el.StartBinding != nil {
-				startID = el.StartBinding.ElementID
+			endX, endY := sx, sy
+			angleLocked := ev.Mods&ui.Shift != 0
+			if angleLocked {
+				endX, endY = whiteboard.SnapAngle15(b.dragStartScene[0], b.dragStartScene[1], sx, sy)
 			}
-			if target := whiteboard.FindBindTargetExcluding(b.Scene, sx, sy, 20/max(0.25, b.Zoom), el.ID, startID); target != nil {
-				b.bindPreviewID = target.ID
-				el.EndBinding = &whiteboard.Binding{ElementID: target.ID, Gap: 6}
-			} else {
-				el.EndBinding = nil
+			// Always rebuild from the original press origin so UpdateElementBinding
+			// never accumulates drift or flips the arrow backwards while dragging.
+			el.X, el.Y = b.dragStartScene[0], b.dragStartScene[1]
+			el.Points = [][2]float32{{0, 0}, {endX - el.X, endY - el.Y}}
+			el.W, el.H = el.Points[1][0], el.Points[1][1]
+			b.clearBindPreview()
+
+			if el.Kind == whiteboard.KindArrow {
+				// Transition a new arrow that started inside a shape from inside-mode
+				// to orbit-mode once the pointer leaves that shape (unless Alt was held).
+				if b.arrowStartInitialID != "" && b.arrowStartPort < 0 && el.StartBinding != nil && el.StartBinding.ElementID == b.arrowStartInitialID {
+					if startTarget := b.Scene.ElementByID(b.arrowStartInitialID); startTarget != nil && b.arrowStartWasInside && !b.arrowStartAltInside {
+						if whiteboard.IsPointInsideElement(startTarget, endX, endY) {
+							fp := whiteboard.NormalizeFixedPoint(startTarget, b.dragStartScene[0], b.dragStartScene[1])
+							el.StartBinding.Mode = whiteboard.BindInside
+							el.StartBinding.FixedPoint = &fp
+						} else if el.Elbowed {
+							sb := whiteboard.ElementBounds(startTarget)
+							scx, scy := sb.Center()
+							nx := (endX - scx) / max(1, sb.W/2)
+							ny := (endY - scy) / max(1, sb.H/2)
+							var exX, exY float32
+							if absf(nx) >= absf(ny) {
+								exY = b.dragStartScene[1]
+								if nx >= 0 {
+									exX = sb.X + sb.W + 10
+								} else {
+									exX = sb.X - 10
+								}
+							} else {
+								exX = b.dragStartScene[0]
+								if ny >= 0 {
+									exY = sb.Y + sb.H + 10
+								} else {
+									exY = sb.Y - 10
+								}
+							}
+							snapped := false
+							if mp, _, ok := whiteboard.SnapToMidpoint(startTarget, exX, exY, b.Zoom, true); ok {
+								exX, exY, snapped = mp[0], mp[1], true
+							}
+							fp := whiteboard.ComputeElbowFixedPoint(startTarget, exX, exY, snapped)
+							el.StartBinding.Mode = whiteboard.BindOrbit
+							el.StartBinding.FixedPoint = &fp
+						} else {
+							fp := whiteboard.NormalizeFixedPoint(startTarget, b.dragStartScene[0], b.dragStartScene[1])
+							if angleLocked {
+								fp = [2]float32{0.5, 0.5}
+							}
+							el.StartBinding.Mode = whiteboard.BindOrbit
+							el.StartBinding.FixedPoint = &fp
+						}
+					}
+				}
+				b.resolveArrowEndBinding(el, false, endX, endY, sx, sy, ev.Mods)
+				whiteboard.UpdateElementBinding(b.Scene, el)
 			}
-			whiteboard.UpdateBindings(b.Scene)
 			if el.Elbowed && el.StartBinding == nil && el.EndBinding == nil {
 				whiteboard.RouteElbowArrow(b.Scene, el)
 			}
@@ -1599,7 +1817,11 @@ func (b *Board) handlePointerUp(ev ui.InputEvent, o BoardOptions) bool {
 	b.dragMode = dragNone
 	b.panning = false
 	b.guides = nil
-	b.bindPreviewID = ""
+	b.clearBindPreview()
+	b.arrowStartPort = -1
+	b.arrowStartInitialID = ""
+	b.arrowStartWasInside = false
+	b.arrowStartAltInside = false
 	b.marquee = nil
 
 	switch mode {
@@ -1614,6 +1836,11 @@ func (b *Board) handlePointerUp(ev ui.InputEvent, o BoardOptions) bool {
 				dx, dy := float32(120), float32(0)
 				if el.StartBinding != nil {
 					if target := b.Scene.ElementByID(el.StartBinding.ElementID); target != nil {
+						if el.StartBinding.Mode == whiteboard.BindInside {
+							el.StartBinding.Mode = whiteboard.BindOrbit
+							fp := [2]float32{0.5, 0.5}
+							el.StartBinding.FixedPoint = &fp
+						}
 						cx, cy := whiteboard.ElementBounds(target).Center()
 						vx, vy := b.dragStartScene[0]-cx, b.dragStartScene[1]-cy
 						if absf(vx) >= absf(vy) {
@@ -1633,9 +1860,10 @@ func (b *Board) handlePointerUp(ev ui.InputEvent, o BoardOptions) bool {
 						}
 					}
 				}
+				el.X, el.Y = b.dragStartScene[0], b.dragStartScene[1]
 				el.W, el.H = dx, dy
 				el.Points = [][2]float32{{0, 0}, {dx, dy}}
-				whiteboard.UpdateBindings(b.Scene)
+				whiteboard.UpdateElementBinding(b.Scene, el)
 				if el.Elbowed && el.StartBinding == nil && el.EndBinding == nil {
 					whiteboard.RouteElbowArrow(b.Scene, el)
 				}

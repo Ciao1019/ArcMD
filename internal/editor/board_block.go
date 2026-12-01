@@ -599,13 +599,15 @@ func (e *Editor) whiteboardControl(d decoration, x, y float32) bool {
 }
 
 // boardControls renders interactive inline BoardView overlays and rest-mode hit
-// boxes, context menus, and hover action pills for visible whiteboards.
-func (e *Editor) boardControls(c *ui.Context, o Options) {
+// boxes, context menus, and hover action pills for visible whiteboards,
+// returning the block ID rendered inline in this build pass (if any).
+func (e *Editor) boardControls(c *ui.Context, o Options) string {
 	if e.printing {
-		return
+		return ""
 	}
 	t := o.Theme
 	services := c.Services()
+	var inlineID string
 
 	for i := range e.visibleRows(1) {
 		r := *e.indexedRow(i)
@@ -626,6 +628,7 @@ func (e *Editor) boardControls(c *ui.Context, o Options) {
 			if board == nil {
 				continue
 			}
+			inlineID = id
 			if e.boardFocusPending {
 				board.RequestFocus = true
 				e.boardFocusPending = false
@@ -1022,6 +1025,7 @@ func (e *Editor) boardControls(c *ui.Context, o Options) {
 			e.hoverID = r.leaf.Owner
 		}
 	}
+	return inlineID
 }
 
 // boardModalView opens a full-window Excalidraw modal over the document.

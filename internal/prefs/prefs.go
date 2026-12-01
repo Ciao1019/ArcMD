@@ -26,6 +26,13 @@ const (
 	PageZoomStep    float32 = 0.10
 )
 
+// Outline panel width bounds and default in DIPs; 0 in prefs.json means DefaultOutlineWidth.
+const (
+	MinOutlineWidth     float32 = 160
+	MaxOutlineWidth     float32 = 400
+	DefaultOutlineWidth float32 = 248
+)
+
 // Prefs are the preferences.
 type Prefs struct {
 	Version    int     `json:"version"`
@@ -67,10 +74,13 @@ type Prefs struct {
 	// Page the text column's width, one of Pages ("" the standard 820);
 	// SidebarDensity the sidebar file tree row density, one of SidebarDensities
 	// ("" the standard 32 DIP row height).
-	Font           string `json:"font,omitempty"`
-	Page           string `json:"page,omitempty"`
-	PaperPreset    string `json:"paperPreset,omitempty"`
-	SidebarDensity string `json:"sidebarDensity,omitempty"`
+	Font            string  `json:"font,omitempty"`
+	Page            string  `json:"page,omitempty"`
+	PaperPreset     string  `json:"paperPreset,omitempty"`
+	SidebarDensity  string  `json:"sidebarDensity,omitempty"`
+	OutlineDensity  string  `json:"outlineDensity,omitempty"`
+	OutlinePosition string  `json:"outlinePosition,omitempty"`
+	OutlineWidth    float32 `json:"outlineWidth,omitempty"`
 	// Typewriter keeps the line being written in the middle of the page.
 	Typewriter bool `json:"typewriter,omitempty"`
 	// DrawAnnotations lets the hand-drawn marks in view draw themselves,
@@ -231,6 +241,8 @@ var (
 	Fonts            = []string{"", "serif", "kai", "mono"}
 	Pages            = []string{"narrow", "", "wide", "full"}
 	SidebarDensities = []string{"compact", "", "comfortable"}
+	OutlineDensities = []string{"compact", "", "comfortable"}
+	OutlinePositions = []string{"", "right"}
 )
 
 // ValidToolbarItems are the quick-action IDs supported in the customizable
@@ -298,6 +310,35 @@ func (p *Prefs) SidebarRowHeight() float32 {
 	}
 }
 
+// NormalizeOutlineWidth clamps width to [MinOutlineWidth, MaxOutlineWidth]
+// rounded to whole DIPs, returning DefaultOutlineWidth for invalid or non-positive values.
+func NormalizeOutlineWidth(w float32) float32 {
+	if math.IsNaN(float64(w)) || math.IsInf(float64(w), 0) || w <= 0 {
+		return DefaultOutlineWidth
+	}
+	d := float32(math.Round(float64(w)))
+	if d < MinOutlineWidth {
+		return MinOutlineWidth
+	}
+	if d > MaxOutlineWidth {
+		return MaxOutlineWidth
+	}
+	return d
+}
+
+// EffectiveOutlineWidth returns the outline panel width in DIPs (248 when unset).
+func (p *Prefs) EffectiveOutlineWidth() float32 {
+	if p == nil {
+		return DefaultOutlineWidth
+	}
+	return NormalizeOutlineWidth(p.OutlineWidth)
+}
+
+// OutlineOnRight reports whether the outline panel sits on the right side of the page.
+func (p *Prefs) OutlineOnRight() bool {
+	return p != nil && p.OutlinePosition == "right"
+}
+
 func (p *Prefs) normalize() {
 	if p.AI.Protocol != "responses" && p.AI.Protocol != "chat-completions" {
 		p.AI.Protocol = ""
@@ -316,6 +357,20 @@ func (p *Prefs) normalize() {
 	}
 	if p.SidebarDensity != "compact" && p.SidebarDensity != "comfortable" {
 		p.SidebarDensity = ""
+	}
+	if p.OutlineDensity != "compact" && p.OutlineDensity != "comfortable" {
+		p.OutlineDensity = ""
+	}
+	if p.OutlinePosition != "right" {
+		p.OutlinePosition = ""
+	}
+	if p.OutlineWidth != 0 {
+		w := NormalizeOutlineWidth(p.OutlineWidth)
+		if w == DefaultOutlineWidth {
+			p.OutlineWidth = 0
+		} else {
+			p.OutlineWidth = w
+		}
 	}
 	if !(p.FontSize >= 12 && p.FontSize <= 28) {
 		p.FontSize = 0

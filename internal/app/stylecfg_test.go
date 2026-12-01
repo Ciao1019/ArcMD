@@ -516,6 +516,28 @@ func TestPaperPresetsSettingsPaletteDarkOverrideAndReset(t *testing.T) {
 	}
 }
 
+func TestStyleConfigCachesThemeAndPage(t *testing.T) {
+	a, _ := newTestApp(t)
+	light1 := a.documentTheme(false)
+	light2 := a.documentTheme(false)
+	if light1 != light2 {
+		t.Fatal("expected repeated documentTheme(false) to reuse cached *ui.Theme")
+	}
+	pg1 := a.pageStyle(false)
+	if !a.styleCfg.pageValid[0] {
+		t.Fatal("expected pageStyle(false) to populate style cache")
+	}
+	a.setPaperPreset("sepia")
+	light3 := a.documentTheme(false)
+	if light3 == light1 || light3.Background == light1.Background {
+		t.Fatal("expected setPaperPreset to invalidate cached documentTheme")
+	}
+	pg2 := a.pageStyle(false)
+	if pg2.Popover == pg1.Popover {
+		t.Fatal("expected setPaperPreset to invalidate cached pageStyle")
+	}
+}
+
 func TestPaperPresetSnapshot(t *testing.T) {
 	out := os.Getenv("ARCMD_PAPER_PRESETS_PNG")
 	if out == "" {

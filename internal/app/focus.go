@@ -10,6 +10,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo/ui"
 )
@@ -92,10 +93,22 @@ func (a *App) toggleTypewriter() {
 	a.savePrefs()
 }
 
-// setOutline opens or collapses the outline left of the page, in every
+// setOutline opens or collapses the outline beside the page, in every
 // document.
 func (a *App) setOutline(open bool) {
 	a.prefs.OutlineClosed = !open
+	a.savePrefs()
+}
+
+func (a *App) setOutlineWidth(width float32) {
+	w := prefs.NormalizeOutlineWidth(width)
+	if w == prefs.DefaultOutlineWidth {
+		w = 0
+	}
+	if a.prefs.OutlineWidth == w {
+		return
+	}
+	a.prefs.OutlineWidth = w
 	a.savePrefs()
 }
 
@@ -317,6 +330,10 @@ func (a *App) editorOptionsFor(c *ui.Context, width float32, focus bool, d *docu
 		Bindings:              a.editorBindings(),
 		Outline:               !a.prefs.OutlineClosed,
 		SetOutline:            a.setOutline,
+		OutlineWidth:          a.prefs.EffectiveOutlineWidth(),
+		SetOutlineWidth:       a.setOutlineWidth,
+		OutlineDensity:        a.prefs.OutlineDensity,
+		OutlineRight:          a.prefs.OutlineOnRight(),
 		Bookmarks:             a.marksOf(d),
 		LoadWhiteboard:        func(url string) (*whiteboard.Scene, uint64, error) { return a.loadWhiteboardFor(d, url) },
 		CreateWhiteboard:      func(scene *whiteboard.Scene) (string, error) { return a.createWhiteboardAssetFor(d, scene) },

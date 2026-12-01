@@ -1044,6 +1044,10 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 	settingsDivider(c, pal)
 	choice("sidebar-density", i18n.T("侧边栏行高"), prefs.SidebarDensities, []string{i18n.T("紧凑"), i18n.T("标准"), i18n.T("舒适")}, &a.prefs.SidebarDensity, nil)
 	settingsDivider(c, pal)
+	choice("outline-density", i18n.T("目录行高"), prefs.OutlineDensities, []string{i18n.T("紧凑"), i18n.T("标准"), i18n.T("舒适")}, &a.prefs.OutlineDensity, nil)
+	settingsDivider(c, pal)
+	choice("outline-position", i18n.T("目录位置"), prefs.OutlinePositions, []string{i18n.T("左侧"), i18n.T("右侧")}, &a.prefs.OutlinePosition, nil)
+	settingsDivider(c, pal)
 
 	for idx, item := range []struct {
 		key   string
@@ -1136,6 +1140,7 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 	ui.Row(c).Padding(14, 0, 2, 0).AlignItems(ui.Center).Children(func() {
 		if settingsBtn(c, pal, "appearance-reset", i18n.T("恢复默认外观"), sbtnSecondary, false).Clicked() {
 			a.prefs.FontSize, a.prefs.LineHeight, a.prefs.Font, a.prefs.Page, a.prefs.SidebarDensity, a.prefs.PaperPreset = 0, 0, "", "", "", ""
+			a.prefs.OutlineDensity, a.prefs.OutlinePosition, a.prefs.OutlineWidth = "", "", 0
 			a.styleCfg.mergedValid = false
 			a.pageWidthBeforeFull = ""
 			a.savePrefs()

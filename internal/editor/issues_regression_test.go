@@ -2,6 +2,7 @@ package editor
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -542,6 +543,211 @@ func TestIssue17ListIndentationAndSingleBackspaceTab(t *testing.T) {
 		tt.Frame()
 		if e.Text() != "" || e.Len() != 0 {
 			t.Fatalf("single Backspace did not delete tab: text=%q len=%d", e.Text(), e.Len())
+		}
+	})
+}
+
+func TestIssue121CalloutWithNestedBlocksAndLayoutGuards(t *testing.T) {
+	t.Run("callout-with-markdown-table-and-html-table", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			md        string
+			wantKinds []string
+		}{
+			{
+				name:      "direct-pipe-table-after-marker",
+				md:        "> [!NOTE]\n> | A | B |\n> | --- | --- |\n> | 1 | 2 |\n",
+				wantKinds: []string{"table"},
+			},
+			{
+				name:      "prose-then-pipe-table",
+				md:        "> [!TIP]\n> 说明文字\n>\n> | 参数 | 默认值 |\n> | --- | --- |\n> | timeout | 30s |\n",
+				wantKinds: []string{"callout", "table"},
+			},
+			{
+				name:      "callout-with-html-table",
+				md:        "> [!WARNING]\n> <table><tr><th>Col</th></tr><tr><td>Val</td></tr></table>\n",
+				wantKinds: []string{"table"},
+			},
+			{
+				name: "callout-with-list-code-image-and-table",
+				md: "> [!IMPORTANT]\n" +
+					"> 概要\n" +
+					">\n" +
+					"> 2. 第二步\n" +
+					"> 3. 第三步\n" +
+					">\n" +
+					"> ```go\n" +
+					"> fmt.Println(\"ok\")\n" +
+					"> ```\n" +
+					">\n" +
+					"> ![图|200](a.png)\n" +
+					">\n" +
+					"> | K | V |\n" +
+					"> | --- | --- |\n" +
+					"> | x | y |\n",
+				wantKinds: []string{"callout", "numbered", "numbered", "code", "image", "table"},
+			},
+			{
+				name:      "callout-with-background-paragraph",
+				md:        "> [!NOTE]\n> <p data-bg=\"yellow\">高亮段落</p>\n",
+				wantKinds: []string{"callout"},
+			},
+			{
+				name:      "callout-comment-before-table",
+				md:        "> [!NOTE]<!-- keep -->\n> | A | B |\n> | --- | --- |\n> | 1 | 2 |\n",
+				wantKinds: []string{"callout", "table"},
+			},
+			{
+				name:      "quoted-code-starting-with-alert-marker",
+				md:        "> ```\n> [!NOTE]\n> literal\n> ```\n",
+				wantKinds: []string{"code"},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				doc := ImportMarkdown(tc.md)
+				if err := doc.Validate(); err != nil {
+					t.Fatalf("ImportMarkdown produced invalid document: %v", err)
+				}
+				var gotKinds []string
+				for _, b := range doc.Blocks {
+					gotKinds = append(gotKinds, b.Kind)
+				}
+				if !slices.Equal(gotKinds, tc.wantKinds) {
+					t.Fatalf("kinds = %v, want %v", gotKinds, tc.wantKinds)
+				}
+				e, tt := newTester(tc.md)
+				tt.Frame()
+				if len(e.rows) == 0 {
+					t.Fatalf("expected non-empty laid out rows for %s", tc.name)
+				}
+				for i, r := range e.rows {
+					if r.leaf.Block == nil {
+						t.Fatalf("row %d has nil leaf.Block", i)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("large-virtualized-doc-with-many-tables-and-callout-table", func(t *testing.T) {
+		var sb strings.Builder
+		sb.WriteString("# 大文档压测\n\n")
+		sb.WriteString("> [!NOTE]\n> | 字段 | 说明 |\n> | --- | --- |\n> | id | 主键 |\n\n")
+		for i := range 80 {
+			sb.WriteString("## 表格节\n\n")
+			sb.WriteString("| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n\n")
+			if i%3 == 0 {
+				sb.WriteString("```go\nvar x = 1\n```\n\n")
+			}
+		}
+		e, tt := newTester(sb.String())
+		if !e.shouldVirtualize() {
+			t.Fatalf("expected large test document to activate virtualization (leaves=%d)", e.Engine.LeafCount())
+		}
+		tt.Frame()
+		if len(e.rows) == 0 {
+			t.Fatal("expected rows after layout")
+		}
+	})
+
+	t.Run("defensive-layout-survives-malformed-blocks", func(t *testing.T) {
+		doc := document.New()
+		corruptCallout := document.Table(2, 2)
+		corruptCallout.Kind = "callout"
+		emptyTable := &document.Block{ID: document.NewID(), Kind: "table"}
+		doc.Blocks = []*document.Block{
+			document.NewBlock("paragraph", "before"),
+			corruptCallout,
+			emptyTable,
+			document.NewBlock("paragraph", "after"),
+		}
+		e := FromOwnedDocument(doc)
+		tt := ui.NewTester(func(c *ui.Context) {
+			w, _ := c.Size()
+			View(c, e, Options{Theme: c.Theme(), Width: w})
+		}, 900, 600)
+		tt.Frame()
+		for i, r := range e.rows {
+			if r.leaf.Block == nil {
+				t.Fatalf("row %d has nil leaf.Block", i)
+			}
+		}
+	})
+
+	t.Run("virtualized-table-inside-columns-and-scroll-materialization", func(t *testing.T) {
+		var sb strings.Builder
+		sb.WriteString("# 分栏与大表格虚拟化\n\n")
+		for range 110 {
+			sb.WriteString("| C1 | C2 | C3 |\n| --- | --- | --- |\n| a | b | c |\n| d | e | f |\n\n")
+		}
+		sb.WriteString("<div class=\"arcmd-columns\" style=\"display:flex;gap:24px\">\n\n")
+		sb.WriteString("<div class=\"arcmd-column\" style=\"flex:1;min-width:0\">\n\n")
+		sb.WriteString("| ColK | ColV |\n| --- | --- |\n| k1 | v1 |\n\n")
+		sb.WriteString("</div>\n\n<div class=\"arcmd-column\" style=\"flex:1;min-width:0\">\n\n")
+		sb.WriteString("右侧说明\n\n")
+		sb.WriteString("</div>\n\n</div>\n")
+
+		e, tt := newTester(sb.String())
+		if !e.shouldVirtualize() {
+			t.Fatalf("expected virtualization active, leaves=%d", e.Engine.LeafCount())
+		}
+		// Scroll through the document down to the trailing columns+table block,
+		// triggering both table deferral materialization and shape cache eviction.
+		for y := float32(0); y <= e.height; y += 600 {
+			e.Scroll.Y = y
+			tt.Frame()
+		}
+		// Find the table cell inside columns ("k1") and confirm its layout is intact and clickable.
+		foundColCell := false
+		for i := range e.rows {
+			r := e.indexedRow(i)
+			if r.leaf.Block == nil {
+				t.Fatalf("row %d has nil leaf.Block", i)
+			}
+			if r.leaf.Block.Text() == "k1" {
+				foundColCell = true
+				if r.layout == nil {
+					t.Fatal("table cell inside columns lost its TextLayout under virtualization")
+				}
+				if _, ok := e.IndexForPoint(ui.Point{X: r.x + 2, Y: r.y + 2}); !ok {
+					t.Fatal("IndexForPoint failed on table cell inside columns")
+				}
+				if _, _, ok := e.BoundsForRange(ui.TextInputRange{Start: r.leaf.Start, End: r.leaf.Start}); !ok {
+					t.Fatal("BoundsForRange failed on table cell inside columns")
+				}
+			}
+		}
+		if !foundColCell {
+			t.Fatal("did not find cell k1 inside columns")
+		}
+	})
+
+	t.Run("layout-self-heals-stale-leaf-index-on-deferred-table", func(t *testing.T) {
+		var sb strings.Builder
+		for range 110 {
+			sb.WriteString("| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n\n")
+		}
+		e := New(sb.String())
+		width := float32(900)
+		tt := ui.NewTester(func(c *ui.Context) {
+			View(c, e, Options{Theme: c.Theme(), Width: width})
+		}, 900, 650)
+		tt.Frame()
+		if !e.shouldVirtualize() {
+			t.Fatalf("expected virtualization active, leaves=%d", e.Engine.LeafCount())
+		}
+		// Append a new offscreen table directly to Doc without bumping Engine
+		// revision so Engine's cached leafIDs is stale while e.ready is true.
+		e.Doc.Blocks = append(e.Doc.Blocks, document.Table(2, 3))
+		width = 960
+		tt.Frame()
+		for i, r := range e.rows {
+			if r.leaf.Block == nil {
+				t.Fatalf("row %d has nil leaf.Block after stale index relayout", i)
+			}
 		}
 	})
 }

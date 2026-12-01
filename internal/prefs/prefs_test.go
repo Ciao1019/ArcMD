@@ -3,6 +3,7 @@ package prefs
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -227,6 +228,60 @@ func TestSidebarDensityRoundTrip(t *testing.T) {
 	got, err := s.Load()
 	if err != nil || got.SidebarDensity != "" || got.SidebarRowHeight() != 32 {
 		t.Fatalf("invalid density did not fall back: %+v err=%v", got, err)
+	}
+}
+
+func TestOutlinePrefsRoundTrip(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	p, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.EffectiveOutlineWidth() != DefaultOutlineWidth || p.OutlineDensity != "" || p.OutlineOnRight() {
+		t.Fatalf("unexpected defaults: %+v width=%v right=%v", p, p.EffectiveOutlineWidth(), p.OutlineOnRight())
+	}
+
+	p.OutlineDensity = "compact"
+	p.OutlinePosition = "right"
+	p.OutlineWidth = 196.4
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Load()
+	if err != nil || got.OutlineDensity != "compact" || !got.OutlineOnRight() || got.OutlineWidth != 196 || got.EffectiveOutlineWidth() != 196 {
+		t.Fatalf("round-trip mismatch: %+v err=%v", got, err)
+	}
+
+	// Default width omits outlineWidth on save; out-of-range values clamp or fall back.
+	got.OutlineWidth = DefaultOutlineWidth
+	got.OutlineDensity = "huge"
+	got.OutlinePosition = "top"
+	if err := s.Save(got); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "outlineWidth") || strings.Contains(string(data), "outlineDensity") || strings.Contains(string(data), "outlinePosition") {
+		t.Fatalf("expected default outline prefs omitted from json, got:\n%s", data)
+	}
+
+	got.OutlineWidth = 80
+	if err := s.Save(got); err != nil {
+		t.Fatal(err)
+	}
+	clamped, err := s.Load()
+	if err != nil || clamped.EffectiveOutlineWidth() != MinOutlineWidth {
+		t.Fatalf("min clamp failed: %+v err=%v", clamped, err)
+	}
+	clamped.OutlineWidth = 900
+	if err := s.Save(clamped); err != nil {
+		t.Fatal(err)
+	}
+	clamped, err = s.Load()
+	if err != nil || clamped.EffectiveOutlineWidth() != MaxOutlineWidth {
+		t.Fatalf("max clamp failed: %+v err=%v", clamped, err)
 	}
 }
 

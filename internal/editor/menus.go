@@ -1,8 +1,9 @@
 package editor
 
 // The slash menu, the block menu and the bar over a selection: a 248 wide
-// Liquid Glass popover with an icon grid of the basic blocks and tinted rows
-// below, 32 tall rows, and a 40 tall bar of 24 buttons.
+// Liquid Glass popover matching bodyContextMenu (a single-row quick-insert
+// strip, 30 tall rows, cascading side submenus and a sliding highlight pill),
+// a block handle menu, and a 40 tall selection bar of 24 buttons.
 
 import (
 	"fmt"
@@ -15,15 +16,24 @@ import (
 )
 
 const (
-	menuWidth = 248
-	slashMaxH = 351
-	gridCols  = 6
+	menuWidth         = 248
+	slashSubMenuWidth = 196
+	slashMaxH         = 351
+	gridCols          = 6
 )
 
-// Slash menu groups.
-var slashGroups = []struct{ title, search string }{
-	{"基础", "基础 basic jichu jc"},
-	{"常用", "常用 common changyong cy"},
+type slashCategorySpec struct {
+	id     string
+	title  string
+	search string
+	icon   *ui.SVG
+}
+
+// Slash menu submenu categories shown in the default "/" state.
+var slashCategories = []slashCategorySpec{
+	{id: "media", title: "媒体与文档", search: "媒体 文件 文档 嵌入 media file document embed meiti wenjian wendang qianru", icon: iconImage},
+	{id: "diagrams", title: "图表与白板", search: "图表 图形 白板 画布 diagram chart whiteboard canvas tubiao baiban huabu", icon: iconShapes},
+	{id: "database", title: "数据库", search: "数据库 多维表格 database table shujuku sjk", icon: iconDatabase},
 }
 
 // insertion is an item of the slash menu and the block type menus.
@@ -31,86 +41,224 @@ type insertion struct {
 	name, kind, search string
 	level              int
 	icon               *ui.SVG
-	// group is the slash menu group; grid items of the basic group show as
-	// icons while nothing is typed after "/".
-	group int
-	grid  bool
 	// tint names the icon's color in the slash menu's rows.
 	tint string
 	// md is the Markdown shortcut, shown in tooltips.
 	md string
+	// hint is the short right-aligned Markdown symbol shown in slash rows.
+	hint string
+	// category names the default slash menu submenu ("blocks", "media",
+	// "diagrams", "database"), "" for top-level or search-only items.
+	category string
 }
 
 var insertions = []insertion{
 	{name: "正文", kind: "paragraph", search: "text paragraph zhengwen zw wenben", icon: iconParagraph, tint: "blue"},
-	{name: "一级标题", kind: "heading", level: 1, search: "h1 heading title yijibiaoti yjbt", icon: iconHeading1, grid: true, tint: "blue", md: "# 空格"},
-	{name: "二级标题", kind: "heading", level: 2, search: "h2 heading erjibiaoti ejbt", icon: iconHeading2, grid: true, tint: "blue", md: "## 空格"},
-	{name: "三级标题", kind: "heading", level: 3, search: "h3 heading sanjibiaoti sjbt", icon: iconHeading3, grid: true, tint: "blue", md: "### 空格"},
-	{name: "四级标题", kind: "heading", level: 4, search: "h4 heading sijibiaoti sjbt", icon: iconHeading4, grid: true, tint: "blue", md: "#### 空格"},
-	{name: "五级标题", kind: "heading", level: 5, search: "h5 heading wujibiaoti wjbt", icon: iconHeading5, grid: true, tint: "blue", md: "##### 空格"},
-	{name: "有序列表", kind: "numbered", search: "ordered numbered list youxuliebiao yxlb", icon: iconOrdered, grid: true, tint: "indigo", md: "1. 空格"},
-	{name: "无序列表", kind: "bullet", search: "bullet unordered list wuxuliebiao wxlb", icon: iconList, grid: true, tint: "indigo", md: "- 空格"},
-	{name: "任务", kind: "task", search: "todo task renwu rw", icon: iconTodo, group: 1, grid: true, tint: "indigo", md: "[] 空格"},
-	{name: "代码块", kind: "code", search: "code daimakuai dmk", icon: iconCodeBlock, grid: true, tint: "green", md: "``` 空格"},
-	{name: "引用", kind: "quote", search: "quote yinyong yy cite", icon: iconQuote, grid: true, tint: "blue", md: "> 空格"},
-	{name: "高亮块", kind: "callout", search: "callout gaoliangkuai glk highlight", icon: iconBulb, group: 1, grid: true, tint: "orange"},
-	{name: "分隔线", kind: "rule", search: "divider rule fengexian fgx line", icon: iconRule, grid: true, tint: "orange", md: "---"},
-	{name: "图片", kind: "image", search: "image picture tupian tp", icon: iconImage, group: 1, tint: "yellow"},
-	{name: "PDF 文档", kind: "pdf", search: "pdf document paper slide wendang wd", icon: iconFileDoc, group: 1, tint: "orange"},
-	{name: "EPUB 电子书", kind: "epub", search: "epub book ebook dianzishu dzs yuedu", icon: iconBookOpen, group: 1, tint: "teal"},
-	{name: "HTML 文档", kind: "html", search: "html htm web page wangye wy", icon: iconFileCode, group: 1, tint: "blue"},
-	{name: "表格", kind: "table", search: "table biaoge bg", icon: iconTable, group: 1, tint: "teal"},
-	{name: "折叠块", kind: "toggle", search: "toggle details fold collapse zhediekuai zdk zhedie", icon: iconToggle, group: 1, tint: "indigo"},
-	{name: "分栏", kind: "columns", search: "columns grid fenlan fl shuanglan", icon: iconColumns, group: 1, tint: "indigo"},
-	{name: "公式", kind: "math", search: "math formula equation latex tex gongshi gs", icon: iconSigma, group: 1, tint: "teal"},
-	{name: "流程图", kind: "mermaid-flow", search: "mermaid flowchart graph diagram liuchengtu lct", icon: iconWorkflow, group: 1, tint: "teal", md: "```mermaid"},
-	{name: "时序图", kind: "mermaid-seq", search: "mermaid sequence diagram shixutu sxt", icon: iconSequence, group: 1, tint: "teal"},
-	{name: "状态图", kind: "mermaid-state", search: "mermaid state statediagram diagram zhuangtaitu ztt", icon: iconState, group: 1, tint: "teal"},
-	{name: "手绘白板", kind: "whiteboard", search: "whiteboard excalidraw sketch canvas draw baiban bb shouhui sh", icon: iconWhiteboard, group: 1, tint: "indigo", md: "```excalidraw"},
-	{name: "关联数据库视图", kind: "db-link", search: "database linked view db guanlianshitu glst shujuku sjk", icon: iconDatabase, group: 1, tint: "blue", md: "<!-- arcmd-db:view -->"},
-	{name: "内嵌数据库", kind: "db-new", search: "database embed inline db neiqianshujuku nqsjk", icon: iconDatabase, group: 1, tint: "teal"},
-	{name: "链接到文档", kind: "wiki", search: "wiki link backlink shuanglian sl lianjie wendang", icon: iconLink, group: 1, tint: "blue", md: "[["},
+	{name: "一级标题", kind: "heading", level: 1, search: "h1 heading title yijibiaoti yjbt", icon: iconHeading1, tint: "blue", md: "# 空格", hint: "#"},
+	{name: "二级标题", kind: "heading", level: 2, search: "h2 heading erjibiaoti ejbt", icon: iconHeading2, tint: "blue", md: "## 空格", hint: "##"},
+	{name: "三级标题", kind: "heading", level: 3, search: "h3 heading sanjibiaoti sjbt", icon: iconHeading3, tint: "blue", md: "### 空格", hint: "###"},
+	{name: "四级标题", kind: "heading", level: 4, search: "h4 heading sijibiaoti sjbt", icon: iconHeading4, tint: "blue", md: "#### 空格", hint: "####"},
+	{name: "五级标题", kind: "heading", level: 5, search: "h5 heading wujibiaoti wjbt", icon: iconHeading5, tint: "blue", md: "##### 空格", hint: "#####"},
+	{name: "有序列表", kind: "numbered", search: "ordered numbered list youxuliebiao yxlb", icon: iconOrdered, tint: "indigo", md: "1. 空格", hint: "1."},
+	{name: "无序列表", kind: "bullet", search: "bullet unordered list wuxuliebiao wxlb", icon: iconList, tint: "indigo", md: "- 空格", hint: "-"},
+	{name: "任务", kind: "task", search: "todo task renwu rw", icon: iconTodo, tint: "indigo", md: "[] 空格", hint: "[]"},
+	{name: "代码块", kind: "code", search: "code daimakuai dmk", icon: iconCodeBlock, tint: "green", md: "``` 空格", hint: "```"},
+	{name: "引用", kind: "quote", search: "quote yinyong yy cite", icon: iconQuote, tint: "blue", md: "> 空格", hint: ">"},
+	{name: "高亮块", kind: "callout", search: "callout gaoliangkuai glk highlight", icon: iconBulb, tint: "orange"},
+	{name: "分隔线", kind: "rule", search: "divider rule fengexian fgx line", icon: iconRule, tint: "orange", md: "---", hint: "---"},
+	{name: "图片", kind: "image", search: "image picture tupian tp", icon: iconImage, tint: "yellow", category: "media"},
+	{name: "PDF 文档", kind: "pdf", search: "pdf document paper slide wendang wd", icon: iconFileDoc, tint: "orange", category: "media"},
+	{name: "EPUB 电子书", kind: "epub", search: "epub book ebook dianzishu dzs yuedu", icon: iconBookOpen, tint: "teal", category: "media"},
+	{name: "HTML 文档", kind: "html", search: "html htm web page wangye wy", icon: iconFileCode, tint: "blue", category: "media"},
+	{name: "表格", kind: "table", search: "table biaoge bg", icon: iconTable, tint: "teal"},
+	{name: "折叠块", kind: "toggle", search: "toggle details fold collapse zhediekuai zdk zhedie", icon: iconToggle, tint: "indigo"},
+	{name: "分栏", kind: "columns", search: "columns grid fenlan fl shuanglan", icon: iconColumns, tint: "indigo"},
+	{name: "公式", kind: "math", search: "math formula equation latex tex gongshi gs", icon: iconSigma, tint: "teal", md: "$$", hint: "$$"},
+	{name: "流程图", kind: "mermaid-flow", search: "mermaid flowchart graph diagram liuchengtu lct", icon: iconWorkflow, tint: "teal", md: "```mermaid", category: "diagrams"},
+	{name: "时序图", kind: "mermaid-seq", search: "mermaid sequence diagram shixutu sxt", icon: iconSequence, tint: "teal", category: "diagrams"},
+	{name: "状态图", kind: "mermaid-state", search: "mermaid state statediagram diagram zhuangtaitu ztt", icon: iconState, tint: "teal", category: "diagrams"},
+	{name: "手绘白板", kind: "whiteboard", search: "whiteboard excalidraw sketch canvas draw baiban bb shouhui sh", icon: iconWhiteboard, tint: "indigo", md: "```excalidraw", category: "diagrams"},
+	{name: "关联数据库视图", kind: "db-link", search: "database linked view db guanlianshitu glst shujuku sjk", icon: iconDatabase, tint: "blue", md: "<!-- arcmd-db:view -->", category: "database"},
+	{name: "内嵌数据库", kind: "db-new", search: "database embed inline db neiqianshujuku nqsjk", icon: iconDatabase, tint: "teal", category: "database"},
+	{name: "链接到文档", kind: "wiki", search: "wiki link backlink shuanglian sl lianjie wendang", icon: iconLink, tint: "blue", md: "[[", hint: "[["},
+}
+
+type insertionRef struct {
+	kind  string
+	level int
+}
+
+var (
+	slashQuickRefs = []insertionRef{
+		{kind: "heading", level: 1},
+		{kind: "heading", level: 2},
+		{kind: "heading", level: 3},
+		{kind: "heading", level: 4},
+		{kind: "heading", level: 5},
+		{kind: "numbered"},
+		{kind: "bullet"},
+		{kind: "task"},
+		{kind: "code"},
+		{kind: "quote"},
+		{kind: "callout"},
+		{kind: "rule"},
+	}
+	slashDirectRefs = []insertionRef{
+		{kind: "table"},
+		{kind: "toggle"},
+		{kind: "columns"},
+		{kind: "math"},
+		{kind: "wiki"},
+	}
+	slashSubmenuRefs = map[string][]insertionRef{
+		"media": {
+			{kind: "image"},
+			{kind: "pdf"},
+			{kind: "epub"},
+			{kind: "html"},
+		},
+		"diagrams": {
+			{kind: "mermaid-flow"},
+			{kind: "mermaid-seq"},
+			{kind: "mermaid-state"},
+			{kind: "whiteboard"},
+		},
+		"database": {
+			{kind: "db-link"},
+			{kind: "db-new"},
+		},
+	}
+)
+
+func insertionByRef(ref insertionRef) (insertion, bool) {
+	for _, it := range insertions {
+		if it.kind == ref.kind && (ref.kind != "heading" || it.level == ref.level) {
+			return it, true
+		}
+	}
+	return insertion{}, false
 }
 
 // label is the item's name in the language shown.
 func (it insertion) label() string { return i18n.T(it.name) }
 
-// slashEntry is a row or grid cell of the slash menu.
+// tooltip returns the hover tooltip for icon-only buttons, appending the
+// Markdown shortcut when any.
+func (it insertion) tooltip() string {
+	if it.md == "" {
+		return it.label()
+	}
+	return it.label() + "\n" + i18n.T("Markdown：") + i18n.T(it.md)
+}
+
+// rowTooltip returns a tooltip for text menu rows only when there is a
+// Markdown shortcut to reveal, matching bodyContextMenu's Insert submenu.
+func (it insertion) rowTooltip() string {
+	if it.md == "" {
+		return ""
+	}
+	return it.tooltip()
+}
+
+// slashSubmenu holds a cascading category in the default "/" menu.
+type slashSubmenu struct {
+	id    string
+	title string
+	icon  *ui.SVG
+	items []insertion
+}
+
+func (s *slashSubmenu) label() string { return i18n.T(s.title) }
+
+// slashEntry is a quick-strip icon, direct row, submenu trigger, or filtered
+// result row of the slash menu.
 type slashEntry struct {
-	item insertion
-	grid bool
+	item    insertion
+	grid    bool
+	submenu *slashSubmenu
+}
+
+func (e *Editor) slashItemAvailable(it insertion) bool {
+	switch it.kind {
+	case "image":
+		return e.attach != nil
+	case "pdf":
+		return e.attachPDF != nil
+	case "epub":
+		return e.attachEPUB != nil
+	case "html":
+		return e.attachHTML != nil
+	case "db-link":
+		return e.listDatabases != nil
+	case "db-new":
+		return e.createDatabase != nil
+	default:
+		return true
+	}
+}
+
+func slashCategorySearch(it insertion) string {
+	if it.category != "" {
+		for _, cat := range slashCategories {
+			if cat.id == it.category {
+				return i18n.T(cat.title) + " " + cat.search + " 常用 common changyong cy"
+			}
+		}
+	}
+	switch it.kind {
+	case "table", "toggle", "columns", "math", "wiki":
+		return "常用 布局 common layout changyong cy buju"
+	default:
+		return "基础 basic jichu jc"
+	}
 }
 
 // slashEntries are the slash menu's items in order: with nothing typed,
-// the basic grid then the common rows; else the matches, best first —
-// name before group, prefix before substring.
+// the single-row quick strip, direct high-frequency rows, and categorized
+// submenus; else flattened matches across all items, best first —
+// name before category, prefix before substring.
 func (e *Editor) slashEntries() []slashEntry {
 	var out []slashEntry
 	q := strings.ToLower(strings.TrimSpace(e.slashQuery))
 	if q == "" {
-		for _, it := range insertions {
-			if it.grid {
-				out = append(out, slashEntry{it, true})
+		for _, ref := range slashQuickRefs {
+			if it, ok := insertionByRef(ref); ok && e.slashItemAvailable(it) {
+				out = append(out, slashEntry{item: it, grid: true})
 			}
 		}
-		for _, it := range insertions {
-			if it.group == 1 && (e.attach != nil || it.kind != "image") && (e.attachPDF != nil || it.kind != "pdf") &&
-				(e.attachEPUB != nil || it.kind != "epub") && (e.attachHTML != nil || it.kind != "html") &&
-				(e.listDatabases != nil || it.kind != "db-link") && (e.createDatabase != nil || it.kind != "db-new") {
-				out = append(out, slashEntry{it, false})
+		for _, ref := range slashDirectRefs {
+			if it, ok := insertionByRef(ref); ok && e.slashItemAvailable(it) {
+				out = append(out, slashEntry{item: it})
 			}
+		}
+		for _, cat := range slashCategories {
+			var items []insertion
+			for _, ref := range slashSubmenuRefs[cat.id] {
+				if it, ok := insertionByRef(ref); ok && e.slashItemAvailable(it) {
+					items = append(items, it)
+				}
+			}
+			if len(items) == 0 {
+				continue
+			}
+			out = append(out, slashEntry{
+				submenu: &slashSubmenu{
+					id:    cat.id,
+					title: cat.title,
+					icon:  cat.icon,
+					items: items,
+				},
+			})
 		}
 		return out
 	}
 	ranked := [4][]slashEntry{}
 	for _, it := range insertions {
-		if (e.attach == nil && it.kind == "image") || (e.attachPDF == nil && it.kind == "pdf") ||
-			(e.attachEPUB == nil && it.kind == "epub") || (e.attachHTML == nil && it.kind == "html") ||
-			(e.listDatabases == nil && it.kind == "db-link") || (e.createDatabase == nil && it.kind == "db-new") {
+		if !e.slashItemAvailable(it) {
 			continue
 		}
 		words := strings.Fields(strings.ToLower(it.label() + " " + it.search))
-		group := strings.Fields(strings.ToLower(slashGroups[it.group].search))
+		group := strings.Fields(strings.ToLower(slashCategorySearch(it)))
 		prefix := func(ws []string) bool {
 			for _, w := range ws {
 				if strings.HasPrefix(w, q) {
@@ -122,13 +270,13 @@ func (e *Editor) slashEntries() []slashEntry {
 		contains := func(ws []string) bool { return strings.Contains(strings.Join(ws, " "), q) }
 		switch {
 		case prefix(words):
-			ranked[0] = append(ranked[0], slashEntry{it, false})
+			ranked[0] = append(ranked[0], slashEntry{item: it})
 		case prefix(group):
-			ranked[1] = append(ranked[1], slashEntry{it, false})
+			ranked[1] = append(ranked[1], slashEntry{item: it})
 		case contains(words):
-			ranked[2] = append(ranked[2], slashEntry{it, false})
+			ranked[2] = append(ranked[2], slashEntry{item: it})
 		case contains(group):
-			ranked[3] = append(ranked[3], slashEntry{it, false})
+			ranked[3] = append(ranked[3], slashEntry{item: it})
 		}
 	}
 	for _, r := range ranked {
@@ -242,21 +390,10 @@ func (e *Editor) glassMenuRow(c *ui.Context, key string, icon *ui.SVG, iconTint 
 	return row
 }
 
-// groupTitle names a group of the slash menu.
-func (e *Editor) groupTitle(c *ui.Context, title string, pal glassMenuPalette) {
-	ui.Row(c).Height(24).Padding(0, 10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(pal.muted).SingleLine()
-	})
-}
-
-// gridCell is a 30×28 icon button of the slash and block menus' grids,
+// gridCell is a 30×28 icon button of the block menus' grids,
 // matching bodyContextMenu's quick-format strip geometry and capsule states.
 func (e *Editor) gridCell(c *ui.Context, key string, it insertion, selected, active, pointerAccent bool, pal glassMenuPalette) ui.Element {
-	tip := it.label()
-	if it.md != "" {
-		tip += "\nMarkdown：" + it.md
-	}
-	cell := ui.ButtonBase(c.Key(key)).Size(30, 28).Radius(contextRowRadius).Center().Label(it.label()).Tooltip(tip).KeepFocus().Cursor(ui.CursorPointer)
+	cell := ui.ButtonBase(c.Key(key)).Size(30, 28).Radius(contextRowRadius).Center().Label(it.label()).Tooltip(it.tooltip()).KeepFocus().Cursor(ui.CursorPointer)
 	color := pal.icon
 	switch {
 	case selected:
@@ -337,25 +474,174 @@ func placeMenu(anchor ui.Rect, w, h, gap, windowW, windowH float32) (x, y, maxH 
 	return x, y, maxH
 }
 
-// slashMenu is the "/" menu at the caret.
+type slashMenuLocalKey struct{}
+
+type slashMenuLocal struct {
+	initialized bool
+	lastWinPtr  ui.Point
+	hoveredMain int
+	hoveredSub  int
+}
+
+func slashDefaultMenuHeight(entries []slashEntry) float32 {
+	// Outer border (2) + inner vertical padding (12).
+	h := float32(14)
+	gridCount, directCount, subCount := 0, 0, 0
+	for _, en := range entries {
+		switch {
+		case en.grid:
+			gridCount++
+		case en.submenu != nil:
+			subCount++
+		default:
+			directCount++
+		}
+	}
+	sections := 0
+	if gridCount > 0 {
+		rows := (gridCount + gridCols - 1) / gridCols
+		h += float32(rows)*28 + float32(rows-1)*2 + 2 // 28 icon cell + 2 row gap + 2 vertical strip padding
+		sections++
+	}
+	if directCount > 0 {
+		h += float32(directCount)*contextRowHeight + float32(directCount-1)*2
+		sections++
+	}
+	if subCount > 0 {
+		h += float32(subCount)*contextRowHeight + float32(subCount-1)*2
+		sections++
+	}
+	if sections > 1 {
+		// Gap(2) + glassMenuSeparator(1+3+3=7) + Gap(2) per section break.
+		h += float32(sections-1) * 11
+	}
+	return h
+}
+
+func slashSubmenuHeight(sub *slashSubmenu) float32 {
+	if sub == nil || len(sub.items) == 0 {
+		return 44
+	}
+	n := len(sub.items)
+	return float32(14) + float32(n)*contextRowHeight + float32(n-1)*2
+}
+
+func findSlashSubmenu(entries []slashEntry, id string) (*slashSubmenu, int) {
+	if id == "" {
+		return nil, -1
+	}
+	for i, en := range entries {
+		if en.submenu != nil && en.submenu.id == id {
+			return en.submenu, i
+		}
+	}
+	return nil, -1
+}
+
+// slashQuickButton is a 34×28 quick-insert icon button in the slash menu's top
+// 2×6 quick strip. The highlight pill is painted behind the strip by
+// paintGlassMenuPill.
+func (e *Editor) slashQuickButton(c *ui.Context, key string, it insertion, selected bool, pal glassMenuPalette) ui.Element {
+	btn := ui.ButtonBase(c.Key(key)).Size(34, 28).Radius(contextRowRadius).Center().
+		Label(it.label()).Tooltip(it.tooltip()).KeepFocus().Cursor(ui.CursorPointer)
+	ic := pal.icon
+	if selected {
+		ic = pal.onAccent
+	}
+	btn.Children(func() {
+		ui.Icon(c, it.icon).FontSize(16).TextColor(ic)
+	})
+	return btn
+}
+
+// slashMenuRow is a 30 tall Liquid Glass row matching bodyContextMenu: 15px
+// Lucide icon, 13px label, optional muted shortcut hint or submenu chevron.
+// Highlight fills are painted behind the row by paintGlassMenuPill.
+func (e *Editor) slashMenuRow(c *ui.Context, key string, icon *ui.SVG, iconTint ui.Color, label, hint, tip string, selected, dimmed, submenu bool, pal glassMenuPalette) ui.Element {
+	row := ui.ButtonBase(c.Key(key)).Height(contextRowHeight).Padding(0, 10).Radius(contextRowRadius).
+		KeepFocus().Label(label).Cursor(ui.CursorPointer)
+	if tip != "" {
+		row.Tooltip(tip)
+	}
+	fg, ic, mut := pal.text, iconTint, pal.muted
+	if ic.A == 0 {
+		ic = pal.icon
+	}
+	if selected && !dimmed {
+		fg, ic, mut = pal.onAccent, pal.onAccent, pal.onAccentMuted
+	}
+	row.Children(func() {
+		ui.Row(c).Grow(1).Gap(10).AlignItems(ui.Center).MinWidth(0).Children(func() {
+			ui.Icon(c, icon).FontSize(15).TextColor(ic).Shrink(0)
+			ui.Text(c, label).FontSize(13).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
+			if hint != "" {
+				ui.Text(c, hint).FontSize(11.5).TextColor(mut).NoWrap().Shrink(0).MarginStart(12)
+			}
+			if submenu {
+				ui.Icon(c, iconChevronRight).FontSize(13).TextColor(mut).Shrink(0)
+			}
+		})
+	})
+	return row
+}
+
+// slashMenu is the "/" menu at the caret: a compact Liquid Glass panel matching
+// bodyContextMenu with a single-row quick-insert strip, direct frequent items,
+// cascading side submenus, a sliding highlight pill, and flattened live search.
 func (e *Editor) slashMenu(c *ui.Context, surface ui.Element) {
 	if !e.slashOpen || !e.focused {
 		return
 	}
+	t := c.Theme()
 	bounds := e.surfaceBounds(surface)
 	caret, _, _ := e.BoundsForRange(e.Selection().Range)
 	entries := e.slashEntries()
-	e.slashIndex = max(0, min(e.slashIndex, len(entries)-1))
+	filtered := strings.TrimSpace(e.slashQuery) != ""
+	if len(entries) == 0 {
+		e.slashIndex = 0
+		e.resetSlashSub()
+	} else {
+		e.slashIndex = max(0, min(e.slashIndex, len(entries)-1))
+	}
+
+	activeSub, _ := findSlashSubmenu(entries, e.slashSub)
+	if filtered || activeSub == nil {
+		e.resetSlashSub()
+		activeSub = nil
+	} else if e.slashSubIndex >= len(activeSub.items) {
+		e.slashSubIndex = len(activeSub.items) - 1
+	}
+
 	windowW, windowH := c.Size()
-	naturalH := float32(slashMaxH)
-	if strings.TrimSpace(e.slashQuery) != "" {
-		naturalH = min(float32(slashMaxH), float32(max(1, len(entries)))*34+14)
+	var naturalH float32
+	if filtered {
+		naturalH = min(float32(slashMaxH), float32(max(1, len(entries)))*(contextRowHeight+2)+12)
+	} else {
+		naturalH = slashDefaultMenuHeight(entries)
 	}
 	anchor := ui.Rect{X: bounds.X + caret.X, Y: bounds.Y + caret.Y, W: caret.W, H: caret.H}
 	x, y, maxH := placeMenu(anchor, menuWidth, naturalH, 4, windowW, windowH)
+
 	ui.Overlay(c, func() {
 		menu := ui.Column(c.Key("slash-menu")).Absolute().Left(x).Top(y).Width(menuWidth)
-		panel, pal := e.glassPopover(c, menu)
+		mainFrame := &glassMenuPanelFrame{level: 0}
+		mainPill := ui.Local(menu, glassMenuPillKey{}, func() glassMenuPillState { return glassMenuPillState{} })
+		ptr := ui.Local(menu, slashMenuLocalKey{}, func() slashMenuLocal {
+			return slashMenuLocal{hoveredMain: -1, hoveredSub: -1}
+		})
+		subHasHi := activeSub != nil && e.slashSubIndex >= 0
+
+		var pal glassMenuPalette
+		panel, pal := e.glassPopover(c, menu, func(pt *ui.Painter, r ui.Rect) {
+			tgt := mainFrame.resolveTarget(r, subHasHi, pal.accent, pal.dangerFill, t.SurfaceHover)
+			paintGlassMenuPill(pt, r, contextMenuRadius, mainPill, tgt)
+		})
+
+		curHoverMain := -1
+		curHoverSub := -1
+		var subTriggerEl ui.Element
+		var subTriggerOffset float32
+
 		panel.Children(func() {
 			ui.Scroll(c.Key("slash-scroll")).MaxHeight(min(float32(slashMaxH), maxH) - 2).TrackScroll(&e.slashScroll).Children(func() {
 				topAnchor := ui.Box(c.Key("slash-top")).Height(0)
@@ -363,7 +649,7 @@ func (e *Editor) slashMenu(c *ui.Context, surface ui.Element) {
 				var hasSelected bool
 				ui.Column(c).Padding(6).Gap(2).Children(func() {
 					if len(entries) == 0 {
-						ui.Row(c).Height(32).Padding(0, 10).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).Height(contextRowHeight).Padding(0, 10).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, i18n.T("未能找到相关结果")).FontSize(13).TextColor(pal.muted)
 						})
 						return
@@ -375,62 +661,95 @@ func (e *Editor) slashMenu(c *ui.Context, surface ui.Element) {
 							grid = append(grid, i)
 						}
 					}
+					yOff := float32(7) // 1px border + 6px top padding
 					if len(grid) > 0 {
-						e.groupTitle(c, i18n.T(slashGroups[0].title), pal)
-						iconGrid(c, grid, func(_ int, i int) {
-							it := entries[i].item
-							cell := e.gridCell(c, "slash:"+it.label(), it, i == e.slashIndex, false, false, pal)
-							if i == e.slashIndex {
-								selectedEl, hasSelected = cell, true
-							}
-							if cell.Clicked() {
-								run(it)
+						rows := (len(grid) + gridCols - 1) / gridCols
+						ui.Column(c.Key("slash-quick")).Gap(2).Padding(1, 2).Children(func() {
+							for start := 0; start < len(grid); start += gridCols {
+								ui.Row(c.Key(start)).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+									for _, i := range grid[start:min(start+gridCols, len(grid))] {
+										it := entries[i].item
+										selected := i == e.slashIndex
+										btn := e.slashQuickButton(c, "slash:"+it.label(), it, selected, pal)
+										if selected {
+											mainFrame.hasHi = true
+											mainFrame.hiItem = btn
+											mainFrame.hiRow = i
+											selectedEl, hasSelected = btn, true
+										}
+										if btn.Hovered() {
+											curHoverMain = i
+										}
+										if btn.Clicked() {
+											run(it)
+										}
+									}
+									for pad := len(grid); pad < start+gridCols; pad++ {
+										ui.Box(c.Key(pad)).Size(34, 28)
+									}
+								})
 							}
 						})
+						yOff += float32(rows)*28 + float32(rows-1)*2 + 2
 						if len(grid) < len(entries) {
 							glassMenuSeparator(c, pal)
+							yOff += 11
 						}
 					}
-					group := -1
+
+					prevSub := false
+					seenDirect := false
 					for i, en := range entries {
 						if en.grid {
 							continue
 						}
-						if en.item.group != group && e.slashQuery == "" {
-							group = en.item.group
-							e.groupTitle(c, i18n.T(slashGroups[group].title), pal)
+						if en.submenu != nil && !prevSub && seenDirect {
+							glassMenuSeparator(c, pal)
+							yOff += 11
 						}
-						it := en.item
 						selected := i == e.slashIndex
-						row := ui.ButtonBase(c.Key("slash-row:"+it.label())).Height(32).Padding(0, 10).Radius(contextRowRadius).KeepFocus().Label(it.label()).Cursor(ui.CursorPointer)
-						fg, ic := pal.text, e.tint(it.tint)
-						if selected {
-							row.Background(pal.accent)
-							fg, ic = pal.onAccent, pal.onAccent
-						} else if row.Hovered() {
-							row.Background(pal.hoverBg)
+						var row ui.Element
+						if en.submenu != nil {
+							prevSub = true
+							sub := en.submenu
+							dimmed := selected && subHasHi && activeSub != nil && sub.id == activeSub.id
+							row = e.slashMenuRow(c, "slash-sub:"+sub.id, sub.icon, ui.Color{}, sub.label(), "", "", selected, dimmed, true, pal)
+							if activeSub != nil && sub.id == activeSub.id {
+								subTriggerEl = row
+								subTriggerOffset = yOff
+							}
+							if row.Clicked() {
+								e.slashIndex = i
+								e.slashSub = sub.id
+								e.slashSubIndex = 0
+								e.slashSubKey = true
+								c.AnimationFrame()
+							}
+						} else {
+							seenDirect = true
+							it := en.item
+							row = e.slashMenuRow(c, "slash-row:"+it.label(), it.icon, e.tint(it.tint), it.label(), it.hint, it.rowTooltip(), selected, false, false, pal)
+							if row.Clicked() {
+								run(it)
+							}
 						}
-						row.Children(func() {
-							ui.Row(c).Grow(1).Gap(10).AlignItems(ui.Center).MinWidth(0).Children(func() {
-								ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
-									ui.Icon(c, it.icon).FontSize(15.5).TextColor(ic)
-								})
-								ui.Text(c, it.label()).FontSize(13).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
-							})
-						})
 						if selected {
+							mainFrame.hasHi = true
+							mainFrame.hiItem = row
+							mainFrame.hiRow = i
 							selectedEl, hasSelected = row, true
 						}
-						if row.Clicked() {
-							run(it)
+						if row.Hovered() {
+							curHoverMain = i
 						}
+						yOff += contextRowHeight + 2
 					}
 				})
 				bottomAnchor := ui.Box(c.Key("slash-bottom")).Height(0)
 				if e.slashReveal {
 					e.slashReveal = false
 					if len(entries) > 0 {
-						if e.slashIndex == 0 || (entries[e.slashIndex].grid && e.slashIndex < gridCols) {
+						if e.slashIndex == 0 || entries[e.slashIndex].grid {
 							topAnchor.ScrollIntoView()
 						} else if e.slashIndex == len(entries)-1 {
 							bottomAnchor.ScrollIntoView()
@@ -442,37 +761,244 @@ func (e *Editor) slashMenu(c *ui.Context, surface ui.Element) {
 				}
 			})
 		})
+
+		var subMenu ui.Element
+		if activeSub != nil {
+			triggerY := y + subTriggerOffset - e.slashScroll.Y
+			if b := subTriggerEl.LayoutBounds(); b.H > 0 {
+				triggerY = b.Y
+			}
+			sideX := x + menuWidth + 4
+			if sideX+slashSubMenuWidth > windowW-8 {
+				if x-slashSubMenuWidth-4 >= 8 {
+					sideX = x - slashSubMenuWidth - 4
+				} else {
+					sideX = max(8, windowW-slashSubMenuWidth-8)
+				}
+			}
+			sideMaxH := max(48, windowH-16)
+			sideH := min(slashSubmenuHeight(activeSub), sideMaxH)
+			alignedY := triggerY - 7
+			sideY := max(8, min(alignedY, windowH-8-sideH))
+
+			subMenu = ui.Column(c.Key("slash-submenu-" + activeSub.id)).Absolute().Left(sideX).Top(sideY).Width(slashSubMenuWidth)
+			subFrame := &glassMenuPanelFrame{level: 1}
+			subPill := ui.Local(subMenu, glassMenuPillKey{}, func() glassMenuPillState { return glassMenuPillState{} })
+			subPanel, _ := e.glassPopover(c, subMenu, func(pt *ui.Painter, r ui.Rect) {
+				tgt := subFrame.resolveTarget(r, false, pal.accent, pal.dangerFill, t.SurfaceHover)
+				paintGlassMenuPill(pt, r, contextMenuRadius, subPill, tgt)
+			})
+			subPanel.Children(func() {
+				ui.Scroll(c.Key("slash-sub-scroll")).MaxHeight(sideMaxH - 2).Children(func() {
+					ui.Column(c).Padding(6).Gap(2).Children(func() {
+						for si, it := range activeSub.items {
+							selected := si == e.slashSubIndex
+							row := e.slashMenuRow(c, "slash-sub-row:"+it.label(), it.icon, e.tint(it.tint), it.label(), it.hint, it.rowTooltip(), selected, false, false, pal)
+							if selected {
+								subFrame.hasHi = true
+								subFrame.hiItem = row
+								subFrame.hiRow = si
+							}
+							if row.Hovered() {
+								curHoverSub = si
+							}
+							if row.Clicked() {
+								e.insertItem(it)
+							}
+						}
+					})
+				})
+			})
+		}
+
+		// Sync pointer hover only when the pointer actually moves, so a
+		// stationary cursor parked under a freshly opened menu or submenu
+		// never hijacks keyboard selection.
+		sb := surface.LayoutBounds()
+		sx, sy, _ := surface.PointerPosition()
+		ptrWin := ui.Point{X: sb.X + sx, Y: sb.Y + sy}
+		needRedraw := false
+		if !ptr.initialized {
+			ptr.initialized = true
+			ptr.lastWinPtr = ptrWin
+			ptr.hoveredMain = curHoverMain
+			ptr.hoveredSub = curHoverSub
+		} else {
+			ptrMoved := ptrWin != ptr.lastWinPtr
+			ptr.lastWinPtr = ptrWin
+			if ptrMoved {
+				if curHoverMain >= 0 && curHoverMain < len(entries) {
+					en := entries[curHoverMain]
+					if e.slashIndex != curHoverMain {
+						e.slashIndex = curHoverMain
+						needRedraw = true
+					}
+					if en.submenu != nil {
+						if e.slashSub != en.submenu.id || e.slashSubIndex != -1 || e.slashSubKey {
+							e.slashSub = en.submenu.id
+							e.slashSubIndex = -1
+							e.slashSubKey = false
+							needRedraw = true
+						}
+					} else if e.slashSub != "" || e.slashSubIndex != -1 || e.slashSubKey {
+						e.resetSlashSub()
+						needRedraw = true
+					}
+				}
+				if activeSub != nil {
+					if curHoverSub >= 0 && curHoverSub < len(activeSub.items) {
+						if e.slashSubIndex != curHoverSub || e.slashSubKey {
+							e.slashSubIndex = curHoverSub
+							e.slashSubKey = false
+							needRedraw = true
+						}
+					} else if ptr.hoveredSub >= 0 && !e.slashSubKey && e.slashSubIndex != -1 {
+						e.slashSubIndex = -1
+						needRedraw = true
+					}
+				}
+			}
+			ptr.hoveredMain = curHoverMain
+			if activeSub != nil {
+				ptr.hoveredSub = curHoverSub
+			} else {
+				ptr.hoveredSub = -1
+			}
+		}
+
+		if activeSub != nil && menu.PressedOutside() && subMenu.PressedOutside() {
+			e.resetSlashSub()
+			needRedraw = true
+		}
+		if needRedraw {
+			c.AnimationFrame()
+		}
 	})
 }
 
-// slashKeys moves through the slash menu: the arrows step through the
-// grid and the rows in order (or let the caret move horizontally when
-// filtered to a single column), Enter runs, Escape closes.
+// slashKeys moves through the slash menu: Left/Right step across the top quick
+// strip or open/close cascading submenus (while letting the caret move inside
+// a filtered query), Up/Down step across rows, Enter runs or opens, Escape
+// closes the active submenu first and then dismisses the menu.
 func (e *Editor) slashKeys(ev ui.InputEvent) bool {
 	if !e.slashOpen || e.mark != nil || ev.Mods != 0 {
 		return false
 	}
 	entries := e.slashEntries()
+	filtered := strings.TrimSpace(e.slashQuery) != ""
+	activeSub, _ := findSlashSubmenu(entries, e.slashSub)
+	if filtered || activeSub == nil {
+		activeSub = nil
+	}
+
+	// Keyboard navigation inside an active submenu.
+	if activeSub != nil && e.slashSubIndex >= 0 {
+		switch ev.Key {
+		case ui.KeyEscape, ui.KeyLeft:
+			e.resetSlashSub()
+		case ui.KeyDown:
+			e.slashSubIndex = min(len(activeSub.items)-1, e.slashSubIndex+1)
+			e.slashSubKey = true
+		case ui.KeyUp:
+			e.slashSubIndex = max(0, e.slashSubIndex-1)
+			e.slashSubKey = true
+		case ui.KeyRight:
+			return true
+		case ui.KeyEnter:
+			idx := max(0, min(e.slashSubIndex, len(activeSub.items)-1))
+			e.insertItem(activeSub.items[idx])
+		default:
+			return false
+		}
+		return true
+	}
+
+	gridCount := 0
+	for _, en := range entries {
+		if !en.grid {
+			break
+		}
+		gridCount++
+	}
+
 	switch ev.Key {
 	case ui.KeyEscape:
 		e.dismissSlash(e.Engine.LeafAt(e.Caret).Block.ID)
-	case ui.KeyDown, ui.KeyRight:
-		if len(entries) == 0 || (ev.Key == ui.KeyRight && !entries[0].grid) {
+	case ui.KeyDown:
+		if len(entries) == 0 {
 			return false
 		}
-		e.slashIndex = min(len(entries)-1, e.slashIndex+1)
+		e.resetSlashSub()
+		if entries[e.slashIndex].grid {
+			if e.slashIndex+gridCols < gridCount {
+				e.slashIndex += gridCols
+			} else if gridCount < len(entries) {
+				e.slashIndex = gridCount
+			}
+		} else {
+			e.slashIndex = min(len(entries)-1, e.slashIndex+1)
+		}
 		e.slashReveal = true
-	case ui.KeyUp, ui.KeyLeft:
-		if len(entries) == 0 || (ev.Key == ui.KeyLeft && !entries[0].grid) {
+	case ui.KeyUp:
+		if len(entries) == 0 {
 			return false
 		}
-		e.slashIndex = max(0, e.slashIndex-1)
+		e.resetSlashSub()
+		if entries[e.slashIndex].grid {
+			if e.slashIndex >= gridCols {
+				e.slashIndex -= gridCols
+			} else {
+				e.slashIndex = 0
+			}
+		} else if gridCount > 0 && e.slashIndex == gridCount {
+			lastRowStart := ((gridCount - 1) / gridCols) * gridCols
+			e.slashIndex = lastRowStart
+		} else {
+			e.slashIndex = max(0, e.slashIndex-1)
+		}
 		e.slashReveal = true
+	case ui.KeyRight:
+		if len(entries) == 0 {
+			return false
+		}
+		if entries[e.slashIndex].grid {
+			e.resetSlashSub()
+			if e.slashIndex+1 < gridCount {
+				e.slashIndex++
+			}
+			e.slashReveal = true
+		} else if entries[e.slashIndex].submenu != nil {
+			e.slashSub = entries[e.slashIndex].submenu.id
+			e.slashSubIndex = 0
+			e.slashSubKey = true
+		} else if filtered {
+			return false
+		}
+	case ui.KeyLeft:
+		if len(entries) == 0 {
+			return false
+		}
+		if entries[e.slashIndex].grid {
+			e.resetSlashSub()
+			e.slashIndex = max(0, e.slashIndex-1)
+			e.slashReveal = true
+		} else if filtered {
+			return false
+		} else if e.slashSub != "" {
+			e.resetSlashSub()
+		}
 	case ui.KeyEnter:
 		if len(entries) == 0 {
 			return false
 		}
-		e.insertItem(entries[max(0, min(e.slashIndex, len(entries)-1))].item)
+		idx := max(0, min(e.slashIndex, len(entries)-1))
+		if entries[idx].submenu != nil {
+			e.slashSub = entries[idx].submenu.id
+			e.slashSubIndex = 0
+			e.slashSubKey = true
+			return true
+		}
+		e.insertItem(entries[idx].item)
 	default:
 		return false
 	}

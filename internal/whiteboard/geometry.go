@@ -416,13 +416,16 @@ func HitHandle(el *Element, x, y, zoom float32) HandleKind {
 }
 
 // MoveElements translates the listed elements (and elements contained in any
-// moved Frame) by (dx, dy) and refreshes bound arrows.
+// moved Frame) by (dx, dy) and refreshes bound arrows. Explicitly moving a
+// bound arrow without its target shape unbinds that end (matching Excalidraw).
 func MoveElements(scene *Scene, ids []string, dx, dy float32) {
 	if scene == nil || len(ids) == 0 || (dx == 0 && dy == 0) {
 		return
 	}
+	explicit := make(map[string]bool, len(ids))
 	moving := make(map[string]bool, len(ids))
 	for _, id := range ids {
+		explicit[id] = true
 		moving[id] = true
 	}
 	// If a frame is moved, also move elements whose center sits inside it.
@@ -444,6 +447,22 @@ func MoveElements(scene *Scene, ids []string, dx, dy float32) {
 	for _, el := range scene.Elements {
 		if el == nil || !moving[el.ID] || el.Locked {
 			continue
+		}
+		if (el.Kind == KindArrow || el.Kind == KindLine) && (el.StartBinding != nil || el.EndBinding != nil) {
+			startDetached := el.StartBinding != nil && !moving[el.StartBinding.ElementID]
+			endDetached := el.EndBinding != nil && !moving[el.EndBinding.ElementID]
+			if explicit[el.ID] {
+				if startDetached {
+					el.StartBinding = nil
+				}
+				if endDetached {
+					el.EndBinding = nil
+				}
+			} else if startDetached || endDetached {
+				// Frame-captured arrow bridging inside and outside the frame:
+				// leave its coordinates for UpdateBindings so it stretches cleanly.
+				continue
+			}
 		}
 		el.X += dx
 		el.Y += dy
@@ -521,6 +540,19 @@ func computeResizedBox(orig Box, handle HandleKind, dx, dy float32, preserveAspe
 	return nx0, ny0, nw, nh, anchorRight, anchorBottom, x1, y1
 }
 
+// SnapAngle15 constrains (px, py) relative to (anchorX, anchorY) to the
+// nearest 15-degree increment, matching Excalidraw's Shift angle-lock behavior.
+func SnapAngle15(anchorX, anchorY, px, py float32) (float32, float32) {
+	dx, dy := float64(px-anchorX), float64(py-anchorY)
+	dist := math.Hypot(dx, dy)
+	if dist < 1e-3 {
+		return px, py
+	}
+	const step = math.Pi / 12 // 15 degrees
+	ang := math.Round(math.Atan2(dy, dx)/step) * step
+	return anchorX + float32(math.Cos(ang)*dist), anchorY + float32(math.Sin(ang)*dist)
+}
+
 // ResizeElement resizes el from handle given a scene-space delta relative to
 // the starting snapshot orig.
 func ResizeElement(el, orig *Element, handle HandleKind, dx, dy float32, preserveAspect bool) {
@@ -528,6 +560,11 @@ func ResizeElement(el, orig *Element, handle HandleKind, dx, dy float32, preserv
 		return
 	}
 	if handle == HandleStart && len(orig.Points) >= 2 {
+		if preserveAspect {
+			adjX, adjY := orig.X+orig.Points[1][0], orig.Y+orig.Points[1][1]
+			snappedX, snappedY := SnapAngle15(adjX, adjY, orig.X+dx, orig.Y+dy)
+			dx, dy = snappedX-orig.X, snappedY-orig.Y
+		}
 		el.X = orig.X + dx
 		el.Y = orig.Y + dy
 		el.Points = make([][2]float32, len(orig.Points))
@@ -535,10 +572,14 @@ func ResizeElement(el, orig *Element, handle HandleKind, dx, dy float32, preserv
 		for i := 1; i < len(orig.Points); i++ {
 			el.Points[i] = [2]float32{orig.Points[i][0] - dx, orig.Points[i][1] - dy}
 		}
+		last := el.Points[len(el.Points)-1]
+		el.W, el.H = last[0], last[1]
 		el.Version++
 		return
 	}
 	if handle == HandleMid && len(orig.Points) >= 2 && !orig.Elbowed {
+		el.X = orig.X
+		el.Y = orig.Y
 		el.Smooth = true
 		p0 := orig.Points[0]
 		pLast := orig.Points[len(orig.Points)-1]
@@ -553,13 +594,23 @@ func ResizeElement(el, orig *Element, handle HandleKind, dx, dy float32, preserv
 			{origMidX + dx, origMidY + dy},
 			pLast,
 		}
+		el.W = pLast[0]
+		el.H = pLast[1]
 		el.Version++
 		return
 	}
 	if handle == HandleEnd && len(orig.Points) >= 2 {
+		el.X = orig.X
+		el.Y = orig.Y
 		el.Points = make([][2]float32, len(orig.Points))
 		copy(el.Points, orig.Points)
 		last := len(el.Points) - 1
+		if preserveAspect {
+			adjX, adjY := orig.X+orig.Points[last-1][0], orig.Y+orig.Points[last-1][1]
+			snappedX, snappedY := SnapAngle15(adjX, adjY, orig.X+orig.Points[last][0]+dx, orig.Y+orig.Points[last][1]+dy)
+			dx = snappedX - (orig.X + orig.Points[last][0])
+			dy = snappedY - (orig.Y + orig.Points[last][1])
+		}
 		el.Points[last] = [2]float32{orig.Points[last][0] + dx, orig.Points[last][1] + dy}
 		el.W = el.Points[last][0]
 		el.H = el.Points[last][1]
@@ -659,19 +710,180 @@ func ResizeElements(scene *Scene, origBox Box, origElems map[string]*Element, ha
 	UpdateBindings(scene)
 }
 
-// FindBindTarget finds the closest bindable shape near scene point (x, y).
+// BaseBindingGap matches Excalidraw's BASE_BINDING_GAP (excluding target strokeWidth/2).
+const BaseBindingGap float32 = 5
+
+// DefaultBindingGap returns the perimeter gap for binding to target (5 + strokeWidth/2).
+func DefaultBindingGap(target *Element) float32 {
+	sw := float32(2)
+	if target != nil && target.StrokeWidth > 0 {
+		sw = target.StrokeWidth
+	}
+	return BaseBindingGap + sw*0.5
+}
+
+func bindingGap(b *Binding, target *Element) float32 {
+	if b != nil && b.Gap > 0 {
+		return b.Gap
+	}
+	return DefaultBindingGap(target)
+}
+
+// MaxBindingDistance matches Excalidraw's maxBindingDistance_simple:
+// 15 scene units at normal zoom, gently rising up to 30 when zoomed far out.
+func MaxBindingDistance(zoom float32) float32 {
+	const base = float32(15)
+	z := zoom
+	if z <= 0 || z >= 1 {
+		z = 1
+	}
+	return clamp32(base/(z*1.5), base, base*2)
+}
+
+// ShapeOutlinePolygon returns a world-space closed polygon approximating el's
+// visual boundary for hit-testing, intersection, and binding highlight overlays.
+func ShapeOutlinePolygon(el *Element) [][2]float32 {
+	if el == nil {
+		return nil
+	}
+	b := ElementBounds(el)
+	local := shapePolygon(el.Kind, b.W, b.H, el.Roundness)
+	if len(local) < 3 {
+		local = [][2]float32{{0, 0}, {b.W, 0}, {b.W, b.H}, {0, b.H}}
+	}
+	out := make([][2]float32, len(local))
+	for i, pt := range local {
+		out[i] = [2]float32{b.X + pt[0], b.Y + pt[1]}
+	}
+	return out
+}
+
+// IsPointInsideElement reports whether scene point (x, y) lies on or inside el's actual shape.
+func IsPointInsideElement(el *Element, x, y float32) bool {
+	if el == nil {
+		return false
+	}
+	_, inside := signedShapeDistance(el, x, y)
+	return inside
+}
+
+// IsPointStrictlyInsideElement reports whether (x, y) lies clearly inside el's
+// interior (past the border stroke), distinguishing intentional inside-binding
+// from aiming directly at the perimeter or an edge midpoint dot.
+func IsPointStrictlyInsideElement(el *Element, x, y float32) bool {
+	if el == nil {
+		return false
+	}
+	b := ElementBounds(el)
+	margin := min(max(4, el.StrokeWidth+2), min(b.W, b.H)*0.22)
+	dist, inside := signedShapeDistance(el, x, y)
+	return inside && dist > margin
+}
+
+// signedShapeDistance returns the signed distance from (px, py) to el's outline:
+// positive inside the shape, negative outside, 0 on the boundary.
+func signedShapeDistance(el *Element, px, py float32) (float32, bool) {
+	b := ElementBounds(el)
+	cx, cy := b.Center()
+	switch el.Kind {
+	case KindRectangle, KindText, KindActor:
+		hw, hh := max(0.5, b.W/2), max(0.5, b.H/2)
+		r := float32(0)
+		if el.Kind == KindRectangle && el.Roundness && min(b.W, b.H) >= 8 {
+			r = min(min(b.W, b.H)*0.22, 16)
+		}
+		qx := abs32(px-cx) - (hw - r)
+		qy := abs32(py-cy) - (hh - r)
+		outD := float32(math.Hypot(float64(max(0, qx)), float64(max(0, qy))))
+		inD := min(max(qx, qy), 0)
+		sdf := outD + inD - r
+		return -sdf, sdf <= 0
+	case KindDiamond:
+		rx, ry := max(0.5, b.W/2), max(0.5, b.H/2)
+		inside := abs32(px-cx)/rx+abs32(py-cy)/ry <= 1
+		verts := [4][2]float32{
+			{cx, b.Y},
+			{b.X + b.W, cy},
+			{cx, b.Y + b.H},
+			{b.X, cy},
+		}
+		minD := float32(math.MaxFloat32)
+		for i := range 4 {
+			a, nxt := verts[i], verts[(i+1)%4]
+			if d := pointSegDist(px, py, a[0], a[1], nxt[0], nxt[1]); d < minD {
+				minD = d
+			}
+		}
+		if inside {
+			return minD, true
+		}
+		return -minD, false
+	case KindEllipse:
+		rx, ry := max(0.5, b.W/2), max(0.5, b.H/2)
+		nx, ny := (px-cx)/rx, (py-cy)/ry
+		inside := nx*nx+ny*ny <= 1
+		poly := ellipsePolygon(b.W, b.H, 32)
+		lx, ly := px-b.X, py-b.Y
+		minD := float32(math.MaxFloat32)
+		for i := range poly {
+			a, nxt := poly[i], poly[(i+1)%len(poly)]
+			if d := pointSegDist(lx, ly, a[0], a[1], nxt[0], nxt[1]); d < minD {
+				minD = d
+			}
+		}
+		if inside {
+			return minD, true
+		}
+		return -minD, false
+	default:
+		poly := shapePolygon(el.Kind, b.W, b.H, el.Roundness)
+		if len(poly) < 3 {
+			poly = [][2]float32{{0, 0}, {b.W, 0}, {b.W, b.H}, {0, b.H}}
+		}
+		lx, ly := px-b.X, py-b.Y
+		inside := pointInPolygon(lx, ly, poly)
+		minD := float32(math.MaxFloat32)
+		for i := range poly {
+			a, nxt := poly[i], poly[(i+1)%len(poly)]
+			if d := pointSegDist(lx, ly, a[0], a[1], nxt[0], nxt[1]); d < minD {
+				minD = d
+			}
+		}
+		if inside {
+			return minD, true
+		}
+		return -minD, false
+	}
+}
+
+func isOpaqueForBinding(el *Element) bool {
+	if el == nil {
+		return false
+	}
+	return el.Kind == KindNote || (el.FillColor != "" && el.FillStyle != FillNone)
+}
+
+// FindBindTarget finds the best bindable shape near scene point (x, y).
 func FindBindTarget(scene *Scene, excludeID string, x, y, maxDist float32) *Element {
 	return FindBindTargetExcluding(scene, x, y, maxDist, excludeID)
 }
 
-// FindBindTargetExcluding finds the closest bindable shape near scene point (x, y),
-// skipping any element whose ID appears in excludeIDs.
+// FindBindTargetExcluding finds the best bindable shape near scene point (x, y),
+// matching Excalidraw's getHoveredElementForBinding: shape-accurate signed distance,
+// skipping locked elements, respecting opaque occlusion from front to back, and
+// preferring smaller nested shapes over enclosing containers.
 func FindBindTargetExcluding(scene *Scene, x, y, maxDist float32, excludeIDs ...string) *Element {
 	if scene == nil {
 		return nil
 	}
-	var best *Element
-	bestDist := maxDist
+	type candidate struct {
+		el     *Element
+		dist   float32 // positive inside, negative outside
+		inside bool
+		box    Box
+		area   float32
+	}
+	var candidates []candidate
 	for i := len(scene.Elements) - 1; i >= 0; i-- {
 		el := scene.Elements[i]
 		if el == nil || !IsBindableKind(el.Kind) {
@@ -688,17 +900,56 @@ func FindBindTargetExcluding(scene *Scene, x, y, maxDist float32, excludeIDs ...
 			continue
 		}
 		b := ElementBounds(el)
-		cx, cy := clamp32(x, b.X, b.X+b.W), clamp32(y, b.Y, b.Y+b.H)
-		d := float32(math.Hypot(float64(x-cx), float64(y-cy)))
-		if d <= bestDist {
-			bestDist = d
-			best = el
+		if x < b.X-maxDist || x > b.X+b.W+maxDist || y < b.Y-maxDist || y > b.Y+b.H+maxDist {
+			continue
+		}
+		dist, inside := signedShapeDistance(el, x, y)
+		if dist > -maxDist {
+			if !el.Locked {
+				candidates = append(candidates, candidate{
+					el:     el,
+					dist:   dist,
+					inside: inside,
+					box:    b,
+					area:   max(1e-4, b.W*b.H),
+				})
+			}
+			// Opaque elements hide shapes behind them, even if locked.
+			if inside && isOpaqueForBinding(el) {
+				break
+			}
 		}
 	}
-	return best
+	if len(candidates) == 0 {
+		return nil
+	}
+	if len(candidates) == 1 {
+		return candidates[0].el
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return abs32(candidates[i].dist) < abs32(candidates[j].dist)
+	})
+	best := candidates[0]
+	if best.inside {
+		// Prefer a smaller overlapping shape when the cursor is inside both
+		// (e.g. a node placed inside a larger container box).
+		for _, c := range candidates[1:] {
+			if !c.inside {
+				continue
+			}
+			ow := max(0, min(c.box.X+c.box.W, best.box.X+best.box.W)-max(c.box.X, best.box.X))
+			oh := max(0, min(c.box.Y+c.box.H, best.box.Y+best.box.H)-max(c.box.Y, best.box.Y))
+			overlapPct := (ow * oh) / c.area
+			relArea := c.area / best.area
+			if overlapPct > 0.25 && relArea < 0.75 {
+				return c.el
+			}
+		}
+	}
+	return best.el
 }
 
-// IsBindableKind reports whether arrows and lines can attach to shapes of kind k.
+// IsBindableKind reports whether arrows can attach to shapes of kind k.
 func IsBindableKind(k ElementKind) bool {
 	switch k {
 	case KindRectangle, KindDiamond, KindEllipse, KindNote, KindText:
@@ -734,94 +985,666 @@ func ConnectPortPoints(el *Element, zoom float32) [4][2]float32 {
 
 // HitConnectPort checks whether scene point (x, y) hits one of el's 4 quick-connect ports.
 func HitConnectPort(el *Element, x, y, zoom float32) ([2]float32, bool) {
+	pt, _, ok := HitConnectPortIndex(el, x, y, zoom)
+	return pt, ok
+}
+
+// HitConnectPortIndex checks whether scene point (x, y) hits one of el's 4
+// quick-connect ports and returns its position and cardinal index (0=Top, 1=Right, 2=Bottom, 3=Left).
+func HitConnectPortIndex(el *Element, x, y, zoom float32) ([2]float32, int, bool) {
 	if !HasConnectPorts(el) {
-		return [2]float32{}, false
+		return [2]float32{}, -1, false
 	}
 	if zoom <= 0 {
 		zoom = 1
 	}
 	r := float64(8 / zoom)
-	for _, pt := range ConnectPortPoints(el, zoom) {
+	for i, pt := range ConnectPortPoints(el, zoom) {
 		if math.Hypot(float64(x-pt[0]), float64(y-pt[1])) <= r {
-			return pt, true
+			return pt, i, true
 		}
 	}
-	return [2]float32{}, false
+	return [2]float32{}, -1, false
 }
 
-// UpdateBindings recomputes arrow/line start and end points so bound arrows stay
-// neatly anchored to the outer perimeter of their connected shapes.
+// ConnectPortFixedPoint returns the normalized FixedPoint for quick-connect port idx
+// (0=Top, 1=Right, 2=Bottom, 3=Left) on target.
+func ConnectPortFixedPoint(target *Element, portIdx int, elbowed bool) [2]float32 {
+	if target == nil || portIdx < 0 || portIdx > 3 {
+		return [2]float32{0.5, 0.5}
+	}
+	mids := ShapeMidpoints(target)
+	mp := mids[portIdx]
+	if elbowed {
+		return ComputeElbowFixedPoint(target, mp[0], mp[1], true)
+	}
+	return NormalizeFixedPoint(target, mp[0], mp[1])
+}
+
+// ShapeMidpoints returns the 4 cardinal outline anchor points (Top, Right, Bottom, Left)
+// sitting directly on el's actual shape boundary in scene coordinates.
+func ShapeMidpoints(el *Element) [4][2]float32 {
+	if el == nil {
+		return [4][2]float32{}
+	}
+	b := ElementBounds(el)
+	cx, cy := b.Center()
+	switch el.Kind {
+	case KindRectangle, KindDiamond, KindEllipse, KindNote, KindText, KindStadium, KindActor:
+		return [4][2]float32{
+			{cx, b.Y},
+			{b.X + b.W, cy},
+			{cx, b.Y + b.H},
+			{b.X, cy},
+		}
+	default:
+		dirs := [4][2]float32{{0, -1}, {1, 0}, {0, 1}, {-1, 0}}
+		var out [4][2]float32
+		reach := max(b.W, b.H) + 16
+		for i, d := range dirs {
+			out[i] = shapePerimeterPoint(el, cx+d[0]*reach, cy+d[1]*reach, 0)
+		}
+		return out
+	}
+}
+
+// MidpointSnapRadius returns the scene-space snap radius for edge midpoints on el.
+func MidpointSnapRadius(el *Element, zoom float32) float32 {
+	if el == nil {
+		return 15
+	}
+	b := ElementBounds(el)
+	maxDist := MaxBindingDistance(zoom) + el.StrokeWidth*0.5
+	dimLimit := min(b.W, b.H) * 0.28
+	return max(8, min(maxDist, dimLimit))
+}
+
+// SnapToMidpoint reports whether (px, py) magnetically snaps to one of el's 4
+// cardinal edge midpoints. Simple arrows only snap from outside the shape;
+// elbow arrows also snap near the cardinal axes slightly inside the border.
+func SnapToMidpoint(el *Element, px, py, zoom float32, elbowed bool) ([2]float32, int, bool) {
+	if el == nil {
+		return [2]float32{}, -1, false
+	}
+	mids := ShapeMidpoints(el)
+	snapR := MidpointSnapRadius(el, zoom)
+	if !elbowed {
+		if IsPointStrictlyInsideElement(el, px, py) {
+			return [2]float32{}, -1, false
+		}
+		bestIdx := -1
+		bestD := snapR
+		for i, mp := range mids {
+			if d := float32(math.Hypot(float64(px-mp[0]), float64(py-mp[1]))); d <= bestD {
+				bestD = d
+				bestIdx = i
+			}
+		}
+		if bestIdx >= 0 {
+			return mids[bestIdx], bestIdx, true
+		}
+		return [2]float32{}, -1, false
+	}
+	// Elbow arrow: snap to closest midpoint within snapR or axis tolerance.
+	b := ElementBounds(el)
+	cx, cy := b.Center()
+	maxDist := MaxBindingDistance(zoom) + el.StrokeWidth*0.5
+	tolX := clamp32(0.05*b.W, 5, maxDist)
+	tolY := clamp32(0.05*b.H, 5, maxDist)
+	bestIdx := -1
+	bestD := snapR
+	for i, mp := range mids {
+		if d := float32(math.Hypot(float64(px-mp[0]), float64(py-mp[1]))); d <= bestD {
+			bestD = d
+			bestIdx = i
+		}
+	}
+	if bestIdx >= 0 {
+		return mids[bestIdx], bestIdx, true
+	}
+	face := cardinalFaceForPoint(b, px, py)
+	if (face == 0 || face == 2) && abs32(px-cx) <= tolX {
+		return mids[face], face, true
+	}
+	if (face == 1 || face == 3) && abs32(py-cy) <= tolY {
+		return mids[face], face, true
+	}
+	return [2]float32{}, -1, false
+}
+
+// ClosestMidpointForHint returns the single nearest midpoint when (px, py) is
+// within hint distance (2 * MidpointSnapRadius) outside el, matching Excalidraw's
+// subtle midpoint hint dot for simple arrows.
+func ClosestMidpointForHint(el *Element, px, py, zoom float32) ([2]float32, int, bool) {
+	if el == nil || IsPointStrictlyInsideElement(el, px, py) {
+		return [2]float32{}, -1, false
+	}
+	mids := ShapeMidpoints(el)
+	hintR := MidpointSnapRadius(el, zoom) * 2
+	bestIdx := -1
+	bestD := hintR
+	for i, mp := range mids {
+		if d := float32(math.Hypot(float64(px-mp[0]), float64(py-mp[1]))); d <= bestD {
+			bestD = d
+			bestIdx = i
+		}
+	}
+	if bestIdx < 0 {
+		return [2]float32{}, -1, false
+	}
+	return mids[bestIdx], bestIdx, true
+}
+
+// NormalizeFixedPoint converts scene point (px, py) to proportional coordinates
+// relative to target's bounding box, matching Excalidraw's fixedPoint format.
+func NormalizeFixedPoint(target *Element, px, py float32) [2]float32 {
+	if target == nil {
+		return [2]float32{0.5, 0.5}
+	}
+	b := ElementBounds(target)
+	if b.W < 1 || b.H < 1 {
+		return [2]float32{0.5, 0.5}
+	}
+	floor := DefaultBindingGap(target)
+	return [2]float32{
+		(px - b.X) / max(b.W, floor),
+		(py - b.Y) / max(b.H, floor),
+	}
+}
+
+// ResolveFixedPoint converts binding.FixedPoint back into scene coordinates on target.
+// Legacy bindings with nil FixedPoint resolve to target's center [0.5, 0.5].
+func ResolveFixedPoint(target *Element, binding *Binding) [2]float32 {
+	if target == nil {
+		return [2]float32{}
+	}
+	b := ElementBounds(target)
+	if binding == nil || binding.FixedPoint == nil {
+		cx, cy := b.Center()
+		return [2]float32{cx, cy}
+	}
+	fp := *binding.FixedPoint
+	return [2]float32{b.X + fp[0]*b.W, b.Y + fp[1]*b.H}
+}
+
+// ComputeOrbitFixedPoint projects the arrow ray through (px, py) onto target's
+// diagonals (or centerlines for non-rectangular shapes), matching Excalidraw's
+// projectFixedPointOntoDiagonal so orbit arrows attach right where aimed and
+// orbit smoothly when either shape moves.
+func ComputeOrbitFixedPoint(scene *Scene, arrow, target *Element, isStart bool, px, py float32) [2]float32 {
+	if target == nil {
+		return [2]float32{0.5, 0.5}
+	}
+	b := ElementBounds(target)
+	if arrow != nil && len(arrow.Points) >= 2 {
+		// Determine the opposite anchor point of the active arrow segment.
+		var anchor [2]float32
+		if len(arrow.Points) > 2 {
+			if isStart {
+				anchor = [2]float32{arrow.X + arrow.Points[1][0], arrow.Y + arrow.Points[1][1]}
+			} else {
+				idx := len(arrow.Points) - 2
+				anchor = [2]float32{arrow.X + arrow.Points[idx][0], arrow.Y + arrow.Points[idx][1]}
+			}
+		} else {
+			otherBinding := arrow.EndBinding
+			otherPt := arrow.Points[len(arrow.Points)-1]
+			if !isStart {
+				otherBinding = arrow.StartBinding
+				otherPt = arrow.Points[0]
+			}
+			anchor = [2]float32{arrow.X + otherPt[0], arrow.Y + otherPt[1]}
+			if scene != nil && otherBinding != nil {
+				if otherEl := scene.ElementByID(otherBinding.ElementID); otherEl != nil {
+					anchor = ResolveFixedPoint(otherEl, otherBinding)
+				}
+			}
+		}
+
+		dist := float32(math.Hypot(float64(px-anchor[0]), float64(py-anchor[1])))
+		if dist >= 3 {
+			d1a, d1b, d2a, d2b := shapeProjectionAxes(target, b)
+			reach := dist*2 + max(b.W, b.H)*2
+			dirX, dirY := (px-anchor[0])/dist, (py-anchor[1])/dist
+			far := [2]float32{anchor[0] + dirX*reach, anchor[1] + dirY*reach}
+
+			p1, ok1 := segSegIntersect(anchor, far, d1a, d1b)
+			p2, ok2 := segSegIntersect(anchor, far, d2a, d2b)
+			var proj [2]float32
+			found := false
+			if ok1 && ok2 {
+				d1 := (p1[0]-anchor[0])*(p1[0]-anchor[0]) + (p1[1]-anchor[1])*(p1[1]-anchor[1])
+				d2 := (p2[0]-anchor[0])*(p2[0]-anchor[0]) + (p2[1]-anchor[1])*(p2[1]-anchor[1])
+				if d1 <= d2 {
+					proj = p1
+				} else {
+					proj = p2
+				}
+				found = true
+			} else if ok1 {
+				proj, found = p1, true
+			} else if ok2 {
+				proj, found = p2, true
+			}
+			if found && IsPointInsideElement(target, proj[0], proj[1]) {
+				return NormalizeFixedPoint(target, proj[0], proj[1])
+			}
+		}
+	}
+	// Fallback (initial click or grazing angle): anchor at closest clamped point on shape bounds.
+	clx := clamp32(px, b.X, b.X+b.W)
+	cly := clamp32(py, b.Y, b.Y+b.H)
+	if !IsPointInsideElement(target, clx, cly) {
+		clx, cly = b.Center()
+		pt := shapePerimeterPoint(target, px, py, 0)
+		clx, cly = pt[0], pt[1]
+	}
+	return NormalizeFixedPoint(target, clx, cly)
+}
+
+func shapeProjectionAxes(target *Element, b Box) (a1, b1, a2, b2 [2]float32) {
+	cx, cy := b.Center()
+	switch target.Kind {
+	case KindEllipse, KindDiamond, KindHexagon, KindCloud, KindStar, KindTriangle:
+		// Centerlines stay strictly inside non-rectangular shapes.
+		return [2]float32{b.X, cy}, [2]float32{b.X + b.W, cy},
+			[2]float32{cx, b.Y}, [2]float32{cx, b.Y + b.H}
+	default:
+		// Diagonals match Excalidraw's rectanguloid projection.
+		return [2]float32{b.X, b.Y}, [2]float32{b.X + b.W, b.Y + b.H},
+			[2]float32{b.X + b.W, b.Y}, [2]float32{b.X, b.Y + b.H}
+	}
+}
+
+// ComputeElbowFixedPoint computes the outline+gap FixedPoint on target's nearest
+// cardinal face for an elbow arrow endpoint at (px, py).
+func ComputeElbowFixedPoint(target *Element, px, py float32, snappedMidpoint bool) [2]float32 {
+	if target == nil {
+		return [2]float32{0.5, 0.5}
+	}
+	b := ElementBounds(target)
+	gap := DefaultBindingGap(target)
+	face := cardinalFaceForPoint(b, px, py)
+	tAlong := float32(0.5)
+	if !snappedMidpoint {
+		if face == 1 || face == 3 {
+			pad := min(12, b.H*0.2)
+			clY := clamp32(py, b.Y+pad, b.Y+b.H-pad)
+			if b.H > 1 {
+				tAlong = (clY - b.Y) / b.H
+			}
+		} else {
+			pad := min(12, b.W*0.2)
+			clX := clamp32(px, b.X+pad, b.X+b.W-pad)
+			if b.W > 1 {
+				tAlong = (clX - b.X) / b.W
+			}
+		}
+	}
+	pt := elbowFaceOutlinePoint(target, face, tAlong, gap)
+	return NormalizeFixedPoint(target, pt[0], pt[1])
+}
+
+// cardinalFaceForPoint returns 0=North, 1=East, 2=South, 3=West for (px, py) relative to b.
+func cardinalFaceForPoint(b Box, px, py float32) int {
+	cx, cy := b.Center()
+	nx := (px - cx) / max(1, b.W/2)
+	ny := (py - cy) / max(1, b.H/2)
+	if abs32(nx) >= abs32(ny) {
+		if nx >= 0 {
+			return 1 // East
+		}
+		return 3 // West
+	}
+	if ny >= 0 {
+		return 2 // South
+	}
+	return 0 // North
+}
+
+func elbowFaceOutlinePoint(target *Element, face int, tAlong, gap float32) [2]float32 {
+	b := ElementBounds(target)
+	cx, cy := b.Center()
+	t := clamp32(tAlong, 0.05, 0.95)
+	reach := max(b.W, b.H) + gap + 16
+	var outside, inside [2]float32
+	switch face {
+	case 0: // North
+		x := b.X + t*b.W
+		outside = [2]float32{x, b.Y - reach}
+		inside = [2]float32{x, cy}
+	case 1: // East
+		y := b.Y + t*b.H
+		outside = [2]float32{b.X + b.W + reach, y}
+		inside = [2]float32{cx, y}
+	case 2: // South
+		x := b.X + t*b.W
+		outside = [2]float32{x, b.Y + b.H + reach}
+		inside = [2]float32{x, cy}
+	default: // West
+		y := b.Y + t*b.H
+		outside = [2]float32{b.X - reach, y}
+		inside = [2]float32{cx, y}
+	}
+	if pt, ok := segmentShapeOutlineIntersection(target, outside, inside, gap); ok {
+		return pt
+	}
+	// Fallback to bounding box face + gap.
+	switch face {
+	case 0:
+		return [2]float32{b.X + t*b.W, b.Y - gap}
+	case 1:
+		return [2]float32{b.X + b.W + gap, b.Y + t*b.H}
+	case 2:
+		return [2]float32{b.X + t*b.W, b.Y + b.H + gap}
+	default:
+		return [2]float32{b.X - gap, b.Y + t*b.H}
+	}
+}
+
+// elbowBoundFaceAndPoint resolves the cardinal face (0=N, 1=E, 2=S, 3=W) and world
+// anchor point for an elbow arrow bound to target.
+func elbowBoundFaceAndPoint(target *Element, binding *Binding, fallbackToward [2]float32) (int, [2]float32) {
+	b := ElementBounds(target)
+	gap := bindingGap(binding, target)
+	if binding != nil && binding.Mode == BindInside {
+		pt := ResolveFixedPoint(target, binding)
+		return cardinalFaceForPoint(b, pt[0], pt[1]), pt
+	}
+	if binding != nil && binding.FixedPoint != nil {
+		fp := *binding.FixedPoint
+		var face int
+		switch {
+		case fp[0] >= 0.99:
+			face = 1
+		case fp[0] <= 0.01:
+			face = 3
+		case fp[1] <= 0.01:
+			face = 0
+		case fp[1] >= 0.99:
+			face = 2
+		default:
+			pt := ResolveFixedPoint(target, binding)
+			face = cardinalFaceForPoint(b, pt[0], pt[1])
+		}
+		tAlong := fp[0]
+		if face == 1 || face == 3 {
+			tAlong = fp[1]
+		}
+		return face, elbowFaceOutlinePoint(target, face, tAlong, gap)
+	}
+	// Legacy binding without FixedPoint: pick face aiming toward the opposite endpoint.
+	face := cardinalFaceForPoint(b, fallbackToward[0], fallbackToward[1])
+	return face, elbowFaceOutlinePoint(target, face, 0.5, gap)
+}
+
+// UpdateBindings recomputes all bound arrow/line endpoints in scene.
 func UpdateBindings(scene *Scene) {
 	if scene == nil {
 		return
 	}
 	for _, el := range scene.Elements {
-		if el == nil || (el.Kind != KindArrow && el.Kind != KindLine) {
-			continue
-		}
-		if el.StartBinding == nil && el.EndBinding == nil {
-			continue
-		}
-		if len(el.Points) < 2 {
-			el.Points = [][2]float32{{0, 0}, {el.W, el.H}}
-		}
-		var startTarget, endTarget *Element
-		if el.StartBinding != nil {
-			startTarget = scene.ElementByID(el.StartBinding.ElementID)
-		}
-		if el.EndBinding != nil {
-			endTarget = scene.ElementByID(el.EndBinding.ElementID)
-		}
-		// Compute world coordinates of opposite anchor points to aim rays accurately.
-		lastIdx := len(el.Points) - 1
-		startWorld := [2]float32{el.X + el.Points[0][0], el.Y + el.Points[0][1]}
-		endWorld := [2]float32{el.X + el.Points[lastIdx][0], el.Y + el.Points[lastIdx][1]}
-		aimFromStart := endWorld
-		if endTarget != nil {
-			cx, cy := ElementBounds(endTarget).Center()
-			aimFromStart = [2]float32{cx, cy}
-		} else if len(el.Points) > 2 {
-			aimFromStart = [2]float32{el.X + el.Points[1][0], el.Y + el.Points[1][1]}
-		}
-		aimFromEnd := startWorld
-		if startTarget != nil {
-			cx, cy := ElementBounds(startTarget).Center()
-			aimFromEnd = [2]float32{cx, cy}
-		} else if len(el.Points) > 2 {
-			aimFromEnd = [2]float32{el.X + el.Points[lastIdx-1][0], el.Y + el.Points[lastIdx-1][1]}
-		}
-
-		if startTarget != nil {
-			gap := el.StartBinding.Gap
-			if gap <= 0 {
-				gap = 6
-			}
-			startWorld = shapePerimeterPoint(startTarget, aimFromStart[0], aimFromStart[1], gap)
-		}
-		if endTarget != nil {
-			gap := el.EndBinding.Gap
-			if gap <= 0 {
-				gap = 6
-			}
-			endWorld = shapePerimeterPoint(endTarget, aimFromEnd[0], aimFromEnd[1], gap)
-		}
-
-		// Preserve intermediate waypoints if any while anchoring endpoints.
-		oldOriginX, oldOriginY := el.X, el.Y
-		el.X, el.Y = startWorld[0], startWorld[1]
-		el.Points[0] = [2]float32{0, 0}
-		for i := 1; i < lastIdx; i++ {
-			el.Points[i][0] += oldOriginX - el.X
-			el.Points[i][1] += oldOriginY - el.Y
-		}
-		el.Points[lastIdx] = [2]float32{endWorld[0] - el.X, endWorld[1] - el.Y}
-		el.W = el.Points[lastIdx][0]
-		el.H = el.Points[lastIdx][1]
-		if el.Elbowed {
-			RouteElbowArrow(scene, el)
-		}
-		el.Version++
+		UpdateElementBinding(scene, el)
 	}
+}
+
+// UpdateElementBinding recomputes start and end positions for a single bound arrow/line,
+// honoring FixedPoint, BindInside vs BindOrbit, curved waypoints, and non-inverting guards.
+func UpdateElementBinding(scene *Scene, el *Element) {
+	if scene == nil || el == nil || (el.Kind != KindArrow && el.Kind != KindLine) {
+		return
+	}
+	if el.StartBinding == nil && el.EndBinding == nil {
+		return
+	}
+	if len(el.Points) < 2 {
+		el.Points = [][2]float32{{0, 0}, {el.W, el.H}}
+	}
+	var startTarget, endTarget *Element
+	if el.StartBinding != nil {
+		startTarget = scene.ElementByID(el.StartBinding.ElementID)
+	}
+	if el.EndBinding != nil {
+		endTarget = scene.ElementByID(el.EndBinding.ElementID)
+	}
+	if startTarget == nil && endTarget == nil {
+		return
+	}
+
+	lastIdx := len(el.Points) - 1
+	startWorld := [2]float32{el.X + el.Points[0][0], el.Y + el.Points[0][1]}
+	endWorld := [2]float32{el.X + el.Points[lastIdx][0], el.Y + el.Points[lastIdx][1]}
+
+	if el.Elbowed {
+		startHint := endWorld
+		if endTarget != nil {
+			startHint = ResolveFixedPoint(endTarget, el.EndBinding)
+		}
+		endHint := startWorld
+		if startTarget != nil {
+			endHint = ResolveFixedPoint(startTarget, el.StartBinding)
+		}
+		if startTarget != nil {
+			_, startWorld = elbowBoundFaceAndPoint(startTarget, el.StartBinding, startHint)
+		}
+		if endTarget != nil {
+			_, endWorld = elbowBoundFaceAndPoint(endTarget, el.EndBinding, endHint)
+		}
+		el.X, el.Y = startWorld[0], startWorld[1]
+		el.Points = [][2]float32{{0, 0}, {endWorld[0] - el.X, endWorld[1] - el.Y}}
+		el.W = el.Points[1][0]
+		el.H = el.Points[1][1]
+		RouteElbowArrow(scene, el)
+		el.Version++
+		return
+	}
+
+	startFocus := startWorld
+	if startTarget != nil {
+		startFocus = ResolveFixedPoint(startTarget, el.StartBinding)
+	}
+	endFocus := endWorld
+	if endTarget != nil {
+		endFocus = ResolveFixedPoint(endTarget, el.EndBinding)
+	}
+
+	// For 2-point arrows, aim between focus points; for multi-point / curved arrows,
+	// aim toward the adjacent waypoint so curves naturally bend bound endpoints.
+	aimFromStart := endFocus
+	aimFromEnd := startFocus
+	if len(el.Points) > 2 {
+		aimFromStart = [2]float32{el.X + el.Points[1][0], el.Y + el.Points[1][1]}
+		aimFromEnd = [2]float32{el.X + el.Points[lastIdx-1][0], el.Y + el.Points[lastIdx-1][1]}
+	}
+
+	resolveEnd := func(target *Element, binding *Binding, focus, otherAnchor [2]float32, otherBound bool, gapOverride float32) [2]float32 {
+		if target == nil {
+			return focus
+		}
+		if binding != nil && binding.Mode == BindInside {
+			return focus
+		}
+		gap := gapOverride
+		if gap < 0 {
+			gap = bindingGap(binding, target)
+		}
+		if pt, ok := segmentShapeOutlineIntersection(target, otherAnchor, focus, gap); ok {
+			if otherBound || math.Hypot(float64(pt[0]-otherAnchor[0]), float64(pt[1]-otherAnchor[1])) > 2 {
+				return pt
+			}
+		}
+		return focus
+	}
+
+	if startTarget != nil {
+		startWorld = resolveEnd(startTarget, el.StartBinding, startFocus, aimFromStart, endTarget != nil, -1)
+	}
+	if endTarget != nil {
+		endWorld = resolveEnd(endTarget, el.EndBinding, endFocus, aimFromEnd, startTarget != nil, -1)
+	}
+
+	// Prevent arrow inversion when two bound shapes are closer than 2*gap or overlap.
+	if len(el.Points) == 2 && startTarget != nil && endTarget != nil &&
+		(el.StartBinding == nil || el.StartBinding.Mode != BindInside) &&
+		(el.EndBinding == nil || el.EndBinding.Mode != BindInside) {
+		fdx, fdy := endFocus[0]-startFocus[0], endFocus[1]-startFocus[1]
+		wdx, wdy := endWorld[0]-startWorld[0], endWorld[1]-startWorld[1]
+		if fdx*wdx+fdy*wdy <= 0 {
+			sw0 := resolveEnd(startTarget, el.StartBinding, startFocus, aimFromStart, true, 0)
+			ew0 := resolveEnd(endTarget, el.EndBinding, endFocus, aimFromEnd, true, 0)
+			wdx0, wdy0 := ew0[0]-sw0[0], ew0[1]-sw0[1]
+			if fdx*wdx0+fdy*wdy0 > 0 {
+				startWorld, endWorld = sw0, ew0
+			} else {
+				startWorld, endWorld = startFocus, endFocus
+			}
+		}
+	}
+
+	// Preserve intermediate waypoints if any while anchoring endpoints.
+	oldOriginX, oldOriginY := el.X, el.Y
+	el.X, el.Y = startWorld[0], startWorld[1]
+	el.Points[0] = [2]float32{0, 0}
+	for i := 1; i < lastIdx; i++ {
+		el.Points[i][0] += oldOriginX - el.X
+		el.Points[i][1] += oldOriginY - el.Y
+	}
+	el.Points[lastIdx] = [2]float32{endWorld[0] - el.X, endWorld[1] - el.Y}
+	el.W = el.Points[lastIdx][0]
+	el.H = el.Points[lastIdx][1]
+	el.Version++
+}
+
+// segmentShapeOutlineIntersection intersects the finite segment from -> to with
+// target's gap-expanded boundary and returns the intersection closest to from.
+func segmentShapeOutlineIntersection(target *Element, from, to [2]float32, gap float32) ([2]float32, bool) {
+	b := ElementBounds(target)
+	cx, cy := b.Center()
+	dx, dy := to[0]-from[0], to[1]-from[1]
+	segLen := float32(math.Hypot(float64(dx), float64(dy)))
+	if segLen < 1e-4 {
+		return [2]float32{}, false
+	}
+
+	switch target.Kind {
+	case KindEllipse:
+		rx, ry := max(1, b.W/2)+gap, max(1, b.H/2)+gap
+		ox, oy := (from[0]-cx)/rx, (from[1]-cy)/ry
+		vx, vy := dx/rx, dy/ry
+		a := vx*vx + vy*vy
+		bb := 2 * (ox*vx + oy*vy)
+		c := ox*ox + oy*oy - 1
+		disc := bb*bb - 4*a*c
+		if a < 1e-8 || disc < 0 {
+			return [2]float32{}, false
+		}
+		sq := float32(math.Sqrt(float64(disc)))
+		t1 := (-bb - sq) / (2 * a)
+		t2 := (-bb + sq) / (2 * a)
+		bestT := float32(2)
+		if t1 >= 0 && t1 <= 1+1e-3 && t1 < bestT {
+			bestT = t1
+		}
+		if t2 >= 0 && t2 <= 1+1e-3 && t2 < bestT {
+			bestT = t2
+		}
+		if bestT > 1+1e-3 {
+			return [2]float32{}, false
+		}
+		bestT = clamp32(bestT, 0, 1)
+		return [2]float32{from[0] + dx*bestT, from[1] + dy*bestT}, true
+
+	case KindDiamond:
+		rx, ry := max(1, b.W/2)+gap, max(1, b.H/2)+gap
+		poly := [][2]float32{
+			{cx, cy - ry},
+			{cx + rx, cy},
+			{cx, cy + ry},
+			{cx - rx, cy},
+		}
+		return segmentPolygonFirstHit(from, to, poly)
+
+	case KindRectangle, KindText, KindActor:
+		eb := Box{X: b.X - gap, Y: b.Y - gap, W: b.W + 2*gap, H: b.H + 2*gap}
+		if target.Kind == KindRectangle && target.Roundness && min(b.W, b.H) >= 8 {
+			r := min(min(eb.W/2, eb.H/2), min(min(b.W, b.H)*0.22, 16)+gap)
+			local := roundedRectPolygon(eb.W, eb.H, r, 6)
+			poly := make([][2]float32, len(local))
+			for i, pt := range local {
+				poly[i] = [2]float32{eb.X + pt[0], eb.Y + pt[1]}
+			}
+			return segmentPolygonFirstHit(from, to, poly)
+		}
+		poly := [][2]float32{
+			{eb.X, eb.Y},
+			{eb.X + eb.W, eb.Y},
+			{eb.X + eb.W, eb.Y + eb.H},
+			{eb.X, eb.Y + eb.H},
+		}
+		return segmentPolygonFirstHit(from, to, poly)
+
+	default:
+		poly := ShapeOutlinePolygon(target)
+		hit, ok := segmentPolygonFirstHit(from, to, poly)
+		if !ok {
+			return [2]float32{}, false
+		}
+		if gap <= 0 {
+			return hit, true
+		}
+		// Step back from the exact polygon hit along the incoming segment by gap.
+		hitDist := float32(math.Hypot(float64(hit[0]-from[0]), float64(hit[1]-from[1])))
+		if hitDist <= gap {
+			return [2]float32{}, false
+		}
+		return [2]float32{hit[0] - dx/segLen*gap, hit[1] - dy/segLen*gap}, true
+	}
+}
+
+func segmentPolygonFirstHit(from, to [2]float32, poly [][2]float32) ([2]float32, bool) {
+	if len(poly) < 3 {
+		return [2]float32{}, false
+	}
+	dx, dy := to[0]-from[0], to[1]-from[1]
+	bestT := float32(2)
+	for i := range poly {
+		a := poly[i]
+		nxt := poly[(i+1)%len(poly)]
+		ex, ey := nxt[0]-a[0], nxt[1]-a[1]
+		denom := dx*ey - dy*ex
+		if abs32(denom) < 1e-6 {
+			continue
+		}
+		rx, ry := a[0]-from[0], a[1]-from[1]
+		t := (rx*ey - ry*ex) / denom
+		u := (rx*dy - ry*dx) / denom
+		if t >= -1e-4 && t <= 1+1e-3 && u >= -1e-4 && u <= 1+1e-4 {
+			if t < bestT {
+				bestT = t
+			}
+		}
+	}
+	if bestT > 1+1e-3 {
+		return [2]float32{}, false
+	}
+	bestT = clamp32(bestT, 0, 1)
+	return [2]float32{from[0] + dx*bestT, from[1] + dy*bestT}, true
+}
+
+func segSegIntersect(a0, a1, b0, b1 [2]float32) ([2]float32, bool) {
+	dx, dy := a1[0]-a0[0], a1[1]-a0[1]
+	ex, ey := b1[0]-b0[0], b1[1]-b0[1]
+	denom := dx*ey - dy*ex
+	if abs32(denom) < 1e-6 {
+		return [2]float32{}, false
+	}
+	rx, ry := b0[0]-a0[0], b0[1]-a0[1]
+	t := (rx*ey - ry*ex) / denom
+	u := (rx*dy - ry*dx) / denom
+	if t >= -1e-4 && t <= 1+1e-4 && u >= -1e-4 && u <= 1+1e-4 {
+		return [2]float32{a0[0] + dx*t, a0[1] + dy*t}, true
+	}
+	return [2]float32{}, false
 }
 
 func shapePerimeterPoint(target *Element, towardX, towardY, gap float32) [2]float32 {

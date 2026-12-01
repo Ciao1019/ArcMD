@@ -189,9 +189,9 @@ func styleGlassMenuPanel(panel ui.Element, width float32, pal glassMenuPalette, 
 // glassPopover styles a custom overlay menu panel with the same Liquid Glass
 // surface, rounded corner clipping, and focus-preserving behavior as the
 // editor's context menus.
-func (e *Editor) glassPopover(c *ui.Context, el ui.Element) (ui.Element, glassMenuPalette) {
+func (e *Editor) glassPopover(c *ui.Context, el ui.Element, drawExtra ...func(*ui.Painter, ui.Rect)) (ui.Element, glassMenuPalette) {
 	pal := glassMenuColors(c.Theme(), e.page)
-	return styleGlassSurface(el, pal).Clip().KeepFocus(), pal
+	return styleGlassSurface(el, pal, drawExtra...).Clip().KeepFocus(), pal
 }
 
 // glassDangerTracker bridges GlassDangerMenuItem (invoked during Menu build)
@@ -685,6 +685,7 @@ func (e *Editor) canInlineFormat() bool {
 func (e *Editor) closeTransientPopupsForContextMenu() {
 	e.menuOpen, e.menuID, e.menuSub = false, "", ""
 	e.slashOpen = false
+	e.resetSlashSub()
 	e.linkOpen = false
 	e.annotatePanel = false
 	e.selTurnOpen, e.selAlignOpen = false, false

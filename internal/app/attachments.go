@@ -103,7 +103,7 @@ func (a *App) insertImages(paths []string, at int) {
 		return
 	}
 	d := a.doc
-	if d == nil || d.loadErr != nil || d.source {
+	if d == nil || d.loadErr != nil || d.activeRichEditor() == nil {
 		return
 	}
 	autoUpload := a.imageHostAutoUploadEnabled()
@@ -154,7 +154,7 @@ func (a *App) pasteImage(png []byte) {
 		return
 	}
 	d := a.doc
-	if d == nil || d.loadErr != nil || d.source {
+	if d == nil || d.loadErr != nil || d.activeRichEditor() == nil {
 		return
 	}
 	if a.imageHostAutoUploadEnabled() {
@@ -189,7 +189,10 @@ func (a *App) placeImages(blocks []*model.Block, at int) {
 	if len(blocks) == 0 {
 		return
 	}
-	ed := a.doc.ed
+	ed := a.doc.activeRichEditor()
+	if ed == nil || ed.ReadOnly {
+		return
+	}
 	if at >= 0 {
 		ed.Engine.InsertAt(at, blocks...)
 	} else {

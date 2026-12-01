@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo/ui"
@@ -886,19 +887,19 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 			tt.Frame()
 			focus(e, tt)
 
-			// 1. Slash menu: selected grid cell & selected common row both show accent capsule + legible white glyphs.
+			// 1. Slash menu: selected quick-strip button & selected direct row both show accent capsule + legible white glyphs.
 			e.SetSelection(e.Len(), e.Len())
 			tt.Key(0, ui.KeyEnter)
 			tt.Type("/")
 			tt.Advance(150 * time.Millisecond)
 			tt.Key(0, ui.KeyRight)
-			tt.Frame()
+			tt.Advance(150 * time.Millisecond)
 			assertAccentCapsuleLegible(t, tt, "二级标题")
 			entries := e.slashEntries()
 			for e.slashIndex < len(entries)-1 && entries[e.slashIndex].item.name != "表格" {
 				tt.Key(0, ui.KeyDown)
 			}
-			tt.Frame()
+			tt.Advance(150 * time.Millisecond)
 			if entries[e.slashIndex].item.name != "表格" {
 				t.Fatalf("failed to navigate to 表格, stopped at %q", entries[e.slashIndex].item.name)
 			}
@@ -949,5 +950,205 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 				t.Fatalf("block side menu align failed: open=%v align=%q", e.menuOpen, e.Doc.Blocks[0].Align)
 			}
 		})
+	}
+}
+
+func TestSlashMenuRightClickStyleAndSubmenus(t *testing.T) {
+	pdfCalled := 0
+	e := New("")
+	tt := ui.NewTester(func(c *ui.Context) {
+		w, _ := c.Size()
+		View(c, e, Options{
+			Width:      w,
+			Theme:      c.Theme(),
+			Attach:     func() {},
+			AttachPDF:  func() { pdfCalled++ },
+			AttachEPUB: func() {},
+			AttachHTML: func() {},
+			ListDatabases: func() []database.SpaceDBInfo {
+				return []database.SpaceDBInfo{{RelPath: "Tasks.db.md", Title: "Tasks"}}
+			},
+			CreateDatabase: func(title string) (string, string, string, error) {
+				return "New.db.md", "v1", "", nil
+			},
+		})
+	}, 900, 650)
+	tt.Frame()
+	focus(e, tt)
+
+	// 1. Default "/" layout is compact (<=slashMaxH, zero scroll) with 2×6 quick icons,
+	// 5 direct frequent rows (including 折叠块 & 分栏), and 3 cascading submenu triggers.
+	tt.Type("/")
+	tt.Advance(150 * time.Millisecond)
+	if !e.slashOpen {
+		t.Fatal("slash menu did not open")
+	}
+	entries := e.slashEntries()
+	if got := slashDefaultMenuHeight(entries); got > slashMaxH {
+		t.Fatalf("default slash menu too tall: %v DIP (want <= %d)", got, slashMaxH)
+	}
+	if len(entries) != 20 {
+		t.Fatalf("expected 20 top-level slash entries (12 quick + 5 direct + 3 submenus), got %d", len(entries))
+	}
+	for _, label := range []string{"一级标题", "四级标题", "高亮块", "分隔线", "表格", "折叠块", "分栏", "公式", "链接到文档", "媒体与文档", "图表与白板", "数据库"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Fatalf("expected %q to be visible in default slash menu", label)
+		}
+	}
+	if e.slashScroll.Y != 0 {
+		t.Fatalf("expected default slash menu to fit without scroll, got scroll.Y=%v", e.slashScroll.Y)
+	}
+
+	// 2. Quick-strip 2×6 navigation: Right clamps to index 11 (分隔线), Down from Row 1
+	// moves to Row 2, Down from Row 2 jumps straight to 表格 (index 12), and Up mirrors back to 0.
+	tt.Key(0, ui.KeyDown)
+	if e.slashIndex != 6 || entries[e.slashIndex].item.kind != "bullet" {
+		t.Fatalf("expected KeyDown from H1 to move to Row 2 col 0 (bullet, idx 6), got idx=%d kind=%q", e.slashIndex, entries[e.slashIndex].item.kind)
+	}
+	for range 10 {
+		tt.Key(0, ui.KeyRight)
+	}
+	if e.slashIndex != 11 || entries[e.slashIndex].item.kind != "rule" {
+		t.Fatalf("expected KeyRight to clamp on last quick icon (rule, index 11), got idx=%d kind=%q", e.slashIndex, entries[e.slashIndex].item.kind)
+	}
+	tt.Key(0, ui.KeyDown)
+	if e.slashIndex != 12 || entries[e.slashIndex].item.name != "表格" {
+		t.Fatalf("expected KeyDown from quick strip Row 2 to jump to 表格 (idx 12), got idx=%d name=%q", e.slashIndex, entries[e.slashIndex].item.name)
+	}
+	tt.Key(0, ui.KeyUp)
+	if e.slashIndex != 6 {
+		t.Fatalf("expected KeyUp from 表格 to return to quick strip Row 2 (idx 6), got idx=%d", e.slashIndex)
+	}
+	tt.Key(0, ui.KeyUp)
+	if e.slashIndex != 0 || entries[e.slashIndex].item.name != "一级标题" {
+		t.Fatalf("expected KeyUp from Row 2 to return to 一级标题 (idx 0), got idx=%d name=%q", e.slashIndex, entries[e.slashIndex].item.name)
+	}
+
+	// 3. Keyboard submenu navigation: Right/Enter opens, Down moves inside,
+	// Escape/Left closes submenu without dismissing "/", Enter inserts item.
+	for e.slashIndex < len(entries)-1 && (entries[e.slashIndex].submenu == nil || entries[e.slashIndex].submenu.id != "diagrams") {
+		tt.Key(0, ui.KeyDown)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Advance(150 * time.Millisecond)
+	if e.slashSub != "diagrams" || e.slashSubIndex != 0 || !tt.HasText("流程图") || !tt.HasText("手绘白板") {
+		t.Fatalf("expected diagrams submenu open at index 0, sub=%q subIdx=%d", e.slashSub, e.slashSubIndex)
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyDown)
+	tt.Advance(150 * time.Millisecond)
+	if e.slashSubIndex != 2 {
+		t.Fatalf("expected subIndex 2 (状态图), got %d", e.slashSubIndex)
+	}
+	// Escape closes submenu first while keeping slash menu open.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !e.slashOpen || e.slashSub != "" {
+		t.Fatalf("Escape should close submenu first: open=%v sub=%q", e.slashOpen, e.slashSub)
+	}
+	// Enter opens submenu, Left closes it, then reopen and insert 流程图.
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if e.slashSub != "diagrams" || e.slashSubIndex != 0 {
+		t.Fatalf("Enter on submenu row should open submenu: sub=%q subIdx=%d", e.slashSub, e.slashSubIndex)
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	if !e.slashOpen || e.slashSub != "" {
+		t.Fatalf("Left should close submenu: open=%v sub=%q", e.slashOpen, e.slashSub)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if e.slashOpen || e.Doc.Blocks[0].Kind != "code" || e.Doc.Blocks[0].Language != "mermaid" {
+		t.Fatalf("Enter inside submenu did not insert mermaid flowchart: open=%v kind=%q lang=%q", e.slashOpen, e.Doc.Blocks[0].Kind, e.Doc.Blocks[0].Language)
+	}
+
+	// 4. Pointer hover opens cascading submenu and clicking inserts PDF callback.
+	e.SetSelection(e.Len(), e.Len())
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	tt.Type("/")
+	tt.Advance(150 * time.Millisecond)
+	subRow, ok := tt.Find("媒体与文档")
+	if !ok {
+		t.Fatal("missing 媒体与文档 submenu trigger")
+	}
+	tt.Move(subRow.X+subRow.W/2, subRow.Y+subRow.H/2)
+	tt.Advance(150 * time.Millisecond)
+	if e.slashSub != "media" || !tt.HasText("图片") || !tt.HasText("PDF 文档") {
+		t.Fatalf("hovering 媒体与文档 did not open media submenu: sub=%q", e.slashSub)
+	}
+	pdfRow, ok := tt.Find("PDF 文档")
+	if !ok {
+		t.Fatal("missing PDF 文档 in media submenu")
+	}
+	tt.Move(pdfRow.X+pdfRow.W/2, pdfRow.Y+pdfRow.H/2)
+	tt.Advance(150 * time.Millisecond)
+	if e.slashSubIndex != 1 {
+		t.Fatalf("hovering PDF 文档 did not update slashSubIndex: got %d", e.slashSubIndex)
+	}
+	tt.ClickAt(pdfRow.X+pdfRow.W/2, pdfRow.Y+pdfRow.H/2)
+	tt.Frame()
+	if e.slashOpen || pdfCalled != 1 {
+		t.Fatalf("clicking PDF 文档 did not trigger AttachPDF: open=%v called=%d", e.slashOpen, pdfCalled)
+	}
+
+	// 5. Stationary pointer parked over a row when "/" opens must not hijack slashIndex 0.
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	tt.Type("/")
+	tt.Advance(150 * time.Millisecond)
+	formulaRow, ok := tt.Find("公式")
+	if !ok {
+		t.Fatal("missing 公式 row")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Move(formulaRow.X+formulaRow.W/2, formulaRow.Y+formulaRow.H/2)
+	tt.Frame()
+	tt.Type("/")
+	tt.Advance(150 * time.Millisecond)
+	if !e.slashOpen || e.slashIndex != 0 {
+		t.Fatalf("stationary pointer hijacked fresh slash menu: open=%v idx=%d", e.slashOpen, e.slashIndex)
+	}
+
+	// 6. Filtered search flattens submenu items and supports category keywords.
+	tt.Type("图表")
+	tt.Frame()
+	if e.slashSub != "" {
+		t.Fatalf("filtered query should keep submenu closed, got %q", e.slashSub)
+	}
+	if !tt.HasText("流程图") || !tt.HasText("手绘白板") {
+		t.Fatalf("category search 图表 did not flatten diagrams submenu: %v", tt.Texts())
+	}
+	for range 2 {
+		tt.Key(0, ui.KeyBackspace)
+	}
+	tt.Type("pdf")
+	tt.Frame()
+	if got := e.slashEntries(); len(got) == 0 || got[0].item.kind != "pdf" {
+		t.Fatalf("expected pdf first in filtered search, got %+v", got)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if pdfCalled != 2 || e.slashOpen {
+		t.Fatalf("Enter on filtered pdf did not trigger AttachPDF: called=%d open=%v", pdfCalled, e.slashOpen)
+	}
+
+	// 7. Narrow viewport keeps cascading submenu strictly inside window bounds.
+	tt.SetSize(380, 500)
+	tt.Frame()
+	tt.Type("/")
+	tt.Advance(150 * time.Millisecond)
+	for e.slashIndex < len(e.slashEntries())-1 && (e.slashEntries()[e.slashIndex].submenu == nil || e.slashEntries()[e.slashIndex].submenu.id != "media") {
+		tt.Key(0, ui.KeyDown)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Advance(150 * time.Millisecond)
+	imgRow, ok := tt.Find("图片")
+	if !ok {
+		t.Fatal("missing 图片 in media submenu")
+	}
+	if imgRow.X < 0 || imgRow.X+imgRow.W > 380 || imgRow.Y < 0 || imgRow.Y+imgRow.H > 500 {
+		t.Fatalf("submenu item clipped out of 380x500 window: %+v", imgRow)
 	}
 }

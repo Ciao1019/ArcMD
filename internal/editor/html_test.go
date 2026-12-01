@@ -24,14 +24,14 @@ func TestImportHTML(t *testing.T) {
 	want := []string{
 		"heading:Title", "paragraph:Some bold, italic, Ctrl, “quoted” and a link.", "paragraph:Second line",
 		"bullet:one", "bullet:nested", "task:done", "numbered:first", "quote:quoted",
-		`code:fmt.Println("hi")`, "rule:", "table:", "paragraph:pic",
+		`code:fmt.Println("hi")`, "rule:", "table:", "image:pic",
 	}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("blocks\n got %q\nwant %q", got, want)
 	}
 	b := doc.Blocks
-	if b[0].Level != 1 || b[4].Indent != 1 || !b[5].Checked || b[8].Language != "go" {
-		t.Errorf("attributes: level %d indent %d checked %v lang %q", b[0].Level, b[4].Indent, b[5].Checked, b[8].Language)
+	if b[0].Level != 1 || b[4].Indent != 1 || !b[5].Checked || b[8].Language != "go" || b[11].URL != "https://x/y.png" {
+		t.Errorf("attributes: level %d indent %d checked %v lang %q img %q", b[0].Level, b[4].Indent, b[5].Checked, b[8].Language, b[11].URL)
 	}
 	runs := b[1].Runs
 	if !runs[1].Style.Bold || !runs[3].Style.Italic || !runs[5].Style.Kbd || runs[5].Style.Code || runs[7].Style.Link != "https://go.dev" {
@@ -100,5 +100,106 @@ func TestImportHTMLDocumentReaderFeatures(t *testing.T) {
 	}
 	if err := res.Doc.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestImportHTMLRemoteImages(t *testing.T) {
+	uuidURL := "https://cdn.example.com/2335/f4cfba3e-48e8-496b-98c2-a036b424d923"
+	src := `<ol start="3"><li>第三条<br>续行<br><span><img src="` + uuidURL + `" alt="image.png"></span></li></ol>
+<p><a href="` + uuidURL + `"><img src="` + uuidURL + `" alt="self-linked"></a></p>
+<p><img src="data:image/svg+xml,%3Csvg/%3E" data-src="https://cdn.example.com/lazy.webp" alt="lazy"></p>
+<picture><source srcset="https://cdn.example.com/hero.png"><img alt="hero"></picture>
+<p>前缀 <img src="https://cdn.example.com/icon.png" alt="ico" width="20" height="18"> 后缀</p>
+<p><a href="https://example.com/ci"><img src="https://cdn.example.com/badge.svg" alt="CI"></a> <img src="https://cdn.example.com/b2.svg" alt="B2"></p>
+<table><tr><td><img src="https://cdn.example.com/cell.png" alt="cell"></td></tr></table>
+<p><img src="https://cdn.example.com/pixel.gif" width="1" height="1" alt="track">keep</p>
+<p><img src="file:///Users/alice/secret.png" alt="local-only"><img src="/static/rel.png" alt="rel-only"><img src="javascript:alert(1)" alt="xss"></p>
+<pre><code>line<img src="https://cdn.example.com/in-pre.png" alt="ignored"></code></pre>`
+
+	doc := ImportHTML(src)
+	if err := doc.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+
+	// Standalone images (extensionless UUID, self-linked, data-src lazy, <picture>) become image blocks.
+	wantStandalone := []struct {
+		url string
+		alt string
+	}{
+		{uuidURL, "image.png"},
+		{uuidURL, "self-linked"},
+		{"https://cdn.example.com/lazy.webp", "lazy"},
+		{"https://cdn.example.com/hero.png", "hero"},
+	}
+	var gotStandalone []struct{ url, alt string }
+	for _, b := range doc.Blocks {
+		if b.Kind == "image" {
+			gotStandalone = append(gotStandalone, struct{ url, alt string }{b.URL, b.Text()})
+		}
+	}
+	if len(gotStandalone) != len(wantStandalone) {
+		t.Fatalf("standalone image blocks = %+v; want %+v", gotStandalone, wantStandalone)
+	}
+	for i, w := range wantStandalone {
+		if gotStandalone[i] != w {
+			t.Fatalf("standalone[%d] = %+v; want %+v", i, gotStandalone[i], w)
+		}
+	}
+
+	// Inline images preserve surrounding text, dimensions, links, and table cell placement.
+	var sawInlineText, sawLinkedBadges, sawTableImg, sawTrackedKeep, sawUnsafeFallback bool
+	for _, b := range doc.Blocks {
+		if b.Kind == "paragraph" && len(b.Runs) == 3 && b.Runs[0].Text == "前缀 " && b.Runs[1].IsImage() && b.Runs[2].Text == " 后缀" {
+			img := b.Runs[1].Image
+			if img.URL != "https://cdn.example.com/icon.png" || img.Alt != "ico" || img.Width != 20 || img.Height != 18 {
+				t.Fatalf("inline image attrs = %+v", img)
+			}
+			sawInlineText = true
+		}
+		if b.Kind == "paragraph" && len(b.Runs) == 3 && b.Runs[0].IsImage() && b.Runs[2].IsImage() {
+			if b.Runs[0].Image.URL == "https://cdn.example.com/badge.svg" && b.Runs[0].Style.Link == "https://example.com/ci" &&
+				b.Runs[2].Image.URL == "https://cdn.example.com/b2.svg" && b.Runs[2].Style.Link == "" {
+				sawLinkedBadges = true
+			}
+		}
+		if b.Kind == "table" {
+			cell := b.Children[0].Children[0]
+			if len(cell.Runs) == 1 && cell.Runs[0].IsImage() && cell.Runs[0].Image.URL == "https://cdn.example.com/cell.png" {
+				sawTableImg = true
+			}
+		}
+		if b.Kind == "paragraph" && b.Text() == "keep" && len(b.Runs) == 1 && !b.Runs[0].IsImage() {
+			sawTrackedKeep = true
+		}
+		if b.Kind == "paragraph" && b.Text() == "local-onlyrel-onlyxss" {
+			for _, r := range b.Runs {
+				if r.IsImage() || r.Style.Link != "" {
+					t.Fatalf("non-remote/unsafe <img> leaked image or link: %+v", r)
+				}
+			}
+			sawUnsafeFallback = true
+		}
+		if b.Kind == "code" && b.Text() != "line" {
+			t.Fatalf("<pre> code block text = %q; want %q", b.Text(), "line")
+		}
+	}
+	if !sawInlineText || !sawLinkedBadges || !sawTableImg || !sawTrackedKeep || !sawUnsafeFallback {
+		t.Fatalf("missing expected blocks: inline=%v badges=%v table=%v track=%v fallback=%v\nblocks=%+v",
+			sawInlineText, sawLinkedBadges, sawTableImg, sawTrackedKeep, sawUnsafeFallback, doc.Blocks)
+	}
+
+	md := ExportMarkdown(doc)
+	for _, want := range []string{
+		"![image.png](" + uuidURL + ")",
+		"![lazy](https://cdn.example.com/lazy.webp)",
+		"[![CI](https://cdn.example.com/badge.svg)](https://example.com/ci)",
+		"| ![cell](https://cdn.example.com/cell.png) |",
+	} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("ExportMarkdown missing %q:\n%s", want, md)
+		}
+	}
+	if strings.Contains(md, "[image.png](") && !strings.Contains(md, "![image.png](") {
+		t.Fatalf("image degraded to markdown link:\n%s", md)
 	}
 }

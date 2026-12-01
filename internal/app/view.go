@@ -28,6 +28,7 @@ func (a *App) Content() *ui.Content { return ui.View(a.View) }
 
 // View builds the window from the state, every frame.
 func (a *App) View(c *ui.Context) {
+	a.services = c.Services()
 	a.now, a.reduceMotion = c.Now(), c.Preferences().ReduceMotion
 	a.applyPendingDatabasePeekMode()
 	winW, _ := c.Size()
@@ -208,6 +209,8 @@ func (a *App) View(c *ui.Context) {
 	a.updateWindowView(c)
 	a.communityGroupView(c)
 	a.pdfExportView(c)
+	a.imageExportView(c)
+	a.docxExportView(c)
 	a.pluginSettingsView(c)
 	a.pluginInstallConfirmView(c)
 	a.pluginMarkdownView(c)
@@ -219,6 +222,7 @@ func (a *App) View(c *ui.Context) {
 	if a.captureSplits() {
 		a.saveState()
 	}
+	a.clearStartupGuard()
 }
 
 // shortcuts handles the window's keys.

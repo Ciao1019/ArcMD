@@ -315,3 +315,139 @@ func TestSearchUTF8ZeroCopyAndLiveOverlay(t *testing.T) {
 		t.Fatalf("expected 3 hits across base + modified + unsaved live docs, got %+v", liveHits)
 	}
 }
+
+func TestDiskBackedCacheSearchBacklinksTagsAndIncrementalRefresh(t *testing.T) {
+	prevBudget := inlineTextBudget
+	inlineTextBudget = 2048
+	t.Cleanup(func() { inlineTextBudget = prevBudget })
+
+	dir := t.TempDir()
+	cachePath := filepath.Join(t.TempDir(), "search-cache.bin")
+	pad := strings.Repeat("普通知识库段落用于触发磁盘外置缓存路径。\n", 40)
+
+	write(t, dir, "Alpha.md", "🚀\n"+pad+"这里提到关键特性 QuantumCache 以及链接 [[Beta]] 和标签 #Work/2026 #Perf")
+	write(t, dir, "Beta.md", pad+"关于 Beta 的详细说明，包含 #Perf 标签")
+	write(t, dir, "Gamma.md", pad+"第三篇文档同时链接 [[Beta|别名]] 与 [[Alpha#节]]，含关键字 QuantumCache 和 #Archive")
+
+	reads := 0
+	extract := func(_, content string) (Extracted, error) {
+		reads++
+		icon := ""
+		if strings.HasPrefix(content, "🚀\n") {
+			icon = "🚀"
+			content = strings.TrimPrefix(content, "🚀\n")
+		}
+		return Extracted{Text: content, Icon: icon}, nil
+	}
+	roots := []Root{{Space: "sp", Path: dir}}
+
+	ix, changed := RefreshToCache(nil, roots, cachePath, extract, nil)
+	if !changed || ix.Len() != 3 || reads != 3 {
+		t.Fatalf("cold RefreshToCache: changed=%v len=%d reads=%d", changed, ix.Len(), reads)
+	}
+	if ix.cachePath != cachePath || ix.cacheGen == 0 {
+		t.Fatalf("expected disk-backed index for >2KiB corpus, got cachePath=%q gen=%d", ix.cachePath, ix.cacheGen)
+	}
+	for _, k := range ix.order {
+		e := ix.entries[k]
+		if !e.diskBacked || e.text != "" {
+			t.Fatalf("expected entry %v text spilled to disk, diskBacked=%v textLen=%d", k, e.diskBacked, len(e.text))
+		}
+	}
+
+	verify := func(label string, idx *Index) {
+		t.Helper()
+		if !idx.Has("sp", "Alpha.md") || idx.Has("sp", "Missing.md") {
+			t.Fatalf("%s: Has mismatch", label)
+		}
+		if got := idx.Icon("sp", "Alpha.md"); got != "🚀" {
+			t.Fatalf("%s: Icon = %q, want 🚀", label, got)
+		}
+		if txt, ok := idx.TextOf("sp", "Beta.md"); !ok || !strings.Contains(txt, "Beta 的详细说明") {
+			t.Fatalf("%s: TextOf(Beta) = %q, %v", label, txt, ok)
+		}
+		if hits := idx.Search("QuantumCache", nil, 10); len(hits) != 2 {
+			t.Fatalf("%s: Search(QuantumCache) = %+v, want 2 hits", label, hits)
+		}
+		if hits := idx.SearchMulti("QuantumCache 别名", nil, 10); len(hits) != 1 || hits[0].Path != "Gamma.md" {
+			t.Fatalf("%s: SearchMulti = %+v, want Gamma.md", label, hits)
+		}
+		if bl := idx.Backlinks("Beta", Live{Space: "sp", Path: "Beta.md"}, nil); len(bl) != 2 {
+			t.Fatalf("%s: Backlinks(Beta) = %+v, want 2 hits", label, bl)
+		}
+		if bl := idx.Backlinks("Alpha", Live{Space: "sp", Path: "Alpha.md"}, nil); len(bl) != 1 || bl[0].Path != "Gamma.md" {
+			t.Fatalf("%s: Backlinks(Alpha) = %+v, want Gamma.md", label, bl)
+		}
+		if tagged := idx.Tagged("work", nil); len(tagged) != 1 || tagged[0].Path != "Alpha.md" {
+			t.Fatalf("%s: Tagged(work) = %+v, want Alpha.md", label, tagged)
+		}
+		tags := idx.Tags(nil)
+		if len(tags) != 3 || tags[0].Name != "Perf" || tags[0].Count != 2 {
+			t.Fatalf("%s: Tags = %+v", label, tags)
+		}
+	}
+
+	verify("cold-RefreshToCache", ix)
+
+	// Unchanged RefreshToCache reuses the exact snapshot with zero file reads.
+	reads = 0
+	ixSame, changedSame := RefreshToCache(ix, roots, cachePath, extract, nil)
+	if changedSame || ixSame != ix || reads != 0 {
+		t.Fatalf("unchanged RefreshToCache: changed=%v samePtr=%v reads=%d", changedSame, ixSame == ix, reads)
+	}
+
+	// Reloading from disk keeps text off-heap and preserves all query features.
+	loaded, err := LoadCache(cachePath)
+	if err != nil {
+		t.Fatalf("LoadCache: %v", err)
+	}
+	for _, k := range loaded.order {
+		e := loaded.entries[k]
+		if !e.diskBacked || e.text != "" {
+			t.Fatalf("LoadCache did not keep %v disk-backed: diskBacked=%v textLen=%d", k, e.diskBacked, len(e.text))
+		}
+	}
+	verify("LoadCache", loaded)
+
+	// WithLive overlays unsaved edits over a disk-backed snapshot without loading disk text.
+	over := loaded.WithLive([]Live{{Space: "sp", Path: "Beta.md", Text: "实时未保存编辑 QuantumCache [[Alpha]] #LiveOnly"}})
+	if hits := over.Search("QuantumCache", nil, 10); len(hits) != 3 {
+		t.Fatalf("WithLive Search = %+v, want 3 hits", hits)
+	}
+	if bl := over.Backlinks("Alpha", Live{Space: "sp", Path: "Alpha.md"}, nil); len(bl) != 2 {
+		t.Fatalf("WithLive Backlinks(Alpha) = %+v, want 2 hits", bl)
+	}
+	if tagged := over.Tagged("LiveOnly", nil); len(tagged) != 1 || tagged[0].Path != "Beta.md" {
+		t.Fatalf("WithLive Tagged(LiveOnly) = %+v", tagged)
+	}
+
+	// Incremental update: editing 1 file reads only that file and streams unchanged texts from disk cache.
+	reads = 0
+	write(t, dir, "Beta.md", pad+"更新后的 Beta 文档，新增 UpdatedNeedle 关键词与 [[Alpha]] #Perf")
+	if err := os.Chtimes(filepath.Join(dir, "Beta.md"), time.Now().Add(2*time.Second), time.Now().Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	ixNext, changedNext := RefreshToCache(loaded, roots, cachePath, extract, nil)
+	if !changedNext || reads != 1 || ixNext.cacheGen == loaded.cacheGen {
+		t.Fatalf("incremental RefreshToCache: changed=%v reads=%d sameGen=%v", changedNext, reads, ixNext.cacheGen == loaded.cacheGen)
+	}
+	if hits := ixNext.Search("UpdatedNeedle", nil, 10); len(hits) != 1 || hits[0].Path != "Beta.md" {
+		t.Fatalf("incremental Search(UpdatedNeedle) = %+v", hits)
+	}
+	if bl := ixNext.Backlinks("Alpha", Live{Space: "sp", Path: "Alpha.md"}, nil); len(bl) != 2 {
+		t.Fatalf("incremental Backlinks(Alpha) = %+v, want 2 hits", bl)
+	}
+
+	// Missing cache file triggers clean self-healing rebuild on next RefreshToCache.
+	if err := os.Remove(cachePath); err != nil {
+		t.Fatal(err)
+	}
+	reads = 0
+	healed, changedHealed := RefreshToCache(ixNext, roots, cachePath, extract, nil)
+	if !changedHealed || reads != 3 {
+		t.Fatalf("self-heal RefreshToCache: changed=%v reads=%d", changedHealed, reads)
+	}
+	if hits := healed.Search("UpdatedNeedle", nil, 10); len(hits) != 1 {
+		t.Fatalf("healed Search = %+v", hits)
+	}
+}

@@ -87,17 +87,27 @@ func (m *MarkdownSourceMap) SourceOffset(doc *document.Document, anchor SourceAn
 // BlockAtRuneOffset maps a rune offset in m.source back to the owning
 // top-level block ID in doc.
 func (m *MarkdownSourceMap) BlockAtRuneOffset(doc *document.Document, targetRune int) (blockID string, atOrBeforeFirst bool) {
+	id, before, _ := m.BlockAndFractionAtRuneOffset(doc, targetRune)
+	return id, before
+}
+
+// BlockAndFractionAtRuneOffset maps targetRune in m.source to the owning
+// top-level block ID in doc, whether targetRune precedes the first body block,
+// and the [0, 1] relative offset within that block's source span.
+func (m *MarkdownSourceMap) BlockAndFractionAtRuneOffset(doc *document.Document, targetRune int) (blockID string, atOrBeforeFirst bool, relFrac float32) {
 	if doc == nil || len(doc.Blocks) == 0 {
-		return "", true
+		return "", true, 0
 	}
 	if m == nil || m.doc == nil || len(m.doc.Blocks) == 0 {
-		return doc.Blocks[0].ID, true
+		return doc.Blocks[0].ID, true, 0
 	}
 	targetByte := runeToByteOffset(m.source, targetRune)
 	match := m.alignBlocks(doc)
 
 	firstStart := -1
 	chosen := doc.Blocks[0].ID
+	var chosenSpan [2]int
+	hasChosenSpan := false
 	for i, b := range doc.Blocks {
 		if b == nil {
 			continue
@@ -113,20 +123,135 @@ func (m *MarkdownSourceMap) BlockAtRuneOffset(doc *document.Document, targetRune
 		if firstStart < 0 {
 			firstStart = sp[0]
 			chosen = b.ID
+			chosenSpan, hasChosenSpan = sp, true
 			if targetByte < firstStart {
-				return chosen, true
+				return chosen, true, 0
 			}
 		}
 		if sp[0] <= targetByte {
 			chosen = b.ID
+			chosenSpan, hasChosenSpan = sp, true
 		} else {
 			break
 		}
 	}
 	if firstStart < 0 {
-		return doc.Blocks[0].ID, targetByte < m.bodyOffset
+		return doc.Blocks[0].ID, targetByte < m.bodyOffset, 0
 	}
-	return chosen, targetByte < firstStart
+	if hasChosenSpan && chosenSpan[1] > chosenSpan[0] {
+		f := float32(targetByte-chosenSpan[0]) / float32(chosenSpan[1]-chosenSpan[0])
+		relFrac = min(max(f, 0), 1)
+	}
+	return chosen, targetByte < firstStart, relFrac
+}
+
+// SourceLineSpan resolves anchor in doc to an inclusive 0-based [startLine, endLine]
+// range in m.source (trimming trailing blank separator lines). An empty BlockID
+// resolves the YAML frontmatter span when present.
+func (m *MarkdownSourceMap) SourceLineSpan(doc *document.Document, anchor SourceAnchor) (startLine, endLine int, ok bool) {
+	if m == nil || m.source == "" {
+		return 0, 0, false
+	}
+	if anchor.BlockID == "" {
+		if m.bodyOffset > 0 {
+			return byteSpanToLineRange(m.source, 0, m.bodyOffset)
+		}
+		return 0, 0, false
+	}
+	if doc == nil || len(doc.Blocks) == 0 {
+		return 0, 0, false
+	}
+	targetIdx := -1
+	for i, b := range doc.Blocks {
+		if b != nil && b.ID == anchor.BlockID {
+			targetIdx = i
+			break
+		}
+	}
+	if targetIdx < 0 {
+		return 0, 0, false
+	}
+	match := m.alignBlocks(doc)
+	srcIdx := match[targetIdx]
+	if srcIdx < 0 {
+		byteOff := min(max(m.fallbackByteOffset(doc, match, targetIdx), 0), len(m.source))
+		ln := strings.Count(m.source[:byteOff], "\n")
+		return ln, ln, true
+	}
+	docBlk := doc.Blocks[targetIdx]
+	srcBlk := m.doc.Blocks[srcIdx]
+	sp, hasSpan := m.narrowAnchorSpan(docBlk, srcBlk, anchor.LeafID)
+	if !hasSpan {
+		byteOff := min(max(m.fallbackByteOffset(doc, match, targetIdx), 0), len(m.source))
+		ln := strings.Count(m.source[:byteOff], "\n")
+		return ln, ln, true
+	}
+	return byteSpanToLineRange(m.source, sp[0], sp[1])
+}
+
+func (m *MarkdownSourceMap) narrowAnchorSpan(docBlk, srcBlk *document.Block, leafID string) ([2]int, bool) {
+	if docBlk == nil || srcBlk == nil {
+		return [2]int{}, false
+	}
+	if leafID != "" {
+		switch docBlk.Kind {
+		case "table":
+			if rowIdx, _, ok := findTableCellPath(docBlk, leafID); ok && rowIdx < len(srcBlk.Children) {
+				if rowSpan, ok := m.spanOf(srcBlk.Children[rowIdx]); ok {
+					return rowSpan, true
+				}
+			}
+		case "columns":
+			if colIdx, childIdx, ok := findColumnChildPath(docBlk, leafID); ok &&
+				colIdx < len(srcBlk.Children) && childIdx < len(srcBlk.Children[colIdx].Children) {
+				docChild := docBlk.Children[colIdx].Children[childIdx]
+				srcChild := srcBlk.Children[colIdx].Children[childIdx]
+				if childSpan, ok := m.narrowAnchorSpan(docChild, srcChild, leafID); ok {
+					return childSpan, true
+				}
+			}
+		case "toggle":
+			if leafID != docBlk.ID {
+				for i, child := range docBlk.Children {
+					if child != nil && (child.ID == leafID || blockContainsID(child, leafID)) && i < len(srcBlk.Children) {
+						if childSpan, ok := m.narrowAnchorSpan(child, srcBlk.Children[i], leafID); ok {
+							return childSpan, true
+						}
+						break
+					}
+				}
+			}
+		}
+	}
+	return m.spanOf(srcBlk)
+}
+
+func byteSpanToLineRange(src string, start, end int) (int, int, bool) {
+	if src == "" {
+		return 0, 0, false
+	}
+	start = min(max(start, 0), len(src))
+	end = min(max(end, start), len(src))
+	trimEnd := end
+	for trimEnd > start {
+		// Strip trailing newline and any blank whitespace-only trailing lines.
+		i := trimEnd
+		for i > start && (src[i-1] == ' ' || src[i-1] == '\t') {
+			i--
+		}
+		if i > start && src[i-1] == '\n' {
+			i--
+			if i > start && src[i-1] == '\r' {
+				i--
+			}
+			trimEnd = i
+			continue
+		}
+		break
+	}
+	startLine := strings.Count(src[:start], "\n")
+	endLine := max(startLine, strings.Count(src[:trimEnd], "\n"))
+	return startLine, endLine, true
 }
 
 func (m *MarkdownSourceMap) spanOf(b *document.Block) ([2]int, bool) {

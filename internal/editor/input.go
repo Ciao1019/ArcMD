@@ -78,6 +78,10 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 	if e.handleCompactScrollInput(ev) {
 		return true
 	}
+	if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+		e.clickSeq++
+		e.clickPoint = ui.Point{X: ev.X, Y: ev.Y}
+	}
 	if e.structuralPointer(ev) {
 		return true
 	}

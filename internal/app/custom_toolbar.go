@@ -173,10 +173,11 @@ func (a *App) toolbarItemActive(d *document, id string) bool {
 	if id == "source" {
 		return d.source
 	}
-	if d.source || d.ed == nil || d.ed.ReadOnly {
+	ed := d.toolbarRichEditor()
+	if ed == nil || ed.ReadOnly {
 		return false
 	}
-	style := d.ed.Engine.CurrentStyle()
+	style := ed.Engine.CurrentStyle()
 	switch id {
 	case "bold":
 		return style.Bold
@@ -191,7 +192,7 @@ func (a *App) toolbarItemActive(d *document, id string) bool {
 	case "annotate":
 		return style.Annotation != ""
 	}
-	leaf := d.ed.Engine.LeafAt(d.ed.Caret)
+	leaf := ed.Engine.LeafAt(ed.Caret)
 	if leaf.Block == nil {
 		return false
 	}
@@ -238,10 +239,10 @@ func (a *App) runToolbarItem(d *document, id string) {
 		run(a.toggleSource)
 		return
 	}
-	if d.source || d.ed == nil || d.ed.ReadOnly {
+	ed := d.toolbarRichEditor()
+	if ed == nil || ed.ReadOnly {
 		return
 	}
-	ed := d.ed
 	run(func() {
 		switch id {
 		case "table":
@@ -331,7 +332,8 @@ func (a *App) customToolbarCorner(c *ui.Context, d *document, cardWidth float32)
 			if !ok {
 				continue
 			}
-			disabled := id != "source" && (d.source || d.ed == nil || d.ed.ReadOnly)
+			richEd := d.toolbarRichEditor()
+			disabled := id != "source" && (richEd == nil || richEd.ReadOnly)
 			tip := a.toolbarItemTooltip(def)
 			if id == "source" && d.source {
 				tip = a.withKey(i18n.T("返回富文本编辑"), "source")
@@ -361,7 +363,8 @@ func (a *App) customToolbarCorner(c *ui.Context, d *document, cardWidth float32)
 					if !ok {
 						continue
 					}
-					disabled := id != "source" && (d.source || d.ed == nil || d.ed.ReadOnly)
+					richEd := d.toolbarRichEditor()
+					disabled := id != "source" && (richEd == nil || richEd.ReadOnly)
 					label := i18n.T(def.label)
 					if id == "source" && d.source {
 						label = i18n.T("返回富文本编辑")

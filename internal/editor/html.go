@@ -1,12 +1,12 @@
 package editor
 
 import (
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
-	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
@@ -544,10 +544,14 @@ func (h *htmlImporter) flush() {
 	if b.Kind != "code" {
 		// Collapse the whitespace HTML ignores; trim the ends.
 		for i := range b.Runs {
-			b.Runs[i].Text = collapseSpace(b.Runs[i].Text)
+			if !b.Runs[i].IsImage() {
+				b.Runs[i].Text = collapseSpace(b.Runs[i].Text)
+			}
 		}
-		if len(b.Runs) > 0 {
+		if len(b.Runs) > 0 && !b.Runs[0].IsImage() {
 			b.Runs[0].Text = strings.TrimLeft(b.Runs[0].Text, " ")
+		}
+		if len(b.Runs) > 0 && !b.Runs[len(b.Runs)-1].IsImage() {
 			last := len(b.Runs) - 1
 			b.Runs[last].Text = strings.TrimRight(b.Runs[last].Text, " ")
 		}
@@ -588,24 +592,36 @@ func (h *htmlImporter) text(s string, style document.Style) {
 		if !h.pre && strings.TrimSpace(strings.ReplaceAll(s, " ", " ")) == "" {
 			return
 		}
-		kind := h.kind
-		if kind == "" {
-			kind = "paragraph"
-		}
-		align := ""
-		if kind == "paragraph" || kind == "heading" {
-			align = h.align
-		}
-		bg := ""
-		if document.AllowsBlockBackground(kind) {
-			bg = h.bg
-		}
-		h.cur = &document.Block{ID: document.NewID(), Kind: kind, Level: h.level, Indent: h.indent, Align: align, Background: bg}
-		if h.checked != nil {
-			h.cur.Kind, h.cur.Checked = "task", *h.checked
-		}
+		h.ensureCurBlock()
 	}
 	h.cur.Runs = append(h.cur.Runs, document.Run{Text: s, Style: style})
+}
+
+func (h *htmlImporter) ensureCurBlock() {
+	if h.cur != nil {
+		return
+	}
+	kind := h.kind
+	if kind == "" {
+		kind = "paragraph"
+	}
+	align := ""
+	if kind == "paragraph" || kind == "heading" {
+		align = h.align
+	}
+	bg := ""
+	if document.AllowsBlockBackground(kind) {
+		bg = h.bg
+	}
+	h.cur = &document.Block{ID: document.NewID(), Kind: kind, Level: h.level, Indent: h.indent, Align: align, Background: bg}
+	if h.checked != nil {
+		h.cur.Kind, h.cur.Checked = "task", *h.checked
+	}
+}
+
+func (h *htmlImporter) inlineImage(img document.InlineImage, style document.Style) {
+	h.ensureCurBlock()
+	h.cur.Runs = append(h.cur.Runs, document.InlineImageRun(img, style))
 }
 
 // block runs inside with what new blocks become set, flushing around it.
@@ -937,10 +953,28 @@ func (h *htmlImporter) walk(n *html.Node, style document.Style) {
 		h.flush()
 		h.appendBlock(document.NewBlock("rule", ""))
 		return
+	case atom.Picture:
+		if h.pre {
+			return
+		}
+		if !h.embedImages {
+			if pictureIsTinyTrackingPixel(n) {
+				return
+			}
+			if img, _, ok := parsePictureInlineImage(n); ok && isRemoteHTTPImageURL(img.URL) {
+				h.emitPastedImage(n, img, style)
+				return
+			}
+		}
+		h.children(n, style)
+		return
 	case atom.Img:
-		h.flush()
-		src := strings.TrimSpace(attr(n, "src"))
+		if h.pre {
+			return
+		}
 		if h.embedImages {
+			h.flush()
+			src := strings.TrimSpace(attr(n, "src"))
 			if isTinyTrackingPixel(n) {
 				return
 			}
@@ -953,21 +987,26 @@ func (h *htmlImporter) walk(n *html.Node, style document.Style) {
 				h.appendBlock(b)
 				return
 			}
-		}
-		if src == "" || strings.HasPrefix(strings.ToLower(src), "data:") || !safeLinkURL(src) {
 			if alt := attr(n, "alt"); alt != "" {
 				h.text(alt, style)
 			}
 			return
 		}
-		// A picture elsewhere is a link to it: ArcMD shows pictures kept
-		// beside the document.
-		label := attr(n, "alt")
-		if label == "" {
-			label = i18n.T("图片")
+		if isTinyTrackingPixel(n) {
+			return
 		}
-		h.text(label, document.Style{Link: src})
-		h.flush()
+		if src := htmlImgRemoteSrc(n); src != "" {
+			h.emitPastedImage(n, document.InlineImage{
+				URL:    src,
+				Alt:    attr(n, "alt"),
+				Width:  parseHTMLWidth(n),
+				Height: parseHTMLHeight(n),
+			}, style)
+			return
+		}
+		if alt := attr(n, "alt"); alt != "" {
+			h.text(alt, style)
+		}
 		return
 	case atom.Ul, atom.Ol, atom.Menu:
 		if h.pre {
@@ -1145,6 +1184,132 @@ func isTinyTrackingPixel(img *html.Node) bool {
 	w := strings.TrimSpace(strings.TrimSuffix(strings.ToLower(attr(img, "width")), "px"))
 	h := strings.TrimSpace(strings.TrimSuffix(strings.ToLower(attr(img, "height")), "px"))
 	return (w == "1" && h == "1") || w == "0" || h == "0"
+}
+
+func pictureIsTinyTrackingPixel(pic *html.Node) bool {
+	if pic == nil || pic.Type != html.ElementNode || pic.DataAtom != atom.Picture {
+		return false
+	}
+	for c := pic.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode && c.DataAtom == atom.Img {
+			return isTinyTrackingPixel(c)
+		}
+	}
+	return false
+}
+
+func isRemoteHTTPImageURL(src string) bool {
+	trimmed := strings.TrimSpace(src)
+	if !safeImageURL(trimmed) {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	return (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) && u.Host != ""
+}
+
+func htmlImgRemoteSrc(n *html.Node) string {
+	src := strings.TrimSpace(attr(n, "src"))
+	if isRemoteHTTPImageURL(src) {
+		return src
+	}
+	low := strings.ToLower(src)
+	if src == "" || strings.HasPrefix(low, "data:") || strings.HasPrefix(low, "blob:") {
+		if dataSrc := strings.TrimSpace(attr(n, "data-src")); isRemoteHTTPImageURL(dataSrc) {
+			return dataSrc
+		}
+	}
+	return ""
+}
+
+func (h *htmlImporter) emitPastedImage(n *html.Node, img document.InlineImage, style document.Style) {
+	if h.inTableCell || h.cur != nil || (style.Link != "" && style.Link != img.URL) || htmlHasTrailingInlineSibling(n) {
+		h.inlineImage(img, style)
+		return
+	}
+	h.flush()
+	b := document.NewBlock("image", strings.TrimSpace(img.Alt))
+	b.URL = img.URL
+	h.appendBlock(b)
+}
+
+func isHTMLBlockBoundary(a atom.Atom) bool {
+	switch a {
+	case atom.Html, atom.Body, atom.P, atom.Div, atom.Section, atom.Article, atom.Header, atom.Footer,
+		atom.Main, atom.Aside, atom.Nav, atom.Figure, atom.Figcaption, atom.Dt, atom.Dd, atom.Address,
+		atom.Center, atom.Summary, atom.Dl, atom.Details, atom.Blockquote, atom.Pre, atom.Hr,
+		atom.Ul, atom.Ol, atom.Menu, atom.Li, atom.Table, atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr,
+		atom.Td, atom.Th, atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6:
+		return true
+	}
+	return false
+}
+
+func htmlNodeStartsInline(n *html.Node) (inline, blockBreak bool) {
+	if n == nil {
+		return false, false
+	}
+	switch n.Type {
+	case html.TextNode:
+		return strings.TrimSpace(strings.ReplaceAll(n.Data, "\u00a0", " ")) != "", false
+	case html.ElementNode:
+		switch n.DataAtom {
+		case atom.Head, atom.Script, atom.Style, atom.Title, atom.Meta, atom.Link, atom.Noscript, atom.Template, atom.Button, atom.Input:
+			return false, false
+		case atom.Br:
+			return false, true
+		case atom.Img:
+			if isTinyTrackingPixel(n) {
+				return false, false
+			}
+			return htmlImgRemoteSrc(n) != "" || attr(n, "alt") != "", false
+		case atom.Picture:
+			if pictureIsTinyTrackingPixel(n) {
+				return false, false
+			}
+			if img, _, ok := parsePictureInlineImage(n); ok && isRemoteHTTPImageURL(img.URL) {
+				return true, false
+			}
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				if in, brk := htmlNodeStartsInline(c); in || brk {
+					return in, brk
+				}
+			}
+			return false, false
+		}
+		if isHTMLBlockBoundary(n.DataAtom) {
+			return false, true
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if in, brk := htmlNodeStartsInline(c); in || brk {
+				return in, brk
+			}
+		}
+		return false, false
+	default:
+		return false, false
+	}
+}
+
+func htmlHasTrailingInlineSibling(n *html.Node) bool {
+	for cur := n; cur != nil; cur = cur.Parent {
+		for sib := cur.NextSibling; sib != nil; sib = sib.NextSibling {
+			in, brk := htmlNodeStartsInline(sib)
+			if in {
+				return true
+			}
+			if brk {
+				return false
+			}
+		}
+		parent := cur.Parent
+		if parent == nil || parent.Type != html.ElementNode || isHTMLBlockBoundary(parent.DataAtom) {
+			return false
+		}
+	}
+	return false
 }
 
 func safeImageEmbedURL(src string) bool {

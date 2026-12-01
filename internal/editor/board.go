@@ -120,9 +120,18 @@ type Board struct {
 	marquee             *whiteboard.Box
 	guides              []whiteboard.SnapGuide
 	bindPreviewID       string
+	bindPreviewInside   bool
+	bindPreviewMidpoint [2]float32
+	bindPreviewHasMid   bool
+	bindPreviewElbow    bool
+	arrowStartPort      int
+	arrowStartInitialID string
+	arrowStartWasInside bool
+	arrowStartAltInside bool
 	hoverScene          [2]float32
 	hoverValid          bool
 	hoverMovedSinceCopy bool
+	liveMods            ui.Modifiers
 	pasteCount          int
 	spaceDown           bool
 	panning             bool
@@ -241,31 +250,32 @@ func NewBoard(scene *whiteboard.Scene) *Board {
 		zoom = 1
 	}
 	return &Board{
-		Scene:        scene,
-		History:      whiteboard.NewHistory(),
-		Tool:         ToolSelect,
-		ShowGrid:     true,
-		StrokeColor:  "ink",
-		FillColor:    "blue",
-		FillStyle:    whiteboard.FillHachure,
-		StrokeWidth:  2,
-		StrokeStyle:  whiteboard.StrokeSolid,
-		Roughness:    1,
-		Roundness:    true,
-		Opacity:      100,
-		FontFamily:   "hand",
-		FontSize:     18,
-		TextAlign:    "center",
-		ArrowRouting: "sharp",
-		EndArrowhead: whiteboard.ArrowOpen,
-		PanX:         scene.AppState.ScrollX,
-		PanY:         scene.AppState.ScrollY,
-		Zoom:         clampZoom(zoom),
-		Selected:     map[string]bool{},
-		pathCache:    map[string]cachedBoardElem{},
-		textCache:    map[string]*ui.TextLayout{},
-		version:      1,
-		revision:     1,
+		Scene:          scene,
+		History:        whiteboard.NewHistory(),
+		Tool:           ToolSelect,
+		ShowGrid:       true,
+		StrokeColor:    "ink",
+		FillColor:      "blue",
+		FillStyle:      whiteboard.FillHachure,
+		StrokeWidth:    2,
+		StrokeStyle:    whiteboard.StrokeSolid,
+		Roughness:      1,
+		Roundness:      true,
+		Opacity:        100,
+		FontFamily:     "hand",
+		FontSize:       18,
+		TextAlign:      "center",
+		ArrowRouting:   "sharp",
+		EndArrowhead:   whiteboard.ArrowOpen,
+		PanX:           scene.AppState.ScrollX,
+		PanY:           scene.AppState.ScrollY,
+		Zoom:           clampZoom(zoom),
+		Selected:       map[string]bool{},
+		arrowStartPort: -1,
+		pathCache:      map[string]cachedBoardElem{},
+		textCache:      map[string]*ui.TextLayout{},
+		version:        1,
+		revision:       1,
 	}
 }
 
@@ -1124,27 +1134,64 @@ func (b *Board) paintOverlay(p *ui.Painter, rect ui.Rect, wb WhiteboardStyle, t 
 		}
 	}
 
-	// Arrow bind target highlight ring (both pre-drag hover in connector mode and active drag).
+	// Arrow bind target highlight (shape-accurate contour + Excalidraw-style midpoint snap dot).
 	previewID := b.bindPreviewID
-	if previewID == "" && !b.ReadOnly && b.dragMode == dragNone && b.hoverValid && (b.Tool == ToolArrow || b.Tool == ToolLine) {
-		if target := whiteboard.FindBindTarget(b.Scene, "", b.hoverScene[0], b.hoverScene[1], 18/max(0.25, b.Zoom)); target != nil {
+	previewInside := b.bindPreviewInside
+	previewMid := b.bindPreviewMidpoint
+	previewHasMid := b.bindPreviewHasMid
+	previewElbow := b.bindPreviewElbow
+	if previewID == "" && !b.ReadOnly && b.dragMode == dragNone && b.hoverValid && b.Tool == ToolArrow && b.liveMods&(ui.Cmd|ui.Ctrl) == 0 {
+		if target := whiteboard.FindBindTarget(b.Scene, "", b.hoverScene[0], b.hoverScene[1], whiteboard.MaxBindingDistance(b.Zoom)); target != nil {
 			previewID = target.ID
+			previewInside = b.liveMods&ui.Alt != 0 || whiteboard.IsPointStrictlyInsideElement(target, b.hoverScene[0], b.hoverScene[1])
+			previewElbow = b.ArrowRouting == "elbow"
+			if !previewInside || previewElbow {
+				if mp, _, ok := whiteboard.SnapToMidpoint(target, b.hoverScene[0], b.hoverScene[1], b.Zoom, previewElbow); ok {
+					previewMid = mp
+					previewHasMid = true
+				}
+			}
 		}
 	}
 	if previewID != "" {
 		if target := b.Scene.ElementByID(previewID); target != nil {
-			tb := whiteboard.ElementBounds(target)
-			x0, y0 := b.sceneToScreen(rect, tb.X-5, tb.Y-5)
-			x1, y1 := b.sceneToScreen(rect, tb.X+tb.W+5, tb.Y+tb.H+5)
-			p.Stroke(ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, wb.Selection.Alpha(0.72), 10, 2)
-			for _, pt := range [4][2]float32{
-				{tb.X + tb.W/2, tb.Y},
-				{tb.X + tb.W, tb.Y + tb.H/2},
-				{tb.X + tb.W/2, tb.Y + tb.H},
-				{tb.X, tb.Y + tb.H/2},
-			} {
-				px, py := b.sceneToScreen(rect, pt[0], pt[1])
-				p.Fill(ui.Rect{X: px - 3, Y: py - 3, W: 6, H: 6}, wb.Selection, 3)
+			poly := whiteboard.ShapeOutlinePolygon(target)
+			if len(poly) >= 3 {
+				var outline ui.Path
+				sx0, sy0 := b.sceneToScreen(rect, poly[0][0], poly[0][1])
+				outline.MoveTo(sx0, sy0)
+				for _, pt := range poly[1:] {
+					sx, sy := b.sceneToScreen(rect, pt[0], pt[1])
+					outline.LineTo(sx, sy)
+				}
+				outline.Close()
+				if previewInside {
+					p.FillPath(&outline, wb.Selection.Alpha(0.08))
+				}
+				p.StrokePath(&outline, 2, wb.Selection.Alpha(0.78))
+			}
+			// Show midpoint dots only when orbiting (or elbow arrow), matching Excalidraw.
+			if !previewInside || previewElbow {
+				if previewElbow {
+					for _, pt := range whiteboard.ShapeMidpoints(target) {
+						if previewHasMid && absf(pt[0]-previewMid[0]) < 0.5 && absf(pt[1]-previewMid[1]) < 0.5 {
+							continue
+						}
+						px, py := b.sceneToScreen(rect, pt[0], pt[1])
+						p.Fill(ui.Rect{X: px - 3.5, Y: py - 3.5, W: 7, H: 7}, wb.Selection.Alpha(0.42), 3.5)
+					}
+				} else if !previewHasMid && b.hoverValid {
+					if hintPt, _, ok := whiteboard.ClosestMidpointForHint(target, b.hoverScene[0], b.hoverScene[1], b.Zoom); ok {
+						px, py := b.sceneToScreen(rect, hintPt[0], hintPt[1])
+						p.Fill(ui.Rect{X: px - 3.5, Y: py - 3.5, W: 7, H: 7}, wb.Selection.Alpha(0.42), 3.5)
+					}
+				}
+				if previewHasMid {
+					px, py := b.sceneToScreen(rect, previewMid[0], previewMid[1])
+					dot := ui.Rect{X: px - 4.5, Y: py - 4.5, W: 9, H: 9}
+					p.Fill(dot, wb.Selection, 4.5)
+					p.Stroke(dot, wb.HandleFill, 4.5, 1.5)
+				}
 			}
 		}
 	}
