@@ -125,6 +125,81 @@ func (a *App) forgetExternal(sp *space.Space, rel string) {
 	a.refreshSearch()
 }
 
+// clearAndHideExternal drops every registered external file and then hides the
+// built-in collection. The files stay where they are; opening one again creates
+// the collection anew. Open editors are saved first, and a failed save or a
+// conflict stops the action before any reference is dropped.
+func (a *App) clearAndHideExternal() {
+	sp := a.state.Get(space.ExternalID)
+	if sp == nil {
+		return
+	}
+	var docs []*document
+	for _, d := range a.residentDocuments() {
+		if d.space == sp {
+			docs = append(docs, d)
+		}
+	}
+	if !a.confirmLeaveDocs(docs, func() { a.clearAndHideExternal() }) {
+		return
+	}
+	if !a.flush() {
+		return
+	}
+	if active := a.state.ActiveSpace(); active != nil && active.IsExternal() {
+		a.suspendSplit()
+	}
+	a.dismissPreview()
+	a.releasePDFHandles(sp, "")
+	rels := make([]string, 0, len(sp.ExternalFiles))
+	for rel := range sp.ExternalFiles {
+		rels = append(rels, rel)
+	}
+	for _, rel := range rels {
+		if doc := a.residentDocument(sp.ID, rel); doc != nil {
+			rel = doc.rel
+		}
+		if a.renameSpace == sp.ID && a.renaming == rel {
+			a.renaming = ""
+		}
+		for _, d := range a.residentDocuments() {
+			if d.space == sp && d.rel == rel {
+				a.replaceReferences(d, nil)
+			}
+		}
+		a.forgetPicks(sp.ID, rel)
+		a.forgetCopied(sp.ID, rel)
+		a.state.Forget(sp.ID, rel)
+		delete(sp.ExternalFiles, rel)
+		_ = history.Forget(sp.Root, rel)
+	}
+	if len(sp.ExternalFiles) > 0 {
+		// A late save failure kept an entry alive; leave the space visible so
+		// the user can resolve it instead of silently losing the reference.
+		return
+	}
+	if a.state.HideExternal() != nil {
+		return
+	}
+	a.invalidateConflictsCache()
+	a.forgetCopiedSpace(sp.ID)
+	delete(a.sessions, sp.ID)
+	delete(a.pageTrees, sp.ID)
+	a.saveState()
+	a.refreshTree()
+	a.refreshSearch()
+	if a.library.open {
+		a.loadLibrary()
+	}
+	if next := a.state.ActiveSpace(); next != nil {
+		a.ensureSplitRestored(next)
+		if a.doc == nil && next.LastOpen != "" {
+			a.open(next.LastOpen)
+		}
+	}
+	a.notify("已清空并隐藏外部空间，文件保留在原位置。")
+}
+
 func (a *App) chooseExternalFiles() {
 	if a.win == nil {
 		return

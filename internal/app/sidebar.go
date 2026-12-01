@@ -1653,12 +1653,18 @@ func (a *App) spaceBar(c *ui.Context) {
 							if menuItem(m, iconBroom, a.externalCleanMenuLabel(s)).Disabled(len(s.ExternalFiles) == 0).Chosen() {
 								a.cleanMissingExternal(s)
 							}
-						} else if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
-							revealDir(s.Root)
-						}
-						m.Separator()
-						if menuDangerItem(m, iconTrash, i18n.T("从 ArcMD 移除")).Disabled(s.IsExternal() || len(a.state.Spaces) < 2).Chosen() {
-							a.removeSpace(s.ID)
+							m.Separator()
+							if menuDangerItem(m, iconTrash, i18n.T("清空并隐藏外部空间")).Chosen() {
+								a.clearAndHideExternal()
+							}
+						} else {
+							if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
+								revealDir(s.Root)
+							}
+							m.Separator()
+							if menuDangerItem(m, iconTrash, i18n.T("从 ArcMD 移除")).Disabled(len(a.state.Spaces) < 2).Chosen() {
+								a.removeSpace(s.ID)
+							}
 						}
 					})
 					if b.Clicked() {

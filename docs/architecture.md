@@ -291,15 +291,17 @@ keeps its links. Unopened native documents receive conflict-checked saves.
 MyGo's `OnOpenFile` handles installed file associations and Dock drops. A single
 instance forwards later opens to the existing window. Development command-line
 runs also accept document paths. The deepest matching Space owns an opened file;
-external files belong to a single built-in External space, created on first use
-and retained even when empty. State version 10 stores an explicit local-name to
+external files belong to a single built-in External space, created on first use.
+Clearing and hiding it drops only the registered references; opening another
+external file creates the space again. State version 10 stores an explicit local-name to
 absolute-file map alongside per-Space `attachmentsDir` settings. This collection never scans parent directories: sidebar,
 library, search and agent tools see only registered files. Duplicate basenames
 receive distinct list names. A single-file watcher follows each entry; file
 reads, in-place saves, images and exports use the original location.
 Private version history lives under the configuration directory. Removing an
 entry closes it after saving and drops only the reference; the built-in space
-cannot be removed. Opening alone never modifies or copies the file,
+still refuses ordinary removal, while the explicit clear-and-hide action drops
+every reference and hides it. Opening alone never modifies or copies the file,
 and save conflicts block navigation.
 
 ### PDF export and printing

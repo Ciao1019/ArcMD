@@ -5,6 +5,31 @@ import (
 	"testing"
 )
 
+func TestHideExternalRemovesBuiltInCollection(t *testing.T) {
+	st := &State{}
+	root := t.TempDir()
+	ext := st.EnsureExternal("External", root)
+	work := st.Add("Work", t.TempDir())
+	rel := ext.AddExternal(filepath.Join(root, "one", "README.md"))
+	st.ToggleFavorite(ext.ID, rel)
+	st.AddBookmark(Bookmark{Space: ext.ID, Path: rel, Block: "b1"})
+	if err := st.Remove(ext.ID); err != ErrBuiltIn {
+		t.Fatalf("Remove(external) = %v, want ErrBuiltIn", err)
+	}
+	if err := st.HideExternal(); err != nil {
+		t.Fatal(err)
+	}
+	if st.Get(ExternalID) != nil || len(st.Spaces) != 1 || st.Spaces[0] != work {
+		t.Fatalf("after HideExternal: %+v", st.Spaces)
+	}
+	if len(st.Favorites) != 0 || len(st.Bookmarks) != 0 {
+		t.Fatalf("hide left favorites %v or bookmarks %v", st.Favorites, st.Bookmarks)
+	}
+	if err := st.HideExternal(); err != ErrNotFound {
+		t.Fatalf("second HideExternal = %v, want ErrNotFound", err)
+	}
+}
+
 func TestExternalSpacePersistsAndCannotBeRemoved(t *testing.T) {
 	st := &State{}
 	root := t.TempDir()

@@ -914,3 +914,120 @@ func TestExternalMissingSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestClearAndHideExternalSpace(t *testing.T) {
+	a, tt := newTestApp(t)
+	first := externalFile(t, "First.md", "# First\n\nFirst body\n")
+	second := externalFile(t, "Second.md", "# Second\n\nSecond body\n")
+	if !a.openSystemFile(first) || !a.openSystemFile(second) {
+		t.Fatal("open external files")
+	}
+	sp := a.state.Get(space.ExternalID)
+	if sp == nil || len(sp.ExternalFiles) != 2 {
+		t.Fatalf("external collection: %+v", sp)
+	}
+	a.doc.ed.ReplaceText(nil, "Edited ")
+	a.clearAndHideExternal()
+	if a.state.Get(space.ExternalID) != nil {
+		t.Fatal("external space still present")
+	}
+	for _, d := range a.residentDocuments() {
+		if d.space != nil && d.space.IsExternal() {
+			t.Fatal("external editor still open")
+		}
+	}
+	b, err := os.ReadFile(second)
+	if err != nil || !strings.Contains(string(b), "Edited") {
+		t.Fatalf("dirty external edit not saved: %q %v", b, err)
+	}
+	for _, file := range []string{first, second} {
+		if _, err := os.Stat(file); err != nil {
+			t.Fatalf("clear removed %s: %v", file, err)
+		}
+	}
+	tt.Frame()
+	tt.Advance(7 * time.Second)
+	tt.Frame()
+	if tt.HasText("外部空间") {
+		t.Fatalf("external space still shown: %q", tt.Texts())
+	}
+	if !a.openSystemFile(second) {
+		t.Fatal("reopen external file")
+	}
+	sp = a.state.Get(space.ExternalID)
+	if sp == nil || len(sp.ExternalFiles) != 1 {
+		t.Fatalf("external space not recreated: %+v", sp)
+	}
+}
+
+func TestClearAndHideExternalPromptsWhenAutosaveOff(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.prefs.NoAutosave = true
+	file := externalFile(t, "Manual.md", "# Manual\n\nOriginal\n")
+	if !a.openSystemFile(file) {
+		t.Fatal("open external file")
+	}
+	a.doc.ed.ReplaceText(nil, "Unsaved ")
+	a.clearAndHideExternal()
+	tt.Frame()
+	if !a.unsaved.open || a.state.Get(space.ExternalID) == nil {
+		t.Fatalf("autosave-off clear: prompt %v, space present %v", a.unsaved.open, a.state.Get(space.ExternalID) != nil)
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.unsaved.open || a.state.Get(space.ExternalID) == nil {
+		t.Fatal("cancel did not keep the external space")
+	}
+	a.clearAndHideExternal()
+	tt.Frame()
+	if err := tt.Click("不保存"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.state.Get(space.ExternalID) != nil {
+		t.Fatal("don't-save did not hide the external space")
+	}
+	b, err := os.ReadFile(file)
+	if err != nil || strings.Contains(string(b), "Unsaved") {
+		t.Fatalf("don't-save wrote the edit: %q %v", b, err)
+	}
+}
+
+func TestClearAndHideExternalFromSettings(t *testing.T) {
+	a, tt := newTestApp(t)
+	file := externalFile(t, "Settings.md", "# Settings\n")
+	if !a.openSystemFile(file) {
+		t.Fatal("open external file")
+	}
+	a.openSettings(tabSpaces)
+	scrollSettingsTo(t, tt, "清空并隐藏 外部空间")
+	if !tt.HasText("清空并隐藏 外部空间") {
+		t.Fatalf("missing clear-and-hide action: %q", tt.Texts())
+	}
+	if err := tt.Click("清空并隐藏 外部空间"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.state.Get(space.ExternalID) != nil {
+		t.Fatal("settings action kept the external space")
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal("settings action removed the file")
+	}
+}
+
+func TestClearAndHideExternalPaletteCommand(t *testing.T) {
+	a, tt := newTestApp(t)
+	if !a.openSystemFile(externalFile(t, "Palette.md", "# Palette\n")) {
+		t.Fatal("open external file")
+	}
+	settle(tt)
+	a.openPalette()
+	a.palette.query = "清空并隐藏"
+	tt.Frame()
+	if !tt.HasText("清空并隐藏外部空间") {
+		t.Fatalf("missing clear-and-hide command: %q", tt.Texts())
+	}
+}
