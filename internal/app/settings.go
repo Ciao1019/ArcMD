@@ -1205,12 +1205,12 @@ func (a *App) settingsSpaces(c *ui.Context, pal settingsLook) {
 					revealDir(sp.Root)
 				}
 				if sp.IsExternal() {
-					if settingsBtn(c, pal, "hide-external", i18n.T("清空并隐藏"), sbtnDanger, false).
+					if settingsBtn(c, pal, "hide-external", i18n.T("清空并隐藏"), sbtnDanger, a.regularSpaceCount() == 0).
 						Label(i18n.T("清空并隐藏 ") + sp.Name).
 						Tooltip(i18n.T("移除所有外部文件引用并隐藏此空间，文件保留在原位置")).Clicked() {
 						a.clearAndHideExternal()
 					}
-				} else if settingsBtn(c, pal, "remove", i18n.T("移除"), sbtnDanger, len(a.state.Spaces) < 2).
+				} else if settingsBtn(c, pal, "remove", i18n.T("移除"), sbtnDanger, a.regularSpaceCount() < 2).
 					Label(i18n.T("从 ArcMD 移除 ") + sp.Name).Tooltip(i18n.T("只删除记录，文件夹保留")).Clicked() {
 					a.removeSpace(sp.ID)
 				}

@@ -1536,6 +1536,10 @@ func (a *App) listMenu(m *ui.Menu, sp *space.Space) {
 		if menuItem(m, iconBroom, a.externalCleanMenuLabel(sp)).Disabled(len(sp.ExternalFiles) == 0).Chosen() {
 			a.cleanMissingExternal(sp)
 		}
+		m.Separator()
+		if menuDangerItem(m, iconTrash, i18n.T("清空并隐藏外部空间")).Disabled(a.regularSpaceCount() == 0).Chosen() {
+			a.clearAndHideExternal()
+		}
 		a.sortMenu(m, sp, "")
 		return
 	}
@@ -1654,7 +1658,7 @@ func (a *App) spaceBar(c *ui.Context) {
 								a.cleanMissingExternal(s)
 							}
 							m.Separator()
-							if menuDangerItem(m, iconTrash, i18n.T("清空并隐藏外部空间")).Chosen() {
+							if menuDangerItem(m, iconTrash, i18n.T("清空并隐藏外部空间")).Disabled(a.regularSpaceCount() == 0).Chosen() {
 								a.clearAndHideExternal()
 							}
 						} else {
@@ -1662,7 +1666,7 @@ func (a *App) spaceBar(c *ui.Context) {
 								revealDir(s.Root)
 							}
 							m.Separator()
-							if menuDangerItem(m, iconTrash, i18n.T("从 ArcMD 移除")).Disabled(len(a.state.Spaces) < 2).Chosen() {
+							if menuDangerItem(m, iconTrash, i18n.T("从 ArcMD 移除")).Disabled(a.regularSpaceCount() < 2).Chosen() {
 								a.removeSpace(s.ID)
 							}
 						}

@@ -389,13 +389,7 @@ func (a *App) ctlSpaceRemove(raw []byte) (any, error) {
 	if sp.IsExternal() {
 		return nil, errors.New("cannot remove the built-in External space")
 	}
-	regularCount := 0
-	for _, item := range a.state.Spaces {
-		if !item.IsExternal() {
-			regularCount++
-		}
-	}
-	if regularCount < 2 {
+	if a.regularSpaceCount() < 2 {
 		return nil, errors.New("cannot remove the last Space in ArcMD")
 	}
 	keptRoot := sp.Root

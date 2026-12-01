@@ -564,7 +564,7 @@ func (a *App) spaceCard(c *ui.Context, s *space.Space, moved bool) ui.Element {
 						a.cleanMissingExternal(s)
 					}
 					m.Separator()
-					if menuDangerItem(m, iconTrash, i18n.T("清空并隐藏外部空间")).Chosen() {
+					if menuDangerItem(m, iconTrash, i18n.T("清空并隐藏外部空间")).Disabled(a.regularSpaceCount() == 0).Chosen() {
 						a.clearAndHideExternal()
 					}
 				} else {
@@ -572,7 +572,7 @@ func (a *App) spaceCard(c *ui.Context, s *space.Space, moved bool) ui.Element {
 						revealDir(s.Root)
 					}
 					m.Separator()
-					if menuDangerItem(m, iconTrash, i18n.T("从 ArcMD 移除")).Disabled(len(a.state.Spaces) < 2).Chosen() {
+					if menuDangerItem(m, iconTrash, i18n.T("从 ArcMD 移除")).Disabled(a.regularSpaceCount() < 2).Chosen() {
 						a.removeSpace(s.ID)
 						a.loadLibrary()
 					}

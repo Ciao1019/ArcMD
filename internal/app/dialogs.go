@@ -102,6 +102,13 @@ func (a *App) submitSpace() {
 	if name == "" {
 		return
 	}
+	if f.id != "" && a.state.Get(f.id) == nil {
+		// The space this form was editing is gone (for example the external
+		// space was cleared and hidden). Never register its metadata folder as
+		// a new ordinary space.
+		a.cancelSpaceForm()
+		return
+	}
 	icon := strings.TrimSpace(f.icon)
 	if s := a.state.Get(f.id); s != nil {
 		switch f.edit {
@@ -138,9 +145,22 @@ func (a *App) submitSpace() {
 	a.switchSpace(s.ID)
 }
 
+// regularSpaceCount counts the spaces that own a folder. The built-in external
+// collection does not count when deciding whether the last ordinary space may
+// be removed or hidden: ArcMD must always keep at least one real Space.
+func (a *App) regularSpaceCount() int {
+	n := 0
+	for _, s := range a.state.Spaces {
+		if s != nil && !s.IsExternal() {
+			n++
+		}
+	}
+	return n
+}
+
 // removeSpace takes a space out of ArcMD; its folder stays on disk.
 func (a *App) removeSpace(id string) {
-	if id == space.ExternalID || len(a.state.Spaces) < 2 {
+	if id == space.ExternalID || a.regularSpaceCount() < 2 {
 		return
 	}
 	var spaceDocs []*document
