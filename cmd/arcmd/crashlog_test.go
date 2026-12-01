@@ -9,9 +9,11 @@ import (
 )
 
 func TestInstallCrashLogCreatesAndTruncatesOversizedLog(t *testing.T) {
+	dir := t.TempDir()
+	// Register after t.TempDir so LIFO cleanup releases the runtime crashFD
+	// handle before TempDir removes crash.log on Windows.
 	t.Cleanup(func() { _ = debug.SetCrashOutput(nil, debug.CrashOptions{}) })
 
-	dir := t.TempDir()
 	logPath := filepath.Join(dir, "crash.log")
 	if err := installCrashLog(dir); err != nil {
 		t.Fatalf("installCrashLog: %v", err)

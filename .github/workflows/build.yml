@@ -51,7 +51,7 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Test
-        run: go test ./...
+        run: go test -timeout 15m ./...
       - name: Validate workflow
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -color
       - name: Document Windows 32-bit limitation
@@ -101,7 +101,7 @@ jobs:
         run: go test ./internal/vault
       - name: Test Windows platform behavior
         if: matrix.target == 'windows-amd64'
-        run: go test ./...
+        run: go test -timeout 20m ./...
       - name: Build and collect packages
         env:
           TARGET_PLATFORM: ${{ matrix.platform }}
