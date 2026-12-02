@@ -130,7 +130,7 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 			switch node.Kind {
 			case parser.Paragraph, parser.Heading:
 				origIn := parsed.Inlines(index)
-				in := rescuedBlockInlines(parsed, index)
+				in, raw := rescuedBlockInlines(parsed, index)
 				if node.Kind == parser.Paragraph && context == "" {
 					if img, ok := tryImportInlineImageBlock(in, explicitLeft); ok && indent == 0 {
 						out = append(out, img)
@@ -183,7 +183,7 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 						continue
 					}
 				}
-				b.Runs, b.Comments = importBlockInlines(parsed, index, document.Style{}, "\u2028")
+				b.Runs, b.Comments = importResolvedInlines(in, raw, document.Style{}, "\u2028")
 				if context != "" {
 					b.Kind = context
 				}
@@ -336,7 +336,7 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 						if firstItem {
 							if node.Number > 1 {
 								children[0].Start = node.Number
-							} else if prevNum, adj := document.PreviousListNumber(append(append([]*document.Block(nil), out...), children[0]), len(out)); adj && prevNum > 0 {
+							} else if hasAdjacentNumberedItem(out, d) {
 								children[0].Start = 1
 							}
 						} else if splitFromPrev && it.Start < itemEnd && itemEnd <= len(text) {
@@ -1141,7 +1141,7 @@ func splitObsidianImageParagraph(text string, start, end int, in []parser.Inline
 			cNode := sub.Block(cIdx)
 			switch cNode.Kind {
 			case parser.Paragraph, parser.Heading:
-				cIn := rescuedBlockInlines(sub, cIdx)
+				cIn, raw := rescuedBlockInlines(sub, cIdx)
 				if cNode.Kind == parser.Paragraph {
 					if img, ok := tryImportInlineImageBlock(cIn, explicitLeft); ok && indent == 0 {
 						blocks = append(blocks, img)
@@ -1160,7 +1160,7 @@ func splitObsidianImageParagraph(text string, start, end int, in []parser.Inline
 						continue
 					}
 				}
-				runs, comments := importBlockInlines(sub, cIdx, document.Style{}, "\u2028")
+				runs, comments := importResolvedInlines(cIn, raw, document.Style{}, "\u2028")
 				b := &document.Block{
 					ID:       nextID(),
 					Kind:     "paragraph",
@@ -1228,17 +1228,14 @@ func splitObsidianImageParagraph(text string, start, end int, in []parser.Inline
 	return blocks
 }
 
+// hasHTMLTagPrefix skips parsing only for non-matches. Even a matching prefix
+// (e.g. "<picture-frame>" for "<picture") still needs full HTML validation.
+func hasHTMLTagPrefix(raw, prefix string) bool {
+	return len(raw) >= len(prefix) && strings.EqualFold(raw[:len(prefix)], prefix)
+}
+
 func parseSingleImgTag(raw, align string) (*document.Block, bool) {
-	trimmed := strings.TrimSpace(raw)
-	if !strings.HasPrefix(strings.ToLower(trimmed), "<img") {
-		return nil, false
-	}
-	ctx := &xhtml.Node{Type: xhtml.ElementNode, DataAtom: atom.Div, Data: "div"}
-	nodes, err := xhtml.ParseFragment(strings.NewReader(trimmed), ctx)
-	if err != nil || len(nodes) != 1 || nodes[0].Type != xhtml.ElementNode || nodes[0].DataAtom != atom.Img {
-		return nil, false
-	}
-	img, imgAlign, ok := parseHTMLInlineImage(nodes[0])
+	img, imgAlign, ok := parseInlineImgHTMLToken(raw)
 	if !ok {
 		return nil, false
 	}
@@ -1247,7 +1244,7 @@ func parseSingleImgTag(raw, align string) (*document.Block, bool) {
 
 func parseInlineImgHTMLToken(raw string) (document.InlineImage, string, bool) {
 	trimmed := strings.TrimSpace(raw)
-	if !strings.HasPrefix(strings.ToLower(trimmed), "<img") {
+	if !hasHTMLTagPrefix(trimmed, "<img") {
 		return document.InlineImage{}, "", false
 	}
 	ctx := &xhtml.Node{Type: xhtml.ElementNode, DataAtom: atom.Div, Data: "div"}
@@ -1260,7 +1257,7 @@ func parseInlineImgHTMLToken(raw string) (document.InlineImage, string, bool) {
 
 func parseSinglePictureTag(raw, align string) (*document.Block, bool) {
 	trimmed := strings.TrimSpace(raw)
-	if !strings.HasPrefix(strings.ToLower(trimmed), "<picture") {
+	if !hasHTMLTagPrefix(trimmed, "<picture") {
 		return nil, false
 	}
 	ctx := &xhtml.Node{Type: xhtml.ElementNode, DataAtom: atom.Div, Data: "div"}
@@ -1981,7 +1978,12 @@ func countLinksAndImages(in []parser.Inline) int {
 }
 
 func blockInlineSource(parsed *parser.Document, index int) string {
-	raw := strings.TrimSuffix(parsed.Lines(index), "\n")
+	var raw string
+	if parsed.LineCount(index) == 1 {
+		raw, _ = parsed.Line(index, 0)
+	} else {
+		raw = strings.TrimSuffix(parsed.Lines(index), "\n")
+	}
 	if parsed.Block(index).Kind == parser.TableCell && strings.Contains(raw, `\|`) {
 		raw = strings.ReplaceAll(raw, `\|`, "|")
 	}
@@ -2029,17 +2031,15 @@ func reparseBlockInlineSource(raw string, baseline []parser.Inline) ([]parser.In
 // rescuedBlockInlines returns the block's inline AST, rescuing local Markdown
 // image destinations containing unescaped spaces or Windows backslash paths
 // before CommonMark's strict link-destination rules drop or unescape them.
-func rescuedBlockInlines(parsed *parser.Document, index int) []parser.Inline {
+func rescuedBlockInlines(parsed *parser.Document, index int) ([]parser.Inline, string) {
 	in := parsed.Inlines(index)
-	raw := blockInlineSource(parsed, index)
-	rewritten, changed := rewriteImageDestinations(raw)
-	if !changed {
-		return in
+	raw, changed := rewriteImageDestinations(blockInlineSource(parsed, index))
+	if changed {
+		if subIn, ok := reparseBlockInlineSource(raw, in); ok {
+			return subIn, raw
+		}
 	}
-	if subIn, ok := reparseBlockInlineSource(rewritten, in); ok {
-		return subIn
-	}
-	return in
+	return in, raw
 }
 
 func isRescuableLocalMediaDest(dest string) bool {
@@ -2296,20 +2296,17 @@ func rewriteImageDestinations(raw string) (string, bool) {
 	return out.String(), true
 }
 
-// importBlockInlines imports a block's inline AST and reconciles single-dollar
-// math with ArcMD's inlineTokens rules so digit-starting formulas (such as
-// $1$, $0$, $1 \le i \le n$) do not fail or mis-pair with following formulas.
+// importBlockInlines imports a block's inline AST after local image and math rescue.
 func importBlockInlines(parsed *parser.Document, index int, base document.Style, hardBreak string) ([]document.Run, []document.InlineComment) {
-	in := rescuedBlockInlines(parsed, index)
-	if !needsDollarMathRescue(in) {
+	in, raw := rescuedBlockInlines(parsed, index)
+	return importResolvedInlines(in, raw, base, hardBreak)
+}
+
+// importResolvedInlines reconciles the already rescued AST and source with
+// ArcMD's single-dollar math rules, including digit-starting formulas.
+func importResolvedInlines(in []parser.Inline, raw string, base document.Style, hardBreak string) ([]document.Run, []document.InlineComment) {
+	if !needsDollarMathRescue(in) || !strings.ContainsRune(raw, '$') {
 		return importRunsAndCommentsWithBreak(in, base, hardBreak)
-	}
-	raw := blockInlineSource(parsed, index)
-	if !strings.ContainsRune(raw, '$') {
-		return importRunsAndCommentsWithBreak(in, base, hardBreak)
-	}
-	if imgRewritten, changed := rewriteImageDestinations(raw); changed {
-		raw = imgRewritten
 	}
 	rewritten, tag, formulas := rewriteInlineDollarMath(raw)
 	if rewritten == raw {
@@ -2655,12 +2652,20 @@ func addNoMathText(acc *runAccumulator, s string, style document.Style) {
 }
 
 func isPictureOpenTag(raw string) bool {
-	z := xhtml.NewTokenizer(strings.NewReader(strings.TrimSpace(raw)))
+	raw = strings.TrimSpace(raw)
+	if !hasHTMLTagPrefix(raw, "<picture") {
+		return false
+	}
+	z := xhtml.NewTokenizer(strings.NewReader(raw))
 	return z.Next() == xhtml.StartTagToken && z.Token().DataAtom == atom.Picture
 }
 
 func isPictureCloseTag(raw string) bool {
-	z := xhtml.NewTokenizer(strings.NewReader(strings.TrimSpace(raw)))
+	raw = strings.TrimSpace(raw)
+	if !hasHTMLTagPrefix(raw, "</picture") {
+		return false
+	}
+	z := xhtml.NewTokenizer(strings.NewReader(raw))
 	return z.Next() == xhtml.EndTagToken && z.Token().DataAtom == atom.Picture
 }
 
@@ -4310,7 +4315,7 @@ func divTagDelta(s string) int {
 
 func isHTMLOpenTag(raw string, want atom.Atom) (*xhtml.Node, bool) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if !hasHTMLTagPrefix(trimmed, "<"+want.String()) {
 		return nil, false
 	}
 	z := xhtml.NewTokenizer(strings.NewReader(trimmed))
@@ -4436,6 +4441,21 @@ func importAlignedWrappers(blocks []*document.Block, spanStart, spanEnd map[*doc
 		out = append(out, b)
 	}
 	return out
+}
+
+// hasAdjacentNumberedItem detects a restart at 1 without computing prior
+// numbers. Only deeper list items may separate the two same-level items.
+func hasAdjacentNumberedItem(blocks []*document.Block, indent int) bool {
+	for i := len(blocks) - 1; i >= 0; i-- {
+		b := blocks[i]
+		if !isList(b.Kind) || b.Indent < indent {
+			return false
+		}
+		if b.Indent == indent {
+			return b.Kind == "numbered"
+		}
+	}
+	return false
 }
 
 // normalizeWrappedNumberedStarts clears redundant explicit Start numbers on

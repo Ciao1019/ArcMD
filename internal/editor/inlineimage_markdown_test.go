@@ -9,6 +9,33 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 )
 
+func TestMarkdownHTMLPrefixDoesNotReplaceParsing(t *testing.T) {
+	const source = "<DiV align='center'>\n\nCentered\n\n</dIv>\n\n" +
+		"<IMG\nsrc='icon.png' alt='A &amp; B' />\n\n" +
+		"<PICTURE><IMG src='fallback.png'></pIcTuRe>\n\n" +
+		"<picture-frame><img src='not-a-picture.png'></picture-frame>\n"
+	doc := ImportMarkdown(source)
+	if len(doc.Blocks) != 4 {
+		t.Fatalf("expected 4 blocks, got %d", len(doc.Blocks))
+	}
+	if b := doc.Blocks[0]; b.Kind != "paragraph" || b.Align != "center" {
+		t.Fatalf("mixed-case wrapper lost alignment: %+v", b)
+	}
+	if b := doc.Blocks[1]; b.Kind != "image" || b.URL != "icon.png" || b.Text() != "A & B" {
+		t.Fatalf("multiline image lost attributes or entity decoding: %+v", b)
+	}
+	if b := doc.Blocks[2]; b.Kind != "image" || b.URL != "fallback.png" {
+		t.Fatalf("mixed-case picture lost its image: %+v", b)
+	}
+	if b := doc.Blocks[3]; b.Kind != "paragraph" || len(b.Runs) != 3 ||
+		b.Runs[0].Text != "<picture-frame>" || b.Runs[1].Image.URL != "not-a-picture.png" || b.Runs[2].Text != "</picture-frame>" {
+		t.Fatalf("similarly named custom tag was treated as a picture: %+v", b)
+	}
+	if got := ExportMarkdown(doc); got != source {
+		t.Fatalf("unedited HTML source changed: %q", got)
+	}
+}
+
 func TestIssue94InlineAndHTMLImageImportExport(t *testing.T) {
 	// 1. Floated / aligned image followed by a paragraph (with and without blank line).
 	for _, tc := range []struct {

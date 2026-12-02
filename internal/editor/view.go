@@ -64,6 +64,7 @@ type databaseResourceState struct {
 }
 
 type Editor struct {
+	noteSectionRows []int
 	noteSections    map[string]*noteSectionCache
 	loadNoteSection func(string) (NoteSection, error)
 	openNoteSection func(string)
@@ -1542,6 +1543,12 @@ func (e *Editor) layout(o Options) {
 	e.handles = e.handles[:0]
 	e.resizers = e.resizers[:0]
 	hidden, foldable := inputs.hidden, inputs.foldable
+	wantLazyY := e.shouldVirtualize()
+	if cap(e.rows) == 0 && wantLazyY && len(hidden) == 0 {
+		// Lazy shaping still records geometry for offscreen leaves. Allocate
+		// that space once instead of copying increasingly large row slices.
+		e.rows = make([]row, 0, e.Engine.LeafCount())
+	}
 	reindexed := !wasReady
 	leafOf := func(id string) document.Leaf {
 		if l, ok := e.Engine.LeafByID(id); ok {
@@ -1562,7 +1569,6 @@ func (e *Editor) layout(o Options) {
 	e.outline = e.outline[:0]
 	e.foldButtons = e.foldButtons[:0]
 	e.handleEnds = e.handleEnds[:0]
-	wantLazyY := e.shouldVirtualize()
 	for i, b := range e.Doc.Blocks {
 		if hidden[b.ID] != "" {
 			continue
@@ -1657,9 +1663,15 @@ func (e *Editor) layout(o Options) {
 		e.rowIDs = make(map[string]int, len(e.rows))
 	}
 	clear(e.rowIDs)
-	for i, r := range e.rows {
+	// Text-only relayout preserves row order and cannot add or remove embeds.
+	e.noteSectionRows = e.noteSectionRows[:0]
+	for i := range e.rows {
+		r := &e.rows[i]
 		if r.leaf.Block != nil {
 			e.rowIDs[r.leaf.Block.ID] = i
+		}
+		if r.noteSection != nil {
+			e.noteSectionRows = append(e.noteSectionRows, i)
 		}
 	}
 	for id := range e.cache {
@@ -1667,20 +1679,7 @@ func (e *Editor) layout(o Options) {
 			delete(e.cache, id)
 		}
 	}
-	usedSections := map[string]bool{}
-	for _, r := range e.rows {
-		if r.noteSection != nil {
-			usedSections[r.noteSectionKey] = true
-		}
-	}
-	for cacheKey, cached := range e.noteSections {
-		if !usedSections[cacheKey] {
-			if cached.editor != nil {
-				cached.editor.ClearImages()
-			}
-			delete(e.noteSections, cacheKey)
-		}
-	}
+	e.pruneNoteSections()
 	if len(e.heightHints) > len(e.rows)+cacheTrimHysteresis {
 		for id := range e.heightHints {
 			if _, hasDec := e.decorationIDs[id]; !hasDec && !e.Engine.HasLeaf(id) {
@@ -2777,19 +2776,20 @@ func (e *Editor) paintMarker(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 			p.Fill(ui.Rect{X: x - 19.75*z, Y: cy - sq/2, W: sq, H: sq}, pg.Marker, 0)
 		}
 	case "numbered":
-		indent := r.leaf.Block.Indent
-		if e.mapListNumber > 0 {
-			indent = e.mapListIndent
-		}
-		label := listNumber(max(1, r.number), indent) + "."
+		label := e.numberedMarkerLabel(r)
 		fg := pg.Marker
 		if !e.printing && !e.ReadOnly {
-			mr := e.numberedMarkerRect(r)
-			mr.X += dx
-			mr.Y += dy
-			if e.hovered(mr, 0) || (e.listNumOpen && e.listNumID == r.leaf.Block.ID) {
-				p.Fill(ui.Rect{X: mr.X + bounds.X, Y: mr.Y + bounds.Y, W: mr.W, H: mr.H}, e.page.Hover, 4)
-				fg = t.Accent
+			marker := numberedMarkerLine(r, line, z)
+			open := e.listNumOpen && e.listNumID == r.leaf.Block.ID
+			py := marker.Y + dy
+			if open || (e.pointerInside && !e.dragging && e.dragID == "" && e.pointer.X <= marker.X+dx && e.pointer.Y >= py && e.pointer.Y <= py+marker.H) {
+				mr := numberedMarkerBox(marker, label, z)
+				mr.X += dx
+				mr.Y = py
+				if open || e.hovered(mr, 0) {
+					p.Fill(ui.Rect{X: mr.X + bounds.X, Y: mr.Y + bounds.Y, W: mr.W, H: mr.H}, e.page.Hover, 4)
+					fg = t.Accent
+				}
 			}
 		}
 		span := ui.Span{Text: label, Size: 16 * z, Color: fg, Features: "tnum"}
