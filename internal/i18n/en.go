@@ -2524,4 +2524,10 @@ var en = map[string]string{
 	"目录：移到右侧":       "Outline: Move to Right",
 	"目录：移到左侧":       "Outline: Move to Left",
 	"目录：恢复默认宽度":     "Outline: Reset Width",
+
+	"关闭其他标签":        "Close other tabs",
+	"关闭右侧标签":        "Close tabs to the right",
+	"关闭所有未固定标签":     "Close all unpinned tabs",
+	"关闭其他标签（含固定标签）": "Close other tabs (including pinned)",
+	"关闭所有标签（含固定标签）": "Close all tabs (including pinned)",
 }

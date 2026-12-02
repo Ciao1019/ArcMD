@@ -504,10 +504,13 @@ func (a *App) tabBar(c *ui.Context, originX, width, caption float32, paper *ui.T
 							fixedLabel = i18n.T("取消固定标签")
 						}
 						if menuItem(m, iconPin, fixedLabel).Chosen() {
-							session.setTabFixed(p, !tab.fixed)
+							selectAction = func() { session.setTabFixed(p, !tab.fixed) }
 						}
 						if menuDangerItem(m, iconX, i18n.T("关闭标签")).Chosen() {
-							a.closeTab(p)
+							selectAction = func() { a.closeTab(p) }
+						}
+						if batch := a.tabBatchMenu(m, session, tabIndex); batch != nil {
+							selectAction = batch
 						}
 					})
 					item.Children(func() {
