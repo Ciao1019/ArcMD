@@ -282,7 +282,9 @@ func (e *Editor) watchInline() {
 	prev := e.inlineMath
 	e.inlineEditing = ""
 	e.inlineMath = inlineMathEdit{}
-	if !e.focused || e.ReadOnly || e.printing {
+	// The context menu takes focus temporarily without leaving the TeX source.
+	active := e.focused || (e.ctxMenuOpen && prev.blockID != "")
+	if !active || e.ReadOnly || e.printing {
 		return
 	}
 	lo, hi := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
@@ -376,7 +378,7 @@ func (e *Editor) buildEditingInlineMath(b *document.Block, text string, font ui.
 	if shape.Width > 0 {
 		availW = max(1, shape.Width-30)
 	}
-	box, err := tex.LayoutInlineWidth(src, font.Size*1.1, availW, e.measureMath)
+	box, err := tex.LayoutInlineWidth(src, font.Size*1.1, availW, e.mathMeasurer())
 	if err == nil {
 		obj.box = &box
 		if availW > 0 {
@@ -452,7 +454,7 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font ui.Font, s
 			if shape.Width > 0 {
 				availW = max(1, shape.Width-4)
 			}
-			box, err := tex.LayoutInlineWidth(token.source, font.Size*1.1, availW, e.measureMath)
+			box, err := tex.LayoutInlineWidth(token.source, font.Size*1.1, availW, e.mathMeasurer())
 			if err != nil {
 				continue
 			}
@@ -871,7 +873,7 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.Theme) (ui.Rect, bool) {
 	e.inlinePopRect = ui.Rect{}
 	e.inlinePopLayout = nil
-	if e.printing || e.ReadOnly || !e.focused || e.inlineMath.blockID == "" {
+	if e.printing || e.ReadOnly || (!e.focused && !e.ctxMenuOpen) || e.inlineMath.blockID == "" {
 		return ui.Rect{}, false
 	}
 	idx, ok := e.rowIDs[e.inlineMath.blockID]
@@ -922,7 +924,6 @@ func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.The
 		srcLen := document.Len(o.source)
 		e.inlinePopRect = ui.Rect{X: pop.X - bounds.X, Y: pop.Y - bounds.Y, W: pop.W, H: pop.H}
 		e.inlinePopTextX = textX - bounds.X
-		e.inlinePopTextY = textY - bounds.Y
 		e.inlinePopLayout = srcLayout
 		e.inlinePopStart = srcStart
 		e.inlinePopLen = srcLen
@@ -952,16 +953,9 @@ func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.The
 	return ui.Rect{}, false
 }
 
-func (e *Editor) clickInlineMathPopover(x, y float32) bool {
-	pop := e.inlinePopRect
-	if e.inlinePopLayout == nil || pop.W <= 0 || x < pop.X || x > pop.X+pop.W || y < pop.Y || y > pop.Y+pop.H {
-		return false
-	}
-	idx := e.inlinePopLayout.IndexAt(ui.Point{X: x - e.inlinePopTextX, Y: y - e.inlinePopTextY})
-	pos := e.inlinePopStart + max(0, min(e.inlinePopLen, idx))
-	e.SetSelection(pos, pos)
-	e.reveal = false
-	return true
+func (e *Editor) inlineMathSourceIndex(x float32) int {
+	idx := e.inlinePopLayout.IndexAt(ui.Point{X: x - e.inlinePopTextX})
+	return e.inlinePopStart + max(0, min(e.inlinePopLen, idx))
 }
 
 func (e *Editor) exitInlineMath() bool {

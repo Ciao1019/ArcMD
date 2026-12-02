@@ -1346,7 +1346,8 @@ func (e *Editor) selMenuOpen() bool { return e.selTurnOpen || e.selAlignOpen }
 func (e *Editor) selectionBar(c *ui.Context, surface ui.Element) {
 	sel := e.Selection().Range
 	menuWasOpen := e.selMenuOpen()
-	if (!e.focused && !menuWasOpen) || sel.Start == sel.End || e.dragging || e.slashOpen || e.mark != nil || e.menuOpen || e.linkOpen || e.ctxMenuOpen || !e.canInlineFormat() {
+	// TeX source has no rich-text marks, and the bar can cover its popover.
+	if (!e.focused && !menuWasOpen) || sel.Start == sel.End || e.dragging || e.inlineEditing != "" || e.slashOpen || e.mark != nil || e.menuOpen || e.linkOpen || e.ctxMenuOpen || !e.canInlineFormat() {
 		e.selTurnOpen, e.selAlignOpen = false, false
 		e.annotatePanel = false
 		return

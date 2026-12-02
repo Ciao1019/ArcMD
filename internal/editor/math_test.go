@@ -2,10 +2,12 @@ package editor
 
 import (
 	"bytes"
+	"image"
 	"math"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/tex"
@@ -66,10 +68,214 @@ func TestMathReadingAndEditing(t *testing.T) {
 	}
 }
 
+func TestDisplayMathOpensOnFirstFocus(t *testing.T) {
+	const source = `\begin{array}{c|c|c}
+a & b & c\\
+\hline
+1 & 2 & 3\\
+4 & 5 & 6
+\end{array}`
+	for _, method := range []string{"click", "request focus"} {
+		t.Run(method, func(t *testing.T) {
+			e := New("Before\n\n$$\n" + source + "\n$$\n\nAfter")
+			tt := ui.NewTesterWith(func(c *ui.Context) {
+				w, _ := c.Size()
+				View(c, e, Options{Width: w, Theme: c.Theme()})
+			}, 900, 650, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			r := e.rows[1]
+			if e.Focused() || !r.mathHidden || r.math == nil || r.mathErr != "" {
+				t.Fatal("expected an unfocused, collapsed array")
+			}
+			switch method {
+			case "click":
+				bounds, ok := tt.Find("文档")
+				if !ok {
+					t.Fatal("no writing surface")
+				}
+				tt.Press(bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8)
+			case "request focus":
+				e.SetSelection(r.leaf.Start, r.leaf.Start)
+				e.RequestFocus = true
+				tt.Frame()
+			}
+			// Advance only scheduled frames; a forced Frame masks a missed request.
+			tt.Advance(32 * time.Millisecond)
+			r = e.rows[1]
+			if !e.Focused() || r.mathHidden || r.mathPanel == 0 || e.Caret < r.leaf.Start || e.Caret > r.leaf.End {
+				t.Fatalf("array did not open on first focus: focused=%v hidden=%v panel=%g caret=%d", e.Focused(), r.mathHidden, r.mathPanel, e.Caret)
+			}
+		})
+	}
+}
+
+func TestDisplayMathSourceDragSelection(t *testing.T) {
+	e, tt := newTester("Before\n\n" + integralMarkdown + "\n\nAfter")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	bounds, _ := tt.Find("文档")
+	r := e.rows[1]
+	tt.ClickAt(bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mathTop+8)
+	r = e.rows[1]
+	if r.mathHidden || r.mathPanel == 0 {
+		t.Fatal("source did not open")
+	}
+	const selected = "x^2"
+	start := strings.Index(integralSource, selected)
+	end := start + len(selected)
+	a, z := r.layout.Caret(start), r.layout.Caret(end)
+	x, y := bounds.X+r.x, bounds.Y+r.y
+	sampleX, sampleY := int(x+(a.X+z.X)/2), int(y+a.Y+a.H-2)
+	before := tt.Image().RGBAAt(sampleX, sampleY)
+	tt.Press(x+a.X, y+a.Y+a.H/2)
+	tt.Move(x+z.X, y+z.Y+z.H/2)
+	tt.Release(x+z.X, y+z.Y+z.H/2)
+	if got := e.Selection().Range; got.Start != r.leaf.Start+start || got.End != r.leaf.Start+end {
+		t.Fatalf("wrong source selection: %+v", got)
+	}
+	if after := tt.Image().RGBAAt(sampleX, sampleY); after == before {
+		t.Fatal("source selection is not visible above the editing card")
+	}
+	tt.Key(ui.Cmd, ui.KeyC)
+	if got := tt.Clipboard(); got != selected {
+		t.Fatalf("copied %q, want %q", got, selected)
+	}
+}
+
+func TestSubstackMathEditingAndRoundTrip(t *testing.T) {
+	const source = `r(x)=\prod_{\substack{p\le A\\ p\text{ 为素数}\\p\mid x}}p,`
+	const md = "Before $" + source + "$ after.\n\n$$\n" + source + "\n$$"
+	e, tt := newTester(md)
+	check := func(e *Editor) {
+		t.Helper()
+		if len(e.rows) != 2 || len(e.rows[0].layout.objects) != 1 || e.rows[1].math == nil || e.rows[1].mathErr != "" {
+			t.Fatal("expected the substack to render inline and as display math")
+		}
+		o := e.rows[0].layout.objects[0]
+		if o.box == nil || e.rows[1].leaf.Block.Text() != source {
+			t.Fatal("formula source did not survive import")
+		}
+		for _, box := range []*tex.Box{o.box, e.rows[1].math} {
+			var rowBaselines []float32
+			for _, op := range box.Ops {
+				if op.Error {
+					t.Fatalf("unrendered TeX command %q", op.Text)
+				}
+				if op.Text == "≤" || op.Text == " 为素数" || op.Text == "∣" {
+					rowBaselines = append(rowBaselines, op.Y)
+				}
+			}
+			if len(rowBaselines) != 3 || rowBaselines[0] >= rowBaselines[1] || rowBaselines[1] >= rowBaselines[2] {
+				t.Fatalf("expected three distinct rows, got baselines %v", rowBaselines)
+			}
+		}
+	}
+	check(e)
+	r := e.rows[0]
+	o := r.layout.objects[0]
+	bounds, _ := tt.Find("文档")
+	tt.ClickAt(bounds.X+r.x+o.rect.X+o.rect.W/2, bounds.Y+r.y+o.rect.Y+o.rect.H/2)
+	tt.Frame()
+	if e.inlineMath.blockID != r.leaf.Block.ID || e.inlineMath.source != source {
+		t.Fatal("click did not reveal the original substack's inline source")
+	}
+	e.SetSelection(r.leaf.End, r.leaf.End)
+	tt.Frame()
+	tt.Type("!")
+	out := ExportMarkdown(e.Doc)
+	if !strings.Contains(out, "$"+source+"$ after.!") {
+		t.Fatalf("editing prose escaped the formula's line breaks: %q", out)
+	}
+	roundTrip, _ := newTester(out)
+	check(roundTrip)
+}
+
+func TestMathAccentsHaveVisibleClearance(t *testing.T) {
+	for _, src := range []string{`\vec{F}`, `\hat\theta`, `\hat{x}`, `\boldsymbol{\hat\theta}`} {
+		t.Run(src, func(t *testing.T) {
+			ed := New("")
+			formula, err := tex.LayoutInline(src, 20, ed.mathMeasurer())
+			if err != nil {
+				t.Fatal(err)
+			}
+			theme := ui.LightTheme()
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Box(c).Size(80, 64).Background(ui.RGB(255, 255, 255)).Draw(func(p *ui.Painter, bounds ui.Rect) {
+					ed.paintFormula(p, formula, bounds.X+24, bounds.Y+40, theme)
+				})
+			}, 80, 64)
+			for _, scale := range []float32{1, 2} {
+				tt.SetScale(scale)
+				tt.Frame()
+				img := tt.Image()
+				gaps := formulaInkGaps(img, 0, img.Bounds().Dx())
+				if len(gaps) != 1 || gaps[0] > int(4*scale) {
+					t.Fatalf("at %.0fx, want a small gap between the accent and its base; got %v", scale, gaps)
+				}
+			}
+		})
+	}
+}
+
+func formulaInkGaps(img *image.RGBA, left, right int) []int {
+	prev := -1
+	var gaps []int
+	for y := range img.Bounds().Dy() {
+		for x := left; x < right; x++ {
+			if img.RGBAAt(x, y).R < 200 {
+				if prev >= 0 && y > prev+1 {
+					gaps = append(gaps, y-prev-1)
+				}
+				prev = y
+				break
+			}
+		}
+	}
+	return gaps
+}
+
+func TestMathFractionsHaveVisibleClearance(t *testing.T) {
+	for _, src := range []string{`b=\frac{1}{\sqrt3}`, `\frac{k}{\theta}`} {
+		t.Run(src, func(t *testing.T) {
+			ed := New("")
+			for _, mode := range []struct {
+				size   float32
+				layout func(string, float32, tex.Measure) (tex.Box, error)
+			}{
+				{16 * 1.1, tex.LayoutInline},
+				{mathSize, tex.Layout},
+			} {
+				formula, err := mode.layout(src, mode.size, ed.mathMeasurer())
+				if err != nil {
+					t.Fatal(err)
+				}
+				bar := formula.Ops[len(formula.Ops)-1]
+				if bar.Kind != "rule" {
+					t.Fatalf("fraction bar missing: %+v", bar)
+				}
+				const originX, originY = 16, 40
+				theme := ui.LightTheme()
+				tt := ui.NewTester(func(c *ui.Context) {
+					ui.Box(c).Size(100, 80).Background(ui.RGB(255, 255, 255)).Draw(func(p *ui.Painter, bounds ui.Rect) {
+						ed.paintFormula(p, formula, bounds.X+originX, bounds.Y+originY, theme)
+					})
+				}, 100, 80)
+				for _, scale := range []float32{1, 2} {
+					tt.SetScale(scale)
+					tt.Frame()
+					left := int(math.Ceil(float64((originX + bar.X) * scale)))
+					right := int((originX + bar.X + bar.W) * scale)
+					if gaps := formulaInkGaps(tt.Image(), left, right); len(gaps) != 2 {
+						t.Fatalf("size %.2f at %.0fx: want visible gaps above and below the fraction bar, got %v", mode.size, scale, gaps)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestBoxedBorderKeepsPixelWidthAtFractionalOffsets(t *testing.T) {
-	formula, err := tex.Layout(`\boxed{}`, 24, func(_ string, size float32, _, _ bool) (float32, float32, float32) {
+	formula, err := tex.Layout(`\boxed{}`, 24, tex.Measure{Text: func(_ tex.Face, _ string, size float32, _, _ bool) (float32, float32, float32) {
 		return size * 0.5, size * 0.8, size * 0.2
-	})
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +324,22 @@ func TestMathFenceTyping(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	if len(e.Doc.Blocks) != 2 || e.Doc.Blocks[0].Kind != "math" || e.Doc.Blocks[0].Text() != integralSource || !e.rows[0].mathHidden {
 		t.Fatal("typed fences did not produce a rendered formula")
+	}
+}
+
+func TestBareModStaysRenderableWhileTyping(t *testing.T) {
+	e, tt := newTester("")
+	focus(e, tt)
+	typeKeys(tt, "$$")
+	typeKeys(tt, `\mod`)
+	if r := e.rows[0]; r.math == nil || r.mathErr != "" || len(r.math.Ops) != 1 || r.math.Ops[0].Text != "mod" {
+		t.Fatalf("bare \\mod must render while editing: %+v", r)
+	}
+	const suffix = ` p^2`
+	typeKeys(tt, suffix)
+	tt.Key(0, ui.KeyTab)
+	if r := e.rows[0]; r.math == nil || r.mathErr != "" || len(r.math.Ops) != 3 || r.leaf.Block.Text() != `\mod`+suffix {
+		t.Fatalf("modulus must render after leaving the source: %+v", r)
 	}
 }
 

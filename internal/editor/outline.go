@@ -720,7 +720,7 @@ func (e *Editor) outlineMathRow(item outlineItem, weight int) *outlineMathLayout
 	var objs []outlineMathObj
 	pos, visIdx := 0, 0
 	for _, tok := range tokens {
-		box, err := tex.LayoutInline(tok.source, mathFontSize, e.measureMath)
+		box, err := tex.LayoutInline(tok.source, mathFontSize, e.mathMeasurer())
 		if err != nil {
 			continue
 		}
