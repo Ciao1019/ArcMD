@@ -24,40 +24,43 @@ import (
 // offers the documents; below each document are the ones linking to it;
 // renaming a document renames the links to it.
 
-// eachDoc calls fn with every document of every space, the active space's
-// first, until fn returns false.
-func (a *App) eachDoc(fn func(sp *space.Space, n *vault.Node) bool) {
+func (a *App) spacesActiveFirst() []*space.Space {
 	active := a.state.ActiveSpace()
 	order := slices.Clone(a.state.Spaces)
 	slices.SortStableFunc(order, func(x, y *space.Space) int {
 		return b2i(y == active) - b2i(x == active)
 	})
-	for _, sp := range order {
+	return order
+}
+
+// eachDoc calls fn with every document of every space, the active space's
+// first, until fn returns false.
+func (a *App) eachDoc(fn func(sp *space.Space, n *vault.Node) bool) {
+	active := a.state.ActiveSpace()
+	for _, sp := range a.spacesActiveFirst() {
 		var nodes []*vault.Node
 		if sp == active {
 			nodes = a.tree
 		} else {
 			nodes, _ = a.treeOf(sp)
 		}
-		stop := false
-		var walk func([]*vault.Node)
-		walk = func(nodes []*vault.Node) {
-			for _, n := range nodes {
-				if stop {
-					return
-				}
-				if n.Dir {
-					walk(n.Children)
-				} else if !fn(sp, n) {
-					stop = true
-				}
-			}
-		}
-		walk(nodes)
-		if stop {
+		if !visitDocNodes(nodes, func(n *vault.Node) bool { return fn(sp, n) }) {
 			return
 		}
 	}
+}
+
+func visitDocNodes(nodes []*vault.Node, visit func(*vault.Node) bool) bool {
+	for _, n := range nodes {
+		if n.Dir {
+			if !visitDocNodes(n.Children, visit) {
+				return false
+			}
+		} else if !visit(n) {
+			return false
+		}
+	}
+	return true
 }
 
 func b2i(b bool) int {
