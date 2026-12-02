@@ -52,7 +52,7 @@ type BoardOptions struct {
 	ReadOnly          bool
 	WikiSuggest       func(query string) []string
 	OpenWiki          func(name string, split bool)
-	LinkedMentions    func() []string // other documents mentioning this whiteboard
+	LinkedMentions    func() (names []string, loading bool) // other documents mentioning this whiteboard
 	UserLibrary       func() []whiteboard.LibraryItem
 	SaveUserLibrary   func([]whiteboard.LibraryItem)
 	ImportLibraryFile func(onLoad func([]whiteboard.LibraryItem))

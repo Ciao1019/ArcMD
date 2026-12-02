@@ -52,6 +52,7 @@ type document struct {
 	mapVFraction     float32
 	board            *editor.Board
 	boardReadOnly    bool
+	boardMentions    boardMentionCache
 	boardBaseline    [32]byte
 	dbView           *dbview.State
 	dbBaseline       [32]byte
