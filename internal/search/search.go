@@ -129,6 +129,24 @@ type rootDoc struct {
 	mod      time.Time
 }
 
+// entryMetadata owns its small strings: an icon sliced from Markdown
+// frontmatter must not keep the entire source file alive after indexing.
+func (d rootDoc) entryMetadata(ex Extracted) *entry {
+	links, tags := extractEntryMeta(ex.Text)
+	return &entry{
+		file:      d.fullFile,
+		icon:      strings.Clone(ex.Icon),
+		links:     links,
+		tags:      tags,
+		metaReady: true,
+		textLen:   uint32(len(ex.Text)),
+		size:      d.size,
+		mod:       d.mod,
+		space:     d.k.space,
+		path:      d.k.path,
+	}
+}
+
 func collectRootDocs(roots []Root) []rootDoc {
 	var out []rootDoc
 	for _, r := range roots {
@@ -276,20 +294,9 @@ func RefreshChangedWithFile(prev *Index, roots []Root, extract Extract, extractF
 			continue
 		}
 		changed = true
-		links, tags := extractEntryMeta(ex.Text)
-		next.entries[d.k] = &entry{
-			file:      d.fullFile,
-			text:      ex.Text,
-			icon:      ex.Icon,
-			links:     links,
-			tags:      tags,
-			metaReady: true,
-			textLen:   uint32(len(ex.Text)),
-			size:      d.size,
-			mod:       d.mod,
-			space:     d.k.space,
-			path:      d.k.path,
-		}
+		e := d.entryMetadata(ex)
+		e.text = strings.Clone(ex.Text)
+		next.entries[d.k] = e
 		next.order = append(next.order, d.k)
 		next.totalText += int64(len(ex.Text))
 	}
@@ -408,18 +415,7 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 		if !ok {
 			continue
 		}
-		links, tags := extractEntryMeta(ex.Text)
-		e := &entry{
-			file:      d.fullFile,
-			icon:      ex.Icon,
-			links:     links,
-			tags:      tags,
-			metaReady: true,
-			size:      d.size,
-			mod:       d.mod,
-			space:     d.k.space,
-			path:      d.k.path,
-		}
+		e := d.entryMetadata(ex)
 		off, n, wErr := cw.writeEntry(e, ex.Text, nil)
 		if wErr != nil {
 			prevReader.close()
@@ -435,7 +431,9 @@ func RefreshToCache(prev *Index, roots []Root, cachePath string, extract Extract
 		if spilled {
 			e.diskBacked = true
 		} else {
-			e.text = ex.Text
+			// The budget counts string lengths. A short excerpt can share a
+			// much larger source or builder allocation.
+			e.text = strings.Clone(ex.Text)
 		}
 		next.entries[d.k] = e
 		next.order = append(next.order, d.k)
