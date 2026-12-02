@@ -404,6 +404,11 @@ func (a *App) actions() []action {
 		dim = i18n.T("专注模式下淡化其他段落")
 	}
 	cmd(dim, "", a.toggleDim)
+	minimap := i18n.T("显示文档小地图")
+	if a.prefs.Minimap {
+		minimap = i18n.T("隐藏文档小地图")
+	}
+	cmd(minimap, a.keyLabel("minimap"), a.toggleMinimap)
 	space := i18n.T("开启中英文自动加空格")
 	if a.prefs.AutoSpace {
 		space = i18n.T("关闭中英文自动加空格")

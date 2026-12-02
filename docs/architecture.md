@@ -127,6 +127,18 @@ input and undo path. Their column widths are stored in the model. Narrow
 windows stack columns vertically. Toolbars, slash commands and block gestures
 invoke the same engine operations as the command palette.
 
+The outline and the optional document minimap reserve room beside the text
+column before layout: the outline takes its room first, on the chosen side,
+then the minimap takes 64 DIP at the right edge and hides when less than 560
+DIP would remain for the page. The minimap does not shape a second document.
+It derives a normalized 600-row profile from the top-level block geometry the
+layout already keeps, caches it against the document, revision, width, height,
+content end, block count and lazy-Y state, and paints at most 600 bars per
+frame plus an accent viewport thumb. This keeps its cost independent of
+document length; materialization and lazy-Y offsets are read through the same
+indexed geometry as hit-testing. Clicking or dragging the strip maps the
+pointer to the scroll offset without stealing editor focus.
+
 The engine indexes leaf IDs and keeps UTF-16 and UTF-8 lengths in two Fenwick
 trees. Text edits update lengths in logarithmic time; absolute positions are
 resolved on demand instead of rewriting every following leaf. Input range

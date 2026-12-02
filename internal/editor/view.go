@@ -201,6 +201,7 @@ type Editor struct {
 	laidFM                    frontmatterLayoutKey
 	outline                   []outlineItem
 	outlineState              outlineState
+	minimap                   minimapState
 	pointer                   ui.Point
 	pointerInside             bool
 	clickSeq                  uint64
@@ -833,6 +834,9 @@ type Options struct {
 	SetOutlineWidth func(width float32)
 	OutlineDensity  string
 	OutlineRight    bool
+	// Minimap draws a scaled overview of the document at the editor's right
+	// edge, with a thumb for the viewport, when there is room beside the page.
+	Minimap bool
 	// Bookmarks are the top-level blocks bookmarked, by ID, with the label
 	// the reader gave each ("" for none). ToggleBookmark, when set, shows
 	// them: a mark beside each, which takes it away, and a section of the
@@ -1081,6 +1085,17 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	if reserve != e.outlineState.target || e.outlineState.resizing {
 		o.Resizing = true
 	}
+	// The minimap takes room right of the page, after the outline: the
+	// outline keeps its priority and the strip hides when the page left
+	// between them is too narrow.
+	wasMinimap := e.minimap.room
+	minimapRoom := e.minimapReserve(o)
+	if minimapRoom > 0 {
+		o.Width -= minimapRoom
+	}
+	if minimapRoom != wasMinimap {
+		o.Resizing = true
+	}
 	e.reduceMotion = c.Preferences().ReduceMotion
 	if e.viewport <= 0 {
 		_, e.viewport = c.Size()
@@ -1136,6 +1151,11 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 		scroll := ui.Scroll(c.Key("page-scroll")).Grow(1).MinHeight(0)
 		if rightReserve > 0 {
 			scroll.MarginEnd(rightReserve)
+		}
+		if minimapRoom > 0 {
+			// The minimap is the vertical indicator; its own thumb replaces
+			// the native bar at the right edge.
+			scroll.ScrollbarAxes(true, false)
 		}
 		// Bounds are the last frame's: none yet in the first frame of a new
 		// document, where the window's height stands in, or painting would
@@ -1303,6 +1323,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 			})
 		})
 		e.outlineView(c, pane, reserve, paneWidth)
+		e.minimapView(c, pane, rightReserve)
 		if !e.disableFind {
 			e.findBox(c)
 		}

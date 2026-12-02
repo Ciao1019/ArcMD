@@ -285,6 +285,8 @@ func (a *App) shortcuts(c *ui.Context) {
 		a.toggleOutline()
 	case a.pressed(c, "mindmap"):
 		a.toggleActiveDocumentMap()
+	case a.pressed(c, "minimap"):
+		a.toggleMinimap()
 	case a.pressed(c, "full-width"):
 		a.toggleFullWidth()
 	case !a.overlayBlocksZoom() && a.canZoomPage(a.doc) && a.pressed(c, "zoom-in"):

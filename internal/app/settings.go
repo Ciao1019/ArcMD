@@ -1048,6 +1048,10 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 	settingsDivider(c, pal)
 	choice("outline-position", i18n.T("目录位置"), prefs.OutlinePositions, []string{i18n.T("左侧"), i18n.T("右侧")}, &a.prefs.OutlinePosition, nil)
 	settingsDivider(c, pal)
+	settingsToggleRow(c, pal, "minimap", i18n.T("文档小地图"),
+		i18n.T("在编辑器右侧显示整篇文档的缩略图与当前阅读位置；点击或拖动可快速跳转。"),
+		&a.prefs.Minimap, a.savePrefs)
+	settingsDivider(c, pal)
 
 	for idx, item := range []struct {
 		key   string
@@ -1141,6 +1145,7 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 		if settingsBtn(c, pal, "appearance-reset", i18n.T("恢复默认外观"), sbtnSecondary, false).Clicked() {
 			a.prefs.FontSize, a.prefs.LineHeight, a.prefs.Font, a.prefs.Page, a.prefs.SidebarDensity, a.prefs.PaperPreset = 0, 0, "", "", "", ""
 			a.prefs.OutlineDensity, a.prefs.OutlinePosition, a.prefs.OutlineWidth = "", "", 0
+			a.prefs.Minimap = false
 			a.styleCfg.mergedValid = false
 			a.pageWidthBeforeFull = ""
 			a.savePrefs()

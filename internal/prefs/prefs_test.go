@@ -29,6 +29,22 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+func TestMinimapDefaultAndRoundTrip(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	p, err := s.Load()
+	if err != nil || p.Minimap {
+		t.Fatalf("minimap default = %v, %v", p.Minimap, err)
+	}
+	p.Minimap = true
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	q, err := s.Load()
+	if err != nil || !q.Minimap {
+		t.Fatalf("minimap did not round-trip: %v, %v", q.Minimap, err)
+	}
+}
+
 func TestReadingPreferencesDefaultsAndRoundTrip(t *testing.T) {
 	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
 	p, _ := s.Load()
