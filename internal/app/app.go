@@ -953,16 +953,10 @@ func (a *App) retireClosedDocuments(candidates ...*document) {
 			a.imgResolved = compact
 		}
 	}
-	if a.search.hitsKey.doc != nil && !resident[a.search.hitsKey.doc] {
-		a.search.hitsKey = hitsKey{}
-		a.search.hits = nil
-	}
-	if len(a.search.liveDocs) > 0 {
-		for d := range a.search.liveDocs {
-			if !resident[d] {
-				delete(a.search.liveDocs, d)
-				a.search.overlayReady = false
-			}
+	for d := range a.search.liveDocs {
+		if !resident[d] {
+			a.search.invalidateOverlay()
+			break
 		}
 	}
 }

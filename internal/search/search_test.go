@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/Ciao1019/ArcMD/internal/vault"
 )
@@ -75,6 +76,9 @@ func TestRefreshAndSearch(t *testing.T) {
 	// More matches first.
 	if hits[0].Path != "Plan.arcmd" || hits[0].Space != "b" || hits[0].Count != 3 {
 		t.Errorf("first hit = %+v", hits[0])
+	}
+	if top := ix.Search("calm", nil, 1); len(top) != 1 || top[0] != hits[0] || cap(top) != 1 {
+		t.Errorf("limited results retain extra hits or lost their ranking: %+v (cap %d)", top, cap(top))
 	}
 	h := hits[1]
 	if h.Path != "Notes.arcmd" || h.Snippet != "A calm place to write." || h.Snippet[h.Match[0]:h.Match[1]] != "calm" {
@@ -313,6 +317,48 @@ func TestSearchUTF8ZeroCopyAndLiveOverlay(t *testing.T) {
 	liveHits := over.SearchMulti("direct3d 纹理", nil, 10)
 	if len(liveHits) != 3 {
 		t.Fatalf("expected 3 hits across base + modified + unsaved live docs, got %+v", liveHits)
+	}
+}
+
+// An extractor may return a frontmatter icon or a short searchable caption
+// sliced from a much larger Markdown file. Check ownership directly so the
+// regression does not depend on GC timing or platform memory counters.
+func TestIndexReleasesExtractionBuffers(t *testing.T) {
+	const icon = "📄"
+	const caption = "caption"
+	dir := t.TempDir()
+	write(t, dir, "Note.md", "icon: "+icon+" "+caption+strings.Repeat(" ", 64<<10))
+	roots := []Root{{Space: "sp", Path: dir}}
+	for _, mode := range []string{"memory", "inline", "spilled"} {
+		t.Run(mode, func(t *testing.T) {
+			var srcIcon, srcText string
+			extract := func(_, source string) (Extracted, error) {
+				srcIcon = source[len("icon: ") : len("icon: ")+len(icon)]
+				srcText = source[len("icon: ")+len(icon)+1:][:len(caption)]
+				return Extracted{Icon: srcIcon, Text: srcText}, nil
+			}
+			if mode == "spilled" {
+				budget := inlineTextBudget
+				inlineTextBudget = 1
+				t.Cleanup(func() { inlineTextBudget = budget })
+			}
+			var path string
+			if mode != "memory" {
+				path = filepath.Join(t.TempDir(), "search-cache.bin")
+			}
+			ix, _ := RefreshToCache(nil, roots, path, extract, nil)
+			gotIcon := ix.Icon("sp", "Note.md")
+			gotText, ok := ix.TextOf("sp", "Note.md")
+			if !ok || gotText != caption || gotIcon != icon {
+				t.Fatalf("indexed icon %q and text %q, found %t", gotIcon, gotText, ok)
+			}
+			if unsafe.StringData(gotIcon) == unsafe.StringData(srcIcon) {
+				t.Error("indexed icon retains its source buffer")
+			}
+			if unsafe.StringData(gotText) == unsafe.StringData(srcText) {
+				t.Error("indexed text retains its source buffer")
+			}
+		})
 	}
 }
 

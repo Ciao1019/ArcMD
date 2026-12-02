@@ -28,9 +28,12 @@ import (
 type searchState struct {
 	index *search.Index
 	// A pointer move or viewport resize does not change searchable text.
-	liveBase, overlay *search.Index
-	liveDocs          map[*document]liveStamp
-	overlayReady      bool
+	overlay *search.Index
+	// Footers and query results compare revisions so background documents
+	// can reuse their results without keeping old workspace indexes alive.
+	liveRevision uint64
+	liveDocs     map[*document]liveStamp
+	overlayReady bool
 	// busy is set while a refresh runs, again when another was asked for
 	// meanwhile.
 	busy, again bool
@@ -51,10 +54,8 @@ type liveStamp struct {
 }
 
 type hitsKey struct {
-	query string
-	index *search.Index
-	doc   *document
-	rev   uint64
+	query        string
+	liveRevision uint64
 }
 
 // extractText is the plain text a document file is searched by: its
@@ -335,6 +336,9 @@ func (a *App) refreshSearch() {
 	cachePath := a.searchCachePath()
 	s.busy = true
 	done := func(ix *search.Index) {
+		if s.index != ix {
+			s.invalidateOverlay()
+		}
 		s.index, s.indexedSeq, s.busy = ix, snapSeq, false
 		if s.again {
 			s.again = false
@@ -363,9 +367,10 @@ func (a *App) refreshSearch() {
 // it is now, edits included.
 func (a *App) textHits(query string) []search.Hit {
 	s := &a.search
-	k := hitsKey{query: query, index: a.liveIndex()}
+	ix := a.liveIndex()
+	k := hitsKey{query: query, liveRevision: s.liveRevision}
 	if k != s.hitsKey {
-		s.hits, s.hitsKey = k.index.SearchMulti(query, nil, searchLimit), k
+		s.hits, s.hitsKey = ix.SearchMulti(query, nil, searchLimit), k
 	}
 	return s.hits
 }
@@ -584,6 +589,12 @@ func (a *App) syncSavedSearch(d *document) {
 	a.refreshSearch()
 }
 
+func (s *searchState) invalidateOverlay() {
+	s.overlayReady = false
+	s.liveDocs = nil
+	s.overlay = nil
+}
+
 func (a *App) liveIndex() *search.Index {
 	s := &a.search
 	visible := map[*document]bool{}
@@ -591,7 +602,7 @@ func (a *App) liveIndex() *search.Index {
 		visible[d] = true
 	}
 	var docs []*document
-	unchanged := s.overlayReady && s.liveBase == s.index
+	unchanged := s.overlayReady
 	for _, d := range a.residentDocuments() {
 		if d.loadErr != nil {
 			continue
@@ -616,7 +627,8 @@ func (a *App) liveIndex() *search.Index {
 		s.liveDocs[d] = liveStamp{docSearchRevision(d), place{d.space.ID, d.rel}}
 		live = append(live, search.Live{Space: d.space.ID, Path: d.rel, Text: d.plainText()})
 	}
-	s.overlay, s.liveBase, s.overlayReady = s.index.WithLive(live), s.index, true
+	s.overlay, s.overlayReady = s.index.WithLive(live), true
+	s.liveRevision++
 	return s.overlay
 }
 

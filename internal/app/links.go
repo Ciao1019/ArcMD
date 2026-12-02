@@ -251,11 +251,11 @@ func (a *App) tagResults(q string) []action {
 
 // Footer content follows document/index revisions, not redraws or pane widths.
 type pageFooterCache struct {
-	ready    bool
-	index    *search.Index
-	location place
-	tags     []string
-	hits     []search.Hit
+	ready        bool
+	liveRevision uint64
+	location     place
+	tags         []string
+	hits         []search.Hit
 }
 
 // footerSettle is how long footers wait for typing on a long page to
@@ -305,12 +305,12 @@ func (a *App) footerData(d *document) *pageFooterCache {
 	location := place{d.space.ID, d.rel}
 	cache := &d.footer
 	stale := d.savedSeq > a.search.indexedSeq
-	if !cache.ready || cache.index != ix || cache.location != location {
+	if !cache.ready || cache.liveRevision != a.search.liveRevision || cache.location != location {
 		text, ok := ix.TextOf(location.space, location.rel)
 		if !ok || d.dirty() || stale {
 			text = d.plainText()
 		}
-		*cache = pageFooterCache{ready: true, index: ix, location: location,
+		*cache = pageFooterCache{ready: true, liveRevision: a.search.liveRevision, location: location,
 			tags: wiki.TagNames(text),
 			hits: ix.Backlinks(d.title(), search.Live{Space: location.space, Path: location.rel}, nil)}
 	}
