@@ -38,12 +38,22 @@ func moreSubmenuOpenedBottom(at ui.Anchor) bool {
 	return at == ui.AnchorBottomEnd || at == ui.AnchorBottomStart || at == ui.AnchorBottomLeft || at == ui.AnchorBottomRight
 }
 
+// styleMorePanel styles a more-menu panel. A width > 0 fixes the panel to
+// it; a width <= 0 leaves the panel to size itself to its content, which
+// MyGo computes for an AttachTo overlay that has no fixed Width, and only
+// floors it at moreSubMenuWidth.
 func styleMorePanel(panel ui.Element, width float32, pal moreMenuLook, drawExtra ...func(*ui.Painter, ui.Rect)) {
 	var extra func(*ui.Painter, ui.Rect)
 	if len(drawExtra) > 0 {
 		extra = drawExtra[0]
 	}
-	panel.Width(width).Background(ui.Transparent).NoShadow().Radius(morePanelRadius).Padding(7).Gap(3).
+	sized := panel
+	if width > 0 {
+		sized = sized.Width(width)
+	} else {
+		sized = sized.MinWidth(moreSubMenuWidth)
+	}
+	sized.Background(ui.Transparent).NoShadow().Radius(morePanelRadius).Padding(7).Gap(3).
 		Material(uiglass.Glass{Style: uiglass.Regular, Tint: pal.glassTint, Clarity: pal.clarity}).
 		BorderWidth(1).BorderLinearGradient(pal.rimGrad).
 		Shadow(0, 18, 42, -8, pal.shadow).
@@ -61,31 +71,6 @@ type moreMenuSubKey struct{}
 type moreMenuSubState struct {
 	openRow int
 	subHi   bool
-}
-
-// moreSubmenuRowInset is what a more-menu submenu row takes from the panel
-// around its label: the panel's padding (7 each side) and border (1), the
-// row's own ((0, 9)), and the icon and its gap (14.5 + 9). A row also
-// spends 13 + 9 on the chevron that opens a submenu of its own, which the
-// rows moreSubmenuWidth measures are leaves of theirs.
-const moreSubmenuRowInset float32 = 2*(7+1) + 2*9 + 14.5 + 9
-
-// moreSubmenuWidth returns the width a submenu of at least width holds its
-// rows in whole: the wider of width, and what the widest of labels takes at
-// the size actionRow draws them, plus moreSubmenuRowInset. It is measured
-// when the menu is built rather than fixed, so that the Notion imports,
-// whose labels a narrower menu cut to an ellipsis, and the longer labels of
-// other languages, widen their menu instead: what a label takes depends on
-// the font the reader's system draws it in, which a fixed width cannot
-// know.
-func moreSubmenuWidth(c *ui.Context, width float32, labels ...string) float32 {
-	var widest float32
-	for _, label := range labels {
-		if w, _ := c.MeasureText(0, ui.Span{Text: label, Font: "system-ui", Size: 13}); w > widest {
-			widest = w
-		}
-	}
-	return max(width, widest+moreSubmenuRowInset)
 }
 
 func applyMoreSubmenuGap(panel ui.Element) {
@@ -174,10 +159,6 @@ func (a *App) moreMenu(c *ui.Context) {
 		return id
 	}
 
-	submenuWidth := func(width float32, labels ...string) float32 {
-		return moreSubmenuWidth(c, width, labels...)
-	}
-
 	actionRow := func(item ui.Element, icon *ui.SVG, label, shortcut string, disabled, submenu bool) (ui.Element, int) {
 		item.Height(moreRowHeight).Padding(0, 9).Radius(moreRowRadius).
 			AlignItems(ui.Center).Gap(9).Label(label).Disabled(disabled).Shrink(0)
@@ -209,9 +190,7 @@ func (a *App) moreMenu(c *ui.Context) {
 			if icon != nil {
 				ui.Icon(c, icon).FontSize(14.5).TextColor(ic).Shrink(0)
 			}
-			// The tooltip tells a label longer than its menu whole, where the
-			// single line cuts it to an ellipsis.
-			ui.Text(c, label).FontSize(13).TextColor(fg).Grow(1).MinWidth(0).SingleLine().Tooltip(label)
+			ui.Text(c, label).FontSize(13).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
 			if shortcut != "" {
 				ui.Text(c, shortcut).FontSize(11).TextColor(mut).NoWrap().Shrink(0).MarginStart(10)
 			}
@@ -471,21 +450,8 @@ func (a *App) moreMenu(c *ui.Context) {
 		}
 
 		exportTrigger, exportRowID := actionRow(m.SubmenuItem(), iconUpload, i18n.T("导出"), "", noDoc || isPDF || isBook || isMDZ, true)
-		exportLabels := []string{
-			i18n.T("导出 PNG 图片"),
-			i18n.T("复制为 PNG 图片"),
-			i18n.T("导出 SVG 文件"),
-			i18n.T("导出 PDF"),
-			i18n.T("导出 CSV 文件"),
-			i18n.T("导出 Word (.docx)"),
-			i18n.T("导出长图片…"),
-			i18n.T("复制为长图片"),
-			i18n.T("导出 HTML 网页"),
-			i18n.T("导出 Markdown 文件"),
-			i18n.T("导出 MDZip (.mdz)"),
-		}
 		m.Submenu(exportTrigger, func(subPanel ui.Element) {
-			withSubmenuPanel(exportRowID, subPanel, submenuWidth(moreSubMenuWidth, exportLabels...), func() {
+			withSubmenuPanel(exportRowID, subPanel, 0, func() {
 				switch {
 				case wb:
 					if r, _ := actionRow(m.Item(), iconImage, i18n.T("导出 PNG 图片"), "", noDoc, false); r.Clicked() {
@@ -535,14 +501,8 @@ func (a *App) moreMenu(c *ui.Context) {
 		})
 
 		importTrigger, importRowID := actionRow(m.SubmenuItem(), iconDownload, i18n.T("导入数据"), "", sp == nil || sp.IsExternal(), true)
-		importLabels := []string{
-			i18n.T("导入文件夹…"),
-			i18n.T("从 CSV 导入数据库…"),
-			i18n.T("从 Notion 导出导入 (ZIP)…"),
-			i18n.T("从 Notion 导出导入 (文件夹)…"),
-		}
 		m.Submenu(importTrigger, func(subPanel ui.Element) {
-			withSubmenuPanel(importRowID, subPanel, submenuWidth(moreSubMenuWidth+24, importLabels...), func() {
+			withSubmenuPanel(importRowID, subPanel, 0, func() {
 				if r, _ := actionRow(m.Item(), iconFolder, i18n.T("导入文件夹…"), "", false, false); r.Clicked() {
 					a.pickAndImportFolder()
 				}
