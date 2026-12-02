@@ -7,12 +7,32 @@ import (
 )
 
 type selectionDrag struct {
-	moved   bool
-	scrollY float32
-	at      time.Time
+	inlineMath bool
+	moved      bool
+	scrollY    float32
+	at         time.Time
+}
+
+func (e *Editor) startTextSelection(ev ui.InputEvent, at int) {
+	e.blurStage = blurIdle
+	e.dragging, e.reveal, e.vertical = true, false, false
+	e.selectionDrag = selectionDrag{scrollY: e.Scroll.Y, at: ev.Time}
+	e.outlineState.jump = outlineJump{}
+	if ev.Mods&ui.Shift != 0 {
+		e.SetSelection(e.Anchor, at)
+	} else {
+		e.SetSelection(at, at)
+	}
 }
 
 func (e *Editor) extendSelection(x, y float32) {
+	if e.selectionDrag.inlineMath {
+		// Keep the source line as the drag target even outside the popover.
+		if e.inlinePopLayout != nil {
+			e.SetSelection(e.Anchor, e.inlineMathSourceIndex(x))
+		}
+		return
+	}
 	if at, ok := e.IndexForPoint(ui.Point{X: x, Y: y}); ok {
 		if at > e.Anchor {
 			if leaf := e.Engine.LeafAt(at); e.isAtomicOrHiddenImage(leaf.Block) {
@@ -43,7 +63,7 @@ func (e *Editor) stepSelectionDrag(c *ui.Context, scroll ui.Element, reserve flo
 	x, y, _ := scroll.PointerPosition()
 	band := min(float32(32), e.viewport/2)
 	var speed float32
-	if band > 0 {
+	if !d.inlineMath && band > 0 {
 		if y < band {
 			speed = -480 * min(1, (band-y)/band)
 		} else if y > e.viewport-band {

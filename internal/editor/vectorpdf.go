@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
@@ -672,6 +673,9 @@ func (e *Editor) exportVectorFormula(
 	sc := min(sx, sy) * float64(scale)
 	px := func(x float32) float64 { return float64(docX+x*scale) * sx }
 	py := func(y float32) float64 { return float64(docY+(box.Ascent+y)*scale-top+paperMargin) * sy }
+	drawRule := func(x, y, w, h float32) {
+		vp.FillRect(px(x), py(y), float64(w*scale)*sx, float64(h*scale)*sy, 0, pdfRGBA(t.Text))
+	}
 	for _, op := range box.Ops {
 		switch op.Kind {
 		case "text":
@@ -680,12 +684,21 @@ func (e *Editor) exportVectorFormula(
 				col = t.Danger
 			}
 			st := pdf.TextStyle{Family: pdf.FontMath, Bold: op.Bold, Italic: op.Italic}
-			if op.Italic {
+			if op.Face == tex.FaceAMS {
+				st.Family = pdf.FontMathAMS
+			} else if op.Italic {
 				st.Family = pdf.FontMathItalic
 			}
-			vp.DrawText(op.Text, px(op.X), py(op.Y), 0, float64(op.Size*scale)*sy, st, pdfRGBA(col))
+			if op.Unicode != 0 {
+				glyph, _ := utf8.DecodeRuneInString(op.Text)
+				vp.DrawMappedGlyph(glyph, op.Unicode, px(op.X), py(op.Y), float64(op.Size*scale)*sy, st, pdfRGBA(col))
+			} else {
+				vp.DrawText(op.Text, px(op.X), py(op.Y), 0, float64(op.Size*scale)*sy, st, pdfRGBA(col))
+			}
 		case "rule":
-			vp.FillRect(px(op.X), py(op.Y), float64(op.W*scale)*sx, float64(op.H*scale)*sy, 0, pdfRGBA(t.Text))
+			drawRule(op.X, op.Y, op.W, op.H)
+		case "dash-h", "dash-v":
+			op.DashRects(drawRule)
 		case "frame":
 			w := float64(op.W*scale) * sx
 			h := float64(op.H*scale) * sy
@@ -694,6 +707,23 @@ func (e *Editor) exportVectorFormula(
 			}
 			stroke := min(max(0.5, float64(op.Width)*sc), min(w, h)/2)
 			vp.StrokeRect(px(op.X)+stroke/2, py(op.Y)+stroke/2, max(0, w-stroke), max(0, h-stroke), 0, stroke, pdfRGBA(t.Text), false)
+		case "outline":
+			segs := make([]pdf.PathSegment, 0, len(op.Outline))
+			for _, step := range op.Outline {
+				x, y := px(op.X+step.P[0]), py(op.Y+step.P[1])
+				switch step.Verb {
+				case tex.PathMove:
+					segs = append(segs, pdf.PathSegment{Op: 0, X0: x, Y0: y})
+				case tex.PathLine:
+					segs = append(segs, pdf.PathSegment{Op: 1, X0: x, Y0: y})
+				case tex.PathCurve:
+					segs = append(segs, pdf.PathSegment{Op: 3, X0: px(op.X + step.C1[0]), Y0: py(op.Y + step.C1[1]),
+						X1: px(op.X + step.C2[0]), Y1: py(op.Y + step.C2[1]), X2: x, Y2: y})
+				case tex.PathClose:
+					segs = append(segs, pdf.PathSegment{Op: 4})
+				}
+			}
+			vp.DrawPath(segs, pdfRGBA(t.Text), [4]uint8{}, 0, false)
 		case "path":
 			if len(op.Points) < 2 {
 				continue

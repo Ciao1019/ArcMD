@@ -399,9 +399,6 @@ func (e *Editor) wikiPreview(c *ui.Context, surface ui.Element, load func(string
 }
 
 func (e *Editor) inlineClick(x, y float32) bool {
-	if e.clickInlineMathPopover(x, y) {
-		return true
-	}
 	// A footnote's return target stays 26 DIP high even with small fonts;
 	// include its overhang before applying the original exact hit tests.
 	var candidates []int

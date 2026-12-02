@@ -324,7 +324,7 @@ type Editor struct {
 	onCustomizeToolbar          func()
 	openWiki, openTag           func(string)
 	maths                       map[string]mathShape
-	mathGlyphs                  map[string]*ui.TextLayout
+	mathGlyphs                  map[mathGlyphKey]mathGlyph
 	tableWidths                 map[string]cachedTableWidths
 	mermaids                    map[string]mermaidShape
 	mermaidLayouts              map[string]*ui.TextLayout
@@ -376,7 +376,6 @@ type Editor struct {
 	inlinePopRect   ui.Rect
 	inlinePopLayout *ui.TextLayout
 	inlinePopTextX  float32
-	inlinePopTextY  float32
 	inlinePopStart  int
 	inlinePopLen    int
 	smartBack       smartRollback
@@ -1201,10 +1200,15 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 					ui.Box(c.Key("blur-sink")).Hidden(true)
 					e.blurStage = blurIdle
 				}
+				wasFocused := e.focused
 				if e.blocks.marqueeArm && !e.blocks.marquee {
 					e.focused = e.focused && surface.Focused()
 				} else {
 					e.focused = surface.Focused()
+				}
+				// Layout used the old focus. Rebuild now if the TeX source panel should change.
+				if wasFocused != e.focused && e.activeDisplayMath() != e.mathEditing {
+					c.After(0)
 				}
 				px, py, geomInside := surface.PointerPosition()
 				inside := geomInside && content.Hovered()
@@ -2341,6 +2345,10 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					e.paintInlineTexBackgrounds(p, shiftedBounds, r)
 				}
 				e.paintKeycaps(p, shiftedBounds, r)
+				if r.leaf.Block.Kind == "math" && !r.mathHidden {
+					// The source well is a background, below the selection and TeX.
+					e.paintMath(p, bounds, r, t)
+				}
 				if (e.focused || e.ctxMenuOpen || e.selMenuOpen()) && len(e.blocks.ids) == 0 && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID {
 					if r.mathHidden && r.math != nil {
 						w, h := r.math.W*r.mathScale, (r.math.Ascent+r.math.Descent)*r.mathScale
@@ -2358,7 +2366,8 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 						}
 					}
 				}
-				if e.paintMath(p, bounds, r, t) {
+				if r.mathHidden {
+					e.paintMath(p, bounds, r, t)
 					return
 				}
 				if e.paintMermaid(p, bounds, r, t) {

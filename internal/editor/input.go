@@ -69,6 +69,23 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 		return true
 	}
 	e.sync()
+	if ev.Kind == ui.InputPointerDown && ev.Button == 0 && e.inInlineMathPopover(ev.X, ev.Y) {
+		e.UnmarkText()
+		e.clearBlocks()
+		e.pendingLink = linkSpan{}
+		e.markPop = markPopover{}
+		at := e.inlineMathSourceIndex(ev.X)
+		e.startTextSelection(ev, at)
+		e.selectionDrag.inlineMath = true
+		start, end := e.inlinePopStart, e.inlinePopStart+e.inlinePopLen
+		switch {
+		case ev.Clicks == 2:
+			e.selectWordInRange(at, start, end)
+		case ev.Clicks >= 3:
+			e.SetSelection(start, end)
+		}
+		return true
+	}
 	if e.blockPointer(ev) {
 		return true
 	}
@@ -92,6 +109,9 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 				DismissNativeIME()
 				e.UnmarkText()
 			}
+			if e.inInlineMathPopover(ev.X, ev.Y) {
+				return false
+			}
 			if e.Anchor == e.Caret && len(e.blocks.ids) == 0 && !e.inSideMargin(ev.X, ev.Y) {
 				if at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y}); ok {
 					e.UnmarkText()
@@ -108,10 +128,6 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 			return false
 		}
 		if left, right := e.contentSpanAt(ev.Y); ev.X < left || ev.X > right {
-			if e.clickInlineMathPopover(ev.X, ev.Y) {
-				e.blurStage = blurIdle
-				return true
-			}
 			if e.clickNumberedMarker(ev.X, ev.Y) {
 				e.blurStage = blurIdle
 				return true
@@ -168,14 +184,7 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 				e.openMarkPopover(at)
 			}
 		}
-		e.dragging, e.reveal = true, false
-		e.selectionDrag = selectionDrag{scrollY: e.Scroll.Y, at: ev.Time}
-		e.outlineState.jump = outlineJump{}
-		if ev.Mods&ui.Shift != 0 {
-			e.SetSelection(e.Anchor, at)
-		} else {
-			e.SetSelection(at, at)
-		}
+		e.startTextSelection(ev, at)
 		if ev.Clicks == 2 {
 			if r := e.rowAt(at); r != nil && isPDFEmbed(r.leaf.Block) && !r.pdfBrowsing && r.pdfError == nil {
 				e.openPDFModal(r.leaf.Block.ID)
@@ -198,7 +207,6 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 			a, z := e.lineRange(at)
 			e.SetSelection(a, z)
 		}
-		e.vertical = false
 		return true
 	case ui.InputPointerMove:
 		if !e.dragging {
@@ -863,6 +871,10 @@ func (e *Editor) selectAll() {
 func (e *Editor) selectWord(at int) {
 	at = e.clamp(at)
 	a, z := e.lineRange(at)
+	e.selectWordInRange(at, a, z)
+}
+
+func (e *Editor) selectWordInRange(at, a, z int) {
 	// lineRange excludes a trailing CR. A click between CR and LF keeps
 	// that position, just as selection in the flattened text did.
 	if at > z {

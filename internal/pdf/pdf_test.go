@@ -138,6 +138,50 @@ func TestVectorPDFOutlinesLinksAndType3(t *testing.T) {
 	}
 }
 
+func TestItalicMathFallsBackToEmbeddedUprightOutline(t *testing.T) {
+	var out bytes.Buffer
+	w := NewWriter(&out, "Math fallback")
+	w.fm.sysFaces = nil // No installed font may hide a missing embedded outline.
+	w.RegisterFontData(FontMath, false, false, goregular.TTF)
+	w.RegisterFontData(FontMath, true, false, gobold.TTF)
+	for _, bold := range []bool{false, true} {
+		upright, ok := w.fm.resolveRune('Ω', 'Ω', TextStyle{Family: FontMath, Bold: bold}, w.allocID)
+		if !ok {
+			t.Fatal("missing reference glyph")
+		}
+		italic, ok := w.fm.resolveRune('Ω', 'Ω', TextStyle{Family: FontMathItalic, Bold: bold, Italic: true}, w.allocID)
+		if !ok || italic != upright || !bytes.Contains(italic.subset.glyphs[italic.code-1].stream, []byte("h f\n")) {
+			t.Errorf("bold=%v: italic math did not embed the matching upright outline", bold)
+		}
+	}
+}
+
+func TestMappedGlyphSharesOutlineButNotUnicode(t *testing.T) {
+	var out bytes.Buffer
+	w := NewWriter(&out, "Mapped glyph")
+	w.fm.sysFaces = nil
+	w.RegisterFontData(FontMath, false, false, goregular.TTF)
+	p := w.NewVectorPage(A4Width, A4Height)
+	style := TextStyle{Family: FontMath}
+	ink := [4]uint8{0, 0, 0, 255}
+	p.DrawText("A", 50, 100, 0, 16, style, ink)
+	p.DrawMappedGlyph('A', '∉', 70, 100, 16, style, ink)
+	if len(w.fm.subsets) != 1 {
+		t.Fatal("expected a Type 3 font subset")
+	}
+	glyphs := w.fm.subsets[0].glyphs
+	if len(glyphs) != 2 || glyphs[0].unicode != "A" || glyphs[1].unicode != "∉" ||
+		glyphs[0].width != glyphs[1].width || !bytes.Equal(glyphs[0].stream, glyphs[1].stream) {
+		t.Fatalf("expected two Unicode mappings for the same outline, got %+v", glyphs)
+	}
+	if err := w.FinishVectorPage(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRegisteredBoldFontSelection(t *testing.T) {
 	var out bytes.Buffer
 	w := NewWriter(&out, "Bold Math")

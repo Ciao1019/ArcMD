@@ -265,7 +265,7 @@ func (e *Editor) cachedTableNaturalWidths(b *document.Block, padX float32) cache
 				lineW += estimateSegmentAdvance(txt[cur:tk.start], fontSize)
 				a, z := document.Len(txt[:tk.start]), document.Len(txt[:tk.end])
 				if tk.note == "" && tokenAllowed(cell, a, z) {
-					if box, err := tex.LayoutInline(tk.source, fontSize*1.1, e.measureMath); err == nil {
+					if box, err := tex.LayoutInline(tk.source, fontSize*1.1, e.mathMeasurer()); err == nil {
 						mw := box.W + 8
 						lineW += mw
 						lineMathW += mw
