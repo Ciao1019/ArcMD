@@ -93,12 +93,6 @@ func renderNodes(nodes []*node, display, bold bool) string {
 	var b strings.Builder
 	for i := 0; i < len(nodes); i++ {
 		n := nodes[i]
-		// Support \overbrace{...}^{...} and \underbrace{...}_{...} into <m:groupChr>.
-		if n.kind == "error" && (n.text == `\overbrace` || n.text == `\underbrace`) && !n.hasSup && !n.hasSub && i+1 < len(nodes) {
-			i++
-			b.WriteString(renderGroupBrace(n.text == `\overbrace`, nodes[i], display, bold))
-			continue
-		}
 		if op, ok := resolveOperator(n, bold); ok {
 			operand := consumeOperand(nodes[i+1:], op.kind == "big" || op.limits)
 			i += len(operand)
@@ -215,7 +209,7 @@ func consumeOperand(rest []*node, greedyTerm bool) []*node {
 			if !greedyTerm && closedParen {
 				break
 			}
-			if k == "rel" || k == "xarrow" || k == "punct" || k == "close" {
+			if k == "rel" || k == "xarrow" || k == "punct" || k == "close" || k == "mod" || k == "pmod" || k == "pod" || k == "bmod" {
 				break
 			}
 			if k == "bin" {
@@ -322,42 +316,43 @@ func renderOperatorOMML(op resolvedOp, operand []*node, display, outerBold bool)
 	return fName
 }
 
-func renderGroupBrace(over bool, arg *node, display, bold bool) string {
-	// Extract inner content without consuming the brace's own label script.
-	inner := *arg
-	var limNodes []*node
-	hasLim := false
-	if over && inner.hasSup {
-		limNodes = inner.sup
-		hasLim = true
-		inner.sup = nil
-		inner.hasSup = false
-	} else if !over && inner.hasSub {
-		limNodes = inner.sub
-		hasLim = true
-		inner.sub = nil
-		inner.hasSub = false
+func renderHBraceOMML(n *node, display, bold bool) string {
+	over := strings.HasPrefix(n.text, "over")
+	chr := "⏟"
+	if over {
+		chr = "⏞"
+	}
+	if strings.HasSuffix(n.text, "bracket") {
+		if over {
+			chr = "⎴"
+		} else {
+			chr = "⎵"
+		}
 	}
 	var body string
-	if inner.kind == "group" && !inner.hasSup && !inner.hasSub && len(inner.args) > 0 {
-		body = renderNodesOrPlaceholder(inner.args[0], display, bold)
+	if len(n.args) > 0 {
+		body = renderNodesOrPlaceholder(n.args[0], true, bold)
 	} else {
-		body = renderAtomOMML(&inner, display, bold)
-		if body == "" {
-			body = placeholderRun()
-		}
+		body = placeholderRun()
 	}
+	hasSub, sub := n.hasSub, n.sub
+	hasSup, sup := n.hasSup, n.sup
 	var g string
 	if over {
-		g = "<m:groupChr><m:groupChrPr><m:chr m:val=\"⏞\"/><m:pos m:val=\"top\"/><m:vertJc m:val=\"bot\"/></m:groupChrPr><m:e>" + body + "</m:e></m:groupChr>"
-		if hasLim {
-			g = "<m:limUpp><m:e>" + g + "</m:e><m:lim>" + renderNodesOrPlaceholder(limNodes, false, bold) + "</m:lim></m:limUpp>"
+		g = "<m:groupChr><m:groupChrPr><m:chr m:val=\"" + chr + "\"/><m:pos m:val=\"top\"/><m:vertJc m:val=\"bot\"/></m:groupChrPr><m:e>" + body + "</m:e></m:groupChr>"
+		if hasSup {
+			g = "<m:limUpp><m:e>" + g + "</m:e><m:lim>" + renderNodesOrPlaceholder(sup, false, bold) + "</m:lim></m:limUpp>"
+			hasSup, sup = false, nil
 		}
 	} else {
-		g = "<m:groupChr><m:groupChrPr><m:chr m:val=\"⏟\"/><m:pos m:val=\"bot\"/><m:vertJc m:val=\"top\"/></m:groupChrPr><m:e>" + body + "</m:e></m:groupChr>"
-		if hasLim {
-			g = "<m:limLow><m:e>" + g + "</m:e><m:lim>" + renderNodesOrPlaceholder(limNodes, false, bold) + "</m:lim></m:limLow>"
+		g = "<m:groupChr><m:groupChrPr><m:chr m:val=\"" + chr + "\"/><m:pos m:val=\"bot\"/><m:vertJc m:val=\"top\"/></m:groupChrPr><m:e>" + body + "</m:e></m:groupChr>"
+		if hasSub {
+			g = "<m:limLow><m:e>" + g + "</m:e><m:lim>" + renderNodesOrPlaceholder(sub, false, bold) + "</m:lim></m:limLow>"
+			hasSub, sub = false, nil
 		}
+	}
+	if hasSub || hasSup {
+		return wrapScripts(g, sub, hasSub, sup, hasSup, bold)
 	}
 	return g
 }
@@ -412,6 +407,55 @@ func renderAtomOMML(n *node, display, bold bool) string {
 			inner = placeholderRun()
 		}
 		base = "<m:borderBox><m:e>" + inner + "</m:e></m:borderBox>"
+	case "hbrace":
+		return renderHBraceOMML(n, display, bold)
+	case "stacklabel":
+		if len(n.args) > 0 {
+			base = renderNodesOrPlaceholder(n.args[0], display, bold)
+		} else {
+			base = placeholderRun()
+		}
+		if len(n.args) > 1 && len(n.args[1]) > 0 {
+			label := renderNodesOrPlaceholder(n.args[1], false, bold)
+			if n.text == "underset" {
+				base = "<m:limLow><m:e>" + base + "</m:e><m:lim>" + label + "</m:lim></m:limLow>"
+			} else {
+				base = "<m:limUpp><m:e>" + base + "</m:e><m:lim>" + label + "</m:lim></m:limUpp>"
+			}
+		}
+	case "substack":
+		var sb strings.Builder
+		sb.WriteString("<m:m><m:mPr><m:plcHide m:val=\"1\"/></m:mPr>")
+		if len(n.args) == 0 {
+			sb.WriteString("<m:mr><m:e/></m:mr>")
+		}
+		for _, line := range n.args {
+			rowStr := renderNodes(line, false, bold)
+			if rowStr == "" {
+				sb.WriteString("<m:mr><m:e/></m:mr>")
+			} else {
+				sb.WriteString("<m:mr><m:e>")
+				sb.WriteString(rowStr)
+				sb.WriteString("</m:e></m:mr>")
+			}
+		}
+		sb.WriteString("</m:m>")
+		base = sb.String()
+	case "bmod":
+		base = mathRun("mod", false, bold, true)
+	case "mod":
+		base = normalTextRun("\u2003", false, false) + mathRun("mod", false, bold, true) + normalTextRun("\u2004", false, false)
+	case "pmod", "pod":
+		var inner string
+		if len(n.args) > 0 {
+			inner = renderNodesOrPlaceholder(n.args[0], display, bold)
+		} else {
+			inner = placeholderRun()
+		}
+		if n.kind == "pmod" {
+			inner = mathRun("mod", false, bold, true) + normalTextRun("\u2004", false, false) + inner
+		}
+		base = normalTextRun("\u2003", false, false) + wrapDelim(inner, "(", ")")
 	case "frac":
 		var num, den []*node
 		if len(n.args) > 0 {
@@ -541,6 +585,12 @@ func renderAccentOMML(acc, inner string) string {
 		return "<m:bar><m:barPr><m:pos m:val=\"top\"/></m:barPr><m:e>" + inner + "</m:e></m:bar>"
 	case "under":
 		return "<m:bar><m:barPr><m:pos m:val=\"bot\"/></m:barPr><m:e>" + inner + "</m:e></m:bar>"
+	case "underleftarrow":
+		return "<m:groupChr><m:groupChrPr><m:chr m:val=\"←\"/><m:pos m:val=\"bot\"/><m:vertJc m:val=\"top\"/></m:groupChrPr><m:e>" + inner + "</m:e></m:groupChr>"
+	case "underrightarrow":
+		return "<m:groupChr><m:groupChrPr><m:chr m:val=\"→\"/><m:pos m:val=\"bot\"/><m:vertJc m:val=\"top\"/></m:groupChrPr><m:e>" + inner + "</m:e></m:groupChr>"
+	case "underleftrightarrow":
+		return "<m:groupChr><m:groupChrPr><m:chr m:val=\"↔\"/><m:pos m:val=\"bot\"/><m:vertJc m:val=\"top\"/></m:groupChrPr><m:e>" + inner + "</m:e></m:groupChr>"
 	}
 	chr := mapAccentChar(acc)
 	return "<m:acc><m:accPr><m:chr m:val=\"" + escapeXMLAttr(chr) + "\"/></m:accPr><m:e>" + inner + "</m:e></m:acc>"
@@ -550,6 +600,10 @@ func mapAccentChar(acc string) string {
 	switch acc {
 	case "arrow":
 		return "\u20d7"
+	case "overleftarrow":
+		return "\u20d6"
+	case "overleftrightarrow":
+		return "\u20e1"
 	case "ˆ":
 		return "\u0302"
 	case "˜":
@@ -593,9 +647,21 @@ func renderXArrowOMML(n *node, bold bool) string {
 	return base
 }
 
+func ommlDelimChar(s string) string {
+	ch := firstRuneOrEmpty(sanitizeXML(s))
+	switch ch {
+	case "∣":
+		return "|"
+	case "∥":
+		return "‖"
+	default:
+		return ch
+	}
+}
+
 func wrapDelim(inner, openChr, closeChr string) string {
-	openClean := firstRuneOrEmpty(sanitizeXML(openChr))
-	closeClean := firstRuneOrEmpty(sanitizeXML(closeChr))
+	openClean := ommlDelimChar(openChr)
+	closeClean := ommlDelimChar(closeChr)
 	return "<m:d><m:dPr><m:begChr m:val=\"" + escapeXMLAttr(openClean) + "\"/><m:endChr m:val=\"" + escapeXMLAttr(closeClean) + "\"/></m:dPr><m:e>" + inner + "</m:e></m:d>"
 }
 

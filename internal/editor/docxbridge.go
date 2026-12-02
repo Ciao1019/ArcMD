@@ -327,9 +327,9 @@ func RenderMathPNG(src string, display bool, fontSize, width float32, theme *ui.
 			if width > 0 && !math.IsNaN(float64(width)) && !math.IsInf(float64(width), 0) {
 				lineW = max(24, width-2*padX)
 			}
-			box, layoutErr = tex.LayoutWidth(trimmed, fontSize, lineW, ed.measureMath)
+			box, layoutErr = tex.LayoutWidth(trimmed, fontSize, lineW, ed.mathMeasurer())
 		} else {
-			box, layoutErr = tex.LayoutInline(trimmed, fontSize, ed.measureMath)
+			box, layoutErr = tex.LayoutInline(trimmed, fontSize, ed.mathMeasurer())
 		}
 	}, 1, 1, scale)
 	if layoutErr != nil {

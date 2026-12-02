@@ -313,6 +313,41 @@ func TestBoxedBorderKeepsPixelWidthAtFractionalOffsets(t *testing.T) {
 	}
 }
 
+func TestScaledVerticalArrayRulesStayVisible(t *testing.T) {
+	ed := New("")
+	theme := ui.LightTheme()
+	for _, tc := range []struct {
+		name string
+		op   tex.Op
+	}{
+		{"solid", tex.Op{Kind: "rule", X: 20, Y: -40, W: 1, H: 80}},
+		{"dashed", tex.Op{Kind: "dash-v", X: 20, Y: -40, W: 1, H: 80}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			box := tex.Box{W: 40, Ascent: 40, Descent: 40, Ops: []tex.Op{tc.op}}
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Box(c).Size(60, 60).Background(ui.RGB(255, 255, 255)).Draw(func(p *ui.Painter, bounds ui.Rect) {
+					ed.paintFormulaScaled(p, box, bounds.X+10, bounds.Y+30, 0.3, theme)
+				})
+			}, 60, 60)
+			tt.SetScale(1)
+			tt.Frame()
+			img := tt.Image()
+			darkest := uint8(255)
+			for py := 18; py < 42; py++ {
+				for px := 14; px <= 18; px++ {
+					darkest = min(darkest, img.RGBAAt(px, py).R)
+				}
+			}
+			// At 0.3x without hairline clamping, a 1px vertical rule becomes 0.3px wide
+			// and stays pale (>160); clamping its thickness to 0.85 keeps it clearly dark.
+			if darkest > 100 {
+				t.Fatalf("%s vertical rule faded at 0.3x scale: darkest R=%d", tc.name, darkest)
+			}
+		})
+	}
+}
+
 func TestMathFenceTyping(t *testing.T) {
 	e, tt := newTester("")
 	focus(e, tt)

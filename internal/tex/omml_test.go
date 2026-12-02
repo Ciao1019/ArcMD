@@ -716,3 +716,39 @@ func TestUnknownCommandsAndSyntaxErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestOMMLStackedAnnotationsSubstackModuloAndArrows(t *testing.T) {
+	omml, dom := mustOMML(t, `\overbracket{a+b}^{k} + \underbracket{c+d}_{m}^{n} + a\overset{!}{=}b + a\underset{i}{\to}b + a\stackrel{\text{def}}{=}b`, true)
+	if len(dom.findAll("groupChr")) != 2 || len(dom.findAll("limUpp")) != 3 || len(dom.findAll("limLow")) != 2 || len(dom.findAll("sSup")) != 1 {
+		t.Fatalf("unexpected OMML structure for brackets and stack labels: %s", omml)
+	}
+
+	subOMML, subDOM := mustOMML(t, `\prod_{\substack{p\le A\\ p\mid x}} p`, true)
+	if len(subDOM.findAll("nary")) != 1 || len(subDOM.findAll("m")) != 1 || len(subDOM.findAll("mr")) != 2 {
+		t.Fatalf("expected <m:m> with 2 rows for \\substack: %s", subOMML)
+	}
+
+	modOMML, modDOM := mustOMML(t, `a\equiv b\pmod{5} + a\equiv b\mod 6 + a\equiv b\pod{7} + a\bmod 8`, false)
+	modText := modDOM.allText()
+	for _, want := range []string{"mod", "5", "6", "7", "8"} {
+		if !strings.Contains(modText, want) {
+			t.Fatalf("modulo OMML text %q missing %q: %s", modText, want, modOMML)
+		}
+	}
+	if len(modDOM.findAll("d")) != 2 {
+		t.Fatalf("expected 2 parenthesized <m:d> for \\pmod and \\pod: %s", modOMML)
+	}
+
+	arrOMML, arrDOM := mustOMML(t, `\overleftarrow{AB} + \overleftrightarrow{CD} + \underleftarrow{EF} + \underrightarrow{GH} + \underleftrightarrow{IJ}`, false)
+	if len(arrDOM.findAll("acc")) != 2 || len(arrDOM.findAll("groupChr")) != 3 {
+		t.Fatalf("expected 2 <m:acc> and 3 <m:groupChr> for stretchable arrows: %s", arrOMML)
+	}
+	if !strings.Contains(arrOMML, "\u20d6") || !strings.Contains(arrOMML, "\u20e1") {
+		t.Fatalf("expected left/left-right combining arrow accents: %s", arrOMML)
+	}
+
+	normOMML, _ := mustOMML(t, `\left\| x \right\|`, false)
+	if !strings.Contains(normOMML, `<m:begChr m:val="‖"/><m:endChr m:val="‖"/>`) {
+		t.Fatalf("expected OMML double-bar delimiter ‖: %s", normOMML)
+	}
+}

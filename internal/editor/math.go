@@ -301,12 +301,12 @@ func (e *Editor) paintFormulaScaled(p *ui.Painter, box tex.Box, x, y, scale floa
 	if scale <= 0 {
 		return
 	}
-	drawRule := func(rx, ry, w, h float32) {
-		sh := h * scale
-		if h > 0 && scale < 1 {
-			sh = max(min(h, 0.85), sh)
+	hairline := func(v float32) float32 {
+		sv := v * scale
+		if v > 0 && scale < 1 {
+			return max(min(v, 0.85), sv)
 		}
-		p.Fill(ui.Rect{X: x + rx*scale, Y: y + ry*scale, W: w * scale, H: sh}, t.Text, 0)
+		return sv
 	}
 	for _, op := range box.Ops {
 		switch op.Kind {
@@ -318,9 +318,21 @@ func (e *Editor) paintFormulaScaled(p *ui.Painter, box tex.Box, x, y, scale floa
 			}
 			p.TextLayout(glyph.layout, x+op.X*scale, y+op.Y*scale-glyph.baseline, color)
 		case "rule":
-			drawRule(op.X, op.Y, op.W, op.H)
-		case "dash-h", "dash-v":
-			op.DashRects(drawRule)
+			w, h := op.W*scale, op.H*scale
+			if op.H > op.W {
+				w = hairline(op.W)
+			} else {
+				h = hairline(op.H)
+			}
+			p.Fill(ui.Rect{X: x + op.X*scale, Y: y + op.Y*scale, W: w, H: h}, t.Text, 0)
+		case "dash-h":
+			op.DashRects(func(rx, ry, w, h float32) {
+				p.Fill(ui.Rect{X: x + rx*scale, Y: y + ry*scale, W: w * scale, H: hairline(h)}, t.Text, 0)
+			})
+		case "dash-v":
+			op.DashRects(func(rx, ry, w, h float32) {
+				p.Fill(ui.Rect{X: x + rx*scale, Y: y + ry*scale, W: hairline(w), H: h * scale}, t.Text, 0)
+			})
 		case "frame":
 			p.Stroke(ui.Rect{X: x + op.X*scale, Y: y + op.Y*scale, W: op.W * scale, H: op.H * scale}, t.Text, 0, op.Width*scale)
 		case "outline":
