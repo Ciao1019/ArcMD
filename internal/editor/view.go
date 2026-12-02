@@ -1238,7 +1238,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 						hoveredDirectLink = true
 					}
 				}
-				_, hoveredGap := e.hoveredGap()
+				_, hoveredEndParagraph := e.hoveredEndParagraph()
 				switch {
 				case e.dragging:
 					// Keep the text cursor while dragging a text selection across margins.
@@ -1250,8 +1250,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 					surface.Cursor(ui.CursorPointer)
 				case !e.ReadOnly && e.hoveredNumberedMarker() != nil:
 					surface.Cursor(ui.CursorPointer)
-				case hoveredGap:
-					// A click here adds a paragraph rather than placing the caret.
+				case hoveredEndParagraph:
 					surface.Cursor(ui.CursorPointer)
 				case inside && !e.inInlineMathPopover(px, py):
 					if cur, ok := e.codeCardCursor(px, py); ok {
@@ -2303,7 +2302,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	e.paintBlockSelection(p, bounds, t)
 	if !e.printing {
 		e.paintHoverControls(p, bounds, t)
-		e.paintGap(p, bounds, t)
+		e.paintEndParagraph(p, bounds)
 		e.paintTables(p, bounds)
 		e.paintColumnsResizers(p, bounds)
 		e.paintMatches(p, bounds)
@@ -2919,8 +2918,7 @@ func (e *Editor) paintGutterLineNumbers(p *ui.Painter, bounds ui.Rect, d decorat
 	drawNums()
 }
 
-// insertAfter opens a new paragraph below block id with the slash menu
-// open in it, as Notion's add button does; an empty paragraph is reused.
+// insertAfter opens the block menu's insertion picker in a paragraph below id.
 func (e *Editor) insertAfter(id string) {
 	end := -1
 	for _, leaf := range e.Doc.Leaves() {
@@ -3001,8 +2999,8 @@ func (e *Editor) structuralPointer(ev ui.InputEvent) bool {
 		if e.hoverControl(ev.X, ev.Y, ev.Clicks) {
 			return true
 		}
-		if g, ok := e.gapAt(ev.X, ev.Y); ok && ev.Mods == 0 {
-			e.fillGap(g)
+		if r, ok := e.endParagraphRect(); ok && ev.Mods == 0 && r.Contains(ev.X, ev.Y) {
+			e.insertEmptyParagraphAt(len(e.Doc.Blocks))
 			return true
 		}
 		e.colorOpen, e.langOpen = false, false
@@ -3029,8 +3027,10 @@ func (e *Editor) structuralPointer(ev ui.InputEvent) bool {
 		hs, he := e.visibleHandleRange(ev.Y-64, ev.Y+64)
 		for hi := hs; hi < he; hi++ {
 			h := *e.indexedHandle(hi)
-			if p := h.plus(); ev.X >= p.X && ev.X <= p.X+p.W && ev.Y >= p.Y && ev.Y <= p.Y+p.H {
-				e.insertAfter(h.id)
+			if p := h.plus(); p.Contains(ev.X, ev.Y) {
+				if h.index >= 0 && h.index < len(e.Doc.Blocks) && e.Doc.Blocks[h.index].ID == h.id {
+					e.insertEmptyParagraphAt(h.index + 1)
+				}
 				return true
 			}
 			if ev.X >= h.rect.X && ev.X <= h.rect.X+h.rect.W && ev.Y >= h.rect.Y && ev.Y <= h.rect.Y+h.rect.H {
