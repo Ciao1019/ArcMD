@@ -348,8 +348,11 @@ func TestCloseTabShortcutCanBeReboundInSettings(t *testing.T) {
 	}
 	a.openSettings(tabShortcuts)
 	tt.Frame()
-	if !tt.HasText("关闭标签") || !tt.HasText("⌘W") {
-		t.Fatal("close-tab shortcut is missing from settings")
+	if !tt.HasText("关闭标签") {
+		t.Fatal("close-tab command is missing from settings")
+	}
+	if want := combo(ui.Cmd, ui.KeyW).Label(); !tt.HasText(want) {
+		t.Fatalf("settings do not show the default close-tab shortcut %q", want)
 	}
 	shortcut := combo(ui.Cmd|ui.Shift, ui.KeyW)
 	if !a.rebind("close-tab", &shortcut) {
