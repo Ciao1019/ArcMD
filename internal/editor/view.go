@@ -249,8 +249,10 @@ type Editor struct {
 	typewriter, dim bool
 	// header is the page's icon and cover (header.go).
 	header headerState
-	// mathEditing is the math block the caret is in, which shows its TeX;
-	// the others show the formula (math.go).
+	// A preview click can select the formula or just position its context
+	// menu. Neither opens TeX until the user activates the source.
+	mathPreviewID               string
+	mathPreviewSelected         bool
 	mathEditing, laidMath       string
 	mermaidEditing, laidMermaid string
 	boardEditing, laidBoard     string
@@ -949,6 +951,7 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 		return
 	}
 	e.readOnlySpace = false
+	e.mathPreviewID = ""
 	e.revealFoldedCodeForEdit(r)
 	if !e.Composing() && r == nil && e.Anchor == e.Caret && text != "" {
 		if leaf := e.Engine.LeafAt(e.Caret); isAtomicVisualBlock(leaf.Block) {
@@ -983,6 +986,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		return
 	}
 	e.readOnlySpace = false
+	e.mathPreviewID = ""
 	e.revealFoldedCodeForEdit(r)
 	if !e.Composing() && r == nil && e.Anchor == e.Caret && text != "" {
 		if leaf := e.Engine.LeafAt(e.Caret); isAtomicVisualBlock(leaf.Block) {
@@ -2347,7 +2351,9 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					// The source well is a background, below the selection and TeX.
 					e.paintMath(p, bounds, r, t)
 				}
-				if (e.focused || e.ctxMenuOpen || e.selMenuOpen()) && len(e.blocks.ids) == 0 && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID {
+				previewSelected := e.mathPreviewSelected && r.mathHidden && r.math != nil && r.leaf.Block.ID == e.mathPreviewID && (e.focused || e.ctxMenuOpen) && !e.ReadOnly && !e.printing
+				textSelected := (e.focused || e.ctxMenuOpen || e.selMenuOpen()) && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID
+				if len(e.blocks.ids) == 0 && (previewSelected || textSelected) {
 					if r.mathHidden && r.math != nil {
 						w, h := r.math.W*r.mathScale, (r.math.Ascent+r.math.Descent)*r.mathScale
 						p.Fill(ui.Rect{X: bounds.X + r.rect.X + dx + (r.rect.W-w)/2 - 3, Y: bounds.Y + r.rect.Y + dy + r.mathTop - 2, W: w + 6, H: h + 4}, t.Selection, 3)
@@ -2554,7 +2560,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	inlineCaretDoc, hasInlineCaret := e.paintInlineMathPopover(p, bounds, t)
 	caretMoving := false
 	caretBlock := e.Engine.LeafAt(e.Caret).Block
-	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) {
+	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.mathPreviewID != caretBlock.ID {
 		var targetDoc ui.Rect
 		hasTarget := false
 		if hasInlineCaret {
@@ -3200,7 +3206,7 @@ func (e *Editor) blur() {
 	e.inlineMath = inlineMathEdit{}
 	e.inlinePopRect = ui.Rect{}
 	e.inlinePopLayout = nil
-	e.mathEditing = ""
+	e.mathPreviewID, e.mathEditing = "", ""
 	e.mermaidEditing = ""
 	e.slashOpen = false
 	e.resetSlashSub()

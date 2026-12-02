@@ -114,6 +114,9 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 			}
 			if e.Anchor == e.Caret && len(e.blocks.ids) == 0 && !e.inSideMargin(ev.X, ev.Y) {
 				if at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y}); ok {
+					if e.clickDisplayMath(ev, at) {
+						return false // The normal context menu still owns the click.
+					}
 					e.UnmarkText()
 					e.SetSelection(at, at)
 					e.vertical = false
@@ -148,6 +151,9 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 		at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y})
 		if !ok {
 			return false
+		}
+		if e.clickDisplayMath(ev, at) {
+			return true
 		}
 		if ev.Mods&ui.Cmd != 0 {
 			if span, ok := e.linkAtPoint(ev.X, ev.Y, false); ok && open != nil && safeLinkURL(span.url) {
@@ -608,6 +614,10 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 		e.reveal, e.vertical = true, false
 		return true
 	case ui.KeyEnter:
+		if mods == 0 && !e.ReadOnly && e.mathPreviewID != "" {
+			e.mathPreviewID, e.reveal = "", true
+			return true
+		}
 		e.UnmarkText()
 		e.FlushNoteSection()
 		e.refused = e.refused || e.ReadOnly
@@ -665,6 +675,7 @@ func (e *Editor) delete(direction int, word, line bool) {
 		e.refused = true
 		return
 	}
+	e.mathPreviewID = ""
 	if direction < 0 && !word && !line && (e.rollbackSmartInput() || e.deletePair()) {
 		return
 	}
