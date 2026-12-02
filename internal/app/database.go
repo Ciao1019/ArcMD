@@ -1191,6 +1191,7 @@ func (a *App) databasePeekContent(c *ui.Context, dbDoc *document, width float32)
 		edOpts := a.editorOptionsFor(c, max(float32(220), width-24), false, pd)
 		edOpts.Outline = false
 		edOpts.SetOutline = nil
+		edOpts.Minimap = false
 		edOpts.FullWidth = true
 		edOpts.HideFrontmatter = true
 		edOpts.Column = max(float32(220), width-36)

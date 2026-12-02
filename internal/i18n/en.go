@@ -2509,6 +2509,13 @@ var en = map[string]string{
 	"%s · 共 %d 页":          "%s · %d pages",
 	"上次启动时恢复文档发生异常，已跳过自动恢复。": "Previous launch crashed while restoring the last document; automatic restore was skipped.",
 
+	// Document minimap
+	"文档小地图":   "Document minimap",
+	"文档小地图导航": "Document minimap navigation",
+	"显示文档小地图": "Show Document Minimap",
+	"隐藏文档小地图": "Hide Document Minimap",
+	"在编辑器右侧显示整篇文档的缩略图与当前阅读位置；点击或拖动可快速跳转。": "Show a scaled overview of the document and your place at the editor's right edge; click or drag to jump.",
+
 	// Outline layout & appearance
 	"目录行高":   "Outline row height",
 	"目录位置":   "Outline position",

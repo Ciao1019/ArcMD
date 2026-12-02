@@ -91,7 +91,10 @@ type Prefs struct {
 	NoDim bool `json:"noDim,omitempty"`
 	// OutlineClosed collapses the outline left of the page, which is open
 	// by default.
-	OutlineClosed      bool `json:"outlineClosed,omitempty"`
+	OutlineClosed bool `json:"outlineClosed,omitempty"`
+	// Minimap shows a scaled overview of the document at the editor's right
+	// edge, with a viewport thumb for navigation.
+	Minimap            bool `json:"minimap,omitempty"`
 	MindMapBothSides   bool `json:"mindMapBothSides,omitempty"`
 	MindMapOpen        bool `json:"mindMapOpen,omitempty"`
 	SourceSplitSwapped bool `json:"sourceSplitSwapped,omitempty"`
