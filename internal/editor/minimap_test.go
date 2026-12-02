@@ -144,7 +144,7 @@ func TestMinimapClickDragAndFocus(t *testing.T) {
 	if e.Scroll.Y <= e.outlineState.scrollMax/2 {
 		t.Fatalf("click near the bottom did not scroll: %v / %v", e.Scroll.Y, e.outlineState.scrollMax)
 	}
-	tt.ClickAt(x, r.Y+r.H*0.05)
+	tt.ClickAt(x, r.Y+r.H*0.02)
 	tt.Frame()
 	if e.Scroll.Y > 20 {
 		t.Fatalf("click near the top did not scroll home: %v", e.Scroll.Y)
@@ -154,7 +154,7 @@ func TestMinimapClickDragAndFocus(t *testing.T) {
 	if e.Scroll.Y <= 0 {
 		t.Fatal("wheel over the minimap did not scroll the page")
 	}
-	tt.ClickAt(x, r.Y+r.H*0.05)
+	tt.ClickAt(x, r.Y+r.H*0.02)
 	tt.Frame()
 
 	_, thumb := e.minimapGeometry()
@@ -195,5 +195,190 @@ func TestMinimapLongDocumentProfileCache(t *testing.T) {
 	}
 	if e.minimap.room != minimapWidth {
 		t.Fatalf("minimap room = %v, want %v", e.minimap.room, minimapWidth)
+	}
+}
+
+func TestMinimapDoesNotBlockRightOutlineExpandButton(t *testing.T) {
+	e := New(longMarkdown(30))
+	outlineOpen := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		w, _ := c.Size()
+		View(c, e, Options{
+			Width: w, Theme: c.Theme(), Minimap: true,
+			Outline: outlineOpen, SetOutline: func(v bool) { outlineOpen = v },
+			OutlineRight: true,
+		})
+	}, 1100, 700)
+	tt.Frame()
+	e.Scroll.Y = 1200
+	tt.Frame()
+
+	openBtn, ok := tt.Find("展开目录")
+	if !ok {
+		t.Fatal("expand outline button not found")
+	}
+	miniRect, ok := tt.Find("文档小地图导航")
+	if !ok {
+		t.Fatal("minimap not found")
+	}
+	if miniRect.Y < openBtn.Y+openBtn.H {
+		t.Fatalf("minimap overlaps right outline expand button: mini=%+v btn=%+v", miniRect, openBtn)
+	}
+
+	// Clicking the top margin above the minimap strip must not scroll.
+	tt.ClickAt(miniRect.X+miniRect.W/2, 2)
+	tt.Frame()
+	if e.Scroll.Y != 1200 {
+		t.Fatalf("click above minimap strip scrolled page: %v", e.Scroll.Y)
+	}
+
+	// Clicking the expand button must open the right outline without jumping scroll.
+	tt.ClickAt(openBtn.X+openBtn.W/2, openBtn.Y+openBtn.H/2)
+	tt.Frame()
+	if !outlineOpen {
+		t.Fatal("clicking right outline expand button did not open outline")
+	}
+	if e.Scroll.Y != 1200 {
+		t.Fatalf("clicking right outline expand button jumped scroll to %v", e.Scroll.Y)
+	}
+}
+
+func TestMinimapDragContinuesOutsideStrip(t *testing.T) {
+	e, tt := minimapTester(longMarkdown(80), true)
+	r, ok := tt.Find("文档小地图导航")
+	if !ok {
+		t.Fatal("minimap not found")
+	}
+	_, thumb := e.minimapGeometry()
+	startX := r.X + r.W/2
+	startY := r.Y + thumb.Y + thumb.H/2
+	tt.Press(startX, startY)
+	tt.Frame()
+	tt.Move(startX-260, startY+220)
+	tt.Frame()
+	if e.Scroll.Y <= e.outlineState.scrollMax*0.2 {
+		t.Fatalf("dragging horizontally outside the strip stopped scrolling: %v / %v", e.Scroll.Y, e.outlineState.scrollMax)
+	}
+	dragged := e.Scroll.Y
+	tt.Release(startX-260, startY+220)
+	tt.Frame()
+	if e.minimap.dragging {
+		t.Fatal("minimap remained in dragging state after release")
+	}
+	if e.Scroll.Y != dragged {
+		t.Fatalf("release altered scroll: %v -> %v", dragged, e.Scroll.Y)
+	}
+}
+
+func TestMinimapFindBoxAvoidsOverlap(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		rightOutline bool
+		outlineOpen  bool
+		wantMinRight float32
+	}{
+		{"minimap only", false, false, 16 + minimapWidth},
+		{"right outline closed", true, false, 16 + minimapWidth},
+		{"right outline open", true, true, 16 + minimapWidth + outlineWidth},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := New(longMarkdown(20))
+			tt := ui.NewTester(func(c *ui.Context) {
+				w, _ := c.Size()
+				View(c, e, Options{
+					Width: w, Theme: c.Theme(), Minimap: true,
+					Outline: tc.outlineOpen, SetOutline: func(bool) {},
+					OutlineRight: tc.rightOutline,
+				})
+			}, 1240, 700)
+			tt.Frame()
+			e.OpenFind(false)
+			tt.Frame()
+			if got := e.findBoxRight(); got < tc.wantMinRight {
+				t.Fatalf("findBoxRight() = %v, want >= %v", got, tc.wantMinRight)
+			}
+			miniRect, ok := tt.Find("文档小地图导航")
+			if !ok {
+				t.Fatal("minimap not found")
+			}
+			// Find box is 404 DIP wide at Right(findBoxRight()).
+			findRightEdge := 1240 - e.findBoxRight()
+			if findRightEdge > miniRect.X {
+				t.Fatalf("find box right edge %v overlaps minimap X %v", findRightEdge, miniRect.X)
+			}
+		})
+	}
+}
+
+func TestMinimapShortEmptyAndTypewriterScale(t *testing.T) {
+	emptyEd, _ := minimapTester("", true)
+	emptyProfile := emptyEd.minimapProfile()
+	for i, row := range emptyProfile.rows {
+		if row.tone != minimapToneNone {
+			t.Fatalf("empty document drew minimap row %d with tone %v", i, row.tone)
+		}
+	}
+
+	shortEd, _ := minimapTester("# Short Title\n\nOne brief paragraph.", true)
+	shortProfile := shortEd.minimapProfile()
+	filled := 0
+	for _, row := range shortProfile.rows {
+		if row.tone != minimapToneNone {
+			filled++
+		}
+	}
+	if filled == 0 {
+		t.Fatal("short document profile has no rows")
+	}
+	// Content is well under half the 650 DIP viewport; it must not stretch across the track.
+	if filled > minimapRows/2 {
+		t.Fatalf("short document stretched across %d/%d rows", filled, minimapRows)
+	}
+
+	e := New(longMarkdown(20))
+	typewriter := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		w, _ := c.Size()
+		View(c, e, Options{Width: w, Theme: c.Theme(), Minimap: true, Typewriter: typewriter})
+	}, 900, 650)
+	tt.Frame()
+	baseTotal := e.minimapTotalHeight()
+	builds := e.minimap.builds
+	typewriter = true
+	tt.Frame()
+	if e.minimapTotalHeight() <= baseTotal+100 {
+		t.Fatalf("typewriter totalH did not grow with extra bottom padding: %v -> %v", baseTotal, e.minimapTotalHeight())
+	}
+	if e.minimap.builds <= builds {
+		t.Fatal("profile cache did not invalidate when typewriter changed total height")
+	}
+}
+
+func TestMinimapToggleDoesNotLeaveResizePending(t *testing.T) {
+	var b strings.Builder
+	prose := strings.Repeat("Long continuous prose spanning multiple wrapped lines so width changes reflow offscreen blocks too. ", 4)
+	for i := 0; i < 80; i++ {
+		fmt.Fprintf(&b, "Paragraph %d %s\n\n", i, prose)
+	}
+	e := New(b.String())
+	minimapOn := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		w, _ := c.Size()
+		View(c, e, Options{Width: w, Theme: c.Theme(), Minimap: minimapOn, FullWidth: true})
+	}, 700, 650)
+	tt.Frame()
+	beforeEnd := e.contentEnd
+
+	minimapOn = true
+	tt.Frame()
+	if e.resizePending {
+		t.Fatal("toggling minimap left resizePending=true without scheduling a follow-up frame")
+	}
+	if e.contentEnd <= beforeEnd {
+		t.Fatalf("expected narrower full-width page to wrap taller immediately: before=%v after=%v", beforeEnd, e.contentEnd)
+	}
+	lastID := e.Doc.Blocks[len(e.Doc.Blocks)-1].ID
+	if cached, ok := e.cache[lastID]; !ok || cached.width != e.bodyWidth() {
+		t.Fatalf("offscreen block cache width = %v (ok=%v), want %v", cached.width, ok, e.bodyWidth())
 	}
 }

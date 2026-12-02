@@ -26,13 +26,20 @@ func TestMinimapSnapshot(t *testing.T) {
 		width, height int
 		rightOutline  bool
 		outlineOpen   bool
+		openFind      bool
+		typewriter    bool
+		scrollY       float32
+		sample        string
 	}{
-		{"minimap-off", false, false, 1240, 940, false, false},
-		{"minimap-on", true, false, 1240, 940, false, false},
-		{"minimap-on-dark", true, true, 1240, 940, false, false},
-		{"minimap-on-narrow", true, false, 620, 700, false, false},
-		{"minimap-on-right-outline", true, false, 1500, 940, true, true},
-		{"minimap-on-right-outline-closed", true, false, 1500, 940, true, false},
+		{"minimap-off", false, false, 1240, 940, false, false, false, false, 1200, ""},
+		{"minimap-on", true, false, 1240, 940, false, false, false, false, 1200, ""},
+		{"minimap-on-dark", true, true, 1240, 940, false, false, false, false, 1200, ""},
+		{"minimap-on-narrow", true, false, 620, 700, false, false, false, false, 1200, ""},
+		{"minimap-on-right-outline", true, false, 1500, 940, true, true, false, false, 1200, ""},
+		{"minimap-on-right-outline-closed", true, false, 1500, 940, true, false, false, false, 1200, ""},
+		{"minimap-on-find", true, false, 1240, 820, false, false, true, false, 0, ""},
+		{"minimap-on-short", true, false, 1240, 820, false, false, false, false, 0, "# 短文档测试\n\n这里只有一行非常简短的正文。"},
+		{"minimap-on-typewriter-bottom", true, false, 1240, 820, false, false, false, true, 999999, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := newTestApp(t)
@@ -40,12 +47,22 @@ func TestMinimapSnapshot(t *testing.T) {
 			tt.SetDark(tc.dark)
 			a.prefs.Minimap = tc.on
 			a.prefs.OutlineClosed = !tc.outlineOpen
+			a.prefs.Typewriter = tc.typewriter
 			if tc.rightOutline {
 				a.prefs.OutlinePosition = "right"
 			}
-			openSample(t, a, "Minimap.arcmd", minimapSample())
+			sample := tc.sample
+			if sample == "" {
+				sample = minimapSample()
+			}
+			openSample(t, a, "Minimap.arcmd", sample)
 			settle(tt)
-			a.doc.ed.Scroll.Y = 1200
+			if tc.scrollY > 0 {
+				a.doc.ed.Scroll.Y = tc.scrollY
+			}
+			if tc.openFind {
+				a.doc.ed.OpenFind(false)
+			}
 			settle(tt)
 			savePNG(t, filepath.Join(dir, tc.name+".png"), tt)
 		})

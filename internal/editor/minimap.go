@@ -2,6 +2,7 @@ package editor
 
 import (
 	"math"
+	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
@@ -13,12 +14,13 @@ import (
 // geometry the layout already keeps, so it costs nothing to shape; a fixed
 // row profile keeps painting independent of the document's length.
 const (
-	minimapWidth    = 64
-	minimapMinPage  = 560 // narrowest page left after the strip takes its room
-	minimapPadX     = 10
-	minimapPadY     = 12
-	minimapRows     = 600
-	minimapMinThumb = 24
+	minimapWidth     = 64
+	minimapMinPage   = 560 // narrowest page left after the strip takes its room
+	minimapPadX      = 10
+	minimapPadY      = 12
+	minimapStripPadY = 4
+	minimapRows      = 600
+	minimapMinThumb  = 24
 )
 
 // minimapTone is what a profile row looks like: text lines, a filled block
@@ -52,6 +54,7 @@ type minimapKey struct {
 	width      float32
 	height     float32
 	contentEnd float32
+	totalH     float32
 	handles    int
 	lazy       bool
 }
@@ -66,6 +69,18 @@ type minimapState struct {
 	builds   uint64 // test/diagnostic counter
 }
 
+func minimapTextBlockEmpty(b *document.Block) bool {
+	if len(b.Children) > 0 {
+		return false
+	}
+	for _, r := range b.Runs {
+		if r.IsImage() || strings.TrimSpace(r.Text) != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // minimapStyle maps a top-level block to its bar shape and tone. Unknown
 // kinds are filled blocks: new embeds read as structure rather than text.
 func minimapStyle(b *document.Block) (x0, x1 float32, tone minimapTone) {
@@ -74,12 +89,26 @@ func minimapStyle(b *document.Block) (x0, x1 float32, tone minimapTone) {
 	}
 	switch b.Kind {
 	case "heading":
+		if minimapTextBlockEmpty(b) {
+			return 0, 0, minimapToneNone
+		}
 		return 0, .92, minimapToneHeading
 	case "paragraph", "toggle":
+		if minimapTextBlockEmpty(b) {
+			return 0, 0, minimapToneNone
+		}
 		return 0, 1, minimapToneText
 	case "bullet", "numbered", "task":
+		if minimapTextBlockEmpty(b) {
+			return 0, 0, minimapToneNone
+		}
 		return .08, 1, minimapToneText
-	case "quote", "callout":
+	case "quote":
+		if minimapTextBlockEmpty(b) {
+			return 0, 0, minimapToneNone
+		}
+		return .04, .96, minimapToneText
+	case "callout":
 		return .04, .96, minimapToneText
 	case "rule":
 		return 0, 1, minimapToneRule
@@ -135,16 +164,25 @@ func (e *Editor) minimapReserve(o Options) float32 {
 	return minimapWidth
 }
 
+// minimapTotalHeight is the vertical span represented by the minimap track.
+// Sharing the scroll container's full height keeps block positions aligned
+// with the viewport thumb in short documents, footers, and typewriter mode.
+func (e *Editor) minimapTotalHeight() float32 {
+	return max(float32(1), max(e.contentEnd, e.outlineState.scrollMax+e.viewport))
+}
+
 // minimapProfile builds or reuses the normalized row profile from block
 // geometry. It reads through indexedHandle so lazy Y offsets apply.
 func (e *Editor) minimapProfile() *minimapProfile {
 	s := &e.minimap
+	totalH := e.minimapTotalHeight()
 	key := minimapKey{
 		doc:        e.Doc,
 		revision:   e.Revision(),
 		width:      e.width,
 		height:     e.height,
 		contentEnd: e.contentEnd,
+		totalH:     totalH,
 		handles:    len(e.handles),
 		lazy:       e.hasLazyY,
 	}
@@ -157,10 +195,14 @@ func (e *Editor) minimapProfile() *minimapProfile {
 	if len(e.handles) == 0 || e.contentEnd <= 0 {
 		return &s.profile
 	}
-	docH := max(float32(1), e.contentEnd)
+	docH := totalH
 	for i := range e.handles {
 		h := e.indexedHandle(i)
 		if h.index < 0 || h.index >= len(e.Doc.Blocks) {
+			continue
+		}
+		x0, x1, tone := minimapStyle(e.Doc.Blocks[h.index])
+		if tone == minimapToneNone {
 			continue
 		}
 		top := h.top
@@ -171,7 +213,6 @@ func (e *Editor) minimapProfile() *minimapProfile {
 		if bottom <= top {
 			bottom = top + 1
 		}
-		x0, x1, tone := minimapStyle(e.Doc.Blocks[h.index])
 		a := min(max(int(float64(top)/float64(docH)*minimapRows), 0), minimapRows-1)
 		b := min(max(int(math.Ceil(float64(bottom)/float64(docH)*minimapRows)), a+1), minimapRows)
 		for j := a; j < b; j++ {
@@ -200,7 +241,7 @@ func (e *Editor) minimapGeometry() (track, thumb ui.Rect) {
 	top := e.minimapTop()
 	track = ui.Rect{
 		X: minimapPadX,
-		Y: top,
+		Y: minimapStripPadY,
 		W: e.minimap.room - 2*minimapPadX,
 		H: e.viewport - top - minimapPadY,
 	}
@@ -208,7 +249,7 @@ func (e *Editor) minimapGeometry() (track, thumb ui.Rect) {
 		return ui.Rect{}, ui.Rect{}
 	}
 	maxScroll := e.outlineState.scrollMax
-	contentH := max(e.viewport, maxScroll+e.viewport)
+	contentH := max(e.viewport, e.minimapTotalHeight())
 	thumbH := track.H
 	if maxScroll > 0 && contentH > e.viewport {
 		thumbH = min(track.H, max(float32(minimapMinThumb), track.H*e.viewport/contentH))
@@ -263,7 +304,10 @@ func (e *Editor) minimapView(c *ui.Context, pane ui.Element, rightInset float32)
 	if track.W <= 0 || track.H <= 0 {
 		return
 	}
-	strip := ui.Box(c.Key("minimap")).Absolute().Top(0).Width(e.minimap.room).Height(e.viewport).
+	top := e.minimapTop()
+	stripTop := max(float32(0), top-minimapStripPadY)
+	stripH := track.H + 2*minimapStripPadY
+	strip := ui.Box(c.Key("minimap")).Absolute().Top(stripTop).Width(e.minimap.room).Height(stripH).
 		KeepFocus().FocusRing(false).Cursor(ui.CursorPointer).Role(ui.RoleScroll).
 		Label(i18n.T("文档小地图导航")).Tooltip(i18n.T("文档小地图"))
 	if rightInset > 0 {
@@ -290,7 +334,7 @@ func (e *Editor) minimapView(c *ui.Context, pane ui.Element, rightInset float32)
 		c.After(0)
 		return true
 	})
-	if strip.Pressed() {
+	if _, _, held := strip.Dragged(); held {
 		_, y, _ := strip.PointerPosition()
 		if !e.minimap.dragging {
 			e.minimap.dragging = true

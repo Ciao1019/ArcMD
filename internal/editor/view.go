@@ -1088,13 +1088,9 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	// The minimap takes room right of the page, after the outline: the
 	// outline keeps its priority and the strip hides when the page left
 	// between them is too narrow.
-	wasMinimap := e.minimap.room
 	minimapRoom := e.minimapReserve(o)
 	if minimapRoom > 0 {
 		o.Width -= minimapRoom
-	}
-	if minimapRoom != wasMinimap {
-		o.Resizing = true
 	}
 	e.reduceMotion = c.Preferences().ReduceMotion
 	if e.viewport <= 0 {
@@ -1322,8 +1318,8 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 				}
 			})
 		})
-		e.outlineView(c, pane, reserve, paneWidth)
 		e.minimapView(c, pane, rightReserve)
+		e.outlineView(c, pane, reserve, paneWidth)
 		if !e.disableFind {
 			e.findBox(c)
 		}

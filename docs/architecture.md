@@ -132,10 +132,11 @@ column before layout: the outline takes its room first, on the chosen side,
 then the minimap takes 64 DIP at the right edge and hides when less than 560
 DIP would remain for the page. The minimap does not shape a second document.
 It derives a normalized 600-row profile from the top-level block geometry the
-layout already keeps, caches it against the document, revision, width, height,
-content end, block count and lazy-Y state, and paints at most 600 bars per
-frame plus an accent viewport thumb. This keeps its cost independent of
-document length; materialization and lazy-Y offsets are read through the same
+layout already keeps (scaled to the full scroll height so short pages, footers
+and typewriter padding stay aligned with the viewport thumb), caches it against
+the document, revision, width, height, content end, total height, block count
+and lazy-Y state, and paints at most 600 bars per frame plus an accent viewport
+thumb. This keeps its cost independent of document length; materialization and lazy-Y offsets are read through the same
 indexed geometry as hit-testing. Clicking or dragging the strip maps the
 pointer to the scroll offset without stealing editor focus.
 
