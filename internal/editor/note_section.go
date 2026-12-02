@@ -201,15 +201,30 @@ func (e *Editor) paintNoteSection(painter *ui.Painter, bounds ui.Rect, r row, th
 	return true
 }
 
+func (e *Editor) pruneNoteSections() {
+	if len(e.noteSections) == 0 {
+		return
+	}
+	used := make(map[string]bool, len(e.noteSectionRows))
+	for _, index := range e.noteSectionRows {
+		used[e.rows[index].noteSectionKey] = true
+	}
+	for key, cached := range e.noteSections {
+		if !used[key] {
+			if cached.editor != nil {
+				cached.editor.ClearImages()
+			}
+			delete(e.noteSections, key)
+		}
+	}
+}
+
 func (e *Editor) noteSectionControls(context *ui.Context, options Options) {
 	if e.openNoteSection == nil {
 		return
 	}
-	for index := range e.rows {
+	for _, index := range e.noteSectionRows {
 		r := e.indexedRow(index)
-		if r.noteSection == nil {
-			continue
-		}
 		ref := r.leaf.Block.URL
 		box := r.rect
 		box.Y += e.ownerVisualDY(r.leaf.Owner)

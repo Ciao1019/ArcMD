@@ -64,6 +64,7 @@ type databaseResourceState struct {
 }
 
 type Editor struct {
+	noteSectionRows []int
 	noteSections    map[string]*noteSectionCache
 	loadNoteSection func(string) (NoteSection, error)
 	openNoteSection func(string)
@@ -1657,9 +1658,15 @@ func (e *Editor) layout(o Options) {
 		e.rowIDs = make(map[string]int, len(e.rows))
 	}
 	clear(e.rowIDs)
-	for i, r := range e.rows {
+	// Text-only relayout preserves row order and cannot add or remove embeds.
+	e.noteSectionRows = e.noteSectionRows[:0]
+	for i := range e.rows {
+		r := &e.rows[i]
 		if r.leaf.Block != nil {
 			e.rowIDs[r.leaf.Block.ID] = i
+		}
+		if r.noteSection != nil {
+			e.noteSectionRows = append(e.noteSectionRows, i)
 		}
 	}
 	for id := range e.cache {
@@ -1667,20 +1674,7 @@ func (e *Editor) layout(o Options) {
 			delete(e.cache, id)
 		}
 	}
-	usedSections := map[string]bool{}
-	for _, r := range e.rows {
-		if r.noteSection != nil {
-			usedSections[r.noteSectionKey] = true
-		}
-	}
-	for cacheKey, cached := range e.noteSections {
-		if !usedSections[cacheKey] {
-			if cached.editor != nil {
-				cached.editor.ClearImages()
-			}
-			delete(e.noteSections, cacheKey)
-		}
-	}
+	e.pruneNoteSections()
 	if len(e.heightHints) > len(e.rows)+cacheTrimHysteresis {
 		for id := range e.heightHints {
 			if _, hasDec := e.decorationIDs[id]; !hasDec && !e.Engine.HasLeaf(id) {
