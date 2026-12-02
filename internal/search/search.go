@@ -550,7 +550,12 @@ func (ix *Index) Search(query string, live *Live, limit int) []Hit {
 		},
 	)
 	slices.SortStableFunc(hits, func(a, b Hit) int { return b.Count - a.Count })
-	return hits[:min(len(hits), limit)]
+	if len(hits) > limit {
+		// The command bar keeps these results between queries. A subslice
+		// would also retain every discarded document's snippet.
+		return slices.Clone(hits[:limit])
+	}
+	return hits
 }
 
 // SearchMulti finds documents containing all whitespace-separated query terms

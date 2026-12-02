@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/history"
 	"github.com/Ciao1019/ArcMD/internal/merge"
+	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
@@ -551,4 +553,36 @@ func TestLargeExpandedSidebarTreeVirtualizesOffscreenRows(t *testing.T) {
 	if !foundMid {
 		t.Fatalf("expected Bulk/Item_250.md materialized after scrolling sidebar to middle; got %d rows", len(a.rows))
 	}
+}
+
+func TestBackgroundDocumentAndSearchResultsReleasePreviousIndex(t *testing.T) {
+	a, tt := newTestApp(t)
+	sp := a.state.ActiveSpace()
+	const pinned = "Journal/Ideas.md"
+	a.togglePin(sp, pinned)
+	a.open(pinned)
+	a.refreshSearch()
+	a.footerData(a.doc)
+	a.textHits("needle")
+	previous := weak.Make(a.liveIndex())
+	a.open("Welcome.md")
+	if err := vault.Write(sp.Root, "New.md", "[[Ideas]] needle"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshSearch()
+	if a.openDocs[place{sp.ID, pinned}] == nil {
+		t.Fatal("expected Ideas to remain open in the background")
+	}
+	runGC()
+	if previous.Value() != nil {
+		t.Fatal("the pinned document or last query still holds the replaced index")
+	}
+	a.open(pinned)
+	if hits := a.footerData(a.doc).hits; !slices.ContainsFunc(hits, func(h search.Hit) bool { return h.Path == "New.md" }) {
+		t.Fatal("the pinned footer missed a new backlink")
+	}
+	if hits := a.textHits("needle"); len(hits) != 1 || hits[0].Path != "New.md" {
+		t.Fatalf("repeating the query used stale results: %+v", hits)
+	}
+	runtime.KeepAlive(tt)
 }
