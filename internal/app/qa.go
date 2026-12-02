@@ -89,6 +89,9 @@ type qaState struct {
 
 // qaSession is one space's conversation.
 type qaSession struct {
+	// id is the conversation's ID for services that route by it; a new
+	// conversation gets another.
+	id       string
 	history  []agent.Message
 	turns    []*qaTurn
 	cancel   context.CancelFunc
@@ -572,6 +575,10 @@ func (a *App) ask(spaceID, question string) {
 		return
 	}
 	settings := a.qaSettings()
+	if s.id == "" {
+		s.id = agent.NewSessionID()
+	}
+	settings.Session = s.id
 	var provider agent.Provider = settings.Provider()
 	if a.qa.provider != nil {
 		provider = a.qa.provider(settings)
