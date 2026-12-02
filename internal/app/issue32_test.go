@@ -98,14 +98,22 @@ func TestAutosaveToggleAndUnsavedPrompt(t *testing.T) {
 		t.Fatalf("file was overwritten while NoAutosave was enabled: got %q", diskNow)
 	}
 
-	// Opening another document prompts Save / Don't Save / Cancel.
+	// Opening another document keeps the dirty document resident in its tab.
 	a.open("Journal/Ideas.md")
 	tt.Frame()
-	if !a.unsaved.open || a.doc.rel != "Welcome.md" || !tt.HasText("保存对「Welcome」的修改吗？") {
-		t.Fatalf("expected unsaved prompt before leaving Welcome.md: open=%v doc=%q texts=%q", a.unsaved.open, a.doc.rel, tt.Texts())
+	if a.unsaved.open || a.doc.rel != "Journal/Ideas.md" {
+		t.Fatalf("opening a new tab unexpectedly prompted or failed: open=%v doc=%q", a.unsaved.open, a.doc.rel)
 	}
 
-	// 1. Cancel stays on Welcome.md with edits intact.
+	// 1. Returning to Welcome.md retains its edits; canceling close keeps it open.
+	if !a.activateTab(place{space: a.state.ActiveSpace().ID, rel: "Welcome.md"}) {
+		t.Fatal("could not return to Welcome.md tab")
+	}
+	a.closeTab(place{space: a.state.ActiveSpace().ID, rel: "Welcome.md"})
+	tt.Frame()
+	if !a.unsaved.open || a.doc.rel != "Welcome.md" || !tt.HasText("保存对「Welcome」的修改吗？") {
+		t.Fatalf("expected unsaved prompt when closing Welcome.md: open=%v doc=%q texts=%q", a.unsaved.open, a.doc.rel, tt.Texts())
+	}
 	if err := tt.Click("取消"); err != nil {
 		t.Fatal(err)
 	}
@@ -114,8 +122,8 @@ func TestAutosaveToggleAndUnsavedPrompt(t *testing.T) {
 		t.Fatalf("Cancel did not preserve current dirty document: doc=%q", a.doc.rel)
 	}
 
-	// 2. Don't Save discards in-memory edits without touching disk and switches to Ideas.md.
-	a.open("Journal/Ideas.md")
+	// 2. Don't Save discards in-memory edits without touching disk and activates Ideas.md.
+	a.closeTab(place{space: a.state.ActiveSpace().ID, rel: "Welcome.md"})
 	tt.Frame()
 	if err := tt.Click("不保存"); err != nil {
 		t.Fatal(err)

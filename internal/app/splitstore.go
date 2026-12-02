@@ -71,6 +71,11 @@ func (a *App) restoreSpaceSplit(sp *space.Space) {
 	}
 	session := a.session(sp.ID)
 	session.split, session.splitShown = s, saved.Shown
+	for _, pane := range s.panes {
+		if doc := pane.doc; doc != nil {
+			session.ensureTab(place{doc.space.ID, doc.rel}, doc)
+		}
+	}
 }
 
 func (a *App) ensureSplitRestored(sp *space.Space) {
@@ -103,6 +108,9 @@ func (a *App) restoreSplits() {
 		if session.splitShown && session.split != nil {
 			a.split = session.split
 			a.selectSplitActive()
+			if a.doc != nil {
+				a.noteShownTab(a.doc.space, a.doc.rel)
+			}
 		}
 	}
 }

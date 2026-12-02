@@ -80,6 +80,13 @@ type place struct{ space, rel string }
 // spaceSession keeps each space's last editor and sidebar scroll position
 // while the window is open. The Markdown file remains authoritative.
 type spaceSession struct {
+	tabsKnown   bool
+	tabs        []tabEntry
+	activeTab   *place
+	tabMRU      []place
+	tabScroll   ui.ScrollState
+	tabViewport float32
+	tabScrollTo *place
 	// doc is the document the space showed when it was left: its own, or
 	// a favorite of another space, which it shows again on coming back.
 	doc           *document
@@ -438,6 +445,10 @@ func New(cfg Config) (*App, error) {
 					sp.Split = nil
 					changed = true
 				}
+				if sp.Tabs != nil {
+					sp.Tabs = nil
+					changed = true
+				}
 				if changed {
 					a.saveState()
 				}
@@ -448,7 +459,8 @@ func New(cfg Config) (*App, error) {
 	if !skipRestore {
 		if sp := a.state.ActiveSpace(); sp != nil {
 			hasSavedSplit := sp.Split != nil && len(sp.Split.Panes) >= 2 && len(sp.Split.Panes) <= splitLimit
-			if guard := a.startupGuardPath(); guard != "" && (sp.LastOpen != "" || hasSavedSplit) {
+			hasSavedTabs := sp.Tabs != nil && len(sp.Tabs.Open) > 0
+			if guard := a.startupGuardPath(); guard != "" && (sp.LastOpen != "" || hasSavedSplit || hasSavedTabs) {
 				if err := os.MkdirAll(cfg.ConfigDir, 0o700); err == nil {
 					if err := os.WriteFile(guard, []byte(sp.LastOpen), 0o600); err == nil {
 						a.startupPending = guard
@@ -457,13 +469,11 @@ func New(cfg Config) (*App, error) {
 			}
 			if hasSavedSplit && sp.Split.Shown {
 				a.restoreSplits()
-				if a.split == nil && sp.LastOpen != "" {
-					a.open(sp.LastOpen)
+				if a.split == nil {
+					a.openStartupTab(sp)
 				}
 			} else {
-				if sp.LastOpen != "" {
-					a.open(sp.LastOpen)
-				}
+				a.openStartupTab(sp)
 				a.restoreSplits()
 			}
 		} else {
@@ -608,7 +618,7 @@ func (a *App) Run() error {
 		)
 		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 			a.appMenu(),
-			{Role: mygo.RoleFileMenu},
+			a.fileMenu(),
 			{Role: mygo.RoleEditMenu},
 			a.formatMenu(),
 			a.viewMenu(),
@@ -678,6 +688,36 @@ func (a *App) clearStartupGuard() {
 	a.startupPending = ""
 }
 
+func (a *App) fileMenu() *mygo.MenuItem {
+	items := []*mygo.MenuItem{
+		{Role: mygo.RoleNew},
+		{Role: mygo.RoleOpen},
+		{Role: mygo.RoleOpenRecent},
+		mygo.Separator(),
+		{Label: i18n.T("关闭标签"), Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.closeActiveTab()
+		}},
+	}
+	if runtime.GOOS == "darwin" {
+		items = append(items,
+			&mygo.MenuItem{Role: mygo.RoleSave},
+			&mygo.MenuItem{Role: mygo.RoleDuplicate},
+			&mygo.MenuItem{Role: mygo.RoleRename},
+			&mygo.MenuItem{Role: mygo.RoleMoveTo},
+			&mygo.MenuItem{Role: mygo.RoleRevert},
+		)
+	} else {
+		items = append(items,
+			&mygo.MenuItem{Role: mygo.RoleSave},
+			&mygo.MenuItem{Role: mygo.RoleSaveAs},
+			&mygo.MenuItem{Role: mygo.RoleRevert},
+			mygo.Separator(),
+			&mygo.MenuItem{Role: mygo.RoleQuit},
+		)
+	}
+	return &mygo.MenuItem{Role: mygo.RoleFileMenu, Submenu: items}
+}
+
 type mainWindow interface {
 	Show()
 	Hide()
@@ -721,9 +761,8 @@ func (a *App) closeMain(w mainWindow, goos string) bool {
 		}
 	}
 	a.finishSpaceEdit()
-	if a.captureSplits() {
-		a.saveState()
-	}
+	a.captureTabs()
+	a.saveState()
 	if goos == "darwin" && !a.quitting {
 		if w != nil {
 			if w.IsFullScreen() {
@@ -1058,6 +1097,9 @@ func (a *App) session(id string) *spaceSession {
 	if s == nil {
 		s = &spaceSession{}
 		a.sessions[id] = s
+		if sp := a.state.Get(id); sp != nil && sp.Tabs != nil {
+			a.restoreTabState(s, sp)
+		}
 	}
 	return s
 }
@@ -1139,10 +1181,15 @@ func (a *App) show(rel string) bool { return a.showIn(a.state.ActiveSpace(), rel
 
 // showIn shows the document at rel of the space sp: the active one, or a
 // favorite's.
-func (a *App) showIn(sp *space.Space, rel string) bool {
+func (a *App) showIn(sp *space.Space, rel string) (shown bool) {
 	if sp == nil {
 		return false
 	}
+	defer func() {
+		if shown {
+			a.noteShownTab(sp, rel)
+		}
+	}()
 	if a.paneNavigation && a.split != nil {
 		a.syncSplit()
 		for i, p := range a.split.panes {
@@ -1932,13 +1979,19 @@ func (a *App) switchSpace(id string) {
 		clearSessionDoc()
 		return
 	}
+	if targetTab, ok := a.nextRestorableTab(a.session(id), id); ok {
+		if target := a.state.Get(targetTab.space); target != nil && a.showIn(target, targetTab.rel) {
+			clearSessionDoc()
+			return
+		}
+	}
 	if d := a.session(id).doc; d != nil && d.space != sp && a.state.IsFavorite(d.space.ID, d.rel) {
 		if a.showIn(d.space, d.rel) {
 			clearSessionDoc()
 			return
 		}
 	}
-	if sp.LastOpen != "" {
+	if sp.LastOpen != "" && !(a.session(id).tabsKnown && len(a.session(id).tabs) == 0) {
 		a.open(sp.LastOpen)
 	}
 	clearSessionDoc()

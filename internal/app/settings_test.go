@@ -197,7 +197,7 @@ func TestToolbarCorner(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Frame()
 	r, ok := tt.Find("更多格式")
-	if !ok || r.Y > 46 {
+	if !ok || r.Y > 90 {
 		t.Fatalf("format menu at %v, found %v", r, ok)
 	}
 	if _, ok := tt.Find("Markdown 源码模式 (⇧⌘M)"); ok {

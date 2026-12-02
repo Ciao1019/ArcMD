@@ -187,8 +187,9 @@ func TestBookmarkMarkdownFindsBlockByExcerpt(t *testing.T) {
 	old := a.state.Bookmarks[0].Block
 	a.open("Welcome.md")
 	tt.Frame()
+	a.closeTab(place{space: a.state.ActiveSpace().ID, rel: "Plain.md"})
 	if a.residentDoc(a.doc.space.ID, "Plain.md") != nil {
-		t.Fatal("the Markdown document stayed in memory")
+		t.Fatal("closing the Markdown tab did not release its editor")
 	}
 	a.open("Plain.md")
 	tt.Frame()

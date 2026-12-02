@@ -207,6 +207,8 @@ func (a *App) sidebarRowIconSize() float32 {
 	return 16
 }
 
+func sidebarHeaderHeight(bar ui.TitleBar) float32 { return max(bar.Height, 46) }
+
 // sidebar is Arc's sidebar: room for the window's buttons, the favorites,
 // the strip of spaces with the active one's header and folders, and the
 // spaces at the foot. floating draws it over the content, while it is
@@ -220,7 +222,7 @@ func (a *App) sidebar(c *ui.Context, floating bool) {
 	// A sideways swipe over the sidebar pages through the spaces.
 	col.HandleInput(a.pagerScroll)
 	col.Children(func() {
-		top := ui.Row(c).Height(max(bar.Height, 46)).PaddingX(10).AlignItems(ui.Center)
+		top := ui.Row(c).Height(sidebarHeaderHeight(bar)).PaddingX(10).AlignItems(ui.Center)
 		if !floating {
 			top.PaddingStart(bar.Left).DragWindow()
 		}

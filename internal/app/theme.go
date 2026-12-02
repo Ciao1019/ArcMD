@@ -394,6 +394,10 @@ func glass(t *ui.Theme) ui.Color {
 	return pick(t, white.Alpha(0.74), white.Alpha(0.13))
 }
 
+func tabTrackColor(paper *ui.Theme, look spaceLook) ui.Color {
+	return paper.Surface.Mix(look.opaqueTop(), 0.14)
+}
+
 // glassHover is the brighter chrome button fill under the pointer.
 func glassHover(t *ui.Theme) ui.Color {
 	return pick(t, white.Alpha(0.90), white.Alpha(0.20))

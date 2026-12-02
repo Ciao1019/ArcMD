@@ -51,6 +51,9 @@ func (a *App) openInWindow(sp *space.Space, rel string) {
 		w.win.Focus()
 		return
 	}
+	if a.noteMissingExternal(sp, rel, nil) {
+		return
+	}
 	if a.autosaveEnabled() && !a.flush() {
 		return
 	}

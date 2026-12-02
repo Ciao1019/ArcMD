@@ -592,6 +592,7 @@ func TestAppHTMLEndToEndWorkflow(t *testing.T) {
 
 	// Verify Find & Replace updates adjacent text without corrupting <kbd> styling.
 	ed = a.doc.ed
+	ed.SetSelection(ed.Len(), ed.Len())
 	ed.OpenFind(true)
 	tt.Frame()
 	tt.Type("正文末尾")

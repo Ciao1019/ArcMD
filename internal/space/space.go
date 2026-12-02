@@ -26,10 +26,22 @@ type SplitPane struct {
 	Share float32 `json:"share"`
 }
 
+type DocumentTab struct {
+	Space string `json:"space"`
+	Path  string `json:"path"`
+	Fixed bool   `json:"fixed,omitempty"`
+}
+
+type TabState struct {
+	Open   []DocumentTab `json:"open,omitempty"`
+	Active int           `json:"active"`
+}
+
 type Space struct {
-	Split *Split `json:"split,omitempty"`
-	ID    string `json:"id"`
-	Name  string `json:"name"`
+	Tabs  *TabState `json:"tabs,omitempty"`
+	Split *Split    `json:"split,omitempty"`
+	ID    string    `json:"id"`
+	Name  string    `json:"name"`
 	// Icon is a short glyph shown in the space switcher, usually an emoji;
 	// empty with a Symbol, or for a space without an icon.
 	Icon string `json:"icon"`

@@ -15,15 +15,16 @@ import (
 // Reuse the existing Lucide panel glyph for split controls.
 var iconSplit = iconSidebar
 
-func (a *App) splitView(c *ui.Context) {
+func (a *App) splitView(c *ui.Context, hasTabs bool) {
 	a.syncSplit()
 	s := a.split
 	bar := c.TitleBar()
 	caption := max(0, a.captionWidth()-a.qa.shown)
 	if a.folded() {
-		ui.Row(c.Key("split-window-bar")).Height(max(36, bar.Height)).Padding(0, bar.Right+caption, 0, bar.Left+4).AlignItems(ui.Center).DragWindow().Children(func() {
-			if iconButton(c, "sidebar", iconSidebar, i18n.T("展开侧边栏"), a.withKey(i18n.T("展开侧边栏"), "sidebar"), false).Clicked() {
-				a.toggleSidebar()
+		ui.Row(c.Key("split-window-bar")).Height(max(36, bar.Height)).Padding(0, bar.Right+caption, 0, 0).AlignItems(ui.Center).DragWindow().Children(func() {
+			if !hasTabs {
+				ui.Box(c).Width(bar.Left + 4)
+				a.sidebarExpandButton(c)
 			}
 			ui.Spacer(c)
 			a.moreMenu(c)

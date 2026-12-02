@@ -85,6 +85,54 @@ type testCaption struct {
 	minimized, closed     int
 }
 
+func TestFoldedSidebarButtonPrecedesTabs(t *testing.T) {
+	for _, mode := range []string{"folded", "split-folded"} {
+		t.Run(mode, func(t *testing.T) {
+			bar := ui.TitleBar{Height: 54, Left: 78}
+			a, tt := titleBarTestApp(t, mode, 1200, bar)
+			button, found := tt.Find("展开侧边栏")
+			list, ok := tt.AccessByRole(ui.RoleTabList, "文档标签")
+			if !found || !ok || button.X < bar.Left || button.X+button.W > list.Bounds.X || button.Y < list.Bounds.Y || button.Y+button.H > list.Bounds.Y+list.Bounds.H {
+				t.Fatalf("expand button not between native controls and tabs: button=%v tabs=%v", button, list.Bounds)
+			}
+			if mode == "folded" {
+				back, ok := tt.Find("后退")
+				if !ok || back.X > 10 || back.Y < list.Bounds.Y+list.Bounds.H {
+					t.Fatalf("path row retains title bar inset: %v", back)
+				}
+			}
+			if err := tt.Click("展开侧边栏"); err != nil || a.folded() {
+				t.Fatalf("expand failed: %v", err)
+			}
+			settle(tt)
+			foldedCenterY := button.Y + button.H/2
+			button, found = tt.Find("收起侧边栏")
+			if !found || button.X+button.W > sidebarWidth || button.Y >= bar.Height {
+				t.Fatalf("collapse button not in sidebar header: %v", button)
+			}
+			if expandedCenterY := button.Y + button.H/2; expandedCenterY != foldedCenterY {
+				t.Fatalf("sidebar button moved vertically: folded=%v expanded=%v", foldedCenterY, expandedCenterY)
+			}
+		})
+	}
+}
+
+func TestFoldedSidebarCanExpandWithoutTabs(t *testing.T) {
+	a, tt := titleBarTestApp(t, "folded", 1200, ui.TitleBar{Height: 46, Left: 78})
+	a.closeActiveTab()
+	settle(tt)
+	if _, ok := tt.AccessByRole(ui.RoleTabList, "文档标签"); ok {
+		t.Fatal("tab strip remained after last tab closed")
+	}
+	button, ok := tt.Find("展开侧边栏")
+	if !ok || button.X < 78 || button.Y >= 46 {
+		t.Fatalf("empty space lost its title bar button: %v", button)
+	}
+	if err := tt.Click("展开侧边栏"); err != nil || a.folded() {
+		t.Fatalf("expand failed: %v", err)
+	}
+}
+
 func (w *testCaption) IsFullScreen() bool { return w.fullscreen }
 func (w *testCaption) IsMaximized() bool  { return w.maximized }
 func (w *testCaption) Minimize()          { w.minimized++ }
@@ -195,7 +243,7 @@ func TestToolbarKeepsWindowDragSpace(t *testing.T) {
 		t.Helper()
 		minX := float32(1e9)
 		for _, info := range tt.AccessAll() {
-			if info.Bounds.W <= 0 || info.Bounds.H <= 0 || info.Bounds.Y >= bar.Height {
+			if info.Bounds.W <= 0 || info.Bounds.H <= 0 || info.Bounds.Y+info.Bounds.H <= bar.Height || info.Bounds.Y > bar.Height+50 {
 				continue
 			}
 			// Any button to the right of the address bar belongs to the right toolbar group.

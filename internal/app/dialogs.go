@@ -169,6 +169,11 @@ func (a *App) removeSpace(id string) {
 			spaceDocs = append(spaceDocs, d)
 		}
 	}
+	if session := a.sessions[id]; session != nil {
+		for _, tab := range session.tabs {
+			spaceDocs = append(spaceDocs, tab.doc)
+		}
+	}
 	if !a.confirmLeaveDocs(spaceDocs, func() { a.removeSpace(id) }) {
 		return
 	}
@@ -187,6 +192,7 @@ func (a *App) removeSpace(id string) {
 		a.invalidateConflictsCache()
 		a.forgetCopiedSpace(id)
 		delete(a.sessions, id)
+		a.retireClosedDocuments(spaceDocs...)
 		a.saveState()
 		a.refreshTree()
 		if sp := a.state.ActiveSpace(); sp != nil {

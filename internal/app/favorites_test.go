@@ -151,12 +151,13 @@ func TestFavoritesCardDismiss(t *testing.T) {
 	if !ok {
 		t.Fatal("missing 文档")
 	}
-	// The document card has a 1-DIP border around the editor surface, so the
-	// space header top edge (Y=46) aligns with the card's outer top edge
-	// (doc.Y - 1 = 46), not 28 DIP lower.
-	diff := header.Y - (doc.Y - 1)
+	tabs, ok := tt.AccessByRole(ui.RoleTabList, "文档标签")
+	if !ok {
+		t.Fatal("missing document tab row")
+	}
+	diff := header.Y + tabs.Bounds.H - (doc.Y - 1)
 	if diff < -1.5 || diff > 1.5 {
-		t.Fatalf("space header top Y=%.1f not aligned with main card top Y=%.1f (diff=%.1f)", header.Y, doc.Y-1, diff)
+		t.Fatalf("space header plus tab row top Y=%.1f not aligned with main card top Y=%.1f (diff=%.1f)", header.Y+tabs.Bounds.H, doc.Y-1, diff)
 	}
 
 	// Dragging a document up to the sidebar top bar while favorites are hidden

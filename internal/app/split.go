@@ -110,6 +110,9 @@ func (a *App) focusPane(index int, keyboard bool) {
 	s.active = index
 	p := s.panes[index]
 	a.doc, a.history, a.at = p.doc, p.history, p.at
+	if a.doc != nil {
+		a.noteShownTab(a.doc.space, a.doc.rel)
+	}
 	if keyboard && a.doc != nil {
 		a.doc.ed.RequestFocus = true
 	}
@@ -241,6 +244,10 @@ func (a *App) closePane(index int) {
 	}
 	a.syncSplit()
 	closed := s.panes[index].doc
+	closedPlace := place{}
+	if closed != nil {
+		closedPlace = place{closed.space.ID, closed.rel}
+	}
 	var leaving []*document
 	if closed != nil && !inPins(closed.space, closed.rel) {
 		leaving = []*document{closed}
@@ -249,6 +256,9 @@ func (a *App) closePane(index int) {
 		return
 	}
 	s.panes = slices.Delete(s.panes, index, index+1)
+	if sp := a.state.ActiveSpace(); sp != nil {
+		a.session(sp.ID).removeTab(closedPlace)
+	}
 	if index < s.active {
 		s.active--
 	}
@@ -257,10 +267,20 @@ func (a *App) closePane(index int) {
 	if len(s.panes) < 2 {
 		a.split = nil
 		if sp := a.state.ActiveSpace(); sp != nil {
-			a.session(sp.ID).split = nil
+			session := a.session(sp.ID)
+			session.split = nil
+			session.splitShown = false
+			if closed != nil && a.doc == nil {
+				if next, ok := session.nextTab(); ok {
+					a.activateTab(next)
+				}
+			}
 		}
 	} else {
 		a.equalSplit()
+	}
+	if a.doc != nil {
+		a.noteShownTab(a.doc.space, a.doc.rel)
 	}
 	if a.doc != nil {
 		a.doc.ed.RequestFocus = true
@@ -326,6 +346,9 @@ func (a *App) restoreSplit(s *splitGroup, index int) bool {
 	a.split = s
 	s.active = min(max(index, 0), len(s.panes)-1)
 	a.selectSplitActive()
+	if a.doc != nil {
+		a.noteShownTab(a.doc.space, a.doc.rel)
+	}
 	return true
 }
 
@@ -347,6 +370,9 @@ func (a *App) residentDocuments() []*document {
 	}
 	for _, s := range a.sessions {
 		add(s.doc)
+		for _, tab := range s.tabs {
+			add(tab.doc)
+		}
 		if s.split != nil {
 			for _, p := range s.split.panes {
 				add(p.doc)
@@ -553,6 +579,17 @@ func (a *App) replaceReferences(old, replacement *document) {
 		}
 	}
 	for _, session := range a.sessions {
+		for i := range session.tabs {
+			tab := &session.tabs[i]
+			if old != nil && tab.doc == old {
+				if replacement == nil {
+					session.removeTab(tab.place)
+					break
+				}
+				tab.doc = replacement
+				tab.place = place{replacement.space.ID, replacement.rel}
+			}
+		}
 		if session.doc == old {
 			session.doc = replacement
 		}
@@ -594,6 +631,17 @@ func (a *App) followSplitPaths(fromID, from, toID, to string) {
 	}
 	rewrite(a.history)
 	for _, session := range a.sessions {
+		for i := range session.tabs {
+			p := session.tabs[i].place
+			if p.space == fromID && within(p.rel, from) {
+				session.tabs[i].place = place{toID, to + p.rel[len(from):]}
+				if session.activeTab != nil && *session.activeTab == p {
+					active := session.tabs[i].place
+					session.activeTab = &active
+				}
+			}
+		}
+		rewrite(session.tabMRU)
 		if session.split != nil {
 			for _, p := range session.split.panes {
 				rewrite(p.history)

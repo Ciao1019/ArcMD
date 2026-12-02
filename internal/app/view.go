@@ -235,6 +235,8 @@ func (a *App) shortcuts(c *ui.Context) {
 		return
 	}
 	switch {
+	case a.pressed(c, "close-tab"):
+		a.closeActiveTab()
 	case a.pressed(c, "palette"):
 		a.openPalette()
 	case a.pressed(c, "split-add"):
@@ -407,15 +409,25 @@ func (a *App) main(c *ui.Context, docked float32) {
 	}
 	main.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Padding(0, right, 8, left).Children(func() {
+			caption := max(0, captionWidth-panel)
+			contentWidth := max(0, w-docked-right-left-panel)
+			paper := a.documentTheme(a.paperDark)
+			hasTabs := a.tabBar(c, docked+left, contentWidth, caption, paper)
 			if a.split != nil && !(a.spaceForm.open && a.spaceForm.id == "") {
-				a.splitView(c)
+				a.splitView(c, hasTabs)
 				return
 			}
 			const compactToolbarWidth = 400
-			caption := max(0, captionWidth-panel)
-			cardW := w - docked - right - left - 2 - panel
-			a.toolbar(c, a.library.open && panel <= 0.5 && caption > 0 && w-docked < compactToolbarWidth, caption, cardW)
-			card := ui.Themed(c.Key("card"), a.documentTheme(a.paperDark)).Grow(1).MinHeight(0).Radius(10).
+			cardW := contentWidth - 2
+			toolbar := func() {
+				a.toolbar(c, a.library.open && panel <= 0.5 && caption > 0 && w-docked < compactToolbarWidth, a.folded() && !hasTabs, caption, cardW)
+			}
+			if hasTabs {
+				ui.Themed(c.Key("tab-path-surface"), paper).MinWidth(0).Children(toolbar)
+			} else {
+				toolbar()
+			}
+			card := ui.Themed(c.Key("card"), paper).Grow(1).MinHeight(0).Radius(10).
 				Shadow(0, 1, 4, 0, cardShadow(t)).Border(1, t.Border.Alpha(0.35)).Clip()
 			a.splitDropTarget(c, card)
 			a.tourMark("bookmarks", card)
@@ -425,6 +437,160 @@ func (a *App) main(c *ui.Context, docked float32) {
 			a.qaPanel(c)
 		}
 	})
+}
+
+func (a *App) tabBar(c *ui.Context, originX, width, caption float32, paper *ui.Theme) bool {
+	sp := a.state.ActiveSpace()
+	if sp == nil {
+		return false
+	}
+	session := a.session(sp.ID)
+	if len(session.tabs) == 0 {
+		return false
+	}
+	bar := c.TitleBar()
+	left := float32(0)
+	folded := a.folded()
+	buttonWidth := float32(0)
+	if folded {
+		left = max(0, bar.Left-originX)
+		buttonWidth = sidebarExpandSize
+	}
+	const height, newWidth = 40, 32
+	right := caption
+	if a.qa.shown <= 0.5 {
+		right += bar.Right
+	}
+	viewport := max(0, width-left-buttonWidth-right-newWidth)
+	count := float32(len(session.tabs))
+	itemWidth := min(196, max(100, viewport/count))
+	viewport = min(viewport, itemWidth*count)
+	track := tabTrackColor(paper, a.look)
+	var selectAction func()
+	ui.Row(c.Key("document-tabs-row")).Height(height).MinWidth(0).Padding(0, right, 0, left).Clip().Background(track).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, paper.Border, 0)
+		}).
+		AlignItems(ui.Center).Children(func() {
+		if folded {
+			inset := min(sidebarHeaderHeight(bar)-height, height-16)
+			ui.Box(c.Key("tab-sidebar-slot")).Size(sidebarExpandSize, height).Shrink(0).Padding(inset, 0, 0, 0).Center().Children(func() {
+				a.sidebarExpandButton(c).Height(min(sidebarExpandSize, height-inset))
+			})
+		}
+		ui.ScrollHorizontal(c.Key("document-tabs-scroll")).Width(viewport).Height(height).MinWidth(0).
+			ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 5, ThumbWidth: 2}).
+			TrackScroll(&session.tabScroll).Children(func() {
+			ui.Row(c.Key("document-tabs")).Height(height).Shrink(0).AlignItems(ui.Center).
+				Role(ui.RoleTabList).Label(i18n.T("文档标签")).Children(func() {
+				for tabIndex, tab := range session.tabs {
+					p := tab.place
+					active := session.activeTab != nil && *session.activeTab == p
+					filename := path.Base(p.rel)
+					id := p.space + ":" + p.rel
+					item := ui.Row(c.Key("document-tab:"+id)).Height(height).Width(itemWidth).Shrink(0).
+						Padding(4, 12, 0, 16).Gap(4).AlignItems(ui.Center).
+						Cursor(ui.CursorPointer).Focusable().Role(ui.RoleTab).Label(filename).AccessSelected(active)
+					if active && (session.tabScrollTo != nil && *session.tabScrollTo == p || viewport != session.tabViewport) {
+						item.ScrollIntoView()
+						session.tabScrollTo = nil
+					}
+					hovered := item.Hovered()
+					divider := tabIndex+1 == len(session.tabs) || session.activeTab == nil || *session.activeTab != session.tabs[tabIndex+1].place
+					item.Draw(func(p *ui.Painter, r ui.Rect) { paintDocumentTab(p, r, paper, active, hovered, divider) })
+					a.contextMenu(c, item, func(m *ui.Menu) {
+						fixedLabel := i18n.T("固定标签")
+						if tab.fixed {
+							fixedLabel = i18n.T("取消固定标签")
+						}
+						if menuItem(m, iconPin, fixedLabel).Chosen() {
+							session.setTabFixed(p, !tab.fixed)
+						}
+						if menuDangerItem(m, iconX, i18n.T("关闭标签")).Chosen() {
+							a.closeTab(p)
+						}
+					})
+					item.Children(func() {
+						ink := paper.TextMuted
+						if active {
+							ink = paper.Text
+						}
+						ui.Text(c, filename).Key("document-tab-label:" + id).FontSize(13).
+							TextColor(ink).SingleLine().Shrink(1).MinWidth(0).Grow(1)
+						actionIcon := iconX
+						actionLabel := i18n.T("关闭标签")
+						actionInk := paper.TextMuted
+						actionVisible := active || item.Hovered()
+						if tab.fixed {
+							actionIcon = iconPin
+							actionLabel = i18n.T("取消固定标签")
+							actionInk = paper.Accent
+							actionVisible = true
+						}
+						slot := ui.Box(c.Key("tab-slot:"+id)).Size(22, 22).Shrink(0)
+						if actionVisible {
+							slot.Children(func() {
+								action := ui.Box(c.Key("tab-action:"+id)).Size(22, 22).Center().Focusable().Cursor(ui.CursorPointer).
+									Role(ui.RoleButton).Label(actionLabel).Tooltip(actionLabel)
+								action.Children(func() { ui.Icon(c, actionIcon).FontSize(14).TextColor(actionInk) })
+								if action.Clicked() {
+									if tab.fixed {
+										selectAction = func() { session.setTabFixed(p, false) }
+									} else {
+										selectAction = func() { a.closeTab(p) }
+									}
+								}
+							})
+						}
+						if item.Clicked() && selectAction == nil {
+							selectAction = func() { a.activateTab(p) }
+						}
+					})
+				}
+			})
+		})
+		ui.Themed(c.Key("tab-new-slot"), paper).Background(ui.Transparent).Width(newWidth).Center().Shrink(0).Children(func() {
+			if iconButton(c, "document-tab-new", iconPlus, i18n.T("新建标签"), i18n.T("新建文档、数据库或白板"), false).Clicked() {
+				a.openNewModal(a.currentDir())
+			}
+		})
+		ui.Box(c.Key("tab-drag-area")).Grow(1).Height(height).DragWindow()
+	})
+	session.tabViewport = viewport
+	if selectAction != nil {
+		selectAction()
+	}
+	return true
+}
+
+func paintDocumentTab(p *ui.Painter, r ui.Rect, paper *ui.Theme, active, hovered, divider bool) {
+	if !active {
+		if hovered {
+			p.Fill(ui.Rect{X: r.X + 3, Y: r.Y + 7, W: r.W - 6, H: r.H - 12}, hoverFill(paper), 5)
+		}
+		if divider {
+			p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y + 15, W: 1, H: 14}, paper.Border, 0)
+		}
+		return
+	}
+	const radius = 7
+	left, right := r.X+radius, r.X+r.W-radius
+	top, base := r.Y+5.5, r.Y+r.H-0.5
+	var edge ui.Path
+	edge.MoveTo(r.X, base).QuadTo(left, base, left, base-radius).LineTo(left, top+radius).QuadTo(left, top, left+radius, top).
+		LineTo(right-radius, top).QuadTo(right, top, right, top+radius).LineTo(right, base-radius).QuadTo(right, base, right+radius, base)
+	fill := edge
+	fill.LineTo(r.X+r.W, r.Y+r.H).LineTo(r.X, r.Y+r.H).Close()
+	p.FillPath(&fill, paper.Background)
+	p.StrokePath(&edge, 1, paper.Border)
+}
+
+func (a *App) tabPath(p place) string {
+	name := p.space
+	if sp := a.state.Get(p.space); sp != nil {
+		name = sp.Name
+	}
+	return name + " / " + p.rel
 }
 
 func (a *App) documentContent(c *ui.Context, d *document, cardWidth float32) {
@@ -530,7 +696,7 @@ func (a *App) documentContent(c *ui.Context, d *document, cardWidth float32) {
 // toolbar is the row above the card: the history's arrows, the address
 // of the document, as Arc's, the editor's word count and format menu,
 // and the more menu. It drags the window.
-func (a *App) toolbar(c *ui.Context, compact bool, caption, cardWidth float32) {
+func (a *App) toolbar(c *ui.Context, compact, showExpand bool, caption, cardWidth float32) {
 	bar := c.TitleBar()
 	// The sidebar reserves the left controls; Windows and Linux can keep
 	// their window buttons on the right, over this toolbar instead.
@@ -554,11 +720,9 @@ func (a *App) toolbar(c *ui.Context, compact bool, caption, cardWidth float32) {
 			a.moreMenu(c)
 			return
 		}
-		if a.folded() {
+		if showExpand {
 			ui.Box(c).Width(bar.Left + 4)
-			if iconButton(c, "show-sidebar", iconSidebar, i18n.T("展开侧边栏"), a.withKey(i18n.T("展开侧边栏"), "sidebar"), false).Clicked() {
-				a.toggleSidebar()
-			}
+			a.sidebarExpandButton(c)
 		}
 		if iconButton(c, "back", iconBack, i18n.T("后退"), a.withKey(i18n.T("后退"), "back"), !a.canGo(-1)).Clicked() {
 			a.goHistory(-1)
@@ -572,7 +736,7 @@ func (a *App) toolbar(c *ui.Context, compact bool, caption, cardWidth float32) {
 		// When the toolbar has enough net width, cap long paths at 80% of the
 		// slot so even very long filenames leave an easy-to-grab drag strip.
 		usable := cardWidth - right
-		if a.folded() {
+		if showExpand {
 			usable -= bar.Left + 4
 		}
 		ui.Row(c.Key("address-slot")).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Children(func() {
@@ -590,6 +754,17 @@ func (a *App) toolbar(c *ui.Context, compact bool, caption, cardWidth float32) {
 		}
 		a.moreMenu(c)
 	})
+}
+
+const sidebarExpandSize = 30
+
+func (a *App) sidebarExpandButton(c *ui.Context) ui.Element {
+	label := i18n.T("展开侧边栏")
+	button := iconButton(c, "show-sidebar", iconSidebar, label, a.withKey(label, "sidebar"), false).Size(sidebarExpandSize, sidebarExpandSize).Shrink(0)
+	if button.Clicked() {
+		a.toggleSidebar()
+	}
+	return button
 }
 
 // address shows where the document is as a compact clickable title pill: the
@@ -618,6 +793,7 @@ func (a *App) address(c *ui.Context, reserveDrag bool) {
 		}
 		fileIcon(c, a.doc.rel, a.iconTitle(a.doc.space.ID, a.doc.rel), 16)
 		sp := a.doc.space
+		f.Tooltip(a.tabPath(place{space: sp.ID, rel: a.doc.rel}))
 		parts := []string{sp.Name}
 		if dir := path.Dir(a.doc.rel); dir != "." {
 			parts = append(parts, strings.Split(dir, "/")...)

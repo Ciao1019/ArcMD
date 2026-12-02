@@ -440,6 +440,9 @@ func (a *App) relink(from, to string, allowed map[string]bool) {
 			if d.isWhiteboard() {
 				if !d.boardReadOnly && d.board.RewriteWikiLinks(from, to) {
 					changed++
+					if err := d.save(); err != nil {
+						a.notify("保存「%s」失败。%v", d.title(), err)
+					}
 				}
 			} else {
 				if d.sourceHasPendingEdits() {

@@ -110,6 +110,11 @@ func (a *App) leavingCurrentDoc() []*document {
 	if d == nil || d.loadErr != nil || !d.dirty() {
 		return nil
 	}
+	if sp := a.state.ActiveSpace(); sp != nil {
+		if session := a.sessions[sp.ID]; session != nil && session.tabIndex(place{space: d.space.ID, rel: d.rel}) >= 0 {
+			return nil
+		}
+	}
 	if inPins(d.space, d.rel) {
 		return nil
 	}
