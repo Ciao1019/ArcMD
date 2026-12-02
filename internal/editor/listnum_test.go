@@ -2,6 +2,7 @@ package editor
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -231,6 +232,43 @@ func TestListNumBlockMenuSubmenuAndReadOnly(t *testing.T) {
 	clickMarker(t, e, tt, secondListID)
 	if e.listNumOpen {
 		t.Fatal("ReadOnly editor opened listNumPopover")
+	}
+}
+
+func TestListNumMarkdownRestartsAfterNestedItems(t *testing.T) {
+	const source = "1. Parent\n   - Nested bullet\n   - [x] Nested task\n1) Restart\n2) Continuation\n\nParagraph\n\n1. New list\n\n- Bullet\n\n1. After bullet\n"
+	doc := ImportMarkdown(source)
+	var start, numbers []int
+	resolved := document.ListNumbers(doc.Blocks)
+	for i, b := range doc.Blocks {
+		if b.Kind == "numbered" {
+			start = append(start, b.Start)
+			numbers = append(numbers, resolved[i])
+		}
+	}
+	if want := []int{0, 1, 0, 0, 0}; !reflect.DeepEqual(start, want) {
+		t.Fatalf("list starts = %v, want %v", start, want)
+	}
+	if want := []int{1, 1, 2, 1, 1}; !reflect.DeepEqual(numbers, want) {
+		t.Fatalf("list numbers = %v, want %v", numbers, want)
+	}
+	if got := ExportMarkdown(doc); got != source {
+		t.Fatalf("unedited Markdown changed:\n%s", got)
+	}
+}
+
+func BenchmarkImportMarkdownSeparatedLists(b *testing.B) {
+	for _, count := range []int{100, 1000, 4000} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			source := strings.Repeat("Section\n\n1. First\n2. Second\n\n", count)
+			b.SetBytes(int64(len(source)))
+			b.ReportAllocs()
+			for b.Loop() {
+				if doc := ImportMarkdown(source); len(doc.Blocks) != 3*count {
+					b.Fatalf("imported %d blocks, want %d", len(doc.Blocks), 3*count)
+				}
+			}
+		})
 	}
 }
 

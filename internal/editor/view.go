@@ -1543,6 +1543,12 @@ func (e *Editor) layout(o Options) {
 	e.handles = e.handles[:0]
 	e.resizers = e.resizers[:0]
 	hidden, foldable := inputs.hidden, inputs.foldable
+	wantLazyY := e.shouldVirtualize()
+	if cap(e.rows) == 0 && wantLazyY && len(hidden) == 0 {
+		// Lazy shaping still records geometry for offscreen leaves. Allocate
+		// that space once instead of copying increasingly large row slices.
+		e.rows = make([]row, 0, e.Engine.LeafCount())
+	}
 	reindexed := !wasReady
 	leafOf := func(id string) document.Leaf {
 		if l, ok := e.Engine.LeafByID(id); ok {
@@ -1563,7 +1569,6 @@ func (e *Editor) layout(o Options) {
 	e.outline = e.outline[:0]
 	e.foldButtons = e.foldButtons[:0]
 	e.handleEnds = e.handleEnds[:0]
-	wantLazyY := e.shouldVirtualize()
 	for i, b := range e.Doc.Blocks {
 		if hidden[b.ID] != "" {
 			continue

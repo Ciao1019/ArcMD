@@ -336,7 +336,7 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 						if firstItem {
 							if node.Number > 1 {
 								children[0].Start = node.Number
-							} else if prevNum, adj := document.PreviousListNumber(append(append([]*document.Block(nil), out...), children[0]), len(out)); adj && prevNum > 0 {
+							} else if hasAdjacentNumberedItem(out, d) {
 								children[0].Start = 1
 							}
 						} else if splitFromPrev && it.Start < itemEnd && itemEnd <= len(text) {
@@ -4436,6 +4436,21 @@ func importAlignedWrappers(blocks []*document.Block, spanStart, spanEnd map[*doc
 		out = append(out, b)
 	}
 	return out
+}
+
+// hasAdjacentNumberedItem detects a restart at 1 without computing prior
+// numbers. Only deeper list items may separate the two same-level items.
+func hasAdjacentNumberedItem(blocks []*document.Block, indent int) bool {
+	for i := len(blocks) - 1; i >= 0; i-- {
+		b := blocks[i]
+		if !isList(b.Kind) || b.Indent < indent {
+			return false
+		}
+		if b.Indent == indent {
+			return b.Kind == "numbered"
+		}
+	}
+	return false
 }
 
 // normalizeWrappedNumberedStarts clears redundant explicit Start numbers on
