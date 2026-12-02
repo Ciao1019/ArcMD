@@ -2771,19 +2771,20 @@ func (e *Editor) paintMarker(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 			p.Fill(ui.Rect{X: x - 19.75*z, Y: cy - sq/2, W: sq, H: sq}, pg.Marker, 0)
 		}
 	case "numbered":
-		indent := r.leaf.Block.Indent
-		if e.mapListNumber > 0 {
-			indent = e.mapListIndent
-		}
-		label := listNumber(max(1, r.number), indent) + "."
+		label := e.numberedMarkerLabel(r)
 		fg := pg.Marker
 		if !e.printing && !e.ReadOnly {
-			mr := e.numberedMarkerRect(r)
-			mr.X += dx
-			mr.Y += dy
-			if e.hovered(mr, 0) || (e.listNumOpen && e.listNumID == r.leaf.Block.ID) {
-				p.Fill(ui.Rect{X: mr.X + bounds.X, Y: mr.Y + bounds.Y, W: mr.W, H: mr.H}, e.page.Hover, 4)
-				fg = t.Accent
+			marker := numberedMarkerLine(r, line, z)
+			open := e.listNumOpen && e.listNumID == r.leaf.Block.ID
+			py := marker.Y + dy
+			if open || (e.pointerInside && !e.dragging && e.dragID == "" && e.pointer.X <= marker.X+dx && e.pointer.Y >= py && e.pointer.Y <= py+marker.H) {
+				mr := numberedMarkerBox(marker, label, z)
+				mr.X += dx
+				mr.Y = py
+				if open || e.hovered(mr, 0) {
+					p.Fill(ui.Rect{X: mr.X + bounds.X, Y: mr.Y + bounds.Y, W: mr.W, H: mr.H}, e.page.Hover, 4)
+					fg = t.Accent
+				}
 			}
 		}
 		span := ui.Span{Text: label, Size: 16 * z, Color: fg, Features: "tnum"}

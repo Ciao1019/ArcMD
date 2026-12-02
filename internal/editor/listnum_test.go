@@ -41,6 +41,37 @@ func clickMarker(t *testing.T, e *Editor, tt *ui.Tester, blockID string) {
 	tt.Frame()
 }
 
+func TestListNumMarkerOnlyHitsFirstVisualLine(t *testing.T) {
+	e := New("999998. " + strings.Repeat("wrapped text ", 12) + "\n999999. Second item")
+	tt := ui.NewTester(func(c *ui.Context) {
+		w, _ := c.Size()
+		View(c, e, Options{Width: w, Theme: c.Theme(), Zoom: 1.5})
+	}, 650, 500)
+	tt.Frame()
+	bounds, _ := tt.Find("文档")
+	r := *e.indexedRow(0)
+	box := e.numberedMarkerRect(r)
+	if box.W <= 32*e.zoomFactor() || r.rect.H < 2*box.H {
+		t.Fatalf("expected a wide marker and wrapped text, got %+v in %+v", box, r.rect)
+	}
+
+	// A point on the second visual line must not hit the first line's marker.
+	x := bounds.X + box.X + 3
+	tt.ClickAt(x, bounds.Y+box.Y+1.5*box.H)
+	if e.listNumOpen {
+		t.Fatal("click beside a wrapped continuation opened the number popover")
+	}
+	y := bounds.Y + box.Y + box.H/2
+	tt.Move(x, y)
+	if got := tt.Cursor(); got != ui.CursorPointer {
+		t.Fatalf("wide marker cursor = %v, want pointer", got)
+	}
+	tt.ClickAt(x, y)
+	if !e.listNumOpen || e.listNumID != r.leaf.Block.ID {
+		t.Fatal("click near the left edge of a wide marker missed the number popover")
+	}
+}
+
 func TestListNumPopoverMarkerClickSetRestartContinueAndUndo(t *testing.T) {
 	e, tt := newTester("1. Alpha\n2. Beta\n3. Gamma\n4. Delta\n\nGap\n\n1. SecondA\n2. SecondB")
 	focus(e, tt)
