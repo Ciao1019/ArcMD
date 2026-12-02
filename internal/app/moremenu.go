@@ -38,12 +38,22 @@ func moreSubmenuOpenedBottom(at ui.Anchor) bool {
 	return at == ui.AnchorBottomEnd || at == ui.AnchorBottomStart || at == ui.AnchorBottomLeft || at == ui.AnchorBottomRight
 }
 
+// styleMorePanel styles a more-menu panel. A width > 0 fixes the panel to
+// it; a width <= 0 leaves the panel to size itself to its content, which
+// MyGo computes for an AttachTo overlay that has no fixed Width, and only
+// floors it at moreSubMenuWidth.
 func styleMorePanel(panel ui.Element, width float32, pal moreMenuLook, drawExtra ...func(*ui.Painter, ui.Rect)) {
 	var extra func(*ui.Painter, ui.Rect)
 	if len(drawExtra) > 0 {
 		extra = drawExtra[0]
 	}
-	panel.Width(width).Background(ui.Transparent).NoShadow().Radius(morePanelRadius).Padding(7).Gap(3).
+	sized := panel
+	if width > 0 {
+		sized = sized.Width(width)
+	} else {
+		sized = sized.MinWidth(moreSubMenuWidth)
+	}
+	sized.Background(ui.Transparent).NoShadow().Radius(morePanelRadius).Padding(7).Gap(3).
 		Material(uiglass.Glass{Style: uiglass.Regular, Tint: pal.glassTint, Clarity: pal.clarity}).
 		BorderWidth(1).BorderLinearGradient(pal.rimGrad).
 		Shadow(0, 18, 42, -8, pal.shadow).
@@ -441,7 +451,7 @@ func (a *App) moreMenu(c *ui.Context) {
 
 		exportTrigger, exportRowID := actionRow(m.SubmenuItem(), iconUpload, i18n.T("导出"), "", noDoc || isPDF || isBook || isMDZ, true)
 		m.Submenu(exportTrigger, func(subPanel ui.Element) {
-			withSubmenuPanel(exportRowID, subPanel, moreSubMenuWidth, func() {
+			withSubmenuPanel(exportRowID, subPanel, 0, func() {
 				switch {
 				case wb:
 					if r, _ := actionRow(m.Item(), iconImage, i18n.T("导出 PNG 图片"), "", noDoc, false); r.Clicked() {
@@ -492,7 +502,7 @@ func (a *App) moreMenu(c *ui.Context) {
 
 		importTrigger, importRowID := actionRow(m.SubmenuItem(), iconDownload, i18n.T("导入数据"), "", sp == nil || sp.IsExternal(), true)
 		m.Submenu(importTrigger, func(subPanel ui.Element) {
-			withSubmenuPanel(importRowID, subPanel, moreSubMenuWidth+24, func() {
+			withSubmenuPanel(importRowID, subPanel, 0, func() {
 				if r, _ := actionRow(m.Item(), iconFolder, i18n.T("导入文件夹…"), "", false, false); r.Clicked() {
 					a.pickAndImportFolder()
 				}
