@@ -302,6 +302,9 @@ func (a *App) actions() []action {
 	cmd(i18n.T("切换侧边栏"), a.keyLabel("sidebar"), a.toggleSidebar)
 	cmd(i18n.T("资料库"), a.keyLabel("library"), a.toggleLibrary)
 	cmd(i18n.T("所有空间"), a.keyLabel("overview"), a.toggleOverview)
+	if active != nil && !active.IsExternal() {
+		cmd(i18n.T("空间书桌"), a.keyLabel("space-home"), a.openSpaceHome)
+	}
 	focus := i18n.T("进入专注模式")
 	if a.focus {
 		focus = i18n.T("退出专注模式")

@@ -308,7 +308,7 @@ func (a *App) editorOptionsFor(c *ui.Context, width float32, focus bool, d *docu
 		Resizing:              a.splitResizing || a.qa.resizing || a.dockSliding,
 		Width:                 width,
 		Theme:                 c.Theme(),
-		Page:                  a.pageStyle(a.paperDark),
+		Page:                  a.pageStyleFor(d, a.paperDark),
 		OnCustomizeToolbar:    a.openCustomToolbar,
 		Attach:                func() { run(a.pickImages) },
 		DropFiles:             func(paths []string, at int) { run(func() { a.handleEditorFileDrop(paths, at) }) },

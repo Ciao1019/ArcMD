@@ -174,6 +174,8 @@ Download prebuilt packages from [GitHub Releases](https://github.com/Ciao1019/Ar
 | Linux | x64 | `.deb`, `.tar.gz`, Arch Linux `.pkg.tar.zst` |
 | Linux | ARM64 | `.deb`, `.tar.gz` |
 
+> macOS `.dmg`, Windows `.exe`/`.zip`, and Linux `.tar.gz` portable installs support signed in-app automatic updates. Linux `.deb` and Arch Linux `.pkg.tar.zst` installs are managed by the system package manager and should be upgraded by installing the new package via `dpkg`/`apt` or `pacman`.
+
 ### Build from source
 
 Requires **Go 1.27.3** or newer (`GOTOOLCHAIN=auto` downloads the matching toolchain automatically):

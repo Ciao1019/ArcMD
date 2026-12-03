@@ -349,6 +349,12 @@ func (e *Editor) pasteSelection(read func() string) {
 		mdBytes, hasMD = nil, false
 	}
 	text := read()
+	if sel := e.Selection().Range; e.inImageDestination(sel.Start, sel.End) && text != "" && !strings.ContainsAny(text, "\r\n") {
+		// Pasting a URL into an image destination supplies the address itself.
+		// Keep the enclosing pair tracked until the user accepts its closer.
+		e.ReplaceText(nil, text)
+		return
+	}
 	hasPNG := e.pasteImage != nil && hasFormat(transfer.PNG)
 	if hasPNG && !htmlSubstantive && !hasMD && !isSpreadsheetPlainText(text) {
 		// Browsers and chat apps often place a static 1-frame PNG snapshot

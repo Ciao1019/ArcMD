@@ -1,13 +1,17 @@
 package app
 
 import (
+	"math"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -115,5 +119,141 @@ func TestTagRenameUpdatesFooterAfterAutosaveAndReload(t *testing.T) {
 	tt.Frame()
 	if !slices.Contains(a.doc.footer.tags, "short") || slices.Contains(a.doc.footer.tags, "very-long-tag-name") {
 		t.Fatalf("footer stale after background search refresh settled: %v", a.doc.footer.tags)
+	}
+}
+
+func relativeLuminance(c ui.Color) float64 {
+	return 0.2126*srgbChanToLinear(c.R) + 0.7152*srgbChanToLinear(c.G) + 0.0722*srgbChanToLinear(c.B)
+}
+
+func contrastRatio(a, b ui.Color) float64 {
+	la, lb := relativeLuminance(a), relativeLuminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
+func TestSpaceTagBadgesHarmonyContrastAndSpaceFollow(t *testing.T) {
+	// 1. Subtags share the same slot as their parent tag and case-fold cleanly.
+	if got, want := wiki.TagSlot("工作/2026", editor.TagPaletteSize), wiki.TagSlot("工作", editor.TagPaletteSize); got != want {
+		t.Fatalf("subtag slot %d != root slot %d", got, want)
+	}
+	if got, want := wiki.TagSlot("#ClaudeCode", editor.TagPaletteSize), wiki.TagSlot("claudecode", editor.TagPaletteSize); got != want {
+		t.Fatalf("case-folded slot %d != %d", got, want)
+	}
+
+	// 2. Across every preset page (Brand, Brand pairs, Pastel, Drab, Greyscale)
+	// in both light and dark paper modes, every slot keeps WCAG AA contrast and
+	// tight perceptual lightness cohesion ("颜色差距不要太大").
+	for _, dark := range []bool{false, true} {
+		docTh := documentTheme(dark)
+		for _, page := range space.PresetPages {
+			for _, sw := range page.Swatches {
+				th := space.Theme{Colors: sw, Intensity: 1.0, Appearance: space.AppearanceLight}
+				if dark {
+					th.Appearance = space.AppearanceDark
+				}
+				look := lookOf(th, dark)
+				pal := spaceTagBadges(look, docTh.Background, docTh.Text, dark)
+				var minFillL, maxFillL float64 = 1, 0
+				for i, bs := range pal {
+					cr := contrastRatio(bs.Text, bs.Fill)
+					if cr < 4.5 {
+						t.Fatalf("page=%s swatch=%v dark=%v slot=%d: text/fill contrast %.2f < 4.5", page.Name, sw, dark, i, cr)
+					}
+					l, _, _ := colorToOKLab(bs.Fill)
+					minFillL = min(minFillL, l)
+					maxFillL = max(maxFillL, l)
+				}
+				if maxFillL-minFillL > 0.035 {
+					t.Fatalf("page=%s swatch=%v dark=%v: fill lightness spread %.4f too wide", page.Name, sw, dark, maxFillL-minFillL)
+				}
+			}
+		}
+	}
+
+	// 3. Changing the active space's theme updates footer & editor badge colors,
+	// and clicking a dot badge in the footer opens the command palette for #tag.
+	a, tt := newTestApp(t)
+	sp := a.state.ActiveSpace()
+	sp.SetTheme(space.Theme{Colors: []string{"#F29BBB", "#EFB19B"}, Intensity: 1.0, Appearance: space.AppearanceLight})
+	if err := vault.Write(root(a), "Tags.md", "# 标签样式\n\n正文里的 #独立开发 #Mac软件推荐 #Markdown #效率工具。\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.refreshSearch()
+	a.open("Tags.md")
+	tt.SetSize(1180, 760)
+	tt.Frame()
+
+	rosePal := a.pageStyle(false).Tags
+	sp.SetTheme(space.Theme{Colors: []string{"#34E895", "#38E5E7"}, Intensity: 1.0, Appearance: space.AppearanceLight})
+	tt.Frame()
+	mintPal := a.pageStyle(false).Tags
+	if rosePal[0].Dot == mintPal[0].Dot || rosePal[0].Fill == mintPal[0].Fill {
+		t.Fatalf("badge palette did not adapt to space theme change: rose=%+v mint=%+v", rosePal[0], mintPal[0])
+	}
+	// Ensure hue difference within a single space stays analogous (<= 55°).
+	_, a0, b0 := colorToOKLab(mintPal[0].Dot)
+	h0 := math.Atan2(b0, a0)
+	for i, bs := range mintPal {
+		if i == 3 {
+			continue // soft tinted neutral slot
+		}
+		_, ai, bi := colorToOKLab(bs.Dot)
+		diff := math.Abs(math.Remainder(math.Atan2(bi, ai)-h0, 2*math.Pi)) * (180 / math.Pi)
+		if diff > 55 {
+			t.Fatalf("slot %d hue drifted %.1f° away from space anchor (> 55°)", i, diff)
+		}
+	}
+
+	if err := tt.Click("标签 独立开发"); err != nil {
+		t.Fatalf("click footer badge: %v", err)
+	}
+	tt.Frame()
+	if !a.palette.open || a.palette.query != "#独立开发" {
+		t.Fatalf("clicking footer badge did not open #独立开发 palette: open=%v query=%q", a.palette.open, a.palette.query)
+	}
+}
+
+func TestTagBadgeSnapshot(t *testing.T) {
+	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render tag badges")
+	sampleMD := "# ArcMD v0.5.0 发布手记\n\n" +
+		"- **Amphibious Databases (`.db.md`)**: 9 native 120Hz views where every record stays a plain `.md` file.\n" +
+		"- **Local Coding Agent MCP (`arcmd mcp`)**: live edits stream over local IPC with full undo preserved.\n\n" +
+		"行内标签预览：#独立开发 #Mac软件推荐 #Markdown #笔记软件 #效率工具 #ClaudeCode #多维表格 #开源项目 #Golang #程序员日常\n"
+
+	cases := []struct {
+		name   string
+		colors []string
+		dark   bool
+	}{
+		{"badge-rose-light", []string{"#F29BBB", "#EFB19B"}, false},
+		{"badge-sky-light", []string{"#6CBAD9", "#7F7EDC"}, false},
+		{"badge-mint-light", []string{"#34E895", "#38E5E7"}, false},
+		{"badge-rose-dark", []string{"#F29BBB", "#EFB19B"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			sp := a.state.ActiveSpace()
+			appMode := space.AppearanceLight
+			if tc.dark {
+				appMode = space.AppearanceDark
+			}
+			sp.SetTheme(space.Theme{Colors: tc.colors, Intensity: 0.9, Appearance: appMode})
+			if err := vault.Write(root(a), "Release.md", sampleMD); err != nil {
+				t.Fatal(err)
+			}
+			a.refreshTree()
+			a.refreshSearch()
+			a.open("Release.md")
+			tt.SetSize(1120, 700)
+			tt.SetDark(tc.dark)
+			tt.Frame()
+			tt.Frame()
+			savePNG(t, filepath.Join(dir, tc.name+".png"), tt)
+		})
 	}
 }

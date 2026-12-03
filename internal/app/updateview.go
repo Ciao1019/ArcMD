@@ -610,7 +610,7 @@ func (a *App) updateWindowView(c *ui.Context) {
 					a.closeUpdateWindow()
 				}
 			case phaseDisabled:
-				status(i18n.T("这个版本无法自动更新：开发版本，或安装在无法写入的位置。可以从 GitHub 下载新版本。"))
+				status(a.updateDisableReason().WindowMessage())
 				if updaterButtonView(c, i18n.T("前往下载页面"), false) {
 					a.closeUpdateWindow()
 					a.openUpdatePage(update.ReleaseURL(""))

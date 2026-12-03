@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
+	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -11,6 +13,9 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+// updateStartExe captures the executable path at startup before any in-app update replaces it on Linux.
+var updateStartExe, _ = os.Executable()
 
 // Software updates, as Arc's and Cra's: ArcMD checks its GitHub releases
 // in the background, ten seconds after launch and every eight hours,
@@ -24,8 +29,8 @@ import (
 // updateService finds and installs new versions: MyGo's Updater, or a
 // fake in tests.
 type updateService interface {
-	// Enabled reports whether this build can update itself.
-	Enabled() bool
+	// DisableReason reports why this build cannot update itself, or DisableNone when enabled.
+	DisableReason() update.DisableReason
 	// Check returns the newer release, or nil when ArcMD is up to date.
 	Check(ctx context.Context) (updateRelease, error)
 }
@@ -43,9 +48,34 @@ type updateRelease interface {
 // mygoUpdates is MyGo's Updater.
 type mygoUpdates struct{}
 
-func (mygoUpdates) Enabled() bool { return mygo.Updater.Enabled() }
+func linuxUpdateDisableReason() update.DisableReason {
+	if runtime.GOOS != "linux" {
+		return update.DisableNone
+	}
+	exe := updateStartExe
+	if exe == "" {
+		exe, _ = os.Executable()
+	}
+	return update.DetectLinuxDisableReason(exe, os.Getenv("XDG_DATA_DIRS"))
+}
 
-func (mygoUpdates) Check(ctx context.Context) (updateRelease, error) {
+func (mygoUpdates) DisableReason() update.DisableReason {
+	if mygo.IsDev() {
+		return update.DisableDev
+	}
+	if reason := linuxUpdateDisableReason(); reason != update.DisableNone {
+		return reason
+	}
+	if !mygo.Updater.Enabled() {
+		return update.DisableReadOnly
+	}
+	return update.DisableNone
+}
+
+func (u mygoUpdates) Check(ctx context.Context) (updateRelease, error) {
+	if u.DisableReason() != update.DisableNone {
+		return nil, mygo.ErrUpdatesDisabled
+	}
 	up, err := mygo.Updater.Check(ctx)
 	if err != nil || up == nil {
 		return nil, err
@@ -58,6 +88,9 @@ type mygoRelease struct{ up *mygo.Update }
 func (r mygoRelease) Version() string { return r.up.Version }
 func (r mygoRelease) Notes() string   { return r.up.Notes }
 func (r mygoRelease) Install(ctx context.Context, progress func(done, total int64)) error {
+	if reason := linuxUpdateDisableReason(); reason != update.DisableNone {
+		return errors.New(reason.WindowMessage())
+	}
 	return r.up.Install(ctx, progress)
 }
 
@@ -80,8 +113,9 @@ type updateState struct {
 	// async runs checks and downloads on goroutines, as the running app
 	// does; tests run them at once.
 	async bool
-	// enabled is svc.Enabled, asked once: it probes the disk.
-	enabled, asked bool
+	// disabledReason is svc.DisableReason, asked once: it probes the disk.
+	disabledReason update.DisableReason
+	asked          bool
 	// next is when the next background check is due.
 	next time.Time
 	// checking and downloading are the work under way; cancel stops it.
@@ -134,16 +168,21 @@ func (a *App) startUpdates() {
 	}
 }
 
-// updatesEnabled reports whether this build can update itself.
-func (a *App) updatesEnabled() bool {
+// updateDisableReason reports why this build cannot update itself, or DisableNone when enabled.
+func (a *App) updateDisableReason() update.DisableReason {
 	u := &a.updates
 	if u.svc == nil {
-		return false
+		return update.DisableReadOnly
 	}
 	if !u.asked {
-		u.enabled, u.asked = u.svc.Enabled(), true
+		u.disabledReason, u.asked = u.svc.DisableReason(), true
 	}
-	return u.enabled
+	return u.disabledReason
+}
+
+// updatesEnabled reports whether this build can update itself.
+func (a *App) updatesEnabled() bool {
+	return a.updateDisableReason() == update.DisableNone
 }
 
 // updateTick runs the background checks.
@@ -416,7 +455,7 @@ func (a *App) updateSummary() string {
 	u := &a.updates
 	switch {
 	case !a.updatesEnabled():
-		return i18n.T("开发版本或无法写入的安装位置不会自动更新。")
+		return a.updateDisableReason().SettingsSummary()
 	case u.ready != "":
 		return "ArcMD " + u.ready + i18n.T(" 已下载，重新启动后安装。")
 	case u.downloading:

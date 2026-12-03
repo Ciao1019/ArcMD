@@ -323,6 +323,7 @@ func applyThemePatch(th *space.Theme, colors []string, appearance string, intens
 			cleaned[i] = strings.ToUpper(c)
 		}
 		th.Colors = cleaned
+		th.TimeGradient = false
 	}
 	if appearance != "" {
 		app := strings.ToLower(strings.TrimSpace(appearance))
@@ -330,6 +331,7 @@ func applyThemePatch(th *space.Theme, colors []string, appearance string, intens
 			return fmt.Errorf("invalid appearance %q (use auto, light, or dark)", appearance)
 		}
 		th.Appearance = app
+		th.TimeGradient = false
 	}
 	if intensity != nil {
 		th.Intensity = min(1, max(0, *intensity))

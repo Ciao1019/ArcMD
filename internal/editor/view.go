@@ -976,6 +976,9 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 	if !e.skipNoteSectionCloser(r, text) && !e.pairInput(r, text) {
 		e.Buffer.ReplaceText(r, text)
 	}
+	if strings.HasSuffix(text, ")") {
+		e.compileTypedImage(e.Caret)
+	}
 	e.promoteNoteSection()
 	e.reveal, e.vertical = true, false
 	leaf := e.Engine.LeafAt(e.Caret)
@@ -998,12 +1001,35 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		}
 	}
 	e.editImageCaption()
+	// The IME edits the visible preedit range before it commits. Keep a
+	// surrounding auto-pair at its new offsets during each replacement.
+	trackPairs := len(e.pairs) > 0 && e.pairRevision == e.Revision()
+	if trackPairs {
+		if _, ok := e.pendingImagePair(); ok && !e.Composing() {
+			// Capture the committed path before the IME displays its preedit.
+			e.Committed()
+		}
+		target := e.Selection().Range
+		if e.mark != nil {
+			target = *e.mark
+		}
+		if r != nil {
+			target = e.validRange(*r)
+		}
+		e.shiftPairs(target, document.Len(text))
+	}
 	e.Buffer.SetMarkedText(r, text, selected)
+	if trackPairs && e.Composing() {
+		e.pairRevision = e.Revision()
+	}
 	e.reveal = true
 }
 
 func View(c *ui.Context, e *Editor, o Options) ui.Element {
 	e.services = c.Services()
+	if p, ok := e.pendingImagePair(); ok && (e.Caret <= p.start || e.Caret > p.end) {
+		e.compileTypedImage(p.end + 1)
+	}
 	e.promoteIdleNoteSection(c)
 	e.asyncPDF = o.AsyncPDF && !c.Instant()
 	// Native window drags do not go through a split divider or the host's
@@ -3219,6 +3245,9 @@ func (e *Editor) inInlineMathPopover(x, y float32) bool {
 // dismissing transient block, formula, and menu states.
 func (e *Editor) blur() {
 	e.UnmarkText()
+	if p, ok := e.pendingImagePair(); ok {
+		e.compileTypedImage(p.end + 1)
+	}
 	e.FlushNoteSection()
 	if e.Anchor != e.Caret {
 		e.SetSelection(e.Caret, e.Caret)

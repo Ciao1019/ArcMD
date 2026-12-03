@@ -953,6 +953,20 @@ func (ix *Index) Icon(space, path string) string {
 	return ""
 }
 
+// Paths visits indexed documents, including documents present only in the live overlay.
+func (ix *Index) Paths(yield func(spaceID, rel string) bool) {
+	if ix == nil {
+		return
+	}
+	for _, keys := range [][]key{ix.order, ix.extra} {
+		for _, k := range keys {
+			if !yield(k.space, k.path) {
+				return
+			}
+		}
+	}
+}
+
 // TextOf returns the indexed plain text of the document at path in space, if present.
 func (ix *Index) TextOf(space, path string) (string, bool) {
 	if ix == nil {

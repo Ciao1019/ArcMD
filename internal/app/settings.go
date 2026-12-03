@@ -475,9 +475,11 @@ func settingsBtn(c *ui.Context, pal settingsLook, key, label string, variant int
 	if disabled {
 		b.Opacity(0.45)
 	}
-	b.Children(func() {
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).NoWrap()
-	})
+	if label != "" {
+		b.Children(func() {
+			ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).NoWrap()
+		})
+	}
 	return b
 }
 
@@ -1004,6 +1006,14 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 				}
 			}
 		})
+		if a.hasCustomPaper() {
+			useCustom := !a.prefs.PreferPresetPaper
+			settingsToggleRow(c, pal, "custom-paper", i18n.T("使用 style.json 中的纸面底色"), "", &useCustom, func() {
+				a.prefs.PreferPresetPaper = !useCustom
+				a.styleCfg.mergedValid = false
+				a.savePrefs()
+			})
+		}
 	})
 
 	settingsDivider(c, pal)
@@ -1155,6 +1165,7 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 	ui.Row(c).Padding(14, 0, 2, 0).AlignItems(ui.Center).Children(func() {
 		if settingsBtn(c, pal, "appearance-reset", i18n.T("恢复默认外观"), sbtnSecondary, false).Clicked() {
 			a.prefs.FontSize, a.prefs.LineHeight, a.prefs.Font, a.prefs.Page, a.prefs.SidebarDensity, a.prefs.PaperPreset = 0, 0, "", "", "", ""
+			a.prefs.PreferPresetPaper = a.hasCustomPaper()
 			a.prefs.OutlineDensity, a.prefs.OutlinePosition, a.prefs.OutlineWidth = "", "", 0
 			a.prefs.Minimap = false
 			a.styleCfg.mergedValid = false

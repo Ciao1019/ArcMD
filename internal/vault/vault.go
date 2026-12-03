@@ -369,6 +369,9 @@ func listDocs(root string, wantStat bool) ([]DocStat, error) {
 			}
 			return nil
 		}
+		if !d.Type().IsRegular() && !isLinkMode(d.Type()) {
+			return nil
+		}
 		if strings.HasPrefix(d.Name(), ".") || !IsDocument(d.Name()) {
 			return nil
 		}

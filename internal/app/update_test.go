@@ -16,12 +16,21 @@ import (
 // fakeUpdates answers checks with release, or err.
 type fakeUpdates struct {
 	disabled bool
+	reason   update.DisableReason
 	release  *fakeRelease
 	err      error
 	checks   int
 }
 
-func (f *fakeUpdates) Enabled() bool { return !f.disabled }
+func (f *fakeUpdates) DisableReason() update.DisableReason {
+	if f.reason != update.DisableNone {
+		return f.reason
+	}
+	if f.disabled {
+		return update.DisableReadOnly
+	}
+	return update.DisableNone
+}
 func (f *fakeUpdates) Check(context.Context) (updateRelease, error) {
 	f.checks++
 	if f.err != nil || f.release == nil {
@@ -183,6 +192,45 @@ func TestUpdateDisabledBuild(t *testing.T) {
 	}
 }
 
+func TestUpdateDisabledReasons(t *testing.T) {
+	cases := []struct {
+		name   string
+		reason update.DisableReason
+	}{
+		{"package-manager", update.DisablePackageManager},
+		{"layout-mismatch", update.DisableLayoutMismatch},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			f := &fakeUpdates{reason: tc.reason}
+			_, opened := withUpdates(a, f)
+			tt.Frame()
+			tt.Advance(update.FirstCheck + time.Second)
+			tt.Frame()
+			if f.checks != 0 {
+				t.Fatalf("disabled (%v) build must not run background checks", tc.reason)
+			}
+			a.openSettings(tabGeneral)
+			tt.Frame()
+			if !tt.HasText(tc.reason.SettingsSummary()) {
+				t.Fatalf("settings summary %q not shown in %q", tc.reason.SettingsSummary(), tt.Texts())
+			}
+			a.settingsOpen = false
+			a.checkForUpdates()
+			tt.Frame()
+			if !tt.HasText(tc.reason.WindowMessage()) || !tt.HasText("前往下载页面") {
+				t.Fatalf("disabled window message %q not shown in %q", tc.reason.WindowMessage(), tt.Texts())
+			}
+			tt.Click("前往下载页面")
+			tt.Frame()
+			if len(*opened) != 1 || (*opened)[0] != update.ReleaseURL("") {
+				t.Fatalf("opened %q", *opened)
+			}
+		})
+	}
+}
+
 func TestUpdateToastWhileSidebarHidden(t *testing.T) {
 	a, tt := newTestApp(t)
 	relaunched, _ := withUpdates(a, &fakeUpdates{})
@@ -324,7 +372,7 @@ func TestArrowCutsOutOfHeart(t *testing.T) {
 
 func TestSnapshotUpdates(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the update banners")
-	for _, name := range []string{"ready", "available", "updated", "community", "toast", "window-found", "window-ready", "ready@dark", "updated@dark", "community@dark", "settings"} {
+	for _, name := range []string{"ready", "available", "updated", "community", "toast", "window-found", "window-ready", "window-disabled-pkg", "ready@dark", "updated@dark", "community@dark", "settings"} {
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
 			withUpdates(a, &fakeUpdates{})
@@ -350,6 +398,9 @@ func TestSnapshotUpdates(t *testing.T) {
 				a.updates.release, a.updates.window, a.updates.phase = rel, true, phaseFound
 			case "window-ready":
 				a.updates.release, a.updates.ready, a.updates.window, a.updates.phase = rel, "0.2.0", true, phaseReady
+			case "window-disabled-pkg":
+				withUpdates(a, &fakeUpdates{reason: update.DisablePackageManager})
+				a.checkForUpdates()
 			case "settings":
 				a.openSettings(tabGeneral)
 			}

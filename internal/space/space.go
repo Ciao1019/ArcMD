@@ -512,7 +512,8 @@ type State struct {
 // Space.AttachmentsDir, the folder new attachments go in; empty means an
 // assets folder beside each document, as before. Version 11 added
 // Space.PerDocAssets for <document>.assets/ folders beside each document.
-const CurrentVersion = 11
+// Version 12 adds the opt-in time gradient; absent in older themes means off.
+const CurrentVersion = 12
 
 // ErrNotFound reports a space ID the state does not have.
 var ErrNotFound = errors.New("space: not found")

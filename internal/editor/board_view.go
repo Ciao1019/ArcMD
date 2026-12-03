@@ -300,9 +300,11 @@ func (b *Board) floatingToolIsland(c *ui.Context, wb WhiteboardStyle, o BoardOpt
 				b.libraryOpen = !b.libraryOpen
 				b.shapesPopoverOpen = false
 			}
-			gridBtn := b.islandIconBtn(c, "tool-grid", iconBoardGrid, i18n.T("切换点阵网格"), b.ShowGrid, wb, t)
+			gridBtn := b.islandIconBtn(c, "tool-grid", iconBoardGrid, i18n.T("切换点阵网格"), b.ShowGrid, wb, t).Label(i18n.T("切换点阵网格"))
 			if gridBtn.Clicked() {
 				b.ShowGrid = !b.ShowGrid
+				b.Scene.AppState.GridModeEnabled = new(b.ShowGrid)
+				b.bump(true)
 			}
 			if o.Compact {
 				if o.ExpandModal != nil {

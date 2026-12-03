@@ -75,6 +75,12 @@ certificates; they are independent of the update signing key below.
 
 ## Signed updates
 
+In-app signed automatic updates and delta patches target macOS `.app` bundles,
+Windows `.exe`/`.zip` installs, and Linux `.tar.gz` portable installs. Linux
+`.deb` and Arch `.pkg.tar.zst` packages split files across `/opt/arcmd` and
+`/usr/share` under the system package manager layout, so in-app updates are
+automatically disabled for them and upgrades are handled by the package manager.
+
 `mygo.json` contains the public key used to verify application updates.
 Keep the matching private key outside the repository and configure it as
 the repository Actions secret `MYGO_UPDATER_PRIVATE_KEY`:

@@ -621,6 +621,9 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 		}
 		e.UnmarkText()
 		e.FlushNoteSection()
+		if p, ok := e.pendingImagePair(); ok && e.Anchor == e.Caret && p.end == e.Caret {
+			e.compileTypedImage(p.end + 1)
+		}
 		e.refused = e.refused || e.ReadOnly
 		if !shift && mods == 0 && !e.ReadOnly {
 			if e.consumeMathFenceEnter() || e.exitInlineMath() || e.cellEnter() {

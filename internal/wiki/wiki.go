@@ -287,3 +287,28 @@ func ValidTag(name string) bool {
 	tags := Tags("#" + name)
 	return len(tags) == 1 && tags[0].Name == name
 }
+
+// TagSlot maps a tag name deterministically into [0, count), grouping
+// hierarchical subtags (#work/2026) with their root (#work) and folding case.
+func TagSlot(name string, count int) int {
+	if count <= 1 {
+		return 0
+	}
+	s := strings.TrimSpace(strings.TrimPrefix(name, "#"))
+	if root, _, ok := strings.Cut(s, "/"); ok && root != "" {
+		s = root
+	}
+	s = strings.ToLower(s)
+	var h uint64 = 14695981039346656037
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= 1099511628211
+	}
+	// MurmurHash3 64-bit finalizer so short CJK/ASCII tags spread evenly.
+	h ^= h >> 33
+	h *= 0xff51afd7ed558ccd
+	h ^= h >> 33
+	h *= 0xc4ceb9fe1a85ec53
+	h ^= h >> 33
+	return int(h % uint64(count))
+}

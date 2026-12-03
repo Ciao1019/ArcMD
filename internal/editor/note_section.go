@@ -369,7 +369,14 @@ func (e *Editor) promoteIdleNoteSection(c *ui.Context) {
 
 func (e *Editor) UnmarkText() {
 	composing := e.Composing()
+	trackPairs := composing && e.pairRevision == e.Revision()
 	e.Buffer.UnmarkText()
+	if trackPairs {
+		e.pairRevision = e.Revision()
+		if e.Caret > 0 && e.slice(e.Caret-1, e.Caret) == ")" {
+			e.compileTypedImage(e.Caret)
+		}
+	}
 	if composing {
 		e.promoteNoteSection()
 	}

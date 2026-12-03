@@ -340,7 +340,7 @@ func (a *App) modalBlocksSidebarKeys() bool {
 // modalOrOverlayBlocksEsc reports whether an overlay, rename field or dialog
 // is open that should handle Escape before sidebar multi-selection clears.
 func (a *App) modalOrOverlayBlocksEsc() bool {
-	return a.modalBlocksSidebarKeys() || (a.preview.shown != nil && !a.preview.closing)
+	return a.modalBlocksSidebarKeys() || (a.preview.shown != nil && !a.preview.closing) || a.home.morphOpen()
 }
 
 // countLabel formats a concise item count description for batch undo toasts.

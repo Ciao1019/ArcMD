@@ -85,6 +85,9 @@ type Prefs struct {
 	OutlineDensity  string  `json:"outlineDensity,omitempty"`
 	OutlinePosition string  `json:"outlinePosition,omitempty"`
 	OutlineWidth    float32 `json:"outlineWidth,omitempty"`
+	// PreferPresetPaper uses the selected swatch's background even when
+	// style.json specifies a paper color. Other style fields still apply.
+	PreferPresetPaper bool `json:"preferPresetPaper,omitempty"`
 	// Typewriter keeps the line being written in the middle of the page.
 	Typewriter bool `json:"typewriter,omitempty"`
 	// DrawAnnotations lets the hand-drawn marks in view draw themselves,

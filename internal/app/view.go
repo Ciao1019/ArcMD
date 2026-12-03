@@ -12,6 +12,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
+	uiglass "github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -61,10 +62,16 @@ func (a *App) View(c *ui.Context) {
 	a.docTheme = base
 	th := space.ThemeOf(sp)
 	if f := &a.spaceForm; f.open && (f.id == "" || sp != nil && f.id == sp.ID) {
+		f.syncTimeGradient()
 		th = f.theme // the space being made or edited shows its look at once
 	}
-	a.look = lookOf(th, base.Dark)
+	sunNow := today()
+	a.look = lookOfAt(th, base.Dark, sunNow)
 	a.paperDark = a.look.Dark
+	if th.IsTimeGradient() {
+		a.paperDark = space.SunPaperDark(sunNow)
+		c.After(time.Minute - time.Duration(sunNow.Second())*time.Second)
+	}
 	if !a.spaceForm.open && a.pager.moving() {
 		// Paging, the window's tint is the two spaces either side mixed.
 		pos := a.pagerShown(c.Now())
@@ -72,8 +79,8 @@ func (a *App) View(c *ui.Context) {
 		pos = min(max(pos, 0), last)
 		lo := int(pos)
 		hi := min(lo+1, int(last))
-		x := lookOf(space.ThemeOf(a.state.Spaces[lo]), base.Dark)
-		y := lookOf(space.ThemeOf(a.state.Spaces[hi]), base.Dark)
+		x := lookOfAt(space.ThemeOf(a.state.Spaces[lo]), base.Dark, sunNow)
+		y := lookOfAt(space.ThemeOf(a.state.Spaces[hi]), base.Dark, sunNow)
 		a.look = mixLooks(x, y, float32(pos-float64(lo)))
 	}
 	t := spaceTheme(base, a.look)
@@ -281,6 +288,8 @@ func (a *App) shortcuts(c *ui.Context) {
 		a.openSettings(tabGeneral)
 	case a.pressed(c, "overview"):
 		a.toggleOverview()
+	case a.pressed(c, "space-home"):
+		a.openSpaceHome()
 	case a.pressed(c, "library"):
 		a.toggleLibrary()
 	case a.pressed(c, "outline"):
@@ -421,6 +430,17 @@ func (a *App) main(c *ui.Context, docked float32) {
 			a.toolbar(c, a.library.open && panel <= 0.5 && caption > 0 && w-docked < compactToolbarWidth, caption, cardW)
 			card := ui.Themed(c.Key("card"), a.documentTheme(a.paperDark)).Grow(1).MinHeight(0).Radius(10).
 				Shadow(0, 1, 4, 0, cardShadow(t)).Border(1, t.Border.Alpha(0.35)).Clip()
+			if a.isSpaceDeskActive() {
+				deskPal := spaceDeskColors(a.look.Dark, a.look)
+				card.Background(ui.Transparent).
+					Material(uiglass.Blur{Radius: 24}).
+					BorderWidth(1).
+					BorderLinearGradient(spaceDeskCardRim(deskPal)).
+					Shadow(0, 8, 28, -6, deskPal.cardShadow).
+					Draw(func(p *ui.Painter, r ui.Rect) {
+						paintSpaceDeskGlass(p, r, 10, deskPal)
+					})
+			}
 			a.splitDropTarget(c, card)
 			a.tourMark("bookmarks", card)
 			card.Children(func() { a.documentContent(c, a.doc, cardW) })
@@ -438,6 +458,10 @@ func (a *App) documentContent(c *ui.Context, d *document, cardWidth float32) {
 		return
 	}
 	if d == nil {
+		if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() && a.treeErr == nil {
+			a.spaceHomeView(c, sp, cardWidth)
+			return
+		}
 		a.emptyState(c)
 		return
 	}
@@ -569,6 +593,15 @@ func (a *App) toolbar(c *ui.Context, compact bool, caption, cardWidth float32) {
 		}
 		if iconButton(c, "forward", iconForward, i18n.T("前进"), a.withKey(i18n.T("前进"), "forward"), !a.canGo(1)).Clicked() {
 			a.goHistory(1)
+		}
+		if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
+			homeBtn := iconButton(c, "space-home", iconHome, i18n.T("空间书桌"), a.withKey(i18n.T("空间书桌"), "space-home"), false)
+			if a.doc == nil && a.split == nil && !(a.spaceForm.open && a.spaceForm.id == "") {
+				homeBtn.Background(glass(c.Theme()))
+			}
+			if homeBtn.Clicked() {
+				a.openSpaceHome()
+			}
 		}
 		ui.Box(c).Width(6)
 		// Keep the address pill sized to its content inside a flex slot so the

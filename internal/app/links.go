@@ -343,12 +343,18 @@ func (a *App) pageFooterFor(c *ui.Context, d *document) {
 			ui.Row(c.Key("page-tags")).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, iconHash).FontSize(14).TextColor(t.TextMuted)
 				for _, tag := range tags {
-					chip := ui.ButtonBase(c.Key("tag:" + tag)).Height(24).PaddingX(8).Radius(6).Label(i18n.T("标签 ") + tag).
-						Cursor(ui.CursorPointer).Background(pg.TagFill)
+					bs := a.tagBadgeFor(d, tag, a.paperDark)
+					bg := bs.Fill
+					chip := ui.ButtonBase(c.Key("tag:" + tag)).Height(24).PaddingStart(9).PaddingEnd(10).Gap(5).Radius(6).
+						AlignItems(ui.Center).Label(i18n.T("标签 ") + tag).Cursor(ui.CursorPointer)
 					if chip.Hovered() {
-						chip.Background(t.Accent.Alpha(0.18))
+						bg = bs.HoverFill
 					}
-					chip.Children(func() { ui.Text(c, "#"+tag).FontSize(13).TextColor(t.Accent) })
+					chip.Background(bg)
+					chip.Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(bs.Dot)
+						ui.Text(c, tag).FontSize(12).FontWeight(500).TextColor(bs.Text).SingleLine()
+					})
 					if chip.Clicked() {
 						a.activateDocument(d)
 						a.openTag(tag)

@@ -174,6 +174,8 @@ ArcMD 直接以标准 **`.md` Markdown** 作为主格式，编辑时在后台原
 | Linux | x64 | `.deb`、`.tar.gz`、Arch Linux `.pkg.tar.zst` |
 | Linux | ARM64 | `.deb`、`.tar.gz` |
 
+> macOS `.dmg`、Windows `.exe`/`.zip` 与 Linux `.tar.gz` 便携安装支持应用内签名自动更新；Linux `.deb` 与 Arch Linux `.pkg.tar.zst` 由系统包管理器管理，请通过包管理器（如 `dpkg`/`apt`、`pacman`）安装新包升级。
+
 ### 从源码运行
 
 需要 **Go 1.27.3** 或更高版本（开启 `GOTOOLCHAIN=auto` 时会自动下载对应工具链）：

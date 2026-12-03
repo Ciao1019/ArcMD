@@ -800,7 +800,7 @@ func (e *Editor) blockSpans(b *document.Block, font ui.Font, header bool, theme 
 			span.Color, span.Strikethrough, span.DecorationColor = pg.TaskDone, true, pg.TaskDone
 		}
 		if style.Link == "" {
-			spans = append(spans, e.wikiSpans(span, run, b.Kind, theme)...)
+			spans = append(spans, e.wikiSpans(span, run, b.Kind, font.Size, theme)...)
 			continue
 		}
 		spans = append(spans, span)

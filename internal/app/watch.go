@@ -170,6 +170,9 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 	var treeNodes []*vault.Node
 	treeLoaded := false
 	for _, e := range events {
+		if e.Path == "." || vault.IsDocument(e.Path) || vault.IsDocument(e.OldPath) || e.Op != mygo.FileWrite {
+			a.home.indexDirty = true
+		}
 		if e.Op != mygo.FileWrite {
 			if !treeLoaded {
 				treeNodes, _ = a.treeOf(sp)

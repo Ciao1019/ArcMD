@@ -26,6 +26,11 @@ func newTestApp(t testing.TB) (*App, *ui.Tester) {
 	// again (tour_test.go).
 	a.tour = tour{}
 	a.tourSeen()
+	// Keep generic UI tests independent of the host's wall-clock hour;
+	// Sun Cycle tests inspect New() or enable TimeGradient explicitly.
+	if sp := a.state.ActiveSpace(); sp != nil && sp.Theme != nil {
+		sp.Theme.TimeGradient = false
+	}
 	// Tests never reach a model service: listing models fails unless a
 	// test lists them itself.
 	a.qa.listModels = func(agent.Settings) ([]string, error) { return nil, errors.New("offline") }

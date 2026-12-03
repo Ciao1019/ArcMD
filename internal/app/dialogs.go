@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
@@ -24,7 +25,9 @@ type spaceForm struct {
 	root   string // "" for the default folder of a new space
 	// theme is the look being edited, which the window previews for an
 	// existing space until the dialog closes.
-	theme space.Theme
+	theme             space.Theme
+	initialColors     []string
+	initialAppearance string
 	// page is the page of preset colors shown; knob is the key color being
 	// dragged on the wheel, -1 for none.
 	page int
@@ -35,13 +38,34 @@ type spaceForm struct {
 	picker              iconPickerState
 }
 
+// syncTimeGradient clears TimeGradient once the form's colors or appearance
+// depart from what the space opened with, so explicit user or test edits
+// override the default time-of-day gradient.
+func (f *spaceForm) syncTimeGradient() {
+	if !f.theme.TimeGradient {
+		return
+	}
+	if !slices.Equal(f.theme.Colors, f.initialColors) || f.theme.Appearance != f.initialAppearance {
+		f.theme.TimeGradient = false
+	}
+}
+
 // newSpaceForm starts a new space in the sidebar, as Arc does: the sidebar
 // shows the draft with its name field, the theme card opens beside it and
 // the window takes the draft's look until it is made or given up.
 func (a *App) newSpaceForm() {
 	a.finishSpaceEdit()
 	n := len(a.state.Spaces)
-	a.spaceForm = spaceForm{open: true, icon: space.Icons[n%len(space.Icons)], theme: space.NewTheme(n), knob: -1, cardOpen: true}
+	th := space.NewTheme(n)
+	a.spaceForm = spaceForm{
+		open:              true,
+		icon:              space.Icons[n%len(space.Icons)],
+		theme:             th,
+		initialColors:     slices.Clone(th.Colors),
+		initialAppearance: th.Appearance,
+		knob:              -1,
+		cardOpen:          true,
+	}
 	a.spaceForm.page = max(0, space.PageOf(a.spaceForm.theme.Colors))
 	a.revealSidebar()
 }
@@ -65,7 +89,20 @@ func (a *App) editSpaceProperty(s *space.Space, property string) {
 		}
 	}
 	th := space.ThemeOf(s)
-	a.spaceForm = spaceForm{open: true, id: s.ID, edit: property, name: s.Name, icon: s.Icon, symbol: s.Symbol, root: s.Root, theme: th, knob: -1, cardOpen: property == "theme"}
+	a.spaceForm = spaceForm{
+		open:              true,
+		id:                s.ID,
+		edit:              property,
+		name:              s.Name,
+		icon:              s.Icon,
+		symbol:            s.Symbol,
+		root:              s.Root,
+		theme:             th,
+		initialColors:     slices.Clone(th.Colors),
+		initialAppearance: th.Appearance,
+		knob:              -1,
+		cardOpen:          property == "theme",
+	}
 	a.spaceForm.page = max(0, space.PageOf(th.Colors))
 	if property == "icon" {
 		a.spaceForm.openIconPicker()
@@ -117,6 +154,7 @@ func (a *App) submitSpace() {
 		case "icon":
 			s.SetIcon(icon, f.symbol)
 		case "theme":
+			f.syncTimeGradient()
 			s.SetTheme(f.theme)
 		}
 		f.open = false
