@@ -56,7 +56,12 @@ func (a *App) startPDF(printing bool) {
 		d.sourcePreviewEd.FlushNoteSection()
 	}
 	d.flushSourcePreviewEdits(false)
-	root, rel, err := fileLocation(d.space, d.rel)
+	root, outDir, source, err := exportSourceDoc(d)
+	if err != nil {
+		a.notify("导出 PDF 失败。%v", err)
+		return
+	}
+	_, rel, err := fileLocation(source.space, source.rel)
 	if err != nil {
 		a.notify("导出 PDF 失败。%v", err)
 		return
@@ -81,8 +86,7 @@ func (a *App) startPDF(printing bool) {
 	}
 	w := pdf.NewWriter(file, d.title())
 	editor.RegisterMathPDFFonts(w)
-	source := &document{space: d.space, rel: d.rel}
-	a.pdfExport = &pdfExport{source: source, outputRoot: root, outputDir: path.Dir(rel), title: d.title(),
+	a.pdfExport = &pdfExport{source: source, outputRoot: root, outputDir: outDir, title: d.title(),
 		ed: editor.FromDocument(d.committedForRead()), file: file, writer: w,
 		open: true, printing: printing, next: a.now.Add(time.Millisecond)}
 }

@@ -180,6 +180,9 @@ func (a *App) windowView(c *ui.Context, w *docWindow) {
 	if a.pressed(c, "source") {
 		a.withDocument(d, a.toggleSource)
 	}
+	if a.pressed(c, "minimap") {
+		a.toggleMinimap()
+	}
 	if a.pressed(c, "full-width") && a.canAdjustPageWidth(d) {
 		a.withDocument(d, a.toggleFullWidth)
 	}

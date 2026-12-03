@@ -62,7 +62,7 @@ type minimapKey struct {
 type minimapState struct {
 	room     float32
 	dragging bool
-	grab     float32
+	grabFrac float32
 	key      minimapKey
 	profile  minimapProfile
 	valid    bool
@@ -276,7 +276,8 @@ func minimapScrollFor(y, trackY, trackH, thumbH, grab, maxScroll float32) float3
 // outline jump so they do not fight the pointer.
 func (e *Editor) scrollFromMinimap(c *ui.Context, y float32, track ui.Rect, thumbH float32) {
 	maxScroll := e.outlineState.scrollMax
-	target := min(max(minimapScrollFor(y, track.Y, track.H, thumbH, e.minimap.grab, maxScroll), 0), maxScroll)
+	grab := e.minimap.grabFrac * thumbH
+	target := min(max(minimapScrollFor(y, track.Y, track.H, thumbH, grab, maxScroll), 0), maxScroll)
 	// Taking the pointer cancels an outline jump or a glide even when the
 	// target happens to be where the page already is.
 	e.scrollGlide.active = false
@@ -291,9 +292,12 @@ func (e *Editor) scrollFromMinimap(c *ui.Context, y float32, track ui.Rect, thum
 
 // minimapView draws the strip and handles its presses. rightInset is the
 // room a right-side outline takes, so the strip sits inside it.
-func (e *Editor) minimapView(c *ui.Context, pane ui.Element, rightInset float32) {
+func (e *Editor) minimapView(c *ui.Context, pane ui.Element, theme *ui.Theme, rightInset float32) {
 	if e.minimap.room <= 0 || e.viewport <= 0 {
 		return
+	}
+	if theme == nil {
+		theme = c.Theme()
 	}
 	// The frame that opens a floating right outline sees the previous
 	// frame's reserve; step aside at once rather than under its panel.
@@ -338,10 +342,10 @@ func (e *Editor) minimapView(c *ui.Context, pane ui.Element, rightInset float32)
 		_, y, _ := strip.PointerPosition()
 		if !e.minimap.dragging {
 			e.minimap.dragging = true
-			if y >= thumb.Y && y <= thumb.Y+thumb.H {
-				e.minimap.grab = y - thumb.Y
+			if y >= thumb.Y && y <= thumb.Y+thumb.H && thumb.H > 0 {
+				e.minimap.grabFrac = (y - thumb.Y) / thumb.H
 			} else {
-				e.minimap.grab = thumb.H / 2
+				e.minimap.grabFrac = 0.5
 			}
 		}
 		e.scrollFromMinimap(c, y, track, thumb.H)
@@ -351,7 +355,7 @@ func (e *Editor) minimapView(c *ui.Context, pane ui.Element, rightInset float32)
 	hovered := strip.Hovered()
 	profile := e.minimapProfile()
 	strip.Draw(func(p *ui.Painter, r ui.Rect) {
-		e.paintMinimap(p, r, c.Theme(), hovered, profile)
+		e.paintMinimap(p, r, theme, hovered, profile)
 	})
 }
 

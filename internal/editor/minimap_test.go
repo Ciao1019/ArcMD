@@ -382,3 +382,21 @@ func TestMinimapToggleDoesNotLeaveResizePending(t *testing.T) {
 		t.Fatalf("offscreen block cache width = %v (ok=%v), want %v", cached.width, ok, e.bodyWidth())
 	}
 }
+
+func TestMinimapVerticalResizeUpdatesScrollMaxImmediately(t *testing.T) {
+	e, tt := minimapTester(longMarkdown(25), true)
+	beforeMax := e.outlineState.scrollMax
+	tt.SetSize(900, 420)
+	tt.Frame()
+	if e.outlineState.scrollMax <= beforeMax+200 {
+		t.Fatalf("vertical resize did not immediately update scrollMax: %v -> %v", beforeMax, e.outlineState.scrollMax)
+	}
+	miniRect, ok := tt.Find("文档小地图导航")
+	if !ok {
+		t.Fatal("minimap not found after vertical resize")
+	}
+	tt.ClickAt(miniRect.X+miniRect.W/2, miniRect.Y+miniRect.H-6)
+	if abs32(e.Scroll.Y-e.outlineState.scrollMax) > 1 {
+		t.Fatalf("clicking bottom of minimap after vertical resize landed at %v, want %v", e.Scroll.Y, e.outlineState.scrollMax)
+	}
+}

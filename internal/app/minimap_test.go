@@ -87,4 +87,17 @@ func TestMinimapPaletteShortcutAndSourceMode(t *testing.T) {
 	if a.prefs.Minimap {
 		t.Fatal("bound shortcut did not toggle the minimap")
 	}
+
+	w := &docWindow{doc: a.doc}
+	a.windows = append(a.windows, w)
+	wt := ui.NewTester(func(c *ui.Context) { a.windowView(c, w) }, 1200, 800)
+	wt.Frame()
+	wt.Key(ui.Cmd|ui.Alt|ui.Shift, ui.KeyM)
+	wt.Frame()
+	if !a.prefs.Minimap {
+		t.Fatal("detached window did not handle the minimap shortcut")
+	}
+	if _, ok := wt.Find("文档小地图导航"); !ok {
+		t.Fatal("detached window did not render the minimap after shortcut toggle")
+	}
 }

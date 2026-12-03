@@ -1163,9 +1163,17 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 		// another frame came.
 		// The box as laid out, before transforms: a scaled thumbnail shows all
 		// its rows.
+		prevViewport := e.viewport
 		e.viewport = scroll.LayoutBounds().H
 		if e.viewport <= 0 {
 			_, e.viewport = c.Size()
+		}
+		if e.viewport != prevViewport && e.viewport > 0 {
+			height := e.scrollContentHeight(o.Footer != nil)
+			e.outlineState.scrollMax = max(0, max(height, e.viewport)-e.viewport)
+			if e.shouldVirtualize() {
+				c.After(0)
+			}
 		}
 		e.scrollBounds = scroll.Bounds()
 		e.surfaceReserve = leftReserve
@@ -1321,7 +1329,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 				}
 			})
 		})
-		e.minimapView(c, pane, rightReserve)
+		e.minimapView(c, pane, o.Theme, rightReserve)
 		e.outlineView(c, pane, reserve, paneWidth)
 		if !e.disableFind {
 			e.findBox(c)
