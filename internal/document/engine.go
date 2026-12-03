@@ -676,6 +676,18 @@ func (e *Engine) Enter(soft bool) {
 		e.enterToggle(b)
 		return
 	}
+	// Inserting a sibling keeps the heading's text, marks and bookmark ID together.
+	if leaf.Block.Kind == "heading" && e.Anchor == e.Caret && e.Caret == leaf.Start && leaf.Start < leaf.End {
+		e.Edit(func() {
+			p := NewBlock("paragraph", "")
+			p.Indent = leaf.Block.Indent
+			*leaf.Parent = slices.Insert(*leaf.Parent, leaf.Index, p)
+			// The new paragraph may now belong to a preceding folded section.
+			e.Reveal(p.ID)
+			e.SetSelection(leaf.Start, leaf.Start)
+		})
+		return
+	}
 	// On a fresh title-only page (e.g. Cmd+N's [heading, empty paragraph]),
 	// pressing Enter at the end of the title moves into the waiting empty body
 	// paragraph instead of inserting a duplicate and pushing an invisible blank
