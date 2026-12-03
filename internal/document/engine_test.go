@@ -126,6 +126,14 @@ func TestRandomEditsKeepValidDocument(t *testing.T) {
 		case 3:
 			if rng.Intn(2) == 0 {
 				e.Toggle("bold")
+				if leaf := e.LeafAt(e.Caret); leaf.Block.Kind == "paragraph" && rng.Intn(3) == 0 {
+					e.SetSelection(leaf.End, leaf.End)
+					e.SetKind("heading", 1+rng.Intn(6))
+					e.Enter(false)
+					if e.CurrentStyle().Bold {
+						t.Fatal("new paragraph inherited bold from a heading")
+					}
+				}
 			} else {
 				c, h := TextColors[rng.Intn(len(TextColors))], TextHighlights[rng.Intn(len(TextHighlights))]
 				e.SetTextColor(&c, &h)
@@ -199,6 +207,41 @@ func TestParagraphAutoformatAndSoftBreak(t *testing.T) {
 	e.Replace(e.Caret, e.Caret, "Two")
 	if len(e.Doc.Blocks) != 2 || e.Doc.Blocks[1].Text() != "One\u2028Two" {
 		t.Fatal("soft break")
+	}
+}
+
+func TestEnterFromBoldHeading(t *testing.T) {
+	for _, tc := range []struct {
+		name, tail string
+		tailBold   bool
+	}{
+		{name: "empty paragraph"},
+		{name: "regular suffix", tail: "后半段"},
+		{name: "bold suffix", tail: "后半段", tailBold: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewBlock("heading", "标题")
+			h.Level = 2
+			h.Runs[0].Style.Bold = true
+			if tc.tail != "" {
+				h.Runs = append(h.Runs, Run{Text: tc.tail, Style: Style{Bold: tc.tailBold}})
+			}
+			e := blocks(h)
+			e.SetSelection(2, 2)
+			e.Enter(false)
+			if b := e.Doc.Blocks[1]; b.Kind != "paragraph" || b.Text() != tc.tail || e.CurrentStyle().Bold != tc.tailBold {
+				t.Fatalf("after Enter: block = %+v, typing = %+v", b, e.CurrentStyle())
+			}
+			e.Undo()
+			if len(e.Doc.Blocks) != 1 || e.Caret != 2 || !e.CurrentStyle().Bold {
+				t.Fatal("undo did not restore the bold heading at the split")
+			}
+			e.Redo()
+			e.Replace(e.Caret, e.Caret, "正文")
+			if runs := e.Doc.Blocks[1].Runs; len(runs) != 1 || runs[0].Text != "正文"+tc.tail || runs[0].Style.Bold != tc.tailBold {
+				t.Fatalf("body after redo and typing = %+v", runs)
+			}
+		})
 	}
 }
 

@@ -942,10 +942,6 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 	if samplePage.HeadingText.A != 0 {
 		sampleHeading = samplePage.HeadingText
 	}
-	sampleHeadingWeight := 600
-	if samplePage.HeadingWeight > 0 {
-		sampleHeadingWeight = samplePage.HeadingWeight
-	}
 	size := a.prefs.ReadingSize()
 	line := a.prefs.ReadingLine()
 
@@ -960,7 +956,7 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 					ui.Text(c, fmt.Sprintf("%.2g px · %.2g", size, line)).FontSize(10.5).FontWeight(500).TextColor(sampleTheme.TextMuted).NoWrap()
 				})
 			})
-			ui.Text(c, i18n.T("留一点空白")).Font(family).FontSize(size * 1.25).FontWeight(sampleHeadingWeight).TextColor(sampleHeading)
+			ui.Text(c, i18n.T("留一点空白")).Font(family).FontSize(size * 1.25).FontWeight(samplePage.HeadingFontWeight()).TextColor(sampleHeading)
 			ui.Text(c, i18n.T("写作可以很简单。打开一页，记下此刻的想法，让文字慢慢成为自己的形状。Quiet words, written slowly.")).
 				Font(family).FontSize(size).LineHeight(line).TextColor(sampleTheme.Text)
 		})

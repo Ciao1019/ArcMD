@@ -395,7 +395,7 @@ func LoadStyleFile(path string) (*StyleConfig, error) {
 func DefaultStyleTemplateJSON() []byte {
 	tpl := StyleConfig{
 		BoldWeight:       600,
-		HeadingWeight:    500,
+		HeadingWeight:    400,
 		TableAlign:       "left",
 		TableHeaderAlign: "left",
 		Light: StylePalette{
