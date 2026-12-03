@@ -807,6 +807,7 @@ var en = map[string]string{
 	"粗体":         "Bold",
 	"粘贴图片失败。%v":  "Couldn't paste the image. %v",
 	"粘贴的图片":      "Pasted image",
+	"粘贴的图片.gif":  "Pasted image.gif",
 	"粘贴的图片.png":  "Pasted image.png",
 	"系统":         "System",
 	"紫色":         "Purple",

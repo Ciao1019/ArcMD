@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"os"
 	"slices"
 	"strings"
 
@@ -350,10 +351,30 @@ func (e *Editor) pasteSelection(read func() string) {
 	text := read()
 	hasPNG := e.pasteImage != nil && hasFormat(transfer.PNG)
 	if hasPNG && !htmlSubstantive && !hasMD && !isSpreadsheetPlainText(text) {
-		if png, ok := readFormat(transfer.PNG); ok {
-			e.UnmarkText()
-			e.pasteImage(png)
-			return
+		// Browsers and chat apps often place a static 1-frame PNG snapshot
+		// alongside an HTML <img src="...gif"> when copying an animated GIF.
+		// Prefer the local .gif file or remote .gif URL when available so the
+		// animation is not flattened to a still PNG.
+		skipStaticPNG := false
+		if htmlStr != "" && !inLiteral {
+			if localGIF, isLocal, isRemote := htmlSingleGIFRef(htmlStr); isLocal {
+				if e.dropFiles != nil {
+					if info, err := os.Stat(localGIF); err == nil && info.Mode().IsRegular() {
+						e.UnmarkText()
+						e.dropFiles([]string{localGIF}, -1)
+						return
+					}
+				}
+			} else if isRemote {
+				skipStaticPNG = true
+			}
+		}
+		if !skipStaticPNG {
+			if png, ok := readFormat(transfer.PNG); ok {
+				e.UnmarkText()
+				e.pasteImage(png)
+				return
+			}
 		}
 	}
 	if kind != "code" && kind != "raw" && kind != "cell" && !e.Engine.CurrentStyle().Code && !e.Engine.CurrentStyle().Kbd {
