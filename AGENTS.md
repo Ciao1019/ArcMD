@@ -9,7 +9,7 @@ ArcMD 是一个开源的原生富文本文档编辑器，交互和气质参考 A
 | 项 | 版本 / 说明 |
 | --- | --- |
 | Go | 1.27.3（`go.mod` 要求；本地较旧时 `GOTOOLCHAIN=auto` 会自动下载） |
-| UI | `github.com/egoist/mygo` v0.10.0：`mygo`（窗口、菜单、对话框、Shell）、`ui`（即时模式控件）、`ui.ShapeRichText` / `ui.TextInputClient`（底层字形排版与系统输入接口） |
+| UI | `github.com/egoist/mygo` v0.11.1：`mygo`（窗口、菜单、对话框、Shell）、`ui`（即时模式控件）、`ui.ShapeRichText` / `ui.TextInputClient`（底层字形排版与系统输入接口） |
 | 其他依赖 | `golang.org/x/net/html`（HTML 粘贴解析；MyGo 已间接依赖）、`github.com/tetratelabs/wazero` v1.12.0（纯 Go WASM 插件沙箱运行时，无 cgo） |
 | cgo | **禁止**。所有代码必须能以 `CGO_ENABLED=0` 构建（与 MyGo 一致） |
 | 平台 | macOS 为主力，Linux / Windows 必须能交叉编译通过 |
@@ -76,7 +76,7 @@ gofmt -l .                                           # 必须无输出
 ## MyGo 使用约定
 
 - **先查源码，不要凭印象写 API。** MyGo 更新很快，网上资料常常过时。以 module cache 中当前版本为准：
-  `go doc github.com/egoist/mygo/ui <Name>`，或读 `$(go env GOMODCACHE)/github.com/egoist/mygo@v0.10.0/`（`docs/`、`examples/` 很全，`examples/notes`、`examples/code-editor`、`examples/markdown-chat` 与本项目最接近）。
+  `go doc github.com/egoist/mygo/ui <Name>`，或读 `$(go env GOMODCACHE)/github.com/egoist/mygo@v0.11.1/`（`docs/`、`examples/` 很全，`examples/notes`、`examples/code-editor`、`examples/markdown-chat` 与本项目最接近）。
 - **即时模式**：`App.View(c)` 每帧从状态重建界面。状态放在 `App`（或其子结构）里，控件通过指针绑定（`&a.layout`、`&a.palette.query`），不要在控件里藏状态。
 - **稳定身份**：列表、循环中创建的控件用 `c.Key(id)` 给稳定 key，否则焦点/动画/滚动会串。
 - **线程**：View 和回调都在主线程。阻塞操作（`mygo.Dialog.*`、网络、大量 IO）放到 goroutine，结果用 `win.Update(func(){...})` 回到主线程。小文件的读写（打开/保存单个文档）可以在主线程。

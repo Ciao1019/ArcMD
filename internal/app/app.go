@@ -510,6 +510,8 @@ func AcquireSingleInstance(cfg Config) bool {
 // Run opens the window and runs the app until it quits.
 func (a *App) Run() error {
 	mygo.App.SetPath(mygo.PathUserData, a.cfg.ConfigDir)
+	// MyGo reopens crash.log in PathLogs when a packaged app starts.
+	mygo.App.SetPath(mygo.PathLogs, a.cfg.ConfigDir)
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
