@@ -853,7 +853,6 @@ func (a *App) paletteView(c *ui.Context) {
 	if !p.open {
 		return
 	}
-	t := c.Theme()
 	winW, winH := c.Size()
 	width := min(float32(560), winW-80)
 	var bounds ui.Rect
@@ -861,7 +860,7 @@ func (a *App) paletteView(c *ui.Context) {
 		bounds = p.pane.bounds
 		width = min(width, max(float32(280), bounds.W-64))
 	}
-	panel := ui.Modal(c.Key("palette"), &p.open, func() {
+	panel := a.spaceModal(c, "palette", &p.open, func(t *ui.Theme) {
 		res := a.results()
 		if p.query != p.lastQuery {
 			p.lastQuery, p.index, p.confirm, p.reveal = p.query, 0, "", true

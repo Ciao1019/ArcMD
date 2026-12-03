@@ -1589,14 +1589,14 @@ func (a *App) spaceEditMenu(m *ui.Menu, sp *space.Space) {
 	perDoc := perDocAssets(sp)
 	label := attachmentModeLabel(sp)
 	attachments := submenuItem(m, iconPaperclip, i18n.T("附件目录"), func(sub *ui.Menu) {
-		if sub.Item(i18n.T("文档旁的 assets（默认）")).Checked(folder == "" && !perDoc).Chosen() {
+		if menuChoiceItem(sub, i18n.T("文档旁的 assets（默认）"), folder == "" && !perDoc).Chosen() {
 			a.setAttachmentsFolder(sp, "")
 		}
-		if sub.Item(i18n.T("文档同名的 .assets")).Checked(perDoc).Chosen() {
+		if menuChoiceItem(sub, i18n.T("文档同名的 .assets"), perDoc).Chosen() {
 			a.setPerDocAssets(sp, true)
 		}
 		sub.Separator()
-		if sub.Item(i18n.T("选择文件夹…")).Chosen() {
+		if menuChoiceItem(sub, i18n.T("选择文件夹…"), false).Chosen() {
 			a.chooseAttachmentsFolder(sp)
 		}
 	})
@@ -1781,7 +1781,7 @@ var sortNames = map[string]string{"": "手动排序", "name": "按名称", "modi
 func (a *App) sortMenu(m *ui.Menu, sp *space.Space, dir string) {
 	submenuItem(m, iconArrowUpDown, i18n.T("排序方式"), func(sub *ui.Menu) {
 		for _, mode := range space.Sorts {
-			if sub.Item(i18n.T(sortNames[mode])).Checked(sp.SortOf(dir) == mode).Chosen() {
+			if menuChoiceItem(sub, i18n.T(sortNames[mode]), sp.SortOf(dir) == mode).Chosen() {
 				a.setSort(sp, dir, mode)
 			}
 		}

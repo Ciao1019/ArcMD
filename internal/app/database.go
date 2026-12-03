@@ -1098,7 +1098,8 @@ func (a *App) databasePeekModal(c *ui.Context) {
 	dt := documentTheme(a.paperDark)
 	modalSpring := ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.04}}
 	ui.DialogBase(c.Key("db-center-peek"), &open, func(backdrop, panel ui.Element) {
-		backdrop.Background(black.Alpha(0.38)).Padding(28, 32)
+		styleModalBackdrop(backdrop, c.Theme(), a.look)
+		backdrop.Padding(28, 32)
 		panel.Width(760).MaxWidthPercent(90).HeightPercent(86).MinHeight(360).
 			Background(dt.Background).Radius(14).
 			Border(1, dt.Border).

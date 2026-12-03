@@ -147,11 +147,7 @@ func (a *App) settingsView(c *ui.Context) {
 	}
 
 	ui.DialogBase(c.Key("settings"), &a.settingsOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.Transparent).
-			Material(uiglass.Blur{Radius: 4}).
-			Draw(func(pt *ui.Painter, r ui.Rect) {
-				pt.Fill(r, pal.backdrop, 0)
-			})
+		styleModalBackdrop(backdrop, t, a.look)
 
 		panel.Size(modalW, modalH).Radius(modalRadius).Background(pal.shellBg).
 			Shadow(0, 24, 64, -12, pal.shadow).
@@ -164,11 +160,7 @@ func (a *App) settingsView(c *ui.Context) {
 				}
 				pt.Stroke(r, pal.shellBorder, modalRadius, 1)
 			}).
-			Transition(ui.ElementTransition{
-				Duration: 120 * time.Millisecond,
-				Colors:   true,
-				Enter:    &ui.Motion{Opacity: 0.92, Scale: 0.97, Y: 6},
-			})
+			Transition(modalTransition)
 
 		panel.Children(func() {
 			ui.Row(c.Key("settings-body")).Fill().Gap(0).AlignItems(ui.Stretch).Children(func() {
@@ -490,7 +482,7 @@ func settingsBtn(c *ui.Context, pal settingsLook, key, label string, variant int
 }
 
 // settingsMenuBtn renders a sculpted tactile dropdown trigger matching sbtnSecondary.
-func settingsMenuBtn(c *ui.Context, pal settingsLook, key, label string, build func(m *ui.Menu)) ui.Element {
+func (a *App) settingsMenuBtn(c *ui.Context, pal settingsLook, key, label string, build func(m *ui.Menu)) ui.Element {
 	const r float32 = 8.5
 	b := ui.ButtonBase(c.Key(key)).Height(32).Padding(0, 10, 0, 12).Radius(r).Center().
 		Focusable().Role(ui.RoleButton).Label(label).Cursor(ui.CursorPointer).Shrink(0)
@@ -524,8 +516,7 @@ func settingsMenuBtn(c *ui.Context, pal settingsLook, key, label string, build f
 			ui.Icon(c, iconChevronDown).FontSize(13).TextColor(pal.muted)
 		})
 	})
-	b.Menu(build)
-	return b
+	return a.menuButton(c, b, build)
 }
 
 // settingsInputStyle gives Settings text inputs a crisp white/recessed surface

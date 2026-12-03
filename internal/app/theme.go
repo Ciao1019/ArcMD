@@ -37,7 +37,6 @@ func splitDropColors(t *ui.Theme) (ui.Color, ui.Color) {
 // QuickAsk-style floating creation bar (translucent frosted glass over
 // backdrop blur, luminous rim, soft active pill, inline tags, and <kbd> footer).
 type quickModalPalette struct {
-	backdrop     ui.Color
 	surfaceTop   ui.Color
 	surfaceBot   ui.Color
 	sheenTop     ui.Color
@@ -73,7 +72,6 @@ type quickModalPalette struct {
 func quickModalColors(dark bool) quickModalPalette {
 	if dark {
 		return quickModalPalette{
-			backdrop:     black.Alpha(0.28),
 			surfaceTop:   ui.RGBA(34, 36, 42, 0.78),
 			surfaceBot:   ui.RGBA(24, 26, 31, 0.72),
 			sheenTop:     white.Alpha(0.10),
@@ -107,7 +105,6 @@ func quickModalColors(dark bool) quickModalPalette {
 		}
 	}
 	return quickModalPalette{
-		backdrop:     ui.RGBA(15, 23, 42, 0.06),
 		surfaceTop:   white.Alpha(0.76),
 		surfaceBot:   white.Alpha(0.66),
 		sheenTop:     white.Alpha(0.42),
@@ -392,6 +389,34 @@ func pick(t *ui.Theme, light, dark ui.Color) ui.Color {
 // as Arc's current tab (Cra's selectedFill).
 func glass(t *ui.Theme) ui.Color {
 	return pick(t, white.Alpha(0.74), white.Alpha(0.13))
+}
+
+// accentFill is the one accent of menus, primary buttons, switches and
+// badges: the space's accent, darkened until white text on it reads at
+// WCAG's 4.5:1 (the mid-tone accent of a dark look is too light for it),
+// so every menu highlight and primary button in a space is one color.
+func accentFill(l spaceLook) ui.Color {
+	c := l.accent
+	if c.A == 0 {
+		return ui.Hex("#3B6EC8")
+	}
+	c.A = 255
+	for i := 0; i < 16 && 1.05/(relLuminance(c)+0.05) < 4.5; i++ {
+		c = c.Mix(black, 0.06)
+	}
+	return c
+}
+
+// relLuminance is WCAG's relative luminance of an opaque color, 0 to 1.
+func relLuminance(c ui.Color) float64 {
+	ch := func(v uint8) float64 {
+		s := float64(v) / 255
+		if s <= 0.04045 {
+			return s / 12.92
+		}
+		return math.Pow((s+0.055)/1.055, 2.4)
+	}
+	return 0.2126*ch(c.R) + 0.7152*ch(c.G) + 0.0722*ch(c.B)
 }
 
 // glassHover is the brighter chrome button fill under the pointer.
@@ -1534,23 +1559,13 @@ func ideaMergeColors(t *ui.Theme, l spaceLook) mergeLook {
 
 // moreMenuLook holds the color tokens for the top-right "More" quick-control
 // popover (quick view tiles, inline page width & zoom controls, and compact
-// document actions). Its frosted surface stays opaque enough over dense page
-// text to avoid bleed-through while keeping Liquid Glass depth.
+// document actions). Its surface, rows and highlight are those of every glass
+// menu (editor.GlassMenuLook); the rest colors its inline controls.
 type moreMenuLook struct {
+	editor.GlassMenuLook
 	dark bool
 
-	glassTint            ui.Color
-	clarity              float32
-	surfaceTop           ui.Color
-	surfaceBot           ui.Color
-	sheenTop, sheenBot   ui.Color
-	rimGrad              ui.LinearGradient
-	shadow               ui.Color
-	text, muted          ui.Color
-	icon, disabled       ui.Color
-	sep, sectionInk      ui.Color
-	accent, onAccent     ui.Color
-	onAccentMuted        ui.Color
+	sectionInk           ui.Color
 	tileBg, tileHover    ui.Color
 	tileBorder           ui.Color
 	tileActiveBg         ui.Color
@@ -1567,46 +1582,15 @@ type moreMenuLook struct {
 	badgeBg, badgeInk    ui.Color
 }
 
-func moreMenuColors(t *ui.Theme, l spaceLook, pg editor.Page) moreMenuLook {
-	face := l.opaqueTop()
-	accent := pg.Marker
-	if accent.A == 0 {
-		accent = t.Accent
-	}
-	onAccent := pg.OnMarker
-	if onAccent.A == 0 {
-		onAccent = white
-	}
+func moreMenuColors(t *ui.Theme, pg editor.Page) moreMenuLook {
+	g := editor.GlassMenuLookOf(t, pg)
+	accent := g.Accent
 	if t.Dark {
-		base := ui.Hex("#20222A").Mix(face.Over(ui.Hex("#23252E")), 0.18)
-		text := ui.Hex("#ECEDF2")
 		activeInk := accent.Mix(white, 0.40)
 		return moreMenuLook{
-			dark:       true,
-			glassTint:  base.Alpha(0.92),
-			clarity:    0.16,
-			surfaceTop: base.Mix(white, 0.04).Alpha(0.94),
-			surfaceBot: base.Mix(black, 0.08).Alpha(0.96),
-			sheenTop:   white.Alpha(0.08),
-			sheenBot:   white.Alpha(0.015),
-			rimGrad: ui.LinearGradient{
-				Angle: 145,
-				Stops: []ui.GradientStop{
-					{Color: white.Alpha(0.28), At: 0},
-					{Color: white.Alpha(0.10), At: 0.48},
-					{Color: white.Alpha(0.18), At: 1},
-				},
-			},
-			shadow:          black.Alpha(0.56),
-			text:            text,
-			muted:           text.Alpha(0.56),
-			icon:            text.Alpha(0.84),
-			disabled:        text.Alpha(0.32),
-			sep:             white.Alpha(0.10),
-			sectionInk:      text.Alpha(0.48),
-			accent:          accent,
-			onAccent:        onAccent,
-			onAccentMuted:   onAccent.Alpha(0.84),
+			GlassMenuLook:   g,
+			dark:            true,
+			sectionInk:      g.Text.Alpha(0.48),
 			tileBg:          white.Alpha(0.065),
 			tileHover:       white.Alpha(0.125),
 			tileBorder:      white.Alpha(0.085),
@@ -1626,35 +1610,10 @@ func moreMenuColors(t *ui.Theme, l spaceLook, pg editor.Page) moreMenuLook {
 			badgeInk:        activeInk,
 		}
 	}
-
-	tintWhite := white.Mix(face, 0.045)
-	ink := ui.Hex("#1A1D24")
 	return moreMenuLook{
-		dark:       false,
-		glassTint:  tintWhite.Alpha(0.92),
-		clarity:    0.12,
-		surfaceTop: white.Alpha(0.96),
-		surfaceBot: tintWhite.Alpha(0.94),
-		sheenTop:   white.Alpha(0.45),
-		sheenBot:   white.Alpha(0.06),
-		rimGrad: ui.LinearGradient{
-			Angle: 145,
-			Stops: []ui.GradientStop{
-				{Color: white.Alpha(0.96), At: 0},
-				{Color: black.Alpha(0.10), At: 0.48},
-				{Color: white.Alpha(0.80), At: 1},
-			},
-		},
-		shadow:          ui.RGBA(15, 23, 42, 0.20),
-		text:            ink,
-		muted:           ink.Alpha(0.54),
-		icon:            ink.Alpha(0.78),
-		disabled:        ink.Alpha(0.32),
-		sep:             black.Alpha(0.08),
-		sectionInk:      ink.Alpha(0.48),
-		accent:          accent,
-		onAccent:        onAccent,
-		onAccentMuted:   onAccent.Alpha(0.86),
+		GlassMenuLook:   g,
+		dark:            false,
+		sectionInk:      g.Text.Alpha(0.48),
 		tileBg:          black.Alpha(0.038),
 		tileHover:       black.Alpha(0.075),
 		tileBorder:      black.Alpha(0.065),
@@ -1666,7 +1625,7 @@ func moreMenuColors(t *ui.Theme, l spaceLook, pg editor.Page) moreMenuLook {
 		trackBorder:     black.Alpha(0.055),
 		segActiveBg:     white.Alpha(0.98),
 		segActiveRim:    black.Alpha(0.08),
-		segActiveInk:    ink,
+		segActiveInk:    g.Text,
 		segActiveShadow: black.Alpha(0.09),
 		segHoverBg:      black.Alpha(0.04),
 		stepperBtnHover: black.Alpha(0.07),
@@ -1675,31 +1634,12 @@ func moreMenuColors(t *ui.Theme, l spaceLook, pg editor.Page) moreMenuLook {
 	}
 }
 
-func paintMoreMenuPanel(p *ui.Painter, r ui.Rect, radius float32, pal moreMenuLook) {
-	p.FillGradient(r, ui.LinearGradient{
-		Angle: 170,
-		Stops: []ui.GradientStop{
-			{Color: pal.surfaceTop, At: 0},
-			{Color: pal.surfaceBot, At: 1},
-		},
-	}, radius)
-	p.FillGradient(r, ui.LinearGradient{
-		Angle: 135,
-		Stops: []ui.GradientStop{
-			{Color: pal.sheenTop, At: 0},
-			{Color: ui.Transparent, At: 0.48},
-			{Color: pal.sheenBot, At: 1},
-		},
-	}, radius)
-}
-
 // settingsLook holds the neutral studio color tokens for the Settings modal,
 // modeled after Skylight's inset white sheet inside a soft gray shell and
 // Brainwave 2.0's borderless hairline rows and tactile icon-tile sidebar.
 type settingsLook struct {
 	dark bool
 
-	backdrop    ui.Color
 	shellBg     ui.Color
 	shellBorder ui.Color
 	shadow      ui.Color
@@ -1775,16 +1715,26 @@ type settingsLook struct {
 	aboutQuote, aboutSign        ui.Color
 }
 
+// modalScrim dims the window behind every dialog, over its blur
+// (styleModalBackdrop).
+func modalScrim(dark bool) ui.Color {
+	if dark {
+		return black.Alpha(0.56)
+	}
+	return ui.RGBA(20, 19, 17, 0.28)
+}
+
+// settingsColors are the settings' colors; their buttons, switches and
+// accents are every dialog's (App.button), in the space's accent.
 func settingsColors(t *ui.Theme, l spaceLook) settingsLook {
 	navInk := l.text
 	if navInk.A == 0 {
 		navInk = t.Text
 	}
+	accent := accentFill(l)
 	if l.Dark || t.Dark {
-		accent := ui.Hex("#5B8DEF")
 		return settingsLook{
 			dark:              true,
-			backdrop:          black.Alpha(0.56),
 			shellBg:           ui.Hex("#141317"),
 			shellBorder:       white.Alpha(0.12),
 			shadow:            black.Alpha(0.64),
@@ -1817,12 +1767,12 @@ func settingsColors(t *ui.Theme, l spaceLook) settingsLook {
 			linkInk:           ui.Hex("#7CA8FA"),
 			accentSoftBg:      accent.Alpha(0.16),
 			accentSoftRim:     accent.Alpha(0.44),
-			primaryTop:        ui.Hex("#6092F3"),
-			primaryBot:        ui.Hex("#497BE2"),
-			primaryHoverTop:   ui.Hex("#6E9DF6"),
-			primaryHoverBot:   ui.Hex("#5485E8"),
+			primaryTop:        accent.Mix(white, 0.10),
+			primaryBot:        accent,
+			primaryHoverTop:   accent.Mix(white, 0.18),
+			primaryHoverBot:   accent.Mix(white, 0.07),
 			primaryRim:        white.Alpha(0.20),
-			primaryShadow:     ui.RGBA(47, 96, 183, 0.42),
+			primaryShadow:     accent.Mix(black, 0.30).Alpha(0.42),
 			primaryText:       white,
 			btnTop:            ui.Hex("#2B2A32"),
 			btnBot:            ui.Hex("#24232A"),
@@ -1883,10 +1833,8 @@ func settingsColors(t *ui.Theme, l spaceLook) settingsLook {
 		}
 	}
 
-	accent := ui.Hex("#3B6EC8")
 	return settingsLook{
 		dark:              false,
-		backdrop:          ui.RGBA(20, 19, 17, 0.28),
 		shellBg:           ui.Hex("#F5F2EC"),
 		shellBorder:       black.Alpha(0.13),
 		shadow:            ui.RGBA(20, 19, 17, 0.22),
@@ -1919,12 +1867,12 @@ func settingsColors(t *ui.Theme, l spaceLook) settingsLook {
 		linkInk:           ui.Hex("#2E5EB3"),
 		accentSoftBg:      accent.Alpha(0.085),
 		accentSoftRim:     accent.Alpha(0.34),
-		primaryTop:        ui.Hex("#4377D1"),
-		primaryBot:        ui.Hex("#3263BA"),
-		primaryHoverTop:   ui.Hex("#3A6EC7"),
-		primaryHoverBot:   ui.Hex("#2A58AD"),
+		primaryTop:        accent.Mix(white, 0.10),
+		primaryBot:        accent,
+		primaryHoverTop:   accent,
+		primaryHoverBot:   accent.Mix(black, 0.10),
 		primaryRim:        white.Alpha(0.22),
-		primaryShadow:     ui.RGBA(47, 96, 183, 0.30),
+		primaryShadow:     accent.Alpha(0.30),
 		primaryText:       white,
 		btnTop:            white,
 		btnBot:            ui.Hex("#F9F7F3"),

@@ -116,7 +116,7 @@ func (a *App) pdfExportView(c *ui.Context) {
 		return
 	}
 	if job.open {
-		ui.Modal(c.Key("pdf-export"), &job.open, func() {
+		a.spaceModal(c, "pdf-export", &job.open, func(*ui.Theme) {
 			ui.Column(c).Width(300).Gap(12).Children(func() {
 				ui.Text(c, i18n.T("正在导出 PDF")).FontSize(18).FontWeight(600)
 				ui.Text(c, job.title).SingleLine().MinWidth(0).TextColor(c.Theme().TextMuted)
@@ -125,7 +125,7 @@ func (a *App) pdfExportView(c *ui.Context) {
 					status = fmt.Sprintf(i18n.T("已完成 %d / %d 页"), job.page, len(job.tops))
 				}
 				ui.Text(c, status).Label(i18n.T("导出进度"))
-				if ui.Button(c.Key("cancel-pdf"), i18n.T("取消导出")).Clicked() {
+				if a.button(c, "cancel-pdf", i18n.T("取消导出"), sbtnSecondary, false).Clicked() {
 					job.open = false
 				}
 			})

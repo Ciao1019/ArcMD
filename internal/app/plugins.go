@@ -1067,7 +1067,7 @@ func (a *App) pluginInstallConfirmView(c *ui.Context) {
 				ui.Text(c, st.err).FontSize(12).TextColor(t.Danger)
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c.Key("cancel"), i18n.T("取消")).Clicked() {
+				if a.button(c, "cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
 					*st = pluginInstallState{}
 				}
 				label := i18n.T("安装并启用")
@@ -1077,7 +1077,7 @@ func (a *App) pluginInstallConfirmView(c *ui.Context) {
 						label = i18n.T("正在下载…")
 					}
 				}
-				if ui.PrimaryButton(c.Key("confirm"), label).Disabled(st.downloading).Clicked() {
+				if a.button(c, "confirm", label, sbtnPrimary, st.downloading).Clicked() {
 					a.confirmInstallPlugin()
 				}
 			})
@@ -1170,13 +1170,13 @@ func (a *App) pluginSettingsView(c *ui.Context) {
 					cmd := pc
 					label := i18n.T(shortCommandLabel(m.Name, cmd.Title))
 					if cmd.Primary {
-						if ui.PrimaryButton(c.Key("cmd-"+cmd.ID), label).Disabled(st.busy || !p.Enabled).Clicked() {
+						if a.button(c, "cmd-"+cmd.ID, label, sbtnPrimary, st.busy || !p.Enabled).Clicked() {
 							a.savePendingPluginSecrets()
 							a.savePluginSettings()
 							a.runPluginCommand(p, cmd.ID, nil, false)
 						}
 					} else {
-						if ui.Button(c.Key("cmd-"+cmd.ID), label).Disabled(st.busy || !p.Enabled).Clicked() {
+						if a.button(c, "cmd-"+cmd.ID, label, sbtnSecondary, st.busy || !p.Enabled).Clicked() {
 							a.savePendingPluginSecrets()
 							a.savePluginSettings()
 							a.runPluginCommand(p, cmd.ID, nil, false)
@@ -1184,7 +1184,7 @@ func (a *App) pluginSettingsView(c *ui.Context) {
 					}
 				}
 				ui.Spacer(c)
-				if ui.Button(c.Key("done"), i18n.T("完成")).Clicked() {
+				if a.button(c, "done", i18n.T("完成"), sbtnSecondary, false).Clicked() {
 					a.savePendingPluginSecrets()
 					a.savePluginSettings()
 					ss.open = false
@@ -1325,7 +1325,7 @@ func (a *App) pluginSettingRow(c *ui.Context, f plugin.SettingField) {
 				if ss.secretSaved[f.ID] {
 					ui.Text(c, i18n.T("已保存")+" ••••"+ss.secretSuffix[f.ID]).
 						TextColor(t.TextMuted).NoWrap().Grow(1)
-					if ui.Button(c.Key("remove-"+f.ID), i18n.T("移除")).Label(i18n.T("移除 ") + label).Clicked() {
+					if a.button(c, "remove-"+f.ID, i18n.T("移除"), sbtnSecondary, false).Label(i18n.T("移除 ") + label).Clicked() {
 						a.removePluginSecret(f.ID)
 					}
 					return
@@ -1335,8 +1335,8 @@ func (a *App) pluginSettingRow(c *ui.Context, f plugin.SettingField) {
 				if in.Submitted() {
 					a.savePluginSecret(f.ID)
 				}
-				if ui.Button(c.Key("save-"+f.ID), i18n.T("保存")).Label(i18n.T("保存 ") + label).
-					Disabled(strings.TrimSpace(*ptr) == "").Clicked() {
+				if a.button(c, "save-"+f.ID, i18n.T("保存"), sbtnSecondary, strings.TrimSpace(*ptr) == "").Label(i18n.T("保存 ") + label).
+					Clicked() {
 					a.savePluginSecret(f.ID)
 				}
 			})

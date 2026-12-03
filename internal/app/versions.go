@@ -293,22 +293,21 @@ func (a *App) versionsView(c *ui.Context) {
 		}
 		return
 	}
-	t := c.Theme()
 	if len(v.versions) > 0 && v.shown == "" {
 		a.selectVersion(0)
 	}
-	ui.Modal(c.Key("versions"), &v.open, func() {
+	a.spaceModal(c, "versions", &v.open, func(t *ui.Theme) {
 		ui.Column(c.Key("versions-body")).Size(760, 500).Gap(12).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 				ui.Icon(c, iconHistory).FontSize(16).TextColor(t.TextMuted)
 				ui.Text(c, i18n.T("版本历史 · ")+v.for_.title()).FontSize(16).FontWeight(600).Grow(1).SingleLine().MinWidth(0)
-				if ui.Button(c.Key("version-milestone-new"), i18n.T("保存里程碑…")).Clicked() {
+				if a.button(c, "version-milestone-new", i18n.T("保存里程碑…"), sbtnSecondary, false).Clicked() {
 					v.creating = !v.creating
 					v.createLabel = ""
 					v.createFocused = false
 				}
 				if v.doc != nil || v.boardScene != nil {
-					if ui.PrimaryButton(c.Key("version-restore"), i18n.T("恢复此版本")).Clicked() {
+					if a.button(c, "version-restore", i18n.T("恢复此版本"), sbtnPrimary, false).Clicked() {
 						a.restoreVersion()
 					}
 				}
@@ -328,12 +327,11 @@ func (a *App) versionsView(c *ui.Context) {
 					if in.Submitted() {
 						a.createMilestone()
 					}
-					saveBtn := ui.PrimaryButton(c.Key("version-milestone-save"), i18n.T("保存")).
-						Disabled(strings.TrimSpace(v.createLabel) == "")
+					saveBtn := a.button(c, "version-milestone-save", i18n.T("保存"), sbtnPrimary, strings.TrimSpace(v.createLabel) == "")
 					if saveBtn.Clicked() {
 						a.createMilestone()
 					}
-					if ui.Button(c.Key("version-milestone-cancel"), i18n.T("取消")).Clicked() {
+					if a.button(c, "version-milestone-cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
 						v.creating, v.createLabel, v.createFocused = false, "", false
 					}
 				})
