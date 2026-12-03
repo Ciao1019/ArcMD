@@ -408,11 +408,13 @@ func (e *Editor) boldWeight() int {
 	return 600
 }
 
-func (e *Editor) headingWeight() int {
-	if e.page.HeadingWeight > 0 {
-		return e.page.HeadingWeight
+// HeadingFontWeight defaults to the regular face across scripts. A medium weight
+// can resolve to semibold for Latin and regular for the CJK fallback font.
+func (p *Page) HeadingFontWeight() int {
+	if p.HeadingWeight > 0 {
+		return p.HeadingWeight
 	}
-	return 500
+	return 400
 }
 
 func (e *Editor) tableHeaderWeight() int {

@@ -2771,7 +2771,7 @@ func (e *Editor) paintHint(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) {
 	line := r.layout.Caret(0)
 	span := ui.Span{Text: hint, Size: size * e.zoomFactor(), Color: e.page.Placeholder}
 	if b.Kind == "heading" {
-		span.Weight = e.headingWeight()
+		span.Weight = e.page.HeadingFontWeight()
 	}
 	_, h := p.MeasureText(0, span)
 	dx, dy := e.visualOffset(r)
