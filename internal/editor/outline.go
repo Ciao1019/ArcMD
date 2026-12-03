@@ -607,7 +607,7 @@ func (e *Editor) outlineList(c *ui.Context) {
 				}
 				color, weight := t.Text.Alpha(.72), 400
 				if on {
-					color, weight = t.Accent, e.headingWeight()
+					color, weight = t.Accent, e.page.HeadingFontWeight()
 				}
 				row.Children(func() {
 					if on {

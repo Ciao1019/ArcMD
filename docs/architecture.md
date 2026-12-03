@@ -20,7 +20,7 @@ cmd/arcmd ──▶ internal/app ──▶ internal/space       spaces and space
     ├──▶ internal/clipper      browser Web Clipper Native Messaging framing, host manifests & image validation
     ├──▶ internal/sysproxy     system proxy auto-detection for HTTP transports
     ▼
-github.com/egoist/mygo v0.10.0 (mygo, ui)
+github.com/egoist/mygo v0.11.1 (mygo, ui)
 ```
 
 The domain packages never import MyGo, so they test without a window and serve
@@ -147,7 +147,7 @@ conversion and word navigation read only intersecting leaves. A flattened
 display string is materialized only for consumers that need the whole value.
 The writing surface supplies its accessibility value through MyGo's lazy
 `Access` callback, retaining the full display text, including preedit. MyGo
-v0.10.0 keeps that callback's node type internal; a small generic bridge infers
+v0.11.1 keeps that callback's node type internal; a small generic bridge infers
 the type and sets its exported `Value` field through reflection, without unsafe
 access or a toolkit fork.
 
@@ -347,7 +347,7 @@ Versions 1–8 migrate in memory; older versions claiming newer attributes are
 rejected. Footnote definitions keep styled text, references stay lossless in
 runs, and numbering follows first reference order. Jump/return remembers the
 originating reference. Scripts use native inline objects per grapheme because
-MyGo v0.10.0 measures baseline shifts while inline script objects preserve exact displacement.
+MyGo v0.11.1 measures baseline shifts while inline script objects preserve exact displacement.
 The layout mapping preserves selection boundaries and the PDF text layer.
 
 `linkpopover.go` edits a captured range beside the link. A revision check

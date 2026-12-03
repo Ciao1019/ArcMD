@@ -360,6 +360,11 @@ func (e *Engine) replace(a, z int, text string) {
 		split := splitRunsByNewline(runs)
 		if len(split) > 1 {
 			splitBlocks = true
+			if first.Block.Kind == "heading" && normText == "\n" {
+				// The new paragraph takes its bold state from the text moved
+				// into it. An empty body starts in regular type.
+				style.Bold = len(after) > 0 && after[0].Style.Bold
+			}
 			var splitComments [][]InlineComment
 			if len(mergedComments) > 0 {
 				splitComments = SplitCommentsByNewline(blockText(runs), mergedComments)
