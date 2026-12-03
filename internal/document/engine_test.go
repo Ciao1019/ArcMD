@@ -120,7 +120,14 @@ func TestRandomEditsKeepValidDocument(t *testing.T) {
 		if rng.Intn(3) == 0 {
 			e.SetSelection(a, a)
 		}
-		switch rng.Intn(15) {
+		switch rng.Intn(16) {
+		case 15:
+			leaf := e.LeafAt(a)
+			if leaf.Block.Kind == "paragraph" && leaf.Start < leaf.End {
+				e.SetSelection(leaf.Start, leaf.Start)
+				e.SetKind("heading", 1+rng.Intn(6))
+				e.Enter(false)
+			}
 		case 0, 1, 2:
 			e.Replace(min(e.Anchor, e.Caret), max(e.Anchor, e.Caret), []string{"文", "😀", "a\nb", ""}[rng.Intn(4)])
 		case 3:
@@ -199,6 +206,28 @@ func TestParagraphAutoformatAndSoftBreak(t *testing.T) {
 	e.Replace(e.Caret, e.Caret, "Two")
 	if len(e.Doc.Blocks) != 2 || e.Doc.Blocks[1].Text() != "One\u2028Two" {
 		t.Fatal("soft break")
+	}
+}
+
+func TestEnterAtHeadingStartInFoldedColumnSection(t *testing.T) {
+	cols := Columns()
+	previous := NewBlock("heading", "Previous section")
+	previous.Level, previous.Folded = 4, true
+	heading := NewBlock("heading", "Next section")
+	heading.Level, heading.Folded, heading.Indent = 4, true, 1
+	cols.Children[1].Children = []*Block{previous, heading, NewBlock("paragraph", "Section body")}
+	doc := New()
+	doc.Blocks = []*Block{cols}
+	e := NewEngine(doc)
+	e.FocusBlock(heading.ID)
+	e.Enter(false)
+
+	blocks := e.Doc.Blocks[0].Children[1].Children
+	if len(blocks) != 4 || blocks[1].Kind != "paragraph" || blocks[1].Indent != heading.Indent || !SameBlock(blocks[2], heading) {
+		t.Fatalf("inserting before a nested heading: %+v", blocks)
+	}
+	if e.LeafAt(e.Caret).Block.ID != blocks[1].ID || e.Doc.HiddenBlocks()[blocks[1].ID] != "" {
+		t.Fatal("new paragraph must be visible at the caret")
 	}
 }
 

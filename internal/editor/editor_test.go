@@ -932,6 +932,38 @@ func TestCalloutEmoji(t *testing.T) {
 	}
 }
 
+func TestEnterBeforeHeadingUnderImage(t *testing.T) {
+	e, tt := newTester("![](photo.png)\n\n#### **四级标题**")
+	before := e.Doc.Clone()
+	heading := e.Doc.Leaves()[1]
+	bounds, _ := tt.Find("文档")
+	caret, _, ok := e.BoundsForRange(ui.TextInputRange{Start: heading.Start, End: heading.Start})
+	if !ok {
+		t.Fatal("missing heading caret")
+	}
+	tt.ClickAt(bounds.X+caret.X+1, bounds.Y+caret.Y+caret.H/2)
+	tt.Key(0, ui.KeyEnter)
+	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[1].Kind != "paragraph" || e.Doc.Blocks[1].Text() != "" ||
+		!document.SameBlock(e.Doc.Blocks[0], before.Blocks[0]) || !document.SameBlock(e.Doc.Blocks[2], before.Blocks[1]) {
+		t.Fatalf("Enter at the start of the heading: %v", blockKindsAndTexts(e.Doc.Blocks))
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if !document.SameDocument(e.Doc, before) || e.Caret != heading.Start || e.Anchor != heading.Start {
+		t.Fatal("undo did not restore the heading and its caret")
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+	tt.Type("图片说明")
+	p := e.Doc.Blocks[1]
+	if p.Text() != "图片说明" || p.Runs[0].Style != (document.Style{}) {
+		t.Fatalf("typing in the inserted paragraph: %+v", p)
+	}
+	saved := ExportMarkdown(e.Doc)
+	if got := ImportMarkdown(saved).Blocks; len(got) != 3 || got[0].Kind != "image" || got[1].Text() != "图片说明" ||
+		got[1].Kind != "paragraph" || got[2].Kind != "heading" || got[2].Level != 4 || got[2].Text() != "四级标题" {
+		t.Fatalf("Markdown round trip after typing: %q", saved)
+	}
+}
+
 func TestClickingBetweenBlocksDoesNotInsertParagraph(t *testing.T) {
 	const code = "```go\nvar x = 1\n```"
 	const formula = "$$\nx^2\n$$"
