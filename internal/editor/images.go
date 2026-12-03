@@ -190,6 +190,7 @@ func (e *Editor) EvictBitmaps() {
 		}
 	}
 	e.header.coverImage = nil
+	e.header.coverRes = ImageResource{}
 	for _, v := range e.pdfs {
 		if v != nil {
 			v.ClearBitmaps()
@@ -293,6 +294,9 @@ func (r ImageResource) frameAt(now time.Time) (*ui.Bitmap, time.Duration) {
 		return r.Bitmap, 0
 	}
 	at := time.Duration(now.UnixNano()) % total
+	if at < 0 {
+		at += total
+	}
 	for i, d := range r.Delays {
 		if at < d {
 			return r.Frames[i], d - at
@@ -333,6 +337,10 @@ type imageViewer struct {
 	origin       ui.Rect
 	name         string
 	bitmap       *ui.Bitmap
+	frames       []*ui.Bitmap
+	delays       []time.Duration
+	width        int
+	height       int
 	svg          *ui.SVG
 	svgDark      *ui.SVG
 	scroll       ui.ScrollState
@@ -361,6 +369,9 @@ func (v *imageViewer) svgFor(dark bool) *ui.SVG {
 
 func (v *imageViewer) intrinsicSize() (float32, float32) {
 	if v.bitmap != nil {
+		if v.width > 0 && v.height > 0 {
+			return float32(v.width), float32(v.height)
+		}
 		w, h := v.bitmap.Size()
 		return float32(w), float32(h)
 	}
@@ -546,6 +557,7 @@ func (e *Editor) syncViewportImages(c *ui.Context, o Options) {
 			res := e.imageResource(cover, o)
 			if res.Bitmap != nil {
 				e.header.coverImage = res.Bitmap
+				e.header.coverRes = res
 			}
 		}
 	}
@@ -623,6 +635,7 @@ func (e *Editor) syncViewportImages(c *ui.Context, o Options) {
 			}
 			if cover := e.Doc.Cover; evictSet[cover] {
 				e.header.coverImage = nil
+				e.header.coverRes = ImageResource{}
 			}
 			for i := range e.rows {
 				r := &e.rows[i]
@@ -1083,6 +1096,10 @@ func (e *Editor) imageControls(c *ui.Context, o Options) {
 				open:     true,
 				name:     f.name,
 				bitmap:   bmp,
+				frames:   f.resource.Frames,
+				delays:   f.resource.Delays,
+				width:    f.resource.Width,
+				height:   f.resource.Height,
 				svg:      f.resource.SVGFor(false),
 				svgDark:  f.resource.SVGFor(true),
 				origin:   picture.Bounds(),
@@ -1185,6 +1202,10 @@ func (e *Editor) imagePreview(c *ui.Context) {
 	v := &e.imageViewer
 	if !v.open || !v.hasVisual() {
 		v.bitmap = nil
+		v.frames = nil
+		v.delays = nil
+		v.width = 0
+		v.height = 0
 		v.svg = nil
 		v.svgDark = nil
 		return

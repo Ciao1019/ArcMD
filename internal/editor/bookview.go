@@ -37,6 +37,8 @@ type bookChapterEntry struct {
 
 type bookBitmapEntry struct {
 	bmp      *ui.Bitmap
+	frames   []*ui.Bitmap
+	delays   []time.Duration
 	width    int
 	height   int
 	loadedAt time.Time
@@ -536,7 +538,7 @@ func (v *BookViewer) releaseUploadedPixels(c *ui.Context) {
 	defer v.imgMu.Unlock()
 	needLater := false
 	for k, ent := range v.imgCache {
-		if ent.released || ent.bmp == nil || ent.loadedAt.IsZero() {
+		if ent.released || ent.bmp == nil || len(ent.frames) > 0 || ent.loadedAt.IsZero() {
 			continue
 		}
 		if wait := 250*time.Millisecond - now.Sub(ent.loadedAt); wait > 0 {
@@ -573,6 +575,8 @@ func (v *BookViewer) loadBookImage(chIdx int, src string, extLoader func(string)
 		}
 		return ImageResource{
 			Bitmap:   ent.bmp,
+			Frames:   ent.frames,
+			Delays:   ent.delays,
 			Width:    ent.width,
 			Height:   ent.height,
 			LoadedAt: ent.loadedAt,
@@ -581,9 +585,17 @@ func (v *BookViewer) loadBookImage(chIdx int, src string, extLoader func(string)
 	}
 	v.imgMu.Unlock()
 
-	bmp, err := ui.DecodeBitmap(data)
 	var ent bookBitmapEntry
-	if err != nil || bmp == nil {
+	if frames, delays, gw, gh, gifOK := DecodeGIFFrames(data); gifOK {
+		ent = bookBitmapEntry{
+			bmp:      frames[0],
+			frames:   frames,
+			delays:   delays,
+			width:    gw,
+			height:   gh,
+			loadedAt: time.Now(),
+		}
+	} else if bmp, err := ui.DecodeBitmap(data); err != nil || bmp == nil {
 		ent = bookBitmapEntry{failed: true}
 	} else {
 		w, h := bmp.Size()
@@ -613,6 +625,8 @@ func (v *BookViewer) loadBookImage(chIdx int, src string, extLoader func(string)
 	}
 	return ImageResource{
 		Bitmap:   ent.bmp,
+		Frames:   ent.frames,
+		Delays:   ent.delays,
 		Width:    ent.width,
 		Height:   ent.height,
 		LoadedAt: ent.loadedAt,

@@ -1911,7 +1911,7 @@ func (d *document) releaseShownImagePixels(now time.Time) {
 		return
 	}
 	for url, c := range d.imgCache {
-		if c.pixelsReleased || c.loading || c.resource.Bitmap == nil || c.resource.LoadedAt.IsZero() {
+		if c.pixelsReleased || c.loading || c.resource.Bitmap == nil || len(c.resource.Frames) > 0 || c.resource.LoadedAt.IsZero() {
 			continue
 		}
 		if now.Sub(c.resource.LoadedAt) >= 200*time.Millisecond {
@@ -2261,13 +2261,19 @@ func decodeImageBytes(data []byte, local bool) editor.ImageResource {
 			}
 		}
 	}
+	if frames, delays, gw, gh, ok := editor.DecodeGIFFrames(data); ok {
+		return editor.ImageResource{
+			Bitmap: frames[0],
+			Frames: frames,
+			Delays: delays,
+			Width:  gw,
+			Height: gh,
+			Local:  local,
+		}
+	}
 	if bmp, err := ui.DecodeBitmap(data); err == nil {
 		w, h := bmp.Size()
-		res := editor.ImageResource{Bitmap: bmp, Width: w, Height: h, Local: local}
-		if frames, delays, ok := gifFrames(data); ok {
-			res.Frames, res.Delays = frames, delays
-		}
-		return res
+		return editor.ImageResource{Bitmap: bmp, Width: w, Height: h, Local: local}
 	}
 	if looksLikeSVG(data) {
 		if svg, err := ui.ParseSVG(data); err == nil {
