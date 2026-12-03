@@ -120,7 +120,7 @@ func detectLinuxDisableReason(exePath string, xdgDataDirs []string, lookPath fun
 			if cmd == "" {
 				continue
 			}
-			if !strings.Contains(cmd, "/") {
+			if !strings.Contains(cmd, "/") && !strings.ContainsRune(cmd, filepath.Separator) {
 				if lookPath == nil {
 					continue
 				}
