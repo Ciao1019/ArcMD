@@ -10,12 +10,14 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/app"
 	"github.com/Ciao1019/ArcMD/internal/sysproxy"
 )
 
 func main() {
 	sysproxy.Install()
+	agent.UserAgent = "ArcMD/" + app.Version
 	cfg, err := app.DefaultConfig()
 	if err != nil {
 		log.Fatal(err)
