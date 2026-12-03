@@ -779,6 +779,8 @@ func (a *App) settingsGeneral(c *ui.Context, pal settingsLook) {
 		a.toggleAutosave()
 	}
 	settingsDivider(c, pal)
+	a.lineEndingRow(c, pal)
+	settingsDivider(c, pal)
 	settingsToggleRow(c, pal, "typewriter", i18n.T("打字机滚动"), i18n.T("正在写的一行始终停在页面中间。"), &a.prefs.Typewriter, a.savePrefs)
 	settingsDivider(c, pal)
 	settingsToggleRow(c, pal, "draw-annotations", i18n.T("打开文档时画出手绘标注"), i18n.T("页面上的标注依次画出来；减弱动态效果时直接显示。"), &a.prefs.DrawAnnotations, a.savePrefs)
@@ -814,6 +816,28 @@ func (a *App) settingsGeneral(c *ui.Context, pal settingsLook) {
 		[]float32{0, 320, 480, 640}, &a.prefs.ImageMaxHeight, &a.imageMaxHBuf, &a.imageMaxHSynced)
 
 	a.settingsUpdates(c, pal)
+}
+
+func (a *App) lineEndingRow(c *ui.Context, pal settingsLook) {
+	at := 0
+	for i, v := range prefs.LineEndings {
+		if v == a.prefs.LineEnding {
+			at = i
+			break
+		}
+	}
+	ui.Row(c.Key("line-ending")).Padding(14, 0).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2.5).Children(func() {
+			ui.Text(c, i18n.T("换行符")).FontSize(13.5).FontWeight(500).TextColor(pal.text)
+			ui.Text(c, i18n.T("保存 Markdown 时统一全文换行符；自动模式沿用原文件风格，新建文档默认 LF。")).FontSize(12).LineHeight(1.45).TextColor(pal.muted)
+		})
+		before := at
+		settingsSegmented(c, pal, "choice", i18n.T("换行符"), &at, i18n.T("自动"), "LF", "CRLF")
+		if at != before {
+			a.prefs.LineEnding = prefs.LineEndings[at]
+			a.savePrefs()
+		}
+	})
 }
 
 func formatHeightSetting(h float32) string {

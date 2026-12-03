@@ -82,7 +82,7 @@ func (a *App) openInWindow(sp *space.Space, rel string) {
 			a.notify("无法打开 %s。%v", vault.Title(rel), err)
 			return
 		}
-		d = openDocument(sp, rel, text, false)
+		d = a.openDoc(sp, rel, text, false)
 	}
 	w := &docWindow{doc: d}
 	w.win = a.makeWindow(docName(d.title()), func(c *ui.Context) { a.windowView(c, w) }, func() bool { return a.closeWindow(w) })

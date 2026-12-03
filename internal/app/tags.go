@@ -121,7 +121,7 @@ func (a *App) renameTag(from, to string) {
 		if err != nil || (!vault.IsWhiteboard(p.rel) && !strings.Contains(strings.ToLower(before), "#"+strings.ToLower(from))) {
 			continue
 		}
-		d := openDocument(sp, p.rel, before, false)
+		d := a.openDoc(sp, p.rel, before, false)
 		if d.loadErr != nil {
 			continue
 		}

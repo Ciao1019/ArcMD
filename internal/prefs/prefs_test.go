@@ -443,3 +443,44 @@ func TestSpacesDirRoundTripAndNormalize(t *testing.T) {
 		t.Fatalf("relative SpacesDir should normalize to empty, got %q err=%v", sanitized.SpacesDir, err)
 	}
 }
+
+func TestLineEndingNormalizeAndRoundTrip(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	p, err := s.Load()
+	if err != nil || p.LineEnding != "" {
+		t.Fatalf("default LineEnding = %q, err=%v; want empty", p.LineEnding, err)
+	}
+
+	for _, val := range []string{"lf", "crlf"} {
+		p.LineEnding = val
+		if err := s.Save(p); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Load()
+		if err != nil || got.LineEnding != val {
+			t.Fatalf("roundtrip LineEnding = %q, err=%v; want %q", got.LineEnding, err, val)
+		}
+	}
+
+	// Default auto mode should be omitted from JSON.
+	p.LineEnding = ""
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stringContains(string(raw), "lineEnding") {
+		t.Fatalf("empty LineEnding should be omitted from json: %s", raw)
+	}
+
+	// Unknown values fall back to auto ("").
+	if err := os.WriteFile(s.Path, []byte(`{"version":1,"lineEnding":"cr"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sanitized, err := s.Load()
+	if err != nil || sanitized.LineEnding != "" {
+		t.Fatalf("invalid LineEnding should normalize to empty, got %q err=%v", sanitized.LineEnding, err)
+	}
+}

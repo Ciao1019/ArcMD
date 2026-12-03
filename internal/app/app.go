@@ -1223,7 +1223,7 @@ func (a *App) showIn(sp *space.Space, rel string) bool {
 	}
 	if resident := a.residentDocument(sp.ID, rel); resident != nil {
 		if !resident.dirty() && resident.diskText != text {
-			replacement := openDocument(sp, rel, text, resident.source)
+			replacement := a.openDoc(sp, rel, text, resident.source)
 			if resident.isPDF() && replacement.isPDF() {
 				replacement.pdf.GoToPage(resident.pdf.CurrentPage, true)
 			} else if resident.isBook() && replacement.isBook() {
@@ -1252,7 +1252,7 @@ func (a *App) showIn(sp *space.Space, rel string) bool {
 		a.doc = cached
 	} else {
 		preferSource := cached != nil && cached.rel == rel && cached.source
-		a.doc = openDocument(sp, rel, text, preferSource)
+		a.doc = a.openDoc(sp, rel, text, preferSource)
 	}
 	if a.doc.isDatabase() {
 		if (prev == nil || prev.space != sp || prev.rel != rel) && !sp.IsExternal() {
@@ -1406,7 +1406,7 @@ func (a *App) reload() {
 		a.notify("重新载入 %s 失败。%v", vault.Title(rel), err)
 		return
 	}
-	next := openDocument(a.doc.space, rel, text, source)
+	next := a.openDoc(a.doc.space, rel, text, source)
 	if a.doc.isPDF() && next.isPDF() {
 		next.pdf.GoToPage(a.doc.pdf.CurrentPage, true)
 	} else if a.doc.isBook() && next.isBook() {
@@ -1467,7 +1467,7 @@ func (a *App) newDocAt(dir string, index int) {
 		title.Level = 1
 		doc.Blocks = []*model.Block{title, model.NewBlock("paragraph", "")}
 	}
-	content := editor.ExportMarkdown(doc)
+	content := a.exportNewMarkdown(doc)
 	rel, err := vault.CreateFile(sp.Root, dir, untitled, ".md", content)
 	if err != nil {
 		a.notify("新建文档失败。%v", err)
@@ -2139,7 +2139,7 @@ func (a *App) exportMarkdown() {
 		a.notify("导出失败。%v", err)
 		return
 	}
-	rel, err := vault.CreateFile(root, path.Dir(name), a.doc.title()+" Export", ".md", editor.ExportMarkdown(a.documentForExport(a.doc)))
+	rel, err := vault.CreateFile(root, path.Dir(name), a.doc.title()+" Export", ".md", editor.ExportMarkdownWithLineEnding(a.documentForExport(a.doc), a.doc.targetLineEnding()))
 	if err != nil {
 		a.notify("导出失败。%v", err)
 		return

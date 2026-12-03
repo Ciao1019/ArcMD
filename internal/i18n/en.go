@@ -1491,6 +1491,11 @@ var en = map[string]string{
 	"保存对「%s」等 %d 篇文档的修改吗？": "Save changes to “%s” and %d other documents?",
 	"已关闭自动保存，如果不保存，未保存的修改将会丢失。": "Autosave is turned off. Unsaved changes will be lost if you don't save them.",
 
+	// Markdown line endings
+	"换行符": "Line Endings",
+	"自动":  "Auto",
+	"保存 Markdown 时统一全文换行符；自动模式沿用原文件风格，新建文档默认 LF。": "Keep Markdown line endings consistent on save. Auto preserves each file's existing style and uses LF for new files.",
+
 	// Mind map context menus, focus branch & export
 	"在文档中编辑":         "Edit in Document",
 	"聚焦此分支":          "Focus Branch",

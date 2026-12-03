@@ -1409,7 +1409,7 @@ func (a *App) unpackMDZAsDocument(d *document) {
 	if anyRewritten || (pagePath == m.archive.EntryPoint() && doc.Cover != "") {
 		doc.ImportSource = ""
 	}
-	outMD := editor.ExportMarkdown(doc)
+	outMD := a.exportNewMarkdown(doc)
 
 	if err := vault.Write(targetSp.Root, newRel, outMD); err != nil {
 		if full, rErr := vault.Resolve(targetSp.Root, newRel); rErr == nil {

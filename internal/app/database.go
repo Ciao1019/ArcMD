@@ -938,7 +938,7 @@ func (a *App) openRecordPeek(dbDoc *document, store *database.Store, sp *space.S
 				a.closeRecordPeek()
 				return
 			}
-			doc := openDocument(sp, rec.Path, text, false)
+			doc := a.openDoc(sp, rec.Path, text, false)
 			a.dbPeek.doc = doc
 		}
 	}

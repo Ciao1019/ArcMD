@@ -844,6 +844,10 @@ func (a *App) commitThreeWayMerge() {
 			}
 		})
 	} else {
+		if !vault.IsDatabase(ms.rel) && !vault.IsWhiteboard(ms.rel) && !strings.EqualFold(path.Ext(ms.rel), ".arcmd") {
+			prevDisk, _ := vault.Read(sp.Root, ms.rel)
+			mergedText = editor.NormalizeLineEndings(mergedText, editor.ResolveLineEnding(a.lineEndingPref(), prevDisk))
+		}
 		if err := vault.Write(sp.Root, ms.rel, mergedText); err != nil {
 			a.notify("保存合并结果失败。%v", err)
 			return
