@@ -2,6 +2,8 @@ module github.com/Ciao1019/ArcMD
 
 go 1.27.3
 
+godebug winsymlink=0
+
 require github.com/go-text/typesetting v0.3.5 // indirect
 
 require (
