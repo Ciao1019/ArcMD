@@ -123,6 +123,7 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 		listEnd := -1
 		for index := range parsed.Children(parent) {
 			node := parsed.Block(index)
+			endOff := node.End
 			startCount := len(out)
 			previousListEnd := listEnd
 			listEnd = -1
@@ -184,6 +185,25 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 					}
 				}
 				b.Runs, b.Comments = importResolvedInlines(in, raw, document.Style{}, "\u2028")
+				// ATX content omits trailing whitespace and optional closing hashes.
+				// Keep the full source span, and restore only editable whitespace.
+				if node.Kind == parser.Heading && text[node.Start] == '#' && parsed.LineCount(index) == 1 {
+					line, offset := parsed.Line(index, 0)
+					contentEnd := offset + len(line)
+					endOff = contentEnd
+					for endOff < len(text) && text[endOff] != '\r' && text[endOff] != '\n' {
+						endOff++
+					}
+					suffix := text[contentEnd:endOff]
+					if line != "" && strings.Trim(suffix, " \t") == "" {
+						raw += suffix
+					}
+				}
+				// The inline parser trims a block's last line. Interior hard and
+				// soft breaks have already been interpreted in the runs above.
+				if tail := raw[len(strings.TrimRight(raw, " \t")):]; tail != "" {
+					b.Runs = document.Compact(append(b.Runs, document.Run{Text: tail}))
+				}
 				if context != "" {
 					b.Kind = context
 				}
@@ -457,7 +477,6 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 			}
 			out = append(out, b)
 			if (!forSearch && parent == 0) || blockSpans != nil {
-				endOff := node.End
 				includeSpan := true
 				switch node.Kind {
 				case parser.Heading:
