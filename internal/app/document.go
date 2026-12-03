@@ -27,6 +27,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/history"
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
@@ -44,6 +45,8 @@ type document struct {
 	named            string
 	namedFor         string // the title it was named for
 	diskText         string
+	prefs            *prefs.Prefs
+	lineEnding       editor.LineEnding
 	source           bool
 	ed               *editor.Editor
 	mindMap          *editor.MindMap
@@ -215,6 +218,7 @@ func openDocument(sp *space.Space, rel, text string, preferSource bool) *documen
 		}
 	} else {
 		doc = editor.ImportMarkdown(text)
+		d.lineEnding = editor.DetectLineEnding(text)
 	}
 	d.ed = editor.FromOwnedDocument(doc)
 	d.initLazyBaseline()
@@ -223,6 +227,48 @@ func openDocument(sp *space.Space, rel, text string, preferSource bool) *documen
 	}
 	return d
 }
+
+func (a *App) openDoc(sp *space.Space, rel, text string, preferSource bool) *document {
+	d := openDocument(sp, rel, text, preferSource)
+	if d != nil && a != nil {
+		d.prefs = a.prefs
+	}
+	return d
+}
+
+func (a *App) lineEndingPref() editor.LineEnding {
+	if a == nil || a.prefs == nil {
+		return editor.LineEndingAuto
+	}
+	return editor.LineEnding(a.prefs.LineEnding)
+}
+
+func (a *App) exportNewMarkdown(doc *model.Document) string {
+	return editor.ExportMarkdownWithLineEnding(doc, a.lineEndingPref())
+}
+
+func (a *App) formatNewMarkdown(text string) string {
+	return editor.NormalizeLineEndings(text, editor.ResolveLineEnding(a.lineEndingPref(), ""))
+}
+
+func (d *document) targetLineEnding() editor.LineEnding {
+	if d != nil && d.prefs != nil {
+		switch editor.LineEnding(d.prefs.LineEnding) {
+		case editor.LineEndingLF:
+			return editor.LineEndingLF
+		case editor.LineEndingCRLF:
+			return editor.LineEndingCRLF
+		}
+	}
+	if d != nil && d.lineEnding == editor.LineEndingCRLF {
+		return editor.LineEndingCRLF
+	}
+	if d != nil {
+		return editor.ResolveLineEnding(editor.LineEndingAuto, d.diskText)
+	}
+	return editor.LineEndingLF
+}
+
 func (d *document) isArcmd() bool { return strings.EqualFold(path.Ext(d.rel), ".arcmd") }
 func (d *document) title() string { return vault.Title(d.rel) }
 func (d *document) text() string {
@@ -240,9 +286,9 @@ func (d *document) text() string {
 	if d.source && d.sourceInit {
 		d.flushSourcePreviewEdits(false)
 		d.noteSourceText()
-		return d.sourceEffectiveText()
+		return editor.NormalizeLineEndings(d.sourceEffectiveText(), d.targetLineEnding())
 	}
-	return editor.ExportMarkdown(d.ed.Committed())
+	return editor.ExportMarkdownWithLineEnding(d.ed.Committed(), d.targetLineEnding())
 }
 
 func (d *document) activeRichEditor() *editor.Editor {
@@ -290,7 +336,7 @@ func (d *document) sourceEffectiveText() string {
 
 func (d *document) exportSourcePreview() string {
 	committed := d.sourcePreviewEd.Committed()
-	exported := editor.ExportMarkdown(committed)
+	exported := editor.ExportMarkdownWithLineEnding(committed, editor.LineEndingLF)
 	if !d.sourcePreviewEd.CanUndo() && d.sourcePreviewRawBase != "" && committed.ImportSource == d.sourcePreviewRawBase {
 		if exported == d.sourcePreviewRawBase || exported == d.sourcePreviewRawBase+"\n" {
 			return d.sourcePreviewRawBase
@@ -351,16 +397,22 @@ func (d *document) flushSourcePreviewEdits(applyImmediate bool) bool {
 }
 
 func (d *document) initSourceBuffer(rawDisk string, richDirty bool) {
+	normDisk := editor.NormalizeLineEndings(rawDisk, editor.LineEndingLF)
 	if !richDirty && !d.isArcmd() {
-		d.preview = rawDisk
+		d.preview = normDisk
 	} else {
-		d.preview = editor.ExportMarkdown(d.ed.Committed())
+		d.preview = editor.ExportMarkdownWithLineEnding(d.ed.Committed(), editor.LineEndingLF)
 	}
 	d.sourceInit = true
 	d.sourceSynced = d.preview
 	d.sourceObserved = d.preview
-	d.sourceSavedText = d.preview
-	d.sourceSavedKnown = !richDirty
+	if !d.isArcmd() {
+		d.sourceSavedText = normDisk
+		d.sourceSavedKnown = true
+	} else {
+		d.sourceSavedText = d.preview
+		d.sourceSavedKnown = !richDirty
+	}
 	d.sourceBaselineStale = false
 	d.sourceCaretMoved = false
 	d.sourcePlainKnown = false
@@ -424,10 +476,7 @@ func (d *document) sourceDirty() bool {
 	d.flushSourcePreviewEdits(false)
 	d.noteSourceText()
 	cur := d.sourceEffectiveText()
-	if d.isArcmd() {
-		return !d.sourceSavedKnown || cur != d.sourceSavedText
-	}
-	return cur != d.diskText
+	return !d.sourceSavedKnown || cur != d.sourceSavedText
 }
 
 // syncSourceToModel commits edits made in Markdown source mode into d.ed as
@@ -441,11 +490,15 @@ func (d *document) syncSourceToModel() bool {
 	d.flushSourcePreviewEdits(true)
 	d.noteSourceText()
 	changed := d.preview != d.sourceSynced
-	matchesSaved := (!d.isArcmd() && d.preview == d.diskText) || (d.isArcmd() && d.sourceSavedKnown && d.preview == d.sourceSavedText)
+	matchesSaved := d.sourceSavedKnown && d.preview == d.sourceSavedText
 	if changed {
 		wasRO := d.ed.ReadOnly
 		d.ed.ReadOnly = false
-		nextDoc := editor.ImportMarkdown(d.preview)
+		importSrc := d.preview
+		if !d.isArcmd() {
+			importSrc = editor.NormalizeLineEndings(d.preview, d.targetLineEnding())
+		}
+		nextDoc := editor.ImportMarkdown(importSrc)
 		d.ed.Engine.ReplaceDocument(nextDoc)
 		d.ed.ReadOnly = wasRO
 		d.sourceSynced = d.preview
@@ -480,7 +533,7 @@ func (d *document) refreshSourceFromModel() {
 	if d.sourceSplit {
 		d.releaseSourcePreview()
 	}
-	d.preview = editor.ExportMarkdown(d.ed.Committed())
+	d.preview = editor.ExportMarkdownWithLineEnding(d.ed.Committed(), editor.LineEndingLF)
 	d.sourceInit = true
 	d.sourceSynced = d.preview
 	d.sourceObserved = d.preview
@@ -756,6 +809,7 @@ type asyncSaveResult struct {
 	db               bool
 	source           bool
 	sourceText       string
+	lineEnding       editor.LineEnding
 	historyRecorded  bool
 	missing          bool
 	conflict         bool
@@ -966,14 +1020,16 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 			}
 			d.conflict, d.missing, d.diskNow = false, false, ""
 			d.sourceBaselineStale = true
-			if res.arcmd {
-				d.sourceSavedText = res.sourceText
-				d.sourceSavedKnown = true
-			} else if d.sourcePreviewEd != nil && d.sourcePreviewText == res.text {
-				d.sourcePreviewRawBase = res.text
-				d.sourcePreviewEd.Doc.ImportSource = res.text
-				if cur := d.sourcePreviewEd.Committed(); cur != d.sourcePreviewEd.Doc {
-					cur.ImportSource = res.text
+			d.sourceSavedText = res.sourceText
+			d.sourceSavedKnown = true
+			if !res.arcmd {
+				d.lineEnding = res.lineEnding
+				if d.sourcePreviewEd != nil && d.sourcePreviewText == res.sourceText {
+					d.sourcePreviewRawBase = res.sourceText
+					d.sourcePreviewEd.Doc.ImportSource = res.sourceText
+					if cur := d.sourcePreviewEd.Committed(); cur != d.sourcePreviewEd.Doc {
+						cur.ImportSource = res.sourceText
+					}
 				}
 			}
 			d.justSaved = true
@@ -1012,6 +1068,7 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 			return
 		}
 		if !res.arcmd {
+			d.lineEnding = res.lineEnding
 			res.committed.ImportSource = res.text
 			if d.ed.Doc != res.committed {
 				d.ed.Doc.ImportSource = res.text
@@ -1039,9 +1096,9 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 		}
 		if d.source && d.sourceInit && !d.sourceHasPendingEdits() {
 			if !res.arcmd {
-				d.preview = res.text
+				d.preview = editor.NormalizeLineEndings(res.text, editor.LineEndingLF)
 			} else {
-				d.preview = d.text()
+				d.preview = editor.ExportMarkdownWithLineEnding(d.ed.Committed(), editor.LineEndingLF)
 			}
 			d.sourceSynced = d.preview
 			d.sourceObserved = d.preview
@@ -1138,6 +1195,7 @@ func (d *document) write(force bool) error {
 	var text string
 	var err error
 	arcmd := strings.EqualFold(path.Ext(d.rel), ".arcmd")
+	targetLE := d.targetLineEnding()
 	if arcmd {
 		text, err = committed.Encode()
 		if err == nil && d.baselinePending {
@@ -1146,7 +1204,7 @@ func (d *document) write(force bool) error {
 	} else {
 		err = committed.Validate()
 		if err == nil {
-			text = editor.ExportMarkdown(committed)
+			text = editor.ExportMarkdownWithLineEnding(committed, targetLE)
 		}
 	}
 	if err == nil {
@@ -1158,6 +1216,7 @@ func (d *document) write(force bool) error {
 	}
 	before := d.diskText
 	if !arcmd {
+		d.lineEnding = targetLE
 		committed.ImportSource = text
 		if d.ed.Doc != committed {
 			d.ed.Doc.ImportSource = text
@@ -1168,9 +1227,9 @@ func (d *document) write(force bool) error {
 	d.savedWrites++
 	if d.source && d.sourceInit && !d.sourceHasPendingEdits() {
 		if !arcmd {
-			d.preview = text
+			d.preview = editor.NormalizeLineEndings(text, editor.LineEndingLF)
 		} else {
-			d.preview = d.text()
+			d.preview = editor.ExportMarkdownWithLineEnding(committed, editor.LineEndingLF)
 		}
 		d.sourceSynced = d.preview
 		d.sourceObserved = d.preview
@@ -1205,13 +1264,14 @@ func (d *document) writeSource(force bool) error {
 	}
 	rawSource := d.sourceEffectiveText()
 	arcmd := d.isArcmd()
+	targetLE := d.targetLineEnding()
 	var text string
 	var err error
 	if arcmd {
 		parsed := editor.ImportMarkdown(rawSource)
 		text, err = parsed.Encode()
 	} else {
-		text = rawSource
+		text = editor.NormalizeLineEndings(rawSource, targetLE)
 	}
 	if err == nil {
 		err = writeFile(d.space, d.rel, text)
@@ -1224,14 +1284,16 @@ func (d *document) writeSource(force bool) error {
 	d.diskText, d.saveErr = text, nil
 	d.savedWrites++
 	d.sourceBaselineStale = true
-	if arcmd {
-		d.sourceSavedText = rawSource
-		d.sourceSavedKnown = true
-	} else if d.sourcePreviewEd != nil && d.sourcePreviewText == text {
-		d.sourcePreviewRawBase = text
-		d.sourcePreviewEd.Doc.ImportSource = text
-		if cur := d.sourcePreviewEd.Committed(); cur != d.sourcePreviewEd.Doc {
-			cur.ImportSource = text
+	d.sourceSavedText = rawSource
+	d.sourceSavedKnown = true
+	if !arcmd {
+		d.lineEnding = targetLE
+		if d.sourcePreviewEd != nil && d.sourcePreviewText == rawSource {
+			d.sourcePreviewRawBase = rawSource
+			d.sourcePreviewEd.Doc.ImportSource = rawSource
+			if cur := d.sourcePreviewEd.Committed(); cur != d.sourcePreviewEd.Doc {
+				cur.ImportSource = rawSource
+			}
 		}
 	}
 	d.recordVersion(before)
@@ -1360,6 +1422,7 @@ func (d *document) startAsyncAutosave(post func(func())) {
 	committed := d.ed.Committed()
 	snapshot := committed.Clone()
 	arcmd := strings.EqualFold(path.Ext(d.rel), ".arcmd")
+	targetLE := d.targetLineEnding()
 	prevBaseline := d.ensureBaseline()
 
 	spClone := *d.space
@@ -1405,18 +1468,19 @@ func (d *document) startAsyncAutosave(post func(func())) {
 		} else {
 			prepErr = snapshot.Validate()
 			if prepErr == nil {
-				outText = editor.ExportMarkdown(snapshot)
+				outText = editor.ExportMarkdownWithLineEnding(snapshot, targetLE)
 				snapshot.ImportSource = outText
 				baseline, _ = snapshot.Digest()
 			}
 		}
 		res := asyncSaveResult{
-			text:      outText,
-			baseline:  baseline,
-			committed: committed,
-			arcmd:     arcmd,
-			version:   ver,
-			revision:  rev,
+			text:       outText,
+			baseline:   baseline,
+			committed:  committed,
+			arcmd:      arcmd,
+			lineEnding: targetLE,
+			version:    ver,
+			revision:   rev,
 		}
 		if prepErr != nil {
 			res.err = prepErr
@@ -1462,6 +1526,7 @@ func (d *document) startAsyncAutosave(post func(func())) {
 func (d *document) startAsyncSourceAutosave(post func(func())) {
 	rawSource := d.sourceEffectiveText()
 	arcmd := d.isArcmd()
+	targetLE := d.targetLineEnding()
 	savedText := d.sourceSavedText
 	savedKnown := d.sourceSavedKnown
 
@@ -1483,24 +1548,30 @@ func (d *document) startAsyncSourceAutosave(post func(func())) {
 	d.saveDone = ch
 
 	go func() {
-		if (!arcmd && rawSource == expectedDisk) || (arcmd && savedKnown && rawSource == savedText) {
-			ch <- asyncSaveResult{unchanged: true, source: true, arcmd: arcmd, version: ver}
-			post(func() { d.pollAsyncSave() })
-			return
-		}
 		var outText string
 		var prepErr error
 		if arcmd {
+			if savedKnown && rawSource == savedText {
+				ch <- asyncSaveResult{unchanged: true, source: true, arcmd: arcmd, version: ver}
+				post(func() { d.pollAsyncSave() })
+				return
+			}
 			parsed := editor.ImportMarkdown(rawSource)
 			outText, prepErr = parsed.Encode()
 		} else {
-			outText = rawSource
+			outText = editor.NormalizeLineEndings(rawSource, targetLE)
+			if outText == expectedDisk {
+				ch <- asyncSaveResult{unchanged: true, source: true, arcmd: arcmd, version: ver}
+				post(func() { d.pollAsyncSave() })
+				return
+			}
 		}
 		res := asyncSaveResult{
 			text:       outText,
 			source:     true,
 			sourceText: rawSource,
 			arcmd:      arcmd,
+			lineEnding: targetLE,
 			version:    ver,
 		}
 		if prepErr != nil {

@@ -161,7 +161,7 @@ func (a *App) openWikiFromBoard(d *document, name string, split bool) {
 	title := model.NewBlock("heading", strings.TrimSpace(name))
 	title.Level = 1
 	doc.Blocks = []*model.Block{title, model.NewBlock("paragraph", "")}
-	rel, err := vault.CreateFile(d.space.Root, dir, strings.TrimSpace(name), ".md", editor.ExportMarkdown(doc))
+	rel, err := vault.CreateFile(d.space.Root, dir, strings.TrimSpace(name), ".md", a.exportNewMarkdown(doc))
 	if err != nil {
 		a.notify("新建「%s」失败。%v", name, err)
 		return

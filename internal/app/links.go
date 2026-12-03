@@ -140,7 +140,7 @@ func (a *App) newDocNamed(dir, name string) {
 	doc.Blocks = []*model.Block{title, model.NewBlock("paragraph", "")}
 	err := doc.Validate()
 	if err == nil {
-		text := editor.ExportMarkdown(doc)
+		text := a.exportNewMarkdown(doc)
 		var rel string
 		if rel, err = vault.CreateFile(sp.Root, dir, name, ".md", text); err == nil {
 			a.refreshTree()
@@ -490,7 +490,7 @@ func (a *App) relink(from, to string, allowed map[string]bool) {
 		if err != nil || (!vault.IsWhiteboard(file.rel) && !wiki.LinksTo(text, from)) {
 			continue
 		}
-		d := openDocument(sp, file.rel, text, false)
+		d := a.openDoc(sp, file.rel, text, false)
 		if d.loadErr != nil {
 			continue
 		}
@@ -593,7 +593,7 @@ func (a *App) relinkWhiteboardEmbed(sp *space.Space, oldRel, newRel string) {
 		if rErr != nil || !strings.Contains(text, oldBase) {
 			continue
 		}
-		d := openDocument(sp, info.Path, text, false)
+		d := a.openDoc(sp, info.Path, text, false)
 		if d.loadErr != nil {
 			continue
 		}
@@ -816,7 +816,7 @@ func (a *App) relinkNoteSectionFiles(move noteSectionMove, skipMoving bool) {
 			} else if !strings.Contains(text, "![[") || !strings.Contains(text, "#") {
 				continue
 			}
-			d := openDocument(sp, info.Path, text, false)
+			d := a.openDoc(sp, info.Path, text, false)
 			if rewrite(d) {
 				if err := d.save(); err != nil {
 					a.notify("更新 %s 的双链失败。%v", info.Path, err)

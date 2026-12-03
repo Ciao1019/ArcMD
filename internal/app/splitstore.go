@@ -62,7 +62,7 @@ func (a *App) restoreSpaceSplit(sp *space.Space) {
 				p.history = []place{key}
 				seen[key] = true
 			} else if text, err := readDocSource(source, ref.Path); err == nil {
-				p.doc = openDocument(source, ref.Path, text, false)
+				p.doc = a.openDoc(source, ref.Path, text, false)
 				p.history = []place{key}
 				seen[key] = true
 			}

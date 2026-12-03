@@ -44,7 +44,11 @@ type Prefs struct {
 	// NoAutosave disables background automatic saving so edits stay in memory
 	// until explicitly saved or confirmed when closing.
 	NoAutosave bool `json:"noAutosave,omitempty"`
-	NoAutoPair bool `json:"noAutoPair,omitempty"`
+	// LineEnding selects the line terminator written to Markdown files:
+	// "" (auto: preserve each existing file's style, defaulting to LF for new files),
+	// "lf" (always \n), or "crlf" (always \r\n).
+	LineEnding string `json:"lineEnding,omitempty"`
+	NoAutoPair bool   `json:"noAutoPair,omitempty"`
 	// NoDefaultTitle starts newly created blank documents with an empty
 	// paragraph instead of a default H1 page title.
 	NoDefaultTitle bool `json:"noDefaultTitle,omitempty"`
@@ -246,6 +250,7 @@ var (
 	SidebarDensities = []string{"compact", "", "comfortable"}
 	OutlineDensities = []string{"compact", "", "comfortable"}
 	OutlinePositions = []string{"", "right"}
+	LineEndings      = []string{"", "lf", "crlf"}
 )
 
 // ValidToolbarItems are the quick-action IDs supported in the customizable
@@ -348,6 +353,9 @@ func (p *Prefs) normalize() {
 	}
 	if p.Language != "zh-Hans" && p.Language != "en" {
 		p.Language = ""
+	}
+	if p.LineEnding != "lf" && p.LineEnding != "crlf" {
+		p.LineEnding = ""
 	}
 	if _, ok := fontFamilies[p.Font]; !ok {
 		p.Font = ""

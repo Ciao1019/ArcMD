@@ -543,6 +543,7 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 				body = rebased
 			}
 		}
+		body = a.formatNewMarkdown(body)
 		if wErr := vault.Write(sp.Root, finalRel, body); wErr != nil {
 			if full, rErr := vault.Resolve(sp.Root, finalRel); rErr == nil {
 				_ = os.Remove(full)
@@ -592,6 +593,7 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 					initial = rebased
 				}
 			}
+			initial = a.formatNewMarkdown(initial)
 			full, rErr := vault.Resolve(sp.Root, rel)
 			if rErr != nil {
 				return nil, rErr

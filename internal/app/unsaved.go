@@ -37,7 +37,7 @@ func (a *App) discardEdits(d *document) {
 		return
 	}
 	d.waitAsyncSave()
-	clean := openDocument(d.space, d.rel, d.diskText, d.source)
+	clean := a.openDoc(d.space, d.rel, d.diskText, d.source)
 	if d.isWhiteboard() && clean.isWhiteboard() {
 		clean.board.PreserveViewport(d.board)
 		clean.boardReadOnly = d.boardReadOnly

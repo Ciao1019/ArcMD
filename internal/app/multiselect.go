@@ -802,7 +802,7 @@ func (a *App) openPickedInSplit(sp *space.Space, docRels []string) {
 				a.notify("打开 %s 失败。%v", vault.Title(rel), err)
 				return
 			}
-			d = openDocument(sp, rel, text, false)
+			d = a.openDoc(sp, rel, text, false)
 		}
 		panes = append(panes, &splitPane{
 			doc:         d,

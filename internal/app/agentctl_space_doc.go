@@ -161,7 +161,7 @@ func (a *App) ctlSpaceCreate(raw []byte) (any, error) {
 	sp.SetTheme(th)
 	if p.Starter {
 		if docs, err := vault.List(root); err == nil && len(docs) == 0 {
-			if sf := starterFile(); writeStarter(root, sf) == nil {
+			if sf := starterFile(); a.writeStarter(root, sf) == nil {
 				sp.LastOpen = sf
 			}
 		}
@@ -866,7 +866,7 @@ func (a *App) ctlDocCreate(raw []byte) (any, error) {
 			if strings.TrimSpace(p.Content) != "" {
 				initial = strings.TrimRight(initial, "\n") + "\n\n" + strings.TrimSpace(p.Content) + "\n"
 			}
-			initial = applyMetadataPatch(initial, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), p.CoverY, p.Goal, p.Frontmatter)
+			initial = a.formatNewMarkdown(applyMetadataPatch(initial, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), p.CoverY, p.Goal, p.Frontmatter))
 			full, rErr := vault.Resolve(sp.Root, rel)
 			if rErr != nil {
 				return nil, rErr
@@ -932,7 +932,7 @@ func (a *App) ctlDocCreate(raw []byte) (any, error) {
 		body = "# " + title + "\n\n"
 	}
 
-	body = applyMetadataPatch(body, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), p.CoverY, p.Goal, p.Frontmatter)
+	body = a.formatNewMarkdown(applyMetadataPatch(body, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), p.CoverY, p.Goal, p.Frontmatter))
 
 	var finalRel string
 	if relPath != "" {
@@ -1386,6 +1386,10 @@ func (a *App) commitMarkdownForControl(sp *space.Space, rel, nextText string) er
 	}
 
 	prevDisk, _ := readFile(sp, rel)
+	if !strings.EqualFold(path.Ext(rel), ".arcmd") {
+		targetLE := editor.ResolveLineEnding(a.lineEndingPref(), prevDisk)
+		nextText = editor.NormalizeLineEndings(nextText, targetLE)
+	}
 	if !sp.IsExternal() && prevDisk != "" {
 		_ = history.Record(sp.Root, rel, prevDisk, time.Now().Add(-time.Second), true)
 	}

@@ -70,7 +70,7 @@ func (a *App) newFromTemplate(dir string, t templates.Template) {
 		a.notify("模板「%s」无法使用。%v", t.Name, err)
 		return
 	}
-	text := editor.ExportMarkdown(doc)
+	text := a.exportNewMarkdown(doc)
 	rel, err := vault.CreateFile(sp.Root, dir, untitled, ".md", text)
 	if err != nil {
 		a.notify("从模板新建文档失败。%v", err)
@@ -100,7 +100,7 @@ func (a *App) saveAsTemplate() {
 	doc.ImportSource = ""
 	err := doc.Validate()
 	if err == nil {
-		text := editor.ExportMarkdown(doc)
+		text := a.exportNewMarkdown(doc)
 		name := docTitle(doc)
 		if name == "" {
 			name = vault.Title(d.rel)
@@ -162,7 +162,7 @@ func (a *App) openDaily() {
 		dailyDoc := templates.Daily(tmpl, now)
 		err = dailyDoc.Validate()
 		if err == nil {
-			text := editor.ExportMarkdown(dailyDoc)
+			text := a.exportNewMarkdown(dailyDoc)
 			rel, err = vault.CreateFile(sp.Root, templates.Folder(), templates.DailyName(now), ".md", text)
 		}
 		if err != nil {
@@ -263,10 +263,10 @@ Drag documents into favorites or the pinned section to keep them at hand; right-
 `
 
 // writeStarter writes the starter page at rel of the folder root.
-func writeStarter(root, rel string) error {
+func (a *App) writeStarter(root, rel string) error {
 	text := starter
 	if i18n.English() {
 		text = starterEnglish
 	}
-	return vault.Write(root, rel, text)
+	return vault.Write(root, rel, a.formatNewMarkdown(text))
 }

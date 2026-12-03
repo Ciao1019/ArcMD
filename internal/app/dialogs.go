@@ -136,7 +136,7 @@ func (a *App) submitSpace() {
 	s.SetTheme(f.theme)
 	// An empty folder starts with a page showing how to write.
 	if docs, err := vault.List(root); err == nil && len(docs) == 0 {
-		if name := starterFile(); writeStarter(root, name) == nil {
+		if name := starterFile(); a.writeStarter(root, name) == nil {
 			s.LastOpen = name
 		}
 	}

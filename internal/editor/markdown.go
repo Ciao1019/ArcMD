@@ -430,7 +430,7 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 				b.Kind = "math"
 				b.Runs = []document.Run{{Text: strings.TrimSpace(parsed.Lines(index))}}
 			default:
-				raw := text[node.Start:node.End]
+				raw := NormalizeLineEndings(text[node.Start:node.End], LineEndingLF)
 				if hbs, ok := tryImportHTMLBlocks(raw, indent, explicitLeft); ok && len(hbs) > 0 {
 					if context != "" && len(hbs) == 1 && hbs[0].Kind == "paragraph" && strings.HasPrefix(strings.TrimSpace(raw), "<!--") {
 						hbs[0].Kind = context
@@ -516,7 +516,7 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 			}
 		}
 		if len(result.Blocks) == 0 {
-			fallback := document.NewBlock("paragraph", strings.TrimRight(text, "\r\n"))
+			fallback := document.NewBlock("paragraph", NormalizeLineEndings(strings.TrimRight(text, "\r\n"), LineEndingLF))
 			result.Blocks = []*document.Block{fallback}
 			recordSpan(fallback, 0, len(text))
 		}
@@ -732,7 +732,7 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 								chunks = append(chunks, importedChunk{from: idx, to: idx + 1, isEmptyPara: true})
 							}
 						} else {
-							sepBefore = strings.ReplaceAll(gap, "\r\n", "\n")
+							sepBefore = NormalizeLineEndings(gap, LineEndingLF)
 						}
 					}
 				}
@@ -2956,16 +2956,30 @@ func buildChunkBuckets(orig parsedMarkdown) map[uint64][]int {
 
 // ExportMarkdown serializes a rich Document to standard Markdown, preserving
 // custom ArcMD features via GFM extensions, YAML frontmatter and semantic HTML,
-// while keeping unedited blocks from ImportSource byte-for-byte intact.
+// while keeping unedited blocks from ImportSource intact with uniform line
+// endings matching ImportSource (or LF for fresh documents).
 func ExportMarkdown(doc *document.Document) string {
+	return ExportMarkdownWithLineEnding(doc, LineEndingAuto)
+}
+
+// ExportMarkdownWithLineEnding serializes a rich Document to standard Markdown
+// and normalizes every line break according to pref (LineEndingAuto,
+// LineEndingLF, or LineEndingCRLF), guaranteeing uniform line endings across
+// frontmatter, untouched source chunks, and newly serialized blocks.
+func ExportMarkdownWithLineEnding(doc *document.Document, pref LineEnding) string {
+	target := ResolveLineEnding(pref, doc.ImportSource)
+	var out string
 	if doc.ImportSource != "" {
 		orig, buckets := parseMarkdownForExport(doc.ImportSource)
 		if sameDocumentSemantics(doc, orig.doc) {
-			return ensureTrailingNewline(doc.ImportSource)
+			out = ensureTrailingNewline(doc.ImportSource)
+		} else {
+			out = exportWithSourceChunks(doc, orig, buckets)
 		}
-		return exportWithSourceChunks(doc, orig, buckets)
+	} else {
+		out = exportFreshMarkdown(doc)
 	}
-	return exportFreshMarkdown(doc)
+	return NormalizeLineEndings(out, target)
 }
 
 func ensureTrailingNewline(s string) string {
@@ -3047,7 +3061,7 @@ func formatExportedMarkdown(fm, body string, trailingBlankHeading bool, trailing
 		}
 		return strings.Repeat("\n", allEmpty+1)
 	}
-	bodyStr := strings.TrimRight(body, "\n")
+	bodyStr := strings.TrimRight(body, "\r\n")
 	tail := "\n"
 	switch {
 	case trailingBlankHeading:

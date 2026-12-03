@@ -180,7 +180,7 @@ func (a *App) replaceEverywhere() {
 			failed++
 			continue
 		}
-		d := openDocument(sp, h.Path, before, false)
+		d := a.openDoc(sp, h.Path, before, false)
 		if d.loadErr != nil {
 			continue
 		}
