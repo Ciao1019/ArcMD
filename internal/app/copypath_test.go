@@ -278,6 +278,14 @@ func TestSidebarCopyPathExternalAndCustomFolderSpace(t *testing.T) {
 	if !a.openSystemFile(fileA) || !a.openSystemFile(fileB) {
 		t.Fatal("openSystemFile failed")
 	}
+	wantFileA := filepath.Clean(fileA)
+	if resolved, err := filepath.EvalSymlinks(fileA); err == nil {
+		wantFileA = filepath.Clean(resolved)
+	}
+	wantFileB := filepath.Clean(fileB)
+	if resolved, err := filepath.EvalSymlinks(fileB); err == nil {
+		wantFileB = filepath.Clean(resolved)
+	}
 	settle(tt)
 
 	if err := tt.RightClick("AlphaExt"); err != nil {
@@ -290,8 +298,8 @@ func TestSidebarCopyPathExternalAndCustomFolderSpace(t *testing.T) {
 		t.Fatalf("external single Copy Absolute Path failed: %v; menu=%q", err, tt.Menu())
 	}
 	settle(tt)
-	if got := tt.Clipboard(); got != filepath.Clean(fileA) {
-		t.Fatalf("external single clipboard = %q, want %q", got, filepath.Clean(fileA))
+	if got := tt.Clipboard(); got != wantFileA {
+		t.Fatalf("external single clipboard = %q, want %q", got, wantFileA)
 	}
 
 	// Multi-select both external files.
@@ -309,7 +317,7 @@ func TestSidebarCopyPathExternalAndCustomFolderSpace(t *testing.T) {
 		t.Fatalf("external multi-select Copy Absolute Path failed: %v; menu=%q", err, tt.Menu())
 	}
 	settle(tt)
-	wantExtMulti := filepath.Clean(fileA) + "\n" + filepath.Clean(fileB)
+	wantExtMulti := wantFileA + "\n" + wantFileB
 	if got := tt.Clipboard(); got != wantExtMulti {
 		t.Fatalf("external multi-select clipboard =\n%s\nwant:\n%s", got, wantExtMulti)
 	}
