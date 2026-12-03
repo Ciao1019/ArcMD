@@ -855,7 +855,7 @@ func folderMenuLabel(rel string) string {
 // pickedMenu builds the context menu when right-clicking one of several
 // picked sidebar rows, mirroring Cra's PickedTabsMenu adapted to documents
 // and folders.
-func (a *App) pickedMenu(m *ui.Menu, sp *space.Space, rawGroup []string) {
+func (a *App) pickedMenu(c *ui.Context, m *ui.Menu, sp *space.Space, rawGroup []string) {
 	group := topLevelPaths(rawGroup)
 	n := len(group)
 	if n == 0 {
@@ -969,6 +969,7 @@ func (a *App) pickedMenu(m *ui.Menu, sp *space.Space, rawGroup []string) {
 	if sp.IsExternal() {
 		a.spacesGroupMenu(m, sp, group)
 		m.Separator()
+		a.copyPathMenuItems(c, m, sp, rawGroup)
 		if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 			for _, p := range group {
 				a.revealIn(sp, p)
@@ -1022,6 +1023,7 @@ func (a *App) pickedMenu(m *ui.Menu, sp *space.Space, rawGroup []string) {
 	a.spacesGroupMenu(m, sp, group)
 
 	m.Separator()
+	a.copyPathMenuItems(c, m, sp, rawGroup)
 	if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 		for _, p := range group {
 			a.revealIn(sp, p)

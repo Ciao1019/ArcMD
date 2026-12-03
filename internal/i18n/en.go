@@ -2531,4 +2531,13 @@ var en = map[string]string{
 	"目录：移到右侧":       "Outline: Move to Right",
 	"目录：移到左侧":       "Outline: Move to Left",
 	"目录：恢复默认宽度":     "Outline: Reset Width",
+
+	// Sidebar copy path
+	"复制相对路径":       "Copy Relative Path",
+	"复制绝对路径":       "Copy Absolute Path",
+	"已复制相对路径":      "Copied relative path",
+	"已复制绝对路径":      "Copied absolute path",
+	"已复制 %d 个相对路径": "Copied %d relative paths",
+	"已复制 %d 个绝对路径": "Copied %d absolute paths",
+	"无法获取路径。":      "Couldn't resolve path.",
 }

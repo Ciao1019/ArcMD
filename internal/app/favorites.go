@@ -285,6 +285,7 @@ func (a *App) favoriteTile(c *ui.Context, i int, f space.Favorite, g favoriteGri
 			a.toggleFavorite(sp, f.Path)
 		}
 		m.Separator()
+		a.copyPathMenuItems(c, m, sp, []string{f.Path})
 		if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Disabled(sp == nil).Chosen() {
 			a.revealIn(sp, f.Path)
 		}

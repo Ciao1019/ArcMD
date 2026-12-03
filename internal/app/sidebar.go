@@ -1303,10 +1303,10 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 	}
 	a.contextMenu(c, row, func(m *ui.Menu) {
 		if raw := a.rawGroupFor(sp.ID, n.Path); len(raw) > 1 {
-			a.pickedMenu(m, sp, raw)
+			a.pickedMenu(c, m, sp, raw)
 			return
 		}
-		a.nodeMenu(m, sp, n)
+		a.nodeMenu(c, m, sp, n)
 	})
 	if !renaming && a.renaming == "" && !c.FocusTakesText() && !a.modalBlocksSidebarKeys() {
 		if row.Shortcut(ui.Cmd, ui.KeyC) {
@@ -1366,7 +1366,7 @@ func (a *App) renameField(c *ui.Context) {
 
 // nodeMenu is the context menu of a folder's or document's row, as Cra's
 // tab and folder menus.
-func (a *App) nodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
+func (a *App) nodeMenu(c *ui.Context, m *ui.Menu, sp *space.Space, n *vault.Node) {
 	pin, pinIcon := i18n.T("置顶"), iconPin
 	if sp.IsPinned(n.Path) {
 		pin, pinIcon = i18n.T("取消置顶"), iconPinOff
@@ -1478,6 +1478,7 @@ func (a *App) nodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 		if sp.IsExternal() {
 			a.spacesMenu(m, sp, n.Path)
 			m.Separator()
+			a.copyPathMenuItems(c, m, sp, []string{n.Path})
 			if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 				a.revealIn(sp, n.Path)
 			}
@@ -1516,6 +1517,7 @@ func (a *App) nodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 	}
 	a.spacesMenu(m, sp, n.Path)
 	m.Separator()
+	a.copyPathMenuItems(c, m, sp, []string{n.Path})
 	if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
 		a.revealInFinder(n.Path)
 	}
