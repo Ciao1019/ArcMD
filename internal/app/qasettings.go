@@ -48,12 +48,12 @@ func (a *App) settingsAI(c *ui.Context, pal settingsLook) {
 			}
 			a.savePrefs()
 		}
-		settingsMenuBtn(c, pal, "presets", i18n.T("常用服务"), func(m *ui.Menu) {
+		a.settingsMenuBtn(c, pal, "presets", i18n.T("常用服务"), func(m *ui.Menu) {
 			for _, p := range agent.Presets {
 				if p.BaseURL == "" {
 					continue
 				}
-				if m.Item(p.Name).Checked(ai.Provider == p.ID).Chosen() {
+				if menuChoiceItem(m, p.Name, ai.Provider == p.ID).Chosen() {
 					ai.Provider, ai.BaseURL = p.ID, p.BaseURL
 					a.savePrefs()
 				}

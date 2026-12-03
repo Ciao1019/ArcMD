@@ -136,7 +136,7 @@ func (a *App) unsavedPromptView(c *ui.Context) {
 				ui.Text(c, i18n.T("已关闭自动保存，如果不保存，未保存的修改将会丢失。")).FontSize(13).LineHeight(1.5).TextColor(t.TextMuted)
 			})
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if ui.Button(c.Key("discard"), i18n.T("不保存")).Clicked() {
+				if a.button(c, "discard", i18n.T("不保存"), sbtnSecondary, false).Clicked() {
 					a.unsaved = unsavedPrompt{}
 					for _, d := range docs {
 						a.discardEdits(d)
@@ -146,10 +146,10 @@ func (a *App) unsavedPromptView(c *ui.Context) {
 					}
 				}
 				ui.Spacer(c)
-				if ui.Button(c.Key("cancel"), i18n.T("取消")).Clicked() {
+				if a.button(c, "cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
 					a.unsaved = unsavedPrompt{}
 				}
-				if ui.PrimaryButton(c.Key("save"), i18n.T("保存")).Clicked() {
+				if a.button(c, "save", i18n.T("保存"), sbtnPrimary, false).Clicked() {
 					a.unsaved = unsavedPrompt{}
 					if a.flushDocs(docs) && proceed != nil {
 						proceed()

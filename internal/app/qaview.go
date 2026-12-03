@@ -214,7 +214,7 @@ func (a *App) qaEmpty(c *ui.Context, name string) {
 			FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(290)
 		if err := a.qaReady(); err != nil {
 			ui.Text(c, err.Error()).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
-			if ui.PrimaryButton(c.Key("qa-setup"), i18n.T("设置模型…")).Clicked() {
+			if a.button(c, "qa-setup", i18n.T("设置模型…"), sbtnPrimary, false).Clicked() {
 				a.openSettings(tabAI)
 			}
 			return
@@ -293,10 +293,10 @@ func (a *App) qaStatus(c *ui.Context, spaceID string, turn *qaTurn) {
 				ui.Text(c, qaErrorText(turn.err)).FontSize(13).LineHeight(1.45).TextColor(t.Danger).Selectable().Shrink(1).MinWidth(0)
 			})
 			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c.Key("retry"), i18n.T("重试")).Clicked() {
+				if a.button(c, "retry", i18n.T("重试"), sbtnSecondary, false).Clicked() {
 					a.retryQA(spaceID, turn)
 				}
-				if a.qaReady() != nil && ui.Button(c.Key("setup"), i18n.T("设置模型…")).Clicked() {
+				if a.qaReady() != nil && a.button(c, "setup", i18n.T("设置模型…"), sbtnSecondary, false).Clicked() {
 					a.openSettings(tabAI)
 				}
 			})

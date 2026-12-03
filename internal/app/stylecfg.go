@@ -228,7 +228,14 @@ func (a *App) pageStyle(dark bool) editor.Page {
 		a.styleCfg.cachedPage[idx] = pageStyleWith(dark, cfg)
 		a.styleCfg.pageValid[idx] = true
 	}
-	return a.styleCfg.cachedPage[idx]
+	return a.withMenuAccent(a.styleCfg.cachedPage[idx])
+}
+
+// withMenuAccent gives p the space's accent for the highlight of its menus,
+// as the chrome's menus have; it changes with the look, so it is not cached.
+func (a *App) withMenuAccent(p editor.Page) editor.Page {
+	p.MenuAccent = accentFill(a.look)
+	return p
 }
 
 // styleConfigTick lazily loads style.json on the first frame and polls its

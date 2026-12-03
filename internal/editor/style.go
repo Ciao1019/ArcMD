@@ -39,6 +39,10 @@ type Page struct {
 	OnMarker ui.Color
 	// Popover is the fill of menus and floating bars.
 	Popover ui.Color
+	// MenuAccent fills the highlighted row of every menu, so menus on the
+	// page match the host's menus; zero is Marker. White text must read
+	// on it. It does not change the layout, so samePage leaves it out.
+	MenuAccent ui.Color
 	// Tints color the slash menu's row icons by block family: blue,
 	// indigo, green, orange, teal, yellow, wathet.
 	Tints map[string]ui.Color

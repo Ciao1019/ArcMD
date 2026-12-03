@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
@@ -78,6 +79,7 @@ func (a *App) View(c *ui.Context) {
 	t := spaceTheme(base, a.look)
 	c.SetTheme(t)
 	c.SetMenuPresentation(ui.PopoverMenus)
+	dbview.SetMenuAccent(accentFill(a.look))
 	a.syncTree()
 	a.syncWatches()
 	post := a.asyncPost()
@@ -443,7 +445,7 @@ func (a *App) documentContent(c *ui.Context, d *document, cardWidth float32) {
 		ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
 			ui.Text(c, i18n.T("文档无法打开")).FontSize(20)
 			ui.Text(c, d.loadErr.Error()).TextColor(c.Theme().Danger).MaxWidth(460)
-			if ui.Button(c, i18n.T("重新载入")).Clicked() {
+			if a.button(c, "reload-document", i18n.T("重新载入"), sbtnSecondary, false).Clicked() {
 				a.activateDocument(d)
 				a.reload()
 			}
@@ -720,13 +722,13 @@ func (a *App) emptyState(c *ui.Context) {
 		}
 		ui.Row(c).Gap(8).Children(func() {
 			if sp.IsExternal() {
-				if ui.PrimaryButton(c.Key("empty-open"), i18n.T("打开文件…")).Clicked() {
+				if a.button(c, "empty-open", i18n.T("打开文件…"), sbtnPrimary, false).Clicked() {
 					a.chooseExternalFiles()
 				}
-			} else if ui.PrimaryButton(c.Key("empty-new"), i18n.T("新建文档")).Tooltip("⌘N").Clicked() {
+			} else if a.button(c, "empty-new", i18n.T("新建文档"), sbtnPrimary, false).Tooltip("⌘N").Clicked() {
 				a.newDoc("")
 			}
-			if ui.Button(c.Key("empty-palette"), i18n.T("命令栏")).Tooltip("⌘K").Clicked() {
+			if a.button(c, "empty-palette", i18n.T("命令栏"), sbtnSecondary, false).Tooltip("⌘K").Clicked() {
 				a.openPalette()
 			}
 		})

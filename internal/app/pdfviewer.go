@@ -219,7 +219,7 @@ func (a *App) pdfOptionsFor(c *ui.Context, d *document) editor.PDFOptions {
 	}
 	return editor.PDFOptions{
 		Theme:      c.Theme(),
-		Page:       pageStyle(a.paperDark),
+		Page:       a.withMenuAccent(pageStyle(a.paperDark)),
 		Title:      d.title(),
 		Async:      a.win != nil,
 		RevealFile: revealFn,
