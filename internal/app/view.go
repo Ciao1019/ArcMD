@@ -12,7 +12,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
-	uiglass "github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -432,8 +431,10 @@ func (a *App) main(c *ui.Context, docked float32) {
 				Shadow(0, 1, 4, 0, cardShadow(t)).Border(1, t.Border.Alpha(0.35)).Clip()
 			if a.isSpaceDeskActive() {
 				deskPal := spaceDeskColors(a.look.Dark, a.look)
+				// Space Desk sits over the static window gradient, so skipping
+				// full-card realtime backdrop blur prevents AddBackdrops from
+				// expanding overlay/menu hover damage into a full-screen redraw.
 				card.Background(ui.Transparent).
-					Material(uiglass.Blur{Radius: 24}).
 					BorderWidth(1).
 					BorderLinearGradient(spaceDeskCardRim(deskPal)).
 					Shadow(0, 8, 28, -6, deskPal.cardShadow).

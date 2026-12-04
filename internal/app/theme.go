@@ -1767,8 +1767,7 @@ type settingsLook struct {
 	aboutQuote, aboutSign        ui.Color
 }
 
-// modalScrim dims the window behind every dialog, over its blur
-// (styleModalBackdrop).
+// modalScrim dims the window behind every dialog (styleModalBackdrop).
 func modalScrim(dark bool) ui.Color {
 	if dark {
 		return black.Alpha(0.56)

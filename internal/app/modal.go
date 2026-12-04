@@ -3,7 +3,6 @@ package app
 import (
 	"time"
 
-	uiglass "github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,16 +13,11 @@ var modalTransition = ui.ElementTransition{
 	Enter:    &ui.Motion{Opacity: 0.92, Scale: 0.97, Y: 6},
 }
 
-// styleModalBackdrop gives the backdrop of every dialog its look: the
-// window behind blurred a little and dimmed (modalScrim), as the settings
-// show it, so no dialog leaves the window sharp behind it.
+// styleModalBackdrop dims the window behind every dialog (modalScrim)
+// without a full-window realtime backdrop blur, so hover and typing inside
+// dialogs do not trigger full-window backdrop re-blurring every frame.
 func styleModalBackdrop(backdrop ui.Element, t *ui.Theme, l spaceLook) {
-	scrim := modalScrim(l.Dark || t.Dark)
-	backdrop.Background(ui.Transparent).
-		Material(uiglass.Blur{Radius: 4}).
-		Draw(func(pt *ui.Painter, r ui.Rect) {
-			pt.Fill(r, scrim, 0)
-		})
+	backdrop.Background(modalScrim(l.Dark || t.Dark))
 }
 
 // button is every dialog's and toolbar's text button, as the settings

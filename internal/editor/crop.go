@@ -11,7 +11,6 @@ import (
 	"image"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
-	uiglass "github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -88,8 +87,8 @@ func (e *Editor) cropView(c *ui.Context) {
 	scale := min(float32(1), areaW/float32(max(1, iw)), areaH/float32(max(1, ih)))
 	pw, ph := float32(iw)*scale, float32(ih)*scale
 	ui.DialogBase(c.Key("image-crop"), &k.open, func(backdrop, panel ui.Element) {
-		// Blurred behind, as every dialog of the host.
-		backdrop.Background(e.page.Scrim).Material(uiglass.Blur{Radius: 4})
+		// Dimmed behind, without full-window realtime backdrop blur.
+		backdrop.Background(e.page.Scrim)
 		panel.Padding(16).Gap(12).Radius(12).Background(t.Background).Label(i18n.T("裁剪图片"))
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, i18n.T("裁剪图片")).FontSize(15).FontWeight(600).Grow(1)

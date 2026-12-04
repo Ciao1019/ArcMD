@@ -1198,7 +1198,6 @@ func (a *App) renderDeskPapers(c *ui.Context, sp *space.Space, data spaceHomeDat
 					sheet := ui.Column(c.Key("sheet")).Height(sheetH).Padding(12, 13, 10, 13).
 						Radius(10).Clip().
 						Background(ui.Transparent).
-						Material(uiglass.Blur{Radius: 16}).
 						Draw(func(p *ui.Painter, r ui.Rect) {
 							paintSpaceDeskSheet(p, r, 10, pal, isHov)
 						})

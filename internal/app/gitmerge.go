@@ -919,8 +919,8 @@ func (a *App) commitThreeWayMerge() {
 
 // spaceModal is every dialog: a Space-themed frosted glass panel instead of a
 // generic pure-white / pure-black surface, keeping buttons, inputs, and
-// scrollbars tinted to the active Space's palette, over the blurred and dimmed
-// window (styleModalBackdrop). Clicking outside it or pressing Escape sets
+// scrollbars tinted to the active Space's palette, over the dimmed window
+// (styleModalBackdrop). Clicking outside it or pressing Escape sets
 // *open to false. It returns the panel, or nil while closed.
 func (a *App) spaceModal(c *ui.Context, key string, open *bool, fn func(mt *ui.Theme)) ui.Element {
 	if !*open {
