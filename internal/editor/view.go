@@ -383,10 +383,11 @@ type Editor struct {
 	inlineValidBox  tex.Box
 	inlineValidID   string
 	inlinePopRect   ui.Rect
+	inlinePopSource ui.Rect
 	inlinePopLayout *ui.TextLayout
-	inlinePopTextX  float32
 	inlinePopStart  int
 	inlinePopLen    int
+	inlineScroll    inlineSourceScroll
 	smartBack       smartRollback
 	mathFence       mathFenceRollback
 	tableDrag       tableRowDrag
@@ -2700,7 +2701,11 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			caretMoving = moving
 			if caret || moving {
 				cur = offset(cur)
-				p.Fill(cur, t.Text, 0.85)
+				if hasInlineCaret {
+					p.Clip(offset(e.inlinePopSource), 0, func() { p.Fill(cur, t.Text, 0.85) })
+				} else {
+					p.Fill(cur, t.Text, 0.85)
+				}
 			}
 		}
 	}
@@ -3367,6 +3372,7 @@ func (e *Editor) blur() {
 	e.inlineMath = inlineMathEdit{}
 	e.inlinePopRect = ui.Rect{}
 	e.inlinePopLayout = nil
+	e.inlineScroll = inlineSourceScroll{}
 	e.mathPreviewID, e.mathEditing = "", ""
 	e.mermaidEditing = ""
 	e.slashOpen = false

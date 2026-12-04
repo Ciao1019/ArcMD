@@ -65,7 +65,7 @@ func (e *Editor) handleZoomInput(ev ui.InputEvent) bool {
 
 func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string), open func(string)) bool {
 	e.lastInput = ev.Time
-	if e.handleZoomInput(ev) {
+	if e.handleZoomInput(ev) || e.scrollInlineMathSource(ev) {
 		return true
 	}
 	e.sync()

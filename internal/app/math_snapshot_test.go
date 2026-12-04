@@ -73,6 +73,38 @@ func TestMathSnapshot(t *testing.T) {
 	}
 }
 
+func TestInlineMathSourceSnapshot(t *testing.T) {
+	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the inline TeX source field")
+	a, tt := newTestApp(t)
+	tt.SetSize(790, 460)
+	const formula = `\boxed{\begin{aligned}&\frac{1}{16m}\sum_{\substack{d\mid m\\d\text{ odd}}}\mu(d)\left[9^{h_d}-3+2\varepsilon 3^{h_d}\right.\\&\left.\quad+4m\left(5\cdot 3^{h_d-1}+\varepsilon-(6+2\varepsilon)3^{\lfloor(h_d-1)/2\rfloor}\right)\right],\qquad h_d=\frac{m}{d}\end{aligned}}`
+	const md = "# 行内公式\n\n| 题号 | 公式 |\n| --- | --- |\n| 15 | $" + formula + "$ |\n\n表格里的行内公式。\n"
+	if err := vault.Write(root(a), "Inline.md", md); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("Inline.md")
+	tt.Frame()
+	focusDocument(a, tt)
+	for _, leaf := range a.doc.ed.Doc.Leaves() {
+		if leaf.Block.Text() != "$"+formula+"$" {
+			continue
+		}
+		for _, target := range []struct {
+			name string
+			pos  int
+		}{{"start", leaf.Start + 1}, {"end", leaf.End - 1}} {
+			a.doc.ed.SetSelection(target.pos, target.pos)
+			tt.Frame()
+			tt.Advance(450 * time.Millisecond)
+			tt.Frame()
+			savePNG(t, filepath.Join(dir, "inline-math-source-"+target.name+".png"), tt)
+		}
+		return
+	}
+	t.Fatal("missing inline formula")
+}
+
 func TestBoldsymbolSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render bold matrix formulas")
 	source, err := os.ReadFile("../editor/testdata/normal-distribution.md")

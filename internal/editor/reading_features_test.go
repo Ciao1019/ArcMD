@@ -66,7 +66,7 @@ func TestInlineMathSourceDragSelection(t *testing.T) {
 		t.Fatal("source popover did not open")
 	}
 	start := e.inlinePopStart
-	x, y := bounds.X+e.inlinePopTextX, bounds.Y+e.inlinePopRect.Y+e.inlinePopRect.H/2
+	x, y := bounds.X+e.inlinePopSource.X, bounds.Y+e.inlinePopRect.Y+e.inlinePopRect.H/2
 	point := func(i int) float32 { return x + e.inlinePopLayout.Caret(i).X }
 	a, z := point(6), point(9)
 	tt.Press(a, y)
@@ -116,7 +116,7 @@ func TestInlineMathSourcePointerStaysInPopover(t *testing.T) {
 			if e.inlinePopLayout == nil {
 				t.Fatal("source popover did not open")
 			}
-			x := bounds.X + e.inlinePopTextX
+			x := bounds.X + e.inlinePopSource.X
 			y := bounds.Y + e.inlinePopRect.Y + e.inlinePopRect.H/2
 			point := func(i int) float32 { return x + e.inlinePopLayout.Caret(i).X }
 			if name == "right click" {
