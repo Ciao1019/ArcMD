@@ -289,7 +289,7 @@ func TestUpdatedCardAfterRestart(t *testing.T) {
 	tt.SetTitleBar(ui.TitleBar{Height: 46, Left: 78})
 	tt.Frame()
 	tt.Advance(time.Second)
-	if !tt.HasText("ArcMD 已更新！") || !tt.HasText("新功能") || !tt.HasText("进入交流群") {
+	if !tt.HasText("ArcMD 已更新！") || !tt.HasText("新功能") || !tt.HasText("进入交流群") || !tt.HasText("请作者喝杯咖啡") {
 		t.Fatalf("the updated card: %q", tt.Texts())
 	}
 	if p, _ := store.Load(); p.PendingUpdate != "" {
@@ -315,6 +315,16 @@ func TestUpdatedCardAfterRestart(t *testing.T) {
 	if a.updates.communityOpen {
 		t.Fatal("Esc closes the community modal")
 	}
+	tt.Click("请作者喝杯咖啡")
+	tt.Frame()
+	if !a.updates.sponsorOpen || !tt.HasText("喜欢 ArcMD 吗？") || !tt.HasText("微信赞赏码") || !tt.HasText("Cizai_") || !tt.HasText("微信扫一扫 · 赞赏作者") {
+		t.Fatalf("sponsor modal: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.updates.sponsorOpen {
+		t.Fatal("Esc closes the sponsor modal")
+	}
 	tt.Click("关闭")
 	tt.Frame()
 	if tt.HasText("ArcMD 已更新！") {
@@ -331,6 +341,32 @@ func TestUpdatedCardAfterRestart(t *testing.T) {
 	}
 	if b.updates.updatedTo != "" {
 		t.Fatal("not updated")
+	}
+}
+
+func TestAboutSponsorModal(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.openSettings(tabAbout)
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("请作者喝杯咖啡") {
+		t.Fatalf("about footer missing sponsor button: %q", tt.Texts())
+	}
+	tt.Click("请作者喝杯咖啡")
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if !a.updates.sponsorOpen || !tt.HasText("喜欢 ArcMD 吗？") || !tt.HasText("微信赞赏码") || !tt.HasText("Cizai_") || !tt.HasText("微信扫一扫 · 赞赏作者") {
+		t.Fatalf("about sponsor modal: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.updates.sponsorOpen {
+		t.Fatal("Esc should close sponsor modal")
+	}
+	if !a.settingsOpen {
+		t.Fatal("Esc closing top sponsor modal should keep settings open")
 	}
 }
 
@@ -372,13 +408,17 @@ func TestArrowCutsOutOfHeart(t *testing.T) {
 
 func TestSnapshotUpdates(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the update banners")
-	for _, name := range []string{"ready", "available", "updated", "community", "toast", "window-found", "window-ready", "window-disabled-pkg", "ready@dark", "updated@dark", "community@dark", "settings"} {
+	for _, name := range []string{"ready", "available", "updated", "community", "sponsor", "sponsor@narrow", "toast", "window-found", "window-ready", "window-disabled-pkg", "ready@dark", "updated@dark", "community@dark", "sponsor@dark", "settings"} {
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
 			withUpdates(a, &fakeUpdates{})
 			if base, ok := strings.CutSuffix(name, "@dark"); ok {
 				name = base + "-dark"
 				tt.SetDark(true)
+			}
+			if base, ok := strings.CutSuffix(name, "@narrow"); ok {
+				name = base + "-narrow"
+				tt.SetSize(640, 540)
 			}
 			rel := &fakeRelease{version: "0.2.0", notes: "## 新功能\n\n- 自动更新：在后台下载新版本\n- 侧边栏的更新提示\n\n## 修复\n\n- 修复了分屏时的滚动问题"}
 			switch name {
@@ -391,6 +431,9 @@ func TestSnapshotUpdates(t *testing.T) {
 			case "community", "community-dark":
 				a.updates.updatedTo = Version
 				a.updates.communityOpen = true
+			case "sponsor", "sponsor-dark", "sponsor-narrow":
+				a.updates.updatedTo = Version
+				a.updates.sponsorOpen = true
 			case "toast":
 				a.updates.ready = "0.2.0"
 				a.toggleSidebar()

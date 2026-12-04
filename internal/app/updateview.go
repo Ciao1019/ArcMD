@@ -23,6 +23,17 @@ var communityQRBitmap = sync.OnceValue(func() *ui.Bitmap {
 	return bm
 })
 
+//go:embed assets/sponsor-qr.png
+var sponsorQRBytes []byte
+
+var sponsorQRBitmap = sync.OnceValue(func() *ui.Bitmap {
+	bm, err := ui.DecodeBitmap(sponsorQRBytes)
+	if err != nil {
+		panic(err)
+	}
+	return bm
+})
+
 // The update banners, toast and window, ported from Cra's UpdateBanner,
 // ShinyToast and UpdaterWindow (MIT) with their measurements of Arc 1.171:
 //
@@ -32,8 +43,8 @@ var communityQRBitmap = sync.OnceValue(func() *ui.Bitmap {
 //     arrow lifts, dips and springs back while a heart-shaped ripple grows
 //     to 129% and fades (Arc's 2 s timing); it plays when the card appears
 //     and loops while it is hovered.
-//   - Updated ("ArcMD 已更新！"): a 134 DIP card, title 14 medium with
-//     twinkling sparkles, a ✕, and three rows with an icon on a faint tile
+//   - Updated ("ArcMD 已更新！"): a 166 DIP card, title 14 medium with
+//     twinkling sparkles, a ✕, and four rows with an icon on a faint tile
 //     and a drawn arrow. It pops in with a slight tilt that settles.
 //   - The toast says the ready card's news at the top right of the page
 //     while the sidebar is hidden, with its button and a ✕.
@@ -42,7 +53,7 @@ var communityQRBitmap = sync.OnceValue(func() *ui.Bitmap {
 
 const (
 	readyCardHeight   = 56
-	updatedCardHeight = 134
+	updatedCardHeight = 166
 	// heartCycle is one beat of the heart, Arc's 120 frames at 60 fps.
 	heartCycle = 2 * time.Second
 	// heartDelay holds the first beat until the card has slid in.
@@ -187,6 +198,7 @@ func (a *App) updatedCard(c *ui.Context, bl bannerLook, entering bool) {
 			{"whats-new", i18n.T("新功能"), iconHeart, ui.RoleLink, func() { a.openUpdatePage(update.ReleaseURL(version)) }},
 			{"star", i18n.T("在 GitHub 上点星"), iconStar, ui.RoleLink, func() { a.openUpdatePage(update.Repository) }},
 			{"community", i18n.T("进入交流群"), iconUsers, ui.RoleButton, a.openCommunityGroup},
+			{"sponsor", i18n.T("请作者喝杯咖啡"), iconCoffee, ui.RoleButton, a.openSponsor},
 		} {
 			r := ui.Row(c.Key(row.key)).Absolute().Left(4).Right(4).Top(49.4 + float32(i)*31.7 - 15).Height(30).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Role(row.role).Label(row.label)
@@ -726,6 +738,177 @@ func (a *App) communityGroupView(c *ui.Context) {
 		})
 	})
 	panel.Padding(16, 20, 20, 20)
+}
+
+// sponsorView displays the WeChat appreciation QR code card opened from the
+// post-update banner or Settings → About.
+func (a *App) sponsorView(c *ui.Context) {
+	u := &a.updates
+	if !u.sponsorOpen {
+		return
+	}
+	winW, _ := c.Size()
+	narrow := winW < 680
+	sl := sponsorColors(c.Theme().Dark || a.look.Dark)
+
+	panel := a.spaceModal(c, "sponsor-coffee", &u.sponsorOpen, func(mt *ui.Theme) {
+		card := ui.Box(c.Key("sponsor-card")).Clip()
+		if !narrow {
+			card.Width(652)
+			ui.Row(c.Key("sponsor-layout")).Padding(22, 42, 22, 30).Gap(26).AlignItems(ui.Center).Children(func() {
+				ui.Column(c.Key("sponsor-left")).Grow(1).MinWidth(0).Children(func() {
+					sponsorEditorialCopy(c, sl, false)
+				})
+				sponsorQRTray(c, sl, 192)
+			})
+		} else {
+			cardW := min(winW-48, float32(360))
+			card.Width(cardW)
+			ui.Column(c.Key("sponsor-layout-narrow")).FillWidth().Padding(24, 20, 20, 20).Gap(16).AlignItems(ui.Center).Children(func() {
+				sponsorEditorialCopy(c, sl, true)
+				sponsorQRTray(c, sl, 172)
+			})
+		}
+
+		closeBtn := ui.Box(c.Key("sponsor-close")).Absolute().Right(10).Top(10).Size(24, 24).Radius(7).Center().
+			Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
+			Label(i18n.T("关闭")).Tooltip(i18n.T("关闭 (Esc)"))
+		if closeBtn.Hovered() {
+			closeBtn.Background(sl.closeHover)
+		}
+		closeBtn.Children(func() {
+			ui.Icon(c, iconX).FontSize(13).TextColor(sl.closeInk)
+		})
+		if closeBtn.Clicked() {
+			u.sponsorOpen = false
+		}
+	})
+	panel.Padding(0).Radius(20).BorderWidth(0).Clip().Draw(func(pt *ui.Painter, r ui.Rect) {
+		paintSponsorCardBg(pt, r, sl)
+	})
+}
+
+func sponsorEditorialCopy(c *ui.Context, sl sponsorLook, centered bool) {
+	align := ui.Start
+	textAlign := ui.Start
+	if centered {
+		align = ui.Center
+		textAlign = ui.Center
+	}
+	ui.Column(c.Key("sponsor-copy")).FillWidth().AlignItems(align).Children(func() {
+		ui.Row(c.Key("sponsor-pill")).Padding(5, 12).Gap(6).Radius(99).AlignItems(ui.Center).
+			Background(sl.pillBg).Border(1, sl.pillRim).Children(func() {
+			ui.Icon(c, iconCoffee).FontSize(13).TextColor(sl.pillInk)
+			ui.Text(c, i18n.T("请我喝杯咖啡")).FontSize(12).FontWeight(600).TextColor(sl.pillInk).SingleLine()
+		})
+
+		ui.Text(c, i18n.T("喜欢 ArcMD 吗？")).Margin(14, 0, 0, 0).FontSize(22).FontWeight(700).
+			TextColor(sl.title).TextAlign(textAlign)
+
+		ui.Box(c.Key("sponsor-wave")).Margin(3, 0, 0, 0).Size(142, 8).Draw(func(pt *ui.Painter, r ui.Rect) {
+			paintSponsorWave(pt, r, sl.wave)
+		})
+
+		ui.Text(c, i18n.T("ArcMD 由个人用心打磨，永久开源免费。\n如果它让你的写作更顺手，欢迎微信扫码赞赏，\n为下一次 120 Hz 的更新添一点灵感与温暖。")).
+			Margin(14, 0, 0, 0).FillWidth().FontSize(13).LineHeight(1.7).
+			TextColor(sl.body).TextAlign(textAlign)
+
+		chips := ui.Row(c.Key("sponsor-chips")).Margin(20, 0, 0, 0).Gap(10).AlignItems(ui.Center).Wrap()
+		if centered {
+			chips.Justify(ui.Center)
+		}
+		chips.Children(func() {
+			ui.Row(c.Key("sponsor-wechat-chip")).Padding(5, 12, 5, 9).Gap(6).Radius(99).AlignItems(ui.Center).
+				Background(sl.chipBg).Border(1, sl.chipRim).Children(func() {
+				ui.Box(c.Key("sponsor-wechat-icon")).Size(16, 16).Draw(func(pt *ui.Painter, r ui.Rect) {
+					paintWeChatBadge(pt, r, sl.wechatBg)
+				})
+				ui.Text(c, i18n.T("微信赞赏码")).FontSize(12).FontWeight(600).TextColor(sl.wechatInk).SingleLine()
+			})
+
+			ui.Row(c.Key("sponsor-author-chip")).Padding(5, 14).Radius(99).AlignItems(ui.Center).
+				Background(sl.chipBg).Border(1, sl.chipRim).Children(func() {
+				ui.Text(c, "Cizai_").Font("monospace").FontSize(11.5).FontWeight(500).TextColor(sl.chipInk).SingleLine()
+			})
+		})
+	})
+}
+
+func sponsorQRTray(c *ui.Context, sl sponsorLook, qrSize float32) {
+	trayW := qrSize + 22
+	tray := ui.Column(c.Key("sponsor-tray")).Width(trayW).Padding(10, 10, 12, 10).Radius(18).
+		Background(white).Border(1, sl.trayRim).Shadow(0, 4, 14, 0, sl.trayShadow).
+		AlignItems(ui.Center).Shrink(0)
+	tray.Children(func() {
+		ui.Box(c.Key("sponsor-qr-wrap")).Size(qrSize, qrSize).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			paintQRBrackets(pt, r, sl.bracket)
+		}).Children(func() {
+			ui.Image(c, sponsorQRBitmap()).Size(qrSize, qrSize)
+		})
+		ui.Text(c, i18n.T("微信扫一扫 · 赞赏作者")).Margin(4, 0, 0, 0).FontSize(11.5).FontWeight(500).
+			TextColor(sl.scanHint).SingleLine()
+	})
+}
+
+func paintSponsorCardBg(pt *ui.Painter, r ui.Rect, sl sponsorLook) {
+	const radius float32 = 20
+	pt.FillGradient(r, ui.LinearGradient{From: sl.bgFrom, To: sl.bgTo, Angle: 135}, radius)
+	pt.FillRadialGradient(r, ui.RadialGradient{
+		Center: ui.Point{X: 0.14, Y: 0.16},
+		Radius: 210,
+		Oklab:  true,
+		Stops: []ui.GradientStop{
+			{Color: sl.glowAmber, At: 0},
+			{Color: ui.Transparent, At: 1},
+		},
+	}, radius)
+	pt.FillRadialGradient(r, ui.RadialGradient{
+		Center: ui.Point{X: 0.84, Y: 0.86},
+		Radius: 200,
+		Oklab:  true,
+		Stops: []ui.GradientStop{
+			{Color: sl.glowGold, At: 0},
+			{Color: ui.Transparent, At: 1},
+		},
+	}, radius)
+	pt.Stroke(r, sl.border, radius, 1)
+}
+
+func paintSponsorWave(pt *ui.Painter, r ui.Rect, c ui.Color) {
+	path := &ui.Path{}
+	path.MoveTo(r.X+1, r.Y+4.5)
+	path.QuadTo(r.X+24, r.Y+1.5, r.X+48, r.Y+4.2)
+	path.QuadTo(r.X+72, r.Y+6.8, r.X+96, r.Y+3.8)
+	path.QuadTo(r.X+118, r.Y+1.5, r.X+140, r.Y+4.6)
+	pt.StrokePath(path, 2.2, c)
+}
+
+func paintWeChatBadge(pt *ui.Painter, r ui.Rect, bg ui.Color) {
+	pt.Fill(r, bg, r.W/2)
+	path := &ui.Path{}
+	path.MoveTo(r.X+4.5, r.Y+8.3)
+	path.LineTo(r.X+6.9, r.Y+10.7)
+	path.LineTo(r.X+11.6, r.Y+5.7)
+	pt.StrokePath(path, 1.6, white)
+}
+
+func paintQRBrackets(pt *ui.Painter, r ui.Rect, c ui.Color) {
+	const inset float32 = 2
+	const arm float32 = 10
+	const rad float32 = 3
+	x0, y0 := r.X+inset, r.Y+inset
+	x1, y1 := r.X+r.W-inset, r.Y+r.H-inset
+
+	path := &ui.Path{}
+	// Top-left
+	path.MoveTo(x0, y0+arm).LineTo(x0, y0+rad).QuadTo(x0, y0, x0+rad, y0).LineTo(x0+arm, y0)
+	// Top-right
+	path.MoveTo(x1-arm, y0).LineTo(x1-rad, y0).QuadTo(x1, y0, x1, y0+rad).LineTo(x1, y0+arm)
+	// Bottom-left
+	path.MoveTo(x0, y1-arm).LineTo(x0, y1-rad).QuadTo(x0, y1, x0+rad, y1).LineTo(x0+arm, y1)
+	// Bottom-right
+	path.MoveTo(x1-arm, y1).LineTo(x1-rad, y1).QuadTo(x1, y1, x1, y1-rad).LineTo(x1, y1-arm)
+	pt.StrokePath(path, 1.5, c)
 }
 
 // byteSize is a size for people: "1.4 MB".

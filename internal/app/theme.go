@@ -2539,3 +2539,71 @@ func oklabMixColor(from, to ui.Color, t float64) ui.Color {
 	b := b1 + (b2-b1)*t
 	return oklchToColor(L, math.Hypot(a, b), math.Atan2(b, a))
 }
+
+// sponsorLook holds the warm editorial palette for the horizontal appreciation card modal.
+type sponsorLook struct {
+	bgFrom, bgTo, border ui.Color
+	glowAmber, glowGold  ui.Color
+	pillBg, pillRim      ui.Color
+	pillInk              ui.Color
+	title, body, wave    ui.Color
+	chipBg, chipRim      ui.Color
+	chipInk              ui.Color
+	wechatBg, wechatInk  ui.Color
+	trayRim, trayShadow  ui.Color
+	bracket, scanHint    ui.Color
+	closeInk, closeHover ui.Color
+}
+
+func sponsorColors(dark bool) sponsorLook {
+	if dark {
+		return sponsorLook{
+			bgFrom:     ui.Hex("#1F2023"),
+			bgTo:       ui.Hex("#23211D"),
+			border:     ui.Hex("#34363E"),
+			glowAmber:  ui.Hex("#F59F5B").Alpha(0.14),
+			glowGold:   ui.Hex("#E2B04A").Alpha(0.12),
+			pillBg:     ui.Hex("#322720"),
+			pillRim:    ui.Hex("#533C2C"),
+			pillInk:    ui.Hex("#F7B581"),
+			title:      ui.Hex("#ECEEF2"),
+			body:       ui.Hex("#A2A8B4"),
+			wave:       ui.Hex("#F59F5B").Alpha(0.88),
+			chipBg:     ui.Hex("#272A31"),
+			chipRim:    ui.Hex("#383C46"),
+			chipInk:    ui.Hex("#D0D5DF"),
+			wechatBg:   ui.Hex("#07C160"),
+			wechatInk:  ui.Hex("#2DD87E"),
+			trayRim:    ui.Hex("#3F434D"),
+			trayShadow: black.Alpha(0.32),
+			bracket:    ui.Hex("#E5D4B3"),
+			scanHint:   ui.Hex("#59636E"),
+			closeInk:   ui.Hex("#A2A8B4").Alpha(0.8),
+			closeHover: white.Alpha(0.08),
+		}
+	}
+	return sponsorLook{
+		bgFrom:     ui.Hex("#FFFDFB"),
+		bgTo:       ui.Hex("#FBF6EE"),
+		border:     ui.Hex("#E6DDD5"),
+		glowAmber:  ui.Hex("#F59F5B").Alpha(0.18),
+		glowGold:   ui.Hex("#E2B04A").Alpha(0.14),
+		pillBg:     ui.Hex("#FFF0E3"),
+		pillRim:    ui.Hex("#F3D3B8"),
+		pillInk:    ui.Hex("#9E4C16"),
+		title:      ui.Hex("#1F2328"),
+		body:       ui.Hex("#59636E"),
+		wave:       ui.Hex("#EA853B").Alpha(0.88),
+		chipBg:     white,
+		chipRim:    ui.Hex("#E6DFD8"),
+		chipInk:    ui.Hex("#323842"),
+		wechatBg:   ui.Hex("#07C160"),
+		wechatInk:  ui.Hex("#079E4F"),
+		trayRim:    ui.Hex("#EAE2DA"),
+		trayShadow: ui.RGBA(62, 42, 30, 0.08),
+		bracket:    ui.Hex("#E5D4B3"),
+		scanHint:   ui.Hex("#59636E"),
+		closeInk:   ui.Hex("#59636E").Alpha(0.75),
+		closeHover: ui.RGBA(28, 25, 23, 0.06),
+	}
+}

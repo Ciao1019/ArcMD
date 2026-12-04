@@ -1333,7 +1333,7 @@ func (a *App) settingsAbout(c *ui.Context, pal settingsLook, narrow bool) {
 		})
 
 		// Whisper-quiet colophon footer links.
-		ui.Row(c.Key("about-footer")).Margin(16, 0, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("about-footer")).Margin(16, 0, 0, 0).Gap(10).AlignItems(ui.Center).Justify(ui.Center).Wrap().Children(func() {
 			repoLink := ui.Link(c.Key("repository"), i18n.T("GitHub 开源仓库"), repoURL).
 				FontSize(12).FontWeight(500).TextColor(pal.aboutSign).NoWrap().
 				Tooltip(i18n.T("在浏览器中打开 GitHub 开源仓库"))
@@ -1358,6 +1358,28 @@ func (a *App) settingsAbout(c *ui.Context, pal settingsLook, narrow bool) {
 			})
 			if tourBtn.Clicked() {
 				a.startTour()
+			}
+
+			ui.Text(c, "·").FontSize(12).TextColor(pal.aboutSign.Alpha(0.45))
+
+			coffeeBtn := ui.ButtonBase(c.Key("about-sponsor")).Padding(2, 4).Radius(4).
+				Center().Cursor(ui.CursorPointer).
+				Label(i18n.T("请作者喝杯咖啡")).Tooltip(i18n.T("微信扫码赞赏作者"))
+			coffeeInk := pal.aboutSign
+			if coffeeBtn.Hovered() {
+				coffeeInk = pal.aboutHeading
+			}
+			coffeeBtn.Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, iconCoffee).FontSize(12).TextColor(coffeeInk)
+					txt := ui.Text(c, i18n.T("请作者喝杯咖啡")).FontSize(12).FontWeight(500).TextColor(coffeeInk).NoWrap()
+					if coffeeBtn.Hovered() {
+						txt.Underline()
+					}
+				})
+			})
+			if coffeeBtn.Clicked() {
+				a.openSponsor()
 			}
 		})
 	})

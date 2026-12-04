@@ -31,7 +31,7 @@
 
 <br><br>
 
-[书写交互](#行云流水的书写交互) · [空间与阅读](#空间与阅读亮点) · [原生 Markdown](#原生-markdown不绑架你的文件) · [功能全景](#功能全景) · [常用快捷键](#常用快捷键) · [性能](#性能) · [从源码运行](#从源码运行) · [参与贡献](#参与贡献) · [路线图](https://github.com/Ciao1019/ArcMD/issues/80)
+[书写交互](#行云流水的书写交互) · [空间与阅读](#空间与阅读亮点) · [原生 Markdown](#原生-markdown不绑架你的文件) · [功能全景](#功能全景) · [常用快捷键](#常用快捷键) · [性能](#性能) · [从源码运行](#从源码运行) · [参与贡献](#参与贡献) · [请我喝杯咖啡](#请我喝杯咖啡) · [路线图](https://github.com/Ciao1019/ArcMD/issues/80)
 
 </div>
 
@@ -224,6 +224,18 @@ ARCMD_SNAPSHOT=/tmp/arcmd-shots CGO_ENABLED=0 go test -run Snapshot ./internal/a
 
 [![Ciao1019/ArcMD on GitRanks: contributors](https://gitranks.com/badge/repo/Ciao1019/ArcMD/contributors-wall.svg?rows=5)](https://gitranks.com/repo/Ciao1019/ArcMD)
 
+## 请我喝杯咖啡
+
+<div align="center">
+
+<img src="docs/images/readme/sponsor-wechat-zh-CN.png" width="680" alt="请我喝杯咖啡 — Cizai_ 的微信赞赏码" />
+
+<br>
+
+<sub>如果 ArcMD 对你有帮助，点一颗 ⭐ Star 同样是最好的支持。</sub>
+
+</div>
+
 ## Star History
 
 <a href="https://www.star-history.com/?repos=ciao1019%2Farcmd&type=timeline&legend=top-left">
@@ -233,7 +245,6 @@ ARCMD_SNAPSHOT=/tmp/arcmd-shots CGO_ENABLED=0 go test -run Snapshot ./internal/a
    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=ciao1019/arcmd&type=date&legend=top-left" />
  </picture>
 </a>
-
 
 ## 致谢
 

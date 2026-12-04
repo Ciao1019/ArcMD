@@ -31,7 +31,7 @@
 
 <br><br>
 
-[Writing Flow](#writing-in-flow) · [Spaces & Reading](#spaces--reading-highlights) · [Native Markdown](#native-markdown-yours-forever) · [Features](#features-at-a-glance) · [Shortcuts](#essential-shortcuts) · [Performance](#performance) · [Build from source](#build-from-source) · [Contributing](#contributing) · [Roadmap](https://github.com/Ciao1019/ArcMD/issues/80)
+[Writing Flow](#writing-in-flow) · [Spaces & Reading](#spaces--reading-highlights) · [Native Markdown](#native-markdown-yours-forever) · [Features](#features-at-a-glance) · [Shortcuts](#essential-shortcuts) · [Performance](#performance) · [Build from source](#build-from-source) · [Contributing](#contributing) · [Buy Me a Coffee](#buy-me-a-coffee) · [Roadmap](https://github.com/Ciao1019/ArcMD/issues/80)
 
 </div>
 
@@ -231,6 +231,18 @@ If ArcMD is useful to you, a **⭐ Star** in the top-right corner means a lot!
 ## Contributors
 
 [![Ciao1019/ArcMD on GitRanks: contributors](https://gitranks.com/badge/repo/Ciao1019/ArcMD/contributors-wall.svg?rows=5)](https://gitranks.com/repo/Ciao1019/ArcMD)
+
+## Buy Me a Coffee
+
+<div align="center">
+
+<img src="docs/images/readme/sponsor-wechat-en.png" width="680" alt="Buy Me a Coffee — WeChat Reward Code for Cizai_" />
+
+<br>
+
+<sub>If ArcMD helps your workflow, starring the repo with a ⭐ is also a wonderful way to support the project.</sub>
+
+</div>
 
 ## Star History
 

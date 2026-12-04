@@ -216,6 +216,7 @@ func (a *App) View(c *ui.Context) {
 	a.versionsView(c)
 	a.updateWindowView(c)
 	a.communityGroupView(c)
+	a.sponsorView(c)
 	a.pdfExportView(c)
 	a.imageExportView(c)
 	a.docxExportView(c)

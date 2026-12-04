@@ -136,6 +136,7 @@ type updateState struct {
 	// window shows the update window on phase; failure is why it failed.
 	window        bool
 	communityOpen bool
+	sponsorOpen   bool
 	phase         updatePhase
 	failure       string
 	// told is the last notice toasted, toast the one showing.
@@ -419,6 +420,12 @@ func (a *App) openUpdatePage(url string) {
 // openCommunityGroup opens the community QR code dialog from the post-update banner.
 func (a *App) openCommunityGroup() {
 	a.updates.communityOpen = true
+}
+
+// openSponsor opens the WeChat appreciation QR code dialog from the
+// post-update banner or Settings → About.
+func (a *App) openSponsor() {
+	a.updates.sponsorOpen = true
 }
 
 // updateToastTick toasts the banner's news while the sidebar is hidden.
