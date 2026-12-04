@@ -252,11 +252,8 @@ type Editor struct {
 	// fades the blocks but the caret's, as focus mode does.
 	typewriter, dim bool
 	// header is the page's icon and cover (header.go).
-	header headerState
-	// A preview click can select the formula or just position its context
-	// menu. Neither opens TeX until the user activates the source.
-	mathPreviewID               string
-	mathPreviewSelected         bool
+	header                      headerState
+	sourcePreview               sourcePreview
 	mathEditing, laidMath       string
 	mermaidEditing, laidMermaid string
 	boardEditing, laidBoard     string
@@ -1016,7 +1013,7 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 		return
 	}
 	e.readOnlySpace = false
-	e.mathPreviewID = ""
+	e.sourcePreview = sourcePreview{}
 	e.revealFoldedCodeForEdit(r)
 	if !e.Composing() && r == nil && e.Anchor == e.Caret && text != "" {
 		if leaf := e.Engine.LeafAt(e.Caret); isAtomicVisualBlock(leaf.Block) {
@@ -1054,7 +1051,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		return
 	}
 	e.readOnlySpace = false
-	e.mathPreviewID = ""
+	e.sourcePreview = sourcePreview{}
 	e.revealFoldedCodeForEdit(r)
 	if !e.Composing() && r == nil && e.Anchor == e.Caret && text != "" {
 		if leaf := e.Engine.LeafAt(e.Caret); isAtomicVisualBlock(leaf.Block) {
@@ -1166,6 +1163,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 		e.findShortcuts(c)
 	}
 	e.revealCaret()
+	e.watchSourcePreview()
 	e.watchMath()
 	e.watchMermaid()
 	e.watchInline()
@@ -1330,8 +1328,8 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 				} else {
 					e.focused = surface.Focused()
 				}
-				// Layout used the old focus. Rebuild now if the TeX source panel should change.
-				if wasFocused != e.focused && e.activeDisplayMath() != e.mathEditing {
+				// Layout used the old focus. Rebuild if a source panel should change.
+				if wasFocused != e.focused && (e.activeDisplayMath() != e.mathEditing || e.activeMermaid() != e.mermaidEditing) {
 					c.After(0)
 				}
 				px, py, geomInside := surface.PointerPosition()
@@ -2473,7 +2471,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					// The source well is a background, below the selection and TeX.
 					e.paintMath(p, bounds, r, t)
 				}
-				previewSelected := e.mathPreviewSelected && r.mathHidden && r.math != nil && r.leaf.Block.ID == e.mathPreviewID && (e.focused || e.ctxMenuOpen) && !e.ReadOnly && !e.printing
+				previewSelected := e.sourcePreview.selected && r.leaf.Block.ID == e.sourcePreview.id && (r.mathHidden && r.math != nil || r.mermaidHidden && r.mermaid != nil) && (e.focused || e.ctxMenuOpen) && !e.ReadOnly && !e.printing
 				textSelected := (e.focused || e.ctxMenuOpen || e.selMenuOpen()) && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID
 				if len(e.blocks.ids) == 0 && (previewSelected || textSelected) {
 					if r.mathHidden && r.math != nil {
@@ -2682,7 +2680,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	inlineCaretDoc, hasInlineCaret := e.paintInlineMathPopover(p, bounds, t)
 	caretMoving := false
 	caretBlock := e.Engine.LeafAt(e.Caret).Block
-	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.mathPreviewID != caretBlock.ID {
+	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.sourcePreview.id != caretBlock.ID {
 		var targetDoc ui.Rect
 		hasTarget := false
 		if hasInlineCaret {
@@ -3373,8 +3371,8 @@ func (e *Editor) blur() {
 	e.inlinePopRect = ui.Rect{}
 	e.inlinePopLayout = nil
 	e.inlineScroll = inlineSourceScroll{}
-	e.mathPreviewID, e.mathEditing = "", ""
-	e.mermaidEditing = ""
+	e.sourcePreview = sourcePreview{}
+	e.mathEditing, e.mermaidEditing = "", ""
 	e.slashOpen = false
 	e.resetSlashSub()
 	e.wiki.open = false
