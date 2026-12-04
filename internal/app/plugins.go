@@ -62,9 +62,12 @@ type pluginState struct {
 }
 
 type pluginRunState struct {
-	busy   bool
-	status string
-	err    string
+	busy               bool
+	status             string
+	err                string
+	pendingSync        bool
+	pendingSyncTrigger string
+	pendingSyncQuiet   bool
 }
 
 type pluginInstallState struct {
@@ -1438,6 +1441,19 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 	}
 	st := a.pluginRunState(p.Manifest.ID)
 	if st.busy {
+		if p.Manifest.ID == cloudSyncPluginID && cmdID == "sync-now" {
+			trig, _ := args["trigger"].(string)
+			if !st.pendingSync {
+				st.pendingSync = true
+				st.pendingSyncTrigger = trig
+				st.pendingSyncQuiet = quiet
+			} else {
+				st.pendingSyncQuiet = st.pendingSyncQuiet && quiet
+				if trig == "post-merge" || (!quiet && st.pendingSyncTrigger != "post-merge") {
+					st.pendingSyncTrigger = trig
+				}
+			}
+		}
 		return
 	}
 	inst, err := a.ensurePluginInstance(p)
@@ -1581,8 +1597,26 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 				a.openMergeForConflict(conflicts[0])
 			}
 		}
+		if st.pendingSync {
+			trig := st.pendingSyncTrigger
+			pQuiet := st.pendingSyncQuiet
+			st.pendingSync = false
+			st.pendingSyncTrigger = ""
+			st.pendingSyncQuiet = false
+			if cur := a.findInstalledPlugin(p.Manifest.ID); cur != nil && cur.Enabled {
+				var nextArgs map[string]any
+				if trig != "" {
+					nextArgs = map[string]any{"trigger": trig}
+				}
+				a.runPluginCommand(cur, "sync-now", nextArgs, pQuiet)
+			}
+		}
 	}
 
+	timeout := 2 * time.Minute
+	if p.Manifest.ID == cloudSyncPluginID && cmdID == "sync-now" {
+		timeout = 10 * time.Minute
+	}
 	parentCtx := a.pluginsUI.runCtx
 	if parentCtx == nil {
 		parentCtx = context.Background()
@@ -1590,14 +1624,14 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 	baseCtx := plugin.WithSpaceService(parentCtx, spaceSvc)
 	post := a.asyncPost()
 	if a.pluginsUI.sync || post == nil {
-		ctx, cancel := context.WithTimeout(baseCtx, 2*time.Minute)
+		ctx, cancel := context.WithTimeout(baseCtx, timeout)
 		resp, err := inst.Invoke(ctx, req)
 		cancel()
 		finish(resp, err)
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(baseCtx, 2*time.Minute)
+		ctx, cancel := context.WithTimeout(baseCtx, timeout)
 		defer cancel()
 		resp, err := inst.Invoke(ctx, req)
 		post(func() { finish(resp, err) })

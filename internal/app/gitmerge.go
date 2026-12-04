@@ -47,6 +47,7 @@ type persistedConflict struct {
 
 type persistedBaseline struct {
 	Version int                             `json:"version"`
+	Target  string                          `json:"target,omitempty"`
 	Files   map[string]persistedBaselineRow `json:"files"`
 }
 
@@ -330,6 +331,8 @@ func markBaselineResolvedAgainstRemote(stateDir, spaceID, rel string, rSize int6
 		pb = persistedBaseline{Version: 1, Files: map[string]persistedBaselineRow{}}
 	}
 	row := pb.Files[rel]
+	row.LocalSize = -1
+	row.LocalModNano = 0
 	row.LocalSHA256 = "resolved-pending-upload"
 	row.RemoteSize = rSize
 	row.RemoteETag = rETag
@@ -884,8 +887,9 @@ func (a *App) commitThreeWayMerge() {
 	stateDir := a.cloudSyncStateDir()
 	if hasRemoteMeta {
 		markBaselineResolvedAgainstRemote(stateDir, sp.ID, mergedRel, rSize, rETag, rModUnix)
+	} else {
+		writeCloudBaseSnapshot(stateDir, sp.ID, mergedRel, mergedText)
 	}
-	writeCloudBaseSnapshot(stateDir, sp.ID, mergedRel, mergedText)
 
 	delete(a.pageTrees, sp.ID)
 	a.saveState()
