@@ -69,6 +69,14 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 		return true
 	}
 	e.sync()
+	if ev.Button == 0 {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			e.pressedCodeID = e.codeCardAt(ev.X, ev.Y)
+		case ui.InputPointerUp:
+			e.pressedCodeID = ""
+		}
+	}
 	if ev.Kind == ui.InputPointerDown && ev.Button == 0 && e.inInlineMathPopover(ev.X, ev.Y) {
 		e.UnmarkText()
 		e.clearBlocks()

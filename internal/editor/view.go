@@ -119,6 +119,7 @@ type Editor struct {
 	cacheTheme                                     ui.Theme
 	ready, focused, dragging, reveal               bool
 	selectionDrag                                  selectionDrag
+	pressedCodeID, contextCodeID                   string
 	preferredX                                     float32
 	vertical                                       bool
 	lastInput                                      time.Time
@@ -2301,7 +2302,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					e.paintColumn(p, r, d)
 				}
 			case "code":
-				e.paintCodeCardDecoration(p, bounds, d, ddx, ddy, t)
+				e.paintCodeCardDecoration(p, bounds, d, ddx, ddy)
 			case "raw":
 				pg := e.page
 				p.Fill(r, pg.CodeFill, 8)
@@ -3359,6 +3360,7 @@ func (e *Editor) blur() {
 	e.clearBlocks()
 	e.blocks.marquee, e.blocks.marqueeArm = false, false
 	e.dragging = false
+	e.pressedCodeID = ""
 	e.pendingLink = linkSpan{}
 	e.pendingToggleID = ""
 	e.inlineEditing = ""
