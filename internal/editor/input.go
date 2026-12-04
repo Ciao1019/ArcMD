@@ -73,6 +73,7 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 		e.UnmarkText()
 		e.clearBlocks()
 		e.pendingLink = linkSpan{}
+		e.pendingToggleID = ""
 		e.markPop = markPopover{}
 		at := e.inlineMathSourceIndex(ev.X)
 		e.startTextSelection(ev, at)
@@ -146,6 +147,7 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 		}
 		e.blurStage = blurIdle
 		e.pendingLink = linkSpan{}
+		e.pendingToggleID = ""
 		e.UnmarkText()
 		e.clearBlocks()
 		at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y})
@@ -182,6 +184,12 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 			if span, ok := e.linkAtPoint(ev.X, ev.Y, !e.directLinks); ok {
 				e.pendingLink = span
 				e.pendingLinkDown = ui.Point{X: ev.X, Y: ev.Y}
+			}
+		}
+		if e.ReadOnly && e.pendingLink.url == "" && ev.Mods == 0 && ev.Clicks < 2 {
+			if r := e.rowAt(at); r != nil && r.leaf.Block != nil && r.leaf.Block.Kind == "toggle" && e.Doc.CanFold(r.leaf.Block.ID) {
+				e.pendingToggleID = r.leaf.Block.ID
+				e.pendingToggleDown = ui.Point{X: ev.X, Y: ev.Y}
 			}
 		}
 		e.markPop = markPopover{}
@@ -226,9 +234,16 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 		if dx*dx+dy*dy > 9 {
 			e.pendingLink = linkSpan{}
 		}
+		if e.pendingToggleID != "" {
+			tdx, tdy := ev.X-e.pendingToggleDown.X, ev.Y-e.pendingToggleDown.Y
+			if tdx*tdx+tdy*tdy > 9 {
+				e.pendingToggleID = ""
+			}
+		}
 		e.extendSelection(ev.X, min(max(ev.Y, e.Scroll.Y), e.Scroll.Y+e.viewport))
 		if e.Anchor != e.Caret {
 			e.pendingLink = linkSpan{}
+			e.pendingToggleID = ""
 		}
 		return true
 	case ui.InputPointerUp:
@@ -246,6 +261,12 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 						e.openLinkSpan(span)
 					}
 				}
+			}
+		}
+		if id := e.pendingToggleID; id != "" {
+			e.pendingToggleID = ""
+			if e.Anchor == e.Caret {
+				e.toggleFold(id)
 			}
 		}
 		return true

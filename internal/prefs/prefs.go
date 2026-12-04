@@ -33,6 +33,13 @@ const (
 	DefaultOutlineWidth float32 = 248
 )
 
+// Assistant panel width bounds and default in DIPs; 0 in prefs.json means DefaultAssistantWidth.
+const (
+	MinAssistantWidth     float32 = 300
+	MaxAssistantWidth     float32 = 720
+	DefaultAssistantWidth float32 = 380
+)
+
 // Prefs are the preferences.
 type Prefs struct {
 	Version    int     `json:"version"`
@@ -85,6 +92,7 @@ type Prefs struct {
 	OutlineDensity  string  `json:"outlineDensity,omitempty"`
 	OutlinePosition string  `json:"outlinePosition,omitempty"`
 	OutlineWidth    float32 `json:"outlineWidth,omitempty"`
+	AssistantWidth  float32 `json:"assistantWidth,omitempty"`
 	// PreferPresetPaper uses the selected swatch's background even when
 	// style.json specifies a paper color. Other style fields still apply.
 	PreferPresetPaper bool `json:"preferPresetPaper,omitempty"`
@@ -345,6 +353,30 @@ func (p *Prefs) EffectiveOutlineWidth() float32 {
 	return NormalizeOutlineWidth(p.OutlineWidth)
 }
 
+// NormalizeAssistantWidth clamps width to [MinAssistantWidth, MaxAssistantWidth]
+// rounded to whole DIPs, returning DefaultAssistantWidth for invalid or non-positive values.
+func NormalizeAssistantWidth(w float32) float32 {
+	if math.IsNaN(float64(w)) || math.IsInf(float64(w), 0) || w <= 0 {
+		return DefaultAssistantWidth
+	}
+	d := float32(math.Round(float64(w)))
+	if d < MinAssistantWidth {
+		return MinAssistantWidth
+	}
+	if d > MaxAssistantWidth {
+		return MaxAssistantWidth
+	}
+	return d
+}
+
+// EffectiveAssistantWidth returns the assistant panel width in DIPs (380 when unset).
+func (p *Prefs) EffectiveAssistantWidth() float32 {
+	if p == nil {
+		return DefaultAssistantWidth
+	}
+	return NormalizeAssistantWidth(p.AssistantWidth)
+}
+
 // OutlineOnRight reports whether the outline panel sits on the right side of the page.
 func (p *Prefs) OutlineOnRight() bool {
 	return p != nil && p.OutlinePosition == "right"
@@ -384,6 +416,14 @@ func (p *Prefs) normalize() {
 			p.OutlineWidth = 0
 		} else {
 			p.OutlineWidth = w
+		}
+	}
+	if p.AssistantWidth != 0 {
+		w := NormalizeAssistantWidth(p.AssistantWidth)
+		if w == DefaultAssistantWidth {
+			p.AssistantWidth = 0
+		} else {
+			p.AssistantWidth = w
 		}
 	}
 	if !(p.FontSize >= 12 && p.FontSize <= 28) {

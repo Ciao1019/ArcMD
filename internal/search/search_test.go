@@ -497,3 +497,97 @@ func TestDiskBackedCacheSearchBacklinksTagsAndIncrementalRefresh(t *testing.T) {
 		t.Fatalf("healed Search = %+v", hits)
 	}
 }
+
+func TestCodeSpansExcludeCodeTagsAndLinksButKeepFullTextSearch(t *testing.T) {
+	dir := t.TempDir()
+	codeOnly := "#include \"simdjson/jsonparser.h\"\n[[NotALink]]\n正文 #性能优化"
+	bothCodeAndProse := "#include \"foo.h\"\n正文讨论 #include 和 #性能优化"
+	write(t, dir, "CodeOnly.md", codeOnly)
+	write(t, dir, "Both.md", bothCodeAndProse)
+	write(t, dir, "NotALink.md", "target doc")
+
+	extract := func(_, content string) (Extracted, error) {
+		var spans [][2]int
+		if idx := strings.Index(content, "\n"); idx >= 0 && strings.HasPrefix(content, "#include") {
+			line1End := idx
+			spans = append(spans, [2]int{0, line1End})
+		}
+		if idx := strings.Index(content, "[[NotALink]]"); idx >= 0 {
+			spans = append(spans, [2]int{idx, idx + len("[[NotALink]]")})
+		}
+		return Extracted{Text: content, CodeSpans: spans}, nil
+	}
+	roots := []Root{{Space: "sp", Path: dir}}
+
+	checkIndex := func(label string, idx *Index) {
+		t.Helper()
+		// Full-text search still finds simdjson inside code.
+		if hits := idx.Search("simdjson", nil, 10); len(hits) != 1 || hits[0].Path != "CodeOnly.md" {
+			t.Fatalf("%s: Search(simdjson) = %+v", label, hits)
+		}
+		// Tag listing ignores #include in CodeOnly.md, keeps #include in Both.md prose, and keeps #性能优化 in both.
+		tags := idx.Tags(nil)
+		tagCounts := map[string]int{}
+		for _, tc := range tags {
+			tagCounts[tc.Name] = tc.Count
+		}
+		if tagCounts["性能优化"] != 2 || tagCounts["include"] != 1 {
+			t.Fatalf("%s: Tags = %+v, want 性能优化=2 include=1", label, tags)
+		}
+		// Tagged("include") hits only Both.md with Count==1 and snippet pointing to prose, not code.
+		hits := idx.Tagged("include", nil)
+		if len(hits) != 1 || hits[0].Path != "Both.md" || hits[0].Count != 1 || !strings.Contains(hits[0].Snippet, "正文讨论") {
+			t.Fatalf("%s: Tagged(include) = %+v", label, hits)
+		}
+		// TagsOf excludes code tags.
+		docTags, ok := idx.TagsOf("sp", "CodeOnly.md")
+		if !ok || len(docTags) != 1 || docTags[0] != "性能优化" {
+			t.Fatalf("%s: TagsOf(CodeOnly.md) = %v, %v", label, docTags, ok)
+		}
+		// Backlinks ignores [[NotALink]] inside CodeSpans.
+		if bl := idx.Backlinks("NotALink", Live{Space: "sp", Path: "NotALink.md"}, nil); len(bl) != 0 {
+			t.Fatalf("%s: Backlinks(NotALink) = %+v, want 0", label, bl)
+		}
+	}
+
+	// 1. Inline cache mode.
+	cachePath := filepath.Join(t.TempDir(), "inline-cache.bin")
+	ix, _ := RefreshToCache(nil, roots, cachePath, extract, nil)
+	checkIndex("inline-refresh", ix)
+	loadedInline, err := LoadCache(cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkIndex("inline-loaded", loadedInline)
+
+	// 2. Disk-backed spilled cache mode.
+	prevBudget := inlineTextBudget
+	inlineTextBudget = 1
+	t.Cleanup(func() { inlineTextBudget = prevBudget })
+	spilledPath := filepath.Join(t.TempDir(), "spilled-cache.bin")
+	ixSpilled, _ := RefreshToCache(nil, roots, spilledPath, extract, nil)
+	checkIndex("spilled-refresh", ixSpilled)
+	loadedSpilled, err := LoadCache(spilledPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkIndex("spilled-loaded", loadedSpilled)
+
+	// 3. WithLive overlay respects CodeSpans.
+	liveText := "#define BAR\n[[NotALink]]\n#live-tag"
+	over := loadedSpilled.WithLive([]Live{{
+		Space:     "sp",
+		Path:      "CodeOnly.md",
+		Text:      liveText,
+		CodeSpans: [][2]int{{0, len("#define BAR\n[[NotALink]]")}},
+	}})
+	if dt, ok := over.TagsOf("sp", "CodeOnly.md"); !ok || len(dt) != 1 || dt[0] != "live-tag" {
+		t.Fatalf("WithLive TagsOf = %v, %v", dt, ok)
+	}
+	if hits := over.Tagged("define", nil); len(hits) != 0 {
+		t.Fatalf("WithLive Tagged(define) = %+v, want 0", hits)
+	}
+	if bl := over.Backlinks("NotALink", Live{Space: "sp", Path: "NotALink.md"}, nil); len(bl) != 0 {
+		t.Fatalf("WithLive Backlinks = %+v, want 0", bl)
+	}
+}

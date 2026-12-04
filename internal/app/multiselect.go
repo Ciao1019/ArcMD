@@ -767,6 +767,7 @@ func (a *App) trashGroup(group []string) {
 		}
 		a.forgetCopied(sp.ID, rel)
 		a.state.Forget(sp.ID, rel)
+		a.forgetReadingPositions(sp.ID, rel)
 		trashed = append(trashed, rel)
 	}
 	a.clearPicks("")

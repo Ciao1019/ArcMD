@@ -83,3 +83,32 @@ func TestSunCycleContinuousAcross24Hours(t *testing.T) {
 		prev = cur
 	}
 }
+
+func TestSunCycleBinaryDarkAcross24Hours(t *testing.T) {
+	flips := 0
+	var prevDark bool
+	for m := 0; m < 24*60; m++ {
+		at := time.Date(2026, 12, 3, m/60, m%60, 0, 0, time.Local)
+		cur := SunAt(at)
+		wantDarkness := 0.0
+		if cur.Dark {
+			wantDarkness = 1.0
+		}
+		if cur.Darkness != wantDarkness {
+			t.Fatalf("%02d:%02d Darkness = %v, want %v (Dark=%v)", m/60, m%60, cur.Darkness, wantDarkness, cur.Dark)
+		}
+		if m > 0 && cur.Dark != prevDark {
+			flips++
+		}
+		prevDark = cur.Dark
+	}
+	if flips > 2 {
+		t.Fatalf("expected at most 2 Dark transitions per day (sunrise/sunset), got %d", flips)
+	}
+	if got := SunAt(time.Date(2026, 12, 3, 6, 40, 0, 0, time.Local)); got.Dark {
+		t.Fatalf("expected 06:40 to use light chrome ink, got Dark=true")
+	}
+	if got := SunAt(time.Date(2026, 12, 3, 18, 7, 0, 0, time.Local)); !got.Dark {
+		t.Fatalf("expected 18:07 to use dark chrome light ink, got Dark=false")
+	}
+}

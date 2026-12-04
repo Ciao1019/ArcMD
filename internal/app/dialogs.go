@@ -34,8 +34,11 @@ type spaceForm struct {
 	knob int
 	// cardOpen shows the theme card beside the sidebar; iconsOpen shows the
 	// icon picker.
-	cardOpen, iconsOpen bool
-	picker              iconPickerState
+	cardOpen, iconsOpen    bool
+	externalHistory        bool
+	externalHistoryTouched bool
+	folderInfo             draftFolderInfo
+	picker                 iconPickerState
 }
 
 // syncTimeGradient clears TimeGradient once the form's colors or appearance
@@ -165,6 +168,19 @@ func (a *App) submitSpace() {
 	if root == "" {
 		root = a.defaultRoot(name)
 	}
+	if existing := a.findSpaceByRoot(root); existing != nil {
+		a.cancelSpaceForm()
+		a.switchSpace(existing.ID)
+		a.notify("已切换到空间「%s」。", existing.Name)
+		return
+	}
+	var dirExisted, dirEmpty bool
+	if info, err := os.Stat(root); err == nil && info.IsDir() {
+		dirExisted = true
+		if entries, rerr := os.ReadDir(root); rerr == nil {
+			dirEmpty = len(entries) == 0
+		}
+	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		a.notify("创建文件夹 %s 失败。%v", root, err)
 		return
@@ -172,10 +188,14 @@ func (a *App) submitSpace() {
 	s := a.state.Add(name, root)
 	s.SetIcon(icon, f.symbol)
 	s.SetTheme(f.theme)
-	// An empty folder starts with a page showing how to write.
-	if docs, err := vault.List(root); err == nil && len(docs) == 0 {
-		if name := starterFile(); a.writeStarter(root, name) == nil {
-			s.LastOpen = name
+	s.ExternalHistory = f.externalHistory
+	// Only freshly created spaces (or empty folders under ArcMD's default spaces
+	// root) start with a welcome page; existing local/shared folders stay clean.
+	if !dirExisted || (dirEmpty && a.isManagedSpaceRoot(root)) {
+		if docs, err := vault.List(root); err == nil && len(docs) == 0 {
+			if starter := starterFile(); a.writeStarter(root, starter) == nil {
+				s.LastOpen = starter
+			}
 		}
 	}
 	f.open = false
@@ -222,10 +242,17 @@ func (a *App) removeSpace(id string) {
 		}
 	}
 	if a.state.Remove(id) == nil {
+		if a.cfg.ConfigDir != "" {
+			_ = os.RemoveAll(filepath.Join(a.cfg.ConfigDir, "history", id))
+		}
 		a.invalidateConflictsCache()
 		a.forgetCopiedSpace(id)
+		a.forgetSpaceReadingPositions(id)
 		delete(a.sessions, id)
 		a.saveState()
+		if a.settingsOpen && a.settingsTab == tabSpaces {
+			a.refreshSettingsSpacesCache()
+		}
 		a.refreshTree()
 		if sp := a.state.ActiveSpace(); sp != nil {
 			a.ensureSplitRestored(sp)
@@ -238,8 +265,9 @@ func (a *App) removeSpace(id string) {
 	}
 }
 
-// setDraftFolder assigns the chosen directory to the new-space draft and fills
-// an empty space name with the folder's base name.
+// setDraftFolder assigns the chosen directory to the new-space draft, inspects
+// it for existing spaces/documents, and fills an empty space name with the
+// folder's base name.
 func (a *App) setDraftFolder(dir string) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -247,6 +275,10 @@ func (a *App) setDraftFolder(dir string) {
 	}
 	clean := filepath.Clean(dir)
 	a.spaceForm.root = clean
+	a.spaceForm.folderInfo = a.inspectDraftFolder(clean)
+	if !a.spaceForm.externalHistoryTouched {
+		a.spaceForm.externalHistory = !a.isManagedSpaceRoot(clean)
+	}
 	if strings.TrimSpace(a.spaceForm.name) == "" {
 		base := filepath.Base(clean)
 		if base != "" && base != "." && base != ".." && base != "/" && base != string(filepath.Separator) && base != filepath.VolumeName(clean) {
@@ -285,10 +317,7 @@ func (a *App) openFolderAsSpace() {
 			return
 		}
 		chosen := paths[0]
-		win.Update(func() {
-			a.newSpaceForm()
-			a.setDraftFolder(chosen)
-		})
+		win.Update(func() { a.openFolderPathAsSpace(chosen) })
 	}()
 }
 

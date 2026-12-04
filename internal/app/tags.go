@@ -74,8 +74,12 @@ func (a *App) renameTag(from, to string) {
 			continue
 		}
 		if d.ed.ReadOnly {
-			if strings.Contains(strings.ToLower(d.plainText()), "#"+strings.ToLower(from)) {
-				skipped++
+			text, spans := d.plainTextAndCodeSpans()
+			for _, tn := range wiki.TagNamesExcluding(text, spans) {
+				if strings.EqualFold(tn, from) || (len(tn) > len(from) && strings.EqualFold(tn[:len(from)], from) && tn[len(from)] == '/') {
+					skipped++
+					break
+				}
 			}
 			continue
 		}

@@ -7,7 +7,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/egoist/mygo/ui"
 )
@@ -195,7 +197,7 @@ func (a *App) updatedCard(c *ui.Context, bl bannerLook, entering bool) {
 			role       ui.Role
 			act        func()
 		}{
-			{"whats-new", i18n.T("新功能"), iconHeart, ui.RoleLink, func() { a.openUpdatePage(update.ReleaseURL(version)) }},
+			{"whats-new", i18n.T("新功能"), iconHeart, ui.RoleButton, func() { a.openWhatsNew(version) }},
 			{"star", i18n.T("在 GitHub 上点星"), iconStar, ui.RoleLink, func() { a.openUpdatePage(update.Repository) }},
 			{"community", i18n.T("进入交流群"), iconUsers, ui.RoleButton, a.openCommunityGroup},
 			{"sponsor", i18n.T("请作者喝杯咖啡"), iconCoffee, ui.RoleButton, a.openSponsor},
@@ -749,7 +751,8 @@ func (a *App) sponsorView(c *ui.Context) {
 	}
 	winW, _ := c.Size()
 	narrow := winW < 680
-	sl := sponsorColors(c.Theme().Dark || a.look.Dark)
+	look := a.look
+	sl := sponsorColors(c.Theme(), look)
 
 	panel := a.spaceModal(c, "sponsor-coffee", &u.sponsorOpen, func(mt *ui.Theme) {
 		card := ui.Box(c.Key("sponsor-card")).Clip()
@@ -783,8 +786,105 @@ func (a *App) sponsorView(c *ui.Context) {
 			u.sponsorOpen = false
 		}
 	})
-	panel.Padding(0).Radius(20).BorderWidth(0).Clip().Draw(func(pt *ui.Painter, r ui.Rect) {
-		paintSponsorCardBg(pt, r, sl)
+	panel.Padding(0).Radius(20).BorderWidth(0).Material(noMaterial{}).Clip().Draw(func(pt *ui.Painter, r ui.Rect) {
+		paintSponsorCardBg(pt, r, look, sl)
+	})
+}
+
+// whatsNewDocumentView renders the built-in read-only release notes Markdown
+// document directly inside the main document card.
+func (a *App) whatsNewDocumentView(c *ui.Context, cardWidth float32) {
+	u := &a.updates
+	if !u.whatsNewOpen || u.whatsNewEd == nil {
+		return
+	}
+	u.whatsNewEd.ReadOnly = true
+	opts := editor.Options{
+		FontSize:        a.prefs.ReadingSize(),
+		LineHeight:      a.prefs.ReadingLine(),
+		Zoom:            a.pageZoom(),
+		OnZoom:          a.setPageZoom,
+		FontFamily:      a.prefs.BodyFamily(),
+		DocTitle:        a.whatsNewTitle(),
+		HideFrontmatter: true,
+		Column:          a.prefs.Column(),
+		FullWidth:       a.prefs.FullWidth(),
+		CopyPlainText:   a.prefs.CopyPlainText,
+		CodeNoWrap:      a.prefs.CodeNoWrap,
+		CodeMaxHeight:   a.prefs.CodeMaxHeight,
+		ImageMaxHeight:  a.prefs.ImageMaxHeight,
+		Resizing:        a.qa.resizing || a.dockSliding,
+		Width:           cardWidth,
+		Theme:           c.Theme(),
+		Page:            a.pageStyle(a.paperDark),
+		OpenLink:        a.openUpdatePage,
+		DirectLinks:     true,
+		ReadOnlyNotice:  i18n.T("内置更新日志仅支持阅读，无法编辑"),
+		DrawAnnotations: a.prefs.DrawAnnotations,
+		Bindings:        a.editorBindings(),
+		Outline:         !a.prefs.OutlineClosed,
+		SetOutline:      a.setOutline,
+		OutlineWidth:    a.prefs.EffectiveOutlineWidth(),
+		SetOutlineWidth: a.setOutlineWidth,
+		OutlineDensity:  a.prefs.OutlineDensity,
+		OutlineRight:    a.prefs.OutlineOnRight(),
+		Minimap:         a.prefs.Minimap,
+		Reserved:        a.reservedKeys(),
+	}
+	ui.Column(c.Key("page")).Grow(1).MinHeight(0).Children(func() {
+		editor.View(c.Key("whats-new-doc:"+u.whatsNewVersion), u.whatsNewEd, opts)
+	})
+}
+
+// whatsNewCorner draws the top-right toolbar controls while viewing the built-in
+// read-only release notes document.
+func (a *App) whatsNewCorner(c *ui.Context) {
+	u := &a.updates
+	if !u.whatsNewOpen || u.whatsNewEd == nil {
+		return
+	}
+	t := c.Theme()
+	ver := u.whatsNewVersion
+	if ver == "" {
+		ver = Version
+	}
+	ui.Row(c.Key("whats-new-corner")).Gap(4).AlignItems(ui.Center).Children(func() {
+		if a.pageZoom() != prefs.DefaultPageZoom {
+			a.pageZoomButton(c, nil)
+		}
+		a.pageWidthButton(c, nil)
+		find := iconButton(c, "whats-new-find", iconSearch, i18n.T("在文档中查找"), i18n.T("在文档中查找")+"  ⌘F", false)
+		if _, open := u.whatsNewEd.FindQuery(); open {
+			find.Background(glass(t))
+		}
+		if find.Clicked() {
+			u.whatsNewEd.OpenFind(false)
+		}
+		ui.Row(c.Key("whats-new-ro-badge")).Height(22).PaddingX(7).Radius(6).Background(t.Text.Alpha(0.08)).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, i18n.T("只读")).FontSize(10.5).FontWeight(600).TextColor(t.TextMuted).NoWrap()
+		})
+		ghBtn := ui.ButtonBase(c.Key("whats-new-github")).Height(28).PaddingX(10).Radius(8).Center().
+			Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(i18n.T("在 GitHub 查看")).
+			Tooltip(i18n.T("在 GitHub 查看"))
+		if ghBtn.Hovered() {
+			ghBtn.Background(hoverFill(t))
+		} else if a.split == nil {
+			ghBtn.Background(glass(t))
+		} else {
+			ghBtn.Background(t.Accent.Alpha(.14))
+		}
+		ghBtn.Children(func() {
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, iconExternalLink).FontSize(12.5).TextColor(t.Text)
+				ui.Text(c, i18n.T("在 GitHub 查看")).FontSize(12).FontWeight(500).TextColor(t.Text).NoWrap()
+			})
+		})
+		if ghBtn.Clicked() {
+			a.openUpdatePage(update.ReleaseURL(ver))
+		}
+		if iconButton(c, "whats-new-close", iconX, i18n.T("关闭更新日志"), i18n.T("关闭更新日志"), false).Clicked() {
+			a.closeWhatsNew()
+		}
 	})
 }
 
@@ -850,27 +950,17 @@ func sponsorQRTray(c *ui.Context, sl sponsorLook, qrSize float32) {
 	})
 }
 
-func paintSponsorCardBg(pt *ui.Painter, r ui.Rect, sl sponsorLook) {
+type noMaterial struct{}
+
+func (noMaterial) PaintMaterial(*ui.Painter, ui.Rect, [4]float32) {}
+
+func paintSponsorCardBg(pt *ui.Painter, r ui.Rect, look spaceLook, sl sponsorLook) {
 	const radius float32 = 20
-	pt.FillGradient(r, ui.LinearGradient{From: sl.bgFrom, To: sl.bgTo, Angle: 135}, radius)
-	pt.FillRadialGradient(r, ui.RadialGradient{
-		Center: ui.Point{X: 0.14, Y: 0.16},
-		Radius: 210,
-		Oklab:  true,
-		Stops: []ui.GradientStop{
-			{Color: sl.glowAmber, At: 0},
-			{Color: ui.Transparent, At: 1},
-		},
-	}, radius)
-	pt.FillRadialGradient(r, ui.RadialGradient{
-		Center: ui.Point{X: 0.84, Y: 0.86},
-		Radius: 200,
-		Oklab:  true,
-		Stops: []ui.GradientStop{
-			{Color: sl.glowGold, At: 0},
-			{Color: ui.Transparent, At: 1},
-		},
-	}, radius)
+	if len(look.stops) >= 2 {
+		look.paint(pt, r, radius, false)
+	} else {
+		pt.Fill(r, sl.fallbackBg, radius)
+	}
 	pt.Stroke(r, sl.border, radius, 1)
 }
 

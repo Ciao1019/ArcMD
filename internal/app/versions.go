@@ -54,7 +54,7 @@ func (d *document) recordVersion(before string) {
 	if d.historyOff {
 		return
 	}
-	root := d.space.Root
+	root := d.historyBase()
 	if !d.historyStarted && before != "" {
 		d.historyStarted = true
 		at := time.Now().Add(-time.Second)
@@ -83,7 +83,7 @@ func (a *App) openVersions() {
 	a.flush()
 	v := &a.versions
 	*v = versionsState{open: true, for_: d}
-	v.versions, v.err = history.List(d.space.Root, d.rel)
+	v.versions, v.err = history.List(a.historyRoot(d.space), d.rel)
 }
 
 // selectVersion reads the version at i and compares it with the document
@@ -99,7 +99,7 @@ func (a *App) selectVersion(i int) {
 		return
 	}
 	v.shown, v.doc, v.boardScene, v.dbText, v.diff, v.err = ver.File, nil, nil, "", nil, nil
-	text, err := history.Read(v.for_.space.Root, v.for_.rel, ver)
+	text, err := history.Read(a.historyRoot(v.for_.space), v.for_.rel, ver)
 	if err != nil {
 		v.err = err
 		return
@@ -216,13 +216,14 @@ func (a *App) createMilestone() {
 			}
 		}
 	}
-	saved, err := history.SaveMilestone(d.space.Root, d.rel, content, label, time.Now())
+	histRoot := a.historyRoot(d.space)
+	saved, err := history.SaveMilestone(histRoot, d.rel, content, label, time.Now())
 	if err != nil {
 		v.err = err
 		return
 	}
 	v.creating, v.createLabel, v.createFocused = false, "", false
-	v.versions, v.err = history.List(d.space.Root, d.rel)
+	v.versions, v.err = history.List(histRoot, d.rel)
 	v.shown = ""
 	for i, ver := range v.versions {
 		if ver.File == saved.File {
@@ -240,11 +241,12 @@ func (a *App) renameMilestone(file string) {
 	}
 	label := strings.TrimSpace(v.renameLabel)
 	v.renamingFile, v.renameLabel, v.renameFocused = "", "", false
-	if err := history.SetLabel(v.for_.space.Root, v.for_.rel, file, label); err != nil {
+	histRoot := a.historyRoot(v.for_.space)
+	if err := history.SetLabel(histRoot, v.for_.rel, file, label); err != nil {
 		v.err = err
 		return
 	}
-	v.versions, v.err = history.List(v.for_.space.Root, v.for_.rel)
+	v.versions, v.err = history.List(histRoot, v.for_.rel)
 }
 
 func (a *App) toggleMilestonesFilter(only bool) {
@@ -343,7 +345,11 @@ func (a *App) versionsView(c *ui.Context) {
 						ui.Text(c, i18n.T("读取版本历史失败。")+v.err.Error()).TextColor(t.Danger)
 					default:
 						ui.Text(c, i18n.T("还没有历史版本")).FontSize(15)
-						ui.Text(c, i18n.T("编辑并保存后，ArcMD 会自动保留版本（每 10 分钟至多一个，最多 100 个），保存在空间文件夹的 .arcmd/history 里。")).
+						hint := i18n.T("编辑并保存后，ArcMD 会自动保留版本（每 10 分钟至多一个，最多 100 个），保存在空间文件夹的 .arcmd/history 里。")
+						if v.for_ != nil && v.for_.space != nil && v.for_.space.ExternalHistory {
+							hint = i18n.T("编辑并保存后，ArcMD 会自动保留版本（每 10 分钟至多一个，最多 100 个），保存在 ArcMD 数据目录中，不会写入空间文件夹。")
+						}
+						ui.Text(c, hint).
 							FontSize(12).TextColor(t.TextMuted).MaxWidth(420).TextAlign(ui.Center)
 					}
 				})

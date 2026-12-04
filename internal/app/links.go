@@ -215,7 +215,8 @@ func (a *App) openTag(tag string) {
 // live is the open document as search sees it.
 func (a *App) live() *search.Live {
 	if d := a.doc; d != nil && d.loadErr == nil {
-		return &search.Live{Space: d.space.ID, Path: d.rel, Text: d.plainText()}
+		text, spans := d.plainTextAndCodeSpans()
+		return &search.Live{Space: d.space.ID, Path: d.rel, Text: text, CodeSpans: spans}
 	}
 	return nil
 }
@@ -309,12 +310,17 @@ func (a *App) footerData(d *document) *pageFooterCache {
 	cache := &d.footer
 	stale := d.savedSeq > a.search.indexedSeq
 	if !cache.ready || cache.liveRevision != a.search.liveRevision || cache.location != location {
-		text, ok := ix.TextOf(location.space, location.rel)
-		if !ok || d.dirty() || stale {
-			text = d.plainText()
+		var tags []string
+		hasTags := false
+		if !d.dirty() && !stale {
+			tags, hasTags = ix.TagsOf(location.space, location.rel)
+		}
+		if !hasTags {
+			text, spans := d.plainTextAndCodeSpans()
+			tags = wiki.TagNamesExcluding(text, spans)
 		}
 		*cache = pageFooterCache{ready: true, liveRevision: a.search.liveRevision, location: location,
-			tags: wiki.TagNames(text),
+			tags: tags,
 			hits: ix.Backlinks(d.title(), search.Live{Space: location.space, Path: location.rel}, nil)}
 	}
 	return cache

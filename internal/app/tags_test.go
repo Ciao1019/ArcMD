@@ -257,3 +257,102 @@ func TestTagBadgeSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestCodeBlockHashNotTreatedAsTag(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+
+	md := "# 26 - 如何提高 JSON 解析的性能?\n\n" +
+		"```cpp\n" +
+		"#include \"simdjson/jsonparser.h\"\n" +
+		"```\n\n" +
+		"使用 `#define FOO` 的宏定义，参考 #性能优化。\n"
+	if err := vault.Write(root(a), "26 - 如何提高 JSON 解析的性能?.md", md); err != nil {
+		t.Fatal(err)
+	}
+
+	// Also test .arcmd format containing a code block with #include and prose #归档.
+	arcmdDoc := editor.ImportMarkdown("# ArcMD 代码测试\n\n```c\n#include <stdio.h>\n```\n\n正文 #归档\n")
+	arcmdRaw, err := arcmdDoc.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(root(a), "CodeArcmd.arcmd", arcmdRaw); err != nil {
+		t.Fatal(err)
+	}
+
+	a.refreshTree()
+	a.refreshSearch()
+	a.open("26 - 如何提高 JSON 解析的性能?.md")
+	tt.Frame()
+
+	// 1. Command palette "#include" must NOT offer tag rename or tag hits.
+	a.openPalette()
+	a.palette.query = "#include"
+	tt.Frame()
+	if tt.HasText("重命名或合并标签 #include…") {
+		t.Fatalf("palette unexpectedly offered tag rename for #include: %v", tt.Texts())
+	}
+	if hits := a.liveIndex().Tagged("include", nil); len(hits) != 0 {
+		t.Fatalf("Tagged(include) = %+v, want empty", hits)
+	}
+
+	// 2. Full-text search for "simdjson" inside the code block MUST still work.
+	if hits := a.textHits("simdjson"); len(hits) != 1 || hits[0].Path != "26 - 如何提高 JSON 解析的性能?.md" {
+		t.Fatalf("textHits(simdjson) = %+v, want 1 hit", hits)
+	}
+
+	// 3. Command palette "#性能优化" MUST find the document and offer rename.
+	a.palette.query = "#性能优化"
+	tt.Frame()
+	if !tt.HasText("重命名或合并标签 #性能优化…") || !tt.HasText("26 - 如何提高 JSON 解析的性能?") {
+		t.Fatalf("palette missing #性能优化 tag results: %v", tt.Texts())
+	}
+	a.palette.open = false
+	tt.Frame()
+
+	// 4. Footer tags across clean .md, live rich edits, pending source edits, and .arcmd.
+	assertFooter := func(label string, want []string) {
+		t.Helper()
+		if !slices.Equal(a.doc.footer.tags, want) {
+			t.Fatalf("%s: footer.tags = %v, want %v", label, a.doc.footer.tags, want)
+		}
+	}
+	assertFooter("clean-md", []string{"性能优化"})
+
+	// Live unsaved rich edit.
+	end := a.doc.ed.Len()
+	a.doc.ed.Replace(end, end, " #新增")
+	tt.Frame()
+	assertFooter("live-rich", []string{"性能优化", "新增"})
+
+	// Switch to source mode with pending edits.
+	a.toggleSource()
+	tt.Frame()
+	a.doc.preview += "\n```\n#pragma once\n```\n#源码标签\n"
+	tt.Frame()
+	gotSourceTags, ok := a.liveIndex().TagsOf(a.doc.space.ID, a.doc.rel)
+	if !ok || !slices.Equal(gotSourceTags, []string{"性能优化", "新增", "源码标签"}) {
+		t.Fatalf("pending-source liveIndex.TagsOf = %v (ok=%v), want [性能优化 新增 源码标签]", gotSourceTags, ok)
+	}
+	if ft := a.footerData(a.doc).tags; !slices.Equal(ft, []string{"性能优化", "新增", "源码标签"}) {
+		t.Fatalf("pending-source footerData.tags = %v, want [性能优化 新增 源码标签]", ft)
+	}
+	a.toggleSource()
+	tt.Frame()
+
+	// .arcmd document.
+	a.open("CodeArcmd.arcmd")
+	tt.Frame()
+	assertFooter("arcmd", []string{"归档"})
+
+	// 5. Readonly doc with #include ONLY in a code block must NOT be counted as skipped.
+	a.open("26 - 如何提高 JSON 解析的性能?.md")
+	tt.Frame()
+	a.doc.ed.ReadOnly = true
+	a.renameTag("include", "header")
+	tt.Frame()
+	if !tt.HasText("没有文档使用 #include。") {
+		t.Fatalf("readonly doc with #include only in code block was not ignored: %v", tt.Texts())
+	}
+}

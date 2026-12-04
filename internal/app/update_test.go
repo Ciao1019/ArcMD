@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	arcmd "github.com/Ciao1019/ArcMD"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/egoist/mygo/ui"
@@ -295,10 +296,57 @@ func TestUpdatedCardAfterRestart(t *testing.T) {
 	if p, _ := store.Load(); p.PendingUpdate != "" {
 		t.Fatal("the pending update is cleared")
 	}
+	notes := update.ReleaseNotes(arcmd.Changelog, Version)
+	if notes == "" {
+		t.Fatalf("missing changelog section for %s", Version)
+	}
+	var sampleHeading string
+	for _, line := range strings.Split(notes, "\n") {
+		if h, ok := strings.CutPrefix(line, "### "); ok {
+			sampleHeading = strings.TrimSpace(h)
+			break
+		}
+	}
+	if sampleHeading == "" {
+		t.Fatalf("expected a ### heading in changelog for %s", Version)
+	}
+
 	tt.Click("新功能")
+	tt.Frame()
+	if len(*opened) != 0 {
+		t.Fatalf("clicking 新功能 should open built-in doc, not external URL: %q", *opened)
+	}
+	if !a.updates.whatsNewOpen || a.updates.whatsNewEd == nil || !a.updates.whatsNewEd.ReadOnly {
+		t.Fatalf("expected read-only built-in whats-new editor, open=%v ed=%v", a.updates.whatsNewOpen, a.updates.whatsNewEd)
+	}
+	if a.updates.whatsNewEd.Doc.Icon == "" || !strings.HasPrefix(a.updates.whatsNewEd.Doc.Cover, "gradient:") {
+		t.Fatalf("expected release icon and gradient cover, got icon=%q cover=%q", a.updates.whatsNewEd.Doc.Icon, a.updates.whatsNewEd.Doc.Cover)
+	}
+	docText := a.updates.whatsNewEd.Text()
+	if !strings.Contains(docText, "ArcMD "+Version) || !strings.Contains(docText, sampleHeading) {
+		t.Fatalf("whats-new doc missing expected heading %q: %q", sampleHeading, docText)
+	}
+	if !tt.HasText("v"+Version+" 更新日志.md") || !tt.HasText("只读") || !tt.HasText("在 GitHub 查看") {
+		t.Fatalf("whats-new toolbar missing expected labels: %q", tt.Texts())
+	}
+	if tt.HasText("编辑中，点击设为只读") {
+		t.Fatalf("read-only built-in changelog must not show edit lock toggle: %q", tt.Texts())
+	}
+	tt.Type("edit attempt")
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	if a.updates.whatsNewEd.Text() != docText || !a.updates.whatsNewEd.ReadOnly {
+		t.Fatalf("built-in changelog must remain strictly read-only")
+	}
+	tt.Click("在 GitHub 查看")
 	tt.Frame()
 	if len(*opened) != 1 || (*opened)[0] != update.ReleaseURL(Version) {
 		t.Fatalf("opened %q", *opened)
+	}
+	tt.Click("关闭更新日志")
+	tt.Frame()
+	if a.updates.whatsNewOpen {
+		t.Fatal("关闭更新日志 should close the built-in changelog")
 	}
 	tt.Click("进入交流群")
 	tt.Frame()
@@ -370,6 +418,55 @@ func TestAboutSponsorModal(t *testing.T) {
 	}
 }
 
+func TestWhatsNewFromSettingsAndFallback(t *testing.T) {
+	a, tt := newTestApp(t)
+	_, opened := withUpdates(a, &fakeUpdates{})
+	a.openSettings(tabGeneral)
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	scrollSettingsTo(t, tt, "更新日志")
+	if err := tt.Click("更新日志"); err != nil {
+		t.Fatalf("click 更新日志: %v", err)
+	}
+	tt.Frame()
+	if a.settingsOpen {
+		t.Fatal("opening built-in changelog from settings should close settings")
+	}
+	if !a.updates.whatsNewOpen || a.updates.whatsNewEd == nil || !a.updates.whatsNewEd.ReadOnly {
+		t.Fatalf("whats-new doc did not open from settings: open=%v ed=%v", a.updates.whatsNewOpen, a.updates.whatsNewEd)
+	}
+	// Clicking the previously open sidebar document must dismiss the built-in changelog.
+	if err := tt.Click("Welcome"); err != nil {
+		t.Fatalf("click Welcome: %v", err)
+	}
+	tt.Frame()
+	if a.updates.whatsNewOpen {
+		t.Fatal("opening sidebar doc should close built-in changelog")
+	}
+
+	a.openWhatsNew("9.9.9-test")
+	tt.Frame()
+	if !a.updates.whatsNewOpen || a.updates.whatsNewEd == nil || !a.updates.whatsNewEd.ReadOnly {
+		t.Fatalf("fallback whats-new doc did not open")
+	}
+	if got := a.updates.whatsNewEd.Text(); !strings.Contains(got, "暂无该版本的内置更新日志。") {
+		t.Fatalf("fallback whats-new text mismatch: %q", got)
+	}
+	tt.Click("在 GitHub 查看")
+	tt.Frame()
+	if len(*opened) != 1 || (*opened)[0] != update.ReleaseURL("9.9.9-test") {
+		t.Fatalf("opened %q", *opened)
+	}
+	if err := tt.Click("后退"); err != nil {
+		t.Fatalf("click 后退: %v", err)
+	}
+	tt.Frame()
+	if a.updates.whatsNewOpen {
+		t.Fatal("后退 should close built-in changelog")
+	}
+}
+
 func TestArrowCutsOutOfHeart(t *testing.T) {
 	area := func(pts [][2]float32) float32 {
 		var s float32
@@ -408,7 +505,7 @@ func TestArrowCutsOutOfHeart(t *testing.T) {
 
 func TestSnapshotUpdates(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the update banners")
-	for _, name := range []string{"ready", "available", "updated", "community", "sponsor", "sponsor@narrow", "toast", "window-found", "window-ready", "window-disabled-pkg", "ready@dark", "updated@dark", "community@dark", "sponsor@dark", "settings"} {
+	for _, name := range []string{"ready", "available", "updated", "community", "sponsor", "sponsor@narrow", "whats-new", "whats-new@narrow", "toast", "window-found", "window-ready", "window-disabled-pkg", "ready@dark", "updated@dark", "community@dark", "sponsor@dark", "whats-new@dark", "settings"} {
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
 			withUpdates(a, &fakeUpdates{})
@@ -434,6 +531,9 @@ func TestSnapshotUpdates(t *testing.T) {
 			case "sponsor", "sponsor-dark", "sponsor-narrow":
 				a.updates.updatedTo = Version
 				a.updates.sponsorOpen = true
+			case "whats-new", "whats-new-dark", "whats-new-narrow":
+				a.updates.updatedTo = Version
+				a.openWhatsNew(Version)
 			case "toast":
 				a.updates.ready = "0.2.0"
 				a.toggleSidebar()

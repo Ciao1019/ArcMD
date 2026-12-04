@@ -283,6 +283,81 @@ gofmt -l .                                           # 必须无输出
 - **PR 与提交信息**：PR 采用 squash 合并，标题用一句简洁清晰的英文说明改了什么，正文说明修改原因与验证方法（涉及界面变动时附截图或快照说明，关联 issue 使用 `Closes #123`）；提交信息使用清晰英文说明改了什么及原因，不附带无关的自动生成尾注。
 - **提交前自检与红线**：开 PR 前须在本地跑通 `gofmt -l .`、`go vet ./...`、`go test ./...` 与 Linux / Windows 交叉编译；不得通过修改 CI 配置或放宽测试断言来让检查通过。
 
+## 更新日志（CHANGELOG.md）编写规范
+
+每次发版前或用户要求生成/整理更新日志时，AI 代理必须遵守本节规范。同一份 `CHANGELOG.md` 的 `## X.Y.Z` 章节同时服务于三个位置：**ArcMD 内置只读更新日志页**（`//go:embed CHANGELOG.md` + `editor.Editor`）、**GitHub Releases 正文**（CI `awk` 截取）、以及**预更新提示小窗纯文本摘要**（`update.Lines`），因此兼顾原生富文本排版与通用 Markdown 优雅降级。
+
+### 1. 硬性约束（不可破坏）
+
+- **版本标题格式**：每个版本必须且只能以顶层二级标题 `## X.Y.Z` 开头（不带 `v` 前缀），章节内小标题一律从 `###` 起步，不得出现其他 `## ` 标题（CI 与 `internal/update.ReleaseNotes` 均按 `## <version>` 到下一个 `## ` 截取）。
+- **禁止写入 YAML Frontmatter 与本地图片**：不要在 `CHANGELOG.md` 章节内写 `---` YAML frontmatter，也不要引用 `assets/...` 相对路径图片（二进制内嵌单篇文档无独立附件目录）。
+- **版本封面与图标声明**：若需自定义内置更新日志页的封面渐变与 emoji 图标，在 `## X.Y.Z` 下第一行写 HTML 注释指令（GitHub 与纯文本渲染会自动隐藏）：
+  `<!-- arcmd-release: icon=🌅 cover=gradient:dawn -->`
+  - 省略时默认 `icon=✨`、`cover=gradient:dawn`。
+  - `cover` 仅允许使用 6 种内置渐变：`gradient:dawn`、`gradient:sea`、`gradient:forest`、`gradient:dusk`、`gradient:sand`、`gradient:ink`。
+
+### 2. ArcMD 富格式排版指引（对应 `arcmd` Skill 规范）
+
+- **开篇版本摘要 Callout**：用 `> [!IMPORTANT]`（或 `> [!TIP]`）配合 `<span data-emoji="🚀"></span>` 在 3–4 行内概括本版本最核心的体验升级与关键数字/修复，核心词句可用 `<mark>` 或淡色背景高亮点题。
+- **核心亮点两栏卡片（推荐用于大版本或特性较多时）**：用 `<div class="arcmd-columns" data-widths="50,50" style="display:flex;gap:24px">` 包裹两个 `<div class="arcmd-column" style="flex:50;min-width:0">` 展示最值得感知的 2–4 个旗舰能力，形成杂志式呼吸感；`<div ...>` 与内部 Markdown 块之间必须保留空行。
+- **按键、代码与 PR 链接**：
+  - 快捷键一律用 `<kbd>⌘H</kbd>`、`Ctrl+K` 写成 `<kbd>Ctrl</kbd>+<kbd>K</kbd>` 或 `<kbd>Cmd/Ctrl+H</kbd>`。
+  - 配置键、文件名、标识符用行内代码（如 `` `style.json` ``、`` `spaces.json` ``）。
+  - PR / Issue 统一使用完整 Markdown 链接 `[#159](https://github.com/Ciao1019/ArcMD/pull/159)`。
+- **克制使用高亮与手绘标注**：每个版本最多点缀 2–4 处重点强调，保持 Arc / Zen 的安静克制，不要堆叠过多色彩：
+  - 重点强调：`<mark>...</mark>` 或 `<span style="background-color:#D8E4FF" data-highlight="light-blue">...</span>`
+  - 手绘标注：`<span style="background-color:#FFF67A" data-mark="highlight" data-mark-color="yellow">...</span>` 或 `<span style="border-bottom:1.5px solid #245BDB" data-mark="wavy" data-mark-color="blue">...</span>`
+- **折叠收纳次要信息**：使用 `<details>` + `<summary>` 收纳「下载与安装说明」或长列表细节（`<summary>` 与正文之间保留空行），保持主阅读区清爽聚焦。
+- **贡献者致谢**：用 `> [!TIP]` 配 `<span data-emoji="💛"></span>` 简短致谢参与贡献的社区开发者。
+
+### 3. 可复用模板骨架
+
+````markdown
+## X.Y.Z
+<!-- arcmd-release: icon=✨ cover=gradient:dawn -->
+
+> [!IMPORTANT]
+> <span data-emoji="🚀"></span>本版本带来 **<mark>核心特性 A</mark>** 与 **特性 B**，并完成多项性能与稳定性打磨。
+
+<div class="arcmd-columns" data-widths="50,50" style="display:flex;gap:24px">
+
+<div class="arcmd-column" style="flex:50;min-width:0">
+
+### 核心亮点一
+
+用 1–2 句话讲清用户最直接的收益与快捷键 <kbd>⌘H</kbd>。
+
+</div>
+
+<div class="arcmd-column" style="flex:50;min-width:0">
+
+### 核心亮点二
+
+用 1–2 句话讲清另一项旗舰能力或视觉升级。
+
+</div>
+
+</div>
+
+### 新功能与改进
+
+- **功能标题（[#123](https://github.com/Ciao1019/ArcMD/pull/123)）**：精炼说明交互入口、行为与配置项 `` `exampleKey` ``。
+
+### 修复与性能
+
+- **修复标题**：清晰说明原问题与修复结果。
+
+> [!TIP]
+> <span data-emoji="💛"></span>特别感谢 **`@contributor`** 对本版本的贡献！
+
+<details>
+<summary>下载与安装说明</summary>
+
+提供 macOS、Windows 与 Linux 原生安装包及应用内自动更新说明。
+
+</details>
+````
+
 ## 路线图（下一步）
 
 1. 双链的块级引用与图谱视图。

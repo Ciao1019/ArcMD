@@ -180,6 +180,9 @@ func (s *spaceHomeState) closeOverlays() {
 // isSpaceDeskActive reports whether the main content card is currently showing
 // the Space Desk home surface rather than an open document, split, or draft.
 func (a *App) isSpaceDeskActive() bool {
+	if a.updates.whatsNewOpen {
+		return false
+	}
 	if a.spaceForm.open && a.spaceForm.id == "" {
 		return false
 	}
@@ -196,6 +199,9 @@ func (a *App) openSpaceHome() {
 	sp := a.state.ActiveSpace()
 	if sp == nil || sp.IsExternal() {
 		return
+	}
+	if a.updates.whatsNewOpen {
+		a.closeWhatsNew()
 	}
 	if a.doc == nil && a.split == nil {
 		return

@@ -219,7 +219,7 @@ description: Operate the user's local ArcMD app, Spaces, rich Markdown notes, ha
 
 ArcMD is a native rich-document workspace. When the ArcMD desktop app is open, CLI and MCP commands automatically synchronize with the live window over local IPC (updating the sidebar, switching Spaces, preserving ` + "`⌘Z`" + ` undo on open documents, and avoiding file conflicts). When the desktop app is closed, the exact same commands operate safely on disk.
 
-If the ` + "`arcmd`" + ` MCP server is connected in your environment, prefer its structured MCP tools (` + "`space_*`" + `, ` + "`doc_*`" + `, ` + "`whiteboard_write`" + `, ` + "`database_*`" + `). Otherwise run the CLI commands below (add ` + "`-json`" + ` whenever you want machine-readable JSON output).
+If the ` + "`arcmd`" + ` MCP server is connected in your environment, prefer its structured MCP tools (` + "`space_*`" + `, ` + "`doc_*`" + ` including ` + "`doc_daily`" + `, ` + "`doc_tasks`" + `, ` + "`doc_graph`" + `, ` + "`doc_properties`" + `, ` + "`doc_history_export`" + `, plus ` + "`whiteboard_write`" + `, ` + "`database_*`" + `). Otherwise run the CLI commands below (add ` + "`json`" + ` / ` + "`-json`" + ` whenever you want machine-readable JSON output).
 
 ## 1. Quick CLI Reference
 
@@ -233,6 +233,26 @@ if [ -z "$ARCMD_BIN" ]; then
   done
 fi
 [ -x "$ARCMD_BIN" ] || { echo "arcmd binary not found" >&2; exit 1; }
+` + "```" + `
+
+ArcMD also supports Obsidian-style ` + "`key=value`" + ` syntax (` + "`arcmd [space=\"Name\"] <command> [key=value ...] [flags]`" + `, bare flags like ` + "`json`" + ` / ` + "`open`" + ` / ` + "`todo`" + ` / ` + "`counts`" + `, plus interactive TUI via ` + "`arcmd shell`" + `):
+` + "```sh" + `
+arcmd help                                         # Categorized command overview (or: help <command>)
+arcmd version                                      # Version, runtime, live/offline mode
+arcmd spaces                                       # List Spaces (* marks active)
+arcmd space="研发规范" files kind=markdown          # List Markdown docs in a Space
+arcmd daily:append content="- [ ] 评审架构方案" open # Append to today's Daily Note
+arcmd tasks todo                                   # List incomplete checklist tasks
+arcmd task file="Q4 规划.md" line=12 done           # Mark a checklist item done
+arcmd tags counts                                  # List #tags with counts
+arcmd backlinks file="架构设计.md"                  # Incoming backlinks & snippets
+arcmd unresolved                                   # Broken [[wikilinks]]
+arcmd orphans                                      # Notes with zero backlinks
+arcmd property:set file="Q4 规划.md" name=status value=active
+arcmd history:diff file="Q4 规划.md"                # Unified diff vs latest snapshot
+arcmd export file="Q4 规划.md" format=pdf out="/tmp/q4.pdf"
+arcmd cli status                                   # Check/manage PATH registration (cli install|uninstall)
+arcmd completion zsh                               # Generate zsh / bash / fish completions
 ` + "```" + `
 
 ### Status & Spaces

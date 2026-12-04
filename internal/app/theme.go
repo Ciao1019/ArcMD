@@ -270,7 +270,6 @@ func sunLookOf(t space.Theme, systemDark bool, at time.Time) spaceLook {
 			Noise:     noise,
 		},
 		systemDark: systemDark,
-		darkness:   float32(snap.Darkness),
 		stops:      make([]ui.Color, 4),
 	}
 	soften := float32(0)
@@ -288,13 +287,16 @@ func sunLookOf(t space.Theme, systemDark bool, at time.Time) spaceLook {
 		}
 		l.stops[i] = col
 	}
-	lightText := ui.Hex(space.InkHex(snap.Accent))
-	darkText := white.Alpha(0.94)
-	l.text = mixColor(lightText, darkText, l.darkness)
-	l.muted = mixColor(lightText.Alpha(0.64), white.Alpha(0.64), l.darkness)
-	lightAcc := ui.Hex(space.ToolbarHex(snap.Accent, false))
-	darkAcc := ui.Hex(space.MidToneHex(snap.Accent)).Mix(white, 0.16)
-	l.accent = mixColor(lightAcc, darkAcc, l.darkness)
+	if snap.Dark {
+		l.darkness = 1
+		l.text, l.muted = white.Alpha(0.94), white.Alpha(0.64)
+		l.accent = ui.Hex(space.MidToneHex(snap.Accent)).Mix(white, 0.16)
+	} else {
+		l.darkness = 0
+		l.text = ui.Hex(space.InkHex(snap.Accent))
+		l.muted = l.text.Alpha(0.64)
+		l.accent = ui.Hex(space.ToolbarHex(snap.Accent, false))
+	}
 	return l
 }
 
@@ -395,6 +397,22 @@ func spaceTheme(base *ui.Theme, l spaceLook) *ui.Theme {
 	t.Selection = acc.Alpha(0.28)
 	t.Radius = 8
 	return &t
+}
+
+// spaceBarTheme switches the bottom space switcher to dark ink when a dark sky
+// gradient brightens toward a warm peach/gold horizon at the bottom edge.
+func (a *App) spaceBarTheme(t *ui.Theme) *ui.Theme {
+	if a.look.Solid || !t.Dark || len(a.look.stops) < 2 || relLuminance(a.look.stops[len(a.look.stops)-1]) < 0.30 {
+		return t
+	}
+	lt := *ui.LightTheme()
+	lt.Dark = false
+	lt.Font, lt.FontSize, lt.Spacing, lt.ScrollbarWidth, lt.Radius = t.Font, t.FontSize, t.Spacing, t.ScrollbarWidth, t.Radius
+	ink := ui.Hex(space.InkHex(a.look.Accent))
+	lt.Text = ink
+	lt.TextMuted = ink.Alpha(0.64)
+	lt.Accent = ui.Hex(space.ToolbarHex(a.look.Accent, false))
+	return &lt
 }
 
 // mixThemes is the theme f of the way from x to y, color by color.
@@ -2147,7 +2165,7 @@ func spaceDeskColors(dark bool, l spaceLook) spaceDeskPalette {
 	acc := ui.Hex(space.ToolbarHex(rawHex, false))
 	accFill := acc.Mix(ui.Hex(rawHex), 0.35)
 	ink := ui.Hex(space.InkHex(rawHex))
-	if l.text.A > 0 {
+	if l.text.A > 0 && !l.Dark && l.darkness == 0 {
 		ink = l.text
 	}
 	return spaceDeskPalette{
@@ -2540,10 +2558,10 @@ func oklabMixColor(from, to ui.Color, t float64) ui.Color {
 	return oklchToColor(L, math.Hypot(a, b), math.Atan2(b, a))
 }
 
-// sponsorLook holds the warm editorial palette for the horizontal appreciation card modal.
+// sponsorLook holds the foreground palette for the appreciation card modal
+// rendered over the active Space's background.
 type sponsorLook struct {
-	bgFrom, bgTo, border ui.Color
-	glowAmber, glowGold  ui.Color
+	fallbackBg, border   ui.Color
 	pillBg, pillRim      ui.Color
 	pillInk              ui.Color
 	title, body, wave    ui.Color
@@ -2555,55 +2573,57 @@ type sponsorLook struct {
 	closeInk, closeHover ui.Color
 }
 
-func sponsorColors(dark bool) sponsorLook {
+func sponsorColors(t *ui.Theme, l spaceLook) sponsorLook {
+	dark := l.Dark
+	if len(l.stops) < 2 {
+		dark = t.Dark
+	}
+	ink := l.text
+	if ink.A == 0 {
+		ink = t.Text
+	}
 	if dark {
 		return sponsorLook{
-			bgFrom:     ui.Hex("#1F2023"),
-			bgTo:       ui.Hex("#23211D"),
-			border:     ui.Hex("#34363E"),
-			glowAmber:  ui.Hex("#F59F5B").Alpha(0.14),
-			glowGold:   ui.Hex("#E2B04A").Alpha(0.12),
-			pillBg:     ui.Hex("#322720"),
-			pillRim:    ui.Hex("#533C2C"),
+			fallbackBg: ui.Hex("#1F2023"),
+			border:     white.Alpha(0.14),
+			pillBg:     ui.Hex("#F59F5B").Alpha(0.14),
+			pillRim:    ui.Hex("#F7B581").Alpha(0.30),
 			pillInk:    ui.Hex("#F7B581"),
-			title:      ui.Hex("#ECEEF2"),
-			body:       ui.Hex("#A2A8B4"),
+			title:      white.Alpha(0.95),
+			body:       white.Alpha(0.72),
 			wave:       ui.Hex("#F59F5B").Alpha(0.88),
-			chipBg:     ui.Hex("#272A31"),
-			chipRim:    ui.Hex("#383C46"),
-			chipInk:    ui.Hex("#D0D5DF"),
+			chipBg:     white.Alpha(0.09),
+			chipRim:    white.Alpha(0.16),
+			chipInk:    white.Alpha(0.86),
 			wechatBg:   ui.Hex("#07C160"),
-			wechatInk:  ui.Hex("#2DD87E"),
-			trayRim:    ui.Hex("#3F434D"),
-			trayShadow: black.Alpha(0.32),
+			wechatInk:  ui.Hex("#3CE088"),
+			trayRim:    white.Alpha(0.18),
+			trayShadow: black.Alpha(0.36),
 			bracket:    ui.Hex("#E5D4B3"),
 			scanHint:   ui.Hex("#59636E"),
-			closeInk:   ui.Hex("#A2A8B4").Alpha(0.8),
-			closeHover: white.Alpha(0.08),
+			closeInk:   white.Alpha(0.68),
+			closeHover: white.Alpha(0.10),
 		}
 	}
 	return sponsorLook{
-		bgFrom:     ui.Hex("#FFFDFB"),
-		bgTo:       ui.Hex("#FBF6EE"),
-		border:     ui.Hex("#E6DDD5"),
-		glowAmber:  ui.Hex("#F59F5B").Alpha(0.18),
-		glowGold:   ui.Hex("#E2B04A").Alpha(0.14),
-		pillBg:     ui.Hex("#FFF0E3"),
-		pillRim:    ui.Hex("#F3D3B8"),
+		fallbackBg: ui.Hex("#F5F2EC"),
+		border:     black.Alpha(0.12),
+		pillBg:     white.Alpha(0.55),
+		pillRim:    ink.Alpha(0.14),
 		pillInk:    ui.Hex("#9E4C16"),
-		title:      ui.Hex("#1F2328"),
-		body:       ui.Hex("#59636E"),
+		title:      ink,
+		body:       ink.Alpha(0.74),
 		wave:       ui.Hex("#EA853B").Alpha(0.88),
-		chipBg:     white,
-		chipRim:    ui.Hex("#E6DFD8"),
-		chipInk:    ui.Hex("#323842"),
+		chipBg:     white.Alpha(0.62),
+		chipRim:    ink.Alpha(0.12),
+		chipInk:    ink.Alpha(0.86),
 		wechatBg:   ui.Hex("#07C160"),
-		wechatInk:  ui.Hex("#079E4F"),
-		trayRim:    ui.Hex("#EAE2DA"),
-		trayShadow: ui.RGBA(62, 42, 30, 0.08),
+		wechatInk:  ui.Hex("#068A45"),
+		trayRim:    black.Alpha(0.10),
+		trayShadow: black.Alpha(0.12),
 		bracket:    ui.Hex("#E5D4B3"),
 		scanHint:   ui.Hex("#59636E"),
-		closeInk:   ui.Hex("#59636E").Alpha(0.75),
-		closeHover: ui.RGBA(28, 25, 23, 0.06),
+		closeInk:   ink.Alpha(0.65),
+		closeHover: black.Alpha(0.07),
 	}
 }

@@ -75,6 +75,7 @@ func (a *App) openSettings(tab string) {
 	a.shortcutQuery = ""
 	a.refreshAgentSkillsCache()
 	a.refreshClipperTargets()
+	a.refreshSettingsSpacesCache()
 }
 
 func settingsTabTitle(tab string) string {
@@ -263,6 +264,11 @@ func (a *App) settingsView(c *ui.Context) {
 
 								switch a.settingsTab {
 								case tabSpaces:
+									if settingsBtn(c, pal, "settings-open-folder", i18n.T("打开文件夹…"), sbtnSecondary, false).
+										Tooltip(i18n.T("就地使用本地或共享文件夹作为空间，不拷贝文件")).Clicked() {
+										a.settingsOpen = false
+										a.openFolderAsSpace()
+									}
 									if settingsBtn(c, pal, "settings-new-space", i18n.T("新建空间…"), sbtnPrimary, false).Clicked() {
 										a.settingsOpen = false
 										a.newSpaceForm()
@@ -1205,6 +1211,9 @@ func (a *App) settingsSpaces(c *ui.Context, pal settingsLook) {
 		}
 		spLook := lookOf(space.ThemeOf(sp), a.look.systemDark)
 		isActive := active != nil && active.ID == sp.ID
+		isExternal := sp.IsExternal()
+		linked := !isExternal && !a.isManagedSpaceRoot(sp.Root)
+		offline := !isExternal && ((isActive && a.treeErr != nil) || a.settingsSpaceOffline[sp.ID])
 		ui.Row(c.Key("space-row-"+sp.ID)).Padding(14, 0).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(38, 38).Radius(10).Center().Shrink(0).
 				Border(1, pal.wellRim).
@@ -1214,16 +1223,32 @@ func (a *App) settingsSpaces(c *ui.Context, pal settingsLook) {
 				spaceGlyph(c, sp.Icon, sp.Symbol, sp.Name, 17, spLook.text)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Clip().Gap(2.5).Children(func() {
-				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, sp.Name).FontSize(14).FontWeight(600).TextColor(pal.text).SingleLine()
 					if isActive {
 						ui.Box(c).Padding(2, 7.5).Radius(99).Background(pal.accentSoftBg).Border(1, pal.accentSoftRim).Shrink(0).Children(func() {
 							ui.Text(c, i18n.T("当前")).FontSize(10.5).FontWeight(600).TextColor(pal.accent).NoWrap()
 						})
 					}
+					if linked {
+						ui.Box(c).Padding(2, 7).Radius(99).Background(pal.wellBg).Border(1, pal.wellRim).Shrink(0).Children(func() {
+							ui.Text(c, i18n.T("关联文件夹")).FontSize(10.5).FontWeight(500).TextColor(pal.muted).NoWrap()
+						})
+					}
+					if offline {
+						ui.Box(c).Padding(2, 7).Radius(99).Background(pal.errBg).Border(1, pal.errDot.Alpha(0.35)).Shrink(0).Children(func() {
+							ui.Text(c, i18n.T("不可访问")).FontSize(10.5).FontWeight(600).TextColor(pal.errInk).NoWrap()
+						})
+					}
 				})
-				if sp.IsExternal() {
+				if isExternal {
 					ui.Text(c, i18n.T("内置空间 · 文件保留在原位置")).FontSize(12).TextColor(pal.muted).SingleLine()
+				} else if sp.ExternalHistory {
+					tip := sp.Root + " · " + i18n.T("版本历史保存在 ArcMD 数据目录")
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Tooltip(tip).Children(func() {
+						ui.Text(c, shortPath(sp.Root)).FontSize(12).TextColor(pal.muted).SingleLine().MinWidth(0).Shrink(1)
+						ui.Text(c, "· "+i18n.T("历史外置")).FontSize(12).TextColor(pal.muted).Shrink(0).NoWrap()
+					})
 				} else {
 					ui.Text(c, shortPath(sp.Root)).FontSize(12).TextColor(pal.muted).SingleLine().Tooltip(sp.Root)
 				}
@@ -1233,10 +1258,17 @@ func (a *App) settingsSpaces(c *ui.Context, pal settingsLook) {
 					a.settingsOpen = false
 					a.editSpace(sp)
 				}
-				if settingsBtn(c, pal, "reveal", i18n.T("显示"), sbtnSecondary, sp.IsExternal()).Label(i18n.RevealInFileManagerPrefix() + sp.Name).Clicked() {
+				if !isExternal {
+					if settingsBtn(c, pal, "relocate", i18n.T("更换…"), sbtnSecondary, false).
+						Label(i18n.T("更换文件夹 ") + sp.Name).
+						Tooltip(i18n.T("更改此空间对应的本地或共享文件夹")).Clicked() {
+						a.relocateSpaceFolder(sp)
+					}
+				}
+				if settingsBtn(c, pal, "reveal", i18n.T("显示"), sbtnSecondary, isExternal || offline).Label(i18n.RevealInFileManagerPrefix() + sp.Name).Clicked() {
 					revealDir(sp.Root)
 				}
-				if sp.IsExternal() {
+				if isExternal {
 					if settingsBtn(c, pal, "hide-external", i18n.T("清空并隐藏"), sbtnDanger, a.regularSpaceCount() == 0).
 						Label(i18n.T("清空并隐藏 ") + sp.Name).
 						Tooltip(i18n.T("移除所有外部文件引用并隐藏此空间，文件保留在原位置")).Clicked() {
@@ -1266,9 +1298,14 @@ func (a *App) settingsUpdates(c *ui.Context, pal settingsLook) {
 			ui.Text(c, i18n.T("当前版本 ")+Version).FontSize(13.5).FontWeight(500).TextColor(pal.text)
 			ui.Text(c, a.updateSummary()).FontSize(12).TextColor(pal.muted)
 		})
-		if settingsBtn(c, pal, "check-now", i18n.T("检查更新…"), sbtnSecondary, false).Clicked() {
-			a.checkForUpdates()
-		}
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			if settingsBtn(c, pal, "whats-new", i18n.T("更新日志"), sbtnSecondary, false).Clicked() {
+				a.openWhatsNew(Version)
+			}
+			if settingsBtn(c, pal, "check-now", i18n.T("检查更新…"), sbtnSecondary, false).Clicked() {
+				a.checkForUpdates()
+			}
+		})
 	})
 }
 

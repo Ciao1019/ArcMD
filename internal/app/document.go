@@ -109,6 +109,7 @@ type document struct {
 	sourceCaretMoved           bool
 	sourceLines                ui.TextLines
 	sourcePlain                string
+	sourcePlainCodeSpans       [][2]int
 	sourcePlainVer             uint64
 	sourcePlainKnown           bool
 	sourceTabOp                int
@@ -148,8 +149,10 @@ type document struct {
 	missing  bool
 	// historyStarted is set once the version the file had before this
 	// session is kept; historyOff turns versions off (versions.go).
+	// historyRoot overrides space.Root when ExternalHistory is enabled.
 	historyStarted bool
 	historyOff     bool
+	historyRoot    string
 	// Background autosave state: only touched on the main thread except the
 	// buffered saveDone channel written once by the background worker.
 	saving    bool
@@ -163,9 +166,10 @@ type document struct {
 	// queued background image decodes and releasing cached bitmaps.
 	closed atomic.Bool
 	// plain is the text search sees, for plainRev (search.go).
-	plain      string
-	plainRev   uint64
-	plainKnown bool
+	plain          string
+	plainCodeSpans [][2]int
+	plainRev       uint64
+	plainKnown     bool
 	// savedWrites counts successful disk writes of this document; notedWrites
 	// and savedSeq keep search/footer views fresh while refreshSearch catches up.
 	savedWrites uint64
@@ -228,10 +232,24 @@ func openDocument(sp *space.Space, rel, text string, preferSource bool) *documen
 	return d
 }
 
+func (d *document) historyBase() string {
+	if d == nil {
+		return ""
+	}
+	if d.historyRoot != "" {
+		return d.historyRoot
+	}
+	if d.space != nil {
+		return d.space.Root
+	}
+	return ""
+}
+
 func (a *App) openDoc(sp *space.Space, rel, text string, preferSource bool) *document {
 	d := openDocument(sp, rel, text, preferSource)
 	if d != nil && a != nil {
 		d.prefs = a.prefs
+		d.historyRoot = a.historyRoot(sp)
 	}
 	return d
 }
@@ -302,6 +320,18 @@ func (d *document) activeRichEditor() *editor.Editor {
 		return nil
 	}
 	return d.ed
+}
+
+func (a *App) handleEditorAskAssistant(action, selection string) {
+	if a.state.ActiveSpace() == nil {
+		return
+	}
+	switch action {
+	case "polish", "rewrite", "translate", "summarize":
+		a.qaApplySelectionQuickAction(action)
+	default:
+		a.openAssistantWithPrompt("", false)
+	}
 }
 
 func (d *document) toolbarRichEditor() *editor.Editor {
@@ -1435,6 +1465,7 @@ func (d *document) startAsyncAutosave(post func(func())) {
 	rel := d.rel
 	expectedDisk := d.diskText
 	historyOff := d.historyOff
+	histRoot := d.historyBase()
 	needInitialHistory := !d.historyOff && !d.historyStarted && expectedDisk != ""
 	fullPath := d.fullPath()
 	ver := d.version
@@ -1511,9 +1542,9 @@ func (d *document) startAsyncAutosave(post func(func())) {
 				res.baselineSkeleton = snapshot.SkeletonDigest()
 				if !historyOff {
 					if needInitialHistory {
-						_ = history.Record(spClone.Root, rel, expectedDisk, initialAt, true)
+						_ = history.Record(histRoot, rel, expectedDisk, initialAt, true)
 					}
-					_ = history.Record(spClone.Root, rel, outText, time.Now(), false)
+					_ = history.Record(histRoot, rel, outText, time.Now(), false)
 					res.historyRecorded = true
 				}
 			}
@@ -1540,6 +1571,7 @@ func (d *document) startAsyncSourceAutosave(post func(func())) {
 	rel := d.rel
 	expectedDisk := d.diskText
 	historyOff := d.historyOff
+	histRoot := d.historyBase()
 	needInitialHistory := !d.historyOff && !d.historyStarted && expectedDisk != ""
 	fullPath := d.fullPath()
 	ver := d.version
@@ -1600,9 +1632,9 @@ func (d *document) startAsyncSourceAutosave(post func(func())) {
 				res.err = wErr
 			} else if !historyOff {
 				if needInitialHistory {
-					_ = history.Record(spClone.Root, rel, expectedDisk, initialAt, true)
+					_ = history.Record(histRoot, rel, expectedDisk, initialAt, true)
 				}
-				_ = history.Record(spClone.Root, rel, outText, time.Now(), false)
+				_ = history.Record(histRoot, rel, outText, time.Now(), false)
 				res.historyRecorded = true
 			}
 		}
@@ -1625,6 +1657,7 @@ func (d *document) startAsyncWhiteboardAutosave(post func(func())) {
 	rel := d.rel
 	expectedDisk := d.diskText
 	historyOff := d.historyOff
+	histRoot := d.historyBase()
 	needInitialHistory := !d.historyOff && !d.historyStarted && expectedDisk != ""
 	fullPath := d.fullPath()
 	ver := d.version
@@ -1680,9 +1713,9 @@ func (d *document) startAsyncWhiteboardAutosave(post func(func())) {
 				res.err = wErr
 			} else if !historyOff {
 				if needInitialHistory {
-					_ = history.Record(spClone.Root, rel, expectedDisk, initialAt, true)
+					_ = history.Record(histRoot, rel, expectedDisk, initialAt, true)
 				}
-				_ = history.Record(spClone.Root, rel, outText, time.Now(), false)
+				_ = history.Record(histRoot, rel, outText, time.Now(), false)
 				res.historyRecorded = true
 			}
 		}
@@ -1706,6 +1739,7 @@ func (d *document) startAsyncDatabaseAutosave(post func(func())) {
 	rel := d.rel
 	expectedDisk := d.diskText
 	historyOff := d.historyOff
+	histRoot := d.historyBase()
 	needInitialHistory := !d.historyOff && !d.historyStarted && expectedDisk != ""
 	fullPath := d.fullPath()
 	ver := d.version
@@ -1762,9 +1796,9 @@ func (d *document) startAsyncDatabaseAutosave(post func(func())) {
 				res.err = wErr
 			} else if !historyOff {
 				if needInitialHistory {
-					_ = history.Record(spClone.Root, rel, expectedDisk, initialAt, true)
+					_ = history.Record(histRoot, rel, expectedDisk, initialAt, true)
 				}
-				_ = history.Record(spClone.Root, rel, outText, time.Now(), false)
+				_ = history.Record(histRoot, rel, outText, time.Now(), false)
 				res.historyRecorded = true
 			}
 		}
@@ -2012,6 +2046,20 @@ func (d *document) invalidateImage(url string) {
 				ed.InvalidateImage(url)
 			}
 		}
+	}
+}
+
+// clearImageCache drops the cached bitmap and header dimensions for url so an
+// in-place file replacement or reload decodes fresh pixels immediately.
+func (d *document) clearImageCache(url string) {
+	if d == nil {
+		return
+	}
+	if d.imgCache != nil {
+		delete(d.imgCache, url)
+	}
+	if full, err := d.displayImage(url); err == nil && d.imgDims != nil {
+		delete(d.imgDims, full)
 	}
 }
 

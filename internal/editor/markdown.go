@@ -46,7 +46,15 @@ func ImportMarkdown(source string) *document.Document {
 // indexing without building a Markdown AST, allocating unique block IDs, or
 // retaining ImportSource.
 func ExtractMarkdownText(source string) (text, icon string) {
-	return extractMarkdownPlain(source)
+	text, icon, _ = extractMarkdownPlainWithSpans(source)
+	return text, icon
+}
+
+// ExtractMarkdownTextAndCodeSpans extracts plain block text, the page icon, and
+// sorted [start, end) byte intervals covering code blocks, math blocks, inline
+// code spans, and <pre>/<code>/<kbd> elements.
+func ExtractMarkdownTextAndCodeSpans(source string) (text, icon string, codeSpans [][2]int) {
+	return extractMarkdownPlainWithSpans(source)
 }
 
 type rawSpan struct {

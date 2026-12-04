@@ -99,6 +99,9 @@ func (a *App) moreMenu(c *ui.Context) {
 	pg := a.pageStyle(t.Dark)
 	pal := moreMenuColors(t, pg)
 	d := a.doc
+	if a.updates.whatsNewOpen {
+		d = nil
+	}
 	noDoc := d == nil || d.loadErr != nil
 	wb := d != nil && d.isWhiteboard()
 	isPDF := d != nil && d.isPDF()
@@ -115,6 +118,11 @@ func (a *App) moreMenu(c *ui.Context) {
 	canMindMap := !noDoc && !wb && !isPDF && !isBook && !isMDZ && !isDB && !d.source
 	canWidth := a.canAdjustPageWidth(d)
 	canZoom := a.canZoomPage(d)
+	if a.updates.whatsNewOpen {
+		canOutline = true
+		canWidth = true
+		canZoom = true
+	}
 
 	divider := func() {
 		ui.Box(c).Height(1).Margin(3, 6).Background(pal.Separator).Shrink(0)
@@ -482,6 +490,9 @@ func (a *App) moreMenu(c *ui.Context) {
 			withSubmenuPanel(importRowID, subPanel, 0, func() {
 				if r, _ := actionRow(m.Item(), iconFolder, i18n.T("导入文件夹…"), "", false, false); r.Clicked() {
 					a.pickAndImportFolder()
+				}
+				if r, _ := actionRow(m.Item(), iconFolderOpen, i18n.T("打开文件夹作为空间…"), "", false, false); r.Clicked() {
+					a.openFolderAsSpace()
 				}
 				divider()
 				if r, _ := actionRow(m.Item(), iconDatabase, i18n.T("从 CSV 导入数据库…"), "", false, false); r.Clicked() {

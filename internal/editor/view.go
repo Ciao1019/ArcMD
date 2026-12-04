@@ -181,6 +181,8 @@ type Editor struct {
 	linkOpened                bool
 	pendingLink               linkSpan
 	pendingLinkDown           ui.Point
+	pendingToggleID           string
+	pendingToggleDown         ui.Point
 	inlineEditing, laidInline string
 	notes                     map[string]noteTarget
 	noteReturn                int
@@ -365,10 +367,12 @@ type Editor struct {
 	goalEditing bool
 	goalText    string
 	// cropper is the crop dialog (crop.go); cropImage the host's cut.
-	cropper      imageCropper
-	cropImage    func(id, url string, r image.Rectangle)
-	probeImage   func(string) ImageResource
-	loadRawImage func(string) image.Image
+	cropper           imageCropper
+	cropImage         func(id, url string, r image.Rectangle, overwrite bool)
+	canOverwriteImage func(url string) bool
+	probeImage        func(string) ImageResource
+	loadRawImage      func(string) image.Image
+	ctxInlineImg      inlineImageContext
 
 	motion          motionState
 	dragStartY      float32
@@ -743,6 +747,16 @@ type cachedShape struct {
 	lastUsed uint64
 }
 
+type ImageTransform uint8
+
+const (
+	ImageRotateCW ImageTransform = iota + 1
+	ImageRotateCCW
+	ImageRotate180
+	ImageFlipH
+	ImageFlipV
+)
+
 type Options struct {
 	// Resizing keeps offscreen shaping cached during an interactive resize.
 	// Hosts must clear it on release; the final layout is always exact.
@@ -770,12 +784,24 @@ type Options struct {
 	LoadRawImage func(string) image.Image
 	// ReplaceImage selects a new file for a stable block ID. RevealImage
 	// opens its local file (or nearest existing folder) in the file manager.
-	ReplaceImage func(id, url string)
-	RevealImage  func(url string)
+	ReplaceImage       func(id, url string)
+	ReplaceInlineImage func(at int, url string)
+	RevealImage        func(url string)
 	// CropImage, when set, lets a picture be cropped: the host keeps the
-	// part r, in the picture's pixels, as a new file and points the
-	// picture id at it.
-	CropImage func(id, url string, r image.Rectangle)
+	// part r, in the picture's pixels, either overwriting in place or as a new file.
+	CropImage         func(id, url string, r image.Rectangle, overwrite bool)
+	TransformImage    func(id string, inlineAt int, url string, op ImageTransform)
+	CanOverwriteImage func(url string) bool
+	// Image context menu actions provided by the host.
+	CopyImage          func(url string)
+	SaveImageAs        func(url string)
+	OpenImageExternal  func(url string)
+	ResolveImagePath   func(url string) string
+	ReloadImage        func(url string)
+	DownloadImageLocal func(id string, inlineAt int, url string)
+	UploadImageToHost  func(id string, inlineAt int, url string)
+	CanTrashImage      func(url string) bool
+	TrashImageFile     func(url string) bool
 	// Attach, when set, lets the slash menu insert images: the host picks
 	// them and inserts them at the caret.
 	Attach func()
@@ -827,6 +853,10 @@ type Options struct {
 	// keys; a command left out keeps its default.
 	Bindings           map[string]Combo
 	OnCustomizeToolbar func()
+	// OnAskAssistant invokes the Space Assistant from the editor context menu.
+	// action is one of "polish", "rewrite", "translate", "summarize", or "ask";
+	// selection is the editor's current SelectedText() (empty when collapsed).
+	OnAskAssistant func(action, selection string)
 	// Outline opens the outline beside the page; SetOutline, when set,
 	// shows the outline's buttons and keeps what the reader picks. Without
 	// it the page has no outline, as in thumbnails.
@@ -908,6 +938,35 @@ func newEditorWithBuffer(buf *Buffer) *Editor {
 	// The color button starts out as a yellow highlighter.
 	return &Editor{Buffer: buf, cache: make(map[string]cachedShape), images: make(map[string]ImageResource), dropIndex: -1, lastAnnotation: "wavy",
 		wiki: wikiState{dismissed: -1}, complete: completion{dismissed: -1}}
+}
+
+// SelectedText returns the plain text of the current non-empty selection
+// (supporting single-block, multi-block, table cell range, and block selection),
+// or "" when the selection is collapsed or empty.
+func (e *Editor) SelectedText() string {
+	if e == nil || e.Buffer == nil || e.Engine == nil {
+		return ""
+	}
+	e.sync()
+	if len(e.blocks.ids) > 0 {
+		fragment := e.Engine.BlocksFragment(e.BlockSelection())
+		if fragment == nil {
+			return ""
+		}
+		fragment.ImportSource = ""
+		return exportFragmentPlainText(fragment)
+	}
+	r := e.Selection().Range
+	if r.Start == r.End {
+		return ""
+	}
+	slice := strings.ReplaceAll(e.slice(r.Start, r.End), "\u2028", "\n")
+	fragment := e.Engine.Fragment()
+	if fragment == nil {
+		return slice
+	}
+	fragment.ImportSource = ""
+	return e.selectionPlainText(r, fragment, slice)
 }
 func (e *Editor) insertParagraphAfterLeaf(leaf document.Leaf) {
 	if leaf.Parent == nil {
@@ -1045,12 +1104,20 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 		o.DropFiles = nil
 		o.PasteImage = nil
 		o.ReplaceImage = nil
+		o.ReplaceInlineImage = nil
 		o.PickCover = nil
 		o.CropImage = nil
+		o.TransformImage = nil
+		o.CanOverwriteImage = nil
+		o.DownloadImageLocal = nil
+		o.UploadImageToHost = nil
+		o.CanTrashImage = nil
+		o.TrashImageFile = nil
 	}
 	e.page = pageOf(o.Page, o.Theme)
 	e.attach = o.Attach
 	e.cropImage = o.CropImage
+	e.canOverwriteImage = o.CanOverwriteImage
 	e.probeImage = o.ProbeImage
 	e.loadRawImage = o.LoadRawImage
 	e.dropFiles, e.pasteImage = o.DropFiles, o.PasteImage
@@ -1233,7 +1300,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 					} else if e.bookBrowsing != "" {
 						e.bookFocusPending = true
 					} else {
-						surface.Focus()
+						surface.Focus(ui.FocusOptions{PreventScroll: true})
 						e.lastInput = c.Now()
 					}
 					e.RequestFocus = false
@@ -1293,6 +1360,8 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 					}
 				}
 				_, hoveredEndParagraph := e.hoveredEndParagraph()
+				_, hoveredFold := e.foldControlAt(px, py)
+				hoveredToggle := hoveredFold || e.hoveredToggleSummary(px, py)
 				switch {
 				case e.dragging:
 					// Keep the text cursor while dragging a text selection across margins.
@@ -1300,7 +1369,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 					surface.Cursor(ui.CursorResizeEW)
 				case e.dragID != "" || e.tableDrag.holding || e.tableColDrag.holding || e.blocks.marquee || e.codeBarDrag != "" || e.codeVBarDrag != "":
 					surface.Cursor(ui.CursorDefault)
-				case hoveredDirectLink:
+				case hoveredDirectLink || hoveredToggle:
 					surface.Cursor(ui.CursorPointer)
 				case !e.ReadOnly && e.hoveredNumberedMarker() != nil:
 					surface.Cursor(ui.CursorPointer)
@@ -1324,7 +1393,7 @@ func View(c *ui.Context, e *Editor, o Options) ui.Element {
 				surface.HandleInput(func(ev ui.InputEvent) bool {
 					return e.input(ev, services.ReadClipboard, services.WriteClipboard, o.OpenLink)
 				})
-				e.bodyContextMenu(c, surface, services.ReadClipboard, services.WriteClipboard)
+				e.bodyContextMenu(c, surface, o, services.ReadClipboard, services.WriteClipboard)
 				caret := !e.ReadOnly && e.focused && (c.Now().Sub(e.lastInput) < time.Second || c.Now().UnixMilli()/530%2 == 0)
 				if e.focused {
 					c.After(530 * time.Millisecond)
@@ -2683,16 +2752,48 @@ func (e *Editor) paintCodeCardOverlays(p *ui.Painter, bounds ui.Rect, t *ui.Them
 	}
 }
 
-// hoverControl runs the hover control under a press, if any.
-func (e *Editor) hoverControl(x, y float32, clicks int) bool {
-	in := func(r ui.Rect) bool { return x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H }
+func (e *Editor) foldControlAt(x, y float32) (foldButton, bool) {
 	fs, fe := e.visibleFoldRange(y-24, y+24)
 	for i := fs; i < fe; i++ {
 		f := *e.indexedFold(i)
-		if (f.folded || f.always || f.id == e.hoverID) && in(ui.Rect{X: f.rect.X - 2, Y: f.rect.Y - 2, W: f.rect.W + 4, H: f.rect.H + 4}) {
-			e.toggleFold(f.id)
-			return true
+		if (f.folded || f.always || f.id == e.hoverID) &&
+			x >= f.rect.X-3 && x <= f.rect.X+f.rect.W+3 &&
+			y >= f.rect.Y-3 && y <= f.rect.Y+f.rect.H+3 {
+			return f, true
 		}
+	}
+	return foldButton{}, false
+}
+
+func (e *Editor) clickFoldControl(x, y float32) bool {
+	if f, ok := e.foldControlAt(x, y); ok {
+		e.toggleFold(f.id)
+		return true
+	}
+	return false
+}
+
+func (e *Editor) hoveredToggleSummary(x, y float32) bool {
+	if !e.ReadOnly {
+		return false
+	}
+	left, right := e.contentSpanAt(y)
+	if x < left || x > right {
+		return false
+	}
+	at, ok := e.IndexForPoint(ui.Point{X: x, Y: y})
+	if !ok {
+		return false
+	}
+	r := e.rowAt(at)
+	return r != nil && r.leaf.Block != nil && r.leaf.Block.Kind == "toggle" && e.Doc.CanFold(r.leaf.Block.ID)
+}
+
+// hoverControl runs the hover control under a press, if any.
+func (e *Editor) hoverControl(x, y float32, clicks int) bool {
+	in := func(r ui.Rect) bool { return x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H }
+	if e.clickFoldControl(x, y) {
+		return true
 	}
 	for i := range e.decorationSpace.between(y-28, y+28) {
 		d := *e.indexedDecoration(i)
@@ -3024,6 +3125,9 @@ func (e *Editor) toggleTask(at int, x float32) bool {
 func (e *Editor) structuralPointer(ev ui.InputEvent) bool {
 	if e.ReadOnly {
 		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+			if e.clickFoldControl(ev.X, ev.Y) {
+				return true
+			}
 			in := func(r ui.Rect) bool { return ev.X >= r.X && ev.X <= r.X+r.W && ev.Y >= r.Y && ev.Y <= r.Y+r.H }
 			for i := range e.decorationSpace.between(ev.Y-28, ev.Y+28) {
 				d := *e.indexedDecoration(i)
@@ -3256,6 +3360,7 @@ func (e *Editor) blur() {
 	e.blocks.marquee, e.blocks.marqueeArm = false, false
 	e.dragging = false
 	e.pendingLink = linkSpan{}
+	e.pendingToggleID = ""
 	e.inlineEditing = ""
 	e.inlineMath = inlineMathEdit{}
 	e.inlinePopRect = ui.Rect{}

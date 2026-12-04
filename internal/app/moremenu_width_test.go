@@ -46,6 +46,7 @@ func TestMoreMenuSubmenuFitsItsLabels(t *testing.T) {
 			settle(tt)
 			checkSubmenuLabels(t, tt, measure, i18n.T("导入数据"), []string{
 				i18n.T("导入文件夹…"),
+				i18n.T("打开文件夹作为空间…"),
 				i18n.T("从 CSV 导入数据库…"),
 				i18n.T("从 Notion 导出导入 (ZIP)…"),
 				i18n.T("从 Notion 导出导入 (文件夹)…"),

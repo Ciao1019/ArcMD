@@ -107,7 +107,7 @@ type SunSnapshot struct {
 	StageName string
 	Stops     [4]string
 	Accent    string
-	Darkness  float64 // 0 (daylight) to 1 (twilight/night)
+	Darkness  float64 // 0 (light chrome) or 1 (dark chrome)
 	Dark      bool
 }
 
@@ -181,14 +181,14 @@ func blendSunStages(a, b SunStage, u float64) SunSnapshot {
 	for i := range 4 {
 		stops[i] = lerpHex(a.Stops[i], b.Stops[i], u)
 	}
-	da, db := 0.0, 0.0
-	if a.Dark {
-		da = 1.0
+	dark := a.Dark
+	if a.Dark != b.Dark {
+		dark = sunSkyDark(stops)
 	}
-	if b.Dark {
-		db = 1.0
+	darkness := 0.0
+	if dark {
+		darkness = 1.0
 	}
-	darkness := da + (db-da)*u
 	name := a.Name
 	if u >= 0.5 {
 		name = b.Name
@@ -198,8 +198,25 @@ func blendSunStages(a, b SunStage, u float64) SunSnapshot {
 		Stops:     stops,
 		Accent:    lerpHex(a.Accent, b.Accent, u),
 		Darkness:  darkness,
-		Dark:      darkness >= 0.5,
+		Dark:      dark,
 	}
+}
+
+func sunSkyDark(stops [4]string) bool {
+	r0, g0, b0 := Components(stops[0])
+	r1, g1, b1 := Components(stops[1])
+	const t = 0.45 // representative upper sky behind toolbar and upper sidebar (~15% height)
+	return sunRelLuminance(r0+(r1-r0)*t, g0+(g1-g0)*t, b0+(b1-b0)*t) < 0.21
+}
+
+func sunRelLuminance(r, g, b float64) float64 {
+	lin := func(c float64) float64 {
+		if c <= 0.04045 {
+			return c / 12.92
+		}
+		return math.Pow((c+0.055)/1.055, 2.4)
+	}
+	return 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(b)
 }
 
 func smooth01(t float64) float64 {

@@ -83,6 +83,7 @@ func (a *App) openInWindow(sp *space.Space, rel string) {
 			return
 		}
 		d = a.openDoc(sp, rel, text, false)
+		a.restoreReadingPosition(d)
 	}
 	w := &docWindow{doc: d}
 	w.win = a.makeWindow(docName(d.title()), func(c *ui.Context) { a.windowView(c, w) }, func() bool { return a.closeWindow(w) })
@@ -133,6 +134,7 @@ func (a *App) closeWindow(w *docWindow) bool {
 			}
 			return false
 		}
+		a.rememberReadingPosition(d)
 	}
 	for i, x := range a.windows {
 		if x == w {

@@ -550,7 +550,7 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 			}
 			return nil, wErr
 		}
-		_ = history.Record(sp.Root, finalRel, body, now, false)
+		_ = history.Record(a.historyRoot(sp), finalRel, body, now, false)
 		a.noteExternalWrite(sp, finalRel)
 		a.finishDocPostActions(sp, finalRel, p.Pin, p.Favorite, p.Open)
 		if a.isLiveWindow() && !p.Open {
@@ -604,7 +604,7 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 				}
 				existed = true
 			} else {
-				_ = history.Record(sp.Root, rel, initial, now, false)
+				_ = history.Record(a.historyRoot(sp), rel, initial, now, false)
 				a.noteExternalWrite(sp, rel)
 			}
 		}

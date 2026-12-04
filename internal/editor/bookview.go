@@ -111,11 +111,13 @@ type BookViewer struct {
 	webFindQuery  string
 	activeWebView HTMLWebView
 
-	tocFlat         []flatBookTOC
-	activeAnchor    string
-	pendingAnchor   string
-	pendingHeading  int
-	pendingBlockIdx int
+	tocFlat          []flatBookTOC
+	activeAnchor     string
+	pendingAnchor    string
+	pendingHeading   int
+	pendingBlockIdx  int
+	pendingScrollY   float32
+	hasPendingScroll bool
 
 	chapterCache map[int]*bookChapterEntry
 	chapterSeq   uint64
@@ -270,11 +272,51 @@ func (v *BookViewer) FindText(query string) {
 	if v == nil || v.Doc == nil {
 		return
 	}
+	v.hasPendingScroll = false
+	v.pendingScrollY = 0
 	v.FindOpen = true
 	v.FindFocus = true
 	v.FindQuery = query
 	v.findLastQuery = ""
 	v.runSearch(query)
+}
+
+// Position returns the active 0-based chapter and vertical scroll offset in DIPs.
+func (v *BookViewer) Position() (chapter int, scrollY float32) {
+	if v == nil || v.Doc == nil || v.Doc.ChapterCount() == 0 {
+		return 0, 0
+	}
+	ch := min(max(v.CurrentChapter, 0), v.Doc.ChapterCount()-1)
+	if v.hasPendingScroll {
+		return ch, max(0, v.pendingScrollY)
+	}
+	if ent := v.chapterCache[ch]; ent != nil && ent.ed != nil {
+		return ch, max(0, ent.ed.Scroll.Y)
+	}
+	return ch, 0
+}
+
+// RestorePosition restores the 0-based chapter and vertical scroll offset without
+// moving keyboard focus or resetting explicit navigation state unnecessarily.
+func (v *BookViewer) RestorePosition(ch int, scrollY float32) {
+	if v == nil || v.Doc == nil || v.Doc.ChapterCount() == 0 {
+		return
+	}
+	ch = min(max(ch, 0), v.Doc.ChapterCount()-1)
+	scrollY = max(0, scrollY)
+	v.ShowSource = false
+	v.CurrentChapter = ch
+	v.activeAnchor = ""
+	v.pendingAnchor = ""
+	v.pendingHeading = -1
+	v.pendingBlockIdx = -1
+	v.pendingScrollY = scrollY
+	v.hasPendingScroll = scrollY > 0
+	if ent := v.chapterCache[ch]; ent != nil && ent.ed != nil {
+		ent.ed.Scroll.Y = scrollY
+		ent.ed.scrollGlide = scrollGlideState{}
+		ent.ed.outlineState.jump = outlineJump{}
+	}
 }
 
 // GoToChapter switches to 0-based chapter ch and scrolls to its top.
@@ -290,6 +332,8 @@ func (v *BookViewer) GoToChapter(ch int, instant bool) {
 	v.pendingAnchor = ""
 	v.pendingHeading = -1
 	v.pendingBlockIdx = -1
+	v.pendingScrollY = 0
+	v.hasPendingScroll = false
 	if !v.FindOpen {
 		v.RequestFocus = true
 	}
@@ -312,6 +356,8 @@ func (v *BookViewer) GoToChapterAnchor(ch int, anchor string, instant bool) {
 	v.pendingAnchor = anchor
 	v.pendingHeading = -1
 	v.pendingBlockIdx = -1
+	v.pendingScrollY = 0
+	v.hasPendingScroll = false
 	if !v.FindOpen {
 		v.RequestFocus = true
 	}
@@ -335,6 +381,8 @@ func (v *BookViewer) GoToTOCItem(it flatBookTOC) {
 	v.pendingAnchor = it.anchor
 	v.pendingHeading = it.headingIndex
 	v.pendingBlockIdx = -1
+	v.pendingScrollY = 0
+	v.hasPendingScroll = false
 	if !v.FindOpen {
 		v.RequestFocus = true
 	}
@@ -369,6 +417,8 @@ func (v *BookViewer) activeChapterEditor() *Editor {
 }
 
 func (v *BookViewer) scrollChapter(delta float32) {
+	v.pendingScrollY = 0
+	v.hasPendingScroll = false
 	ed := v.activeChapterEditor()
 	if ed == nil {
 		return
@@ -414,6 +464,8 @@ func (v *BookViewer) RevealBlockIndex(ch int, blockIdx int) {
 	v.pendingAnchor = ""
 	v.pendingHeading = -1
 	v.pendingBlockIdx = max(0, blockIdx)
+	v.pendingScrollY = 0
+	v.hasPendingScroll = false
 }
 
 // ExportCurrentChapterMarkdown converts the active HTML page or current EPUB
@@ -674,6 +726,8 @@ func (v *BookViewer) jumpToCurrentMatch(scroll bool) {
 		v.syncSearchToEditor(false)
 		return
 	}
+	v.pendingScrollY = 0
+	v.hasPendingScroll = false
 	m := v.Matches[min(max(v.MatchIndex, 0), len(v.Matches)-1)]
 	if m.Chapter != v.CurrentChapter || v.ShowSource {
 		v.ShowSource = false
@@ -719,11 +773,13 @@ func (v *BookViewer) syncSearchToEditor(scroll bool) {
 	ed.SetExternalSearch(q, occ, scroll)
 }
 
-func (v *BookViewer) applyPendingNavigation(ent *bookChapterEntry) {
+func (v *BookViewer) applyPendingNavigation(ent *bookChapterEntry, layoutReady bool) {
 	if v == nil || ent == nil || ent.ed == nil {
 		return
 	}
 	if v.pendingBlockIdx >= 0 {
+		v.pendingScrollY = 0
+		v.hasPendingScroll = false
 		idx := v.pendingBlockIdx
 		v.pendingBlockIdx = -1
 		if idx < len(ent.ed.Doc.Blocks) {
@@ -732,6 +788,8 @@ func (v *BookViewer) applyPendingNavigation(ent *bookChapterEntry) {
 		return
 	}
 	if v.pendingAnchor != "" {
+		v.pendingScrollY = 0
+		v.hasPendingScroll = false
 		anc := v.pendingAnchor
 		v.pendingAnchor = ""
 		v.pendingHeading = -1
@@ -745,6 +803,8 @@ func (v *BookViewer) applyPendingNavigation(ent *bookChapterEntry) {
 		}
 	}
 	if v.pendingHeading >= 0 {
+		v.pendingScrollY = 0
+		v.hasPendingScroll = false
 		targetIdx := v.pendingHeading
 		v.pendingHeading = -1
 		count := 0
@@ -756,6 +816,15 @@ func (v *BookViewer) applyPendingNavigation(ent *bookChapterEntry) {
 				}
 				count++
 			}
+		}
+	}
+	if v.hasPendingScroll {
+		ent.ed.Scroll.Y = max(0, v.pendingScrollY)
+		ent.ed.scrollGlide = scrollGlideState{}
+		ent.ed.outlineState.jump = outlineJump{}
+		if layoutReady {
+			v.pendingScrollY = 0
+			v.hasPendingScroll = false
 		}
 	}
 }
@@ -944,7 +1013,7 @@ func BookView(c *ui.Context, v *BookViewer, opts BookOptions) ui.Element {
 				edKey = fmt.Sprintf("book-src-%p", v)
 			} else {
 				ent := v.chapterEntry(ch)
-				v.applyPendingNavigation(ent)
+				v.applyPendingNavigation(ent, stageBounds.W > 0)
 				if ent != nil {
 					ed = ent.ed
 				}

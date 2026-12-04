@@ -416,6 +416,7 @@ func (a *App) ctlSpaceRemove(raw []byte) (any, error) {
 		return nil, err
 	}
 	a.forgetCopiedSpace(removedID)
+	a.forgetSpaceReadingPositions(removedID)
 	delete(a.sessions, removedID)
 	delete(a.pageTrees, removedID)
 	a.invalidateConflictsCache()
@@ -879,7 +880,7 @@ func (a *App) ctlDocCreate(raw []byte) (any, error) {
 				}
 				existed = true
 			} else {
-				_ = history.Record(sp.Root, rel, initial, now, false)
+				_ = history.Record(a.historyRoot(sp), rel, initial, now, false)
 				a.noteExternalWrite(sp, rel)
 			}
 		}
@@ -1393,7 +1394,7 @@ func (a *App) commitMarkdownForControl(sp *space.Space, rel, nextText string) er
 		nextText = editor.NormalizeLineEndings(nextText, targetLE)
 	}
 	if !sp.IsExternal() && prevDisk != "" {
-		_ = history.Record(sp.Root, rel, prevDisk, time.Now().Add(-time.Second), true)
+		_ = history.Record(a.historyRoot(sp), rel, prevDisk, time.Now().Add(-time.Second), true)
 	}
 	root, name, err := fileLocation(sp, rel)
 	if err != nil {
@@ -1403,7 +1404,7 @@ func (a *App) commitMarkdownForControl(sp *space.Space, rel, nextText string) er
 		return err
 	}
 	if !sp.IsExternal() {
-		_ = history.Record(sp.Root, rel, nextText, time.Now(), false)
+		_ = history.Record(a.historyRoot(sp), rel, nextText, time.Now(), false)
 	}
 	a.noteExternalWrite(sp, rel)
 	return nil
@@ -1587,7 +1588,7 @@ func (a *App) ctlDocOrganize(raw []byte) (any, error) {
 			}
 			a.movedAfterRelocate(sp, rel, to)
 		} else {
-			_ = history.Forget(sp.Root, rel)
+			_ = history.Forget(a.historyRoot(sp), rel)
 			a.state.MovedAcross(sp.ID, rel, dst.ID, to)
 			a.followCopied(sp.ID, rel, dst.ID, to)
 			a.followOpen(sp.ID, rel, dst.ID, to)
@@ -1803,6 +1804,7 @@ func (a *App) safeTrashInSpace(sp *space.Space, rel string) (map[string]any, err
 	a.forgetPicks(sp.ID, rel)
 	a.forgetCopied(sp.ID, rel)
 	a.state.Forget(sp.ID, rel)
+	a.forgetReadingPositions(sp.ID, rel)
 	_ = a.saveStateStrict()
 	a.noteExternalWrite(sp, rel)
 	if a.library.open {

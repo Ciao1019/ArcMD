@@ -217,6 +217,7 @@ func (a *App) openSplit(sp *space.Space, rel string, leading bool, vertical bool
 	d := a.residentDocument(sp.ID, rel)
 	if d == nil {
 		d = a.openDoc(sp, rel, text, false)
+		a.restoreReadingPosition(d)
 	}
 	index := s.active + 1
 	if leading {
@@ -248,6 +249,7 @@ func (a *App) closePane(index int) {
 	if !a.confirmLeaveDocs(leaving, func() { a.closePane(index) }) {
 		return
 	}
+	a.rememberReadingPosition(closed)
 	s.panes = slices.Delete(s.panes, index, index+1)
 	if index < s.active {
 		s.active--
@@ -291,6 +293,9 @@ func (a *App) separateSplit() {
 	}
 	if !a.confirmLeaveDocs(leaving, a.separateSplit) {
 		return
+	}
+	for _, d := range leaving {
+		a.rememberReadingPosition(d)
 	}
 	s.panes = slices.Delete(s.panes, s.active, s.active+1)
 	s.active = min(s.active, len(s.panes)-1)

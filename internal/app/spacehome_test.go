@@ -640,6 +640,60 @@ func TestDefaultSpaceUsesSunCycleUntilCustomized(t *testing.T) {
 	}
 }
 
+func TestSunCycleContrastAcross24Hours(t *testing.T) {
+	contrast := func(fg, bg ui.Color) float64 {
+		l1 := relLuminance(fg.Over(bg))
+		l2 := relLuminance(bg)
+		if l1 < l2 {
+			l1, l2 = l2, l1
+		}
+		return (l1 + 0.05) / (l2 + 0.05)
+	}
+	gradAt := func(stops []ui.Color, y float32) ui.Color {
+		pos := y * float32(len(stops)-1)
+		i := min(len(stops)-2, int(pos))
+		return mixColor(stops[i], stops[i+1], pos-float32(i))
+	}
+
+	var a App
+	base := ui.LightTheme()
+	for _, intensity := range []float64{1.0, 0.5} {
+		th := space.Theme{Appearance: space.AppearanceAuto, TimeGradient: true, Intensity: intensity, Noise: 1}
+		for m := 0; m < 24*60; m++ {
+			at := time.Date(2026, 12, 3, m/60, m%60, 0, 0, time.Local)
+			l := sunLookOf(th, false, at)
+			if l.darkness != 0 && l.darkness != 1 {
+				t.Fatalf("intensity=%.1f %02d:%02d darkness=%v, want 0 or 1", intensity, m/60, m%60, l.darkness)
+			}
+			for _, y := range []float32{0.0, 0.20} {
+				bg := gradAt(l.stops, y)
+				if c := contrast(l.text, bg); c < 3.3 {
+					t.Fatalf("intensity=%.1f %02d:%02d y=%.2f text contrast=%.2f (< 3.3) dark=%v",
+						intensity, m/60, m%60, y, c, l.Dark)
+				}
+				if c := contrast(l.muted, bg); c < 2.2 {
+					t.Fatalf("intensity=%.1f %02d:%02d y=%.2f muted contrast=%.2f (< 2.2) dark=%v",
+						intensity, m/60, m%60, y, c, l.Dark)
+				}
+			}
+			desk := spaceDeskColors(l.Dark, l)
+			deskLum := relLuminance(desk.ink)
+			if l.Dark && deskLum <= 0.75 {
+				t.Fatalf("intensity=%.1f %02d:%02d dark desk ink luminance=%.3f (<= 0.75)", intensity, m/60, m%60, deskLum)
+			}
+			if !l.Dark && deskLum >= 0.05 {
+				t.Fatalf("intensity=%.1f %02d:%02d light desk ink luminance=%.3f (>= 0.05)", intensity, m/60, m%60, deskLum)
+			}
+
+			a.look = l
+			barTheme := a.spaceBarTheme(spaceTheme(base, l))
+			if c := contrast(barTheme.Text, l.stops[len(l.stops)-1]); c < 2.5 {
+				t.Fatalf("intensity=%.1f %02d:%02d bottom bar text contrast=%.2f (< 2.5)", intensity, m/60, m%60, c)
+			}
+		}
+	}
+}
+
 func TestSunCycleSnapshots(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render Sun Cycle snapshots")
 	origToday := today
@@ -652,11 +706,13 @@ func TestSunCycleSnapshots(t *testing.T) {
 	}{
 		{"sun-01-0512-dawn", 5, 12, false},
 		{"sun-02-0604-sunrise", 6, 4, false},
+		{"sun-02b-0640-sunrise-mid", 6, 40, false},
 		{"sun-03-0730-earlylight", 7, 30, false},
 		{"sun-04-0915-morning", 9, 15, false},
 		{"sun-05-1200-noon", 12, 0, false},
 		{"sun-06-1520-afternoon", 15, 20, false},
 		{"sun-07-1740-golden", 17, 40, false},
+		{"sun-07b-1807-sunset-mid", 18, 7, false},
 		{"sun-08-1835-sunset", 18, 35, false},
 		{"sun-09-1910-dusk", 19, 10, false},
 		{"sun-10-2005-bluehour", 20, 5, false},

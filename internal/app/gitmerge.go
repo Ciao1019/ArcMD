@@ -649,7 +649,8 @@ func (a *App) refreshGitChanges() {
 			if !ok {
 				continue
 			}
-			vers, err := history.List(sp.Root, rel)
+			histRoot := a.historyRoot(sp)
+			vers, err := history.List(histRoot, rel)
 			if err != nil || len(vers) == 0 {
 				continue
 			}
@@ -661,7 +662,7 @@ func (a *App) refreshGitChanges() {
 					break
 				}
 			}
-			oldText, rerr := history.Read(sp.Root, rel, pickVer)
+			oldText, rerr := history.Read(histRoot, rel, pickVer)
 			if rerr != nil || oldText == curText {
 				continue
 			}

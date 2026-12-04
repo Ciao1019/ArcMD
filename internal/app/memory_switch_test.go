@@ -455,7 +455,7 @@ func TestLongImageNoteDefersOffscreenDecodesAndPreservesNativeCrop(t *testing.T)
 		t.Fatalf("expected OpenCropper to succeed on first image block %q", firstImgID)
 	}
 	var gotCrop image.Rectangle
-	a.cropImage(a.doc, firstImgID, "assets/pic_00.png", image.Rect(100, 100, 2700, 1500))
+	a.cropImage(a.doc, firstImgID, "assets/pic_00.png", image.Rect(100, 100, 2700, 1500), false)
 	_ = gotCrop
 
 	// Scrolling to the bottom promotes and decodes the last image on demand.
