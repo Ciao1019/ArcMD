@@ -177,3 +177,66 @@ func TestReadRPCFrameRejectsOversizedNewlineLine(t *testing.T) {
 		t.Fatalf("expected oversized line error, got framed=%v err=%v", framed, err)
 	}
 }
+
+func TestResolveBinaryCommandPrefersPATHWhenMatching(t *testing.T) {
+	dir := t.TempDir()
+	realBin := filepath.Join(dir, "opt", "arcmd", "arcmd")
+	linkBin := filepath.Join(dir, "bin", "arcmd")
+	otherBin := filepath.Join(dir, "other", "arcmd")
+	for _, p := range []string{realBin, otherBin} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(linkBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realBin, linkBin); err != nil {
+		t.Fatal(err)
+	}
+
+	got := resolveBinaryCommand(realBin, func(name string) (string, error) {
+		if name != "arcmd" {
+			t.Fatalf("unexpected LookPath arg %q", name)
+		}
+		return linkBin, nil
+	}, filepath.EvalSymlinks)
+	if got != "arcmd" {
+		t.Fatalf("expected PATH symlink match to return %q, got %q", "arcmd", got)
+	}
+
+	gotDiff := resolveBinaryCommand(realBin, func(string) (string, error) {
+		return otherBin, nil
+	}, filepath.EvalSymlinks)
+	if gotDiff != realBin {
+		t.Fatalf("expected different PATH binary to keep %q, got %q", realBin, gotDiff)
+	}
+
+	gotMissing := resolveBinaryCommand(realBin, func(string) (string, error) {
+		return "", fmt.Errorf("not found")
+	}, filepath.EvalSymlinks)
+	if gotMissing != realBin {
+		t.Fatalf("expected LookPath failure to keep %q, got %q", realBin, gotMissing)
+	}
+}
+
+func TestSkillMarkdownAvoidsHardcodedCLIPaths(t *testing.T) {
+	md := SkillMarkdown("/opt/arcmd/arcmd")
+	if strings.Contains(md, "/opt/arcmd/arcmd status -json") {
+		t.Fatalf("expected CLI examples to use 'arcmd' instead of hardcoded '/opt/arcmd/arcmd'")
+	}
+	if !strings.Contains(md, "command -v arcmd") || !strings.Contains(md, "\narcmd status -json\n") {
+		t.Fatalf("expected Binary Resolution block and portable 'arcmd status -json' example")
+	}
+
+	spaced := SkillMarkdown("/Applications/My ArcMD.app/Contents/MacOS/arcmd")
+	if !strings.Contains(spaced, `"/Applications/My ArcMD.app/Contents/MacOS/arcmd"`) {
+		t.Fatalf("expected quoted custom fallback path in Binary Resolution")
+	}
+	if !strings.Contains(spaced, "\narcmd status -json\n") {
+		t.Fatalf("expected portable 'arcmd status -json' even when binPath has spaces")
+	}
+}
