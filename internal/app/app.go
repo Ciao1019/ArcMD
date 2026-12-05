@@ -1176,9 +1176,11 @@ func (a *App) openFavorite(f space.Favorite) {
 }
 
 // openIn shows the document at rel of the space sp, adding it to the
-// history.
-func (a *App) openIn(sp *space.Space, rel string) {
-	if sp != nil && a.showIn(sp, rel) {
+// history. shown, when given, runs on the document that ends up shown:
+// at once, once the user has answered a prompt to leave the one open now,
+// or in the window that already has it.
+func (a *App) openIn(sp *space.Space, rel string, shown ...func(*document)) {
+	if sp != nil && a.showIn(sp, rel, shown...) {
 		p := place{sp.ID, rel}
 		if a.at < len(a.history) && a.history[a.at] == p {
 			return
@@ -1196,10 +1198,15 @@ func (a *App) openIn(sp *space.Space, rel string) {
 func (a *App) show(rel string) bool { return a.showIn(a.state.ActiveSpace(), rel) }
 
 // showIn shows the document at rel of the space sp: the active one, or a
-// favorite's.
-func (a *App) showIn(sp *space.Space, rel string) bool {
+// favorite's. shown, when given, is called on the document that ends up
+// showing, which for a document another window has is that window's.
+func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool {
 	if sp == nil {
 		return false
+	}
+	then := func(*document) {}
+	if len(shown) > 0 {
+		then = shown[0]
 	}
 	if a.paneNavigation && a.split != nil {
 		a.syncSplit()
@@ -1207,6 +1214,7 @@ func (a *App) showIn(sp *space.Space, rel string) bool {
 			if p.doc != nil && p.doc.space == sp && p.doc.rel == rel {
 				a.focusPane(i, true)
 				a.closeWhatsNew()
+				then(p.doc)
 				return true
 			}
 		}
@@ -1219,12 +1227,14 @@ func (a *App) showIn(sp *space.Space, rel string) bool {
 					if a.split != group {
 						if a.restoreSplit(group, i) {
 							a.closeWhatsNew()
+							then(p.doc)
 							return true
 						}
 						return false
 					}
 					a.focusPane(i, false)
 					a.closeWhatsNew()
+					then(p.doc)
 					return true
 				}
 			}
@@ -1233,11 +1243,13 @@ func (a *App) showIn(sp *space.Space, rel string) bool {
 	active := sp == a.state.ActiveSpace()
 	if a.doc != nil && a.doc.space == sp && a.doc.rel == rel {
 		a.closeWhatsNew()
+		then(a.doc)
 		return true
 	}
 	if w := a.windowOf(sp.ID, rel); w != nil {
 		// Its window has it: one file has one editor.
 		w.win.Focus()
+		then(w.doc)
 		return false
 	}
 	restoring := a.doc == nil && sp.LastOpen == rel
@@ -1269,10 +1281,10 @@ func (a *App) showIn(sp *space.Space, rel string) bool {
 		if !a.confirmLeaveDocs(a.leavingCurrentDoc(), func() {
 			if paneIdx >= 0 && a.split != nil && paneIdx < len(a.split.panes) {
 				a.focusPane(paneIdx, false)
-				a.navigateInPane(a.doc, func() { a.openIn(sp, rel) })
+				a.navigateInPane(a.doc, func() { a.openIn(sp, rel, shown...) })
 				return
 			}
-			a.openIn(sp, rel)
+			a.openIn(sp, rel, shown...)
 		}) {
 			return false
 		}
@@ -1377,6 +1389,7 @@ func (a *App) showIn(sp *space.Space, rel string) bool {
 		a.refreshSearch()
 	}
 	if !active {
+		then(a.doc)
 		return true // a favorite of another space leaves that space as it was
 	}
 	if !restoring {
@@ -1386,6 +1399,7 @@ func (a *App) showIn(sp *space.Space, rel string) bool {
 		sp.LastOpen = rel
 		a.saveState()
 	}
+	then(a.doc)
 	return true
 }
 
