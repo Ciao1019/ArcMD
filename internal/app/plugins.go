@@ -575,7 +575,13 @@ func (a *App) installedPluginCard(c *ui.Context, p *plugin.Installed) {
 			pluginGlassIconTile(c, pluginIconSVG(m.Icon), iconCol)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1.5).Children(func() {
 				ui.Text(c, name).FontSize(14).FontWeight(600).TextColor(ink.Alpha(0.92)).SingleLine()
-				ui.Text(c, "v"+m.Version).FontSize(11).TextColor(ink.Alpha(0.52)).SingleLine()
+				// Same "v1.2.3 · author" line the catalog cards show, so an
+				// installed plugin tells you who made it.
+				meta := "v" + m.Version
+				if m.Author != "" {
+					meta += " · " + m.Author
+				}
+				ui.Text(c, meta).FontSize(11).TextColor(ink.Alpha(0.52)).SingleLine()
 			})
 			if a.pluginsUI.enabledBufs == nil {
 				a.pluginsUI.enabledBufs = map[string]*bool{}
