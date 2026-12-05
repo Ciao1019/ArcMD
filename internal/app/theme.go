@@ -2351,7 +2351,12 @@ func (a *App) activeLookForBadges(dark bool) spaceLook {
 
 func (a *App) tagBadges(dark bool) [editor.TagPaletteSize]editor.TagBadge {
 	docTh := a.documentTheme(dark)
-	look := a.activeLookForBadges(dark)
+	// Tag colors are baked into shaped text. Follow the paper's unmixed
+	// look so a chrome transition cannot invalidate the editor's layout.
+	look := a.paperLook
+	if len(look.stops) == 0 {
+		look = a.activeLookForBadges(dark)
+	}
 	key := makeTagBadgeCacheKey(look, docTh.Background, docTh.Text, dark)
 	if a.tagBadgeCache.valid && a.tagBadgeCache.key == key {
 		return a.tagBadgeCache.palette

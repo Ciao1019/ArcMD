@@ -251,12 +251,11 @@ type App struct {
 	toolbarModal         customToolbarModal
 	styleCfg             styleConfigState
 	tagBadgeCache        tagBadgeCacheState
-	// look is the window's look this frame, the two spaces either side
-	// mixed while paging; docTheme the system's theme the document's card
-	// keeps. paperDark is the active space's light or dark, which the
-	// paper takes: whole, as the document shown is the active space's,
-	// rather than flipping halfway through every space paged past.
-	look      spaceLook
+	// look is the window's look this frame, blending spaces while paging.
+	// paperLook keeps the active space's unmixed colors for the document,
+	// whose paperDark can also follow the Sun Cycle's time of day.
+	look, paperLook spaceLook
+	// docTheme is the system theme, before either space or paper styling.
 	docTheme  *ui.Theme
 	paperDark bool
 	// pickFiles, when set, asks for pictures in place of the system's
