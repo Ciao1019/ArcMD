@@ -2767,4 +2767,7 @@ var en = map[string]string{
 	"旋转图片失败。%v": "Could not rotate image. %v",
 	"-旋转.png":   "-rotated.png",
 	"-翻转.png":   "-flipped.png",
+
+	// Heading links
+	"文档中找不到链接目标：%s": "Link target not found in this document: %s",
 }

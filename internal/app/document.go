@@ -2784,37 +2784,37 @@ func findSpaceAttachment(root, name string) (string, bool) {
 	return bestPath, bestPath != ""
 }
 
-// resolveLink returns the space path a link of the document points to,
-// when it is a relative link to a Markdown file.
-func (d *document) resolveLink(url string) (string, bool) {
+// resolveLink returns the space path a link of the document points to and
+// the fragment after its "#", when it is a relative link to a document of
+// the space.
+func (d *document) resolveLink(url string) (rel string, fragment string, ok bool) {
 	if url == "" || strings.Contains(url, "://") || strings.HasPrefix(url, "#") || strings.HasPrefix(url, "mailto:") {
-		return "", false
+		return "", "", false
 	}
-	url, _, _ = strings.Cut(url, "#")
+	url, fragment, _ = strings.Cut(url, "#")
 	if !vault.IsDocument(url) {
-		return "", false
+		return "", "", false
 	}
 	if d.space.IsExternal() {
 		// Only links to already opened files belong to this collection.
 		full, err := d.localImage(url)
 		if err != nil {
-			return "", false
+			return "", "", false
 		}
 		for rel, file := range d.space.ExternalFiles {
 			if filepath.Clean(file) == filepath.Clean(full) {
-				return rel, true
+				return rel, fragment, true
 			}
 		}
-		return "", false
+		return "", "", false
 	}
-	var rel string
 	if strings.HasPrefix(url, "/") {
 		rel = strings.TrimPrefix(path.Clean(url), "/")
 	} else {
 		rel = path.Join(path.Dir(d.rel), url)
 	}
 	if _, err := resolveFile(d.space, rel); err != nil {
-		return "", false
+		return "", "", false
 	}
-	return rel, true
+	return rel, fragment, true
 }
