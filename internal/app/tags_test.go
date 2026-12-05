@@ -267,7 +267,7 @@ func TestCodeBlockHashNotTreatedAsTag(t *testing.T) {
 		"#include \"simdjson/jsonparser.h\"\n" +
 		"```\n\n" +
 		"使用 `#define FOO` 的宏定义，参考 #性能优化。\n"
-	if err := vault.Write(root(a), "26 - 如何提高 JSON 解析的性能?.md", md); err != nil {
+	if err := vault.Write(root(a), "26 - 如何提高 JSON 解析的性能.md", md); err != nil {
 		t.Fatal(err)
 	}
 
@@ -283,7 +283,7 @@ func TestCodeBlockHashNotTreatedAsTag(t *testing.T) {
 
 	a.refreshTree()
 	a.refreshSearch()
-	a.open("26 - 如何提高 JSON 解析的性能?.md")
+	a.open("26 - 如何提高 JSON 解析的性能.md")
 	tt.Frame()
 
 	// 1. Command palette "#include" must NOT offer tag rename or tag hits.
@@ -298,14 +298,14 @@ func TestCodeBlockHashNotTreatedAsTag(t *testing.T) {
 	}
 
 	// 2. Full-text search for "simdjson" inside the code block MUST still work.
-	if hits := a.textHits("simdjson"); len(hits) != 1 || hits[0].Path != "26 - 如何提高 JSON 解析的性能?.md" {
+	if hits := a.textHits("simdjson"); len(hits) != 1 || hits[0].Path != "26 - 如何提高 JSON 解析的性能.md" {
 		t.Fatalf("textHits(simdjson) = %+v, want 1 hit", hits)
 	}
 
 	// 3. Command palette "#性能优化" MUST find the document and offer rename.
 	a.palette.query = "#性能优化"
 	tt.Frame()
-	if !tt.HasText("重命名或合并标签 #性能优化…") || !tt.HasText("26 - 如何提高 JSON 解析的性能?") {
+	if !tt.HasText("重命名或合并标签 #性能优化…") || !tt.HasText("26 - 如何提高 JSON 解析的性能") {
 		t.Fatalf("palette missing #性能优化 tag results: %v", tt.Texts())
 	}
 	a.palette.open = false
@@ -347,7 +347,7 @@ func TestCodeBlockHashNotTreatedAsTag(t *testing.T) {
 	assertFooter("arcmd", []string{"归档"})
 
 	// 5. Readonly doc with #include ONLY in a code block must NOT be counted as skipped.
-	a.open("26 - 如何提高 JSON 解析的性能?.md")
+	a.open("26 - 如何提高 JSON 解析的性能.md")
 	tt.Frame()
 	a.doc.ed.ReadOnly = true
 	a.renameTag("include", "header")
