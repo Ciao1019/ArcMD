@@ -730,6 +730,11 @@ func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error
 		t.stopped = true
 	case err != nil:
 		t.err = err
+		a.petOnAIError()
+	default:
+		if !t.stopped {
+			a.petOnAIDone()
+		}
 	}
 	a.saveQASession(s.spaceID, s)
 }
