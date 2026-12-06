@@ -53,18 +53,20 @@ func (a *App) ctlClipPing() (any, error) {
 }
 
 type clipSpaceContext struct {
-	ID             string                `json:"id"`
-	Name           string                `json:"name"`
-	Icon           string                `json:"icon,omitempty"`
-	Symbol         string                `json:"symbol,omitempty"`
-	Color          string                `json:"color,omitempty"`
-	AttachmentsDir string                `json:"attachmentsDir,omitempty"`
-	PerDocAssets   bool                  `json:"perDocAssets,omitempty"`
-	Active         bool                  `json:"active"`
-	Folders        []string              `json:"folders"`
-	Templates      []string              `json:"templates"`
-	Docs           []string              `json:"docs"`
-	Databases      []clipDatabaseContext `json:"databases"`
+	ID              string                `json:"id"`
+	Name            string                `json:"name"`
+	Icon            string                `json:"icon,omitempty"`
+	Symbol          string                `json:"symbol,omitempty"`
+	Color           string                `json:"color,omitempty"`
+	AttachmentsDir  string                `json:"attachmentsDir,omitempty"`
+	PerDocAssets    bool                  `json:"perDocAssets,omitempty"`
+	DocSubdirAssets bool                  `json:"docSubdirAssets,omitempty"`
+	AssetsDirName   string                `json:"assetsDirName,omitempty"`
+	Active          bool                  `json:"active"`
+	Folders         []string              `json:"folders"`
+	Templates       []string              `json:"templates"`
+	Docs            []string              `json:"docs"`
+	Databases       []clipDatabaseContext `json:"databases"`
 }
 
 type clipDatabaseContext struct {
@@ -194,18 +196,20 @@ func (a *App) ctlClipContext() (any, error) {
 		}
 
 		spacesOut = append(spacesOut, clipSpaceContext{
-			ID:             sp.ID,
-			Name:           sp.Name,
-			Icon:           sp.Icon,
-			Symbol:         sp.Symbol,
-			Color:          primaryColor,
-			AttachmentsDir: sp.AttachmentsDir,
-			PerDocAssets:   sp.PerDocAssets,
-			Active:         sp.ID == activeID,
-			Folders:        folders,
-			Templates:      tmplNames,
-			Docs:           docs,
-			Databases:      dbs,
+			ID:              sp.ID,
+			Name:            sp.Name,
+			Icon:            sp.Icon,
+			Symbol:          sp.Symbol,
+			Color:           primaryColor,
+			AttachmentsDir:  sp.AttachmentsDir,
+			PerDocAssets:    sp.PerDocAssets,
+			DocSubdirAssets: sp.DocSubdirAssets,
+			AssetsDirName:   sp.AssetsDirName,
+			Active:          sp.ID == activeID,
+			Folders:         folders,
+			Templates:       tmplNames,
+			Docs:            docs,
+			Databases:       dbs,
 		})
 	}
 	aiReady := a.qaReady() == nil
@@ -401,19 +405,15 @@ func (a *App) ctlClipUploadAsset(raw []byte) (any, error) {
 		docDir = ""
 	}
 	docPath := strings.Trim(strings.ReplaceAll(strings.TrimSpace(p.DocPath), `\`, "/"), "/")
-	writeDir, urlDir := path.Join(docDir, assetsDir), assetsDir
-	folderMode := false
-	if folder := attachmentFolder(sp); folder != "" {
-		writeDir, urlDir, folderMode = folder, folder, true
-	} else if perDocAssets(sp) && docPath != "" {
+	if docPath != "" {
 		if d := path.Dir(docPath); d != "." {
 			docDir = d
 		} else {
 			docDir = ""
 		}
-		docAssets := vault.DocAssetsDirName(docPath)
-		writeDir, urlDir = path.Join(docDir, docAssets), docAssets
 	}
+	dest := resolveDocAssetDest(sp, docDir, docPath)
+	writeDir, urlDir, folderMode := dest.writeDir, dest.urlDir, dest.folderMode
 
 	base := assetName(safeName)
 	ext := vault.FileExt(base)
@@ -538,7 +538,7 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 		if cErr != nil {
 			return nil, cErr
 		}
-		if perDocAssets(sp) {
+		if perDocAssets(sp) || docSubdirAssets(sp) {
 			if rebased, changed := a.relocateClipAssetsToPerDoc(sp, dir, finalRel, body); changed {
 				body = rebased
 			}
@@ -587,7 +587,7 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 				initial = insertClipChunk(initial, clipChunk, p.DailyPosition)
 			}
 			initial = applyMetadataPatch(initial, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), nil, nil, p.Frontmatter)
-			if perDocAssets(sp) {
+			if perDocAssets(sp) || docSubdirAssets(sp) {
 				dailyDir := cleanRelDir(path.Dir(rel))
 				if rebased, changed := a.relocateClipAssetsToPerDoc(sp, dailyDir, rel, initial); changed {
 					initial = rebased
@@ -618,7 +618,7 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 				next = insertClipChunk(cur, clipChunk, p.DailyPosition)
 			}
 			next = applyMetadataPatch(next, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), nil, nil, p.Frontmatter)
-			if perDocAssets(sp) {
+			if perDocAssets(sp) || docSubdirAssets(sp) {
 				dailyDir := cleanRelDir(path.Dir(rel))
 				if rebased, changed := a.relocateClipAssetsToPerDoc(sp, dailyDir, rel, next); changed {
 					next = rebased
@@ -658,7 +658,7 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 			next = insertClipChunk(cur, clipChunk, p.AppendPosition)
 		}
 		next = applyMetadataPatch(next, strPtrIfNotEmpty(p.Icon), strPtrIfNotEmpty(p.Cover), nil, nil, p.Frontmatter)
-		if perDocAssets(sp) {
+		if perDocAssets(sp) || docSubdirAssets(sp) {
 			appendDir := cleanRelDir(path.Dir(rel))
 			if rebased, changed := a.relocateClipAssetsToPerDoc(sp, appendDir, rel, next); changed {
 				next = rebased
@@ -1019,8 +1019,11 @@ func (a *App) settingsWebClipper(c *ui.Context, pal settingsLook, sep func(), ro
 
 func (a *App) relocateClipAssetsToPerDoc(sp *space.Space, docDir, docRel, md string) (string, bool) {
 	doc := editor.ImportMarkdown(md)
-	destDir := vault.DocAssetsRel(docRel)
-	urlDir := vault.DocAssetsDirName(docRel)
+	dest := resolveDocAssetDest(sp, docDir, docRel)
+	destDir := dest.writeDir
+	urlDir := dest.urlDir
+	aname := attachmentAssetsName(sp)
+	folder := attachmentFolder(sp)
 	rewritten := map[string]string{}
 	var movedSrcDirs []string
 	changed := false
@@ -1031,14 +1034,36 @@ func (a *App) relocateClipAssetsToPerDoc(sp *space.Space, docDir, docRel, md str
 		}
 		base, frag, hasFrag := strings.Cut(raw, "#")
 		clean := path.Clean(strings.ReplaceAll(unescapeImagePath(base), `\`, "/"))
-		if !strings.HasPrefix(clean, assetsDir+"/") {
+		var fileName, srcRel string
+		switch {
+		case strings.HasPrefix(clean, aname+"/"):
+			fileName = strings.TrimPrefix(clean, aname+"/")
+			if fileName != "" && !strings.Contains(fileName, "/") {
+				srcRel = path.Join(docDir, clean)
+			}
+		case aname != assetsDir && strings.HasPrefix(clean, assetsDir+"/"):
+			fileName = strings.TrimPrefix(clean, assetsDir+"/")
+			if fileName != "" && !strings.Contains(fileName, "/") {
+				srcRel = path.Join(docDir, clean)
+			}
+		case folder != "":
+			candRel := path.Clean(path.Join(docDir, clean))
+			if folder == "." {
+				if candRel != "" && candRel != "." && !strings.HasPrefix(candRel, "../") && !strings.Contains(candRel, "/") {
+					fileName = candRel
+					srcRel = candRel
+				}
+			} else if strings.HasPrefix(candRel, folder+"/") {
+				rest := strings.TrimPrefix(candRel, folder+"/")
+				if rest != "" && !strings.Contains(rest, "/") {
+					fileName = rest
+					srcRel = candRel
+				}
+			}
+		}
+		if srcRel == "" || fileName == "" {
 			return raw
 		}
-		fileName := strings.TrimPrefix(clean, assetsDir+"/")
-		if fileName == "" || strings.Contains(fileName, "/") {
-			return raw
-		}
-		srcRel := path.Join(docDir, clean)
 		srcFull, err := vault.Resolve(sp.Root, srcRel)
 		if err != nil {
 			return raw
@@ -1085,7 +1110,12 @@ func (a *App) relocateClipAssetsToPerDoc(sp *space.Space, docDir, docRel, md str
 			_ = os.Remove(srcFull)
 			movedSrcDirs = append(movedSrcDirs, filepath.Dir(srcFull))
 		}
-		next := escapeImagePath(path.Join(urlDir, chosen))
+		var next string
+		if dest.folderMode {
+			next = docRelativeURL(docDir, path.Join(destDir, chosen))
+		} else {
+			next = escapeImagePath(path.Join(urlDir, chosen))
+		}
 		if hasFrag {
 			next += "#" + frag
 		}

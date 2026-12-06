@@ -1852,7 +1852,15 @@ func (a *App) ensureSpaceHomeData(sp *space.Space, now time.Time) spaceHomeData 
 		return h.cache
 	}
 	if !h.building {
-		snapshot := space.Space{ID: sp.ID, Root: sp.Root, Pins: slices.Clone(sp.Pins), AttachmentsDir: sp.AttachmentsDir}
+		snapshot := space.Space{
+			ID:              sp.ID,
+			Root:            sp.Root,
+			Pins:            slices.Clone(sp.Pins),
+			AttachmentsDir:  sp.AttachmentsDir,
+			PerDocAssets:    sp.PerDocAssets,
+			DocSubdirAssets: sp.DocSubdirAssets,
+			AssetsDirName:   sp.AssetsDirName,
+		}
 		if post := a.asyncPost(); post != nil {
 			h.building = true
 			go func() {
@@ -1884,6 +1892,11 @@ func buildSpaceHomeData(sp *space.Space, ix *search.Index, now time.Time, captur
 	}
 	if folder := sp.AttachmentsDir; folder != "" && folder != "." {
 		stats = slices.DeleteFunc(stats, func(st vault.DocStat) bool { return within(st.Path, folder) })
+	}
+	if sp.AssetsDirName != "" {
+		stats = slices.DeleteFunc(stats, func(st vault.DocStat) bool {
+			return slices.Contains(strings.Split(path.Dir(st.Path), "/"), sp.AssetsDirName)
+		})
 	}
 	out := spaceHomeData{totalDocs: len(stats)}
 	if len(stats) == 0 {

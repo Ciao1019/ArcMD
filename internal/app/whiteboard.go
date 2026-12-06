@@ -204,6 +204,7 @@ func (a *App) linkedMentionsFor(d *document, services ui.Services) ([]string, bo
 		}
 		sources = append(sources, space.Space{
 			ID: sp.ID, Root: sp.Root, AttachmentsDir: sp.AttachmentsDir,
+			PerDocAssets: sp.PerDocAssets, DocSubdirAssets: sp.DocSubdirAssets, AssetsDirName: sp.AssetsDirName,
 			ExternalFiles: maps.Clone(sp.ExternalFiles), Sort: maps.Clone(sp.Sort), Order: order,
 		})
 	}

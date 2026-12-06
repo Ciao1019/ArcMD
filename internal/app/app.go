@@ -261,6 +261,8 @@ type App struct {
 	// pickFiles, when set, asks for pictures in place of the system's
 	// dialog: tests answer it.
 	pickFiles func(done func(paths []string))
+	// pasteNow, when set, supplies the timestamp for pasted screenshot names.
+	pasteNow func() time.Time
 	// saveImageDialog and openExternal substitute for native dialogs/shells in tests.
 	saveImageDialog func(defaultName string, done func(string))
 	openExternal    func(target string)
@@ -277,6 +279,8 @@ type App struct {
 	replace replaceState
 	// tagRename is the window renaming a #tag everywhere (tags.go).
 	tagRename tagRename
+	// assetsNameModal edits a space's custom beside-document attachment folder name.
+	assetsNameModal assetsDirNameModal
 	// systemLanguage is the language the system prefers of those the
 	// interface is written in; systemLanguages are the raw OS preferences
 	// and setLocale synchronizes MyGo's built-in controls and menus.

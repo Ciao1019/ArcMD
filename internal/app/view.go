@@ -217,6 +217,7 @@ func (a *App) View(c *ui.Context) {
 	a.tagRenameView(c)
 	a.versionsView(c)
 	a.attachmentCleanupView(c)
+	a.assetsDirNameView(c)
 	a.updateWindowView(c)
 	a.communityGroupView(c)
 	a.sponsorView(c)

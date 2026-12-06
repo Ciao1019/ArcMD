@@ -1611,17 +1611,37 @@ func (a *App) spaceEditMenu(m *ui.Menu, sp *space.Space) {
 	}
 	folder := attachmentFolder(sp)
 	perDoc := perDocAssets(sp)
+	aname := attachmentAssetsName(sp)
+	docSubdir := docSubdirAssets(sp)
+	besideSubdir := besideDocSubdirAssets(sp)
 	label := attachmentModeLabel(sp)
 	attachments := submenuItem(m, iconPaperclip, i18n.T("附件目录"), func(sub *ui.Menu) {
-		if menuChoiceItem(sub, i18n.T("文档旁的 assets（默认）"), folder == "" && !perDoc).Chosen() {
+		defaultLabel := i18n.T("文档旁的 assets（默认）")
+		if aname != assetsDir {
+			defaultLabel = fmt.Sprintf(i18n.T("文档旁的 %s（默认）"), aname)
+		}
+		if menuChoiceItem(sub, defaultLabel, folder == "" && !perDoc && !docSubdir).Chosen() {
 			a.setAttachmentsFolder(sp, "")
+		}
+		if menuChoiceItem(sub, fmt.Sprintf(i18n.T("文档旁的 %s/文档名"), aname), besideSubdir).Chosen() {
+			a.setBesideDocSubdirAssets(sp)
 		}
 		if menuChoiceItem(sub, i18n.T("文档同名的 .assets"), perDoc).Chosen() {
 			a.setPerDocAssets(sp, true)
 		}
 		sub.Separator()
+		if folder != "" {
+			_ = menuChoiceItem(sub, folder, true)
+			if menuChoiceItem(sub, i18n.T("按文档名建子目录"), docSubdir).Chosen() {
+				a.setDocSubdirAssets(sp, !docSubdir)
+			}
+		}
 		if menuChoiceItem(sub, i18n.T("选择文件夹…"), false).Chosen() {
 			a.chooseAttachmentsFolder(sp)
+		}
+		sub.Separator()
+		if menuChoiceItem(sub, i18n.T("自定义默认目录名…"), false).Chosen() {
+			a.openAssetsDirNameModal(sp)
 		}
 	})
 	attachments.Subtitle(label)

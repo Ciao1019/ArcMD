@@ -2679,11 +2679,24 @@ func lookupSpaceFallbackImage(sp *space.Space, root, docRel, url, decoded string
 	}
 	if !strings.Contains(decoded, "/") {
 		docDir := path.Dir(filepath.ToSlash(docRel))
-		for _, candRel := range []string{
+		aname := attachmentAssetsName(sp)
+		cands := []string{
 			path.Join(docDir, vault.DocAssetsDirName(docRel), decoded),
-			path.Join(docDir, "assets", decoded),
-			path.Join("assets", decoded),
-		} {
+		}
+		if subRel := vault.DocSubdirAssetsRel(docRel, aname); subRel != "" {
+			cands = append(cands, path.Join(subRel, decoded))
+		}
+		cands = append(cands,
+			path.Join(docDir, aname, decoded),
+			path.Join(aname, decoded),
+		)
+		if aname != "assets" {
+			cands = append(cands,
+				path.Join(docDir, "assets", decoded),
+				path.Join("assets", decoded),
+			)
+		}
+		for _, candRel := range cands {
 			if cand, rErr := vault.Resolve(root, candRel); rErr == nil {
 				if info, stErr := os.Stat(cand); stErr == nil && !info.IsDir() {
 					return cand, true

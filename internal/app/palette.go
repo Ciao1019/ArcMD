@@ -304,8 +304,10 @@ func (a *App) actions() []action {
 				cmd(i18n.T("将版本历史移至 ArcMD 数据目录"), "", func() { a.setSpaceExternalHistory(active, true) })
 			}
 			cmd(i18n.T("选择附件目录…"), "", func() { a.chooseAttachmentsFolder(active) })
+			cmd(i18n.T("使用文档旁的 assets/文档名 附件目录"), "", func() { a.setBesideDocSubdirAssets(active) })
 			cmd(i18n.T("使用文档同名的 .assets 附件目录"), "", func() { a.setPerDocAssets(active, true) })
 			cmd(i18n.T("恢复默认附件目录"), "", func() { a.setAttachmentsFolder(active, "") })
+			cmd(i18n.T("自定义默认附件目录名…"), "", func() { a.openAssetsDirNameModal(active) })
 			cmd(i18n.T("清理未引用附件…"), "", func() { a.openAttachmentCleanup(active) })
 		}
 	}
