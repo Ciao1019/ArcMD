@@ -753,30 +753,63 @@ func errText(err error) string {
 }
 
 // followLink opens a link of the document: another document of the space,
-// or a web address in the browser.
+// a heading of this document or of another one, or a web address in the
+// browser.
 func (a *App) followLink(url string) {
 	if a.doc != nil {
 		if editor.IsPDFURL(url) && !strings.Contains(url, "://") {
 			a.openPDFFrom(a.doc, url, false)
 			return
 		}
+		atHeading := func(fragment string) func(*document) {
+			return func(d *document) { a.jumpToHeading(d, fragment) }
+		}
 		if a.doc.space.IsExternal() {
-			file, _, _ := strings.Cut(url, "#")
+			file, fragment, _ := strings.Cut(url, "#")
 			if vault.IsDocument(file) {
 				if full, err := a.doc.localImage(file); err == nil {
-					a.openSystemFile(full)
+					a.openSystemFile(full, atHeading(fragment))
 					return
 				}
 			}
 		}
-		if rel, ok := a.doc.resolveLink(url); ok {
-			a.openIn(a.doc.space, rel)
+		if fragment, ok := strings.CutPrefix(url, "#"); ok {
+			a.jumpToHeading(a.doc, fragment)
+			return
+		}
+		if rel, fragment, ok := a.doc.resolveLink(url); ok {
+			a.openIn(a.doc.space, rel, atHeading(fragment))
 			return
 		}
 	}
 	if ui.SafeToOpen(url) {
+		if a.openExternal != nil {
+			a.openExternal(url)
+			return
+		}
 		mygo.Shell.OpenExternal(url)
 	}
+}
+
+// jumpToHeading brings the heading fragment names to the top of d,
+// unfolding what hides it; a heading matches by its text or anchor slug.
+// Without one it says so and leaves d as it is.
+func (a *App) jumpToHeading(d *document, fragment string) {
+	if fragment == "" || d == nil || d.loadErr != nil || d.ed == nil || d.isWhiteboard() || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() {
+		return
+	}
+	id := findHeadingByFragment(d.committedForRead(), fragment)
+	if id == "" {
+		a.notify("文档中找不到链接目标：%s", "#"+fragment)
+		return
+	}
+	if d.source {
+		d.toggleMode()
+		// Leaving source mode rebuilds the model from its text.
+		id = findHeadingByFragment(d.ed.Doc, fragment)
+	}
+	d.ed.Engine.Reveal(id)
+	d.ed.ScrollToBlock(id)
 }
 
 // emptyState shows when no document is open.

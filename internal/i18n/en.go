@@ -2787,4 +2787,7 @@ var en = map[string]string{
 	"搞定啦！":        "All done!",
 	"哎呀，好像卡住了…":   "Oops, hit a snag…",
 	"回到角落啦":       "Back in the corner!",
+
+	// Heading links
+	"文档中找不到链接目标：%s": "Link target not found in this document: %s",
 }
