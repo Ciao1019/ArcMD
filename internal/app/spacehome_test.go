@@ -555,6 +555,100 @@ func TestSpaceHomeCaptureButtonFollowsDeskAppearance(t *testing.T) {
 	}
 }
 
+// The "⋯" menu opens over the capture pill and over the note that a capture
+// landed: neither can be pressed in its place while the menu shows, and both
+// can be once it has closed.
+func TestSpaceHomeCaptureSitsUnderMoreMenu(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1360, 860)
+	a.openSpaceHome()
+	settle(tt)
+	// Click refuses a control that another is drawn over.
+	under := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err == nil {
+			t.Fatalf("a press on %q reached it under the more menu", label)
+		}
+	}
+
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	under("记一笔")
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+
+	// The pill is used again: a capture from it ends in its success note.
+	if err := tt.Click("记一笔"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if err := tt.Click("随手速记"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	tt.Type("一条记下的速记")
+	tt.Frame()
+	if err := tt.Click("记下"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(700 * time.Millisecond)
+	if !tt.HasText("已记下") {
+		t.Fatalf("the capture did not end in its success note: %v", tt.Texts())
+	}
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	under("已记下")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if err := tt.Click("已记下"); err != nil {
+		t.Fatalf("the success note was not used again once the menu had closed: %v", err)
+	}
+}
+
+// The action panel opens out of the capture pill and folds back into it.
+func TestSpaceHomeCapturePillFoldsIntoPlace(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetSize(1360, 860)
+	a.openSpaceHome()
+	settle(tt)
+	pill, ok := tt.Find("记一笔")
+	if !ok {
+		t.Fatal("missing the desk capture pill")
+	}
+	// The open panel is this much wider than the pill, give or take.
+	const grown = 120.0
+
+	if err := tt.Click("记一笔"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	title, ok := tt.Find("新建与速记")
+	if !ok {
+		t.Fatal("the action menu did not open")
+	}
+	if title.X < pill.X {
+		t.Fatalf("the action menu opened at its full size: its title at x=%.1f, the pill's left edge at %.1f", title.X, pill.X)
+	}
+	settle(tt)
+	if title, _ = tt.Find("新建与速记"); title.X > pill.X-grown {
+		t.Fatalf("the action menu did not grow out of the pill: its title at x=%.1f, the pill's left edge at %.1f", title.X, pill.X)
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if folding, _ := tt.Find("记一笔"); folding.X > pill.X-grown {
+		t.Fatalf("the action menu did not fold into the pill: its pill at x=%.1f, the resting pill at %.1f", folding.X, pill.X)
+	}
+	settle(tt)
+	if rested, _ := tt.Find("记一笔"); rested != pill {
+		t.Fatalf("the pill did not fold back into place: %+v, want %+v", rested, pill)
+	}
+}
+
 func TestSpaceHomeTagFills(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.SetSize(1360, 860)

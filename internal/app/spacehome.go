@@ -685,6 +685,7 @@ func (a *App) spaceHomeView(c *ui.Context, sp *space.Space, cardWidth float32) {
 	innerMaxW := float32(1080)
 	contentW := min(innerMaxW, max(280, cardWidth-2*padX))
 
+	var slot ui.Element
 	root := ui.Scroll(c.Key("space-desk-scroll")).Grow(1).MinHeight(0).
 		TrackScroll(&h.scroll).Background(pal.deskBg)
 	rootBounds := root.Bounds()
@@ -743,7 +744,7 @@ func (a *App) spaceHomeView(c *ui.Context, sp *space.Space, cardWidth float32) {
 			AlignItems(ui.Center).Padding(padTop, padX, 24, padX).Children(func() {
 			desk := ui.Column(c.Key("space-desk")).Width(contentW).Grow(1)
 			desk.Children(func() {
-				a.renderDeskHeader(c, sp, data, pal, compact, now)
+				slot = a.renderDeskHeader(c, sp, data, pal, compact, now)
 
 				if data.loading || data.err != nil {
 					return
@@ -767,6 +768,11 @@ func (a *App) spaceHomeView(c *ui.Context, sp *space.Space, cardWidth float32) {
 			})
 		})
 	})
+	// Built after the desk so the capture pill paints over it while a panel
+	// folds into it; the window's menus and popups still open over the pill.
+	if slot.Valid() {
+		a.renderActionMorph(c, sp, slot, data.totalDocs > 0, pal)
+	}
 }
 
 func formatHomeGreeting(hour int) string {
@@ -790,7 +796,7 @@ func formatHomeHeaderDate(t time.Time) string {
 	return fmt.Sprintf("%d 月 %d 日 · %s", int(t.Month()), t.Day(), weekdays[t.Weekday()])
 }
 
-func (a *App) renderDeskHeader(c *ui.Context, sp *space.Space, data spaceHomeData, pal spaceDeskPalette, compact bool, now time.Time) {
+func (a *App) renderDeskHeader(c *ui.Context, sp *space.Space, data spaceHomeData, pal spaceDeskPalette, compact bool, now time.Time) ui.Element {
 	h := &a.home
 	clockNow := a.now
 	if clockNow.IsZero() {
@@ -888,15 +894,26 @@ func (a *App) renderDeskHeader(c *ui.Context, sp *space.Space, data spaceHomeDat
 			slot = ui.Box(c.Key("home-morph-slot")).Size(homeMorphFabW, homeMorphFabH).Shrink(0)
 		})
 	})
-
-	if slot.Valid() {
-		a.renderActionMorphOverlay(c, sp, slot, data.totalDocs > 0, pal)
-	}
+	return slot
 }
 
-func (a *App) renderActionMorphOverlay(c *ui.Context, sp *space.Space, slot ui.Element, hasDocs bool, pal spaceDeskPalette) {
+// styleMorphSheet gives the capture pill and the success note one face, so
+// the note can take the pill's place unnoticed.
+func styleMorphSheet(sheet ui.Element, pal spaceDeskPalette, radius float32) {
+	sheet.Background(pal.sheetBg).Shadow(0, 1, 3, 0, pal.sheetShadow).
+		DrawOver(func(p *ui.Painter, r ui.Rect) { p.Stroke(r, pal.line, radius, 1) })
+}
+
+// renderActionMorph draws the capture control in the box the letterhead
+// keeps for it. Its pill rests in the card's layer so that the window's menus
+// open over it, and its open panels are an overlay; the springs live on the
+// slot, built in every state, so a panel still grows out of the pill and
+// folds back into it across the two layers.
+func (a *App) renderActionMorph(c *ui.Context, sp *space.Space, slot ui.Element, hasDocs bool, pal spaceDeskPalette) {
 	h := &a.home
 	if h.morphView == homeMorphFAB && h.scroll.Y > 40 {
+		slot.Jump("morph-w", homeMorphFabW)
+		slot.Jump("morph-h", homeMorphFabH)
 		return
 	}
 	actions := a.homeMorphActions(hasDocs)
@@ -940,25 +957,65 @@ func (a *App) renderActionMorphOverlay(c *ui.Context, sp *space.Space, slot ui.E
 		radius = 24
 	}
 
+	springOpt := ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0}
+	if h.morphGrowing {
+		springOpt = ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.14}
+	}
+	animW, animH := targetW, targetH
+	if !a.reduceMotion {
+		animW = slot.Spring("morph-w", targetW, springOpt)
+		animH = slot.Spring("morph-h", targetH, springOpt)
+	}
+
+	// The success note is the pill's size once its panel has folded, and
+	// rests in the card for the same reason; with less motion nothing folds
+	// and the springs never run.
+	inCard := h.morphView == homeMorphFAB || h.morphView == homeMorphSuccess &&
+		(a.reduceMotion || slot.Settled("morph-w") && slot.Settled("morph-h"))
+	if inCard {
+		pill := ui.Column(c.Key("home-morph-pill")).Absolute().
+			AttachTo(slot, ui.AnchorTopRight, ui.AnchorTopRight).Clip().
+			Size(animW, animH).Radius(radius)
+		styleMorphSheet(pill, pal, radius)
+		pill.Children(func() {
+			if h.morphView == homeMorphSuccess {
+				a.renderMorphSuccess(c, pal)
+				return
+			}
+			label := i18n.T("记一笔")
+			btn := a.button(c, "morph-fab-btn", "", sbtnGhost, false).Label(label).
+				Size(homeMorphFabW, homeMorphFabH).Radius(radius).
+				PaddingX(9).Gap(6).Justify(ui.Start).
+				FocusRingColor(pal.accent).FocusRingOffset(-2).
+				Tooltip(i18n.T("新建与速记") + " (N)")
+			if btn.Pressed() {
+				btn.Background(pal.accentSoft)
+			} else if btn.Hovered() {
+				btn.Background(pal.sheetHoverTop)
+			}
+			btn.Children(func() {
+				ui.Icon(c, iconPlus).FontSize(14).TextColor(pal.accent)
+				ui.Text(c, label).FontSize(12.5).FontWeight(550).TextColor(pal.ink).NoWrap()
+				ui.Spacer(c)
+				ui.Box(c).Size(17, 17).Radius(4).Border(1, pal.lineStrong).Center().Children(func() {
+					ui.Text(c, "N").FontSize(10.5).FontWeight(500).TextColor(pal.muted).NoWrap()
+				})
+			})
+			if btn.Clicked() {
+				a.setMorphView(homeMorphMenu, h.morphAction)
+			}
+		})
+		return
+	}
+
 	ui.Overlay(c, func() {
 		surface := ui.Column(c.Key("home-morph-surface")).Absolute().
 			AttachTo(slot, ui.AnchorTopRight, ui.AnchorTopRight).Clip()
-
-		springOpt := ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0}
-		if h.morphGrowing {
-			springOpt = ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.14}
-		}
-		animW, animH := targetW, targetH
-		if !a.reduceMotion {
-			animW = surface.Spring("morph-w", targetW, springOpt)
-			animH = surface.Spring("morph-h", targetH, springOpt)
-		}
 		surface.Size(animW, animH).Radius(radius)
 
 		switch h.morphView {
-		case homeMorphFAB, homeMorphSuccess:
-			surface.Background(pal.sheetBg).Shadow(0, 1, 3, 0, pal.sheetShadow).
-				DrawOver(func(p *ui.Painter, r ui.Rect) { p.Stroke(r, pal.line, radius, 1) })
+		case homeMorphSuccess:
+			styleMorphSheet(surface, pal, radius)
 		default:
 			r := radius
 			surface.Background(ui.Transparent).
@@ -982,56 +1039,8 @@ func (a *App) renderActionMorphOverlay(c *ui.Context, sp *space.Space, slot ui.E
 		compTheme.FocusRingOffset = 0
 		surface.Children(func() {
 			switch h.morphView {
-			case homeMorphFAB:
-				label := i18n.T("记一笔")
-				btn := a.button(c, "morph-fab-btn", "", sbtnGhost, false).Label(label).
-					Size(homeMorphFabW, homeMorphFabH).Radius(radius).
-					PaddingX(9).Gap(6).Justify(ui.Start).
-					FocusRingColor(pal.accent).FocusRingOffset(-2).
-					Tooltip(i18n.T("新建与速记") + " (N)")
-				if btn.Pressed() {
-					btn.Background(pal.accentSoft)
-				} else if btn.Hovered() {
-					btn.Background(pal.sheetHoverTop)
-				}
-				btn.Children(func() {
-					ui.Icon(c, iconPlus).FontSize(14).TextColor(pal.accent)
-					ui.Text(c, label).FontSize(12.5).FontWeight(550).TextColor(pal.ink).NoWrap()
-					ui.Spacer(c)
-					ui.Box(c).Size(17, 17).Radius(4).Border(1, pal.lineStrong).Center().Children(func() {
-						ui.Text(c, "N").FontSize(10.5).FontWeight(500).TextColor(pal.muted).NoWrap()
-					})
-				})
-				if btn.Clicked() {
-					a.setMorphView(homeMorphMenu, h.morphAction)
-				}
-
 			case homeMorphSuccess:
-				btn := ui.Row(c.Key("morph-ok-btn")).Size(homeMorphFabW, homeMorphFabH).
-					PaddingX(14).Gap(7).Center().Cursor(ui.CursorPointer).
-					Role(ui.RoleButton).Label(h.successText)
-				prog := float32(1)
-				if !a.reduceMotion {
-					el := c.Now().Sub(h.successAt)
-					prog = min(1, max(0, float32(el)/float32(320*time.Millisecond)))
-				}
-				btn.Children(func() {
-					checkBox := ui.Box(c.Key("morph-check")).Size(18, 18)
-					checkBox.Draw(func(p *ui.Painter, r ui.Rect) {
-						scale := r.W / 24
-						p.Transform(ui.Translation(r.X, r.Y), 0, 0, func() {
-							p.Transform(ui.Scaling(scale, scale), 0, 0, func() {
-								trimmed := homeCheckPath.Trim(0, prog)
-								trimmed.Cap(ui.RoundCap).Join(ui.RoundJoin)
-								p.StrokePath(trimmed, 2.4, pal.accent)
-							})
-						})
-					})
-					ui.Text(c, h.successText).FontSize(12.5).FontWeight(500).TextColor(pal.ink).NoWrap()
-				})
-				if btn.Clicked() {
-					a.setMorphView(homeMorphMenu, h.morphAction)
-				}
+				a.renderMorphSuccess(c, pal)
 
 			case homeMorphMenu:
 				if c.Shortcut(0, ui.KeyEscape) {
@@ -1325,6 +1334,35 @@ func (a *App) renderActionMorphOverlay(c *ui.Context, sp *space.Space, slot ui.E
 			}
 		})
 	})
+}
+
+func (a *App) renderMorphSuccess(c *ui.Context, pal spaceDeskPalette) {
+	h := &a.home
+	btn := ui.Row(c.Key("morph-ok-btn")).Size(homeMorphFabW, homeMorphFabH).
+		PaddingX(14).Gap(7).Center().Cursor(ui.CursorPointer).
+		Role(ui.RoleButton).Label(h.successText)
+	prog := float32(1)
+	if !a.reduceMotion {
+		el := c.Now().Sub(h.successAt)
+		prog = min(1, max(0, float32(el)/float32(320*time.Millisecond)))
+	}
+	btn.Children(func() {
+		checkBox := ui.Box(c.Key("morph-check")).Size(18, 18)
+		checkBox.Draw(func(p *ui.Painter, r ui.Rect) {
+			scale := r.W / 24
+			p.Transform(ui.Translation(r.X, r.Y), 0, 0, func() {
+				p.Transform(ui.Scaling(scale, scale), 0, 0, func() {
+					trimmed := homeCheckPath.Trim(0, prog)
+					trimmed.Cap(ui.RoundCap).Join(ui.RoundJoin)
+					p.StrokePath(trimmed, 2.4, pal.accent)
+				})
+			})
+		})
+		ui.Text(c, h.successText).FontSize(12.5).FontWeight(500).TextColor(pal.ink).NoWrap()
+	})
+	if btn.Clicked() {
+		a.setMorphView(homeMorphMenu, h.morphAction)
+	}
 }
 
 func homeRangeBounds(rangeMode string, selectedDay, now time.Time) (start, end time.Time) {
