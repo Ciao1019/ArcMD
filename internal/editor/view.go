@@ -1543,6 +1543,15 @@ func (e *Editor) HasZoomModal() bool {
 		e.boardEditing != "" || e.pdfBrowsing != ""
 }
 
+// HasFullscreenModal reports whether an editor-owned full-window modal or
+// lightbox (image viewer, image cropper, Mermaid preview, or fullscreen
+// embedded whiteboard/PDF/book modal) covers the window chrome.
+func (e *Editor) HasFullscreenModal() bool {
+	return e.imageViewer.open || e.mermaidViewer.open ||
+		(e.cropper.open && e.cropper.bitmap != nil) ||
+		e.boardModalID != "" || e.pdfModalID != "" || e.bookModalID != ""
+}
+
 func (e *Editor) layout(o Options) {
 	if o.Theme != nil {
 		e.page = pageOf(o.Page, o.Theme)

@@ -63,6 +63,22 @@ func (a *App) captionWidth() float32 {
 	return 0
 }
 
+func docHasFullscreenModal(d *document) bool {
+	return d != nil && d.ed != nil && d.ed.HasFullscreenModal()
+}
+
+func (a *App) mainDocHasFullscreenModal() bool {
+	if a.splitViewActive() {
+		for _, p := range a.split.panes {
+			if docHasFullscreenModal(p.doc) {
+				return true
+			}
+		}
+		return false
+	}
+	return docHasFullscreenModal(a.doc)
+}
+
 // captionBlocked reports whether a modal backdrop or top-right menu covers
 // the main window's caption controls, so Windows 11 Snap Layouts are not
 // surfaced over occluded UI.
@@ -74,12 +90,14 @@ func (a *App) captionBlocked() bool {
 		a.pluginModalOpen() || a.gitChanges.open || (a.mergeUI.open && a.mergeUI.session != nil) ||
 		a.unsaved.open || a.tour.open ||
 		(a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek) ||
+		a.mainDocHasFullscreenModal() ||
 		a.moreMenuOpen
 }
 
 func (a *App) docCaptionBlocked(d *document) bool {
 	return (a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek) ||
-		(a.unsaved.open && len(a.unsaved.docs) == 1 && a.unsaved.docs[0] == d)
+		(a.unsaved.open && len(a.unsaved.docs) == 1 && a.unsaved.docs[0] == d) ||
+		docHasFullscreenModal(d)
 }
 
 func (a *App) mainWindowButtons(c *ui.Context) {

@@ -624,3 +624,24 @@ func TestCodeCardCursorFeedback(t *testing.T) {
 	checkCompact("footer expand pill", ce.codeExpandRect(cd), ui.CursorPointer)
 	checkCompact("green dot (expandable)", codeWindowDotRect(cd, 2), ui.CursorPointer)
 }
+
+func TestCodeCardSetReadOnlyClearsPressedHighlight(t *testing.T) {
+	e, tt := newTester("```go\nvar x = 1\n```")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	id := e.Doc.Blocks[0].ID
+	surface, ok := tt.Find("文档")
+	if !ok {
+		t.Fatal("missing writing surface")
+	}
+	r := e.indexedRow(e.rowIDs[id])
+	tt.Press(surface.X+r.x+8, surface.Y+r.y+7)
+	if e.pressedCodeID != id {
+		t.Fatalf("pressedCodeID = %q, want %q", e.pressedCodeID, id)
+	}
+	e.SetReadOnly(true)
+	tt.Frame()
+	if e.pressedCodeID != "" {
+		t.Fatalf("SetReadOnly did not clear pressedCodeID: %q", e.pressedCodeID)
+	}
+}

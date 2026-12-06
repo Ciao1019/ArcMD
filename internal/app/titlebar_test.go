@@ -307,6 +307,15 @@ func TestClientCaptionSnapOcclusion(t *testing.T) {
 		t.Fatal("more menu should block snap registration")
 	}
 	a.moreMenuOpen = false
+
+	a.doc.ed.OpenPDFModal("pdf-block")
+	if !a.captionBlocked() {
+		t.Fatal("editor fullscreen modal should block snap registration")
+	}
+	a.openSplit(a.state.ActiveSpace(), "Journal/Ideas.md", false, false)
+	if !a.captionBlocked() {
+		t.Fatal("editor fullscreen modal in split pane should block snap registration")
+	}
 }
 
 func TestClientCaptionDetachedWindow(t *testing.T) {
@@ -351,6 +360,11 @@ func TestClientCaptionDetachedWindow(t *testing.T) {
 	a.unsaved.docs = []*document{a.doc}
 	if !a.docCaptionBlocked(a.doc) {
 		t.Fatal("unsaved prompt should block detached snap registration")
+	}
+	a.unsaved.open = false
+	a.doc.ed.OpenPDFModal("pdf-block")
+	if !a.docCaptionBlocked(a.doc) {
+		t.Fatal("editor fullscreen modal should block detached snap registration")
 	}
 }
 
