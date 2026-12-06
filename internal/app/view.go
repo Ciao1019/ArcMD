@@ -440,7 +440,7 @@ func (a *App) main(c *ui.Context, docked float32) {
 	}
 	main.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Padding(0, right, 8, left).Children(func() {
-			if a.split != nil && !(a.spaceForm.open && a.spaceForm.id == "") && !a.updates.whatsNewOpen {
+			if a.splitViewActive() {
 				a.splitView(c)
 				return
 			}
