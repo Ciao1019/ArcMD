@@ -633,12 +633,18 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 			direction = 1
 		}
 		e.delete(direction, word, line)
+		if !e.ReadOnly {
+			e.emitActivity(ActivityDelete)
+		}
 		e.reveal, e.vertical = true, false
 		return true
 	case ui.KeyEnter:
 		if mods == 0 && !e.ReadOnly && e.mathPreviewID != "" {
 			e.mathPreviewID, e.reveal = "", true
 			return true
+		}
+		if !e.ReadOnly {
+			e.emitActivity(ActivityEnter)
 		}
 		e.UnmarkText()
 		e.FlushNoteSection()

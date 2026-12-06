@@ -203,6 +203,7 @@ func (a *App) View(c *ui.Context) {
 		a.peek = false
 		a.peekLeave = time.Time{}
 	}
+	a.petView(c)
 	a.dragOverlayView(c)
 	a.fileDropOverlayView(c)
 	a.previewView(c)
