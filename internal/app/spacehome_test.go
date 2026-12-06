@@ -136,10 +136,24 @@ func TestSpaceHomeActionMorphLifecycle(t *testing.T) {
 		t.Fatalf("expected draft preserved, got %q", a.session(a.state.ActiveSpace().ID).morphDrafts[homeActNote].text)
 	}
 
-	// Submit Quick Note -> writes to today's daily note without leaving Space Desk.
-	if err := tt.Click("记下"); err != nil {
-		t.Fatalf("click Save: %v", err)
+	// Shift+Enter inserts a newline, and Enter while IME composing does not submit.
+	tt.Key(ui.Shift, ui.KeyEnter)
+	tt.Type("第二行")
+	tt.Frame()
+	spID := a.state.ActiveSpace().ID
+	if a.home.morphView != homeMorphComposer || a.session(spID).morphDrafts[homeActNote].text != noteLine+"\n第二行" {
+		t.Fatalf("Shift+Enter did not insert newline: view=%v draft=%q", a.home.morphView, a.session(spID).morphDrafts[homeActNote].text)
 	}
+	tt.Compose("ce", 2)
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.home.morphView != homeMorphComposer {
+		t.Fatalf("Enter while IME composing submitted Quick Note: view=%v", a.home.morphView)
+	}
+	tt.Type("测")
+
+	// Submit Quick Note with bare Enter -> writes to today's daily note without leaving Space Desk.
+	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if a.doc != nil {
 		t.Fatalf("Quick Note must keep user on Space Desk, got %+v", a.doc)
@@ -153,7 +167,7 @@ func TestSpaceHomeActionMorphLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected daily note %q created: %v", dailyRel, err)
 	}
-	if !strings.Contains(saved, noteLine) {
+	if !strings.Contains(saved, noteLine+"\n第二行测") {
 		t.Fatalf("daily note missing captured text: %q", saved)
 	}
 
@@ -222,10 +236,7 @@ func TestSpaceHomeActionMorphLifecycle(t *testing.T) {
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	tt.Type("最近写了哪些架构想法？")
-	tt.Frame()
-	if err := tt.Click("开始提问"); err != nil {
-		t.Fatal(err)
-	}
+	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if !a.qa.open || !strings.Contains(a.qa.input, "最近写了哪些架构想法？") {
 		t.Fatalf("expected QA panel open with prefilled input, open=%v input=%q", a.qa.open, a.qa.input)
