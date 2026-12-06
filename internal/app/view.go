@@ -65,8 +65,9 @@ func (a *App) View(c *ui.Context) {
 		th = f.theme // the space being made or edited shows its look at once
 	}
 	sunNow := today()
-	a.look = lookOfAt(th, base.Dark, sunNow)
-	a.paperDark = a.look.Dark
+	a.paperLook = lookOfAt(th, base.Dark, sunNow)
+	a.look = a.paperLook
+	a.paperDark = a.paperLook.Dark
 	if th.IsTimeGradient() {
 		a.paperDark = space.SunPaperDark(sunNow)
 		c.After(time.Minute - time.Duration(sunNow.Second())*time.Second)
