@@ -142,17 +142,18 @@ type spaceHomeData struct {
 }
 
 type spaceHomeState struct {
-	scroll       ui.ScrollState
-	rangeMode    string // "7d", "30d", "cal"
-	morphView    homeMorphView
-	morphGrowing bool
-	morphAction  homeMorphAction
-	morphMenuIdx int
-	morphFocus   bool
-	successText  string
-	successAt    time.Time
-	beaverNodAt  time.Time
-	justCaptured string
+	scroll        ui.ScrollState
+	rangeMode     string // "7d", "30d", "cal"
+	morphView     homeMorphView
+	morphGrowing  bool
+	morphAction   homeMorphAction
+	morphMenuIdx  int
+	morphFocus    bool
+	submitPending bool
+	successText   string
+	successAt     time.Time
+	beaverNodAt   time.Time
+	justCaptured  string
 
 	unlinkedOpen bool
 	hoverBarIdx  int
@@ -174,6 +175,7 @@ func (s *spaceHomeState) closeOverlays() {
 		s.morphView = homeMorphFAB
 		s.morphGrowing = false
 	}
+	s.submitPending = false
 	s.unlinkedOpen = false
 }
 
@@ -238,6 +240,7 @@ func (a *App) setMorphView(next homeMorphView, act homeMorphAction) {
 	prev := h.morphView
 	h.morphView = next
 	h.morphAction = act
+	h.submitPending = false
 	switch next {
 	case homeMorphMenu:
 		h.morphGrowing = prev == homeMorphFAB || prev == homeMorphSuccess
@@ -545,6 +548,7 @@ func (a *App) spaceHomeView(c *ui.Context, sp *space.Space, cardWidth float32) {
 	if a.modalBlocksSidebarKeys() && (h.morphView == homeMorphMenu || h.morphView == homeMorphComposer) {
 		h.morphView = homeMorphFAB
 		h.morphGrowing = false
+		h.submitPending = false
 	}
 	if h.morphView == homeMorphSuccess {
 		if a.reduceMotion {
@@ -722,6 +726,7 @@ func (a *App) renderActionMorphOverlay(c *ui.Context, sp *space.Space, slot ui.E
 	if activeSpec.label == "" && len(actions) > 0 {
 		activeSpec = actions[0]
 		h.morphAction = activeSpec.id
+		h.submitPending = false
 	}
 
 	switch h.morphView {
@@ -996,6 +1001,15 @@ func (a *App) renderActionMorphOverlay(c *ui.Context, sp *space.Space, slot ui.E
 								FontSize(14).TextColor(pal.ink).
 								Background(pal.morphFieldBg).Radius(12).
 								Border(1, borderCol).Padding(9, 12).WidthPercent(100)
+							in.OnTextKey(func(k ui.TextKey) bool {
+								if k.Key == ui.KeyEnter && k.Mods == 0 {
+									// OnTextKey runs between frames without a *ui.Context; defer
+									// submission to the next frame so submitHomeMorph can run normally.
+									h.submitPending = true
+									return true
+								}
+								return false
+							})
 							if h.morphFocus {
 								in.Focus(ui.FocusOptions{PreventScroll: true})
 								h.morphFocus = false
@@ -1006,9 +1020,10 @@ func (a *App) renderActionMorphOverlay(c *ui.Context, sp *space.Space, slot ui.E
 							if in.Changed() && draft.invalid && strings.TrimSpace(draft.text) != "" {
 								draft.invalid = false
 							}
-							if (in.Focused() && !in.Composing() && c.Modifiers() == 0 && c.Shortcut(0, ui.KeyEnter)) ||
-								in.Shortcut(ui.Cmd, ui.KeyEnter) {
-								draft.text = strings.TrimRight(draft.text, "\r\n")
+							if h.submitPending {
+								h.submitPending = false
+								submitted = true
+							} else if in.Shortcut(ui.Cmd, ui.KeyEnter) {
 								submitted = true
 							}
 						} else {
