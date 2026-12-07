@@ -3198,7 +3198,7 @@ func (e *Editor) structuralPointer(ev ui.InputEvent) bool {
 		if e.hoverControl(ev.X, ev.Y, ev.Clicks) {
 			return true
 		}
-		if r, ok := e.endParagraphRect(); ok && ev.Mods == 0 && r.Contains(ev.X, ev.Y) {
+		if ev.Mods == 0 && e.endParagraphHit(ev.X, ev.Y) {
 			e.insertEmptyParagraphAt(len(e.Doc.Blocks))
 			return true
 		}
