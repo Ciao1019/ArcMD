@@ -525,8 +525,16 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 	case "copy-plain":
 		return e.command("copyPlain", read, write)
 	case "newline":
+		if e.ReadOnly {
+			e.refused = true
+			return true
+		}
+		e.UnmarkText()
+		e.clearBlocks()
+		e.tableSel = tableSelection{}
 		e.Engine.Insert(document.NewBlock("paragraph", ""))
-		e.reveal = true
+		e.sync()
+		e.reveal, e.vertical = true, false
 		return true
 	case "find", "replace":
 		// The find box takes them through the window's shortcuts.
@@ -610,9 +618,15 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 				dir = -1
 			}
 			page := key == ui.KeyPageUp || key == ui.KeyPageDown
+			if key == ui.KeyDown && mods == 0 && e.exitTrailingTableDown(position) {
+				return true
+			}
 			next, ok := e.moveVertical(position, dir, page)
 			if !ok {
 				return false
+			}
+			if key == ui.KeyDown && mods == 0 && next == position && e.focusBlockAfterTable(position) {
+				return true
 			}
 			position = next
 			e.vertical = true
@@ -633,12 +647,18 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 			direction = 1
 		}
 		e.delete(direction, word, line)
+		if !e.ReadOnly {
+			e.emitActivity(ActivityDelete)
+		}
 		e.reveal, e.vertical = true, false
 		return true
 	case ui.KeyEnter:
 		if mods == 0 && !e.ReadOnly && e.mathPreviewID != "" {
 			e.mathPreviewID, e.reveal = "", true
 			return true
+		}
+		if !e.ReadOnly {
+			e.emitActivity(ActivityEnter)
 		}
 		e.UnmarkText()
 		e.FlushNoteSection()
@@ -1001,17 +1021,7 @@ func (e *Editor) moveVertical(position, dir int, page bool) (int, bool) {
 		lines := cur.layout.Lines()
 		if len(lines) > 1 {
 			local := max(0, min(position-cur.leaf.Start, cur.leaf.End-cur.leaf.Start))
-			caret := cur.layout.Caret(local)
-			cy := caret.Y + caret.H/2
-			lineIdx := 0
-			bestDist := float32(math.MaxFloat32)
-			for i, ln := range lines {
-				d := max(ln.Rect.Y-cy, cy-(ln.Rect.Y+ln.Rect.H), 0)
-				if d < bestDist {
-					bestDist = d
-					lineIdx = i
-				}
-			}
+			lineIdx, _ := visualLineIndex(cur.layout, local)
 			targetLine := lineIdx + dir
 			if targetLine >= 0 && targetLine < len(lines) {
 				px := e.preferredX - cur.x
@@ -1052,4 +1062,23 @@ func (e *Editor) moveVertical(position, dir int, page bool) (int, bool) {
 		py = max(0, h-1)
 	}
 	return next.leaf.Start + next.layout.IndexAt(ui.Point{X: px, Y: py}), true
+}
+
+func visualLineIndex(layout *textLayout, local int) (lineIdx, count int) {
+	lines := layout.Lines()
+	count = len(lines)
+	if count <= 1 {
+		return 0, count
+	}
+	caret := layout.Caret(local)
+	cy := caret.Y + caret.H/2
+	bestDist := float32(math.MaxFloat32)
+	for i, ln := range lines {
+		d := max(ln.Rect.Y-cy, cy-(ln.Rect.Y+ln.Rect.H), 0)
+		if d < bestDist {
+			bestDist = d
+			lineIdx = i
+		}
+	}
+	return lineIdx, count
 }

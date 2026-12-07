@@ -135,15 +135,41 @@ type Prefs struct {
 	// SpacesDir overrides the default parent folder for newly created spaces;
 	// "" uses the built-in default (~/.arcmd/spaces).
 	SpacesDir string `json:"spacesDir,omitempty"`
+	// PetHidden hides the built-in beaver companion widget.
+	PetHidden bool `json:"petHidden,omitempty"`
+	// PetCustomPos, PetPosX, PetPosY store the user's dragged normalized position (0..1)
+	// within the window's safe area; when PetCustomPos is false, it docks in the bottom-right corner.
+	PetCustomPos bool    `json:"petCustomPos,omitempty"`
+	PetPosX      float32 `json:"petPosX,omitempty"`
+	PetPosY      float32 `json:"petPosY,omitempty"`
 }
 
-// AI selects a model service and its streaming protocol.
+// AI write permission policies for the built-in Space Assistant.
+const (
+	AIWriteAsk  = "ask"
+	AIWriteAuto = "auto"
+)
+
+// AI selects a model service, its streaming protocol, and assistant write policy.
 type AI struct {
 	// Provider is a preset's ID (agent.Presets), "custom" for another.
 	Provider string `json:"provider,omitempty"`
 	Protocol string `json:"protocol,omitempty"`
 	BaseURL  string `json:"baseURL,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// WritePolicy controls whether non-destructive assistant write actions ask
+	// before mutating space files: "" or "ask" prompts every write (default),
+	// while "auto" runs normal writes automatically (destructive ops still ask).
+	WritePolicy string `json:"writePolicy,omitempty"`
+}
+
+// EffectiveWritePolicy returns AIWriteAuto when WritePolicy is "auto",
+// otherwise AIWriteAsk (the safe default).
+func (a AI) EffectiveWritePolicy() string {
+	if a.WritePolicy == AIWriteAuto {
+		return AIWriteAuto
+	}
+	return AIWriteAsk
 }
 
 // Store reads and writes prefs.json.
@@ -386,6 +412,9 @@ func (p *Prefs) normalize() {
 	if p.AI.Protocol != "responses" && p.AI.Protocol != "chat-completions" {
 		p.AI.Protocol = ""
 	}
+	if p.AI.WritePolicy != AIWriteAsk && p.AI.WritePolicy != AIWriteAuto {
+		p.AI.WritePolicy = ""
+	}
 	if p.Language != "zh-Hans" && p.Language != "en" {
 		p.Language = ""
 	}
@@ -453,6 +482,23 @@ func (p *Prefs) normalize() {
 	} else {
 		p.SpacesDir = ""
 	}
+	if !p.PetCustomPos {
+		p.PetPosX = 0
+		p.PetPosY = 0
+	} else {
+		p.PetPosX = clampUnitFloat32(p.PetPosX)
+		p.PetPosY = clampUnitFloat32(p.PetPosY)
+	}
+}
+
+func clampUnitFloat32(v float32) float32 {
+	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) || v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
 }
 
 func normalizeToolbarItems(items []string) []string {

@@ -9,8 +9,10 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -18,6 +20,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -86,6 +89,7 @@ type spaceSession struct {
 	// a favorite of another space, which it shows again on coming back.
 	doc           *document
 	tree          ui.ScrollState
+	stickyNewDoc  bool
 	split         *splitGroup
 	splitShown    bool
 	splitDeferred bool
@@ -262,6 +266,8 @@ type App struct {
 	// pickFiles, when set, asks for pictures in place of the system's
 	// dialog: tests answer it.
 	pickFiles func(done func(paths []string))
+	// pasteNow, when set, supplies the timestamp for pasted screenshot names.
+	pasteNow func() time.Time
 	// saveImageDialog and openExternal substitute for native dialogs/shells in tests.
 	saveImageDialog func(defaultName string, done func(string))
 	openExternal    func(target string)
@@ -278,6 +284,8 @@ type App struct {
 	replace replaceState
 	// tagRename is the window renaming a #tag everywhere (tags.go).
 	tagRename tagRename
+	// assetsNameModal edits a space's custom beside-document attachment folder name.
+	assetsNameModal assetsDirNameModal
 	// systemLanguage is the language the system prefers of those the
 	// interface is written in; systemLanguages are the raw OS preferences
 	// and setLocale synchronizes MyGo's built-in controls and menus.
@@ -350,14 +358,20 @@ type App struct {
 	cachedReserved       []editor.Combo
 	cachedBookmarkKey    string
 
-	dbPeek            dbPeekState
-	pageDBCache       map[string]*pageDBEntry
-	embedDBs          map[string]*embedDBEntry
-	dbViewListCache   map[string]*sidebarDBMeta
-	dbThumbCache      map[string]cachedImage
-	dbThumbOrder      []string
-	dbViewRename      sidebarDBViewRename
-	pagePropsExpanded map[string]bool
+	dbPeek             dbPeekState
+	pageDBCache        map[string]*pageDBEntry
+	embedDBs           map[string]*embedDBEntry
+	dbViewListCache    map[string]*sidebarDBMeta
+	webClipModal       webClipModalState
+	webClipMu          sync.Mutex
+	webClipSess        *mygo.Session
+	webClipFetch       func(context.Context, string) (clipper.WebClipPage, error)
+	webClipImageClient *http.Client
+	openWebClipLogin   func(string)
+	dbThumbCache       map[string]cachedImage
+	dbThumbOrder       []string
+	dbViewRename       sidebarDBViewRename
+	pagePropsExpanded  map[string]bool
 
 	conflictsCache []persistedConflict
 	conflictsValid bool
@@ -375,6 +389,7 @@ type App struct {
 	controlExec        func(func() (any, error)) (any, error)
 	readingPos         map[place]readingPosition
 	readingPosDirty    bool
+	pet                beaverPet
 }
 
 // trashItem moves the file or folder at p to the system's trash.

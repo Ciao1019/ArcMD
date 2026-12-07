@@ -1945,7 +1945,7 @@ func (d *document) releaseShownImagePixels(now time.Time) {
 		return
 	}
 	for url, c := range d.imgCache {
-		if c.pixelsReleased || c.loading || c.resource.Bitmap == nil || len(c.resource.Frames) > 0 || c.resource.LoadedAt.IsZero() {
+		if c.pixelsReleased || c.loading || c.resource.Bitmap == nil || c.resource.SVG != nil || len(c.resource.Frames) > 0 || c.resource.LoadedAt.IsZero() {
 			continue
 		}
 		if now.Sub(c.resource.LoadedAt) >= 200*time.Millisecond {
@@ -2325,7 +2325,8 @@ func decodeImageBytes(data []byte, local bool) editor.ImageResource {
 	}
 	if looksLikeSVG(data) {
 		if svg, err := ui.ParseSVG(data); err == nil {
-			return editor.SVGImageResource(svg, local)
+			adaptive := bytes.Contains(data, []byte("prefers-color-scheme")) || bytes.Contains(data, []byte("currentColor"))
+			return editor.RasterizeSVGResource(svg, local, adaptive)
 		}
 	}
 	return editor.ImageResource{Problem: editor.ImageUnsupported, Local: local}
@@ -2679,11 +2680,24 @@ func lookupSpaceFallbackImage(sp *space.Space, root, docRel, url, decoded string
 	}
 	if !strings.Contains(decoded, "/") {
 		docDir := path.Dir(filepath.ToSlash(docRel))
-		for _, candRel := range []string{
+		aname := attachmentAssetsName(sp)
+		cands := []string{
 			path.Join(docDir, vault.DocAssetsDirName(docRel), decoded),
-			path.Join(docDir, "assets", decoded),
-			path.Join("assets", decoded),
-		} {
+		}
+		if subRel := vault.DocSubdirAssetsRel(docRel, aname); subRel != "" {
+			cands = append(cands, path.Join(subRel, decoded))
+		}
+		cands = append(cands,
+			path.Join(docDir, aname, decoded),
+			path.Join(aname, decoded),
+		)
+		if aname != "assets" {
+			cands = append(cands,
+				path.Join(docDir, "assets", decoded),
+				path.Join("assets", decoded),
+			)
+		}
+		for _, candRel := range cands {
 			if cand, rErr := vault.Resolve(root, candRel); rErr == nil {
 				if info, stErr := os.Stat(cand); stErr == nil && !info.IsDir() {
 					return cand, true
