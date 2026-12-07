@@ -13,14 +13,14 @@ import (
 
 func TestOutlineAppearanceSettingsAndPalette(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1360, 860)
+	tt.Resize(1360, 860)
 	md := "# 页面标题\n\n正文段落。\n\n## 第一章\n\n内容一。\n\n### 第一节\n\n内容二。\n"
 	if err := vault.Write(root(a), "OutlineTest.md", md); err != nil {
 		t.Fatal(err)
 	}
 	a.refreshTree()
 	a.open("OutlineTest.md")
-	tt.Frame()
+	settle(tt)
 
 	rowOf := func() (float32, float32) {
 		t.Helper()
@@ -50,10 +50,10 @@ func TestOutlineAppearanceSettingsAndPalette(t *testing.T) {
 		t.Fatal("outline resize handle not found")
 	}
 	cx, cy := div.X+div.W/2, div.Y+div.H/2
-	tt.Move(cx, cy)
-	tt.Press(cx, cy)
-	tt.Move(cx-48, cy)
-	tt.Release(cx-48, cy)
+	tt.MoveTo(ui.Point{X: cx, Y: cy})
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
+	tt.MoveTo(ui.Point{X: cx - 48, Y: cy})
+	tt.Release(ui.Point{X: cx - 48, Y: cy})
 	tt.Frame()
 	if a.prefs.OutlineWidth != 200 {
 		t.Fatalf("expected dragged outlineWidth 200, got %v", a.prefs.OutlineWidth)
@@ -71,7 +71,7 @@ func TestOutlineAppearanceSettingsAndPalette(t *testing.T) {
 		}
 		for _, info := range tt.AccessAll() {
 			if info.Name == segLabel && info.Bounds.Y+info.Bounds.H > lbl.Y-8 && info.Bounds.Y < lbl.Y+lbl.H+8 {
-				tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+				tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 				tt.Frame()
 				return
 			}
@@ -144,7 +144,7 @@ func TestOutlineLayoutSnapshots(t *testing.T) {
 			a.prefs.OutlineWidth = tc.width
 			a.refreshTree()
 			a.open("Writing.md")
-			tt.SetSize(1280, 880)
+			tt.Resize(1280, 880)
 			tt.Frame()
 			if tc.settings {
 				a.openSettings(tabAppearance)

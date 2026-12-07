@@ -13,6 +13,7 @@ import (
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,7 +25,7 @@ func TestDarkPaperPresetsQuoteBarContrastOnBlockBackgrounds(t *testing.T) {
 		}
 		return math.Pow((v+0.055)/1.055, 2.4)
 	}
-	over := func(fg, bg ui.Color) [3]uint8 {
+	over := func(fg, bg style.Color) [3]uint8 {
 		f, b := fg.SRGB(), bg.SRGB()
 		a := float64(f.A) / 255.0
 		blend := func(fc, bc uint8) uint8 {
@@ -32,7 +33,7 @@ func TestDarkPaperPresetsQuoteBarContrastOnBlockBackgrounds(t *testing.T) {
 		}
 		return [3]uint8{blend(f.R, b.R), blend(f.G, b.G), blend(f.B, b.B)}
 	}
-	contrast := func(fg, bg ui.Color) float64 {
+	contrast := func(fg, bg style.Color) float64 {
 		fgRGB := over(fg, bg)
 		b := bg.SRGB()
 		l1 := 0.2126*srgbLin(fgRGB[0]) + 0.7152*srgbLin(fgRGB[1]) + 0.0722*srgbLin(fgRGB[2])
@@ -47,14 +48,14 @@ func TestDarkPaperPresetsQuoteBarContrastOnBlockBackgrounds(t *testing.T) {
 		cfg := prefs.BuiltinPaperStyle(preset)
 		th := documentThemeWith(true, cfg)
 		pg := pageStyleWith(true, cfg)
-		surfaces := map[string]ui.Color{"paper": th.Background}
+		surfaces := map[string]style.Color{"paper": th.Background}
 		for _, name := range model.TextHighlights {
 			fill, ok := pg.CellFills[name]
 			if !ok {
 				t.Fatalf("preset %q missing dark CellFills[%q]", preset, name)
 			}
 			rgb := over(fill, th.Background)
-			surfaces[name] = ui.RGBA(rgb[0], rgb[1], rgb[2], 255)
+			surfaces[name] = style.RGBA(rgb[0], rgb[1], rgb[2], 255)
 		}
 		for name, bg := range surfaces {
 			if r := contrast(th.Text, bg); r < 4.5 {
@@ -95,14 +96,14 @@ func TestPortableStyleSecuritySymlinkReadOnlyAndPathSwitchReload(t *testing.T) {
 	writeWithFixedMtime(userPath, userJSON, 0o644)
 	tt.Advance(styleConfigPollInterval + 50*time.Millisecond)
 	tt.Frame()
-	if got := a.documentTheme(false).Background; got != ui.Hex("#FAF8F5") {
+	if got := a.documentTheme(false).Background; got != style.Hex("#FAF8F5") {
 		t.Fatalf("expected user paper #FAF8F5, got %+v", got)
 	}
 
 	writeWithFixedMtime(portablePath, portJSON, 0o644)
 	tt.Advance(styleConfigPollInterval + 50*time.Millisecond)
 	tt.Frame()
-	if got := a.documentTheme(false).Background; got != ui.Hex("#EEF6FF") {
+	if got := a.documentTheme(false).Background; got != style.Hex("#EEF6FF") {
 		t.Fatalf("same-size/same-mtime portable override did not reload: got %+v", got)
 	}
 
@@ -118,7 +119,7 @@ func TestPortableStyleSecuritySymlinkReadOnlyAndPathSwitchReload(t *testing.T) {
 		}
 		tt.Advance(styleConfigPollInterval + 50*time.Millisecond)
 		tt.Frame()
-		if got := a.documentTheme(false).Background; got != ui.Hex("#FAF8F5") {
+		if got := a.documentTheme(false).Background; got != style.Hex("#FAF8F5") {
 			t.Fatalf("after symlink rejection, paper = %+v; want #FAF8F5", got)
 		}
 		_ = os.Remove(portablePath)
@@ -128,7 +129,7 @@ func TestPortableStyleSecuritySymlinkReadOnlyAndPathSwitchReload(t *testing.T) {
 	writeWithFixedMtime(portablePath, `{"light":{"paper":"invalid"}}`, 0o644)
 	tt.Advance(styleConfigPollInterval + 50*time.Millisecond)
 	tt.Frame()
-	if got := a.documentTheme(false).Background; got != ui.Hex("#FFFFFF") {
+	if got := a.documentTheme(false).Background; got != style.Hex("#FFFFFF") {
 		t.Fatalf("malformed portable file leaked stale user paper: got %+v; want #FFFFFF", got)
 	}
 
@@ -248,6 +249,7 @@ func TestImageHostUploadsLocalInlineImages(t *testing.T) {
 	// Trigger "图床上传：上传当前文档本地图片" via command palette on a document with ONLY inline local images.
 	a.openPalette()
 	a.palette.query = "上传当前文档本地图片"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	settle(tt)

@@ -21,7 +21,7 @@ func TestNoteSectionChineseInputAutosaveAndReopen(t *testing.T) {
 			a.refreshTree()
 			a.open("宿主.md")
 			ed := a.doc.ed
-			ed.RequestFocus = true
+			ed.Focus()
 			tester.Frame()
 			ref := "![[日记模板.md#这是2级标题]]"
 			switch mode {
@@ -117,7 +117,7 @@ func TestNoteSectionSourceSwitchKeepsAutoPairedReference(t *testing.T) {
 	a.refreshTree()
 	a.open("宿主.md")
 	ed := a.doc.ed
-	ed.RequestFocus = true
+	ed.Focus()
 	tester.Frame()
 	for _, part := range []string{"!", "[", "[", "日记模板.md", "#", "这是2级标题"} {
 		if part == "日记模板.md" || part == "这是2级标题" {
@@ -138,7 +138,7 @@ func TestNoteSectionPrefixBangOnExistingLink(t *testing.T) {
 	a.refreshTree()
 	a.open("宿主.md")
 	ed := a.doc.ed
-	ed.RequestFocus = true
+	ed.Focus()
 	tester.Frame()
 	for _, part := range []string{"[", "[", "日记模板.md", "#", "这是2级标题"} {
 		if part == "日记模板.md" || part == "这是2级标题" {
@@ -191,7 +191,7 @@ func TestNoteSectionEmbedCompletionFlow(t *testing.T) {
 	a.refreshTree()
 	a.open("宿主.md")
 	ed := a.doc.ed
-	ed.RequestFocus = true
+	ed.Focus()
 	tester.Frame()
 	for _, part := range []string{"!", "[", "["} {
 		tester.Type(part)

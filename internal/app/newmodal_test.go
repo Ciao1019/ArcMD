@@ -12,7 +12,7 @@ import (
 
 func TestNewModalCreateDocumentDatabaseAndNamed(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	tt.Frame()
 
 	// 1. Clicking the sidebar "新建" row opens the Cra-style creation modal listing Document, Database, Whiteboard, Folder.
@@ -76,7 +76,7 @@ func TestNewModalSnapshot(t *testing.T) {
 		t.Skip("set ARCMD_SNAPSHOT to render new modal")
 	}
 	a, tt := newTestApp(t)
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	a.openNewModal("")
 	tt.Frame()
 	tt.Frame()

@@ -11,6 +11,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,6 +32,7 @@ func TestQAMermaidStreamingAndIncompleteFallback(t *testing.T) {
 		answer:    "```mermaid\nflowchart LR\n  A[开始] -->",
 	}
 	s.turns = []*qaTurn{turn}
+	a.modelChanged()
 	tt.Frame()
 
 	if tt.HasText("插入文档") || tt.HasText("存为白板") || tt.HasText("图表语法有误") {
@@ -42,6 +44,7 @@ func TestQAMermaidStreamingAndIncompleteFallback(t *testing.T) {
 
 	// 2. Streaming mid-flight with parseable lines but fence still open.
 	turn.answer = "```mermaid\nflowchart LR\n  A[开始] --> B[处理]"
+	a.modelChanged()
 	tt.Frame()
 	if tt.HasText("插入文档") || tt.HasText("存为白板") {
 		t.Fatalf("open streaming mermaid fence should wait until closed before previewing, got: %q", tt.Texts())
@@ -51,6 +54,7 @@ func TestQAMermaidStreamingAndIncompleteFallback(t *testing.T) {
 	turn.answer = "```mermaid\nflowchart LR\n  A[开始] --> B[处理]\n```"
 	turn.running = false
 	turn.revealing = false
+	a.modelChanged()
 	tt.Frame()
 
 	if !tt.HasText("Mermaid") || !tt.HasText("流程图") || !tt.HasText("源码") || !tt.HasText("插入文档") || !tt.HasText("存为白板") {
@@ -63,6 +67,7 @@ func TestQAMermaidStreamingAndIncompleteFallback(t *testing.T) {
 		answer:   "```mermaid\nsequenceDiagram\n  alt unclosed\n    A->>B: hello\n```",
 	}
 	s.turns = []*qaTurn{broken}
+	a.modelChanged()
 	tt.Frame()
 	if tt.HasText("插入文档") || tt.HasText("存为白板") || tt.HasText("语法有误") {
 		t.Fatalf("invalid mermaid should quietly fall back to code card without error UI, got: %q", tt.Texts())
@@ -383,9 +388,10 @@ func TestQAMermaidRenderPixelsHeightCapAndSourceModeInsert(t *testing.T) {
 		for _, dark := range []bool{false, true} {
 			dt := documentTheme(dark)
 			pg := pageStyle(dark)
-			img := ui.Render(func(c *ui.Context) {
+			img := ui.Render(func() {
+				c := ui.Current()
 				c.SetTheme(dt)
-				ui.Box(c).Fill().Background(dt.Background).Draw(func(p *ui.Painter, r ui.Rect) {
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(dt.Background)).Draw(func(p *ui.Painter, r ui.Rect) {
 					paintQAMermaidDiagram(p, diag, r.X+8, r.Y+8, dt, pg)
 				})
 			}, 360, 220, 1)
@@ -416,11 +422,12 @@ func TestQAMermaidRenderPixelsHeightCapAndSourceModeInsert(t *testing.T) {
 	}
 	blk := &qaBlock{kind: qaCodeBlock, language: "mermaid", text: tall.String(), fade: &qaFade{}}
 	var canvasH float32
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(documentTheme(false))
-		ui.Column(c).Width(320).Children(func() {
+		ui.Column().Style(style.Width(320)).Children(func() {
 			var a *App
-			a.qaMermaidCard(c, nil, blk)
+			a.qaMermaidCard(nil, blk)
 		})
 	}, 360, 600)
 	tt.Frame()

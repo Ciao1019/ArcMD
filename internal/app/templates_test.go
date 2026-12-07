@@ -70,6 +70,7 @@ func TestDailyNoteFromTemplateAndNewFromTemplate(t *testing.T) {
 	// named for its title once it is open.
 	a.openPalette()
 	a.palette.query = "从模板新建：日记"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()

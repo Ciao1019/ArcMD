@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -73,7 +74,7 @@ func scrollSettingsTo(t testing.TB, tt *ui.Tester, target string) {
 	}
 	scrollX := tabs.Bounds.X + tabs.Bounds.W + 180
 	centerY := viewTop + tabs.Bounds.H/2
-	tt.Scroll(scrollX, centerY, 0, (r.Y+r.H/2)-centerY)
+	tt.Scroll(ui.Point{X: scrollX, Y: centerY}, 0, (r.Y+r.H/2)-centerY)
 	tt.Frame()
 }
 
@@ -83,7 +84,7 @@ func focusDocument(a *App, tt *ui.Tester) {
 	tt.Frame()
 	anchor, caret := a.doc.ed.Positions()
 	if r, ok := tt.Find("文档"); ok {
-		tt.ClickAt(r.X+a.doc.ed.Padding()+8, r.Y+8)
+		tt.ClickAt(ui.Point{X: r.X + a.doc.ed.Padding() + 8, Y: r.Y + 8})
 	}
 	a.doc.ed.SetSelection(anchor, caret)
 	tt.Frame()
@@ -196,14 +197,14 @@ func TestSidebarFolds(t *testing.T) {
 		t.Fatalf("sidebar still shows: %v", a.sidebarHidden)
 	}
 	// Pointing at the window's left edge peeks at it.
-	tt.Move(3, 400)
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
 	if !a.peek || !tt.HasText("Journal") {
 		t.Errorf("no peek: %v", a.peek)
 	}
-	tt.Move(900, 400)
+	tt.MoveTo(ui.Point{X: 900, Y: 400})
 	tt.Advance(peekDelay + time.Millisecond)
 	if a.peek {
 		t.Error("peek stayed as the pointer left")
@@ -247,6 +248,7 @@ func TestCommandBar(t *testing.T) {
 		t.Fatalf("command bar not shown: %q", tt.Texts())
 	}
 	a.palette.query = "ideas"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	if a.palette.open || a.doc.rel != "Journal/Ideas.md" {
@@ -282,4 +284,15 @@ type offlineTransport struct{}
 
 func (offlineTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("offline")
+}
+
+func clickWith(tt *ui.Tester, mods ui.Modifiers, label string) error {
+	r, ok := tt.Find(label)
+	if !ok {
+		return fmt.Errorf("no element labeled %q", label)
+	}
+	at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	tt.Press(at, mods)
+	tt.Release(at)
+	return nil
 }

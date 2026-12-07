@@ -32,8 +32,17 @@ type Engine struct {
 	hiddenRevision       uint64
 	hidden               map[string]string
 	textChange           TextChange
-	OnBeforeChange       func()
-	OnBeforeLeafChange   func(id string, runs []Run)
+	// OnChange schedules observers after a content or selection change.
+	OnChange           func()
+	OnBeforeChange     func()
+	OnBeforeLeafChange func(id string, runs []Run)
+}
+
+func (e *Engine) changed() {
+	e.revision++
+	if e.OnChange != nil {
+		e.OnChange()
+	}
 }
 
 func (e *Engine) notifyBeforeChange() {
@@ -70,7 +79,7 @@ func (e *Engine) Restore(s Snapshot) {
 	e.notifyBeforeChange()
 	e.Doc, e.Anchor, e.Caret = s.Doc.Clone(), s.Anchor, s.Caret
 	e.Typing, e.Explicit = s.Typing, s.Explicit
-	e.revision++
+	e.changed()
 }
 
 func (e *Engine) SetSelection(a, z int) {
@@ -79,8 +88,12 @@ func (e *Engine) SetSelection(a, z int) {
 		text := leaf.Block.Text()
 		return leaf.Start + Len(text[:ByteOffset(text, max(0, at-leaf.Start))])
 	}
-	e.Anchor, e.Caret = clamp(a), clamp(z)
-	e.Explicit = false
+	a, z = clamp(a), clamp(z)
+	changed := e.Anchor != a || e.Caret != z || e.Explicit
+	e.Anchor, e.Caret, e.Explicit = a, z, false
+	if changed && e.OnChange != nil {
+		e.OnChange()
+	}
 }
 
 func (e *Engine) Edit(change func()) {
@@ -102,7 +115,7 @@ func (e *Engine) Edit(change func()) {
 	}
 	e.recordUndo(historyEntry{state: before})
 	e.version++
-	e.revision++
+	e.changed()
 }
 
 // dropStrayColors clears the color of blocks no longer callouts, as a
@@ -375,7 +388,7 @@ func (e *Engine) PreviewReplace(a, z int, text string) {
 	}
 	e.notifyBeforeChange()
 	e.replace(a, z, text)
-	e.revision++
+	e.changed()
 }
 
 func (e *Engine) currentStyleIn(leaf Leaf, a, z int) Style {

@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func newAppWindow(opts mygo.WindowOptions, view func(*ui.Context)) *mygo.Window {
+func newAppWindow(opts mygo.WindowOptions, view func()) *mygo.Window {
 	opts.Content = ui.View(view)
 	return mygo.NewWindow(opts)
 }

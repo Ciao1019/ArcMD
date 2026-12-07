@@ -6,6 +6,8 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -119,7 +121,7 @@ type beaverPet struct {
 	bubbleAt         time.Time
 	bubbleDur        time.Duration
 	cachedBubbleText string
-	cachedBubbleLay  *ui.TextLayout
+	cachedBubbleLay  *textlayout.TextLayout
 
 	dragging      bool
 	dragCurX      float32
@@ -207,6 +209,7 @@ func (a *App) petShowBubble(now time.Time, msgKey string, dur time.Duration) {
 	a.pet.bubbleText = i18n.T(msgKey)
 	a.pet.bubbleAt = now
 	a.pet.bubbleDur = dur
+	a.modelChanged()
 }
 
 func (a *App) petWakeIfSleeping(now time.Time, showBubble bool) {
@@ -224,6 +227,7 @@ func (a *App) petOnActivity(kind editor.InputActivity) {
 	if !a.petEnabled() {
 		return
 	}
+	defer a.modelChanged()
 	now := a.petNow()
 	p := &a.pet
 	wasSleeping := !p.lastActivityAt.IsZero() && now.Sub(p.lastActivityAt) >= petSleepDelay
@@ -277,6 +281,11 @@ func (a *App) petPoke(now time.Time) {
 	p.lastActivityAt = now
 	p.wasSleeping = false
 	p.lastPokeAt = now
+	if !p.held && p.act != petActNone {
+		p.held = true
+		p.lastMotionTick = now
+	}
+	a.modelChanged()
 	phrase := petPokePhrases[p.pokeCount%len(petPokePhrases)]
 	p.pokeCount++
 	a.petShowBubble(now, phrase, petBubbleDur)
@@ -400,20 +409,21 @@ func petPickNextStrollTarget(cur, minOff, maxOff float32) float32 {
 	return cur + min(rightSpan, 68)
 }
 
-func (a *App) petSafeBounds(c *ui.Context, winW, winH float32) (minX, maxX, minY, maxY float32) {
+func (a *App) petSafeBounds(winW, winH float32) (minX, maxX, minY, maxY float32) {
+	c := ui.Current()
 	minX = petMargin
 	maxX = max(minX, winW-petDisplaySize-petMargin)
-	topInset := max(c.TitleBar().Height, float32(46))
+	topInset := max(c.TitleBar().Get().Height, float32(46))
 	if a.focus {
-		topInset = c.TitleBar().Height
+		topInset = c.TitleBar().Get().Height
 	}
 	minY = topInset + 8
 	maxY = max(minY, winH-petDisplaySize-petMargin)
 	return minX, maxX, minY, maxY
 }
 
-func (a *App) petBasePos(c *ui.Context, winW, winH float32) (x, y float32) {
-	minX, maxX, minY, maxY := a.petSafeBounds(c, winW, winH)
+func (a *App) petBasePos(winW, winH float32) (x, y float32) {
+	minX, maxX, minY, maxY := a.petSafeBounds(winW, winH)
 	if a.prefs != nil && a.prefs.PetCustomPos {
 		x = minX + a.prefs.PetPosX*(maxX-minX)
 		y = minY + a.prefs.PetPosY*(maxY-minY)
@@ -562,10 +572,10 @@ func (a *App) petBubbleAlpha(now time.Time) (string, float32, bool) {
 	}
 }
 
-func (p *beaverPet) bubbleLayout(msg string) *ui.TextLayout {
+func (p *beaverPet) bubbleLayout(msg string) *textlayout.TextLayout {
 	if p.cachedBubbleText != msg || p.cachedBubbleLay == nil {
 		p.cachedBubbleText = msg
-		p.cachedBubbleLay = ui.ShapeText(msg, ui.Font{Size: 12, Weight: 500}, 0)
+		p.cachedBubbleLay = textlayout.ShapeText(msg, style.Of(style.FontSize(12), style.FontWeight(500)), 0)
 	}
 	return p.cachedBubbleLay
 }
@@ -573,11 +583,13 @@ func (p *beaverPet) bubbleLayout(msg string) *ui.TextLayout {
 // petView draws the built-in beaver companion overlay above the document card
 // and below modals/command palette, without stealing focus from the editor.
 // Paint-only frames advance sprite playback between layout updates.
-func (a *App) petView(c *ui.Context) {
+func (a *App) petView() {
+	c := ui.Current()
 	if !a.petEnabled() || a.tour.open {
 		return
 	}
-	winW, winH := c.Size()
+
+	winW, winH := c.Size().Get().Width, c.Size().Get().Height
 	if winW < 360 || winH < 240 {
 		return
 	}
@@ -590,8 +602,8 @@ func (a *App) petView(c *ui.Context) {
 		p.lastPaintNow = now
 	}
 
-	minX, maxX, minY, maxY := a.petSafeBounds(c, winW, winH)
-	homeX, baseY := a.petBasePos(c, winW, winH)
+	minX, maxX, minY, maxY := a.petSafeBounds(winW, winH)
+	homeX, baseY := a.petBasePos(winW, winH)
 	a.petAdvance(now, minX, maxX, homeX)
 	layoutPetX := min(max(homeX+p.strollOffset, minX), maxX)
 	layoutPetY := baseY
@@ -599,91 +611,111 @@ func (a *App) petView(c *ui.Context) {
 		layoutPetX, layoutPetY = p.dragCurX, p.dragCurY
 	}
 
-	ui.Overlay(c, func() {
+	ui.Overlay(func() {
 		colors := petColors(a.paperDark)
 
 		// The padded layout box contains the moving hit target between builds.
 		hitW := petDisplaySize + petHitPadX*2
-		box := ui.Box(c.Key("beaver-pet")).Absolute().Size(hitW, petDisplaySize).
+		box := ui.Box().Key("beaver-pet").Style(style.Position(style.Absolute)).Style(style.Width(hitW), style.Height(petDisplaySize)).
 			KeepFocus().Label(i18n.T("小海狸伙伴"))
 
-		dx, dy, pressed := box.Dragged()
-		switch {
-		case pressed:
-			if !p.dragging {
-				p.dragging = true
-				p.dragTilt, p.dragTiltStart = 0, 0
-				p.lastDragMove = now
-				p.dragCurX = layoutPetX
-				p.dragCurY = layoutPetY
-				p.dragMoved = 0
+		var last ui.Point
+		box.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Button != 0 {
+				return
 			}
-			if dx != 0 || dy != 0 {
-				p.dragCurX = min(max(p.dragCurX+dx, minX), maxX)
-				p.dragCurY = min(max(p.dragCurY+dy, minY), maxY)
-				p.dragMoved += float32(math.Hypot(float64(dx), float64(dy)))
-				if p.dragMoved >= 5 {
-					p.lastActivityAt = now
-					p.strollOffset = 0
-					p.act = petActNone
-					p.playRequestedAt = time.Time{}
+			now := c.Now()
+			dx, dy := float32(0), float32(0)
+			switch ev.Kind {
+			case ui.PointerPress:
+				last = ev.Window
+			case ui.PointerMove:
+				if !p.dragging {
+					return
 				}
-				if !a.reduceMotion {
-					p.dragTiltStart = p.carryTilt(now)
-					dt := max(1.0/120, now.Sub(p.lastDragMove).Seconds())
-					p.dragTilt = min(max(dx/float32(dt)*0.045, -15), 15)
+				dx, dy = ev.Window.X-last.X, ev.Window.Y-last.Y
+				last = ev.Window
+			}
+			pressed := ev.Kind == ui.PointerMove || ev.Kind == ui.PointerPress
+			switch {
+			case pressed:
+				if !p.dragging {
+					p.dragging = true
+					p.dragTilt, p.dragTiltStart = 0, 0
 					p.lastDragMove = now
+					p.dragCurX = layoutPetX
+					p.dragCurY = layoutPetY
+					p.dragMoved = 0
+				}
+				if dx != 0 || dy != 0 {
+					p.dragCurX = min(max(p.dragCurX+dx, minX), maxX)
+					p.dragCurY = min(max(p.dragCurY+dy, minY), maxY)
+					p.dragMoved += float32(math.Hypot(float64(dx), float64(dy)))
+					if p.dragMoved >= 5 {
+						p.lastActivityAt = now
+						p.strollOffset = 0
+						p.act = petActNone
+						p.playRequestedAt = time.Time{}
+					}
+					if !a.reduceMotion {
+						p.dragTiltStart = p.carryTilt(now)
+						dt := max(1.0/120, now.Sub(p.lastDragMove).Seconds())
+						p.dragTilt = min(max(dx/float32(dt)*0.045, -15), 15)
+						p.lastDragMove = now
+					}
+				}
+				layoutPetX, layoutPetY = p.dragCurX, p.dragCurY
+			case p.dragging:
+				moved := p.dragMoved
+				finalX := min(max(p.dragCurX, minX), maxX)
+				finalY := min(max(p.dragCurY, minY), maxY)
+				p.dragging = false
+				if ev.Kind != ui.PointerCancel && moved >= 5 && a.prefs != nil {
+					var nx, ny float32
+					if maxX > minX {
+						nx = (finalX - minX) / (maxX - minX)
+					}
+					if maxY > minY {
+						ny = (finalY - minY) / (maxY - minY)
+					}
+					a.prefs.PetCustomPos = true
+					a.prefs.PetPosX = nx
+					a.prefs.PetPosY = ny
+					p.clearActivity()
+					a.savePrefs()
+					layoutPetX, layoutPetY = finalX, finalY
+				} else {
+					layoutPetX = min(max(homeX+p.strollOffset, minX), maxX)
+					layoutPetY = baseY
 				}
 			}
-			layoutPetX, layoutPetY = p.dragCurX, p.dragCurY
-		case p.dragging:
-			moved := p.dragMoved
-			finalX := min(max(p.dragCurX, minX), maxX)
-			finalY := min(max(p.dragCurY, minY), maxY)
-			p.dragging = false
-			if !box.PressCanceled() && moved >= 5 && a.prefs != nil {
-				var nx, ny float32
-				if maxX > minX {
-					nx = (finalX - minX) / (maxX - minX)
-				}
-				if maxY > minY {
-					ny = (finalY - minY) / (maxY - minY)
-				}
-				a.prefs.PetCustomPos = true
-				a.prefs.PetPosX = nx
-				a.prefs.PetPosY = ny
-				p.clearActivity()
-				a.savePrefs()
-				layoutPetX, layoutPetY = finalX, finalY
-			} else {
-				layoutPetX = min(max(homeX+p.strollOffset, minX), maxX)
-				layoutPetY = baseY
-			}
-		}
 
-		if box.Clicked() && p.dragMoved < 5 {
-			if !p.lastClickAt.IsZero() && now.Sub(p.lastClickAt) <= petDoubleClickGap && a.prefs != nil && a.prefs.PetCustomPos {
-				p.lastClickAt = time.Time{}
-				a.resetPetPosition()
-				homeX, baseY = a.petBasePos(c, winW, winH)
-				layoutPetX, layoutPetY = homeX, baseY
-			} else {
-				p.lastClickAt = now
-				a.petPoke(now)
+			box.Style(style.Left(min(max(layoutPetX-petHitPadX, 0), max(0, winW-hitW))), style.Top(layoutPetY))
+			a.modelChanged()
+		})
+		box.OnClick(func() {
+			now := c.Now()
+			if p.dragMoved < 5 {
+				if !p.lastClickAt.IsZero() && now.Sub(p.lastClickAt) <= petDoubleClickGap && a.prefs != nil && a.prefs.PetCustomPos {
+					p.lastClickAt = time.Time{}
+					a.resetPetPosition()
+					homeX, baseY = a.petBasePos(winW, winH)
+					layoutPetX, layoutPetY = homeX, baseY
+				} else {
+					p.lastClickAt = now
+					a.petPoke(now)
+				}
 			}
-		}
-		if !pressed {
-			p.dragMoved = 0
-		}
+		})
 
 		if p.dragging {
-			box.Cursor(ui.CursorGrabbing)
-		} else if box.Hovered() {
-			box.Cursor(ui.CursorPointer)
+			box.Style(style.Cursor(style.CursorGrabbing))
+		} else {
+			box.Style(style.Hover(style.Cursor(style.CursorPointer)))
 		}
 
 		boxLeft := min(max(layoutPetX-petHitPadX, 0), max(0, winW-hitW))
-		box.Left(boxLeft).Top(layoutPetY).HitTest(func(x, y float32, r ui.Rect) bool {
+		box.Style(style.Left(boxLeft)).Style(style.Top(layoutPetY)).HitTest(func(x, y float32, r ui.Rect) bool {
 			liveX := min(max(homeX+p.strollOffset, minX), maxX)
 			if p.dragging {
 				liveX = p.dragCurX
@@ -691,31 +723,35 @@ func (a *App) petView(c *ui.Context) {
 			return x >= liveX && x <= liveX+petDisplaySize && y >= r.Y && y <= r.Y+r.H
 		})
 
-		a.contextMenu(c, box, func(m *ui.Menu) {
-			if menuItem(m, iconHeart, i18n.T("摸摸小海狸")).Chosen() {
+		a.contextMenu(box, func(m *editor.PopupMenu) {
+			menuItem(m, iconHeart, i18n.T("摸摸小海狸")).OnClick(func() {
 				a.petPoke(a.petNow())
-			}
+			})
 			if a.prefs != nil && a.prefs.PetCustomPos {
-				if menuItem(m, iconRefresh, i18n.T("回到默认位置")).Chosen() {
+				menuItem(m, iconRefresh, i18n.T("回到默认位置")).OnClick(func() {
 					a.resetPetPosition()
-				}
+				})
 			}
 			m.Separator()
-			if menuItem(m, iconX, i18n.T("隐藏小海狸")).Chosen() {
+			menuItem(m, iconX, i18n.T("隐藏小海狸")).OnClick(func() {
 				a.togglePet()
-			}
+			})
 		})
 
 		// Accessible / test-discoverable transparent bubble text anchor (only mounted
 		// while a bubble is active). Visual bubble draws smoothly inside canvas below.
-		if msg, alpha, _ := a.petBubbleAlpha(now); alpha > 0 && msg != "" {
-			ui.Box(c.Key("beaver-pet-bubble-a11y")).Absolute().
-				Left(layoutPetX).Top(max(minY, layoutPetY-28)).
-				PassThrough().Children(func() {
-				ui.Text(c, msg).FontSize(12).TextColor(ui.Transparent).NoWrap()
-			})
-		}
-
+		ui.DynamicOn(func() string {
+			a.watchModel()
+			msg, alpha, _ := a.petBubbleAlpha(c.Now())
+			if alpha > 0 {
+				return msg
+			}
+			return ""
+		}, func(msg string) {
+			if msg != "" {
+				ui.Text(msg).Key("beaver-pet-bubble-a11y").Style(style.Position(style.Absolute), style.Left(layoutPetX), style.Top(max(minY, layoutPetY-28)), style.TextColor(style.Transparent)).PassThrough(true)
+			}
+		})
 		// Cover the patrol and the longest bubble, including a bubble flipped
 		// below the pet near the title bar. Keep the overlay local on large documents.
 		patrolL, patrolR := petStrollRange(minX, maxX, homeX)
@@ -723,11 +759,32 @@ func (a *App) petView(c *ui.Context) {
 		canvasR := min(winW, max(homeX+patrolR, layoutPetX)+petDisplaySize+132)
 		canvasT := max(float32(0), layoutPetY-72)
 		canvasB := min(winH, layoutPetY+petDisplaySize+60)
-		canvas := ui.Box(c.Key("beaver-pet-canvas")).Absolute().
-			Left(canvasL).Top(canvasT).
-			Size(max(1, canvasR-canvasL), max(1, canvasB-canvasT)).
-			PassThrough()
+		canvas := ui.Box().Key("beaver-pet-canvas").Style(style.Position(style.Absolute), style.Left(canvasL), style.Top(canvasT)).
+			Style(style.Width(max(1, canvasR-canvasL)), style.Height(max(1, canvasB-canvasT))).
+			PassThrough(true)
 
+		ui.Effect(func() {
+			a.watchModel()
+			size := c.Size().Get()
+			winW, winH = size.Width, size.Height
+			minX, maxX, minY, maxY = a.petSafeBounds(winW, winH)
+			homeX, baseY = a.petBasePos(winW, winH)
+			now = c.Now()
+			a.petAdvance(now, minX, maxX, homeX)
+			layoutPetX, layoutPetY = min(max(homeX+p.strollOffset, minX), maxX), baseY
+			if p.dragging {
+				layoutPetX, layoutPetY = p.dragCurX, p.dragCurY
+			}
+			box.Style(style.Left(min(max(layoutPetX-petHitPadX, 0), max(0, winW-hitW))), style.Top(layoutPetY))
+			patrolL, patrolR := petStrollRange(minX, maxX, homeX)
+			canvasL = max(0, min(homeX+patrolL, layoutPetX)-132)
+			canvasR = min(winW, max(homeX+patrolR, layoutPetX)+petDisplaySize+132)
+			canvasT = max(0, layoutPetY-72)
+			canvasB = min(winH, layoutPetY+petDisplaySize+60)
+			canvas.Style(style.Left(canvasL), style.Top(canvasT), style.Width(max(1, canvasR-canvasL)), style.Height(max(1, canvasB-canvasT)))
+			canvas.Repaint()
+			a.petScheduleViewSync(now)
+		})
 		canvas.Draw(func(pt *ui.Painter, _ ui.Rect) {
 			pNow := pt.Now()
 			if pNow.Before(now) {
@@ -783,25 +840,23 @@ func (a *App) petView(c *ui.Context) {
 				bRect := ui.Rect{X: bx, Y: by, W: bw, H: bh}
 				pt.Shadow(bRect, 10, 0, 3, 10, -2, colors.shadow.Alpha(bAlpha))
 				pt.Fill(bRect, colors.bubble.Alpha(bAlpha), 10)
-				pt.Stroke(bRect, colors.rim.Alpha(bAlpha), 10, 1)
-				pt.TextLayout(tl, bx+(bw-tw)/2, by+(bh-th)/2, colors.text.Alpha(bAlpha))
+				pt.Border(bRect, colors.rim.Alpha(bAlpha), 1, 10)
+				tl.Draw(pt, bx+(bw-tw)/2, by+(bh-th)/2, colors.text.Alpha(bAlpha))
 			}
 
 			if !a.reduceMotion {
 				if (mood == petIdle || mood == petPlaying || mood == petSleeping) && !bubbleAnim && len(p.particles) == 0 && !p.animation.blending(pNow) {
 					pt.AnimationFrameRate(24)
 				} else {
-					pt.AnimationFrame()
+					pt.RepaintNext()
 				}
 			}
 		})
 
-		// Low-frequency App.View wakes only for hit-box alignment, bubble cleanup, or reduce-motion transitions.
-		a.petScheduleViewSync(c, now)
 	})
 }
 
-func (a *App) petScheduleViewSync(c *ui.Context, now time.Time) {
+func (a *App) petScheduleViewSync(now time.Time) {
 	p := &a.pet
 	soonest := time.Hour
 	consider := func(d time.Duration) {
@@ -830,11 +885,11 @@ func (a *App) petScheduleViewSync(c *ui.Context, now time.Time) {
 	}
 	consider(petSleepDelay - now.Sub(p.lastActivityAt))
 	if soonest < time.Hour {
-		c.After(max(16*time.Millisecond, soonest))
+		a.wakeModelAfter(max(16*time.Millisecond, soonest))
 	}
 }
 
-func petDrawParticles(pt *ui.Painter, ox, oy float32, now time.Time, particles []petParticle, textInk ui.Color) {
+func petDrawParticles(pt *ui.Painter, ox, oy float32, now time.Time, particles []petParticle, textInk style.Color) {
 	for _, ptc := range particles {
 		el := now.Sub(ptc.born)
 		if el < 0 || el >= ptc.life {
@@ -863,7 +918,7 @@ func petDrawParticles(pt *ui.Painter, ox, oy float32, now time.Time, particles [
 			pt.FillPath(path, col)
 		case petParticleZ:
 			col := textInk.Alpha(0.55 * alpha)
-			pt.Text(px, py, ptc.text, ptc.size, col)
+			pt.Text(pt.ShapeText(ptc.text, style.FontSize(ptc.size), 0), px, py, col)
 		case petParticleConfetti:
 			py += 28 * sec * sec
 			col := petConfetti[ptc.colorID%4].Alpha(alpha)

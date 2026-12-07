@@ -2466,7 +2466,7 @@ func (a *App) buildMarkdownPDFBytes(d *document) ([]byte, int, error) {
 	}
 
 	var tops []float32
-	ui.Render(func(c *ui.Context) {
+	ui.Render(func() {
 		tops = ed.Paginate(opts, paperHeight-2*paperMargin)
 	}, 1, 1, 1)
 	if len(tops) == 0 {

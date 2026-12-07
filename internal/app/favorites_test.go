@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -44,7 +45,7 @@ func TestFavoritesAcrossSpaces(t *testing.T) {
 	if !ok {
 		t.Fatal("Work does not show the favorite")
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if active(a) != "Work" || a.doc.space != personal || a.doc.rel != "Welcome.md" {
 		t.Fatalf("the tile: in %s with %s", active(a), a.doc.rel)
@@ -77,7 +78,7 @@ func TestFavoritesAcrossSpaces(t *testing.T) {
 	}
 	// A favorite removed while away is not shown again.
 	r, _ = tt.Find("Welcome")
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Key(ui.Ctrl, ui.Key1)
 	a.toggleFavorite(personal, "Welcome.md")
 	tt.Key(ui.Ctrl, ui.Key2)
@@ -91,6 +92,7 @@ func TestPinFromTree(t *testing.T) {
 	a, tt := newTestApp(t)
 	sp := a.state.ActiveSpace()
 	a.state.Favorites = nil
+	a.sidebarChanged()
 	tt.Frame()
 	if !tt.HasText("拖动以添加收藏") {
 		t.Fatalf("no empty card: %q", tt.Texts())
@@ -98,8 +100,8 @@ func TestPinFromTree(t *testing.T) {
 	if err := tt.RightClick("Ideas"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("添加到收藏"); err != nil {
-		t.Fatalf("%v: %q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "添加到收藏"); err != nil {
+		t.Fatalf("%v: %q", err, uitest.Menu(tt))
 	}
 	tt.Frame()
 	if !a.state.IsFavorite(sp.ID, "Journal/Ideas.md") || tt.HasText("拖动以添加收藏") {
@@ -121,8 +123,8 @@ func TestPinFromTree(t *testing.T) {
 	if err := tt.RightClick("Ideas"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("从收藏中移除"); err != nil {
-		t.Fatalf("%v: %q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "从收藏中移除"); err != nil {
+		t.Fatalf("%v: %q", err, uitest.Menu(tt))
 	}
 	if a.state.IsFavorite(sp.ID, "Journal/Ideas.md") {
 		t.Fatal("still pinned")
@@ -134,6 +136,7 @@ func TestPinFromTree(t *testing.T) {
 func TestFavoritesCardDismiss(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.state.Favorites = nil
+	a.sidebarChanged()
 	tt.Frame()
 	if err := tt.Click("关闭"); err != nil {
 		t.Fatal(err)
@@ -173,17 +176,17 @@ func TestFavoritesCardDismiss(t *testing.T) {
 	}
 	x0, y0 := target.X+30, target.Y+target.H/2
 	x1, y1 := x0, float32(24)
-	tt.Press(x0, y0)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
 	for i := 1; i <= 6; i++ {
 		k := float32(i) / 6
-		tt.Move(x0+(x1-x0)*k, y0+(y1-y0)*k)
+		tt.MoveTo(ui.Point{X: x0 + (x1-x0)*k, Y: y0 + (y1-y0)*k})
 		tt.Frame()
 	}
 	tt.Frame()
 	if !tt.HasText("添加到收藏") {
 		t.Fatalf("dragging to top bar did not reveal 添加到收藏 strip: %q", tt.Texts())
 	}
-	tt.Release(x1, y1)
+	tt.Release(ui.Point{X: x1, Y: y1})
 	tt.Frame()
 	if !a.state.IsFavorite(sp.ID, "Welcome.md") {
 		t.Fatalf("dropping onto top bar did not pin Welcome.md: %v", a.state.Favorites)
@@ -197,17 +200,17 @@ func drag(tt *ui.Tester, from, to string, dy float32, over func()) {
 	g, _ := tt.Find(to)
 	x0, y0 := f.X+20, f.Y+f.H/2
 	x1, y1 := g.X+20, g.Y+dy
-	tt.Press(x0, y0)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
 	for i := 1; i <= 6; i++ {
 		k := float32(i) / 6
-		tt.Move(x0+(x1-x0)*k, y0+(y1-y0)*k)
+		tt.MoveTo(ui.Point{X: x0 + (x1-x0)*k, Y: y0 + (y1-y0)*k})
 		tt.Frame()
 	}
 	tt.Frame()
 	if over != nil {
 		over()
 	}
-	tt.Release(x1, y1)
+	tt.Release(ui.Point{X: x1, Y: y1})
 	tt.Frame()
 }
 
@@ -223,7 +226,7 @@ func TestFavoritesSnapshot(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				a, tt := newTestApp(t)
-				tt.SetSize(1000, 600)
+				tt.Resize(1000, 600)
 				tt.SetDark(dark)
 				sp := a.state.ActiveSpace()
 				for i := 1; i < n; i++ {
@@ -259,6 +262,7 @@ func TestFavoritesLeaveTheList(t *testing.T) {
 		t.Fatal("the pinned Welcome has a row")
 	}
 	a.state.ToggleFavorite(sp.ID, "Welcome.md")
+	a.sidebarChanged()
 	tt.Frame()
 	tt.Frame()
 	if !hasRow(a, "Welcome.md") {
@@ -280,13 +284,19 @@ func TestFavoriteDraggedToList(t *testing.T) {
 	}
 	x0, y0 := tile.X+tile.W/2, tile.Y+tile.H/2
 	x1, y1 := ideas.X+30, ideas.Y+ideas.H*0.8
-	tt.Press(x0, y0)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
 	for i := 1; i <= 6; i++ {
 		k := float32(i) / 6
-		tt.Move(x0+(x1-x0)*k, y0+(y1-y0)*k)
+		tt.MoveTo(ui.Point{X: x0 + (x1-x0)*k, Y: y0 + (y1-y0)*k})
 		tt.Frame()
 	}
-	tt.Release(x1, y1)
+	for _, row := range a.rows {
+		if row.rel == "Journal/Ideas.md" {
+			x1, y1 = row.r.X+30, row.r.Y+row.r.H*.8
+		}
+	}
+	tt.MoveTo(ui.Point{X: x1, Y: y1})
+	tt.Release(ui.Point{X: x1, Y: y1})
 	tt.Frame()
 	if a.state.IsFavorite(sp.ID, "Welcome.md") {
 		t.Fatal("still pinned")
@@ -317,25 +327,23 @@ func TestFavoritesSlotSlidesList(t *testing.T) {
 		}
 	}
 	top := func() float32 {
-		for _, r := range a.rows {
-			if r.rel == "Journal" {
-				return r.r.Y
-			}
+		r, ok := tt.Find("Journal")
+		if !ok {
+			t.Fatal("Journal row disappeared")
 		}
-		return 0
+		return r.Y
 	}
 	before := top()
-	tt.Press(c.X+30, c.Y+c.H/2)
+	tt.Press(ui.Point{X: c.X + 30, Y: c.Y + c.H/2}, 0)
 	ys := []float32{before}
 	frame := func() {
-		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 		ys = append(ys, top())
 	}
 	steps := 8
 	for i := 1; i <= steps; i++ {
 		k := float32(i) / float32(steps)
-		tt.Move(c.X+30, c.Y+c.H/2+(75-c.Y-c.H/2)*k)
+		tt.MoveTo(ui.Point{X: c.X + 30, Y: c.Y + c.H/2 + (75-c.Y-c.H/2)*k})
 		frame()
 	}
 	for range 20 {
@@ -351,7 +359,7 @@ func TestFavoritesSlotSlidesList(t *testing.T) {
 	if moved := ys[len(ys)-1] - before; moved < 50 {
 		t.Errorf("the list moved only %v for a new row: %v", moved, ys)
 	}
-	tt.Release(c.X+30, 75)
+	tt.Release(ui.Point{X: c.X + 30, Y: 75})
 }
 
 // TestRenameFavorite renames a favorite, another space's, from its tile's
@@ -370,7 +378,7 @@ func TestRenameFavorite(t *testing.T) {
 	if err := tt.RightClick("Welcome"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("重命名…"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "重命名…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)

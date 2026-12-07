@@ -14,6 +14,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -105,6 +106,7 @@ func (e *Editor) OpenFind(replace bool) {
 	e.selTurnOpen, e.selAlignOpen = false, false
 	e.find.open, e.find.replace, e.find.focus = true, replace || e.find.replace && e.find.open, true
 	e.find.key = ""
+	e.invalidate()
 }
 
 // FindText opens the find box on query and scrolls to its first match, as
@@ -117,6 +119,7 @@ func (e *Editor) FindText(query string) {
 	f.key, f.current = "", 0
 	e.refreshMatches()
 	e.showMatch()
+	e.invalidate()
 }
 
 // FindTextWithFallback searches for query literally first and falls back to
@@ -166,7 +169,7 @@ func (e *Editor) SetExternalSearch(query string, activeIdx int, scroll bool) {
 // closeFind puts the find box away and gives the page the keyboard back.
 func (e *Editor) closeFind() {
 	e.find.open = false
-	e.RequestFocus = true
+	e.Focus()
 }
 
 // refreshMatches finds the query again when it or the document changed.
@@ -268,130 +271,140 @@ func (e *Editor) replaceAll() {
 }
 
 // findShortcuts opens and steers the find box from anywhere in the window.
-func (e *Editor) findShortcuts(c *ui.Context) {
-	if b := e.binding("find"); c.Shortcut(b.Mods, b.Key) {
-		e.OpenFind(false)
+func (e *Editor) findShortcuts() {
+	{
+		b := e.binding("find")
+		ui.Shortcut(b.Mods, b.Key, func() {
+			defer e.invalidate()
+			e.OpenFind(false)
+		})
 	}
-	if b := e.binding("replace"); c.Shortcut(b.Mods, b.Key) {
-		e.OpenFind(true)
+	{
+		b := e.binding("replace")
+		ui.Shortcut(b.Mods, b.Key, func() {
+			defer e.invalidate()
+			e.OpenFind(true)
+		})
 	}
 	if !e.find.open {
 		return
 	}
-	if c.Shortcut(0, ui.KeyEscape) {
+	ui.Shortcut(0, ui.KeyEscape, func() {
 		e.closeFind()
-	}
-	if c.Shortcut(ui.Shift, ui.KeyEnter) {
+		e.invalidate()
+	})
+	ui.Shortcut(ui.Shift, ui.KeyEnter, func() {
 		e.stepMatch(-1)
-	}
-	if c.Shortcut(ui.Cmd, ui.KeyG) {
+		e.invalidate()
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyG, func() {
 		e.stepMatch(1)
-	}
-	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyG) {
+		e.invalidate()
+	})
+	ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyG, func() {
 		e.stepMatch(-1)
-	}
+		e.invalidate()
+	})
 }
 
 // findBox is the find (and replace) box at the page's top right.
-func (e *Editor) findBox(c *ui.Context) {
+func (e *Editor) findBox() {
 	f := &e.find
 	if !f.open {
 		return
 	}
 	e.refreshMatches()
-	t := c.Theme()
+
 	pg := e.page
 	button := func(key, label string, icon *ui.SVG, on bool) ui.Element {
-		b := ui.ButtonBase(c.Key(key)).Size(24, 24).Radius(4).Center().Label(label).Tooltip(label).KeepFocus().Cursor(ui.CursorPointer)
-		if on || b.Hovered() {
-			b.Background(pg.Hover)
+		b := ui.ButtonBase().Key(key).Style(s.Width(24), s.Height(24)).Style(s.Radius(4), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Label(label).Tooltip(label).KeepFocus()
+		b.Style(s.Hover(s.Background(pg.Hover)))
+		if on {
+			b.Style(s.Background(pg.Hover))
 		}
-		b.Children(func() { ui.Icon(c, icon).FontSize(16).TextColor(pg.CodeText) })
+		b.Children(func() {
+			ui.Icon(icon).Style(s.FontSize(16), s.TextColor(pg.CodeText))
+		})
 		return b
 	}
-	field := func(key, placeholder string, value *string, focus bool) ui.Element {
-		in := e.textInput(c.Key(key), value).Placeholder(placeholder).Label(placeholder).FontSize(14).Padding(5, 8).Grow(1).MinWidth(0)
+	field := func(key, placeholder string, value *string, focus bool) *ui.TextInputElement {
+		in := e.textInput(value).Placeholder(placeholder)
+		in.Key(key).Label(placeholder).Style(s.FontSize(14), s.Padding(5, 8), s.Grow(1), s.MinWidth(0))
 		if focus {
 			in.Focus()
 		}
 		return in
 	}
 	// Not e.popover: its fields must take the keyboard.
-	box := ui.Column(c.Key("find-box")).Absolute().Right(e.findBoxRight()).Top(12).Width(404).Padding(8).Gap(8).
-		Background(pg.Popover).Border(1, t.Border).Radius(8).Shadow(0, 4, 16, 0, t.Text.Alpha(.12)).
-		Transition(ui.ElementTransition{
-			Duration: 120 * time.Millisecond,
-			Colors:   true,
-			Enter:    &ui.Motion{Opacity: 0, Scale: 0.98, Y: -3},
-		})
+	box := ui.Column().Key("find-box").Style(s.Position(s.Absolute), s.Right(e.findBoxRight()), s.Top(12), s.Width(404), s.Padding(8), s.Gap(8), s.Background(pg.Popover), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(8), s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: s.Palette.Text.Alpha(.12)})).
+		Style(s.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true, Opacity: true, Pose: true}), s.Enter(s.Opacity(0), s.Scale(0.98), s.Y(-3))))
 	box.Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			toggleBtn := ui.ButtonBase(c.Key("find-toggle")).Size(24, 24).Radius(4).Center().
-				Label(i18n.T("切换替换 (⇧⌘H)")).Tooltip(i18n.T("切换替换 (⇧⌘H)")).KeepFocus().Cursor(ui.CursorPointer).Disabled(e.ReadOnly)
-			if f.replace || toggleBtn.Hovered() {
-				toggleBtn.Background(pg.Hover)
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			toggleBtn := ui.ButtonBase().Key("find-toggle").Style(s.Width(24), s.Height(24)).Style(s.Radius(4), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Label(i18n.T("切换替换 (⇧⌘H)")).Tooltip(i18n.T("切换替换 (⇧⌘H)")).KeepFocus().Disabled(e.ReadOnly)
+			toggleBtn.Style(s.Hover(s.Background(pg.Hover)))
+			if f.replace {
+				toggleBtn.Style(s.Background(pg.Hover))
 			}
 			rot := float32(0)
 			if f.replace {
 				rot = 90
 			}
 			toggleBtn.Children(func() {
-				ui.Box(c.Key("chev")).Size(16, 16).Center().AnimatePose(ui.Pose{Rotate: rot}, ui.Snappy).Children(func() {
-					ui.Icon(c, iconChevronRight).FontSize(16).TextColor(pg.CodeText)
+				ui.Box().Key("chev").Style(s.Width(16), s.Height(16)).Style(s.Align(s.Center), s.Justify(s.Center)).Style(s.Rotate(rot), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy})).Children(func() {
+					ui.Icon(iconChevronRight).Style(s.FontSize(16), s.TextColor(pg.CodeText))
 				})
 			})
-			if toggleBtn.Clicked() {
+			toggleBtn.OnClick(func() {
 				f.replace = !f.replace
-			}
+				e.invalidate()
+			})
 			query := field("find-query", i18n.T("查找"), &f.query, f.focus)
 			f.focus = false
-			if query.Submitted() {
-				e.stepMatch(1)
+			query.OnChange(func() { e.refreshMatches(); e.invalidate() })
+			query.OnSubmit(func() { e.stepMatch(1); e.invalidate() })
+			count := func() string {
+				e.mount.revision.Get()
+				e.refreshMatches()
+				count := i18n.T("无结果")
+				if len(f.matches) > 0 {
+					count = fmt.Sprintf("%d/%d", f.current+1, len(f.matches))
+				}
+				if f.query == "" {
+					count = ""
+				}
+				return count
 			}
-			count := i18n.T("无结果")
-			if len(f.matches) > 0 {
-				count = fmt.Sprintf("%d/%d", f.current+1, len(f.matches))
-			}
-			if f.query == "" {
-				count = ""
-			}
-			ui.Text(c, count).FontSize(12).TextColor(pg.Caption).NoWrap().MinWidth(44)
-			if button("find-prev", i18n.T("上一个 (⇧Enter)"), iconArrowUp, false).Clicked() {
+			ui.Text(count).Style(s.FontSize(12), s.TextColor(pg.Caption), s.NoWrap(true), s.MinWidth(44))
+			button("find-prev", i18n.T("上一个 (⇧Enter)"), iconArrowUp, false).OnClick(func() {
 				e.stepMatch(-1)
-			}
-			if button("find-next", i18n.T("下一个 (Enter)"), iconArrowDown, false).Clicked() {
+				e.invalidate()
+			})
+			button("find-next", i18n.T("下一个 (Enter)"), iconArrowDown, false).OnClick(func() {
 				e.stepMatch(1)
-			}
-			if button("find-close", i18n.T("关闭查找 (Esc)"), iconClose, false).Clicked() {
+				e.invalidate()
+			})
+			button("find-close", i18n.T("关闭查找 (Esc)"), iconClose, false).OnClick(func() {
 				e.closeFind()
-			}
+				e.invalidate()
+			})
 		})
 		if !f.replace {
 			return
 		}
-		ui.Row(c.Key("replace-row")).Gap(6).AlignItems(ui.Center).Padding(0, 0, 0, 30).
-			Transition(ui.ElementTransition{
-				Duration: 120 * time.Millisecond,
-				Enter:    &ui.Motion{Opacity: 0, Y: -3},
-			}).Children(func() {
+		ui.Row().Key("replace-row").Style(s.Gap(6), s.Align(s.Center), s.Padding(0, 0, 0, 30)).
+			Style(s.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), s.Enter(s.Opacity(0), s.Y(-3)))).Children(func() {
 			with := field("find-with", i18n.T("替换为"), &f.with, false)
-			if with.Submitted() {
-				e.replaceCurrent()
-			}
+			with.OnSubmit(func() { e.replaceCurrent(); e.invalidate() })
 			for _, b := range []struct {
 				label string
 				run   func()
 			}{{i18n.T("替换"), e.replaceCurrent}, {i18n.T("全部替换"), e.replaceAll}} {
-				el := ui.ButtonBase(c.Key("find:"+b.label)).Height(28).Width(80).Radius(6).Border(1, t.Border).Center().Label(b.label).KeepFocus().Cursor(ui.CursorPointer)
-				if len(f.matches) == 0 {
-					el.Disabled(true).Opacity(.4)
-				} else if el.Hovered() {
-					el.Background(pg.Hover)
-				}
-				el.Children(func() { ui.Text(c, b.label).FontSize(13).TextColor(t.Text) })
-				if el.Clicked() {
+				el := ui.ButtonBase().Key("find:"+b.label).Style(s.Height(28), s.Width(80), s.Radius(6), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Label(b.label).KeepFocus()
+				el.Disabled(func() bool { e.mount.revision.Get(); return len(f.matches) == 0 }).Style(s.Disabled(s.Opacity(.4)), s.Hover(s.Background(pg.Hover)))
+				el.Children(func() { ui.Text(b.label).Style(s.FontSize(13), s.TextColor(s.Palette.Text)) })
+				el.OnClick(func() {
 					b.run()
-				}
+				})
 			}
 		})
 	})
@@ -421,7 +434,7 @@ func (e *Editor) paintMatches(p *ui.Painter, bounds ui.Rect) {
 	}
 	for ri := range e.visibleRows(40) {
 		r := *e.indexedRow(ri)
-		if r.layout == nil || r.rect.Y+r.rect.H < e.Scroll.Y || r.rect.Y > e.Scroll.Y+e.viewport+40 {
+		if r.layout == nil || r.rect.Y+r.rect.H < e.Scroll.Y() || r.rect.Y > e.Scroll.Y()+e.viewport+40 {
 			continue
 		}
 		dx, dy := e.visualOffset(r)
@@ -444,7 +457,7 @@ func (e *Editor) paintMatches(p *ui.Painter, bounds ui.Rect) {
 					if isCurrent && pulseU >= 0 {
 						pad := 1.5 + 4*(1-(1-pulseU)*(1-pulseU))
 						ring := ui.Rect{X: rect.X - pad, Y: rect.Y - pad*0.7, W: rect.W + 2*pad, H: rect.H + 1.4*pad}
-						p.Stroke(ring, p.Theme().Accent.Alpha(0.75*(1-pulseU)), 4, 1.5)
+						p.Border(ring, p.Theme().Accent.Alpha(0.75*(1-pulseU)), 1.5, 4)
 					}
 				}
 			}

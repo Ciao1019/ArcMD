@@ -7,6 +7,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -34,10 +35,10 @@ func TestQACodeCardHeaderSyntaxFoldAndCopy(t *testing.T) {
 	// Verify syntax spans produced for the Q&A palette have multiple distinct token colors.
 	pg := qaCodePage(ui.LightTheme())
 	spans := editor.CodeSpansFor("golang", code, pg)
-	colors := map[ui.Color]bool{}
+	colors := map[s.Color]bool{}
 	var joined strings.Builder
 	for _, sp := range spans {
-		colors[sp.Color] = true
+		colors[s.Resolve(sp.Style).TextColor()] = true
 		joined.WriteString(sp.Text)
 	}
 	if joined.String() != code || len(colors) < 4 {
@@ -91,14 +92,15 @@ func TestQACodeCardEmptyAndPlainLanguageFallback(t *testing.T) {
 		fade:     &qaFade{},
 	}
 	dark := true
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		base := ui.LightTheme()
 		if dark {
 			base = ui.DarkTheme()
 		}
 		c.SetTheme(base)
-		ui.Column(c).Width(340).Padding(12).Children(func() {
-			qaMarkdownCode(c, blk)
+		ui.Column().Style(s.Width(340), s.Padding(12)).Children(func() {
+			qaMarkdownCode(blk)
 		})
 	}, 380, 240)
 	tt.Frame()

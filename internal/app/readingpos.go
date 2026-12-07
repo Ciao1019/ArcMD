@@ -74,7 +74,7 @@ func captureReadingPosition(d *document) (pos readingPosition, isDefault bool, o
 		cur := d.mdz.currentPage
 		var y float32
 		if ed := d.mdz.editors[cur]; ed != nil {
-			y = max(0, ed.Scroll.Y)
+			y = max(0, ed.Scroll.Y())
 		}
 		pos = readingPosition{Kind: "mdz", MDZPage: cur, ScrollY: y}
 		isDefault = (cur == "" || cur == d.mdz.archive.EntryPoint()) && y < 1
@@ -82,9 +82,9 @@ func captureReadingPosition(d *document) (pos readingPosition, isDefault bool, o
 	}
 	pos = readingPosition{Kind: "doc"}
 	if d.source {
-		pos.SourceScrollY = max(0, d.previewScroll.Y)
+		pos.SourceScrollY = max(0, d.previewScroll.Y())
 	} else if d.ed != nil {
-		pos.ScrollY = max(0, d.ed.Scroll.Y)
+		pos.ScrollY = max(0, d.ed.Scroll.Y())
 	}
 	isDefault = pos.ScrollY < 1 && pos.SourceScrollY < 1
 	return pos, isDefault, true
@@ -164,7 +164,7 @@ func (a *App) restoreReadingPosition(d *document) {
 			}
 			if pos.ScrollY > 0 {
 				if ed := d.mdz.activeEditor(); ed != nil {
-					ed.Scroll.Y = pos.ScrollY
+					ed.Scroll.SetY(pos.ScrollY)
 				}
 			}
 		}
@@ -173,10 +173,10 @@ func (a *App) restoreReadingPosition(d *document) {
 	if pos.Kind == "doc" {
 		if d.source {
 			if pos.SourceScrollY > 0 {
-				d.previewScroll.Y = pos.SourceScrollY
+				d.previewScroll.SetY(pos.SourceScrollY)
 			}
 		} else if pos.ScrollY > 0 && d.ed != nil {
-			d.ed.Scroll.Y = pos.ScrollY
+			d.ed.Scroll.SetY(pos.ScrollY)
 		}
 	}
 }

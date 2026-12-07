@@ -10,6 +10,7 @@ import (
 
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,6 +30,7 @@ func TestBlockBackgroundPaletteAndExportHTML(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
 	a.palette.query = "块背景色：深蓝"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -41,6 +43,7 @@ func TestBlockBackgroundPaletteAndExportHTML(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
 	a.palette.query = "块背景色：深绿"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -73,6 +76,7 @@ func TestBlockBackgroundPaletteAndExportHTML(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
 	a.palette.query = "清除块背景色"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -91,7 +95,7 @@ func TestDarkPaperBlockBackgroundContrast(t *testing.T) {
 		}
 		return math.Pow((v+0.055)/1.055, 2.4)
 	}
-	over := func(fg, bg ui.Color) [3]uint8 {
+	over := func(fg, bg s.Color) [3]uint8 {
 		f, b := fg.SRGB(), bg.SRGB()
 		a := float64(f.A) / 255.0
 		blend := func(fc, bc uint8) uint8 {
@@ -99,7 +103,7 @@ func TestDarkPaperBlockBackgroundContrast(t *testing.T) {
 		}
 		return [3]uint8{blend(f.R, b.R), blend(f.G, b.G), blend(f.B, b.B)}
 	}
-	contrast := func(fg, bg ui.Color) float64 {
+	contrast := func(fg, bg s.Color) float64 {
 		fgRGB := over(fg, bg)
 		b := bg.SRGB()
 		l1 := 0.2126*srgbLin(fgRGB[0]) + 0.7152*srgbLin(fgRGB[1]) + 0.0722*srgbLin(fgRGB[2])
@@ -112,14 +116,14 @@ func TestDarkPaperBlockBackgroundContrast(t *testing.T) {
 
 	th := documentTheme(true)
 	pg := pageStyle(true)
-	surfaces := map[string]ui.Color{"paper": th.Background}
+	surfaces := map[string]s.Color{"paper": th.Background}
 	for _, name := range model.TextHighlights {
 		fill, ok := pg.CellFills[name]
 		if !ok {
 			t.Fatalf("darkPageStyle missing CellFills[%q]", name)
 		}
 		rgb := over(fill, th.Background)
-		surfaces[name] = ui.RGBA(rgb[0], rgb[1], rgb[2], 255)
+		surfaces[name] = s.RGBA(rgb[0], rgb[1], rgb[2], 255)
 	}
 	for name, bg := range surfaces {
 		if r := contrast(th.Text, bg); r < 4.5 {
@@ -195,7 +199,7 @@ func TestBlockBackgroundSnapshot(t *testing.T) {
 	for _, mode := range []string{"light", "dark", "menu", "multi"} {
 		t.Run(mode, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1180, 820)
+			tt.Resize(1180, 820)
 			if mode == "dark" {
 				tt.SetDark(true)
 			}

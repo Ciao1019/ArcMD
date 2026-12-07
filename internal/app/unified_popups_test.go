@@ -5,18 +5,20 @@ import (
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/space"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // near reports whether two colors differ by at most tol in every channel.
-func near(a, b ui.Color, tol int) bool {
+func near(a, b s.Color, tol int) bool {
 	d := func(x, y uint8) bool { return int(x)-int(y) <= tol && int(y)-int(x) <= tol }
 	return d(a.R, b.R) && d(a.G, b.G) && d(a.B, b.B)
 }
 
-func pixelAt(img image.Image, x, y float32) ui.Color {
+func pixelAt(img image.Image, x, y float32) s.Color {
 	r, g, b, a := img.At(int(x), int(y)).RGBA()
-	return ui.Color{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: uint8(a >> 8)}
+
+	return s.RGBA(uint8(r>>8), uint8(g>>8), uint8(b>>8), float32(a)/65535)
 }
 
 // Issue #140: the format menu, the "⋯" menu and the sidebar's menu
@@ -26,12 +28,13 @@ func TestMenusAndDialogsShareSpaceAccent(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		a, tt := newTestApp(t)
 		a.state.ActiveSpace().SetTheme(space.Theme{Colors: []string{"#7FA287"}, Appearance: space.AppearanceAuto, Intensity: 0.6})
-		tt.SetSize(1120, 760)
+		a.modelChanged()
+		tt.Resize(1120, 760)
 		tt.SetDark(dark)
 		settle(tt)
 		want := accentFill(a.look)
 
-		highlight := func(open func() error, row string) ui.Color {
+		highlight := func(open func() error, row string) s.Color {
 			t.Helper()
 			if err := open(); err != nil {
 				t.Fatal(err)
@@ -41,7 +44,7 @@ func TestMenusAndDialogsShareSpaceAccent(t *testing.T) {
 			if !ok {
 				t.Fatalf("dark=%v: missing row %q", dark, row)
 			}
-			tt.Move(r.X+r.W/2, r.Y+r.H/2)
+			tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			settle(tt)
 			// Sample the row's own highlight just inside its right end,
 			// clear of its icon, label and shortcut.
@@ -58,6 +61,12 @@ func TestMenusAndDialogsShareSpaceAccent(t *testing.T) {
 			{"format menu", "段落", func() error { return tt.Click("更多格式") }},
 			{"more menu", "打印…", func() error { return tt.Click("更多") }},
 			{"sidebar menu", "重命名…", func() error { return tt.RightClick("Ideas") }},
+			{"whiteboard menu", "重置缩放", func() error {
+				a.newWhiteboard("")
+				a.renaming = ""
+				settle(tt)
+				return tt.RightClick("手绘白板")
+			}},
 		} {
 			if got := highlight(tc.open, tc.row); !near(got, want, 6) {
 				t.Errorf("dark=%v: %s highlight = %v, want the space's accent %v", dark, tc.name, got, want)

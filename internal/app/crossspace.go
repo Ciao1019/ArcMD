@@ -4,6 +4,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/egoist/mygo/ui"
@@ -45,48 +46,53 @@ func (a *App) sees(d dragged) { a.carrying = &d }
 // spaceIconDrag makes the space bar's icon b of the space s take rows:
 // it reports whether one is over it, opens s after it rests there, and
 // moves it to the end of s's root when let go.
-func (a *App) spaceIconDrag(c *ui.Context, b ui.Element, s *space.Space, on bool) bool {
-	if s.IsExternal() {
-		return false
+func (a *App) spaceIconDrag(b ui.Element, sp *space.Space, on bool) *ui.Signal[bool] {
+	over := ui.NewSignal(false)
+	if sp.IsExternal() {
+		return over
 	}
-	if d, ok := ui.Drop[dragged](b); ok {
-		a.spaceSpring = spaceSpring{}
-		a.dragGrab.consumed = true
-		if d.space != s.ID {
-			a.moveGroupAcross(d.space, a.dragGroup(d.space, d.rel), s.ID, "")
+	c := ui.Current()
+	var cancel func()
+	stop := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
 		}
-		return false
-	}
-	d, over := ui.DragOver[dragged](b)
-	if !over {
-		if a.spaceSpring.id == s.ID {
+		if a.spaceSpring.id == sp.ID {
 			a.spaceSpring = spaceSpring{}
 		}
-		return false
 	}
-	if on {
-		return d.space != s.ID
-	}
-	switch wait := spaceSpringDelay - c.Now().Sub(a.spaceSpring.since); {
-	case a.spaceSpring.id != s.ID:
-		a.spaceSpring = spaceSpring{s.ID, c.Now()}
-		c.After(spaceSpringDelay)
-	case wait <= 0:
-		a.spaceSpring = spaceSpring{}
-		a.switchSpace(s.ID)
-	default:
-		c.After(wait)
-	}
-	return true
+	ui.OnCleanup(stop)
+	b.OnDragOver[dragged](func(d dragged, inside bool) {
+		over.Set(inside && d.space != sp.ID)
+		if !inside || on {
+			stop()
+			return
+		}
+		if cancel == nil {
+			a.spaceSpring = spaceSpring{sp.ID, c.Now()}
+			cancel = c.After(spaceSpringDelay, func() { a.switchSpace(sp.ID); a.modelChanged() })
+		}
+	})
+	b.OnDrop[dragged](func(d dragged, _ ui.Point) {
+		stop()
+		over.Set(false)
+		a.dragGrab.consumed = true
+		if d.space != sp.ID {
+			a.moveGroupAcross(d.space, a.dragGroup(d.space, d.rel), sp.ID, "")
+		}
+		a.modelChanged()
+	})
+	return over
 }
 
 // spacesMenu is 「移到空间 ▸」: the other spaces, each taking the row at rel
 // of the space sp to the end of its root.
-func (a *App) spacesMenu(m *ui.Menu, sp *space.Space, rel string) {
+func (a *App) spacesMenu(m *editor.PopupMenu, sp *space.Space, rel string) {
 	if len(a.state.Spaces) < 2 {
 		return
 	}
-	submenuItem(m, iconLayers, i18n.T("移到空间"), func(sub *ui.Menu) {
+	submenuItem(m, iconLayers, i18n.T("移到空间"), func(sub *editor.PopupMenu) {
 		for _, s := range a.state.Spaces {
 			if s.IsExternal() {
 				continue
@@ -95,9 +101,9 @@ func (a *App) spacesMenu(m *ui.Menu, sp *space.Space, rel string) {
 			if s.Icon != "" {
 				name = s.Icon + " " + s.Name
 			}
-			if sub.Item(name).Disabled(s.ID == sp.ID).Chosen() {
+			sub.Item(name).Disabled(s.ID == sp.ID).OnClick(func() {
 				a.moveAcross(sp.ID, rel, s.ID, "")
-			}
+			})
 		}
 	})
 }

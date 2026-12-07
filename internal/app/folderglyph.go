@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,23 +28,29 @@ const (
 var folderTurn = ui.Animation{Duration: 250 * time.Millisecond, Ease: ui.EaseInOut}
 
 // folderColors are the glyph's outline, front and back for the look.
-func folderColors(l spaceLook) (outline, front, back ui.Color) {
+func folderColors(l spaceLook) (outline, front, back style.Color) {
 	o, f, b := space.FolderTones(l.Accent, l.Dark)
-	return ui.Hex(o), ui.Hex(f), ui.Hex(b)
+	return style.Hex(o), style.Hex(f), style.Hex(b)
 }
 
 // folderGlyph draws the folder glyph, open or closed, turning between.
-func folderGlyph(c *ui.Context, look spaceLook, open, peeked bool) ui.Element {
+func folderGlyph(look spaceLook, open, peeked bool, current ...func() bool) ui.Element {
 	outline, front, back := folderColors(look)
-	box := ui.Box(c).Size(folderSide, 20).Shrink(0)
+	box := ui.Box().Style(style.Width(folderSide), style.Height(20)).Style(style.NoShrink(true))
 	target := float32(0)
 	if open {
 		target = 1
 	}
-	p := box.AnimateTo("open", target, folderTurn)
+	p := ui.AnimateTo(func() float32 {
+		if len(current) > 0 {
+			return b2f(current[0]())
+		}
+		return target
+	}, folderTurn)
+	ui.Watch(p.Get, func(_, _ float32) { box.Repaint() })
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		ox, oy := r.X, r.Y+(r.H-folderSide)/2
-		paintFolder(pt, ox, oy, float64(p), outline, front, back, peeked && !open)
+		paintFolder(pt, ox, oy, float64(p.Peek()), outline, front, back, peeked && !open)
 	})
 	return box
 }
@@ -66,7 +73,7 @@ func panelPoint(x, y, h, tilt, p float64) (float64, float64) {
 }
 
 // paintFolder paints the glyph's 16 DIPs at (ox, oy).
-func paintFolder(pt *ui.Painter, ox, oy float32, p float64, outline, front, back ui.Color, dots bool) {
+func paintFolder(pt *ui.Painter, ox, oy float32, p float64, outline, front, back style.Color, dots bool) {
 	const w, h = folderSide, folderSide
 	r := math.Round(w / 7.0)
 	tabH := math.Round(h * 0.25)

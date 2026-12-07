@@ -22,7 +22,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/templates"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 // today is the clock the daily note and templates read; tests set it.
@@ -86,7 +85,7 @@ func (a *App) newFromTemplate(dir string, t templates.Template) {
 		d.ensureBodyParagraph()
 		leaves := d.ed.Doc.Leaves()
 		d.ed.SetSelection(leaves[0].End, leaves[0].End)
-		d.ed.RequestFocus = true
+		d.ed.Focus()
 	}
 }
 
@@ -149,7 +148,7 @@ func (a *App) openDaily() {
 		d.ensureBodyParagraph()
 		end := d.ed.Len()
 		d.ed.SetSelection(end, end)
-		d.ed.RequestFocus = true
+		d.ed.Focus()
 	}
 }
 
@@ -223,20 +222,20 @@ func (a *App) createCaptureFile(sp *space.Space, rel, body string) (bool, error)
 
 // templateMenu adds 从模板新建 ▸ to a menu: the active space's templates,
 // to make a document in dir, then where to keep them.
-func (a *App) templateMenu(m *ui.Menu, dir string) {
+func (a *App) templateMenu(m *editor.PopupMenu, dir string) {
 	list := a.spaceTemplates(a.state.ActiveSpace())
-	submenuItem(m, iconLayoutTemplate, i18n.T("从模板新建"), func(sub *ui.Menu) {
+	submenuItem(m, iconLayoutTemplate, i18n.T("从模板新建"), func(sub *editor.PopupMenu) {
 		for _, t := range list {
-			if menuItem(sub, iconFile, t.Name).Chosen() {
+			menuItem(sub, iconFile, t.Name).OnClick(func() {
 				a.newFromTemplate(dir, t)
-			}
+			})
 		}
 		if len(list) > 0 {
 			sub.Separator()
 		}
-		if menuItem(sub, iconFolderOpen, i18n.T("打开模板文件夹")).Chosen() {
+		menuItem(sub, iconFolderOpen, i18n.T("打开模板文件夹")).OnClick(func() {
 			a.openTemplatesFolder()
-		}
+		})
 	})
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -50,11 +51,11 @@ func TestNewSpaceColorEditor(t *testing.T) {
 		t.Fatal("no wheel")
 	}
 	cx, cy := wheel.X+wheel.W/2, wheel.Y+wheel.H/2
-	tt.Press(cx+padReach, cy)
+	tt.Press(ui.Point{X: cx + padReach, Y: cy}, 0)
 	tt.Frame()
-	tt.Move(cx+padReach, cy+1)
+	tt.MoveTo(ui.Point{X: cx + padReach, Y: cy + 1})
 	tt.Frame()
-	tt.Release(cx+padReach, cy+1)
+	tt.Release(ui.Point{X: cx + padReach, Y: cy + 1})
 	tt.Frame()
 	h, s, _ := space.HSB(space.Components(a.spaceForm.theme.Colors[0]))
 	if (h > 2 && h < 358) || s < 0.98 {
@@ -64,7 +65,10 @@ func TestNewSpaceColorEditor(t *testing.T) {
 		t.Errorf("second color hue = %v, want 40° on", h2)
 	}
 
-	a.spaceForm.name = "Reading"
+	if err := tt.Click("名称"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("Reading")
 	if err := tt.Click("创建空间"); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +124,10 @@ func TestNewSpaceInSidebar(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	a.spaceForm.picker.query = "books"
+	if err := tt.Focus("搜索表情"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("books")
 	tt.Frame()
 	if err := tt.Click("📚 books"); err != nil {
 		t.Fatal(err)
@@ -195,7 +202,7 @@ func TestNewSpaceThemeButtonTogglesCard(t *testing.T) {
 
 func TestDarkThemeKnobMatchesRenderedChrome(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1120, 760)
+	tt.Resize(1120, 760)
 	sp := a.state.ActiveSpace()
 	a.editSpace(sp)
 	a.spaceForm.theme = space.Theme{
@@ -205,7 +212,7 @@ func TestDarkThemeKnobMatchesRenderedChrome(t *testing.T) {
 	}
 	settle(tt)
 
-	sampleKnob := func() (got color.NRGBA, want ui.Color) {
+	sampleKnob := func() (got color.NRGBA, want style.Color) {
 		wheel, ok := tt.Find("空间颜色")
 		if !ok {
 			t.Fatal("missing 空间颜色 wheel")
@@ -218,7 +225,7 @@ func TestDarkThemeKnobMatchesRenderedChrome(t *testing.T) {
 		want = a.look.stops[0]
 		return got, want
 	}
-	nearColor := func(got color.NRGBA, want ui.Color) bool {
+	nearColor := func(got color.NRGBA, want style.Color) bool {
 		diff := func(a, b uint8) int {
 			if a > b {
 				return int(a - b)
@@ -290,6 +297,7 @@ func TestDraftFolderAutoFillsNameAndMountsExistingDir(t *testing.T) {
 	// Command palette exposes Open Folder as Space.
 	a.openPalette()
 	a.palette.query = "打开文件夹作为空间"
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("打开文件夹作为空间…") {
 		t.Fatalf("expected Open Folder as Space in palette: %q", tt.Texts())

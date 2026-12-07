@@ -297,7 +297,7 @@ func TestImageHostPasteAndDropNoS3SyncDuplication(t *testing.T) {
 	ed := a.doc.ed
 	end := ed.Len()
 	ed.SetSelection(end, end)
-	ed.RequestFocus = true
+	ed.Focus()
 	tt.Frame()
 
 	pngBytes := encodePNG(t, 28, 18)
@@ -398,7 +398,7 @@ func TestImageHostFallbackAndStrictError(t *testing.T) {
 	ed := a.doc.ed
 	end := ed.Len()
 	ed.SetSelection(end, end)
-	ed.RequestFocus = true
+	ed.Focus()
 	tt.Frame()
 
 	// Fallback=true saves locally into assets/ when upload fails.
@@ -494,7 +494,7 @@ func TestImageHostMigrateDocumentImagesAndCleanup(t *testing.T) {
 
 	// Single undo step restores the local URLs inside the editor.
 	a.doc.ed.SetSelection(0, 0)
-	a.doc.ed.RequestFocus = true
+	a.doc.ed.Focus()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyZ)
 	tt.Frame()

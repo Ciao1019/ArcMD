@@ -10,6 +10,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -487,9 +488,29 @@ func (a *App) showsAny(sp *space.Space, nodes []*vault.Node) bool {
 // listDrag reads a drag over the list's element e, whose rows of the frame
 // before are rows: where it would land, the folder it springs open, and
 // what letting go does. It returns the item currently dragged over e.
-func (a *App) listDrag(c *ui.Context, e ui.Element, rows []rowFrame) sidebarDrag {
+func (a *App) listDrag(e ui.Element) {
+	e.OnDragMove[sidebarDrag](func(d sidebarDrag, at ui.Point) {
+		if g := &a.dragGrab; g.active {
+			g.x, g.y = at.X-g.grabX, at.Y-g.grabY
+		}
+		a.listOver = a.updateListDrag(nil, d, at, a.rows)
+		a.modelChanged()
+	})
+	e.OnDragOver[sidebarDrag](func(_ sidebarDrag, over bool) {
+		if !over {
+			a.listOver = nil
+			a.listDragging = false
+			a.springOpen = springOpen{}
+			a.modelChanged()
+		}
+	})
+	e.OnDrop[sidebarDrag](func(d sidebarDrag, at ui.Point) { a.listOver = a.updateListDrag(d, nil, at, a.rows); a.modelChanged() })
+}
+
+func (a *App) updateListDrag(dropped, over sidebarDrag, at ui.Point, rows []rowFrame) sidebarDrag {
 	// A favorite of this space dragged into the list leaves the favorites
 	// for the place it is let go at, as Arc's do.
+	c := ui.Current()
 	sp := a.state.ActiveSpace()
 	favorite := func(i int) (string, bool) {
 		if i < 0 || i >= len(a.state.Favorites) || a.state.Favorites[i].Space != sp.ID {
@@ -497,14 +518,11 @@ func (a *App) listDrag(c *ui.Context, e ui.Element, rows []rowFrame) sidebarDrag
 		}
 		return a.state.Favorites[i].Path, true
 	}
-	// One query of each kind: an element takes the type it last asked
-	// about, so the favorites' tiles and the list's rows share one.
-	dropped, isDrop := ui.Drop[sidebarDrag](e)
-	over, isOver := ui.DragOver[sidebarDrag](e)
+	isDrop, isOver := dropped != nil, over != nil
 	a.listDragging = isOver
 	if d, ok := dropped.(favoriteDrag); isDrop && ok {
 		if rel, ok := favorite(d.index); ok {
-			x, y, _ := c.Root().PointerPosition()
+			x, y := at.X, at.Y
 			drop := a.resolveDrop(rel, x, y, rows)
 			a.state.ToggleFavorite(sp.ID, rel)
 			a.saveState()
@@ -517,7 +535,7 @@ func (a *App) listDrag(c *ui.Context, e ui.Element, rows []rowFrame) sidebarDrag
 	}
 	if d, ok := over.(favoriteDrag); isOver && ok {
 		if rel, ok := favorite(d.index); ok {
-			x, y, _ := c.Root().PointerPosition()
+			x, y := at.X, at.Y
 			a.listDrop = a.resolveDrop(rel, x, y, rows)
 			if a.listDrop == nil {
 				// Next to where it sits hidden: it still leaves the favorites.
@@ -529,7 +547,7 @@ func (a *App) listDrag(c *ui.Context, e ui.Element, rows []rowFrame) sidebarDrag
 	if d, ok := dropped.(dragged); isDrop && ok && a.foreign(d) {
 		drop := a.listDrop
 		if drop == nil || drop.rel != foreignKey(d.rel) {
-			x, y, _ := c.Root().PointerPosition()
+			x, y := at.X, at.Y
 			drop = a.resolveDrop(foreignKey(d.rel), x, y, rows)
 		}
 		a.listDrop, a.springOpen = nil, springOpen{}
@@ -539,7 +557,7 @@ func (a *App) listDrag(c *ui.Context, e ui.Element, rows []rowFrame) sidebarDrag
 	if d, ok := dropped.(dragged); isDrop && ok {
 		drop := a.listDrop
 		if drop == nil || drop.rel != d.rel {
-			x, y, _ := c.Root().PointerPosition()
+			x, y := at.X, at.Y
 			drop = a.resolveDrop(d.rel, x, y, rows)
 		}
 		a.listDrop, a.springOpen = nil, springOpen{}
@@ -557,20 +575,27 @@ func (a *App) listDrag(c *ui.Context, e ui.Element, rows []rowFrame) sidebarDrag
 	if a.foreign(d) {
 		key = foreignKey(d.rel)
 	}
-	x, y, _ := c.Root().PointerPosition()
+	x, y := at.X, at.Y
 	a.listDrop = a.resolveDrop(key, x, y, rows)
 	// Spring-loaded folders: one held under the drag opens.
 	if drop := a.listDrop; drop != nil && drop.kind == dropInto && !sp.IsExpanded(drop.parent) {
 		switch {
 		case a.springOpen.rel != drop.parent:
 			a.springOpen = springOpen{drop.parent, c.Now()}
-			c.After(springDelay)
+			c.After(springDelay, func() {
+				if a.springOpen.rel == drop.parent && a.listDragging && a.state.ActiveSpace() == sp {
+					sp.SetExpanded(drop.parent, true)
+					a.springOpen = springOpen{}
+					a.saveState()
+					a.modelChanged()
+				}
+			})
 		case c.Now().Sub(a.springOpen.since) >= springDelay:
 			sp.SetExpanded(drop.parent, true)
 			a.saveState()
 			a.springOpen = springOpen{}
 		default:
-			c.After(springDelay - c.Now().Sub(a.springOpen.since))
+			a.wakeModelAfter(springDelay - c.Now().Sub(a.springOpen.since))
 		}
 	} else {
 		a.springOpen = springOpen{}
@@ -779,8 +804,9 @@ func (a *App) pinIn(sp *space.Space, rel string, index int) {
 
 // dragOverlayView draws the lifted floating card while a sidebar row is
 // dragged, and glides it smoothly into its target slot on release.
-func (a *App) dragOverlayView(c *ui.Context) {
-	if a.carrying == nil && a.dragGrab.active {
+func (a *App) dragOverlayView() {
+	c := ui.Current()
+	if a.carrying == nil && a.dragGrab.consumed {
 		a.dragGrab = dragGrab{}
 	}
 	now := c.Now()
@@ -792,12 +818,12 @@ func (a *App) dragOverlayView(c *ui.Context) {
 			elapsed := now.Sub(g.started)
 			if elapsed < dragLiftDur {
 				lift = ui.EaseOut(min(max(float32(elapsed)/float32(dragLiftDur), 0), 1))
-				c.AnimationFrame()
+				a.wakeModelAfter(time.Second / 60)
 			}
 		}
 		into := a.listDrop != nil && a.listDrop.kind == dropInto
-		ui.Overlay(c, func() {
-			a.floatingDragCard(c, g.x, g.y, g.cardW, lift, into, g.dir, g.openFolder, g.holdsOpen, g.dim, g.rel, g.title, max(1, g.count), true)
+		ui.Overlay(func() {
+			a.floatingDragCard(g.x, g.y, g.cardW, lift, into, g.dir, g.openFolder, g.holdsOpen, g.dim, g.rel, g.title, max(1, g.count), true)
 		})
 	case a.dragSettle.active:
 		s := &a.dragSettle
@@ -806,14 +832,14 @@ func (a *App) dragOverlayView(c *ui.Context) {
 			a.dragSettle = dragSettle{}
 			return
 		}
-		c.AnimationFrame()
+		a.wakeModelAfter(time.Second / 60)
 		k := listEase(min(max(float32(elapsed)/float32(dragSettleDur), 0), 1))
 		x := s.fromX + (s.toRect.X-s.fromX)*k
 		y := s.fromY + (s.toRect.Y-s.fromY)*k
 		w := s.fromW + (s.toRect.W-s.fromW)*k
 		lift := 1 - k
-		ui.Overlay(c, func() {
-			a.floatingDragCard(c, x, y, w, lift, false, s.dir, s.openFolder, s.holdsOpen, s.dim, s.rel, s.title, max(1, s.count), false)
+		ui.Overlay(func() {
+			a.floatingDragCard(x, y, w, lift, false, s.dir, s.openFolder, s.holdsOpen, s.dim, s.rel, s.title, max(1, s.count), false)
 		})
 	}
 }
@@ -821,7 +847,8 @@ func (a *App) dragOverlayView(c *ui.Context) {
 // floatingDragCard draws a lifted row card at (x, y) above the window; when
 // count > 1, stacked companion cards peek behind it and a count pill shows
 // how many items move together.
-func (a *App) floatingDragCard(c *ui.Context, x, y, w, lift float32, intoFolder, dir, openFolder, holdsOpen, dim bool, rel, title string, count int, label bool) {
+func (a *App) floatingDragCard(x, y, w, lift float32, intoFolder, dir, openFolder, holdsOpen, dim bool, rel, title string, count int, label bool) {
+	c := ui.Current()
 	t := c.Theme()
 	look := dragCardColors(t, a.look)
 	rh, rad, insetY := a.sidebarRowHeight(), a.sidebarRowRadius(), a.sidebarRowInsetY()
@@ -829,10 +856,10 @@ func (a *App) floatingDragCard(c *ui.Context, x, y, w, lift float32, intoFolder,
 	if dir {
 		gap = 10
 	}
-	card := ui.Row(c.Key("drag-card")).Absolute().Left(x).Top(y).Size(max(48, w), rh).
-		PaddingStart(10).PaddingEnd(8).Gap(gap).AlignItems(ui.Center).IgnoreInput(true).Background(ui.Transparent)
+	card := ui.Row().Key("drag-card").Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.PaddingStart(10), style.PaddingEnd(8), style.Gap(gap), style.Align(style.Center), style.Background(style.Transparent)).Style(style.Width(max(48, w)), style.Height(rh)).
+		IgnoreInput(true)
 	if intoFolder {
-		card.Opacity(0.68)
+		card.Style(ui.LiveOpacity(0.68))
 	}
 	if label {
 		card.Label(title)
@@ -852,33 +879,32 @@ func (a *App) floatingDragCard(c *ui.Context, x, y, w, lift float32, intoFolder,
 				}
 				p.Shadow(sr, rad, 0, 1+3*lift, 2+8*lift, 0, scaleAlpha(look.shadow, 0.45*lift))
 				p.Fill(sr, scaleAlpha(look.fill, 0.92), rad)
-				p.Stroke(sr, scaleAlpha(look.rim, 0.85*lift), rad, 1)
+				p.Border(sr, scaleAlpha(look.rim, 0.85*lift), 1, rad)
 			}
 		}
 		p.Shadow(fr, rad, 0, 1+5*lift, 3+15*lift, 0, scaleAlpha(look.shadow, 0.2+0.8*lift))
 		p.Fill(fr, look.fill, rad)
 		if lift > 0.01 {
-			p.Stroke(fr, scaleAlpha(look.rim, lift), rad, 1)
+			p.Border(fr, scaleAlpha(look.rim, lift), 1, rad)
 		}
 	})
 	card.Children(func() {
 		if dir {
-			folderGlyph(c, a.look, openFolder, holdsOpen)
-		} else if icon := fileIcon(c, rel, title, a.sidebarRowIconSize()); dim {
-			icon.Opacity(closedIconAlpha)
+			folderGlyph(a.look, openFolder, holdsOpen)
+		} else if icon := fileIcon(rel, title, a.sidebarRowIconSize()); dim {
+			icon.Style(ui.LiveOpacity(closedIconAlpha))
 		}
-		ink := t.Text
+		ink := style.Palette.Text
 		if dim {
 			ink = closedInk(t)
 		}
-		name := ui.Text(c, docName(title)).FontSize(a.sidebarRowFontSize()).TextColor(ink).SingleLine().Shrink(1).MinWidth(0)
+		name := ui.Text(docName(title)).Style(style.FontSize(a.sidebarRowFontSize()), style.TextColor(ink), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 		if dir {
-			name.FontWeight(500)
+			name.Style(style.FontWeight(style.Weight(500)))
 		}
 		if count > 1 {
-			ui.Box(c.Key("drag-count")).Height(19).MinWidth(19).PaddingX(6).Radius(9.5).Shrink(0).
-				Center().Background(look.badgeFill).Children(func() {
-				ui.Text(c, fmt.Sprint(count)).FontSize(11).FontWeight(600).TextColor(look.badgeText).NoWrap()
+			ui.Box().Key("drag-count").Style(style.Height(19), style.MinWidth(19), style.Padding(0, 6, 0, 6), style.Radius(9.5), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), style.Background(look.badgeFill)).Children(func() {
+				ui.Text(fmt.Sprint(count)).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(look.badgeText), style.NoWrap(true))
 			})
 		}
 	})
@@ -886,15 +912,15 @@ func (a *App) floatingDragCard(c *ui.Context, x, y, w, lift float32, intoFolder,
 
 // intoBadge is the pill a folder taking the drag shows at its right:
 // 「移到文件夹」.
-func intoBadge(c *ui.Context) {
+func intoBadge() {
+	c := ui.Current()
 	t := c.Theme()
 	fill := white.Alpha(0.9)
 	if t.Dark {
 		fill = white.Alpha(0.14)
 	}
-	ui.Row(c.Key("into-badge")).Absolute().Right(8).Top(6).Height(22).PaddingX(8).Gap(4).Radius(11).
-		AlignItems(ui.Center).Background(fill).Shadow(0, 1, 2, 0, black.Alpha(0.08)).Children(func() {
-		ui.Icon(c, iconFolder).FontSize(12).TextColor(t.Text)
-		ui.Text(c, i18n.T("移到文件夹")).FontSize(11).FontWeight(600).TextColor(t.Text).NoWrap()
+	ui.Row().Key("into-badge").Style(style.Position(style.Absolute), style.Right(8), style.Top(6), style.Height(22), style.Padding(0, 8, 0, 8), style.Gap(4), style.Radius(11), style.Align(style.Center), style.Background(fill), style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: black.Alpha(0.08)})).Children(func() {
+		ui.Icon(iconFolder).Style(style.FontSize(12), style.TextColor(style.Palette.Text))
+		ui.Text(i18n.T("移到文件夹")).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(style.Palette.Text), style.NoWrap(true))
 	})
 }

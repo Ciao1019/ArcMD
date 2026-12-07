@@ -126,7 +126,7 @@ func TestImprovementsSnapshot(t *testing.T) {
 			}
 			t.Run(file, func(t *testing.T) {
 				a, tt := newTestApp(t)
-				tt.SetSize(1240, 760)
+				tt.Resize(1240, 760)
 				tt.SetDark(dark)
 				setup(t, a, tt)
 				tt.Frame()
@@ -143,8 +143,8 @@ func TestWindowSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render a document window")
 	for _, dark := range []bool{false, true} {
 		a, tt := newTestApp(t)
-		var view func(*ui.Context)
-		a.newWindow = func(title string, v func(*ui.Context), close func() bool) windowHandle {
+		var view func()
+		a.newWindow = func(title string, v func(), close func() bool) windowHandle {
 			view = v
 			return &fakeWindow{}
 		}
@@ -175,7 +175,7 @@ func TestEnglishSnapshot(t *testing.T) {
 			a, tt := newTestApp(t)
 			a.prefs.Language = "en"
 			a.applyLanguage()
-			tt.SetSize(1240, 760)
+			tt.Resize(1240, 760)
 			openSample(t, a, "Essay.arcmd", writingSample)
 			switch name {
 			case "en-settings":

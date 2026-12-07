@@ -9,7 +9,7 @@ ArcMD 是一个开源的原生富文本文档编辑器，交互和气质参考 A
 | 项 | 版本 / 说明 |
 | --- | --- |
 | Go | 1.27.3（`go.mod` 要求；本地较旧时 `GOTOOLCHAIN=auto` 会自动下载） |
-| UI | `github.com/egoist/mygo` v0.11.1：`mygo`（窗口、菜单、对话框、Shell）、`ui`（即时模式控件）、`ui.ShapeRichText` / `ui.TextInputClient`（底层字形排版与系统输入接口） |
+| UI | `github.com/egoist/mygo` v1.0.0-beta.4：`mygo`（窗口、菜单、对话框、Shell）、`ui`（保留式控件）、`ui.ShapeRichText` / `ui.TextInputClient`（底层字形排版与系统输入接口） |
 | 其他依赖 | `golang.org/x/net/html`（HTML 粘贴解析；MyGo 已间接依赖）、`github.com/tetratelabs/wazero` v1.12.0（纯 Go WASM 插件沙箱运行时，无 cgo） |
 | cgo | **禁止**。所有代码必须能以 `CGO_ENABLED=0` 构建（与 MyGo 一致） |
 | 平台 | macOS 为主力，Linux / Windows 必须能交叉编译通过 |
@@ -20,7 +20,7 @@ ArcMD 是一个开源的原生富文本文档编辑器，交互和气质参考 A
 
 ```
 cmd/arcmd/            程序入口与 CLI（桌面窗口、ask 空间问答、mcp 本地服务与 space/doc/board/db/skill 控制子命令）；ARCMD_HOME 隔离配置与数据目录（开发用）
-internal/app/         UI 层：App 状态 + 每帧构建的视图（view/sidebar/palette/dialogs/document/theme/icons）
+internal/app/         UI 层：App 状态 + 保留式视图（view/sidebar/palette/dialogs/document/theme/icons）
 internal/document/    独立的结构化文档模型、JSON 编解码、编辑事务与撤销（不依赖 UI）
 internal/editor/      自研富文本视图、UTF-16 输入协议、Markdown 导入导出、排版与交互
 internal/space/       Space 模型与 spaces.json 存储（不依赖 UI）
@@ -76,11 +76,11 @@ gofmt -l .                                           # 必须无输出
 ## MyGo 使用约定
 
 - **先查源码，不要凭印象写 API。** MyGo 更新很快，网上资料常常过时。以 module cache 中当前版本为准：
-  `go doc github.com/egoist/mygo/ui <Name>`，或读 `$(go env GOMODCACHE)/github.com/egoist/mygo@v0.11.1/`（`docs/`、`examples/` 很全，`examples/notes`、`examples/code-editor`、`examples/markdown-chat` 与本项目最接近）。
-- **即时模式**：`App.View(c)` 每帧从状态重建界面。状态放在 `App`（或其子结构）里，控件通过指针绑定（`&a.layout`、`&a.palette.query`），不要在控件里藏状态。
-- **稳定身份**：列表、循环中创建的控件用 `c.Key(id)` 给稳定 key，否则焦点/动画/滚动会串。
+  `go doc github.com/egoist/mygo/ui <Name>`，或读 `$(go env GOMODCACHE)/github.com/egoist/mygo@v1.0.0-beta.4/`（`docs/`、`examples/` 很全，`examples/notes`、`examples/code-editor`、`examples/markdown-chat` 与本项目最接近）。
+- **保留模式**：窗口挂载时运行视图函数。可变的显示状态使用 signal 绑定到控件，条件内容使用 `ui.Show` / `ui.Dynamic`，列表使用 `ui.For`。在事件回调里更新状态。
+- **稳定身份**：列表、循环中创建的控件用稳定的数据键（`ui.For` 的 key 或元素的 `.Key(id)`），否则焦点/动画/滚动会串。
 - **线程**：View 和回调都在主线程。阻塞操作（`mygo.Dialog.*`、网络、大量 IO）放到 goroutine，结果用 `win.Update(func(){...})` 回到主线程。小文件的读写（打开/保存单个文档）可以在主线程。
-- **时间**：需要"过一会儿再做"时用 `c.Now()` + `c.After(d)` 驱动帧（见 autosave），不要起 ticker；测试用 `Tester.Advance` 推进时钟，**测试绝不 sleep**。
+- **时间**：需要"过一会儿再做"时用 `c.After(d, fn)` 在窗口线程执行回调（见 autosave），不要起 ticker；测试用 `Tester.Advance` 推进时钟，**测试绝不 sleep**。
 - **窗口外壳**：隐藏标题栏（`TitleBarHidden`）+ `VibrancySidebar`。顶部行要用 `c.TitleBar()` 的 `Left` / `Right` / `Height` 让出系统窗口按钮的位置（macOS 通常在左，Windows / Linux 可在右），并加 `DragWindow()`；普通工具栏、分屏和专注模式都须避让，测试覆盖左右按钮与全屏；`c.Vibrancy()` 为真时根背景透明。
 - **测试 UI**：用 `ui.NewTester(a.View, w, h)`，像用户一样 `Click`/`Key`，断言 `HasText`/状态。新交互必须有 Tester 测试。
 

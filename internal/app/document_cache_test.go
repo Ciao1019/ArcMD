@@ -25,7 +25,7 @@ func TestDirtyCacheTracksTextStructureAndHistory(t *testing.T) {
 	}
 	a.open("Cache.md")
 	d := a.doc
-	d.ed.RequestFocus = true
+	d.ed.Focus()
 	tt.Frame()
 	check := func(want bool) {
 		t.Helper()
@@ -77,7 +77,7 @@ func TestSaveDuringCompositionRefreshesCommittedBaseline(t *testing.T) {
 	a, tt := newTestApp(t)
 	d := a.doc
 	d.ed.SetSelection(d.ed.Len(), d.ed.Len())
-	d.ed.RequestFocus = true
+	d.ed.Focus()
 	tt.Frame()
 	tt.Type(" committed")
 	committed := d.ed.Text()

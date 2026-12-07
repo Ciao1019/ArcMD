@@ -1,5 +1,7 @@
 package app
 
+import mygostyle "github.com/egoist/mygo/style"
+
 import (
 	"bytes"
 	"errors"
@@ -88,7 +90,7 @@ func (a *App) pickReplacementImage(d *document, id, expected string) {
 				return
 			}
 			if d.ed.ReplaceImage(id, expected, rel) && active {
-				d.ed.RequestFocus = true
+				d.ed.Focus()
 			}
 		})
 	}
@@ -177,7 +179,7 @@ func (a *App) pickReplacementInlineImage(d *document, at int, expected string) {
 					ed.InvalidateImage(expected)
 					ed.InvalidateImage(rel)
 					if active {
-						ed.RequestFocus = true
+						ed.Focus()
 					}
 				}
 			}
@@ -325,8 +327,8 @@ func (a *App) encodeImageAsPNG(data []byte, fileName string) ([]byte, error) {
 			sh *= s
 		}
 		iw, ih := max(1, int(math.Ceil(float64(sw)))), max(1, int(math.Ceil(float64(sh))))
-		img := ui.Render(func(c *ui.Context) {
-			ui.Box(c).Size(float32(iw), float32(ih)).Draw(func(p *ui.Painter, r ui.Rect) {
+		img := ui.Render(func() {
+			ui.Box().Style(mygostyle.Width(float32(iw)), mygostyle.Height(float32(ih))).Draw(func(p *ui.Painter, r ui.Rect) {
 				p.Image(svg, r, ui.Contain)
 			})
 		}, iw, ih, 1)
@@ -346,8 +348,8 @@ func (a *App) encodeImageAsPNG(data []byte, fileName string) ([]byte, error) {
 		if w <= 0 || h <= 0 {
 			return nil, errors.New("empty bitmap")
 		}
-		rendered := ui.Render(func(c *ui.Context) {
-			ui.Box(c).Size(float32(w), float32(h)).Draw(func(p *ui.Painter, r ui.Rect) {
+		rendered := ui.Render(func() {
+			ui.Box().Style(mygostyle.Width(float32(w)), mygostyle.Height(float32(h))).Draw(func(p *ui.Painter, r ui.Rect) {
 				p.Image(bmp, r, ui.Contain)
 			})
 		}, w, h, 1)

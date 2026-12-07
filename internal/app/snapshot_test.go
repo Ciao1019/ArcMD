@@ -104,17 +104,17 @@ func TestSnapshot(t *testing.T) {
 			}
 			a.refreshTree()
 			a.open("Writing.arcmd")
-			tt.SetSize(1240, 940)
+			tt.Resize(1240, 940)
 			if name == "writing-dark-system" || dark {
 				tt.SetDark(true)
 			}
 			if name == "writing-wide" {
-				tt.SetSize(1680, 940)
+				tt.Resize(1680, 940)
 				tt.Frame()
-				a.doc.ed.Scroll.Y = 260
+				a.doc.ed.Scroll.SetY(260)
 			}
 			if name == "writing-narrow" || name == "writing-paste-narrow" {
-				tt.SetSize(640, 650)
+				tt.Resize(640, 650)
 			}
 			if name == "outline-closed" {
 				a.prefs.OutlineClosed = true
@@ -122,7 +122,7 @@ func TestSnapshot(t *testing.T) {
 				tt.Advance(time.Second)
 			}
 			if name == "outline-float" {
-				tt.SetSize(760, 650)
+				tt.Resize(760, 650)
 				tt.Frame()
 				a.toggleOutline()
 				tt.Frame()
@@ -134,23 +134,23 @@ func TestSnapshot(t *testing.T) {
 			if name == "rich-lists" {
 				end := len([]rune(a.doc.ed.Text()))
 				a.doc.ed.SetSelection(end, end)
-				a.doc.ed.RequestFocus = true
+				a.doc.ed.Focus()
 			}
 			if name == "writing-selection" {
 				leaf := a.doc.ed.Doc.Leaves()[3]
 				a.doc.ed.SetSelection(leaf.Start+10, leaf.Start+15)
-				a.doc.ed.RequestFocus = true
+				a.doc.ed.Focus()
 			}
 			if name == "writing-editing" {
 				a.doc.ed.SetSelection(8, 8)
-				a.doc.ed.RequestFocus = true
+				a.doc.ed.Focus()
 			}
 			for range 4 {
 				tt.Frame()
 			}
 			if strings.HasPrefix(name, "writing-paste") {
 				ed := a.doc.ed
-				ed.RequestFocus = true
+				ed.Focus()
 				tt.Frame()
 				tt.Key(ui.Cmd, ui.KeyA)
 				tt.Key(ui.Cmd, ui.KeyA)
@@ -163,7 +163,7 @@ func TestSnapshot(t *testing.T) {
 			}
 			if name == "rich-blocks" {
 				// Hover the callout to show its block handle.
-				tt.Move(700, 340)
+				tt.MoveTo(ui.Point{X: 700, Y: 340})
 				tt.Frame()
 			}
 			if name == "callouts" {
@@ -195,7 +195,7 @@ func TestSnapshot(t *testing.T) {
 					}
 				}
 				tt.Frame()
-				tt.Move(700, 420)
+				tt.MoveTo(ui.Point{X: 700, Y: 420})
 				tt.Frame()
 			}
 			if name == "table-merge" {
@@ -222,13 +222,13 @@ func TestSnapshot(t *testing.T) {
 				ed.SetSelection(leaf.Start+26, leaf.Start+31)
 				ed.Engine.SetTextColor(&blue, &yellow)
 				ed.SetSelection(leaf.Start, leaf.Start+5)
-				ed.RequestFocus = true
+				ed.Focus()
 				tt.Frame()
 			}
 			if name == "writing-readonly" {
 				// Typing on the locked page says why nothing happens.
 				a.doc.ed.SetReadOnly(true)
-				a.doc.ed.RequestFocus = true
+				a.doc.ed.Focus()
 				tt.Frame()
 				tt.Type("x")
 				tt.Frame()
@@ -236,7 +236,7 @@ func TestSnapshot(t *testing.T) {
 			if name == "annotations-mark" {
 				// The bar a click on marked text opens.
 				ed := a.doc.ed
-				ed.RequestFocus = true
+				ed.Focus()
 				tt.Frame()
 				leaf := ed.Doc.Leaves()[3]
 				ed.SetSelection(leaf.Start+9, leaf.Start+9)
@@ -248,7 +248,7 @@ func TestSnapshot(t *testing.T) {
 				ed := a.doc.ed
 				leaf := ed.Doc.Leaves()[1]
 				ed.SetSelection(leaf.Start, leaf.Start+2)
-				ed.RequestFocus = true
+				ed.Focus()
 				tt.Advance(time.Second)
 				tt.Frame()
 				ed.OpenAnnotations()
@@ -267,19 +267,19 @@ func TestSnapshot(t *testing.T) {
 			if name == "block-menu" {
 				// The menu of the "今天的计划" list item, its indent panel open.
 				ed := a.doc.ed
-				ed.RequestFocus = true
+				ed.Focus()
 				tt.Frame()
 				ed.OpenBlockMenu(ed.Doc.Blocks[6].ID, "indent")
 				tt.Frame()
 				tt.Frame()
 			}
 			if name == "rich-table-hover" {
-				tt.Move(700, 540)
+				tt.MoveTo(ui.Point{X: 700, Y: 540})
 				tt.Frame()
 			}
 			if name == "writing-selection" {
 				// Hover the code block to show its copy button.
-				tt.Move(900, 860)
+				tt.MoveTo(ui.Point{X: 900, Y: 860})
 				tt.Frame()
 			}
 			savePNG(t, filepath.Join(dir, file+".png"), tt)

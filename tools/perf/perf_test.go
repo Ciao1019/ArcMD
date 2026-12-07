@@ -155,10 +155,18 @@ func TestSummaryUsesMedianOfRoundQuantiles(t *testing.T) {
 	}
 }
 
-func TestOverlayRejectsChangedAnchors(t *testing.T) {
-	for _, source := range []string{"package ui", "type headless struct {\ntype headless struct {\n\th.img.Render(s)\nh := &headless{w:"} {
-		if _, err := patchHeadless(source); err == nil {
-			t.Fatal("accepted changed adapter anchors")
-		}
+func TestOverlayCompile(t *testing.T) {
+	root, err := toolutil.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := prepareOverlay(root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = toolutil.Output(root, nil, "go", "build", "-modfile", filepath.Join(dir, "bench.mod"),
+		"-overlay", filepath.Join(dir, "overlay.json"), "github.com/egoist/mygo/ui")
+	if err != nil {
+		t.Fatal(err)
 	}
 }

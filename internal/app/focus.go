@@ -12,6 +12,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -65,25 +66,27 @@ func (a *App) toggleSidebar() {
 // toggleFocus enters or leaves focus mode, as Zen's: the document alone,
 // nothing of the window around it, the other paragraphs faded.
 func (a *App) toggleFocus() {
+	defer a.modelChanged()
 	a.finishSpaceEdit()
+	a.moreMenuOpen = false
 	a.focus = !a.focus
 	if a.updates.whatsNewOpen && a.updates.whatsNewEd != nil {
-		a.updates.whatsNewEd.RequestFocus = true
+		a.updates.whatsNewEd.Focus()
 	} else if a.doc != nil {
 		if a.doc.isWhiteboard() {
-			a.doc.board.RequestFocus = true
+			a.doc.board.Focus()
 		} else if a.doc.isPDF() {
-			a.doc.pdf.RequestFocus = true
+			a.doc.pdf.Focus()
 		} else if a.doc.isBook() {
-			a.doc.book.RequestFocus = true
+			a.doc.book.Focus()
 		} else if a.doc.isMDZ() {
 			a.doc.mdz.requestFocus = true
 		} else if a.doc.isDatabase() {
-			a.doc.dbView.RequestFocus = true
+			a.doc.dbView.Focus()
 		} else if a.doc.source {
 			a.doc.sourceFocusPending = true
 		} else {
-			a.doc.ed.RequestFocus = true
+			a.doc.ed.Focus()
 		}
 	}
 }
@@ -192,84 +195,91 @@ func (a *App) toggleDim() {
 
 // focusView is focus mode: the card over the whole window, a strip at its
 // top to drag the window by and to leave.
-func (a *App) focusView(c *ui.Context) {
+func (a *App) focusView() {
+	c := ui.Current()
 	t := c.Theme()
-	ui.Column(c.Key("focus")).Grow(1).MinWidth(0).Padding(0, 8, 8, 8).Children(func() {
-		bar := c.TitleBar()
-		top := ui.Row(c.Key("focus-bar")).Height(max(bar.Height, 36)).Padding(0, bar.Right+a.captionWidth(), 0, bar.Left).Gap(2).AlignItems(ui.Center).DragWindow()
-		_, py, inside := c.Root().PointerPosition()
-		show := inside && py < 60
+	ui.Column().Key("focus").Style(s.Grow(1), s.MinWidth(0), s.Padding(0, 8, 8, 8)).Children(func() {
+		bar := c.TitleBar().Get()
+		top := ui.Row().Key("focus-bar").Style(s.Height(max(bar.Height, 36)), s.PaddingStart(bar.Left), s.PaddingEnd(func() float32 { a.watchModel(); return c.TitleBar().Get().Right + a.captionWidth() }), s.Gap(2), s.Align(s.Center)).DragWindow()
+		fade := func(el ui.Element) {
+			level := ui.AnimateTo(func() float32 { _, py, inside := a.pointerPosition(); return b2f((inside && py < 60) || el.Focused()) }, ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut})
+			el.Style(ui.LiveOpacity(level))
+		}
 		top.Children(func() {
-			ui.Spacer(c)
+			ui.Spacer()
 			if a.updates.whatsNewOpen {
-				words := ui.Text(c, a.whatsNewTitle()).FontSize(12).TextColor(t.TextMuted).SingleLine()
-				words.Opacity(words.Animate("shown", b2f(show), 150*time.Millisecond))
+				words := ui.Text(a.whatsNewTitle()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				fade(words)
 			} else if a.doc != nil {
-				words := ui.Text(c, a.doc.title()).FontSize(12).TextColor(t.TextMuted).SingleLine()
-				words.Opacity(words.Animate("shown", b2f(show), 150*time.Millisecond))
+				words := ui.Text(a.doc.title()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				fade(words)
 			}
-			ui.Spacer(c)
+			ui.Spacer()
 			if a.updates.whatsNewOpen {
 				if a.pageZoom() != prefs.DefaultPageZoom {
-					zb := a.pageZoomButton(c, nil)
-					zb.Opacity(zb.Animate("shown", b2f(show || zb.Focused()), 150*time.Millisecond))
+					zb := a.pageZoomButton(nil)
+					fade(zb)
 				}
-				pw := a.pageWidthButton(c, nil)
-				pw.Opacity(pw.Animate("shown", b2f(show || pw.Focused()), 150*time.Millisecond))
+				pw := a.pageWidthButton(nil)
+				fade(pw)
 			} else {
 				if a.showPageZoomButton(a.doc) {
-					zb := a.pageZoomButton(c, a.doc)
-					zb.Opacity(zb.Animate("shown", b2f(show || zb.Focused()), 150*time.Millisecond))
+					zb := a.pageZoomButton(a.doc)
+					fade(zb)
 				}
 				if a.canAdjustPageWidth(a.doc) {
-					pw := a.pageWidthButton(c, a.doc)
-					pw.Opacity(pw.Animate("shown", b2f(show || pw.Focused()), 150*time.Millisecond))
+					pw := a.pageWidthButton(a.doc)
+					fade(pw)
 				}
 			}
-			exit := iconButton(c, "focus-exit", iconMinimize, i18n.T("退出专注模式"), a.withKey(i18n.T("退出专注模式"), "focus"), false)
-			exit.Opacity(exit.Animate("shown", b2f(show || exit.Focused()), 150*time.Millisecond))
-			if exit.Clicked() {
+			exit := iconButton("focus-exit", iconMinimize, i18n.T("退出专注模式"), a.withKey(i18n.T("退出专注模式"), "focus"), false)
+			fade(exit)
+			exit.OnClick(func() {
 				a.toggleFocus()
-			}
+			})
 		})
-		card := ui.Themed(c.Key("card"), a.documentTheme(a.paperDark)).Grow(1).MinHeight(0).Radius(10).
-			Shadow(0, 1, 4, 0, cardShadow(t)).Border(1, t.Border.Alpha(0.35)).Clip()
+		card := ui.Themed(a.documentTheme(a.paperDark)).Key("card").Style(s.Grow(1), s.MinHeight(0), s.Radius(10), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: cardShadow(t)}), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.35)), s.Overflow(s.Clip))
 		card.Children(func() {
-			if a.updates.whatsNewOpen {
-				w, _ := c.Size()
-				a.whatsNewDocumentView(c, w-18)
-				return
-			}
-			if a.doc == nil || a.doc.loadErr != nil {
-				ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
-					ui.Text(c, i18n.T("专注模式下没有可编辑的文档。")).TextColor(c.Theme().TextMuted)
-					if a.button(c, "focus-leave", i18n.T("退出专注模式"), sbtnSecondary, false).Clicked() {
-						a.toggleFocus()
+			ui.DynamicOn(func() documentPresentation { return a.pagePresentation(a.doc) }, func(documentPresentation) {
+				if a.updates.whatsNewOpen {
+
+					w := c.Size().Get().Width
+					a.whatsNewDocumentView(w - 18)
+					return
+				}
+				if a.doc == nil || a.doc.loadErr != nil {
+					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
+						ui.Text(i18n.T("专注模式下没有可编辑的文档。")).Style(s.TextColor(s.Palette.TextMuted))
+						a.button("focus-leave", i18n.T("退出专注模式"), sbtnSecondary, false).OnClick(func() {
+							a.toggleFocus()
+						})
+					})
+					return
+				}
+				if a.doc.source {
+
+					w := c.Size().Get().Width
+					a.sourceView(a.doc, w-18)
+					return
+				}
+
+				w := c.Size().Get().Width
+				ui.Column().Key("page").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+					a.conflictBar()
+					if a.doc.isWhiteboard() {
+						editor.BoardView(a.doc.board, a.boardOptionsFor(a.doc)).Key(a.doc.viewKey())
+					} else if a.doc.isPDF() {
+						editor.PDFView(a.doc.pdf, a.pdfOptionsFor(a.doc)).Key(a.doc.viewKey())
+					} else if a.doc.isBook() {
+						editor.BookView(a.doc.book, a.bookOptionsFor(a.doc)).Key(a.doc.viewKey())
+					} else if a.doc.isMDZ() {
+						a.mdzView(a.doc, w-18, true)
+					} else if a.doc.isDatabase() {
+						a.databaseWorkspace(a.doc, w-18)
+					} else {
+						a.documentEditor(a.doc, w-18, true)
 					}
 				})
-				return
-			}
-			if a.doc.source {
-				w, _ := c.Size()
-				a.sourceView(c, a.doc, w-18)
-				return
-			}
-			w, _ := c.Size()
-			ui.Column(c.Key("page")).Grow(1).MinHeight(0).Children(func() {
-				a.conflictBar(c)
-				if a.doc.isWhiteboard() {
-					editor.BoardView(c.Key(a.doc.viewKey()), a.doc.board, a.boardOptionsFor(c, a.doc))
-				} else if a.doc.isPDF() {
-					editor.PDFView(c.Key(a.doc.viewKey()), a.doc.pdf, a.pdfOptionsFor(c, a.doc))
-				} else if a.doc.isBook() {
-					editor.BookView(c.Key(a.doc.viewKey()), a.doc.book, a.bookOptionsFor(c, a.doc))
-				} else if a.doc.isMDZ() {
-					a.mdzView(c, a.doc, w-18, true)
-				} else if a.doc.isDatabase() {
-					a.databaseWorkspace(c, a.doc, w-18)
-				} else {
-					editor.View(c.Key(a.doc.viewKey()), a.doc.ed, a.editorOptions(c, w-18, true))
-				}
 			})
 		})
 	})
@@ -284,11 +294,30 @@ func b2f(b bool) float32 {
 
 // editorOptions are the open document's editor's, width wide; focus mode
 // fades the other paragraphs.
-func (a *App) editorOptions(c *ui.Context, width float32, focus bool) editor.Options {
-	return a.editorOptionsFor(c, width, focus, a.doc)
+// The pane measures its own width. Preference updates change the retained
+// editor's configuration without unmounting its native input client.
+func (a *App) documentEditor(d *document, width float32, focus bool) {
+	editor.View(d.ed, a.editorOptionsFor(width, focus, d))
+	type editorConfig struct {
+		menuAccent         s.Color
+		options, bookmarks uint64
+		readOnly, resizing bool
+	}
+	ui.Watch(func() editorConfig {
+		a.watchModel()
+		return editorConfig{accentFill(a.look), a.optionsRevision, a.bookmarkGen, d.ed.ReadOnly, a.dockSliding || a.qa.resizing || a.splitResizing}
+	}, func(next, prev editorConfig) {
+		if next != prev {
+			d.ed.SetOptions(a.editorOptionsFor(width, focus, d))
+		}
+	})
 }
 
-func (a *App) editorOptionsFor(c *ui.Context, width float32, focus bool, d *document) editor.Options {
+func (a *App) editorOptions(width float32, focus bool) editor.Options {
+	return a.editorOptionsFor(width, focus, a.doc)
+}
+
+func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Options {
 	run := func(fn func()) {
 		switch {
 		case a.activateDocument(d):
@@ -320,11 +349,13 @@ func (a *App) editorOptionsFor(c *ui.Context, width float32, focus bool, d *docu
 	}
 
 	return editor.Options{
+		OnDocumentChange:   a.modelChanged,
+		BookmarkGeneration: a.bookmarkGen,
 		FontSize:           a.prefs.ReadingSize(),
 		LineHeight:         a.prefs.ReadingLine(),
 		Zoom:               a.pageZoom(),
 		OnZoom:             a.setPageZoom,
-		OnActivity:         a.petOnActivity,
+		OnActivity:         func(kind editor.InputActivity) { a.petOnActivity(kind); a.modelChanged() },
 		FontFamily:         a.prefs.BodyFamily(),
 		DocTitle:           docTitle,
 		HideFrontmatter:    hasDB,
@@ -340,7 +371,7 @@ func (a *App) editorOptionsFor(c *ui.Context, width float32, focus bool, d *docu
 		EmojiSuggest:       suggestEmoji,
 		Resizing:           a.splitResizing || a.qa.resizing || a.dockSliding,
 		Width:              width,
-		Theme:              c.Theme(),
+		Theme:              a.documentTheme(a.paperDark),
 		Page:               a.pageStyleFor(d, a.paperDark),
 		OnCustomizeToolbar: a.openCustomToolbar,
 		OnAskAssistant:     func(action, selection string) { run(func() { a.handleEditorAskAssistant(action, selection) }) },
@@ -377,7 +408,7 @@ func (a *App) editorOptionsFor(c *ui.Context, width float32, focus bool, d *docu
 		PreviewWiki:           func(name string) editor.WikiPreview { return a.previewWikiFor(d, name) },
 		WikiSuggest:           func(typed string) []editor.WikiItem { return a.wikiSuggestFor(d, typed) },
 		WikiHeadingSuggest:    func(target, typed string) []editor.WikiItem { return a.wikiHeadingsFor(d, target, typed) },
-		Footer:                func(c *ui.Context) { a.pageFooterFor(c, d) },
+		Footer:                func() { a.pageFooterFor(d) },
 		Typewriter:            a.prefs.Typewriter,
 		DrawAnnotations:       a.prefs.DrawAnnotations,
 		Dim:                   focus && !a.prefs.NoDim,

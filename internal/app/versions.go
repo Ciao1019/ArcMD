@@ -12,8 +12,10 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/history"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -75,6 +77,7 @@ func (d *document) fullPath() string {
 
 // openVersions shows the history of the open document.
 func (a *App) openVersions() {
+	defer a.modelChanged()
 	d := a.doc
 	if d == nil || d.loadErr != nil || d.isPDF() || d.isBook() || d.isMDZ() {
 		a.notify("这篇文档还没有版本历史。")
@@ -93,6 +96,7 @@ func (a *App) selectVersion(i int) {
 	if i < 0 || i >= len(v.versions) || v.for_ == nil {
 		return
 	}
+	defer a.modelChanged()
 	v.sel = i
 	ver := v.versions[i]
 	if v.shown == ver.File {
@@ -159,7 +163,7 @@ func (a *App) restoreVersion() {
 	at := v.versions[v.sel].Time
 	if v.boardScene != nil && a.doc.isWhiteboard() {
 		a.doc.board.ReplaceScene(v.boardScene.Clone(), true)
-		a.doc.board.RequestFocus = true
+		a.doc.board.Focus()
 		v.open = false
 		_ = a.doc.write(true)
 		a.notify("已恢复到 %s 的版本，可用 ⌘Z 撤销。", versionTime(at, time.Now()))
@@ -172,7 +176,7 @@ func (a *App) restoreVersion() {
 			return
 		}
 		a.doc.dbView = reloaded.dbView
-		a.doc.dbView.RequestFocus = true
+		a.doc.dbView.Focus()
 		a.doc.dbDirtySnapshot = true
 		v.open = false
 		_ = a.doc.write(true)
@@ -185,7 +189,7 @@ func (a *App) restoreVersion() {
 		a.doc.refreshSourceFromModel()
 		a.doc.sourceFocusPending = true
 	} else {
-		a.doc.ed.RequestFocus = true
+		a.doc.ed.Focus()
 	}
 	v.open = false
 	a.notify("已恢复到 %s 的版本，可用 ⌘Z 撤销。", versionTime(at, time.Now()))
@@ -282,255 +286,260 @@ func versionTime(at, now time.Time) string {
 }
 
 // versionsView is the history window.
-func (a *App) versionsView(c *ui.Context) {
+func (a *App) versionsView() {
 	v := &a.versions
 	if v.open && v.for_ != a.doc {
 		v.open = false
 	}
 	if !v.open {
-		if v.for_ != nil || v.doc != nil || v.boardScene != nil || v.diff != nil || v.versions != nil {
-			old := v.for_
-			*v = versionsState{}
-			a.retireClosedDocuments(old)
-		}
 		return
 	}
 	if len(v.versions) > 0 && v.shown == "" {
 		a.selectVersion(0)
 	}
-	a.spaceModal(c, "versions", &v.open, func(t *ui.Theme) {
-		ui.Column(c.Key("versions-body")).Size(760, 500).Gap(12).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Icon(c, iconHistory).FontSize(16).TextColor(t.TextMuted)
-				ui.Text(c, i18n.T("版本历史 · ")+v.for_.title()).FontSize(16).FontWeight(600).Grow(1).SingleLine().MinWidth(0)
-				if a.button(c, "version-milestone-new", i18n.T("保存里程碑…"), sbtnSecondary, false).Clicked() {
-					v.creating = !v.creating
-					v.createLabel = ""
-					v.createFocused = false
+	ui.OnCleanup(func() {
+		if !v.open || v.for_ != a.doc {
+			old := v.for_
+			*v = versionsState{}
+			a.retireClosedDocuments(old)
+		}
+	})
+	a.spaceModal("versions", &v.open, func(t *ui.Theme) {
+		type versionList struct {
+			shown, renaming, label string
+			count                  int
+			creating, filtered     bool
+			err                    error
+		}
+		ui.DynamicOn(func() versionList {
+			a.watchModel()
+			label := ""
+			if v.sel >= 0 && v.sel < len(v.versions) {
+				label = v.versions[v.sel].Label
+			}
+			return versionList{v.shown, v.renamingFile, label, len(v.versions), v.creating, v.milestonesOnly, v.err}
+		}, func(versionList) { a.versionContents(t) })
+	})
+}
+
+func (a *App) versionContents(t *ui.Theme) {
+	v := &a.versions
+	ui.Column().Key("versions-body").Style(s.Width(760), s.Height(500)).Style(s.Gap(12)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+			ui.Icon(iconHistory).Style(s.FontSize(16), s.TextColor(t.TextMuted))
+			ui.Text(i18n.T("版本历史 · ")+v.for_.title()).Style(s.FontSize(16), s.FontWeight(600), s.Grow(1), s.SingleLine(true), s.MinWidth(0))
+			a.button("version-milestone-new", i18n.T("保存里程碑…"), sbtnSecondary, false).OnClick(func() {
+				v.creating = !v.creating
+				v.createLabel = ""
+				v.createFocused = false
+			})
+			if v.doc != nil || v.boardScene != nil {
+				a.button("version-restore", i18n.T("恢复此版本"), sbtnPrimary, false).OnClick(func() {
+					a.restoreVersion()
+				})
+			}
+		})
+		if v.creating {
+			ui.Row().Key("version-milestone-bar").Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				in := a.textInput(&v.createLabel).Placeholder(i18n.T("里程碑名称（如：定稿 v1）"))
+				in.Label(i18n.T("里程碑名称（如：定稿 v1）")).Style(s.Background(field(t)), s.Grow(1), s.MinWidth(0), s.Padding(6, 10))
+				if !v.createFocused {
+					in.Focus()
 				}
-				if v.doc != nil || v.boardScene != nil {
-					if a.button(c, "version-restore", i18n.T("恢复此版本"), sbtnPrimary, false).Clicked() {
-						a.restoreVersion()
+				if in.Focused() {
+					v.createFocused = true
+				}
+				in.OnSubmit(func() {
+					a.createMilestone()
+				})
+				saveBtn := a.button("version-milestone-save", i18n.T("保存"), sbtnPrimary, false).Disabled(func() bool { a.watchModel(); return strings.TrimSpace(v.createLabel) == "" })
+				saveBtn.OnClick(func() {
+					a.createMilestone()
+				})
+				a.button("version-milestone-cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(func() {
+					v.creating, v.createLabel, v.createFocused = false, "", false
+				})
+			})
+		}
+		if len(v.versions) == 0 {
+			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+				switch {
+				case v.err != nil:
+					ui.Text(i18n.T("读取版本历史失败。") + v.err.Error()).Style(s.TextColor(t.Danger))
+				default:
+					ui.Text(i18n.T("还没有历史版本")).Style(s.FontSize(15))
+					hint := i18n.T("编辑并保存后，ArcMD 会自动保留版本（每 10 分钟至多一个，最多 100 个），保存在空间文件夹的 .arcmd/history 里。")
+					if v.for_ != nil && v.for_.space != nil && v.for_.space.ExternalHistory {
+						hint = i18n.T("编辑并保存后，ArcMD 会自动保留版本（每 10 分钟至多一个，最多 100 个），保存在 ArcMD 数据目录中，不会写入空间文件夹。")
 					}
+					ui.Text(hint).
+						Style(s.FontSize(12), s.TextColor(t.TextMuted), s.MaxWidth(420), s.TextAlign(s.Center))
 				}
 			})
-			if v.creating {
-				ui.Row(c.Key("version-milestone-bar")).AlignItems(ui.Center).Gap(8).Children(func() {
-					in := a.textInput(c.Key("version-milestone-input"), &v.createLabel).
-						Placeholder(i18n.T("里程碑名称（如：定稿 v1）")).
-						Label(i18n.T("里程碑名称（如：定稿 v1）")).
-						Background(field(t)).Grow(1).MinWidth(0).Padding(6, 10)
-					if !v.createFocused {
-						in.Focus()
-					}
-					if in.Focused() {
-						v.createFocused = true
-					}
-					if in.Submitted() {
-						a.createMilestone()
-					}
-					saveBtn := a.button(c, "version-milestone-save", i18n.T("保存"), sbtnPrimary, strings.TrimSpace(v.createLabel) == "")
-					if saveBtn.Clicked() {
-						a.createMilestone()
-					}
-					if a.button(c, "version-milestone-cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
-						v.creating, v.createLabel, v.createFocused = false, "", false
-					}
-				})
-			}
-			if len(v.versions) == 0 {
-				ui.Column(c).Grow(1).Center().Gap(8).Children(func() {
-					switch {
-					case v.err != nil:
-						ui.Text(c, i18n.T("读取版本历史失败。")+v.err.Error()).TextColor(t.Danger)
-					default:
-						ui.Text(c, i18n.T("还没有历史版本")).FontSize(15)
-						hint := i18n.T("编辑并保存后，ArcMD 会自动保留版本（每 10 分钟至多一个，最多 100 个），保存在空间文件夹的 .arcmd/history 里。")
-						if v.for_ != nil && v.for_.space != nil && v.for_.space.ExternalHistory {
-							hint = i18n.T("编辑并保存后，ArcMD 会自动保留版本（每 10 分钟至多一个，最多 100 个），保存在 ArcMD 数据目录中，不会写入空间文件夹。")
+			return
+		}
+		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Gap(12), s.Align(s.Stretch)).Children(func() {
+			ui.Column().Style(s.Width(210), s.MinHeight(0), s.Gap(8)).Children(func() {
+				ui.Row().Key("version-filter").Style(s.Gap(4), s.Padding(2), s.Radius(8), s.Background(t.Text.Alpha(0.05))).Children(func() {
+					filterBtn := func(key, label string, active bool, onClick func()) {
+						b := ui.ButtonBase().Key(key).Style(s.Grow(1), s.Radius(6), s.Padding(4, 8), s.Cursor(s.CursorPointer))
+						if active {
+							b.Style(s.Background(t.Background))
+						} else {
+							b.Style(s.Hover(s.Background(hoverFill(t))))
 						}
-						ui.Text(c, hint).
-							FontSize(12).TextColor(t.TextMuted).MaxWidth(420).TextAlign(ui.Center)
-					}
-				})
-				return
-			}
-			ui.Row(c).Grow(1).MinHeight(0).Gap(12).AlignItems(ui.Stretch).Children(func() {
-				ui.Column(c).Width(210).MinHeight(0).Gap(8).Children(func() {
-					ui.Row(c.Key("version-filter")).Gap(4).Padding(2).Radius(8).Background(t.Text.Alpha(0.05)).Children(func() {
-						filterBtn := func(key, label string, active bool, onClick func()) {
-							b := ui.ButtonBase(c.Key(key)).Grow(1).Radius(6).Padding(4, 8).Cursor(ui.CursorPointer)
-							if active {
-								b.Background(t.Background)
-							} else if b.Hovered() {
-								b.Background(hoverFill(t))
-							}
-							col := t.TextMuted
-							if active {
-								col = t.Text
-							}
-							b.Children(func() {
-								ui.Text(c, i18n.T(label)).FontSize(12).FontWeight(500).TextColor(col)
-							})
-							if b.Clicked() {
-								onClick()
-							}
+						col := t.TextMuted
+						if active {
+							col = t.Text
 						}
-						filterBtn("filter-all", "全部", !v.milestonesOnly, func() { a.toggleMilestonesFilter(false) })
-						filterBtn("filter-milestones", "里程碑", v.milestonesOnly, func() { a.toggleMilestonesFilter(true) })
-					})
-					ui.Scroll(c.Key("version-list")).Grow(1).MinHeight(0).Children(func() {
-						now := time.Now()
-						shownCount := 0
-						for i, ver := range v.versions {
-							if v.milestonesOnly && ver.Label == "" {
-								continue
-							}
-							shownCount++
-							if v.renamingFile == ver.File {
-								ui.Row(c.Key("version-rename-row:"+ver.File)).Padding(4, 6).Children(func() {
-									in, menuOpen := a.textInputMenu(c.Key("version-rename:"+ver.File), &v.renameLabel)
-									in.Placeholder(i18n.T("里程碑名称（如：定稿 v1）")).
-										Label(i18n.T("命名里程碑…")).
-										Background(field(t)).Grow(1).MinWidth(0).Padding(4, 8)
-									if !v.renameFocused {
-										in.Focus()
-									}
-									focused := in.Focused() || menuOpen
-									left := v.renameFocused && !focused
-									if focused {
-										v.renameFocused = true
-									}
-									if (!menuOpen && in.Submitted()) || left {
-										a.renameMilestone(ver.File)
-									}
-								})
-								continue
-							}
-							on := i == v.sel
-							rowWrap := ui.Row(c.Key("version-row:"+ver.File)).AlignItems(ui.Center).Radius(8).Gap(4).Padding(2, 4)
-							switch {
-							case on:
-								rowWrap.Background(t.Accent.Alpha(0.14))
-							case rowWrap.Hovered():
-								rowWrap.Background(hoverFill(t))
-							}
-							a.contextMenu(c, rowWrap, func(m *ui.Menu) {
-								if menuItem(m, iconPencil, i18n.T("命名里程碑…")).Chosen() {
-									v.renamingFile, v.renameLabel, v.renameFocused = ver.File, ver.Label, false
-								}
-							})
-							rowWrap.Children(func() {
-								row := ui.ButtonBase(c.Key("version:"+ver.File)).Grow(1).MinWidth(0).Padding(6, 6).Radius(6).Gap(2).
-									Label(i18n.T("版本 ") + versionTime(ver.Time, now)).Cursor(ui.CursorPointer).Justify(ui.Start)
-								row.Children(func() {
-									ui.Column(c).Grow(1).MinWidth(0).Gap(3).AlignItems(ui.Start).Children(func() {
-										if ver.Label != "" {
-											ui.Row(c.Key("version-badge:"+ver.File)).AlignItems(ui.Center).Gap(4).Padding(2, 6).Radius(5).Background(t.Accent.Alpha(0.12)).Children(func() {
-												ui.Icon(c, iconStar).FontSize(11).TextColor(t.Accent)
-												ui.Text(c, ver.Label).FontSize(11).FontWeight(600).TextColor(t.Accent).SingleLine().MinWidth(0)
-											})
-										}
-										ui.Text(c, versionTime(ver.Time, now)).FontSize(13).FontWeight(500)
-										note := strings.TrimSpace(ago(ver.Time, now))
-										if ver.Kept && ver.Label == "" {
-											note += i18n.T(" · 打开时的版本")
-										}
-										ui.Text(c, note).FontSize(11).TextColor(t.TextMuted)
-									})
-								})
-								if row.Clicked() {
-									a.selectVersion(i)
-								}
-								if on || rowWrap.Hovered() {
-									editBtn := ui.ButtonBase(c.Key("version-rename-btn:" + ver.File)).Padding(4).Radius(6).Cursor(ui.CursorPointer).Tooltip(i18n.T("命名里程碑…"))
-									if on {
-										editBtn.Label(i18n.T("命名里程碑…"))
-									}
-									if editBtn.Hovered() {
-										editBtn.Background(hoverFill(t))
-									}
-									editBtn.Children(func() {
-										ui.Icon(c, iconPencil).FontSize(12).TextColor(t.TextMuted)
-									})
-									if editBtn.Clicked() {
-										v.renamingFile, v.renameLabel, v.renameFocused = ver.File, ver.Label, false
-									}
-								}
-							})
-						}
-						if v.milestonesOnly && shownCount == 0 {
-							ui.Column(c.Key("version-milestones-empty")).Padding(24, 8).Center().Children(func() {
-								ui.Text(c, i18n.T("还没有命名的里程碑")).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
-							})
-						}
-					})
-				})
-				ui.Box(c).Width(1).Background(t.Text.Alpha(0.08))
-				ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-					switch {
-					case v.err != nil:
-						ui.Text(c, i18n.T("无法读取这个版本。")+v.err.Error()).TextColor(t.Danger)
-						return
-					case v.doc == nil && v.boardScene == nil:
-						return
-					case v.added == 0 && v.gone == 0:
-						ui.Text(c, i18n.T("与当前内容相同。")).FontSize(12).TextColor(t.TextMuted)
-					default:
-						ui.Text(c, fmt.Sprintf(i18n.T("与当前内容相比：恢复后增加 %d 行、删除 %d 行"), v.added, v.gone)).FontSize(12).TextColor(t.TextMuted)
-					}
-					pg := pageStyle(a.paperDark)
-					ui.Scroll(c.Key("version-diff:" + v.shown)).Grow(1).MinHeight(0).Children(func() {
-						ui.Column(c).Gap(1).Children(func() {
-							for i, l := range v.diff {
-								if l.Op == history.Same && !nearChange(v.diff, i) {
-									continue
-								}
-								row := ui.Row(c.Key(i)).Padding(3, 8).Radius(4).Gap(8)
-								sign, color := " ", t.Text
-								switch l.Op {
-								case history.Added:
-									sign, color = "+", t.Text
-									row.Background(pg.Callouts["green"].Fill)
-								case history.Removed:
-									sign, color = "−", t.TextMuted
-									row.Background(pg.Callouts["red"].Fill)
-								default:
-									color = t.TextMuted
-								}
-								row.Children(func() {
-									ui.Text(c, sign).FontSize(13).TextColor(t.TextMuted).Width(10)
-									if len(l.Spans) > 0 {
-										uiSpans := make([]ui.Span, 0, len(l.Spans))
-										for _, sp := range l.Spans {
-											us := ui.Span{
-												Text:          sp.Text,
-												Color:         color,
-												Strikethrough: l.Op == history.Removed,
-											}
-											if sp.Changed {
-												us.Background = versionDiffHighlight(a.paperDark, l.Op == history.Added)
-												us.Radius = 3
-												if l.Op == history.Added {
-													us.Weight = 500
-												}
-											}
-											uiSpans = append(uiSpans, us)
-										}
-										ui.RichText(c.Key("diff-rich:"+strconv.Itoa(i)), uiSpans...).FontSize(13).Grow(1).MinWidth(0)
-									} else {
-										text := l.Text
-										if text == "" {
-											text = " "
-										}
-										line := ui.Text(c, text).FontSize(13).TextColor(color).Grow(1).MinWidth(0)
-										if l.Op == history.Removed {
-											line.Strikethrough()
-										}
-									}
-								})
-							}
+						b.Children(func() {
+							ui.Text(i18n.T(label)).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(col))
 						})
+						b.OnClick(func() {
+							onClick()
+						})
+					}
+					filterBtn("filter-all", "全部", !v.milestonesOnly, func() { a.toggleMilestonesFilter(false) })
+					filterBtn("filter-milestones", "里程碑", v.milestonesOnly, func() { a.toggleMilestonesFilter(true) })
+				})
+				ui.ScrollView().Key("version-list").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+					now := time.Now()
+					shownCount := 0
+					for i, ver := range v.versions {
+						if v.milestonesOnly && ver.Label == "" {
+							continue
+						}
+						shownCount++
+						if v.renamingFile == ver.File {
+							ui.Row().Key("version-rename-row:" + ver.File).Style(s.Padding(4, 6)).Children(func() {
+								in := uimenu.InlineInput(&v.renameLabel, func() { a.renameMilestone(ver.File) }, func() { v.renamingFile = "" }, nil)
+								in.Placeholder(i18n.T("里程碑名称（如：定稿 v1）")).AutoFocus().Key("milestone-name").
+									Label(i18n.T("命名里程碑…")).Style(s.Background(field(t)), s.Grow(1), s.MinWidth(0), s.Padding(4, 8))
+							})
+							continue
+						}
+						on := i == v.sel
+						rowWrap := ui.Row().Key("version-row:"+ver.File).Style(s.Align(s.Center), s.Radius(8), s.Gap(4), s.Padding(2, 4))
+						switch {
+						case on:
+							rowWrap.Style(s.Background(t.Accent.Alpha(0.14)))
+						default:
+							rowWrap.Style(s.Hover(s.Background(hoverFill(t))))
+						}
+						a.contextMenu(rowWrap, func(m *editor.PopupMenu) {
+							menuItem(m, iconPencil, i18n.T("命名里程碑…")).OnClick(func() {
+								v.renamingFile, v.renameLabel, v.renameFocused = ver.File, ver.Label, false
+								a.modelChanged()
+							})
+						})
+						rowWrap.Children(func() {
+							row := ui.ButtonBase().Key("version:"+ver.File).Style(s.Grow(1), s.MinWidth(0), s.Padding(6, 6), s.Radius(6), s.Gap(2), s.Cursor(s.CursorPointer), s.Justify(s.Start)).Label(i18n.T("版本 ") + versionTime(ver.Time, now))
+							row.Children(func() {
+								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3), s.Align(s.Start)).Children(func() {
+									if ver.Label != "" {
+										ui.Row().Key("version-badge:"+ver.File).Style(s.Align(s.Center), s.Gap(4), s.Padding(2, 6), s.Radius(5), s.Background(t.Accent.Alpha(0.12))).Children(func() {
+											ui.Icon(iconStar).Style(s.FontSize(11), s.TextColor(t.Accent))
+											ui.Text(ver.Label).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(t.Accent), s.SingleLine(true), s.MinWidth(0))
+										})
+									}
+									ui.Text(versionTime(ver.Time, now)).Style(s.FontSize(13), s.FontWeight(500))
+									note := strings.TrimSpace(ago(ver.Time, now))
+									if ver.Kept && ver.Label == "" {
+										note += i18n.T(" · 打开时的版本")
+									}
+									ui.Text(note).Style(s.FontSize(11), s.TextColor(t.TextMuted))
+								})
+							})
+							row.OnClick(func() {
+								a.selectVersion(i)
+							})
+							over := hoverState(rowWrap)
+							ui.Show(func() bool { return on || over.Get() }, func() {
+								editBtn := ui.ButtonBase().Key("version-rename-btn:"+ver.File).Style(s.Padding(4), s.Radius(6), s.Cursor(s.CursorPointer)).Tooltip(i18n.T("命名里程碑…"))
+								if on {
+									editBtn.Label(i18n.T("命名里程碑…"))
+								}
+								editBtn.Style(s.Hover(s.Background(hoverFill(t))))
+								editBtn.Children(func() {
+									ui.Icon(iconPencil).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+								})
+								editBtn.OnClick(func() {
+									v.renamingFile, v.renameLabel, v.renameFocused = ver.File, ver.Label, false
+								})
+							})
+						})
+					}
+					if v.milestonesOnly && shownCount == 0 {
+						ui.Column().Key("version-milestones-empty").Style(s.Padding(24, 8), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Text(i18n.T("还没有命名的里程碑")).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.TextAlign(s.Center))
+						})
+					}
+				})
+			})
+			ui.Box().Style(s.Width(1), s.Background(t.Text.Alpha(0.08)))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(8)).Children(func() {
+				switch {
+				case v.err != nil:
+					ui.Text(i18n.T("无法读取这个版本。") + v.err.Error()).Style(s.TextColor(t.Danger))
+					return
+				case v.doc == nil && v.boardScene == nil:
+					return
+				case v.added == 0 && v.gone == 0:
+					ui.Text(i18n.T("与当前内容相同。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+				default:
+					ui.Textf(i18n.T("与当前内容相比：恢复后增加 %d 行、删除 %d 行"), v.added, v.gone).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+				}
+				pg := pageStyle(a.paperDark)
+				ui.ScrollView().Key("version-diff:"+v.shown).Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+					ui.Column().Style(s.Gap(1)).Children(func() {
+						for i, l := range v.diff {
+							if l.Op == history.Same && !nearChange(v.diff, i) {
+								continue
+							}
+							row := ui.Row().Key(i).Style(s.Padding(3, 8), s.Radius(4), s.Gap(8))
+							sign, color := " ", t.Text
+							switch l.Op {
+							case history.Added:
+								sign, color = "+", t.Text
+								row.Style(s.Background(pg.Callouts["green"].Fill))
+							case history.Removed:
+								sign, color = "−", t.TextMuted
+								row.Style(s.Background(pg.Callouts["red"].Fill))
+							default:
+								color = t.TextMuted
+							}
+							row.Children(func() {
+								ui.Text(sign).Style(s.FontSize(13), s.TextColor(t.TextMuted), s.Width(10))
+								if len(l.Spans) > 0 {
+									uiSpans := make([]ui.Span, 0, len(l.Spans))
+									for _, sp := range l.Spans {
+										us := ui.Span{
+											Text: sp.Text,
+											Style: s.Of(s.TextColor(color),
+												s.Strikethrough(l.Op == history.Removed)),
+										}
+										if sp.Changed {
+											us.Style = s.Of(us.Style, s.Background(versionDiffHighlight(a.paperDark, l.Op == history.Added)))
+											us.Style = s.Of(us.Style, s.Radius(3))
+											if l.Op == history.Added {
+												us.Style = s.Of(us.Style, s.FontWeight(s.Weight(500)))
+											}
+										}
+										uiSpans = append(uiSpans, us)
+									}
+									ui.Spans(uiSpans).Key("diff-rich:"+strconv.Itoa(i)).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
+								} else {
+									text := l.Text
+									if text == "" {
+										text = " "
+									}
+									line := ui.Text(text).Style(s.FontSize(13), s.TextColor(color), s.Grow(1), s.MinWidth(0))
+									if l.Op == history.Removed {
+										line.Style(s.Strikethrough(true))
+									}
+								}
+							})
+						}
 					})
 				})
 			})
@@ -547,4 +556,24 @@ func nearChange(diff []history.Line, i int) bool {
 		}
 	}
 	return false
+}
+
+func (a *App) releaseClosedModals() {
+	v := &a.versions
+	if !v.open {
+		if v.for_ != nil || v.doc != nil || v.boardScene != nil || v.diff != nil || v.versions != nil {
+			old := v.for_
+			*v = versionsState{}
+			a.retireClosedDocuments(old)
+		}
+	}
+	if !a.gitChanges.open {
+		a.gitChanges.items = nil
+	}
+	ms := &a.mergeUI
+	if !ms.open && (ms.session != nil || ms.diskConflictDoc != nil || ms.rawResult != "") {
+		old := ms.diskConflictDoc
+		*ms = threeWayMergeState{}
+		a.retireClosedDocuments(old)
+	}
 }

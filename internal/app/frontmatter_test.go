@@ -90,7 +90,7 @@ func TestFrontmatterSnapshot(t *testing.T) {
 	}
 	a.refreshTree()
 	a.open("pg-to-iceberg-ddl.md")
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	tt.Frame()
 	tt.Frame()
 	savePNG(t, filepath.Join(dir, "frontmatter-light.png"), tt)

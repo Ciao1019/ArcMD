@@ -9,6 +9,9 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/tex"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -157,6 +160,7 @@ func (e *Editor) CaretBlock() int {
 // RevealBlock puts the caret at the start of the top-level block, unfolds
 // what hides it, scrolls to it and lights it up for a moment.
 func (e *Editor) RevealBlock(id string) {
+	defer e.invalidate()
 	if e.blockByID(id) == nil {
 		return
 	}
@@ -167,12 +171,13 @@ func (e *Editor) RevealBlock(id string) {
 	e.bookmarks.quiet = false
 	e.bookmarks.locate = false
 	e.bookmarks.locateFlash = false
-	e.RequestFocus = true
+	e.Focus()
 }
 
 // ScrollToBlock places the top-level block near the top of the viewport once
 // laid out, without stealing selection or flashing it.
 func (e *Editor) ScrollToBlock(id string) {
+	defer e.invalidate()
 	if id == "" || e.blockByID(id) == nil {
 		return
 	}
@@ -186,6 +191,7 @@ func (e *Editor) ScrollToBlock(id string) {
 // off-screen (without stealing selection or focus), keeping the scroll steady
 // when the block is already visible, and optionally flashes it briefly.
 func (e *Editor) LocateBlock(id string, relFrac float32, flash bool) {
+	defer e.invalidate()
 	if id == "" || e.blockByID(id) == nil {
 		return
 	}
@@ -199,6 +205,7 @@ func (e *Editor) LocateBlock(id string, relFrac float32, flash bool) {
 // LocateFrontmatter scrolls to the YAML frontmatter region at the top of the
 // page when off-screen and optionally flashes it briefly.
 func (e *Editor) LocateFrontmatter(flash bool) {
+	defer e.invalidate()
 	e.bookmarks.reveal = frontmatterFlashID
 	e.bookmarks.quiet = true
 	e.bookmarks.locate = true
@@ -270,7 +277,7 @@ func (e *Editor) ResolveClickAnchor(seenSeq *uint64) SourceAnchor {
 		}
 		return ca
 	}
-	if e.Doc.Frontmatter != "" && !e.hideFrontmatter && e.Scroll.Y < 48 && len(e.handles) > 0 && !e.focused {
+	if e.Doc.Frontmatter != "" && !e.hideFrontmatter && e.Scroll.Y() < 48 && len(e.handles) > 0 && !e.focused {
 		return SourceAnchor{}
 	}
 	return ca
@@ -281,7 +288,7 @@ func (e *Editor) ResolveClickAnchor(seenSeq *uint64) SourceAnchor {
 // and UTF-16 offset when the caret is in view, or else the topmost visible
 // top-level block in the viewport.
 func (e *Editor) SourceAnchor() SourceAnchor {
-	viewY := e.Scroll.Y
+	viewY := e.Scroll.Y()
 	if e.scrollGlide.active {
 		viewY = e.scrollGlide.to
 	}
@@ -381,7 +388,8 @@ func (e *Editor) ActiveOrTopBlockID() string {
 
 // revealPending scrolls to the block RevealBlock asked for, once the page
 // is laid out for it.
-func (e *Editor) revealPending(c *ui.Context) {
+func (e *Editor) revealPending() {
+	c := ui.Current()
 	b := &e.bookmarks
 	if b.reveal == "" {
 		return
@@ -389,14 +397,14 @@ func (e *Editor) revealPending(c *ui.Context) {
 	id, quiet, locate, locateFrac, locateFlash := b.reveal, b.quiet, b.locate, b.locateFrac, b.locateFlash
 	b.reveal, b.quiet, b.locate, b.locateFrac, b.locateFlash = "", false, false, 0, false
 	if id == frontmatterFlashID {
-		if e.Scroll.Y > 24 {
+		if e.Scroll.Y() > 24 {
 			e.scrollGlide = scrollGlideState{}
-			e.Scroll.Y = 0
-			c.After(0)
+			e.Scroll.SetY(0)
+			e.updateAfter(0)
 		}
 		if locateFlash && e.Doc.Frontmatter != "" && !e.hideFrontmatter {
 			b.flash, b.flashAt = frontmatterFlashID, c.Now()
-			c.After(0)
+			e.updateAfter(0)
 		}
 		return
 	}
@@ -426,38 +434,38 @@ func (e *Editor) revealPending(c *ui.Context) {
 			vp := e.viewport
 			if vp <= 96 {
 				e.scrollGlide = scrollGlideState{}
-				e.Scroll.Y = max(0, h.top-48)
-				c.After(0)
+				e.Scroll.SetY(max(0, h.top-48))
+				e.updateAfter(0)
 			} else if bh <= vp-48 {
-				if h.top < e.Scroll.Y+24 || bottom > e.Scroll.Y+vp-24 {
+				if h.top < e.Scroll.Y()+24 || bottom > e.Scroll.Y()+vp-24 {
 					pad := min(120, vp*0.24)
 					e.scrollGlide = scrollGlideState{}
-					e.Scroll.Y = min(e.outlineState.scrollMax, max(0, h.top-pad))
-					c.After(0)
+					e.Scroll.SetY(min(e.outlineState.scrollMax, max(0, h.top-pad)))
+					e.updateAfter(0)
 				}
 			} else {
 				targetY := h.top + locateFrac*bh
-				if targetY < e.Scroll.Y+32 || targetY > e.Scroll.Y+vp-48 {
+				if targetY < e.Scroll.Y()+32 || targetY > e.Scroll.Y()+vp-48 {
 					e.scrollGlide = scrollGlideState{}
-					e.Scroll.Y = min(e.outlineState.scrollMax, max(0, targetY-vp*0.28))
-					c.After(0)
+					e.Scroll.SetY(min(e.outlineState.scrollMax, max(0, targetY-vp*0.28)))
+					e.updateAfter(0)
 				}
 			}
 			if locateFlash {
 				b.flash, b.flashAt = h.id, c.Now()
-				c.After(0)
+				e.updateAfter(0)
 			}
 			return
 		}
 		if quiet {
 			e.scrollGlide = scrollGlideState{}
-			e.Scroll.Y = max(0, h.top-48)
-			c.After(0)
+			e.Scroll.SetY(max(0, h.top-48))
+			e.updateAfter(0)
 			return
 		}
-		e.jumpTo(c, id, h.top)
+		e.jumpTo(id, h.top)
 		b.flash, b.flashAt = id, c.Now()
-		c.After(0)
+		e.updateAfter(0)
 		return
 	}
 }
@@ -529,7 +537,7 @@ func (e *Editor) paintFlash(p *ui.Painter, bounds ui.Rect) {
 	r.X += bounds.X
 	r.Y += bounds.Y + e.ownerVisualDY(b.flash)
 	p.Fill(r, color.Alpha(float32(color.A)/255*k*.7), 6)
-	p.After(0)
+	p.RepaintNext()
 }
 
 // bookmarkMarks draws the mark beside each bookmarked block, right of the
@@ -537,7 +545,7 @@ func (e *Editor) paintFlash(p *ui.Painter, bounds ui.Rect) {
 // shows a hollow mark in the same place, which adds one, as the + and the
 // grip show left of it. They are elements beside the surface, not painted
 // on it, for their tooltips, and so that they work in a read-only page too.
-func (e *Editor) bookmarkMarks(c *ui.Context) {
+func (e *Editor) bookmarkMarks() {
 	b := &e.bookmarks
 	if b.toggle == nil {
 		b.ghost = ""
@@ -546,11 +554,10 @@ func (e *Editor) bookmarkMarks(c *ui.Context) {
 	if len(b.marks) == 0 && e.hoverID == "" && b.ghost == "" {
 		return
 	}
-	t := c.Theme()
+
 	x := e.width - e.rightPadding + 12
-	ghost := ""
-	winTop := e.Scroll.Y - 1200
-	winBottom := e.Scroll.Y + max(e.viewport, 900) + 64
+	winTop := e.Scroll.Y() - 1200
+	winBottom := e.Scroll.Y() + max(e.viewport, 900) + 64
 	hs, he := e.visibleHandleRange(winTop, winBottom)
 	for hi := hs; hi < he; hi++ {
 		h := *e.indexedHandle(hi)
@@ -561,7 +568,7 @@ func (e *Editor) bookmarkMarks(c *ui.Context) {
 		if !marked && !hover {
 			continue
 		}
-		if h.rect.Y+bookmarkMark < e.Scroll.Y || h.rect.Y > e.Scroll.Y+e.viewport {
+		if h.rect.Y+bookmarkMark < e.Scroll.Y() || h.rect.Y > e.Scroll.Y()+e.viewport {
 			continue
 		}
 		id := h.id
@@ -576,26 +583,36 @@ func (e *Editor) bookmarkMarks(c *ui.Context) {
 			}
 		}
 		label, tip, icon := i18n.T("移除书签"), e.bookmarkTip(i18n.T("书签 · 点击移除")), iconBookmarkFilled
-		color := t.Accent.Alpha(.75)
+		color := style.Palette.Accent.Alpha(.75)
 		if !marked {
 			label, tip, icon = i18n.T("添加书签"), e.bookmarkTip(i18n.T("添加书签")), iconBookmark
-			color = t.Text.Alpha(.3)
+			color = style.Palette.Text.Alpha(.3)
 		}
-		mark := ui.ButtonBase(c.Key("bookmark-mark:"+id)).Absolute().Left(markX).Top(top).Size(bookmarkMark, bookmarkMark).
-			Radius(4).Center().Label(label).Tooltip(tip).KeepFocus().Cursor(ui.CursorPointer)
-		if mark.Hovered() {
-			mark.Background(t.Text.Alpha(.06))
-			color = t.Accent
+		mark := ui.ButtonBase().Key("bookmark-mark:"+id).Style(style.Position(style.Absolute), style.Left(markX), style.Top(top), style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Style(style.Width(bookmarkMark), style.Height(bookmarkMark)).
+			Label(label).Tooltip(tip).KeepFocus()
+		markHover := hoverSignal(mark)
+		mark.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.06))))
+		ui.Effect(func() {
 			if !marked {
-				ghost = id
+				if markHover.Get() {
+					b.ghost = id
+				} else if b.ghost == id {
+					b.ghost = ""
+				}
 			}
-		}
-		mark.Children(func() { ui.Icon(c, icon).FontSize(14).TextColor(color) })
-		if mark.Clicked() {
+		})
+		mark.Children(func() {
+			ui.Icon(icon).Style(style.FontSize(14), style.TextColor(func() style.Color {
+				if markHover.Get() {
+					return style.Palette.Accent
+				}
+				return color
+			}))
+		})
+		mark.OnClick(func() {
 			b.toggle(id)
-		}
+		})
 	}
-	b.ghost = ghost
 }
 
 // bookmarkTip is a mark's tooltip, with the key that does the same.
@@ -609,7 +626,8 @@ func (e *Editor) bookmarkTip(tip string) string {
 // bookmarkSection lists the page's bookmarks below the outline's headings,
 // in the order of the page: a click goes to one, its × or its menu takes
 // it away, and its menu names it.
-func (e *Editor) bookmarkSection(c *ui.Context) {
+func (e *Editor) bookmarkSection() {
+	c := ui.Current()
 	b := &e.bookmarks
 	if len(b.marks) == 0 {
 		return
@@ -625,8 +643,8 @@ func (e *Editor) bookmarkSection(c *ui.Context) {
 	}
 	m := e.outlineMetrics()
 	t := c.Theme()
-	ui.Row(c.Key("outline-bookmarks")).Height(m.row).Padding(0, 8, 0, 8).Margin(12, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, i18n.T("书签 · ")+itoa(len(blocks))).FontSize(12).FontWeight(500).TextColor(t.Text.Alpha(.5))
+	ui.Row().Key("outline-bookmarks").Style(style.Height(m.row), style.Padding(0, 8, 0, 8), style.Margin(12, 0, 0, 0), style.Align(style.Center)).Children(func() {
+		ui.Text(i18n.T("书签 · ")+itoa(len(blocks))).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(style.Palette.Text.Alpha(.5)))
 	})
 	for _, block := range blocks {
 		id := block.ID
@@ -646,78 +664,59 @@ func (e *Editor) bookmarkSection(c *ui.Context) {
 			}
 		}
 		if b.renaming == id {
-			input, menuOpen := e.textInputMenu(c.Key("bookmark-name:"+id), &b.name)
-			input.Placeholder(BlockExcerpt(block)).
-				Label(i18n.T("书签名称")).FontSize(14).Padding(4, 8)
-			// The field asks for the focus until it has it; only then does
-			// leaving it keep the name.
-			if !b.focused {
-				input.Focus()
-			}
-			focused := input.Focused() || menuOpen
-			left := b.focused && !focused
-			if focused {
-				b.focused = true
-			}
-			switch {
-			case !menuOpen && input.Submitted():
-				b.label(id, strings.TrimSpace(b.name))
-				b.renaming = ""
-			case !menuOpen && c.Shortcut(0, ui.KeyEscape):
-				b.renaming = ""
-			case left:
-				// Leaving the field keeps what was typed, as the sidebar's
-				// rename does.
-				b.label(id, strings.TrimSpace(b.name))
-				b.renaming = ""
-			}
+			finish := func() { b.renaming = ""; e.invalidate() }
+			input := uimenu.InlineInput(&b.name, func() { b.label(id, strings.TrimSpace(b.name)); finish() }, finish, nil)
+			input.Placeholder(BlockExcerpt(block)).AutoFocus().Label(i18n.T("书签名称")).Style(style.FontSize(14), style.Padding(4, 8))
 			continue
 		}
-		row := ui.ButtonBase(c.Key("outline-bookmark:"+id)).Height(height).Radius(m.radius).Padding(0, 4, 0, 8).
-			Label(i18n.T("跳到书签 ") + title).Tooltip(title).KeepFocus().Cursor(ui.CursorPointer)
-		hovered := row.Hovered()
-		if hovered {
-			row.Background(t.Text.Alpha(.05))
-		}
-		row.PopoverMenu(func(m *ui.Menu) {
-			if GlassMenuItem(m, iconPencil, i18n.T("重命名…")).Chosen() {
+		row := ui.ButtonBase().Key("outline-bookmark:"+id).Style(style.Height(height), style.Radius(m.radius), style.Padding(0, 4, 0, 8), style.Cursor(style.CursorPointer)).Label(i18n.T("跳到书签 ") + title).Tooltip(title).KeepFocus()
+		hovered := hoverSignal(row)
+		row.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.05))))
+		glassContextMenu(row, c.Theme(), e.page, func(m *PopupMenu) {
+			GlassMenuItem(m, iconPencil, i18n.T("重命名…")).OnClick(func() {
+				// A context menu on a floating outline lives in its own layer.
+				// Keep the outline visible while its inline field takes focus.
+				if e.outlineState.mode == outlineFloating {
+					e.outlineState.floating = true
+				}
 				b.renaming, b.name, b.focused = id, b.marks[id], false
-			}
-			if GlassDangerMenuItem(m, iconTrash, i18n.T("移除书签")).Chosen() {
+				e.invalidate()
+			})
+			GlassDangerMenuItem(m, iconTrash, i18n.T("移除书签")).OnClick(func() {
 				b.toggle(id)
-			}
-		}, GlassPopoverMenuOptions(c.Theme(), e.page))
-		removed := false
-		row.Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconBookmark).FontSize(13).TextColor(t.Accent.Alpha(.8))
-				if formula != nil {
-					ui.Box(c.Key("bookmark-formula:" + id)).Height(height).MinWidth(0).Shrink(1).Grow(1).
-						Draw(func(p *ui.Painter, r ui.Rect) { e.paintBookmarkFormula(p, r, *formula, t) })
-				} else {
-					ui.Text(c, title).FontSize(m.fontSize).TextColor(t.Text.Alpha(.72)).SingleLine().MinWidth(0).Shrink(1).Grow(1)
-				}
-				if hovered {
-					x := ui.ButtonBase(c.Key("outline-bookmark-remove:"+id)).Size(20, 20).Radius(4).Center().
-						Label(i18n.T("移除书签")).Tooltip(i18n.T("移除书签")).KeepFocus().Cursor(ui.CursorPointer)
-					color := t.Text.Alpha(.45)
-					if x.Hovered() {
-						x.Background(t.Text.Alpha(.08))
-						color = t.Text.Alpha(.85)
-					}
-					x.Children(func() { ui.Icon(c, iconClose).FontSize(12).TextColor(color) })
-					if x.Clicked() {
-						removed = true
-					}
-				}
 			})
 		})
-		switch {
-		case removed:
-			b.toggle(id)
-		case row.Clicked():
-			e.RevealBlock(id)
-		}
+
+		row.Children(func() {
+			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Icon(iconBookmark).Style(style.FontSize(13), style.TextColor(style.Palette.Accent.Alpha(.8)))
+				if formula != nil {
+					ui.Box().Key("bookmark-formula:"+id).Style(style.Height(height), style.MinWidth(0), style.Shrink(1), style.Grow(1)).
+						Draw(func(p *ui.Painter, r ui.Rect) { e.paintBookmarkFormula(p, r, *formula, t) })
+				} else {
+					ui.Text(title).Style(style.FontSize(m.fontSize), style.TextColor(style.Palette.Text.Alpha(.72)), style.SingleLine(true), style.MinWidth(0), style.Shrink(1), style.Grow(1))
+				}
+				ui.Show(hovered, func() {
+					x := ui.ButtonBase().Key("outline-bookmark-remove:"+id).Style(style.Width(20), style.Height(20)).Style(style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Label(i18n.T("移除书签")).Tooltip(i18n.T("移除书签")).KeepFocus()
+					hover := hoverSignal(x)
+					x.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.08))))
+					color := func() style.Color {
+						if hover.Get() {
+							return style.Palette.Text.Alpha(.85)
+						}
+						return style.Palette.Text.Alpha(.45)
+					}
+					x.Children(func() {
+						ui.Icon(iconClose).Style(style.FontSize(12), style.TextColor(color))
+					})
+					x.OnClick(func() {
+						b.toggle(id)
+						e.invalidate()
+					})
+				})
+			})
+		})
+		row.OnClick(func() { e.RevealBlock(id); e.invalidate() })
 	}
 }
 
@@ -733,20 +732,21 @@ func (e *Editor) paintBookmarkFormula(p *ui.Painter, r ui.Rect, box tex.Box, the
 	scale := min(14/mathSize, (r.H-8)/max(1, box.Ascent+box.Descent))
 	y := r.Y + (r.H-(box.Ascent+box.Descent)*scale)/2
 	clip := r
-	var ellipsis *ui.TextLayout
+
+	var ellipsis *textlayout.TextLayout
 	if box.W*scale > r.W {
-		ellipsis = ui.ShapeText("…", ui.Font{Family: "system-ui", Size: 14}, 0)
+		ellipsis = textlayout.ShapeText("…", style.Of(style.Font("system-ui"), style.FontSize(14)), 0)
 		w, _ := ellipsis.Size()
 		clip.W = max(0, clip.W-w-2)
 	}
 	p.Clip(clip, 0, func() {
-		p.Transform(ui.Scaling(scale, scale), r.X, y, func() {
+		p.Transform(ui.Scaling(scale, scale).Around(r.X, y), func() {
 			e.paintFormula(p, box, r.X, y+box.Ascent, &t)
 		})
 	})
 	if ellipsis != nil {
 		w, h := ellipsis.Size()
-		p.Clip(r, 0, func() { p.TextLayout(ellipsis, r.X+r.W-w, r.Y+(r.H-h)/2, t.Text) })
+		p.Clip(r, 0, func() { ellipsis.Draw(p, r.X+r.W-w, r.Y+(r.H-h)/2, t.Text) })
 	}
 }
 

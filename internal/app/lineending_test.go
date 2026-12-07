@@ -171,6 +171,7 @@ func TestLineEndingSourceModeAndRoundTrip(t *testing.T) {
 	// Edit in source mode (with LF newline) and save: disk stays uniform CRLF.
 	a.doc.preview = "# 标题\n\n第一行\n新增一行\n\n```go\nprintln(1)\n```\n"
 	a.doc.noteSourceText()
+	a.modelChanged()
 	tt.Frame()
 	a.saveNow()
 	savedSource, err := vault.Read(root(a), "SourceCRLF.md")
@@ -212,6 +213,7 @@ func TestLineEndingSourceModeAndRoundTrip(t *testing.T) {
 	a.runAsync = func(fn func()) { done <- fn }
 	a.doc.preview = "# 标题\n\n第一行\n新增三行\n\n```go\nprintln(1)\n```\n"
 	a.doc.noteSourceText()
+	a.modelChanged()
 	tt.Frame()
 	tt.Advance(autosaveDelay + 100*time.Millisecond)
 	tt.Frame()
@@ -313,7 +315,7 @@ func TestLineEndingNewDocExportAndGlobalReplace(t *testing.T) {
 func TestSettingsLineEndingControl(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLanguage("zh-Hans") })
 	a, tt := newTestApp(t)
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	settle(tt)
 
 	a.openSettings(tabGeneral)

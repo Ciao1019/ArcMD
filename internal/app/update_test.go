@@ -60,6 +60,8 @@ func (r *fakeRelease) Install(_ context.Context, progress func(done, total int64
 func withUpdates(a *App, f *fakeUpdates) (relaunched *int, opened *[]string) {
 	relaunched, opened = new(int), new([]string)
 	a.updates.svc = f
+	a.updates.asked = false
+	a.modelChanged()
 	a.updates.relaunch = func() { *relaunched++ }
 	a.updates.openURL = func(url string) { *opened = append(*opened, url) }
 	return
@@ -91,7 +93,7 @@ func TestUpdateBackgroundDownloadsAndRestarts(t *testing.T) {
 		t.Fatalf("pending update %q", a.prefs.PendingUpdate)
 	}
 	// Eight hours on, a downloaded update is not checked again.
-	a.updates.next = tt.Now() // the next check falls due
+	a.updates.next = a.services.Now() // the next check falls due
 	tt.Frame()
 	if f.checks != 1 {
 		t.Fatalf("checked %d times with an update waiting", f.checks)
@@ -515,7 +517,7 @@ func TestSnapshotUpdates(t *testing.T) {
 			}
 			if base, ok := strings.CutSuffix(name, "@narrow"); ok {
 				name = base + "-narrow"
-				tt.SetSize(640, 540)
+				tt.Resize(640, 540)
 			}
 			rel := &fakeRelease{version: "0.2.0", notes: "## 新功能\n\n- 自动更新：在后台下载新版本\n- 侧边栏的更新提示\n\n## 修复\n\n- 修复了分屏时的滚动问题"}
 			switch name {

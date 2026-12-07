@@ -16,6 +16,7 @@ func TestIncrementalLayoutMatchesCompleteLayout(t *testing.T) {
 	for _, kind := range []string{"paragraph", "bullet", "numbered", "quote", "callout", "code", "heading", "section", "cell", "last-cell"} {
 		t.Run(kind, func(t *testing.T) {
 			e, tt := newTester("# Title\n\nfirst paragraph\n\n- parent\n  - child\n\n1. first\n2. second\n\n> quote\n\n> [!TIP]\n> callout\n\n```go\ncode\n```\n\n## Heading\n\n| A | B |\n|---|---|\n| a | b |\n\nafter")
+			tt.SetReduceMotion(true)
 			e.Engine.Insert(document.Columns())
 			for _, block := range e.Doc.Blocks {
 				if block.Kind == "table" {
@@ -37,6 +38,7 @@ func TestIncrementalLayoutMatchesCompleteLayout(t *testing.T) {
 			tt.Frame()
 			check := func() {
 				t.Helper()
+				tt.Frame()
 				pixels := slices.Clone(tt.Image().Pix)
 				for i := range e.rows {
 					e.indexedRow(i)
@@ -49,6 +51,7 @@ func TestIncrementalLayoutMatchesCompleteLayout(t *testing.T) {
 				outline := slices.Clone(e.outline)
 				resizers := slices.Clone(e.resizers)
 				e.ready = false
+				e.invalidate()
 				tt.Frame()
 				if len(rows) != len(e.rows) || math.Abs(float64(height-e.height)) > .001 {
 					t.Fatal("incremental layout changed the document extent")
@@ -79,7 +82,7 @@ func TestIncrementalLayoutMatchesCompleteLayout(t *testing.T) {
 				// against a full layout, including its bars and cell rules.
 				for _, d := range e.decorations {
 					if d.kind == "table" {
-						e.Scroll.Y = d.rect.Y - 50
+						e.Scroll.SetY(d.rect.Y - 50)
 						break
 					}
 				}

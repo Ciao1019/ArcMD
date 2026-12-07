@@ -16,12 +16,13 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestSpaceHomeNavigationAndBack(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1360, 860)
+	tt.Resize(1360, 860)
 	tt.Frame()
 
 	if a.doc == nil || a.doc.rel != "Welcome.md" {
@@ -74,7 +75,7 @@ func TestSpaceHomeNavigationAndBack(t *testing.T) {
 		t.Fatalf("expected one Welcome card under 最近编辑, got %v", matches)
 	}
 	card := matches[0]
-	tt.ClickAt(card.X+card.W/2, card.Y+card.H/2)
+	tt.ClickAt(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/2})
 	tt.Frame()
 	if a.doc == nil || a.doc.rel != "Welcome.md" {
 		t.Fatal("home doc pill did not open Welcome.md")
@@ -83,7 +84,7 @@ func TestSpaceHomeNavigationAndBack(t *testing.T) {
 
 func TestSpaceHomeActionMorphLifecycle(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1360, 860)
+	tt.Resize(1360, 860)
 	a.openSpaceHome()
 	tt.Frame()
 
@@ -249,7 +250,7 @@ func TestSpaceHomeActionMorphLifecycle(t *testing.T) {
 func TestSpaceHomeRhythmUnlinkedAndEnglish(t *testing.T) {
 	a, tt := newTestApp(t)
 	t.Cleanup(func() { i18n.SetLanguage("zh-Hans") })
-	tt.SetSize(1360, 860)
+	tt.Resize(1360, 860)
 
 	// Add a doc with an uncreated wikilink and a tag using ASCII identifiers so
 	// English-mode check can assert zero Chinese UI characters remain.
@@ -278,12 +279,12 @@ func TestSpaceHomeRhythmUnlinkedAndEnglish(t *testing.T) {
 		t.Fatal("missing calendar")
 	}
 	cx, cy := calendar.X+26, calendar.Y+calendar.H-5
-	tt.Move(cx, cy)
+	tt.MoveTo(ui.Point{X: cx, Y: cy})
 	tt.Frame()
 	if a.home.hoverCalIdx != 6 {
 		t.Fatalf("hovering Saturday in the first week selected %d", a.home.hoverCalIdx)
 	}
-	tt.ClickAt(cx, cy)
+	tt.ClickAt(ui.Point{X: cx, Y: cy})
 	tt.Frame()
 	if a.home.selectedDay.IsZero() {
 		t.Fatal("clicking heatmap cell did not select day")
@@ -348,7 +349,7 @@ func TestSpaceHomeRhythmUnlinkedAndEnglish(t *testing.T) {
 
 func TestSpaceHomeFolderExpandAndOpenDoc(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1360, 880)
+	tt.Resize(1360, 880)
 	seedRichSpaceDesk(t, a)
 	a.search.writeSeq++
 	a.refreshTree()
@@ -370,7 +371,7 @@ func TestSpaceHomeFolderExpandAndOpenDoc(t *testing.T) {
 		t.Helper()
 		for _, node := range tt.AccessAll() {
 			if node.Role == ui.RoleButton && node.Name == name && node.Bounds.Y > heading.Y {
-				tt.ClickAt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
+				tt.ClickAt(ui.Point{X: node.Bounds.X + node.Bounds.W/2, Y: node.Bounds.Y + node.Bounds.H/2})
 				settle(tt)
 				return
 			}
@@ -395,9 +396,9 @@ func TestSpaceHomeFolderExpandAndOpenDoc(t *testing.T) {
 		}
 	}
 	if docRect.W <= 0 {
-		t.Fatalf("missing 原生界面的安静感 tile inside expanded drawer (scrollY=%v maxY=%v revealActive=%v heading=%+v)", a.home.scroll.Y, a.home.scroll.MaxY, a.home.revealActive, heading)
+		t.Fatalf("missing 原生界面的安静感 tile inside expanded drawer (scrollY=%v maxY=%v revealActive=%v heading=%+v)", a.home.scroll.Y(), a.home.scroll.MaxY(), a.home.revealActive, heading)
 	}
-	tt.ClickAt(docRect.X+docRect.W/2, docRect.Y+docRect.H/2)
+	tt.ClickAt(ui.Point{X: docRect.X + docRect.W/2, Y: docRect.Y + docRect.H/2})
 	tt.Frame()
 	if a.doc == nil || a.doc.rel != "思考/原生界面的安静感.md" {
 		t.Fatalf("expected 思考/原生界面的安静感.md opened, got %+v", a.doc)
@@ -428,7 +429,7 @@ func TestSpaceHomeFolderExpandAndOpenDoc(t *testing.T) {
 
 func TestSpaceHomeFolderDrawerSmoothExpandSwitchAndCollapse(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1360, 880)
+	tt.Resize(1360, 880)
 	seedRichSpaceDesk(t, a)
 	a.search.writeSeq++
 	a.refreshTree()
@@ -453,7 +454,7 @@ func TestSpaceHomeFolderDrawerSmoothExpandSwitchAndCollapse(t *testing.T) {
 
 	// 1. Click first folder card: drawer enters smoothly before settling.
 	x1, y1 := findFolderCenter("思考")
-	tt.ClickAt(x1, y1)
+	tt.ClickAt(ui.Point{X: x1, Y: y1})
 	tt.Advance(80 * time.Millisecond)
 	tt.Frame()
 	if a.home.openFolder != "思考" {
@@ -473,8 +474,12 @@ func TestSpaceHomeFolderDrawerSmoothExpandSwitchAndCollapse(t *testing.T) {
 	// 2. Manual scroll cancels active reveal glide immediately.
 	a.home.revealActive = true
 	a.home.revealPending = false
-	a.home.revealLastY = a.home.scroll.Y
-	a.home.scroll.Y = max(0, a.home.scroll.Y-12)
+	a.home.revealLastY = a.home.scroll.Y()
+	if a.home.scroll.Y() >= 12 {
+		a.home.scroll.SetY(a.home.scroll.Y() - 12)
+	} else {
+		a.home.scroll.SetY(min(a.home.scroll.MaxY(), a.home.scroll.Y()+12))
+	}
 	tt.Frame()
 	if a.home.revealActive {
 		t.Fatal("expected manual scroll to cancel revealActive")
@@ -486,7 +491,7 @@ func TestSpaceHomeFolderDrawerSmoothExpandSwitchAndCollapse(t *testing.T) {
 	}
 	x2, y2 := findFolderCenter("架构")
 	a.home.revealActive = false
-	tt.ClickAt(x2, y2)
+	tt.ClickAt(ui.Point{X: x2, Y: y2})
 	tt.Frame()
 	if a.home.openFolder != "架构" {
 		t.Fatalf("expected openFolder=架构, got %q", a.home.openFolder)
@@ -504,7 +509,7 @@ func TestSpaceHomeFolderDrawerSmoothExpandSwitchAndCollapse(t *testing.T) {
 		heading = hNow
 	}
 	x2, y2 = findFolderCenter("架构")
-	tt.ClickAt(x2, y2)
+	tt.ClickAt(ui.Point{X: x2, Y: y2})
 	tt.Advance(80 * time.Millisecond)
 	tt.Frame()
 	if a.home.openFolder != "" {
@@ -536,9 +541,9 @@ func TestSpaceHomeCaptureButtonFollowsDeskAppearance(t *testing.T) {
 			t.Fatal("missing desk capture button")
 		}
 		img := tt.Image()
-		pixel := func(x, y int) ui.Color {
+		pixel := func(x, y int) style.Color {
 			col := img.RGBAAt(x, y)
-			return ui.RGB(col.R, col.G, col.B)
+			return style.RGB(col.R, col.G, col.B)
 		}
 		// Compare the rendered label to the padding above it, leaving out the icon and keycap.
 		x, y := int(r.X), int(r.Y)
@@ -557,7 +562,7 @@ func TestSpaceHomeCaptureButtonFollowsDeskAppearance(t *testing.T) {
 
 func TestSpaceHomeTagFills(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1360, 860)
+	tt.Resize(1360, 860)
 	if err := vault.Write(root(a), "Tags.md", "# Tags\n\n#设计\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -566,21 +571,22 @@ func TestSpaceHomeTagFills(t *testing.T) {
 	a.openSpaceHome()
 	for _, appearance := range []string{space.AppearanceLight, space.AppearanceDark} {
 		a.state.ActiveSpace().SetTheme(space.Theme{Colors: []string{"#7DAED5"}, Intensity: 1, Appearance: appearance})
-		tt.Move(0, 0)
+		a.modelChanged()
+		tt.MoveTo(ui.Point{X: 0, Y: 0})
 		tt.Frame()
 		r, ok := tt.Find("#设计")
 		if !ok {
 			t.Fatal("missing home tag")
 		}
 		badge := a.tagBadge("设计", appearance == space.AppearanceDark)
-		for i, want := range []ui.Color{badge.Fill, badge.HoverFill} {
+		for i, want := range []style.Color{badge.Fill, badge.HoverFill} {
 			if i == 1 {
-				tt.Move(r.X+r.W/2, r.Y+r.H/2)
+				tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 				tt.Frame()
 			}
 			// Sample the padding above the label, clear of text and rounded corners.
 			col := tt.Image().RGBAAt(int(r.X+r.W/2), int(r.Y+3))
-			if got := ui.RGB(col.R, col.G, col.B); got != want {
+			if got := style.RGB(col.R, col.G, col.B); got != want {
 				t.Fatalf("%s home tag fill = %v, want %v", appearance, got, want)
 			}
 		}
@@ -677,7 +683,7 @@ func TestSpaceHomeSnapshot(t *testing.T) {
 	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1440, 900)
+			tt.Resize(1440, 900)
 
 			if name == "desk-empty" {
 				_ = os.Remove(filepath.Join(root(a), "Welcome.md"))
@@ -749,7 +755,7 @@ func TestSpaceHomeSnapshot(t *testing.T) {
 				if heading, ok := tt.Find("文件夹近况"); ok {
 					for _, node := range tt.AccessAll() {
 						if node.Role == ui.RoleButton && node.Name == "思考" && node.Bounds.Y > heading.Y {
-							tt.ClickAt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
+							tt.ClickAt(ui.Point{X: node.Bounds.X + node.Bounds.W/2, Y: node.Bounds.Y + node.Bounds.H/2})
 							settle(tt)
 							break
 						}
@@ -765,7 +771,7 @@ func TestSpaceHomeSnapshot(t *testing.T) {
 				if heading, ok := tt.Find("文件夹近况"); ok {
 					for _, node := range tt.AccessAll() {
 						if node.Role == ui.RoleButton && node.Name == "思考" && node.Bounds.Y > heading.Y {
-							tt.ClickAt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
+							tt.ClickAt(ui.Point{X: node.Bounds.X + node.Bounds.W/2, Y: node.Bounds.Y + node.Bounds.H/2})
 							settle(tt)
 							break
 						}
@@ -773,10 +779,10 @@ func TestSpaceHomeSnapshot(t *testing.T) {
 				}
 
 			case "desk-compact":
-				tt.SetSize(1120, 760)
+				tt.Resize(1120, 760)
 				tt.Frame()
 			case "desk-narrow":
-				tt.SetSize(800, 960)
+				tt.Resize(800, 960)
 				tt.Frame()
 			}
 
@@ -807,7 +813,7 @@ func TestDefaultSpaceUsesSunCycleUntilCustomized(t *testing.T) {
 	if sp == nil || sp.Theme == nil || !sp.Theme.IsTimeGradient() || sp.Theme.Intensity != 1 || sp.Theme.Noise != 1 {
 		t.Fatalf("expected default Personal space to start with TimeGradient and max intensity/noise, got %+v", sp)
 	}
-	if len(a.look.stops) != 4 || a.look.stops[0] != ui.Hex("#1B1F4B") || a.look.stops[3] != ui.Hex("#F6B98A") {
+	if len(a.look.stops) != 4 || a.look.stops[0] != style.Hex("#1B1F4B") || a.look.stops[3] != style.Hex("#F6B98A") {
 		t.Fatalf("expected 05:12 Dawn 4-stop gradient, got %+v", a.look.stops)
 	}
 	if a.paperDark {
@@ -816,31 +822,31 @@ func TestDefaultSpaceUsesSunCycleUntilCustomized(t *testing.T) {
 
 	// Advancing clock to 15:20 Afternoon updates look to Afternoon sky and keeps white paper.
 	today = func() time.Time { return time.Date(2026, 12, 3, 15, 20, 0, 0, time.Local) }
-	tt.Frame()
-	if a.look.stops[0] != ui.Hex("#3A8FDB") || a.look.stops[3] != ui.Hex("#F7E9C9") || a.look.Dark || a.paperDark {
+	tt.Advance(time.Minute) // Fire the clock-driven theme update.
+	if a.look.stops[0] != style.Hex("#3A8FDB") || a.look.stops[3] != style.Hex("#F7E9C9") || a.look.Dark || a.paperDark {
 		t.Fatalf("expected 15:20 Afternoon gradient with white paper, got stops=%v lookDark=%v paperDark=%v", a.look.stops, a.look.Dark, a.paperDark)
 	}
 
 	// At 20:05 paper is still white; at 20:06 (past 20:05) paper turns dark; at 05:11 still dark.
 	today = func() time.Time { return time.Date(2026, 12, 3, 20, 5, 0, 0, time.Local) }
-	tt.Frame()
+	tt.Advance(time.Minute) // Fire the clock-driven theme update.
 	if a.paperDark {
 		t.Fatalf("expected white paper at 20:05")
 	}
 	today = func() time.Time { return time.Date(2026, 12, 3, 20, 6, 0, 0, time.Local) }
-	tt.Frame()
+	tt.Advance(time.Minute) // Fire the clock-driven theme update.
 	if !a.paperDark {
 		t.Fatalf("expected dark paper past 20:05 (20:06)")
 	}
 	today = func() time.Time { return time.Date(2026, 12, 4, 5, 11, 0, 0, time.Local) }
-	tt.Frame()
+	tt.Advance(time.Minute) // Fire the clock-driven theme update.
 	if !a.paperDark {
 		t.Fatalf("expected dark paper at 05:11 before 05:12")
 	}
 
 	// Customizing color via theme editor disables TimeGradient and persists custom color.
 	a.editSpace(sp)
-	tt.Frame()
+	settle(tt)
 	if err := tt.Click("将空间颜色设为 Brand 2"); err != nil {
 		t.Fatal(err)
 	}
@@ -854,7 +860,7 @@ func TestDefaultSpaceUsesSunCycleUntilCustomized(t *testing.T) {
 
 	// Clicking Sun Cycle mode restores TimeGradient.
 	a.editSpace(sp)
-	tt.Frame()
+	settle(tt)
 	if err := tt.Click("随时间流转"); err != nil {
 		t.Fatal(err)
 	}
@@ -868,7 +874,7 @@ func TestDefaultSpaceUsesSunCycleUntilCustomized(t *testing.T) {
 }
 
 func TestSunCycleContrastAcross24Hours(t *testing.T) {
-	contrast := func(fg, bg ui.Color) float64 {
+	contrast := func(fg, bg style.Color) float64 {
 		l1 := relLuminance(fg.Over(bg))
 		l2 := relLuminance(bg)
 		if l1 < l2 {
@@ -876,7 +882,7 @@ func TestSunCycleContrastAcross24Hours(t *testing.T) {
 		}
 		return (l1 + 0.05) / (l2 + 0.05)
 	}
-	gradAt := func(stops []ui.Color, y float32) ui.Color {
+	gradAt := func(stops []style.Color, y float32) style.Color {
 		pos := y * float32(len(stops)-1)
 		i := min(len(stops)-2, int(pos))
 		return mixColor(stops[i], stops[i+1], pos-float32(i))
@@ -950,7 +956,7 @@ func TestSunCycleSnapshots(t *testing.T) {
 			today = func() time.Time { return time.Date(2026, 12, 3, sc.hour, sc.min, 0, 0, time.Local) }
 			a, tt := newTestApp(t)
 			a.state.ActiveSpace().Theme.TimeGradient = true
-			tt.SetSize(1440, 900)
+			tt.Resize(1440, 900)
 			seedRichSpaceDesk(t, a)
 			a.openSpaceHome()
 			tt.Frame()
@@ -1222,15 +1228,15 @@ func TestSpaceHomeHeatPaletteAdaptsToSpaceTheme(t *testing.T) {
 	// 1. Neutral / white / zero-intensity Space uses classic GitHub green & crisp neutral grid.
 	neutralLook := lookOf(space.Theme{Colors: []string{"#FFFFFF"}, Intensity: 0, Appearance: space.AppearanceLight}, false)
 	neutralPal := spaceDeskColors(false, neutralLook)
-	if neutralPal.heat[0] != ui.Hex("#EBEDF0") {
+	if neutralPal.heat[0] != style.Hex("#EBEDF0") {
 		t.Fatalf("expected crisp #EBEDF0 empty cell on white/neutral light theme, got %+v", neutralPal.heat[0])
 	}
-	if neutralPal.heatBorder.A == 0 || neutralPal.heat[1] != ui.Hex("#9BE9A8") || neutralPal.heat[4] != ui.Hex("#216E39") {
+	if neutralPal.heatBorder.A == 0 || neutralPal.heat[1] != style.Hex("#9BE9A8") || neutralPal.heat[4] != style.Hex("#216E39") {
 		t.Fatalf("expected GitHub green ramp and visible border, got heat=%+v border=%+v", neutralPal.heat, neutralPal.heatBorder)
 	}
 
 	neutralDark := spaceDeskColors(true, lookOf(space.Theme{Colors: []string{"#222222"}, Intensity: 0, Appearance: space.AppearanceDark}, true))
-	if neutralDark.heat[0] != ui.Hex("#2A2E37") || neutralDark.heat[4] != ui.Hex("#39D353") || neutralDark.heatBorder.A == 0 {
+	if neutralDark.heat[0] != style.Hex("#2A2E37") || neutralDark.heat[4] != style.Hex("#39D353") || neutralDark.heatBorder.A == 0 {
 		t.Fatalf("unexpected dark neutral heat palette: %+v border=%+v", neutralDark.heat, neutralDark.heatBorder)
 	}
 
@@ -1254,7 +1260,7 @@ func TestSpaceHomeHeatPaletteAdaptsToSpaceTheme(t *testing.T) {
 
 func TestSpaceHomeSingleFolderKeepsGridColumnWidth(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1360, 880)
+	tt.Resize(1360, 880)
 	// Remove Welcome.md so Journal is the only folder and there are no root docs creating extra noise.
 	_ = os.Remove(filepath.Join(root(a), "Welcome.md"))
 	a.search.writeSeq++
@@ -1278,7 +1284,7 @@ func TestSpaceHomeSingleFolderKeepsGridColumnWidth(t *testing.T) {
 		t.Fatalf("expected single folder card to keep 4-column width (150 < W < 320), got %+v", cardRect)
 	}
 
-	tt.ClickAt(cardRect.X+cardRect.W/2, cardRect.Y+cardRect.H/2)
+	tt.ClickAt(ui.Point{X: cardRect.X + cardRect.W/2, Y: cardRect.Y + cardRect.H/2})
 	settle(tt)
 	if a.home.openFolder != "Journal" || !tt.HasText("Ideas") {
 		t.Fatalf("expected Journal drawer opened cleanly, openFolder=%q texts=%v", a.home.openFolder, tt.Texts())

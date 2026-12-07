@@ -613,10 +613,12 @@ func (a *App) refreshSearch() {
 	cachePath := a.searchCachePath()
 	s.busy = true
 	done := func(ix *search.Index) {
-		if s.index != ix {
-			s.invalidateOverlay()
-		}
+		changed := s.index != ix
 		s.index, s.indexedSeq, s.busy = ix, snapSeq, false
+		if changed {
+			s.invalidateOverlay()
+			a.modelChanged()
+		}
 		if s.again {
 			s.again = false
 			a.refreshSearch()
@@ -762,8 +764,8 @@ func (a *App) openAtTextTerm(id, rel, query, term string) {
 			needle = strings.TrimSpace(query)
 		}
 		if needle != "" {
-			a.doc.dbView.SearchQuery = needle
-			a.doc.dbView.SearchOpen = true
+			a.doc.dbView.SearchQuery.Set(needle)
+			a.doc.dbView.SearchOpen.Set(true)
 		}
 		return
 	}

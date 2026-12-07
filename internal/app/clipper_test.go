@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/ui"
 )
 
 type stubClipAIProvider struct {
@@ -423,7 +424,7 @@ func TestClipperSettingsSnapshot(t *testing.T) {
 	for _, variant := range []string{"light", "dark"} {
 		t.Run(variant, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(960, 680)
+			tt.Resize(960, 680)
 			if variant == "dark" {
 				tt.SetDark(true)
 			}
@@ -438,7 +439,7 @@ func TestClipperSettingsSnapshot(t *testing.T) {
 			}
 			// Scroll the Settings › AI pane to the bottom so the Web Clipper card is centered in view.
 			for range 8 {
-				tt.Scroll(560, 360, 0, 180)
+				tt.Scroll(ui.Point{X: 560, Y: 360}, 0, 180)
 			}
 			for range 3 {
 				tt.Frame()

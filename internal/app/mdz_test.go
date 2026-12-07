@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mdz"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	"github.com/egoist/mygo/ui"
 )
 
 func buildTestProjectMDZ(t testing.TB) []byte {
@@ -262,7 +263,7 @@ func TestOpenMultiPageProjectMDZAndNavigation(t *testing.T) {
 
 func TestMDZDirectLinkClickInView(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1000, 680)
+	tt.Resize(1000, 680)
 	sp := a.state.ActiveSpace()
 	raw, err := mdz.Build(mdz.WriteOptions{
 		Manifest: mdz.Manifest{
@@ -291,7 +292,7 @@ func TestMDZDirectLinkClickInView(t *testing.T) {
 	}
 	// Single-click the link on index.md without holding Cmd/Ctrl.
 	for dy := float32(28); dy <= 140; dy += 10 {
-		tt.ClickAt(b.X+b.W*0.32, b.Y+dy)
+		tt.ClickAt(ui.Point{X: b.X + b.W*0.32, Y: b.Y + dy})
 		settle(tt)
 		if a.doc.mdz.currentPage == "guide/setup.md" {
 			break
@@ -308,7 +309,7 @@ func TestMDZDirectLinkClickInView(t *testing.T) {
 	}
 	blocked := false
 	for dy := float32(28); dy <= 140; dy += 10 {
-		tt.ClickAt(b.X+b.W*0.32, b.Y+dy)
+		tt.ClickAt(ui.Point{X: b.X + b.W*0.32, Y: b.Y + dy})
 		tt.Frame()
 		if tt.HasText("该链接指向归档外部文件，已按安全策略拦截。") {
 			blocked = true
@@ -568,7 +569,7 @@ func TestMDZBugFixes(t *testing.T) {
 
 	t.Run("toggleOutline_collapses_multipage_rail_and_opens_outline", func(t *testing.T) {
 		a, tt := newTestApp(t)
-		tt.SetSize(1200, 760)
+		tt.Resize(1200, 760)
 		sp := a.state.ActiveSpace()
 		raw, err := mdz.Build(mdz.WriteOptions{
 			Manifest: mdz.Manifest{
@@ -729,7 +730,7 @@ func TestMDZSnapshot(t *testing.T) {
 	// 1. Single-page .mdz light
 	t.Run("mdz-single-light", func(t *testing.T) {
 		a, tt := newTestApp(t)
-		tt.SetSize(1120, 720)
+		tt.Resize(1120, 720)
 		sp := a.state.ActiveSpace()
 		cover := makeBookSnapshotPNG(t, 640, 180, color.RGBA{30, 88, 210, 255}, color.RGBA{238, 245, 255, 255}, color.RGBA{96, 165, 250, 255})
 		diag := makeBookSnapshotPNG(t, 440, 180, color.RGBA{16, 138, 92, 255}, color.RGBA{240, 253, 244, 255}, color.RGBA{52, 211, 153, 255})
@@ -765,7 +766,7 @@ func TestMDZSnapshot(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1120, 720)
+			tt.Resize(1120, 720)
 			tt.SetDark(dark)
 			sp := a.state.ActiveSpace()
 			if err := os.WriteFile(filepath.Join(sp.Root, "ArcMD 架构手册.mdz"), buildTestProjectMDZ(t), 0o644); err != nil {
@@ -781,7 +782,7 @@ func TestMDZSnapshot(t *testing.T) {
 	// 4. Ambiguous entry point picker
 	t.Run("mdz-picker-light", func(t *testing.T) {
 		a, tt := newTestApp(t)
-		tt.SetSize(1120, 720)
+		tt.Resize(1120, 720)
 		sp := a.state.ActiveSpace()
 		ambig := makeCustomZIPForTest(t, map[string][]byte{
 			"guide/getting-started.md": []byte("# Getting Started\n"),

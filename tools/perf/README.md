@@ -90,16 +90,14 @@ it never pools the samples to manufacture a new P95.
 
 ## Timing boundary
 
-Quiet.md's `window.draw` constructs a scene; `window.present` is separate. MyGo's
-normal `ui.Tester` also software-rasterizes and settles up to 20 frames, so timing
-`Tester.Type` would not be equivalent.
+Quiet.md's `window.draw` constructs a scene and `window.present` submits it.
+MyGo’s retained `ui.Tester` dispatches input and produces a frame in each call
+to `Type`, `Key`, or `Scroll`.
 
-`go run ./tools/perf overlay <directory>` copies MyGo v0.11.1 and writes a temporary
-modfile plus Go build overlay. The adapter skips `headless.present` rasterization,
-turns off test-only label collection, dispatches one real input event, and calls
-the normal runtime's `runFrame` exactly once. Rendering, layout, text shaping,
-editor logic, shell, and undo remain unchanged. `PerfSnapshot` rasterizes outside
-the timers. The source patch is version-guarded and inspectable in `overlay/`.
+`go run ./tools/perf overlay <directory>` copies MyGo v1.0.0-beta.4 and writes a
+temporary modfile and build overlay. The overlay adds a timing adapter that
+dispatches one input event and runs one tester frame at the virtual clock
+time. Snapshots use `Tester.Image` outside the timers.
 
 Both frame timers exclude event dispatch (reported separately), GPU presentation,
 display latency, and initial loading. Neither measures key-to-photon latency.

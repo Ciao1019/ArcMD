@@ -88,7 +88,7 @@ func makeSamplePDFBytes(t *testing.T) []byte {
 
 func TestDOCXExportEndToEndAllRichBlocksAndMedia(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1240, 800)
+	tt.Resize(1240, 800)
 	settle(tt)
 
 	spaceRoot := root(a)
@@ -436,6 +436,7 @@ $$
 	// 6. Second export via Command Palette creates numbered AllInOne 2.docx without overwriting.
 	a.openPalette()
 	a.palette.query = "导出 Word"
+	a.modelChanged()
 	settle(tt)
 	if err := tt.Click("导出 Word (.docx)"); err != nil {
 		t.Fatalf("palette click 导出 Word (.docx): %v", err)
@@ -448,7 +449,7 @@ $$
 
 func TestDOCXExportCancellation(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1240, 800)
+	tt.Resize(1240, 800)
 
 	md := "# 取消导出测试\n\n```mermaid\nflowchart TD\n  A --> B\n```\n"
 	if err := writeNative(root(a), "CancelWord.arcmd", md); err != nil {

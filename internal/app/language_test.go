@@ -11,7 +11,7 @@ func TestEnglishInterface(t *testing.T) {
 	a, tt := newTestApp(t)
 	t.Cleanup(func() { i18n.SetLanguage("zh-Hans") })
 	tt.Frame()
-	if _, ok := tt.Access("新建"); !ok {
+	if _, ok := tt.AccessNamed("新建"); !ok {
 		t.Fatal("Chinese by default")
 	}
 	a.openSettings(tabAppearance)
@@ -19,10 +19,12 @@ func TestEnglishInterface(t *testing.T) {
 	if err := tt.Click("English"); err != nil {
 		t.Fatal(err)
 	}
-	a.settingsOpen = false
+	if err := tt.Click("Close"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
-	_, hasEN := tt.Access("New")
-	_, hasZH := tt.Access("新建")
+	_, hasEN := tt.AccessNamed("New")
+	_, hasZH := tt.AccessNamed("新建")
 	if !i18n.English() || !hasEN || hasZH {
 		t.Fatal("the interface shows English", tt.Texts())
 	}
@@ -35,7 +37,9 @@ func TestEnglishInterface(t *testing.T) {
 	if !tt.HasText("Command Bar") || !tt.HasText("Today's Note") {
 		t.Fatal("labels made at start follow the language", tt.Texts())
 	}
-	a.settingsOpen = false
+	if err := tt.Click("Close"); err != nil {
+		t.Fatal(err)
+	}
 	a.notify("保存 %s 失败。%v", "x", "y")
 	tt.Frame()
 	if !tt.HasText("Couldn't save x. y") {

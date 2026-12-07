@@ -13,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -227,6 +228,7 @@ func TestQASearchToolStepJumpAndLiveToggle(t *testing.T) {
 	}
 	s.turns = []*qaTurn{liveTurn}
 	s.cancel = func() {}
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("召回 1 段") {
 		t.Fatalf("live timeline should start open: %q", tt.Texts())
@@ -312,6 +314,7 @@ func TestQAStopAndRetry(t *testing.T) {
 	s.history = append(s.history, agent.Message{Role: agent.User, Text: "q"})
 	_, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("一半") {
 		t.Fatalf("partial answer: %q", tt.Texts())
@@ -366,8 +369,8 @@ func TestQASettingsKeepTheKeyInTheStore(t *testing.T) {
 	// A preset fills the address.
 	tt.Click("常用服务")
 	tt.Frame()
-	if err := tt.ChooseMenuItem("DeepSeek"); err != nil {
-		t.Fatalf("%v: %q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "DeepSeek"); err != nil {
+		t.Fatalf("%v: %q", err, uitest.Menu(tt))
 	}
 	tt.Frame()
 	if a.prefs.AI.Provider != "deepseek" || a.prefs.AI.BaseURL != "https://api.deepseek.com" {

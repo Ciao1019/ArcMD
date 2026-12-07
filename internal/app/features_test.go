@@ -54,7 +54,8 @@ func TestWikiLinks(t *testing.T) {
 	if !ok {
 		t.Fatal("no bounds")
 	}
-	tt.ClickAtWith(ui.Cmd, surface.X+r.X, surface.Y+r.Y+r.H/2)
+	tt.Press(ui.Point{X: surface.X + r.X, Y: surface.Y + r.Y + r.H/2}, ui.Cmd)
+	tt.Release(ui.Point{X: surface.X + r.X, Y: surface.Y + r.Y + r.H/2})
 	tt.Frame()
 	if a.doc.rel != "Journal/Ideas.md" {
 		t.Fatalf("⌘-click opened %q", a.doc.rel)
@@ -152,7 +153,7 @@ func TestFocusModeAndNarrowWindow(t *testing.T) {
 	if a.focus || !tt.HasText("收藏") {
 		t.Fatal("focus mode did not end")
 	}
-	tt.SetSize(800, 700)
+	tt.Resize(800, 700)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -164,14 +165,14 @@ func TestFocusModeAndNarrowWindow(t *testing.T) {
 	if a.folded() {
 		t.Fatal("⌘\\ did not show the sidebar in a narrow window")
 	}
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	tt.Frame()
-	tt.SetSize(800, 700)
+	tt.Resize(800, 700)
 	tt.Frame()
 	if !a.folded() {
 		t.Error("narrowing again kept the sidebar shown")
 	}
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	tt.Frame()
 	if a.folded() {
 		t.Error("widening did not bring the sidebar back")
@@ -293,7 +294,7 @@ func TestPaginate(t *testing.T) {
 	ed := editor.New(md.String())
 	o := editor.Options{Width: paperWidth, Theme: documentTheme(false), Page: pageStyle(false)}
 	var tops []float32
-	ui.Render(func(c *ui.Context) { tops = ed.Paginate(o, 1000) }, 100, 100, 1)
+	ui.Render(func() { tops = ed.Paginate(o, 1000) }, 100, 100, 1)
 	if len(tops) < 3 {
 		t.Fatalf("pages %v", tops)
 	}
@@ -381,7 +382,7 @@ func TestPageIconAndCover(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Frame()
 	a.doc.ed.EditPageIcon()
-	tt.Frame()
+	settle(tt)
 	if err := tt.Click("图标：🚀"); err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +390,7 @@ func TestPageIconAndCover(t *testing.T) {
 		t.Fatalf("icon %q", a.doc.ed.Doc.Icon)
 	}
 	a.doc.ed.EditCover()
-	tt.Frame()
+	settle(tt)
 	if err := tt.Click("封面：海"); err != nil {
 		t.Fatal(err)
 	}

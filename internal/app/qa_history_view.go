@@ -1,12 +1,13 @@
 package app
 
 import (
-	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,25 +28,23 @@ func (a *App) clearQAHistoryDeletePrompt() {
 	a.qa.historyDeleteTitle = ""
 }
 
-func qaHistoryIconButton(c *ui.Context, key string, icon *ui.SVG, label, tip string) ui.Element {
+func qaHistoryIconButton(key string, icon *ui.SVG, label, tip string) ui.Element {
+	c := ui.Current()
 	t := c.Theme()
-	b := ui.Box(c.Key(key)).Size(26, 26).Radius(6).Center().
-		Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
+	b := ui.Box().Key(key).Style(style.Width(26), style.Height(26)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).
 		Label(label).Tooltip(tip)
-	ink := t.Text.Alpha(0.68)
-	if b.Hovered() {
-		b.Background(hoverFill(t))
-		ink = t.Text
-	}
+	ink := hoverValue(hoverState(b), style.Palette.Text.Alpha(0.68), style.Palette.Text)
+	b.Style(style.Hover(style.Background(hoverFill(t))))
 	b.Children(func() {
-		ui.Icon(c, icon).FontSize(14).TextColor(ink)
+		ui.Icon(icon).Style(style.FontSize(14), style.TextColor(ink))
 	})
 	return b
 }
 
 // qaHistoryDrawer renders the in-card historical conversations drawer and its
 // click-outside scrim inside qa-card.
-func (a *App) qaHistoryDrawer(c *ui.Context, spaceID string, s *qaSession) {
+func (a *App) qaHistoryDrawer(spaceID string, s *qaSession) {
+	c := ui.Current()
 	if !a.qa.historyOpen || strings.TrimSpace(spaceID) == "" {
 		return
 	}
@@ -60,114 +59,108 @@ func (a *App) qaHistoryDrawer(c *ui.Context, spaceID string, s *qaSession) {
 		}
 	}
 
-	scrim := ui.Box(c.Key("qa-history-scrim")).Absolute().Left(0).Right(0).Top(0).Bottom(0).ZIndex(10).
-		Background(modalScrim(a.look.Dark || t.Dark)).
-		Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(i18n.T("关闭历史对话"))
-	if !c.Preferences().ReduceMotion {
-		scrim.Transition(ui.ElementTransition{
-			Duration:     200 * time.Millisecond,
-			Ease:         ui.EaseOut,
-			ExitDuration: 170 * time.Millisecond,
-			ExitEase:     ui.EaseIn,
-			Enter:        &ui.Motion{Opacity: 0},
-			Exit:         &ui.Motion{Opacity: 0},
-		})
-	}
-	if scrim.Clicked() {
-		a.closeQAHistory()
-	}
+	scrim := ui.Box().Key("qa-history-scrim").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0), style.ZIndex(10), style.Background(modalScrim(a.look.Dark || t.Dark)), style.Cursor(style.CursorPointer)).Role(ui.RoleButton).Label(i18n.T("关闭历史对话"))
 
-	drawer := ui.Column(c.Key("qa-history-drawer")).Absolute().Left(0).Top(0).Bottom(0).Width(drawerW).ZIndex(11).
-		Background(col.fill.Alpha(0.96)).
-		BorderWidth(0, 1, 0, 0).BorderColor(separator(t)).
-		Shadow(6, 0, 24, 0, col.shadow).Clip().
+	if !c.Preferences().ReduceMotion {
+		scrim.Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: 170 * time.Millisecond, ExitEase: ui.EaseIn, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0))))
+	}
+	scrim.OnClick(func() {
+		a.closeQAHistory()
+	})
+
+	drawer := ui.Column().Key("qa-history-drawer").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0), style.Width(drawerW), style.ZIndex(11), style.Background(col.fill.Alpha(0.96)), style.BorderColor(separator(t)), style.Shadow(style.BoxShadow{X: 6, Y: 0, Blur: 24, Spread: 0, Color: col.shadow}), style.Overflow(style.Clip), style.BorderWidth(0, 1, 0, 0)).
 		Role(ui.RoleGroup).Label(i18n.T("历史对话"))
+	drawer.Focusable().AutoFocus().OnShortcut(0, ui.KeyEscape, func() {
+		if a.qa.historySearchOpen {
+			a.qa.historySearchOpen = false
+			a.qa.historyQuery = ""
+		} else {
+			a.closeQAHistory()
+		}
+		a.modelChanged()
+	})
 	if !c.Preferences().ReduceMotion {
 		drawerSpring := ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.02}}
-		drawer.Transition(ui.ElementTransition{
-			Animation:    &drawerSpring,
-			ExitDuration: 180 * time.Millisecond,
-			ExitEase:     ui.EaseIn,
-			Enter:        &ui.Motion{XPercent: -100, Opacity: 0.85},
-			Exit:         &ui.Motion{XPercent: -100, Opacity: 0.6},
-		})
+		drawer.Style(style.Of(ui.Animate(&ui.Transition{Animation: drawerSpring, ExitDuration: 180 * time.Millisecond, ExitEase: ui.EaseIn, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.TranslatePercent(-100, 0), style.Opacity(0.85)), style.Exit(style.TranslatePercent(-100, 0), style.Opacity(0.6))))
 	}
 
 	drawer.Children(func() {
-		ui.Column(c.Key("qa-history-inner")).Grow(1).MinHeight(0).Padding(10, 8, 8, 8).Gap(6).Children(func() {
+		ui.Column().Key("qa-history-inner").Style(style.Grow(1), style.MinHeight(0), style.Padding(10, 8, 8, 8), style.Gap(6)).Children(func() {
 			// Top header bar (32 DIP): switches cleanly between title+actions and inline search.
-			if a.qa.historySearchOpen {
-				bar := ui.Row(c.Key("qa-history-search-bar")).Height(32).Padding(0, 2, 0, 8).Gap(4).Radius(8).
-					AlignItems(ui.Center).Background(field(t)).Border(1, t.Border.Alpha(0.45))
-				bar.Children(func() {
-					ui.Icon(c, iconSearch).FontSize(13).TextColor(t.TextMuted).Shrink(0)
-					in := a.textInput(c.Key("qa-history-query"), &a.qa.historyQuery).
-						Grow(1).MinWidth(0).Height(28).Background(ui.Transparent).
-						Border(0, ui.Transparent).FocusRing(false).
-						Placeholder(i18n.T("搜索对话")).Label(i18n.T("搜索对话")).AutoFocus()
-					if in.Focused() {
-						bar.Border(1, t.Accent.Alpha(0.55))
-					}
-					if in.Shortcut(0, ui.KeyEscape) {
-						a.qa.historySearchOpen = false
-						a.qa.historyQuery = ""
-					}
-					if qaHistoryIconButton(c, "qa-history-search-close", iconX, i18n.T("关闭搜索"), i18n.T("关闭搜索")).Clicked() {
-						a.qa.historySearchOpen = false
-						a.qa.historyQuery = ""
-					}
-				})
-			} else {
-				ui.Row(c.Key("qa-history-head")).Height(32).Padding(0, 2, 0, 6).Gap(2).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, i18n.T("历史对话")).FontSize(12.5).FontWeight(600).TextColor(col.title).SingleLine().Shrink(1).MinWidth(0)
-					ui.Spacer(c)
-					if qaHistoryIconButton(c, "qa-history-new", iconNewChat, i18n.T("新对话"), i18n.T("新对话")).Clicked() {
-						a.newQASession(spaceID)
-					}
-					if qaHistoryIconButton(c, "qa-history-search", iconSearch, i18n.T("搜索对话"), i18n.T("搜索对话")).Clicked() {
-						a.qa.historySearchOpen = true
-					}
-					if qaHistoryIconButton(c, "qa-history-close", iconX, i18n.T("关闭"), i18n.T("关闭")).Clicked() {
-						a.closeQAHistory()
-					}
-				})
-			}
-
-			ui.Box(c).Height(1).Background(separator(t))
-
-			list := a.qaSessionList(spaceID)
-			buckets := qaHistoryBuckets(list, c.Now(), a.qa.historyQuery)
-			ui.Scroll(c.Key("qa-history-scroll-"+spaceID)).Grow(1).MinHeight(0).Padding(2, 0, 6, 0).Gap(2).Children(func() {
-				if len(buckets) == 0 {
-					msg := i18n.T("还没有历史对话，从新对话开始吧")
-					if strings.TrimSpace(a.qa.historyQuery) != "" {
-						msg = i18n.T("没有匹配的对话")
-					}
-					ui.Column(c.Key("qa-history-empty")).Padding(24, 10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, msg).FontSize(12).LineHeight(1.5).TextColor(t.TextMuted).TextAlign(ui.Center)
-					})
-					return
-				}
-
-				for bi, bucket := range buckets {
-					topPad := float32(2)
-					if bi > 0 {
-						topPad = 8
-					}
-					ui.Column(c.Key("bucket-"+bucket.Key)).Padding(topPad, 0, 0, 0).Gap(2).Children(func() {
-						ui.Text(c, bucket.Label).FontSize(11).FontWeight(500).
-							TextColor(t.TextMuted).Padding(2, 8, 2, 8).NoWrap()
-						for _, item := range bucket.Sessions {
-							a.qaHistoryRow(c, spaceID, s, item, col)
+			ui.DynamicOn(func() bool { a.watchModel(); return a.qa.historySearchOpen }, func(searching bool) {
+				if searching {
+					bar := ui.Row().Key("qa-history-search-bar").Style(style.Height(32), style.Padding(0, 2, 0, 8), style.Gap(4), style.Radius(8), style.Align(style.Center), style.Background(field(t)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.45)))
+					bar.Children(func() {
+						ui.Icon(iconSearch).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+						in := a.textInput(&a.qa.historyQuery).Placeholder(i18n.T("搜索对话"))
+						in.Style(style.Grow(1), style.MinWidth(0), style.Height(28), style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent)).FocusRing(false).Label(i18n.T("搜索对话")).AutoFocus()
+						if in.Focused() {
+							bar.Style(style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.55)))
 						}
+						in.OnShortcut(0, ui.KeyEscape, func() {
+							a.qa.historySearchOpen = false
+							a.qa.historyQuery = ""
+						})
+						qaHistoryIconButton("qa-history-search-close", iconX, i18n.T("关闭搜索"), i18n.T("关闭搜索")).OnClick(func() {
+							a.qa.historySearchOpen = false
+							a.qa.historyQuery = ""
+						})
+					})
+				} else {
+					ui.Row().Key("qa-history-head").Style(style.Height(32), style.Padding(0, 2, 0, 6), style.Gap(2), style.Align(style.Center)).Children(func() {
+						ui.Text(i18n.T("历史对话")).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(col.title), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+						ui.Spacer()
+						qaHistoryIconButton("qa-history-new", iconNewChat, i18n.T("新对话"), i18n.T("新对话")).OnClick(func() {
+							a.newQASession(spaceID)
+						})
+						qaHistoryIconButton("qa-history-search", iconSearch, i18n.T("搜索对话"), i18n.T("搜索对话")).OnClick(func() {
+							a.qa.historySearchOpen = true
+						})
+						qaHistoryIconButton("qa-history-close", iconX, i18n.T("关闭"), i18n.T("关闭")).OnClick(func() {
+							a.closeQAHistory()
+						})
 					})
 				}
+
+			})
+			ui.Box().Style(style.Height(1), style.Background(separator(t)))
+
+			list := ui.NewMemoFunc(func() []agent.SessionSummary { a.watchModel(); return slices.Clone(a.qaSessionList(spaceID)) }, slices.Equal)
+			ui.ScrollView().Key("qa-history-scroll-"+spaceID).Style(style.Grow(1), style.MinHeight(0), style.Padding(2, 0, 6, 0), style.Gap(2)).Children(func() {
+				query := ui.NewMemo(func() string { a.watchModel(); return a.qa.historyQuery })
+				ui.Dynamic(func() {
+					buckets := qaHistoryBuckets(list.Get(), c.Now(), query.Get())
+					if len(buckets) == 0 {
+						msg := i18n.T("还没有历史对话，从新对话开始吧")
+						if strings.TrimSpace(a.qa.historyQuery) != "" {
+							msg = i18n.T("没有匹配的对话")
+						}
+						ui.Column().Key("qa-history-empty").Style(style.Padding(24, 10), style.Align(style.Center)).Children(func() {
+							ui.Text(msg).Style(style.FontSize(12), style.LineHeight(1.5), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center))
+						})
+						return
+					}
+
+					for bi, bucket := range buckets {
+						topPad := float32(2)
+						if bi > 0 {
+							topPad = 8
+						}
+						ui.Column().Key("bucket-"+bucket.Key).Style(style.Padding(topPad, 0, 0, 0), style.Gap(2)).Children(func() {
+							ui.Text(bucket.Label).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.Padding(2, 8, 2, 8), style.NoWrap(true))
+							for _, item := range bucket.Sessions {
+								a.qaHistoryRow(spaceID, s, item, col)
+							}
+						})
+					}
+				})
 			})
 		})
 	})
 }
 
-func (a *App) qaHistoryRow(c *ui.Context, spaceID string, s *qaSession, item agent.SessionSummary, col previewLook) {
+func (a *App) qaHistoryRow(spaceID string, s *qaSession, item agent.SessionSummary, col previewLook) {
+	c := ui.Current()
 	t := c.Theme()
 	title := strings.TrimSpace(item.Title)
 	if title == "" {
@@ -175,87 +168,88 @@ func (a *App) qaHistoryRow(c *ui.Context, spaceID string, s *qaSession, item age
 	}
 	active := s != nil && s.id != "" && item.SessionID == s.id
 
-	row := ui.Row(c.Key("sess-"+item.SessionID)).Height(32).Radius(8).
-		AlignItems(ui.Center).Padding(0, 4, 0, 8).Gap(2)
+	row := ui.Row().Key("sess-"+item.SessionID).Style(style.Height(32), style.Radius(8), style.Align(style.Center), style.Padding(0, 4, 0, 8), style.Gap(2))
 	// Suppress row hover actions while the delete confirmation modal is open
 	// so the modal's "删除对话" button is unambiguous and the background stays calm.
-	rowHovered := row.Hovered() && a.qa.historyDeleteID == ""
+	over := hoverState(row)
+	rowHovered := func() bool { a.watchModel(); return over.Get() && a.qa.historyDeleteID == "" }
 
-	ink := t.Text.Alpha(0.80)
+	ink := style.Palette.Text.Alpha(0.80)
 	weight := 400
 	switch {
 	case active:
-		row.Background(glassHover(t)).Border(1, col.hairline)
+		row.Style(style.Background(glassHover(t))).Style(style.BorderWidth(1), style.BorderColor(col.hairline))
 		ink = col.title
 		weight = 500
-	case rowHovered:
-		row.Background(hoverFill(t))
-		ink = col.title
+	default:
+		row.Style(style.Background(func() style.Color {
+			if rowHovered() {
+				return hoverFill(t)
+			}
+			return style.Transparent
+		}))
 	}
 
 	row.Children(func() {
-		openBtn := ui.Row(c.Key("open")).Grow(1).MinWidth(0).Height(32).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(title).AccessSelected(active)
+		openBtn := ui.Row().Key("open").Style(style.Grow(1), style.MinWidth(0), style.Height(32), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(title).AccessSelected(active)
 		openBtn.Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(weight).TextColor(ink).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(title).Style(style.FontSize(13), style.FontWeight(style.Weight(weight)), style.TextColor(func() style.Color {
+				if rowHovered() {
+					return col.title
+				}
+				return ink
+			}), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 		})
-		if openBtn.Clicked() {
+		openBtn.OnClick(func() {
 			a.switchQASession(spaceID, item.SessionID)
-		}
+		})
 
-		if item.Pinned || rowHovered {
+		ui.Show(func() bool { return item.Pinned || rowHovered() }, func() {
 			pinLabel := i18n.T("置顶对话")
 			if item.Pinned {
 				pinLabel = i18n.T("取消置顶")
 			}
-			pinBtn := ui.Box(c.Key("pin")).Size(24, 24).Radius(6).Center().Shrink(0).
-				Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
+			pinBtn := ui.Box().Key("pin").Style(style.Width(24), style.Height(24)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).
 				Label(pinLabel).Tooltip(pinLabel)
-			pinInk := t.TextMuted
+			pinInk := style.Palette.TextMuted
 			if item.Pinned {
-				pinInk = t.Accent.Alpha(0.85)
+				pinInk = style.Palette.Accent.Alpha(0.85)
 			}
-			if pinBtn.Hovered() {
-				pinBtn.Background(hoverFill(t))
-				if item.Pinned {
-					pinInk = t.Accent
-				} else {
-					pinInk = t.Text
-				}
+			pinHot := style.Palette.Text
+			if item.Pinned {
+				pinHot = style.Palette.Accent
 			}
+			pinColor := hoverValue(hoverState(pinBtn), pinInk, pinHot)
+			pinBtn.Style(style.Hover(style.Background(hoverFill(t))))
 			pinBtn.Children(func() {
-				ui.Icon(c, iconPin).FontSize(12.5).TextColor(pinInk)
+				ui.Icon(iconPin).Style(style.FontSize(12.5), style.TextColor(pinColor))
 			})
-			if pinBtn.Clicked() {
+			pinBtn.OnClick(func() {
 				a.togglePinQASession(spaceID, item.SessionID)
-			}
-		}
-
-		if rowHovered {
-			delLabel := i18n.T("删除对话")
-			delBtn := ui.Box(c.Key("del")).Size(24, 24).Radius(6).Center().Shrink(0).
-				Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
-				Label(delLabel).Tooltip(delLabel)
-			delInk := t.TextMuted
-			if delBtn.Hovered() {
-				delBtn.Background(t.Danger.Alpha(0.10))
-				delInk = t.Danger
-			}
-			delBtn.Children(func() {
-				ui.Icon(c, iconTrash).FontSize(12.5).TextColor(delInk)
 			})
-			if delBtn.Clicked() {
+		})
+
+		ui.Show(rowHovered, func() {
+			delLabel := i18n.T("删除对话")
+			delBtn := ui.Box().Key("del").Style(style.Width(24), style.Height(24)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).
+				Label(delLabel).Tooltip(delLabel)
+			delInk := hoverValue(hoverState(delBtn), style.Palette.TextMuted, style.Palette.Danger)
+			delBtn.Style(style.Hover(style.Background(style.Palette.Danger.Alpha(0.10))))
+			delBtn.Children(func() {
+				ui.Icon(iconTrash).Style(style.FontSize(12.5), style.TextColor(delInk))
+			})
+			delBtn.OnClick(func() {
 				a.qa.historyDeleteSpace = spaceID
 				a.qa.historyDeleteID = item.SessionID
 				a.qa.historyDeleteTitle = title
-			}
-		}
+			})
+		})
 	})
 }
 
 // qaHistoryDeleteModal confirms permanent deletion of a historical session
 // using the app's unified spaceModal and button primitives.
-func (a *App) qaHistoryDeleteModal(c *ui.Context) {
+func (a *App) qaHistoryDeleteModal() {
 	if a.qa.historyDeleteID == "" || a.qa.historyDeleteSpace == "" {
 		return
 	}
@@ -265,26 +259,23 @@ func (a *App) qaHistoryDeleteModal(c *ui.Context) {
 	if title == "" {
 		title = i18n.T("新对话")
 	}
-	open := true
-	a.spaceModal(c, "qa-history-delete-modal", &open, func(t *ui.Theme) {
-		ui.Column(c.Key("qa-history-delete-body")).Width(360).Gap(14).Children(func() {
-			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, i18n.T("删除对话？")).FontSize(16).FontWeight(600)
-				ui.Text(c, fmt.Sprintf(i18n.T("确定要永久删除「%s」吗？此操作无法撤销。"), title)).
-					FontSize(13).LineHeight(1.5).TextColor(t.TextMuted)
+	open := a.qa.historyDeleteID != ""
+	a.spaceModalWithDismiss("qa-history-delete-modal", &open, func() { a.clearQAHistoryDeletePrompt() }, func(t *ui.Theme) {
+		ui.Column().Key("qa-history-delete-body").Style(style.Width(360), style.Gap(14)).Children(func() {
+			ui.Column().Style(style.Gap(6)).Children(func() {
+				ui.Text(i18n.T("删除对话？")).Style(style.FontSize(16), style.FontWeight(600))
+				ui.Textf(i18n.T("确定要永久删除「%s」吗？此操作无法撤销。"), title).
+					Style(style.FontSize(13), style.LineHeight(1.5), style.TextColor(t.TextMuted))
 			})
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Spacer(c)
-				if a.button(c, "qa-del-cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Spacer()
+				a.button("qa-del-cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(func() {
 					a.clearQAHistoryDeletePrompt()
-				}
-				if a.button(c, "qa-del-confirm", i18n.T("删除对话"), sbtnDanger, false).Clicked() {
+				})
+				a.button("qa-del-confirm", i18n.T("删除对话"), sbtnDanger, false).OnClick(func() {
 					a.deleteQASession(spaceID, sessionID)
-				}
+				})
 			})
 		})
 	})
-	if !open {
-		a.clearQAHistoryDeletePrompt()
-	}
 }

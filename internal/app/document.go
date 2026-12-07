@@ -29,6 +29,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/history"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo/ui"
@@ -89,7 +90,7 @@ type document struct {
 	baselineOrigRuns           map[string][]model.Run
 	loadErr                    error
 	preview                    string
-	previewScroll              ui.ScrollState
+	previewScroll              uistate.ScrollPosition
 	previewCaret               int
 	previewCaretPending        bool
 	previewScrollCenterPending bool
@@ -902,7 +903,7 @@ func (d *document) toggleMode() {
 		d.previewCaret = editor.MarkdownSourceOffset(doc, d.preview, anchor)
 		d.sourceCaret = d.previewCaret
 		d.sourceSelStart, d.sourceSelEnd = d.previewCaret, d.previewCaret
-		d.previewScroll.Y = 0
+		d.previewScroll.SetY(0)
 		d.previewCaretPending = true
 		d.previewScrollCenterPending = d.previewCaret > 0
 		d.sourceFocusPending = true
@@ -940,14 +941,14 @@ func (d *document) toggleMode() {
 				}
 			}
 		}
-	} else if d.previewScroll.MaxY > 0 && (d.previewEnteredY < 0 || abs32Doc(d.previewScroll.Y-d.previewEnteredY) > 4) {
-		frac := min(max(d.previewScroll.Y/d.previewScroll.MaxY, 0), 1)
+	} else if d.previewScroll.MaxY() > 0 && (d.previewEnteredY < 0 || abs32Doc(d.previewScroll.Y()-d.previewEnteredY) > 4) {
+		frac := min(max(d.previewScroll.Y()/d.previewScroll.MaxY(), 0), 1)
 		if id := markdownBlockAtFraction(doc, d.preview, frac); id != "" {
 			d.ed.ScrollToBlock(id)
 		}
 	}
 	d.source = false
-	d.ed.RequestFocus = true
+	d.ed.Focus()
 }
 
 func abs32Doc(v float32) float32 {
@@ -1393,9 +1394,8 @@ func (d *document) viewKey() string {
 	return fmt.Sprintf("editor:%p", d.ed)
 }
 
-func (d *document) autosave(c *ui.Context) { d.autosaveWith(c, nil) }
-
-func (d *document) autosaveWith(c *ui.Context, post func(func())) {
+func (d *document) autosaveWith(post func(func()), wake func(time.Duration)) {
+	c := ui.Current()
 	if d.isPDF() || d.isBook() || d.isMDZ() {
 		return
 	}
@@ -1416,7 +1416,7 @@ func (d *document) autosaveWith(c *ui.Context, post func(func())) {
 		return
 	}
 	if wait := autosaveDelay - c.Now().Sub(d.edited); wait > 0 {
-		c.After(wait)
+		wake(wait)
 		return
 	}
 	if post == nil {

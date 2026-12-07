@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -60,6 +61,7 @@ type downloadedClipImage struct {
 }
 
 func (a *App) openWebClipModal(dir, prefill string) {
+	defer a.modelChanged()
 	sp := a.state.ActiveSpace()
 	if sp == nil || sp.IsExternal() {
 		a.notify("请在普通空间中导入网页笔记。")
@@ -82,6 +84,7 @@ func (a *App) openWebClipModal(dir, prefill string) {
 }
 
 func (a *App) closeWebClipModal() {
+	defer a.modelChanged()
 	m := &a.webClipModal
 	if m.cancel != nil {
 		m.cancel()
@@ -331,6 +334,7 @@ func intFromAny(v any) int {
 }
 
 func (a *App) startWebClipImport() {
+	defer a.modelChanged()
 	m := &a.webClipModal
 	if m.busy {
 		return
@@ -523,78 +527,81 @@ func (a *App) finishWebClipImport(runSeq uint64, spID, dir string, page clipper.
 	}
 }
 
-func (a *App) webClipModalView(c *ui.Context) {
+func (a *App) webClipModalView() {
 	m := &a.webClipModal
 	if !m.open {
 		return
 	}
-	a.spaceModal(c, "web-clip-modal", &m.open, func(t *ui.Theme) {
-		ui.Column(c.Key("web-clip-modal-body")).Width(440).Gap(12).Children(func() {
-			ui.Row(c.Key("web-clip-head")).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, i18n.T("导入网页笔记")).FontSize(16).FontWeight(600).Grow(1)
-				closeBtn := iconButton(c, "web-clip-close", iconX, i18n.T("关闭"), i18n.T("关闭"), false)
-				if closeBtn.Clicked() {
+	a.spaceModal("web-clip-modal", &m.open, func(t *ui.Theme) {
+		ui.Column().Key("web-clip-modal-body").Style(style.Width(440), style.Gap(12)).Children(func() {
+			ui.Row().Key("web-clip-head").Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+				ui.Text(i18n.T("导入网页笔记")).Style(style.FontSize(16), style.FontWeight(600), style.Grow(1))
+				closeBtn := iconButton("web-clip-close", iconX, i18n.T("关闭"), i18n.T("关闭"), false)
+				closeBtn.OnClick(func() {
 					a.closeWebClipModal()
-				}
+				})
 			})
 
-			ui.Text(c, i18n.T("粘贴网页或分享链接")).FontSize(12.5).TextColor(t.TextMuted)
+			ui.Text(i18n.T("粘贴网页或分享链接")).Style(style.FontSize(12.5), style.TextColor(t.TextMuted))
 
-			in := a.textArea(c.Key("web-clip-url-input"), &m.rawURL).
-				Lines(3, 5).WidthPercent(100).Disabled(m.busy).
-				Placeholder(i18n.T("例如 https://example.com/article 或分享口令…")).
-				Label(i18n.T("网页或分享链接"))
+			in := a.textArea(&m.rawURL).Lines(3, 5).Placeholder(i18n.T("例如 https://example.com/article 或分享口令…"))
+			in.Style(style.Width(style.Percent(100))).Disabled(func() bool { a.watchModel(); return m.busy }).Label(i18n.T("网页或分享链接"))
 			if m.focusPending && !m.busy {
-				in.Focus(ui.FocusOptions{PreventScroll: true})
+				in.AutoFocus(ui.FocusOptions{PreventScroll: true})
 				m.focusPending = false
 			}
-			if in.Changed() && m.errMsg != "" {
-				m.errMsg = ""
-				m.needsLogin = false
-			}
-			if !m.busy && strings.TrimSpace(m.rawURL) != "" &&
-				((in.Focused() && !in.Composing() && c.Modifiers() == 0 && c.Shortcut(0, ui.KeyEnter)) ||
-					in.Shortcut(ui.Cmd, ui.KeyEnter)) {
+			in.OnChange(func() { m.errMsg = ""; m.needsLogin = false })
+			in.OnTextKey(func(k ui.TextKey) bool {
+				if k.Key != ui.KeyEnter || (k.Mods != 0 && k.Mods != ui.Cmd) || m.busy || strings.TrimSpace(m.rawURL) == "" {
+					return false
+				}
 				m.rawURL = strings.TrimRight(m.rawURL, "\r\n")
 				a.startWebClipImport()
-				return
-			}
+				return true
+			})
+			download := ui.NewSignal(m.downloadImages)
+			ui.Checkbox(download, i18n.T("本次导入时下载图片到本地")).Key("web-clip-download-images").Disabled(func() bool { a.watchModel(); return m.busy }).OnChange(func() { m.downloadImages = download.Peek() })
 
-			ui.Checkbox(c.Key("web-clip-download-images"), &m.downloadImages, i18n.T("本次导入时下载图片到本地")).Disabled(m.busy)
-
-			if m.busy && m.stage != "" {
-				ui.Text(c, m.stage).FontSize(12.5).TextColor(t.TextMuted)
+			type clipStatus struct {
+				stage, message     string
+				busy, login, empty bool
 			}
-			if m.errMsg != "" {
-				ui.Column(c.Key("web-clip-error")).Gap(8).Padding(10, 12).Radius(10).
-					Background(t.Danger.Alpha(0.10)).Border(1, t.Danger.Alpha(0.32)).Children(func() {
-					ui.Text(c, m.errMsg).FontSize(12.5).TextColor(t.Danger)
-					if m.needsLogin {
-						loginTarget := m.loginURL
-						if loginTarget == "" {
-							loginTarget = m.rawURL
-						}
-						ui.Row(c).Justify(ui.Start).Children(func() {
-							if a.button(c, "web-clip-login", i18n.T("在剪藏浏览器中登录"), sbtnSecondary, false).Clicked() {
-								a.openWebClipLoginWindow(loginTarget)
+			modelView(a, func() clipStatus {
+				return clipStatus{m.stage, m.errMsg, m.busy, m.needsLogin, strings.TrimSpace(m.rawURL) == ""}
+			}, func() {
+				if m.busy && m.stage != "" {
+					ui.Text(m.stage).Style(style.FontSize(12.5), style.TextColor(t.TextMuted))
+				}
+				if m.errMsg != "" {
+					ui.Column().Key("web-clip-error").Style(style.Gap(8), style.Padding(10, 12), style.Radius(10), style.Background(t.Danger.Alpha(0.10)), style.BorderWidth(1), style.BorderColor(t.Danger.Alpha(0.32))).Children(func() {
+						ui.Text(m.errMsg).Style(style.FontSize(12.5), style.TextColor(t.Danger))
+						if m.needsLogin {
+							loginTarget := m.loginURL
+							if loginTarget == "" {
+								loginTarget = m.rawURL
 							}
-						})
-					}
-				})
-			}
+							ui.Row().Style(style.Justify(style.Start)).Children(func() {
+								a.button("web-clip-login", i18n.T("在剪藏浏览器中登录"), sbtnSecondary, false).OnClick(func() {
+									a.openWebClipLoginWindow(loginTarget)
+								})
+							})
+						}
+					})
+				}
 
-			ui.Row(c.Key("web-clip-actions")).Gap(8).Justify(ui.End).Children(func() {
-				if a.button(c, "web-clip-cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
-					a.closeWebClipModal()
-				}
-				importDisabled := m.busy || strings.TrimSpace(m.rawURL) == ""
-				importLabel := i18n.T("导入")
-				if m.busy {
-					importLabel = i18n.T("导入中…")
-				}
-				if a.button(c, "web-clip-submit", importLabel, sbtnPrimary, importDisabled).Clicked() {
-					a.startWebClipImport()
-				}
+				ui.Row().Key("web-clip-actions").Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+					a.button("web-clip-cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(func() {
+						a.closeWebClipModal()
+					})
+					importDisabled := m.busy || strings.TrimSpace(m.rawURL) == ""
+					importLabel := i18n.T("导入")
+					if m.busy {
+						importLabel = i18n.T("导入中…")
+					}
+					a.button("web-clip-submit", importLabel, sbtnPrimary, importDisabled).OnClick(func() {
+						a.startWebClipImport()
+					})
+				})
 			})
 		})
 	})

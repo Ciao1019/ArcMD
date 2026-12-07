@@ -9,13 +9,14 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestPageZoomShortcutsPillMenuAndPersistence(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1500, 860)
+	tt.Resize(1500, 860)
 	settle(tt)
 
 	// At default 100%, the corner zoom pill stays hidden.
@@ -27,7 +28,7 @@ func TestPageZoomShortcutsPillMenuAndPersistence(t *testing.T) {
 	}
 
 	// Focus the editor to verify zoom shortcuts work while actively editing.
-	a.doc.ed.RequestFocus = true
+	a.doc.ed.Focus()
 	tt.Frame()
 	if !tt.Focused("文档") {
 		t.Fatal("editor did not receive focus")
@@ -121,7 +122,7 @@ func TestPageZoomShortcutsPillMenuAndPersistence(t *testing.T) {
 
 func TestPageZoomMoreMenuPaletteFocusWindowAndIsolation(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1500, 860)
+	tt.Resize(1500, 860)
 	settle(tt)
 
 	// More menu inline zoom stepper keeps the popover open for repeated taps and resets cleanly.
@@ -161,6 +162,7 @@ func TestPageZoomMoreMenuPaletteFocusWindowAndIsolation(t *testing.T) {
 	// Command palette zoom in (125% -> 130%) and reset (130% -> 100%).
 	a.openPalette()
 	a.palette.query = "放大页面"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -169,6 +171,7 @@ func TestPageZoomMoreMenuPaletteFocusWindowAndIsolation(t *testing.T) {
 	}
 	a.openPalette()
 	a.palette.query = "重置页面缩放"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -179,7 +182,7 @@ func TestPageZoomMoreMenuPaletteFocusWindowAndIsolation(t *testing.T) {
 	// Focus mode hover bar shows the zoom pill when zoomed and resets via menu.
 	a.setPageZoom(1.4)
 	a.toggleFocus()
-	tt.Move(750, 16)
+	tt.MoveTo(ui.Point{X: 750, Y: 16})
 	tt.Advance(time.Second)
 	tt.Frame()
 	if err := tt.Click("页面缩放"); err != nil {
@@ -213,7 +216,7 @@ func TestPageZoomMoreMenuPaletteFocusWindowAndIsolation(t *testing.T) {
 
 	// Standalone window responds to zoom shortcuts even if main window shows a whiteboard.
 	var made []*fakeWindow
-	a.newWindow = func(title string, view func(*ui.Context), close func() bool) windowHandle {
+	a.newWindow = func(title string, view func(), close func() bool) windowHandle {
 		w := &fakeWindow{title: title, view: view, close: close}
 		made = append(made, w)
 		return w
@@ -262,7 +265,7 @@ func TestPageZoomMoreMenuPaletteFocusWindowAndIsolation(t *testing.T) {
 		t.Fatal("expected PDF document open")
 	}
 	a.setPageZoom(1.2)
-	a.doc.pdf.RequestFocus = true
+	a.doc.pdf.Focus()
 	tt.Frame()
 	if _, ok := tt.Find("页面缩放"); ok {
 		t.Fatal("page zoom pill should not appear on PDF viewer")
@@ -280,7 +283,7 @@ func TestPageZoomMoreMenuPaletteFocusWindowAndIsolation(t *testing.T) {
 
 func TestPageZoomShortcutRebindAndEnglishUI(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1400, 860)
+	tt.Resize(1400, 860)
 	settle(tt)
 
 	// Rebind zoom-reset to Cmd+Shift+0, verify old Cmd+0 stops resetting and new key works.
@@ -321,7 +324,7 @@ func TestPageZoomShortcutRebindAndEnglishUI(t *testing.T) {
 			t.Fatalf("English zoom menu missing %q: %q", want, tt.Texts())
 		}
 	}
-	tt.CloseMenu()
+	uitest.CloseMenu(tt)
 	tt.Frame()
 
 	a.openSettings(tabShortcuts)
@@ -367,7 +370,7 @@ func TestViewMenuDoesNotInterceptPageZoomOrReload(t *testing.T) {
 func TestPageZoomSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render page zoom snapshots")
 	a, tt := newTestApp(t)
-	tt.SetSize(1440, 860)
+	tt.Resize(1440, 860)
 	settle(tt)
 
 	a.doc.ed = editor.New(
@@ -408,7 +411,7 @@ func TestPageZoomSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tt.SetDark(tc.dark)
 			a.setPageZoom(tc.zoom)
-			tt.CloseMenu()
+			uitest.CloseMenu(tt)
 			settle(tt)
 			if tc.menu {
 				if err := tt.Click("页面缩放"); err != nil {
@@ -418,7 +421,7 @@ func TestPageZoomSnapshot(t *testing.T) {
 			}
 			savePNG(t, filepath.Join(dir, "page-zoom-"+tc.name+".png"), tt)
 			if tc.menu {
-				tt.CloseMenu()
+				uitest.CloseMenu(tt)
 				tt.Frame()
 			}
 		})

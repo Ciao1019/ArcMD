@@ -77,7 +77,7 @@ func TestBlankLinesNewDocEnterSaveReopenAndPasteNoTrailingGhost(t *testing.T) {
 	// has content ([heading, empty, body]) still inserts an additional blank line.
 	hLeaf := a.doc.ed.Doc.Leaves()[0]
 	a.doc.ed.SetSelection(hLeaf.End, hLeaf.End)
-	a.doc.ed.RequestFocus = true
+	a.doc.ed.Focus()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -99,7 +99,7 @@ func TestBlankLinesNewDocEnterSaveReopenAndPasteNoTrailingGhost(t *testing.T) {
 	leaves := a.doc.ed.Doc.Leaves()
 	// Select from start of "段落 A" (leaf 1) through end of "段落 B" (leaf 3).
 	a.doc.ed.SetSelection(leaves[1].Start, leaves[3].End)
-	a.doc.ed.RequestFocus = true
+	a.doc.ed.Focus()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyC)
 	tt.Frame()

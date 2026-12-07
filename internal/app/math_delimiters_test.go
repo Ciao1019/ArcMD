@@ -28,7 +28,7 @@ func TestMatrixDelimitersSnapshot(t *testing.T) {
 		`\left\langle\frac{a}{b}\right\rangle \quad \left\lfloor\frac{x}{y}\right\rfloor` +
 		`\quad f(x)=\begin{cases} -x & x < 0 \\ 0 & x=0 \\ x & x>0 \end{cases}` + "\n$$\n"
 	a, tt := newTestApp(t)
-	tt.SetSize(1180, 770)
+	tt.Resize(1180, 770)
 	if err := vault.Write(root(a), "Matrices.md", md); err != nil {
 		t.Fatal(err)
 	}

@@ -159,7 +159,7 @@ func TestQACitationPreviewTimingGlideAndDismiss(t *testing.T) {
 	}
 
 	// Cold hover: not open at 80ms, open after 120ms delay.
-	tt.Move(c1.X+c1.W/2, c1.Y+c1.H/2)
+	tt.MoveTo(ui.Point{X: c1.X + c1.W/2, Y: c1.Y + c1.H/2})
 	tt.Advance(80 * time.Millisecond)
 	if s.preview.open || tt.HasText("First Section") {
 		t.Fatal("preview opened before 120ms cold hover delay")
@@ -174,7 +174,7 @@ func TestQACitationPreviewTimingGlideAndDismiss(t *testing.T) {
 
 	// Moving directly to chip 2 while open glides smoothly (warm = true) over 220ms.
 	startY := s.preview.curY
-	tt.Move(c2.X+c2.W/2, c2.Y+c2.H/2)
+	tt.MoveTo(ui.Point{X: c2.X + c2.W/2, Y: c2.Y + c2.H/2})
 	tt.Frame()
 	if !s.preview.open || !s.preview.warm || s.preview.part != 2 || !tt.HasText("Second Section") {
 		t.Fatalf("preview did not switch cleanly to chip 2: %+v", s.preview)
@@ -192,7 +192,7 @@ func TestQACitationPreviewTimingGlideAndDismiss(t *testing.T) {
 	}
 
 	// Moving off chip starts 90ms close delay.
-	tt.Move(10, 10)
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
 	tt.Advance(50 * time.Millisecond)
 	if !s.preview.open {
 		t.Fatal("preview closed before 90ms close delay")
@@ -206,7 +206,7 @@ func TestQACitationPreviewTimingGlideAndDismiss(t *testing.T) {
 	}
 
 	// Within 400ms warm window after closing, hovering chip 1 opens immediately!
-	tt.Move(c1.X+c1.W/2, c1.Y+c1.H/2)
+	tt.MoveTo(ui.Point{X: c1.X + c1.W/2, Y: c1.Y + c1.H/2})
 	tt.Frame()
 	if !s.preview.open || s.preview.part != 1 {
 		t.Fatalf("warm re-open did not open immediately within 400ms: %+v", s.preview)
@@ -220,7 +220,7 @@ func TestQACitationPreviewTimingGlideAndDismiss(t *testing.T) {
 	}
 
 	// Clicking chip opens the cited document and focuses the cited block.
-	tt.ClickAt(c2.X+c2.W/2, c2.Y+c2.H/2)
+	tt.ClickAt(ui.Point{X: c2.X + c2.W/2, Y: c2.Y + c2.H/2})
 	tt.Frame()
 	tt.Advance(slide)
 	if a.doc == nil || a.doc.rel != "Beta.md" {
@@ -268,7 +268,7 @@ func TestQASourcesCollapsibleAndRowHighlight(t *testing.T) {
 	if !ok {
 		t.Fatalf("source row 2 missing: %q", tt.Texts())
 	}
-	tt.Move(row2.X+row2.W/2, row2.Y+row2.H/2)
+	tt.MoveTo(ui.Point{X: row2.X + row2.W/2, Y: row2.Y + row2.H/2})
 	tt.Advance(24 * time.Millisecond)
 	if turn.hoverSource != 2 || !s.isChipLit(turn, 2, []int{2}) || !s.isClaimLit(turn, 2) {
 		t.Fatalf("hovering source row 2 did not light up chip/claim: hoverSource=%d", turn.hoverSource)
@@ -290,6 +290,7 @@ func TestQASourcesCollapsibleAndRowHighlight(t *testing.T) {
 
 	// English localization check.
 	i18n.SetLanguage("en")
+	a.modelChanged()
 	t.Cleanup(func() { i18n.SetLanguage("zh-Hans") })
 	tt.Frame()
 	if !tt.HasText("2 sources") {
@@ -316,7 +317,7 @@ func TestQACitationPreviewDoesNotOccludeAnswerText(t *testing.T) {
 	if !ok {
 		t.Fatalf("citation chip missing: %q", tt.Texts())
 	}
-	tt.Move(chip.X+chip.W/2, chip.Y+chip.H/2)
+	tt.MoveTo(ui.Point{X: chip.X + chip.W/2, Y: chip.Y + chip.H/2})
 	tt.Advance(140 * time.Millisecond)
 	if !s.preview.open || s.preview.place != qaPlaceLeft {
 		t.Fatalf("expected side placement qaPlaceLeft, got open=%v place=%v", s.preview.open, s.preview.place)
@@ -326,11 +327,11 @@ func TestQACitationPreviewDoesNotOccludeAnswerText(t *testing.T) {
 	}
 
 	// Dismiss before resizing to ultra-narrow.
-	tt.Move(10, 10)
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
 	tt.Advance(110 * time.Millisecond)
 
 	// 2. Ultra-narrow 560x600 window: falls back below the chip so the preceding claim stays unobstructed.
-	tt.SetSize(560, 600)
+	tt.Resize(560, 600)
 	tt.Frame()
 	tt.Advance(slide)
 	tt.Frame()
@@ -338,7 +339,7 @@ func TestQACitationPreviewDoesNotOccludeAnswerText(t *testing.T) {
 	if !ok {
 		t.Fatalf("citation chip missing in narrow window: %q", tt.Texts())
 	}
-	tt.Move(chip.X+chip.W/2, chip.Y+chip.H/2)
+	tt.MoveTo(ui.Point{X: chip.X + chip.W/2, Y: chip.Y + chip.H/2})
 	tt.Advance(140 * time.Millisecond)
 	if !s.preview.open || s.preview.place != qaPlaceBelow {
 		t.Fatalf("expected narrow fallback qaPlaceBelow, got open=%v place=%v", s.preview.open, s.preview.place)

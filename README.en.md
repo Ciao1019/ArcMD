@@ -195,7 +195,7 @@ ARCMD_HOME=/tmp/arcmd-dev CGO_ENABLED=0 go run ./cmd/arcmd
 Build a native application bundle (see [Building and releasing](docs/building.md)):
 
 ```sh
-CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build
+CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.4 build
 ```
 
 ---

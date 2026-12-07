@@ -8,7 +8,7 @@ import (
 
 func TestAppearanceFontAndPageWidth(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1500, 860)
+	tt.Resize(1500, 860)
 	tt.Frame()
 	standard := a.doc.ed.Padding()
 	a.openSettings(tabAppearance)

@@ -6,27 +6,50 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Reuse the existing Lucide panel glyph for split controls.
 var iconSplit = iconSidebar
 
-func (a *App) splitView(c *ui.Context) {
-	a.syncSplit()
-	s := a.split
-	bar := c.TitleBar()
-	caption := max(0, a.captionWidth()-a.qa.shown)
+func (a *App) splitView() {
+	c := ui.Current()
+	type structure struct {
+		group            *splitGroup
+		panes            [splitLimit]*splitPane
+		vertical, folded bool
+		bar              ui.TitleBar
+		caption          float32
+	}
+	ui.DynamicOn(func() structure {
+		a.watchModel()
+		k := structure{group: a.split, folded: a.folded(), bar: c.TitleBar().Get(), caption: max(0, a.captionWidth()-a.qa.shown)}
+		if a.split != nil {
+			copy(k.panes[:], a.split.panes)
+			k.vertical = a.split.vertical
+		}
+		return k
+	}, func(k structure) {
+		if k.group != nil {
+			a.splitLayout(k.group, k.bar, k.caption)
+		}
+	})
+}
+
+func (a *App) splitLayout(s *splitGroup, bar ui.TitleBar, caption float32) {
 	if a.folded() {
-		ui.Row(c.Key("split-window-bar")).Height(max(36, bar.Height)).Padding(0, bar.Right+caption, 0, bar.Left+4).AlignItems(ui.Center).DragWindow().Children(func() {
-			if iconButton(c, "sidebar", iconSidebar, i18n.T("展开侧边栏"), a.withKey(i18n.T("展开侧边栏"), "sidebar"), false).Clicked() {
+		ui.Row().Key("split-window-bar").Style(style.Height(max(36, bar.Height)), style.Padding(0, bar.Right+caption, 0, bar.Left+4), style.Align(style.Center)).DragWindow().Children(func() {
+			iconButton("sidebar", iconSidebar, i18n.T("展开侧边栏"), a.withKey(i18n.T("展开侧边栏"), "sidebar"), false).OnClick(func() {
 				a.toggleSidebar()
-			}
-			ui.Spacer(c)
-			a.moreMenu(c)
+			})
+			ui.Spacer()
+			a.moreMenu()
 		})
 	} else {
 		// Left controls sit above the sidebar. Right controls need a full
@@ -35,104 +58,137 @@ func (a *App) splitView(c *ui.Context) {
 		if bar.Right > 0 {
 			height = max(height, bar.Height)
 		}
-		ui.Box(c).Height(height).DragWindow()
+		ui.Box().Style(style.Height(height)).DragWindow()
 	}
-	area := ui.Box(c.Key("split-area")).Grow(1).MinWidth(0).MinHeight(0)
-	b := area.LayoutBounds()
-	total := b.W
-	if s.vertical {
-		total = b.H
-	}
+	area := ui.Box().Key("split-area").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
+	size := area.Size()
 	panes := slices.Clone(s.panes)
-	vertical := s.vertical
-	animating := s.stepFactors(c)
-	if animating {
-		c.After(0)
-	}
-	lengths := splitVisualLengths(panes, total)
-	area.Children(func() {
-		// Resolve divider input before laying out either neighboring pane;
-		// both cards and their editors use the same frame's geometry.
-		cursor := float32(0)
-		for i := 0; i < len(panes)-1; i++ {
-			cursor += lengths[i]
-			a.splitDivider(c, s, i, cursor, b, lengths)
-			cursor = splitGap * float32(i+1)
-			for _, n := range lengths[:i+1] {
-				cursor += n
-			}
+	// Pane identities stay mounted as the divider moves. A short frame loop
+	// drives the saved factors to their targets after a reset or a new pane.
+	tick := ui.NewSignal(uint64(0))
+	s.animAt = ui.Current().Now()
+	animation := ui.OnFrame(func(ui.Frame) bool {
+		moving := s.stepFactors()
+		tick.Set(tick.Peek() + 1)
+		return moving
+	})
+	ui.Watch(func() [splitLimit]float32 {
+		a.watchModel()
+		var target [splitLimit]float32
+		for i, p := range panes {
+			target[i] = p.factor
 		}
-		if s.dragPane != nil && !a.splitResizing && !animating {
-			s.dragPane = nil
-			s.dragSnapped = false
+		return target
+	}, func(_, _ [splitLimit]float32) { animation.Start() })
+	rects := ui.NewMemo(func() [splitLimit]ui.Rect {
+		tick.Get()
+		a.watchModel()
+		sz := size.Get()
+		total := sz.Width
+		if s.vertical {
+			total = sz.Height
 		}
-		cursor = 0
-		for i, pane := range panes {
-			x, y, w, h := cursor, float32(0), lengths[i], b.H
+		lengths := splitVisualLengths(panes, total)
+		var result [splitLimit]ui.Rect
+		var pos float32
+		for i, length := range lengths {
+			r := ui.Rect{X: pos, W: length, H: sz.Height}
 			if s.vertical {
-				x, y, w, h = 0, cursor, b.W, lengths[i]
+				r = ui.Rect{Y: pos, W: sz.Width, H: length}
 			}
-			e := ui.Column(c.Key(fmt.Sprintf("pane:%p", pane))).Absolute().Left(x).Top(y).Size(w, h).MinWidth(0).MinHeight(0)
-			if !a.splitResizing && !animating && s.dragPane == nil {
-				e.Transition(ui.ElementTransition{
-					Duration: 150 * time.Millisecond,
-					Position: true,
-				})
-			}
-			pane.bounds = e.Bounds()
+			result[i] = r
+			pos += length + splitGap
+		}
+		return result
+	})
+	area.Children(func() {
+		for i, pane := range panes {
+			rect := func() ui.Rect { return rects.Get()[i] }
+			e := ui.Column().Key(fmt.Sprintf("pane:%p", pane)).Style(style.Position(style.Absolute), style.MinWidth(0), style.MinHeight(0),
+				style.Left(func() float32 { return rect().X }), style.Top(func() float32 { return rect().Y }),
+				style.Width(func() float32 { return rect().W }), style.Height(func() float32 { return rect().H }))
+			e.DrawOver(func(_ *ui.Painter, _ ui.Rect) { pane.bounds = e.Bounds() })
+			e.ObserveInput(func(ev ui.InputEvent) {
+				if a.split == s && s.active != i && (ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown || ev.Kind == ui.InputText) {
+					a.focusPane(i, false)
+				}
+			})
 			reserve := float32(0)
-			if !a.folded() && (s.vertical && i == 0 || !s.vertical && i == len(panes)-1) && caption > 0 {
+			if !a.folded() && (s.vertical && i == 0 || !s.vertical && i == len(panes)-1) {
 				reserve = caption
 			}
-			e.Children(func() { a.splitPaneView(c, s, pane, i, w, reserve) })
-			if a.split != s || !slices.Equal(panes, s.panes) || vertical != s.vertical {
-				return
-			}
-			if e.FocusWithin() && a.split == s && s.active != i {
-				a.focusPane(i, false)
-			}
-			cursor += lengths[i]
-			if i < len(s.panes)-1 {
-				cursor += splitGap
-			}
+			e.Children(func() {
+				ui.DynamicOn(func() documentPresentation { return a.pagePresentation(pane.doc) }, func(documentPresentation) {
+					a.splitPaneView(s, pane, i, func() float32 { return rect().W }, reserve)
+				})
+			})
+		}
+		// The divider overlaps the adjacent cards for a larger grab area.
+		for i := 0; i < len(panes)-1; i++ {
+			a.splitDivider(s, i, func() ui.Rect { return rects.Get()[i] }, func() []float32 {
+				r := rects.Get()
+				out := make([]float32, len(panes))
+				for j := range panes {
+					if s.vertical {
+						out[j] = r[j].H
+					} else {
+						out[j] = r[j].W
+					}
+				}
+				return out
+			})
 		}
 	})
 }
 
-func (a *App) splitPaneView(c *ui.Context, s *splitGroup, pane *splitPane, index int, width, caption float32) {
+func (a *App) splitPaneView(s *splitGroup, pane *splitPane, index int, width func() float32, caption float32) {
+	c := ui.Current()
 	t := c.Theme()
 	d := pane.doc
-	card := ui.Themed(c.Key("card"), a.documentTheme(a.paperDark)).Grow(1).MinWidth(0).MinHeight(0).Radius(10).Clip().
-		Shadow(0, 1, 4, 0, cardShadow(t)).Label(fmt.Sprintf(i18n.T("分屏 %d"), index+1))
+	card := ui.Themed(a.documentTheme(a.paperDark)).Key("card").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Radius(10), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: cardShadow(t)})).Label(fmt.Sprintf(i18n.T("分屏 %d"), index+1))
 	if d == nil {
-		card.Background(splitEmpty(t))
+		card.Style(style.Background(splitEmpty(t)))
 	}
-	a.splitDropTargetFor(c, card, index)
+	a.splitDropTargetFor(card, index)
 	card.Children(func() {
-		a.paneToolbar(c, s, pane, index, width, caption)
+		type barState struct {
+			wide, icon, format bool
+			rel                string
+			at, history        int
+		}
+		ui.DynamicOn(func() barState {
+			a.watchModel()
+			w := width() - caption
+			k := barState{wide: w >= 260, icon: w >= 325, format: w >= 480, at: pane.at, history: len(pane.history)}
+			if d != nil {
+				k.rel = d.rel
+			}
+			return k
+		},
+			func(barState) { a.paneToolbar(s, pane, index, width(), caption) })
 		if d == nil {
-			ui.Box(c).Height(1).Background(c.Theme().Border.Alpha(0.4))
-			ui.Column(c).Grow(1).MinHeight(0).Center().Padding(16).Gap(12).Children(func() {
-				ui.Icon(c, iconSplit).FontSize(28).TextColor(c.Theme().TextMuted)
-				ui.Text(c, i18n.T("打开另一篇文档")).FontSize(15).TextColor(c.Theme().TextMuted)
-				if a.button(c, "split-pick-document", i18n.T("选择文档"), sbtnSecondary, false).Clicked() {
+			ui.Box().Style(style.Height(1), style.Background(style.Palette.Border.Alpha(0.4)))
+			ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Align(style.Center), style.Justify(style.Center), style.Padding(16), style.Gap(12)).Children(func() {
+				ui.Icon(iconSplit).Style(style.FontSize(28), style.TextColor(style.Palette.TextMuted))
+				ui.Text(i18n.T("打开另一篇文档")).Style(style.FontSize(15), style.TextColor(style.Palette.TextMuted))
+				a.button("split-pick-document", i18n.T("选择文档"), sbtnSecondary, false).OnClick(func() {
 					a.focusPane(index, false)
 					a.openPalette()
 					a.palette.pane = pane
-				}
+				})
 			})
 		} else {
-			a.documentContent(c, d, width-2)
+			a.documentContent(d, width()-2)
 		}
 	})
 	card.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if a.split == s && s.active == index {
-			p.Stroke(r, splitFocus(t), 10, 2)
+			p.Border(r, splitFocus(t), 2, 10)
 		}
 	})
 }
 
-func (a *App) paneToolbar(c *ui.Context, s *splitGroup, pane *splitPane, index int, width, caption float32) {
+func (a *App) paneToolbar(s *splitGroup, pane *splitPane, index int, width, caption float32) {
 	d := pane.doc
 	run := func(fn func()) {
 		if a.split == s {
@@ -140,36 +196,34 @@ func (a *App) paneToolbar(c *ui.Context, s *splitGroup, pane *splitPane, index i
 			fn()
 		}
 	}
-	t := c.Theme()
-	bar := ui.Row(c.Key("pane-toolbar")).Height(36).Padding(0, 5+caption, 0, 5).Gap(2).MinWidth(0).AlignItems(ui.Center)
+
+	bar := ui.Row().Key("pane-toolbar").Style(style.Height(36), style.Padding(0, 5+caption, 0, 5), style.Gap(2), style.MinWidth(0), style.Align(style.Center))
 	if d != nil && d.loadErr == nil && !d.isPDF() && !d.isBook() && !d.isMDZ() && !d.isDatabase() && !d.isWhiteboard() {
-		a.contextMenu(c, bar, a.customToolbarContextMenu)
+		a.contextMenu(bar, a.customToolbarContextMenu)
 	}
 	width -= caption
-	full := s.active == index || bar.Hovered()
+	over := hoverState(bar)
+	full := func() bool { a.watchModel(); return s.active == index || over.Get() }
 	bar.Children(func() {
 		if d != nil && width >= 260 {
-			if iconButton(c, "back", iconBack, fmt.Sprintf(i18n.T("分屏 %d 后退"), index+1), i18n.T("后退"), pane.at <= 0).Size(26, 26).Clicked() {
+			iconButton("back", iconBack, fmt.Sprintf(i18n.T("分屏 %d 后退"), index+1), i18n.T("后退"), pane.at <= 0).Style(style.Width(26), style.Height(26)).OnClick(func() {
 				run(func() { a.goHistory(-1) })
-			}
-			if iconButton(c, "forward", iconForward, fmt.Sprintf(i18n.T("分屏 %d 前进"), index+1), i18n.T("前进"), pane.at+1 >= len(pane.history)).Size(26, 26).Clicked() {
+			})
+			iconButton("forward", iconForward, fmt.Sprintf(i18n.T("分屏 %d 前进"), index+1), i18n.T("前进"), pane.at+1 >= len(pane.history)).Style(style.Width(26), style.Height(26)).OnClick(func() {
 				run(func() { a.goHistory(1) })
-			}
+			})
 		}
-		address := ui.Row(c.Key("pane-address")).Grow(1).MinWidth(0).Height(28).PaddingX(6).Gap(6).Radius(6).AlignItems(ui.Center).
-			Focusable().Role(ui.RoleButton).Label(fmt.Sprintf(i18n.T("分屏 %d 文档路径"), index+1)).Cursor(ui.CursorPointer)
-		if address.Hovered() {
-			address.Background(t.Text.Alpha(0.05))
-		}
+		address := ui.Row().Key("pane-address").Style(style.Grow(1), style.MinWidth(0), style.Height(28), style.Padding(0, 6, 0, 6), style.Gap(6), style.Radius(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(fmt.Sprintf(i18n.T("分屏 %d 文档路径"), index+1))
+		address.Style(style.Hover(style.Background(style.Palette.Text.Alpha(0.05))))
 		address.Children(func() {
 			name := i18n.T("搜索或打开文档…")
 			if d != nil {
 				name = d.title()
 				if width >= 325 {
-					fileIcon(c, d.rel, a.iconTitle(d.space.ID, d.rel), 14)
+					fileIcon(d.rel, a.iconTitle(d.space.ID, d.rel), 14)
 				}
 			}
-			ui.Text(c, name).FontSize(12).SingleLine().Grow(1).MinWidth(0).TextColor(t.TextMuted)
+			ui.Text(name).Style(style.FontSize(12), style.SingleLine(true), style.Grow(1), style.MinWidth(0), style.TextColor(style.Palette.TextMuted))
 			if d != nil && (d.dirty() || d.saveErr != nil || d.conflict || d.missing) {
 				label := i18n.T("已修改")
 				if d.saveErr != nil {
@@ -178,58 +232,60 @@ func (a *App) paneToolbar(c *ui.Context, s *splitGroup, pane *splitPane, index i
 				if d.conflict || d.missing {
 					label = i18n.T("文件冲突")
 				}
-				ui.Text(c, label).FontSize(10).TextColor(t.Danger).NoWrap()
+				ui.Text(label).Style(style.FontSize(10), style.TextColor(style.Palette.Danger), style.NoWrap(true))
 			}
 		})
-		if address.Clicked() {
+		address.OnClick(func() {
 			run(func() { a.openPalette(); a.palette.pane = pane })
-		}
-		if d != nil && full && width >= 480 && d.loadErr == nil && (!d.source || len(a.activeToolbarItems()) > 0) {
-			a.documentCornerWidth(c, d, width)
-		}
-		if full {
-			options := iconButton(c, "options", iconSplit, fmt.Sprintf(i18n.T("分屏 %d 选项"), index+1), i18n.T("分屏选项"), false).Size(26, 26)
-			a.menuButton(c, options, func(m *ui.Menu) { a.splitMenu(m, index) })
-		}
-		if iconButton(c, "close", iconX, fmt.Sprintf(i18n.T("关闭分屏 %d"), index+1), a.withKey(i18n.T("关闭此分屏"), "split-close"), false).Size(26, 26).Clicked() {
+		})
+		ui.Show(func() bool {
+			return d != nil && full() && width >= 480 && d.loadErr == nil && (!d.source || len(a.activeToolbarItems()) > 0)
+		}, func() {
+			a.documentCornerWidth(d, width)
+		})
+		ui.Show(full, func() {
+			options := iconButton("options", iconSplit, fmt.Sprintf(i18n.T("分屏 %d 选项"), index+1), i18n.T("分屏选项"), false).Style(style.Width(26), style.Height(26))
+			a.menuButton(options, func(m *editor.PopupMenu) { a.splitMenu(m, index) })
+		})
+		iconButton("close", iconX, fmt.Sprintf(i18n.T("关闭分屏 %d"), index+1), a.withKey(i18n.T("关闭此分屏"), "split-close"), false).Style(style.Width(26), style.Height(26)).OnClick(func() {
 			a.closePane(index)
-		}
+		})
 	})
 }
 
-func (a *App) splitMenu(m *ui.Menu, index int) {
+func (a *App) splitMenu(m *editor.PopupMenu, index int) {
 	s := a.split
 	if s == nil {
 		return
 	}
-	if a.menuKey(menuItem(m, iconPlus, i18n.T("添加分屏")), "split-add").Disabled(len(s.panes) >= splitLimit).Chosen() {
+	a.menuKey(menuItem(m, iconPlus, i18n.T("添加分屏")), "split-add").Disabled(len(s.panes) >= splitLimit).OnClick(func() {
 		a.focusPane(index, false)
 		a.addSplitPane()
-	}
-	if menuItem(m, iconExternalLink, i18n.T("从分屏中分离")).Chosen() {
+	})
+	menuItem(m, iconExternalLink, i18n.T("从分屏中分离")).OnClick(func() {
 		a.focusPane(index, false)
 		a.separateSplit()
-	}
+	})
 	label := i18n.T("切换为上下分屏")
 	if s.vertical {
 		label = i18n.T("切换为左右分屏")
 	}
-	if menuItem(m, iconColumns2, label).Chosen() {
+	menuItem(m, iconColumns2, label).OnClick(func() {
 		s.vertical = !s.vertical
-	}
-	if menuItem(m, iconArrowLeftRight, i18n.T("均分所有分屏")).Chosen() {
+	})
+	menuItem(m, iconArrowLeftRight, i18n.T("均分所有分屏")).OnClick(func() {
 		a.equalSplit()
-	}
-	if menuItem(m, iconBack, i18n.T("向前移动此分屏")).Disabled(index == 0).Chosen() {
+	})
+	menuItem(m, iconBack, i18n.T("向前移动此分屏")).Disabled(index == 0).OnClick(func() {
 		a.movePane(index, index-1)
-	}
-	if menuItem(m, iconForward, i18n.T("向后移动此分屏")).Disabled(index == len(s.panes)-1).Chosen() {
+	})
+	menuItem(m, iconForward, i18n.T("向后移动此分屏")).Disabled(index == len(s.panes)-1).OnClick(func() {
 		a.movePane(index, index+1)
-	}
+	})
 	m.Separator()
-	if a.menuKey(menuItem(m, iconX, i18n.T("关闭此分屏")), "split-close").Chosen() {
+	a.menuKey(menuItem(m, iconX, i18n.T("关闭此分屏")), "split-close").OnClick(func() {
 		a.closePane(index)
-	}
+	})
 }
 
 func (a *App) movePane(from, to int) {
@@ -247,16 +303,18 @@ func (a *App) movePane(from, to int) {
 	}
 }
 
-func (a *App) splitDivider(c *ui.Context, s *splitGroup, index int, offset float32, b ui.Rect, lengths []float32) {
+func (a *App) splitDivider(s *splitGroup, index int, rect func() ui.Rect, sizes func() []float32) {
+	c := ui.Current()
 	t := c.Theme()
-	handle := ui.Box(c.Key(fmt.Sprintf("divider-%d", index))).Absolute().Focusable().Role(ui.RoleSplitter).
+	handle := ui.Box().Key(fmt.Sprintf("divider-%d", index)).Style(style.Position(style.Absolute)).Focusable().Role(ui.RoleSplitter).
 		Label(fmt.Sprintf(i18n.T("调整分屏 %d 大小"), index+1)).Tooltip(i18n.T("拖动调整大小；双击均分；方向键微调"))
 	if s.vertical {
-		handle.Left(0).Top(offset-4).Size(b.W, splitGap+8).Cursor(ui.CursorResizeNS)
+		handle.Style(style.Left(0)).Style(style.Top(func() float32 { r := rect(); return r.Y + r.H - 4 })).Style(style.Width(style.Fill), style.Height(splitGap+8)).Style(style.Cursor(style.CursorResizeNS))
 	} else {
-		handle.Left(offset-4).Top(0).Size(splitGap+8, b.H).Cursor(ui.CursorResizeEW)
+		handle.Style(style.Left(func() float32 { r := rect(); return r.X + r.W - 4 })).Style(style.Top(0)).Style(style.Width(splitGap+8), style.Height(style.Fill)).Style(style.Cursor(style.CursorResizeEW))
 	}
 	move := func(position float32, immediate bool) (snapped bool) {
+		lengths := sizes()
 		sum := lengths[index] + lengths[index+1]
 		minLen := min(splitMinimum, sum/2)
 		left := max(minLen, min(sum-minLen, position))
@@ -280,121 +338,165 @@ func (a *App) splitDivider(c *ui.Context, s *splitGroup, index int, offset float
 		}
 		return snapped
 	}
-	dx, dy, held := handle.Dragged()
-	a.splitResizing = a.splitResizing || held
-	if held {
-		if s.dragPane != s.panes[index] {
+	held := ui.NewSignal(false)
+	var origin ui.Point
+	handle.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 {
+			return
+		}
+		switch ev.Kind {
+		case ui.PointerPress:
+			lengths := sizes()
+			if ev.Clicks == 2 {
+				move((lengths[index+1]+lengths[index])/2, false)
+				a.modelChanged()
+				return
+			}
+			held.Set(true)
+			a.splitResizing = true
 			s.dragPane = s.panes[index]
-			s.dragOrigin, s.dragDistance = lengths[index], 0
+			s.dragOrigin = lengths[index]
+			origin = ev.Window
+		case ui.PointerMove:
+			if !held.Peek() {
+				return
+			}
+			delta := ev.Window.X - origin.X
+			if s.vertical {
+				delta = ev.Window.Y - origin.Y
+			}
+			s.dragSnapped = move(s.dragOrigin+delta, true)
+			a.modelChanged()
+		case ui.PointerRelease, ui.PointerCancel:
+			held.Set(false)
+			a.splitResizing = false
+			s.dragPane = nil
+			s.dragSnapped = false
+			a.modelChanged()
 		}
-		delta := dx
-		if s.vertical {
-			delta = dy
-		}
-		s.dragDistance += delta
-		s.dragSnapped = move(s.dragOrigin+s.dragDistance, true)
-	} else if s.dragPane == s.panes[index] {
-		s.dragPane = nil
-		s.dragSnapped = false
+	})
+	for _, key := range []ui.Key{ui.KeyLeft, ui.KeyUp, ui.KeyRight, ui.KeyDown} {
+		handle.OnShortcut(0, key, func() {
+			by := float32(10)
+			if key == ui.KeyUp || key == ui.KeyLeft {
+				by = -10
+			}
+			move(sizes()[index]+by, false)
+			a.modelChanged()
+		})
 	}
-	if handle.DoubleClicked() {
+	handle.OnShortcut(0, ui.KeyEnter, func() {
+		lengths := sizes()
 		move((lengths[index+1]+lengths[index])/2, false)
-		c.After(0)
-	}
-	if handle.Shortcut(0, ui.KeyLeft) || handle.Shortcut(0, ui.KeyUp) {
-		move(lengths[index]-10, false)
-		c.After(0)
-	}
-	if handle.Shortcut(0, ui.KeyRight) || handle.Shortcut(0, ui.KeyDown) {
-		move(lengths[index]+10, false)
-		c.After(0)
-	}
-	if handle.Shortcut(0, ui.KeyEnter) {
-		move((lengths[index+1]+lengths[index])/2, false)
-		c.After(0)
-	}
-	offset = splitGap * float32(index)
-	for _, n := range lengths[:index+1] {
-		offset += n
-	}
-	if s.vertical {
-		handle.Top(offset - 4)
-	} else {
-		handle.Left(offset - 4)
-	}
-	showGrip := held || handle.Hovered() || handle.FocusVisible()
-	alpha := handle.Animate("grip", b2f(showGrip), 120*time.Millisecond)
-	snappedNow := held && s.dragSnapped
+		a.wakeModelAfter(0)
+	})
+	over := hoverState(handle)
+	focus := ui.NewSignal(false)
+	handle.OnFocus(focus.Set)
+	alpha := ui.AnimateTo(func() float32 { return b2f(held.Get() || over.Get() || focus.Get()) }, ui.Animation{Duration: 120 * time.Millisecond})
+	snappedNow := func() bool { return held.Get() && s.dragSnapped }
 	handle.Draw(func(p *ui.Painter, r ui.Rect) {
 		w, h := float32(4), float32(36)
 		if s.vertical {
 			w, h = h, w
 		}
-		gripCol := splitGrip(t).Alpha(alpha)
-		if snappedNow {
-			gripCol = t.Accent
+		gripCol := splitGrip(t).Alpha(alpha.Get())
+		if snappedNow() {
+			gripCol = style.Palette.Accent
 		}
 		p.Fill(ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + (r.H-h)/2, W: w, H: h}, gripCol, 2)
 	})
-	if held {
-		pairSum := max(1, lengths[index]+lengths[index+1])
-		pct0 := int(math.Round(float64(lengths[index] * 100 / pairSum)))
-		pct1 := 100 - pct0
-		pillText := fmt.Sprintf("%d%% · %d%%", pct0, pct1)
+	ui.Show(held.Get, func() {
+		pillText := func() string {
+			lengths := sizes()
+			pct := int(math.Round(float64(lengths[index] * 100 / max(1, lengths[index]+lengths[index+1]))))
+			return fmt.Sprintf("%d%% · %d%%", pct, 100-pct)
+		}
 		hb := handle.Bounds()
-		ui.Overlay(c, func() {
+		ui.Overlay(func() {
 			scrim := a.pageStyle(a.paperDark)
-			pill := ui.Box(c.Key(fmt.Sprintf("split-pill-%d", index))).Absolute().
-				Left(hb.X + hb.W/2 - 38).Top(hb.Y + hb.H/2 - 12).Height(24).MinWidth(76).PaddingX(8).
-				Radius(6).Center().Background(scrim.Scrim)
-			if snappedNow {
-				pill.Border(1, t.Accent.Alpha(0.9))
+			pill := ui.Box().Key(fmt.Sprintf("split-pill-%d", index)).Style(style.Position(style.Absolute), style.Left(hb.X+hb.W/2-38), style.Top(hb.Y+hb.H/2-12), style.Height(24), style.MinWidth(76), style.Padding(0, 8, 0, 8), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Background(scrim.Scrim))
+			if snappedNow() {
+				pill.Style(style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.9)))
 			}
 			pill.Children(func() {
-				ui.Text(c, pillText).FontSize(11.5).FontWeight(600).TextColor(scrim.OnScrim).NoWrap()
+				ui.Text(pillText).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(scrim.OnScrim), style.NoWrap(true))
 			})
 		})
-	}
+	})
 }
 
 // A document dragged from the sidebar opens at the nearest page edge.
 // This is a view operation; the document's file and sidebar position stay put.
-func (a *App) splitDropTarget(c *ui.Context, target ui.Element) { a.splitDropTargetFor(c, target, -1) }
-func (a *App) splitDropTargetFor(c *ui.Context, target ui.Element, index int) {
-	d, over := ui.DragOver[dragged](target)
-	dropped, ok := ui.Drop[dragged](target)
-	if ok {
-		d = dropped
-	}
-	if !over && !ok {
-		return
-	}
-	var docRels []string
-	for _, p := range a.rawGroupFor(d.space, d.rel) {
-		if vault.IsDocument(p) {
-			docRels = append(docRels, p)
+func (a *App) splitDropTarget(target ui.Element) { a.splitDropTargetFor(target, -1) }
+func (a *App) splitDropTargetFor(target ui.Element, index int) {
+	c := ui.Current()
+	apply := func(d dragged, at ui.Point, ok bool) {
+		var docRels []string
+		for _, p := range a.rawGroupFor(d.space, d.rel) {
+			if vault.IsDocument(p) {
+				docRels = append(docRels, p)
+			}
 		}
-	}
-	if len(docRels) == 0 {
-		return
-	}
-	r := target.Bounds()
-	x, y, _ := target.PointerPosition()
-	var targetDoc *document
-	if index >= 0 && a.split != nil && index < len(a.split.panes) {
-		targetDoc = a.split.panes[index].doc
-	} else if a.split == nil {
-		targetDoc = a.doc
-	}
-	if targetDoc != nil && targetDoc.isWhiteboard() && !targetDoc.boardReadOnly &&
-		r.W > 180 && r.H > 180 && x > 72 && x < r.W-72 && y > 72 && y < r.H-72 {
+		if len(docRels) == 0 {
+			return
+		}
+		r := target.Bounds()
+		x, y, _ := target.WindowToLocal(at.X, at.Y)
+		var targetDoc *document
+		if index >= 0 && a.split != nil && index < len(a.split.panes) {
+			targetDoc = a.split.panes[index].doc
+		} else if a.split == nil {
+			targetDoc = a.doc
+		}
+		if targetDoc != nil && targetDoc.isWhiteboard() && !targetDoc.boardReadOnly &&
+			r.W > 180 && r.H > 180 && x > 72 && x < r.W-72 && y > 72 && y < r.H-72 {
+			if ok {
+				a.dragGrab.consumed = true
+				if index >= 0 {
+					a.focusPane(index, false)
+				}
+				for k, rel := range docRels {
+					a.boardDropDocCard(targetDoc, x+float32(k*20), y+float32(k*20), d.space, rel)
+				}
+				if len(docRels) > 1 {
+					a.clearPicks("")
+				}
+				return
+			}
+			fill, rim := splitDropColors(c.Theme())
+			target.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				cw, ch := float32(204), float32(66)
+				cx := max(r.X+16, min(r.X+r.W-16-cw, r.X+x-cw/2))
+				cy := max(r.Y+16, min(r.Y+r.H-16-ch, r.Y+y-ch/2))
+				card := ui.Rect{X: cx, Y: cy, W: cw, H: ch}
+				p.Fill(card, fill, 10)
+				p.StrokeDashed(card, rim, 10, 1.5)
+				sp := ui.Span{Text: i18n.T("松手生成文档关联卡"), Style: style.Of(style.FontSize(12.5), style.FontWeight(600), style.Font("system-ui"), style.TextColor(rim))}
+				tw, th := textlayout.ShapeRichText([]ui.Span{sp}, style.Of(), cw-16).Size()
+				p.RichText(card.X+(card.W-tw)/2, card.Y+(card.H-th)/2, cw-16, sp)
+			})
+			return
+		}
+		vertical := min(y, r.H-y) < min(x, r.W-x)
+		if a.split != nil {
+			vertical = a.split.vertical
+		}
+		leading := x < r.W/2
+		if vertical {
+			leading = y < r.H/2
+		}
 		if ok {
 			a.dragGrab.consumed = true
 			if index >= 0 {
 				a.focusPane(index, false)
 			}
-			for k, rel := range docRels {
-				a.boardDropDocCard(targetDoc, x+float32(k*20), y+float32(k*20), d.space, rel)
+			sp := a.state.Get(d.space)
+			for _, rel := range docRels {
+				if a.split != nil && len(a.split.panes) >= splitLimit {
+					break
+				}
+				a.openSplit(sp, rel, leading, vertical)
 			}
 			if len(docRels) > 1 {
 				a.clearPicks("")
@@ -403,112 +505,81 @@ func (a *App) splitDropTargetFor(c *ui.Context, target ui.Element, index int) {
 		}
 		fill, rim := splitDropColors(c.Theme())
 		target.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			cw, ch := float32(204), float32(66)
-			cx := max(r.X+16, min(r.X+r.W-16-cw, r.X+x-cw/2))
-			cy := max(r.Y+16, min(r.Y+r.H-16-ch, r.Y+y-ch/2))
-			card := ui.Rect{X: cx, Y: cy, W: cw, H: ch}
-			p.Fill(card, fill, 10)
-			p.StrokeDashed(card, rim, 10, 1.5)
-			sp := ui.Span{Text: i18n.T("松手生成文档关联卡"), Size: 12.5, Weight: 600, Font: "system-ui", Color: rim}
-			tw, th := p.MeasureText(cw-16, sp)
-			p.RichText(card.X+(card.W-tw)/2, card.Y+(card.H-th)/2, cw-16, sp)
+			if vertical {
+				r.H /= 2
+				if !leading {
+					r.Y += r.H
+				}
+			} else {
+				r.W /= 2
+				if !leading {
+					r.X += r.W
+				}
+			}
+			r.X += 8
+			r.Y += 8
+			r.W -= 16
+			r.H -= 16
+			p.Fill(r, fill, 10)
+			p.Border(r, rim, 1.5, 10)
 		})
-		return
 	}
-	vertical := min(y, r.H-y) < min(x, r.W-x)
-	if a.split != nil {
-		vertical = a.split.vertical
-	}
-	leading := x < r.W/2
-	if vertical {
-		leading = y < r.H/2
-	}
-	if ok {
-		a.dragGrab.consumed = true
-		if index >= 0 {
-			a.focusPane(index, false)
+	clear := func() { target.DrawOver(nil); target.Repaint() }
+	target.OnDragMove(func(d dragged, at ui.Point) { clear(); apply(d, at, false); target.Repaint() }).OnDragOver(func(_ dragged, in bool) {
+		if !in {
+			clear()
 		}
-		sp := a.state.Get(d.space)
-		for _, rel := range docRels {
-			if a.split != nil && len(a.split.panes) >= splitLimit {
-				break
-			}
-			a.openSplit(sp, rel, leading, vertical)
-		}
-		if len(docRels) > 1 {
-			a.clearPicks("")
-		}
-		return
-	}
-	fill, rim := splitDropColors(c.Theme())
-	target.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if vertical {
-			r.H /= 2
-			if !leading {
-				r.Y += r.H
-			}
-		} else {
-			r.W /= 2
-			if !leading {
-				r.X += r.W
-			}
-		}
-		r.X += 8
-		r.Y += 8
-		r.W -= 16
-		r.H -= 16
-		p.Fill(r, fill, 10)
-		p.Stroke(r, rim, 10, 1.5)
-	})
+	}).OnDrop(func(d dragged, at ui.Point) { clear(); apply(d, at, true); a.modelChanged() })
+
 }
 
-func (a *App) splitSidebarRow(c *ui.Context, sp *space.Space) {
+func (a *App) splitSidebarRow(sp *space.Space) {
+	c := ui.Current()
 	s := a.session(sp.ID).split
 	if s == nil || len(s.panes) < 2 {
 		return
 	}
-	row := ui.Row(c.Key("split-row")).Height(a.sidebarRowHeight()).Padding(4).Gap(4).Radius(a.sidebarRowRadius()).Margin(2, 0, 4, 0)
+	row := ui.Row().Key("split-row").Style(style.Height(a.sidebarRowHeight()), style.Padding(4), style.Gap(4), style.Radius(a.sidebarRowRadius()), style.Margin(2, 0, 4, 0))
 	if a.split == s {
-		row.Background(glass(c.Theme()))
-	} else if row.Hovered() {
-		row.Background(hoverFill(c.Theme()))
+		row.Style(style.Background(glass(c.Theme())))
+	} else {
+		row.Style(style.Hover(style.Background(hoverFill(c.Theme()))))
 	}
 	row.Children(func() {
 		for i, p := range slices.Clone(s.panes) {
 			if i > 0 {
-				ui.Box(c).Width(1).Height(18).AlignSelf(ui.Center).Background(separator(c.Theme()))
+				ui.Box().Style(style.Width(1), style.Height(18), style.AlignSelf(style.Center), style.Background(separator(c.Theme())))
 			}
 			name := i18n.T("新分屏")
 			if p.doc != nil {
 				name = p.doc.title()
 			}
-			cell := ui.Row(c.Key(fmt.Sprintf("pane:%p", p))).Grow(1).Basis(0).MinWidth(0).PaddingX(4).Gap(4).Radius(6).AlignItems(ui.Center).
-				Focusable().Role(ui.RoleButton).Label(fmt.Sprintf(i18n.T("打开分屏 %d：%s"), i+1, name)).Tooltip(name).Cursor(ui.CursorPointer)
+			cell := ui.Row().Key(fmt.Sprintf("pane:%p", p)).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(0, 4, 0, 4), style.Gap(4), style.Radius(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(fmt.Sprintf(i18n.T("打开分屏 %d：%s"), i+1, name)).Tooltip(name)
 			if a.split == s && s.active == i {
-				cell.Background(hoverFill(c.Theme()))
+				cell.Style(style.Background(hoverFill(c.Theme())))
 			}
 			cell.Children(func() {
 				if p.doc != nil {
-					fileIcon(c, p.doc.rel, a.iconTitle(p.doc.space.ID, p.doc.rel), 14)
+					fileIcon(p.doc.rel, a.iconTitle(p.doc.space.ID, p.doc.rel), 14)
 				} else {
-					ui.Icon(c, iconSplit).FontSize(14)
+					ui.Icon(iconSplit).Style(style.FontSize(14))
 				}
-				ui.Text(c, name).FontSize(12).SingleLine().Grow(1).MinWidth(0)
+				ui.Text(name).Style(style.FontSize(12), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			})
-			a.contextMenu(c, cell, func(m *ui.Menu) {
+			a.contextMenu(cell, func(m *editor.PopupMenu) {
 				if a.split == s {
 					a.splitMenu(m, i)
-				} else if menuItem(m, iconColumns2, i18n.T("打开分屏组")).Chosen() {
-					a.restoreSplit(s, i)
+				} else {
+					menuItem(m, iconColumns2, i18n.T("打开分屏组")).OnClick(func() { a.restoreSplit(s, i) })
 				}
 			})
-			if cell.Clicked() {
+			cell.OnClick(func() {
 				if a.split == s {
 					a.focusPane(i, true)
 				} else {
 					a.restoreSplit(s, i)
 				}
-			}
+			})
 		}
 	})
 }

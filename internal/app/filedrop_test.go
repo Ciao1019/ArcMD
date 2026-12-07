@@ -10,6 +10,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,7 +39,7 @@ func TestDropImportMarkdownAndPDFOnSidebar(t *testing.T) {
 		t.Fatalf("sidebar row not found: %q", tt.Texts())
 	}
 	x, y := row.X+row.W/2, row.Y+row.H/2
-	if !tt.DropFiles(x, y, mdPath, pdfPath) {
+	if !tt.DropFiles(ui.Point{X: x, Y: y}, mdPath, pdfPath) {
 		t.Fatal("sidebar tree did not accept dropped files")
 	}
 	tt.Frame()
@@ -85,7 +86,7 @@ func TestDropImportMarkdownAndPDFOnSidebar(t *testing.T) {
 	tt.Frame()
 
 	// Dropping the same Markdown file again creates a numbered copy without overwriting.
-	if !tt.DropFiles(x, y, mdPath) {
+	if !tt.DropFiles(ui.Point{X: x, Y: y}, mdPath) {
 		t.Fatal("second sidebar drop was not accepted")
 	}
 	tt.Frame()
@@ -123,7 +124,7 @@ func TestDropImportIntoCollapsedFolder(t *testing.T) {
 	srcDir := t.TempDir()
 	pdfPath := writeExternalFile(t, srcDir, "Paper.pdf", buildRichSamplePDF(t))
 
-	if !tt.DropFiles(folder.X+folder.W/2, folder.Y+folder.H/2, pdfPath) {
+	if !tt.DropFiles(ui.Point{X: folder.X + folder.W/2, Y: folder.Y + folder.H/2}, pdfPath) {
 		t.Fatal("folder row did not accept dropped pdf")
 	}
 	tt.Frame()
@@ -154,7 +155,7 @@ func TestDropImportOnWindowEmptyState(t *testing.T) {
 	mdPath := writeExternalFile(t, srcDir, "Imported.md", []byte("# Imported\n\nBody\n"))
 
 	// Drop onto the main content area (right half of window).
-	if !tt.DropFiles(600, 320, mdPath) {
+	if !tt.DropFiles(ui.Point{X: 600, Y: 320}, mdPath) {
 		t.Fatal("window empty state did not accept dropped md")
 	}
 	tt.Frame()
@@ -186,7 +187,7 @@ func TestDropImportRejectsNonMDAndNonPDF(t *testing.T) {
 	markdownFile := writeExternalFile(t, srcDir, "alt.markdown", []byte("# alt"))
 
 	// Unsupported-only drop imports nothing and notifies the user.
-	if !tt.DropFiles(x, y, txtFile, pngFilePath, zipFile, arcmdFile, markdownFile) {
+	if !tt.DropFiles(ui.Point{X: x, Y: y}, txtFile, pngFilePath, zipFile, arcmdFile, markdownFile) {
 		t.Fatal("sidebar did not receive drop event")
 	}
 	tt.Frame()
@@ -206,7 +207,7 @@ func TestDropImportRejectsNonMDAndNonPDF(t *testing.T) {
 	pdfPath := writeExternalFile(t, srcDir, "Valid.pdf", buildRichSamplePDF(t))
 	htmlPath := writeExternalFile(t, srcDir, "Valid.html", []byte("<html><head><title>Valid HTML</title></head><body><p>Body</p></body></html>"))
 	epubPath := writeExternalFile(t, srcDir, "Valid.epub", buildSampleEPUB(t))
-	if !tt.DropFiles(x, y, txtFile, mdPath, mdzPath, pdfPath, htmlPath, epubPath) {
+	if !tt.DropFiles(ui.Point{X: x, Y: y}, txtFile, mdPath, mdzPath, pdfPath, htmlPath, epubPath) {
 		t.Fatal("mixed drop failed")
 	}
 	tt.Frame()
@@ -274,7 +275,7 @@ func TestDropImportFolderOnSidebarAndUndo(t *testing.T) {
 		t.Fatalf("Welcome row missing: %q", tt.Texts())
 	}
 	x, y := row.X+row.W/2, row.Y+row.H/2
-	if !tt.DropFiles(x, y, notesDir) {
+	if !tt.DropFiles(ui.Point{X: x, Y: y}, notesDir) {
 		t.Fatal("sidebar did not accept dropped folder")
 	}
 	tt.Frame()
@@ -311,7 +312,7 @@ func TestDropImportFolderOnSidebarAndUndo(t *testing.T) {
 	sp.SetExpanded("MyNotes", false)
 	tt.Advance(undoTimeout + 100*time.Millisecond)
 	tt.Frame()
-	if !tt.DropFiles(x, y, filepath.Join(sp.Root, "MyNotes")) {
+	if !tt.DropFiles(ui.Point{X: x, Y: y}, filepath.Join(sp.Root, "MyNotes")) {
 		t.Fatal("drop of resident folder not accepted")
 	}
 	tt.Frame()
@@ -323,7 +324,7 @@ func TestDropImportFolderOnSidebarAndUndo(t *testing.T) {
 	}
 
 	// Dropping the external folder again creates a numbered copy, and Undo trashes it.
-	if !tt.DropFiles(x, y, notesDir) {
+	if !tt.DropFiles(ui.Point{X: x, Y: y}, notesDir) {
 		t.Fatal("second folder drop not accepted")
 	}
 	tt.Frame()
@@ -361,7 +362,7 @@ func TestDropImportFolderIntoSubfolderAndEmptyFolder(t *testing.T) {
 	}
 	writeExternalFile(t, filepath.Join(packDir, "Papers"), "Note.md", []byte("# Nested\n"))
 
-	if !tt.DropFiles(folderRow.X+folderRow.W/2, folderRow.Y+folderRow.H/2, packDir) {
+	if !tt.DropFiles(ui.Point{X: folderRow.X + folderRow.W/2, Y: folderRow.Y + folderRow.H/2}, packDir) {
 		t.Fatal("Inbox row did not accept dropped folder")
 	}
 	tt.Frame()
@@ -383,7 +384,7 @@ func TestDropImportFolderIntoSubfolderAndEmptyFolder(t *testing.T) {
 	}
 	tt.Advance(fileDropPulseDur + 50*time.Millisecond)
 	tt.Frame()
-	if !tt.DropFiles(folderRow.X+folderRow.W/2, folderRow.Y+folderRow.H/2, emptyDir) {
+	if !tt.DropFiles(ui.Point{X: folderRow.X + folderRow.W/2, Y: folderRow.Y + folderRow.H/2}, emptyDir) {
 		t.Fatal("Inbox row did not accept empty folder")
 	}
 	tt.Frame()
@@ -439,7 +440,7 @@ func TestDropImportFolderRejectedInExternalSpace(t *testing.T) {
 	if !ok {
 		t.Fatalf("Solo row missing: %q", tt.Texts())
 	}
-	if !tt.DropFiles(row.X+row.W/2, row.Y+row.H/2, dir) {
+	if !tt.DropFiles(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2}, dir) {
 		t.Fatal("external sidebar did not receive drop")
 	}
 	tt.Frame()
@@ -458,11 +459,13 @@ func TestImportFolderPaletteCommand(t *testing.T) {
 
 	a.openPalette()
 	a.palette.query = "导入文件夹"
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("导入文件夹…") {
 		t.Fatalf("expected Import Folder command in normal space palette: %q", tt.Texts())
 	}
 	a.palette.open = false
+	a.modelChanged()
 	tt.Frame()
 
 	extFile := externalFile(t, "Solo.md", "# Solo\n")
@@ -472,6 +475,7 @@ func TestImportFolderPaletteCommand(t *testing.T) {
 	settle(tt)
 	a.openPalette()
 	a.palette.query = "导入文件夹"
+	a.modelChanged()
 	tt.Frame()
 	if tt.HasText("导入文件夹…") {
 		t.Fatalf("external space should not offer Import Folder command: %q", tt.Texts())
@@ -480,21 +484,13 @@ func TestImportFolderPaletteCommand(t *testing.T) {
 
 func TestFileDropOverlayAnimations(t *testing.T) {
 	a, _ := newTestApp(t)
-	holdOver := false
-	kind := fileDropWindow
-	targetName := "工作"
-
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		a.bindWindowModel(c, false)
 		a.now, a.reduceMotion = c.Now(), c.Preferences().ReduceMotion
 		a.look = lookOf(space.ThemeOf(a.state.ActiveSpace()), c.Theme().Dark)
-		a.fileDrop.over = false
-		a.fileDrop.targetKind = fileDropNone
-		a.fileDrop.targetName = ""
-		if holdOver {
-			a.setFileDropOver(kind, "", targetName)
-		}
-		ui.Box(c).Fill()
-		a.fileDropOverlayView(c)
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+		a.fileDropOverlayView()
 	}, 900, 620)
 	tt.Frame()
 
@@ -504,7 +500,7 @@ func TestFileDropOverlayAnimations(t *testing.T) {
 	}
 
 	// Hovering over the window shows the centered card and advances fade-in.
-	holdOver = true
+	a.fileDropTarget(true, fileDropWindow, "", "工作")
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
@@ -513,8 +509,7 @@ func TestFileDropOverlayAnimations(t *testing.T) {
 	}
 
 	// Hovering over a folder shows the compact sidebar pill.
-	kind = fileDropFolder
-	targetName = "Inbox"
+	a.fileDropTarget(true, fileDropFolder, "", "Inbox")
 	tt.Frame()
 	tt.Advance(90 * time.Millisecond)
 	tt.Frame()
@@ -523,7 +518,7 @@ func TestFileDropOverlayAnimations(t *testing.T) {
 	}
 
 	// Leaving fades out cleanly and resets overlay state after duration.
-	holdOver = false
+	a.fileDropTarget(false, fileDropFolder, "", "Inbox")
 	tt.Frame()
 	tt.Advance(fileDropFadeDur + 60*time.Millisecond)
 	tt.Frame()
@@ -551,7 +546,8 @@ func TestSnapshotFileDrop(t *testing.T) {
 				t.Fatal(err)
 			}
 			a.refreshTree()
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
 				a.now, a.reduceMotion = c.Now(), c.Preferences().ReduceMotion
 				base := c.Theme()
 				a.docTheme = base
@@ -562,15 +558,15 @@ func TestSnapshotFileDrop(t *testing.T) {
 				a.fileDrop.over = false
 				a.setFileDropOver(tc.kind, "", tc.targetName)
 				look := a.look
-				frame := ui.Row(c).Fill().AlignItems(ui.Stretch)
+				frame := ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch))
 				frame.Draw(func(p *ui.Painter, r ui.Rect) { look.paint(p, r, 0, false) })
 				frame.Children(func() {
-					ui.Column(c.Key("dock")).Width(sidebarWidth).Shrink(0).Clip().Children(func() {
-						a.sidebar(c, false)
+					ui.Column().Key("dock").Style(s.Width(sidebarWidth), s.NoShrink(true), s.Overflow(s.Clip)).Children(func() {
+						a.sidebar(false)
 					})
-					a.main(c, sidebarWidth)
+					a.main(sidebarWidth)
 				})
-				a.fileDropOverlayView(c)
+				a.fileDropOverlayView()
 			}, 1100, 720)
 			if tc.dark {
 				tt.SetDark(true)

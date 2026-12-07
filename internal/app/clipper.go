@@ -27,7 +27,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/templates"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 func (a *App) ctlClipPing() (any, error) {
@@ -978,8 +978,8 @@ func (a *App) uninstallClipperHostAction() {
 	a.notify("已移除 %d 个浏览器的剪藏连接。", removed)
 }
 
-func (a *App) settingsWebClipper(c *ui.Context, pal settingsLook, sep func(), row func(key, label, note string, control func())) {
-	settingsSection(c, pal, i18n.T("浏览器剪藏 (Web Clipper)"), i18n.T("搭配 Chrome / Edge / Arc / Brave 扩展一键剪藏网页正文、高亮批注与防盗链图片到本地空间或多维数据库，离线亦可静默写入。"))
+func (a *App) settingsWebClipper(pal settingsLook, sep func(), row func(key, label, note string, control func())) {
+	settingsSection(pal, i18n.T("浏览器剪藏 (Web Clipper)"), i18n.T("搭配 Chrome / Edge / Arc / Brave 扩展一键剪藏网页正文、高亮批注与防盗链图片到本地空间或多维数据库，离线亦可静默写入。"))
 	if !a.clipperChecked {
 		a.refreshClipperTargets()
 	}
@@ -1001,22 +1001,21 @@ func (a *App) settingsWebClipper(c *ui.Context, pal settingsLook, sep func(), ro
 	}
 
 	row("clipper-host", i18n.T("浏览器连接宿主"), hostNote, func() {
-		if settingsBtn(c, pal, "install-clipper", i18n.T("一键安装连接"), sbtnPrimary, false).Clicked() {
+		settingsBtn(pal, "install-clipper", i18n.T("一键安装连接"), sbtnPrimary, false).OnClick(func() {
 			a.installClipperHostAction()
-		}
+		})
 		if len(installedNames) > 0 {
-			if settingsBtn(c, pal, "uninstall-clipper", i18n.T("卸载"), sbtnDanger, false).Clicked() {
+			settingsBtn(pal, "uninstall-clipper", i18n.T("卸载"), sbtnDanger, false).OnClick(func() {
 				a.uninstallClipperHostAction()
-			}
+			})
 		}
-		if settingsBtn(c, pal, "open-clipper-repo", i18n.T("获取扩展"), sbtnSecondary, false).Clicked() {
+		settingsBtn(pal, "open-clipper-repo", i18n.T("获取扩展"), sbtnSecondary, false).OnClick(func() {
 			_ = mygo.Shell.OpenExternal(clipper.ExtensionRepoURL)
-		}
+		})
 	})
 	sep()
 	row("clipper-ext-ids", i18n.T("附加扩展 ID（可选）"), i18n.T("官方扩展开箱即用；自定义打包时可填逗号分隔的 32 位扩展 ID 并重新安装"), func() {
-		settingsInputStyle(a.textInput(c.Key("clipper-ext-input"), &a.clipperExtInput), pal).Grow(1).MinWidth(0).
-			Placeholder(clipper.DefaultExtensionID).Label(i18n.T("附加扩展 ID"))
+		settingsInputStyle(a.textInput(&a.clipperExtInput), pal).Placeholder(clipper.DefaultExtensionID).Style(s.Grow(1), s.MinWidth(0)).Label(i18n.T("附加扩展 ID"))
 	})
 }
 

@@ -20,7 +20,7 @@ func TestSpaceFormSnapshot(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				a, tt := newTestApp(t)
-				tt.SetSize(1240, 700)
+				tt.Resize(1240, 700)
 				tt.SetDark(dark)
 				a.newSpaceForm()
 				a.spaceForm.name = "旅行"
@@ -50,7 +50,7 @@ func TestSpaceIconSnapshot(t *testing.T) {
 	for _, name := range []string{"space-icons-emoji", "space-icons-symbols"} {
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1240, 700)
+			tt.Resize(1240, 700)
 			for i, icon := range [][2]string{{"📚", ""}, {"", "leaf"}, {"", "code-xml"}, {"✈️", ""}} {
 				s := a.state.Add(fmt.Sprintf("Space %d", i), t.TempDir())
 				s.SetIcon(icon[0], icon[1])
@@ -86,7 +86,7 @@ func TestSpaceBarSnapshot(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1240, 700)
+			tt.Resize(1240, 700)
 			tt.SetDark(dark)
 			for i, icon := range [][2]string{{"", "moon"}, {"📚", ""}} {
 				s := a.state.Add(fmt.Sprintf("Space %d", i), t.TempDir())

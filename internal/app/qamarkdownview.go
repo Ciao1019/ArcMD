@@ -10,78 +10,80 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 // Lobe's chat variant: 14px / 1.72, .02em tracking, 600 strong text,
 // compact heading scale and a 4px quotation rule. Colors use ArcMD tokens.
-func (a *App) qaAnswerBlock(c *ui.Context, spaceID string, s *qaSession, turn *qaTurn, b *qaBlock) {
+func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlock) {
+	c := ui.Current()
 	t := c.Theme()
-	if b.fade.active(c.Now()) {
-		c.After(time.Second / 60)
-	}
+
 	index := 0
-	text := func(key string, runs []qaRun, ink ui.Color, fontSize float32) ui.Element {
-		return a.qaMarkdownText(c, key, spaceID, s, turn, runs, b.fade, &index, ink, fontSize)
+	text := func(key string, runs []qaRun, ink style.Color, fontSize float32) ui.Element {
+		return a.qaMarkdownText(key, spaceID, s, turn, runs, b.fade, &index, ink, fontSize)
 	}
 	switch b.kind {
 	case qaRule:
-		ui.Box(c).Height(1).Background(separator(t)).PaddingY(7)
+		ui.Box().Style(style.Height(1), style.Background(separator(t)), style.Padding(7, 0, 7, 0))
 	case qaCodeBlock:
-		ui.Column(c).Opacity(qaFadeAlpha(c.Now(), b.fade.blockBirth)).Children(func() {
+		ui.Column().Style(style.Opacity(qaFadeAlpha(c.Now(), b.fade.blockBirth))).Children(func() {
 			if isQAMermaidLang(b.language) {
-				a.qaMermaidCard(c, turn, b)
+				a.qaMermaidCard(turn, b)
 			} else {
-				qaMarkdownCode(c, b)
+				qaMarkdownCode(b)
 			}
 		})
 	case qaHeading:
-		text("text", b.runs, t.Text, b.size).FontSize(b.size).FontWeight(700).LineHeight(1.38).Padding(7, 0, 7, 0)
+		text("text", b.runs, style.Palette.Text, b.size).Style(style.FontSize(b.size)).Style(style.FontWeight(style.Weight(700))).Style(style.LineHeight(1.38)).Style(style.Padding(7, 0, 7, 0))
 	case qaQuote:
-		ui.Row(c).Gap(14).Children(func() {
-			ui.Box(c).Width(4).Radius(2).AlignSelf(ui.Stretch).Background(t.Accent.Alpha(0.35))
-			text("text", b.runs, t.TextMuted, 14).Shrink(1).MinWidth(0)
+		ui.Row().Style(style.Gap(14)).Children(func() {
+			ui.Box().Style(style.Width(4), style.Radius(2), style.AlignSelf(style.Stretch), style.Background(style.Palette.Accent.Alpha(0.35)))
+			text("text", b.runs, style.Palette.TextMuted, 14).Style(style.Shrink(1)).Style(style.MinWidth(0))
 		})
 	case qaListItem:
-		ui.Row(c).Gap(8).AlignItems(ui.Start).Padding(0, 0, 0, float32(max(0, b.indent-1))*20).Children(func() {
-			ui.Text(c, b.marker).FontSize(14).LineHeight(1.72).TextColor(t.TextMuted).Width(20).TextAlign(ui.End).Shrink(0)
-			text("text", b.runs, t.Text, 14).Shrink(1).MinWidth(0)
+		ui.Row().Style(style.Gap(8), style.Align(style.Start), style.Padding(0, 0, 0, float32(max(0, b.indent-1))*20)).Children(func() {
+			ui.Text(b.marker).Style(style.FontSize(14), style.LineHeight(1.72), style.TextColor(style.Palette.TextMuted), style.Width(20), style.TextAlign(style.End), style.NoShrink(true))
+			text("text", b.runs, style.Palette.Text, 14).Style(style.Shrink(1)).Style(style.MinWidth(0))
 		})
 	case qaTableRow:
-		row := ui.Row(c).Border(1, t.Border.Alpha(0.5))
+		row := ui.Row().Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.5)))
 		if b.header {
-			row.Background(t.Text.Alpha(0.04)).FontWeight(600)
+			row.Style(style.Background(style.Palette.Text.Alpha(0.04))).Style(style.FontWeight(style.Weight(600)))
 		}
 		row.Children(func() {
 			for i, cell := range b.cells {
-				ui.Box(c.Key(i)).Grow(1).Basis(0).MinWidth(0).Padding(8).Children(func() {
-					e := text("cell", cell.runs, t.Text, 14)
+				ui.Box().Key(i).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(8)).Children(func() {
+					e := text("cell", cell.runs, style.Palette.Text, 14)
 					switch cell.align {
 					case parser.AlignCenter:
-						e.TextAlign(ui.Center)
+						e.Style(style.TextAlign(style.Center))
 					case parser.AlignRight:
-						e.TextAlign(ui.End)
+						e.Style(style.TextAlign(style.End))
 					}
 				})
 			}
 		})
 	default:
-		text("text", b.runs, t.Text, 14)
+		text("text", b.runs, style.Palette.Text, 14)
 	}
 }
 
-func (a *App) qaMarkdownText(c *ui.Context, key, spaceID string, s *qaSession, turn *qaTurn, runs []qaRun, fade *qaFade, index *int, ink ui.Color, fontSize float32) ui.Element {
+func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, runs []qaRun, fade *qaFade, index *int, ink style.Color, fontSize float32) ui.Element {
+	c := ui.Current()
 	t := c.Theme()
 	cols := qaCitationColors(t)
-	anim := ui.Animation{Duration: 150 * time.Millisecond, Ease: qaCiteEase}
-	para := ui.RichText(c.Key(key)).FontSize(fontSize).LineHeight(1.72).LetterSpacing(0.28).TextColor(ink).Selectable()
-	var chips []qaDrawnChip
+	now := ui.NewSignal(c.Now())
+	if fade.active(now.Peek()) {
+		ui.OnFrame(func(f ui.Frame) bool { now.Set(f.Now); return fade.active(f.Now) })
+	}
 	runePos := 0
-	para.Children(func() {
+	para := ui.RichText(func() {
 		for i, run := range runs {
 			if len(run.cites) > 0 {
-				alpha := fade.alpha(c.Now(), *index)
+				start := *index
 				*index++
 
 				nums := make([]int, 0, len(run.cites))
@@ -112,151 +114,152 @@ func (a *App) qaMarkdownText(c *ui.Context, key, spaceID string, s *qaSession, t
 				}
 				leftPad := float32(0)
 				if runePos > 0 {
-					ui.RichText(c.Key(fmt.Sprintf("sp-%d", i)), ui.Span{Text: "\u00a0"})
+					ui.RichText(func() { ui.Text("\u00a0") }).Key(fmt.Sprintf("sp-%d", i))
 					runePos++
 				}
 				rightPad := float32(2)
-				objW := qaChipWidth(c, turn, chipLabel, extra, leftPad, rightPad)
+				objW := qaChipWidth(turn, chipLabel, extra, leftPad, rightPad)
 				shift := max(0, (fontSize-14)*0.3)
 
-				chip := ui.RichText(c.Key(i), ui.Span{
-					Text:          "\uFFFC",
-					ObjectWidth:   objW,
-					ObjectHeight:  qaChipObjHeight,
-					ObjectDescent: qaChipObjDescent,
-					BaselineShift: shift,
-				}).Cursor(ui.CursorPointer).Focusable().FocusRing(false).Role(ui.RoleButton).
+				chip := ui.Box().Key(i).Style(style.Width(objW), style.Height(qaChipObjHeight), style.BaselineShift(shift-qaChipObjDescent)).
+					Style(style.Cursor(style.CursorPointer)).Focusable().FocusRing(false).Role(ui.RoleButton).
 					Label(fmt.Sprintf(i18n.T("来源：%s"), strings.Join(titles, ", ")))
 
-				focused := chip.Focused() && chip.FocusVisible()
-				hovered := chip.Hovered()
-				if (hovered || focused) && s != nil {
-					s.preview.observeChip(turn, run.partID, nums, chip.Bounds(), focused)
-				}
-
-				lit := s.isChipLit(turn, run.partID, nums)
-				targetBg, targetInk := cols.chipFill, cols.chipInk
-				if lit {
-					targetBg, targetInk = cols.chipActiveFill, cols.chipActiveInk
-				} else if hovered {
-					targetBg = cols.chipHoverFill
-				}
-				pillBg := chip.AnimateColor("bg", targetBg, anim).Alpha(alpha)
-				pillInk := chip.AnimateColor("ink", targetInk, anim).Alpha(alpha)
+				hover := ui.NewSignal(false)
+				chip.OnHover(hover.Set)
+				ui.Watch(func() bool { return hover.Get() || chip.Focused() && chip.FocusVisible() }, func(active, was bool) {
+					if s == nil {
+						return
+					}
+					if active {
+						s.preview.observed = nil
+						s.preview.observeChip(turn, run.partID, nums, chip.Bounds(), chip.Focused() && chip.FocusVisible())
+					} else if obs := s.preview.observed; obs != nil && obs.turn == turn && obs.part == run.partID {
+						s.preview.observed = nil
+					} else {
+						return
+					}
+					a.modelChanged()
+				})
+				ui.OnCleanup(func() {
+					if s != nil && s.preview.observed != nil && s.preview.observed.turn == turn && s.preview.observed.part == run.partID {
+						s.preview.observed = nil
+						a.modelChanged()
+					}
+				})
 				glyph, isEmoji := qaMonogramGlyph(firstTitle)
-
-				chips = append(chips, qaDrawnChip{
-					at:        runePos,
-					leftPad:   leftPad,
-					rightPad:  rightPad,
-					monogram:  glyph,
-					isEmoji:   isEmoji,
-					label:     chipLabel,
-					extra:     extra,
-					bg:        pillBg,
-					ink:       pillInk,
-					monoBg:    cols.monoFill.Alpha(alpha),
-					monoInk:   cols.monoInk.Alpha(alpha),
-					focusRing: focused,
+				ui.Effect(func() { a.watchModel(); now.Get(); chip.Repaint() })
+				chip.Draw(func(p *ui.Painter, r ui.Rect) {
+					bg, fg := cols.chipFill, cols.chipInk
+					if s.isChipLit(turn, run.partID, nums) {
+						bg, fg = cols.chipActiveFill, cols.chipActiveInk
+					} else if p.Hovered() {
+						bg = cols.chipHoverFill
+					}
+					alpha := fade.alpha(p.Now(), start)
+					paintQAChipObject(p, qaDrawnChip{leftPad: leftPad, rightPad: rightPad, monogram: glyph, isEmoji: isEmoji, label: chipLabel, extra: extra, bg: bg.Alpha(alpha), ink: fg.Alpha(alpha), monoBg: cols.monoFill.Alpha(alpha), monoInk: cols.monoInk.Alpha(alpha), focusRing: chip.Focused() && chip.FocusVisible()}, r)
 				})
 				runePos++
 
-				if chip.Clicked() {
+				chip.OnClick(func() {
 					a.openCitation(spaceID, first)
-				}
+				})
 				continue
 			}
 
-			base := ui.Span{Text: run.text, Weight: run.weight, Italic: run.italic, Strikethrough: run.strike, Color: ink}
-			if run.strike {
-				base.Color = t.TextMuted
-			}
-			if run.url != "" {
-				base.Color = t.Accent
-			}
-			if run.code {
-				base.Font, base.Size, base.Background, base.Radius = "monospace", 12.25, t.Text.Alpha(0.07), 4
-			}
-			if run.claimID > 0 {
-				lit := s.isClaimLit(turn, run.claimID)
-				targetLine := cols.claimLine.Alpha(0)
-				if lit {
-					targetLine = cols.claimLine
+			start := *index
+			*index += qaRunChars(run)
+			styledSpans := func() []ui.Span {
+				idx := start
+				at := now.Get()
+				base := ui.Span{Text: run.text, Style: style.Of(style.FontWeight(style.Weight(run.weight)), style.Italic(run.italic), style.Strikethrough(run.strike), style.TextColor(ink))}
+				if run.strike {
+					base.Style = style.Of(base.Style, style.TextColor(style.Palette.TextMuted))
 				}
-				lineCol := para.AnimateColor(fmt.Sprintf("cl-%d", run.claimID), targetLine, anim)
-				if lineCol.A > 0 {
-					base.Underline = true
-					base.DecorationColor = lineCol
-					base.DecorationThickness = 1
+				if run.url != "" {
+					base.Style = style.Of(base.Style, style.TextColor(style.Palette.Accent))
 				}
-				targetFill := cols.claimFill.Alpha(0)
-				if lit {
-					targetFill = cols.claimFill
+				if run.code {
+					base.Style = style.Of(base.Style, style.Font("monospace"), style.FontSize(12.25), style.Background(style.Palette.Text.Alpha(0.07)), style.Radius(4))
 				}
-				fillCol := para.AnimateColor(fmt.Sprintf("cf-%d", run.claimID), targetFill, anim)
-				if fillCol.A > 0 {
-					if run.code {
-						if cols.claimFill.A > 0 {
-							base.Background = base.Background.Mix(cols.claimFill, float32(fillCol.A)/float32(cols.claimFill.A))
+				if run.claimID > 0 {
+					a.watchModel()
+					lit := s.isClaimLit(turn, run.claimID)
+					targetLine := cols.claimLine.Alpha(0)
+					if lit {
+						targetLine = cols.claimLine
+					}
+					lineCol := targetLine
+					if lineCol.A > 0 {
+						base.Style = style.Of(base.Style, style.Underline(true))
+						base.Style = style.Of(base.Style, style.DecorationColor(lineCol))
+						base.Style = style.Of(base.Style, style.DecorationThickness(1))
+					}
+					targetFill := cols.claimFill.Alpha(0)
+					if lit {
+						targetFill = cols.claimFill
+					}
+					fillCol := targetFill
+					if fillCol.A > 0 {
+						if run.code {
+							if cols.claimFill.A > 0 {
+								base.Style = style.Of(base.Style, style.Background(style.Resolve(base.Style).Background().Mix(cols.claimFill, float32(fillCol.A)/float32(cols.claimFill.A))))
+							}
+						} else {
+							base.Style = style.Of(base.Style, style.Background(fillCol))
+							base.Style = style.Of(base.Style, style.Radius(3))
 						}
-					} else {
-						base.Background = fillCol
-						base.Radius = 3
 					}
 				}
-			}
 
-			var spans []ui.Span
-			if !fade.blockBirth.IsZero() && fade.active(c.Now()) {
-				a := fade.alpha(c.Now(), *index)
-				base.Color = qaFadeInk(base.Color, a)
-				if base.Background.A > 0 {
-					base.Background = base.Background.Alpha(a)
+				var spans []ui.Span
+				if !fade.blockBirth.IsZero() && fade.active(at) {
+					a := fade.alpha(at, idx)
+					base.Style = style.Of(base.Style, style.TextColor(qaFadeInk(style.Resolve(base.Style).TextColor(), a)))
+					if style.Resolve(base.Style).Background().A > 0 {
+						base.Style = style.Of(base.Style, style.Background(style.Resolve(base.Style).Background().Alpha(a)))
+					}
+					if style.Resolve(base.Style).DecorationColor().A > 0 {
+						base.Style = style.Of(base.Style, style.DecorationColor(style.Resolve(base.Style).DecorationColor().Alpha(a)))
+					}
+					spans = []ui.Span{base}
+					idx += qaRunChars(run)
+				} else if !run.code && fade.active(at) {
+					// Colors do not participate in MyGo's shape cache. The span
+					// boundaries stay fixed while fading, so glyphs never reflow.
+					prefix := 0
+					for prefix < len(run.text) && idx < fade.settled {
+						_, n := utf8.DecodeRuneInString(run.text[prefix:])
+						prefix += n
+						idx++
+					}
+					spans = make([]ui.Span, 0, 1+utf8.RuneCountInString(run.text[prefix:]))
+					if prefix > 0 {
+						s := base
+						s.Text = run.text[:prefix]
+						spans = append(spans, s)
+					}
+					for _, ch := range run.text[prefix:] {
+						s := base
+						s.Text = string(ch)
+						s.Style = style.Of(s.Style, style.TextColor(qaFadeInk(style.Resolve(base.Style).TextColor(), fade.alpha(at, idx))))
+						idx++
+						spans = append(spans, s)
+					}
+				} else {
+					spans = []ui.Span{base}
+					idx += qaRunChars(run)
 				}
-				if base.DecorationColor.A > 0 {
-					base.DecorationColor = base.DecorationColor.Alpha(a)
-				}
-				spans = []ui.Span{base}
-				*index += qaRunChars(run)
-			} else if !run.code && fade.active(c.Now()) {
-				// Colors do not participate in MyGo's shape cache. The span
-				// boundaries stay fixed while fading, so glyphs never reflow.
-				prefix := 0
-				for prefix < len(run.text) && *index < fade.settled {
-					_, n := utf8.DecodeRuneInString(run.text[prefix:])
-					prefix += n
-					*index++
-				}
-				spans = make([]ui.Span, 0, 1+utf8.RuneCountInString(run.text[prefix:]))
-				if prefix > 0 {
-					s := base
-					s.Text = run.text[:prefix]
-					spans = append(spans, s)
-				}
-				for _, ch := range run.text[prefix:] {
-					s := base
-					s.Text = string(ch)
-					s.Color = qaFadeInk(base.Color, fade.alpha(c.Now(), *index))
-					*index++
-					spans = append(spans, s)
-				}
-			} else {
-				spans = []ui.Span{base}
-				*index += qaRunChars(run)
+				return spans
 			}
 			if run.url != "" && !run.pending && qaWebLink(run.url) {
-				ui.Link(c.Key(i), "", run.url).Label(run.text).Tooltip(run.url).Children(func() { ui.RichText(c, spans...) })
+				ui.Link("", run.url).Key(i).Label(run.text).Tooltip(run.url).Children(func() { ui.Spans(styledSpans) })
 			} else {
-				ui.RichText(c.Key(i), spans...)
+				ui.Spans(styledSpans).Key(i)
 			}
 			runePos += utf8.RuneCountInString(run.text)
 		}
-	})
-	if len(chips) > 0 {
-		para.DrawObjects(func(p *ui.Painter, at int, r ui.Rect) {
-			paintQAChipObject(p, chips, at, r)
-		})
-	}
+	}).Key(key).Style(style.FontSize(fontSize), style.LineHeight(1.72), style.LetterSpacing(0.28), style.TextColor(ink)).Selectable()
 	return para
 }
 
@@ -326,142 +329,132 @@ func qaCodePreviewLine(text string, maxRunes int) (string, bool) {
 	return "", true
 }
 
-func qaMarkdownCode(c *ui.Context, b *qaBlock) {
+func qaMarkdownCode(b *qaBlock) {
+	c := ui.Current()
 	t := c.Theme()
 	pg := qaCodePage(t)
 	state := qaCodeStateFor(b)
 	anim := ui.Animation{Duration: 150 * time.Millisecond, Ease: qaCiteEase}
 
-	card := ui.Column(c.Key("code-card")).Radius(12).Background(pg.CodeFill).Shadow(0, 1.5, 4, 0, pg.CodeCard.Shadow).Clip()
-	hovered := card.Hovered()
-	targetBorder := pg.CodeBorder
-	if hovered {
-		targetBorder = pg.CodeCard.BorderHover
-	}
-	card.Border(1, card.AnimateColor("border", targetBorder, anim))
-
-	dotClose := pg.CodeCard.DotRest
-	dotMin := pg.CodeCard.DotRest
-	dotExp := pg.CodeCard.DotRest
-	if hovered {
-		dotClose = pg.CodeCard.DotClose
-		dotMin = pg.CodeCard.DotMinimize
-		dotExp = pg.CodeCard.DotExpand
-	}
-	cDotClose := card.AnimateColor("dot-close", dotClose, anim)
-	cDotMin := card.AnimateColor("dot-min", dotMin, anim)
-	cDotExp := card.AnimateColor("dot-exp", dotExp, anim)
-
-	now := c.Now()
-	const copyFeedbackDur = 1500 * time.Millisecond
-	copied := !state.copiedAt.IsZero() && now.Sub(state.copiedAt) >= 0 && now.Sub(state.copiedAt) < copyFeedbackDur
-	if copied {
-		c.After(copyFeedbackDur - now.Sub(state.copiedAt) + time.Millisecond)
-	}
-
-	lineCount := qaCodeLineCount(b.text)
-	folded := state.folded
-
-	card.Children(func() {
-		ui.Row(c.Key("head")).Height(34).Padding(0, 8, 0, 11).Gap(6).AlignItems(ui.Center).Background(pg.CodeCard.HeaderFill).Children(func() {
-			ui.Row(c.Key("dots")).Gap(6).AlignItems(ui.Center).Padding(0, 2, 0, 0).Children(func() {
-				ui.Box(c.Key("d1")).Size(9, 9).Radius(4.5).Background(cDotClose).Border(1, pg.CodeCard.DotRim)
-				ui.Box(c.Key("d2")).Size(9, 9).Radius(4.5).Background(cDotMin).Border(1, pg.CodeCard.DotRim)
-				ui.Box(c.Key("d3")).Size(9, 9).Radius(4.5).Background(cDotExp).Border(1, pg.CodeCard.DotRim)
-			})
-
-			foldLabel := i18n.T("折叠代码")
-			foldIcon := iconChevronDown
-			if folded {
-				foldLabel = i18n.T("展开代码")
-				foldIcon = iconChevronRight
+	card := ui.Column().Key("code-card").Style(style.Radius(12), style.Background(pg.CodeFill), style.Shadow(style.BoxShadow{X: 0, Y: 1.5, Blur: 4, Spread: 0, Color: pg.CodeCard.Shadow}), style.Overflow(style.Clip))
+	card.Style(style.BorderWidth(1), style.BorderColor(pg.CodeBorder), style.Hover(style.BorderColor(pg.CodeCard.BorderHover)), ui.Animate(&ui.Transition{Animation: anim, Colors: true}))
+	hover := ui.NewSignal(false)
+	card.OnHover(hover.Set)
+	dot := func(color style.Color) func() style.Color {
+		return func() style.Color {
+			if hover.Get() {
+				return color
 			}
-			foldBtn := ui.Box(c.Key("fold")).Size(22, 22).Radius(5).Center().Cursor(ui.CursorPointer).Focusable().
-				Role(ui.RoleButton).Label(foldLabel).Tooltip(foldLabel)
-			foldInk := pg.CodeCard.HeaderMuted
-			if foldBtn.Hovered() {
-				foldBtn.Background(pg.CodeCard.PillHover)
-				foldInk = pg.CodeCard.HeaderInk
-			}
-			foldBtn.Children(func() {
-				ui.Icon(c, foldIcon).FontSize(13).TextColor(foldInk)
-			})
-			if foldBtn.Clicked() {
-				state.folded = !state.folded
-			}
-
-			ui.Text(c, editor.CodeLanguageLabel(b.language)).FontSize(12).FontWeight(500).TextColor(pg.CodeCard.HeaderInk).SingleLine().Shrink(1).MinWidth(0)
-
-			headSpace := ui.Box(c.Key("head-space")).Grow(1).AlignSelf(ui.Stretch)
-			if headSpace.DoubleClicked() {
-				state.folded = !state.folded
-			}
-
-			if folded {
-				badge := ui.Row(c.Key("lines")).Radius(999).Padding(2, 8).AlignItems(ui.Center).
-					Background(pg.CodeCard.BadgeFill).Cursor(ui.CursorPointer).Role(ui.RoleButton)
-				if badge.Hovered() {
-					badge.Background(pg.CodeCard.PillHover)
-				}
-				badge.Children(func() {
-					ui.Text(c, fmt.Sprintf(i18n.T("%d 行"), lineCount)).FontSize(11).TextColor(pg.CodeCard.HeaderMuted).NoWrap()
-				})
-				if badge.Clicked() {
-					state.folded = false
-				}
-			}
-
-			copyBtn := ui.Row(c.Key("copy")).Radius(6).Padding(4, 8).Gap(4).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(i18n.T("复制代码")).Tooltip(i18n.T("复制代码"))
-			if copied {
-				copyBtn.Background(pg.CodeCard.CopiedFill)
-				copyBtn.Children(func() {
-					ui.Icon(c, iconCheck).FontSize(12).TextColor(pg.CodeCard.CopiedInk)
-					ui.Text(c, i18n.T("已复制")).FontSize(11.5).FontWeight(500).TextColor(pg.CodeCard.CopiedInk).NoWrap()
-				})
-			} else {
-				pillBg := pg.CodeCard.PillFill
-				if copyBtn.Hovered() {
-					pillBg = pg.CodeCard.PillHover
-				}
-				copyBtn.Background(pillBg)
-				copyBtn.Children(func() {
-					ui.Icon(c, iconCopy).FontSize(12).TextColor(pg.CodeCard.HeaderInk)
-					ui.Text(c, i18n.T("复制")).FontSize(11.5).FontWeight(500).TextColor(pg.CodeCard.HeaderInk).NoWrap()
-				})
-			}
-			if copyBtn.Clicked() {
-				c.WriteClipboard(b.text)
-				state.copiedAt = now
-				c.After(copyFeedbackDur + time.Millisecond)
-			}
-		})
-
-		ui.Box(c.Key("div")).Height(1).Background(pg.CodeCard.HeaderDivider)
-
-		if folded {
-			previewLine, empty := qaCodePreviewLine(b.text, 72)
-			preview := ui.Row(c.Key("preview")).Height(30).Padding(0, 12).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(i18n.T("展开代码"))
-			if preview.Hovered() {
-				preview.Background(pg.CodeCard.PreviewHover)
-			}
-			preview.Children(func() {
-				if empty {
-					ui.Text(c, i18n.T("空代码块")).FontSize(12).TextColor(pg.Placeholder).SingleLine()
-				} else {
-					ui.Text(c, previewLine).Font("monospace").FontSize(12).TextColor(pg.CodeCard.HeaderMuted).SingleLine()
-				}
-			})
-			if preview.Clicked() {
-				state.folded = false
-			}
-			return
+			return pg.CodeCard.DotRest
 		}
+	}
+	lineCount := qaCodeLineCount(b.text)
+	changed := ui.NewSignal(0)
+	refresh := func() { changed.Set(changed.Peek() + 1) }
+	card.Children(func() {
+		ui.DynamicOn(changed.Get, func(int) {
+			const copyFeedbackDur = 1500 * time.Millisecond
+			wait := state.copiedAt.Add(copyFeedbackDur).Sub(c.Now())
+			copied := !state.copiedAt.IsZero() && wait > 0
+			if copied {
+				ui.OnCleanup(c.After(wait, refresh))
+			}
+			folded := state.folded
 
-		spans := editor.CodeSpansFor(b.language, b.text, pg)
-		ui.ScrollHorizontal(c.Key("scroll")).Children(func() {
-			ui.RichText(c.Key("code"), spans...).Font("monospace").FontSize(12.5).LineHeight(1.62).NoWrap().Selectable().Padding(10, 14, 12, 14)
+			ui.Row().Key("head").Style(style.Height(34), style.Padding(0, 8, 0, 11), style.Gap(6), style.Align(style.Center), style.Background(pg.CodeCard.HeaderFill)).Children(func() {
+				ui.Row().Key("dots").Style(style.Gap(6), style.Align(style.Center), style.Padding(0, 2, 0, 0)).Children(func() {
+					ui.Box().Key("d1").Style(style.Width(9), style.Height(9)).Style(style.Radius(4.5), style.Background(dot(pg.CodeCard.DotClose)), style.BorderWidth(1), style.BorderColor(pg.CodeCard.DotRim))
+					ui.Box().Key("d2").Style(style.Width(9), style.Height(9)).Style(style.Radius(4.5), style.Background(dot(pg.CodeCard.DotMinimize)), style.BorderWidth(1), style.BorderColor(pg.CodeCard.DotRim))
+					ui.Box().Key("d3").Style(style.Width(9), style.Height(9)).Style(style.Radius(4.5), style.Background(dot(pg.CodeCard.DotExpand)), style.BorderWidth(1), style.BorderColor(pg.CodeCard.DotRim))
+				})
+
+				foldLabel := i18n.T("折叠代码")
+				foldIcon := iconChevronDown
+				if folded {
+					foldLabel = i18n.T("展开代码")
+					foldIcon = iconChevronRight
+				}
+				foldBtn := ui.Box().Key("fold").Style(style.Width(22), style.Height(22)).Style(style.Radius(5), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable().
+					Role(ui.RoleButton).Label(foldLabel).Tooltip(foldLabel)
+				foldInk := pg.CodeCard.HeaderMuted
+				foldBtn.Style(style.TextColor(foldInk), style.Hover(style.Background(pg.CodeCard.PillHover), style.TextColor(pg.CodeCard.HeaderInk)))
+				foldBtn.Children(func() {
+					ui.Icon(foldIcon).Style(style.FontSize(13))
+				})
+				foldBtn.OnClick(func() {
+					state.folded = !state.folded
+					refresh()
+				})
+
+				ui.Text(editor.CodeLanguageLabel(b.language)).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(pg.CodeCard.HeaderInk), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+
+				headSpace := ui.Box().Key("head-space").Style(style.Grow(1), style.AlignSelf(style.Stretch))
+				headSpace.OnPointer(func(ev ui.PointerEvent) {
+					if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
+						state.folded = !state.folded
+						refresh()
+					}
+				})
+
+				if folded {
+					badge := ui.Row().Key("lines").Style(style.Radius(999), style.Padding(2, 8), style.Align(style.Center), style.Background(pg.CodeCard.BadgeFill), style.Cursor(style.CursorPointer)).Role(ui.RoleButton)
+					badge.Style(style.Hover(style.Background(pg.CodeCard.PillHover)))
+					badge.Children(func() {
+						ui.Textf(i18n.T("%d 行"), lineCount).Style(style.FontSize(11), style.TextColor(pg.CodeCard.HeaderMuted), style.NoWrap(true))
+					})
+					badge.OnClick(func() {
+						state.folded = false
+						refresh()
+					})
+				}
+
+				copyBtn := ui.Row().Key("copy").Style(style.Radius(6), style.Padding(4, 8), style.Gap(4), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("复制代码")).Tooltip(i18n.T("复制代码"))
+				if copied {
+					copyBtn.Style(style.Background(pg.CodeCard.CopiedFill))
+					copyBtn.Children(func() {
+						ui.Icon(iconCheck).Style(style.FontSize(12), style.TextColor(pg.CodeCard.CopiedInk))
+						ui.Text(i18n.T("已复制")).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(pg.CodeCard.CopiedInk), style.NoWrap(true))
+					})
+				} else {
+					pillBg := pg.CodeCard.PillFill
+					copyBtn.Style(style.Hover(style.Background(pg.CodeCard.PillHover)))
+					copyBtn.Style(style.Background(pillBg))
+					copyBtn.Children(func() {
+						ui.Icon(iconCopy).Style(style.FontSize(12), style.TextColor(pg.CodeCard.HeaderInk))
+						ui.Text(i18n.T("复制")).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(pg.CodeCard.HeaderInk), style.NoWrap(true))
+					})
+				}
+				copyBtn.OnClick(func() {
+					c.WriteClipboard(b.text)
+					state.copiedAt = c.Now()
+					refresh()
+				})
+			})
+
+			ui.Box().Key("div").Style(style.Height(1), style.Background(pg.CodeCard.HeaderDivider))
+
+			if folded {
+				previewLine, empty := qaCodePreviewLine(b.text, 72)
+				preview := ui.Row().Key("preview").Style(style.Height(30), style.Padding(0, 12), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("展开代码"))
+				preview.Style(style.Hover(style.Background(pg.CodeCard.PreviewHover)))
+				preview.Children(func() {
+					if empty {
+						ui.Text(i18n.T("空代码块")).Style(style.FontSize(12), style.TextColor(pg.Placeholder), style.SingleLine(true))
+					} else {
+						ui.Text(previewLine).Style(style.Font("monospace"), style.FontSize(12), style.TextColor(pg.CodeCard.HeaderMuted), style.SingleLine(true))
+					}
+				})
+				preview.OnClick(func() {
+					state.folded = false
+					refresh()
+				})
+				return
+			}
+
+			spans := editor.CodeSpansFor(b.language, b.text, pg)
+			ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX)).Key("scroll").Children(func() {
+				ui.Spans(spans).Key("code").Style(style.Font("monospace"), style.FontSize(12.5), style.LineHeight(1.62), style.NoWrap(true), style.Padding(10, 14, 12, 14)).Selectable()
+			})
 		})
 	})
 }

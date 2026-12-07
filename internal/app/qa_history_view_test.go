@@ -12,7 +12,9 @@ import (
 
 func openQAPanelForTest(t *testing.T, a *App, tt *ui.Tester) {
 	t.Helper()
-	a.qa.open = true
+	if !a.qa.open {
+		a.toggleQA()
+	}
 	tt.Frame()
 	tt.Advance(slide)
 	tt.Frame()
@@ -74,7 +76,7 @@ func seedHistorySessions(t *testing.T, a *App, spaceID string, now time.Time) {
 
 func TestQAHistoryDrawerOpenCloseAndEmptyState(t *testing.T) {
 	a, tt := qaApp(t, &scripted{})
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	openQAPanelForTest(t, a, tt)
 
 	// Empty conversation must not render the floating conversation outline.
@@ -101,14 +103,14 @@ func TestQAHistoryDrawerOpenCloseAndEmptyState(t *testing.T) {
 	if !ok {
 		t.Fatal("scrim not found")
 	}
-	tt.ClickAt(scrimRect.X+scrimRect.W-10, scrimRect.Y+scrimRect.H/2)
+	tt.ClickAt(ui.Point{X: scrimRect.X + scrimRect.W - 10, Y: scrimRect.Y + scrimRect.H/2})
 	tt.Frame()
 	if a.qa.historyOpen {
 		t.Fatal("clicking outside scrim did not close history drawer")
 	}
 	tt.Advance(60 * time.Millisecond)
 	tt.Frame()
-	if !tt.FramePending() {
+	if !tt.FrameRequested() {
 		t.Fatal("expected exit transition frames while history drawer slides closed")
 	}
 	tt.Advance(220 * time.Millisecond)
@@ -138,7 +140,7 @@ func TestQAHistoryDrawerOpenCloseAndEmptyState(t *testing.T) {
 
 func TestQAHistoryDrawerGroupsSearchPinSwitchAndDelete(t *testing.T) {
 	a, tt := qaApp(t, &scripted{})
-	tt.SetSize(1280, 800)
+	tt.Resize(1280, 800)
 	tt.Frame()
 	sp := a.state.ActiveSpace()
 	seedHistorySessions(t, a, sp.ID, a.now)
@@ -175,13 +177,14 @@ func TestQAHistoryDrawerGroupsSearchPinSwitchAndDelete(t *testing.T) {
 	if !a.qa.historySearchOpen {
 		t.Fatal("historySearchOpen should be true")
 	}
-	a.qa.historyQuery = "部署"
+	tt.Type("部署")
 	tt.Frame()
 	if !tt.HasText("昨天讨论的部署方案") || tt.HasText("更早的架构复盘") {
 		t.Fatalf("search did not filter list; texts=%q", tt.Texts())
 	}
 
-	a.qa.historyQuery = "完全不存在的关键词xyz"
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("完全不存在的关键词xyz")
 	tt.Frame()
 	if !tt.HasText("没有匹配的对话") {
 		t.Fatalf("empty search message missing; texts=%q", tt.Texts())
@@ -205,7 +208,7 @@ func TestQAHistoryDrawerGroupsSearchPinSwitchAndDelete(t *testing.T) {
 	if !ok {
 		t.Fatal("could not find 更早的架构复盘 row")
 	}
-	tt.Move(olderRect.X+olderRect.W/2, olderRect.Y+olderRect.H/2)
+	tt.MoveTo(ui.Point{X: olderRect.X + olderRect.W/2, Y: olderRect.Y + olderRect.H/2})
 	tt.Frame()
 	if err := tt.Click("置顶对话"); err != nil {
 		t.Fatalf("click 置顶对话: %v", err)
@@ -258,7 +261,7 @@ func TestQAHistoryDrawerGroupsSearchPinSwitchAndDelete(t *testing.T) {
 	if !ok {
 		t.Fatal("could not find active session row in drawer")
 	}
-	tt.Move(yRect.X+yRect.W/2, yRect.Y+yRect.H/2)
+	tt.MoveTo(ui.Point{X: yRect.X + yRect.W/2, Y: yRect.Y + yRect.H/2})
 	tt.Frame()
 	if err := tt.Click("删除对话"); err != nil {
 		t.Fatalf("click row delete button: %v", err)
@@ -286,7 +289,7 @@ func TestQAHistoryDrawerGroupsSearchPinSwitchAndDelete(t *testing.T) {
 	if !ok {
 		t.Fatal("active session row missing after cancel")
 	}
-	tt.Move(yRect.X+yRect.W/2, yRect.Y+yRect.H/2)
+	tt.MoveTo(ui.Point{X: yRect.X + yRect.W/2, Y: yRect.Y + yRect.H/2})
 	tt.Frame()
 	if err := tt.Click("删除对话"); err != nil {
 		t.Fatalf("click row delete button second time: %v", err)
@@ -319,7 +322,7 @@ func TestQAHistoryDrawerGroupsSearchPinSwitchAndDelete(t *testing.T) {
 
 func TestQAHistoryDrawerDarkAndLightModes(t *testing.T) {
 	a, tt := qaApp(t, &scripted{})
-	tt.SetSize(1100, 720)
+	tt.Resize(1100, 720)
 	tt.Frame()
 	sp := a.state.ActiveSpace()
 	seedHistorySessions(t, a, sp.ID, a.now)
@@ -334,6 +337,7 @@ func TestQAHistoryDrawerDarkAndLightModes(t *testing.T) {
 
 	// Switch space theme to dark mode and render with drawer + delete modal open.
 	sp.Theme.Appearance = space.AppearanceDark
+	a.modelChanged()
 	tt.Frame()
 	if !a.look.Dark {
 		t.Fatal("expected dark look")
@@ -341,6 +345,7 @@ func TestQAHistoryDrawerDarkAndLightModes(t *testing.T) {
 	a.qa.historyDeleteSpace = sp.ID
 	a.qa.historyDeleteID = "sess-today"
 	a.qa.historyDeleteTitle = "今天的性能排查"
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("删除对话？") {
 		t.Fatal("dark mode delete modal did not render")
@@ -356,7 +361,7 @@ func TestQAHistoryAndTOCSnapshot(t *testing.T) {
 	setup := func(t *testing.T, dark bool, w, h int) (*App, *ui.Tester, string) {
 		t.Helper()
 		a, tt := qaApp(t, &scripted{})
-		tt.SetSize(w, h)
+		tt.Resize(float32(w), float32(h))
 		if dark {
 			tt.SetDark(true)
 		}
@@ -425,7 +430,7 @@ func TestQAHistoryAndTOCSnapshot(t *testing.T) {
 			if !ok {
 				t.Fatal("对话大纲 not found for snapshot")
 			}
-			tt.Move(tocRect.X+tocRect.W/2, tocRect.Y+tocRect.H/2)
+			tt.MoveTo(ui.Point{X: tocRect.X + tocRect.W/2, Y: tocRect.Y + tocRect.H/2})
 			tt.Frame()
 			tt.Advance(200 * time.Millisecond)
 			tt.Frame()
@@ -446,7 +451,7 @@ func TestQAHistoryAndTOCSnapshot(t *testing.T) {
 		a, tt, spID := setup(t, false, 1280, 800)
 		a.openQAHistory(spID)
 		a.qa.historySearchOpen = true
-		a.qa.historyQuery = "部署"
+		tt.Type("部署")
 		tt.Frame()
 		tt.Advance(300 * time.Millisecond)
 		tt.Frame()
@@ -459,6 +464,7 @@ func TestQAHistoryAndTOCSnapshot(t *testing.T) {
 		a.qa.historyDeleteSpace = spID
 		a.qa.historyDeleteID = "sess-yesterday"
 		a.qa.historyDeleteTitle = "昨天讨论的部署方案"
+		a.modelChanged()
 		tt.Frame()
 		tt.Advance(240 * time.Millisecond)
 		tt.Frame()

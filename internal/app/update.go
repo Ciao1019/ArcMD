@@ -194,7 +194,8 @@ func (a *App) updatesEnabled() bool {
 }
 
 // updateTick runs the background checks.
-func (a *App) updateTick(c *ui.Context) {
+func (a *App) updateTick() {
+	c := ui.Current()
 	u := &a.updates
 	if !a.updatesEnabled() {
 		return
@@ -209,7 +210,7 @@ func (a *App) updateTick(c *ui.Context) {
 			a.checkUpdates(false)
 		}
 	}
-	c.After(u.next.Sub(now))
+	a.wakeModelAfter(u.next.Sub(now))
 }
 
 // run does work off the main thread in the running app, and done back on
@@ -227,6 +228,7 @@ func (a *App) runUpdate(work func() func()) {
 
 // checkForUpdates is "检查更新…": the update window, checking at once.
 func (a *App) checkForUpdates() {
+	defer a.modelChanged()
 	u := &a.updates
 	u.window = true
 	switch {
@@ -262,6 +264,7 @@ func (a *App) checkUpdates(manual bool) {
 
 // checked takes a check's answer.
 func (a *App) checked(rel updateRelease, err error) {
+	defer a.modelChanged()
 	u := &a.updates
 	u.checking = false
 	u.lastCheck, u.checkErr = a.now, err
@@ -316,7 +319,7 @@ func (a *App) downloadUpdate() {
 				}
 				return
 			}
-			a.win.Update(func() { u.received, u.total = done, total })
+			a.win.Update(func() { u.received, u.total = done, total; a.modelChanged() })
 		})
 		return func() { a.downloaded(rel, err) }
 	})
@@ -324,6 +327,7 @@ func (a *App) downloadUpdate() {
 
 // downloaded takes the end of a download.
 func (a *App) downloaded(rel updateRelease, err error) {
+	defer a.modelChanged()
 	u := &a.updates
 	u.downloading = false
 	if u.cancel != nil {
@@ -370,6 +374,7 @@ func (a *App) installUpdate() {
 // closeUpdateWindow is the window's Later, Cancel and Close: a download
 // under way stops, and an update found and put off leaves the banner.
 func (a *App) closeUpdateWindow() {
+	defer a.modelChanged()
 	u := &a.updates
 	if u.downloading && u.cancel != nil {
 		u.cancel()
@@ -404,6 +409,7 @@ func (a *App) actOnNotice(n update.Notice) {
 // dismissBanner is a banner's ✕: the ready card hides until the next
 // launch, a found update is put off, the updated card goes.
 func (a *App) dismissBanner() {
+	defer a.modelChanged()
 	u := &a.updates
 	switch {
 	case u.ready != "":
@@ -438,6 +444,7 @@ func (a *App) openSponsor() {
 // openWhatsNew opens the built-in read-only changelog document for version
 // (defaulting to the running Version) in the main document card.
 func (a *App) openWhatsNew(version string) {
+	defer a.modelChanged()
 	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	if v == "" {
 		v = Version
@@ -447,7 +454,7 @@ func (a *App) openWhatsNew(version string) {
 	u := &a.updates
 	if u.whatsNewOpen && u.whatsNewVersion == v && u.whatsNewEd != nil {
 		u.whatsNewEd.ReadOnly = true
-		u.whatsNewEd.RequestFocus = true
+		u.whatsNewEd.Focus()
 		return
 	}
 	notes := update.ReleaseNotes(arcmd.Changelog, v)
@@ -461,13 +468,14 @@ func (a *App) openWhatsNew(version string) {
 	}
 	ed := editor.New(md)
 	ed.ReadOnly = true
-	ed.RequestFocus = true
+	ed.Focus()
 	u.whatsNewVersion = v
 	u.whatsNewEd = ed
 	u.whatsNewOpen = true
 }
 
 func (a *App) closeWhatsNew() {
+	defer a.modelChanged()
 	u := &a.updates
 	u.whatsNewOpen = false
 	u.whatsNewVersion = ""

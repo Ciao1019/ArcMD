@@ -16,6 +16,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -461,6 +462,7 @@ type assetsDirNameModal struct {
 }
 
 func (a *App) openAssetsDirNameModal(sp *space.Space) {
+	defer a.modelChanged()
 	if sp == nil || sp.IsExternal() {
 		return
 	}
@@ -471,7 +473,7 @@ func (a *App) openAssetsDirNameModal(sp *space.Space) {
 	}
 }
 
-func (a *App) assetsDirNameView(c *ui.Context) {
+func (a *App) assetsDirNameView() {
 	m := &a.assetsNameModal
 	if !m.open {
 		return
@@ -481,39 +483,39 @@ func (a *App) assetsDirNameView(c *ui.Context) {
 		m.open = false
 		return
 	}
-	a.spaceModal(c, "assets-dir-name", &m.open, func(t *ui.Theme) {
-		ui.Column(c.Key("assets-dir-name-body")).Width(380).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("自定义默认附件目录名")).FontSize(16).FontWeight(600)
-			ui.Text(c, fmt.Sprintf(i18n.T("修改「%s」在文档旁使用的默认附件目录名称（留空为 assets）。现有目录中的附件不会自动迁移。"), sp.Name)).
-				FontSize(12).TextColor(t.TextMuted)
-			in := a.textInput(c.Key("assets-dir-name-input"), &m.name).AutoFocus().Placeholder(assetsDir).Label(i18n.T("默认目录名"))
-			_, valid := space.CleanAssetsDirName(m.name)
-			if !valid {
-				ui.Text(c, i18n.T("目录名不能为空白符号或包含路径分隔符、特殊字符，也不能使用隐藏名、node_modules 或以 .assets 结尾。")).
-					FontSize(12).TextColor(t.Warning)
-			}
+	a.spaceModal("assets-dir-name", &m.open, func(t *ui.Theme) {
+		ui.Column().Key("assets-dir-name-body").Style(s.Width(380), s.Gap(12)).Children(func() {
+			ui.Text(i18n.T("自定义默认附件目录名")).Style(s.FontSize(16), s.FontWeight(600))
+			ui.Textf(i18n.T("修改「%s」在文档旁使用的默认附件目录名称（留空为 assets）。现有目录中的附件不会自动迁移。"), sp.Name).
+				Style(s.FontSize(12), s.TextColor(t.TextMuted))
+			in := a.textInput(&m.name).Placeholder(assetsDir)
+			in.AutoFocus().Label(i18n.T("默认目录名"))
+			valid := func() bool { a.watchModel(); _, ok := space.CleanAssetsDirName(m.name); return ok }
+			ui.Show(func() bool { return !valid() }, func() {
+				ui.Text(i18n.T("目录名不能为空白符号或包含路径分隔符、特殊字符，也不能使用隐藏名、node_modules 或以 .assets 结尾。")).Style(s.FontSize(12), s.TextColor(t.Warning))
+			})
 			submit := func() {
-				if valid && a.setAssetsDirName(sp, m.name) {
+				if valid() && a.setAssetsDirName(sp, m.name) {
 					m.open = false
 				}
 			}
-			if in.Submitted() {
+			in.OnSubmit(func() {
 				submit()
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if a.button(c, "assets-dir-name-reset", i18n.T("恢复默认"), sbtnGhost, false).Clicked() {
+			})
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				a.button("assets-dir-name-reset", i18n.T("恢复默认"), sbtnGhost, false).OnClick(func() {
 					m.name = ""
 					if a.setAssetsDirName(sp, "") {
 						m.open = false
 					}
-				}
-				ui.Spacer(c).Grow(1)
-				if a.button(c, "assets-dir-name-cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
+				})
+				ui.Spacer().Style(s.Grow(1))
+				a.button("assets-dir-name-cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(func() {
 					m.open = false
-				}
-				if a.button(c, "assets-dir-name-ok", i18n.T("确定"), sbtnPrimary, !valid).Clicked() {
+				})
+				a.button("assets-dir-name-ok", i18n.T("确定"), sbtnPrimary, false).Disabled(func() bool { return !valid() }).OnClick(func() {
 					submit()
-				}
+				})
 			})
 		})
 	})

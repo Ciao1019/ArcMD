@@ -17,7 +17,7 @@ func TestNarrowWindowWideningHysteresisKeepsBodyWide(t *testing.T) {
 	tt.Frame()
 
 	// Narrow below 900 folds the sidebar away.
-	tt.SetSize(840, 720)
+	tt.Resize(840, 720)
 	tt.Frame()
 	tt.Advance(slide + 50*time.Millisecond)
 	tt.Frame()
@@ -31,7 +31,7 @@ func TestNarrowWindowWideningHysteresisKeepsBodyWide(t *testing.T) {
 
 	// Widening into 900..1139 keeps the sidebar folded so the page grows wider
 	// instead of shrinking by 230 DIP as soon as 900 is crossed.
-	tt.SetSize(1020, 720)
+	tt.Resize(1020, 720)
 	tt.Frame()
 	tt.Advance(slide + 50*time.Millisecond)
 	tt.Frame()
@@ -45,7 +45,7 @@ func TestNarrowWindowWideningHysteresisKeepsBodyWide(t *testing.T) {
 
 	// Widening past narrowUnfoldWidth (1140+) brings the sidebar back while
 	// keeping the document card wider than it was at 840.
-	tt.SetSize(1200, 720)
+	tt.Resize(1200, 720)
 	tt.Frame()
 	tt.Advance(slide + 50*time.Millisecond)
 	tt.Frame()
@@ -81,7 +81,7 @@ func TestAutosaveToggleAndUnsavedPrompt(t *testing.T) {
 	if err != nil || !savedPrefs.NoAutosave {
 		t.Fatalf("NoAutosave not persisted: %+v (%v)", savedPrefs, err)
 	}
-	a.settingsOpen = false
+	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
 	// Edit Welcome.md and advance well past autosaveDelay: disk file stays untouched.
@@ -194,16 +194,16 @@ func TestIssue32TableFormulaSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.reload()
-	tt.SetSize(1180, 720)
+	tt.Resize(1180, 720)
 	settle(tt)
 	savePNG(t, filepath.Join(dir, "issue32-dark-table.png"), tt)
 
 	// Also render at narrow 680px and 480px windows to verify sidebar stays folded and formulas wrap cleanly.
-	tt.SetSize(680, 720)
+	tt.Resize(680, 720)
 	settle(tt)
 	savePNG(t, filepath.Join(dir, "issue32-narrow-680.png"), tt)
 
-	tt.SetSize(480, 720)
+	tt.Resize(480, 720)
 	settle(tt)
 	savePNG(t, filepath.Join(dir, "issue32-narrow-480.png"), tt)
 }

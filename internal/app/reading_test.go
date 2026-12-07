@@ -25,7 +25,7 @@ func TestReadingSettingsAndToolbarLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Verify scrolling and clicking still work when the settings viewport is shorter.
-	tt.SetSize(960, 520)
+	tt.Resize(960, 520)
 	scrollSettingsTo(t, tt, "减小正文字号")
 	if err := tt.Click("减小正文字号"); err != nil {
 		t.Fatal(err)
@@ -34,7 +34,7 @@ func TestReadingSettingsAndToolbarLock(t *testing.T) {
 	if err := tt.Click("增大正文字号"); err != nil {
 		t.Fatal(err)
 	}
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	p, err := (prefs.Store{Path: a.prefStore.Path}).Load()
 	if err != nil || p.FontSize != 17 || p.LineHeight != a.prefs.LineHeight {
 		t.Fatal("preferences not saved", p, err)

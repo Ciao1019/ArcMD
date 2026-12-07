@@ -12,8 +12,10 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -48,15 +50,16 @@ type fileDropState struct {
 
 var (
 	fileDropLabelsOnce sync.Once
-	fileDropMDLabel    *ui.TextLayout
-	fileDropPDFLabel   *ui.TextLayout
+	fileDropMDLabel    *textlayout.TextLayout
+	fileDropPDFLabel   *textlayout.TextLayout
 )
 
-func fileDropCardLabels() (md, pdf *ui.TextLayout) {
+func fileDropCardLabels() (md, pdf *textlayout.TextLayout) {
 	fileDropLabelsOnce.Do(func() {
-		font := ui.Font{Family: "system-ui", Size: 9.5, Weight: 700}
-		fileDropMDLabel = ui.ShapeText("MD", font, 0)
-		fileDropPDFLabel = ui.ShapeText("PDF", font, 0)
+		font := textlayout.Font{Family: "system-ui", Size: 9.5, Weight: 700}
+
+		fileDropMDLabel = textlayout.ShapeText("MD", font.Style(), 0)
+		fileDropPDFLabel = textlayout.ShapeText("PDF", font.Style(), 0)
 	})
 	return fileDropMDLabel, fileDropPDFLabel
 }
@@ -79,6 +82,16 @@ func (a *App) setFileDropOver(kind fileDropKind, dir, name string) {
 	a.fileDrop.targetKind = kind
 	a.fileDrop.targetDir = dir
 	a.fileDrop.targetName = name
+}
+
+func (a *App) fileDropTarget(over bool, kind fileDropKind, dir, name string) {
+	if over {
+		a.setFileDropOver(kind, dir, name)
+	} else if a.fileDrop.targetKind == kind && a.fileDrop.targetDir == dir {
+		a.fileDrop.over = false
+		a.fileDrop.targetKind = fileDropNone
+	}
+	a.modelChanged()
 }
 
 // existingSpaceRel reports whether src already resides inside dir of sp.Root
@@ -372,7 +385,8 @@ func (a *App) handleEditorFileDrop(paths []string, at int) {
 
 // applyImportPulse animates a freshly imported sidebar row sliding in and
 // glowing with an accent highlight pulse, returning the glow alpha in [0, 1].
-func (a *App) applyImportPulse(c *ui.Context, row ui.Element, p place) float32 {
+func (a *App) applyImportPulse(row ui.Element, p place) float32 {
+	c := ui.Current()
 	if len(a.fileDrop.pulse) == 0 {
 		return 0
 	}
@@ -396,150 +410,121 @@ func (a *App) applyImportPulse(c *ui.Context, row ui.Element, p place) float32 {
 		u := float32(elapsed) / float32(fileDropEnterDur)
 		inv := 1 - u
 		k := 1 - inv*inv*inv
-		row.Translate(-10*(1-k), 0).Opacity(0.25 + 0.75*k)
+		row.Style(s.Translate(-10*(1-k), 0)).Style(ui.LiveOpacity(0.25 + 0.75*k))
 	}
-	c.After(0)
+	a.wakeModelAfter(0)
 	return 1 - float32(elapsed)/float32(fileDropPulseDur)
 }
 
 // fileDropOverlayView draws the non-interactive drop target card or sidebar
 // pill while external files are dragged over the window.
-func (a *App) fileDropOverlayView(c *ui.Context) {
-	active := a.fileDrop.over && a.fileDrop.targetKind != fileDropNone
-	if !active && a.fileDrop.lastKind == fileDropNone {
-		return
+func (a *App) fileDropOverlayView() {
+	c := ui.Current()
+	type indicator struct {
+		kind fileDropKind
+		name string
 	}
-	first := false
-	if active {
-		if a.fileDrop.lastKind == fileDropNone {
-			first = true
-			a.fileDrop.overSince = c.Now()
+	ui.DynamicOn(func() indicator {
+		a.watchModel()
+		if !a.fileDrop.over {
+			return indicator{}
 		}
-		a.fileDrop.lastKind = a.fileDrop.targetKind
-		a.fileDrop.lastName = a.fileDrop.targetName
-	}
-	kind := a.fileDrop.lastKind
-	name := a.fileDrop.lastName
-
-	ui.Overlay(c, func() {
-		root := ui.Box(c.Key("file-drop-overlay")).Absolute().Left(0).Top(0).Right(0).Bottom(0).IgnoreInput(true)
-		if first && !a.reduceMotion {
-			root.Jump("in", 0)
-		}
-		target := float32(0)
-		if active {
-			target = 1
-		}
-		v := root.Animate("in", target, fileDropFadeDur)
-		if a.reduceMotion {
-			v = target
-		}
-		if v < 0.01 && !active {
-			root.Hidden(true)
-			a.fileDrop.overSince = time.Time{}
-			a.fileDrop.lastKind = fileDropNone
-			a.fileDrop.lastName = ""
+		return indicator{a.fileDrop.targetKind, a.fileDrop.targetName}
+	}, func(current indicator) {
+		if current.kind == fileDropNone {
 			return
 		}
-
-		t := c.Theme()
-		cols := previewColors(t, a.look)
-		var breathe, floatOffset float32
-		if active && !a.reduceMotion && !a.fileDrop.overSince.IsZero() {
-			sec := c.Now().Sub(a.fileDrop.overSince).Seconds()
-			breathe = float32(0.5 + 0.5*math.Sin(sec*3.2))
-			floatOffset = float32(math.Sin(sec*2.4)) * 2.5
-			c.AnimationFrame()
-		}
-
-		sp := a.state.ActiveSpace()
-		external := sp != nil && sp.IsExternal()
-		windowHint := i18n.T("支持文件夹、Markdown (.md)、PDF、HTML 和 EPUB")
-		sidebarHint := i18n.T("文件夹 / .md / .pdf 等")
-		if external {
-			windowHint = i18n.T("仅支持 Markdown (.md)、PDF、HTML 和 EPUB")
-			sidebarHint = i18n.T("仅支持 .md / .pdf / .html / .epub")
-		}
-
-		switch kind {
-		case fileDropWindow:
-			scrimAlpha := float32(0.14)
-			if t.Dark {
-				scrimAlpha = 0.32
+		kind, name := current.kind, current.name
+		ui.Overlay(func() {
+			root := ui.Box().Key("file-drop-overlay").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: fileDropFadeDur}, Opacity: true})).IgnoreInput(true)
+			const v = float32(1)
+			t := c.Theme()
+			cols := previewColors(t, a.look)
+			since := c.Now()
+			wave := func(p *ui.Painter, speed float64) float32 {
+				if a.reduceMotion {
+					return 0
+				}
+				p.RepaintNext()
+				return float32(math.Sin(p.Now().Sub(since).Seconds() * speed))
 			}
-			root.Background(black.Alpha(scrimAlpha * v)).Center()
-			root.Children(func() {
-				card := ui.Column(c.Key("file-drop-card")).Width(340).Height(214).Radius(18).
-					Padding(20, 22).Center().Gap(8).
-					Background(cols.fill).
-					Shadow(0, 14, 36, 0, scaleAlpha(cols.shadow, v)).
-					Opacity(v).Scale(0.94+0.06*v, 0.94+0.06*v)
-				rimAlpha := (0.65 + 0.25*breathe) * v
-				card.Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Stroke(r, scaleAlpha(cols.rim, v), 18, 1)
-					inset := ui.Rect{X: r.X + 7, Y: r.Y + 7, W: max(0, r.W-14), H: max(0, r.H-14)}
-					p.Fill(inset, t.Accent.Alpha(0.045*v), 12)
-					p.StrokeDashed(inset, t.Accent.Alpha(rimAlpha), 12, 1.5)
-				})
-				card.Children(func() {
-					glyph := ui.Box(c.Key("file-drop-glyph")).Width(148).Height(84)
-					glyph.Draw(func(p *ui.Painter, r ui.Rect) {
-						paintFannedDocCards(p, r, t, cols, a.paperDark, v, floatOffset)
+			sp := a.state.ActiveSpace()
+			external := sp != nil && sp.IsExternal()
+			windowHint := i18n.T("支持文件夹、Markdown (.md)、PDF、HTML 和 EPUB")
+			sidebarHint := i18n.T("文件夹 / .md / .pdf 等")
+			if external {
+				windowHint = i18n.T("仅支持 Markdown (.md)、PDF、HTML 和 EPUB")
+				sidebarHint = i18n.T("仅支持 .md / .pdf / .html / .epub")
+			}
+
+			switch kind {
+			case fileDropWindow:
+				scrimAlpha := float32(0.14)
+				if t.Dark {
+					scrimAlpha = 0.32
+				}
+				root.Style(s.Background(black.Alpha(scrimAlpha*v))).Style(s.Align(s.Center), s.Justify(s.Center))
+				root.Children(func() {
+					card := ui.Column().Key("file-drop-card").Style(s.Width(340), s.Height(214), s.Radius(18), s.Padding(20, 22), s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Background(cols.fill), s.Shadow(s.BoxShadow{X: 0, Y: 14, Blur: 36, Spread: 0, Color: scaleAlpha(cols.shadow, v)}), s.Opacity(v)).Style(s.Scale(0.94 + 0.06*v))
+
+					card.Draw(func(p *ui.Painter, r ui.Rect) {
+						p.Border(r, scaleAlpha(cols.rim, v), 1, 18)
+						inset := ui.Rect{X: r.X + 7, Y: r.Y + 7, W: max(0, r.W-14), H: max(0, r.H-14)}
+						p.Fill(inset, s.Palette.Accent.Alpha(0.045*v), 12)
+						p.StrokeDashed(inset, s.Palette.Accent.Alpha(.65+.25*(.5+.5*wave(p, 3.2))), 12, 1.5)
 					})
-					ui.Text(c, fmt.Sprintf(i18n.T("松手导入到「%s」"), name)).
-						FontSize(15).FontWeight(600).TextColor(cols.title).SingleLine()
-					ui.Text(c, windowHint).
-						FontSize(12).TextColor(cols.muted).SingleLine()
-				})
-			})
-		case fileDropSidebar, fileDropFolder:
-			root.Children(func() {
-				pill := ui.Row(c.Key("file-drop-pill")).Absolute().Left(10).Bottom(56).Width(sidebarWidth-20).
-					Padding(10, 12).Radius(12).Gap(10).AlignItems(ui.Center).
-					Background(cols.fill).
-					Shadow(0, 8, 22, 0, scaleAlpha(cols.shadow, v)).
-					Opacity(v).Translate(0, 8*(1-v))
-				pill.Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Stroke(r, scaleAlpha(cols.rim, v), 12, 1)
-					inset := ui.Rect{X: r.X + 2.5, Y: r.Y + 2.5, W: max(0, r.W-5), H: max(0, r.H-5)}
-					p.StrokeDashed(inset, t.Accent.Alpha((0.55+0.25*breathe)*v), 10, 1.25)
-				})
-				pill.Children(func() {
-					glyph := ui.Box(c.Key("file-drop-mini")).Size(34, 28).Shrink(0)
-					glyph.Draw(func(p *ui.Painter, r ui.Rect) {
-						paintMiniFannedDocCards(p, r, t, cols, a.paperDark, v)
-					})
-					ui.Column(c.Key("file-drop-pill-text")).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, fmt.Sprintf(i18n.T("导入到「%s」"), name)).
-							FontSize(12.5).FontWeight(600).TextColor(cols.title).SingleLine()
-						ui.Text(c, sidebarHint).
-							FontSize(11).TextColor(cols.muted).SingleLine()
+					card.Children(func() {
+						glyph := ui.Box().Key("file-drop-glyph").Style(s.Width(148), s.Height(84))
+						glyph.Draw(func(p *ui.Painter, r ui.Rect) {
+							paintFannedDocCards(p, r, t, cols, a.paperDark, v, 2.5*wave(p, 2.4))
+						})
+						ui.Textf(i18n.T("松手导入到「%s」"), name).
+							Style(s.FontSize(15), s.FontWeight(600), s.TextColor(cols.title), s.SingleLine(true))
+						ui.Text(windowHint).
+							Style(s.FontSize(12), s.TextColor(cols.muted), s.SingleLine(true))
 					})
 				})
-			})
-		case fileDropSpaceBar:
-			root.Children(func() {
-				pill := ui.Row(c.Key("file-drop-spacebar-pill")).Absolute().Left(10).Bottom(48).Width(sidebarWidth-20).
-					Padding(10, 12).Radius(12).Gap(10).AlignItems(ui.Center).
-					Background(cols.fill).
-					Shadow(0, 8, 22, 0, scaleAlpha(cols.shadow, v)).
-					Opacity(v).Translate(0, 8*(1-v))
-				pill.Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Stroke(r, scaleAlpha(cols.rim, v), 12, 1)
-					inset := ui.Rect{X: r.X + 2.5, Y: r.Y + 2.5, W: max(0, r.W-5), H: max(0, r.H-5)}
-					p.StrokeDashed(inset, t.Accent.Alpha((0.55+0.25*breathe)*v), 10, 1.25)
-				})
-				pill.Children(func() {
-					ui.Icon(c, iconFolderOpen).FontSize(18).TextColor(t.Accent).Shrink(0)
-					ui.Column(c.Key("file-drop-spacebar-text")).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, i18n.T("打开文件夹作为空间")).
-							FontSize(12.5).FontWeight(600).TextColor(cols.title).SingleLine()
-						ui.Text(c, i18n.T("就地使用，不拷贝文件")).
-							FontSize(11).TextColor(cols.muted).SingleLine()
+			case fileDropSidebar, fileDropFolder:
+				root.Children(func() {
+					pill := ui.Row().Key("file-drop-pill").Style(s.Position(s.Absolute), s.Left(10), s.Bottom(56), s.Width(sidebarWidth-20), s.Padding(10, 12), s.Radius(12), s.Gap(10), s.Align(s.Center), s.Background(cols.fill), s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 22, Spread: 0, Color: scaleAlpha(cols.shadow, v)}), s.Opacity(v)).Style(s.Translate(0, 8*(1-v)))
+					pill.Draw(func(p *ui.Painter, r ui.Rect) {
+						p.Border(r, scaleAlpha(cols.rim, v), 1, 12)
+						inset := ui.Rect{X: r.X + 2.5, Y: r.Y + 2.5, W: max(0, r.W-5), H: max(0, r.H-5)}
+						p.StrokeDashed(inset, s.Palette.Accent.Alpha((0.55+0.25*(.5+.5*wave(p, 3.2)))*v), 10, 1.25)
+					})
+					pill.Children(func() {
+						glyph := ui.Box().Key("file-drop-mini").Style(s.Width(34), s.Height(28)).Style(s.NoShrink(true))
+						glyph.Draw(func(p *ui.Painter, r ui.Rect) {
+							paintMiniFannedDocCards(p, r, t, cols, a.paperDark, v)
+						})
+						ui.Column().Key("file-drop-pill-text").Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+							ui.Textf(i18n.T("导入到「%s」"), name).
+								Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(cols.title), s.SingleLine(true))
+							ui.Text(sidebarHint).
+								Style(s.FontSize(11), s.TextColor(cols.muted), s.SingleLine(true))
+						})
 					})
 				})
-			})
-		}
+			case fileDropSpaceBar:
+				root.Children(func() {
+					pill := ui.Row().Key("file-drop-spacebar-pill").Style(s.Position(s.Absolute), s.Left(10), s.Bottom(48), s.Width(sidebarWidth-20), s.Padding(10, 12), s.Radius(12), s.Gap(10), s.Align(s.Center), s.Background(cols.fill), s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 22, Spread: 0, Color: scaleAlpha(cols.shadow, v)}), s.Opacity(v)).Style(s.Translate(0, 8*(1-v)))
+					pill.Draw(func(p *ui.Painter, r ui.Rect) {
+						p.Border(r, scaleAlpha(cols.rim, v), 1, 12)
+						inset := ui.Rect{X: r.X + 2.5, Y: r.Y + 2.5, W: max(0, r.W-5), H: max(0, r.H-5)}
+						p.StrokeDashed(inset, s.Palette.Accent.Alpha((0.55+0.25*(.5+.5*wave(p, 3.2)))*v), 10, 1.25)
+					})
+					pill.Children(func() {
+						ui.Icon(iconFolderOpen).Style(s.FontSize(18), s.TextColor(s.Palette.Accent), s.NoShrink(true))
+						ui.Column().Key("file-drop-spacebar-text").Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+							ui.Text(i18n.T("打开文件夹作为空间")).
+								Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(cols.title), s.SingleLine(true))
+							ui.Text(i18n.T("就地使用，不拷贝文件")).
+								Style(s.FontSize(11), s.TextColor(cols.muted), s.SingleLine(true))
+						})
+					})
+				})
+			}
+		})
 	})
 }
 
@@ -554,19 +539,19 @@ func paintFannedDocCards(p *ui.Painter, r ui.Rect, t *ui.Theme, cols previewLook
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 	const cardW, cardH = float32(48), float32(60)
 
-	paintCard := func(card ui.Rect, deg float32, accent ui.Color, label *ui.TextLayout) {
+	paintCard := func(card ui.Rect, deg float32, accent s.Color, label *textlayout.TextLayout) {
 		mx, my := card.X+card.W/2, card.Y+card.H/2
-		p.Transform(ui.Rotation(deg), mx, my, func() {
+		p.Transform(ui.Rotation(deg).Around(mx, my), func() {
 			p.Shadow(card, 8, 0, 5, 14, 0, shadow)
 			p.Fill(card, paper, 8)
-			p.Stroke(card, rim, 8, 1)
+			p.Border(card, rim, 1, 8)
 			p.Fill(ui.Rect{X: card.X + 8, Y: card.Y + 9, W: 18, H: 3.5}, accent.Alpha(0.75*v), 1.75)
 			p.Fill(ui.Rect{X: card.X + 8, Y: card.Y + 17, W: card.W - 16, H: 2.5}, lineInk, 1.25)
 			p.Fill(ui.Rect{X: card.X + 8, Y: card.Y + 23, W: card.W - 22, H: 2.5}, lineInk, 1.25)
 			pill := ui.Rect{X: card.X + 8, Y: card.Y + card.H - 21, W: card.W - 16, H: 14}
 			p.Fill(pill, accent.Alpha(0.14*v), 4)
 			lw, lh := label.Size()
-			p.TextLayout(label, pill.X+(pill.W-lw)/2, pill.Y+(pill.H-lh)/2, accent.Alpha(v))
+			label.Draw(p, pill.X+(pill.W-lw)/2, pill.Y+(pill.H-lh)/2, accent.Alpha(v))
 		})
 	}
 
@@ -584,11 +569,11 @@ func paintMiniFannedDocCards(p *ui.Painter, r ui.Rect, t *ui.Theme, cols preview
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 	const cardW, cardH = float32(15), float32(20)
 
-	paintMini := func(card ui.Rect, deg float32, accent ui.Color) {
-		p.Transform(ui.Rotation(deg), card.X+card.W/2, card.Y+card.H/2, func() {
+	paintMini := func(card ui.Rect, deg float32, accent s.Color) {
+		p.Transform(ui.Rotation(deg).Around(card.X+card.W/2, card.Y+card.H/2), func() {
 			p.Shadow(card, 4, 0, 2, 6, 0, shadow)
 			p.Fill(card, paper, 4)
-			p.Stroke(card, rim, 4, 0.85)
+			p.Border(card, rim, 0.85, 4)
 			p.Fill(ui.Rect{X: card.X + 3, Y: card.Y + 4, W: card.W - 6, H: 2.5}, accent.Alpha(0.8*v), 1)
 			p.Fill(ui.Rect{X: card.X + 3, Y: card.Y + 9, W: card.W - 6, H: 1.5}, docTh.TextMuted.Alpha(0.3*v), 0.75)
 			p.Fill(ui.Rect{X: card.X + 3, Y: card.Y + 13, W: card.W - 8, H: 1.5}, docTh.TextMuted.Alpha(0.3*v), 0.75)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -256,7 +257,7 @@ func (e *Editor) minimapGeometry() (track, thumb ui.Rect) {
 	}
 	y := track.Y
 	if maxScroll > 0 {
-		y += (track.H - thumbH) * min(max(e.Scroll.Y/maxScroll, 0), 1)
+		y += (track.H - thumbH) * min(max(e.Scroll.Y()/maxScroll, 0), 1)
 	}
 	return track, ui.Rect{X: track.X, Y: y, W: track.W, H: thumbH}
 }
@@ -274,7 +275,7 @@ func minimapScrollFor(y, trackY, trackH, thumbH, grab, maxScroll float32) float3
 
 // scrollFromMinimap hands the scroll to the strip, canceling any glide or
 // outline jump so they do not fight the pointer.
-func (e *Editor) scrollFromMinimap(c *ui.Context, y float32, track ui.Rect, thumbH float32) {
+func (e *Editor) scrollFromMinimap(y float32, track ui.Rect, thumbH float32) {
 	maxScroll := e.outlineState.scrollMax
 	grab := e.minimap.grabFrac * thumbH
 	target := min(max(minimapScrollFor(y, track.Y, track.H, thumbH, grab, maxScroll), 0), maxScroll)
@@ -282,17 +283,18 @@ func (e *Editor) scrollFromMinimap(c *ui.Context, y float32, track ui.Rect, thum
 	// target happens to be where the page already is.
 	e.scrollGlide.active = false
 	e.outlineState.jump.id = ""
-	if target == e.Scroll.Y {
+	if target == e.Scroll.Y() {
 		return
 	}
 	e.reveal = false
-	e.Scroll.Y = target
-	c.After(0)
+	e.Scroll.SetY(target)
+	e.updateAfter(0)
 }
 
 // minimapView draws the strip and handles its presses. rightInset is the
 // room a right-side outline takes, so the strip sits inside it.
-func (e *Editor) minimapView(c *ui.Context, pane ui.Element, theme *ui.Theme, rightInset float32) {
+func (e *Editor) minimapView(pane ui.Element, theme *ui.Theme, rightInset float32) {
+	c := ui.Current()
 	if e.minimap.room <= 0 || e.viewport <= 0 {
 		return
 	}
@@ -304,58 +306,72 @@ func (e *Editor) minimapView(c *ui.Context, pane ui.Element, theme *ui.Theme, ri
 	if e.outlineState.right && e.outlineState.mode == outlineFloating && e.outlineState.floating {
 		return
 	}
-	track, thumb := e.minimapGeometry()
+	track, _ := e.minimapGeometry()
 	if track.W <= 0 || track.H <= 0 {
 		return
 	}
 	top := e.minimapTop()
 	stripTop := max(float32(0), top-minimapStripPadY)
 	stripH := track.H + 2*minimapStripPadY
-	strip := ui.Box(c.Key("minimap")).Absolute().Top(stripTop).Width(e.minimap.room).Height(stripH).
-		KeepFocus().FocusRing(false).Cursor(ui.CursorPointer).Role(ui.RoleScroll).
+	strip := ui.Box().Key("minimap").Style(style.Position(style.Absolute), style.Top(stripTop), style.Width(e.minimap.room), style.Height(stripH), style.Cursor(style.CursorPointer)).KeepFocus().FocusRing(false).Role(ui.RoleScroll).
 		Label(i18n.T("文档小地图导航")).Tooltip(i18n.T("文档小地图"))
 	if rightInset > 0 {
-		strip.Right(rightInset)
+		strip.Style(style.Right(rightInset))
 	} else {
-		strip.Right(0)
+		strip.Style(style.Right(0))
 	}
-	strip.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputScroll || ev.Mods&(ui.Shift|ui.Cmd|ui.Ctrl) != 0 {
+
+	strip.OnScroll(func(ev ui.ScrollEvent) bool {
+
+		if ev.Mods&(ui.Shift|ui.Cmd|ui.Ctrl) != 0 {
 			return false
 		}
 		if math.Abs(float64(ev.DY)) < .01 || abs32(ev.DX) > abs32(ev.DY) {
 			return false
 		}
 		maxScroll := e.outlineState.scrollMax
-		next := min(max(0, e.Scroll.Y+ev.DY), maxScroll)
-		if next == e.Scroll.Y {
+		next := min(max(0, e.Scroll.Y()+ev.DY), maxScroll)
+		if next == e.Scroll.Y() {
 			return false
 		}
 		e.scrollGlide.active = false
 		e.outlineState.jump.id = ""
 		e.reveal = false
-		e.Scroll.Y = next
-		c.After(0)
+		e.Scroll.SetY(next)
+		e.updateAfter(0)
 		return true
 	})
-	if _, _, held := strip.Dragged(); held {
-		_, y, _ := strip.PointerPosition()
-		if !e.minimap.dragging {
+	strip.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 && ev.Kind != ui.PointerCancel {
+			return
+		}
+		track, thumb := e.minimapGeometry()
+		y := ev.Y
+		switch ev.Kind {
+		case ui.PointerPress:
 			e.minimap.dragging = true
+			e.minimap.grabFrac = .5
 			if y >= thumb.Y && y <= thumb.Y+thumb.H && thumb.H > 0 {
 				e.minimap.grabFrac = (y - thumb.Y) / thumb.H
-			} else {
-				e.minimap.grabFrac = 0.5
 			}
+		case ui.PointerRelease, ui.PointerCancel:
+			e.minimap.dragging = false
+			strip.Repaint()
+			return
 		}
-		e.scrollFromMinimap(c, y, track, thumb.H)
-	} else {
-		e.minimap.dragging = false
-	}
-	hovered := strip.Hovered()
-	profile := e.minimapProfile()
+		if e.minimap.dragging {
+			e.scrollFromMinimap(y, track, thumb.H)
+			strip.Repaint()
+		}
+	})
+	ui.Effect(func() {
+		e.mount.revision.Get()
+		pane.Size().Get()
+		e.Scroll.Track().Y()
+		strip.Repaint()
+	})
 	strip.Draw(func(p *ui.Painter, r ui.Rect) {
-		e.paintMinimap(p, r, theme, hovered, profile)
+		e.paintMinimap(p, r, theme, p.Hovered(), e.minimapProfile())
 	})
 }
 
@@ -396,5 +412,5 @@ func (e *Editor) paintMinimap(p *ui.Painter, r ui.Rect, t *ui.Theme, hovered boo
 		fill, rim = t.Accent.Alpha(.20), t.Accent.Alpha(.75)
 	}
 	p.Fill(thumb, fill, 3)
-	p.Stroke(thumb, rim, 3, 1)
+	p.Border(thumb, rim, 1, 3)
 }

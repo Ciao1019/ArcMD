@@ -65,11 +65,11 @@ func TestSlashToggleAndClickFolds(t *testing.T) {
 	if !f.always {
 		t.Fatal("a toggle's triangle always shows")
 	}
-	tt.ClickAt(bounds.X+f.rect.X+8, bounds.Y+f.rect.Y+8)
+	tt.ClickAt(ui.Point{X: bounds.X + f.rect.X + 8, Y: bounds.Y + f.rect.Y + 8})
 	if !e.Doc.Blocks[1].Folded || e.Doc.HiddenBlocks()[e.Doc.Blocks[2].ID] == "" {
 		t.Fatal("clicking the triangle folds it")
 	}
-	tt.ClickAt(bounds.X+f.rect.X+8, bounds.Y+f.rect.Y+8)
+	tt.ClickAt(ui.Point{X: bounds.X + f.rect.X + 8, Y: bounds.Y + f.rect.Y + 8})
 	if e.Doc.Blocks[1].Folded {
 		t.Fatal("clicking again opens it")
 	}
@@ -148,12 +148,12 @@ func TestReadOnlyToggleClickExpandsAndCollapses(t *testing.T) {
 	}
 
 	// 1. Clicking the triangle expands and collapses in read-only mode.
-	tt.ClickAt(bounds.X+f.rect.X+f.rect.W/2, bounds.Y+f.rect.Y+f.rect.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + f.rect.X + f.rect.W/2, Y: bounds.Y + f.rect.Y + f.rect.H/2})
 	tt.Frame()
 	if e.Doc.Blocks[1].Folded || e.Doc.HiddenBlocks()[child.ID] != "" {
 		t.Fatal("clicking triangle in read-only mode should expand toggle")
 	}
-	tt.ClickAt(bounds.X+f.rect.X+f.rect.W/2, bounds.Y+f.rect.Y+f.rect.H/2)
+	tt.ClickAt(ui.Point{X: bounds.X + f.rect.X + f.rect.W/2, Y: bounds.Y + f.rect.Y + f.rect.H/2})
 	tt.Frame()
 	if !e.Doc.Blocks[1].Folded || e.Doc.HiddenBlocks()[child.ID] == "" {
 		t.Fatal("clicking triangle again in read-only mode should collapse toggle")
@@ -169,7 +169,7 @@ func TestReadOnlyToggleClickExpandsAndCollapses(t *testing.T) {
 	if !ok {
 		t.Fatal("missing bounds for toggle summary")
 	}
-	tt.ClickAt(summaryRect.X+6, summaryRect.Y+summaryRect.H/2)
+	tt.ClickAt(ui.Point{X: summaryRect.X + 6, Y: summaryRect.Y + summaryRect.H/2})
 	tt.Frame()
 	if e.Doc.Blocks[1].Folded || e.Doc.HiddenBlocks()[child.ID] != "" {
 		t.Fatal("clicking summary text in read-only mode should expand toggle")
@@ -179,7 +179,7 @@ func TestReadOnlyToggleClickExpandsAndCollapses(t *testing.T) {
 		t.Fatal("expanded toggle child row should be laid out")
 	}
 	tt.Advance(600 * time.Millisecond)
-	tt.ClickAt(summaryRect.X+6, summaryRect.Y+summaryRect.H/2)
+	tt.ClickAt(ui.Point{X: summaryRect.X + 6, Y: summaryRect.Y + summaryRect.H/2})
 	tt.Frame()
 	if !e.Doc.Blocks[1].Folded || e.Doc.HiddenBlocks()[child.ID] == "" {
 		t.Fatal("clicking summary text again in read-only mode should collapse toggle")

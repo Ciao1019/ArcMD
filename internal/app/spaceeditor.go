@@ -9,6 +9,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -94,50 +95,68 @@ func knobUnder(colors []string, x, y float32) int {
 // themeCard is the card editing f.theme, beside anchor (the sidebar's
 // header). Closing it commits an existing space; a new draft keeps its
 // preview until the space is created or canceled.
-func (a *App) themeCard(c *ui.Context, f *spaceForm, anchor ui.Element) {
+func (a *App) themeCard(f *spaceForm, anchor ui.Element) {
+	c := ui.Current()
 	fill, ink, rim := spaceEditorSurface(f.theme, false)
-	_, height := c.Size()
+
+	height := c.Size().Get().Height
 	size := min(float32(padSize), max(220, height-140))
-	ui.Overlay(c, func() {
-		pop := ui.PopoverBase(c.Key("theme-card"), anchor, &f.cardOpen, func(card ui.Element) {
-			if f.id == "" {
-				// A new space's card stands at the middle of the draft
-				// column, over the content, as Arc's does.
-				card.AttachTo(anchor, ui.AnchorRight, ui.AnchorLeft).MarginStart(26)
-			} else {
-				card.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorTopLeft).MarginStart(16)
+	visible := anchor.InView(ui.InViewOptions{Amount: .92})
+	ui.Overlay(func() {
+		open := ui.NewSignal(false)
+		ui.Watch(visible.Get, func(v, _ bool) {
+			if v && f.cardOpen {
+				open.Set(true)
 			}
+		})
+		place := ui.Placement{Side: ui.SideRight, Align: style.Start, Offset: 16}
+		if f.id == "" {
+			place.Align = style.Center
+			place.Offset = 26
+		}
+		ui.Watch(open.Get, func(v, was bool) {
+			if was && !v && (f.iconsOpen || a.tour.themeHeld) {
+				open.Set(true)
+				return
+			}
+			if was && !v {
+				f.cardOpen = false
+				if f.id != "" {
+					a.submitSpace()
+				}
+			}
+			a.modelChanged()
+		})
+		build := func(card ui.Element) {
+			card.Key("theme-card")
+			a.observeModel(card)
 			card.
-				Width(editorCardW).Radius(22).Clip().Padding(9, 0, 14, 0).Gap(14).AlignItems(ui.Center).
-				Shadow(0, 8, 24, 0, black.Alpha(0.20)).Border(0.5, rim).
+				Style(style.Width(editorCardW)).Style(style.Radius(22)).Style(style.Overflow(style.Clip)).Style(style.Padding(9, 0, 14, 0)).Style(style.Gap(14)).Style(style.Align(style.Center)).
+				Style(style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: black.Alpha(0.20)})).Style(style.BorderWidth(0.5), style.BorderColor(rim)).
 				Role(ui.RoleDialog).Label(i18n.T("空间主题"))
 			a.tourMark("theme-card", card)
 			card.Draw(func(p *ui.Painter, r ui.Rect) {
 				p.FillGradient(r, fill, 22)
 			})
 			card.Children(func() {
-				a.colorPad(c, f, ink, size)
-				swatches(c, f, ink)
-				ui.Row(c).Width(editorCardW).Padding(0, 20, 0, 14).Gap(12).AlignItems(ui.Center).Children(func() {
-					waveSlider(c, &f.theme.Intensity, ink)
-					grainDial(c, &f.theme.Noise, ink)
+				a.colorPad(f, ink, size)
+				ui.DynamicOn(func() int { a.watchModel(); return f.page }, func(int) { swatches(f, ink) })
+				ui.Row().Style(style.Width(editorCardW), style.Padding(0, 20, 0, 14), style.Gap(12), style.Align(style.Center)).Children(func() {
+					waveSlider(&f.theme.Intensity, ink)
+					grainDial(&f.theme.Noise, ink)
 				})
 			})
-		})
-		if pop.Valid() && pop.Dismissed() && f.iconsOpen {
-			// The press went to the icon picker, which is part of the form.
-			f.cardOpen = true
 		}
 		if a.tour.themeHeld {
-			f.cardOpen = true // the tour's, which keeps nothing of it
-		} else if f.id != "" && !f.cardOpen {
-			a.submitSpace()
+			ui.Show(open, func() { ui.AttachTo(anchor, place, build) })
+		} else {
+			ui.PopoverBase(anchor, open, build, place)
 		}
 	})
 }
 
 // appearanceSwitch is the segmented control of Sun Cycle / Auto / Light / Dark.
-func appearanceSwitch(c *ui.Context, f *spaceForm, ink ui.Color, now time.Time) ui.Element {
+func appearanceSwitch(f *spaceForm, ink style.Color, now time.Time) ui.Element {
 	th := &f.theme
 	sunSnap := space.SunAt(now)
 	sunTip := fmt.Sprintf("%s · %s", i18n.T("随时间流转"), i18n.T(sunSnap.StageName))
@@ -151,7 +170,7 @@ func appearanceSwitch(c *ui.Context, f *spaceForm, ink ui.Color, now time.Time) 
 		{"light", space.AppearanceLight, i18n.T("浅色"), i18n.T("浅色"), iconSun, false},
 		{"dark", space.AppearanceDark, i18n.T("深色"), i18n.T("深色"), iconMoon, false},
 	}
-	return ui.Row(c.Key("appearance")).Padding(3).Gap(2).Radius(10).Background(ink.Alpha(0.08)).
+	return ui.Row().Key("appearance").Style(style.Padding(3), style.Gap(2), style.Radius(10), style.Background(ink.Alpha(0.08))).
 		Role(ui.RoleRadioGroup).Label(i18n.T("外观")).FocusGroup(ui.Horizontal).Children(func() {
 		for _, m := range modes {
 			var on bool
@@ -160,23 +179,25 @@ func appearanceSwitch(c *ui.Context, f *spaceForm, ink ui.Color, now time.Time) 
 			} else {
 				on = !th.IsTimeGradient() && th.Appearance == m.value
 			}
-			b := ui.Box(c.Key("mode-"+m.key)).Size(38, 26).Radius(7).Center().Cursor(ui.CursorPointer).
+			b := ui.Box().Key("mode-"+m.key).Style(style.Width(38), style.Height(26)).Style(style.Radius(7), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
 				Focusable().Role(ui.RoleRadio).Label(m.label).Tooltip(m.tip).Checked(on)
 			alpha := float32(0.55)
 			switch {
 			case on:
-				b.Background(white.Alpha(0.85)).Shadow(0, 1, 2, 0, black.Alpha(0.12))
+				b.Style(style.Background(white.Alpha(0.85))).Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: black.Alpha(0.12)}))
 				alpha = 1
-			case b.Hovered():
-				b.Background(ink.Alpha(0.06))
-				alpha = 0.85
+			default:
+				b.Style(style.Hover(style.Background(ink.Alpha(.06)), style.TextColor(ink.Alpha(.85))))
 			}
 			color := ink.Alpha(alpha)
 			if on {
-				color = ui.RGB(32, 32, 36)
+				color = style.RGB(32, 32, 36)
 			}
-			b.Children(func() { ui.Icon(c, m.icon).FontSize(14).TextColor(color) })
-			if b.Clicked() {
+			b.Style(style.TextColor(color))
+			b.Children(func() {
+				ui.Icon(m.icon).Style(style.FontSize(14))
+			})
+			b.OnClick(func() {
 				if m.isTime {
 					th.TimeGradient = true
 					th.Appearance = space.AppearanceAuto
@@ -192,7 +213,7 @@ func appearanceSwitch(c *ui.Context, f *spaceForm, ink ui.Color, now time.Time) 
 					th.TimeGradient = false
 					th.Appearance = m.value
 				}
-			}
+			})
 		}
 	})
 }
@@ -201,11 +222,11 @@ func appearanceSwitch(c *ui.Context, f *spaceForm, ink ui.Color, now time.Time) 
 // Dark at its top and − / + at its foot. Pressing on it brings the knob
 // there, or the first color's when none is there, and the knob follows the
 // drag; the arrows turn the hue and the saturation.
-func (a *App) colorPad(c *ui.Context, f *spaceForm, ink ui.Color, size float32) {
+func (a *App) colorPad(f *spaceForm, ink style.Color, size float32) {
 	th := &f.theme
 	half, scale := size/2, size/padSize
-	ui.Box(c.Key("pad")).Size(size, size).Shrink(0).Children(func() {
-		pad := ui.Box(c.Key("wheel")).Absolute().Left(0).Top(0).Size(size, size).Radius(12).
+	ui.Box().Key("pad").Style(style.Width(size), style.Height(size)).Style(style.NoShrink(true)).Children(func() {
+		pad := ui.Box().Key("wheel").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Radius(12)).Style(style.Width(size), style.Height(size)).
 			Focusable().Role(ui.RoleSlider).Label(i18n.T("空间颜色")).
 			Value(fmt.Sprint(th.Colors)).Tooltip(i18n.T("拖动选择颜色；方向键调整色相与饱和度"))
 		pad.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -215,104 +236,125 @@ func (a *App) colorPad(c *ui.Context, f *spaceForm, ink ui.Color, size float32) 
 				p.ImageRegion(padDots, ui.Rect{W: float32(bw), H: float32(bh)}, r, ui.ImageOptions{Tint: ink.Alpha(0.2)})
 			})
 		})
-		px, py, over := pad.PointerPosition()
-		px, py = (px-half)/scale, (py-half)/scale
-		if _, _, held := pad.Dragged(); held {
-			if f.knob < 0 {
-				f.knob = max(0, knobUnder(th.Colors, px, py))
+		hovered := ui.NewSignal(-1)
+		pad.OnPointerMove(func(x, y float32) { hovered.Set(knobUnder(th.Colors, (x-half)/scale, (y-half)/scale)) })
+		pad.OnHover(func(in bool) {
+			if !in {
+				hovered.Set(-1)
 			}
-			placeKnob(th, f.knob, px, py)
-		} else {
-			f.knob = -1
-		}
-		hovered := -1
-		if over {
-			hovered = knobUnder(th.Colors, px, py)
-		}
-		switch {
-		case f.knob >= 0:
-			pad.Cursor(ui.CursorGrabbing)
-		case hovered >= 0:
-			pad.Cursor(ui.CursorGrab)
-		default:
-			pad.Cursor(ui.CursorPointer)
-		}
+		})
+		pad.OnPointer(func(ev ui.PointerEvent) {
+			x, y := (ev.X-half)/scale, (ev.Y-half)/scale
+			switch ev.Kind {
+			case ui.PointerPress:
+				if ev.Button != 0 {
+					return
+				}
+				f.knob = max(0, knobUnder(th.Colors, x, y))
+				placeKnob(th, f.knob, x, y)
+			case ui.PointerMove:
+				if f.knob < 0 {
+					return
+				}
+				placeKnob(th, f.knob, x, y)
+			case ui.PointerRelease, ui.PointerCancel:
+				f.knob = -1
+			}
+			a.modelChanged()
+		})
+		pad.Style(style.Cursor(func() style.CursorShape {
+			a.watchModel()
+			if f.knob >= 0 {
+				return style.CursorGrabbing
+			}
+			if hovered.Get() >= 0 {
+				return style.CursorGrab
+			}
+			return style.CursorPointer
+		}))
 		turn := func(dh, ds float64) {
 			h, s, _ := space.HSB(space.Components(th.Colors[0]))
 			s = min(1, max(0, s+ds))
 			a := (h + dh) * math.Pi / 180
 			placeKnob(th, 0, float32(math.Cos(a)*s*padReach), float32(math.Sin(a)*s*padReach))
 		}
-		switch {
-		case pad.Shortcut(0, ui.KeyRight):
-			turn(5, 0)
-		case pad.Shortcut(0, ui.KeyLeft):
-			turn(-5, 0)
-		case pad.Shortcut(0, ui.KeyUp):
-			turn(0, 0.05)
-		case pad.Shortcut(0, ui.KeyDown):
-			turn(0, -0.05)
-		}
+		pad.OnShortcut(0, ui.KeyRight, func() { turn(5, 0); a.modelChanged() })
+		pad.OnShortcut(0, ui.KeyLeft, func() { turn(-5, 0); a.modelChanged() })
+		pad.OnShortcut(0, ui.KeyUp, func() { turn(0, .05); a.modelChanged() })
+		pad.OnShortcut(0, ui.KeyDown, func() { turn(0, -.05); a.modelChanged() })
 
-		preview := lookOf(*th, a.docTheme.Dark)
-		if th.IsTimeGradient() {
-			now := today()
-			snap := space.SunAt(now)
-			cardW, cardH := float32(96)*scale, float32(124)*scale
-			skyCard := ui.Column(c.Key("sun-preview")).Absolute().PassThrough().
-				Left(half-cardW/2).Top(half-cardH/2).Size(cardW, cardH).
-				Radius(16*scale).Border(2, white).Shadow(0, 4, 14, 0, black.Alpha(0.22)).
-				Clip().Center().Gap(3)
-			skyCard.Draw(func(p *ui.Painter, r ui.Rect) {
-				stops := make([]ui.GradientStop, 4)
-				for i, h := range snap.Stops {
-					stops[i] = ui.GradientStop{Color: ui.Hex(h), At: float32(i) / 3}
-				}
-				p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: stops}, 16*scale)
-			})
-			skyInk := ui.Hex(space.InkHex(snap.Accent))
-			if snap.Dark {
-				skyInk = white.Alpha(0.95)
-			}
-			skyCard.Children(func() {
-				ui.Text(c, i18n.T(snap.StageName)).FontSize(12.5).FontWeight(650).TextColor(skyInk).NoWrap()
-				ui.Text(c, now.Format("15:04")).FontSize(11).FontFeatures("tnum").TextColor(skyInk.Alpha(0.78)).NoWrap()
-			})
-		} else {
-			for i, hex := range th.Colors {
-				d, ring := float32(knobOther), float32(2.5)
-				if i == 0 {
-					d, ring = knobMain, 3.5
-				}
-				k := ui.Box(c.Key(fmt.Sprintf("knob%d", i))).Absolute().PassThrough()
-				d *= scale * k.Animate("scale", knobScale(f.knob == i, hovered == i && f.knob < 0), 120*time.Millisecond)
-				x, y := knobAt(hex)
-				fill := ui.Hex(hex)
-				if i < len(preview.stops) {
-					if preview.Solid {
-						fill = preview.stops[i].Over(materialGrey(preview.systemDark))
-					} else {
-						fill = preview.stops[i]
+		type wheelFace struct {
+			colors     [3]string
+			dark, sun  bool
+			appearance string
+			intensity  float64
+		}
+		ui.DynamicOn(func() wheelFace {
+			a.watchModel()
+			w := wheelFace{dark: a.docTheme.Dark, sun: th.IsTimeGradient(), appearance: string(th.Appearance), intensity: float64(th.Intensity)}
+			copy(w.colors[:], th.Colors)
+			return w
+		}, func(wheelFace) {
+			preview := lookOf(*th, a.docTheme.Dark)
+			if th.IsTimeGradient() {
+				now := today()
+				snap := space.SunAt(now)
+				cardW, cardH := float32(96)*scale, float32(124)*scale
+				skyCard := ui.Column().Key("sun-preview").Style(style.Position(style.Absolute), style.Left(half-cardW/2), style.Top(half-cardH/2), style.Radius(16*scale), style.BorderWidth(2), style.BorderColor(white), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: black.Alpha(0.22)}), style.Overflow(style.Clip), style.Align(style.Center), style.Justify(style.Center), style.Gap(3)).PassThrough(true).
+					Style(style.Width(cardW), style.Height(cardH))
+
+				skyCard.Draw(func(p *ui.Painter, r ui.Rect) {
+					stops := make([]ui.GradientStop, 4)
+					for i, h := range snap.Stops {
+						stops[i] = ui.GradientStop{Color: style.Hex(h), At: float32(i) / 3}
 					}
+					p.FillGradient(r, ui.LinearGradient{Angle: 180, Stops: stops}, 16*scale)
+				})
+				skyInk := style.Hex(space.InkHex(snap.Accent))
+				if snap.Dark {
+					skyInk = white.Alpha(0.95)
 				}
-				k.Left(half+x*scale-d/2).Top(half+y*scale-d/2).Size(d, d).Radius(d/2).Background(fill).
-					Border(ring, white).Shadow(0, 2, 6, 0, black.Alpha(0.28))
+				skyCard.Children(func() {
+					ui.Text(i18n.T(snap.StageName)).Style(style.FontSize(12.5), style.FontWeight(650), style.TextColor(skyInk), style.NoWrap(true))
+					ui.Text(now.Format("15:04")).Style(style.FontSize(11), style.FontFeatures("tnum"), style.TextColor(skyInk.Alpha(0.78)), style.NoWrap(true))
+				})
+			} else {
+				for i, hex := range th.Colors {
+					d, ring := float32(knobOther), float32(2.5)
+					if i == 0 {
+						d, ring = knobMain, 3.5
+					}
+					k := ui.Box().Key(fmt.Sprintf("knob%d", i)).Style(style.Position(style.Absolute)).PassThrough(true)
+					d *= scale
+					k.Style(style.Scale(func() float32 { a.watchModel(); return knobScale(f.knob == i, hovered.Get() == i && f.knob < 0) }), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Pose: true}))
+					x, y := knobAt(hex)
+					fill := style.Hex(hex)
+					if i < len(preview.stops) {
+						if preview.Solid {
+							fill = preview.stops[i].Over(materialGrey(preview.systemDark))
+						} else {
+							fill = preview.stops[i]
+						}
+					}
+					k.Style(style.Left(half+x*scale-d/2)).Style(style.Top(half+y*scale-d/2)).Style(style.Width(d), style.Height(d)).Style(style.Radius(d/2)).Style(style.Background(fill)).
+						Style(style.BorderWidth(ring), style.BorderColor(white)).Style(style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 6, Spread: 0, Color: black.Alpha(0.28)}))
+				}
 			}
-		}
 
-		appearanceSwitch(c, f, ink, today()).Absolute().Left(half - 82).Top(16)
-		ui.Row(c.Key("keys")).Absolute().Left(half - 29).Top(size - 42).Gap(6).Children(func() {
-			if editorButton(c, "less", iconMinus, i18n.T("减少颜色"), 26, ink, false, !th.IsTimeGradient() && len(th.Colors) > 1).Clicked() {
-				th.TimeGradient = false
-				th.Colors = th.Colors[:len(th.Colors)-1]
-			}
-			if editorButton(c, "more", iconPlus, i18n.T("增加颜色"), 26, ink, false, th.IsTimeGradient() || len(th.Colors) < 3).Clicked() {
-				if th.IsTimeGradient() {
+			appearanceSwitch(f, ink, today()).Style(style.Position(style.Absolute), style.Left(half-82), style.Top(16))
+			ui.Row().Key("keys").Style(style.Position(style.Absolute), style.Left(half-29), style.Top(size-42), style.Gap(6)).Children(func() {
+				editorButton("less", iconMinus, i18n.T("减少颜色"), 26, ink, false, !th.IsTimeGradient() && len(th.Colors) > 1).OnClick(func() {
 					th.TimeGradient = false
-				} else {
-					addKey(th)
-				}
-			}
+					th.Colors = th.Colors[:len(th.Colors)-1]
+				})
+				editorButton("more", iconPlus, i18n.T("增加颜色"), 26, ink, false, th.IsTimeGradient() || len(th.Colors) < 3).OnClick(func() {
+					if th.IsTimeGradient() {
+						th.TimeGradient = false
+					} else {
+						addKey(th)
+					}
+				})
+			})
 		})
 	})
 }
@@ -331,69 +373,71 @@ func knobScale(held, hovered bool) float32 {
 
 // editorButton is a glyph in the card's ink: brighter under the pointer,
 // on a faint tile when on, faint when it cannot be pressed.
-func editorButton(c *ui.Context, key string, icon *ui.SVG, label string, size float32, ink ui.Color, on, enabled bool) ui.Element {
-	b := ui.Box(c.Key(key)).Size(size, size).Radius(size / 2).Center().Role(ui.RoleButton).Label(label).Tooltip(label).
+func editorButton(key string, icon *ui.SVG, label string, size float32, ink style.Color, on, enabled bool) ui.Element {
+	b := ui.Box().Key(key).Style(style.Width(size), style.Height(size)).Style(style.Radius(size/2), style.Align(style.Center), style.Justify(style.Center)).Role(ui.RoleButton).Label(label).Tooltip(label).
 		Disabled(!enabled)
 	alpha := float32(0.22)
 	if enabled {
-		b.Focusable().Cursor(ui.CursorPointer)
+		b.Focusable().Style(style.Cursor(style.CursorPointer))
 		alpha = 0.7
 		if on {
 			alpha = 0.9
 		}
-		if b.Hovered() {
-			alpha = 1
-			b.Background(ink.Alpha(0.08))
-		}
+		b.Style(style.Hover(style.Background(ink.Alpha(.08)), style.TextColor(ink)))
 	}
 	if on {
-		b.Background(ink.Alpha(0.12))
+		b.Style(style.Background(ink.Alpha(0.12)))
 	}
-	b.Children(func() { ui.Icon(c, icon).FontSize(14).TextColor(ink.Alpha(alpha)) })
+	b.Style(style.TextColor(ink.Alpha(alpha)))
+	b.Children(func() {
+		ui.Icon(icon).Style(style.FontSize(14))
+	})
 	return b
 }
 
 // swatches is the page of preset colors between its arrows.
-func swatches(c *ui.Context, f *spaceForm, ink ui.Color) {
+func swatches(f *spaceForm, ink style.Color) {
 	page := space.PresetPages[f.page]
-	ui.Row(c.Key("swatches")).AlignItems(ui.Center).Gap(2).Children(func() {
-		if editorButton(c, "prev", iconChevronLeft, i18n.T("上一页预设颜色"), 24, ink, false, f.page > 0).Clicked() {
+	ui.Row().Key("swatches").Style(style.Align(style.Center), style.Gap(2)).Children(func() {
+		editorButton("prev", iconChevronLeft, i18n.T("上一页预设颜色"), 24, ink, false, f.page > 0).OnClick(func() {
 			f.page--
-		}
-		ui.Row(c).Gap(6).Children(func() {
+		})
+		ui.Row().Style(style.Gap(6)).Children(func() {
 			for i, colors := range page.Swatches {
-				sw := ui.Box(c.Key(fmt.Sprintf("swatch%d", i))).Size(20, 20).Radius(10).Cursor(ui.CursorPointer).
+				sw := ui.Box().Key(fmt.Sprintf("swatch%d", i)).Style(style.Width(20), style.Height(20)).Style(style.Radius(10), style.Cursor(style.CursorPointer)).
 					Focusable().Role(ui.RoleButton).Label(fmt.Sprintf(i18n.T("将空间颜色设为 %s %d"), page.Name, i+1))
 				to := colors[len(colors)-1]
-				sw.LinearGradient(ui.LinearGradient{From: ui.Hex(colors[0]), To: ui.Hex(to), Angle: 135})
-				s := sw.Animate("scale", knobScale(sw.Pressed(), sw.Hovered()), 120*time.Millisecond)
-				sw.Scale(s, s)
+				sw.Style(ui.GradientFill(ui.LinearGradient{From: style.Hex(colors[0]), To: style.Hex(to), Angle: 135}))
+				sw.Style(style.Hover(style.Scale(knobScale(false, true))), style.Pressed(style.Scale(knobScale(true, true))), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond}, Pose: true}))
 				if !f.theme.IsTimeGradient() && slices.Equal(colors, f.theme.Colors) {
-					sw.Border(2, white)
-					sw.Shadow(0, 0, 0, 1.5, ink.Alpha(0.35))
+					sw.Style(style.BorderWidth(2), style.BorderColor(white))
+					sw.Style(style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 1.5, Color: ink.Alpha(0.35)}))
 				} else {
-					sw.Border(1, ink.Alpha(0.12))
+					sw.Style(style.BorderWidth(1), style.BorderColor(ink.Alpha(0.12)))
 				}
-				if sw.Clicked() {
+				sw.OnClick(func() {
 					f.theme.TimeGradient = false
 					f.theme.Colors = slices.Clone(colors)
-				}
+				})
 			}
 		})
-		if editorButton(c, "next", iconChevronRight, i18n.T("下一页预设颜色"), 24, ink, false, f.page < len(space.PresetPages)-1).Clicked() {
+		editorButton("next", iconChevronRight, i18n.T("下一页预设颜色"), 24, ink, false, f.page < len(space.PresetPages)-1).OnClick(func() {
 			f.page++
-		}
+		})
 	})
 }
 
 // waveSlider sets the intensity: a wave over a faint track that grows with
 // the value, solid up to the thumb and faint after it.
-func waveSlider(c *ui.Context, value *float64, ink ui.Color) {
-	s := ui.SliderBase(c.Key("intensity"), value, 0, 1).Height(40).Grow(1).PaddingX(6).Label(i18n.T("强度")).FocusRing(false).
+func waveSlider(value *float64, ink style.Color) {
+	level := ui.NewSignal(*value)
+	ui.Watch(level.Get, func(v, _ float64) { *value = v })
+	s := ui.SliderBase(level, 0, 1).Key("intensity").Style(style.Height(40), style.Grow(1), style.Padding(0, 6, 0, 6)).Label(i18n.T("强度")).FocusRing(false).
 		Tooltip(i18n.T("强度"))
-	v := float32(*value)
-	focused := s.FocusVisible()
+
 	s.Draw(func(p *ui.Painter, r ui.Rect) {
+		v := float32(level.Peek())
+		focused := s.FocusVisible()
 		w, h := r.W, r.H
 		x := r.X + 6 + (w-12)*v
 		p.Fill(ui.Rect{X: r.X, Y: r.Y + h/2 - 6, W: w, H: 12}, ink.Alpha(0.08), 6)
@@ -411,40 +455,45 @@ func waveSlider(c *ui.Context, value *float64, ink ui.Color) {
 		p.Clip(ui.Rect{X: r.X, Y: r.Y, W: x - r.X, H: h}, 0, func() { p.StrokePath(&wave, 3, ink.Alpha(0.8)) })
 		thumb := ui.Rect{X: x - 6, Y: r.Y + h/2 - 16, W: 12, H: 32}
 		p.Fill(thumb, white, 6)
-		p.Stroke(thumb, black.Alpha(0.12), 6, 1)
+		p.Border(thumb, black.Alpha(0.12), 1, 6)
 		if focused {
-			p.FocusRing(thumb, [4]float32{6, 6, 6, 6})
+			p.FocusRing(thumb, 6)
 		}
 	})
 }
 
 // grainDial sets the grain: a disc showing it in a ring of dots lit from
 // twelve o'clock round to the knob; dragging round it turns the knob.
-func grainDial(c *ui.Context, value *float64, ink ui.Color) {
+func grainDial(value *float64, ink style.Color) {
 	const (
 		n    = 20
 		size = 50
 		half = size / 2
 	)
-	d := ui.Box(c.Key("grain")).Size(size, size).Shrink(0).Focusable().Role(ui.RoleSlider).Label(i18n.T("颗粒")).
-		Value(fmt.Sprintf("%.0f%%", *value*100)).Cursor(ui.CursorPointer).Tooltip(i18n.T("颗粒"))
-	if _, _, held := d.Dragged(); held {
-		x, y, _ := d.PointerPosition()
+	d := ui.Box().Key("grain").Style(style.Width(size), style.Height(size)).Style(style.NoShrink(true), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleSlider).Label(i18n.T("颗粒")).
+		Value(fmt.Sprintf("%.0f%%", *value*100)).Tooltip(i18n.T("颗粒"))
+	d.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind != ui.PointerPress && ev.Kind != ui.PointerMove {
+			return
+		}
+		x, y := ev.X, ev.Y
 		a := math.Atan2(float64(y-half), float64(x-half)) + math.Pi/2
 		if a < 0 {
 			a += 2 * math.Pi
 		}
 		*value = a / (2 * math.Pi)
+		d.Repaint()
+	})
+	step := func(delta float64) { *value = min(1, max(0, *value+delta)); d.Repaint() }
+	for _, key := range []ui.Key{ui.KeyUp, ui.KeyRight} {
+		d.OnShortcut(0, key, func() { step(.05) })
 	}
-	switch {
-	case d.Shortcut(0, ui.KeyRight), d.Shortcut(0, ui.KeyUp):
-		*value = min(1, *value+0.05)
-	case d.Shortcut(0, ui.KeyLeft), d.Shortcut(0, ui.KeyDown):
-		*value = max(0, *value-0.05)
+	for _, key := range []ui.Key{ui.KeyDown, ui.KeyLeft} {
+		d.OnShortcut(0, key, func() { step(-.05) })
 	}
-	v := *value
-	focused := d.FocusVisible()
 	d.Draw(func(p *ui.Painter, r ui.Rect) {
+		v := *value
+		focused := d.FocusVisible()
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		for i := range n {
 			a := float64(i)/n*2*math.Pi - math.Pi/2
@@ -458,14 +507,14 @@ func grainDial(c *ui.Context, value *float64, ink ui.Color) {
 		disc := ui.Rect{X: cx - 15, Y: cy - 15, W: 30, H: 30}
 		p.Fill(disc, white.Alpha(0.85), 15)
 		paintGrainTint(p, disc, 15, black.Alpha(float32(0.1+0.5*v)), false)
-		p.Stroke(disc, black.Alpha(0.1), 15, 1)
+		p.Border(disc, black.Alpha(0.1), 1, 15)
 		k := v*2*math.Pi - math.Pi/2
 		var knob ui.Path
 		knob.MoveTo(cx+8*float32(math.Cos(k)), cy+8*float32(math.Sin(k)))
 		knob.LineTo(cx+13*float32(math.Cos(k)), cy+13*float32(math.Sin(k)))
-		p.StrokePath(&knob, 2.5, ui.RGB(32, 32, 36))
+		p.StrokePath(&knob, 2.5, style.RGB(32, 32, 36))
 		if focused {
-			p.FocusRing(r, [4]float32{half, half, half, half})
+			p.FocusRing(r, half)
 		}
 	})
 }

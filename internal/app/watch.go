@@ -13,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -139,6 +140,7 @@ func (a *App) syncWatches() {
 		}
 		a.pendingWatchAlive = nil
 		stop := a.watchFiles(target.root, func(events []mygo.FileEvent) {
+			defer a.modelChanged()
 			if target.sp.IsExternal() {
 				a.externalChanged(target.sp, target.rel, target.root, events)
 			} else {
@@ -184,6 +186,15 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 		return
 	}
 	a.invalidateResolvedImages()
+	defer a.modelChanged()
+	for _, d := range a.visibleDocuments() {
+		if d.ed != nil {
+			d.ed.RefreshResources()
+		}
+		if d.sourcePreviewEd != nil {
+			d.sourcePreviewEd.RefreshResources()
+		}
+	}
 	a.invalidateConflictsCache()
 	// Where files moved to, and whether attachments may have moved into the
 	// space's folder — both read before a.moved follows the renames below,
@@ -275,6 +286,7 @@ func within(rel, p string) bool {
 // edits, it waits for the user (conflictBar). A file gone closes a
 // document without edits, and keeps one with edits open, unsaved.
 func (a *App) checkDisk() {
+	defer a.modelChanged()
 	d := a.doc
 	if d == nil {
 		return
@@ -391,38 +403,49 @@ func (a *App) keepMine() {
 
 // conflictBar sits over a document whose file changed or went elsewhere
 // while it has unsaved edits. Autosave waits until the user chooses.
-func (a *App) conflictBar(c *ui.Context) {
-	a.conflictBarFor(c, a.doc)
+func (a *App) conflictBar() {
+	a.conflictBarFor(a.doc)
 }
 
-func (a *App) conflictBarFor(c *ui.Context, d *document) {
+func (a *App) documentConflictBars(d *document) {
+	type state struct {
+		conflict, missing bool
+		generation        uint64
+		path              string
+	}
+	ui.DynamicOn(func() state { a.watchModel(); return state{d.conflict, d.missing, a.docConflictGen, d.rel} }, func(state) {
+		a.conflictBarFor(d)
+		a.syncConflictBarFor(d)
+	})
+}
+
+func (a *App) conflictBarFor(d *document) {
 	if d == nil || !d.conflict && !d.missing {
 		return
 	}
-	t := c.Theme()
+
 	msg := "「" + d.title() + i18n.T("」已在其他地方修改，这里还有未保存的修改。")
 	mine, theirs := i18n.T("保留我的修改"), i18n.T("使用磁盘上的版本")
 	if d.missing {
 		msg = "「" + d.title() + i18n.T("」的文件已被移动或删除，这里还有未保存的修改。")
 		mine, theirs = i18n.T("重新保存到原位置"), i18n.T("放弃修改并关闭")
 	}
-	ui.Row(c.Key("conflict")).Padding(10, 16).Gap(10).AlignItems(ui.Center).
-		Background(t.Warning.Alpha(0.14)).Role(ui.RoleStatus).Children(func() {
-		ui.Icon(c, iconAlert).FontSize(15).TextColor(t.Warning)
-		ui.Text(c, msg).Grow(1).MinWidth(0)
+	ui.Row().Key("conflict").Style(s.Padding(10, 16), s.Gap(10), s.Align(s.Center), s.Background(s.Palette.Warning.Alpha(0.14))).Role(ui.RoleStatus).Children(func() {
+		ui.Icon(iconAlert).Style(s.FontSize(15), s.TextColor(s.Palette.Warning))
+		ui.Text(msg).Style(s.Grow(1), s.MinWidth(0))
 		if d.conflict && !d.missing && !d.isWhiteboard() && !d.isDatabase() {
-			if a.button(c, "merge3", i18n.T("三栏合并…"), sbtnSecondary, false).Clicked() {
+			a.button("merge3", i18n.T("三栏合并…"), sbtnSecondary, false).OnClick(func() {
 				a.activateDocument(d)
 				a.openMergeForDiskConflict(d)
-			}
+			})
 		}
-		if a.button(c, "theirs", theirs, sbtnSecondary, false).Clicked() {
+		a.button("theirs", theirs, sbtnSecondary, false).OnClick(func() {
 			a.activateDocument(d)
 			a.useDisk()
-		}
-		if a.button(c, "mine", mine, sbtnPrimary, false).Clicked() {
+		})
+		a.button("mine", mine, sbtnPrimary, false).OnClick(func() {
 			a.activateDocument(d)
 			a.keepMine()
-		}
+		})
 	})
 }

@@ -2,20 +2,20 @@ package app
 
 import (
 	"testing"
+
+	"github.com/Ciao1019/ArcMD/internal/uitest"
+	"github.com/egoist/mygo/ui"
 )
 
 const ideasRel = "Journal/Ideas.md"
 
 // hoverRow rests the pointer on rel's row in the sidebar.
-func hoverRow(t *testing.T, a *App, tt interface {
-	Frame()
-	Move(x, y float32)
-}, rel string) {
+func hoverRow(t *testing.T, a *App, tt *ui.Tester, rel string) {
 	t.Helper()
 	tt.Frame()
 	for _, r := range a.rows {
 		if r.rel == rel {
-			tt.Move(r.r.X+r.r.W/2, r.r.Y+r.r.H/2)
+			tt.MoveTo(ui.Point{X: r.r.X + r.r.W/2, Y: r.r.Y + r.r.H/2})
 			tt.Frame()
 			return
 		}
@@ -120,6 +120,7 @@ func TestCloseLastOpen(t *testing.T) {
 	settle(tt)
 	a.palette.query = "关闭并保持置顶"
 	a.palette.open = true
+	a.modelChanged()
 	tt.Frame()
 	if err := tt.Click("关闭并保持置顶"); err != nil {
 		t.Fatal(err)
@@ -137,8 +138,8 @@ func TestCloseLastOpen(t *testing.T) {
 	if err := tt.RightClick("Ideas"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("关闭并保持置顶"); err != nil {
-		t.Fatalf("%v: %q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "关闭并保持置顶"); err != nil {
+		t.Fatalf("%v: %q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	if a.isOpen(sp, ideasRel) {

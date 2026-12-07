@@ -390,7 +390,7 @@ func (e *Engine) publishTextChange(index int, before, after string) {
 	if e.hiddenDoc == e.Doc && e.hiddenRevision == e.revision {
 		e.hiddenRevision++
 	}
-	e.revision++
+	e.changed()
 	e.textChange = TextChange{leaf.Block.ID, before, after, leaf.Start, leaf.End, leaf.End + delta, e.revision}
 	e.leaves[index].End += delta
 	e.leaves[index].ByteEnd += byteDelta

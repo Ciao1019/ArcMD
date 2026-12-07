@@ -124,6 +124,7 @@ func TestCustomToolbarModalPresetReorderRemoveAndPersistence(t *testing.T) {
 	// Reopen via Command Palette (⌘K) and clear all, then close with Esc.
 	a.openPalette()
 	a.palette.query = "自定义工具栏"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -144,7 +145,7 @@ func TestCustomToolbarModalPresetReorderRemoveAndPersistence(t *testing.T) {
 	}
 
 	// Also verify editor Options.OnCustomizeToolbar wires to openCustomToolbar.
-	opts := a.editorOptionsFor(nil, 800, false, a.doc)
+	opts := a.editorOptionsFor(800, false, a.doc)
 	if opts.OnCustomizeToolbar == nil {
 		t.Fatal("editorOptionsFor.OnCustomizeToolbar is nil")
 	}
@@ -166,14 +167,14 @@ func TestCustomToolbarActionsReadOnlySourceAndNarrowHide(t *testing.T) {
 	focusDocument(a, tt)
 
 	// Narrow window (<520 cardWidth) hides custom toolbar items cleanly.
-	tt.SetSize(480, 640)
+	tt.Resize(480, 640)
 	tt.Frame()
 	if _, ok := tt.Find("表格"); ok {
 		t.Fatal("expected custom toolbar items hidden when cardWidth < 520")
 	}
 
 	// Restore wide window: custom toolbar buttons appear.
-	tt.SetSize(1240, 800)
+	tt.Resize(1240, 800)
 	tt.Frame()
 	if _, ok := tt.Find("表格"); !ok {
 		t.Fatal("expected 表格 button visible in wide window")
@@ -280,6 +281,7 @@ func TestSettingsNoDefaultTitleToggleAndPaletteHeadingLabels(t *testing.T) {
 	a.applyTyporaHeadings()
 	a.openPalette()
 	a.palette.query = "转换为二级标题"
+	a.modelChanged()
 	tt.Frame()
 	wantHint := a.keyLabel("heading-2")
 	if wantHint == "" || !tt.HasText(wantHint) {
@@ -298,7 +300,7 @@ func TestIssue92ToolbarAndHeadingSnapshots(t *testing.T) {
 
 	if toolbarOut != "" {
 		a, tt := newTestApp(t)
-		tt.SetSize(1280, 860)
+		tt.Resize(1280, 860)
 		a.setToolbarItems([]string{"table", "code-block", "link", "image", "math", "callout", "bold", "source"})
 		a.openCustomToolbar()
 		for range 4 {
@@ -312,7 +314,7 @@ func TestIssue92ToolbarAndHeadingSnapshots(t *testing.T) {
 
 	if h2Out != "" {
 		a, tt := newTestApp(t)
-		tt.SetSize(1240, 820)
+		tt.Resize(1240, 820)
 		md := strings.Join([]string{
 			"## 美剧观察笔记",
 			"",

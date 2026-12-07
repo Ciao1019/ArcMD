@@ -211,7 +211,8 @@ func (a *App) putCachedPDF(key string, entry cachedPDFDoc) {
 	}
 }
 
-func (a *App) pdfOptionsFor(c *ui.Context, d *document) editor.PDFOptions {
+func (a *App) pdfOptionsFor(d *document) editor.PDFOptions {
+	c := ui.Current()
 	var revealFn func()
 	if d != nil && d.space != nil {
 		sp, rel := d.space, d.rel
@@ -226,7 +227,7 @@ func (a *App) pdfOptionsFor(c *ui.Context, d *document) editor.PDFOptions {
 	}
 }
 
-func (a *App) pdfCorner(c *ui.Context, d *document) {}
+func (a *App) pdfCorner(d *document) {}
 
 func (a *App) loadPDFFor(d *document, rawURL string) (*pdfdoc.Document, uint64, error) {
 	cleanURL, _ := editor.ParsePDFURLPage(rawURL)

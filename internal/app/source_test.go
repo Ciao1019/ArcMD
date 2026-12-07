@@ -372,7 +372,7 @@ func TestSourceModeFocusWindowSearchQAAndArcmd(t *testing.T) {
 
 	// Standalone window supports toggling source mode.
 	var made []*fakeWindow
-	a.newWindow = func(title string, view func(*ui.Context), close func() bool) windowHandle {
+	a.newWindow = func(title string, view func(), close func() bool) windowHandle {
 		w := &fakeWindow{title: title, view: view, close: close}
 		made = append(made, w)
 		return w
@@ -428,7 +428,7 @@ func TestSourceModeFocusWindowSearchQAAndArcmd(t *testing.T) {
 
 func TestSourceModeSplitPreviewLiveSyncAndSwap(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1240, 820)
+	tt.Resize(1240, 820)
 	if err := vault.Write(root(a), "SplitDoc.md", "# Split Title\n\nInitial body.\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +476,7 @@ func TestSourceModeSplitPreviewLiveSyncAndSwap(t *testing.T) {
 	if !ok {
 		t.Fatal("rendered preview surface missing in split mode")
 	}
-	srcRect, ok := tt.Find("Markdown 源码编辑器")
+	srcRect, ok := tt.Find("Markdown 源码视口")
 	if !ok {
 		t.Fatal("source editor surface missing in split mode")
 	}
@@ -518,7 +518,7 @@ func TestSourceModeSplitPreviewLiveSyncAndSwap(t *testing.T) {
 	if !ok {
 		t.Fatal("rendered preview surface missing after swap")
 	}
-	srcRect2, ok := tt.Find("Markdown 源码编辑器")
+	srcRect2, ok := tt.Find("Markdown 源码视口")
 	if !ok {
 		t.Fatal("source editor surface missing after swap")
 	}
@@ -527,10 +527,10 @@ func TestSourceModeSplitPreviewLiveSyncAndSwap(t *testing.T) {
 	}
 
 	// Narrow window stacks vertically cleanly without losing either pane.
-	tt.SetSize(520, 720)
+	tt.Resize(520, 720)
 	tt.Frame()
 	prevNarrow, ok1 := tt.Find("文档")
-	srcNarrow, ok2 := tt.Find("Markdown 源码编辑器")
+	srcNarrow, ok2 := tt.Find("Markdown 源码视口")
 	if !ok1 || !ok2 {
 		t.Fatalf("narrow split missing panes: preview=%v source=%v", ok1, ok2)
 	}
@@ -539,7 +539,7 @@ func TestSourceModeSplitPreviewLiveSyncAndSwap(t *testing.T) {
 	}
 
 	// Restore wide window, close split preview -> releases preview editor.
-	tt.SetSize(1240, 820)
+	tt.Resize(1240, 820)
 	tt.Frame()
 	if err := tt.Click("分栏预览"); err != nil {
 		t.Fatal(err)
@@ -553,6 +553,7 @@ func TestSourceModeSplitPreviewLiveSyncAndSwap(t *testing.T) {
 	a.openPalette()
 	tt.Frame()
 	a.palette.query = "分栏预览"
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("源码模式：开启分栏预览") {
 		t.Fatalf("palette missing source split command: %q", tt.Texts())
@@ -598,7 +599,7 @@ func TestSourceModeSplitSnapshot(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1360, 860)
+			tt.Resize(1360, 860)
 			tt.SetDark(tc.dark)
 			if err := vault.Write(root(a), "SplitDemo.md", sample); err != nil {
 				t.Fatal(err)
@@ -618,7 +619,7 @@ func TestSourceModeSplitSnapshot(t *testing.T) {
 	// Render mutual click-to-flash snapshots in both panes for visual inspection.
 	t.Run("source-split-flash-preview", func(t *testing.T) {
 		a, tt := newTestApp(t)
-		tt.SetSize(1360, 860)
+		tt.Resize(1360, 860)
 		if err := vault.Write(root(a), "SplitFlash.md", sample); err != nil {
 			t.Fatal(err)
 		}
@@ -631,13 +632,13 @@ func TestSourceModeSplitSnapshot(t *testing.T) {
 			tt.Frame()
 		}
 		// Click on the callout line in source -> flashes rendered callout on the right.
-		srcRect, ok := tt.Find("Markdown 源码编辑器")
+		srcRect, ok := tt.Find("Markdown 源码视口")
 		if !ok {
 			t.Fatal("missing source editor")
 		}
 		calloutLine := strings.Count(sample[:strings.Index(sample, "> [!TIP]")], "\n")
 		y := srcRect.Y + 14 + a.doc.sourceLines.Top(calloutLine) + 8
-		tt.ClickAt(srcRect.X+60, y)
+		tt.ClickAt(ui.Point{X: srcRect.X + 60, Y: y})
 		for range 3 {
 			tt.Frame()
 		}
@@ -646,7 +647,7 @@ func TestSourceModeSplitSnapshot(t *testing.T) {
 
 	t.Run("source-split-flash-code", func(t *testing.T) {
 		a, tt := newTestApp(t)
-		tt.SetSize(1360, 860)
+		tt.Resize(1360, 860)
 		if err := vault.Write(root(a), "SplitFlashCode.md", sample); err != nil {
 			t.Fatal(err)
 		}
@@ -676,7 +677,7 @@ func TestSourceModeSplitSnapshot(t *testing.T) {
 		if !ok {
 			t.Fatal("missing callout bounds")
 		}
-		tt.ClickAt(prevRect.X+cr.X+24, prevRect.Y+cr.Y-a.doc.sourcePreviewEd.Scroll.Y+8)
+		tt.ClickAt(ui.Point{X: prevRect.X + cr.X + 24, Y: prevRect.Y + cr.Y - a.doc.sourcePreviewEd.Scroll.Y() + 8})
 		for range 3 {
 			tt.Frame()
 		}
@@ -712,7 +713,7 @@ func TestSourceModeToggleLocatesCurrentLineAcrossTriggers(t *testing.T) {
 	wantFirstHeadingLine := lineOf("# Heading After Frontmatter ##")
 
 	a, tt := newTestApp(t)
-	tt.SetSize(1240, 760)
+	tt.Resize(1240, 760)
 	if err := vault.Write(root(a), "Locate.md", raw); err != nil {
 		t.Fatal(err)
 	}
@@ -766,12 +767,12 @@ func TestSourceModeToggleLocatesCurrentLineAcrossTriggers(t *testing.T) {
 	if gotLine != wantTableLine {
 		t.Fatalf("compact table caret landed on line %d, want %d", gotLine, wantTableLine)
 	}
-	if a.doc.previewScroll.Y <= 0 {
-		t.Fatalf("source editor did not scroll down to table line %d: scrollY=%v", wantTableLine, a.doc.previewScroll.Y)
+	if a.doc.previewScroll.Y() <= 0 {
+		t.Fatalf("source editor did not scroll down to table line %d: scrollY=%v", wantTableLine, a.doc.previewScroll.Y())
 	}
 	// Target line should sit comfortably in the upper portion of the viewport (not pinned to line 1 or clipped off-screen).
-	if lineTop := a.doc.sourceLines.Top(wantTableLine - 1); lineTop < a.doc.previewScroll.Y || lineTop > a.doc.previewScroll.Y+420 {
-		t.Fatalf("table line %d top=%v not positioned near upper viewport (scrollY=%v)", wantTableLine, lineTop, a.doc.previewScroll.Y)
+	if lineTop := a.doc.sourceLines.Top(wantTableLine - 1); lineTop < a.doc.previewScroll.Y() || lineTop > a.doc.previewScroll.Y()+420 {
+		t.Fatalf("table line %d top=%v not positioned near upper viewport (scrollY=%v)", wantTableLine, lineTop, a.doc.previewScroll.Y())
 	}
 	// Verify live keyboard typing inserts at the exact target line (focus + live TextArea caret).
 	tt.Type("X")
@@ -787,12 +788,12 @@ func TestSourceModeToggleLocatesCurrentLineAcrossTriggers(t *testing.T) {
 	for range 3 {
 		tt.Frame()
 	}
-	if a.doc.sourcePreviewEd == nil || a.doc.sourcePreviewEd.Scroll.Y <= 0 {
+	if a.doc.sourcePreviewEd == nil || a.doc.sourcePreviewEd.Scroll.Y() <= 0 {
 		t.Fatalf("split preview did not scroll to compact table block: ed=%v scrollY=%v", a.doc.sourcePreviewEd, func() float32 {
 			if a.doc.sourcePreviewEd == nil {
 				return -1
 			}
-			return a.doc.sourcePreviewEd.Scroll.Y
+			return a.doc.sourcePreviewEd.Scroll.Y()
 		}())
 	}
 	a.toggleSourceSplit(a.doc)
@@ -930,7 +931,7 @@ func TestSourceModeToggleLocatesCurrentLineAcrossTriggers(t *testing.T) {
 
 func TestSourceModeSplitBidirectionalEditUndoAndSave(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1280, 820)
+	tt.Resize(1280, 820)
 	// Include non-canonical '* ' bullet so we verify unedited raw chunks stay intact.
 	orig := "# BiEdit Title\n\n* keep star bullet\n\nEditable paragraph.\n"
 	if err := vault.Write(root(a), "BiEdit.md", orig); err != nil {
@@ -973,7 +974,7 @@ func TestSourceModeSplitBidirectionalEditUndoAndSave(t *testing.T) {
 	if !ok {
 		t.Fatal("missing rendered surface")
 	}
-	tt.ClickAt(prevRect.X+80, prevRect.Y+40)
+	tt.ClickAt(ui.Point{X: prevRect.X + 80, Y: prevRect.Y + 40})
 	tt.Frame()
 	ed.SetSelection(leaf.End, leaf.End)
 	tt.Frame()
@@ -1012,7 +1013,8 @@ func TestSourceModeSplitBidirectionalEditUndoAndSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	a.doc.preview += "\n## FromSourcePane\n"
+	tt.Key(ui.Cmd, ui.KeyDown)
+	tt.Type("\n## FromSourcePane\n")
 	tt.Frame()
 	tt.Advance(sourcePreviewDebounce + 30*time.Millisecond)
 	tt.Frame()
@@ -1063,7 +1065,7 @@ func TestSourceModeSplitBidirectionalLocateAndClickFlash(t *testing.T) {
 	raw := sb.String()
 
 	a, tt := newTestApp(t)
-	tt.SetSize(1320, 800)
+	tt.Resize(1320, 800)
 	if err := vault.Write(root(a), "BiLocate.md", raw); err != nil {
 		t.Fatal(err)
 	}
@@ -1106,32 +1108,33 @@ func TestSourceModeSplitBidirectionalLocateAndClickFlash(t *testing.T) {
 	a.doc.previewCaret = hermesRune
 	a.doc.previewCaretPending = true
 	a.doc.previewScrollCenterPending = true
+	a.modelChanged()
 	for range 4 {
 		tt.Frame()
 	}
-	if ed.Scroll.Y <= 0 {
-		t.Fatalf("moving source caret to off-screen line %d did not scroll rendered pane: scrollY=%v", hermesLine, ed.Scroll.Y)
+	if ed.Scroll.Y() <= 0 {
+		t.Fatalf("moving source caret to off-screen line %d did not scroll rendered pane: scrollY=%v", hermesLine, ed.Scroll.Y())
 	}
 	if got := ed.FlashingBlock(); got != "" {
 		t.Fatalf("non-click caret move unexpectedly flashed block %q", got)
 	}
 
 	// 2. Click on the Hermes line in Source -> flashes hermesBlk in Rendered pane without jerking scroll, then fades out.
-	scrollBeforeClick := ed.Scroll.Y
-	srcRect, ok := tt.Find("Markdown 源码编辑器")
+	scrollBeforeClick := ed.Scroll.Y()
+	srcRect, ok := tt.Find("Markdown 源码视口")
 	if !ok {
 		t.Fatal("missing source editor")
 	}
-	clickSrcY := srcRect.Y + 14 + a.doc.sourceLines.Top(hermesLine-1) - a.doc.previewScroll.Y + 6
-	tt.ClickAt(srcRect.X+50, clickSrcY)
+	clickSrcY := srcRect.Y + 14 + a.doc.sourceLines.Top(hermesLine-1) - a.doc.previewScroll.Y() + 6
+	tt.ClickAt(ui.Point{X: srcRect.X + 50, Y: clickSrcY})
 	for range 3 {
 		tt.Frame()
 	}
 	if got := ed.FlashingBlock(); got != hermesBlk.ID {
 		t.Fatalf("clicking source line %d flashed %q, want %q", hermesLine, got, hermesBlk.ID)
 	}
-	if abs32Doc(ed.Scroll.Y-scrollBeforeClick) > 2 {
-		t.Fatalf("clicking already-visible block jerked rendered scroll: %v -> %v", scrollBeforeClick, ed.Scroll.Y)
+	if abs32Doc(ed.Scroll.Y()-scrollBeforeClick) > 2 {
+		t.Fatalf("clicking already-visible block jerked rendered scroll: %v -> %v", scrollBeforeClick, ed.Scroll.Y())
 	}
 	tt.Advance(editor.FlashHold + editor.FlashFade + 50*time.Millisecond)
 	tt.Frame()
@@ -1140,7 +1143,7 @@ func TestSourceModeSplitBidirectionalLocateAndClickFlash(t *testing.T) {
 	}
 
 	// 3. Scroll source back to top (line 1), then click budgetBlk in Rendered pane -> scrolls Source down to budget line AND flashes its exact line!
-	a.doc.previewScroll.Y = 0
+	a.doc.previewScroll.SetY(0)
 	tt.Frame()
 	budgetByte := strings.Index(raw, "## 1. 预算感知设计")
 	wantBudgetLine := 1 + strings.Count(raw[:budgetByte], "\n")
@@ -1157,7 +1160,7 @@ func TestSourceModeSplitBidirectionalLocateAndClickFlash(t *testing.T) {
 	if !ok {
 		t.Fatal("BoundsForRange failed for budget heading")
 	}
-	tt.ClickAt(prevRect.X+caretRect.X+24, prevRect.Y+caretRect.Y-ed.Scroll.Y+8)
+	tt.ClickAt(ui.Point{X: prevRect.X + caretRect.X + 24, Y: prevRect.Y + caretRect.Y + 8})
 	for range 4 {
 		tt.Frame()
 	}
@@ -1165,8 +1168,8 @@ func TestSourceModeSplitBidirectionalLocateAndClickFlash(t *testing.T) {
 	if gotSrcLine != wantBudgetLine {
 		t.Fatalf("clicking rendered heading landed source caret on line %d, want %d", gotSrcLine, wantBudgetLine)
 	}
-	if a.doc.previewScroll.Y <= 0 {
-		t.Fatalf("clicking rendered heading did not scroll off-screen source pane: scrollY=%v", a.doc.previewScroll.Y)
+	if a.doc.previewScroll.Y() <= 0 {
+		t.Fatalf("clicking rendered heading did not scroll off-screen source pane: scrollY=%v", a.doc.previewScroll.Y())
 	}
 	if !a.doc.sourceFlash.active || a.doc.sourceFlash.startLine != wantBudgetLine-1 || a.doc.sourceFlash.endLine != wantBudgetLine-1 {
 		t.Fatalf("clicking rendered heading did not flash source line %d: %+v", wantBudgetLine, a.doc.sourceFlash)

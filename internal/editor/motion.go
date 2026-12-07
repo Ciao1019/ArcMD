@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,7 +30,7 @@ type blockSlide struct {
 }
 
 type calloutMotion struct {
-	fill, border, icon ui.Color
+	fill, border, icon style.Color
 }
 
 type codeCardMotion struct {
@@ -75,7 +76,7 @@ func (e *Editor) motionWindow() (top, bottom float32) {
 	if vp <= 0 {
 		vp = 900
 	}
-	return e.Scroll.Y - 1200, e.Scroll.Y + vp + 1200
+	return e.Scroll.Y() - 1200, e.Scroll.Y() + vp + 1200
 }
 
 func (e *Editor) visibleHandleRange(top, bottom float32) (int, int) {
@@ -626,7 +627,7 @@ func (e *Editor) recordCodeCards(snap bool, decay, openAlpha, hoverAlpha float32
 	}
 }
 
-func colorClose(a, b ui.Color) bool {
+func colorClose(a, b style.Color) bool {
 	diff := func(x, y uint8) int {
 		d := int(x) - int(y)
 		if d < 0 {

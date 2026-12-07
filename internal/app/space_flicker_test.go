@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/space"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,6 +18,7 @@ func TestSpaceSwitchGrainDoesNotFlash(t *testing.T) {
 	a.state.Spaces[1].SetTheme(th)
 	th.Noise = 0.9
 	a.state.Spaces[0].SetTheme(th)
+	a.modelChanged()
 	tt.Frame()
 	tt.Advance(time.Second)
 	if err := tt.Click("切换到 Work"); err != nil {
@@ -25,8 +27,8 @@ func TestSpaceSwitchGrainDoesNotFlash(t *testing.T) {
 	// Both spaces have the same gradient, so fading grain cannot make
 	// any pixel lighter than that gradient with no grain at all.
 	plain := lookOf(space.ThemeOf(a.state.Spaces[1]), false)
-	img := ui.Render(func(c *ui.Context) {
-		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) { plain.paint(p, r, 0, false) })
+	img := ui.Render(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) { plain.paint(p, r, 0, false) })
 	}, 1200, 760, 1)
 	want := color.NRGBAModel.Convert(img.At(100, 600)).(color.NRGBA)
 	for frame := 0; frame < 60; frame++ {
@@ -44,25 +46,22 @@ func TestSpaceSwitchGrainDoesNotFlash(t *testing.T) {
 // A timer can land a swipe without an input event causing a rebuild. The
 // destination's document and paper must agree in that very build pass.
 func TestSwipeLandingUsesDestinationPaper(t *testing.T) {
-	a, _ := switchApp(t)
+	a, tt := switchApp(t)
 	for i, appearance := range []string{space.AppearanceLight, space.AppearanceDark} {
 		th := space.ThemeOf(a.state.Spaces[i])
 		th.Appearance = appearance
 		a.state.Spaces[i].SetTheme(th)
 	}
-	var mismatched bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		a.View(c)
+	a.modelChanged()
+	tt.Frame()
+	tt.Scroll(ui.Point{X: 100, Y: 400}, 150, 0)
+	for range 6 {
+		tt.Frame()
 		if a.state.ActiveSpace() == a.state.Spaces[1] && !a.paperDark {
-			mismatched = true
+			t.Fatal("destination rendered with the source's paper on the swipe landing frame")
 		}
-	}, 1200, 760)
-	tt.Scroll(100, 400, 150, 0)
-	tt.Advance(swipeLift + time.Millisecond)
+	}
 	if a.state.ActiveSpace() != a.state.Spaces[1] {
 		t.Fatal("swipe did not land on Work")
-	}
-	if mismatched {
-		t.Fatal("destination rendered with the source's paper on the swipe landing frame")
 	}
 }

@@ -1,11 +1,14 @@
 package app
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -88,226 +91,256 @@ func emojiIndex(emoji string) int {
 
 // spaceGlyph draws a space's icon: its symbol, else its emoji, else the
 // first letter of its name.
-func spaceGlyph(c *ui.Context, emoji, symbol, name string, size float32, color ui.Color) ui.Element {
+func spaceGlyph(emoji, symbol, name string, size float32, color s.Color) ui.Element {
+
 	if svg := lucideIcons[symbol]; svg != nil {
-		return ui.Icon(c, svg).FontSize(size * 0.92).TextColor(color)
+		return ui.Icon(svg).Style(s.FontSize(size*0.92), s.TextColor(color))
 	}
 	if emoji != "" {
-		return ui.Text(c, emoji).FontSize(size).TextColor(color)
+		return ui.Text(emoji).Style(s.FontSize(size), s.TextColor(color))
 	}
-	return ui.Text(c, monogram(vault.Title(name))).FontSize(size * 0.85).FontWeight(650).TextColor(color)
+	return ui.Text(monogram(vault.Title(name))).Style(s.FontSize(size*0.85), s.FontWeight(650), s.TextColor(color))
 }
 
-// iconPickerState is what the picker remembers while it is open.
+// iconPickerState remembers the search, tab and initial scroll until the popover mounts.
 type iconPickerState struct {
-	symbols bool // the Icon tab
+	symbols bool
 	query   string
-	grid    ui.GridState
-	// scroll is the emoji to bring to the top of the grid in the next
-	// frame, -1 for none.
-	scroll   int
-	selected int
+	scroll  int
+	open    *ui.Signal[bool]
+}
+
+func (f *spaceForm) setPickerOpen(open bool) {
+	f.iconsOpen = open
+	if f.picker.open != nil {
+		f.picker.open.Set(open)
+	}
 }
 
 // openIconPicker opens the picker on the tab of the form's icon, the
 // current emoji's row at the top.
 func (f *spaceForm) openIconPicker() {
-	f.iconsOpen = true
 	f.picker.symbols = f.symbol != ""
 	f.picker.query = ""
-	f.picker.selected = -1
 	f.picker.scroll = -1
 	if i := emojiIndex(f.icon); i >= 0 {
 		f.picker.scroll = i
 	}
+	f.setPickerOpen(true)
 }
 
 // iconPicker is anchored above the space switcher, or below a new draft's icon.
-func (a *App) iconPicker(c *ui.Context, f *spaceForm, anchor ui.Element) {
+func (a *App) iconPicker(f *spaceForm, anchor ui.Element) {
+	c := ui.Current()
 	fill, _, rim := spaceEditorSurface(f.theme, c.Theme().Dark)
-	ui.Overlay(c, func() {
-		pop := ui.PopoverBase(c.Key("space-icons"), anchor, &f.iconsOpen, func(panel ui.Element) {
-			panel.Width(pickerW).Height(310).Padding(10, 10, 8, 10).Radius(18).
-				LinearGradient(fill).Border(0.5, rim).Shadow(0, 8, 24, 0, black.Alpha(0.20)).
-				Role(ui.RoleDialog).Label(i18n.T("选择空间图标"))
+	open := ui.NewSignal(f.iconsOpen)
+	f.picker.open = open
+	ui.OnCleanup(func() {
+		if f.picker.open == open {
+			f.picker.open = nil
+		}
+	})
+	ui.Watch(open.Get, func(on, wasOpen bool) {
+		if wasOpen && !on && f.iconsOpen {
+			f.iconsOpen = false
+			a.modelChanged()
 			if f.id != "" {
-				panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, 10, 0)
-			}
-			panel.Children(func() {
-				a.pickerHeader(c, f)
-				if f.picker.symbols {
-					symbolGrid(c, f)
-				} else {
-					emojiGrid(c, f)
-				}
-			})
-			// The small pointer keeps the picker visually attached to the
-			// space icon even when the window edge shifts the panel sideways.
-			if f.id != "" {
-				panel.Draw(func(p *ui.Painter, r ui.Rect) {
-					x := min(r.X+r.W-22, max(r.X+22, anchor.Bounds().X+anchor.Bounds().W/2))
-					var tail ui.Path
-					tail.MoveTo(x-9, r.Y+r.H-1)
-					tail.LineTo(x, r.Y+r.H+9)
-					tail.LineTo(x+9, r.Y+r.H-1)
-					p.FillPath(&tail, fill.To)
-				})
-			}
-		})
-		if f.id != "" && !f.iconsOpen {
-			if pop.Valid() && !pop.Dismissed() {
-				a.submitSpace()
-			} else {
 				a.cancelSpaceForm()
-			}
-			if pop.Valid() && !pop.PressedOutside() {
-				anchor.Focus()
 			}
 		}
 	})
+	choose := func(icon, symbol string) {
+		f.icon, f.symbol = icon, symbol
+		f.setPickerOpen(false)
+		if f.id != "" {
+			a.submitSpace()
+		}
+	}
+	place := ui.Placement{Side: ui.SideBottom}
+	if f.id != "" {
+		place = ui.Placement{Side: ui.SideTop, Align: s.Center, Offset: 10}
+	}
+	ui.PopoverBase(anchor, open, func(panel ui.Element) {
+		panel.Key("space-icons").OverlayShortcut(0, ui.KeyEscape, func() { open.Set(false) })
+		a.observeModel(panel)
+		panel.Style(s.Width(pickerW)).Style(s.Height(310)).Style(s.Padding(10, 10, 8, 10)).Style(s.Radius(18)).
+			Style(ui.GradientFill(fill)).Style(s.BorderWidth(0.5), s.BorderColor(rim)).Style(s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: black.Alpha(0.20)})).
+			Role(ui.RoleDialog).Label(i18n.T("选择空间图标"))
+		tab := ui.NewSignal(f.picker.symbols)
+		panel.Children(func() {
+			a.pickerHeader(f, tab, choose)
+			ui.DynamicOn(tab.Get, func(symbols bool) {
+				if symbols {
+					symbolGrid(f, choose)
+				} else {
+					emojiGrid(f, choose, func() { open.Set(false) })
+				}
+			})
+		})
+		// The small pointer keeps the picker visually attached to the
+		// space icon even when the window edge shifts the panel sideways.
+		if f.id != "" {
+			panel.Draw(func(p *ui.Painter, r ui.Rect) {
+				x := min(r.X+r.W-22, max(r.X+22, anchor.Bounds().X+anchor.Bounds().W/2))
+				var tail ui.Path
+				tail.MoveTo(x-9, r.Y+r.H-1)
+				tail.LineTo(x, r.Y+r.H+9)
+				tail.LineTo(x+9, r.Y+r.H-1)
+				p.FillPath(&tail, fill.To)
+			})
+		}
+	}, place)
 }
 
 // pickerHeader is the Emoji / Icon tabs and the button removing the icon.
-func (a *App) pickerHeader(c *ui.Context, f *spaceForm) {
-	t := c.Theme()
-	ui.Row(c).Padding(0, 0, 0, 22).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Row(c.Key("icon-tabs")).Gap(2).
+func (a *App) pickerHeader(f *spaceForm, symbols *ui.Signal[bool], choose func(string, string)) {
+	ui.Row().Style(s.Padding(0, 0, 0, 22), s.Gap(4), s.Align(s.Center)).Children(func() {
+		ui.Row().Key("icon-tabs").Style(s.Gap(2)).
 			Role(ui.RoleTabList).Label(i18n.T("图标类型")).Children(func() {
 			for _, tab := range []struct {
 				label   string
 				symbols bool
 			}{{i18n.T("表情符号"), false}, {i18n.T("图标集"), true}} {
-				on := f.picker.symbols == tab.symbols
-				b := ui.Box(c.Key("tab-" + tab.label)).Height(26).PaddingX(8).Radius(6).Center().Cursor(ui.CursorPointer).
+				on := func() bool { return symbols.Get() == tab.symbols }
+				b := ui.Box().Key("tab-"+tab.label).Style(s.Height(26), s.Padding(0, 8, 0, 8), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
 					Focusable().Role(ui.RoleTab).Label(tab.label).Selected(on)
-				if on {
-					b.Background(t.Text.Alpha(0.10))
-				}
-				b.Children(func() {
-					color := t.TextMuted
-					if on {
-						color = t.Text
+				b.Style(s.Background(func() s.Color {
+					if on() {
+						return s.Palette.Text.Alpha(0.10)
 					}
-					ui.Text(c, tab.label).FontSize(13).FontWeight(600).TextColor(color)
+					return s.Transparent
+				}))
+				b.Children(func() {
+					color := func() s.Color {
+						if on() {
+							return s.Palette.Text
+						}
+						return s.Palette.TextMuted
+					}
+					ui.Text(tab.label).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(color))
 				})
-				if b.Clicked() {
+
+				b.OnClick(func() {
 					f.picker.symbols = tab.symbols
-				}
+					symbols.Set(tab.symbols)
+				})
 			}
 		})
-		ui.Spacer(c)
-		if iconButton(c, "remove-icon", lucideIcons["trash"], i18n.T("移除图标"), i18n.T("移除图标"), f.icon == "" && f.symbol == "").Size(28, 28).Clicked() {
-			f.icon, f.symbol = "", ""
-			f.iconsOpen = false
-		}
+		ui.Spacer()
+
+		iconButton("remove-icon", lucideIcons["trash"], i18n.T("移除图标"), i18n.T("移除图标"), f.icon == "" && f.symbol == "").Style(s.Width(28), s.Height(28)).OnClick(func() {
+			choose("", "")
+		})
 	})
 }
 
 // emojiGrid is the Emoji tab: the search field, the grid and the category
 // bar.
-func emojiGrid(c *ui.Context, f *spaceForm) {
-	t := c.Theme()
+func emojiGrid(f *spaceForm, choose func(string, string), close func()) {
 	p := &f.picker
-	query := glassTextInput(c.Key("emoji-query"), &p.query).Height(26).Margin(8, 0, 0, 0).Padding(2, 6).Radius(10).
-		Placeholder(i18n.T("搜索表情符号")).Label(i18n.T("搜索表情")).Tooltip(i18n.T("按英文名称搜索表情")).AutoFocus().
-		Background(t.Background.Alpha(0.3)).Border(1, t.Text.Alpha(0.14))
-	if query.Changed() {
-		p.selected = -1
+
+	query := ui.NewSignal(p.query)
+	field := uimenu.BoundTextInput(query).Placeholder(i18n.T("搜索表情符号"))
+	field.Style(s.Height(26), s.Margin(8, 0, 0, 0), s.Padding(2, 6), s.Radius(10), s.Background(s.Palette.Background.Alpha(.3)), s.BorderWidth(1), s.BorderColor(s.Palette.Text.Alpha(.14))).Label(i18n.T("搜索表情")).Tooltip(i18n.T("按英文名称搜索表情")).AutoFocus()
+	all := make([]int, len(emojiAll))
+	for i := range all {
+		all[i] = i
 	}
-	items := searchEmoji(p.query)
-	searching := strings.TrimSpace(p.query) != ""
-	n := len(emojiAll)
-	if searching {
-		n = len(items)
-	}
-	if searching && n == 0 {
-		ui.Text(c, i18n.T("未能找到相关表情")).FontSize(12).TextColor(t.TextMuted).Padding(24, 0).AlignSelf(ui.Center).Grow(1)
-	} else {
-		at := func(i int) int {
-			if searching {
-				return items[i]
-			}
-			return i
+	matches := ui.NewMemoFunc(func() []int {
+		q := query.Get()
+		if strings.TrimSpace(q) == "" {
+			return all
 		}
-		p.grid.Key = func(i int) any { return emojiAll[at(i)].emoji }
-		p.grid.Label = func(i int) string { return emojiAll[at(i)].name }
-		p.grid.Selected = &p.selected
-		grid := ui.GridView(c.Key("emoji-grid"), &p.grid, n, pickerCell, pickerCell, func(i int) {
-			e := emojiAll[at(i)]
-			on := e.emoji == f.icon && f.symbol == ""
-			cell := ui.Box(c).Grow(1).Height(pickerCell).Center().Cursor(ui.CursorPointer).
-				Role(ui.RoleButton).Label(e.emoji + " " + e.name).Tooltip(e.name)
-			hovered := cell.Hovered()
-			cell.Draw(func(pt *ui.Painter, r ui.Rect) {
-				tile := ui.Rect{X: r.X + (r.W-27.5)/2, Y: r.Y + (r.H-27.5)/2, W: 27.5, H: 27.5}
-				switch {
-				case on:
-					pt.Fill(tile, t.Text.Alpha(0.16), 5)
-				case hovered:
-					pt.Fill(tile, t.Text.Alpha(0.08), 5)
-				}
-			})
-			cell.Children(func() { ui.Text(c, e.emoji).FontSize(21) })
-			if cell.Clicked() {
-				f.icon, f.symbol = e.emoji, ""
-				f.iconsOpen = false
+		return searchEmoji(q)
+	}, slices.Equal)
+	selected := ui.NewSignal(-1)
+	field.OnTextKey(func(k ui.TextKey) bool {
+		if k.Key == ui.KeyEscape && k.Mods == 0 {
+			close()
+			return true
+		}
+		return false
+	})
+	field.OnChange(func() { p.query = query.Peek(); selected.Set(-1) })
+	ui.Show(func() bool { return len(matches.Get()) == 0 }, func() {
+		ui.Text(i18n.T("未能找到相关表情")).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Padding(24, 0), s.AlignSelf(s.Center))
+	})
+	grid := ui.GridView(matches.Get, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+		e := emojiAll[i]
+		on := e.emoji == f.icon && f.symbol == ""
+		cell := ui.Box().Style(s.Grow(1), s.Height(pickerCell), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
+			Role(ui.RoleButton).Label(e.emoji + " " + e.name).Tooltip(e.name)
+
+		cell.Draw(func(pt *ui.Painter, r ui.Rect) {
+			tile := ui.Rect{X: r.X + (r.W-27.5)/2, Y: r.Y + (r.H-27.5)/2, W: 27.5, H: 27.5}
+			switch {
+			case on:
+				pt.Fill(tile, s.Palette.Text.Alpha(0.16), 5)
+			case pt.Hovered():
+				pt.Fill(tile, s.Palette.Text.Alpha(0.08), 5)
 			}
-		}).Grow(1).MinHeight(0).Margin(8, 0, 0, 0)
-		if query.Shortcut(0, ui.KeyDown) {
-			p.selected = 0
+		})
+		cell.Children(func() { ui.Text(e.emoji).Style(s.FontSize(21)) })
+
+		cell.OnClick(func() {
+			choose(e.emoji, "")
+		})
+	}).CellSize(pickerCell, pickerCell).Select(selected).ItemLabel(func(i int) string { return emojiAll[i].name }).OnActivate(func(i int) { choose(emojiAll[i].emoji, "") })
+	grid.Key("emoji-grid").Style(s.Grow(1), s.MinHeight(0), s.Margin(8, 0, 0, 0))
+	field.OnShortcut(0, ui.KeyDown, func() {
+		if items := matches.Get(); len(items) > 0 {
+			selected.Set(items[0])
 			grid.Focus()
-			p.grid.ScrollIntoView(0)
+			grid.ScrollTo(0, s.Start)
 		}
-		if grid.Submitted() && p.selected >= 0 && p.selected < n {
-			f.icon, f.symbol, f.iconsOpen = emojiAll[at(p.selected)].emoji, "", false
-		}
-		if p.scroll >= 0 && !searching {
-			p.grid.ScrollTo(p.scroll, ui.Start)
-		}
+	})
+	if p.scroll >= 0 && strings.TrimSpace(p.query) == "" {
+		grid.ScrollTo(p.scroll, s.Start)
 	}
 	p.scroll = -1
-	ui.Box(c).Height(1).Background(t.Text.Alpha(0.08))
-	ui.Row(c.Key("emoji-categories")).Justify(ui.SpaceBetween).Children(func() {
+
+	ui.Box().Style(s.Height(1), s.Background(s.Palette.Text.Alpha(0.08)))
+	ui.Row().Key("emoji-categories").Style(s.Justify(s.SpaceBetween)).Children(func() {
+
 		for _, cat := range emojiCategories {
-			b := ui.Box(c.Key("cat-"+cat.id)).Size(28, 26).Center().Cursor(ui.CursorPointer).
+			b := ui.Box().Key("cat-"+cat.id).Style(s.Width(28), s.Height(26)).Style(s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
 				Focusable().Role(ui.RoleButton).Label(i18n.T(cat.label)).Tooltip(i18n.T(cat.label))
-			color := t.TextMuted
-			if b.Hovered() {
-				color = t.Text
-			}
-			b.Children(func() { ui.Icon(c, lucideIcons[cat.icon]).FontSize(14).TextColor(color) })
-			if b.Clicked() {
+			b.Style(s.TextColor(s.Palette.TextMuted), s.Hover(s.TextColor(s.Palette.Text)))
+			b.Children(func() { ui.Icon(lucideIcons[cat.icon]).Style(s.FontSize(14)) })
+			b.OnClick(func() {
 				p.query = ""
-				p.scroll = cat.first
-			}
+				query.Set("")
+				selected.Set(-1)
+				grid.ScrollTo(cat.first, s.Start)
+			})
 		}
 	})
 }
 
 // symbolGrid is the symbol tab: Arc's 56 glyphs in a scrollable six-column grid.
-func symbolGrid(c *ui.Context, f *spaceForm) {
-	t := c.Theme()
-	ui.Scroll(c.Key("symbol-scroll")).Grow(1).MinHeight(0).Margin(8, 0, 0, 0).Children(func() {
-		ui.Grid(c.Key("symbols")).Columns(6).Gap(8).AlignSelf(ui.Center).Label(i18n.T("图标列表")).FocusGroup(ui.Horizontal).Children(func() {
+func symbolGrid(f *spaceForm, choose func(string, string)) {
+	ui.ScrollView().Key("symbol-scroll").Style(s.Grow(1), s.MinHeight(0), s.Margin(8, 0, 0, 0)).Children(func() {
+		ui.Box().Key("symbols").Style(s.Columns(s.Repeat(6, s.Fr(1))), s.Gap(8), s.AlignSelf(s.Center)).Label(i18n.T("图标列表")).FocusGroup(ui.Horizontal).Children(func() {
+
 			for _, name := range spaceSymbols {
 				on := name == f.symbol
-				b := ui.Box(c.Key("symbol:"+name)).Size(pickerCell, pickerCell).Center().Cursor(ui.CursorPointer).
+				b := ui.Box().Key("symbol:"+name).Style(s.Width(pickerCell), s.Height(pickerCell)).Style(s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
 					Focusable().Role(ui.RoleButton).Label(i18n.T("图标 ") + name).Tooltip(name).Checked(on)
-				hovered := b.Hovered()
+
 				b.Draw(func(p *ui.Painter, r ui.Rect) {
 					tile := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
 					switch {
 					case on:
-						p.Fill(tile, t.Text.Alpha(0.16), 5)
-					case hovered:
-						p.Fill(tile, t.Text.Alpha(0.1), 5)
+						p.Fill(tile, s.Palette.Text.Alpha(0.16), 5)
+					case p.Hovered():
+						p.Fill(tile, s.Palette.Text.Alpha(0.1), 5)
 					}
 				})
-				b.Children(func() { ui.Icon(c, lucideIcons[name]).FontSize(15).TextColor(t.Text) })
-				if b.Clicked() {
-					f.icon, f.symbol = "", name
-					f.iconsOpen = false
-				}
+				b.Children(func() { ui.Icon(lucideIcons[name]).Style(s.FontSize(15), s.TextColor(s.Palette.Text)) })
+
+				b.OnClick(func() {
+					choose("", name)
+				})
 			}
 		})
 	})

@@ -27,7 +27,7 @@ func TestEditorIMEAutosaveAndModeHistory(t *testing.T) {
 	}
 	a.open("Note.md")
 	a.doc.ed.SetSelection(a.doc.ed.Len(), a.doc.ed.Len())
-	a.doc.ed.RequestFocus = true
+	a.doc.ed.Focus()
 	tt.Frame()
 	tt.Compose("中文", 2)
 	tt.Advance(2 * autosaveDelay)
@@ -104,6 +104,7 @@ func TestCommandBarFormatsCustomEditor(t *testing.T) {
 	before := a.doc.text()
 	tt.Key(ui.Cmd, ui.KeyK)
 	a.palette.query = "加粗"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -193,7 +194,7 @@ func TestMarkdownSavesInPlaceAndExports(t *testing.T) {
 // pointer moved.
 func TestSwitchDrawsTextInFirstFrame(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1240, 760)
+	tt.Resize(1240, 760)
 	for range 3 {
 		tt.Frame()
 	}
@@ -351,7 +352,7 @@ func TestRealtimeInPlaceMarkdownPreservesCustomStylesAndLegacyArcmd(t *testing.T
 
 func TestBottomBlockHandleMenuAndIndentSubmenu(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1100, 720)
+	tt.Resize(1100, 720)
 	var lines []string
 	lines = append(lines, "# Bottom Handle Test")
 	for i := 1; i <= 26; i++ {
@@ -374,7 +375,7 @@ func TestBottomBlockHandleMenuAndIndentSubmenu(t *testing.T) {
 
 	end = a.doc.ed.Len()
 	a.doc.ed.SetSelection(end, end)
-	a.doc.ed.RequestFocus = true
+	a.doc.ed.Focus()
 	tt.Frame()
 
 	// Scroll so the trailing empty block sits near the bottom edge of the window.
@@ -386,7 +387,7 @@ func TestBottomBlockHandleMenuAndIndentSubmenu(t *testing.T) {
 	if !ok {
 		t.Fatal("missing 文档 surface")
 	}
-	a.doc.ed.Scroll.Y = max(0, caret.Y-(docBounds.H-44))
+	a.doc.ed.Scroll.SetY(max(0, caret.Y-(720-docBounds.Y-44)))
 	tt.Frame()
 	tt.Frame()
 
@@ -400,9 +401,9 @@ func TestBottomBlockHandleMenuAndIndentSubmenu(t *testing.T) {
 	}
 	// Paragraph with Indent=1 shifts text right by 20px; its 24x24 handle sits at padding - 30 = caret.X - 50.
 	handleWinX := docBounds.X + caret.X - 50 + 12
-	handleWinY := docBounds.Y - a.doc.ed.Scroll.Y + caret.Y + max(caret.H, 20)/2
-	tt.Move(docBounds.X+caret.X, handleWinY)
-	tt.ClickAt(handleWinX, handleWinY)
+	handleWinY := docBounds.Y + caret.Y + max(caret.H, 20)/2
+	tt.MoveTo(ui.Point{X: docBounds.X + caret.X, Y: handleWinY})
+	tt.ClickAt(ui.Point{X: handleWinX, Y: handleWinY})
 	tt.Advance(150 * time.Millisecond)
 
 	assertWithin := func(label string, minH float32) ui.Rect {
@@ -431,7 +432,7 @@ func TestBottomBlockHandleMenuAndIndentSubmenu(t *testing.T) {
 
 	// Hover "缩进和对齐" to expand the side submenu and verify all items (including 减少缩进) stay visible and clickable.
 	indentRow := assertWithin("缩进和对齐", 32)
-	tt.Move(indentRow.X+indentRow.W/2, indentRow.Y+indentRow.H/2)
+	tt.MoveTo(ui.Point{X: indentRow.X + indentRow.W/2, Y: indentRow.Y + indentRow.H/2})
 	tt.Advance(150 * time.Millisecond)
 
 	for _, label := range []string{"左对齐", "居中对齐", "右对齐", "增加缩进", "减少缩进"} {
@@ -449,7 +450,7 @@ func TestBottomBlockHandleMenuAndIndentSubmenu(t *testing.T) {
 
 func TestPaletteFollowsArrowKeysInShortWindow(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(900, 320)
+	tt.Resize(900, 320)
 	tt.Frame()
 
 	tt.Key(ui.Cmd, ui.KeyK)
@@ -484,7 +485,7 @@ func TestAppHTMLEndToEndWorkflow(t *testing.T) {
 	a.open("HtmlFlow.md")
 	ed := a.doc.ed
 	ed.SetSelection(ed.Len(), ed.Len())
-	ed.RequestFocus = true
+	ed.Focus()
 	tt.Frame()
 
 	// Append a new paragraph below the trailing comment block via Enter + live HTML tags.
@@ -550,7 +551,7 @@ func TestAppHTMLEndToEndWorkflow(t *testing.T) {
 	// Verify vector PDF export renders without error.
 	o := editor.Options{Width: paperWidth, Theme: documentTheme(false), Page: pageStyle(false)}
 	var tops []float32
-	ui.Render(func(c *ui.Context) {
+	ui.Render(func() {
 		tops = a.doc.ed.Paginate(o, float32(paperHeight-2*paperMargin))
 	}, paperWidth, paperHeight, 1)
 	if len(tops) == 0 {
@@ -634,7 +635,7 @@ func TestAppHTMLEndToEndWorkflow(t *testing.T) {
 
 func TestAppSideMarginClickBlursEditor(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1600, 800)
+	tt.Resize(1600, 800)
 	tt.Frame()
 	focusDocument(a, tt)
 	if !tt.Focused("文档") || !a.doc.ed.Focused() {
@@ -652,7 +653,7 @@ func TestAppSideMarginClickBlursEditor(t *testing.T) {
 
 	// Clicking right margin blurs the editor and prevents accidental typing.
 	before := a.doc.ed.Text()
-	tt.ClickAt(r.X+pad+bodyW+24, r.Y+120)
+	tt.ClickAt(ui.Point{X: r.X + pad + bodyW + 24, Y: r.Y + 120})
 	tt.Frame()
 	tt.Frame()
 	if tt.Focused("文档") || a.doc.ed.Focused() {
@@ -664,12 +665,12 @@ func TestAppSideMarginClickBlursEditor(t *testing.T) {
 	}
 
 	// Re-focus in prose column, then click left margin between outline and prose.
-	tt.ClickAt(r.X+pad+24, r.Y+120)
+	tt.ClickAt(ui.Point{X: r.X + pad + 24, Y: r.Y + 120})
 	tt.Frame()
 	if !tt.Focused("文档") || !a.doc.ed.Focused() {
 		t.Fatal("clicking prose column did not restore focus")
 	}
-	tt.ClickAt(r.X+pad-70, r.Y+120)
+	tt.ClickAt(ui.Point{X: r.X + pad - 70, Y: r.Y + 120})
 	tt.Frame()
 	tt.Frame()
 	if tt.Focused("文档") || a.doc.ed.Focused() || len(a.doc.ed.BlockSelection()) != 0 {

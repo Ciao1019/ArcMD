@@ -31,11 +31,13 @@ func TestAssistantHeaderAndModeToggle(t *testing.T) {
 		t.Fatalf("assistant empty state missing write-ask hint or action starters: %q", tt.Texts())
 	}
 	a.prefs.AI.WritePolicy = prefs.AIWriteAuto
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("可读写空间文档") {
 		t.Fatalf("assistant auto-write policy missing 可读写空间文档: %q", tt.Texts())
 	}
 	a.prefs.AI.WritePolicy = prefs.AIWriteAsk
+	a.modelChanged()
 	tt.Frame()
 
 	if err := tt.Click("仅问答"); err != nil {
@@ -90,6 +92,7 @@ func TestAssistantApprovalCardResolve(t *testing.T) {
 			}
 			s.turns = []*qaTurn{turn}
 			s.cancel = func() {}
+			a.modelChanged()
 			tt.Frame()
 
 			for _, want := range []string{"确认删除文档", "旧版草稿.md", "允许", "拒绝"} {
@@ -167,6 +170,7 @@ func TestAssistantActionResultCardOpenAndUndo(t *testing.T) {
 		answer:   "已经把本周助手升级进展追加到周报里了。",
 		actions:  []*qaActionCard{card},
 	}}
+	a.modelChanged()
 	tt.Frame()
 
 	for _, want := range []string{"已更新周报", "周报.md · 追加本周进展", "打开", "撤销"} {
@@ -295,7 +299,7 @@ func TestAssistantStepMetaLocalizedLabels(t *testing.T) {
 
 func TestAssistantPanelDragResizeClampResetAndPersist(t *testing.T) {
 	a, tt := qaApp(t, &scripted{})
-	tt.SetSize(1280, 760)
+	tt.Resize(1280, 760)
 	a.toggleQA()
 	tt.Frame()
 	tt.Advance(slide)
@@ -315,8 +319,8 @@ func TestAssistantPanelDragResizeClampResetAndPersist(t *testing.T) {
 		t.Fatalf("resize handle not found: %q", tt.Texts())
 	}
 	hx, hy := h.X+h.W/2, h.Y+h.H/2
-	tt.Press(hx, hy)
-	tt.Move(hx-120, hy)
+	tt.Press(ui.Point{X: hx, Y: hy}, 0)
+	tt.MoveTo(ui.Point{X: hx - 120, Y: hy})
 	tt.Frame()
 	if !a.qa.dragging || !a.qa.resizing {
 		t.Fatalf("expected dragging & resizing true during drag: dragging=%v resizing=%v", a.qa.dragging, a.qa.resizing)
@@ -328,7 +332,7 @@ func TestAssistantPanelDragResizeClampResetAndPersist(t *testing.T) {
 	if !ok || listWider.W <= listBefore.W+100 {
 		t.Fatalf("panel content did not reflow wider: before=%v after=%v", listBefore.W, listWider.W)
 	}
-	tt.Release(hx-120, hy)
+	tt.Release(ui.Point{X: hx - 120, Y: hy})
 	tt.Frame()
 	if a.qa.dragging || a.qa.resizing {
 		t.Fatalf("expected dragging & resizing false after release: dragging=%v resizing=%v", a.qa.dragging, a.qa.resizing)
@@ -353,14 +357,14 @@ func TestAssistantPanelDragResizeClampResetAndPersist(t *testing.T) {
 	// Drag right past minimum -> clamps cleanly at qaMinWidth (300) even after small reverse.
 	h, _ = tt.Find("调整助手宽度")
 	hx, hy = h.X+h.W/2, h.Y+h.H/2
-	tt.Press(hx, hy)
-	tt.Move(hx+500, hy)
-	tt.Move(hx+490, hy)
+	tt.Press(ui.Point{X: hx, Y: hy}, 0)
+	tt.MoveTo(ui.Point{X: hx + 500, Y: hy})
+	tt.MoveTo(ui.Point{X: hx + 490, Y: hy})
 	tt.Frame()
 	if a.qa.shown != qaMinWidth {
 		t.Fatalf("min clamp width = %v, want %v", a.qa.shown, qaMinWidth)
 	}
-	tt.Release(hx+490, hy)
+	tt.Release(ui.Point{X: hx + 490, Y: hy})
 	tt.Frame()
 	if a.prefs.AssistantWidth != qaMinWidth {
 		t.Fatalf("prefs.AssistantWidth after min clamp = %v, want %v", a.prefs.AssistantWidth, qaMinWidth)
@@ -369,13 +373,13 @@ func TestAssistantPanelDragResizeClampResetAndPersist(t *testing.T) {
 	// Drag left far past maximum -> clamps at min(qaMaxWidth, avail - qaMinDocWidth).
 	h, _ = tt.Find("调整助手宽度")
 	hx, hy = h.X+h.W/2, h.Y+h.H/2
-	tt.Press(hx, hy)
-	tt.Move(hx-900, hy)
+	tt.Press(ui.Point{X: hx, Y: hy}, 0)
+	tt.MoveTo(ui.Point{X: hx - 900, Y: hy})
 	tt.Frame()
 	if a.qa.shown != qaMaxWidth {
 		t.Fatalf("max clamp width = %v, want %v", a.qa.shown, qaMaxWidth)
 	}
-	tt.Release(hx-900, hy)
+	tt.Release(ui.Point{X: hx - 900, Y: hy})
 	tt.Frame()
 	if a.prefs.AssistantWidth != qaMaxWidth {
 		t.Fatalf("prefs.AssistantWidth after max clamp = %v, want %v", a.prefs.AssistantWidth, qaMaxWidth)
@@ -383,7 +387,7 @@ func TestAssistantPanelDragResizeClampResetAndPersist(t *testing.T) {
 
 	// Narrow windows clamp safely without overflowing (w - dockTarget).
 	for _, winW := range []int{640, 320} {
-		tt.SetSize(winW, 500)
+		tt.Resize(float32(winW), float32(500))
 		tt.Frame()
 		tt.Advance(slide)
 		tt.Frame()
@@ -398,16 +402,16 @@ func TestAssistantPanelDragResizeClampResetAndPersist(t *testing.T) {
 	}
 
 	// Restore wide window and double-click handle -> resets to default qaWidth (380) and saves prefs.
-	tt.SetSize(1280, 760)
+	tt.Resize(1280, 760)
 	tt.Frame()
 	if a.qa.shown != qaMaxWidth {
 		t.Fatalf("width after restoring wide window = %v, want %v", a.qa.shown, qaMaxWidth)
 	}
 	h, _ = tt.Find("调整助手宽度")
 	hx, hy = h.X+h.W/2, h.Y+h.H/2
-	tt.ClickAt(hx, hy)
+	tt.ClickAt(ui.Point{X: hx, Y: hy})
 	tt.Advance(50 * time.Millisecond)
-	tt.ClickAt(hx, hy)
+	tt.ClickCount(ui.Point{X: hx, Y: hy}, 2)
 	tt.Frame()
 	if a.qa.shown != qaWidth {
 		t.Fatalf("double-click reset width = %v, want %v", a.qa.shown, qaWidth)
@@ -422,7 +426,7 @@ func TestAssistantPanelSnapshot(t *testing.T) {
 	for _, mode := range []string{"light", "dark"} {
 		t.Run(mode, func(t *testing.T) {
 			a, tt := qaApp(t, &scripted{})
-			tt.SetSize(1280, 820)
+			tt.Resize(1280, 820)
 			if mode == "dark" {
 				tt.SetDark(true)
 			}
@@ -494,6 +498,7 @@ func TestAssistantPanelSnapshot(t *testing.T) {
 				},
 			}
 			s.cancel = func() {}
+			a.modelChanged()
 			tt.Frame()
 			tt.Advance(240 * time.Millisecond)
 			tt.Frame()

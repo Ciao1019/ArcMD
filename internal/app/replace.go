@@ -19,6 +19,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,6 +37,7 @@ const replaceLimit = 500
 // openReplaceAll shows the window, starting from the open document's
 // selection when it has one.
 func (a *App) openReplaceAll() {
+	defer a.modelChanged()
 	a.replace.open = true
 	if d := a.doc; d != nil && d.loadErr == nil {
 		if d.source && d.sourceInit {
@@ -260,62 +262,78 @@ func (a *App) undoReplace(files []replacedFile, edited []*document) {
 }
 
 // replaceView is the window.
-func (a *App) replaceView(c *ui.Context) {
+func (a *App) replaceView() {
+	c := ui.Current()
 	r := &a.replace
 	if !r.open {
 		return
 	}
-	w, h := c.Size()
-	a.spaceModal(c, "replace-all", &r.open, func(t *ui.Theme) {
-		ui.Column(c.Key("replace-body")).Size(min(620, w-t.Space(20)), min(520, h-t.Space(20))).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("在所有文档中查找和替换")).FontSize(16).FontWeight(600)
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, i18n.T("查找")).Width(36).TextColor(t.TextMuted)
-				a.textInput(c.Key("replace-find"), &r.find).Grow(1).AutoFocus().Placeholder(i18n.T("要查找的文字（不区分大小写）")).Label(i18n.T("查找"))
+
+	w, h := c.Size().Get().Width, c.Size().Get().Height
+	a.spaceModal("replace-all", &r.open, func(t *ui.Theme) {
+		ui.Column().Key("replace-body").Style(style.Width(min(620, w-t.Space(20))), style.Height(min(520, h-t.Space(20)))).Style(style.Gap(12)).Children(func() {
+			ui.Text(i18n.T("在所有文档中查找和替换")).Style(style.FontSize(16), style.FontWeight(600))
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Text(i18n.T("查找")).Style(style.Width(36), style.TextColor(t.TextMuted))
+				a.textInput(&r.find).Placeholder(i18n.T("要查找的文字（不区分大小写）")).Style(style.Grow(1)).AutoFocus().Label(i18n.T("查找"))
 			})
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, i18n.T("替换")).Width(36).TextColor(t.TextMuted)
-				a.textInput(c.Key("replace-with"), &r.with).Grow(1).Placeholder(i18n.T("替换为（留空即删除）")).Label(i18n.T("替换为"))
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Text(i18n.T("替换")).Style(style.Width(36), style.TextColor(t.TextMuted))
+				a.textInput(&r.with).Placeholder(i18n.T("替换为（留空即删除）")).Style(style.Grow(1)).Label(i18n.T("替换为"))
 			})
 			scope := 0
 			if r.everywhere {
 				scope = 1
 			}
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, i18n.T("范围")).Width(36).TextColor(t.TextMuted)
-				ui.Segmented(c.Key("replace-scope"), &scope, i18n.T("当前空间"), i18n.T("所有空间")).Label(i18n.T("范围"))
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Text(i18n.T("范围")).Style(style.Width(36), style.TextColor(t.TextMuted))
+				choice := ui.NewSignal(scope)
+				ui.Segmented(choice, i18n.T("当前空间"), i18n.T("所有空间")).Key("replace-scope").Label(i18n.T("范围")).OnChange(func() { r.everywhere = choice.Peek() == 1; a.modelChanged() })
 			})
-			r.everywhere = scope == 1
-			hits := a.replaceHits()
-			total := 0
-			for _, hit := range hits {
-				total += hit.Count
-			}
-			ui.Scroll(c.Key("replace-hits")).Grow(1).MinHeight(0).Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
-					switch {
-					case !search.Worth(r.find):
-						ui.Text(c, i18n.T("输入至少两个字符（或一个汉字）开始查找。")).FontSize(13).TextColor(t.TextMuted).Padding(16, 4)
-					case len(hits) == 0:
-						ui.Text(c, i18n.T("没有找到「")+strings.TrimSpace(r.find)+"」。").FontSize(13).TextColor(t.TextMuted).Padding(16, 4)
-					}
-					for _, hit := range hits {
-						a.replaceRow(c, hit)
-					}
+			ui.DynamicOn(func() struct {
+				query string
+				all   bool
+			} {
+				a.watchModel()
+				return struct {
+					query string
+					all   bool
+				}{r.find, r.everywhere}
+			}, func(struct {
+				query string
+				all   bool
+			}) {
+				hits := a.replaceHits()
+				total := 0
+				for _, hit := range hits {
+					total += hit.Count
+				}
+				ui.ScrollView().Key("replace-hits").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+					ui.Column().Style(style.Gap(2)).Children(func() {
+						switch {
+						case !search.Worth(r.find):
+							ui.Text(i18n.T("输入至少两个字符（或一个汉字）开始查找。")).Style(style.FontSize(13), style.TextColor(t.TextMuted), style.Padding(16, 4))
+						case len(hits) == 0:
+							ui.Text(i18n.T("没有找到「")+strings.TrimSpace(r.find)+"」。").Style(style.FontSize(13), style.TextColor(t.TextMuted), style.Padding(16, 4))
+						}
+						for _, hit := range hits {
+							a.replaceRow(hit)
+						}
+					})
 				})
-			})
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				summary := ""
-				if len(hits) > 0 {
-					summary = fmt.Sprintf(i18n.T("%d 篇文档，共 %d 处"), len(hits), total)
-				}
-				ui.Text(c, summary).FontSize(12).TextColor(t.TextMuted).Grow(1)
-				if a.button(c, "replace-cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
-					r.open = false
-				}
-				if a.button(c, "replace-go", i18n.T("全部替换"), sbtnPrimary, len(hits) == 0).Clicked() {
-					a.replaceEverywhere()
-				}
+				ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+					summary := ""
+					if len(hits) > 0 {
+						summary = fmt.Sprintf(i18n.T("%d 篇文档，共 %d 处"), len(hits), total)
+					}
+					ui.Text(summary).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.Grow(1))
+					a.button("replace-cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(func() {
+						r.open = false
+					})
+					a.button("replace-go", i18n.T("全部替换"), sbtnPrimary, len(hits) == 0).OnClick(func() {
+						a.replaceEverywhere()
+					})
+				})
 			})
 		})
 	})
@@ -323,35 +341,33 @@ func (a *App) replaceView(c *ui.Context) {
 
 // replaceRow is a document holding the text: its name, where it is, the
 // count and the first match in its line; clicking opens it there.
-func (a *App) replaceRow(c *ui.Context, hit search.Hit) {
+func (a *App) replaceRow(hit search.Hit) {
+	c := ui.Current()
 	t := c.Theme()
 	sp := a.state.Get(hit.Space)
 	if sp == nil {
 		return
 	}
-	row := ui.ButtonBase(c.Key("replace-hit:" + hit.Space + ":" + hit.Path)).PaddingX(10).PaddingY(6).Gap(10).Radius(8).
-		AlignItems(ui.Center).Label(i18n.T("打开 ") + vault.Title(hit.Path)).Cursor(ui.CursorPointer)
-	if row.Hovered() {
-		row.Background(hoverFill(t))
-	}
+	row := ui.ButtonBase().Key("replace-hit:"+hit.Space+":"+hit.Path).Style(style.Padding(6, 10, 6, 10), style.Gap(10), style.Radius(8), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label(i18n.T("打开 ") + vault.Title(hit.Path))
+	row.Style(style.Hover(style.Background(hoverFill(t))))
 	row.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, docName(vault.Title(hit.Path))).FontSize(14).SingleLine().Shrink(1).MinWidth(0)
-				ui.Text(c, placeHint(sp, hit.Path)).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Text(docName(vault.Title(hit.Path))).Style(style.FontSize(14), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+				ui.Text(placeHint(sp, hit.Path)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			})
-			ui.RichText(c,
-				ui.Span{Text: hit.Snippet[:hit.Match[0]]},
-				ui.Span{Text: hit.Snippet[hit.Match[0]:hit.Match[1]], Color: t.Text, Weight: 600, Background: searchMark(t), Radius: 3},
-				ui.Span{Text: hit.Snippet[hit.Match[1]:]},
-			).FontSize(12).TextColor(t.TextMuted).SingleLine().MinWidth(0)
+			ui.RichText(func() {
+				ui.Text(hit.Snippet[:hit.Match[0]])
+				ui.Text(hit.Snippet[hit.Match[0]:hit.Match[1]]).Style(style.TextColor(style.Palette.Text), style.FontWeight(600), style.Background(searchMark(t)), style.Radius(3))
+				ui.Text(hit.Snippet[hit.Match[1]:])
+			}).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0))
 		})
-		ui.Text(c, fmt.Sprintf(i18n.T("%d 处"), hit.Count)).FontSize(12).TextColor(t.TextMuted).NoWrap()
+		ui.Textf(i18n.T("%d 处"), hit.Count).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		a.replace.open = false
 		a.openAtText(hit.Space, hit.Path, a.replace.find)
-	}
+	})
 }
 
 // placeHint is where a document is, for a list: its space and folder.

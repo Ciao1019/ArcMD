@@ -218,7 +218,7 @@ func (a *App) placeImages(blocks []*model.Block, at int) {
 	last := blocks[len(blocks)-1]
 	if vault.IsPDF(last.URL) || vault.IsBook(last.URL) {
 		ed.FocusBlock(last.ID)
-		ed.RequestFocus = true
+		ed.Focus()
 		return
 	}
 	ed.FocusInsertedImage(last.ID)

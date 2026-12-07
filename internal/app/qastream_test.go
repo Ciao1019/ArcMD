@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -107,7 +108,7 @@ func TestQABatchedCompletionRetainsAnimation(t *testing.T) {
 		t.Fatal("expected a partially revealed answer")
 	}
 	firstBorn := slices.Clone(turn.view.blocks[0].fade.births)
-	if !turn.view.fading(tt.Now()) {
+	if !turn.view.fading(a.services.Now()) {
 		t.Fatal("finished provider disabled character fades")
 	}
 	for range 400 {
@@ -139,7 +140,7 @@ func TestQAStopFinishesBufferedPresentation(t *testing.T) {
 	}
 	tt.Click("停止")
 	tt.Frame()
-	if turn.revealing || s.running() || turn.displayAnswer() != turn.answer || turn.view.fading(tt.Now()) {
+	if turn.revealing || s.running() || turn.displayAnswer() != turn.answer || turn.view.fading(a.services.Now()) {
 		t.Fatal("stop did not finish the display buffer")
 	}
 }
@@ -152,9 +153,11 @@ func TestQAToolResetDiscardsQueuedPresentation(t *testing.T) {
 	s := a.qaSession(a.state.ActiveSpace().ID)
 	turn := &qaTurn{running: true}
 	s.turns = []*qaTurn{turn}
+	a.modelChanged()
 	tt.Frame()
 	preamble := strings.Repeat("旧的思考", 60)
 	turn.apply(agent.Event{Kind: agent.TextDelta, Text: preamble})
+	a.modelChanged()
 	tt.Frame()
 	qaAdvance(tt, 160*time.Millisecond)
 	oldFade := turn.view.blocks[0].fade
@@ -165,6 +168,7 @@ func TestQAToolResetDiscardsQueuedPresentation(t *testing.T) {
 		t.Fatalf("pre-tool text was not archived as narrative: %+v", turn.narratives)
 	}
 	turn.apply(agent.Event{Kind: agent.TextDelta, Text: "新的答案"})
+	a.modelChanged()
 	tt.Frame()
 	qaAdvance(tt, 160*time.Millisecond)
 	if len(turn.view.blocks) > 0 && turn.view.blocks[0].fade == oldFade {
@@ -240,7 +244,7 @@ func TestQAStreamingMarkdownHealingAndStableBirths(t *testing.T) {
 
 func TestQACharFadeTimingAndLayout(t *testing.T) {
 	now := time.Unix(100, 0)
-	for _, ink := range []ui.Color{ui.RGB(0, 0, 0), ui.RGB(255, 255, 255).Alpha(.5)} {
+	for _, ink := range []style.Color{style.RGB(0, 0, 0), style.RGB(255, 255, 255).Alpha(.5)} {
 		if color := qaFadeInk(ink, 0); color.A != 1 {
 			t.Fatal("zero alpha inherits opaque text on the first frame")
 		}
@@ -292,26 +296,30 @@ func TestQAStreamStopReducedMotionAndCopy(t *testing.T) {
 	turn := &qaTurn{question: "Stop", running: true}
 	s.turns = []*qaTurn{turn}
 	s.cancel = func() {}
+	a.modelChanged()
 	tt.Frame()
 	turn.apply(agent.Event{Kind: agent.TextDelta, Text: "还没有完全显示的回答"})
+	a.modelChanged()
 	tt.Frame()
 	if turn.displayAnswer() == turn.answer {
 		t.Fatal("expected a buffered tail")
 	}
 	a.finishQA(s, turn, nil, context.Canceled)
 	tt.Frame()
-	if turn.displayAnswer() != turn.answer || !tt.HasText("已停止") || turn.view.blocks[0].fade.active(tt.Now()) {
+	if turn.displayAnswer() != turn.answer || !tt.HasText("已停止") || turn.view.blocks[0].fade.active(a.services.Now()) {
 		t.Fatal("cancel lost text or kept animating")
 	}
 	turn.running, turn.stopped = true, false
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	turn.apply(agent.Event{Kind: agent.TextDelta, Text: "，减弱动态效果直接显示。"})
+	a.modelChanged()
 	tt.Frame()
 	if turn.displayAnswer() != turn.answer {
 		t.Fatal("reduced motion kept buffering")
 	}
 	turn.answer = "```go\nfmt.Println(\"hello\")\n```"
 	turn.running = false
+	a.modelChanged()
 	tt.Frame()
 	tt.Click("复制代码")
 	if tt.Clipboard() != "fmt.Println(\"hello\")" {

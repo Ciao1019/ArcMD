@@ -24,6 +24,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
@@ -194,9 +195,9 @@ func (m *mdzState) openPage(pagePath string, recordHistory bool, fragment string
 				ed.ScrollToBlock(id)
 			}
 		} else if changed {
-			ed.Scroll.Y = 0
+			ed.Scroll.SetY(0)
 		}
-		ed.RequestFocus = true
+		ed.Focus()
 	}
 	return true
 }
@@ -594,8 +595,8 @@ func (a *App) mdzOpenWiki(d *document, name string) {
 	a.notify("归档中找不到双链文档「%s」。", target)
 }
 
-func (a *App) mdzEditorOptions(c *ui.Context, width float32, focus, showRail bool, d *document) editor.Options {
-	opts := a.editorOptionsFor(c, width, focus, d)
+func (a *App) mdzEditorOptions(width float32, focus, showRail bool, d *document) editor.Options {
+	opts := a.editorOptionsFor(width, focus, d)
 	if d != nil && d.isMDZ() && d.mdz.archive != nil {
 		title := docName(d.title())
 		if d.mdz.currentPage != "" && d.mdz.currentPage != d.mdz.archive.EntryPoint() {
@@ -660,76 +661,75 @@ func (a *App) mdzEditorOptions(c *ui.Context, width float32, focus, showRail boo
 	return opts
 }
 
-func (a *App) mdzCorner(c *ui.Context, d *document) {
+func (a *App) mdzCorner(d *document) {
+	c := ui.Current()
 	if d == nil || !d.isMDZ() || d.mdz == nil {
 		return
 	}
 	m := d.mdz
 	t := c.Theme()
-	ui.Row(c.Key("mdz-corner")).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row().Key("mdz-corner").Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 		if a.showPageZoomButton(d) {
-			a.pageZoomButton(c, d)
+			a.pageZoomButton(d)
 		}
 		if a.canAdjustPageWidth(d) {
-			a.pageWidthButton(c, d)
+			a.pageWidthButton(d)
 		}
 		if m.hasActivePage() && len(m.pages) > 1 {
-			ui.Row(c.Key("mdz-page-count")).Height(28).PaddingX(8).Radius(7).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf(i18n.T("%d / %d 页"), m.currentIndex()+1, len(m.pages))).
-					FontSize(12).TextColor(t.TextMuted).NoWrap()
+			ui.Row().Key("mdz-page-count").Style(style.Height(28), style.Padding(0, 8, 0, 8), style.Radius(7), style.Align(style.Center)).Children(func() {
+				ui.Textf(i18n.T("%d / %d 页"), m.currentIndex()+1, len(m.pages)).
+					Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
 			})
 			tip := i18n.T("展开包内文件")
 			if m.sidebarOpen {
 				tip = i18n.T("收起包内文件")
 			}
-			rail := iconButton(c, "mdz-rail", iconSidebar, tip, tip, false)
+			rail := iconButton("mdz-rail", iconSidebar, tip, tip, false)
 			if m.sidebarOpen {
 				if !a.inWindow(d) && a.split == nil {
-					rail.Background(glass(t))
+					rail.Style(style.Background(glass(t)))
 				} else {
-					rail.Background(t.Accent.Alpha(.14))
+					rail.Style(style.Background(style.Palette.Accent.Alpha(.14)))
 				}
 			}
-			if rail.Clicked() {
+			rail.OnClick(func() {
 				m.sidebarOpen = !m.sidebarOpen
-			}
+			})
 		}
 		if m.hasActivePage() {
 			if ed := m.activeEditor(); ed != nil {
-				find := iconButton(c, "mdz-find", iconSearch, i18n.T("在文档中查找"), i18n.T("在文档中查找")+"  ⌘F", false)
+				find := iconButton("mdz-find", iconSearch, i18n.T("在文档中查找"), i18n.T("在文档中查找")+"  ⌘F", false)
 				if _, open := ed.FindQuery(); open {
-					find.Background(glass(t))
+					find.Style(style.Background(glass(t)))
 				}
-				if find.Clicked() {
+				find.OnClick(func() {
 					ed.OpenFind(false)
-				}
+				})
 			}
 		}
-		ui.Row(c.Key("mdz-badge")).Height(22).PaddingX(7).Radius(6).Background(t.Text.Alpha(0.08)).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "MDZ").FontSize(10.5).FontWeight(600).TextColor(t.TextMuted).NoWrap()
+		ui.Row().Key("mdz-badge").Style(style.Height(22), style.Padding(0, 7, 0, 7), style.Radius(6), style.Background(style.Palette.Text.Alpha(0.08)), style.Align(style.Center)).Children(func() {
+			ui.Text("MDZ").Style(style.FontSize(10.5), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
 		})
 		if m.hasActivePage() {
-			unpack := ui.ButtonBase(c.Key("mdz-unpack")).Height(28).PaddingX(10).Radius(8).Center().
-				Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(i18n.T("解包另存为文档")).
+			unpack := ui.ButtonBase().Key("mdz-unpack").Style(style.Height(28), style.Padding(0, 10, 0, 10), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Role(ui.RoleButton).Label(i18n.T("解包另存为文档")).
 				Tooltip(i18n.T("将当前 MDZip 页面及附件解包为可编辑的 Markdown 文档"))
-			if unpack.Hovered() {
-				unpack.Background(hoverFill(t))
-			} else if !a.inWindow(d) && a.split == nil {
-				unpack.Background(glass(t))
+			unpack.Style(style.Hover(style.Background(hoverFill(t))))
+			if !a.inWindow(d) && a.split == nil {
+				unpack.Style(style.Background(glass(t)))
 			} else {
-				unpack.Background(t.Accent.Alpha(.14))
+				unpack.Style(style.Background(style.Palette.Accent.Alpha(.14)))
 			}
 			unpack.Children(func() {
-				ui.Text(c, i18n.T("解包另存为文档")).FontSize(12).FontWeight(500).TextColor(t.Text).NoWrap()
+				ui.Text(i18n.T("解包另存为文档")).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(style.Palette.Text), style.NoWrap(true))
 			})
-			if unpack.Clicked() {
+			unpack.OnClick(func() {
 				a.unpackMDZAsDocument(d)
-			}
+			})
 		}
 	})
 }
 
-func (a *App) mdzView(c *ui.Context, d *document, width float32, focus bool) {
+func (a *App) mdzView(d *document, width float32, focus bool) {
 	if d == nil || !d.isMDZ() || d.mdz == nil {
 		return
 	}
@@ -738,14 +738,14 @@ func (a *App) mdzView(c *ui.Context, d *document, width float32, focus bool) {
 
 	// Case 1: Fatal load or spec validation error.
 	if m.archive == nil {
-		ui.Column(c.Key("mdz-error")).Grow(1).Center().Padding(32).Gap(12).Children(func() {
-			ui.Icon(c, iconAlert).FontSize(28).TextColor(dt.TextMuted)
-			ui.Text(c, i18n.T("无法打开 MDZip 文档")).FontSize(16).FontWeight(600).TextColor(dt.Text)
-			ui.Text(c, mdzErrorMessage(m.loadErr)).FontSize(13).TextColor(dt.TextMuted).MaxWidth(440).TextAlign(ui.Center)
+		ui.Column().Key("mdz-error").Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Padding(32), style.Gap(12)).Children(func() {
+			ui.Icon(iconAlert).Style(style.FontSize(28), style.TextColor(dt.TextMuted))
+			ui.Text(i18n.T("无法打开 MDZip 文档")).Style(style.FontSize(16), style.FontWeight(600), style.TextColor(dt.Text))
+			ui.Text(mdzErrorMessage(m.loadErr)).Style(style.FontSize(13), style.TextColor(dt.TextMuted), style.MaxWidth(440), style.TextAlign(style.Center))
 			if d.space != nil && d.rel != "" {
-				if a.button(c, "mdz-err-reveal", i18n.RevealInFileManager(), sbtnSecondary, false).Clicked() {
+				a.button("mdz-err-reveal", i18n.RevealInFileManager(), sbtnSecondary, false).OnClick(func() {
 					a.revealIn(d.space, d.rel)
-				}
+				})
 			}
 		})
 		return
@@ -753,38 +753,34 @@ func (a *App) mdzView(c *ui.Context, d *document, width float32, focus bool) {
 
 	// Case 2: Valid archive, but no unambiguous entry point (Spec §5.5 rule 4).
 	if !m.hasActivePage() {
-		ui.Column(c.Key("mdz-picker")).Grow(1).Center().Padding(32).Gap(14).Children(func() {
-			ui.Icon(c, iconFileArchive).FontSize(28).TextColor(dt.Accent)
+		ui.Column().Key("mdz-picker").Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Padding(32), style.Gap(14)).Children(func() {
+			ui.Icon(iconFileArchive).Style(style.FontSize(28), style.TextColor(dt.Accent))
 			if len(m.pages) == 0 {
-				ui.Text(c, i18n.T("压缩包内没有 Markdown 文档")).FontSize(16).FontWeight(600).TextColor(dt.Text)
-				ui.Text(c, i18n.T("该 .mdz 归档中未找到可阅读的 .md 或 .markdown 文件。")).FontSize(13).TextColor(dt.TextMuted).MaxWidth(420).TextAlign(ui.Center)
+				ui.Text(i18n.T("压缩包内没有 Markdown 文档")).Style(style.FontSize(16), style.FontWeight(600), style.TextColor(dt.Text))
+				ui.Text(i18n.T("该 .mdz 归档中未找到可阅读的 .md 或 .markdown 文件。")).Style(style.FontSize(13), style.TextColor(dt.TextMuted), style.MaxWidth(420), style.TextAlign(style.Center))
 				if d.space != nil && d.rel != "" {
-					if a.button(c, "mdz-empty-reveal", i18n.RevealInFileManager(), sbtnSecondary, false).Clicked() {
+					a.button("mdz-empty-reveal", i18n.RevealInFileManager(), sbtnSecondary, false).OnClick(func() {
 						a.revealIn(d.space, d.rel)
-					}
+					})
 				}
 				return
 			}
-			ui.Text(c, i18n.T("请选择要打开的文档")).FontSize(16).FontWeight(600).TextColor(dt.Text)
-			ui.Text(c, i18n.T("该 MDZip 归档未声明入口文件且包含多个文档，请手动选择一篇开始阅读。")).
-				FontSize(13).TextColor(dt.TextMuted).MaxWidth(440).TextAlign(ui.Center)
+			ui.Text(i18n.T("请选择要打开的文档")).Style(style.FontSize(16), style.FontWeight(600), style.TextColor(dt.Text))
+			ui.Text(i18n.T("该 MDZip 归档未声明入口文件且包含多个文档，请手动选择一篇开始阅读。")).
+				Style(style.FontSize(13), style.TextColor(dt.TextMuted), style.MaxWidth(440), style.TextAlign(style.Center))
 			boxW := min(float32(460), max(float32(260), width-64))
-			ui.Scroll(c.Key("mdz-picker-list")).Width(boxW).MaxHeight(300).
-				Radius(10).Border(1, dt.Border).Background(dt.Background.Mix(dt.Text, 0.02)).Padding(6).Children(func() {
+			ui.ScrollView().Key("mdz-picker-list").Style(style.Width(boxW), style.MaxHeight(300), style.Radius(10), style.BorderWidth(1), style.BorderColor(dt.Border), style.Background(dt.Background.Mix(dt.Text, 0.02)), style.Padding(6)).Children(func() {
 				for _, pagePath := range m.pages {
 					p := pagePath
-					row := ui.Row(c.Key("pick:" + p)).Height(36).PaddingX(10).Radius(7).Gap(8).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(p)
-					if row.Hovered() {
-						row.Background(dt.Text.Alpha(0.06))
-					}
+					row := ui.Row().Key("pick:"+p).Style(style.Height(36), style.Padding(0, 10, 0, 10), style.Radius(7), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(p)
+					row.Style(style.Hover(style.Background(dt.Text.Alpha(0.06))))
 					row.Children(func() {
-						ui.Icon(c, iconFile).FontSize(14).TextColor(dt.TextMuted)
-						ui.Text(c, p).FontSize(13).TextColor(dt.Text).SingleLine().Grow(1).MinWidth(0)
+						ui.Icon(iconFile).Style(style.FontSize(14), style.TextColor(dt.TextMuted))
+						ui.Text(p).Style(style.FontSize(13), style.TextColor(dt.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 					})
-					if row.Clicked() {
+					row.OnClick(func() {
 						m.openPage(p, true, "")
-					}
+					})
 				}
 			})
 		})
@@ -797,7 +793,7 @@ func (a *App) mdzView(c *ui.Context, d *document, width float32, focus bool) {
 		return
 	}
 	if m.requestFocus {
-		ed.RequestFocus = true
+		ed.Focus()
 		m.requestFocus = false
 	}
 	showRail := len(m.pages) > 1 && m.sidebarOpen && !focus && width >= 540
@@ -805,13 +801,13 @@ func (a *App) mdzView(c *ui.Context, d *document, width float32, focus bool) {
 	if showRail {
 		editorW = max(320, width-mdzRailWidth)
 	}
-	ui.Row(c.Key("mdz-body")).Grow(1).MinHeight(0).MinWidth(0).Gap(0).AlignItems(ui.Stretch).Children(func() {
+	ui.Row().Key("mdz-body").Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0), style.Gap(0), style.Align(style.Stretch)).Children(func() {
 		if showRail {
-			a.mdzPageRail(c, d, dt)
-			ui.Box(c).Width(1).Shrink(0).AlignSelf(ui.Stretch).Background(dt.Border)
+			a.mdzPageRail(d, dt)
+			ui.Box().Style(style.Width(1), style.NoShrink(true), style.AlignSelf(style.Stretch), style.Background(dt.Border))
 		}
-		ui.Column(c.Key("mdz-editor-wrap")).Grow(1).MinHeight(0).MinWidth(0).AlignSelf(ui.Stretch).Children(func() {
-			editor.View(c.Key(fmt.Sprintf("mdz:%p:%s", m, m.currentPage)), ed, a.mdzEditorOptions(c, editorW, focus, showRail, d))
+		ui.Column().Key("mdz-editor-wrap").Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0), style.AlignSelf(style.Stretch)).Children(func() {
+			editor.View(ed, a.mdzEditorOptions(editorW, focus, showRail, d))
 		})
 	})
 	if m.pendingOutline {
@@ -822,36 +818,32 @@ func (a *App) mdzView(c *ui.Context, d *document, width float32, focus bool) {
 	}
 }
 
-func (a *App) mdzPageRail(c *ui.Context, d *document, dt *ui.Theme) {
+func (a *App) mdzPageRail(d *document, dt *ui.Theme) {
 	m := d.mdz
 	railBg := dt.Background.Mix(dt.Text, 0.025)
-	ui.Column(c.Key("mdz-rail-pane")).Width(mdzRailWidth).Shrink(0).MinHeight(0).AlignSelf(ui.Stretch).
-		Background(railBg).Children(func() {
-		ui.Row(c.Key("mdz-rail-head")).Height(40).PaddingX(12).Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Column().Key("mdz-rail-pane").Style(style.Width(mdzRailWidth), style.NoShrink(true), style.MinHeight(0), style.AlignSelf(style.Stretch), style.Background(railBg)).Children(func() {
+		ui.Row().Key("mdz-rail-head").Style(style.Height(40), style.Padding(0, 12, 0, 12), style.Gap(6), style.Align(style.Center)).Children(func() {
 			label := i18n.T("包内文件")
 			if m.archive != nil && m.archive.Mode() == mdz.ModeProject {
 				label = i18n.T("项目文档")
 			}
-			ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(dt.TextMuted).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(label).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(dt.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			if m.canBack() {
-				back := ui.Box(c.Key("mdz-rail-back")).Size(24, 24).Radius(6).Center().
-					Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(i18n.T("返回上一页")).Tooltip(i18n.T("返回上一页"))
-				if back.Hovered() {
-					back.Background(dt.Text.Alpha(0.08))
-				}
+				back := ui.Box().Key("mdz-rail-back").Style(style.Width(24), style.Height(24)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("返回上一页")).Tooltip(i18n.T("返回上一页"))
+				back.Style(style.Hover(style.Background(dt.Text.Alpha(0.08))))
 				back.Children(func() {
-					ui.Icon(c, iconBack).FontSize(13).TextColor(dt.TextMuted)
+					ui.Icon(iconBack).Style(style.FontSize(13), style.TextColor(dt.TextMuted))
 				})
-				if back.Clicked() {
+				back.OnClick(func() {
 					m.goBack()
-				}
+				})
 			}
-			ui.Box(c).Padding(2, 6).Radius(5).Background(dt.Text.Alpha(0.06)).Children(func() {
-				ui.Text(c, fmt.Sprintf("%d", len(m.pages))).FontSize(10.5).FontWeight(500).TextColor(dt.TextMuted).NoWrap()
+			ui.Box().Style(style.Padding(2, 6), style.Radius(5), style.Background(dt.Text.Alpha(0.06))).Children(func() {
+				ui.Textf("%d", len(m.pages)).Style(style.FontSize(10.5), style.FontWeight(500), style.TextColor(dt.TextMuted), style.NoWrap(true))
 			})
 		})
-		ui.Box(c).Height(1).Shrink(0).Background(dt.Border.Alpha(0.6))
-		ui.Scroll(c.Key("mdz-rail-scroll")).Grow(1).MinHeight(0).Padding(6).Children(func() {
+		ui.Box().Style(style.Height(1), style.NoShrink(true), style.Background(dt.Border.Alpha(0.6)))
+		ui.ScrollView().Key("mdz-rail-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(6)).Children(func() {
 			lastDir := ""
 			for i, pagePath := range m.pages {
 				p := pagePath
@@ -860,9 +852,9 @@ func (a *App) mdzPageRail(c *ui.Context, d *document, dt *ui.Theme) {
 					dir = ""
 				}
 				if dir != "" && dir != lastDir {
-					ui.Row(c.Key(fmt.Sprintf("mdz-dir:%d:%s", i, dir))).Height(24).Padding(6, 8, 2, 8).Gap(5).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconFolder).FontSize(12).TextColor(dt.TextMuted.Alpha(0.75))
-						ui.Text(c, dir).FontSize(11).FontWeight(500).TextColor(dt.TextMuted).SingleLine().Grow(1).MinWidth(0)
+					ui.Row().Key(fmt.Sprintf("mdz-dir:%d:%s", i, dir)).Style(style.Height(24), style.Padding(6, 8, 2, 8), style.Gap(5), style.Align(style.Center)).Children(func() {
+						ui.Icon(iconFolder).Style(style.FontSize(12), style.TextColor(dt.TextMuted.Alpha(0.75)))
+						ui.Text(dir).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(dt.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 					})
 					lastDir = dir
 				} else if dir == "" {
@@ -873,13 +865,12 @@ func (a *App) mdzPageRail(c *ui.Context, d *document, dt *ui.Theme) {
 				if dir != "" {
 					padLeft = 18
 				}
-				row := ui.Row(c.Key("mdz-page:"+p)).Height(30).Padding(0, 8, 0, padLeft).Radius(7).Gap(6).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(p).Tooltip(p)
+				row := ui.Row().Key("mdz-page:"+p).Style(style.Height(30), style.Padding(0, 8, 0, padLeft), style.Radius(7), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(p).Tooltip(p)
 				switch {
 				case active:
-					row.Background(dt.Accent.Alpha(0.14))
-				case row.Hovered():
-					row.Background(dt.Text.Alpha(0.06))
+					row.Style(style.Background(dt.Accent.Alpha(0.14)))
+				default:
+					row.Style(style.Hover(style.Background(dt.Text.Alpha(0.06))))
 				}
 				row.Children(func() {
 					iconColor := dt.TextMuted
@@ -890,12 +881,12 @@ func (a *App) mdzPageRail(c *ui.Context, d *document, dt *ui.Theme) {
 						textColor = dt.Accent
 						weight = 600
 					}
-					ui.Icon(c, iconFile).FontSize(13).TextColor(iconColor)
-					ui.Text(c, path.Base(p)).FontSize(12.5).FontWeight(weight).TextColor(textColor).SingleLine().Grow(1).MinWidth(0)
+					ui.Icon(iconFile).Style(style.FontSize(13), style.TextColor(iconColor))
+					ui.Text(path.Base(p)).Style(style.FontSize(12.5), style.FontWeight(style.Weight(weight)), style.TextColor(textColor), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 				})
-				if row.Clicked() {
+				row.OnClick(func() {
 					m.openPage(p, true, "")
-				}
+				})
 			}
 		})
 	})

@@ -13,9 +13,11 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/templates"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,7 +38,7 @@ type attachmentCleanupModal struct {
 	open    bool
 	spaceID string
 	items   []unusedAttachment
-	scroll  ui.ScrollState
+	scroll  uistate.ScrollPosition
 }
 
 func (a *App) spaceEditorRevSum(sp *space.Space) uint64 {
@@ -382,6 +384,7 @@ func (a *App) scanUnusedAttachments(sp *space.Space) []unusedAttachment {
 }
 
 func (a *App) openAttachmentCleanup(sp *space.Space) {
+	defer a.modelChanged()
 	if sp == nil || sp.IsExternal() {
 		a.notify("外部空间不支持清理未引用附件。")
 		return
@@ -502,7 +505,7 @@ func (a *App) runAttachmentCleanup() {
 	}
 }
 
-func (a *App) attachmentCleanupView(c *ui.Context) {
+func (a *App) attachmentCleanupView() {
 	m := &a.cleanupModal
 	if !m.open {
 		return
@@ -512,72 +515,83 @@ func (a *App) attachmentCleanupView(c *ui.Context) {
 		m.open = false
 		return
 	}
-	a.spaceModal(c, "attachment-cleanup", &m.open, func(t *ui.Theme) {
-		ui.Column(c).Width(520).Gap(12).Children(func() {
-			var totalSize, selectedSize int64
-			var selectedCount int
-			for _, it := range m.items {
-				totalSize += it.size
-				if it.selected {
-					selectedCount++
-					selectedSize += it.size
-				}
+	a.spaceModal("attachment-cleanup", &m.open, func(t *ui.Theme) {
+		ui.Column().Style(s.Width(520), s.Gap(12)).Children(func() {
+			var totalSize int64
+			selected := make([]*ui.Signal[bool], len(m.items))
+			for i, item := range m.items {
+				totalSize += item.size
+				selected[i] = ui.NewSignal(item.selected)
 			}
-			allSelected := len(m.items) > 0 && selectedCount == len(m.items)
-
-			ui.Text(c, i18n.T("清理未引用附件")).FontSize(16).FontWeight(600).TextColor(t.Text)
-			ui.Text(c, fmt.Sprintf(i18n.T("共发现 %d 个未引用附件，合计 %s；清理后将移入「最近删除」和系统废纸篓，30 天内可恢复。"),
-				len(m.items), formatAttachmentBytes(totalSize))).FontSize(13).TextColor(t.TextMuted)
-
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				toggleAll := allSelected
-				if ui.Checkbox(c.Key("cleanup-select-all"), &toggleAll, i18n.T("全选")).Clicked() {
-					for i := range m.items {
-						m.items[i].selected = toggleAll
+			type totals struct {
+				count int
+				bytes int64
+			}
+			stats := ui.NewMemo(func() totals {
+				var sum totals
+				for i, check := range selected {
+					if check.Get() {
+						sum.count++
+						sum.bytes += m.items[i].size
 					}
 				}
-				ui.Box(c).Grow(1)
-				ui.Text(c, fmt.Sprintf(i18n.T("已选 %d / %d 项（%s）"), selectedCount, len(m.items), formatAttachmentBytes(selectedSize))).
-					FontSize(12).TextColor(t.TextMuted)
+				return sum
+			})
+			all := ui.NewSignal(false)
+			ui.Watch(stats.Get, func(sum, _ totals) { all.Set(sum.count > 0 && sum.count == len(selected)) })
+			ui.Text(i18n.T("清理未引用附件")).Style(s.FontSize(16), s.FontWeight(600), s.TextColor(t.Text))
+			ui.Textf(i18n.T("共发现 %d 个未引用附件，合计 %s；清理后将移入「最近删除」和系统废纸篓，30 天内可恢复。"),
+				len(m.items), formatAttachmentBytes(totalSize)).Style(s.FontSize(13), s.TextColor(t.TextMuted))
+
+			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+
+				ui.Checkbox(all, i18n.T("全选")).Key("cleanup-select-all").OnChange(func() {
+					for i := range m.items {
+						m.items[i].selected = all.Peek()
+						selected[i].Set(all.Peek())
+					}
+				})
+				ui.Box().Style(s.Grow(1))
+				ui.Text(func() string {
+					sum := stats.Get()
+					return fmt.Sprintf(i18n.T("已选 %d / %d 项（%s）"), sum.count, len(selected), formatAttachmentBytes(sum.bytes))
+				}).
+					Style(s.FontSize(12), s.TextColor(t.TextMuted))
 			})
 
-			ui.Scroll(c.Key("cleanup-list")).MaxHeight(300).TrackScroll(&m.scroll).Children(func() {
-				ui.Column(c).Gap(4).Children(func() {
+			ui.ScrollView().Key("cleanup-list").Style(s.MaxHeight(300)).TrackScroll(m.scroll.Track()).Children(func() {
+				ui.Column().Style(s.Gap(4)).Children(func() {
 					for i := range m.items {
 						it := &m.items[i]
-						ui.Row(c.Key("cleanup-row-"+it.rel)).Height(32).Padding(0, 6).Radius(8).
-							AlignItems(ui.Center).Gap(8).Children(func() {
-							ui.Checkbox(c.Key("cleanup-cb-"+it.rel), &it.selected, it.rel).Grow(1).MinWidth(0)
-							ui.Text(c, formatAttachmentBytes(it.size)).FontSize(12).TextColor(t.TextMuted).NoWrap().Shrink(0)
-							btn := ui.ButtonBase(c.Key("cleanup-reveal-"+it.rel)).Size(26, 26).Radius(6).Center().
-								Cursor(ui.CursorPointer).Label(i18n.T("在文件夹中显示")).Tooltip(i18n.T("在文件夹中显示"))
-							if btn.Hovered() {
-								btn.Background(hoverFill(t))
-							}
+						ui.Row().Key("cleanup-row-"+it.rel).Style(s.Height(32), s.Padding(0, 6), s.Radius(8), s.Align(s.Center), s.Gap(8)).Children(func() {
+							ui.Checkbox(selected[i], it.rel).OnChange(func() { it.selected = selected[i].Peek() }).Key("cleanup-cb-"+it.rel).Style(s.Grow(1), s.MinWidth(0))
+							ui.Text(formatAttachmentBytes(it.size)).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.NoWrap(true), s.NoShrink(true))
+							btn := ui.ButtonBase().Key("cleanup-reveal-"+it.rel).Style(s.Width(26), s.Height(26)).Style(s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Label(i18n.T("在文件夹中显示")).Tooltip(i18n.T("在文件夹中显示"))
+							btn.Style(s.Hover(s.Background(hoverFill(t))))
 							btn.Children(func() {
-								ui.Icon(c, iconFolderOpen).FontSize(14).TextColor(t.TextMuted)
+								ui.Icon(iconFolderOpen).Style(s.FontSize(14), s.TextColor(t.TextMuted))
 							})
-							if btn.Clicked() {
+							btn.OnClick(func() {
 								if a.revealFile != nil {
 									a.revealFile(it.full)
 								} else {
 									mygo.Shell.ShowItemInFolder(it.full)
 								}
-							}
+							})
 						})
 					}
 				})
 			})
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Grow(1)
-				if a.button(c, "cleanup-cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Grow(1))
+				a.button("cleanup-cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(func() {
 					m.open = false
-				}
-				label := fmt.Sprintf(i18n.T("移至废纸篓 (%d)"), selectedCount)
-				if a.button(c, "cleanup-confirm", label, sbtnDanger, selectedCount == 0).Clicked() {
-					a.runAttachmentCleanup()
-				}
+				})
+				ui.DynamicOn(func() int { return stats.Get().count }, func(count int) {
+					label := fmt.Sprintf(i18n.T("移至废纸篓 (%d)"), count)
+					a.button("cleanup-confirm", label, sbtnDanger, count == 0).OnClick(a.runAttachmentCleanup)
+				})
 			})
 		})
 	})

@@ -486,7 +486,7 @@ func TestAgentControlLiveWindowIPCAndSettingsUI(t *testing.T) {
 	a.openSettings(tabAI)
 	uiMu.Unlock()
 
-	tt.SetSize(1200, 820)
+	tt.Resize(1200, 820)
 	scrollSettingsTo(t, tt, "一键安装 Skill")
 	if !tt.HasText("本地 Agent 接入") {
 		t.Fatal("expected '本地 Agent 接入' section in Settings › AI")
@@ -507,7 +507,7 @@ func TestAgentControlLiveWindowIPCAndSettingsUI(t *testing.T) {
 
 	if snapDir := os.Getenv("ARCMD_SNAPSHOT"); snapDir != "" {
 		_ = os.MkdirAll(snapDir, 0o755)
-		tt.SetSize(1240, 960)
+		tt.Resize(1240, 960)
 		tt.Frame()
 		if f, err := os.Create(filepath.Join(snapDir, "settings-local-agent.png")); err == nil {
 			_ = png.Encode(f, tt.Image())

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -52,7 +53,7 @@ func paintTourArt(p *ui.Painter, r ui.Rect, id string, tl tourLook, since time.T
 		if art.period > 0 {
 			t = float32(math.Mod(float64(t), float64(art.period)))
 		}
-		p.AnimationFrame()
+		p.RepaintNext()
 	}
 	art.paint(&tourDraw{p: p, r: r, t: t, tl: tl})
 }
@@ -82,14 +83,16 @@ func lerpRect(a, b ui.Rect, f float32) ui.Rect {
 }
 
 // faded is c with k of its opacity.
-func faded(c ui.Color, k float32) ui.Color { return c.Alpha(float32(c.A) / 255 * min(max(k, 0), 1)) }
+func faded(c style.Color, k float32) style.Color {
+	return c.Alpha(float32(c.A) / 255 * min(max(k, 0), 1))
+}
 
 // centered is a box w by h in the middle of the picture, dy lower.
 func (d *tourDraw) centered(w, h, dy float32) ui.Rect {
 	return ui.Rect{X: d.r.X + (d.r.W-w)/2, Y: d.r.Y + (d.r.H-h)/2 + dy, W: w, H: h}
 }
 
-func (d *tourDraw) dot(cx, cy, radius float32, c ui.Color) {
+func (d *tourDraw) dot(cx, cy, radius float32, c style.Color) {
 	d.p.Fill(ui.Rect{X: cx - radius, Y: cy - radius, W: 2 * radius, H: 2 * radius}, c, radius)
 }
 
@@ -101,7 +104,7 @@ func (d *tourDraw) panel(r ui.Rect, radius float32) {
 
 // row is a row of the mock's list: a document's icon in color c and a
 // bar for its name, alpha of the way opaque.
-func (d *tourDraw) row(r ui.Rect, c ui.Color, alpha float32) {
+func (d *tourDraw) row(r ui.Rect, c style.Color, alpha float32) {
 	s := min(r.H-10, 12)
 	d.p.Fill(ui.Rect{X: r.X + 7, Y: r.Y + (r.H-s)/2, W: s, H: s}, faded(c, alpha), 3.5)
 	d.p.Fill(ui.Rect{X: r.X + 7 + s + 7, Y: r.Y + r.H/2 - 2.5, W: (r.W - s - 28) * 0.72, H: 5}, d.tl.ink.Alpha(0.24*alpha), 2.5)
@@ -146,7 +149,7 @@ func (d *tourDraw) welcome() {
 		at := float32(i) * 1.2
 		return thereAndBack(d.t, at, at+0.35, at+0.9, at+1.2)
 	}
-	lit := func(k float32, base float32) ui.Color { return tl.ink.Alpha(base).Mix(tl.accent, k) }
+	lit := func(k float32, base float32) style.Color { return tl.ink.Alpha(base).Mix(tl.accent, k) }
 	side := ui.Rect{X: win.X + 8, Y: win.Y + 22, W: 66, H: win.H - 30}
 	// The favorites' tiles.
 	k := glow(1)
@@ -210,7 +213,7 @@ func (d *tourDraw) spaces() {
 	d.p.Line(px, cy-5, px, cy+5, 1.8, tl.ink.Alpha(0.65))
 	if press := seg(t, 1.15, 1.6); press > 0 && press < 1 {
 		g := 12 + 10*press
-		d.p.Stroke(ui.Rect{X: px - g, Y: cy - g, W: 2 * g, H: 2 * g}, tl.ink.Alpha(0.4*(1-press)), g, 1.5)
+		d.p.Border(ui.Rect{X: px - g, Y: cy - g, W: 2 * g, H: 2 * g}, tl.ink.Alpha(0.4*(1-press)), 1.5, g)
 	}
 	move := thereAndBack(t, 0.25, 1.0, 3.4, 4.3)
 	d.pointer(lerp(bar.X+bar.W/2-20, px-2, move), lerp(bar.Y-26, cy-1, move), 1)
@@ -222,7 +225,7 @@ func (d *tourDraw) theme() {
 	tl := d.tl
 	pad := ui.Rect{X: d.r.X + 46, Y: d.r.Y + (d.r.H-108)/2, W: 108, H: 108}
 	d.panel(pad, 14)
-	at := func(fx, fy float32) ui.Color { return tl.accent.Mix(tl.alt, fx).Mix(tl.alt2, fy*0.85) }
+	at := func(fx, fy float32) style.Color { return tl.accent.Mix(tl.alt, fx).Mix(tl.alt2, fy*0.85) }
 	const n = 7
 	for i := range n {
 		for j := range n {
@@ -256,7 +259,7 @@ func (d *tourDraw) swipe() {
 	d.panel(box, 12)
 	d.p.Fill(box, tl.accent.Mix(tl.alt, k).Alpha(0.14), 12)
 	d.p.Clip(box, 12, func() {
-		for i, c := range []ui.Color{tl.accent, tl.alt} {
+		for i, c := range []style.Color{tl.accent, tl.alt} {
 			x := box.X + (float32(i)-k)*box.W
 			d.dot(x+19, box.Y+18, 5.5, c)
 			d.p.Fill(ui.Rect{X: x + 31, Y: box.Y + 15, W: 52, H: 6}, tl.ink.Alpha(0.42), 3)
@@ -269,7 +272,7 @@ func (d *tourDraw) swipe() {
 			}
 		}
 	})
-	for i, c := range []ui.Color{tl.accent, tl.alt} {
+	for i, c := range []style.Color{tl.accent, tl.alt} {
 		on := k
 		if i == 0 {
 			on = 1 - k
@@ -285,7 +288,7 @@ func (d *tourDraw) swipe() {
 			cx, cy := box.X+box.W/2+x+float32(i)*17, box.Y+84-float32(i)*9
 			d.p.Shadow(ui.Rect{X: cx - 9, Y: cy - 9, W: 18, H: 18}, 9, 0, 2, 8, 0, black.Alpha(0.18*alpha))
 			d.dot(cx, cy, 9, white.Alpha(0.55*alpha))
-			d.p.Stroke(ui.Rect{X: cx - 9, Y: cy - 9, W: 18, H: 18}, white.Alpha(0.9*alpha), 9, 1.2)
+			d.p.Border(ui.Rect{X: cx - 9, Y: cy - 9, W: 18, H: 18}, white.Alpha(0.9*alpha), 1.2, 9)
 		}
 	}
 	fingers(seg(t, 0.4, 0.6)*(1-seg(t, 1.5, 1.7)), lerp(30, -44, smooth(seg(t, 0.65, 1.45))))
@@ -294,7 +297,7 @@ func (d *tourDraw) swipe() {
 
 // ribbon is a bookmark's mark, w by h with its top left at x, y: filled,
 // or its outline.
-func (d *tourDraw) ribbon(x, y, w, h float32, c ui.Color, filled bool) {
+func (d *tourDraw) ribbon(x, y, w, h float32, c style.Color, filled bool) {
 	path := &ui.Path{}
 	path.MoveTo(x, y).LineTo(x+w, y).LineTo(x+w, y+h).LineTo(x+w/2, y+h*0.72).LineTo(x, y+h).Close()
 	if filled {
@@ -331,15 +334,15 @@ func (d *tourDraw) bookmarks() {
 	}
 	if press := seg(t, 1.2, 1.65); press > 0 && press < 1 {
 		g := 8 + 10*press
-		d.p.Stroke(ui.Rect{X: mx + 5.5 - g, Y: my + 7.5 - g, W: 2 * g, H: 2 * g}, tl.accent.Alpha(0.5*(1-press)), g, 1.5)
+		d.p.Border(ui.Rect{X: mx + 5.5 - g, Y: my + 7.5 - g, W: 2 * g, H: 2 * g}, tl.accent.Alpha(0.5*(1-press)), 1.5, g)
 	}
 	// The outline's bookmarks, with the paragraph listed.
 	if k := thereAndBack(t, 2.1, 2.5, 4.4, 4.8); k > 0 {
 		list := ui.Rect{X: page.X - 22, Y: page.Y + page.H - 50 + (1-k)*8, W: 150, H: 64}
 		d.p.Shadow(list, 10, 0, 8, 24, 0, faded(tl.shadow, k*1.4))
 		d.p.Fill(list, faded(tl.paper, k), 10)
-		d.p.Stroke(list, ink.Alpha(0.12*k), 10, 1)
-		d.p.Text(list.X+12, list.Y+9, i18n.T("书签 · 1"), 11, ink.Alpha(0.55*k))
+		d.p.Border(list, ink.Alpha(0.12*k), 1, 10)
+		d.p.RichText(list.X+12, list.Y+9, list.W-24, ui.Span{Text: i18n.T("书签 · 1"), Style: style.Of(style.FontSize(11), style.TextColor(ink.Alpha(.55*k)))})
 		row := ui.Rect{X: list.X + 6, Y: list.Y + 31, W: list.W - 12, H: 24}
 		d.p.Fill(row, tl.accent.Alpha(0.1*k), 6)
 		d.ribbon(row.X+8, row.Y+6, 8.5, 12, faded(tl.accent, k), true)
@@ -406,7 +409,7 @@ func (d *tourDraw) favorites() {
 	low := top + tileH + 14
 	tileW := lerp((w-gap)/2, (w-2*gap)/3, k)
 	tile := func(i int) ui.Rect { return ui.Rect{X: x + float32(i)*(tileW+gap), Y: top, W: tileW, H: tileH} }
-	for i, c := range []ui.Color{tl.accent, tl.alt2} {
+	for i, c := range []style.Color{tl.accent, tl.alt2} {
 		r := tile(i)
 		d.p.Fill(r, tl.ink.Alpha(0.08), 9)
 		d.p.Fill(ui.Rect{X: r.X + r.W/2 - 6.5, Y: r.Y + r.H/2 - 6.5, W: 13, H: 13}, faded(c, 0.9), 4)

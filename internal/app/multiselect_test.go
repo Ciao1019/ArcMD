@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,7 +28,7 @@ func TestSidebarMultiSelectClickAndRange(t *testing.T) {
 	if a.doc == nil || a.doc.rel != "Welcome.md" {
 		t.Fatalf("expected Welcome.md open, got %+v", a.doc)
 	}
-	if err := tt.ClickWith(ui.Cmd, "Alpha"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Alpha"); err != nil {
 		t.Fatal(err)
 	}
 	if a.doc.rel != "Welcome.md" {
@@ -39,7 +40,7 @@ func TestSidebarMultiSelectClickAndRange(t *testing.T) {
 
 	// Cmd-clicking a folder selects it without toggling its expanded state.
 	wasExpanded := sp.IsExpanded("Journal")
-	if err := tt.ClickWith(ui.Cmd, "Journal"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Journal"); err != nil {
 		t.Fatal(err)
 	}
 	if sp.IsExpanded("Journal") != wasExpanded || !a.picks["Journal"] {
@@ -47,7 +48,7 @@ func TestSidebarMultiSelectClickAndRange(t *testing.T) {
 	}
 
 	// Cmd-clicking Alpha again unpicks only Alpha.
-	if err := tt.ClickWith(ui.Cmd, "Alpha"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Alpha"); err != nil {
 		t.Fatal(err)
 	}
 	if a.picks["Alpha.md"] || len(a.picks) != 2 {
@@ -67,7 +68,7 @@ func TestSidebarMultiSelectClickAndRange(t *testing.T) {
 	if a.doc.rel != "Alpha.md" || len(a.picks) != 0 {
 		t.Fatalf("plain click did not open Alpha cleanly: doc=%v picks=%v", a.doc.rel, a.picks)
 	}
-	if err := tt.ClickWith(ui.Shift, "Gamma"); err != nil {
+	if err := clickWith(tt, ui.Shift, "Gamma"); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"Alpha.md", "Beta.md", "Gamma.md"} {
@@ -108,13 +109,13 @@ func TestSidebarMultiSelectDragIntoFolderAndUndo(t *testing.T) {
 
 	// Pick Alpha.md, Notes (expanded) and its child Notes/Sub.md, plus Welcome.md.
 	// Moving them into Archive must move Alpha.md, Notes (keeping Sub.md inside Notes), and Welcome.md.
-	if err := tt.ClickWith(ui.Cmd, "Alpha"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ClickWith(ui.Cmd, "Notes"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Notes"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ClickWith(ui.Cmd, "Sub"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Sub"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -163,7 +164,7 @@ func TestSidebarMultiSelectReorderAndPin(t *testing.T) {
 
 	// Root starts as: Journal, Alpha.md, Beta.md, Gamma.md, Welcome.md.
 	// Pick Beta.md and Welcome.md (non-contiguous) and drag Welcome before Alpha.
-	if err := tt.ClickWith(ui.Cmd, "Beta"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Beta"); err != nil {
 		t.Fatal(err)
 	}
 	dragTo(a, tt, "Welcome.md", "Alpha.md", 0.2, nil)
@@ -180,8 +181,8 @@ func TestSidebarMultiSelectReorderAndPin(t *testing.T) {
 		}
 	}
 	x0, y0 := s.X+20, s.Y+s.H/2
-	tt.Press(x0, y0)
-	tt.Move(x0, y0+6)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
+	tt.MoveTo(ui.Point{X: x0, Y: y0 + 6})
 	settle(tt)
 	var ph *rowFrame
 	for i := range a.rows {
@@ -195,10 +196,10 @@ func TestSidebarMultiSelectReorderAndPin(t *testing.T) {
 	x1, y1 := ph.r.X+20, ph.r.Y+ph.r.H/2
 	for i := 1; i <= 6; i++ {
 		k := float32(i) / 6
-		tt.Move(x0+(x1-x0)*k, y0+(y1-y0)*k)
+		tt.MoveTo(ui.Point{X: x0 + (x1-x0)*k, Y: y0 + (y1-y0)*k})
 		tt.Frame()
 	}
-	tt.Release(x1, y1)
+	tt.Release(ui.Point{X: x1, Y: y1})
 	settle(tt)
 
 	if !slices.Equal(sp.Pins, []string{"Beta.md", "Welcome.md"}) {
@@ -218,17 +219,17 @@ func TestSidebarMultiSelectNewFolderWithItems(t *testing.T) {
 	settle(tt)
 
 	// Pick Journal (folder), Alpha.md and Welcome.md, then create a new folder containing all 3.
-	if err := tt.ClickWith(ui.Cmd, "Journal"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Journal"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ClickWith(ui.Cmd, "Alpha"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Alpha"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.RightClick("Alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("新建包含这 3 项的文件夹"); err != nil {
-		t.Fatalf("%v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "新建包含这 3 项的文件夹"); err != nil {
+		t.Fatalf("%v; menu=%q", err, uitest.Menu(tt))
 	}
 	tt.Frame()
 	if a.renaming != "新建文件夹" || !tt.Focused("名称") {
@@ -266,7 +267,7 @@ func TestSidebarMultiSelectCrossSpaceSplitAndTrash(t *testing.T) {
 
 	// 5 picked documents: "在分屏中打开" stays visible but disabled (> splitLimit=4).
 	for _, name := range []string{"Alpha", "Beta", "Gamma", "Delta"} {
-		if err := tt.ClickWith(ui.Cmd, name); err != nil {
+		if err := clickWith(tt, ui.Cmd, name); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -276,22 +277,22 @@ func TestSidebarMultiSelectCrossSpaceSplitAndTrash(t *testing.T) {
 	if err := tt.RightClick("Alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(tt.Menu(), "在分屏中打开") {
-		t.Fatalf("expected Open in Split View shown in menu: %q", tt.Menu())
+	if !slices.Contains(uitest.Menu(tt), "在分屏中打开") {
+		t.Fatalf("expected Open in Split View shown in menu: %q", uitest.Menu(tt))
 	}
-	tt.CloseMenu()
+	uitest.CloseMenu(tt)
 
 	// Unpick Welcome and Delta so 3 docs remain (Alpha, Beta, Gamma) -> Open in Split View works!
-	if err := tt.ClickWith(ui.Cmd, "Welcome"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Welcome"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ClickWith(ui.Cmd, "Delta"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Delta"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.RightClick("Alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("在分屏中打开"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "在分屏中打开"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -303,14 +304,14 @@ func TestSidebarMultiSelectCrossSpaceSplitAndTrash(t *testing.T) {
 	if err := tt.Click("Delta"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ClickWith(ui.Cmd, "Epsilon"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Epsilon"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.RightClick("Epsilon"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("移到空间", work.Icon+" "+work.Name); err != nil {
-		t.Fatalf("%v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "移到空间", work.Icon+" "+work.Name); err != nil {
+		t.Fatalf("%v; menu=%q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	for _, name := range []string{"Delta.md", "Epsilon.md"} {
@@ -327,13 +328,13 @@ func TestSidebarMultiSelectCrossSpaceSplitAndTrash(t *testing.T) {
 	if err := tt.Click("Welcome"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ClickWith(ui.Cmd, "Journal"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Journal"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.RightClick("Journal"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("移到废纸篓"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "移到废纸篓"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -367,13 +368,13 @@ func TestSidebarMultiSelectCrossSpaceDragPaletteAndKeyboardTrash(t *testing.T) {
 
 	// Pick Alpha and Beta (with open Welcome -> 3 picks), unpick Welcome, then
 	// check Command Bar exposes multi-selection commands.
-	if err := tt.ClickWith(ui.Cmd, "Alpha"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ClickWith(ui.Cmd, "Beta"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Beta"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ClickWith(ui.Cmd, "Welcome"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Welcome"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(ui.Cmd, ui.KeyK)
@@ -401,10 +402,10 @@ func TestSidebarMultiSelectCrossSpaceDragPaletteAndKeyboardTrash(t *testing.T) {
 	}
 	x0, y0 := src.X+30, src.Y+src.H/2
 	bx, by := workBtn.X+workBtn.W/2, workBtn.Y+workBtn.H/2
-	tt.Press(x0, y0)
-	tt.Move(x0, y0+6)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
+	tt.MoveTo(ui.Point{X: x0, Y: y0 + 6})
 	tt.Frame()
-	tt.Move(bx, by)
+	tt.MoveTo(ui.Point{X: bx, Y: by})
 	tt.Frame()
 	tt.Advance(spaceSpringDelay + 50*time.Millisecond)
 	tt.Frame()
@@ -415,7 +416,7 @@ func TestSidebarMultiSelectCrossSpaceDragPaletteAndKeyboardTrash(t *testing.T) {
 	tt.Frame()
 	// Move into Work's list area and release.
 	glide(tt, bx, by, 110, 260)
-	tt.Release(110, 260)
+	tt.Release(ui.Point{X: 110, Y: 260})
 	settle(tt)
 	for _, name := range []string{"Alpha.md", "Beta.md"} {
 		if _, err := os.Stat(filepath.Join(work.Root, name)); err != nil {
@@ -427,7 +428,7 @@ func TestSidebarMultiSelectCrossSpaceDragPaletteAndKeyboardTrash(t *testing.T) {
 	// the multi-selection.
 	a.switchSpace(sp.ID)
 	settle(tt)
-	if err := tt.ClickWith(ui.Cmd, "Gamma"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Gamma"); err != nil {
 		t.Fatal(err)
 	}
 	if len(a.picks) != 2 { // Welcome.md + Gamma.md
@@ -446,7 +447,7 @@ func TestMultiSelectSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render sidebar multi-selection snapshots")
 	setup := func(t *testing.T, dark bool) (*App, *ui.Tester) {
 		a, tt := newTestApp(t)
-		tt.SetSize(920, 600)
+		tt.Resize(920, 600)
 		tt.SetDark(dark)
 		sp := a.state.ActiveSpace()
 		a.state.Favorites = nil
@@ -472,9 +473,9 @@ func TestMultiSelectSnapshot(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			_, tt := setup(t, dark)
-			_ = tt.ClickWith(ui.Cmd, "Journal")
-			_ = tt.ClickWith(ui.Cmd, "项目规划")
-			_ = tt.ClickWith(ui.Cmd, "架构设计")
+			_ = clickWith(tt, ui.Cmd, "Journal")
+			_ = clickWith(tt, ui.Cmd, "项目规划")
+			_ = clickWith(tt, ui.Cmd, "架构设计")
 			settle(tt)
 			writePNG(t, filepath.Join(dir, name+".png"), tt.Image())
 		})
@@ -482,8 +483,8 @@ func TestMultiSelectSnapshot(t *testing.T) {
 
 	t.Run("multiselect-drag-stack", func(t *testing.T) {
 		a, tt := setup(t, false)
-		_ = tt.ClickWith(ui.Cmd, "项目规划")
-		_ = tt.ClickWith(ui.Cmd, "架构设计")
+		_ = clickWith(tt, ui.Cmd, "项目规划")
+		_ = clickWith(tt, ui.Cmd, "架构设计")
 		settle(tt)
 		var src ui.Rect
 		for _, r := range a.rows {
@@ -492,8 +493,8 @@ func TestMultiSelectSnapshot(t *testing.T) {
 			}
 		}
 		x0, y0 := src.X+36, src.Y+src.H/2
-		tt.Press(x0, y0)
-		tt.Move(x0, y0-6)
+		tt.Press(ui.Point{X: x0, Y: y0}, 0)
+		tt.MoveTo(ui.Point{X: x0, Y: y0 - 6})
 		settle(tt)
 		var dst ui.Rect
 		for _, r := range a.rows {
@@ -504,19 +505,19 @@ func TestMultiSelectSnapshot(t *testing.T) {
 		x1, y1 := dst.X+42, dst.Y+dst.H*0.5
 		for i := 1; i <= 6; i++ {
 			k := float32(i) / 6
-			tt.Move(x0+(x1-x0)*k, (y0-6)+(y1-(y0-6))*k)
+			tt.MoveTo(ui.Point{X: x0 + (x1-x0)*k, Y: (y0 - 6) + (y1-(y0-6))*k})
 			tt.Frame()
 		}
 		tt.Advance(180 * time.Millisecond)
 		tt.Frame()
 		writePNG(t, filepath.Join(dir, "multiselect-drag-stack.png"), tt.Image())
-		tt.Release(x1, y1)
+		tt.Release(ui.Point{X: x1, Y: y1})
 	})
 
 	t.Run("multiselect-palette", func(t *testing.T) {
 		_, tt := setup(t, false)
-		_ = tt.ClickWith(ui.Cmd, "Journal")
-		_ = tt.ClickWith(ui.Cmd, "项目规划")
+		_ = clickWith(tt, ui.Cmd, "Journal")
+		_ = clickWith(tt, ui.Cmd, "项目规划")
 		settle(tt)
 		tt.Key(ui.Cmd, ui.KeyK)
 		tt.Advance(200 * time.Millisecond)

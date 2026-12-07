@@ -81,8 +81,8 @@ func dropAt(t *testing.T, a *App, tt *ui.Tester, text string, files ...string) {
 		}
 		// The line's top part: the block's upper half.
 		x, y := surface.X+r.X+4, surface.Y+r.Y+2
-		tt.Move(x, y)
-		if !tt.DropFiles(x, y, files...) {
+		tt.MoveTo(ui.Point{X: x, Y: y})
+		if !tt.DropFiles(ui.Point{X: x, Y: y}, files...) {
 			t.Fatal("the page did not take the files")
 		}
 		tt.Frame()
@@ -158,7 +158,7 @@ func TestPasteImages(t *testing.T) {
 	ed := a.doc.ed
 	end := ed.Len()
 	ed.SetSelection(end, end)
-	ed.RequestFocus = true
+	ed.Focus()
 	tt.Frame()
 	tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, data))))
 	tt.Key(ui.Cmd, ui.KeyV)

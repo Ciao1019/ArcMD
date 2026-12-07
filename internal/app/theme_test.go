@@ -4,7 +4,7 @@ import (
 	"image/color"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // The paper follows the system appearance, back and forth, in the editor
@@ -20,12 +20,14 @@ func TestPaperFollowsSystemAppearance(t *testing.T) {
 		}
 		for _, source := range []bool{false, true} {
 			a.doc.source = source
+			a.modelChanged()
 			tt.Frame()
 			label := "文档"
 			if source {
 				label = "Markdown 源码编辑器"
 			}
-			bounds, ok := tt.Find(label)
+			surface, ok := tt.AccessNamed(label)
+			bounds := surface.Bounds
 			if !ok {
 				t.Fatal("writing surface missing")
 			}
@@ -36,10 +38,10 @@ func TestPaperFollowsSystemAppearance(t *testing.T) {
 			}
 		}
 	}
-	if theme := documentTheme(false); theme.Dark || theme.Text != ui.Hex("#1F2329") {
+	if theme := documentTheme(false); theme.Dark || theme.Text != s.Hex("#1F2329") {
 		t.Fatal("light paper did not use the light text palette")
 	}
-	if theme := documentTheme(true); !theme.Dark || theme.Background != ui.Hex("#1F2023") {
+	if theme := documentTheme(true); !theme.Dark || theme.Background != s.Hex("#1F2023") {
 		t.Fatal("dark paper did not use the dark palette")
 	}
 }
@@ -48,7 +50,7 @@ func TestPaperFollowsSystemAppearance(t *testing.T) {
 // nothing falls back to the theme's generic one there.
 func TestDarkPageKeepsNamedColors(t *testing.T) {
 	light, dark := pageStyle(false), pageStyle(true)
-	for name, m := range map[string][2]map[string]ui.Color{
+	for name, m := range map[string][2]map[string]s.Color{
 		"text colors": {light.TextColors, dark.TextColors},
 		"highlights":  {light.Highlights, dark.Highlights},
 		"cell fills":  {light.CellFills, dark.CellFills},

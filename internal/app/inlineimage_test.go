@@ -25,7 +25,7 @@ func TestTypedImageAutosaveAndReopen(t *testing.T) {
 	a.refreshTree()
 	a.open("Image.md")
 	e := a.doc.ed
-	e.RequestFocus = true
+	e.Focus()
 	tt.Frame()
 	for _, ch := range "![示意图](badge" {
 		tt.Type(string(ch))
@@ -368,7 +368,7 @@ func TestSnapshotInlineHTMLImages(t *testing.T) {
 		settle(tt)
 		savePNG(t, filepath.Join(dir, "issue94-readme-header.png"), tt)
 
-		a.doc.ed.Scroll.Y = 580
+		a.doc.ed.Scroll.SetY(580)
 		settle(tt)
 		savePNG(t, filepath.Join(dir, "issue94-readme-downloads.png"), tt)
 	})

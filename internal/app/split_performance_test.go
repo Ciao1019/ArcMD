@@ -19,7 +19,7 @@ func TestSplitResizePerformance(t *testing.T) {
 	for _, blocks := range []int{8, 200} {
 		t.Run(fmt.Sprint(blocks), func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.PerfPrepare()
+			tt.SetScale(2)
 			for _, name := range []string{"First.arcmd", "Second.arcmd"} {
 				text := "# " + name + "\n\n" + strings.Repeat("这是一段用于测量分屏拖动的文本。调整面板大小时，排版应保持清晰，指针应持续跟手。\n\n", blocks)
 				if err := writeNative(root(a), name, text); err != nil {

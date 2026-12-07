@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/uitest"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,7 +21,7 @@ func titleBarTestApp(t *testing.T, mode string, width int, bar ui.TitleBar) (*Ap
 	t.Helper()
 	a, tt := newTestApp(t)
 	tt.SetTitleBar(bar)
-	tt.SetSize(width, 760)
+	tt.Resize(float32(width), float32(760))
 	switch mode {
 	case "folded":
 		a.sidebarHidden = true
@@ -30,9 +32,10 @@ func titleBarTestApp(t *testing.T, mode string, width int, bar ui.TitleBar) (*Ap
 		a.sidebarHidden = mode == "split-folded"
 		a.split.vertical = mode == "split-vertical"
 	}
+	a.modelChanged()
 	settle(tt)
 	if mode == "focus" {
-		tt.Move(float32(width)/2, 16)
+		tt.MoveTo(ui.Point{X: float32(width) / 2, Y: 16})
 		tt.Advance(time.Second)
 		tt.Frame()
 	}
@@ -96,6 +99,7 @@ func TestClientCaptionStaysReachable(t *testing.T) {
 	a, tt := titleBarTestApp(t, "split", 640, ui.TitleBar{})
 	w := &testCaption{}
 	a.testCaptionWindow = w
+	a.modelChanged()
 	click := func(label string) {
 		t.Helper()
 		r, ok := tt.Find(label)
@@ -115,6 +119,7 @@ func TestClientCaptionStaysReachable(t *testing.T) {
 	a.openLibrary(libSpaces)
 	settle(tt)
 	a.qa.open = true
+	a.modelChanged()
 	tt.Frame()
 	tt.Advance(50 * time.Millisecond)
 	tt.Frame()
@@ -125,6 +130,7 @@ func TestClientCaptionStaysReachable(t *testing.T) {
 		t.Fatalf("caption actions: minimize=%d, close=%d", w.minimized, w.closed)
 	}
 	w.fullscreen = true
+	a.modelChanged()
 	tt.Frame()
 	if _, ok := tt.Find("关闭窗口"); ok {
 		t.Fatal("caption buttons remain visible in fullscreen")
@@ -162,15 +168,17 @@ func TestClientCaptionAlignmentAndInset(t *testing.T) {
 				a, tt := titleBarTestApp(t, tc.setup, width, ui.TitleBar{})
 				w := &testCaption{}
 				a.testCaptionWindow = w
+				a.modelChanged()
 				if tc.qa {
 					a.qa.open = true
+					a.modelChanged()
 				}
 				if tc.whatsNew {
 					a.updates.whatsNewOpen = true
 				}
 				settle(tt)
 				if tc.setup == "focus" {
-					tt.Move(float32(width)/2, 16)
+					tt.MoveTo(ui.Point{X: float32(width) / 2, Y: 16})
 					tt.Advance(time.Second)
 					tt.Frame()
 				}
@@ -211,6 +219,8 @@ func TestClientCaptionAlignmentAndInset(t *testing.T) {
 				}
 
 				w.fullscreen = true
+
+				a.modelChanged()
 				settle(tt)
 				for _, label := range []string{"最小化窗口", "最大化窗口", "关闭窗口"} {
 					if _, shown := tt.Find(label); shown {
@@ -239,13 +249,14 @@ func TestClientCaptionCloseHoverDanger(t *testing.T) {
 			a, tt := titleBarTestApp(t, "normal", 1240, ui.TitleBar{})
 			tt.SetDark(dark)
 			a.testCaptionWindow = &testCaption{}
+			a.modelChanged()
 			settle(tt)
 
 			closeR, ok := tt.Find("关闭窗口")
 			if !ok {
 				t.Fatal("close button missing")
 			}
-			tt.Move(closeR.X+closeR.W/2, closeR.Y+closeR.H/2)
+			tt.MoveTo(ui.Point{X: closeR.X + closeR.W/2, Y: closeR.Y + closeR.H/2})
 			tt.Frame()
 
 			img := tt.Image()
@@ -322,9 +333,10 @@ func TestClientCaptionDetachedWindow(t *testing.T) {
 	a, _ := newTestApp(t)
 	capWin := &testCaption{}
 	a.testCaptionWindow = capWin
+	a.modelChanged()
 	dw := &docWindow{doc: a.doc}
 	a.windows = append(a.windows, dw)
-	wt := ui.NewTester(func(c *ui.Context) { a.windowView(c, dw) }, 900, 700)
+	wt := ui.NewTester(func() { a.windowView(dw) }, 900, 700)
 	wt.SetTitleBar(ui.TitleBar{})
 	wt.Frame()
 
@@ -392,18 +404,20 @@ func TestClientCaptionSnapshot(t *testing.T) {
 			a, tt := titleBarTestApp(t, tc.mode, 1240, ui.TitleBar{})
 			tt.SetDark(tc.dark)
 			a.testCaptionWindow = &testCaption{maximized: tc.maximized}
+			a.modelChanged()
 			if tc.qa {
 				a.qa.open = true
+				a.modelChanged()
 			}
 			settle(tt)
 			if tc.mode == "focus" {
-				tt.Move(620, 16)
+				tt.MoveTo(ui.Point{X: 620, Y: 16})
 				tt.Advance(time.Second)
 				tt.Frame()
 			}
 			if tc.hoverClose {
 				if r, ok := tt.Find("关闭窗口"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					tt.Frame()
 				}
 			}
@@ -423,7 +437,7 @@ func TestWindowsTitleBarFullscreen(t *testing.T) {
 	if err := tt.Click("更多"); err != nil || !tt.HasText("设置…") {
 		t.Fatalf("toolbar menu did not open: %v", err)
 	}
-	tt.CloseMenu()
+	uitest.CloseMenu(tt)
 	tt.SetTitleBar(ui.TitleBar{})
 	after, ok := tt.Find("更多")
 	if !ok || after.X-before.X < windowsTitleBar.Right-1 {
@@ -538,30 +552,30 @@ func TestToolbarKeepsWindowDragSpace(t *testing.T) {
 			// Moving and clicking in the empty drag strip must not trigger hover cursor or open palette.
 			dragX := addr.X + addr.W + dragW/2
 			dragY := addr.Y + addr.H/2
-			tt.Move(dragX, dragY)
-			if got := tt.Cursor(); got == ui.CursorPointer {
+			tt.MoveTo(ui.Point{X: dragX, Y: dragY})
+			if got := tt.Cursor(); got == s.CursorPointer {
 				t.Fatalf("drag strip should not show pointer cursor, got %v", got)
 			}
-			tt.ClickAt(dragX, dragY)
+			tt.ClickAt(ui.Point{X: dragX, Y: dragY})
 			if a.palette.open {
 				t.Fatal("clicking the toolbar drag strip opened the command palette")
 			}
 
 			// Right-clicking the drag strip still opens the toolbar context menu when a document is open.
 			if !tc.emptyDoc {
-				tt.RightClickAt(dragX, dragY)
-				if !slices.Contains(tt.Menu(), "自定义工具栏…") {
-					t.Fatalf("right-clicking toolbar drag strip did not open custom toolbar menu: %v", tt.Menu())
+				tt.RightClickAt(ui.Point{X: dragX, Y: dragY})
+				if !slices.Contains(uitest.Menu(tt), "自定义工具栏…") {
+					t.Fatalf("right-clicking toolbar drag strip did not open custom toolbar menu: %v", uitest.Menu(tt))
 				}
-				tt.CloseMenu()
+				uitest.CloseMenu(tt)
 			}
 
 			// Clicking the compact address pill still opens the command palette.
-			tt.Move(addr.X+addr.W/2, dragY)
-			if got := tt.Cursor(); got != ui.CursorPointer {
+			tt.MoveTo(ui.Point{X: addr.X + addr.W/2, Y: dragY})
+			if got := tt.Cursor(); got != s.CursorPointer {
 				t.Fatalf("address pill should show pointer cursor, got %v", got)
 			}
-			tt.ClickAt(addr.X+addr.W/2, dragY)
+			tt.ClickAt(ui.Point{X: addr.X + addr.W/2, Y: dragY})
 			if !a.palette.open {
 				t.Fatal("clicking the address pill did not open the command palette")
 			}

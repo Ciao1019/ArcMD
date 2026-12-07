@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo"
@@ -43,7 +44,7 @@ func TestDocumentMapToggleAndJump(t *testing.T) {
 	a.doc.ed.Engine.FocusBlock(b.ID)
 	tt.Frame()
 	selected, exists := tt.AccessByRole(ui.RoleButton, editor.BlockExcerpt(b))
-	if !exists || !selected.Checked {
+	if !exists || !selected.Selected {
 		t.Fatal("left caret did not select the corresponding right node")
 	}
 	r, ok := tt.Find(editor.BlockExcerpt(b))
@@ -52,7 +53,7 @@ func TestDocumentMapToggleAndJump(t *testing.T) {
 	}
 	// Move the caret away without another frame, then click the card.
 	a.doc.ed.Engine.FocusBlock(a.doc.ed.Doc.Blocks[0].ID)
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if got := a.doc.ed.Engine.LeafAt(a.doc.ed.Caret).Owner; got != b.ID {
 		t.Fatalf("map click selected %q; want %q", got, b.ID)
@@ -162,7 +163,7 @@ func TestDocumentMapFollowsCaretIntoTable(t *testing.T) {
 	tt.Frame()
 	table := d.Doc.Blocks[len(d.Doc.Blocks)-1]
 	item, ok := tt.AccessByRole(ui.RoleButton, editor.BlockExcerpt(table))
-	if !ok || !item.Checked || item.Bounds.H <= 0 || item.Bounds.W <= 0 {
+	if !ok || !item.Selected || item.Bounds.H <= 0 || item.Bounds.W <= 0 {
 		t.Fatalf("last cell did not reveal its table in the dock: %+v", item)
 	}
 }
@@ -178,9 +179,9 @@ func TestMapDividerAdjustsRichWidth(t *testing.T) {
 	}
 	start := a.doc.mapFraction
 	x, y := h.X+h.W/2, h.Y+h.H/2
-	tt.Press(x, y)
-	tt.Move(x-60, y)
-	tt.Release(x-60, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x - 60, Y: y})
+	tt.Release(ui.Point{X: x - 60, Y: y})
 	tt.Frame()
 	if a.doc.mapFraction <= start {
 		t.Fatalf("dock fraction %v → %v", start, a.doc.mapFraction)
@@ -188,7 +189,7 @@ func TestMapDividerAdjustsRichWidth(t *testing.T) {
 }
 
 func TestDocumentMapRefreshesSavedWhiteboard(t *testing.T) {
-	a, _ := newTestApp(t)
+	a, tt := newTestApp(t)
 	const asset = "assets/diagram.excalidraw.svg"
 	scene := whiteboard.NewScene()
 	shape := whiteboard.NewElement(whiteboard.KindRectangle, 0, 0, 90, 60)
@@ -208,7 +209,8 @@ func TestDocumentMapRefreshesSavedWhiteboard(t *testing.T) {
 	save("red")
 	openSample(t, a, "Board.arcmd", "# Board\n\n![Diagram]("+asset+")")
 	toggleDocumentMap(a.doc)
-	tt := ui.NewTester(a.View, 1480, 880)
+	a.modelChanged()
+	tt.Resize(1480, 880)
 	count := func() (red, blue int) {
 		t.Helper()
 		tt.Frame()
@@ -232,7 +234,7 @@ func TestDocumentMapRefreshesSavedWhiteboard(t *testing.T) {
 	}
 	r1, b1 := count()
 	v, _ := tt.Find("思维导图画布")
-	tt.Pinch(v.X+v.W/2, v.Y+v.H/2, 1.03)
+	tt.Pinch(ui.Point{X: v.X + v.W/2, Y: v.Y + v.H/2}, 1.03)
 	red, _ := count()
 	if red < 100 {
 		t.Fatalf("whiteboard disappeared during pinch: %d red pixels, initially %d", red, r1)
@@ -274,6 +276,7 @@ func TestDocumentMapShortcutPaletteCloseAndResponsive(t *testing.T) {
 	// Command Palette reaches mind map toggle and layout commands.
 	a.openPalette()
 	a.palette.query = "展开思维导图"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -282,6 +285,7 @@ func TestDocumentMapShortcutPaletteCloseAndResponsive(t *testing.T) {
 	}
 	a.openPalette()
 	a.palette.query = "思维导图：切换为双侧布局"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -290,7 +294,7 @@ func TestDocumentMapShortcutPaletteCloseAndResponsive(t *testing.T) {
 	}
 
 	// Narrow width (< 580 card width) stacks editor and mind map vertically.
-	tt.SetSize(520, 760)
+	tt.Resize(520, 760)
 	settle(tt)
 	if _, ok := tt.Find("调整思维导图高度"); !ok {
 		t.Fatal("narrow width did not switch mind map splitter to vertical stack")
@@ -344,7 +348,7 @@ func TestDocumentMapNodeAndCanvasContextMenus(t *testing.T) {
 	if err := tt.RightClick("架构设计"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("聚焦此分支"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "聚焦此分支"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -369,7 +373,7 @@ func TestDocumentMapNodeAndCanvasContextMenus(t *testing.T) {
 	if err := tt.RightClick("架构设计"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("下移分支"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "下移分支"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -387,7 +391,7 @@ func TestDocumentMapNodeAndCanvasContextMenus(t *testing.T) {
 	if err := tt.RightClick("架构设计"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("添加", "添加子节点"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "添加", "添加子节点"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -401,7 +405,7 @@ func TestDocumentMapNodeAndCanvasContextMenus(t *testing.T) {
 	if err := tt.RightClick("架构设计"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("仅删除当前节点"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "仅删除当前节点"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -415,7 +419,7 @@ func TestDocumentMapNodeAndCanvasContextMenus(t *testing.T) {
 	if err := tt.RightClick("开发计划"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("删除整个分支"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "删除整个分支"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -429,7 +433,7 @@ func TestDocumentMapNodeAndCanvasContextMenus(t *testing.T) {
 	if err := tt.RightClick("架构设计"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("提取为新文档"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "提取为新文档"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -454,7 +458,7 @@ func TestDocumentMapNodeAndCanvasContextMenus(t *testing.T) {
 	if err := tt.RightClick("开发计划"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("导出分支为", "PNG 图片…"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "导出分支为", "PNG 图片…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -471,7 +475,7 @@ func TestDocumentMapNodeAndCanvasContextMenus(t *testing.T) {
 	if err := tt.RightClick("开发计划"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("导出分支为", "SVG 矢量图…"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "导出分支为", "SVG 矢量图…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -485,8 +489,8 @@ func TestDocumentMapNodeAndCanvasContextMenus(t *testing.T) {
 	if !ok {
 		t.Fatal("missing mind map canvas")
 	}
-	tt.RightClickAt(vp.X+8, vp.Y+8)
-	if err := tt.ChooseMenuItem("仅看标题大纲"); err != nil {
+	tt.RightClickAt(ui.Point{X: vp.X + 8, Y: vp.Y + 8})
+	if err := uitest.ChooseMenuItem(tt, "仅看标题大纲"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -496,16 +500,16 @@ func TestDocumentMapNodeAndCanvasContextMenus(t *testing.T) {
 	if _, ok := tt.Find("搭建脚手架"); ok {
 		t.Fatal("list item should be hidden in headings-only mode")
 	}
-	tt.RightClickAt(vp.X+8, vp.Y+8)
-	if err := tt.ChooseMenuItem("仅看标题大纲"); err != nil {
+	tt.RightClickAt(ui.Point{X: vp.X + 8, Y: vp.Y + 8})
+	if err := uitest.ChooseMenuItem(tt, "仅看标题大纲"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if a.doc.mindMap.HeadingsOnly() {
 		t.Fatal("headings only toggle did not deactivate")
 	}
-	tt.RightClickAt(vp.X+8, vp.Y+8)
-	if err := tt.ChooseMenuItem("显示层级", "仅显示第 1 层"); err != nil {
+	tt.RightClickAt(ui.Point{X: vp.X + 8, Y: vp.Y + 8})
+	if err := uitest.ChooseMenuItem(tt, "显示层级", "仅显示第 1 层"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

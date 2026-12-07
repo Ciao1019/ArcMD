@@ -9,6 +9,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/ui"
 )
 
 const codeCardShowcaseSample = `# Ray.so 代码卡片与折叠交互
@@ -64,7 +65,7 @@ func TestCodeCardSnapshot(t *testing.T) {
 			a.refreshTree()
 			a.open("CodeCard.arcmd")
 
-			tt.SetSize(1280, 820)
+			tt.Resize(1280, 820)
 			tt.SetDark(tc.dark)
 			for range 4 {
 				tt.Frame()
@@ -114,7 +115,7 @@ func TestCodeCardSnapshot(t *testing.T) {
 			// Hover the first code card (computed after any Q&A panel layout settles)
 			// so its window dots warm to coral/amber/emerald and header action pills appear.
 			if bounds, ok := tt.Find("文档"); ok {
-				tt.Move(bounds.X+ed.Padding()+120, bounds.Y+205)
+				tt.MoveTo(ui.Point{X: bounds.X + ed.Padding() + 120, Y: bounds.Y + 205})
 				tt.Frame()
 				tt.Advance(400 * time.Millisecond)
 				tt.Frame()

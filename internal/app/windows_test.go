@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
@@ -11,7 +12,7 @@ import (
 type fakeWindow struct {
 	focused, closed int
 	title           string
-	view            func(*ui.Context)
+	view            func()
 	close           func() bool
 }
 
@@ -22,7 +23,7 @@ func (w *fakeWindow) SetTitle(s string) { w.title = s }
 func TestDocumentInItsOwnWindow(t *testing.T) {
 	a, tt := newTestApp(t)
 	var made []*fakeWindow
-	a.newWindow = func(title string, view func(*ui.Context), close func() bool) windowHandle {
+	a.newWindow = func(title string, view func(), close func() bool) windowHandle {
 		w := &fakeWindow{title: title, view: view, close: close}
 		made = append(made, w)
 		return w
@@ -36,8 +37,8 @@ func TestDocumentInItsOwnWindow(t *testing.T) {
 	if err := tt.RightClick("Ideas"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("在新窗口中打开"); err != nil {
-		t.Fatal(err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "在新窗口中打开"); err != nil {
+		t.Fatal(err, uitest.Menu(tt))
 	}
 	tt.Frame()
 	if len(made) != 1 || len(a.windows) != 1 || a.windows[0].doc != moved {

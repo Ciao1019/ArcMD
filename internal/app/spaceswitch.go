@@ -5,6 +5,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -115,7 +116,12 @@ func (a *App) pagerSettle(index int, from float64) {
 		p.spring = nil
 		return
 	}
-	p.spring = &pagerSpring{index: index, start: a.now, x0: x0, v0: v0}
+	start := a.now
+	if a.services != nil {
+		start = a.services.Now()
+	}
+	p.spring = &pagerSpring{index: index, start: start, x0: x0, v0: v0}
+	a.modelChanged()
 }
 
 // pagerOffset is the strip's offset from the active page this frame, in
@@ -135,13 +141,10 @@ func (a *App) pagerOffset() float64 {
 // pagerScroll reads the scrolling over the sidebar: a gesture that goes
 // sideways first is a swipe between spaces, which it takes; one that goes
 // down first scrolls the list. It reports whether it took the event.
-func (a *App) pagerScroll(ev ui.InputEvent) bool {
-	if ev.Kind != ui.InputScroll {
-		return false
-	}
+func (a *App) pagerScroll(ev ui.ScrollEvent, now time.Time) bool {
 	p := &a.pager
-	fresh := p.axis == axisNone || ev.Time.Sub(p.last) > swipeLift || !ev.Momentum && p.momentum
-	p.last, p.momentum = ev.Time, ev.Momentum
+	fresh := p.axis == axisNone || now.Sub(p.last) > swipeLift || !ev.Momentum && p.momentum
+	p.last, p.momentum = now, ev.Momentum
 	if fresh {
 		if p.axis == axisHorizontal {
 			a.endSwipe()
@@ -160,7 +163,7 @@ func (a *App) pagerScroll(ev ui.InputEvent) bool {
 			p.axis = axisDone
 			return true
 		}
-		a.trackSwipe(ev.DX, ev.Time)
+		a.trackSwipe(ev.DX, now)
 		return true
 	case axisDone:
 		return true
@@ -177,7 +180,7 @@ func (a *App) pagerScroll(ev ui.InputEvent) bool {
 		if abs32(p.sx) > abs32(p.sy)*1.2 && len(a.state.Spaces) > 1 {
 			p.axis = axisHorizontal
 			p.travel, p.samples, p.velocity, p.spring = 0, p.samples[:0], 0, nil
-			a.trackSwipe(p.sx, ev.Time)
+			a.trackSwipe(p.sx, now)
 			return true
 		}
 		p.axis = axisVertical
@@ -259,11 +262,12 @@ func (a *App) endSwipe() {
 // pagerTick lands a swipe whose fingers lifted with no momentum after it,
 // and ends a spring before the frame derives its look. It runs even when
 // the sidebar is hidden, so the window's tint can still reach its target.
-func (a *App) pagerTick(c *ui.Context) {
+func (a *App) pagerTick() {
+	c := ui.Current()
 	p := &a.pager
 	if p.axis == axisHorizontal {
 		if wait := swipeLift - c.Now().Sub(p.last); wait > 0 {
-			c.After(wait)
+			a.wakeModelAfter(wait)
 		} else {
 			a.endSwipe()
 		}
@@ -279,7 +283,7 @@ func (a *App) pagerTick(c *ui.Context) {
 		p.spring = nil
 		return
 	}
-	c.AnimationFrame()
+	a.modelChanged()
 }
 
 // activeIndex is the place of the active space in the list.
@@ -350,7 +354,7 @@ func mixLooks(x, y spaceLook, f float32) spaceLook {
 	// is, over the material, when either is: an opaque look's colors
 	// cover it whole, so each end paints as that look alone does.
 	xs, ys := resample(x.stops, 5), resample(y.stops, 5)
-	out.stops = make([]ui.Color, len(xs))
+	out.stops = make([]style.Color, len(xs))
 	for i := range xs {
 		out.stops[i] = mixColor(xs[i], ys[i], f)
 	}
@@ -367,7 +371,7 @@ func mixLooks(x, y spaceLook, f float32) spaceLook {
 // laid over anything the mix moves evenly from the one to the other: a
 // see-through light look mixed with an opaque dark one does not linger
 // light and then darken all at once.
-func mixColor(x, y ui.Color, f float32) ui.Color {
+func mixColor(x, y style.Color, f float32) style.Color {
 	if f <= 0 {
 		return x
 	}
@@ -377,18 +381,18 @@ func mixColor(x, y ui.Color, f float32) ui.Color {
 	ax, ay := float32(x.A)/255, float32(y.A)/255
 	a := ax + (ay-ax)*f
 	if a <= 0 {
-		return ui.RGBA(0, 0, 0, 0)
+		return style.RGBA(0, 0, 0, 0)
 	}
 	ch := func(cx, cy uint8) uint8 {
 		v := (float32(cx)*ax + (float32(cy)*ay-float32(cx)*ax)*f) / a
 		return uint8(min(max(v+0.5, 0), 255))
 	}
-	return ui.RGBA(ch(x.R, y.R), ch(x.G, y.G), ch(x.B, y.B), a)
+	return style.RGBA(ch(x.R, y.R), ch(x.G, y.G), ch(x.B, y.B), a)
 }
 
 // resample is a gradient's colors at n points spread from top to bottom.
-func resample(stops []ui.Color, n int) []ui.Color {
-	out := make([]ui.Color, n)
+func resample(stops []style.Color, n int) []style.Color {
+	out := make([]style.Color, n)
 	for k := range out {
 		if len(stops) == 1 {
 			out[k] = stops[0]

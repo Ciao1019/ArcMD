@@ -71,7 +71,7 @@ func TestGIFFrames(t *testing.T) {
 
 func TestInsertedLargeAnimatedGIFPlaysAndSurvivesPixelRelease(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1200, 900)
+	tt.Resize(1200, 900)
 
 	// 800x450 x 60 frames = 21.6M pixels, which previously exceeded the 16M cap
 	// in v0.5.7 and froze permanently on frame 0.
@@ -115,7 +115,7 @@ func TestInsertedLargeAnimatedGIFPlaysAndSurvivesPixelRelease(t *testing.T) {
 
 	// Align to frame 0 (even 100ms slot -> red), then step 100ms to frame 1 (odd -> blue).
 	const twoFrames = 200 * time.Millisecond
-	rem := time.Duration(tt.Now().UnixNano()) % twoFrames
+	rem := time.Duration(a.services.Now().UnixNano()) % twoFrames
 	if rem < 0 {
 		rem += twoFrames
 	}

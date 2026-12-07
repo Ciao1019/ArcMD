@@ -5,8 +5,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -77,6 +79,7 @@ func (a *App) openCustomToolbar() {
 	a.palette.open = false
 	a.settingsOpen = false
 	a.toolbarModal.open = true
+	a.modelChanged()
 }
 
 func (a *App) activeToolbarItems() []string {
@@ -257,7 +260,7 @@ func (a *App) runToolbarItem(d *document, id string) {
 			ed.InsertMathBlock()
 		case "inline-math":
 			ed.InsertInlineMath()
-			ed.RequestFocus = true
+			ed.Focus()
 		case "callout":
 			ed.InsertCalloutBlock()
 		case "task":
@@ -276,38 +279,39 @@ func (a *App) runToolbarItem(d *document, id string) {
 			ed.InsertColumnsBlock()
 		case "mermaid":
 			ed.InsertMermaidFlowchart()
-			ed.RequestFocus = true
+			ed.Focus()
 		case "whiteboard":
 			ed.InsertWhiteboard()
-			ed.RequestFocus = true
+			ed.Focus()
 		case "bold":
 			ed.Wrap("**")
-			ed.RequestFocus = true
+			ed.Focus()
 		case "italic":
 			ed.Wrap("*")
-			ed.RequestFocus = true
+			ed.Focus()
 		case "underline":
 			ed.Wrap("_")
-			ed.RequestFocus = true
+			ed.Focus()
 		case "strike":
 			ed.Wrap("~~")
-			ed.RequestFocus = true
+			ed.Focus()
 		case "inline-code":
 			ed.Wrap("`")
-			ed.RequestFocus = true
+			ed.Focus()
 		case "annotate":
 			ed.ToggleQuickAnnotation()
 		}
 	})
 }
 
-func (a *App) customToolbarContextMenu(m *ui.Menu) {
-	if menuItem(m, iconSliders, i18n.T("自定义工具栏…")).Chosen() {
+func (a *App) customToolbarContextMenu(m *editor.PopupMenu) {
+	menuItem(m, iconSliders, i18n.T("自定义工具栏…")).OnClick(func() {
 		a.openCustomToolbar()
-	}
+	})
 }
 
-func (a *App) customToolbarCorner(c *ui.Context, d *document, cardWidth float32) {
+func (a *App) customToolbarCorner(d *document, cardWidth float32) {
+	c := ui.Current()
 	if cardWidth > 0 && cardWidth < minToolbarCardWidth {
 		return
 	}
@@ -324,8 +328,8 @@ func (a *App) customToolbarCorner(c *ui.Context, d *document, cardWidth float32)
 		}
 	}
 	t := c.Theme()
-	row := ui.Row(c.Key("custom-toolbar-strip")).Gap(2).AlignItems(ui.Center)
-	a.contextMenu(c, row, a.customToolbarContextMenu)
+	row := ui.Row().Key("custom-toolbar-strip").Style(s.Gap(2), s.Align(s.Center))
+	a.contextMenu(row, a.customToolbarContextMenu)
 	row.Children(func() {
 		for _, id := range items[:maxInline] {
 			def, ok := toolbarItemByID[id]
@@ -340,24 +344,24 @@ func (a *App) customToolbarCorner(c *ui.Context, d *document, cardWidth float32)
 			} else if disabled && d.ed != nil && d.ed.ReadOnly {
 				tip = i18n.T("只读时不能修改格式")
 			}
-			btn := iconButton(c, "quick-"+id, def.icon, i18n.T(def.label), tip, disabled)
-			a.contextMenu(c, btn, a.customToolbarContextMenu)
+			btn := iconButton("quick-"+id, def.icon, i18n.T(def.label), tip, disabled)
+			a.contextMenu(btn, a.customToolbarContextMenu)
 			if !disabled && a.toolbarItemActive(d, id) {
 				if !a.inWindow(d) && a.split == nil {
-					btn.Background(glass(t))
+					btn.Style(s.Background(glass(t)))
 				} else {
-					btn.Background(t.Accent.Alpha(0.14))
+					btn.Style(s.Background(s.Palette.Accent.Alpha(0.14)))
 				}
 			}
-			if btn.Clicked() {
+			btn.OnClick(func() {
 				a.runToolbarItem(d, id)
-			}
+			})
 		}
 		if maxInline < len(items) {
 			rest := items[maxInline:]
-			more := iconButton(c, "quick-overflow", iconChevronsRight, i18n.T("更多快捷工具"), i18n.T("更多快捷工具"), false).Role(ui.RoleMenuButton)
-			a.contextMenu(c, more, a.customToolbarContextMenu)
-			a.menuButton(c, more, func(m *ui.Menu) {
+			more := iconButton("quick-overflow", iconChevronsRight, i18n.T("更多快捷工具"), i18n.T("更多快捷工具"), false).Role(ui.RoleMenuButton)
+			a.contextMenu(more, a.customToolbarContextMenu)
+			a.menuButton(more, func(m *editor.PopupMenu) {
 				for _, id := range rest {
 					def, ok := toolbarItemByID[id]
 					if !ok {
@@ -373,181 +377,187 @@ func (a *App) customToolbarCorner(c *ui.Context, d *document, cardWidth float32)
 					if def.shortcut != "" {
 						item = a.menuKey(item, def.shortcut)
 					}
-					if item.Chosen() {
+					item.OnClick(func() {
 						a.runToolbarItem(d, id)
-					}
+					})
 				}
 				m.Separator()
-				if menuItem(m, iconSettings, i18n.T("自定义工具栏…")).Chosen() {
+				menuItem(m, iconSettings, i18n.T("自定义工具栏…")).OnClick(func() {
 					a.openCustomToolbar()
-				}
+				})
 			})
 		}
 		if !d.source {
-			ui.Box(c).Size(1, 14).Margin(0, 3).Background(separator(t))
+			ui.Box().Style(s.Width(1), s.Height(14)).Style(s.Margin(0, 3), s.Background(separator(t)))
 		}
 	})
 }
 
-func (a *App) customToolbarView(c *ui.Context) {
+func (a *App) customToolbarView() {
+	c := ui.Current()
 	if !a.toolbarModal.open {
 		return
 	}
-	winW, winH := c.Size()
+
+	winW, winH := c.Size().Get().Width, c.Size().Get().Height
 	modalW := min(float32(576), winW-c.Theme().Space(20))
 	modalH := min(float32(592), winH-96)
 
-	a.spaceModal(c, "custom-toolbar", &a.toolbarModal.open, func(t *ui.Theme) {
-		items := a.activeToolbarItems()
-		ui.Column(c.Key("custom-toolbar-body")).Size(modalW, modalH).Gap(12).Children(func() {
-			// Header
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, i18n.T("自定义工具栏")).FontSize(17).FontWeight(600)
-					ui.Text(c, i18n.T("将常用操作放在文档右上角，修改实时生效。")).FontSize(12).TextColor(t.TextMuted)
-				})
-				if a.button(c, "toolbar-preset-common", i18n.T("常用写作工具"), sbtnSecondary, false).Clicked() {
-					a.applyToolbarPreset(toolbarCommonPreset)
-				}
-				if a.button(c, "toolbar-clear", i18n.T("清空"), sbtnSecondary, len(items) == 0).Clicked() {
-					a.clearToolbarItems()
-				}
-			})
-
-			// Active toolbar strip with reorder & remove controls
-			ui.Column(c.Key("toolbar-active-strip")).Radius(10).Background(t.Text.Alpha(0.04)).Border(1, t.Text.Alpha(0.07)).Padding(10, 12).Gap(8).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, i18n.T("当前工具栏顺序")).FontSize(12).FontWeight(500).TextColor(t.TextMuted).Grow(1)
-					ui.Text(c, fmt.Sprintf(i18n.T("已启用 %d 项"), len(items))).FontSize(11.5).TextColor(t.TextMuted)
-				})
-				if len(items) == 0 {
-					ui.Row(c).Height(32).Center().Children(func() {
-						ui.Text(c, i18n.T("暂未启用快捷按钮 · 点击下方项目或「常用写作工具」添加")).FontSize(12.5).TextColor(t.TextMuted)
+	a.spaceModal("custom-toolbar", &a.toolbarModal.open, func(t *ui.Theme) {
+		modelView(a, func() uint64 { return a.optionsRevision }, func() {
+			items := a.activeToolbarItems()
+			ui.Column().Key("custom-toolbar-body").Style(s.Width(modalW), s.Height(modalH)).Style(s.Gap(12)).Children(func() {
+				// Header
+				ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						ui.Text(i18n.T("自定义工具栏")).Style(s.FontSize(17), s.FontWeight(600))
+						ui.Text(i18n.T("将常用操作放在文档右上角，修改实时生效。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 					})
-					return
-				}
-				const cols = 3
-				ui.Scroll(c.Key("toolbar-active-scroll")).MaxHeight(108).MinHeight(0).Gap(6).Children(func() {
-					for rowStart := 0; rowStart < len(items); rowStart += cols {
-						rowEnd := min(rowStart+cols, len(items))
-						ui.Row(c.Key(fmt.Sprintf("active-row-%d", rowStart))).Gap(6).AlignItems(ui.Center).Children(func() {
-							for idx := rowStart; idx < rowEnd; idx++ {
-								id := items[idx]
-								def, ok := toolbarItemByID[id]
-								if !ok {
-									continue
-								}
-								pos := idx
-								label := i18n.T(def.label)
-								ui.Row(c.Key("active-chip:"+id)).Basis(0).Grow(1).MinWidth(0).Height(30).Padding(0, 6, 0, 8).Gap(4).
-									Radius(7).Background(t.Text.Alpha(0.05)).Border(1, t.Text.Alpha(0.08)).AlignItems(ui.Center).Children(func() {
-									ui.Icon(c, def.icon).FontSize(14).TextColor(t.Accent)
-									ui.Text(c, label).FontSize(12.5).FontWeight(500).SingleLine().Grow(1).MinWidth(0)
-									toolbarChipStepBtn(c, "move-left:"+id, "←", i18n.T("左移")+" "+label, pos == 0, func() {
-										a.moveToolbarItem(pos, -1)
-									})
-									toolbarChipStepBtn(c, "move-right:"+id, "→", i18n.T("右移")+" "+label, pos == len(items)-1, func() {
-										a.moveToolbarItem(pos, 1)
-									})
-									toolbarChipStepBtn(c, "remove:"+id, "×", i18n.T("移除")+" "+label, false, func() {
-										a.removeToolbarItem(id)
-									})
-								})
-							}
-							for pad := rowEnd - rowStart; pad < cols; pad++ {
-								ui.Box(c.Key(fmt.Sprintf("active-pad-%d-%d", rowStart, pad))).Basis(0).Grow(1)
-							}
-						})
-					}
+					a.button("toolbar-preset-common", i18n.T("常用写作工具"), sbtnSecondary, false).OnClick(func() {
+						a.applyToolbarPreset(toolbarCommonPreset)
+					})
+					a.button("toolbar-clear", i18n.T("清空"), sbtnSecondary, len(items) == 0).OnClick(func() {
+						a.clearToolbarItems()
+					})
 				})
-			})
 
-			// Grouped grid of all 23 actions
-			ui.Scroll(c.Key("toolbar-catalog")).Grow(1).MinHeight(0).Gap(12).Children(func() {
-				for _, g := range toolbarGroups {
-					var groupDefs []toolbarItemDef
-					for _, def := range toolbarItemDefs {
-						if def.group == g {
-							groupDefs = append(groupDefs, def)
-						}
+				// Active toolbar strip with reorder & remove controls
+				ui.Column().Key("toolbar-active-strip").Style(s.Radius(10), s.Background(t.Text.Alpha(0.04)), s.BorderWidth(1), s.BorderColor(t.Text.Alpha(0.07)), s.Padding(10, 12), s.Gap(8)).Children(func() {
+					ui.Row().Style(s.Align(s.Center)).Children(func() {
+						ui.Text(i18n.T("当前工具栏顺序")).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(t.TextMuted), s.Grow(1))
+						ui.Textf(i18n.T("已启用 %d 项"), len(items)).Style(s.FontSize(11.5), s.TextColor(t.TextMuted))
+					})
+					if len(items) == 0 {
+						ui.Row().Style(s.Height(32), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Text(i18n.T("暂未启用快捷按钮 · 点击下方项目或「常用写作工具」添加")).Style(s.FontSize(12.5), s.TextColor(t.TextMuted))
+						})
+						return
 					}
-					ui.Column(c.Key("group:" + g)).Gap(6).Children(func() {
-						ui.Text(c, i18n.T(g)).FontSize(12).FontWeight(600).TextColor(t.TextMuted)
-						const gridCols = 4
-						for r := 0; r < len(groupDefs); r += gridCols {
-							end := min(r+gridCols, len(groupDefs))
-							ui.Row(c.Key(fmt.Sprintf("row-%s-%d", g, r))).Gap(8).AlignItems(ui.Center).Children(func() {
-								for _, def := range groupDefs[r:end] {
-									itemDef := def
-									on := slices.Contains(items, itemDef.id)
-									label := i18n.T(itemDef.label)
-									tile := ui.Row(c.Key("toggle:" + itemDef.id)).Basis(0).Grow(1).MinWidth(0).Height(34).PaddingX(9).Gap(7).
-										Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().
-										Role(ui.RoleCheckBox).Label(label).Checked(on).Tooltip(a.toolbarItemTooltip(itemDef))
-									if on {
-										tile.Background(t.Accent.Alpha(0.14)).Border(1, t.Accent.Alpha(0.45))
-									} else {
-										tile.Background(t.Text.Alpha(0.035)).Border(1, t.Text.Alpha(0.06))
-										if tile.Hovered() {
-											tile.Background(hoverFill(t))
-										}
+					const cols = 3
+					ui.ScrollView().Key("toolbar-active-scroll").Style(s.MaxHeight(108), s.MinHeight(0), s.Gap(6)).Children(func() {
+						for rowStart := 0; rowStart < len(items); rowStart += cols {
+							rowEnd := min(rowStart+cols, len(items))
+							ui.Row().Key(fmt.Sprintf("active-row-%d", rowStart)).Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+								for idx := rowStart; idx < rowEnd; idx++ {
+									id := items[idx]
+									def, ok := toolbarItemByID[id]
+									if !ok {
+										continue
 									}
-									tile.Children(func() {
-										iconCol := t.Text.Alpha(0.72)
-										if on {
-											iconCol = t.Accent
-										}
-										ui.Icon(c, itemDef.icon).FontSize(15).TextColor(iconCol)
-										txt := ui.Text(c, label).FontSize(12.5).SingleLine().Grow(1).MinWidth(0)
-										if on {
-											txt.FontWeight(500)
-										}
-										if on {
-											ui.Icon(c, iconCheck).FontSize(13).TextColor(t.Accent)
-										}
+									pos := idx
+									label := i18n.T(def.label)
+									ui.Row().Key("active-chip:"+id).Style(s.Basis(0), s.Grow(1), s.MinWidth(0), s.Height(30), s.Padding(0, 6, 0, 8), s.Gap(4), s.Radius(7), s.Background(t.Text.Alpha(0.05)), s.BorderWidth(1), s.BorderColor(t.Text.Alpha(0.08)), s.Align(s.Center)).Children(func() {
+										ui.Icon(def.icon).Style(s.FontSize(14), s.TextColor(t.Accent))
+										ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(500), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+										toolbarChipStepBtn("move-left:"+id, "←", i18n.T("左移")+" "+label, pos == 0, func() {
+											a.moveToolbarItem(pos, -1)
+										})
+										toolbarChipStepBtn("move-right:"+id, "→", i18n.T("右移")+" "+label, pos == len(items)-1, func() {
+											a.moveToolbarItem(pos, 1)
+										})
+										toolbarChipStepBtn("remove:"+id, "×", i18n.T("移除")+" "+label, false, func() {
+											a.removeToolbarItem(id)
+										})
 									})
-									if tile.Clicked() {
-										a.toggleToolbarItem(itemDef.id)
-									}
 								}
-								for pad := end - r; pad < gridCols; pad++ {
-									ui.Box(c.Key(fmt.Sprintf("pad-%s-%d-%d", g, r, pad))).Basis(0).Grow(1)
+								for pad := rowEnd - rowStart; pad < cols; pad++ {
+									ui.Box().Key(fmt.Sprintf("active-pad-%d-%d", rowStart, pad)).Style(s.Basis(0), s.Grow(1))
 								}
 							})
 						}
 					})
-				}
-			})
+				})
 
-			// Footer
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.Spacer(c)
-				if a.button(c, "toolbar-done", i18n.T("完成"), sbtnPrimary, false).Clicked() {
-					a.toolbarModal.open = false
-				}
+				// Grouped grid of all 23 actions
+				ui.ScrollView().Key("toolbar-catalog").Style(s.Grow(1), s.MinHeight(0), s.Gap(12)).Children(func() {
+					for _, g := range toolbarGroups {
+						var groupDefs []toolbarItemDef
+						for _, def := range toolbarItemDefs {
+							if def.group == g {
+								groupDefs = append(groupDefs, def)
+							}
+						}
+						ui.Column().Key("group:" + g).Style(s.Gap(6)).Children(func() {
+							ui.Text(i18n.T(g)).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(t.TextMuted))
+							const gridCols = 4
+							for r := 0; r < len(groupDefs); r += gridCols {
+								end := min(r+gridCols, len(groupDefs))
+								ui.Row().Key(fmt.Sprintf("row-%s-%d", g, r)).Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+									for _, def := range groupDefs[r:end] {
+										itemDef := def
+										on := slices.Contains(items, itemDef.id)
+										label := i18n.T(itemDef.label)
+										tile := ui.Row().Key("toggle:"+itemDef.id).Style(s.Basis(0), s.Grow(1), s.MinWidth(0), s.Height(34), s.Padding(0, 9, 0, 9), s.Gap(7), s.Radius(8), s.Align(s.Center), s.Cursor(s.CursorPointer)).Focusable().
+											Role(ui.RoleCheckBox).Label(label).Checked(on).Tooltip(a.toolbarItemTooltip(itemDef))
+										if on {
+											tile.Style(s.Background(t.Accent.Alpha(0.14))).Style(s.BorderWidth(1), s.BorderColor(t.Accent.Alpha(0.45)))
+										} else {
+											tile.Style(s.Background(t.Text.Alpha(0.035))).Style(s.BorderWidth(1), s.BorderColor(t.Text.Alpha(0.06)))
+											tile.Style(s.Hover(s.Background(hoverFill(t))))
+										}
+										tile.Children(func() {
+											iconCol := t.Text.Alpha(0.72)
+											if on {
+												iconCol = t.Accent
+											}
+											ui.Icon(itemDef.icon).Style(s.FontSize(15), s.TextColor(iconCol))
+											txt := ui.Text(label).Style(s.FontSize(12.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+											if on {
+												txt.Style(s.FontWeight(s.Weight(500)))
+											}
+											if on {
+												ui.Icon(iconCheck).Style(s.FontSize(13), s.TextColor(t.Accent))
+											}
+										})
+										tile.OnClick(func() {
+											a.toggleToolbarItem(itemDef.id)
+										})
+									}
+									for pad := end - r; pad < gridCols; pad++ {
+										ui.Box().Key(fmt.Sprintf("pad-%s-%d-%d", g, r, pad)).Style(s.Basis(0), s.Grow(1))
+									}
+								})
+							}
+						})
+					}
+				})
+
+				// Footer
+				ui.Row().Style(s.Align(s.Center)).Children(func() {
+					ui.Spacer()
+					a.button("toolbar-done", i18n.T("完成"), sbtnPrimary, false).OnClick(func() {
+						a.toolbarModal.open = false
+					})
+				})
 			})
 		})
 	})
 }
 
-func toolbarChipStepBtn(c *ui.Context, key, symbol, label string, disabled bool, onClick func()) {
+func toolbarChipStepBtn(key, symbol, label string, disabled bool, onClick func()) {
+	c := ui.Current()
 	t := c.Theme()
-	b := ui.Box(c.Key(key)).Size(20, 20).Radius(5).Center().Focusable().Role(ui.RoleButton).
+	b := ui.Box().Key(key).Style(s.Width(20), s.Height(20)).Style(s.Radius(5), s.Align(s.Center), s.Justify(s.Center)).Focusable().Role(ui.RoleButton).
 		Label(label).Tooltip(label).Disabled(disabled)
-	col := t.Text.Alpha(0.68)
+	over := hoverState(b)
+	col := s.Palette.Text.Alpha(0.68)
 	if disabled {
-		col = t.Text.Alpha(0.22)
+		col = s.Palette.Text.Alpha(0.22)
 	} else {
-		b.Cursor(ui.CursorPointer)
-		if b.Hovered() {
-			b.Background(hoverFill(t))
-			col = t.Text
-		}
+		b.Style(s.Cursor(s.CursorPointer))
+		b.Style(s.Hover(s.Background(hoverFill(t))))
 	}
 	b.Children(func() {
-		ui.Text(c, symbol).FontSize(11.5).TextColor(col).NoWrap()
+		ui.Text(symbol).Style(s.FontSize(11.5), s.TextColor(func() s.Color {
+			if !disabled && over.Get() {
+				return s.Palette.Text
+			}
+			return col
+		}), s.NoWrap(true))
 	})
-	if !disabled && b.Clicked() {
-		onClick()
-	}
+	b.OnClick(func() {
+		if !disabled {
+			onClick()
+		}
+	})
 }

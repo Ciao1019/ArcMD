@@ -31,9 +31,9 @@ func TestNewWhiteboardDrawAndAutosave(t *testing.T) {
 	// Draw a rectangle via BoardView on the canvas and let autosave persist it.
 	tt.Key(0, ui.KeyR)
 	tt.Frame()
-	tt.Press(460, 220)
-	tt.Move(660, 340)
-	tt.Release(660, 340)
+	tt.Press(ui.Point{X: 460, Y: 220}, 0)
+	tt.MoveTo(ui.Point{X: 660, Y: 340})
+	tt.Release(ui.Point{X: 660, Y: 340})
 	tt.Frame()
 
 	if len(a.doc.board.Scene.Elements) != 1 {
@@ -76,9 +76,9 @@ func TestNewWhiteboardDrawAndAutosave(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyR)
 	tt.Frame()
-	tt.Press(460, 220)
-	tt.Move(660, 340)
-	tt.Release(660, 340)
+	tt.Press(ui.Point{X: 460, Y: 220}, 0)
+	tt.MoveTo(ui.Point{X: 660, Y: 340})
+	tt.Release(ui.Point{X: 660, Y: 340})
 	tt.Frame()
 	saveSettle(tt)
 	legacySaved, err := os.ReadFile(filepath.Join(root(a), "旧版白板.excalidraw"))
@@ -260,9 +260,9 @@ func TestTyporaCompatibleWhiteboardInsertAndInlineSave(t *testing.T) {
 	// Draw inside the open inline whiteboard canvas and verify it saves directly to disk SVG.
 	tt.Key(0, ui.KeyR)
 	tt.Frame()
-	tt.Press(600, 320)
-	tt.Move(740, 420)
-	tt.Release(740, 420)
+	tt.Press(ui.Point{X: 600, Y: 320}, 0)
+	tt.MoveTo(ui.Point{X: 740, Y: 420})
+	tt.Release(ui.Point{X: 740, Y: 420})
 	tt.Frame()
 
 	assetDisk, err := os.ReadFile(filepath.Join(root(a), filepath.FromSlash(imgURL)))
@@ -331,7 +331,7 @@ func TestWhiteboardUserLibraryPersistenceAndImport(t *testing.T) {
 	if !ok {
 		t.Fatal("expected '导入…' button in library drawer")
 	}
-	tt.ClickAt(impBounds.X+impBounds.W/2, impBounds.Y+impBounds.H/2)
+	tt.ClickAt(ui.Point{X: impBounds.X + impBounds.W/2, Y: impBounds.Y + impBounds.H/2})
 	tt.Frame()
 
 	if got := a.userWhiteboardLibrary(); len(got) != 1 || got[0].Name != "导入服务组件" {
@@ -368,7 +368,7 @@ func TestOpenEmbeddedWhiteboardAndRestoreWithoutBacklinkLookup(t *testing.T) {
 	if !ok {
 		t.Fatal("missing whiteboard embed")
 	}
-	tt.Move(preview.X+preview.W/2, preview.Y+preview.H/2)
+	tt.MoveTo(ui.Point{X: preview.X + preview.W/2, Y: preview.Y + preview.H/2})
 	if err := tt.Click("打开白板"); err != nil {
 		t.Fatal(err)
 	}
@@ -378,9 +378,9 @@ func TestOpenEmbeddedWhiteboardAndRestoreWithoutBacklinkLookup(t *testing.T) {
 			t.Fatal("embedded board did not open")
 		}
 		tt.Frame()
-		tt.Move(650, 310)
+		tt.MoveTo(ui.Point{X: 650, Y: 310})
 		pan := a.doc.board.PanY
-		tt.Scroll(650, 310, 0, 24)
+		tt.Scroll(ui.Point{X: 650, Y: 310}, 0, 24)
 		if a.doc.board.PanY == pan {
 			t.Fatal("scroll did not pan the open board")
 		}
@@ -436,7 +436,7 @@ func TestWhiteboardMentionLookupInBackground(t *testing.T) {
 	if !tt.HasText("引用了当前白板的文档") || !tt.HasText("Source") {
 		t.Fatal("missing Markdown embed in cold-index results")
 	}
-	tt.Move(800, 400)
+	tt.MoveTo(ui.Point{X: 800, Y: 400})
 	tt.Frame()
 	if a.doc.boardMentions.loading {
 		t.Fatal("unchanged popover restarted its scan")

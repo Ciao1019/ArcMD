@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -30,9 +31,10 @@ func TestGhostMatchesUpstreamPictures(t *testing.T) {
 	for _, f := range frames {
 		t.Run(f.Name, func(t *testing.T) {
 			var renderer botPainter
-			tt := ui.NewTester(func(c *ui.Context) {
-				c.Root().Background(white)
-				ui.Box(c).Size(48, 48).Draw(func(p *ui.Painter, r ui.Rect) {
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+				c.Root().Style(style.Background(white))
+				ui.Box().Style(style.Width(48), style.Height(48)).Draw(func(p *ui.Painter, r ui.Rect) {
 					renderer.draw(p, ui.Rect{X: r.X + 8, Y: r.Y + 11.2, W: 32, H: 32}, f.Pose)
 				})
 			}, 48, 48)
@@ -77,16 +79,21 @@ func TestGhostMatchesUpstreamPictures(t *testing.T) {
 
 func TestGhostPointerClickAndReducedMotion(t *testing.T) {
 	var s qaBotState
-	hidden, clipped := false, false
+	hidden, clipped := ui.NewSignal(false), ui.NewSignal(false)
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		builds++
-		c.Root().Background(white)
-		ui.Column(c).Fill().Clip().Padding(70).Children(func() {
-			if clipped {
-				ui.Box(c).Height(400).Shrink(0)
-			}
-			qaGhostAvatar(c, &s).Hidden(hidden)
+		c.Root().Style(style.Background(white))
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip), style.Padding(70)).Children(func() {
+			ui.Box().Style(style.Height(func() float32 { return 400 * b2f(clipped.Get()) }), style.NoShrink(true))
+			at := ui.NewSignal(windowPointer{})
+			c.Root().OnPointerMove(func(x, y float32) { at.Set(windowPointer{x, y, true}) }).OnHover(func(in bool) {
+				if !in {
+					at.Set(windowPointer{})
+				}
+			})
+			qaGhostAvatar(&s, func() (float32, float32, bool) { p := at.Get(); return p.x, p.y, p.inside }).Hidden(hidden.Get)
 		})
 	}, 220, 220)
 	label := "小幽灵，点击跳跃"
@@ -96,21 +103,21 @@ func TestGhostPointerClickAndReducedMotion(t *testing.T) {
 	}
 	advance := func(n int) {
 		for range n {
-			tt.Advance(time.Second / 60)
+			tt.Frame()
 		}
 	}
-	tt.Move(r.X+r.W+12, r.Y+4)
+	tt.MoveTo(ui.Point{X: r.X + r.W + 12, Y: r.Y + 4})
 	advance(60)
 	if s.motion.ptrS < .9 || s.motion.ptrX < .5 || s.motion.pose.LookX <= 0 {
 		t.Fatalf("pointer did not attract head and eyes: %+v", s.motion.pose)
 	}
 	right := s.motion.pose.Yaw
-	tt.Move(r.X-12, r.Y+4)
+	tt.MoveTo(ui.Point{X: r.X - 12, Y: r.Y + 4})
 	advance(60)
 	if s.motion.pose.Yaw >= right || s.motion.ptrX > -.5 {
 		t.Fatal("head did not turn left with pointer")
 	}
-	tt.Move(215, 215)
+	tt.MoveTo(ui.Point{X: 215, Y: 215})
 	advance(60)
 	if s.motion.ptrS > .01 {
 		t.Fatal("pointer outside three head widths still attracts the ghost")
@@ -138,26 +145,27 @@ func TestGhostPointerClickAndReducedMotion(t *testing.T) {
 	before := bytes.Clone(tt.Image().Pix)
 	built := builds
 	advance(60)
-	if !bytes.Equal(before, tt.Image().Pix) || tt.FramePending() || builds != built {
+	if !bytes.Equal(before, tt.Image().Pix) || tt.FrameRequested() || builds != built {
 		t.Fatal("reduced-motion avatar did not rest")
 	}
 	if err := tt.Click(label); err != nil {
 		t.Fatal(err)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Fatal("reduced-motion click scheduled animation")
 	}
 	tt.SetPreferences(ui.Preferences{})
 	advance(1)
 	built = builds
 	advance(10)
-	if builds != built || !tt.FramePending() {
+	if builds != built || !tt.FrameRequested() {
 		t.Fatal("animation must repaint without rebuilding the view")
 	}
 	for _, kind := range []string{"hidden", "clipped"} {
-		hidden, clipped = kind == "hidden", kind == "clipped"
+		hidden.Set(kind == "hidden")
+		clipped.Set(kind == "clipped")
 		tt.Frame()
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Fatalf("%s ghost kept requesting frames", kind)
 		}
 	}
@@ -172,22 +180,26 @@ func TestGhostFollowsWaitingTurn(t *testing.T) {
 	s.turns = append(s.turns, turn)
 	stopped := false
 	s.cancel = func() { stopped = true }
+	a.modelChanged()
 	tt.Frame()
 	if !turn.avatar.initialized || !tt.HasText("正在查找…") || !tt.HasText("停止") {
 		t.Fatal("waiting ghost missing")
 	}
 	turn.apply(agent.Event{Kind: agent.ReasoningDelta, Text: "reasoning"})
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("思考中…") {
 		t.Fatal("reasoning status missing")
 	}
 	turn.apply(agent.Event{Kind: agent.TextDelta, Text: "正在整理结果"})
+	a.modelChanged()
 	tt.Frame()
 	qaAdvance(tt, 700*time.Millisecond)
 	if tt.HasText("思考中…") || !tt.HasText("正在整理结果") {
 		t.Fatal("streaming did not replace status")
 	}
 	turn.apply(agent.Event{Kind: agent.StepDone, Message: agent.Message{Calls: []agent.ToolCall{{Name: agent.ToolRead}}}})
+	a.modelChanged()
 	tt.Frame()
 	if len(turn.narratives) != 1 || turn.narratives[0].text != "正在整理结果" {
 		t.Fatalf("tool round discarded pre-tool narrative: %+v", turn.narratives)

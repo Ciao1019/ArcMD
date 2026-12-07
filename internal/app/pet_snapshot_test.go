@@ -81,7 +81,7 @@ func TestPetSnapshot(t *testing.T) {
 			}
 			a.refreshTree()
 			a.open("PetDemo.md")
-			tt.SetSize(960, 640)
+			tt.Resize(960, 640)
 			if tc.dark {
 				tt.SetDark(true)
 			}

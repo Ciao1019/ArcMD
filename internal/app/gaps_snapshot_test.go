@@ -7,6 +7,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestGapSnapshot(t *testing.T) {
@@ -24,7 +25,7 @@ func TestGapSnapshot(t *testing.T) {
 			}
 			a.refreshTree()
 			a.open("Ideas.arcmd")
-			tt.SetSize(1240, 760)
+			tt.Resize(1240, 760)
 			tt.SetDark(name == "dark")
 			tt.Frame()
 			tt.Advance(time.Second)
@@ -32,7 +33,7 @@ func TestGapSnapshot(t *testing.T) {
 			if !ok {
 				t.Fatal("no footer to find the end of the page by")
 			}
-			tt.Move(footer.X+200, footer.Y-22)
+			tt.MoveTo(ui.Point{X: footer.X + 200, Y: footer.Y - 22})
 			tt.Frame()
 			savePNG(t, filepath.Join(dir, "gap-"+name+".png"), tt)
 		})

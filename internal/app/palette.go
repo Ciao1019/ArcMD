@@ -13,10 +13,12 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/fuzzy"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -68,6 +70,7 @@ type palettePillMatch struct{}
 
 func (a *App) openPalette() {
 	a.palette = palette{open: true}
+	defer a.modelChanged()
 	// Other spaces' folders are read again for their documents' names,
 	// and the index takes in what changed since.
 	active := a.state.ActiveSpace()
@@ -649,7 +652,7 @@ func (a *App) actions() []action {
 			}
 			if mdzDoc.mdz.hasActivePage() {
 				if ed := mdzDoc.mdz.activeEditor(); ed != nil {
-					cmd(i18n.T("复制为纯文本"), a.keyLabel("copy-plain"), func() { ed.CopyPlainText(); ed.RequestFocus = true })
+					cmd(i18n.T("复制为纯文本"), a.keyLabel("copy-plain"), func() { ed.CopyPlainText(); ed.Focus() })
 				}
 			}
 			if mdzDoc.mdz.archive != nil && len(mdzDoc.mdz.pages) > 0 {
@@ -919,32 +922,30 @@ func (a *App) idleResults() []action {
 }
 
 // paletteView is the command bar, over the dimmed window.
-func (a *App) paletteView(c *ui.Context) {
+func (a *App) paletteView() {
+	c := ui.Current()
 	p := &a.palette
 	if !p.open {
 		return
 	}
-	winW, winH := c.Size()
+
+	winW, winH := c.Size().Get().Width, c.Size().Get().Height
 	width := min(float32(560), winW-80)
 	var bounds ui.Rect
 	if p.pane != nil && p.pane.bounds.W > 0 {
 		bounds = p.pane.bounds
 		width = min(width, max(float32(280), bounds.W-64))
 	}
-	panel := a.spaceModal(c, "palette", &p.open, func(t *ui.Theme) {
-		res := a.results()
-		if p.query != p.lastQuery {
-			p.lastQuery, p.index, p.confirm, p.reveal = p.query, 0, "", true
-		}
-		if c.Shortcut(0, ui.KeyDown) {
-			p.index++
+	a.spaceModal("palette", &p.open, func(t *ui.Theme) {
+		ui.Shortcut(0, ui.KeyDown, func() {
+			p.index = min(p.index+1, max(0, len(a.results())-1))
 			p.reveal = true
-		}
-		if c.Shortcut(0, ui.KeyUp) {
-			p.index--
+		})
+		ui.Shortcut(0, ui.KeyUp, func() {
+			p.index = max(0, p.index-1)
 			p.reveal = true
-		}
-		p.index = max(0, min(p.index, len(res)-1))
+		})
+
 		run := func(act action) {
 			a.runPaletteAction(act)
 		}
@@ -955,102 +956,119 @@ func (a *App) paletteView(c *ui.Context) {
 		if p.bookmarks {
 			placeholder = i18n.T("搜索书签")
 		}
-		ui.Column(c).Width(width).Gap(6).Children(func() {
-			input := a.textInput(c.Key("query"), &p.query).Placeholder(placeholder).
-				AutoFocus().Label(i18n.T("命令栏")).FontSize(16).Padding(10, 12)
-			if input.Submitted() && len(res) > 0 {
-				run(res[p.index])
-				return
-			}
-			if len(res) == 0 {
-				empty := i18n.T("没有匹配的结果")
-				switch {
-				case p.bookmarks && len(a.state.Bookmarks) == 0:
-					empty = i18n.T("还没有书签 · 按 ") + a.firstKey("bookmark") + i18n.T(" 标记当前段落")
-				case p.bookmarks:
-					empty = i18n.T("没有匹配的书签")
-				}
-				ui.Text(c, empty).TextColor(t.TextMuted).Padding(10, 12)
-				return
-			}
-			ui.Scroll(c.Key("palette-results")).MaxHeight(max(80, winH-190)).MinHeight(0).Children(func() {
-				for i, act := range res {
-					row := ui.Row(c.Key(i)).Gap(10).Padding(7, 12).Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(act.title)
-					confirming := act.danger && p.confirm == act.title
-					renamingMark := act.bookmark != nil && p.renameOn && sameBookmark(p.renaming, *act.bookmark)
-					if confirming {
-						row.Background(t.Danger.Alpha(0.14))
-					} else if i == p.index && renamingMark {
-						row.Background(t.Accent.Alpha(0.16))
-					} else if i != p.index && row.Hovered() {
-						row.Background(t.Text.Alpha(0.06))
-					}
-					if act.faded {
-						row.Opacity(.55)
-					}
-					if i == p.index && p.reveal {
-						row.ScrollIntoView()
-					}
-					if act.bookmark != nil && a.bookmarkRow(c, row, act) {
-						continue
-					}
-					row.Children(func() {
-						if i == p.index && !confirming {
-							ui.Box(c.Key("sel")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(7).
-								Background(t.Accent.Alpha(0.16)).PassThrough().
-								Transition(ui.ElementTransition{Duration: 90 * time.Millisecond, Ease: ui.EaseOut, Match: palettePillMatch{}})
-						}
-						ui.Text(c, act.kind).FontSize(11).TextColor(t.TextMuted).Width(64).NoWrap()
-						if act.snippet == "" {
-							title := ui.Text(c, act.title).Grow(1).SingleLine().MinWidth(0)
-							if act.danger {
-								title.TextColor(t.Danger)
-							}
-							if confirming {
-								ui.Text(c, i18n.T("再按一次确认，此操作无法撤销")).FontSize(12).TextColor(t.Danger).NoWrap()
-								return
-							}
-							if act.hint != "" {
-								ui.Text(c, act.hint).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
-							}
-							return
-						}
-						// A text hit: the name over the line it was found on, the
-						// match marked as the find box marks it.
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, act.title).Grow(1).SingleLine().MinWidth(0)
-								if act.hint != "" {
-									ui.Text(c, act.hint).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
-								}
-							})
-							s, m := act.snippet, act.match
-							ui.RichText(c,
-								ui.Span{Text: s[:m[0]]},
-								ui.Span{Text: s[m[0]:m[1]], Color: t.Text, Weight: 600, Background: searchMark(t), Radius: 3},
-								ui.Span{Text: s[m[1]:]},
-							).FontSize(12).TextColor(t.TextMuted).SingleLine().MinWidth(0)
-						})
-					})
-					if row.Clicked() {
-						run(act)
-						return
-					}
+		ui.Column().Style(style.Width(width), style.Gap(6)).Children(func() {
+			input := a.textInput(&p.query).Placeholder(placeholder)
+			input.AutoFocus().Label(i18n.T("命令栏")).Style(style.FontSize(16), style.Padding(10, 12))
+			input.OnSubmit(func() {
+				if res := a.results(); len(res) > 0 {
+					run(res[min(p.index, len(res)-1)])
 				}
 			})
-			p.reveal = false
+			type listState struct {
+				query, confirm string
+				index          int
+				rename         bool
+				indexSource    *search.Index
+			}
+			ui.DynamicOn(func() listState {
+				a.watchModel()
+				return listState{p.query, p.confirm, p.index, p.renameOn, a.search.index}
+			}, func(listState) {
+				res := a.results()
+				if p.query != p.lastQuery {
+					p.lastQuery, p.index, p.confirm, p.reveal = p.query, 0, "", true
+				}
+				p.index = max(0, min(p.index, len(res)-1))
+				if len(res) == 0 {
+					empty := i18n.T("没有匹配的结果")
+					switch {
+					case p.bookmarks && len(a.state.Bookmarks) == 0:
+						empty = i18n.T("还没有书签 · 按 ") + a.firstKey("bookmark") + i18n.T(" 标记当前段落")
+					case p.bookmarks:
+						empty = i18n.T("没有匹配的书签")
+					}
+					ui.Text(empty).Style(style.TextColor(t.TextMuted), style.Padding(10, 12))
+					return
+				}
+				ui.ScrollView().Key("palette-results").Style(style.MaxHeight(max(80, winH-190)), style.MinHeight(0)).Children(func() {
+					for i, act := range res {
+						row := ui.Row().Key(i).Style(style.Gap(10), style.Padding(7, 12), style.Radius(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label(act.title)
+						confirming := act.danger && p.confirm == act.title
+						renamingMark := act.bookmark != nil && p.renameOn && sameBookmark(p.renaming, *act.bookmark)
+						if confirming {
+							row.Style(style.Background(t.Danger.Alpha(0.14)))
+						} else if i == p.index && renamingMark {
+							row.Style(style.Background(t.Accent.Alpha(0.16)))
+						} else if i != p.index {
+							row.Style(style.Hover(style.Background(t.Text.Alpha(0.06))))
+						}
+						if act.faded {
+							row.Style(ui.LiveOpacity(.55))
+						}
+						if i == p.index && p.reveal {
+							row.ScrollIntoView(ui.ScrollIntoViewOptions{})
+						}
+						if act.bookmark != nil && a.bookmarkRow(row, act) {
+							continue
+						}
+						row.Children(func() {
+							if i == p.index && !confirming {
+								ui.Box().Key("sel").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Radius(7), style.Background(t.Accent.Alpha(0.16)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 90 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Match: palettePillMatch{}})).PassThrough(true)
+
+							}
+							ui.Text(act.kind).Style(style.FontSize(11), style.TextColor(t.TextMuted), style.Width(64), style.NoWrap(true))
+							if act.snippet == "" {
+								title := ui.Text(act.title).Style(style.Grow(1), style.SingleLine(true), style.MinWidth(0))
+								if act.danger {
+									title.Style(style.TextColor(t.Danger))
+								}
+								if confirming {
+									ui.Text(i18n.T("再按一次确认，此操作无法撤销")).Style(style.FontSize(12), style.TextColor(t.Danger), style.NoWrap(true))
+									return
+								}
+								if act.hint != "" {
+									ui.Text(act.hint).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+								}
+								return
+							}
+							// A text hit: the name over the line it was found on, the
+							// match marked as the find box marks it.
+							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+								ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+									ui.Text(act.title).Style(style.Grow(1), style.SingleLine(true), style.MinWidth(0))
+									if act.hint != "" {
+										ui.Text(act.hint).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+									}
+								})
+								s, m := act.snippet, act.match
+								ui.RichText(func() {
+									ui.Text(s[:m[0]])
+									ui.Text(s[m[0]:m[1]]).Style(style.TextColor(t.Text), style.FontWeight(600), style.Background(searchMark(t)), style.Radius(3))
+									ui.Text(s[m[1]:])
+								}).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true), style.MinWidth(0))
+							})
+						})
+						row.OnClick(func() {
+							run(act)
+							return
+						})
+					}
+				})
+				p.reveal = false
+			})
 		})
+	}, func(panel ui.Element) {
+		if bounds.W > 0 {
+			panel.Style(style.Position(style.Absolute)).Style(style.Left(min(max(20, bounds.X+(bounds.W-width-40)/2), winW-width-60))).Style(style.Top(max(24, min(bounds.Y+46, winH-260))))
+		}
 	})
-	if bounds.W > 0 {
-		panel.Absolute().Left(min(max(20, bounds.X+(bounds.W-width-40)/2), winW-width-60)).Top(max(24, min(bounds.Y+46, winH-260)))
-	}
 }
 
 // editorActions exposes Markdown operations without permanent formatting UI.
 func (a *App) editorActions(cmd func(string, string, func())) {
 	ed := a.doc.ed
 	after := func(run func()) func() {
-		return func() { run(); ed.RequestFocus = true }
+		return func() { run(); ed.Focus() }
 	}
 	lock := i18n.T("锁定文档（只读）")
 	if ed.ReadOnly {

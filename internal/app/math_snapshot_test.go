@@ -49,7 +49,7 @@ func TestMathSnapshot(t *testing.T) {
 				tt.SetDark(true)
 			}
 			if strings.Contains(name, "narrow") {
-				tt.SetSize(540, 780)
+				tt.Resize(540, 780)
 			}
 			if name != "reading" && name != "accents" && name != "fractions" {
 				focusDocument(a, tt)
@@ -77,7 +77,7 @@ func TestMathSnapshot(t *testing.T) {
 func TestInlineMathSourceSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the inline TeX source field")
 	a, tt := newTestApp(t)
-	tt.SetSize(790, 460)
+	tt.Resize(790, 460)
 	const formula = `\boxed{\begin{aligned}&\frac{1}{16m}\sum_{\substack{d\mid m\\d\text{ odd}}}\mu(d)\left[9^{h_d}-3+2\varepsilon 3^{h_d}\right.\\&\left.\quad+4m\left(5\cdot 3^{h_d-1}+\varepsilon-(6+2\varepsilon)3^{\lfloor(h_d-1)/2\rfloor}\right)\right],\qquad h_d=\frac{m}{d}\end{aligned}}`
 	const md = "# 行内公式\n\n| 题号 | 公式 |\n| --- | --- |\n| 15 | $" + formula + "$ |\n\n表格里的行内公式。\n"
 	if err := vault.Write(root(a), "Inline.md", md); err != nil {
@@ -109,7 +109,7 @@ func TestInlineMathSourceSnapshot(t *testing.T) {
 func TestMermaidSourceSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render Mermaid preview and source activation")
 	a, tt := newTestApp(t)
-	tt.SetSize(1100, 650)
+	tt.Resize(1100, 650)
 	const source = "# Mermaid\n\n```mermaid\nflowchart LR\n    A[预览] --> B[选中] --> C[编辑]\n```\n\n下方的正文不会在单击预览时跳动。\n"
 	if err := vault.Write(root(a), "Mermaid.md", source); err != nil {
 		t.Fatal(err)
@@ -131,12 +131,12 @@ func TestMermaidSourceSnapshot(t *testing.T) {
 			t.Fatal("missing Mermaid preview bounds")
 		}
 		x, y := bounds.X+preview.X+20, bounds.Y+preview.Y+10
-		tt.ClickAt(x, y)
-		tt.Move(bounds.X+4, y)
+		tt.ClickAt(ui.Point{X: x, Y: y})
+		tt.MoveTo(ui.Point{X: bounds.X + 4, Y: y})
 		tt.Advance(time.Second)
 		savePNG(t, filepath.Join(dir, "mermaid-source-selected.png"), tt)
-		tt.ClickAt(x, y)
-		tt.Move(bounds.X+4, y)
+		tt.ClickAt(ui.Point{X: x, Y: y})
+		tt.MoveTo(ui.Point{X: bounds.X + 4, Y: y})
 		tt.Advance(350 * time.Millisecond)
 		savePNG(t, filepath.Join(dir, "mermaid-source-open.png"), tt)
 		return
@@ -156,7 +156,7 @@ func TestBoldsymbolSnapshot(t *testing.T) {
 	for _, name := range []string{"reading", "reading-dark", "editing", "narrow"} {
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1380, 820)
+			tt.Resize(1380, 820)
 			if err := vault.Write(root(a), "Normal.md", string(source)); err != nil {
 				t.Fatal(err)
 			}
@@ -166,7 +166,7 @@ func TestBoldsymbolSnapshot(t *testing.T) {
 				tt.SetDark(true)
 			}
 			if name == "narrow" {
-				tt.SetSize(620, 820)
+				tt.Resize(620, 820)
 			}
 			if name == "editing" {
 				focusDocument(a, tt)
@@ -197,7 +197,7 @@ func TestIssueFixesSnapshot(t *testing.T) {
 			mode = "dark"
 		}
 		a, tt := newTestApp(t)
-		tt.SetSize(1100, 600)
+		tt.Resize(1100, 600)
 		tt.SetDark(dark)
 		if err := vault.Write(root(a), "从这里开始.md", "# 从这里开始\n\n欢迎使用 ArcMD。\n"); err != nil {
 			t.Fatal(err)
@@ -216,7 +216,7 @@ func TestIssueFixesSnapshot(t *testing.T) {
 	// 2. Issue #31 comment: \tag and \tag* equation numbering.
 	{
 		a, tt := newTestApp(t)
-		tt.SetSize(1180, 680)
+		tt.Resize(1180, 680)
 		md := "# 公式编号示例\n\n质能方程与欧拉恒等式：\n\n$$\nE = mc^2 \\tag{1}\n$$\n\n$$\ne^{i\\pi} + 1 = 0 \\tag*{[Euler]}\n$$\n\n多行对齐方程组：\n\n$$\n\\begin{align}\n\\nabla \\cdot \\mathbf{E} &= \\frac{\\rho}{\\varepsilon_0} \\tag{2.1} \\\\\n\\nabla \\times \\mathbf{B} &= \\mu_0 \\mathbf{J} + \\mu_0 \\varepsilon_0 \\frac{\\partial \\mathbf{E}}{\\partial t} \\tag{2.2}\n\\end{align}\n$$\n"
 		if err := vault.Write(root(a), "Tags.md", md); err != nil {
 			t.Fatal(err)
@@ -233,7 +233,7 @@ func TestIssueFixesSnapshot(t *testing.T) {
 	// 3. Issue #29: complex multi-phase Mermaid sequence diagram inline & zoom preview.
 	{
 		a, tt := newTestApp(t)
-		tt.SetSize(1280, 900)
+		tt.Resize(1280, 900)
 		seqMD := "# 系统时序图\n\n```mermaid\nsequenceDiagram\n" +
 			"  participant User as Client\n" +
 			"  participant CoreSvc as CoreService\n" +
@@ -301,7 +301,7 @@ func TestIssueFixesSnapshot(t *testing.T) {
 				mode = "dark"
 			}
 			a, tt := newTestApp(t)
-			tt.SetSize(1180, 900)
+			tt.Resize(1180, 900)
 			tt.SetDark(dark)
 			if err := vault.Write(root(a), "State.md", issue89MD); err != nil {
 				t.Fatal(err)
@@ -341,7 +341,7 @@ func TestIssueFixesSnapshot(t *testing.T) {
 			"    join_work --> [*]\n" +
 			"    Failed --> [*]\n```\n"
 		a, tt := newTestApp(t)
-		tt.SetSize(1280, 1020)
+		tt.Resize(1280, 1020)
 		if err := vault.Write(root(a), "StateRich.md", richMD); err != nil {
 			t.Fatal(err)
 		}

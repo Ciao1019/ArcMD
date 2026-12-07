@@ -7,6 +7,7 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -68,7 +69,7 @@ var kdeWindowState = sync.OnceValue(func() func(uintptr) uint32 {
 	}
 })
 
-func newAppWindow(opts mygo.WindowOptions, view func(*ui.Context)) *mygo.Window {
+func newAppWindow(opts mygo.WindowOptions, view func()) *mygo.Window {
 	state := kdeWindowState()
 	if state == nil {
 		opts.Content = ui.View(view)
@@ -79,24 +80,29 @@ func newAppWindow(opts mygo.WindowOptions, view func(*ui.Context)) *mygo.Window 
 	opts.Frameless = true
 	// Keep the native menu accessible without a permanent row.
 	opts.AutoHideMenuBar = true
-	var widget uintptr
-	opts.Content = ui.View(func(c *ui.Context) {
-		const attached = 1<<2 | 1<<4 | 1<<8 | 1<<9 | 1<<11 | 1<<13 | 1<<15 // maximized, fullscreen, tiled edges
-		var radius float32
-		status := state(widget)
-		if status&attached == 0 {
-			radius = 12
-		}
-		c.Root().Radius(radius).Clip()
-		view(c)
-		ui.Box(c.Key("window-frame-outline")).Absolute().Top(0).Right(0).Bottom(0).Left(0).
-			Radius(radius).Border(1, separator(c.Theme())).PassThrough()
+	radius := ui.NewSignal(float32(12))
+	opts.Content = ui.View(func() {
+		c := ui.Current()
+		c.Root().Style(s.Radius(radius), s.Overflow(s.Clip))
+		view()
+		ui.Box().Key("window-frame-outline").Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
+			s.Radius(radius), s.BorderWidth(1), s.BorderColor(func() s.Color { return separator(c.Theme()) })).PassThrough(true)
 	})
 	win := mygo.NewWindow(opts)
-	win.OnShow(func() {
-		widget = win.NativeHandle()
-		win.Invalidate()
-	})
+	updateFrame := func() {
+		const attached = 1<<2 | 1<<4 | 1<<8 | 1<<9 | 1<<11 | 1<<13 | 1<<15 // maximized, fullscreen, tiled edges
+		if state(win.NativeHandle())&attached != 0 {
+			radius.Set(0)
+		} else {
+			radius.Set(12)
+		}
+	}
+	win.OnShow(updateFrame)
+	win.OnResize(updateFrame)
+	win.OnMaximize(updateFrame)
+	win.OnUnmaximize(updateFrame)
+	win.OnEnterFullScreen(updateFrame)
+	win.OnLeaveFullScreen(updateFrame)
 	return win
 }
 

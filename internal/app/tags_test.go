@@ -12,6 +12,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,12 +28,14 @@ func TestRenameTagEverywhere(t *testing.T) {
 	tt.Frame()
 	a.openPalette()
 	a.palette.query = "#工作"
+	a.modelChanged()
 	tt.Frame()
 	if err := tt.Click("重命名或合并标签 #工作…"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
 	tt.Frame()
 	a.tagRename.to = "职场"
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("已有标签 #职场（1 篇），将合并为一个。") {
 		t.Fatal(tt.Texts())
@@ -122,11 +125,11 @@ func TestTagRenameUpdatesFooterAfterAutosaveAndReload(t *testing.T) {
 	}
 }
 
-func relativeLuminance(c ui.Color) float64 {
+func relativeLuminance(c s.Color) float64 {
 	return 0.2126*srgbChanToLinear(c.R) + 0.7152*srgbChanToLinear(c.G) + 0.0722*srgbChanToLinear(c.B)
 }
 
-func contrastRatio(a, b ui.Color) float64 {
+func contrastRatio(a, b s.Color) float64 {
 	la, lb := relativeLuminance(a), relativeLuminance(b)
 	if la < lb {
 		la, lb = lb, la
@@ -184,11 +187,12 @@ func TestSpaceTagBadgesHarmonyContrastAndSpaceFollow(t *testing.T) {
 	a.refreshTree()
 	a.refreshSearch()
 	a.open("Tags.md")
-	tt.SetSize(1180, 760)
+	tt.Resize(1180, 760)
 	tt.Frame()
 
 	rosePal := a.pageStyle(false).Tags
 	sp.SetTheme(space.Theme{Colors: []string{"#34E895", "#38E5E7"}, Intensity: 1.0, Appearance: space.AppearanceLight})
+	a.modelChanged()
 	tt.Frame()
 	mintPal := a.pageStyle(false).Tags
 	if rosePal[0].Dot == mintPal[0].Dot || rosePal[0].Fill == mintPal[0].Fill {
@@ -249,7 +253,7 @@ func TestTagBadgeSnapshot(t *testing.T) {
 			a.refreshTree()
 			a.refreshSearch()
 			a.open("Release.md")
-			tt.SetSize(1120, 700)
+			tt.Resize(1120, 700)
 			tt.SetDark(tc.dark)
 			tt.Frame()
 			tt.Frame()
@@ -289,6 +293,7 @@ func TestCodeBlockHashNotTreatedAsTag(t *testing.T) {
 	// 1. Command palette "#include" must NOT offer tag rename or tag hits.
 	a.openPalette()
 	a.palette.query = "#include"
+	a.modelChanged()
 	tt.Frame()
 	if tt.HasText("重命名或合并标签 #include…") {
 		t.Fatalf("palette unexpectedly offered tag rename for #include: %v", tt.Texts())
@@ -304,11 +309,13 @@ func TestCodeBlockHashNotTreatedAsTag(t *testing.T) {
 
 	// 3. Command palette "#性能优化" MUST find the document and offer rename.
 	a.palette.query = "#性能优化"
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("重命名或合并标签 #性能优化…") || !tt.HasText("26 - 如何提高 JSON 解析的性能") {
 		t.Fatalf("palette missing #性能优化 tag results: %v", tt.Texts())
 	}
 	a.palette.open = false
+	a.modelChanged()
 	tt.Frame()
 
 	// 4. Footer tags across clean .md, live rich edits, pending source edits, and .arcmd.

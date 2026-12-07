@@ -8,6 +8,8 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,7 +34,7 @@ func TestMoreMenuSubmenuFitsItsLabels(t *testing.T) {
 			prevLang := i18n.Language()
 			defer i18n.SetLanguage(prevLang)
 			a, tt, measure := newMoreMenuTestApp(t)
-			tt.SetSize(1400, 800)
+			tt.Resize(1400, 800)
 			a.prefs.Language = tc.language
 			a.applyLanguage()
 			tt.SetLocale(tc.language)
@@ -67,7 +69,7 @@ func TestMoreMenuDatabaseSubmenuFitsItsLabels(t *testing.T) {
 	prevLang := i18n.Language()
 	defer i18n.SetLanguage(prevLang)
 	a, tt, measure := newMoreMenuTestApp(t)
-	tt.SetSize(1400, 800)
+	tt.Resize(1400, 800)
 	tt.SetLocale("en")
 	_, dbRel := seedAppDatabase(t, a, "Roadmap")
 	a.refreshTree()
@@ -100,7 +102,7 @@ func checkSubmenuLabels(t *testing.T, tt *ui.Tester, measure func([]string) map[
 	if !ok {
 		t.Fatalf("missing the %q row", trigger)
 	}
-	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.MoveTo(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	settle(tt)
 	settle(tt)
 
@@ -124,7 +126,7 @@ func checkSubmenuLabels(t *testing.T, tt *ui.Tester, measure func([]string) map[
 			t.Fatalf("%q is cut: the submenu row holds %.1f DIP for a label, the label takes %.1f", label, held, measured)
 		}
 	}
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{X: 0, Y: 0})
 	settle(tt)
 }
 
@@ -144,27 +146,15 @@ func newMoreMenuTestApp(t testing.TB) (*App, *ui.Tester, func([]string) map[stri
 	a.pluginsUI.httpClient = &http.Client{Transport: offlineTransport{}}
 	t.Cleanup(a.closePlugins)
 
-	var onFrame func(*ui.Context)
-	tt := ui.NewTester(func(c *ui.Context) {
-		if onFrame != nil {
-			onFrame(c)
-		}
-		a.View(c)
-	}, 1200, 760)
+	tt := ui.NewTester(a.View, 1200, 760)
 	tt.SetLocale("zh-Hans")
 	tt.SetTitleBar(ui.TitleBar{Height: 46, Left: 78})
 
 	measure := func(labels []string) map[string]float32 {
 		widths := make(map[string]float32, len(labels))
-		onFrame = func(c *ui.Context) {
-			for _, label := range labels {
-				if w, _ := c.MeasureText(0, ui.Span{Text: label, Font: "system-ui", Size: 13}); w > 0 {
-					widths[label] = w
-				}
-			}
+		for _, label := range labels {
+			widths[label], _ = textlayout.ShapeText(label, s.Of(s.Font("system-ui"), s.FontSize(13)), 0).Size()
 		}
-		tt.Frame()
-		onFrame = nil
 		return widths
 	}
 	return a, tt, measure

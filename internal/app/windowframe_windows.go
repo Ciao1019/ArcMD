@@ -18,7 +18,7 @@ func applyWindowsFrameOptions(opts mygo.WindowOptions) mygo.WindowOptions {
 	return opts
 }
 
-func newAppWindow(opts mygo.WindowOptions, view func(*ui.Context)) *mygo.Window {
+func newAppWindow(opts mygo.WindowOptions, view func()) *mygo.Window {
 	opts = applyWindowsFrameOptions(opts)
 	opts.Content = ui.View(view)
 	return mygo.NewWindow(opts)

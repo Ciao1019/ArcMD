@@ -28,7 +28,7 @@ func TestMermaidReadingAndEditing(t *testing.T) {
 	x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mermaidTop+12
 	outsideX, edgeY := int(bounds.X+r.rect.X+8), int(y-13)
 	before := tt.Image()
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if r = e.rows[1]; !r.mermaidHidden || r.mermaidPanel != 0 || e.rows[2].rect.Y != nextY || e.Revision() != rev {
 		t.Fatal("first click should select the diagram without opening source or reflowing the page")
 	}
@@ -38,7 +38,7 @@ func TestMermaidReadingAndEditing(t *testing.T) {
 		t.Fatal("first click should highlight just the diagram")
 	}
 	tt.Advance(time.Second)
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	r = e.rows[1]
 	if r.mermaidHidden || r.mermaidPanel == 0 || r.y <= r.rect.Y+r.mermaidTop || e.Revision() != rev {
 		t.Fatalf("second click did not expand mermaid preview + source well: hidden=%v panel=%v r.y=%v", r.mermaidHidden, r.mermaidPanel, r.y)
@@ -64,9 +64,9 @@ func TestMermaidActivationIsLimitedToTheTarget(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	b, _ := tt.Find("文档")
 	math, diagram := e.rows[0], e.rows[1]
-	tt.ClickAt(b.X+math.rect.X+math.rect.W/2, b.Y+math.rect.Y+math.mathTop+8)
+	tt.ClickAt(ui.Point{X: b.X + math.rect.X + math.rect.W/2, Y: b.Y + math.rect.Y + math.mathTop + 8})
 	x, y := b.X+diagram.rect.X+diagram.rect.W/2, b.Y+diagram.rect.Y+diagram.mermaidTop+12
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if !e.rows[0].mathHidden || !e.rows[1].mermaidHidden || e.sourcePreview.id != diagram.leaf.Block.ID || !e.sourcePreview.selected {
 		t.Fatal("a click on a different block should move the preview selection without expanding it")
 	}
@@ -76,8 +76,8 @@ func TestMermaidActivationIsLimitedToTheTarget(t *testing.T) {
 	}
 	e.SetReadOnly(true)
 	tt.Frame()
-	tt.ClickAt(x, y)
-	tt.ClickAt(x, y)
+	tt.PressButton(ui.Point{X: x, Y: y}, 0, 2)
+	tt.Release(ui.Point{X: x, Y: y})
 	if !e.rows[1].mermaidHidden || !e.mermaidViewer.open {
 		t.Fatal("double-clicking in a locked document should enlarge the diagram without opening its source")
 	}
@@ -91,16 +91,16 @@ func TestMermaidContextMenuKeepsSourceState(t *testing.T) {
 	r := e.rows[1]
 	x, y := b.X+r.rect.X+r.rect.W/2, b.Y+r.rect.Y+r.mermaidTop+12
 	rev := e.Revision()
-	tt.RightClickAt(x, y)
+	tt.RightClickAt(ui.Point{X: x, Y: y})
 	if !e.ctxMenuOpen || !e.rows[1].mermaidHidden || e.sourcePreview.selected || e.Revision() != rev {
 		t.Fatal("right-click should open the normal menu without selecting or expanding the preview")
 	}
 	tt.Key(0, ui.KeyEscape)
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if !e.rows[1].mermaidHidden || !e.sourcePreview.selected {
 		t.Fatal("the context menu should not count as a first click")
 	}
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if e.rows[1].mermaidHidden {
 		t.Fatal("double click did not expand the diagram")
 	}
@@ -110,7 +110,7 @@ func TestMermaidContextMenuKeepsSourceState(t *testing.T) {
 	e.SetSelection(r.leaf.Start, r.leaf.Start+len(selected))
 	tt.Frame()
 	p := r.layout.Caret(1)
-	tt.RightClickAt(b.X+r.x+p.X, b.Y+r.y+p.Y+p.H/2)
+	tt.RightClickAt(ui.Point{X: b.X + r.x + p.X, Y: b.Y + r.y + p.Y + p.H/2})
 	if !e.ctxMenuOpen || e.rows[1].mermaidHidden {
 		t.Fatal("right-clicking open source collapsed it")
 	}
@@ -315,9 +315,9 @@ func TestTallSequenceDiagramRendersFullWidthAndZoomPreview(t *testing.T) {
 	}
 	zb := mermaidZoomButton(dec, false)
 	zx, zy := bounds.X+zb.X+zb.W/2, bounds.Y+zb.Y+zb.H/2
-	tt.Move(zx, zy)
+	tt.MoveTo(ui.Point{X: zx, Y: zy})
 	tt.Frame()
-	tt.ClickAt(zx, zy)
+	tt.ClickAt(ui.Point{X: zx, Y: zy})
 	tt.Frame()
 	if !e.mermaidViewer.open || !tt.HasText("时序图") {
 		t.Fatalf("clicking zoom button did not open diagram preview: open=%v", e.mermaidViewer.open)

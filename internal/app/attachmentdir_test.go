@@ -12,6 +12,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/history"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
@@ -41,8 +42,8 @@ func TestAttachmentsFolderInSpaceMenu(t *testing.T) {
 	if err := tt.RightClick(sp.Name); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(tt.Menu(), "附件目录") {
-		t.Fatalf("space menu has no attachments folder: %q", tt.Menu())
+	if !slices.Contains(uitest.Menu(tt), "附件目录") {
+		t.Fatalf("space menu has no attachments folder: %q", uitest.Menu(tt))
 	}
 	tt.Key(0, ui.KeyEscape)
 	// Choosing the default folder resets a folder chosen before.
@@ -54,7 +55,7 @@ func TestAttachmentsFolderInSpaceMenu(t *testing.T) {
 	if err := tt.RightClick(sp.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("附件目录", "文档旁的 assets（默认）"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "附件目录", "文档旁的 assets（默认）"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -435,6 +436,7 @@ func TestPaletteHasAttachmentCommands(t *testing.T) {
 	settle(tt)
 	tt.Key(ui.Cmd, ui.KeyK)
 	a.palette.query = "附件"
+	a.modelChanged()
 	tt.Frame()
 	if !a.palette.open || !tt.HasText("选择附件目录…") || !tt.HasText("使用文档同名的 .assets 附件目录") || !tt.HasText("恢复默认附件目录") {
 		t.Fatalf("command bar misses the attachment commands: %v", tt.Texts())
@@ -496,7 +498,7 @@ func TestPerDocumentAssetsLifecycle(t *testing.T) {
 	if err := tt.RightClick(sp.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("附件目录", "文档同名的 .assets"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "附件目录", "文档同名的 .assets"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -527,7 +529,7 @@ func TestPerDocumentAssetsLifecycle(t *testing.T) {
 
 	// Type H1 title so followTitle renames 未命名.md -> Issue #108 方案.md.
 	a.doc.ed.SetSelection(0, 0)
-	a.doc.ed.RequestFocus = true
+	a.doc.ed.Focus()
 	tt.Frame()
 	tt.Type("Issue #108 方案")
 	saveSettle(tt)
@@ -625,7 +627,7 @@ func TestPasteImageTimestampNaming(t *testing.T) {
 
 	ed := a.doc.ed
 	ed.SetSelection(ed.Len(), ed.Len())
-	ed.RequestFocus = true
+	ed.Focus()
 	tt.Frame()
 
 	tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, pngBytes))))
@@ -657,7 +659,7 @@ func TestBesideDocSubdirAssetsLifecycle(t *testing.T) {
 	if err := tt.RightClick(sp.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("附件目录", "文档旁的 assets/文档名"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "附件目录", "文档旁的 assets/文档名"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -677,7 +679,7 @@ func TestBesideDocSubdirAssetsLifecycle(t *testing.T) {
 		t.Fatalf("expected assets/未命名/diagram.png: %v", err)
 	}
 	a.doc.ed.SetSelection(0, 0)
-	a.doc.ed.RequestFocus = true
+	a.doc.ed.Focus()
 	tt.Frame()
 	tt.Type("Plan Notes")
 	saveSettle(tt)
@@ -794,11 +796,12 @@ func TestSpaceFolderDocSubdirAndConflictResolution(t *testing.T) {
 	sp := a.state.ActiveSpace()
 	testAttachmentFolder(t, a, "media")
 
+	settle(tt)
 	// Toggle "按文档名建子目录" from Space menu.
 	if err := tt.RightClick(sp.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("附件目录", "按文档名建子目录"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "附件目录", "按文档名建子目录"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -885,7 +888,7 @@ func TestCustomAssetsDirNameModalAndTreeHiding(t *testing.T) {
 	if err := tt.RightClick(sp.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("附件目录", "自定义默认目录名…"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "附件目录", "自定义默认目录名…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -894,14 +897,19 @@ func TestCustomAssetsDirNameModalAndTreeHiding(t *testing.T) {
 	}
 
 	// Invalid name shows warning and keeps modal open on OK click.
-	a.assetsNameModal.name = "bad/name"
+	if err := tt.Focus("默认目录名"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("bad/name")
 	tt.Frame()
 	if !tt.HasText("目录名不能为空白符号") {
 		t.Fatalf("expected validation hint, got %v", tt.Texts())
 	}
 
 	// Valid custom name "images" persists, hides images/ in tree, and is used on insert.
-	a.assetsNameModal.name = "images"
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("images")
 	tt.Frame()
 	if err := tt.Click("确定"); err != nil {
 		t.Fatal(err)

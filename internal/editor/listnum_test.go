@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -37,16 +38,18 @@ func clickMarker(t *testing.T, e *Editor, tt *ui.Tester, blockID string) {
 	dx, dy := e.visualOffset(r)
 	wx := bounds.X + mr.X + dx + mr.W/2
 	wy := bounds.Y + mr.Y + dy + mr.H/2
-	tt.Press(wx, wy)
-	tt.Release(wx, wy)
+	tt.Press(ui.Point{X: wx, Y: wy}, 0)
+	tt.Release(ui.Point{X: wx, Y: wy})
 	tt.Frame()
 }
 
 func TestListNumMarkerOnlyHitsFirstVisualLine(t *testing.T) {
 	e := New("999998. " + strings.Repeat("wrapped text ", 12) + "\n999999. Second item")
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Zoom: 1.5})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Zoom: 1.5})
 	}, 650, 500)
 	tt.Frame()
 	bounds, _ := tt.Find("文档")
@@ -58,16 +61,16 @@ func TestListNumMarkerOnlyHitsFirstVisualLine(t *testing.T) {
 
 	// A point on the second visual line must not hit the first line's marker.
 	x := bounds.X + box.X + 3
-	tt.ClickAt(x, bounds.Y+box.Y+1.5*box.H)
+	tt.ClickAt(ui.Point{X: x, Y: bounds.Y + box.Y + 1.5*box.H})
 	if e.listNumOpen {
 		t.Fatal("click beside a wrapped continuation opened the number popover")
 	}
 	y := bounds.Y + box.Y + box.H/2
-	tt.Move(x, y)
-	if got := tt.Cursor(); got != ui.CursorPointer {
+	tt.MoveTo(ui.Point{X: x, Y: y})
+	if got := tt.Cursor(); got != s.CursorPointer {
 		t.Fatalf("wide marker cursor = %v, want pointer", got)
 	}
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	if !e.listNumOpen || e.listNumID != r.leaf.Block.ID {
 		t.Fatal("click near the left edge of a wide marker missed the number popover")
 	}
@@ -93,8 +96,8 @@ func TestListNumPopoverMarkerClickSetRestartContinueAndUndo(t *testing.T) {
 		t.Fatal("confirm button not found in listNumPopover")
 	}
 	tt.Advance(600 * time.Millisecond)
-	tt.Press(okBtn.X-40, okBtn.Y+okBtn.H/2)
-	tt.Release(okBtn.X-40, okBtn.Y+okBtn.H/2)
+	tt.Press(ui.Point{X: okBtn.X - 40, Y: okBtn.Y + okBtn.H/2}, 0)
+	tt.Release(ui.Point{X: okBtn.X - 40, Y: okBtn.Y + okBtn.H/2})
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("0")
@@ -198,7 +201,7 @@ func TestListNumBlockMenuSubmenuAndReadOnly(t *testing.T) {
 	if !ok {
 		t.Fatal("missing '编号设置' row")
 	}
-	tt.Move(rowRect.X+rowRect.W/2, rowRect.Y+rowRect.H/2)
+	tt.MoveTo(ui.Point{X: rowRect.X + rowRect.W/2, Y: rowRect.Y + rowRect.H/2})
 	tt.Frame()
 	if e.menuSub != "listnum" {
 		t.Fatalf("menuSub = %q, want listnum", e.menuSub)

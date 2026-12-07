@@ -29,7 +29,7 @@ func TestCopyPlainTextCommandBarSettingsShortcutAndMDZ(t *testing.T) {
 	}
 	// Select the two bullet items and focus the editor.
 	ed.SetSelection(leaves[1].Start, leaves[2].End)
-	ed.RequestFocus = true
+	ed.Focus()
 	tt.Frame()
 
 	// Default Cmd+C keeps Markdown on transfer.Text.
@@ -41,6 +41,7 @@ func TestCopyPlainTextCommandBarSettingsShortcutAndMDZ(t *testing.T) {
 	// Command bar runs "复制为纯文本" in editable mode and refocuses editor.
 	tt.Key(ui.Cmd, ui.KeyK)
 	a.palette.query = "复制为纯文本"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -57,6 +58,7 @@ func TestCopyPlainTextCommandBarSettingsShortcutAndMDZ(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyK)
 	a.palette.query = "复制为纯文本"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -69,6 +71,7 @@ func TestCopyPlainTextCommandBarSettingsShortcutAndMDZ(t *testing.T) {
 	// Command bar toggles default plain-text copy preference and persists it.
 	tt.Key(ui.Cmd, ui.KeyK)
 	a.palette.query = "开启默认复制去除 Markdown 格式"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -81,7 +84,7 @@ func TestCopyPlainTextCommandBarSettingsShortcutAndMDZ(t *testing.T) {
 
 	// Standard Cmd+C now puts stripped plain text on transfer.Text.
 	ed.SetSelection(leaves[1].Start, leaves[2].End)
-	ed.RequestFocus = true
+	ed.Focus()
 	tt.SetClipboard("stale-default")
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyC)
@@ -153,7 +156,7 @@ func TestCopyPlainTextCommandBarSettingsShortcutAndMDZ(t *testing.T) {
 		t.Fatal("expected active MDZ page editor")
 	}
 	mdzEd.SetSelection(0, mdzEd.Len())
-	mdzEd.RequestFocus = true
+	mdzEd.Focus()
 	tt.SetClipboard("stale-mdz")
 	tt.Frame()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyC)
@@ -163,6 +166,7 @@ func TestCopyPlainTextCommandBarSettingsShortcutAndMDZ(t *testing.T) {
 	tt.SetClipboard("stale-mdz-2")
 	tt.Key(ui.Cmd, ui.KeyK)
 	a.palette.query = "复制为纯文本"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()

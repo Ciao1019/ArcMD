@@ -7,9 +7,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -51,19 +54,19 @@ func (v *sidebarVirtual) beginSection(key string) {
 	v.spacerSeq = 0
 }
 
-func (v *sidebarVirtual) flush(c *ui.Context) {
+func (v *sidebarVirtual) flush() {
 	if v == nil || v.skipCount == 0 {
 		return
 	}
 	h := v.skipH + float32(v.skipCount-1)*rowGap
-	ui.Box(c.Key(fmt.Sprintf("%s-spacer-%d", v.sectionKey, v.spacerSeq))).Height(h)
+	ui.Box().Key(fmt.Sprintf("%s-spacer-%d", v.sectionKey, v.spacerSeq)).Style(style.Height(h))
 	v.spacerSeq++
 	v.skipH = 0
 	v.skipCount = 0
 	v.inColumn = true
 }
 
-func (v *sidebarVirtual) step(c *ui.Context, h float32, mustKeep bool) bool {
+func (v *sidebarVirtual) step(h float32, mustKeep bool) bool {
 	if v == nil {
 		return true
 	}
@@ -73,7 +76,7 @@ func (v *sidebarVirtual) step(c *ui.Context, h float32, mustKeep bool) bool {
 	y0 := v.curY
 	v.curY += h
 	if mustKeep || (y0+h >= v.winTop && y0 <= v.winBottom) {
-		v.flush(c)
+		v.flush()
 		v.inColumn = true
 		return true
 	}
@@ -82,7 +85,8 @@ func (v *sidebarVirtual) step(c *ui.Context, h float32, mustKeep bool) bool {
 	return false
 }
 
-func (v *sidebarVirtual) noteZeroHeightEmit(c *ui.Context) {
+func (v *sidebarVirtual) noteZeroHeightEmit() {
+	c := ui.Current()
 	if v == nil {
 		return
 	}
@@ -211,383 +215,512 @@ func (a *App) sidebarRowIconSize() float32 {
 // the strip of spaces with the active one's header and folders, and the
 // spaces at the foot. floating draws it over the content, while it is
 // folded away.
-func (a *App) sidebar(c *ui.Context, floating bool) {
+func (a *App) sidebar(floating bool) {
+	c := ui.Current()
 	sp := a.state.ActiveSpace()
-	bar := c.TitleBar()
+	bars := c.TitleBar()
 	// The strip of spaces runs edge to edge, so the sidebar's margins are
 	// its parts' own.
-	col := ui.Column(c.Key("sidebar")).Grow(1).MinHeight(0).Padding(0, 0, 10, 0)
+	col := ui.Column().Key("sidebar").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, 0, 10, 0))
 	// A sideways swipe over the sidebar pages through the spaces.
-	col.HandleInput(a.pagerScroll)
-	col.Children(func() {
-		top := ui.Row(c).Height(max(bar.Height, 46)).PaddingX(10).AlignItems(ui.Center)
-		if !floating {
-			top.PaddingStart(bar.Left).DragWindow()
+	col.OnScroll(func(ev ui.ScrollEvent) bool {
+		if a.pagerScroll(ev, c.Now()) {
+			a.modelChanged()
+			return true
 		}
-		topFavOver := false
-		if sp != nil && !a.favoritesVisible() {
-			if d, ok := ui.Drop[dragged](top); ok && a.acceptsFavoriteDrop(d) {
+		return false
+	})
+	col.Children(func() {
+		top := ui.Row().Style(style.Height(func() float32 { return max(bars.Get().Height, 46) }), style.Padding(0, 10, 0, 10), style.Align(style.Center))
+		if !floating {
+			top.Style(style.PaddingStart(func() float32 { return bars.Get().Left })).DragWindow()
+		}
+		topFavOver := ui.NewSignal(false)
+		if sp != nil {
+			top.OnDrop[dragged](func(d dragged, _ ui.Point) {
+				if !a.acceptsFavoriteDrop(d) {
+					return
+				}
 				a.dragGrab.consumed = true
 				a.pinAt(d, 0)
 				a.listDrop = nil
 				a.favStripOver = false
-			}
-			if d, ok := ui.DragOver[dragged](top); ok && a.acceptsFavoriteDrop(d) {
-				topFavOver = true
-			}
+				a.modelChanged()
+			})
+			top.OnDragOver[dragged](func(d dragged, in bool) { topFavOver.Set(in && a.acceptsFavoriteDrop(d)) })
 		}
 		top.Children(func() {
-			ui.Spacer(c)
+			ui.Spacer()
 			label := i18n.T("收起侧边栏")
 			if floating {
 				label = i18n.T("固定侧边栏")
 			}
-			if iconButton(c, "toggle-sidebar", iconSidebar, label, label+" (⌘\\)", false).Clicked() {
+			iconButton("toggle-sidebar", iconSidebar, label, label+" (⌘\\)", false).OnClick(func() {
 				a.toggleSidebar()
-			}
+			})
 		})
 		if sp == nil {
 			return
 		}
-		padded := func(key string, fn func()) { ui.Column(c.Key(key)).PaddingX(10).Children(fn) }
-		if f := &a.spaceForm; f.open && f.id == "" {
-			ui.Column(c.Key("space-form-pad")).Grow(1).MinHeight(0).Margin(6, 0, 6, 0).PaddingX(10).Children(func() { a.spaceDraft(c, f) })
-			padded("foot", func() { a.spaceBar(c) })
-			return
+		padded := func(key string, fn func()) {
+			ui.Column().Key(key).Style(style.Padding(0, 10, 0, 10)).Children(fn)
 		}
-		favShown := a.favoritesVisible() || topFavOver || a.favStripOver
-		body := ui.Column(c.Key("sidebar-body")).Grow(1).MinHeight(0).Gap(6)
-		if favShown {
-			body.Margin(6, 0, 0, 0)
-		}
-		body.Children(func() {
-			if favShown {
-				a.favorites(c, topFavOver)
-			} else {
-				a.favStripOver = false
+		type sections struct{ draft, favorites bool }
+		ui.DynamicOn(func() sections {
+			a.watchModel()
+			return sections{a.spaceForm.open && a.spaceForm.id == "", a.favoritesVisible() || topFavOver.Get() || a.favStripOver}
+		}, func(v sections) {
+			if f := &a.spaceForm; v.draft {
+				ui.Column().Key("space-form-pad").Style(style.Grow(1), style.MinHeight(0), style.Margin(6, 0, 6, 0), style.Padding(0, 10, 0, 10)).Children(func() { a.spaceDraft(f) })
+				padded("foot", a.spaceBar)
+				return
 			}
-			a.pagerView(c, favShown)
-			a.updateBanner(c)
-			padded("foot", func() { a.spaceBar(c) })
+			favShown := v.favorites
+			body := ui.Column().Key("sidebar-body").Style(style.Grow(1), style.MinHeight(0), style.Gap(6))
+			if favShown {
+				body.Style(style.Margin(6, 0, 0, 0))
+			}
+			body.Children(func() {
+				if favShown {
+					gridHeight := ui.AnimateTo(func() float32 {
+						a.watchModel()
+						slots := len(a.state.Favorites)
+						if drop := a.favDrop; drop != nil && drop.from < 0 {
+							slots++
+						}
+						return gridOf(slots).h
+					}, listAnim)
+					type gridState struct {
+						revision uint64
+						doc      *document
+						drop     favDrop
+						over     bool
+						renaming string
+					}
+					ui.DynamicOn(func() gridState {
+						a.watchModel()
+						k := gridState{revision: a.sidebarRevision, doc: a.doc, over: topFavOver.Get(), renaming: a.renaming}
+						if a.favDrop != nil {
+							k.drop = *a.favDrop
+						}
+						return k
+					}, func(k gridState) { a.favorites(k.over, gridHeight) })
+				} else {
+					a.favStripOver = false
+				}
+				a.pagerView(favShown)
+				a.updateBanner()
+				padded("foot", a.spaceBar)
+			})
 		})
 	})
 }
 
 // pagerView is the strip of spaces, each a page as wide as the sidebar, at
 // the place the pager shows; only the pages in view are built.
-func (a *App) pagerView(c *ui.Context, favShown bool) {
-	box := ui.Column(c.Key("pager")).Grow(1).MinHeight(0).Clip()
+func (a *App) pagerView(favShown bool) {
+	box := ui.Column().Key("pager").Style(style.Grow(1), style.MinHeight(0), style.Overflow(style.Clip))
 	a.tourMark("swipe", box)
-	b := box.LayoutBounds()
-	if b.W > 0 {
-		a.pager.width = b.W
-	}
-	offset := float32(a.pagerOffset())
-	moving := a.pager.moving()
-	active := a.activeIndex()
-	box.Children(func() {
-		for i, s := range a.state.Spaces {
-			left := float32(i-active)*b.W + offset
-			// The page of a row dragged off to another space stays built,
-			// out of sight: the drag lives only while its row does.
-			carrying := a.carried != nil && a.carried.space == s.ID
-			if i != active && !carrying && (b.W <= 0 || left >= b.W || left+b.W <= 0) {
-				continue
-			}
-			page := ui.Column(c.Key("page-" + s.ID))
-			if b.W > 0 {
-				page.Absolute().Left(left).Top(0).Size(b.W, b.H)
-			} else {
-				page.Grow(1).MinHeight(0) // the first frame, before the strip's size is known
-			}
-			live := i == active && !moving
-			page.Children(func() { a.spaceColumn(c, s, live, true, favShown) })
+	size := box.Size()
+	ui.Watch(func() float32 { return size.Get().Width }, func(w, _ float32) {
+		if w > 0 {
+			a.pager.width = w
 		}
+	})
+	left := func(i int) float32 {
+		a.watchModel()
+		return float32(i-a.activeIndex())*size.Get().Width + float32(a.pagerOffset())
+	}
+	type page struct {
+		sp    *space.Space
+		index int
+		live  bool
+	}
+	box.Children(func() {
+		ui.For(func() []page {
+			a.watchModel()
+			active, w := a.activeIndex(), size.Get().Width
+			var visible []page
+			for i, sp := range a.state.Spaces {
+				x := left(i)
+				carrying := a.carried != nil && a.carried.space == sp.ID
+				if i == active || carrying || w > 0 && x < w && x+w > 0 {
+					visible = append(visible, page{sp, i, i == active && !a.pager.moving()})
+				}
+			}
+			return visible
+		}, func(p page) string { return p.sp.ID }, func(p page) {
+			ui.Column().Key("page-"+p.sp.ID).Style(style.Position(style.Absolute), style.Left(func() float32 { return left(p.index) }),
+				style.Top(0), style.Width(style.Percent(100)), style.Height(style.Percent(100))).Children(func() {
+				a.spaceColumn(p.sp, p.live, true, favShown)
+			})
+		})
 	})
 }
 
 // spaceColumn is a space's page: its header, its pinned documents and
 // folders, Cra's line, and the rest of its folders, in its own look. live
 // is the active space at rest, whose rows act; the others show only.
-func (a *App) spaceColumn(c *ui.Context, sp *space.Space, live, header, favShown bool) {
+func (a *App) spaceColumn(sp *space.Space, live, header, favShown bool) {
+	c := ui.Current()
+	pinHeight := ui.NewAnimated(0, listAnim)
+	pinMeasured := false
 	build := func() {
 		t := c.Theme()
 		// Cra's column: the header 8 DIPs under the favorites when shown, or
 		// aligned flush with the main card's top edge when favorites are hidden.
-		ui.Column(c.Key("column")).Grow(1).MinHeight(0).PaddingX(rowInset).Children(func() {
+		ui.Column().Key("column").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, rowInset, 0, rowInset)).Children(func() {
 			if header {
-				pad := ui.Column(c.Key("header-pad"))
+				pad := ui.Column().Key("header-pad")
 				if favShown {
-					pad.Margin(8, 0, 0, 0)
+					pad.Style(style.Margin(8, 0, 0, 0))
 				}
-				pad.Children(func() { a.spaceHeader(c, sp, live) })
+				pad.Children(func() {
+					type header struct {
+						name, icon, symbol, edit string
+						collapsed                bool
+					}
+					ui.DynamicOn(func() header {
+						a.watchModel()
+						h := header{sp.Name, sp.Icon, sp.Symbol, "", sp.PinsCollapsed}
+						if f := &a.spaceForm; f.open && f.id == sp.ID {
+							h.edit = f.edit
+						}
+						return h
+					}, func(header) { a.spaceHeader(sp, live) })
+				})
 			}
 			nodes, err := a.treeOf(sp)
 			if sp.IsExternal() {
 				if missing := countMissingNodes(nodes); missing > 0 {
-					a.externalMissingBar(c, sp, missing, live)
+					a.externalMissingBar(sp, missing, live)
 				}
 			}
 			pins := pinnedNodes(sp, nodes)
 			sess := a.session(sp.ID)
 			rowCount := a.countVisibleSidebarRows(sp, pins, nodes, sidebarVirtualThreshold)
-			sticky := err == nil && (rowCount > sidebarVirtualThreshold || sess.tree.MaxY > 2 || (sess.stickyNewDoc && (sess.tree.MaxY > 0.5 || a.listDragging)))
-			sess.stickyNewDoc = sticky
-			ui.Column(c.Key("tree-wrap")).Grow(1).MinHeight(0).Children(func() {
-				tree := ui.Scroll(c.Key("tree")).Grow(1).MinHeight(0).TrackScroll(&sess.tree)
+			sticky := func() bool {
+				a.watchModel()
+				stiff := err == nil && (rowCount > sidebarVirtualThreshold || sess.tree.MaxY() > 2 || (sess.stickyNewDoc && (sess.tree.MaxY() > 0.5 || a.listDragging)))
+				sess.stickyNewDoc = stiff
+				return stiff
+			}
+			ui.Column().Key("tree-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+				tree := ui.ScrollView().Key("tree").Style(style.Grow(1), style.MinHeight(0)).TrackScroll(sess.tree.Track())
 				var prev []rowFrame
 				restingPins := len(pins)
 				highlight := 0
 				if live {
 					if !a.modalBlocksSidebarKeys() {
-						if tree.FileDragOver() {
-							a.setFileDropOver(fileDropSidebar, "", sp.Name)
-							tree.DrawOver(func(p *ui.Painter, r ui.Rect) {
-								p.StrokeDashed(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: max(0, r.H-2)}, t.Accent.Alpha(0.65), 10, 1.5)
-							})
-						}
-						if files := tree.DroppedFiles(); len(files) > 0 {
-							a.importDroppedFiles(sp, "", files)
-						}
+						over := ui.NewSignal(false)
+						tree.OnFileDragOver(func(in bool) { over.Set(in); a.fileDropTarget(in, fileDropSidebar, "", sp.Name); tree.Repaint() })
+						tree.DrawOver(func(p *ui.Painter, r ui.Rect) {
+							if !over.Peek() {
+								return
+							}
+							p.StrokeDashed(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: max(0, r.H-2)}, style.Palette.Accent.Alpha(0.65), 10, 1.5)
+						})
+						tree.OnFileDrop(func(files []string) { a.importDroppedFiles(sp, "", files); a.modelChanged() })
 					}
 					prev = append([]rowFrame(nil), a.rows...)
 					a.rows = a.rows[:0]
-					over := a.listDrag(c, tree, prev)
-					a.slot, restingPins = a.computeSlot(sp, pins, over)
-					highlight = a.dropSection(a.listDrop)
-					a.contextMenu(c, tree, func(m *ui.Menu) { a.listMenu(m, sp) })
-					if tree.FocusWithin() && a.renaming == "" && !c.FocusTakesText() && !a.modalBlocksSidebarKeys() {
-						if tree.Shortcut(ui.Cmd, ui.KeyBackspace) {
+					a.listDrag(tree)
+
+					a.contextMenu(tree, func(m *editor.PopupMenu) { a.listMenu(m, sp) })
+					{
+						tree.OnShortcut(ui.Cmd, ui.KeyBackspace, func() {
+							if a.renaming != "" || c.FocusTakesText() || a.modalBlocksSidebarKeys() {
+								return
+							}
 							if group := a.activePickedGroup(); len(group) > 0 {
 								a.trashGroup(group)
 							}
-						}
-						if tree.Shortcut(ui.Cmd, ui.KeyC) {
+						})
+						tree.OnShortcut(ui.Cmd, ui.KeyC, func() {
+							if a.renaming != "" || c.FocusTakesText() || a.modalBlocksSidebarKeys() {
+								return
+							}
 							if group := a.activePickedGroup(); len(group) > 0 {
 								a.copyEntries(sp, group)
 							}
-						}
-						if tree.Shortcut(ui.Cmd, ui.KeyV) {
+						})
+						tree.OnShortcut(ui.Cmd, ui.KeyV, func() {
+							if a.renaming != "" || c.FocusTakesText() || a.modalBlocksSidebarKeys() {
+								return
+							}
 							if a.canPasteInto(sp, "") {
 								a.pasteInto(sp, "", "")
 							}
-						}
+						})
 					}
-				}
-				var virt *sidebarVirtual
-				if rowCount > sidebarVirtualThreshold {
-					scrollY := sess.tree.Y
-					viewH := tree.LayoutBounds().H
-					if viewH <= 0 {
-						_, viewH = c.Size()
-					}
-					if viewH <= 0 {
-						viewH = 900
-					}
-					virt = &sidebarVirtual{
-						winTop:    scrollY - sidebarVirtualOverscan,
-						winBottom: scrollY + viewH + sidebarVirtualOverscan,
-					}
-				}
-				if live && err == nil {
-					tree.Draw(func(p *ui.Painter, _ ui.Rect) {
-						postSticky := virt != nil || sess.tree.MaxY > 2 || (sess.stickyNewDoc && (sess.tree.MaxY > 0.5 || a.listDragging))
-						if postSticky != sess.stickyNewDoc {
-							p.After(time.Millisecond)
-						}
-					})
 				}
 				rh := a.sidebarRowHeight()
+				treeSize := tree.Size()
+				type window struct {
+					band     int
+					height   float32
+					dragged  string
+					drop     listDrop
+					dragging bool
+				}
 				tree.Children(func() {
-					if err != nil {
-						card := ui.Column(c.Key("tree-offline")).Margin(4, 2).Padding(10, 10).Gap(6).Radius(10).
-							Background(t.Danger.Alpha(0.1)).Border(1, t.Danger.Alpha(0.28))
-						card.Children(func() {
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Icon(c, iconAlert).FontSize(13).TextColor(t.Danger).Shrink(0)
-								ui.Text(c, i18n.T("无法访问空间文件夹")).FontSize(12).FontWeight(600).TextColor(t.Danger).SingleLine().MinWidth(0)
-							})
-							ui.Text(c, shortPath(sp.Root)).FontSize(11).TextColor(t.TextMuted).SingleLine().Tooltip(sp.Root)
-							ui.Row(c).Gap(6).PaddingTop(2).Children(func() {
-								if a.button(c, "tree-retry", i18n.T("重试"), sbtnSecondary, false).Clicked() {
-									a.refreshSpaceFolder(sp, true)
-								}
-								if a.button(c, "tree-relocate", i18n.T("重新定位…"), sbtnPrimary, false).Clicked() {
-									a.relocateSpaceFolder(sp)
-								}
-							})
-						})
-						if virt != nil {
-							virt.curY += 108
-						}
-					}
-					// Cra's sections: 3 DIPs on top, the pinned rows (with the
-					// placeholder taking a drag while there are none), the line,
-					// then the rest. The section a drop pins or unpins into lights up.
-					ui.Box(c).Height(3)
-					if virt != nil {
-						virt.curY += 3
-					}
-					// The sections, the line and the rows all move as Cra's list
-					// moves its views: rows coming fade in, rows going fade out
-					// where they were, the rest slide, over 0.22 s.
-					pinned := ui.Column(c.Key("pinned")).Gap(rowGap).Radius(10).Transition(sectionMove)
-					if highlight == sectionPinned && restingPins > 0 {
-						pinned.Background(hoverFill(t))
-					}
-					if live {
-						a.tourMark("pinned", pinned)
-					}
-					pinned.Children(func() {
-						virt.beginSection("pinned")
-						slotHere := live && a.slot.active && a.slot.parent == pinRoot
-						for i, n := range pins {
-							// Folded, the section keeps only the pin holding the
-							// open document in sight.
-							if sp.PinsCollapsed && !a.holdsOpen(sp, n.Path) {
-								continue
-							}
-							if slotHere && !a.slot.emitted && a.slot.index <= i {
-								virt.step(c, rh, true)
-								a.dragSlot(c, 0, pinRoot, a.slot.index, a.slot.self)
-								a.slot.emitted = true
-							}
-							if a.isDraggedSidebarSource(sp, n.Path, live) {
-								virt.noteZeroHeightEmit(c)
-								a.nodeRowWith(c, sp, n, 0, pinRoot, i, live, prev, virt != nil)
-							} else if virt.step(c, rh, a.mustKeepSidebarRow(sp, n, live)) {
-								a.nodeRowWith(c, sp, n, 0, pinRoot, i, live, prev, virt != nil)
-							}
-							if n.Dir {
-								a.folderContent(c, sp, n, 1, live, prev, virt)
-							} else if vault.IsDatabase(n.Path) {
-								a.databaseViewTree(c, sp, n, 1, live)
-								if mdir := a.managedFolderFor(sp, n); mdir != nil && !sp.IsPinned(mdir.Path) {
-									a.databaseManagedFolderContent(c, sp, mdir, 1, live, prev, virt)
-								}
-							}
-						}
-						if slotHere && !a.slot.emitted {
-							virt.step(c, rh, true)
-							a.dragSlot(c, 0, pinRoot, a.slot.index, a.slot.self)
-							a.slot.emitted = true
-						}
-						if live && a.listDragging && restingPins == 0 && !(a.slot.active && a.slot.parent == pinRoot) {
-							virt.step(c, rh, true)
-							a.pinPlaceholder(c, highlight == sectionPinned)
-						}
-						virt.flush(c)
-					})
-					today := a.showsAny(sp, nodes) || live && a.slot.active && a.slot.parent != pinRoot
-					a.divider(c, live, today)
-					if virt != nil && today {
-						virt.curY += 18
-					}
-					rest := ui.Column(c.Key("today")).Gap(rowGap).Radius(10).Transition(sectionMove)
-					if highlight == sectionToday {
-						rest.Background(hoverFill(t))
-					}
-					rest.Children(func() {
-						virt.beginSection("today")
+					ui.DynamicOn(func() window {
+						var w window
 						if live {
-							a.splitSidebarRow(c, sp)
-							if virt != nil {
-								if s := sess.split; s != nil && len(s.panes) >= 2 {
-									virt.curY += rh + 6
-									virt.inColumn = true
-								}
+							a.watchModel()
+							w.dragging = a.listDragging
+							if a.carrying != nil {
+								w.dragged = a.carrying.rel
+							}
+							if a.listDrop != nil {
+								w.drop = *a.listDrop
 							}
 						}
-						a.nodes(c, sp, nodes, 0, "", live, prev, virt)
-						virt.flush(c)
-					})
-					if err == nil && !sticky {
-						ui.Box(c.Key("new-doc-inline")).PaddingTop(6).Children(func() {
-							a.newDocRow(c, sp, live)
+						if rowCount > sidebarVirtualThreshold {
+							w.band = int(sess.tree.Y() / sidebarVirtualOverscan)
+							w.height = treeSize.Get().Height
+						}
+						return w
+					}, func(w window) {
+						if live {
+							if len(a.rows) > 0 {
+								prev = append([]rowFrame(nil), a.rows...)
+							}
+							a.rows = a.rows[:0]
+							a.slot, restingPins = a.computeSlot(sp, pins, a.listOver)
+							highlight = a.dropSection(a.listDrop)
+						}
+						var virt *sidebarVirtual
+						if rowCount > sidebarVirtualThreshold {
+							top := float32(w.band) * sidebarVirtualOverscan
+							virt = &sidebarVirtual{winTop: top - sidebarVirtualOverscan, winBottom: top + w.height + 2*sidebarVirtualOverscan}
+						}
+
+						if err != nil {
+							card := ui.Column().Key("tree-offline").Style(style.Margin(4, 2), style.Padding(10, 10), style.Gap(6), style.Radius(10), style.Background(style.Palette.Danger.Alpha(0.1)), style.BorderWidth(1), style.BorderColor(style.Palette.Danger.Alpha(0.28)))
+							card.Children(func() {
+								ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+									ui.Icon(iconAlert).Style(style.FontSize(13), style.TextColor(style.Palette.Danger), style.NoShrink(true))
+									ui.Text(i18n.T("无法访问空间文件夹")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.MinWidth(0))
+								})
+								ui.Text(shortPath(sp.Root)).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(sp.Root)
+								ui.Row().Style(style.Gap(6), style.Padding(2, 0, 0, 0)).Children(func() {
+									a.button("tree-retry", i18n.T("重试"), sbtnSecondary, false).OnClick(func() {
+										a.refreshSpaceFolder(sp, true)
+									})
+									a.button("tree-relocate", i18n.T("重新定位…"), sbtnPrimary, false).OnClick(func() {
+										a.relocateSpaceFolder(sp)
+									})
+								})
+							})
+							if virt != nil {
+								virt.curY += 108
+							}
+						}
+						// Cra's sections: 3 DIPs on top, the pinned rows (with the
+						// placeholder taking a drag while there are none), the line,
+						// then the rest. The section a drop pins or unpins into lights up.
+						ui.Box().Style(style.Height(3))
+						if virt != nil {
+							virt.curY += 3
+						}
+						// The sections, the line and the rows all move as Cra's list
+						// moves its views: rows coming fade in, rows going fade out
+						// where they were, the rest slide, over 0.22 s.
+						pinClip := ui.Column().Style(style.Height(pinHeight.Get), style.Overflow(style.Clip), style.NoShrink(true))
+						pinClip.Children(func() {
+							pinned := ui.Column().Key("pinned").Style(style.NoShrink(true)).Style(style.Gap(rowGap), style.Radius(10)).Style(sectionMove)
+							if highlight == sectionPinned && restingPins > 0 {
+								pinned.Style(style.Background(hoverFill(t)))
+							}
+							if live {
+								a.tourMark("pinned", pinned)
+							}
+							pinned.Children(func() {
+								virt.beginSection("pinned")
+								slotHere := live && a.slot.active && a.slot.parent == pinRoot
+								for i, n := range pins {
+									// Folded, the section keeps only the pin holding the
+									// open document in sight.
+									if sp.PinsCollapsed && !a.holdsOpen(sp, n.Path) {
+										continue
+									}
+									if slotHere && !a.slot.emitted && a.slot.index <= i {
+										virt.step(rh, true)
+										a.dragSlot(0, pinRoot, a.slot.index, a.slot.self)
+										a.slot.emitted = true
+									}
+									if a.isDraggedSidebarSource(sp, n.Path, live) {
+										virt.noteZeroHeightEmit()
+										a.nodeRowWith(sp, n, 0, pinRoot, i, live, prev, virt != nil)
+									} else if virt.step(rh, a.mustKeepSidebarRow(sp, n, live)) {
+										a.nodeRowWith(sp, n, 0, pinRoot, i, live, prev, virt != nil)
+									}
+									if n.Dir {
+										a.folderContent(sp, n, 1, live, prev, virt)
+									} else if vault.IsDatabase(n.Path) {
+										a.databaseViewTree(sp, n, 1, live)
+										if mdir := a.managedFolderFor(sp, n); mdir != nil && !sp.IsPinned(mdir.Path) {
+											a.databaseManagedFolderContent(sp, mdir, 1, live, prev, virt)
+										}
+									}
+								}
+								if slotHere && !a.slot.emitted {
+									virt.step(rh, true)
+									a.dragSlot(0, pinRoot, a.slot.index, a.slot.self)
+									a.slot.emitted = true
+								}
+								if live && a.listDragging && restingPins == 0 && !(a.slot.active && a.slot.parent == pinRoot) {
+									virt.step(rh, true)
+									a.pinPlaceholder(highlight == sectionPinned)
+								}
+								virt.flush()
+							})
+							size := pinned.Size()
+							ui.Watch(size.Get, func(measured, _ ui.Size) {
+								// A newly mounted section has no layout yet. Keep the
+								// previous height until its first measured frame.
+								if measured.Width == 0 {
+									return
+								}
+								if !pinMeasured {
+									pinHeight.Jump(measured.Height)
+									pinMeasured = true
+								} else {
+									pinHeight.Set(measured.Height)
+								}
+							})
 						})
-					}
-					ui.Box(c).Height(6)
+						today := a.showsAny(sp, nodes) || live && a.slot.active && a.slot.parent != pinRoot
+						a.divider(live, today)
+						if virt != nil && today {
+							virt.curY += 18
+						}
+						rest := ui.Column().Key("today").Style(style.Gap(rowGap), style.Radius(10)).Style(sectionMove)
+						if highlight == sectionToday {
+							rest.Style(style.Background(hoverFill(t)))
+						}
+						rest.Children(func() {
+							virt.beginSection("today")
+							if live {
+								a.splitSidebarRow(sp)
+								if virt != nil {
+									if s := sess.split; s != nil && len(s.panes) >= 2 {
+										virt.curY += rh + 6
+										virt.inColumn = true
+									}
+								}
+							}
+							a.nodes(sp, nodes, 0, "", live, prev, virt)
+							virt.flush()
+						})
+						ui.Show(func() bool { return err == nil && !sticky() }, func() {
+							ui.Box().Key("new-doc-inline").Style(style.Padding(6, 0, 0, 0)).Children(func() {
+								a.newDocRow(sp, live)
+							})
+						})
+						ui.Box().Style(style.Height(6))
+					})
 				})
-				if err == nil && sticky {
-					footer := ui.Box(c.Key("new-doc-sticky")).PaddingTop(6).Shrink(0)
-					if sess.tree.Y < sess.tree.MaxY-1 {
+				ui.Show(sticky, func() {
+					footer := ui.Box().Key("new-doc-sticky").Style(style.Padding(6, 0, 0, 0), style.NoShrink(true))
+					if sess.tree.Y() < sess.tree.MaxY()-1 {
 						footer.Draw(func(p *ui.Painter, r ui.Rect) {
 							p.Fill(ui.Rect{X: r.X + 4, Y: r.Y, W: max(0, r.W-8), H: 1}, separator(t), 0)
 						})
 					}
 					footer.Children(func() {
-						a.newDocRow(c, sp, live)
+						a.newDocRow(sp, live)
 					})
-				}
+				})
 			})
 		})
 	}
 	// Every page sits in a Themed, the active one at rest in the window's
 	// theme, so a row keeps its identity as its page stops being active:
 	// a drag carried to another space goes on from it.
-	th := c.Theme()
-	if sp != a.state.ActiveSpace() || a.pager.moving() {
-		th = spaceTheme(a.docTheme, lookOf(space.ThemeOf(sp), a.docTheme.Dark))
+	base := c.Theme()
+	th := func() *ui.Theme {
+		a.watchModel()
+		if sp != a.state.ActiveSpace() || a.pager.moving() {
+			return spaceTheme(base, lookOf(space.ThemeOf(sp), a.docTheme.Dark))
+		}
+		return spaceTheme(base, a.look)
 	}
-	ui.Themed(c.Key("theme"), th).Grow(1).MinHeight(0).Background(ui.Transparent).Children(build)
+	type treeState struct {
+		revision                     uint64
+		doc                          *document
+		renaming, spaceName, density string
+		picks                        int
+		edit                         bool
+	}
+	ui.Themed(th).Key("theme").Style(style.Grow(1), style.MinHeight(0), style.Background(style.Transparent)).Children(func() {
+		ui.DynamicOn(func() treeState {
+			a.watchModel()
+			return treeState{a.sidebarRevision, a.doc, a.renaming, sp.Name, a.sidebarDensity(), len(a.picks), a.spaceForm.open}
+		}, func(treeState) { build() })
+	})
 }
 
 // sectionMove slides the list's sections and line to new places with
 // their rows.
-var sectionMove = ui.ElementTransition{Animation: &listAnim, Position: true, Colors: true}
+var sectionMove = ui.Animate(&ui.Transition{Animation: listAnim, Position: true, Colors: true})
 
 // externalMissingBar appears directly under the External Space header only
 // when one or more registered external files no longer exist on disk.
-func (a *App) externalMissingBar(c *ui.Context, sp *space.Space, missing int, live bool) {
+func (a *App) externalMissingBar(sp *space.Space, missing int, live bool) {
+	c := ui.Current()
 	t := c.Theme()
-	bar := ui.Row(c.Key("external-missing-bar")).Height(30).Margin(4, 0, 2, 0).Padding(0, 5, 0, 10).Gap(6).
-		Radius(8).AlignItems(ui.Center).Background(hoverFill(t))
+	bar := ui.Row().Key("external-missing-bar").Style(style.Height(30), style.Margin(4, 0, 2, 0), style.Padding(0, 5, 0, 10), style.Gap(6), style.Radius(8), style.Align(style.Center), style.Background(hoverFill(t)))
 	bar.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Stroke(r, separator(t), 8, 1)
+		p.Border(r, separator(t), 1, 8)
 	})
 	bar.Children(func() {
-		ui.Icon(c, iconAlert).FontSize(13).TextColor(t.TextMuted).Shrink(0)
+		ui.Icon(iconAlert).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 		label := fmt.Sprintf(i18n.T("%d 个文件已不存在"), missing)
 		if missing == 1 {
 			label = i18n.T("1 个文件已不存在")
 		}
-		ui.Text(c, label).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
-		btn := ui.Box(c.Key("external-clean-btn")).Height(22).PaddingX(8).Radius(6).Shrink(0).Center()
+		ui.Text(label).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+		btn := ui.Box().Key("external-clean-btn").Style(style.Height(22), style.Padding(0, 8, 0, 8), style.Radius(6), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center))
 		if live {
-			btn.Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
+			btn.Style(style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).
 				Label(i18n.T("清理不存在的文件")).Tooltip(i18n.T("仅从外部空间移除，不删除磁盘文件"))
 		}
 		fill := glass(t)
-		if live && btn.Hovered() {
-			fill = glassHover(t)
+		if live {
+			btn.Style(style.Hover(style.Background(glassHover(t))))
 		}
-		btn.Background(fill).Draw(func(p *ui.Painter, r ui.Rect) {
+		btn.Style(style.Background(fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 			if !t.Dark {
 				p.Shadow(r, 6, 0, 1, 2, 0, black.Alpha(0.06))
 			}
-			p.Stroke(r, separator(t), 6, 1)
+			p.Border(r, separator(t), 1, 6)
 		})
 		btn.Children(func() {
-			ui.Text(c, i18n.T("清理")).FontSize(11.5).FontWeight(500).TextColor(t.Text).SingleLine()
+			ui.Text(i18n.T("清理")).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true))
 		})
-		if live && btn.Clicked() {
-			a.cleanMissingExternal(sp)
-		}
+		btn.OnClick(func() {
+			if live {
+				a.cleanMissingExternal(sp)
+			}
+		})
 	})
 }
 
 // divider is Cra's line between the pinned and the rest: 18 DIPs with a
 // hairline 18 in from the sidebar's edges, while there is a rest to part.
-func (a *App) divider(c *ui.Context, live, shown bool) {
+func (a *App) divider(live, shown bool) {
+	c := ui.Current()
 	t := c.Theme()
 	h := float32(0)
 	if shown {
 		h = 18
 	}
-	line := ui.Box(c.Key("divider")).Height(h).Transition(sectionMove)
+	line := ui.Box().Key("divider").Style(style.Height(h)).Style(sectionMove)
 	if live {
-		b := line.Bounds()
-		a.dividerY = b.Y + b.H/2
+		size := line.Size()
+		ui.Effect(func() { a.watchModel(); size.Get(); b := line.Bounds(); a.dividerY = b.Y + b.H/2 })
 	}
 	if shown {
 		line.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -599,7 +732,8 @@ func (a *App) divider(c *ui.Context, live, shown bool) {
 
 // newDocRow is the dashed creation slot below the document list (pinned at
 // the bottom of the scroll region when the list overflows).
-func (a *App) newDocRow(c *ui.Context, sp *space.Space, live bool) {
+func (a *App) newDocRow(sp *space.Space, live bool) {
+	c := ui.Current()
 	t := c.Theme()
 	label, tip := i18n.T("新建"), i18n.T("新建文档、数据库或白板")
 	ext := sp.IsExternal()
@@ -611,84 +745,94 @@ func (a *App) newDocRow(c *ui.Context, sp *space.Space, live bool) {
 		const pulseDur = 260 * time.Millisecond
 		if rem := pulseDur - c.Now().Sub(a.newDocPulse); rem > 0 {
 			pulsing = true
-			c.After(rem)
+			a.wakeModelAfter(rem)
 		} else {
 			a.newDocPulse = time.Time{}
 		}
 	}
 	rh, rad, insetY := a.sidebarRowHeight(), a.sidebarRowRadius(), a.sidebarRowInsetY()
-	row := ui.Row(c.Key("new-doc-row")).Height(rh).PaddingX(10).Gap(6).Radius(rad).Center().Background(ui.Transparent)
+	row := ui.Row().Key("new-doc-row").Style(style.Height(rh), style.Padding(0, 10, 0, 10), style.Gap(6), style.Radius(rad), style.Align(style.Center), style.Justify(style.Center), style.Background(style.Transparent))
 	if live {
-		row.Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(label).Tooltip(tip)
+		row.Style(style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(label).Tooltip(tip)
 	}
 	if live && (pulsing || a.listDragging) {
-		row.Transition(ui.ElementTransition{Animation: &listAnim, Position: true})
+		row.Style(ui.Animate(&ui.Transition{Animation: listAnim, Position: true}))
 	}
-	lit := float32(0)
-	if live {
-		lit = row.Animate("lit", b2f(row.Hovered() || pulsing || (!ext && a.newModal.open)), 180*time.Millisecond)
-	}
-	fill, border := dashedSlotColors(t, lit)
+	over := hoverState(row)
+	lit := ui.AnimateTo(func() float32 { a.watchModel(); return b2f(live && (over.Get() || pulsing || !ext && a.newModal.open)) }, ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut})
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
+		fill, border := dashedSlotColors(t, lit.Get())
 		fr := ui.Rect{X: r.X + 0.5, Y: r.Y + insetY + 0.5, W: max(0, r.W-1), H: max(0, r.H-2*insetY-1)}
 		if fill.A > 0 {
 			p.Fill(fr, fill, rad)
 		}
 		p.StrokeDashed(fr, border, rad, 1)
 	})
-	alpha := 0.48 + 0.34*lit
+	ink := func() style.Color { return style.Palette.Text.Alpha(.48 + .34*lit.Get()) }
 	row.Children(func() {
-		ui.Icon(c, iconPlus).FontSize(14).TextColor(t.Text.Alpha(alpha))
-		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(t.Text.Alpha(alpha)).NoWrap()
+		ui.Icon(iconPlus).Style(style.FontSize(14), style.TextColor(ink))
+		ui.Text(label).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(ink), style.NoWrap(true))
 	})
-	if live && row.Clicked() {
-		if ext {
-			a.chooseExternalFiles()
-		} else {
-			a.openNewModal("")
+	row.OnClick(func() {
+		if live {
+			if ext {
+				a.chooseExternalFiles()
+			} else {
+				a.openNewModal("")
+			}
 		}
-	}
+	})
 }
 
 // pinPlaceholder is the empty pinned section while something is dragged:
 // a dashed row saying "拖到此处置顶", lit while the drop would land there.
-func (a *App) pinPlaceholder(c *ui.Context, active bool) {
+func (a *App) trackDropRow(row ui.Element, frame rowFrame) {
+	index := len(a.rows)
+	a.rows = append(a.rows, frame)
+	size := row.Size()
+	ui.Effect(func() {
+		a.watchModel()
+		size.Get()
+		if index < len(a.rows) {
+			a.rows[index].r = row.Bounds()
+			a.rows[index].target = row.LayoutBounds()
+		}
+	})
+}
+
+func (a *App) pinPlaceholder(active bool) {
+	c := ui.Current()
 	t := c.Theme()
 	rh, rad, insetY := a.sidebarRowHeight(), a.sidebarRowRadius(), a.sidebarRowInsetY()
-	row := ui.Row(c.Key("pin-placeholder")).Height(rh).Radius(rad).Gap(6).Center().
-		Transition(ui.ElementTransition{Animation: &listAnim, Position: true, Enter: &ui.Motion{Scale: 0.98}})
-	a.rows = append(a.rows, rowFrame{placeholder: true, parent: pinRoot, r: row.Bounds()})
-	border := t.TextMuted.Alpha(0.3)
+	row := ui.Row().Key("pin-placeholder").Style(style.Height(rh), style.Radius(rad), style.Gap(6), style.Align(style.Center), style.Justify(style.Center)).
+		Style(style.Of(ui.Animate(&ui.Transition{Animation: listAnim, Position: true, Opacity: true, Pose: true}), style.Enter(style.Scale(0.98), style.Opacity(0))))
+	a.trackDropRow(row, rowFrame{placeholder: true, parent: pinRoot})
+	border := style.Palette.TextMuted.Alpha(0.3)
 	if active {
-		border = t.TextMuted.Alpha(0.6)
-		row.Background(hoverFill(t))
+		border = style.Palette.TextMuted.Alpha(0.6)
+		row.Style(style.Background(hoverFill(t)))
 	}
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
 		p.StrokeDashed(ui.Rect{X: r.X + 0.5, Y: r.Y + insetY + 0.5, W: r.W - 1, H: max(0, r.H-2*insetY-1)}, border, rad, 1)
 	})
 	row.Children(func() {
-		ui.Icon(c, iconPin).FontSize(11).TextColor(t.TextMuted)
-		ui.Text(c, i18n.T("拖到此处置顶")).FontSize(12).FontWeight(500).TextColor(t.TextMuted).NoWrap()
+		ui.Icon(iconPin).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
+		ui.Text(i18n.T("拖到此处置顶")).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
 	})
 }
 
 // dragSlot is the dashed placeholder holding the target insertion spot in
 // the list while a row is lifted onto the floating drag card.
-func (a *App) dragSlot(c *ui.Context, depth int, parent string, index int, self bool) {
+func (a *App) dragSlot(depth int, parent string, index int, self bool) {
+	c := ui.Current()
 	t := c.Theme()
 	rh, rad, insetY := a.sidebarRowHeight(), a.sidebarRowRadius(), a.sidebarRowInsetY()
-	row := ui.Box(c.Key("drag-slot")).Height(rh).Background(ui.Transparent)
-	var enter *ui.Motion
+	row := ui.Box().Key("drag-slot").Style(style.Height(rh), style.Background(style.Transparent))
+	row.Style(ui.Animate(&ui.Transition{Match: "sidebar-drag-slot", Animation: listAnim, Position: true, Pose: true}))
 	if !a.slot.fromList {
-		enter = &ui.Motion{Scale: 0.97}
+		row.Style(style.Enter(style.Scale(.97)))
 	}
-	row.Transition(ui.ElementTransition{
-		Animation: &listAnim,
-		Position:  true,
-		Match:     "sidebar-drag-slot",
-		Enter:     enter,
-	})
-	a.rows = append(a.rows, rowFrame{
+	a.trackDropRow(row, rowFrame{
 		slot:     true,
 		slotSelf: self,
 		parent:   parent,
@@ -730,115 +874,125 @@ func monogram(title string) string {
 // folded, turning a quarter over 0.12 s) and ••• opens the space's menu. A
 // click on the icon folds the pins; renaming is an explicit menu action.
 // Files dropped on the header move to the root.
-func (a *App) spaceHeader(c *ui.Context, sp *space.Space, live bool) {
+func (a *App) spaceHeader(sp *space.Space, live bool) {
+	c := ui.Current()
 	t := c.Theme()
-	h := ui.Row(c.Key("space-header")).Height(36).PaddingEnd(5).Radius(12).AlignItems(ui.Center).
+	h := ui.Row().Key("space-header").Style(style.Height(36), style.PaddingEnd(5), style.Radius(12), style.Align(style.Center)).
 		Label(i18n.T("空间标题"))
 	if live {
 		a.tourMark("theme", h)
 	}
-	over := live && a.dropZone(h, "")
-	lit := live && h.Hovered()
-	switch {
-	case over:
-		h.Background(t.Accent.Alpha(0.16))
-	case lit && t.Dark:
-		h.Background(white.Alpha(0.1))
-	case lit:
-		h.Background(hoverFill(t))
+	lit := hoverState(h)
+	if live {
+		over := a.dropZone(h, "")
+		h.Style(style.Background(func() style.Color {
+			if over.Get() {
+				return t.Accent.Alpha(.16)
+			}
+			if lit.Get() {
+				if t.Dark {
+					return white.Alpha(.1)
+				}
+				return hoverFill(t)
+			}
+			return style.Transparent
+		}))
 	}
-	ink := t.TextMuted
+	ink := style.Palette.TextMuted
 	if t.Dark {
 		ink = white.Alpha(0.45)
 	}
 	collapsed := sp.PinsCollapsed
 	h.Children(func() {
-		icon := ui.Box(c.Key("header-icon")).Size(26, 26).Margin(0, 0, 0, 5).Center()
+		icon := ui.Box().Key("header-icon").Style(style.Width(26), style.Height(26)).Style(style.Margin(0, 0, 0, 5), style.Align(style.Center), style.Justify(style.Center))
 		if live {
-			icon.Focusable().Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(i18n.T("折叠或展开置顶")).Expanded(!collapsed).Tooltip(i18n.T("折叠或展开置顶"))
+			icon.Focusable().Style(style.Cursor(style.CursorPointer)).Role(ui.RoleButton).Label(i18n.T("折叠或展开置顶")).Expanded(!collapsed).Tooltip(i18n.T("折叠或展开置顶"))
 		}
 		icon.Children(func() {
 			hasIcon := sp.Icon != "" || sp.Symbol != ""
-			chevron := lit || collapsed && !hasIcon
-			if chevron {
-				turn := float32(0)
-				if collapsed {
-					turn = -90
+			ui.DynamicOn(func() bool { return (live && lit.Get()) || collapsed && !hasIcon }, func(chevron bool) {
+				if chevron {
+					turn := float32(0)
+					if collapsed {
+						turn = -90
+					}
+					ui.Icon(iconChevronDown).Key("chevron").Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted)).
+						Style(style.Pose(style.Transform{Rotate: turn}), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseInOut}, Pose: true}))
+				} else {
+					spaceGlyph(sp.Icon, sp.Symbol, sp.Name, 14.5, style.Palette.Accent)
 				}
-				ui.Icon(c.Key("chevron"), iconChevronDown).FontSize(13).TextColor(t.TextMuted).
-					AnimatePose(ui.Pose{Rotate: turn}, ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseInOut})
-			} else {
-				spaceGlyph(c, sp.Icon, sp.Symbol, sp.Name, 14.5, t.Accent)
+			})
+		})
+		icon.OnClick(func() {
+			if live {
+				sp.PinsCollapsed = !sp.PinsCollapsed
+				a.saveState()
 			}
 		})
-		if live && icon.Clicked() {
-			sp.PinsCollapsed = !sp.PinsCollapsed
-			a.saveState()
-		}
 		f := &a.spaceForm
 		if live && f.open && f.id == sp.ID && f.edit == "name" {
-			a.spaceNameField(c, f)
+			a.spaceNameField(f)
 		} else {
-			name := ui.Box(c.Key("space-title")).Grow(1).MinWidth(0).Height(30).Justify(ui.Center).Margin(0, 0, 0, 5)
+			name := ui.Box().Key("space-title").Style(style.Grow(1), style.MinWidth(0), style.Height(30), style.Justify(style.Center), style.Margin(0, 0, 0, 5))
 			if live {
 				name.Label(sp.Name)
 			}
 			name.Children(func() {
-				ui.Text(c, sp.Name).FontSize(13).FontWeight(600).TextColor(ink).SingleLine().MinWidth(0)
+				ui.Text(sp.Name).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(ink), style.SingleLine(true), style.MinWidth(0))
 			})
 		}
-		more := iconButton(c, "space-more", iconEllipsis, i18n.T("空间菜单"), i18n.T("空间菜单"), false).Size(24, 24).Shrink(0)
-		if !lit {
-			more.Opacity(0)
-		}
+		more := iconButton("space-more", iconEllipsis, i18n.T("空间菜单"), i18n.T("空间菜单"), false).Style(style.Width(24), style.Height(24)).Style(style.NoShrink(true))
+		more.Style(style.Opacity(func() float32 { return b2f(live && (lit.Get() || more.FocusVisible())) }))
 		if live {
-			a.menuButton(c, more, func(m *ui.Menu) { a.listMenu(m, sp) })
+			a.menuButton(more, func(m *editor.PopupMenu) { a.listMenu(m, sp) })
 		}
 	})
 	if !live {
 		return
 	}
-	a.contextMenu(c, h, func(m *ui.Menu) { a.listMenu(m, sp) })
+	a.contextMenu(h, func(m *editor.PopupMenu) { a.listMenu(m, sp) })
 	if f := &a.spaceForm; f.open && f.id == sp.ID && f.edit == "theme" {
-		a.themeCard(c, f, h)
+		a.themeCard(f, h)
 	}
 }
 
 // dropZone makes e take files and folders dragged onto it, moving them into
 // the folder dir, and reports whether one is over it.
-func (a *App) dropZone(e ui.Element, dir string) bool {
-	if d, ok := ui.Drop[dragged](e); ok {
+func (a *App) dropZone(e ui.Element, dir string) *ui.Signal[bool] {
+	e.OnDrop[dragged](func(d dragged, _ ui.Point) {
 		if a.foreign(d) {
 			a.moveGroupAcross(d.space, a.dragGroup(d.space, d.rel), a.state.ActiveSpace().ID, dir)
 		} else {
 			a.moveIntoGroup(d.rel, dir)
 		}
-	}
-	d, over := ui.DragOver[dragged](e)
-	if !over {
-		return false
-	}
-	if a.foreign(d) {
-		return true
-	}
-	group := a.dragGroup(d.space, d.rel)
-	for _, m := range group {
-		if under(dir, m) {
-			return false
-		}
-	}
-	for _, m := range group {
-		if m != dir && parentDir(m) != dir {
+		a.modelChanged()
+	})
+	valid := func(d dragged) bool {
+		if a.foreign(d) {
 			return true
 		}
+		group := a.dragGroup(d.space, d.rel)
+		for _, m := range group {
+			if under(dir, m) {
+				return false
+			}
+		}
+		for _, m := range group {
+			if m != dir && parentDir(m) != dir {
+				return true
+			}
+		}
+		return false
 	}
-	return false
+	over := ui.NewSignal(false)
+	e.OnDragOver[dragged](func(d dragged, in bool) { over.Set(in && valid(d)) })
+	return over
 }
 
 // nodes builds the rows of folders and documents of the folder parent, the
 // open folders' children under them. What is pinned or a favorite shows
 // there alone: it has no row here.
-func (a *App) nodes(c *ui.Context, sp *space.Space, nodes []*vault.Node, depth int, parent string, live bool, prev []rowFrame, virt *sidebarVirtual) {
+func (a *App) nodes(sp *space.Space, nodes []*vault.Node, depth int, parent string, live bool, prev []rowFrame, virt *sidebarVirtual) {
 	rh := a.sidebarRowHeight()
 	slotHere := live && a.slot.active && a.slot.parent == parent
 	for i, n := range nodes {
@@ -846,28 +1000,28 @@ func (a *App) nodes(c *ui.Context, sp *space.Space, nodes []*vault.Node, depth i
 			continue
 		}
 		if slotHere && !a.slot.emitted && a.slot.index <= i {
-			virt.step(c, rh, true)
-			a.dragSlot(c, depth, parent, a.slot.index, a.slot.self)
+			virt.step(rh, true)
+			a.dragSlot(depth, parent, a.slot.index, a.slot.self)
 			a.slot.emitted = true
 		}
 		if a.isDraggedSidebarSource(sp, n.Path, live) {
-			virt.noteZeroHeightEmit(c)
-			a.nodeRowWith(c, sp, n, depth, parent, i, live, prev, virt != nil)
-		} else if virt.step(c, rh, a.mustKeepSidebarRow(sp, n, live)) {
-			a.nodeRowWith(c, sp, n, depth, parent, i, live, prev, virt != nil)
+			virt.noteZeroHeightEmit()
+			a.nodeRowWith(sp, n, depth, parent, i, live, prev, virt != nil)
+		} else if virt.step(rh, a.mustKeepSidebarRow(sp, n, live)) {
+			a.nodeRowWith(sp, n, depth, parent, i, live, prev, virt != nil)
 		}
 		if n.Dir {
-			a.folderContent(c, sp, n, depth+1, live, prev, virt)
+			a.folderContent(sp, n, depth+1, live, prev, virt)
 		} else if vault.IsDatabase(n.Path) {
-			a.databaseViewTree(c, sp, n, depth+1, live)
+			a.databaseViewTree(sp, n, depth+1, live)
 			if mdir := a.managedFolderFor(sp, n); mdir != nil && !sp.IsPinned(mdir.Path) {
-				a.databaseManagedFolderContent(c, sp, mdir, depth+1, live, prev, virt)
+				a.databaseManagedFolderContent(sp, mdir, depth+1, live, prev, virt)
 			}
 		}
 	}
 	if slotHere && !a.slot.emitted {
-		virt.step(c, rh, true)
-		a.dragSlot(c, depth, parent, a.slot.index, a.slot.self)
+		virt.step(rh, true)
+		a.dragSlot(depth, parent, a.slot.index, a.slot.self)
 		a.slot.emitted = true
 	}
 }
@@ -892,46 +1046,47 @@ func (a *App) holdsOpen(sp *space.Space, rel string) bool {
 // when collapsed it peeks only the active open record (Arc FolderPeek); when
 // expanded it shows a collapsible header row so the user can fold the raw data
 // files away in one click without collapsing the database's views.
-func (a *App) databaseManagedFolderContent(c *ui.Context, sp *space.Space, mdir *vault.Node, depth int, live bool, prev []rowFrame, virt *sidebarVirtual) {
+func (a *App) databaseManagedFolderContent(sp *space.Space, mdir *vault.Node, depth int, live bool, prev []rowFrame, virt *sidebarVirtual) {
+	c := ui.Current()
 	if mdir == nil || sp.IsPinned(mdir.Path) {
 		return
 	}
 	if !sp.IsExpanded(mdir.Path) {
-		a.folderContent(c, sp, mdir, depth, live, prev, virt)
+		a.folderContent(sp, mdir, depth, live, prev, virt)
 		return
 	}
-	virt.step(c, 30, true)
+	virt.step(30, true)
 	t := c.Theme()
 	indent := float32(depth * rowIndent)
 	count := docCount(mdir)
-	hdr := ui.Row(c.Key("db-files-hdr:"+sp.ID+"/"+mdir.Path)).Height(28).
-		Margin(2, 0, 0, indent).Padding(0, 8, 0, 10).Radius(8).Gap(6).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().
+	hdr := ui.Row().Key("db-files-hdr:"+sp.ID+"/"+mdir.Path).Style(style.Height(28), style.Margin(2, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().
 		Role(ui.RoleButton).Label(i18n.T("收起数据文件")).Tooltip(i18n.T("收起数据文件")).
-		Transition(ui.ElementTransition{Animation: &listAnim, Position: true, Enter: &ui.Motion{Y: -6}, Exit: &ui.Motion{}})
-	if live && hdr.Hovered() {
-		hdr.Background(hoverFill(t))
+		Style(style.Of(ui.Animate(&ui.Transition{Animation: listAnim, Position: true, Opacity: true, Pose: true}), style.Enter(style.Y(-6), style.Opacity(0)), style.Exit(style.Opacity(0))))
+	if live {
+		hdr.Style(style.Hover(style.Background(hoverFill(t))))
 	}
 	hdr.Children(func() {
-		ui.Icon(c, iconChevronDown).FontSize(12).TextColor(t.TextMuted)
-		ui.Text(c, i18n.T("数据文件")).FontSize(12).FontWeight(500).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+		ui.Icon(iconChevronDown).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+		ui.Text(i18n.T("数据文件")).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 		if count > 0 {
-			ui.Text(c, fmt.Sprint(count)).FontSize(11).FontWeight(500).TextColor(t.TextMuted).NoWrap()
+			ui.Text(fmt.Sprint(count)).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
 		}
 	})
-	if live && hdr.Clicked() {
-		sp.SetExpanded(mdir.Path, false)
-		a.saveState()
-	}
-	a.folderBody(c, sp, mdir, depth+1, live, prev, virt)
+	hdr.OnClick(func() {
+		if live {
+			sp.SetExpanded(mdir.Path, false)
+			a.saveState()
+		}
+	})
+	a.folderBody(sp, mdir, depth+1, live, prev, virt)
 }
 
 // folderContent is what a folder shows under its row: open, its rows; closed,
 // the open document when it holds it, one level in, as Arc keeps the open
 // tab of a closed folder in sight.
-func (a *App) folderContent(c *ui.Context, sp *space.Space, n *vault.Node, depth int, live bool, prev []rowFrame, virt *sidebarVirtual) {
+func (a *App) folderContent(sp *space.Space, n *vault.Node, depth int, live bool, prev []rowFrame, virt *sidebarVirtual) {
 	if sp.IsExpanded(n.Path) {
-		a.folderBody(c, sp, n, depth, live, prev, virt)
+		a.folderBody(sp, n, depth, live, prev, virt)
 		return
 	}
 	if !a.holdsOpen(sp, n.Path) || a.doc.rel == n.Path {
@@ -955,10 +1110,10 @@ func (a *App) folderContent(c *ui.Context, sp *space.Space, n *vault.Node, depth
 		}
 	}
 	if a.isDraggedSidebarSource(sp, doc.Path, live) {
-		virt.noteZeroHeightEmit(c)
-		a.nodeRowWith(c, sp, doc, depth, parent, index, live, prev, virt != nil)
-	} else if virt.step(c, a.sidebarRowHeight(), a.mustKeepSidebarRow(sp, doc, live)) {
-		a.nodeRowWith(c, sp, doc, depth, parent, index, live, prev, virt != nil)
+		virt.noteZeroHeightEmit()
+		a.nodeRowWith(sp, doc, depth, parent, index, live, prev, virt != nil)
+	} else if virt.step(a.sidebarRowHeight(), a.mustKeepSidebarRow(sp, doc, live)) {
+		a.nodeRowWith(sp, doc, depth, parent, index, live, prev, virt != nil)
 	}
 }
 
@@ -971,24 +1126,23 @@ func (a *App) columnLook(sp *space.Space) spaceLook {
 }
 
 // folderBody is an open folder's rows, or a line saying it is empty.
-func (a *App) folderBody(c *ui.Context, sp *space.Space, n *vault.Node, depth int, live bool, prev []rowFrame, virt *sidebarVirtual) {
+func (a *App) folderBody(sp *space.Space, n *vault.Node, depth int, live bool, prev []rowFrame, virt *sidebarVirtual) {
 	if !a.showsAny(sp, n.Children) {
 		if live && a.slot.active && a.slot.parent == n.Path && !a.slot.emitted {
-			virt.step(c, a.sidebarRowHeight(), true)
-			a.dragSlot(c, depth, n.Path, a.slot.index, a.slot.self)
+			virt.step(a.sidebarRowHeight(), true)
+			a.dragSlot(depth, n.Path, a.slot.index, a.slot.self)
 			a.slot.emitted = true
 			return
 		}
-		if virt.step(c, 28, false) {
-			txt := ui.Text(c.Key("empty:"+n.Path), i18n.T("空文件夹")).FontSize(12).TextColor(c.Theme().TextMuted).
-				PaddingStart(float32(10 + depth*rowIndent + 27)).Height(28)
+		if virt.step(28, false) {
+			txt := ui.Text(i18n.T("空文件夹")).Key("empty:"+n.Path).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.PaddingStart(float32(10+depth*rowIndent+27)), style.Height(28))
 			if virt == nil {
-				txt.Transition(ui.ElementTransition{Animation: &listAnim, Position: true, Enter: &ui.Motion{Y: -6}, Exit: &ui.Motion{}})
+				txt.Style(style.Of(ui.Animate(&ui.Transition{Animation: listAnim, Position: true, Opacity: true, Pose: true}), style.Enter(style.Y(-6), style.Opacity(0)), style.Exit(style.Opacity(0))))
 			}
 		}
 		return
 	}
-	a.nodes(c, sp, n.Children, depth, n.Path, live, prev, virt)
+	a.nodes(sp, n.Children, depth, n.Path, live, prev, virt)
 }
 
 // docCount is how many documents a folder holds, at any depth, as a closed
@@ -1009,11 +1163,12 @@ func docCount(n *vault.Node) int {
 // menu offers renaming, and dragging lifts it onto a floating card while a
 // dashed slot holds where it will land in the list, into a folder, across
 // the divider to pin or unpin, or onto the favorites.
-func (a *App) nodeRow(c *ui.Context, sp *space.Space, n *vault.Node, depth int, parent string, index int, live bool, prev []rowFrame) {
-	a.nodeRowWith(c, sp, n, depth, parent, index, live, prev, false)
+func (a *App) nodeRow(sp *space.Space, n *vault.Node, depth int, parent string, index int, live bool, prev []rowFrame) {
+	a.nodeRowWith(sp, n, depth, parent, index, live, prev, false)
 }
 
-func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth int, parent string, index int, live bool, prev []rowFrame, virtualized bool) {
+func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent string, index int, live bool, prev []rowFrame, virtualized bool) {
+	c := ui.Current()
 	t := c.Theme()
 	rh, rad, insetY := a.sidebarRowHeight(), a.sidebarRowRadius(), a.sidebarRowInsetY()
 	fontSize, iconSize := a.sidebarRowFontSize(), a.sidebarRowIconSize()
@@ -1027,17 +1182,32 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 	dim := pinned && !opened || missing
 	inset := float32(depth * rowIndent)
 
-	row := ui.Row(c.Key("node:" + n.Path))
+	row := ui.Row().Key("node:" + n.Path)
 	// The row dragged to another space keeps dragging from its page,
 	// which no longer acts.
 	carried := a.carried != nil && *a.carried == dragged{sp.ID, n.Path}
 	if live && !renaming || carried {
 		row.Drag(dragged{sp.ID, n.Path})
 	}
-	dragging := (live || carried) && row.Dragging()
-	if dragging {
+	dragging := ui.NewSignal(false)
+	row.OnDragging(func(in bool) {
+		dragging.Set(in)
+		if in {
+			d := dragged{sp.ID, n.Path}
+			a.carrying, a.carried = &d, &d
+		} else {
+			a.carrying, a.carried = nil, nil
+			a.listDragging = false
+			a.listOver = nil
+			a.modelChanged()
+		}
+	})
+	ui.Effect(func() {
+		if !dragging.Get() {
+			return
+		}
 		a.sees(dragged{sp.ID, n.Path})
-		px, py, _ := c.Root().PointerPosition()
+		px, py, _ := a.pointerPosition()
 		if !a.dragGrab.active || a.dragGrab.space != sp.ID || a.dragGrab.rel != n.Path {
 			if a.picksSpace == sp.ID && len(a.picks) > 0 && !a.picks[n.Path] {
 				a.clearPicks("")
@@ -1083,18 +1253,14 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 			a.dragGrab.holdsOpen = a.holdsOpen(sp, n.Path)
 			a.dragGrab.dim = dim
 		}
-		// Keep the source node alive with zero layout footprint so MyGo's
-		// drag stays active while the floating card owns all visuals.
-		row.Absolute().Size(0, 0).Background(ui.Transparent).Transition(ui.ElementTransition{Colors: true})
-		return
-	}
-
+	})
+	row.Style(style.Opacity(func() float32 { return b2f(!dragging.Get()) }))
 	gap := float32(9)
 	if n.Dir {
 		gap = 10
 	}
-	row.Height(rh).PaddingStart(float32(10 + depth*rowIndent)).PaddingEnd(8).
-		Gap(gap).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(n.Title())
+	row.Style(style.Height(rh)).Style(style.PaddingStart(float32(10 + depth*rowIndent))).Style(style.PaddingEnd(8)).
+		Style(style.Gap(gap)).Style(style.Align(style.Center)).Style(style.Cursor(style.CursorPointer)).Focusable().Label(n.Title())
 	if n.Dir {
 		row.Role(ui.RoleTreeItem).Expanded(open).Selected(highlighted)
 	} else {
@@ -1108,7 +1274,7 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 		row.Tooltip(tip)
 	}
 
-	justLanded := live && a.dragGrab.active && !a.dragGrab.consumed && a.dragGrab.space == sp.ID && a.dragGrab.rel == n.Path
+	justLanded := a.carrying == nil && live && a.dragGrab.active && !a.dragGrab.consumed && a.dragGrab.space == sp.ID && a.dragGrab.rel == n.Path
 	if justLanded {
 		if !a.reduceMotion && !renaming {
 			a.dragSettle = dragSettle{
@@ -1141,36 +1307,38 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 		}
 	}
 
+	if carried {
+		row.Style(style.Height(0), style.Opacity(0)).IgnoreInput(true)
+		return
+	}
 	if justLanded {
-		row.Transition(ui.ElementTransition{Colors: true})
+		row.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}, Colors: true}))
 	} else if virtualized {
 		if a.listDragging {
-			row.Transition(ui.ElementTransition{Animation: &listAnim, Position: true})
+			row.Style(ui.Animate(&ui.Transition{Animation: listAnim, Position: true}))
 		} else if chosen && !a.newDocPulse.IsZero() {
-			row.Transition(ui.ElementTransition{
-				Animation: &listAnim,
-				Position:  true,
-				Enter:     &ui.Motion{Y: -6, Scale: 0.97},
-			})
+			row.Style(style.Of(ui.Animate(&ui.Transition{Animation: listAnim, Position: true, Opacity: true, Pose: true}), style.Enter(style.Y(-6), style.Scale(0.97), style.Opacity(0))))
 		}
 	} else {
-		enter := &ui.Motion{}
+		row.Style(ui.Animate(&ui.Transition{Animation: listAnim, Position: true, Pose: true, Opacity: true}), style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0)))
 		if depth > 0 {
-			enter.Y = -6
+			row.Style(style.Enter(style.Y(-6), style.Opacity(0)))
 		} else if chosen && !a.newDocPulse.IsZero() {
-			enter.Y = -6
-			enter.Scale = 0.97
+			row.Style(style.Enter(style.Y(-6), style.Scale(.97), style.Opacity(0)))
 		}
-		row.Transition(ui.ElementTransition{
-			Animation: &listAnim,
-			Position:  true,
-			Enter:     enter,
-			Exit:      &ui.Motion{},
-		})
 	}
 
 	if live {
 		rb := row.Bounds()
+		rowIndex := len(a.rows)
+		size := row.Size()
+		ui.Effect(func() {
+			a.watchModel()
+			size.Get()
+			if rowIndex < len(a.rows) && a.rows[rowIndex].rel == n.Path {
+				a.rows[rowIndex].r = row.Bounds()
+			}
+		})
 		a.rows = append(a.rows, rowFrame{rel: n.Path, parent: parent, index: index, depth: depth, dir: n.Dir, open: open, r: rb})
 		if settling {
 			tr := row.LayoutBounds()
@@ -1210,54 +1378,53 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 
 	fileOver := false
 	if live && n.Dir && !sp.IsExternal() && !a.modalBlocksSidebarKeys() {
-		fileOver = row.FileDragOver()
-		if fileOver {
-			a.setFileDropOver(fileDropFolder, n.Path, n.Name)
-		}
-		if files := row.DroppedFiles(); len(files) > 0 {
-			a.importDroppedFiles(sp, n.Path, files)
-		}
+		row.OnFileDragOver(func(in bool) { a.fileDropTarget(in, fileDropFolder, n.Path, n.Name); a.modelChanged() })
+		row.OnFileDrop(func(files []string) { a.importDroppedFiles(sp, n.Path, files); a.modelChanged() })
+		fileOver = a.fileDrop.over && a.fileDrop.targetKind == fileDropFolder && a.fileDrop.targetDir == n.Path
 	}
 	d := a.listDrop
 	into := live && (d != nil && d.kind == dropInto && d.parent == n.Path || fileOver)
-	hovered := live && !settling && row.Hovered() && a.listDrop == nil && !a.listDragging && !a.fileDrop.over
-	minus := opened && hovered && !renaming
-	if minus {
-		row.PaddingEnd(6)
+	over := hoverState(row)
+	hovered := func() bool {
+		return live && !settling && over.Get() && a.listDrop == nil && !a.listDragging && !a.fileDrop.over
 	}
-	a.rowBounce(c, row, place{sp.ID, n.Path})
-	if hovered && !renaming {
-		a.preview.pointer = place{sp.ID, n.Path}
-		// Resting here previews a closed folder's documents, or the
-		// document.
-		switch {
-		case n.Dir && !open:
-			a.hoverRow(previewFolder, sp, n.Path, row.Bounds())
-		case !n.Dir && !n.Missing && a.overClosed != (place{sp.ID, n.Path}):
-			// Not while the pointer is on the row's minus, about to click it.
-			a.hoverRow(previewDoc, sp, n.Path, row.Bounds())
+	minus := func() bool { return opened && hovered() && !renaming }
+	a.rowBounce(row, place{sp.ID, n.Path})
+	ui.Effect(func() {
+		if hovered() && !renaming {
+			a.preview.pointer = place{sp.ID, n.Path}
+			// Resting here previews a closed folder's documents, or the
+			// document.
+			switch {
+			case n.Dir && !open:
+				a.hoverRow(previewFolder, sp, n.Path, row.Bounds())
+			case !n.Dir && !n.Missing && a.overClosed != (place{sp.ID, n.Path}):
+				// Not while the pointer is on the row's minus, about to click it.
+				a.hoverRow(previewDoc, sp, n.Path, row.Bounds())
+			}
+		} else {
+			a.leavePreviewRow(place{sp.ID, n.Path})
 		}
-	}
+	})
 	if a.inDraggedGroup(sp.ID, n.Path) {
-		row.Opacity(0.45)
+		row.Style(ui.LiveOpacity(0.45))
 	}
-	var fill ui.Color
+	var fill style.Color
 	lifted := false
 	switch {
 	case settling:
 	case highlighted:
 		fill, lifted = glass(t), !t.Dark
-	case hovered:
-		fill = hoverFill(t)
+
 	}
 	// The fill starts after the indent, so the gutter by a folder's rows
 	// stays empty, as Arc's does; the row's own background and selected
 	// text override, which a chosen tree item would take, are cleared so
 	// child controls such as the inline rename input inherit readable ink.
-	row.Background(ui.Transparent).TextColor(t.Text)
+	row.Style(style.Background(style.Transparent)).Style(style.TextColor(style.Palette.Text))
 	pulse := float32(0)
-	if live && !settling && !dragging {
-		pulse = a.applyImportPulse(c, row, place{sp.ID, n.Path})
+	if live && !settling {
+		pulse = a.applyImportPulse(row, place{sp.ID, n.Path})
 	}
 	slotFade := 1 - settleK
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -1271,6 +1438,10 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 			return
 		}
 		fr := ui.Rect{X: r.X + inset, Y: r.Y + insetY, W: r.W - inset, H: max(0, r.H-2*insetY)}
+		fill := fill
+		if !highlighted && hovered() {
+			fill = hoverFill(t)
+		}
 		if lifted {
 			p.Shadow(fr, rad, 0, 1, 3, 0, black.Alpha(0.06))
 		}
@@ -1278,36 +1449,36 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 			p.Fill(fr, fill, rad)
 		}
 		if pulse > 0 {
-			p.Fill(fr, t.Accent.Alpha(0.18*pulse), rad)
+			p.Fill(fr, style.Palette.Accent.Alpha(0.18*pulse), rad)
 		}
 		if into {
-			p.Stroke(fr, t.Text.Alpha(0.3), rad, 1.5)
+			p.Border(fr, style.Palette.Text.Alpha(0.3), 1.5, rad)
 		}
 	})
 	closed := false
 	if !settling {
 		row.Children(func() {
 			if n.Dir {
-				folderGlyph(c, a.columnLook(sp), open, a.holdsOpen(sp, n.Path))
-			} else if icon := fileIcon(c, n.Path, n.Title(), iconSize); dim {
-				icon.Opacity(closedIconAlpha)
+				folderGlyph(a.columnLook(sp), open, a.holdsOpen(sp, n.Path), func() bool { a.watchModel(); return sp.IsExpanded(n.Path) })
+			} else if icon := fileIcon(n.Path, n.Title(), iconSize); dim {
+				icon.Style(ui.LiveOpacity(closedIconAlpha))
 			}
 			if renaming {
-				a.renameField(c)
+				a.renameField()
 				return
 			}
-			ink := t.Text
+			ink := style.Palette.Text
 			if dim {
 				ink = closedInk(t)
 			}
-			name := ui.Text(c, docName(n.Title())).FontSize(fontSize).TextColor(ink).SingleLine().Grow(1).MinWidth(0)
+			name := ui.Text(docName(n.Title())).Style(style.FontSize(fontSize), style.TextColor(ink), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			if n.Dir {
-				name.FontWeight(500)
+				name.Style(style.FontWeight(style.Weight(500)))
 			}
-			if n.Dir && !open && hovered {
+			ui.Show(func() bool { return n.Dir && !open && hovered() }, func() {
 				// A closed folder tells how many documents it holds.
-				ui.Text(c, fmt.Sprint(docCount(n))).FontSize(11).FontWeight(500).TextColor(t.TextMuted)
-			}
+				ui.Text(fmt.Sprint(docCount(n))).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(style.Palette.TextMuted))
+			})
 			if !n.Dir && vault.IsDatabase(n.Path) {
 				viewsOpen := sp.IsExpanded(n.Path)
 				mdir := a.managedFolderFor(sp, n)
@@ -1316,7 +1487,7 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 				}
 				mdirOpen := mdir != nil && sp.IsExpanded(mdir.Path)
 				dbOpen := viewsOpen || mdirOpen
-				if hovered || dbOpen || chosen || a.holdsOpen(sp, n.Path) {
+				ui.Show(func() bool { return hovered() || dbOpen || chosen || a.holdsOpen(sp, n.Path) }, func() {
 					glyph := iconChevronRight
 					tip := i18n.T("展开视图")
 					if dbOpen {
@@ -1327,13 +1498,11 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 							tip = i18n.T("收起数据文件")
 						}
 					}
-					fb := ui.Box(c.Key("db-views-fold")).Size(20, 20).Radius(5).Shrink(0).Center().Cursor(ui.CursorPointer).
+					fb := ui.Box().Key("db-views-fold").Style(style.Width(20), style.Height(20)).Style(style.Radius(5), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
 						Focusable().Role(ui.RoleButton).Label(tip).Tooltip(tip)
-					if fb.Hovered() {
-						fb.Background(hoverFill(t))
-					}
-					fb.Children(func() { ui.Icon(c, glyph).FontSize(12).TextColor(t.TextMuted) })
-					if fb.Clicked() {
+					fb.Style(style.Hover(style.Background(hoverFill(t))))
+					fb.Children(func() { ui.Icon(glyph).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted)) })
+					fb.OnClick(func() {
 						if dbOpen {
 							sp.SetExpanded(n.Path, false)
 							if mdir != nil {
@@ -1344,54 +1513,60 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 						}
 						a.saveState()
 						closed = true
-					}
-				}
+					})
+				})
 			}
-			switch {
-			case minus:
-				// The button takes the dot's place while hovered, as Arc's.
-				closeSize := min(float32(24), rh-6)
-				b := ui.Box(c.Key("close-open")).Size(closeSize, closeSize).Radius(6).Shrink(0).Cursor(ui.CursorPointer).
-					Focusable().Role(ui.RoleButton).Label(i18n.T("关闭并保持置顶")).Tooltip(i18n.T("关闭并保持置顶"))
-				if b.Hovered() {
-					b.Background(hoverFill(t))
-					a.overClose = place{sp.ID, n.Path}
+			ui.DynamicOn(minus, func(show bool) {
+				switch {
+				case show:
+					// The button takes the dot's place while hovered, as Arc's.
+					closeSize := min(float32(24), rh-6)
+					b := ui.Box().Key("close-open").Style(style.Width(closeSize), style.Height(closeSize)).Style(style.Radius(6), style.NoShrink(true), style.Cursor(style.CursorPointer)).
+						Focusable().Role(ui.RoleButton).Label(i18n.T("关闭并保持置顶")).Tooltip(i18n.T("关闭并保持置顶"))
+					b.Style(style.Hover(style.Background(hoverFill(t))))
+					b.OnHover(func(in bool) {
+						if in {
+							a.overClose = place{sp.ID, n.Path}
+						} else if a.overClose == (place{sp.ID, n.Path}) {
+							a.overClose = place{}
+						}
+					})
+					ink := closeMarkInk(t)
+					b.Draw(func(p *ui.Painter, r ui.Rect) { minusMark(p, r, ink) })
+					b.OnClick(func() {
+						a.closeOpen(sp, n.Path)
+						delete(a.picks, n.Path)
+						if len(a.picks) == 0 {
+							a.picksSpace = ""
+						}
+						closed = true
+					})
+				case chosen && a.doc.dirty():
+					ui.Box().Style(style.Width(6), style.Height(6)).Style(style.Radius(3), style.Background(style.Palette.Accent)).Tooltip(i18n.T("已修改"))
+				case missing:
+					ui.Icon(iconAlert).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted.Alpha(0.75)), style.NoShrink(true))
 				}
-				ink := closeMarkInk(t)
-				b.Draw(func(p *ui.Painter, r ui.Rect) { minusMark(p, r, ink) })
-				if b.Clicked() {
-					a.closeOpen(sp, n.Path)
-					delete(a.picks, n.Path)
-					if len(a.picks) == 0 {
-						a.picksSpace = ""
-					}
-					closed = true
-				}
-			case chosen && a.doc.dirty():
-				ui.Box(c).Size(6, 6).Radius(3).Background(t.Accent).Tooltip(i18n.T("已修改"))
-			case missing:
-				ui.Icon(c, iconAlert).FontSize(12).TextColor(t.TextMuted.Alpha(0.75)).Shrink(0)
-			}
+			})
 			if into {
-				intoBadge(c)
+				intoBadge()
 			}
 		})
 	}
 	if !live {
 		return
 	}
-	a.contextMenu(c, row, func(m *ui.Menu) {
+	a.contextMenu(row, func(m *editor.PopupMenu) {
 		if raw := a.rawGroupFor(sp.ID, n.Path); len(raw) > 1 {
-			a.pickedMenu(c, m, sp, raw)
+			a.pickedMenu(m, sp, raw)
 			return
 		}
-		a.nodeMenu(c, m, sp, n)
+		a.nodeMenu(m, sp, n)
 	})
 	if !renaming && a.renaming == "" && !c.FocusTakesText() && !a.modalBlocksSidebarKeys() {
-		if row.Shortcut(ui.Cmd, ui.KeyC) {
+		row.OnShortcut(ui.Cmd, ui.KeyC, func() {
 			a.copyEntries(sp, a.dragGroup(sp.ID, n.Path))
-		}
-		if row.Shortcut(ui.Cmd, ui.KeyV) {
+		})
+		row.OnShortcut(ui.Cmd, ui.KeyV, func() {
 			if n.Dir {
 				if a.canPasteInto(sp, n.Path) {
 					a.pasteInto(sp, n.Path, "")
@@ -1401,92 +1576,88 @@ func (a *App) nodeRowWith(c *ui.Context, sp *space.Space, n *vault.Node, depth i
 			} else if a.canPasteInto(sp, parentDir(n.Path)) {
 				a.pasteInto(sp, parentDir(n.Path), n.Path)
 			}
-		}
+		})
 	}
-	switch {
-	case renaming, closed:
-	case row.Clicked():
-		a.dismissPreview()
-		a.preview.suppress = place{sp.ID, n.Path}
-		mods := row.ClickModifiers()
-		if mods&(ui.Cmd|ui.Shift) != 0 {
-			a.pickRow(sp, n.Path, mods&ui.Shift != 0)
-		} else {
-			a.clearPicks(n.Path)
-			if n.Dir {
-				a.toggleFolder(n.Path)
+	if live && !renaming && a.sidebarRefocus == (place{sp.ID, n.Path}) {
+		a.sidebarRefocus = place{}
+		row.Focus(ui.FocusOptions{PreventScroll: true})
+	}
+	if !renaming && !closed {
+		row.OnClick(func() {
+			a.dismissPreview()
+			a.sidebarRefocus = place{sp.ID, n.Path}
+			a.preview.suppress = a.sidebarRefocus
+			mods := c.Modifiers()
+			if mods&(ui.Cmd|ui.Shift) != 0 {
+				a.pickRow(sp, n.Path, mods&ui.Shift != 0)
 			} else {
-				a.open(n.Path)
+				a.clearPicks(n.Path)
+				if n.Dir {
+					a.toggleFolder(n.Path)
+				} else {
+					a.open(n.Path)
+				}
 			}
-		}
+		})
 	}
 }
 
 // renameField edits the name of the row being renamed: Enter or leaving
 // it keeps the name, Escape gives up.
-func (a *App) renameField(c *ui.Context) {
+func (a *App) renameField() {
 	h := min(float32(26), a.sidebarRowHeight()-4)
-	in, menuOpen := a.textInputMenu(c.Key("rename"), &a.newName)
-	in.Grow(1).MinWidth(0).Height(h).Padding(2, 6).
-		TextColor(c.Theme().Text).AutoFocus().Label(i18n.T("名称"))
-	focused := in.Focused() || menuOpen
-	switch {
-	case !menuOpen && (in.Shortcut(0, ui.KeyEscape) || c.Shortcut(0, ui.KeyEscape)):
+	in := uimenu.RenameInput(&a.newName, a.commitRename, func() { a.finishRename(false) }, func() {
 		a.renaming = ""
 		a.openAfterRename = ""
 		a.flushPendingDupUndo("", "")
-	case !menuOpen && in.Submitted():
-		a.commitRename()
-	case a.renameFocused && !focused:
-		a.finishRename(false)
-	}
-	a.renameFocused = focused
+	})
+	in.AutoFocus().Key("rename-field").Label(i18n.T("名称")).Style(style.Grow(1), style.MinWidth(0), style.Height(h), style.Padding(2, 6), style.TextColor(style.Palette.Text))
 }
 
 // nodeMenu is the context menu of a folder's or document's row, as Cra's
 // tab and folder menus.
-func (a *App) nodeMenu(c *ui.Context, m *ui.Menu, sp *space.Space, n *vault.Node) {
+func (a *App) nodeMenu(m *editor.PopupMenu, sp *space.Space, n *vault.Node) {
 	pin, pinIcon := i18n.T("置顶"), iconPin
 	if sp.IsPinned(n.Path) {
 		pin, pinIcon = i18n.T("取消置顶"), iconPinOff
 	}
 	if n.Dir {
-		if menuItem(m, iconPencil, i18n.T("重命名…")).Chosen() {
+		menuItem(m, iconPencil, i18n.T("重命名…")).OnClick(func() {
 			a.renameIn(sp, n.Path)
-		}
-		if menuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+		})
+		menuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).OnClick(func() {
 			a.copyEntries(sp, []string{n.Path})
-		}
+		})
 		if !sp.IsExternal() {
-			if menuItem(m, iconCopyPlus, i18n.T("创建副本")).Chosen() {
+			menuItem(m, iconCopyPlus, i18n.T("创建副本")).OnClick(func() {
 				a.duplicateEntry(sp, n.Path)
-			}
-			if menuItem(m, iconClipboard, a.pasteMenuLabel()).Shortcut(ui.Cmd, ui.KeyV).Disabled(!a.canPasteInto(sp, n.Path)).Chosen() {
+			})
+			menuItem(m, iconClipboard, a.pasteMenuLabel()).Shortcut(ui.Cmd, ui.KeyV).Disabled(!a.canPasteInto(sp, n.Path)).OnClick(func() {
 				a.pasteInto(sp, n.Path, "")
-			}
+			})
 		}
 		m.Separator()
-		if menuItem(m, iconFilePlus, i18n.T("新建文档")).Chosen() {
+		menuItem(m, iconFilePlus, i18n.T("新建文档")).OnClick(func() {
 			a.newDoc(n.Path)
-		}
-		if a.menuKey(menuItem(m, iconWhiteboard, i18n.T("新建白板")), "new-board").Chosen() {
+		})
+		a.menuKey(menuItem(m, iconWhiteboard, i18n.T("新建白板")), "new-board").OnClick(func() {
 			a.newWhiteboard(n.Path)
-		}
-		if a.menuKey(menuItem(m, iconDatabase, i18n.T("新建数据库")), "new-database").Chosen() {
+		})
+		a.menuKey(menuItem(m, iconDatabase, i18n.T("新建数据库")), "new-database").OnClick(func() {
 			a.newDatabase(n.Path)
-		}
+		})
 		a.templateMenu(m, n.Path)
-		if menuItem(m, iconFolderPlus, i18n.T("在其中新建文件夹")).Chosen() {
+		menuItem(m, iconFolderPlus, i18n.T("在其中新建文件夹")).OnClick(func() {
 			a.newFolder(n.Path)
-		}
+		})
 		if !sp.IsExternal() {
-			if menuItem(m, iconLink, i18n.T("从网页链接导入…")).Chosen() {
+			menuItem(m, iconLink, i18n.T("从网页链接导入…")).OnClick(func() {
 				a.openWebClipModal(n.Path, "")
-			}
+			})
 		}
-		if menuItem(m, pinIcon, pin).Chosen() {
+		menuItem(m, pinIcon, pin).OnClick(func() {
 			a.togglePin(sp, n.Path)
-		}
+		})
 		a.sortMenu(m, sp, n.Path)
 		folders := collectFolders(a.tree)
 		hasTarget := parentDir(n.Path) != ""
@@ -1498,222 +1669,222 @@ func (a *App) nodeMenu(c *ui.Context, m *ui.Menu, sp *space.Space, n *vault.Node
 		}
 		if hasTarget && !sp.IsExternal() {
 			m.Separator()
-			submenuItem(m, iconFolderInput, i18n.T("移到文件夹"), func(sub *ui.Menu) {
+			submenuItem(m, iconFolderInput, i18n.T("移到文件夹"), func(sub *editor.PopupMenu) {
 				if parentDir(n.Path) != "" {
-					if menuItem(sub, iconFolder, i18n.T("根目录")).Chosen() {
+					menuItem(sub, iconFolder, i18n.T("根目录")).OnClick(func() {
 						a.placeEntry(n.Path, "", len(a.childrenOf("")))
-					}
+					})
 					if len(folders) > 0 {
 						sub.Separator()
 					}
 				}
 				for _, f := range folders {
-					if menuItem(sub, iconFolder, folderMenuLabel(f.Path)).Disabled(under(f.Path, n.Path) || parentDir(n.Path) == f.Path && !sp.IsPinned(n.Path)).Chosen() {
+					menuItem(sub, iconFolder, folderMenuLabel(f.Path)).Disabled(under(f.Path, n.Path) || parentDir(n.Path) == f.Path && !sp.IsPinned(n.Path)).OnClick(func() {
 						if sp.IsPinned(n.Path) {
 							sp.Unpin(n.Path)
 						}
 						a.placeEntry(n.Path, f.Path, len(a.childrenOf(f.Path)))
-					}
+					})
 				}
 			})
 		}
 	} else {
-		if menuItem(m, iconColumns2, i18n.T("在分屏中打开")).Disabled(a.doc == nil && a.split == nil).Chosen() {
+		menuItem(m, iconColumns2, i18n.T("在分屏中打开")).Disabled(a.doc == nil && a.split == nil).OnClick(func() {
 			a.openSplit(sp, n.Path, false, false)
-		}
-		if menuItem(m, iconAppWindow, i18n.T("在新窗口中打开")).Chosen() {
+		})
+		menuItem(m, iconAppWindow, i18n.T("在新窗口中打开")).OnClick(func() {
 			a.openInWindow(sp, n.Path)
-		}
+		})
 		if vault.IsDatabase(n.Path) {
 			a.databaseNodeMenu(m, sp, n)
 		}
 		if inPins(sp, n.Path) && a.isOpen(sp, n.Path) {
-			if menuItem(m, iconCircleX, i18n.T("关闭并保持置顶")).Chosen() {
+			menuItem(m, iconCircleX, i18n.T("关闭并保持置顶")).OnClick(func() {
 				a.closeOpen(sp, n.Path)
-			}
+			})
 			m.Separator()
 		}
-		if menuItem(m, pinIcon, pin).Chosen() {
+		menuItem(m, pinIcon, pin).OnClick(func() {
 			a.togglePin(sp, n.Path)
-		}
+		})
 		fav, favIcon := i18n.T("添加到收藏"), iconStar
 		if a.state.IsFavorite(sp.ID, n.Path) {
 			fav, favIcon = i18n.T("从收藏中移除"), iconStarOff
 		}
-		if menuItem(m, favIcon, fav).Chosen() {
+		menuItem(m, favIcon, fav).OnClick(func() {
 			a.toggleFavorite(sp, n.Path)
-		}
+		})
 		m.Separator()
-		if menuItem(m, iconPencil, i18n.T("重命名…")).Chosen() {
+		menuItem(m, iconPencil, i18n.T("重命名…")).OnClick(func() {
 			a.renameIn(sp, n.Path)
-		}
-		if menuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+		})
+		menuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).OnClick(func() {
 			a.copyEntries(sp, []string{n.Path})
-		}
+		})
 		if !sp.IsExternal() {
-			if menuItem(m, iconCopyPlus, i18n.T("创建副本")).Chosen() {
+			menuItem(m, iconCopyPlus, i18n.T("创建副本")).OnClick(func() {
 				a.duplicateEntry(sp, n.Path)
-			}
-			if menuItem(m, iconClipboard, a.pasteMenuLabel()).Shortcut(ui.Cmd, ui.KeyV).Disabled(!a.canPasteInto(sp, parentDir(n.Path))).Chosen() {
+			})
+			menuItem(m, iconClipboard, a.pasteMenuLabel()).Shortcut(ui.Cmd, ui.KeyV).Disabled(!a.canPasteInto(sp, parentDir(n.Path))).OnClick(func() {
 				a.pasteInto(sp, parentDir(n.Path), n.Path)
-			}
+			})
 		}
 		m.Separator()
 		if sp.IsExternal() {
 			a.spacesMenu(m, sp, n.Path)
 			m.Separator()
-			a.copyPathMenuItems(c, m, sp, []string{n.Path})
-			if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
+			a.copyPathMenuItems(m, sp, []string{n.Path})
+			menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
 				a.revealIn(sp, n.Path)
-			}
-			if menuDangerItem(m, iconTrash, i18n.T("从外部空间移除")).Chosen() {
+			})
+			menuDangerItem(m, iconTrash, i18n.T("从外部空间移除")).OnClick(func() {
 				a.forgetExternal(sp, n.Path)
-			}
+			})
 			return
 		}
 		folders := collectFolders(a.tree)
 		if len(folders) > 0 || parentDir(n.Path) != "" {
-			submenuItem(m, iconFolderInput, i18n.T("移到文件夹"), func(sub *ui.Menu) {
+			submenuItem(m, iconFolderInput, i18n.T("移到文件夹"), func(sub *editor.PopupMenu) {
 				if parentDir(n.Path) != "" {
-					if menuItem(sub, iconFolder, i18n.T("根目录")).Chosen() {
+					menuItem(sub, iconFolder, i18n.T("根目录")).OnClick(func() {
 						if sp.IsPinned(n.Path) {
 							sp.Unpin(n.Path)
 						}
 						a.placeEntry(n.Path, "", len(a.childrenOf("")))
-					}
+					})
 					if len(folders) > 0 {
 						sub.Separator()
 					}
 				}
 				for _, f := range folders {
-					if menuItem(sub, iconFolder, folderMenuLabel(f.Path)).Disabled(parentDir(n.Path) == f.Path && !sp.IsPinned(n.Path)).Chosen() {
+					menuItem(sub, iconFolder, folderMenuLabel(f.Path)).Disabled(parentDir(n.Path) == f.Path && !sp.IsPinned(n.Path)).OnClick(func() {
 						if sp.IsPinned(n.Path) {
 							sp.Unpin(n.Path)
 						}
 						a.placeEntry(n.Path, f.Path, len(a.childrenOf(f.Path)))
-					}
+					})
 				}
 			})
 		}
-		if menuItem(m, iconFolderPlus, i18n.T("新建包含此文档的文件夹")).Chosen() {
+		menuItem(m, iconFolderPlus, i18n.T("新建包含此文档的文件夹")).OnClick(func() {
 			a.newFolderWith(n.Path)
-		}
+		})
 	}
 	a.spacesMenu(m, sp, n.Path)
 	m.Separator()
-	a.copyPathMenuItems(c, m, sp, []string{n.Path})
-	if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
+	a.copyPathMenuItems(m, sp, []string{n.Path})
+	menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
 		a.revealInFinder(n.Path)
-	}
-	if menuDangerItem(m, iconTrash, i18n.T("移到废纸篓")).Chosen() {
+	})
+	menuDangerItem(m, iconTrash, i18n.T("移到废纸篓")).OnClick(func() {
 		a.trash(n.Path)
-	}
+	})
 }
 
 // listMenu is the menu of the list's empty space, as Cra's: the space's
 // look first, then what the list can make.
-func (a *App) listMenu(m *ui.Menu, sp *space.Space) {
+func (a *App) listMenu(m *editor.PopupMenu, sp *space.Space) {
 	a.spaceEditMenu(m, sp)
 	m.Separator()
 	if sp.IsExternal() {
-		if menuItem(m, iconFolderOpen, i18n.T("打开文件…")).Chosen() {
+		menuItem(m, iconFolderOpen, i18n.T("打开文件…")).OnClick(func() {
 			a.chooseExternalFiles()
-		}
-		if menuItem(m, iconBroom, a.externalCleanMenuLabel(sp)).Disabled(len(sp.ExternalFiles) == 0).Chosen() {
+		})
+		menuItem(m, iconBroom, a.externalCleanMenuLabel(sp)).Disabled(len(sp.ExternalFiles) == 0).OnClick(func() {
 			a.cleanMissingExternal(sp)
-		}
+		})
 		a.sortMenu(m, sp, "")
 		m.Separator()
-		if menuDangerItem(m, iconTrash, i18n.T("清空并隐藏外部空间")).Disabled(a.regularSpaceCount() == 0).Chosen() {
+		menuDangerItem(m, iconTrash, i18n.T("清空并隐藏外部空间")).Disabled(a.regularSpaceCount() == 0).OnClick(func() {
 			a.clearAndHideExternal()
-		}
+		})
 		return
 	}
-	if menuItem(m, iconFilePlus, i18n.T("新建文档")).Shortcut(ui.Cmd, ui.KeyN).Chosen() {
+	menuItem(m, iconFilePlus, i18n.T("新建文档")).Shortcut(ui.Cmd, ui.KeyN).OnClick(func() {
 		a.newDoc("")
-	}
-	if a.menuKey(menuItem(m, iconWhiteboard, i18n.T("新建白板")), "new-board").Chosen() {
+	})
+	a.menuKey(menuItem(m, iconWhiteboard, i18n.T("新建白板")), "new-board").OnClick(func() {
 		a.newWhiteboard("")
-	}
-	if a.menuKey(menuItem(m, iconDatabase, i18n.T("新建数据库")), "new-database").Chosen() {
+	})
+	a.menuKey(menuItem(m, iconDatabase, i18n.T("新建数据库")), "new-database").OnClick(func() {
 		a.newDatabase("")
-	}
+	})
 	a.templateMenu(m, "")
-	if menuItem(m, iconLink, i18n.T("从网页链接导入…")).Chosen() {
+	menuItem(m, iconLink, i18n.T("从网页链接导入…")).OnClick(func() {
 		a.openWebClipModal("", "")
-	}
+	})
 	a.sortMenu(m, sp, "")
-	if menuItem(m, iconCalendar, i18n.T("今日笔记")).Shortcut(ui.Cmd|ui.Alt, ui.KeyT).Chosen() {
+	menuItem(m, iconCalendar, i18n.T("今日笔记")).Shortcut(ui.Cmd|ui.Alt, ui.KeyT).OnClick(func() {
 		a.openDaily()
-	}
-	if menuItem(m, iconFolderPlus, i18n.T("新建文件夹")).Shortcut(ui.Cmd|ui.Shift, ui.KeyN).Chosen() {
+	})
+	menuItem(m, iconFolderPlus, i18n.T("新建文件夹")).Shortcut(ui.Cmd|ui.Shift, ui.KeyN).OnClick(func() {
 		a.newFolder("")
-	}
-	if menuItem(m, iconClipboard, a.pasteMenuLabel()).Shortcut(ui.Cmd, ui.KeyV).Disabled(!a.canPasteInto(sp, "")).Chosen() {
+	})
+	menuItem(m, iconClipboard, a.pasteMenuLabel()).Shortcut(ui.Cmd, ui.KeyV).Disabled(!a.canPasteInto(sp, "")).OnClick(func() {
 		a.pasteInto(sp, "", "")
-	}
+	})
 	m.Separator()
-	if menuItem(m, iconRefresh, i18n.T("刷新文件夹")).Chosen() {
+	menuItem(m, iconRefresh, i18n.T("刷新文件夹")).OnClick(func() {
 		a.refreshSpaceFolder(sp, true)
-	}
-	if menuItem(m, iconFolderInput, i18n.T("更换文件夹…")).Chosen() {
+	})
+	menuItem(m, iconFolderInput, i18n.T("更换文件夹…")).OnClick(func() {
 		a.relocateSpaceFolder(sp)
-	}
-	if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
+	})
+	menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
 		revealDir(sp.Root)
-	}
-	if menuItem(m, iconTrash, i18n.T("最近删除…")).Chosen() {
+	})
+	menuItem(m, iconTrash, i18n.T("最近删除…")).OnClick(func() {
 		a.openTrash()
-	}
+	})
 }
 
 // spaceEditMenu keeps the three independent editors available from both
 // the header and the space switcher's context menus, and the folder new
 // attachments go in.
-func (a *App) spaceEditMenu(m *ui.Menu, sp *space.Space) {
-	if menuItem(m, iconSmile, i18n.T("更改空间图标…")).Chosen() {
+func (a *App) spaceEditMenu(m *editor.PopupMenu, sp *space.Space) {
+	menuItem(m, iconSmile, i18n.T("更改空间图标…")).OnClick(func() {
 		a.editSpaceProperty(sp, "icon")
-	}
-	if menuItem(m, iconPencil, i18n.T("重命名空间…")).Disabled(sp.IsExternal()).Chosen() {
+	})
+	menuItem(m, iconPencil, i18n.T("重命名空间…")).Disabled(sp.IsExternal()).OnClick(func() {
 		a.editSpaceProperty(sp, "name")
-	}
-	if menuItem(m, iconPalette, i18n.T("编辑主题颜色…")).Chosen() {
+	})
+	menuItem(m, iconPalette, i18n.T("编辑主题颜色…")).OnClick(func() {
 		a.editSpace(sp)
-	}
+	})
 	folder := attachmentFolder(sp)
 	perDoc := perDocAssets(sp)
 	aname := attachmentAssetsName(sp)
 	docSubdir := docSubdirAssets(sp)
 	besideSubdir := besideDocSubdirAssets(sp)
 	label := attachmentModeLabel(sp)
-	attachments := submenuItem(m, iconPaperclip, i18n.T("附件目录"), func(sub *ui.Menu) {
+	attachments := submenuItem(m, iconPaperclip, i18n.T("附件目录"), func(sub *editor.PopupMenu) {
 		defaultLabel := i18n.T("文档旁的 assets（默认）")
 		if aname != assetsDir {
 			defaultLabel = fmt.Sprintf(i18n.T("文档旁的 %s（默认）"), aname)
 		}
-		if menuChoiceItem(sub, defaultLabel, folder == "" && !perDoc && !docSubdir).Chosen() {
+		menuChoiceItem(sub, defaultLabel, folder == "" && !perDoc && !docSubdir).OnClick(func() {
 			a.setAttachmentsFolder(sp, "")
-		}
-		if menuChoiceItem(sub, fmt.Sprintf(i18n.T("文档旁的 %s/文档名"), aname), besideSubdir).Chosen() {
+		})
+		menuChoiceItem(sub, fmt.Sprintf(i18n.T("文档旁的 %s/文档名"), aname), besideSubdir).OnClick(func() {
 			a.setBesideDocSubdirAssets(sp)
-		}
-		if menuChoiceItem(sub, i18n.T("文档同名的 .assets"), perDoc).Chosen() {
+		})
+		menuChoiceItem(sub, i18n.T("文档同名的 .assets"), perDoc).OnClick(func() {
 			a.setPerDocAssets(sp, true)
-		}
+		})
 		sub.Separator()
 		if folder != "" {
 			_ = menuChoiceItem(sub, folder, true)
-			if menuChoiceItem(sub, i18n.T("按文档名建子目录"), docSubdir).Chosen() {
+			menuChoiceItem(sub, i18n.T("按文档名建子目录"), docSubdir).OnClick(func() {
 				a.setDocSubdirAssets(sp, !docSubdir)
-			}
+			})
 		}
-		if menuChoiceItem(sub, i18n.T("选择文件夹…"), false).Chosen() {
+		menuChoiceItem(sub, i18n.T("选择文件夹…"), false).OnClick(func() {
 			a.chooseAttachmentsFolder(sp)
-		}
+		})
 		sub.Separator()
-		if menuChoiceItem(sub, i18n.T("自定义默认目录名…"), false).Chosen() {
+		menuChoiceItem(sub, i18n.T("自定义默认目录名…"), false).OnClick(func() {
 			a.openAssetsDirNameModal(sp)
-		}
+		})
 	})
 	attachments.Subtitle(label)
 	attachments.Disabled(sp.IsExternal())
@@ -1721,25 +1892,39 @@ func (a *App) spaceEditMenu(m *ui.Menu, sp *space.Space) {
 	if sp.ExternalHistory {
 		histSub = i18n.T("外置")
 	}
-	histMenu := submenuItem(m, iconHistory, i18n.T("版本历史位置"), func(sub *ui.Menu) {
-		if menuChoiceItem(sub, i18n.T("空间内 .arcmd/history"), !sp.ExternalHistory).Chosen() {
+	histMenu := submenuItem(m, iconHistory, i18n.T("版本历史位置"), func(sub *editor.PopupMenu) {
+		menuChoiceItem(sub, i18n.T("空间内 .arcmd/history"), !sp.ExternalHistory).OnClick(func() {
 			a.setSpaceExternalHistory(sp, false)
-		}
-		if menuChoiceItem(sub, i18n.T("ArcMD 数据目录（不污染文件夹）"), sp.ExternalHistory).Chosen() {
+		})
+		menuChoiceItem(sub, i18n.T("ArcMD 数据目录（不污染文件夹）"), sp.ExternalHistory).OnClick(func() {
 			a.setSpaceExternalHistory(sp, true)
-		}
+		})
 	})
 	histMenu.Subtitle(histSub)
 	histMenu.Disabled(sp.IsExternal())
-	if menuItem(m, iconBroom, i18n.T("清理未引用附件…")).Disabled(sp.IsExternal()).Chosen() {
+	menuItem(m, iconBroom, i18n.T("清理未引用附件…")).Disabled(sp.IsExternal()).OnClick(func() {
 		a.openAttachmentCleanup(sp)
-	}
+	})
 }
 
 // spaceBar is the foot of the sidebar, as Arc's: the library at the left,
 // the spaces spread evenly across the middle (scrolling when they do not
 // fit), the chosen one bright and the others faint, and + at the right.
-func (a *App) spaceBar(c *ui.Context) {
+func (a *App) spaceBar() {
+	type state struct {
+		revision uint64
+		active   string
+		count    int
+		draft    bool
+	}
+	ui.DynamicOn(func() state {
+		a.watchModel()
+		return state{a.sidebarRevision, a.state.Active, len(a.state.Spaces), a.spaceForm.open && a.spaceForm.id == ""}
+	}, func(state) { a.spaceBarContents() })
+}
+
+func (a *App) spaceBarContents() {
+	c := ui.Current()
 	t := c.Theme()
 	barTheme := a.spaceBarTheme(t)
 	active := a.state.ActiveSpace()
@@ -1748,35 +1933,35 @@ func (a *App) spaceBar(c *ui.Context) {
 		a.spaceBarFor = active.ID
 	}
 	draft := a.spaceForm.open && a.spaceForm.id == ""
-	foot := ui.Row(c.Key("spaces")).Height(36).Gap(2).AlignItems(ui.Center).Radius(10)
+	foot := ui.Row().Key("spaces").Style(style.Height(36), style.Gap(2), style.Align(style.Center), style.Radius(10))
 	if !a.modalBlocksSidebarKeys() {
-		if foot.FileDragOver() {
-			a.setFileDropOver(fileDropSpaceBar, "", "")
-			foot.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				p.StrokeDashed(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: max(0, r.H-2)}, barTheme.Accent.Alpha(0.75), 10, 1.5)
-			})
-		}
-		if files := foot.DroppedFiles(); len(files) > 0 {
-			a.openDroppedFoldersAsSpaces(files)
-		}
+		over := ui.NewSignal(false)
+		foot.OnFileDragOver(func(in bool) { over.Set(in); a.fileDropTarget(in, fileDropSpaceBar, "", ""); foot.Repaint() })
+		foot.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if !over.Peek() {
+				return
+			}
+			p.StrokeDashed(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: max(0, r.H-2)}, barTheme.Accent.Alpha(0.75), 10, 1.5)
+		})
+		foot.OnFileDrop(func(files []string) { a.openDroppedFoldersAsSpaces(files); a.modelChanged() })
 	}
 	a.tourMark("spaces", foot)
 	foot.Children(func() {
-		if a.libraryFootButton(c, barTheme).Clicked() {
+		a.libraryFootButton(barTheme).OnClick(func() {
 			a.toggleLibrary()
-		}
-		list := ui.ScrollHorizontal(c.Key("space-list")).Grow(1).MinWidth(0).Height(34).
-			FocusGroup(ui.Horizontal).TrackScroll(&a.spaceScroll).Scrollbars(false)
-		width := list.Bounds().W
+		})
+		list := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.Height(34)).Key("space-list").
+			FocusGroup(ui.Horizontal).TrackScroll(a.spaceScroll.Track()).Scrollbars(false)
+		size := list.Size()
 		list.Children(func() {
 			// As wide as the bar at least, so a few spaces spread across it.
-			ui.Row(c.Key("space-row")).MinWidth(width).Height(34).Gap(2).Justify(ui.SpaceEvenly).AlignItems(ui.Center).Children(func() {
+			ui.Row().Key("space-row").Style(style.MinWidth(func() float32 { return size.Get().Width }), style.Height(34), style.Gap(2), style.Justify(style.SpaceEvenly), style.Align(style.Center)).Children(func() {
 				for i, s := range a.state.Spaces {
 					tip := s.Name
 					if i < 9 {
 						tip = fmt.Sprintf("%s (⌘%d)", s.Name, i+1)
 					}
-					b := ui.Box(c.Key("space-"+s.ID)).Size(30, 30).Shrink(0).Radius(8).Center().Cursor(ui.CursorPointer).
+					b := ui.Box().Key("space-"+s.ID).Style(style.Width(30), style.Height(30)).Style(style.NoShrink(true), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
 						Focusable().Role(ui.RoleButton).Label(i18n.T("切换到 ") + s.Name).Tooltip(tip)
 					on := active != nil && s.ID == active.ID && !draft
 					b.Checked(on)
@@ -1786,42 +1971,53 @@ func (a *App) spaceBar(c *ui.Context) {
 					if on && changed && list.FocusWithin() {
 						b.Focus()
 					}
-					if on && changed || b.FocusVisible() {
-						b.ScrollIntoView()
+					ui.Effect(func() {
+						if b.FocusVisible() || on && changed {
+							b.ScrollIntoView(ui.ScrollIntoViewOptions{})
+						}
+					})
+					targeted := a.spaceIconDrag(b, s, on)
+					if !on {
+						b.Style(style.Hover(style.Background(hoverFill(barTheme))))
 					}
-					targeted := a.spaceIconDrag(c, b, s, on)
-					if b.Hovered() && !on || targeted {
-						b.Background(hoverFill(barTheme))
-					}
-					b.Children(func() { a.spaceBarGlyph(c, barTheme, s.Icon, s.Symbol, s.Name, on, b.Hovered()) })
-					a.contextMenu(c, b, func(m *ui.Menu) {
+					b.Style(style.Background(func() style.Color {
+						if targeted.Get() {
+							return hoverFill(barTheme)
+						}
+						return style.Transparent
+					}))
+					over := hoverState(b)
+					b.Children(func() {
+						ui.DynamicOn(over.Get, func(in bool) { a.spaceBarGlyph(barTheme, s.Icon, s.Symbol, s.Name, on, in) })
+					})
+					a.contextMenu(b, func(m *editor.PopupMenu) {
 						a.spaceEditMenu(m, s)
 						m.Separator()
 						if s.IsExternal() {
-							if menuItem(m, iconBroom, a.externalCleanMenuLabel(s)).Disabled(len(s.ExternalFiles) == 0).Chosen() {
+							menuItem(m, iconBroom, a.externalCleanMenuLabel(s)).Disabled(len(s.ExternalFiles) == 0).OnClick(func() {
 								a.cleanMissingExternal(s)
-							}
+							})
 							m.Separator()
-							if menuDangerItem(m, iconTrash, i18n.T("清空并隐藏外部空间")).Disabled(a.regularSpaceCount() == 0).Chosen() {
+							menuDangerItem(m, iconTrash, i18n.T("清空并隐藏外部空间")).Disabled(a.regularSpaceCount() == 0).OnClick(func() {
 								a.clearAndHideExternal()
-							}
+							})
 						} else {
-							if menuItem(m, iconRefresh, i18n.T("刷新文件夹")).Chosen() {
+							menuItem(m, iconRefresh, i18n.T("刷新文件夹")).OnClick(func() {
 								a.refreshSpaceFolder(s, true)
-							}
-							if menuItem(m, iconFolderInput, i18n.T("更换文件夹…")).Chosen() {
+							})
+							menuItem(m, iconFolderInput, i18n.T("更换文件夹…")).OnClick(func() {
 								a.relocateSpaceFolder(s)
-							}
-							if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
+							})
+							menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
 								revealDir(s.Root)
-							}
+							})
 							m.Separator()
-							if menuDangerItem(m, iconTrash, i18n.T("从 ArcMD 移除")).Disabled(a.regularSpaceCount() < 2).Chosen() {
+							menuDangerItem(m, iconTrash, i18n.T("从 ArcMD 移除")).Disabled(a.regularSpaceCount() < 2).OnClick(func() {
 								a.removeSpace(s.ID)
-							}
+							})
 						}
 					})
-					if b.Clicked() {
+					b.OnClick(func() {
 						if on {
 							if a.spaceForm.open && a.spaceForm.id == s.ID && a.spaceForm.edit == "icon" {
 								a.cancelSpaceForm()
@@ -1831,53 +2027,63 @@ func (a *App) spaceBar(c *ui.Context) {
 						} else {
 							a.switchSpace(s.ID)
 						}
-					}
-					if f := &a.spaceForm; f.open && f.id == s.ID && f.edit == "icon" {
-						a.iconPicker(c, f, b)
+					})
+					if on {
+						picker := func() bool {
+							a.watchModel()
+							return a.spaceForm.open && a.spaceForm.id == s.ID && a.spaceForm.edit == "icon"
+						}
+						ui.Watch(picker, func(open, was bool) {
+							b.Expanded(open)
+							if was && !open {
+								b.Focus(ui.FocusOptions{PreventScroll: true})
+							}
+						})
+						ui.Show(picker, func() { a.iconPicker(&a.spaceForm, b) })
 					}
 				}
 				if f := &a.spaceForm; draft {
 					// The draft takes its place at the end, chosen.
-					d := ui.Box(c.Key("space-draft")).Size(30, 30).Shrink(0).Center().Label(i18n.T("新空间"))
+					d := ui.Box().Key("space-draft").Style(style.Width(30), style.Height(30)).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Label(i18n.T("新空间"))
 					if changed || a.spaceBarFor != "draft" {
-						d.ScrollIntoView()
+						d.ScrollIntoView(ui.ScrollIntoViewOptions{})
 					}
-					d.Children(func() { a.spaceBarGlyph(c, barTheme, f.icon, f.symbol, f.name, true, false) })
+					d.Children(func() { a.spaceBarGlyph(barTheme, f.icon, f.symbol, f.name, true, false) })
 				}
 			})
 		})
 		if draft {
 			a.spaceBarFor = "draft"
 		}
-		addSpace := iconButtonWithTheme(c, barTheme, "add-space", iconPlus, i18n.T("新建空间"), i18n.T("新建空间"), false).Shrink(0)
-		a.contextMenu(c, addSpace, func(m *ui.Menu) {
-			if menuItem(m, iconPlus, i18n.T("新建空白空间…")).Chosen() {
+		addSpace := iconButtonWithTheme(barTheme, "add-space", iconPlus, i18n.T("新建空间"), i18n.T("新建空间"), false).Style(style.NoShrink(true))
+		a.contextMenu(addSpace, func(m *editor.PopupMenu) {
+			menuItem(m, iconPlus, i18n.T("新建空白空间…")).OnClick(func() {
 				a.newSpaceForm()
-			}
-			if menuItem(m, iconFolderOpen, i18n.T("打开已有文件夹作为空间…")).Chosen() {
+			})
+			menuItem(m, iconFolderOpen, i18n.T("打开已有文件夹作为空间…")).OnClick(func() {
 				a.openFolderAsSpace()
-			}
+			})
 		})
-		if addSpace.Clicked() {
+		addSpace.OnClick(func() {
 			a.newSpaceForm()
-		}
+		})
 	})
 }
 
 // spaceBarGlyph is a space's icon on the bar: in the accent and a little
 // larger when chosen, faint otherwise and brighter under the pointer.
-func (a *App) spaceBarGlyph(c *ui.Context, t *ui.Theme, emoji, symbol, name string, on, hovered bool) {
+func (a *App) spaceBarGlyph(t *ui.Theme, emoji, symbol, name string, on, hovered bool) {
 	size, color := float32(15), t.Text
 	if on {
 		size, color = 17, t.Accent
 	}
-	g := spaceGlyph(c, emoji, symbol, name, size, color)
+	g := spaceGlyph(emoji, symbol, name, size, color)
 	switch {
 	case on:
 	case hovered:
-		g.Opacity(0.8)
+		g.Style(ui.LiveOpacity(0.8))
 	default:
-		g.Opacity(0.42)
+		g.Style(ui.LiveOpacity(0.42))
 	}
 }
 
@@ -1886,12 +2092,12 @@ var sortNames = map[string]string{"": "手动排序", "name": "按名称", "modi
 
 // sortMenu adds 排序方式 ▸ to a folder's menu: its own order, which
 // dragging leaves, by name, or newest first.
-func (a *App) sortMenu(m *ui.Menu, sp *space.Space, dir string) {
-	submenuItem(m, iconArrowUpDown, i18n.T("排序方式"), func(sub *ui.Menu) {
+func (a *App) sortMenu(m *editor.PopupMenu, sp *space.Space, dir string) {
+	submenuItem(m, iconArrowUpDown, i18n.T("排序方式"), func(sub *editor.PopupMenu) {
 		for _, mode := range space.Sorts {
-			if menuChoiceItem(sub, i18n.T(sortNames[mode]), sp.SortOf(dir) == mode).Chosen() {
+			menuChoiceItem(sub, i18n.T(sortNames[mode]), sp.SortOf(dir) == mode).OnClick(func() {
 				a.setSort(sp, dir, mode)
-			}
+			})
 		}
 	})
 }

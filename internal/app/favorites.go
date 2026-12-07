@@ -3,9 +3,11 @@ package app
 import (
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -123,12 +125,12 @@ func (a *App) acceptsFavoriteDrop(d dragged) bool {
 // favorites builds the favorites: the grid and the strip under it, or the
 // card standing for none. When forceStrip is true (dragging a document over
 // the top bar while favorites are hidden), the drop strip opens immediately.
-func (a *App) favorites(c *ui.Context, forceStrip bool) {
+func (a *App) favorites(forceStrip bool, height *ui.Animated) {
 	favs := a.state.Favorites
 	drop := a.favDrop
 	if len(favs) == 0 && !a.state.FavoritesHintDismissed {
 		a.favStripOver = false
-		a.favoritesCard(c)
+		a.favoritesCard()
 		return
 	}
 	// The tiles keeping a place: all but a favorite dragged over the grid.
@@ -143,15 +145,15 @@ func (a *App) favorites(c *ui.Context, forceStrip bool) {
 		slots++
 	}
 	g := gridOf(slots)
-	col := ui.Column(c.Key("favorites")).PaddingX(10)
+	col := ui.Column().Key("favorites").Style(s.Padding(0, 10, 0, 10))
 	a.tourMark("favorites", col)
 	col.Children(func() {
 		// The height the layout takes is the animated one, so the list
 		// under the tiles slides with them rather than jumping when a slot
 		// adds a row.
-		box := ui.Box(c.Key("favorites-grid")).Label(i18n.T("收藏"))
-		box.Height(box.AnimateTo("height", g.h, listAnim))
-		a.favoritesDrag(c, box, resting)
+		box := ui.Box().Key("favorites-grid").Label(i18n.T("收藏"))
+		box.Style(s.Height(height.Get))
+		a.favoritesDrag(box, resting)
 		dragging := false
 		box.Children(func() {
 			for k, i := range resting {
@@ -159,13 +161,13 @@ func (a *App) favorites(c *ui.Context, forceStrip bool) {
 				if drop != nil && k >= drop.slot {
 					slot = k + 1
 				}
-				if a.favoriteTile(c, i, favs[i], g, slot, false) {
+				if a.favoriteTile(i, favs[i], g, slot, false) {
 					dragging = true
 				}
 			}
 			if drop != nil && drop.from >= 0 && drop.from < len(favs) {
 				// The favorite dragged waits, hidden, in the open slot.
-				if a.favoriteTile(c, drop.from, favs[drop.from], g, drop.slot, true) {
+				if a.favoriteTile(drop.from, favs[drop.from], g, drop.slot, true) {
 					dragging = true
 				}
 			}
@@ -175,61 +177,69 @@ func (a *App) favorites(c *ui.Context, forceStrip bool) {
 			a.favDrop = nil
 		}
 		if len(favs) > 0 {
-			ui.Box(c).Height(4)
+			ui.Box().Style(s.Height(4))
 		}
-		a.favoritesStrip(c, len(favs) > 0, forceStrip)
+		a.favoritesStrip(len(favs) > 0, forceStrip)
 	})
 }
 
 // favoritesDrag opens a slot under a document or a favorite dragged over
 // the grid box, and puts it there when let go.
-func (a *App) favoritesDrag(c *ui.Context, box ui.Element, resting []int) {
-	slotUnder := func() int {
-		x, y, _ := box.PointerPosition()
-		return gridOf(len(resting)+1).slotAt(x, y)
-	}
-	dropped, isDrop := ui.Drop[sidebarDrag](box)
-	over, isOver := ui.DragOver[sidebarDrag](box)
-	if d, ok := dropped.(favoriteDrag); isDrop && ok {
-		slot := slotUnder()
-		if a.favDrop != nil {
-			slot = a.favDrop.slot
+func (a *App) favoritesDrag(box ui.Element, resting []int) {
+	slotUnder := func(at ui.Point) int { r := box.Bounds(); return gridOf(len(resting)+1).slotAt(at.X-r.X, at.Y-r.Y) }
+	box.OnDrop[sidebarDrag](func(dropped sidebarDrag, at ui.Point) {
+		defer a.modelChanged()
+		if d, ok := dropped.(favoriteDrag); ok {
+			slot := slotUnder(at)
+			if a.favDrop != nil {
+				slot = a.favDrop.slot
+			}
+			a.state.MoveFavorite(d.index, slot)
+			a.saveState()
+			a.favDrop = nil
+			return
 		}
-		a.state.MoveFavorite(d.index, slot)
-		a.saveState()
-		a.favDrop = nil
-		return
-	}
-	if d, ok := dropped.(dragged); isDrop && ok {
-		slot := slotUnder()
-		if a.favDrop != nil {
-			slot = a.favDrop.slot
+		if d, ok := dropped.(dragged); ok {
+			slot := slotUnder(at)
+			if a.favDrop != nil {
+				slot = a.favDrop.slot
+			}
+			a.dragGrab.consumed = true
+			a.pinAt(d, slot)
+			a.favDrop, a.listDrop = nil, nil
+			return
 		}
-		a.dragGrab.consumed = true
-		a.pinAt(d, slot)
-		a.favDrop, a.listDrop = nil, nil
-		return
-	}
-	if d, ok := over.(favoriteDrag); isOver && ok {
-		a.favDrop = &favDrop{from: d.index, slot: slotUnder()}
-		return
-	}
-	if d, ok := over.(dragged); isOver && ok && len(a.dragDocsOf(d)) > 0 {
-		from := a.state.FavoriteIndex(d.space, d.rel)
-		a.favDrop = &favDrop{from: from, rel: d.rel, slot: slotUnder()}
-		return
-	}
-	// A document of the list gives its slot back as it leaves; a favorite
-	// keeps it open until its drag ends.
-	if a.favDrop != nil && a.favDrop.rel != "" {
-		a.favDrop = nil
-	}
+	})
+	box.OnDragMove[sidebarDrag](func(over sidebarDrag, at ui.Point) {
+		defer a.modelChanged()
+		if d, ok := over.(favoriteDrag); ok {
+			a.favDrop = &favDrop{from: d.index, slot: slotUnder(at)}
+			return
+		}
+		if d, ok := over.(dragged); ok && len(a.dragDocsOf(d)) > 0 {
+			from := a.state.FavoriteIndex(d.space, d.rel)
+			a.favDrop = &favDrop{from: from, rel: d.rel, slot: slotUnder(at)}
+			return
+		}
+	})
+	box.OnDragOver[sidebarDrag](func(_ sidebarDrag, over bool) {
+		if over {
+			return
+		}
+		// A document of the list gives its slot back as it leaves; a favorite
+		// keeps it open until its drag ends.
+		if a.favDrop != nil && a.favDrop.rel != "" {
+			a.favDrop = nil
+			a.modelChanged()
+		}
+	})
 }
 
 // favoriteTile is the tile of the favorite at index i in slot of the grid
 // g; hidden, it is the favorite being dragged, waiting in the open slot.
 // It reports whether the tile is being dragged.
-func (a *App) favoriteTile(c *ui.Context, i int, f space.Favorite, g favoriteGrid, slot int, hidden bool) bool {
+func (a *App) favoriteTile(i int, f space.Favorite, g favoriteGrid, slot int, hidden bool) bool {
+	c := ui.Current()
 	t := c.Theme()
 	sp := a.state.Get(f.Space)
 	title := vault.Title(f.Path)
@@ -239,108 +249,126 @@ func (a *App) favoriteTile(c *ui.Context, i int, f space.Favorite, g favoriteGri
 	}
 	open := !a.updates.whatsNewOpen && a.doc != nil && a.doc.space == sp && a.doc.rel == f.Path
 	x, y := g.frame(slot)
-	tile := ui.Box(c.Key("favorite:"+f.Space+"/"+f.Path)).Absolute().Left(x).Top(y).Size(g.tileW, favoriteTileH).
-		Radius(favoriteCorner).Center().Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
-		Label(title).Tooltip(tip).Selected(open).Drag(favoriteDrag{i}).
-		Transition(ui.ElementTransition{Animation: &favoriteSlide, Position: true, Size: true})
-	dragging := tile.Dragging()
-	tile.Background(favoriteFill(t, open, tile.Hovered() && !dragging)).TextColor(t.Text)
-	if tile.Hovered() && !dragging && sp != nil {
-		// The favorites' tiles sit in the sidebar's margin, so the card
-		// lines up with the rows'.
-		b := tile.Bounds()
-		b.W = sidebarWidth - rowInset - b.X
-		a.hoverRow(previewDoc, sp, f.Path, b)
-	}
+	tile := ui.Box().Key("favorite:"+f.Space+"/"+f.Path).Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Radius(favoriteCorner), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), ui.Animate(&ui.Transition{Animation: favoriteSlide, Position: true, Size: true})).Style(s.Width(g.tileW), s.Height(favoriteTileH)).
+		Focusable().Role(ui.RoleButton).
+		Label(title).Tooltip(tip).Selected(open).Drag(favoriteDrag{i})
+
+	dragging := ui.NewSignal(false)
+	tile.OnDragging(func(on bool) {
+		dragging.Set(on)
+		if !on {
+			a.favDrop = nil
+		}
+		a.modelChanged()
+	})
+	hovered := hoverState(tile)
+	tile.Style(s.Background(func() s.Color { return favoriteFill(t, open, hovered.Get() && !dragging.Get()) })).Style(s.TextColor(s.Palette.Text))
+	ui.Watch(func() bool { return hovered.Get() && !dragging.Get() }, func(over, _ bool) {
+		if over && sp != nil {
+			// The favorites' tiles sit in the sidebar's margin, so the card
+			// lines up with the rows'.
+			b := tile.Bounds()
+			b.W = sidebarWidth - rowInset - b.X
+			a.hoverRow(previewDoc, sp, f.Path, b)
+		} else {
+			a.leavePreviewRow(place{f.Space, f.Path})
+		}
+	})
 	if open {
-		tile.Border(2, favoriteRim(t))
+		tile.Style(s.BorderWidth(2), s.BorderColor(favoriteRim(t)))
 	}
-	if hidden || dragging {
-		tile.Opacity(0) // the copy under the pointer stands for it
-	}
+	tile.Style(s.Opacity(func() float32 { return b2f(!hidden && !dragging.Get()) }))
 	tile.Children(func() {
 		if leadingEmoji(title) != "" {
-			fileIcon(c, f.Path, title, favoriteIcon)
+			fileIcon(f.Path, title, favoriteIcon)
 			return
 		}
-		ui.Column(c).Center().Gap(2).PaddingX(5).MaxWidth(g.tileW).Children(func() {
-			fileIcon(c, f.Path, title, 16)
-			ui.Text(c, docName(title)).FontSize(10).TextColor(t.Text.Alpha(0.76)).SingleLine().MaxWidth(max(12, g.tileW-10))
+		ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(2), s.Padding(0, 5, 0, 5), s.MaxWidth(g.tileW)).Children(func() {
+			fileIcon(f.Path, title, 16)
+			ui.Text(docName(title)).Style(s.FontSize(10), s.TextColor(s.Palette.Text.Alpha(0.76)), s.SingleLine(true), s.MaxWidth(max(12, g.tileW-10)))
 		})
 	})
 	if sp != nil && a.renameSpace == sp.ID && a.renaming == f.Path {
-		a.renameUnder(c, tile)
+		a.renameUnder(tile)
 	}
-	a.contextMenu(c, tile, func(m *ui.Menu) {
-		if menuItem(m, iconColumns2, i18n.T("在分屏中打开")).Disabled(sp == nil || a.doc == nil && a.split == nil).Chosen() {
+	a.contextMenu(tile, func(m *editor.PopupMenu) {
+		menuItem(m, iconColumns2, i18n.T("在分屏中打开")).Disabled(sp == nil || a.doc == nil && a.split == nil).OnClick(func() {
 			a.openSplit(sp, f.Path, false, false)
-		}
-		if menuItem(m, iconPencil, i18n.T("重命名…")).Disabled(sp == nil).Chosen() {
+		})
+		menuItem(m, iconPencil, i18n.T("重命名…")).Disabled(sp == nil).OnClick(func() {
 			a.renameIn(sp, f.Path)
-		}
-		if menuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Disabled(sp == nil).Chosen() {
+		})
+		menuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Disabled(sp == nil).OnClick(func() {
+			a.copyEntries(sp, []string{f.Path})
+		})
+		menuItem(m, iconStarOff, i18n.T("从收藏中移除")).OnClick(func() {
+			a.toggleFavorite(sp, f.Path)
+		})
+		m.Separator()
+		a.copyPathMenuItems(m, sp, []string{f.Path})
+		menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Disabled(sp == nil).OnClick(func() {
+			a.revealIn(sp, f.Path)
+		})
+	})
+	tile.OnShortcut(ui.Cmd, ui.KeyC, func() {
+		if sp != nil && a.renaming == "" && !c.FocusTakesText() && !a.modalBlocksSidebarKeys() {
 			a.copyEntries(sp, []string{f.Path})
 		}
-		if menuItem(m, iconStarOff, i18n.T("从收藏中移除")).Chosen() {
-			a.toggleFavorite(sp, f.Path)
-		}
-		m.Separator()
-		a.copyPathMenuItems(c, m, sp, []string{f.Path})
-		if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Disabled(sp == nil).Chosen() {
-			a.revealIn(sp, f.Path)
-		}
 	})
-	if sp != nil && a.renaming == "" && !c.FocusTakesText() && !a.modalBlocksSidebarKeys() && tile.Shortcut(ui.Cmd, ui.KeyC) {
-		a.copyEntries(sp, []string{f.Path})
-	}
-	if tile.Clicked() {
+	tile.OnClick(func() {
 		a.openFavorite(f)
-	}
-	return dragging
+	})
+	return dragging.Get()
 }
 
 // renameUnder edits a favorite's name in a field floating under its tile,
 // the tile having no room for one: Enter or leaving it keeps the name,
 // Escape gives up, as in a row.
-func (a *App) renameUnder(c *ui.Context, tile ui.Element) {
+func (a *App) renameUnder(tile ui.Element) {
+	c := ui.Current()
 	look := previewColors(c.Theme(), a.look)
-	ui.Overlay(c, func() {
-		card := ui.Row(c.Key("rename-favorite")).AttachTo(tile, ui.AnchorBottomLeft, ui.AnchorTopLeft).MarginY(6).
-			Width(200).Padding(6, 6).Radius(10).Background(look.fill).Border(0.5, look.outline).
-			Shadow(0, 4, 14, 0, look.shadow)
-		card.Children(func() { a.renameField(c) })
+	ui.AttachTo(tile, ui.Placement{Side: ui.SideBottom, Offset: 6}, func(card ui.Element) {
+		card.Key("rename-favorite").Style(s.Margin(6, 0, 6, 0), s.Width(200), s.Padding(6, 6), s.Radius(10), s.Background(look.fill), s.BorderWidth(0.5), s.BorderColor(look.outline), s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: look.shadow}))
+		card.Children(func() { a.renameField() })
 	})
 }
 
 // favoritesStrip is the strip under the tiles: 6 DIPs of nothing (0 while
 // favorites are hidden at rest), 36 saying "添加到收藏" while a document not
 // pinned yet is dragged over it.
-func (a *App) favoritesStrip(c *ui.Context, has, forceTarget bool) {
+func (a *App) favoritesStrip(has, forceTarget bool) {
+	c := ui.Current()
 	t := c.Theme()
 	h := float32(0)
 	if has {
 		h = 6
 	}
-	strip := ui.Box(c.Key("favorites-strip")).Radius(10).Center()
-	if d, ok := ui.Drop[dragged](strip); ok && a.acceptsFavoriteDrop(d) {
+	strip := ui.Box().Key("favorites-strip").Style(s.Radius(10), s.Align(s.Center), s.Justify(s.Center))
+	strip.OnDrop[dragged](func(d dragged, _ ui.Point) {
+		if !a.acceptsFavoriteDrop(d) {
+			return
+		}
 		a.dragGrab.consumed = true
 		a.pinAt(d, len(a.state.Favorites))
 		a.listDrop = nil
 		a.favStripOver = false
-	}
-	d, over := ui.DragOver[dragged](strip)
-	targeted := forceTarget || (over && a.acceptsFavoriteDrop(d))
-	a.favStripOver = targeted
-	if targeted {
-		h = 36
-		strip.Background(hoverFill(t)).Draw(func(p *ui.Painter, r ui.Rect) {
-			p.StrokeDashed(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, t.TextMuted.Alpha(0.6), 10, 1)
-		})
-	}
-	strip.Height(strip.AnimateTo("height", h, listAnim)).Children(func() {
+		a.modelChanged()
+	})
+	over := ui.NewSignal(forceTarget)
+	strip.OnDragOver[dragged](func(d dragged, in bool) { over.Set(forceTarget || in && a.acceptsFavoriteDrop(d)) })
+	ui.DynamicOn(over.Get, func(targeted bool) {
+		a.favStripOver = targeted
 		if targeted {
-			ui.Text(c, i18n.T("添加到收藏")).FontSize(11).FontWeight(500).TextColor(t.TextMuted).NoWrap()
+			h = 36
+			strip.Style(s.Background(hoverFill(t))).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.StrokeDashed(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, s.Palette.TextMuted.Alpha(0.6), 10, 1)
+			})
 		}
+		strip.Style(s.Height(h), ui.Animate(&ui.Transition{Animation: listAnim, Height: true})).Children(func() {
+			if targeted {
+				ui.Text(i18n.T("添加到收藏")).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
+			}
+		})
 	})
 }
 
@@ -348,66 +376,76 @@ func (a *App) favoritesStrip(c *ui.Context, has, forceTarget bool) {
 // star badge, "拖动以添加收藏" and a line on what they are. It takes a
 // dragged document, the line going solid, the fill lighter and the rest
 // half faded, and its × closes it for good.
-func (a *App) favoritesCard(c *ui.Context) {
+func (a *App) favoritesCard() {
+	c := ui.Current()
 	t := c.Theme()
-	col := ui.Column(c.Key("favorites")).PaddingX(10)
+	col := ui.Column().Key("favorites").Style(s.Padding(0, 10, 0, 10))
 	a.tourMark("favorites", col)
 	col.Children(func() {
-		card := ui.Column(c.Key("favorites-card")).Height(favoriteCardH).Radius(12).AlignItems(ui.Center).Label(i18n.T("收藏"))
-		if d, ok := ui.Drop[dragged](card); ok && len(a.dragDocsOf(d)) > 0 {
+		card := ui.Column().Key("favorites-card").Style(s.Height(favoriteCardH), s.Radius(12), s.Align(s.Center)).Label(i18n.T("收藏"))
+		card.OnDrop[dragged](func(d dragged, _ ui.Point) {
+			if len(a.dragDocsOf(d)) == 0 {
+				return
+			}
 			a.pinAt(d, 0)
 			a.listDrop = nil
-		}
-		d, over := ui.DragOver[dragged](card)
-		targeted := over && len(a.dragDocsOf(d)) > 0
-		ink := t.Text
-		text := t.Text
-		if t.Dark {
-			text = white.Alpha(0.85)
-		}
-		fill := white.Alpha(0.14)
-		switch {
-		case t.Dark && targeted:
-			fill = ui.Color{}
-		case t.Dark:
-			fill = black.Alpha(0.135)
-		case targeted:
-			fill = white.Alpha(0.32)
-		}
-		card.Background(fill).Draw(func(p *ui.Painter, r ui.Rect) {
-			edge := ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}
-			if targeted {
-				p.Stroke(edge, ink.Alpha(0.3), 11.5, 1)
-			} else {
-				p.StrokeDashed(edge, ink.Alpha(0.3), 11.5, 1)
-			}
+			a.modelChanged()
 		})
+		over := ui.NewSignal(false)
+		card.OnDragOver[dragged](func(d dragged, in bool) { over.Set(in && len(a.dragDocsOf(d)) > 0) })
 		card.Children(func() {
-			content := ui.Column(c.Key("card-content")).Grow(1).AlignSelf(ui.Stretch).AlignItems(ui.Center)
-			if targeted {
-				content.Opacity(0.5)
-			}
-			content.Children(func() {
-				star := white.Alpha(0.95)
+			ui.DynamicOn(over.Get, func(targeted bool) {
+				ink := s.Palette.Text
+				text := s.Palette.Text
 				if t.Dark {
-					star = ui.RGB(40, 40, 40)
+					text = white.Alpha(0.85)
 				}
-				ui.Box(c).Size(16, 16).Margin(11.75, 0, 0, 0).Radius(8).Background(ink).Center().Children(func() {
-					ui.Icon(c, iconStar).FontSize(10).TextColor(star)
+				fill := white.Alpha(0.14)
+				switch {
+				case t.Dark && targeted:
+					fill = s.Color{}
+				case t.Dark:
+					fill = black.Alpha(0.135)
+				case targeted:
+					fill = white.Alpha(0.32)
+				}
+				card.Style(s.Background(fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+					edge := ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}
+					if targeted {
+						p.Border(edge, ink.Alpha(0.3), 1, 11.5)
+					} else {
+						p.StrokeDashed(edge, ink.Alpha(0.3), 11.5, 1)
+					}
 				})
-				ui.Text(c, i18n.T("拖动以添加收藏")).FontSize(13).FontWeight(600).TextColor(text).Margin(5.75, 0, 0, 0).NoWrap()
-				ui.Text(c, i18n.T("收藏常用的文档，在每个空间都能一键打开")).FontSize(11).LineHeight(15.0/11).TextColor(text.Alpha(0.7)).
-					MaxWidth(150).Margin(3.5, 0, 0, 0).TextAlign(ui.Center)
+				{
+					content := ui.Column().Key("card-content").Style(s.Grow(1), s.AlignSelf(s.Stretch), s.Align(s.Center))
+					if targeted {
+						content.Style(ui.LiveOpacity(0.5))
+					}
+					content.Children(func() {
+						star := white.Alpha(0.95)
+						if t.Dark {
+							star = s.RGB(40, 40, 40)
+						}
+						ui.Box().Style(s.Width(16), s.Height(16)).Style(s.Margin(11.75, 0, 0, 0), s.Radius(8), s.Background(ink), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Icon(iconStar).Style(s.FontSize(10), s.TextColor(star))
+						})
+						ui.Text(i18n.T("拖动以添加收藏")).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(text), s.Margin(5.75, 0, 0, 0), s.NoWrap(true))
+						ui.Text(i18n.T("收藏常用的文档，在每个空间都能一键打开")).Style(s.FontSize(11), s.LineHeight(15.0/11), s.TextColor(text.Alpha(0.7)), s.MaxWidth(150), s.Margin(3.5, 0, 0, 0), s.TextAlign(s.Center))
+					})
+					x := ui.Box().Key("card-close").Style(s.Position(s.Absolute), s.Right(8), s.Top(8), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Style(s.Width(14), s.Height(14)).
+						Focusable().Role(ui.RoleButton).Label(i18n.T("关闭")).Tooltip(i18n.T("不再显示"))
+					x.Children(func() {
+						ui.Icon(iconX).Style(s.FontSize(10), s.TextColor(text.Alpha(0.7)))
+					})
+					x.OnClick(func() {
+						a.state.FavoritesHintDismissed = true
+						a.saveState()
+					})
+				}
 			})
-			x := ui.Box(c.Key("card-close")).Absolute().Right(8).Top(8).Size(14, 14).Center().Cursor(ui.CursorPointer).
-				Focusable().Role(ui.RoleButton).Label(i18n.T("关闭")).Tooltip(i18n.T("不再显示"))
-			x.Children(func() { ui.Icon(c, iconX).FontSize(10).TextColor(text.Alpha(0.7)) })
-			if x.Clicked() {
-				a.state.FavoritesHintDismissed = true
-				a.saveState()
-			}
 		})
-		ui.Box(c).Height(4)
+		ui.Box().Style(s.Height(4))
 	})
 }
 

@@ -5,6 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,9 +17,9 @@ const maxHighlightBytes = 512 * 1024
 type SourceHighlightCache struct {
 	text       string
 	tokens     CodeTokens
-	baseText   ui.Color
-	caption    ui.Color
-	marker     ui.Color
+	baseText   style.Color
+	caption    style.Color
+	marker     style.Color
 	lineRanges [][]ui.TextRange
 	valid      bool
 }
@@ -188,12 +189,12 @@ func (c *SourceHighlightCache) rebuild(text string, pg Page) {
 	c.lineRanges = lines
 }
 
-func appendSpansAsRanges(dst []ui.TextRange, spans []ui.Span, startRune int, base ui.Color) []ui.TextRange {
+func appendSpansAsRanges(dst []ui.TextRange, spans []ui.Span, startRune int, base style.Color) []ui.TextRange {
 	at := startRune
 	for _, sp := range spans {
 		n := utf8.RuneCountInString(sp.Text)
-		if n > 0 && sp.Color.A > 0 && sp.Color != base {
-			dst = append(dst, ui.TextRange{Start: at, End: at + n, Color: sp.Color})
+		if n > 0 && style.Resolve(sp.Style).TextColor().A > 0 && style.Resolve(sp.Style).TextColor() != base {
+			dst = append(dst, ui.TextRange{Start: at, End: at + n, Color: style.Resolve(sp.Style).TextColor()})
 		}
 		at += n
 	}

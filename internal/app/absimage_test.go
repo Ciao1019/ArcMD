@@ -379,7 +379,7 @@ func TestAbsoluteImagesSnapshot(t *testing.T) {
 	}
 	a.refreshTree()
 	a.open(rel)
-	tt.SetSize(1160, 880)
+	tt.Resize(1160, 880)
 	tt.Advance(time.Second)
 	savePNG(t, filepath.Join(dir, "abs-images-light.png"), tt)
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
@@ -155,13 +156,13 @@ func TestSettingsSnapshot(t *testing.T) {
 	for _, name := range []string{"more-menu", "more-menu@dark", "more-menu@narrow", "export-menu", tabGeneral, "general@dark", tabAppearance, "appearance@dark", tabSpaces, "spaces-external", tabShortcuts, "shortcuts@dark", tabAbout, "about@dark", "about@narrow"} {
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1240, 760)
+			tt.Resize(1240, 760)
 			tab, variant, _ := strings.Cut(name, "@")
 			if variant == "dark" {
 				tt.SetDark(true)
 			}
 			if variant == "narrow" {
-				tt.SetSize(640, 500)
+				tt.Resize(640, 500)
 			}
 			settle(tt)
 			if tab == "more-menu" || tab == "export-menu" {
@@ -206,10 +207,10 @@ func TestToolbarCorner(t *testing.T) {
 	if err := tt.Click("更多格式"); err != nil {
 		t.Fatal(err)
 	}
-	if menu := tt.Menu(); !slices.Contains(menu, "文字") || !slices.Contains(menu, "段落") || !slices.Contains(menu, "插入") || slices.Contains(menu, "撤销") {
-		t.Fatalf("format menu: %q", tt.Menu())
+	if menu := uitest.Menu(tt); !slices.Contains(menu, "文字") || !slices.Contains(menu, "段落") || !slices.Contains(menu, "插入") || slices.Contains(menu, "撤销") {
+		t.Fatalf("format menu: %q", uitest.Menu(tt))
 	}
-	tt.CloseMenu()
+	uitest.CloseMenu(tt)
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
 	tt.Frame()
 	if !a.doc.source {
@@ -305,7 +306,7 @@ func TestMoreMenuHoverDoesNotLeakToEditor(t *testing.T) {
 	if !ok {
 		t.Fatal("expected 添加分屏 item in more menu")
 	}
-	tt.Move(item.X+item.W/2, item.Y+item.H/2)
+	tt.MoveTo(ui.Point{X: item.X + item.W/2, Y: item.Y + item.H/2})
 	tt.Frame()
 	if _, leaked := tt.Find("添加书签"); leaked {
 		t.Fatal("hovering over more menu leaked to underlying editor block")
@@ -320,7 +321,7 @@ func TestMoreMenuHoverDoesNotLeakToEditor(t *testing.T) {
 	if !ok {
 		t.Fatal("missing editor surface")
 	}
-	tt.Move(docRect.X+docRect.W/2, item.Y+item.H/2)
+	tt.MoveTo(ui.Point{X: docRect.X + docRect.W/2, Y: item.Y + item.H/2})
 	tt.Frame()
 	if _, ok := tt.Find("添加书签"); !ok {
 		t.Fatal("expected editor hover to resume after closing more menu")
@@ -329,7 +330,7 @@ func TestMoreMenuHoverDoesNotLeakToEditor(t *testing.T) {
 
 func TestMoreMenuQuickControlsAndRowAlignment(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1120, 760)
+	tt.Resize(1120, 760)
 	settle(tt)
 
 	// Open the outline so "目录" is active inside the More quick-control popover.
@@ -409,7 +410,7 @@ func TestMoreMenuQuickControlsAndRowAlignment(t *testing.T) {
 
 func TestSettingsCloseButtonAndShortcutSearch(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	settle(tt)
 
 	a.openSettings(tabShortcuts)

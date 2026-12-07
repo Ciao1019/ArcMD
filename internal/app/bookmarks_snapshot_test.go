@@ -17,7 +17,7 @@ func TestBookmarksSnapshot(t *testing.T) {
 	for _, name := range []string{"page", "dark", "flash", "list", "menu", "hover"} {
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1180, 760)
+			tt.Resize(1180, 760)
 			if name == "dark" {
 				tt.SetDark(true)
 			}
@@ -49,7 +49,7 @@ func TestBookmarksSnapshot(t *testing.T) {
 				for _, l := range a.doc.ed.Doc.Leaves() {
 					if l.Block.ID == ids[3] {
 						b, _, _ := a.doc.ed.BoundsForRange(ui.TextInputRange{Start: l.Start, End: l.Start})
-						tt.Move(r.X+b.X+40, r.Y+b.Y+b.H/2-a.doc.ed.Scroll.Y)
+						tt.MoveTo(ui.Point{X: r.X + b.X + 40, Y: r.Y + b.Y + b.H/2 - a.doc.ed.Scroll.Y()})
 					}
 				}
 			case "menu":
@@ -76,7 +76,7 @@ func TestFormulaBookmarksSnapshot(t *testing.T) {
 	for _, mode := range []string{"light", "dark", "narrow", "hover"} {
 		t.Run(mode, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1180, 760)
+			tt.Resize(1180, 760)
 			tt.SetDark(mode == "dark")
 			tt.Frame()
 			ids := bookmarkDoc(t, a, tt, "Math.arcmd", source)
@@ -87,8 +87,9 @@ func TestFormulaBookmarksSnapshot(t *testing.T) {
 			tt.Frame()
 			tt.Advance(300 * time.Millisecond)
 			if mode == "narrow" {
-				tt.SetSize(540, 760)
+				tt.Resize(540, 760)
 				tt.Frame()
+				settle(tt)
 				if err := tt.Click("展开目录"); err != nil {
 					t.Fatal(err)
 				}
@@ -96,7 +97,7 @@ func TestFormulaBookmarksSnapshot(t *testing.T) {
 			}
 			if mode == "hover" {
 				r, _ := tt.Find("跳到书签 " + bookmarkIntegral)
-				tt.Move(r.X+r.W/2, r.Y+r.H/2)
+				tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			}
 			tt.Frame()
 			savePNG(t, filepath.Join(dir, "bookmark-formulas-"+mode+".png"), tt)

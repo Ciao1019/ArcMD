@@ -346,7 +346,7 @@ func TestGitMergeSnapshot(t *testing.T) {
 	}
 
 	a, tt, dav := setupSyncedWebDAVApp(t)
-	tt.SetSize(1280, 800)
+	tt.Resize(1280, 800)
 	if sp := a.state.ActiveSpace(); sp != nil {
 		sp.SetTheme(space.Theme{
 			Colors:     []string{"#EAB8C2", "#F1D4C2"},

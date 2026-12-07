@@ -9,6 +9,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,7 +39,7 @@ func hasRedCapsulePixel(img *image.RGBA, r ui.Rect) bool {
 
 func TestGlassMenuTitleBarHoverAndSubmenus(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1280, 780)
+	tt.Resize(1280, 780)
 	// Windows-style right-side window buttons over the titlebar toolbar.
 	tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
 	settle(tt)
@@ -53,7 +54,7 @@ func TestGlassMenuTitleBarHoverAndSubmenus(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 导出 in 更多 menu; texts=%q", tt.Texts())
 	}
-	tt.Move(exportR.X+exportR.W/2, exportR.Y+exportR.H/2)
+	tt.MoveTo(ui.Point{X: exportR.X + exportR.W/2, Y: exportR.Y + exportR.H/2})
 	settle(tt)
 	if !tt.HasText("导出 PDF") {
 		t.Fatalf("hovering 导出 did not open submenu; texts=%q", tt.Texts())
@@ -76,7 +77,7 @@ func TestGlassMenuTitleBarHoverAndSubmenus(t *testing.T) {
 	if !ok {
 		t.Fatal("missing 导入数据 in 更多 menu")
 	}
-	tt.Move(importR.X+importR.W/2, importR.Y+importR.H/2)
+	tt.MoveTo(ui.Point{X: importR.X + importR.W/2, Y: importR.Y + importR.H/2})
 	tt.Advance(350 * time.Millisecond) // past submenu aiming grace
 	settle(tt)
 	if !tt.HasText("导入文件夹…") {
@@ -108,7 +109,7 @@ func TestGlassMenuTitleBarHoverAndSubmenus(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 字数目标 in word-count menu; texts=%q", tt.Texts())
 	}
-	tt.Move(goalR.X+goalR.W/2, goalR.Y+goalR.H/2)
+	tt.MoveTo(ui.Point{X: goalR.X + goalR.W/2, Y: goalR.Y + goalR.H/2})
 	settle(tt)
 	if !tt.HasText("500 字") {
 		t.Fatalf("hovering 字数目标 did not open submenu; texts=%q", tt.Texts())
@@ -126,7 +127,7 @@ func TestGlassMenuTitleBarHoverAndSubmenus(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 插入 in 更多格式 menu; texts=%q", tt.Texts())
 	}
-	tt.Move(insR.X+insR.W/2, insR.Y+insR.H/2)
+	tt.MoveTo(ui.Point{X: insR.X + insR.W/2, Y: insR.Y + insR.H/2})
 	settle(tt)
 	if !tt.HasText("行内公式") {
 		t.Fatalf("hovering 插入 did not open submenu; texts=%q", tt.Texts())
@@ -136,8 +137,8 @@ func TestGlassMenuTitleBarHoverAndSubmenus(t *testing.T) {
 
 func TestGlassMenuNestedThirdLevelSubmenuKeepsDirection(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1280, 780)
-	tt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
+	tt.Resize(1280, 780)
+	tt.SetTitleBar(ui.TitleBar{Height: 32}) // Anchor at the right edge to exercise both left-opening submenus.
 
 	if err := vault.Write(root(a), "NestedMenu.md", "Regular paragraph\n\n| A | B |\n| --- | --- |\n| Cell 1 | Cell 2 |\n"); err != nil {
 		t.Fatal(err)
@@ -171,7 +172,7 @@ func TestGlassMenuNestedThirdLevelSubmenuKeepsDirection(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 表格 in 更多格式 menu; texts=%q", tt.Texts())
 	}
-	tt.Move(tableR.X+tableR.W/2, tableR.Y+tableR.H/2)
+	tt.MoveTo(ui.Point{X: tableR.X + tableR.W/2, Y: tableR.Y + tableR.H/2})
 	settle(tt)
 
 	cellBgR, ok := tt.Find("单元格背景颜色")
@@ -187,7 +188,7 @@ func TestGlassMenuNestedThirdLevelSubmenuKeepsDirection(t *testing.T) {
 
 	// Hover level-1 trigger "单元格背景颜色": level-2 submenu MUST continue opening LEFT
 	// (keeping ~4 DIP gap from level 1) instead of flipping right onto level 0.
-	tt.Move(cellBgR.X+cellBgR.W/2, cellBgR.Y+cellBgR.H/2)
+	tt.MoveTo(ui.Point{X: cellBgR.X + cellBgR.W/2, Y: cellBgR.Y + cellBgR.H/2})
 	settle(tt)
 
 	redR, ok := tt.Find("浅红")
@@ -204,7 +205,7 @@ func TestGlassMenuNestedThirdLevelSubmenuKeepsDirection(t *testing.T) {
 	}
 
 	// Clicking 浅红 applies the cell background color cleanly.
-	tt.ClickAt(redR.X+redR.W/2, redR.Y+redR.H/2)
+	tt.ClickAt(ui.Point{X: redR.X + redR.W/2, Y: redR.Y + redR.H/2})
 	settle(tt)
 	leaf, ok := ed.Engine.LeafByID(cellID)
 	if !ok || leaf.Block.Background != "light-red" {
@@ -223,13 +224,13 @@ func TestGlassMenuNestedThirdLevelSubmenuKeepsDirection(t *testing.T) {
 	if !ok {
 		t.Fatal("missing 段落 in 更多格式 menu")
 	}
-	tt.Move(paraR.X+paraR.W/2, paraR.Y+paraR.H/2)
+	tt.MoveTo(ui.Point{X: paraR.X + paraR.W/2, Y: paraR.Y + paraR.H/2})
 	settle(tt)
 	bgR, ok := tt.Find("背景颜色")
 	if !ok {
 		t.Fatalf("missing 背景颜色 in 段落 submenu; texts=%q", tt.Texts())
 	}
-	tt.Move(bgR.X+bgR.W/2, bgR.Y+bgR.H/2)
+	tt.MoveTo(ui.Point{X: bgR.X + bgR.W/2, Y: bgR.Y + bgR.H/2})
 	settle(tt)
 	blueR, ok := tt.Find("浅蓝")
 	if !ok {
@@ -250,7 +251,7 @@ func TestGlassMenuDangerHoverAndSidebarSubmenuGap(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1200, 760)
+			tt.Resize(1200, 760)
 			if dark {
 				tt.SetDark(true)
 			}
@@ -271,7 +272,7 @@ func TestGlassMenuDangerHoverAndSidebarSubmenuGap(t *testing.T) {
 			if !ok {
 				t.Fatalf("missing 移到文件夹; texts=%q", tt.Texts())
 			}
-			tt.Move(moveR.X+moveR.W/2, moveR.Y+moveR.H/2)
+			tt.MoveTo(ui.Point{X: moveR.X + moveR.W/2, Y: moveR.Y + moveR.H/2})
 			settle(tt)
 			topR, ok := tt.Find("根目录")
 			if !ok {
@@ -288,7 +289,7 @@ func TestGlassMenuDangerHoverAndSidebarSubmenuGap(t *testing.T) {
 			if !ok {
 				t.Fatal("missing 重命名…")
 			}
-			tt.Move(renR.X+renR.W/2, renR.Y+renR.H/2)
+			tt.MoveTo(ui.Point{X: renR.X + renR.W/2, Y: renR.Y + renR.H/2})
 			tt.Advance(350 * time.Millisecond)
 			settle(tt)
 			if hasRedCapsulePixel(tt.Image(), renR) {
@@ -300,7 +301,7 @@ func TestGlassMenuDangerHoverAndSidebarSubmenuGap(t *testing.T) {
 			if !ok {
 				t.Fatal("missing 移到废纸篓")
 			}
-			tt.Move(trashR.X+trashR.W/2, trashR.Y+trashR.H/2)
+			tt.MoveTo(ui.Point{X: trashR.X + trashR.W/2, Y: trashR.Y + trashR.H/2})
 			settle(tt)
 			if !hasRedCapsulePixel(tt.Image(), trashR) {
 				t.Fatalf("danger hovered row 移到废纸篓 did not render red capsule (dark=%v)", dark)
@@ -311,20 +312,21 @@ func TestGlassMenuDangerHoverAndSidebarSubmenuGap(t *testing.T) {
 
 func TestGlassTextInputContextMenu(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	tt.SetDark(true)
 	settle(tt)
 
 	// Open command palette and type text into its ui.TextInput.
 	a.openPalette()
 	a.palette.query = "ArcMD glass menu"
+	a.modelChanged()
 	settle(tt)
 
 	inR, ok := tt.Find("命令栏")
 	if !ok {
 		t.Fatalf("missing 命令栏 text input; texts=%q", tt.Texts())
 	}
-	tt.RightClickAt(inR.X+24, inR.Y+inR.H/2)
+	tt.RightClickAt(ui.Point{X: inR.X + 24, Y: inR.Y + inR.H/2})
 	settle(tt)
 
 	selectAllR, ok := tt.Find("全选")
@@ -343,7 +345,7 @@ func TestGlassTextInputContextMenu(t *testing.T) {
 	}
 
 	// Clicking 全选 closes the menu cleanly.
-	tt.ClickAt(selectAllR.X+selectAllR.W/2, selectAllR.Y+selectAllR.H/2)
+	tt.ClickAt(ui.Point{X: selectAllR.X + selectAllR.W/2, Y: selectAllR.Y + selectAllR.H/2})
 	settle(tt)
 }
 
@@ -355,7 +357,7 @@ func TestGlassTextInputInlineRenameRightClickStaysOpen(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1200, 760)
+			tt.Resize(1200, 760)
 			if dark {
 				tt.SetDark(true)
 			}
@@ -370,7 +372,7 @@ func TestGlassTextInputInlineRenameRightClickStaysOpen(t *testing.T) {
 			if !ok {
 				t.Fatalf("missing 重命名…; texts=%q", tt.Texts())
 			}
-			tt.ClickAt(renR.X+renR.W/2, renR.Y+renR.H/2)
+			tt.ClickAt(ui.Point{X: renR.X + renR.W/2, Y: renR.Y + renR.H/2})
 			settle(tt)
 			if a.renaming == "" {
 				t.Fatal("expected inline rename to be active")
@@ -382,7 +384,7 @@ func TestGlassTextInputInlineRenameRightClickStaysOpen(t *testing.T) {
 			}
 
 			// Right-click inside the rename input: rename must stay open and show the glass edit menu.
-			tt.RightClickAt(inR.X+24, inR.Y+inR.H/2)
+			tt.RightClickAt(ui.Point{X: inR.X + 24, Y: inR.Y + inR.H/2})
 			settle(tt)
 			if a.renaming == "" {
 				t.Fatalf("right-clicking inline rename input closed renaming prematurely")
@@ -396,7 +398,7 @@ func TestGlassTextInputInlineRenameRightClickStaysOpen(t *testing.T) {
 			}
 
 			// Clicking "全选" closes the edit menu and returns focus to the rename input (still open!).
-			tt.ClickAt(selectAllR.X+selectAllR.W/2, selectAllR.Y+selectAllR.H/2)
+			tt.ClickAt(ui.Point{X: selectAllR.X + selectAllR.W/2, Y: selectAllR.Y + selectAllR.H/2})
 			settle(tt)
 			if a.renaming == "" {
 				t.Fatal("clicking 全选 inside rename edit menu closed inline rename")
@@ -410,7 +412,7 @@ func TestGlassTextInputInlineRenameRightClickStaysOpen(t *testing.T) {
 			if !ok {
 				t.Fatal("rename input disappeared after 全选")
 			}
-			tt.RightClickAt(inR.X+24, inR.Y+inR.H/2)
+			tt.RightClickAt(ui.Point{X: inR.X + 24, Y: inR.Y + inR.H/2})
 			settle(tt)
 			if !tt.HasText("全选") && !tt.HasText("Select All") {
 				t.Fatalf("edit menu did not re-open; texts=%q", tt.Texts())
@@ -425,7 +427,7 @@ func TestGlassTextInputInlineRenameRightClickStaysOpen(t *testing.T) {
 			}
 
 			// Clicking outside the rename box commits and ends renaming as usual.
-			tt.ClickAt(700, 320)
+			tt.ClickAt(ui.Point{X: 700, Y: 320})
 			settle(tt)
 			if a.renaming != "" {
 				t.Fatalf("clicking outside did not end inline rename (renaming=%q)", a.renaming)
@@ -550,7 +552,7 @@ func TestApplyLanguageSyncsMyGoLocale(t *testing.T) {
 
 func TestMarkdownSourceModeAndReadOnlyGlassEditMenu(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	tt.SetDark(true)
 	settle(tt)
 
@@ -567,7 +569,7 @@ func TestMarkdownSourceModeAndReadOnlyGlassEditMenu(t *testing.T) {
 	}
 
 	// Editable source editor opens Liquid Glass edit menu with Cut/Copy/Paste/Select All.
-	tt.RightClickAt(edR.X+40, edR.Y+30)
+	tt.RightClickAt(ui.Point{X: edR.X + 40, Y: edR.Y + 30})
 	settle(tt)
 	if !tt.HasText("粘贴") && !tt.HasText("Paste") {
 		t.Fatalf("expected editable source editor glass menu to contain Paste; texts=%q", tt.Texts())
@@ -579,7 +581,7 @@ func TestMarkdownSourceModeAndReadOnlyGlassEditMenu(t *testing.T) {
 	// Liquid Glass menu (Copy + Select All) without Cut/Paste.
 	a.doc.ed.SetReadOnly(true)
 	settle(tt)
-	tt.RightClickAt(edR.X+40, edR.Y+30)
+	tt.RightClickAt(ui.Point{X: edR.X + 40, Y: edR.Y + 30})
 	settle(tt)
 	if tt.HasText("粘贴") || tt.HasText("Paste") || tt.HasText("剪切") || tt.HasText("Cut") {
 		t.Fatalf("read-only source editor menu should omit Cut/Paste; texts=%q", tt.Texts())
@@ -598,7 +600,7 @@ func TestMarkdownSourceModeAndReadOnlyGlassEditMenu(t *testing.T) {
 	}
 }
 
-func countMatchingPixels(img *image.RGBA, r ui.Rect, target ui.Color) int {
+func countMatchingPixels(img *image.RGBA, r ui.Rect, target s.Color) int {
 	if img == nil {
 		return 0
 	}
@@ -633,7 +635,7 @@ func countMatchingPixels(img *image.RGBA, r ui.Rect, target ui.Color) int {
 
 func TestGlassMoreMenuSlidingHighlightPill(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	tt.SetDark(true)
 	a.doc = nil // Reproduce Issue #105: empty space with disabled rows between enabled items.
 	settle(tt)
@@ -658,7 +660,7 @@ func TestGlassMoreMenuSlidingHighlightPill(t *testing.T) {
 	openImg := tt.Image()
 
 	// Hover 资料库 and settle so we can sample the live space accent capsule color.
-	tt.Move(libR.X+libR.W/2, libR.Y+libR.H/2)
+	tt.MoveTo(ui.Point{X: libR.X + libR.W/2, Y: libR.Y + libR.H/2})
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
 	imgLib := tt.Image()
@@ -666,14 +668,14 @@ func TestGlassMoreMenuSlidingHighlightPill(t *testing.T) {
 	if pillSample.R < 50 && pillSample.G < 50 && pillSample.B < 50 {
 		t.Fatalf("expected bright accent capsule on hovered 资料库, sampled %+v", pillSample)
 	}
-	pillCol := ui.RGB(pillSample.R, pillSample.G, pillSample.B)
+	pillCol := s.RGB(pillSample.R, pillSample.G, pillSample.B)
 	baseLib := countMatchingPixels(openImg, libR, pillCol)
 	baseSet := countMatchingPixels(openImg, setR, pillCol)
 	baseImport := countMatchingPixels(openImg, importR, pillCol)
 
 	// 1. Move to adjacent 设置…: mid-transition (20ms) the capsule glides across the gap,
 	// then settles cleanly on 设置… with 资料库 cleared.
-	tt.Move(setR.X+setR.W/2, setR.Y+setR.H/2)
+	tt.MoveTo(ui.Point{X: setR.X + setR.W/2, Y: setR.Y + setR.H/2})
 	tt.Advance(20 * time.Millisecond)
 	midImg := tt.Image()
 	boundary := ui.Rect{X: libR.X, Y: libR.Y + libR.H - 6, W: libR.W, H: 14}
@@ -692,7 +694,7 @@ func TestGlassMoreMenuSlidingHighlightPill(t *testing.T) {
 
 	// 2. Leave-to-clear: moving off 设置… onto disabled 打印… clears 设置… immediately
 	// so the highlight never sticks while traversing disabled rows.
-	tt.Move(printR.X+printR.W/2, printR.Y+printR.H/2)
+	tt.MoveTo(ui.Point{X: printR.X + printR.W/2, Y: printR.Y + printR.H/2})
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
 	if got := countMatchingPixels(tt.Image(), setR, pillCol); got > baseSet {
@@ -709,7 +711,7 @@ func TestGlassMoreMenuSlidingHighlightPill(t *testing.T) {
 
 	// 4. Move onto 导入数据 -> opens submenu; hovering submenu item dims parent 导入数据;
 	// pressing Left closes submenu and restores bright accent on 导入数据.
-	tt.Move(importR.X+importR.W/2, importR.Y+importR.H/2)
+	tt.MoveTo(ui.Point{X: importR.X + importR.W/2, Y: importR.Y + importR.H/2})
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
 	if got := countMatchingPixels(tt.Image(), importR, pillCol); got < baseImport+200 {
@@ -719,7 +721,7 @@ func TestGlassMoreMenuSlidingHighlightPill(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 导入文件夹… in 导入数据 submenu; texts=%q", tt.Texts())
 	}
-	tt.Move(folderR.X+folderR.W/2, folderR.Y+folderR.H/2)
+	tt.MoveTo(ui.Point{X: folderR.X + folderR.W/2, Y: folderR.Y + folderR.H/2})
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
 	subImg := tt.Image()

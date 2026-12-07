@@ -6,6 +6,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -91,43 +92,63 @@ func (a *App) movedCardX(now time.Time) (float32, bool) {
 
 // cardGrip is the handle at a card's foot that drags it: pressed and
 // moved, the card follows; ← and → move it one place.
-func (a *App) cardGrip(c *ui.Context, s *space.Space, index int) {
+func (a *App) cardGrip(s *space.Space) {
+	c := ui.Current()
 	t := c.Theme()
 	l := &a.library
-	grip := ui.Box(c.Key("grip")).Size(28, 28).Radius(8).Center().Cursor(ui.CursorGrab).Focusable().
+	grip := ui.Box().Key("grip").Style(style.Width(28), style.Height(28)).Style(style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorGrab)).Focusable().
 		Role(ui.RoleButton).Label(i18n.T("移动空间 ") + s.Name).Tooltip(i18n.T("拖动以调整空间顺序"))
-	m := l.move
-	held := m != nil && m.id == s.ID && !m.settling
-	if held {
-		grip.Cursor(ui.CursorGrabbing)
-	}
-	if grip.Hovered() || held {
-		grip.Background(hoverFill(t))
-	}
-	grip.Children(func() { ui.Icon(c, iconMove).FontSize(16).TextColor(t.Text.Alpha(0.72)) })
-	dx, _, pressed := grip.Dragged()
-	switch {
-	case pressed && (m == nil || m.settling && m.id != s.ID):
-		if dx != 0 {
-			l.move = &cardMove{id: s.ID, from: index, dx: dx}
+	grip.Style(style.Hover(style.Background(hoverFill(t))), style.Pressed(style.Background(hoverFill(t)), style.Cursor(style.CursorGrabbing)))
+	grip.Children(func() { ui.Icon(iconMove).Style(style.FontSize(16), style.TextColor(style.Palette.Text.Alpha(.72))) })
+	var origin float32
+	var index int
+	grip.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 {
+			return
 		}
-	case pressed && held:
-		m.dx += dx
-	case !pressed && held:
-		a.dropCard(c)
-	}
-	// The grip's own keys come before the row's arrows moving the focus.
-	switch {
-	case grip.Shortcut(0, ui.KeyLeft) && index > 0:
-		a.moveSpaceTo(s.ID, index-1)
-	case grip.Shortcut(0, ui.KeyRight) && index < len(a.state.Spaces)-1:
-		a.moveSpaceTo(s.ID, index+1)
-	}
+		switch ev.Kind {
+		case ui.PointerPress:
+			origin = ev.Window.X
+			index = slices.Index(a.state.Spaces, s)
+		case ui.PointerMove:
+			dx := ev.Window.X - origin
+			if dx != 0 && (l.move == nil || l.move.settling) {
+				l.move = &cardMove{id: s.ID, from: index}
+			}
+			if m := l.move; m != nil && m.id == s.ID && !m.settling {
+				m.dx = dx
+				a.modelChanged()
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			if m := l.move; m != nil && m.id == s.ID && !m.settling {
+				if ev.Kind == ui.PointerCancel {
+					l.move = nil
+				} else {
+					a.dropCard()
+				}
+				a.modelChanged()
+			}
+		}
+	})
+	grip.OnShortcut(0, ui.KeyLeft, func() {
+		index := slices.Index(a.state.Spaces, s)
+		if index > 0 {
+			a.moveSpaceTo(s.ID, index-1)
+		}
+	})
+	grip.OnShortcut(0, ui.KeyRight, func() {
+		index := slices.Index(a.state.Spaces, s)
+		if index+1 < len(a.state.Spaces) {
+			a.moveSpaceTo(s.ID, index+1)
+		}
+	})
+
 }
 
 // dropCard lets the dragged card go: the spaces take the order shown, and
 // it glides from where it is into its slot.
-func (a *App) dropCard(c *ui.Context) {
+func (a *App) dropCard() {
+	c := ui.Current()
 	m := a.library.move
 	slot := m.cardTarget(len(a.state.Spaces))
 	m.x, _ = a.movedCardX(c.Now())
@@ -135,7 +156,8 @@ func (a *App) dropCard(c *ui.Context) {
 	if slot != m.from {
 		a.moveSpaceTo(m.id, slot)
 	}
-	c.AnimationFrame()
+
+	a.wakeModelAfter(time.Second / 60)
 }
 
 // moveSpaceTo puts the space with the ID at index to and keeps the order.
@@ -147,10 +169,10 @@ func (a *App) moveSpaceTo(id string, to int) {
 
 // cardSlot is the empty slot the dragged card would land in: a faint
 // dashed outline where it goes.
-func cardSlot(c *ui.Context) {
+func cardSlot() {
+	c := ui.Current()
 	t := c.Theme()
-	ui.Box(c.Key("card-slot")).Width(libraryCardW).Shrink(0).Radius(14).
-		Transition(ui.ElementTransition{Animation: &listAnim, Position: true}).
+	ui.Box().Key("card-slot").Style(style.Width(libraryCardW), style.NoShrink(true), style.Radius(14), ui.Animate(&ui.Transition{Animation: listAnim, Position: true})).
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(r, libraryInk(t).Alpha(0.04), 14)
 			p.StrokeDashed(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, libraryInk(t).Alpha(0.18), 14, 1)

@@ -16,7 +16,7 @@ func TestUnifiedPopupSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the unified menus and dialogs")
 	hover := func(tt *ui.Tester, label string) {
 		if r, ok := tt.Find(label); ok {
-			tt.Move(r.X+r.W/2, r.Y+r.H/2)
+			tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			settle(tt)
 		}
 	}
@@ -89,7 +89,7 @@ func TestUnifiedPopupSnapshot(t *testing.T) {
 			if !ok {
 				t.Fatal("missing 文档")
 			}
-			tt.RightClickAt(r.X+r.W/2, r.Y+200)
+			tt.RightClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + 200})
 			settle(tt)
 			hover(tt, "粘贴")
 		}},
@@ -97,7 +97,7 @@ func TestUnifiedPopupSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := newTestApp(t)
 			a.state.ActiveSpace().SetTheme(space.Theme{Colors: []string{"#7FA287"}, Appearance: space.AppearanceAuto, Intensity: 0.6})
-			tt.SetSize(1120, 760)
+			tt.Resize(1120, 760)
 			if tc.dark {
 				tt.SetDark(true)
 			}

@@ -9,7 +9,9 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,6 +19,7 @@ func newPetTestApp(t testing.TB) (*App, *ui.Tester) {
 	t.Helper()
 	a, tt := newTestApp(t)
 	a.prefs.PetHidden = false
+	a.modelChanged()
 	tt.Frame()
 	return a, tt
 }
@@ -164,7 +167,7 @@ func TestPetCalmPerKeyAndAutonomousYarnAndStroll(t *testing.T) {
 		t.Fatalf("expected source mode active")
 	}
 	if r, ok := tt.Find("Markdown 源码编辑器"); ok {
-		tt.ClickAt(r.X+40, r.Y+40)
+		tt.ClickAt(ui.Point{X: r.X + 40, Y: r.Y + 40})
 	}
 	tt.Frame()
 	for range petStartActKeys {
@@ -212,18 +215,18 @@ func TestPetPokeKeepsEditorFocusedAndSpawnsHearts(t *testing.T) {
 
 func TestPetDragPersistsAndDoubleClickResets(t *testing.T) {
 	a, tt := newPetTestApp(t)
-	info, ok := tt.Access("小海狸伙伴")
+	info, ok := tt.AccessNamed("小海狸伙伴")
 	if !ok {
 		t.Fatalf("pet access element not found")
 	}
 	startX := info.Bounds.X + info.Bounds.W/2
 	startY := info.Bounds.Y + info.Bounds.H/2
 
-	tt.Press(startX, startY)
+	tt.Press(ui.Point{X: startX, Y: startY}, 0)
 	tt.Frame()
-	tt.Move(startX-140, startY-120)
+	tt.MoveTo(ui.Point{X: startX - 140, Y: startY - 120})
 	tt.Frame()
-	tt.Release(startX-140, startY-120)
+	tt.Release(ui.Point{X: startX - 140, Y: startY - 120})
 	tt.Frame()
 
 	if !a.prefs.PetCustomPos {
@@ -245,15 +248,15 @@ func TestPetDragPersistsAndDoubleClickResets(t *testing.T) {
 	}
 
 	// Double-click resets back to default corner.
-	movedInfo, ok := tt.Access("小海狸伙伴")
+	movedInfo, ok := tt.AccessNamed("小海狸伙伴")
 	if !ok {
 		t.Fatalf("pet access element not found after move")
 	}
 	cx := movedInfo.Bounds.X + movedInfo.Bounds.W/2
 	cy := movedInfo.Bounds.Y + movedInfo.Bounds.H/2
-	tt.ClickAt(cx, cy)
+	tt.ClickAt(ui.Point{X: cx, Y: cy})
 	tt.Advance(100 * time.Millisecond)
-	tt.ClickAt(cx, cy)
+	tt.ClickAt(ui.Point{X: cx, Y: cy})
 	tt.Frame()
 	if a.prefs.PetCustomPos {
 		t.Fatalf("expected double-click to reset PetCustomPos to false")
@@ -352,6 +355,7 @@ func TestPetAIStates(t *testing.T) {
 	s := a.qaSession(sp.ID)
 	turn := &qaTurn{question: "总结一下", running: true, thinking: true}
 	s.turns = []*qaTurn{turn}
+	a.modelChanged()
 	tt.Frame()
 
 	if got := a.petMoodAt(a.petNow()); got != petThinking {
@@ -361,6 +365,7 @@ func TestPetAIStates(t *testing.T) {
 	turn.thinking = false
 	turn.answer = "正在为你整理"
 	turn.revealing = true
+	a.modelChanged()
 	tt.Frame()
 	if got := a.petMoodAt(a.petNow()); got != petStreaming {
 		t.Fatalf("expected petStreaming, got %v", got)
@@ -390,7 +395,7 @@ func TestPetTogglesSettingsContextMenuAndPalette(t *testing.T) {
 		t.Fatalf("right click pet: %v", err)
 	}
 	tt.Frame()
-	if err := tt.ChooseMenuItem("隐藏小海狸"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "隐藏小海狸"); err != nil {
 		t.Fatalf("choose 隐藏小海狸: %v", err)
 	}
 	tt.Frame()
@@ -481,8 +486,8 @@ func TestPrefsNormalizePetPos(t *testing.T) {
 // Compare the normal paint path with duplicate layout/paint samples and a
 // missed refresh. Neither walk distance nor frame playback may drift.
 func TestPetMotionIndependentOfRefresh(t *testing.T) {
-	a, tt := newPetTestApp(t)
-	start := tt.Now()
+	a, _ := newPetTestApp(t)
+	start := a.services.Now()
 	type sample struct {
 		offset, speed float32
 		pose          petPose
@@ -558,7 +563,7 @@ func TestPetInterruptedPlayAndRepeatedPokes(t *testing.T) {
 
 func TestPetSeatedYarnCyclesAllSixFramesAndStaysGrounded(t *testing.T) {
 	a, tt := newPetTestApp(t)
-	tt.SetSize(480, 360)
+	tt.Resize(480, 360)
 	for _, x := range []float32{0, 1} {
 		a.pet.clearActivity()
 		a.prefs.PetCustomPos, a.prefs.PetPosX = true, x
@@ -620,10 +625,10 @@ func TestPetDisplayFramesLeaveLayoutAtRest(t *testing.T) {
 	a, _ := newTestApp(t)
 	a.prefs.PetHidden = false
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		builds++
-		ui.Box(c).Grow(1)
-		a.petView(c)
+		ui.Box().Style(style.Grow(1))
+		a.petView()
 	}, 760, 460)
 	for range petStartActKeys {
 		a.petOnActivity(editor.ActivityType)
@@ -637,8 +642,8 @@ func TestPetDisplayFramesLeaveLayoutAtRest(t *testing.T) {
 }
 
 func TestPetWalkCycleAndTurnaround(t *testing.T) {
-	a, tt := newPetTestApp(t)
-	start := tt.Now()
+	a, _ := newPetTestApp(t)
+	start := a.services.Now()
 	a.pet = beaverPet{lastActivityAt: start, lastWriteAt: start, actCycle: 1}
 	a.petStartNextActivity(start, 16, 850, 800, false)
 

@@ -42,13 +42,13 @@ func openMoreExportSubmenu(t *testing.T, tt *ui.Tester) {
 	if !ok {
 		t.Fatalf("missing 导出 in 更多 menu; texts=%q", tt.Texts())
 	}
-	tt.Move(exportR.X+exportR.W/2, exportR.Y+exportR.H/2)
+	tt.MoveTo(ui.Point{X: exportR.X + exportR.W/2, Y: exportR.Y + exportR.H/2})
 	settle(tt)
 }
 
 func TestLongImageExportMenuAndOptions(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1240, 800)
+	tt.Resize(1240, 800)
 	settle(tt)
 
 	// 1. Open «更多» -> «导出» -> «导出长图片…» and verify all Markdown export items.
@@ -115,6 +115,7 @@ func TestLongImageExportMenuAndOptions(t *testing.T) {
 	// 2. Open via Command Palette -> Dark + JPEG + Compact 480 + Standard 1x -> Welcome.jpg (480px wide, dark paper).
 	a.openPalette()
 	a.palette.query = "导出长图片"
+	a.modelChanged()
 	settle(tt)
 	if err := tt.Click("导出长图片…"); err != nil {
 		t.Fatalf("palette click 导出长图片…: %v", err)
@@ -182,7 +183,7 @@ func TestLongImageExportMenuAndOptions(t *testing.T) {
 
 func TestLongImageExportMultiPartAndCancel(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1240, 800)
+	tt.Resize(1240, 800)
 
 	var sb strings.Builder
 	sb.WriteString("# 超长多段文档\n\n")
@@ -263,7 +264,7 @@ func TestLongImageExportMultiPartAndCancel(t *testing.T) {
 
 func TestLongImageClipboardCopy(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1240, 800)
+	tt.Resize(1240, 800)
 	settle(tt)
 
 	// 1. Direct «复制为长图片» from «更多» -> «导出» menu.
@@ -313,7 +314,7 @@ func TestLongImageClipboardCopy(t *testing.T) {
 
 func TestWhiteboardPNGExportAndClipboard(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1240, 800)
+	tt.Resize(1240, 800)
 	settle(tt)
 
 	a.newWhiteboard("")
@@ -407,6 +408,7 @@ func TestWhiteboardPNGExportAndClipboard(t *testing.T) {
 	// 2. Command Palette «复制为 PNG 图片».
 	a.openPalette()
 	a.palette.query = "复制为 PNG 图片"
+	a.modelChanged()
 	settle(tt)
 	if err := tt.Click("复制为 PNG 图片"); err != nil {
 		t.Fatalf("palette click 复制为 PNG 图片: %v", err)
@@ -490,7 +492,7 @@ func TestExportUISnapshots(t *testing.T) {
 	// Create a tiny sample image so the space has realistic content.
 	makeSampleWorkspace := func(t *testing.T, dark bool) (*App, *ui.Tester) {
 		a, tt := newTestApp(t)
-		tt.SetSize(1240, 800)
+		tt.Resize(1240, 800)
 		if dark {
 			tt.SetDark(true)
 		}
@@ -530,7 +532,7 @@ func TestExportUISnapshots(t *testing.T) {
 			openMoreExportSubmenu(t, tt)
 			// Hover «导出长图片…» so the Liquid Glass accent pill highlights the new entry cleanly.
 			if r, ok := tt.Find("导出长图片…"); ok {
-				tt.Move(r.X+r.W/2, r.Y+r.H/2)
+				tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 				tt.Advance(140 * time.Millisecond)
 				tt.Frame()
 			}

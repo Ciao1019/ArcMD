@@ -15,8 +15,10 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pinyin"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -95,7 +97,7 @@ type preview struct {
 	// shown is the preview open, or fading out until closingAt.
 	shown     *previewTarget
 	shownMod  time.Time
-	frames    int
+	overCard  bool
 	closing   bool
 	closingAt time.Time
 	leftAt    time.Time
@@ -131,17 +133,35 @@ type thumb struct {
 // hoverRow tells the preview the pointer is over a row this frame.
 func (a *App) hoverRow(kind int, sp *space.Space, rel string, anchor ui.Rect) {
 	a.preview.hover = &previewTarget{kind: kind, space: sp, rel: rel, anchor: anchor}
+	a.preview.pointer = place{sp.ID, rel}
+	a.modelChanged()
 }
 
-// previewView settles the preview after the frame's rows reported the
-// pointer, and draws it.
-func (a *App) previewView(c *ui.Context) {
+func (a *App) leavePreviewRow(id place) {
+	if a.preview.pointer == id {
+		a.preview.pointer = place{}
+		a.preview.hover = nil
+		a.modelChanged()
+	}
+}
+
+func (a *App) previewView() {
+	// The search field keeps its focus while hover timers and filtering run.
+	ui.DynamicOn(func() *previewTarget {
+		a.watchModel()
+		return a.preview.shown
+	}, func(target *previewTarget) {
+		if target != nil {
+			a.previewCard()
+		}
+	})
+}
+
+func (a *App) updatePreview(c *ui.Context) {
 	p := &a.preview
 	now := c.Now()
 	hover := p.hover
-	p.hover = nil
 	pointer := p.pointer
-	p.pointer = place{}
 	if a.listDragging || a.carrying != nil || a.dragSettle.active || a.listDrop != nil || a.favDrop != nil || a.renaming != "" || a.spaceForm.open || len(a.picks) > 0 || c.Modifiers()&(ui.Cmd|ui.Shift) != 0 {
 		hover = nil
 	}
@@ -162,7 +182,7 @@ func (a *App) previewView(c *ui.Context) {
 		p.resting.anchor = hover.anchor
 	}
 	open := p.shown != nil && !p.closing
-	overPanel := open && a.overPreview(c)
+	overPanel := open && p.overCard
 	switch {
 	case open && hover != nil && hover.same(*p.shown):
 		p.shown.anchor = hover.anchor
@@ -174,14 +194,14 @@ func (a *App) previewView(c *ui.Context) {
 			p.leftAt = now
 		}
 		if wait := previewCloseGrace - now.Sub(p.leftAt); wait > 0 {
-			c.After(wait)
+			a.wakeModelAfter(wait)
 		} else {
 			a.closePreview(now)
 		}
 	}
 	if r := p.resting; r != nil && (p.shown == nil || p.closing || !r.same(*p.shown)) && !overPanel {
 		if wait := previewOpenDelay - now.Sub(p.restingSince); wait > 0 {
-			c.After(wait)
+			a.wakeModelAfter(wait)
 		} else {
 			a.openPreview(*r)
 		}
@@ -195,14 +215,9 @@ func (a *App) previewView(c *ui.Context) {
 		a.dropOpenThumbs("")
 		return
 	}
-	a.previewCard(c)
-}
-
-// overPreview reports whether the pointer is over the preview's card.
-func (a *App) overPreview(c *ui.Context) bool {
-	x, y, in := c.Root().PointerPosition()
-	r := a.previewRect(c)
-	return in && x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H
+	if p.closing {
+		a.wakeModelAfter(previewFadeOut - now.Sub(p.closingAt))
+	}
 }
 
 // openPreview opens the preview of the row rested on.
@@ -218,11 +233,11 @@ func (a *App) openPreview(t previewTarget) {
 		return
 	}
 	if p.shown == nil || p.closing {
-		p.frames = 0
 		p.refocus = a.doc != nil && a.doc.ed.Focused()
 	}
 	tt := t
 	p.shown, p.closing, p.leftAt = &tt, false, time.Time{}
+	a.modelChanged()
 	p.query, p.selected, p.extended = "", 0, false
 }
 
@@ -240,10 +255,14 @@ func (a *App) closePreview(now time.Time) {
 		return
 	}
 	p.closing, p.closingAt, p.extended = true, now, false
+	if p.hover != nil && p.shown.same(*p.hover) {
+		p.suppress = place{p.hover.space.ID, p.hover.rel}
+	}
 	if p.refocus && a.doc != nil {
-		a.doc.ed.RequestFocus = true
+		a.doc.ed.Focus()
 	}
 	p.refocus = false
+	a.modelChanged()
 }
 
 // folderItems are the documents under the folder rel of the space, at any
@@ -558,9 +577,11 @@ func (a *App) previewHeight() float32 {
 
 // previewRect is where the card goes: right of the sidebar, centered on the
 // row, kept 18 DIPs inside the window.
-func (a *App) previewRect(c *ui.Context) ui.Rect {
+func (a *App) previewRect() ui.Rect {
+	c := ui.Current()
 	p := &a.preview
-	_, wh := c.Size()
+
+	wh := c.Size().Get().Height
 	h := a.previewHeight()
 	r := p.shown.anchor
 	x := r.X + r.W + rowInset + previewGap
@@ -570,40 +591,30 @@ func (a *App) previewRect(c *ui.Context) ui.Rect {
 }
 
 // previewCard draws the card, fading and growing in, fading out.
-func (a *App) previewCard(c *ui.Context) {
+func (a *App) previewCard() {
+	c := ui.Current()
 	p := &a.preview
-	r := a.previewRect(c)
+	r := a.previewRect()
 	p.col = previewColors(c.Theme(), a.look)
 	col := p.col
-	ui.Overlay(c, func() {
-		card := ui.Column(c.Key("preview")).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Radius(previewCorner).
-			Background(col.fill).Shadow(0, 12, 32, 0, col.shadow).Clip().TransformOrigin(0, 0.5)
-		pose := ui.Pose{}
-		switch {
-		case p.closing:
-			pose.Fade = 1
-		case p.frames == 0:
-			pose = ui.Pose{Scale: previewStartScale, Fade: 1}
-		}
-		d := previewFadeIn
-		if p.closing {
-			d = previewFadeOut
-		}
-		card.AnimatePose(pose, ui.Animation{Duration: d, Ease: ui.EaseOut})
-		p.frames++
-		if p.frames == 1 || p.closing {
-			c.AnimationFrame()
-		}
+	ui.Overlay(func() {
+		card := ui.Column().Key("preview").Style(s.Position(s.Absolute), s.Left(r.X), s.Top(r.Y), s.Radius(previewCorner), s.Background(col.fill), s.Shadow(s.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: 0, Color: col.shadow}), s.Overflow(s.Clip)).Style(s.Width(r.W), s.Height(r.H)).
+			Style(s.Origin(0, 0.5))
+		card.OnHover(func(in bool) { p.overCard = in; a.modelChanged() })
+		ui.OnCleanup(func() { p.overCard = false })
+		card.Style(s.Enter(s.Scale(previewStartScale), s.Opacity(0)),
+			s.Opacity(func() float32 { a.watchModel(); return b2f(!p.closing) }),
+			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: previewFadeIn, Ease: ui.EaseOut}, Pose: true, Opacity: true}))
 		card.Draw(func(pt *ui.Painter, b ui.Rect) {
 			// Two half-DIP rims: an outline, a faint light line inside.
-			pt.Stroke(ui.Rect{X: b.X + 0.25, Y: b.Y + 0.25, W: b.W - 0.5, H: b.H - 0.5}, col.outline, previewCorner-0.25, 0.5)
-			pt.Stroke(ui.Rect{X: b.X + 0.75, Y: b.Y + 0.75, W: b.W - 1.5, H: b.H - 1.5}, col.rim, previewCorner-0.75, 0.5)
+			pt.Border(ui.Rect{X: b.X + 0.25, Y: b.Y + 0.25, W: b.W - 0.5, H: b.H - 0.5}, col.outline, 0.5, previewCorner-0.25)
+			pt.Border(ui.Rect{X: b.X + 0.75, Y: b.Y + 0.75, W: b.W - 1.5, H: b.H - 1.5}, col.rim, 0.5, previewCorner-0.75)
 		})
 		card.Children(func() {
 			if p.shown.kind == previewFolder {
-				a.folderPreview(c)
+				a.folderPreview()
 			} else {
-				a.docPreview(c)
+				a.docPreview()
 			}
 		})
 	})
@@ -611,100 +622,121 @@ func (a *App) previewCard(c *ui.Context) {
 
 // folderPreview is the folder's card: the search field, a hairline, and
 // the documents.
-func (a *App) folderPreview(c *ui.Context) {
+func (a *App) folderPreview() {
+	c := ui.Current()
 	p := &a.preview
 	t := p.shown
-	words := strings.Fields(strings.ToLower(p.query))
-	var shown []previewItem
-	for _, it := range p.items {
-		hay := strings.ToLower(it.title + " " + it.rel)
-		ok := true
-		for _, w := range words {
-			if !pinyin.ContainsToken(hay, w) {
-				ok = false
-				break
+	shownItems := ui.NewMemoFunc(func() []previewItem {
+		a.watchModel()
+		words := strings.Fields(strings.ToLower(p.query))
+		var shown []previewItem
+		for _, it := range p.items {
+			hay := strings.ToLower(it.title + " " + it.rel)
+			ok := true
+			for _, w := range words {
+				if !pinyin.ContainsToken(hay, w) {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				shown = append(shown, it)
 			}
 		}
-		if ok {
-			shown = append(shown, it)
-		}
-	}
-	p.selected = min(max(p.selected, 0), max(len(shown)-1, 0))
-	ui.Row(c.Key("search")).Height(previewSearchH).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Width(previewIconCenter - 7)
-		ui.Icon(c, iconSearch).FontSize(13).TextColor(p.col.muted)
-		ui.Box(c).Width(previewTextX - previewIconCenter - 7)
-		in := a.textInput(c.Key("preview-query"), &p.query).Grow(1).MinWidth(0).Height(24).Padding(0).
-			Placeholder(i18n.T("搜索 ")+path.Base(t.rel)+"…").Label(i18n.T("搜索文件夹")).TextColor(p.col.title).
-			Background(ui.Transparent).Border(0, ui.Transparent).FontSize(13)
+		return shown
+	}, slices.Equal)
+	ui.Watch(func() int { return len(shownItems.Get()) }, func(n, _ int) { p.selected = min(max(p.selected, 0), max(n-1, 0)) })
+	ui.Row().Key("search").Style(s.Height(previewSearchH), s.Align(s.Center)).Children(func() {
+		ui.Box().Style(s.Width(previewIconCenter - 7))
+		ui.Icon(iconSearch).Style(s.FontSize(13), s.TextColor(p.col.muted))
+		ui.Box().Style(s.Width(previewTextX - previewIconCenter - 7))
+		in := a.textInput(&p.query).Placeholder(i18n.T("搜索 ") + path.Base(t.rel) + "…")
+		in.Style(s.Grow(1), s.MinWidth(0), s.Height(24), s.Padding(0), s.TextColor(p.col.title), s.Background(s.Transparent), s.BorderWidth(0), s.BorderColor(s.Transparent), s.FontSize(13)).Label(i18n.T("搜索文件夹"))
+
 		if !p.closing {
 			in.AutoFocus()
 		}
-		if in.Changed() {
-			p.extended, p.selected = true, 0
-		}
-		switch {
-		case c.Shortcut(0, ui.KeyDown):
-			p.extended, p.selected = true, min(p.selected+1, len(shown)-1)
-		case c.Shortcut(0, ui.KeyUp):
-			p.extended, p.selected = true, max(p.selected-1, 0)
-		case c.Shortcut(0, ui.KeyEscape):
-			a.closePreview(c.Now())
-		case in.Submitted() && len(shown) > 0:
-			a.pickPreview(c, shown[p.selected].rel)
-		}
-		ui.Box(c).Width(12)
+		in.OnChange(func() { p.extended, p.selected = true, 0; a.modelChanged() })
+		in.OnTextKey(func(k ui.TextKey) bool {
+			if k.Mods != 0 {
+				return false
+			}
+			switch k.Key {
+			case ui.KeyDown:
+				p.extended, p.selected = true, min(p.selected+1, max(0, len(shownItems.Get())-1))
+			case ui.KeyUp:
+				p.extended, p.selected = true, max(p.selected-1, 0)
+			case ui.KeyEscape:
+				a.closePreview(c.Now())
+			default:
+				return false
+			}
+			a.modelChanged()
+			return true
+		})
+		in.OnSubmit(func() {
+			shown := shownItems.Get()
+			if p.selected >= 0 && p.selected < len(shown) {
+				a.pickPreview(shown[p.selected].rel)
+			}
+		})
+		ui.Box().Style(s.Width(12))
 	})
-	ui.Box(c).Height(1).Background(p.col.hairline)
-	if len(shown) == 0 {
-		ui.Text(c, i18n.T("没有符合搜索的文档 🤔")).FontSize(13).TextColor(p.col.muted).MaxWidth(192).
-			TextAlign(ui.Center).AlignSelf(ui.Center).Margin(24, 0, 0, 0)
-		return
-	}
-	list := ui.Scroll(c.Key("preview-rows")).Grow(1).MinHeight(0).PaddingY(previewListInset)
-	now := c.Now()
-	list.Children(func() {
-		for i, it := range shown {
-			row := ui.Row(c.Key("item:" + it.rel)).Height(previewRowPitch).Shrink(0).PaddingX(previewSideInset).
-				Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(it.title)
-			on := i == p.selected || row.Hovered()
-			row.Children(func() {
-				fill := ui.Row(c).Grow(1).Height(previewRowFill).Radius(previewRowCorner).AlignItems(ui.Center).
-					AlignSelf(ui.Start)
-				if on {
-					fill.Background(p.col.row)
-				}
-				fill.Children(func() {
-					ui.Box(c).Width(previewIconCenter - previewSideInset - 8)
-					fileIcon(c, it.rel, it.title, 16)
-					ui.Box(c).Width(previewTextX - previewIconCenter - 8)
-					ui.Column(c).Grow(1).MinWidth(0).PaddingEnd(10).Children(func() {
-						ui.Text(c, docName(it.title)).FontSize(13).TextColor(p.col.title).SingleLine()
-						ui.Text(c, i18n.T("修改于")+ago(it.changed, now)).FontSize(11).TextColor(p.col.muted).NoWrap()
+	ui.Box().Style(s.Height(1), s.Background(p.col.hairline))
+	ui.Dynamic(func() {
+		shown := shownItems.Get()
+		if len(shown) == 0 {
+			ui.Text(i18n.T("没有符合搜索的文档 🤔")).Style(s.FontSize(13), s.TextColor(p.col.muted), s.MaxWidth(192), s.TextAlign(s.Center), s.AlignSelf(s.Center), s.Margin(24, 0, 0, 0))
+			return
+		}
+		list := ui.ScrollView().Key("preview-rows").Style(s.Grow(1), s.MinHeight(0), s.Padding(previewListInset, 0, previewListInset, 0))
+		now := c.Now()
+		list.Children(func() {
+			for i, it := range shown {
+				row := ui.Row().Key("item:"+it.rel).Style(s.Height(previewRowPitch), s.NoShrink(true), s.Padding(0, previewSideInset, 0, previewSideInset), s.Cursor(s.CursorPointer)).Role(ui.RoleButton).Label(it.title)
+				hover := hoverState(row)
+				row.Children(func() {
+					fill := ui.Row().Style(s.Grow(1), s.Height(previewRowFill), s.Radius(previewRowCorner), s.Align(s.Center), s.AlignSelf(s.Start))
+					fill.Style(s.Background(func() s.Color {
+						a.watchModel()
+						if i == p.selected || hover.Get() {
+							return p.col.row
+						}
+						return s.Transparent
+					}))
+					fill.Children(func() {
+						ui.Box().Style(s.Width(previewIconCenter - previewSideInset - 8))
+						fileIcon(it.rel, it.title, 16)
+						ui.Box().Style(s.Width(previewTextX - previewIconCenter - 8))
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.PaddingEnd(10)).Children(func() {
+							ui.Text(docName(it.title)).Style(s.FontSize(13), s.TextColor(p.col.title), s.SingleLine(true))
+							ui.Text(i18n.T("修改于")+ago(it.changed, now)).Style(s.FontSize(11), s.TextColor(p.col.muted), s.NoWrap(true))
+						})
 					})
 				})
-			})
-			if i == p.selected {
-				row.ScrollIntoView()
-			}
-			a.contextMenu(c, row, func(m *ui.Menu) {
-				p.extended = true
-				if menuItem(m, iconFile, i18n.T("打开")).Chosen() {
-					a.pickPreview(c, it.rel)
+				if i == p.selected {
+					row.ScrollIntoView(ui.ScrollIntoViewOptions{})
 				}
-				if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
-					a.revealIn(t.space, it.rel)
-				}
-			})
-			if row.Clicked() {
-				a.pickPreview(c, it.rel)
+				a.contextMenu(row, func(m *editor.PopupMenu) {
+					p.extended = true
+					menuItem(m, iconFile, i18n.T("打开")).OnClick(func() {
+						a.pickPreview(it.rel)
+					})
+					menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
+						a.revealIn(t.space, it.rel)
+					})
+				})
+				row.OnClick(func() {
+					a.pickPreview(it.rel)
+				})
 			}
-		}
+		})
 	})
 }
 
 // pickPreview opens a document of the folder's preview, closing it.
-func (a *App) pickPreview(c *ui.Context, rel string) {
+func (a *App) pickPreview(rel string) {
+	c := ui.Current()
 	sp := a.preview.shown.space
 	a.preview.refocus = false
 	a.closePreview(c.Now())
@@ -715,24 +747,25 @@ func (a *App) pickPreview(c *ui.Context, rel string) {
 	}
 	if a.doc != nil {
 		if a.doc.isPDF() {
-			a.doc.pdf.RequestFocus = true
+			a.doc.pdf.Focus()
 		} else if a.doc.isBook() {
-			a.doc.book.RequestFocus = true
+			a.doc.book.Focus()
 		} else if a.doc.isMDZ() {
 			a.doc.mdz.requestFocus = true
 		} else if a.doc.isWhiteboard() {
-			a.doc.board.RequestFocus = true
+			a.doc.board.Focus()
 		} else if a.doc.isDatabase() {
-			a.doc.dbView.RequestFocus = true
+			a.doc.dbView.Focus()
 		} else {
-			a.doc.ed.RequestFocus = true
+			a.doc.ed.Focus()
 		}
 	}
 }
 
 // docPreview is a document's card: its thumbnail on the paper, its name
 // and when it changed.
-func (a *App) docPreview(c *ui.Context) {
+func (a *App) docPreview() {
+	c := ui.Current()
 	p := &a.preview
 	t := p.shown
 	d := a.thumbOf(t.space, t.rel)
@@ -742,14 +775,14 @@ func (a *App) docPreview(c *ui.Context) {
 	const thumbW = previewW - 16
 	scale := float32(thumbW) / previewThumbW
 	dt := documentTheme(a.paperDark)
-	paper := ui.Box(c.Key("paper")).Size(thumbW, previewThumbH).Margin(8, 8, 0, 8).Radius(6).Background(dt.Background).Clip()
+	paper := ui.Box().Key("paper").Style(s.Width(thumbW), s.Height(previewThumbH)).Style(s.Margin(8, 8, 0, 8), s.Radius(6), s.Background(dt.Background), s.Overflow(s.Clip))
 	if dt.Dark {
 		// Dark paper on a dark card needs an edge to read as a page.
-		paper.Border(1, dt.Border)
+		paper.Style(s.BorderWidth(1), s.BorderColor(dt.Border))
 	}
 	if d.isWhiteboard() {
 		pg := pageStyle(a.paperDark)
-		paper.Background(pg.Whiteboard.Canvas)
+		paper.Style(s.Background(pg.Whiteboard.Canvas))
 		paper.Draw(func(pt *ui.Painter, r ui.Rect) {
 			if d.board != nil && d.board.Scene != nil {
 				editor.PaintSceneFit(pt, r, d.board.Scene, pg.Whiteboard, dt, 10)
@@ -759,20 +792,20 @@ func (a *App) docPreview(c *ui.Context) {
 		paper.Children(func() {
 			db := d.dbView.Store.Database()
 			res := d.dbView.Store.Query(db.ActiveView, database.QueryOptions{})
-			ui.Column(c.Key("db-preview")).Grow(1).Padding(12).Gap(8).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconDatabase).FontSize(15).TextColor(dt.Accent)
-					ui.Text(c, db.Title).FontSize(13).FontWeight(600).TextColor(dt.Text).SingleLine().Grow(1).MinWidth(0)
+			ui.Column().Key("db-preview").Style(s.Grow(1), s.Padding(12), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Icon(iconDatabase).Style(s.FontSize(15), s.TextColor(dt.Accent))
+					ui.Text(db.Title).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(dt.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				})
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Padding(2, 6).Radius(4).Background(dt.Text.Alpha(0.06)).Children(func() {
-						ui.Text(c, fmt.Sprintf(i18n.T("%d 个视图"), len(db.Views))).FontSize(10.5).TextColor(dt.TextMuted)
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Padding(2, 6), s.Radius(4), s.Background(dt.Text.Alpha(0.06))).Children(func() {
+						ui.Textf(i18n.T("%d 个视图"), len(db.Views)).Style(s.FontSize(10.5), s.TextColor(dt.TextMuted))
 					})
-					ui.Box(c).Padding(2, 6).Radius(4).Background(dt.Text.Alpha(0.06)).Children(func() {
-						ui.Text(c, fmt.Sprintf(i18n.T("%d 条记录"), res.TotalCount)).FontSize(10.5).TextColor(dt.TextMuted)
+					ui.Box().Style(s.Padding(2, 6), s.Radius(4), s.Background(dt.Text.Alpha(0.06))).Children(func() {
+						ui.Textf(i18n.T("%d 条记录"), res.TotalCount).Style(s.FontSize(10.5), s.TextColor(dt.TextMuted))
 					})
 				})
-				ui.Box(c).Height(1).WidthPercent(100).Background(dt.Border)
+				ui.Box().Style(s.Height(1), s.Width(s.Percent(100)), s.Background(dt.Border))
 				maxRows := min(4, len(res.Rows))
 				for i := 0; i < maxRows; i++ {
 					rec := res.Rows[i]
@@ -780,15 +813,15 @@ func (a *App) docPreview(c *ui.Context) {
 					if rowTitle == "" {
 						rowTitle = vault.Title(rec.Path)
 					}
-					ui.Row(c.Key(fmt.Sprintf("p-row-%d", i))).Height(18).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Box(c).Size(5, 5).Radius(2.5).Background(dt.Accent.Alpha(0.65))
-						ui.Text(c, rowTitle).FontSize(11).TextColor(dt.Text).SingleLine().Grow(1).MinWidth(0)
+					ui.Row().Key(fmt.Sprintf("p-row-%d", i)).Style(s.Height(18), s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Box().Style(s.Width(5), s.Height(5)).Style(s.Radius(2.5), s.Background(dt.Accent.Alpha(0.65)))
+						ui.Text(rowTitle).Style(s.FontSize(11), s.TextColor(dt.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 					})
 				}
 			})
 		})
 	} else if d.isPDF() {
-		paper.Background(dt.Background.Mix(dt.Text, 0.04))
+		paper.Style(s.Background(dt.Background.Mix(dt.Text, 0.04)))
 		paper.Draw(func(pt *ui.Painter, r ui.Rect) {
 			if d.pdf == nil || d.pdf.Doc == nil || d.pdf.PageCount() == 0 {
 				return
@@ -803,13 +836,13 @@ func (a *App) docPreview(c *ui.Context) {
 				pw = ph * aspect
 			}
 			dst := ui.Rect{X: r.X + (r.W-pw)/2, Y: r.Y + (r.H-ph)/2, W: pw, H: ph}
-			pt.Fill(dst, ui.RGB(255, 255, 255), 3)
+			pt.Fill(dst, s.RGB(255, 255, 255), 3)
 			if bmp := d.pdf.PreviewBitmap(0); bmp != nil {
 				pt.Clip(dst, 3, func() {
 					pt.Image(bmp, dst, ui.Contain)
 				})
 			}
-			pt.Stroke(dst, ui.RGBA(0, 0, 0, 0.10), 3, 1)
+			pt.Border(dst, s.RGBA(0, 0, 0, 0.10), 1, 3)
 		})
 	} else if d.isMDZ() {
 		paper.Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -843,10 +876,10 @@ func (a *App) docPreview(c *ui.Context) {
 		})
 	} else {
 		paper.Children(func() {
-			page := ui.Themed(c.Key("thumb:"+t.space.ID+"/"+t.rel), dt).Absolute().Left(0).Top(0).
-				Size(previewThumbW, previewThumbH/scale).TransformOrigin(0, 0).Scale(scale, scale).Disabled(true)
+			page := ui.Themed(dt).Key("thumb:"+t.space.ID+"/"+t.rel).Style(s.Position(s.Absolute), s.Left(0), s.Top(0)).
+				Style(s.Width(previewThumbW), s.Height(previewThumbH/scale)).Style(s.Origin(0, 0)).Style(s.Scale(scale)).Disabled(true)
 			page.Children(func() {
-				editor.View(c.Key("thumb-editor"), d.ed, editor.Options{
+				editor.View(d.ed, editor.Options{
 					Width:           previewThumbW,
 					Theme:           dt,
 					Page:            pageStyle(a.paperDark),
@@ -857,12 +890,12 @@ func (a *App) docPreview(c *ui.Context) {
 		})
 	}
 	title := vault.Title(t.rel)
-	ui.Row(c.Key("thumb-meta")).Height(previewRowPitch).PaddingX(previewSideInset).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Width(previewIconCenter - previewSideInset - 8)
-		fileIcon(c, t.rel, title, 16)
-		ui.Box(c).Width(previewTextX - previewIconCenter - 8)
-		ui.Column(c).Grow(1).MinWidth(0).PaddingEnd(10).Children(func() {
-			ui.Text(c, docName(title)).FontSize(13).TextColor(p.col.title).SingleLine()
+	ui.Row().Key("thumb-meta").Style(s.Height(previewRowPitch), s.Padding(0, previewSideInset, 0, previewSideInset), s.Align(s.Center)).Children(func() {
+		ui.Box().Style(s.Width(previewIconCenter - previewSideInset - 8))
+		fileIcon(t.rel, title, 16)
+		ui.Box().Style(s.Width(previewTextX - previewIconCenter - 8))
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.PaddingEnd(10)).Children(func() {
+			ui.Text(docName(title)).Style(s.FontSize(13), s.TextColor(p.col.title), s.SingleLine(true))
 			where := t.space.Name
 			if dir := parentDir(t.rel); dir != "" {
 				where += " / " + dir
@@ -876,7 +909,7 @@ func (a *App) docPreview(c *ui.Context) {
 			if !changed.IsZero() {
 				where += i18n.T(" · 修改于") + ago(changed, c.Now())
 			}
-			ui.Text(c, where).FontSize(11).TextColor(p.col.muted).SingleLine()
+			ui.Text(where).Style(s.FontSize(11), s.TextColor(p.col.muted), s.SingleLine(true))
 		})
 	})
 }
@@ -897,7 +930,7 @@ func paintExcerptPreview(pt *ui.Painter, r ui.Rect, dt *ui.Theme, cover *ui.Bitm
 			covW, covH := float32(46), float32(66)
 			cov := ui.Rect{X: x, Y: y, W: covW, H: covH}
 			pt.Clip(cov, 3, func() { pt.Image(cover, cov, ui.Cover) })
-			pt.Stroke(cov, dt.Border, 3, 1)
+			pt.Border(cov, dt.Border, 1, 3)
 			x += covW + 10
 			w = max(20, w-covW-10)
 		}
@@ -905,15 +938,15 @@ func paintExcerptPreview(pt *ui.Painter, r ui.Rect, dt *ui.Theme, cover *ui.Bitm
 		if title != "" {
 			heading = tag + " · " + title
 		}
-		head := ui.ShapeText(heading, ui.Font{Family: "system-ui", Size: 11, Weight: 600}, w)
+		head := textlayout.ShapeText(heading, s.Of(s.Font("system-ui"), s.FontSize(11), s.FontWeight(600)), w)
 		_, hh := head.Size()
-		pt.TextLayout(head, x, y, dt.Text)
+		head.Draw(pt, x, y, dt.Text)
 		y += hh + 6
 		bottom := y
 		if excerpt != "" {
-			body := ui.ShapeText(excerpt, ui.Font{Family: "system-ui", Size: 9.5, LineHeight: 1.45}, w)
+			body := textlayout.ShapeText(excerpt, s.Of(s.Font("system-ui"), s.FontSize(9.5), s.LineHeight(1.45)), w)
 			_, bh := body.Size()
-			pt.TextLayout(body, x, y, dt.TextMuted)
+			body.Draw(pt, x, y, dt.TextMuted)
 			bottom = y + bh
 		}
 		if bottom > r.Y+r.H-pad {

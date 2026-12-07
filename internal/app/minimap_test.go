@@ -9,7 +9,7 @@ import (
 
 func TestAppearanceDocumentMinimap(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1500, 860)
+	tt.Resize(1500, 860)
 	settle(tt)
 	if a.prefs.Minimap {
 		t.Fatal("minimap should default off")
@@ -51,12 +51,13 @@ func TestAppearanceDocumentMinimap(t *testing.T) {
 
 func TestMinimapPaletteShortcutAndSourceMode(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1500, 860)
+	tt.Resize(1500, 860)
 	settle(tt)
 
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
 	a.palette.query = "显示文档小地图"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -81,6 +82,7 @@ func TestMinimapPaletteShortcutAndSourceMode(t *testing.T) {
 	}
 
 	a.prefs.Keys = map[string]string{"minimap": "Cmd+Alt+Shift+M"}
+	a.bindingsChanged()
 	a.savePrefs()
 	tt.Key(ui.Cmd|ui.Alt|ui.Shift, ui.KeyM)
 	settle(tt)
@@ -90,7 +92,7 @@ func TestMinimapPaletteShortcutAndSourceMode(t *testing.T) {
 
 	w := &docWindow{doc: a.doc}
 	a.windows = append(a.windows, w)
-	wt := ui.NewTester(func(c *ui.Context) { a.windowView(c, w) }, 1200, 800)
+	wt := ui.NewTester(func() { a.windowView(w) }, 1200, 800)
 	wt.Frame()
 	wt.Key(ui.Cmd|ui.Alt|ui.Shift, ui.KeyM)
 	wt.Frame()

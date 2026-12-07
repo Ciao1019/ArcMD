@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"sync"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -107,7 +108,7 @@ var petArt = sync.OnceValue(func() petArtwork {
 	return petArtwork{sheet: bmp}
 })
 
-func (art petArtwork) draw(pt *ui.Painter, x, y float32, pose petPose, ink ui.Color) {
+func (art petArtwork) draw(pt *ui.Painter, x, y float32, pose petPose, ink s.Color) {
 	dst := petCellDstRect(x, y, pose.cell, pose.flipX)
 	opts := ui.ImageOptions{FlipX: pose.flipX, Tint: ink}
 	if pose.squash == 0 && pose.lean == 0 && pose.shiftX == 0 && pose.bob == 0 {
@@ -125,7 +126,7 @@ func (art petArtwork) draw(pt *ui.Painter, x, y float32, pose petPose, ink ui.Co
 	if pose.shiftX != 0 || pose.bob != 0 {
 		xf = xf.Then(ui.Translation(pose.shiftX*unit, pose.bob*unit))
 	}
-	pt.Transform(xf, ox, oy, func() {
+	pt.Transform(xf.Around(ox, oy), func() {
 		pt.ImageRegion(art.sheet, petCellSrcRect(pose.cell), dst, opts)
 	})
 }

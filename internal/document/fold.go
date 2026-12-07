@@ -138,7 +138,7 @@ func (e *Engine) ToggleFold(id string) {
 		e.notifyBeforeChange()
 		(*parent)[index].Folded = !(*parent)[index].Folded
 		e.version++
-		e.revision++
+		e.changed()
 	}
 }
 
@@ -153,7 +153,7 @@ func (e *Engine) Reveal(id string) bool {
 			e.notifyBeforeChange()
 			b.Folded = false
 			e.version++
-			e.revision++
+			e.changed()
 			changed = true
 		}
 	}
@@ -166,7 +166,7 @@ func (e *Engine) Reveal(id string) bool {
 			e.notifyBeforeChange()
 			(*parent)[index].Folded = false
 			e.version++
-			e.revision++
+			e.changed()
 			changed = true
 		} else {
 			return changed

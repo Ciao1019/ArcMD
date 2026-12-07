@@ -381,7 +381,7 @@ func TestClosedModalsReleaseDocumentAndDiffState(t *testing.T) {
 		rawResult:       "merged",
 	}
 	conflictDoc = nil
-
+	a.modelChanged()
 	tt.Frame()
 	runGC()
 
@@ -459,7 +459,7 @@ func TestLongImageNoteDefersOffscreenDecodesAndPreservesNativeCrop(t *testing.T)
 	_ = gotCrop
 
 	// Scrolling to the bottom promotes and decodes the last image on demand.
-	a.doc.ed.Scroll.Y = 30_000
+	a.doc.ed.Scroll.SetY(30_000)
 	tt.Frame()
 	drain()
 	tt.Frame()
@@ -491,7 +491,7 @@ func TestBackgroundPinnedDocumentEvictsBitmapsPreservingState(t *testing.T) {
 	drain()
 	tt.Frame()
 	pinnedDoc := a.doc
-	pinnedDoc.ed.Scroll.Y = 240
+	pinnedDoc.ed.Scroll.SetY(240)
 	pinnedDoc.ed.SetSelection(3, 3)
 	if len(pinnedDoc.imgCache) != 1 {
 		t.Fatalf("expected visible pinned doc to hold 1 decoded image, got %d", len(pinnedDoc.imgCache))
@@ -508,8 +508,8 @@ func TestBackgroundPinnedDocumentEvictsBitmapsPreservingState(t *testing.T) {
 	if len(pinnedDoc.imgCache) != 0 {
 		t.Fatalf("expected backgrounded pinned doc to evict imgCache bitmaps, got %d", len(pinnedDoc.imgCache))
 	}
-	if pinnedDoc.ed.Scroll.Y != 240 || pinnedDoc.ed.Caret != 3 {
-		t.Fatalf("expected scroll/caret preserved on backgrounded pinned doc, got scroll=%v caret=%d", pinnedDoc.ed.Scroll.Y, pinnedDoc.ed.Caret)
+	if pinnedDoc.ed.Scroll.Y() != 240 || pinnedDoc.ed.Caret != 3 {
+		t.Fatalf("expected scroll/caret preserved on backgrounded pinned doc, got scroll=%v caret=%d", pinnedDoc.ed.Scroll.Y(), pinnedDoc.ed.Caret)
 	}
 
 	// Switching back re-decodes visible images while keeping scroll & caret.
@@ -517,8 +517,8 @@ func TestBackgroundPinnedDocumentEvictsBitmapsPreservingState(t *testing.T) {
 	tt.Frame()
 	drain()
 	tt.Frame()
-	if len(pinnedDoc.imgCache) != 1 || pinnedDoc.ed.Scroll.Y != 240 {
-		t.Fatalf("expected Pinned.md bitmap restored on return (cache=%d scroll=%v)", len(pinnedDoc.imgCache), pinnedDoc.ed.Scroll.Y)
+	if len(pinnedDoc.imgCache) != 1 || pinnedDoc.ed.Scroll.Y() != 240 {
+		t.Fatalf("expected Pinned.md bitmap restored on return (cache=%d scroll=%v)", len(pinnedDoc.imgCache), pinnedDoc.ed.Scroll.Y())
 	}
 }
 
@@ -541,7 +541,7 @@ func TestLargeExpandedSidebarTreeVirtualizesOffscreenRows(t *testing.T) {
 		t.Fatalf("expected virtualized sidebar to materialize < 120 rows out of 400, got %d", len(a.rows))
 	}
 	// Scrolling down materializes rows around the new scroll offset.
-	a.session(sp.ID).tree.Y = float32(250) * a.sidebarRowHeight()
+	a.session(sp.ID).tree.SetY(float32(250) * a.sidebarRowHeight())
 	tt.Frame()
 	foundMid := false
 	for _, r := range a.rows {

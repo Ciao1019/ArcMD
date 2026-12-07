@@ -51,9 +51,11 @@ func TestAssistantShortcutsSelectedText(t *testing.T) {
 	}
 
 	// Block selection (Notion-style) extracts whole selected blocks cleanly.
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		editor.View(c, ed, editor.Options{Width: w, Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		editor.View(ed, editor.Options{Width: w, Theme: c.Theme()})
 	}, 800, 600)
 	tt.Frame()
 	ed.SetSelection(0, 0)
@@ -77,7 +79,7 @@ func TestAssistantShortcutsContextMenuAndCallback(t *testing.T) {
 	tt.Frame()
 
 	// Verify editorOptionsFor wires OnAskAssistant.
-	opts := a.editorOptionsFor(nil, 800, false, a.doc)
+	opts := a.editorOptionsFor(800, false, a.doc)
 	if opts.OnAskAssistant == nil {
 		t.Fatal("editorOptionsFor.OnAskAssistant is nil")
 	}
@@ -91,8 +93,8 @@ func TestAssistantShortcutsContextMenuAndCallback(t *testing.T) {
 	if !ok {
 		t.Fatal("missing caret bounds")
 	}
-	tt.RightClickAt(edR.X+rect.X+4, edR.Y+rect.Y+rect.H/2)
-	if _, hasSub := tt.Access("交给助手"); hasSub {
+	tt.RightClickAt(ui.Point{X: edR.X + rect.X + 4, Y: edR.Y + rect.Y + rect.H/2})
+	if _, hasSub := tt.AccessNamed("交给助手"); hasSub {
 		t.Fatal("expected no 交给助手 submenu when selection is empty")
 	}
 	if err := tt.Click("向助手提问…"); err != nil {
@@ -127,13 +129,13 @@ func TestAssistantShortcutsContextMenuAndCallback(t *testing.T) {
 	if !ok {
 		t.Fatal("missing selection bounds")
 	}
-	tt.RightClickAt(edR.X+selRect.X+4, edR.Y+selRect.Y+selRect.H/2)
+	tt.RightClickAt(ui.Point{X: edR.X + selRect.X + 4, Y: edR.Y + selRect.Y + selRect.H/2})
 	if err := tt.Click("交给助手"); err != nil {
 		t.Fatalf("open 交给助手 submenu: %v", err)
 	}
 	tt.Frame()
 	for _, want := range []string{"润色选区", "改写表达", "翻译选区", "总结选区", "向助手提问…"} {
-		if _, ok := tt.Access(want); !ok {
+		if _, ok := tt.AccessNamed(want); !ok {
 			t.Fatalf("交给助手 submenu missing %q", want)
 		}
 	}

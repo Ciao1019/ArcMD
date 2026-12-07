@@ -30,6 +30,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
@@ -86,7 +87,6 @@ type docxExport struct {
 	planned   bool
 	busy      bool
 	cancelled atomic.Bool
-	next      time.Time
 
 	source  *document
 	root    string
@@ -112,7 +112,7 @@ type docxExport struct {
 	noteSections      map[string]preloadedNoteSection
 }
 
-func colorToDOCXRGB(c, paper ui.Color) [3]uint8 {
+func colorToDOCXRGB(c, paper style.Color) [3]uint8 {
 	if c.A < 255 {
 		c = c.Over(paper)
 	}
@@ -125,7 +125,7 @@ func docxLightPalette() docx.Palette {
 	pg := pageStyle(false)
 	paper := th.Background
 	if paper.A < 255 {
-		paper = ui.RGB(255, 255, 255)
+		paper = style.RGB(255, 255, 255)
 	}
 
 	textColors := make(map[string][3]uint8, len(pg.TextColors))
@@ -198,8 +198,8 @@ func (a *App) exportDOCX() {
 		now = time.Now()
 	}
 	a.docxExport = &docxExport{
-		open:              true,
-		next:              now.Add(time.Millisecond),
+		open: true,
+
 		source:            source,
 		root:              root,
 		dir:               dir,
@@ -218,9 +218,11 @@ func (a *App) exportDOCX() {
 		mathInline:        make(map[string]preloadedMediaResult),
 		noteSections:      make(map[string]preloadedNoteSection),
 	}
+	a.modelChanged()
 }
 
 func (a *App) cancelDOCX() {
+	defer a.modelChanged()
 	job := a.docxExport
 	if job == nil {
 		return
@@ -232,63 +234,70 @@ func (a *App) cancelDOCX() {
 	}
 }
 
-func (a *App) docxExportView(c *ui.Context) {
-	job := a.docxExport
-	if job == nil {
-		return
-	}
-	if job.open {
-		a.spaceModal(c, "docx-export", &job.open, func(t *ui.Theme) {
-			ui.Column(c.Key("docx-export-body")).Width(320).Gap(12).Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(32, 32).Shrink(0).Radius(8).Center().Background(t.Accent.Alpha(0.14)).Children(func() {
-						ui.Icon(c, iconFileType).FontSize(16).TextColor(t.Accent)
+func (a *App) docxExportView() {
+	c := ui.Current()
+	ui.DynamicOn(func() *docxExport {
+		a.watchModel()
+		if a.docxExport != nil && a.docxExport.open {
+			return a.docxExport
+		}
+		return nil
+	}, func(job *docxExport) {
+		if job == nil {
+			return
+		}
+		a.spaceModalWithDismiss("docx-export", &job.open, a.cancelDOCX, func(t *ui.Theme) {
+			ui.Column().Key("docx-export-body").Style(style.Width(320), style.Gap(12)).Children(func() {
+				ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+					ui.Box().Style(style.Width(32), style.Height(32)).Style(style.NoShrink(true), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Background(t.Accent.Alpha(0.14))).Children(func() {
+						ui.Icon(iconFileType).Style(style.FontSize(16), style.TextColor(t.Accent))
 					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, i18n.T("正在导出 Word 文档")).FontSize(17).FontWeight(600)
-						ui.Text(c, docName(job.title)).FontSize(12.5).SingleLine().MinWidth(0).TextColor(t.TextMuted)
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+						ui.Text(i18n.T("正在导出 Word 文档")).Style(style.FontSize(17), style.FontWeight(600))
+						ui.Text(docName(job.title)).Style(style.FontSize(12.5), style.SingleLine(true), style.MinWidth(0), style.TextColor(t.TextMuted))
 					})
 				})
-				status := i18n.T("正在准备文档内容…")
-				switch {
-				case job.busy:
-					status = i18n.T("正在生成 .docx 文件…")
-				case job.planned && len(job.tasks) > 0:
-					status = fmt.Sprintf(i18n.T("正在渲染图表与媒体 (%d / %d)…"), job.taskIdx, len(job.tasks))
-				}
-				ui.Text(c, status).FontSize(13)
-				ui.Row(c).Justify(ui.End).Children(func() {
-					if a.button(c, "cancel-docx", i18n.T("取消导出"), sbtnSecondary, false).Clicked() {
-						job.open = false
+				ui.DynamicOn(a.watchModel, func(uint64) {
+					status := i18n.T("正在准备文档内容…")
+					switch {
+					case job.busy:
+						status = i18n.T("正在生成 .docx 文件…")
+					case job.planned && len(job.tasks) > 0:
+						status = fmt.Sprintf(i18n.T("正在渲染图表与媒体 (%d / %d)…"), job.taskIdx, len(job.tasks))
 					}
+					ui.Text(status).Style(style.FontSize(13))
+				})
+
+				ui.Row().Style(style.Justify(style.End)).Children(func() {
+					a.button("cancel-docx", i18n.T("取消导出"), sbtnSecondary, false).OnClick(a.cancelDOCX)
 				})
 			})
 		})
-	}
-	if !job.open {
-		a.cancelDOCX()
+
+		ui.OnCleanup(c.After(time.Millisecond, func() { a.advanceDOCX(c, job) }))
+	})
+}
+
+func (a *App) advanceDOCX(c *ui.Context, job *docxExport) {
+	if a.docxExport != job || !job.open {
 		return
 	}
+	defer a.modelChanged()
 	if job.busy {
 		return
 	}
-	if wait := job.next.Sub(c.Now()); wait > 0 {
-		c.After(wait)
-		return
-	}
-	job.next = c.Now().Add(time.Millisecond)
 
 	if !job.planned {
 		a.planDOCXTasks(job)
 		job.planned = true
-		c.After(time.Millisecond)
+		c.After(time.Millisecond, func() { a.advanceDOCX(c, job) })
 		return
 	}
 
 	if job.taskIdx < len(job.tasks) {
 		a.runDOCXTask(job, job.tasks[job.taskIdx])
 		job.taskIdx++
-		c.After(time.Millisecond)
+		c.After(time.Millisecond, func() { a.advanceDOCX(c, job) })
 		return
 	}
 
@@ -322,6 +331,7 @@ func (a *App) docxExportView(c *ui.Context) {
 
 	job.busy = true
 	done := func(rel, full string, err error) {
+		defer a.modelChanged()
 		job.busy = false
 		if a.docxExport == job {
 			a.docxExport = nil
@@ -350,7 +360,6 @@ func (a *App) docxExportView(c *ui.Context) {
 	if a.win == nil {
 		rel, full, err := work()
 		done(rel, full, err)
-		c.After(time.Millisecond)
 	} else {
 		win := a.win
 		go func() {
@@ -1092,9 +1101,10 @@ func decodeDOCXMediaBytes(data []byte, th *ui.Theme) (*docx.RenderedMedia, error
 			if t == nil {
 				t = ui.LightTheme()
 			}
-			rgba := ui.Render(func(c *ui.Context) {
+			rgba := ui.Render(func() {
+				c := ui.Current()
 				c.SetTheme(t)
-				ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
 					p.Image(bmp, r, ui.Contain)
 				})
 			}, cw, ch, 1)

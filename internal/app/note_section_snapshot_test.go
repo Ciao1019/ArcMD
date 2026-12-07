@@ -41,7 +41,7 @@ func TestNoteSectionCompletionSnapshot(t *testing.T) {
 			writeElsewhere(t, a, "宿主.md", "")
 			a.refreshTree()
 			a.open("宿主.md")
-			a.doc.ed.RequestFocus = true
+			a.doc.ed.Focus()
 			tester.Frame()
 			tester.Type("!")
 			tester.Type("[")

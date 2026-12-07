@@ -47,7 +47,8 @@ type splitGroup struct {
 	animAt                   time.Time
 }
 
-func (s *splitGroup) stepFactors(c *ui.Context) (animating bool) {
+func (s *splitGroup) stepFactors() (animating bool) {
+	c := ui.Current()
 	now := c.Now()
 	if c.Preferences().ReduceMotion || s.dragPane != nil {
 		for _, p := range s.panes {
@@ -99,6 +100,7 @@ func (a *App) syncSplit() {
 }
 
 func (a *App) focusPane(index int, keyboard bool) {
+	defer a.modelChanged()
 	s := a.split
 	if s == nil || index < 0 || index >= len(s.panes) {
 		return
@@ -111,7 +113,7 @@ func (a *App) focusPane(index int, keyboard bool) {
 	p := s.panes[index]
 	a.doc, a.history, a.at = p.doc, p.history, p.at
 	if keyboard && a.doc != nil {
-		a.doc.ed.RequestFocus = true
+		a.doc.ed.Focus()
 	}
 }
 
@@ -168,6 +170,7 @@ func (a *App) addSplitPane() {
 }
 
 func (a *App) equalSplit() {
+	defer a.modelChanged()
 	if s := a.split; s != nil {
 		for _, p := range s.panes {
 			p.factor = 1 / float32(len(s.panes))
@@ -178,6 +181,7 @@ func (a *App) equalSplit() {
 // openSplit adds a document without moving or duplicating its file. The
 // same document never has two independently writable editor instances.
 func (a *App) openSplit(sp *space.Space, rel string, leading bool, vertical bool) {
+	defer a.modelChanged()
 	if sp == nil || !vault.IsDocument(rel) {
 		return
 	}
@@ -236,6 +240,7 @@ func (a *App) openSplit(sp *space.Space, rel string, leading bool, vertical bool
 }
 
 func (a *App) closePane(index int) {
+	defer a.modelChanged()
 	s := a.split
 	if s == nil || index < 0 || index >= len(s.panes) {
 		return
@@ -265,7 +270,7 @@ func (a *App) closePane(index int) {
 		a.equalSplit()
 	}
 	if a.doc != nil {
-		a.doc.ed.RequestFocus = true
+		a.doc.ed.Focus()
 	}
 	a.retireClosedDocuments(closed)
 }
@@ -311,7 +316,7 @@ func (a *App) separateSplit() {
 		session.split = nil
 	}
 	if a.doc != nil {
-		a.doc.ed.RequestFocus = true
+		a.doc.ed.Focus()
 	}
 	if len(dropped) > 0 {
 		a.retireClosedDocuments(dropped...)
@@ -638,7 +643,7 @@ func (a *App) grouped(sp *space.Space, rel string) bool {
 // navigation. Reveal it directly, without re-entering the save guard.
 func (a *App) showSaveFailure(d *document) {
 	if a.activateDocument(d) {
-		d.ed.RequestFocus = true
+		d.ed.Focus()
 		return
 	}
 	if a.documentContext > 0 {

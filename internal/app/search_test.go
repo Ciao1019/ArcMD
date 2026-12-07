@@ -14,6 +14,7 @@ func typeQuery(a *App, tt *ui.Tester, q string) {
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
 	a.palette.query = q
+	a.modelChanged()
 	tt.Frame()
 }
 
@@ -201,6 +202,7 @@ func TestAsyncPaletteRefreshAndHistoryMicroGlide(t *testing.T) {
 		fn()
 	}
 	a.palette.query = "AsyncNote"
+	a.modelChanged()
 	tt.Frame()
 	res := a.results()
 	if len(res) == 0 || res[0].title != "AsyncNote" {

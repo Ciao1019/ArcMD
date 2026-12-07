@@ -245,9 +245,9 @@ func botEllipse(r *vector.Rasterizer, at func(float64, float64) (float32, float3
 
 func (b *botPainter) draw(p *ui.Painter, r ui.Rect, pose botPose) {
 	bitmap := b.image(pose)
-	transform := ui.Scaling(float32(pose.SX), float32(pose.SY)).Then(ui.Translation(0, float32(16*(1-pose.SY)))).
+	transform := ui.Translation(-20, -23.2).Then(ui.Scaling(float32(pose.SX), float32(pose.SY))).Then(ui.Translation(0, float32(16*(1-pose.SY)))).
 		Then(ui.Rotation(float32(pose.Roll / botDeg))).Then(ui.Translation(r.X+16+float32(pose.X*.32), r.Y+16+float32(pose.Y*.32)))
-	p.Transform(transform, 0, 0, func() {
-		p.ImageRegion(bitmap, ui.Rect{}, ui.Rect{X: -20, Y: -23.2, W: 40, H: 40}, ui.ImageOptions{})
+	p.Transform(transform.Around(0, 0), func() {
+		p.ImageRegion(bitmap, ui.Rect{}, ui.Rect{W: 40, H: 40}, ui.ImageOptions{})
 	})
 }

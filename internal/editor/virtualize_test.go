@@ -44,7 +44,12 @@ func TestVirtualizedLayoutMillionCharMemoryAndNavigation(t *testing.T) {
 
 	e := New(md)
 	md = ""
-	tt := ui.NewTester(func(c *ui.Context) { w, _ := c.Size(); View(c, e, Options{Width: w, Theme: c.Theme()}) }, 900, 650)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
+	}, 900, 650)
 	tt.Frame()
 
 	runtime.GC()
@@ -70,7 +75,7 @@ func TestVirtualizedLayoutMillionCharMemoryAndNavigation(t *testing.T) {
 	// keeps the shape cache bounded, retains exact height hints, and shapes every visible row.
 	step := max(120, len(e.rows)/35)
 	for rowIdx := step; rowIdx < len(e.rows); rowIdx += step {
-		e.Scroll.Y = e.indexedRow(rowIdx).rect.Y
+		e.Scroll.SetY(e.indexedRow(rowIdx).rect.Y)
 		tt.Frame()
 		if len(e.cache) > maxCachedShapes+cacheTrimHysteresis {
 			t.Fatalf("cache exceeded bound after jump to row %d: %d", rowIdx, len(e.cache))
@@ -88,7 +93,7 @@ func TestVirtualizedLayoutMillionCharMemoryAndNavigation(t *testing.T) {
 	// Jump back into an early evicted region and verify height/offset stability once re-shaped.
 	backRow := step
 	beforeY := e.indexedRow(backRow).rect.Y
-	e.Scroll.Y = beforeY
+	e.Scroll.SetY(beforeY)
 	tt.Frame()
 	if e.rows[backRow].layout == nil {
 		t.Fatalf("evicted row %d was not re-shaped on return", backRow)
@@ -98,7 +103,7 @@ func TestVirtualizedLayoutMillionCharMemoryAndNavigation(t *testing.T) {
 	}
 
 	// Return to the middle region for hit testing and editing assertions below.
-	e.Scroll.Y = e.indexedRow(len(e.rows) / 2).rect.Y
+	e.Scroll.SetY(e.indexedRow(len(e.rows) / 2).rect.Y)
 	tt.Frame()
 
 	// Verify hit testing and editing in a scrolled middle section, plus undo.
@@ -122,7 +127,7 @@ func TestVirtualizedLayoutMillionCharMemoryAndNavigation(t *testing.T) {
 	}
 
 	// FindText jumps cleanly to an offscreen match and shapes the destination.
-	e.Scroll.Y = 0
+	e.Scroll.SetY(0)
 	tt.Frame()
 	e.FindText("UNIQUE_TAIL_NEEDLE")
 	for range 12 {
@@ -144,7 +149,12 @@ func TestVirtualizedDocumentPaginatesExact(t *testing.T) {
 	// virtualization and full unvirtualized PDF pagination work seamlessly.
 	md := buildLargeMarkdown(130_000)
 	e := New(md)
-	tt := ui.NewTester(func(c *ui.Context) { w, _ := c.Size(); View(c, e, Options{Width: w, Theme: c.Theme()}) }, 900, 650)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
+	}, 900, 650)
 	tt.Frame()
 	if !e.shouldVirtualize() {
 		t.Fatal("expected fixture to exceed virtualization threshold")
@@ -155,7 +165,8 @@ func TestVirtualizedDocumentPaginatesExact(t *testing.T) {
 
 	printEd := FromDocument(e.Doc)
 	var tops []float32
-	ui.NewTester(func(c *ui.Context) {
+	ui.NewTester(func() {
+		c := ui.Current()
 		tops = printEd.Paginate(Options{Width: 680, Theme: c.Theme()}, 900)
 	}, 700, 900).Frame()
 	if len(tops) < 2 {
@@ -181,7 +192,12 @@ func TestLargeDocument200kInteractiveEditingAndIME(t *testing.T) {
 	if e.ByteLen() < 200_000 {
 		t.Fatalf("fixture byte length too small: %d", e.ByteLen())
 	}
-	tt := ui.NewTester(func(c *ui.Context) { w, _ := c.Size(); View(c, e, Options{Width: w, Theme: c.Theme()}) }, 1000, 700)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
+	}, 1000, 700)
 	tt.Frame()
 	if !e.shouldVirtualize() {
 		t.Fatal("expected 200k doc to activate virtualization")
@@ -266,9 +282,11 @@ func TestVirtualizedTablesMathAndMermaidColdOpenAndScrollAnchoring(t *testing.T)
 
 	start := time.Now()
 	e := FromOwnedDocument(doc)
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
 	}, 960, 700)
 	tt.Frame()
 	elapsed := time.Since(start)
@@ -286,7 +304,7 @@ func TestVirtualizedTablesMathAndMermaidColdOpenAndScrollAnchoring(t *testing.T)
 
 	// Scroll to tail (triggers LRU cache trimming across tables) then scroll upward
 	// into unshaped multi-line wrapped tables with an active scrollGlide to test Scroll Anchoring.
-	e.Scroll.Y = max(0, e.height-900)
+	e.Scroll.SetY(max(0, e.height-900))
 	tt.Frame()
 	if len(e.cache) > maxCachedShapes+cacheTrimHysteresis {
 		t.Fatalf("cache exceeded bound after tail jump: %d", len(e.cache))
@@ -297,7 +315,7 @@ func TestVirtualizedTablesMathAndMermaidColdOpenAndScrollAnchoring(t *testing.T)
 	mid := len(e.rows) * 3 / 4
 	midRow := e.indexedRow(mid)
 	targetY := max(0, midRow.rect.Y+midRow.rect.H+40)
-	e.Scroll.Y = targetY
+	e.Scroll.SetY(targetY)
 	anchorBefore := e.resizeAnchor()
 	if anchorBefore.id == "" {
 		t.Fatal("expected valid scroll anchor before upward jump")
@@ -305,7 +323,7 @@ func TestVirtualizedTablesMathAndMermaidColdOpenAndScrollAnchoring(t *testing.T)
 	anchorIdx := e.rowIDs[anchorBefore.id]
 	e.scrollGlide = scrollGlideState{active: true, to: targetY - 160, lastY: targetY, tau: 0.05, at: time.Now()}
 	// Materialize the wrapped table just above the anchor while keeping glide active.
-	e.Scroll.Y = max(0, midRow.rect.Y-20)
+	e.Scroll.SetY(max(0, midRow.rect.Y-20))
 	tt.Frame()
 	if !e.scrollGlide.active {
 		t.Log("note: scrollGlide settled/stopped during test frame")
@@ -333,9 +351,11 @@ func TestVirtualizedFenwickShiftMatchesFullLayout(t *testing.T) {
 	}
 
 	e := FromOwnedDocument(doc)
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme()})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme()})
 	}, 880, 700)
 	tt.Frame()
 	if !e.hasLazyY {
@@ -399,9 +419,11 @@ func TestVirtualizedOutlineJumpInlineLaTeXNoCrashAndLands(t *testing.T) {
 		t.Fatalf("expected leaf count > %d, got %d", virtualizeLeafThreshold, e.Engine.LeafCount())
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		w, _ := c.Size()
-		View(c, e, Options{Width: w, Theme: c.Theme(), Outline: true, SetOutline: func(bool) {}})
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+
+		w := c.Size().Get().Width
+		View(e, Options{Width: w, Theme: c.Theme(), Outline: true, SetOutline: func(bool) {}})
 	}, 1100, 700)
 	tt.Frame()
 
@@ -417,7 +439,7 @@ func TestVirtualizedOutlineJumpInlineLaTeXNoCrashAndLands(t *testing.T) {
 		t.Helper()
 		for vi := range e.visibleRows(40) {
 			if e.indexedRow(vi).layout == nil {
-				t.Fatalf("%s: visible row %d has nil layout (scrollY=%.1f)", phase, vi, e.Scroll.Y)
+				t.Fatalf("%s: visible row %d has nil layout (scrollY=%.1f)", phase, vi, e.Scroll.Y())
 			}
 		}
 	}
@@ -433,17 +455,18 @@ func TestVirtualizedOutlineJumpInlineLaTeXNoCrashAndLands(t *testing.T) {
 	assertVisibleShaped("instant ScrollToBlock")
 
 	// Scenario B: animated outline click from top into the tail without premature cancellation.
-	e.Scroll.Y = 0
+	e.Scroll.SetY(0)
 	tt.Frame()
 	secB := e.outline[len(e.outline)-4]
 	if err := tt.Click("跳到 " + secB.text); err != nil {
 		t.Fatalf("click outline item %q: %v", secB.text, err)
 	}
+	jumpStart := e.outlineState.jump.start
 	for step := range 20 {
 		tt.Advance(25 * time.Millisecond)
 		assertVisibleShaped(fmt.Sprintf("animated jump step %d", step))
-		if step < 10 && e.outlineState.jump.id == "" {
-			t.Fatalf("outline jump was cancelled early at step %d (scrollY=%.1f)", step, e.Scroll.Y)
+		if e.services.Now().Sub(jumpStart) < jumpDuration && e.outlineState.jump.id == "" {
+			t.Fatalf("outline jump was cancelled early at step %d (scrollY=%.1f)", step, e.Scroll.Y())
 		}
 	}
 	if e.outlineState.jump.id != "" {
@@ -454,12 +477,12 @@ func TestVirtualizedOutlineJumpInlineLaTeXNoCrashAndLands(t *testing.T) {
 		t.Fatalf("missing handle for %s", secB.id)
 	}
 	wantY := min(max(0, e.indexedHandle(hi).top-24), e.outlineState.scrollMax)
-	if diff := abs32(e.Scroll.Y - wantY); diff > 32 {
-		t.Fatalf("outline jump landed far from target: got %.1f, want %.1f (diff=%.1f)", e.Scroll.Y, wantY, diff)
+	if diff := abs32(e.Scroll.Y() - wantY); diff > 32 {
+		t.Fatalf("outline jump landed far from target: got %.1f, want %.1f (diff=%.1f)", e.Scroll.Y(), wantY, diff)
 	}
 
 	// Scenario C: manual scroll still cancels an in-progress outline jump.
-	e.Scroll.Y = 0
+	e.Scroll.SetY(0)
 	tt.Frame()
 	secC := e.outline[len(e.outline)-6]
 	if err := tt.Click("跳到 " + secC.text); err != nil {
@@ -469,7 +492,7 @@ func TestVirtualizedOutlineJumpInlineLaTeXNoCrashAndLands(t *testing.T) {
 	if e.outlineState.jump.id != secC.id {
 		t.Fatalf("expected active outline jump %q, got %q", secC.id, e.outlineState.jump.id)
 	}
-	e.Scroll.Y += 120
+	e.Scroll.SetY(e.Scroll.Y() + 120)
 	tt.Frame()
 	if e.outlineState.jump.id != "" {
 		t.Fatalf("expected manual scroll to cancel outline jump, still %+v", e.outlineState.jump)

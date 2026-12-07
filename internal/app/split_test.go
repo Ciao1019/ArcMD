@@ -38,7 +38,7 @@ func TestSplitIndependentEditing(t *testing.T) {
 	original := []string{left.ed.Text(), right.ed.Text()}
 	for i, text := range []string{"first ", "second "} {
 		pane := a.split.panes[i]
-		tt.ClickAt(pane.bounds.X+80, pane.bounds.Y+100)
+		tt.ClickAt(ui.Point{X: pane.bounds.X + 80, Y: pane.bounds.Y + 100})
 		pane.doc.ed.SetSelection(0, 0)
 		tt.Type(text)
 		tt.Frame()
@@ -114,16 +114,16 @@ func TestSplitDivider(t *testing.T) {
 		t.Fatal("no divider")
 	}
 	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
-	tt.Move(x+120, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 120, Y: y})
 	tt.Frame()
-	tt.Release(x+120, y)
+	tt.Release(ui.Point{X: x + 120, Y: y})
 	settle(tt)
 	if a.split.panes[0].factor <= 0.55 {
 		t.Fatalf("drag failed: %g", a.split.panes[0].factor)
 	}
 	r, _ = tt.Find("调整分屏 1 大小")
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Key(0, ui.KeyEnter)
 	settle(tt)
 	if math.Abs(float64(a.split.panes[0].factor-.5)) > .001 {
@@ -226,7 +226,7 @@ func TestSplitSnapshot(t *testing.T) {
 				a.split.vertical = true
 			}
 			if name == "split-narrow" {
-				tt.SetSize(640, 420)
+				tt.Resize(640, 420)
 			}
 			if name == "split-empty" || name == "split-picker" {
 				a.closePane(1)
@@ -313,12 +313,12 @@ func TestSplitSidebarDrag(t *testing.T) {
 		t.Fatal("no source row")
 	}
 	x, y := row.X+30, row.Y+row.H/2
-	tt.Press(x, y)
-	tt.Move(x+7, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 7, Y: y})
 	tt.Frame()
-	tt.Move(1160, 390)
+	tt.MoveTo(ui.Point{X: 1160, Y: 390})
 	tt.Frame()
-	tt.Release(1160, 390)
+	tt.Release(ui.Point{X: 1160, Y: 390})
 	settle(tt)
 	if a.split == nil || len(a.split.panes) != 2 || a.doc.rel != "Reference.arcmd" {
 		t.Fatal("drop did not split")
@@ -455,12 +455,12 @@ func TestSplitDividerSlowDragAndClamp(t *testing.T) {
 	r, _ := tt.Find("调整分屏 1 大小")
 	x, y := r.X+r.W/2, r.Y+r.H/2
 	before := a.split.panes[0].bounds.W
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for i := 1; i <= 40; i++ {
-		tt.Move(x+float32(i), y)
+		tt.MoveTo(ui.Point{X: x + float32(i), Y: y})
 		tt.Advance(16 * time.Millisecond)
 	}
-	tt.Release(x+40, y)
+	tt.Release(ui.Point{X: x + 40, Y: y})
 	tt.Frame()
 	if got := a.split.panes[0].bounds.W - before; math.Abs(float64(got-40)) > 1 {
 		t.Fatalf("slow drag moved %.2f, want 40 DIP", got)
@@ -469,14 +469,14 @@ func TestSplitDividerSlowDragAndClamp(t *testing.T) {
 	// until the pointer itself returns inside the allowed range.
 	r, _ = tt.Find("调整分屏 1 大小")
 	x = r.X + r.W/2
-	tt.Press(x, y)
-	tt.Move(x-800, y)
-	tt.Move(x-790, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x - 800, Y: y})
+	tt.MoveTo(ui.Point{X: x - 790, Y: y})
 	tt.Frame()
 	if got := a.split.panes[0].bounds.W; math.Abs(float64(got-splitMinimum)) > 1 {
 		t.Fatalf("clamp drifted to %.2f", got)
 	}
-	tt.Release(x-790, y)
+	tt.Release(ui.Point{X: x - 790, Y: y})
 }
 
 func TestSplitResizeKeepsSearchAndSavedLayoutStable(t *testing.T) {
@@ -489,9 +489,9 @@ func TestSplitResizeKeepsSearchAndSavedLayoutStable(t *testing.T) {
 	}
 	r, _ := tt.Find("调整分屏 1 大小")
 	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for i := 1; i <= 12; i++ {
-		tt.Move(x+float32(i)*3, y)
+		tt.MoveTo(ui.Point{X: x + float32(i)*3, Y: y})
 	}
 	if a.liveIndex() != originalIndex {
 		t.Fatal("resize rebuilt searchable text")
@@ -503,7 +503,7 @@ func TestSplitResizeKeepsSearchAndSavedLayoutStable(t *testing.T) {
 	if string(onDisk) != string(originalLayout) {
 		t.Fatal("drag synchronously saved layout")
 	}
-	tt.Release(x+36, y)
+	tt.Release(ui.Point{X: x + 36, Y: y})
 	tt.Frame()
 	onDisk, err = os.ReadFile(filepath.Join(a.cfg.ConfigDir, "spaces.json"))
 	if err != nil {

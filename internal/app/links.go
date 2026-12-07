@@ -16,6 +16,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -149,7 +150,7 @@ func (a *App) newDocNamed(dir, name string) {
 				a.doc.ensureBodyParagraph()
 				end := a.doc.ed.Len()
 				a.doc.ed.SetSelection(end, end)
-				a.doc.ed.RequestFocus = true
+				a.doc.ed.Focus()
 			}
 			return
 		}
@@ -273,11 +274,11 @@ const footerLong = 8 << 10
 
 // settledFooter is footerData, except that while a long page is being
 // typed in, footers keep what they last read until the typing pauses.
-func (a *App) settledFooter(c *ui.Context, d *document) *pageFooterCache {
+func (a *App) settledFooter(d *document) *pageFooterCache {
 	cache := &d.footer
 	if cache.ready && cache.location == (place{d.space.ID, d.rel}) {
-		if wait := a.liveTyping(c); wait > 0 {
-			c.After(wait)
+		if wait := a.liveTyping(); wait > 0 {
+			a.wakeModelAfter(wait)
 			return cache
 		}
 	}
@@ -286,7 +287,8 @@ func (a *App) settledFooter(c *ui.Context, d *document) *pageFooterCache {
 
 // liveTyping is how long until a long page whose edits the live index
 // has not read yet has gone unchanged for footerSettle; 0 when none has.
-func (a *App) liveTyping(c *ui.Context) time.Duration {
+func (a *App) liveTyping() time.Duration {
+	c := ui.Current()
 	var wait time.Duration
 	for _, d := range a.residentDocuments() {
 		if d.loadErr != nil || d.isWhiteboard() || d.isDatabase() || d.ed.ByteLen() < footerLong {
@@ -328,94 +330,102 @@ func (a *App) footerData(d *document) *pageFooterCache {
 
 // pageFooter is drawn below the open document: its tags and the documents
 // linking to it.
-func (a *App) pageFooter(c *ui.Context) {
-	a.pageFooterFor(c, a.doc)
+func (a *App) pageFooter() {
+	a.pageFooterFor(a.doc)
 }
 
-func (a *App) pageFooterFor(c *ui.Context, d *document) {
+func (a *App) pageFooterFor(d *document) {
 	if d == nil || d.isWhiteboard() || d.isDatabase() {
 		return
 	}
-	t := c.Theme()
+
+	type footer struct {
+		rev         uint64
+		location    place
+		blank, dark bool
+	}
+	ui.DynamicOn(func() footer {
+		a.watchModel()
+		data := a.settledFooter(d)
+		return footer{data.liveRevision, data.location, d.ed.Blank(), a.paperDark}
+	}, func(footer) { a.drawPageFooter(d) })
+}
+
+func (a *App) drawPageFooter(d *document) {
 	pg := pageStyle(a.paperDark)
-	data := a.settledFooter(c, d)
+	data := &d.footer
 	tags, hits := data.tags, data.hits
 	if len(hits) == 0 && len(tags) == 0 && d.ed.Blank() {
 		return // a blank page shows its starter alone
 	}
-	ui.Column(c).Gap(10).Children(func() {
-		ui.Box(c).Height(1).Background(t.Border.Alpha(0.6))
+	ui.Column().Style(style.Gap(10)).Children(func() {
+		ui.Box().Style(style.Height(1), style.Background(style.Palette.Border.Alpha(0.6)))
 		if len(tags) > 0 {
-			ui.Row(c.Key("page-tags")).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconHash).FontSize(14).TextColor(t.TextMuted)
+			ui.Row().Key("page-tags").Style(style.Gap(6), style.Wrap(true), style.Align(style.Center)).Children(func() {
+				ui.Icon(iconHash).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted))
 				for _, tag := range tags {
 					bs := a.tagBadgeFor(d, tag, a.paperDark)
 					bg := bs.Fill
-					chip := ui.ButtonBase(c.Key("tag:" + tag)).Height(24).PaddingStart(9).PaddingEnd(10).Gap(5).Radius(6).
-						AlignItems(ui.Center).Label(i18n.T("标签 ") + tag).Cursor(ui.CursorPointer)
-					if chip.Hovered() {
-						bg = bs.HoverFill
-					}
-					chip.Background(bg)
+					chip := ui.ButtonBase().Key("tag:"+tag).Style(style.Height(24), style.PaddingStart(9), style.PaddingEnd(10), style.Gap(5), style.Radius(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label(i18n.T("标签 ") + tag)
+					chip.Style(style.Hover(style.Background(bs.HoverFill)))
+					chip.Style(style.Background(bg))
 					chip.Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Shrink(0).Background(bs.Dot)
-						ui.Text(c, tag).FontSize(12).FontWeight(500).TextColor(bs.Text).SingleLine()
+						ui.Box().Style(style.Width(6), style.Height(6)).Style(style.Radius(3), style.NoShrink(true), style.Background(bs.Dot))
+						ui.Text(tag).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(bs.Text), style.SingleLine(true))
 					})
-					if chip.Clicked() {
+					chip.OnClick(func() {
 						a.activateDocument(d)
 						a.openTag(tag)
-					}
-					a.contextMenu(c, chip, func(m *ui.Menu) {
-						if menuItem(m, iconHash, i18n.T("查看使用此标签的文档")).Chosen() {
+					})
+					a.contextMenu(chip, func(m *editor.PopupMenu) {
+						menuItem(m, iconHash, i18n.T("查看使用此标签的文档")).OnClick(func() {
 							a.activateDocument(d)
 							a.openTag(tag)
-						}
-						if menuItem(m, iconPencil, i18n.T("重命名或合并标签…")).Chosen() {
+						})
+						menuItem(m, iconPencil, i18n.T("重命名或合并标签…")).OnClick(func() {
 							a.openTagRename(tag)
-						}
+						})
 					})
 				}
 			})
 		}
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconLink).FontSize(14).TextColor(t.TextMuted)
+		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+			ui.Icon(iconLink).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted))
 			label := i18n.T("反向链接")
 			if len(hits) > 0 {
 				label = fmt.Sprintf(i18n.T("反向链接 · %d"), len(hits))
 			}
-			ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(t.TextMuted)
+			ui.Text(label).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(style.Palette.TextMuted))
 		})
 		if len(hits) == 0 {
-			ui.Text(c, i18n.T("还没有文档链接到这里。在其他文档中输入 [[ 即可链接到「")+d.title()+"」。").FontSize(13).TextColor(t.TextMuted.Alpha(0.8))
+			ui.Text(i18n.T("还没有文档链接到这里。在其他文档中输入 [[ 即可链接到「")+d.title()+"」。").Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted.Alpha(0.8)))
 			return
 		}
 		for _, h := range hits {
 			id, rel := h.Space, h.Path
-			row := ui.ButtonBase(c.Key("backlink:"+id+"/"+rel)).Padding(8, 10).Radius(8).Gap(4).Label(i18n.T("打开 ") + vault.Title(rel)).
-				Cursor(ui.CursorPointer).AlignItems(ui.Stretch)
-			if row.Hovered() {
-				row.Background(pg.Hover)
-			}
+			row := ui.ButtonBase().Key("backlink:"+id+"/"+rel).Style(style.Padding(8, 10), style.Radius(8), style.Gap(4), style.Cursor(style.CursorPointer), style.Align(style.Stretch)).Label(i18n.T("打开 ") + vault.Title(rel))
+
+			row.Style(style.Hover(style.Background(pg.Hover)))
 			row.Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						fileIcon(c, rel, a.iconTitle(id, rel), 16)
-						ui.Text(c, docName(vault.Title(rel))).FontSize(14).SingleLine().Shrink(1).MinWidth(0)
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+						fileIcon(rel, a.iconTitle(id, rel), 16)
+						ui.Text(docName(vault.Title(rel))).Style(style.FontSize(14), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 						if hint := a.docHint(id, rel); hint != "" {
-							ui.Text(c, hint).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+							ui.Text(hint).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 						}
 					})
 					s, m := h.Snippet, h.Match
-					ui.RichText(c,
-						ui.Span{Text: s[:m[0]]},
-						ui.Span{Text: s[m[0]:m[1]], Color: t.Accent},
-						ui.Span{Text: s[m[1]:]},
-					).FontSize(13).TextColor(t.TextMuted).SingleLine().MinWidth(0)
+					ui.RichText(func() {
+						ui.Text(s[:m[0]])
+						ui.Text(s[m[0]:m[1]]).Style(style.TextColor(style.Palette.Accent))
+						ui.Text(s[m[1]:])
+					}).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0))
 				})
 			})
-			if row.Clicked() {
+			row.OnClick(func() {
 				a.navigateInPane(d, func() { a.openAnywhere(id, rel) })
-			}
+			})
 		}
 	})
 }

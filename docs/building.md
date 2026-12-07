@@ -8,7 +8,7 @@ overview, see the [README](../README.md).
 Build a production package for the current platform with the pinned MyGo CLI:
 
 ```sh
-CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build
+CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.4 build
 ```
 
 On Apple Silicon Macs, this writes `ArcMD.app` and
@@ -28,7 +28,7 @@ link to the releases page until versioned packages are published.
 With Go and `base-devel` installed, run these commands as a regular user:
 
 ```sh
-CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -platform linux/amd64
+CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.4 build -platform linux/amd64
 (cd dist/linux-amd64 && makepkg --syncdeps --clean)
 ```
 
@@ -61,7 +61,7 @@ macOS, then builds these packages with `CGO_ENABLED=0`:
 | Linux | x86-64 (`amd64`) | `.deb`, `.tar.gz`, and Arch Linux `.pkg.tar.zst` |
 | Linux | ARM64 (`arm64`) | `.deb` and `.tar.gz` |
 
-**Windows 32-bit is currently blocked by MyGo v0.11.1.** Its Windows backend
+**Windows 32-bit is currently blocked by MyGo v1.0.0-beta.4.** Its Windows backend
 only implements `amd64` and `arm64`. A `windows/386` build selects an
 unsupported backend and fails at startup, even though Go can compile it.
 The packaging helper explicitly rejects that target until MyGo implements

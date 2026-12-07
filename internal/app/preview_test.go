@@ -30,7 +30,7 @@ func TestFolderPreview(t *testing.T) {
 	sp.SetExpanded("Journal", false)
 	settle(tt)
 	r := rowRect(a, "Journal")
-	tt.Move(r.X+40, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + 40, Y: r.Y + r.H/2})
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
@@ -72,16 +72,17 @@ func TestPreviewCloses(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.state.Favorites = nil
 	a.state.ActiveSpace().SetExpanded("Journal", false)
+	a.sidebarChanged()
 	settle(tt)
 	r := rowRect(a, "Journal")
-	tt.Move(r.X+40, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + 40, Y: r.Y + r.H/2})
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
 	if a.preview.shown == nil {
 		t.Fatal("no preview")
 	}
-	tt.Move(r.X+40, r.Y+300)
+	tt.MoveTo(ui.Point{X: r.X + 40, Y: r.Y + 300})
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -96,9 +97,10 @@ func TestPreviewCloses(t *testing.T) {
 func TestDocPreview(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.state.Favorites = nil
+	a.sidebarChanged()
 	settle(tt)
 	r := rowRect(a, "Journal/Ideas.md")
-	tt.Move(r.X+40, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + 40, Y: r.Y + r.H/2})
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -131,7 +133,7 @@ func TestHTMLPreviewDoesNotOverflowFooter(t *testing.T) {
 
 	render := func(dark bool, html string) (*App, *ui.Tester, ui.Rect) {
 		a, tt := newTestApp(t)
-		tt.SetSize(1000, 620)
+		tt.Resize(1000, 620)
 		tt.SetDark(dark)
 		a.state.Favorites = nil
 		sp := a.state.ActiveSpace()
@@ -145,7 +147,7 @@ func TestHTMLPreviewDoesNotOverflowFooter(t *testing.T) {
 		a.refreshTree()
 		settle(tt)
 		r := rowRect(a, "Riemann.html")
-		tt.Move(r.X+40, r.Y+r.H/2)
+		tt.MoveTo(ui.Point{X: r.X + 40, Y: r.Y + r.H/2})
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
@@ -193,7 +195,7 @@ func TestPreviewSnapshot(t *testing.T) {
 		for _, kind := range []string{"folder", "doc", "html"} {
 			t.Run(look+"-"+kind, func(t *testing.T) {
 				a, tt := newTestApp(t)
-				tt.SetSize(1000, 620)
+				tt.Resize(1000, 620)
 				tt.SetDark(look == "dark")
 				a.state.Favorites = nil
 				sp := a.state.ActiveSpace()
@@ -215,7 +217,7 @@ func TestPreviewSnapshot(t *testing.T) {
 				}
 				settle(tt)
 				r := rowRect(a, rel)
-				tt.Move(r.X+40, r.Y+r.H/2)
+				tt.MoveTo(ui.Point{X: r.X + 40, Y: r.Y + r.H/2})
 				tt.Frame()
 				tt.Advance(time.Second)
 				tt.Frame()

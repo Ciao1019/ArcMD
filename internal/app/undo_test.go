@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestUndoToastRestoresTrashedDocument(t *testing.T) {
@@ -49,7 +50,7 @@ func TestUndoToastMovesBack(t *testing.T) {
 		t.Fatal("not moved back", err)
 	}
 	// Left alone, the toast goes; it waits while the pointer rests on it.
-	tt.Move(600, 100)
+	tt.MoveTo(ui.Point{X: 600, Y: 100})
 	a.placeEntry("Journal/Ideas.md", "", 0)
 	tt.Frame()
 	tt.Advance(undoTimeout + time.Second)

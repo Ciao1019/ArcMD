@@ -23,6 +23,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -107,12 +108,13 @@ func (a *App) newWhiteboard(dir string) {
 	a.refreshTree()
 	a.open(rel)
 	if d := a.doc; d != nil && d.rel == rel && d.board != nil {
-		d.board.RequestFocus = true
+		d.board.Focus()
 	}
 }
 
-func (a *App) boardOptionsFor(c *ui.Context, d *document) editor.BoardOptions {
-	services := c.Services()
+func (a *App) boardOptionsFor(d *document) editor.BoardOptions {
+	c := ui.Current()
+	services := c
 	return editor.BoardOptions{
 		Theme:             c.Theme(),
 		Page:              a.pageStyle(a.paperDark),
@@ -183,7 +185,8 @@ type boardMentionCache struct {
 
 // linkedMentionsFor is called only while the links popover is visible. Query
 // each live index once and let its immutable snapshot go when the scan ends.
-func (a *App) linkedMentionsFor(d *document, services ui.Services) ([]string, bool) {
+func (a *App) linkedMentionsFor(d *document, services *ui.Context) ([]string, bool) {
+	a.watchModel()
 	cache := &d.boardMentions
 	if cache.loading {
 		return nil, true
@@ -215,7 +218,7 @@ func (a *App) linkedMentionsFor(d *document, services ui.Services) ([]string, bo
 			names := scan()
 			post(func() {
 				cache.names, cache.loading = names, false
-				services.Invalidate()
+				a.modelChanged()
 			})
 		}()
 		return nil, true
@@ -262,52 +265,64 @@ func scanBoardMentions(ix *search.Index, board place, sources []space.Space) []s
 	return out
 }
 
-func (a *App) documentCorner(c *ui.Context, d *document) {
-	w, _ := c.Size()
-	a.documentCornerWidth(c, d, w)
+func (a *App) documentCorner(d *document) {
+	c := ui.Current()
+
+	w := c.Size().Get().Width
+	a.documentCornerWidth(d, w)
 }
 
-func (a *App) documentCornerWidth(c *ui.Context, d *document, cardWidth float32) {
+func (a *App) documentCornerWidth(d *document, cardWidth float32) {
+	if d == nil {
+		return
+	}
+	type controls struct {
+		revision uint64
+		source   bool
+	}
+	ui.DynamicOn(func() controls { a.watchModel(); return controls{a.optionsRevision, d.source} }, func(controls) { a.documentCornerContents(d, cardWidth) })
+}
+func (a *App) documentCornerContents(d *document, cardWidth float32) {
 	if d == nil || d.loadErr != nil {
 		return
 	}
 	if d.isPDF() {
-		a.pdfCorner(c, d)
+		a.pdfCorner(d)
 		return
 	}
 	if d.isBook() {
-		a.bookCorner(c, d)
+		a.bookCorner(d)
 		return
 	}
 	if d.isMDZ() {
-		a.mdzCorner(c, d)
+		a.mdzCorner(d)
 		return
 	}
 	if d.isDatabase() {
-		a.databaseCorner(c, d)
+		a.databaseCorner(d)
 		return
 	}
 	if d.isWhiteboard() {
-		d.board.Corner(c, a.boardOptionsFor(c, d), func(ro bool) {
+		d.board.Corner(a.boardOptionsFor(d), func(ro bool) {
 			d.boardReadOnly = ro
 		})
 		return
 	}
-	row := ui.Row(c.Key("doc-corner")).Gap(2).AlignItems(ui.Center)
-	a.contextMenu(c, row, a.customToolbarContextMenu)
+	row := ui.Row().Key("doc-corner").Style(style.Gap(2), style.Align(style.Center))
+	a.contextMenu(row, a.customToolbarContextMenu)
 	row.Children(func() {
 		if d.source {
-			a.customToolbarCorner(c, d, cardWidth)
+			a.customToolbarCorner(d, cardWidth)
 			return
 		}
 		if a.showPageZoomButton(d) {
-			a.pageZoomButton(c, d)
+			a.pageZoomButton(d)
 		}
 		if a.inWindow(d) {
-			a.pageWidthButton(c, d)
+			a.pageWidthButton(d)
 		}
-		a.customToolbarCorner(c, d, cardWidth)
-		d.ed.Corner(c)
+		a.customToolbarCorner(d, cardWidth)
+		modelView(a, func() bool { return d.ed.ReadOnly }, d.ed.Corner)
 	})
 }
 
@@ -435,7 +450,7 @@ func (a *App) saveBlockAsWhiteboard(d *document, blockID string, scene *whiteboa
 				}
 			}
 		})
-		ed.RequestFocus = true
+		ed.Focus()
 	}
 	a.refreshTree()
 	a.refreshSearch()

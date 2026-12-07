@@ -9,6 +9,8 @@ import (
 	"unicode"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -50,7 +52,7 @@ type qaTOCState struct {
 	lockUntil  time.Time
 	hovered    bool
 	keyFocused bool
-	scroll     ui.ScrollState
+	scroll     uistate.ScrollPosition
 }
 
 var (
@@ -261,7 +263,8 @@ func resolveQATOCActiveID(items []qaTOCItem, st *qaTOCState, now time.Time, atEn
 
 // qaThreadTOC renders the right-edge floating conversation outline inside
 // qa-list-wrap without pushing or reflowing the conversation list.
-func (a *App) qaThreadTOC(c *ui.Context, spaceID string, s *qaSession, rows []qaRow) {
+func (a *App) qaThreadTOC(spaceID string, s *qaSession, rows []qaRow) {
+	c := ui.Current()
 	items := buildQATOCItems(s, rows)
 	if len(items) == 0 {
 		return
@@ -274,7 +277,7 @@ func (a *App) qaThreadTOC(c *ui.Context, spaceID string, s *qaSession, rows []qa
 	activeID := resolveQATOCActiveID(items, st, now, atEnd, firstVis)
 	st.activeID = activeID
 	if now.Before(st.lockUntil) {
-		c.After(st.lockUntil.Sub(now))
+		a.wakeModelAfter(st.lockUntil.Sub(now))
 	}
 
 	panelH := s.preview.panelRect.H
@@ -294,17 +297,17 @@ func (a *App) qaThreadTOC(c *ui.Context, spaceID string, s *qaSession, rows []qa
 	// active message changes (outside the click debounce lock).
 	if activeID != "" && activeID != st.lastReveal && !now.Before(st.lockUntil) {
 		st.lastReveal = activeID
-		if st.scroll.MaxY > 0 {
+		if st.scroll.MaxY() > 0 {
 			for i, item := range items {
 				if item.id == activeID {
 					target := float32(i)*qaTOCExpandedRowEstH - maxH/2 + qaTOCExpandedRowEstH/2
 					if target < 0 {
 						target = 0
 					}
-					if target > st.scroll.MaxY {
-						target = st.scroll.MaxY
+					if target > st.scroll.MaxY() {
+						target = st.scroll.MaxY()
 					}
-					st.scroll.Y = target
+					st.scroll.SetY(target)
 					break
 				}
 			}
@@ -312,144 +315,137 @@ func (a *App) qaThreadTOC(c *ui.Context, spaceID string, s *qaSession, rows []qa
 	}
 
 	t := c.Theme()
-	nav := ui.Column(c.Key("qa-toc-" + spaceID)).Absolute().Right(2).Top(topOffset).
+	nav := ui.Column().Key("qa-toc-"+spaceID).Style(style.Position(style.Absolute), style.Right(2), style.Top(topOffset)).
 		Role(ui.RoleGroup).Label(i18n.T("对话大纲"))
 
-	hovered := nav.Hovered()
-	st.hovered = hovered
-	expanded := hovered || st.keyFocused
-
-	if expanded {
-		col := previewColors(t, a.look)
-		nav.Width(expW).Padding(8, 8).Radius(12).
-			Background(col.fill.Alpha(0.95)).Border(1, col.hairline).
-			Shadow(0, 8, 24, 0, col.shadow).Clip()
-	} else {
-		nav.Padding(6, 2).AlignItems(ui.End)
-	}
-
-	anyKeyFocus := false
+	over := ui.NewSignal(st.hovered)
+	nav.OnHover(func(in bool) { st.hovered = in; over.Set(in) })
 	nav.Children(func() {
-		scroll := ui.Scroll(c.Key("qa-toc-scroll-" + spaceID)).
-			TrackScroll(&st.scroll).MaxHeight(maxH).MinHeight(0)
-		if expanded {
-			scroll.Width(expW - 16)
-		} else {
-			scroll.AlignItems(ui.End)
-		}
-
-		scroll.Children(func() {
-			var listBox ui.Element
+		ui.DynamicOn(func() bool { return over.Get() || st.keyFocused }, func(expanded bool) {
+			body := ui.Column()
 			if expanded {
-				listBox = ui.Column(c.Key("qa-toc-open")).Gap(2)
-				if !c.Preferences().ReduceMotion {
-					listBox.Transition(ui.ElementTransition{
-						Duration: 140 * time.Millisecond,
-						Enter:    &ui.Motion{X: 6, Opacity: 0},
-					})
-				}
+				col := previewColors(t, a.look)
+				body.Style(style.Width(expW)).Style(style.Padding(8, 8)).Style(style.Radius(12)).
+					Style(style.Background(col.fill.Alpha(0.95))).Style(style.BorderWidth(1), style.BorderColor(col.hairline)).
+					Style(style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: col.shadow})).Style(style.Overflow(style.Clip))
 			} else {
-				listBox = ui.Column(c.Key("qa-toc-bars")).Gap(6).AlignItems(ui.End)
+				body.Style(style.Padding(6, 2)).Style(style.Align(style.End))
 			}
-			listBox.Children(func() {
-				for _, item := range items {
-					active := item.id == activeID
+
+			anyKeyFocus := false
+			body.Children(func() {
+				scroll := ui.ScrollView().Key("qa-toc-scroll-"+spaceID).
+					TrackScroll(st.scroll.Track()).Style(style.MaxHeight(maxH), style.MinHeight(0))
+				if expanded {
+					scroll.Style(style.Width(expW - 16))
+				} else {
+					scroll.Style(style.Align(style.End))
+				}
+
+				scroll.Children(func() {
+					var listBox ui.Element
 					if expanded {
-						row := ui.Row(c.Key(item.id)).AlignItems(ui.Center).Radius(6).
-							Cursor(ui.CursorPointer).Focusable().
-							Role(ui.RoleButton).Label(item.label).AccessSelected(active)
-						if item.isAnswer {
-							row.Padding(4, 8, 4, 20)
-						} else {
-							row.Padding(4, 8, 4, 10)
-						}
-						rowHovered := row.Hovered()
-						if row.FocusVisible() {
-							anyKeyFocus = true
-						}
-						if active || rowHovered {
-							row.Background(hoverFill(t))
-						}
-						if active {
-							barColor := t.Text.Alpha(0.78)
-							row.DrawOver(func(p *ui.Painter, r ui.Rect) {
-								h := max(float32(0), r.H-8)
-								if h > 0 {
-									p.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 4, W: 2, H: h}, barColor, 1)
-								}
-							})
-						}
-						ink := t.Text.Alpha(0.74)
-						weight := 400
-						switch {
-						case active:
-							ink = t.Text.Alpha(0.92)
-							weight = 500
-						case item.isAnswer && rowHovered:
-							ink = t.Text.Alpha(0.76)
-						case item.isAnswer:
-							ink = t.Text.Alpha(0.50)
-						case rowHovered:
-							ink = t.Text.Alpha(0.90)
-						}
-						row.Children(func() {
-							ui.Text(c, item.label).FontSize(12).FontWeight(weight).
-								TextColor(ink).SingleLine().Shrink(1).MinWidth(0)
-						})
-						if row.Clicked() {
-							a.selectQATOCItem(c, s, st, item, len(rows))
+						listBox = ui.Column().Key("qa-toc-open").Style(style.Gap(2))
+						if !c.Preferences().ReduceMotion {
+							listBox.Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.X(6), style.Opacity(0))))
 						}
 					} else {
-						barW := qaTOCQuestionBarW
-						if item.isAnswer {
-							barW = qaTOCAnswerBarW
-						}
-						if active {
-							if item.isAnswer {
-								barW = qaTOCAnswerActiveW
+						listBox = ui.Column().Key("qa-toc-bars").Style(style.Gap(6), style.Align(style.End))
+					}
+					listBox.Children(func() {
+						for _, item := range items {
+							active := item.id == activeID
+							if expanded {
+								row := ui.Row().Key(item.id).Style(style.Align(style.Center), style.Radius(6), style.Cursor(style.CursorPointer)).Focusable().
+									Role(ui.RoleButton).Label(item.label).AccessSelected(active)
+								if item.isAnswer {
+									row.Style(style.Padding(4, 8, 4, 20))
+								} else {
+									row.Style(style.Padding(4, 8, 4, 10))
+								}
+								overRow := hoverState(row)
+								if row.FocusVisible() {
+									anyKeyFocus = true
+								}
+								row.Style(style.Hover(style.Background(hoverFill(t))))
+								if active {
+									row.Style(style.Background(hoverFill(t)))
+								}
+								if active {
+									barColor := style.Palette.Text.Alpha(0.78)
+									row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+										h := max(float32(0), r.H-8)
+										if h > 0 {
+											p.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 4, W: 2, H: h}, barColor, 1)
+										}
+									})
+								}
+								ink, hot := style.Palette.Text.Alpha(.74), style.Palette.Text.Alpha(.90)
+								weight := 400
+								if active {
+									ink = style.Palette.Text.Alpha(.92)
+									hot = ink
+									weight = 500
+								} else if item.isAnswer {
+									ink = style.Palette.Text.Alpha(.50)
+									hot = style.Palette.Text.Alpha(.76)
+								}
+								row.Children(func() {
+									ui.Text(item.label).Style(style.FontSize(12), style.FontWeight(style.Weight(weight)), style.TextColor(hoverValue(overRow, ink, hot)), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+								})
+								row.OnClick(func() {
+									a.selectQATOCItem(s, st, item, len(rows))
+								})
 							} else {
-								barW = qaTOCQuestionActiveW
+								barW := qaTOCQuestionBarW
+								if item.isAnswer {
+									barW = qaTOCAnswerBarW
+								}
+								if active {
+									if item.isAnswer {
+										barW = qaTOCAnswerActiveW
+									} else {
+										barW = qaTOCQuestionActiveW
+									}
+								}
+								row := ui.Row().Key(item.id).Style(style.Width(qaTOCQuestionActiveW), style.Height(qaTOCCollapsedRowH), style.Align(style.Center), style.Justify(style.End), style.Cursor(style.CursorPointer)).Focusable().
+									Role(ui.RoleButton).AccessSelected(active)
+								overRow := hoverState(row)
+								if row.FocusVisible() {
+									anyKeyFocus = true
+								}
+								barColor, hot := style.Palette.Text.Alpha(.20), style.Palette.Text.Alpha(.48)
+								if active {
+									barColor = style.Palette.Text.Alpha(.80)
+									hot = barColor
+								}
+								row.Children(func() {
+									ui.Box().Key("bar").Style(style.Width(barW), style.Height(2)).Style(style.Radius(1), style.Background(hoverValue(overRow, barColor, hot)))
+								})
+								row.OnClick(func() {
+									a.selectQATOCItem(s, st, item, len(rows))
+								})
 							}
 						}
-						row := ui.Row(c.Key(item.id)).Width(qaTOCQuestionActiveW).Height(qaTOCCollapsedRowH).
-							AlignItems(ui.Center).Justify(ui.End).
-							Cursor(ui.CursorPointer).Focusable().
-							Role(ui.RoleButton).AccessSelected(active)
-						rowHovered := row.Hovered()
-						if row.FocusVisible() {
-							anyKeyFocus = true
-						}
-						barColor := t.Text.Alpha(0.20)
-						switch {
-						case active:
-							barColor = t.Text.Alpha(0.80)
-						case rowHovered:
-							barColor = t.Text.Alpha(0.48)
-						}
-						row.Children(func() {
-							ui.Box(c.Key("bar")).Size(barW, 2).Radius(1).Background(barColor)
-						})
-						if row.Clicked() {
-							a.selectQATOCItem(c, s, st, item, len(rows))
-						}
-					}
-				}
+					})
+				})
 			})
+
+			if anyKeyFocus != st.keyFocused {
+				st.keyFocused = anyKeyFocus
+				a.wakeModelAfter(0)
+			}
 		})
 	})
-
-	if anyKeyFocus != st.keyFocused {
-		st.keyFocused = anyKeyFocus
-		c.After(0)
-	}
 }
 
-func (a *App) selectQATOCItem(c *ui.Context, s *qaSession, st *qaTOCState, item qaTOCItem, rowCount int) {
+func (a *App) selectQATOCItem(s *qaSession, st *qaTOCState, item qaTOCItem, rowCount int) {
+	c := ui.Current()
 	st.activeID = item.id
 	st.lastReveal = item.id
 	st.lockUntil = c.Now().Add(qaTOCClickLockDuration)
 	if item.rowIdx >= 0 && item.rowIdx < rowCount {
-		s.list.ScrollTo(item.rowIdx, ui.Start)
+		s.list.ScrollTo(item.rowIdx, style.Start)
 	}
-	c.After(qaTOCClickLockDuration)
+	a.wakeModelAfter(qaTOCClickLockDuration)
 }

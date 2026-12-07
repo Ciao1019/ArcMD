@@ -191,7 +191,7 @@ func TestHistoryBackForwardRemembersReadingPositions(t *testing.T) {
 	a.open("NoteA.md")
 	tt.Frame()
 	tt.Frame()
-	a.doc.ed.Scroll.Y = 320
+	a.doc.ed.Scroll.SetY(320)
 	tt.Frame()
 
 	// Open BookB, jump to chapter 2 and scroll down.
@@ -213,7 +213,7 @@ func TestHistoryBackForwardRemembersReadingPositions(t *testing.T) {
 	a.open("NoteC.md")
 	tt.Frame()
 	tt.Frame()
-	a.doc.ed.Scroll.Y = 420
+	a.doc.ed.Scroll.SetY(420)
 	tt.Frame()
 
 	// Back to BookB.
@@ -235,8 +235,8 @@ func TestHistoryBackForwardRemembersReadingPositions(t *testing.T) {
 	if a.doc == nil || a.doc.rel != "NoteA.md" {
 		t.Fatalf("expected NoteA on second back, got %+v", a.doc)
 	}
-	if math.Abs(float64(a.doc.ed.Scroll.Y-320)) > 2 {
-		t.Fatalf("expected NoteA scroll=320 after back, got %.1f", a.doc.ed.Scroll.Y)
+	if math.Abs(float64(a.doc.ed.Scroll.Y()-320)) > 2 {
+		t.Fatalf("expected NoteA scroll=320 after back, got %.1f", a.doc.ed.Scroll.Y())
 	}
 
 	// Rapid forward twice without an intermediate frame must not overwrite BookB's saved position.
@@ -247,8 +247,8 @@ func TestHistoryBackForwardRemembersReadingPositions(t *testing.T) {
 	if a.doc == nil || a.doc.rel != "NoteC.md" {
 		t.Fatalf("expected NoteC after double forward, got %+v", a.doc)
 	}
-	if math.Abs(float64(a.doc.ed.Scroll.Y-420)) > 2 {
-		t.Fatalf("expected NoteC scroll=420 after forward, got %.1f", a.doc.ed.Scroll.Y)
+	if math.Abs(float64(a.doc.ed.Scroll.Y()-420)) > 2 {
+		t.Fatalf("expected NoteC scroll=420 after forward, got %.1f", a.doc.ed.Scroll.Y())
 	}
 
 	// Stepping back again must still land at BookB's chapter 2 scrolled offset.
@@ -277,7 +277,7 @@ func TestPDFSwitchAndHistoryRestoresPageAndScroll(t *testing.T) {
 	a.doc.pdf.GoToPage(1, true)
 	tt.Frame()
 	tt.Frame()
-	a.doc.pdf.Scroll.Y += 80
+	a.doc.pdf.Scroll.SetY(a.doc.pdf.Scroll.Y() + 80)
 	tt.Frame()
 
 	wantPage, wantFrac := a.doc.pdf.Position()

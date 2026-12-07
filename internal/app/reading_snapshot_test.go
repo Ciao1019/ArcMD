@@ -31,12 +31,12 @@ func TestReadingFeaturesSnapshot(t *testing.T) {
 			}
 			a.refreshTree()
 			a.open("Reading.arcmd")
-			tt.SetSize(1120, 780)
+			tt.Resize(1120, 780)
 			if name == "dark" {
 				tt.SetDark(true)
 			}
 			if name == "narrow" {
-				tt.SetSize(540, 780)
+				tt.Resize(540, 780)
 			}
 			tt.Frame()
 			if name == "link" {
@@ -73,7 +73,7 @@ func TestReadingFeaturesSnapshot(t *testing.T) {
 			}
 			tt.Frame()
 			if name == "reading-settings" {
-				tt.Scroll(820, 560, 0, 270)
+				tt.Scroll(ui.Point{X: 820, Y: 560}, 0, 270)
 				tt.Frame()
 			}
 			savePNG(t, filepath.Join(dir, "reading-"+name+".png"), tt)
@@ -113,9 +113,9 @@ func TestReadingImageSnapshot(t *testing.T) {
 			}
 			a.refreshTree()
 			a.open("Images.arcmd")
-			tt.SetSize(1120, 780)
+			tt.Resize(1120, 780)
 			if name == "narrow" {
-				tt.SetSize(540, 780)
+				tt.Resize(540, 780)
 			}
 			a.doc.ed.FocusBlock(a.doc.ed.Doc.Blocks[2].ID)
 			tt.Frame()

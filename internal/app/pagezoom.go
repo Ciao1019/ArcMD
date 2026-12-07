@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -66,25 +68,25 @@ func (a *App) resetPageZoom() {
 	a.setPageZoom(prefs.DefaultPageZoom)
 }
 
-func (a *App) pageZoomMenu(m *ui.Menu) {
+func (a *App) pageZoomMenu(m *editor.PopupMenu) {
 	z := a.pageZoom()
-	if a.menuKey(m.Item(i18n.T("放大页面")), "zoom-in").Disabled(z >= prefs.MaxPageZoom).Chosen() {
+	a.menuKey(m.Item(i18n.T("放大页面")), "zoom-in").Disabled(z >= prefs.MaxPageZoom).OnClick(func() {
 		a.stepPageZoom(1)
-	}
-	if a.menuKey(m.Item(i18n.T("缩小页面")), "zoom-out").Disabled(z <= prefs.MinPageZoom).Chosen() {
+	})
+	a.menuKey(m.Item(i18n.T("缩小页面")), "zoom-out").Disabled(z <= prefs.MinPageZoom).OnClick(func() {
 		a.stepPageZoom(-1)
-	}
-	if a.menuKey(m.Item(i18n.T("重置为 100%")), "zoom-reset").Disabled(z == prefs.DefaultPageZoom).Chosen() {
+	})
+	a.menuKey(m.Item(i18n.T("重置为 100%")), "zoom-reset").Disabled(z == prefs.DefaultPageZoom).OnClick(func() {
 		a.resetPageZoom()
-	}
+	})
 	m.Separator()
 	curPct := pageZoomPercent(z)
 	for _, preset := range pageZoomPresets {
 		pct := pageZoomPercent(preset)
 		val := preset
-		if menuChoiceItem(m, fmt.Sprintf("%d%%", pct), curPct == pct).Chosen() {
+		menuChoiceItem(m, fmt.Sprintf("%d%%", pct), curPct == pct).OnClick(func() {
 			a.setPageZoom(val)
-		}
+		})
 	}
 }
 
@@ -94,23 +96,22 @@ func (a *App) showPageZoomButton(d *document) bool {
 
 // pageZoomButton draws a subtle percentage pill in the top-right corner when
 // page zoom differs from 100%, staying hidden at 100% to keep the bar calm.
-func (a *App) pageZoomButton(c *ui.Context, d *document) ui.Element {
+func (a *App) pageZoomButton(d *document) ui.Element {
+	c := ui.Current()
 	pct := pageZoomPercent(a.pageZoom())
 	t := c.Theme()
 	tip := a.withKey(fmt.Sprintf(i18n.T("页面缩放：%d%%"), pct), "zoom-reset")
-	b := ui.ButtonBase(c.Key("page-zoom")).Height(28).PaddingX(8).Radius(7).Center().
-		Cursor(ui.CursorPointer).Role(ui.RoleMenuButton).
+	b := ui.ButtonBase().Key("page-zoom").Style(s.Height(28), s.Padding(0, 8, 0, 8), s.Radius(7), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Role(ui.RoleMenuButton).
 		Label(i18n.T("页面缩放")).Tooltip(tip)
-	if b.Hovered() {
-		b.Background(hoverFill(t))
-	} else if !a.inWindow(d) && a.split == nil {
-		b.Background(glass(t))
+	b.Style(s.Hover(s.Background(hoverFill(t))))
+	if !a.inWindow(d) && a.split == nil {
+		b.Style(s.Background(glass(t)))
 	} else {
-		b.Background(t.Accent.Alpha(.14))
+		b.Style(s.Background(s.Palette.Accent.Alpha(.14)))
 	}
 	b.Children(func() {
-		ui.Text(c, fmt.Sprintf("%d%%", pct)).FontSize(12).FontWeight(500).TextColor(t.Text).NoWrap()
+		ui.Textf("%d%%", pct).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(s.Palette.Text), s.NoWrap(true))
 	})
-	a.menuButton(c, b, a.pageZoomMenu)
+	a.menuButton(b, a.pageZoomMenu)
 	return b
 }

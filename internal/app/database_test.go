@@ -87,9 +87,9 @@ func TestDatabaseShortcutCreateAndBrowseNoWrite(t *testing.T) {
 	}
 
 	// Browse/click search toggle without editing any data or schema.
-	a.doc.dbView.SearchOpen = true
+	a.doc.dbView.SearchOpen.Set(true)
 	tt.Frame()
-	a.doc.dbView.SearchOpen = false
+	a.doc.dbView.SearchOpen.Set(false)
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 
@@ -199,6 +199,7 @@ func TestDatabasePeekTwoWaySyncAndFullPage(t *testing.T) {
 	if got := a.doc.dbView.Store.Record(rec.ID).Title; got != "最终评审" {
 		t.Fatalf("expected live sync Peek H1 -> DB Title '最终评审', got %q", got)
 	}
+	tt.Frame() // The database store delivers revision notifications on the UI queue.
 	if !tt.HasText("最终评审") {
 		t.Fatalf("expected table UI updated live with '最终评审'")
 	}
@@ -270,6 +271,7 @@ func TestDatabaseSidebarManagedFolderFoldingAndExternalRefresh(t *testing.T) {
 
 	// Expanding "Backlog" shows Backlog/story.md beneath Backlog.db.md.
 	sp.SetExpanded("Backlog", true)
+	a.sidebarChanged()
 	tt.Frame()
 	if !tt.HasText("story") && !tt.HasText("需求一") {
 		t.Fatalf("expected Backlog children after expanding managed folder, texts=%v", tt.Texts())
@@ -428,7 +430,7 @@ func TestDatabasePhase2ViewsCoverAndPersistence(t *testing.T) {
 func TestDatabasePhase3CalendarTimelinePersistence(t *testing.T) {
 	a, tt := newTestApp(t)
 	sp := a.state.ActiveSpace()
-	now := tt.Now()
+	now := a.services.Now()
 	todayStr := now.Format("2006-01-02")
 	endStr := now.AddDate(0, 0, 4).Format("2006-01-02")
 
@@ -514,7 +516,7 @@ func TestDatabasePhase3CalendarTimelinePersistence(t *testing.T) {
 
 func TestDatabasePhase4ChartFeedFormPersistence(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1240, 860)
+	tt.Resize(1240, 860)
 	sp := a.state.ActiveSpace()
 
 	db := database.NewDefault("Feedback", database.SourceConfig{Type: database.SourceFolder})
@@ -600,22 +602,22 @@ func TestDatabasePhase4ChartFeedFormPersistence(t *testing.T) {
 	}
 	tt.Frame()
 
-	clickAppRole := func(role ui.Role, name string) {
+	clickAppRole := func(role ui.AccessRole, name string) {
 		t.Helper()
 		info, ok := tt.AccessByRole(role, name)
 		if !ok {
 			t.Fatalf("missing role=%v name=%q, access=%+v", role, name, tt.AccessAll())
 		}
 		if info.Bounds.Y+info.Bounds.H > 840 {
-			tt.Scroll(info.Bounds.X+info.Bounds.W/2, 420, 0, info.Bounds.Y+info.Bounds.H-740)
+			tt.Scroll(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: 420}, 0, info.Bounds.Y+info.Bounds.H-740)
 			tt.Frame()
 			info, _ = tt.AccessByRole(role, name)
 		} else if info.Bounds.Y < 100 {
-			tt.Scroll(info.Bounds.X+info.Bounds.W/2, 420, 0, info.Bounds.Y-160)
+			tt.Scroll(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: 420}, 0, info.Bounds.Y-160)
 			tt.Frame()
 			info, _ = tt.AccessByRole(role, name)
 		}
-		tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 		tt.Frame()
 	}
 
@@ -623,7 +625,7 @@ func TestDatabasePhase4ChartFeedFormPersistence(t *testing.T) {
 	tt.Type("持久化表单任务")
 	tt.Frame()
 
-	clickAppRole(ui.RoleOption, "进行中")
+	clickAppRole(ui.RoleListItem, "进行中")
 
 	clickAppRole(ui.RoleTextField, "权重")
 	tt.Type("88")
@@ -663,9 +665,9 @@ func TestDatabasePhase4ChartFeedFormPersistence(t *testing.T) {
 
 func TestDatabasePhase5RelationRollupFormulaColorsTemplates(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1280, 820)
+	tt.Resize(1280, 820)
 	sp := a.state.ActiveSpace()
-	todayStr := tt.Now().Format("2006-01-02")
+	todayStr := a.services.Now().Format("2006-01-02")
 
 	// Seed Tasks database.
 	tasksDB := database.NewDefault("Tasks", database.SourceConfig{Type: database.SourceFolder})
@@ -769,15 +771,15 @@ func TestDatabasePhase5RelationRollupFormulaColorsTemplates(t *testing.T) {
 		t.Fatal("missing Projects/core.md record")
 	}
 	pRel, _ := store.Database().PropertyByID("p_rel")
-	a.doc.dbView.OpenCellPopover(coreRec, *pRel, tt.Now())
+	a.doc.dbView.OpenCellPopover(coreRec, *pRel, a.services.Now())
 	tt.Frame()
 
 	for _, title := range []string{"核心任务 A", "核心任务 B"} {
-		opt, ok := tt.AccessByRole(ui.RoleOption, title)
+		opt, ok := tt.AccessByRole(ui.RoleListItem, title)
 		if !ok {
 			t.Fatalf("missing relation candidate %q, access=%+v", title, tt.AccessAll())
 		}
-		tt.ClickAt(opt.Bounds.X+opt.Bounds.W/2, opt.Bounds.Y+opt.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: opt.Bounds.X + opt.Bounds.W/2, Y: opt.Bounds.Y + opt.Bounds.H/2})
 		tt.Frame()
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -787,7 +789,7 @@ func TestDatabasePhase5RelationRollupFormulaColorsTemplates(t *testing.T) {
 	if !tt.HasText("🔥 高优先级") {
 		t.Fatalf("expected Formula output 🔥 高优先级 rendered in Table, texts=%v", tt.Texts())
 	}
-	res := store.Query("", database.QueryOptions{Now: tt.Now()})
+	res := store.Query("", database.QueryOptions{Now: a.services.Now()})
 	if res.RowColors[coreRec.ID] != "red" {
 		t.Fatalf("expected conditional row color red for %s, got %+v", coreRec.ID, res.RowColors)
 	}
@@ -806,7 +808,7 @@ func TestDatabasePhase5RelationRollupFormulaColorsTemplates(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 模板菜单 button, access=%+v", tt.AccessAll())
 	}
-	tt.ClickAt(tplBtn.Bounds.X+tplBtn.Bounds.W/2, tplBtn.Bounds.Y+tplBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: tplBtn.Bounds.X + tplBtn.Bounds.W/2, Y: tplBtn.Bounds.Y + tplBtn.Bounds.H/2})
 	tt.Frame()
 	if err := tt.Click("冲刺任务 {{date}}"); err != nil {
 		t.Fatalf("click template item failed: %v", err)
@@ -841,11 +843,11 @@ func TestDatabaseSnapshot(t *testing.T) {
 	buildShowcase := func(t *testing.T, dark bool) (*App, *ui.Tester, string) {
 		t.Helper()
 		a, tt := newTestApp(t)
-		tt.SetSize(1240, 780)
+		tt.Resize(1240, 780)
 		if dark {
 			tt.SetDark(true)
 		}
-		now := tt.Now()
+		now := a.services.Now()
 		dayOff := func(d int) string { return now.AddDate(0, 0, d).Format("2006-01-02") }
 
 		_, dbRel := seedAppDatabase(t, a, "产品路线图")
@@ -1042,7 +1044,7 @@ func TestDatabaseSnapshot(t *testing.T) {
 		cv := a.doc.dbView.ActiveView().Clone()
 		cv.Calendar.Mode = "week"
 		_ = a.doc.dbView.Store.UpdateView(cv)
-		a.doc.dbView.CalendarUnscheduledOpen = true
+		a.doc.dbView.CalendarUnscheduledOpen.Set(true)
 		tt.Frame()
 		tt.Frame()
 		savePNG(t, filepath.Join(dir, "db-calendar-week.png"), tt)
@@ -1245,7 +1247,7 @@ func TestDatabaseSnapshot(t *testing.T) {
 		a, tt, _ := buildShowcase(t, true)
 		setupPhase5Showcase(a, tt)
 		a.doc.dbView.SetActiveView("view_board")
-		a.doc.dbView.TemplatesOpen = true
+		a.doc.dbView.TemplatesOpen.Set(true)
 		tt.Frame()
 		tt.Frame()
 		savePNG(t, filepath.Join(dir, "db-phase5-board-dark.png"), tt)
@@ -1254,7 +1256,7 @@ func TestDatabaseSnapshot(t *testing.T) {
 	t.Run("phase6-embedded-linked-view", func(t *testing.T) {
 		a, tt, dbRel := buildShowcase(t, false)
 		setupPhase5Showcase(a, tt)
-		snap := database.RenderGFMSnapshot("", a.doc.dbView.Store.Database(), a.doc.dbView.Store.Query("view_table", database.QueryOptions{Now: tt.Now()}))
+		snap := database.RenderGFMSnapshot("", a.doc.dbView.Store.Database(), a.doc.dbView.Store.Query("view_table", database.QueryOptions{Now: a.services.Now()}))
 		embedBlock := editor.FormatDatabaseEmbed(editor.DatabaseEmbedSpec{
 			Target: dbRel,
 			ViewID: "view_table",
@@ -1282,7 +1284,7 @@ func TestDatabaseSnapshot(t *testing.T) {
 
 func TestDatabasePhase6EmbeddedLinkedViewAndExport(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1240, 820)
+	tt.Resize(1240, 820)
 	sp := a.state.ActiveSpace()
 
 	_, dbRel := seedAppDatabase(t, a, "产品路线图")
@@ -1350,7 +1352,7 @@ func TestDatabasePhase6EmbeddedLinkedViewAndExport(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 全屏打开 button in embedded Linked View, access=%+v", tt.AccessAll())
 	}
-	tt.ClickAt(fullBtn.Bounds.X+fullBtn.Bounds.W/2, fullBtn.Bounds.Y+fullBtn.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: fullBtn.Bounds.X + fullBtn.Bounds.W/2, Y: fullBtn.Bounds.Y + fullBtn.Bounds.H/2})
 	tt.Frame()
 	if a.doc == nil || a.doc.rel != dbRel {
 		t.Fatalf("expected full-page navigation to %q, got %+v", dbRel, a.doc)
@@ -1359,7 +1361,7 @@ func TestDatabasePhase6EmbeddedLinkedViewAndExport(t *testing.T) {
 
 func TestDatabasePhase6SearchAndQACitation(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	sp := a.state.ActiveSpace()
 
 	db := database.NewDefault("Tasks", database.SourceConfig{Type: database.SourceFolder})
@@ -1516,7 +1518,7 @@ func TestDatabasePhase6CSVAndNotionImportExport(t *testing.T) {
 
 func TestDatabaseSidebarTreeViewsAndGanttCreation(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	sp := a.state.ActiveSpace()
 
 	// Creating a new database defaults to 1 primary Table view and expands its view tree in the sidebar.
@@ -1590,6 +1592,7 @@ func TestDatabaseSidebarTreeViewsAndGanttCreation(t *testing.T) {
 
 	// Collapsing the database view tree hides all view tabs and "+ 新建视图" (no duplicate in-page view bar).
 	sp.SetExpanded(dbRel, false)
+	a.sidebarChanged()
 	tt.Frame()
 	for _, hidden := range []string{"主视图", "甘特视图", "冲刺看板", "新建视图"} {
 		if tt.HasText(hidden) {
@@ -1609,7 +1612,7 @@ func hasSidebarRow(a *App, rel string) bool {
 
 func TestDatabaseSidebarRecordOpenDoesNotExpandAndCollapseControls(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	a.state.Favorites = nil
 	sp := a.state.ActiveSpace()
 
@@ -1680,6 +1683,7 @@ func TestDatabaseSidebarRecordOpenDoesNotExpandAndCollapseControls(t *testing.T)
 	// When data files are explicitly expanded (or already persisted expanded),
 	// a collapsible "数据文件" header lets the user fold them without collapsing views.
 	sp.SetExpanded(mdirRel, true)
+	a.sidebarChanged()
 	settle(tt)
 	if !tt.HasText("数据文件") || !hasSidebarRow(a, mdirRel+"/beta.md") {
 		t.Fatalf("expected 数据文件 header and expanded records, hasHdr=%v rows=%+v", tt.HasText("数据文件"), a.rows)
@@ -1700,6 +1704,7 @@ func TestDatabaseSidebarRecordOpenDoesNotExpandAndCollapseControls(t *testing.T)
 
 	// Clicking the database row's collapse chevron collapses BOTH views and expanded data files.
 	sp.SetExpanded(mdirRel, true)
+	a.sidebarChanged()
 	settle(tt)
 	if err := tt.Click("收起视图"); err != nil {
 		t.Fatalf("click database collapse chevron: %v", err)
@@ -1726,6 +1731,7 @@ func TestDatabaseSidebarRecordOpenDoesNotExpandAndCollapseControls(t *testing.T)
 	// still offers to collapse the data files.
 	sp.SetExpanded(dbRel, false)
 	sp.SetExpanded(mdirRel, true)
+	a.sidebarChanged()
 	settle(tt)
 	if err := tt.Click("收起数据文件"); err != nil {
 		t.Fatalf("click collapse data files when views collapsed: %v", err)
@@ -1739,6 +1745,7 @@ func TestDatabaseSidebarRecordOpenDoesNotExpandAndCollapseControls(t *testing.T)
 	a.togglePin(sp, dbRel)
 	sp.SetExpanded(dbRel, true)
 	sp.SetExpanded(mdirRel, true)
+	a.sidebarChanged()
 	settle(tt)
 	hoverRow(t, a, tt, dbRel)
 	if err := tt.Click("关闭并保持置顶"); err != nil {

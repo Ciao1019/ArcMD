@@ -7,6 +7,8 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/tex"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -52,7 +54,7 @@ func makeRunsStamp(runs []document.Run) runsStamp {
 	return runsStamp{lo: lo, hi: hi}
 }
 
-func fontStamp(f ui.Font) uint64 {
+func fontStamp(f textlayout.Font) uint64 {
 	h := uint64(14695981039346656037)
 	h = fnvMixString(h, f.Family)
 	h = fnvMixString(h, f.Features)
@@ -76,7 +78,7 @@ type heightHint struct {
 }
 
 type blockMetric struct {
-	font       ui.Font
+	font       textlayout.Font
 	left       float32
 	right      float32
 	top        float32
@@ -98,7 +100,7 @@ func (e *Editor) virtualWindow() (top, bottom float32) {
 		vp = 900
 	}
 	overscan := max(float32(virtualOverscanMin), vp)
-	return e.Scroll.Y - overscan, e.Scroll.Y + vp + overscan
+	return e.Scroll.Y() - overscan, e.Scroll.Y() + vp + overscan
 }
 
 func (e *Editor) nextCacheClock() uint64 {
@@ -645,7 +647,7 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 		baseSize = e.readingSize
 	}
 	m := blockMetric{
-		font:   ui.Font{Family: bodyFamily(e.fontFamily), Size: baseSize * z, LineHeight: 26.0 / 16},
+		font:   textlayout.Font{Family: bodyFamily(e.fontFamily), Size: baseSize * z, LineHeight: 26.0 / 16},
 		bottom: 8 * z,
 		gap:    8 * z,
 	}
@@ -712,7 +714,7 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 	return m
 }
 
-func (e *Editor) blockShapeKey(b *document.Block, font ui.Font, header bool) shapeStyle {
+func (e *Editor) blockShapeKey(b *document.Block, font textlayout.Font, header bool) shapeStyle {
 	revealed := ""
 	if strings.HasPrefix(e.inlineEditing, b.ID+":") {
 		revealed = e.inlineEditing
@@ -724,7 +726,7 @@ func (e *Editor) blockShapeKey(b *document.Block, font ui.Font, header bool) sha
 	return shapeStyle{font: font, align: e.effectiveBlockAlign(b, header), kind: b.Kind, language: lang, revealed: revealed, notes: e.noteKey(), checked: b.Checked, header: header, noWrap: e.isCodeNoWrap(b)}
 }
 
-func (e *Editor) blockSpans(b *document.Block, font ui.Font, header bool, theme *ui.Theme) []ui.Span {
+func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool, theme *ui.Theme) []ui.Span {
 	pg := e.page
 	if b.Kind == "code" {
 		if e.codeLex == nil {
@@ -743,61 +745,61 @@ func (e *Editor) blockSpans(b *document.Block, font ui.Font, header bool, theme 
 			continue
 		}
 		style := run.Style
-		span := ui.Span{Text: run.Text, Italic: style.Italic, Underline: style.Underline, Strikethrough: style.Strike}
+		span := ui.Span{Text: run.Text, Style: mygostyle.Of(mygostyle.Italic(style.Italic), mygostyle.Underline(style.Underline), mygostyle.Strikethrough(style.Strike))}
 		if style.Script != "" {
-			span.Size = font.Size * .72
-			span.BaselineShift = font.Size * .35
+			span.Style = mygostyle.Of(span.Style, mygostyle.FontSize(font.Size*.72))
+			span.Style = mygostyle.Of(span.Style, mygostyle.BaselineShift(font.Size*.35))
 			if style.Script == "sub" {
-				span.BaselineShift = -font.Size * .18
+				span.Style = mygostyle.Of(span.Style, mygostyle.BaselineShift(-font.Size*.18))
 			}
 		}
-		if b.Kind == "heading" && pg.HeadingText != (ui.Color{}) {
-			span.Color, span.DecorationColor = pg.HeadingText, pg.HeadingText
-		} else if header && pg.TableHeaderText != (ui.Color{}) {
-			span.Color, span.DecorationColor = pg.TableHeaderText, pg.TableHeaderText
+		if b.Kind == "heading" && pg.HeadingText != (mygostyle.Color{}) {
+			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.HeadingText), mygostyle.DecorationColor(pg.HeadingText))
+		} else if header && pg.TableHeaderText != (mygostyle.Color{}) {
+			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.TableHeaderText), mygostyle.DecorationColor(pg.TableHeaderText))
 		}
 		if style.Bold {
-			span.Weight = max(e.boldWeight(), font.Weight)
-			if pg.BoldText != (ui.Color{}) {
-				span.Color, span.DecorationColor = pg.BoldText, pg.BoldText
+			span.Style = mygostyle.Of(span.Style, mygostyle.FontWeight(mygostyle.Weight(max(e.boldWeight(), font.Weight))))
+			if pg.BoldText != (mygostyle.Color{}) {
+				span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.BoldText), mygostyle.DecorationColor(pg.BoldText))
 			}
 		}
 		if style.Kbd {
-			span.Font = "system-ui"
+			span.Style = mygostyle.Of(span.Style, mygostyle.Font("system-ui"))
 			if style.Script == "" {
-				span.Size = font.Size * .84
+				span.Style = mygostyle.Of(span.Style, mygostyle.FontSize(font.Size*.84))
 			}
-			span.Weight = max(span.Weight, 500)
-			span.Color = pg.InlineText
+			span.Style = mygostyle.Of(span.Style, mygostyle.FontWeight(mygostyle.Weight(max(int(mygostyle.Resolve(span.Style).FontWeight()), 500))))
+			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.InlineText))
 		}
 		if style.Code {
-			span.Font, span.Size, span.Background, span.Radius = "monospace", font.Size*.875, pg.InlineFill, 4
-			span.Color = pg.InlineText
+			span.Style = mygostyle.Of(span.Style, mygostyle.Font("monospace"), mygostyle.FontSize(font.Size*.875), mygostyle.Background(pg.InlineFill), mygostyle.Radius(4))
+			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.InlineText))
 		}
 		if style.Link != "" {
-			span.Color, span.Underline, span.DecorationColor = theme.Accent, style.Underline, theme.Accent.Alpha(.35)
+			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(theme.Accent), mygostyle.Underline(style.Underline), mygostyle.DecorationColor(theme.Accent.Alpha(.35)))
 		}
 		if c, ok := pg.TextColors[style.Color]; ok {
-			span.Color, span.DecorationColor = c, c
+			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(c), mygostyle.DecorationColor(c))
 		}
 		if !style.Kbd && style.Highlight != "" {
-			if style.Highlight == "light-yellow" && pg.HighlightDefault != (ui.Color{}) {
-				span.Background, span.Radius = pg.HighlightDefault, 2
+			if style.Highlight == "light-yellow" && pg.HighlightDefault != (mygostyle.Color{}) {
+				span.Style = mygostyle.Of(span.Style, mygostyle.Background(pg.HighlightDefault), mygostyle.Radius(2))
 			} else if c, ok := pg.Highlights[style.Highlight]; ok {
-				span.Background, span.Radius = c, 2
+				span.Style = mygostyle.Of(span.Style, mygostyle.Background(c), mygostyle.Radius(2))
 			}
 		}
 		switch {
 		case header:
 			if !style.Bold && !style.Kbd {
-				span.Weight = e.tableHeaderWeight()
+				span.Style = mygostyle.Of(span.Style, mygostyle.FontWeight(mygostyle.Weight(e.tableHeaderWeight())))
 			} else {
-				span.Weight = max(span.Weight, e.tableHeaderWeight())
+				span.Style = mygostyle.Of(span.Style, mygostyle.FontWeight(mygostyle.Weight(max(int(mygostyle.Resolve(span.Style).FontWeight()), e.tableHeaderWeight()))))
 			}
 		case b.Kind == "quote":
-			span.Color = pg.Caption
+			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.Caption))
 		case b.Kind == "task" && b.Checked:
-			span.Color, span.Strikethrough, span.DecorationColor = pg.TaskDone, true, pg.TaskDone
+			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.TaskDone), mygostyle.Strikethrough(true), mygostyle.DecorationColor(pg.TaskDone))
 		}
 		if style.Link == "" {
 			spans = append(spans, e.wikiSpans(span, run, b.Kind, font.Size, theme)...)
@@ -817,15 +819,15 @@ func (e *Editor) blockSpans(b *document.Block, font ui.Font, header bool, theme 
 func (e *Editor) shapeBlock(b *document.Block, key shapeStyle, shapeWidth float32, theme *ui.Theme) cachedShape {
 	font := key.font
 	spans := e.blockSpans(b, font, key.header, theme)
-	align := ui.Start
+	align := mygostyle.Start
 	if key.align == "center" {
-		align = ui.Center
+		align = mygostyle.Center
 	}
 	if key.align == "right" {
-		align = ui.End
+		align = mygostyle.End
 	}
 	if b.Kind == "math" || b.Kind == "image" {
-		align = ui.Center
+		align = mygostyle.Center
 	}
 	layoutWidth := shapeWidth
 	if key.noWrap {
@@ -840,7 +842,7 @@ func (e *Editor) shapeBlock(b *document.Block, key shapeStyle, shapeWidth float3
 	}
 }
 
-func (e *Editor) recordExactHeight(id string, width, height float32, font ui.Font, runs []document.Run) {
+func (e *Editor) recordExactHeight(id string, width, height float32, font textlayout.Font, runs []document.Run) {
 	if e.heightHints == nil {
 		e.heightHints = make(map[string]heightHint, 64)
 	}
@@ -856,7 +858,7 @@ func (e *Editor) recordExactHeight(id string, width, height float32, font ui.Fon
 // estimateBlockHeight predicts wrapped text height without invoking CoreText
 // or allocating span slices. Exact measurements and unchanged heuristic estimates
 // are reused via heightHints while content, font, and wrap width match.
-func (e *Editor) estimateBlockHeight(b *document.Block, font ui.Font, shapeWidth float32) float32 {
+func (e *Editor) estimateBlockHeight(b *document.Block, font textlayout.Font, shapeWidth float32) float32 {
 	if e.isCodeFolded(b) {
 		z := e.zoomFactor()
 		return codeFoldedCardHeight(z) + 8*z
@@ -1050,7 +1052,7 @@ func (e *Editor) ensureVisibleShaped(slack float32, theme *ui.Theme) {
 		return
 	}
 	for range maxMaterializePasses {
-		targets := e.collectUnshapedRows(e.Scroll.Y-slack, e.Scroll.Y+e.viewport+slack, false)
+		targets := e.collectUnshapedRows(e.Scroll.Y()-slack, e.Scroll.Y()+e.viewport+slack, false)
 		if len(targets) == 0 || e.materializeRows(targets, theme) == 0 {
 			return
 		}

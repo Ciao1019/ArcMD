@@ -349,7 +349,7 @@ func (a *App) closeActiveDocForTest() {
 
 func TestSpaceFolderUIEntryPoints(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1280, 780)
+	tt.Resize(1280, 780)
 
 	// 1. Default new space draft shows "打开已有文件夹…".
 	a.newSpaceForm()
@@ -395,11 +395,13 @@ func TestSpaceFolderUIEntryPoints(t *testing.T) {
 	// 3. Command palette exposes refresh, relocate, and external history toggle.
 	a.openPalette()
 	a.palette.query = "空间文件夹"
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("刷新当前空间文件夹") || !tt.HasText("更换当前空间文件夹…") {
 		t.Fatalf("palette missing space folder commands: %q", tt.Texts())
 	}
 	a.palette.open = false
+	a.modelChanged()
 	tt.Frame()
 
 	// 4. Space context menu exposes "刷新文件夹", "更换文件夹…", and "版本历史位置".
@@ -423,7 +425,7 @@ func TestSpaceFolderSnapshot(t *testing.T) {
 
 	t.Run("draft-linked-folder", func(t *testing.T) {
 		a, tt := newTestApp(t)
-		tt.SetSize(1240, 740)
+		tt.Resize(1240, 740)
 		a.newSpaceForm()
 		a.setDraftFolder(extDir)
 		settle(tt)
@@ -432,7 +434,7 @@ func TestSpaceFolderSnapshot(t *testing.T) {
 
 	t.Run("settings-spaces-linked", func(t *testing.T) {
 		a, tt := newTestApp(t)
-		tt.SetSize(1240, 760)
+		tt.Resize(1240, 760)
 		a.openFolderPathAsSpace(extDir)
 		a.submitSpace()
 		missingDir := filepath.Join(t.TempDir(), "DisconnectedNAS")
@@ -445,7 +447,7 @@ func TestSpaceFolderSnapshot(t *testing.T) {
 
 	t.Run("space-offline", func(t *testing.T) {
 		a, tt := newTestApp(t)
-		tt.SetSize(1240, 740)
+		tt.Resize(1240, 740)
 		a.openFolderPathAsSpace(extDir)
 		a.submitSpace()
 		sp := a.state.ActiveSpace()

@@ -13,12 +13,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pinyin"
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/egoist/mygo"
 	uiglass "github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -48,6 +51,7 @@ type pluginState struct {
 	settings    pluginSettingsState
 	sheet       pluginSheetState
 
+	catalogRevision uint64
 	registryURL     string
 	remoteCatalog   []plugin.Listing
 	registryLoading bool
@@ -313,6 +317,7 @@ func (a *App) fetchPluginRegistry(force bool) {
 		return
 	}
 	a.pluginsUI.registryLoading = true
+	a.modelChanged()
 	a.pluginsUI.registryErr = ""
 
 	client := a.pluginsUI.httpClient
@@ -320,6 +325,8 @@ func (a *App) fetchPluginRegistry(force bool) {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
 	finish := func(idx *plugin.Index, err error) {
+		a.pluginsUI.catalogRevision++
+		defer a.modelChanged()
 		a.pluginsUI.registryLoading = false
 		if err != nil {
 			a.pluginsUI.registryErr = err.Error()
@@ -382,52 +389,59 @@ func shortCommandLabel(pluginName, cmdTitle string) string {
 }
 
 // libraryPlugins renders the Library -> Plugins page.
-func (a *App) libraryPlugins(c *ui.Context) {
+func (a *App) libraryPlugins() {
+	c := ui.Current()
 	t := c.Theme()
 	ink := libraryInk(t)
 
-	ui.Row(c.Key("plugins-bar")).Height(36).Shrink(0).Margin(10, 8, 4, 7).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Row(c.Key("plugins-search")).Height(36).Grow(1).MinWidth(0).Radius(10).PaddingX(12).Gap(10).
-			AlignItems(ui.Center).Background(librarySearch(t)).Children(func() {
-			ui.Icon(c, iconSearch).FontSize(14).TextColor(ink.Alpha(0.5))
-			a.textInput(c.Key("plugins-query"), &a.pluginsUI.query).Grow(1).MinWidth(0).Height(24).Padding(0).
-				Placeholder(i18n.T("搜索插件…")).Label(i18n.T("搜索插件")).TextColor(ink.Alpha(0.82)).
-				Background(ui.Transparent).Border(0, ui.Transparent).FontSize(13)
+	ui.Row().Key("plugins-bar").Style(style.Height(36), style.NoShrink(true), style.Margin(10, 8, 4, 7), style.Gap(6), style.Align(style.Center)).Children(func() {
+		ui.Row().Key("plugins-search").Style(style.Height(36), style.Grow(1), style.MinWidth(0), style.Radius(10), style.Padding(0, 12, 0, 12), style.Gap(10), style.Align(style.Center), style.Background(librarySearch(t))).Children(func() {
+			ui.Icon(iconSearch).Style(style.FontSize(14), style.TextColor(ink.Alpha(0.5)))
+			a.textInput(&a.pluginsUI.query).Placeholder(i18n.T("搜索插件…")).Style(style.Grow(1), style.MinWidth(0), style.Height(24), style.Padding(0), style.TextColor(ink.Alpha(0.82)), style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent), style.FontSize(13)).Label(i18n.T("搜索插件"))
+
 		})
-		addBtn := ui.Box(c.Key("plugins-install-local")).Size(36, 36).Shrink(0).Radius(10).Center().
-			Background(librarySearch(t)).Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
+		addBtn := ui.Box().Key("plugins-install-local").Style(style.Width(36), style.Height(36)).Style(style.NoShrink(true), style.Radius(10), style.Align(style.Center), style.Justify(style.Center), style.Background(librarySearch(t)), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).
 			Label(i18n.T("从本地安装插件…")).Tooltip(i18n.T("从本地安装插件 (.zip)"))
-		if addBtn.Hovered() {
-			addBtn.Background(hoverFill(t))
-		}
+		addBtn.Style(style.Hover(style.Background(hoverFill(t))))
 		addBtn.Children(func() {
-			ui.Icon(c, iconPlus).FontSize(15).TextColor(ink.Alpha(0.75))
+			ui.Icon(iconPlus).Style(style.FontSize(15), style.TextColor(ink.Alpha(0.75)))
 		})
-		if addBtn.Clicked() {
+		addBtn.OnClick(func() {
 			a.pickLocalPluginArchive()
-		}
+		})
 		if a.pluginRegistryURL() != "" {
-			refBtn := ui.Box(c.Key("plugins-refresh")).Size(36, 36).Shrink(0).Radius(10).Center().
-				Background(librarySearch(t)).Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
-				Disabled(a.pluginsUI.registryLoading).
+			refBtn := ui.Box().Key("plugins-refresh").Style(style.Width(36), style.Height(36)).Style(style.NoShrink(true), style.Radius(10), style.Align(style.Center), style.Justify(style.Center), style.Background(librarySearch(t)), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).
+				Disabled(func() bool { a.watchModel(); return a.pluginsUI.registryLoading }).
 				Label(i18n.T("刷新插件列表")).Tooltip(i18n.T("刷新插件列表"))
-			if refBtn.Hovered() && !a.pluginsUI.registryLoading {
-				refBtn.Background(hoverFill(t))
+			if !a.pluginsUI.registryLoading {
+				refBtn.Style(style.Hover(style.Background(hoverFill(t))))
 			}
 			refCol := ink.Alpha(0.75)
 			if a.pluginsUI.registryLoading {
 				refCol = ink.Alpha(0.35)
 			}
 			refBtn.Children(func() {
-				ui.Icon(c, iconRefresh).FontSize(15).TextColor(refCol)
+				ui.Icon(iconRefresh).Style(style.FontSize(15), style.TextColor(refCol))
 			})
-			if refBtn.Clicked() {
+			refBtn.OnClick(func() {
 				a.fetchPluginRegistry(true)
-			}
+			})
 		}
 	})
 
-	words := strings.Fields(strings.ToLower(a.pluginsUI.query))
+	type listKey struct {
+		query, failure string
+		revision       uint64
+		loading        bool
+	}
+	ui.DynamicOn(func() listKey {
+		a.watchModel()
+		return listKey{a.pluginsUI.query, a.pluginsUI.registryErr, a.pluginsUI.catalogRevision, a.pluginsUI.registryLoading}
+	}, func(k listKey) { a.pluginList(k.query, t, ink) })
+}
+
+func (a *App) pluginList(query string, t *ui.Theme, ink style.Color) {
+	words := strings.Fields(strings.ToLower(query))
 	matches := func(name, desc, id string) bool {
 		if len(words) == 0 {
 			return true
@@ -463,148 +477,133 @@ func (a *App) libraryPlugins(c *ui.Context) {
 	hasCatalogSection := len(shownRemote) > 0 || a.pluginsUI.registryLoading || a.pluginsUI.registryErr != ""
 	if len(shownInstalled) == 0 && len(a.brokenPlugins) == 0 && !hasCatalogSection {
 		if len(words) > 0 {
-			ui.Text(c, i18n.T("没有符合搜索的插件")).FontSize(13).TextColor(ink.Alpha(0.55)).
-				AlignSelf(ui.Center).Margin(24, 0, 0, 0)
+			ui.Text(i18n.T("没有符合搜索的插件")).Style(style.FontSize(13), style.TextColor(ink.Alpha(0.55)), style.AlignSelf(style.Center), style.Margin(24, 0, 0, 0))
 			return
 		}
-		libraryEmpty(c, iconPlugins, i18n.T("暂无插件"), i18n.T("点击右上角 + 安装本地 .zip 插件包。"))
+		libraryEmpty(iconPlugins, i18n.T("暂无插件"), i18n.T("点击右上角 + 安装本地 .zip 插件包。"))
 		return
 	}
 
-	ui.Scroll(c.Key("plugins-list")).Grow(1).MinHeight(0).Padding(4, 8, 12, 8).Gap(8).Children(func() {
+	ui.ScrollView().Key("plugins-list").Style(style.Grow(1), style.MinHeight(0), style.Padding(4, 8, 12, 8), style.Gap(8)).Children(func() {
 		if len(shownInstalled) > 0 {
-			ui.Text(c, i18n.T("已安装")).FontSize(12).FontWeight(600).TextColor(ink.Alpha(0.6)).Padding(4, 4, 0, 4)
+			ui.Text(i18n.T("已安装")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(ink.Alpha(0.6)), style.Padding(4, 4, 0, 4))
 			for _, p := range shownInstalled {
-				a.installedPluginCard(c, p)
+				ui.DynamicOn(func() pluginRunState { a.watchModel(); return *a.pluginRunState(p.Manifest.ID) }, func(pluginRunState) { a.installedPluginCard(p) })
 			}
 		}
 		if len(a.brokenPlugins) > 0 && len(words) == 0 {
-			ui.Text(c, i18n.T("损毁的插件")).FontSize(12).FontWeight(600).TextColor(t.Danger).Padding(6, 4, 0, 4)
+			ui.Text(i18n.T("损毁的插件")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Danger), style.Padding(6, 4, 0, 4))
 			for _, b := range a.brokenPlugins {
-				card := ui.Column(c.Key("broken-"+filepath.Base(b.Dir))).Padding(10, 12).Gap(4).Radius(14).
-					Material(uiglass.Blur{Radius: 16}).
-					Shadow(0, 6, 18, -4, pluginCardShadow(t)).
-					Border(1, t.Danger.Alpha(0.35))
+				card := ui.Column().Key("broken-"+filepath.Base(b.Dir)).Style(style.Padding(10, 12), style.Gap(4), style.Radius(14), style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: -4, Color: pluginCardShadow(t)}), style.BorderWidth(1), style.BorderColor(style.Palette.Danger.Alpha(0.35))).Material(uiglass.Blur{Radius: 16})
+
 				card.Draw(func(pt *ui.Painter, r ui.Rect) { paintPluginGlassCard(pt, t, r, 14) })
 				card.Children(func() {
-					ui.Text(c, filepath.Base(b.Dir)).FontSize(13).FontWeight(600).TextColor(ink.Alpha(0.88))
-					ui.Text(c, b.Err.Error()).FontSize(11).TextColor(t.Danger)
+					ui.Text(filepath.Base(b.Dir)).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(ink.Alpha(0.88)))
+					ui.Text(b.Err.Error()).Style(style.FontSize(11), style.TextColor(style.Palette.Danger))
 				})
 			}
 		}
 		if hasCatalogSection {
-			ui.Text(c, i18n.T("官方插件")).FontSize(12).FontWeight(600).TextColor(ink.Alpha(0.6)).Padding(6, 4, 0, 4)
+			ui.Text(i18n.T("官方插件")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(ink.Alpha(0.6)), style.Padding(6, 4, 0, 4))
 			for _, listing := range shownRemote {
-				a.remoteCatalogPluginCard(c, listing)
+				a.remoteCatalogPluginCard(listing)
 			}
 			if a.pluginsUI.registryLoading {
-				ui.Text(c, i18n.T("正在获取远程插件列表…")).FontSize(12).TextColor(ink.Alpha(0.55)).Padding(2, 4)
+				ui.Text(i18n.T("正在获取远程插件列表…")).Style(style.FontSize(12), style.TextColor(ink.Alpha(0.55)), style.Padding(2, 4))
 			} else if a.pluginsUI.registryErr != "" {
-				ui.Column(c.Key("plugin-registry-error")).Gap(8).Padding(2, 4).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, fmt.Sprintf(i18n.T("获取插件市场失败：%v"), a.pluginsUI.registryErr)).
-						FontSize(12).TextColor(t.Danger.Alpha(0.85))
-					if pluginGlassButton(c, "retry-plugin-registry", i18n.T("重试"), i18n.T("重试"), false).Clicked() {
+				ui.Column().Key("plugin-registry-error").Style(style.Gap(8), style.Padding(2, 4), style.Align(style.Start)).Children(func() {
+					ui.Textf(i18n.T("获取插件市场失败：%v"), a.pluginsUI.registryErr).
+						Style(style.FontSize(12), style.TextColor(style.Palette.Danger.Alpha(0.85)))
+					pluginGlassButton("retry-plugin-registry", i18n.T("重试"), i18n.T("重试"), false).OnClick(func() {
 						a.fetchPluginRegistry(true)
-					}
+					})
 				})
 			}
 		}
 	})
 }
 
-func pluginGlassCard(c *ui.Context, key string) ui.Element {
+func pluginGlassCard(key string) ui.Element {
+	c := ui.Current()
 	t := c.Theme()
-	card := ui.Column(c.Key(key)).Padding(12, 13).Gap(9).Radius(14).
-		Material(uiglass.Blur{Radius: 18}).
-		BorderWidth(1).BorderLinearGradient(pluginCardRimGradient(t)).
-		Shadow(0, 6, 18, -4, pluginCardShadow(t))
+	card := ui.Column().Key(key).Style(style.Padding(12, 13), style.Gap(9), style.Radius(14), style.BorderWidth(1), style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: -4, Color: pluginCardShadow(t)})).Material(uiglass.Blur{Radius: 18}).
+		Style(ui.BorderGradient(pluginCardRimGradient(t)))
+
 	card.Draw(func(pt *ui.Painter, r ui.Rect) {
 		paintPluginGlassCard(pt, t, r, 14)
 	})
 	return card
 }
 
-func pluginGlassIconTile(c *ui.Context, icon *ui.SVG, color ui.Color) {
+func pluginGlassIconTile(icon *ui.SVG, color style.Color) {
+	c := ui.Current()
 	t := c.Theme()
-	ui.Box(c).Size(34, 34).Shrink(0).Radius(9).Center().
-		LinearGradient(pluginTileSheen(t)).
-		BorderWidth(1).BorderLinearGradient(pluginTileRim(t)).
-		Shadow(0, 2, 6, -1, pluginCardShadow(t)).Children(func() {
-		ui.Icon(c, icon).FontSize(16).TextColor(color)
-	})
+	ui.Box().Style(style.Width(34), style.Height(34)).Style(style.NoShrink(true), style.Radius(9), style.Align(style.Center), style.Justify(style.Center), ui.GradientFill(pluginTileSheen(t)), style.BorderWidth(1), style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 6, Spread: -1, Color: pluginCardShadow(t)})).Style(ui.BorderGradient(pluginTileRim(t))).
+		Children(func() {
+			ui.Icon(icon).Style(style.FontSize(16), style.TextColor(color))
+		})
 }
 
-func pluginGlassButton(c *ui.Context, key, text, label string, disabled bool) ui.Element {
+func pluginGlassButton(key, text, label string, disabled bool) ui.Element {
+	c := ui.Current()
 	t := c.Theme()
 	ink := libraryInk(t)
 	if label == "" {
 		label = text
 	}
-	b := ui.Row(c.Key(key)).Height(28).PaddingX(12).Radius(9).Center().
+	b := ui.Row().Key(key).Style(style.Height(28), style.Padding(0, 12, 0, 12), style.Radius(9), style.Align(style.Center), style.Justify(style.Center)).
 		Focusable().Role(ui.RoleButton).Label(label).Disabled(disabled)
 	textCol := ink.Alpha(0.86)
 	if disabled {
-		b.LinearGradient(pluginButtonSheen(t, false, false)).Opacity(0.5).
-			BorderWidth(1).BorderLinearGradient(pluginButtonRimGradient(t))
+		b.Style(ui.GradientFill(pluginButtonSheen(t, false, false))).Style(ui.LiveOpacity(0.5)).
+			Style(style.BorderWidth(1)).Style(ui.BorderGradient(pluginButtonRimGradient(t)))
 		textCol = ink.Alpha(0.5)
 	} else {
-		b.Cursor(ui.CursorPointer)
-		b.LinearGradient(pluginButtonSheen(t, b.Hovered(), b.Pressed())).
-			BorderWidth(1).BorderLinearGradient(pluginButtonRimGradient(t)).
-			Shadow(0, 2, 5, -1, pluginCardShadow(t))
+		b.Style(style.Cursor(style.CursorPointer))
+		b.Style(ui.GradientFill(pluginButtonSheen(t, false, false)), style.Hover(ui.GradientFill(pluginButtonSheen(t, true, false))), style.Pressed(ui.GradientFill(pluginButtonSheen(t, true, true)))).
+			Style(style.BorderWidth(1)).Style(ui.BorderGradient(pluginButtonRimGradient(t))).
+			Style(style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 5, Spread: -1, Color: pluginCardShadow(t)}))
 	}
 	b.Children(func() {
-		ui.Text(c, text).FontSize(12.5).FontWeight(500).TextColor(textCol).NoWrap()
+		ui.Text(text).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(textCol), style.NoWrap(true))
 	})
 	return b
 }
 
-func (a *App) installedPluginCard(c *ui.Context, p *plugin.Installed) {
+func (a *App) installedPluginCard(p *plugin.Installed) {
+	c := ui.Current()
 	t := c.Theme()
 	ink := libraryInk(t)
 	m := p.Manifest
 	name := i18n.T(m.Name)
 	st := a.pluginRunState(m.ID)
 
-	pluginGlassCard(c, "installed-"+m.ID).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+	pluginGlassCard("installed-" + m.ID).Children(func() {
+		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 			iconCol := ink.Alpha(0.45)
 			if p.Enabled {
-				iconCol = t.Accent
+				iconCol = style.Palette.Accent
 			}
-			pluginGlassIconTile(c, pluginIconSVG(m.Icon), iconCol)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1.5).Children(func() {
-				ui.Text(c, name).FontSize(14).FontWeight(600).TextColor(ink.Alpha(0.92)).SingleLine()
-				ui.Text(c, "v"+m.Version).FontSize(11).TextColor(ink.Alpha(0.52)).SingleLine()
+			pluginGlassIconTile(pluginIconSVG(m.Icon), iconCol)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1.5)).Children(func() {
+				ui.Text(name).Style(style.FontSize(14), style.FontWeight(600), style.TextColor(ink.Alpha(0.92)), style.SingleLine(true))
+				ui.Text("v"+m.Version).Style(style.FontSize(11), style.TextColor(ink.Alpha(0.52)), style.SingleLine(true))
 			})
-			if a.pluginsUI.enabledBufs == nil {
-				a.pluginsUI.enabledBufs = map[string]*bool{}
-			}
-			buf := a.pluginsUI.enabledBufs[m.ID]
-			if buf == nil {
-				v := p.Enabled
-				buf = &v
-				a.pluginsUI.enabledBufs[m.ID] = buf
-			} else {
-				*buf = p.Enabled
-			}
-			ui.Switch(c.Key("toggle-"+m.ID), buf).Label(i18n.T("启用 ") + name)
-			if *buf != p.Enabled {
-				a.setPluginEnabled(m.ID, *buf)
-			}
+			enabled := ui.NewSignal(p.Enabled)
+			ui.Switch(enabled, "").Key("toggle-" + m.ID).Label(i18n.T("启用 ") + name).OnChange(func() { a.setPluginEnabled(m.ID, enabled.Peek()) })
 		})
 		if m.Description != "" {
-			ui.Text(c, i18n.T(m.Description)).FontSize(12).LineHeight(1.48).TextColor(ink.Alpha(0.72))
+			ui.Text(i18n.T(m.Description)).Style(style.FontSize(12), style.LineHeight(1.48), style.TextColor(ink.Alpha(0.72)))
 		}
 		switch {
 		case st.busy:
-			ui.Text(c, i18n.T("正在执行…")).FontSize(12).TextColor(t.Accent)
+			ui.Text(i18n.T("正在执行…")).Style(style.FontSize(12), style.TextColor(style.Palette.Accent))
 		case st.err != "":
-			ui.Text(c, st.err).FontSize(12).TextColor(t.Danger)
+			ui.Text(st.err).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 		case st.status != "":
-			ui.Text(c, st.status).FontSize(12).TextColor(ink.Alpha(0.65))
+			ui.Text(st.status).Style(style.FontSize(12), style.TextColor(ink.Alpha(0.65)))
 		}
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 			if p.Enabled {
 				for _, pc := range m.Contributes.Commands {
 					if !pc.Primary {
@@ -612,79 +611,80 @@ func (a *App) installedPluginCard(c *ui.Context, p *plugin.Installed) {
 					}
 					cmd := pc
 					btnLabel := i18n.T(shortCommandLabel(m.Name, cmd.Title))
-					if pluginGlassButton(c, "primary-"+m.ID+"-"+cmd.ID, btnLabel, "", st.busy).Clicked() {
+					pluginGlassButton("primary-"+m.ID+"-"+cmd.ID, btnLabel, "", st.busy).OnClick(func() {
 						a.runPluginCommand(p, cmd.ID, nil, false)
-					}
+					})
 					break
 				}
 				if m.ID == cloudSyncPluginID {
-					if pluginGlassButton(c, "git-"+m.ID, i18n.T("变更"), i18n.T("查看变更与冲突"), false).Clicked() {
+					pluginGlassButton("git-"+m.ID, i18n.T("变更"), i18n.T("查看变更与冲突"), false).OnClick(func() {
 						a.openGitChanges()
-					}
+					})
 				}
 				if len(m.Contributes.Settings) > 0 {
-					if pluginGlassButton(c, "settings-"+m.ID, i18n.T("设置…"), name+" "+i18n.T("设置"), false).Clicked() {
+					pluginGlassButton("settings-"+m.ID, i18n.T("设置…"), name+" "+i18n.T("设置"), false).OnClick(func() {
 						a.openPluginSettings(m.ID)
-					}
+					})
 				}
 			} else {
-				ui.Text(c, i18n.T("已停用")).FontSize(12).TextColor(ink.Alpha(0.45))
+				ui.Text(i18n.T("已停用")).Style(style.FontSize(12), style.TextColor(ink.Alpha(0.45)))
 			}
-			ui.Spacer(c)
-			a.menuButton(c, iconButton(c, "menu-"+m.ID, iconEllipsis, name+i18n.T(" 的菜单"), i18n.T("更多"), false).Size(28, 28),
-				func(menu *ui.Menu) {
+			ui.Spacer()
+			a.menuButton(iconButton("menu-"+m.ID, iconEllipsis, name+i18n.T(" 的菜单"), i18n.T("更多"), false).Style(style.Width(28), style.Height(28)),
+				func(menu *editor.PopupMenu) {
 					if p.Enabled {
 						for _, pc := range m.Contributes.Commands {
 							cmd := pc
-							if menuItem(menu, iconPlugins, i18n.T(cmd.Title)).Disabled(st.busy).Chosen() {
+							menuItem(menu, iconPlugins, i18n.T(cmd.Title)).Disabled(st.busy).OnClick(func() {
 								a.runPluginCommand(p, cmd.ID, nil, false)
-							}
+							})
 						}
 						if len(m.Contributes.Settings) > 0 {
-							if menuItem(menu, iconSettings, i18n.T("设置…")).Chosen() {
+							menuItem(menu, iconSettings, i18n.T("设置…")).OnClick(func() {
 								a.openPluginSettings(m.ID)
-							}
+							})
 						}
 						menu.Separator()
 					}
-					if menuItem(menu, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
+					menuItem(menu, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
 						revealDir(p.Dir)
-					}
-					if menuDangerItem(menu, iconTrash, i18n.T("卸载插件")).Chosen() {
+					})
+					menuDangerItem(menu, iconTrash, i18n.T("卸载插件")).OnClick(func() {
 						a.uninstallPlugin(m.ID)
-					}
+					})
 				})
 		})
 	})
 }
 
-func (a *App) remoteCatalogPluginCard(c *ui.Context, listing plugin.Listing) {
-	a.catalogPluginCardView(c, listing.ID, listing.Name, listing.Version, listing.Author, listing.Description, listing.Icon, func() {
+func (a *App) remoteCatalogPluginCard(listing plugin.Listing) {
+	a.catalogPluginCardView(listing.ID, listing.Name, listing.Version, listing.Author, listing.Description, listing.Icon, func() {
 		a.promptInstallRemotePlugin(listing)
 	})
 }
 
-func (a *App) catalogPluginCardView(c *ui.Context, id, rawName, version, author, desc, icon string, onInstall func()) {
+func (a *App) catalogPluginCardView(id, rawName, version, author, desc, icon string, onInstall func()) {
+	c := ui.Current()
 	ink := libraryInk(c.Theme())
 	name := i18n.T(rawName)
 
-	pluginGlassCard(c, "catalog-"+id).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			pluginGlassIconTile(c, pluginIconSVG(icon), c.Theme().Accent)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1.5).Children(func() {
-				ui.Text(c, name).FontSize(14).FontWeight(600).TextColor(ink.Alpha(0.92)).SingleLine()
+	pluginGlassCard("catalog-" + id).Children(func() {
+		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+			pluginGlassIconTile(pluginIconSVG(icon), style.Palette.Accent)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1.5)).Children(func() {
+				ui.Text(name).Style(style.FontSize(14), style.FontWeight(600), style.TextColor(ink.Alpha(0.92)), style.SingleLine(true))
 				meta := "v" + version
 				if author != "" {
 					meta += " · " + author
 				}
-				ui.Text(c, meta).FontSize(11).TextColor(ink.Alpha(0.54)).SingleLine()
+				ui.Text(meta).Style(style.FontSize(11), style.TextColor(ink.Alpha(0.54)), style.SingleLine(true))
 			})
-			if pluginGlassButton(c, "install-"+id, i18n.T("安装"), i18n.T("安装 ")+name, false).Clicked() {
+			pluginGlassButton("install-"+id, i18n.T("安装"), i18n.T("安装 ")+name, false).OnClick(func() {
 				onInstall()
-			}
+			})
 		})
 		if desc != "" {
-			ui.Text(c, i18n.T(desc)).FontSize(12).LineHeight(1.48).TextColor(ink.Alpha(0.72))
+			ui.Text(i18n.T(desc)).Style(style.FontSize(12), style.LineHeight(1.48), style.TextColor(ink.Alpha(0.72)))
 		}
 	})
 }
@@ -769,6 +769,7 @@ func (a *App) confirmInstallPlugin() {
 		return
 	}
 	finish := func(inst *plugin.Installed, err error) {
+		defer a.modelChanged()
 		st.downloading = false
 		if err != nil {
 			st.err = err.Error()
@@ -799,6 +800,7 @@ func (a *App) confirmInstallPlugin() {
 		return
 	}
 	st.downloading = true
+	a.modelChanged()
 	st.err = ""
 	listing := st.listing
 	client := a.pluginsUI.httpClient
@@ -1022,73 +1024,74 @@ func (a *App) removePluginSecret(fieldID string) {
 	}
 }
 
-func (a *App) pluginInstallConfirmView(c *ui.Context) {
+func (a *App) pluginInstallConfirmView() {
 	st := &a.pluginsUI.install
 	if !st.open || st.manifest == nil {
 		return
 	}
 	m := st.manifest
 	name := i18n.T(m.Name)
-	a.spaceModal(c, "plugin-install-confirm", &st.open, func(t *ui.Theme) {
-		ui.Column(c.Key("plugin-install-body")).Width(420).Gap(14).Children(func() {
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(36, 36).Shrink(0).Radius(9).Center().Background(t.Accent.Alpha(0.14)).Children(func() {
-					ui.Icon(c, pluginIconSVG(m.Icon)).FontSize(18).TextColor(t.Accent)
+	a.spaceModal("plugin-install-confirm", &st.open, func(t *ui.Theme) {
+		ui.Column().Key("plugin-install-body").Style(style.Width(420), style.Gap(14)).Children(func() {
+			ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+				ui.Box().Style(style.Width(36), style.Height(36)).Style(style.NoShrink(true), style.Radius(9), style.Align(style.Center), style.Justify(style.Center), style.Background(t.Accent.Alpha(0.14))).Children(func() {
+					ui.Icon(pluginIconSVG(m.Icon)).Style(style.FontSize(18), style.TextColor(t.Accent))
 				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, name).FontSize(18).FontWeight(600)
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+					ui.Text(name).Style(style.FontSize(18), style.FontWeight(600))
 					meta := "v" + m.Version
 					if m.Author != "" {
 						meta += " · " + m.Author
 					}
-					ui.Text(c, meta).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(meta).Style(style.FontSize(12), style.TextColor(t.TextMuted))
 				})
 			})
 			if m.Description != "" {
-				ui.Text(c, i18n.T(m.Description)).FontSize(13).LineHeight(1.5).TextColor(t.TextMuted)
+				ui.Text(i18n.T(m.Description)).Style(style.FontSize(13), style.LineHeight(1.5), style.TextColor(t.TextMuted))
 			}
-			settingsGroup(c, "plugin-perms", func() {
-				ui.Text(c, i18n.T("此插件请求以下权限：")).FontSize(12).FontWeight(600).TextColor(t.TextMuted).Padding(10, 12, 4, 12)
+			settingsGroup("plugin-perms", func() {
+				ui.Text(i18n.T("此插件请求以下权限：")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(t.TextMuted), style.Padding(10, 12, 4, 12))
 				if len(m.Permissions) == 0 {
-					ui.Text(c, i18n.T("此插件不请求额外系统权限。")).FontSize(13).Padding(4, 12, 10, 12)
+					ui.Text(i18n.T("此插件不请求额外系统权限。")).Style(style.FontSize(13), style.Padding(4, 12, 10, 12))
 					return
 				}
 				for i, perm := range m.Permissions {
 					if i > 0 {
-						ui.Box(c).Height(1).Margin(0, 12).Background(t.Text.Alpha(0.06))
+						ui.Box().Style(style.Height(1), style.Margin(0, 12), style.Background(t.Text.Alpha(0.06)))
 					}
-					ui.Row(c.Key(string(perm))).Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconCheck).FontSize(13).TextColor(t.Accent)
-						ui.Text(c, pluginPermissionLabel(perm)).FontSize(13).Grow(1).MinWidth(0)
+					ui.Row().Key(string(perm)).Style(style.Padding(8, 12), style.Gap(8), style.Align(style.Center)).Children(func() {
+						ui.Icon(iconCheck).Style(style.FontSize(13), style.TextColor(t.Accent))
+						ui.Text(pluginPermissionLabel(perm)).Style(style.FontSize(13), style.Grow(1), style.MinWidth(0))
 					})
 				}
 			})
 			if m.Runtime == plugin.RuntimeProcess {
-				ui.Text(c, i18n.T("注意：此插件以本机进程运行，拥有你的系统用户权限。")).FontSize(12).TextColor(t.Danger)
+				ui.Text(i18n.T("注意：此插件以本机进程运行，拥有你的系统用户权限。")).Style(style.FontSize(12), style.TextColor(t.Danger))
 			}
-			if st.err != "" {
-				ui.Text(c, st.err).FontSize(12).TextColor(t.Danger)
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if a.button(c, "cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
+			ui.Text(func() string { a.watchModel(); return st.err }).Style(style.FontSize(12), style.TextColor(t.Danger)).Hidden(func() bool { a.watchModel(); return st.err == "" })
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				a.button("cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(func() {
 					*st = pluginInstallState{}
-				}
-				label := i18n.T("安装并启用")
-				if len(st.archive) == 0 && st.listing.Download != "" {
-					label = i18n.T("下载并安装")
-					if st.downloading {
-						label = i18n.T("正在下载…")
+				})
+				modelView(a, func() bool { return st.downloading }, func() {
+					label := i18n.T("安装并启用")
+					if len(st.archive) == 0 && st.listing.Download != "" {
+						label = i18n.T("下载并安装")
+						if st.downloading {
+							label = i18n.T("正在下载…")
+						}
 					}
-				}
-				if a.button(c, "confirm", label, sbtnPrimary, st.downloading).Clicked() {
-					a.confirmInstallPlugin()
-				}
+					a.button("confirm", label, sbtnPrimary, st.downloading).OnClick(func() {
+						a.confirmInstallPlugin()
+					})
+				})
 			})
 		})
 	})
 }
 
-func (a *App) pluginSettingsView(c *ui.Context) {
+func (a *App) pluginSettingsView() {
+	c := ui.Current()
 	ss := &a.pluginsUI.settings
 	if !ss.open {
 		return
@@ -1098,74 +1101,89 @@ func (a *App) pluginSettingsView(c *ui.Context) {
 		ss.open = false
 		return
 	}
-	w, h := c.Size()
+
+	w, h := c.Size().Get().Width, c.Size().Get().Height
 	m := p.Manifest
 	name := i18n.T(m.Name)
 	st := a.pluginRunState(m.ID)
 
-	a.spaceModal(c, "plugin-settings-"+m.ID, &ss.open, func(t *ui.Theme) {
-		ui.Column(c.Key("plugin-settings-body")).Size(min(540, w-t.Space(20)), min(560, h-t.Space(20))).Gap(12).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(32, 32).Shrink(0).Radius(8).Center().Background(t.Accent.Alpha(0.14)).Children(func() {
-					ui.Icon(c, pluginIconSVG(m.Icon)).FontSize(16).TextColor(t.Accent)
+	a.spaceModal("plugin-settings-"+m.ID, &ss.open, func(t *ui.Theme) {
+		ui.Column().Key("plugin-settings-body").Style(style.Width(min(540, w-t.Space(20))), style.Height(min(560, h-t.Space(20)))).Style(style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Box().Style(style.Width(32), style.Height(32)).Style(style.NoShrink(true), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Background(t.Accent.Alpha(0.14))).Children(func() {
+					ui.Icon(pluginIconSVG(m.Icon)).Style(style.FontSize(16), style.TextColor(t.Accent))
 				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, name+i18n.T("设置")).FontSize(18).FontWeight(600)
-					ui.Text(c, "v"+m.Version).FontSize(12).TextColor(t.TextMuted)
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+					ui.Text(name+i18n.T("设置")).Style(style.FontSize(18), style.FontWeight(600))
+					ui.Text("v"+m.Version).Style(style.FontSize(12), style.TextColor(t.TextMuted))
 				})
-				if iconButton(c, "close", iconX, i18n.T("关闭"), i18n.T("关闭"), false).Size(28, 28).Clicked() {
+				iconButton("close", iconX, i18n.T("关闭"), i18n.T("关闭"), false).Style(style.Width(28), style.Height(28)).OnClick(func() {
 					a.savePendingPluginSecrets()
 					ss.open = false
-				}
+				})
 			})
 
-			ui.Scroll(c.Key("plugin-settings-scroll")).Grow(1).MinHeight(0).Padding(2, 4, 2, 0).Gap(12).Children(func() {
-				type fieldGroup struct {
-					name   string
-					fields []plugin.SettingField
-				}
-				var groups []fieldGroup
-				groupIndex := map[string]int{}
-				for _, f := range m.Contributes.Settings {
-					if !whenMatches(f.When, ss.values) {
-						continue
-					}
-					gName := f.Group
-					if gName == "" {
-						gName = i18n.T("通用")
-					}
-					idx, ok := groupIndex[gName]
-					if !ok {
-						idx = len(groups)
-						groupIndex[gName] = idx
-						groups = append(groups, fieldGroup{name: gName})
-					}
-					groups[idx].fields = append(groups[idx].fields, f)
-				}
-
-				for _, grp := range groups {
-					ui.Text(c, i18n.T(grp.name)).FontSize(13).FontWeight(600).TextColor(t.TextMuted).Padding(4, 2, 0, 2)
-					settingsGroup(c, "grp-"+grp.name, func() {
-						for i, f := range grp.fields {
-							if i > 0 {
-								ui.Box(c).Height(1).Margin(0, 12).Background(t.Text.Alpha(0.06))
-							}
-							a.pluginSettingRow(c, f)
+			ui.ScrollView().Key("plugin-settings-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, 4, 2, 0), style.Gap(12)).Children(func() {
+				ui.DynamicOn(func() string {
+					a.watchModel()
+					var visible strings.Builder
+					for _, f := range m.Contributes.Settings {
+						if whenMatches(f.When, ss.values) {
+							visible.WriteString(f.ID)
+							visible.WriteByte(0)
 						}
-					})
-				}
+					}
+					return visible.String()
+				}, func(string) {
+					type fieldGroup struct {
+						name   string
+						fields []plugin.SettingField
+					}
+					var groups []fieldGroup
+					groupIndex := map[string]int{}
+					for _, f := range m.Contributes.Settings {
+						if !whenMatches(f.When, ss.values) {
+							continue
+						}
+						gName := f.Group
+						if gName == "" {
+							gName = i18n.T("通用")
+						}
+						idx, ok := groupIndex[gName]
+						if !ok {
+							idx = len(groups)
+							groupIndex[gName] = idx
+							groups = append(groups, fieldGroup{name: gName})
+						}
+						groups[idx].fields = append(groups[idx].fields, f)
+					}
 
-				if st.err != "" {
-					ui.Text(c, st.err).FontSize(12).TextColor(t.Danger).Selectable()
-				} else if st.status != "" {
-					ui.Text(c, st.status).FontSize(12).TextColor(t.TextMuted)
-				}
-				if ss.err != "" {
-					ui.Text(c, ss.err).FontSize(12).TextColor(t.Danger)
-				}
+					for _, grp := range groups {
+						ui.Text(i18n.T(grp.name)).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(t.TextMuted), style.Padding(4, 2, 0, 2))
+						settingsGroup("grp-"+grp.name, func() {
+							for i, f := range grp.fields {
+								if i > 0 {
+									ui.Box().Style(style.Height(1), style.Margin(0, 12), style.Background(t.Text.Alpha(0.06)))
+								}
+								a.pluginSettingRow(f)
+							}
+						})
+					}
+
+				})
+				ui.DynamicOn(func() [3]string { a.watchModel(); return [3]string{st.err, st.status, ss.err} }, func([3]string) {
+					if st.err != "" {
+						ui.Text(st.err).Style(style.FontSize(12), style.TextColor(t.Danger)).Selectable()
+					} else if st.status != "" {
+						ui.Text(st.status).Style(style.FontSize(12), style.TextColor(t.TextMuted))
+					}
+					if ss.err != "" {
+						ui.Text(ss.err).Style(style.FontSize(12), style.TextColor(t.Danger))
+					}
+				})
 			})
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				for _, pc := range m.Contributes.Commands {
 					if !pc.InSettings {
 						continue
@@ -1173,32 +1191,31 @@ func (a *App) pluginSettingsView(c *ui.Context) {
 					cmd := pc
 					label := i18n.T(shortCommandLabel(m.Name, cmd.Title))
 					if cmd.Primary {
-						if a.button(c, "cmd-"+cmd.ID, label, sbtnPrimary, st.busy || !p.Enabled).Clicked() {
+						a.button("cmd-"+cmd.ID, label, sbtnPrimary, st.busy || !p.Enabled).OnClick(func() {
 							a.savePendingPluginSecrets()
 							a.savePluginSettings()
 							a.runPluginCommand(p, cmd.ID, nil, false)
-						}
+						})
 					} else {
-						if a.button(c, "cmd-"+cmd.ID, label, sbtnSecondary, st.busy || !p.Enabled).Clicked() {
+						a.button("cmd-"+cmd.ID, label, sbtnSecondary, st.busy || !p.Enabled).OnClick(func() {
 							a.savePendingPluginSecrets()
 							a.savePluginSettings()
 							a.runPluginCommand(p, cmd.ID, nil, false)
-						}
+						})
 					}
 				}
-				ui.Spacer(c)
-				if a.button(c, "done", i18n.T("完成"), sbtnSecondary, false).Clicked() {
+				ui.Spacer()
+				a.button("done", i18n.T("完成"), sbtnSecondary, false).OnClick(func() {
 					a.savePendingPluginSecrets()
 					a.savePluginSettings()
 					ss.open = false
-				}
+				})
 			})
 		})
 	})
 }
 
-func (a *App) pluginSettingRow(c *ui.Context, f plugin.SettingField) {
-	t := c.Theme()
+func (a *App) pluginSettingRow(f plugin.SettingField) {
 	ss := &a.pluginsUI.settings
 	label := i18n.T(f.Title)
 	note := i18n.T(f.Description)
@@ -1211,7 +1228,7 @@ func (a *App) pluginSettingRow(c *ui.Context, f plugin.SettingField) {
 			ptr = &b
 			ss.boolBufs[f.ID] = ptr
 		}
-		toggleRow(c, "fld-"+f.ID, label, note, ptr, a.savePluginSettings)
+		toggleRow("fld-"+f.ID, label, note, ptr, a.savePluginSettings)
 
 	case "segmented":
 		ptr := ss.segBufs[f.ID]
@@ -1224,18 +1241,15 @@ func (a *App) pluginSettingRow(c *ui.Context, f plugin.SettingField) {
 		for i, o := range f.Options {
 			labels[i] = i18n.T(o.Label)
 		}
-		ui.Row(c.Key("fld-"+f.ID)).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, label)
+		ui.Row().Key("fld-"+f.ID).Style(style.Padding(10, 12), style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(label)
 				if note != "" {
-					ui.Text(c, note).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(note).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 				}
 			})
-			before := *ptr
-			ui.Segmented(c.Key("seg-"+f.ID), ptr, labels...).Label(label)
-			if *ptr != before {
-				a.savePluginSettings()
-			}
+			choice := ui.NewSignal(*ptr)
+			ui.Segmented(choice, labels...).Key("seg-" + f.ID).Label(label).OnChange(func() { *ptr = choice.Peek(); a.savePluginSettings() })
 		})
 
 	case "select":
@@ -1249,11 +1263,11 @@ func (a *App) pluginSettingRow(c *ui.Context, f plugin.SettingField) {
 		for i, o := range f.Options {
 			labels[i] = i18n.T(o.Label)
 		}
-		ui.Row(c.Key("fld-"+f.ID)).Padding(10, 12).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, label)
+		ui.Row().Key("fld-"+f.ID).Style(style.Padding(10, 12), style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(label)
 				if note != "" {
-					ui.Text(c, note).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(note).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 				}
 			})
 			curLabel := *ptr
@@ -1263,9 +1277,9 @@ func (a *App) pluginSettingRow(c *ui.Context, f plugin.SettingField) {
 					break
 				}
 			}
-			before := curLabel
-			ui.Select(c.Key("sel-"+f.ID), &curLabel, labels).Label(label)
-			if curLabel != before {
+			choice := ui.NewSignal(curLabel)
+			ui.Select(choice, labels).Key("sel-" + f.ID).Label(label).OnChange(func() {
+				curLabel = choice.Peek()
 				for _, o := range f.Options {
 					if i18n.T(o.Label) == curLabel {
 						*ptr = o.Value
@@ -1273,7 +1287,7 @@ func (a *App) pluginSettingRow(c *ui.Context, f plugin.SettingField) {
 						break
 					}
 				}
-			}
+			})
 		})
 
 	case "string":
@@ -1283,29 +1297,25 @@ func (a *App) pluginSettingRow(c *ui.Context, f plugin.SettingField) {
 			ptr = &s
 			ss.strBufs[f.ID] = ptr
 		}
-		ui.Column(c.Key("fld-"+f.ID)).Padding(10, 12).Gap(6).Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, label)
+		ui.Column().Key("fld-"+f.ID).Style(style.Padding(10, 12), style.Gap(6)).Children(func() {
+			ui.Column().Style(style.Gap(2)).Children(func() {
+				ui.Text(label)
 				if note != "" {
-					ui.Text(c, note).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(note).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 				}
 			})
-			ui.Row(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				before := *ptr
-				a.textInput(c.Key("in-"+f.ID), ptr).Grow(1).MinWidth(0).
-					Placeholder(i18n.T(f.Placeholder)).Label(label)
-				if *ptr != before {
-					a.savePluginSettings()
-				}
+			ui.Row().Style(style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
+				a.textInput(ptr).Placeholder(i18n.T(f.Placeholder)).Style(style.Grow(1), style.MinWidth(0)).Label(label).OnChange(a.savePluginSettings)
 				if len(f.Presets) > 0 {
-					ui.MenuButton(c.Key("presets-"+f.ID), i18n.T("常用服务"), func(m *ui.Menu) {
+					ui.MenuButton(i18n.T("常用服务"), func(m *ui.Menu) {
 						for _, pre := range f.Presets {
 							preset := pre
-							if m.Item(i18n.T(preset.Name)).Chosen() {
+							m.Item(i18n.T(preset.Name)).OnClick(func() {
 								a.applyPluginPreset(f.ID, preset)
-							}
+							})
 						}
-					}).Label(i18n.T("常用服务"))
+					}).Key("presets-" + f.ID).
+						Label(i18n.T("常用服务"))
 				}
 			})
 		})
@@ -1317,40 +1327,43 @@ func (a *App) pluginSettingRow(c *ui.Context, f plugin.SettingField) {
 			ptr = &s
 			ss.secretBufs[f.ID] = ptr
 		}
-		ui.Column(c.Key("fld-"+f.ID)).Padding(10, 12).Gap(6).Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, label)
+		ui.Column().Key("fld-"+f.ID).Style(style.Padding(10, 12), style.Gap(6)).Children(func() {
+			ui.Column().Style(style.Gap(2)).Children(func() {
+				ui.Text(label)
 				if note != "" {
-					ui.Text(c, note).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(note).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 				}
 			})
-			ui.Row(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				if ss.secretSaved[f.ID] {
-					ui.Text(c, i18n.T("已保存")+" ••••"+ss.secretSuffix[f.ID]).
-						TextColor(t.TextMuted).NoWrap().Grow(1)
-					if a.button(c, "remove-"+f.ID, i18n.T("移除"), sbtnSecondary, false).Label(i18n.T("移除 ") + label).Clicked() {
-						a.removePluginSecret(f.ID)
+			ui.Row().Style(style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.DynamicOn(func() bool { a.watchModel(); return ss.secretSaved[f.ID] }, func(saved bool) {
+					if saved {
+						ui.Text(i18n.T("已保存")+" ••••"+ss.secretSuffix[f.ID]).
+							Style(style.TextColor(style.Palette.TextMuted), style.NoWrap(true), style.Grow(1))
+						a.button("remove-"+f.ID, i18n.T("移除"), sbtnSecondary, false).Label(i18n.T("移除 ") + label).OnClick(func() {
+							a.removePluginSecret(f.ID)
+						})
+						return
 					}
-					return
-				}
-				in := a.glassInput(c, ui.TextInput(c.Key("sec-"+f.ID), ptr).Password()).Grow(1).MinWidth(0).
-					Placeholder(i18n.T(f.Placeholder)).Label(label)
-				if in.Submitted() {
-					a.savePluginSecret(f.ID)
-				}
-				if a.button(c, "save-"+f.ID, i18n.T("保存"), sbtnSecondary, strings.TrimSpace(*ptr) == "").Label(i18n.T("保存 ") + label).
-					Clicked() {
-					a.savePluginSecret(f.ID)
-				}
+					draft := ui.NewSignal(*ptr)
+					in := uimenu.BoundTextInput(draft).OnChange(func() { *ptr = draft.Peek() }).Password(true).Placeholder(i18n.T(f.Placeholder))
+					in.Key("sec-"+f.ID).Style(style.Grow(1), style.MinWidth(0)).Label(label)
+					in.OnSubmit(func() {
+						a.savePluginSecret(f.ID)
+					})
+					a.button("save-"+f.ID, i18n.T("保存"), sbtnSecondary, false).Disabled(func() bool { return strings.TrimSpace(draft.Get()) == "" }).Label(i18n.T("保存 ") + label).
+						OnClick(func() {
+							a.savePluginSecret(f.ID)
+						})
+				})
 			})
 		})
 
 	case "spaces":
-		ui.Column(c.Key("fld-"+f.ID)).Padding(10, 12).Gap(8).Children(func() {
-			ui.Column(c).Gap(2).Children(func() {
-				ui.Text(c, label)
+		ui.Column().Key("fld-"+f.ID).Style(style.Padding(10, 12), style.Gap(8)).Children(func() {
+			ui.Column().Style(style.Gap(2)).Children(func() {
+				ui.Text(label)
 				if note != "" {
-					ui.Text(c, note).FontSize(12).TextColor(t.TextMuted)
+					ui.Text(note).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 				}
 			})
 			for _, sp := range a.state.Spaces {
@@ -1364,19 +1377,16 @@ func (a *App) pluginSettingRow(c *ui.Context, f plugin.SettingField) {
 					ptr = &on
 					ss.spaceBufs[sp.ID] = ptr
 				}
-				ui.Row(c.Key("sp-"+sp.ID)).Padding(4, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(24, 24).Radius(6).Center().Background(t.Text.Alpha(0.06)).Children(func() {
-						spaceGlyph(c, sp.Icon, sp.Symbol, sp.Name, 13, t.Text)
+				ui.Row().Key("sp-"+sp.ID).Style(style.Padding(4, 0), style.Gap(10), style.Align(style.Center)).Children(func() {
+					ui.Box().Style(style.Width(24), style.Height(24)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Background(style.Palette.Text.Alpha(0.06))).Children(func() {
+						spaceGlyph(sp.Icon, sp.Symbol, sp.Name, 13, style.Palette.Text)
 					})
-					ui.Column(c).Grow(1).MinWidth(0).Clip().Gap(1).Children(func() {
-						ui.Text(c, sp.Name).FontSize(13).FontWeight(500).SingleLine()
-						ui.Text(c, shortPath(sp.Root)).FontSize(11).TextColor(t.TextMuted).SingleLine()
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Overflow(style.Clip), style.Gap(1)).Children(func() {
+						ui.Text(sp.Name).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true))
+						ui.Text(shortPath(sp.Root)).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 					})
-					before := *ptr
-					ui.Switch(c.Key("sw-"+sp.ID), ptr).Label(sp.Name)
-					if *ptr != before {
-						a.savePluginSettings()
-					}
+					enabled := ui.NewSignal(*ptr)
+					ui.Switch(enabled, "").Key("sw-" + sp.ID).Label(sp.Name).OnChange(func() { *ptr = enabled.Peek(); a.savePluginSettings() })
 				})
 			}
 		})
@@ -1410,22 +1420,24 @@ func (a *App) applyPluginPreset(fieldID string, preset plugin.SettingPreset) {
 	a.savePluginSettings()
 }
 
-func (a *App) pluginMarkdownView(c *ui.Context) {
+func (a *App) pluginMarkdownView() {
+	c := ui.Current()
 	sh := &a.pluginsUI.sheet
 	if !sh.open {
 		return
 	}
-	w, h := c.Size()
-	a.spaceModal(c, "plugin-sheet", &sh.open, func(t *ui.Theme) {
-		ui.Column(c.Key("plugin-sheet-body")).Size(min(600, w-t.Space(20)), min(500, h-t.Space(20))).Gap(12).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, i18n.T(sh.title)).FontSize(16).FontWeight(600).Grow(1)
-				if iconButton(c, "close", iconX, i18n.T("关闭"), i18n.T("关闭"), false).Size(28, 28).Clicked() {
+
+	w, h := c.Size().Get().Width, c.Size().Get().Height
+	a.spaceModal("plugin-sheet", &sh.open, func(t *ui.Theme) {
+		ui.Column().Key("plugin-sheet-body").Style(style.Width(min(600, w-t.Space(20))), style.Height(min(500, h-t.Space(20)))).Style(style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Text(i18n.T(sh.title)).Style(style.FontSize(16), style.FontWeight(600), style.Grow(1))
+				iconButton("close", iconX, i18n.T("关闭"), i18n.T("关闭"), false).Style(style.Width(28), style.Height(28)).OnClick(func() {
 					sh.open = false
-				}
+				})
 			})
-			ui.Scroll(c.Key("plugin-sheet-scroll")).Grow(1).MinHeight(0).Padding(0, 4, 0, 0).Children(func() {
-				markdown.View(c, sh.markdown, &sh.mdOpts)
+			ui.ScrollView().Key("plugin-sheet-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, 4, 0, 0)).Children(func() {
+				markdown.View(sh.markdown, &sh.mdOpts)
 			})
 		})
 	})
@@ -1662,7 +1674,8 @@ func (a *App) onDocumentSaved(spaceID string) {
 }
 
 // pluginSyncTick drives periodic and post-save cloud sync via c.Now() / c.After().
-func (a *App) pluginSyncTick(c *ui.Context) {
+func (a *App) pluginSyncTick() {
+	c := ui.Current()
 	p := a.findInstalledPlugin(cloudSyncPluginID)
 	if p == nil || !p.Enabled {
 		a.pluginsUI.saveSyncArm = false
@@ -1693,7 +1706,7 @@ func (a *App) pluginSyncTick(c *ui.Context) {
 		a.pluginsUI.saveSyncDue = time.Time{}
 	} else if !a.pluginsUI.saveSyncDue.IsZero() {
 		if wait := a.pluginsUI.saveSyncDue.Sub(c.Now()); wait > 0 {
-			c.After(wait)
+			a.wakeModelAfter(wait)
 		} else {
 			a.pluginsUI.saveSyncDue = time.Time{}
 			a.pluginsUI.lastAutoSync = c.Now()
@@ -1715,11 +1728,11 @@ func (a *App) pluginSyncTick(c *ui.Context) {
 	interval := time.Duration(mins) * time.Minute
 	if a.pluginsUI.lastAutoSync.IsZero() {
 		a.pluginsUI.lastAutoSync = c.Now()
-		c.After(interval)
+		a.wakeModelAfter(interval)
 		return
 	}
 	if wait := interval - c.Now().Sub(a.pluginsUI.lastAutoSync); wait > 0 {
-		c.After(wait)
+		a.wakeModelAfter(wait)
 		return
 	}
 	a.pluginsUI.lastAutoSync = c.Now()

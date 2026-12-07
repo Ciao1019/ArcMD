@@ -8,6 +8,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -268,7 +269,7 @@ func (a *App) openBefore(p place) (string, bool) {
 
 // rowBounce springs the row of p back from the close, asking for frames
 // while it moves.
-func (a *App) rowBounce(c *ui.Context, row ui.Element, p place) {
+func (a *App) rowBounce(row ui.Element, p place) {
 	if a.bounce.p != p || a.reduceMotion {
 		return
 	}
@@ -278,13 +279,13 @@ func (a *App) rowBounce(c *ui.Context, row ui.Element, p place) {
 	}
 	x := openBounceOmega * t.Seconds()
 	s := 1 - (1-openBounceScale)*(1+x)*math.Exp(-x)
-	row.TransformOrigin(0.5, 0.5).Scale(float32(s), float32(s))
-	c.After(16 * time.Millisecond)
+	row.Style(style.Origin(0.5, 0.5)).Style(style.Scale(float32(s)))
+	a.wakeModelAfter(16 * time.Millisecond)
 }
 
 // minusMark draws the close button's minus: a 2 DIP round-capped bar 8.5
 // DIPs long, as Arc strokes it, on a whole DIP.
-func minusMark(p *ui.Painter, r ui.Rect, color ui.Color) {
+func minusMark(p *ui.Painter, r ui.Rect, color style.Color) {
 	cx := float32(math.Round(float64(r.X + r.W/2)))
 	cy := float32(math.Round(float64(r.Y + r.H/2)))
 	p.Fill(ui.Rect{X: cx - 5.25, Y: cy - 1, W: 10.5, H: 2}, color, 1)

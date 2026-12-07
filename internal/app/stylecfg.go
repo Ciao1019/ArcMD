@@ -12,6 +12,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -86,7 +87,7 @@ func (a *App) hasCustomPaper() bool {
 	return cfg != nil && (cfg.Light.Paper != "" || cfg.Dark.Paper != "")
 }
 
-func paperPresetSwatchColors(id string, dark bool) (paper, ink, border ui.Color) {
+func paperPresetSwatchColors(id string, dark bool) (paper, ink, border s.Color) {
 	th := documentThemeWith(dark, prefs.BuiltinPaperStyle(id))
 	return th.Background, th.Text, th.Border
 }
@@ -270,7 +271,8 @@ func (a *App) withMenuAccent(p editor.Page) editor.Page {
 
 // styleConfigTick lazily loads style.json on the first frame and polls its
 // modification timestamp every 1500ms using c.Now() + c.After without goroutines.
-func (a *App) styleConfigTick(c *ui.Context) {
+func (a *App) styleConfigTick() {
+	c := ui.Current()
 	if a.styleCfg.portablePath == "" && a.userStyleConfigPath() == "" {
 		return
 	}
@@ -279,26 +281,26 @@ func (a *App) styleConfigTick(c *ui.Context) {
 		a.styleCfg.loaded = true
 		a.styleCfg.lastCheck = now
 		a.checkStyleConfig(false)
-		c.After(styleConfigPollInterval)
+		a.wakeModelAfter(styleConfigPollInterval)
 		return
 	}
 	if a.styleCfg.lastCheck.IsZero() {
 		a.styleCfg.lastCheck = now
-		c.After(styleConfigPollInterval)
+		a.wakeModelAfter(styleConfigPollInterval)
 		return
 	}
 	elapsed := now.Sub(a.styleCfg.lastCheck)
 	if elapsed >= styleConfigPollInterval {
 		a.styleCfg.lastCheck = now
 		a.checkStyleConfig(false)
-		c.After(styleConfigPollInterval)
+		a.wakeModelAfter(styleConfigPollInterval)
 		return
 	}
 	wait := styleConfigPollInterval - elapsed
 	if wait <= 0 {
 		wait = styleConfigPollInterval
 	}
-	c.After(wait)
+	a.wakeModelAfter(wait)
 }
 
 func (a *App) checkStyleConfig(force bool) bool {

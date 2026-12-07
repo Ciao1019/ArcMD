@@ -112,7 +112,8 @@ func (a *App) putCachedBook(key string, entry cachedBookDoc) {
 	}
 }
 
-func (a *App) bookOptionsFor(c *ui.Context, d *document) editor.BookOptions {
+func (a *App) bookOptionsFor(d *document) editor.BookOptions {
+	c := ui.Current()
 	var revealFn, browserFn, saveMDFn func()
 	var loadExtImg func(string) editor.ImageResource
 	var webViewFn func() editor.HTMLWebView
@@ -158,12 +159,12 @@ func (a *App) bookOptionsFor(c *ui.Context, d *document) editor.BookOptions {
 	}
 }
 
-func (a *App) bookCorner(c *ui.Context, d *document) {
+func (a *App) bookCorner(d *document) {
 	if d == nil || !d.isBook() || d.book == nil {
 		return
 	}
 	if a.showPageZoomButton(d) {
-		a.pageZoomButton(c, d)
+		a.pageZoomButton(d)
 	}
 }
 

@@ -145,7 +145,7 @@ func TestTourCoversTheWindow(t *testing.T) {
 	a, tt := newTourApp(t)
 	before := a.doc.rel
 	if r, ok := tt.Find("Ideas"); ok {
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	}
 	tt.Frame()
 	if a.doc.rel != before || !a.tour.open {
@@ -251,7 +251,7 @@ func TestTourShowsTheThemeCard(t *testing.T) {
 		t.Error("the card's colors do not move")
 	}
 	// A press beside the card does not close it, nor keep its colors.
-	tt.ClickAt(900, 700)
+	tt.ClickAt(ui.Point{X: 900, Y: 700})
 	settleTour(tt)
 	if !a.spaceForm.cardOpen {
 		t.Fatal("a press closed the tour's theme card")

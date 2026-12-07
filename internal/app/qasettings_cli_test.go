@@ -189,7 +189,7 @@ func TestSettingsCLISnapshot(t *testing.T) {
 			}
 		},
 	})
-	tt.SetSize(1120, 760)
+	tt.Resize(1120, 760)
 	settle(tt)
 	a.openSettings(tabAI)
 	settle(tt)

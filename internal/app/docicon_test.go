@@ -87,7 +87,7 @@ func TestDocIconSnapshot(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1000, 640)
+			tt.Resize(1000, 640)
 			tt.SetDark(dark)
 			sp := a.state.ActiveSpace()
 			files := []struct {

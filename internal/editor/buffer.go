@@ -7,6 +7,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -325,7 +327,7 @@ func (b *Buffer) boundary(at, direction int) int {
 		}
 		return min(b.Len(), z+1)
 	}
-	line := ui.ShapeText(b.slice(a, z), ui.Font{Size: 16}, 0)
+	line := textlayout.ShapeText(b.slice(a, z), s.FontSize(16), 0)
 	if direction < 0 {
 		return a + line.PreviousBoundary(at-a)
 	}

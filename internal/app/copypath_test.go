@@ -9,6 +9,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
@@ -97,10 +98,10 @@ func TestSidebarCopyPathDocumentAndFolder(t *testing.T) {
 	if err := tt.RightClick("周报"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(tt.Menu(), "复制相对路径") || !slices.Contains(tt.Menu(), "复制绝对路径") {
-		t.Fatalf("expected copy path items in doc menu: %q", tt.Menu())
+	if !slices.Contains(uitest.Menu(tt), "复制相对路径") || !slices.Contains(uitest.Menu(tt), "复制绝对路径") {
+		t.Fatalf("expected copy path items in doc menu: %q", uitest.Menu(tt))
 	}
-	if err := tt.ChooseMenuItem("复制相对路径"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "复制相对路径"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -118,7 +119,7 @@ func TestSidebarCopyPathDocumentAndFolder(t *testing.T) {
 	if err := tt.RightClick("周报"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制绝对路径"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "复制绝对路径"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -134,7 +135,7 @@ func TestSidebarCopyPathDocumentAndFolder(t *testing.T) {
 	if err := tt.RightClick("2026"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制相对路径"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "复制相对路径"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -146,7 +147,7 @@ func TestSidebarCopyPathDocumentAndFolder(t *testing.T) {
 	if err := tt.RightClick("2026"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制绝对路径"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "复制绝对路径"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -175,13 +176,13 @@ func TestSidebarCopyPathMultiSelectDisplayOrder(t *testing.T) {
 	// Open Welcome.md, then Cmd-click Alpha, Journal, and pinned Ideas.
 	a.open("Welcome.md")
 	settle(tt)
-	if err := tt.ClickWith(ui.Cmd, "Alpha"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ClickWith(ui.Cmd, "Journal"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Journal"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ClickWith(ui.Cmd, "Ideas"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "Ideas"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -194,8 +195,8 @@ func TestSidebarCopyPathMultiSelectDisplayOrder(t *testing.T) {
 	if err := tt.RightClick("Alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制相对路径"); err != nil {
-		t.Fatalf("multi-select copy relative path failed: %v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "复制相对路径"); err != nil {
+		t.Fatalf("multi-select copy relative path failed: %v; menu=%q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	wantRelText := strings.Join(wantRelOrder, "\n")
@@ -209,8 +210,8 @@ func TestSidebarCopyPathMultiSelectDisplayOrder(t *testing.T) {
 	if err := tt.RightClick("Alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制绝对路径"); err != nil {
-		t.Fatalf("multi-select copy absolute path failed: %v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "复制绝对路径"); err != nil {
+		t.Fatalf("multi-select copy absolute path failed: %v; menu=%q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	wantAbs := make([]string, len(wantRelOrder))
@@ -243,7 +244,7 @@ func TestSidebarCopyPathExternalAndCustomFolderSpace(t *testing.T) {
 	if err := tt.RightClick("spec"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制相对路径"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "复制相对路径"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -254,7 +255,7 @@ func TestSidebarCopyPathExternalAndCustomFolderSpace(t *testing.T) {
 	if err := tt.RightClick("spec"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制绝对路径"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "复制绝对路径"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -291,11 +292,11 @@ func TestSidebarCopyPathExternalAndCustomFolderSpace(t *testing.T) {
 	if err := tt.RightClick("AlphaExt"); err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(tt.Menu(), "复制相对路径") {
-		t.Fatalf("built-in external space should not offer Copy Relative Path: %q", tt.Menu())
+	if slices.Contains(uitest.Menu(tt), "复制相对路径") {
+		t.Fatalf("built-in external space should not offer Copy Relative Path: %q", uitest.Menu(tt))
 	}
-	if err := tt.ChooseMenuItem("复制绝对路径"); err != nil {
-		t.Fatalf("external single Copy Absolute Path failed: %v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "复制绝对路径"); err != nil {
+		t.Fatalf("external single Copy Absolute Path failed: %v; menu=%q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	if got := tt.Clipboard(); got != wantFileA {
@@ -303,18 +304,18 @@ func TestSidebarCopyPathExternalAndCustomFolderSpace(t *testing.T) {
 	}
 
 	// Multi-select both external files.
-	if err := tt.ClickWith(ui.Cmd, "AlphaExt"); err != nil {
+	if err := clickWith(tt, ui.Cmd, "AlphaExt"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
 	if err := tt.RightClick("AlphaExt"); err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(tt.Menu(), "复制相对路径") {
-		t.Fatalf("built-in external multi-select should not offer Copy Relative Path: %q", tt.Menu())
+	if slices.Contains(uitest.Menu(tt), "复制相对路径") {
+		t.Fatalf("built-in external multi-select should not offer Copy Relative Path: %q", uitest.Menu(tt))
 	}
-	if err := tt.ChooseMenuItem("复制绝对路径"); err != nil {
-		t.Fatalf("external multi-select Copy Absolute Path failed: %v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "复制绝对路径"); err != nil {
+		t.Fatalf("external multi-select Copy Absolute Path failed: %v; menu=%q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	wantExtMulti := wantFileA + "\n" + wantFileB
@@ -344,8 +345,8 @@ func TestSidebarCopyPathFavoriteCrossSpace(t *testing.T) {
 	if err := tt.RightClick("Ideas"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制相对路径"); err != nil {
-		t.Fatalf("favorite Copy Relative Path failed: %v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "复制相对路径"); err != nil {
+		t.Fatalf("favorite Copy Relative Path failed: %v; menu=%q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	if got := tt.Clipboard(); got != "Journal/Ideas.md" {
@@ -355,8 +356,8 @@ func TestSidebarCopyPathFavoriteCrossSpace(t *testing.T) {
 	if err := tt.RightClick("Ideas"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制绝对路径"); err != nil {
-		t.Fatalf("favorite Copy Absolute Path failed: %v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "复制绝对路径"); err != nil {
+		t.Fatalf("favorite Copy Absolute Path failed: %v; menu=%q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	wantAbs := filepath.Join(spaceA.Root, "Journal", "Ideas.md")
@@ -380,10 +381,10 @@ func TestSidebarCopyPathEnglishI18n(t *testing.T) {
 	if err := tt.RightClick("Ideas"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(tt.Menu(), "Copy Relative Path") || !slices.Contains(tt.Menu(), "Copy Absolute Path") {
-		t.Fatalf("expected English copy path items in menu: %q", tt.Menu())
+	if !slices.Contains(uitest.Menu(tt), "Copy Relative Path") || !slices.Contains(uitest.Menu(tt), "Copy Absolute Path") {
+		t.Fatalf("expected English copy path items in menu: %q", uitest.Menu(tt))
 	}
-	if err := tt.ChooseMenuItem("Copy Relative Path"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "Copy Relative Path"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -397,7 +398,7 @@ func TestSidebarCopyPathEnglishI18n(t *testing.T) {
 	if err := tt.RightClick("Ideas"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Copy Absolute Path"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "Copy Absolute Path"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)

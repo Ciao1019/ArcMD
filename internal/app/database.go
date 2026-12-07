@@ -18,8 +18,10 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -640,19 +642,17 @@ func (a *App) trashDatabaseBackingPath(sp *space.Space, rel string) bool {
 	return true
 }
 
-func (a *App) databaseOptionsFor(c *ui.Context, d *document) dbview.Options {
+func (a *App) databaseOptionsFor(d *document) dbview.Options {
 	if d == nil || !d.isDatabase() {
 		return dbview.Options{}
 	}
-	return a.databaseOptionsForStore(c, d.space, d.dbView.Store, d, d)
+	return a.databaseOptionsForStore(d.space, d.dbView.Store, d, d)
 }
 
-func (a *App) databaseOptionsForStore(c *ui.Context, sp *space.Space, store *database.Store, dbDoc, hostDoc *document) dbview.Options {
-	var now time.Time
-	if c != nil {
-		now = c.Now()
-	} else {
-		now = time.Now()
+func (a *App) databaseOptionsForStore(sp *space.Space, store *database.Store, dbDoc, hostDoc *document) dbview.Options {
+	now := time.Now()
+	if a.services != nil {
+		now = a.services.Now()
 	}
 	ro := sp == nil || sp.IsExternal()
 	if !ro && store != nil && !store.HasRelationResolver() {
@@ -887,6 +887,7 @@ func (a *App) loadDatabaseRecordImage(sp *space.Space, dbDoc, hostDoc *document,
 }
 
 func (a *App) openRecordPeek(dbDoc *document, store *database.Store, sp *space.Space, rec *database.Record, mode string) {
+	defer a.modelChanged()
 	if rec == nil || sp == nil {
 		return
 	}
@@ -945,7 +946,7 @@ func (a *App) openRecordPeek(dbDoc *document, store *database.Store, sp *space.S
 	if a.dbPeek.doc != nil && a.dbPeek.doc.ed != nil {
 		a.dbPeek.lastDocVer = a.dbPeek.doc.ed.Version()
 		if a.dbPeek.doc.loadErr == nil {
-			a.dbPeek.doc.ed.RequestFocus = true
+			a.dbPeek.doc.ed.Focus()
 		}
 	}
 }
@@ -972,6 +973,7 @@ func (a *App) closeRecordPeek() {
 	if !a.dbPeek.open && a.dbPeek.doc == nil {
 		return
 	}
+	defer a.modelChanged()
 	a.detachPeekDoc()
 	a.dbPeek.open = false
 	a.dbPeek.mode = ""
@@ -992,7 +994,7 @@ func (a *App) applyPendingDatabasePeekMode() {
 	a.dbPeek.pendingMode = ""
 }
 
-func (a *App) syncPeekBodyEdits(c *ui.Context) {
+func (a *App) syncPeekBodyEdits() {
 	if !a.dbPeek.open || a.dbPeek.doc == nil {
 		return
 	}
@@ -1015,17 +1017,12 @@ func (a *App) syncPeekBodyEdits(c *ui.Context) {
 	}
 }
 
-func (a *App) databaseWorkspace(c *ui.Context, d *document, cardWidth float32) {
+func (a *App) databaseWorkspace(d *document, cardWidth float32) {
 	if d == nil || !d.isDatabase() {
 		return
 	}
-	opts := a.databaseOptionsFor(c, d)
+	opts := a.databaseOptionsFor(d)
 	opts.HideViewTabs = true
-	peekOpen := a.dbPeek.open && a.dbPeek.dbDoc == d && a.dbPeek.mode == dbview.OpenSidePeek
-	if peekOpen {
-		a.syncPeekBodyEdits(c)
-	}
-
 	if a.dbPeek.panelWidth <= 0 {
 		a.dbPeek.panelWidth = min(float32(500), max(float32(340), cardWidth*0.44))
 	}
@@ -1035,55 +1032,48 @@ func (a *App) databaseWorkspace(c *ui.Context, d *document, cardWidth float32) {
 
 	peekSpring := ui.Animation{Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0.03}}
 
-	ui.Row(c.Key(d.viewKey() + ":ws")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch).Clip().Children(func() {
-		ui.Column(c.Key(d.viewKey() + ":main")).Grow(1).MinWidth(0).MinHeight(0).Clip().Children(func() {
-			dbview.View(c.Key(d.viewKey()), d.dbView, opts)
+	ui.Row().Key(d.viewKey()+":ws").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Align(style.Stretch), style.Overflow(style.Clip)).Children(func() {
+		ui.Column().Key(d.viewKey()+":main").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
+			dbview.View(d.dbView, opts)
 		})
 
-		if !peekOpen {
-			a.dbPeek.resizing = false
-			return
-		}
-
-		t := c.Theme()
-		div := ui.Box(c.Key("db-peek-divider")).Width(6).HeightPercent(100).Center().Focusable().Role(ui.RoleSplitter).
-			Label(i18n.T("调整预览面板宽度")).Tooltip(i18n.T("调整预览面板宽度")).Cursor(ui.CursorResizeEW)
-		dx, _, held := div.Dragged()
-		a.dbPeek.resizing = held
-		if held && dx != 0 {
-			a.dbPeek.panelWidth = min(maxSide, max(minSide, sideW-dx))
-			c.After(0)
-		}
-		active := held || div.Hovered()
-		lineCol := t.Border
-		if active {
-			lineCol = t.Accent.Alpha(0.55)
-		}
-		div.Children(func() {
-			ui.Box(c).Width(1).HeightPercent(100).Background(lineCol)
-		})
-
-		dt := documentTheme(a.paperDark)
-		drawer := ui.Themed(c.Key("db-side-peek"), dt).Width(sideW).Shrink(0).MinHeight(0).
-			BorderWidth(0, 0, 0, 1).BorderColor(dt.Border).
-			Shadow(-6, 0, 20, -4, black.Alpha(0.08)).Clip()
-		if !a.reduceMotion {
-			drawer.Transition(ui.ElementTransition{
-				Animation:    &peekSpring,
-				Width:        !a.dbPeek.resizing,
-				ExitDuration: 150 * time.Millisecond,
-				ExitEase:     ui.EaseIn,
-				Enter:        &ui.Motion{X: 24, Opacity: 0.88},
-				Exit:         &ui.Motion{X: 24, Collapse: true, Opacity: 0},
+		ui.DynamicOn(func() string {
+			a.watchModel()
+			if a.dbPeek.open && a.dbPeek.dbDoc == d && a.dbPeek.mode == dbview.OpenSidePeek {
+				return a.dbPeek.recordID
+			}
+			return ""
+		}, func(id string) {
+			if id == "" {
+				a.dbPeek.resizing = false
+				return
+			}
+			div := ui.Box().Key("db-peek-divider").Style(style.Width(6), style.Height(style.Percent(100)), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorResizeEW)).Focusable().Role(ui.RoleSplitter).
+				Label(i18n.T("调整预览面板宽度")).Tooltip(i18n.T("调整预览面板宽度"))
+			size := ui.NewSignal(sideW)
+			splitter(div, false, func(dx float32) {
+				sideW = min(maxSide, max(minSide, sideW-dx))
+				a.dbPeek.panelWidth = sideW
+				size.Set(sideW)
+			}, func() {
+				sideW = min(maxSide, max(minSide, cardWidth*.44))
+				a.dbPeek.panelWidth = sideW
+				size.Set(sideW)
 			})
-		}
-		drawer.Children(func() {
-			a.databasePeekContent(c, d, sideW)
+			dt := documentTheme(a.paperDark)
+			drawer := ui.Themed(dt).Key("db-side-peek").Style(style.Width(size.Get), style.NoShrink(true), style.MinHeight(0), style.BorderColor(dt.Border), style.Shadow(style.BoxShadow{X: -6, Y: 0, Blur: 20, Spread: -4, Color: black.Alpha(0.08)}), style.Overflow(style.Clip), style.BorderWidth(0, 0, 0, 1))
+			if !a.reduceMotion {
+				drawer.Style(style.Of(ui.Animate(&ui.Transition{Animation: peekSpring, Width: !a.dbPeek.resizing, ExitDuration: 150 * time.Millisecond, ExitEase: ui.EaseIn, Opacity: true, Pose: true}), style.Enter(style.X(24), style.Opacity(0.88)), style.Exit(style.X(24), style.Collapse(true), style.Opacity(0))))
+			}
+			drawer.Children(func() {
+				a.databasePeekContent(d, sideW)
+			})
 		})
 	})
 }
 
-func (a *App) databasePeekModal(c *ui.Context) {
+func (a *App) databasePeekModal() {
+	c := ui.Current()
 	if !a.dbPeek.open || a.dbPeek.mode != dbview.OpenCenterPeek || a.dbPeek.dbDoc == nil {
 		return
 	}
@@ -1092,44 +1082,32 @@ func (a *App) databasePeekModal(c *ui.Context) {
 		a.closeRecordPeek()
 		return
 	}
-	a.syncPeekBodyEdits(c)
+	a.syncPeekBodyEdits()
 
-	open := true
 	dt := documentTheme(a.paperDark)
 	modalSpring := ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.04}}
-	ui.DialogBase(c.Key("db-center-peek"), &open, func(backdrop, panel ui.Element) {
+	a.dialog("db-center-peek", a.closeRecordPeek, func(backdrop, panel ui.Element) {
 		styleModalBackdrop(backdrop, c.Theme(), a.look)
-		backdrop.Padding(28, 32)
-		panel.Width(760).MaxWidthPercent(90).HeightPercent(86).MinHeight(360).
-			Background(dt.Background).Radius(14).
-			Border(1, dt.Border).
-			Shadow(0, 20, 56, -6, black.Alpha(0.28)).Clip()
+		backdrop.Style(style.Padding(28, 32))
+		panel.Style(style.Width(760)).Style(style.MaxWidth(style.Percent(90)), style.Height(style.Percent(86))).Style(style.MinHeight(360)).
+			Style(style.Background(dt.Background)).Style(style.Radius(14)).
+			Style(style.BorderWidth(1), style.BorderColor(dt.Border)).
+			Style(style.Shadow(style.BoxShadow{X: 0, Y: 20, Blur: 56, Spread: -6, Color: black.Alpha(0.28)})).Style(style.Overflow(style.Clip))
 		if !a.reduceMotion {
-			backdrop.Transition(ui.ElementTransition{
-				Duration: 150 * time.Millisecond,
-				Enter:    &ui.Motion{Opacity: 0},
-				Exit:     &ui.Motion{Opacity: 0},
-			})
-			panel.Transition(ui.ElementTransition{
-				Animation:    &modalSpring,
-				ExitDuration: 130 * time.Millisecond,
-				Enter:        &ui.Motion{Y: 12, Scale: 0.96, Opacity: 0.85},
-				Exit:         &ui.Motion{Y: 10, Scale: 0.97, Opacity: 0},
-			})
+			backdrop.Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0))))
+			panel.Style(style.Of(ui.Animate(&ui.Transition{Animation: modalSpring, ExitDuration: 130 * time.Millisecond, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Y(12), style.Scale(0.96), style.Opacity(0.85)), style.Exit(style.Y(10), style.Scale(0.97), style.Opacity(0))))
 		}
 		panel.Children(func() {
-			ui.Themed(c.Key("db-center-peek-theme"), dt).Grow(1).MinWidth(0).MinHeight(0).
-				Background(ui.Transparent).Children(func() {
-				a.databasePeekContent(c, d, 760)
+			ui.Themed(dt).Key("db-center-peek-theme").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Background(style.Transparent)).Children(func() {
+				a.databasePeekContent(d, 760)
 			})
 		})
 	})
-	if !open {
-		a.closeRecordPeek()
-	}
+
 }
 
-func (a *App) databasePeekContent(c *ui.Context, dbDoc *document, width float32) {
+func (a *App) databasePeekContent(dbDoc *document, width float32) {
+	c := ui.Current()
 	if dbDoc == nil || !dbDoc.isDatabase() {
 		return
 	}
@@ -1139,12 +1117,11 @@ func (a *App) databasePeekContent(c *ui.Context, dbDoc *document, width float32)
 		a.closeRecordPeek()
 		return
 	}
-	t := c.Theme()
-	opts := a.databaseOptionsFor(c, dbDoc)
+
+	opts := a.databaseOptionsFor(dbDoc)
 
 	// Peek header bar with mode switcher (Side / Center / Full Page) & Close.
-	ui.Row(c.Key("peek-header")).Height(40).Padding(0, 12, 0, 16).Gap(6).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
+	ui.Row().Key("peek-header").Style(style.Height(40), style.Padding(0, 12, 0, 16), style.Gap(6), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		title := rec.Title
 		if title == "" {
 			title = vault.Title(rec.Path)
@@ -1152,44 +1129,44 @@ func (a *App) databasePeekContent(c *ui.Context, dbDoc *document, width float32)
 		if title == "" {
 			title = i18n.T("无标题")
 		}
-		ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine().Grow(1).MinWidth(0)
+		ui.Text(title).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 
-		if iconButton(c, "peek-side", iconSidebar, i18n.T("侧边预览"), i18n.T("侧边预览"), a.dbPeek.mode == dbview.OpenSidePeek).Size(26, 26).Clicked() {
+		iconButton("peek-side", iconSidebar, i18n.T("侧边预览"), i18n.T("侧边预览"), a.dbPeek.mode == dbview.OpenSidePeek).Style(style.Width(26), style.Height(26)).OnClick(func() {
 			if a.dbPeek.mode != dbview.OpenSidePeek {
 				a.dbPeek.pendingMode = dbview.OpenSidePeek
-				c.After(0)
+				c.After(0, func() { a.applyPendingDatabasePeekMode(); a.modelChanged() })
 			}
-		}
-		if iconButton(c, "peek-center", iconChevronsUpDown, i18n.T("居中弹窗"), i18n.T("居中弹窗"), a.dbPeek.mode == dbview.OpenCenterPeek).Size(26, 26).Clicked() {
+		})
+		iconButton("peek-center", iconChevronsUpDown, i18n.T("居中弹窗"), i18n.T("居中弹窗"), a.dbPeek.mode == dbview.OpenCenterPeek).Style(style.Width(26), style.Height(26)).OnClick(func() {
 			if a.dbPeek.mode != dbview.OpenCenterPeek {
 				a.dbPeek.pendingMode = dbview.OpenCenterPeek
-				c.After(0)
+				c.After(0, func() { a.applyPendingDatabasePeekMode(); a.modelChanged() })
 			}
-		}
+		})
 		if rec.Path != "" {
-			if iconButton(c, "peek-full", iconMaximize2, i18n.T("打开为整页"), i18n.T("打开为整页"), false).Size(26, 26).Clicked() {
+			iconButton("peek-full", iconMaximize2, i18n.T("打开为整页"), i18n.T("打开为整页"), false).Style(style.Width(26), style.Height(26)).OnClick(func() {
 				a.openRecordPeek(dbDoc, store, dbDoc.space, rec, dbview.OpenFullPage)
-			}
+			})
 		}
-		if iconButton(c, "peek-close", iconX, i18n.T("关闭预览"), i18n.T("关闭预览"), false).Size(26, 26).Clicked() {
+		iconButton("peek-close", iconX, i18n.T("关闭预览"), i18n.T("关闭预览"), false).Style(style.Width(26), style.Height(26)).OnClick(func() {
 			a.closeRecordPeek()
-		}
+		})
 	})
 
 	// Collapsible property table above document body (collapsed by default).
 	peekCollapsed := !a.dbPeek.propsExpanded
-	dbview.PagePropertiesView(c.Key("peek-props"), store, rec.ID, dbDoc.dbView, &peekCollapsed, opts)
+	dbview.PagePropertiesView(store, rec.ID, dbDoc.dbView, &peekCollapsed, opts)
 	a.dbPeek.propsExpanded = !peekCollapsed
 
 	// Record body editor or inline note editor.
 	if pd := a.dbPeek.doc; pd != nil {
 		if pd.loadErr != nil {
-			ui.Box(c).Grow(1).Center().Padding(24).Children(func() {
-				ui.Text(c, pd.loadErr.Error()).FontSize(13).TextColor(t.Danger).Wrap()
+			ui.Box().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Padding(24)).Children(func() {
+				ui.Text(pd.loadErr.Error()).Style(style.FontSize(13), style.TextColor(style.Palette.Danger))
 			})
 			return
 		}
-		edOpts := a.editorOptionsFor(c, max(float32(220), width-24), false, pd)
+		edOpts := a.editorOptionsFor(max(float32(220), width-24), false, pd)
 		edOpts.Outline = false
 		edOpts.SetOutline = nil
 		edOpts.Minimap = false
@@ -1197,35 +1174,41 @@ func (a *App) databasePeekContent(c *ui.Context, dbDoc *document, width float32)
 		edOpts.HideFrontmatter = true
 		edOpts.ShowWordBadge = false
 		edOpts.Column = max(float32(220), width-36)
-		ui.Column(c.Key("peek-body")).Grow(1).MinWidth(0).MinHeight(0).Clip().Children(func() {
-			editor.View(c.Key(pd.viewKey()+":peek"), pd.ed, edOpts)
+		ui.Column().Key("peek-body").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
+			editor.View(pd.ed, edOpts)
 		})
 		return
 	}
 
 	// Inline database record body editor.
-	ui.Column(c.Key("peek-inline-body")).Grow(1).MinWidth(0).MinHeight(0).Padding(16).Children(func() {
-		ta := a.textArea(c.Key("inline-body"), &a.dbPeek.inlineBody).Grow(1).MinHeight(120).
-			Placeholder(i18n.T("行内笔记内容…")).Padding(10).Radius(8).
-			Background(t.Text.Alpha(0.03)).Border(1, t.Border).TextColor(t.Text)
-		if ta.Changed() && !opts.ReadOnly {
+	ui.Column().Key("peek-inline-body").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Padding(16)).Children(func() {
+		draft := ui.NewSignal(a.dbPeek.inlineBody)
+		ta := uimenu.BoundTextArea(draft).Placeholder(i18n.T("行内笔记内容…"))
+		ta.Style(style.Grow(1), style.MinHeight(120), style.Padding(10), style.Radius(8), style.Background(style.Palette.Text.Alpha(0.03)), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.TextColor(style.Palette.Text))
+
+		ta.ReadOnly(opts.ReadOnly)
+		ta.OnChange(func() {
+			if opts.ReadOnly {
+				return
+			}
+			a.dbPeek.inlineBody = draft.Peek()
 			if r := store.Record(rec.ID); r != nil {
 				r.Body = a.dbPeek.inlineBody
 				dbDoc.dbDirtySnapshot = true
 			}
-		}
+		})
 	})
 }
 
-func (a *App) databaseCorner(c *ui.Context, d *document) {
+func (a *App) databaseCorner(d *document) {
+	c := ui.Current()
 	if !d.isDatabase() {
 		return
 	}
 	res := d.dbView.Store.Query(d.dbView.Store.SchemaSnapshot().ActiveView, database.QueryOptions{Now: c.Now()})
 	label := fmt.Sprintf(i18n.T("%d 条记录"), res.TotalCount)
-	ui.Box(c.Key("db-corner-count")).Height(22).PaddingX(8).Radius(11).Center().
-		Background(c.Theme().Text.Alpha(0.06)).Children(func() {
-		ui.Text(c, label).FontSize(11).TextColor(c.Theme().TextMuted).NoWrap()
+	ui.Box().Key("db-corner-count").Style(style.Height(22), style.Padding(0, 8, 0, 8), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.Background(style.Palette.Text.Alpha(0.06))).Children(func() {
+		ui.Text(label).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
 	})
 }
 
@@ -1316,7 +1299,7 @@ func (a *App) owningDatabaseFor(d *document) (*database.Store, string, *dbview.S
 	return nil, "", nil, nil
 }
 
-func (a *App) pagePropertiesHeader(c *ui.Context, d *document) {
+func (a *App) pagePropertiesHeader(d *document) {
 	if d == nil || d.source || d.loadErr != nil || d.isDatabase() || d.isWhiteboard() || d.isPDF() {
 		return
 	}
@@ -1329,9 +1312,9 @@ func (a *App) pagePropertiesHeader(c *ui.Context, d *document) {
 	}
 	key := d.space.ID + "\x00" + d.rel
 	collapsed := !a.pagePropsExpanded[key]
-	opts := a.databaseOptionsForStore(c, d.space, store, dbDoc, d)
-	ui.Themed(c.Key("page-props:"+key), documentTheme(a.paperDark)).Background(ui.Transparent).Children(func() {
-		dbview.PagePropertiesView(c.Key("page-props-view:"+key), store, recID, st, &collapsed, opts)
+	opts := a.databaseOptionsForStore(d.space, store, dbDoc, d)
+	ui.Themed(documentTheme(a.paperDark)).Key("page-props:" + key).Style(style.Background(style.Transparent)).Children(func() {
+		dbview.PagePropertiesView(store, recID, st, &collapsed, opts)
 	})
 	a.pagePropsExpanded[key] = !collapsed
 }
@@ -1451,7 +1434,7 @@ func (a *App) openDatabaseView(sp *space.Space, dbRel, viewID string) {
 	if a.doc != nil && a.doc.space == sp && a.doc.rel == dbRel && a.doc.isDatabase() {
 		if viewID != "" {
 			a.doc.dbView.SetActiveView(viewID)
-			a.doc.dbView.RequestFocus = true
+			a.doc.dbView.Focus()
 			a.syncDatabaseEditsToDocs(sp, a.doc, a.doc.dbView.Store, nil)
 		}
 	}
@@ -1475,7 +1458,7 @@ func (a *App) addDatabaseViewInSidebar(sp *space.Space, dbRel string, vt databas
 	sp.SetExpanded(dbRel, true)
 	a.saveState()
 	a.syncDatabaseEditsToDocs(sp, a.doc, st.Store, nil)
-	st.RequestFocus = true
+	st.Focus()
 }
 
 func (a *App) duplicateDatabaseViewInSidebar(sp *space.Space, dbRel, viewID string) {
@@ -1531,6 +1514,7 @@ func (a *App) renameDatabaseViewInSidebar(sp *space.Space, dbRel, viewID, newNam
 				a.notify("%v", err)
 				return
 			}
+			a.sidebarChanged()
 			a.syncDatabaseEditsToDocs(sp, a.doc, a.doc.dbView.Store, nil)
 			return
 		}
@@ -1539,17 +1523,17 @@ func (a *App) renameDatabaseViewInSidebar(sp *space.Space, dbRel, viewID, newNam
 
 // databaseNodeMenu appends database-specific view creation and folder toggle
 // entries to a database node's sidebar context menu.
-func (a *App) databaseNodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
+func (a *App) databaseNodeMenu(m *editor.PopupMenu, sp *space.Space, n *vault.Node) {
 	if sp == nil || n == nil || n.Dir || !vault.IsDatabase(n.Path) {
 		return
 	}
 	if !sp.IsExternal() {
-		submenuItem(m, iconPlus, i18n.T("新建视图"), func(sub *ui.Menu) {
+		submenuItem(m, iconPlus, i18n.T("新建视图"), func(sub *editor.PopupMenu) {
 			for _, spec := range dbview.EnabledViewSpecs() {
 				vt := spec.Type
-				if menuItem(sub, dbview.ViewIcon(vt), spec.Label()).Chosen() {
+				menuItem(sub, dbview.ViewIcon(vt), spec.Label()).OnClick(func() {
 					a.addDatabaseViewInSidebar(sp, n.Path, vt)
-				}
+				})
 			}
 		})
 	}
@@ -1557,26 +1541,27 @@ func (a *App) databaseNodeMenu(m *ui.Menu, sp *space.Space, n *vault.Node) {
 	if sp.IsExpanded(n.Path) {
 		viewLabel, viewIcon = i18n.T("收起视图"), iconChevronUp
 	}
-	if menuItem(m, viewIcon, viewLabel).Chosen() {
+	menuItem(m, viewIcon, viewLabel).OnClick(func() {
 		sp.SetExpanded(n.Path, !sp.IsExpanded(n.Path))
 		a.saveState()
-	}
+	})
 	if mdir := a.managedFolderFor(sp, n); mdir != nil && !sp.IsPinned(mdir.Path) {
 		label, dataIcon := i18n.T("展开数据文件"), iconFolder
 		if sp.IsExpanded(mdir.Path) {
 			label, dataIcon = i18n.T("收起数据文件"), iconFolderOpen
 		}
-		if menuItem(m, dataIcon, label).Chosen() {
+		menuItem(m, dataIcon, label).OnClick(func() {
 			sp.SetExpanded(mdir.Path, !sp.IsExpanded(mdir.Path))
 			a.saveState()
-		}
+		})
 	}
 	m.Separator()
 }
 
 // databaseViewTree renders a Feishu/WPS-style collapsible child tree of views
 // directly beneath a database node in the sidebar.
-func (a *App) databaseViewTree(c *ui.Context, sp *space.Space, n *vault.Node, depth int, live bool) {
+func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live bool) {
+	c := ui.Current()
 	if sp == nil || n == nil || n.Dir || !vault.IsDatabase(n.Path) || !sp.IsExpanded(n.Path) {
 		return
 	}
@@ -1592,69 +1577,58 @@ func (a *App) databaseViewTree(c *ui.Context, sp *space.Space, n *vault.Node, de
 		activeViewID = a.doc.dbView.ActiveViewID()
 	}
 
-	ui.Column(c.Key("db-views:" + sp.ID + "/" + n.Path)).Gap(1).Children(func() {
+	ui.Column().Key("db-views:" + sp.ID + "/" + n.Path).Style(style.Gap(1)).Children(func() {
 		for _, v := range views {
 			vw := v
 			chosen := isDocActive && activeViewID == vw.ID
 			renaming := live && a.dbViewRename.spaceID == sp.ID && a.dbViewRename.dbRel == n.Path && a.dbViewRename.viewID == vw.ID
 			if renaming {
-				ui.Row(c.Key("dbv-ren:"+sp.ID+"/"+n.Path+"/"+vw.ID)).Height(32).
-					Margin(0, 0, 0, indent).Padding(0, 8, 0, 10).Radius(8).Gap(7).
-					Background(glass(t)).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, dbview.ViewIcon(vw.Type)).FontSize(13).TextColor(t.Accent)
-					in, menuOpen := a.textInputMenu(c.Key("dbv-in:"+vw.ID), &a.dbViewRename.draft)
-					in.Grow(1).MinWidth(0).Height(24).Padding(0, 6).Radius(5).
-						Background(t.Background).Border(1, t.Accent).FontSize(13).TextColor(t.Text).
-						AutoFocus().Label(i18n.T("视图名称"))
-					if a.dbViewRename.pending {
-						in.Focus()
-						a.dbViewRename.pending = false
-					}
-					focused := in.Focused() || menuOpen
-					if !menuOpen && in.Shortcut(0, ui.KeyEscape) {
-						a.dbViewRename = sidebarDBViewRename{}
-					} else if (!menuOpen && in.Submitted()) || (!focused && !a.dbViewRename.pending) {
+				ui.Row().Key("dbv-ren:"+sp.ID+"/"+n.Path+"/"+vw.ID).Style(style.Height(32), style.Margin(0, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(7), style.Background(glass(t)), style.Align(style.Center)).Children(func() {
+					ui.Icon(dbview.ViewIcon(vw.Type)).Style(style.FontSize(13), style.TextColor(style.Palette.Accent))
+					cancel := func() { a.dbViewRename = sidebarDBViewRename{} }
+					in := uimenu.InlineInput(&a.dbViewRename.draft, func() {
 						next := a.dbViewRename.draft
-						a.dbViewRename = sidebarDBViewRename{}
+						cancel()
 						a.renameDatabaseViewInSidebar(sp, n.Path, vw.ID, next)
-					}
+					}, cancel, nil)
+					in.AutoFocus().Key("view-name").Label(i18n.T("视图名称")).Style(style.Grow(1), style.MinWidth(0), style.Height(24), style.Padding(0, 6), style.Radius(5), style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Accent), style.FontSize(13), style.TextColor(style.Palette.Text))
 				})
 				continue
 			}
 
-			row := ui.Row(c.Key("dbv:"+sp.ID+"/"+n.Path+"/"+vw.ID)).Height(32).
-				Margin(0, 0, 0, indent).Padding(0, 8, 0, 10).Radius(8).Gap(7).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().
+			row := ui.Row().Key("dbv:"+sp.ID+"/"+n.Path+"/"+vw.ID).Style(style.Height(32), style.Margin(0, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().
 				Role(ui.RoleTreeItem).Selected(chosen).Label(vw.Name)
 			switch {
 			case chosen:
-				row.Background(glass(t))
-			case live && row.Hovered():
-				row.Background(hoverFill(t))
+				row.Style(style.Background(glass(t)))
+			case live:
+				row.Style(style.Hover(style.Background(hoverFill(t))))
 			}
 			row.Children(func() {
-				iconCol := t.TextMuted
-				textCol := t.Text
+				iconCol := style.Palette.TextMuted
+				textCol := style.Palette.Text
 				if chosen {
-					iconCol = t.Accent
+					iconCol = style.Palette.Accent
 				}
-				ui.Icon(c, dbview.ViewIcon(vw.Type)).FontSize(13).TextColor(iconCol)
-				lbl := ui.Text(c, vw.Name).FontSize(13).TextColor(textCol).SingleLine().Grow(1).MinWidth(0)
+				ui.Icon(dbview.ViewIcon(vw.Type)).Style(style.FontSize(13), style.TextColor(iconCol))
+				lbl := ui.Text(vw.Name).Style(style.FontSize(13), style.TextColor(textCol), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 				if chosen {
-					lbl.FontWeight(500)
+					lbl.Style(style.FontWeight(style.Weight(500)))
 				}
 				if vw.Primary {
-					ui.Box(c).Padding(1, 5).Radius(4).Background(t.Text.Alpha(0.06)).Shrink(0).Children(func() {
-						ui.Text(c, i18n.T("主视图")).FontSize(10).TextColor(t.TextMuted).NoWrap()
+					ui.Box().Style(style.Padding(1, 5), style.Radius(4), style.Background(style.Palette.Text.Alpha(0.06)), style.NoShrink(true)).Children(func() {
+						ui.Text(i18n.T("主视图")).Style(style.FontSize(10), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
 					})
 				}
 			})
-			if live && row.Clicked() {
-				a.openDatabaseView(sp, n.Path, vw.ID)
-			}
+			row.OnClick(func() {
+				if live {
+					a.openDatabaseView(sp, n.Path, vw.ID)
+				}
+			})
 			if live && !sp.IsExternal() {
-				a.contextMenu(c, row, func(m *ui.Menu) {
-					if menuItem(m, iconPencil, i18n.T("重命名视图…")).Chosen() {
+				a.contextMenu(row, func(m *editor.PopupMenu) {
+					menuItem(m, iconPencil, i18n.T("重命名视图…")).OnClick(func() {
 						a.dbViewRename = sidebarDBViewRename{
 							spaceID: sp.ID,
 							dbRel:   n.Path,
@@ -1662,38 +1636,34 @@ func (a *App) databaseViewTree(c *ui.Context, sp *space.Space, n *vault.Node, de
 							draft:   vw.Name,
 							pending: true,
 						}
-					}
-					if menuItem(m, iconCopyPlus, i18n.T("复制视图")).Chosen() {
+					})
+					menuItem(m, iconCopyPlus, i18n.T("复制视图")).OnClick(func() {
 						a.duplicateDatabaseViewInSidebar(sp, n.Path, vw.ID)
-					}
+					})
 					if !vw.Primary && len(views) > 1 {
 						m.Separator()
-						if menuDangerItem(m, iconTrash, i18n.T("删除视图")).Chosen() {
+						menuDangerItem(m, iconTrash, i18n.T("删除视图")).OnClick(func() {
 							a.deleteDatabaseViewInSidebar(sp, n.Path, vw.ID)
-						}
+						})
 					}
 				})
 			}
 		}
 
 		if live && !sp.IsExternal() {
-			addRow := ui.Row(c.Key("dbv-add:"+sp.ID+"/"+n.Path)).Height(28).
-				Margin(0, 0, 0, indent).Padding(0, 8, 0, 10).Radius(8).Gap(6).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().
+			addRow := ui.Row().Key("dbv-add:"+sp.ID+"/"+n.Path).Style(style.Height(28), style.Margin(0, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().
 				Role(ui.RoleButton).Label(i18n.T("新建视图"))
-			if addRow.Hovered() {
-				addRow.Background(hoverFill(t))
-			}
+			addRow.Style(style.Hover(style.Background(hoverFill(t))))
 			addRow.Children(func() {
-				ui.Icon(c, iconPlus).FontSize(12).TextColor(t.TextMuted)
-				ui.Text(c, i18n.T("新建视图")).FontSize(12).TextColor(t.TextMuted).SingleLine()
+				ui.Icon(iconPlus).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				ui.Text(i18n.T("新建视图")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 			})
-			a.menuButton(c, addRow, func(m *ui.Menu) {
+			a.menuButton(addRow, func(m *editor.PopupMenu) {
 				for _, spec := range dbview.EnabledViewSpecs() {
 					vt := spec.Type
-					if menuItem(m, dbview.ViewIcon(vt), spec.Label()).Chosen() {
+					menuItem(m, dbview.ViewIcon(vt), spec.Label()).OnClick(func() {
 						a.addDatabaseViewInSidebar(sp, n.Path, vt)
-					}
+					})
 				}
 			})
 		}
@@ -1780,14 +1750,14 @@ func (a *App) loadDatabaseFor(d *document, target string) (*database.Store, dbvi
 		return nil, dbview.Options{}, 0, fmt.Errorf(i18n.T("找不到关联数据库：%s"), target)
 	}
 	if res := a.residentDocument(sp.ID, dbRel); res != nil && res.loadErr == nil && res.isDatabase() {
-		opts := a.databaseOptionsForStore(nil, sp, res.dbView.Store, res, d)
+		opts := a.databaseOptionsForStore(sp, res.dbView.Store, res, d)
 		opts.Embedded = true
 		return res.dbView.Store, opts, res.dbView.Store.Revision(), nil
 	}
 	key := sp.ID + "\x00" + dbRel
 	if a.embedDBs != nil {
 		if entry, exists := a.embedDBs[key]; exists && entry != nil && entry.store != nil {
-			opts := a.databaseOptionsForStore(nil, sp, entry.store, nil, d)
+			opts := a.databaseOptionsForStore(sp, entry.store, nil, d)
 			opts.Embedded = true
 			return entry.store, opts, entry.store.Revision(), nil
 		}
@@ -1800,7 +1770,7 @@ func (a *App) loadDatabaseFor(d *document, target string) (*database.Store, dbvi
 		a.embedDBs = make(map[string]*embedDBEntry)
 	}
 	a.embedDBs[key] = &embedDBEntry{dbRel: dbRel, store: store}
-	opts := a.databaseOptionsForStore(nil, sp, store, nil, d)
+	opts := a.databaseOptionsForStore(sp, store, nil, d)
 	opts.Embedded = true
 	return store, opts, store.Revision(), nil
 }

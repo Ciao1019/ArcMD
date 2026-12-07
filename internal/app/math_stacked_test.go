@@ -53,7 +53,7 @@ func openStackedMath(t *testing.T, a *App) {
 func TestStackedMathSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render stacked formulas")
 	a, tt := newTestApp(t)
-	tt.SetSize(1150, 780)
+	tt.Resize(1150, 780)
 	openStackedMath(t, a)
 	for range 3 {
 		tt.Frame()

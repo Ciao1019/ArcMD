@@ -52,8 +52,8 @@ func coverApp(t *testing.T, w, h int) (*App, *ui.Tester) {
 	}
 	a.refreshTree()
 	a.open("Cover.arcmd")
-	a.doc.ed.RequestFocus = true
-	tt.SetSize(1240, 800)
+	a.doc.ed.Focus()
+	tt.Resize(1240, 800)
 	tt.Frame()
 	tt.Frame()
 	return a, tt
@@ -64,7 +64,7 @@ func coverApp(t *testing.T, w, h int) (*App, *ui.Tester) {
 // as one step of the history, or dropped with Escape.
 func TestCoverReposition(t *testing.T) {
 	a, tt := coverApp(t, 800, 1200)
-	tt.Move(700, 200)
+	tt.MoveTo(ui.Point{X: 700, Y: 200})
 	tt.Frame()
 	// The band is at its tallest: its buttons sit at its foot, 360 DIPs
 	// down the card, not at the 200 of a gradient.
@@ -80,12 +80,12 @@ func TestCoverReposition(t *testing.T) {
 	}
 	pad, _ := tt.Find("封面位置")
 	x, y := pad.X+40, pad.Y+40
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for i := 1; i <= 10; i++ {
-		tt.Move(x, y+float32(i)*20)
+		tt.MoveTo(ui.Point{X: x, Y: y + float32(i)*20})
 		tt.Frame()
 	}
-	tt.Release(x, y+200)
+	tt.Release(ui.Point{X: x, Y: y + 200})
 	tt.Frame()
 	if a.doc.ed.Doc.CoverY != 0 {
 		t.Fatal("the position was saved before 保存位置")
@@ -112,15 +112,15 @@ func TestCoverReposition(t *testing.T) {
 	}
 
 	// Escape drops a position being chosen.
-	tt.Move(700, 200)
+	tt.MoveTo(ui.Point{X: 700, Y: 200})
 	tt.Frame()
 	if err := tt.Click("调整位置"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Press(x, y)
-	tt.Move(x, y+100)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x, Y: y + 100})
 	tt.Frame()
-	tt.Release(x, y+100)
+	tt.Release(ui.Point{X: x, Y: y + 100})
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if tt.HasText("拖动图片以调整位置") || a.doc.ed.Doc.CoverY != 0 {
@@ -132,7 +132,7 @@ func TestCoverReposition(t *testing.T) {
 // nothing to reposition.
 func TestWideCoverHasNoReposition(t *testing.T) {
 	_, tt := coverApp(t, 3000, 600)
-	tt.Move(700, 100)
+	tt.MoveTo(ui.Point{X: 700, Y: 100})
 	tt.Frame()
 	if !tt.HasText("更换封面") || tt.HasText("调整位置") {
 		t.Fatalf("buttons %q", tt.Texts())
@@ -143,14 +143,14 @@ func TestCoverSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the cover")
 	_, tt := coverApp(t, 800, 1200)
 	savePNG(t, filepath.Join(dir, "cover-tall.png"), tt)
-	tt.Move(700, 200)
+	tt.MoveTo(ui.Point{X: 700, Y: 200})
 	tt.Frame()
 	if err := tt.Click("调整位置"); err != nil {
 		t.Fatal(err)
 	}
 	pad, _ := tt.Find("封面位置")
-	tt.Press(pad.X+40, pad.Y+40)
-	tt.Move(pad.X+40, pad.Y+240)
+	tt.Press(ui.Point{X: pad.X + 40, Y: pad.Y + 40}, 0)
+	tt.MoveTo(ui.Point{X: pad.X + 40, Y: pad.Y + 240})
 	tt.Frame()
 	savePNG(t, filepath.Join(dir, "cover-moving.png"), tt)
 	_, tt = coverApp(t, 3000, 600)

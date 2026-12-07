@@ -6,6 +6,9 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/Ciao1019/ArcMD/internal/uitest"
+	"github.com/egoist/mygo/ui"
 )
 
 // sectionOf is where rel's row is: "pinned", "today" or "".
@@ -39,8 +42,8 @@ func TestPinFromMenu(t *testing.T) {
 	if err := tt.RightClick("Ideas"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("置顶"); err != nil {
-		t.Fatalf("%v: %q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "置顶"); err != nil {
+		t.Fatalf("%v: %q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	sp := a.state.ActiveSpace()
@@ -57,8 +60,8 @@ func TestPinFromMenu(t *testing.T) {
 	if err := tt.RightClick("Ideas"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("取消置顶"); err != nil {
-		t.Fatalf("%v: %q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "取消置顶"); err != nil {
+		t.Fatalf("%v: %q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	if sp.IsPinned("Journal/Ideas.md") || sectionOf(a, "Journal/Ideas.md") != "today" {
@@ -83,8 +86,8 @@ func TestPinByDrag(t *testing.T) {
 			}
 		}
 		x0, y0 := s.X+20, s.Y+s.H/2
-		tt.Press(x0, y0)
-		tt.Move(x0, y0+6)
+		tt.Press(ui.Point{X: x0, Y: y0}, 0)
+		tt.MoveTo(ui.Point{X: x0, Y: y0 + 6})
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
@@ -101,7 +104,7 @@ func TestPinByDrag(t *testing.T) {
 		x1, y1 := ph.r.X+20, ph.r.Y+ph.r.H/2
 		for i := 1; i <= 6; i++ {
 			k := float32(i) / 6
-			tt.Move(x0+(x1-x0)*k, y0+(y1-y0)*k)
+			tt.MoveTo(ui.Point{X: x0 + (x1-x0)*k, Y: y0 + (y1-y0)*k})
 			tt.Frame()
 		}
 		if d := a.listDrop; d == nil || d.parent != pinRoot {
@@ -110,7 +113,7 @@ func TestPinByDrag(t *testing.T) {
 		if a.dropSection(a.listDrop) != sectionPinned {
 			t.Error("the pinned section does not light up")
 		}
-		tt.Release(x1, y1)
+		tt.Release(ui.Point{X: x1, Y: y1})
 		tt.Frame()
 	}
 	dragToPlaceholder()
@@ -166,11 +169,11 @@ func TestListMenu(t *testing.T) {
 	a, tt := newTestApp(t)
 	sp := a.state.ActiveSpace()
 	settle(tt)
-	tt.RightClickAt(100, 480)
-	if !slices.Contains(tt.Menu(), "新建文件夹") || !slices.Contains(tt.Menu(), "更改空间图标…") {
-		t.Fatalf("menu %q", tt.Menu())
+	tt.RightClickAt(ui.Point{X: 100, Y: 480})
+	if !slices.Contains(uitest.Menu(tt), "新建文件夹") || !slices.Contains(uitest.Menu(tt), "更改空间图标…") {
+		t.Fatalf("menu %q", uitest.Menu(tt))
 	}
-	if err := tt.ChooseMenuItem("新建文件夹"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "新建文件夹"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -204,7 +207,7 @@ func TestPinsSnapshot(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(900, 600)
+			tt.Resize(900, 600)
 			tt.SetDark(dark)
 			sp := a.state.ActiveSpace()
 			for _, n := range []string{"Roadmap.md", "周报.md", "Notes/Draft.md"} {
@@ -221,14 +224,14 @@ func TestPinsSnapshot(t *testing.T) {
 	}
 	t.Run("pins-placeholder", func(t *testing.T) {
 		a, tt := newTestApp(t)
-		tt.SetSize(900, 600)
+		tt.Resize(900, 600)
 		settle(tt)
 		var s = a.rows[0].r
-		tt.Press(s.X+20, s.Y+s.H/2)
-		tt.Move(s.X+20, s.Y+s.H/2+8)
+		tt.Press(ui.Point{X: s.X + 20, Y: s.Y + s.H/2}, 0)
+		tt.MoveTo(ui.Point{X: s.X + 20, Y: s.Y + s.H/2 + 8})
 		settle(tt)
 		writePNG(t, filepath.Join(dir, "pins-placeholder.png"), tt.Image())
-		tt.Release(s.X+20, s.Y+s.H/2+8)
+		tt.Release(ui.Point{X: s.X + 20, Y: s.Y + s.H/2 + 8})
 	})
 }
 
@@ -303,7 +306,7 @@ func TestFolderGlyphTurns(t *testing.T) {
 func TestHeaderSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the header")
 	a, tt := newTestApp(t)
-	tt.SetSize(900, 520)
+	tt.Resize(900, 520)
 	sp := a.state.ActiveSpace()
 	a.state.Favorites = nil
 	os.WriteFile(filepath.Join(sp.Root, "Roadmap.md"), []byte("# R\n"), 0o644)
@@ -313,7 +316,7 @@ func TestHeaderSnapshot(t *testing.T) {
 	sp.SetExpanded("Journal", false)
 	settle(tt)
 	h, _ := tt.Find("Personal")
-	tt.Move(h.X+h.W/2, h.Y+h.H/2)
+	tt.MoveTo(ui.Point{X: h.X + h.W/2, Y: h.Y + h.H/2})
 	settle(tt)
 	writePNG(t, filepath.Join(dir, "header-hover.png"), tt.Image())
 	tt.Click("折叠或展开置顶")
@@ -336,8 +339,7 @@ func TestFoldSlides(t *testing.T) {
 		t.Fatal(err)
 	}
 	ys := []float32{before.Y}
-	for range 12 {
-		tt.Advance(16 * time.Millisecond)
+	for range 16 {
 		tt.Frame()
 		w, _ := tt.Find("Welcome")
 		ys = append(ys, w.Y)

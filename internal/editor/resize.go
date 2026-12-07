@@ -19,14 +19,20 @@ type windowResize struct {
 	width   float32
 	until   time.Time
 	pending bool
+	batchAt time.Time
 }
 
-func (e *Editor) layoutForView(c *ui.Context, o Options) {
-	e.resizeBatch = e.windowResize.pending && e.resizePending && !o.Resizing
-	e.resizeRemaining = 0
-	if e.resizeBatch {
-		e.resizeRemaining = resizeBatchShapes
+func (e *Editor) layoutForView(o Options) {
+	if e.windowResize.pending && e.resizePending && !o.Resizing {
 		o.Resizing = true
+		now := e.services.Now()
+		// Layout, viewport and scroll measurements may all be published
+		// during a frame. They share one budget for offscreen shaping.
+		if now != e.windowResize.batchAt {
+			e.windowResize.batchAt = now
+			e.resizeBatch = true
+			e.resizeRemaining = resizeBatchShapes
+		}
 	}
 	batch := e.resizeBatch
 	e.layout(o)
@@ -34,26 +40,28 @@ func (e *Editor) layoutForView(c *ui.Context, o Options) {
 	// Reflow above the reading anchor changes its absolute scroll offset.
 	// Refresh the viewport at that new offset before painting, without doing
 	// any more offscreen work. The latest width always wins if input resumes.
-	if o.Resizing && e.resizePending && e.resizeScroll != e.Scroll.Y {
+	if o.Resizing && e.resizePending && e.resizeScroll != e.Scroll.Y() {
 		e.layout(o)
 	}
 	e.materializeViewport(o)
 	if !e.resizePending {
 		e.windowResize.pending = false
 	} else if batch {
-		c.After(8 * time.Millisecond)
+		e.updateAfter(8 * time.Millisecond)
 	}
 }
 
-func (r *windowResize) active(c *ui.Context) bool {
-	width, _ := c.Size()
+func (r *windowResize) active(update func(time.Duration)) bool {
+	c := ui.Current()
+
+	width := c.Size().Get().Width
 	now := c.Now()
 	if r.width > 0 && width != r.width {
 		r.until = now.Add(windowResizeQuiet)
 	}
 	r.width = width
 	if now.Before(r.until) {
-		c.After(r.until.Sub(now))
+		update(r.until.Sub(now))
 		return true
 	}
 	return false
@@ -68,7 +76,7 @@ func (e *Editor) deferResizeShape(o Options, y, height float32) bool {
 		return false
 	}
 	overscan := e.viewport / 2
-	offscreen := y+height < e.Scroll.Y-overscan || y > e.Scroll.Y+e.viewport+overscan
+	offscreen := y+height < e.Scroll.Y()-overscan || y > e.Scroll.Y()+e.viewport+overscan
 	if offscreen && e.resizeBatch && e.resizeRemaining > 0 {
 		e.resizeRemaining--
 		return false
@@ -82,13 +90,13 @@ type resizeAnchor struct {
 }
 
 func (e *Editor) resizeAnchor() resizeAnchor {
-	if e.Scroll.Y <= 0 {
+	if e.Scroll.Y() <= 0 {
 		return resizeAnchor{}
 	}
-	for i := range e.rowSpace.between(e.Scroll.Y+0.01, max(e.Scroll.Y+1, e.height+1000)) {
+	for i := range e.rowSpace.between(e.Scroll.Y()+0.01, max(e.Scroll.Y()+1, e.height+1000)) {
 		r := e.indexedRow(i)
-		if r.rect.Y+r.rect.H > e.Scroll.Y {
-			return resizeAnchor{r.leaf.Block.ID, e.Scroll.Y - r.rect.Y}
+		if r.rect.Y+r.rect.H > e.Scroll.Y() {
+			return resizeAnchor{r.leaf.Block.ID, e.Scroll.Y() - r.rect.Y}
 		}
 	}
 	return resizeAnchor{}
@@ -100,8 +108,8 @@ func (e *Editor) restoreResizeAnchor(anchor resizeAnchor) {
 	}
 	apply := func(r *row) {
 		nextY := max(0, r.rect.Y+min(anchor.offset, max(0, r.rect.H-1)))
-		dy := nextY - e.Scroll.Y
-		e.Scroll.Y = nextY
+		dy := nextY - e.Scroll.Y()
+		e.Scroll.SetY(nextY)
 		if abs32(dy) > 0.01 {
 			if e.scrollGlide.active {
 				e.scrollGlide.to = max(0, e.scrollGlide.to+dy)
@@ -110,7 +118,7 @@ func (e *Editor) restoreResizeAnchor(anchor resizeAnchor) {
 			if e.outlineState.jump.id != "" {
 				e.outlineState.jump.from = max(0, e.outlineState.jump.from+dy)
 				e.outlineState.jump.to = max(0, e.outlineState.jump.to+dy)
-				e.outlineState.jump.last += dy
+				e.outlineState.jump.last = e.Scroll.Y()
 			}
 		}
 	}

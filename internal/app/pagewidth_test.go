@@ -7,6 +7,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,7 +15,7 @@ func TestPageWidthButtonAndModes(t *testing.T) {
 	a, tt := newTestApp(t)
 	// Wide enough that sidebar (230) and default outline (248) leave room
 	// beyond the 1040 wide column so narrow < standard < wide < full.
-	tt.SetSize(1800, 860)
+	tt.Resize(1800, 860)
 	settle(tt)
 
 	stdBody := a.doc.ed.BodyWidth()
@@ -79,13 +80,13 @@ func TestPageWidthButtonAndModes(t *testing.T) {
 	if narrowBody >= stdBody || a.doc.ed.Padding() <= stdPad {
 		t.Fatalf("narrow body=%v pad=%v should be narrower than standard body=%v pad=%v", narrowBody, a.doc.ed.Padding(), stdBody, stdPad)
 	}
-	tt.CloseMenu()
+	uitest.CloseMenu(tt)
 	tt.Frame()
 }
 
 func TestPageWidthShortcutRestoresPrevious(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1500, 860)
+	tt.Resize(1500, 860)
 	settle(tt)
 
 	// Starting in wide -> Cmd+Alt+P enters full -> Cmd+Alt+P restores wide.
@@ -129,7 +130,7 @@ func TestPageWidthShortcutRestoresPrevious(t *testing.T) {
 
 func TestPageWidthMoreMenuSettingsPaletteAndFocus(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1500, 860)
+	tt.Resize(1500, 860)
 	settle(tt)
 
 	// More menu segmented control works on Markdown docs.
@@ -166,6 +167,7 @@ func TestPageWidthMoreMenuSettingsPaletteAndFocus(t *testing.T) {
 	// Command palette switches to 较宽 and exits full width.
 	a.openPalette()
 	a.palette.query = "退出全宽显示"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -174,6 +176,7 @@ func TestPageWidthMoreMenuSettingsPaletteAndFocus(t *testing.T) {
 	}
 	a.openPalette()
 	a.palette.query = "页面宽度：全宽"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -183,7 +186,7 @@ func TestPageWidthMoreMenuSettingsPaletteAndFocus(t *testing.T) {
 
 	// Focus mode hover bar exposes the top-right page width button.
 	a.toggleFocus()
-	tt.Move(750, 16)
+	tt.MoveTo(ui.Point{X: 750, Y: 16})
 	tt.Advance(time.Second)
 	tt.Frame()
 	if err := tt.Click("页面宽度"); err != nil {
@@ -230,7 +233,7 @@ func TestPageWidthMoreMenuSettingsPaletteAndFocus(t *testing.T) {
 func TestPageWidthStandaloneWindow(t *testing.T) {
 	a, tt := newTestApp(t)
 	var made []*fakeWindow
-	a.newWindow = func(title string, view func(*ui.Context), close func() bool) windowHandle {
+	a.newWindow = func(title string, view func(), close func() bool) windowHandle {
 		w := &fakeWindow{title: title, view: view, close: close}
 		made = append(made, w)
 		return w
@@ -272,7 +275,7 @@ func TestPageWidthStandaloneWindow(t *testing.T) {
 func TestPageWidthSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render page width snapshots")
 	a, tt := newTestApp(t)
-	tt.SetSize(1560, 860)
+	tt.Resize(1560, 860)
 	settle(tt)
 
 	// Populate a wide table, headings, and rich prose so column width and outline behavior are obvious.
@@ -304,7 +307,7 @@ func TestPageWidthSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a.setOutline(tc.outline)
 			a.setPageWidth(tc.page)
-			tt.CloseMenu()
+			uitest.CloseMenu(tt)
 			settle(tt)
 			if tc.menu {
 				if err := tt.Click("更多"); err != nil {
@@ -314,7 +317,7 @@ func TestPageWidthSnapshot(t *testing.T) {
 			}
 			savePNG(t, filepath.Join(dir, "page-width-"+tc.name+".png"), tt)
 			if tc.menu {
-				tt.CloseMenu()
+				uitest.CloseMenu(tt)
 				tt.Frame()
 			}
 		})

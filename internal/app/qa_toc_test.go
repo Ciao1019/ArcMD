@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -160,17 +161,15 @@ func TestQAThreadTOCHoverExpandAndClickScrolls(t *testing.T) {
 	t.Cleanup(func() { clearQATOCState(s) })
 
 	// 1. Empty session does not render the outline.
-	render := func(c *ui.Context) {
-		rows := s.visibleRows()
-		wrap := ui.Column(c.Key("qa-list-wrap")).Fill()
+	render := func() {
+		a.bindWindowModel(ui.Current(), false)
+		rows := func() []qaRow { a.watchModel(); return s.visibleRows() }
+		wrap := ui.Column().Key("qa-list-wrap").Style(style.Width(style.Fill), style.Height(style.Fill))
 		wrap.Draw(func(_ *ui.Painter, r ui.Rect) {
 			s.preview.panelRect = r
 		})
 		wrap.Children(func() {
-			list := ui.List(c.Key("qa-scroll-"+sp.ID), &s.list, len(rows)).Fill().Padding(14).
-				ItemKey(func(i int) any { return rows[i] })
-			list.Rows(func(row ui.ListRow) {
-				r := rows[row.Index]
+			s.list = ui.List(rows, func(r qaRow) qaRow { return r }, func(r qaRow, row ui.ListRow) {
 				label := "empty"
 				if r.turn != nil {
 					if r.kind == qaQuestionRow {
@@ -179,11 +178,12 @@ func TestQAThreadTOCHoverExpandAndClickScrolls(t *testing.T) {
 						label = fmt.Sprintf("block-%d", r.index)
 					}
 				}
-				ui.Column(row.Context.Key("row")).Height(96).Children(func() {
-					ui.Text(row.Context, label)
+				ui.Column().Key("row").Style(style.Height(96)).Children(func() {
+					ui.Text(label)
 				})
 			})
-			a.qaThreadTOC(c, sp.ID, s, rows)
+			s.list.Key("qa-scroll-"+sp.ID).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(14))
+			ui.DynamicOn(func() int { return len(rows()) }, func(int) { a.qaThreadTOC(sp.ID, s, s.rows) })
 		})
 	}
 
@@ -200,8 +200,12 @@ func TestQAThreadTOCHoverExpandAndClickScrolls(t *testing.T) {
 			answer:   fmt.Sprintf("## 第 %d 轮回答标题\n\n%s", i+1, strings.Repeat("详细内容 ", 10)),
 		})
 	}
-	s.list.FollowEnd = true
-	s.list.ScrollToEnd()
+	a.modelChanged()
+	tt.Frame()
+	if s.list != nil {
+		s.list.FollowEnd()
+		s.list.ScrollToEnd()
+	}
 	tt.Frame()
 	tt.Frame()
 
@@ -221,7 +225,7 @@ func TestQAThreadTOCHoverExpandAndClickScrolls(t *testing.T) {
 	}
 
 	// 3. Hovering over the right-edge ticks expands the floating card with labels.
-	tt.Move(tocRect.X+tocRect.W/2, tocRect.Y+tocRect.H/2)
+	tt.MoveTo(ui.Point{X: tocRect.X + tocRect.W/2, Y: tocRect.Y + tocRect.H/2})
 	tt.Frame()
 	if !st.hovered {
 		t.Fatal("moving pointer over TOC did not set hovered=true")
@@ -251,7 +255,7 @@ func TestQAThreadTOCHoverExpandAndClickScrolls(t *testing.T) {
 	}
 
 	// 5. Moving the pointer out collapses the card (clicking must not lock it open).
-	tt.Move(12, 12)
+	tt.MoveTo(ui.Point{X: 12, Y: 12})
 	tt.Frame()
 	if st.hovered {
 		t.Fatal("TOC stayed hovered after pointer moved away")

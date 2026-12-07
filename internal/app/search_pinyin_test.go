@@ -89,7 +89,7 @@ func TestWikiAndMentionPinyinCompletion(t *testing.T) {
 	tt.Frame()
 
 	ed := a.doc.ed
-	ed.RequestFocus = true
+	ed.Focus()
 	tt.Frame()
 	ed.SetSelection(ed.Len(), ed.Len())
 	tt.Type("[[xmzb")

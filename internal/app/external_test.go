@@ -9,6 +9,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -179,7 +180,7 @@ func TestExternalRemoveFromMenuKeepsFilesAndSpace(t *testing.T) {
 	if err := tt.RightClick("External"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("从外部空间移除"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "从外部空间移除"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(file); err != nil {
@@ -315,7 +316,7 @@ func TestExternalSnapshot(t *testing.T) {
 					a.forgetExternal(sp, rel)
 				}
 			}
-			tt.SetSize(size.w, size.h)
+			tt.Resize(float32(size.w), float32(size.h))
 			tt.SetDark(size.dark)
 			if size.dark {
 				th := space.ThemeOf(a.state.ActiveSpace())
@@ -503,7 +504,7 @@ func TestExternalCleanMissingFromMenuAndPalette(t *testing.T) {
 		t.Fatalf("right-click external space icon: %v", err)
 	}
 	a.notices = nil
-	if err := tt.ChooseMenuItem("清理不存在的文件"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "清理不存在的文件"); err != nil {
 		t.Fatalf("choose clean from space bar menu: %v", err)
 	}
 	if _, ok := sp.ExternalFiles["Stale1.md"]; ok {
@@ -519,7 +520,7 @@ func TestExternalCleanMissingFromMenuAndPalette(t *testing.T) {
 	if err := tt.RightClick("切换到 " + sp.Name); err != nil {
 		t.Fatalf("right-click external space icon again: %v", err)
 	}
-	if err := tt.ChooseMenuItem("清理不存在的文件"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "清理不存在的文件"); err != nil {
 		t.Fatalf("choose clean when none missing: %v", err)
 	}
 	tt.Frame()
@@ -538,6 +539,7 @@ func TestExternalCleanMissingFromMenuAndPalette(t *testing.T) {
 	a.notices = nil
 	a.openPalette()
 	a.palette.query = "清理外部空间中不存在的文件"
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("清理外部空间中不存在的文件") {
 		t.Fatalf("palette missing cleanup command: %v", tt.Texts())
@@ -586,7 +588,7 @@ func TestExternalCleanMissingUpdatesOpenLibrary(t *testing.T) {
 	if err := tt.Click(sp.Name + " 的菜单"); err != nil {
 		t.Fatalf("open external card menu in library: %v", err)
 	}
-	if err := tt.ChooseMenuItem("清理不存在的文件 (1)"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "清理不存在的文件 (1)"); err != nil {
 		t.Fatalf("choose clean from library card menu: %v", err)
 	}
 	tt.Frame()
@@ -612,6 +614,7 @@ func TestExternalCleanMissingUpdatesOpenLibrary(t *testing.T) {
 	}
 	a.openPalette()
 	a.palette.query = "清理外部空间中不存在的文件"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -900,7 +903,7 @@ func TestExternalMissingSnapshot(t *testing.T) {
 			}
 			a.refreshTree()
 
-			tt.SetSize(1240, 800)
+			tt.Resize(1240, 800)
 			tt.SetDark(tc.dark)
 			if tc.dark {
 				th := space.ThemeOf(sp)
@@ -1027,6 +1030,7 @@ func TestClearAndHideExternalPaletteCommand(t *testing.T) {
 	settle(tt)
 	a.openPalette()
 	a.palette.query = "清空并隐藏"
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("清空并隐藏外部空间") {
 		t.Fatalf("missing clear-and-hide command: %q", tt.Texts())

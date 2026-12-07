@@ -297,7 +297,7 @@ func TestPDFViewerSnapshot(t *testing.T) {
 	setupPDFSpace := func(t *testing.T, dark bool) (*App, *ui.Tester) {
 		t.Helper()
 		a, tt := newTestApp(t)
-		tt.SetSize(1440, 920)
+		tt.Resize(1440, 920)
 		sp := a.state.ActiveSpace()
 		if dark {
 			tt.SetDark(true)
@@ -431,15 +431,15 @@ func TestPDFCornerVerticalAlignment(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing PDF page badge in floating island; texts=%q", tt.Texts())
 	}
-	outlineBtn, ok := tt.Access("缩略图与目录")
+	outlineBtn, ok := tt.AccessNamed("缩略图与目录")
 	if !ok {
 		t.Fatal("missing PDF outline island button")
 	}
-	findBtn, ok := tt.Access("在 PDF 中查找")
+	findBtn, ok := tt.AccessNamed("在 PDF 中查找")
 	if !ok {
 		t.Fatal("missing PDF find island button")
 	}
-	addrBox, ok := tt.Access("文档路径")
+	addrBox, ok := tt.AccessNamed("文档路径")
 	if !ok {
 		t.Fatal("missing address bar")
 	}

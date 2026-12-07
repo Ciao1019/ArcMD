@@ -9,6 +9,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -135,6 +136,7 @@ var (
 // startTour shows the tour from its first step, over the sidebar as it
 // is at rest: docked, with nothing else open.
 func (a *App) startTour() {
+	defer a.modelChanged()
 	a.finishSpaceEdit()
 	a.closeLibrary()
 	a.palette = palette{}
@@ -146,11 +148,16 @@ func (a *App) startTour() {
 // endTour fades the tour away, finished or skipped; it does not show by
 // itself again.
 func (a *App) endTour() {
+	defer a.modelChanged()
 	t := &a.tour
 	if !t.open || t.leaving {
 		return
 	}
 	t.leaving = true
+	if t.themeHeld {
+		a.cancelSpaceForm()
+		t.themeHeld = false
+	}
 	a.tourSeen()
 }
 
@@ -167,6 +174,7 @@ func (a *App) tourSeen() {
 
 // tourGo steps the tour on or back; past the last step it ends.
 func (a *App) tourGo(by int) {
+	defer a.modelChanged()
 	t := &a.tour
 	if !t.open || t.leaving {
 		return
@@ -211,18 +219,21 @@ func (a *App) tourTheme() {
 	x, y := knobAt(t.themeBase[0])
 	sin, cos := float32(math.Sin(turn)), float32(math.Cos(turn))
 	placeKnob(&f.theme, 0, x*cos-y*sin, x*sin+y*cos)
+	a.wakeModelAfter(time.Second / 30)
 }
 
 // tourMark notes where e, the part of the window called id, shows, for
 // the step that points at it.
 func (a *App) tourMark(id string, e ui.Element) {
-	if !a.tour.open {
-		return
+	if a.tourAnchors == nil {
+		a.tourAnchors = make(map[string]ui.Element)
 	}
-	if a.tour.marks == nil {
-		a.tour.marks = make(map[string]ui.Rect)
-	}
-	a.tour.marks[id] = e.Bounds()
+	a.tourAnchors[id] = e
+	ui.OnCleanup(func() {
+		if a.tourAnchors[id] == e {
+			delete(a.tourAnchors, id)
+		}
+	})
 }
 
 // tourTarget is what the step called id points at, in a window w by h:
@@ -230,7 +241,14 @@ func (a *App) tourMark(id string, e ui.Element) {
 // that does not show, as the sidebar's in focus mode, has none, and the
 // step's card then stands alone in the middle.
 func (a *App) tourTarget(id string, w, h float32) (ui.Rect, bool) {
+	if a.tour.marks == nil {
+		a.tour.marks = make(map[string]ui.Rect)
+	}
 	marks := a.tour.marks
+	clear(marks)
+	for name, el := range a.tourAnchors {
+		marks[name] = el.Bounds()
+	}
 	r := marks[id]
 	if id == "theme" {
 		// The theme card, once it stands beside the header.
@@ -284,7 +302,8 @@ func tourPlace(target ui.Rect, has bool, cw, ch, w, h float32) (x, y float32) {
 }
 
 // tourView builds the tour above everything else.
-func (a *App) tourView(c *ui.Context) {
+func (a *App) tourView() {
+	c := ui.Current()
 	t := &a.tour
 	if !t.open {
 		return
@@ -292,58 +311,68 @@ func (a *App) tourView(c *ui.Context) {
 	if t.since.IsZero() {
 		t.since = a.now
 	}
-	w, h := c.Size()
-	step := tourSteps[t.step]
-	target, has := a.tourTarget(step.id, w, h)
-	tl := tourColors(a.look)
-	first, fresh := t.frames == 0, t.stepFrames == 0
-	t.frames++
-	t.stepFrames++
-	if first || fresh {
-		c.AnimationFrame() // the poses set this frame ease away from the next
-	}
-	ui.Overlay(c, func() {
-		scrim := ui.Box(c.Key("tour")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Modal().
+
+	ui.Overlay(func() {
+		scrim := ui.Box().Key("tour").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0)).Modal().
 			Role(ui.RoleDialog).Label(i18n.T("新手教程"))
-		if first {
-			scrim.Jump("in", 0)
-		}
-		in := scrim.AnimateTo("in", b2f(!t.leaving), tourFade)
-		if t.leaving && in < 0.01 {
-			*t = tour{}
-			return
-		}
-		if has {
-			if !t.holed {
-				// A hole after none opens where it is, rather than
-				// gliding in from the last one's place.
-				scrim.Jump("x", target.X)
-				scrim.Jump("y", target.Y)
-				scrim.Jump("w", target.W)
-				scrim.Jump("h", target.H)
+		fade := ui.NewAnimated(0, tourFade)
+		ui.Effect(func() { a.watchModel(); fade.Set(b2f(!t.leaving)) })
+		ui.Effect(func() {
+			if fade.Settled() && fade.Get() == 0 && t.leaving {
+				*t = tour{}
+				a.modelChanged()
 			}
-			t.hole = target
+		})
+		type spot struct {
+			target ui.Rect
+			has    bool
 		}
-		t.holed = has
-		hole := ui.Rect{
-			X: scrim.AnimateTo("x", t.hole.X, tourGlide), Y: scrim.AnimateTo("y", t.hole.Y, tourGlide),
-			W: scrim.AnimateTo("w", t.hole.W, tourGlide), H: scrim.AnimateTo("h", t.hole.H, tourGlide),
+		locate := func() spot {
+			a.watchModel()
+			sz := c.Size().Get()
+			r, has := a.tourTarget(tourSteps[t.step].id, sz.Width, sz.Height)
+			return spot{r, has}
 		}
-		open := scrim.AnimateTo("hole", b2f(has), tourFade)
-		since, still := t.since, a.reduceMotion
-		scrim.Draw(func(p *ui.Painter, r ui.Rect) { paintTourScrim(p, r, hole, open, in, tl, since, still) })
-		scrim.Children(func() { a.tourCard(c, step, target, has, tl, first, fresh, w, h) })
-		if t.leaving {
-			return
-		}
-		switch {
-		case scrim.OverlayShortcut(0, ui.KeyEscape):
-			a.endTour()
-		case scrim.OverlayShortcut(0, ui.KeyRight):
-			a.tourGo(1)
-		case scrim.OverlayShortcut(0, ui.KeyLeft):
-			a.tourGo(-1)
-		}
+		initial := locate().target
+		x, y := ui.NewAnimated(initial.X, tourGlide), ui.NewAnimated(initial.Y, tourGlide)
+		width, height := ui.NewAnimated(initial.W, tourGlide), ui.NewAnimated(initial.H, tourGlide)
+		holeOpen := ui.NewAnimated(0, tourFade)
+		ui.Effect(func() {
+			s := locate()
+			if s.has {
+				r := s.target
+				if !t.holed {
+					x.Jump(r.X)
+					y.Jump(r.Y)
+					width.Jump(r.W)
+					height.Jump(r.H)
+				} else {
+					x.Set(r.X)
+					y.Set(r.Y)
+					width.Set(r.W)
+					height.Set(r.H)
+				}
+				t.hole = r
+			}
+			t.holed = s.has
+			holeOpen.Set(b2f(s.has))
+		})
+		tl := tourColors(a.look)
+		scrim.Draw(func(p *ui.Painter, r ui.Rect) {
+			paintTourScrim(p, r, ui.Rect{X: x.Get(), Y: y.Get(), W: width.Get(), H: height.Get()}, holeOpen.Get(), fade.Get(), tl, t.since, a.reduceMotion)
+		})
+		scrim.Children(func() {
+			type stepTarget struct {
+				index int
+				spot  spot
+			}
+			ui.DynamicOn(func() stepTarget { return stepTarget{t.step, locate()} }, func(next stepTarget) {
+				idx, s := next.index, next.spot
+				sz := c.Size().Get()
+				a.tourCard(tourSteps[idx], s.target, s.has, tl, idx == 0, true, sz.Width, sz.Height)
+			})
+		})
+		scrim.OverlayShortcut(0, ui.KeyEscape, a.endTour).OverlayShortcut(0, ui.KeyRight, func() { a.tourGo(1) }).OverlayShortcut(0, ui.KeyLeft, func() { a.tourGo(-1) })
 	})
 }
 
@@ -363,7 +392,7 @@ func paintTourScrim(p *ui.Painter, r, hole ui.Rect, open, in float32, tl tourLoo
 	if open < 1 {
 		p.Fill(hole, tl.scrim.Alpha(dim*(1-open)), tourHoleRadius)
 	}
-	p.Stroke(hole, tl.ring.Alpha(0.85*in*open), tourHoleRadius, 1.5)
+	p.Border(hole, tl.ring.Alpha(0.85*in*open), 1.5, tourHoleRadius)
 	if still {
 		return
 	}
@@ -373,10 +402,10 @@ func paintTourScrim(p *ui.Painter, r, hole ui.Rect, open, in float32, tl tourLoo
 	if f < 0.6 {
 		k := f / 0.6
 		g := 12 * (1 - (1-k)*(1-k))
-		p.Stroke(ui.Rect{X: hole.X - g, Y: hole.Y - g, W: hole.W + 2*g, H: hole.H + 2*g},
-			tl.ring.Alpha(0.45*(1-k)*in*open), tourHoleRadius+g, 1.5)
+		p.Border(ui.Rect{X: hole.X - g, Y: hole.Y - g, W: hole.W + 2*g, H: hole.H + 2*g},
+			tl.ring.Alpha(0.45*(1-k)*in*open), 1.5, tourHoleRadius+g)
 	}
-	p.AnimationFrame()
+	p.RepaintNext()
 }
 
 // holeContour adds the rounded rectangle r to path the other way round
@@ -398,107 +427,87 @@ func holeContour(path *ui.Path, r ui.Rect, radius float32) {
 
 // tourCard is the step's card: its picture over the space's tint, what
 // the step is, its text and key caps, and the dots and buttons.
-func (a *App) tourCard(c *ui.Context, step tourStep, target ui.Rect, has bool, tl tourLook, first, fresh bool, w, h float32) {
+func (a *App) tourCard(step tourStep, target ui.Rect, has bool, tl tourLook, first, fresh bool, w, h float32) {
 	t := &a.tour
 	th := documentTheme(a.paperDark)
-	card := ui.Themed(c.Key("tour-card"), th).Absolute().Width(tourCardWidth).Radius(18).
-		Background(th.Background).Border(1, th.Border.Alpha(0.7)).
-		Shadow(0, 18, 48, 0, black.Alpha(0.3)).Clip().TransformOrigin(0.5, 0.5)
+	card := ui.Themed(th).Key("tour-card").Style(style.Position(style.Absolute), style.Width(tourCardWidth), style.Radius(18), style.Background(th.Background), style.BorderWidth(1), style.BorderColor(th.Border.Alpha(0.7)), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 48, Spread: 0, Color: black.Alpha(0.3)}), style.Overflow(style.Clip)).Style(style.Origin(.5, .5))
 	ch := card.LayoutBounds().H
 	if ch < 1 {
 		ch = 404 // before the first layout
 	}
 	x, y := tourPlace(target, has, tourCardWidth, ch, w, h)
-	if first {
-		card.Jump("left", x)
-		card.Jump("top", y)
-	}
-	card.Left(card.AnimateTo("left", x, tourGlide)).Top(card.AnimateTo("top", y, tourGlide))
-	switch {
-	case first:
-		card.AnimatePose(ui.Pose{Y: 14, Scale: 0.96, Fade: 1}, ui.Animation{})
-	case t.leaving:
-		card.AnimatePose(ui.Pose{Scale: 0.97, Fade: 1}, tourFade)
-	default:
-		card.AnimatePose(ui.Pose{}, tourEnter)
-	}
-	// What changes with the step comes in from the side it was reached
-	// from, fading.
+	card.Style(style.Left(x), style.Top(y), style.Enter(style.Y(14), style.Scale(.96)), ui.Animate(&ui.Transition{Animation: tourEnter, Pose: true, Position: true}))
 	enter := func(e ui.Element, by float32) {
 		if fresh && !first {
-			e.AnimatePose(ui.Pose{X: by * float32(t.dir), Fade: 1}, ui.Animation{})
-		} else {
-			e.AnimatePose(ui.Pose{}, tourEnter)
+			e.Style(style.Enter(style.X(by*float32(t.dir)), style.Opacity(0)), ui.Animate(&ui.Transition{Animation: tourEnter, Pose: true, Opacity: true}))
 		}
 	}
 	last := len(tourSteps) - 1
 	look, since, still := a.look, t.since, a.reduceMotion
 	card.Children(func() {
-		art := ui.Box(c.Key("art")).Height(tourArtHeight)
+		art := ui.Box().Key("art").Style(style.Height(tourArtHeight))
 		art.Draw(func(p *ui.Painter, r ui.Rect) { look.paint(p, r, 0, false) })
 		art.Children(func() {
-			pic := ui.Box(c.Key("art-" + step.id)).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+			pic := ui.Box().Key("art-"+step.id).Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0))
 			enter(pic, 10)
 			id := step.id
 			pic.Draw(func(p *ui.Painter, r ui.Rect) { paintTourArt(p, r, id, tl, since, still) })
 			if t.step < last {
-				x := ui.Box(c.Key("tour-skip")).Absolute().Right(10).Top(10).Size(26, 26).Radius(13).Center().
-					Focusable().Role(ui.RoleButton).Label(i18n.T("跳过教程")).Tooltip(i18n.T("跳过教程 (Esc)")).Cursor(ui.CursorPointer)
-				fill := float32(0.1)
-				if x.Hovered() {
-					fill = 0.2
-				}
-				x.Background(tl.ink.Alpha(fill)).Children(func() { ui.Icon(c, iconX).FontSize(12).TextColor(tl.ink.Alpha(0.8)) })
-				if x.Clicked() {
+				x := ui.Box().Key("tour-skip").Style(style.Position(style.Absolute), style.Right(10), style.Top(10), style.Radius(13), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Style(style.Width(26), style.Height(26)).
+					Focusable().Role(ui.RoleButton).Label(i18n.T("跳过教程")).Tooltip(i18n.T("跳过教程 (Esc)"))
+				x.Style(style.Background(tl.ink.Alpha(.1)), style.Hover(style.Background(tl.ink.Alpha(.2)))).Children(func() {
+					ui.Icon(iconX).Style(style.FontSize(12), style.TextColor(tl.ink.Alpha(0.8)))
+				})
+				x.OnClick(func() {
 					a.endTour()
-				}
+				})
 			}
 		})
-		text := ui.Column(c.Key("text-"+step.id)).Padding(18, 22, 0, 22).Gap(8)
+		text := ui.Column().Key("text-"+step.id).Style(style.Padding(18, 22, 0, 22), style.Gap(8))
 		enter(text, 18)
 		text.Children(func() {
 			label := i18n.T(step.label)
 			if t.step > 0 && t.step < last {
 				label = fmt.Sprintf("%s · %d / %d", i18n.T(step.label), t.step, last-1)
 			}
-			ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(th.Accent)
-			ui.Text(c, i18n.T(step.title)).FontSize(20).FontWeight(650)
-			ui.Text(c, step.body(a)).FontSize(13.5).LineHeight(1.65).TextColor(th.TextMuted)
+			ui.Text(label).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(th.Accent))
+			ui.Text(i18n.T(step.title)).Style(style.FontSize(20), style.FontWeight(650))
+			ui.Text(step.body(a)).Style(style.FontSize(13.5), style.LineHeight(1.65), style.TextColor(th.TextMuted))
 			if step.keys != nil {
-				ui.Row(c.Key("keys")).Gap(6).Padding(4, 0, 0, 0).Wrap().Children(func() {
+				ui.Row().Key("keys").Style(style.Gap(6), style.Padding(4, 0, 0, 0), style.Wrap(true)).Children(func() {
 					for _, k := range step.keys(a) {
-						ui.Box(c.Key(k)).Height(24).PaddingX(8).Radius(7).Center().
-							Background(th.Surface).Border(1, th.Border.Alpha(0.8)).Children(func() {
-							ui.Text(c, k).FontSize(11.5).TextColor(th.Text.Alpha(0.72)).NoWrap()
+						ui.Box().Key(k).Style(style.Height(24), style.Padding(0, 8, 0, 8), style.Radius(7), style.Align(style.Center), style.Justify(style.Center), style.Background(th.Surface), style.BorderWidth(1), style.BorderColor(th.Border.Alpha(0.8))).Children(func() {
+							ui.Text(k).Style(style.FontSize(11.5), style.TextColor(th.Text.Alpha(0.72)), style.NoWrap(true))
 						})
 					}
 				})
 			}
 		})
-		ui.Row(c.Key("foot")).Padding(18, 22, 20, 22).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Row(c.Key("dots")).Gap(5).AlignItems(ui.Center).Children(func() {
+		ui.Row().Key("foot").Style(style.Padding(18, 22, 20, 22), style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Row().Key("dots").Style(style.Gap(5), style.Align(style.Center)).Children(func() {
 				for i, s := range tourSteps {
 					on := i == t.step
-					dot := ui.Box(c.Key(i)).Height(6).Radius(3).Role(ui.RoleButton).Label(i18n.T("第 ") + fmt.Sprint(i+1) + i18n.T(" 步：") + i18n.T(s.label)).
-						Tooltip(i18n.T(s.label)).Cursor(ui.CursorPointer)
+					dot := ui.Box().Key(i).Style(style.Height(6), style.Radius(3), style.Cursor(style.CursorPointer)).Role(ui.RoleButton).Label(i18n.T("第 ") + fmt.Sprint(i+1) + i18n.T(" 步：") + i18n.T(s.label)).
+						Tooltip(i18n.T(s.label))
 					width, ink := float32(6), th.Text.Alpha(0.16)
 					if on {
 						width, ink = 18, th.Accent
 					}
-					dot.Width(dot.AnimateTo("w", width, tourGlide)).
-						Background(dot.AnimateColor("ink", ink, tourFade))
-					if dot.Clicked() && !on {
-						a.tourGo(i - t.step)
-					}
+					dot.Style(style.Width(width), style.Background(ink), ui.Animate(&ui.Transition{Animation: tourGlide, Size: true, Colors: true}))
+					dot.OnClick(func() {
+						if !on {
+							a.tourGo(i - t.step)
+						}
+					})
 				}
 			})
-			ui.Spacer(c)
+			ui.Spacer()
 			if t.step == 0 {
-				if tourButton(c, "tour-back", i18n.T("跳过"), false).Clicked() {
+				tourButton("tour-back", i18n.T("跳过"), false).OnClick(func() {
 					a.endTour()
-				}
-			} else if tourButton(c, "tour-back", i18n.T("上一步"), false).Clicked() {
-				a.tourGo(-1)
+				})
+			} else {
+				tourButton("tour-back", i18n.T("上一步"), false).OnClick(func() { a.tourGo(-1) })
 			}
 			next := i18n.T("下一步")
 			switch t.step {
@@ -507,33 +516,29 @@ func (a *App) tourCard(c *ui.Context, step tourStep, target ui.Rect, has bool, t
 			case last:
 				next = i18n.T("开始写作")
 			}
-			if tourButton(c, "tour-next", next, true).AutoFocus().Clicked() {
+			tourButton("tour-next", next, true).AutoFocus().OnClick(func() {
 				a.tourGo(1)
-			}
+			})
 		})
 	})
 }
 
 // tourButton is one of the card's buttons: the way on filled with the
 // accent, the other quiet.
-func tourButton(c *ui.Context, key, label string, primary bool) ui.Element {
-	t := c.Theme()
-	b := ui.Box(c.Key(key)).Height(34).PaddingX(16).Radius(10).Center().Cursor(ui.CursorPointer).
+func tourButton(key, label string, primary bool) ui.Element {
+	b := ui.Box().Key(key).Style(style.Height(34), style.Padding(0, 16, 0, 16), style.Radius(10), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
 		Focusable().Role(ui.RoleButton).Label(label)
-	ink := t.Text.Alpha(0.72)
-	switch {
-	case primary && b.Pressed():
-		b.Background(t.AccentPressed)
-	case primary && b.Hovered():
-		b.Background(t.AccentHover)
-	case primary:
-		b.Background(t.Accent)
-	case b.Hovered():
-		b.Background(t.Text.Alpha(0.06))
+	ink := style.Palette.Text.Alpha(0.72)
+	if primary {
+		b.Style(style.Background(style.Palette.Accent), style.Hover(style.Background(style.Palette.AccentHover)), style.Pressed(style.Background(style.Palette.AccentPressed)))
+	} else {
+		b.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.06))))
 	}
 	if primary {
-		ink = t.AccentText
+		ink = style.Palette.AccentText
 	}
-	b.Children(func() { ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(ink).NoWrap() })
+	b.Children(func() {
+		ui.Text(label).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(ink), style.NoWrap(true))
+	})
 	return b
 }

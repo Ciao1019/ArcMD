@@ -33,7 +33,7 @@ func TestWebClipModalEntryImportAndImageLocalization(t *testing.T) {
 	defer srv.Close()
 
 	a, tt := newTestApp(t)
-	tt.SetSize(1280, 820)
+	tt.Resize(1280, 820)
 	tt.Frame()
 
 	// 1. Pasting a URL into the creation modal offers "从链接导入笔记" and opens the Web Clip modal prefilled.
@@ -44,7 +44,7 @@ func TestWebClipModalEntryImportAndImageLocalization(t *testing.T) {
 	if !tt.HasText("从网页链接导入…") {
 		t.Fatalf("newModal missing web clip item: %v", tt.Texts())
 	}
-	a.newModal.query = "https://example.com/posts/arcmd-intro"
+	tt.Type("https://example.com/posts/arcmd-intro")
 	tt.Frame()
 	if !tt.HasText("从链接导入") {
 		t.Fatalf("expected URL paste shortcut in newModal: %v", tt.Texts())
@@ -109,7 +109,7 @@ func TestWebClipModalEntryImportAndImageLocalization(t *testing.T) {
 
 func TestWebClipNeedsLoginShowsBrowserLoginButton(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1280, 820)
+	tt.Resize(1280, 820)
 	tt.Frame()
 
 	var loginOpened string

@@ -58,7 +58,7 @@ func TestLibrarySpaces(t *testing.T) {
 	if !ok {
 		t.Fatalf("no Ideas row: %q", tt.Texts())
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	if a.library.open || a.state.ActiveSpace() != work || a.doc == nil || a.doc.rel != "Notes/Work Ideas.md" {
 		t.Fatalf("open %v, space %v, doc %+v", a.library.open, a.state.ActiveSpace().Name, a.doc)
@@ -69,7 +69,7 @@ func TestLibrarySpaces(t *testing.T) {
 	if !a.library.open || a.library.page != libSpaces {
 		t.Fatal("overview shortcut did not open the spaces")
 	}
-	tt.Move(900, 700) // off the cards: a tooltip would take the first Escape
+	tt.MoveTo(ui.Point{X: 900, Y: 700}) // off the cards: a tooltip would take the first Escape
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -139,16 +139,19 @@ func TestLibraryTrash(t *testing.T) {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 	a.library.query = "idea"
+	a.modelChanged()
 	tt.Frame()
 	if tt.HasText("Welcome") || !tt.HasText("Ideas") {
 		t.Fatal("the search did not filter")
 	}
 	a.library.query = "zzz"
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("没有符合搜索的项目") {
 		t.Fatal("no message for a search finding nothing")
 	}
 	a.library.query = ""
+	a.modelChanged()
 	tt.Frame()
 	if err := tt.Click("从列表移除 Welcome.md"); err != nil {
 		t.Fatal(err)
@@ -187,7 +190,7 @@ func TestLibrarySnapshot(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				a, tt := libraryApp(t)
-				tt.SetSize(1240, 760)
+				tt.Resize(1240, 760)
 				tt.SetDark(dark)
 				if page == libPlugins {
 					wireCloudSyncMock(t, a)
@@ -204,7 +207,7 @@ func TestLibrarySnapshot(t *testing.T) {
 				}
 				if page == libTrash {
 					if r, ok := tt.Find("Ideas"); ok {
-						tt.Move(r.X+r.W/2, r.Y+r.H/2)
+						tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 						tt.Frame()
 					}
 				}
@@ -251,18 +254,20 @@ func TestPaperFollowsSpaceAppearance(t *testing.T) {
 		}
 		img := tt.Image()
 		sx := float32(img.Bounds().Dx()) / 1200
-		c := img.At(int((box.X+24)*sx), int((box.Y+box.H-24)*sx))
+		c := img.At(int((box.X+24)*sx), min(img.Bounds().Max.Y, int((box.Y+box.H)*sx))-24)
 		r32, g32, b32, _ := c.RGBA()
 		return uint8(r32 >> 8), uint8(g32 >> 8), uint8(b32 >> 8)
 	}
 	th := space.ThemeOf(sp)
 	th.Appearance = space.AppearanceDark
 	sp.SetTheme(th)
+	a.modelChanged()
 	if r, g, b := paper(); int(r)+int(g)+int(b) > 3*80 {
 		t.Fatalf("paper %d,%d,%d under a dark space while the system is light", r, g, b)
 	}
 	th.Appearance = space.AppearanceLight
 	sp.SetTheme(th)
+	a.modelChanged()
 	tt.SetDark(true)
 	if r, g, b := paper(); int(r)+int(g)+int(b) < 3*200 {
 		t.Fatalf("paper %d,%d,%d under a light space while the system is dark", r, g, b)
@@ -289,10 +294,10 @@ func TestLibraryCardDrag(t *testing.T) {
 		t.Fatalf("no grip: %q", tt.Texts())
 	}
 	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
 	for i := 1; i <= 10; i++ {
-		tt.Move(x+float32(i)*cardStride*1.1/10, y)
+		tt.MoveTo(ui.Point{X: x + float32(i)*cardStride*1.1/10, Y: y})
 		tt.Frame()
 	}
 	if a.library.move == nil || a.library.move.settling {
@@ -301,7 +306,7 @@ func TestLibraryCardDrag(t *testing.T) {
 	if _, slot := a.cardOrder(); slot != 1 {
 		t.Fatalf("the slot is at %d, want 1", slot)
 	}
-	tt.Release(x+cardStride*1.1, y)
+	tt.Release(ui.Point{X: x + cardStride*1.1, Y: y})
 	settle(tt)
 	if got := names(); got[0] != "Work" || got[1] != "Personal" {
 		t.Fatalf("order %v after the drop", got)
@@ -313,13 +318,13 @@ func TestLibraryCardDrag(t *testing.T) {
 	// Escape gives up.
 	r, _ = tt.Find("移动空间 Personal")
 	x, y = r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
-	tt.Move(x+cardStride, y)
+	tt.MoveTo(ui.Point{X: x + cardStride, Y: y})
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	tt.Release(x+cardStride, y)
+	tt.Release(ui.Point{X: x + cardStride, Y: y})
 	settle(tt)
 	if got := names(); got[1] != "Personal" || !a.library.open {
 		t.Fatalf("order %v after Escape, library open %v", got, a.library.open)
@@ -346,7 +351,7 @@ func TestLibraryCardDrag(t *testing.T) {
 func TestLibraryDragSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the library")
 	a, tt := libraryApp(t)
-	tt.SetSize(1240, 760)
+	tt.Resize(1240, 760)
 	a.openLibrary(libSpaces)
 	settle(tt)
 	r, ok := tt.Find("移动空间 Personal")
@@ -354,10 +359,10 @@ func TestLibraryDragSnapshot(t *testing.T) {
 		t.Fatal("no grip")
 	}
 	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
 	for i := 1; i <= 8; i++ {
-		tt.Move(x+float32(i)*cardStride*0.7/8, y-float32(i)*2)
+		tt.MoveTo(ui.Point{X: x + float32(i)*cardStride*0.7/8, Y: y - float32(i)*2})
 		tt.Frame()
 	}
 	tt.Advance(time.Second)
@@ -398,7 +403,7 @@ func TestLibraryClickSpaceCard(t *testing.T) {
 
 	// Clicking an inactive card's blank body switches to Work and closes the library.
 	wx, wy := cardBlankPoint(t, tt, "Work")
-	tt.ClickAt(wx, wy)
+	tt.ClickAt(ui.Point{X: wx, Y: wy})
 	settle(tt)
 	if a.library.open || a.state.ActiveSpace() != work {
 		t.Fatalf("clicking Work card: open=%v active=%s", a.library.open, a.state.ActiveSpace().Name)
@@ -419,7 +424,7 @@ func TestLibraryClickSpaceCard(t *testing.T) {
 	a.openLibrary(libSpaces)
 	settle(tt)
 	tx, ty := cardBlankPoint(t, tt, "Travel")
-	tt.ClickAt(tx, ty)
+	tt.ClickAt(ui.Point{X: tx, Y: ty})
 	settle(tt)
 	if !a.library.open || a.state.ActiveSpace() != travel {
 		t.Fatalf("clicking active Travel card: open=%v active=%s", a.library.open, a.state.ActiveSpace().Name)
@@ -455,21 +460,30 @@ func TestLibraryDragAcrossSpaces(t *testing.T) {
 	a.openLibrary(libSpaces)
 	settle(tt)
 
+	treeRow := func(label string) (ui.Rect, bool) {
+		for _, row := range tt.AccessAll() {
+			if row.Name == label && row.Role == ui.RoleTreeItem {
+				return row.Bounds, true
+			}
+		}
+		return ui.Rect{}, false
+	}
+
 	// 1. Cross-space drop onto Travel card root, then undo.
-	planRect, ok := tt.Find("Work Plan")
+	planRect, ok := treeRow("Work Plan")
 	if !ok {
 		t.Fatalf("no Work Plan row: %q", tt.Texts())
 	}
 	sx, sy := planRect.X+20, planRect.Y+planRect.H/2
 	tx, ty := cardBlankPoint(t, tt, "Travel")
-	tt.Press(sx, sy)
-	tt.Move(sx, sy+6)
+	tt.Press(ui.Point{X: sx, Y: sy}, 0)
+	tt.MoveTo(ui.Point{X: sx, Y: sy + 6})
 	tt.Frame()
 	glide(tt, sx, sy+6, tx, ty)
 	if !tt.HasText("移到此空间") {
 		t.Fatalf("missing cross-space drop hint: %q", tt.Texts())
 	}
-	tt.Release(tx, ty)
+	tt.Release(ui.Point{X: tx, Y: ty})
 	settle(tt)
 	if exists(work, "Work Plan.md") || !exists(travel, "Work Plan.md") {
 		t.Fatal("Work Plan.md did not move to Travel root")
@@ -492,41 +506,41 @@ func TestLibraryDragAcrossSpaces(t *testing.T) {
 	}
 
 	// 2. Cross-space drop into a target folder row (Work Ideas -> Travel/TravelBox).
-	ideasRect, ok := tt.Find("Work Ideas")
+	ideasRect, ok := treeRow("Work Ideas")
 	if !ok {
 		t.Fatal("no Work Ideas row")
 	}
-	folderRect, ok := tt.Find("TravelBox")
+	folderRect, ok := treeRow("TravelBox")
 	if !ok {
 		t.Fatal("no TravelBox folder row")
 	}
 	ix, iy := ideasRect.X+20, ideasRect.Y+ideasRect.H/2
 	fx, fy := folderRect.X+20, folderRect.Y+folderRect.H/2
-	tt.Press(ix, iy)
-	tt.Move(ix, iy+6)
+	tt.Press(ui.Point{X: ix, Y: iy}, 0)
+	tt.MoveTo(ui.Point{X: ix, Y: iy + 6})
 	tt.Frame()
 	glide(tt, ix, iy+6, fx, fy)
 	if !tt.HasText("移到文件夹") {
 		t.Fatalf("missing folder drop badge: %q", tt.Texts())
 	}
-	tt.Release(fx, fy)
+	tt.Release(ui.Point{X: fx, Y: fy})
 	settle(tt)
 	if exists(work, "Notes/Work Ideas.md") || !exists(travel, "TravelBox/Work Ideas.md") {
 		t.Fatal("Work Ideas.md did not move into Travel/TravelBox")
 	}
 
 	// 3. Cross-space drag of an entire folder (Travel/TravelBox -> Personal root).
-	folderRect, ok = tt.Find("TravelBox")
+	folderRect, ok = treeRow("TravelBox")
 	if !ok {
 		t.Fatal("no TravelBox row")
 	}
 	fx, fy = folderRect.X+20, folderRect.Y+folderRect.H/2
 	px, py := cardBlankPoint(t, tt, "Personal")
-	tt.Press(fx, fy)
-	tt.Move(fx, fy+6)
+	tt.Press(ui.Point{X: fx, Y: fy}, 0)
+	tt.MoveTo(ui.Point{X: fx, Y: fy + 6})
 	tt.Frame()
 	glide(tt, fx, fy+6, px, py)
-	tt.Release(px, py)
+	tt.Release(ui.Point{X: px, Y: py})
 	settle(tt)
 	if exists(travel, "TravelBox") || !exists(personal, "TravelBox/Work Ideas.md") || !exists(personal, "TravelBox/Inside.md") {
 		t.Fatal("TravelBox folder did not move to Personal")
@@ -534,19 +548,20 @@ func TestLibraryDragAcrossSpaces(t *testing.T) {
 
 	// 4. Hovering over a collapsed folder opens it after springDelay.
 	work.SetExpanded("WorkBox", false)
+	a.sidebarChanged()
 	tt.Frame()
-	welcomeRect, ok := tt.Find("Welcome")
+	welcomeRect, ok := treeRow("Welcome")
 	if !ok {
 		t.Fatal("no Welcome row")
 	}
-	workBoxRect, ok := tt.Find("WorkBox")
+	workBoxRect, ok := treeRow("WorkBox")
 	if !ok {
 		t.Fatal("no WorkBox row")
 	}
 	wx0, wy0 := welcomeRect.X+20, welcomeRect.Y+welcomeRect.H/2
 	wbx, wby := workBoxRect.X+20, workBoxRect.Y+workBoxRect.H/2
-	tt.Press(wx0, wy0)
-	tt.Move(wx0, wy0+6)
+	tt.Press(ui.Point{X: wx0, Y: wy0}, 0)
+	tt.MoveTo(ui.Point{X: wx0, Y: wy0 + 6})
 	tt.Frame()
 	glide(tt, wx0, wy0+6, wbx, wby)
 	tt.Advance(springDelay + 100*time.Millisecond)
@@ -558,44 +573,44 @@ func TestLibraryDragAcrossSpaces(t *testing.T) {
 	// 5. Pressing Escape during drag cancels it without closing the library or moving the file.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	tt.Release(wbx, wby)
+	tt.Release(ui.Point{X: wbx, Y: wby})
 	settle(tt)
 	if !a.library.open || !exists(personal, "Welcome.md") || exists(work, "WorkBox/Welcome.md") {
 		t.Fatalf("Escape did not cancel drag cleanly: open=%v", a.library.open)
 	}
 
 	// 6. Same-space drag into folder and back to root.
-	welcomeRect, _ = tt.Find("Welcome")
-	journalRect, ok := tt.Find("Journal")
+	welcomeRect, _ = treeRow("Welcome")
+	journalRect, ok := treeRow("Journal")
 	if !ok {
 		t.Fatal("no Journal folder row")
 	}
 	wx0, wy0 = welcomeRect.X+20, welcomeRect.Y+welcomeRect.H/2
 	jx, jy := journalRect.X+20, journalRect.Y+journalRect.H/2
-	tt.Press(wx0, wy0)
-	tt.Move(wx0, wy0+6)
+	tt.Press(ui.Point{X: wx0, Y: wy0}, 0)
+	tt.MoveTo(ui.Point{X: wx0, Y: wy0 + 6})
 	tt.Frame()
 	glide(tt, wx0, wy0+6, jx, jy)
-	tt.Release(jx, jy)
+	tt.Release(ui.Point{X: jx, Y: jy})
 	settle(tt)
 	if exists(personal, "Welcome.md") || !exists(personal, "Journal/Welcome.md") {
 		t.Fatal("same-space drag into Journal failed")
 	}
 
-	welcomeRect, ok = tt.Find("Welcome")
+	welcomeRect, ok = treeRow("Welcome")
 	if !ok {
 		t.Fatal("no Welcome row in Journal")
 	}
 	wx0, wy0 = welcomeRect.X+20, welcomeRect.Y+welcomeRect.H/2
 	px, py = cardBlankPoint(t, tt, "Personal")
-	tt.Press(wx0, wy0)
-	tt.Move(wx0, wy0+6)
+	tt.Press(ui.Point{X: wx0, Y: wy0}, 0)
+	tt.MoveTo(ui.Point{X: wx0, Y: wy0 + 6})
 	tt.Frame()
 	glide(tt, wx0, wy0+6, px, py)
 	if !tt.HasText("移到根目录") {
 		t.Fatalf("missing same-space root drop hint: %q", tt.Texts())
 	}
-	tt.Release(px, py)
+	tt.Release(ui.Point{X: px, Y: py})
 	settle(tt)
 	if !exists(personal, "Welcome.md") || exists(personal, "Journal/Welcome.md") {
 		t.Fatal("same-space drag back to root failed")
@@ -615,16 +630,16 @@ func TestLibraryDragAcrossSpaces(t *testing.T) {
 	}
 	a.openLibrary(libSpaces)
 	settle(tt)
-	tt.SetSize(1400, 760)
+	tt.Resize(1400, 760)
 	tt.Frame()
-	planRect, _ = tt.Find("Work Plan")
+	planRect, _ = treeRow("Work Plan")
 	sx, sy = planRect.X+20, planRect.Y+planRect.H/2
 	ex, ey := cardBlankPoint(t, tt, ext.Name)
-	tt.Press(sx, sy)
-	tt.Move(sx, sy+6)
+	tt.Press(ui.Point{X: sx, Y: sy}, 0)
+	tt.MoveTo(ui.Point{X: sx, Y: sy + 6})
 	tt.Frame()
 	glide(tt, sx, sy+6, ex, ey)
-	tt.Release(ex, ey)
+	tt.Release(ui.Point{X: ex, Y: ey})
 	settle(tt)
 	if !exists(work, "Work Plan.md") {
 		t.Fatal("external space accepted a drop")

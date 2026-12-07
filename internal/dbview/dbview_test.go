@@ -8,6 +8,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -75,10 +76,11 @@ func makeTester(t *testing.T, st *database.Store) (*dbview.State, *ui.Tester, *[
 		},
 	}
 
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		ui.Column(c.Key("host")).Fill().Children(func() {
-			dbview.View(c, state, opts)
+		ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			dbview.View(state, opts)
 		})
 	}, 1100, 720)
 	tt.SetLocale("zh-Hans")
@@ -128,7 +130,7 @@ func TestCheckboxAndInlineEditUndoRedo(t *testing.T) {
 	if !foundChk {
 		t.Fatalf("could not find '完成' checkbox aligned with Alice row (access=%d)", len(tt.AccessAll()))
 	}
-	tt.ClickAt(chkRect.X+chkRect.W/2, chkRect.Y+chkRect.H/2)
+	tt.ClickAt(ui.Point{X: chkRect.X + chkRect.W/2, Y: chkRect.Y + chkRect.H/2})
 	tt.Frame()
 
 	if v := st.Record(rec.ID).ValueFor(database.Property{ID: "prop_done", Type: database.PropCheckbox}); !v.Bool {
@@ -139,7 +141,7 @@ func TestCheckboxAndInlineEditUndoRedo(t *testing.T) {
 	}
 
 	// Undo with Cmd+Z while database root has focus.
-	state.RequestFocus = true
+	state.Focus()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyZ)
 	tt.Frame()
@@ -159,9 +161,9 @@ func TestCheckboxAndInlineEditUndoRedo(t *testing.T) {
 	if !ok {
 		t.Fatal("missing Alice cell")
 	}
-	tt.ClickAt(ownerBox.X+ownerBox.W/2, ownerBox.Y+ownerBox.H/2)
+	tt.ClickAt(ui.Point{X: ownerBox.X + ownerBox.W/2, Y: ownerBox.Y + ownerBox.H/2})
 	tt.Frame()
-	if !state.Editing || state.EditPropID != "prop_owner" {
+	if !state.Editing.Peek() || state.EditPropID.Peek() != "prop_owner" {
 		t.Fatalf("expected inline editing state on prop_owner, got %+v", state)
 	}
 	tt.Key(ui.Cmd, ui.KeyA)
@@ -188,8 +190,8 @@ func TestToolbarPopoversSearchAndAggregations(t *testing.T) {
 	if !tt.HasText("计划开发") || tt.HasText("界面设计") {
 		t.Fatalf("expected pinyin search to filter to 计划开发, texts=%v", tt.Texts())
 	}
-	state.SearchQuery = ""
-	state.SearchOpen = false
+	state.SearchQuery.Set("")
+	state.SearchOpen.Set(false)
 	tt.Frame()
 
 	// 2. Filter popover: add rule and verify filter count updates.
@@ -197,7 +199,7 @@ func TestToolbarPopoversSearchAndAggregations(t *testing.T) {
 		t.Fatalf("click 筛选 failed: %v", err)
 	}
 	tt.Frame()
-	if !state.FilterOpen {
+	if !state.FilterOpen.Peek() {
 		t.Fatal("expected FilterOpen true")
 	}
 	if err := tt.Click("+ 添加筛选条件"); err != nil {
@@ -257,7 +259,7 @@ func TestToolbarPopoversSearchAndAggregations(t *testing.T) {
 		t.Fatalf("click 属性 failed: %v", err)
 	}
 	tt.Frame()
-	if _, ok := tt.Access("切换显示"); !ok {
+	if _, ok := tt.AccessNamed("切换显示"); !ok {
 		t.Fatalf("missing '切换显示' button in properties popover, access=%v", tt.AccessAll())
 	}
 	state.CloseToolbarPopovers()
@@ -303,7 +305,7 @@ func TestNewRecordOpenPeekAndPageProperties(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing row title %q, texts=%v", targetRec.Title, tt.Texts())
 	}
-	tt.Move(titleBox.X+titleBox.W/2, titleBox.Y+titleBox.H/2)
+	tt.MoveTo(ui.Point{X: titleBox.X + titleBox.W/2, Y: titleBox.Y + titleBox.H/2})
 	tt.Frame()
 	if err := tt.Click("打开"); err != nil {
 		t.Fatalf("click hover '打开' button failed (texts=%v): %v", tt.Texts(), err)
@@ -315,7 +317,7 @@ func TestNewRecordOpenPeekAndPageProperties(t *testing.T) {
 
 	// 3. Arrow key navigation triggers selection & Enter edits inline.
 	if gridInfo, gok := tt.AccessByRole(ui.RoleGrid, "产品路线图"); gok {
-		tt.ClickAt(gridInfo.Bounds.X+gridInfo.Bounds.W-20, gridInfo.Bounds.Y+gridInfo.Bounds.H-20)
+		tt.ClickAt(ui.Point{X: gridInfo.Bounds.X + gridInfo.Bounds.W - 20, Y: gridInfo.Bounds.Y + gridInfo.Bounds.H - 20})
 	}
 	state.FocusRow, state.FocusCol = 0, 1
 	tt.Frame()
@@ -327,9 +329,10 @@ func TestNewRecordOpenPeekAndPageProperties(t *testing.T) {
 
 	// 4. Collapsible PagePropertiesView renders & collapses cleanly.
 	collapsed := false
-	pt := ui.NewTester(func(c *ui.Context) {
+	pt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		dbview.PagePropertiesView(c, st, targetRec.ID, state, &collapsed, dbview.Options{})
+		dbview.PagePropertiesView(st, targetRec.ID, state, &collapsed, dbview.Options{})
 	}, 480, 400)
 	pt.SetLocale("zh-Hans")
 	pt.Frame()
@@ -349,7 +352,7 @@ func TestBeuiTableSortSelectHandlesAndInsert(t *testing.T) {
 	st := buildTestStore(t)
 	state, tt, _, _, _ := makeTester(t, st)
 
-	findRole := func(role ui.Role, name string) (ui.AccessInfo, bool) {
+	findRole := func(role ui.AccessRole, name string) (ui.AccessInfo, bool) {
 		for _, info := range tt.AccessAll() {
 			if info.Role == role && info.Name == name {
 				return info, true
@@ -395,7 +398,7 @@ func TestBeuiTableSortSelectHandlesAndInsert(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing row checkbox for 计划开发, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(cbPlan.Bounds.X+cbPlan.Bounds.W/2, cbPlan.Bounds.Y+cbPlan.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: cbPlan.Bounds.X + cbPlan.Bounds.W/2, Y: cbPlan.Bounds.Y + cbPlan.Bounds.H/2})
 	tt.Frame()
 	if !state.SelectedIDs[planRec.ID] || !tt.HasText("已选 1 项") {
 		t.Fatalf("expected 1 row selected & '已选 1 项', selected=%v texts=%v", state.SelectedIDs, tt.Texts())
@@ -405,13 +408,13 @@ func TestBeuiTableSortSelectHandlesAndInsert(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 全选 checkbox, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(cbAll.Bounds.X+cbAll.Bounds.W/2, cbAll.Bounds.Y+cbAll.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: cbAll.Bounds.X + cbAll.Bounds.W/2, Y: cbAll.Bounds.Y + cbAll.Bounds.H/2})
 	tt.Frame()
 	if len(state.SelectedIDs) != 3 || !tt.HasText("已选 3 项") {
 		t.Fatalf("expected all 3 rows selected, selected=%v texts=%v", state.SelectedIDs, tt.Texts())
 	}
 	cbAll, _ = findRole(ui.RoleCheckBox, "全选")
-	tt.ClickAt(cbAll.Bounds.X+cbAll.Bounds.W/2, cbAll.Bounds.Y+cbAll.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: cbAll.Bounds.X + cbAll.Bounds.W/2, Y: cbAll.Bounds.Y + cbAll.Bounds.H/2})
 	tt.Frame()
 	if len(state.SelectedIDs) != 0 || tt.HasText("已选") {
 		t.Fatalf("expected selection cleared on second 全选 click, selected=%v texts=%v", state.SelectedIDs, tt.Texts())
@@ -422,7 +425,7 @@ func TestBeuiTableSortSelectHandlesAndInsert(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 状态 header sort button, access=%v", tt.AccessAll())
 	}
-	tt.Move(hdrStatus.Bounds.X+hdrStatus.Bounds.W/2, hdrStatus.Bounds.Y+4)
+	tt.MoveTo(ui.Point{X: hdrStatus.Bounds.X + hdrStatus.Bounds.W/2, Y: hdrStatus.Bounds.Y + 4})
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
 
@@ -430,7 +433,7 @@ func TestBeuiTableSortSelectHandlesAndInsert(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 列选项: 状态 handle, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(colHnd.Bounds.X+colHnd.Bounds.W/2, colHnd.Bounds.Y+colHnd.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: colHnd.Bounds.X + colHnd.Bounds.W/2, Y: colHnd.Bounds.Y + colHnd.Bounds.H/2})
 	tt.Frame()
 	if err := tt.Click("在右侧插入列"); err != nil {
 		t.Fatalf("click 在右侧插入列 failed: %v", err)
@@ -462,7 +465,7 @@ func TestBeuiTableSortSelectHandlesAndInsert(t *testing.T) {
 	if !ok {
 		t.Fatal("missing 计划开发 row")
 	}
-	tt.Move(rowPlanBox.X+10, rowPlanBox.Y+rowPlanBox.H/2)
+	tt.MoveTo(ui.Point{X: rowPlanBox.X + 10, Y: rowPlanBox.Y + rowPlanBox.H/2})
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
 
@@ -470,7 +473,7 @@ func TestBeuiTableSortSelectHandlesAndInsert(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing 行选项: 计划开发 handle, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(rowHnd.Bounds.X+rowHnd.Bounds.W/2, rowHnd.Bounds.Y+rowHnd.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: rowHnd.Bounds.X + rowHnd.Bounds.W/2, Y: rowHnd.Bounds.Y + rowHnd.Bounds.H/2})
 	tt.Frame()
 	if err := tt.Click("在下方插入行"); err != nil {
 		t.Fatalf("click 在下方插入行 failed: %v", err)
@@ -502,14 +505,14 @@ func TestBeuiTableSortSelectHandlesAndInsert(t *testing.T) {
 	if !ok {
 		t.Fatal("missing 新插行 text")
 	}
-	tt.Move(newRowBox.X+10, newRowBox.Y+newRowBox.H/2)
+	tt.MoveTo(ui.Point{X: newRowBox.X + 10, Y: newRowBox.Y + newRowBox.H/2})
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
 	delHnd, ok := findRole(ui.RoleMenuButton, "行选项: 新插行")
 	if !ok {
 		t.Fatalf("missing 行选项: 新插行 handle, access=%v", tt.AccessAll())
 	}
-	tt.ClickAt(delHnd.Bounds.X+delHnd.Bounds.W/2, delHnd.Bounds.Y+delHnd.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: delHnd.Bounds.X + delHnd.Bounds.W/2, Y: delHnd.Bounds.Y + delHnd.Bounds.H/2})
 	tt.Frame()
 	if err := tt.Click("删除行"); err != nil {
 		t.Fatalf("click 删除行 failed: %v", err)

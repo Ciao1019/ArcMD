@@ -3,6 +3,7 @@ package editor
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -56,13 +57,13 @@ type lexedLine struct {
 
 type codeLexCache struct {
 	lang     lexLang
-	baseText ui.Color
+	baseText style.Color
 	tokens   CodeTokens
 	lines    []lexedLine
 }
 
-func tokOr(c, fallback ui.Color) ui.Color {
-	if c == (ui.Color{}) {
+func tokOr(c, fallback style.Color) style.Color {
+	if c == (style.Color{}) {
 		return fallback
 	}
 	return c
@@ -173,11 +174,11 @@ func codeSpans(text string, pg Page) []ui.Span {
 
 func codeSpansFor(id, language, text string, pg Page, cache map[string]*codeLexCache) []ui.Span {
 	if text == "" {
-		return []ui.Span{{Text: "", Color: pg.CodeText}}
+		return []ui.Span{{Text: "", Style: style.TextColor(pg.CodeText)}}
 	}
 	lang := normalizeLexLang(language)
 	if lang == langPlain {
-		return []ui.Span{{Text: text, Color: pg.CodeText}}
+		return []ui.Span{{Text: text, Style: style.TextColor(pg.CodeText)}}
 	}
 
 	var prev *codeLexCache
@@ -228,7 +229,7 @@ func codeSpansFor(id, language, text string, pg Page, cache map[string]*codeLexC
 			if sp.Text == "" {
 				continue
 			}
-			if len(out) > 0 && out[len(out)-1].Color == sp.Color {
+			if len(out) > 0 && style.Resolve(out[len(out)-1].Style).TextColor() == style.Resolve(sp.Style).TextColor() {
 				out[len(out)-1].Text += sp.Text
 			} else {
 				out = append(out, sp)
@@ -236,7 +237,7 @@ func codeSpansFor(id, language, text string, pg Page, cache map[string]*codeLexC
 		}
 	}
 	if len(out) == 0 {
-		return []ui.Span{{Text: text, Color: pg.CodeText}}
+		return []ui.Span{{Text: text, Style: style.TextColor(pg.CodeText)}}
 	}
 	return out
 }
@@ -296,14 +297,14 @@ func normalizeLexLang(language string) lexLang {
 
 func lexLine(lang lexLang, line string, state lexState, pg Page) ([]ui.Span, lexState) {
 	var spans []ui.Span
-	emit := func(text string, color ui.Color) {
+	emit := func(text string, color style.Color) {
 		if text == "" {
 			return
 		}
-		if len(spans) > 0 && spans[len(spans)-1].Color == color {
+		if len(spans) > 0 && style.Resolve(spans[len(spans)-1].Style).TextColor() == color {
 			spans[len(spans)-1].Text += text
 		} else {
-			spans = append(spans, ui.Span{Text: text, Color: color})
+			spans = append(spans, ui.Span{Text: text, Style: style.TextColor(color)})
 		}
 	}
 
@@ -701,7 +702,7 @@ func lexLine(lang lexLang, line string, state lexState, pg Page) ([]ui.Span, lex
 				continue
 			}
 
-			var col ui.Color
+			var col style.Color
 			if expectFuncName && inGoReceiver == 0 {
 				trimmedAfter := strings.TrimLeft(line[j:], " \t")
 				isMethodAfterRecv := !hadGoReceiver || (len(trimmedAfter) > 0 && (trimmedAfter[0] == '(' || trimmedAfter[0] == '['))
@@ -1056,7 +1057,7 @@ func scanRustRawString(s string) (int, bool) {
 	return 0, false
 }
 
-func classifyToken(lang lexLang, tok, rest string, prevByte byte, prevWord string, pg Page, constCol ui.Color) ui.Color {
+func classifyToken(lang lexLang, tok, rest string, prevByte byte, prevWord string, pg Page, constCol style.Color) style.Color {
 	trimmedRest := strings.TrimLeft(rest, " \t")
 	switch lang {
 	case langJSON, langJSONC:
@@ -1294,14 +1295,14 @@ var (
 
 func lexHTMLLine(line string, state lexState, pg Page) ([]ui.Span, lexState) {
 	var spans []ui.Span
-	emit := func(text string, color ui.Color) {
+	emit := func(text string, color style.Color) {
 		if text == "" {
 			return
 		}
-		if len(spans) > 0 && spans[len(spans)-1].Color == color {
+		if len(spans) > 0 && style.Resolve(spans[len(spans)-1].Style).TextColor() == color {
 			spans[len(spans)-1].Text += text
 		} else {
-			spans = append(spans, ui.Span{Text: text, Color: color})
+			spans = append(spans, ui.Span{Text: text, Style: style.TextColor(color)})
 		}
 	}
 	decoCol := tokOr(pg.Tokens.Decorator, pg.Tokens.Type)
@@ -1402,14 +1403,14 @@ func lexHTMLLine(line string, state lexState, pg Page) ([]ui.Span, lexState) {
 
 func lexConfigLine(lang lexLang, line string, pg Page) []ui.Span {
 	var spans []ui.Span
-	emit := func(text string, color ui.Color) {
+	emit := func(text string, color style.Color) {
 		if text == "" {
 			return
 		}
-		if len(spans) > 0 && spans[len(spans)-1].Color == color {
+		if len(spans) > 0 && style.Resolve(spans[len(spans)-1].Style).TextColor() == color {
 			spans[len(spans)-1].Text += text
 		} else {
-			spans = append(spans, ui.Span{Text: text, Color: color})
+			spans = append(spans, ui.Span{Text: text, Style: style.TextColor(color)})
 		}
 	}
 	constCol := tokOr(pg.Tokens.Constant, pg.Tokens.Keyword)
@@ -1515,20 +1516,20 @@ func lexConfigLine(lang lexLang, line string, pg Page) []ui.Span {
 func lexMarkdownLine(line string, pg Page) []ui.Span {
 	trimmed := strings.TrimLeft(line, " \t")
 	if strings.HasPrefix(trimmed, "#") {
-		return []ui.Span{{Text: line, Color: pg.Tokens.Keyword}}
+		return []ui.Span{{Text: line, Style: style.TextColor(pg.Tokens.Keyword)}}
 	}
 	if strings.HasPrefix(trimmed, ">") {
-		return []ui.Span{{Text: line, Color: pg.Tokens.Comment}}
+		return []ui.Span{{Text: line, Style: style.TextColor(pg.Tokens.Comment)}}
 	}
 	var spans []ui.Span
-	emit := func(text string, color ui.Color) {
+	emit := func(text string, color style.Color) {
 		if text == "" {
 			return
 		}
-		if len(spans) > 0 && spans[len(spans)-1].Color == color {
+		if len(spans) > 0 && style.Resolve(spans[len(spans)-1].Style).TextColor() == color {
 			spans[len(spans)-1].Text += text
 		} else {
-			spans = append(spans, ui.Span{Text: text, Color: color})
+			spans = append(spans, ui.Span{Text: text, Style: style.TextColor(color)})
 		}
 	}
 	for i := 0; i < len(line); {
@@ -1568,14 +1569,14 @@ var mermaidKeywords = wordSet("flowchart graph sequenceDiagram stateDiagram stat
 
 func lexMermaidLine(line string, pg Page) []ui.Span {
 	var spans []ui.Span
-	emit := func(text string, color ui.Color) {
+	emit := func(text string, color style.Color) {
 		if text == "" {
 			return
 		}
-		if len(spans) > 0 && spans[len(spans)-1].Color == color {
+		if len(spans) > 0 && style.Resolve(spans[len(spans)-1].Style).TextColor() == color {
 			spans[len(spans)-1].Text += text
 		} else {
-			spans = append(spans, ui.Span{Text: text, Color: color})
+			spans = append(spans, ui.Span{Text: text, Style: style.TextColor(color)})
 		}
 	}
 	n := len(line)

@@ -35,6 +35,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/trashbin"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/locales/zh-Hans"
@@ -88,7 +89,7 @@ type spaceSession struct {
 	// doc is the document the space showed when it was left: its own, or
 	// a favorite of another space, which it shows again on coming back.
 	doc           *document
-	tree          ui.ScrollState
+	tree          uistate.ScrollPosition
 	stickyNewDoc  bool
 	split         *splitGroup
 	splitShown    bool
@@ -97,6 +98,7 @@ type spaceSession struct {
 
 // App is ArcMD's state.
 type App struct {
+	tourAnchors map[string]ui.Element
 	// bookmarkGen counts changes to the bookmarks, which documents resolve
 	// again (bookmarks.go).
 	bookmarkGen uint64
@@ -152,7 +154,7 @@ type App struct {
 	// overClose is the row whose minus is under the pointer this frame,
 	// overClosed the one the frame before; it shows no preview.
 	overClose, overClosed place
-	spaceScroll           ui.ScrollState
+	spaceScroll           uistate.ScrollPosition
 	spaceBarFor           string
 	// imgResolved caches where image URLs resolved, keyed by document and
 	// URL, so a missing picture does not walk the attachment folder every
@@ -227,6 +229,7 @@ type App struct {
 	// opens the empty pinned section's placeholder; dividerY is where the
 	// line between the pinned and the rest was.
 	listDragging bool
+	listOver     sidebarDrag
 	dividerY     float32
 	rows         []rowFrame
 	slot         slotState
@@ -294,7 +297,7 @@ type App struct {
 	// windows are the documents shown in windows of their own
 	// (windows.go); newWindow, when set, makes them in tests.
 	windows   []*docWindow
-	newWindow func(title string, view func(*ui.Context), close func() bool) windowHandle
+	newWindow func(title string, view func(), close func() bool) windowHandle
 	// watchFiles follows a space's folder (watch.go), and watches are the
 	// folders followed, by space ID.
 	watchFiles        watchFunc
@@ -328,7 +331,7 @@ type App struct {
 	bin          trashbin.Bin
 	// printFile, when set, takes the PDF to print in place of the system's
 	// viewer: tests answer it.
-	services            ui.Services
+	services            *ui.Context
 	pdfExport           *pdfExport
 	imgExport           *imgExport
 	docxExport          *docxExport
@@ -349,6 +352,15 @@ type App struct {
 	navDir               int
 	navAt                time.Time
 	keyGen               uint64
+	modelRevision        *ui.Signal[uint64]
+	modelFrames          map[*ui.FrameLoop]bool
+	sidebarRefocus       place
+	sidebarRevision      uint64
+	optionsRevision      uint64
+	pointer              *ui.Signal[windowPointer]
+	nextMaintenance      time.Time
+	cancelMaintenance    func()
+	shortcutRevision     *ui.Signal[uint64]
 	keysCacheGen         uint64
 	keysCachePrefs       *prefs.Prefs
 	keysCacheLen         int
@@ -887,6 +899,7 @@ type deferredNotice struct {
 // notify queues a message for the user.
 func (a *App) notify(format string, args ...any) {
 	a.notices = append(a.notices, fmt.Sprintf(i18n.T(format), args...))
+	a.modelChanged()
 }
 
 // notifyDeferred queues a message whose translation is resolved when the UI
@@ -897,6 +910,8 @@ func (a *App) notifyDeferred(format string, args ...any) {
 
 // savePrefs writes prefs.json, telling the user when it fails.
 func (a *App) savePrefs() {
+	a.optionsRevision++
+	a.modelChanged()
 	if a.prefsBroken {
 		a.notify("偏好设置文件无法读取，修改不会保存。")
 		return
@@ -906,8 +921,11 @@ func (a *App) savePrefs() {
 	}
 }
 
+func (a *App) sidebarChanged() { a.sidebarRevision++; a.modelChanged() }
+
 // saveState writes spaces.json, telling the user when it fails.
 func (a *App) saveState() {
+	defer a.sidebarChanged()
 	a.captureSplits()
 	if err := a.store.Save(a.state); err != nil {
 		a.notify("保存空间设置失败。%v", err)
@@ -949,13 +967,14 @@ func (a *App) asyncPost() func(func()) {
 	if !a.search.async {
 		return nil
 	}
-	if a.runAsync != nil {
-		return a.runAsync
+	post := a.runAsync
+	if post == nil && a.win != nil {
+		post = a.win.Update
 	}
-	if a.win != nil {
-		return a.win.Update
+	if post == nil {
+		return nil
 	}
-	return nil
+	return func(fn func()) { post(func() { fn(); a.modelChanged() }) }
 }
 
 // isResidentDocument reports whether d is still retained by an active or
@@ -1134,6 +1153,7 @@ func (a *App) session(id string) *spaceSession {
 
 // refreshTree reads the active space's folder again.
 func (a *App) refreshTree() {
+	defer a.sidebarChanged()
 	a.treeFor = ""
 	a.imgRefGen++
 	clear(a.imgRefCache)
@@ -1383,19 +1403,19 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 		}
 	}
 	a.retireClosedDocuments(prev, prevSessionDoc)
-	if a.paneNavigation {
+	if a.doc.isWhiteboard() {
+		a.doc.board.Focus()
+	} else if a.paneNavigation {
 		if a.doc.isPDF() {
-			a.doc.pdf.RequestFocus = true
+			a.doc.pdf.Focus()
 		} else if a.doc.isBook() {
-			a.doc.book.RequestFocus = true
+			a.doc.book.Focus()
 		} else if a.doc.isMDZ() {
 			a.doc.mdz.requestFocus = true
-		} else if a.doc.isWhiteboard() {
-			a.doc.board.RequestFocus = true
 		} else if a.doc.isDatabase() {
-			a.doc.dbView.RequestFocus = true
+			a.doc.dbView.Focus()
 		} else {
-			a.doc.ed.RequestFocus = true
+			a.doc.ed.Focus()
 		}
 	}
 	if a.search.async {
@@ -1543,6 +1563,7 @@ func (a *App) toggleSource() {
 		return
 	}
 	a.doc.toggleMode()
+	a.modelChanged()
 }
 
 // newDoc makes a document in the folder dir of the active space and
@@ -1600,7 +1621,7 @@ func (a *App) newDocAt(dir string, index int) {
 	if d := a.doc; d != nil && d.rel == rel && d.loadErr == nil {
 		d.ensureBodyParagraph()
 		d.ed.SetSelection(0, 0)
-		d.ed.RequestFocus = true
+		d.ed.Focus()
 	}
 }
 
@@ -1684,7 +1705,7 @@ func (a *App) followTitle() {
 		}
 		if d.source {
 			if d.sourceSplit && d.sourcePreviewEd != nil && d.sourceActiveSide == sourceSidePreview {
-				d.sourcePreviewEd.RequestFocus = true
+				d.sourcePreviewEd.Focus()
 			} else {
 				d.sourceFocusPending = true
 			}
@@ -1835,7 +1856,7 @@ func (a *App) finishRename(openDuplicated bool) {
 				pos = leaves[1].End
 			}
 			d.ed.SetSelection(pos, pos)
-			d.ed.RequestFocus = true
+			d.ed.Focus()
 		}
 	}
 }
@@ -2189,6 +2210,8 @@ func (a *App) revealIn(sp *space.Space, rel string) {
 
 // reloadPlugins scans the plugins folder again.
 func (a *App) reloadPlugins() {
+	a.pluginsUI.catalogRevision++
+	defer a.modelChanged()
 	var err error
 	a.installed, a.brokenPlugins, err = a.plugins.Scan()
 	if err != nil {
@@ -2299,6 +2322,7 @@ func mygoLocaleTag(prefLang string, preferred []string, resolved string) string 
 // applyLanguage shows the interface in the language the preferences pick,
 // or the system's.
 func (a *App) applyLanguage() {
+	defer a.modelChanged()
 	tag := a.prefs.Language
 	if tag == "" {
 		tag = a.systemLanguage

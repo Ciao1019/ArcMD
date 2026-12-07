@@ -6,6 +6,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -100,11 +101,29 @@ func (a *App) docCaptionBlocked(d *document) bool {
 		docHasFullscreenModal(d)
 }
 
-func (a *App) mainWindowButtons(c *ui.Context) {
+func (a *App) mainWindowButtons() {
+	c := ui.Current()
+	type appearance struct {
+		win                                                           captionWindow
+		maximize, fullscreen, blocked, split, folded, qa, focus, dark bool
+		bar                                                           ui.TitleBar
+	}
+	ui.DynamicOn(func() appearance {
+		a.watchModel()
+		win := a.captionWindow()
+		return appearance{win, win != nil && win.IsMaximized(), win == nil || win.IsFullScreen(), a.captionBlocked(), a.splitViewActive(), a.folded(), a.qa.shown > .5, a.focus, a.paperDark, c.TitleBar().Get()}
+	}, func(k appearance) {
+		if !k.fullscreen {
+			a.mainCaption()
+		}
+	})
+}
+func (a *App) mainCaption() {
+	c := ui.Current()
 	if a.captionWidth() == 0 {
 		return
 	}
-	bar := c.TitleBar()
+	bar := c.TitleBar().Get()
 	top := (max(bar.Height, 46) - windowButtonSize) / 2
 	right := float32(windowCaptionInset)
 	theme := c.Theme()
@@ -117,46 +136,40 @@ func (a *App) mainWindowButtons(c *ui.Context) {
 		right = windowCaptionInset + splitPaneBarInset
 		theme = a.documentTheme(a.paperDark)
 	}
-	ui.Row(c.Key("caption-host")).Absolute().Right(right).Top(top).Children(func() {
-		windowButtons(c, a.captionWindow(), theme, !a.captionBlocked())
+	ui.Row().Key("caption-host").Style(s.Position(s.Absolute), s.Right(right), s.Top(top)).Children(func() {
+		windowButtons(a.captionWindow(), theme, !a.captionBlocked())
 	})
 }
 
 // windowButtons adds client-owned controls to an existing toolbar, rather
 // than creating a title row above the application.
-func windowButtons(c *ui.Context, win captionWindow, t *ui.Theme, allowSnap bool) {
+func windowButtons(win captionWindow, t *ui.Theme, allowSnap bool) {
 	if win == nil || win.IsFullScreen() {
 		return
 	}
-	ui.Row(c.Key("window-controls")).Shrink(0).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Width(windowDividerWidth).Height(14).Margin(0, windowDividerPad, 0, windowDividerPad).
-			Background(separator(t)).IgnoreInput(true)
-		ui.Row(c).Shrink(0).Gap(windowButtonGap).AlignItems(ui.Center).Children(func() {
+	ui.Row().Key("window-controls").Style(s.NoShrink(true), s.Align(s.Center)).Children(func() {
+		ui.Box().Style(s.Width(windowDividerWidth), s.Height(14), s.Margin(0, windowDividerPad, 0, windowDividerPad), s.Background(separator(t))).IgnoreInput(true)
+		ui.Row().Style(s.NoShrink(true), s.Gap(windowButtonGap), s.Align(s.Center)).Children(func() {
 			caption := func(key string, icon *ui.SVG, fontSize float32, label string, danger, maximize bool, action func()) {
 				label = i18n.T(label)
-				b := ui.Box(c.Key(key)).Size(windowButtonSize, windowButtonSize).Radius(8).Center().
-					Shrink(0).Focusable().Role(ui.RoleButton).Label(label).Cursor(ui.CursorPointer)
+				b := ui.Box().Key(key).Style(s.Width(windowButtonSize), s.Height(windowButtonSize)).Style(s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer)).Focusable().Role(ui.RoleButton).Label(label)
 				if maximize && allowSnap {
 					b.MaximizeButton()
 				}
 				if !(runtime.GOOS == "windows" && maximize) {
 					b.Tooltip(label)
 				}
-				fg := t.Text.Alpha(0.72)
-				if b.Hovered() || b.Pressed() {
-					if danger {
-						var bg ui.Color
-						bg, fg = captionCloseColors(t, b.Pressed())
-						b.Background(bg)
-					} else {
-						b.Background(hoverFill(t))
-						fg = t.Text
-					}
+				hover, pressed := hoverFill(t), hoverFill(t)
+				hoverInk, pressedInk := t.Text, t.Text
+				if danger {
+					hover, hoverInk = captionCloseColors(t, false)
+					pressed, pressedInk = captionCloseColors(t, true)
 				}
-				b.Children(func() { ui.Icon(c, icon).FontSize(fontSize).TextColor(fg) })
-				if b.Clicked() {
+				b.Style(s.TextColor(t.Text.Alpha(.72)), s.Hover(s.Background(hover), s.TextColor(hoverInk)), s.Pressed(s.Background(pressed), s.TextColor(pressedInk)))
+				b.Children(func() { ui.Icon(icon).Style(s.FontSize(fontSize)) })
+				b.OnClick(func() {
 					action()
-				}
+				})
 			}
 			caption("minimize", iconMinus, 15, "最小化窗口", false, false, win.Minimize)
 			if win.IsMaximized() {

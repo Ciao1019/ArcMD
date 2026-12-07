@@ -11,6 +11,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/history"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -47,7 +48,7 @@ func TestFeaturesSnapshot(t *testing.T) {
 				a.toggleFocus()
 				focusDocument(a, tt)
 				a.doc.ed.SetSelection(30, 30)
-				a.doc.ed.RequestFocus = true
+				a.doc.ed.Focus()
 			case "versions":
 				caretAtEnd(a, tt)
 				tt.Type("再加一句。")
@@ -71,9 +72,9 @@ func TestFeaturesSnapshot(t *testing.T) {
 				o := editor.Options{Width: paperWidth, Theme: theme, Page: pageStyle(false), LoadImage: a.doc.imageResource}
 				body := float32(paperHeight - 2*paperMargin)
 				var tops []float32
-				ui.Render(func(c *ui.Context) { tops = ed.Paginate(o, body) }, paperWidth, paperHeight, 1)
-				img := ui.Render(func(c *ui.Context) {
-					ui.Box(c).Fill().Background(theme.Background).Draw(func(p *ui.Painter, r ui.Rect) {
+				ui.Render(func() { tops = ed.Paginate(o, body) }, paperWidth, paperHeight, 1)
+				img := ui.Render(func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(theme.Background)).Draw(func(p *ui.Painter, r ui.Rect) {
 						ed.PaintPage(p, ui.Rect{X: r.X, Y: r.Y + paperMargin, W: r.W, H: body}, tops[0], tops[0]+body, theme)
 					})
 				}, paperWidth, paperHeight, 1)

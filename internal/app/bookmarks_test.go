@@ -9,6 +9,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
@@ -212,7 +213,7 @@ func TestBookmarkRenameInOutline(t *testing.T) {
 	if err := tt.RightClick("跳到书签 The figure below"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("重命名…"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "重命名…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -252,8 +253,8 @@ func TestFormulaBookmarkInOutline(t *testing.T) {
 			tt.Frame()
 			tt.Advance(300 * time.Millisecond)
 			if mode == "narrow" {
-				tt.SetSize(540, 760)
-				tt.Frame()
+				tt.Resize(540, 760)
+				settle(tt)
 				if err := tt.Click("展开目录"); err != nil {
 					t.Fatal(err)
 				}
@@ -286,7 +287,7 @@ func TestFormulaBookmarkInOutline(t *testing.T) {
 				if err := tt.RightClick("跳到书签 " + title); err != nil {
 					t.Fatal(err)
 				}
-				if err := tt.ChooseMenuItem("重命名…"); err != nil {
+				if err := uitest.ChooseMenuItem(tt, "重命名…"); err != nil {
 					t.Fatal(err)
 				}
 				tt.Frame()
@@ -380,15 +381,15 @@ func TestBookmarkHoverToAdd(t *testing.T) {
 			line = b
 		}
 	}
-	tt.Move(r.X+line.X+20, r.Y+line.Y+line.H/2-a.doc.ed.Scroll.Y)
+	tt.MoveTo(ui.Point{X: r.X + line.X + 20, Y: r.Y + line.Y + line.H/2 - a.doc.ed.Scroll.Y()})
 	tt.Frame()
 	mark, ok := tt.Find("添加书签")
 	if !ok {
 		t.Fatal("hovering a block shows no hollow mark")
 	}
-	tt.Move(mark.X+mark.W/2, mark.Y+mark.H/2)
+	tt.MoveTo(ui.Point{X: mark.X + mark.W/2, Y: mark.Y + mark.H/2})
 	tt.Frame()
-	tt.ClickAt(mark.X+mark.W/2, mark.Y+mark.H/2)
+	tt.ClickAt(ui.Point{X: mark.X + mark.W/2, Y: mark.Y + mark.H/2})
 	tt.Frame()
 	if a.state.BookmarkIndex(a.doc.space.ID, "Hover.arcmd", ids[2]) < 0 {
 		t.Fatalf("the hollow mark added no bookmark: %+v", a.state.Bookmarks)
@@ -406,7 +407,7 @@ func TestBookmarkHoverToAdd(t *testing.T) {
 	if !ok {
 		t.Fatal("a read-only page shows no mark")
 	}
-	tt.ClickAt(solid.X+solid.W/2, solid.Y+solid.H/2)
+	tt.ClickAt(ui.Point{X: solid.X + solid.W/2, Y: solid.Y + solid.H/2})
 	tt.Frame()
 	if len(a.state.Bookmarks) != 0 {
 		t.Fatalf("a read-only page kept the bookmark: %+v", a.state.Bookmarks)

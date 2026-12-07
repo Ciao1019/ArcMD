@@ -119,11 +119,11 @@ func TestParentImagesSnapshot(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			a, tt, _, _ := parentImagesApp(t)
 			tt.SetDark(mode == "dark")
-			tt.SetSize(1200, 940)
+			tt.Resize(1200, 940)
 			tt.Advance(time.Second)
 			if mode == "narrow-missing" {
 				a.doc = openDocument(a.doc.space, a.doc.rel, "# 图片占位\n\n![一段较长的图片说明，用来检查窄窗口里换行后的间距是否正确](../images/missing/long-picture-name.png)\n\n这段正文应当与图片提示分开显示。\n", false)
-				tt.SetSize(640, 650)
+				tt.Resize(640, 650)
 			}
 			savePNG(t, filepath.Join(dir, "import-images-"+mode+".png"), tt)
 		})
@@ -154,12 +154,12 @@ func TestImageComponentSnapshot(t *testing.T) {
 			tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, data))))
 			tt.Key(ui.Cmd, ui.KeyV)
 			tt.SetDark(mode == "dark")
-			tt.SetSize(1200, 900)
+			tt.Resize(1200, 900)
 			if mode == "narrow" {
-				tt.SetSize(640, 800)
+				tt.Resize(640, 800)
 			}
 			tt.Advance(time.Second)
-			tt.ClickAt(50, 700)
+			tt.ClickAt(ui.Point{X: 50, Y: 700})
 			if mode == "preview" {
 				if err := tt.Click("查看图片：20261206-192503.png"); err != nil {
 					t.Fatal(err)

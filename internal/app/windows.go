@@ -14,6 +14,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -86,13 +87,13 @@ func (a *App) openInWindow(sp *space.Space, rel string) {
 		a.restoreReadingPosition(d)
 	}
 	w := &docWindow{doc: d}
-	w.win = a.makeWindow(docName(d.title()), func(c *ui.Context) { a.windowView(c, w) }, func() bool { return a.closeWindow(w) })
+	w.win = a.makeWindow(docName(d.title()), func() { a.windowView(w) }, func() bool { return a.closeWindow(w) })
 	a.windows = append(a.windows, w)
 }
 
 // makeWindow opens a system window titled title that shows view; closing
 // it asks close, which may keep it open.
-func (a *App) makeWindow(title string, view func(*ui.Context), close func() bool) windowHandle {
+func (a *App) makeWindow(title string, view func(), close func() bool) windowHandle {
 	if a.newWindow != nil {
 		return a.newWindow(title, view, close)
 	}
@@ -165,103 +166,117 @@ func (a *App) backToMain(w *docWindow) {
 
 // windowView is a document's window: a bar to drag it by, with its name,
 // over the page.
-func (a *App) windowView(c *ui.Context, w *docWindow) {
+func (a *App) windowView(w *docWindow) {
+	c := ui.Current()
+	a.bindWindowModel(c, false)
 	paper := a.documentTheme(a.paperDark)
 	c.SetTheme(paper)
 	c.SetMenuPresentation(ui.PopoverMenus)
 	t := c.Theme()
 	d := w.doc
-	c.Root().Background(paper.Background)
+	c.Root().Style(s.Background(paper.Background))
 	if d == nil {
-		ui.Text(c, i18n.T("文档已关闭")).TextColor(t.TextMuted).Padding(80, 24)
+		ui.Text(i18n.T("文档已关闭")).Style(s.TextColor(s.Palette.TextMuted), s.Padding(80, 24))
 		return
 	}
-	if a.pressed(c, "save") {
-		a.withDocument(d, func() { a.flushCurrent() })
-	}
-	if a.pressed(c, "source") {
-		a.withDocument(d, a.toggleSource)
-	}
-	if a.pressed(c, "minimap") {
-		a.toggleMinimap()
-	}
-	if a.pressed(c, "full-width") && a.canAdjustPageWidth(d) {
-		a.withDocument(d, a.toggleFullWidth)
-	}
-	if a.canZoomPage(d) {
-		switch {
-		case a.pressed(c, "zoom-in"):
-			a.stepPageZoom(1)
-		case a.pressed(c, "zoom-out"):
-			a.stepPageZoom(-1)
-		case a.pressed(c, "zoom-reset"):
-			a.resetPageZoom()
+	ui.DynamicOn(a.shortcutGeneration, func(uint64) {
+		a.commandShortcut("save", func() { a.withDocument(d, func() { a.flushCurrent() }) })
+		a.commandShortcut("source", func() { a.withDocument(d, a.toggleSource) })
+		a.commandShortcut("minimap", a.toggleMinimap)
+		a.commandShortcut("full-width", func() {
+			if a.canAdjustPageWidth(d) {
+				a.withDocument(d, a.toggleFullWidth)
+			}
+		})
+		for id, delta := range map[string]int{"zoom-in": 1, "zoom-out": -1, "zoom-reset": 0} {
+			a.commandShortcut(id, func() {
+				if a.canZoomPage(d) {
+					a.withDocument(d, func() {
+						if delta == 0 {
+							a.resetPageZoom()
+						} else {
+							a.stepPageZoom(delta)
+						}
+					})
+				}
+			})
 		}
-	}
-	bar := c.TitleBar()
-	ui.Column(c.Key("window-doc")).Fill().Children(func() {
-		top := ui.Row(c.Key("window-bar")).Height(max(44, bar.Height)).PaddingX(12).Gap(8).AlignItems(ui.Center).DragWindow()
+	})
+	bar := c.TitleBar().Get()
+	ui.Column().Key("window-doc").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		top := ui.Row().Key("window-bar").Style(s.Height(max(44, bar.Height)), s.Padding(0, 12, 0, 12), s.Gap(8), s.Align(s.Center)).DragWindow()
 		if d.loadErr == nil && !d.isPDF() && !d.isBook() && !d.isMDZ() && !d.isDatabase() && !d.isWhiteboard() {
-			a.contextMenu(c, top, a.customToolbarContextMenu)
+			a.contextMenu(top, a.customToolbarContextMenu)
 		}
 		top.Children(func() {
-			ui.Box(c).Width(bar.Left)
-			fileIcon(c, d.rel, a.iconTitle(d.space.ID, d.rel), 16)
-			ui.Text(c, docName(d.title())).FontSize(13).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
-			ui.Text(c, d.space.Name).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
-			ui.Box(c).Grow(1)
-			winW, _ := c.Size()
-			a.documentCornerWidth(c, d, winW)
+			ui.Box().Style(s.Width(bar.Left))
+			fileIcon(d.rel, a.iconTitle(d.space.ID, d.rel), 16)
+			ui.Text(docName(d.title())).Style(s.FontSize(13), s.FontWeight(600), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(d.space.Name).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Box().Style(s.Grow(1))
+
+			winW := c.Size().Get().Width
+			a.documentCornerWidth(d, winW)
 			winCap := a.docCaptionWindow(w)
-			ui.Row(c.Key("window-actions")).Shrink(0).AlignItems(ui.Center).Children(func() {
-				if iconButton(c, "window-main", iconWindowBack, i18n.T("在主窗口中打开"), i18n.T("在主窗口中打开"), false).Clicked() {
+			ui.Row().Key("window-actions").Style(s.NoShrink(true), s.Align(s.Center)).Children(func() {
+				iconButton("window-main", iconWindowBack, i18n.T("在主窗口中打开"), i18n.T("在主窗口中打开"), false).OnClick(func() {
 					a.backToMain(w)
-				}
+				})
 				if winCap != nil {
-					windowButtons(c, winCap, t, !a.docCaptionBlocked(d))
+					windowButtons(winCap, t, !a.docCaptionBlocked(d))
 				}
 			})
 			if bar.Right > 0 {
-				ui.Box(c).Width(bar.Right)
+				ui.Box().Style(s.Width(bar.Right))
 			}
 		})
-		if d.loadErr != nil {
-			ui.Text(c, i18n.T("文档无法打开。")+d.loadErr.Error()).TextColor(t.Danger).Padding(24)
-			return
-		}
-		if d.isWhiteboard() {
-			editor.BoardView(c.Key(d.viewKey()), d.board, a.boardOptionsFor(c, d))
-			return
-		}
-		if d.isPDF() {
-			editor.PDFView(c.Key(d.viewKey()), d.pdf, a.pdfOptionsFor(c, d))
-			return
-		}
-		if d.isBook() {
-			editor.BookView(c.Key(d.viewKey()), d.book, a.bookOptionsFor(c, d))
-			return
-		}
-		if d.isMDZ() {
-			width, _ := c.Size()
-			a.mdzView(c, d, width, false)
-			return
-		}
-		if d.isDatabase() {
-			width, _ := c.Size()
-			a.databaseWorkspace(c, d, width)
-			return
-		}
-		if d.source {
-			width, _ := c.Size()
-			a.sourceView(c, d, width)
-			return
-		}
-		width, _ := c.Size()
-		a.documentMapWorkspace(c, d, width)
+		ui.DynamicOn(func() documentPresentation { return a.pagePresentation(w.doc) }, func(state documentPresentation) {
+			d := state.doc
+			if d == nil {
+				return
+			}
+			if d.loadErr != nil {
+				ui.Text(i18n.T("文档无法打开。")+d.loadErr.Error()).Style(s.TextColor(s.Palette.Danger), s.Padding(24))
+				return
+			}
+			if d.isWhiteboard() {
+				editor.BoardView(d.board, a.boardOptionsFor(d)).Key(d.viewKey())
+				return
+			}
+			if d.isPDF() {
+				editor.PDFView(d.pdf, a.pdfOptionsFor(d)).Key(d.viewKey())
+				return
+			}
+			if d.isBook() {
+				editor.BookView(d.book, a.bookOptionsFor(d)).Key(d.viewKey())
+				return
+			}
+			if d.isMDZ() {
+
+				width := c.Size().Get().Width
+				a.mdzView(d, width, false)
+				return
+			}
+			if d.isDatabase() {
+
+				width := c.Size().Get().Width
+				a.databaseWorkspace(d, width)
+				return
+			}
+			if d.source {
+
+				width := c.Size().Get().Width
+				a.sourceView(d, width)
+				return
+			}
+
+			width := c.Size().Get().Width
+			a.documentMapWorkspace(d, width)
+		})
 	})
-	a.databasePeekModal(c)
+	a.databasePeekModal()
 	if a.unsaved.open && len(a.unsaved.docs) == 1 && a.unsaved.docs[0] == d {
-		a.unsavedPromptView(c)
+		a.unsavedPromptView()
 	}
 	if w.win != nil {
 		w.win.SetTitle(docName(d.title()))

@@ -212,6 +212,7 @@ func TestRecordCustomHeadingShortcutInSettingsUI(t *testing.T) {
 
 	t.Cleanup(func() { i18n.SetLanguage("zh-Hans") })
 	i18n.SetLanguage("en")
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("Heading 2") || !tt.HasText("Typora Heading Keys") {
 		t.Fatalf("English translations missing in shortcuts settings: %q", tt.Texts())
@@ -225,7 +226,7 @@ func TestShortcutsTyporaSnapshot(t *testing.T) {
 		out = filepath.Join(dir, "shortcuts-typora.png")
 	}
 	a, tt := newTestApp(t)
-	tt.SetSize(1240, 820)
+	tt.Resize(1240, 820)
 	settle(tt)
 	a.openSettings(tabShortcuts)
 	tt.Frame()
@@ -234,7 +235,7 @@ func TestShortcutsTyporaSnapshot(t *testing.T) {
 	}
 	tt.Frame()
 	if r, ok := tt.Find("命令栏"); ok {
-		tt.Scroll(r.X+r.W/2, r.Y+140, 0, 1590)
+		tt.Scroll(ui.Point{X: r.X + r.W/2, Y: r.Y + 140}, 0, 1590)
 	}
 	for range 4 {
 		tt.Frame()

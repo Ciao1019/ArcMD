@@ -154,7 +154,7 @@ func TestWhiteboardSnapshot(t *testing.T) {
 	setupSpace := func(t *testing.T, dark bool) (*App, *ui.Tester, string, string) {
 		t.Helper()
 		a, tt := newTestApp(t)
-		tt.SetSize(1440, 920)
+		tt.Resize(1440, 920)
 		sp := a.state.ActiveSpace()
 		if dark {
 			tt.SetDark(true)

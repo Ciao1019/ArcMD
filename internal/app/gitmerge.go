@@ -21,8 +21,10 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/merge"
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	uiglass "github.com/egoist/mygo/plugins/glass"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -81,14 +83,16 @@ type gitChangeEntry struct {
 }
 
 type gitChangesState struct {
+	revision    uint64
 	open        bool
 	items       []gitChangeEntry
 	copiedKey   string
 	copiedUntil time.Time
-	scroll      ui.ScrollState
+	scroll      uistate.ScrollPosition
 }
 
 type threeWayMergeState struct {
+	revision         uint64
 	open             bool
 	spaceID          string
 	spaceName        string
@@ -109,7 +113,7 @@ type threeWayMergeState struct {
 	editingLine int
 	lineBuf     string
 	focusChunk  int
-	scroll      ui.ScrollState
+	scroll      uistate.ScrollPosition
 }
 
 // parseConflictCopyPath checks whether rel is a "(冲突副本 ...)" file and
@@ -417,6 +421,7 @@ func (a *App) openGitChanges() {
 }
 
 func (a *App) refreshGitChanges() {
+	defer func() { a.gitChanges.revision++; a.modelChanged() }()
 	a.invalidateConflictsCache()
 	prevCollapsed := map[string]bool{}
 	prevSkips := map[string]map[int]bool{}
@@ -922,30 +927,39 @@ func (a *App) commitThreeWayMerge() {
 // generic pure-white / pure-black surface, keeping buttons, inputs, and
 // scrollbars tinted to the active Space's palette, over the dimmed window
 // (styleModalBackdrop). Clicking outside it or pressing Escape sets
-// *open to false. It returns the panel, or nil while closed.
-func (a *App) spaceModal(c *ui.Context, key string, open *bool, fn func(mt *ui.Theme)) ui.Element {
+// *open to false.
+func (a *App) spaceModal(key string, open *bool, fn func(mt *ui.Theme), customize ...func(ui.Element)) {
+	a.spaceModalWithDismiss(key, open, func() { *open = false }, fn, customize...)
+}
+
+func (a *App) spaceModalWithDismiss(key string, open *bool, dismiss func(), fn func(*ui.Theme), customize ...func(ui.Element)) {
+	c := ui.Current()
 	if !*open {
-		return ui.Element{}
+		return
 	}
 	look := a.look
 	base := c.Theme()
 	mt := spaceModalTheme(base, look)
 	shadow := settingsColors(base, look).shadow
-	w, h := c.Size()
+
+	w, h := c.Size().Get().Width, c.Size().Get().Height
 	const radius float32 = 16
-	return ui.DialogBase(c.Key(key), open, func(backdrop, panel ui.Element) {
+	a.dialog(key, dismiss, func(backdrop, panel ui.Element) {
 		styleModalBackdrop(backdrop, base, look)
-		panel.Padding(20).Gap(12).Radius(radius).MaxWidth(w-40).MaxHeight(h-40).
-			Background(ui.Transparent).
+		panel.Style(s.Padding(20)).Style(s.Gap(12)).Style(s.Radius(radius)).Style(s.MaxWidth(w - 40)).Style(s.MaxHeight(h - 40)).
+			Style(s.Background(s.Transparent)).
 			Material(uiglass.Blur{Radius: 22}).
-			BorderWidth(1).
-			BorderLinearGradient(pluginCardRimGradient(mt)).
-			Shadow(0, 24, 64, -12, shadow).
+			Style(s.BorderWidth(1)).
+			Style(ui.BorderGradient(pluginCardRimGradient(mt))).
+			Style(s.Shadow(s.BoxShadow{X: 0, Y: 24, Blur: 64, Spread: -12, Color: shadow})).
 			Draw(func(pt *ui.Painter, r ui.Rect) {
 				paintSpaceModal(pt, r, radius, mt, look)
 			}).
-			Transition(modalTransition)
-		ui.Themed(c, mt).Background(ui.Transparent).Children(func() {
+			Style(modalTransition)
+		for _, stylePanel := range customize {
+			stylePanel(panel)
+		}
+		ui.Themed(mt).Style(s.Background(s.Transparent)).Children(func() {
 			fn(mt)
 		})
 	})
@@ -953,7 +967,8 @@ func (a *App) spaceModal(c *ui.Context, key string, open *bool, fn func(mt *ui.T
 
 // syncConflictBarFor renders a top banner on documents that have an unresolved
 // Cloud Sync conflict (or are themselves a "(冲突副本 ...)" document).
-func (a *App) syncConflictBarFor(c *ui.Context, d *document) {
+func (a *App) syncConflictBarFor(d *document) {
+	c := ui.Current()
 	if d == nil || d.space == nil || d.conflict || d.missing {
 		return
 	}
@@ -994,25 +1009,25 @@ func (a *App) syncConflictBarFor(c *ui.Context, d *document) {
 		msg = fmt.Sprintf(i18n.T("这是「%s」的云端冲突副本，可通过三栏合并将改动归并回原文档。"), vault.Title(cf.Path))
 	}
 
-	ui.Row(c.Key("sync-conflict-bar")).Padding(9, 16).Gap(10).AlignItems(ui.Center).
-		Background(dl.conflictBadgeBg).Role(ui.RoleStatus).Children(func() {
-		ui.Icon(c, iconGitMerge).FontSize(15).TextColor(dl.conflictInk)
-		ui.Text(c, msg).FontSize(13).Grow(1).MinWidth(0)
-		if a.button(c, "view-diff", i18n.T("查看差异"), sbtnSecondary, false).Clicked() {
+	ui.Row().Key("sync-conflict-bar").Style(s.Padding(9, 16), s.Gap(10), s.Align(s.Center), s.Background(dl.conflictBadgeBg)).Role(ui.RoleStatus).Children(func() {
+		ui.Icon(iconGitMerge).Style(s.FontSize(15), s.TextColor(dl.conflictInk))
+		ui.Text(msg).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0))
+		a.button("view-diff", i18n.T("查看差异"), sbtnSecondary, false).OnClick(func() {
 			a.openGitChanges()
-		}
-		if a.button(c, "open-3way", i18n.T("三栏合并…"), sbtnPrimary, false).Clicked() {
+		})
+		a.button("open-3way", i18n.T("三栏合并…"), sbtnPrimary, false).OnClick(func() {
 			if fresh, ok2 := a.findConflictForDoc(d); ok2 {
 				cf = fresh
 			}
 			a.openMergeForConflict(cf)
-		}
+		})
 	})
 }
 
 // gitToolbarButton renders a quiet Git Changes & Merge button in the top toolbar
 // with a conflict indicator dot when unresolved sync conflicts exist.
-func (a *App) gitToolbarButton(c *ui.Context) {
+func (a *App) gitToolbarButton() {
+	c := ui.Current()
 	p := a.findInstalledPlugin(cloudSyncPluginID)
 	conflicts := a.loadPersistedConflicts()
 	hasDocConflict := a.doc != nil && a.doc.conflict
@@ -1024,24 +1039,25 @@ func (a *App) gitToolbarButton(c *ui.Context) {
 	if len(conflicts) > 0 {
 		tip = fmt.Sprintf(i18n.T("变更与冲突 · %d 处待合并冲突"), len(conflicts))
 	}
-	btn := iconButton(c, "git-changes", iconGitCompare, i18n.T("变更与冲突"), tip, false)
+	btn := iconButton("git-changes", iconGitCompare, i18n.T("变更与冲突"), tip, false)
 	if a.gitChanges.open || a.mergeUI.open {
-		btn.Background(glass(t))
+		btn.Style(s.Background(glass(t)))
 	}
 	if len(conflicts) > 0 || hasDocConflict {
-		danger := t.Danger
+		danger := s.Palette.Danger
 		btn.DrawOver(func(pt *ui.Painter, r ui.Rect) {
 			pt.FillPath((&ui.Path{}).Circle(r.X+r.W-7, r.Y+7, 3.2), danger)
 		})
 	}
-	if btn.Clicked() {
+	btn.OnClick(func() {
 		a.openGitChanges()
-	}
+	})
 }
 
 // gitChangesView renders the Git-style Changes & Diff Viewer modal inspired by
 // fredrikalindh/ui (CollapsibleCard + DiffViewer + SkipBlockRow + ScrollEdge).
-func (a *App) gitChangesView(c *ui.Context) {
+func (a *App) gitChangesView() {
+	c := ui.Current()
 	gc := &a.gitChanges
 	if !gc.open {
 		if len(gc.items) > 0 {
@@ -1049,88 +1065,92 @@ func (a *App) gitChangesView(c *ui.Context) {
 		}
 		return
 	}
-	winW, winH := c.Size()
 
-	conflictCount, changeCount, totalAdd, totalDel := 0, 0, 0, 0
-	for _, it := range gc.items {
-		if it.Status == merge.StatusConflict {
-			conflictCount++
-		} else {
-			changeCount++
-		}
-		totalAdd += it.Diff.Added
-		totalDel += it.Diff.Removed
-	}
+	a.spaceModal("git-changes-modal", &gc.open, func(t *ui.Theme) {
+		ui.DynamicOn(func() uint64 { a.watchModel(); return gc.revision }, func(uint64) {
+			winW, winH := c.Size().Get().Width, c.Size().Get().Height
 
-	a.spaceModal(c, "git-changes-modal", &gc.open, func(t *ui.Theme) {
-		dl := gitDiffColors(t, a.look)
-		ui.Column(c.Key("git-changes-body")).
-			Size(min(920, winW-t.Space(16)), min(640, winH-t.Space(16))).Gap(12).Children(func() {
-			// Header
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(32, 32).Shrink(0).Radius(8).Center().Background(t.Accent.Alpha(0.14)).Children(func() {
-					ui.Icon(c, iconGitCompare).FontSize(16).TextColor(t.Accent)
-				})
-				ui.Text(c, i18n.T("变更与冲突")).FontSize(17).FontWeight(600)
-				if conflictCount > 0 {
-					ui.Row(c).Padding(2, 8).Radius(6).Gap(4).AlignItems(ui.Center).Background(dl.conflictBadgeBg).Children(func() {
-						ui.Text(c, fmt.Sprintf(i18n.T("%d 处冲突"), conflictCount)).FontSize(11.5).FontWeight(600).TextColor(dl.conflictInk)
-					})
+			conflictCount, changeCount, totalAdd, totalDel := 0, 0, 0, 0
+			for _, it := range gc.items {
+				if it.Status == merge.StatusConflict {
+					conflictCount++
+				} else {
+					changeCount++
 				}
-				if changeCount > 0 {
-					ui.Row(c).Padding(2, 8).Radius(6).Gap(4).AlignItems(ui.Center).Background(dl.modBadgeBg).Children(func() {
-						ui.Text(c, fmt.Sprintf(i18n.T("%d 个文件变更"), changeCount)).FontSize(11.5).FontWeight(500).TextColor(dl.modBadgeInk)
-					})
-				}
-				if totalAdd > 0 || totalDel > 0 {
-					ui.Text(c, fmt.Sprintf("+%d", totalAdd)).Font("monospace").FontSize(12).FontWeight(600).TextColor(dl.addInk)
-					ui.Text(c, fmt.Sprintf("−%d", totalDel)).Font("monospace").FontSize(12).FontWeight(600).TextColor(dl.delInk)
-				}
-				ui.Spacer(c)
-				if iconButton(c, "refresh-git", iconRefresh, i18n.T("刷新变更"), i18n.T("刷新变更列表"), false).Size(28, 28).Clicked() {
-					a.refreshGitChanges()
-				}
-				if p := a.findInstalledPlugin(cloudSyncPluginID); p != nil && p.Enabled {
-					st := a.pluginRunState(cloudSyncPluginID)
-					if a.button(c, "git-sync-now", i18n.T("立即同步"), sbtnPrimary, st.busy).Clicked() {
-						a.runPluginCommand(p, "sync-now", nil, false)
-						a.refreshGitChanges()
-					}
-				}
-				if iconButton(c, "close-git", iconX, i18n.T("关闭"), i18n.T("关闭"), false).Size(28, 28).Clicked() {
-					gc.open = false
-				}
-			})
-
-			ui.Box(c).Height(1).Background(dl.cardBorder)
-
-			if len(gc.items) == 0 {
-				ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
-					ui.Icon(c, iconCheck).FontSize(28).TextColor(dl.addInk)
-					ui.Text(c, i18n.T("工作区干净，暂无未同步的变更或冲突")).FontSize(14).FontWeight(500)
-					ui.Text(c, i18n.T("修改文档或同步遇到双端冲突时，这里会以 Git 差异卡片展示每处新增与删除。")).
-						FontSize(12).TextColor(t.TextMuted)
-				})
-				return
+				totalAdd += it.Diff.Added
+				totalDel += it.Diff.Removed
 			}
 
-			scrollWrap := ui.Box(c.Key("git-cards-wrap")).Grow(1).MinHeight(0)
-			scrollWrap.Children(func() {
-				ui.Scroll(c.Key("git-cards-scroll")).Fill().TrackScroll(&gc.scroll).Padding(2, 4, 14, 0).Gap(12).Children(func() {
-					for idx := range gc.items {
-						a.gitCollapsibleDiffCard(c, idx, dl)
+			dl := gitDiffColors(t, a.look)
+			ui.Column().Key("git-changes-body").
+				Style(s.Width(min(920, winW-t.Space(16))), s.Height(min(640, winH-t.Space(16)))).Style(s.Gap(12)).Children(func() {
+				// Header
+				ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(32), s.Height(32)).Style(s.NoShrink(true), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.Background(t.Accent.Alpha(0.14))).Children(func() {
+						ui.Icon(iconGitCompare).Style(s.FontSize(16), s.TextColor(t.Accent))
+					})
+					ui.Text(i18n.T("变更与冲突")).Style(s.FontSize(17), s.FontWeight(600))
+					if conflictCount > 0 {
+						ui.Row().Style(s.Padding(2, 8), s.Radius(6), s.Gap(4), s.Align(s.Center), s.Background(dl.conflictBadgeBg)).Children(func() {
+							ui.Textf(i18n.T("%d 处冲突"), conflictCount).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(dl.conflictInk))
+						})
+					}
+					if changeCount > 0 {
+						ui.Row().Style(s.Padding(2, 8), s.Radius(6), s.Gap(4), s.Align(s.Center), s.Background(dl.modBadgeBg)).Children(func() {
+							ui.Textf(i18n.T("%d 个文件变更"), changeCount).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(dl.modBadgeInk))
+						})
+					}
+					if totalAdd > 0 || totalDel > 0 {
+						ui.Textf("+%d", totalAdd).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(600), s.TextColor(dl.addInk))
+						ui.Textf("−%d", totalDel).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(600), s.TextColor(dl.delInk))
+					}
+					ui.Spacer()
+					iconButton("refresh-git", iconRefresh, i18n.T("刷新变更"), i18n.T("刷新变更列表"), false).Style(s.Width(28), s.Height(28)).OnClick(func() {
+						a.refreshGitChanges()
+					})
+					if p := a.findInstalledPlugin(cloudSyncPluginID); p != nil && p.Enabled {
+						st := a.pluginRunState(cloudSyncPluginID)
+						a.button("git-sync-now", i18n.T("立即同步"), sbtnPrimary, st.busy).OnClick(func() {
+							a.runPluginCommand(p, "sync-now", nil, false)
+							a.refreshGitChanges()
+						})
+					}
+					iconButton("close-git", iconX, i18n.T("关闭"), i18n.T("关闭"), false).Style(s.Width(28), s.Height(28)).OnClick(func() {
+						gc.open = false
+					})
+				})
+
+				ui.Box().Style(s.Height(1), s.Background(dl.cardBorder))
+
+				if len(gc.items) == 0 {
+					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
+						ui.Icon(iconCheck).Style(s.FontSize(28), s.TextColor(dl.addInk))
+						ui.Text(i18n.T("工作区干净，暂无未同步的变更或冲突")).Style(s.FontSize(14), s.FontWeight(500))
+						ui.Text(i18n.T("修改文档或同步遇到双端冲突时，这里会以 Git 差异卡片展示每处新增与删除。")).
+							Style(s.FontSize(12), s.TextColor(t.TextMuted))
+					})
+					return
+				}
+
+				scrollWrap := ui.Box().Key("git-cards-wrap").Style(s.Grow(1), s.MinHeight(0))
+				scrollWrap.Children(func() {
+					ui.ScrollView().Key("git-cards-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(2, 4, 14, 0), s.Gap(12)).TrackScroll(gc.scroll.Track()).Children(func() {
+						for idx := range gc.items {
+							a.gitCollapsibleDiffCard(idx, dl)
+						}
+					})
+					if gc.scroll.Y() > 2 {
+						ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(18)).PassThrough(true).
+							Material(uiglass.ScrollEdge{Background: t.Background})
 					}
 				})
-				if gc.scroll.Y > 2 {
-					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(18).PassThrough().
-						Material(uiglass.ScrollEdge{Background: t.Background})
-				}
 			})
 		})
 	})
 }
 
-func (a *App) gitCollapsibleDiffCard(c *ui.Context, idx int, dl gitDiffLook) {
+func (a *App) gitCollapsibleDiffCard(idx int, dl gitDiffLook) {
+	c := ui.Current()
 	t := c.Theme()
 	gc := &a.gitChanges
 	item := &gc.items[idx]
@@ -1150,76 +1170,70 @@ func (a *App) gitCollapsibleDiffCard(c *ui.Context, idx int, dl gitDiffLook) {
 		borderCol = dl.conflictInk.Alpha(0.35)
 	}
 
-	ui.Column(c.Key("diff-card-"+item.Key)).Radius(12).Background(dl.cardBg).Border(1, borderCol).Clip().Children(func() {
+	ui.Column().Key("diff-card-"+item.Key).Style(s.Radius(12), s.Background(dl.cardBg), s.BorderWidth(1), s.BorderColor(borderCol), s.Overflow(s.Clip)).Children(func() {
 		// CollapsibleCardHeader
-		hdr := ui.Row(c.Key("hdr")).Height(44).PaddingX(12).Gap(8).AlignItems(ui.Center)
-		hoveredHdr := hdr.Hovered()
-		if hoveredHdr {
-			hdr.Background(dl.headerHover)
-		}
+		hdr := ui.Row().Key("hdr").Style(s.Height(44), s.Padding(0, 12, 0, 12), s.Gap(8), s.Align(s.Center))
+		hoveredHdr := hoverState(hdr)
+		hdr.Style(s.Hover(s.Background(dl.headerHover)))
 		hdr.Children(func() {
 			chev := iconChevronDown
 			if item.Collapsed {
 				chev = iconChevronRight
 			}
-			toggleBtn := ui.Box(c.Key("collapse")).Size(26, 26).Shrink(0).Radius(6).Center().
-				Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
+			toggleBtn := ui.Box().Key("collapse").Style(s.Width(26), s.Height(26)).Style(s.NoShrink(true), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Focusable().Role(ui.RoleButton).
 				Label(i18n.T("折叠或展开 ") + item.Path)
-			if toggleBtn.Hovered() {
-				toggleBtn.Background(hoverFill(t))
-			}
+			toggleBtn.Style(s.Hover(s.Background(hoverFill(t))))
 			toggleBtn.Children(func() {
-				ui.Icon(c, chev).FontSize(14).TextColor(t.TextMuted)
+				ui.Icon(chev).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 			})
-			if toggleBtn.Clicked() {
+			toggleBtn.OnClick(func() {
 				item.Collapsed = !item.Collapsed
-			}
-
-			ui.Box(c).Padding(2, 6).Radius(5).Background(badgeBg).Children(func() {
-				ui.Text(c, badgeText).FontSize(11).FontWeight(600).TextColor(badgeInk).NoWrap()
+				gc.revision++
+				a.modelChanged()
 			})
 
-			ui.Text(c, item.SpaceName+" /").FontSize(12.5).TextColor(t.TextMuted).NoWrap()
-			ui.Text(c, item.Path).Font("monospace").FontSize(12.5).FontWeight(500).SingleLine().Shrink(1).MinWidth(0)
+			ui.Box().Style(s.Padding(2, 6), s.Radius(5), s.Background(badgeBg)).Children(func() {
+				ui.Text(badgeText).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(badgeInk), s.NoWrap(true))
+			})
+
+			ui.Text(item.SpaceName+" /").Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
+			ui.Text(item.Path).Style(s.Font("monospace"), s.FontSize(12.5), s.FontWeight(500), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 
 			// CopyButton (matches fredrikalindh/ui CopyButton)
 			copied := gc.copiedKey == item.Key && c.Now().Before(gc.copiedUntil)
 			if copied {
-				c.After(gc.copiedUntil.Sub(c.Now()))
+				a.wakeModelAfter(gc.copiedUntil.Sub(c.Now()))
 			}
-			copyBtn := ui.Box(c.Key("copy-path")).Size(24, 24).Shrink(0).Radius(5).Center().
-				Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
+			copyBtn := ui.Box().Key("copy-path").Style(s.Width(24), s.Height(24)).Style(s.NoShrink(true), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Focusable().Role(ui.RoleButton).
 				Label(i18n.T("复制路径 ") + item.Path).Tooltip(i18n.T("复制文件路径"))
-			if copyBtn.Hovered() {
-				copyBtn.Background(hoverFill(t))
-			}
-			if !hoveredHdr && !copied && !copyBtn.Focused() {
-				copyBtn.Opacity(0)
-			}
+			copyBtn.Style(s.Hover(s.Background(hoverFill(t))))
+			focused := ui.NewSignal(false)
+			copyBtn.OnFocus(focused.Set)
+			copyBtn.Style(s.Opacity(func() float32 { return b2f(hoveredHdr.Get() || copied || focused.Get()) }))
 			copyBtn.Children(func() {
 				if copied {
-					ui.Icon(c, iconCheck).FontSize(13).TextColor(dl.addInk)
+					ui.Icon(iconCheck).Style(s.FontSize(13), s.TextColor(dl.addInk))
 				} else {
-					ui.Icon(c, iconCopy).FontSize(12.5).TextColor(t.TextMuted)
+					ui.Icon(iconCopy).Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted))
 				}
 			})
-			if copyBtn.Clicked() {
+			copyBtn.OnClick(func() {
 				c.WriteClipboard(item.Path)
 				gc.copiedKey = item.Key
 				gc.copiedUntil = c.Now().Add(1500 * time.Millisecond)
-			}
+			})
 
-			ui.Spacer(c)
+			ui.Spacer()
 
 			if item.Diff.Added > 0 {
-				ui.Text(c, fmt.Sprintf("+%d", item.Diff.Added)).Font("monospace").FontSize(12).FontWeight(600).TextColor(dl.addInk).NoWrap()
+				ui.Textf("+%d", item.Diff.Added).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(600), s.TextColor(dl.addInk), s.NoWrap(true))
 			}
 			if item.Diff.Removed > 0 {
-				ui.Text(c, fmt.Sprintf("−%d", item.Diff.Removed)).Font("monospace").FontSize(12).FontWeight(600).TextColor(dl.delInk).NoWrap()
+				ui.Textf("−%d", item.Diff.Removed).Style(s.Font("monospace"), s.FontSize(12), s.FontWeight(600), s.TextColor(dl.delInk), s.NoWrap(true))
 			}
 
 			if item.Status == merge.StatusConflict {
-				if a.button(c, "merge-btn", i18n.T("三栏合并…"), sbtnPrimary, false).Clicked() {
+				a.button("merge-btn", i18n.T("三栏合并…"), sbtnPrimary, false).OnClick(func() {
 					if strings.HasPrefix(item.Key, "disk-conflict:") {
 						for _, d := range a.residentDocuments() {
 							if d.space != nil && d.space.ID == item.SpaceID && d.rel == item.Path && d.conflict {
@@ -1248,58 +1262,57 @@ func (a *App) gitCollapsibleDiffCard(c *ui.Context, idx int, dl gitDiffLook) {
 						}
 						gc.open = false
 					}
-				}
+				})
 			} else if item.Status != merge.StatusDeleted {
-				if a.button(c, "open-doc", i18n.T("打开"), sbtnSecondary, false).Clicked() {
+				a.button("open-doc", i18n.T("打开"), sbtnSecondary, false).OnClick(func() {
 					if sp := a.state.Get(item.SpaceID); sp != nil {
 						gc.open = false
 						a.openIn(sp, item.Path)
 					}
-				}
+				})
 			}
 		})
 
 		if item.Collapsed {
 			return
 		}
-		ui.Box(c).Height(1).Background(dl.cardBorder)
+		ui.Box().Style(s.Height(1), s.Background(dl.cardBorder))
 
 		// Diff Table Body (fredrikalindh/ui style)
-		ui.Column(c.Key("diff-table")).Padding(4, 0).Children(func() {
+		ui.Column().Key("diff-table").Style(s.Padding(4, 0)).Children(func() {
 			for bIdx, blk := range item.Diff.Blocks {
 				if blk.IsSkip && !item.ExpandedSkips[bIdx] {
 					blockIndex := bIdx
-					skipRow := ui.Row(c.Key("skip-" + strconv.Itoa(bIdx))).Height(30).AlignItems(ui.Center).
-						Background(dl.skipBg).Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
+					skipRow := ui.Row().Key("skip-"+strconv.Itoa(bIdx)).Style(s.Height(30), s.Align(s.Center), s.Background(dl.skipBg), s.Cursor(s.CursorPointer)).Focusable().Role(ui.RoleButton).
 						Label(fmt.Sprintf(i18n.T("展开隐藏的 %d 行"), blk.HiddenCount))
-					if skipRow.Hovered() {
-						skipRow.Background(dl.skipHover)
-					}
+					skipRow.Style(s.Hover(s.Background(dl.skipHover)))
 					skipRow.Children(func() {
-						ui.Box(c).Width(3).Shrink(0)
-						ui.Box(c).Width(44).Shrink(0).Center().Children(func() {
-							ui.Icon(c, iconChevronsUpDown).FontSize(13).TextColor(dl.skipText)
+						ui.Box().Style(s.Width(3), s.NoShrink(true))
+						ui.Box().Style(s.Width(44), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Icon(iconChevronsUpDown).Style(s.FontSize(13), s.TextColor(dl.skipText))
 						})
-						ui.Text(c, fmt.Sprintf(i18n.T("展开隐藏的 %d 行未改动内容"), blk.HiddenCount)).
-							Font("monospace").FontSize(11.5).TextColor(dl.skipText)
+						ui.Textf(i18n.T("展开隐藏的 %d 行未改动内容"), blk.HiddenCount).
+							Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(dl.skipText))
 					})
-					if skipRow.Clicked() {
+					skipRow.OnClick(func() {
 						item.ExpandedSkips[blockIndex] = true
-					}
+						gc.revision++
+						a.modelChanged()
+					})
 					continue
 				}
 
 				for lIdx, line := range blk.Lines {
-					a.gitDiffLineRow(c, strconv.Itoa(bIdx)+"-"+strconv.Itoa(lIdx), line, item.Status, dl)
+					a.gitDiffLineRow(strconv.Itoa(bIdx)+"-"+strconv.Itoa(lIdx), line, item.Status, dl)
 				}
 			}
 		})
 	})
 }
 
-func (a *App) gitDiffLineRow(c *ui.Context, key string, line merge.DiffLine, fileStatus merge.FileStatus, dl gitDiffLook) {
-	rowBg := ui.Transparent
-	barCol := ui.Transparent
+func (a *App) gitDiffLineRow(key string, line merge.DiffLine, fileStatus merge.FileStatus, dl gitDiffLook) {
+	rowBg := s.Transparent
+	barCol := s.Transparent
 	sign := " "
 	signCol := dl.lineNum
 	numStr := strconv.Itoa(line.NewNum)
@@ -1322,19 +1335,19 @@ func (a *App) gitDiffLineRow(c *ui.Context, key string, line merge.DiffLine, fil
 		numStr = "–"
 	}
 
-	ui.Row(c.Key("dl-" + key)).MinHeight(22).AlignItems(ui.Stretch).Background(rowBg).Children(func() {
+	ui.Row().Key("dl-"+key).Style(s.MinHeight(22), s.Align(s.Stretch), s.Background(rowBg)).Children(func() {
 		// 3px left accent border bar (fredrikalindh/ui td:first-child border-l-3)
-		ui.Box(c).Width(3).Shrink(0).Background(barCol)
+		ui.Box().Style(s.Width(3), s.NoShrink(true), s.Background(barCol))
 		// Tabular line number gutter
-		ui.Box(c).Width(44).Shrink(0).Padding(2, 6).AlignItems(ui.End).Justify(ui.Center).Children(func() {
-			ui.Text(c, numStr).Font("monospace").FontSize(11.5).TextColor(dl.lineNum).NoWrap()
+		ui.Box().Style(s.Width(44), s.NoShrink(true), s.Padding(2, 6), s.Align(s.End), s.Justify(s.Center)).Children(func() {
+			ui.Text(numStr).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(dl.lineNum), s.NoWrap(true))
 		})
 		// +/- indicator
-		ui.Box(c).Width(16).Shrink(0).Padding(2, 0).Center().Children(func() {
-			ui.Text(c, sign).Font("monospace").FontSize(12).TextColor(signCol).NoWrap()
+		ui.Box().Style(s.Width(16), s.NoShrink(true), s.Padding(2, 0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Text(sign).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(signCol), s.NoWrap(true))
 		})
 		// Code / Markdown line with intra-line grapheme highlights (no strikethrough)
-		ui.Row(c).Grow(1).MinWidth(0).Padding(2, 14, 2, 2).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(2, 14, 2, 2), s.Align(s.Center)).Children(func() {
 			if len(line.Spans) > 0 {
 				wordBg := dl.addWord
 				if line.Kind == merge.LineDelete {
@@ -1343,23 +1356,23 @@ func (a *App) gitDiffLineRow(c *ui.Context, key string, line merge.DiffLine, fil
 				spans := make([]ui.Span, 0, len(line.Spans))
 				for _, sp := range line.Spans {
 					us := ui.Span{
-						Text:  sp.Text,
-						Font:  "monospace",
-						Color: dl.codeText,
+						Text: sp.Text,
+						Style: s.Of(s.Font("monospace"),
+							s.TextColor(dl.codeText)),
 					}
 					if sp.Changed {
-						us.Background = wordBg
-						us.Radius = 3
+						us.Style = s.Of(us.Style, s.Background(wordBg))
+						us.Style = s.Of(us.Style, s.Radius(3))
 					}
 					spans = append(spans, us)
 				}
-				ui.RichText(c.Key("rt"), spans...).FontSize(12.5).Grow(1).MinWidth(0)
+				ui.Spans(spans).Key("rt").Style(s.FontSize(12.5), s.Grow(1), s.MinWidth(0))
 			} else {
 				txt := line.Text
 				if txt == "" {
 					txt = " "
 				}
-				ui.Text(c, txt).Font("monospace").FontSize(12.5).TextColor(dl.codeText).Grow(1).MinWidth(0)
+				ui.Text(txt).Style(s.Font("monospace"), s.FontSize(12.5), s.TextColor(dl.codeText), s.Grow(1), s.MinWidth(0))
 			}
 		})
 	})
@@ -1411,12 +1424,13 @@ func (a *App) stepMergeChunk(delta int) {
 	pos = (pos + delta + len(actionable)) % len(actionable)
 	ms.focusChunk = actionable[pos]
 	ch := ms.session.Chunks[ms.focusChunk]
-	ms.scroll.Y = max(0, float32(ch.CenterStart)*mergeRowH-66)
+	ms.scroll.SetY(max(0, float32(ch.CenterStart)*mergeRowH-66))
 }
 
 // mergeView renders the JetBrains IntelliJ IDEA-style 3-Way Merge modal:
 // Left (Yours) | Bezier Gutter (» ×) | Center (Editable Result) | Bezier Gutter (« ×) | Right (Theirs).
-func (a *App) mergeView(c *ui.Context) {
+func (a *App) mergeView() {
+	c := ui.Current()
 	ms := &a.mergeUI
 	if !ms.open || ms.session == nil {
 		if !ms.open && (ms.session != nil || ms.diskConflictDoc != nil || ms.rawResult != "") {
@@ -1426,105 +1440,120 @@ func (a *App) mergeView(c *ui.Context) {
 		}
 		return
 	}
-	winW, winH := c.Size()
-	sess := ms.session
-	unresolved := sess.UnresolvedConflicts()
-	pending := sess.PendingChanges()
-	queuedTotal := 0
-	if ms.diskConflictDoc == nil {
-		queuedTotal = len(a.loadPersistedConflicts())
-	}
 
-	a.spaceModal(c, "three-way-merge", &ms.open, func(t *ui.Theme) {
-		ml := ideaMergeColors(t, a.look)
-		ui.Column(c.Key("merge-body")).
-			Size(min(1180, winW-t.Space(12)), min(700, winH-t.Space(12))).Gap(10).Children(func() {
-			// Top IDEA Merge Toolbar
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(30, 30).Shrink(0).Radius(8).Center().Background(t.Accent.Alpha(0.14)).Children(func() {
-					ui.Icon(c, iconGitMerge).FontSize(16).TextColor(t.Accent)
-				})
-				ui.Text(c, i18n.T("三栏合并 · ")+vault.Title(ms.rel)).FontSize(16).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
-
-				if queuedTotal > 1 {
-					ui.Box(c).Padding(3, 8).Radius(6).Background(t.Accent.Alpha(0.14)).Children(func() {
-						ui.Text(c, fmt.Sprintf(i18n.T("待合并 %d 篇"), queuedTotal)).
-							FontSize(11.5).FontWeight(600).TextColor(t.Accent).NoWrap()
-					})
-				}
-
-				if unresolved > 0 {
-					ui.Box(c).Padding(3, 9).Radius(6).Background(ml.conflictRow).Children(func() {
-						ui.Text(c, fmt.Sprintf(i18n.T("剩余 %d 处冲突"), unresolved)).
-							FontSize(11.5).FontWeight(600).TextColor(ml.conflictInk).NoWrap()
-					})
-				} else {
-					ui.Box(c).Padding(3, 9).Radius(6).Background(ml.insRow).Children(func() {
-						ui.Text(c, i18n.T("✓ 所有冲突已解决")).
-							FontSize(11.5).FontWeight(600).TextColor(ml.insInk).NoWrap()
-					})
-				}
-
-				if iconButton(c, "prev-chunk", iconArrowUp, i18n.T("上一处差异"), i18n.T("跳转到上一处冲突或变更"), false).Size(28, 28).Clicked() {
-					a.stepMergeChunk(-1)
-				}
-				if iconButton(c, "next-chunk", iconArrowDown, i18n.T("下一处差异"), i18n.T("跳转到下一处冲突或变更"), false).Size(28, 28).Clicked() {
-					a.stepMergeChunk(1)
-				}
-
-				ui.Spacer(c)
-
-				if ms.editMode == 0 {
-					if a.button(c, "auto-non-conflict", i18n.T("自动合并非冲突项"), sbtnSecondary, pending == 0).Clicked() {
-						sess.ApplyNonConflicting()
-						ms.rawResult = sess.ResultText()
-					}
-					if a.button(c, "accept-all-left", i18n.T("全部采用本地"), sbtnSecondary, false).Clicked() {
-						sess.AcceptAllLeft()
-						ms.rawResult = sess.ResultText()
-					}
-					if a.button(c, "accept-all-right", i18n.T("全部采用云端"), sbtnSecondary, false).Clicked() {
-						sess.AcceptAllRight()
-						ms.rawResult = sess.ResultText()
-					}
-				}
-
-				prevMode := ms.editMode
-				ui.Segmented(c.Key("merge-mode"), &ms.editMode, i18n.T("三栏对比"), i18n.T("自由编辑结果")).Label(i18n.T("合并视图模式"))
-				if ms.editMode != prevMode && ms.editMode == 1 {
-					if ms.editingLine >= 0 {
-						a.commitInlineMergeLine()
-					}
-					ms.rawResult = sess.ResultText()
-				}
-			})
-
-			if ms.editMode == 1 {
-				ui.Column(c.Key("merge-raw-editor")).Grow(1).MinHeight(0).Radius(10).
-					Border(1, ml.border).Background(ml.centerBg).Padding(10).Children(func() {
-					a.textArea(c.Key("merge-raw-textarea"), &ms.rawResult).
-						Font("monospace").FontSize(13).Grow(1).Label(i18n.T("合并结果全文编辑"))
-				})
-			} else {
-				a.mergeThreePanesView(c, ml)
+	a.spaceModal("three-way-merge", &ms.open, func(t *ui.Theme) {
+		type display struct {
+			revision   uint64
+			mode, line int
+		}
+		ui.DynamicOn(func() display { a.watchModel(); return display{ms.revision, ms.editMode, ms.editingLine} }, func(display) {
+			winW, winH := c.Size().Get().Width, c.Size().Get().Height
+			sess := ms.session
+			unresolved := sess.UnresolvedConflicts()
+			pending := sess.PendingChanges()
+			queuedTotal := 0
+			if ms.diskConflictDoc == nil {
+				queuedTotal = len(a.loadPersistedConflicts())
 			}
 
-			// Footer Bar
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, i18n.T("点击中间连接带上的 » / « 采纳对应修改（冲突处连续点两侧可同时保留两段）；单击中间任意行可直接微调文字。")).
-					FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-				if a.button(c, "cancel-merge", i18n.T("取消"), sbtnSecondary, false).Clicked() {
-					ms.open = false
-				}
-				if a.button(c, "apply-merge", i18n.T("完成合并并保存"), sbtnPrimary, false).Clicked() {
-					a.commitThreeWayMerge()
-				}
+			ml := ideaMergeColors(t, a.look)
+			ui.Column().Key("merge-body").
+				Style(s.Width(min(1180, winW-t.Space(12))), s.Height(min(700, winH-t.Space(12)))).Style(s.Gap(10)).Children(func() {
+				// Top IDEA Merge Toolbar
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(30), s.Height(30)).Style(s.NoShrink(true), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.Background(t.Accent.Alpha(0.14))).Children(func() {
+						ui.Icon(iconGitMerge).Style(s.FontSize(16), s.TextColor(t.Accent))
+					})
+					ui.Text(i18n.T("三栏合并 · ")+vault.Title(ms.rel)).Style(s.FontSize(16), s.FontWeight(600), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+
+					if queuedTotal > 1 {
+						ui.Box().Style(s.Padding(3, 8), s.Radius(6), s.Background(t.Accent.Alpha(0.14))).Children(func() {
+							ui.Textf(i18n.T("待合并 %d 篇"), queuedTotal).
+								Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(t.Accent), s.NoWrap(true))
+						})
+					}
+
+					if unresolved > 0 {
+						ui.Box().Style(s.Padding(3, 9), s.Radius(6), s.Background(ml.conflictRow)).Children(func() {
+							ui.Textf(i18n.T("剩余 %d 处冲突"), unresolved).
+								Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(ml.conflictInk), s.NoWrap(true))
+						})
+					} else {
+						ui.Box().Style(s.Padding(3, 9), s.Radius(6), s.Background(ml.insRow)).Children(func() {
+							ui.Text(i18n.T("✓ 所有冲突已解决")).
+								Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(ml.insInk), s.NoWrap(true))
+						})
+					}
+
+					iconButton("prev-chunk", iconArrowUp, i18n.T("上一处差异"), i18n.T("跳转到上一处冲突或变更"), false).Style(s.Width(28), s.Height(28)).OnClick(func() {
+						a.stepMergeChunk(-1)
+					})
+					iconButton("next-chunk", iconArrowDown, i18n.T("下一处差异"), i18n.T("跳转到下一处冲突或变更"), false).Style(s.Width(28), s.Height(28)).OnClick(func() {
+						a.stepMergeChunk(1)
+					})
+
+					ui.Spacer()
+
+					if ms.editMode == 0 {
+						a.button("auto-non-conflict", i18n.T("自动合并非冲突项"), sbtnSecondary, pending == 0).OnClick(func() {
+							sess.ApplyNonConflicting()
+							ms.revision++
+							a.modelChanged()
+							ms.rawResult = sess.ResultText()
+						})
+						a.button("accept-all-left", i18n.T("全部采用本地"), sbtnSecondary, false).OnClick(func() {
+							sess.AcceptAllLeft()
+							ms.revision++
+							a.modelChanged()
+							ms.rawResult = sess.ResultText()
+						})
+						a.button("accept-all-right", i18n.T("全部采用云端"), sbtnSecondary, false).OnClick(func() {
+							sess.AcceptAllRight()
+							ms.revision++
+							a.modelChanged()
+							ms.rawResult = sess.ResultText()
+						})
+					}
+
+					mode := ui.NewSignal(ms.editMode)
+					ui.Segmented(mode, i18n.T("三栏对比"), i18n.T("自由编辑结果")).Key("merge-mode").Label(i18n.T("合并视图模式")).OnChange(func() {
+						ms.editMode = mode.Peek()
+						if ms.editMode == 1 {
+							if ms.editingLine >= 0 {
+								a.commitInlineMergeLine()
+							}
+							ms.rawResult = sess.ResultText()
+						}
+						a.modelChanged()
+					})
+				})
+
+				ui.DynamicOn(func() int { a.watchModel(); return ms.editMode }, func(mode int) {
+					if mode == 1 {
+						ui.Column().Key("merge-raw-editor").Style(s.Grow(1), s.MinHeight(0), s.Radius(10), s.BorderWidth(1), s.BorderColor(ml.border), s.Background(ml.centerBg), s.Padding(10)).Children(func() {
+							a.textArea(&ms.rawResult).Style(s.Font("monospace"), s.FontSize(13), s.Grow(1)).Label(i18n.T("合并结果全文编辑"))
+						})
+					} else {
+						a.mergeThreePanesView(ml)
+					}
+				})
+				// Footer Bar
+				ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+					ui.Text(i18n.T("点击中间连接带上的 » / « 采纳对应修改（冲突处连续点两侧可同时保留两段）；单击中间任意行可直接微调文字。")).
+						Style(s.FontSize(12), s.TextColor(t.TextMuted), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+					a.button("cancel-merge", i18n.T("取消"), sbtnSecondary, false).OnClick(func() {
+						ms.open = false
+					})
+					a.button("apply-merge", i18n.T("完成合并并保存"), sbtnPrimary, false).OnClick(func() {
+						a.commitThreeWayMerge()
+					})
+				})
 			})
 		})
 	})
 }
 
-func chunkPalette(ch *merge.Chunk, ml mergeLook) (rowBg, wordBg, ribbonFill, stroke ui.Color) {
+func chunkPalette(ch *merge.Chunk, ml mergeLook) (rowBg, wordBg, ribbonFill, stroke s.Color) {
 	switch ch.VisualTag() {
 	case merge.TagConflict:
 		return ml.conflictRow, ml.conflictWord, ml.conflictRibbon, ml.conflictStroke
@@ -1538,7 +1567,7 @@ func chunkPalette(ch *merge.Chunk, ml mergeLook) (rowBg, wordBg, ribbonFill, str
 		}
 		return ml.modRow, ml.modWord, ml.modRibbon, ml.modStroke
 	default:
-		return ui.Transparent, ui.Transparent, ui.Transparent, ui.Transparent
+		return s.Transparent, s.Transparent, s.Transparent, s.Transparent
 	}
 }
 
@@ -1571,7 +1600,7 @@ func paintPaneChunks(pt *ui.Painter, r ui.Rect, chunks []merge.Chunk, which int,
 	}
 }
 
-func paintBezierRibbon(pt *ui.Painter, x0, ly0, ly1, x1, ry0, ry1 float32, fill, stroke ui.Color) {
+func paintBezierRibbon(pt *ui.Painter, x0, ly0, ly1, x1, ry0, ry1 float32, fill, stroke s.Color) {
 	xm := (x0 + x1) * 0.5
 	if ly1-ly0 < 2 {
 		ly1 = ly0 + 2
@@ -1598,52 +1627,50 @@ func paintBezierRibbon(pt *ui.Painter, x0, ly0, ly1, x1, ry0, ry1 float32, fill,
 	pt.StrokePath(botEdge, 1, stroke)
 }
 
-func (a *App) mergeThreePanesView(c *ui.Context, ml mergeLook) {
+func (a *App) mergeThreePanesView(ml mergeLook) {
+	c := ui.Current()
 	ms := &a.mergeUI
 	sess := ms.session
 	t := c.Theme()
-	_, winH := c.Size()
+
+	winH := c.Size().Get().Height
 
 	maxLines := max(len(sess.LeftLines), max(len(sess.ResultLines), len(sess.RightLines)))
 	modalH := min(700, winH-t.Space(12))
 	viewportMinH := max(float32(380), modalH-118)
 	contentH := max(float32(maxLines)*mergeRowH+28, viewportMinH)
 
-	ui.Column(c.Key("merge-3pane-frame")).Grow(1).MinHeight(0).Radius(10).Border(1, ml.border).Clip().Children(func() {
+	ui.Column().Key("merge-3pane-frame").Style(s.Grow(1), s.MinHeight(0), s.Radius(10), s.BorderWidth(1), s.BorderColor(ml.border), s.Overflow(s.Clip)).Children(func() {
 		// Column Titles Header
-		ui.Row(c.Key("merge-col-headers")).Height(30).Shrink(0).Background(ml.headerBg).
-			AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).PaddingX(12).Children(func() {
-				ui.Text(c, ms.leftTitle).FontSize(12).FontWeight(600).TextColor(ml.muted).SingleLine()
+		ui.Row().Key("merge-col-headers").Style(s.Height(30), s.NoShrink(true), s.Background(ml.headerBg), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(0, 12, 0, 12)).Children(func() {
+				ui.Text(ms.leftTitle).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(ml.muted), s.SingleLine(true))
 			})
-			ui.Box(c).Width(50).Shrink(0).Height(30).Background(ml.gutterBg).
-				BorderStartWidth(1).BorderEndWidth(1).BorderColor(ml.border)
-			ui.Row(c).Grow(1).MinWidth(0).PaddingX(12).Children(func() {
-				ui.Text(c, i18n.T("合并结果 (Result · 单击行可微调)")).FontSize(12).FontWeight(600).TextColor(t.Accent).SingleLine()
+			ui.Box().Style(s.Width(50), s.NoShrink(true), s.Height(30), s.Background(ml.gutterBg), s.BorderColor(ml.border)).Style(s.BorderWidth(0, 1))
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(0, 12, 0, 12)).Children(func() {
+				ui.Text(i18n.T("合并结果 (Result · 单击行可微调)")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(s.Palette.Accent), s.SingleLine(true))
 			})
-			ui.Box(c).Width(50).Shrink(0).Height(30).Background(ml.gutterBg).
-				BorderStartWidth(1).BorderEndWidth(1).BorderColor(ml.border)
-			ui.Row(c).Grow(1).MinWidth(0).PaddingX(12).Children(func() {
-				ui.Text(c, ms.rightTitle).FontSize(12).FontWeight(600).TextColor(ml.muted).SingleLine()
+			ui.Box().Style(s.Width(50), s.NoShrink(true), s.Height(30), s.Background(ml.gutterBg), s.BorderColor(ml.border)).Style(s.BorderWidth(0, 1))
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Padding(0, 12, 0, 12)).Children(func() {
+				ui.Text(ms.rightTitle).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(ml.muted), s.SingleLine(true))
 			})
 		})
-		ui.Box(c).Height(1).Background(ml.border)
+		ui.Box().Style(s.Height(1), s.Background(ml.border))
 
 		// Synchronized 3-pane + 2 Bezier-gutter scroll body
-		ui.Scroll(c.Key("merge-panes-scroll")).Grow(1).MinHeight(0).TrackScroll(&ms.scroll).Children(func() {
-			ui.Row(c.Key("merge-panes-row")).Height(contentH).AlignItems(ui.Stretch).Children(func() {
+		ui.ScrollView().Key("merge-panes-scroll").Style(s.Grow(1), s.MinHeight(0)).TrackScroll(ms.scroll.Track()).Children(func() {
+			ui.Row().Key("merge-panes-row").Style(s.Height(contentH), s.Align(s.Stretch)).Children(func() {
 				// 1. LEFT PANE (Yours)
-				leftCol := ui.Column(c.Key("pane-left")).Grow(1).MinWidth(0).Background(ml.paneBg).Clip()
+				leftCol := ui.Column().Key("pane-left").Style(s.Grow(1), s.MinWidth(0), s.Background(ml.paneBg), s.Overflow(s.Clip))
 				leftCol.Draw(func(pt *ui.Painter, r ui.Rect) {
 					paintPaneChunks(pt, r, sess.Chunks, 0, ml)
 				})
 				leftCol.Children(func() {
-					a.renderReadOnlyMergeLines(c, "L", sess.Chunks, true, ml)
+					a.renderReadOnlyMergeLines("L", sess.Chunks, true, ml)
 				})
 
 				// 2. LEFT BEZIER GUTTER (Left -> Center)
-				leftGut := ui.Box(c.Key("gutter-left")).Width(50).Shrink(0).Background(ml.gutterBg).
-					BorderStartWidth(1).BorderEndWidth(1).BorderColor(ml.border)
+				leftGut := ui.Box().Key("gutter-left").Style(s.Width(50), s.NoShrink(true), s.Background(ml.gutterBg), s.BorderColor(ml.border)).Style(s.BorderWidth(0, 1))
 				leftGut.Draw(func(pt *ui.Painter, r ui.Rect) {
 					for i := range sess.Chunks {
 						ch := &sess.Chunks[i]
@@ -1666,33 +1693,36 @@ func (a *App) mergeThreePanesView(c *ui.Context, ml mergeLook) {
 						}
 						chunkIdx := i
 						yTop := float32(ch.LeftStart) * mergeRowH
-						ui.Row(c.Key("lg-act-" + strconv.Itoa(chunkIdx))).Absolute().Left(3).Top(yTop + 1).Gap(2).Children(func() {
-							if mergeGutterIconBtn(c, "ignore-l-"+strconv.Itoa(chunkIdx), iconX, i18n.T("忽略左侧修改"), ml).Clicked() {
+						ui.Row().Key("lg-act-"+strconv.Itoa(chunkIdx)).Style(s.Position(s.Absolute), s.Left(3), s.Top(yTop+1), s.Gap(2)).Children(func() {
+							mergeGutterIconBtn("ignore-l-"+strconv.Itoa(chunkIdx), iconX, i18n.T("忽略左侧修改"), ml).OnClick(func() {
 								sess.IgnoreLeft(chunkIdx)
-							}
+								ms.revision++
+								a.modelChanged()
+							})
 							tip := i18n.T("采纳左侧修改")
 							if ch.Kind == merge.ChunkConflict && ch.RightAccepted {
 								tip = i18n.T("同时保留左侧修改")
 							}
-							if mergeGutterIconBtn(c, "accept-l-"+strconv.Itoa(chunkIdx), iconChevronsRight, tip, ml).Clicked() {
+							mergeGutterIconBtn("accept-l-"+strconv.Itoa(chunkIdx), iconChevronsRight, tip, ml).OnClick(func() {
 								sess.AcceptLeft(chunkIdx)
-							}
+								ms.revision++
+								a.modelChanged()
+							})
 						})
 					}
 				})
 
 				// 3. CENTER PANE (Editable Result)
-				centerCol := ui.Column(c.Key("pane-center")).Grow(1).MinWidth(0).Background(ml.centerBg).Clip()
+				centerCol := ui.Column().Key("pane-center").Style(s.Grow(1), s.MinWidth(0), s.Background(ml.centerBg), s.Overflow(s.Clip))
 				centerCol.Draw(func(pt *ui.Painter, r ui.Rect) {
 					paintPaneChunks(pt, r, sess.Chunks, 1, ml)
 				})
 				centerCol.Children(func() {
-					a.renderCenterResultLines(c, sess.ResultLines, ml)
+					a.renderCenterResultLines(sess.ResultLines, ml)
 				})
 
 				// 4. RIGHT BEZIER GUTTER (Center <- Right)
-				rightGut := ui.Box(c.Key("gutter-right")).Width(50).Shrink(0).Background(ml.gutterBg).
-					BorderStartWidth(1).BorderEndWidth(1).BorderColor(ml.border)
+				rightGut := ui.Box().Key("gutter-right").Style(s.Width(50), s.NoShrink(true), s.Background(ml.gutterBg), s.BorderColor(ml.border)).Style(s.BorderWidth(0, 1))
 				rightGut.Draw(func(pt *ui.Painter, r ui.Rect) {
 					for i := range sess.Chunks {
 						ch := &sess.Chunks[i]
@@ -1715,48 +1745,48 @@ func (a *App) mergeThreePanesView(c *ui.Context, ml mergeLook) {
 						}
 						chunkIdx := i
 						yTop := float32(ch.RightStart) * mergeRowH
-						ui.Row(c.Key("rg-act-" + strconv.Itoa(chunkIdx))).Absolute().Left(3).Top(yTop + 1).Gap(2).Children(func() {
+						ui.Row().Key("rg-act-"+strconv.Itoa(chunkIdx)).Style(s.Position(s.Absolute), s.Left(3), s.Top(yTop+1), s.Gap(2)).Children(func() {
 							tip := i18n.T("采纳右侧修改")
 							if ch.Kind == merge.ChunkConflict && ch.LeftAccepted {
 								tip = i18n.T("追加右侧修改（保留双方）")
 							}
-							if mergeGutterIconBtn(c, "accept-r-"+strconv.Itoa(chunkIdx), iconChevronsLeft, tip, ml).Clicked() {
+							mergeGutterIconBtn("accept-r-"+strconv.Itoa(chunkIdx), iconChevronsLeft, tip, ml).OnClick(func() {
 								sess.AcceptRight(chunkIdx)
-							}
-							if mergeGutterIconBtn(c, "ignore-r-"+strconv.Itoa(chunkIdx), iconX, i18n.T("忽略右侧修改"), ml).Clicked() {
+								ms.revision++
+								a.modelChanged()
+							})
+							mergeGutterIconBtn("ignore-r-"+strconv.Itoa(chunkIdx), iconX, i18n.T("忽略右侧修改"), ml).OnClick(func() {
 								sess.IgnoreRight(chunkIdx)
-							}
+								ms.revision++
+								a.modelChanged()
+							})
 						})
 					}
 				})
 
 				// 5. RIGHT PANE (Theirs)
-				rightCol := ui.Column(c.Key("pane-right")).Grow(1).MinWidth(0).Background(ml.paneBg).Clip()
+				rightCol := ui.Column().Key("pane-right").Style(s.Grow(1), s.MinWidth(0), s.Background(ml.paneBg), s.Overflow(s.Clip))
 				rightCol.Draw(func(pt *ui.Painter, r ui.Rect) {
 					paintPaneChunks(pt, r, sess.Chunks, 2, ml)
 				})
 				rightCol.Children(func() {
-					a.renderReadOnlyMergeLines(c, "R", sess.Chunks, false, ml)
+					a.renderReadOnlyMergeLines("R", sess.Chunks, false, ml)
 				})
 			})
 		})
 	})
 }
 
-func mergeGutterIconBtn(c *ui.Context, key string, icon *ui.SVG, label string, ml mergeLook) ui.Element {
-	b := ui.Box(c.Key(key)).Size(21, 20).Radius(5).Center().
-		Background(ml.actionBg).Border(0.5, ml.border).
-		Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(label).Tooltip(label)
-	if b.Hovered() {
-		b.Background(ml.actionHover)
-	}
+func mergeGutterIconBtn(key string, icon *ui.SVG, label string, ml mergeLook) ui.Element {
+	b := ui.Box().Key(key).Style(s.Width(21), s.Height(20)).Style(s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Background(ml.actionBg), s.BorderWidth(0.5), s.BorderColor(ml.border), s.Cursor(s.CursorPointer)).Focusable().Role(ui.RoleButton).Label(label).Tooltip(label)
+	b.Style(s.Hover(s.Background(ml.actionHover)))
 	b.Children(func() {
-		ui.Icon(c, icon).FontSize(12).TextColor(ml.actionInk)
+		ui.Icon(icon).Style(s.FontSize(12), s.TextColor(ml.actionInk))
 	})
 	return b
 }
 
-func (a *App) renderReadOnlyMergeLines(c *ui.Context, prefix string, chunks []merge.Chunk, isLeft bool, ml mergeLook) {
+func (a *App) renderReadOnlyMergeLines(prefix string, chunks []merge.Chunk, isLeft bool, ml mergeLook) {
 	lineNum := 0
 	for cIdx := range chunks {
 		ch := &chunks[cIdx]
@@ -1776,36 +1806,37 @@ func (a *App) renderReadOnlyMergeLines(c *ui.Context, prefix string, chunks []me
 				spans = make([]ui.Span, 0, len(spansSlice[k]))
 				for _, sp := range spansSlice[k] {
 					us := ui.Span{
-						Text:  sp.Text,
-						Font:  "monospace",
-						Color: ml.text,
+						Text: sp.Text,
+						Style: s.Of(s.Font("monospace"),
+							s.TextColor(ml.text)),
 					}
 					if sp.Changed && wordBg.A > 0 {
-						us.Background = wordBg
-						us.Radius = 3
+						us.Style = s.Of(us.Style, s.Background(wordBg))
+						us.Style = s.Of(us.Style, s.Radius(3))
 					}
 					spans = append(spans, us)
 				}
 			}
-			ui.Row(c.Key(prefix + "-" + strconv.Itoa(ln))).Height(mergeRowH).Shrink(0).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Width(34).Shrink(0).PaddingEnd(6).AlignItems(ui.End).Children(func() {
-					ui.Text(c, strconv.Itoa(ln)).Font("monospace").FontSize(11).TextColor(ml.lineNum).NoWrap()
+			ui.Row().Key(prefix+"-"+strconv.Itoa(ln)).Style(s.Height(mergeRowH), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(34), s.NoShrink(true), s.PaddingEnd(6), s.Align(s.End)).Children(func() {
+					ui.Text(strconv.Itoa(ln)).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(ml.lineNum), s.NoWrap(true))
 				})
 				if len(spans) > 0 {
-					ui.RichText(c.Key("rt"), spans...).FontSize(12).SingleLine().Grow(1).MinWidth(0).PaddingEnd(8)
+					ui.Spans(spans).Key("rt").Style(s.FontSize(12), s.SingleLine(true), s.Grow(1), s.MinWidth(0), s.PaddingEnd(8))
 				} else {
 					disp := text
 					if disp == "" {
 						disp = " "
 					}
-					ui.Text(c, disp).Font("monospace").FontSize(12).TextColor(ml.text).SingleLine().Grow(1).MinWidth(0).PaddingEnd(8)
+					ui.Text(disp).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(ml.text), s.SingleLine(true), s.Grow(1), s.MinWidth(0), s.PaddingEnd(8))
 				}
 			})
 		}
 	}
 }
 
-func (a *App) renderCenterResultLines(c *ui.Context, lines []string, ml mergeLook) {
+func (a *App) renderCenterResultLines(lines []string, ml mergeLook) {
+	c := ui.Current()
 	ms := &a.mergeUI
 	t := c.Theme()
 
@@ -1813,42 +1844,37 @@ func (a *App) renderCenterResultLines(c *ui.Context, lines []string, ml mergeLoo
 		lineIndex := idx
 		ln := idx + 1
 		if ms.editingLine == lineIndex {
-			ui.Row(c.Key("C-edit-" + strconv.Itoa(ln))).Height(mergeRowH).Shrink(0).AlignItems(ui.Center).
-				Background(t.Accent.Alpha(0.08)).Children(func() {
-				ui.Box(c).Width(34).Shrink(0).PaddingEnd(6).AlignItems(ui.End).Children(func() {
-					ui.Text(c, strconv.Itoa(ln)).Font("monospace").FontSize(11).TextColor(t.Accent).NoWrap()
+			ui.Row().Key("C-edit-"+strconv.Itoa(ln)).Style(s.Height(mergeRowH), s.NoShrink(true), s.Align(s.Center), s.Background(s.Palette.Accent.Alpha(0.08))).Children(func() {
+				ui.Box().Style(s.Width(34), s.NoShrink(true), s.PaddingEnd(6), s.Align(s.End)).Children(func() {
+					ui.Text(strconv.Itoa(ln)).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(s.Palette.Accent), s.NoWrap(true))
 				})
-				in := a.textInput(c.Key("C-in-"+strconv.Itoa(ln)), &ms.lineBuf).
-					Font("monospace").FontSize(12).Height(20).Padding(0, 4).Grow(1).MinWidth(0).
-					AutoFocus().Label(fmt.Sprintf(i18n.T("编辑第 %d 行"), ln))
-				if in.Submitted() {
+				in := a.textInput(&ms.lineBuf)
+				in.Style(s.Font("monospace"), s.FontSize(12), s.Height(20), s.Padding(0, 4), s.Grow(1), s.MinWidth(0)).AutoFocus().Label(fmt.Sprintf(i18n.T("编辑第 %d 行"), ln))
+				in.OnSubmit(func() {
 					a.commitInlineMergeLine()
-				}
+				})
 			})
 			continue
 		}
 
-		row := ui.Row(c.Key("C-" + strconv.Itoa(ln))).Height(mergeRowH).Shrink(0).AlignItems(ui.Center).
-			Cursor(ui.CursorText)
-		if row.Hovered() {
-			row.Background(hoverFill(t))
-		}
+		row := ui.Row().Key("C-"+strconv.Itoa(ln)).Style(s.Height(mergeRowH), s.NoShrink(true), s.Align(s.Center), s.Cursor(s.CursorText))
+		row.Style(s.Hover(s.Background(hoverFill(t))))
 		row.Children(func() {
-			ui.Box(c).Width(34).Shrink(0).PaddingEnd(6).AlignItems(ui.End).Children(func() {
-				ui.Text(c, strconv.Itoa(ln)).Font("monospace").FontSize(11).TextColor(ml.lineNum).NoWrap()
+			ui.Box().Style(s.Width(34), s.NoShrink(true), s.PaddingEnd(6), s.Align(s.End)).Children(func() {
+				ui.Text(strconv.Itoa(ln)).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(ml.lineNum), s.NoWrap(true))
 			})
 			disp := text
 			if disp == "" {
 				disp = " "
 			}
-			ui.Text(c, disp).Font("monospace").FontSize(12).TextColor(ml.text).SingleLine().Grow(1).MinWidth(0).PaddingEnd(8)
+			ui.Text(disp).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(ml.text), s.SingleLine(true), s.Grow(1), s.MinWidth(0), s.PaddingEnd(8))
 		})
-		if row.Clicked() {
+		row.OnClick(func() {
 			if ms.editingLine >= 0 {
 				a.commitInlineMergeLine()
 			}
 			ms.editingLine = lineIndex
 			ms.lineBuf = strings.Clone(text)
-		}
+		})
 	}
 }

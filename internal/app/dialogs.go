@@ -57,6 +57,7 @@ func (f *spaceForm) syncTimeGradient() {
 // shows the draft with its name field, the theme card opens beside it and
 // the window takes the draft's look until it is made or given up.
 func (a *App) newSpaceForm() {
+	defer a.modelChanged()
 	a.finishSpaceEdit()
 	n := len(a.state.Spaces)
 	th := space.NewTheme(n)
@@ -81,6 +82,7 @@ func (a *App) editSpace(s *space.Space) {
 // editSpaceProperty opens the appropriate anchored editor after switching
 // to its space. A failed switch must not edit the space left behind.
 func (a *App) editSpaceProperty(s *space.Space, property string) {
+	defer a.modelChanged()
 	if s.IsExternal() && property == "name" {
 		return
 	}
@@ -137,6 +139,7 @@ func (a *App) revealSidebar() {
 
 // submitSpace makes or updates the space the form describes.
 func (a *App) submitSpace() {
+	defer a.modelChanged()
 	f := &a.spaceForm
 	name := strings.TrimSpace(f.name)
 	if name == "" {
@@ -274,6 +277,7 @@ func (a *App) setDraftFolder(dir string) {
 		return
 	}
 	clean := filepath.Clean(dir)
+	defer a.modelChanged()
 	a.spaceForm.root = clean
 	a.spaceForm.folderInfo = a.inspectDraftFolder(clean)
 	if !a.spaceForm.externalHistoryTouched {

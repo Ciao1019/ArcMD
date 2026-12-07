@@ -19,7 +19,7 @@ func TestImageContextSuiteSnapshot(t *testing.T) {
 	}
 	hover := func(tt *ui.Tester, label string) {
 		if r, ok := tt.Find(label); ok {
-			tt.Move(r.X+r.W/2, r.Y+r.H/2)
+			tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			settle(tt)
 		}
 	}
@@ -28,7 +28,7 @@ func TestImageContextSuiteSnapshot(t *testing.T) {
 		t.Helper()
 		a, tt := newTestApp(t)
 		a.state.ActiveSpace().SetTheme(space.Theme{Colors: []string{"#5B7CFA", "#7FA287"}, Appearance: space.AppearanceLight, Intensity: 0.65})
-		tt.SetSize(1120, 740)
+		tt.Resize(1120, 740)
 
 		hero := makeBookSnapshotPNG(t, 440, 220, color.RGBA{37, 99, 235, 255}, color.RGBA{239, 246, 255, 255}, color.RGBA{96, 165, 250, 255})
 		badge := makeBookSnapshotPNG(t, 56, 24, color.RGBA{16, 138, 92, 255}, color.RGBA{236, 253, 245, 255}, color.RGBA{52, 211, 153, 255})
@@ -69,7 +69,7 @@ func TestImageContextSuiteSnapshot(t *testing.T) {
 		if !ok {
 			t.Fatal("missing block image")
 		}
-		tt.RightClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.RightClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		settle(tt)
 		hover(tt, "旋转与翻转")
 		hover(tt, "顺时针旋转 90°")
@@ -91,9 +91,9 @@ func TestImageContextSuiteSnapshot(t *testing.T) {
 			}
 			ix := docB.X + rect.X + rect.W/2
 			iy := docB.Y + rect.Y + rect.H/2
-			tt.Move(ix, iy)
+			tt.MoveTo(ui.Point{X: ix, Y: iy})
 			settle(tt)
-			tt.RightClickAt(ix, iy)
+			tt.RightClickAt(ui.Point{X: ix, Y: iy})
 			settle(tt)
 			hover(tt, "调整大小")
 			hover(tt, "宽 120px")
@@ -115,9 +115,9 @@ func TestImageContextSuiteSnapshot(t *testing.T) {
 		}
 		settle(tt)
 		if corner, ok := tt.Find("调整裁剪框"); ok {
-			tt.Press(corner.X+7, corner.Y+7)
-			tt.Move(corner.X+67, corner.Y+42)
-			tt.Release(corner.X+67, corner.Y+42)
+			tt.Press(ui.Point{X: corner.X + 7, Y: corner.Y + 7}, 0)
+			tt.MoveTo(ui.Point{X: corner.X + 67, Y: corner.Y + 42})
+			tt.Release(ui.Point{X: corner.X + 67, Y: corner.Y + 42})
 			settle(tt)
 		}
 		saveShot(t, tt, "crop-overwrite-dialog.png")

@@ -14,6 +14,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -166,46 +167,48 @@ func (a *App) renameTag(from, to string) {
 }
 
 // tagRenameView is the window.
-func (a *App) tagRenameView(c *ui.Context) {
+func (a *App) tagRenameView() {
 	r := &a.tagRename
 	if !r.open {
 		return
 	}
-	a.spaceModal(c, "tag-rename", &r.open, func(t *ui.Theme) {
-		ui.Column(c.Key("tag-rename-body")).Width(380).Gap(12).Children(func() {
-			ui.Text(c, i18n.T("重命名标签 #")+r.from).FontSize(16).FontWeight(600)
-			ui.Text(c, fmt.Sprintf(i18n.T("%d 篇文档使用这个标签；其下的标签（#%s/…）一起改名。代码中的不变。"), a.tagCount(r.from), r.from)).
-				FontSize(12).TextColor(t.TextMuted)
-			in := a.textInput(c.Key("tag-rename-to"), &r.to).AutoFocus().Placeholder(i18n.T("新的标签名")).Label(i18n.T("新的标签名"))
-			name := strings.TrimPrefix(strings.TrimSpace(r.to), "#")
-			valid := wiki.ValidTag(name) && name != r.from
-			hint := ""
-			switch {
-			case name == "" || name == r.from:
-			case !wiki.ValidTag(name):
-				hint = i18n.T("标签只能包含文字、数字和 _ - /，且至少有一个文字。")
-			case !strings.EqualFold(name, r.from) && a.tagCount(name) > 0:
-				hint = fmt.Sprintf(i18n.T("已有标签 #%s（%d 篇），将合并为一个。"), name, a.tagCount(name))
-			}
-			if hint != "" {
-				ui.Text(c, hint).FontSize(12).TextColor(t.Warning)
-			}
+	a.spaceModal("tag-rename", &r.open, func(t *ui.Theme) {
+		ui.Column().Key("tag-rename-body").Style(style.Width(380), style.Gap(12)).Children(func() {
+			ui.Text(i18n.T("重命名标签 #")+r.from).Style(style.FontSize(16), style.FontWeight(600))
+			ui.Textf(i18n.T("%d 篇文档使用这个标签；其下的标签（#%s/…）一起改名。代码中的不变。"), a.tagCount(r.from), r.from).
+				Style(style.FontSize(12), style.TextColor(t.TextMuted))
+			in := a.textInput(&r.to).Placeholder(i18n.T("新的标签名"))
+			in.AutoFocus().Label(i18n.T("新的标签名"))
 			submit := func() {
-				if valid {
+				name := strings.TrimPrefix(strings.TrimSpace(r.to), "#")
+				if wiki.ValidTag(name) && name != r.from {
 					r.open = false
 					a.renameTag(r.from, name)
 				}
 			}
-			if in.Submitted() {
-				submit()
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if a.button(c, "tag-rename-cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
-					r.open = false
+			in.OnSubmit(submit)
+			ui.DynamicOn(func() string { a.watchModel(); return r.to }, func(string) {
+				name := strings.TrimPrefix(strings.TrimSpace(r.to), "#")
+				valid := wiki.ValidTag(name) && name != r.from
+				hint := ""
+				switch {
+				case name == "" || name == r.from:
+				case !wiki.ValidTag(name):
+					hint = i18n.T("标签只能包含文字、数字和 _ - /，且至少有一个文字。")
+				case !strings.EqualFold(name, r.from) && a.tagCount(name) > 0:
+					hint = fmt.Sprintf(i18n.T("已有标签 #%s（%d 篇），将合并为一个。"), name, a.tagCount(name))
 				}
-				if a.button(c, "tag-rename-go", i18n.T("重命名"), sbtnPrimary, !valid).Clicked() {
-					submit()
+				if hint != "" {
+					ui.Text(hint).Style(style.FontSize(12), style.TextColor(t.Warning))
 				}
+				ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+					a.button("tag-rename-cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(func() {
+						r.open = false
+					})
+					a.button("tag-rename-go", i18n.T("重命名"), sbtnPrimary, !valid).OnClick(func() {
+						submit()
+					})
+				})
 			})
 		})
 	})

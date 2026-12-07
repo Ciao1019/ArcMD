@@ -43,7 +43,7 @@ func TestMinimapSnapshot(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(tc.width, tc.height)
+			tt.Resize(float32(tc.width), float32(tc.height))
 			tt.SetDark(tc.dark)
 			a.prefs.Minimap = tc.on
 			a.prefs.OutlineClosed = !tc.outlineOpen
@@ -58,7 +58,7 @@ func TestMinimapSnapshot(t *testing.T) {
 			openSample(t, a, "Minimap.arcmd", sample)
 			settle(tt)
 			if tc.scrollY > 0 {
-				a.doc.ed.Scroll.Y = tc.scrollY
+				a.doc.ed.Scroll.SetY(tc.scrollY)
 			}
 			if tc.openFind {
 				a.doc.ed.OpenFind(false)

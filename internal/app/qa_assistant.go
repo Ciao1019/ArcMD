@@ -24,7 +24,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 // qaPendingApproval represents a mutating or destructive action awaiting user
@@ -293,6 +292,7 @@ func (a *App) resolveQAApprovalWithSession(turn *qaTurn, allow, allowSession boo
 		}
 		pa.sessionAllowed = true
 	}
+	defer a.modelChanged()
 	pa.resolved = true
 	pa.allowed = allow
 	turn.actionVer++
@@ -1515,6 +1515,7 @@ func (a *App) qaSessionList(spaceID string) []agent.SessionSummary {
 // openQAHistory opens the historical conversations drawer and ensures spaceID's
 // session list is loaded.
 func (a *App) openQAHistory(spaceID string) {
+	defer a.modelChanged()
 	a.qa.historyOpen = true
 	if strings.TrimSpace(spaceID) != "" {
 		a.qaSessionList(spaceID)
@@ -1524,6 +1525,7 @@ func (a *App) openQAHistory(spaceID string) {
 // closeQAHistory closes the historical conversations drawer and resets transient
 // search and delete-confirmation state.
 func (a *App) closeQAHistory() {
+	defer a.modelChanged()
 	a.qa.historyOpen = false
 	a.qa.historySearchOpen = false
 	a.qa.historyQuery = ""
@@ -1572,6 +1574,7 @@ func (a *App) detachQASession(s *qaSession) {
 // switches spaceID to a fresh blank session, clears ActiveSessionID on disk, and
 // closes the history drawer.
 func (a *App) newQASession(spaceID string) {
+	defer a.modelChanged()
 	if strings.TrimSpace(spaceID) == "" {
 		return
 	}
@@ -1588,7 +1591,6 @@ func (a *App) newQASession(spaceID string) {
 	}
 	a.qa.sessions[spaceID] = &qaSession{
 		spaceID: spaceID,
-		list:    ui.ListState{FollowEnd: true, FollowAnimation: &ui.Smooth},
 	}
 	if store, ok := a.qaHistoryStore(); ok {
 		a.runQAPersist(func() {
@@ -1602,6 +1604,7 @@ func (a *App) newQASession(spaceID string) {
 // switchQASession safely detaches and archives the current session of spaceID,
 // loads sessionID from disk, updates ActiveSessionID, and closes the history drawer.
 func (a *App) switchQASession(spaceID, sessionID string) bool {
+	defer a.modelChanged()
 	if strings.TrimSpace(spaceID) == "" || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
@@ -1631,7 +1634,6 @@ func (a *App) switchQASession(spaceID, sessionID string) bool {
 	}
 	next := &qaSession{
 		spaceID: spaceID,
-		list:    ui.ListState{FollowEnd: true, FollowAnimation: &ui.Smooth},
 	}
 	hydrateQASession(next, stored, a.now)
 	a.qa.sessions[spaceID] = next
@@ -1704,7 +1706,6 @@ func (a *App) deleteQASession(spaceID, sessionID string) {
 			a.detachQASession(cur)
 			a.qa.sessions[spaceID] = &qaSession{
 				spaceID: spaceID,
-				list:    ui.ListState{FollowEnd: true, FollowAnimation: &ui.Smooth},
 			}
 			a.qa.focusInput = true
 		}

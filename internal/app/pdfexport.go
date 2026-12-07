@@ -20,6 +20,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -34,7 +35,6 @@ type pdfExport struct {
 	writer                          *pdf.Writer
 	page                            int
 	open, printing, busy, cancelled bool
-	next                            time.Time
 }
 
 func (a *App) exportPDF() { a.startPDF(false) }
@@ -88,10 +88,12 @@ func (a *App) startPDF(printing bool) {
 	editor.RegisterMathPDFFonts(w)
 	a.pdfExport = &pdfExport{source: source, outputRoot: root, outputDir: outDir, title: d.title(),
 		ed: editor.FromDocument(d.committedForRead()), file: file, writer: w,
-		open: true, printing: printing, next: a.now.Add(time.Millisecond)}
+		open: true, printing: printing}
+	a.modelChanged()
 }
 
 func (a *App) cancelPDF() {
+	defer a.modelChanged()
 	job := a.pdfExport
 	if job == nil {
 		return
@@ -110,39 +112,47 @@ func (a *App) discardPDF(job *pdfExport) {
 	}
 }
 
-func (a *App) pdfExportView(c *ui.Context) {
-	job := a.pdfExport
-	if job == nil {
-		return
-	}
-	if job.open {
-		a.spaceModal(c, "pdf-export", &job.open, func(*ui.Theme) {
-			ui.Column(c).Width(300).Gap(12).Children(func() {
-				ui.Text(c, i18n.T("正在导出 PDF")).FontSize(18).FontWeight(600)
-				ui.Text(c, job.title).SingleLine().MinWidth(0).TextColor(c.Theme().TextMuted)
-				status := i18n.T("正在准备页面…")
-				if job.tops != nil {
-					status = fmt.Sprintf(i18n.T("已完成 %d / %d 页"), job.page, len(job.tops))
-				}
-				ui.Text(c, status).Label(i18n.T("导出进度"))
-				if a.button(c, "cancel-pdf", i18n.T("取消导出"), sbtnSecondary, false).Clicked() {
-					job.open = false
-				}
+func (a *App) pdfExportView() {
+	c := ui.Current()
+	ui.DynamicOn(func() *pdfExport {
+		a.watchModel()
+		if a.pdfExport != nil && a.pdfExport.open {
+			return a.pdfExport
+		}
+		return nil
+	}, func(job *pdfExport) {
+		if job == nil {
+			return
+		}
+		a.spaceModalWithDismiss("pdf-export", &job.open, a.cancelPDF, func(*ui.Theme) {
+			ui.Column().Style(s.Width(300), s.Gap(12)).Children(func() {
+				ui.Text(i18n.T("正在导出 PDF")).Style(s.FontSize(18), s.FontWeight(600))
+				ui.Text(job.title).Style(s.SingleLine(true), s.MinWidth(0), s.TextColor(s.Palette.TextMuted))
+				ui.DynamicOn(a.watchModel, func(uint64) {
+					status := i18n.T("正在准备页面…")
+					if job.tops != nil {
+						status = fmt.Sprintf(i18n.T("已完成 %d / %d 页"), job.page, len(job.tops))
+					}
+					ui.Text(status).Label(i18n.T("导出进度"))
+				})
+
+				a.button("cancel-pdf", i18n.T("取消导出"), sbtnSecondary, false).OnClick(a.cancelPDF)
 			})
 		})
-	}
-	if !job.open {
-		a.cancelPDF()
+
+		ui.OnCleanup(c.After(time.Millisecond, func() { a.advancePDF(c, job) }))
+	})
+}
+
+func (a *App) advancePDF(c *ui.Context, job *pdfExport) {
+	if a.pdfExport != job || !job.open {
 		return
 	}
+	defer a.modelChanged()
 	if job.busy {
 		return
 	}
-	if wait := job.next.Sub(c.Now()); wait > 0 {
-		c.After(wait)
-		return
-	}
-	job.next = c.Now().Add(time.Millisecond)
+
 	if job.tops == nil {
 		job.opts = editor.Options{
 			Width:           paperWidth,
@@ -159,10 +169,10 @@ func (a *App) pdfExportView(c *ui.Context) {
 			},
 			DatabaseSnapshot: func(target, viewID string) string { return a.databaseSnapshotFor(job.source, target, viewID) },
 		}
-		ui.Render(func(c *ui.Context) { job.tops = job.ed.Paginate(job.opts, paperHeight-2*paperMargin) }, 1, 1, 1)
+		ui.Render(func() { job.tops = job.ed.Paginate(job.opts, paperHeight-2*paperMargin) }, 1, 1, 1)
 		job.writer.ReservePages(len(job.tops))
 		job.writer.SetOutlines(job.ed.ExportOutlines(job.tops, paperHeight, paperMargin, pdf.A4Height))
-		c.After(time.Millisecond)
+		c.After(time.Millisecond, func() { a.advancePDF(c, job) })
 		return
 	}
 	if job.page >= len(job.tops) {
@@ -174,6 +184,7 @@ func (a *App) pdfExportView(c *ui.Context) {
 	// stream compression and disk IO run between frames.
 	job.busy = true
 	done := func(err error) {
+		defer a.modelChanged()
 		job.busy = false
 		if job.cancelled {
 			a.discardPDF(job)
@@ -185,10 +196,10 @@ func (a *App) pdfExportView(c *ui.Context) {
 			return
 		}
 		job.page++
+		c.After(time.Millisecond, func() { a.advancePDF(c, job) })
 	}
 	if a.win == nil {
 		done(job.writer.FinishVectorPage(vp))
-		c.After(time.Millisecond)
 	} else {
 		go func() { err := job.writer.FinishVectorPage(vp); a.win.Update(func() { done(err) }) }()
 	}

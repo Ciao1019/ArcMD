@@ -9,6 +9,7 @@ import (
 	"time"
 
 	model "github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
@@ -32,10 +33,10 @@ func TestSidebarCopyPasteDocumentAndUndo(t *testing.T) {
 	if err := tt.RightClick("会议纪要模板"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(tt.Menu(), "复制") || !slices.Contains(tt.Menu(), "创建副本") || !slices.Contains(tt.Menu(), "粘贴") {
-		t.Fatalf("expected copy/duplicate/paste items in menu: %q", tt.Menu())
+	if !slices.Contains(uitest.Menu(tt), "复制") || !slices.Contains(uitest.Menu(tt), "创建副本") || !slices.Contains(uitest.Menu(tt), "粘贴") {
+		t.Fatalf("expected copy/duplicate/paste items in menu: %q", uitest.Menu(tt))
 	}
-	if err := tt.ChooseMenuItem("复制"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "复制"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -48,8 +49,8 @@ func TestSidebarCopyPasteDocumentAndUndo(t *testing.T) {
 	if err := tt.RightClick("会议纪要模板"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("粘贴"); err != nil {
-		t.Fatalf("Paste failed: %v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "粘贴"); err != nil {
+		t.Fatalf("Paste failed: %v; menu=%q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 
@@ -79,8 +80,8 @@ func TestSidebarCopyPasteDocumentAndUndo(t *testing.T) {
 	if err := tt.RightClick("Journal"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("粘贴"); err != nil {
-		t.Fatalf("Paste into folder failed: %v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "粘贴"); err != nil {
+		t.Fatalf("Paste into folder failed: %v; menu=%q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	if !sp.IsExpanded("Journal") {
@@ -129,8 +130,8 @@ func TestSidebarDuplicateDocumentRenameAndOpen(t *testing.T) {
 	if err := tt.RightClick("会议纪要模板"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("创建副本"); err != nil {
-		t.Fatalf("Duplicate failed: %v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "创建副本"); err != nil {
+		t.Fatalf("Duplicate failed: %v; menu=%q", err, uitest.Menu(tt))
 	}
 	tt.Frame()
 	if a.renaming != "会议纪要模板 2.md" || !tt.Focused("名称") {
@@ -189,7 +190,7 @@ func TestSidebarDuplicateDocumentRenameAndOpen(t *testing.T) {
 	if err := tt.RightClick("会议纪要模板"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("创建副本"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "创建副本"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -212,7 +213,7 @@ func TestSidebarDuplicateDocumentRenameAndOpen(t *testing.T) {
 	if err := tt.RightClick("会议纪要模板"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("创建副本"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "创建副本"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -242,7 +243,7 @@ func TestSidebarCopyPasteFolderAndSelfPasteGuard(t *testing.T) {
 	if err := tt.RightClick("Journal"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "复制"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -262,7 +263,7 @@ func TestSidebarCopyPasteFolderAndSelfPasteGuard(t *testing.T) {
 	if err := tt.RightClick("Target"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("粘贴"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "粘贴"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -279,7 +280,7 @@ func TestSidebarCopyPasteFolderAndSelfPasteGuard(t *testing.T) {
 	if err := tt.RightClick("Target"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("创建副本"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "创建副本"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -320,15 +321,15 @@ func TestSidebarMultiSelectCopyPasteAndUndo(t *testing.T) {
 	// Pick Alpha.md, Journal, and Journal/Ideas.md (child of Journal) along with Welcome.md.
 	// Copy should deduplicate Journal/Ideas.md so 3 top-level items are copied.
 	for _, label := range []string{"Alpha", "Journal", "Ideas"} {
-		if err := tt.ClickWith(ui.Cmd, label); err != nil {
+		if err := clickWith(tt, ui.Cmd, label); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := tt.RightClick("Alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制"); err != nil {
-		t.Fatalf("multi-select Copy failed: %v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "复制"); err != nil {
+		t.Fatalf("multi-select Copy failed: %v; menu=%q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	if len(a.copied) != 3 {
@@ -339,8 +340,8 @@ func TestSidebarMultiSelectCopyPasteAndUndo(t *testing.T) {
 	if err := tt.RightClick("Dest"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("粘贴 3 项"); err != nil {
-		t.Fatalf("multi-paste failed: %v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "粘贴 3 项"); err != nil {
+		t.Fatalf("multi-paste failed: %v; menu=%q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	for _, rel := range []string{"Dest/Alpha.md", "Dest/Welcome.md", "Dest/Journal/Ideas.md"} {
@@ -554,9 +555,9 @@ func TestSidebarCopyPasteShortcutsAndFocusIsolation(t *testing.T) {
 	// Moving away and hovering the closed Journal folder again still opens the
 	// folder preview as usual.
 	jr := rowRect(a, "Journal")
-	tt.Move(jr.X+40, jr.Y+200)
+	tt.MoveTo(ui.Point{X: jr.X + 40, Y: jr.Y + 200})
 	tt.Frame()
-	tt.Move(jr.X+40, jr.Y+jr.H/2)
+	tt.MoveTo(ui.Point{X: jr.X + 40, Y: jr.Y + jr.H/2})
 	tt.Frame()
 	tt.Advance(previewOpenDelay + 200*time.Millisecond)
 	tt.Frame()
@@ -604,8 +605,8 @@ func TestSidebarFavoriteCopyAndCommandPalette(t *testing.T) {
 	if err := tt.RightClick("Welcome"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("复制"); err != nil {
-		t.Fatalf("favorite tile Copy failed: %v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "复制"); err != nil {
+		t.Fatalf("favorite tile Copy failed: %v; menu=%q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	if len(a.copied) != 1 || a.copied[0] != (place{sp.ID, "Welcome.md"}) {
@@ -616,6 +617,7 @@ func TestSidebarFavoriteCopyAndCommandPalette(t *testing.T) {
 	settle(tt)
 	a.openPalette()
 	a.palette.query = "粘贴到当前文件夹"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	settle(tt)
@@ -629,6 +631,7 @@ func TestSidebarFavoriteCopyAndCommandPalette(t *testing.T) {
 	settle(tt)
 	a.openPalette()
 	a.palette.query = "创建当前文档副本"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	settle(tt)
@@ -689,8 +692,8 @@ func TestSidebarCopyPasteMarkdownImagesAndEmptyListMenu(t *testing.T) {
 	if err := tt.RightClick("空间标题"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("粘贴"); err != nil {
-		t.Fatalf("listMenu Paste into empty space failed: %v; menu=%q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "粘贴"); err != nil {
+		t.Fatalf("listMenu Paste into empty space failed: %v; menu=%q", err, uitest.Menu(tt))
 	}
 	settle(tt)
 	if _, err := vault.Read(work.Root, "会议模板.md"); err != nil {

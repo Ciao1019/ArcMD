@@ -27,6 +27,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -709,7 +710,7 @@ func TestPluginInstallPermissionAndSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.ChooseMenuItem("坚果云"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "坚果云"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -718,7 +719,10 @@ func TestPluginInstallPermissionAndSettings(t *testing.T) {
 	}
 
 	// Save secret and verify isolation from core AI key and settings.json.
-	*a.pluginsUI.settings.secretBufs["webdavPassword"] = "secret-dav-pass"
+	if err := tt.Click("密码 / 应用密码"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("secret-dav-pass")
 	tt.Frame()
 	if err := tt.Click("保存 密码 / 应用密码"); err != nil {
 		t.Fatal(err)
@@ -873,6 +877,7 @@ func TestPluginCloudSyncWebDAVLiveReloadConflictAndTrash(t *testing.T) {
 	// 6. Command palette runs plugin command "云端同步：查看同步记录" and opens Markdown sheet.
 	a.openPalette()
 	a.palette.query = "查看同步记录"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -1021,7 +1026,7 @@ func TestPluginSnapshot(t *testing.T) {
 	render := func(name string, dark bool, setup func(a *App, tt *ui.Tester)) {
 		t.Run(name, func(t *testing.T) {
 			a, tt := libraryApp(t)
-			tt.SetSize(1240, 760)
+			tt.Resize(1240, 760)
 			tt.SetDark(dark)
 			setup(a, tt)
 			for range 6 {

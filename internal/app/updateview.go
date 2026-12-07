@@ -11,6 +11,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/update"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -66,7 +67,19 @@ const (
 var bannerEnter = ui.Animation{Duration: 350 * time.Millisecond, Ease: ui.CubicBezier(0.2, 0.9, 0.3, 1)}
 
 // updateBanner is the banner above the spaces at the foot of the sidebar.
-func (a *App) updateBanner(c *ui.Context) {
+func (a *App) updateBanner() {
+	type content struct {
+		ready, found, updated string
+		dismissed             bool
+		dark                  bool
+	}
+	ui.DynamicOn(func() content {
+		a.watchModel()
+		u := &a.updates
+		return content{u.ready, u.found, u.updatedTo, u.dismissed, a.look.Dark}
+	}, func(content) { a.updateBannerContent() })
+}
+func (a *App) updateBannerContent() {
 	u := &a.updates
 	n := a.updateNotice()
 	kind := ""
@@ -84,117 +97,112 @@ func (a *App) updateBanner(c *ui.Context) {
 	}
 	bl := bannerColors(a.look)
 	entering := a.now.Sub(u.shownSince) < time.Millisecond
-	ui.Column(c.Key("update-banner")).PaddingX(8).Children(func() {
+	ui.Column().Key("update-banner").Style(style.Padding(0, 8, 0, 8)).Children(func() {
 		if n != nil {
-			a.readyCard(c, *n, bl, entering)
+			a.readyCard(*n, bl, entering)
 		} else {
-			a.updatedCard(c, bl, entering)
+			a.updatedCard(bl, entering)
 		}
 	})
 	if entering {
-		c.AnimationFrame()
+		a.wakeModelAfter(time.Second / 60)
 	}
 }
 
 // bannerCard is a banner's card: its graded fill, hover and corners.
-func bannerCard(c *ui.Context, key string, height float32, bl bannerLook) ui.Element {
-	card := ui.Box(c.Key(key)).Height(height).Radius(11).Clip()
-	f := bl.fill
-	if card.Hovered() {
-		f = bl.hover
-	}
+func bannerCard(key string, height float32, bl bannerLook) ui.Element {
+	card := ui.Box().Key(key).Style(style.Height(height), style.Radius(11), style.Overflow(style.Clip))
+
 	// Arc's fill falls 0.15% a DIP across and 0.05% a DIP down from the
 	// top-left corner: nearly across, a little down.
 	card.Draw(func(p *ui.Painter, r ui.Rect) {
+		f := bl.fill
+		if p.Hovered() {
+			f = bl.hover
+		}
 		p.FillGradient(r, ui.LinearGradient{From: f[0], To: f[1], Angle: 108}, 11)
 	})
 	return card
 }
 
 // readyCard says a new version is downloaded, or out.
-func (a *App) readyCard(c *ui.Context, n update.Notice, bl bannerLook, entering bool) {
+func (a *App) readyCard(n update.Notice, bl bannerLook, entering bool) {
 	u := &a.updates
-	card := bannerCard(c, "update-ready", readyCardHeight, bl).Cursor(ui.CursorPointer).
+	card := bannerCard("update-ready", readyCardHeight, bl).Style(style.Cursor(style.CursorPointer)).
 		Focusable().Role(ui.RoleButton).Label(n.Title() + "，" + n.Subtitle()).Tooltip(n.Subtitle())
-	pose := ui.Pose{}
 	if entering {
-		pose = ui.Pose{Y: 14, Fade: 1}
+		card.Style(style.Enter(style.Y(14)), ui.Animate(&ui.Transition{Animation: bannerEnter, Pose: true}))
 	}
-	card.AnimatePose(pose, bannerEnter)
-	hovered := card.Hovered()
+	hovered := hoverState(card)
 	start := u.shownSince.Add(heartDelay)
-	if hovered {
-		// Hovered, the heart beats again and again, from where it is.
-		if a.now.Sub(start) >= heartCycle {
-			start = a.now.Add(-a.now.Sub(start) % heartCycle)
-		}
-	}
 	still := a.reduceMotion
 	heart := bl.heart
 	card.Children(func() {
-		ui.Column(c).Absolute().Left(10).Top(11.5).Right(56).Gap(2).Children(func() {
-			ui.Text(c, n.Title()).FontSize(13).FontWeight(600).TextColor(bl.title).SingleLine()
-			ui.Text(c, n.Subtitle()).FontSize(11).TextColor(bl.secondary).SingleLine()
+		ui.Column().Style(style.Position(style.Absolute), style.Left(10), style.Top(11.5), style.Right(56), style.Gap(2)).Children(func() {
+			ui.Text(n.Title()).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(bl.title), style.SingleLine(true))
+			ui.Text(n.Subtitle()).Style(style.FontSize(11), style.TextColor(bl.secondary), style.SingleLine(true))
 		})
-		ui.Box(c.Key("heart")).Absolute().Right(10).Top((readyCardHeight-37)/2).Size(40, 37).
+		ui.Box().Key("heart").Style(style.Position(style.Absolute), style.Right(10), style.Top((readyCardHeight-37)/2)).Style(style.Width(40), style.Height(37)).
 			Draw(func(p *ui.Painter, r ui.Rect) {
 				t := p.Now().Sub(start)
-				if hovered && t >= heartCycle {
+				if hovered.Peek() && t >= heartCycle {
 					t %= heartCycle
 				}
 				if still || t < 0 || t >= heartCycle {
 					if t < 0 && !still {
-						p.After(-t)
+						p.RepaintAfter(-t)
 					}
 					t = 0
 				} else {
-					p.AnimationFrame()
+					p.RepaintNext()
 				}
 				paintUpdateHeart(p, r, heart, float32(t.Seconds()/heartCycle.Seconds()))
 			})
-		if hovered {
-			closeX := ui.Box(c.Key("dismiss")).Absolute().Right(4).Top(4).Size(14, 14).Center().
-				Role(ui.RoleButton).Label(i18n.T("关闭")).Tooltip(i18n.T("关闭")).Cursor(ui.CursorPointer)
-			closeX.Children(func() { ui.Icon(c, iconX).FontSize(10).TextColor(bl.tertiary) })
-			if closeX.Clicked() {
+		ui.Show(hovered.Get, func() {
+			closeX := ui.Box().Key("dismiss").Style(style.Position(style.Absolute), style.Right(4), style.Top(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Style(style.Width(14), style.Height(14)).
+				Role(ui.RoleButton).Label(i18n.T("关闭")).Tooltip(i18n.T("关闭"))
+			closeX.Children(func() {
+				ui.Icon(iconX).Style(style.FontSize(10), style.TextColor(bl.tertiary))
+			})
+			closeX.OnClick(func() {
 				a.dismissBanner()
 				return
-			}
-		}
+			})
+		})
 	})
-	if card.Clicked() {
+	card.OnClick(func() {
 		a.actOnNotice(n)
-	}
+	})
 }
 
 // updatedCard says this launch runs the new version.
-func (a *App) updatedCard(c *ui.Context, bl bannerLook, entering bool) {
+func (a *App) updatedCard(bl bannerLook, entering bool) {
 	u := &a.updates
-	card := bannerCard(c, "update-done", updatedCardHeight, bl).TransformOrigin(0.5, 0.5)
+	card := bannerCard("update-done", updatedCardHeight, bl).Style(style.Origin(0.5, 0.5))
 	if entering {
-		card.AnimatePose(ui.Pose{Scale: 0.9, Rotate: -2.9, Fade: 1}, ui.Animation{})
-	} else {
-		card.AnimatePose(ui.Pose{}, ui.Animation{Spring: ui.SpringOptions{Mass: 1, Stiffness: 220, Damping: 16}})
+		card.Style(style.Enter(style.Scale(.9), style.Rotate(-2.9)), ui.Animate(&ui.Transition{Animation: ui.Animation{Spring: ui.SpringOptions{Mass: 1, Stiffness: 220, Damping: 16}}, Pose: true}))
 	}
-	cardHovered := card.Hovered()
+	cardHovered := hoverState(card)
 	title := i18n.T("ArcMD 已更新！")
 	since := u.shownSince
 	still := a.reduceMotion
 	card.Children(func() {
-		ui.Text(c, title).Absolute().Left(12).Top(9.5).FontSize(14).FontWeight(500).TextColor(bl.title).SingleLine().
-			DrawOver(func(p *ui.Painter, r ui.Rect) { paintSparkles(p, r, bl.accent, since, still, cardHovered) })
-		closeX := ui.Box(c.Key("dismiss")).Absolute().Right(10).Top(12).Size(14, 14).Center().
-			Role(ui.RoleButton).Label(i18n.T("关闭")).Tooltip(i18n.T("关闭")).Cursor(ui.CursorPointer)
-		closeX.Children(func() { ui.Icon(c, iconX).FontSize(12).TextColor(bl.tertiary) })
-		if closeX.Clicked() {
+		ui.Text(title).Style(style.Position(style.Absolute), style.Left(12), style.Top(9.5), style.FontSize(14), style.FontWeight(500), style.TextColor(bl.title), style.SingleLine(true)).
+			DrawOver(func(p *ui.Painter, r ui.Rect) { paintSparkles(p, r, bl.accent, since, still, cardHovered.Peek()) })
+		closeX := ui.Box().Key("dismiss").Style(style.Position(style.Absolute), style.Right(10), style.Top(12), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Style(style.Width(14), style.Height(14)).
+			Role(ui.RoleButton).Label(i18n.T("关闭")).Tooltip(i18n.T("关闭"))
+		closeX.Children(func() {
+			ui.Icon(iconX).Style(style.FontSize(12), style.TextColor(bl.tertiary))
+		})
+		closeX.OnClick(func() {
 			a.dismissBanner()
 			return
-		}
+		})
 		version := u.updatedTo
 		for i, row := range []struct {
 			key, label string
 			icon       *ui.SVG
-			role       ui.Role
+			role       ui.AccessRole
 			act        func()
 		}{
 			{"whats-new", i18n.T("新功能"), iconHeart, ui.RoleButton, func() { a.openWhatsNew(version) }},
@@ -202,32 +210,39 @@ func (a *App) updatedCard(c *ui.Context, bl bannerLook, entering bool) {
 			{"community", i18n.T("进入交流群"), iconUsers, ui.RoleButton, a.openCommunityGroup},
 			{"sponsor", i18n.T("请作者喝杯咖啡"), iconCoffee, ui.RoleButton, a.openSponsor},
 		} {
-			r := ui.Row(c.Key(row.key)).Absolute().Left(4).Right(4).Top(49.4 + float32(i)*31.7 - 15).Height(30).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Role(row.role).Label(row.label)
-			hovered := r.Hovered()
-			icon, ink := bl.icon, bl.secondary
-			if hovered {
-				icon, ink = bl.hoverIcon, bl.title
+			r := ui.Row().Key(row.key).Style(style.Position(style.Absolute), style.Left(4), style.Right(4), style.Top(49.4+float32(i)*31.7-15), style.Height(30), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(row.role).Label(row.label)
+			hovered := hoverState(r)
+			icon := func() style.Color {
+				if hovered.Get() {
+					return bl.hoverIcon
+				}
+				return bl.icon
+			}
+			ink := func() style.Color {
+				if hovered.Get() {
+					return bl.title
+				}
+				return bl.secondary
 			}
 			r.Children(func() {
-				ui.Box(c).Margin(0, 0, 0, 8.6).Size(21, 21).Radius(5).Background(bl.tile).Center().Children(func() {
-					ui.Icon(c, row.icon).FontSize(12.75).TextColor(icon)
+				ui.Box().Style(style.Margin(0, 0, 0, 8.6), style.Radius(5), style.Background(bl.tile), style.Align(style.Center), style.Justify(style.Center)).Style(style.Width(21), style.Height(21)).Children(func() {
+					ui.Icon(row.icon).Style(style.FontSize(12.75), style.TextColor(icon))
 				})
-				ui.Text(c, row.label).Margin(0, 0, 0, 8.4).FontSize(13).FontWeight(500).TextColor(ink).SingleLine()
-				ui.Box(c).Margin(0, 0, 0, 5.5).Size(12, 10.25).Draw(func(p *ui.Painter, r ui.Rect) {
-					paintRowArrow(p, r, ink)
+				ui.Text(row.label).Style(style.Margin(0, 0, 0, 8.4), style.FontSize(13), style.FontWeight(500), style.TextColor(ink), style.SingleLine(true))
+				ui.Box().Style(style.Margin(0, 0, 0, 5.5)).Style(style.Width(12), style.Height(10.25)).Draw(func(p *ui.Painter, r ui.Rect) {
+					paintRowArrow(p, r, ink())
 				})
 			})
-			if r.Clicked() {
+			r.OnClick(func() {
 				row.act()
-			}
+			})
 		}
 	})
 }
 
 // paintRowArrow is the updated card's arrow, larger than the font's →:
 // 12 × 10.25 with a 1.5 stroke.
-func paintRowArrow(p *ui.Painter, r ui.Rect, c ui.Color) {
+func paintRowArrow(p *ui.Painter, r ui.Rect, c style.Color) {
 	const mid, arm = 5.125, 4.375
 	path := &ui.Path{} // round caps and joins are the default
 	path.MoveTo(r.X+0.75, r.Y+mid).LineTo(r.X+11.25, r.Y+mid)
@@ -254,7 +269,7 @@ const sparkleIntro = 3200 * time.Millisecond
 // paintSparkles draws the four-point stars that twinkle in turn around the
 // title r (Arc's SparklesView): each pulses in scale and opacity on its own
 // delay, 1.6 s a pulse. The big one's center sits 6.4 past the title.
-func paintSparkles(p *ui.Painter, r ui.Rect, color ui.Color, since time.Time, still, hovered bool) {
+func paintSparkles(p *ui.Painter, r ui.Rect, color style.Color, since time.Time, still, hovered bool) {
 	box := ui.Rect{X: r.X - 8, Y: r.Y + r.H/2 - 18, W: r.W + 8 + 6.4 + 4, H: 36}
 	now := p.Now()
 	animating := !still && (hovered || now.Sub(since) < sparkleIntro)
@@ -276,12 +291,12 @@ func paintSparkles(p *ui.Painter, r ui.Rect, color ui.Color, since time.Time, st
 		star(p, cx, cy, size, color.Alpha(alpha*float32(color.A)/255))
 	}
 	if animating {
-		p.AnimationFrame()
+		p.RepaintNext()
 	}
 }
 
 // star fills a four-point star with concave sides, size across.
-func star(p *ui.Painter, cx, cy, size float32, c ui.Color) {
+func star(p *ui.Painter, cx, cy, size float32, c style.Color) {
 	r := size / 2
 	k := r * 0.1
 	path := &ui.Path{}
@@ -450,7 +465,7 @@ func heartPose(f float32) (dy, scale, alpha float32) {
 
 // paintUpdateHeart draws the heart with its arrow knocked out, and the
 // ripple, at f of a beat, fitted into r.
-func paintUpdateHeart(p *ui.Painter, r ui.Rect, color ui.Color, f float32) {
+func paintUpdateHeart(p *ui.Painter, r ui.Rect, color style.Color, f float32) {
 	s := min(r.W/heartBox[0], r.H/heartBox[1])
 	ox, oy := r.X+(r.W-heartBox[0]*s)/2, r.Y+(r.H-heartBox[1]*s)/2
 	dy, scale, alpha := heartPose(f)
@@ -488,55 +503,48 @@ var toastSpring = ui.Animation{Spring: ui.SpringOptions{Mass: 1, Stiffness: 440,
 
 // updateToast says the banner's news at the top right of the page while
 // the sidebar is hidden (Cra's update toast), until its ✕ or its button.
-func (a *App) updateToast(c *ui.Context) {
+func (a *App) updateToast() {
+	ui.DynamicOn(func() *update.Notice { a.watchModel(); return a.updates.toast }, func(n *update.Notice) {
+		if n != nil {
+			a.updateToastContent(*n)
+		}
+	})
+}
+func (a *App) updateToastContent(n update.Notice) {
+	c := ui.Current()
 	u := &a.updates
-	if u.toast == nil {
-		return
-	}
-	n := *u.toast
+
 	tl := toastColors(a.look)
 	top := float32(8)
 	if !a.focus {
-		top += max(c.TitleBar().Height, 46)
+		top += max(c.TitleBar().Get().Height, 46)
 	}
-	ui.Overlay(c, func() {
-		pill := ui.Row(c.Key("update-toast")).Absolute().Right(8+9).Top(top).Height(42).Radius(10).
-			PaddingStart(12).PaddingEnd(8).Gap(10).AlignItems(ui.Center).
-			Border(1, tl.outline).Shadow(0, 4, 14, 0, black.Alpha(0.12)).TransformOrigin(0.5, 0).
+	ui.Overlay(func() {
+		pill := ui.Row().Key("update-toast").Style(style.Position(style.Absolute), style.Right(8+9), style.Top(top), style.Height(42), style.Radius(10), style.PaddingStart(12), style.PaddingEnd(8), style.Gap(10), style.Align(style.Center), style.BorderWidth(1), style.BorderColor(tl.outline), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: black.Alpha(0.12)})).Style(style.Origin(0.5, 0)).
 			Role(ui.RoleStatus).Label(n.Title())
 		pill.Draw(func(p *ui.Painter, r ui.Rect) {
 			p.FillGradient(r, ui.LinearGradient{From: tl.top, To: tl.bottom, Angle: 180}, 10)
 		})
-		if u.toastFrames == 0 {
-			pill.AnimatePose(ui.Pose{Scale: 0.4}, toastSpring)
-			c.AnimationFrame()
-		} else {
-			pill.AnimatePose(ui.Pose{}, toastSpring)
-		}
-		u.toastFrames++
+		pill.Style(style.Enter(style.Scale(.4)), ui.Animate(&ui.Transition{Animation: toastSpring, Pose: true}))
 		pill.Children(func() {
-			ui.Text(c, n.Title()).FontSize(14).FontWeight(500).TextColor(tl.text).SingleLine()
-			b := ui.Box(c.Key("act")).Height(26).PaddingX(10).Radius(13).Center().Cursor(ui.CursorPointer).
+			ui.Text(n.Title()).Style(style.FontSize(14), style.FontWeight(500), style.TextColor(tl.text), style.SingleLine(true))
+			b := ui.Box().Key("act").Style(style.Height(26), style.Padding(0, 10, 0, 10), style.Radius(13), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
 				Focusable().Role(ui.RoleButton).Label(n.Button())
-			fill := float32(0.1)
-			if b.Hovered() {
-				fill = 0.16
-			}
-			b.Background(tl.text.Alpha(fill)).Children(func() {
-				ui.Text(c, n.Button()).FontSize(13).FontWeight(600).TextColor(tl.text)
+			b.Style(style.Background(tl.text.Alpha(.1)), style.Hover(style.Background(tl.text.Alpha(.16)))).Children(func() {
+				ui.Text(n.Button()).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(tl.text))
 			})
-			x := ui.Box(c.Key("close")).Size(26, 26).Radius(13).Center().Cursor(ui.CursorPointer).
+			x := ui.Box().Key("close").Style(style.Width(26), style.Height(26)).Style(style.Radius(13), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
 				Focusable().Role(ui.RoleButton).Label(i18n.T("关闭")).Tooltip(i18n.T("关闭"))
-			if x.Hovered() {
-				x.Background(tl.text.Alpha(0.1))
-			}
-			x.Children(func() { ui.Icon(c, iconX).FontSize(11).TextColor(tl.text) })
-			if b.Clicked() {
+			x.Style(style.Hover(style.Background(tl.text.Alpha(0.1))))
+			x.Children(func() {
+				ui.Icon(iconX).Style(style.FontSize(11), style.TextColor(tl.text))
+			})
+			b.OnClick(func() {
 				a.actOnNotice(n)
-			}
-			if x.Clicked() {
+			})
+			x.OnClick(func() {
 				u.toast = nil
-			}
+			})
 		})
 	})
 }
@@ -544,256 +552,256 @@ func (a *App) updateToast(c *ui.Context) {
 // updateWindowView is the update window (Arc's UpdaterWindowController, as
 // Cra measures it): ArcMD's name and version, what the updater is doing,
 // and one wide button, with "以后再说" under it when there is a choice.
-func (a *App) updateWindowView(c *ui.Context) {
+func (a *App) updateWindowView() {
 	u := &a.updates
 	if !u.window {
 		return
 	}
-	open := true
-	a.spaceModal(c, "updater", &open, func(t *ui.Theme) {
-		ui.Column(c.Key("updater-body")).Width(270).AlignItems(ui.Center).Padding(20, 0, 26, 0).Children(func() {
-			ui.Box(c.Key("updater-heart")).Size(84, 78).Draw(func(p *ui.Painter, r ui.Rect) {
-				paintUpdateHeart(p, ui.Rect{X: r.X + 10, Y: r.Y + 10, W: r.W - 20, H: r.H - 20}, t.Accent, 0)
-			})
-			title := "ArcMD"
-			sub := i18n.T("版本 ") + Version
-			if u.release != nil && (u.phase == phaseFound || u.phase == phaseDownloading || u.phase == phaseReady) {
-				title = "ArcMD " + u.release.Version()
-				sub = i18n.T("当前版本 ") + Version
-			}
-			ui.Text(c, title).Margin(10, 0, 0, 0).FontSize(24).FontWeight(700)
-			ui.Text(c, sub).FontSize(11).TextColor(t.Text.Alpha(0.5))
-			status := func(s string) {
-				ui.Text(c.Key("status"), s).Width(208).Margin(18, 0, 10, 0).FontSize(13).TextAlign(ui.Center).
-					TextColor(t.Text.Alpha(0.5))
-			}
-			progress := func(v float64, label string) {
-				ui.Column(c.Key("progress")).Width(170).Gap(6).Margin(18, 0, 10, 0).Children(func() {
-					ui.Progress(c, v)
-					ui.Text(c, label).FontSize(11).TextColor(t.Text.Alpha(0.5)).AlignSelf(ui.Center)
+	open := u.window
+	a.spaceModalWithDismiss("updater", &open, func() { a.closeUpdateWindow() }, func(t *ui.Theme) {
+		ui.DynamicOn(func() updatePhase { a.watchModel(); return u.phase }, func(updatePhase) {
+			ui.Column().Key("updater-body").Style(style.Width(270), style.Align(style.Center), style.Padding(20, 0, 26, 0)).Children(func() {
+				ui.Box().Key("updater-heart").Style(style.Width(84), style.Height(78)).Draw(func(p *ui.Painter, r ui.Rect) {
+					paintUpdateHeart(p, ui.Rect{X: r.X + 10, Y: r.Y + 10, W: r.W - 20, H: r.H - 20}, t.Accent, 0)
 				})
-			}
-			switch u.phase {
-			case phaseChecking:
-				status(i18n.T("正在检查更新…"))
-				if updaterButtonView(c, i18n.T("取消"), false) {
-					a.closeUpdateWindow()
+				title := "ArcMD"
+				sub := i18n.T("版本 ") + Version
+				if u.release != nil && (u.phase == phaseFound || u.phase == phaseDownloading || u.phase == phaseReady) {
+					title = "ArcMD " + u.release.Version()
+					sub = i18n.T("当前版本 ") + Version
 				}
-			case phaseUpToDate:
-				status(i18n.T("ArcMD 已是最新版本"))
-				if updaterButtonView(c, i18n.T("好"), false) {
-					a.closeUpdateWindow()
+				ui.Text(title).Style(style.Margin(10, 0, 0, 0), style.FontSize(24), style.FontWeight(700))
+				ui.Text(sub).Style(style.FontSize(11), style.TextColor(t.Text.Alpha(0.5)))
+				status := func(s string) {
+					ui.Text(s).Key("status").Style(style.Width(208), style.Margin(18, 0, 10, 0), style.FontSize(13), style.TextAlign(style.Center), style.TextColor(t.Text.Alpha(0.5)))
 				}
-			case phaseFound:
-				lines := update.Lines(u.release.Notes())
-				if len(lines) > 0 {
-					releaseNotes(c, lines)
-				} else {
-					status(i18n.T("有新版本可用"))
+				progress := func() {
+					ui.Column().Key("progress").Style(style.Width(170), style.Gap(6), style.Margin(18, 0, 10, 0)).Children(func() {
+						ui.ProgressBar(func() float64 {
+							a.watchModel()
+							if u.total <= 0 {
+								return -1
+							}
+							return float64(u.received) / float64(u.total)
+						})
+						ui.Text(func() string {
+							a.watchModel()
+							if u.total <= 0 {
+								return i18n.T("正在下载…")
+							}
+							return byteSize(u.received) + " / " + byteSize(u.total)
+						}).Style(style.FontSize(11), style.TextColor(t.Text.Alpha(0.5)), style.AlignSelf(style.Center))
+					})
 				}
-				if updaterButtonView(c, i18n.T("下载并安装"), false) {
-					a.downloadUpdate()
+				switch u.phase {
+				case phaseChecking:
+					status(i18n.T("正在检查更新…"))
+					updaterButtonView(i18n.T("取消"), false, func() {
+						a.closeUpdateWindow()
+					})
+				case phaseUpToDate:
+					status(i18n.T("ArcMD 已是最新版本"))
+					updaterButtonView(i18n.T("好"), false, func() {
+						a.closeUpdateWindow()
+					})
+				case phaseFound:
+					lines := update.Lines(u.release.Notes())
+					if len(lines) > 0 {
+						releaseNotes(lines)
+					} else {
+						status(i18n.T("有新版本可用"))
+					}
+					updaterButtonView(i18n.T("下载并安装"), false, func() {
+						a.downloadUpdate()
+					})
+					laterButton(i18n.T("以后再说"), func() {
+						a.closeUpdateWindow()
+					})
+				case phaseDownloading:
+					progress()
+					updaterButtonView(i18n.T("取消"), false, func() {
+						a.closeUpdateWindow()
+					})
+				case phaseReady:
+					status(i18n.T("更新已准备就绪，重新启动即可安装"))
+					updaterButtonView(i18n.T("安装并重新启动"), false, func() {
+						a.installUpdate()
+					})
+					laterButton(i18n.T("以后再说"), func() {
+						a.closeUpdateWindow()
+					})
+				case phaseFailed:
+					status(u.failure)
+					updaterButtonView(i18n.T("手动下载"), false, func() {
+						a.closeUpdateWindow()
+						a.openUpdatePage(update.ReleaseURL(""))
+					})
+					laterButton(i18n.T("关闭"), func() {
+						a.closeUpdateWindow()
+					})
+				case phaseDisabled:
+					status(a.updateDisableReason().WindowMessage())
+					updaterButtonView(i18n.T("前往下载页面"), false, func() {
+						a.closeUpdateWindow()
+						a.openUpdatePage(update.ReleaseURL(""))
+					})
+					laterButton(i18n.T("关闭"), func() {
+						a.closeUpdateWindow()
+					})
 				}
-				if laterButton(c, i18n.T("以后再说")) {
-					a.closeUpdateWindow()
-				}
-			case phaseDownloading:
-				if u.total > 0 {
-					progress(float64(u.received)/float64(u.total), byteSize(u.received)+" / "+byteSize(u.total))
-				} else {
-					progress(-1, i18n.T("正在下载…"))
-				}
-				if updaterButtonView(c, i18n.T("取消"), false) {
-					a.closeUpdateWindow()
-				}
-			case phaseReady:
-				status(i18n.T("更新已准备就绪，重新启动即可安装"))
-				if updaterButtonView(c, i18n.T("安装并重新启动"), false) {
-					a.installUpdate()
-				}
-				if laterButton(c, i18n.T("以后再说")) {
-					a.closeUpdateWindow()
-				}
-			case phaseFailed:
-				status(u.failure)
-				if updaterButtonView(c, i18n.T("手动下载"), false) {
-					a.closeUpdateWindow()
-					a.openUpdatePage(update.ReleaseURL(""))
-				}
-				if laterButton(c, i18n.T("关闭")) {
-					a.closeUpdateWindow()
-				}
-			case phaseDisabled:
-				status(a.updateDisableReason().WindowMessage())
-				if updaterButtonView(c, i18n.T("前往下载页面"), false) {
-					a.closeUpdateWindow()
-					a.openUpdatePage(update.ReleaseURL(""))
-				}
-				if laterButton(c, i18n.T("关闭")) {
-					a.closeUpdateWindow()
-				}
-			}
+			})
 		})
 	})
-	if !open {
-		a.closeUpdateWindow()
-	}
 }
 
 // updaterButtonView is the window's wide button: 170 × 48, radius 6, white
 // (black in the dark) with a faint shadow, its label 13 bold.
-func updaterButtonView(c *ui.Context, label string, disabled bool) bool {
+func updaterButtonView(label string, disabled bool, action func()) {
+	c := ui.Current()
 	t := c.Theme()
-	b := ui.Box(c.Key("updater-button")).Margin(19, 0, 0, 0).Size(170, 48).Radius(6).Center().
-		Background(updaterButton(t)).Shadow(0, 0, 10, 0, black.Alpha(0.1)).
-		Focusable().Role(ui.RoleButton).Label(label).Disabled(disabled).Cursor(ui.CursorPointer)
-	if b.Pressed() {
-		b.Opacity(0.75)
+	b := ui.Box().Key("updater-button").Style(style.Margin(19, 0, 0, 0), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Background(updaterButton(t)), style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 10, Spread: 0, Color: black.Alpha(0.1)}), style.Cursor(style.CursorPointer)).Style(style.Width(170), style.Height(48)).
+		Focusable().Role(ui.RoleButton).Label(label).Disabled(disabled)
+	b.Style(style.Pressed(style.Opacity(0.75)))
+	b.Children(func() {
+		ui.Text(label).Style(style.FontSize(13), style.FontWeight(700), style.TextColor(style.Palette.Text.Alpha(0.94)))
+	})
+	if !disabled {
+		b.OnClick(action)
+		ui.Shortcut(0, ui.KeyEnter, action)
 	}
-	b.Children(func() { ui.Text(c, label).FontSize(13).FontWeight(700).TextColor(t.Text.Alpha(0.94)) })
-	return !disabled && (b.Clicked() || c.Shortcut(0, ui.KeyEnter))
 }
 
 // laterButton is the plain choice under the wide button.
-func laterButton(c *ui.Context, label string) bool {
-	t := c.Theme()
-	b := ui.Box(c.Key("updater-later")).Margin(12, 0, 0, 0).PaddingX(8).Height(20).Center().
-		Focusable().Role(ui.RoleButton).Label(label).Cursor(ui.CursorPointer)
-	ink := t.Text.Alpha(0.5)
-	if b.Hovered() {
-		ink = t.Text.Alpha(0.75)
-	}
-	b.Children(func() { ui.Text(c, label).FontSize(13).TextColor(ink) })
-	return b.Clicked() || c.Shortcut(0, ui.KeyEscape)
+func laterButton(label string, action func()) {
+	b := ui.Box().Key("updater-later").Style(style.Margin(12, 0, 0, 0), style.Padding(0, 8, 0, 8), style.Height(20), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(label)
+	b.Style(style.TextColor(style.Palette.Text.Alpha(.5)), style.Hover(style.TextColor(style.Palette.Text.Alpha(.75))))
+	b.Children(func() {
+		ui.Text(label).Style(style.FontSize(13))
+	})
+	b.OnClick(action)
+	ui.Shortcut(0, ui.KeyEscape, action)
 }
 
 // releaseNotes are the new version's notes, 230 × 150 on a faint fill.
-func releaseNotes(c *ui.Context, lines []string) {
-	t := c.Theme()
-	ui.Scroll(c.Key("release-notes")).Margin(18, 0, 0, 0).Size(230, 150).Radius(8).Background(t.Text.Alpha(0.05)).
-		Padding(10).Gap(2).Children(func() {
-		for i, l := range lines {
-			if l == "" {
-				ui.Box(c.Key(i)).Height(6)
-				continue
+func releaseNotes(lines []string) {
+	ui.ScrollView().Key("release-notes").Style(style.Margin(18, 0, 0, 0), style.Radius(8), style.Background(style.Palette.Text.Alpha(0.05)), style.Padding(10), style.Gap(2)).Style(style.Width(230), style.Height(150)).
+		Children(func() {
+			for i, l := range lines {
+				if l == "" {
+					ui.Box().Key(i).Style(style.Height(6))
+					continue
+				}
+				ui.Text(l).Key(i).Style(style.FontSize(12), style.LineHeight(1.6)).Selectable()
 			}
-			ui.Text(c.Key(i), l).FontSize(12).LineHeight(1.6).Selectable()
-		}
-	})
+		})
 }
 
 // communityGroupView displays the community group QR code card opened from
 // the post-update banner.
-func (a *App) communityGroupView(c *ui.Context) {
+func (a *App) communityGroupView() {
+	c := ui.Current()
 	u := &a.updates
 	if !u.communityOpen {
 		return
 	}
 	const qrW, qrH float32 = 244, 311
-	panel := a.spaceModal(c, "community-group", &u.communityOpen, func(mt *ui.Theme) {
-		ui.Column(c.Key("community-body")).Width(qrW).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Row(c.Key("community-header")).AlignSelf(ui.Stretch).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(26, 26)
-				ui.Text(c, i18n.T("ArcMD 交流群")).Grow(1).TextAlign(ui.Center).FontSize(16).FontWeight(600).TextColor(mt.Text)
-				closeBtn := ui.Box(c.Key("community-close")).Size(26, 26).Radius(7).Center().
-					Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
+	a.spaceModal("community-group", &u.communityOpen, func(mt *ui.Theme) {
+		ui.Column().Key("community-body").Style(style.Width(qrW), style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Row().Key("community-header").Style(style.AlignSelf(style.Stretch), style.Align(style.Center)).Children(func() {
+				ui.Box().Style(style.Width(26), style.Height(26))
+				ui.Text(i18n.T("ArcMD 交流群")).Style(style.Grow(1), style.TextAlign(style.Center), style.FontSize(16), style.FontWeight(600), style.TextColor(mt.Text))
+				closeBtn := ui.Box().Key("community-close").Style(style.Width(26), style.Height(26)).Style(style.Radius(7), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).
 					Label(i18n.T("关闭")).Tooltip(i18n.T("关闭 (Esc)"))
-				if closeBtn.Hovered() {
-					closeBtn.Background(hoverFill(mt))
-				}
+				closeBtn.Style(style.Hover(style.Background(hoverFill(mt))))
 				closeBtn.Children(func() {
-					ui.Icon(c, iconX).FontSize(14).TextColor(mt.Text.Alpha(0.65))
+					ui.Icon(iconX).Style(style.FontSize(14), style.TextColor(mt.Text.Alpha(0.65)))
 				})
-				if closeBtn.Clicked() {
+				closeBtn.OnClick(func() {
 					u.communityOpen = false
-				}
+				})
 			})
 
-			ui.Box(c.Key("community-qr")).Size(qrW, qrH).Radius(12).
-				Background(white).Border(1, mt.Border).Shadow(0, 4, 14, 0, cardShadow(mt)).Clip().
+			ui.Box().Key("community-qr").Style(style.Width(qrW), style.Height(qrH)).Style(style.Radius(12), style.Background(white), style.BorderWidth(1), style.BorderColor(mt.Border), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: cardShadow(mt)}), style.Overflow(style.Clip)).
 				Children(func() {
-					ui.Image(c, communityQRBitmap()).Size(qrW, qrH)
+					ui.Image(communityQRBitmap()).Style(style.Width(qrW), style.Height(qrH))
 				})
 
-			ui.Column(c.Key("community-note")).Width(qrW).Padding(10, 12).Gap(5).Radius(10).
-				Background(glass(mt)).Border(1, mt.Border.Alpha(0.7)).AlignItems(ui.Center).
+			ui.Column().Key("community-note").Style(style.Width(qrW), style.Padding(10, 12), style.Gap(5), style.Radius(10), style.Background(glass(mt)), style.BorderWidth(1), style.BorderColor(mt.Border.Alpha(0.7)), style.Align(style.Center)).
 				Children(func() {
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, i18n.T("扫一扫，备注")).FontSize(13).FontWeight(500).TextColor(mt.Text)
-						badge := ui.Row(c.Key("community-remark")).Padding(2, 7).Radius(5).AlignItems(ui.Center).
-							Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
+					ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+						ui.Text(i18n.T("扫一扫，备注")).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(mt.Text))
+						badge := ui.Row().Key("community-remark").Style(style.Padding(2, 7), style.Radius(5), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).
 							Label("ArcMD").Tooltip(i18n.T("点击复制备注 ArcMD"))
-						alpha := float32(0.14)
-						if badge.Hovered() {
-							alpha = 0.22
-						}
-						badge.Background(mt.Accent.Alpha(alpha)).Border(1, mt.Accent.Alpha(0.28)).Children(func() {
-							ui.Text(c, "ArcMD").FontSize(12.5).FontWeight(600).TextColor(mt.Accent)
+						badge.Style(style.Background(mt.Accent.Alpha(.14)), style.Hover(style.Background(mt.Accent.Alpha(.22)))).Style(style.BorderWidth(1), style.BorderColor(mt.Accent.Alpha(0.28))).Children(func() {
+							ui.Text("ArcMD").Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(mt.Accent))
 						})
-						if badge.Clicked() {
+						badge.OnClick(func() {
 							c.WriteClipboard("ArcMD")
 							c.Toast(i18n.T("已复制备注「ArcMD」"))
-						}
+						})
 					})
-					ui.Text(c, i18n.T("添加之后拉你进群")).FontSize(12).TextColor(mt.TextMuted).TextAlign(ui.Center)
+					ui.Text(i18n.T("添加之后拉你进群")).Style(style.FontSize(12), style.TextColor(mt.TextMuted), style.TextAlign(style.Center))
 				})
 		})
+	}, func(panel ui.Element) {
+		panel.Style(style.Padding(16, 20, 20, 20))
 	})
-	panel.Padding(16, 20, 20, 20)
 }
 
 // sponsorView displays the WeChat appreciation QR code card opened from the
 // post-update banner or Settings → About.
-func (a *App) sponsorView(c *ui.Context) {
+func (a *App) sponsorView() {
+	c := ui.Current()
 	u := &a.updates
 	if !u.sponsorOpen {
 		return
 	}
-	winW, _ := c.Size()
+
+	winW := c.Size().Get().Width
 	narrow := winW < 680
 	look := a.look
 	sl := sponsorColors(c.Theme(), look)
 
-	panel := a.spaceModal(c, "sponsor-coffee", &u.sponsorOpen, func(mt *ui.Theme) {
-		card := ui.Box(c.Key("sponsor-card")).Clip()
+	a.spaceModal("sponsor-coffee", &u.sponsorOpen, func(mt *ui.Theme) {
+		card := ui.Box().Key("sponsor-card").Style(style.Overflow(style.Clip))
 		if !narrow {
-			card.Width(652)
-			ui.Row(c.Key("sponsor-layout")).Padding(22, 42, 22, 30).Gap(26).AlignItems(ui.Center).Children(func() {
-				ui.Column(c.Key("sponsor-left")).Grow(1).MinWidth(0).Children(func() {
-					sponsorEditorialCopy(c, sl, false)
+			card.Style(style.Width(652))
+			ui.Row().Key("sponsor-layout").Style(style.Padding(22, 42, 22, 30), style.Gap(26), style.Align(style.Center)).Children(func() {
+				ui.Column().Key("sponsor-left").Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+					sponsorEditorialCopy(sl, false)
 				})
-				sponsorQRTray(c, sl, 192)
+				sponsorQRTray(sl, 192)
 			})
 		} else {
 			cardW := min(winW-48, float32(360))
-			card.Width(cardW)
-			ui.Column(c.Key("sponsor-layout-narrow")).FillWidth().Padding(24, 20, 20, 20).Gap(16).AlignItems(ui.Center).Children(func() {
-				sponsorEditorialCopy(c, sl, true)
-				sponsorQRTray(c, sl, 172)
+			card.Style(style.Width(cardW))
+			ui.Column().Key("sponsor-layout-narrow").Style(style.Width(style.Fill), style.Padding(24, 20, 20, 20), style.Gap(16), style.Align(style.Center)).Children(func() {
+				sponsorEditorialCopy(sl, true)
+				sponsorQRTray(sl, 172)
 			})
 		}
 
-		closeBtn := ui.Box(c.Key("sponsor-close")).Absolute().Right(10).Top(10).Size(24, 24).Radius(7).Center().
-			Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
+		closeBtn := ui.Box().Key("sponsor-close").Style(style.Position(style.Absolute), style.Right(10), style.Top(10), style.Radius(7), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Style(style.Width(24), style.Height(24)).
+			Focusable().Role(ui.RoleButton).
 			Label(i18n.T("关闭")).Tooltip(i18n.T("关闭 (Esc)"))
-		if closeBtn.Hovered() {
-			closeBtn.Background(sl.closeHover)
-		}
+		closeBtn.Style(style.Hover(style.Background(sl.closeHover)))
 		closeBtn.Children(func() {
-			ui.Icon(c, iconX).FontSize(13).TextColor(sl.closeInk)
+			ui.Icon(iconX).Style(style.FontSize(13), style.TextColor(sl.closeInk))
 		})
-		if closeBtn.Clicked() {
+		closeBtn.OnClick(func() {
 			u.sponsorOpen = false
-		}
-	})
-	panel.Padding(0).Radius(20).BorderWidth(0).Material(noMaterial{}).Clip().Draw(func(pt *ui.Painter, r ui.Rect) {
-		paintSponsorCardBg(pt, r, look, sl)
+		})
+	}, func(panel ui.Element) {
+		panel.Style(style.Padding(0)).Style(style.Radius(20)).Style(style.BorderWidth(0)).Material(noMaterial{}).Style(style.Overflow(style.Clip)).Draw(func(pt *ui.Painter, r ui.Rect) {
+			paintSponsorCardBg(pt, r, look, sl)
+		})
 	})
 }
 
 // whatsNewDocumentView renders the built-in read-only release notes Markdown
 // document directly inside the main document card.
-func (a *App) whatsNewDocumentView(c *ui.Context, cardWidth float32) {
+func (a *App) whatsNewDocumentView(cardWidth float32) {
+	c := ui.Current()
 	u := &a.updates
 	if !u.whatsNewOpen || u.whatsNewEd == nil {
 		return
@@ -831,14 +839,15 @@ func (a *App) whatsNewDocumentView(c *ui.Context, cardWidth float32) {
 		Minimap:         a.prefs.Minimap,
 		Reserved:        a.reservedKeys(),
 	}
-	ui.Column(c.Key("page")).Grow(1).MinHeight(0).Children(func() {
-		editor.View(c.Key("whats-new-doc:"+u.whatsNewVersion), u.whatsNewEd, opts)
+	ui.Column().Key("page").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		editor.View(u.whatsNewEd, opts)
 	})
 }
 
 // whatsNewCorner draws the top-right toolbar controls while viewing the built-in
 // read-only release notes document.
-func (a *App) whatsNewCorner(c *ui.Context) {
+func (a *App) whatsNewCorner() {
+	c := ui.Current()
 	u := &a.updates
 	if !u.whatsNewOpen || u.whatsNewEd == nil {
 		return
@@ -848,105 +857,95 @@ func (a *App) whatsNewCorner(c *ui.Context) {
 	if ver == "" {
 		ver = Version
 	}
-	ui.Row(c.Key("whats-new-corner")).Gap(4).AlignItems(ui.Center).Children(func() {
+	ui.Row().Key("whats-new-corner").Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 		if a.pageZoom() != prefs.DefaultPageZoom {
-			a.pageZoomButton(c, nil)
+			a.pageZoomButton(nil)
 		}
-		a.pageWidthButton(c, nil)
-		find := iconButton(c, "whats-new-find", iconSearch, i18n.T("在文档中查找"), i18n.T("在文档中查找")+"  ⌘F", false)
+		a.pageWidthButton(nil)
+		find := iconButton("whats-new-find", iconSearch, i18n.T("在文档中查找"), i18n.T("在文档中查找")+"  ⌘F", false)
 		if _, open := u.whatsNewEd.FindQuery(); open {
-			find.Background(glass(t))
+			find.Style(style.Background(glass(t)))
 		}
-		if find.Clicked() {
+		find.OnClick(func() {
 			u.whatsNewEd.OpenFind(false)
-		}
-		ui.Row(c.Key("whats-new-ro-badge")).Height(22).PaddingX(7).Radius(6).Background(t.Text.Alpha(0.08)).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("只读")).FontSize(10.5).FontWeight(600).TextColor(t.TextMuted).NoWrap()
 		})
-		ghBtn := ui.ButtonBase(c.Key("whats-new-github")).Height(28).PaddingX(10).Radius(8).Center().
-			Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(i18n.T("在 GitHub 查看")).
+		ui.Row().Key("whats-new-ro-badge").Style(style.Height(22), style.Padding(0, 7, 0, 7), style.Radius(6), style.Background(style.Palette.Text.Alpha(0.08)), style.Align(style.Center)).Children(func() {
+			ui.Text(i18n.T("只读")).Style(style.FontSize(10.5), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
+		})
+		ghBtn := ui.ButtonBase().Key("whats-new-github").Style(style.Height(28), style.Padding(0, 10, 0, 10), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Role(ui.RoleLink).Label(i18n.T("在 GitHub 查看")).
 			Tooltip(i18n.T("在 GitHub 查看"))
-		if ghBtn.Hovered() {
-			ghBtn.Background(hoverFill(t))
-		} else if a.split == nil {
-			ghBtn.Background(glass(t))
+		ghBtn.Style(style.Hover(style.Background(hoverFill(t))))
+		if a.split == nil {
+			ghBtn.Style(style.Background(glass(t)))
 		} else {
-			ghBtn.Background(t.Accent.Alpha(.14))
+			ghBtn.Style(style.Background(style.Palette.Accent.Alpha(.14)))
 		}
 		ghBtn.Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, iconExternalLink).FontSize(12.5).TextColor(t.Text)
-				ui.Text(c, i18n.T("在 GitHub 查看")).FontSize(12).FontWeight(500).TextColor(t.Text).NoWrap()
+			ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+				ui.Icon(iconExternalLink).Style(style.FontSize(12.5), style.TextColor(style.Palette.Text))
+				ui.Text(i18n.T("在 GitHub 查看")).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(style.Palette.Text), style.NoWrap(true))
 			})
 		})
-		if ghBtn.Clicked() {
+		ghBtn.OnClick(func() {
 			a.openUpdatePage(update.ReleaseURL(ver))
-		}
-		if iconButton(c, "whats-new-close", iconX, i18n.T("关闭更新日志"), i18n.T("关闭更新日志"), false).Clicked() {
+		})
+		iconButton("whats-new-close", iconX, i18n.T("关闭更新日志"), i18n.T("关闭更新日志"), false).OnClick(func() {
 			a.closeWhatsNew()
-		}
+		})
 	})
 }
 
-func sponsorEditorialCopy(c *ui.Context, sl sponsorLook, centered bool) {
-	align := ui.Start
-	textAlign := ui.Start
+func sponsorEditorialCopy(sl sponsorLook, centered bool) {
+	align := style.Start
+	textAlign := style.Start
 	if centered {
-		align = ui.Center
-		textAlign = ui.Center
+		align = style.Center
+		textAlign = style.Center
 	}
-	ui.Column(c.Key("sponsor-copy")).FillWidth().AlignItems(align).Children(func() {
-		ui.Row(c.Key("sponsor-pill")).Padding(5, 12).Gap(6).Radius(99).AlignItems(ui.Center).
-			Background(sl.pillBg).Border(1, sl.pillRim).Children(func() {
-			ui.Icon(c, iconCoffee).FontSize(13).TextColor(sl.pillInk)
-			ui.Text(c, i18n.T("请我喝杯咖啡")).FontSize(12).FontWeight(600).TextColor(sl.pillInk).SingleLine()
+	ui.Column().Key("sponsor-copy").Style(style.Width(style.Fill), style.Align(align)).Children(func() {
+		ui.Row().Key("sponsor-pill").Style(style.Padding(5, 12), style.Gap(6), style.Radius(99), style.Align(style.Center), style.Background(sl.pillBg), style.BorderWidth(1), style.BorderColor(sl.pillRim)).Children(func() {
+			ui.Icon(iconCoffee).Style(style.FontSize(13), style.TextColor(sl.pillInk))
+			ui.Text(i18n.T("请我喝杯咖啡")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(sl.pillInk), style.SingleLine(true))
 		})
 
-		ui.Text(c, i18n.T("喜欢 ArcMD 吗？")).Margin(14, 0, 0, 0).FontSize(22).FontWeight(700).
-			TextColor(sl.title).TextAlign(textAlign)
+		ui.Text(i18n.T("喜欢 ArcMD 吗？")).Style(style.Margin(14, 0, 0, 0), style.FontSize(22), style.FontWeight(700), style.TextColor(sl.title), style.TextAlign(textAlign))
 
-		ui.Box(c.Key("sponsor-wave")).Margin(3, 0, 0, 0).Size(142, 8).Draw(func(pt *ui.Painter, r ui.Rect) {
+		ui.Box().Key("sponsor-wave").Style(style.Margin(3, 0, 0, 0)).Style(style.Width(142), style.Height(8)).Draw(func(pt *ui.Painter, r ui.Rect) {
 			paintSponsorWave(pt, r, sl.wave)
 		})
 
-		ui.Text(c, i18n.T("ArcMD 由个人用心打磨，永久开源免费。\n如果它让你的写作更顺手，欢迎微信扫码赞赏，\n为下一次 120 Hz 的更新添一点灵感与温暖。")).
-			Margin(14, 0, 0, 0).FillWidth().FontSize(13).LineHeight(1.7).
-			TextColor(sl.body).TextAlign(textAlign)
+		ui.Text(i18n.T("ArcMD 由个人用心打磨，永久开源免费。\n如果它让你的写作更顺手，欢迎微信扫码赞赏，\n为下一次 120 Hz 的更新添一点灵感与温暖。")).
+			Style(style.Margin(14, 0, 0, 0), style.Width(style.Fill), style.FontSize(13), style.LineHeight(1.7), style.TextColor(sl.body), style.TextAlign(textAlign))
 
-		chips := ui.Row(c.Key("sponsor-chips")).Margin(20, 0, 0, 0).Gap(10).AlignItems(ui.Center).Wrap()
+		chips := ui.Row().Key("sponsor-chips").Style(style.Margin(20, 0, 0, 0), style.Gap(10), style.Align(style.Center), style.Wrap(true))
 		if centered {
-			chips.Justify(ui.Center)
+			chips.Style(style.Justify(style.Center))
 		}
 		chips.Children(func() {
-			ui.Row(c.Key("sponsor-wechat-chip")).Padding(5, 12, 5, 9).Gap(6).Radius(99).AlignItems(ui.Center).
-				Background(sl.chipBg).Border(1, sl.chipRim).Children(func() {
-				ui.Box(c.Key("sponsor-wechat-icon")).Size(16, 16).Draw(func(pt *ui.Painter, r ui.Rect) {
+			ui.Row().Key("sponsor-wechat-chip").Style(style.Padding(5, 12, 5, 9), style.Gap(6), style.Radius(99), style.Align(style.Center), style.Background(sl.chipBg), style.BorderWidth(1), style.BorderColor(sl.chipRim)).Children(func() {
+				ui.Box().Key("sponsor-wechat-icon").Style(style.Width(16), style.Height(16)).Draw(func(pt *ui.Painter, r ui.Rect) {
 					paintWeChatBadge(pt, r, sl.wechatBg)
 				})
-				ui.Text(c, i18n.T("微信赞赏码")).FontSize(12).FontWeight(600).TextColor(sl.wechatInk).SingleLine()
+				ui.Text(i18n.T("微信赞赏码")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(sl.wechatInk), style.SingleLine(true))
 			})
 
-			ui.Row(c.Key("sponsor-author-chip")).Padding(5, 14).Radius(99).AlignItems(ui.Center).
-				Background(sl.chipBg).Border(1, sl.chipRim).Children(func() {
-				ui.Text(c, "Cizai_").Font("monospace").FontSize(11.5).FontWeight(500).TextColor(sl.chipInk).SingleLine()
+			ui.Row().Key("sponsor-author-chip").Style(style.Padding(5, 14), style.Radius(99), style.Align(style.Center), style.Background(sl.chipBg), style.BorderWidth(1), style.BorderColor(sl.chipRim)).Children(func() {
+				ui.Text("Cizai_").Style(style.Font("monospace"), style.FontSize(11.5), style.FontWeight(500), style.TextColor(sl.chipInk), style.SingleLine(true))
 			})
 		})
 	})
 }
 
-func sponsorQRTray(c *ui.Context, sl sponsorLook, qrSize float32) {
+func sponsorQRTray(sl sponsorLook, qrSize float32) {
 	trayW := qrSize + 22
-	tray := ui.Column(c.Key("sponsor-tray")).Width(trayW).Padding(10, 10, 12, 10).Radius(18).
-		Background(white).Border(1, sl.trayRim).Shadow(0, 4, 14, 0, sl.trayShadow).
-		AlignItems(ui.Center).Shrink(0)
+	tray := ui.Column().Key("sponsor-tray").Style(style.Width(trayW), style.Padding(10, 10, 12, 10), style.Radius(18), style.Background(white), style.BorderWidth(1), style.BorderColor(sl.trayRim), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: sl.trayShadow}), style.Align(style.Center), style.NoShrink(true))
 	tray.Children(func() {
-		ui.Box(c.Key("sponsor-qr-wrap")).Size(qrSize, qrSize).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		ui.Box().Key("sponsor-qr-wrap").Style(style.Width(qrSize), style.Height(qrSize)).DrawOver(func(pt *ui.Painter, r ui.Rect) {
 			paintQRBrackets(pt, r, sl.bracket)
 		}).Children(func() {
-			ui.Image(c, sponsorQRBitmap()).Size(qrSize, qrSize)
+			ui.Image(sponsorQRBitmap()).Style(style.Width(qrSize), style.Height(qrSize))
 		})
-		ui.Text(c, i18n.T("微信扫一扫 · 赞赏作者")).Margin(4, 0, 0, 0).FontSize(11.5).FontWeight(500).
-			TextColor(sl.scanHint).SingleLine()
+		ui.Text(i18n.T("微信扫一扫 · 赞赏作者")).Style(style.Margin(4, 0, 0, 0), style.FontSize(11.5), style.FontWeight(500), style.TextColor(sl.scanHint), style.SingleLine(true))
 	})
 }
 
@@ -961,10 +960,10 @@ func paintSponsorCardBg(pt *ui.Painter, r ui.Rect, look spaceLook, sl sponsorLoo
 	} else {
 		pt.Fill(r, sl.fallbackBg, radius)
 	}
-	pt.Stroke(r, sl.border, radius, 1)
+	pt.Border(r, sl.border, 1, radius)
 }
 
-func paintSponsorWave(pt *ui.Painter, r ui.Rect, c ui.Color) {
+func paintSponsorWave(pt *ui.Painter, r ui.Rect, c style.Color) {
 	path := &ui.Path{}
 	path.MoveTo(r.X+1, r.Y+4.5)
 	path.QuadTo(r.X+24, r.Y+1.5, r.X+48, r.Y+4.2)
@@ -973,7 +972,7 @@ func paintSponsorWave(pt *ui.Painter, r ui.Rect, c ui.Color) {
 	pt.StrokePath(path, 2.2, c)
 }
 
-func paintWeChatBadge(pt *ui.Painter, r ui.Rect, bg ui.Color) {
+func paintWeChatBadge(pt *ui.Painter, r ui.Rect, bg style.Color) {
 	pt.Fill(r, bg, r.W/2)
 	path := &ui.Path{}
 	path.MoveTo(r.X+4.5, r.Y+8.3)
@@ -982,7 +981,7 @@ func paintWeChatBadge(pt *ui.Painter, r ui.Rect, bg ui.Color) {
 	pt.StrokePath(path, 1.6, white)
 }
 
-func paintQRBrackets(pt *ui.Painter, r ui.Rect, c ui.Color) {
+func paintQRBrackets(pt *ui.Painter, r ui.Rect, c style.Color) {
 	const inset float32 = 2
 	const arm float32 = 10
 	const rad float32 = 3

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,26 +21,35 @@ type qaBotState struct {
 // qaGhostAvatar is BotAvatar type="ghost" size={32}, with the default
 // idle behavior. Its native rig follows the pointer within three head
 // widths and jumps on click. State belongs to the turn, not the UI tree.
-func qaGhostAvatar(c *ui.Context, s *qaBotState) ui.Element {
+func qaGhostAvatar(s *qaBotState, pointer func() (float32, float32, bool)) ui.Element {
+	c := ui.Current()
 	if !s.initialized {
 		s.motion = newBotMotion(.32, botIdle)
 		s.initialized = true
 	}
 	reduced := c.Preferences().ReduceMotion
-	px, py, inside := c.Root().PointerPosition()
-	box := ui.Box(c.Key("qa-ghost-avatar")).Size(qaBotSize, qaBotSize).Shrink(0).Radius(8).
-		Focusable().Role(ui.RoleButton).Label(i18n.T("小幽灵，点击跳跃")).Cursor(ui.CursorPointer)
-	if box.Focused() {
-		box.Border(1, c.Theme().Accent)
-	}
-	if box.Clicked() && !reduced {
-		s.motion.poke()
-	}
+
+	box := ui.Box().Key("qa-ghost-avatar").Style(style.Width(qaBotSize), style.Height(qaBotSize)).Style(style.NoShrink(true), style.Radius(8), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("小幽灵，点击跳跃"))
+	box.Style(style.Focused(style.BorderWidth(1), style.BorderColor(style.Palette.Accent)))
+	ui.Effect(func() {
+		reduced = c.Preferences().ReduceMotion
+		if !reduced {
+			pointer()
+		}
+		box.Repaint()
+	})
+	box.OnClick(func() {
+		if !reduced {
+			s.motion.poke()
+			box.Repaint()
+		}
+	})
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		px, py, inside := pointer()
 		now := p.Now()
 		pose := botRestPose(s.motion.state)
 		if !reduced {
-			dx, dy := (float64(px-r.X)-16)/qaBotSize, (float64(py-r.Y)-16)/qaBotSize
+			dx, dy := (float64(px-box.Bounds().X)-16)/qaBotSize, (float64(py-box.Bounds().Y)-16)/qaBotSize
 			d := math.Hypot(dx, dy)
 			strength := botClamp(1-(d-1)/2, 0, 1)
 			if !inside {
@@ -52,9 +62,9 @@ func qaGhostAvatar(c *ui.Context, s *qaBotState) ui.Element {
 			}
 			pose = s.motion.pose
 			if s.motion.activeMotion() {
-				p.AnimationFrame()
+				p.RepaintNext()
 			} else {
-				p.After(s.motion.nextWakeDelay())
+				p.RepaintAfter(s.motion.nextWakeDelay())
 			}
 		}
 		s.last = now

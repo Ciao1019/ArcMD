@@ -17,7 +17,7 @@ func TestMultilinePasteCaretAndContinuedTyping(t *testing.T) {
 		for _, format := range []string{"native", "html", "markdown", "plain", "crlf"} {
 			t.Run(fmt.Sprintf("%s/width-%d", format, width), func(t *testing.T) {
 				e, tt := newTester(first + "\n\n" + last)
-				tt.SetSize(width, 650)
+				tt.Resize(float32(width), 650)
 				focus(e, tt)
 				tt.Key(ui.Cmd, ui.KeyA)
 				if got := e.Selection().Range; got != (ui.TextInputRange{Start: 0, End: ui.UTF16Len(first)}) {
@@ -187,9 +187,9 @@ func TestBodyContextMenuClipboardAndSelection(t *testing.T) {
 	if !ok {
 		t.Fatal("missing bounds for selection start")
 	}
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
 	for _, want := range []string{"加粗", "斜体", "下划线", "删除线", "行内代码", "添加链接", "清除样式", "剪切", "复制", "粘贴", "粘贴为纯文本", "插入元素", "全选"} {
-		if _, ok := tt.Access(want); !ok {
+		if _, ok := tt.AccessNamed(want); !ok {
 			t.Fatalf("context menu missing %q", want)
 		}
 	}
@@ -205,7 +205,7 @@ func TestBodyContextMenuClipboardAndSelection(t *testing.T) {
 	}
 
 	// Cut via right-click context menu removes the selected text.
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
 	if err := tt.Click("剪切"); err != nil {
 		t.Fatalf("click 剪切: %v", err)
 	}
@@ -217,11 +217,11 @@ func TestBodyContextMenuClipboardAndSelection(t *testing.T) {
 	}
 
 	// With no selection, Cut and Copy are disabled, while Paste works at the right-clicked location.
-	tt.RightClickAt(rect.X+4, rect.Y+rect.H/2)
-	if info, ok := tt.Access("复制"); !ok || !info.Disabled {
+	tt.RightClickAt(ui.Point{X: rect.X + 4, Y: rect.Y + rect.H/2})
+	if info, ok := tt.AccessNamed("复制"); !ok || !info.Disabled {
 		t.Fatalf("expected 复制 to be disabled with empty selection, got ok=%v info=%+v", ok, info)
 	}
-	if info, ok := tt.Access("剪切"); !ok || !info.Disabled {
+	if info, ok := tt.AccessNamed("剪切"); !ok || !info.Disabled {
 		t.Fatalf("expected 剪切 to be disabled with empty selection, got ok=%v info=%+v", ok, info)
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -236,7 +236,7 @@ func TestBodyContextMenuClipboardAndSelection(t *testing.T) {
 	if !ok {
 		t.Fatal("missing bounds for end of first line")
 	}
-	tt.RightClickAt(caretRect.X+2, caretRect.Y+caretRect.H/2)
+	tt.RightClickAt(ui.Point{X: caretRect.X + 2, Y: caretRect.Y + caretRect.H/2})
 	if err := tt.Click("粘贴"); err != nil {
 		t.Fatalf("click 粘贴: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestBodyContextMenuClipboardAndSelection(t *testing.T) {
 	if !ok {
 		t.Fatal("missing bounds for start of document")
 	}
-	tt.RightClickAt(topRect.X+2, topRect.Y+topRect.H/2)
+	tt.RightClickAt(ui.Point{X: topRect.X + 2, Y: topRect.Y + topRect.H/2})
 	if err := tt.Click("粘贴为纯文本"); err != nil {
 		t.Fatalf("click 粘贴为纯文本: %v", err)
 	}
@@ -266,7 +266,7 @@ func TestBodyContextMenuClipboardAndSelection(t *testing.T) {
 	}
 
 	// Select All via context menu selects the entire document in one step.
-	tt.RightClickAt(topRect.X+2, topRect.Y+topRect.H/2)
+	tt.RightClickAt(ui.Point{X: topRect.X + 2, Y: topRect.Y + topRect.H/2})
 	if err := tt.Click("全选"); err != nil {
 		t.Fatalf("click 全选: %v", err)
 	}
@@ -277,14 +277,14 @@ func TestBodyContextMenuClipboardAndSelection(t *testing.T) {
 	// Read-only mode exposes Copy and Select All, and hides mutating actions.
 	e.ReadOnly = true
 	tt.Frame()
-	tt.RightClickAt(topRect.X+2, topRect.Y+topRect.H/2)
+	tt.RightClickAt(ui.Point{X: topRect.X + 2, Y: topRect.Y + topRect.H/2})
 	for _, want := range []string{"复制", "全选"} {
-		if _, ok := tt.Access(want); !ok {
+		if _, ok := tt.AccessNamed(want); !ok {
 			t.Fatalf("read-only menu missing %q", want)
 		}
 	}
 	for _, hidden := range []string{"剪切", "粘贴", "粘贴为纯文本", "加粗", "斜体", "清除样式", "插入元素", "清除背景"} {
-		if _, ok := tt.Access(hidden); ok {
+		if _, ok := tt.AccessNamed(hidden); ok {
 			t.Fatalf("read-only menu should not include %q", hidden)
 		}
 	}
@@ -300,9 +300,11 @@ func TestSpreadsheetPasteOverPNGAndImagePastePreserved(t *testing.T) {
 	fakePNG := []byte("\x89PNG\r\n\x1a\nfake")
 	newPasteTester := func(markdown string, onImage func([]byte)) (*Editor, *ui.Tester) {
 		e := New(markdown)
-		tt := ui.NewTester(func(c *ui.Context) {
-			w, _ := c.Size()
-			View(c, e, Options{Width: w, Theme: c.Theme(), PasteImage: onImage})
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+
+			w := c.Size().Get().Width
+			View(e, Options{Width: w, Theme: c.Theme(), PasteImage: onImage})
 		}, 900, 650)
 		tt.Frame()
 		focus(e, tt)

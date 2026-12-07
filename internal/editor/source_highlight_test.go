@@ -5,6 +5,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,12 +39,12 @@ func TestSourceHighlightRangesBoundsAndTokens(t *testing.T) {
 
 	pg := pageOf(Page{}, ui.LightTheme())
 	pg.Tokens = CodeTokens{
-		Comment:  ui.Hex("#6A737D"),
-		Keyword:  ui.Hex("#D73A49"),
-		String:   ui.Hex("#032F62"),
-		Number:   ui.Hex("#005CC5"),
-		Type:     ui.Hex("#6F42C1"),
-		Function: ui.Hex("#22863A"),
+		Comment:  s.Hex("#6A737D"),
+		Keyword:  s.Hex("#D73A49"),
+		String:   s.Hex("#032F62"),
+		Number:   s.Hex("#005CC5"),
+		Type:     s.Hex("#6F42C1"),
+		Function: s.Hex("#22863A"),
 	}
 
 	var cache SourceHighlightCache
@@ -54,14 +55,14 @@ func TestSourceHighlightRangesBoundsAndTokens(t *testing.T) {
 	}
 
 	runes := []rune(src)
-	hasColor := map[ui.Color]bool{}
+	hasColor := map[s.Color]bool{}
 	for _, r := range all {
 		if r.Start < 0 || r.End <= r.Start || r.End > totalRunes {
 			t.Fatalf("out-of-bounds range %+v (totalRunes=%d)", r, totalRunes)
 		}
 		hasColor[r.Color] = true
 	}
-	for name, col := range map[string]ui.Color{
+	for name, col := range map[string]s.Color{
 		"keyword":  pg.Tokens.Keyword,
 		"comment":  pg.Tokens.Comment,
 		"string":   pg.Tokens.String,

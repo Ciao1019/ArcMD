@@ -1,13 +1,14 @@
 package app
 
 import (
-	"github.com/Ciao1019/ArcMD/internal/vault"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
+	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,8 +25,8 @@ func pressRow(t *testing.T, a *App, tt *ui.Tester, rel string) (float32, float32
 	for _, r := range a.rows {
 		if r.rel == rel {
 			x, y := r.r.X+20, r.r.Y+r.r.H/2
-			tt.Press(x, y)
-			tt.Move(x, y+6)
+			tt.Press(ui.Point{X: x, Y: y}, 0)
+			tt.MoveTo(ui.Point{X: x, Y: y + 6})
 			tt.Frame()
 			return x, y + 6
 		}
@@ -38,7 +39,7 @@ func pressRow(t *testing.T, a *App, tt *ui.Tester, rel string) (float32, float32
 func glide(tt *ui.Tester, x0, y0, x1, y1 float32) {
 	for i := 1; i <= 6; i++ {
 		k := float32(i) / 6
-		tt.Move(x0+(x1-x0)*k, y0+(y1-y0)*k)
+		tt.MoveTo(ui.Point{X: x0 + (x1-x0)*k, Y: y0 + (y1-y0)*k})
 		tt.Frame()
 	}
 }
@@ -47,13 +48,14 @@ func TestMoveToSpaceMenu(t *testing.T) {
 	a, tt := newTestApp(t)
 	home := a.state.ActiveSpace()
 	work := a.state.Add("Work", t.TempDir())
+	a.modelChanged()
 	tt.Frame()
 	tt.Advance(time.Second)
 	if err := tt.RightClick("Ideas"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("移到空间", work.Icon+" Work"); err != nil {
-		t.Fatalf("%v; menu %q", err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "移到空间", work.Icon+" Work"); err != nil {
+		t.Fatalf("%v; menu %q", err, uitest.Menu(tt))
 	}
 	tt.Frame()
 	if exists(home, "Journal/Ideas.md") || !exists(work, "Ideas.md") {
@@ -91,6 +93,7 @@ func TestDragOntoSpaceIcon(t *testing.T) {
 	a, tt := newTestApp(t)
 	home := a.state.ActiveSpace()
 	work := a.state.Add("Work", t.TempDir())
+	a.modelChanged()
 	tt.Frame()
 	tt.Advance(time.Second)
 	icon, ok := tt.Find("切换到 Work")
@@ -102,7 +105,7 @@ func TestDragOntoSpaceIcon(t *testing.T) {
 	if a.spaceSpring.id != work.ID {
 		t.Fatal("the icon does not take the drag")
 	}
-	tt.Release(icon.X+icon.W/2, icon.Y+icon.H/2)
+	tt.Release(ui.Point{X: icon.X + icon.W/2, Y: icon.Y + icon.H/2})
 	tt.Frame()
 	if !exists(work, "Ideas.md") || exists(home, "Journal/Ideas.md") || a.state.ActiveSpace() != home {
 		t.Fatal("letting go on the icon did not move the document there")
@@ -114,6 +117,7 @@ func TestDragHoldsOnSpaceIconThenDrops(t *testing.T) {
 	home := a.state.ActiveSpace()
 	work := a.state.Add("Work", t.TempDir())
 	os.MkdirAll(filepath.Join(work.Root, "Inbox"), 0o755)
+	a.modelChanged()
 	tt.Frame()
 	tt.Advance(time.Second)
 	icon, _ := tt.Find("切换到 Work")
@@ -142,7 +146,7 @@ func TestDragHoldsOnSpaceIconThenDrops(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 	inbox = row()
-	tt.Move(inbox.X+40, inbox.Y+inbox.H/2)
+	tt.MoveTo(ui.Point{X: inbox.X + 40, Y: inbox.Y + inbox.H/2})
 	tt.Frame()
 	if a.carried == nil || a.carried.rel != "Journal/Ideas.md" {
 		t.Fatal("the drag from Personal is not carried into Work")
@@ -150,7 +154,7 @@ func TestDragHoldsOnSpaceIconThenDrops(t *testing.T) {
 	if d := a.listDrop; d == nil || d.kind != dropInto || d.parent != "Inbox" {
 		t.Fatalf("drop over Inbox = %+v", a.listDrop)
 	}
-	tt.Release(inbox.X+40, inbox.Y+inbox.H/2)
+	tt.Release(ui.Point{X: inbox.X + 40, Y: inbox.Y + inbox.H/2})
 	tt.Frame()
 	if !exists(work, "Inbox/Ideas.md") || exists(home, "Journal/Ideas.md") {
 		t.Fatal("the document did not land in Work's Inbox")

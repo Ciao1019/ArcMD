@@ -24,6 +24,7 @@ func switchApp(t *testing.T) (*App, *ui.Tester) {
 			sp.Theme.Noise = 0
 		}
 	}
+	a.sidebarChanged()
 	tt.Frame()
 	return a, tt
 }
@@ -64,20 +65,20 @@ func TestPagerSpring(t *testing.T) {
 	if a.pager.spring == nil || a.pager.spring.index != 2 {
 		t.Fatalf("no spring: %+v", a.pager.spring)
 	}
-	if got := a.pagerShown(tt.Now()); got > 0.01 {
+	if got := a.pagerShown(a.pager.spring.start); got > 0.01 {
 		t.Fatalf("the strip starts at %v, want 0", got)
 	}
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if got := a.pagerShown(tt.Now()); got <= 0.3 || got >= 2 {
+	if got := a.pagerShown(a.services.Now()); got <= 0.3 || got >= 2 {
 		t.Fatalf("after 100ms the strip shows %v", got)
 	}
-	if !tt.FramePending() {
+	if !tt.FrameRequested() {
 		t.Fatal("the spring asks for no next frame")
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	if a.pager.spring != nil || a.pagerShown(tt.Now()) != 2 {
+	if a.pager.spring != nil || a.pagerShown(a.services.Now()) != 2 {
 		t.Fatalf("not settled: %+v", a.pager.spring)
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -98,13 +99,13 @@ func TestPagerSwipe(t *testing.T) {
 		tt.Advance(swipeLift + time.Millisecond)
 		tt.Frame()
 	}
-	tt.Scroll(x, y, 40, 0)
+	tt.Scroll(ui.Point{X: x, Y: y}, 40, 0)
 	tt.Frame()
 	if a.pager.swipe <= 0 || active(a) != "Personal" {
 		t.Fatalf("under the fingers: swipe %v in %s", a.pager.swipe, active(a))
 	}
-	tt.Scroll(x, y, 40, 0)
-	tt.Scroll(x, y, 60, 0)
+	tt.Scroll(ui.Point{X: x, Y: y}, 40, 0)
+	tt.Scroll(ui.Point{X: x, Y: y}, 60, 0)
 	lift()
 	if active(a) != "Work" || a.pager.swipe != 0 || a.pager.spring == nil {
 		t.Fatalf("past half way: in %s, swipe %v, spring %v", active(a), a.pager.swipe, a.pager.spring)
@@ -113,7 +114,7 @@ func TestPagerSwipe(t *testing.T) {
 	tt.Frame()
 
 	// A short swipe goes back.
-	tt.Scroll(x, y, 50, 0)
+	tt.Scroll(ui.Point{X: x, Y: y}, 50, 0)
 	lift()
 	if active(a) != "Work" {
 		t.Fatalf("a short swipe switched to %s", active(a))
@@ -125,7 +126,7 @@ func TestPagerSwipe(t *testing.T) {
 	tt.Key(ui.Ctrl, ui.Key1)
 	tt.Advance(time.Second)
 	tt.Frame()
-	tt.Scroll(x, y, -400, 0)
+	tt.Scroll(ui.Point{X: x, Y: y}, -400, 0)
 	if a.pager.swipe >= 0 || a.pager.swipe < -0.3 {
 		t.Fatalf("the rubber band: %v", a.pager.swipe)
 	}
@@ -137,8 +138,8 @@ func TestPagerSwipe(t *testing.T) {
 	}
 
 	// Down first, the list scrolls.
-	tt.Scroll(x, y, 2, 30)
-	tt.Scroll(x, y, 200, 0)
+	tt.Scroll(ui.Point{X: x, Y: y}, 2, 30)
+	tt.Scroll(ui.Point{X: x, Y: y}, 200, 0)
 	if a.pager.swipe != 0 {
 		t.Fatal("a vertical scroll paged")
 	}
@@ -147,11 +148,11 @@ func TestPagerSwipe(t *testing.T) {
 // A fast flick lands on the next page however short it is, and the
 // momentum after the fingers lift moves nothing.
 func TestPagerFlick(t *testing.T) {
-	a, tt := switchApp(t)
-	now := tt.Now()
+	a, _ := switchApp(t)
+	now := a.services.Now()
 	ev := func(dx float32, momentum bool) {
 		now = now.Add(8 * time.Millisecond)
-		a.pagerScroll(ui.InputEvent{Kind: ui.InputScroll, DX: dx, Precise: true, Momentum: momentum, Time: now})
+		a.pagerScroll(ui.ScrollEvent{DX: dx, Precise: true, Momentum: momentum}, now)
 	}
 	for range 4 {
 		ev(20, false)
@@ -174,6 +175,7 @@ func TestPagerFlick(t *testing.T) {
 func TestPagerTint(t *testing.T) {
 	a, tt := switchApp(t)
 	a.pager.swipe = 0.5
+	a.modelChanged()
 	tt.Frame()
 	x := lookOf(space.ThemeOf(a.state.Spaces[0]), false).stops[0]
 	y := lookOf(space.ThemeOf(a.state.Spaces[1]), false).stops[0]
@@ -193,6 +195,7 @@ func TestPagerKeepsDocumentTagPaletteStable(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(to.Root, to.LastOpen), []byte("# Tags\n\nAn inline #tag.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	a.modelChanged()
 	tt.Frame()
 	fromPalette := a.pageStyle(a.paperDark).Tags
 	fromTint := a.look.stops[0]
@@ -203,7 +206,7 @@ func TestPagerKeepsDocumentTagPaletteStable(t *testing.T) {
 		t.Fatal("test spaces must have different tag palettes")
 	}
 
-	tt.Scroll(100, 400, 150, 0)
+	tt.Scroll(ui.Point{X: 100, Y: 400}, 150, 0)
 	if a.state.ActiveSpace() != from || !a.pager.moving() || a.look.stops[0] == fromTint {
 		t.Fatal("the moving sidebar should mix the chrome before committing the swipe")
 	}
@@ -253,7 +256,7 @@ func TestSpaceFolderGone(t *testing.T) {
 func TestSpaceSlideSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the space switch")
 	a, tt := libraryApp(t)
-	tt.SetSize(1240, 700)
+	tt.Resize(1240, 700)
 	for _, f := range []float32{0.33, 0.66} {
 		a.pager.swipe = f
 		tt.Frame()
@@ -329,7 +332,7 @@ func TestPagerLookContinuous(t *testing.T) {
 // them, rather than fading away halfway, where the two would cancel out.
 func TestGrainKeepsStrengthWhilePaging(t *testing.T) {
 	a, tt := libraryApp(t)
-	tt.SetSize(1200, 700)
+	tt.Resize(1200, 700)
 	for i, appearance := range []string{space.AppearanceLight, space.AppearanceDark} {
 		th := space.ThemeOf(a.state.Spaces[i])
 		th.Appearance, th.Noise = appearance, 1

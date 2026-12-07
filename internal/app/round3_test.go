@@ -14,6 +14,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/ui"
 )
 
 func writeTestPNGFile(t *testing.T, path string, w, h int) {
@@ -119,7 +120,7 @@ func TestPreviewLazyTruncationAndModeSyncCrossFade(t *testing.T) {
 	a.doc.ed.SetSelection(leaf40.Start, leaf40.Start)
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
-	a.doc.toggleMode()
+	a.toggleSource()
 	tt.Frame()
 	if !a.doc.source || a.doc.previewCaret <= 0 {
 		t.Fatalf("toggleMode to Markdown did not map reading offset: source=%v caret=%d", a.doc.source, a.doc.previewCaret)
@@ -129,7 +130,7 @@ func TestPreviewLazyTruncationAndModeSyncCrossFade(t *testing.T) {
 	}
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	a.doc.toggleMode()
+	a.toggleSource()
 	tt.Frame()
 	if a.doc.source {
 		t.Fatal("second toggleMode did not return to rich editor")
@@ -191,7 +192,7 @@ func TestQAJumpLatestAndCitationPreview(t *testing.T) {
 	if !ok {
 		t.Fatal("inline citation chip not found")
 	}
-	tt.Move(citeBounds.X+citeBounds.W/2, citeBounds.Y+citeBounds.H/2)
+	tt.MoveTo(ui.Point{X: citeBounds.X + citeBounds.W/2, Y: citeBounds.Y + citeBounds.H/2})
 	tt.Advance(140 * time.Millisecond)
 	if !s.preview.open || s.preview.part != 1 {
 		t.Fatalf("hovering inline citation at %+v did not open preview: %+v", citeBounds, s.preview)
@@ -199,14 +200,14 @@ func TestQAJumpLatestAndCitationPreview(t *testing.T) {
 	if !tt.HasText("Latency Budget") || !tt.HasText("Frame time stays below 4ms under load.") {
 		t.Fatalf("inline citation hover preview card did not display section and excerpt: %v", tt.Texts())
 	}
-	tt.Move(10, 10)
+	tt.MoveTo(ui.Point{X: 10, Y: 10})
 	tt.Advance(110 * time.Millisecond)
 	if tt.HasText("Latency Budget") {
 		t.Fatal("citation preview did not dismiss after moving pointer off chip")
 	}
 
 	// Scroll up inside QA list: "回到最新" pill appears without shifting paragraph anchors, and clicking it jumps back to end.
-	tt.Scroll(1050, 350, 0, -900)
+	tt.Scroll(ui.Point{X: 1050, Y: 350}, 0, -900)
 	tt.Frame()
 	if !tt.HasText("回到最新") {
 		t.Fatal("scrolling up in QA did not surface 回到最新 pill")

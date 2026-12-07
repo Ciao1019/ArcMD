@@ -51,7 +51,7 @@ func pageY(t *testing.T, d *document, id string) float32 {
 	if !ok {
 		t.Fatalf("no place for block %s of %s", id, d.rel)
 	}
-	return r.Y - d.ed.Scroll.Y
+	return r.Y - d.ed.Scroll.Y()
 }
 
 func atTopOfPage(t *testing.T, d *document, id string) bool {
@@ -82,21 +82,22 @@ func TestFollowLinkJumpsToHeading(t *testing.T) {
 		if !ok {
 			t.Fatal("no bounds for the link")
 		}
-		return surface.X + r.X + 2, surface.Y + r.Y + r.H/2 - a.doc.ed.Scroll.Y
+		return surface.X + r.X + 2, surface.Y + r.Y + r.H/2 - a.doc.ed.Scroll.Y()
 	}
 
 	x, y := jump()
-	tt.ClickAtWith(ui.Cmd, x, y)
+	tt.Press(ui.Point{X: x, Y: y}, ui.Cmd)
+	tt.Release(ui.Point{X: x, Y: y})
 	settle(tt)
 	if a.doc.rel != "Guide.md" || !atTopOfPage(t, a.doc, target.ID) {
 		t.Fatalf("⌘-clicking the link left %s with the heading at %.0f", a.doc.rel, pageY(t, a.doc, target.ID))
 	}
 
 	// The popover closes over where the link leads.
-	a.doc.ed.Scroll.Y = 0
+	a.doc.ed.Scroll.SetY(0)
 	tt.Frame()
 	x, y = jump()
-	tt.ClickAt(x, y)
+	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
 	if !tt.HasText("编辑链接") {
 		t.Fatalf("clicking the link did not open its popover: %q", tt.Texts())
@@ -113,15 +114,15 @@ func TestFollowLinkJumpsToHeading(t *testing.T) {
 	}
 
 	// A heading that isn't there says so instead of doing nothing.
-	scroll := a.doc.ed.Scroll.Y
+	scroll := a.doc.ed.Scroll.Y()
 	a.notices = nil
 	a.followLink("#不存在")
 	if len(a.notices) == 0 || !strings.Contains(a.notices[len(a.notices)-1], "找不到链接目标") {
 		t.Fatalf("a link to a missing heading said nothing; notices %v", a.notices)
 	}
 	settle(tt)
-	if a.doc.ed.Scroll.Y != scroll {
-		t.Fatalf("a link to a missing heading scrolled from %.0f to %.0f", scroll, a.doc.ed.Scroll.Y)
+	if a.doc.ed.Scroll.Y() != scroll {
+		t.Fatalf("a link to a missing heading scrolled from %.0f to %.0f", scroll, a.doc.ed.Scroll.Y())
 	}
 }
 
@@ -147,7 +148,7 @@ func TestFollowLinkMatchesHeadings(t *testing.T) {
 		{"#WHAT'S NEW?", "What's New?"},
 		{"#重复", "重复"},
 	} {
-		a.doc.ed.Scroll.Y = 0
+		a.doc.ed.Scroll.SetY(0)
 		tt.Frame()
 		a.followLink(c.fragment)
 		settle(tt)
@@ -227,7 +228,7 @@ func TestFollowLinkOfOtherAddresses(t *testing.T) {
 	settle(tt)
 	a.followLink("#目标")
 	settle(tt)
-	scroll := a.doc.ed.Scroll.Y
+	scroll := a.doc.ed.Scroll.Y()
 
 	var opened string
 	a.openExternal = func(target string) { opened = target }
@@ -237,8 +238,8 @@ func TestFollowLinkOfOtherAddresses(t *testing.T) {
 		t.Fatalf("the web address opened as %q", opened)
 	}
 	a.followLink("#")
-	if len(a.notices) != 0 || a.doc.ed.Scroll.Y != scroll {
-		t.Fatalf("an empty fragment did something: notices %v, scroll %.0f then %.0f", a.notices, scroll, a.doc.ed.Scroll.Y)
+	if len(a.notices) != 0 || a.doc.ed.Scroll.Y() != scroll {
+		t.Fatalf("an empty fragment did something: notices %v, scroll %.0f then %.0f", a.notices, scroll, a.doc.ed.Scroll.Y())
 	}
 }
 
@@ -313,8 +314,8 @@ func TestFollowLinkWaitsForUnsavedPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle(tt)
-	if a.doc.rel != "Other.md" || a.doc.ed.Scroll.Y != 0 {
-		t.Fatalf("after giving up the link, %q shows at %.0f", a.doc.rel, a.doc.ed.Scroll.Y)
+	if a.doc.rel != "Other.md" || a.doc.ed.Scroll.Y() != 0 {
+		t.Fatalf("after giving up the link, %q shows at %.0f", a.doc.rel, a.doc.ed.Scroll.Y())
 	}
 
 	a.open("Guide.md")
@@ -337,7 +338,7 @@ func TestFollowLinkWaitsForUnsavedPrompt(t *testing.T) {
 func TestFollowLinkJumpsInDocumentWindow(t *testing.T) {
 	a, tt := newTestApp(t)
 	var made []*fakeWindow
-	a.newWindow = func(title string, view func(*ui.Context), close func() bool) windowHandle {
+	a.newWindow = func(title string, view func(), close func() bool) windowHandle {
 		w := &fakeWindow{title: title, view: view, close: close}
 		made = append(made, w)
 		return w

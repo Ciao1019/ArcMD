@@ -35,8 +35,8 @@ func dragTo(a *App, tt *ui.Tester, from, to string, f float32, over func()) {
 	}
 	s := row(from)
 	x0, y0 := s.X+20, s.Y+s.H/2
-	tt.Press(x0, y0)
-	tt.Move(x0, y0+6)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
+	tt.MoveTo(ui.Point{X: x0, Y: y0 + 6})
 	tt.Frame()
 	tt.Advance(time.Second) // the rows make room for the placeholder
 	tt.Frame()
@@ -45,14 +45,17 @@ func dragTo(a *App, tt *ui.Tester, from, to string, f float32, over func()) {
 	x1, y1 := g.X+20, g.Y+g.H*f
 	for i := 1; i <= 6; i++ {
 		k := float32(i) / 6
-		tt.Move(x0+(x1-x0)*k, y0+6+(y1-y0-6)*k)
+		tt.MoveTo(ui.Point{X: x0 + (x1-x0)*k, Y: y0 + 6 + (y1-y0-6)*k})
 		tt.Frame()
 	}
+	g = row(to)
+	x1, y1 = g.X+20, g.Y+g.H*f
+	tt.MoveTo(ui.Point{X: x1, Y: y1})
 	tt.Frame()
 	if over != nil {
 		over()
 	}
-	tt.Release(x1, y1)
+	tt.Release(ui.Point{X: x1, Y: y1})
 	tt.Frame()
 }
 
@@ -215,7 +218,7 @@ func TestSidebarSeamHoverDoesNotOpenInlineNewDoc(t *testing.T) {
 			alpha = r.r
 		}
 	}
-	tt.Move(alpha.X+40, alpha.Y+alpha.H+float32(rowGap)/2)
+	tt.MoveTo(ui.Point{X: alpha.X + 40, Y: alpha.Y + alpha.H + float32(rowGap)/2})
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -256,8 +259,8 @@ func TestListDragLiveSlotAndEscapeCancel(t *testing.T) {
 		}
 	}
 	x0, y0 := start.X+30, start.Y+start.H/2
-	tt.Press(x0, y0)
-	tt.Move(x0, y0-6)
+	tt.Press(ui.Point{X: x0, Y: y0}, 0)
+	tt.MoveTo(ui.Point{X: x0, Y: y0 - 6})
 	tt.Advance(240 * time.Millisecond)
 	tt.Frame()
 	var curY, goalY float32
@@ -272,7 +275,7 @@ func TestListDragLiveSlotAndEscapeCancel(t *testing.T) {
 	prevIdx := 3
 	for i := 1; i <= 12; i++ {
 		k := float32(i) / 12
-		tt.Move(x0, curY+(goalY-curY)*k)
+		tt.MoveTo(ui.Point{X: x0, Y: curY + (goalY-curY)*k})
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 		for _, r := range a.rows {
@@ -322,7 +325,7 @@ func TestDragSnapshot(t *testing.T) {
 	hold := func(name string, setup func(a *App), from, to string, f float32) {
 		t.Run(name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(900, 560)
+			tt.Resize(900, 560)
 			sp := a.state.ActiveSpace()
 			os.WriteFile(filepath.Join(sp.Root, "Alpha.md"), []byte("# A\n"), 0o644)
 			os.WriteFile(filepath.Join(sp.Root, "Roadmap.md"), []byte("# R\n"), 0o644)
@@ -345,8 +348,8 @@ func TestDragSnapshot(t *testing.T) {
 				}
 			}
 			x0, y0 := s.X+30, s.Y+s.H/2
-			tt.Press(x0, y0)
-			tt.Move(x0, y0-6)
+			tt.Press(ui.Point{X: x0, Y: y0}, 0)
+			tt.MoveTo(ui.Point{X: x0, Y: y0 - 6})
 			tt.Advance(260 * time.Millisecond)
 			tt.Frame()
 			var g ui.Rect
@@ -362,13 +365,13 @@ func TestDragSnapshot(t *testing.T) {
 			x1, y1 := g.X+38, g.Y+g.H*f
 			for i := 1; i <= 6; i++ {
 				k := float32(i) / 6
-				tt.Move(x0+(x1-x0)*k, (y0-6)+(y1-(y0-6))*k)
+				tt.MoveTo(ui.Point{X: x0 + (x1-x0)*k, Y: (y0 - 6) + (y1-(y0-6))*k})
 				tt.Frame()
 			}
 			tt.Advance(260 * time.Millisecond)
 			tt.Frame()
 			writePNG(t, filepath.Join(dir, name+".png"), tt.Image())
-			tt.Release(x1, y1)
+			tt.Release(ui.Point{X: x1, Y: y1})
 		})
 	}
 	hold("drag-between", func(a *App) { a.state.Favorites = nil; a.state.ActiveSpace().SetExpanded("Journal", false) }, "Welcome.md", "Alpha.md", 0.15)

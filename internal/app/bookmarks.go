@@ -10,7 +10,9 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/fuzzy"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -355,40 +357,30 @@ func (a *App) bookmarkResults(q string) []action {
 
 // bookmarkRow draws a bookmark's row in the command bar: its title, or the
 // field naming it while it is being renamed, and its menu.
-func (a *App) bookmarkRow(c *ui.Context, row ui.Element, act action) bool {
+func (a *App) bookmarkRow(row ui.Element, act action) bool {
 	p := &a.palette
 	b := *act.bookmark
-	a.contextMenu(c, row, func(m *ui.Menu) {
-		if menuItem(m, iconPencil, i18n.T("重命名…")).Chosen() {
+	a.contextMenu(row, func(m *editor.PopupMenu) {
+		menuItem(m, iconPencil, i18n.T("重命名…")).OnClick(func() {
 			p.renaming, p.renameOn, p.newLabel, p.renameFocused = b, true, b.Label, false
-		}
-		if menuDangerItem(m, iconTrash, i18n.T("移除书签")).Chosen() {
+		})
+		menuDangerItem(m, iconTrash, i18n.T("移除书签")).OnClick(func() {
 			a.removeBookmark(b)
-		}
+		})
 	})
 	if !p.renameOn || !sameBookmark(p.renaming, b) {
 		return false
 	}
 	row.Children(func() {
-		ui.Text(c, act.kind).FontSize(11).TextColor(c.Theme().TextMuted).Width(64).NoWrap()
-		input, menuOpen := a.textInputMenu(c.Key("bookmark-label"), &p.newLabel)
-		input.Placeholder(b.Excerpt).Label(i18n.T("书签名称")).Grow(1).Padding(4, 8)
-		// The field asks for the focus until it has it; only then does
-		// leaving it keep the name.
-		if !p.renameFocused {
-			input.Focus()
-		}
-		focused := input.Focused() || menuOpen
-		left := p.renameFocused && !focused
-		if focused {
-			p.renameFocused = true
-		}
-		if (!menuOpen && input.Submitted()) || left {
+		ui.Text(act.kind).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.Width(64), s.NoWrap(true))
+		commit := func() {
 			if live, ok := a.liveBookmark(b); ok {
 				a.labelBookmark(live.Space, live.Path, live.Block, strings.TrimSpace(p.newLabel))
 			}
 			p.renameOn = false
 		}
+		input := uimenu.InlineInput(&p.newLabel, commit, func() { p.renameOn = false }, nil)
+		input.Placeholder(b.Excerpt).AutoFocus().Key("rename-bookmark").Label(i18n.T("书签名称")).Style(s.Grow(1), s.Padding(4, 8))
 	})
 	return true
 }

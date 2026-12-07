@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,7 +28,7 @@ func TestSpaceNameEditsInPlace(t *testing.T) {
 		if err := tt.RightClick(sp.Name); err != nil {
 			t.Fatal(err)
 		}
-		if err := tt.ChooseMenuItem("重命名空间…"); err != nil {
+		if err := uitest.ChooseMenuItem(tt, "重命名空间…"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
@@ -81,7 +82,7 @@ func TestSpaceThemeKeepsSidebar(t *testing.T) {
 	settle(tt)
 	before, _ := tt.Find("Journal")
 	tt.RightClick("Personal")
-	if err := tt.ChooseMenuItem("编辑主题颜色…"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "编辑主题颜色…"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)
@@ -91,7 +92,7 @@ func TestSpaceThemeKeepsSidebar(t *testing.T) {
 		t.Fatalf("theme editor replaced the sidebar: %v -> %v; card %v", before, after, card)
 	}
 	tt.Click("深色")
-	tt.ClickAt(1000, 600)
+	tt.ClickAt(ui.Point{X: 1000, Y: 600})
 	tt.Frame()
 	if a.spaceForm.open || space.ThemeOf(a.state.ActiveSpace()).Appearance != space.AppearanceDark {
 		t.Fatal("clicking away should save and close the theme editor")
@@ -192,7 +193,7 @@ func TestSpaceEditingSnapshot(t *testing.T) {
 				}
 				t.Run(name, func(t *testing.T) {
 					a, tt := newTestApp(t)
-					tt.SetSize(size.w, size.h)
+					tt.Resize(float32(size.w), float32(size.h))
 					tt.SetDark(dark)
 					settle(tt)
 					a.editSpaceProperty(a.state.ActiveSpace(), mode)

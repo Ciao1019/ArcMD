@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/egoist/mygo/ui"
 )
 
 // Keep both long histories and one long answer in the workload: virtualizing
@@ -30,7 +31,7 @@ func BenchmarkQA(b *testing.B) {
 				if i%80 >= 40 {
 					dy = -dy
 				}
-				tt.Scroll(1050, 350, 0, dy)
+				tt.Scroll(ui.Point{X: 1050, Y: 350}, 0, dy)
 			}
 		})
 	}
@@ -82,12 +83,12 @@ func BenchmarkQAWindowResize(b *testing.B) {
 	a.toggleQA()
 	tt.Frame()
 	tt.Advance(slide)
-	a.doc.ed.Scroll.Y = 100000
+	a.doc.ed.Scroll.SetY(100000)
 	tt.Frame()
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		tt.SetSize(1200+(i%20)*4, 760)
+		tt.Resize(float32(1200+(i%20)*4), 760)
 		tt.Advance(16 * time.Millisecond)
 	}
 }
@@ -108,7 +109,7 @@ func BenchmarkQARapidResize(b *testing.B) {
 			a.toggleQA()
 			tt.Frame()
 			tt.Advance(slide)
-			a.doc.ed.Scroll.Y = 100000
+			a.doc.ed.Scroll.SetY(100000)
 			tt.Frame()
 			widths := []int{1100, 1360, 1040, 1280, 1160, 1400}
 			var worst time.Duration
@@ -116,7 +117,7 @@ func BenchmarkQARapidResize(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				start := time.Now()
-				tt.SetSize(widths[i%len(widths)], 760)
+				tt.Resize(float32(widths[i%len(widths)]), 760)
 				elapsed := 8 * time.Millisecond
 				if pause {
 					elapsed = 130 * time.Millisecond

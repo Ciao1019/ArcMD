@@ -196,8 +196,9 @@ func collectPlainTextBlocks(blocks []*document.Block, out *[]plainTextItem) {
 }
 
 func (e *Editor) writePlainClipboard(text string, write func(string)) {
-	if e.services != (ui.Services{}) {
-		e.services.WriteClipboardData(transfer.New(transfer.NewItem(
+
+	if e.services != nil {
+		e.services.Clipboard().SetData(transfer.New(transfer.NewItem(
 			transfer.Bytes(transfer.Text, []byte(text)),
 		)))
 		return
@@ -251,13 +252,13 @@ func trimNewline(s string) string { return strings.TrimSuffix(s, "\n") }
 // ArcMD itself still restores formatting via fragmentFormat.
 func (e *Editor) writeClipboard(fragment *document.Document, data, text string) {
 	if e.copyPlainText {
-		e.services.WriteClipboardData(transfer.New(transfer.NewItem(
+		e.services.Clipboard().SetData(transfer.New(transfer.NewItem(
 			transfer.Bytes(fragmentFormat, []byte(data)),
 			transfer.Bytes(transfer.Text, []byte(text)),
 		)))
 		return
 	}
-	e.services.WriteClipboardData(transfer.New(transfer.NewItem(
+	e.services.Clipboard().SetData(transfer.New(transfer.NewItem(
 		transfer.Bytes(fragmentFormat, []byte(data)),
 		transfer.Bytes(transfer.Text, []byte(text)),
 		transfer.Bytes(transfer.Markdown, []byte(ExportMarkdown(fragment))),
@@ -269,10 +270,10 @@ func (e *Editor) pastePlainSelection(read func() string) {
 	if e.ReadOnly {
 		return
 	}
-	offered := e.services.ClipboardFormats()
+	offered := e.services.Clipboard().Formats()
 	hasFragment := len(offered) == 0 || slices.Contains(offered, fragmentFormat)
 	if hasFragment {
-		if data, err := e.services.ReadClipboardData(fragmentFormat).Read(fragmentFormat); err == nil && len(data) > 0 && len(data) < 16<<20 {
+		if data, err := e.services.Clipboard().Data(fragmentFormat).Read(fragmentFormat); err == nil && len(data) > 0 && len(data) < 16<<20 {
 			if doc, err := document.Decode(string(data)); err == nil {
 				e.UnmarkText()
 				e.clearBlocks()
@@ -301,7 +302,7 @@ func (e *Editor) pasteSelection(read func() string) {
 	}
 	kind := e.Engine.LeafAt(e.Caret).Block.Kind
 	inLiteral := kind == "code" || kind == "raw" || kind == "math"
-	offered := e.services.ClipboardFormats()
+	offered := e.services.Clipboard().Formats()
 	hasFormat := func(f transfer.Format) bool {
 		return len(offered) == 0 || slices.Contains(offered, f)
 	}
@@ -309,7 +310,7 @@ func (e *Editor) pasteSelection(read func() string) {
 		if !hasFormat(f) {
 			return nil, false
 		}
-		b, err := e.services.ReadClipboardData(f).Read(f)
+		b, err := e.services.Clipboard().Data(f).Read(f)
 		return b, err == nil && len(b) > 0
 	}
 
@@ -327,7 +328,7 @@ func (e *Editor) pasteSelection(read func() string) {
 	}
 	// Files copied in Finder go in as dropped at the caret.
 	if e.dropFiles != nil && hasFormat(transfer.FileList) {
-		if files, err := e.services.ReadClipboardData(transfer.FileList).Files(); err == nil && len(files) > 0 {
+		if files, err := e.services.Clipboard().Data(transfer.FileList).Files(); err == nil && len(files) > 0 {
 			e.UnmarkText()
 			e.dropFiles(files, -1)
 			return

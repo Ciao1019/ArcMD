@@ -6,11 +6,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pinyin"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/trashbin"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -76,7 +79,7 @@ type library struct {
 	// trees and errs are each space's folder by ID, read as it opened.
 	trees map[string][]*vault.Node
 	errs  map[string]error
-	cards ui.ScrollState
+	cards uistate.ScrollPosition
 	// move is the card the pointer drags to reorder the spaces.
 	move *cardMove
 	// spring is the closed folder held under a card drag, waiting to open.
@@ -168,6 +171,7 @@ func (a *App) dropInLibrary(d cardDragged, dst *space.Space, dir string) {
 
 // openLibrary shows the library on page.
 func (a *App) openLibrary(page libraryPage) {
+	defer a.modelChanged()
 	a.finishSpaceEdit()
 	l := &a.library
 	if !l.open {
@@ -204,6 +208,7 @@ func (a *App) loadLibrary() {
 
 // closeLibrary gives the sidebar back its spaces.
 func (a *App) closeLibrary() {
+	defer a.modelChanged()
 	if a.library.open {
 		a.library.open, a.library.frames, a.library.move, a.library.spring = false, 0, nil, cardSpring{}
 	}
@@ -253,39 +258,37 @@ func (a *App) libraryWidth(window float32) float32 {
 
 // libraryInk is the library's ink: black on light chrome, white on dark,
 // faded per use.
-func libraryInk(t *ui.Theme) ui.Color { return pick(t, black, white) }
+func libraryInk(t *ui.Theme) style.Color { return pick(t, black, white) }
 
 // libraryView is the sidebar while the library is open, width wide.
-func (a *App) libraryView(c *ui.Context, width float32) {
+func (a *App) libraryView(width float32) {
 	l := &a.library
-	if c.Shortcut(0, ui.KeyEscape) && !a.palette.open && !a.settingsOpen && !a.pluginModalOpen() {
+	row := ui.Row().Key("library").Style(style.Width(func() float32 { a.watchModel(); return a.libraryWidth(ui.Current().Size().Get().Width) }), style.Grow(1), style.Align(style.Stretch))
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if a.palette.open || a.settingsOpen || a.pluginModalOpen() {
+			return
+		}
 		if m := l.move; m != nil && !m.settling {
 			m.canceled = true // Escape gives up a card's drag first
 		} else {
 			a.closeLibrary()
 		}
-	}
-	row := ui.Row(c.Key("library")).Width(width).Grow(1).AlignItems(ui.Stretch)
+	})
 	// It slides in from a little to the left, as Arc's.
-	pose := ui.Pose{}
-	if l.frames == 0 {
-		pose = ui.Pose{X: -librarySlide, Fade: 1}
-	}
-	row.AnimatePose(pose, ui.Animation{Duration: librarySlideIn, Ease: ui.EaseOut})
-	if l.frames++; l.frames == 1 {
-		c.AnimationFrame()
-	}
+	row.Style(style.Enter(style.X(-librarySlide)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: librarySlideIn, Ease: ui.EaseOut}, Pose: true}))
 	row.Children(func() {
-		a.libraryRail(c)
-		ui.Column(c.Key("library-page")).Grow(1).MinWidth(0).Children(func() {
-			switch l.page {
-			case libSpaces:
-				a.librarySpaces(c)
-			case libPlugins:
-				a.libraryPlugins(c)
-			case libTrash:
-				a.libraryTrash(c)
-			}
+		a.libraryRail()
+		ui.Column().Key("library-page").Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+			ui.DynamicOn(func() libraryPage { a.watchModel(); return l.page }, func(page libraryPage) {
+				switch page {
+				case libSpaces:
+					a.librarySpaces()
+				case libPlugins:
+					a.libraryPlugins()
+				case libTrash:
+					a.libraryTrash()
+				}
+			})
 		})
 	})
 }
@@ -293,11 +296,12 @@ func (a *App) libraryView(c *ui.Context, width float32) {
 // libraryRail is the column of pages: a faint wash brightening to the
 // right and ending in a hairline, the page buttons centred, the back
 // arrow at the foot.
-func (a *App) libraryRail(c *ui.Context) {
+func (a *App) libraryRail() {
+	c := ui.Current()
 	t := c.Theme()
 	ink := libraryInk(t)
-	bar := c.TitleBar()
-	rail := ui.Column(c.Key("library-rail")).Width(libraryRail).Shrink(0).AlignItems(ui.Center).DragWindow()
+	bar := c.TitleBar().Get()
+	rail := ui.Column().Key("library-rail").Style(style.Width(libraryRail), style.NoShrink(true), style.Align(style.Center)).DragWindow()
 	rail.Draw(func(p *ui.Painter, r ui.Rect) {
 		wash := ui.Rect{X: r.X, Y: r.Y, W: r.W - 1, H: r.H}
 		p.FillGradient(wash, ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
@@ -306,36 +310,36 @@ func (a *App) libraryRail(c *ui.Context) {
 		p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y, W: 1, H: r.H}, ink.Alpha(0.09), 0)
 	})
 	rail.Children(func() {
-		ui.Box(c).Height(max(bar.Height, 46)).Shrink(0)
-		ui.Spacer(c)
-		ui.Column(c).Gap(20).Children(func() {
+		ui.Box().Style(style.Height(max(bar.Height, 46)), style.NoShrink(true))
+		ui.Spacer()
+		ui.Column().Style(style.Gap(20)).Children(func() {
 			for _, pg := range libraryPages {
-				a.libraryButton(c, pg.page, i18n.T(pg.title), pg.icon)
+				a.libraryButton(pg.page, i18n.T(pg.title), pg.icon)
 			}
 		})
-		ui.Spacer(c)
-		ui.Row(c).AlignSelf(ui.Stretch).Height(32).Margin(0, 0, 8, 8).Children(func() {
-			b := ui.Box(c.Key("library-back")).Size(32, 32).Radius(8).Center().Cursor(ui.CursorPointer).
+		ui.Spacer()
+		ui.Row().Style(style.AlignSelf(style.Stretch), style.Height(32), style.Margin(0, 0, 8, 8)).Children(func() {
+			b := ui.Box().Key("library-back").Style(style.Width(32), style.Height(32)).Style(style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
 				Focusable().Role(ui.RoleButton).Label(i18n.T("退出资料库")).Tooltip(i18n.T("退出资料库 (Esc)"))
-			if b.Hovered() {
-				b.Background(hoverFill(t))
-			}
-			b.Children(func() { ui.Icon(c, iconBack).FontSize(15).TextColor(ink.Alpha(0.6)) })
-			if b.Clicked() {
+			b.Style(style.Hover(style.Background(hoverFill(t))))
+			b.Children(func() {
+				ui.Icon(iconBack).Style(style.FontSize(15), style.TextColor(ink.Alpha(0.6)))
+			})
+			b.OnClick(func() {
 				a.closeLibrary()
-			}
+			})
 		})
 	})
 }
 
 // libraryButton is a page's button on the rail: its glyph and name, the
 // page shown on a light fill with its glyph in the space's accent.
-func (a *App) libraryButton(c *ui.Context, page libraryPage, title string, icon *ui.SVG) {
+func (a *App) libraryButton(page libraryPage, title string, icon *ui.SVG) {
+	c := ui.Current()
 	t := c.Theme()
 	ink := libraryInk(t)
 	chosen := a.library.page == page
-	b := ui.Column(c.Key("page:"+title)).Size(libraryButtonW, libraryButtonH).Radius(12).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Focusable().Role(ui.RoleTab).Label(title).Selected(chosen)
+	b := ui.Column().Key("page:"+title).Style(style.Width(libraryButtonW), style.Height(libraryButtonH)).Style(style.Radius(12), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleTab).Label(title).Selected(chosen)
 	if chosen && a.library.page != libTrash {
 		// The keys leave the document, which would take Escape, for the
 		// page shown; the trash page's search takes them there.
@@ -343,86 +347,89 @@ func (a *App) libraryButton(c *ui.Context, page libraryPage, title string, icon 
 	}
 	switch {
 	case chosen:
-		b.Background(ink.Alpha(0.07))
-	case b.Hovered():
-		b.Background(ink.Alpha(0.04))
+		b.Style(style.Background(ink.Alpha(0.07)))
+	default:
+		b.Style(style.Hover(style.Background(ink.Alpha(0.04))))
 	}
 	b.Children(func() {
-		ui.Box(c).Height(21)
+		ui.Box().Style(style.Height(21))
 		glyph := ink.Alpha(0.6)
 		if chosen {
-			glyph = t.Accent
+			glyph = style.Palette.Accent
 		}
-		ui.Icon(c, icon).FontSize(19).TextColor(glyph)
-		ui.Box(c).Height(9)
+		ui.Icon(icon).Style(style.FontSize(19), style.TextColor(glyph))
+		ui.Box().Style(style.Height(9))
 		alpha := float32(0.6)
 		if chosen {
 			alpha = 0.82
 		}
-		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(ink.Alpha(alpha)).NoWrap()
+		ui.Text(title).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(ink.Alpha(alpha)), style.NoWrap(true))
 	})
-	if b.Clicked() && !chosen {
-		a.openLibrary(page)
-	}
+	b.OnClick(func() {
+		if !chosen {
+			a.openLibrary(page)
+		}
+	})
 }
 
 // librarySpaces is the Spaces page: a card for every space in its own
 // theme, and + making another.
-func (a *App) librarySpaces(c *ui.Context) {
+func (a *App) librarySpaces() {
+	c := ui.Current()
 	t := c.Theme()
-	row := ui.ScrollHorizontal(c.Key("library-cards")).Grow(1).MinHeight(0).TrackScroll(&a.library.cards).
+	row := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinHeight(0)).Key("library-cards").TrackScroll(a.library.cards.Track()).
 		FocusGroup(ui.Horizontal)
 	// The cards are as tall as the row, which a scroll does not give its
 	// content by itself.
-	height := row.Bounds().H
+	size := row.Size()
+	height := func() float32 { return max(size.Get().Height, 160) }
 	row.Children(func() {
-		ui.Row(c).Height(max(height, 160)).PaddingStart(libraryCardLead).PaddingEnd(libraryTrail).
-			PaddingY(libraryInset).Gap(libraryCardGap).AlignItems(ui.Stretch).Children(func() {
-			// A drag the grip starts while the row builds shows from the
-			// next frame: this one built the card in its place already.
-			moved := a.library.move
-			a.library.springSeen = false
-			shown, slot := a.cardOrder()
-			for i, s := range shown {
-				if i == slot {
-					cardSlot(c)
-				}
-				a.spaceCard(c, s, false)
-			}
-			if slot == len(shown) {
-				cardSlot(c)
-			}
-			if !a.library.springSeen {
-				a.library.spring = cardSpring{}
-			}
-			if m := a.library.move; m != moved {
-				c.AnimationFrame()
-			} else if m != nil {
-				// The card dragged, or gliding into its slot, above the rest.
-				x, moving := a.movedCardX(c.Now())
-				if s := a.state.Get(m.id); s != nil && moving {
-					a.spaceCard(c, s, true).Absolute().Left(x).Top(libraryInset).
-						Height(max(height, 160) - 2*libraryInset)
-					if m.settling {
-						c.AnimationFrame()
-					}
-				} else {
-					// Home: it takes its slot in the row from the next frame.
-					a.library.move = nil
-					c.AnimationFrame()
-				}
-			}
-			plus := ui.Box(c.Key("library-new-space")).Size(libraryPlus, libraryPlus).Shrink(0).AlignSelf(ui.Center).
-				Margin(0, 0, 0, libraryPlusGap-libraryCardGap).Radius(libraryPlus / 2).Center().Cursor(ui.CursorPointer).
-				Focusable().Role(ui.RoleButton).Label(i18n.T("新建空间")).Tooltip(i18n.T("新建空间")).Background(t.Accent)
-			if plus.Hovered() {
-				plus.Background(t.Accent.Mix(white, 0.15))
-			}
-			plus.Children(func() { ui.Icon(c, iconPlus).FontSize(16).TextColor(white) })
-			if plus.Clicked() {
+		ui.Row().Style(style.Height(height), style.PaddingStart(libraryCardLead), style.PaddingEnd(libraryTrail), style.Padding(libraryInset, 0, libraryInset, 0), style.Gap(libraryCardGap), style.Align(style.Stretch)).Children(func() {
+			// Keep each card and its grip mounted while the pointer moves or
+			// the order changes. A pose moves the held card between its siblings.
+			ui.For(func() []*space.Space { a.watchModel(); return a.state.Spaces },
+				func(sp *space.Space) string { return sp.ID }, func(sp *space.Space) {
+					card := a.spaceCard(sp)
+					ui.Effect(func() {
+						a.watchModel()
+						m := a.library.move
+						pose := style.Transform{}
+						z := 0
+						if m != nil {
+							index := slices.Index(a.state.Spaces, sp)
+							slot := m.cardTarget(len(a.state.Spaces))
+							if m.id == sp.ID {
+								x, moving := a.movedCardX(c.Now())
+								pose.X = x - cardSlotX(index)
+								z = 1
+								if !m.settling {
+									pose.Scale = 1.02
+									pose.Y = -4
+								} else if moving {
+									a.wakeModelAfter(time.Second / 60)
+								} else {
+									a.library.move = nil
+									a.modelChanged()
+								}
+							} else if !m.settling {
+								if index > m.from && index <= slot {
+									pose.X = -cardStride
+								}
+								if index < m.from && index >= slot {
+									pose.X = cardStride
+								}
+							}
+						}
+						card.Style(style.Pose(pose), style.ZIndex(z))
+					})
+				})
+			plus := ui.Box().Key("library-new-space").Style(style.Width(libraryPlus), style.Height(libraryPlus)).Style(style.NoShrink(true), style.AlignSelf(style.Center), style.Margin(0, 0, 0, libraryPlusGap-libraryCardGap), style.Radius(libraryPlus/2), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.Background(style.Palette.Accent)).Focusable().Role(ui.RoleButton).Label(i18n.T("新建空间")).Tooltip(i18n.T("新建空间"))
+			plus.Style(style.Hover(style.Background(t.Accent.Mix(white, 0.15))))
+			plus.Children(func() { ui.Icon(iconPlus).Style(style.FontSize(16), style.TextColor(white)) })
+			plus.OnClick(func() {
 				a.closeLibrary()
 				a.newSpaceForm()
-			}
+			})
 		})
 	})
 }
@@ -431,151 +438,152 @@ func (a *App) librarySpaces(c *ui.Context) {
 // documents, and a foot to make a document or open the space's menu.
 // moved is the card the grip drags or one gliding into its slot, which the
 // caller places; the others slide as the slots change.
-func (a *App) spaceCard(c *ui.Context, s *space.Space, moved bool) ui.Element {
+func (a *App) spaceCard(s *space.Space) ui.Element {
 	base := a.docTheme
 	look := lookOf(space.ThemeOf(s), base.Dark)
 	t := spaceTheme(base, look)
 	active := s == a.state.ActiveSpace()
-	canInteract := !moved && a.library.move == nil
-	card := ui.Themed(c.Key("card-"+s.ID), t).Width(libraryCardW).Shrink(0).Radius(14).Padding(8).Gap(4).
-		Role(ui.RoleGroup).Label(s.Name).Clip()
-	if moved {
-		// Lifted while the pointer holds it, settling flat into its slot.
-		lift := a.library.move != nil && !a.library.move.settling
-		pose := ui.Pose{}
-		if lift {
-			pose.Scale, pose.Y = 1.02, -4
-		}
-		card.AnimatePose(pose, ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut})
-		if lift {
-			card.Shadow(0, 14, 32, 0, black.Alpha(0.22))
-		}
-	} else {
-		card.Transition(ui.ElementTransition{Animation: &listAnim, Position: true})
-	}
-	dropOver, dropCross := false, false
+	canInteract := true
+	card := ui.Themed(t).Key("card-"+s.ID).Style(style.Width(libraryCardW), style.NoShrink(true), style.Radius(14), style.Padding(8), style.Gap(4), style.Overflow(style.Clip)).Role(ui.RoleGroup).Label(s.Name)
+	card.Style(ui.Animate(&ui.Transition{Animation: listAnim, Position: true}))
+	dropOver, dropCross := ui.NewSignal(false), ui.NewSignal(false)
 	if canInteract && !s.IsExternal() {
-		if d, ok := ui.Drop[cardDragged](card); ok && canDropOnCard(d, s) {
-			a.dropInLibrary(d, s, "")
-		}
-		if d, ok := ui.DragOver[cardDragged](card); ok && canDropOnCard(d, s) {
-			dropOver = true
-			dropCross = d.space != s.ID
-		}
+		card.OnDrop(func(d cardDragged, _ ui.Point) {
+			if canDropOnCard(d, s) {
+				a.dropInLibrary(d, s, "")
+				a.modelChanged()
+			}
+		}).OnDragOver(func(d cardDragged, in bool) { dropCross.Set(d.space != s.ID); dropOver.Set(in && canDropOnCard(d, s)) })
 	}
-	cardHovered := canInteract && !active && card.Hovered()
+	over := hoverState(card)
+	cardHovered := func() bool { return canInteract && !active && over.Get() }
 	if canInteract && !active {
-		card.Cursor(ui.CursorPointer)
-		if card.Clicked() {
+		card.Style(style.Cursor(style.CursorPointer))
+		card.OnClick(func() {
 			a.switchSpace(s.ID)
 			if a.state.ActiveSpace() == s {
 				a.closeLibrary()
 			}
-		}
+		})
 	}
 	card.Draw(func(p *ui.Painter, r ui.Rect) {
 		look.paint(p, r, 14, false)
 		if active {
 			p.Fill(r, white.Alpha(0.22), 14)
 		}
-		if dropOver {
+		if dropOver.Get() {
 			p.Fill(r, t.Accent.Alpha(0.10), 14)
-		} else if cardHovered {
+		} else if cardHovered() {
 			p.Fill(r, white.Alpha(0.08), 14)
 		}
 	})
-	switch {
-	case dropOver:
-		card.Border(2, t.Accent.Alpha(0.85))
-	case active:
-		card.Border(2, white.Alpha(0.7))
-	case cardHovered:
-		card.Border(1.5, white.Alpha(0.45))
-	default:
-		card.Border(1, t.Border.Alpha(0.4))
-	}
-	if !moved || a.library.move.settling {
+	ui.Effect(func() {
+		switch {
+		case dropOver.Get():
+			card.Style(style.BorderWidth(2), style.BorderColor(t.Accent.Alpha(0.85)))
+		case active:
+			card.Style(style.BorderWidth(2), style.BorderColor(white.Alpha(0.7)))
+		case cardHovered():
+			card.Style(style.BorderWidth(1.5), style.BorderColor(white.Alpha(0.45)))
+		default:
+			card.Style(style.BorderWidth(1), style.BorderColor(t.Border.Alpha(0.4)))
+		}
+	})
+	{
 		if active {
-			card.Shadow(0, 6, 18, 0, black.Alpha(0.18))
+			card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: 0, Color: black.Alpha(0.18)}))
 		} else {
-			card.Shadow(0, 2, 8, 0, black.Alpha(0.1))
+			card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: 0, Color: black.Alpha(0.1)}))
 		}
 	}
 	card.Children(func() {
-		h := ui.Row(c.Key("head")).Height(34).PaddingX(8).Gap(8).Radius(9).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(i18n.T("打开空间 ") + s.Name)
-		hovered := h.Hovered()
-		if hovered {
-			h.Background(hoverFill(t))
-		}
+		h := ui.Row().Key("head").Style(style.Height(34), style.Padding(0, 8, 0, 8), style.Gap(8), style.Radius(9), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("打开空间 ") + s.Name)
+		hovered := hoverState(h)
+		h.Style(style.Hover(style.Background(hoverFill(t))))
 		h.Children(func() {
-			spaceGlyph(c, s.Icon, s.Symbol, s.Name, 15, t.Accent)
-			ui.Text(c, s.Name).FontWeight(650).SingleLine().Grow(1).MinWidth(0)
-			edit := iconButton(c, "edit", iconPalette, i18n.T("编辑空间"), i18n.T("编辑空间"), false).Size(26, 26)
-			edit.Opacity(map[bool]float32{true: 1, false: 0}[hovered || edit.Hovered()])
-			if edit.Clicked() {
+			spaceGlyph(s.Icon, s.Symbol, s.Name, 15, t.Accent)
+			ui.Text(s.Name).Style(style.FontWeight(650), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+			edit := iconButton("edit", iconPalette, i18n.T("编辑空间"), i18n.T("编辑空间"), false).Style(style.Width(26), style.Height(26))
+			edit.Style(style.Opacity(func() float32 { return b2f(hovered.Get()) }))
+			edit.OnClick(func() {
 				a.closeLibrary()
 				a.editSpace(s)
-			}
+			})
 		})
-		if h.Clicked() {
+		h.OnClick(func() {
 			a.switchSpace(s.ID)
 			if a.state.ActiveSpace() == s {
 				a.closeLibrary()
 			}
-		}
-		body := ui.Scroll(c.Key("body")).Grow(1).MinHeight(0).Gap(1)
-		body.Children(func() {
-			if err := a.library.errs[s.ID]; err != nil {
-				ui.Text(c, i18n.T("读取文件夹失败。")+err.Error()).TextColor(t.Danger).FontSize(12).Padding(4, 8)
-				return
-			}
-			nodes := a.library.trees[s.ID]
-			if len(nodes) == 0 {
-				ui.Text(c, i18n.T("暂无文档")).FontSize(12).TextColor(t.TextMuted).Padding(6, 10)
-			}
-			a.cardNodes(c, s, nodes, 0)
 		})
-		ui.Row(c.Key("foot")).Height(30).Gap(2).AlignItems(ui.Center).Children(func() {
-			a.cardGrip(c, s, slices.Index(a.state.Spaces, s))
-			ui.Spacer(c)
-			if dropOver {
+		body := ui.ScrollView().Key("body").Style(style.Grow(1), style.MinHeight(0), style.Gap(1))
+		body.Children(func() {
+			type contents struct {
+				revision uint64
+				first    *vault.Node
+				count    int
+				err      string
+			}
+			ui.DynamicOn(func() contents {
+				a.watchModel()
+				vs := a.library.trees[s.ID]
+				v := contents{revision: a.sidebarRevision, count: len(vs), err: errText(a.library.errs[s.ID])}
+				if len(vs) > 0 {
+					v.first = vs[0]
+				}
+				return v
+			}, func(contents) {
+				if err := a.library.errs[s.ID]; err != nil {
+					ui.Text(i18n.T("读取文件夹失败。")+err.Error()).Style(style.TextColor(t.Danger), style.FontSize(12), style.Padding(4, 8))
+					return
+				}
+				nodes := a.library.trees[s.ID]
+				if len(nodes) == 0 {
+					ui.Text(i18n.T("暂无文档")).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.Padding(6, 10))
+				}
+				a.cardNodes(s, nodes, 0)
+			})
+		})
+		ui.Row().Key("foot").Style(style.Height(30), style.Gap(2), style.Align(style.Center)).Children(func() {
+			a.cardGrip(s)
+			ui.Spacer()
+			ui.Show(dropOver.Get, func() {
 				hint := i18n.T("移到根目录")
-				if dropCross {
+				if dropCross.Get() {
 					hint = i18n.T("移到此空间")
 				}
-				ui.Text(c, hint).FontSize(11.5).FontWeight(600).TextColor(t.Accent).NoWrap()
-				ui.Spacer(c)
-			}
-			a.menuButton(c, iconButton(c, "menu", iconEllipsis, s.Name+i18n.T(" 的菜单"), i18n.T("更多"), false).Size(28, 28), func(m *ui.Menu) {
-				if menuItem(m, iconPalette, i18n.T("编辑空间…")).Chosen() {
+				ui.Text(hint).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(t.Accent), style.NoWrap(true))
+				ui.Spacer()
+			})
+			a.menuButton(iconButton("menu", iconEllipsis, s.Name+i18n.T(" 的菜单"), i18n.T("更多"), false).Style(style.Width(28), style.Height(28)), func(m *editor.PopupMenu) {
+				menuItem(m, iconPalette, i18n.T("编辑空间…")).OnClick(func() {
 					a.closeLibrary()
 					a.editSpace(s)
-				}
-				if menuItem(m, iconFilePlus, i18n.T("新建文档")).Disabled(s.IsExternal()).Chosen() {
+				})
+				menuItem(m, iconFilePlus, i18n.T("新建文档")).Disabled(s.IsExternal()).OnClick(func() {
 					a.switchSpace(s.ID)
 					if a.state.ActiveSpace() == s {
 						a.closeLibrary()
 						a.newDoc("")
 					}
-				}
+				})
 				if s.IsExternal() {
-					if menuItem(m, iconBroom, a.externalCleanMenuLabel(s)).Disabled(len(s.ExternalFiles) == 0).Chosen() {
+					menuItem(m, iconBroom, a.externalCleanMenuLabel(s)).Disabled(len(s.ExternalFiles) == 0).OnClick(func() {
 						a.cleanMissingExternal(s)
-					}
+					})
 					m.Separator()
-					if menuDangerItem(m, iconTrash, i18n.T("清空并隐藏外部空间")).Disabled(a.regularSpaceCount() == 0).Chosen() {
+					menuDangerItem(m, iconTrash, i18n.T("清空并隐藏外部空间")).Disabled(a.regularSpaceCount() == 0).OnClick(func() {
 						a.clearAndHideExternal()
-					}
+					})
 				} else {
-					if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
+					menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
 						revealDir(s.Root)
-					}
+					})
 					m.Separator()
-					if menuDangerItem(m, iconTrash, i18n.T("从 ArcMD 移除")).Disabled(a.regularSpaceCount() < 2).Chosen() {
+					menuDangerItem(m, iconTrash, i18n.T("从 ArcMD 移除")).Disabled(a.regularSpaceCount() < 2).OnClick(func() {
 						a.removeSpace(s.ID)
 						a.loadLibrary()
-					}
+					})
 				}
 			})
 		})
@@ -584,176 +592,201 @@ func (a *App) spaceCard(c *ui.Context, s *space.Space, moved bool) ui.Element {
 }
 
 // cardNodes builds a card's folders and documents.
-func (a *App) cardNodes(c *ui.Context, s *space.Space, nodes []*vault.Node, depth int) {
+func (a *App) cardNodes(s *space.Space, nodes []*vault.Node, depth int) {
+	c := ui.Current()
 	for _, n := range nodes {
 		if !n.Dir {
-			a.cardDoc(c, s, n, depth)
+			a.cardDoc(s, n, depth)
 			continue
 		}
 		t := c.Theme()
 		open := s.IsExpanded(n.Path)
-		row := a.cardRow(c, "dir:"+n.Path, n.Title(), depth).Role(ui.RoleTreeItem).Expanded(open)
-		into := false
+		row := a.cardRow("dir:"+n.Path, n.Title(), depth).Role(ui.RoleTreeItem).Expanded(open)
+		into := ui.NewSignal(false)
 		if a.library.move == nil {
 			row.Drag(cardDragged{space: s.ID, rel: n.Path, dir: true})
-			if row.Dragging() {
-				row.Opacity(0.4)
-			}
-			if !s.IsExternal() {
-				if d, ok := ui.Drop[cardDragged](row); ok && canDropInCardFolder(d, s, n.Path) {
-					a.dropInLibrary(d, s, n.Path)
+			row.OnDragging(func(in bool) {
+				alpha := float32(1)
+				if in {
+					alpha = .4
 				}
-				if d, ok := ui.DragOver[cardDragged](row); ok && canDropInCardFolder(d, s, n.Path) {
-					into = true
-				}
-			}
-		}
-		if into {
-			row.Background(hoverFill(t))
-			row.Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Stroke(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: max(0, r.W-1), H: max(0, r.H-1)}, t.Accent.Alpha(0.75), 8, 1.5)
+				row.Style(style.Opacity(alpha))
 			})
-			if !open {
-				a.library.springSeen = true
-				switch {
-				case a.library.spring.space != s.ID || a.library.spring.rel != n.Path:
-					a.library.spring = cardSpring{space: s.ID, rel: n.Path, since: c.Now()}
-					c.After(springDelay)
-				case c.Now().Sub(a.library.spring.since) >= springDelay:
-					s.SetExpanded(n.Path, true)
-					a.saveState()
-					a.library.spring = cardSpring{}
-					c.AnimationFrame()
-				default:
-					c.After(springDelay - c.Now().Sub(a.library.spring.since))
-				}
+			if !s.IsExternal() {
+				row.OnDrop(func(d cardDragged, _ ui.Point) {
+					if canDropInCardFolder(d, s, n.Path) {
+						a.dropInLibrary(d, s, n.Path)
+						a.modelChanged()
+					}
+				})
+				var cancel func()
+				row.OnDragOver(func(d cardDragged, in bool) {
+					if cancel != nil {
+						cancel()
+						cancel = nil
+					}
+					ok := in && canDropInCardFolder(d, s, n.Path)
+					into.Set(ok)
+					if ok && !s.IsExpanded(n.Path) {
+						cancel = c.After(springDelay, func() { s.SetExpanded(n.Path, true); a.saveState(); a.modelChanged() })
+					}
+				})
+				ui.OnCleanup(func() {
+					if cancel != nil {
+						cancel()
+					}
+				})
 			}
 		}
+		row.Draw(func(p *ui.Painter, r ui.Rect) {
+			if into.Get() {
+				p.Fill(r, hoverFill(t), 8)
+				p.Border(r, style.Palette.Accent.Alpha(.75), 1.5, 8)
+			}
+		})
 		row.Children(func() {
 			icon := iconFolder
 			if open {
 				icon = iconFolderOpen
 			}
-			ui.Icon(c, icon).FontSize(15).TextColor(t.Accent)
-			ui.Text(c, n.Title()).FontSize(13).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
-			if into {
-				cardIntoBadge(c)
-			}
+			ui.Icon(icon).Style(style.FontSize(15), style.TextColor(style.Palette.Accent))
+			ui.Text(n.Title()).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+			ui.Show(into.Get, func() {
+				cardIntoBadge()
+			})
 		})
-		if row.Clicked() {
+		row.OnClick(func() {
 			s.SetExpanded(n.Path, !open)
 			a.saveState()
-		}
+		})
 		if s.IsExpanded(n.Path) {
-			a.cardNodes(c, s, n.Children, depth+1)
+			a.cardNodes(s, n.Children, depth+1)
 		}
 	}
 }
 
 // cardIntoBadge is the pill shown on a library card folder while a drag hovers over it.
-func cardIntoBadge(c *ui.Context) {
+func cardIntoBadge() {
+	c := ui.Current()
 	t := c.Theme()
 	fill := white.Alpha(0.9)
 	if t.Dark {
 		fill = white.Alpha(0.14)
 	}
-	ui.Row(c.Key("into-badge")).Absolute().Right(6).Top(4).Height(22).PaddingX(8).Gap(4).Radius(11).
-		AlignItems(ui.Center).Background(fill).Shadow(0, 1, 2, 0, black.Alpha(0.08)).Children(func() {
-		ui.Icon(c, iconFolder).FontSize(12).TextColor(t.Text)
-		ui.Text(c, i18n.T("移到文件夹")).FontSize(11).FontWeight(600).TextColor(t.Text).NoWrap()
+	ui.Row().Key("into-badge").Style(style.Position(style.Absolute), style.Right(6), style.Top(4), style.Height(22), style.Padding(0, 8, 0, 8), style.Gap(4), style.Radius(11), style.Align(style.Center), style.Background(fill), style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: black.Alpha(0.08)})).Children(func() {
+		ui.Icon(iconFolder).Style(style.FontSize(12), style.TextColor(style.Palette.Text))
+		ui.Text(i18n.T("移到文件夹")).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(style.Palette.Text), style.NoWrap(true))
 	})
 }
 
 // cardDoc is a document's row in a card; the open document is glass. A
 // click opens it in its space and closes the library.
-func (a *App) cardDoc(c *ui.Context, s *space.Space, n *vault.Node, depth int) {
+func (a *App) cardDoc(s *space.Space, n *vault.Node, depth int) {
+	c := ui.Current()
 	t := c.Theme()
 	rel, title := n.Path, n.Title()
 	missing := s.IsExternal() && n.Missing
 	chosen := a.doc != nil && a.doc.space == s && a.doc.rel == rel
-	row := a.cardRow(c, "doc:"+rel, title, depth).Role(ui.RoleTreeItem).Selected(chosen)
+	row := a.cardRow("doc:"+rel, title, depth).Role(ui.RoleTreeItem).Selected(chosen)
 	if !missing && a.library.move == nil {
 		row.Drag(cardDragged{space: s.ID, rel: rel})
-		if row.Dragging() {
-			row.Opacity(0.4)
-		}
+		row.OnDragging(func(in bool) {
+			alpha := float32(1)
+			if in {
+				alpha = .4
+			}
+			row.Style(style.Opacity(alpha))
+		})
 	}
 	if missing {
 		row.Tooltip(i18n.T("文件已不存在") + " · " + s.ExternalFiles[rel])
 	}
 	if chosen {
-		row.Background(glass(t)).Shadow(0, 1, 3, 0, black.Alpha(0.07))
+		row.Style(style.Background(glass(t))).Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: black.Alpha(0.07)}))
 	}
 	row.Children(func() {
-		if icon := fileIcon(c, rel, title, 15); missing {
-			icon.Opacity(closedIconAlpha)
+		if icon := fileIcon(rel, title, 15); missing {
+			icon.Style(ui.LiveOpacity(closedIconAlpha))
 		}
-		ink := t.Text
+		ink := style.Palette.Text
 		if missing {
 			ink = closedInk(t)
 		}
-		name := ui.Text(c, docName(title)).FontSize(13).TextColor(ink).SingleLine().Grow(1).MinWidth(0)
+		name := ui.Text(docName(title)).Style(style.FontSize(13), style.TextColor(ink), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 		if chosen {
-			name.FontWeight(600)
+			name.Style(style.FontWeight(style.Weight(600)))
 		}
 		if missing {
-			ui.Icon(c, iconAlert).FontSize(12).TextColor(t.TextMuted.Alpha(0.75)).Shrink(0)
+			ui.Icon(iconAlert).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted.Alpha(0.75)), style.NoShrink(true))
 		}
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		a.switchSpaceOnly(s.ID)
 		if a.state.ActiveSpace() != s {
 			return // the open document could not be saved
 		}
 		a.open(rel)
 		a.closeLibrary()
-	}
+	})
 }
 
 // cardRow is the frame shared by a card's rows.
-func (a *App) cardRow(c *ui.Context, key, label string, depth int) ui.Element {
+func (a *App) cardRow(key, label string, depth int) ui.Element {
+	c := ui.Current()
 	t := c.Theme()
-	row := ui.Row(c.Key(key)).Height(libraryCardRow).Shrink(0).PaddingStart(float32(8 + depth*16)).PaddingEnd(8).Gap(8).
-		Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(label)
-	if row.Hovered() {
-		row.Background(hoverFill(t))
-	}
+	row := ui.Row().Key(key).Style(style.Height(libraryCardRow), style.NoShrink(true), style.PaddingStart(float32(8+depth*16)), style.PaddingEnd(8), style.Gap(8), style.Radius(8), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Label(label).Tooltip(label)
+	row.Style(style.Hover(style.Background(hoverFill(t))))
 	return row
 }
 
 // libraryEmpty is a page with nothing on it: a glyph, a title and a line
 // saying why.
-func libraryEmpty(c *ui.Context, icon *ui.SVG, title, detail string) {
+func libraryEmpty(icon *ui.SVG, title, detail string) {
+	c := ui.Current()
 	ink := libraryInk(c.Theme())
-	ui.Column(c.Key("library-empty")).Grow(1).PaddingX(16).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Height(168).Shrink(0)
-		ui.Icon(c, icon).FontSize(30).TextColor(ink.Alpha(0.45))
-		ui.Box(c).Height(12)
-		ui.Text(c, title).FontSize(16).FontWeight(600).TextColor(ink.Alpha(0.9)).TextAlign(ui.Center)
-		ui.Box(c).Height(8)
-		ui.Text(c, detail).FontSize(14).TextColor(ink.Alpha(0.7)).TextAlign(ui.Center).MaxWidth(260)
+	ui.Column().Key("library-empty").Style(style.Grow(1), style.Padding(0, 16, 0, 16), style.Align(style.Center)).Children(func() {
+		ui.Box().Style(style.Height(168), style.NoShrink(true))
+		ui.Icon(icon).Style(style.FontSize(30), style.TextColor(ink.Alpha(0.45)))
+		ui.Box().Style(style.Height(12))
+		ui.Text(title).Style(style.FontSize(16), style.FontWeight(600), style.TextColor(ink.Alpha(0.9)), style.TextAlign(style.Center))
+		ui.Box().Style(style.Height(8))
+		ui.Text(detail).Style(style.FontSize(14), style.TextColor(ink.Alpha(0.7)), style.TextAlign(style.Center), style.MaxWidth(260))
 	})
 }
 
 // libraryTrash is the Recently Deleted page, as Arc's archive: a search
 // field, then what was deleted under the day it was, newest first.
-func (a *App) libraryTrash(c *ui.Context) {
+func (a *App) libraryTrash() {
+	c := ui.Current()
 	l := &a.library
 	t := c.Theme()
 	ink := libraryInk(t)
-	ui.Row(c.Key("trash-search")).Height(36).Shrink(0).Margin(10, 8, 0, 7).Radius(10).PaddingX(12).Gap(10).
-		AlignItems(ui.Center).Background(librarySearch(t)).Children(func() {
-		ui.Icon(c, iconSearch).FontSize(14).TextColor(ink.Alpha(0.5))
-		a.textInput(c.Key("trash-query"), &l.query).Grow(1).MinWidth(0).Height(24).Padding(0).
-			Placeholder(i18n.T("搜索最近删除…")).Label(i18n.T("搜索最近删除")).TextColor(ink.Alpha(0.82)).
-			Background(ui.Transparent).Border(0, ui.Transparent).FontSize(14).AutoFocus()
+	ui.Row().Key("trash-search").Style(style.Height(36), style.NoShrink(true), style.Margin(10, 8, 0, 7), style.Radius(10), style.Padding(0, 12, 0, 12), style.Gap(10), style.Align(style.Center), style.Background(librarySearch(t))).Children(func() {
+		ui.Icon(iconSearch).Style(style.FontSize(14), style.TextColor(ink.Alpha(0.5)))
+		a.textInput(&l.query).Placeholder(i18n.T("搜索最近删除…")).Style(style.Grow(1), style.MinWidth(0), style.Height(24), style.Padding(0), style.TextColor(ink.Alpha(0.82)), style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent), style.FontSize(14)).Label(i18n.T("搜索最近删除")).AutoFocus()
 	})
+	type listing struct {
+		query, err string
+		first      *trashbin.Item
+		count      int
+	}
+	ui.DynamicOn(func() listing {
+		a.watchModel()
+		v := listing{query: l.query, err: errText(l.err), count: len(l.items)}
+		if v.count > 0 {
+			v.first = &l.items[0]
+		}
+		return v
+	}, func(listing) { a.libraryTrashRows(l, ink) })
+}
+
+func (a *App) libraryTrashRows(l *library, ink style.Color) {
 	switch {
 	case l.err != nil:
-		ui.Text(c, i18n.T("读取失败。")+l.err.Error()).TextColor(t.Danger).FontSize(13).Margin(16, 12, 0, 12)
+		ui.Text(i18n.T("读取失败。")+l.err.Error()).Style(style.TextColor(style.Palette.Danger), style.FontSize(13), style.Margin(16, 12, 0, 12))
 		return
 	case len(l.items) == 0:
-		libraryEmpty(c, iconTrash, i18n.T("这里什么都没有"), i18n.T("从 ArcMD 删除的文档和文件夹会在这里保留 30 天，可以放回原处。"))
+		libraryEmpty(iconTrash, i18n.T("这里什么都没有"), i18n.T("从 ArcMD 删除的文档和文件夹会在这里保留 30 天，可以放回原处。"))
 		return
 	}
 	words := strings.Fields(strings.ToLower(l.query))
@@ -772,21 +805,20 @@ func (a *App) libraryTrash(c *ui.Context) {
 		}
 	}
 	if len(shown) == 0 {
-		ui.Text(c, i18n.T("没有符合搜索的项目")).FontSize(13).TextColor(ink.Alpha(0.55)).AlignSelf(ui.Center).Margin(24, 0, 0, 0)
+		ui.Text(i18n.T("没有符合搜索的项目")).Style(style.FontSize(13), style.TextColor(ink.Alpha(0.55)), style.AlignSelf(style.Center), style.Margin(24, 0, 0, 0))
 		return
 	}
 	now := time.Now()
-	ui.Scroll(c.Key("trash-list")).Grow(1).MinHeight(0).Children(func() {
+	ui.ScrollView().Key("trash-list").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 		day := ""
 		for _, it := range shown {
 			if d := dayLabel(it.Deleted, now); d != day {
 				day = d
-				ui.Row(c.Key("day:"+d)).Height(libraryHeaderH).Shrink(0).Padding(0, 0, 6, 11).
-					AlignItems(ui.End).Children(func() {
-					ui.Text(c, d).FontSize(13).FontWeight(600).TextColor(ink.Alpha(0.6))
+				ui.Row().Key("day:"+d).Style(style.Height(libraryHeaderH), style.NoShrink(true), style.Padding(0, 0, 6, 11), style.Align(style.End)).Children(func() {
+					ui.Text(d).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(ink.Alpha(0.6)))
 				})
 			}
-			a.trashRow(c, it, now)
+			a.trashRow(it, now)
 		}
 	})
 }
@@ -795,7 +827,8 @@ func (a *App) libraryTrash(c *ui.Context) {
 // over where it was and when it went, and, under the pointer, the bin
 // (forget ArcMD's copy) and the arrow putting it back. A click puts it
 // back too, as a click on an archived tab restores it in Arc.
-func (a *App) trashRow(c *ui.Context, it trashbin.Item, now time.Time) {
+func (a *App) trashRow(it trashbin.Item, now time.Time) {
+	c := ui.Current()
 	t := c.Theme()
 	ink := libraryInk(t)
 	name := it.Name()
@@ -807,58 +840,57 @@ func (a *App) trashRow(c *ui.Context, it trashbin.Item, now time.Time) {
 	if dir := path.Dir(it.Path); dir != "." {
 		where += " / " + dir
 	}
-	ui.Row(c.Key("trash:"+it.ID)).Height(libraryRowH).Shrink(0).Padding(2, 4, 2, 4).Children(func() {
-		card := ui.Row(c.Key("card")).Grow(1).MinWidth(0).Radius(10).PaddingStart(9).PaddingEnd(14).Gap(10).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(title).Tooltip(where + " / " + name)
-		hovered := card.Hovered()
-		if hovered {
-			card.Background(hoverFill(t))
-		}
+	ui.Row().Key("trash:"+it.ID).Style(style.Height(libraryRowH), style.NoShrink(true), style.Padding(2, 4, 2, 4)).Children(func() {
+		card := ui.Row().Key("card").Style(style.Grow(1), style.MinWidth(0), style.Radius(10), style.PaddingStart(9), style.PaddingEnd(14), style.Gap(10), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label(title).Tooltip(where + " / " + name)
+		hovered := hoverState(card)
+		card.Style(style.Hover(style.Background(hoverFill(t))))
 		acted := false
 		card.Children(func() {
-			ui.Box(c).Size(24, 24).Shrink(0).Radius(6).Center().Background(ink.Alpha(0.04)).Children(func() {
+			ui.Box().Style(style.Width(24), style.Height(24)).Style(style.NoShrink(true), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Background(ink.Alpha(0.04))).Children(func() {
 				if it.Dir {
-					ui.Icon(c, iconFolder).FontSize(15).TextColor(ink.Alpha(0.55))
+					ui.Icon(iconFolder).Style(style.FontSize(15), style.TextColor(ink.Alpha(0.55)))
 				} else {
-					fileIcon(c, it.Path, title, 16)
+					fileIcon(it.Path, title, 16)
 				}
 			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, docName(title)).FontSize(14).TextColor(ink.Alpha(0.82)).SingleLine()
-				ui.Text(c, where+" · "+strings.TrimSpace(ago(it.Deleted, now))+i18n.T("删除")).FontSize(12).
-					TextColor(ink.Alpha(0.55)).SingleLine()
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+				ui.Text(docName(title)).Style(style.FontSize(14), style.TextColor(ink.Alpha(0.82)), style.SingleLine(true))
+				ui.Text(where+" · "+strings.TrimSpace(ago(it.Deleted, now))+i18n.T("删除")).Style(style.FontSize(12), style.TextColor(ink.Alpha(0.55)), style.SingleLine(true))
 			})
-			forget := a.trashButton(c, "forget", iconTrash, i18n.T("从列表移除 ")+name, i18n.T("只移除 ArcMD 保留的副本，系统废纸篓中的原件不受影响"), hovered)
-			if forget.Clicked() {
+			forget := a.trashButton("forget", iconTrash, i18n.T("从列表移除 ")+name, i18n.T("只移除 ArcMD 保留的副本，系统废纸篓中的原件不受影响"), hovered)
+			forget.OnClick(func() {
 				acted = true
 				a.bin.Forget(it)
 				a.library.items, a.library.err = a.bin.List(time.Now())
-			}
-			restore := a.trashButton(c, "restore", iconUndo, i18n.T("恢复 ")+name, i18n.T("放回原处"), hovered).Margin(0, 0, 0, 10)
-			if restore.Clicked() {
+			})
+			restore := a.trashButton("restore", iconUndo, i18n.T("恢复 ")+name, i18n.T("放回原处"), hovered).Style(style.Margin(0, 0, 0, 10))
+			restore.OnClick(func() {
 				acted = true
+				a.restoreDeleted(it)
+			})
+		})
+		card.OnClick(func() {
+			if !acted {
 				a.restoreDeleted(it)
 			}
 		})
-		if card.Clicked() && !acted {
-			a.restoreDeleted(it)
-		}
 	})
 }
 
 // trashButton is a row's hover button: shown while the row is under the
 // pointer or the button has the keys.
-func (a *App) trashButton(c *ui.Context, key string, icon *ui.SVG, label, tip string, rowHovered bool) ui.Element {
+func (a *App) trashButton(key string, icon *ui.SVG, label, tip string, rowHovered *ui.Signal[bool]) ui.Element {
+	c := ui.Current()
 	t := c.Theme()
-	b := ui.Box(c.Key(key)).Size(24, 24).Shrink(0).Radius(6).Center().Cursor(ui.CursorPointer).
+	b := ui.Box().Key(key).Style(style.Width(24), style.Height(24)).Style(style.NoShrink(true), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
 		Focusable().Role(ui.RoleButton).Label(label).Tooltip(tip)
-	if b.Hovered() {
-		b.Background(hoverFill(t))
-	}
-	if !rowHovered && !b.Focused() {
-		b.Opacity(0)
-	}
-	b.Children(func() { ui.Icon(c, icon).FontSize(14).TextColor(libraryInk(t).Alpha(0.6)) })
+	b.Style(style.Hover(style.Background(hoverFill(t))))
+	focus := ui.NewSignal(false)
+	b.OnFocus(focus.Set)
+	b.Style(style.Opacity(func() float32 { return b2f(rowHovered.Get() || focus.Get()) }))
+	b.Children(func() {
+		ui.Icon(icon).Style(style.FontSize(14), style.TextColor(libraryInk(t).Alpha(0.6)))
+	})
 	return b
 }
 
@@ -882,11 +914,12 @@ func dayLabel(t, now time.Time) string {
 // libraryFootButton is the library's button at the sidebar's foot: Arc's
 // Library glyph, as Cra draws it (LibraryGlyph), a quiet square like the
 // toolbar's buttons.
-func (a *App) libraryFootButton(c *ui.Context, t *ui.Theme) ui.Element {
-	b := ui.Box(c.Key("library")).Size(30, 30).Shrink(0).Radius(8).Cursor(ui.CursorPointer).Focusable().
+func (a *App) libraryFootButton(t *ui.Theme) ui.Element {
+	b := ui.Box().Key("library").Style(style.Width(30), style.Height(30)).Style(style.NoShrink(true), style.Radius(8), style.Cursor(style.CursorPointer)).Focusable().
 		Role(ui.RoleButton).Label(i18n.T("资料库")).Tooltip(a.withKey(i18n.T("资料库"), "library")).Checked(a.library.open)
-	if b.Hovered() || a.library.open {
-		b.Background(hoverFill(t))
+	b.Style(style.Hover(style.Background(hoverFill(t))))
+	if a.library.open {
+		b.Style(style.Background(hoverFill(t)))
 	}
 	dark := t.Dark
 	b.Draw(func(p *ui.Painter, r ui.Rect) { libraryGlyph(p, r, dark) })

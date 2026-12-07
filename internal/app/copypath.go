@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -92,7 +93,8 @@ func formatEntryPaths(sp *space.Space, rels []string, absolute bool) []string {
 
 // copyEntryPaths writes the formatted paths of rels to the system text
 // clipboard (one per line) and shows a toast confirming the copy.
-func (a *App) copyEntryPaths(c *ui.Context, sp *space.Space, rels []string, absolute bool) {
+func (a *App) copyEntryPaths(sp *space.Space, rels []string, absolute bool) {
+	c := ui.Current()
 	if c == nil {
 		return
 	}
@@ -116,14 +118,14 @@ func (a *App) copyEntryPaths(c *ui.Context, sp *space.Space, rels []string, abso
 
 // copyPathMenuItems appends the "Copy Relative Path" (for folder-backed spaces)
 // and "Copy Absolute Path" entries to a sidebar context menu.
-func (a *App) copyPathMenuItems(c *ui.Context, m *ui.Menu, sp *space.Space, rels []string) {
+func (a *App) copyPathMenuItems(m *editor.PopupMenu, sp *space.Space, rels []string) {
 	disabled := sp == nil || len(rels) == 0
 	if sp == nil || !sp.IsExternal() {
-		if menuItem(m, iconLink, i18n.T("复制相对路径")).Disabled(disabled).Chosen() {
-			a.copyEntryPaths(c, sp, rels, false)
-		}
+		menuItem(m, iconLink, i18n.T("复制相对路径")).Disabled(disabled).OnClick(func() {
+			a.copyEntryPaths(sp, rels, false)
+		})
 	}
-	if menuItem(m, iconCopy, i18n.T("复制绝对路径")).Disabled(disabled).Chosen() {
-		a.copyEntryPaths(c, sp, rels, true)
-	}
+	menuItem(m, iconCopy, i18n.T("复制绝对路径")).Disabled(disabled).OnClick(func() {
+		a.copyEntryPaths(sp, rels, true)
+	})
 }

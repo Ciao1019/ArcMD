@@ -26,7 +26,7 @@ func TestQAStreamingSnapshot(t *testing.T) {
 				tt.SetDark(true)
 			}
 			if mode == "narrow" {
-				tt.SetSize(640, 500)
+				tt.Resize(640, 500)
 			}
 			a.toggleQA()
 			tt.Frame()
@@ -69,7 +69,7 @@ func TestQABatchedCompletionSnapshot(t *testing.T) {
 				tt.SetDark(true)
 			}
 			if mode == "narrow" {
-				tt.SetSize(640, 500)
+				tt.Resize(640, 500)
 			}
 			a.toggleQA()
 			tt.Frame()
@@ -99,9 +99,9 @@ func TestQAWindowResizeSnapshot(t *testing.T) {
 	a.toggleQA()
 	tt.Frame()
 	tt.Advance(slide)
-	a.doc.ed.Scroll.Y = 100000
+	a.doc.ed.Scroll.SetY(100000)
 	tt.Frame()
-	tt.SetSize(1120, 760)
+	tt.Resize(1120, 760)
 	tt.Advance(40 * time.Millisecond)
 	savePNG(t, filepath.Join(dir, "qa-window-resizing.png"), tt)
 	tt.Advance(slide)
@@ -127,7 +127,7 @@ func TestQASnapshot(t *testing.T) {
 				tt.SetDark(true)
 			}
 			if strings.HasSuffix(name, "-narrow") {
-				tt.SetSize(640, 500)
+				tt.Resize(640, 500)
 			}
 			if name == "answer-right" {
 				tt.SetTitleBar(ui.TitleBar{Height: 46, Right: 138})
@@ -213,7 +213,7 @@ func TestQASnapshot(t *testing.T) {
 					if !ok {
 						t.Fatalf("multi-source chip not found: %q", tt.Texts())
 					}
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					tt.Advance(220 * time.Millisecond)
 					tt.Frame()
 				}

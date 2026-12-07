@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/dbview"
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/trashbin"
@@ -826,7 +827,7 @@ func (a *App) openPickedInSplit(sp *space.Space, docRels []string) {
 	a.clearPicks("")
 	a.selectSplitActive()
 	if a.doc != nil {
-		a.doc.ed.RequestFocus = true
+		a.doc.ed.Focus()
 	}
 }
 
@@ -856,7 +857,7 @@ func folderMenuLabel(rel string) string {
 // pickedMenu builds the context menu when right-clicking one of several
 // picked sidebar rows, mirroring Cra's PickedTabsMenu adapted to documents
 // and folders.
-func (a *App) pickedMenu(c *ui.Context, m *ui.Menu, sp *space.Space, rawGroup []string) {
+func (a *App) pickedMenu(m *editor.PopupMenu, sp *space.Space, rawGroup []string) {
 	group := topLevelPaths(rawGroup)
 	n := len(group)
 	if n == 0 {
@@ -875,9 +876,9 @@ func (a *App) pickedMenu(c *ui.Context, m *ui.Menu, sp *space.Space, rawGroup []
 	}
 
 	if !anyDir && len(docPaths) >= 2 {
-		if menuItem(m, iconColumns2, i18n.T("在分屏中打开")).Disabled(len(docPaths) > splitLimit).Chosen() {
+		menuItem(m, iconColumns2, i18n.T("在分屏中打开")).Disabled(len(docPaths) > splitLimit).OnClick(func() {
 			a.openPickedInSplit(sp, docPaths)
-		}
+		})
 	}
 
 	var openPins []string
@@ -887,7 +888,7 @@ func (a *App) pickedMenu(c *ui.Context, m *ui.Menu, sp *space.Space, rawGroup []
 		}
 	}
 	if len(openPins) > 0 {
-		if menuItem(m, iconCircleX, i18n.T("关闭并保持置顶")).Chosen() {
+		menuItem(m, iconCircleX, i18n.T("关闭并保持置顶")).OnClick(func() {
 			// Close the active document last so focus hops once at the end.
 			for _, p := range openPins {
 				if !a.isShown(sp, p) {
@@ -904,7 +905,7 @@ func (a *App) pickedMenu(c *ui.Context, m *ui.Menu, sp *space.Space, rawGroup []
 			if len(a.picks) == 0 {
 				a.picksSpace = ""
 			}
-		}
+		})
 	}
 
 	allPinned := true
@@ -918,7 +919,7 @@ func (a *App) pickedMenu(c *ui.Context, m *ui.Menu, sp *space.Space, rawGroup []
 	if allPinned {
 		pinLabel, pinIcon = i18n.T("取消置顶"), iconPinOff
 	}
-	if menuItem(m, pinIcon, pinLabel).Chosen() {
+	menuItem(m, pinIcon, pinLabel).OnClick(func() {
 		if allPinned {
 			for _, p := range group {
 				sp.Unpin(p)
@@ -933,7 +934,7 @@ func (a *App) pickedMenu(c *ui.Context, m *ui.Menu, sp *space.Space, rawGroup []
 			}
 			a.pinGroup(sp, toPin, len(pinnedNodes(sp, a.tree)))
 		}
-	}
+	})
 
 	if !anyDir && len(docPaths) > 0 {
 		allFav := true
@@ -947,7 +948,7 @@ func (a *App) pickedMenu(c *ui.Context, m *ui.Menu, sp *space.Space, rawGroup []
 		if allFav {
 			favLabel, favIcon = i18n.T("从收藏中移除"), iconStarOff
 		}
-		if menuItem(m, favIcon, favLabel).Chosen() {
+		menuItem(m, favIcon, favLabel).OnClick(func() {
 			for _, p := range docPaths {
 				if allFav {
 					if a.state.IsFavorite(sp.ID, p) {
@@ -960,25 +961,25 @@ func (a *App) pickedMenu(c *ui.Context, m *ui.Menu, sp *space.Space, rawGroup []
 			}
 			a.clearPicks("")
 			a.saveState()
-		}
+		})
 	}
 
 	m.Separator()
-	if menuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+	menuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).OnClick(func() {
 		a.copyEntries(sp, group)
-	}
+	})
 	if sp.IsExternal() {
 		a.spacesGroupMenu(m, sp, group)
 		m.Separator()
-		a.copyPathMenuItems(c, m, sp, rawGroup)
-		if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
+		a.copyPathMenuItems(m, sp, rawGroup)
+		menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
 			for _, p := range group {
 				a.revealIn(sp, p)
 			}
-		}
-		if menuDangerItem(m, iconTrash, i18n.T("从外部空间移除")).Chosen() {
+		})
+		menuDangerItem(m, iconTrash, i18n.T("从外部空间移除")).OnClick(func() {
 			a.trashGroup(group)
-		}
+		})
 		return
 	}
 
@@ -991,11 +992,11 @@ func (a *App) pickedMenu(c *ui.Context, m *ui.Menu, sp *space.Space, rawGroup []
 		}
 	}
 	if len(folders) > 0 || anyNested {
-		submenuItem(m, iconFolderInput, i18n.T("移到文件夹"), func(sub *ui.Menu) {
+		submenuItem(m, iconFolderInput, i18n.T("移到文件夹"), func(sub *editor.PopupMenu) {
 			if anyNested {
-				if menuItem(sub, iconFolder, i18n.T("根目录")).Chosen() {
+				menuItem(sub, iconFolder, i18n.T("根目录")).OnClick(func() {
 					a.placeEntries(group, "", len(a.childrenOf("")))
-				}
+				})
 				if len(folders) > 0 {
 					sub.Separator()
 				}
@@ -1012,36 +1013,36 @@ func (a *App) pickedMenu(c *ui.Context, m *ui.Menu, sp *space.Space, rawGroup []
 						allAlreadyThere = false
 					}
 				}
-				if menuItem(sub, iconFolder, folderMenuLabel(f.Path)).Disabled(invalid || allAlreadyThere).Chosen() {
+				menuItem(sub, iconFolder, folderMenuLabel(f.Path)).Disabled(invalid || allAlreadyThere).OnClick(func() {
 					a.placeEntries(group, f.Path, len(a.childrenOf(f.Path)))
-				}
+				})
 			}
 		})
 	}
-	if menuItem(m, iconFolderPlus, fmt.Sprintf(i18n.T("新建包含这 %d 项的文件夹"), n)).Chosen() {
+	menuItem(m, iconFolderPlus, fmt.Sprintf(i18n.T("新建包含这 %d 项的文件夹"), n)).OnClick(func() {
 		a.newFolderWithGroup(group)
-	}
+	})
 	a.spacesGroupMenu(m, sp, group)
 
 	m.Separator()
-	a.copyPathMenuItems(c, m, sp, rawGroup)
-	if menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Chosen() {
+	a.copyPathMenuItems(m, sp, rawGroup)
+	menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
 		for _, p := range group {
 			a.revealIn(sp, p)
 		}
-	}
-	if menuDangerItem(m, iconTrash, i18n.T("移到废纸篓")).Chosen() {
+	})
+	menuDangerItem(m, iconTrash, i18n.T("移到废纸篓")).OnClick(func() {
 		a.trashGroup(group)
-	}
+	})
 }
 
 // spacesGroupMenu adds "移到空间 ▸" for moving a multi-selection to another
 // space.
-func (a *App) spacesGroupMenu(m *ui.Menu, sp *space.Space, group []string) {
+func (a *App) spacesGroupMenu(m *editor.PopupMenu, sp *space.Space, group []string) {
 	if len(a.state.Spaces) < 2 {
 		return
 	}
-	submenuItem(m, iconLayers, i18n.T("移到空间"), func(sub *ui.Menu) {
+	submenuItem(m, iconLayers, i18n.T("移到空间"), func(sub *editor.PopupMenu) {
 		for _, s := range a.state.Spaces {
 			if s.IsExternal() {
 				continue
@@ -1050,9 +1051,9 @@ func (a *App) spacesGroupMenu(m *ui.Menu, sp *space.Space, group []string) {
 			if s.Icon != "" {
 				name = s.Icon + " " + s.Name
 			}
-			if sub.Item(name).Disabled(s.ID == sp.ID).Chosen() {
+			sub.Item(name).Disabled(s.ID == sp.ID).OnClick(func() {
 				a.moveGroupAcross(sp.ID, group, s.ID, "")
-			}
+			})
 		}
 	})
 }

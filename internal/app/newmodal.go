@@ -13,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	uiglass "github.com/egoist/mygo/plugins/glass"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -48,6 +49,7 @@ type newModalItem struct {
 }
 
 func (a *App) openNewModal(dir string) {
+	defer a.modelChanged()
 	sp := a.state.ActiveSpace()
 	if sp == nil {
 		return
@@ -108,7 +110,7 @@ func (a *App) newDatabaseNamed(dir, title string) {
 	a.refreshSearch()
 	a.open(rel)
 	if d := a.doc; d != nil && d.rel == rel && d.isDatabase() {
-		d.dbView.RequestFocus = true
+		d.dbView.Focus()
 	}
 }
 
@@ -149,7 +151,7 @@ func (a *App) newWhiteboardNamed(dir, title string) {
 	a.refreshTree()
 	a.open(rel)
 	if d := a.doc; d != nil && d.rel == rel && d.board != nil {
-		d.board.RequestFocus = true
+		d.board.Focus()
 	}
 }
 
@@ -347,22 +349,22 @@ func (a *App) newModalItems(dir, rawQuery string) []newModalItem {
 	return buildCore(q)
 }
 
-func renderQuickModalKbd(c *ui.Context, key string, pal quickModalPalette) {
-	ui.Box(c).MinWidth(18).Height(18).Padding(0, 5).Radius(5).Center().
-		Background(pal.kbdBg).Border(1, pal.kbdBorder).
-		Shadow(0, 1, 0, 0, pal.kbdShadow).Children(func() {
-		ui.Text(c, key).FontSize(10.5).FontWeight(600).TextColor(pal.subtle).NoWrap()
+func renderQuickModalKbd(key string, pal quickModalPalette) {
+	ui.Box().Style(s.MinWidth(18), s.Height(18), s.Padding(0, 5), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Background(pal.kbdBg), s.BorderWidth(1), s.BorderColor(pal.kbdBorder), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 0, Spread: 0, Color: pal.kbdShadow})).Children(func() {
+		ui.Text(key).Style(s.FontSize(10.5), s.FontWeight(600), s.TextColor(pal.subtle), s.NoWrap(true))
 	})
 }
 
 // newModalView renders the Lumno / Petrichor QuickAsk-style frosted-glass
 // floating creation bar opened by "+ 新建".
-func (a *App) newModalView(c *ui.Context) {
+func (a *App) newModalView() {
+	c := ui.Current()
 	m := &a.newModal
 	if !m.open {
 		return
 	}
-	winW, winH := c.Size()
+
+	winW, winH := c.Size().Get().Width, c.Size().Get().Height
 	width := min(float32(520), max(float32(340), min(winW-48, winW*0.48)))
 	topPad := min(winH*0.29, max(float32(48), (winH-324)*0.46))
 	topPad = min(topPad, max(float32(36), winH-348))
@@ -370,37 +372,32 @@ func (a *App) newModalView(c *ui.Context) {
 	dt := documentTheme(a.paperDark)
 	const radius float32 = 22
 
-	ui.DialogBase(c.Key("new-modal"), &m.open, func(backdrop, panel ui.Element) {
+	a.dialog("new-modal", func() { m.open = false }, func(backdrop, panel ui.Element) {
 		styleModalBackdrop(backdrop, c.Theme(), a.look)
-		backdrop.AlignItems(ui.Center).Justify(ui.Start).
-			Padding(topPad, 24, 24, 24)
-		panel.Width(width).Background(ui.Transparent).Radius(radius).
+		backdrop.Style(s.Align(s.Center)).Style(s.Justify(s.Start)).
+			Style(s.Padding(topPad, 24, 24, 24))
+		panel.Style(s.Width(width)).Style(s.Background(s.Transparent)).Style(s.Radius(radius)).
 			Material(uiglass.Blur{Radius: 28}).
-			BorderWidth(1).BorderLinearGradient(quickModalRimGradient(pal)).
-			Shadow(0, 22, 48, -10, pal.shadow).
+			Style(s.BorderWidth(1)).Style(ui.BorderGradient(quickModalRimGradient(pal))).
+			Style(s.Shadow(s.BoxShadow{X: 0, Y: 22, Blur: 48, Spread: -10, Color: pal.shadow})).
 			Draw(func(pt *ui.Painter, r ui.Rect) {
 				paintQuickModalGlass(pt, r, radius, pal)
-			}).Clip()
+			}).Style(s.Overflow(s.Clip))
 		panel.Children(func() {
-			ui.Themed(c.Key("new-modal-theme"), dt).Width(width).Background(ui.Transparent).Children(func() {
-				items := a.newModalItems(m.dir, m.query)
-				if m.query != m.lastQuery {
-					m.lastQuery, m.index, m.reveal = m.query, 0, true
-				}
-				if c.Shortcut(0, ui.KeyDown) && len(items) > 0 {
-					m.index = (m.index + 1) % len(items)
-					m.reveal = true
-				}
-				if c.Shortcut(0, ui.KeyUp) && len(items) > 0 {
-					m.index = (m.index - 1 + len(items)) % len(items)
-					m.reveal = true
-				}
-				if len(items) > 0 {
-					m.index = max(0, min(m.index, len(items)-1))
-				} else {
-					m.index = 0
-				}
-
+			ui.Themed(dt).Key("new-modal-theme").Style(s.Width(width), s.Background(s.Transparent)).Children(func() {
+				results := func() []newModalItem { return a.newModalItems(m.dir, m.query) }
+				ui.Shortcut(0, ui.KeyDown, func() {
+					if items := results(); len(items) > 0 {
+						m.index = (m.index + 1) % len(items)
+						m.reveal = true
+					}
+				})
+				ui.Shortcut(0, ui.KeyUp, func() {
+					if items := results(); len(items) > 0 {
+						m.index = (m.index - 1 + len(items)) % len(items)
+						m.reveal = true
+					}
+				})
 				execItem := func(it newModalItem) {
 					m.open = false
 					a.newDocPulse = c.Now()
@@ -409,144 +406,152 @@ func (a *App) newModalView(c *ui.Context) {
 					}
 				}
 
-				ui.Column(c).Width(width).Children(func() {
+				ui.Column().Style(s.Width(width)).Children(func() {
 					// 1. Top input bar (50px height, 16px search icon, right space chip, 18px inset hairline).
-					ui.Row(c.Key("new-modal-head")).Height(50).Padding(0, 12, 0, 18).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconSearch).FontSize(16).TextColor(pal.muted)
-						in := a.textInput(c.Key("new-modal-input"), &m.query).
-							Placeholder(i18n.T("输入名称，或选择要新建的类型…")).
-							AutoFocus().Label(i18n.T("新建")).FontSize(15).FontWeight(500).
-							TextColor(pal.text).Background(ui.Transparent).BorderWidth(0).
-							Padding(5, 0).Grow(1).MinWidth(0)
-						if in.Submitted() && len(items) > 0 {
-							execItem(items[m.index])
-							return
-						}
+					ui.Row().Key("new-modal-head").Style(s.Height(50), s.Padding(0, 12, 0, 18), s.Gap(12), s.Align(s.Center)).Children(func() {
+						ui.Icon(iconSearch).Style(s.FontSize(16), s.TextColor(pal.muted))
+						in := a.textInput(&m.query).Placeholder(i18n.T("输入名称，或选择要新建的类型…"))
+						in.AutoFocus().Label(i18n.T("新建")).Style(s.FontSize(15), s.FontWeight(500), s.TextColor(pal.text), s.Background(s.Transparent), s.BorderWidth(0), s.Padding(5, 0), s.Grow(1), s.MinWidth(0))
+						in.OnSubmit(func() {
+							if items := results(); len(items) > 0 {
+								execItem(items[min(m.index, len(items)-1)])
+							}
+						})
 						if sp := a.state.ActiveSpace(); sp != nil {
 							chipText := sp.Name
 							if m.dir != "" {
 								chipText = path.Base(m.dir)
 							}
-							ui.Row(c.Key("new-modal-chip")).Height(28).Padding(0, 9, 0, 5).Radius(9).Gap(5).
-								AlignItems(ui.Center).Shrink(0).Background(pal.chipBg).Children(func() {
-								ui.Box(c).Size(18, 18).Radius(5).Background(pal.chipMarkBg).Center().Shrink(0).Children(func() {
+							ui.Row().Key("new-modal-chip").Style(s.Height(28), s.Padding(0, 9, 0, 5), s.Radius(9), s.Gap(5), s.Align(s.Center), s.NoShrink(true), s.Background(pal.chipBg)).Children(func() {
+								ui.Box().Style(s.Width(18), s.Height(18)).Style(s.Radius(5), s.Background(pal.chipMarkBg), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 									if sp.Icon != "" {
-										ui.Text(c, sp.Icon).FontSize(10.5).NoWrap()
+										ui.Text(sp.Icon).Style(s.FontSize(10.5), s.NoWrap(true))
 									} else {
-										ui.Icon(c, iconFolder).FontSize(10.5).TextColor(pal.chipMarkInk)
+										ui.Icon(iconFolder).Style(s.FontSize(10.5), s.TextColor(pal.chipMarkInk))
 									}
 								})
-								ui.Text(c, chipText).FontSize(12).FontWeight(600).TextColor(pal.accent).SingleLine()
+								ui.Text(chipText).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(pal.accent), s.SingleLine(true))
 							})
 						}
 					})
 
 					// Inset 18px divider matching .quick-ask-divider.
-					ui.Box(c).Height(1).Margin(0, 18).Background(pal.line)
+					ui.Box().Style(s.Height(1), s.Margin(0, 18), s.Background(pal.line))
 
-					// 2. Results list (padding 8px 10px, gap 3px, 42px rows, radius 11px, soft translucent active pill).
-					ui.Scroll(c.Key("new-modal-list")).MaxHeight(min(float32(340), max(120, winH-topPad-140))).MinHeight(0).Padding(8, 10).Children(func() {
-						ui.Column(c).Gap(3).Children(func() {
-							for i, it := range items {
-								item := it
-								selected := i == m.index
-								// Use RoleButton (never RoleOption+Selected) so MyGo does not paint
-								// a harsh solid blue system listbox highlight over our glass pill.
-								row := ui.Row(c.Key("nm:"+item.id)).Height(42).Padding(0, 12).Radius(11).Gap(10).
-									AlignItems(ui.Center).Cursor(ui.CursorPointer).
-									Role(ui.RoleButton).Label(item.title)
-								if row.Hovered() && !selected {
-									m.index = i
-									selected = true
-								}
-								if selected {
-									row.Background(pal.rowActive)
-								}
-								if selected && m.reveal {
-									row.ScrollIntoView()
-								}
-								row.Children(func() {
-									// Left 24x24 rounded-7 icon tile (luminous glass tile when active).
-									iconBox := ui.Box(c).Size(24, 24).Radius(7).Center().Shrink(0)
-									iconInk := pal.muted
-									if item.iconAccent {
-										iconInk = pal.accent
-									}
-									if selected {
-										iconBox.Background(pal.iconActiveBg)
-										if !item.iconAccent {
-											iconInk = pal.text
-										}
-									}
-									iconBox.Children(func() {
-										ui.Icon(c, item.icon).FontSize(14).TextColor(iconInk)
-									})
-
-									// Middle single-line text flow: Title + subtle detail + colored tag pill.
-									ui.Row(c).Grow(1).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-										titleEl := ui.Text(c, item.title).FontSize(13.5).TextColor(pal.text).SingleLine()
-										if selected {
-											titleEl.FontWeight(600)
-										}
-										if item.detail != "" {
-											ui.Text(c, item.detail).FontSize(11.5).TextColor(pal.subtle).SingleLine().Shrink(1).MinWidth(0)
-										}
-										if item.tag != "" {
-											tagBg, tagInk := pal.tagBg, pal.tagText
-											switch item.tagTone {
-											case tagToneBlue:
-												tagBg, tagInk = pal.tagBlueBg, pal.tagBlueText
-											case tagToneAmber:
-												tagBg, tagInk = pal.tagAmberBg, pal.tagAmberText
-											}
-											ui.Box(c).Padding(2, 6).Radius(6).Background(tagBg).Shrink(0).Children(func() {
-												ui.Text(c, item.tag).FontSize(10).TextColor(tagInk).NoWrap()
-											})
-										}
-									})
-
-									// Right action pill (active) or muted hint (inactive).
-									if selected {
-										ui.Box(c).Padding(3, 8).Radius(7).Background(pal.actionBg).Shrink(0).Children(func() {
-											ui.Text(c, item.actionText).FontSize(11).FontWeight(500).TextColor(pal.actionText).NoWrap()
-										})
-									} else if item.visitHint != "" {
-										ui.Text(c, item.visitHint).FontSize(11.5).TextColor(pal.muted).NoWrap()
-									}
-								})
-								if row.Clicked() {
-									execItem(item)
-									return
-								}
-							}
-						})
-					})
-					m.reveal = false
-
-					// 3. Bottom keyboard-hint footer bar (34px height, right-aligned <kbd> keycaps).
-					activeVerb := i18n.T("创建")
-					if len(items) > 0 && m.index < len(items) && items[m.index].actionText != "" {
-						activeVerb = items[m.index].actionText
+					type selection struct {
+						query string
+						index int
 					}
-					ui.Row(c.Key("new-modal-footer")).Height(34).Padding(6, 16, 7, 16).Gap(14).
-						Justify(ui.End).AlignItems(ui.Center).
-						BorderWidth(1, 0, 0, 0).BorderColor(pal.line).Children(func() {
-						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-							renderQuickModalKbd(c, "↑", pal)
-							renderQuickModalKbd(c, "↓", pal)
-							ui.Text(c, i18n.T("选择")).FontSize(11.5).TextColor(pal.subtle).NoWrap()
+					ui.DynamicOn(func() selection { a.watchModel(); return selection{m.query, m.index} }, func(selection) {
+						items := results()
+						if m.query != m.lastQuery {
+							m.lastQuery, m.index, m.reveal = m.query, 0, true
+						}
+						m.index = max(0, min(m.index, len(items)-1))
+						// 2. Results list (padding 8px 10px, gap 3px, 42px rows, radius 11px, soft translucent active pill).
+						ui.ScrollView().Key("new-modal-list").Style(s.MaxHeight(min(float32(340), max(120, winH-topPad-140))), s.MinHeight(0), s.Padding(8, 10)).Children(func() {
+							ui.Column().Style(s.Gap(3)).Children(func() {
+								for i, it := range items {
+									item := it
+									selected := i == m.index
+									// Use RoleButton (never RoleOption+Selected) so MyGo does not paint
+									// a harsh solid blue system listbox highlight over our glass pill.
+									row := ui.Row().Key("nm:"+item.id).Style(s.Height(42), s.Padding(0, 12), s.Radius(11), s.Gap(10), s.Align(s.Center), s.Cursor(s.CursorPointer)).
+										Role(ui.RoleButton).Label(item.title)
+									row.OnPointerMove(func(_, _ float32) {
+										if m.index != i {
+											m.index = i
+											a.modelChanged()
+										}
+									})
+									if selected {
+										row.Style(s.Background(pal.rowActive))
+									}
+									if selected && m.reveal {
+										row.ScrollIntoView(ui.ScrollIntoViewOptions{})
+									}
+									row.Children(func() {
+										// Left 24x24 rounded-7 icon tile (luminous glass tile when active).
+										iconBox := ui.Box().Style(s.Width(24), s.Height(24)).Style(s.Radius(7), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true))
+										iconInk := pal.muted
+										if item.iconAccent {
+											iconInk = pal.accent
+										}
+										if selected {
+											iconBox.Style(s.Background(pal.iconActiveBg))
+											if !item.iconAccent {
+												iconInk = pal.text
+											}
+										}
+										iconBox.Children(func() {
+											ui.Icon(item.icon).Style(s.FontSize(14), s.TextColor(iconInk))
+										})
+
+										// Middle single-line text flow: Title + subtle detail + colored tag pill.
+										ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(7), s.Align(s.Center)).Children(func() {
+											titleEl := ui.Text(item.title).Style(s.FontSize(13.5), s.TextColor(pal.text), s.SingleLine(true))
+											if selected {
+												titleEl.Style(s.FontWeight(s.Weight(600)))
+											}
+											if item.detail != "" {
+												ui.Text(item.detail).Style(s.FontSize(11.5), s.TextColor(pal.subtle), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+											}
+											if item.tag != "" {
+												tagBg, tagInk := pal.tagBg, pal.tagText
+												switch item.tagTone {
+												case tagToneBlue:
+													tagBg, tagInk = pal.tagBlueBg, pal.tagBlueText
+												case tagToneAmber:
+													tagBg, tagInk = pal.tagAmberBg, pal.tagAmberText
+												}
+												ui.Box().Style(s.Padding(2, 6), s.Radius(6), s.Background(tagBg), s.NoShrink(true)).Children(func() {
+													ui.Text(item.tag).Style(s.FontSize(10), s.TextColor(tagInk), s.NoWrap(true))
+												})
+											}
+										})
+
+										// Right action pill (active) or muted hint (inactive).
+										if selected {
+											ui.Box().Style(s.Padding(3, 8), s.Radius(7), s.Background(pal.actionBg), s.NoShrink(true)).Children(func() {
+												ui.Text(item.actionText).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(pal.actionText), s.NoWrap(true))
+											})
+										} else if item.visitHint != "" {
+											ui.Text(item.visitHint).Style(s.FontSize(11.5), s.TextColor(pal.muted), s.NoWrap(true))
+										}
+									})
+									row.OnClick(func() {
+										execItem(item)
+										return
+									})
+								}
+							})
 						})
-						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-							renderQuickModalKbd(c, "↵", pal)
-							ui.Text(c, activeVerb).FontSize(11.5).TextColor(pal.subtle).NoWrap()
-						})
-						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-							renderQuickModalKbd(c, "esc", pal)
-							ui.Text(c, i18n.T("关闭")).FontSize(11.5).TextColor(pal.subtle).NoWrap()
+						m.reveal = false
+
+						// 3. Bottom keyboard-hint footer bar (34px height, right-aligned <kbd> keycaps).
+						activeVerb := i18n.T("创建")
+						if len(items) > 0 && m.index < len(items) && items[m.index].actionText != "" {
+							activeVerb = items[m.index].actionText
+						}
+						ui.Row().Key("new-modal-footer").Style(s.Height(34), s.Padding(6, 16, 7, 16), s.Gap(14), s.Justify(s.End), s.Align(s.Center), s.BorderColor(pal.line), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+							ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+								renderQuickModalKbd("↑", pal)
+								renderQuickModalKbd("↓", pal)
+								ui.Text(i18n.T("选择")).Style(s.FontSize(11.5), s.TextColor(pal.subtle), s.NoWrap(true))
+							})
+							ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+								renderQuickModalKbd("↵", pal)
+								ui.Text(activeVerb).Style(s.FontSize(11.5), s.TextColor(pal.subtle), s.NoWrap(true))
+							})
+							ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+								renderQuickModalKbd("esc", pal)
+								ui.Text(i18n.T("关闭")).Style(s.FontSize(11.5), s.TextColor(pal.subtle), s.NoWrap(true))
+							})
 						})
 					})
 				})
 			})
 		})
 	})
+
 }

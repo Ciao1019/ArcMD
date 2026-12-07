@@ -13,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -69,57 +70,51 @@ func (a *App) setQAPrefsWidth(width float32) {
 // qaResizeHandle places an ergonomic left-edge resize splitter between the
 // document card and the Assistant panel, supporting drag, double-click reset,
 // and Left/Right keyboard nudges.
-func (a *App) qaResizeHandle(c *ui.Context, winW, docked, panel float32) {
-	bar := c.TitleBar()
+func (a *App) qaResizeHandle(winW, docked float32, panel func() float32) {
+	c := ui.Current()
+	bar := c.TitleBar().Get()
 	top := max(bar.Height, 46)
-	handle := ui.Box(c.Key("qa-resize-handle")).Absolute().
-		Right(max(0, panel-8)).Top(top).Bottom(8).Width(10).
-		Focusable().Role(ui.RoleSplitter).
+	handle := ui.Box().Key("qa-resize-handle").Style(style.Position(style.Absolute), style.Right(func() float32 { return max(0, panel()-8) }), style.Top(top), style.Bottom(8), style.Width(10), style.Cursor(style.CursorResizeEW)).Focusable().Role(ui.RoleSplitter).
 		Label(i18n.T("调整助手宽度")).
-		Tooltip(i18n.T("拖动调整助手宽度；双击恢复默认")).
-		Cursor(ui.CursorResizeEW)
+		Tooltip(i18n.T("拖动调整助手宽度；双击恢复默认"))
 
 	minW, maxW := a.qaWidthBounds(winW, docked)
-	dx, _, held := handle.Dragged()
-	if held {
-		if !a.qa.dragging {
+	handle.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Button != 0 && ev.Kind != ui.PointerCancel {
+			return
+		}
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Clicks == 2 {
+				a.setQAPrefsWidth(qaWidth)
+				a.modelChanged()
+				return
+			}
+			a.qa.dragStartW = panel()
+			a.qa.dragDist = ev.Window.X
 			a.qa.dragging = true
-			a.qa.dragStartW = panel
-			a.qa.dragDist = 0
+		case ui.PointerMove:
+			if a.qa.dragging {
+				a.qa.width = float32(math.Round(float64(min(maxW, max(minW, a.qa.dragStartW-ev.Window.X+a.qa.dragDist)))))
+				a.modelChanged()
+			}
+		case ui.PointerRelease, ui.PointerCancel:
+			if a.qa.dragging {
+				a.qa.dragging = false
+				if ev.Kind == ui.PointerRelease {
+					a.setQAPrefsWidth(a.qa.width)
+				} else {
+					a.qa.width = a.qa.dragStartW
+				}
+				a.modelChanged()
+			}
 		}
-		if dx != 0 {
-			a.qa.dragDist += dx
-			next := min(maxW, max(minW, a.qa.dragStartW-a.qa.dragDist))
-			a.qa.width = float32(math.Round(float64(next)))
-			c.After(0)
-		}
-	} else if a.qa.dragging {
-		a.qa.dragging = false
-		a.qa.dragDist = 0
-		a.setQAPrefsWidth(a.qa.width)
-		c.After(0)
-	}
-	if handle.DoubleClicked() {
-		a.qa.dragging = false
-		a.qa.dragDist = 0
-		a.setQAPrefsWidth(qaWidth)
-		c.After(0)
-	}
-	if handle.Shortcut(0, ui.KeyLeft) {
-		next := min(maxW, max(minW, a.qaTargetWidth(winW, docked)+16))
-		a.setQAPrefsWidth(next)
-		c.After(0)
-	}
-	if handle.Shortcut(0, ui.KeyRight) {
-		next := min(maxW, max(minW, a.qaTargetWidth(winW, docked)-16))
-		a.setQAPrefsWidth(next)
-		c.After(0)
-	}
-
-	active := a.qa.dragging || handle.Hovered() || (handle.Focused() && handle.FocusVisible())
+	})
+	handle.OnShortcut(0, ui.KeyLeft, func() { a.setQAPrefsWidth(min(maxW, panel()+16)) })
+	handle.OnShortcut(0, ui.KeyRight, func() { a.setQAPrefsWidth(max(minW, panel()-16)) })
 	acc := accentFill(a.look)
 	handle.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if !active {
+		if !(a.qa.dragging || p.Hovered() || handle.FocusVisible()) {
 			return
 		}
 		lineAlpha := float32(0.18)
@@ -184,227 +179,323 @@ var qaSelectionQuickActions = []qaQuickAction{
 // qaPanel is the assistant panel right of the document: its header level
 // with the toolbar, a card with the conversation and the composer.
 // It slides open as the sidebar does.
-func (a *App) qaPanel(c *ui.Context, targetW float32) {
+func (a *App) qaPanel(targetW, shown func() float32) {
+	c := ui.Current()
 	t := c.Theme()
 	sp := a.state.ActiveSpace()
-	col := ui.Column(c.Key("qa-dock")).Shrink(0).Clip()
-	w := a.qa.shown
-	col.Width(w).Hidden(w < 0.5).Children(func() {
-		if w < 0.5 || sp == nil {
+	col := ui.Column().Key("qa-dock").Style(style.NoShrink(true), style.Overflow(style.Clip))
+	col.Style(style.Width(shown)).Hidden(func() bool { return shown() < .5 }).Children(func() {
+		if sp == nil {
 			return
 		}
-		bar := c.TitleBar()
-		caption := a.captionWidth()
-		width := targetW
+		bar := c.TitleBar().Get()
+		caption := func() float32 { a.watchModel(); return a.captionWidth() }
+		width := targetW()
 		if width <= 0 {
 			width = qaWidth
 		}
-		if caption > 0 || a.qa.dragging {
-			width = w
-		}
-		ui.Column(c.Key("qa")).Width(width).Grow(1).MinHeight(0).Padding(0, 8, 8, 6).Children(func() {
-			s := a.qaSession(sp.ID)
-			header := ui.Row(c.Key("qa-head")).Height(max(bar.Height, 46)).Padding(0, bar.Right+min(w, caption), 0, 6).Gap(6).AlignItems(ui.Center).DragWindow()
-			if caption > 0 {
-				header.Clip()
+
+		ui.Column().Key("qa").Style(style.Width(func() float32 {
+			a.watchModel()
+			if caption() > 0 || a.qa.dragging {
+				return shown()
 			}
+			return max(width, targetW())
+		}), style.Grow(1), style.MinHeight(0), style.Padding(0, 8, 8, 6)).Children(func() {
+			s := a.qaSession(sp.ID)
+			header := ui.Row().Key("qa-head").Style(style.Height(max(bar.Height, 46)), style.PaddingStart(6), style.PaddingEnd(func() float32 { return c.TitleBar().Get().Right + min(shown(), caption()) }), style.Gap(6), style.Align(style.Center)).DragWindow()
+			header.Style(style.Overflow(style.Clip))
 			header.Children(func() {
 				headIcon := iconSparkles
 				if a.qaMode() == agent.ModeAsk {
 					headIcon = iconAsk
 				}
-				ui.Icon(c, headIcon).FontSize(15).TextColor(t.Text.Alpha(0.72)).IgnoreInput(true)
-				ui.Text(c, i18n.T("助手")).FontWeight(600).NoWrap().IgnoreInput(true)
-				ui.Text(c, sp.Name).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).IgnoreInput(true)
-				ui.Spacer(c)
-				histBtn := iconButton(c, "qa-history", iconHistory, i18n.T("历史对话"), i18n.T("历史对话"), false)
+				ui.Icon(headIcon).Style(style.FontSize(15), style.TextColor(style.Palette.Text.Alpha(0.72))).IgnoreInput(true)
+				ui.Text(i18n.T("助手")).Style(style.FontWeight(600), style.NoWrap(true)).IgnoreInput(true)
+				ui.Text(sp.Name).Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).IgnoreInput(true)
+				ui.Spacer()
+				histBtn := iconButton("qa-history", iconHistory, i18n.T("历史对话"), i18n.T("历史对话"), false)
 				if a.qa.historyOpen {
-					histBtn.Background(hoverFill(t)).AccessSelected(true)
+					histBtn.Style(style.Background(hoverFill(t))).AccessSelected(true)
 				}
-				if histBtn.Clicked() {
+				histBtn.OnClick(func() {
 					a.toggleQAHistory(sp.ID)
-				}
-				if iconButton(c, "qa-new", iconNewChat, i18n.T("新对话"), i18n.T("新对话"), len(s.turns) == 0).Clicked() {
-					a.clearQA()
-				}
-				if iconButton(c, "qa-close", iconX, i18n.T("关闭助手"), a.withKey(i18n.T("关闭助手"), "ask"), false).Clicked() {
+				})
+				ui.DynamicOn(func() bool { a.watchModel(); return len(s.turns) == 0 }, func(empty bool) {
+					iconButton("qa-new", iconNewChat, i18n.T("新对话"), i18n.T("新对话"), empty).OnClick(a.clearQA)
+				})
+				iconButton("qa-close", iconX, i18n.T("关闭助手"), a.withKey(i18n.T("关闭助手"), "ask"), false).OnClick(func() {
 					a.qa.open = false
-				}
+				})
 			})
-			ui.Column(c.Key("qa-card")).Grow(1).MinHeight(0).Radius(10).Background(glass(t)).
-				Border(1, t.Border.Alpha(0.35)).Clip().Children(func() {
-				a.qaBody(c, sp.ID, sp.Name, s)
-				a.qaHistoryDrawer(c, sp.ID, s)
+			ui.Column().Key("qa-card").Style(style.Grow(1), style.MinHeight(0), style.Radius(10), style.Background(glass(t)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.35)), style.Overflow(style.Clip)).Children(func() {
+				a.qaBody(sp.ID, sp.Name, s)
+				a.modalView(func() bool { return a.qa.historyOpen }, func() { a.qaHistoryDrawer(sp.ID, s) })
 			})
 		})
 	})
 }
 
-func (a *App) qaBody(c *ui.Context, spaceID, name string, s *qaSession) {
+func (a *App) qaBody(spaceID, name string, s *qaSession) {
+	c := ui.Current()
 	t := c.Theme()
-	s.beginCitationFrame(c)
-	for _, turn := range s.turns {
-		turn.prepareStream(c)
-	}
-	rows := s.visibleRowsWith(func() *spacefs.FS {
-		if fs := a.qa.spaces[spaceID]; fs != nil {
-			return fs
+	a.modalView(func() bool { return s.preview.open || !s.preview.openAt.IsZero() }, s.citationShortcut)
+	rowsNow := func() []qaRow {
+		a.watchModel()
+		s.beginCitationFrame()
+		for _, turn := range s.turns {
+			turn.prepareStream(a.wakeModelAfter)
 		}
-		return a.qaSpace(spaceID)
-	})
-	for _, turn := range s.turns {
-		turn.view.animate(c.Now(), turn.animateAnswer(c))
-	}
-	follow := true
-	if n := len(s.turns); n > 0 {
-		last := s.turns[n-1]
-		if !last.running && !last.revealing && last.stepsOpen() {
-			follow = false
+		rows := s.visibleRowsWith(func() *spacefs.FS {
+			if fs := a.qa.spaces[spaceID]; fs != nil {
+				return fs
+			}
+			return a.qaSpace(spaceID)
+		})
+		for _, turn := range s.turns {
+			turn.view.animate(c.Now(), turn.animateAnswer())
 		}
+		return rows
 	}
-	s.list.FollowEnd = follow
-	wrap := ui.Column(c.Key("qa-list-wrap")).Grow(1).MinHeight(0)
+	wrap := ui.Column().Key("qa-list-wrap").Style(style.Grow(1), style.MinHeight(0))
 	wrap.Draw(func(_ *ui.Painter, r ui.Rect) {
 		s.preview.panelRect = r
 	})
 	wrap.Children(func() {
-		list := ui.List(c.Key("qa-scroll-"+spaceID), &s.list, len(rows)).Grow(1).MinHeight(0).Padding(14).
-			Scrollbars(false).
-			Label(i18n.T("助手对话")).ItemKey(func(i int) any { return rows[i] })
-		list.Rows(func(row ui.ListRow) {
-			c := row.Context
-			r := rows[row.Index]
+		list := ui.List(rowsNow, func(r qaRow) qaRow { return r }, func(r qaRow, row ui.ListRow) {
+			rows := s.rows
 			gap := r.gap()
-			if row.Index+1 < len(rows) && rows[row.Index+1].turn != r.turn {
+			if row.Index()+1 < len(rows) && rows[row.Index()+1].turn != r.turn {
 				gap = 18
 			}
-			ui.Column(c.Key("content")).Padding(0, 0, gap, 0).Children(func() {
+			ui.Column().Key("content").Style(style.Padding(0, 0, gap, 0)).Children(func() {
 				switch r.kind {
 				case qaEmptyRow:
-					a.qaEmpty(c, name)
+					modelView(a, a.qaMode, func() { a.qaEmpty(name) })
 				case qaQuestionRow:
-					a.qaQuestion(c, r.turn)
+					a.qaQuestion(r.turn)
 				case qaNarrativeRow:
-					a.qaNarrativeRow(c, r.turn, r.index)
+					a.qaNarrativeRow(r.turn, r.index)
 				case qaStepsRow:
-					a.qaSteps(c, spaceID, r.turn)
+					type timeline struct {
+						count         int
+						open, waiting bool
+					}
+					ui.DynamicOn(func() timeline {
+						a.watchModel()
+						t := r.turn
+						return timeline{len(t.steps), t.stepsOpen(), (t.running || t.revealing) && t.displayAnswer() == ""}
+					}, func(timeline) { a.qaSteps(spaceID, r.turn) })
 				case qaApprovalRow:
-					a.qaApproval(c, r.turn)
+					ui.DynamicOn(func() uint64 { a.watchModel(); return r.turn.actionVer }, func(uint64) { a.qaApproval(r.turn) })
 				case qaAnswerRow:
-					a.qaAnswerBlock(c, spaceID, s, r.turn, &r.turn.view.blocks[r.index])
+					type content struct {
+						raw      string
+						revision uint32
+						partBase int
+						kind     qaBlockKind
+					}
+					ui.DynamicOn(func() content {
+						a.watchModel()
+						if r.index >= len(r.turn.view.blocks) {
+							return content{}
+						}
+						b := &r.turn.view.blocks[r.index]
+						return content{b.raw, b.revision, b.partBase, b.kind}
+					}, func(content) {
+						if r.index < len(r.turn.view.blocks) {
+							a.qaAnswerBlock(spaceID, s, r.turn, &r.turn.view.blocks[r.index])
+						}
+					})
 				case qaActionsRow:
-					a.qaActions(c, r.turn)
+					ui.DynamicOn(func() uint64 { a.watchModel(); return r.turn.actionVer }, func(uint64) { a.qaActions(r.turn) })
 				case qaSourcesRow:
-					a.qaSources(c, spaceID, r.turn)
+					a.qaSources(spaceID, r.turn)
 				case qaStatusRow:
-					a.qaStatus(c, spaceID, r.turn)
+					type status struct {
+						running, stopped, thinking, retrying bool
+						message                              string
+					}
+					ui.DynamicOn(func() status {
+						a.watchModel()
+						t := r.turn
+						return status{t.running || t.revealing, t.stopped, t.thinking, t.retrying, errText(t.err)}
+					}, func(status) { a.qaStatus(spaceID, r.turn) })
 				}
 			})
 		})
-		_, lastVis := s.list.Visible()
-		if len(s.turns) > 0 && lastVis >= 0 && !s.list.AtEnd() {
-			col := previewColors(t, a.look)
-			ui.Row(c.Key("qa-jump-pos")).Absolute().Left(0).Right(0).Bottom(10).Justify(ui.Center).PassThrough().
-				Transition(ui.ElementTransition{
-					Duration: 150 * time.Millisecond,
-					Enter:    &ui.Motion{Y: 6, Opacity: 0},
-					Exit:     &ui.Motion{Y: 6, Opacity: 0},
-				}).Children(func() {
-				pill := ui.Row(c.Key("qa-jump-latest")).Height(28).Padding(0, 11).Gap(5).Radius(14).AlignItems(ui.Center).
-					Background(col.fill).Border(1, t.Accent.Alpha(0.42)).Shadow(0, 4, 14, 0, col.shadow).
-					Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(i18n.T("回到最新"))
-				if pill.Hovered() {
-					pill.Background(col.fill.Mix(t.Accent, 0.08)).Border(1, t.Accent.Alpha(0.72))
+		list.Label(i18n.T("助手对话")).Style(style.Grow(1), style.MinHeight(0), style.Padding(14)).Key("qa-scroll-" + spaceID).Scrollbars(false)
+		restoreReading := s.scroll != nil && s.scroll.Y()+1 < s.scroll.MaxY()
+		if s.scroll == nil {
+			s.scroll = ui.NewScrollState()
+		}
+		list.TrackScroll(s.scroll)
+		list.FollowAnimation(ui.Smooth)
+		ui.Watch(func() bool {
+			a.watchModel()
+			if n := len(s.turns); n > 0 {
+				last := s.turns[n-1]
+				return last.running || last.revealing || !last.stepsOpen()
+			}
+			return true
+		}, func(follow, _ bool) {
+			if follow {
+				list.FollowEnd()
+				if restoreReading {
+					list.HoldPlace()
 				}
+			} else {
+				list.HoldPlace()
+			}
+			restoreReading = false
+		})
+		s.list = list
+		ui.OnCleanup(func() {
+			if s.list == list {
+				s.list = nil
+			}
+		})
+		a.modalView(func() bool { _, lastVis := list.Visible(); return len(s.turns) > 0 && lastVis >= 0 && !list.AtEnd() }, func() {
+			col := previewColors(t, a.look)
+			ui.Row().Key("qa-jump-pos").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(10), style.Justify(style.Center)).PassThrough(true).
+				Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Y(6), style.Opacity(0)), style.Exit(style.Y(6), style.Opacity(0)))).Children(func() {
+				pill := ui.Row().Key("qa-jump-latest").Style(style.Height(28), style.Padding(0, 11), style.Gap(5), style.Radius(14), style.Align(style.Center), style.Background(col.fill), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.42)), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: col.shadow}), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("回到最新"))
+				pill.Style(style.Hover(style.Background(col.fill.Mix(t.Accent, 0.08)), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.72))))
 				pill.Children(func() {
 					if s.running() {
 						pulse := float32(0.55 + 0.45*math.Sin(float64(c.Now().UnixMilli())/260.0))
-						ui.Box(c.Key("dot")).Size(6, 6).Radius(3).Background(t.Accent.Alpha(pulse)).Shrink(0)
+						ui.Box().Key("dot").Style(style.Width(6), style.Height(6)).Style(style.Radius(3), style.Background(style.Palette.Accent.Alpha(pulse)), style.NoShrink(true))
 						if !c.Preferences().ReduceMotion {
-							c.After(33 * time.Millisecond)
+							a.wakeModelAfter(33 * time.Millisecond)
 						}
 					}
-					ui.Icon(c, iconArrowDown).FontSize(12).TextColor(t.Accent)
-					ui.Text(c, i18n.T("回到最新")).FontSize(11.5).FontWeight(600).TextColor(col.title).NoWrap()
+					ui.Icon(iconArrowDown).Style(style.FontSize(12), style.TextColor(style.Palette.Accent))
+					ui.Text(i18n.T("回到最新")).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(col.title), style.NoWrap(true))
 				})
-				if pill.Clicked() {
+				pill.OnClick(func() {
 					s.list.ScrollToEnd()
-				}
+				})
 			})
-		}
-		a.qaThreadTOC(c, spaceID, s, rows)
+		})
+		ui.DynamicOn(func() int { a.watchModel(); return len(s.rows) }, func(int) { a.qaThreadTOC(spaceID, s, s.rows) })
 	})
-	s.finishCitationFrame(c)
-	a.qaCitationPreview(c, s)
+	ui.Watch(a.watchModel, func(_, _ uint64) { s.finishCitationFrame(a.wakeModelAfter) })
+	ui.DynamicOn(func() struct {
+		turn *qaTurn
+		part int
+		x, y float32
+		open bool
+	} {
+		a.watchModel()
+		p := s.preview
+		return struct {
+			turn *qaTurn
+			part int
+			x, y float32
+			open bool
+		}{p.turn, p.part, p.renderedX, p.renderedY, p.open}
+	}, func(_ struct {
+		turn *qaTurn
+		part int
+		x, y float32
+		open bool
+	}) {
+		a.qaCitationPreview(s)
+	})
 
-	ui.Box(c).Height(1).Background(separator(t))
-	ui.Column(c.Key("qa-composer")).Children(func() {
-		if sel := a.qaSelection(); sel != "" {
-			a.qaSelectionBar(c, sel, s.running())
+	ui.Box().Style(style.Height(1), style.Background(separator(t)))
+	ui.Column().Key("qa-composer").Children(func() {
+		type selection struct {
+			text string
+			busy bool
 		}
+		ui.DynamicOn(func() selection { a.watchModel(); return selection{a.qaSelection(), s.running()} }, func(v selection) {
+			if v.text != "" {
+				a.qaSelectionBar(v.text, v.busy)
+			}
+		})
 		placeholder := fmt.Sprintf(i18n.T("让助手处理「%s」…"), name)
 		if a.qaMode() == agent.ModeAsk {
 			placeholder = fmt.Sprintf(i18n.T("询问「%s」…"), name)
 		}
-		ui.Row(c.Key("qa-input")).Padding(10, 10, 6, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-			in := a.textInput(c.Key("qa-question"), &a.qa.input).Grow(1).MinWidth(0).Height(36).Radius(10).PaddingX(12).
-				Background(field(t)).Placeholder(placeholder).Label(i18n.T("问题"))
-			if a.qa.focusInput {
+		ui.Row().Key("qa-input").Style(style.Padding(10, 10, 6, 10), style.Gap(8), style.Align(style.Center)).Children(func() {
+			in := a.textInput(&a.qa.input).Placeholder(placeholder)
+			in.Style(style.Grow(1), style.MinWidth(0), style.Height(36), style.Radius(10), style.Padding(0, 12, 0, 12), style.Background(field(t))).Label(i18n.T("问题"))
+			if a.qa.focusInput && !a.qa.historyOpen {
 				a.qa.focusInput = false
-				in.Focus()
+				in.AutoFocus()
+				c.After(0, func() {
+					if !a.qa.historyOpen && a.qa.open {
+						in.Focus()
+					}
+				})
 			}
-			if in.Submitted() {
+			in.OnSubmit(func() {
 				a.askQA()
-			}
-			if s.running() {
-				if a.qaRoundButton(c, "qa-stop", iconStop, i18n.T("停止"), false).Clicked() {
-					a.stopQA()
+			})
+			type sendState struct{ busy, empty bool }
+			ui.DynamicOn(func() sendState { a.watchModel(); return sendState{s.running(), strings.TrimSpace(a.qa.input) == ""} }, func(state sendState) {
+				if state.busy {
+					a.qaRoundButton("qa-stop", iconStop, i18n.T("停止"), false).OnClick(func() {
+						a.stopQA()
+					})
+					return
 				}
-				return
-			}
-			if a.qaRoundButton(c, "qa-send", iconArrowUp, i18n.T("发送 (Enter)"), strings.TrimSpace(a.qa.input) == "").Clicked() {
-				a.askQA()
-			}
+				a.qaRoundButton("qa-send", iconArrowUp, i18n.T("发送 (Enter)"), state.empty).OnClick(func() {
+					a.askQA()
+				})
+			})
 		})
-		a.qaModeBar(c)
+		type modeInfo struct {
+			mode    agent.Mode
+			policy  string
+			trusted bool
+		}
+		ui.DynamicOn(func() modeInfo {
+			a.watchModel()
+			return modeInfo{a.qaMode(), a.qaWritePolicy(), a.qaSessionAllowsWrites(spaceID)}
+		}, func(modeInfo) { a.qaModeBar() })
 	})
 }
 
 // qaModeBar renders the compact segmented Assistant / Q&A-only pill in the composer footer.
-func (a *App) qaModeBar(c *ui.Context) {
+func (a *App) qaModeBar() {
+	c := ui.Current()
 	t := c.Theme()
 	mode := a.qaMode()
 	acc := accentFill(a.look)
-	ui.Row(c.Key("qa-mode-bar")).Padding(0, 10, 9, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Row(c.Key("qa-mode-seg")).Padding(2).Radius(8).Gap(2).AlignItems(ui.Center).
-			Background(t.Text.Alpha(0.055)).Border(1, t.Border.Alpha(0.22)).Shrink(0).Children(func() {
+	ui.Row().Key("qa-mode-bar").Style(style.Padding(0, 10, 9, 10), style.Gap(8), style.Align(style.Center)).Children(func() {
+		ui.Row().Key("qa-mode-seg").Style(style.Padding(2), style.Radius(8), style.Gap(2), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(0.055)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.22)), style.NoShrink(true)).Children(func() {
 			seg := func(key string, m agent.Mode, icon *ui.SVG, label string) {
 				active := mode == m
 				lbl := i18n.T(label)
-				btn := ui.Row(c.Key(key)).Height(22).Padding(0, 9).Radius(6).Gap(4).AlignItems(ui.Center).
-					Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(lbl).Shrink(0)
-				fg := t.TextMuted
+				btn := ui.Row().Key(key).Style(style.Height(22), style.Padding(0, 9), style.Radius(6), style.Gap(4), style.Align(style.Center), style.Cursor(style.CursorPointer), style.NoShrink(true)).Focusable().Role(ui.RoleButton).Label(lbl)
+				fg := style.Palette.TextMuted
 				weight := 500
 				if active {
-					btn.Background(acc)
+					btn.Style(style.Background(acc))
 					fg = white
 					weight = 600
-				} else if btn.Hovered() {
-					btn.Background(hoverFill(t))
-					fg = t.Text.Alpha(0.86)
+				} else {
+					btn.Style(style.Hover(style.Background(hoverFill(t))))
 				}
+				hot := fg
+				if !active {
+					hot = style.Palette.Text.Alpha(.86)
+				}
+				ink := hoverValue(hoverState(btn), fg, hot)
 				btn.Children(func() {
-					ui.Icon(c, icon).FontSize(11).TextColor(fg)
-					ui.Text(c, lbl).FontSize(11.5).FontWeight(weight).TextColor(fg).NoWrap()
+					ui.Icon(icon).Style(style.FontSize(11), style.TextColor(ink))
+					ui.Text(lbl).Style(style.FontSize(11.5), style.FontWeight(style.Weight(weight)), style.TextColor(ink), style.NoWrap(true))
 				})
-				if btn.Clicked() {
+				btn.OnClick(func() {
 					a.setQAMode(m)
-				}
+				})
 			}
 			seg("mode-assistant", agent.ModeAssistant, iconSparkles, "助手")
 			seg("mode-ask", agent.ModeAsk, iconAsk, "仅问答")
 		})
-		ui.Spacer(c)
+		ui.Spacer()
 		hint := i18n.T("修改前会先确认")
 		switch {
 		case mode == agent.ModeAsk:
@@ -414,55 +505,47 @@ func (a *App) qaModeBar(c *ui.Context) {
 		case a.state.ActiveSpace() != nil && a.qaSessionAllowsWrites(a.state.ActiveSpace().ID):
 			hint = i18n.T("本次会话已允许写入")
 		}
-		ui.Text(c, hint).FontSize(11).TextColor(t.TextMuted.Alpha(0.85)).SingleLine().Shrink(1).MinWidth(0)
+		ui.Text(hint).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted.Alpha(0.85)), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 	})
 }
 
 // qaSelectionBar renders the active editor selection chip and quick rewrite pills above the input.
-func (a *App) qaSelectionBar(c *ui.Context, sel string, running bool) {
+func (a *App) qaSelectionBar(sel string, running bool) {
+	c := ui.Current()
 	t := c.Theme()
 	preview, chars := qaSelectionPreview(sel)
 	chipText := fmt.Sprintf(i18n.T("已选中 · “%s” · %d 字"), preview, chars)
 
-	ui.Column(c.Key("qa-sel-wrap")).Padding(8, 10, 0, 10).Gap(6).Children(func() {
-		ui.Row(c.Key("qa-sel-chip")).Padding(5, 6, 5, 9).Radius(8).Gap(6).AlignItems(ui.Center).
-			Background(t.Accent.Alpha(0.085)).Border(1, t.Accent.Alpha(0.22)).Children(func() {
-			ui.Icon(c, iconTextQuote).FontSize(12).TextColor(t.Accent).Shrink(0)
-			ui.Text(c, chipText).FontSize(11.5).FontWeight(500).TextColor(t.Text.Alpha(0.88)).
-				SingleLine().Grow(1).Shrink(1).MinWidth(0).Tooltip(sel)
-			dismiss := ui.Box(c.Key("qa-sel-dismiss")).Size(20, 20).Radius(6).Center().
-				Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
-				Label(i18n.T("清除选中上下文")).Tooltip(i18n.T("清除选中上下文")).Shrink(0)
-			if dismiss.Hovered() {
-				dismiss.Background(hoverFill(t))
-			}
+	ui.Column().Key("qa-sel-wrap").Style(style.Padding(8, 10, 0, 10), style.Gap(6)).Children(func() {
+		ui.Row().Key("qa-sel-chip").Style(style.Padding(5, 6, 5, 9), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Background(style.Palette.Accent.Alpha(0.085)), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.22))).Children(func() {
+			ui.Icon(iconTextQuote).Style(style.FontSize(12), style.TextColor(style.Palette.Accent), style.NoShrink(true))
+			ui.Text(chipText).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(style.Palette.Text.Alpha(0.88)), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Tooltip(sel)
+			dismiss := ui.Box().Key("qa-sel-dismiss").Style(style.Width(20), style.Height(20)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.NoShrink(true)).Focusable().Role(ui.RoleButton).
+				Label(i18n.T("清除选中上下文")).Tooltip(i18n.T("清除选中上下文"))
+			dismiss.Style(style.Hover(style.Background(hoverFill(t))))
 			dismiss.Children(func() {
-				ui.Icon(c, iconX).FontSize(11).TextColor(t.TextMuted)
+				ui.Icon(iconX).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 			})
-			if dismiss.Clicked() {
+			dismiss.OnClick(func() {
 				a.dismissQASelection()
-			}
+			})
 		})
 
-		ui.Row(c.Key("qa-sel-actions")).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row().Key("qa-sel-actions").Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 			for _, act := range qaSelectionQuickActions {
 				lbl := i18n.T(act.label)
-				pill := ui.Row(c.Key("qa-sel-"+act.kind)).Height(24).Padding(0, 9).Radius(7).Gap(4).
-					AlignItems(ui.Center).Background(t.Text.Alpha(0.045)).Border(1, t.Border.Alpha(0.24)).
-					Focusable().Role(ui.RoleButton).Label(lbl).Disabled(running).Shrink(0)
+				pill := ui.Row().Key("qa-sel-"+act.kind).Style(style.Height(24), style.Padding(0, 9), style.Radius(7), style.Gap(4), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(0.045)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.24)), style.NoShrink(true)).Focusable().Role(ui.RoleButton).Label(lbl).Disabled(running)
 				if !running {
-					pill.Cursor(ui.CursorPointer)
-					if pill.Hovered() {
-						pill.Background(hoverFill(t)).Border(1, t.Accent.Alpha(0.38))
-					}
+					pill.Style(style.Cursor(style.CursorPointer))
+					pill.Style(style.Hover(style.Background(hoverFill(t)), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.38))))
 				}
 				pill.Children(func() {
-					ui.Icon(c, act.icon).FontSize(11).TextColor(t.Accent)
-					ui.Text(c, lbl).FontSize(11.5).FontWeight(500).TextColor(t.Text.Alpha(0.86)).NoWrap()
+					ui.Icon(act.icon).Style(style.FontSize(11), style.TextColor(style.Palette.Accent))
+					ui.Text(lbl).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(style.Palette.Text.Alpha(0.86)), style.NoWrap(true))
 				})
-				if pill.Clicked() {
+				pill.OnClick(func() {
 					a.qaApplySelectionQuickAction(act.kind)
-				}
+				})
 			}
 		})
 	})
@@ -480,23 +563,21 @@ func qaSelectionPreview(sel string) (preview string, chars int) {
 }
 
 // qaRoundButton is the round send or stop button beside the field.
-func (a *App) qaRoundButton(c *ui.Context, key string, icon *ui.SVG, label string, disabled bool) ui.Element {
-	t := c.Theme()
-	b := ui.Box(c.Key(key)).Size(32, 32).Radius(16).Center().Focusable().Role(ui.RoleButton).Label(label).Tooltip(label).Disabled(disabled)
+func (a *App) qaRoundButton(key string, icon *ui.SVG, label string, disabled bool) ui.Element {
+	b := ui.Box().Key(key).Style(style.Width(32), style.Height(32)).Style(style.Radius(16), style.Align(style.Center), style.Justify(style.Center)).Focusable().Role(ui.RoleButton).Label(label).Tooltip(label).Disabled(disabled)
 	fill, ink := accentFill(a.look), white
 	if disabled {
-		fill, ink = t.Text.Alpha(0.08), t.Text.Alpha(0.3)
+		fill, ink = style.Palette.Text.Alpha(0.08), style.Palette.Text.Alpha(0.3)
 	} else {
-		b.Cursor(ui.CursorPointer)
-		if b.Hovered() {
-			fill = fill.Mix(white, 0.12)
-		}
+		b.Style(style.Cursor(style.CursorPointer))
+		b.Style(style.Hover(style.Background(fill.Mix(white, 0.12))))
 	}
-	b.Background(fill).Children(func() { ui.Icon(c, icon).FontSize(16).TextColor(ink) })
+	b.Style(style.Background(fill)).Children(func() { ui.Icon(icon).Style(style.FontSize(16), style.TextColor(ink)) })
 	return b
 }
 
-func (a *App) qaEmpty(c *ui.Context, name string) {
+func (a *App) qaEmpty(name string) {
+	c := ui.Current()
 	t := c.Theme()
 	isAsk := a.qaMode() == agent.ModeAsk
 	leadIcon := iconSparkles
@@ -507,62 +588,60 @@ func (a *App) qaEmpty(c *ui.Context, name string) {
 		desc = i18n.T("ArcMD 会像翻资料一样搜索、阅读这个空间里的文档来回答，并标出每句话的出处。")
 		examples = qaAskExamples
 	}
-	ui.Column(c.Key("qa-empty")).Gap(10).Padding(24, 6, 6, 6).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, leadIcon).FontSize(28).TextColor(t.Accent)
-		ui.Text(c, fmt.Sprintf(i18n.T("向「%s」提问"), name)).FontSize(15).FontWeight(600).TextAlign(ui.Center)
-		ui.Text(c, desc).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center).MaxWidth(290)
+	ui.Column().Key("qa-empty").Style(style.Gap(10), style.Padding(24, 6, 6, 6), style.Align(style.Center)).Children(func() {
+		ui.Icon(leadIcon).Style(style.FontSize(28), style.TextColor(style.Palette.Accent))
+		ui.Textf(i18n.T("向「%s」提问"), name).Style(style.FontSize(15), style.FontWeight(600), style.TextAlign(style.Center))
+		ui.Text(desc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center), style.MaxWidth(290))
 		if err := a.qaReady(); err != nil {
-			ui.Text(c, err.Error()).FontSize(12).TextColor(t.TextMuted).TextAlign(ui.Center)
-			if a.button(c, "qa-setup", i18n.T("设置模型…"), sbtnPrimary, false).Clicked() {
+			ui.Text(err.Error()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center))
+			a.button("qa-setup", i18n.T("设置模型…"), sbtnPrimary, false).OnClick(func() {
 				a.openSettings(tabAI)
-			}
+			})
 			return
 		}
-		ui.Column(c).Gap(6).Padding(8, 0, 0, 0).AlignItems(ui.Stretch).WidthPercent(100).MaxWidth(360).Children(func() {
+		ui.Column().Style(style.Gap(6), style.Padding(8, 0, 0, 0), style.Align(style.Stretch), style.Width(style.Percent(100)), style.MaxWidth(360)).Children(func() {
 			for i, item := range examples {
 				ex := i18n.T(item.text)
-				row := ui.Row(c.Key(fmt.Sprintf("qa-example-%d", i))).Padding(8, 12).Radius(9).Gap(8).AlignItems(ui.Center).
-					Background(t.Text.Alpha(0.04)).Border(1, t.Border.Alpha(0.22)).Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(ex)
-				if row.Hovered() {
-					row.Background(hoverFill(t).Mix(t.Text.Alpha(0.04), 0.5)).Border(1, t.Border.Alpha(0.42))
-				}
+				row := ui.Row().Key(fmt.Sprintf("qa-example-%d", i)).Style(style.Padding(8, 12), style.Radius(9), style.Gap(8), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(0.04)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.22)), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(ex)
+				row.Style(style.Hover(style.Background(hoverFill(t).Mix(style.Palette.Text.Alpha(0.04), 0.5)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.42))))
 				row.Children(func() {
-					ui.Icon(c, item.icon).FontSize(13).TextColor(t.TextMuted).Shrink(0)
-					ui.Text(c, ex).FontSize(13).Shrink(1).MinWidth(0)
+					ui.Icon(item.icon).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+					ui.Text(ex).Style(style.FontSize(13), style.Shrink(1), style.MinWidth(0))
 				})
-				if row.Clicked() {
+				row.OnClick(func() {
 					a.qa.input = ex
 					a.askQA()
-				}
+				})
 			}
 		})
-		ui.Text(c, i18n.T("提问时，读到的文档片段会发送给你设置的模型服务。")).FontSize(11).TextColor(t.TextMuted.Alpha(0.8)).
-			TextAlign(ui.Center).MaxWidth(290).Padding(6, 0, 0, 0)
+		ui.Text(i18n.T("提问时，读到的文档片段会发送给你设置的模型服务。")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted.Alpha(0.8)), style.TextAlign(style.Center), style.MaxWidth(290), style.Padding(6, 0, 0, 0))
 	})
 }
 
-func (a *App) qaQuestion(c *ui.Context, turn *qaTurn) {
-	t := c.Theme()
-	ui.Row(c.Key("q")).Transition(ui.ElementTransition{
-		Duration: 180 * time.Millisecond,
-		Enter:    &ui.Motion{Y: 5, Opacity: 0},
-	}).Children(func() {
-		ui.Spacer(c)
-		ui.Box(c.Key("bubble")).Padding(9, 13).Radius(13).
-			Background(t.Accent.Alpha(0.13)).Border(1, t.Accent.Alpha(0.20)).MaxWidthPercent(84).Children(func() {
-			ui.Text(c, turn.question).FontSize(13.5).LineHeight(1.5).Selectable()
+func (a *App) qaQuestion(turn *qaTurn) {
+	ui.Row().Key("q").Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Y(5), style.Opacity(0)))).Children(func() {
+		ui.Spacer()
+		ui.Box().Key("bubble").Style(style.Padding(9, 13), style.Radius(13), style.Background(style.Palette.Accent.Alpha(0.13)), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.20)), style.MaxWidth(style.Percent(84))).Children(func() {
+			ui.Text(turn.question).Style(style.FontSize(13.5), style.LineHeight(1.5)).Selectable()
 		})
 	})
 }
 
 // qaApproval renders the in-chat confirmation card for destructive or sensitive actions,
 // collapsing into a quiet single-line badge once resolved.
-func (a *App) qaApproval(c *ui.Context, turn *qaTurn) {
+func (a *App) qaApproval(turn *qaTurn) {
 	ap := turn.pendingApproval
 	if ap == nil {
 		return
 	}
-	t := c.Theme()
+
+	resolve := func(allow, session bool) {
+		if turn.pendingApproval == ap {
+			a.resolveQAApprovalWithSession(turn, allow, session)
+			a.modelChanged()
+		}
+	}
+
 	title := strings.TrimSpace(ap.Title)
 	if title == "" {
 		title = i18n.T("确认执行操作")
@@ -571,11 +650,11 @@ func (a *App) qaApproval(c *ui.Context, turn *qaTurn) {
 	if ap.resolved {
 		statusText := fmt.Sprintf(i18n.T("已拒绝 · %s"), title)
 		badgeIcon := iconX
-		badgeInk := t.TextMuted
+		badgeInk := style.Palette.TextMuted
 		if ap.allowed {
 			statusText = fmt.Sprintf(i18n.T("已允许 · %s"), title)
 			badgeIcon = iconCheck
-			badgeInk = t.Success
+			badgeInk = style.Palette.Success
 		}
 		displayPath := strings.TrimSpace(ap.Path)
 		if displayPath == "" {
@@ -584,80 +663,73 @@ func (a *App) qaApproval(c *ui.Context, turn *qaTurn) {
 		if displayPath != "" {
 			statusText += " · " + displayPath
 		}
-		ui.Row(c.Key("approval-done")).Gap(7).Padding(6, 10).Radius(9).AlignItems(ui.Center).
-			Background(t.Text.Alpha(0.035)).Border(1, t.Border.Alpha(0.28)).Children(func() {
-			ui.Icon(c, badgeIcon).FontSize(12.5).TextColor(badgeInk).Shrink(0)
-			ui.Text(c, statusText).FontSize(12).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(statusText)
+		ui.Row().Key("approval-done").Style(style.Gap(7), style.Padding(6, 10), style.Radius(9), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(0.035)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.28))).Children(func() {
+			ui.Icon(badgeIcon).Style(style.FontSize(12.5), style.TextColor(badgeInk), style.NoShrink(true))
+			ui.Text(statusText).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Tooltip(statusText)
 		})
 		return
 	}
 
-	tint := t.Accent
+	tint := style.Palette.Accent
 	badgeLabel := i18n.T("写入确认")
 	if ap.Destructive {
-		tint = t.Danger
+		tint = style.Palette.Danger
 		badgeLabel = i18n.T("需确认")
 	}
 	displayPath := strings.TrimSpace(ap.Path)
 	if displayPath == "" {
 		displayPath = strings.TrimSpace(ap.Target)
 	}
-	ui.Column(c.Key("approval-card")).Gap(9).Padding(11, 12).Radius(11).
-		Background(tint.Alpha(0.075)).Border(1, tint.Alpha(0.32)).
-		Transition(ui.ElementTransition{
-			Duration: 160 * time.Millisecond,
-			Enter:    &ui.Motion{Y: 4, Opacity: 0},
-		}).Children(func() {
-		ui.Row(c.Key("head")).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("badge")).Size(22, 22).Radius(6).Background(tint.Alpha(0.14)).Center().Shrink(0).Children(func() {
-				ui.Icon(c, iconAlert).FontSize(13).TextColor(tint)
+	ui.Column().Key("approval-card").Style(style.Gap(9), style.Padding(11, 12), style.Radius(11), style.Background(tint.Alpha(0.075)), style.BorderWidth(1), style.BorderColor(tint.Alpha(0.32))).
+		Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Y(4), style.Opacity(0)))).Children(func() {
+		ui.Row().Key("head").Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Box().Key("badge").Style(style.Width(22), style.Height(22)).Style(style.Radius(6), style.Background(tint.Alpha(0.14)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+				ui.Icon(iconAlert).Style(style.FontSize(13), style.TextColor(tint))
 			})
-			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(t.Text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-			ui.Box(c.Key("risk")).Padding(2, 6).Radius(5).Background(tint.Alpha(0.14)).Shrink(0).Children(func() {
-				ui.Text(c, badgeLabel).FontSize(10.5).FontWeight(600).TextColor(tint).NoWrap()
+			ui.Text(title).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0))
+			ui.Box().Key("risk").Style(style.Padding(2, 6), style.Radius(5), style.Background(tint.Alpha(0.14)), style.NoShrink(true)).Children(func() {
+				ui.Text(badgeLabel).Style(style.FontSize(10.5), style.FontWeight(600), style.TextColor(tint), style.NoWrap(true))
 			})
 		})
 		if displayPath != "" {
-			ui.Row(c.Key("path")).Gap(6).Padding(5, 8).Radius(7).AlignItems(ui.Center).
-				Background(t.Text.Alpha(0.04)).Border(1, t.Border.Alpha(0.22)).Children(func() {
-				fileIcon(c, displayPath, vault.Title(displayPath), 13)
-				ui.Text(c, displayPath).FontSize(12).FontWeight(500).TextColor(t.Text.Alpha(0.86)).
-					SingleLine().Grow(1).Shrink(1).MinWidth(0).Tooltip(displayPath)
+			ui.Row().Key("path").Style(style.Gap(6), style.Padding(5, 8), style.Radius(7), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(0.04)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.22))).Children(func() {
+				fileIcon(displayPath, vault.Title(displayPath), 13)
+				ui.Text(displayPath).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(style.Palette.Text.Alpha(0.86)), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Tooltip(displayPath)
 			})
 		}
 		if detail := strings.TrimSpace(ap.Detail); detail != "" {
-			ui.Text(c, detail).FontSize(12).LineHeight(1.45).TextColor(t.TextMuted)
+			ui.Text(detail).Style(style.FontSize(12), style.LineHeight(1.45), style.TextColor(style.Palette.TextMuted))
 		}
-		ui.Row(c.Key("btns")).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Row().Key("btns").Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
 			if ap.Destructive {
-				if a.button(c, "approval-allow", i18n.T("允许"), sbtnDanger, false).Clicked() {
-					a.resolveQAApproval(turn, true)
-				}
-				if a.button(c, "approval-deny", i18n.T("拒绝"), sbtnSecondary, false).Clicked() {
-					a.resolveQAApproval(turn, false)
-				}
+				a.button("approval-allow", i18n.T("允许"), sbtnDanger, false).OnClick(func() {
+					resolve(true, false)
+				})
+				a.button("approval-deny", i18n.T("拒绝"), sbtnSecondary, false).OnClick(func() {
+					resolve(false, false)
+				})
 				return
 			}
-			if a.button(c, "approval-allow", i18n.T("允许"), sbtnPrimary, false).Clicked() {
-				a.resolveQAApproval(turn, true)
-			}
-			if a.button(c, "approval-session", i18n.T("本次会话允许"), sbtnSecondary, false).Clicked() {
-				a.resolveQAApprovalWithSession(turn, true, true)
-			}
-			if a.button(c, "approval-deny", i18n.T("拒绝"), sbtnGhost, false).Clicked() {
-				a.resolveQAApproval(turn, false)
-			}
+			a.button("approval-allow", i18n.T("允许"), sbtnPrimary, false).OnClick(func() {
+				resolve(true, false)
+			})
+			a.button("approval-session", i18n.T("本次会话允许"), sbtnSecondary, false).OnClick(func() {
+				resolve(true, true)
+			})
+			a.button("approval-deny", i18n.T("拒绝"), sbtnGhost, false).OnClick(func() {
+				resolve(false, false)
+			})
 		})
 	})
 }
 
 // qaActions renders compact clickable action result cards with Open and Undo controls.
-func (a *App) qaActions(c *ui.Context, turn *qaTurn) {
+func (a *App) qaActions(turn *qaTurn) {
 	if len(turn.actions) == 0 {
 		return
 	}
-	t := c.Theme()
-	ui.Column(c.Key("actions")).Gap(6).Padding(2, 0, 0, 0).Children(func() {
+
+	ui.Column().Key("actions").Style(style.Gap(6), style.Padding(2, 0, 0, 0)).Children(func() {
 		for i, card := range turn.actions {
 			if card == nil {
 				continue
@@ -666,13 +738,13 @@ func (a *App) qaActions(c *ui.Context, turn *qaTurn) {
 			if card.ID != "" {
 				key = "act-" + card.ID
 			}
-			iconBg := t.Accent.Alpha(0.11)
-			iconInk := t.Accent
-			titleInk := t.Text.Alpha(0.92)
+			iconBg := style.Palette.Accent.Alpha(0.11)
+			iconInk := style.Palette.Accent
+			titleInk := style.Palette.Text.Alpha(0.92)
 			if card.Undone {
-				iconBg = t.Text.Alpha(0.06)
-				iconInk = t.TextMuted
-				titleInk = t.TextMuted
+				iconBg = style.Palette.Text.Alpha(0.06)
+				iconInk = style.Palette.TextMuted
+				titleInk = style.Palette.TextMuted
 			}
 
 			title := strings.TrimSpace(card.Title)
@@ -682,36 +754,32 @@ func (a *App) qaActions(c *ui.Context, turn *qaTurn) {
 			sub := qaActionCardSubtitle(card)
 			canOpen := (card.Path != "" || card.OutPath != "") && card.Action != "doc.delete" && !(card.Undone && card.CreatedNew)
 
-			ui.Row(c.Key(key)).Padding(8, 10).Radius(10).Gap(9).AlignItems(ui.Center).
-				Background(t.Text.Alpha(0.036)).Border(1, t.Border.Alpha(0.28)).
-				Transition(ui.ElementTransition{
-					Duration: 160 * time.Millisecond,
-					Enter:    &ui.Motion{Y: 4, Opacity: 0},
-				}).Children(func() {
-				ui.Box(c.Key("ic")).Size(28, 28).Radius(8).Background(iconBg).Center().Shrink(0).Children(func() {
-					ui.Icon(c, qaActionCardIcon(card)).FontSize(14).TextColor(iconInk)
+			ui.Row().Key(key).Style(style.Padding(8, 10), style.Radius(10), style.Gap(9), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(0.036)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.28))).
+				Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Y(4), style.Opacity(0)))).Children(func() {
+				ui.Box().Key("ic").Style(style.Width(28), style.Height(28)).Style(style.Radius(8), style.Background(iconBg), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+					ui.Icon(qaActionCardIcon(card)).Style(style.FontSize(14), style.TextColor(iconInk))
 				})
-				ui.Column(c.Key("info")).Gap(1).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, title).FontSize(12.5).FontWeight(550).TextColor(titleInk).SingleLine().Shrink(1).MinWidth(0).Tooltip(title)
+				ui.Column().Key("info").Style(style.Gap(1), style.Grow(1), style.MinWidth(0)).Children(func() {
+					ui.Text(title).Style(style.FontSize(12.5), style.FontWeight(550), style.TextColor(titleInk), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Tooltip(title)
 					if sub != "" {
-						ui.Text(c, sub).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(sub)
+						ui.Text(sub).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Tooltip(sub)
 					}
 				})
-				ui.Row(c.Key("btns")).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Row().Key("btns").Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 					if canOpen {
-						if a.button(c, "open", i18n.T("打开"), sbtnSecondary, false).Clicked() {
+						a.button("open", i18n.T("打开"), sbtnSecondary, false).OnClick(func() {
 							a.openQAActionCard(card)
-						}
+						})
 					}
 					switch {
 					case card.Undone:
-						ui.Box(c.Key("undone")).Padding(3, 7).Radius(6).Background(t.Text.Alpha(0.055)).Shrink(0).Children(func() {
-							ui.Text(c, i18n.T("已撤销")).FontSize(11).FontWeight(500).TextColor(t.TextMuted).NoWrap()
+						ui.Box().Key("undone").Style(style.Padding(3, 7), style.Radius(6), style.Background(style.Palette.Text.Alpha(0.055)), style.NoShrink(true)).Children(func() {
+							ui.Text(i18n.T("已撤销")).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
 						})
 					case card.Undoable:
-						if a.button(c, "undo", i18n.T("撤销"), sbtnGhost, false).Clicked() {
+						a.button("undo", i18n.T("撤销"), sbtnGhost, false).OnClick(func() {
 							a.undoQAActionCard(card)
-						}
+						})
 					}
 				})
 			})
@@ -803,8 +871,7 @@ func qaActionCardSubtitle(card *qaActionCard) string {
 	}
 }
 
-func (a *App) qaStatus(c *ui.Context, spaceID string, turn *qaTurn) {
-	t := c.Theme()
+func (a *App) qaStatus(spaceID string, turn *qaTurn) {
 	if (turn.running || turn.revealing) && turn.displayAnswer() == "" && len(turn.steps) == 0 && turn.pendingApproval == nil {
 		label := i18n.T("正在查找…")
 		switch {
@@ -813,38 +880,34 @@ func (a *App) qaStatus(c *ui.Context, spaceID string, turn *qaTurn) {
 		case turn.thinking:
 			label = i18n.T("思考中…")
 		}
-		ui.Row(c.Key("working")).Gap(9).Padding(8, 11).Radius(11).AlignItems(ui.Center).
-			Background(t.Text.Alpha(0.032)).Border(1, t.Border.Alpha(0.32)).
-			Transition(ui.ElementTransition{
-				Duration: 160 * time.Millisecond,
-				Enter:    &ui.Motion{Y: 4, Opacity: 0},
-				Exit:     &ui.Motion{Collapse: true, Opacity: 0},
-			}).Children(func() {
-			qaGhostAvatar(c, &turn.avatar)
-			ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(t.Text.Alpha(0.82)).Role(ui.RoleStatus)
-			ui.Spacer(c)
-			qaPulseDots(c, t.Accent)
+		ui.Row().Key("working").Style(style.Gap(9), style.Padding(8, 11), style.Radius(11), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(0.032)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.32))).
+			Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Y(4), style.Opacity(0)), style.Exit(style.Collapse(true), style.Opacity(0)))).Children(func() {
+			qaGhostAvatar(&turn.avatar, a.pointerPosition)
+			ui.Text(label).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.Text.Alpha(0.82))).Role(ui.RoleStatus)
+			ui.Spacer()
+			qaPulseDots(style.Palette.Accent)
 		})
 	}
 	if turn.stopped {
-		ui.Row(c.Key("stopped")).Gap(6).AlignItems(ui.Center).Padding(2, 0).Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Background(t.TextMuted.Alpha(0.55))
-			ui.Text(c, i18n.T("已停止")).FontSize(12).TextColor(t.TextMuted)
+		ui.Row().Key("stopped").Style(style.Gap(6), style.Align(style.Center), style.Padding(2, 0)).Children(func() {
+			ui.Box().Style(style.Width(6), style.Height(6)).Style(style.Radius(3), style.Background(style.Palette.TextMuted.Alpha(0.55)))
+			ui.Text(i18n.T("已停止")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 		})
 	}
 	if turn.err != nil {
-		ui.Column(c.Key("error")).Gap(8).Padding(10, 12).Radius(10).
-			Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.22)).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Icon(c, iconAlert).FontSize(14).TextColor(t.Danger).Padding(2, 0, 0, 0)
-				ui.Text(c, qaErrorText(turn.err)).FontSize(13).LineHeight(1.45).TextColor(t.Danger).Selectable().Shrink(1).MinWidth(0)
+		ui.Column().Key("error").Style(style.Gap(8), style.Padding(10, 12), style.Radius(10), style.Background(style.Palette.Danger.Alpha(0.08)), style.BorderWidth(1), style.BorderColor(style.Palette.Danger.Alpha(0.22))).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Start)).Children(func() {
+				ui.Icon(iconAlert).Style(style.FontSize(14), style.TextColor(style.Palette.Danger), style.Padding(2, 0, 0, 0))
+				ui.Text(qaErrorText(turn.err)).Style(style.FontSize(13), style.LineHeight(1.45), style.TextColor(style.Palette.Danger), style.Shrink(1), style.MinWidth(0)).Selectable()
 			})
-			ui.Row(c).Gap(8).Children(func() {
-				if a.button(c, "retry", i18n.T("重试"), sbtnSecondary, false).Clicked() {
+			ui.Row().Style(style.Gap(8)).Children(func() {
+				a.button("retry", i18n.T("重试"), sbtnSecondary, false).OnClick(func() {
 					a.retryQA(spaceID, turn)
-				}
-				if a.qaReady() != nil && a.button(c, "setup", i18n.T("设置模型…"), sbtnSecondary, false).Clicked() {
-					a.openSettings(tabAI)
+				})
+				if a.qaReady() != nil {
+					a.button("setup", i18n.T("设置模型…"), sbtnSecondary, false).OnClick(func() {
+						a.openSettings(tabAI)
+					})
 				}
 			})
 		})
@@ -853,20 +916,16 @@ func (a *App) qaStatus(c *ui.Context, spaceID string, turn *qaTurn) {
 
 // qaPulseDots renders three softly breathing dots during live agent work,
 // falling back to a static ellipsis when ReduceMotion is enabled.
-func qaPulseDots(c *ui.Context, color ui.Color) {
+func qaPulseDots(color style.Color) {
+	c := ui.Current()
 	if c.Preferences().ReduceMotion {
 		return
 	}
-	c.After(45 * time.Millisecond)
-	sec := float64(c.Now().UnixNano()) / 1e9
-	ui.Row(c.Key("dots")).Gap(3).AlignItems(ui.Center).Children(func() {
+	phase := ui.Loop(1366*time.Millisecond, ui.Linear)
+	ui.Row().Key("dots").Style(style.Gap(3), style.Align(style.Center)).Children(func() {
 		for i := range 3 {
-			phase := sec*4.6 - float64(i)*0.65
-			wave := float32(0.5 + 0.5*math.Sin(phase))
-			alpha := 0.25 + 0.65*wave
-			lift := -1.4 * wave
-			ui.Box(c.Key(i)).Size(3.5, 3.5).Radius(2).Background(color.Alpha(alpha)).
-				Translate(0, lift)
+			wave := func() float32 { return .5 + .5*float32(math.Sin(float64(phase.Get())*2*math.Pi-float64(i)*.65)) }
+			ui.Box().Key(i).Style(style.Width(3.5), style.Height(3.5), style.Radius(2), style.Background(func() style.Color { return color.Alpha(.25 + .65*wave()) }), style.Y(func() float32 { return -1.4 * wave() }))
 		}
 	})
 }
@@ -936,7 +995,8 @@ func isAssistantMutatingTool(name string) bool {
 // qaSteps renders the unified Agent Exploration Card: live Ghost + active
 // headline while exploring, compact docIcon-badged summary once answering,
 // and a smoothly collapsible vertical timeline of interactive steps.
-func (a *App) qaSteps(c *ui.Context, spaceID string, turn *qaTurn) {
+func (a *App) qaSteps(spaceID string, turn *qaTurn) {
+	c := ui.Current()
 	t := c.Theme()
 	waiting := (turn.running || turn.revealing) && turn.displayAnswer() == ""
 	open := turn.stepsOpen()
@@ -952,99 +1012,86 @@ func (a *App) qaSteps(c *ui.Context, spaceID string, turn *qaTurn) {
 		}
 	}
 
-	borderCol := t.Border.Alpha(0.34)
+	borderCol := style.Palette.Border.Alpha(0.34)
 	if waiting {
-		borderCol = t.Accent.Alpha(0.24)
+		borderCol = style.Palette.Accent.Alpha(0.24)
 	}
 
-	card := ui.Column(c.Key("steps")).Radius(11).
-		Background(t.Text.Alpha(0.032)).Border(1, borderCol).Clip().
-		Transition(ui.ElementTransition{
-			Duration: 180 * time.Millisecond,
-			Colors:   true,
-			Size:     true,
-			Enter:    &ui.Motion{Y: 4, Opacity: 0},
-		})
+	card := ui.Column().Key("steps").Style(style.Radius(11), style.Background(style.Palette.Text.Alpha(0.032)), style.BorderWidth(1), style.BorderColor(borderCol), style.Overflow(style.Clip)).
+		Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}, Colors: true, Size: true, Opacity: true, Pose: true}), style.Enter(style.Y(4), style.Opacity(0))))
 
 	card.Children(func() {
 		if waiting {
-			ui.Column(c.Key("live-banner")).
-				Transition(ui.ElementTransition{
-					Duration: 160 * time.Millisecond,
-					Enter:    &ui.Motion{Collapse: true, Opacity: 0},
-					Exit:     &ui.Motion{Collapse: true, Opacity: 0},
-				}).Children(func() {
-				ui.Row(c.Key("live-row")).Gap(8).Padding(7, 10).AlignItems(ui.Center).
-					Background(t.Accent.Alpha(0.05)).Children(func() {
-					qaGhostAvatar(c, &turn.avatar)
-					ui.Text(c, turn.liveStepHeadline()).FontSize(12.5).FontWeight(550).
-						TextColor(t.Text.Alpha(0.88)).SingleLine().Shrink(1).MinWidth(0).Role(ui.RoleStatus)
-					ui.Spacer(c)
-					qaPulseDots(c, t.Accent)
+			ui.Column().Key("live-banner").
+				Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Collapse(true), style.Opacity(0)), style.Exit(style.Collapse(true), style.Opacity(0)))).Children(func() {
+				ui.Row().Key("live-row").Style(style.Gap(8), style.Padding(7, 10), style.Align(style.Center), style.Background(style.Palette.Accent.Alpha(0.05))).Children(func() {
+					qaGhostAvatar(&turn.avatar, a.pointerPosition)
+					ui.Text(func() string { a.watchModel(); return turn.liveStepHeadline() }).Style(style.FontSize(12.5), style.FontWeight(550), style.TextColor(style.Palette.Text.Alpha(0.88)), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Role(ui.RoleStatus)
+					ui.Spacer()
+					qaPulseDots(style.Palette.Accent)
 				})
-				ui.Box(c).Height(1).Background(separator(t))
+				ui.Box().Style(style.Height(1), style.Background(separator(t)))
 			})
 		}
 
-		head := ui.Row(c.Key("steps-head")).Gap(8).Padding(7, 10).MinHeight(32).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(i18n.T("查找过程"))
-		if head.Hovered() {
-			head.Background(hoverFill(t).Alpha(0.65))
-		}
+		head := ui.Row().Key("steps-head").Style(style.Gap(8), style.Padding(7, 10), style.MinHeight(32), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("查找过程"))
+		head.Style(style.Hover(style.Background(hoverFill(t).Alpha(0.65))))
 		head.Children(func() {
 			titles := turn.consultedTitles()
 			if len(titles) > 0 {
-				ui.Row(c.Key("doc-stack")).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Row().Key("doc-stack").Style(style.Gap(3), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 					for idx, title := range titles {
-						ui.Box(c.Key(idx)).Children(func() { docIcon(c, title, 15) })
+						ui.Box().Key(idx).Children(func() { docIcon(title, 15) })
 					}
 				})
 			} else {
-				ui.Box(c.Key("search-badge")).Size(17, 17).Radius(5).Background(t.Accent.Alpha(0.12)).Center().Shrink(0).Children(func() {
-					ui.Icon(c, iconSparkles).FontSize(10.5).TextColor(t.Accent)
+				ui.Box().Key("search-badge").Style(style.Width(17), style.Height(17)).Style(style.Radius(5), style.Background(style.Palette.Accent.Alpha(0.12)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+					ui.Icon(iconSparkles).Style(style.FontSize(10.5), style.TextColor(style.Palette.Accent))
 				})
 			}
 			summary := fmt.Sprintf(i18n.T("查找了 %d 步 · 阅读 %d 处"), len(turn.steps), reads)
 			if actions > 0 {
 				summary = fmt.Sprintf(i18n.T("执行了 %d 步 · 操作 %d 处"), len(turn.steps), actions)
 			}
-			ui.Text(c, summary).FontSize(12).FontWeight(500).TextColor(t.Text.Alpha(0.82)).SingleLine().Shrink(1).MinWidth(0)
-			ui.Spacer(c)
+			ui.Text(summary).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(style.Palette.Text.Alpha(0.82)), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+			ui.Spacer()
 			rot := float32(0)
 			if open {
 				rot = 90
 			}
-			ui.Box(c.Key("chev")).Size(16, 16).Center().Shrink(0).
-				AnimatePose(ui.Pose{Rotate: rot}, ui.Snappy).Children(func() {
-				ui.Icon(c, iconChevronRight).FontSize(12).TextColor(t.TextMuted)
+			ui.Box().Key("chev").Style(style.Width(16), style.Height(16)).Style(style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).
+				Style(style.Pose(style.Transform{Rotate: rot}), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true})).Children(func() {
+				ui.Icon(iconChevronRight).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			})
 		})
-		if head.Clicked() {
+		head.OnClick(func() {
 			turn.expanded = !open
 			turn.userToggled = true
-		}
+			a.modelChanged()
+		})
 
 		if !open {
 			return
 		}
 
-		ui.Column(c.Key("steps-body")).
-			Transition(ui.ElementTransition{
-				Duration: 180 * time.Millisecond,
-				Enter:    &ui.Motion{Collapse: true, Y: -4},
-				Exit:     &ui.Motion{Collapse: true, Y: -4},
-			}).Children(func() {
-			ui.Box(c).Height(1).Background(separator(t))
-			ui.Column(c.Key("timeline")).Padding(6, 8, 7, 10).Children(func() {
+		ui.Column().Key("steps-body").
+			Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Collapse(true), style.Y(-4), style.Opacity(0)), style.Exit(style.Collapse(true), style.Y(-4), style.Opacity(0)))).Children(func() {
+			ui.Box().Style(style.Height(1), style.Background(separator(t)))
+			ui.Column().Key("timeline").Style(style.Padding(6, 8, 7, 10)).Children(func() {
 				for i, st := range turn.steps {
-					a.qaStepItem(c, spaceID, st, i, len(turn.steps))
+					type step struct {
+						result       string
+						done, failed bool
+					}
+					ui.DynamicOn(func() step { a.watchModel(); return step{st.result, st.done, st.failed} }, func(step) { a.qaStepItem(spaceID, st, i, len(turn.steps)) })
 				}
 			})
 		})
 	})
 }
 
-func (a *App) qaStepItem(c *ui.Context, spaceID string, st *qaStep, index, total int) {
+func (a *App) qaStepItem(spaceID string, st *qaStep, index, total int) {
+	c := ui.Current()
 	t := c.Theme()
 	meta := assistantStepMeta(st.call)
 	hits := st.ensureHits()
@@ -1052,162 +1099,154 @@ func (a *App) qaStepItem(c *ui.Context, spaceID string, st *qaStep, index, total
 	canExpand := meta.docPath == "" && len(hits) > 0
 	interactive := canJump || canExpand
 
-	ui.Row(c.Key(fmt.Sprintf("step-%d", index))).Gap(8).AlignItems(ui.Stretch).
-		Transition(ui.ElementTransition{
-			Duration: 160 * time.Millisecond,
-			Enter:    &ui.Motion{Collapse: true, Y: -3, Opacity: 0},
-		}).Children(func() {
+	ui.Row().Key(fmt.Sprintf("step-%d", index)).Style(style.Gap(8), style.Align(style.Stretch)).
+		Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Collapse(true), style.Y(-3), style.Opacity(0)))).Children(func() {
 		// Left timeline rail + circular step node.
-		ui.Column(c.Key("rail")).Width(18).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Column().Key("rail").Style(style.Width(18), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			topAlpha := float32(0.55)
 			if index == 0 {
 				topAlpha = 0
 			}
-			ui.Box(c).Width(1.5).Height(5).Background(t.Border.Alpha(topAlpha))
-			qaStepNode(c, st, meta)
+			ui.Box().Style(style.Width(1.5), style.Height(5), style.Background(style.Palette.Border.Alpha(topAlpha)))
+			qaStepNode(st, meta)
 			botAlpha := float32(0.55)
 			if index == total-1 {
 				botAlpha = 0
 			}
-			ui.Box(c).Width(1.5).Grow(1).MinHeight(5).Background(t.Border.Alpha(botAlpha))
+			ui.Box().Style(style.Width(1.5), style.Grow(1), style.MinHeight(5), style.Background(style.Palette.Border.Alpha(botAlpha)))
 		})
 
 		// Right step body + optional inline hit preview drawer.
-		ui.Column(c.Key("main")).Grow(1).MinWidth(0).Padding(1, 0, 2, 0).Children(func() {
-			row := ui.Row(c.Key("bar")).Gap(5).Padding(4, 6).Radius(7).MinHeight(24).AlignItems(ui.Center)
+		ui.Column().Key("main").Style(style.Grow(1), style.MinWidth(0), style.Padding(1, 0, 2, 0)).Children(func() {
+			row := ui.Row().Key("bar").Style(style.Gap(5), style.Padding(4, 6), style.Radius(7), style.MinHeight(24), style.Align(style.Center))
 			if interactive {
-				row.Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).
+				row.Style(style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).
 					Label(strings.TrimSpace(meta.verb + " " + meta.subject))
-				if row.Hovered() {
-					row.Background(hoverFill(t))
-				}
+				row.Style(style.Hover(style.Background(hoverFill(t))))
 			}
-			hovered := row.Hovered()
+			hovered := hoverState(row)
 			row.Children(func() {
-				verbInk := t.TextMuted
-				subjInk := t.Text.Alpha(0.86)
+				verbInk := style.Palette.TextMuted
+				subjInk := style.Palette.Text.Alpha(0.86)
 				if st.failed {
-					verbInk, subjInk = t.Danger, t.Danger
+					verbInk, subjInk = style.Palette.Danger, style.Palette.Danger
 				}
-				ui.Text(c, meta.verb).FontSize(11.5).TextColor(verbInk).NoWrap().Shrink(0)
+				ui.Text(meta.verb).Style(style.FontSize(11.5), style.TextColor(verbInk), style.NoWrap(true), style.NoShrink(true))
 				if meta.subject != "" {
-					ui.Text(c, docName(meta.subject)).FontSize(12).FontWeight(550).TextColor(subjInk).
-						SingleLine().Shrink(1).MinWidth(0).Tooltip(meta.subject)
+					ui.Text(docName(meta.subject)).Style(style.FontSize(12), style.FontWeight(550), style.TextColor(subjInk), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Tooltip(meta.subject)
 				}
 				if meta.scope != "" {
-					ui.Box(c.Key("scope")).Padding(1, 5).Radius(4).Background(t.Text.Alpha(0.055)).
-						Shrink(2).MinWidth(0).MaxWidth(96).Clip().Children(func() {
-						ui.Text(c, meta.scope).FontSize(10.5).TextColor(t.TextMuted).SingleLine().Tooltip(meta.scope)
+					ui.Box().Key("scope").Style(style.Padding(1, 5), style.Radius(4), style.Background(style.Palette.Text.Alpha(0.055)), style.Shrink(2), style.MinWidth(0), style.MaxWidth(96), style.Overflow(style.Clip)).Children(func() {
+						ui.Text(meta.scope).Style(style.FontSize(10.5), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(meta.scope)
 					})
 				}
-				ui.Spacer(c)
+				ui.Spacer()
 				if r := assistantStepResult(st); r != "" {
-					resInk := t.TextMuted
-					resBg := ui.Color{}
+					resInk := style.Palette.TextMuted
+					resBg := style.Color{}
 					if st.failed {
-						resInk = t.Danger
-						resBg = t.Danger.Alpha(0.10)
+						resInk = style.Palette.Danger
+						resBg = style.Palette.Danger.Alpha(0.10)
 					} else if !strings.HasPrefix(st.result, "No ") && (st.call.Name == agent.ToolSearch || st.call.Name == agent.ToolGrep) {
-						resInk = t.Accent
-						resBg = t.Accent.Alpha(0.10)
+						resInk = style.Palette.Accent
+						resBg = style.Palette.Accent.Alpha(0.10)
 					}
-					ui.Box(c.Key("res")).Padding(1, 6).Radius(5).Background(resBg).Shrink(0).Children(func() {
-						ui.Text(c, r).FontSize(10.5).FontWeight(500).TextColor(resInk).NoWrap()
+					ui.Box().Key("res").Style(style.Padding(1, 6), style.Radius(5), style.Background(resBg), style.NoShrink(true)).Children(func() {
+						ui.Text(r).Style(style.FontSize(10.5), style.FontWeight(500), style.TextColor(resInk), style.NoWrap(true))
 					})
 				}
 				if canExpand {
-					rot := float32(0)
-					if st.open {
-						rot = 90
+					rot := func() style.Transform {
+						a.watchModel()
+						if st.open {
+							return style.Transform{Rotate: 90}
+						}
+						return style.Transform{}
 					}
-					ui.Box(c.Key("hit-chev")).Size(13, 13).Center().Shrink(0).
-						AnimatePose(ui.Pose{Rotate: rot}, ui.Snappy).Children(func() {
-						ui.Icon(c, iconChevronRight).FontSize(11).TextColor(t.TextMuted)
+					ui.Box().Key("hit-chev").Style(style.Width(13), style.Height(13)).Style(style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).
+						Style(style.Pose(rot), ui.Animate(&ui.Transition{Animation: ui.Snappy, Pose: true})).Children(func() {
+						ui.Icon(iconChevronRight).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 					})
-				} else if canJump && hovered {
-					ui.Icon(c, iconArrowUpRight).FontSize(11).TextColor(t.Accent).Shrink(0)
+				} else if canJump {
+					ui.Show(hovered.Get, func() {
+						ui.Icon(iconArrowUpRight).Style(style.FontSize(11), style.TextColor(style.Palette.Accent), style.NoShrink(true))
+					})
 				}
 			})
 
-			if row.Clicked() {
+			row.OnClick(func() {
 				switch {
 				case canJump:
 					a.openCitation(spaceID, agent.Citation{Path: meta.docPath, From: meta.from, To: meta.to})
 				case canExpand:
 					st.open = !st.open
+					a.modelChanged()
 				}
-			}
+			})
 
-			if canExpand && st.open {
-				ui.Column(c.Key("hits")).Gap(2).Padding(3, 2, 4, 4).
-					Transition(ui.ElementTransition{
-						Duration: 150 * time.Millisecond,
-						Enter:    &ui.Motion{Collapse: true, Y: -3, Opacity: 0},
-						Exit:     &ui.Motion{Collapse: true, Y: -3, Opacity: 0},
-					}).Children(func() {
+			ui.Show(func() bool { a.watchModel(); return canExpand && st.open }, func() {
+				ui.Column().Key("hits").Style(style.Gap(2), style.Padding(3, 2, 4, 4)).
+					Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Collapse(true), style.Y(-3), style.Opacity(0)), style.Exit(style.Collapse(true), style.Y(-3), style.Opacity(0)))).Children(func() {
 					for hi, h := range hits {
-						hRow := ui.Column(c.Key(hi)).Gap(2).Padding(4, 7).Radius(6).
-							Background(t.Text.Alpha(0.028)).Cursor(ui.CursorPointer).Focusable().Role(ui.RoleLink).Label(h.head)
-						if hRow.Hovered() {
-							hRow.Background(hoverFill(t))
-						}
+						hRow := ui.Column().Key(hi).Style(style.Gap(2), style.Padding(4, 7), style.Radius(6), style.Background(style.Palette.Text.Alpha(0.028)), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleLink).Label(h.head)
+						hRow.Style(style.Hover(style.Background(hoverFill(t))))
 						hRow.Children(func() {
 							iconTitle := h.head
 							if h.path != "" {
 								iconTitle = vault.Title(h.path)
 							}
-							ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-								fileIcon(c, h.path, iconTitle, 13)
-								ui.Text(c, docName(h.head)).FontSize(11.5).FontWeight(500).TextColor(t.Text.Alpha(0.84)).
-									SingleLine().Shrink(1).MinWidth(0)
-								ui.Spacer(c)
+							ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+								fileIcon(h.path, iconTitle, 13)
+								ui.Text(docName(h.head)).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(style.Palette.Text.Alpha(0.84)), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+								ui.Spacer()
 								if h.loc != "" {
-									ui.Text(c, h.loc).FontSize(10.5).TextColor(t.TextMuted).NoWrap().Shrink(0)
+									ui.Text(h.loc).Style(style.FontSize(10.5), style.TextColor(style.Palette.TextMuted), style.NoWrap(true), style.NoShrink(true))
 								}
 							})
 							if h.text != "" {
-								ui.Text(c, h.text).FontSize(11).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0).Padding(0, 0, 0, 18)
+								ui.Text(h.text).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0), style.Padding(0, 0, 0, 18))
 							}
 						})
-						if hRow.Clicked() && h.path != "" {
-							a.openCitation(spaceID, agent.Citation{Path: h.path, From: max(h.line, 1), To: max(h.line, 1)})
-						}
+						hRow.OnClick(func() {
+							if h.path != "" {
+								a.openCitation(spaceID, agent.Citation{Path: h.path, From: max(h.line, 1), To: max(h.line, 1)})
+							}
+						})
 					}
 				})
-			}
+			})
 		})
 	})
 }
 
-func qaStepNode(c *ui.Context, st *qaStep, meta qaStepMeta) {
-	t := c.Theme()
+func qaStepNode(st *qaStep, meta qaStepMeta) {
 	switch {
 	case !st.done:
-		ui.Box(c.Key("spin")).Size(18, 18).Radius(9).Background(t.Accent.Alpha(0.13)).Center().Shrink(0).Children(func() {
-			ui.Spinner(c).Size(11, 11)
+		ui.Box().Key("spin").Style(style.Width(18), style.Height(18)).Style(style.Radius(9), style.Background(style.Palette.Accent.Alpha(0.13)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Spinner().Style(style.Width(11), style.Height(11))
 		})
 	case st.failed:
-		ui.Box(c.Key("err")).Size(18, 18).Radius(9).Background(t.Danger.Alpha(0.13)).Center().Shrink(0).Children(func() {
-			ui.Icon(c, iconAlert).FontSize(11).TextColor(t.Danger)
+		ui.Box().Key("err").Style(style.Width(18), style.Height(18)).Style(style.Radius(9), style.Background(style.Palette.Danger.Alpha(0.13)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Icon(iconAlert).Style(style.FontSize(11), style.TextColor(style.Palette.Danger))
 		})
 	case meta.docPath != "" && st.call.Name == agent.ToolRead:
-		ui.Box(c.Key("doc")).Size(18, 18).Center().Shrink(0).Children(func() {
-			fileIcon(c, meta.docPath, meta.subject, 16)
+		ui.Box().Key("doc").Style(style.Width(18), style.Height(18)).Style(style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+			fileIcon(meta.docPath, meta.subject, 16)
 		})
 	case st.call.Name == agent.ToolSearch:
-		ui.Box(c.Key("spark")).Size(18, 18).Radius(9).Background(t.Accent.Alpha(0.12)).Center().Shrink(0).Children(func() {
-			ui.Icon(c, iconSparkles).FontSize(11).TextColor(t.Accent)
+		ui.Box().Key("spark").Style(style.Width(18), style.Height(18)).Style(style.Radius(9), style.Background(style.Palette.Accent.Alpha(0.12)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Icon(iconSparkles).Style(style.FontSize(11), style.TextColor(style.Palette.Accent))
 		})
 	default:
 		icon := qaStepToolIcon(st.call)
-		bg := t.Text.Alpha(0.06)
-		ink := t.TextMuted
+		bg := style.Palette.Text.Alpha(0.06)
+		ink := style.Palette.TextMuted
 		if isAssistantMutatingTool(st.call.Name) {
-			bg = t.Accent.Alpha(0.11)
-			ink = t.Accent
+			bg = style.Palette.Accent.Alpha(0.11)
+			ink = style.Palette.Accent
 		}
-		ui.Box(c.Key("ic")).Size(18, 18).Radius(9).Background(bg).Center().Shrink(0).Children(func() {
-			ui.Icon(c, icon).FontSize(10.5).TextColor(ink)
+		ui.Box().Key("ic").Style(style.Width(18), style.Height(18)).Style(style.Radius(9), style.Background(bg), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Icon(icon).Style(style.FontSize(10.5), style.TextColor(ink))
 		})
 	}
 }

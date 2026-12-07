@@ -3,7 +3,9 @@ package app
 import (
 	"fmt"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -75,33 +77,34 @@ func (a *App) toggleFullWidth() {
 	a.setPageWidth("full")
 }
 
-func (a *App) pageWidthMenu(m *ui.Menu) {
+func (a *App) pageWidthMenu(m *editor.PopupMenu) {
 	for _, opt := range pageWidthChoices {
 		item := m.Item(i18n.T(opt.label))
 		if opt.value == "full" {
 			item = a.menuKey(item, "full-width")
 		}
-		if item.Checked(a.prefs.Page == opt.value).Chosen() {
+		item.Checked(a.prefs.Page == opt.value).OnClick(func() {
 			a.setPageWidth(opt.value)
-		}
+		})
 	}
 }
 
 // pageWidthButton draws the top-right page width control for Markdown documents.
-func (a *App) pageWidthButton(c *ui.Context, d *document) ui.Element {
+func (a *App) pageWidthButton(d *document) ui.Element {
+	c := ui.Current()
 	icon := iconUnfoldHorizontal
 	if a.prefs.FullWidth() {
 		icon = iconFoldHorizontal
 	}
 	tip := a.withKey(fmt.Sprintf(i18n.T("页面宽度：%s"), i18n.T(pageWidthLabel(a.prefs.Page))), "full-width")
-	b := iconButton(c, "page-width", icon, i18n.T("页面宽度"), tip, false).Role(ui.RoleMenuButton)
+	b := iconButton("page-width", icon, i18n.T("页面宽度"), tip, false).Role(ui.RoleMenuButton)
 	if a.prefs.Page == "wide" || a.prefs.Page == "full" {
 		if !a.inWindow(d) && a.split == nil {
-			b.Background(glass(c.Theme()))
+			b.Style(s.Background(glass(c.Theme())))
 		} else {
-			b.Background(c.Theme().Accent.Alpha(.14))
+			b.Style(s.Background(s.Palette.Accent.Alpha(.14)))
 		}
 	}
-	a.menuButton(c, b, a.pageWidthMenu)
+	a.menuButton(b, a.pageWidthMenu)
 	return b
 }

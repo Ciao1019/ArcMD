@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -35,21 +36,22 @@ func fileIconGlyph(rel string) *ui.SVG {
 
 // fileIcon draws the icon of rel/title: a leading emoji if present, otherwise
 // the file type's monochrome Lucide glyph in a size×size box.
-func fileIcon(c *ui.Context, rel, title string, size float32) ui.Element {
+func fileIcon(rel, title string, size float32) ui.Element {
+	c := ui.Current()
 	if e := leadingEmoji(title); e != "" {
-		return ui.Box(c).Size(size, size).Shrink(0).Center().Children(func() {
-			ui.Text(c, e).FontSize(size * 0.86).NoWrap()
+		return ui.Box().Style(style.Width(size), style.Height(size)).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Text(e).Style(style.FontSize(size*0.86), style.NoWrap(true))
 		})
 	}
 	ink := docIconInk(c.Theme())
-	return ui.Box(c).Size(size, size).Shrink(0).Center().Children(func() {
-		ui.Icon(c, fileIconGlyph(rel)).FontSize(size * 0.94).TextColor(ink)
+	return ui.Box().Style(style.Width(size), style.Height(size)).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+		ui.Icon(fileIconGlyph(rel)).Style(style.FontSize(size*0.94), style.TextColor(ink))
 	})
 }
 
 // docIcon draws the icon of a Markdown document titled title, size DIPs square.
-func docIcon(c *ui.Context, title string, size float32) ui.Element {
-	return fileIcon(c, "", title, size)
+func docIcon(title string, size float32) ui.Element {
+	return fileIcon("", title, size)
 }
 
 // docName is a title as it shows beside its icon: without the emoji the

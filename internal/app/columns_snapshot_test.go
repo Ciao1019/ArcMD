@@ -48,12 +48,12 @@ func TestColumnsSnapshot(t *testing.T) {
 			}
 			a.refreshTree()
 			a.open("分栏.arcmd")
-			tt.SetSize(1240, 760)
+			tt.Resize(1240, 760)
 			if strings.HasSuffix(name, "dark") {
 				tt.SetDark(true)
 			}
 			if name == "empty-narrow" {
-				tt.SetSize(540, 650)
+				tt.Resize(540, 650)
 			}
 			tt.Frame()
 			tt.Advance(time.Second)
@@ -63,7 +63,7 @@ func TestColumnsSnapshot(t *testing.T) {
 			if strings.HasPrefix(name, "typing") {
 				tt.Type("啊")
 			}
-			tt.Move(1100, 720)
+			tt.MoveTo(ui.Point{X: 1100, Y: 720})
 			tt.Frame()
 			savePNG(t, filepath.Join(dir, "columns-"+name+".png"), tt)
 		})

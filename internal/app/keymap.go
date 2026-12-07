@@ -6,6 +6,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/fuzzy"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -147,13 +148,30 @@ func (a *App) combos(id string) []editor.Combo {
 }
 
 // pressed reports whether a key of the command with the ID was pressed.
-func (a *App) pressed(c *ui.Context, id string) bool {
-	for _, k := range a.combos(id) {
-		if c.Shortcut(k.Mods, k.Key) {
-			return true
-		}
+func (a *App) shortcutGeneration() uint64 {
+	if a.shortcutRevision == nil {
+		a.shortcutRevision = ui.NewSignal(a.keyGen)
 	}
-	return false
+	return a.shortcutRevision.Get()
+}
+
+func (a *App) bindingsChanged() {
+	a.keyGen++
+	if a.shortcutRevision != nil {
+		a.shortcutRevision.Set(a.keyGen)
+	}
+}
+
+// commandShortcut installs the current user bindings for the lifetime of its view.
+func (a *App) commandShortcut(id string, run func()) {
+	for _, k := range a.combos(id) {
+		ui.Shortcut(k.Mods, k.Key, func() {
+			if a.recording == "" && !a.tour.open {
+				run()
+				a.modelChanged()
+			}
+		})
+	}
 }
 
 // keyLabel shows the keys of the command with the ID, "" when it has none.
@@ -174,7 +192,7 @@ func (a *App) withKey(tip, id string) string {
 }
 
 // menuKey gives a menu item the command's first key.
-func (a *App) menuKey(item *ui.MenuItem, id string) *ui.MenuItem {
+func (a *App) menuKey(item *editor.PopupItem, id string) *editor.PopupItem {
 	if ks := a.combos(id); len(ks) > 0 {
 		item.Shortcut(ks[0].Mods, ks[0].Key)
 	}
@@ -282,7 +300,7 @@ func (a *App) rebind(id string, k *editor.Combo) bool {
 	default:
 		a.prefs.Keys[id] = k.String()
 	}
-	a.keyGen++
+	a.bindingsChanged()
 	a.savePrefs()
 	return true
 }
@@ -297,7 +315,7 @@ func (a *App) resetKeys(id string) {
 	} else {
 		delete(a.prefs.Keys, id)
 	}
-	a.keyGen++
+	a.bindingsChanged()
 	a.savePrefs()
 }
 
@@ -391,7 +409,7 @@ func (a *App) applyTyporaHeadings() {
 	if !a.isComboBound(cmd0) {
 		a.prefs.Keys["heading-0"] = cmd0.String()
 	}
-	a.keyGen++
+	a.bindingsChanged()
 	a.savePrefs()
 	if len(cleared) > 0 {
 		a.notify("已清除冲突快捷键：%s。", strings.Join(cleared, "、"))
@@ -447,58 +465,60 @@ func matchShortcut(query, label, rawLabel, keys string) bool {
 
 // settingsShortcuts lists the shortcuts with live search and open hairline
 // sections directly on the clean settings sheet.
-func (a *App) settingsShortcuts(c *ui.Context, pal settingsLook) {
-	settingsLead(c, pal, i18n.T("点击快捷键后按下新的组合键；Esc 取消，⌫ 清除。所有功能也都能从命令栏找到。"))
+func (a *App) settingsShortcuts(pal settingsLook) {
+	settingsLead(pal, i18n.T("点击快捷键后按下新的组合键；Esc 取消，⌫ 清除。所有功能也都能从命令栏找到。"))
 
 	// Crisp framed search bar matching the Settings input language.
-	ui.Box(c.Key("shortcut-search-wrap")).Padding(12, 0, 4, 0).Children(func() {
-		searchBox := ui.Row(c.Key("shortcut-search-box")).Height(34).
-			Padding(0, 8, 0, 11).Gap(8).Radius(9).AlignItems(ui.Center).
-			Background(pal.inputBg).Border(1, pal.inputBorder).
-			Shadow(0, 1, 2, 0, pal.inputShadow)
+	ui.Box().Key("shortcut-search-wrap").Style(style.Padding(12, 0, 4, 0)).Children(func() {
+		searchBox := ui.Row().Key("shortcut-search-box").Style(style.Height(34), style.Padding(0, 8, 0, 11), style.Gap(8), style.Radius(9), style.Align(style.Center), style.Background(pal.inputBg), style.BorderWidth(1), style.BorderColor(pal.inputBorder), style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: pal.inputShadow}))
 		searchBox.Children(func() {
-			ui.Icon(c, iconSearch).FontSize(14).TextColor(pal.muted).Shrink(0)
-			inp := a.textInput(c.Key("shortcut-search"), &a.shortcutQuery).
-				Placeholder(i18n.T("搜索快捷键或命令…")).Label(i18n.T("搜索快捷键")).
-				FontSize(13).Background(ui.Transparent).BorderWidth(0).
-				Padding(4, 0).Grow(1).MinWidth(0)
+			ui.Icon(iconSearch).Style(style.FontSize(14), style.TextColor(pal.muted), style.NoShrink(true))
+			inp := a.textInput(&a.shortcutQuery).Placeholder(i18n.T("搜索快捷键或命令…"))
+			inp.Label(i18n.T("搜索快捷键")).Style(style.FontSize(13), style.Background(style.Transparent), style.BorderWidth(0), style.Padding(4, 0), style.Grow(1), style.MinWidth(0))
 			if inp.Focused() {
-				searchBox.Border(1.5, pal.searchFocusRim)
+				searchBox.Style(style.BorderWidth(1.5), style.BorderColor(pal.searchFocusRim))
 			}
-			if a.shortcutQuery != "" {
-				clr := ui.ButtonBase(c.Key("shortcut-search-clear")).Size(20, 20).Radius(5).Center().
-					Cursor(ui.CursorPointer).Label(i18n.T("清除搜索"))
-				if clr.Hovered() {
-					clr.Background(pal.segHoverBg)
-				}
+			ui.Show(func() bool { a.watchModel(); return a.shortcutQuery != "" }, func() {
+				clr := ui.ButtonBase().Key("shortcut-search-clear").Style(style.Width(20), style.Height(20)).Style(style.Radius(5), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Label(i18n.T("清除搜索"))
+				clr.Style(style.Hover(style.Background(pal.segHoverBg)))
 				clr.Children(func() {
-					ui.Icon(c, iconX).FontSize(12).TextColor(pal.muted)
+					ui.Icon(iconX).Style(style.FontSize(12), style.TextColor(pal.muted))
 				})
-				if clr.Clicked() {
+				clr.OnClick(func() {
 					a.shortcutQuery = ""
-				}
-			}
+				})
+			})
 		})
 	})
 
+	type shortcutList struct {
+		query, recording string
+		generation       uint64
+	}
+	ui.DynamicOn(func() shortcutList {
+		a.watchModel()
+		return shortcutList{a.shortcutQuery, a.recording, a.shortcutGeneration()}
+	}, func(shortcutList) { a.shortcutRows(pal) })
+}
+
+func (a *App) shortcutRows(pal settingsLook) {
 	renderBindingRow := func(b binding) {
 		id := b.id
-		row := ui.Row(c.Key("key-row:" + id)).Height(42).Gap(8).AlignItems(ui.Center)
+		row := ui.Row().Key("key-row:"+id).Style(style.Height(42), style.Gap(8), style.Align(style.Center))
 		row.Children(func() {
-			ui.Text(c, i18n.T(b.label)).FontSize(13.5).TextColor(pal.text).Grow(1).MinWidth(0).SingleLine()
+			ui.Text(i18n.T(b.label)).Style(style.FontSize(13.5), style.TextColor(pal.text), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
 			_, custom := a.prefs.Keys[id]
 			if custom && a.recording != id {
-				reset := ui.ButtonBase(c.Key("key-reset:" + id)).Height(24).PaddingX(8).Radius(6).
-					Label(i18n.T("恢复默认：") + i18n.T(b.label)).Cursor(ui.CursorPointer)
-				if reset.Hovered() {
-					reset.Background(pal.segHoverBg)
-				}
-				reset.Children(func() { ui.Text(c, i18n.T("恢复默认")).FontSize(11.5).TextColor(pal.muted).NoWrap() })
-				if reset.Clicked() {
+				reset := ui.ButtonBase().Key("key-reset:"+id).Style(style.Height(24), style.Padding(0, 8, 0, 8), style.Radius(6), style.Cursor(style.CursorPointer)).Label(i18n.T("恢复默认：") + i18n.T(b.label))
+				reset.Style(style.Hover(style.Background(pal.segHoverBg)))
+				reset.Children(func() {
+					ui.Text(i18n.T("恢复默认")).Style(style.FontSize(11.5), style.TextColor(pal.muted), style.NoWrap(true))
+				})
+				reset.OnClick(func() {
 					a.resetKeys(id)
-				}
+				})
 			}
-			a.keyField(c, pal, b)
+			a.keyField(pal, b)
 		})
 	}
 
@@ -525,10 +545,10 @@ func (a *App) settingsShortcuts(c *ui.Context, pal settingsLook) {
 				continue
 			}
 			totalMatched += len(items)
-			settingsSection(c, pal, g.title, "")
+			settingsSection(pal, g.title, "")
 			for i, b := range items {
 				if i > 0 {
-					settingsDivider(c, pal)
+					settingsDivider(pal)
 				}
 				renderBindingRow(b)
 			}
@@ -542,10 +562,10 @@ func (a *App) settingsShortcuts(c *ui.Context, pal settingsLook) {
 		}
 		if len(matched) > 0 {
 			totalMatched += len(matched)
-			ui.Box(c).Height(6)
+			ui.Box().Style(style.Height(6))
 			for i, b := range matched {
 				if i > 0 {
-					settingsDivider(c, pal)
+					settingsDivider(pal)
 				}
 				renderBindingRow(b)
 			}
@@ -564,42 +584,42 @@ func (a *App) settingsShortcuts(c *ui.Context, pal settingsLook) {
 	}
 	if len(matchedFixed) > 0 {
 		totalMatched += len(matchedFixed)
-		settingsSection(c, pal, i18n.T("固定快捷键"), "")
+		settingsSection(pal, i18n.T("固定快捷键"), "")
 		for i, s := range matchedFixed {
 			if i > 0 {
-				settingsDivider(c, pal)
+				settingsDivider(pal)
 			}
-			ui.Row(c.Key(s.label)).Height(42).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, i18n.T(s.label)).FontSize(13.5).TextColor(pal.text).Grow(1).MinWidth(0).SingleLine()
-				settingsKbd(c, pal, i18n.T(s.keys))
+			ui.Row().Key(s.label).Style(style.Height(42), style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Text(i18n.T(s.label)).Style(style.FontSize(13.5), style.TextColor(pal.text), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+				settingsKbd(pal, i18n.T(s.keys))
 			})
 		}
 	}
 
 	if totalMatched == 0 {
-		ui.Row(c.Key("shortcut-empty")).Padding(32, 0).Center().Children(func() {
-			ui.Text(c, i18n.T("没有匹配的快捷键")).FontSize(13).TextColor(pal.muted)
+		ui.Row().Key("shortcut-empty").Style(style.Padding(32, 0), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Text(i18n.T("没有匹配的快捷键")).Style(style.FontSize(13), style.TextColor(pal.muted))
 		})
 	}
 }
 
 // keyField shows a command's keys as a compact sculptural keycap; clicked, it records the next key pressed.
-func (a *App) keyField(c *ui.Context, pal settingsLook, b binding) {
+func (a *App) keyField(pal settingsLook, b binding) {
 	const r float32 = 7
 	recording := a.recording == b.id
-	f := ui.Box(c.Key("key-field:"+b.id)).Height(26).MinWidth(40).Padding(0, 9.5).Radius(r).Center().Focusable().
-		Role(ui.RoleButton).Label(i18n.T("更改快捷键：") + i18n.T(b.label)).Cursor(ui.CursorPointer).Shrink(0)
+	f := ui.Box().Key("key-field:"+b.id).Style(style.Height(26), style.MinWidth(40), style.Padding(0, 9.5), style.Radius(r), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.NoShrink(true)).Focusable().
+		Role(ui.RoleButton).Label(i18n.T("更改快捷键：") + i18n.T(b.label))
 	switch {
 	case recording:
-		f.Background(pal.accentSoftBg).Border(1.5, pal.accent)
-		if a.recordFocus {
-			f.Focus()
-			a.recordFocus = !f.Focused()
-		}
-		f.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind != ui.InputKeyDown {
-				return false
+		f.Style(style.Background(pal.accentSoftBg)).Style(style.BorderWidth(1.5), style.BorderColor(pal.accent))
+		f.AutoFocus()
+		f.OnFocus(func(on bool) {
+			if !on && a.recording == b.id {
+				a.recording = ""
+				a.modelChanged()
 			}
+		})
+		f.OnKey(func(ev ui.KeyEvent) bool {
 			switch {
 			case ev.Key == ui.KeyEscape && ev.Mods == 0:
 				a.recording = ""
@@ -617,14 +637,10 @@ func (a *App) keyField(c *ui.Context, pal settingsLook, b binding) {
 			}
 			return true
 		})
-		if !f.Focused() && !a.recordFocus {
-			// Focus went elsewhere: stop recording.
-			a.recording = ""
-		}
-	case f.Hovered():
-		f.Background(pal.btnHover).Border(1, pal.accent.Alpha(0.60)).Shadow(0, 1.5, 0, 0, pal.kbdShadow)
 	default:
-		f.Shadow(0, 1.5, 0, 0, pal.kbdShadow).
+		f.Style(style.Hover(style.Background(pal.btnHover), style.BorderWidth(1), style.BorderColor(pal.accent.Alpha(.60))))
+
+		f.Style(style.Shadow(style.BoxShadow{X: 0, Y: 1.5, Blur: 0, Spread: 0, Color: pal.kbdShadow})).
 			Draw(func(pt *ui.Painter, rect ui.Rect) {
 				pt.FillGradient(rect, ui.LinearGradient{
 					Angle: 180,
@@ -633,20 +649,22 @@ func (a *App) keyField(c *ui.Context, pal settingsLook, b binding) {
 						{Color: pal.kbdBot, At: 1},
 					},
 				}, r)
-				pt.Stroke(rect, pal.kbdBorder, r, 1)
+				pt.Border(rect, pal.kbdBorder, 1, r)
 			})
 	}
 	f.Children(func() {
 		switch label := a.keyLabel(b.id); {
 		case recording:
-			ui.Text(c, i18n.T("按下快捷键…")).FontSize(11.5).FontWeight(600).TextColor(pal.accent).NoWrap()
+			ui.Text(i18n.T("按下快捷键…")).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(pal.accent), style.NoWrap(true))
 		case label == "":
-			ui.Text(c, i18n.T("未设置")).FontSize(11.5).TextColor(pal.muted).NoWrap()
+			ui.Text(i18n.T("未设置")).Style(style.FontSize(11.5), style.TextColor(pal.muted), style.NoWrap(true))
 		default:
-			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(pal.kbdInk).NoWrap()
+			ui.Text(label).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(pal.kbdInk), style.NoWrap(true))
 		}
 	})
-	if f.Clicked() && !recording {
-		a.recording, a.recordFocus = b.id, true
-	}
+	f.OnClick(func() {
+		if !recording {
+			a.recording, a.recordFocus = b.id, true
+		}
+	})
 }

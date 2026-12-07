@@ -8,6 +8,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestSelectionScrollSnapshot(t *testing.T) {
@@ -28,7 +29,7 @@ func TestSelectionScrollSnapshot(t *testing.T) {
 		}
 		a.refreshTree()
 		a.open("Selection.arcmd")
-		tt.SetSize(1240, 940)
+		tt.Resize(1240, 940)
 		tt.SetDark(dark)
 		tt.Frame()
 		surface, ok := tt.Find("文档")
@@ -36,15 +37,15 @@ func TestSelectionScrollSnapshot(t *testing.T) {
 			t.Fatal("missing writing surface")
 		}
 		x, y := surface.X+320, surface.Y+400
-		tt.Press(x, surface.Y+220)
-		tt.Move(x, y)
-		tt.Scroll(x, y, 0, 900)
-		selection, scroll := a.doc.ed.Selection().Range, a.doc.ed.Scroll.Y
+		tt.Press(ui.Point{X: x, Y: surface.Y + 220}, 0)
+		tt.MoveTo(ui.Point{X: x, Y: y})
+		tt.Scroll(ui.Point{X: x, Y: y}, 0, 900)
+		selection, scroll := a.doc.ed.Selection().Range, a.doc.ed.Scroll.Y()
 		if selection.Start == selection.End || scroll != 900 {
 			t.Fatal("cross-screen selection failed")
 		}
-		tt.Release(x, y)
-		if a.doc.ed.Selection().Range != selection || a.doc.ed.Scroll.Y != scroll {
+		tt.Release(ui.Point{X: x, Y: y})
+		if a.doc.ed.Selection().Range != selection || a.doc.ed.Scroll.Y() != scroll {
 			t.Fatal("release changed selection or viewport")
 		}
 		name := "selection-scroll.png"

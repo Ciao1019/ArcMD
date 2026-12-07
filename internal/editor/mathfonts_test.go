@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/tex"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/sfnt"
@@ -169,8 +171,9 @@ func TestMathGlyphCacheKeepsMetricsAndFallback(t *testing.T) {
 		t.Fatal("different faces should not share a layout")
 	}
 
-	style := ui.Font{Family: "KaTeX_Math, " + mathFont, Size: size, Italic: true, Weight: 700}
-	rich := ui.ShapeRichText([]ui.Span{{Text: text, Size: size, Italic: true, Weight: 700}}, style, 0)
+	style := textlayout.Font{Family: "KaTeX_Math, " + mathFont, Size: size, Italic: true, Weight: 700}
+
+	rich := textlayout.ShapeRichText([]ui.Span{{Text: text, Style: s.Of(s.FontSize(size), s.Italic(true), s.FontWeight(700))}}, style.Style(), 0)
 	w, _ := rich.Size()
 	line := rich.Lines()[0]
 	if glyph.width != w || glyph.ascent != line.Ascent || glyph.descent != line.Descent || glyph.baseline != line.Baseline {

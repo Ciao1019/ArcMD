@@ -26,6 +26,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
@@ -72,7 +73,6 @@ type imgExport struct {
 	doneBands    int
 	partImg      *image.RGBA
 	cancelled    bool
-	next         time.Time
 
 	writtenRels  []string
 	writtenFulls []string
@@ -128,7 +128,7 @@ func (a *App) writeClipboardImage(data []byte) error {
 		return a.writeImageClip(data)
 	}
 	if a.win == nil {
-		a.services.WriteClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, data))))
+		a.services.Clipboard().SetData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, data))))
 		return nil
 	}
 	return mygo.Clipboard.WriteImage(data)
@@ -220,6 +220,7 @@ func (a *App) openLongImageExport() {
 		widthDIP:   longImgWidthStandard,
 		scale:      2,
 	}
+	a.modelChanged()
 }
 
 // copyLongImage renders the open Markdown document as a 2x long PNG image using
@@ -284,7 +285,8 @@ func (a *App) copyLongImageWith(d *document, dark bool, widthDIP int, scale floa
 	a.notify("已复制长图片")
 }
 
-func (a *App) startLongImageRender(c *ui.Context, job *imgExport) {
+func (a *App) startLongImageRender(job *imgExport) {
+	defer a.modelChanged()
 	d := job.doc
 	if !canExportMarkdownDoc(d) {
 		d = a.doc
@@ -320,11 +322,10 @@ func (a *App) startLongImageRender(c *ui.Context, job *imgExport) {
 	job.writtenFulls = nil
 	job.cancelled = false
 	job.running = true
-	job.next = c.Now().Add(time.Millisecond)
-	c.After(time.Millisecond)
 }
 
 func (a *App) cancelLongImage() {
+	defer a.modelChanged()
 	job := a.imgExport
 	if job == nil {
 		return
@@ -382,58 +383,71 @@ func (a *App) revealExportedFile(full string) {
 	}
 }
 
-func (a *App) imageExportView(c *ui.Context) {
-	job := a.imgExport
-	if job == nil {
-		return
-	}
-	if !job.running {
-		a.longImageOptionsModal(c, job)
-		return
-	}
-
-	if job.open {
-		a.spaceModal(c, "img-export-progress", &job.open, func(t *ui.Theme) {
-			ui.Column(c.Key("img-export-progress-body")).Width(320).Gap(12).Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(32, 32).Shrink(0).Radius(8).Center().Background(t.Accent.Alpha(0.14)).Children(func() {
-						ui.Icon(c, iconImage).FontSize(16).TextColor(t.Accent)
+func (a *App) imageExportView() {
+	c := ui.Current()
+	ui.DynamicOn(func() *imgExport {
+		a.watchModel()
+		if j := a.imgExport; j != nil && !j.running && j.open {
+			return j
+		}
+		return nil
+	}, func(job *imgExport) {
+		if job != nil {
+			a.longImageOptionsModal(job)
+		}
+	})
+	ui.DynamicOn(func() *imgExport {
+		a.watchModel()
+		if a.imgExport != nil && a.imgExport.open && a.imgExport.running {
+			return a.imgExport
+		}
+		return nil
+	}, func(job *imgExport) {
+		if job == nil {
+			return
+		}
+		a.spaceModalWithDismiss("img-export-progress", &job.open, a.cancelLongImage, func(t *ui.Theme) {
+			ui.Column().Key("img-export-progress-body").Style(s.Width(320), s.Gap(12)).Children(func() {
+				ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(32), s.Height(32)).Style(s.NoShrink(true), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.Background(t.Accent.Alpha(0.14))).Children(func() {
+						ui.Icon(iconImage).Style(s.FontSize(16), s.TextColor(t.Accent))
 					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, i18n.T("正在导出长图片")).FontSize(17).FontWeight(600)
-						ui.Text(c, docName(job.title)).FontSize(12.5).SingleLine().MinWidth(0).TextColor(t.TextMuted)
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						ui.Text(i18n.T("正在导出长图片")).Style(s.FontSize(17), s.FontWeight(600))
+						ui.Text(docName(job.title)).Style(s.FontSize(12.5), s.SingleLine(true), s.MinWidth(0), s.TextColor(t.TextMuted))
 					})
 				})
-				status := i18n.T("正在准备页面…")
-				if job.plan != nil {
-					status = fmt.Sprintf(i18n.T("已完成 %d / %d 段"), job.doneBands, max(1, job.plan.TotalBands))
-				}
-				ui.Text(c, status).FontSize(13)
-				if job.plan != nil && len(job.plan.Parts) > 1 {
-					curPart := min(job.partIdx+1, len(job.plan.Parts))
-					ui.Text(c, fmt.Sprintf(i18n.T("第 %d / %d 张图片"), curPart, len(job.plan.Parts))).
-						FontSize(12).TextColor(t.TextMuted)
-				}
-				ui.Row(c).Justify(ui.End).Children(func() {
-					if a.button(c, "cancel-img-export", i18n.T("取消导出"), sbtnSecondary, false).Clicked() {
-						job.open = false
+				ui.DynamicOn(a.watchModel, func(uint64) {
+					status := i18n.T("正在准备页面…")
+					if job.plan != nil {
+						status = fmt.Sprintf(i18n.T("已完成 %d / %d 段"), job.doneBands, max(1, job.plan.TotalBands))
 					}
+					ui.Text(status).Style(s.FontSize(13))
+					if job.plan != nil && len(job.plan.Parts) > 1 {
+						curPart := min(job.partIdx+1, len(job.plan.Parts))
+						ui.Textf(i18n.T("第 %d / %d 张图片"), curPart, len(job.plan.Parts)).
+							Style(s.FontSize(12), s.TextColor(t.TextMuted))
+					}
+
+				})
+				ui.Row().Style(s.Justify(s.End)).Children(func() {
+					a.button("cancel-img-export", i18n.T("取消导出"), sbtnSecondary, false).OnClick(a.cancelLongImage)
 				})
 			})
 		})
-	}
-	if !job.open {
-		a.cancelLongImage()
+
+		ui.OnCleanup(c.After(time.Millisecond, func() { a.advanceLongImage(c, job) }))
+	})
+}
+
+func (a *App) advanceLongImage(c *ui.Context, job *imgExport) {
+	if a.imgExport != job || !job.open {
 		return
 	}
+	defer a.modelChanged()
 	if job.busy {
 		return
 	}
-	if wait := job.next.Sub(c.Now()); wait > 0 {
-		c.After(wait)
-		return
-	}
-	job.next = c.Now().Add(time.Millisecond)
 
 	if job.plan == nil {
 		eo := a.longImageEditorOptions(job.source, job.title, job.hideFrontmatter, job.widthDIP, job.dark)
@@ -444,7 +458,7 @@ func (a *App) imageExportView(c *ui.Context) {
 			MaxPartPx:  a.longImageMaxPartPx,
 		})
 		job.alignedBandH = alignedLongImageBandH(a.longImageBandHeight, job.plan.Scale)
-		c.After(time.Millisecond)
+		c.After(time.Millisecond, func() { a.advanceLongImage(c, job) })
 		return
 	}
 
@@ -478,7 +492,7 @@ func (a *App) imageExportView(c *ui.Context) {
 	job.bandIdx++
 	job.doneBands++
 	if job.bandIdx < part.BandCount {
-		c.After(time.Millisecond)
+		c.After(time.Millisecond, func() { a.advanceLongImage(c, job) })
 		return
 	}
 
@@ -524,6 +538,7 @@ func (a *App) imageExportView(c *ui.Context) {
 
 	job.busy = true
 	done := func(rel, full string, err error) {
+		defer a.modelChanged()
 		job.busy = false
 		if job.cancelled {
 			if full != "" {
@@ -545,15 +560,14 @@ func (a *App) imageExportView(c *ui.Context) {
 		job.bandIdx = 0
 		if job.partIdx >= totalParts {
 			a.finishLongImage(job)
+		} else {
+			c.After(time.Millisecond, func() { a.advanceLongImage(c, job) })
 		}
 	}
 
 	if a.win == nil {
 		rel, full, err := encodeAndPublish()
 		done(rel, full, err)
-		if a.imgExport == job {
-			c.After(time.Millisecond)
-		}
 	} else {
 		win := a.win
 		go func() {
@@ -563,89 +577,76 @@ func (a *App) imageExportView(c *ui.Context) {
 	}
 }
 
-func (a *App) longImageOptionsModal(c *ui.Context, job *imgExport) {
-	var action string
-	a.spaceModal(c, "img-export", &job.open, func(t *ui.Theme) {
-		ui.Column(c.Key("img-export-body")).Width(404).Gap(14).Children(func() {
+func (a *App) longImageOptionsModal(job *imgExport) {
+	a.spaceModalWithDismiss("img-export", &job.open, a.cancelLongImage, func(t *ui.Theme) {
+		ui.Column().Key("img-export-body").Style(s.Width(404), s.Gap(14)).Children(func() {
 			// Header
-			ui.Row(c).Gap(11).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(36, 36).Shrink(0).Radius(9.5).Center().Background(t.Accent.Alpha(0.14)).Children(func() {
-					ui.Icon(c, iconImage).FontSize(18).TextColor(t.Accent)
+			ui.Row().Style(s.Gap(11), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(36), s.Height(36)).Style(s.NoShrink(true), s.Radius(9.5), s.Align(s.Center), s.Justify(s.Center), s.Background(t.Accent.Alpha(0.14))).Children(func() {
+					ui.Icon(iconImage).Style(s.FontSize(18), s.TextColor(t.Accent))
 				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, i18n.T("导出长图片")).FontSize(17).FontWeight(600)
-					ui.Text(c, docName(job.title)).FontSize(12.5).SingleLine().MinWidth(0).TextColor(t.TextMuted)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					ui.Text(i18n.T("导出长图片")).Style(s.FontSize(17), s.FontWeight(600))
+					ui.Text(docName(job.title)).Style(s.FontSize(12.5), s.SingleLine(true), s.MinWidth(0), s.TextColor(t.TextMuted))
 				})
 			})
 
-			ui.Box(c).Height(1).Background(separator(t))
+			ui.Box().Style(s.Height(1), s.Background(separator(t)))
 
 			// 1. Appearance
-			longImageOptionGroup(c, t, "img-opt-appearance", i18n.T("纸面外观"), []longImgChoice[string]{
+			longImageOptionGroup(t, "img-opt-appearance", i18n.T("纸面外观"), []longImgChoice[string]{
 				{key: "auto", label: i18n.T("跟随当前"), value: longImgAuto},
 				{key: "light", label: i18n.T("浅色"), value: longImgLight},
 				{key: "dark", label: i18n.T("深色"), value: longImgDark},
 			}, &job.appearance)
 
 			// 2. Format
-			longImageOptionGroup(c, t, "img-opt-format", i18n.T("图片格式"), []longImgChoice[string]{
+			longImageOptionGroup(t, "img-opt-format", i18n.T("图片格式"), []longImgChoice[string]{
 				{key: "png", label: "PNG", value: longImgPNG},
 				{key: "jpeg", label: "JPEG", value: longImgJPEG},
 			}, &job.format)
 
 			// 3. Page Width
-			longImageOptionGroup(c, t, "img-opt-width", i18n.T("页面宽度"), []longImgChoice[int]{
+			longImageOptionGroup(t, "img-opt-width", i18n.T("页面宽度"), []longImgChoice[int]{
 				{key: "compact", label: i18n.T("紧凑"), value: longImgWidthCompact},
 				{key: "standard", label: i18n.T("标准"), value: longImgWidthStandard},
 				{key: "wide", label: i18n.T("宽幅"), value: longImgWidthWide},
 			}, &job.widthDIP)
 
 			// 4. Scale
-			longImageOptionGroup(c, t, "img-opt-scale", i18n.T("清晰度"), []longImgChoice[float32]{
+			longImageOptionGroup(t, "img-opt-scale", i18n.T("清晰度"), []longImgChoice[float32]{
 				{key: "2x", label: i18n.T("高清 2×"), value: 2},
 				{key: "1x", label: i18n.T("标准 1×"), value: 1},
 			}, &job.scale)
 
-			ui.Box(c).Height(1).Background(separator(t))
+			ui.Box().Style(s.Height(1), s.Background(separator(t)))
 
 			// Footer actions
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if a.button(c, "img-export-copy", i18n.T("复制到剪贴板"), sbtnSecondary, false).Clicked() {
-					action = "copy"
-				}
-				ui.Spacer(c)
-				if a.button(c, "img-export-cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
-					action = "cancel"
-				}
-				if a.button(c, "img-export-submit", i18n.T("导出图片"), sbtnPrimary, false).Clicked() {
-					action = "export"
-				}
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				a.button("img-export-copy", i18n.T("复制到剪贴板"), sbtnSecondary, false).OnClick(func() {
+					d := job.doc
+					if !canExportMarkdownDoc(d) {
+						d = a.doc
+					}
+					dark := a.resolveLongImageDark(d, job.appearance)
+					widthDIP := job.widthDIP
+					scale := job.scale
+					job.open = false
+					a.imgExport = nil
+					a.copyLongImageWith(d, dark, widthDIP, scale)
+					a.modelChanged()
+				})
+				ui.Spacer()
+				a.button("img-export-cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(func() {
+					a.cancelLongImage()
+				})
+				a.button("img-export-submit", i18n.T("导出图片"), sbtnPrimary, false).OnClick(func() {
+					a.startLongImageRender(job)
+				})
 			})
 		})
 	})
 
-	switch action {
-	case "cancel":
-		job.open = false
-		a.imgExport = nil
-	case "copy":
-		d := job.doc
-		if !canExportMarkdownDoc(d) {
-			d = a.doc
-		}
-		dark := a.resolveLongImageDark(d, job.appearance)
-		widthDIP := job.widthDIP
-		scale := job.scale
-		job.open = false
-		a.imgExport = nil
-		a.copyLongImageWith(d, dark, widthDIP, scale)
-	case "export":
-		a.startLongImageRender(c, job)
-	default:
-		if !job.open {
-			a.imgExport = nil
-		}
-	}
 }
 
 type longImgChoice[T comparable] struct {
@@ -654,37 +655,37 @@ type longImgChoice[T comparable] struct {
 	value T
 }
 
-func longImageOptionGroup[T comparable](c *ui.Context, t *ui.Theme, groupKey, title string, choices []longImgChoice[T], current *T) {
-	ui.Column(c.Key(groupKey)).Gap(6).Children(func() {
-		ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(t.TextMuted)
-		ui.Row(c.Key(groupKey+":track")).Height(32).Padding(3).Gap(3).Radius(8.5).
-			Background(librarySearch(t)).Border(1, t.Border).AlignItems(ui.Stretch).
+func longImageOptionGroup[T comparable](t *ui.Theme, groupKey, title string, choices []longImgChoice[T], current *T) {
+	ui.Column().Key(groupKey).Style(s.Gap(6)).Children(func() {
+		ui.Text(title).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(t.TextMuted))
+		ui.Row().Key(groupKey+":track").Style(s.Height(32), s.Padding(3), s.Gap(3), s.Radius(8.5), s.Background(librarySearch(t)), s.BorderWidth(1), s.BorderColor(t.Border), s.Align(s.Stretch)).
 			Role(ui.RoleRadioGroup).Label(title).Children(func() {
+			selectedValue := ui.NewSignal(*current)
 			for _, ch := range choices {
 				val := ch.value
-				selected := *current == val
-				seg := ui.Box(c.Key(groupKey + ":" + ch.key)).Basis(0).Grow(1).MinWidth(0).Radius(6).Center().
-					Cursor(ui.CursorPointer).Focusable().Role(ui.RoleRadio).Checked(selected).Label(ch.label)
-				txtCol := t.TextMuted
-				switch {
-				case selected:
-					seg.Background(glass(t)).Border(1, t.Border).Shadow(0, 1, 2, 0, cardShadow(t))
-					txtCol = t.Text
-				case seg.Hovered():
-					seg.Background(hoverFill(t))
-					txtCol = t.Text
-				}
-				seg.Children(func() {
-					lbl := ui.Text(c, ch.label).FontSize(12.5).TextColor(txtCol).SingleLine()
-					if selected {
-						lbl.FontWeight(600)
-					} else {
-						lbl.FontWeight(500)
+				ui.DynamicOn(func() bool { return selectedValue.Get() == val }, func(selected bool) {
+					seg := ui.Box().Key(groupKey+":"+ch.key).Style(s.Basis(0), s.Grow(1), s.MinWidth(0), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Focusable().Role(ui.RoleRadio).Checked(selected).Label(ch.label)
+					txtCol := t.TextMuted
+					switch {
+					case selected:
+						seg.Style(s.Background(glass(t))).Style(s.BorderWidth(1), s.BorderColor(t.Border)).Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: cardShadow(t)}))
+						txtCol = t.Text
+					default:
+						seg.Style(s.Hover(s.Background(hoverFill(t))))
 					}
+					seg.Children(func() {
+						lbl := ui.Text(ch.label).Style(s.FontSize(12.5), s.TextColor(txtCol), s.SingleLine(true))
+						if selected {
+							lbl.Style(s.FontWeight(s.Weight(600)))
+						} else {
+							lbl.Style(s.FontWeight(s.Weight(500)))
+						}
+					})
+					seg.OnClick(func() {
+						*current = val
+						selectedValue.Set(val)
+					})
 				})
-				if seg.Clicked() {
-					*current = val
-				}
 			}
 		})
 	})

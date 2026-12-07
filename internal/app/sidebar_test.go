@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
@@ -35,7 +36,7 @@ func TestSidebarDoubleClickDoesNotRename(t *testing.T) {
 			if err := tt.RightClick(name); err != nil {
 				t.Fatal(err)
 			}
-			if err := tt.ChooseMenuItem("重命名…"); err != nil {
+			if err := uitest.ChooseMenuItem(tt, "重命名…"); err != nil {
 				t.Fatal(err)
 			}
 			if a.renaming == "" || !tt.Focused("名称") {
@@ -61,7 +62,7 @@ func TestSidebarRenameTextContrastOnSelectedRow(t *testing.T) {
 			if err := tt.RightClick("Ideas"); err != nil {
 				t.Fatal(err)
 			}
-			if err := tt.ChooseMenuItem("重命名…"); err != nil {
+			if err := uitest.ChooseMenuItem(tt, "重命名…"); err != nil {
 				t.Fatal(err)
 			}
 			if a.renaming == "" {
@@ -116,12 +117,12 @@ func TestSidebarWidthAndPinning(t *testing.T) {
 	tt.Click("收起侧边栏")
 	tt.Advance(time.Second)
 	folded, _ := tt.Find("文档路径")
-	tt.Move(3, 400)
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
 	if !a.peek {
 		t.Fatal("edge hover did not start opening without another input")
 	}
 	// Cross into the panel before its opening animation has finished.
-	tt.Move(180, 400)
+	tt.MoveTo(ui.Point{X: 180, Y: 400})
 	tt.Advance(time.Second)
 	if !a.peek || !tt.HasText("Journal") {
 		t.Fatal("moving ahead of the animation closed the panel")
@@ -130,9 +131,9 @@ func TestSidebarWidthAndPinning(t *testing.T) {
 	if floating != folded {
 		t.Fatalf("peek moved the document: %+v -> %+v", folded, floating)
 	}
-	tt.Move(500, 400)
+	tt.MoveTo(ui.Point{X: 500, Y: 400})
 	tt.Advance(peekDelay / 2)
-	tt.Move(180, 400)
+	tt.MoveTo(ui.Point{X: 180, Y: 400})
 	tt.Advance(peekDelay)
 	if !a.peek {
 		t.Fatal("briefly leaving the floating panel made it disappear")
@@ -141,7 +142,7 @@ func TestSidebarWidthAndPinning(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	tt.Move(900, 400)
+	tt.MoveTo(ui.Point{X: 900, Y: 400})
 	tt.Advance(time.Second)
 	if a.sidebarHidden || a.peek || !tt.HasText("Journal") {
 		t.Fatal("pinned sidebar did not remain open")
@@ -152,29 +153,31 @@ func TestSidebarPeekRenameAndModal(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Key(ui.Cmd, ui.KeyBackslash)
-	tt.Move(3, 400)
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
 	if !a.peek || !tt.HasText("Journal") {
 		t.Fatal("reduced-motion peek did not open immediately")
 	}
 	if err := tt.RightClick("Ideas"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Move(450, 400)
+	tt.MoveTo(ui.Point{X: 450, Y: 400})
 	tt.Advance(time.Second)
-	if err := tt.ChooseMenuItem("重命名…"); err != nil {
+	if err := uitest.ChooseMenuItem(tt, "重命名…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
 	if !a.peek || !tt.Focused("名称") {
 		t.Fatal("rename lost its floating sidebar or focus")
 	}
+	// Choosing the drawn menu item moved the pointer back over the sidebar.
+	tt.MoveTo(ui.Point{X: 450, Y: 400})
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(time.Second)
 	if a.peek || a.renaming != "" {
 		t.Fatal("canceling rename did not release the sidebar")
 	}
 	tt.Key(ui.Cmd, ui.KeyP)
-	tt.Move(3, 400)
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
 	if a.peek || !a.palette.open {
 		t.Fatal("edge hover opened a sidebar behind the command bar")
 	}
@@ -185,10 +188,11 @@ func TestSpaceSwitchWhilePeeking(t *testing.T) {
 	a.state.Favorites = nil // a favorite would stay open across the switch
 	first := a.state.ActiveSpace()
 	work := a.state.Add("Work", t.TempDir())
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyBackslash)
 	tt.Advance(time.Second)
-	tt.Move(3, 400)
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
 	tt.Advance(time.Second)
 	if err := tt.Click("切换到 Work"); err != nil {
 		t.Fatal(err)
@@ -202,7 +206,7 @@ func TestSpaceSwitchWhilePeeking(t *testing.T) {
 	if a.state.ActiveSpace() != first || a.doc.rel != "Welcome.md" || !a.peek {
 		t.Fatal("switching back did not restore Personal in the floating sidebar")
 	}
-	tt.Move(900, 400)
+	tt.MoveTo(ui.Point{X: 900, Y: 400})
 	tt.Advance(time.Second)
 	if a.peek || !a.sidebarHidden || tt.HasText("Journal") {
 		t.Fatal("space switch pinned the floating sidebar")
@@ -214,7 +218,7 @@ func TestSpaceBarOverflowAndKeyboard(t *testing.T) {
 	for i := 1; i < 12; i++ {
 		a.state.Add(fmt.Sprintf("Space %d", i), t.TempDir())
 	}
-	tt.SetSize(640, 420)
+	tt.Resize(640, 420)
 	for _, label := range []string{"新建空间", "资料库"} {
 		r, ok := tt.Find(label)
 		if !ok || r.X < 0 || r.X+r.W > sidebarWidth {
@@ -230,11 +234,11 @@ func TestSpaceBarOverflowAndKeyboard(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnd)
 	tt.Key(0, ui.KeyEnter)
-	if a.state.ActiveSpace().Name != "Space 11" || a.spaceScroll.X == 0 {
-		t.Fatalf("keyboard could not reach the last space: %s, scroll %v", a.state.ActiveSpace().Name, a.spaceScroll.X)
+	if a.state.ActiveSpace().Name != "Space 11" || a.spaceScroll.X() == 0 {
+		t.Fatalf("keyboard could not reach the last space: %s, scroll %v", a.state.ActiveSpace().Name, a.spaceScroll.X())
 	}
 	tt.Key(ui.Cmd, ui.Key1)
-	if a.state.ActiveSpace().Name != "Personal" || a.spaceScroll.X != 0 {
+	if a.state.ActiveSpace().Name != "Personal" || a.spaceScroll.X() != 0 {
 		t.Fatal("switching with a shortcut did not reveal the active space")
 	}
 }
@@ -250,9 +254,9 @@ func TestSpaceRestoresEditorAndTreeScroll(t *testing.T) {
 	}
 	a.refreshTree()
 	tt.Frame()
-	tt.Scroll(120, 400, 0, 350)
+	tt.Scroll(ui.Point{X: 120, Y: 400}, 0, 350)
 	tt.Advance(time.Second)
-	scrolled := a.session(first.ID).tree.Y
+	scrolled := a.session(first.ID).tree.Y()
 	if scrolled == 0 {
 		t.Fatal("test did not scroll the file tree")
 	}
@@ -268,7 +272,7 @@ func TestSpaceRestoresEditorAndTreeScroll(t *testing.T) {
 	if a.doc != original || !a.doc.ed.CanUndo() || anchor != 2 || caret != 5 {
 		t.Fatal("space switch discarded the editor's undo or selection")
 	}
-	if a.session(first.ID).tree.Y != scrolled {
+	if a.session(first.ID).tree.Y() != scrolled {
 		t.Fatal("space switch discarded the file tree's scroll position")
 	}
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
@@ -280,9 +284,9 @@ func TestSpaceRestoresEditorAndTreeScroll(t *testing.T) {
 	}
 	tt.Key(ui.Cmd, ui.KeyBackslash)
 	tt.Advance(time.Second)
-	tt.Move(3, 400)
+	tt.MoveTo(ui.Point{X: 3, Y: 400})
 	tt.Advance(time.Second)
-	if a.session(first.ID).tree.Y != scrolled {
+	if a.session(first.ID).tree.Y() != scrolled {
 		t.Fatal("floating sidebar discarded the file tree's scroll position")
 	}
 }
@@ -361,7 +365,7 @@ func TestSidebarHeaderNewAndDensitySetting(t *testing.T) {
 		}
 	}
 	a.refreshTree()
-	tt.Frame()
+	settle(tt)
 
 	// The single dashed "+ 新建" row sits in the sidebar (sticky when overflowing),
 	// and the space header no longer holds a duplicate "+" button.
@@ -428,12 +432,12 @@ func TestSidebarHeaderNewAndDensitySetting(t *testing.T) {
 
 func TestSidebarNewDocStickyOnOverflow(t *testing.T) {
 	a, tt := newTestApp(t)
-	tt.SetSize(1200, 760)
+	tt.Resize(1200, 760)
 	sp := a.state.ActiveSpace()
 	tt.Frame()
 	sess := a.session(sp.ID)
 	if sess.stickyNewDoc {
-		t.Fatalf("expected inline new-doc slot when list fits (MaxY=%v)", sess.tree.MaxY)
+		t.Fatalf("expected inline new-doc slot when list fits (MaxY=%v)", sess.tree.MaxY())
 	}
 	inlineRect, ok := tt.Find("新建")
 	if !ok {
@@ -460,16 +464,16 @@ func TestSidebarNewDocStickyOnOverflow(t *testing.T) {
 	}
 
 	if !sess.stickyNewDoc {
-		t.Fatalf("expected stickyNewDoc=true when list overflows (MaxY=%v)", sess.tree.MaxY)
+		t.Fatalf("expected stickyNewDoc=true when list overflows (MaxY=%v)", sess.tree.MaxY())
 	}
 	newRect1, ok := tt.Find("新建")
 	if !ok {
 		t.Fatal("sticky 新建 row missing")
 	}
-	sess.tree.Y = 200
+	sess.tree.SetY(200)
 	tt.Frame()
 	if !sess.stickyNewDoc {
-		t.Fatalf("stickyNewDoc oscillated off after scrolling (MaxY=%v)", sess.tree.MaxY)
+		t.Fatalf("stickyNewDoc oscillated off after scrolling (MaxY=%v)", sess.tree.MaxY())
 	}
 	newRect2, ok := tt.Find("新建")
 	if !ok {

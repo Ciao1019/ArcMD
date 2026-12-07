@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 )
 
 func TestFolderSortByNameAndTime(t *testing.T) {
@@ -21,6 +23,7 @@ func TestFolderSortByNameAndTime(t *testing.T) {
 	idea := filepath.Join(dir, "Ideas.md")
 	os.Chtimes(idea, base.Add(-time.Hour), base.Add(-time.Hour))
 	a.refreshTree()
+	settle(tt)
 	names := func() string {
 		out := ""
 		for _, n := range a.childrenOf("Journal") {
@@ -32,8 +35,8 @@ func TestFolderSortByNameAndTime(t *testing.T) {
 	if err := tt.RightClick("Journal"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("排序方式", "按修改时间（新→旧）"); err != nil {
-		t.Fatal(err, tt.Menu())
+	if err := uitest.ChooseMenuItem(tt, "排序方式", "按修改时间（新→旧）"); err != nil {
+		t.Fatal(err, uitest.Menu(tt))
 	}
 	tt.Frame()
 	if names() != "c,a,b,Ideas," {
@@ -53,6 +56,7 @@ func TestPaletteRecentCommandsAndConfirm(t *testing.T) {
 	tt.Frame()
 	a.openPalette()
 	a.palette.query = "开启打字机滚动"
+	a.modelChanged()
 	tt.Frame()
 	a.runPaletteAction(a.results()[0])
 	if !a.prefs.Typewriter || len(a.prefs.RecentCommands) != 1 || a.prefs.RecentCommands[0] != "开启打字机滚动" {

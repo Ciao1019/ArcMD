@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -149,7 +150,7 @@ func (e *Editor) paintColumnsResizers(p *ui.Painter, bounds ui.Rect) {
 	}
 	for i := range e.resizers {
 		res := e.indexedResizer(i)
-		if res.y+res.h < e.Scroll.Y-40 || res.y > e.Scroll.Y+e.viewport+40 {
+		if res.y+res.h < e.Scroll.Y()-40 || res.y > e.Scroll.Y()+e.viewport+40 {
 			continue
 		}
 		blk := e.blockByID(res.id)
@@ -174,8 +175,8 @@ func (e *Editor) paintColumnsResizers(p *ui.Painter, bounds ui.Rect) {
 			pct0 := int(math.Round(float64(w0 * 100 / total)))
 			pct1 := int(math.Round(float64(w1 * 100 / total)))
 			label := fmt.Sprintf("%d%% · %d%%", pct0, pct1)
-			span := ui.Span{Text: label, Size: 11.5, Weight: 600, Color: e.page.OnScrim, Features: "tnum"}
-			tw, th := p.MeasureText(0, span)
+			span := ui.Span{Text: label, Style: s.Of(s.FontSize(11.5), s.FontWeight(600), s.TextColor(e.page.OnScrim), s.FontFeatures("tnum"))}
+			tw, th := measureSpan(p, span)
 			pw, ph := tw+14, float32(22)
 			minX := bounds.X + e.padding
 			maxX := bounds.X + max(e.padding, e.width-e.rightPadding-pw)
@@ -187,7 +188,7 @@ func (e *Editor) paintColumnsResizers(p *ui.Painter, bounds ui.Rect) {
 			}
 			p.Fill(pill, e.page.Scrim, 6)
 			if snapped {
-				p.Stroke(pill, lineColor.Alpha(0.85), 6, 1)
+				p.Border(pill, lineColor.Alpha(0.85), 1, 6)
 			}
 			p.RichText(pill.X+7, pill.Y+(ph-th)/2, 0, span)
 			continue

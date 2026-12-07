@@ -11,6 +11,8 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -191,6 +193,7 @@ func (a *App) toggleSourceSplit(d *document) {
 		return
 	}
 	d.sourceSplit = !d.sourceSplit
+	a.modelChanged()
 	if !d.sourceSplit {
 		d.flushSourcePreviewEdits(true)
 		d.releaseSourcePreview()
@@ -229,82 +232,92 @@ func snapSourceSplitFraction(f, total float32) float32 {
 // sourceView renders the editable Markdown source editor for d: conflict bars,
 // quiet header strip, optional inline find/replace bar, and either the single
 // source pane (default) or a resizable side-by-side rendered preview + source split.
-func (a *App) sourceView(c *ui.Context, d *document, cardWidth float32) ui.Element {
+func (a *App) sourceView(d *document, cardWidth float32) ui.Element {
+	c := ui.Current()
 	d.ensureSourceInit()
 	t := c.Theme()
 	pg := a.pageStyle(t.Dark)
-	active := d == a.doc || a.inWindow(d)
-
-	if active && !a.modalBlocksSidebarKeys() {
-		switch {
-		case a.pressed(c, "find"):
-			a.openSourceFind(d, false)
-		case a.pressed(c, "replace"):
-			a.openSourceFind(d, true)
+	ui.DynamicOn(a.shortcutGeneration, func(uint64) {
+		for id, replace := range map[string]bool{"find": false, "replace": true} {
+			a.commandShortcut(id, func() {
+				if (d == a.doc || a.inWindow(d)) && !a.modalBlocksSidebarKeys() {
+					a.openSourceFind(d, replace)
+				}
+			})
 		}
+	})
+	box := ui.Column().Key("source-page:"+d.viewKey()).Style(s.Grow(1), s.MinHeight(0))
+	size := box.Size()
+	width := func() float32 {
+		if w := size.Get().Width; w > 0 {
+			return w
+		}
+		return cardWidth
 	}
-
-	box := ui.Column(c.Key("source-page:" + d.viewKey())).Grow(1).MinHeight(0)
 	box.Children(func() {
-		a.conflictBarFor(c, d)
-		a.syncConflictBarFor(c, d)
-		a.sourceHeaderBar(c, d, pg, cardWidth)
-		if d.sourceFind.open {
-			a.sourceFindBar(c, d, pg)
-		}
-		a.sourceWorkspace(c, d, pg, cardWidth)
+		a.documentConflictBars(d)
+		ui.DynamicOn(func() [4]bool {
+			a.watchModel()
+			return [4]bool{d.sourceSplit, d.sourceFind.open, d.ed.ReadOnly, width() < 680}
+		}, func([4]bool) { a.sourceHeaderBar(d, pg, width()) })
+		ui.DynamicOn(func() [2]bool { a.watchModel(); return [2]bool{d.sourceFind.open, d.sourceFind.replace} }, func(state [2]bool) {
+			if state[0] {
+				a.sourceFindBar(d, pg)
+			}
+		})
+		a.sourceWorkspace(d, pg, width)
 	})
 	return box
 }
 
-func (a *App) sourceHeaderBar(c *ui.Context, d *document, pg editor.Page, cardWidth float32) {
-	t := c.Theme()
-	srcText := d.sourceEffectiveText()
-	line, col := lineColAtRune(srcText, d.sourceCaret)
-	totalLines := 1 + strings.Count(srcText, "\n")
-	totalChars := utf8.RuneCountInString(srcText)
+func (a *App) sourceHeaderBar(d *document, pg editor.Page, cardWidth float32) {
+	stats := func() string {
+		a.watchModel()
+		srcText := d.sourceEffectiveText()
+		line, col := lineColAtRune(srcText, d.sourceCaret)
+		return fmt.Sprintf(i18n.T("第 %d 行 · 第 %d 列 · %d 行 · %d 字"), line, col, 1+strings.Count(srcText, "\n"), utf8.RuneCountInString(srcText))
+	}
 	compact := cardWidth > 0 && cardWidth < 680
 
-	ui.Row(c.Key("source-header")).Height(40).Padding(0, 14, 0, 16).Gap(6).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(t.Border.Alpha(0.55)).Children(func() {
-		ui.Icon(c, iconCode).FontSize(14).TextColor(t.TextMuted)
-		ui.Text(c, i18n.T("Markdown 源码")).FontSize(13).FontWeight(500).TextColor(t.Text).NoWrap()
+	ui.Row().Key("source-header").Style(s.Height(40), s.Padding(0, 14, 0, 16), s.Gap(6), s.Align(s.Center), s.BorderColor(s.Palette.Border.Alpha(0.55)), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Icon(iconCode).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+		ui.Text(i18n.T("Markdown 源码")).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(s.Palette.Text), s.NoWrap(true))
 		if d.ed.ReadOnly {
-			ui.Box(c).Padding(2, 6).Radius(4).Background(t.Text.Alpha(0.06)).Children(func() {
-				ui.Text(c, i18n.T("只读")).FontSize(11).TextColor(t.TextMuted).NoWrap()
+			ui.Box().Style(s.Padding(2, 6), s.Radius(4), s.Background(s.Palette.Text.Alpha(0.06))).Children(func() {
+				ui.Text(i18n.T("只读")).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
 			})
 		}
 		if !compact {
-			ui.Box(c).Width(4)
-			stats := fmt.Sprintf(i18n.T("第 %d 行 · 第 %d 列 · %d 行 · %d 字"), line, col, totalLines, totalChars)
-			ui.Text(c, stats).FontSize(11.5).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+			ui.Box().Style(s.Width(4))
+
+			ui.Text(stats).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		}
-		ui.Spacer(c)
+		ui.Spacer()
 
 		splitTip := i18n.T("开启分栏预览")
 		if d.sourceSplit {
 			splitTip = i18n.T("关闭分栏预览")
 		}
-		if sourceBarToggleBtn(c, "source-split-btn", iconColumns2, i18n.T("分栏预览"), splitTip, d.sourceSplit, compact, pg).Clicked() {
+		sourceBarToggleBtn("source-split-btn", iconColumns2, i18n.T("分栏预览"), splitTip, d.sourceSplit, compact, pg).OnClick(func() {
 			a.activateDocument(d)
 			a.toggleSourceSplit(d)
-		}
+		})
 		if d.sourceSplit {
-			if sourceBarToggleBtn(c, "source-swap-btn", iconArrowLeftRight, i18n.T("对调左右"), i18n.T("对调左右分栏"), false, compact, pg).Clicked() {
+			sourceBarToggleBtn("source-swap-btn", iconArrowLeftRight, i18n.T("对调左右"), i18n.T("对调左右分栏"), false, compact, pg).OnClick(func() {
 				a.activateDocument(d)
 				a.swapSourceSplit()
-			}
+			})
 		}
 
-		findBtn := sourceBarIconBtn(c, "source-find-btn", iconSearch, i18n.T("查找和替换"), a.withKey(i18n.T("查找"), "find"), d.sourceFind.open, pg)
-		if findBtn.Clicked() {
+		findBtn := sourceBarIconBtn("source-find-btn", iconSearch, i18n.T("查找和替换"), a.withKey(i18n.T("查找"), "find"), d.sourceFind.open, pg)
+		findBtn.OnClick(func() {
 			a.activateDocument(d)
 			if d.sourceFind.open {
 				a.closeSourceFind(d)
 			} else {
 				a.openSourceFind(d, false)
 			}
-		}
+		})
 
 		lockIcon := iconUnlock
 		lockLabel := i18n.T("锁定文档（只读）")
@@ -312,8 +325,8 @@ func (a *App) sourceHeaderBar(c *ui.Context, d *document, pg editor.Page, cardWi
 			lockIcon = iconLock
 			lockLabel = i18n.T("解除只读")
 		}
-		lockBtn := sourceBarIconBtn(c, "source-lock-btn", lockIcon, lockLabel, lockLabel, d.ed.ReadOnly, pg)
-		if lockBtn.Clicked() {
+		lockBtn := sourceBarIconBtn("source-lock-btn", lockIcon, lockLabel, lockLabel, d.ed.ReadOnly, pg)
+		lockBtn.OnClick(func() {
 			a.activateDocument(d)
 			d.ed.SetReadOnly(!d.ed.ReadOnly)
 			if d.sourcePreviewEd != nil {
@@ -322,16 +335,16 @@ func (a *App) sourceHeaderBar(c *ui.Context, d *document, pg editor.Page, cardWi
 			if d.ed.ReadOnly {
 				d.sourceFind.replace = false
 			}
-		}
+		})
 
-		if sourceBarTextBtn(c, "source-export-btn", i18n.T("导出 Markdown 文件"), "", false, pg).Clicked() {
+		sourceBarTextBtn("source-export-btn", i18n.T("导出 Markdown 文件"), "", false, pg).OnClick(func() {
 			a.activateDocument(d)
 			a.exportMarkdown()
-		}
-		if sourceBarTextBtn(c, "source-return-btn", i18n.T("返回富文本"), a.withKey(i18n.T("返回富文本编辑"), "source"), true, pg).Clicked() {
+		})
+		sourceBarTextBtn("source-return-btn", i18n.T("返回富文本"), a.withKey(i18n.T("返回富文本编辑"), "source"), true, pg).OnClick(func() {
 			a.activateDocument(d)
 			d.toggleMode()
-		}
+		})
 	})
 }
 
@@ -383,7 +396,8 @@ func (a *App) flushPendingCodeToPreview(d *document) {
 	d.sourcePreviewBlock = d.sourcePreviewEd.CaretSourceAnchor().BlockID
 }
 
-func (a *App) syncPreviewToCode(c *ui.Context, d *document) {
+func (a *App) syncPreviewToCode(d *document) {
+	c := ui.Current()
 	if !d.sourceSplit || d.sourcePreviewEd == nil {
 		return
 	}
@@ -406,7 +420,7 @@ func (a *App) syncPreviewToCode(c *ui.Context, d *document) {
 				d.sourcePreviewRichAt = now
 			}
 			if wait := sourcePreviewDebounce - now.Sub(d.sourcePreviewRichAt); wait > 0 {
-				c.After(wait)
+				c.After(wait, a.modelChanged)
 			} else {
 				immediate = true
 			}
@@ -455,7 +469,7 @@ func (a *App) syncPreviewToCode(c *ui.Context, d *document) {
 		lineIdx := max(0, min(curLine-1, d.sourceLines.Count()-1))
 		lineTop := d.sourceLines.Top(lineIdx)
 		lineBot := d.sourceLines.Top(lineIdx + 1)
-		if lineTop < d.previewScroll.Y+16 || (d.sourceViewHeight > 0 && lineBot > d.previewScroll.Y+d.sourceViewHeight-16) {
+		if lineTop < d.previewScroll.Y()+16 || (d.sourceViewHeight > 0 && lineBot > d.previewScroll.Y()+d.sourceViewHeight-16) {
 			d.previewScrollCenterPending = true
 		}
 	} else if targetOff > 0 {
@@ -466,10 +480,11 @@ func (a *App) syncPreviewToCode(c *ui.Context, d *document) {
 			d.sourceFlash.trigger(c.Now(), sLine, eLine)
 		}
 	}
-	c.After(0)
+	c.After(0, a.modelChanged)
 }
 
-func (a *App) syncCodeToPreview(c *ui.Context, d *document, created bool) {
+func (a *App) syncCodeToPreview(d *document, created bool) {
+	c := ui.Current()
 	if !d.sourceSplit || d.sourcePreviewEd == nil {
 		return
 	}
@@ -488,7 +503,7 @@ func (a *App) syncCodeToPreview(c *ui.Context, d *document, created bool) {
 			}
 			wait := sourcePreviewDebounce - now.Sub(d.sourcePreviewAt)
 			if !clicked && wait > 0 {
-				c.After(wait)
+				c.After(wait, a.modelChanged)
 			} else {
 				a.flushPendingCodeToPreview(d)
 				updated = true
@@ -502,7 +517,7 @@ func (a *App) syncCodeToPreview(c *ui.Context, d *document, created bool) {
 	if clicked || updated || (d.sourceActiveSide == sourceSideCode && curLine != d.sourcePreviewLine) {
 		d.sourcePreviewLine = curLine
 		if !clicked && (d.sourceCaret <= 0 || curLine <= 1) {
-			d.sourcePreviewEd.Scroll.Y = 0
+			d.sourcePreviewEd.Scroll.SetY(0)
 		} else {
 			if d.sourcePreviewMap == nil {
 				d.sourcePreviewMap = editor.BuildMarkdownSourceMap(d.sourcePreviewText)
@@ -515,13 +530,13 @@ func (a *App) syncCodeToPreview(c *ui.Context, d *document, created bool) {
 			}
 		}
 		if clicked {
-			c.After(0)
+			c.After(0, a.modelChanged)
 		}
 	}
 }
 
-func (a *App) sourcePreviewOptions(c *ui.Context, d *document, width float32) editor.Options {
-	opts := a.editorOptionsFor(c, width, false, d)
+func (a *App) sourcePreviewOptions(d *document, width float32) editor.Options {
+	opts := a.editorOptionsFor(width, false, d)
 	opts.Width = width
 	opts.Outline = false
 	opts.SetOutline = nil
@@ -537,326 +552,241 @@ func (a *App) sourcePreviewOptions(c *ui.Context, d *document, width float32) ed
 	return opts
 }
 
-func (a *App) sourceWorkspace(c *ui.Context, d *document, pg editor.Page, cardWidth float32) {
-	if !d.sourceSplit {
-		a.sourceEditorBody(c, d, pg)
-		return
-	}
-	created := a.ensureSourcePreviewEditor(d)
-	if created {
-		a.syncCodeToPreview(c, d, true)
-	} else {
-		a.syncPreviewToCode(c, d)
-	}
-	if d.sourceSplitFrac == 0 {
-		d.sourceSplitFrac = 0.50
-	}
-	if d.sourceSplitVFrac == 0 {
-		d.sourceSplitVFrac = 0.50
-	}
-	swapped := a.sourceSplitSwapped()
-
-	renderPreview := func(w float32) {
-		pane := ui.Column(c.Key("source-preview-pane:" + d.viewKey())).Grow(1).MinWidth(0).MinHeight(0).Clip()
-		paneW := pane.LayoutBounds().W
-		pane.ObserveInput(func(ev ui.InputEvent) {
-			switch ev.Kind {
-			case ui.InputPointerDown:
-				if ev.Button == 0 && (paneW <= 0 || ev.X < paneW-14) {
+// Keep the text area mounted while either pane changes size or position. Its
+// native undo stack, selection and IME session belong to that element.
+func (a *App) sourceWorkspace(d *document, pg editor.Page, width func() float32) {
+	stacked := func() bool { return width() < 560 }
+	swapped := func() bool { a.watchModel(); return a.sourceSplitSwapped() }
+	ws := ui.Row().Key("source-split-workspace").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Align(s.Stretch), s.Overflow(s.Clip),
+		s.Direction(func() s.Axis {
+			if stacked() {
+				return s.Vertical
+			}
+			return s.Horizontal
+		}), s.Reverse(swapped))
+	size := ws.Size()
+	ws.Children(func() {
+		ui.Show(func() bool { a.watchModel(); return d.sourceSplit }, func() {
+			created := a.ensureSourcePreviewEditor(d)
+			a.syncCodeToPreview(d, created)
+			if d.sourceSplitFrac == 0 {
+				d.sourceSplitFrac = .5
+			}
+			if d.sourceSplitVFrac == 0 {
+				d.sourceSplitVFrac = .5
+			}
+			horiz, vert := ui.NewSignal(d.sourceSplitFrac), ui.NewSignal(d.sourceSplitVFrac)
+			extent := func(vertical bool) float32 {
+				total, fraction := size.Get().Width, horiz.Get()
+				if vertical {
+					total, fraction = size.Get().Height, vert.Get()
+				}
+				if swapped() {
+					fraction = 1 - fraction
+				}
+				return max(0, total-7) * fraction
+			}
+			pane := ui.Column().Key("source-preview-pane:"+d.viewKey()).Style(s.NoShrink(true), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip),
+				s.Width(func() s.Length {
+					if stacked() {
+						return s.Fill
+					}
+					return s.Px(extent(false))
+				}),
+				s.Height(func() s.Length {
+					if stacked() {
+						return s.Px(extent(true))
+					}
+					return s.Fill
+				}))
+			pane.ObserveInput(func(ev ui.InputEvent) {
+				switch ev.Kind {
+				case ui.InputPointerDown:
+					if ev.Button == 0 && ev.X < pane.LayoutBounds().W-14 {
+						d.sourceActiveSide = sourceSidePreview
+						d.previewClickPending = true
+					}
+				case ui.InputKeyDown, ui.InputText, ui.InputCommand:
 					d.sourceActiveSide = sourceSidePreview
-					d.previewClickPending = true
 				}
-			case ui.InputKeyDown, ui.InputText, ui.InputCommand:
-				d.sourceActiveSide = sourceSidePreview
-			}
-		})
-		pane.Children(func() {
-			if d.sourcePreviewEd != nil {
-				editor.View(c.Key("source-preview:"+d.viewKey()), d.sourcePreviewEd, a.sourcePreviewOptions(c, d, w))
-			}
-		})
-		a.syncPreviewToCode(c, d)
-	}
-	renderSource := func() {
-		ui.Column(c.Key("source-editor-pane:" + d.viewKey())).Grow(1).MinWidth(0).MinHeight(0).Clip().Children(func() {
-			a.sourceEditorBody(c, d, pg)
-		})
-	}
+			})
 
-	if cardWidth < 560 {
-		ws := ui.Column(c.Key("source-split-workspace")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch).Clip()
-		wsH := ws.LayoutBounds().H
-		ws.Children(func() {
-			topPane := ui.Column(c.Key("source-split-top")).HeightPercent(d.sourceSplitVFrac * 100).MinWidth(0).MinHeight(0).Clip()
-			topPane.Children(func() {
-				if swapped {
-					renderSource()
+			pane.Children(func() {
+				editor.View(d.sourcePreviewEd, a.sourcePreviewOptions(d, max(1, width())))
+			})
+			ui.DynamicOn(stacked, func(vertical bool) {
+				divider := ui.Box().Key("source-split-divider").Style(s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).
+					Focusable().Role(ui.RoleSplitter).Label(i18n.T("调整分栏大小")).Tooltip(i18n.T("拖动调整大小；双击均分；方向键微调"))
+				value, sig := &d.sourceSplitFrac, horiz
+				if vertical {
+					value, sig = &d.sourceSplitVFrac, vert
+					divider.Style(s.Height(7), s.Cursor(s.CursorResizeNS))
 				} else {
-					renderPreview(max(1, cardWidth))
+					divider.Style(s.Width(7), s.Cursor(s.CursorResizeEW))
 				}
-			})
-			divider := ui.Box(c.Key("source-split-divider-v")).Height(7).WidthPercent(100).Center().Focusable().Role(ui.RoleSplitter).
-				Label(i18n.T("调整分栏大小")).Tooltip(i18n.T("拖动调整大小；双击均分；方向键微调")).Cursor(ui.CursorResizeNS)
-			active := divider.Hovered() || divider.Pressed()
-			ink := c.Theme().Border
-			if active {
-				ink = c.Theme().Accent.Alpha(.55)
-			}
-			divider.Children(func() { ui.Box(c).Height(1).WidthPercent(100).Background(ink) })
-			divider.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				if active {
-					p.Fill(ui.Rect{X: r.X + (r.W-28)/2, Y: r.Y + (r.H-3)/2, W: 28, H: 3}, c.Theme().Accent.Alpha(.72), 1.5)
-				}
-			})
-			adjustV := func(dy float32) {
-				denom := max(float32(200), wsH)
-				next := min(float32(.75), max(float32(.25), d.sourceSplitVFrac+dy/denom))
-				d.sourceSplitVFrac = snapSourceSplitFraction(next, denom)
-				c.After(0)
-			}
-			if _, dy, held := divider.Dragged(); held && dy != 0 {
-				adjustV(dy)
-			}
-			if divider.Shortcut(0, ui.KeyUp) {
-				adjustV(-12)
-			}
-			if divider.Shortcut(0, ui.KeyDown) {
-				adjustV(12)
-			}
-			if divider.DoubleClicked() {
-				d.sourceSplitVFrac = 0.50
-				c.After(0)
-			}
-			botPane := ui.Column(c.Key("source-split-bottom")).Grow(1).MinWidth(0).MinHeight(0).Clip()
-			botPane.Children(func() {
-				if swapped {
-					renderPreview(max(1, cardWidth))
-				} else {
-					renderSource()
-				}
+				splitter(divider, vertical, func(delta float32) {
+					total := size.Get().Width
+					if vertical {
+						total = size.Get().Height
+					}
+					total = max(1, total-7)
+					*value = snapSourceSplitFraction(min(float32(.75), max(float32(.25), *value+delta/total)), total)
+					sig.Set(*value)
+				}, func() { *value = .5; sig.Set(.5) })
 			})
 		})
-		return
+		ui.Column().Key("source-editor-pane:"+d.viewKey()).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() { a.sourceEditorBody(d, pg) })
+	})
+}
+
+func sourceButtonColors(b ui.Element, active bool, pg editor.Page) func() s.Color {
+	hover := ui.NewSignal(false)
+	b.OnHover(hover.Set)
+	if active {
+		b.Style(s.Background(s.Palette.Accent.Alpha(.14)), s.Hover(s.Background(s.Palette.Accent.Alpha(.20))))
+	} else {
+		b.Style(s.Hover(s.Background(pg.Hover)))
 	}
-
-	avail := max(float32(200), cardWidth-7)
-	minLeft := min(avail/2, max(float32(220), avail*0.25))
-	maxLeft := max(minLeft, avail-minLeft)
-	leftW := min(maxLeft, max(minLeft, avail*d.sourceSplitFrac))
-	rightW := max(float32(1), avail-leftW)
-
-	ui.Row(c.Key("source-split-workspace")).Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch).Clip().Children(func() {
-		ui.Column(c.Key("source-split-left")).Width(leftW).Shrink(0).MinHeight(0).Clip().Children(func() {
-			if swapped {
-				renderSource()
-			} else {
-				renderPreview(leftW)
-			}
-		})
-		divider := ui.Box(c.Key("source-split-divider-h")).Width(7).HeightPercent(100).Center().Focusable().Role(ui.RoleSplitter).
-			Label(i18n.T("调整分栏大小")).Tooltip(i18n.T("拖动调整大小；双击均分；方向键微调")).Cursor(ui.CursorResizeEW)
-		active := divider.Hovered() || divider.Pressed()
-		ink := c.Theme().Border
+	return func() s.Color {
 		if active {
-			ink = c.Theme().Accent.Alpha(.55)
+			return s.Palette.Accent
 		}
-		divider.Children(func() { ui.Box(c).Width(1).HeightPercent(100).Background(ink) })
-		divider.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if active {
-				p.Fill(ui.Rect{X: r.X + (r.W-3)/2, Y: r.Y + (r.H-28)/2, W: 3, H: 28}, c.Theme().Accent.Alpha(.72), 1.5)
-			}
-		})
-		adjustH := func(dx float32) {
-			next := min(float32(.75), max(float32(.25), d.sourceSplitFrac+dx/avail))
-			d.sourceSplitFrac = snapSourceSplitFraction(next, avail)
-			c.After(0)
+		if hover.Get() {
+			return s.Palette.Text
 		}
-		if dx, _, held := divider.Dragged(); held && dx != 0 {
-			adjustH(dx)
-		}
-		if divider.Shortcut(0, ui.KeyLeft) {
-			adjustH(-12)
-		}
-		if divider.Shortcut(0, ui.KeyRight) {
-			adjustH(12)
-		}
-		if divider.DoubleClicked() {
-			d.sourceSplitFrac = 0.50
-			c.After(0)
-		}
-		ui.Column(c.Key("source-split-right")).Grow(1).MinWidth(0).MinHeight(0).Clip().Children(func() {
-			if swapped {
-				renderPreview(rightW)
-			} else {
-				renderSource()
-			}
-		})
-	})
+		return s.Palette.TextMuted
+	}
 }
 
-func sourceBarIconBtn(c *ui.Context, key string, icon *ui.SVG, label, tip string, active bool, pg editor.Page) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Size(26, 26).Radius(6).Center().
-		Cursor(ui.CursorPointer).KeepFocus().Label(label).Tooltip(tip)
-	ink := t.TextMuted
-	switch {
-	case active:
-		ink = t.Accent
-		b.Background(t.Accent.Alpha(0.14))
-	case b.Hovered():
-		ink = t.Text
-		b.Background(pg.Hover)
-	}
-	b.Children(func() { ui.Icon(c, icon).FontSize(14).TextColor(ink) })
+func sourceBarIconBtn(key string, icon *ui.SVG, label, tip string, active bool, pg editor.Page) ui.Element {
+	b := ui.ButtonBase().Key(key).Style(s.Width(26), s.Height(26)).Style(s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).KeepFocus().Label(label).Tooltip(tip)
+	ink := sourceButtonColors(b, active, pg)
+	b.Children(func() { ui.Icon(icon).Style(s.FontSize(14), s.TextColor(ink)) })
 	return b
 }
 
-func sourceBarToggleBtn(c *ui.Context, key string, icon *ui.SVG, label, tip string, active, compact bool, pg editor.Page) ui.Element {
+func sourceBarToggleBtn(key string, icon *ui.SVG, label, tip string, active, compact bool, pg editor.Page) ui.Element {
 	if compact {
-		return sourceBarIconBtn(c, key, icon, label, tip, active, pg)
+		return sourceBarIconBtn(key, icon, label, tip, active, pg)
 	}
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(8).Gap(5).Radius(6).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).KeepFocus().Label(label).Tooltip(tip)
-	ink := t.TextMuted
-	switch {
-	case active:
-		ink = t.Accent
-		if b.Hovered() {
-			b.Background(t.Accent.Alpha(0.20))
-		} else {
-			b.Background(t.Accent.Alpha(0.12))
-		}
-	case b.Hovered():
-		ink = t.Text
-		b.Background(pg.Hover)
-	}
+
+	b := ui.ButtonBase().Key(key).Style(s.Height(26), s.Padding(0, 8, 0, 8), s.Gap(5), s.Radius(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).KeepFocus().Label(label).Tooltip(tip)
+	ink := sourceButtonColors(b, active, pg)
 	b.Children(func() {
-		ui.Icon(c, icon).FontSize(13.5).TextColor(ink)
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(ink).NoWrap()
+		ui.Icon(icon).Style(s.FontSize(13.5), s.TextColor(ink))
+		ui.Text(label).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(ink), s.NoWrap(true))
 	})
 	return b
 }
 
-func sourceBarTextBtn(c *ui.Context, key, label, tip string, accent bool, pg editor.Page) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(9).Radius(6).Center().
-		Cursor(ui.CursorPointer).KeepFocus().Label(label)
+func sourceBarTextBtn(key, label, tip string, accent bool, pg editor.Page) ui.Element {
+	b := ui.ButtonBase().Key(key).Style(s.Height(26), s.Padding(0, 9, 0, 9), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).KeepFocus().Label(label)
 	if tip != "" {
 		b.Tooltip(tip)
 	}
-	ink := t.TextMuted
-	switch {
-	case accent:
-		ink = t.Accent
-		if b.Hovered() {
-			b.Background(t.Accent.Alpha(0.20))
-		} else {
-			b.Background(t.Accent.Alpha(0.12))
-		}
-	default:
-		if b.Hovered() {
-			ink = t.Text
-			b.Background(pg.Hover)
-		}
-	}
-	b.Children(func() { ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(ink).NoWrap() })
+	ink := sourceButtonColors(b, accent, pg)
+	b.Children(func() { ui.Text(label).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(ink), s.NoWrap(true)) })
 	return b
 }
 
-func (a *App) sourceFindBar(c *ui.Context, d *document, pg editor.Page) {
-	t := c.Theme()
+func (a *App) sourceFindBar(d *document, pg editor.Page) {
 	f := &d.sourceFind
 	f.refresh(d.preview)
 
-	ui.Column(c.Key("source-find-bar")).Padding(8, 14).Gap(6).
-		Background(t.Text.Alpha(0.025)).
-		BorderWidth(0, 0, 1, 0).BorderColor(t.Border.Alpha(0.55)).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Column().Key("source-find-bar").Style(s.Padding(8, 14), s.Gap(6), s.Background(s.Palette.Text.Alpha(0.025)), s.BorderColor(s.Palette.Border.Alpha(0.55)), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			if !d.ed.ReadOnly {
 				chev := iconChevronRight
 				if f.replace {
 					chev = iconChevronDown
 				}
-				toggle := sourceBarIconBtn(c, "source-find-replace-toggle", chev, i18n.T("展开替换"), i18n.T("展开替换"), f.replace, pg)
-				if toggle.Clicked() {
+				toggle := sourceBarIconBtn("source-find-replace-toggle", chev, i18n.T("展开替换"), i18n.T("展开替换"), f.replace, pg)
+				toggle.OnClick(func() {
 					f.replace = !f.replace
-				}
+				})
 			}
-			in := a.textInput(c.Key("source-find-query"), &f.query).Width(240).Height(28).
-				Placeholder(i18n.T("在源码中查找…")).Label(i18n.T("查找")).FontSize(12.5)
+			in := a.textInput(&f.query).Placeholder(i18n.T("在源码中查找…"))
+			in.Style(s.Width(240), s.Height(28), s.FontSize(12.5)).Label(i18n.T("查找"))
 			if f.focusQuery {
 				in.Focus()
 				f.focusQuery = false
 			}
-			if in.Changed() {
+			in.OnChange(func() {
 				f.cacheQuery = ""
 				f.refresh(d.preview)
 				if len(f.matches) > 0 {
 					f.current = 0
 					f.jumpPending = true
 				}
-			}
-			if in.Shortcut(ui.Shift, ui.KeyEnter) {
-				f.step(-1)
-			} else if in.Submitted() {
-				f.step(1)
-			}
-			if in.Shortcut(0, ui.KeyEscape) {
-				a.closeSourceFind(d)
-			}
-
-			countText := ""
-			if f.query != "" {
-				if len(f.matches) == 0 {
-					countText = i18n.T("无匹配")
-				} else {
-					countText = fmt.Sprintf("%d / %d", f.current+1, len(f.matches))
+				a.modelChanged()
+			})
+			in.OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyEnter && k.Mods == ui.Shift {
+					f.step(-1)
+					a.modelChanged()
+					return true
 				}
-			}
-			if countText != "" {
-				col := t.TextMuted
-				if len(f.matches) == 0 {
-					col = t.Danger
-				}
-				ui.Text(c, countText).FontSize(12).TextColor(col).NoWrap().MinWidth(44)
-			}
-
-			if sourceBarIconBtn(c, "source-find-prev", iconChevronUp, i18n.T("上一个 (⇧Enter)"), i18n.T("上一个 (⇧Enter)"), false, pg).Clicked() {
-				f.step(-1)
-			}
-			if sourceBarIconBtn(c, "source-find-next", iconChevronDown, i18n.T("下一个 (Enter)"), i18n.T("下一个 (Enter)"), false, pg).Clicked() {
-				f.step(1)
-			}
-			ui.Spacer(c)
-			if sourceBarIconBtn(c, "source-find-close", iconX, i18n.T("关闭查找"), i18n.T("关闭查找"), false, pg).Clicked() {
+				return false
+			})
+			in.OnSubmit(func() { f.step(1); a.modelChanged() })
+			in.OnShortcut(0, ui.KeyEscape, func() {
 				a.closeSourceFind(d)
-			}
+			})
+
+			ui.Text(func() string {
+				a.watchModel()
+				if f.query == "" {
+					return ""
+				}
+				if len(f.matches) == 0 {
+					return i18n.T("无匹配")
+				}
+				return fmt.Sprintf("%d / %d", f.current+1, len(f.matches))
+			}).Style(s.FontSize(12), s.TextColor(func() s.Color {
+				a.watchModel()
+				if len(f.matches) == 0 {
+					return s.Palette.Danger
+				}
+				return s.Palette.TextMuted
+			}), s.NoWrap(true))
+			sourceBarIconBtn("source-find-prev", iconChevronUp, i18n.T("上一个 (⇧Enter)"), i18n.T("上一个 (⇧Enter)"), false, pg).OnClick(func() {
+				f.step(-1)
+			})
+			sourceBarIconBtn("source-find-next", iconChevronDown, i18n.T("下一个 (Enter)"), i18n.T("下一个 (Enter)"), false, pg).OnClick(func() {
+				f.step(1)
+			})
+			ui.Spacer()
+			sourceBarIconBtn("source-find-close", iconX, i18n.T("关闭查找"), i18n.T("关闭查找"), false, pg).OnClick(func() {
+				a.closeSourceFind(d)
+			})
 		})
 		if f.replace && !d.ed.ReadOnly {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Width(26)
-				rin := a.textInput(c.Key("source-find-with"), &f.with).Width(240).Height(28).
-					Placeholder(i18n.T("替换为…")).Label(i18n.T("替换为")).FontSize(12.5)
-				if rin.Submitted() && len(f.matches) > 0 {
-					f.replaceOne = true
-				}
-				if rin.Shortcut(0, ui.KeyEscape) {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(26))
+				rin := a.textInput(&f.with).Placeholder(i18n.T("替换为…"))
+				rin.Style(s.Width(240), s.Height(28), s.FontSize(12.5)).Label(i18n.T("替换为"))
+				rin.OnSubmit(func() {
+					if len(f.matches) > 0 {
+						f.replaceOne = true
+						a.modelChanged()
+					}
+				})
+				rin.OnShortcut(0, ui.KeyEscape, func() {
 					a.closeSourceFind(d)
-				}
-				if sourceBarTextBtn(c, "source-replace-one", i18n.T("替换"), "", false, pg).Disabled(len(f.matches) == 0).Clicked() {
+				})
+				sourceBarTextBtn("source-replace-one", i18n.T("替换"), "", false, pg).Disabled(func() bool { a.watchModel(); return len(f.matches) == 0 }).OnClick(func() {
 					f.replaceOne = true
-				}
-				if sourceBarTextBtn(c, "source-replace-all", i18n.T("全部替换"), "", false, pg).Disabled(len(f.matches) == 0).Clicked() {
+				})
+				sourceBarTextBtn("source-replace-all", i18n.T("全部替换"), "", false, pg).Disabled(func() bool { a.watchModel(); return len(f.matches) == 0 }).OnClick(func() {
 					f.replaceAll = true
-				}
+				})
 			})
 		}
 	})
 }
 
-func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
-	t := c.Theme()
+func (a *App) sourceEditorBody(d *document, pg editor.Page) {
+	c := ui.Current()
 	fontSize := max(float32(12), a.prefs.ReadingSize()-2)
 	const (
 		lineHeightMult = float32(1.65)
@@ -868,55 +798,29 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 	totalLines := max(1, 1+strings.Count(d.preview, "\n"))
 	digits := max(2, len(strconv.Itoa(totalLines)))
 	gutterW := float32(digits)*8.5 + 22
-	curLine, _ := lineColAtRune(d.preview, d.sourceCaret)
-	_, winH := c.Size()
-	if winH <= 0 {
-		winH = 800
-	}
-
-	body := ui.Row(c.Key("source-body")).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Clip()
-	viewH := body.LayoutBounds().H - padTop - padBottom
-	if viewH > 0 {
-		d.sourceViewHeight = viewH
-	}
-	justCentered := false
-	if !d.previewCaretPending && d.previewScrollCenterPending {
-		d.previewScrollCenterPending = false
-		if d.sourceCaret == d.previewCaret && d.previewScroll.MaxY > 0 && d.sourceLines.Count() > 0 {
-			if viewH <= 0 {
-				viewH = max(float32(200), winH-120)
-			}
-			lineIdx := max(0, min(curLine-1, d.sourceLines.Count()-1))
-			lineTop := d.sourceLines.Top(lineIdx)
-			lineH := d.sourceLines.Top(lineIdx+1) - lineTop
-			if lineH <= viewH*0.65 {
-				d.previewScroll.Y = min(d.previewScroll.MaxY, max(float32(0), lineTop-viewH*0.30))
-				justCentered = true
-				c.After(0)
-			}
-		}
-	}
+	body := ui.Row().Key("source-body").Style(s.Grow(1), s.MinHeight(0), s.Align(s.Stretch), s.Overflow(s.Clip))
+	size := body.Size()
 	body.Children(func() {
 		// Synchronized line-number gutter painted directly from d.sourceLines & d.previewScroll.
-		gutter := ui.Box(c.Key("source-gutter")).Width(gutterW).Shrink(0).
-			BorderWidth(0, 1, 0, 0).BorderColor(t.Border.Alpha(0.45)).Clip()
+		gutter := ui.Box().Key("source-gutter").Style(s.Width(gutterW), s.NoShrink(true), s.BorderColor(s.Palette.Border.Alpha(0.45)), s.Overflow(s.Clip), s.BorderWidth(0, 1, 0, 0))
 		gutter.Draw(func(p *ui.Painter, b ui.Rect) {
 			lines := &d.sourceLines
 			count := lines.Count()
 			if count <= 0 {
 				count = totalLines
 			}
-			scrollY := d.previewScroll.Y
+			scrollY := d.previewScroll.Y()
 			first := max(0, lines.At(max(0, scrollY-padTop))-1)
 			last := min(count-1, lines.At(max(0, scrollY-padTop+b.H))+1)
 			numSize := max(float32(11), fontSize-1.5)
-			numFont := ui.Font{Family: "monospace", Size: numSize, LineHeight: lineHeightMult}
-			activeFont := ui.Font{Family: "monospace", Size: numSize, Weight: 500, LineHeight: lineHeightMult}
+			numFont := textlayout.Font{Family: "monospace", Size: numSize, LineHeight: lineHeightMult}
+			activeFont := textlayout.Font{Family: "monospace", Size: numSize, Weight: 500, LineHeight: lineHeightMult}
 			lineH := fontSize * lineHeightMult
 			yOffset := (lineH - numSize*lineHeightMult) * 0.5
-			mutedColor := t.TextMuted.Alpha(0.6)
-			activeColor := t.Text
+			mutedColor := s.Palette.TextMuted.Alpha(0.6)
+			activeColor := s.Palette.Text
 			flashK, flashing := d.sourceFlash.progress(p.Now())
+			currentLine, _ := lineColAtRune(d.preview, d.sourceCaret)
 			for i := first; i <= last; i++ {
 				y := b.Y + padTop + lines.Top(i) - scrollY
 				if y+lineH < b.Y || y > b.Y+b.H {
@@ -924,211 +828,274 @@ func (a *App) sourceEditorBody(c *ui.Context, d *document, pg editor.Page) {
 				}
 				fnt := numFont
 				col := mutedColor
-				if i+1 == curLine {
+				if i+1 == currentLine {
 					fnt = activeFont
 					col = activeColor
 				} else if flashing && i >= d.sourceFlash.startLine && i <= d.sourceFlash.endLine {
 					fnt = activeFont
-					col = t.Accent.Alpha(0.55 + 0.45*flashK)
+					col = s.Palette.Accent.Alpha(0.55 + 0.45*flashK)
 				}
-				tl := ui.ShapeText(strconv.Itoa(i+1), fnt, 0)
+
+				tl := textlayout.ShapeText(strconv.Itoa(i+1), fnt.Style(), 0)
 				tw, _ := tl.Size()
 				x := b.X + b.W - 11 - float32(math.Ceil(float64(tw)))
-				p.TextLayout(tl, x, y+yOffset, col)
+				tl.Draw(p, x, y+yOffset, col)
 			}
 		})
 
-		ta := a.glassInput(c, ui.TextAreaBase(c.Key("source-editor:"+d.viewKey()), &d.preview).
-			Grow(1).MinWidth(0).MinHeight(0).
-			Font("monospace").FontSize(fontSize).LineHeight(lineHeightMult).
-			TextColor(pg.CodeText).Background(ui.Transparent).Border(0, ui.Transparent).
-			Padding(padTop, padRight, padBottom, padLeft).FocusRing(false).
-			ReadOnly(d.ed.ReadOnly).
-			TrackScroll(&d.previewScroll).
-			TrackLines(&d.sourceLines).
-			Label(i18n.T("Markdown 源码编辑器")))
-		taW := ta.LayoutBounds().W
-		ta.ObserveInput(func(ev ui.InputEvent) {
-			switch ev.Kind {
-			case ui.InputPointerDown:
-				if ev.Button == 0 && (taW <= 0 || ev.X < taW-14) {
+		// The viewport owns scrolling so the gutter, reading position and split
+		// preview can all seek the same pixel offset. TrackScroll on a text
+		// area itself only measures the enclosing widget's overflow.
+		viewport := ui.ScrollView().Key("source-scroll").Role(ui.RoleGroup).Label(i18n.T("Markdown 源码视口")).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).TrackScroll(d.previewScroll.Track())
+		viewport.Children(func() {
+			draft := ui.NewSignal(d.preview)
+			ta := ui.TextAreaBase(draft)
+			lines := ta.TrackLines()
+			ta.ReadOnly(func() bool { a.watchModel(); return d.ed.ReadOnly }).Key("source-editor:"+d.viewKey()).
+				Style(s.NoShrink(true), s.MinWidth(0), s.Height(func() float32 { return max(size.Get().Height, lines.Get().Height()+padTop+padBottom) }), s.Font("monospace"), s.FontSize(fontSize), s.LineHeight(lineHeightMult), s.TextColor(pg.CodeText), s.Background(s.Transparent), s.BorderWidth(0), s.Padding(padTop, padRight, padBottom, padLeft)).FocusRing(false).Label(i18n.T("Markdown 源码编辑器"))
+			a.glassInput(ta.Element)
+			ui.Watch(lines.Get, func(l, _ ui.TextLines) {
+				d.sourceLines = l
+				gutter.Repaint()
+				if d.previewScrollCenterPending {
+					a.modelChanged()
+				}
+			})
+			ui.Watch(func() float32 { return size.Get().Height }, func(h, _ float32) {
+				d.sourceViewHeight = max(0, h-padTop-padBottom)
+				if d.previewScrollCenterPending {
+					a.modelChanged()
+				}
+			})
+			ui.Effect(func() { d.previewScroll.Track().Y(); gutter.Repaint() })
+			ui.Watch(draft.Get, func(text, _ string) {
+				if d.preview != text {
+					d.preview = text
+					d.noteSourceText()
+					a.modelChanged()
+				}
+			})
+			ta.ObserveInput(func(ev ui.InputEvent) {
+				switch ev.Kind {
+				case ui.InputPointerDown:
+					if ev.Button == 0 && ev.X < ta.LayoutBounds().W-14 {
+						d.sourceActiveSide = sourceSideCode
+						d.sourceClickPending = true
+					}
+				case ui.InputText:
 					d.sourceActiveSide = sourceSideCode
-					d.sourceClickPending = true
+					if !d.ed.ReadOnly && ev.Text != "" {
+						a.petOnActivity(editor.ActivityType)
+					}
+				case ui.InputKeyDown:
+					d.sourceActiveSide = sourceSideCode
+					if !d.ed.ReadOnly {
+						switch ev.Key {
+						case ui.KeyEnter:
+							a.petOnActivity(editor.ActivityEnter)
+						case ui.KeyBackspace, ui.KeyDelete:
+							a.petOnActivity(editor.ActivityDelete)
+						}
+					}
+				case ui.InputCommand:
+					d.sourceActiveSide = sourceSideCode
 				}
-			case ui.InputText:
-				d.sourceActiveSide = sourceSideCode
-				if !d.ed.ReadOnly && ev.Text != "" {
-					a.petOnActivity(editor.ActivityType)
+			})
+			ta.DrawOver(func(p *ui.Painter, b ui.Rect) {
+				flashK, ok := d.sourceFlash.progress(p.Now())
+				if !ok {
+					return
 				}
-			case ui.InputKeyDown:
-				d.sourceActiveSide = sourceSideCode
-				if !d.ed.ReadOnly {
-					switch ev.Key {
-					case ui.KeyEnter:
-						a.petOnActivity(editor.ActivityEnter)
-					case ui.KeyBackspace, ui.KeyDelete:
-						a.petOnActivity(editor.ActivityDelete)
+				count := d.sourceLines.Count()
+				if count <= 0 {
+					return
+				}
+				sLine := max(0, min(d.sourceFlash.startLine, count-1))
+				eLine := max(sLine, min(d.sourceFlash.endLine, count-1))
+				y0 := b.Y + padTop + d.sourceLines.Top(sLine) - 2
+				y1 := b.Y + padTop + d.sourceLines.Top(eLine+1) + 2
+				cy0 := max(b.Y, y0)
+				cy1 := min(b.Y+b.H, y1)
+				if cy1 > cy0 {
+					col := pg.FindMatch
+					alpha := float32(col.A) / 255 * flashK * 0.7
+					rx := b.X + padLeft - 8
+					rw := max(float32(0), b.W-padLeft-padRight+16)
+					p.Fill(ui.Rect{X: rx, Y: cy0, W: rw, H: cy1 - cy0}, col.Alpha(alpha), 6)
+				}
+				p.RepaintNext()
+			})
+
+			ta.OnTextKey(func(k ui.TextKey) bool {
+				if d.ed.ReadOnly {
+					return false
+				}
+				if k.Key == ui.KeyTab && (k.Mods == 0 || k.Mods == ui.Shift) {
+					if k.Mods == ui.Shift {
+						d.sourceTabOp = -1
+					} else {
+						d.sourceTabOp = 1
+					}
+					return true
+				}
+				if k.Key == ui.KeyEscape && k.Mods == 0 && d.sourceFind.open {
+					d.sourceFind.open = false
+					return true
+				}
+				return false
+			})
+
+			ui.Watch(a.watchModel, func(uint64, uint64) {
+				if d.sourceSplit {
+					a.syncPreviewToCode(d)
+				}
+				if d.sourceTabOp != 0 && !d.ed.ReadOnly {
+					op := d.sourceTabOp
+					d.sourceTabOp = 0
+					start, end := ta.TextSelection()
+					editStart, editEnd, rep, newStart, newEnd, ok := applySourceIndent(d.preview, start, end, op > 0)
+					if ok {
+						ta.ReplaceText(editStart, editEnd, rep)
+						d.preview = draft.Peek()
+						ta.SetTextSelection(newStart, newEnd)
 					}
 				}
-			case ui.InputCommand:
-				d.sourceActiveSide = sourceSideCode
-			}
-		})
-		ta.Draw(func(p *ui.Painter, b ui.Rect) {
-			flashK, ok := d.sourceFlash.progress(p.Now())
-			if !ok {
-				return
-			}
-			count := d.sourceLines.Count()
-			if count <= 0 {
-				return
-			}
-			sLine := max(0, min(d.sourceFlash.startLine, count-1))
-			eLine := max(sLine, min(d.sourceFlash.endLine, count-1))
-			y0 := b.Y + padTop + d.sourceLines.Top(sLine) - d.previewScroll.Y - 2
-			y1 := b.Y + padTop + d.sourceLines.Top(eLine+1) - d.previewScroll.Y + 2
-			cy0 := max(b.Y, y0)
-			cy1 := min(b.Y+b.H, y1)
-			if cy1 > cy0 {
-				col := pg.FindMatch
-				alpha := float32(col.A) / 255 * flashK * 0.7
-				rx := b.X + padLeft - 8
-				rw := max(float32(0), b.W-padLeft-padRight+16)
-				p.Fill(ui.Rect{X: rx, Y: cy0, W: rw, H: cy1 - cy0}, col.Alpha(alpha), 6)
-			}
-			p.After(0)
-		})
 
-		ta.OnTextKey(func(k ui.TextKey) bool {
-			if d.ed.ReadOnly {
-				return false
-			}
-			if k.Key == ui.KeyTab && (k.Mods == 0 || k.Mods == ui.Shift) {
-				if k.Mods == ui.Shift {
-					d.sourceTabOp = -1
-				} else {
-					d.sourceTabOp = 1
+				if d.sourceRichReplacePending {
+					rep := d.sourceRichReplaceText
+					d.sourceRichReplacePending = false
+					d.sourceRichReplaceText = ""
+					ta.ReplaceText(0, utf8.RuneCountInString(d.preview), rep)
+					d.preview = draft.Peek()
+					d.sourcePreviewText = d.preview
 				}
-				return true
-			}
-			if k.Key == ui.KeyEscape && k.Mods == 0 && d.sourceFind.open {
-				d.sourceFind.open = false
-				return true
-			}
-			return false
-		})
 
-		if d.sourceTabOp != 0 && !d.ed.ReadOnly {
-			op := d.sourceTabOp
-			d.sourceTabOp = 0
-			start, end := ta.TextSelection()
-			editStart, editEnd, rep, newStart, newEnd, ok := applySourceIndent(d.preview, start, end, op > 0)
-			if ok {
-				ta.ReplaceText(editStart, editEnd, rep)
-				ta.SetTextSelection(newStart, newEnd)
-			}
-		}
-
-		if d.sourceRichReplacePending {
-			rep := d.sourceRichReplaceText
-			d.sourceRichReplacePending = false
-			d.sourceRichReplaceText = ""
-			ta.ReplaceText(0, utf8.RuneCountInString(d.preview), rep)
-			d.sourcePreviewText = d.preview
-		}
-
-		f := &d.sourceFind
-		if f.open {
-			f.refresh(d.preview)
-			if f.replaceOne && !d.ed.ReadOnly {
-				f.replaceOne = false
-				d.sourceActiveSide = sourceSideCode
-				if len(f.matches) > 0 && f.current >= 0 && f.current < len(f.matches) {
-					m := f.matches[f.current]
-					ta.ReplaceText(m[0], m[1], f.with)
-					f.cacheText = ""
+				f := &d.sourceFind
+				if f.open {
 					f.refresh(d.preview)
-					if len(f.matches) > 0 {
-						nextStart := m[0] + utf8.RuneCountInString(f.with)
-						f.current = 0
-						for i, nm := range f.matches {
-							if nm[0] >= nextStart {
-								f.current = i
-								break
+					if f.replaceOne && !d.ed.ReadOnly {
+						f.replaceOne = false
+						d.sourceActiveSide = sourceSideCode
+						if len(f.matches) > 0 && f.current >= 0 && f.current < len(f.matches) {
+							m := f.matches[f.current]
+							ta.ReplaceText(m[0], m[1], f.with)
+							d.preview = draft.Peek()
+							f.cacheText = ""
+							f.refresh(d.preview)
+							if len(f.matches) > 0 {
+								nextStart := m[0] + utf8.RuneCountInString(f.with)
+								f.current = 0
+								for i, nm := range f.matches {
+									if nm[0] >= nextStart {
+										f.current = i
+										break
+									}
+								}
+								f.jumpPending = true
 							}
 						}
-						f.jumpPending = true
+					}
+					if f.replaceAll && !d.ed.ReadOnly {
+						f.replaceAll = false
+						d.sourceActiveSide = sourceSideCode
+						if replaced, n := replaceFold(d.preview, f.query, f.with); n > 0 {
+							ta.ReplaceText(0, utf8.RuneCountInString(d.preview), replaced)
+							d.preview = draft.Peek()
+							f.cacheText = ""
+							f.refresh(d.preview)
+						}
+					}
+					if f.jumpPending {
+						f.jumpPending = false
+						d.sourceActiveSide = sourceSideCode
+						if len(f.matches) > 0 && f.current >= 0 && f.current < len(f.matches) {
+							m := f.matches[f.current]
+							ta.SetTextSelection(m[0], m[1])
+						}
 					}
 				}
-			}
-			if f.replaceAll && !d.ed.ReadOnly {
-				f.replaceAll = false
-				d.sourceActiveSide = sourceSideCode
-				if replaced, n := replaceFold(d.preview, f.query, f.with); n > 0 {
-					ta.ReplaceText(0, utf8.RuneCountInString(d.preview), replaced)
-					f.cacheText = ""
-					f.refresh(d.preview)
+
+				if d.sourceSplit && d.preview != d.sourcePreviewText {
+					d.sourceInRichStreak = false
 				}
-			}
-			if f.jumpPending {
-				f.jumpPending = false
-				d.sourceActiveSide = sourceSideCode
-				if len(f.matches) > 0 && f.current >= 0 && f.current < len(f.matches) {
-					m := f.matches[f.current]
-					ta.SetTextSelection(m[0], m[1])
+				d.sourceComposing = ta.Composing()
+				d.noteSourceText()
+
+				if d.previewCaretPending {
+					d.previewCaretPending = false
+					ta.SetTextSelection(d.previewCaret, d.previewCaret)
 				}
-			}
-		}
-
-		if d.sourceSplit && d.preview != d.sourcePreviewText {
-			d.sourceInRichStreak = false
-		}
-		d.sourceComposing = ta.Composing()
-		d.noteSourceText()
-
-		if d.previewCaretPending {
-			d.previewCaretPending = false
-			ta.SetTextSelection(d.previewCaret, d.previewCaret)
-		} else if !justCentered && d.previewEnteredY < 0 {
-			d.previewEnteredY = d.previewScroll.Y
-		}
-		if d.sourceFocusPending && !d.sourceFind.open {
-			d.sourceFocusPending = false
-			ta.Focus()
-		}
-
-		selA, selB := ta.TextSelection()
-		_, caret := ta.TextAnchorCaret()
-		if d.previewEnteredY >= 0 && caret != d.sourceCaret {
-			d.sourceCaretMoved = true
-		}
-		d.sourceCaret = caret
-		d.sourceSelStart, d.sourceSelEnd = selA, selB
-		if d.sourceSplit {
-			a.syncCodeToPreview(c, d, false)
-		}
-
-		// Submit syntax highlighting only for visible lines (+ margin) so large files stay 120 Hz.
-		visTop := max(float32(0), d.previewScroll.Y-padTop)
-		firstLine := max(0, d.sourceLines.At(visTop)-12)
-		lastLine := d.sourceLines.At(visTop+winH) + 12
-		if d.sourceHighlight == nil {
-			d.sourceHighlight = &editor.SourceHighlightCache{}
-		}
-		if ranges := d.sourceHighlight.VisibleRanges(d.preview, pg, firstLine, lastLine); len(ranges) > 0 {
-			ta.TextRanges(ranges...)
-		}
-		if f.open && len(f.matches) > 0 {
-			var matchRanges []ui.TextRange
-			for i, m := range f.matches {
-				if i == f.current {
-					matchRanges = append(matchRanges, ui.TextRange{Start: m[0], End: m[1], Color: t.Accent, Weight: 700})
-				} else {
-					matchRanges = append(matchRanges, ui.TextRange{Start: m[0], End: m[1], Color: t.Accent, Weight: 600})
+				if d.previewScrollCenterPending && d.sourceViewHeight > 0 && d.sourceLines.Count() > 0 {
+					d.previewScrollCenterPending = false
+					line, _ := lineColAtRune(d.preview, d.previewCaret)
+					i := max(0, min(line-1, d.sourceLines.Count()-1))
+					if d.sourceLines.Top(i+1)-d.sourceLines.Top(i) <= d.sourceViewHeight*.65 {
+						d.previewScroll.SetY(max(0, d.sourceLines.Top(i)-d.sourceViewHeight*.3))
+					}
+					d.previewEnteredY = d.previewScroll.Y()
+				} else if !d.previewScrollCenterPending && d.previewEnteredY < 0 {
+					d.previewEnteredY = d.previewScroll.Y()
 				}
+				if d.sourceFocusPending && !d.sourceFind.open {
+					d.sourceFocusPending = false
+					ta.Focus()
+				}
+
+				selA, selB := ta.TextSelection()
+				caret := selB
+				if selA != selB && (selB == d.sourceSelEnd && selA != d.sourceSelStart || selA == d.sourceSelStart && selB == d.sourceSelEnd && d.sourceCaret == selA) {
+					caret = selA
+				}
+				// The source viewport is shared with the line gutter. Reveal a
+				// keyboard move or edit that takes the caret beyond either edge.
+				if caret != d.sourceCaret && d.sourceActiveSide == sourceSideCode && !d.previewScrollCenterPending && d.sourceViewHeight > 0 && d.sourceLines.Count() > 0 {
+					line, _ := lineColAtRune(d.preview, caret)
+					top := d.sourceLines.Top(line - 1)
+					bottom := d.sourceLines.Top(line)
+					y := d.previewScroll.Y()
+					if top < y {
+						d.previewScroll.SetY(top)
+					} else if bottom > y+d.sourceViewHeight {
+						d.previewScroll.SetY(bottom - d.sourceViewHeight)
+					}
+				}
+				if d.previewEnteredY >= 0 && caret != d.sourceCaret {
+					d.sourceCaretMoved = true
+				}
+				d.sourceCaret = caret
+				d.sourceSelStart, d.sourceSelEnd = selA, selB
+				if d.sourceSplit {
+					a.syncCodeToPreview(d, false)
+				}
+
+				gutter.Repaint()
+				ta.Repaint()
+			})
+			if d.sourceHighlight == nil {
+				d.sourceHighlight = &editor.SourceHighlightCache{}
 			}
-			ta.TextRanges(matchRanges...)
-		}
+			ta.TextRanges(func() []ui.TextRange {
+				l := lines.Get()
+				top := max(float32(0), d.previewScroll.Y()-padTop)
+				return d.sourceHighlight.VisibleRanges(draft.Get(), pg, max(0, l.At(top)-12), l.At(top+c.Size().Get().Height)+12)
+			})
+			ta.TextRanges(func() []ui.TextRange {
+				a.watchModel()
+				f := &d.sourceFind
+				if !f.open {
+					return nil
+				}
+				var matches []ui.TextRange
+				for i, m := range f.matches {
+					weight := s.Weight(600)
+					if i == f.current {
+						weight = 700
+					}
+					matches = append(matches, ui.TextRange{Start: m[0], End: m[1], Color: s.Palette.Accent, Weight: weight})
+				}
+				return matches
+			})
+		})
 	})
 }
 

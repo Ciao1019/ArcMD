@@ -131,7 +131,8 @@ type qaSession struct {
 	history   []agent.Message
 	turns     []*qaTurn
 	cancel    context.CancelFunc
-	list      ui.ListState
+	list      *ui.ListElement[qaRow, qaRow]
+	scroll    *ui.ScrollState
 	rows      []qaRow
 	rowState  []qaRowsState
 	preview   qaPreviewState
@@ -165,7 +166,6 @@ type qaTurn struct {
 	userToggled     bool
 	sourcesOpen     bool
 	hoverSource     int
-	nextHoverSource int
 	view            qaTurnView
 	stream          qaStream
 	pendingApproval *qaPendingApproval
@@ -272,7 +272,7 @@ func (a *App) qaSession(spaceID string) *qaSession {
 	}
 	s := q.sessions[spaceID]
 	if s == nil {
-		s = &qaSession{spaceID: spaceID, list: ui.ListState{FollowEnd: true, FollowAnimation: &ui.Smooth}}
+		s = &qaSession{spaceID: spaceID}
 		a.loadQASession(spaceID, s)
 		q.sessions[spaceID] = s
 	}
@@ -597,6 +597,7 @@ func (a *App) qaSpace(spaceID string) *spacefs.FS {
 func (a *App) toggleQA() {
 	a.qa.open = !a.qa.open
 	a.qa.focusInput = a.qa.open
+	a.modelChanged()
 }
 
 // askQA asks the active space the question typed.
@@ -612,11 +613,14 @@ func (a *App) askQA() {
 
 // ask runs a question in the space with the ID.
 func (a *App) ask(spaceID, question string) {
+	defer a.modelChanged()
 	s := a.qaSession(spaceID)
 	turn := &qaTurn{question: question, start: len(s.history), running: true}
 	s.turns = append(s.turns, turn)
-	s.list.FollowEnd = true
-	s.list.ScrollToEnd()
+	if s.list != nil {
+		s.list.FollowEnd()
+		s.list.ScrollToEnd()
+	}
 	if err := a.qaReady(); err != nil {
 		turn.running, turn.err = false, err
 		return
@@ -673,6 +677,8 @@ func (a *App) ask(spaceID, question string) {
 		deliver = func(f func()) { a.win.Update(f) }
 		async = true
 	}
+	post := deliver
+	deliver = func(update func()) { post(func() { update(); a.modelChanged() }) }
 	bridge := a.newQAActionBridge(s, spaceID, fs, turn, deliver, async)
 	run := func() {
 		overview, _ := fs.Overview(6000)
@@ -758,6 +764,7 @@ func (t *qaTurn) apply(e agent.Event) {
 // finishQA ends a run: its messages join the conversation, closed with an
 // answer even when it stopped, as a model must see every call answered.
 func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error) {
+	defer a.modelChanged()
 	s.cancel = nil
 	t.running, t.thinking, t.retrying = false, false, false
 	if t.pendingApproval != nil && !t.pendingApproval.resolved {
@@ -799,6 +806,7 @@ func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error
 
 // stopQA stops the active space's question.
 func (a *App) stopQA() {
+	defer a.modelChanged()
 	sp := a.state.ActiveSpace()
 	if sp == nil {
 		return
@@ -864,7 +872,7 @@ func (a *App) openCitation(spaceID string, c agent.Citation) {
 				}
 			}
 		}
-		a.doc.pdf.RequestFocus = true
+		a.doc.pdf.Focus()
 		return
 	}
 	if a.doc.isBook() {
@@ -879,7 +887,7 @@ func (a *App) openCitation(spaceID string, c agent.Citation) {
 				}
 			}
 		}
-		a.doc.book.RequestFocus = true
+		a.doc.book.Focus()
 		return
 	}
 	if a.doc.isMDZ() {
@@ -1408,6 +1416,7 @@ func (a *App) fetchModels() {
 		}
 	}
 	done := func(models []string, err error) {
+		defer a.modelChanged()
 		a.dropStaleModels()
 		if q.modelsFor != key {
 			return // the address or key changed meanwhile

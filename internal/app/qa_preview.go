@@ -11,8 +11,10 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,7 +38,7 @@ var (
 	qaMermaidMisses  uint64
 
 	qaMermaidLayoutMu sync.Mutex
-	qaMermaidLayouts  = map[string]*ui.TextLayout{}
+	qaMermaidLayouts  = map[string]*textlayout.TextLayout{}
 )
 
 func isQAMermaidLang(lang string) bool {
@@ -82,7 +84,7 @@ func qaMermaidFenceOpen(raw string) bool {
 	return strings.Trim(lastLine[closeLen:], " \t\r") != ""
 }
 
-func qaMermaidTextLayout(text string, size float32, bold bool, align int, maxW float32) *ui.TextLayout {
+func qaMermaidTextLayout(text string, size float32, bold bool, align int, maxW float32) *textlayout.TextLayout {
 	weight := 400
 	if bold {
 		weight = 600
@@ -96,18 +98,18 @@ func qaMermaidTextLayout(text string, size float32, bold bool, align int, maxW f
 	}
 	qaMermaidLayoutMu.Unlock()
 
-	var shapeAlign ui.Align
+	var shapeAlign style.Alignment
 	switch {
 	case align < 0:
-		shapeAlign = ui.Start
+		shapeAlign = style.Start
 	case align > 0:
-		shapeAlign = ui.End
+		shapeAlign = style.End
 	default:
-		shapeAlign = ui.Center
+		shapeAlign = style.Center
 	}
-	l := ui.ShapeRichTextWith(
-		[]ui.Span{{Text: text, Size: size, Weight: weight}},
-		ui.Font{Family: "system-ui", Size: size, Weight: weight},
+	l := textlayout.ShapeRichTextWith(
+		[]ui.Span{{Text: text, Style: style.Of(style.FontSize(size), style.FontWeight(style.Weight(weight)))}},
+		style.Of(style.Font("system-ui"), style.FontSize(size), style.FontWeight(weight)),
 		ui.TextShape{Width: maxW, Align: shapeAlign},
 	)
 
@@ -169,7 +171,8 @@ func qaMermaidKindLabel(kind string) string {
 	}
 }
 
-func (a *App) qaMermaidPaperDark(c *ui.Context) bool {
+func (a *App) qaMermaidPaperDark() bool {
+	c := ui.Current()
 	if a != nil {
 		return a.paperDark
 	}
@@ -194,166 +197,162 @@ func (a *App) qaMermaidPageStyle(dark bool) editor.Page {
 // a native vector preview card with Source/Preview toggle, Copy, Insert into
 // Doc, and Save as Whiteboard actions. Incomplete or unparseable Mermaid blocks
 // (such as during streaming) fall back quietly to qaMarkdownCode without errors.
-func (a *App) qaMermaidCard(c *ui.Context, turn *qaTurn, b *qaBlock) {
+func (a *App) qaMermaidCard(turn *qaTurn, b *qaBlock) {
 	// Streaming protection: keep showing as a normal code block while the
 	// fenced block is still open during streaming.
+	c := ui.Current()
 	if turn != nil && (turn.running || turn.revealing || turn.view.streaming) && qaMermaidFenceOpen(b.raw) {
-		qaMarkdownCode(c, b)
+		qaMarkdownCode(b)
 		return
 	}
 
 	diag, err := qaParseMermaid(b.text)
 	if err != nil {
-		qaMarkdownCode(c, b)
+		qaMarkdownCode(b)
 		return
 	}
 
-	paperDark := a.qaMermaidPaperDark(c)
+	paperDark := a.qaMermaidPaperDark()
 	docTheme := a.qaMermaidDocTheme(paperDark)
 	pg := a.qaMermaidPageStyle(paperDark)
 	state := qaCodeStateFor(b)
 	anim := ui.Animation{Duration: 150 * time.Millisecond, Ease: qaCiteEase}
 
-	card := ui.Column(c.Key("mermaid-card")).Radius(12).Background(pg.CodeFill).Shadow(0, 1.5, 4, 0, pg.CodeCard.Shadow).Clip()
-	hovered := card.Hovered()
-	targetBorder := pg.CodeBorder
-	if hovered {
-		targetBorder = pg.CodeCard.BorderHover
-	}
-	card.Border(1, card.AnimateColor("border", targetBorder, anim))
-
-	now := c.Now()
-	const copyFeedbackDur = 1500 * time.Millisecond
-	copied := !state.copiedAt.IsZero() && now.Sub(state.copiedAt) >= 0 && now.Sub(state.copiedAt) < copyFeedbackDur
-	if copied {
-		c.After(copyFeedbackDur - now.Sub(state.copiedAt) + time.Millisecond)
-	}
-
+	card := ui.Column().Key("mermaid-card").Style(style.Radius(12), style.Background(pg.CodeFill), style.Shadow(style.BoxShadow{X: 0, Y: 1.5, Blur: 4, Spread: 0, Color: pg.CodeCard.Shadow}), style.Overflow(style.Clip))
+	card.Style(style.BorderWidth(1), style.BorderColor(pg.CodeBorder), style.Hover(style.BorderColor(pg.CodeCard.BorderHover)), ui.Animate(&ui.Transition{Animation: anim, Colors: true}))
+	changed := ui.NewSignal(0)
+	refresh := func() { changed.Set(changed.Peek() + 1) }
 	card.Children(func() {
-		// Header bar: diagram type + Source/Preview toggle + Copy.
-		ui.Row(c.Key("head")).Height(34).Padding(0, 8, 0, 11).Gap(6).AlignItems(ui.Center).Background(pg.CodeCard.HeaderFill).Children(func() {
-			ui.Icon(c, iconWorkflow).FontSize(13).TextColor(pg.CodeCard.HeaderMuted).Shrink(0)
-			ui.Text(c, "Mermaid").FontSize(12).FontWeight(500).TextColor(pg.CodeCard.HeaderInk).NoWrap()
-			ui.Row(c.Key("kind")).Radius(999).Padding(1, 6).AlignItems(ui.Center).Background(pg.CodeCard.BadgeFill).Children(func() {
-				ui.Text(c, qaMermaidKindLabel(diag.Kind)).FontSize(10.5).TextColor(pg.CodeCard.HeaderMuted).NoWrap()
+		ui.DynamicOn(changed.Get, func(int) {
+			const copyFeedbackDur = 1500 * time.Millisecond
+			wait := state.copiedAt.Add(copyFeedbackDur).Sub(c.Now())
+			copied := !state.copiedAt.IsZero() && wait > 0
+			if copied {
+				ui.OnCleanup(c.After(wait, refresh))
+			}
+
+			// Header bar: diagram type + Source/Preview toggle + Copy.
+			ui.Row().Key("head").Style(style.Height(34), style.Padding(0, 8, 0, 11), style.Gap(6), style.Align(style.Center), style.Background(pg.CodeCard.HeaderFill)).Children(func() {
+				ui.Icon(iconWorkflow).Style(style.FontSize(13), style.TextColor(pg.CodeCard.HeaderMuted), style.NoShrink(true))
+				ui.Text("Mermaid").Style(style.FontSize(12), style.FontWeight(500), style.TextColor(pg.CodeCard.HeaderInk), style.NoWrap(true))
+				ui.Row().Key("kind").Style(style.Radius(999), style.Padding(1, 6), style.Align(style.Center), style.Background(pg.CodeCard.BadgeFill)).Children(func() {
+					ui.Text(qaMermaidKindLabel(diag.Kind)).Style(style.FontSize(10.5), style.TextColor(pg.CodeCard.HeaderMuted), style.NoWrap(true))
+				})
+
+				ui.Spacer()
+
+				toggleIcon, toggleText, toggleTip := iconCode, i18n.T("源码"), i18n.T("查看 Mermaid 源码")
+				if state.showSource {
+					toggleIcon, toggleText, toggleTip = iconWorkflow, i18n.T("预览"), i18n.T("切换图形预览")
+				}
+				qaMermaidPillButton("toggle-source", toggleIcon, toggleText, toggleTip, pg, state.showSource, false).OnClick(func() {
+					state.showSource = !state.showSource
+					refresh()
+				})
+
+				copyBtn := ui.Row().Key("copy").Style(style.Radius(6), style.Padding(4, 8), style.Gap(4), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("复制代码")).Tooltip(i18n.T("复制代码"))
+				if copied {
+					copyBtn.Style(style.Background(pg.CodeCard.CopiedFill))
+					copyBtn.Children(func() {
+						ui.Icon(iconCheck).Style(style.FontSize(12), style.TextColor(pg.CodeCard.CopiedInk))
+						ui.Text(i18n.T("已复制")).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(pg.CodeCard.CopiedInk), style.NoWrap(true))
+					})
+				} else {
+					pillBg := pg.CodeCard.PillFill
+					copyBtn.Style(style.Hover(style.Background(pg.CodeCard.PillHover)))
+					copyBtn.Style(style.Background(pillBg))
+					copyBtn.Children(func() {
+						ui.Icon(iconCopy).Style(style.FontSize(12), style.TextColor(pg.CodeCard.HeaderInk))
+						ui.Text(i18n.T("复制")).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(pg.CodeCard.HeaderInk), style.NoWrap(true))
+					})
+				}
+				copyBtn.OnClick(func() {
+					c.WriteClipboard(b.text)
+					state.copiedAt = c.Now()
+					refresh()
+				})
 			})
 
-			ui.Spacer(c)
+			ui.Box().Key("div-top").Style(style.Height(1), style.Background(pg.CodeCard.HeaderDivider))
 
-			toggleIcon, toggleText, toggleTip := iconCode, i18n.T("源码"), i18n.T("查看 Mermaid 源码")
+			// Body: native vector diagram preview or highlighted Mermaid source.
 			if state.showSource {
-				toggleIcon, toggleText, toggleTip = iconWorkflow, i18n.T("预览"), i18n.T("切换图形预览")
-			}
-			if qaMermaidPillButton(c, "toggle-source", toggleIcon, toggleText, toggleTip, pg, state.showSource, false).Clicked() {
-				state.showSource = !state.showSource
-			}
-
-			copyBtn := ui.Row(c.Key("copy")).Radius(6).Padding(4, 8).Gap(4).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(i18n.T("复制代码")).Tooltip(i18n.T("复制代码"))
-			if copied {
-				copyBtn.Background(pg.CodeCard.CopiedFill)
-				copyBtn.Children(func() {
-					ui.Icon(c, iconCheck).FontSize(12).TextColor(pg.CodeCard.CopiedInk)
-					ui.Text(c, i18n.T("已复制")).FontSize(11.5).FontWeight(500).TextColor(pg.CodeCard.CopiedInk).NoWrap()
+				spans := editor.CodeSpansFor("mermaid", b.text, pg)
+				ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX)).Key("scroll").Children(func() {
+					ui.Spans(spans).Key("code").Style(style.Font("monospace"), style.FontSize(12.5), style.LineHeight(1.62), style.NoWrap(true), style.Padding(10, 14, 12, 14)).Selectable()
 				})
 			} else {
-				pillBg := pg.CodeCard.PillFill
-				if copyBtn.Hovered() {
-					pillBg = pg.CodeCard.PillHover
+				estW := float32(320)
+				if state.canvasW > 40 {
+					estW = state.canvasW
+				} else if a != nil && a.qa.shown > 80 {
+					estW = a.qa.shown - 46
 				}
-				copyBtn.Background(pillBg)
-				copyBtn.Children(func() {
-					ui.Icon(c, iconCopy).FontSize(12).TextColor(pg.CodeCard.HeaderInk)
-					ui.Text(c, i18n.T("复制")).FontSize(11.5).FontWeight(500).TextColor(pg.CodeCard.HeaderInk).NoWrap()
-				})
-			}
-			if copyBtn.Clicked() {
-				c.WriteClipboard(b.text)
-				state.copiedAt = now
-				c.After(copyFeedbackDur + time.Millisecond)
-			}
-		})
-
-		ui.Box(c.Key("div-top")).Height(1).Background(pg.CodeCard.HeaderDivider)
-
-		// Body: native vector diagram preview or highlighted Mermaid source.
-		if state.showSource {
-			spans := editor.CodeSpansFor("mermaid", b.text, pg)
-			ui.ScrollHorizontal(c.Key("scroll")).Children(func() {
-				ui.RichText(c.Key("code"), spans...).Font("monospace").FontSize(12.5).LineHeight(1.62).NoWrap().Selectable().Padding(10, 14, 12, 14)
-			})
-		} else {
-			estW := float32(320)
-			if state.canvasW > 40 {
-				estW = state.canvasW
-			} else if a != nil && a.qa.shown > 80 {
-				estW = a.qa.shown - 46
-			}
-			availW := max(60, estW-2*qaMermaidPad)
-			scale := float32(1)
-			if diag.W > availW {
-				scale = availW / diag.W
-			}
-			maxBodyH := qaMermaidMaxHeight - 2*qaMermaidPad
-			if diag.H*scale > maxBodyH {
-				scale = maxBodyH / diag.H
-			}
-			scale = max(0.1, scale)
-			boxH := min(qaMermaidMaxHeight, max(qaMermaidMinHeight, diag.H*scale+2*qaMermaidPad))
-
-			canvas := ui.Box(c.Key("canvas")).Height(boxH).Background(docTheme.Background).Clip().
-				Role(ui.RoleImage).Label(i18n.T("Mermaid 图表预览"))
-			canvas.Draw(func(p *ui.Painter, r ui.Rect) {
-				if r.W > 40 && math.Abs(float64(r.W-state.canvasW)) > 1 {
-					state.canvasW = r.W
-					p.After(0)
+				availW := max(60, estW-2*qaMermaidPad)
+				scale := float32(1)
+				if diag.W > availW {
+					scale = availW / diag.W
 				}
-				aw := max(24, r.W-2*qaMermaidPad)
-				ah := max(24, r.H-2*qaMermaidPad)
-				drawScale := min(float32(1), aw/max(1, diag.W), ah/max(1, diag.H))
-				drawScale = max(0.05, drawScale)
-				dw := diag.W * drawScale
-				dh := diag.H * drawScale
-				ox := r.X + (r.W-dw)/2
-				oy := r.Y + (r.H-dh)/2
-				p.Clip(r, 0, func() {
-					if drawScale != 1 {
-						p.Transform(ui.Scaling(drawScale, drawScale), ox, oy, func() {
-							paintQAMermaidDiagram(p, diag, ox, oy, docTheme, pg)
-						})
-					} else {
-						paintQAMermaidDiagram(p, diag, ox, oy, docTheme, pg)
+				maxBodyH := qaMermaidMaxHeight - 2*qaMermaidPad
+				if diag.H*scale > maxBodyH {
+					scale = maxBodyH / diag.H
+				}
+				scale = max(0.1, scale)
+				boxH := min(qaMermaidMaxHeight, max(qaMermaidMinHeight, diag.H*scale+2*qaMermaidPad))
+
+				canvas := ui.Box().Key("canvas").Style(style.Height(boxH), style.Background(docTheme.Background), style.Overflow(style.Clip)).
+					Role(ui.RoleImage).Label(i18n.T("Mermaid 图表预览"))
+				canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+					if r.W > 40 && math.Abs(float64(r.W-state.canvasW)) > 1 {
+						state.canvasW = r.W
+						p.RepaintNext()
 					}
+					aw := max(24, r.W-2*qaMermaidPad)
+					ah := max(24, r.H-2*qaMermaidPad)
+					drawScale := min(float32(1), aw/max(1, diag.W), ah/max(1, diag.H))
+					drawScale = max(0.05, drawScale)
+					dw := diag.W * drawScale
+					dh := diag.H * drawScale
+					ox := r.X + (r.W-dw)/2
+					oy := r.Y + (r.H-dh)/2
+					p.Clip(r, 0, func() {
+						if drawScale != 1 {
+							p.Transform(ui.Scaling(drawScale, drawScale).Around(ox, oy), func() {
+								paintQAMermaidDiagram(p, diag, ox, oy, docTheme, pg)
+							})
+						} else {
+							paintQAMermaidDiagram(p, diag, ox, oy, docTheme, pg)
+						}
+					})
+				})
+			}
+
+			ui.Box().Key("div-bot").Style(style.Height(1), style.Background(pg.CodeCard.HeaderDivider))
+
+			// Footer action bar: Insert into current document + Save as Whiteboard.
+			ui.Row().Key("foot").Style(style.Height(34), style.Padding(0, 8), style.Gap(6), style.Align(style.Center), style.Background(pg.CodeCard.HeaderFill)).Children(func() {
+				ui.Spacer()
+
+				canInsert := a.canInsertMermaidIntoDoc()
+				insertTip := i18n.T("插入到当前打开的 Markdown 文档")
+				if !canInsert {
+					insertTip = i18n.T("请先打开一篇 Markdown 文档")
+				}
+				qaMermaidPillButton("insert-doc", iconFilePlus, i18n.T("插入文档"), insertTip, pg, false, !canInsert).OnClick(func() {
+					a.insertMermaidIntoCurrentDoc(b.text)
+				})
+
+				canBoard := a.canSaveMermaidAsWhiteboard()
+				qaMermaidPillButton("save-board", iconWhiteboard, i18n.T("存为白板"), i18n.T("将图表另存为手绘白板"), pg, false, !canBoard).OnClick(func() {
+					a.saveMermaidAsWhiteboard(b.text)
 				})
 			})
-		}
-
-		ui.Box(c.Key("div-bot")).Height(1).Background(pg.CodeCard.HeaderDivider)
-
-		// Footer action bar: Insert into current document + Save as Whiteboard.
-		ui.Row(c.Key("foot")).Height(34).Padding(0, 8).Gap(6).AlignItems(ui.Center).Background(pg.CodeCard.HeaderFill).Children(func() {
-			ui.Spacer(c)
-
-			canInsert := a.canInsertMermaidIntoDoc()
-			insertTip := i18n.T("插入到当前打开的 Markdown 文档")
-			if !canInsert {
-				insertTip = i18n.T("请先打开一篇 Markdown 文档")
-			}
-			if qaMermaidPillButton(c, "insert-doc", iconFilePlus, i18n.T("插入文档"), insertTip, pg, false, !canInsert).Clicked() {
-				a.insertMermaidIntoCurrentDoc(b.text)
-			}
-
-			canBoard := a.canSaveMermaidAsWhiteboard()
-			if qaMermaidPillButton(c, "save-board", iconWhiteboard, i18n.T("存为白板"), i18n.T("将图表另存为手绘白板"), pg, false, !canBoard).Clicked() {
-				a.saveMermaidAsWhiteboard(b.text)
-			}
 		})
 	})
 }
 
-func qaMermaidPillButton(c *ui.Context, key string, icon *ui.SVG, label, tooltip string, pg editor.Page, active, muted bool) ui.Element {
-	btn := ui.Row(c.Key(key)).Radius(6).Padding(4, 8).Gap(4).AlignItems(ui.Center).
-		Cursor(ui.CursorPointer).Focusable().Role(ui.RoleButton).Label(label).Tooltip(tooltip)
+func qaMermaidPillButton(key string, icon *ui.SVG, label, tooltip string, pg editor.Page, active, muted bool) ui.Element {
+	btn := ui.Row().Key(key).Style(style.Radius(6), style.Padding(4, 8), style.Gap(4), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(label).Tooltip(tooltip)
 
 	bg := pg.CodeCard.PillFill
 	ink := pg.CodeCard.HeaderInk
@@ -363,20 +362,16 @@ func qaMermaidPillButton(c *ui.Context, key string, icon *ui.SVG, label, tooltip
 	} else if muted {
 		ink = pg.CodeCard.HeaderMuted
 	}
-	if btn.Hovered() {
-		if active {
-			bg = pg.CodeCard.ActivePillFill
-		} else {
-			bg = pg.CodeCard.PillHover
-		}
+	if !active {
+		btn.Style(style.Hover(style.Background(pg.CodeCard.PillHover)))
 	}
-	btn.Background(bg)
+	btn.Style(style.Background(bg))
 	if muted {
-		btn.Opacity(0.75)
+		btn.Style(ui.LiveOpacity(0.75))
 	}
 	btn.Children(func() {
-		ui.Icon(c, icon).FontSize(12).TextColor(ink)
-		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(ink).NoWrap()
+		ui.Icon(icon).Style(style.FontSize(12), style.TextColor(ink))
+		ui.Text(label).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(ink), style.NoWrap(true))
 	})
 	return btn
 }
@@ -507,7 +502,7 @@ func (a *App) saveMermaidAsWhiteboard(mermaidSrc string) (string, bool) {
 	a.refreshTree()
 	a.open(rel)
 	if d := a.doc; d != nil && d.rel == rel && d.board != nil {
-		d.board.RequestFocus = true
+		d.board.Focus()
 	}
 	a.refreshSearch()
 	a.notify("已另存为白板：%s", vault.Title(rel))
@@ -561,11 +556,11 @@ func paintQAMermaidDiagram(p *ui.Painter, diag mermaid.Diagram, ox, oy float32, 
 		tl := qaMermaidTextLayout(lb.Text, lb.Size, lb.Bold, lb.Align, max(8, lb.W))
 		_, th := tl.Size()
 		drawY := ly + (lb.H-th)/2
-		p.TextLayout(tl, lx, drawY, fg)
+		tl.Draw(p, lx, drawY, fg)
 	}
 }
 
-func qaMermaidShapeColors(s mermaid.ShapeOp, t *ui.Theme, pg editor.Page, blue, yellow editor.Callout) (fill, border ui.Color, strokeW float32) {
+func qaMermaidShapeColors(s mermaid.ShapeOp, t *ui.Theme, pg editor.Page, blue, yellow editor.Callout) (fill, border style.Color, strokeW float32) {
 	strokeW = 1.25
 	switch s.Role {
 	case mermaid.RoleSubgraph, mermaid.RoleFragment:
@@ -573,7 +568,7 @@ func qaMermaidShapeColors(s mermaid.ShapeOp, t *ui.Theme, pg editor.Page, blue, 
 			return pg.CodeHover.Alpha(0.28), pg.CodeBorder, 1
 		}
 		if s.Fill[3] > 0 {
-			raw := ui.RGB(s.Fill[0], s.Fill[1], s.Fill[2])
+			raw := style.RGB(s.Fill[0], s.Fill[1], s.Fill[2])
 			a := float32(s.Fill[3]) / 255
 			if t.Dark {
 				return t.Background.Mix(raw, 0.18*a), raw.Alpha(0.40), 1
@@ -610,7 +605,7 @@ func paintQAMermaidShape(p *ui.Painter, s mermaid.ShapeOp, ox, oy float32, t *ui
 		if s.Dashed {
 			p.StrokeDashed(r, border, s.Radius, strokeW)
 		} else {
-			p.Stroke(r, border, s.Radius, strokeW)
+			p.Border(r, border, strokeW, s.Radius)
 		}
 
 	case mermaid.ShapeRound:
@@ -619,7 +614,7 @@ func paintQAMermaidShape(p *ui.Painter, s mermaid.ShapeOp, ox, oy float32, t *ui
 		if s.Dashed {
 			p.StrokeDashed(r, border, rad, strokeW)
 		} else {
-			p.Stroke(r, border, rad, strokeW)
+			p.Border(r, border, strokeW, rad)
 		}
 		if s.DividerY > 0 && s.DividerY < h {
 			p.Line(x, y+s.DividerY, x+w, y+s.DividerY, 1, border)
@@ -628,7 +623,7 @@ func paintQAMermaidShape(p *ui.Painter, s mermaid.ShapeOp, ox, oy float32, t *ui
 	case mermaid.ShapeStadium:
 		rad := min(w, h) / 2
 		p.Fill(r, fill, rad)
-		p.Stroke(r, border, rad, strokeW)
+		p.Border(r, border, strokeW, rad)
 
 	case mermaid.ShapeCircle:
 		rad := min(w, h) / 2
@@ -639,7 +634,7 @@ func paintQAMermaidShape(p *ui.Painter, s mermaid.ShapeOp, ox, oy float32, t *ui
 
 	case mermaid.ShapeSubroutine:
 		p.Fill(r, fill, 4)
-		p.Stroke(r, border, 4, strokeW)
+		p.Border(r, border, strokeW, 4)
 		inset := min(8, w*0.14)
 		p.Line(x+inset, y, x+inset, y+h, strokeW, border)
 		p.Line(x+w-inset, y, x+w-inset, y+h, strokeW, border)
@@ -827,7 +822,7 @@ func paintQAMermaidPath(p *ui.Painter, op mermaid.PathOp, ox, oy float32, t *ui.
 	}
 }
 
-func paintQAMermaidMarker(p *ui.Painter, m mermaid.MarkerKind, tipX, tipY, ux, uy, strokeW float32, col, bg ui.Color) {
+func paintQAMermaidMarker(p *ui.Painter, m mermaid.MarkerKind, tipX, tipY, ux, uy, strokeW float32, col, bg style.Color) {
 	px, py := -uy, ux
 	switch m {
 	case mermaid.MarkerArrow:

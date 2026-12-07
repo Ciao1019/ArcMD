@@ -62,14 +62,14 @@ $$
 		tt.Frame()
 		savePNG(t, filepath.Join(dir, "math-array-and-symbols.png"), tt)
 
-		tt.SetSize(365, 760)
+		tt.Resize(365, 760)
 		tt.SetScale(2)
 		tt.Frame()
 		tt.Advance(450 * time.Millisecond)
 		tt.Frame()
 		savePNG(t, filepath.Join(dir, "math-array-narrow-2x.png"), tt)
 		tt.SetScale(1)
-		tt.SetSize(1200, 760)
+		tt.Resize(1200, 760)
 	})
 
 	a.exportPDF()

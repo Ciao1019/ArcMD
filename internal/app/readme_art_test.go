@@ -220,14 +220,14 @@ func artBookmarks(t *testing.T, desk, blurred *image.RGBA) []artFrame {
 		for _, l := range a.doc.ed.Doc.Leaves() {
 			if l.Block.ID == id {
 				b, _, _ := a.doc.ed.BoundsForRange(ui.TextInputRange{Start: l.Start, End: l.Start})
-				return r.X + b.X + 120, r.Y + b.Y + b.H/2 - a.doc.ed.Scroll.Y
+				return r.X + b.X + 120, r.Y + b.Y + b.H/2 - a.doc.ed.Scroll.Y()
 			}
 		}
 		return 0, 0
 	}
 	mark := func(i int) {
 		x, y := blockAt(i)
-		tt.Move(x, y)
+		tt.MoveTo(ui.Point{X: x, Y: y})
 		settleArt(tt)
 		shot(artPointer{x, y, true}, 1.0, 0)
 		r, ok := tt.Find("添加书签")
@@ -235,12 +235,12 @@ func artBookmarks(t *testing.T, desk, blurred *image.RGBA) []artFrame {
 			t.Fatalf("no bookmark in the margin of block %d: %v", i, tt.Texts())
 		}
 		mx, my := r.X+r.W/2, r.Y+r.H/2
-		tt.Move(mx, my)
+		tt.MoveTo(ui.Point{X: mx, Y: my})
 		settleArt(tt)
 		// The arrow's tip just below the mark, which it would hide.
 		px, py := mx+3, my+7
 		shot(artPointer{px, py, true}, 0.8, 0)
-		tt.ClickAt(mx, my)
+		tt.ClickAt(ui.Point{X: mx, Y: my})
 		tt.Frame()
 		tt.Advance(120 * time.Millisecond)
 		tt.Frame()
@@ -253,7 +253,7 @@ func artBookmarks(t *testing.T, desk, blurred *image.RGBA) []artFrame {
 	shot(artPointer{760, 640, true}, 1.2, 0)
 	mark(3)
 	mark(6)
-	tt.Move(150, 660)
+	tt.MoveTo(ui.Point{X: 150, Y: 660})
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyD)
 	settleArt(tt)
 	shot(artPointer{}, 2.4, 3)

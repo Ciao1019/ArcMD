@@ -9,6 +9,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,6 +25,7 @@ func TestQAActivityPrecedesToolHistory(t *testing.T) {
 	s.cancel = func() {}
 	for _, label := range []string{"正在查找…", "思考中…"} {
 		turn.thinking = label == "思考中…"
+		a.modelChanged()
 		tt.Frame()
 		status, hasStatus := tt.Find(label)
 		steps, hasSteps := tt.Find("查找过程")
@@ -32,6 +34,7 @@ func TestQAActivityPrecedesToolHistory(t *testing.T) {
 		}
 	}
 	turn.apply(agent.Event{Kind: agent.TextDelta, Text: "这份说明介绍了 Fastfetch。"})
+	a.modelChanged()
 	tt.Frame()
 	qaAdvance(tt, 700*time.Millisecond)
 	if tt.HasText("思考中…") || tt.HasText("正在查找…") || !tt.HasText("这份说明介绍了 Fastfetch。") {
@@ -67,7 +70,7 @@ func TestQALongAnswerScrollAndStreaming(t *testing.T) {
 	// Scrolling up hands the reading position to the user, even while the
 	// answer keeps arriving. Compare the actual text's position as well as
 	// the logical row: the same row jumping a screen is also a regression.
-	tt.Scroll(1050, 350, 0, -600)
+	tt.Scroll(ui.Point{X: 1050, Y: 350}, 0, -600)
 	first, _ = s.list.Visible()
 	label := s.rows[first+1].turn.view.blocks[s.rows[first+1].index].text
 	before, ok := tt.Find(label)
@@ -78,6 +81,7 @@ func TestQALongAnswerScrollAndStreaming(t *testing.T) {
 		t.Fatal("scrolling reparsed the answer or rebuilt its row index")
 	}
 	turn.apply(agent.Event{Kind: agent.TextDelta, Text: "A new streamed paragraph.\n\n"})
+	a.modelChanged()
 	tt.Frame()
 	after, ok := tt.Find(label)
 	if !ok || after.Y != before.Y || tt.HasText("A new streamed paragraph.") {
@@ -95,14 +99,16 @@ func TestQALongAnswerScrollAndStreaming(t *testing.T) {
 	}
 	// Scrolling back to the end resumes following, including when the last
 	// paragraph grows rather than adding another row.
-	tt.Scroll(1050, 350, 0, 1000000)
+	tt.Scroll(ui.Point{X: 1050, Y: 350}, 0, 1000000)
 	turn.apply(agent.Event{Kind: agent.TextDelta, Text: "The newest paragraph"})
+	a.modelChanged()
 	tt.Frame()
 	qaAdvance(tt, 700*time.Millisecond)
 	if !tt.HasText("The newest paragraph") {
 		t.Fatal("scrolling back to the end did not resume following")
 	}
 	turn.apply(agent.Event{Kind: agent.TextDelta, Text: " continues."})
+	a.modelChanged()
 	tt.Frame()
 	qaAdvance(tt, 700*time.Millisecond)
 	if !tt.HasText("The newest paragraph continues.") {
@@ -248,10 +254,11 @@ func TestQANarrativeRowRendersText(t *testing.T) {
 			{text: "我先搜一下空间里的相关笔记。", stepIndex: 0},
 		},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.Root().Background(white)
-		ui.Column(c).Fill().Padding(12).Children(func() {
-			a.qaNarrativeRow(c, turn, 0)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(style.Background(white))
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(12)).Children(func() {
+			a.qaNarrativeRow(turn, 0)
 		})
 	}, 360, 120)
 	tt.Frame()
@@ -270,10 +277,12 @@ func TestQAMultiStepNarrativesStayVisibleInPanel(t *testing.T) {
 	turn := &qaTurn{question: "帮我查一下延期原因", running: true}
 	s.turns = []*qaTurn{turn}
 	s.cancel = func() {}
+	a.modelChanged()
 	tt.Frame()
 
 	// Step 1: stream preamble, then complete step with tool call.
 	turn.apply(agent.Event{Kind: agent.TextDelta, Text: "我先搜索空间里的笔记。"})
+	a.modelChanged()
 	tt.Frame()
 	qaAdvance(tt, 400*time.Millisecond)
 	if !tt.HasText("我先搜索空间里的笔记。") {
@@ -284,6 +293,7 @@ func TestQAMultiStepNarrativesStayVisibleInPanel(t *testing.T) {
 	}})
 	turn.apply(agent.Event{Kind: agent.ToolStart, Call: agent.ToolCall{ID: "c1", Name: agent.ToolSearch, Args: `{"query":"延期"}`}})
 	turn.apply(agent.Event{Kind: agent.ToolDone, Call: agent.ToolCall{ID: "c1", Name: agent.ToolSearch}, Result: "1 relevant passages"})
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("我先搜索空间里的笔记。") {
 		t.Fatalf("step 1 preamble disappeared after StepDone: %q", tt.Texts())
@@ -291,6 +301,7 @@ func TestQAMultiStepNarrativesStayVisibleInPanel(t *testing.T) {
 
 	// Step 2: stream second preamble, then second tool call.
 	turn.apply(agent.Event{Kind: agent.TextDelta, Text: "找到相关记录，我来阅读详情。"})
+	a.modelChanged()
 	tt.Frame()
 	qaAdvance(tt, 400*time.Millisecond)
 	if !turn.stepsOpen() {
@@ -301,6 +312,7 @@ func TestQAMultiStepNarrativesStayVisibleInPanel(t *testing.T) {
 	}})
 	turn.apply(agent.Event{Kind: agent.ToolStart, Call: agent.ToolCall{ID: "c2", Name: agent.ToolRead, Args: `{"path":"计划.md"}`}})
 	turn.apply(agent.Event{Kind: agent.ToolDone, Call: agent.ToolCall{ID: "c2", Name: agent.ToolRead}, Result: "1→支付联调未完成"})
+	a.modelChanged()
 	tt.Frame()
 	if !tt.HasText("我先搜索空间里的笔记。") || !tt.HasText("找到相关记录，我来阅读详情。") {
 		t.Fatalf("narratives disappeared after step 2 StepDone: %q", tt.Texts())

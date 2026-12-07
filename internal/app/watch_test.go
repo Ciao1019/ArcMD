@@ -31,6 +31,7 @@ func watchApp(t *testing.T) (*App, *ui.Tester, *fakeWatches) {
 			w.stopped = append(w.stopped, root)
 		}
 	}
+	a.modelChanged()
 	tt.Frame()
 	return a, tt, w
 }

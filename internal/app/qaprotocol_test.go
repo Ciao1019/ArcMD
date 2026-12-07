@@ -30,6 +30,7 @@ func TestQAProtocolPreference(t *testing.T) {
 		}
 	}
 	a.prefs.AI.Model = "ordinary-model"
+	a.savePrefs()
 	tt.Frame()
 	if !tt.HasText("当前使用 Chat Completions，流式输出") {
 		t.Fatalf("model change: %q", tt.Texts())

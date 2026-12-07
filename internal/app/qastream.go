@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -178,7 +179,7 @@ func qaFadeAlpha(now, birth time.Time) float32 {
 
 // MyGo uses an 8-bit alpha; zero means an inherited span color. Keep at
 // least one alpha unit so the first frame cannot flash fully opaque text.
-func qaFadeInk(ink ui.Color, opacity float32) ui.Color {
+func qaFadeInk(ink style.Color, opacity float32) style.Color {
 	ink = ink.Alpha(opacity)
 	ink.A = max(1, ink.A)
 	return ink
@@ -208,7 +209,8 @@ func (t *qaTurn) displayAnswer() string {
 	return t.answer
 }
 
-func (t *qaTurn) prepareStream(c *ui.Context) {
+func (t *qaTurn) prepareStream(wake func(time.Duration)) {
+	c := ui.Current()
 	if !t.stream.initialized && !t.revealing {
 		t.stream.sync(t.answer, c.Now())
 	}
@@ -219,15 +221,16 @@ func (t *qaTurn) prepareStream(c *ui.Context) {
 		t.view.animated && t.view.animatedSource == t.answer && !t.view.fading(c.Now()) {
 		t.revealing = false
 	}
-	if delay := t.stream.step(t.answer, c.Now(), t.animateAnswer(c), t.view.tailUnits); delay > 0 {
-		c.After(delay)
+	if delay := t.stream.step(t.answer, c.Now(), t.animateAnswer(), t.view.tailUnits); delay > 0 {
+		wake(delay)
 	}
 	if t.revealing && !t.running {
-		c.After(time.Second / 60)
+		wake(time.Second / 60)
 	}
 }
 
-func (t *qaTurn) animateAnswer(c *ui.Context) bool {
+func (t *qaTurn) animateAnswer() bool {
+	c := ui.Current()
 	return (t.running || t.revealing) && !t.stopped && t.err == nil && !c.Preferences().ReduceMotion
 }
 

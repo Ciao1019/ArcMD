@@ -47,7 +47,7 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1120, 760)
+			tt.Resize(1120, 760)
 			if tc.dark {
 				tt.SetDark(true)
 			}
@@ -80,8 +80,8 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				t.Fatal("missing selection bounds")
 			}
 			clickX := docBounds.X + r.X + 40
-			clickY := docBounds.Y - ed.Scroll.Y + r.Y + r.H/2
-			tt.RightClickAt(clickX, clickY)
+			clickY := docBounds.Y - ed.Scroll.Y() + r.Y + r.H/2
+			tt.RightClickAt(ui.Point{X: clickX, Y: clickY})
 			settle(tt)
 			if tc.sub {
 				if err := tt.Click("插入元素"); err != nil {
@@ -91,7 +91,7 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 			} else {
 				// Hover "复制" so the Liquid Glass accent capsule highlight is visible in snapshots.
 				if rowBounds, ok := tt.Find("复制"); ok {
-					tt.Move(rowBounds.X+rowBounds.W/2, rowBounds.Y+rowBounds.H/2)
+					tt.MoveTo(ui.Point{X: rowBounds.X + rowBounds.W/2, Y: rowBounds.Y + rowBounds.H/2})
 					settle(tt)
 				}
 			}
@@ -122,7 +122,7 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 				settle(tt)
 				if r, ok := tt.Find("重命名…"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -136,7 +136,7 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 				settle(tt)
 				if r, ok := tt.Find("移到文件夹"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -150,7 +150,7 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 				settle(tt)
 				if r, ok := tt.Find("从收藏中移除"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -164,7 +164,7 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 				settle(tt)
 				if r, ok := tt.Find("导出"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -178,7 +178,7 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 				settle(tt)
 				if r, ok := tt.Find("移到废纸篓"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -192,7 +192,7 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 				settle(tt)
 				if r, ok := tt.Find("移到废纸篓"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -203,13 +203,14 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 			open: func(t *testing.T, a *App, tt *ui.Tester) {
 				a.openPalette()
 				a.palette.query = "Liquid Glass"
+				a.modelChanged()
 				settle(tt)
 				if r, ok := tt.Find("命令栏"); ok {
-					tt.RightClickAt(r.X+28, r.Y+r.H/2)
+					tt.RightClickAt(ui.Point{X: r.X + 28, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 				if r, ok := tt.Find("全选"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -220,13 +221,14 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 			open: func(t *testing.T, a *App, tt *ui.Tester) {
 				a.openPalette()
 				a.palette.query = "Liquid Glass"
+				a.modelChanged()
 				settle(tt)
 				if r, ok := tt.Find("命令栏"); ok {
-					tt.RightClickAt(r.X+28, r.Y+r.H/2)
+					tt.RightClickAt(ui.Point{X: r.X + 28, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 				if r, ok := tt.Find("全选"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -239,14 +241,14 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				a.renaming = ""
 				settle(tt)
 				if r, ok := tt.Find("白板画布"); ok {
-					tt.RightClickAt(r.X+r.W/2, r.Y+r.H/2)
+					tt.RightClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				} else {
-					tt.RightClickAt(620, 340)
+					tt.RightClickAt(ui.Point{X: 620, Y: 340})
 					settle(tt)
 				}
 				if r, ok := tt.Find("重置缩放"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -260,15 +262,15 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 				settle(tt)
 				if r, ok := tt.Find("重命名…"); ok {
-					tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+					tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 				if r, ok := tt.Find("名称"); ok {
-					tt.RightClickAt(r.X+24, r.Y+r.H/2)
+					tt.RightClickAt(ui.Point{X: r.X + 24, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 				if r, ok := tt.Find("全选"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -287,7 +289,7 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 					}
 				}
 				if r, ok := tt.Find("字数目标"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -316,11 +318,11 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 				settle(tt)
 				if r, ok := tt.Find("表格"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 				if r, ok := tt.Find("单元格背景颜色"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -333,11 +335,11 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				a.doc.ed.SetReadOnly(true)
 				settle(tt)
 				if r, ok := tt.Find("Markdown 源码编辑器"); ok {
-					tt.RightClickAt(r.X+64, r.Y+48)
+					tt.RightClickAt(ui.Point{X: r.X + 64, Y: r.Y + 48})
 					settle(tt)
 				}
 				if r, ok := tt.Find("全选"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -361,7 +363,7 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 				settle(tt)
 				if r, ok := tt.Find("二级标题"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -394,11 +396,11 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				tt.Type("/")
 				settle(tt)
 				if r, ok := tt.Find("媒体与文档"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 				if r, ok := tt.Find("PDF 文档"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -429,11 +431,11 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				tt.Type("/")
 				settle(tt)
 				if r, ok := tt.Find("图表与白板"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 				if r, ok := tt.Find("流程图"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -461,7 +463,7 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 				settle(tt)
 				if r, ok := tt.Find("居中对齐"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -477,7 +479,7 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 				}
 				settle(tt)
 				if r, ok := tt.Find("删除"); ok {
-					tt.Move(r.X+r.W/2, r.Y+r.H/2)
+					tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 					settle(tt)
 				}
 			},
@@ -511,7 +513,7 @@ func TestGlassContextMenuSnapshot(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := newTestApp(t)
-			tt.SetSize(1120, 760)
+			tt.Resize(1120, 760)
 			if tc.dark {
 				tt.SetDark(true)
 			}

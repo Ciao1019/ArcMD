@@ -56,7 +56,7 @@ func TestPerformance(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, tt := newTestApp(t)
-	tt.PerfPrepare()
+	tt.SetScale(2)
 	tt.SetSize(1280, 800)
 	if err := vault.Write(root(a), "Performance.arcmd", string(raw)); err != nil {
 		t.Fatal(err)
@@ -82,7 +82,7 @@ func TestPerformance(t *testing.T) {
 		t.Fatal("fixture has no first paragraph")
 	}
 	ed.SetSelection(caret, caret)
-	ed.RequestFocus = true
+	ed.Focus()
 	tt.PerfFrame()
 	if active, _ := tt.TextInputActive(); !active {
 		t.Fatal("editor did not receive text input focus")
@@ -94,7 +94,7 @@ func TestPerformance(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer f.Close()
-		if err := png.Encode(f, tt.PerfSnapshot()); err != nil {
+		if err := png.Encode(f, tt.Image()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -158,10 +158,10 @@ func TestPerformance(t *testing.T) {
 				t.Fatal("backspace did not restore the original text")
 			}
 		case "scroll":
-			results["scroll_y"] = ed.Scroll.Y
+			results["scroll_y"] = ed.Scroll.Y()
 			want := float32(count * 40)
-			if ed.Scroll.Y < want-1 || ed.Scroll.Y > want+1 {
-				t.Fatalf("scroll distance = %v, want %v DIP", ed.Scroll.Y, want)
+			if ed.Scroll.Y() < want-1 || ed.Scroll.Y() > want+1 {
+				t.Fatalf("scroll distance = %v, want %v DIP", ed.Scroll.Y(), want)
 			}
 		}
 	}

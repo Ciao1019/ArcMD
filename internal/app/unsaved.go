@@ -5,6 +5,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -95,6 +96,7 @@ func (a *App) confirmLeaveDocs(docs []*document, proceed func()) bool {
 	if len(dirty) == 0 {
 		return true
 	}
+	a.modelChanged()
 	a.unsaved = unsavedPrompt{
 		open:    true,
 		docs:    dirty,
@@ -119,7 +121,7 @@ func (a *App) leavingCurrentDoc() []*document {
 	return []*document{d}
 }
 
-func (a *App) unsavedPromptView(c *ui.Context) {
+func (a *App) unsavedPromptView() {
 	if !a.unsaved.open || len(a.unsaved.docs) == 0 {
 		return
 	}
@@ -129,14 +131,14 @@ func (a *App) unsavedPromptView(c *ui.Context) {
 	if len(docs) > 1 {
 		title = fmt.Sprintf(i18n.T("保存对「%s」等 %d 篇文档的修改吗？"), docs[0].title(), len(docs))
 	}
-	a.spaceModal(c, "unsaved-prompt", &a.unsaved.open, func(t *ui.Theme) {
-		ui.Column(c.Key("unsaved-body")).Width(390).Gap(14).Children(func() {
-			ui.Column(c).Gap(6).Children(func() {
-				ui.Text(c, title).FontSize(16).FontWeight(600)
-				ui.Text(c, i18n.T("已关闭自动保存，如果不保存，未保存的修改将会丢失。")).FontSize(13).LineHeight(1.5).TextColor(t.TextMuted)
+	a.spaceModal("unsaved-prompt", &a.unsaved.open, func(t *ui.Theme) {
+		ui.Column().Key("unsaved-body").Style(s.Width(390), s.Gap(14)).Children(func() {
+			ui.Column().Style(s.Gap(6)).Children(func() {
+				ui.Text(title).Style(s.FontSize(16), s.FontWeight(600))
+				ui.Text(i18n.T("已关闭自动保存，如果不保存，未保存的修改将会丢失。")).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(t.TextMuted))
 			})
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if a.button(c, "discard", i18n.T("不保存"), sbtnSecondary, false).Clicked() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				a.button("discard", i18n.T("不保存"), sbtnSecondary, false).OnClick(func() {
 					a.unsaved = unsavedPrompt{}
 					for _, d := range docs {
 						a.discardEdits(d)
@@ -144,17 +146,17 @@ func (a *App) unsavedPromptView(c *ui.Context) {
 					if proceed != nil {
 						proceed()
 					}
-				}
-				ui.Spacer(c)
-				if a.button(c, "cancel", i18n.T("取消"), sbtnSecondary, false).Clicked() {
+				})
+				ui.Spacer()
+				a.button("cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(func() {
 					a.unsaved = unsavedPrompt{}
-				}
-				if a.button(c, "save", i18n.T("保存"), sbtnPrimary, false).Clicked() {
+				})
+				a.button("save", i18n.T("保存"), sbtnPrimary, false).OnClick(func() {
 					a.unsaved = unsavedPrompt{}
 					if a.flushDocs(docs) && proceed != nil {
 						proceed()
 					}
-				}
+				})
 			})
 		})
 	})

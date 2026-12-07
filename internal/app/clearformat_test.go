@@ -28,6 +28,7 @@ func TestClearFormattingCommandBarShortcutAndSettings(t *testing.T) {
 	// Command bar runs "清除样式", clears all inline formatting + link, and refocuses editor.
 	tt.Key(ui.Cmd, ui.KeyK)
 	a.palette.query = "清除样式"
+	a.modelChanged()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()

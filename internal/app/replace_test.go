@@ -39,7 +39,11 @@ func TestReplaceAcrossDocumentsAndUndo(t *testing.T) {
 	if !a.replace.open {
 		t.Fatal("⇧⌘R opens the window")
 	}
-	a.replace.find, a.replace.with = "旧名字", "新名字"
+	tt.Type("旧名字")
+	if err := tt.Focus("替换为"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("新名字")
 	tt.Frame()
 	if !tt.HasText("2 篇文档，共 3 处") {
 		t.Fatal(tt.Texts())
