@@ -27,10 +27,12 @@ import (
 )
 
 const (
-	maxStateBytes       = 16 << 20
-	maxHTTPBodyBytes    = 64 << 20
-	maxPluginStdioBytes = 1 << 20
-	wasmMemoryLimitPage = 4096 // 256 MiB (4096 * 64 KiB)
+	maxStateBytes           = 16 << 20
+	maxHTTPBodyBytes        = 64 << 20
+	maxPluginStdioBytes     = 1 << 20
+	wasmMemoryLimitPage     = 4096 // 256 MiB (4096 * 64 KiB)
+	maxHTTPBatchSize        = 16
+	maxHTTPBatchConcurrency = 6
 )
 
 type limitedBuffer struct {
@@ -407,6 +409,39 @@ func (h *WASMHost) dispatch(ctx context.Context, inv *invocationState, req HostR
 		}
 		return HostReply{OK: true}, nil
 
+	case "state.set_batch":
+		store := h.configStore()
+		if store == nil {
+			return fail(CodeInternal, errors.New("plugin state store is not configured"))
+		}
+		items, err := DecodeBatch(body)
+		if err != nil {
+			return fail(CodeInvalidArgument, err)
+		}
+		for _, item := range items {
+			var entry StateBatchEntry
+			val, err := DecodeFrame(item, &entry)
+			if err != nil {
+				return fail(CodeInvalidArgument, err)
+			}
+			if len(val) > maxStateBytes {
+				return fail(CodeInvalidArgument, fmt.Errorf("state value exceeds %d bytes", maxStateBytes))
+			}
+			p, err := store.StatePath(inv.installed.Manifest.ID, entry.Key)
+			if err != nil {
+				return fail(CodeInvalidArgument, err)
+			}
+			dir := filepath.Dir(p)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return fail(CodeInternal, err)
+			}
+			_ = os.Chmod(dir, 0o700)
+			if err := fsutil.WriteFileAtomicNoSync(p, val, 0o600); err != nil {
+				return fail(CodeInternal, err)
+			}
+		}
+		return HostReply{OK: true}, nil
+
 	case "state.delete":
 		store := h.configStore()
 		if store == nil {
@@ -499,6 +534,12 @@ func (h *WASMHost) dispatch(ctx context.Context, inv *invocationState, req HostR
 			return fail(CodePermissionDenied, fmt.Errorf("missing %q permission", PermNetwork))
 		}
 		return h.doHTTP(ctx, req, body)
+
+	case "http.batch":
+		if !inv.hasPerm(PermNetwork) {
+			return fail(CodePermissionDenied, fmt.Errorf("missing %q permission", PermNetwork))
+		}
+		return h.doHTTPBatch(ctx, body)
 
 	default:
 		return fail(CodeInvalidArgument, fmt.Errorf("unknown host operation %q", req.Op))
@@ -596,6 +637,81 @@ func (h *WASMHost) doHTTP(ctx context.Context, req HostRequest, body []byte) (Ho
 		Status:  resp.StatusCode,
 		Headers: headers,
 	}, respBody
+}
+
+func (h *WASMHost) doHTTPBatch(ctx context.Context, body []byte) (HostReply, []byte) {
+	fail := func(code string, err error) (HostReply, []byte) {
+		return HostReply{OK: false, Code: code, Error: err.Error()}, nil
+	}
+	rawItems, err := DecodeBatch(body)
+	if err != nil {
+		return fail(CodeInvalidArgument, err)
+	}
+	if len(rawItems) == 0 {
+		packed, err := EncodeBatch(nil)
+		if err != nil {
+			return fail(CodeInternal, err)
+		}
+		return HostReply{OK: true}, packed
+	}
+	if len(rawItems) > maxHTTPBatchSize {
+		return fail(CodeInvalidArgument, fmt.Errorf("plugin: batch size %d exceeds %d", len(rawItems), maxHTTPBatchSize))
+	}
+
+	type subReq struct {
+		req  HostRequest
+		body []byte
+	}
+	reqs := make([]subReq, len(rawItems))
+	for i, raw := range rawItems {
+		var r HostRequest
+		b, err := DecodeFrame(raw, &r)
+		if err != nil {
+			return fail(CodeInvalidArgument, err)
+		}
+		reqs[i] = subReq{req: r, body: b}
+	}
+
+	results := make([][]byte, len(reqs))
+	var encodeErr error
+	var errMu sync.Mutex
+
+	workers := min(len(reqs), maxHTTPBatchConcurrency)
+	jobs := make(chan int, len(reqs))
+	for i := range reqs {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				rep, rbody := h.doHTTP(ctx, reqs[idx].req, reqs[idx].body)
+				frame, ferr := EncodeFrame(rep, rbody)
+				if ferr != nil {
+					errMu.Lock()
+					if encodeErr == nil {
+						encodeErr = ferr
+					}
+					errMu.Unlock()
+					continue
+				}
+				results[idx] = frame
+			}
+		}()
+	}
+	wg.Wait()
+	if encodeErr != nil {
+		return fail(CodeInternal, encodeErr)
+	}
+	packed, err := EncodeBatch(results)
+	if err != nil {
+		return fail(CodeNetworkError, err)
+	}
+	return HostReply{OK: true}, packed
 }
 
 func validHTTPMethod(m string) bool {
