@@ -1019,19 +1019,49 @@ func (a *App) gitToolbarButton(c *ui.Context) {
 	if (p == nil || !p.Enabled) && len(conflicts) == 0 && !hasDocConflict {
 		return
 	}
+	var st *pluginRunState
+	if p != nil && p.Enabled {
+		st = a.pluginRunState(cloudSyncPluginID)
+	}
 	t := c.Theme()
 	tip := i18n.T("变更与冲突 (Git 视图)")
-	if len(conflicts) > 0 {
+	switch {
+	case len(conflicts) > 0:
 		tip = fmt.Sprintf(i18n.T("变更与冲突 · %d 处待合并冲突"), len(conflicts))
+	case st != nil && st.busy:
+		if st.busyLabel != "" {
+			tip = i18n.T("变更与冲突") + " · " + st.busyLabel
+		} else {
+			tip = i18n.T("变更与冲突 · 正在同步云端空间…")
+		}
+	case st != nil && st.err != "":
+		tip = fmt.Sprintf(i18n.T("变更与冲突 · 同步异常：%s"), st.err)
+	case st != nil && st.status != "":
+		if !st.lastSyncAt.IsZero() {
+			tip = fmt.Sprintf("%s · %s (%s)", i18n.T("变更与冲突"), st.status, st.lastSyncAt.Format("15:04"))
+		} else {
+			tip = i18n.T("变更与冲突") + " · " + st.status
+		}
 	}
 	btn := iconButton(c, "git-changes", iconGitCompare, i18n.T("变更与冲突"), tip, false)
 	if a.gitChanges.open || a.mergeUI.open {
 		btn.Background(glass(t))
 	}
-	if len(conflicts) > 0 || hasDocConflict {
+	switch {
+	case len(conflicts) > 0 || hasDocConflict:
 		danger := t.Danger
 		btn.DrawOver(func(pt *ui.Painter, r ui.Rect) {
 			pt.FillPath((&ui.Path{}).Circle(r.X+r.W-7, r.Y+7, 3.2), danger)
+		})
+	case st != nil && st.err != "":
+		warn := t.Warning
+		btn.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			pt.FillPath((&ui.Path{}).Circle(r.X+r.W-7, r.Y+7, 3.2), warn)
+		})
+	case st != nil && st.busy:
+		acc := t.Accent
+		btn.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			pt.FillPath((&ui.Path{}).Circle(r.X+r.W-7, r.Y+7, 3.2), acc)
 		})
 	}
 	if btn.Clicked() {
@@ -1092,15 +1122,38 @@ func (a *App) gitChangesView(c *ui.Context) {
 				}
 				if p := a.findInstalledPlugin(cloudSyncPluginID); p != nil && p.Enabled {
 					st := a.pluginRunState(cloudSyncPluginID)
-					if a.button(c, "git-sync-now", i18n.T("立即同步"), sbtnPrimary, st.busy).Clicked() {
+					syncLabel := i18n.T("立即同步")
+					if st.busy {
+						syncLabel = i18n.T("同步中…")
+					}
+					if a.button(c, "git-sync-now", syncLabel, sbtnPrimary, st.busy).Clicked() {
 						a.runPluginCommand(p, "sync-now", nil, false)
-						a.refreshGitChanges()
 					}
 				}
 				if iconButton(c, "close-git", iconX, i18n.T("关闭"), i18n.T("关闭"), false).Size(28, 28).Clicked() {
 					gc.open = false
 				}
 			})
+
+			if p := a.findInstalledPlugin(cloudSyncPluginID); p != nil && p.Enabled {
+				st := a.pluginRunState(cloudSyncPluginID)
+				switch {
+				case st.busy:
+					msg := st.busyLabel
+					if msg == "" {
+						msg = i18n.T("正在同步云端空间…")
+					}
+					ui.Text(c, msg).FontSize(12).TextColor(t.Accent)
+				case st.err != "":
+					ui.Text(c, st.err).FontSize(12).TextColor(t.Danger).Selectable()
+				case st.status != "":
+					msg := st.status
+					if !st.lastSyncAt.IsZero() {
+						msg = fmt.Sprintf("%s · %s", msg, st.lastSyncAt.Format("15:04"))
+					}
+					ui.Text(c, msg).FontSize(12).TextColor(t.TextMuted)
+				}
+			}
 
 			ui.Box(c).Height(1).Background(dl.cardBorder)
 

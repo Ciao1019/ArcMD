@@ -292,6 +292,9 @@ func (a *App) actions() []action {
 	}
 	cmd(i18n.T("新建空间…"), "", a.newSpaceForm)
 	cmd(i18n.T("打开文件夹作为空间…"), "", a.openFolderAsSpace)
+	if a.hasCloudSyncEnabled() {
+		cmd(i18n.T("从云端拉取空间…"), "", a.openCloudSyncPull)
+	}
 	if active != nil {
 		cmd(i18n.T("编辑主题颜色…"), "", func() { a.editSpace(active) })
 		cmd(i18n.T("更改空间图标…"), "", func() { a.editSpaceProperty(active, "icon") })
@@ -767,6 +770,9 @@ func (a *App) actions() []action {
 		pluginPtr := p
 		pluginName := i18n.T(pluginPtr.Manifest.Name)
 		for _, pc := range pluginPtr.Manifest.Contributes.Commands {
+			if pc.Hidden {
+				continue
+			}
 			switch pc.When {
 			case "document":
 				if a.doc == nil || a.doc.loadErr != nil {

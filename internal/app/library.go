@@ -419,6 +419,23 @@ func (a *App) librarySpaces(c *ui.Context) {
 				plus.Background(t.Accent.Mix(white, 0.15))
 			}
 			plus.Children(func() { ui.Icon(c, iconPlus).FontSize(16).TextColor(white) })
+			a.contextMenu(c, plus, func(m *ui.Menu) {
+				if menuItem(m, iconPlus, i18n.T("新建空白空间…")).Chosen() {
+					a.closeLibrary()
+					a.newSpaceForm()
+				}
+				if menuItem(m, iconFolderOpen, i18n.T("打开已有文件夹作为空间…")).Chosen() {
+					a.closeLibrary()
+					a.openFolderAsSpace()
+				}
+				if a.hasCloudSyncEnabled() {
+					m.Separator()
+					if menuItem(m, iconCloud, i18n.T("从云端拉取空间…")).Chosen() {
+						a.closeLibrary()
+						a.openCloudSyncPull()
+					}
+				}
+			})
 			if plus.Clicked() {
 				a.closeLibrary()
 				a.newSpaceForm()

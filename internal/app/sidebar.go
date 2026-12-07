@@ -1857,6 +1857,12 @@ func (a *App) spaceBar(c *ui.Context) {
 			if menuItem(m, iconFolderOpen, i18n.T("打开已有文件夹作为空间…")).Chosen() {
 				a.openFolderAsSpace()
 			}
+			if a.hasCloudSyncEnabled() {
+				m.Separator()
+				if menuItem(m, iconCloud, i18n.T("从云端拉取空间…")).Chosen() {
+					a.openCloudSyncPull()
+				}
+			}
 		})
 		if addSpace.Clicked() {
 			a.newSpaceForm()
