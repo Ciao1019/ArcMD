@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,8 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
+const qaTableCellPad = float32(8)
+
 // Lobe's chat variant: 14px / 1.72, .02em tracking, 600 strong text,
 // compact heading scale and a 4px quotation rule. Colors use ArcMD tokens.
 func (a *App) qaAnswerBlock(c *ui.Context, spaceID string, s *qaSession, turn *qaTurn, b *qaBlock) {
@@ -23,7 +26,7 @@ func (a *App) qaAnswerBlock(c *ui.Context, spaceID string, s *qaSession, turn *q
 	}
 	index := 0
 	text := func(key string, runs []qaRun, ink ui.Color, fontSize float32) ui.Element {
-		return a.qaMarkdownText(c, key, spaceID, s, turn, runs, b.fade, &index, ink, fontSize)
+		return a.qaMarkdownText(c, key, spaceID, s, turn, runs, b.fade, &index, ink, fontSize, -1)
 	}
 	switch b.kind {
 	case qaRule:
@@ -53,10 +56,26 @@ func (a *App) qaAnswerBlock(c *ui.Context, spaceID string, s *qaSession, turn *q
 		if b.header {
 			row.Background(t.Text.Alpha(0.04)).FontWeight(600)
 		}
+		svc := c.Services()
 		row.Children(func() {
 			for i, cell := range b.cells {
-				ui.Box(c.Key(i)).Grow(1).Basis(0).MinWidth(0).Padding(8).Children(func() {
-					e := text("cell", cell.runs, t.Text, 14)
+				// Clip prevents inline objects and selection highlights from painting past equal-width cells.
+				box := ui.Box(c.Key(i)).Grow(1).Basis(0).MinWidth(0).Padding(qaTableCellPad).Clip()
+				boxW := box.LayoutBounds().W
+				maxChipW := float32(-1)
+				if boxW > 0 {
+					maxChipW = max(0, float32(math.Floor(float64(boxW-2*qaTableCellPad))))
+				}
+				if qaRunsHaveCitations(cell.runs) {
+					box.Draw(func(_ *ui.Painter, r ui.Rect) {
+						// LayoutBounds reflects the previous frame; rebuild once after initial layout or resize.
+						if r.W > 0 && math.Abs(float64(r.W-boxW)) > 0.5 {
+							svc.Invalidate()
+						}
+					})
+				}
+				box.Children(func() {
+					e := a.qaMarkdownText(c, "cell", spaceID, s, turn, cell.runs, b.fade, &index, t.Text, 14, maxChipW)
 					switch cell.align {
 					case parser.AlignCenter:
 						e.TextAlign(ui.Center)
@@ -71,7 +90,16 @@ func (a *App) qaAnswerBlock(c *ui.Context, spaceID string, s *qaSession, turn *q
 	}
 }
 
-func (a *App) qaMarkdownText(c *ui.Context, key, spaceID string, s *qaSession, turn *qaTurn, runs []qaRun, fade *qaFade, index *int, ink ui.Color, fontSize float32) ui.Element {
+func qaRunsHaveCitations(runs []qaRun) bool {
+	for _, r := range runs {
+		if len(r.cites) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) qaMarkdownText(c *ui.Context, key, spaceID string, s *qaSession, turn *qaTurn, runs []qaRun, fade *qaFade, index *int, ink ui.Color, fontSize, maxChipW float32) ui.Element {
 	t := c.Theme()
 	cols := qaCitationColors(t)
 	anim := ui.Animation{Duration: 150 * time.Millisecond, Ease: qaCiteEase}
@@ -100,28 +128,35 @@ func (a *App) qaMarkdownText(c *ui.Context, key, spaceID string, s *qaSession, t
 
 				first := run.cites[0]
 				firstTitle := vault.Title(first.Path)
+				firstNum := 0
 				if len(nums) > 0 {
-					if ref, ok := turn.view.byNum[nums[0]]; ok && ref.title != "" {
+					firstNum = nums[0]
+					if ref, ok := turn.view.byNum[firstNum]; ok && ref.title != "" {
 						firstTitle = ref.title
 					}
 				}
-				chipLabel := qaChipLabel(firstTitle)
 				extra := ""
 				if len(run.cites) > 1 {
 					extra = fmt.Sprintf("+%d", len(run.cites)-1)
 				}
 				leftPad := float32(0)
 				if runePos > 0 {
-					ui.RichText(c.Key(fmt.Sprintf("sp-%d", i)), ui.Span{Text: "\u00a0"})
+					// Table cells have tight equal-width columns; allow breaking before
+					// the chip instead of gluing it to the preceding word.
+					sep := "\u00a0"
+					if maxChipW >= 0 {
+						sep = " "
+					}
+					ui.RichText(c.Key(fmt.Sprintf("sp-%d", i)), ui.Span{Text: sep})
 					runePos++
 				}
 				rightPad := float32(2)
-				objW := qaChipWidth(c, turn, chipLabel, extra, leftPad, rightPad)
+				fit := qaFitChip(c, turn, firstTitle, extra, firstNum, leftPad, rightPad, maxChipW)
 				shift := max(0, (fontSize-14)*0.3)
 
 				chip := ui.RichText(c.Key(i), ui.Span{
 					Text:          "\uFFFC",
-					ObjectWidth:   objW,
+					ObjectWidth:   fit.width,
 					ObjectHeight:  qaChipObjHeight,
 					ObjectDescent: qaChipObjDescent,
 					BaselineShift: shift,
@@ -149,10 +184,11 @@ func (a *App) qaMarkdownText(c *ui.Context, key, spaceID string, s *qaSession, t
 					at:        runePos,
 					leftPad:   leftPad,
 					rightPad:  rightPad,
+					compact:   fit.compact,
 					monogram:  glyph,
 					isEmoji:   isEmoji,
-					label:     chipLabel,
-					extra:     extra,
+					label:     fit.label,
+					extra:     fit.extra,
 					bg:        pillBg,
 					ink:       pillInk,
 					monoBg:    cols.monoFill.Alpha(alpha),
