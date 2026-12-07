@@ -42,7 +42,7 @@ import (
 )
 
 // Version is ArcMD's version, which plugins' engines are checked against.
-const Version = "0.6.1"
+const Version = "0.7.0"
 
 // Config says where ArcMD keeps its files.
 type Config struct {
