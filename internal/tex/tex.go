@@ -438,8 +438,8 @@ func (p *parser) argument() ([]*node, error) {
 	return []*node{charNode(r)}, nil
 }
 
-// rawArgument reads a group's text as written, for \text and the names of
-// environments.
+// rawArgument reads a group's text as written, for environment names,
+// array specs, and as the underlying scanner for textRawArgument.
 func (p *parser) rawArgument() (string, error) {
 	p.skipSpace()
 	if p.peek() != '{' {
@@ -466,6 +466,54 @@ func (p *parser) rawArgument() (string, error) {
 		}
 	}
 	return "", errors.New("tex: unbalanced braces")
+}
+
+// textRawArgument reads a text/font command argument and unescapes standard
+// TeX single-character text escapes without altering other content or raw bytes.
+func (p *parser) textRawArgument() (string, error) {
+	p.skipSpace()
+	if p.peek() != '{' {
+		if p.pos >= len(p.src) {
+			return "", errors.New("tex: missing argument")
+		}
+		if p.peek() == '\\' {
+			save := p.pos
+			p.command()
+			return unescapeTextArg(p.src[save:p.pos]), nil
+		}
+		r, n := utf8.DecodeRuneInString(p.src[p.pos:])
+		p.pos += n
+		return string(r), nil
+	}
+	raw, err := p.rawArgument()
+	if err != nil {
+		return "", err
+	}
+	return unescapeTextArg(raw), nil
+}
+
+func unescapeTextArg(raw string) string {
+	if strings.IndexByte(raw, '\\') < 0 {
+		return raw
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '\\' && i+1 < len(raw) {
+			switch raw[i+1] {
+			case '{', '}', '#', '$', '%', '&', '_', ' ':
+				b.WriteByte(raw[i+1])
+				i++
+				continue
+			case '\\':
+				b.WriteString(`\\`)
+				i++
+				continue
+			}
+		}
+		b.WriteByte(raw[i])
+	}
+	return b.String()
 }
 
 // delimiter reads the delimiter after \left, \right or \big: a character,
@@ -636,20 +684,20 @@ func (p *parser) commandNode(name string) (*node, error) {
 	case "emptyset", "varnothing":
 		return &node{kind: "ord", text: "∅", face: FaceAMS}, nil
 	case "text", "textrm", "mathrm", "operatorname", "textit", "mbox", "mathbf", "textbf", "mathit", "mathsf", "mathtt", "mathcal", "mathbb":
-		raw, err := p.rawArgument()
+		text, err := p.textRawArgument()
 		if err != nil {
 			return nil, err
 		}
-		n := &node{kind: "text", text: raw}
+		n := &node{kind: "text", text: text}
 		switch name {
 		case "operatorname":
 			n.kind = "func"
 		case "mathit", "textit":
 			n.italic = true
 		case "mathbb":
-			n.text = mapRunes(raw, blackboard)
+			n.text = mapRunes(text, blackboard)
 		case "mathcal":
-			n.text = mapRunes(raw, calligraphic)
+			n.text = mapRunes(text, calligraphic)
 		}
 		return n, nil
 	case "left":
