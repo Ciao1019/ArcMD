@@ -520,6 +520,15 @@ func hoverFill(t *ui.Theme) ui.Color {
 	return pick(t, black.Alpha(0.045), white.Alpha(0.07))
 }
 
+// captionCloseColors returns the hover/pressed fill and glyph ink for a
+// client-drawn window close button.
+func captionCloseColors(t *ui.Theme, pressed bool) (bg, fg ui.Color) {
+	if pressed {
+		return t.Danger.Alpha(0.82), white
+	}
+	return t.Danger, white
+}
+
 // closedIconAlpha and closedInk dim a pinned document that is closed, as
 // Zen dims an unloaded pinned tab, so the open ones stand out beside them.
 const closedIconAlpha = 0.5
@@ -2551,7 +2560,12 @@ func (a *App) activeLookForBadges(dark bool) spaceLook {
 
 func (a *App) tagBadges(dark bool) [editor.TagPaletteSize]editor.TagBadge {
 	docTh := a.documentTheme(dark)
-	look := a.activeLookForBadges(dark)
+	// Tag colors are baked into shaped text. Follow the paper's unmixed
+	// look so a chrome transition cannot invalidate the editor's layout.
+	look := a.paperLook
+	if len(look.stops) == 0 {
+		look = a.activeLookForBadges(dark)
+	}
 	key := makeTagBadgeCacheKey(look, docTh.Background, docTh.Text, dark)
 	if a.tagBadgeCache.valid && a.tagBadgeCache.key == key {
 		return a.tagBadgeCache.palette

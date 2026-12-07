@@ -65,10 +65,18 @@ func (e *Editor) handleZoomInput(ev ui.InputEvent) bool {
 
 func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string), open func(string)) bool {
 	e.lastInput = ev.Time
-	if e.handleZoomInput(ev) {
+	if e.handleZoomInput(ev) || e.scrollInlineMathSource(ev) {
 		return true
 	}
 	e.sync()
+	if ev.Button == 0 {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			e.pressedCodeID = e.codeCardAt(ev.X, ev.Y)
+		case ui.InputPointerUp:
+			e.pressedCodeID = ""
+		}
+	}
 	if ev.Kind == ui.InputPointerDown && ev.Button == 0 && e.inInlineMathPopover(ev.X, ev.Y) {
 		e.UnmarkText()
 		e.clearBlocks()
@@ -115,7 +123,7 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 			}
 			if e.Anchor == e.Caret && len(e.blocks.ids) == 0 && !e.inSideMargin(ev.X, ev.Y) {
 				if at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y}); ok {
-					if e.clickDisplayMath(ev, at) {
+					if e.clickSourcePreview(ev, at) {
 						return false // The normal context menu still owns the click.
 					}
 					e.UnmarkText()
@@ -154,7 +162,7 @@ func (e *Editor) input(ev ui.InputEvent, read func() string, write func(string),
 		if !ok {
 			return false
 		}
-		if e.clickDisplayMath(ev, at) {
+		if e.clickSourcePreview(ev, at) {
 			return true
 		}
 		if ev.Mods&ui.Cmd != 0 {
@@ -653,8 +661,8 @@ func (e *Editor) key(ev ui.InputEvent, read func() string, write func(string)) b
 		e.reveal, e.vertical = true, false
 		return true
 	case ui.KeyEnter:
-		if mods == 0 && !e.ReadOnly && e.mathPreviewID != "" {
-			e.mathPreviewID, e.reveal = "", true
+		if mods == 0 && !e.ReadOnly && e.sourcePreview.id != "" {
+			e.sourcePreview, e.reveal = sourcePreview{}, true
 			return true
 		}
 		if !e.ReadOnly {
@@ -720,7 +728,7 @@ func (e *Editor) delete(direction int, word, line bool) {
 		e.refused = true
 		return
 	}
-	e.mathPreviewID = ""
+	e.sourcePreview = sourcePreview{}
 	if direction < 0 && !word && !line && (e.rollbackSmartInput() || e.deletePair()) {
 		return
 	}

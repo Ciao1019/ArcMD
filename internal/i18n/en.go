@@ -2919,4 +2919,7 @@ var en = map[string]string{
 	"%d 篇文稿":      "%d docs",
 	"这个文件夹里还没有文稿": "No documents in this folder yet",
 	"新建第一篇文稿":     "Create First Document",
+
+	// Heading links
+	"文档中找不到链接目标：%s": "Link target not found in this document: %s",
 }

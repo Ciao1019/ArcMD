@@ -193,17 +193,16 @@ type spaceHomeState struct {
 	revealLastY      float32
 	revealOverflow   float32
 	revealHeadroom   float32
-
-	morphView     homeMorphView
-	morphGrowing  bool
-	morphAction   homeMorphAction
-	morphMenuIdx  int
-	morphFocus    bool
-	submitPending bool
-	successText   string
-	successAt     time.Time
-	beaverNodAt   time.Time
-	justCaptured  string
+	morphView        homeMorphView
+	morphGrowing     bool
+	morphAction      homeMorphAction
+	morphMenuIdx     int
+	morphFocus       bool
+	submitPending    bool
+	successText      string
+	successAt        time.Time
+	beaverNodAt      time.Time
+	justCaptured     string
 
 	unlinkedOpen bool
 	hoverBarIdx  int
@@ -225,6 +224,7 @@ func (s *spaceHomeState) closeOverlays() {
 		s.morphView = homeMorphFAB
 		s.morphGrowing = false
 	}
+	s.submitPending = false
 	s.unlinkedOpen = false
 	s.submitPending = false
 	s.footprintOpen = false
