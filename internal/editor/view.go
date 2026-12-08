@@ -1705,21 +1705,33 @@ func View(e *Editor, o Options) ui.Element {
 			}
 			return [4]float32{rightReserve, e.minimap.room, e.viewport, hide}
 		}, func([4]float32) { e.minimapView(pane, o.Theme, rightReserve) })
-		type outlinePresentation struct {
-			geometry           [5]float32
-			rev, marks         uint64
+		type outlinePanel struct {
 			mode               outlineMode
 			floating, right    bool
 			height, top, width float32
-			metrics            outlineMetrics
-			count              int
-			dragging, renaming string
+			paneWidth, reserve float32
 		}
-		ui.DynamicOn(func() outlinePresentation {
+		ui.DynamicOn(func() outlinePanel {
 			layoutUpdate.Get()
 			s := &e.outlineState
-			return outlinePresentation{geometry.Get(), s.version, mount.options.BookmarkGeneration, s.mode, s.floating, s.right, e.viewport, s.buttonTop, s.width, s.metrics, len(e.outline), s.dragging, e.bookmarks.renaming}
-		}, func(outlinePresentation) { e.outlineView(pane, reserve, paneWidth) })
+			return outlinePanel{s.mode, s.floating, s.right, e.viewport, s.buttonTop, s.width, paneWidth, reserve}
+		}, func(panel outlinePanel) {
+			e.outlineView(panel.reserve, panel.paneWidth, func() {
+				// Update the entries inside the mounted scroll view. Replacing the
+				// panel here would replay its fade-in on every heading or bookmark edit.
+				type entries struct {
+					rev, marks         uint64
+					metrics            outlineMetrics
+					count              int
+					dragging, renaming string
+				}
+				ui.DynamicOn(func() entries {
+					layoutUpdate.Get()
+					s := &e.outlineState
+					return entries{s.version, mount.options.BookmarkGeneration, s.metrics, len(e.outline), s.dragging, e.bookmarks.renaming}
+				}, func(entries) { e.outlineRows() })
+			})
+		})
 		type countBadge struct {
 			enabled          bool
 			offset           float32

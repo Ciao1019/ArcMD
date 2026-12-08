@@ -114,7 +114,7 @@ type outlineState struct {
 	jump      outlineJump
 	// list is where the entries are scrolled; dragging is the heading
 	// being dragged, whose row is built while it is out of view so that
-	// the drag goes on (outlineList).
+	// the drag goes on (outlineRows).
 	list scrollPosition
 
 	dragging string
@@ -357,7 +357,7 @@ func (e *Editor) stepJump() {
 
 // outlineView draws the collapsed outline's button or the outline; reserve
 // is the room it has beside the page now.
-func (e *Editor) outlineView(pane ui.Element, reserve, paneWidth float32) {
+func (e *Editor) outlineView(reserve, paneWidth float32, entries func()) {
 	s := &e.outlineState
 	if s.mode == outlineOff {
 		s.resizing = false
@@ -444,7 +444,7 @@ func (e *Editor) outlineView(pane ui.Element, reserve, paneWidth float32) {
 		close.OnClick(func() {
 			e.ToggleOutline()
 		})
-		e.outlineList()
+		ui.ScrollView().Key("outline-scroll").Style(style.Grow(1), style.MinHeight(0)).TrackScroll(s.list.Track()).Children(entries)
 	})
 	panel.OnPressOutside(func() {
 		if s.mode == outlineFloating && s.floating {
@@ -543,9 +543,6 @@ func (e *Editor) outlineResizeHandle(paneWidth, reserve func() float32) {
 type outlinePillMatch struct{ ed *Editor }
 type outlineBarMatch struct{ ed *Editor }
 
-// outlineList lists the entries: the section being read in the accent
-// color, a click scrolling to it, a heading dragged onto another moving
-// its section before it.
 func (e *Editor) activeOutlineHeading() int {
 	active := max(0, sort.Search(len(e.outline), func(i int) bool { return e.indexedOutline(i).y > e.Scroll.Y()+96 })-1)
 	if e.outlineState.jump.id != "" {
@@ -559,7 +556,8 @@ func (e *Editor) activeOutlineHeading() int {
 	return active
 }
 
-func (e *Editor) outlineList() {
+// outlineRows builds the visible heading rows followed by the bookmarks.
+func (e *Editor) outlineRows() {
 	c := ui.Current()
 	t := c.Theme()
 	m := e.outlineMetrics()
@@ -597,105 +595,103 @@ func (e *Editor) outlineList() {
 			}
 		}
 	}
-	ui.ScrollView().Key("outline-scroll").Style(style.Grow(1), style.MinHeight(0)).TrackScroll(s.list.Track()).Children(func() {
-		ui.DynamicOn(rowRange, func(span [2]int) {
-			from, to := span[0], span[1]
-			// Keep the offscreen drag source at its original keyed position, with
-			// spacers for everything between it and the visible rows.
-			cursor := 0
-			rows := func(a, z int) {
-				if a >= z {
-					return
+	ui.DynamicOn(rowRange, func(span [2]int) {
+		from, to := span[0], span[1]
+		// Keep the offscreen drag source at its original keyed position, with
+		// spacers for everything between it and the visible rows.
+		cursor := 0
+		rows := func(a, z int) {
+			if a >= z {
+				return
+			}
+			if a > cursor {
+				ui.Box().Key("outline-gap:" + strconv.Itoa(cursor)).Style(style.Height(float32(a-cursor) * m.row))
+			}
+			for i := a; i < z; i++ {
+				item := *e.indexedOutline(i)
+				index := i
+				row := ui.ButtonBase().Key("outline:"+item.id).Style(style.Height(m.row), style.Radius(m.radius), style.Padding(0, 8, 0, 8+float32(min(item.level-top, 4))*m.indent), style.Cursor(style.CursorPointer)).Label(i18n.T("跳到 ") + item.text).Tooltip(item.text).KeepFocus()
+				if item.id != title {
+					row.Drag(outlineDrag{item.id})
 				}
-				if a > cursor {
-					ui.Box().Key("outline-gap:" + strconv.Itoa(cursor)).Style(style.Height(float32(a-cursor) * m.row))
-				}
-				for i := a; i < z; i++ {
-					item := *e.indexedOutline(i)
-					index := i
-					row := ui.ButtonBase().Key("outline:"+item.id).Style(style.Height(m.row), style.Radius(m.radius), style.Padding(0, 8, 0, 8+float32(min(item.level-top, 4))*m.indent), style.Cursor(style.CursorPointer)).Label(i18n.T("跳到 ") + item.text).Tooltip(item.text).KeepFocus()
-					if item.id != title {
-						row.Drag(outlineDrag{item.id})
+				row.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.05))))
+				// A section dragged onto a heading goes before it.
+				over := false
+				row.OnDragOver(func(d outlineDrag, in bool) { over = in && d.id != item.id && item.id != title; row.Repaint() })
+				row.OnDrop(func(d outlineDrag, _ ui.Point) {
+					if d.id != item.id && item.id != title {
+						e.Engine.MoveSection(d.id, item.id)
+						e.sync()
+						e.invalidate()
 					}
-					row.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.05))))
-					// A section dragged onto a heading goes before it.
-					over := false
-					row.OnDragOver(func(d outlineDrag, in bool) { over = in && d.id != item.id && item.id != title; row.Repaint() })
-					row.OnDrop(func(d outlineDrag, _ ui.Point) {
-						if d.id != item.id && item.id != title {
-							e.Engine.MoveSection(d.id, item.id)
-							e.sync()
-							e.invalidate()
+				})
+				row.OnDragging(func(in bool) {
+					if in {
+						s.dragging = item.id
+						row.Style(style.Opacity(.4))
+					} else {
+						s.dragging = ""
+						row.Style(style.Opacity(1))
+					}
+				})
+				row.Draw(func(p *ui.Painter, r ui.Rect) {
+					if over {
+						p.Fill(ui.Rect{X: r.X, Y: r.Y - 1, W: r.W, H: 2}, style.Palette.Accent, 1)
+					}
+				})
+				row.Children(func() {
+					ui.DynamicOn(func() bool { return active.Get() == index }, func(on bool) {
+						color, weight := style.Palette.Text.Alpha(.72), 400
+						if on {
+							color, weight = style.Palette.Accent, e.page.HeadingFontWeight()
 						}
-					})
-					row.OnDragging(func(in bool) {
-						if in {
-							s.dragging = item.id
-							row.Style(style.Opacity(.4))
-						} else {
-							s.dragging = ""
-							row.Style(style.Opacity(1))
-						}
-					})
-					row.Draw(func(p *ui.Painter, r ui.Rect) {
-						if over {
-							p.Fill(ui.Rect{X: r.X, Y: r.Y - 1, W: r.W, H: 2}, style.Palette.Accent, 1)
-						}
-					})
-					row.Children(func() {
-						ui.DynamicOn(func() bool { return active.Get() == index }, func(on bool) {
-							color, weight := style.Palette.Text.Alpha(.72), 400
-							if on {
-								color, weight = style.Palette.Accent, e.page.HeadingFontWeight()
-							}
 
-							if on {
-								slidingPill(outlinePillMatch{e}, style.Palette.Accent.Alpha(0.08), m.radius)
-								ui.Box().Key("active-bar").Style(style.Position(style.Absolute), style.Left(1), style.Top(m.barInset), style.Bottom(m.barInset), style.Width(2.5), style.Radius(1.5), style.Background(style.Palette.Accent), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Match: outlineBarMatch{e}})).PassThrough(true)
+						if on {
+							slidingPill(outlinePillMatch{e}, style.Palette.Accent.Alpha(0.08), m.radius)
+							ui.Box().Key("active-bar").Style(style.Position(style.Absolute), style.Left(1), style.Top(m.barInset), style.Bottom(m.barInset), style.Width(2.5), style.Radius(1.5), style.Background(style.Palette.Accent), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Match: outlineBarMatch{e}})).PassThrough(true)
 
+						}
+						ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start), style.Align(style.Center)).Children(func() {
+							if om := e.outlineMathRow(item, weight); om != nil {
+								ui.Box().Key("outline-math:"+item.id).Style(style.Height(m.row), style.MinWidth(0), style.Shrink(1), style.Grow(1)).
+									Draw(func(p *ui.Painter, r ui.Rect) { e.paintOutlineMath(p, r, om, color, weight, t) })
+							} else {
+								ui.Text(item.text).Style(style.FontSize(m.fontSize), style.FontWeight(style.Weight(weight)), style.TextColor(color), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
 							}
-							ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start), style.Align(style.Center)).Children(func() {
-								if om := e.outlineMathRow(item, weight); om != nil {
-									ui.Box().Key("outline-math:"+item.id).Style(style.Height(m.row), style.MinWidth(0), style.Shrink(1), style.Grow(1)).
-										Draw(func(p *ui.Painter, r ui.Rect) { e.paintOutlineMath(p, r, om, color, weight, t) })
-								} else {
-									ui.Text(item.text).Style(style.FontSize(m.fontSize), style.FontWeight(style.Weight(weight)), style.TextColor(color), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
-								}
-							})
 						})
 					})
-					row.OnClick(func() {
-						y := item.y
-						if index < len(e.outline) && e.outline[index].id == item.id {
-							y = e.indexedOutline(index).y
-						}
-						e.jumpTo(item.id, y)
-					})
-				}
-				cursor = z
+				})
+				row.OnClick(func() {
+					y := item.y
+					if index < len(e.outline) && e.outline[index].id == item.id {
+						y = e.indexedOutline(index).y
+					}
+					e.jumpTo(item.id, y)
+				})
 			}
-			if dragAt >= 0 && dragAt < from {
-				rows(dragAt, dragAt+1)
+			cursor = z
+		}
+		if dragAt >= 0 && dragAt < from {
+			rows(dragAt, dragAt+1)
+		}
+		rows(from, to)
+		if dragAt >= to {
+			rows(dragAt, dragAt+1)
+		}
+		if cursor < len(e.outline) {
+			ui.Box().Key("outline-gap:" + strconv.Itoa(cursor)).Style(style.Height(float32(len(e.outline)-cursor) * m.row))
+		}
+		// Below the last heading: the end of the document.
+		end := ui.Box().Key("outline-end").Style(style.Height(16))
+		over := false
+		end.OnDragOver(func(_ outlineDrag, in bool) { over = in; end.Repaint() })
+		end.OnDrop(func(d outlineDrag, _ ui.Point) { e.Engine.MoveSection(d.id, ""); e.sync(); e.invalidate() })
+		end.Draw(func(p *ui.Painter, r ui.Rect) {
+			if over {
+				p.Fill(ui.Rect{X: r.X, Y: r.Y + 1, W: r.W, H: 2}, style.Palette.Accent, 1)
 			}
-			rows(from, to)
-			if dragAt >= to {
-				rows(dragAt, dragAt+1)
-			}
-			if cursor < len(e.outline) {
-				ui.Box().Key("outline-gap:" + strconv.Itoa(cursor)).Style(style.Height(float32(len(e.outline)-cursor) * m.row))
-			}
-			// Below the last heading: the end of the document.
-			end := ui.Box().Key("outline-end").Style(style.Height(16))
-			over := false
-			end.OnDragOver(func(_ outlineDrag, in bool) { over = in; end.Repaint() })
-			end.OnDrop(func(d outlineDrag, _ ui.Point) { e.Engine.MoveSection(d.id, ""); e.sync(); e.invalidate() })
-			end.Draw(func(p *ui.Painter, r ui.Rect) {
-				if over {
-					p.Fill(ui.Rect{X: r.X, Y: r.Y + 1, W: r.W, H: 2}, style.Palette.Accent, 1)
-				}
-			})
-			e.bookmarkSection()
 		})
+		e.bookmarkSection()
 	})
 }
 
