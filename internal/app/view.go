@@ -472,7 +472,6 @@ func (a *App) peekSidebar() {
 	c := ui.Current()
 	edge := ui.NewSignal(false)
 	panelHover := ui.NewSignal(false)
-	menuActive := ui.NewSignal(false)
 	show := func() float32 {
 		a.watchModel()
 		over := edge.Get() || panelHover.Get()
@@ -481,7 +480,7 @@ func (a *App) peekSidebar() {
 		case a.palette.open || a.settingsOpen:
 			a.peek = false
 			a.peekLeave = time.Time{}
-		case over || menuActive.Get() || a.renaming != "":
+		case over || a.peekMenus > 0 || a.renaming != "":
 			a.peek = true
 			a.peekLeave = time.Time{}
 		case a.peek:
@@ -510,15 +509,9 @@ func (a *App) peekSidebar() {
 
 		panel.Style(style.X(func() float32 { return -(sidebarWidth + 24) * (1 - progress.Get()) })).Hidden(func() bool { return progress.Get() < 0.01 })
 		panel.OnHover(panelHover.Set)
-		// A drawn context menu takes the focus and returns it on dismissal.
-		// Keep its anchor on screen while the pointer is using the menu.
+		// A right-click returns focus to the sidebar when its menu closes.
 		panel.FocusRing(false).OnMenuPress(func(ui.Point) {
 			panel.Focus(ui.FocusOptions{PreventScroll: true})
-			menuActive.Set(true)
-		}).OnFocus(func(focused bool) {
-			if focused {
-				menuActive.Set(false)
-			}
 		})
 		a.observeModel(panel)
 		panel.Children(func() { ui.Show(func() bool { return progress.Get() >= .01 }, func() { a.sidebar(true) }) })

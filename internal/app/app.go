@@ -177,6 +177,7 @@ type App struct {
 	sidebarHidden bool
 	peek          bool
 	peekLeave     time.Time
+	peekMenus     int // mounted root menus in the floating sidebar
 	// renaming is the path of the file or folder whose name is being
 	// edited in the sidebar, and newName the name typed.
 	renaming      string
