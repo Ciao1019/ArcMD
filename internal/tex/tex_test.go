@@ -770,3 +770,71 @@ func TestTagNestingDepthLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestTextCommandEscapes(t *testing.T) {
+	repro := layout(t, `\mathrm{max\_num\_reqs} \times \mathrm{attn\_dp\_size}`)
+	for _, op := range repro.Ops {
+		if op.Error {
+			t.Fatalf("unexpected error op in issue #190 repro: %+v", op)
+		}
+	}
+	if got := texts(repro); strings.Join(got, "|") != "max_num_reqs|×|attn_dp_size" {
+		t.Fatalf("issue #190 repro ops = %q, want [max_num_reqs × attn_dp_size]", got)
+	}
+
+	for _, tc := range []struct {
+		src  string
+		want string
+	}{
+		{`\text{a\_b}`, "a_b"},
+		{`\textrm{a\_b}`, "a_b"},
+		{`\mathrm{a\_b}`, "a_b"},
+		{`\operatorname{max\_val}`, "max_val"},
+		{`\textit{a\_b}`, "a_b"},
+		{`\mbox{a\_b}`, "a_b"},
+		{`\mathbf{a\_b}`, "a_b"},
+		{`\textbf{a\_b}`, "a_b"},
+		{`\mathit{a\_b}`, "a_b"},
+		{`\mathsf{a\_b}`, "a_b"},
+		{`\mathtt{a\_b}`, "a_b"},
+		{`\mathbb{R\_1}`, "ℝ_𝟙"},
+		{`\mathcal{M\_k}`, "ℳ_k"},
+		{`\text{\{a\} \#1 \$2 50\% x\&y a\ b}`, "{a} #1 $2 50% x&y a b"},
+		{`\text{a\\_b}`, `a\\_b`},
+		{`\text{a\\\_b}`, `a\\_b`},
+		{`\text{a\\}`, `a\\`},
+		{`\text{a\foo}`, `a\foo`},
+		{`\mathrm\_`, "_"},
+		{`\mathrm\_x`, "_x"},
+		{`\text\%`, "%"},
+		{`\mathrm\foo`, `\foo`},
+		{`\mathrm\`, `\`},
+		{`a\_b`, "a_b"},
+		{`\text{a & b}`, "a & b"},
+		{`\text{cost 5$}`, "cost 5$"},
+	} {
+		b := layout(t, tc.src)
+		for _, op := range b.Ops {
+			if op.Error {
+				t.Fatalf("%s produced error op: %+v", tc.src, op)
+			}
+		}
+		if got := strings.Join(texts(b), ""); got != tc.want {
+			t.Fatalf("%s: got %q, want %q", tc.src, got, tc.want)
+		}
+	}
+
+	for _, cmd := range []string{`\textit{a\_b}`, `\mathit{a\_b}`} {
+		b := layout(t, cmd)
+		if len(b.Ops) != 1 || !b.Ops[0].Italic {
+			t.Fatalf("%s: expected single italic op, got %+v", cmd, b.Ops)
+		}
+	}
+
+	if _, err := Layout(`\text{a\}`, 20, fixed); err == nil || !strings.Contains(err.Error(), "unbalanced braces") {
+		t.Fatalf("expected unbalanced braces error, got %v", err)
+	}
+	if _, err := Layout(`\mathrm`, 20, fixed); err == nil || !strings.Contains(err.Error(), "missing argument") {
+		t.Fatalf("expected missing argument error, got %v", err)
+	}
+}
