@@ -1081,6 +1081,12 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	if ed.ReadOnly {
 		return
 	}
+	numbering := !ed.Doc.HeadingNumbering
+	numberingLabel := "开启标题编号"
+	if !numbering {
+		numberingLabel = "关闭标题编号"
+	}
+	cmd(i18n.T(numberingLabel), "", after(func() { ed.SetHeadingNumbering(numbering) }))
 	cmd(i18n.T("查找和替换"), a.keyLabel("replace"), func() { ed.OpenFind(true) })
 	for _, n := range []int{500, 1000, 2000, 3000, 5000} {
 		cmd(fmt.Sprintf(i18n.T("字数目标：%d 字"), n), "", after(func() { ed.SetGoal(n) }))

@@ -63,7 +63,7 @@ func (e *Editor) ExportOutlines(tops []float32, paperH, paperMargin float32, pdf
 	out := make([]pdf.OutlineItem, 0, len(e.outline))
 	for i := 0; i < len(e.outline); i++ {
 		it := *e.indexedOutline(i)
-		title := strings.TrimSpace(it.text)
+		title := strings.TrimSpace(e.outlineHeadingLabel(it))
 		if title == "" {
 			continue
 		}
@@ -630,6 +630,18 @@ func (e *Editor) exportVectorMarker(
 	px, py func(float32) float64,
 ) {
 	kind := r.leaf.Block.Kind
+	if kind == "heading" {
+		if number := e.layoutInputs.headingNumbers[r.leaf.Block.ID]; number != "" {
+			if lines := r.layout.Lines(); len(lines) > 0 {
+				x, baseline := headingNumberPosition(r, number, lines[0])
+				font := headingNumberFont(r.size)
+				w, _ := textlayout.ShapeText(number, font.Style(), 0).Size()
+				vp.DrawText(number, px(x), py(baseline), float64(w)*sx, float64(font.Size)*sy,
+					pdf.TextStyle{Family: pdf.FontMono}, pdfRGBA(pg.Marker))
+			}
+		}
+		return
+	}
 	if kind != "bullet" && kind != "numbered" && kind != "task" {
 		return
 	}

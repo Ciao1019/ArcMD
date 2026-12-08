@@ -671,6 +671,9 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 		m.font.Size = baseH * z
 		m.font.LineHeight = []float32{36.4, 30.8, 28, 25.2, 26, 26}[level-1] / baseH
 		m.font.Weight = e.page.HeadingFontWeight()
+		if number := e.layoutInputs.headingNumbers[b.ID]; number != "" {
+			m.left = headingNumberInset(number, m.font.Size)
+		}
 		m.top = []float32{26, 22, 20, 18, 18, 16}[level-1] * z
 		m.bottom = []float32{10, 8, 8, 8, 8, 8}[level-1] * z
 		if len(e.Doc.Blocks) > 0 && e.Doc.Blocks[0].ID == b.ID {

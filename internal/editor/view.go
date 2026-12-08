@@ -2181,6 +2181,7 @@ func (e *Editor) layout(o Options) {
 	for _, item := range e.outline {
 		outlineDigest = fnvMixString(outlineDigest, item.id)
 		outlineDigest = fnvMixString(outlineDigest, item.text)
+		outlineDigest = fnvMixString(outlineDigest, inputs.headingNumbers[item.id])
 		outlineDigest = fnvMixUint64(outlineDigest, uint64(item.level))
 	}
 	if !e.outlineState.hasDigest || e.outlineState.digest != outlineDigest {
@@ -3361,6 +3362,10 @@ func (e *Editor) paintHint(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) {
 // dot, its number, or a task's check box.
 func (e *Editor) paintMarker(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) {
 	kind := r.leaf.Block.Kind
+	if kind == "heading" {
+		e.paintHeadingNumber(p, bounds, r)
+		return
+	}
 	if kind != "bullet" && kind != "numbered" && kind != "task" {
 		return
 	}

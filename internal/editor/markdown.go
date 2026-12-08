@@ -89,7 +89,7 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 		result.ImportSource = source
 	}
 
-	text, rawFM, fm, icon, cover, coverY, goal := splitFrontmatter(source)
+	text, rawFM, fm, icon, cover, coverY, goal, headingNumbering := splitFrontmatter(source)
 	bodyOffset := len(source) - len(text)
 	result.Frontmatter = fm
 	result.Icon = icon
@@ -98,6 +98,7 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 		result.CoverY = coverY
 	}
 	result.Goal = goal
+	result.HeadingNumbering = headingNumbering
 
 	parsed := parser.New(arcmdMarkdownExtensions)
 	parsed.Set(text)
@@ -800,9 +801,11 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 	return outBlocks, chunks
 }
 
-func splitFrontmatter(source string) (body, rawFM, userFM, icon, cover string, coverY float64, goal int) {
+const headingNumberingKey = "arcmd-heading-numbering"
+
+func splitFrontmatter(source string) (body, rawFM, userFM, icon, cover string, coverY float64, goal int, headingNumbering bool) {
 	if !strings.HasPrefix(source, "---\n") && !strings.HasPrefix(source, "---\r\n") {
-		return source, "", "", "", "", 0, 0
+		return source, "", "", "", "", 0, 0, false
 	}
 	lines := strings.SplitAfter(source, "\n")
 	end := len(lines[0])
@@ -818,7 +821,7 @@ func splitFrontmatter(source string) (body, rawFM, userFM, icon, cover string, c
 		fmLines = append(fmLines, strings.TrimRight(line, "\r\n"))
 	}
 	if !closed {
-		return source, "", "", "", "", 0, 0
+		return source, "", "", "", "", 0, 0, false
 	}
 	rawFM = strings.TrimRight(source[:end], "\r\n")
 	body = source[end:]
@@ -857,6 +860,11 @@ func splitFrontmatter(source string) (body, rawFM, userFM, icon, cover string, c
 						goal = g
 						continue
 					}
+				case headingNumberingKey:
+					if val == "true" || val == "false" {
+						headingNumbering = val == "true"
+						continue
+					}
 				}
 			}
 		}
@@ -866,7 +874,7 @@ func splitFrontmatter(source string) (body, rawFM, userFM, icon, cover string, c
 		coverY = parsedCoverY
 	}
 	userFM = strings.TrimRight(strings.Join(kept, "\n"), "\r\n")
-	return body, rawFM, userFM, icon, cover, coverY, goal
+	return body, rawFM, userFM, icon, cover, coverY, goal, headingNumbering
 }
 
 func unquoteYAMLScalar(s string) string {
@@ -911,6 +919,9 @@ func exportFrontmatter(doc *document.Document) string {
 	}
 	if doc.Goal > 0 {
 		lines = append(lines, "goal: "+strconv.Itoa(doc.Goal))
+	}
+	if doc.HeadingNumbering {
+		lines = append(lines, headingNumberingKey+": true")
 	}
 	if strings.TrimSpace(doc.Frontmatter) != "" {
 		lines = append(lines, strings.TrimRight(doc.Frontmatter, "\r\n"))
@@ -3118,7 +3129,8 @@ func exportFreshMarkdown(doc *document.Document) string {
 func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets map[uint64][]int) string {
 	var fm string
 	if doc.Frontmatter == orig.doc.Frontmatter && doc.Icon == orig.doc.Icon &&
-		doc.Cover == orig.doc.Cover && doc.CoverY == orig.doc.CoverY && doc.Goal == orig.doc.Goal {
+		doc.Cover == orig.doc.Cover && doc.CoverY == orig.doc.CoverY && doc.Goal == orig.doc.Goal &&
+		doc.HeadingNumbering == orig.doc.HeadingNumbering {
 		fm = orig.rawFrontmatter
 	} else {
 		fm = exportFrontmatter(doc)
@@ -4923,7 +4935,7 @@ func stripTags(s string) string {
 
 func sameDocumentSemantics(a, b *document.Document) bool {
 	if a.Icon != b.Icon || a.Cover != b.Cover || a.CoverY != b.CoverY ||
-		a.Goal != b.Goal || a.Frontmatter != b.Frontmatter {
+		a.Goal != b.Goal || a.HeadingNumbering != b.HeadingNumbering || a.Frontmatter != b.Frontmatter {
 		return false
 	}
 	return sameBlockSliceSemantics(a.Blocks, b.Blocks)
