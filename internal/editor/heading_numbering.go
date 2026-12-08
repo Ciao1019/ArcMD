@@ -70,17 +70,19 @@ func headingNumberFont(headingSize float32) textlayout.Font {
 	return textlayout.Font{Family: "monospace", Size: headingSize * 0.85, Weight: 500}
 }
 
-func headingNumberPosition(r row, number string, line textlayout.TextLine) (x, baseline float32) {
-	return r.x + line.Rect.X - headingNumberInset(number, r.size), r.y + line.Baseline
+func headingNumberPosition(r row, number string) (x, baseline float32) {
+	lineX, lineBaseline := r.layout.FirstLinePosition()
+	return r.x + lineX - headingNumberInset(number, r.size), r.y + lineBaseline
 }
 
 func (e *Editor) paintHeadingNumber(p *ui.Painter, bounds ui.Rect, r row) {
-	if number := e.layoutInputs.headingNumbers[r.leaf.Block.ID]; number != "" {
-		if lines := r.layout.Lines(); len(lines) > 0 {
-			prefix := textlayout.ShapeText(number, headingNumberFont(r.size).Style(), 0)
-			dx, dy := e.visualOffset(r)
-			x, baseline := headingNumberPosition(r, number, lines[0])
-			prefix.Draw(p, bounds.X+dx+x, bounds.Y+dy+baseline-prefix.Lines()[0].Baseline, e.page.Marker)
-		}
+	number := e.layoutInputs.headingNumbers[r.leaf.Block.ID]
+	if number == "" {
+		return
 	}
+	prefix := e.markerLayout(number, headingNumberFont(r.size))
+	_, prefixBaseline := prefix.FirstLinePosition()
+	x, baseline := headingNumberPosition(r, number)
+	dx, dy := e.visualOffset(r)
+	prefix.Draw(p, bounds.X+dx+x, bounds.Y+dy+baseline-prefixBaseline, e.page.Marker)
 }

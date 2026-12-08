@@ -1,10 +1,99 @@
 package editor
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/pdf"
+	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestCenteredHeadingNumberPaintAndHitTesting(t *testing.T) {
+	e := New("# Title\n\n## Chapter\n\n### Centered heading with words that wrap to the next line")
+	e.SetHeadingNumbering(true)
+	b := e.Doc.Blocks[2]
+	b.Align = "center"
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: c.Size().Get().Width, Theme: c.Theme()})
+	}, 460, 440)
+	tt.Frame()
+	r := *e.indexedRow(e.rowIDs[b.ID])
+	lines := r.layout.Lines()
+	if len(lines) < 2 || lines[0].Rect.X <= 0 {
+		t.Fatalf("expected centered, wrapped text: %+v", lines)
+	}
+	font := headingNumberFont(r.size)
+	marker := e.markerLayouts[markerLayoutKey{"1.1", font}]
+	if marker == nil {
+		t.Fatal("painting did not retain the section number")
+	}
+	x, baseline := headingNumberPosition(r, "1.1")
+	w, _ := marker.Size()
+	first := lines[0]
+	if x+w >= r.x+first.Rect.X || baseline != r.y+first.Baseline {
+		t.Fatalf("marker at (%v, %v) width %v, first line %+v", x, baseline, w, first)
+	}
+	if at, ok := e.IndexForPoint(ui.Point{X: x + w/2, Y: baseline - 1}); !ok || at != r.leaf.Start {
+		t.Fatalf("clicking the number gave offset %d, want start of heading %d", at, r.leaf.Start)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		e.markerLayout("1.1", font).FirstLinePosition()
+		headingNumberPosition(r, "1.1")
+	}); allocs != 0 {
+		t.Fatalf("repainting unchanged marker geometry allocated %v times", allocs)
+	}
+}
+
+func TestWrappedHeadingNumberInVectorPDF(t *testing.T) {
+	const width, height, margin = 420, 480, 104
+	title := strings.TrimSpace(strings.Repeat("Wrapped heading ", 60))
+	e := New("# Title\n\n## Chapter\n\n### " + title)
+	e.SetHeadingNumbering(true)
+	opts := Options{Width: width, Theme: ui.LightTheme()}
+	tops := e.Paginate(opts, height-2*margin)
+	if len(tops) < 2 {
+		t.Fatal("heading should wrap across pages")
+	}
+	var buf bytes.Buffer
+	w := pdf.NewWriter(&buf, "Numbered sections")
+	w.SetOutlines(e.ExportOutlines(tops, height, margin, height))
+	for i, top := range tops {
+		bottom := top + height - 2*margin
+		if i+1 < len(tops) {
+			bottom = tops[i+1]
+		}
+		page := w.NewVectorPage(width, height)
+		e.ExportVectorPage(page, opts, top, bottom, i, len(tops), tops, width, height, margin)
+		if err := w.FinishVectorPage(page); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := pdfdoc.OpenBytes(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Close()
+	roots := doc.Outlines()
+	if len(roots) != 1 || roots[0].Title != "Title" || len(roots[0].Children) != 1 {
+		t.Fatalf("unexpected bookmarks: %+v", roots)
+	}
+	chapter := roots[0].Children[0]
+	if chapter.Title != "1 Chapter" || len(chapter.Children) != 1 || chapter.Children[0].Title != "1.1 "+title {
+		t.Fatalf("unexpected chapter bookmarks: %+v", chapter)
+	}
+	for i := range tops {
+		count := strings.Count(doc.PageText(i), "1.1")
+		if (i == chapter.Children[0].Page && count != 1) || (i != chapter.Children[0].Page && count != 0) {
+			t.Fatalf("first line belongs to page %d, found %d section numbers on page %d", chapter.Children[0].Page, count, i)
+		}
+	}
+}
 
 func TestHeadingNumbersFollowSections(t *testing.T) {
 	const body = "# Title\n\n## Intro\n\n## Method\n\n### Materials\n\n### Tests\n\n##### Samples\n"

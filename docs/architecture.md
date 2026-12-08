@@ -101,7 +101,7 @@ panes. Editor undo history remains in memory only.
 
 The primary file is a standard `.md` Markdown document, edited and autosaved
 directly in place. Rich ArcMD attributes that exceed basic CommonMark—page
-icons, covers and word goals (YAML frontmatter), text colors, highlights and
+icons, covers, word goals and heading numbering (YAML frontmatter), text colors, highlights and
 hand-drawn annotations (`<mark>` / `<span>` with CSS fallbacks and `data-*`
 attributes), `<kbd>` keycaps, inline and block HTML comments, callouts with
 custom emoji (`> [!NOTE]` alerts), disclosures
@@ -110,7 +110,7 @@ spans and cell backgrounds) and multi-column layouts (`<div class="arcmd-columns
 round-trip losslessly through `internal/editor/markdown.go` while degrading
 cleanly in other Markdown readers. Unmodified top-level blocks retain their
 original author Markdown bytes via `ImportSource` chunk matching. Legacy
-`.arcmd` JSON files (format `"arcmd"`, version `9` with v1–v9 migration and
+`.arcmd` JSON files (format `"arcmd"`, version `12` with v1–v11 migration and
 stable block IDs) remain supported in place for backwards compatibility.
 `internal/document` contains
 the model, validation, cloning, structural editing and one shared undo history.

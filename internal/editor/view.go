@@ -61,9 +61,8 @@ const (
 )
 
 type markerLayoutKey struct {
-	label    string
-	font     string
-	fontSize float32
+	label string
+	font  textlayout.Font
 }
 
 type databaseResourceState struct {
@@ -3358,8 +3357,22 @@ func (e *Editor) paintHint(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) {
 	p.RichText(bounds.X+r.x+dx, bounds.Y+r.y+dy+line.Y+(max(line.H, h)-h)/2, 0, span)
 }
 
-// paintMarker draws the marker of a list item before its first line: a
-// dot, its number, or a task's check box.
+func (e *Editor) markerLayout(label string, font textlayout.Font) *textlayout.TextLayout {
+	key := markerLayoutKey{label: label, font: font}
+	if layout := e.markerLayouts[key]; layout != nil {
+		return layout
+	}
+	if e.markerLayouts == nil {
+		e.markerLayouts = make(map[markerLayoutKey]*textlayout.TextLayout, 32)
+	} else if len(e.markerLayouts) >= 256 {
+		clear(e.markerLayouts)
+	}
+	layout := textlayout.ShapeText(label, font.Style(), 0)
+	e.markerLayouts[key] = layout
+	return layout
+}
+
+// paintMarker draws a heading number or list marker before the first line.
 func (e *Editor) paintMarker(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) {
 	kind := r.leaf.Block.Kind
 	if kind == "heading" {
@@ -3411,23 +3424,7 @@ func (e *Editor) paintMarker(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 		if pt := p.Theme(); pt != nil {
 			font = pt.Font
 		}
-		key := markerLayoutKey{label: label, font: font, fontSize: fontSize}
-		l := e.markerLayouts[key]
-		if l == nil {
-			if e.markerLayouts == nil {
-				e.markerLayouts = make(map[markerLayoutKey]*textlayout.TextLayout, 32)
-			} else if len(e.markerLayouts) >= 256 {
-				clear(e.markerLayouts)
-			}
-			var st s.Attr
-			if font != "" {
-				st = s.Of(s.Font(font), s.FontSize(fontSize), s.FontFeatures("tnum"))
-			} else {
-				st = s.Of(s.FontSize(fontSize), s.FontFeatures("tnum"))
-			}
-			l = textlayout.ShapeText(label, st, 0)
-			e.markerLayouts[key] = l
-		}
+		l := e.markerLayout(label, textlayout.Font{Family: font, Size: fontSize, Features: "tnum"})
 		w, h := l.Size()
 		l.Draw(p, x-6*z-w, cy-h/2, fg)
 	case "task":

@@ -27,9 +27,12 @@ import (
 // and footnotes, version 7 hand-drawn text annotations, version 8 toggle
 // blocks and the word goal, version 9 keyboard key marks, version 10 ordered
 // list start numbers, version 11 inline images, image heights, and text block
-// backgrounds. Older documents are read and migrated in memory, and written
-// back as the current version only when edited.
-const CurrentVersion = 11
+// backgrounds, and version 12 per-document heading numbering. Older documents
+// are read and migrated in memory, and written back only when edited.
+const CurrentVersion = 12
+
+// HeadingNumberingKey stores the page's numbering preference in Markdown frontmatter.
+const HeadingNumberingKey = "arcmd-heading-numbering"
 
 // CoverGradients are the covers drawn rather than pictured, as
 // "gradient:name" in Document.Cover.
@@ -509,6 +512,11 @@ func (d *Document) migrate() error {
 	}
 	if d.Version < 11 && v11(d.Blocks) {
 		return errors.New("document: inline images, image heights and block backgrounds require version 11")
+	}
+	// The first implementation of heading numbering wrote numbered v11 files.
+	// Keep those readable along with ordinary v11 documents.
+	if d.Version < 11 && d.HeadingNumbering {
+		return errors.New("document: unsupported heading numbering in this document version")
 	}
 	d.Version = CurrentVersion
 	return nil

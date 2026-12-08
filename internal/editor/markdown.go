@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -801,8 +802,6 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 	return outBlocks, chunks
 }
 
-const headingNumberingKey = "arcmd-heading-numbering"
-
 func splitFrontmatter(source string) (body, rawFM, userFM, icon, cover string, coverY float64, goal int, headingNumbering bool) {
 	if !strings.HasPrefix(source, "---\n") && !strings.HasPrefix(source, "---\r\n") {
 		return source, "", "", "", "", 0, 0, false
@@ -860,11 +859,6 @@ func splitFrontmatter(source string) (body, rawFM, userFM, icon, cover string, c
 						goal = g
 						continue
 					}
-				case headingNumberingKey:
-					if val == "true" || val == "false" {
-						headingNumbering = val == "true"
-						continue
-					}
 				}
 			}
 		}
@@ -874,6 +868,14 @@ func splitFrontmatter(source string) (body, rawFM, userFM, icon, cover string, c
 		coverY = parsedCoverY
 	}
 	userFM = strings.TrimRight(strings.Join(kept, "\n"), "\r\n")
+	if strings.Contains(userFM, document.HeadingNumberingKey) {
+		metadata, _, _, _ := database.SplitFrontmatter("---\n" + userFM + "\n---")
+		if enabled, ok := metadata.Bool(document.HeadingNumberingKey); ok {
+			headingNumbering = enabled
+			metadata.DeleteKeepingComments(document.HeadingNumberingKey)
+			userFM = metadata.Format()
+		}
+	}
 	return body, rawFM, userFM, icon, cover, coverY, goal, headingNumbering
 }
 
@@ -920,16 +922,36 @@ func exportFrontmatter(doc *document.Document) string {
 	if doc.Goal > 0 {
 		lines = append(lines, "goal: "+strconv.Itoa(doc.Goal))
 	}
-	if doc.HeadingNumbering {
-		lines = append(lines, headingNumberingKey+": true")
-	}
 	if strings.TrimSpace(doc.Frontmatter) != "" {
 		lines = append(lines, strings.TrimRight(doc.Frontmatter, "\r\n"))
 	}
-	if len(lines) == 0 {
-		return ""
+	var fm string
+	if len(lines) > 0 {
+		fm = "---\n" + strings.Join(lines, "\n") + "\n---"
 	}
-	return "---\n" + strings.Join(lines, "\n") + "\n---"
+	if doc.HeadingNumbering || strings.Contains(doc.Frontmatter, document.HeadingNumberingKey) {
+		fm = strings.TrimRight(updateNumberingMarkdown(fm, doc.HeadingNumbering), "\r\n")
+	}
+	return fm
+}
+
+// Only the reserved entry is owned by the numbering command. Updating the
+// original mapping keeps unrelated page settings and user metadata verbatim.
+func updateNumberingMarkdown(source string, enabled bool) string {
+	if enabled && (strings.HasPrefix(source, "\n") || strings.HasPrefix(source, "\r\n")) {
+		// Reserve the blank separator consumed by SplitFrontmatter, so removing
+		// this new frontmatter later restores all the body's leading blank lines.
+		source = "\n" + source
+	}
+	return database.ApplyFrontmatter(source, func(fm *database.FrontmatterDoc) {
+		if _, valid := fm.Bool(document.HeadingNumberingKey); !enabled && !valid {
+			return // Preserve an unrecognized value until numbering is enabled.
+		}
+		fm.DeleteKeepingComments(document.HeadingNumberingKey)
+		if enabled {
+			fm.Set(document.HeadingNumberingKey, database.FMValue{Kind: database.FMBool, Bool: true})
+		}
+	})
 }
 
 func parseMarkdownImageAlt(alt string) (string, float32) {
@@ -3129,9 +3151,14 @@ func exportFreshMarkdown(doc *document.Document) string {
 func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets map[uint64][]int) string {
 	var fm string
 	if doc.Frontmatter == orig.doc.Frontmatter && doc.Icon == orig.doc.Icon &&
-		doc.Cover == orig.doc.Cover && doc.CoverY == orig.doc.CoverY && doc.Goal == orig.doc.Goal &&
-		doc.HeadingNumbering == orig.doc.HeadingNumbering {
+		doc.Cover == orig.doc.Cover && doc.CoverY == orig.doc.CoverY && doc.Goal == orig.doc.Goal {
 		fm = orig.rawFrontmatter
+		if doc.HeadingNumbering != orig.doc.HeadingNumbering {
+			if sameBlockSliceSemantics(doc.Blocks, orig.doc.Blocks) {
+				return ensureTrailingNewline(updateNumberingMarkdown(doc.ImportSource, doc.HeadingNumbering))
+			}
+			fm = strings.TrimRight(updateNumberingMarkdown(fm, doc.HeadingNumbering), "\r\n")
+		}
 	} else {
 		fm = exportFrontmatter(doc)
 	}

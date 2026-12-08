@@ -1,12 +1,30 @@
 package app
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/vault"
 )
+
+func TestHeadingNumberingSnapshot(t *testing.T) {
+	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render numbered headings")
+	a, tt := newTestApp(t)
+	const note = "---\narcmd-heading-numbering: true\n---\n\n# 实验记录\n\n## 目的\n\n## 方法\n\n### 材料\n\n### 测试\n\n#### 样本\n"
+	if err := vault.Write(root(a), "实验记录.md", note); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("实验记录.md")
+	tt.Resize(1360, 860)
+	settle(tt)
+	if !tt.HasText("2.2.1 样本") {
+		t.Fatalf("missing nested heading: %v", tt.Texts())
+	}
+	savePNG(t, filepath.Join(dir, "heading-numbering.png"), tt)
+}
 
 func TestHeadingNumberingCommandPersistsPerDocument(t *testing.T) {
 	a, tt := newTestApp(t)
