@@ -20,7 +20,7 @@ cmd/arcmd ──▶ internal/app ──▶ internal/space       spaces and space
     ├──▶ internal/clipper      browser Web Clipper Native Messaging framing, host manifests & image validation
     ├──▶ internal/sysproxy     system proxy auto-detection for HTTP transports
     ▼
-github.com/egoist/mygo v1.0.0-beta.4 (mygo, ui)
+github.com/egoist/mygo (mygo, ui)
 ```
 
 The domain packages never import MyGo, so they test without a window and serve

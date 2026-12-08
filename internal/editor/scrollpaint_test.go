@@ -12,6 +12,43 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestMouseWheelLeavesDocumentEdges(t *testing.T) {
+	for _, pages := range []struct {
+		name       string
+		paragraphs int
+	}{
+		{"ordinary", 60},
+		{"virtualized", virtualizeLeafThreshold + 40},
+	} {
+		t.Run(pages.name, func(t *testing.T) {
+			e, tt := newTester(strings.Repeat("A line of text.\n\n", pages.paragraphs))
+			at := ui.Point{X: 350, Y: 290}
+			tt.MoveTo(at)
+			for _, inward := range []float32{99, -99} {
+				edge := float32(0)
+				if inward < 0 {
+					edge = e.Scroll.MaxY()
+				}
+				tt.Scroll(at, 0, edge-e.Scroll.Y())
+				for range 3 {
+					tt.Wheel(at, 0, -inward, false, 0)
+				}
+				if y := e.Scroll.Y(); y != edge {
+					t.Fatalf("outward notches moved the document from %v to %v", edge, y)
+				}
+				tt.Wheel(at, 0, inward, false, 0)
+				if y := e.Scroll.Y(); (y-edge)*inward <= 0 {
+					t.Fatalf("first inward notch from %v reached %v on the next frame", edge, y)
+				}
+				tt.Advance(time.Second)
+				if y := e.Scroll.Y(); abs32(y-(edge+inward)) > 1 {
+					t.Fatalf("inward notch from %v settled at %v, want %v", edge, y, edge+inward)
+				}
+			}
+		})
+	}
+}
+
 func TestWheelPaintsDestinationOnFirstFrame(t *testing.T) {
 	for _, count := range []int{140, virtualizeLeafThreshold + 100} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
