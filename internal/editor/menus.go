@@ -79,6 +79,7 @@ var insertions = []insertion{
 	{name: "流程图", kind: "mermaid-flow", search: "mermaid flowchart graph diagram liuchengtu lct", icon: iconWorkflow, tint: "teal", md: "```mermaid", category: "diagrams"},
 	{name: "时序图", kind: "mermaid-seq", search: "mermaid sequence diagram shixutu sxt", icon: iconSequence, tint: "teal", category: "diagrams"},
 	{name: "状态图", kind: "mermaid-state", search: "mermaid state statediagram diagram zhuangtaitu ztt", icon: iconState, tint: "teal", category: "diagrams"},
+	{name: "时间线图", kind: "mermaid-timeline", search: "mermaid timeline diagram shijianxian sjx shijianxiantu sjxt", icon: iconTimeline, tint: "teal", category: "diagrams"},
 	{name: "手绘白板", kind: "whiteboard", search: "whiteboard excalidraw sketch canvas draw baiban bb shouhui sh", icon: iconWhiteboard, tint: "indigo", md: "```excalidraw", category: "diagrams"},
 	{name: "关联数据库视图", kind: "db-link", search: "database linked view db guanlianshitu glst shujuku sjk", icon: iconDatabase, tint: "blue", md: "<!-- arcmd-db:view -->", category: "database"},
 	{name: "内嵌数据库", kind: "db-new", search: "database embed inline db neiqianshujuku nqsjk", icon: iconDatabase, tint: "teal", category: "database"},
@@ -123,6 +124,7 @@ var (
 			{kind: "mermaid-flow"},
 			{kind: "mermaid-seq"},
 			{kind: "mermaid-state"},
+			{kind: "mermaid-timeline"},
 			{kind: "whiteboard"},
 		},
 		"database": {
@@ -364,8 +366,8 @@ func (e *Editor) glassMenuRow(key string, icon *ui.SVG, iconTint mygostyle.Color
 			case opts.danger:
 				fg, ic = pal.dangerInk, pal.dangerInk
 			case hi:
-				row.Style(mygostyle.Background(pal.accent))
-				fg, ic, mut, checkCol = pal.onAccent, pal.onAccent, pal.onAccentMuted, pal.onAccent
+				row.Style(mygostyle.Background(pal.highlight))
+				fg, ic, mut, checkCol = pal.onHighlight, pal.onHighlight, pal.onHighlightMuted, pal.onHighlight
 			case opts.checked && iconTint.A == 0:
 				ic = pal.accent
 			}
@@ -400,11 +402,11 @@ func (e *Editor) gridCell(key string, it insertion, selected, active, pointerAcc
 			color := pal.icon
 			switch {
 			case selected:
-				cell.Style(mygostyle.Background(pal.accent))
-				color = pal.onAccent
+				cell.Style(mygostyle.Background(pal.highlight))
+				color = pal.onHighlight
 			case pointerAccent && in:
-				cell.Style(mygostyle.Background(pal.accent))
-				color = pal.onAccent
+				cell.Style(mygostyle.Background(pal.highlight))
+				color = pal.onHighlight
 			case active:
 				cell.Style(mygostyle.Background(pal.quickActiveBg))
 				color = pal.quickActiveInk
@@ -540,7 +542,7 @@ func (e *Editor) slashQuickButton(key string, it insertion, selected bool, pal g
 	btn := ui.ButtonBase().Key(key).Style(mygostyle.Width(34), mygostyle.Height(28)).Style(mygostyle.Radius(contextRowRadius), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(it.label()).Tooltip(it.tooltip()).KeepFocus()
 	ic := pal.icon
 	if selected {
-		ic = pal.onAccent
+		ic = pal.onHighlight
 	}
 	btn.Children(func() {
 		ui.Icon(it.icon).Style(mygostyle.FontSize(16), mygostyle.TextColor(ic))
@@ -561,7 +563,7 @@ func (e *Editor) slashMenuRow(key string, icon *ui.SVG, iconTint mygostyle.Color
 		ic = pal.icon
 	}
 	if selected && !dimmed {
-		fg, ic, mut = pal.onAccent, pal.onAccent, pal.onAccentMuted
+		fg, ic, mut = pal.onHighlight, pal.onHighlight, pal.onHighlightMuted
 	}
 	row.Children(func() {
 		ui.Row().Style(mygostyle.Grow(1), mygostyle.Gap(10), mygostyle.Align(mygostyle.Center), mygostyle.MinWidth(0)).Children(func() {
@@ -606,7 +608,7 @@ func (e *Editor) slashMenu(surface ui.Element) {
 		e.slashSubIndex = len(activeSub.items) - 1
 	}
 
-	windowW, windowH := c.Size().Get().Width, c.Size().Get().Height
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	var naturalH float32
 	if filtered {
 		naturalH = min(float32(slashMaxH), float32(max(1, len(entries)))*(contextRowHeight+2)+12)
@@ -616,7 +618,7 @@ func (e *Editor) slashMenu(surface ui.Element) {
 	anchor := ui.Rect{X: bounds.X + caret.X, Y: bounds.Y + caret.Y, W: caret.W, H: caret.H}
 	x, y, maxH := placeMenu(anchor, menuWidth, naturalH, 4, windowW, windowH)
 
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).PassThrough(true).OnPressOutside(func() {
 			if e.slashSub != "" {
 				e.resetSlashSub()
@@ -630,7 +632,7 @@ func (e *Editor) slashMenu(surface ui.Element) {
 
 			var pal glassMenuPalette
 			panel, pal := e.glassPopover(menu, func(pt *ui.Painter, r ui.Rect) {
-				tgt := mainFrame.resolveTarget(r, subHasHi, pal.accent, pal.dangerFill, mygostyle.Palette.SurfaceHover)
+				tgt := mainFrame.resolveTarget(r, subHasHi, pal.highlight, pal.dangerFill, pal.parentHover)
 				paintGlassMenuPill(pt, r, contextMenuRadius, mainPill, tgt)
 			})
 
@@ -791,7 +793,7 @@ func (e *Editor) slashMenu(surface ui.Element) {
 				subFrame := &glassMenuPanelFrame{level: 1}
 				subPill := &e.slashSubPill
 				subPanel, _ := e.glassPopover(subMenu, func(pt *ui.Painter, r ui.Rect) {
-					tgt := subFrame.resolveTarget(r, false, pal.accent, pal.dangerFill, mygostyle.Palette.SurfaceHover)
+					tgt := subFrame.resolveTarget(r, false, pal.highlight, pal.dangerFill, pal.parentHover)
 					paintGlassMenuPill(pt, r, contextMenuRadius, subPill, tgt)
 				})
 				subPanel.Children(func() {
@@ -966,7 +968,7 @@ func turnItems(b *document.Block) []insertion {
 	}
 	for _, it := range insertions {
 		switch {
-		case it.kind == "rule" || it.kind == "table" || it.kind == "columns" || it.kind == "image" || it.kind == "pdf" || it.kind == "mermaid-flow" || it.kind == "mermaid-seq" || it.kind == "mermaid-state" || it.kind == "whiteboard" || it.kind == "db-link" || it.kind == "db-new":
+		case it.kind == "rule" || it.kind == "table" || it.kind == "columns" || it.kind == "image" || it.kind == "pdf" || it.kind == "mermaid-flow" || it.kind == "mermaid-seq" || it.kind == "mermaid-state" || it.kind == "mermaid-timeline" || it.kind == "whiteboard" || it.kind == "db-link" || it.kind == "db-new":
 		case b.Kind == "code" && it.kind == "callout":
 		case b.Kind == "callout" && (it.kind == "code" || it.kind == "quote"):
 		default:
@@ -1000,6 +1002,9 @@ func (e *Editor) blockMenuHeight(b *document.Block) float32 {
 	}
 	if isNormalCodeBlock(b) {
 		h += 68
+		if CanFormatCodeLanguage(b.Language) && strings.TrimSpace(b.Text()) != "" {
+			h += 34
+		}
 		if idx, ok := e.rowIDs[b.ID]; ok && !b.Folded && e.indexedRow(idx).codeExpandable {
 			h += 34
 		}
@@ -1056,7 +1061,7 @@ func (e *Editor) blockMenu(surface ui.Element) {
 	done := func() { e.menuOpen, e.menuSub = false, ""; e.Focus(); e.sync() }
 	act := func(run func()) func() { return func() { run(); done() } }
 
-	windowW, windowH := c.Size().Get().Width, c.Size().Get().Height
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	anchor := ui.Rect{
 		X: bounds.X + handle.rect.X,
 		Y: bounds.Y + handle.rect.Y + e.ownerVisualDY(handle.id),
@@ -1064,7 +1069,7 @@ func (e *Editor) blockMenu(surface ui.Element) {
 		H: handle.rect.H,
 	}
 	x, y, maxH := placeMenu(anchor, menuWidth, e.blockMenuHeight(b), 4, windowW, windowH)
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).PassThrough(true).OnPressOutside(func() { e.menuOpen = false; e.menuSub = ""; e.invalidate() }).Children(func() {
 			menu := ui.Column().Key("block-menu").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(menuWidth))
 			panel, pal := e.glassPopover(menu)
@@ -1118,6 +1123,11 @@ func (e *Editor) blockMenu(surface ui.Element) {
 							hover(e.glassMenuRow("bm-wrap", iconWrapText, mygostyle.Color{}, i18n.T("自动换行"), "", glassRowOpts{checked: !e.isCodeNoWrap(b)}, pal), "").OnClick(func() {
 								act(func() { e.ToggleCodeWrap(id) })()
 							})
+							if CanFormatCodeLanguage(b.Language) && strings.TrimSpace(b.Text()) != "" {
+								hover(e.glassMenuRow("bm-format", iconSparkles, mygostyle.Color{}, i18n.T("格式化代码"), "", glassRowOpts{}, pal), "").OnClick(func() {
+									act(func() { e.FormatCodeBlock(id) })()
+								})
+							}
 							if idx, ok := e.rowIDs[id]; ok && !b.Folded && e.indexedRow(idx).codeExpandable {
 								label := i18n.T("收起代码")
 								if e.indexedRow(idx).codeCompact {
@@ -1326,7 +1336,7 @@ func (e *Editor) selectionBar(surface ui.Element) {
 	bounds := surface.Bounds()
 	width, height := float32(422), float32(42)
 
-	windowW, windowH := c.Size().Get().Width, c.Size().Get().Height
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	x := max(8, min(bounds.X+first.X-12, windowW-width-12))
 	if first.Y == last.Y {
 		// One line: centered over it, but not left of the text column,
@@ -1346,30 +1356,32 @@ func (e *Editor) selectionBar(surface ui.Element) {
 	}
 	leaf := e.Engine.LeafAt(e.Caret)
 	style := e.Engine.CurrentStyle()
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		bar := ui.Row().Key("selection-bar").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Height(height), mygostyle.Padding(0, 8, 0, 8), mygostyle.Gap(8), mygostyle.Align(mygostyle.Center))
 
 		e.popover(bar).Children(func() {
-			drop := func(key, tip string, icon *ui.SVG, open *bool, build func(m *ui.Menu)) {
+			drop := func(key, tip string, icon *ui.SVG, open *bool, build func(m *PopupMenu)) {
 				was := *open
-				b := ui.ButtonBase().Key(key).Style(mygostyle.Width(44), mygostyle.Height(24)).Style(mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip).KeepFocus()
+				shown := ui.NewSignal(was)
+				parts := ui.MenuBase(shown)
+				b := parts.Trigger
+				b.Key(key).Style(mygostyle.Width(44), mygostyle.Height(24)).Style(mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip).KeepFocus()
 				b.Style(mygostyle.Hover(mygostyle.Background(e.page.Hover)))
 				if was {
 					b.Style(mygostyle.Background(e.page.Hover))
 				}
-				shown := ui.NewSignal(was)
+				opts := GlassPopoverMenuButtonOptions(c.Theme(), e.page, ui.PopoverMenuButtonOptions{Open: shown})
+				GlassPopupPage(parts, opts, func() Page { return e.page }, nil, nil, build)
 				ui.Watch(shown.Get, func(on, prev bool) {
 					*open = on
 					if on && !prev {
 						DismissNativeIME()
 						e.annotatePanel = false
 					}
-					if !on && prev && b.Focused() {
+					if !on && prev && !e.focused {
 						surface.Focus(ui.FocusOptions{PreventScroll: true})
 					}
 				})
-				opts := GlassPopoverMenuButtonOptions(c.Theme(), e.page, ui.PopoverMenuButtonOptions{Open: shown})
-				b.PopoverMenuButton(build, opts)
 				b.Children(func() {
 					ui.Row().Style(mygostyle.Grow(1), mygostyle.Gap(6), mygostyle.Justify(mygostyle.Center), mygostyle.Align(mygostyle.Center)).Children(func() {
 						ui.Icon(icon).Style(mygostyle.FontSize(18), mygostyle.TextColor(e.page.CodeText))
@@ -1380,9 +1392,9 @@ func (e *Editor) selectionBar(surface ui.Element) {
 			sep := func() {
 				ui.Box().Style(mygostyle.Width(1), mygostyle.Height(20)).Style(mygostyle.Background(mygostyle.Palette.Border))
 			}
-			drop("float:turn", i18n.T("转换为"), kindIcon(leaf.Block), &e.selTurnOpen, func(m *ui.Menu) {
+			drop("float:turn", i18n.T("转换为"), kindIcon(leaf.Block), &e.selTurnOpen, func(m *PopupMenu) {
 				for _, it := range turnItems(leaf.Block) {
-					m.Item(it.label()).Checked(sameKind(leaf.Block, it)).OnClick(func() {
+					GlassChoiceItem(m, it.label(), sameKind(leaf.Block, it)).OnClick(func() {
 						e.insertItem(it)
 					})
 				}
@@ -1392,9 +1404,9 @@ func (e *Editor) selectionBar(surface ui.Element) {
 			if align == nil {
 				align = iconAlignLeft
 			}
-			drop("float:align", i18n.T("对齐方式"), align, &e.selAlignOpen, func(m *ui.Menu) {
+			drop("float:align", i18n.T("对齐方式"), align, &e.selAlignOpen, func(m *PopupMenu) {
 				for _, a := range []struct{ name, value string }{{i18n.T("左对齐"), "left"}, {i18n.T("居中对齐"), "center"}, {i18n.T("右对齐"), "right"}} {
-					m.Item(a.name).Checked(leaf.Block.Align == a.value || a.value == "left" && leaf.Block.Align == "").OnClick(func() {
+					GlassChoiceItem(m, a.name, leaf.Block.Align == a.value || a.value == "left" && leaf.Block.Align == "").OnClick(func() {
 						e.Engine.Align(a.value)
 						e.Focus()
 					})
@@ -1533,7 +1545,7 @@ func (e *Editor) blocksMenu(surface ui.Element, handle *blockHandle) {
 		menuH += 34
 	}
 
-	windowW, windowH := c.Size().Get().Width, c.Size().Get().Height
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	anchor := ui.Rect{
 		X: bounds.X + handle.rect.X,
 		Y: bounds.Y + handle.rect.Y + e.ownerVisualDY(handle.id),
@@ -1541,7 +1553,7 @@ func (e *Editor) blocksMenu(surface ui.Element, handle *blockHandle) {
 		H: handle.rect.H,
 	}
 	x, y, maxH := placeMenu(anchor, menuWidth, menuH, 4, windowW, windowH)
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).PassThrough(true).OnPressOutside(func() { e.menuOpen = false; e.menuSub = ""; e.invalidate() }).Children(func() {
 			menu := ui.Column().Key("blocks-menu").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(menuWidth))
 			panel, pal := e.glassPopover(menu)

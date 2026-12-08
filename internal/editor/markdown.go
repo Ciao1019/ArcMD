@@ -625,7 +625,7 @@ func insertBlankParagraphsBetween(blocks []*document.Block, spanStart, spanEnd m
 			e = spanEnd[blocks[j]]
 		}
 		if blocks[i].Kind == "toggle" {
-			for j+1 < len(blocks) && blocks[j+1].Kind != "heading" && blocks[j+1].Indent > blocks[i].Indent {
+			for j+1 < len(blocks) && blocks[j+1].Indent > blocks[i].Indent {
 				j++
 				if endJ := spanEnd[blocks[j]]; endJ > e {
 					e = endJ
@@ -709,7 +709,7 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 		}
 		// A toggle's span extends through its indented body blocks.
 		if blocks[i].Kind == "toggle" {
-			for j+1 < len(blocks) && blocks[j+1].Kind != "heading" && blocks[j+1].Indent > blocks[i].Indent {
+			for j+1 < len(blocks) && blocks[j+1].Indent > blocks[i].Indent {
 				j++
 				if endJ := spanEnd[blocks[j]]; endJ > e {
 					e = endJ
@@ -3208,7 +3208,7 @@ func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets
 			}
 			// Do not reuse a toggle chunk if new indented blocks were added right after it.
 			if blocks[i].Kind == "toggle" && i+spanLen < len(blocks) &&
-				blocks[i+spanLen].Kind != "heading" && blocks[i+spanLen].Indent > blocks[i].Indent {
+				blocks[i+spanLen].Indent > blocks[i].Indent {
 				continue
 			}
 			if sameBlockSliceSemantics(blocks[i:i+spanLen], orig.doc.Blocks[ch.from:ch.to]) {
@@ -3461,7 +3461,7 @@ func renderSingleMarkdownItem(blocks []*document.Block, i int, numberedSeq, list
 	switch b.Kind {
 	case "toggle":
 		var body []*document.Block
-		for i+consumed < len(blocks) && blocks[i+consumed].Kind != "heading" && blocks[i+consumed].Indent > b.Indent {
+		for i+consumed < len(blocks) && blocks[i+consumed].Indent > b.Indent {
 			inner := *blocks[i+consumed]
 			inner.Indent -= b.Indent + 1
 			body = append(body, &inner)

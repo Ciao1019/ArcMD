@@ -581,7 +581,7 @@ func (a *App) previewRect() ui.Rect {
 	c := ui.Current()
 	p := &a.preview
 
-	wh := c.Size().Get().Height
+	wh := c.Size().Peek().Height
 	h := a.previewHeight()
 	r := p.shown.anchor
 	x := r.X + r.W + rowInset + previewGap

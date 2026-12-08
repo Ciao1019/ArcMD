@@ -53,7 +53,8 @@ type inlineObject struct {
 
 type textLayout struct {
 	*textlayout.TextLayout
-	objects []inlineObject
+	objects   []inlineObject
+	hasImages bool
 }
 
 func inlineTokens(s string) []inlineToken {
@@ -430,6 +431,7 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font textlayout
 					label:      chip,
 					scale:      1,
 				})
+				l.hasImages = true
 			}
 			runOff += n
 		}
@@ -798,7 +800,7 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 			}
 			dst := ui.Rect{X: ox, Y: oy + padY, W: o.rect.W, H: max(1, o.rect.H-2*padY)}
 			if bitmap := o.imageRes.BitmapFor(t.Dark); bitmap != nil {
-				if !e.printing && !e.reduceMotion && dst.Y+dst.H > bounds.Y+e.Scroll.Y() && dst.Y < bounds.Y+e.Scroll.Y()+e.viewport {
+				if !e.printing && !e.reduceMotion && !e.windowInactive && dst.Y+dst.H > bounds.Y+e.Scroll.Y() && dst.Y < bounds.Y+e.Scroll.Y()+e.viewport {
 					frame, next := o.imageRes.frameAt(p.Now())
 					if next > 0 {
 						bitmap = frame

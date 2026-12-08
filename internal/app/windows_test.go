@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -124,5 +125,48 @@ func TestMacOSMainWindowCloseHidesInsteadOfQuitting(t *testing.T) {
 	a.quitting = true
 	if !a.closeMain(mw, "darwin") {
 		t.Fatal("expected darwin closeMain during ⌘Q quit to allow window close")
+	}
+}
+
+func TestWindowViewReactivityAndMainTimers(t *testing.T) {
+	a, tt := newTestApp(t)
+	var view func()
+	var closeFn func() bool
+	a.newWindow = func(title string, v func(), cl func() bool) windowHandle {
+		view = v
+		closeFn = cl
+		return &fakeWindow{}
+	}
+	tt.Frame()
+	openSample(t, a, "Essay.arcmd", writingSample)
+	a.openInWindow(a.state.ActiveSpace(), "Essay.arcmd")
+	wt := ui.NewTester(view, 900, 640)
+	wt.Frame()
+
+	// 1. Dark mode and titlebar insets applied after mount take effect reactively.
+	lightPixel := wt.Image().RGBAAt(20, 300)
+	wt.SetDark(true)
+	wt.SetTitleBar(ui.TitleBar{Height: 44, Left: 78})
+	wt.Frame()
+	darkPixel := wt.Image().RGBAAt(20, 300)
+	if darkPixel == lightPixel || darkPixel.R > 80 {
+		t.Fatalf("expected dark background after SetDark(true), light=%+v dark=%+v", lightPixel, darkPixel)
+	}
+	titleR, ok := wt.Find("Essay")
+	if !ok || titleR.X < 78 {
+		t.Fatalf("expected Essay title clear of left titlebar inset (>=78), got ok=%v rect=%+v", ok, titleR)
+	}
+
+	// 2. Closing secondary window leaves main window's wakeModelAfter functional.
+	wt.Frame()
+	revBefore := a.modelRevision.Peek()
+	a.wakeModelAfter(100 * time.Millisecond)
+	if !closeFn() {
+		t.Fatal("expected secondary window close to succeed")
+	}
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if a.modelRevision.Peek() == revBefore {
+		t.Fatalf("expected main window wakeModelAfter timer to advance modelRevision after secondary window closed (stayed %d)", revBefore)
 	}
 }

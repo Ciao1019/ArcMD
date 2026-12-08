@@ -591,7 +591,7 @@ func relationCellPopover(
 						rc := cand
 						linked := slices.ContainsFunc(items, func(s string) bool { return strings.EqualFold(s, rc.Ref) })
 						row := ui.Row().Key(fmt.Sprintf("rc:%d:%s", i, rc.Ref)).Style(style.Height(30), style.Padding(0, 8), style.Radius(6), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).
-							Role(ui.RoleOption).Selected(linked).Label(rc.Title)
+							Role(ui.RoleOption).AccessSelected(linked).Label(rc.Title)
 						row.Style(style.Hover(style.Background(pal.RowHover)))
 						row.Children(func() {
 							if rc.Icon != "" {

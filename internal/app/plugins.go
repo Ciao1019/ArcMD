@@ -630,7 +630,7 @@ func (a *App) installedPluginCard(p *plugin.Installed) {
 				ui.Text(i18n.T("已停用")).Style(style.FontSize(12), style.TextColor(ink.Alpha(0.45)))
 			}
 			ui.Spacer()
-			a.menuButton(iconButton("menu-"+m.ID, iconEllipsis, name+i18n.T(" 的菜单"), i18n.T("更多"), false).Style(style.Width(28), style.Height(28)),
+			a.iconMenuButton("menu-"+m.ID, iconEllipsis, name+i18n.T(" 的菜单"), i18n.T("更多"), false,
 				func(menu *editor.PopupMenu) {
 					if p.Enabled {
 						for _, pc := range m.Contributes.Commands {
@@ -652,7 +652,7 @@ func (a *App) installedPluginCard(p *plugin.Installed) {
 					menuDangerItem(menu, iconTrash, i18n.T("卸载插件")).OnClick(func() {
 						a.uninstallPlugin(m.ID)
 					})
-				})
+				}).Style(style.Width(28), style.Height(28))
 		})
 	})
 }
@@ -1184,26 +1184,31 @@ func (a *App) pluginSettingsView() {
 			})
 
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-				for _, pc := range m.Contributes.Commands {
-					if !pc.InSettings {
-						continue
+				ui.DynamicOn(func() [2]bool {
+					a.watchModel()
+					return [2]bool{st.busy, p.Enabled}
+				}, func([2]bool) {
+					for _, pc := range m.Contributes.Commands {
+						if !pc.InSettings {
+							continue
+						}
+						cmd := pc
+						label := i18n.T(shortCommandLabel(m.Name, cmd.Title))
+						if cmd.Primary {
+							a.button("cmd-"+cmd.ID, label, sbtnPrimary, st.busy || !p.Enabled).OnClick(func() {
+								a.savePendingPluginSecrets()
+								a.savePluginSettings()
+								a.runPluginCommand(p, cmd.ID, nil, false)
+							})
+						} else {
+							a.button("cmd-"+cmd.ID, label, sbtnSecondary, st.busy || !p.Enabled).OnClick(func() {
+								a.savePendingPluginSecrets()
+								a.savePluginSettings()
+								a.runPluginCommand(p, cmd.ID, nil, false)
+							})
+						}
 					}
-					cmd := pc
-					label := i18n.T(shortCommandLabel(m.Name, cmd.Title))
-					if cmd.Primary {
-						a.button("cmd-"+cmd.ID, label, sbtnPrimary, st.busy || !p.Enabled).OnClick(func() {
-							a.savePendingPluginSecrets()
-							a.savePluginSettings()
-							a.runPluginCommand(p, cmd.ID, nil, false)
-						})
-					} else {
-						a.button("cmd-"+cmd.ID, label, sbtnSecondary, st.busy || !p.Enabled).OnClick(func() {
-							a.savePendingPluginSecrets()
-							a.savePluginSettings()
-							a.runPluginCommand(p, cmd.ID, nil, false)
-						})
-					}
-				}
+				})
 				ui.Spacer()
 				a.button("done", i18n.T("完成"), sbtnSecondary, false).OnClick(func() {
 					a.savePendingPluginSecrets()

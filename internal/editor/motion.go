@@ -59,6 +59,7 @@ type motionState struct {
 	wasDim     bool
 	at         time.Time
 	doc        *document.Document
+	revision   uint64
 	width      float32
 	padding    float32
 	bodyWidth  float32
@@ -211,10 +212,12 @@ func (e *Editor) updateMotion(now time.Time, o Options) {
 		}
 		e.recordCalloutColors(true, 1)
 		e.recordCodeCards(true, 0, 1, 1)
-		e.recordTableRowAnchors(true, 1)
-		e.recordTableColAnchors(true, 1)
+		e.recordTableRowAnchors(true, false, 1)
+		e.recordTableColAnchors(true, false, 1)
+		m.revision = e.Revision()
 		return
 	}
+	revChanged := e.Revision() != m.revision
 	m.resizing = false
 	wasMoving := m.moving
 	dt := 0.0
@@ -418,9 +421,10 @@ func (e *Editor) updateMotion(now time.Time, o Options) {
 	}
 	e.recordCalloutColors(false, calloutAlpha)
 	e.recordCodeCards(false, decay, codeOpenAlpha, codeHoverAlpha)
-	e.recordTableRowAnchors(false, decay)
-	e.recordTableColAnchors(false, decay)
+	e.recordTableRowAnchors(false, revChanged, decay)
+	e.recordTableColAnchors(false, revChanged, decay)
 	e.updateDragShifts(dt)
+	m.revision = e.Revision()
 }
 
 // stepMotion advances active visual slide offsets during paint-only animation
@@ -672,7 +676,7 @@ func (e *Editor) recordCalloutColors(snap bool, alpha float32) {
 	}
 }
 
-func (e *Editor) recordTableRowAnchors(snap bool, decay float32) {
+func (e *Editor) recordTableRowAnchors(snap, revChanged bool, decay float32) {
 	m := &e.motion
 	clear(m.seen)
 	e.visibleDecRange(func(i int) {
@@ -683,6 +687,15 @@ func (e *Editor) recordTableRowAnchors(snap bool, decay float32) {
 		b := e.blockByID(d.id)
 		if b == nil || len(b.Children)+1 != len(d.rows) {
 			return
+		}
+		tableTracked := false
+		if !snap && revChanged {
+			for _, tr := range b.Children {
+				if _, ok := m.tableRows[tr.ID]; ok {
+					tableTracked = true
+					break
+				}
+			}
 		}
 		for ri, tr := range b.Children {
 			m.seen[tr.ID] = true
@@ -698,7 +711,7 @@ func (e *Editor) recordTableRowAnchors(snap bool, decay float32) {
 				if math.Abs(float64(dy)) > 600 || math.Abs(float64(dy)) < motionEpsilon {
 					dy = 0
 				}
-			} else if len(m.tableRows) > 0 && ri > 0 {
+			} else if revChanged && tableTracked && ri > 0 {
 				// Newly inserted table rows slide open gently from the seam above.
 				h := d.rows[ri+1] - d.rows[ri]
 				dy = -min(18, h*0.45)
@@ -716,7 +729,7 @@ func (e *Editor) recordTableRowAnchors(snap bool, decay float32) {
 	}
 }
 
-func (e *Editor) recordTableColAnchors(snap bool, decay float32) {
+func (e *Editor) recordTableColAnchors(snap, revChanged bool, decay float32) {
 	m := &e.motion
 	clear(m.seen)
 	e.visibleDecRange(func(i int) {
@@ -727,6 +740,15 @@ func (e *Editor) recordTableColAnchors(snap bool, decay float32) {
 		b := e.blockByID(d.id)
 		if b == nil || len(b.Children) == 0 || len(b.Children[0].Children)+1 != len(d.cols) {
 			return
+		}
+		tableTracked := false
+		if !snap && revChanged {
+			for _, cell := range b.Children[0].Children {
+				if _, ok := m.tableCols[cell.ID]; ok {
+					tableTracked = true
+					break
+				}
+			}
 		}
 		for ci, cell := range b.Children[0].Children {
 			m.seen[cell.ID] = true
@@ -742,7 +764,7 @@ func (e *Editor) recordTableColAnchors(snap bool, decay float32) {
 				if math.Abs(float64(dx)) > 720 || math.Abs(float64(dx)) < motionEpsilon {
 					dx = 0
 				}
-			} else if len(m.tableCols) > 0 && ci > 0 {
+			} else if revChanged && tableTracked && ci > 0 {
 				w := d.cols[ci+1] - d.cols[ci]
 				dx = -min(18, w*0.35)
 			}
@@ -900,7 +922,7 @@ func (e *Editor) visualOffset(r row) (dx, dy float32) {
 	}
 	if blockID != ownerID && r.leaf.Block.Kind == "cell" &&
 		(m.tableSliding || e.tableDrag.active && e.tableDrag.id == ownerID || e.tableColDrag.active && e.tableColDrag.id == ownerID) {
-		if _, rowIdx, colIdx, ok := e.Doc.CellAt(blockID); ok {
+		if _, rowIdx, colIdx, ok := e.Engine.CellAt(blockID); ok {
 			dy += e.tableRowVisualDY(ownerID, rowIdx)
 			if e.tableDrag.active && e.tableDrag.id == ownerID && e.tableDrag.from == rowIdx {
 				dy += e.tableDrag.y - e.tableDrag.startY

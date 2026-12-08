@@ -293,6 +293,7 @@ func (e *Editor) whiteboardRow(r *row, o Options, gap float32) float32 {
 	editing := !e.printing && !e.ReadOnly && e.boardEditing == b.ID && e.boardModalID != b.ID
 	r.boardEditing = editing
 	r.boardEmbed = false
+	e.hasMediaEmbeds = true
 	r.boardErr = ""
 	r.boardError = nil
 	r.boardScene = nil
@@ -328,6 +329,7 @@ func (e *Editor) whiteboardRow(r *row, o Options, gap float32) float32 {
 func (e *Editor) layoutWhiteboardEmbed(r *row, o Options, gap float32) float32 {
 	b := r.leaf.Block
 	r.boardEmbed = true
+	e.hasMediaEmbeds = true
 	editing := !e.printing && !e.ReadOnly && e.saveWhiteboard != nil && e.boardEditing == b.ID && e.boardModalID != b.ID
 	r.boardEditing = editing
 	r.boardErr = ""
@@ -608,11 +610,11 @@ func (e *Editor) whiteboardControl(d decoration, x, y float32) bool {
 // boardControls renders interactive inline BoardView overlays and rest-mode hit
 // boxes, context menus, and hover action pills for visible whiteboards,
 // returning the block ID rendered inline in this build pass (if any).
-func (e *Editor) boardControls(o Options, r row, bounds func() ui.Rect) {
+func (e *Editor) boardControls(o Options, r row, bounds func() ui.Rect, m *editorMount) {
 	c := ui.Current()
 	t := o.Theme
 	services := c
-	box := bounds()
+	box := ui.Untrack(bounds)
 	b := r.leaf.Block
 	id := b.ID
 
@@ -683,13 +685,11 @@ func (e *Editor) boardControls(o Options, r row, bounds func() ui.Rect) {
 			}
 		}
 	})
-	if hit.Focused() {
-		radius := float32(10)
-		if r.boardError != nil {
-			radius = 8
-		}
-		hit.Style(style.BorderWidth(2), style.BorderColor(t.Accent)).Style(style.Radius(radius))
+	radius := float32(10)
+	if r.boardError != nil {
+		radius = 8
 	}
+	hit.Style(style.Focused(style.BorderWidth(2), style.BorderColor(t.Accent), style.Radius(radius)))
 
 	handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
 		switch ev.Kind {
@@ -798,6 +798,27 @@ func (e *Editor) boardControls(o Options, r row, bounds func() ui.Rect) {
 		return false
 	})
 	handleCanvasInput.Keys(hit)
+	hit.TextClient(commandTextClient{run: func(name string, do bool) bool {
+		switch name {
+		case "delete", "cut":
+			if e.ReadOnly {
+				if do {
+					handleCanvasInput(canvasinput.Event{Kind: canvasinput.Command, Text: name})
+				}
+				return false
+			}
+			if do {
+				return handleCanvasInput(canvasinput.Event{Kind: canvasinput.Command, Text: name})
+			}
+			return true
+		case "copy", "selectAll", "undo", "redo":
+			if do {
+				return handleCanvasInput(canvasinput.Event{Kind: canvasinput.Command, Text: name})
+			}
+			return true
+		}
+		return false
+	}})
 	glassContextMenu(hit, c.Theme(), e.page, func(m *PopupMenu) {
 		hasItems := false
 		if r.boardEmbed {
@@ -872,12 +893,17 @@ func (e *Editor) boardControls(o Options, r row, bounds func() ui.Rect) {
 		rect   ui.Rect
 		icon   *ui.SVG
 		label  string
-		active bool
+		isCopy bool
 		run    func()
 	}
 	var items []restPill
-	copied := id == e.copiedID && c.Now().Sub(e.copiedAt) < 1500*time.Millisecond
-	if copied {
+	copied := func() bool {
+		if m != nil {
+			m.revision.Get()
+		}
+		return id == e.copiedID && ui.Current().Now().Sub(e.copiedAt) < 1500*time.Millisecond
+	}
+	if ui.Untrack(copied) {
 		e.updateAfter(1500*time.Millisecond - c.Now().Sub(e.copiedAt))
 	}
 	dec := decoration{rect: box}
@@ -943,20 +969,18 @@ func (e *Editor) boardControls(o Options, r row, bounds func() ui.Rect) {
 				},
 			)
 		}
-		copyIcon, copyLabel := iconCopy, i18n.T("复制 SVG")
-		if copied {
-			copyIcon, copyLabel = iconCheck, i18n.T("已复制")
-		}
 		items = append(items, restPill{
 			key:    "copy",
 			rect:   boardCopySVGButtonRect(dec),
-			icon:   copyIcon,
-			label:  copyLabel,
-			active: copied,
+			icon:   iconCopy,
+			label:  i18n.T("复制 SVG"),
+			isCopy: true,
 			run: func() {
 				if scene, err := e.whiteboardSceneFor(id, b.Text()); err == nil && services != nil {
 					services.WriteClipboard(whiteboard.ExportSVG(scene, whiteboard.DefaultLightPalette()))
 					e.copiedID, e.copiedAt = id, c.Now()
+					e.invalidate()
+					e.updateAfter(1500 * time.Millisecond)
 				}
 			},
 		})
@@ -970,16 +994,16 @@ func (e *Editor) boardControls(o Options, r row, bounds func() ui.Rect) {
 		maxX := items[len(items)-1].rect.X + items[len(items)-1].rect.W
 		pillsRow := ui.Row().Key("board-pills:"+id).Style(style.Position(style.Absolute), style.Left(minX), style.Top(box.Y+8), style.Width(maxX-minX), style.Height(24), style.Gap(6), style.Align(style.Center))
 		pillsRow.OnHover(pillsHover.Set)
-		showPills := func() bool { return hitHover.Get() || pillsHover.Get() || hit.Focused() || copied }
+		showPills := func() bool { return hitHover.Get() || pillsHover.Get() || hit.Focused() || copied() }
 		pillsRow.Hidden(func() bool { return !showPills() })
 		pillsRow.Children(func() {
 			for _, item := range items {
 				it := item
 				btn := ui.ButtonBase().Key(it.key).Style(style.Width(it.rect.W), style.Height(it.rect.H)).Style(style.Padding(0, 6, 0, 6), style.Gap(3), style.Radius(6), style.Align(style.Center), style.BorderWidth(1), style.BorderColor(wb.IslandBorder), style.Cursor(style.CursorPointer))
-				bg := wb.IslandFill
 				hover := hoverSignal(btn)
+				isActive := func() bool { return it.isCopy && copied() }
 				fg := func() style.Color {
-					if it.active {
+					if isActive() {
 						return wb.ActiveInk
 					}
 					if hover.Get() {
@@ -987,15 +1011,34 @@ func (e *Editor) boardControls(o Options, r row, bounds func() ui.Rect) {
 					}
 					return e.page.Caption
 				}
-				if it.active {
-					bg = wb.ActiveFill
-				} else {
-					btn.Style(style.Hover(style.Background(e.page.Hover)))
-				}
-				btn.Style(style.Background(bg))
+				btn.Style(style.Dynamic(func() style.Attr {
+					if isActive() {
+						return style.Background(wb.ActiveFill)
+					}
+					if hover.Get() {
+						return style.Background(e.page.Hover)
+					}
+					return style.Background(wb.IslandFill)
+				}))
 				btn.Children(func() {
-					ui.Icon(it.icon).Style(style.FontSize(13), style.TextColor(fg))
-					ui.Text(it.label).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(fg), style.MinWidth(0), style.SingleLine(true))
+					if it.isCopy {
+						ui.Icon(func() *ui.SVG {
+							if ui.Untrack(copied) {
+								return iconCheck
+							}
+							return iconCopy
+						}).Style(style.FontSize(13), style.TextColor(fg))
+						ui.DynamicOn(copied, func(cp bool) {
+							lbl := i18n.T("复制 SVG")
+							if cp {
+								lbl = i18n.T("已复制")
+							}
+							ui.Text(lbl).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(fg), style.MinWidth(0), style.SingleLine(true))
+						})
+					} else {
+						ui.Icon(it.icon).Style(style.FontSize(13), style.TextColor(fg))
+						ui.Text(it.label).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(fg), style.MinWidth(0), style.SingleLine(true))
+					}
 				})
 				if it.run != nil {
 					btn.OnClick(func() { it.run(); e.invalidate() })
@@ -1039,7 +1082,7 @@ func (e *Editor) boardModalView(o Options) {
 	w := min(float32(1240), max(320, winW-48))
 	h := min(float32(840), max(280, winH-48))
 
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		backdrop := ui.Box().Key("board-modal-bg").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(e.page.Scrim), style.Align(style.Center), style.Justify(style.Center)).Modal()
 		backdrop.OverlayShortcut(0, ui.KeyEscape, func() {
 			e.closeBoardModal(b.ID, board)

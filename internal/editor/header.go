@@ -144,7 +144,7 @@ func (e *Editor) paintHeader(p *ui.Painter, bounds ui.Rect) {
 		switch {
 		case h.coverImage != nil:
 			bitmap := h.coverImage
-			if !e.printing && !e.reduceMotion && r.Y+r.H > bounds.Y+e.Scroll.Y() && r.Y < bounds.Y+e.Scroll.Y()+e.viewport {
+			if !e.printing && !e.reduceMotion && !e.windowInactive && r.Y+r.H > bounds.Y+e.Scroll.Y() && r.Y < bounds.Y+e.Scroll.Y()+e.viewport {
 				frame, next := h.coverRes.frameAt(p.Now())
 				if next > 0 {
 					bitmap = frame
@@ -213,6 +213,7 @@ func (e *Editor) headerControls() {
 			Label(i18n.T("更换图标")).Tooltip(i18n.T("更换图标")).KeepFocus()
 		b.OnClick(func() {
 			h.iconOpen, h.coverOpen = !h.iconOpen, false
+			e.invalidate()
 		})
 	}
 	if !e.headerShown() {
@@ -227,10 +228,12 @@ func (e *Editor) headerControls() {
 			if h.coverMovable() {
 				e.headerButton("cover-move", iconMoveVertical, i18n.T("调整位置"), true).OnClick(func() {
 					h.moving, h.movingY, h.coverOpen, h.iconOpen = true, e.Doc.CoverY, false, false
+					e.invalidate()
 				})
 			}
 			e.headerButton("cover-change", iconImage, i18n.T("更换封面"), true).OnClick(func() {
 				h.coverOpen, h.iconOpen = !h.coverOpen, false
+				e.invalidate()
 			})
 			e.headerButton("cover-remove", iconTrash, i18n.T("移除封面"), true).OnClick(func() {
 				e.Engine.SetCover("")
@@ -289,7 +292,7 @@ func (e *Editor) headerPopups(surface ui.Element) {
 	}
 
 	bounds := surface.Bounds()
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		if h.iconOpen {
 			x := bounds.X + h.iconRect.X
 			y := bounds.Y + h.iconRect.Y + h.iconRect.H + 6
@@ -353,6 +356,7 @@ func (e *Editor) headerPopups(surface ui.Element) {
 				if h.pickCover != nil {
 					e.headerButton("cover-upload", iconImage, i18n.T("使用图片…"), false).OnClick(func() {
 						h.coverOpen = false
+						e.invalidate()
 						e.header.pickCover(func(url string) {
 							if url != "" {
 								e.Engine.SetCover(url)
@@ -406,9 +410,7 @@ func (e *Editor) coverMover() {
 			// The picture moves with the pointer: dragging it down shows
 			// more of its top.
 			h.movingY = min(max(h.movingY-2*float64(dy/over), -1), 1)
-			if e.mount != nil {
-				e.mount.surface.Repaint()
-			}
+			e.repaintSurfaces()
 		}
 	}, nil)
 	pad.Children(func() {
@@ -424,6 +426,7 @@ func (e *Editor) coverMover() {
 		})
 		e.headerButton("cover-cancel", iconClose, i18n.T("取消"), true).OnClick(func() {
 			h.moving = false
+			e.invalidate()
 		})
 	})
 }

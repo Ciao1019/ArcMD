@@ -27,6 +27,8 @@ type Engine struct {
 	indexRevision        uint64
 	leaves               []Leaf
 	leafIDs              map[string]int
+	containerIDs         map[string]*Block
+	cellPos              map[string]cellCoord
 	unitIndex, byteIndex offsetIndex
 	hiddenDoc            *Document
 	hiddenRevision       uint64
@@ -459,6 +461,9 @@ func (e *Engine) replace(a, z int, text string) {
 			blocks := make([]*Block, 0, len(split))
 			for i, lineRuns := range split {
 				block := first.Block.Clone()
+				if i == 0 && first.Block.Kind == "toggle" {
+					block.Folded = false
+				}
 				if i > 0 || runsHasText(lineRuns) || slices.ContainsFunc(lineRuns, Run.IsImage) {
 					block.RawSpacer = false
 				}
@@ -466,6 +471,10 @@ func (e *Engine) replace(a, z int, text string) {
 					block.ID = NewID()
 					block.Checked = false
 					block.Start = 0
+					block.Folded = false
+					if first.Block.Kind == "toggle" {
+						block.Indent = min(12, first.Block.Indent+1)
+					}
 					if first.Block.Kind == "heading" || !runsHasText(lineRuns) {
 						block.Background = ""
 					}
@@ -824,7 +833,7 @@ func (e *Engine) OpenToggle(id string) {
 		}
 		b := (*parent)[index]
 		b.Folded = false
-		if index+1 < len(*parent) && (*parent)[index+1].Indent > b.Indent && (*parent)[index+1].Kind != "heading" {
+		if index+1 < len(*parent) && (*parent)[index+1].Indent > b.Indent {
 			return
 		}
 		inner := NewBlock("paragraph", "")
@@ -979,12 +988,29 @@ func (e *Engine) Paste(fragment *Document) {
 		} else if len(suffix) > 0 {
 			suffixComments = SliceComments(leaf.Block.Comments, split, leaf.End-leaf.Start)
 		}
+		inToggleHeader := leaf.Block.Kind == "toggle"
+		targetIndent := leaf.Block.Indent
+		if inToggleHeader {
+			targetIndent = min(12, leaf.Block.Indent+1)
+		}
 		var blocks []*Block
-		if len(prefix) > 0 {
+		if inToggleHeader || len(prefix) > 0 {
 			b := leaf.Block.Clone()
 			b.Runs = prefix
 			b.Comments = prefixComments
+			if inToggleHeader {
+				b.Folded = false
+			}
 			blocks = append(blocks, b)
+		}
+		minIndent := 0
+		if targetIndent > 0 && len(fragment.Blocks) > 0 {
+			minIndent = fragment.Blocks[0].Indent
+			for _, block := range fragment.Blocks[1:] {
+				if block.Indent < minIndent {
+					minIndent = block.Indent
+				}
+			}
 		}
 		var fresh func(*Block)
 		fresh = func(b *Block) {
@@ -996,6 +1022,9 @@ func (e *Engine) Paste(fragment *Document) {
 		for _, block := range fragment.Blocks {
 			b := block.Clone()
 			fresh(b)
+			if targetIndent > 0 {
+				b.Indent = min(12, max(0, b.Indent-minIndent+targetIndent))
+			}
 			blocks = append(blocks, b)
 		}
 		// Keep the last editable leaf before adding the destination's suffix.
@@ -1004,6 +1033,7 @@ func (e *Engine) Paste(fragment *Document) {
 		last := leaves[len(leaves)-1].Block.ID
 		if len(suffix) > 0 {
 			b := NewBlock("paragraph", "")
+			b.Indent = targetIndent
 			b.Runs = suffix
 			b.Comments = suffixComments
 			blocks = append(blocks, b)
@@ -1233,9 +1263,29 @@ func (e *Engine) Insert(block *Block) {
 	e.Edit(func() {
 		leaf := e.LeafAt(e.Caret)
 		parent, index := e.find(leaf.Owner)
+		owner := (*parent)[index]
 		if leaf.Block.Kind == "paragraph" && leaf.Block.Text() == "" && leaf.Block.ID == leaf.Owner {
+			if owner.Indent > 0 && block.Indent == 0 {
+				block.Indent = owner.Indent
+			}
 			(*parent)[index] = block
+		} else if owner.Kind == "toggle" {
+			if owner.Folded {
+				if owner.Indent > 0 && block.Indent == 0 {
+					block.Indent = owner.Indent
+				}
+				index += 1 + foldReach(*parent, index)
+			} else {
+				if block.Indent == 0 {
+					block.Indent = min(12, owner.Indent+1)
+				}
+				index++
+			}
+			*parent = append(append(append([]*Block(nil), (*parent)[:index]...), block), (*parent)[index:]...)
 		} else {
+			if owner.Indent > 0 && block.Indent == 0 {
+				block.Indent = owner.Indent
+			}
 			index++
 			*parent = append(append(append([]*Block(nil), (*parent)[:index]...), block), (*parent)[index:]...)
 		}

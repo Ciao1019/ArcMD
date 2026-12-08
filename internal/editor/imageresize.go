@@ -125,7 +125,14 @@ func (e *Editor) imageCanvas(w, h float32, updates *ui.Signal[uint64]) {
 	c := ui.Current()
 	v := &e.imageViewer
 	canvas := ui.Box().Key("preview-canvas").Style(s.Width(w), s.Height(h)).Style(s.Overflow(s.Clip), s.Cursor(s.CursorGrab)).Focusable().Role(ui.RoleImage).Label(i18n.T("图片预览画布：滚轮缩放，拖动平移"))
-	ui.Effect(func() { updates.Get(); canvas.Repaint() })
+	winActive := c.WindowActive()
+	winHidden := c.WindowHidden()
+	ui.Effect(func() {
+		updates.Get()
+		_ = winActive.Get()
+		_ = winHidden.Get()
+		canvas.Repaint()
+	})
 	canvas.Style(s.Pressed(s.Cursor(s.CursorGrabbing)))
 	dragBy(canvas, func(dx, dy float32) {
 		v.pan.X += dx
@@ -175,6 +182,7 @@ func (e *Editor) imageCanvas(w, h float32, updates *ui.Signal[uint64]) {
 	handleCanvasInput.Keys(canvas)
 	handleCanvasInput.Gestures(canvas)
 	canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+		awake := winActive.Peek() && !winHidden.Peek()
 		v.clampPan(w, h)
 		targetScale := v.scaleFor(w, h)
 		targetPan := v.pan
@@ -195,11 +203,11 @@ func (e *Editor) imageCanvas(w, h float32, updates *ui.Signal[uint64]) {
 				math.Abs(float64(targetPan.X-v.shownPan.X)) < 0.35 &&
 				math.Abs(float64(targetPan.Y-v.shownPan.Y)) < 0.35 {
 				v.shownScale, v.shownPan = targetScale, targetPan
-			} else {
+			} else if awake {
 				p.RepaintNext()
 			}
 		}
-		if !reduceMotion && !v.openedAt.IsZero() && v.origin.W > 0 && v.origin.H > 0 {
+		if awake && !reduceMotion && !v.openedAt.IsZero() && v.origin.W > 0 && v.origin.H > 0 {
 			if elapsed := now.Sub(v.openedAt); elapsed >= 0 && elapsed < 180*time.Millisecond {
 				p.RepaintNext()
 			}
@@ -227,7 +235,7 @@ func (e *Editor) imageCanvas(w, h float32, updates *ui.Signal[uint64]) {
 			}
 		}
 		if bitmap := v.bitmapFor(c.Theme().Dark); bitmap != nil {
-			if !reduceMotion && len(v.frames) >= 2 && len(v.delays) == len(v.frames) {
+			if awake && !reduceMotion && len(v.frames) >= 2 && len(v.delays) == len(v.frames) {
 				frame, next := (ImageResource{Bitmap: v.bitmap, Frames: v.frames, Delays: v.delays}).frameAt(p.Now())
 				if next > 0 {
 					bitmap = frame

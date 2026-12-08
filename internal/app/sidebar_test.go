@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
@@ -485,4 +486,237 @@ func TestSidebarNewDocStickyOnOverflow(t *testing.T) {
 	if newRect2.Y+newRect2.H > 760 {
 		t.Fatalf("sticky 新建 overflowed viewport: %+v", newRect2)
 	}
+}
+
+func TestSidebarClickedRowSelectionBackgroundAndNoFocusRing(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		name := "light"
+		if dark {
+			name = "dark"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			tt.SetDark(dark)
+			tt.Frame()
+
+			// Sample chrome background just outside all 4 edges of the painted pill fr (Ideas is at depth 1 -> inset = rowIndent).
+			ideasInfo, ok := tt.AccessByRole(ui.RoleTreeItem, "Ideas")
+			if !ok {
+				t.Fatalf("missing Ideas tree item, access=%v", tt.AccessAll())
+			}
+			inset := float32(rowIndent)
+			insetY := a.sidebarRowInsetY()
+			frX := ideasInfo.Bounds.X + inset
+			frY := ideasInfo.Bounds.Y + insetY
+			frW := ideasInfo.Bounds.W - inset
+			frH := ideasInfo.Bounds.H - 2*insetY
+			samplePts := []struct {
+				name  string
+				x, y  int
+				limit int
+			}{
+				{"top", int(frX + frW/2), int(frY - 1), 12},
+				{"bottom", int(frX + frW/2), int(frY + frH + 1), 30},
+				{"left", int(frX - 1), int(frY + frH/2), 12},
+				{"right", int(frX + frW + 1), int(frY + frH/2), 12},
+			}
+			imgBefore := tt.Image()
+			beforeCols := make([]colorRGBA, len(samplePts))
+			for i, pt := range samplePts {
+				c := imgBefore.RGBAAt(pt.x, pt.y)
+				beforeCols[i] = colorRGBA{c.R, c.G, c.B, c.A}
+			}
+
+			// Click Ideas so it becomes the selected document and gains keyboard focus for shortcuts.
+			tt.ClickAt(ui.Point{X: ideasInfo.Bounds.X + ideasInfo.Bounds.W/2, Y: ideasInfo.Bounds.Y + ideasInfo.Bounds.H/2})
+			tt.Advance(260 * time.Millisecond)
+			tt.Frame()
+
+			if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+				savePNG(t, filepath.Join(dir, "clicked-sidebar-row-"+name+".png"), tt)
+			}
+
+			if a.doc == nil || a.doc.rel != "Journal/Ideas.md" {
+				t.Fatalf("expected Ideas opened, got %+v", a.doc)
+			}
+			ideasAfter, ok := tt.AccessByRole(ui.RoleTreeItem, "Ideas")
+			if !ok || !ideasAfter.Focused || !ideasAfter.Selected {
+				t.Fatalf("expected Ideas focused & selected after click, got %+v (ok=%v)", ideasAfter, ok)
+			}
+			if a.sidebarClickFocusEl == (ui.Element{}) {
+				t.Fatal("expected sidebarClickFocusEl to stay bound to the newly mounted row")
+			}
+
+			// Clicking must keep Cmd+C shortcut active without painting a FocusRing border around fr.
+			imgAfter := tt.Image()
+			for i, pt := range samplePts {
+				ringPixel := imgAfter.RGBAAt(pt.x, pt.y)
+				before := beforeCols[i]
+				diff := absDiffU8(ringPixel.R, before.R) + absDiffU8(ringPixel.G, before.G) + absDiffU8(ringPixel.B, before.B)
+				if diff > pt.limit {
+					t.Fatalf("unexpected focus border pixel at %s (%d,%d): before=%+v after=%+v (diff=%d > %d)", pt.name, pt.x, pt.y, before, ringPixel, diff, pt.limit)
+				}
+			}
+
+			fillPixel := imgAfter.RGBAAt(int(ideasAfter.Bounds.X+ideasAfter.Bounds.W-20), int(ideasAfter.Bounds.Y+ideasAfter.Bounds.H/2))
+			fillLum := int(fillPixel.R) + int(fillPixel.G) + int(fillPixel.B)
+			if dark && fillLum > 240 {
+				t.Fatalf("expected dark-mode glass fill on selected row, got bright pixel %+v (lum=%d)", fillPixel, fillLum)
+			}
+			if !dark && fillLum < 450 {
+				t.Fatalf("expected light-mode glass fill on selected row, got dark pixel %+v (lum=%d)", fillPixel, fillLum)
+			}
+
+			// Cmd+C should still copy from the focused clicked row.
+			tt.Key(ui.Cmd, ui.KeyC)
+			tt.Frame()
+
+			// Keyboard Tab clears click-focus suppression so keyboard navigation still shows FocusRing.
+			tt.Key(0, ui.KeyTab)
+			tt.Frame()
+			if a.sidebarClickFocusEl != (ui.Element{}) {
+				t.Fatal("expected Tab to move focus off clicked row and clear sidebarClickFocusEl")
+			}
+		})
+	}
+}
+
+type colorRGBA struct{ R, G, B, A uint8 }
+
+func TestSidebarThemeSwitchUpdatesSelectedRowAndFavoriteTile(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetDark(false)
+	tt.Frame()
+
+	// Select Welcome (which is in Favorites) and switch to Ideas after expanding Journal.
+	favInfo, ok := tt.AccessByRole(ui.RoleButton, "Welcome")
+	if !ok {
+		t.Fatalf("missing Welcome favorite tile, access=%v", tt.AccessAll())
+	}
+	tt.ClickAt(ui.Point{X: favInfo.Bounds.X + favInfo.Bounds.W/2, Y: favInfo.Bounds.Y + favInfo.Bounds.H/2})
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+
+	// Verify favorite tile is bright in light mode and darkens when SetDark(true) runs.
+	imgLight := tt.Image()
+	favSampleX := int(favInfo.Bounds.X + favInfo.Bounds.W - 10)
+	favSampleY := int(favInfo.Bounds.Y + 10)
+	favLight := imgLight.RGBAAt(favSampleX, favSampleY)
+	if lum := int(favLight.R) + int(favLight.G) + int(favLight.B); lum < 450 {
+		t.Fatalf("expected light favorite tile fill, got %+v (lum=%d)", favLight, lum)
+	}
+
+	if err := tt.Click("Ideas"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	_ = a
+
+	ideasInfo, ok := tt.AccessByRole(ui.RoleTreeItem, "Ideas")
+	if !ok {
+		t.Fatal("missing Ideas tree item")
+	}
+	rowSampleX := int(ideasInfo.Bounds.X + ideasInfo.Bounds.W - 20)
+	rowSampleY := int(ideasInfo.Bounds.Y + ideasInfo.Bounds.H/2)
+	rowLight := tt.Image().RGBAAt(rowSampleX, rowSampleY)
+	if lum := int(rowLight.R) + int(rowLight.G) + int(rowLight.B); lum < 450 {
+		t.Fatalf("expected light selected row fill, got %+v (lum=%d)", rowLight, lum)
+	}
+
+	tt.SetDark(true)
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+
+	imgDark := tt.Image()
+	favDark := imgDark.RGBAAt(favSampleX, favSampleY)
+	rowDark := imgDark.RGBAAt(rowSampleX, rowSampleY)
+	if lum := int(favDark.R) + int(favDark.G) + int(favDark.B); lum > 240 {
+		t.Fatalf("favorite tile stayed light after SetDark(true): %+v (lum=%d)", favDark, lum)
+	}
+	if lum := int(rowDark.R) + int(rowDark.G) + int(rowDark.B); lum > 240 {
+		t.Fatalf("selected sidebar row stayed light after SetDark(true): %+v (lum=%d)", rowDark, lum)
+	}
+}
+
+func TestToolbarThemeSwitchUpdatesActiveButtonFill(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetDark(false)
+	tt.Frame()
+
+	a.openSpaceHome()
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+
+	homeBtn, ok := tt.AccessByRole(ui.RoleButton, "空间书桌")
+	if !ok {
+		t.Fatalf("missing Space Home toolbar button, access=%v", tt.AccessAll())
+	}
+	sampleX := int(homeBtn.Bounds.X + 3)
+	sampleY := int(homeBtn.Bounds.Y + 3)
+	lightPix := tt.Image().RGBAAt(sampleX, sampleY)
+	if lum := int(lightPix.R) + int(lightPix.G) + int(lightPix.B); lum < 450 {
+		t.Fatalf("expected light glass fill on active Space Home toolbar button, got %+v (lum=%d)", lightPix, lum)
+	}
+
+	tt.SetDark(true)
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+
+	darkPix := tt.Image().RGBAAt(sampleX, sampleY)
+	if lum := int(darkPix.R) + int(darkPix.G) + int(darkPix.B); lum > 240 {
+		t.Fatalf("toolbar Space Home button stayed light after SetDark(true): %+v (lum=%d)", darkPix, lum)
+	}
+}
+
+func TestSlashMenuLightSpaceOnDarkSystemUsesLightGlass(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetDark(true)
+	sp := a.state.ActiveSpace()
+	th := space.ThemeOf(sp)
+	th.Appearance = space.AppearanceLight
+	sp.Theme = &th
+	a.saveState()
+	a.modelChanged()
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+
+	// New document gives an empty white paragraph where "/" triggers slashMenu via DynamicOn.
+	a.newDoc("")
+	tt.Frame()
+	if a.doc == nil || a.doc.ed == nil {
+		t.Fatal("expected active editor after newDoc")
+	}
+	a.doc.ed.Focus()
+	tt.Type("/")
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+
+	if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+		savePNG(t, filepath.Join(dir, "slash-menu-dark-os-light-space.png"), tt)
+	}
+
+	rowRect, ok := tt.Find("表格")
+	if !ok {
+		t.Fatalf("expected slash menu item 表格, texts=%v", tt.Texts())
+	}
+	// Sample empty menu panel background to the right of the non-selected "折叠块" row (just below 表格)
+	// so we inspect clean panel glass rather than any active highlight pill or text glyphs.
+	foldRect, ok := tt.Find("折叠块")
+	if !ok {
+		t.Fatalf("expected slash menu item 折叠块, texts=%v", tt.Texts())
+	}
+	px := int(foldRect.X + foldRect.W + 40)
+	py := int(foldRect.Y + foldRect.H/2)
+	bg := tt.Image().RGBAAt(px, py)
+	if bg.R < 235 || bg.G < 235 || bg.B < 235 {
+		t.Fatalf("expected bright white light glass on slash menu under dark OS + light space, got %+v at (%d,%d) (row=%+v fold=%+v)", bg, px, py, rowRect, foldRect)
+	}
+}
+
+func absDiffU8(a, b uint8) int {
+	if a > b {
+		return int(a - b)
+	}
+	return int(b - a)
 }

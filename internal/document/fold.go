@@ -39,11 +39,18 @@ func foldReach(blocks []*Block, i int) int {
 	for _, next := range blocks[i+1:] {
 		switch {
 		case b.Kind == "heading":
+			if b.Indent > 0 && next.Indent < b.Indent {
+				return n
+			}
 			if next.Kind == "heading" && next.Level <= b.Level {
 				return n
 			}
-		case isListKind(b.Kind) || b.Kind == "toggle":
+		case isListKind(b.Kind):
 			if next.Kind == "heading" || next.Indent <= b.Indent {
+				return n
+			}
+		case b.Kind == "toggle":
+			if next.Indent <= b.Indent {
 				return n
 			}
 		default:

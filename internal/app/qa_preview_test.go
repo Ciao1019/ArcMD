@@ -376,6 +376,7 @@ func TestQAMermaidRenderPixelsHeightCapAndSourceModeInsert(t *testing.T) {
 		{"flowchart", "flowchart LR\n  A([Start]) --> B{Check}\n  B -->|OK| C[(DB)]", "flowchart"},
 		{"sequence", "sequenceDiagram\n  participant A as Client\n  participant B as Server\n  A->>+B: Request\n  B-->>-A: Response", "sequence"},
 		{"state", "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Running: start\n  Running --> [*]", "state"},
+		{"timeline", "timeline\n  title Release\n  v1 : Alpha\n  v2 : Beta : GA", "timeline"},
 	}
 	for _, tc := range diagrams {
 		diag, err := qaParseMermaid(tc.src)

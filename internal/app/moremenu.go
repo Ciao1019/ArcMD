@@ -1,11 +1,10 @@
 package app
 
 import (
-	"time"
-
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/space"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -54,9 +53,6 @@ type moreMenuSubState struct {
 // a 4-tile view switcher, inline page width & zoom controls (keep-open for
 // live preview), and compact grouped document & application actions.
 func (a *App) moreMenu() {
-	c := ui.Current()
-	t := c.Theme()
-
 	open := ui.NewSignal(a.moreMenuOpen)
 	ui.Watch(open.Get, func(v, _ bool) { a.moreMenuOpen = v; a.modelChanged() })
 	m := ui.MenuBase(open)
@@ -65,181 +61,221 @@ func (a *App) moreMenu() {
 	trig := m.Trigger
 	trig.Style(s.Width(30), s.Height(30)).Style(s.Radius(8)).Style(s.Align(s.Center), s.Justify(s.Center)).Style(s.Cursor(s.CursorPointer)).
 		Label(i18n.T("更多")).Tooltip(i18n.T("更多"))
-	iconCol := s.Palette.Text.Alpha(0.72)
-	switch {
-	case open.Get():
-		trig.Style(s.Background(glass(t)))
-		iconCol = s.Palette.Text
-	default:
-		trig.Style(s.Hover(s.Background(hoverFill(t))))
-	}
+	trig.Style(s.Dynamic(func() s.Attr {
+		th := ui.Current().Theme()
+		if open.Get() {
+			return s.Background(glass(th))
+		}
+		return s.Hover(s.Background(hoverFill(th)))
+	}))
 	trig.Children(func() {
-
-		ui.Icon(iconEllipsis).Style(s.FontSize(16), s.TextColor(iconCol))
+		ui.Icon(iconEllipsis).Style(s.FontSize(16), s.TextColor(func() s.Color {
+			if open.Get() {
+				return s.Palette.Text
+			}
+			return s.Palette.Text.Alpha(0.72)
+		}))
 	})
 
 	m.Popup(func(panel ui.Element) {
+		t := ui.Current().Theme()
 		pg := a.pageStyle(t.Dark)
 		pal := moreMenuColors(t, pg)
-		d := a.doc
-		if a.updates.whatsNewOpen {
-			d = nil
+		docSnap := func() (d *document, noDoc, wb, isPDF, isBook, isMDZ, isDB bool, sp *space.Space) {
+			d = a.doc
+			if a.updates.whatsNewOpen {
+				d = nil
+			}
+			noDoc = d == nil || d.loadErr != nil
+			wb = d != nil && d.isWhiteboard()
+			isPDF = d != nil && d.isPDF()
+			isBook = d != nil && d.isBook()
+			isMDZ = d != nil && d.isMDZ()
+			isDB = d != nil && d.isDatabase()
+			sp = a.state.ActiveSpace()
+			if !noDoc && d.space != nil {
+				sp = d.space
+			}
+			return
 		}
-		noDoc := d == nil || d.loadErr != nil
-		wb := d != nil && d.isWhiteboard()
-		isPDF := d != nil && d.isPDF()
-		isBook := d != nil && d.isBook()
-		isMDZ := d != nil && d.isMDZ()
-		isDB := d != nil && d.isDatabase()
-		sp := a.state.ActiveSpace()
-		if !noDoc && d.space != nil {
-			sp = d.space
-		}
-
-		canOutline := !noDoc && !d.source && !wb && !isDB && !(isMDZ && !d.mdz.hasActivePage())
-		canSource := !noDoc && !wb && !isPDF && !isBook && !isMDZ && !isDB
-		canMindMap := !noDoc && !wb && !isPDF && !isBook && !isMDZ && !isDB && !d.source
+		d, noDoc, wb, isPDF, isBook, isMDZ, isDB, sp := docSnap()
 		canWidth := a.canAdjustPageWidth(d)
 		canZoom := a.canZoomPage(d)
 		if a.updates.whatsNewOpen {
-			canOutline = true
 			canWidth = true
 			canZoom = true
 		}
 
 		divider := func() {
-
 			ui.Box().Style(s.Height(1), s.Margin(3, 6), s.Background(pal.Separator), s.NoShrink(true))
 		}
 
-		var (
-			curPill  *editor.GlassMenuPanel
-			curHover *editor.GlassMenuHover
-			curLevel int
-			nextID   int
-			subState *moreMenuSubState
-		)
-		curSubOpen := -1
-		curSubHi := false
+		var curPill *editor.GlassMenuPanel
 
-		allocID := func() int {
-			id := nextID
-			nextID++
-			return id
-		}
-
-		actionRow := func(item ui.Element, icon *ui.SVG, label, shortcut string, disabled, submenu bool) (ui.Element, int) {
+		actionRow := func(item ui.Element, icon *ui.SVG, label, shortcut string, disabled, submenu bool) ui.Element {
 			item.Style(s.Height(moreRowHeight)).Style(s.Padding(0, 10)).Style(s.Radius(moreRowRadius)).
 				Style(s.Align(s.Center)).Style(s.Gap(9)).Label(label).Disabled(disabled).Style(s.NoShrink(true))
 			if !disabled {
 				item.Style(s.Cursor(s.CursorPointer))
 			}
-			rowID := allocID()
 			fg, ic, mut := pal.Text, pal.Icon, pal.Muted
 			if disabled {
 				fg, ic, mut = pal.Disabled, pal.Disabled, pal.Disabled
+			} else {
+				curPill.Bind(item, pal.Highlight, moreRowRadius)
 			}
-			if !disabled {
-				curPill.Bind(item, pal.Accent, moreRowRadius)
-			}
+			pill := curPill
+			active := func() bool { return pill.RowActive(item, disabled) }
 			item.Children(func() {
 				if icon != nil {
-
-					ui.Icon(icon).Style(s.FontSize(14.5), s.TextColor(ic), s.When(item.Focused, s.TextColor(pal.OnAccent)), s.NoShrink(true))
+					ui.Icon(icon).Style(s.FontSize(14.5), s.TextColor(ic), s.When(active, s.TextColor(pal.OnHighlight)), s.NoShrink(true))
 				}
-
-				ui.Text(label).Style(s.FontSize(13), s.TextColor(fg), s.When(item.Focused, s.TextColor(pal.OnAccent)), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+				ui.Text(label).Style(s.FontSize(13), s.TextColor(fg), s.When(active, s.TextColor(pal.OnHighlight)), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 				if shortcut != "" {
-
-					ui.Text(shortcut).Style(s.FontSize(11), s.TextColor(mut), s.When(item.Focused, s.TextColor(pal.OnAccentMuted)), s.NoWrap(true), s.NoShrink(true), s.MarginStart(10))
+					ui.Text(shortcut).Style(s.FontSize(11), s.TextColor(mut), s.When(active, s.TextColor(pal.OnHighlightMuted)), s.NoWrap(true), s.NoShrink(true), s.MarginStart(10))
 				}
 				if submenu {
-
-					ui.Icon(iconChevronRight).Style(s.FontSize(13), s.TextColor(mut), s.When(item.Focused, s.TextColor(pal.OnAccentMuted)), s.NoShrink(true))
+					ui.Icon(iconChevronRight).Style(s.FontSize(13), s.TextColor(mut), s.When(active, s.TextColor(pal.OnHighlightMuted)), s.NoShrink(true))
 				}
 			})
-			return item, rowID
+			return item
 		}
 
 		mainPill := editor.NewGlassMenuPanel(panel, morePanelRadius)
 		curPill = mainPill
-		curHover = editor.LocalGlassMenuHover(panel)
-		curLevel = 0
-		nextID = 0
 
-		subState = &moreMenuSubState{openRow: -1}
 		styleMorePanel(panel, moreMenuWidth, t, pg, func(pt *ui.Painter, r ui.Rect) {
-			mainPill.Paint(pt, r, pal.Accent)
+			mainPill.Paint(pt, r, pal.Highlight)
 		})
 
 		// 1. Quick view toggle tiles (single compact 4-column row).
 		m.Group(func(row ui.Element) {
 			row.Label(i18n.T("视图切换")).Style(s.Gap(5)).Style(s.Padding(0.5, 0)).Style(s.Align(s.Stretch))
-			quickTile := func(icon *ui.SVG, shortLabel, label, tip string, active, disabled bool, run func()) {
-				tileID := allocID()
-
-				tile := m.CheckItem(ui.NewSignal(active)).Style(s.Basis(0), s.Grow(1)).Style(s.MinWidth(0)).Style(s.Height(46)).Style(s.Radius(9.5)).
-					Label(label).Tooltip(tip).Disabled(disabled)
-				if !disabled {
-					tile.Style(s.Cursor(s.CursorPointer))
-				}
-				icCol, txtCol := pal.Icon, pal.Text.Alpha(0.84)
-				switch {
-				case disabled:
-					tile.Style(s.Background(pal.tileBg)).Style(s.BorderWidth(1), s.BorderColor(pal.tileBorder)).Style(ui.LiveOpacity(0.42))
-					icCol, txtCol = pal.Disabled, pal.Disabled
-				case curHover.ItemActive(tile, tileID, disabled, false):
-					if active {
-						tile.Style(s.Background(pal.tileActiveBg)).Style(s.BorderWidth(1), s.BorderColor(pal.Accent))
-						icCol, txtCol = pal.tileActiveInk, pal.tileActiveInk
-					} else {
-						tile.Style(s.Background(pal.tileHover)).Style(s.BorderWidth(1), s.BorderColor(pal.Accent.Alpha(0.36)))
-						icCol, txtCol = pal.Text, pal.Text
+			quickTile := func(icon *ui.SVG, shortLabelFn func() string, label, tip string, activeFn, disabledFn func() bool, run func()) {
+				checkedSig := ui.NewSignal(ui.Untrack(activeFn))
+				ui.Watch(activeFn, func(v, _ bool) { checkedSig.Set(v) })
+				tile := m.CheckItem(checkedSig).Style(s.Basis(0), s.Grow(1)).Style(s.MinWidth(0)).Style(s.Height(46)).Style(s.Radius(9.5)).
+					Label(label).Tooltip(tip).Disabled(disabledFn)
+				tile.Style(ui.LiveOpacity(func() float32 {
+					if disabledFn() {
+						return 0.42
 					}
-				case active:
-					tile.Style(s.Background(pal.tileActiveBg)).Style(s.BorderWidth(1), s.BorderColor(pal.tileActiveRim))
-					icCol, txtCol = pal.tileActiveInk, pal.tileActiveInk
-				default:
-					tile.Style(s.Background(pal.tileBg)).Style(s.BorderWidth(1), s.BorderColor(pal.tileBorder))
-				}
+					return 1
+				}))
+				tile.Style(s.Dynamic(func() s.Attr {
+					dis := disabledFn()
+					act := activeFn()
+					hov := mainPill.RowActive(tile, dis)
+					switch {
+					case dis:
+						return s.Of(s.Background(pal.tileBg), s.BorderWidth(1), s.BorderColor(pal.tileBorder))
+					case hov && act:
+						return s.Of(s.Cursor(s.CursorPointer), s.Background(pal.tileActiveBg), s.BorderWidth(1), s.BorderColor(pal.Accent))
+					case hov:
+						return s.Of(s.Cursor(s.CursorPointer), s.Background(pal.tileHover), s.BorderWidth(1), s.BorderColor(pal.Accent.Alpha(0.36)))
+					case act:
+						return s.Of(s.Cursor(s.CursorPointer), s.Background(pal.tileActiveBg), s.BorderWidth(1), s.BorderColor(pal.tileActiveRim))
+					default:
+						return s.Of(s.Cursor(s.CursorPointer), s.Background(pal.tileBg), s.BorderWidth(1), s.BorderColor(pal.tileBorder))
+					}
+				}))
 				tile.Children(func() {
-					if active && !disabled {
-
+					ui.Show(func() bool { return activeFn() && !disabledFn() }, func() {
 						ui.Box().Style(s.Position(s.Absolute), s.Top(5), s.Right(5), s.Radius(2.5), s.Background(pal.tileDot)).Style(s.Width(4.5), s.Height(4.5)).PassThrough(true)
-					}
+					})
 					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(3)).Children(func() {
-
-						ui.Icon(icon).Style(s.FontSize(15), s.TextColor(icCol))
-
-						lbl := ui.Text(shortLabel).Style(s.FontSize(11), s.TextColor(txtCol), s.SingleLine(true))
-						if active && !disabled {
-
-							lbl.Style(s.FontWeight(s.Weight(600)))
-						} else {
-
-							lbl.Style(s.FontWeight(s.Weight(500)))
+						colFn := func() s.Color {
+							dis := disabledFn()
+							act := activeFn()
+							hov := mainPill.RowActive(tile, dis)
+							switch {
+							case dis:
+								return pal.Disabled
+							case act:
+								return pal.tileActiveInk
+							case hov:
+								return pal.Text
+							default:
+								return pal.Icon
+							}
 						}
+						txtColFn := func() s.Color {
+							dis := disabledFn()
+							act := activeFn()
+							hov := mainPill.RowActive(tile, dis)
+							switch {
+							case dis:
+								return pal.Disabled
+							case act:
+								return pal.tileActiveInk
+							case hov:
+								return pal.Text
+							default:
+								return pal.Text.Alpha(0.84)
+							}
+						}
+						ui.Icon(icon).Style(s.FontSize(15), s.TextColor(colFn))
+						ui.DynamicOn(shortLabelFn, func(shortLabel string) {
+							ui.Text(shortLabel).Style(s.FontSize(11), s.TextColor(txtColFn), s.SingleLine(true), s.Dynamic(func() s.Attr {
+								if activeFn() && !disabledFn() {
+									return s.FontWeight(s.Weight(600))
+								}
+								return s.FontWeight(s.Weight(500))
+							}))
+						})
 					})
 				})
 				tile.OnClick(func() {
 					run()
+					a.modelChanged()
 				})
 			}
 
-			quickTile(iconMaximize2, i18n.T("专注"), i18n.T("专注模式"), a.withKey(i18n.T("专注模式"), "focus"), a.focus, false, a.toggleFocus)
-			quickTile(iconAlignJustify, i18n.T("目录"), i18n.T("目录"), a.withKey(i18n.T("目录"), "outline"), a.outlineOpen(), !canOutline, a.toggleOutline)
+			quickTile(iconMaximize2, func() string { return i18n.T("专注") }, i18n.T("专注模式"), a.withKey(i18n.T("专注模式"), "focus"),
+				func() bool { a.watchModel(); return a.focus },
+				func() bool { return false },
+				a.toggleFocus)
+			quickTile(iconAlignJustify, func() string { return i18n.T("目录") }, i18n.T("目录"), a.withKey(i18n.T("目录"), "outline"),
+				func() bool { a.watchModel(); return a.outlineOpen() },
+				func() bool {
+					a.watchModel()
+					if a.updates.whatsNewOpen {
+						return false
+					}
+					dd, nd, w, _, _, mz, db, _ := docSnap()
+					return nd || dd.source || w || db || (mz && !dd.mdz.hasActivePage())
+				},
+				a.toggleOutline)
 
 			sourceMode := i18n.T("Markdown 源码模式")
-			sourceShort := i18n.T("源码")
-			sourceOn := d != nil && d.source
-			if sourceOn {
+			if d != nil && d.source {
 				sourceMode = i18n.T("返回富文本编辑")
-				sourceShort = i18n.T("富文本")
 			}
-			quickTile(iconCode, sourceShort, sourceMode, a.withKey(sourceMode, "source"), sourceOn, !canSource, a.toggleSource)
-			quickTile(iconMindMap, i18n.T("导图"), i18n.T("思维导图"), a.withKey(i18n.T("思维导图"), "mindmap"), !noDoc && d.mindMap != nil, !canMindMap, func() {
-				a.toggleDocumentMap(d)
-			})
+			quickTile(iconCode, func() string {
+				a.watchModel()
+				if dd, _, _, _, _, _, _, _ := docSnap(); dd != nil && dd.source {
+					return i18n.T("富文本")
+				}
+				return i18n.T("源码")
+			}, sourceMode, a.withKey(sourceMode, "source"),
+				func() bool { a.watchModel(); dd, _, _, _, _, _, _, _ := docSnap(); return dd != nil && dd.source },
+				func() bool {
+					a.watchModel()
+					_, nd, w, pdf, bk, mz, db, _ := docSnap()
+					return nd || w || pdf || bk || mz || db
+				},
+				a.toggleSource)
+			quickTile(iconMindMap, func() string { return i18n.T("导图") }, i18n.T("思维导图"), a.withKey(i18n.T("思维导图"), "mindmap"),
+				func() bool { a.watchModel(); dd, nd, _, _, _, _, _, _ := docSnap(); return !nd && dd.mindMap != nil },
+				func() bool {
+					a.watchModel()
+					dd, nd, w, pdf, bk, mz, db, _ := docSnap()
+					return nd || w || pdf || bk || mz || db || dd.source
+				},
+				func() {
+					dd, _, _, _, _, _, _, _ := docSnap()
+					a.toggleDocumentMap(dd)
+				})
 		})
 
 		divider()
@@ -251,13 +287,9 @@ func (a *App) moreMenu() {
 				if !canWidth {
 					lblCol = pal.Disabled
 				}
-
 				ui.Icon(iconUnfoldHorizontal).Style(s.FontSize(12), s.TextColor(lblCol))
-
 				ui.Text(i18n.T("页面宽度")).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(lblCol), s.Grow(1))
-
 				if key := a.firstKey("full-width"); key != "" && canWidth {
-
 					ui.Text(key).Style(s.FontSize(10.5), s.TextColor(pal.Muted.Alpha(0.78)), s.NoWrap(true))
 				}
 			})
@@ -269,12 +301,10 @@ func (a *App) moreMenu() {
 				}
 
 				pageWidth := ui.NewSignal(a.prefs.Page)
+				ui.Watch(func() string { a.watchModel(); return a.prefs.Page }, func(v, _ string) { pageWidth.Set(v) })
 				for _, opt := range pageWidthChoices {
 					val := opt.value
 					lbl := i18n.T(opt.label)
-					selected := a.prefs.Page == val
-					segID := allocID()
-
 					seg := m.RadioItem(pageWidth, val).KeepOpen().Disabled(!canWidth).
 						Style(s.Basis(0), s.Grow(1)).Style(s.MinWidth(0)).Style(s.Radius(6.5)).Style(s.Align(s.Center), s.Justify(s.Center)).Label(lbl)
 					if canWidth {
@@ -283,47 +313,56 @@ func (a *App) moreMenu() {
 					if val == "full" {
 						seg.Tooltip(a.withKey(i18n.T("全宽"), "full-width"))
 					}
-					segActive := curHover.ItemActive(seg, segID, !canWidth, false)
-					txtCol := pal.Muted
-					switch {
-					case !canWidth:
-						if selected {
-							seg.Style(s.Background(pal.segActiveBg))
-							txtCol = pal.Disabled
-						} else {
-							txtCol = pal.Disabled
+					seg.Style(s.Dynamic(func() s.Attr {
+						selected := pageWidth.Get() == val
+						segActive := mainPill.RowActive(seg, !canWidth)
+						switch {
+						case !canWidth:
+							if selected {
+								return s.Background(pal.segActiveBg)
+							}
+							return s.Attr{}
+						case selected:
+							rim := pal.segActiveRim
+							if segActive {
+								rim = pal.Accent.Alpha(0.65)
+							}
+							return s.Of(s.Background(pal.segActiveBg), s.BorderWidth(1), s.BorderColor(rim), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: pal.segActiveShadow}))
+						case segActive:
+							return s.Background(pal.segHoverBg)
+						default:
+							return s.Attr{}
 						}
-					case selected:
-						seg.Style(s.Background(pal.segActiveBg)).Style(s.BorderWidth(1), s.BorderColor(pal.segActiveRim)).Style(s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: pal.segActiveShadow}))
-						if segActive {
-							seg.Style(s.BorderWidth(1), s.BorderColor(pal.Accent.Alpha(0.65)))
-						}
-						txtCol = pal.segActiveInk
-					case segActive:
-						seg.Style(s.Background(pal.segHoverBg))
-						txtCol = pal.Text
-					}
+					}))
 					seg.Children(func() {
-
-						txt := ui.Text(lbl).Style(s.FontSize(12), s.TextColor(txtCol), s.SingleLine(true))
-						if selected {
-
-							txt.Style(s.FontWeight(s.Weight(600)))
-						} else {
-
-							txt.Style(s.FontWeight(s.Weight(500)))
-						}
+						ui.Text(lbl).Style(s.FontSize(12), s.SingleLine(true), s.Dynamic(func() s.Attr {
+							selected := pageWidth.Get() == val
+							segActive := mainPill.RowActive(seg, !canWidth)
+							txtCol := pal.Muted
+							switch {
+							case !canWidth:
+								txtCol = pal.Disabled
+							case selected:
+								txtCol = pal.segActiveInk
+							case segActive:
+								txtCol = pal.Text
+							}
+							w := s.Weight(500)
+							if selected {
+								w = s.Weight(600)
+							}
+							return s.Of(s.TextColor(txtCol), s.FontWeight(w))
+						}))
 					})
 					seg.OnClick(func() {
 						a.setPageWidth(val)
+						a.modelChanged()
 					})
 				}
 			})
 		})
 
 		// 3. Inline Page Zoom stepper control (KeepOpen for repeated taps).
-		z := a.pageZoom()
-		pct := pageZoomPercent(z)
 		m.Group(func(row ui.Element) {
 			row.Label(i18n.T("页面缩放")).Style(s.Height(30)).Style(s.Padding(0, 2, 0, 4)).Style(s.Gap(8)).Style(s.Align(s.Center))
 			lblCol, icCol := pal.Text, pal.Icon
@@ -332,72 +371,95 @@ func (a *App) moreMenu() {
 			}
 
 			ui.Icon(iconZoomIn).Style(s.FontSize(14), s.TextColor(icCol), s.NoShrink(true))
-
 			ui.Text(i18n.T("页面缩放")).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(lblCol), s.Grow(1), s.SingleLine(true))
 
 			capsule := ui.Row().Key("more-zoom-capsule").Style(s.Height(28), s.Padding(2), s.Gap(1), s.Radius(7.5), s.Background(pal.trackBg), s.BorderWidth(1), s.BorderColor(pal.trackBorder), s.Align(s.Center), s.NoShrink(true))
 			if !canZoom {
-
 				capsule.Style(ui.LiveOpacity(0.45))
 			}
 			capsule.Children(func() {
-				stepBtn := func(icon *ui.SVG, label, tip string, disabled bool, run func()) {
-					btnID := allocID()
-
-					btn := m.Item().KeepOpen().Disabled(disabled).Style(s.Width(25), s.Height(22)).Style(s.Radius(5.5)).Style(s.Align(s.Center), s.Justify(s.Center)).
+				stepBtn := func(icon *ui.SVG, label, tip string, disabledFn func() bool, run func()) {
+					btn := m.Item().KeepOpen().Disabled(disabledFn).Style(s.Width(25), s.Height(22)).Style(s.Radius(5.5)).Style(s.Align(s.Center), s.Justify(s.Center)).
 						Label(label).Tooltip(tip)
-					ic := pal.Icon
-					switch {
-					case disabled:
-						ic = pal.Disabled
-					case curHover.ItemActive(btn, btnID, disabled, false):
-						btn.Style(s.Background(pal.stepperBtnHover))
-						ic = pal.Text
-						btn.Style(s.Cursor(s.CursorPointer))
-					default:
-						btn.Style(s.Cursor(s.CursorPointer))
-					}
+					btn.Style(s.Dynamic(func() s.Attr {
+						dis := disabledFn()
+						if dis {
+							return s.Attr{}
+						}
+						if mainPill.RowActive(btn, dis) {
+							return s.Of(s.Background(pal.stepperBtnHover), s.Cursor(s.CursorPointer))
+						}
+						return s.Cursor(s.CursorPointer)
+					}))
 					btn.Children(func() {
-
-						ui.Icon(icon).Style(s.FontSize(12.5), s.TextColor(ic))
+						ui.Icon(icon).Style(s.FontSize(12.5), s.TextColor(func() s.Color {
+							dis := disabledFn()
+							switch {
+							case dis:
+								return pal.Disabled
+							case mainPill.RowActive(btn, dis):
+								return pal.Text
+							default:
+								return pal.Icon
+							}
+						}))
 					})
 					btn.OnClick(func() {
 						run()
+						a.modelChanged()
 					})
 				}
 
-				stepBtn(iconMinus, i18n.T("缩小页面"), a.withKey(i18n.T("缩小页面"), "zoom-out"), !canZoom || z <= prefs.MinPageZoom, func() {
-					a.stepPageZoom(-1)
-				})
+				stepBtn(iconMinus, i18n.T("缩小页面"), a.withKey(i18n.T("缩小页面"), "zoom-out"),
+					func() bool { a.watchModel(); return !canZoom || a.pageZoom() <= prefs.MinPageZoom },
+					func() { a.stepPageZoom(-1) })
 
-				modified := z != prefs.DefaultPageZoom
-				resetDisabled := !canZoom || !modified
-				resetID := allocID()
-
-				reset := m.Item().KeepOpen().Disabled(resetDisabled).Style(s.MinWidth(50)).Style(s.Height(22)).Style(s.PaddingX(6)).Style(s.Radius(5.5)).Style(s.Align(s.Center), s.Justify(s.Center)).
+				resetDisabledFn := func() bool { a.watchModel(); return !canZoom || a.pageZoom() == prefs.DefaultPageZoom }
+				reset := m.Item().KeepOpen().Disabled(resetDisabledFn).Style(s.MinWidth(50)).Style(s.Height(22)).Style(s.PaddingX(6)).Style(s.Radius(5.5)).Style(s.Align(s.Center), s.Justify(s.Center)).
 					Label(i18n.T("重置为 100%")).Tooltip(a.withKey(i18n.T("重置为 100%"), "zoom-reset"))
-				pctCol := pal.Text.Alpha(0.84)
-				switch {
-				case !canZoom:
-					pctCol = pal.Disabled
-				case modified && curHover.ItemActive(reset, resetID, resetDisabled, false):
-					reset.Style(s.Background(pal.Accent)).Style(s.Cursor(s.CursorPointer))
-					pctCol = pal.OnAccent
-				case modified:
-					reset.Style(s.Background(pal.badgeBg)).Style(s.Cursor(s.CursorPointer))
-					pctCol = pal.badgeInk
-				}
+				reset.Style(s.Dynamic(func() s.Attr {
+					a.watchModel()
+					modified := a.pageZoom() != prefs.DefaultPageZoom
+					resetDis := !canZoom || !modified
+					switch {
+					case modified && mainPill.RowActive(reset, resetDis):
+						return s.Of(s.Background(pal.Accent), s.Cursor(s.CursorPointer))
+					case modified:
+						return s.Of(s.Background(pal.badgeBg), s.Cursor(s.CursorPointer))
+					default:
+						return s.Attr{}
+					}
+				}))
 				reset.Children(func() {
-
-					ui.Textf("%d%%", pct).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(pctCol), s.NoWrap(true))
+					ui.DynamicOn(func() int {
+						a.watchModel()
+						return pageZoomPercent(a.pageZoom())
+					}, func(pct int) {
+						ui.Textf("%d%%", pct).Style(s.FontSize(12), s.FontWeight(600), s.NoWrap(true), s.TextColor(func() s.Color {
+							a.watchModel()
+							modified := a.pageZoom() != prefs.DefaultPageZoom
+							resetDis := !canZoom || !modified
+							switch {
+							case !canZoom:
+								return pal.Disabled
+							case modified && mainPill.RowActive(reset, resetDis):
+								return pal.OnAccent
+							case modified:
+								return pal.badgeInk
+							default:
+								return pal.Text.Alpha(0.84)
+							}
+						}))
+					})
 				})
 				reset.OnClick(func() {
 					a.resetPageZoom()
+					a.modelChanged()
 				})
 
-				stepBtn(iconPlus, i18n.T("放大页面"), a.withKey(i18n.T("放大页面"), "zoom-in"), !canZoom || z >= prefs.MaxPageZoom, func() {
-					a.stepPageZoom(1)
-				})
+				stepBtn(iconPlus, i18n.T("放大页面"), a.withKey(i18n.T("放大页面"), "zoom-in"),
+					func() bool { a.watchModel(); return !canZoom || a.pageZoom() >= prefs.MaxPageZoom },
+					func() { a.stepPageZoom(1) })
 			})
 		})
 
@@ -405,71 +467,66 @@ func (a *App) moreMenu() {
 
 		// 4. Document & workspace actions.
 		{
-			splitRow, _ := actionRow(m.Item(), iconColumns2, i18n.T("添加分屏"), a.firstKey("split-add"), d == nil, false)
+			splitRow := actionRow(m.Item(), iconColumns2, i18n.T("添加分屏"), a.firstKey("split-add"), d == nil, false)
 			splitRow.OnClick(func() {
 				a.addSplitPane()
 			})
 		}
 		{
-			histRow, _ := actionRow(m.Item(), iconHistory, i18n.T("版本历史…"), a.firstKey("history"), noDoc || isPDF || isBook || isMDZ, false)
+			histRow := actionRow(m.Item(), iconHistory, i18n.T("版本历史…"), a.firstKey("history"), noDoc || isPDF || isBook || isMDZ, false)
 			histRow.OnClick(func() {
 				a.openVersions()
 			})
 		}
 
-		withSubmenuPanel := func(parentRowID int, subPanel ui.Element, width float32, build func()) {
-			curSubOpen = parentRowID
-			savedPill, savedHover, savedLevel, savedNext := curPill, curHover, curLevel, nextID
+		withSubmenuPanel := func(parentTrigger ui.Element, subPanel ui.Element, width float32, build func()) {
+			savedPill := curPill
 			subPill := editor.NewGlassMenuPanel(subPanel, morePanelRadius)
 			curPill = subPill
-			curHover = editor.LocalGlassMenuHover(subPanel)
-			curLevel = 1
-			nextID = 0
+			ui.OnCleanup(savedPill.OpenSubmenu(parentTrigger))
 			defer func() {
-				curPill, curHover, curLevel, nextID = savedPill, savedHover, savedLevel, savedNext
+				curPill = savedPill
 			}()
 			styleMorePanel(subPanel, width, t, pg, func(pt *ui.Painter, r ui.Rect) {
-				subPill.Paint(pt, r, pal.Accent)
+				subPill.Paint(pt, r, pal.Highlight)
 			})
-
 			build()
-			curSubHi = subPill.HasHighlight()
 		}
 
 		exportMenu := m.Submenu()
-		_, exportRowID := actionRow(exportMenu.Trigger, iconUpload, i18n.T("导出"), "", noDoc || isPDF || isBook || isMDZ, true)
+		actionRow(exportMenu.Trigger, iconUpload, i18n.T("导出"), "", noDoc || isPDF || isBook || isMDZ, true)
 		exportMenu.Popup(func(subPanel ui.Element) {
-			withSubmenuPanel(exportRowID, subPanel, 0, func() {
+			withSubmenuPanel(exportMenu.Trigger, subPanel, 0, func() {
 				switch {
 				case wb:
 					{
-						r, _ := actionRow(exportMenu.Item(), iconImage, i18n.T("导出 PNG 图片"), "", noDoc, false)
+						r := actionRow(exportMenu.Item(), iconImage, i18n.T("导出 PNG 图片"), "", noDoc, false)
 						r.OnClick(func() {
 							a.exportWhiteboardPNG(d)
 						})
 					}
 					{
-						r, _ := actionRow(exportMenu.Item(), iconCopy, i18n.T("复制为 PNG 图片"), "", noDoc, false)
+						r := actionRow(exportMenu.Item(), iconCopy, i18n.T("复制为 PNG 图片"), "", noDoc, false)
 						r.OnClick(func() {
 							a.copyWhiteboardPNG(d)
 						})
 					}
 					divider()
 					{
-						r, _ := actionRow(exportMenu.Item(), iconWhiteboard, i18n.T("导出 SVG 文件"), "", noDoc, false)
+						r := actionRow(exportMenu.Item(), iconWhiteboard, i18n.T("导出 SVG 文件"), "", noDoc, false)
 						r.OnClick(func() {
 							a.exportWhiteboardSVG(d)
 						})
 					}
 					{
-						r, _ := actionRow(exportMenu.Item(), iconFilePDF, i18n.T("导出 PDF"), a.firstKey("export-pdf"), noDoc, false)
+						r := actionRow(exportMenu.Item(), iconFilePDF, i18n.T("导出 PDF"), a.firstKey("export-pdf"), noDoc, false)
 						r.OnClick(func() {
 							a.exportPDF()
 						})
 					}
 				case isDB:
 					{
-						r, _ := actionRow(exportMenu.Item(), iconDatabase, i18n.T("导出 CSV 文件"), "", noDoc, false)
+						r := actionRow(exportMenu.Item(), iconDatabase, i18n.T("导出 CSV 文件"), "", noDoc, false)
 						r.OnClick(func() {
 							_, _ = a.exportDatabaseCSV(d)
 						})
@@ -477,45 +534,45 @@ func (a *App) moreMenu() {
 				default:
 					mdDisabled := noDoc || isPDF || isBook || isMDZ || isDB
 					{
-						r, _ := actionRow(exportMenu.Item(), iconFilePDF, i18n.T("导出 PDF"), a.firstKey("export-pdf"), mdDisabled, false)
+						r := actionRow(exportMenu.Item(), iconFilePDF, i18n.T("导出 PDF"), a.firstKey("export-pdf"), mdDisabled, false)
 						r.OnClick(func() {
 							a.exportPDF()
 						})
 					}
 					{
-						r, _ := actionRow(exportMenu.Item(), iconFileType, i18n.T("导出 Word (.docx)"), "", mdDisabled, false)
+						r := actionRow(exportMenu.Item(), iconFileType, i18n.T("导出 Word (.docx)"), "", mdDisabled, false)
 						r.OnClick(func() {
 							a.exportDOCX()
 						})
 					}
 					divider()
 					{
-						r, _ := actionRow(exportMenu.Item(), iconImage, i18n.T("导出长图片…"), "", mdDisabled, false)
+						r := actionRow(exportMenu.Item(), iconImage, i18n.T("导出长图片…"), "", mdDisabled, false)
 						r.OnClick(func() {
 							a.openLongImageExport()
 						})
 					}
 					{
-						r, _ := actionRow(exportMenu.Item(), iconCopy, i18n.T("复制为长图片"), "", mdDisabled, false)
+						r := actionRow(exportMenu.Item(), iconCopy, i18n.T("复制为长图片"), "", mdDisabled, false)
 						r.OnClick(func() {
 							a.copyLongImage()
 						})
 					}
 					divider()
 					{
-						r, _ := actionRow(exportMenu.Item(), iconFileCode, i18n.T("导出 HTML 网页"), "", mdDisabled, false)
+						r := actionRow(exportMenu.Item(), iconFileCode, i18n.T("导出 HTML 网页"), "", mdDisabled, false)
 						r.OnClick(func() {
 							a.exportHTML()
 						})
 					}
 					{
-						r, _ := actionRow(exportMenu.Item(), iconFile, i18n.T("导出 Markdown 文件"), "", mdDisabled, false)
+						r := actionRow(exportMenu.Item(), iconFile, i18n.T("导出 Markdown 文件"), "", mdDisabled, false)
 						r.OnClick(func() {
 							a.exportMarkdown()
 						})
 					}
 					{
-						r, _ := actionRow(exportMenu.Item(), iconFileArchive, i18n.T("导出 MDZip (.mdz)"), "", mdDisabled, false)
+						r := actionRow(exportMenu.Item(), iconFileArchive, i18n.T("导出 MDZip (.mdz)"), "", mdDisabled, false)
 						r.OnClick(func() {
 							a.exportMDZ()
 						})
@@ -525,38 +582,38 @@ func (a *App) moreMenu() {
 		}, ui.Placement{Side: ui.SideRight, Offset: moreSubMenuOffset, EdgeMargin: 12})
 
 		importMenu := m.Submenu()
-		_, importRowID := actionRow(importMenu.Trigger, iconDownload, i18n.T("导入数据"), "", sp == nil || sp.IsExternal(), true)
+		actionRow(importMenu.Trigger, iconDownload, i18n.T("导入数据"), "", sp == nil || sp.IsExternal(), true)
 		importMenu.Popup(func(subPanel ui.Element) {
-			withSubmenuPanel(importRowID, subPanel, 0, func() {
+			withSubmenuPanel(importMenu.Trigger, subPanel, 0, func() {
 				{
-					r, _ := actionRow(importMenu.Item(), iconLink, i18n.T("从网页链接导入…"), "", false, false)
+					r := actionRow(importMenu.Item(), iconLink, i18n.T("从网页链接导入…"), "", false, false)
 					r.OnClick(func() {
 						a.openWebClipModal(a.currentDir(), "")
 					})
 				}
 				divider()
 				{
-					r, _ := actionRow(importMenu.Item(), iconFolder, i18n.T("导入文件夹…"), "", false, false)
+					r := actionRow(importMenu.Item(), iconFolder, i18n.T("导入文件夹…"), "", false, false)
 					r.OnClick(func() {
 						a.pickAndImportFolder()
 					})
 				}
 				{
-					r, _ := actionRow(importMenu.Item(), iconFolderOpen, i18n.T("打开文件夹作为空间…"), "", false, false)
+					r := actionRow(importMenu.Item(), iconFolderOpen, i18n.T("打开文件夹作为空间…"), "", false, false)
 					r.OnClick(func() {
 						a.openFolderAsSpace()
 					})
 				}
 				divider()
 				{
-					r, _ := actionRow(importMenu.Item(), iconDatabase, i18n.T("从 CSV 导入数据库…"), "", false, false)
+					r := actionRow(importMenu.Item(), iconDatabase, i18n.T("从 CSV 导入数据库…"), "", false, false)
 					r.OnClick(func() {
 						a.pickAndImportCSV(nil)
 					})
 				}
 				if isDB {
 					{
-						r, _ := actionRow(importMenu.Item(), iconDatabase, i18n.T("向当前数据库导入 CSV…"), "", false, false)
+						r := actionRow(importMenu.Item(), iconDatabase, i18n.T("向当前数据库导入 CSV…"), "", false, false)
 						r.OnClick(func() {
 							a.pickAndImportCSV(d)
 						})
@@ -564,13 +621,13 @@ func (a *App) moreMenu() {
 				}
 				divider()
 				{
-					r, _ := actionRow(importMenu.Item(), iconFileArchive, i18n.T("从 Notion 导出导入 (ZIP)…"), "", false, false)
+					r := actionRow(importMenu.Item(), iconFileArchive, i18n.T("从 Notion 导出导入 (ZIP)…"), "", false, false)
 					r.OnClick(func() {
 						a.pickAndImportNotionZIP()
 					})
 				}
 				{
-					r, _ := actionRow(importMenu.Item(), iconFolder, i18n.T("从 Notion 导出导入 (文件夹)…"), "", false, false)
+					r := actionRow(importMenu.Item(), iconFolder, i18n.T("从 Notion 导出导入 (文件夹)…"), "", false, false)
 					r.OnClick(func() {
 						a.pickAndImportNotionFolder()
 					})
@@ -579,13 +636,13 @@ func (a *App) moreMenu() {
 		}, ui.Placement{Side: ui.SideRight, Offset: moreSubMenuOffset, EdgeMargin: 12})
 
 		{
-			printRow, _ := actionRow(m.Item(), iconPrinter, i18n.T("打印…"), "", noDoc || isBook || isMDZ || isDB, false)
+			printRow := actionRow(m.Item(), iconPrinter, i18n.T("打印…"), "", noDoc || isBook || isMDZ || isDB, false)
 			printRow.OnClick(func() {
 				a.printDoc()
 			})
 		}
 		{
-			revealRow, _ := actionRow(m.Item(), iconFolderOpen, i18n.RevealDocumentInFileManager(), "", noDoc, false)
+			revealRow := actionRow(m.Item(), iconFolderOpen, i18n.RevealDocumentInFileManager(), "", noDoc, false)
 			revealRow.OnClick(func() {
 				a.revealIn(d.space, d.rel)
 			})
@@ -595,22 +652,16 @@ func (a *App) moreMenu() {
 
 		// 5. App-wide destinations.
 		{
-			libRow, _ := actionRow(m.Item(), iconSpaces, i18n.T("资料库"), a.firstKey("library"), false, false)
+			libRow := actionRow(m.Item(), iconSpaces, i18n.T("资料库"), a.firstKey("library"), false, false)
 			libRow.OnClick(func() {
 				a.toggleLibrary()
 			})
 		}
 		{
-			setRow, _ := actionRow(m.Item(), iconSettings, i18n.T("设置…"), a.firstKey("settings"), false, false)
+			setRow := actionRow(m.Item(), iconSettings, i18n.T("设置…"), a.firstKey("settings"), false, false)
 			setRow.OnClick(func() {
 				a.openSettings(tabGeneral)
 			})
-		}
-		if subState != nil && (subState.openRow != curSubOpen || subState.subHi != curSubHi) {
-			subState.openRow = curSubOpen
-			subState.subHi = curSubHi
-
-			a.wakeModelAfter(time.Second / 60)
 		}
 	}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 6, EdgeMargin: 12})
 }

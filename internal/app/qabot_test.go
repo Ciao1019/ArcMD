@@ -216,3 +216,39 @@ func TestGhostFollowsWaitingTurn(t *testing.T) {
 		t.Fatal("stopped turn retained its ghost")
 	}
 }
+
+func TestGhostStopsRepaintingWhenWindowInactive(t *testing.T) {
+	var s qaBotState
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			qaGhostAvatar(&s, func() (float32, float32, bool) { return 0, 0, false })
+		})
+	}, 120, 120)
+
+	tt.SetWindowActive(false)
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatal("inactive ghost requested immediate frame")
+	}
+	// Drain at most one pre-blur RepaintAfter timer, then assert zero timers and zero frames over 5s.
+	tt.Advance(2100 * time.Millisecond)
+	if tt.FrameRequested() || tt.Timers() != 0 {
+		t.Fatalf("inactive ghost kept timers/frames after drain: requested=%v timers=%d", tt.FrameRequested(), tt.Timers())
+	}
+	beforeFrames := tt.Stats().Frames
+	for range 5 {
+		tt.Advance(time.Second)
+		if tt.FrameRequested() || tt.Timers() != 0 {
+			t.Fatalf("inactive ghost rescheduled work: requested=%v timers=%d", tt.FrameRequested(), tt.Timers())
+		}
+	}
+	if got := tt.Stats().Frames - beforeFrames; got != 0 {
+		t.Fatalf("expected zero painted frames while inactive, got %d", got)
+	}
+
+	tt.SetWindowActive(true)
+	tt.Frame()
+	if tt.Timers() == 0 && !tt.FrameRequested() {
+		t.Fatal("expected ghost animation timer to resume after SetWindowActive(true)")
+	}
+}

@@ -160,6 +160,7 @@ func trackCalendarSpanResize(
 					st.CalendarDragMoved = true
 				}
 			}
+			st.dragRev.Set(st.dragRev.Peek() + 1)
 			return
 		}
 
@@ -170,6 +171,7 @@ func trackCalendarSpanResize(
 				st.CalendarDragMode = calDragNone
 				st.CalendarDragDX = 0
 				st.CalendarDragMoved = false
+				st.dragRev.Set(st.dragRev.Peek() + 1)
 			}
 			return
 		}
@@ -189,6 +191,7 @@ func trackCalendarSpanResize(
 			st.CalendarDragMode = calDragNone
 			st.CalendarDragDX = 0
 			st.CalendarDragMoved = false
+			st.dragRev.Set(st.dragRev.Peek() + 1)
 
 			if deltaDays != 0 {
 				nsDay, neDay := applySpanDragDays(origStart, origEnd, mode, deltaDays)
@@ -348,6 +351,7 @@ func trackTimedEventDrag(
 					st.CalendarDragMoved = true
 				}
 			}
+			st.dragRev.Set(st.dragRev.Peek() + 1)
 			return
 		}
 
@@ -359,6 +363,7 @@ func trackTimedEventDrag(
 				st.CalendarDragDX = 0
 				st.CalendarDragDY = 0
 				st.CalendarDragMoved = false
+				st.dragRev.Set(st.dragRev.Peek() + 1)
 			}
 			return
 		}
@@ -379,6 +384,7 @@ func trackTimedEventDrag(
 			st.CalendarDragDX = 0
 			st.CalendarDragDY = 0
 			st.CalendarDragMoved = false
+			st.dragRev.Set(st.dragRev.Peek() + 1)
 
 			ns, ne := previewTimedRange(origStart, origEnd, mode, dDays, dMins)
 			if !ns.Equal(origStart) || !ne.Equal(origEnd) {
@@ -486,16 +492,21 @@ func renderDayTimeGridView(
 ) {
 	_ = res
 	days := []time.Time{cursor}
-	ui.Row().Key("cal-day-split").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+	splitRow := ui.Row().Key("cal-day-split").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Align(s.Stretch))
+	splitRow.Children(func() {
 		dayLeft := ui.Column().Key("cal-day-main").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
-		mainW := dayLeft.LayoutBounds().W
 		dayLeft.Children(func() {
 			renderDayOrWeekTimeGrid(st, view, db, dateProp, visibleEvents, days, true, now, today, readOnlyDate, openMode, opts, pal, df, loc)
 		})
 
 		// DayView right-hand companion panel (Mini Calendar + Day Event List) per DayFlow DayView.png.
-		if !opts.Embedded && (mainW == 0 || mainW >= 460) {
-			renderDayRightPanel(st, db, dateProp, visibleEvents, eventsByDay, cursor, today, ccfg, openMode, opts, pal, df, loc)
+		if !opts.Embedded {
+			ui.Show(func() bool {
+				w := splitRow.Size().Get().Width
+				return w == 0 || w >= 718
+			}, func() {
+				renderDayRightPanel(st, db, dateProp, visibleEvents, eventsByDay, cursor, today, ccfg, openMode, opts, pal, df, loc)
+			})
 		}
 	})
 }
@@ -530,11 +541,15 @@ func renderDayRightPanel(
 
 	ui.Column().Key("cal-day-right").Style(s.Width(258), s.NoShrink(true), s.Background(df.sidebarBg), s.BorderColor(pal.Border), s.BorderWidth(0, 0, 0, 1)).Children(func() {
 		ui.Box().Style(s.Padding(12, 12, 12, 12), s.BorderColor(pal.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+			miniMonth := st.CalendarMiniMonth.Get()
+			if miniMonth.IsZero() {
+				miniMonth = time.Date(cursor.Year(), cursor.Month(), 1, 0, 0, 0, 0, loc)
+			}
 			renderMiniCalendar(
-				"dayright", st.CalendarMiniMonth.Peek(), cursor, today, ccfg.WeekStart,
+				"dayright", miniMonth, cursor, today, ccfg.WeekStart,
 				eventsByDay, pal, df, loc,
 				func(deltaMonths int) {
-					st.CalendarMiniMonth.Set(st.CalendarMiniMonth.Peek().AddDate(0, deltaMonths, 0))
+					st.CalendarMiniMonth.Set(miniMonth.AddDate(0, deltaMonths, 0))
 				},
 				func(picked time.Time) {
 					st.CalendarCursor.Set(picked)
@@ -559,23 +574,32 @@ func renderDayRightPanel(
 					for _, ev := range dayEvents {
 						item := ev
 						evCol := dayflowEventColors(pal.Dark, item.color)
-						isSelected := st.CalendarDetailOpen.Peek() && st.CalendarDetailRecordID == item.rec.ID
-						bg := pal.Paper
-						fg := pal.Text
-						subFg := pal.TextMuted
-						if isSelected {
-							bg = evCol.selectedBg
-							fg = evCol.selectedText
-							subFg = evCol.selectedText.Alpha(0.85)
+						isSelected := func() bool { return st.CalendarDetailOpen.Get() && st.CalendarDetailRecordID == item.rec.ID }
+						bg := func() s.Color {
+							if isSelected() {
+								return evCol.selectedBg
+							}
+							return pal.Paper
+						}
+						fg := func() s.Color {
+							if isSelected() {
+								return evCol.selectedText
+							}
+							return pal.Text
+						}
+						subFg := func() s.Color {
+							if isSelected() {
+								return evCol.selectedText.Alpha(0.85)
+							}
+							return pal.TextMuted
 						}
 						ak := "dayright:" + dayKey + ":" + item.rec.ID
 						card := ui.Column().Key("cdr:"+ak).Style(s.Padding(7, 10), s.Radius(7), s.Gap(2), s.Background(bg), s.BorderWidth(1), s.BorderWidth(1, 1, 1, 3.5), s.BorderColor(pal.Border), s.Cursor(s.CursorPointer)).Role(ui.RoleListItem).Label(item.rec.Title)
 						card.Draw(func(p *ui.Painter, r ui.Rect) {
 							p.Fill(ui.Rect{X: r.X, Y: r.Y + 2, W: 3, H: max(4, r.H-4)}, evCol.line, 1.5)
 						})
-						if !isSelected {
-							card.Style(s.Hover(s.Background(pal.RowHover)))
-						}
+						cardHover := hoverState(card)
+						card.Style(s.When(func() bool { return cardHover.Get() && !isSelected() }, s.Background(pal.RowHover)))
 						card.Children(func() {
 							title := strings.TrimSpace(item.rec.Title)
 							if title == "" {
@@ -880,120 +904,165 @@ func renderTimedEventBlock(
 	loc *time.Location,
 ) {
 	ev := slot.ev
-	draggingMove := st.CalendarDragActive && st.CalendarDragRecordID == ev.rec.ID && st.CalendarDragMode == calDragTimedMove
-	draggingTop := st.CalendarDragActive && st.CalendarDragRecordID == ev.rec.ID && st.CalendarDragMode == calDragTimedTop
-	draggingBot := st.CalendarDragActive && st.CalendarDragRecordID == ev.rec.ID && st.CalendarDragMode == calDragTimedBottom
-
-	dispStart, dispEnd := ev.startTime, ev.endTime
-	previewLeft := colLeft
-	if draggingMove || draggingTop || draggingBot {
-		dMins := snapMinutes15(int(math.Round(float64(st.CalendarDragDY / dfHourHeight * 60))))
-		dDays := 0
-		if draggingMove && numDays > 1 && dayW > 0 {
-			dDays = int(math.Round(float64(st.CalendarDragDX / colWFloat(dayW))))
-			maxLeft := float32(numDays-1) * (dayW + 1)
-			previewLeft = min(max(0, colLeft+float32(dDays)*(dayW+1)), maxLeft)
+	draggingTimed := func() bool {
+		if !st.CalendarDragActive || st.CalendarDragRecordID != ev.rec.ID {
+			return false
 		}
-		dispStart, dispEnd = previewTimedRange(st.CalendarDragOrigStart, st.CalendarDragOrigEnd, st.CalendarDragMode, dDays, dMins)
+		m := st.CalendarDragMode
+		return m == calDragTimedMove || m == calDragTimedTop || m == calDragTimedBottom
 	}
-
-	sMin := dispStart.Hour()*60 + dispStart.Minute()
-	eMin := dispEnd.Hour()*60 + dispEnd.Minute()
-	if !dateOnly(dispEnd).Equal(dateOnly(dispStart)) {
-		eMin = 24 * 60
+	timedGeom := func() (time.Time, time.Time, float32, float32, float32, float32) {
+		dispStart, dispEnd := ev.startTime, ev.endTime
+		previewLeft := colLeft
+		if draggingTimed() {
+			_ = st.dragRev.Get()
+			dMins := snapMinutes15(int(math.Round(float64(st.CalendarDragDY / dfHourHeight * 60))))
+			dDays := 0
+			if st.CalendarDragMode == calDragTimedMove && numDays > 1 && dayW > 0 {
+				dDays = int(math.Round(float64(st.CalendarDragDX / colWFloat(dayW))))
+				maxLeft := float32(numDays-1) * (dayW + 1)
+				previewLeft = min(max(0, colLeft+float32(dDays)*(dayW+1)), maxLeft)
+			}
+			dispStart, dispEnd = previewTimedRange(st.CalendarDragOrigStart, st.CalendarDragOrigEnd, st.CalendarDragMode, dDays, dMins)
+		}
+		sMin := dispStart.Hour()*60 + dispStart.Minute()
+		eMin := dispEnd.Hour()*60 + dispEnd.Minute()
+		if !dateOnly(dispEnd).Equal(dateOnly(dispStart)) {
+			eMin = 24 * 60
+		}
+		if eMin <= sMin {
+			eMin = min(24*60, sMin+30)
+		}
+		topPx := float32(sMin) / 60 * dfHourHeight
+		hPx := max(float32(22), float32(eMin-sMin)/60*dfHourHeight-2)
+		subW := (dayW - 6) / float32(slot.colCount)
+		x := previewLeft + 3 + float32(slot.colIdx)*subW
+		w := max(float32(28), subW-2)
+		return dispStart, dispEnd, x, topPx, w, hPx
 	}
-	if eMin <= sMin {
-		eMin = min(24*60, sMin+30)
-	}
-
-	topPx := float32(sMin) / 60 * dfHourHeight
-	hPx := max(float32(22), float32(eMin-sMin)/60*dfHourHeight-2)
-	subW := (dayW - 6) / float32(slot.colCount)
-	x := previewLeft + 3 + float32(slot.colIdx)*subW
-	w := max(float32(28), subW-2)
 
 	evCol := dayflowEventColors(pal.Dark, ev.color)
-	isSelected := st.CalendarDetailOpen.Peek() && st.CalendarDetailRecordID == ev.rec.ID
-	bg := evCol.bg
-	fg := evCol.text
-	if isSelected {
-		bg = evCol.selectedBg
-		fg = evCol.selectedText
+	isSelected := func() bool { return st.CalendarDetailOpen.Get() && st.CalendarDetailRecordID == ev.rec.ID }
+	bg := func() s.Color {
+		if isSelected() {
+			return evCol.selectedBg
+		}
+		return evCol.bg
+	}
+	fg := func() s.Color {
+		if isSelected() {
+			return evCol.selectedText
+		}
+		return evCol.text
 	}
 
 	anchorKey := "timed:" + dayKey + ":" + ev.rec.ID
-	blk := ui.Column().Key("ctimed:"+anchorKey).Style(s.Position(s.Absolute), s.Left(x), s.Top(topPx), s.Width(w), s.Height(hPx), s.Radius(6), s.Background(bg), s.BorderColor(evCol.line), s.Overflow(s.Clip), s.Cursor(s.CursorPointer), s.BorderWidth(0, 0, 0, 3)).Role(ui.RoleListItem).Label(ev.rec.Title)
-	if draggingMove || draggingTop || draggingBot {
-		blk.Style(s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: pal.ShadowEdge})).Style(s.BorderWidth(1), s.BorderColor(evCol.line))
-	} else if !isSelected {
-		blk.Style(s.Hover(s.Background(bg.Mix(pal.Text, 0.05))))
-	}
+	blk := ui.Column().Key("ctimed:"+anchorKey).Style(
+		s.Position(s.Absolute),
+		s.Left(func() float32 { _, _, x, _, _, _ := timedGeom(); return x }),
+		s.Top(func() float32 { _, _, _, topPx, _, _ := timedGeom(); return topPx }),
+		s.Width(func() float32 { _, _, _, _, w, _ := timedGeom(); return w }),
+		s.Height(func() float32 { _, _, _, _, _, hPx := timedGeom(); return hPx }),
+		s.Radius(6),
+		s.Background(bg),
+		s.BorderColor(evCol.line),
+		s.Overflow(s.Clip),
+		s.Cursor(s.CursorPointer),
+		s.BorderWidth(0, 0, 0, 3),
+	).Role(ui.RoleListItem).Label(ev.rec.Title)
+	blkHover := hoverState(blk)
+	blk.Style(
+		s.When(func() bool {
+			_ = st.dragRev.Get()
+			return draggingTimed()
+		}, s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: pal.ShadowEdge}), s.BorderWidth(1), s.BorderColor(evCol.line)),
+		s.When(func() bool { return blkHover.Get() && !isSelected() && !draggingTimed() }, s.Background(evCol.bg.Mix(pal.Text, 0.05))),
+	)
 	attachRecordContextMenu(blk, st, ev.rec, opts)
 
 	tp := db.TitleProperty()
-	editingTitle := tp != nil && st.Editing.Peek() && st.EditRecordID.Peek() == ev.rec.ID && st.EditPropID.Peek() == tp.ID && !opts.ReadOnly
+	isEditingTitle := func() bool {
+		return tp != nil && st.Editing.Get() && st.EditRecordID.Get() == ev.rec.ID && st.EditPropID.Get() == tp.ID && !opts.ReadOnly
+	}
 
 	var moved bool
 	blk.Children(func() {
-		if editingTitle {
-			ui.Box().Style(s.Padding(2, 4), s.Grow(1), s.MinWidth(0)).Children(func() {
-				renderCalendarEventTitleInput("cal-tm-tin:"+anchorKey, st, tp, pal, opts, 20)
-			})
-			return
-		}
-
-		// Top resize handle.
-		if !readOnlyDate {
-			tGrip := ui.Box().Key("ctmT:"+anchorKey).Style(s.Height(5), s.Cursor(s.CursorResizeNS)).
-				Role(ui.RoleButton).Label(i18n.T("调整开始时间") + ": " + ev.rec.Title)
-			trackTimedEventDrag(st, tGrip, ev, calDragTimedTop, dayW, numDays, dateProp, loc, opts, &moved)
-		}
-
-		// Center draggable body.
-		body := ui.Column().Key("ctmB:"+anchorKey).Style(s.Grow(1), s.MinHeight(0), s.Padding(2, 6), s.Gap(1))
-		if !readOnlyDate {
-			body.Style(s.Cursor(s.CursorGrab))
-			trackTimedEventDrag(st, body, ev, calDragTimedMove, dayW, numDays, dateProp, loc, opts, &moved)
-		}
-		body.Children(func() {
-			title := strings.TrimSpace(ev.rec.Title)
-			if title == "" {
-				title = i18n.T("未命名")
-			}
-			titleEl := ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(fg))
-			if hPx >= 42 {
-				titleEl.Style(s.Wrap(true))
-			} else {
-				titleEl.Style(s.SingleLine(true))
-			}
-			if hPx >= 36 {
-				timeTxt := fmt.Sprintf("%s – %s", dispStart.Format("15:04"), dispEnd.Format("15:04"))
-				ui.Text(timeTxt).Style(s.FontSize(10.5), s.TextColor(fg.Alpha(0.82)), s.SingleLine(true))
-			}
-		})
-
-		// Bottom resize handle.
-		if !readOnlyDate {
-			bGrip := ui.Box().Key("ctmBot:"+anchorKey).Style(s.Height(5), s.Cursor(s.CursorResizeNS)).
-				Role(ui.RoleButton).Label(i18n.T("调整结束时间") + ": " + ev.rec.Title)
-			trackTimedEventDrag(st, bGrip, ev, calDragTimedBottom, dayW, numDays, dateProp, loc, opts, &moved)
-		}
-	})
-
-	if !editingTitle {
-		onRecordClick(blk, func() {
-			if moved {
-				moved = false
+		ui.DynamicOn(isEditingTitle, func(editingTitle bool) {
+			if editingTitle {
+				ui.Box().Style(s.Padding(2, 4), s.Grow(1), s.MinWidth(0)).Children(func() {
+					renderCalendarEventTitleInput("cal-tm-tin:"+anchorKey, st, tp, pal, opts, 20)
+				})
 				return
 			}
-			openCalendarDetailPopover(st, ev, anchorKey, loc)
-		}, func() {
-			st.CalendarDetailOpen.Set(false)
-			if opts.OnOpenRecord != nil {
-				opts.OnOpenRecord(ev.rec, openMode)
+
+			// Top resize handle.
+			if !readOnlyDate {
+				tGrip := ui.Box().Key("ctmT:"+anchorKey).Style(s.Height(5), s.Cursor(s.CursorResizeNS)).
+					Role(ui.RoleButton).Label(i18n.T("调整开始时间") + ": " + ev.rec.Title)
+				trackTimedEventDrag(st, tGrip, ev, calDragTimedTop, dayW, numDays, dateProp, loc, opts, &moved)
+			}
+
+			// Center draggable body.
+			body := ui.Column().Key("ctmB:"+anchorKey).Style(s.Grow(1), s.MinHeight(0), s.Padding(2, 6), s.Gap(1))
+			if !readOnlyDate {
+				body.Style(s.Cursor(s.CursorGrab))
+				trackTimedEventDrag(st, body, ev, calDragTimedMove, dayW, numDays, dateProp, loc, opts, &moved)
+			}
+			body.Children(func() {
+				title := strings.TrimSpace(ev.rec.Title)
+				if title == "" {
+					title = i18n.T("未命名")
+				}
+				sMinInit := ev.startTime.Hour()*60 + ev.startTime.Minute()
+				eMinInit := ev.endTime.Hour()*60 + ev.endTime.Minute()
+				if !dateOnly(ev.endTime).Equal(dateOnly(ev.startTime)) {
+					eMinInit = 24 * 60
+				}
+				if eMinInit <= sMinInit {
+					eMinInit = min(24*60, sMinInit+30)
+				}
+				hInit := max(float32(22), float32(eMinInit-sMinInit)/60*dfHourHeight-2)
+				titleEl := ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(fg))
+				if hInit >= 42 {
+					titleEl.Style(s.Wrap(true))
+				} else {
+					titleEl.Style(s.SingleLine(true))
+				}
+				ui.Show(func() bool { _, _, _, _, _, hPx := timedGeom(); return hPx >= 36 }, func() {
+					ui.Text(func() string {
+						ds, de, _, _, _, _ := timedGeom()
+						return fmt.Sprintf("%s – %s", ds.Format("15:04"), de.Format("15:04"))
+					}).Style(s.FontSize(10.5), s.TextColor(func() s.Color { return fg().Alpha(0.82) }), s.SingleLine(true))
+				})
+			})
+
+			// Bottom resize handle.
+			if !readOnlyDate {
+				bGrip := ui.Box().Key("ctmBot:"+anchorKey).Style(s.Height(5), s.Cursor(s.CursorResizeNS)).
+					Role(ui.RoleButton).Label(i18n.T("调整结束时间") + ": " + ev.rec.Title)
+				trackTimedEventDrag(st, bGrip, ev, calDragTimedBottom, dayW, numDays, dateProp, loc, opts, &moved)
 			}
 		})
-	}
+	})
+
+	onRecordClick(blk, func() {
+		if isEditingTitle() {
+			return
+		}
+		if moved {
+			moved = false
+			return
+		}
+		openCalendarDetailPopover(st, ev, anchorKey, loc)
+	}, func() {
+		if isEditingTitle() {
+			return
+		}
+		st.CalendarDetailOpen.Set(false)
+		if opts.OnOpenRecord != nil {
+			opts.OnOpenRecord(ev.rec, openMode)
+		}
+	})
 	maybeRenderCalendarDetailPopover(blk, st, db, dateProp, ev, anchorKey, openMode, opts, pal, df, loc)
 }
 
@@ -1324,10 +1393,18 @@ func renderYearEventPill(
 ) {
 	_ = view
 	evCol := dayflowEventColors(pal.Dark, ev.color)
-	isSelected := st.CalendarDetailOpen.Peek() && st.CalendarDetailRecordID == ev.rec.ID
-	bg, fg := evCol.bg, evCol.text
-	if isSelected {
-		bg, fg = evCol.selectedBg, evCol.selectedText
+	isSelected := func() bool { return st.CalendarDetailOpen.Get() && st.CalendarDetailRecordID == ev.rec.ID }
+	bg := func() s.Color {
+		if isSelected() {
+			return evCol.selectedBg
+		}
+		return evCol.bg
+	}
+	fg := func() s.Color {
+		if isSelected() {
+			return evCol.selectedText
+		}
+		return evCol.text
 	}
 	lr, rr := float32(4), float32(4)
 	if contLeft {

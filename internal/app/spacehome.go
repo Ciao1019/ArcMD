@@ -721,56 +721,6 @@ func (a *App) spaceHomeView(sp *space.Space, cardWidth float32) {
 			contentW := min(innerMaxW, max(280, cardWidth-2*padX))
 
 			rootBounds := root.Bounds()
-			if h.revealActive {
-				if h.openFolder == "" {
-					h.revealActive = false
-					h.revealPending = false
-				} else if !h.revealPending && math.Abs(float64(h.scroll.Y()-h.revealLastY)) > 1.5 {
-					h.revealActive = false
-				} else {
-					wantY := h.scroll.Y()
-					if h.revealOverflow > 0 && h.revealHeadroom > 0 {
-						wantY = min(h.scroll.MaxY(), h.scroll.Y()+min(h.revealOverflow, h.revealHeadroom))
-					}
-					if a.reduceMotion {
-						if h.revealPending {
-							h.revealPending = false
-							a.wakeModelAfter(time.Second / 60)
-						} else {
-							h.scroll.SetY(wantY)
-							h.revealLastY = h.scroll.Y()
-							h.revealActive = false
-						}
-					} else {
-						if h.drawerAnimating {
-							h.revealPending = false
-						}
-						dt := uiNow.Sub(h.revealAt).Seconds()
-						if dt < 0 {
-							dt = 0
-						} else if dt > 0.25 {
-							dt = 0.25
-						}
-						h.revealAt = uiNow
-						if dt > 0 && wantY > h.scroll.Y()+0.5 {
-							alpha := 1 - float32(math.Exp(-dt/0.075))
-							h.scroll.SetY(h.scroll.Y() + (wantY-h.scroll.Y())*alpha)
-						}
-						h.revealLastY = h.scroll.Y()
-						if uiNow.Sub(h.revealStart) > 950*time.Millisecond {
-							h.scroll.SetY(wantY)
-							h.revealLastY = h.scroll.Y()
-							h.revealActive = false
-						} else if h.revealPending || h.drawerAnimating || wantY > h.scroll.Y()+0.5 {
-							a.wakeModelAfter(time.Second / 60)
-						} else {
-							h.scroll.SetY(wantY)
-							h.revealLastY = h.scroll.Y()
-							h.revealActive = false
-						}
-					}
-				}
-			}
 
 			ui.Column().Key("space-desk-outer").Style(style.Width(style.Percent(100)), style.MinHeight(style.Percent(100)), style.Align(style.Center), style.Padding(padTop, padX, 24, padX)).Children(func() {
 				desk := ui.Column().Key("space-desk").Style(style.Width(contentW), style.Grow(1))
@@ -798,6 +748,63 @@ func (a *App) spaceHomeView(sp *space.Space, cardWidth float32) {
 					}
 				})
 			})
+		})
+		ui.Effect(func() {
+			a.watchModel()
+			if !h.revealActive {
+				return
+			}
+			uiNow := c.Now()
+			if h.openFolder == "" {
+				h.revealActive = false
+				h.revealPending = false
+				return
+			}
+			if !h.revealPending && math.Abs(float64(h.scroll.Y()-h.revealLastY)) > 1.5 {
+				h.revealActive = false
+				return
+			}
+			wantY := h.scroll.Y()
+			if h.revealOverflow > 0 && h.revealHeadroom > 0 {
+				wantY = min(h.scroll.MaxY(), h.scroll.Y()+min(h.revealOverflow, h.revealHeadroom))
+			}
+			if a.reduceMotion {
+				if h.revealPending {
+					h.revealPending = false
+					a.wakeModelAfter(time.Second / 60)
+				} else {
+					h.scroll.SetY(wantY)
+					h.revealLastY = h.scroll.Y()
+					h.revealActive = false
+				}
+				return
+			}
+			if h.drawerAnimating {
+				h.revealPending = false
+			}
+			dt := uiNow.Sub(h.revealAt).Seconds()
+			if dt < 0 {
+				dt = 0
+			} else if dt > 0.25 {
+				dt = 0.25
+			}
+			h.revealAt = uiNow
+			if dt > 0 && wantY > h.scroll.Y()+0.5 {
+				alpha := 1 - float32(math.Exp(-dt/0.075))
+				h.scroll.SetY(h.scroll.Y() + (wantY-h.scroll.Y())*alpha)
+			}
+			h.revealLastY = h.scroll.Y()
+			if uiNow.Sub(h.revealStart) > 950*time.Millisecond {
+				h.scroll.SetY(wantY)
+				h.revealLastY = h.scroll.Y()
+				h.revealActive = false
+			} else if h.revealPending || h.drawerAnimating || wantY > h.scroll.Y()+0.5 {
+				a.wakeModelAfter(time.Second / 60)
+			} else {
+				h.scroll.SetY(wantY)
+				h.revealLastY = h.scroll.Y()
+				h.revealActive = false
+			}
 		})
 	})
 }
@@ -868,28 +875,40 @@ func (a *App) renderDeskHeader(sp *space.Space, data spaceHomeData, pal spaceDes
 
 					toggle := ui.Row().Key("home-footprint-toggle").Style(style.Height(22), style.Padding(0, 7), style.Radius(6), style.Gap(4), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).
 						Label(i18n.T("写作足迹")).Tooltip(i18n.T("写作足迹"))
-					ink := pal.faint
-					if h.footprintOpen {
-						toggle.Style(style.Background(pal.accentSoft))
-						ink = pal.accent
-					} else {
-						toggle.Style(style.Hover(style.Background(pal.subtleBg)))
+					over := hoverState(toggle)
+					toggle.Style(style.Dynamic(func() style.Attr {
+						a.watchModel()
+						if h.footprintOpen {
+							return style.Background(pal.accentSoft)
+						}
+						if over.Get() {
+							return style.Background(pal.subtleBg)
+						}
+						return style.Background(style.Transparent)
+					}))
+					toggleInk := func() style.Color {
+						a.watchModel()
+						if h.footprintOpen {
+							return pal.accent
+						}
+						if over.Get() {
+							return pal.muted
+						}
+						return pal.faint
 					}
-					hot := ink
-					if !h.footprintOpen {
-						hot = pal.muted
-					}
-					toggleInk := hoverValue(hoverState(toggle), ink, hot)
 					toggle.Children(func() {
 						ui.Text(pulse).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(toggleInk), style.SingleLine(true))
-						chev := iconChevronDown
-						if h.footprintOpen {
-							chev = iconChevronUp
-						}
-						ui.Icon(chev).Style(style.FontSize(11.5), style.TextColor(toggleInk), style.NoShrink(true))
+						ui.Icon(func() *ui.SVG {
+							a.watchModel()
+							if h.footprintOpen {
+								return iconChevronUp
+							}
+							return iconChevronDown
+						}).Style(style.FontSize(11.5), style.TextColor(toggleInk), style.NoShrink(true))
 					})
 					toggle.OnClick(func() {
 						h.footprintOpen = !h.footprintOpen
+						a.modelChanged()
 					})
 				}
 			})
@@ -921,11 +940,15 @@ func (a *App) renderDeskHeader(sp *space.Space, data spaceHomeData, pal spaceDes
 
 	if slot.Valid() {
 		type morphState struct {
-			view   homeMorphView
-			action homeMorphAction
+			view     homeMorphView
+			action   homeMorphAction
+			scrolled bool
 		}
-		ui.DynamicOn(func() morphState { a.watchModel(); return morphState{h.morphView, h.morphAction} }, func(m morphState) {
-			a.renderActionMorphOverlay(sp, slot, data.totalDocs > 0, pal)
+		ui.DynamicOn(func() morphState {
+			a.watchModel()
+			return morphState{h.morphView, h.morphAction, h.scroll.Y() > 40}
+		}, func(m morphState) {
+			a.renderActionMorphOverlay(sp, slot, data.totalDocs > 0, m.scrolled, pal)
 			if m.view == homeMorphSuccess {
 				ui.OnCleanup(ui.Current().After(homeMorphResetDur, func() { a.setMorphView(homeMorphFAB, h.morphAction) }))
 			}
@@ -933,10 +956,10 @@ func (a *App) renderDeskHeader(sp *space.Space, data spaceHomeData, pal spaceDes
 	}
 }
 
-func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs bool, pal spaceDeskPalette) {
+func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs, scrolled bool, pal spaceDeskPalette) {
 	c := ui.Current()
 	h := &a.home
-	if h.morphView == homeMorphFAB && h.scroll.Y() > 40 {
+	if h.morphView == homeMorphFAB && scrolled {
 		return
 	}
 	actions := a.homeMorphActions(hasDocs)
@@ -1399,10 +1422,9 @@ func (a *App) renderHomeFootprintSlot(sp *space.Space, data spaceHomeData, pal s
 // homeDrawer retains its contents while closing so their measured height can
 // drive the exit. Switching folders in a row replaces just that drawer.
 func homeDrawer(selected func() string, build func(string) ui.Element, measured func(string, float32, bool)) {
-	shown := ui.NewSignal(selected())
+	shown := ui.NewSignal(ui.Untrack(selected))
 	progress := ui.NewAnimated(b2f(shown.Peek() != ""), homeDrawerOpenAnim)
-	ui.Effect(func() {
-		key := selected()
+	ui.Watch(selected, func(key, _ string) {
 		if key != "" {
 			shown.Set(key)
 			progress.Animate(1, homeDrawerOpenAnim)
@@ -1410,8 +1432,13 @@ func homeDrawer(selected func() string, build func(string) ui.Element, measured 
 			progress.Animate(0, homeDrawerCloseAnim)
 		}
 	})
-	ui.Effect(func() {
-		if progress.Settled() && progress.Get() == 0 && selected() == "" {
+	ui.Watch(func() bool {
+		sel := selected()
+		settled := progress.Settled()
+		val := progress.Get()
+		return settled && val == 0 && sel == ""
+	}, func(done, _ bool) {
+		if done {
 			shown.Set("")
 			measured("", 0, false)
 		}
@@ -1498,15 +1525,23 @@ func (a *App) renderHomeRecentDocs(sp *space.Space, data spaceHomeData, pal spac
 				if n := len(data.unlinked); n > 0 {
 					label := fmt.Sprintf(i18n.T("%d 个双链待创建文档 →"), n)
 					unlinkedBtn = ui.Box().Key("unlinked-trigger").Style(style.Padding(3, 8), style.Radius(6), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(label)
-					unlinkedBtn.Style(style.Hover(style.Background(pal.subtleBg)))
-					if h.unlinkedOpen {
-						unlinkedBtn.Style(style.Background(pal.accentSoft))
-					}
+					unlinkedOver := hoverState(unlinkedBtn)
+					unlinkedBtn.Style(style.Dynamic(func() style.Attr {
+						a.watchModel()
+						if h.unlinkedOpen {
+							return style.Background(pal.accentSoft)
+						}
+						if unlinkedOver.Get() {
+							return style.Background(pal.subtleBg)
+						}
+						return style.Background(style.Transparent)
+					}))
 					unlinkedBtn.Children(func() {
 						ui.Text(label).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(pal.accent), style.NoWrap(true))
 					})
 					unlinkedBtn.OnClick(func() {
 						h.unlinkedOpen = !h.unlinkedOpen
+						a.modelChanged()
 					})
 				} else {
 					h.unlinkedOpen = false
@@ -1595,6 +1630,7 @@ func (a *App) renderHomeHeatmapCard(sp *space.Space, data spaceHomeData, pal spa
 				})
 				closeBtn.OnClick(func() {
 					h.footprintOpen = false
+					a.modelChanged()
 				})
 			})
 		})
@@ -1852,6 +1888,7 @@ func (a *App) renderFolderCard(f spaceHomeFolder, rowIdx int, pal spaceDeskPalet
 		}
 		h.openSubfolder = ""
 		h.folderFilter = ""
+		a.modelChanged()
 	})
 }
 
@@ -2444,10 +2481,23 @@ func (a *App) renderHalfYearCalendar(sp *space.Space, data spaceHomeData, pal sp
 			} else {
 				h.selectedDay = clickedDate
 			}
+			calBox.Repaint()
+			a.modelChanged()
 		}
+	})
+	type calRangeKey struct {
+		mode string
+		day  int64
+	}
+	ui.Watch(func() calRangeKey {
+		a.watchModel()
+		return calRangeKey{h.rangeMode, h.selectedDay.UnixNano()}
+	}, func(_, _ calRangeKey) {
+		calBox.Repaint()
 	})
 
 	calBox.Draw(func(p *ui.Painter, r ui.Rect) {
+		rangeStart, rangeEnd := homeRangeBounds(h.rangeMode, h.selectedDay, now)
 		gridX := r.X + leftLabelW
 		gridY := r.Y + monthTrackH
 

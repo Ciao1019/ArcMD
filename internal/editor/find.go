@@ -144,6 +144,7 @@ func (e *Editor) SetExternalSearch(query string, activeIdx int, scroll bool) {
 		f.matches = nil
 		f.key = ""
 		f.current = 0
+		e.invalidate()
 		return
 	}
 	f.external = true
@@ -164,6 +165,7 @@ func (e *Editor) SetExternalSearch(query string, activeIdx int, scroll bool) {
 	} else {
 		f.current = 0
 	}
+	e.invalidate()
 }
 
 // closeFind puts the find box away and gives the page the keyboard back.

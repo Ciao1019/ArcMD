@@ -1155,8 +1155,12 @@ func (a *App) databasePeekContent(dbDoc *document, width float32) {
 
 	// Collapsible property table above document body (collapsed by default).
 	peekCollapsed := !a.dbPeek.propsExpanded
-	dbview.PagePropertiesView(store, rec.ID, dbDoc.dbView, &peekCollapsed, opts)
-	a.dbPeek.propsExpanded = !peekCollapsed
+	peekOpts := opts
+	peekOpts.OnPropsToggle = func(collapsed bool) {
+		a.dbPeek.propsExpanded = !collapsed
+		a.modelChanged()
+	}
+	dbview.PagePropertiesView(store, rec.ID, dbDoc.dbView, &peekCollapsed, peekOpts)
 
 	// Record body editor or inline note editor.
 	if pd := a.dbPeek.doc; pd != nil {
@@ -1569,7 +1573,7 @@ func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live b
 	if len(views) == 0 {
 		return
 	}
-	t := c.Theme()
+	t := spaceTheme(a.baseTheme(c), a.columnLook(sp))
 	indent := float32(depth * 16)
 	isDocActive := a.doc != nil && a.doc.space == sp && a.doc.rel == n.Path && a.doc.isDatabase()
 	activeViewID := ""
@@ -1597,7 +1601,7 @@ func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live b
 			}
 
 			row := ui.Row().Key("dbv:"+sp.ID+"/"+n.Path+"/"+vw.ID).Style(style.Height(32), style.Margin(0, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().
-				Role(ui.RoleTreeItem).Selected(chosen).Label(vw.Name)
+				Role(ui.RoleTreeItem).AccessSelected(chosen).Label(vw.Name)
 			switch {
 			case chosen:
 				row.Style(style.Background(glass(t)))
@@ -1651,20 +1655,20 @@ func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live b
 		}
 
 		if live && !sp.IsExternal() {
-			addRow := ui.Row().Key("dbv-add:"+sp.ID+"/"+n.Path).Style(style.Height(28), style.Margin(0, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().
-				Role(ui.RoleButton).Label(i18n.T("新建视图"))
-			addRow.Style(style.Hover(style.Background(hoverFill(t))))
-			addRow.Children(func() {
-				ui.Icon(iconPlus).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-				ui.Text(i18n.T("新建视图")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
-			})
-			a.menuButton(addRow, func(m *editor.PopupMenu) {
+			addRow := a.menuButton(func(m *editor.PopupMenu) {
 				for _, spec := range dbview.EnabledViewSpecs() {
 					vt := spec.Type
 					menuItem(m, dbview.ViewIcon(vt), spec.Label()).OnClick(func() {
 						a.addDatabaseViewInSidebar(sp, n.Path, vt)
 					})
 				}
+			})
+			addRow.Key("dbv-add:"+sp.ID+"/"+n.Path).Style(style.Height(28), style.Margin(0, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Justify(style.Start), style.Cursor(style.CursorPointer)).
+				Label(i18n.T("新建视图"))
+			addRow.Style(style.Hover(style.Background(hoverFill(t))))
+			addRow.Children(func() {
+				ui.Icon(iconPlus).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+				ui.Text(i18n.T("新建视图")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 			})
 		}
 	})

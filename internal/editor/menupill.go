@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -60,25 +61,76 @@ type GlassMenuPanel struct {
 	pill        *glassMenuPillState
 	panelRadius float32
 	pointer     *ui.Signal[bool]
-	point       ui.Point
+	point       *ui.Signal[ui.Point]
+	outside     *ui.Signal[bool]
+	openSub     *ui.Signal[ui.Element]
+	parentHover s.Color
 }
 
 // NewGlassMenuPanel binds a per-panel sliding highlight capsule to panel.
 func NewGlassMenuPanel(panel ui.Element, panelRadius float32) *GlassMenuPanel {
-	p := &GlassMenuPanel{panel: panel, pill: new(glassMenuPillState), panelRadius: panelRadius, pointer: ui.NewSignal(false)}
+	p := &GlassMenuPanel{
+		panel:       panel,
+		pill:        new(glassMenuPillState),
+		panelRadius: panelRadius,
+		pointer:     ui.NewSignal(false),
+		point:       ui.NewSignal(ui.Point{}),
+		outside:     ui.NewSignal(false),
+		openSub:     ui.NewSignal(ui.Element{}),
+		parentHover: uimenu.Highlight(ui.Current().Theme().Dark).ParentFill,
+	}
 	panel.OnPointerMove(func(x, y float32) {
 		r := panel.Bounds()
-		p.point = ui.Point{X: r.X + x, Y: r.Y + y}
+		p.point.Set(ui.Point{X: r.X + x, Y: r.Y + y})
+		p.outside.Set(false)
 		p.pointer.Set(true)
+		panel.Repaint()
+	})
+	panel.OnHover(func(in bool) {
+		p.outside.Set(!in)
 		panel.Repaint()
 	})
 	panel.ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind == ui.InputKeyDown {
 			p.pointer.Set(false)
+			p.outside.Set(false)
 			panel.Repaint()
 		}
 	})
 	return p
+}
+
+// RowActive reports whether row currently holds the panel's sliding capsule
+// highlight, matching the exact pointer/focus condition used by Paint so row
+// text colors never desynchronize over disabled items, separators, or outside
+// the panel.
+func (p *GlassMenuPanel) RowActive(row ui.Element, disabled bool) bool {
+	if p == nil || disabled || !row.Focused() {
+		return false
+	}
+	if !p.pointer.Get() {
+		return true
+	}
+	if p.outside.Get() {
+		return false
+	}
+	return row.Bounds().Contains(p.point.Get())
+}
+
+// OpenSubmenu anchors a subtle parent-row highlight while a submenu triggered
+// by row is open and returns a cleanup callback to clear it when closed.
+func (p *GlassMenuPanel) OpenSubmenu(trigger ui.Element) func() {
+	if p == nil {
+		return func() {}
+	}
+	p.openSub.Set(trigger)
+	p.panel.Repaint()
+	return func() {
+		if p.openSub.Peek() == trigger {
+			p.openSub.Set(ui.Element{})
+			p.panel.Repaint()
+		}
+	}
 }
 
 type glassPillRow struct {
@@ -90,7 +142,13 @@ type glassPillRow struct {
 func (p *GlassMenuPanel) Bind(item ui.Element, color s.Color, radius float32) int {
 	id := len(p.rows)
 	p.rows = append(p.rows, glassPillRow{item, color, radius})
-	ui.Watch(item.Focused, func(bool, bool) { p.panel.Repaint() })
+	ui.Watch(item.Focused, func(on, _ bool) {
+		if on && p.outside.Peek() {
+			p.pointer.Set(false)
+			p.outside.Set(false)
+		}
+		p.panel.Repaint()
+	})
 
 	return id
 }
@@ -120,18 +178,37 @@ func (p *GlassMenuPanel) Paint(pt *ui.Painter, panelRect ui.Rect, fallbackColor 
 	if p == nil || p.pill == nil {
 		return
 	}
+	childHighlighted := false
 	if len(p.rows) > 0 {
 		p.frame = glassMenuPanelFrame{}
+		ptPos := p.point.Peek()
+		usingPtr := p.pointer.Peek()
+		out := p.outside.Peek()
 		for i, row := range p.rows {
-			if row.el.Focused() && (!p.pointer.Peek() || row.el.Bounds().Contains(p.point)) {
+			if row.el.Focused() && (!usingPtr || (!out && row.el.Bounds().Contains(ptPos))) {
 				p.TrackHighlight(row.el, i, row.color, row.radius)
 				break
 			}
 		}
+		if !p.frame.hasHi {
+			if sub := p.openSub.Peek(); sub != (ui.Element{}) {
+				for i, row := range p.rows {
+					if row.el == sub {
+						p.TrackHighlight(row.el, i, s.Color{}, row.radius)
+						childHighlighted = true
+						break
+					}
+				}
+			}
+		}
+	}
+	parentHover := p.parentHover
+	if !parentHover.IsSet() {
+		parentHover = fallbackColor
 	}
 	// Draw can target an offscreen layer for the panel shadow. Derive the row's
 	// offset in window layout coordinates before drawing it at the paint origin.
-	tgt := p.frame.resolveTarget(p.panel.LayoutBounds(), false, fallbackColor, fallbackColor, fallbackColor)
+	tgt := p.frame.resolveTarget(p.panel.LayoutBounds(), childHighlighted, fallbackColor, fallbackColor, parentHover)
 	paintGlassMenuPill(pt, panelRect, p.panelRadius, p.pill, tgt)
 }
 
@@ -199,10 +276,10 @@ func (f *glassMenuPanelFrame) resolveTarget(panelRect ui.Rect, childHighlighted 
 		return glassMenuPillTarget{}
 	}
 	col := f.hiColor
-	if col.A == 0 {
+	if childHighlighted {
+		col = parentHover
+	} else if col.A == 0 {
 		switch {
-		case childHighlighted:
-			col = parentHover
 		case f.hiDanger:
 			col = danger
 		default:

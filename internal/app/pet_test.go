@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -728,5 +729,124 @@ func TestPetWalkCycleAndTurnaround(t *testing.T) {
 			t.Fatalf("sit-down at %v: got cell=%d flipX=%v, want cell=%d flipX=%v",
 				tc.el, p.cell, p.flipX, tc.cell, tc.flip)
 		}
+	}
+}
+
+func TestAppZeroRepaintsWhenWindowInactiveAndHidden(t *testing.T) {
+	a, tt := newPetTestApp(t)
+	openWritingDocForPet(t, a, tt, "# 静默测试\n\nHello")
+
+	assertQuiescent := func(phase string, revBefore uint64) {
+		t.Helper()
+		for _, step := range []time.Duration{
+			500 * time.Millisecond,
+			time.Second,
+			1500 * time.Millisecond,
+			2 * time.Second,
+			2 * time.Second,
+			3 * time.Second,
+		} {
+			tt.Advance(step)
+			if got := a.modelRevision.Peek(); got != revBefore {
+				t.Fatalf("%s: modelRevision changed %d -> %d after +%v", phase, revBefore, got, step)
+			}
+			if tt.FrameRequested() {
+				t.Fatalf("%s: unexpected FrameRequested after +%v", phase, step)
+			}
+		}
+	}
+
+	// 1. Inactive (unfocused) window stops all periodic model wakeups and frame requests.
+	tt.SetWindowActive(false)
+	tt.SetFocused(false)
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatalf("inactive window still requested frame after blur flush")
+	}
+	assertQuiescent("inactive", a.modelRevision.Peek())
+
+	// 2. Reactivating resumes editor, pet, and style.json polling.
+	tt.SetWindowActive(true)
+	tt.SetFocused(true)
+	tt.Frame()
+	if err := os.WriteFile(a.styleConfigPath(), []byte(`{"light":{"paper":"#FAF8F5"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ts := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(a.styleConfigPath(), ts, ts); err != nil {
+		t.Fatal(err)
+	}
+	revActive := a.modelRevision.Peek()
+	tt.Advance(styleConfigPollInterval + 50*time.Millisecond)
+	tt.Frame()
+	if a.modelRevision.Peek() <= revActive {
+		t.Fatalf("expected reactivated window to resume style.json polling")
+	}
+
+	// 3. Hidden window stops all periodic model wakeups and frame requests.
+	tt.SetWindowHidden(true)
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatalf("hidden window still requested frame after hide flush")
+	}
+	assertQuiescent("hidden", a.modelRevision.Peek())
+
+	// Unhiding resumes cleanly.
+	tt.SetWindowHidden(false)
+	tt.Frame()
+}
+
+func TestPetDeepSleepStopsRepaintingWhileWindowActive(t *testing.T) {
+	a, tt := newPetTestApp(t)
+	openWritingDocForPet(t, a, tt, "# 深度睡眠\n\n")
+	a.doc.ed.SetReadOnly(true)
+	a.modelChanged()
+	tt.Frame()
+
+	untilSleep := petSleepDelay - a.petNow().Sub(a.pet.lastActivityAt)
+	tt.Advance(untilSleep + time.Second)
+	tt.Frame()
+	if got := a.petMoodAt(a.petNow()); got != petSleeping {
+		t.Fatalf("expected petSleeping after idle delay, got %v", got)
+	}
+	if len(a.pet.particles) == 0 {
+		t.Fatalf("expected active sleep Zzz particles before deep sleep")
+	}
+
+	// After petDeepSleepDelay + particle lifetime (1750ms), sleep settles quietly at 0 FPS even while window stays active.
+	tt.Advance(petDeepSleepDelay + 3*time.Second)
+	if len(a.pet.particles) != 0 {
+		t.Fatalf("expected zero particles in deep sleep, got %d", len(a.pet.particles))
+	}
+	if got := a.pet.animation.shown.cell; got != petCellSleep1 {
+		t.Fatalf("expected resting cell petCellSleep1 (%d) in deep sleep, got %d", petCellSleep1, got)
+	}
+	if tt.FrameRequested() {
+		t.Fatalf("expected zero FrameRequested in deep sleep")
+	}
+
+	beforeFrames := tt.Stats().Frames
+	rev := a.modelRevision.Peek()
+	for range 5 {
+		tt.Advance(2 * time.Second)
+		if tt.Stats().Frames != beforeFrames {
+			t.Fatalf("expected zero painted frames during active deep sleep, got %d extra", tt.Stats().Frames-beforeFrames)
+		}
+		if got := a.modelRevision.Peek(); got != rev {
+			t.Fatalf("expected unchanged modelRevision (%d) during deep sleep, got %d", rev, got)
+		}
+		if tt.FrameRequested() {
+			t.Fatalf("unexpected FrameRequested during active deep sleep")
+		}
+	}
+
+	// Poking wakes the beaver immediately back into animated reaction.
+	a.petPoke(a.petNow())
+	tt.Frame()
+	if got := a.petMoodAt(a.petNow()); got != petHappy {
+		t.Fatalf("expected petHappy after poking deep-sleeping beaver, got %v", got)
+	}
+	if !tt.FrameRequested() {
+		t.Fatalf("expected FrameRequested after waking deep-sleeping beaver")
 	}
 }

@@ -48,6 +48,7 @@ type TextLayout struct {
 	spans    []ui.Span
 	units    []int // rune -> UTF-16, omitted when they coincide
 	length   int   // runes
+	plain    bool
 }
 
 // MyGo exports the shaping function but keeps the concrete result type in its
@@ -69,7 +70,14 @@ func ShapeRichText(spans []ui.Span, font style.Attr, width float32) *TextLayout 
 
 func ShapeRichTextWith(spans []ui.Span, font style.Attr, shape ui.TextShape) *TextLayout {
 	geometry := ui.ShapeRichTextWith(spans, font, shape)
-	l := &TextLayout{geometry: geometry, spans: slices.Clone(spans), length: len(geometry.Runes)}
+	plain := true
+	for _, sp := range spans {
+		if sp.Style != (style.Attr{}) || sp.ObjectWidth > 0 {
+			plain = false
+			break
+		}
+	}
+	l := &TextLayout{geometry: geometry, spans: slices.Clone(spans), length: len(geometry.Runes), plain: plain}
 	for i, r := range geometry.Runes {
 		if r <= 0xffff {
 			continue
@@ -142,7 +150,7 @@ func (l *TextLayout) IndexAt(pt ui.Point) int {
 }
 
 func (l *TextLayout) PreviousBoundary(offset int) int {
-	return l.utf16Index(l.geometry.PreviousBoundary(l.runeIndex(offset, false)))
+	return l.utf16Index(l.geometry.PreviousBoundary(l.runeIndex(offset, true)))
 }
 
 func (l *TextLayout) NextBoundary(offset int) int {
@@ -193,7 +201,12 @@ func (l *TextLayout) Objects() []Object {
 }
 
 func (l *TextLayout) Draw(p *ui.Painter, x, y float32, ink style.Color) {
-	if l != nil {
-		p.TextSpans(native(l), l.spans, x, y, ink)
+	if l == nil {
+		return
 	}
+	if l.plain {
+		p.Text(native(l), x, y, ink)
+		return
+	}
+	p.TextSpans(native(l), l.spans, x, y, ink)
 }

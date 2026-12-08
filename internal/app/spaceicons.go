@@ -203,7 +203,7 @@ func (a *App) pickerHeader(f *spaceForm, symbols *ui.Signal[bool], choose func(s
 			}{{i18n.T("表情符号"), false}, {i18n.T("图标集"), true}} {
 				on := func() bool { return symbols.Get() == tab.symbols }
 				b := ui.Box().Key("tab-"+tab.label).Style(s.Height(26), s.Padding(0, 8, 0, 8), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
-					Focusable().Role(ui.RoleTab).Label(tab.label).Selected(on)
+					Focusable().Role(ui.RoleTab).Label(tab.label).AccessSelected(on)
 				b.Style(s.Background(func() s.Color {
 					if on() {
 						return s.Palette.Text.Alpha(0.10)

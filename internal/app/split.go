@@ -321,6 +321,7 @@ func (a *App) separateSplit() {
 	if len(dropped) > 0 {
 		a.retireClosedDocuments(dropped...)
 	}
+	a.modelChanged()
 }
 
 func (a *App) suspendSplit() { a.syncSplit(); a.split = nil }

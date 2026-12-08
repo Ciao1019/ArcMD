@@ -499,3 +499,114 @@ func TestVirtualizedOutlineJumpInlineLaTeXNoCrashAndLands(t *testing.T) {
 	}
 	runtime.KeepAlive(tt)
 }
+
+func buildApifox100kMarkdown(endpoints int) string {
+	var b strings.Builder
+	b.Grow(160_000)
+	b.WriteString("# API 接口文档\n\n")
+	for i := 1; i <= endpoints; i++ {
+		fmt.Fprintf(&b, "## %d. 查询用户订单详情 `/api/v1/orders/%d`\n\n", i, i)
+		fmt.Fprintf(&b, "### 请求参数\n\n")
+		b.WriteString("| 参数名 | 类型 | 必填 | 示例值 | 说明 |\n")
+		b.WriteString("| --- | --- | --- | --- | --- |\n")
+		for r := 1; r <= 11; r++ {
+			fmt.Fprintf(&b, "| `field_%d_%d` | string | 是 | `val_%d` | 接口 %d 第 %d 个请求字段说明与校验规则 |\n",
+				i, r, r, i, r)
+		}
+		b.WriteString("\n```json\n")
+		fmt.Fprintf(&b, "{\n  \"code\": 0,\n  \"message\": \"ok\",\n  \"data\": {\n    \"endpointId\": %d,\n    \"status\": \"active\"\n  }\n}\n", i)
+		b.WriteString("```\n\n")
+	}
+	return b.String()
+}
+
+func TestVirtualizedApifox100kTablesScrollBelowHalfSmooth(t *testing.T) {
+	md := buildApifox100kMarkdown(160)
+	if runes := utf8.RuneCountInString(md); runes < 100_000 {
+		t.Fatalf("fixture too small: %d runes", runes)
+	}
+	e := New(md)
+	md = ""
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		w := c.Size().Get().Width
+		View(e, Options{
+			Width:      w,
+			Theme:      c.Theme(),
+			Outline:    true,
+			SetOutline: func(bool) {},
+			Minimap:    true,
+		})
+	}, 1100, 750)
+	tt.Frame()
+
+	if !e.shouldVirtualize() {
+		t.Fatal("expected virtualization active on 100k Apifox document")
+	}
+	if !e.hasLazyY {
+		t.Fatal("expected hasLazyY enabled on 100k Apifox document")
+	}
+
+	const totalSteps = 40
+	maxScroll := max(float32(1), e.height-e.viewport)
+	var upperElapsed, lowerElapsed time.Duration
+
+	for step := range totalSteps {
+		frac := float32(step) / float32(totalSteps-1) * 0.98
+		e.Scroll.SetY(maxScroll * frac)
+		start := time.Now()
+		tt.Frame()
+		dt := time.Since(start)
+		if step < totalSteps/2 {
+			upperElapsed += dt
+		} else {
+			lowerElapsed += dt
+		}
+
+		if e.motion.tableSliding {
+			t.Fatalf("step %d (frac=%.2f): false tableSliding triggered during scroll", step, frac)
+		}
+		if e.motion.moving {
+			t.Fatalf("step %d (frac=%.2f): unexpected motion animation triggered during scroll", step, frac)
+		}
+		for vi := range e.visibleRows(40) {
+			if e.indexedRow(vi).layout == nil {
+				t.Fatalf("step %d (frac=%.2f): visible row %d has nil layout", step, frac, vi)
+			}
+		}
+		if len(e.cache) > maxCachedShapes+cacheTrimHysteresis {
+			t.Fatalf("step %d (frac=%.2f): cache exceeded bound: %d", step, frac, len(e.cache))
+		}
+		maxScroll = max(float32(1), e.height-e.viewport)
+	}
+
+	t.Logf("Apifox 100k scroll (%d leaves): upper-half=%v lower-half=%v", e.Engine.LeafCount(), upperElapsed, lowerElapsed)
+	if lowerElapsed > 1500*time.Millisecond {
+		t.Fatalf("lower-half scroll too slow: %v (upper=%v)", lowerElapsed, upperElapsed)
+	}
+	if upperElapsed > 0 && lowerElapsed > upperElapsed*3+100*time.Millisecond {
+		t.Fatalf("lower-half scroll regressed disproportionately vs upper-half: upper=%v lower=%v", upperElapsed, lowerElapsed)
+	}
+
+	// Verify real table row insertion on a visible table still triggers tableSliding.
+	var visibleTable *document.Block
+	for vi := range e.visibleRows(0) {
+		r := e.indexedRow(vi)
+		if r.leaf.Block != nil && r.leaf.Block.Kind == "cell" && r.leaf.Owner != "" {
+			visibleTable = e.blockByID(r.leaf.Owner)
+			if visibleTable != nil && visibleTable.Kind == "table" {
+				break
+			}
+		}
+	}
+	if visibleTable == nil {
+		t.Fatal("expected a visible table at current scroll position")
+	}
+	e.Engine.TableInsert(visibleTable.ID, true, 1)
+	e.sync()
+	tt.Frame()
+	if !e.motion.tableSliding {
+		t.Fatal("expected real TableInsert on visible table to trigger tableSliding")
+	}
+	runtime.KeepAlive(tt)
+}

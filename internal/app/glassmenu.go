@@ -20,12 +20,30 @@ func (a *App) glassMenuBtnOpts(base ...ui.PopoverMenuButtonOptions) ui.PopoverMe
 }
 
 func (a *App) contextMenu(el ui.Element, build func(*editor.PopupMenu)) ui.Element {
-	panel := a.glassMenuOpts()
-	return editor.GlassContextMenu(el, panel, func() style.Color { return accentFill(a.look) }, build)
+	return editor.GlassContextMenuPage(el, style.Attr{}, func() editor.Page { return a.pageStyle(ui.Current().Theme().Dark) }, nil, a.modelChanged, build)
 }
 
-func (a *App) menuButton(el ui.Element, build func(*editor.PopupMenu), base ...ui.PopoverMenuButtonOptions) ui.Element {
-	return el.PopoverMenuButton(editor.NativeMenu(build), a.glassMenuBtnOpts(base...))
+func (a *App) menuButton(build func(*editor.PopupMenu), base ...ui.PopoverMenuButtonOptions) ui.Element {
+	var opts ui.PopoverMenuButtonOptions
+	if len(base) > 0 {
+		opts = base[0]
+	}
+	open := opts.Open
+	if open == nil {
+		open = ui.NewSignal(false)
+		opts.Open = open
+	}
+	if opts.Placement.Offset == 0 {
+		opts.Placement.Offset = 4
+	}
+	parts := ui.MenuBase(open)
+	editor.GlassPopupPage(parts, a.glassMenuBtnOpts(opts), func() editor.Page { return a.pageStyle(ui.Current().Theme().Dark) }, nil, a.modelChanged, build)
+	return parts.Trigger
+}
+
+func (a *App) iconMenuButton(key string, icon *ui.SVG, label, tip string, disabled bool, build func(*editor.PopupMenu), base ...ui.PopoverMenuButtonOptions) ui.Element {
+	b := a.menuButton(build, base...)
+	return styleIconButton(b, ui.Current().Theme(), key, icon, label, tip, disabled)
 }
 
 func menuItem(m *editor.PopupMenu, icon *ui.SVG, label string) *editor.PopupItem {
@@ -51,9 +69,7 @@ func submenuItem(m *editor.PopupMenu, icon *ui.SVG, label string, build func(*ed
 }
 
 func (a *App) glassInput(el ui.Element) ui.Element {
-	c := ui.Current()
-	t := c.Theme()
-	return editor.GlassTextInput(el, t, a.pageStyle(t.Dark))
+	return editor.GlassTextInputPage(el, func() editor.Page { return a.pageStyle(ui.Current().Theme().Dark) })
 }
 
 func (a *App) textInput(value *string) *ui.TextInputElement {

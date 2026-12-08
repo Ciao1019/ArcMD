@@ -42,7 +42,7 @@ ArcMD brings Markdown's familiar writing flow onto a calm, expressive native can
 
 | ⚡ Pure Native, 120 Hz Ready | 📄 Plain `.md`, Zero Lock-in | 🎨 Arc Spaces & Tactile Craft |
 | --- | --- | --- |
-| Custom document engine and incremental layout keep typing at **0.248 ms P50** even in 1M-character documents, with non-blocking background saves. | Edits and autosaves standard `.md` files in place — no sidecar copies — so Obsidian, VS Code, Typora, and Git work on the exact same folder. | Multi-color Spaces, global Favorites, persistent Pinned tabs, a gliding caret, live syntax/TeX compilation, and spring micro-interactions. |
+| Custom document engine and incremental layout keep typing at **0.107 ms P50** even in 1M-character documents, with non-blocking background saves. | Edits and autosaves standard `.md` files in place — no sidecar copies — so Obsidian, VS Code, Typora, and Git work on the exact same folder. | Multi-color Spaces, global Favorites, persistent Pinned tabs, a gliding caret, live syntax/TeX compilation, and spring micro-interactions. |
 
 > **Tribute & Origin**
 >
@@ -142,20 +142,22 @@ Every action is reachable from the <kbd>⌘K</kbd> command bar, and shortcuts ca
 
 ## Performance
 
-CPU frame construction time across **100 consecutive operations** in a mixed document of **1 million characters, 549 chapters, 500 tables, and 9,912 table cells** (median of P50 and P95 across three fresh processes):
+Across **100 consecutive operations** in a mixed document of **1 million characters, 549 chapters, 500 tables, and 9,912 table cells** (median across three fresh processes):
 
-| Operation | P50 | P95 |
-| --- | ---: | ---: |
-| ⌨️ Typing | **0.248 ms** | **0.304 ms** |
-| ⌫ Backspace | **0.245 ms** | **0.284 ms** |
-| 🖱️ Scrolling | **0.447 ms** | **1.059 ms** |
+| Scenario | CPU scene P50 | CPU scene P95 | Event + scene P50 | Allocation / op |
+| --- | ---: | ---: | ---: | ---: |
+| ⌨️ Body typing | **0.107 ms** | **0.159 ms** | **0.114 ms** | **0.030 MB** |
+| ⌫ Backspace | **0.060 ms** | **0.106 ms** | **0.067 ms** | **0.016 MB** |
+| 🔍 Typing with Find open | **0.102 ms** | **0.154 ms** | **0.107 ms** | **0.030 MB** |
+| 🈳 Repeated IME candidate updates | **0.117 ms** | **0.156 ms** | **0.120 ms** | **0.042 MB** |
+| 🖱️ Scrolling (4,000 DIP) | **0.340 ms** | **2.143 ms** | **0.341 ms** | **0.331 MB** |
 
-A 120 Hz display budgets **8.3 ms** per frame. Even on a million-character document, CPU scene construction stays under **1.1 ms at P95**. Including event handling, body typing measures **0.249 ms P50**, typing with Find open **0.260 ms**, repeated IME candidate updates **0.234 ms**, and ordinary typing allocates **0.063 MB/op** (allocation volume, not resident memory).
+> A 120 Hz display budgets **8.3 ms** per frame. Allocation / op reflects temporary allocation volume per operation, not resident memory.
 
 <details>
 <summary>Environment & benchmark notes</summary>
 
-- **Setup**: Apple M5 / 24 GiB, macOS 26.5.1, Go 1.27.3, MyGo v0.10.0, `CGO_ENABLED=0`.
+- **Setup**: Apple M5 / 24 GiB, macOS 26.5.1, Go 1.27.3, MyGo v1.0.0-beta.4, `CGO_ENABLED=0`.
 - **Scope**: Measures CPU scene construction through a headless host running the normal frame pipeline; excludes OS input dispatch, GPU rasterization/presentation, and display latency.
 - **Reproduce**: [Performance report](docs/performance.md) · [Benchmark harness](tools/perf/README.md).
 

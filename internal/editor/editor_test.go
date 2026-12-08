@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -2023,4 +2024,99 @@ func TestVerticalArrowNavigation(t *testing.T) {
 			t.Fatalf("KeyDown from B2: got %q want below (%q)", got, e.Doc.Blocks[2].ID)
 		}
 	})
+}
+
+func TestEditorMultiMountCleanupKeepsPrimaryAlive(t *testing.T) {
+	e := New("Primary paragraph")
+	showSecond := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			View(e, Options{Width: 420, Theme: c.Theme()})
+			ui.Show(showSecond.Get, func() {
+				View(e, Options{Width: 420, Theme: c.Theme()})
+			})
+		})
+	}, 900, 620)
+	tt.Frame()
+
+	// Unmount the secondary view and ensure primary mount stays registered and reactive.
+	showSecond.Set(false)
+	tt.Frame()
+	if len(e.mounts) != 1 || e.mount == nil {
+		t.Fatalf("expected 1 remaining mount after secondary cleanup, got mounts=%d mount=%v", len(e.mounts), e.mount)
+	}
+	e.SetReadOnly(true)
+	tt.Frame()
+	if !e.ReadOnly {
+		t.Fatal("expected primary mount to reflect SetReadOnly after secondary unmount")
+	}
+}
+
+func TestBufferBoundaryFastPathMatchesShapeText(t *testing.T) {
+	cases := []string{
+		"Hello, world!",
+		"你好世界",
+		"abc中文def",
+		"cafe\u0301",
+		"hi a\u0301 end",
+		"👨‍👩‍👧‍👦",
+		"a👨‍👩‍👧‍👦b",
+		"🇨🇳🇺🇸",
+		"1\ufe0f\u20e32",
+		"line1\r\nline2",
+	}
+	for _, tc := range cases {
+		doc := &document.Document{Blocks: []*document.Block{{ID: "b1", Kind: "paragraph", Runs: []document.Run{{Text: tc}}}}}
+		buf := newBuffer(doc)
+		total := buf.Len()
+		for at := 0; at <= total; at++ {
+			if off := at - buf.Engine.LeafAt(at).Start; !validUTF16Cursor(tc, off) {
+				continue
+			}
+			for _, dir := range []int{-1, 1} {
+				got := buf.boundary(at, dir)
+				a, z := buf.lineRange(at)
+				var want int
+				if dir < 0 && at <= a {
+					if a >= 2 && buf.slice(a-2, a) == "\r\n" {
+						want = a - 2
+					} else {
+						want = max(0, a-1)
+					}
+				} else if dir > 0 && at >= z {
+					if z+2 <= buf.Len() && buf.slice(z, z+2) == "\r\n" {
+						want = z + 2
+					} else {
+						want = min(buf.Len(), z+1)
+					}
+				} else {
+					line := textlayout.ShapeText(buf.slice(a, z), s.FontSize(16), 0)
+					if dir < 0 {
+						want = a + line.PreviousBoundary(at-a)
+					} else {
+						want = a + line.NextBoundary(at-a)
+					}
+				}
+				if got != want {
+					t.Fatalf("case %q at=%d dir=%d: boundary=%d, want=%d", tc, at, dir, got, want)
+				}
+			}
+		}
+	}
+}
+
+func validUTF16Cursor(text string, target int) bool {
+	pos := 0
+	for _, r := range text {
+		if pos == target {
+			return true
+		}
+		if r > 0xffff {
+			pos += 2
+		} else {
+			pos++
+		}
+	}
+	return pos == target
 }

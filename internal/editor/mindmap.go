@@ -1393,12 +1393,10 @@ func mapLayoutSwitch(both bool, choose func(bool)) {
 func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.Color, bothSides bool, setBothSides func(bool), closeTip string, onClose func()) {
 	c := ui.Current()
 	rev := ui.NewSignal(uint64(0))
-	offset := ui.NewSignal(ui.Point{X: m.panX, Y: m.panY})
-	m.updates, m.offset = rev, offset
+	m.updates = rev
 	ui.OnCleanup(func() {
 		if m.updates == rev {
 			m.updates = nil
-			m.offset = nil
 		}
 	})
 	// A document map can remain visible without a mounted writing surface.
@@ -1669,8 +1667,14 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 				} else if v.W > 0 && (reveal || locate) {
 					m.locate(v)
 				}
+				offset := ui.NewSignal(ui.Point{X: m.panX, Y: m.panY})
+				m.offset = offset
+				ui.OnCleanup(func() {
+					if m.offset == offset {
+						m.offset = nil
+					}
+				})
 				tree.Style(mygostyle.Position(mygostyle.Absolute)).Style(mygostyle.Left(0)).Style(mygostyle.Top(0)).Style(mygostyle.Origin(0, 0), mygostyle.X(func() float32 { return offset.Get().X }), mygostyle.Y(func() float32 { return offset.Get().Y }))
-				offset.Set(ui.Point{X: m.panX, Y: m.panY})
 				if len(crumbs) > 0 {
 					m.focusBreadcrumbs(t, crumbs)
 				}

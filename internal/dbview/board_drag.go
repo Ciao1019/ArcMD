@@ -489,7 +489,7 @@ func (b *boardDragState) startOrUpdateGrab(
 	return justStarted
 }
 
-func (b *boardDragState) startSettle(st *State) {
+func (b *boardDragState) startSettle(st *State, fromFrame bool) {
 	c := ui.Current()
 	if !b.grab.active {
 		return
@@ -497,7 +497,11 @@ func (b *boardDragState) startSettle(st *State) {
 	g := b.grab
 	b.grab = boardDragGrab{}
 	b.slot = boardDropTarget{}
-	b.slotVersion.Set(b.slotVersion.Peek() + 1)
+	if fromFrame {
+		c.After(0, func() { b.slotVersion.Set(b.slotVersion.Peek() + 1) })
+	} else {
+		b.slotVersion.Set(b.slotVersion.Peek() + 1)
+	}
 	st.Motion.drag = dbDragPreview{}
 
 	if c.Preferences().ReduceMotion || st.Motion.reduceMotion {
@@ -583,13 +587,13 @@ func (b *boardDragState) handleBoardDrop(
 	if target.active && !target.self {
 		applyBoardCardDropAtSlot(st, view, db, res, drag, target, opts)
 	}
-	b.startSettle(st)
+	b.startSettle(st, false)
 }
 
 func (b *boardDragState) finishBoardFrame(st *State) {
 	c := ui.Current()
 	if b.grab.active && b.grab.dropped {
-		b.startSettle(st)
+		b.startSettle(st, true)
 	}
 	if !b.grab.active && !b.settle.active {
 		if st.Motion.suppressOverlay {
@@ -781,7 +785,7 @@ func renderFloatingBoardCard(
 	}
 
 	card.Children(func() {
-		renderBoardCardContent(st, ctx.db, rec, ctx.bcfg, ctx.covH, ctx.cardProps, roOpts, pal)
+		renderBoardCardContent(st, ctx.db, rec, ctx.bcfg, ctx.covH, ctx.cardProps, roOpts, pal, nil)
 	})
 }
 

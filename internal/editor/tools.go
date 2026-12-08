@@ -44,6 +44,8 @@ func (e *Editor) insertItemAfter(prepare func(), item insertion) {
 			e.InsertMermaidSequence()
 		case "mermaid-state":
 			e.InsertMermaidState()
+		case "mermaid-timeline":
+			e.InsertMermaidTimeline()
 		case "whiteboard":
 			e.InsertWhiteboard()
 		case "toggle":
@@ -190,6 +192,9 @@ func (e *Editor) moreMenu() {
 			GlassMenuItem(sub, iconState, i18n.T("状态图")).OnClick(func() {
 				e.InsertMermaidState()
 			})
+			GlassMenuItem(sub, iconTimeline, i18n.T("时间线图")).OnClick(func() {
+				e.InsertMermaidTimeline()
+			})
 			GlassMenuItem(sub, iconBookmark, i18n.T("脚注")).OnClick(func() {
 				e.InsertFootnote()
 				e.RequestFocus, e.reveal = true, true
@@ -214,6 +219,12 @@ func (e *Editor) moreMenu() {
 			if !isWhiteboardBlock(leaf.Block) {
 				m.Separator()
 				if !isMermaidBlock(leaf.Block) {
+					GlassMenuItem(m, iconSparkles, i18n.T("格式化代码")).
+						Disabled(!CanFormatCodeLanguage(leaf.Block.Language) || strings.TrimSpace(leaf.Block.Text()) == "").
+						OnClick(func() {
+							e.FormatCodeBlock(leaf.Block.ID)
+							e.Focus()
+						})
 					GlassCheckMenuItem(m, iconWrapText, i18n.T("自动换行"), !e.isCodeNoWrap(leaf.Block)).OnClick(func() {
 						e.ToggleCodeWrap(leaf.Block.ID)
 						e.Focus()
@@ -226,7 +237,7 @@ func (e *Editor) moreMenu() {
 		case "cell":
 			m.Separator()
 			GlassSubmenuItem(m, iconTable, i18n.T("表格"), func(sub *PopupMenu) {
-				if table, row, col, ok := e.Doc.CellAt(leaf.Block.ID); ok {
+				if table, row, col, ok := e.Engine.CellAt(leaf.Block.ID); ok {
 					GlassSubmenuItem(sub, iconPaintBucket, i18n.T("单元格背景颜色"), func(fill *PopupMenu) {
 						for _, name := range append([]string{""}, document.TextHighlights...) {
 							label := i18n.T("无")
@@ -450,19 +461,7 @@ func (e *Editor) OpenColorPicker(id string) {
 
 // blockByID finds a block anywhere in the document.
 func (e *Editor) blockByID(id string) *document.Block {
-	var walk func([]*document.Block) *document.Block
-	walk = func(blocks []*document.Block) *document.Block {
-		for _, b := range blocks {
-			if b.ID == id {
-				return b
-			}
-			if found := walk(b.Children); found != nil {
-				return found
-			}
-		}
-		return nil
-	}
-	return walk(e.Doc.Blocks)
+	return e.Engine.BlockByID(id)
 }
 
 // wordCount counts the document as Chinese writers do: each Han
@@ -679,7 +678,7 @@ func (e *Editor) popups(surface ui.Element) {
 	if e.colorOpen && e.colorID != "" {
 		bounds := e.surfaceBounds(surface)
 
-		windowW, windowH := c.Size().Get().Width, c.Size().Get().Height
+		windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 		anchor := ui.Rect{
 			X: bounds.X + e.colorAt.X - 6,
 			Y: bounds.Y + e.colorAt.Y + e.ownerVisualDY(e.colorID),
@@ -687,7 +686,7 @@ func (e *Editor) popups(surface ui.Element) {
 			H: e.colorAt.H,
 		}
 		x, y, maxH := placeMenu(anchor, 230, 220, 6, windowW, windowH)
-		ui.Overlay(func() {
+		themedOverlay(func() {
 			panel := ui.Column().Key("callout-colors").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(230))
 			e.popover(panel).Children(func() {
 				ui.ScrollView().Key("callout-colors-scroll").Style(mygostyle.MaxHeight(max(72, maxH-2))).Children(func() {
@@ -697,46 +696,6 @@ func (e *Editor) popups(surface ui.Element) {
 						ui.Text(i18n.T("图标")).Style(mygostyle.FontSize(12), mygostyle.TextColor(mygostyle.Palette.Text), mygostyle.Margin(6, 0, 0, 0))
 						e.emojiGrid(e.colorID, func() { e.colorOpen = false })
 					})
-				})
-			})
-		})
-	}
-	if e.langOpen && e.langID != "" {
-		bounds := e.surfaceBounds(surface)
-
-		windowW, windowH := c.Size().Get().Width, c.Size().Get().Height
-		anchor := ui.Rect{
-			X: bounds.X + e.langAt.X,
-			Y: bounds.Y + e.langAt.Y + e.ownerVisualDY(e.langID),
-			W: e.langAt.W,
-			H: e.langAt.H,
-		}
-		x, y, maxH := placeMenu(anchor, 180, 294, 4, windowW, windowH)
-		current := ""
-		if b := e.blockByID(e.langID); b != nil {
-			current = b.Language
-		}
-		ui.Overlay(func() {
-			ui.Column().Key("code-languages").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(180), mygostyle.Padding(6), mygostyle.Radius(10), mygostyle.Background(mygostyle.Palette.Background), mygostyle.BorderWidth(1), mygostyle.BorderColor(mygostyle.Palette.Border), mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: mygostyle.Palette.Text.Alpha(.14)})).KeepFocus().Children(func() {
-				ui.ScrollView().Style(mygostyle.MaxHeight(min(280, maxH-14))).Children(func() {
-					for _, l := range codeLanguages {
-						row := ui.ButtonBase().Key("lang:"+l.name).Style(mygostyle.Height(30), mygostyle.Padding(0, 8, 0, 8), mygostyle.Radius(6), mygostyle.Cursor(mygostyle.CursorPointer)).KeepFocus().Label(i18n.T("代码语言：") + i18n.T(l.label))
-						row.Style(mygostyle.Hover(mygostyle.Background(mygostyle.Palette.Text.Alpha(.05))))
-						row.Children(func() {
-							ui.Row().Style(mygostyle.Grow(1), mygostyle.Align(mygostyle.Center)).Children(func() {
-								ui.Text(i18n.T(l.label)).Style(mygostyle.FontSize(13), mygostyle.Grow(1))
-								if strings.EqualFold(current, l.name) {
-									ui.Icon(iconCheck).Style(mygostyle.FontSize(14), mygostyle.TextColor(mygostyle.Palette.Accent))
-								}
-							})
-						})
-						row.OnClick(func() {
-							e.Engine.SetLanguage(e.langID, l.name)
-							e.langOpen = false
-							e.sync()
-							e.Focus()
-						})
-					}
 				})
 			})
 		})
@@ -816,7 +775,9 @@ func (e *Editor) wordCornerBadge(rightOffset float32) {
 		count = fmt.Sprintf(i18n.T("已选 %d / %d 字"), countWords(text), words)
 	}
 	reached := goal > 0 && words >= goal
-	b := ui.ButtonBase().Key("word-count").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(14+rightOffset), mygostyle.Bottom(10), mygostyle.Height(24), mygostyle.Padding(0, 8, 0, 8), mygostyle.Radius(6), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(count).
+	parts := ui.MenuBase(ui.NewSignal(false))
+	b := parts.Trigger
+	b.Key("word-count").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(14+rightOffset), mygostyle.Bottom(10), mygostyle.Height(24), mygostyle.Padding(0, 8, 0, 8), mygostyle.Radius(6), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(count).
 		Tooltip(i18n.T("字数（中文按字、英文按词）· 点击设置字数目标")).KeepFocus()
 	b.Style(mygostyle.Hover(mygostyle.Background(mygostyle.Palette.Text.Alpha(.06))))
 	b.Children(func() {
@@ -842,7 +803,8 @@ func (e *Editor) wordCornerBadge(rightOffset float32) {
 			}
 		})
 	})
-	b.PopoverMenuButton(func(m *ui.Menu) {
+	opts := GlassPopoverMenuButtonOptions(c.Theme(), e.page, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Side: ui.SideTop, Align: mygostyle.End}})
+	GlassPopupPage(parts, opts, func() Page { return e.page }, nil, nil, func(m *PopupMenu) {
 		e.sync()
 		GlassMenuItem(m, iconClock, fmt.Sprintf(i18n.T("约 %d 分钟读完"), e.readingMinutes())).Disabled(true)
 		if goal > 0 {
@@ -857,7 +819,7 @@ func (e *Editor) wordCornerBadge(rightOffset float32) {
 			return
 		}
 		m.Separator()
-		GlassSubmenuItem(m, iconTarget, i18n.T("字数目标"), func(sub *ui.Menu) {
+		GlassSubmenuItem(m, iconTarget, i18n.T("字数目标"), func(sub *PopupMenu) {
 			for _, n := range goalPresets {
 				GlassCheckMenuItem(sub, nil, fmt.Sprintf(i18n.T("%d 字"), n), goal == n).OnClick(func() {
 					e.Engine.SetGoal(n)
@@ -875,7 +837,7 @@ func (e *Editor) wordCornerBadge(rightOffset float32) {
 				e.Engine.SetGoal(0)
 			})
 		})
-	}, GlassPopoverMenuButtonOptions(c.Theme(), e.page, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Side: ui.SideTop, Align: mygostyle.End}}))
+	})
 	ui.Show(func() bool { e.mount.revision.Get(); return e.goalEditing }, func() { e.goalPopover(b) })
 }
 
@@ -888,8 +850,8 @@ func (e *Editor) goalPopover(anchor ui.Element) {
 	c := ui.Current()
 	r := anchor.Bounds()
 
-	windowW, windowH := c.Size().Get().Width, c.Size().Get().Height
-	ui.Overlay(func() {
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
+	themedOverlay(func() {
 		top := r.Y + r.H + 6
 		if windowH > 0 && top+116 > windowH-8 {
 			top = max(8, r.Y-116)

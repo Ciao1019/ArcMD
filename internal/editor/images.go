@@ -617,6 +617,9 @@ func (e *Editor) syncViewportImages(o Options) {
 	if e.printing || o.ProbeImage == nil || o.LoadImage == nil {
 		return
 	}
+	if !e.hasLayoutImages && len(e.images) == 0 && (e.Doc.Cover == "" || strings.HasPrefix(e.Doc.Cover, "gradient:")) {
+		return
+	}
 	overscan := e.imagePreloadOverscan()
 	vp := max(e.viewport, 900)
 	winTop, winBottom := e.Scroll.Y()-overscan, e.Scroll.Y()+vp+overscan
@@ -735,6 +738,7 @@ func (e *Editor) layoutImage(r *row, o Options) float32 {
 	b := r.leaf.Block
 	f := &imageFigure{resource: e.layoutImageResource(b.URL, r.rect.Y, o), name: imageName(b.URL)}
 	r.picture = f
+	e.hasLayoutImages = true
 	x, y, w := r.rect.X, r.rect.Y+16, r.rect.W
 	iw, ih := f.resource.IntrinsicSize()
 	if iw > 0 && ih > 0 && (f.resource.HasVisual() || f.resource.Loading || f.resource.Deferred) {
@@ -897,7 +901,7 @@ func (e *Editor) paintImage(p *ui.Painter, bounds ui.Rect, row row, t *ui.Theme)
 			var src ui.ImageSource
 			var isSVG bool
 			if bitmap := f.resource.BitmapFor(t.Dark); bitmap != nil {
-				if !e.printing && !e.reduceMotion && r.Y+r.H > bounds.Y+e.Scroll.Y() && r.Y < bounds.Y+e.Scroll.Y()+e.viewport {
+				if !e.printing && !e.reduceMotion && !e.windowInactive && r.Y+r.H > bounds.Y+e.Scroll.Y() && r.Y < bounds.Y+e.Scroll.Y()+e.viewport {
 					// An animated GIF in view plays.
 					frame, next := f.resource.frameAt(p.Now())
 					if next > 0 {
@@ -1063,7 +1067,7 @@ func (e *Editor) imageControls(options *Options) {
 	rows := func() []pictureRow {
 		e.mount.revision.Get()
 		var visible []pictureRow
-		if e.printing || e.dragActive {
+		if e.printing || e.dragActive || !e.hasLayoutImages {
 			return visible
 		}
 		for i := range e.visibleRows(0) {
@@ -1187,6 +1191,7 @@ func (e *Editor) imageControls(options *Options) {
 				return true
 			}
 			if e.handleImageBoxInput(id, r, ev) {
+				e.invalidate()
 				return true
 			}
 			if ev.Kind != canvasinput.KeyDown {
@@ -1196,6 +1201,7 @@ func (e *Editor) imageControls(options *Options) {
 			case ui.KeyBackspace, ui.KeyDelete:
 				if e.ReadOnly {
 					e.refused = true
+					e.invalidate()
 					return true
 				}
 				e.deleteAtomicBlock(id, ev.Key == ui.KeyBackspace)
@@ -1212,9 +1218,7 @@ func (e *Editor) imageControls(options *Options) {
 		handleCanvasInput.Keys(picture)
 		handleCanvasInput.Gestures(picture)
 		handleCanvasInput.PointerEvents(picture)
-		if picture.Focused() {
-			picture.Style(style.BorderWidth(2), style.BorderColor(style.Palette.Accent)).Style(style.Radius(8))
-		}
+		picture.Style(style.Focused(style.BorderWidth(2), style.BorderColor(style.Palette.Accent), style.Radius(8)))
 		glassContextMenu(picture, c.Theme(), e.page, func(m *PopupMenu) {
 			blk := row.leaf.Block
 			isRemote := !f.resource.Local && isRemoteHTTPImageURL(src)
@@ -1403,8 +1407,9 @@ func (e *Editor) imageControls(options *Options) {
 		})
 		if r.W >= 100 && r.H >= 56 {
 			button := e.imageButton(key+":"+"zoom", i18n.T("放大查看"), ui.Rect{X: r.X + r.W - 82, Y: r.Y + 8, W: 74, H: 28})
+			buttonHover := hoverSignal(button)
 			button.Style(style.Background(e.page.Popover)).Hidden(func() bool {
-				return !pictureHover.Get() && !picture.Focused() && !e.hovered(r, 0) && !button.FocusWithin()
+				return !pictureHover.Get() && !buttonHover.Get() && !picture.Focused() && !e.hovered(r, 0) && !button.FocusWithin()
 			})
 			button.OnClick(func() {
 				open()
@@ -1442,9 +1447,7 @@ func (e *Editor) imageButton(key, label string, r ui.Rect) ui.Element {
 	b := ui.ButtonBase().Key(key).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Radius(14), style.BorderWidth(1), style.BorderColor(e.page.TableLine), style.Cursor(style.CursorPointer)).Style(style.Width(r.W), style.Height(r.H)).
 		Label(label)
 	b.Style(style.Hover(style.Background(e.page.Hover)))
-	if b.FocusVisible() {
-		b.Style(style.BorderWidth(2), style.BorderColor(style.Palette.Accent))
-	}
+	b.Style(style.FocusVisible(style.BorderWidth(2), style.BorderColor(style.Palette.Accent)))
 	b.Children(func() {
 		ui.Text(label).Style(style.FontSize(13), style.MinWidth(0), style.MaxLines(1), style.TextColor(style.Palette.Text))
 	})

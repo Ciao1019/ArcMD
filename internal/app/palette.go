@@ -74,10 +74,7 @@ func (a *App) openPalette() {
 	// Other spaces' folders are read again for their documents' names,
 	// and the index takes in what changed since.
 	active := a.state.ActiveSpace()
-	post := a.runAsync
-	if post == nil && a.win != nil {
-		post = a.win.Update
-	}
+	post := a.asyncPost()
 	if !a.search.async || post == nil {
 		for id := range a.pageTrees {
 			if active == nil || id != active.ID {
@@ -147,6 +144,7 @@ func (a *App) openPalette() {
 						a.pageTrees[res.id] = pageTree{nodes, res.err}
 					}
 				}
+				a.pageTreesGen++
 			})
 		}()
 	}
@@ -965,14 +963,15 @@ func (a *App) paletteView() {
 				}
 			})
 			type listState struct {
-				query, confirm string
-				index          int
-				rename         bool
-				indexSource    *search.Index
+				query, confirm   string
+				index            int
+				rename           bool
+				indexSource      *search.Index
+				bookmarks, trees uint64
 			}
 			ui.DynamicOn(func() listState {
 				a.watchModel()
-				return listState{p.query, p.confirm, p.index, p.renameOn, a.search.index}
+				return listState{p.query, p.confirm, p.index, p.renameOn, a.search.index, a.bookmarkGen, a.pageTreesGen}
 			}, func(listState) {
 				res := a.results()
 				if p.query != p.lastQuery {
@@ -1095,6 +1094,7 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("插入流程图"), "", after(ed.InsertMermaidFlowchart))
 	cmd(i18n.T("插入时序图"), "", after(ed.InsertMermaidSequence))
 	cmd(i18n.T("插入状态图"), "", after(ed.InsertMermaidState))
+	cmd(i18n.T("插入时间线图"), "", after(ed.InsertMermaidTimeline))
 	cmd(i18n.T("插入手绘白板"), "", after(ed.InsertWhiteboard))
 	cmd(i18n.T("插入脚注"), "", after(ed.InsertFootnote))
 	cmd(i18n.T("上标"), "", after(func() { ed.SetScript("sup") }))

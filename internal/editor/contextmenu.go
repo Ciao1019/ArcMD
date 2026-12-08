@@ -30,28 +30,32 @@ const (
 var contextBgSwatches = []string{"", "purple", "red", "orange", "yellow", "green", "blue"}
 
 type glassMenuPalette struct {
-	dark           bool
-	glassTint      s.Color
-	clarity        float32
-	sheenTop       s.Color
-	sheenBot       s.Color
-	rimGrad        ui.LinearGradient
-	shadow         s.Color
-	text           s.Color
-	icon           s.Color
-	muted          s.Color
-	disabled       s.Color
-	sep            s.Color
-	accent         s.Color
-	onAccent       s.Color
-	onAccentMuted  s.Color
-	dangerInk      s.Color
-	dangerFill     s.Color
-	onDanger       s.Color
-	quickActiveBg  s.Color
-	quickActiveInk s.Color
-	hoverBg        s.Color
-	ringColor      s.Color
+	dark             bool
+	glassTint        s.Color
+	clarity          float32
+	sheenTop         s.Color
+	sheenBot         s.Color
+	rimGrad          ui.LinearGradient
+	shadow           s.Color
+	text             s.Color
+	icon             s.Color
+	muted            s.Color
+	disabled         s.Color
+	sep              s.Color
+	accent           s.Color
+	onAccent         s.Color
+	onAccentMuted    s.Color
+	highlight        s.Color
+	onHighlight      s.Color
+	onHighlightMuted s.Color
+	parentHover      s.Color
+	dangerInk        s.Color
+	dangerFill       s.Color
+	onDanger         s.Color
+	quickActiveBg    s.Color
+	quickActiveInk   s.Color
+	hoverBg          s.Color
+	ringColor        s.Color
 }
 
 func glassMenuColors(t *ui.Theme, pg Page) glassMenuPalette {
@@ -77,6 +81,7 @@ func glassMenuColors(t *ui.Theme, pg Page) glassMenuPalette {
 			dangerInk = dangerFill
 		}
 	}
+	hi := uimenu.Highlight(t.Dark)
 	if t.Dark {
 		text := t.Text.Mix(white, 0.22)
 
@@ -94,22 +99,26 @@ func glassMenuColors(t *ui.Theme, pg Page) glassMenuPalette {
 					{Color: white.Alpha(0.20), At: 1},
 				},
 			},
-			shadow:         black.Alpha(0.50),
-			text:           text,
-			icon:           text.Alpha(0.86),
-			muted:          text.Alpha(0.54),
-			disabled:       text.Alpha(0.35),
-			sep:            white.Alpha(0.13),
-			accent:         accent,
-			onAccent:       onAccent,
-			onAccentMuted:  onAccent.Alpha(0.84),
-			dangerInk:      dangerInk,
-			dangerFill:     dangerFill,
-			onDanger:       white,
-			quickActiveBg:  accent.Alpha(0.26),
-			quickActiveInk: accent.Mix(onAccent, 0.42),
-			hoverBg:        white.Alpha(0.10),
-			ringColor:      white.Alpha(0.92),
+			shadow:           black.Alpha(0.50),
+			text:             text,
+			icon:             text.Alpha(0.86),
+			muted:            text.Alpha(0.54),
+			disabled:         text.Alpha(0.35),
+			sep:              white.Alpha(0.13),
+			accent:           accent,
+			onAccent:         onAccent,
+			onAccentMuted:    onAccent.Alpha(0.84),
+			highlight:        hi.Fill,
+			onHighlight:      hi.OnFill,
+			onHighlightMuted: hi.OnFillMuted,
+			parentHover:      hi.ParentFill,
+			dangerInk:        dangerInk,
+			dangerFill:       dangerFill,
+			onDanger:         white,
+			quickActiveBg:    accent.Alpha(0.26),
+			quickActiveInk:   accent.Mix(onAccent, 0.42),
+			hoverBg:          white.Alpha(0.10),
+			ringColor:        white.Alpha(0.92),
 		}
 	}
 	popover := pg.Popover
@@ -138,22 +147,26 @@ func glassMenuColors(t *ui.Theme, pg Page) glassMenuPalette {
 				{Color: white.Alpha(0.76), At: 1},
 			},
 		},
-		shadow:         t.Text.Alpha(0.16),
-		text:           t.Text,
-		icon:           icon,
-		muted:          muted,
-		disabled:       t.Text.Alpha(0.34),
-		sep:            t.Text.Alpha(0.09),
-		accent:         accent,
-		onAccent:       onAccent,
-		onAccentMuted:  onAccent.Alpha(0.86),
-		dangerInk:      dangerInk,
-		dangerFill:     dangerFill,
-		onDanger:       white,
-		quickActiveBg:  accent.Alpha(0.14),
-		quickActiveInk: accent,
-		hoverBg:        t.Text.Alpha(0.06),
-		ringColor:      t.Text.Alpha(0.72),
+		shadow:           t.Text.Alpha(0.16),
+		text:             t.Text,
+		icon:             icon,
+		muted:            muted,
+		disabled:         t.Text.Alpha(0.34),
+		sep:              t.Text.Alpha(0.09),
+		accent:           accent,
+		onAccent:         onAccent,
+		onAccentMuted:    onAccent.Alpha(0.86),
+		highlight:        hi.Fill,
+		onHighlight:      hi.OnFill,
+		onHighlightMuted: hi.OnFillMuted,
+		parentHover:      hi.ParentFill,
+		dangerInk:        dangerInk,
+		dangerFill:       dangerFill,
+		onDanger:         white,
+		quickActiveBg:    accent.Alpha(0.14),
+		quickActiveInk:   accent,
+		hoverBg:          t.Text.Alpha(0.06),
+		ringColor:        t.Text.Alpha(0.72),
 	}
 }
 
@@ -215,6 +228,8 @@ type GlassMenuLook struct {
 	// label and its shortcut; Hover is the fill of a row under the pointer
 	// that is not highlighted, as an open submenu's parent.
 	Accent, OnAccent, OnAccentMuted, Hover s.Color
+	// Highlight fills the highlighted row with fixed light/dark neutral gray.
+	Highlight, OnHighlight, OnHighlightMuted, ParentHover s.Color
 }
 
 // GlassMenuLookOf is the palette of the glass menus on t with pg.
@@ -222,7 +237,8 @@ func GlassMenuLookOf(t *ui.Theme, pg Page) GlassMenuLook {
 	pal := glassMenuColors(t, pg)
 	return GlassMenuLook{
 		Text: pal.text, Icon: pal.icon, Muted: pal.muted, Disabled: pal.disabled, Separator: pal.sep,
-		Accent: pal.accent, OnAccent: pal.onAccent, OnAccentMuted: pal.onAccentMuted, Hover: t.SurfaceHover,
+		Accent: pal.accent, OnAccent: pal.onAccent, OnAccentMuted: pal.onAccentMuted, Hover: pal.parentHover,
+		Highlight: pal.highlight, OnHighlight: pal.onHighlight, OnHighlightMuted: pal.onHighlightMuted, ParentHover: pal.parentHover,
 	}
 }
 
@@ -232,6 +248,16 @@ func GlassMenuLookOf(t *ui.Theme, pg Page) GlassMenuLook {
 func StyleGlassMenuPanel(panel ui.Element, t *ui.Theme, pg Page, drawExtra ...func(*ui.Painter, ui.Rect)) ui.Element {
 
 	return styleGlassSurface(panel.Style(s.Padding(6)).Style(s.Gap(2)), glassMenuColors(t, pg), drawExtra...).Style(glassMenuTransition)
+}
+
+// themedOverlay opens a ui.Overlay that preserves the caller's scoped ui.Theme
+// across DynamicOn rebuilds (where MyGo removes the transient scaffolding group
+// after build, dropping layer.from's theme lookup).
+func themedOverlay(fn func()) {
+	t := ui.Current().Theme()
+	ui.Overlay(func() {
+		ui.Themed(t).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent)).PassThrough(true).Children(fn)
+	})
 }
 
 // glassPopover styles a custom overlay menu panel with the same Liquid Glass
@@ -246,11 +272,28 @@ func (e *Editor) glassPopover(el ui.Element, drawExtra ...func(*ui.Painter, ui.R
 // GlassPopoverMenuOptions styles a drawn menu at the point where it opens.
 func GlassPopoverMenuOptions(t *ui.Theme, pg Page) s.Attr {
 	pal := glassMenuColors(t, pg)
-	return s.Of(uimenu.Panel(t), s.MinWidth(196), s.Background(pal.glassTint), ui.BorderGradient(pal.rimGrad))
+	return s.Of(
+		s.MinWidth(196),
+		s.Radius(contextMenuRadius),
+		s.Padding(6),
+		s.Gap(2),
+		s.Background(pal.glassTint),
+		ui.GradientFill(ui.LinearGradient{
+			Angle: 135,
+			Stops: []ui.GradientStop{
+				{Color: pal.sheenTop.Over(pal.glassTint), At: 0},
+				{Color: pal.glassTint, At: 0.5},
+				{Color: pal.sheenBot.Over(pal.glassTint), At: 1},
+			},
+		}),
+		s.BorderWidth(1),
+		ui.BorderGradient(pal.rimGrad),
+		s.Shadow(s.BoxShadow{X: 0, Y: 14, Blur: 34, Spread: -6, Color: pal.shadow}),
+		glassMenuTransition,
+	)
 }
-func glassContextMenu(el ui.Element, t *ui.Theme, pg Page, build func(*PopupMenu)) ui.Element {
-	accent := glassMenuColors(t, pg).accent
-	return GlassContextMenu(el, GlassPopoverMenuOptions(t, pg), func() s.Color { return accent }, build)
+func glassContextMenu(el ui.Element, _ *ui.Theme, pg Page, build func(*PopupMenu)) ui.Element {
+	return GlassContextMenuPage(el, s.Attr{}, func() Page { return pg }, func() s.Color { return glassMenuColors(ui.Current().Theme(), pg).accent }, nil, build)
 }
 func GlassPopoverMenuButtonOptions(t *ui.Theme, pg Page, base ...ui.PopoverMenuButtonOptions) ui.PopoverMenuButtonOptions {
 	var opts ui.PopoverMenuButtonOptions
@@ -261,9 +304,24 @@ func GlassPopoverMenuButtonOptions(t *ui.Theme, pg Page, base ...ui.PopoverMenuB
 	opts.Item = s.Of(s.Height(contextRowHeight), s.Radius(contextRowRadius), s.Padding(0, 10))
 	return opts
 }
-func GlassTextInput(el ui.Element, t *ui.Theme, pg Page) ui.Element {
+func GlassTextInput(el ui.Element, _ *ui.Theme, pg Page) ui.Element {
+	return GlassTextInputPage(el, func() Page { return pg })
+}
+
+// GlassTextInputPage attaches a glass edit menu whose theme and paper look are
+// evaluated each time the menu opens.
+func GlassTextInputPage(el ui.Element, page func() Page) ui.Element {
+	el.OnMenuPress(func(ui.Point) {
+		if !el.Focused() {
+			el.Focus(ui.FocusOptions{PreventScroll: true})
+		}
+	})
 	return el.PopoverMenu(func(m *ui.Menu) {
-		m.Style(GlassPopoverMenuOptions(t, pg), s.Width(204))
+		var pg Page
+		if page != nil {
+			pg = page()
+		}
+		m.Style(GlassPopoverMenuOptions(ui.Current().Theme(), pg), s.Width(204))
 		DismissNativeIME()
 		m.EditItems()
 	})
@@ -280,9 +338,6 @@ func glassTextArea(value *string) *ui.TextAreaElement {
 func glassMenuItemContent(icon *ui.SVG, tint s.Color, label string, reserveIcon, danger, checked bool) func(ui.MenuItemContent) {
 	return func(mc ui.MenuItemContent) {
 		row := ui.Row().Style(s.Align(s.Center), s.Gap(9), s.MinWidth(0))
-		if danger {
-			row.Style(s.When(mc.Highlighted.Get, s.Background(s.RGB(220, 38, 38)), s.TextColor(s.RGB(255, 255, 255)), s.Radius(6)))
-		}
 		row.Children(func() {
 			if icon != nil {
 				el := ui.Icon(icon).Style(s.FontSize(14.5), s.NoShrink(true))
@@ -361,7 +416,7 @@ func GlassColorMenuItem[I contentItem[I]](m itemMenu[I], fill s.Color, none bool
 			}
 			dot.Style(s.BorderWidth(w), s.BorderColor(func() s.Color {
 				if mc.Highlighted.Get() {
-					return s.Palette.AccentText.Alpha(over)
+					return uimenu.Highlight(ui.Current().Theme().Dark).OnFill.Alpha(over)
 				}
 				return s.Palette.Text.Alpha(normal)
 			}))
@@ -443,7 +498,8 @@ func (e *Editor) closeTransientPopupsForContextMenu() {
 	e.linkOpen = false
 	e.annotatePanel = false
 	e.selTurnOpen, e.selAlignOpen = false, false
-	e.colorOpen, e.langOpen, e.listNumOpen = false, false, false
+	e.colorOpen, e.listNumOpen = false, false
+	e.closeLangPicker()
 	e.cellFillOpen = false
 	e.markPop = markPopover{}
 }
@@ -489,6 +545,11 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			e.ctxInlineImg = inlineImageContext{}
 		}
 		e.invalidate()
+	})
+	surface.OnMenuPress(func(at ui.Point) {
+		if lx, ly, ok := surface.WindowToLocal(at.X, at.Y); ok {
+			e.handleContextMenuPress(lx, ly)
+		}
 	})
 	m := ui.ContextMenuBase(surface, open)
 	m.Popup(func(panel ui.Element) {
@@ -552,38 +613,41 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 		}
 
 		mainPill := NewGlassMenuPanel(panel, contextMenuRadius)
-		styleGlassMenuPanel(panel, contextMenuWidth, pal, func(p *ui.Painter, r ui.Rect) { mainPill.Paint(p, r, pal.accent) })
+		styleGlassMenuPanel(panel, contextMenuWidth, pal, func(p *ui.Painter, r ui.Rect) { mainPill.Paint(p, r, pal.highlight) })
 		curPill := mainPill
 		menuRowOpts := func(item ui.Element, icon *ui.SVG, label string, opts bodyMenuRowOpts) (ui.Element, int) {
 			item.Style(s.Height(contextRowHeight), s.Padding(0, 10), s.Radius(contextRowRadius), s.Align(s.Center), s.Gap(10), s.NoShrink(true)).Label(label).Disabled(opts.disabled)
 			fg, ic, mut := pal.text, opts.iconTint, pal.muted
-			color := pal.accent
+			color := pal.highlight
+			hiFg, hiMut := pal.onHighlight, pal.onHighlightMuted
 			if !ic.IsSet() {
 				ic = pal.icon
 			}
 			if opts.danger {
 				fg, ic, color = pal.dangerInk, pal.dangerInk, pal.dangerFill
+				hiFg, hiMut = pal.onDanger, pal.onDanger.Alpha(0.84)
 			}
 			if opts.disabled {
 				fg, ic, mut = pal.disabled, pal.disabled, pal.disabled
 			} else {
 				item.Style(s.Cursor(s.CursorPointer))
 			}
-			id := curPill.Bind(item, color, contextRowRadius)
-			active := item.Focused
+			pill := curPill
+			id := pill.Bind(item, color, contextRowRadius)
+			active := func() bool { return pill.RowActive(item, opts.disabled) }
 			item.Children(func() {
 				if icon != nil {
-					ui.Icon(icon).Style(s.FontSize(15), s.TextColor(ic), s.When(active, s.TextColor(pal.onAccent)))
+					ui.Icon(icon).Style(s.FontSize(15), s.TextColor(ic), s.When(active, s.TextColor(hiFg)))
 				}
-				ui.Text(label).Style(s.FontSize(13), s.TextColor(fg), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.When(active, s.TextColor(pal.onAccent)))
+				ui.Text(label).Style(s.FontSize(13), s.TextColor(fg), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.When(active, s.TextColor(hiFg)))
 				if opts.shortcut != "" {
-					ui.Text(opts.shortcut).Style(s.FontSize(11.5), s.TextColor(mut), s.NoWrap(true), s.NoShrink(true), s.MarginStart(12), s.When(active, s.TextColor(pal.onAccentMuted)))
+					ui.Text(opts.shortcut).Style(s.FontSize(11.5), s.TextColor(mut), s.NoWrap(true), s.NoShrink(true), s.MarginStart(12), s.When(active, s.TextColor(hiMut)))
 				}
 				if opts.checked {
-					ui.Icon(iconCheck).Style(s.FontSize(13.5), s.TextColor(fg), s.When(active, s.TextColor(pal.onAccent)))
+					ui.Icon(iconCheck).Style(s.FontSize(13.5), s.TextColor(fg), s.When(active, s.TextColor(hiFg)))
 				}
 				if opts.submenu {
-					ui.Icon(iconChevronRight).Style(s.FontSize(13), s.TextColor(mut), s.When(active, s.TextColor(pal.onAccentMuted)))
+					ui.Icon(iconChevronRight).Style(s.FontSize(13), s.TextColor(mut), s.When(active, s.TextColor(hiMut)))
 				}
 			})
 			return item, id
@@ -604,8 +668,9 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 				previous := curPill
 				curPill = NewGlassMenuPanel(panel, contextMenuRadius)
 				pill := curPill
+				ui.OnCleanup(previous.OpenSubmenu(sub.Trigger))
 				defer func() { curPill = previous }()
-				styleGlassMenuPanel(panel, contextSubMenuWidth, pal, func(p *ui.Painter, r ui.Rect) { pill.Paint(p, r, pal.accent) })
+				styleGlassMenuPanel(panel, contextSubMenuWidth, pal, func(p *ui.Painter, r ui.Rect) { pill.Paint(p, r, pal.highlight) })
 				build(sub)
 			}, ui.Placement{Side: ui.SideRight, Offset: contextSubMenuOffset, EdgeMargin: 15})
 		}
@@ -863,7 +928,7 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 					} else {
 						btn = m.Item()
 					}
-					mainPill.Bind(btn, pal.accent, contextRowRadius)
+					mainPill.Bind(btn, pal.highlight, contextRowRadius)
 					btn.Style(s.Width(30), s.Height(28)).Style(s.Radius(contextRowRadius)).Style(s.Align(s.Center), s.Justify(s.Center)).
 						Label(label).Tooltip(tip).Style(s.Cursor(s.CursorPointer))
 					icColor := pal.icon
@@ -872,8 +937,7 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 						icColor = pal.quickActiveInk
 					}
 					btn.Children(func() {
-
-						ui.Icon(icon).Style(s.FontSize(15), s.TextColor(icColor), s.When(btn.Focused, s.TextColor(pal.onAccent)))
+						ui.Icon(icon).Style(s.FontSize(15), s.TextColor(icColor), s.When(func() bool { return mainPill.RowActive(btn, false) }, s.TextColor(pal.onHighlight)))
 					})
 					btn.OnClick(func() {
 						run()
@@ -944,6 +1008,26 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			})
 		}
 
+		if !e.ReadOnly && len(e.blocks.ids) == 0 {
+			var codeBlock *document.Block
+			if e.contextCodeID != "" {
+				codeBlock = e.blockByID(e.contextCodeID)
+			}
+			if codeBlock == nil {
+				codeBlock = e.Engine.LeafAt(e.Caret).Block
+			}
+			if isNormalCodeBlock(codeBlock) {
+				glassMenuSeparator(pal)
+				disabled := !CanFormatCodeLanguage(codeBlock.Language) || strings.TrimSpace(codeBlock.Text()) == ""
+				fmtItem, _ := menuRow(m.Item(), iconSparkles, s.Color{}, i18n.T("格式化代码"), "", disabled, false)
+				codeID := codeBlock.ID
+				fmtItem.OnClick(func() {
+					e.FormatCodeBlock(codeID)
+					e.Focus()
+				})
+			}
+		}
+
 		if o.OnAskAssistant != nil {
 			glassMenuSeparator(pal)
 			selText := e.SelectedText()
@@ -999,7 +1083,6 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 						row.Label(i18n.T("块背景色")).Style(s.Padding(4, 6)).Style(s.Justify(s.SpaceBetween)).Style(s.Align(s.Center))
 						selectedName := ui.NewSignal(currentBg)
 						for _, name := range contextBgSwatches {
-							selected := currentBg == name
 							label := i18n.T("清除背景")
 							if name != "" {
 								label = i18n.T("块背景色：") + ColorName(name, true)
@@ -1009,17 +1092,13 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 								Label(label).Tooltip(strings.TrimPrefix(label, i18n.T("块背景色："))).Style(s.Cursor(s.CursorPointer))
 							fill, checkInk, border := glassSwatchDotColor(name, pal, e.page)
 							dot.Style(s.Focused(s.BorderWidth(1.5), s.BorderColor(pal.accent)))
-							if selected {
-								dot.Style(s.BorderWidth(1.5), s.BorderColor(pal.ringColor))
-							}
+							dot.Style(s.When(func() bool { return selectedName.Get() == name }, s.BorderWidth(1.5), s.BorderColor(pal.ringColor)))
 							dot.Children(func() {
-
 								circle := ui.Box().Style(s.Width(18), s.Height(18)).Style(s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.Background(fill), s.BorderWidth(0.75), s.BorderColor(border))
 								circle.Children(func() {
-									if selected {
-
+									ui.Show(func() bool { return selectedName.Get() == name }, func() {
 										ui.Icon(iconCheck).Style(s.FontSize(11), s.TextColor(checkInk))
-									}
+									})
 								})
 							})
 							dot.OnClick(func() {

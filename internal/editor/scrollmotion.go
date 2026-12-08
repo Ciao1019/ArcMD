@@ -10,11 +10,12 @@ import (
 // scrollGlideState drives damped, interruptible viewport scrolling for
 // typewriter mode, caret edge reveals, find-match jumps, and footnote hops.
 type scrollGlideState struct {
-	active bool
-	to     float32
-	lastY  float32
-	tau    float64
-	at     time.Time
+	active  bool
+	to      float32
+	lastY   float32
+	pending float32
+	tau     float64
+	at      time.Time
 }
 
 // glideScrollTo smoothly moves e.Scroll.Y() toward wantY with exponential time
@@ -33,8 +34,12 @@ func (e *Editor) glideScrollTo(wantY float32, tau float64) {
 	if !s.active {
 		// Take an immediate responsive step on the trigger frame so keyboard
 		// navigation feels zero-latency while easing the remaining distance.
-		e.Scroll.SetY(e.Scroll.Y() + (wantY-e.Scroll.Y())*0.28)
+		next := e.Scroll.Y() + (wantY-e.Scroll.Y())*0.28
+		e.Scroll.SetY(next)
+		s.pending = next
 		s.at = c.Now()
+	} else {
+		s.pending = e.Scroll.Y()
 	}
 	s.to = wantY
 	s.lastY = e.Scroll.Y()
@@ -54,7 +59,8 @@ func (e *Editor) stepScrollGlide() {
 		s.active = false
 		return
 	}
-	if e.dragging || math.Abs(float64(e.Scroll.Y()-s.lastY)) > 0.75 {
+	curY := e.Scroll.Y()
+	if e.dragging || (math.Abs(float64(curY-s.lastY)) > 0.75 && math.Abs(float64(curY-s.pending)) > 0.75) {
 		s.active = false
 		return
 	}
@@ -73,9 +79,12 @@ func (e *Editor) stepScrollGlide() {
 		tau = 0.045
 	}
 	alpha := 1 - float32(math.Exp(-dt/tau))
-	e.Scroll.SetY(e.Scroll.Y() + (s.to-e.Scroll.Y())*alpha)
+	next := curY + (s.to-curY)*alpha
+	e.Scroll.SetY(next)
+	s.pending = next
 	if math.Abs(float64(s.to-e.Scroll.Y())) < 0.5 {
 		e.Scroll.SetY(s.to)
+		s.pending = s.to
 		s.lastY = e.Scroll.Y()
 		s.active = false
 		return

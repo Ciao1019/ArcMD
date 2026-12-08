@@ -371,10 +371,14 @@ func renderDayflowInlineDateTimePicker(
 	if !okT {
 		curT = ev.startTime
 	}
-	monthCur := st.CalendarDetailPickerMonth.Peek()
+	monthCur := st.CalendarDetailPickerMonth.Get()
 	if monthCur.IsZero() {
 		monthCur = time.Date(curT.Year(), curT.Month(), 1, 0, 0, 0, 0, loc)
-		st.CalendarDetailPickerMonth.Set(monthCur)
+		ui.Current().After(0, func() {
+			if st.CalendarDetailPickerMonth.Peek().IsZero() {
+				st.CalendarDetailPickerMonth.Set(monthCur)
+			}
+		})
 	}
 
 	ui.Column().Key("cdp-picker").Style(s.Padding(10), s.Radius(10), s.Gap(8), s.Background(pal.Paper), s.BorderWidth(1), s.BorderColor(pal.BorderStrong), s.Shadow(s.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: pal.ShadowEdge})).Children(func() {

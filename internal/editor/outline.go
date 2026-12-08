@@ -123,6 +123,9 @@ type outlineState struct {
 	headingsRev   uint64
 	headingsKnown bool
 	headingsHas   bool
+	version       uint64
+	digest        uint64
+	hasDigest     bool
 	mathCache     map[outlineMathKey]*outlineMathLayout
 }
 
@@ -662,7 +665,11 @@ func (e *Editor) outlineList() {
 						})
 					})
 					row.OnClick(func() {
-						e.jumpTo(item.id, item.y)
+						y := item.y
+						if index < len(e.outline) && e.outline[index].id == item.id {
+							y = e.indexedOutline(index).y
+						}
+						e.jumpTo(item.id, y)
 					})
 				}
 				cursor = z

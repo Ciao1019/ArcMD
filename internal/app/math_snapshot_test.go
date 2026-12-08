@@ -353,4 +353,59 @@ func TestIssueFixesSnapshot(t *testing.T) {
 		}
 		savePNG(t, filepath.Join(dir, "mermaid-state-rich.png"), tt)
 	}
+
+	// 5. Issue #193: Mermaid timeline (light & dark themes + multi-section).
+	{
+		issue193MD := "# 时间线\n\n```mermaid\ntimeline\n" +
+			"    title 项目迭代流程\n" +
+			" B版本 : 模式继承至 A\n" +
+			"    C 测试版本 : 更换硬件\n" +
+			"                 : 增加通话功能\n" +
+			"                 : 去除 TTS\n" +
+			"  D版本 : 更换 PCB\n" +
+			"             : 软件型号暂定为 D\n```\n"
+		for _, dark := range []bool{false, true} {
+			mode := "light"
+			if dark {
+				mode = "dark"
+			}
+			a, tt := newTestApp(t)
+			tt.Resize(1180, 900)
+			tt.SetDark(dark)
+			if err := vault.Write(root(a), "Timeline.md", issue193MD); err != nil {
+				t.Fatal(err)
+			}
+			a.refreshTree()
+			a.open("Timeline.md")
+			for range 3 {
+				tt.Frame()
+				tt.Advance(200 * time.Millisecond)
+			}
+			savePNG(t, filepath.Join(dir, "mermaid-timeline-"+mode+".png"), tt)
+		}
+
+		secMD := "# 多阶段时间线\n\n```mermaid\ntimeline\n" +
+			"    title 产品演进路线图\n" +
+			"    section 早期探索\n" +
+			"        2023 Q1 : 原型验证\n" +
+			"                : 种子用户内测\n" +
+			"        2023 Q3 : 核心引擎重构\n" +
+			"    section 规模增长\n" +
+			"        2024 Q1 : 正式公测 : 开放插件市场\n" +
+			"        2024 Q4 : 跨端同步上线\n" +
+			"    section 生态成熟\n" +
+			"        2025 Q2 : 团队协作版发布\n```\n"
+		a, tt := newTestApp(t)
+		tt.Resize(1280, 900)
+		if err := vault.Write(root(a), "TimelineSections.md", secMD); err != nil {
+			t.Fatal(err)
+		}
+		a.refreshTree()
+		a.open("TimelineSections.md")
+		for range 3 {
+			tt.Frame()
+			tt.Advance(200 * time.Millisecond)
+		}
+		savePNG(t, filepath.Join(dir, "mermaid-timeline-sections.png"), tt)
+	}
 }

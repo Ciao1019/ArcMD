@@ -97,7 +97,8 @@ func (e *Editor) insertEmptyParagraphAt(index int) {
 	e.UnmarkText()
 	e.clearBlocks()
 	e.tableSel = tableSelection{}
-	e.colorOpen, e.langOpen = false, false
+	e.colorOpen = false
+	e.closeLangPicker()
 	e.Engine.InsertAt(index, document.NewBlock("paragraph", ""))
 	e.sync()
 	e.RequestFocus, e.reveal, e.vertical = true, true, false

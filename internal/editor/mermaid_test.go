@@ -182,7 +182,7 @@ func TestMermaidErrorStaysVisibleAndInsertHelpers(t *testing.T) {
 		t.Fatalf("InsertMermaidSequence did not insert and focus block: blocks=%+v editing=%q", e3.Doc.Blocks, e3.mermaidEditing)
 	}
 	for _, it := range turnItems(document.NewBlock("paragraph", "hi")) {
-		if it.kind == "mermaid-flow" || it.kind == "mermaid-seq" || it.kind == "mermaid-state" {
+		if it.kind == "mermaid-flow" || it.kind == "mermaid-seq" || it.kind == "mermaid-state" || it.kind == "mermaid-timeline" {
 			t.Fatalf("mermaid insert item %q leaked into turnItems", it.kind)
 		}
 	}
@@ -196,6 +196,17 @@ func TestMermaidErrorStaysVisibleAndInsertHelpers(t *testing.T) {
 	}
 	if e4.rows[0].mermaid.Kind != "state" {
 		t.Fatalf("InsertMermaidState kind = %q, want state", e4.rows[0].mermaid.Kind)
+	}
+
+	e5, tt5 := newTester("")
+	focus(e5, tt5)
+	e5.InsertMermaidTimeline()
+	tt5.Frame()
+	if !isMermaidBlock(e5.Doc.Blocks[0]) || e5.rows[0].mermaid == nil || e5.rows[0].mermaidErr != "" {
+		t.Fatalf("InsertMermaidTimeline did not parse: err=%q", e5.rows[0].mermaidErr)
+	}
+	if e5.rows[0].mermaid.Kind != "timeline" {
+		t.Fatalf("InsertMermaidTimeline kind = %q, want timeline", e5.rows[0].mermaid.Kind)
 	}
 }
 
@@ -240,6 +251,45 @@ func TestMermaidStateDiagramPreviewExportAndWhiteboard(t *testing.T) {
 	elems, err := ConvertMermaidToWhiteboard(stateSrc, 0, 0)
 	if err != nil || len(elems) < 10 {
 		t.Fatalf("ConvertMermaidToWhiteboard failed for stateDiagram-v2: elems=%d err=%v", len(elems), err)
+	}
+}
+
+func TestMermaidTimelinePreviewExportAndWhiteboard(t *testing.T) {
+	timelineSrc := "timeline\n" +
+		"    title 项目迭代流程\n" +
+		" B版本 : 模式继承至 A\n" +
+		"    C 测试版本 : 更换硬件\n" +
+		"                 : 增加通话功能\n" +
+		"                 : 去除 TTS\n" +
+		"  D版本 : 更换 PCB\n" +
+		"             : 软件型号暂定为 D"
+	timelineMD := "```mermaid\n" + timelineSrc + "\n```"
+
+	e, tt := newTester(timelineMD)
+	r := e.rows[0]
+	if r.mermaid == nil || r.mermaidErr != "" || !r.mermaidHidden {
+		t.Fatalf("timeline failed to lay out cleanly: err=%q hidden=%v", r.mermaidErr, r.mermaidHidden)
+	}
+	if r.mermaid.Kind != "timeline" {
+		t.Fatalf("mermaid Kind = %q, want timeline", r.mermaid.Kind)
+	}
+
+	if !e.openMermaidPreview(r.leaf.Block.ID) {
+		t.Fatal("openMermaidPreview returned false for timeline")
+	}
+	tt.Frame()
+	if !e.mermaidViewer.open || !tt.HasText("时间线图") {
+		t.Fatalf("expected zoom preview modal titled 时间线图, open=%v title=%q", e.mermaidViewer.open, e.mermaidViewer.title)
+	}
+
+	svg, ok := mermaidSVG(timelineSrc, testHTMLTheme())
+	if !ok || !strings.Contains(svg, `aria-label="时间线图"`) || !strings.Contains(svg, `>项目迭代流程</text>`) || !strings.Contains(svg, `>增加通话功能</text>`) {
+		t.Fatalf("mermaidSVG failed for timeline: ok=%v", ok)
+	}
+
+	elems, err := ConvertMermaidToWhiteboard(timelineSrc, 0, 0)
+	if err != nil || len(elems) < 10 {
+		t.Fatalf("ConvertMermaidToWhiteboard failed for timeline: elems=%d err=%v", len(elems), err)
 	}
 }
 

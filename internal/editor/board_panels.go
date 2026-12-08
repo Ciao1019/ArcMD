@@ -63,6 +63,7 @@ func (b *Board) shapesPopover(wb WhiteboardStyle, o BoardOptions) {
 				})
 				closeBtn.OnClick(func() {
 					b.shapesPopoverOpen = false
+					b.changed()
 				})
 			})
 			for rowIdx := 0; rowIdx < len(extendedShapeDefs); rowIdx += 2 {
@@ -87,6 +88,7 @@ func (b *Board) shapesPopover(wb WhiteboardStyle, o BoardOptions) {
 							b.Tool = def.tool
 							b.shapesPopoverOpen = false
 							b.Focus()
+							b.changed()
 						})
 					}
 				})
@@ -116,6 +118,7 @@ func (b *Board) mermaidPopover(wb WhiteboardStyle, o BoardOptions) {
 				closeBtn.OnClick(func() {
 					b.mermaidOpen = false
 					b.mermaidErr = ""
+					b.changed()
 				})
 			})
 			glassTextArea(&b.mermaidInput).Style(style.Width(340), style.MinHeight(112), style.FontSize(12), style.Font("ui-monospace, monospace"))
@@ -130,6 +133,7 @@ func (b *Board) mermaidPopover(wb WhiteboardStyle, o BoardOptions) {
 				cancel.OnClick(func() {
 					b.mermaidOpen = false
 					b.mermaidErr = ""
+					b.changed()
 				})
 				gen := ui.ButtonBase().Key("mmd-generate").Style(style.Height(28), style.Padding(0, 12, 0, 12), style.Radius(7), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.Background(t.Accent))
 				gen.Children(func() {
@@ -140,10 +144,12 @@ func (b *Board) mermaidPopover(wb WhiteboardStyle, o BoardOptions) {
 					elems, err := ConvertMermaidToWhiteboard(b.mermaidInput, cx, cy)
 					if err != nil {
 						b.mermaidErr = err.Error()
+						b.changed()
 						return
 					}
 					if len(elems) == 0 {
 						b.mermaidErr = i18n.T("未识别到图形节点")
+						b.changed()
 						return
 					}
 					b.History.Record(b.Scene)
@@ -206,6 +212,7 @@ func (b *Board) libraryDrawer(wb WhiteboardStyle, o BoardOptions) {
 						merged := append(cur, imported...)
 						o.SaveUserLibrary(merged)
 						b.libraryCat = "我的"
+						b.changed()
 					})
 				})
 			}
@@ -215,6 +222,7 @@ func (b *Board) libraryDrawer(wb WhiteboardStyle, o BoardOptions) {
 			})
 			closeBtn.OnClick(func() {
 				b.libraryOpen = false
+				b.changed()
 			})
 		})
 
@@ -250,6 +258,7 @@ func (b *Board) libraryDrawer(wb WhiteboardStyle, o BoardOptions) {
 					next := append([]whiteboard.LibraryItem{item}, userItems...)
 					o.SaveUserLibrary(next)
 					b.libraryCat = "我的"
+					b.changed()
 				})
 			})
 		}
@@ -269,6 +278,7 @@ func (b *Board) libraryDrawer(wb WhiteboardStyle, o BoardOptions) {
 				}
 				b.pillChoice("lib-cat-"+ct.key, i18n.T(ct.label), b.libraryCat == ct.key, wb, t).OnClick(func() {
 					b.libraryCat = ct.key
+					b.changed()
 				})
 			}
 		})
@@ -331,6 +341,7 @@ func (b *Board) libraryDrawer(wb WhiteboardStyle, o BoardOptions) {
 												updated = append(updated, userItems[:idx]...)
 												updated = append(updated, userItems[idx+1:]...)
 												o.SaveUserLibrary(updated)
+												b.changed()
 												return
 											})
 										}
@@ -838,6 +849,7 @@ func (b *Board) floatingStylePanel(wb WhiteboardStyle, o BoardOptions) {
 							linkBtn.OnClick(func() {
 								b.linkPopoverOpen = !b.linkPopoverOpen
 								b.linkSearchQuery = ""
+								b.changed()
 							})
 							if hasLink {
 								clr := ui.ButtonBase().Key("unlink-doc-btn").Style(style.Width(24), style.Height(26)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Tooltip(i18n.T("取消关联"))

@@ -544,6 +544,7 @@ func (a *App) updateToastContent(n update.Notice) {
 			})
 			x.OnClick(func() {
 				u.toast = nil
+				a.modelChanged()
 			})
 		})
 	})
@@ -841,6 +842,41 @@ func (a *App) whatsNewDocumentView(cardWidth float32) {
 	}
 	ui.Column().Key("page").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 		editor.View(u.whatsNewEd, opts)
+		type whatsNewConfig struct {
+			menuAccent style.Color
+			options    uint64
+			resizing   bool
+		}
+		ui.Watch(func() whatsNewConfig {
+			a.watchModel()
+			return whatsNewConfig{accentFill(a.look), a.optionsRevision, a.dockSliding || a.qa.resizing || a.splitResizing}
+		}, func(next, prev whatsNewConfig) {
+			if next != prev {
+				updated := opts
+				updated.FontSize = a.prefs.ReadingSize()
+				updated.LineHeight = a.prefs.ReadingLine()
+				updated.Zoom = a.pageZoom()
+				updated.FontFamily = a.prefs.BodyFamily()
+				updated.Column = a.prefs.Column()
+				updated.FullWidth = a.prefs.FullWidth()
+				updated.CopyPlainText = a.prefs.CopyPlainText
+				updated.CodeNoWrap = a.prefs.CodeNoWrap
+				updated.CodeMaxHeight = a.prefs.CodeMaxHeight
+				updated.ImageMaxHeight = a.prefs.ImageMaxHeight
+				updated.Resizing = next.resizing
+				updated.Theme = c.Theme()
+				updated.Page = a.pageStyle(a.paperDark)
+				updated.DrawAnnotations = a.prefs.DrawAnnotations
+				updated.Bindings = a.editorBindings()
+				updated.Outline = !a.prefs.OutlineClosed
+				updated.OutlineWidth = a.prefs.EffectiveOutlineWidth()
+				updated.OutlineDensity = a.prefs.OutlineDensity
+				updated.OutlineRight = a.prefs.OutlineOnRight()
+				updated.Minimap = a.prefs.Minimap
+				updated.Reserved = a.reservedKeys()
+				u.whatsNewEd.SetOptions(updated)
+			}
+		})
 	})
 }
 

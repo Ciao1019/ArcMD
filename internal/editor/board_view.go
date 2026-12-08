@@ -41,6 +41,22 @@ var boardSecondaryTools = []toolDef{
 	{ToolEraser, iconEraser, "橡皮擦", "E"},
 }
 
+type commandTextClient struct {
+	run func(name string, do bool) bool
+}
+
+func (commandTextClient) InsertText(string, bool, int, int)   {}
+func (commandTextClient) Compose(string, int, bool, int, int) {}
+func (commandTextClient) EndComposition()                     {}
+func (commandTextClient) TextInputState() ui.TextInputState   { return ui.TextInputState{} }
+func (commandTextClient) RefusesComposition() bool            { return true }
+func (c commandTextClient) Command(name string, run bool) bool {
+	if c.run != nil {
+		return c.run(name, run)
+	}
+	return false
+}
+
 // BoardView renders an interactive Excalidraw-style whiteboard inside the
 // surrounding container and returns its root element.
 func BoardView(b *Board, o BoardOptions) ui.Element {
@@ -58,8 +74,85 @@ func BoardView(b *Board, o BoardOptions) ui.Element {
 
 	root := ui.Box().Key("whiteboard-root").Style(s.Grow(1), s.Width(s.Percent(100)), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip))
 	root.Children(func() {
+		services := c
 		canvas := ui.Box().Key("board-canvas").Style(s.Width(s.Fill), s.Height(s.Fill)).Focusable().FocusRing(false).
 			Role(ui.RoleGroup).Label(i18n.T("手绘白板"))
+		canvas.TextClient(commandTextClient{run: func(name string, do bool) bool {
+			switch name {
+			case "selectAll":
+				if len(b.Scene.Elements) == 0 {
+					return false
+				}
+				if do {
+					b.Selected = map[string]bool{}
+					for _, el := range b.Scene.Elements {
+						if el != nil {
+							b.Selected[el.ID] = true
+						}
+					}
+					b.changed()
+				}
+				return true
+			case "copy":
+				if len(b.selectedList()) == 0 {
+					return false
+				}
+				if do && b.copySelected(services.WriteClipboard) {
+					b.changed()
+				}
+				return true
+			case "cut":
+				if b.ReadOnly || len(b.selectedList()) == 0 {
+					return false
+				}
+				if do && b.cutSelected(services.WriteClipboard, o) {
+					b.changed()
+				}
+				return true
+			case "paste":
+				if b.ReadOnly {
+					return false
+				}
+				if do && b.pasteFromClipboard(services.Clipboard().Text, o) {
+					b.changed()
+				}
+				return true
+			case "delete":
+				if b.ReadOnly || len(b.selectedList()) == 0 {
+					return false
+				}
+				if do {
+					if b.deleteSelected() && o.OnChange != nil {
+						o.OnChange()
+					}
+					b.changed()
+				}
+				return true
+			case "undo":
+				if b.ReadOnly || !b.History.CanUndo() {
+					return false
+				}
+				if do {
+					if b.Undo() && o.OnChange != nil {
+						o.OnChange()
+					}
+					b.changed()
+				}
+				return true
+			case "redo":
+				if b.ReadOnly || !b.History.CanRedo() {
+					return false
+				}
+				if do {
+					if b.Redo() && o.OnChange != nil {
+						o.OnChange()
+					}
+					b.changed()
+				}
+				return true
+			}
+			return false
+		}})
 		canvasSize := canvas.Size()
 		ui.Effect(func() {
 			b.observe()
@@ -81,8 +174,6 @@ func BoardView(b *Board, o BoardOptions) ui.Element {
 				canvas.Repaint()
 			}
 		})
-		services := c
-
 		handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
 			handled := b.handleInput(ev, b.lastRect, services.Clipboard().Text, services.WriteClipboard, o)
 			canvas.Style(s.Cursor(b.cursorFor()))
@@ -276,6 +367,7 @@ func (b *Board) floatingToolIsland(wb WhiteboardStyle, o BoardOptions) {
 			lockBtn := b.islandIconBtn("tool-lock", lockIcon, i18n.T("锁定工具")+" (Q)", b.ToolLocked, wb, t)
 			lockBtn.OnClick(func() {
 				b.ToolLocked = !b.ToolLocked
+				b.changed()
 			})
 			b.islandDivider(wb)
 
@@ -289,6 +381,7 @@ func (b *Board) floatingToolIsland(wb WhiteboardStyle, o BoardOptions) {
 					}
 					b.shapesPopoverOpen = false
 					b.Focus()
+					b.changed()
 				})
 			}
 
@@ -298,6 +391,7 @@ func (b *Board) floatingToolIsland(wb WhiteboardStyle, o BoardOptions) {
 			extBtn.OnClick(func() {
 				b.shapesPopoverOpen = !b.shapesPopoverOpen
 				b.mermaidOpen = false
+				b.changed()
 			})
 
 			for _, def := range boardSecondaryTools {
@@ -310,6 +404,7 @@ func (b *Board) floatingToolIsland(wb WhiteboardStyle, o BoardOptions) {
 					b.Tool = def.tool
 					b.shapesPopoverOpen = false
 					b.Focus()
+					b.changed()
 				})
 			}
 
@@ -318,11 +413,13 @@ func (b *Board) floatingToolIsland(wb WhiteboardStyle, o BoardOptions) {
 				b.islandIconBtn("tool-mermaid", iconWorkflow, i18n.T("Mermaid 生成手绘图形"), b.mermaidOpen, wb, t).OnClick(func() {
 					b.mermaidOpen = !b.mermaidOpen
 					b.shapesPopoverOpen = false
+					b.changed()
 				})
 			}
 			b.islandIconBtn("tool-library", iconLibrary, i18n.T("组件素材库")+" (B)", b.libraryOpen, wb, t).OnClick(func() {
 				b.libraryOpen = !b.libraryOpen
 				b.shapesPopoverOpen = false
+				b.changed()
 			})
 			gridBtn := b.islandIconBtn("tool-grid", iconBoardGrid, i18n.T("切换点阵网格"), b.ShowGrid, wb, t).Label(i18n.T("切换点阵网格"))
 			gridBtn.OnClick(func() {
@@ -490,6 +587,7 @@ func (b *Board) bottomZoomBar(wb WhiteboardStyle, o BoardOptions) {
 		zoomBox.Children(func() {
 			b.islandIconBtn("zoom-out", iconRule, i18n.T("缩小"), false, wb, t).OnClick(func() {
 				b.zoomAtCenter(1 / 1.2)
+				b.changed()
 			})
 			pct := fmt.Sprintf("%d%%", int(math.Round(float64(b.Zoom*100))))
 			resetBtn := ui.ButtonBase().Key("zoom-reset").Style(s.Height(26), s.Padding(0, 6, 0, 6), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Tooltip(i18n.T("重置缩放"))
@@ -499,14 +597,17 @@ func (b *Board) bottomZoomBar(wb WhiteboardStyle, o BoardOptions) {
 			})
 			resetBtn.OnClick(func() {
 				b.zoomToAtCenter(1)
+				b.changed()
 			})
 			b.islandIconBtn("zoom-in", iconPlus, i18n.T("放大"), false, wb, t).OnClick(func() {
 				b.zoomAtCenter(1.2)
+				b.changed()
 			})
 			b.islandIconBtn("zoom-fit", iconFit, i18n.T("适应画布"), false, wb, t).OnClick(func() {
 				b.userViewport = false
 				b.FitToContent(b.lastRect)
 				b.autoFitW, b.autoFitH = b.lastRect.W, b.lastRect.H
+				b.changed()
 			})
 		})
 
@@ -557,6 +658,7 @@ func (b *Board) linkPickerPopover(wb WhiteboardStyle, o BoardOptions) {
 			})
 			closeBtn.OnClick(func() {
 				b.linkPopoverOpen = false
+				b.changed()
 			})
 		})
 		query := ui.NewSignal(b.linkSearchQuery)
@@ -564,6 +666,7 @@ func (b *Board) linkPickerPopover(wb WhiteboardStyle, o BoardOptions) {
 		in.OnChange(func() { b.linkSearchQuery = query.Peek() })
 		ui.Shortcut(0, ui.KeyEscape, func() {
 			b.linkPopoverOpen = false
+			b.changed()
 			return
 		})
 		ui.DynamicOn(query.Get, func(q string) {
@@ -2043,9 +2146,11 @@ func (b *Board) buildContextMenu(m *PopupMenu, readClip func() string, writeClip
 	}
 	GlassMenuItem(m, iconFit, i18n.T("适应画布")).OnClick(func() {
 		b.FitToContent(b.lastRect)
+		b.changed()
 	})
 	GlassMenuItem(m, iconRefreshCW, i18n.T("重置缩放")).OnClick(func() {
 		b.zoomToAtCenter(1)
+		b.changed()
 	})
 	if o.ExportSVG != nil {
 		m.Separator()

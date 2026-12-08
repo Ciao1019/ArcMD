@@ -33,12 +33,11 @@ func (e *Editor) embedBounds(r *row, kind string) ui.Rect {
 	return box
 }
 
-func (e *Editor) mountEmbeddedControls(o Options) {
-	m := e.mount
+func (e *Editor) mountEmbeddedControls(o Options, m *editorMount) {
 	visible := func() []embedControl {
 		m.revision.Get()
 		var items []embedControl
-		if e.printing {
+		if e.printing || !e.hasMediaEmbeds {
 			return items
 		}
 		for i := range e.visibleRows(1) {
@@ -89,7 +88,7 @@ func (e *Editor) mountEmbeddedControls(o Options) {
 		g := embedGrip{block: item.block.ID, key: item.kind + "-resize:" + item.block.ID, label: "拖动调整阅读框高度", accent: o.Theme.Accent.Alpha(.32)}
 		switch item.kind {
 		case "board":
-			e.boardControls(o, r, bounds)
+			e.boardControls(o, r, bounds, m)
 			g.label = "拖动调整画布高度"
 			g.heights = &e.boardHeights
 			g.minHeight, g.maxHeight = boardMinEditH, boardMaxEditH

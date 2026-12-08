@@ -637,3 +637,35 @@ func TestPaperPresetSnapshot(t *testing.T) {
 	}
 	savePNG(t, out, tt)
 }
+
+func TestStyleConfigPollDoesNotBumpModelWhenUnchanged(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+	rev := a.modelRevision.Peek()
+	for _, step := range []time.Duration{2 * time.Second, 2 * time.Second, 2 * time.Second, 2 * time.Second, 2 * time.Second} {
+		tt.Advance(step)
+		if got := a.modelRevision.Peek(); got != rev {
+			t.Fatalf("unchanged/absent style.json bumped modelRevision from %d to %d after +%v", rev, got, step)
+		}
+		if tt.FrameRequested() {
+			t.Fatalf("style.json poll requested frame with no config change")
+		}
+	}
+
+	stylePath := a.styleConfigPath()
+	if err := os.WriteFile(stylePath, []byte(`{"light":{"paper":"#FAF8F5"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ts := time.Now().Add(time.Second)
+	if err := os.Chtimes(stylePath, ts, ts); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(styleConfigPollInterval + 50*time.Millisecond)
+	tt.Frame()
+	if got := a.modelRevision.Peek(); got <= rev {
+		t.Fatalf("expected writing style.json to advance modelRevision (%d -> %d)", rev, got)
+	}
+	if got := a.documentTheme(false).Background; got != s.Hex("#FAF8F5") {
+		t.Fatalf("expected #FAF8F5 paper after reload, got %+v", got)
+	}
+}

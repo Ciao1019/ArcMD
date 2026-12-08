@@ -88,7 +88,7 @@ gofmt -l .                                           # 必须无输出
 
 - **颜色只来自主题**：`internal/app/theme.go` 是唯一的设计 token 入口（`lookOf`/`spaceLook`、`spaceTheme`、`glass`、`hoverFill`、`tileFill`、`field`、`documentTheme`）；Space 主题的配色算法在 `internal/space/theme.go`（移植自 Cra，MIT）。其他文件只用这些函数和 `c.Theme()` 的字段，不要写死颜色。图标统一用 `icons.go` 里的 Lucide（ISC），新增图标也从 Lucide 取。
 - **菜单、弹窗与按钮只有一种样式**（issue #140）：
-  - 强调色：菜单高亮、主按钮、设置里的开关与徽标都用 `accentFill(a.look)`，即当前空间的强调色；深色外观的中间色调会压暗到白字对比度 4.5:1。正文、数据库、PDF 与 EPUB 里的菜单经 `editor.Page.MenuAccent` 与 `dbview.SetMenuAccent` 拿到同一颜色（`a.pageStyle` / `a.withMenuAccent` 负责填入）。勾选标记用文字色，不再另用一种强调色。
+  - 强调色与菜单高亮：主按钮、设置里的开关与徽标仍用 `accentFill(a.look)`（当前空间的强调色，深色外观的中间色调会压暗到白字对比度 4.5:1），并经 `editor.Page.MenuAccent` 传给正文弹窗。所有菜单（正文右键、`/` 菜单、双链补全、「⋯」菜单、侧边栏/白板/数据库/设置下拉菜单）的行选中高亮不再跟随空间主题，统一使用 `uimenu.Highlight(dark)` 提供的两套固定中性灰（浅色浅灰胶囊+深字，深色半透明亮灰胶囊+浅字）。勾选标记用文字色，不再另用一种强调色。
   - 菜单：所有菜单（包括「⋯」菜单）都用 `editor.StyleGlassMenuPanel` / `editor.GlassMenuLookOf` 的同一块玻璃面板（圆角 14、内边距 6、行高 30、行圆角 8）。带勾选的菜单项用 `GlassCheckMenuItem`（有图标）、`GlassChoiceItem` / `menuChoiceItem`（纯文字）或 `GlassColorMenuItem(…, checked)`，勾选画在行尾；不要在玻璃菜单里调用 `MenuItem.Checked` / `Radio`，否则 MyGo 会给每一行加 24 DIP 的左侧空白。设置里的下拉按钮也走玻璃菜单（`a.menuButton`）。
   - 滑动高亮：短距离 80ms、长距离最多 120ms，并且在高亮换行的那一帧就先走完 25%（`menuPillLead`），这样文字变色时高亮已经基本到位，指针快速扫过时不会拖在后面。MyGo 每一级子菜单共用一个面板，所以菜单面板的过渡只淡入、放大，不做位置和尺寸动画（`glassMenuTransition` / `dbGlassTransition`），否则切换子菜单时面板会拖着滑过去；面板也不要加 Exit，因为离场副本会用过期的元素执行子菜单的 `DrawOver`。
   - 弹窗：除设置窗口与「新建」快捷栏外，所有弹窗都用 `a.spaceModal`（空间色磨砂面板，圆角 16），不要再用 `ui.Modal`。所有弹窗（包括设置、新建快捷栏、数据库预览）的背景都用 `styleModalBackdrop`：使用 `modalScrim` 压暗遮罩（不做全窗口实时背景模糊，避免弹窗内交互触发整屏重绘）；编辑器的裁剪图片对话框同样使用压暗遮罩。

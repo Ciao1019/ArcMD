@@ -48,7 +48,7 @@ func formView(
 									cand := m
 									active := st.FormEditMode.Peek() == cand.edit
 									btn := ui.ButtonBase().Key("fm:"+cand.label).Style(style.Height(26), style.Padding(0, 10), style.Radius(5), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().
-										Role(ui.RoleTab).Selected(active).Label(cand.label)
+										Role(ui.RoleTab).AccessSelected(active).Label(cand.label)
 									if active {
 										btn.Style(style.Background(pal.Paper)).Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: pal.ShadowEdge}))
 									} else {
@@ -368,7 +368,7 @@ func renderFormFieldInput(
 					selected := strings.EqualFold(cur, cand.Name)
 					bg, fg := TagColors(pal.Dark, cand.Color)
 					chip := ui.Row().Key("fopt:"+cand.ID).Style(style.Height(28), style.Padding(0, 10), style.Radius(6), style.Gap(5), style.Align(style.Center), style.Background(bg), style.Cursor(style.CursorPointer)).
-						Focusable().Role(ui.RoleOption).Selected(selected).Label(cand.Name)
+						Focusable().Role(ui.RoleOption).AccessSelected(selected).Label(cand.Name)
 					if selected {
 						chip.Style(style.BorderWidth(1.5), style.BorderColor(pal.Accent))
 					} else {
@@ -405,7 +405,7 @@ func renderFormFieldInput(
 					selected := slices.ContainsFunc(curList, func(s string) bool { return strings.EqualFold(s, cand.Name) })
 					bg, fg := TagColors(pal.Dark, cand.Color)
 					chip := ui.Row().Key("fmopt:"+cand.ID).Style(style.Height(28), style.Padding(0, 10), style.Radius(6), style.Gap(5), style.Align(style.Center), style.Background(bg), style.Cursor(style.CursorPointer)).
-						Focusable().Role(ui.RoleOption).Selected(selected).Label(cand.Name)
+						Focusable().Role(ui.RoleOption).AccessSelected(selected).Label(cand.Name)
 					if selected {
 						chip.Style(style.BorderWidth(1.5), style.BorderColor(pal.Accent))
 					} else {

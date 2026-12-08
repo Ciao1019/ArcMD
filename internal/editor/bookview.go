@@ -714,6 +714,7 @@ func (v *BookViewer) runSearch(q string) {
 		v.Matches = nil
 		v.MatchIndex = 0
 		v.syncSearchToEditor(false)
+		v.changed()
 		return
 	}
 	v.Matches = v.Doc.Find(trimmed)
@@ -1256,6 +1257,7 @@ func (v *BookViewer) sidebarView(t *ui.Theme, pg Page) {
 				})
 				closeBtn.OnClick(func() {
 					v.SidebarOpen = false
+					v.changed()
 				})
 			})
 		} else {
@@ -1270,6 +1272,7 @@ func (v *BookViewer) sidebarView(t *ui.Theme, pg Page) {
 				})
 				closeBtn.OnClick(func() {
 					v.SidebarOpen = false
+					v.changed()
 				})
 			})
 		}

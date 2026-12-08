@@ -277,10 +277,29 @@ func (a *App) libraryView(width float32) {
 	// It slides in from a little to the left, as Arc's.
 	row.Style(style.Enter(style.X(-librarySlide)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: librarySlideIn, Ease: ui.EaseOut}, Pose: true}))
 	row.Children(func() {
-		a.libraryRail()
+		type railState struct {
+			page     libraryPage
+			dark     bool
+			darkness int
+			bar      ui.TitleBar
+		}
+		ui.DynamicOn(func() railState {
+			a.watchModel()
+			return railState{l.page, a.look.Dark, int(a.look.darkness*100 + 0.5), ui.Current().TitleBar().Get()}
+		}, func(s railState) {
+			a.libraryRail(s.bar)
+		})
 		ui.Column().Key("library-page").Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-			ui.DynamicOn(func() libraryPage { a.watchModel(); return l.page }, func(page libraryPage) {
-				switch page {
+			type pageState struct {
+				page     libraryPage
+				dark     bool
+				darkness int
+			}
+			ui.DynamicOn(func() pageState {
+				a.watchModel()
+				return pageState{l.page, a.look.Dark, int(a.look.darkness*100 + 0.5)}
+			}, func(s pageState) {
+				switch s.page {
 				case libSpaces:
 					a.librarySpaces()
 				case libPlugins:
@@ -296,11 +315,10 @@ func (a *App) libraryView(width float32) {
 // libraryRail is the column of pages: a faint wash brightening to the
 // right and ending in a hairline, the page buttons centred, the back
 // arrow at the foot.
-func (a *App) libraryRail() {
+func (a *App) libraryRail(bar ui.TitleBar) {
 	c := ui.Current()
-	t := c.Theme()
+	t := spaceTheme(a.baseTheme(c), a.look)
 	ink := libraryInk(t)
-	bar := c.TitleBar().Get()
 	rail := ui.Column().Key("library-rail").Style(style.Width(libraryRail), style.NoShrink(true), style.Align(style.Center)).DragWindow()
 	rail.Draw(func(p *ui.Painter, r ui.Rect) {
 		wash := ui.Rect{X: r.X, Y: r.Y, W: r.W - 1, H: r.H}
@@ -339,7 +357,7 @@ func (a *App) libraryButton(page libraryPage, title string, icon *ui.SVG) {
 	t := c.Theme()
 	ink := libraryInk(t)
 	chosen := a.library.page == page
-	b := ui.Column().Key("page:"+title).Style(style.Width(libraryButtonW), style.Height(libraryButtonH)).Style(style.Radius(12), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleTab).Label(title).Selected(chosen)
+	b := ui.Column().Key("page:"+title).Style(style.Width(libraryButtonW), style.Height(libraryButtonH)).Style(style.Radius(12), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleTab).Label(title).AccessSelected(chosen)
 	if chosen && a.library.page != libTrash {
 		// The keys leave the document, which would take Escape, for the
 		// page shown; the trash page's search takes them there.
@@ -555,7 +573,7 @@ func (a *App) spaceCard(s *space.Space) ui.Element {
 				ui.Text(hint).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(t.Accent), style.NoWrap(true))
 				ui.Spacer()
 			})
-			a.menuButton(iconButton("menu", iconEllipsis, s.Name+i18n.T(" 的菜单"), i18n.T("更多"), false).Style(style.Width(28), style.Height(28)), func(m *editor.PopupMenu) {
+			a.iconMenuButton("menu", iconEllipsis, s.Name+i18n.T(" 的菜单"), i18n.T("更多"), false, func(m *editor.PopupMenu) {
 				menuItem(m, iconPalette, i18n.T("编辑空间…")).OnClick(func() {
 					a.closeLibrary()
 					a.editSpace(s)
@@ -585,7 +603,7 @@ func (a *App) spaceCard(s *space.Space) ui.Element {
 						a.loadLibrary()
 					})
 				}
-			})
+			}).Style(style.Width(28), style.Height(28))
 		})
 	})
 	return card
@@ -687,7 +705,7 @@ func (a *App) cardDoc(s *space.Space, n *vault.Node, depth int) {
 	rel, title := n.Path, n.Title()
 	missing := s.IsExternal() && n.Missing
 	chosen := a.doc != nil && a.doc.space == s && a.doc.rel == rel
-	row := a.cardRow("doc:"+rel, title, depth).Role(ui.RoleTreeItem).Selected(chosen)
+	row := a.cardRow("doc:"+rel, title, depth).Role(ui.RoleTreeItem).AccessSelected(chosen)
 	if !missing && a.library.move == nil {
 		row.Drag(cardDragged{space: s.ID, rel: rel})
 		row.OnDragging(func(in bool) {

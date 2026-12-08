@@ -112,7 +112,7 @@ func (a *App) documentMapWorkspace(d *document, width float32) {
 	})
 }
 func (a *App) documentMapPanes(d *document, measured func() float32, vertical bool) {
-	width := measured()
+	width := ui.Untrack(measured)
 	onClose := func() { a.toggleDocumentMap(d) }
 	closeTip := a.withKey(i18n.T("关闭思维导图"), "mindmap")
 	setBoth := func(both bool) {
@@ -154,7 +154,7 @@ func (a *App) documentMapPanes(d *document, measured func() float32, vertical bo
 		minSide := min(maxSide, max(float32(240), width*.22))
 		return min(maxSide, max(minSide, width*fraction.Get()))
 	}
-	side := sideWidth()
+	side := ui.Untrack(sideWidth)
 	opts := a.editorOptionsFor(width-side, false, d)
 	colors := mapBranchPalette(d, opts.Theme.Dark)
 	d.mindMap.SetActions(a.mindMapActions(d, opts, colors, a.prefs.MindMapBothSides))

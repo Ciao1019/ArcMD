@@ -73,6 +73,9 @@ type document struct {
 	mdzSize          int64
 	version          uint64
 	edited           time.Time
+	editInputAt      time.Time
+	editInputVer     uint64
+	editInputRev     uint64
 	saveErr          error
 	failedVersion    uint64
 	baseline         [32]byte
@@ -1410,7 +1413,11 @@ func (d *document) autosaveWith(post func(func()), wake func(time.Duration)) {
 		ver = d.dbView.Version()
 	}
 	if ver != d.version {
-		d.version, d.edited = ver, c.Now()
+		edited := c.Now()
+		if d.editInputVer == ver && !d.editInputAt.IsZero() && !d.editInputAt.After(edited) {
+			edited = d.editInputAt
+		}
+		d.version, d.edited = ver, edited
 	}
 	if d.saving || d.conflict || d.missing || d.sourceModeComposing() || !d.dirty() || d.saveErr != nil && d.version == d.failedVersion {
 		return

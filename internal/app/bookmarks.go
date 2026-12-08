@@ -363,6 +363,7 @@ func (a *App) bookmarkRow(row ui.Element, act action) bool {
 	a.contextMenu(row, func(m *editor.PopupMenu) {
 		menuItem(m, iconPencil, i18n.T("重命名…")).OnClick(func() {
 			p.renaming, p.renameOn, p.newLabel, p.renameFocused = b, true, b.Label, false
+			a.modelChanged()
 		})
 		menuDangerItem(m, iconTrash, i18n.T("移除书签")).OnClick(func() {
 			a.removeBookmark(b)

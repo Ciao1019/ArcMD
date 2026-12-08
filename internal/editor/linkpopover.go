@@ -276,7 +276,7 @@ func (e *Editor) linkPopover(surface ui.Element) {
 	if y+205 > h-12 {
 		y = max(float32(12), b.Y+r.Y-213)
 	}
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		back := ui.ButtonBase().Key("link-outside").Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Style(style.Width(w), style.Height(h)).KeepFocus().Label(i18n.T("关闭链接编辑"))
 		back.OnClick(func() {
 			e.linkOpen = false
@@ -346,8 +346,9 @@ type wikiHoverState struct {
 func (e *Editor) wikiPreview(surface ui.Element, load func(string) WikiPreview) {
 	c := ui.Current()
 	hover := &e.wikiHover
-	if load == nil || e.dragging || e.dragID != "" || e.linkOpen || e.printing || hover.scroll != e.Scroll.Y() {
-		*hover = wikiHoverState{scroll: e.Scroll.Y()}
+	scrollY := ui.Untrack(func() float32 { return e.Scroll.Y() })
+	if load == nil || e.dragging || e.dragID != "" || e.linkOpen || e.printing || hover.scroll != scrollY {
+		*hover = wikiHoverState{scroll: scrollY}
 		return
 	}
 
@@ -374,7 +375,7 @@ func (e *Editor) wikiPreview(surface ui.Element, load func(string) WikiPreview) 
 		hover.left = time.Time{}
 	}
 	if name != hover.name {
-		*hover = wikiHoverState{name: name, since: c.Now(), scroll: e.Scroll.Y()}
+		*hover = wikiHoverState{name: name, since: c.Now(), scroll: scrollY}
 	}
 	if name == "" {
 		return
@@ -395,7 +396,7 @@ func (e *Editor) wikiPreview(surface ui.Element, load func(string) WikiPreview) 
 	b := surface.Bounds()
 	x := max(float32(12), min(w-pw-12, b.X+hover.at.X))
 	y := max(float32(12), min(h-240, b.Y+hover.at.Y+hover.at.H+4))
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		panel := ui.Column().Key("wiki-preview").Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Width(pw), style.MaxHeight(230), style.Padding(14), style.Gap(8), style.Radius(10), style.Background(e.page.Popover), style.BorderWidth(1), style.BorderColor(e.page.MathBorder), style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 20, Spread: 0, Color: e.page.MathShadow})).Style(popoverTransition).KeepFocus()
 		panel.OnHover(func(in bool) { hover.over = in; e.updateAfter(0) })
 		panel.Children(func() {

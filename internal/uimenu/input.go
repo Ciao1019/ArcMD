@@ -10,12 +10,17 @@ import (
 // editMenu attaches the platform's editing commands to the field. The menu
 // takes keyboard focus while open and returns it to the field when dismissed.
 func editMenu(el ui.Element, opening func()) {
-	Context(el, func(m *ui.Menu) {
+	el.OnMenuPress(func(ui.Point) {
+		if !el.Focused() {
+			el.Focus(ui.FocusOptions{PreventScroll: true})
+		}
+	})
+	el.PopoverMenu(func(m *ui.Menu) {
 		if opening != nil {
 			opening()
 		}
 		dismissNativeIME()
-		m.Style(s.Width(204))
+		m.Style(Panel(ui.Current().Theme()), s.Width(204))
 		m.EditItems()
 	})
 }

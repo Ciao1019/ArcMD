@@ -317,7 +317,11 @@ func (e *Editor) pasteSelection(read func() string) {
 	if data, ok := readFormat(fragmentFormat); ok && len(data) < 16<<20 {
 		if doc, err := document.Decode(string(data)); err == nil {
 			if inLiteral {
-				e.Buffer.ReplaceText(nil, doc.VisiblePlainText())
+				plain := doc.VisiblePlainText()
+				if kind == "code" {
+					plain = e.autoFormatCodePaste(plain)
+				}
+				e.Buffer.ReplaceText(nil, plain)
 				return
 			}
 			e.UnmarkText()
@@ -456,6 +460,9 @@ func (e *Editor) pasteSelection(read func() string) {
 			e.sync()
 			return
 		}
+	}
+	if kind == "code" {
+		text = e.autoFormatCodePaste(text)
 	}
 	e.Buffer.ReplaceText(nil, text)
 }

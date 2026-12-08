@@ -344,7 +344,7 @@ func (e *Editor) wikiMenu(surface ui.Element) {
 	bounds := e.surfaceBounds(surface)
 	caret, _, _ := e.BoundsForRange(e.Selection().Range)
 
-	windowW, windowH := c.Size().Get().Width, c.Size().Get().Height
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	const width, rowH = 280, 36
 	height := float32(min(len(w.items), 8))*(rowH+2) + 44
 	anchor := ui.Rect{X: bounds.X + caret.X, Y: bounds.Y + caret.Y, W: caret.W, H: caret.H}
@@ -356,7 +356,7 @@ func (e *Editor) wikiMenu(surface ui.Element) {
 	if w.heading {
 		title, label = i18n.T("选择标题"), func(it WikiItem) string { return i18n.T("嵌入标题 ") + it.Name }
 	}
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		menu := ui.Column().Key("wiki-menu").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(width))
 		panel, pal := e.glassPopover(menu)
 		panel.Children(func() {
@@ -376,8 +376,8 @@ func (e *Editor) wikiMenu(surface ui.Element) {
 							ic = pal.accent
 						}
 						if selected {
-							row.Style(mygostyle.Background(pal.accent))
-							fg, ic, mut = pal.onAccent, pal.onAccent, pal.onAccentMuted
+							row.Style(mygostyle.Background(pal.highlight))
+							fg, ic, mut = pal.onHighlight, pal.onHighlight, pal.onHighlightMuted
 						} else {
 							row.Style(mygostyle.Hover(mygostyle.Background(pal.hoverBg)))
 						}

@@ -166,6 +166,8 @@ func qaMermaidKindLabel(kind string) string {
 		return i18n.T("时序图")
 	case "state":
 		return i18n.T("状态图")
+	case "timeline":
+		return i18n.T("时间线图")
 	default:
 		return i18n.T("流程图")
 	}
@@ -577,12 +579,28 @@ func qaMermaidShapeColors(s mermaid.ShapeOp, t *ui.Theme, pg editor.Page, blue, 
 		}
 		return pg.CodeFill.Alpha(0.50), pg.CodeBorder, 1
 	case mermaid.RoleActor:
+		if s.Fill[3] > 0 {
+			raw := style.RGB(s.Fill[0], s.Fill[1], s.Fill[2])
+			a := float32(s.Fill[3]) / 255
+			if t.Dark {
+				return t.Background.Mix(raw, 0.28*a), raw.Alpha(0.62), strokeW
+			}
+			return t.Background.Mix(raw, 0.24*a), raw.Mix(t.Text, 0.18).Alpha(0.55), strokeW
+		}
 		return blue.Fill, blue.Border, strokeW
 	case mermaid.RoleNote:
 		return yellow.Fill, yellow.Border, strokeW
 	case mermaid.RoleActivation:
 		return t.Accent.Alpha(0.18), t.Accent.Alpha(0.68), 1
 	default:
+		if s.Fill[3] > 0 {
+			raw := style.RGB(s.Fill[0], s.Fill[1], s.Fill[2])
+			a := float32(s.Fill[3]) / 255
+			if t.Dark {
+				return t.Background.Mix(raw, 0.16*a), raw.Alpha(0.42), strokeW
+			}
+			return t.Background.Mix(raw, 0.14*a), raw.Mix(t.Text, 0.12).Alpha(0.38), strokeW
+		}
 		return pg.CodeFill, t.Accent.Alpha(0.45), strokeW
 	}
 }

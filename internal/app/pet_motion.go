@@ -203,6 +203,44 @@ func (anim *petAnimator) blending(now time.Time) bool {
 	return petDuring(now, anim.entered, anim.duration)
 }
 
+func (a *App) petIdleNextDelay(now time.Time) time.Duration {
+	p := &a.pet
+	soonest := time.Hour
+	consider := func(d time.Duration) {
+		if d > 0 && d < soonest {
+			soonest = d
+		}
+	}
+	if petDuring(now, p.lastWakeAt, petWakeDur) {
+		el := now.Sub(p.lastWakeAt)
+		if el < 180*time.Millisecond {
+			consider(180*time.Millisecond - el)
+		} else {
+			consider(petWakeDur - el)
+		}
+	} else {
+		clock := max(0.0, now.Sub(p.animation.epoch).Seconds())
+		look := math.Mod(clock, 22.0)
+		for _, b := range [...]float64{10.00, 10.14, 11.30, 11.44, 18.80, 18.94, 20.10, 20.24, 22.00} {
+			if b > look {
+				consider(time.Duration((b-look)*float64(time.Second)) + time.Millisecond)
+				break
+			}
+		}
+		blink := math.Mod(clock, 5.2)
+		for _, b := range [...]float64{5.06, 5.20} {
+			if b > blink {
+				consider(time.Duration((b-blink)*float64(time.Second)) + time.Millisecond)
+				break
+			}
+		}
+	}
+	if !p.lastActivityAt.IsZero() {
+		consider(petSleepDelay - now.Sub(p.lastActivityAt) + time.Millisecond)
+	}
+	return max(16*time.Millisecond, soonest)
+}
+
 func (a *App) petPoseAt(now time.Time, mood petMood) petPose {
 	p := &a.pet
 	anim := &p.animation
@@ -412,7 +450,7 @@ func (p *beaverPet) samplePose(now time.Time, mood petMood, clock, age float64, 
 
 	case petSleeping:
 		q.cell = petCellSleep1
-		if still {
+		if still || now.Sub(p.animation.entered) >= petDeepSleepDelay {
 			break
 		}
 		switch {

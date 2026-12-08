@@ -566,6 +566,7 @@ func (b *Board) enterGroup(gid, selectID string) {
 		b.Selected = map[string]bool{}
 	}
 	b.RequestFocus = true
+	b.changed()
 }
 
 func (b *Board) exitGroup(reselectGroup bool) {
@@ -584,6 +585,7 @@ func (b *Board) exitGroup(reselectGroup bool) {
 		b.Selected = map[string]bool{}
 	}
 	b.RequestFocus = true
+	b.changed()
 }
 
 func (b *Board) selectedList() []*whiteboard.Element {
@@ -755,7 +757,9 @@ func (b *Board) pasteFromClipboard(readClip func() string, o BoardOptions) bool 
 		tx, ty = b.viewportCenterScene()
 	}
 	if strings.HasPrefix(trimmed, "flowchart ") || strings.HasPrefix(trimmed, "graph ") ||
-		strings.HasPrefix(trimmed, "sequenceDiagram") || strings.HasPrefix(trimmed, "stateDiagram") {
+		strings.HasPrefix(trimmed, "sequenceDiagram") || strings.HasPrefix(trimmed, "stateDiagram") ||
+		trimmed == "timeline" || strings.HasPrefix(trimmed, "timeline\n") || strings.HasPrefix(trimmed, "timeline\r") ||
+		strings.HasPrefix(trimmed, "timeline ") || strings.HasPrefix(trimmed, "timeline\t") {
 		if mElems, err := ConvertMermaidToWhiteboard(trimmed, tx, ty); err == nil && len(mElems) > 0 {
 			b.appendPastedElements(mElems, o)
 			return true
@@ -841,6 +845,7 @@ func elID(el *whiteboard.Element) string {
 func (b *Board) applyStyleToSelection(fn func(el *whiteboard.Element)) {
 	sel := b.selectedList()
 	if b.ReadOnly || len(sel) == 0 {
+		b.changed()
 		return
 	}
 	b.History.Record(b.Scene)

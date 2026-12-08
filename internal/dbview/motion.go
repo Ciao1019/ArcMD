@@ -76,6 +76,11 @@ type dbDragSettle struct {
 	started      time.Time
 }
 
+type dragTargetKey struct {
+	kind dbDragKind
+	id   string
+}
+
 // dbMotionState holds transient 120fps motion state for one database workspace:
 // lifted floating drag previews, drop settle glides, and creation pulses.
 type dbMotionState struct {
@@ -86,6 +91,7 @@ type dbMotionState struct {
 	suppressOverlay bool
 	drag            dbDragPreview
 	settle          dbDragSettle
+	targets         map[dragTargetKey]ui.Element
 	created         map[string]time.Time
 }
 
@@ -261,6 +267,10 @@ func (m *dbMotionState) trackDrag(
 			m.animate()
 		}
 	})
+	if m.targets == nil {
+		m.targets = make(map[dragTargetKey]ui.Element, 16)
+	}
+	m.targets[dragTargetKey{kind, id}] = el
 	if m.isSettling(kind, id) && el.Valid() {
 		m.settle.toRect = el.Bounds()
 		m.settle.hasTarget = m.settle.toRect.W > 0 && m.settle.toRect.H > 0
@@ -311,6 +321,20 @@ func (m *dbMotionState) finishFrame(pal Palette) {
 		return
 	}
 
+	if m.settle.active {
+		if !m.settle.hasTarget {
+			if el, ok := m.targets[dragTargetKey{m.settle.kind, m.settle.id}]; ok && el.Valid() {
+				r := el.LayoutBounds()
+				if r.W <= 0 || r.H <= 0 {
+					r = el.Bounds()
+				}
+				if r.W > 0 && r.H > 0 {
+					m.settle.toRect = r
+					m.settle.hasTarget = true
+				}
+			}
+		}
+	}
 	if m.suppressOverlay {
 		return
 	}

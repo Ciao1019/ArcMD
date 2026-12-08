@@ -529,3 +529,68 @@ func TestSettingsDefaultSpacesDirChangeAndReset(t *testing.T) {
 		t.Fatalf("picking built-in default should clear override, got %q", a.prefs.SpacesDir)
 	}
 }
+
+func TestSettingsCodeAutoFormatToggle(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+
+	if a.prefs.NoCodeAutoFormat {
+		t.Fatal("expected NoCodeAutoFormat false by default")
+	}
+
+	if err := vault.Write(root(a), "AutoFmt.md", "```json\n```\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("AutoFmt.md")
+	tt.Frame()
+
+	// Default on: pasting compact JSON formats it automatically.
+	a.doc.ed.Focus()
+	tt.Frame()
+	leaf := a.doc.ed.Doc.Leaves()[0]
+	a.doc.ed.SetSelection(leaf.Start, leaf.End)
+	tt.SetClipboard(`{"b":1,"a":[2,3]}`)
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Frame()
+	wantFormatted := "{\n  \"b\": 1,\n  \"a\": [\n    2,\n    3\n  ]\n}"
+	if got := a.doc.ed.Doc.Blocks[0].Text(); got != wantFormatted {
+		t.Fatalf("default auto-format paste = %q, want %q", got, wantFormatted)
+	}
+
+	// Open Settings -> General and disable auto-format.
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("设置…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	scrollSettingsTo(t, tt, "粘贴代码时自动格式化")
+	if err := tt.Click("粘贴代码时自动格式化"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !a.prefs.NoCodeAutoFormat {
+		t.Fatal("expected NoCodeAutoFormat true after toggling off")
+	}
+	reloaded, err := a.prefStore.Load()
+	if err != nil || !reloaded.NoCodeAutoFormat {
+		t.Fatalf("persisted NoCodeAutoFormat = %v, err = %v", reloaded.NoCodeAutoFormat, err)
+	}
+
+	// Close settings and verify live editor now keeps raw pasted JSON.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	a.doc.ed.Focus()
+	tt.Frame()
+	leaf = a.doc.ed.Doc.Leaves()[0]
+	a.doc.ed.SetSelection(leaf.Start, leaf.End)
+	tt.SetClipboard(`{"x":1,"y":2}`)
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Frame()
+	if got := a.doc.ed.Doc.Blocks[0].Text(); got != `{"x":1,"y":2}` {
+		t.Fatalf("with setting off, paste = %q, want raw JSON", got)
+	}
+}

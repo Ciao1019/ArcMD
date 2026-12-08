@@ -440,6 +440,7 @@ func TestMDZSearchQAExternalAndI18n(t *testing.T) {
 	prevLang := i18n.Language()
 	defer i18n.SetLanguage(prevLang)
 	i18n.SetLanguage("en")
+	a.modelChanged()
 	settle(tt)
 	if !tt.HasText("Unpack to Document") {
 		t.Fatalf("expected English MDZ corner label")

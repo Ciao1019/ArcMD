@@ -32,7 +32,11 @@ func (s *ScrollPosition) position() (float32, float32) {
 		if x == s.fromX && y == s.fromY {
 			// At a content edge the native offset can already be the
 			// clamped result, even when the requested value is larger.
-			if s.x >= 0 && s.y >= 0 && min(s.x, s.state.MaxX()) == x && min(s.y, s.state.MaxY()) == y {
+			// Keep pending active while MaxY is still 0 (before first
+			// layout of grown content) when requesting a positive Y.
+			maxX, maxY := s.state.MaxX(), s.state.MaxY()
+			if (s.x <= maxX || maxX > 0) && (s.y <= maxY || maxY > 0) && min(s.x, maxX) == x && min(s.y, maxY) == y {
+				s.pending = false
 				return x, y
 			}
 			return s.x, s.y
@@ -55,10 +59,15 @@ func (s *ScrollPosition) Scrolling() bool {
 }
 func (s *ScrollPosition) SetY(y float32) { s.ScrollTo(s.X(), y) }
 func (s *ScrollPosition) ScrollTo(x, y float32, animate ...ui.Animation) {
+	x, y = max(0, x), max(0, y)
 	s.x, s.y = x, y
 	if s.state != nil {
-		s.fromX, s.fromY = s.state.X(), s.state.Y()
-		s.pending = len(animate) == 0 && (x != s.fromX || y != s.fromY)
+		curX, curY := s.state.X(), s.state.Y()
+		if !s.pending && len(animate) == 0 && x == curX && y == curY {
+			return
+		}
+		s.fromX, s.fromY = curX, curY
+		s.pending = len(animate) == 0 && (x != curX || y != curY)
 		s.state.ScrollTo(x, y, animate...)
 	}
 }

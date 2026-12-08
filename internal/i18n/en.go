@@ -1149,12 +1149,15 @@ var en = map[string]string{
 	"流程图":                "Flowchart",
 	"时序图":                "Sequence Diagram",
 	"状态图":                "State Diagram",
+	"时间线图":               "Timeline",
 	"插入流程图":              "Insert Flowchart",
 	"插入时序图":              "Insert Sequence Diagram",
 	"插入状态图":              "Insert State Diagram",
+	"插入时间线图":             "Insert Timeline",
 	"图表语法有误：":            "Diagram error: ",
 	"输入 Mermaid 流程图或时序图": "Type Mermaid flowchart or sequence diagram",
-	"输入 Mermaid 流程图、时序图或状态图": "Type Mermaid flowchart, sequence, or state diagram",
+	"输入 Mermaid 流程图、时序图或状态图":      "Type Mermaid flowchart, sequence, or state diagram",
+	"输入 Mermaid 流程图、时序图、状态图或时间线图": "Type Mermaid flowchart, sequence, state, or timeline diagram",
 	"全部":             "All",
 	"里程碑":            "Milestones",
 	"保存里程碑…":         "Save Milestone…",
@@ -1965,6 +1968,8 @@ var en = map[string]string{
 	"共 %d 条":   "%d rows",
 	"重命名视图…":   "Rename View…",
 	"复制视图":     "Duplicate View",
+	"复制标题":     "Copy Title",
+	"已复制标题":    "Copied title",
 	"默认打开方式":   "Default Open Mode",
 	"侧边预览":     "Side Peek",
 	"居中弹窗":     "Center Peek",
@@ -2922,4 +2927,13 @@ var en = map[string]string{
 
 	// Heading links
 	"文档中找不到链接目标：%s": "Link target not found in this document: %s",
+
+	// Code language search & auto-format
+	"搜索语言":       "Search Languages",
+	"搜索语言…":      "Search languages...",
+	"未找到匹配的语言":   "No matching languages",
+	"使用自定义语言：%s": "Use custom: %s",
+	"格式化代码":      "Format Code",
+	"粘贴代码时自动格式化": "Auto-Format Pasted Code",
+	"根据代码块语言自动整理缩进与排版；按住 Shift 粘贴保持原文。": "Format code according to the block language when pasting; hold Shift to paste raw text.",
 }

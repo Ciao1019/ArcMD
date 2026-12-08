@@ -38,10 +38,40 @@ func resolveCardOpenMode(view database.ViewConfig) string {
 	return view.OpenMode
 }
 
+func recordCopyTitle(st *State, rec *database.Record) string {
+	if rec == nil {
+		return ""
+	}
+	if st != nil && st.Store != nil {
+		if latest := st.Store.Record(rec.ID); latest != nil {
+			rec = latest
+		}
+	}
+	return strings.TrimSpace(rec.Title)
+}
+
+func copyRecordTitle(st *State, rec *database.Record, opts Options) bool {
+	title := recordCopyTitle(st, rec)
+	if title == "" {
+		return false
+	}
+	ui.Current().WriteClipboard(title)
+	if opts.OnNotify != nil {
+		opts.OnNotify(i18n.T("已复制标题"))
+	}
+	return true
+}
+
 func attachRecordContextMenu(el ui.Element, st *State, rec *database.Record, opts Options) {
 	if rec == nil {
 		return
 	}
+	el.OnShortcut(ui.Cmd, ui.KeyC, func() {
+		if st != nil && (st.Editing.Peek() || st.EditPopoverOpen.Peek()) {
+			return
+		}
+		copyRecordTitle(st, rec, opts)
+	})
 	uimenu.Context(el, func(m *ui.Menu) {
 		if opts.OnOpenRecord != nil {
 			dbMenuItem(m, iconPanelRight, i18n.T("在侧边栏预览")).OnClick(func() {
@@ -57,7 +87,12 @@ func attachRecordContextMenu(el ui.Element, st *State, rec *database.Record, opt
 			}
 			m.Separator()
 		}
+		title := recordCopyTitle(st, rec)
+		dbMenuItem(m, iconCopy, i18n.T("复制标题")).Shortcut(ui.Cmd, ui.KeyC).Disabled(title == "").OnClick(func() {
+			copyRecordTitle(st, rec, opts)
+		})
 		if !opts.ReadOnly {
+			m.Separator()
 			dbDangerMenuItem(m, iconTrash, i18n.T("移到废纸篓")).OnClick(func() {
 				trashSingleRecord(st, rec, opts)
 			})
@@ -178,42 +213,51 @@ func renderCardTitleRow(
 	wrapTitle bool,
 	opts Options,
 	pal Palette,
-) (consumed bool) {
+	consumed ...*bool,
+) bool {
 	if rec == nil || db == nil {
 		return false
 	}
 	tp := db.TitleProperty()
-	editing := tp != nil && st.Editing.Peek() && st.EditRecordID.Peek() == rec.ID && st.EditPropID.Peek() == tp.ID && !opts.ReadOnly
-	if editing {
-
-		in := uimenu.InlineInput(&st.EditText, func() { st.CommitTextEdit(opts) }, st.CancelEdit, nil)
-		in.Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.Height(26)).Style(style.Padding(2, 6)).Style(style.Radius(5)).
-			Style(style.Background(pal.Paper)).Style(style.BorderWidth(1), style.BorderColor(pal.Accent)).Style(style.TextColor(pal.Text)).
-			AutoFocus().Label(tp.Name)
-		st.EditFocusPending = false
-		return true
+	isEditing := func() bool {
+		return tp != nil && st.Editing.Get() && st.EditRecordID.Get() == rec.ID && st.EditPropID.Get() == tp.ID && !opts.ReadOnly
 	}
+	ui.DynamicOn(isEditing, func(editing bool) {
+		if editing {
+			in := uimenu.InlineInput(&st.EditText, func() { st.CommitTextEdit(opts) }, st.CancelEdit, nil)
+			in.Style(style.Grow(1)).Style(style.MinWidth(0)).Style(style.Height(26)).Style(style.Padding(2, 6)).Style(style.Radius(5)).
+				Style(style.Background(pal.Paper)).Style(style.BorderWidth(1), style.BorderColor(pal.Accent)).Style(style.TextColor(pal.Text)).
+				AutoFocus().Label(tp.Name)
+			in.OnClick(func() {
+				if len(consumed) > 0 && consumed[0] != nil {
+					*consumed[0] = true
+				}
+			})
+			st.EditFocusPending = false
+			return
+		}
 
-	title := strings.TrimSpace(rec.Title)
-	if title == "" {
-		title = i18n.T("未命名")
-	}
-	ui.Row().Key("card-title:"+rec.ID).Style(style.Gap(6), style.Align(style.Center), style.MinWidth(0)).Children(func() {
-		if showIcon {
-			if rec.Icon != "" {
-				ui.Text(rec.Icon).Style(style.FontSize(14), style.NoWrap(true))
-			} else {
-				ui.Icon(iconFileDoc).Style(style.FontSize(13), style.TextColor(pal.TextMuted.Alpha(0.75)))
+		title := strings.TrimSpace(rec.Title)
+		if title == "" {
+			title = i18n.T("未命名")
+		}
+		ui.Row().Key("card-title:"+rec.ID).Style(style.Gap(6), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+			if showIcon {
+				if rec.Icon != "" {
+					ui.Text(rec.Icon).Style(style.FontSize(14), style.NoWrap(true))
+				} else {
+					ui.Icon(iconFileDoc).Style(style.FontSize(13), style.TextColor(pal.TextMuted.Alpha(0.75)))
+				}
 			}
-		}
-		lbl := ui.Text(title).Style(style.FontSize(13.5), style.FontWeight(600), style.TextColor(pal.Text), style.MinWidth(0))
-		if wrapTitle {
-			lbl.Style(style.Wrap(true))
-		} else {
-			lbl.Style(style.SingleLine(true))
-		}
+			lbl := ui.Text(title).Style(style.FontSize(13.5), style.FontWeight(600), style.TextColor(pal.Text), style.MinWidth(0))
+			if wrapTitle {
+				lbl.Style(style.Wrap(true))
+			} else {
+				lbl.Style(style.SingleLine(true))
+			}
+		})
 	})
-	return false
+	return tp != nil && st.Editing.Peek() && st.EditRecordID.Peek() == rec.ID && st.EditPropID.Peek() == tp.ID && !opts.ReadOnly
 }
 
 func renderCardProperties(
@@ -223,9 +267,14 @@ func renderCardProperties(
 	compactInline bool,
 	opts Options,
 	pal Palette,
-) (consumed bool) {
+	consumed ...*bool,
+) {
 	if rec == nil || len(props) == 0 {
-		return false
+		return
+	}
+	var flag *bool
+	if len(consumed) > 0 {
+		flag = consumed[0]
 	}
 
 	if compactInline {
@@ -236,12 +285,10 @@ func renderCardProperties(
 				if p.Type != database.PropCheckbox && val.IsEmpty() {
 					continue
 				}
-				if renderCompactCardProp(st, rec, p, val, true, opts, pal) {
-					consumed = true
-				}
+				renderCompactCardProp(st, rec, p, val, true, opts, pal, flag)
 			}
 		})
-		return consumed
+		return
 	}
 
 	hasAny := false
@@ -252,7 +299,7 @@ func renderCardProperties(
 		}
 	}
 	if !hasAny {
-		return false
+		return
 	}
 
 	ui.Column().Key("cprops:"+rec.ID).Style(style.Gap(5), style.MinWidth(0)).Children(func() {
@@ -262,12 +309,9 @@ func renderCardProperties(
 			if p.Type != database.PropCheckbox && val.IsEmpty() {
 				continue
 			}
-			if renderCompactCardProp(st, rec, p, val, false, opts, pal) {
-				consumed = true
-			}
+			renderCompactCardProp(st, rec, p, val, false, opts, pal, flag)
 		}
 	})
-	return consumed
 }
 
 func renderCompactCardProp(
@@ -278,7 +322,13 @@ func renderCompactCardProp(
 	inlineRow bool,
 	opts Options,
 	pal Palette,
-) (consumed bool) {
+	consumed *bool,
+) {
+	markConsumed := func() {
+		if consumed != nil {
+			*consumed = true
+		}
+	}
 	readOnly := opts.ReadOnly ||
 		prop.Type == database.PropCreatedTime ||
 		prop.Type == database.PropEditedTime ||
@@ -286,7 +336,9 @@ func renderCompactCardProp(
 		prop.Type == database.PropRollup ||
 		prop.Type == database.PropFormula
 
-	popoverHere := st.EditPopoverOpen.Peek() && st.ActivePopoverRecordID.Peek() == rec.ID && st.ActivePopoverPropID.Peek() == prop.ID
+	popoverOpen := func() bool {
+		return !readOnly && st.EditPopoverOpen.Get() && st.ActivePopoverRecordID.Get() == rec.ID && st.ActivePopoverPropID.Get() == prop.ID
+	}
 
 	switch prop.Type {
 	case database.PropCheckbox:
@@ -303,13 +355,11 @@ func renderCompactCardProp(
 			}
 			cb.OnChange(func() {
 				if !readOnly {
+					markConsumed()
 					st.setCellAndNotify(rec.ID, prop.ID, database.BoolValue(checked), opts)
-					consumed = true
 				}
 			})
 		})
-
-		return consumed
 
 	case database.PropSelect, database.PropStatus:
 		withDot := prop.Type == database.PropStatus
@@ -323,15 +373,13 @@ func renderCompactCardProp(
 		})
 		pillBtn.OnClick(func() {
 			if !readOnly {
+				markConsumed()
 				st.OpenCellPopover(rec, prop, opts.Now)
-				consumed = true
 			}
 		})
-		if popoverHere && !readOnly {
+		ui.Show(popoverOpen, func() {
 			cellPopover(pillBtn, st, rec, prop, opts, pal)
-			consumed = true
-		}
-		return consumed
+		})
 
 	case database.PropMultiSelect, database.PropPerson, database.PropFiles, database.PropRelation:
 		pillBtn := ui.Row().Key("cp:"+prop.ID).Style(style.Align(style.Center), style.MinWidth(0))
@@ -343,15 +391,13 @@ func renderCompactCardProp(
 		})
 		pillBtn.OnClick(func() {
 			if !readOnly {
+				markConsumed()
 				st.OpenCellPopover(rec, prop, opts.Now)
-				consumed = true
 			}
 		})
-		if popoverHere && !readOnly {
+		ui.Show(popoverOpen, func() {
 			cellPopover(pillBtn, st, rec, prop, opts, pal)
-			consumed = true
-		}
-		return consumed
+		})
 
 	case database.PropDate:
 		txt := database.FormatValue(prop, val)
@@ -365,15 +411,13 @@ func renderCompactCardProp(
 		})
 		dateBtn.OnClick(func() {
 			if !readOnly {
+				markConsumed()
 				st.OpenCellPopover(rec, prop, opts.Now)
-				consumed = true
 			}
 		})
-		if popoverHere && !readOnly {
+		ui.Show(popoverOpen, func() {
 			cellPopover(dateBtn, st, rec, prop, opts, pal)
-			consumed = true
-		}
-		return consumed
+		})
 
 	case database.PropNumber:
 		row := ui.Row().Key("cp:"+prop.ID).Style(style.Gap(5), style.Align(style.Center))
@@ -386,18 +430,17 @@ func renderCompactCardProp(
 			}
 			renderNumberCell(prop, val, true, pal)
 		})
-		return false
 
 	case database.PropRollup, database.PropFormula:
 		if val.Kind == database.ValError {
 			ui.Text(val.Error).Style(style.FontSize(11.5), style.TextColor(pal.Danger), style.SingleLine(true))
-			return false
+			return
 		}
 		if val.Kind == database.ValStringList && len(val.List) > 0 {
 			ui.Row().Key("cp:"+prop.ID).Style(style.Align(style.Center), style.MinWidth(0)).Children(func() {
 				renderTagListCell(prop, val.List, !inlineRow, pal)
 			})
-			return false
+			return
 		}
 		if val.Kind == database.ValNumber {
 			row := ui.Row().Key("cp:"+prop.ID).Style(style.Gap(4), style.Align(style.Center))
@@ -407,32 +450,29 @@ func renderCompactCardProp(
 				}
 				renderNumberCell(prop, val, true, pal)
 			})
-			return false
+			return
 		}
 		txt := database.FormatValue(prop, val)
 		if txt == "" {
-			return false
+			return
 		}
 		ui.Box().Key("cp:" + prop.ID).Style(style.MinWidth(0)).Children(func() {
 			ui.Text(txt).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true))
 		})
-		return false
 
 	case database.PropUniqueID:
 		ui.Box().Key("cp:"+prop.ID).Style(style.Padding(1, 5), style.Radius(4), style.Background(pal.Surface)).Children(func() {
 			ui.Text(val.Text).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(pal.TextMuted), style.SingleLine(true))
 		})
-		return false
 
 	default:
 		txt := database.FormatValue(prop, val)
 		if txt == "" {
-			return false
+			return
 		}
 		ui.Box().Key("cp:" + prop.ID).Style(style.MinWidth(0)).Children(func() {
 			ui.Text(txt).Style(style.FontSize(12), style.TextColor(pal.TextMuted), style.SingleLine(true))
 		})
-		return false
 	}
 }
 

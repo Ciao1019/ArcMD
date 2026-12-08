@@ -60,11 +60,37 @@ func Panel(t *ui.Theme) s.Attr {
 		s.Enter(s.Opacity(.9), s.Scale(.96)))
 }
 
+// HighlightPalette holds the fixed light or dark neutral highlight colors of
+// every menu, independent of the active Space's accent color.
+type HighlightPalette struct {
+	Fill        s.Color // active row capsule
+	OnFill      s.Color // active row label and icon
+	OnFillMuted s.Color // active row shortcut, subtitle, trailing and chevron
+	ParentFill  s.Color // softer capsule held on an open submenu's parent row
+}
+
+// Highlight returns the fixed neutral light/dark highlight palette for menus.
+func Highlight(dark bool) HighlightPalette {
+	if dark {
+		return HighlightPalette{
+			Fill:        s.RGBA(255, 255, 255, 0.14),
+			OnFill:      s.RGB(245, 246, 248),
+			OnFillMuted: s.RGBA(245, 246, 248, 0.64),
+			ParentFill:  s.RGBA(255, 255, 255, 0.07),
+		}
+	}
+	return HighlightPalette{
+		Fill:        s.RGBA(24, 27, 34, 0.09),
+		OnFill:      s.RGB(31, 35, 41),
+		OnFillMuted: s.RGBA(31, 35, 41, 0.60),
+		ParentFill:  s.RGBA(24, 27, 34, 0.045),
+	}
+}
+
 // Context opens a styled menu at the pointer or focused element.
 func Context(el ui.Element, build func(*ui.Menu)) {
-	panel := Panel(ui.Current().Theme())
 	el.PopoverMenu(func(m *ui.Menu) {
-		m.Style(panel)
+		m.Style(Panel(ui.Current().Theme()))
 		build(m)
 	})
 }

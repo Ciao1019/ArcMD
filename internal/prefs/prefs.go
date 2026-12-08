@@ -71,6 +71,8 @@ type Prefs struct {
 	// CodeNoWrap disables soft wrapping in code blocks by default so long
 	// lines scroll horizontally instead.
 	CodeNoWrap bool `json:"codeNoWrap,omitempty"`
+	// NoCodeAutoFormat disables automatic formatting when pasting into a code block.
+	NoCodeAutoFormat bool `json:"noCodeAutoFormat,omitempty"`
 	// CodeMaxHeight and ImageMaxHeight cap the display height (DIP) of long
 	// code blocks and images in the editor with internal scrolling; 0 means full height.
 	CodeMaxHeight  float32 `json:"codeMaxHeight,omitempty"`

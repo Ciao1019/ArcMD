@@ -145,7 +145,7 @@ func PlanLongImage(ed *Editor, opts LongImageOptions) *LongImagePlan {
 		ed.ctxMenuOpen = false
 		ed.menuOpen = false
 		ed.colorOpen = false
-		ed.langOpen = false
+		ed.closeLangPicker()
 		ed.selTurnOpen = false
 		ed.selAlignOpen = false
 		ed.imageCaptionID = ""

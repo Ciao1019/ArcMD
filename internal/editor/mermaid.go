@@ -30,6 +30,7 @@ const (
 	defaultMermaidFlowchart = "flowchart LR\n    A[开始] --> B{条件判断}\n    B -- 通过 --> C[执行]\n    B -. 拒绝 .-> D[结束]"
 	defaultMermaidSequence  = "sequenceDiagram\n    participant U as 客户端\n    participant S as 服务端\n    U->>+S: 请求数据\n    S-->>-U: 返回结果"
 	defaultMermaidState     = "stateDiagram-v2\n    [*] --> 待处理\n    待处理 --> 处理中: 开始\n    处理中 --> 已完成: 成功\n    处理中 --> 失败: 异常\n    已完成 --> [*]\n    失败 --> [*]"
+	defaultMermaidTimeline  = "timeline\n    title 项目迭代流程\n    v1.0 : 需求评审\n         : 原型设计\n    v1.1 : 核心开发\n         : 联调测试\n    v2.0 : 正式发布"
 )
 
 type mermaidShape struct {
@@ -100,6 +101,9 @@ func (e *Editor) InsertMermaidSequence() { e.insertMermaidBlock(defaultMermaidSe
 
 // InsertMermaidState inserts a starter Mermaid state diagram at the caret.
 func (e *Editor) InsertMermaidState() { e.insertMermaidBlock(defaultMermaidState) }
+
+// InsertMermaidTimeline inserts a starter Mermaid timeline diagram at the caret.
+func (e *Editor) InsertMermaidTimeline() { e.insertMermaidBlock(defaultMermaidTimeline) }
 
 func (e *Editor) insertMermaidBlock(src string) {
 	if e.ReadOnly {
@@ -308,6 +312,8 @@ func (e *Editor) openMermaidPreview(id string) bool {
 		title = i18n.T("时序图")
 	case "state":
 		title = i18n.T("状态图")
+	case "timeline":
+		title = i18n.T("时间线图")
 	}
 	e.mermaidViewer = mermaidViewer{
 		open:       true,
@@ -470,7 +476,7 @@ func (e *Editor) paintMermaid(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme)
 	}
 	if r.mermaid == nil {
 		if !e.printing {
-			hint := textlayout.ShapeText(i18n.T("输入 Mermaid 流程图、时序图或状态图"), style.Of(style.Font("system-ui"), style.FontSize(14)), 0)
+			hint := textlayout.ShapeText(i18n.T("输入 Mermaid 流程图、时序图、状态图或时间线图"), style.Of(style.Font("system-ui"), style.FontSize(14)), 0)
 			hw, hh := hint.Size()
 			hint.Draw(p, x+(r.rect.W-hw)/2, y+r.mermaidTop+(36-hh)/2, e.page.Placeholder)
 		}
@@ -558,12 +564,28 @@ func mermaidShapeColors(s mermaid.ShapeOp, t *ui.Theme, pg Page, blue, yellow Ca
 		}
 		return pg.CodeFill.Alpha(0.50), pg.CodeBorder, 1
 	case mermaid.RoleActor:
+		if s.Fill[3] > 0 {
+			raw := style.RGB(s.Fill[0], s.Fill[1], s.Fill[2])
+			a := float32(s.Fill[3]) / 255
+			if t.Dark {
+				return t.Background.Mix(raw, 0.28*a), raw.Alpha(0.62), strokeW
+			}
+			return t.Background.Mix(raw, 0.24*a), raw.Mix(t.Text, 0.18).Alpha(0.55), strokeW
+		}
 		return blue.Fill, blue.Border, strokeW
 	case mermaid.RoleNote:
 		return yellow.Fill, yellow.Border, strokeW
 	case mermaid.RoleActivation:
 		return t.Accent.Alpha(0.18), t.Accent.Alpha(0.68), 1
 	default:
+		if s.Fill[3] > 0 {
+			raw := style.RGB(s.Fill[0], s.Fill[1], s.Fill[2])
+			a := float32(s.Fill[3]) / 255
+			if t.Dark {
+				return t.Background.Mix(raw, 0.16*a), raw.Alpha(0.42), strokeW
+			}
+			return t.Background.Mix(raw, 0.14*a), raw.Mix(t.Text, 0.12).Alpha(0.38), strokeW
+		}
 		return pg.CodeFill, t.Accent.Alpha(0.45), strokeW
 	}
 }
@@ -923,52 +945,63 @@ func (e *Editor) mermaidPreview() {
 	})
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		panel.Key("mermaid-preview")
+		updates := ui.NewSignal(uint64(0))
+		notify := func() { updates.Set(updates.Peek() + 1) }
 		backdrop.Style(style.Background(e.page.Scrim)).Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Opacity(0))))
 		panel.Style(style.Width(w), style.Height(h)).Style(style.Padding(12)).Style(style.Gap(10)).Style(style.Radius(12)).Style(style.Background(style.Palette.Background)).Label(i18n.T("图表预览")).
 			Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 165 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Opacity(0), style.Scale(0.97))))
 		ui.Row().Style(style.Height(32), style.Gap(8), style.Align(style.Center)).Children(func() {
 			ui.Text(v.title).Style(style.Grow(1), style.MinWidth(0), style.MaxLines(1), style.FontSize(14), style.FontWeight(600))
-			fitLabel := i18n.T("适应窗口")
-			if v.fitAll && v.zoom == 0 {
-				fitLabel = i18n.T("原始大小")
-			}
-			ui.Button(fitLabel).OnClick(func() {
+			ui.DynamicOn(updates.Get, func(uint64) {
+				fitLabel := i18n.T("适应窗口")
 				if v.fitAll && v.zoom == 0 {
-					v.fitAll = false
-					v.zoom = 1
-					v.pan = ui.Point{}
-					if v.diag.H+32 > vh {
-						v.pan.Y = (v.diag.H + 32 - vh) / 2
-					}
-				} else {
-					v.fitAll = true
-					v.zoom = 0
-					v.pan = ui.Point{}
+					fitLabel = i18n.T("原始大小")
 				}
-				v.clampPan(vw, vh)
+				ui.Button(fitLabel).Key("mermaid-fit").OnClick(func() {
+					if v.fitAll && v.zoom == 0 {
+						v.fitAll = false
+						v.zoom = 1
+						v.pan = ui.Point{}
+						if v.diag.H+32 > vh {
+							v.pan.Y = (v.diag.H + 32 - vh) / 2
+						}
+					} else {
+						v.fitAll = true
+						v.zoom = 0
+						v.pan = ui.Point{}
+					}
+					v.clampPan(vw, vh)
+					notify()
+				})
 			})
 			ui.Button("−").Label(i18n.T("缩小图表")).OnClick(func() {
 				v.zoomAt(v.scaleFor(vw, vh)/1.2, vw/2, vh/2, vw, vh)
+				notify()
 			})
-			ui.Textf("%.0f%%", v.scaleFor(vw, vh)*100).Style(style.FontSize(12), style.Width(44), style.TextAlign(style.Center))
+			ui.Text(func() string {
+				updates.Get()
+				return fmt.Sprintf("%.0f%%", v.scaleFor(vw, vh)*100)
+			}).Style(style.FontSize(12), style.Width(44), style.TextAlign(style.Center))
 			ui.Button("+").Label(i18n.T("放大图表")).OnClick(func() {
 				v.zoomAt(v.scaleFor(vw, vh)*1.2, vw/2, vh/2, vw, vh)
+				notify()
 			})
 			ui.Button(i18n.T("关闭")).Tooltip(i18n.T("关闭 (Esc)")).OnClick(func() {
 				open.Set(false)
 			})
 		})
-		e.mermaidPreviewCanvas(vw, vh)
+		e.mermaidPreviewCanvas(vw, vh, updates.Get, notify)
 	})
 
 }
 
-func (e *Editor) mermaidPreviewCanvas(w, h float32) {
+func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify func()) {
 	c := ui.Current()
 	v := &e.mermaidViewer
 	canvas := ui.Box().Key("mermaid-preview-canvas").Style(style.Width(w), style.Height(h)).Style(style.Overflow(style.Clip), style.Cursor(style.CursorGrab)).Focusable().
 		Role(ui.RoleImage).Label(i18n.T("图表预览画布：滚轮缩放，拖动平移"))
 	canvas.Style(style.Pressed(style.Cursor(style.CursorGrabbing)))
+	ui.Watch(watch, func(_, _ uint64) { canvas.Repaint() })
 	dragBy(canvas, func(dx, dy float32) {
 		v.pan.X += dx
 		v.pan.Y += dy
@@ -984,6 +1017,7 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32) {
 			v.zoomAt(v.scaleFor(w, h)*ev.Scale, ev.X, ev.Y, w, h)
 			v.shownScale = v.scaleFor(w, h)
 			v.shownPan = v.pan
+			notify()
 			return true
 		case canvasinput.Scroll:
 			if ev.Mods&(ui.Cmd|ui.Ctrl) != 0 {
@@ -994,6 +1028,7 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32) {
 				v.clampPan(w, h)
 				v.shownPan = v.pan
 			}
+			notify()
 			return true
 		case canvasinput.KeyDown:
 			switch ev.Key {
@@ -1019,6 +1054,7 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32) {
 				return false
 			}
 			v.clampPan(w, h)
+			notify()
 			return true
 		}
 		return false

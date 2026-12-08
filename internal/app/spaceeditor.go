@@ -5,6 +5,7 @@ import (
 	"image"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
@@ -97,7 +98,7 @@ func knobUnder(colors []string, x, y float32) int {
 // preview until the space is created or canceled.
 func (a *App) themeCard(f *spaceForm, anchor ui.Element) {
 	c := ui.Current()
-	fill, ink, rim := spaceEditorSurface(f.theme, false)
+	_, ink, _ := spaceEditorSurface(f.theme, false)
 
 	height := c.Size().Get().Height
 	size := min(float32(padSize), max(220, height-140))
@@ -132,18 +133,32 @@ func (a *App) themeCard(f *spaceForm, anchor ui.Element) {
 			a.observeModel(card)
 			card.
 				Style(style.Width(editorCardW)).Style(style.Radius(22)).Style(style.Overflow(style.Clip)).Style(style.Padding(9, 0, 14, 0)).Style(style.Gap(14)).Style(style.Align(style.Center)).
-				Style(style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: black.Alpha(0.20)})).Style(style.BorderWidth(0.5), style.BorderColor(rim)).
+				Style(style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: 0, Color: black.Alpha(0.20)})).
+				Style(style.Dynamic(func() style.Attr {
+					a.watchModel()
+					_, _, rimNow := spaceEditorSurface(f.theme, false)
+					return style.Of(style.BorderWidth(0.5), style.BorderColor(rimNow))
+				})).
 				Role(ui.RoleDialog).Label(i18n.T("空间主题"))
 			a.tourMark("theme-card", card)
 			card.Draw(func(p *ui.Painter, r ui.Rect) {
-				p.FillGradient(r, fill, 22)
+				fillNow, _, _ := spaceEditorSurface(f.theme, false)
+				p.FillGradient(r, fillNow, 22)
 			})
 			card.Children(func() {
 				a.colorPad(f, ink, size)
-				ui.DynamicOn(func() int { a.watchModel(); return f.page }, func(int) { swatches(f, ink) })
+				type swatchesState struct {
+					page   int
+					colors string
+					time   bool
+				}
+				ui.DynamicOn(func() swatchesState {
+					a.watchModel()
+					return swatchesState{f.page, strings.Join(f.theme.Colors, ","), f.theme.IsTimeGradient()}
+				}, func(swatchesState) { swatches(f, ink) })
 				ui.Row().Style(style.Width(editorCardW), style.Padding(0, 20, 0, 14), style.Gap(12), style.Align(style.Center)).Children(func() {
-					waveSlider(&f.theme.Intensity, ink)
-					grainDial(&f.theme.Noise, ink)
+					a.waveSlider(&f.theme.Intensity, ink)
+					a.grainDial(&f.theme.Noise, ink)
 				})
 			})
 		}
@@ -429,9 +444,9 @@ func swatches(f *spaceForm, ink style.Color) {
 
 // waveSlider sets the intensity: a wave over a faint track that grows with
 // the value, solid up to the thumb and faint after it.
-func waveSlider(value *float64, ink style.Color) {
+func (a *App) waveSlider(value *float64, ink style.Color) {
 	level := ui.NewSignal(*value)
-	ui.Watch(level.Get, func(v, _ float64) { *value = v })
+	ui.Watch(level.Get, func(v, _ float64) { *value = v; a.modelChanged() })
 	s := ui.SliderBase(level, 0, 1).Key("intensity").Style(style.Height(40), style.Grow(1), style.Padding(0, 6, 0, 6)).Label(i18n.T("强度")).FocusRing(false).
 		Tooltip(i18n.T("强度"))
 
@@ -464,7 +479,7 @@ func waveSlider(value *float64, ink style.Color) {
 
 // grainDial sets the grain: a disc showing it in a ring of dots lit from
 // twelve o'clock round to the knob; dragging round it turns the knob.
-func grainDial(value *float64, ink style.Color) {
+func (a *App) grainDial(value *float64, ink style.Color) {
 	const (
 		n    = 20
 		size = 50
@@ -477,14 +492,15 @@ func grainDial(value *float64, ink style.Color) {
 			return
 		}
 		x, y := ev.X, ev.Y
-		a := math.Atan2(float64(y-half), float64(x-half)) + math.Pi/2
-		if a < 0 {
-			a += 2 * math.Pi
+		ang := math.Atan2(float64(y-half), float64(x-half)) + math.Pi/2
+		if ang < 0 {
+			ang += 2 * math.Pi
 		}
-		*value = a / (2 * math.Pi)
+		*value = ang / (2 * math.Pi)
 		d.Repaint()
+		a.modelChanged()
 	})
-	step := func(delta float64) { *value = min(1, max(0, *value+delta)); d.Repaint() }
+	step := func(delta float64) { *value = min(1, max(0, *value+delta)); d.Repaint(); a.modelChanged() }
 	for _, key := range []ui.Key{ui.KeyUp, ui.KeyRight} {
 		d.OnShortcut(0, key, func() { step(.05) })
 	}

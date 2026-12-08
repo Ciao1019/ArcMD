@@ -296,7 +296,11 @@ func (a *App) liveTyping() time.Duration {
 		}
 		rev := d.ed.Revision()
 		if rev != d.typedRev {
-			d.typedRev, d.typedAt = rev, c.Now()
+			typedAt := c.Now()
+			if d.editInputRev == rev && !d.editInputAt.IsZero() && !d.editInputAt.After(typedAt) {
+				typedAt = d.editInputAt
+			}
+			d.typedRev, d.typedAt = rev, typedAt
 		}
 		if stamp, ok := a.search.liveDocs[d]; ok && stamp.revision == rev || !ok && !d.dirty() && d.savedSeq <= a.search.indexedSeq {
 			continue

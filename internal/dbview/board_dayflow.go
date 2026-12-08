@@ -442,14 +442,17 @@ func renderDayflowPriorityBadge(
 	priProp database.Property,
 	opts Options,
 	pal Palette,
-) (consumed bool) {
+	consumed *bool,
+) {
 	val := rec.ValueFor(priProp)
 	if val.IsEmpty() {
-		return false
+		return
 	}
 	opt := findOption(priProp, val.Text)
 	level, barCol := priorityLevelAndColor(pal, val.Text, opt)
-	popoverHere := st.EditPopoverOpen.Peek() && st.ActivePopoverRecordID.Peek() == rec.ID && st.ActivePopoverPropID.Peek() == priProp.ID
+	popoverOpen := func() bool {
+		return !opts.ReadOnly && st.EditPopoverOpen.Get() && st.ActivePopoverRecordID.Get() == rec.ID && st.ActivePopoverPropID.Get() == priProp.ID
+	}
 
 	badge := ui.Row().Key("bpri:"+priProp.ID).Style(style.Padding(2, 5), style.Radius(5), style.Gap(4), style.Background(barCol.Alpha(0.11)), style.Align(style.Center), style.NoShrink(true))
 	if !opts.ReadOnly {
@@ -474,15 +477,15 @@ func renderDayflowPriorityBadge(
 	})
 	badge.OnClick(func() {
 		if !opts.ReadOnly {
+			if consumed != nil {
+				*consumed = true
+			}
 			st.OpenCellPopover(rec, priProp, opts.Now)
-			consumed = true
 		}
 	})
-	if popoverHere && !opts.ReadOnly {
+	ui.Show(popoverOpen, func() {
 		cellPopover(badge, st, rec, priProp, opts, pal)
-		consumed = true
-	}
-	return consumed
+	})
 }
 
 func renderDayflowCardFooter(
@@ -493,11 +496,17 @@ func renderDayflowCardFooter(
 	personProp *database.Property,
 	opts Options,
 	pal Palette,
-) (consumed bool) {
+	consumed *bool,
+) {
 	hasDate := dateProp != nil && !rec.ValueFor(*dateProp).IsEmpty()
 	people := extractAssigneeNames(rec, personProp)
 	if !hasDate && len(people) == 0 {
-		return false
+		return
+	}
+	markConsumed := func() {
+		if consumed != nil {
+			*consumed = true
+		}
 	}
 
 	now := opts.Now
@@ -510,7 +519,9 @@ func renderDayflowCardFooter(
 		if hasDate {
 			dv := rec.ValueFor(*dateProp)
 			canEditDate := !opts.ReadOnly && dateProp.Type == database.PropDate
-			popoverHere := canEditDate && st.EditPopoverOpen.Peek() && st.ActivePopoverRecordID.Peek() == rec.ID && st.ActivePopoverPropID.Peek() == dateProp.ID
+			popoverOpen := func() bool {
+				return canEditDate && st.EditPopoverOpen.Get() && st.ActivePopoverRecordID.Get() == rec.ID && st.ActivePopoverPropID.Get() == dateProp.ID
+			}
 
 			dueBg := pal.Surface
 			dueFg := pal.TextMuted
@@ -552,20 +563,21 @@ func renderDayflowCardFooter(
 			})
 			chip.OnClick(func() {
 				if canEditDate {
+					markConsumed()
 					st.OpenCellPopover(rec, *dateProp, opts.Now)
-					consumed = true
 				}
 			})
-			if popoverHere {
+			ui.Show(popoverOpen, func() {
 				cellPopover(chip, st, rec, *dateProp, opts, pal)
-				consumed = true
-			}
+			})
 		} else {
 			ui.Box()
 		}
 
 		if len(people) > 0 && personProp != nil {
-			popoverHere := st.EditPopoverOpen.Peek() && st.ActivePopoverRecordID.Peek() == rec.ID && st.ActivePopoverPropID.Peek() == personProp.ID
+			popoverOpen := func() bool {
+				return !opts.ReadOnly && st.EditPopoverOpen.Get() && st.ActivePopoverRecordID.Get() == rec.ID && st.ActivePopoverPropID.Get() == personProp.ID
+			}
 			stack := ui.Row().Key("bpeople:" + personProp.ID).Style(style.Align(style.Center))
 			if !opts.ReadOnly {
 				stack.Style(style.Cursor(style.CursorPointer))
@@ -584,17 +596,15 @@ func renderDayflowCardFooter(
 			})
 			stack.OnClick(func() {
 				if !opts.ReadOnly {
+					markConsumed()
 					st.OpenCellPopover(rec, *personProp, opts.Now)
-					consumed = true
 				}
 			})
-			if popoverHere && !opts.ReadOnly {
+			ui.Show(popoverOpen, func() {
 				cellPopover(stack, st, rec, *personProp, opts, pal)
-				consumed = true
-			}
+			})
 		}
 	})
-	return consumed
 }
 
 func isRecordCompleted(db *database.Database, rec *database.Record) bool {

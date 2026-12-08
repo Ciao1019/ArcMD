@@ -220,7 +220,7 @@ func (e *Editor) completeMenu(surface ui.Element) {
 	bounds := e.surfaceBounds(surface)
 	caret, _, _ := e.BoundsForRange(e.Selection().Range)
 
-	windowW, windowH := c.Size().Get().Width, c.Size().Get().Height
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	const width, rowH = 280, 34
 	height := float32(min(len(m.items), 8))*(rowH+2) + 44
 	anchor := ui.Rect{X: bounds.X + caret.X, Y: bounds.Y + caret.Y, W: caret.W, H: caret.H}
@@ -229,7 +229,7 @@ func (e *Editor) completeMenu(surface ui.Element) {
 	if m.trigger == '@' {
 		title = i18n.T("提及日期或文档")
 	}
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		menu := ui.Column().Key("complete-menu").Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(width))
 		panel, pal := e.glassPopover(menu)
 		panel.Children(func() {
@@ -245,8 +245,8 @@ func (e *Editor) completeMenu(surface ui.Element) {
 						row := ui.ButtonBase().Key("complete-row:"+it.label+it.hint).Style(s.Height(rowH), s.Padding(0, 10), s.Gap(9), s.Radius(contextRowRadius), s.Cursor(s.CursorPointer), s.Align(s.Center)).KeepFocus().Label(it.label)
 						fg, ic, mut := pal.text, pal.muted, pal.muted
 						if selected {
-							row.Style(s.Background(pal.accent))
-							fg, ic, mut = pal.onAccent, pal.onAccent, pal.onAccentMuted
+							row.Style(s.Background(pal.highlight))
+							fg, ic, mut = pal.onHighlight, pal.onHighlight, pal.onHighlightMuted
 						} else {
 							row.Style(s.Hover(s.Background(pal.hoverBg)))
 						}

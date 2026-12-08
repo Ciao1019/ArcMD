@@ -2,6 +2,7 @@ package dbview
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -120,12 +121,23 @@ func calendarView(
 		loc = time.UTC
 	}
 	today := dateOnly(now.In(loc))
-	if st.CalendarCursor.Peek().IsZero() {
-		st.CalendarCursor.Set(today)
+	initCursor := st.CalendarCursor.Peek()
+	if initCursor.IsZero() {
+		initCursor = today
+		ui.Current().After(0, func() {
+			if st.CalendarCursor.Peek().IsZero() {
+				st.CalendarCursor.Set(today)
+			}
+		})
 	}
-	cursor := dateOnly(st.CalendarCursor.Peek().In(loc))
+	initCursorDay := dateOnly(initCursor.In(loc))
 	if st.CalendarMiniMonth.Peek().IsZero() {
-		st.CalendarMiniMonth.Set(time.Date(cursor.Year(), cursor.Month(), 1, 0, 0, 0, 0, loc))
+		initMini := time.Date(initCursorDay.Year(), initCursorDay.Month(), 1, 0, 0, 0, 0, loc)
+		ui.Current().After(0, func() {
+			if st.CalendarMiniMonth.Peek().IsZero() {
+				st.CalendarMiniMonth.Set(initMini)
+			}
+		})
 	}
 
 	type calendarRange struct {
@@ -135,8 +147,12 @@ func calendarView(
 	}
 	ui.DynamicOn(func() calendarRange {
 		return calendarRange{st.CalendarCursor.Get(), st.CalendarMiniMonth.Get(), st.CalendarUnscheduledOpen.Get(), st.categoryRevision.Get()}
-	}, func(calendarRange) {
-		cursor := dateOnly(st.CalendarCursor.Peek().In(loc))
+	}, func(cr calendarRange) {
+		rawCur := cr.cursor
+		if rawCur.IsZero() {
+			rawCur = today
+		}
+		cursor := dateOnly(rawCur.In(loc))
 		ccfg := database.CalendarViewConfig{
 			Mode:         "month",
 			YearMode:     "fixed-week",
@@ -222,7 +238,7 @@ func calendarView(
 						renderMonthView(st, &view, db, dateProp, visibleEvents, eventsByDay, cursor, today, ccfg, readOnlyDate, openMode, opts, pal, df, loc)
 					}
 
-					if st.CalendarUnscheduledOpen.Peek() {
+					if cr.drawer {
 						renderCalendarUnscheduledDrawer(st, db, dateProp, catProp, unscheduled, today, readOnlyDate, openMode, opts, pal, loc)
 					}
 				})
@@ -424,12 +440,16 @@ func renderCalendarSidebar(
 		})
 
 		// Bottom section: DayFlow MiniCalendar with event dots.
+		miniMonth := st.CalendarMiniMonth.Get()
+		if miniMonth.IsZero() {
+			miniMonth = time.Date(cursor.Year(), cursor.Month(), 1, 0, 0, 0, 0, loc)
+		}
 		ui.Box().Key("cal-sb-mini").Style(style.Padding(10, 12, 14, 12), style.BorderColor(pal.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 			renderMiniCalendar(
-				"sidebar", st.CalendarMiniMonth.Peek(), cursor, today, cfg.WeekStart,
+				"sidebar", miniMonth, cursor, today, cfg.WeekStart,
 				eventsByDay, pal, df, loc,
 				func(deltaMonths int) {
-					st.CalendarMiniMonth.Set(st.CalendarMiniMonth.Peek().AddDate(0, deltaMonths, 0))
+					st.CalendarMiniMonth.Set(miniMonth.AddDate(0, deltaMonths, 0))
 				},
 				func(picked time.Time) {
 					st.CalendarCursor.Set(picked)
@@ -677,7 +697,7 @@ func renderCalendarHeader(
 			} {
 				cand := m
 				active := cfg.Mode == cand.id
-				btn := ui.ButtonBase().Key("cm:"+cand.id).Style(style.Height(24), style.Padding(0, 10), style.Radius(7), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Background(style.Transparent), style.TextColor(pal.Text), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true})).Focusable().Role(ui.RoleTab).Selected(active).Label(cand.label)
+				btn := ui.ButtonBase().Key("cm:"+cand.id).Style(style.Height(24), style.Padding(0, 10), style.Radius(7), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Background(style.Transparent), style.TextColor(pal.Text), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true})).Focusable().Role(ui.RoleTab).AccessSelected(active).Label(cand.label)
 
 				if !active {
 					btn.Style(style.Hover(style.Background(pal.RowHover)))
@@ -716,7 +736,7 @@ func renderCalendarHeader(
 				} {
 					cand := ym
 					active := yMode == cand.id
-					btn := ui.ButtonBase().Key("cym:"+cand.id).Style(style.Height(24), style.Padding(0, 8), style.Radius(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleTab).Selected(active).Label(cand.label)
+					btn := ui.ButtonBase().Key("cym:"+cand.id).Style(style.Height(24), style.Padding(0, 8), style.Radius(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleTab).AccessSelected(active).Label(cand.label)
 					if active {
 						btn.Style(style.Background(df.segActiveBg)).Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: pal.ShadowEdge}))
 					} else {
@@ -776,7 +796,7 @@ func renderCalendarHeader(
 		})
 
 		unschedLbl := fmt.Sprintf("%s (%d)", i18n.T("未排期"), unscheduledCount)
-		unschedBtn := toolbarPillBtn("cal-unsched-btn", iconViewList, unschedLbl, st.CalendarUnscheduledOpen.Peek(), pal)
+		unschedBtn := toolbarPillBtnLive("cal-unsched-btn", iconViewList, unschedLbl, st.CalendarUnscheduledOpen.Get, pal)
 		unschedBtn.OnClick(func() {
 			st.CalendarUnscheduledOpen.Set(!st.CalendarUnscheduledOpen.Peek())
 		})
@@ -1065,7 +1085,7 @@ func renderMonthDayCell(
 				st.CalendarOverflowDay = dayKey
 				st.CalendarOverflowOpen.Set(true)
 			})
-			if st.CalendarOverflowOpen.Peek() && st.CalendarOverflowDay == dayKey {
+			ui.Show(func() bool { return st.CalendarOverflowOpen.Get() && st.CalendarOverflowDay == dayKey }, func() {
 				styledPopover("cal-ov-pop:"+dayKey, moreBtn, st.CalendarOverflowOpen, pal, func() {
 					ui.Column().Key("cal-ov-box").Style(style.Width(252), style.Gap(5), style.Padding(8)).Children(func() {
 						ui.Text(dayKey).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(pal.Text))
@@ -1079,7 +1099,7 @@ func renderMonthDayCell(
 						})
 					})
 				})
-			}
+			})
 		}
 	})
 
@@ -1108,13 +1128,18 @@ func renderSpanningEventBar(
 	loc *time.Location,
 ) {
 	evCol := dayflowEventColors(pal.Dark, ev.color)
-	isSelected := st.CalendarDetailOpen.Peek() && st.CalendarDetailRecordID == ev.rec.ID
-
-	bg := evCol.bg
-	fg := evCol.text
-	if isSelected {
-		bg = evCol.selectedBg
-		fg = evCol.selectedText
+	isSelected := func() bool { return st.CalendarDetailOpen.Get() && st.CalendarDetailRecordID == ev.rec.ID }
+	bg := func() style.Color {
+		if isSelected() {
+			return evCol.selectedBg
+		}
+		return evCol.bg
+	}
+	fg := func() style.Color {
+		if isSelected() {
+			return evCol.selectedText
+		}
+		return evCol.text
 	}
 
 	leftR := float32(4)
@@ -1126,84 +1151,122 @@ func renderSpanningEventBar(
 		rightR = 0
 	}
 
-	bar := ui.Row().Key("cspan:"+anchorKey).Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Width(w), style.Height(h), style.Background(bg), style.Align(style.Center), style.Overflow(style.Clip), style.Cursor(style.CursorPointer), style.Radius(leftR, rightR, rightR, leftR)).Role(ui.RoleListItem).Label(ev.rec.Title)
+	spanGeom := func() (float32, float32) {
+		if st.CalendarDragActive && st.CalendarDragRecordID == ev.rec.ID && (st.CalendarDragMode == calDragSpanLeft || st.CalendarDragMode == calDragSpanRight) && dayW > 0 {
+			_ = st.dragRev.Get()
+			deltaDays := int(math.Round(float64(st.CalendarDragDX / dayW)))
+			dx := float32(deltaDays) * (dayW + 1)
+			nx, nw := x, w
+			if st.CalendarDragMode == calDragSpanLeft && !contLeft {
+				if dx > nw-18 {
+					dx = nw - 18
+				}
+				nx += dx
+				nw -= dx
+			} else if st.CalendarDragMode == calDragSpanRight && !contRight {
+				nw = max(float32(18), nw+dx)
+			}
+			return nx, nw
+		}
+		return x, w
+	}
+
+	bar := ui.Row().Key("cspan:"+anchorKey).Style(
+		style.Position(style.Absolute),
+		style.Left(func() float32 { nx, _ := spanGeom(); return nx }),
+		style.Top(y),
+		style.Width(func() float32 { _, nw := spanGeom(); return nw }),
+		style.Height(h),
+		style.Background(bg),
+		style.Align(style.Center),
+		style.Overflow(style.Clip),
+		style.Cursor(style.CursorPointer),
+		style.Radius(leftR, rightR, rightR, leftR),
+	).Role(ui.RoleListItem).Label(ev.rec.Title)
 	if !contLeft {
 		bar.Style(style.BorderWidth(0, 0, 0, 3)).Style(style.BorderColor(evCol.line))
 	}
-	if !isSelected {
-		bar.Style(style.Hover(style.Background(bg.Mix(pal.Text, 0.06))))
-	}
+	barHover := hoverState(bar)
+	bar.Style(style.When(func() bool { return barHover.Get() && !isSelected() }, style.Background(evCol.bg.Mix(pal.Text, 0.06))))
 	attachRecordContextMenu(bar, st, ev.rec, opts)
 
 	tp := db.TitleProperty()
-	editingTitle := tp != nil && st.Editing.Peek() && st.EditRecordID.Peek() == ev.rec.ID && st.EditPropID.Peek() == tp.ID && !opts.ReadOnly
+	isEditingTitle := func() bool {
+		return tp != nil && st.Editing.Get() && st.EditRecordID.Get() == ev.rec.ID && st.EditPropID.Get() == tp.ID && !opts.ReadOnly
+	}
 
 	var dragMoved bool
 	bar.Children(func() {
-		if editingTitle {
-			ui.Box().Style(style.Padding(0, 4), style.Grow(1), style.MinWidth(0)).Children(func() {
-				renderCalendarEventTitleInput("cal-sp-tin:"+anchorKey, st, tp, pal, opts, h-2)
-			})
-			return
-		}
-
-		// Left resize grip (only when start day sits in this week segment).
-		if !readOnlyDate && !contLeft {
-			lGrip := ui.Box().Key("cspanL:"+anchorKey).Style(style.Width(6), style.Height(h), style.NoShrink(true), style.Cursor(style.CursorResizeEW)).Role(ui.RoleButton).Label(i18n.T("调整开始日期") + ": " + ev.rec.Title)
-			trackCalendarSpanResize(st, lGrip, ev, calDragSpanLeft, dayW, dateProp, loc, opts, &dragMoved)
-		}
-
-		body := ui.Row().Key("cspanB:"+anchorKey).Style(style.Grow(1), style.MinWidth(0), style.Height(h), style.Padding(0, 5), style.Gap(4), style.Align(style.Center))
-		if !readOnlyDate {
-			body.Drag(calEventDrag{
-				recordID:    ev.rec.ID,
-				origStart:   ev.origVal.Start,
-				origEnd:     ev.origVal.End,
-				includeTime: ev.origVal.IncludeTime,
-				spanDays:    daysBetween(ev.startDay, ev.endDay),
-			})
-			if st.Motion.trackDrag(body, dragKindEvent, ev.rec.ID, ev.rec.Title, "", evCol.line, true) {
-				bar.Style(ui.LiveOpacity(0.32))
-			}
-		}
-		body.Children(func() {
-			if contLeft {
-				ui.Text("…").Style(style.FontSize(10.5), style.TextColor(fg.Alpha(0.75)), style.NoWrap(true))
-			}
-			if ev.rec.Icon != "" {
-				ui.Text(ev.rec.Icon).Style(style.FontSize(11), style.NoWrap(true))
-			}
-			title := strings.TrimSpace(ev.rec.Title)
-			if title == "" {
-				title = i18n.T("未命名")
-			}
-			ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(fg), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
-			if contRight {
-				ui.Text("→").Style(style.FontSize(10), style.TextColor(fg.Alpha(0.75)), style.NoWrap(true))
-			}
-		})
-
-		// Right resize grip (only when end day sits in this week segment).
-		if !readOnlyDate && !contRight {
-			rGrip := ui.Box().Key("cspanR:"+anchorKey).Style(style.Width(6), style.Height(h), style.NoShrink(true), style.Cursor(style.CursorResizeEW)).Role(ui.RoleButton).Label(i18n.T("调整结束日期") + ": " + ev.rec.Title)
-			trackCalendarSpanResize(st, rGrip, ev, calDragSpanRight, dayW, dateProp, loc, opts, &dragMoved)
-		}
-	})
-
-	if !editingTitle {
-		onRecordClick(bar, func() {
-			if dragMoved {
-				dragMoved = false
+		ui.DynamicOn(isEditingTitle, func(editingTitle bool) {
+			if editingTitle {
+				ui.Box().Style(style.Padding(0, 4), style.Grow(1), style.MinWidth(0)).Children(func() {
+					renderCalendarEventTitleInput("cal-sp-tin:"+anchorKey, st, tp, pal, opts, h-2)
+				})
 				return
 			}
-			openCalendarDetailPopover(st, ev, anchorKey, loc)
-		}, func() {
-			st.CalendarDetailOpen.Set(false)
-			if opts.OnOpenRecord != nil {
-				opts.OnOpenRecord(ev.rec, openMode)
+
+			// Left resize grip (only when start day sits in this week segment).
+			if !readOnlyDate && !contLeft {
+				lGrip := ui.Box().Key("cspanL:"+anchorKey).Style(style.Width(6), style.Height(h), style.NoShrink(true), style.Cursor(style.CursorResizeEW)).Role(ui.RoleButton).Label(i18n.T("调整开始日期") + ": " + ev.rec.Title)
+				trackCalendarSpanResize(st, lGrip, ev, calDragSpanLeft, dayW, dateProp, loc, opts, &dragMoved)
+			}
+
+			body := ui.Row().Key("cspanB:"+anchorKey).Style(style.Grow(1), style.MinWidth(0), style.Height(h), style.Padding(0, 5), style.Gap(4), style.Align(style.Center))
+			if !readOnlyDate {
+				body.Drag(calEventDrag{
+					recordID:    ev.rec.ID,
+					origStart:   ev.origVal.Start,
+					origEnd:     ev.origVal.End,
+					includeTime: ev.origVal.IncludeTime,
+					spanDays:    daysBetween(ev.startDay, ev.endDay),
+				})
+				if st.Motion.trackDrag(body, dragKindEvent, ev.rec.ID, ev.rec.Title, "", evCol.line, true) {
+					bar.Style(ui.LiveOpacity(0.32))
+				}
+			}
+			body.Children(func() {
+				if contLeft {
+					ui.Text("…").Style(style.FontSize(10.5), style.TextColor(func() style.Color { return fg().Alpha(0.75) }), style.NoWrap(true))
+				}
+				if ev.rec.Icon != "" {
+					ui.Text(ev.rec.Icon).Style(style.FontSize(11), style.NoWrap(true))
+				}
+				title := strings.TrimSpace(ev.rec.Title)
+				if title == "" {
+					title = i18n.T("未命名")
+				}
+				ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(fg), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+				if contRight {
+					ui.Text("→").Style(style.FontSize(10), style.TextColor(func() style.Color { return fg().Alpha(0.75) }), style.NoWrap(true))
+				}
+			})
+
+			// Right resize grip (only when end day sits in this week segment).
+			if !readOnlyDate && !contRight {
+				rGrip := ui.Box().Key("cspanR:"+anchorKey).Style(style.Width(6), style.Height(h), style.NoShrink(true), style.Cursor(style.CursorResizeEW)).Role(ui.RoleButton).Label(i18n.T("调整结束日期") + ": " + ev.rec.Title)
+				trackCalendarSpanResize(st, rGrip, ev, calDragSpanRight, dayW, dateProp, loc, opts, &dragMoved)
 			}
 		})
-	}
+	})
+
+	onRecordClick(bar, func() {
+		if isEditingTitle() {
+			return
+		}
+		if dragMoved {
+			dragMoved = false
+			return
+		}
+		openCalendarDetailPopover(st, ev, anchorKey, loc)
+	}, func() {
+		if isEditingTitle() {
+			return
+		}
+		st.CalendarDetailOpen.Set(false)
+		if opts.OnOpenRecord != nil {
+			opts.OnOpenRecord(ev.rec, openMode)
+		}
+	})
 	maybeRenderCalendarDetailPopover(bar, st, db, dateProp, ev, anchorKey, openMode, opts, pal, df, loc)
 }
 
@@ -1239,12 +1302,18 @@ func renderCalendarEventChip(
 ) {
 	rec := ev.rec
 	evCol := dayflowEventColors(pal.Dark, ev.color)
-	isSelected := st.CalendarDetailOpen.Peek() && st.CalendarDetailRecordID == rec.ID
-	bg := evCol.bg
-	fg := evCol.text
-	if isSelected {
-		bg = evCol.selectedBg
-		fg = evCol.selectedText
+	isSelected := func() bool { return st.CalendarDetailOpen.Get() && st.CalendarDetailRecordID == rec.ID }
+	bg := func() style.Color {
+		if isSelected() {
+			return evCol.selectedBg
+		}
+		return evCol.bg
+	}
+	fg := func() style.Color {
+		if isSelected() {
+			return evCol.selectedText
+		}
+		return evCol.text
 	}
 
 	chip := ui.Row().Key("cev:"+anchorKey).
@@ -1252,9 +1321,8 @@ func renderCalendarEventChip(
 	if !compact {
 		chip.Style(style.Padding(4, 7)).Style(style.Radius(6))
 	}
-	if !isSelected {
-		chip.Style(style.Hover(style.Background(bg.Mix(pal.Text, 0.06))))
-	}
+	chipHover := hoverState(chip)
+	chip.Style(style.When(func() bool { return chipHover.Get() && !isSelected() }, style.Background(evCol.bg.Mix(pal.Text, 0.06))))
 
 	if !readOnlyDate {
 		chip.Drag(calEventDrag{
@@ -1272,59 +1340,67 @@ func renderCalendarEventChip(
 	attachRecordContextMenu(chip, st, rec, opts)
 
 	tp := db.TitleProperty()
-	editingTitle := tp != nil && st.Editing.Peek() && st.EditRecordID.Peek() == rec.ID && st.EditPropID.Peek() == tp.ID && !opts.ReadOnly
+	isEditingTitle := func() bool {
+		return tp != nil && st.Editing.Get() && st.EditRecordID.Get() == rec.ID && st.EditPropID.Get() == tp.ID && !opts.ReadOnly
+	}
 
 	chip.Children(func() {
-		if editingTitle {
-			renderCalendarEventTitleInput("cal-tin:"+anchorKey, st, tp, pal, opts, 20)
-			return
-		}
-		if compact {
-			if ev.startDay.Before(day) {
-				ui.Text("←").Style(style.FontSize(10), style.TextColor(fg.Alpha(0.75)), style.NoWrap(true))
+		ui.DynamicOn(isEditingTitle, func(editingTitle bool) {
+			if editingTitle {
+				renderCalendarEventTitleInput("cal-tin:"+anchorKey, st, tp, pal, opts, 20)
+				return
 			}
-			if rec.Icon != "" {
-				ui.Text(rec.Icon).Style(style.FontSize(11), style.NoWrap(true))
-			}
-			title := strings.TrimSpace(rec.Title)
-			if title == "" {
-				title = i18n.T("未命名")
-			}
-			ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(fg), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
-			if shortTime := formatEventShortTime(ev); shortTime != "" {
-				ui.Text(shortTime).Style(style.FontSize(10.5), style.TextColor(fg.Alpha(0.75)), style.NoWrap(true))
-			} else if ev.endDay.After(day) {
-				ui.Text("→").Style(style.FontSize(10), style.TextColor(fg.Alpha(0.75)), style.NoWrap(true))
-			}
-			return
-		}
-
-		// Overflow popover / compact card: title + time / status row.
-		ui.Column().Style(style.Gap(2), style.Grow(1), style.MinWidth(0)).Children(func() {
-			ui.Row().Style(style.Gap(4), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+			if compact {
+				if ev.startDay.Before(day) {
+					ui.Text("←").Style(style.FontSize(10), style.TextColor(func() style.Color { return fg().Alpha(0.75) }), style.NoWrap(true))
+				}
 				if rec.Icon != "" {
-					ui.Text(rec.Icon).Style(style.FontSize(11.5), style.NoWrap(true))
+					ui.Text(rec.Icon).Style(style.FontSize(11), style.NoWrap(true))
 				}
 				title := strings.TrimSpace(rec.Title)
 				if title == "" {
 					title = i18n.T("未命名")
 				}
-				ui.Text(title).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(fg), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
-				ui.Text(formatEventTimeRange(ev)).Style(style.FontSize(10.5), style.TextColor(fg.Alpha(0.75)), style.NoWrap(true))
+				ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(fg), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+				if shortTime := formatEventShortTime(ev); shortTime != "" {
+					ui.Text(shortTime).Style(style.FontSize(10.5), style.TextColor(func() style.Color { return fg().Alpha(0.75) }), style.NoWrap(true))
+				} else if ev.endDay.After(day) {
+					ui.Text("→").Style(style.FontSize(10), style.TextColor(func() style.Color { return fg().Alpha(0.75) }), style.NoWrap(true))
+				}
+				return
+			}
+
+			// Overflow popover / compact card: title + time / status row.
+			ui.Column().Style(style.Gap(2), style.Grow(1), style.MinWidth(0)).Children(func() {
+				ui.Row().Style(style.Gap(4), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+					if rec.Icon != "" {
+						ui.Text(rec.Icon).Style(style.FontSize(11.5), style.NoWrap(true))
+					}
+					title := strings.TrimSpace(rec.Title)
+					if title == "" {
+						title = i18n.T("未命名")
+					}
+					ui.Text(title).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(fg), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+					ui.Text(formatEventTimeRange(ev)).Style(style.FontSize(10.5), style.TextColor(func() style.Color { return fg().Alpha(0.75) }), style.NoWrap(true))
+				})
 			})
 		})
 	})
 
-	if !editingTitle {
-		onRecordClick(chip, func() {
-			openCalendarDetailPopover(st, ev, anchorKey, loc)
-		}, func() {
-			st.CalendarDetailOpen.Set(false)
-			if opts.OnOpenRecord != nil {
-				opts.OnOpenRecord(rec, openMode)
-			}
-		})
-	}
+	onRecordClick(chip, func() {
+		if isEditingTitle() {
+			return
+		}
+		openCalendarDetailPopover(st, ev, anchorKey, loc)
+	}, func() {
+		if isEditingTitle() {
+			return
+		}
+		st.CalendarDetailOpen.Set(false)
+		if opts.OnOpenRecord != nil {
+			opts.OnOpenRecord(rec, openMode)
+		}
+	})
 	maybeRenderCalendarDetailPopover(chip, st, db, dateProp, ev, anchorKey, openMode, opts, pal, df, loc)
 	_ = view
 }
@@ -1390,7 +1466,7 @@ func renderCalendarUnscheduledDrawer(
 					}
 					attachRecordContextMenu(card, st, rec, opts)
 
-					var consumed bool
+					schedClicked := new(bool)
 					card.Children(func() {
 						accent := recordAccentColorForProp(catProp, rec)
 						if accent != "" {
@@ -1412,13 +1488,17 @@ func renderCalendarUnscheduledDrawer(
 							})
 
 							schedBtn.OnClick(func() {
-								consumed = true
+								*schedClicked = true
 								st.setCellAndNotify(rec.ID, dateProp.ID, database.DateRangeValue(todayKey, "", false), opts)
 							})
 						}
 					})
 					card.OnClick(func() {
-						if !consumed && opts.OnOpenRecord != nil {
+						if *schedClicked {
+							*schedClicked = false
+							return
+						}
+						if opts.OnOpenRecord != nil {
 							opts.OnOpenRecord(rec, openMode)
 						}
 					})

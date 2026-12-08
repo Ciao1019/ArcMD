@@ -580,6 +580,7 @@ func TestMarkdownSourceModeAndReadOnlyGlassEditMenu(t *testing.T) {
 	// Lock document ReadOnly: right-clicking source editor shows 2-item read-only
 	// Liquid Glass menu (Copy + Select All) without Cut/Paste.
 	a.doc.ed.SetReadOnly(true)
+	a.modelChanged()
 	settle(tt)
 	tt.RightClickAt(ui.Point{X: edR.X + 40, Y: edR.Y + 30})
 	settle(tt)
@@ -625,7 +626,7 @@ func countMatchingPixels(img *image.RGBA, r ui.Rect, target s.Color) int {
 			if db < 0 {
 				db = -db
 			}
-			if dr <= 36 && dg <= 36 && db <= 36 {
+			if dr <= 8 && dg <= 8 && db <= 8 {
 				n++
 			}
 		}
@@ -659,14 +660,14 @@ func TestGlassMoreMenuSlidingHighlightPill(t *testing.T) {
 	// accounted for exactly while guaranteeing zero residual capsule pixels.
 	openImg := tt.Image()
 
-	// Hover 资料库 and settle so we can sample the live space accent capsule color.
+	// Hover 资料库 and settle so we can sample the live neutral highlight capsule color.
 	tt.MoveTo(ui.Point{X: libR.X + libR.W/2, Y: libR.Y + libR.H/2})
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
 	imgLib := tt.Image()
 	pillSample := imgLib.RGBAAt(int(libR.X+libR.W/2), int(libR.Y+4))
 	if pillSample.R < 50 && pillSample.G < 50 && pillSample.B < 50 {
-		t.Fatalf("expected bright accent capsule on hovered 资料库, sampled %+v", pillSample)
+		t.Fatalf("expected visible neutral highlight capsule on hovered 资料库, sampled %+v", pillSample)
 	}
 	pillCol := s.RGB(pillSample.R, pillSample.G, pillSample.B)
 	baseLib := countMatchingPixels(openImg, libR, pillCol)

@@ -57,7 +57,7 @@ func TestPerformance(t *testing.T) {
 	}
 	a, tt := newTestApp(t)
 	tt.SetScale(2)
-	tt.SetSize(1280, 800)
+	tt.Resize(1280, 800)
 	if err := vault.Write(root(a), "Performance.arcmd", string(raw)); err != nil {
 		t.Fatal(err)
 	}

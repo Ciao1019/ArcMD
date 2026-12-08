@@ -1924,9 +1924,11 @@ func layoutPopover(
 					saveViewAndNotify(st, vc, opts)
 				})
 				if !opts.ReadOnly {
-					lbl := i18n.T("编辑表单配置")
-					if st.FormEditMode.Peek() {
-						lbl = i18n.T("返回填写表单")
+					lbl := func() string {
+						if st.FormEditMode.Get() {
+							return i18n.T("返回填写表单")
+						}
+						return i18n.T("编辑表单配置")
 					}
 					ui.Button(lbl).Key("lay-fm-mode").Style(s.Height(26), s.Padding(0, 10)).OnClick(func() {
 						st.FormEditMode.Set(!st.FormEditMode.Peek())

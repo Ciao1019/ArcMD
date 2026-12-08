@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/tex"
@@ -15,12 +16,14 @@ import (
 const (
 	// Virtualization activates only on large documents so ordinary notes and
 	// resize tests continue to use the exact eager layout path.
-	virtualizeLeafThreshold = 800
-	virtualizeTextThreshold = 120_000
-	maxCachedShapes         = 768
-	cacheTrimHysteresis     = 128
-	virtualOverscanMin      = 1200
-	maxMaterializePasses    = 64
+	virtualizeLeafThreshold   = 800
+	virtualizeTextThreshold   = 120_000
+	maxCachedShapes           = 768
+	cacheTrimHysteresis       = 128
+	virtualOverscanMin        = 1200
+	visibleMaterializeMargin  = 200
+	overscanMaterializeBudget = 32
+	maxMaterializePasses      = 64
 )
 
 // runsStamp is a pointer-free 128-bit fingerprint of a block's styled runs so
@@ -738,70 +741,87 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 		}
 		return spans
 	}
-	var spans []ui.Span
+	spans := make([]ui.Span, 0, len(b.Runs))
+	var attrBuf [16]mygostyle.Attr
 	for _, run := range b.Runs {
 		if run.IsImage() {
 			spans = append(spans, ui.Span{Text: run.Text})
 			continue
 		}
 		style := run.Style
-		span := ui.Span{Text: run.Text, Style: mygostyle.Of(mygostyle.Italic(style.Italic), mygostyle.Underline(style.Underline), mygostyle.Strikethrough(style.Strike))}
+		attrs := attrBuf[:0]
+		if style.Italic {
+			attrs = append(attrs, mygostyle.Italic(true))
+		}
+		if style.Underline {
+			attrs = append(attrs, mygostyle.Underline(true))
+		}
+		if style.Strike {
+			attrs = append(attrs, mygostyle.Strikethrough(true))
+		}
 		if style.Script != "" {
-			span.Style = mygostyle.Of(span.Style, mygostyle.FontSize(font.Size*.72))
-			span.Style = mygostyle.Of(span.Style, mygostyle.BaselineShift(font.Size*.35))
+			attrs = append(attrs, mygostyle.FontSize(font.Size*.72))
 			if style.Script == "sub" {
-				span.Style = mygostyle.Of(span.Style, mygostyle.BaselineShift(-font.Size*.18))
+				attrs = append(attrs, mygostyle.BaselineShift(-font.Size*.18))
+			} else {
+				attrs = append(attrs, mygostyle.BaselineShift(font.Size*.35))
 			}
 		}
 		if b.Kind == "heading" && pg.HeadingText != (mygostyle.Color{}) {
-			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.HeadingText), mygostyle.DecorationColor(pg.HeadingText))
+			attrs = append(attrs, mygostyle.TextColor(pg.HeadingText), mygostyle.DecorationColor(pg.HeadingText))
 		} else if header && pg.TableHeaderText != (mygostyle.Color{}) {
-			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.TableHeaderText), mygostyle.DecorationColor(pg.TableHeaderText))
+			attrs = append(attrs, mygostyle.TextColor(pg.TableHeaderText), mygostyle.DecorationColor(pg.TableHeaderText))
 		}
+		weight := 0
 		if style.Bold {
-			span.Style = mygostyle.Of(span.Style, mygostyle.FontWeight(mygostyle.Weight(max(e.boldWeight(), font.Weight))))
+			weight = max(e.boldWeight(), font.Weight)
+			attrs = append(attrs, mygostyle.FontWeight(mygostyle.Weight(weight)))
 			if pg.BoldText != (mygostyle.Color{}) {
-				span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.BoldText), mygostyle.DecorationColor(pg.BoldText))
+				attrs = append(attrs, mygostyle.TextColor(pg.BoldText), mygostyle.DecorationColor(pg.BoldText))
 			}
 		}
 		if style.Kbd {
-			span.Style = mygostyle.Of(span.Style, mygostyle.Font("system-ui"))
+			attrs = append(attrs, mygostyle.Font("system-ui"))
 			if style.Script == "" {
-				span.Style = mygostyle.Of(span.Style, mygostyle.FontSize(font.Size*.84))
+				attrs = append(attrs, mygostyle.FontSize(font.Size*.84))
 			}
-			span.Style = mygostyle.Of(span.Style, mygostyle.FontWeight(mygostyle.Weight(max(int(mygostyle.Resolve(span.Style).FontWeight()), 500))))
-			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.InlineText))
+			weight = max(weight, 500)
+			attrs = append(attrs, mygostyle.FontWeight(mygostyle.Weight(weight)), mygostyle.TextColor(pg.InlineText))
 		}
 		if style.Code {
-			span.Style = mygostyle.Of(span.Style, mygostyle.Font("monospace"), mygostyle.FontSize(font.Size*.875), mygostyle.Background(pg.InlineFill), mygostyle.Radius(4))
-			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.InlineText))
+			attrs = append(attrs, mygostyle.Font("monospace"), mygostyle.FontSize(font.Size*.875), mygostyle.Background(pg.InlineFill), mygostyle.Radius(4), mygostyle.TextColor(pg.InlineText))
 		}
 		if style.Link != "" {
-			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(theme.Accent), mygostyle.Underline(style.Underline), mygostyle.DecorationColor(theme.Accent.Alpha(.35)))
+			attrs = append(attrs, mygostyle.TextColor(theme.Accent), mygostyle.Underline(style.Underline), mygostyle.DecorationColor(theme.Accent.Alpha(.35)))
 		}
 		if c, ok := pg.TextColors[style.Color]; ok {
-			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(c), mygostyle.DecorationColor(c))
+			attrs = append(attrs, mygostyle.TextColor(c), mygostyle.DecorationColor(c))
 		}
 		if !style.Kbd && style.Highlight != "" {
 			if style.Highlight == "light-yellow" && pg.HighlightDefault != (mygostyle.Color{}) {
-				span.Style = mygostyle.Of(span.Style, mygostyle.Background(pg.HighlightDefault), mygostyle.Radius(2))
+				attrs = append(attrs, mygostyle.Background(pg.HighlightDefault), mygostyle.Radius(2))
 			} else if c, ok := pg.Highlights[style.Highlight]; ok {
-				span.Style = mygostyle.Of(span.Style, mygostyle.Background(c), mygostyle.Radius(2))
+				attrs = append(attrs, mygostyle.Background(c), mygostyle.Radius(2))
 			}
 		}
 		switch {
 		case header:
 			if !style.Bold && !style.Kbd {
-				span.Style = mygostyle.Of(span.Style, mygostyle.FontWeight(mygostyle.Weight(e.tableHeaderWeight())))
+				weight = e.tableHeaderWeight()
 			} else {
-				span.Style = mygostyle.Of(span.Style, mygostyle.FontWeight(mygostyle.Weight(max(int(mygostyle.Resolve(span.Style).FontWeight()), e.tableHeaderWeight()))))
+				weight = max(weight, e.tableHeaderWeight())
 			}
+			attrs = append(attrs, mygostyle.FontWeight(mygostyle.Weight(weight)))
 		case b.Kind == "quote":
-			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.Caption))
+			attrs = append(attrs, mygostyle.TextColor(pg.Caption))
 		case b.Kind == "task" && b.Checked:
-			span.Style = mygostyle.Of(span.Style, mygostyle.TextColor(pg.TaskDone), mygostyle.Strikethrough(true), mygostyle.DecorationColor(pg.TaskDone))
+			attrs = append(attrs, mygostyle.TextColor(pg.TaskDone), mygostyle.Strikethrough(true), mygostyle.DecorationColor(pg.TaskDone))
 		}
-		if style.Link == "" {
+		span := ui.Span{Text: run.Text}
+		if len(attrs) > 0 {
+			span.Style = mygostyle.Of(attrs...)
+		}
+		if style.Link == "" && !style.Code && !style.Kbd && b.Kind != "code" && b.Kind != "raw" && b.Kind != "math" && strings.ContainsAny(run.Text, "[#") {
 			spans = append(spans, e.wikiSpans(span, run, b.Kind, font.Size, theme)...)
 			continue
 		}
@@ -1028,21 +1048,106 @@ func (e *Editor) ensureRow(i int) *row {
 	return e.indexedRow(i)
 }
 
-// materializeViewport ensures every visible/overscan row is shaped and trims
-// offscreen TextLayouts beyond the LRU budget.
+// materializeViewport shapes visible rows synchronously, budgets offscreen
+// overscan shaping across frames, and trims offscreen TextLayouts beyond LRU.
 func (e *Editor) materializeViewport(o Options) {
 	if !e.shouldVirtualize() {
 		return
 	}
+	vp := e.viewport
+	if vp <= 0 {
+		vp = 900
+	}
 	for range maxMaterializePasses {
-		winTop, winBottom := e.virtualWindow()
-		targets := e.collectUnshapedRows(winTop, winBottom, true)
+		scrollY := e.Scroll.Y()
+		targets := e.collectUnshapedRows(scrollY-visibleMaterializeMargin, scrollY+vp+visibleMaterializeMargin, true)
 		if len(targets) == 0 || e.materializeRows(targets, o.Theme) == 0 {
 			break
 		}
 	}
+
+	over := min(float32(virtualOverscanMin), max(float32(600), vp*0.75))
+	scrollY := e.Scroll.Y()
+	overTargets := e.collectUnshapedRows(scrollY-over, scrollY+vp+over, false)
+	moreOverscan := false
+	if len(overTargets) > 0 {
+		vpMid := scrollY + vp/2
+		slices.SortFunc(overTargets, func(a, b int) int {
+			ra, rb := e.indexedRow(a), e.indexedRow(b)
+			da := abs32(ra.rect.Y + ra.rect.H/2 - vpMid)
+			db := abs32(rb.rect.Y + rb.rect.H/2 - vpMid)
+			if da < db {
+				return -1
+			}
+			if da > db {
+				return 1
+			}
+			if a < b {
+				return -1
+			}
+			if a > b {
+				return 1
+			}
+			return 0
+		})
+		batch := make([]int, 0, min(len(overTargets), overscanMaterializeBudget))
+		seenTables := make(map[string]bool)
+		cost := 0
+		for _, idx := range overTargets {
+			r := e.indexedRow(idx)
+			if r.leaf.Block != nil && r.leaf.Block.Kind == "cell" && r.leaf.Owner != r.leaf.Block.ID {
+				if seenTables[r.leaf.Owner] {
+					continue
+				}
+				tblCost := 0
+				if e.hasLazyY {
+					if hi, ok := e.handleIDs[r.leaf.Owner]; ok && hi < len(e.handleEnds) {
+						prevEnd := 0
+						if hi > 0 {
+							prevEnd = e.handleEnds[hi-1].rowEnd
+						}
+						tblCost = max(1, e.handleEnds[hi].rowEnd-prevEnd)
+					}
+				}
+				if tblCost == 0 {
+					from, to := idx, idx+1
+					for from > 0 && e.indexedRow(from-1).leaf.Owner == r.leaf.Owner {
+						from--
+					}
+					for to < len(e.rows) && e.indexedRow(to).leaf.Owner == r.leaf.Owner {
+						to++
+					}
+					tblCost = max(1, to-from)
+				}
+				if len(batch) > 0 && cost+tblCost > overscanMaterializeBudget {
+					moreOverscan = true
+					break
+				}
+				seenTables[r.leaf.Owner] = true
+				batch = append(batch, idx)
+				cost += tblCost
+			} else {
+				if len(batch) > 0 && cost+1 > overscanMaterializeBudget {
+					moreOverscan = true
+					break
+				}
+				batch = append(batch, idx)
+				cost++
+			}
+		}
+		if len(batch) > 0 {
+			slices.Sort(batch)
+			if e.materializeRows(batch, o.Theme) == 0 {
+				moreOverscan = false
+			}
+		}
+	}
+
 	winTop, winBottom := e.virtualWindow()
 	e.trimShapeCache(winTop, winBottom)
+	if moreOverscan && len(e.cache)+overscanMaterializeBudget < maxCachedShapes {
+		e.updateAfter(16 * time.Millisecond)
+	}
 }
 
 // ensureVisibleShaped shapes any deferred rows inside [Scroll.Y-slack, Scroll.Y+viewport+slack]
@@ -1105,6 +1210,19 @@ func (e *Editor) syncMotionAfterShift(owner string, afterY, dy float32) {
 	}
 }
 
+func (e *Editor) resizerRangeForOwner(owner string) (start, end int) {
+	start, end = 0, len(e.resizers)
+	if e.hasLazyY {
+		if hi, ok := e.handleIDs[owner]; ok && hi < len(e.handleEnds) {
+			if hi > 0 {
+				start = e.handleEnds[hi-1].resEnd
+			}
+			end = e.handleEnds[hi].resEnd
+		}
+	}
+	return start, end
+}
+
 func (e *Editor) materializeTable(rowIndex int, owner string, o Options) bool {
 	table := e.blockByID(owner)
 	if table == nil || table.Kind != "table" {
@@ -1161,8 +1279,26 @@ func (e *Editor) materializeTable(rowIndex int, owner string, o Options) bool {
 		e.decorations[decStart+k] = dc
 		e.decorationSpace.update(decStart+k, dc.rect)
 	}
+	newTable := decorated[len(decorated)-1]
+	if newTable.kind == "table" {
+		if e.motion.tableRows != nil && len(table.Children)+1 == len(newTable.rows) {
+			for ri, tr := range table.Children {
+				if _, ok := e.motion.tableRows[tr.ID]; ok {
+					e.motion.tableRows[tr.ID] = blockSlide{laidY: newTable.rows[ri]}
+				}
+			}
+		}
+		if e.motion.tableCols != nil && len(table.Children) > 0 && len(table.Children[0].Children)+1 == len(newTable.cols) {
+			for ci, cell := range table.Children[0].Children {
+				if _, ok := e.motion.tableCols[cell.ID]; ok {
+					e.motion.tableCols[cell.ID] = blockSlide{laidX: newTable.cols[ci]}
+				}
+			}
+		}
+	}
 	next := 0
-	for j := range e.resizers {
+	resStart, resEnd := e.resizerRangeForOwner(owner)
+	for j := resStart; j < resEnd; j++ {
 		if e.resizers[j].id == owner && next < len(handles) {
 			rs := handles[next]
 			rs.yApplied = e.resizerYOff.query64(j)
@@ -1224,6 +1360,9 @@ func (e *Editor) materializeRows(targets []int, theme *ui.Theme) int {
 			e.cache[b.ID] = cached
 		}
 		r.layout = cached.layout
+		if cached.layout != nil && cached.layout.hasImages {
+			e.hasLayoutImages = true
+		}
 		shaped++
 		_, h := cached.layout.Size()
 		h = max(h, m.font.Size*m.font.LineHeight)
@@ -1289,6 +1428,21 @@ func (e *Editor) materializeRows(targets []int, theme *ui.Theme) int {
 // trimShapeCache evicts the least-recently-used offscreen TextLayouts once the
 // cache grows past budget, recording exact heightHints before freeing memory.
 func (e *Editor) trimShapeCache(winTop, winBottom float32) {
+	if len(e.cache) <= maxCachedShapes+cacheTrimHysteresis {
+		return
+	}
+	e.trimShapeCacheOutside(winTop, winBottom)
+	if len(e.cache) <= maxCachedShapes+cacheTrimHysteresis {
+		return
+	}
+	vp := e.viewport
+	if vp <= 0 {
+		vp = 900
+	}
+	e.trimShapeCacheOutside(e.Scroll.Y()-visibleMaterializeMargin, e.Scroll.Y()+vp+visibleMaterializeMargin)
+}
+
+func (e *Editor) trimShapeCacheOutside(winTop, winBottom float32) {
 	if len(e.cache) <= maxCachedShapes+cacheTrimHysteresis {
 		return
 	}

@@ -70,7 +70,7 @@ func (a *App) setQAPrefsWidth(width float32) {
 // qaResizeHandle places an ergonomic left-edge resize splitter between the
 // document card and the Assistant panel, supporting drag, double-click reset,
 // and Left/Right keyboard nudges.
-func (a *App) qaResizeHandle(winW, docked float32, panel func() float32) {
+func (a *App) qaResizeHandle(panel func() float32) {
 	c := ui.Current()
 	bar := c.TitleBar().Get()
 	top := max(bar.Height, 46)
@@ -78,7 +78,13 @@ func (a *App) qaResizeHandle(winW, docked float32, panel func() float32) {
 		Label(i18n.T("调整助手宽度")).
 		Tooltip(i18n.T("拖动调整助手宽度；双击恢复默认"))
 
-	minW, maxW := a.qaWidthBounds(winW, docked)
+	bounds := func() (float32, float32) {
+		var docked float32
+		if !a.library.open && !a.folded() && !a.focus {
+			docked = sidebarWidth
+		}
+		return a.qaWidthBounds(c.Size().Get().Width, docked)
+	}
 	handle.OnPointer(func(ev ui.PointerEvent) {
 		if ev.Button != 0 && ev.Kind != ui.PointerCancel {
 			return
@@ -95,6 +101,7 @@ func (a *App) qaResizeHandle(winW, docked float32, panel func() float32) {
 			a.qa.dragging = true
 		case ui.PointerMove:
 			if a.qa.dragging {
+				minW, maxW := bounds()
 				a.qa.width = float32(math.Round(float64(min(maxW, max(minW, a.qa.dragStartW-ev.Window.X+a.qa.dragDist)))))
 				a.modelChanged()
 			}
@@ -110,13 +117,19 @@ func (a *App) qaResizeHandle(winW, docked float32, panel func() float32) {
 			}
 		}
 	})
-	handle.OnShortcut(0, ui.KeyLeft, func() { a.setQAPrefsWidth(min(maxW, panel()+16)) })
-	handle.OnShortcut(0, ui.KeyRight, func() { a.setQAPrefsWidth(max(minW, panel()-16)) })
-	acc := accentFill(a.look)
+	handle.OnShortcut(0, ui.KeyLeft, func() {
+		minW, maxW := bounds()
+		a.setQAPrefsWidth(min(maxW, max(minW, panel()+16)))
+	})
+	handle.OnShortcut(0, ui.KeyRight, func() {
+		minW, maxW := bounds()
+		a.setQAPrefsWidth(min(maxW, max(minW, panel()-16)))
+	})
 	handle.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if !(a.qa.dragging || p.Hovered() || handle.FocusVisible()) {
 			return
 		}
+		acc := accentFill(a.look)
 		lineAlpha := float32(0.18)
 		pillAlpha := float32(0.55)
 		if a.qa.dragging {
@@ -206,20 +219,24 @@ func (a *App) qaPanel(targetW, shown func() float32) {
 			header := ui.Row().Key("qa-head").Style(style.Height(max(bar.Height, 46)), style.PaddingStart(6), style.PaddingEnd(func() float32 { return c.TitleBar().Get().Right + min(shown(), caption()) }), style.Gap(6), style.Align(style.Center)).DragWindow()
 			header.Style(style.Overflow(style.Clip))
 			header.Children(func() {
-				headIcon := iconSparkles
-				if a.qaMode() == agent.ModeAsk {
-					headIcon = iconAsk
-				}
-				ui.Icon(headIcon).Style(style.FontSize(15), style.TextColor(style.Palette.Text.Alpha(0.72))).IgnoreInput(true)
+				ui.DynamicOn(func() agent.Mode { a.watchModel(); return a.qaMode() }, func(mode agent.Mode) {
+					headIcon := iconSparkles
+					if mode == agent.ModeAsk {
+						headIcon = iconAsk
+					}
+					ui.Icon(headIcon).Style(style.FontSize(15), style.TextColor(style.Palette.Text.Alpha(0.72))).IgnoreInput(true)
+				})
 				ui.Text(i18n.T("助手")).Style(style.FontWeight(600), style.NoWrap(true)).IgnoreInput(true)
 				ui.Text(sp.Name).Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).IgnoreInput(true)
 				ui.Spacer()
-				histBtn := iconButton("qa-history", iconHistory, i18n.T("历史对话"), i18n.T("历史对话"), false)
-				if a.qa.historyOpen {
-					histBtn.Style(style.Background(hoverFill(t))).AccessSelected(true)
-				}
-				histBtn.OnClick(func() {
-					a.toggleQAHistory(sp.ID)
+				ui.DynamicOn(func() bool { a.watchModel(); return a.qa.historyOpen }, func(histOpen bool) {
+					histBtn := iconButton("qa-history", iconHistory, i18n.T("历史对话"), i18n.T("历史对话"), false)
+					if histOpen {
+						histBtn.Style(style.Background(hoverFill(ui.Current().Theme()))).AccessSelected(true)
+					}
+					histBtn.OnClick(func() {
+						a.toggleQAHistory(sp.ID)
+					})
 				})
 				ui.DynamicOn(func() bool { a.watchModel(); return len(s.turns) == 0 }, func(empty bool) {
 					iconButton("qa-new", iconNewChat, i18n.T("新对话"), i18n.T("新对话"), empty).OnClick(a.clearQA)
@@ -325,7 +342,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			})
 		})
 		list.Label(i18n.T("助手对话")).Style(style.Grow(1), style.MinHeight(0), style.Padding(14)).Key("qa-scroll-" + spaceID).Scrollbars(false)
-		restoreReading := s.scroll != nil && s.scroll.Y()+1 < s.scroll.MaxY()
+		restoreReading := s.scroll != nil && ui.Untrack(func() bool { return s.scroll.Y()+1 < s.scroll.MaxY() })
 		if s.scroll == nil {
 			s.scroll = ui.NewScrollState()
 		}
@@ -414,12 +431,14 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 				a.qaSelectionBar(v.text, v.busy)
 			}
 		})
-		placeholder := fmt.Sprintf(i18n.T("让助手处理「%s」…"), name)
-		if a.qaMode() == agent.ModeAsk {
-			placeholder = fmt.Sprintf(i18n.T("询问「%s」…"), name)
-		}
 		ui.Row().Key("qa-input").Style(style.Padding(10, 10, 6, 10), style.Gap(8), style.Align(style.Center)).Children(func() {
-			in := a.textInput(&a.qa.input).Placeholder(placeholder)
+			in := a.textInput(&a.qa.input).Placeholder(func() string {
+				a.watchModel()
+				if a.qaMode() == agent.ModeAsk {
+					return fmt.Sprintf(i18n.T("询问「%s」…"), name)
+				}
+				return fmt.Sprintf(i18n.T("让助手处理「%s」…"), name)
+			})
 			in.Style(style.Grow(1), style.MinWidth(0), style.Height(36), style.Radius(10), style.Padding(0, 12, 0, 12), style.Background(field(t))).Label(i18n.T("问题"))
 			if a.qa.focusInput && !a.qa.historyOpen {
 				a.qa.focusInput = false

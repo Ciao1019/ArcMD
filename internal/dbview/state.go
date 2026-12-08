@@ -32,6 +32,7 @@ type Options struct {
 	OnOpenURL            func(rawURL string)
 	OnNotify             func(msg string)
 	OnAfterCreate        func(rec *database.Record)
+	OnPropsToggle        func(collapsed bool)
 }
 
 // State holds all transient UI state for one open database view or page
@@ -132,6 +133,7 @@ type State struct {
 	BoardAssigneeFilter *ui.Signal[string]
 
 	BoardFocusedCardID  string
+	boardFocusSig       *ui.Signal[string]
 	BoardFocusPending   bool
 	BoardRenamingColKey *ui.Signal[string]
 
@@ -243,10 +245,13 @@ type State struct {
 	EditRelationBackName string
 	RelationQuery        *ui.Signal[string]
 
-	RootHandle   ui.Element
-	focusPending bool
-	Motion       dbMotionState
-	BoardDrag    boardDragState
+	colResizeProp *ui.Signal[string]
+	colResizeW    *ui.Signal[float32]
+	dragRev       *ui.Signal[uint64]
+	RootHandle    ui.Element
+	focusPending  bool
+	Motion        dbMotionState
+	BoardDrag     boardDragState
 }
 
 // NewState initializes UI state backed by store.
@@ -261,6 +266,10 @@ func NewState(store *database.Store) *State {
 		FormEditMode:              ui.NewSignal(false),
 		AddingGroup:               ui.NewSignal(false),
 		BoardRenamingColKey:       ui.NewSignal(""),
+		boardFocusSig:             ui.NewSignal(""),
+		colResizeProp:             ui.NewSignal(""),
+		colResizeW:                ui.NewSignal(float32(0)),
+		dragRev:                   ui.NewSignal(uint64(0)),
 		BoardAssigneeFilter:       ui.NewSignal(""),
 		ConfigPropID:              ui.NewSignal(""),
 		EditingTemplateID:         ui.NewSignal(""),
@@ -456,12 +465,12 @@ func (s *State) StartEditCell(recordID, propID, initial string) {
 	s.EditPopoverOpen.Set(false)
 	s.ActivePopoverRecordID.Set("")
 	s.ActivePopoverPropID.Set("")
-	s.Editing.Set(true)
-	s.EditRecordID.Set(recordID)
-	s.EditPropID.Set(propID)
 	s.EditText = initial
 	s.EditFocusPending = true
 	s.EditWasFocused = false
+	s.EditRecordID.Set(recordID)
+	s.EditPropID.Set(propID)
+	s.Editing.Set(true)
 }
 
 // OpenCellPopover opens the anchored property popover for (recordID, propID).

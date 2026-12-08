@@ -101,7 +101,8 @@ func (a *App) pageZoomButton(d *document) ui.Element {
 	pct := pageZoomPercent(a.pageZoom())
 	t := c.Theme()
 	tip := a.withKey(fmt.Sprintf(i18n.T("页面缩放：%d%%"), pct), "zoom-reset")
-	b := ui.ButtonBase().Key("page-zoom").Style(s.Height(28), s.Padding(0, 8, 0, 8), s.Radius(7), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Role(ui.RoleMenuButton).
+	b := a.menuButton(a.pageZoomMenu)
+	b.Key("page-zoom").Style(s.Height(28), s.Padding(0, 8, 0, 8), s.Radius(7), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
 		Label(i18n.T("页面缩放")).Tooltip(tip)
 	b.Style(s.Hover(s.Background(hoverFill(t))))
 	if !a.inWindow(d) && a.split == nil {
@@ -112,6 +113,5 @@ func (a *App) pageZoomButton(d *document) ui.Element {
 	b.Children(func() {
 		ui.Textf("%d%%", pct).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(s.Palette.Text), s.NoWrap(true))
 	})
-	a.menuButton(b, a.pageZoomMenu)
 	return b
 }

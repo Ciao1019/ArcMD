@@ -263,8 +263,9 @@ type App struct {
 	// whose paperDark can also follow the Sun Cycle's time of day.
 	look, paperLook spaceLook
 	// docTheme is the system theme, before either space or paper styling.
-	docTheme  *ui.Theme
-	paperDark bool
+	docTheme    *ui.Theme
+	chromeTheme *ui.Theme
+	paperDark   bool
 	// pickFiles, when set, asks for pictures in place of the system's
 	// dialog: tests answer it.
 	pickFiles func(done func(paths []string))
@@ -332,6 +333,7 @@ type App struct {
 	// printFile, when set, takes the PDF to print in place of the system's
 	// viewer: tests answer it.
 	services            *ui.Context
+	mainCtx             *ui.Context
 	pdfExport           *pdfExport
 	imgExport           *imgExport
 	docxExport          *docxExport
@@ -355,8 +357,12 @@ type App struct {
 	modelRevision        *ui.Signal[uint64]
 	modelFrames          map[*ui.FrameLoop]bool
 	sidebarRefocus       place
+	sidebarRefocusClick  bool
+	sidebarClickFocusEl  ui.Element
 	sidebarRevision      uint64
 	optionsRevision      uint64
+	pageTreesGen         uint64
+	favDragging          bool
 	pointer              *ui.Signal[windowPointer]
 	nextMaintenance      time.Time
 	cancelMaintenance    func()
@@ -1789,6 +1795,7 @@ func (a *App) renameIn(sp *space.Space, rel string) {
 	if vault.IsDocument(rel) {
 		a.newName = vault.Title(rel)
 	}
+	a.modelChanged()
 }
 
 // commitRename gives the file or folder being renamed the name typed, opening

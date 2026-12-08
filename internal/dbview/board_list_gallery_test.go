@@ -493,3 +493,141 @@ func TestDayflowBoardAssigneeFilterPriorityAndKeyboardMove(t *testing.T) {
 		t.Fatalf("expected column rename to update record status to 研发中, got %q", got)
 	}
 }
+
+func TestBoardCardCopyTitleContextMenuAndShortcut(t *testing.T) {
+	runCase := func(t *testing.T, readOnly bool) {
+		t.Helper()
+		root := t.TempDir()
+		db := database.NewDefault("复制看板", database.SourceConfig{Type: database.SourceFolder})
+		boardView := dbview.NewViewConfig(database.ViewBoard, "看板", db)
+		db.Views = []database.ViewConfig{boardView}
+		db.ActiveView = boardView.ID
+		rawDB, err := database.EncodeDatabaseMarkdown(db, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := vault.Write(root, "复制看板.db.md", rawDB); err != nil {
+			t.Fatal(err)
+		}
+		if err := vault.Write(root, "复制看板/a.md", "---\nstatus: 未开始\n---\n\n# 补上 Gerrit 的 build start 消息\n"); err != nil {
+			t.Fatal(err)
+		}
+
+		st, err := database.Open(root, "复制看板.db.md", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		emptyRec, err := st.CreateRecord("待填标题", map[string]database.Value{"prop_status": database.TextValue("未开始")}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		emptyRec.Title = ""
+
+		state := dbview.NewState(st)
+		var notices []string
+		opts := dbview.Options{
+			ReadOnly:     readOnly,
+			Now:          time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC),
+			OnOpenRecord: func(rec *database.Record, mode string) {},
+			OnNotify: func(msg string) {
+				notices = append(notices, msg)
+			},
+		}
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			c.SetTheme(ui.LightTheme())
+			ui.Column().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				dbview.View(state, opts)
+			})
+		}, 1160, 740)
+		tt.SetLocale("zh-Hans")
+		tt.Frame()
+
+		recA := st.RecordByPath("复制看板/a.md")
+		if recA == nil {
+			t.Fatal("missing record 复制看板/a.md")
+		}
+		cardInfo, ok := tt.AccessByRole(ui.RoleListItem, recA.Title)
+		if !ok {
+			t.Fatalf("missing board card %q, access=%v", recA.Title, tt.AccessAll())
+		}
+
+		// 1. Right-click context menu -> 复制标题.
+		tt.SetClipboard("stale-clipboard")
+		tt.RightClickAt(ui.Point{X: cardInfo.Bounds.X + cardInfo.Bounds.W/2, Y: cardInfo.Bounds.Y + cardInfo.Bounds.H/2})
+		tt.Frame()
+		if err := tt.Click("复制标题"); err != nil {
+			t.Fatalf("click 复制标题 failed: %v", err)
+		}
+		tt.Frame()
+		if got := tt.Clipboard(); got != recA.Title {
+			t.Fatalf("context menu copy got %q, want %q", got, recA.Title)
+		}
+		if len(notices) != 1 || notices[0] != "已复制标题" {
+			t.Fatalf("expected notify 已复制标题, got %v", notices)
+		}
+
+		// 2. Focused card Cmd+C copies title.
+		tt.SetClipboard("before-shortcut")
+		if err := tt.Focus(recA.Title); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Key(ui.Cmd, ui.KeyC)
+		tt.Frame()
+		if got := tt.Clipboard(); got != recA.Title {
+			t.Fatalf("Cmd+C copy got %q, want %q", got, recA.Title)
+		}
+		if len(notices) != 2 || notices[1] != "已复制标题" {
+			t.Fatalf("expected second notify 已复制标题, got %v", notices)
+		}
+
+		// 3. Inline title editing ignores card-level Cmd+C and preserves editor selection copy.
+		if !readOnly {
+			tp := st.Database().TitleProperty()
+			state.StartEditCell(recA.ID, tp.ID, recA.Title)
+			tt.Frame()
+			if !tt.Focused(tp.Name) {
+				if err := tt.Focus(tp.Name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tt.SetClipboard("during-inline-edit")
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Type("新标题草稿")
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Key(ui.Cmd, ui.KeyC)
+			tt.Frame()
+			if len(notices) != 2 {
+				t.Fatalf("expected card-level Cmd+C suppressed during inline edit, got notices=%v", notices)
+			}
+			if got := tt.Clipboard(); got != "新标题草稿" {
+				t.Fatalf("expected inline input Cmd+C to copy edited text, got %q", got)
+			}
+			state.CancelEdit()
+			tt.Frame()
+		}
+
+		// 4. Empty title does not overwrite clipboard or emit notify.
+		tt.SetClipboard("keep-clipboard")
+		emptyCard, ok := tt.AccessByRole(ui.RoleListItem, "未命名")
+		if !ok {
+			t.Fatalf("missing empty title card, access=%v", tt.AccessAll())
+		}
+		// Force empty record title in store without triggering full reload before focusing.
+		st.Record(emptyRec.ID).Title = ""
+		tt.ClickAt(ui.Point{X: emptyCard.Bounds.X + emptyCard.Bounds.W/2, Y: emptyCard.Bounds.Y + emptyCard.Bounds.H/2})
+		tt.Frame()
+		tt.Key(ui.Cmd, ui.KeyC)
+		tt.Frame()
+		if got := tt.Clipboard(); got != "keep-clipboard" {
+			t.Fatalf("empty title must not overwrite clipboard, got %q", got)
+		}
+		if len(notices) != 2 {
+			t.Fatalf("empty title must not notify, got %v", notices)
+		}
+	}
+
+	t.Run("editable", func(t *testing.T) { runCase(t, false) })
+	t.Run("readonly", func(t *testing.T) { runCase(t, true) })
+}

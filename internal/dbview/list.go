@@ -223,7 +223,7 @@ func renderListRecordRow(
 
 	attachRecordContextMenu(row, st, rec, opts)
 
-	var consumedTitle, consumedProps bool
+	childClicked := new(bool)
 	row.Children(func() {
 		if !opts.ReadOnly && len(view.Sorts) == 0 {
 			grip := ui.Box().Key("lgrip").Style(s.Width(14), s.Height(22)).Style(s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorGrab))
@@ -233,14 +233,18 @@ func renderListRecordRow(
 		}
 
 		ui.Row().Key("lleft").Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center)).Children(func() {
-			consumedTitle = renderCardTitleRow(st, db, rec, true, false, opts, pal)
+			renderCardTitleRow(st, db, rec, true, false, opts, pal, childClicked)
 		})
 
-		consumedProps = renderCardProperties(st, rec, props, true, opts, pal)
+		renderCardProperties(st, rec, props, true, opts, pal, childClicked)
 	})
 
 	row.OnClick(func() {
-		if !consumedTitle && !consumedProps && opts.OnOpenRecord != nil {
+		if *childClicked {
+			*childClicked = false
+			return
+		}
+		if opts.OnOpenRecord != nil {
 			opts.OnOpenRecord(rec, resolveCardOpenMode(*view))
 		}
 	})

@@ -39,7 +39,9 @@ func (a *App) modelChanged() {
 // A detached document can be edited while the main window is hidden. Each
 // visible window can deliver an update to the shared model bindings.
 func (a *App) bindWindowModel(c *ui.Context, main bool) {
-	a.watchModel()
+	if a.modelRevision == nil {
+		a.modelRevision = ui.NewSignal(uint64(0))
+	}
 	if a.modelFrames == nil {
 		a.modelFrames = make(map[*ui.FrameLoop]bool)
 	}
@@ -48,7 +50,7 @@ func (a *App) bindWindowModel(c *ui.Context, main bool) {
 		return main && a.pager.spring != nil
 	})
 	a.modelFrames[loop] = true
-	a.observeModel(c.Root())
+	a.observeWindowInput(c.Root())
 	ui.OnCleanup(func() { delete(a.modelFrames, loop) })
 }
 
@@ -80,10 +82,47 @@ func (a *App) observeModel(el ui.Element) {
 	el.ObserveInput(func(ui.InputEvent) { a.modelChanged() })
 }
 
+func (a *App) hasActiveOverlay() bool {
+	return a.modalOrOverlayBlocksEsc() || a.qa.open || a.dbPeek.open || a.cleanupModal.open ||
+		a.assetsNameModal.open || a.gitChanges.open || a.mergeUI.open ||
+		a.dragGrab.active || a.dragSettle.active || a.moreMenuOpen || a.recording != ""
+}
+
+func (a *App) observeWindowInput(el ui.Element) {
+	el.ObserveInput(func(ev ui.InputEvent) {
+		if a.isDirectEditorTypingEvent(ev) {
+			return
+		}
+		a.modelChanged()
+	})
+}
+
+func (a *App) isDirectEditorTypingEvent(ev ui.InputEvent) bool {
+	switch ev.Kind {
+	case ui.InputText, ui.InputCompose:
+	case ui.InputKeyDown, ui.InputKeyUp:
+		if ev.Mods&(ui.Cmd|ui.Ctrl|ui.Alt) != 0 || ev.Key == ui.KeyEscape || ev.Key == ui.KeyTab {
+			return false
+		}
+	default:
+		return false
+	}
+	if a.doc == nil || a.doc.ed == nil || a.doc.source ||
+		a.doc.isDatabase() || a.doc.isWhiteboard() || a.doc.isPDF() || a.doc.isBook() ||
+		!a.doc.ed.Focused() || !a.doc.dirtyKnown || !a.doc.dirtyNow ||
+		len(a.state.Bookmarks) > 0 || a.doc.ed.ByteLen() < footerLong {
+		return false
+	}
+	return !a.hasActiveOverlay()
+}
+
 // wakeModelAfter coalesces work that depends on the window clock. Each
 // pass rechecks current documents and preferences before saving or syncing.
 func (a *App) wakeModelAfter(d time.Duration) {
-	c := ui.Current()
+	c := a.mainCtx
+	if c == nil {
+		c = ui.Current()
+	}
 	due := c.Now().Add(d)
 	if a.cancelMaintenance != nil {
 		if !due.Before(a.nextMaintenance) {

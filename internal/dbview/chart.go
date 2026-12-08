@@ -180,7 +180,7 @@ func renderChartSubToolbar(
 				cand := k
 				active := cfg.Kind == cand.id
 				btn := ui.ButtonBase().Key("ck:"+cand.id).Style(style.Height(25), style.Padding(0, 10), style.Radius(7), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Background(style.Transparent), style.TextColor(pal.Text), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true})).Focusable().
-					Role(ui.RoleTab).Selected(active).Label(cand.label)
+					Role(ui.RoleTab).AccessSelected(active).Label(cand.label)
 
 				if !active {
 					btn.Style(style.Hover(style.Background(pal.RowHover)))

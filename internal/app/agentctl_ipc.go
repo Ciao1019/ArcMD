@@ -250,6 +250,7 @@ func (a *App) invokeOnMain(ctx context.Context, fn func() (any, error)) (any, er
 				return
 			}
 			v, err := fn()
+			a.modelChanged()
 			done <- outcome{val: v, err: err}
 		})
 		select {

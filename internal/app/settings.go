@@ -190,7 +190,7 @@ func (a *App) settingsView() {
 								for _, tab := range grp.items {
 									on := a.settingsTab == tab.id
 									row := ui.Row().Key("settings-tab-"+tab.id).Style(style.Height(36), style.Padding(0, 10, 0, 6), style.Gap(9), style.Radius(10), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().
-										Role(ui.RoleTab).Label(tab.label).Selected(on)
+										Role(ui.RoleTab).Label(tab.label).AccessSelected(on)
 									switch {
 									case on:
 										row.Style(style.Background(pal.navActiveBg))
@@ -278,9 +278,11 @@ func (a *App) settingsView() {
 											Tooltip(i18n.T("将标题 1–6 设为 ⌘1–⌘6（切换空间仍可用 ⌃1–⌃9）")).OnClick(func() {
 											a.applyTyporaHeadings()
 										})
-										settingsBtn(pal, "keys-reset-all", i18n.T("全部恢复默认"), sbtnSecondary, a.prefs == nil || len(a.prefs.Keys) == 0).OnClick(func() {
-											a.resetKeys("")
-											a.recording = ""
+										ui.DynamicOn(func() bool { a.watchModel(); return a.prefs == nil || len(a.prefs.Keys) == 0 }, func(dis bool) {
+											settingsBtn(pal, "keys-reset-all", i18n.T("全部恢复默认"), sbtnSecondary, dis).OnClick(func() {
+												a.resetKeys("")
+												a.recording = ""
+											})
 										})
 									case tabAI:
 										ui.DynamicOn(func() string {
@@ -332,7 +334,7 @@ func (a *App) settingsView() {
 											}
 											modelView(a, func() appearance { return appearance{a.optionsRevision, a.styleCfg.active, a.paperDark} }, func() { a.settingsAppearance(pal) })
 										case tabSpaces:
-											a.settingsSpaces(pal)
+											modelView(a, a.settingsSpacesKey, func() { a.settingsSpaces(pal) })
 										case tabShortcuts:
 											a.settingsShortcuts(pal)
 										case tabAI:
@@ -466,7 +468,8 @@ func settingsBtn(pal settingsLook, key, label string, variant int, disabled bool
 // settingsMenuBtn renders a sculpted tactile dropdown trigger matching sbtnSecondary.
 func (a *App) settingsMenuBtn(pal settingsLook, key, label string, build func(m *editor.PopupMenu)) ui.Element {
 	const r float32 = 8.5
-	b := ui.ButtonBase().Key(key).Style(style.Height(32), style.Padding(0, 10, 0, 12), style.Radius(r), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.NoShrink(true)).Focusable().Role(ui.RoleButton).Label(label)
+	b := a.menuButton(build)
+	b.Key(key).Style(style.Height(32), style.Padding(0, 10, 0, 12), style.Radius(r), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.NoShrink(true)).Label(label)
 	b.Style(style.Shadow(style.BoxShadow{Y: 1, Blur: 2.5, Color: pal.btnShadow}), style.Pressed(style.Shadow(style.BoxShadow{})))
 	paintSecondaryButton(b, pal, r, false)
 	b.Children(func() {
@@ -477,7 +480,7 @@ func (a *App) settingsMenuBtn(pal settingsLook, key, label string, build func(m 
 			ui.Icon(iconChevronDown).Style(style.FontSize(13), style.TextColor(pal.muted))
 		})
 	})
-	return a.menuButton(b, build)
+	return b
 }
 
 // settingsInputStyle gives Settings text inputs a crisp white/recessed surface
@@ -764,6 +767,12 @@ func (a *App) settingsGeneral(pal settingsLook) {
 		a.savePrefs()
 	})
 	settingsDivider(pal)
+	codeAutoFormat := !a.prefs.NoCodeAutoFormat
+	settingsToggleRow(pal, "code-auto-format", i18n.T("粘贴代码时自动格式化"), i18n.T("根据代码块语言自动整理缩进与排版；按住 Shift 粘贴保持原文。"), &codeAutoFormat, func() {
+		a.prefs.NoCodeAutoFormat = !codeAutoFormat
+		a.savePrefs()
+	})
+	settingsDivider(pal)
 	a.compactHeightRow(pal, "code-max-h", i18n.T("代码块最大高度"), i18n.T("超出高度时折叠并支持块内滚动，可随时展开完整代码。"),
 		[]float32{0, 300, 480, 640}, &a.prefs.CodeMaxHeight, &a.codeMaxHBuf, &a.codeMaxHSynced)
 	settingsDivider(pal)
@@ -807,13 +816,6 @@ func (a *App) compactHeightRow(pal settingsLook, key, label, note string, preset
 		*synced = *current
 	}
 
-	at := len(presets) // custom
-	for i, p := range presets {
-		if *current == p {
-			at = i
-			break
-		}
-	}
 	segLabels := make([]string, 0, len(presets)+1)
 	for _, p := range presets {
 		if p == 0 {
@@ -860,6 +862,12 @@ func (a *App) compactHeightRow(pal settingsLook, key, label, note string, preset
 					}
 				}
 				value := ui.NewSignal(*buf)
+				ui.Watch(func() float32 { a.watchModel(); return *current }, func(v, _ float32) {
+					f := formatHeightSetting(v)
+					*buf = f
+					*synced = v
+					value.Set(f)
+				})
 				input := uimenu.BoundTextInput(value)
 				finish := func() { *buf = value.Peek(); commit(); value.Set(*buf) }
 				input.OnSubmit(finish).OnFocus(func(focused bool) {
@@ -872,21 +880,28 @@ func (a *App) compactHeightRow(pal settingsLook, key, label, note string, preset
 				ui.Text("px").Style(style.FontSize(12), style.TextColor(pal.muted))
 			})
 		})
-		settingsSegmented(pal, "choice", label, &at, segLabels...).Style(style.AlignSelf(style.Start)).OnChange(func() {
-			var next float32
-			if at < len(presets) {
-				next = presets[at]
-			} else {
-				if *current > 0 {
-					next = *current
+		ui.DynamicOn(func() float32 { a.watchModel(); return *current }, func(cur float32) {
+			curAt := len(presets)
+			for i, p := range presets {
+				if cur == p {
+					curAt = i
+					break
+				}
+			}
+			settingsSegmented(pal, "choice", label, &curAt, segLabels...).Style(style.AlignSelf(style.Start)).OnChange(func() {
+				var next float32
+				if curAt < len(presets) {
+					next = presets[curAt]
+				} else if cur > 0 {
+					next = cur
 				} else {
 					next = 400
 				}
-			}
-			*current = next
-			*buf = formatHeightSetting(next)
-			*synced = next
-			a.savePrefs()
+				*current = next
+				*buf = formatHeightSetting(next)
+				*synced = next
+				a.savePrefs()
+			})
 		})
 	})
 }
@@ -1141,6 +1156,18 @@ func toggleRow(key, label, note string, on *bool, changed func()) {
 	})
 }
 
+func (a *App) settingsSpacesKey() string {
+	var b strings.Builder
+	active := a.state.ActiveSpace()
+	for _, sp := range a.state.Spaces {
+		isActive := active != nil && active.ID == sp.ID
+		offline := !sp.IsExternal() && ((isActive && a.treeErr != nil) || a.settingsSpaceOffline[sp.ID])
+		fmt.Fprintf(&b, "%s|%s|%s|%s|%s|%v|%v|%v;", sp.ID, sp.Name, sp.Root, sp.Icon, sp.Symbol, isActive, sp.ExternalHistory, offline)
+	}
+	fmt.Fprintf(&b, "|%v|%d", a.look.systemDark, a.regularSpaceCount())
+	return b.String()
+}
+
 func (a *App) settingsSpaces(pal settingsLook) {
 	settingsLead(pal, i18n.T("从 ArcMD 移除空间只删除记录，不会删除文件夹。"))
 	active := a.state.ActiveSpace()
@@ -1227,15 +1254,16 @@ func (a *App) settingsSpaces(pal settingsLook) {
 func (a *App) settingsUpdates(pal settingsLook) {
 	settingsSection(pal, i18n.T("更新"), "")
 	auto := !a.prefs.NoAutoUpdate
-	settingsToggleRow(pal, "auto-update", i18n.T("自动更新 ArcMD"), i18n.T("在后台下载新版本，重新启动后安装。关闭后只提示有新版本。"), &auto, nil)
-	if auto == a.prefs.NoAutoUpdate {
+	settingsToggleRow(pal, "auto-update", i18n.T("自动更新 ArcMD"), i18n.T("在后台下载新版本，重新启动后安装。关闭后只提示有新版本。"), &auto, func() {
 		a.toggleAutoUpdate()
-	}
+	})
 	settingsDivider(pal)
 	ui.Row().Key("check").Style(style.Padding(14, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2.5)).Children(func() {
 			ui.Text(i18n.T("当前版本 ")+Version).Style(style.FontSize(13.5), style.FontWeight(500), style.TextColor(pal.text))
-			ui.Text(a.updateSummary()).Style(style.FontSize(12), style.TextColor(pal.muted))
+			ui.DynamicOn(func() string { a.watchModel(); return a.updateSummary() }, func(summary string) {
+				ui.Text(summary).Style(style.FontSize(12), style.TextColor(pal.muted))
+			})
 		})
 		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			settingsBtn(pal, "whats-new", i18n.T("更新日志"), sbtnSecondary, false).OnClick(func() {

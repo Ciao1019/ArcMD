@@ -166,7 +166,7 @@ func renderFeedCard(
 	applyCardHoverLift(card, false)
 	attachRecordContextMenu(card, st, rec, opts)
 
-	var consumedTitle, consumedProps bool
+	childClicked := new(bool)
 	card.Children(func() {
 		// Header meta row: timestamp + status badge.
 		dateStr := ""
@@ -207,7 +207,7 @@ func renderFeedCard(
 		}
 
 		// Title.
-		consumedTitle = renderCardTitleRow(st, db, rec, true, true, opts, pal)
+		renderCardTitleRow(st, db, rec, true, true, opts, pal, childClicked)
 
 		// Optional Cover thumbnail when the record specifies an image.
 		if fcfg.ShowImage && rec.Cover != "" && opts.LoadImage != nil {
@@ -236,12 +236,16 @@ func renderFeedCard(
 
 		// Property pills / quick checkbox footer.
 		if len(cardProps) > 0 {
-			consumedProps = renderCardProperties(st, rec, cardProps, true, opts, pal)
+			renderCardProperties(st, rec, cardProps, true, opts, pal, childClicked)
 		}
 	})
 
 	card.OnClick(func() {
-		if !consumedTitle && !consumedProps && opts.OnOpenRecord != nil {
+		if *childClicked {
+			*childClicked = false
+			return
+		}
+		if opts.OnOpenRecord != nil {
 			opts.OnOpenRecord(rec, resolveCardOpenMode(view))
 		}
 	})

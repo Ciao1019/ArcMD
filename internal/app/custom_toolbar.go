@@ -359,9 +359,7 @@ func (a *App) customToolbarCorner(d *document, cardWidth float32) {
 		}
 		if maxInline < len(items) {
 			rest := items[maxInline:]
-			more := iconButton("quick-overflow", iconChevronsRight, i18n.T("更多快捷工具"), i18n.T("更多快捷工具"), false).Role(ui.RoleMenuButton)
-			a.contextMenu(more, a.customToolbarContextMenu)
-			a.menuButton(more, func(m *editor.PopupMenu) {
+			more := a.iconMenuButton("quick-overflow", iconChevronsRight, i18n.T("更多快捷工具"), i18n.T("更多快捷工具"), false, func(m *editor.PopupMenu) {
 				for _, id := range rest {
 					def, ok := toolbarItemByID[id]
 					if !ok {
@@ -386,6 +384,7 @@ func (a *App) customToolbarCorner(d *document, cardWidth float32) {
 					a.openCustomToolbar()
 				})
 			})
+			a.contextMenu(more, a.customToolbarContextMenu)
 		}
 		if !d.source {
 			ui.Box().Style(s.Width(1), s.Height(14)).Style(s.Margin(0, 3), s.Background(separator(t)))

@@ -242,6 +242,7 @@ func TestDarkThemeKnobMatchesRenderedChrome(t *testing.T) {
 
 	// Lowering intensity in dark mode should visibly change both the chrome and the knob.
 	a.spaceForm.theme.Intensity = 0.05
+	a.modelChanged()
 	settle(tt)
 	gotLow, wantLow := sampleKnob()
 	if wantLow == wantHigh {

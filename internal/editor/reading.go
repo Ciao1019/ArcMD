@@ -20,7 +20,8 @@ func (e *Editor) SetReadOnly(on bool) {
 	if e.contextOpen != nil {
 		e.contextOpen.Set(false)
 	}
-	e.slashOpen, e.linkOpen, e.menuOpen, e.ctxMenuOpen, e.colorOpen, e.langOpen = false, false, false, false, false, false
+	e.slashOpen, e.linkOpen, e.menuOpen, e.ctxMenuOpen, e.colorOpen = false, false, false, false, false
+	e.closeLangPicker()
 	e.cellFillOpen, e.annotatePanel = false, false
 	e.selTurnOpen, e.selAlignOpen = false, false
 	e.find.replace = false
@@ -32,10 +33,10 @@ func (e *Editor) SetReadOnly(on bool) {
 	e.imageResize = imageResize{}
 	e.imageCaptionID = ""
 	e.closeHeader()
-	if e.mount != nil {
-		e.mount.applyOptions()
-		e.invalidate()
+	for m := range e.mounts {
+		m.applyOptions()
 	}
+	e.invalidate()
 }
 
 func (e *Editor) InsertInlineMath() {

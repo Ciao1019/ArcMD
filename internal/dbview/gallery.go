@@ -35,35 +35,38 @@ func galleryView(
 	scroller := ui.ScrollView().Key("gallery-scroll").TrackScroll(st.GalleryScroll).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
 	padX := float32(22)
 	gap := float32(14)
-	measuredW := scroller.LayoutBounds().W
-	availW := measuredW - 2*padX
-	if availW <= 120 {
-		availW = 860
-	}
-	cols := max(1, int((availW+gap)/(minCardW+gap)))
-	cardW := (availW - float32(cols-1)*gap) / float32(cols)
 	props := visibleNonTitleProps(db, &view)
-	animatePos := measuredW > 120
+	size := scroller.Size()
 
 	scroller.Children(func() {
-		ui.Column().Key("gallery-body").Style(s.Padding(14, padX, 24, padX), s.Gap(16)).Children(func() {
-			if len(res.Groups) == 0 {
-				renderGalleryGrid(st, &view, db, res, res.Rows, cols, cardW, coverH, gap, animatePos, gcfg, props, "", database.EmptyValue(), opts, pal)
-				return
+		ui.DynamicOn(func() float32 { return size.Get().Width }, func(measuredW float32) {
+			availW := measuredW - 2*padX
+			if availW <= 120 {
+				availW = 860
 			}
-			for i := range res.Groups {
-				g := res.Groups[i]
-				ui.Column().Key("gg:" + g.Key).Style(s.Gap(10)).Children(func() {
-					renderGalleryGroupHeader(st, &view, db, g, opts, pal)
-					if !g.Collapsed {
-						gPropID := ""
-						if view.Group != nil {
-							gPropID = view.Group.PropertyID
+			cols := max(1, int((availW+gap)/(minCardW+gap)))
+			cardW := (availW - float32(cols-1)*gap) / float32(cols)
+			animatePos := measuredW > 120
+
+			ui.Column().Key("gallery-body").Style(s.Padding(14, padX, 24, padX), s.Gap(16)).Children(func() {
+				if len(res.Groups) == 0 {
+					renderGalleryGrid(st, &view, db, res, res.Rows, cols, cardW, coverH, gap, animatePos, gcfg, props, "", database.EmptyValue(), opts, pal)
+					return
+				}
+				for i := range res.Groups {
+					g := res.Groups[i]
+					ui.Column().Key("gg:" + g.Key).Style(s.Gap(10)).Children(func() {
+						renderGalleryGroupHeader(st, &view, db, g, opts, pal)
+						if !g.Collapsed {
+							gPropID := ""
+							if view.Group != nil {
+								gPropID = view.Group.PropertyID
+							}
+							renderGalleryGrid(st, &view, db, res, g.Rows, cols, cardW, coverH, gap, animatePos, gcfg, props, gPropID, g.Value, opts, pal)
 						}
-						renderGalleryGrid(st, &view, db, res, g.Rows, cols, cardW, coverH, gap, animatePos, gcfg, props, gPropID, g.Value, opts, pal)
-					}
-				})
-			}
+					})
+				}
+			})
 		})
 	})
 }
@@ -229,17 +232,21 @@ func renderGalleryCard(
 
 	attachRecordContextMenu(card, st, rec, opts)
 
-	var consumedTitle, consumedProps bool
+	childClicked := new(bool)
 	card.Children(func() {
 		renderCardPreview(db, rec, gcfg.CoverSource, gcfg.FitImage, coverH, true, opts, pal)
 		ui.Column().Key("gcard-body").Style(s.Padding(10, 12), s.Gap(6), s.MinWidth(0)).Children(func() {
-			consumedTitle = renderCardTitleRow(st, db, rec, gcfg.ShowIcon, true, opts, pal)
-			consumedProps = renderCardProperties(st, rec, props, false, opts, pal)
+			renderCardTitleRow(st, db, rec, gcfg.ShowIcon, true, opts, pal, childClicked)
+			renderCardProperties(st, rec, props, false, opts, pal, childClicked)
 		})
 	})
 
 	card.OnClick(func() {
-		if !consumedTitle && !consumedProps && opts.OnOpenRecord != nil {
+		if *childClicked {
+			*childClicked = false
+			return
+		}
+		if opts.OnOpenRecord != nil {
 			opts.OnOpenRecord(rec, resolveCardOpenMode(*view))
 		}
 	})

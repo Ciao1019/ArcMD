@@ -1786,3 +1786,37 @@ func TestPaintSceneFitCacheReuse(t *testing.T) {
 		t.Fatalf("expected stable pathCache size (%d vs %d)", firstPaths, secondPaths)
 	}
 }
+
+func TestBoardCanvasNativeEditCommands(t *testing.T) {
+	scene := whiteboard.NewScene()
+	el := whiteboard.NewElement(whiteboard.KindRectangle, 100, 100, 120, 80)
+	el.ID = "cmd-rect"
+	scene.Elements = append(scene.Elements, el)
+	b := NewBoard(scene)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		BoardView(b, BoardOptions{Theme: c.Theme()})
+	}, 900, 600)
+	b.Focus()
+	tt.Frame()
+	tt.Frame()
+
+	if !tt.Command("selectAll") {
+		t.Fatal("selectAll Command failed on board canvas")
+	}
+	if !b.Selected["cmd-rect"] {
+		t.Fatalf("expected cmd-rect selected after selectAll Command, got %+v", b.Selected)
+	}
+	if !tt.Command("copy") || !strings.Contains(tt.Clipboard(), "cmd-rect") {
+		t.Fatalf("copy Command failed: clip=%q", tt.Clipboard())
+	}
+	if !tt.Command("delete") || len(b.Scene.Elements) != 0 {
+		t.Fatalf("delete Command failed: elements=%d", len(b.Scene.Elements))
+	}
+	if !tt.Command("undo") || len(b.Scene.Elements) != 1 {
+		t.Fatalf("undo Command failed: elements=%d", len(b.Scene.Elements))
+	}
+	if !tt.Command("redo") || len(b.Scene.Elements) != 0 {
+		t.Fatalf("redo Command failed: elements=%d", len(b.Scene.Elements))
+	}
+}

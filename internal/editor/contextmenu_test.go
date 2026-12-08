@@ -913,10 +913,10 @@ func TestSelectionBarDropdownMenusStayOpenAndRestoreFocus(t *testing.T) {
 }
 
 func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
-	// Checks that a rendered selected accent capsule contains both strong accent
-	// background pixels and bright contrasting glyph pixels (guarding against any
-	// overlay pill covering white text/icons).
-	assertAccentCapsuleLegible := func(t *testing.T, tt *ui.Tester, label string) {
+	// Checks that a rendered selected neutral capsule contains both neutral gray
+	// capsule background pixels and contrasting glyph pixels (guarding against
+	// any overlay pill covering text/icons or reverting to blue accent).
+	assertAccentCapsuleLegible := func(t *testing.T, tt *ui.Tester, dark bool, label string) {
 		t.Helper()
 		r, ok := tt.Find(label)
 		if !ok {
@@ -928,21 +928,37 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 		y0 := max(b.Min.Y, int(r.Y)+2)
 		x1 := min(b.Max.X, int(r.X+r.W)-2)
 		y1 := min(b.Max.Y, int(r.Y+r.H)-2)
-		var accentPx, brightPx int
+		abs := func(a, b uint32) uint32 {
+			if a > b {
+				return a - b
+			}
+			return b - a
+		}
+		var capsulePx, inkPx int
 		for y := y0; y < y1; y++ {
 			for x := x0; x < x1; x++ {
 				cr, cg, cb, _ := img.At(x, y).RGBA()
 				r8, g8, b8 := cr>>8, cg>>8, cb>>8
-				if b8 > 180 && b8 > r8+60 {
-					accentPx++
-				}
-				if r8 > 220 && g8 > 220 && b8 > 220 {
-					brightPx++
+				isNeutral := abs(r8, g8) <= 10 && abs(g8, b8) <= 10 && abs(r8, b8) <= 10
+				if dark {
+					if isNeutral && r8 >= 56 && r8 <= 115 {
+						capsulePx++
+					}
+					if r8 > 200 && g8 > 200 && b8 > 200 {
+						inkPx++
+					}
+				} else {
+					if isNeutral && r8 >= 210 && r8 <= 242 {
+						capsulePx++
+					}
+					if r8 < 100 && g8 < 100 && b8 < 100 {
+						inkPx++
+					}
 				}
 			}
 		}
-		if accentPx < 40 || brightPx < 12 {
-			t.Fatalf("%q selected capsule legibility check failed in %+v: accentPx=%d brightPx=%d", label, r, accentPx, brightPx)
+		if capsulePx < 40 || inkPx < 12 {
+			t.Fatalf("dark=%v %q selected capsule legibility check failed in %+v: capsulePx=%d inkPx=%d", dark, label, r, capsulePx, inkPx)
 		}
 	}
 
@@ -985,7 +1001,7 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 			tt.Advance(150 * time.Millisecond)
 			tt.Key(0, ui.KeyRight)
 			tt.Advance(150 * time.Millisecond)
-			assertAccentCapsuleLegible(t, tt, "二级标题")
+			assertAccentCapsuleLegible(t, tt, dark, "二级标题")
 			entries := e.slashEntries()
 			for e.slashIndex < len(entries)-1 && entries[e.slashIndex].item.name != "表格" {
 				tt.Key(0, ui.KeyDown)
@@ -994,7 +1010,7 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 			if entries[e.slashIndex].item.name != "表格" {
 				t.Fatalf("failed to navigate to 表格, stopped at %q", entries[e.slashIndex].item.name)
 			}
-			assertAccentCapsuleLegible(t, tt, "表格")
+			assertAccentCapsuleLegible(t, tt, dark, "表格")
 			tt.Key(0, ui.KeyEnter)
 			tt.Frame()
 			if e.slashOpen || e.Doc.Blocks[len(e.Doc.Blocks)-1].Kind != "table" {
@@ -1007,7 +1023,7 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 			tt.Key(0, ui.KeyUp)
 			tt.Type("[[")
 			tt.Advance(150 * time.Millisecond)
-			assertAccentCapsuleLegible(t, tt, "链接到 Project Plan")
+			assertAccentCapsuleLegible(t, tt, dark, "链接到 Project Plan")
 			tt.Key(0, ui.KeyEnter)
 			tt.Frame()
 			if e.wiki.open || !strings.Contains(e.Text(), "[[Project Plan]]") {
@@ -1017,7 +1033,7 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 			// 3. Mention/emoji completion menu: selected row shows accent capsule + legible white text.
 			tt.Type(" :sp")
 			tt.Advance(150 * time.Millisecond)
-			assertAccentCapsuleLegible(t, tt, ":sparkles:")
+			assertAccentCapsuleLegible(t, tt, dark, ":sparkles:")
 			tt.Key(0, ui.KeyEnter)
 			tt.Frame()
 			if e.complete.open || !strings.Contains(e.Text(), "✨") {
@@ -1032,7 +1048,7 @@ func TestGlassOverlayMenusPixelLegibilityAndInteractions(t *testing.T) {
 			e.OpenBlockMenu(firstID, "indent")
 			tt.Frame()
 			tt.Advance(150 * time.Millisecond)
-			assertAccentCapsuleLegible(t, tt, "缩进和对齐")
+			assertAccentCapsuleLegible(t, tt, dark, "缩进和对齐")
 			if err := tt.Click("居中对齐"); err != nil {
 				t.Fatalf("click 居中对齐 in glass block side menu: %v", err)
 			}
@@ -1243,5 +1259,53 @@ func TestSlashMenuRightClickStyleAndSubmenus(t *testing.T) {
 	}
 	if imgRow.X < 0 || imgRow.X+imgRow.W > 380 || imgRow.Y < 0 || imgRow.Y+imgRow.H > 500 {
 		t.Fatalf("submenu item clipped out of 380x500 window: %+v", imgRow)
+	}
+}
+
+func TestGlassContextMenuRightClickMovesCaretAndPreservesSelection(t *testing.T) {
+	e := New("First line\n\nMiddle spacer\n\nAnother spacer\n\nSixth paragraph target")
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: c.Size().Get().Width, Theme: c.Theme()})
+	}, 900, 620)
+	focus(e, tt)
+
+	// Start with collapsed caret at offset 0 on First line.
+	e.SetSelection(0, 0)
+	tt.Frame()
+
+	lastBlock := e.Doc.Blocks[len(e.Doc.Blocks)-1]
+	targetLeaf, _ := e.Engine.LeafByID(lastBlock.ID)
+	targetIdx := targetLeaf.Start + ui.UTF16Len("Sixth ")
+	targetRect, _, ok := e.BoundsForRange(ui.TextInputRange{Start: targetIdx, End: targetIdx})
+	if !ok {
+		t.Fatal("missing bounds for target paragraph")
+	}
+
+	// Right-click moves collapsed caret to the clicked paragraph before opening menu.
+	tt.RightClickAt(ui.Point{X: targetRect.X + 4, Y: targetRect.Y + targetRect.H/2})
+	if !e.ctxMenuOpen {
+		t.Fatal("expected context menu to open")
+	}
+	if e.Anchor != e.Caret || e.Caret < targetLeaf.Start {
+		t.Fatalf("expected right-click to move collapsed caret into target paragraph (>= %d), got (%d, %d)", targetLeaf.Start, e.Anchor, e.Caret)
+	}
+
+	// Dismiss menu, establish a range selection on First line, then right-click far below:
+	// the non-empty selection must stay intact.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if e.ctxMenuOpen {
+		t.Fatal("expected Escape to close context menu")
+	}
+	selEnd := ui.UTF16Len("First")
+	e.SetSelection(0, selEnd)
+	tt.Frame()
+	tt.RightClickAt(ui.Point{X: targetRect.X + 4, Y: targetRect.Y + targetRect.H/2})
+	if !e.ctxMenuOpen {
+		t.Fatal("expected context menu to reopen")
+	}
+	if e.Anchor != 0 || e.Caret != selEnd {
+		t.Fatalf("expected non-empty selection (0, %d) to be preserved, got (%d, %d)", selEnd, e.Anchor, e.Caret)
 	}
 }

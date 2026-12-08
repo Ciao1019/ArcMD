@@ -194,6 +194,7 @@ func (e *Editor) pinPDFBlockPage(id string, page1Based int) {
 func (e *Editor) layoutPDFEmbed(r *row, o Options, gap float32) float32 {
 	b := r.leaf.Block
 	r.pdfEmbed = true
+	e.hasMediaEmbeds = true
 	browsing := !e.printing && e.pdfBrowsing == b.ID && e.pdfModalID != b.ID
 	r.pdfBrowsing = browsing
 	r.pdfErr = ""
@@ -489,7 +490,7 @@ func (e *Editor) pdfURLAtCurrentPage(id, rawURL string) string {
 func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 	c := ui.Current()
 	t := o.Theme
-	box := bounds()
+	box := ui.Untrack(bounds)
 	b := r.leaf.Block
 	id := b.ID
 
@@ -814,7 +815,7 @@ func (e *Editor) pdfModalView(o Options) {
 	h := min(float32(860), max(300, winH-44))
 	clean, pinned := ParsePDFURLPage(b.URL)
 
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		backdrop := ui.Box().Key("pdf-modal-bg").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(e.page.Scrim), s.Align(s.Center), s.Justify(s.Center)).Modal()
 		backdrop.OnClick(func() {
 			// Clicking outside panel closes modal cleanly.

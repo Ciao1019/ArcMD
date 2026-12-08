@@ -23,6 +23,7 @@ const styleConfigPollInterval = 1500 * time.Millisecond
 type styleConfigState struct {
 	loaded       bool
 	lastCheck    time.Time
+	cancelPoll   func()
 	portablePath string
 	loadedPath   string
 	modNano      int64
@@ -269,48 +270,92 @@ func (a *App) withMenuAccent(p editor.Page) editor.Page {
 	return p
 }
 
+func windowAwake(c *ui.Context) bool {
+	return c != nil && c.WindowActive().Peek() && !c.WindowHidden().Peek()
+}
+
+func (a *App) stopStyleConfigPoll() {
+	if a.styleCfg.cancelPoll != nil {
+		a.styleCfg.cancelPoll()
+		a.styleCfg.cancelPoll = nil
+	}
+}
+
+func (a *App) scheduleStyleConfigPoll(c *ui.Context, d time.Duration) {
+	if c == nil {
+		c = a.mainCtx
+	}
+	if c == nil || !windowAwake(c) {
+		a.stopStyleConfigPoll()
+		return
+	}
+	if a.styleCfg.portablePath == "" && a.userStyleConfigPath() == "" {
+		a.stopStyleConfigPoll()
+		return
+	}
+	if a.styleCfg.cancelPoll != nil {
+		return
+	}
+	a.styleCfg.cancelPoll = c.After(d, func() {
+		a.styleCfg.cancelPoll = nil
+		if !windowAwake(c) {
+			return
+		}
+		a.styleCfg.lastCheck = c.Now()
+		if _, changed := a.checkStyleConfigDetailed(false); changed {
+			a.modelChanged()
+		}
+		a.scheduleStyleConfigPoll(c, styleConfigPollInterval)
+	})
+}
+
 // styleConfigTick lazily loads style.json on the first frame and polls its
 // modification timestamp every 1500ms using c.Now() + c.After without goroutines.
 func (a *App) styleConfigTick() {
 	c := ui.Current()
 	if a.styleCfg.portablePath == "" && a.userStyleConfigPath() == "" {
+		a.stopStyleConfigPoll()
 		return
 	}
 	now := c.Now()
 	if !a.styleCfg.loaded {
 		a.styleCfg.loaded = true
 		a.styleCfg.lastCheck = now
-		a.checkStyleConfig(false)
-		a.wakeModelAfter(styleConfigPollInterval)
+		a.checkStyleConfigDetailed(false)
+	}
+	if !windowAwake(c) {
+		a.stopStyleConfigPoll()
 		return
 	}
 	if a.styleCfg.lastCheck.IsZero() {
 		a.styleCfg.lastCheck = now
-		a.wakeModelAfter(styleConfigPollInterval)
+	}
+	if a.styleCfg.cancelPoll != nil {
 		return
 	}
-	elapsed := now.Sub(a.styleCfg.lastCheck)
-	if elapsed >= styleConfigPollInterval {
-		a.styleCfg.lastCheck = now
-		a.checkStyleConfig(false)
-		a.wakeModelAfter(styleConfigPollInterval)
-		return
-	}
-	wait := styleConfigPollInterval - elapsed
+	wait := styleConfigPollInterval - now.Sub(a.styleCfg.lastCheck)
 	if wait <= 0 {
 		wait = styleConfigPollInterval
 	}
-	a.wakeModelAfter(wait)
+	a.scheduleStyleConfigPoll(c, wait)
 }
 
 func (a *App) checkStyleConfig(force bool) bool {
+	ok, _ := a.checkStyleConfigDetailed(force)
+	return ok
+}
+
+func (a *App) checkStyleConfigDetailed(force bool) (bool, bool) {
 	p := a.styleConfigPath()
 	if p == "" {
-		return true
+		return true, false
 	}
 	pathChanged := p != a.styleCfg.loadedPath
 	info, err := os.Lstat(p)
 	if errors.Is(err, os.ErrNotExist) || (err == nil && !info.Mode().IsRegular()) {
+		if !a.styleCfg.exists && a.styleCfg.active == nil && a.styleCfg.loadedPath == "" && a.styleCfg.errPath == "" {
+			return true, false
+		}
 		a.styleCfg.active = nil
 		a.styleCfg.mergedValid = false
 		a.styleCfg.loadedPath = ""
@@ -318,7 +363,7 @@ func (a *App) checkStyleConfig(force bool) bool {
 		a.styleCfg.modNano, a.styleCfg.size = 0, 0
 		a.styleCfg.errPath = ""
 		a.styleCfg.errModNano, a.styleCfg.errSize = 0, 0
-		return true
+		return true, true
 	}
 	if err != nil {
 		if pathChanged {
@@ -329,11 +374,11 @@ func (a *App) checkStyleConfig(force bool) bool {
 		if force {
 			a.notify("读取样式配置文件失败。%v", err)
 		}
-		return false
+		return false, pathChanged || force
 	}
 	modNano, size := info.ModTime().UnixNano(), info.Size()
 	if !force && !pathChanged && a.styleCfg.exists && modNano == a.styleCfg.modNano && size == a.styleCfg.size {
-		return a.styleCfg.errModNano == 0 && a.styleCfg.errSize == 0
+		return a.styleCfg.errModNano == 0 && a.styleCfg.errSize == 0, false
 	}
 	cfg, loadErr := prefs.LoadStyleFile(p)
 	a.styleCfg.loadedPath = p
@@ -344,18 +389,19 @@ func (a *App) checkStyleConfig(force bool) bool {
 			a.styleCfg.active = nil
 			a.styleCfg.mergedValid = false
 		}
-		if force || a.styleCfg.errPath != p || a.styleCfg.errModNano != modNano || a.styleCfg.errSize != size {
+		noticeEmitted := force || a.styleCfg.errPath != p || a.styleCfg.errModNano != modNano || a.styleCfg.errSize != size
+		if noticeEmitted {
 			a.styleCfg.errPath = p
 			a.styleCfg.errModNano, a.styleCfg.errSize = modNano, size
 			a.notify("样式配置文件 style.json 有误：%v", loadErr)
 		}
-		return false
+		return false, pathChanged || noticeEmitted
 	}
 	a.styleCfg.active = cfg
 	a.styleCfg.mergedValid = false
 	a.styleCfg.errPath = ""
 	a.styleCfg.errModNano, a.styleCfg.errSize = 0, 0
-	return true
+	return true, true
 }
 
 func (a *App) reloadStyleConfigAction() {

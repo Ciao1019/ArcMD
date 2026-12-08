@@ -80,3 +80,29 @@ func TestInlineInputContextMenuFocus(t *testing.T) {
 		t.Fatalf("after blur: draft %q, commits %d", draft, commits)
 	}
 }
+
+func TestInlineInputUnfocusedRightClickReturnsFocusAndCommits(t *testing.T) {
+	draft := "hello"
+	var commits int
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Gap(10)).Children(func() {
+			InlineInput(&draft, func() { commits++ }, func() { t.Error("unexpected cancellation") }, nil).Label("Title")
+			ui.Button("Other")
+		})
+	}, 400, 340)
+	tt.Frame()
+	// Right-click while unfocused -> focuses Title first, opens menu, Escape returns focus to Title.
+	if err := tt.RightClick("Title"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if !tt.Focused("Title") || commits != 0 {
+		t.Fatalf("expected Title focused after closing menu, focused=%v commits=%d", tt.Focused("Title"), commits)
+	}
+	if err := tt.Focus("Other"); err != nil {
+		t.Fatal(err)
+	}
+	if commits != 1 {
+		t.Fatalf("expected blur commit after moving focus away, commits=%d", commits)
+	}
+}

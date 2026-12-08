@@ -97,7 +97,7 @@ func (a *App) pageWidthButton(d *document) ui.Element {
 		icon = iconFoldHorizontal
 	}
 	tip := a.withKey(fmt.Sprintf(i18n.T("页面宽度：%s"), i18n.T(pageWidthLabel(a.prefs.Page))), "full-width")
-	b := iconButton("page-width", icon, i18n.T("页面宽度"), tip, false).Role(ui.RoleMenuButton)
+	b := a.iconMenuButton("page-width", icon, i18n.T("页面宽度"), tip, false, a.pageWidthMenu)
 	if a.prefs.Page == "wide" || a.prefs.Page == "full" {
 		if !a.inWindow(d) && a.split == nil {
 			b.Style(s.Background(glass(c.Theme())))
@@ -105,6 +105,5 @@ func (a *App) pageWidthButton(d *document) ui.Element {
 			b.Style(s.Background(s.Palette.Accent.Alpha(.14)))
 		}
 	}
-	a.menuButton(b, a.pageWidthMenu)
 	return b
 }

@@ -18,13 +18,21 @@ type editorMount struct {
 	cancel       func()
 }
 
-// SetOptions updates the mounted editor, preserving composition, focus and scroll.
+// SetOptions updates all mounted editor views, preserving composition, focus and scroll.
 func (e *Editor) SetOptions(o Options) {
-	if m := e.mount; m != nil {
+	if len(e.mounts) == 0 {
+		if m := e.mount; m != nil {
+			m.options = o
+			m.applyOptions()
+			e.invalidate()
+		}
+		return
+	}
+	for m := range e.mounts {
 		m.options = o
 		m.applyOptions()
-		e.invalidate()
 	}
+	e.invalidate()
 }
 
 // RefreshResources rechecks embedded content after a source note or asset changes.
@@ -43,45 +51,82 @@ func (e *Editor) bindView() *editorMount {
 	m := &editorMount{revision: ui.NewSignal(uint64(0))}
 	m.next = ui.OnFrame(func(ui.Frame) bool { m.revision.Set(m.revision.Peek() + 1); return false })
 	m.next.Stop()
+	if e.mounts == nil {
+		e.mounts = make(map[*editorMount]bool)
+	}
+	e.mounts[m] = true
 	e.mount = m
 	ui.OnCleanup(func() {
 		if m.cancel != nil {
 			m.cancel()
 		}
+		delete(e.mounts, m)
 		if e.mount == m {
 			e.mount = nil
+			for other := range e.mounts {
+				e.mount = other
+				break
+			}
 		}
 	})
 	return m
 }
 
 func (e *Editor) invalidate() {
-	if m := e.mount; m != nil {
+	if len(e.mounts) == 0 {
+		if m := e.mount; m != nil {
+			m.next.Start()
+		}
+		return
+	}
+	for m := range e.mounts {
 		m.next.Start()
+	}
+}
+
+func (e *Editor) repaintSurfaces() {
+	if len(e.mounts) == 0 {
+		if m := e.mount; m != nil && m.surface.Valid() {
+			m.surface.Repaint()
+		}
+		return
+	}
+	for m := range e.mounts {
+		if m.surface.Valid() {
+			m.surface.Repaint()
+		}
 	}
 }
 
 // Schedule one update at the earliest requested deadline. Re-reading a layout
 // before that deadline should not enqueue another timer.
 func (e *Editor) updateAfter(d time.Duration) {
-	m := e.mount
-	if m == nil {
-		return
-	}
 	if d <= 0 {
-		m.next.Start()
+		e.invalidate()
 		return
 	}
 	c := ui.Current()
-	due := c.Now().Add(d)
-	if m.cancel != nil {
-		if !due.Before(m.due) {
+	scheduleMount := func(m *editorMount) {
+		if m == nil {
 			return
 		}
-		m.cancel()
+		due := c.Now().Add(d)
+		if m.cancel != nil {
+			if !due.Before(m.due) {
+				return
+			}
+			m.cancel()
+		}
+		m.due = due
+		m.cancel = c.After(d, func() { m.cancel = nil; m.next.Start() })
 	}
-	m.due = due
-	m.cancel = c.After(d, func() { m.cancel = nil; e.invalidate() })
+	if len(e.mounts) == 0 {
+		scheduleMount(e.mount)
+		return
+	}
+	for m := range e.mounts {
+		scheduleMount(m)
+	}
 }
 
 // SetTextSelection implements the optional native selection protocol in UTF-16.

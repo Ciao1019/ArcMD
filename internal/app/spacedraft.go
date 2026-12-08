@@ -60,21 +60,28 @@ func (a *App) spaceDraft(f *spaceForm) {
 
 		tile(ui.Row().Key("space-form-header"), false).Style(s.Padding(0, 6)).Style(s.Gap(6)).Style(s.Align(s.Center)).Children(func() {
 			icon := ui.Box().Key("space-icon").Style(s.Width(26), s.Height(26)).Style(s.NoShrink(true), s.Radius(7), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
-				Focusable().Role(ui.RolePopUpButton).Label(i18n.T("空间图标")).Tooltip(i18n.T("选择图标")).Expanded(f.iconsOpen)
-			icon.Style(s.Hover(s.Background(hoverFill(t))))
-			if f.iconsOpen {
-				icon.Style(s.Background(hoverFill(t)))
-			}
-			empty := f.icon == "" && f.symbol == ""
-			if empty {
-				icon.Draw(func(p *ui.Painter, r ui.Rect) {
+				Focusable().Role(ui.RolePopUpButton).Label(i18n.T("空间图标")).Tooltip(i18n.T("选择图标")).Expanded(func() bool { a.watchModel(); return f.iconsOpen })
+			icon.Style(s.Dynamic(func() s.Attr {
+				a.watchModel()
+				if f.iconsOpen {
+					return s.Background(hoverFill(ui.Current().Theme()))
+				}
+				return s.Hover(s.Background(hoverFill(ui.Current().Theme())))
+			}))
+			icon.Draw(func(p *ui.Painter, r ui.Rect) {
+				if f.icon == "" && f.symbol == "" {
 					p.StrokeDashed(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, s.Palette.TextMuted.Alpha(0.7), 7, 1)
-				})
+				}
+			})
+			type draftIconState struct {
+				icon, symbol, name string
 			}
 			icon.Children(func() {
-				if !empty {
-					spaceGlyph(f.icon, f.symbol, f.name, 15, s.Palette.Accent)
-				}
+				ui.DynamicOn(func() draftIconState { a.watchModel(); return draftIconState{f.icon, f.symbol, f.name} }, func(st draftIconState) {
+					if st.icon != "" || st.symbol != "" {
+						spaceGlyph(st.icon, st.symbol, st.name, 15, s.Palette.Accent)
+					}
+				})
 			})
 			icon.OnClick(func() {
 				if f.iconsOpen {

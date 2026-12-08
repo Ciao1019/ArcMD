@@ -74,10 +74,6 @@ func tableView(
 		} else {
 			rightCols = cols
 		}
-		frozenW := tableGutterW + frozenCol.width
-		if !freezeFirst {
-			frozenW = tableGutterW
-		}
 
 		// Build flat list of record indices inside items for keyboard navigation.
 		var recordItemIndices []int
@@ -162,11 +158,6 @@ func tableView(
 			return true
 		})
 
-		totalColsW := frozenW + tableAddColW
-		for _, rc := range rightCols {
-			totalColsW += rc.width
-		}
-
 		rowTotal := 0
 		if res != nil {
 			rowTotal = len(res.Rows)
@@ -196,14 +187,25 @@ func tableView(
 				card.Children(func() {
 					scroller := ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Align(s.Stretch), s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Key("table-x").TrackScroll(st.TableScrollX)
 
-					viewportW := scroller.LayoutBounds().W
-					contentW := max(viewportW, totalColsW)
-					scrollX := st.TableScrollX.X()
+					frozenWFn := func() float32 {
+						if freezeFirst {
+							return tableGutterW + liveColWidth(st, frozenCol)
+						}
+						return tableGutterW
+					}
+					contentWFn := func() float32 {
+						vw := scroller.Size().Get().Width
+						tw := frozenWFn() + tableAddColW
+						for _, col := range rightCols {
+							tw += liveColWidth(st, col)
+						}
+						return max(vw, tw)
+					}
 
 					scroller.Children(func() {
-						ui.Column().Key("table-inner").Style(s.Width(contentW), s.Grow(1), s.MinHeight(0)).Children(func() {
+						ui.Column().Key("table-inner").Style(s.Width(contentWFn), s.Grow(1), s.MinHeight(0)).Children(func() {
 							// 1. Sticky Header Row.
-							renderTableHeaderRow(st, &view, db, frozenCol, rightCols, freezeFirst, frozenW, contentW, scrollX, selectedCount, rowTotal, res, be, opts, pal)
+							renderTableHeaderRow(st, &view, db, frozenCol, rightCols, freezeFirst, frozenWFn, contentWFn, st.TableScrollX.X, selectedCount, rowTotal, res, be, opts, pal)
 
 							// 2. Virtualized Rows Body.
 							recSeq := 0
@@ -218,14 +220,14 @@ func tableView(
 							st.RowScroll = ui.List(items, func(it tableItem) string { return it.key }, func(it tableItem, row ui.ListRow) {
 								switch it.kind {
 								case itemGroupHeader:
-									renderTableGroupHeaderRow(st, &view, it.group, contentW, scrollX, be, opts, pal)
+									renderTableGroupHeaderRow(st, &view, it.group, contentWFn, st.TableScrollX.X, be, opts, pal)
 								case itemEmptyState:
-									renderEmptyTableRow(contentW, scrollX, be, pal)
+									renderEmptyTableRow(contentWFn, st.TableScrollX.X, be, pal)
 								case itemAddRow:
-									renderAddRow(st, &view, db, it.groupProp, it.groupValue, contentW, scrollX, be, opts)
+									renderAddRow(st, &view, db, it.groupProp, it.groupValue, contentWFn, st.TableScrollX.X, be, opts)
 								case itemRecord:
 									rIdx := recIdxByID[it.record.ID]
-									renderRecordRow(st, &view, db, it, cols, frozenCol, rightCols, freezeFirst, frozenW, contentW, scrollX, rowH, rIdx, res, be, opts, pal, func(tabDir int) {
+									renderRecordRow(st, &view, db, it, cols, frozenCol, rightCols, freezeFirst, frozenWFn, contentWFn, st.TableScrollX.X, rowH, rIdx, res, be, opts, pal, func(tabDir int) {
 										moveTableFocus(&st.FocusRow, &st.FocusCol, len(recordItemIndices), len(cols), tabDir)
 										if st.FocusRow >= 0 && st.FocusRow < len(recordItemIndices) {
 											st.RowScroll.ScrollTo(recordItemIndices[st.FocusRow], 0)
@@ -241,7 +243,7 @@ func tableView(
 							st.RowScroll.Key("table-rows").TrackScroll(st.RowScrollPosition)
 
 							// 3. Sticky Aggregation Footer Row.
-							renderTableFooterRow(st, &view, db, frozenCol, rightCols, freezeFirst, frozenW, contentW, scrollX, res, be, opts, pal)
+							renderTableFooterRow(st, &view, db, frozenCol, rightCols, freezeFirst, frozenWFn, contentWFn, st.TableScrollX.X, res, be, opts, pal)
 						})
 					})
 				})
@@ -263,6 +265,17 @@ func countSelectedInResult(st *State, res *database.QueryResult) int {
 	return count
 }
 
+func liveColWidth(st *State, col tableCol) float32 {
+	if st != nil && st.colResizeProp.Get() == col.prop.ID && st.colResizeW.Get() > 0 {
+		return st.colResizeW.Get()
+	}
+	return col.width
+}
+
+func frozenEdgeStyle(be beTableColors, pal Palette) s.Attr {
+	return s.Of(s.BorderWidth(0, 1, 0, 0), s.BorderColor(be.border), s.Shadow(s.BoxShadow{X: 2, Y: 0, Blur: 8, Spread: 0, Color: pal.ShadowEdge}))
+}
+
 func renderTableHeaderRow(
 	st *State,
 	view *database.ViewConfig,
@@ -270,7 +283,7 @@ func renderTableHeaderRow(
 	frozenCol tableCol,
 	rightCols []tableCol,
 	freezeFirst bool,
-	frozenW, contentW, scrollX float32,
+	frozenW, contentW, scrollX func() float32,
 	selectedCount, rowTotal int,
 	res *database.QueryResult,
 	be beTableColors,
@@ -297,16 +310,14 @@ func renderTableHeaderRow(
 					st.NewPropName = ""
 				}
 			})
-			if st.AddPropOpen.Peek() && !opts.ReadOnly {
+			ui.Show(func() bool { return st.AddPropOpen.Get() && !opts.ReadOnly }, func() {
 				addPropertyPopover(addCol, st, db, opts, pal)
-			}
+			})
 		})
 
 		// Frozen left gutter + first column header.
-		frozen := ui.Row().Key("frozen-head").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(frozenW), s.Background(be.headerBg), s.Align(s.Stretch)).Style(s.Translate(scrollX, 0))
-		if scrollX > 0.5 {
-			frozen.Style(s.BorderWidth(0, 1, 0, 0)).Style(s.BorderColor(be.border)).Style(s.Shadow(s.BoxShadow{X: 2, Y: 0, Blur: 8, Spread: 0, Color: pal.ShadowEdge}))
-		}
+		frozen := ui.Row().Key("frozen-head").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(frozenW), s.Background(be.headerBg), s.Align(s.Stretch), s.X(scrollX))
+		frozen.Style(s.When(func() bool { return scrollX() > 0.5 }, frozenEdgeStyle(be, pal)))
 		frozen.Children(func() {
 			renderSelectAllGutter(st, res, selectedCount, rowTotal, be)
 			if freezeFirst {
@@ -357,10 +368,10 @@ func renderColumnHeaderCell(
 ) {
 	prop := col.prop
 	sortDesc, isSorted := sortDirectionFor(view, prop.ID)
-	renaming := st.RenamingPropID.Peek() == prop.ID
 	colOpen := ui.NewSignal(st.TableColMenuOpen && st.TableColMenuPropID == prop.ID)
+	colW := func() float32 { return liveColWidth(st, col) }
 
-	cell := ui.Box().Key("hdr:"+prop.ID).Style(s.Width(col.width), s.NoShrink(true), s.Height(tableHeaderH), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true}))
+	cell := ui.Box().Key("hdr:"+prop.ID).Style(s.Width(colW), s.NoShrink(true), s.Height(tableHeaderH), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true}))
 	colHovered := hoverState(cell)
 	hovered := func() bool { return colHovered.Get() || colOpen.Get() }
 	colDragging := st.Motion.isDragging(dragKindCol, prop.ID)
@@ -474,148 +485,168 @@ func renderColumnHeaderCell(
 	}
 
 	cell.Children(func() {
-		narrow := col.width < 100
-		innerPadL, innerPadR, innerGap := float32(4), float32(8), float32(2)
-		gripW, gripIconSize := float32(18), float32(12.5)
-		sortPadX, sortGap := float32(6), float32(4)
-		if narrow {
-			innerPadL, innerPadR, innerGap = 2, 4, 0
-			gripW, gripIconSize = 13, 11
-			sortPadX, sortGap = 3, 2
-		}
-
-		inner := ui.Row().Style(s.Height(tableHeaderH), s.Padding(0, innerPadR, 0, innerPadL), s.Gap(innerGap), s.Align(s.Center))
-		inner.Children(func() {
-			// Quiet drag grip: fades in cleanly on column hover (keeps header clutter-free).
-			canDragCol := prop.Type != database.PropTitle && !opts.ReadOnly
-			grip := ui.Box().Key("cgrip").Style(s.Width(gripW), s.Height(tableHeaderH), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center))
-			if canDragCol {
-				grip.Style(s.Cursor(s.CursorGrab)).Drag(colDrag{propID: prop.ID})
-				st.Motion.trackDrag(grip, dragKindCol, prop.ID, prop.Name, "", be.primary, true)
+		ui.DynamicOn(func() bool { return st.RenamingPropID.Get() == prop.ID }, func(renaming bool) {
+			narrow := col.width < 100
+			innerPadL, innerPadR, innerGap := float32(4), float32(8), float32(2)
+			gripW, gripIconSize := float32(18), float32(12.5)
+			sortPadX, sortGap := float32(6), float32(4)
+			if narrow {
+				innerPadL, innerPadR, innerGap = 2, 4, 0
+				gripW, gripIconSize = 13, 11
+				sortPadX, sortGap = 3, 2
 			}
-			gripHover := hoverState(grip)
-			grip.Style(ui.LiveOpacity(fadeOn(func() bool { return canDragCol && (hovered() || gripHover.Get() || colDragging) }, 0, 1))).Children(func() {
-				ui.Icon(iconGrip).Style(s.FontSize(gripIconSize), s.TextColor(be.grip), s.When(gripHover, s.TextColor(pal.Text)))
-			})
-			if renaming {
 
-				in := uimenu.InlineInput(&st.RenamingPropText, func() {
-					nextName := strings.TrimSpace(st.RenamingPropText)
-					st.RenamingPropID.Set("")
-					if nextName != "" && nextName != prop.Name {
-						updated := prop.Clone()
-						updated.Name = nextName
-						_, _ = st.Store.UpdateProperty(updated)
-						if opts.OnChanged != nil {
-							opts.OnChanged(nil)
-						}
-					}
-				}, func() { st.RenamingPropID.Set("") }, nil)
-				in.Style(s.Grow(1)).Style(s.MinWidth(0)).Style(s.Height(28)).
-					Style(s.Padding(2, 6)).Style(s.Radius(6)).Style(s.Background(be.cardBg)).Style(s.BorderWidth(1), s.BorderColor(be.primary)).
-					Style(s.TextColor(pal.Text)).AutoFocus().Label(i18n.T("属性名称"))
-				st.RenamingPropPending = false
-			} else {
-				sortBtn := ui.Row().Key("sort").Style(s.Grow(1), s.MinWidth(0), s.Height(tableHeaderH), s.Padding(0, sortPadX), s.Gap(sortGap), s.Align(s.Center), s.Cursor(s.CursorPointer)).Role(ui.RoleButton).Label(prop.Name)
-				if prop.Type == database.PropNumber {
-					sortBtn.Style(s.Justify(s.End))
-				}
-				sortHover := hoverState(sortBtn)
-				titleInk := func() s.Color {
-					if isSorted || hovered() || sortHover.Get() {
-						return pal.Text
-					}
-					return pal.TextMuted
-				}
-				sortBtn.Children(func() {
-					ui.Text(prop.Name).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(titleInk), s.SingleLine(true))
-					chevWrap := ui.Box().Key("chev").Style(s.Width(13), s.Height(13)).Style(s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center))
-					rot := float32(0)
-					if isSorted && sortDesc {
-						rot = 180
-					}
-					chevWrap.Style(s.Pose(s.Transform{Rotate: rot}), ui.Animate(&ui.Transition{Animation: ui.Animation{
-						Duration: 180 * time.Millisecond,
-						Ease:     dbEaseOut,
-					}, Pose: true}))
-					chevVis := ui.AnimateTo(func() float32 {
-						if isSorted {
-							return 1
-						}
-						if hovered() || sortHover.Get() {
-							return .6
-						}
-						return 0
-					}, ui.Animation{Duration: 120 * time.Millisecond, Ease: dbEaseOut, NonMotion: true})
-					chevCol := be.chevronMuted
-					if isSorted {
-						chevCol = be.primary
-					}
-
-					chevWrap.Style(ui.LiveOpacity(chevVis)).Children(func() {
-						ui.Icon(iconChevronUp).Style(s.FontSize(12.5), s.TextColor(chevCol))
+			inner := ui.Row().Style(s.Height(tableHeaderH), s.Padding(0, innerPadR, 0, innerPadL), s.Gap(innerGap), s.Align(s.Center))
+			inner.Children(func() {
+				// Quiet drag grip: fades in cleanly on column hover (keeps header clutter-free).
+				canDragCol := prop.Type != database.PropTitle && !opts.ReadOnly
+				grip := ui.Box().Key("cgrip").Style(s.Width(gripW), s.Height(tableHeaderH), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center))
+				if canDragCol {
+					grip.Style(s.Cursor(s.CursorGrab)).Drag(colDrag{propID: prop.ID})
+					st.Motion.trackDrag(grip, dragKindCol, prop.ID, prop.Name, "", be.primary, true)
+					gripHover := hoverState(grip)
+					grip.Style(ui.LiveOpacity(fadeOn(func() bool { return hovered() || gripHover.Get() || colDragging }, 0, 1))).Children(func() {
+						ui.Icon(iconGrip).Style(s.FontSize(gripIconSize), s.TextColor(be.grip), s.When(gripHover, s.TextColor(pal.Text)))
 					})
+				} else {
+					grip.Style(s.Opacity(0))
+				}
+				if renaming {
 
-				})
-				sortBtn.OnClick(func() {
-					cycleColumnSort(st, view, prop.ID, opts)
-				})
-			}
-		})
+					in := uimenu.InlineInput(&st.RenamingPropText, func() {
+						nextName := strings.TrimSpace(st.RenamingPropText)
+						st.RenamingPropID.Set("")
+						if nextName != "" && nextName != prop.Name {
+							updated := prop.Clone()
+							updated.Name = nextName
+							_, _ = st.Store.UpdateProperty(updated)
+							if opts.OnChanged != nil {
+								opts.OnChanged(nil)
+							}
+						}
+					}, func() { st.RenamingPropID.Set("") }, nil)
+					in.Style(s.Grow(1)).Style(s.MinWidth(0)).Style(s.Height(28)).
+						Style(s.Padding(2, 6)).Style(s.Radius(6)).Style(s.Background(be.cardBg)).Style(s.BorderWidth(1), s.BorderColor(be.primary)).
+						Style(s.TextColor(pal.Text)).AutoFocus().Label(i18n.T("属性名称"))
+					st.RenamingPropPending = false
+				} else {
+					sortBtn := ui.Row().Key("sort").Style(s.Grow(1), s.MinWidth(0), s.Height(tableHeaderH), s.Padding(0, sortPadX), s.Gap(sortGap), s.Align(s.Center), s.Cursor(s.CursorPointer)).Role(ui.RoleButton).Label(prop.Name)
+					if prop.Type == database.PropNumber {
+						sortBtn.Style(s.Justify(s.End))
+					}
+					sortHover := hoverState(sortBtn)
+					titleInk := func() s.Color {
+						if isSorted || hovered() || sortHover.Get() {
+							return pal.Text
+						}
+						return pal.TextMuted
+					}
+					sortBtn.Children(func() {
+						ui.Text(prop.Name).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(titleInk), s.SingleLine(true))
+						chevWrap := ui.Box().Key("chev").Style(s.Width(13), s.Height(13)).Style(s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center))
+						rot := float32(0)
+						if isSorted && sortDesc {
+							rot = 180
+						}
+						chevWrap.Style(s.Pose(s.Transform{Rotate: rot}), ui.Animate(&ui.Transition{Animation: ui.Animation{
+							Duration: 180 * time.Millisecond,
+							Ease:     dbEaseOut,
+						}, Pose: true}))
+						chevVis := ui.AnimateTo(func() float32 {
+							if isSorted {
+								return 1
+							}
+							if hovered() || sortHover.Get() {
+								return .6
+							}
+							return 0
+						}, ui.Animation{Duration: 120 * time.Millisecond, Ease: dbEaseOut, NonMotion: true})
+						chevCol := be.chevronMuted
+						if isSorted {
+							chevCol = be.primary
+						}
 
-		// Top-edge centered floating blue pill menu handle matching beUI ColumnHandle.
-		if !renaming {
-			menu := ui.MenuBase(colOpen)
-			colHandle := menu.Trigger.Key("chnd:"+prop.ID).Style(s.Position(s.Absolute), s.Left(max(4, (col.width-24)/2)), s.Top(1), s.Radius(999), s.Background(be.primary), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Style(s.Width(24), s.Height(10)).
-				Role(ui.RoleMenuButton).Label(i18n.T("列选项") + ": " + prop.Name)
-			vis := fadeOn(func() bool { return hovered() }, 0, 1)
-			colHandle.Style(ui.LiveOpacity(vis)).IgnoreInput(func() bool { return !(hovered()) })
-			colHandle.Style(s.Hover(s.Background(be.primaryHover)), s.When(colOpen, s.Background(be.primaryHover)))
-			colHandle.Children(func() {
-				ui.Icon(iconMoreHoriz).Style(s.FontSize(10), s.TextColor(be.primaryFg))
-			})
-			columnMenuPopup(menu, pal, buildColMenu)
-			ui.Watch(colOpen.Get, func(open, _ bool) {
-				if open {
-					st.TableColMenuPropID = prop.ID
-					st.TableColMenuOpen = true
-				} else if st.TableColMenuPropID == prop.ID {
-					st.TableColMenuOpen = false
-					st.TableColMenuPropID = ""
+						chevWrap.Style(ui.LiveOpacity(chevVis)).Children(func() {
+							ui.Icon(iconChevronUp).Style(s.FontSize(12.5), s.TextColor(chevCol))
+						})
+
+					})
+					sortBtn.OnClick(func() {
+						cycleColumnSort(st, view, prop.ID, opts)
+					})
 				}
 			})
-		}
 
-		// Right-edge column width resize grip.
-		resizeGrip := ui.Box().Key("resize:"+prop.ID).Style(s.Position(s.Absolute), s.Right(0), s.Top(0), s.Width(6), s.Height(tableHeaderH), s.Cursor(s.CursorResizeEW))
-		resizeGrip.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			color := be.resizeHover
-			if p.Pressed() {
-				color = be.primary
-			} else if !p.Hovered() {
-				return
+			// Top-edge centered floating blue pill menu handle matching beUI ColumnHandle.
+			if !renaming {
+				menu := ui.MenuBase(colOpen)
+				colHandle := menu.Trigger.Key("chnd:"+prop.ID).Style(s.Position(s.Absolute), s.Left(func() float32 { return max(4, (colW()-24)/2) }), s.Top(1), s.Radius(999), s.Background(be.primary), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).Style(s.Width(24), s.Height(10)).
+					Role(ui.RoleMenuButton).Label(i18n.T("列选项") + ": " + prop.Name)
+				vis := fadeOn(func() bool { return hovered() }, 0, 1)
+				colHandle.Style(ui.LiveOpacity(vis)).IgnoreInput(func() bool { return !(hovered()) })
+				colHandle.Style(s.Hover(s.Background(be.primaryHover)), s.When(colOpen, s.Background(be.primaryHover)))
+				colHandle.Children(func() {
+					ui.Icon(iconMoreHoriz).Style(s.FontSize(10), s.TextColor(be.primaryFg))
+				})
+				columnMenuPopup(menu, pal, buildColMenu)
+				ui.Watch(colOpen.Get, func(open, _ bool) {
+					if open {
+						st.TableColMenuPropID = prop.ID
+						st.TableColMenuOpen = true
+					} else if st.TableColMenuPropID == prop.ID {
+						st.TableColMenuOpen = false
+						st.TableColMenuPropID = ""
+					}
+				})
 			}
-			p.Fill(ui.Rect{X: r.X + r.W - 2, Y: r.Y + 8, W: 2, H: r.H - 16}, color, 1)
-		})
-		width := col.width
-		onPointerDrag(resizeGrip, func(kind ui.PointerEventKind, dx, _ float32) {
-			if kind == ui.PointerMove && dx != 0 {
-				width = min(max(width+dx, 72), 600)
-				setViewColumnWidth(st, view, db, prop.ID, width, opts)
-			}
+
+			// Right-edge column width resize grip.
+			resizeGrip := ui.Box().Key("resize:"+prop.ID).Style(s.Position(s.Absolute), s.Right(0), s.Top(0), s.Width(6), s.Height(tableHeaderH), s.Cursor(s.CursorResizeEW))
+			resizeGrip.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				color := be.resizeHover
+				if p.Pressed() {
+					color = be.primary
+				} else if !p.Hovered() {
+					return
+				}
+				p.Fill(ui.Rect{X: r.X + r.W - 2, Y: r.Y + 8, W: 2, H: r.H - 16}, color, 1)
+			})
+			width := col.width
+			onPointerDrag(resizeGrip, func(kind ui.PointerEventKind, dx, _ float32) {
+				switch kind {
+				case ui.PointerPress:
+					width = colW()
+					st.colResizeProp.Set(prop.ID)
+					st.colResizeW.Set(width)
+				case ui.PointerMove:
+					if dx != 0 {
+						width = min(max(width+dx, 72), 600)
+						st.colResizeProp.Set(prop.ID)
+						st.colResizeW.Set(width)
+					}
+				case ui.PointerRelease:
+					finalW := width
+					st.colResizeProp.Set("")
+					st.colResizeW.Set(0)
+					if finalW != col.width {
+						setViewColumnWidth(st, view, db, prop.ID, finalW, opts)
+					}
+				case ui.PointerCancel:
+					st.colResizeProp.Set("")
+					st.colResizeW.Set(0)
+				}
+			})
 		})
 	})
 
-	if !renaming {
-		columnMenuPopup(ui.ContextMenuBase(cell, ui.NewSignal(false)), pal, buildColMenu)
-	}
+	columnMenuPopup(ui.ContextMenuBase(cell, ui.NewSignal(false)), pal, buildColMenu)
 }
 
 func renderGroupHeaderRow(
 	st *State,
 	view *database.ViewConfig,
 	g *database.RecordGroup,
-	contentW, scrollX float32,
+	contentW, scrollX func() float32,
 	opts Options,
 	pal Palette,
 ) {
@@ -626,7 +657,7 @@ func renderTableGroupHeaderRow(
 	st *State,
 	view *database.ViewConfig,
 	g *database.RecordGroup,
-	contentW, scrollX float32,
+	contentW, scrollX func() float32,
 	be beTableColors,
 	opts Options,
 	pal Palette,
@@ -636,7 +667,7 @@ func renderTableGroupHeaderRow(
 	}
 	row := ui.Box().Key("gh:"+g.Key).Style(s.Width(contentW), s.Height(38), s.Background(be.headerBg), s.BorderColor(be.rowBorder), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true}), s.BorderWidth(0, 0, 1, 0))
 	row.Children(func() {
-		inner := ui.Row().Key("gh-in").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(420), s.Padding(0, 14), s.Gap(8), s.Align(s.Center), s.Cursor(s.CursorPointer)).Style(s.Translate(scrollX, 0))
+		inner := ui.Row().Key("gh-in").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(420), s.Padding(0, 14), s.Gap(8), s.Align(s.Center), s.Cursor(s.CursorPointer), s.X(scrollX))
 		row.Style(s.When(hoverState(inner), s.Background(be.rowHover)))
 		inner.Children(func() {
 			renderAnimatedChevron("gh-chev:"+g.Key, g.Collapsed, 13, pal.TextMuted)
@@ -658,13 +689,13 @@ func renderTableGroupHeaderRow(
 }
 
 func renderEmptyTableRow(
-	contentW, scrollX float32,
+	contentW, scrollX func() float32,
 	be beTableColors,
 	pal Palette,
 ) {
 	row := ui.Box().Key("table-empty").Style(s.Width(contentW), s.Padding(36, 16), s.Background(be.cardBg), s.BorderColor(be.rowBorder), s.BorderWidth(0, 0, 1, 0))
 	row.Children(func() {
-		ui.Row().Style(s.Translate(scrollX, 0)).Style(s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Row().Style(s.X(scrollX), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			ui.Text(i18n.T("暂无记录")).Style(s.FontSize(13.5), s.TextColor(pal.TextMuted))
 		})
 	})
@@ -676,7 +707,7 @@ func renderAddRow(
 	db *database.Database,
 	groupProp string,
 	groupVal database.Value,
-	contentW, scrollX float32,
+	contentW, scrollX func() float32,
 	be beTableColors,
 	opts Options,
 ) {
@@ -688,7 +719,7 @@ func renderAddRow(
 	addHovered := hoverState(row)
 	row.Style(s.When(addHovered, s.Background(be.rowHover)))
 	row.Children(func() {
-		inner := ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(200), s.Padding(0, 16), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer)).Style(s.Translate(scrollX, 0))
+		inner := ui.Row().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(200), s.Padding(0, 16), s.Gap(6), s.Align(s.Center), s.Cursor(s.CursorPointer), s.X(scrollX))
 
 		ink := func() s.Color {
 			if addHovered.Get() {
@@ -715,7 +746,8 @@ func renderRecordRow(
 	frozenCol tableCol,
 	rightCols []tableCol,
 	freezeFirst bool,
-	frozenW, contentW, scrollX, rowH float32,
+	frozenW, contentW, scrollX func() float32,
+	rowH float32,
 	rIdx int,
 	res *database.QueryResult,
 	be beTableColors,
@@ -812,11 +844,14 @@ func renderRecordRow(
 					opts.OnOpenRecord(rec, OpenFullPage)
 				})
 			}
-			if !opts.ReadOnly {
-				m.Separator()
-			}
+			m.Separator()
 		}
+		title := recordCopyTitle(st, rec)
+		dbMenuItem(m, iconCopy, i18n.T("复制标题")).Disabled(title == "").OnClick(func() {
+			copyRecordTitle(st, rec, opts)
+		})
 		if !opts.ReadOnly {
+			m.Separator()
 			dbDangerMenuItem(m, iconTrash, i18n.T("删除行")).OnClick(func() {
 				trashSingleRecord(st, rec, opts)
 			})
@@ -831,11 +866,12 @@ func renderRecordRow(
 			if freezeFirst {
 				colOffset = 1
 			}
-			for j, col := range rightCols {
+			for j, c := range rightCols {
+				col := c
 				cIdx := colOffset + j
 				focused := st.FocusRow == rIdx && st.FocusCol == cIdx
 				wrap := col.wrap || (view.Table != nil && view.Table.WrapAll)
-				cellBox := ui.Row().Key("rc:"+col.prop.ID).Style(s.Width(col.width), s.NoShrink(true), s.MinHeight(rowH), s.Align(s.Stretch), s.Overflow(s.Clip))
+				cellBox := ui.Row().Key("rc:"+col.prop.ID).Style(s.Width(func() float32 { return liveColWidth(st, col) }), s.NoShrink(true), s.MinHeight(rowH), s.Align(s.Stretch), s.Overflow(s.Clip))
 				cellBox.Children(func() {
 					tableCellView(st, rec, col.prop, focused, wrap, false, rowH, be, opts, pal, func() { st.FocusRow, st.FocusCol = rIdx, cIdx }, onTab)
 				})
@@ -845,13 +881,11 @@ func renderRecordRow(
 		})
 
 		// Frozen gutter + Title cell.
-		frozen := ui.Row().Key("fz").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(frozenW), s.Background(background), s.Align(s.Stretch)).Style(s.Translate(scrollX, 0))
+		frozen := ui.Row().Key("fz").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(frozenW), s.Background(background), s.Align(s.Stretch), s.X(scrollX))
 		if !tinted {
 			frozen.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}, Colors: true}))
 		}
-		if scrollX > 0.5 {
-			frozen.Style(s.BorderWidth(0, 1, 0, 0)).Style(s.BorderColor(be.border)).Style(s.Shadow(s.BoxShadow{X: 2, Y: 0, Blur: 8, Spread: 0, Color: pal.ShadowEdge}))
-		}
+		frozen.Style(s.When(func() bool { return scrollX() > 0.5 }, frozenEdgeStyle(be, pal)))
 		if tinted && !selected {
 			frozen.DrawOver(func(p *ui.Painter, r ui.Rect) {
 				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 3, H: r.H}, tintAccent, 0)
@@ -903,7 +937,7 @@ func renderRecordRow(
 			if freezeFirst {
 				focused := st.FocusRow == rIdx && st.FocusCol == 0
 				wrap := frozenCol.wrap || (view.Table != nil && view.Table.WrapAll)
-				titleWrap := ui.Row().Key("title-cell").Style(s.Width(frozenCol.width), s.NoShrink(true), s.Align(s.Center), s.Padding(0, 6, 0, 0), s.Overflow(s.Clip))
+				titleWrap := ui.Row().Key("title-cell").Style(s.Width(func() float32 { return liveColWidth(st, frozenCol) }), s.NoShrink(true), s.Align(s.Center), s.Padding(0, 6, 0, 0), s.Overflow(s.Clip))
 				if rowSettling {
 					st.Motion.trackDrag(titleWrap, dragKindRow, rec.ID, rec.Title, "", be.primary, true)
 				}
@@ -912,8 +946,11 @@ func renderRecordRow(
 						ui.Text(rec.Icon).Style(s.FontSize(14), s.Padding(0, 0, 0, 12))
 					}
 					tableCellView(st, rec, frozenCol.prop, focused, wrap, false, rowH, be, opts, pal, func() { st.FocusRow, st.FocusCol = rIdx, 0 }, onTab)
-					if opts.OnOpenRecord != nil && !(st.Editing.Peek() && st.EditRecordID.Peek() == rec.ID && st.EditPropID.Peek() == frozenCol.prop.ID) {
-						ui.Show(func() bool { return hovered() || focused }, func() {
+					if opts.OnOpenRecord != nil {
+						ui.Show(func() bool {
+							editingTitle := st.Editing.Get() && st.EditRecordID.Get() == rec.ID && st.EditPropID.Get() == frozenCol.prop.ID
+							return !editingTitle && (hovered() || focused)
+						}, func() {
 							openBtn := ui.ButtonBase().Key("open-rec").Style(s.Height(24), s.Padding(0, 8), s.Radius(6), s.Background(be.headerBg), s.BorderWidth(1), s.BorderColor(be.border), s.Cursor(s.CursorPointer), s.Align(s.Center)).Role(ui.RoleButton).Label(i18n.T("打开")).
 								Tooltip(i18n.T("打开记录")).
 								Style(s.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 130 * time.Millisecond, Ease: dbEaseOut}, Colors: true, Opacity: true, Pose: true}), s.Enter(s.X(4), s.Opacity(0))))
@@ -941,7 +978,7 @@ func renderTableFooterRow(
 	frozenCol tableCol,
 	rightCols []tableCol,
 	freezeFirst bool,
-	frozenW, contentW, scrollX float32,
+	frozenW, contentW, scrollX func() float32,
 	res *database.QueryResult,
 	be beTableColors,
 	opts Options,
@@ -956,10 +993,8 @@ func renderTableFooterRow(
 			ui.Box().Style(s.Width(tableAddColW), s.NoShrink(true))
 		})
 
-		frozen := ui.Row().Key("frozen-foot").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(frozenW), s.Background(be.footerBg), s.Align(s.Stretch)).Style(s.Translate(scrollX, 0))
-		if scrollX > 0.5 {
-			frozen.Style(s.BorderWidth(0, 1, 0, 0)).Style(s.BorderColor(be.border)).Style(s.Shadow(s.BoxShadow{X: 2, Y: 0, Blur: 8, Spread: 0, Color: pal.ShadowEdge}))
-		}
+		frozen := ui.Row().Key("frozen-foot").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(frozenW), s.Background(be.footerBg), s.Align(s.Stretch), s.X(scrollX))
+		frozen.Style(s.When(func() bool { return scrollX() > 0.5 }, frozenEdgeStyle(be, pal)))
 		frozen.Children(func() {
 			ui.Box().Style(s.Width(tableGutterW), s.NoShrink(true))
 			if freezeFirst {
@@ -993,7 +1028,7 @@ func renderAggFooterCell(
 		}
 	}
 
-	cell := ui.Row().Key("agg:"+prop.ID).Style(s.Width(col.width), s.NoShrink(true), s.Height(tableFooterH), s.Padding(0, 14), s.Align(s.Center), s.Cursor(s.CursorPointer)).
+	cell := ui.Row().Key("agg:"+prop.ID).Style(s.Width(func() float32 { return liveColWidth(st, col) }), s.NoShrink(true), s.Height(tableFooterH), s.Padding(0, 14), s.Align(s.Center), s.Cursor(s.CursorPointer)).
 		Role(ui.RoleMenuButton).Label(i18n.T("列统计"))
 	cell.Style(s.Hover(s.Background(be.rowHover)))
 	cell.Children(func() {

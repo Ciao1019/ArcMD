@@ -556,8 +556,9 @@ func (e *Editor) bookmarkMarks() {
 	}
 
 	x := e.width - e.rightPadding + 12
-	winTop := e.Scroll.Y() - 1200
-	winBottom := e.Scroll.Y() + max(e.viewport, 900) + 64
+	scrollY := ui.Untrack(func() float32 { return e.Scroll.Y() })
+	winTop := scrollY - 1200
+	winBottom := scrollY + max(e.viewport, 900) + 64
 	hs, he := e.visibleHandleRange(winTop, winBottom)
 	for hi := hs; hi < he; hi++ {
 		h := *e.indexedHandle(hi)
@@ -568,7 +569,7 @@ func (e *Editor) bookmarkMarks() {
 		if !marked && !hover {
 			continue
 		}
-		if h.rect.Y+bookmarkMark < e.Scroll.Y() || h.rect.Y > e.Scroll.Y()+e.viewport {
+		if h.rect.Y+bookmarkMark < scrollY-600 || h.rect.Y > scrollY+e.viewport+600 {
 			continue
 		}
 		id := h.id

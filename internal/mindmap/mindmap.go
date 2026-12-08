@@ -700,7 +700,9 @@ func buildMap(s *State, rootItem Item, items []Item, o Options) {
 					if i < n {
 						width = 1.15
 					}
-					p.StrokePolyline(curve[:], width, t.Background.Mix(branchInk(t, o.Colors, kid.branch), .72))
+					col := t.Background.Mix(branchInk(t, o.Colors, kid.branch), .72)
+					col.A = 255
+					p.StrokePolyline(curve[:], width, col)
 				}
 				drawBranch(j)
 			}

@@ -83,7 +83,7 @@ func boardView(
 		personProp := resolveBoardAssigneeProp(db, bcfg)
 		assignees := collectBoardAssignees(res, personProp)
 		if st.BoardAssigneeFilter.Peek() != "" && !slices.Contains(assignees, st.BoardAssigneeFilter.Peek()) {
-			st.BoardAssigneeFilter.Set("")
+			ui.Current().After(0, func() { st.BoardAssigneeFilter.Set("") })
 		}
 
 		boardRes := res
@@ -238,9 +238,13 @@ func renderCollapsedBoardColumn(
 			}
 			st.BoardDrag.handleBoardDrop(st, view, db, res, d, g.Key, g.Value, "", database.EmptyValue(), true, opts)
 		})
-		if slot := st.BoardDrag.slot; slot.active && slot.collapsed && slot.groupKey == g.Key && slot.subKey == "" {
-			col.Style(style.BorderWidth(1.5), style.BorderColor(colAccent)).Style(style.Background(pal.AccentSoft))
-		}
+		col.Style(style.Dynamic(func() style.Attr {
+			st.BoardDrag.slotVersion.Get()
+			if slot := st.BoardDrag.slot; slot.active && slot.collapsed && slot.groupKey == g.Key && slot.subKey == "" {
+				return style.Of(style.BorderWidth(1.5), style.BorderColor(colAccent), style.Background(pal.AccentSoft))
+			}
+			return style.Of(style.BorderWidth(1), style.BorderColor(pal.Border.Alpha(0.7)), style.Background(bg))
+		}))
 	}
 
 	col.Children(func() {
@@ -310,9 +314,13 @@ func renderExpandedBoardColumn(
 			}
 			st.BoardDrag.handleBoardDrop(st, view, db, res, d, g.Key, g.Value, "", database.EmptyValue(), false, opts)
 		})
-		if slot := st.BoardDrag.slot; slot.active && !slot.collapsed && slot.groupKey == g.Key && slot.subKey == "" && st.BoardDrag.grab.active && st.BoardDrag.grab.fromGroupKey != g.Key {
-			col.Style(style.BorderWidth(1.5), style.BorderColor(colAccent.Alpha(0.75))).Style(style.Background(bg.Mix(colAccent, 0.08)))
-		}
+		col.Style(style.Dynamic(func() style.Attr {
+			st.BoardDrag.slotVersion.Get()
+			if slot := st.BoardDrag.slot; slot.active && !slot.collapsed && slot.groupKey == g.Key && slot.subKey == "" && st.BoardDrag.grab.active && st.BoardDrag.grab.fromGroupKey != g.Key {
+				return style.Of(style.BorderWidth(1.5), style.BorderColor(colAccent.Alpha(0.75)), style.Background(bg.Mix(colAccent, 0.08)))
+			}
+			return style.Of(style.BorderWidth(1), style.BorderColor(style.Transparent), style.Background(bg))
+		}))
 		col.OnDrop(func(cd boardColDrag, _ ui.Point) {
 			if cd.key != g.Key {
 				reorderBoardGroup(st, view, res, cd.key, g.Key, opts)
@@ -490,7 +498,7 @@ func renderBoardCard(
 	if tinted {
 		cardBg = tintBg
 	}
-	isFocused := st.BoardFocusedCardID == rec.ID
+	isFocused := func() bool { return st.boardFocusSig.Get() == rec.ID }
 	card := ui.Column().Key("bcard:" + fromGroupKey + ":" + fromSubKey + ":" + rec.ID)
 
 	if !opts.ReadOnly {
@@ -514,7 +522,7 @@ func renderBoardCard(
 				// MyGo ends dragging on the source before delivering the target's drop.
 				ui.Current().Post(func() {
 					if st.BoardDrag.grab.matchesCard(rec.ID, fromGroupKey, fromSubKey) {
-						st.BoardDrag.startSettle(st)
+						st.BoardDrag.startSettle(st, false)
 					}
 				})
 			}
@@ -544,21 +552,22 @@ func renderBoardCard(
 	}
 	st.Motion.drawPulse(card, rec.ID, 11, colAccent)
 
-	if isFocused {
-		card.Style(style.BorderWidth(1.5), style.BorderColor(pal.Accent))
-		if st.BoardFocusPending {
-			card.Focus()
-			st.BoardFocusPending = false
+	if st.BoardFocusedCardID == rec.ID && st.BoardFocusPending {
+		card.Focus()
+		st.BoardFocusPending = false
+	}
+	card.Style(style.Dynamic(func() style.Attr {
+		if isFocused() {
+			return style.Of(style.BorderWidth(1.5), style.BorderColor(pal.Accent))
 		}
-	}
+		return style.Of(style.BorderWidth(1), style.BorderColor(borderCol), style.Hover(style.BorderWidth(1), style.BorderColor(pal.BorderStrong)))
+	}))
 	card.Style(style.Hover(style.Shadow(style.BoxShadow{Y: 6, Blur: 16, Spread: -3, Color: pal.ShadowEdge})))
-	if !isFocused {
-		card.Style(style.Hover(style.BorderWidth(1), style.BorderColor(pal.BorderStrong)))
-	}
 	applyCardHoverLift(card, false)
 	card.OnFocus(func(focused bool) {
 		if focused {
 			st.BoardFocusedCardID = rec.ID
+			st.boardFocusSig.Set(rec.ID)
 		}
 	})
 	if !opts.ReadOnly {
@@ -572,14 +581,19 @@ func renderBoardCard(
 
 	attachRecordContextMenu(card, st, rec, opts)
 
-	var consumedTitle, consumedProps, consumedDF bool
+	childClicked := new(bool)
 	card.Children(func() {
-		consumedTitle, consumedProps, consumedDF = renderBoardCardContent(st, db, rec, bcfg, covH, cardProps, opts, pal)
+		renderBoardCardContent(st, db, rec, bcfg, covH, cardProps, opts, pal, childClicked)
 	})
 
 	card.OnClick(func() {
-		if !consumedTitle && !consumedProps && !consumedDF && opts.OnOpenRecord != nil {
+		if *childClicked {
+			*childClicked = false
+			return
+		}
+		if opts.OnOpenRecord != nil {
 			st.BoardFocusedCardID = rec.ID
+			st.boardFocusSig.Set(rec.ID)
 			opts.OnOpenRecord(rec, resolveCardOpenMode(*view))
 		}
 	})
@@ -594,7 +608,8 @@ func renderBoardCardContent(
 	cardProps []database.Property,
 	opts Options,
 	pal Palette,
-) (consumedTitle, consumedProps, consumedDF bool) {
+	consumed *bool,
+) {
 	renderCardPreview(db, rec, bcfg.CoverSource, bcfg.FitImage, covH, false, opts, pal)
 	ui.Column().Key("bcard-body").Style(style.Padding(10, 11), style.Gap(6), style.MinWidth(0)).Children(func() {
 		priProp, dateProp, personProp, extraProps := splitDayflowBoardProps(db, bcfg, cardProps)
@@ -603,25 +618,20 @@ func renderBoardCardContent(
 		if priProp != nil && !rec.ValueFor(*priProp).IsEmpty() {
 			ui.Row().Key("bcard-head").Style(style.Gap(6), style.Align(style.Start), style.MinWidth(0)).Children(func() {
 				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					consumedTitle = renderCardTitleRow(st, db, rec, true, true, opts, pal)
+					renderCardTitleRow(st, db, rec, true, true, opts, pal, consumed)
 				})
-				if renderDayflowPriorityBadge(st, rec, *priProp, opts, pal) {
-					consumedDF = true
-				}
+				renderDayflowPriorityBadge(st, rec, *priProp, opts, pal, consumed)
 			})
 		} else {
-			consumedTitle = renderCardTitleRow(st, db, rec, true, true, opts, pal)
+			renderCardTitleRow(st, db, rec, true, true, opts, pal, consumed)
 		}
 
 		if len(extraProps) > 0 {
-			consumedProps = renderCardProperties(st, rec, extraProps, false, opts, pal)
+			renderCardProperties(st, rec, extraProps, false, opts, pal, consumed)
 		}
 
-		if renderDayflowCardFooter(st, db, rec, dateProp, personProp, opts, pal) {
-			consumedDF = true
-		}
+		renderDayflowCardFooter(st, db, rec, dateProp, personProp, opts, pal, consumed)
 	})
-	return consumedTitle, consumedProps, consumedDF
 }
 
 func renderBoardSwimlanes(
@@ -749,9 +759,13 @@ func renderBoardSwimlanes(
 												}
 												st.BoardDrag.handleBoardDrop(st, &view, db, res, d, g.Key, g.Value, ln.key, ln.val, true, opts)
 											})
-											if slot := st.BoardDrag.slot; slot.active && slot.collapsed && slot.groupKey == g.Key && slot.subKey == ln.key {
-												cell.Style(style.BorderWidth(1.5), style.BorderColor(colAccent)).Style(style.Background(pal.AccentSoft))
-											}
+											cell.Style(style.Dynamic(func() style.Attr {
+												st.BoardDrag.slotVersion.Get()
+												if slot := st.BoardDrag.slot; slot.active && slot.collapsed && slot.groupKey == g.Key && slot.subKey == ln.key {
+													return style.Of(style.BorderWidth(1.5), style.BorderColor(colAccent), style.Background(pal.AccentSoft))
+												}
+												return style.Of(style.BorderWidth(1), style.BorderColor(style.Transparent), style.Background(bg))
+											}))
 										}
 										continue
 									}
@@ -785,9 +799,13 @@ func renderBoardSwimlanes(
 											}
 											st.BoardDrag.handleBoardDrop(st, &view, db, res, d, g.Key, g.Value, ln.key, ln.val, false, opts)
 										})
-										if slot := st.BoardDrag.slot; slot.active && !slot.collapsed && slot.groupKey == g.Key && slot.subKey == ln.key && st.BoardDrag.grab.active && (st.BoardDrag.grab.fromGroupKey != g.Key || st.BoardDrag.grab.fromSubKey != ln.key) {
-											cell.Style(style.BorderWidth(1.5), style.BorderColor(colAccent))
-										}
+										cell.Style(style.Dynamic(func() style.Attr {
+											st.BoardDrag.slotVersion.Get()
+											if slot := st.BoardDrag.slot; slot.active && !slot.collapsed && slot.groupKey == g.Key && slot.subKey == ln.key && st.BoardDrag.grab.active && (st.BoardDrag.grab.fromGroupKey != g.Key || st.BoardDrag.grab.fromSubKey != ln.key) {
+												return style.Of(style.BorderWidth(1.5), style.BorderColor(colAccent))
+											}
+											return style.Of(style.BorderWidth(1), style.BorderColor(style.Transparent))
+										}))
 									}
 									cell.Children(func() {
 										var ids []string
@@ -887,9 +905,9 @@ func renderAddBoardGroupSlot(
 	opts Options,
 	pal Palette,
 ) {
-	ui.DynamicOn(st.AddingGroup.Get, func(bool) {
+	ui.DynamicOn(st.AddingGroup.Get, func(adding bool) {
 
-		if !st.AddingGroup.Peek() {
+		if !adding {
 			btn := ui.Row().Key("board-add-grp").Style(style.Width(148), style.Height(38), style.Padding(0, 12), style.Radius(12), style.Gap(6), style.Align(style.Center), style.Background(pal.Surface), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: dbSpringList, Position: true, Colors: true})).Role(ui.RoleButton).Label(i18n.T("添加分组"))
 
 			btn.Style(style.Hover(style.Background(pal.RowHover)))

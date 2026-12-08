@@ -353,7 +353,7 @@ func (e *Editor) cellEnter() bool {
 	if leaf.Block.Kind != "cell" {
 		return false
 	}
-	table, rowIdx, colIdx, ok := e.Doc.CellAt(leaf.Block.ID)
+	table, rowIdx, colIdx, ok := e.Engine.CellAt(leaf.Block.ID)
 	if !ok || table == nil || len(table.Children) == 0 {
 		return false
 	}
@@ -431,7 +431,7 @@ func (e *Editor) cellEnter() bool {
 			return focusCellAt(b, len(b.Children)-1, targetCol)
 		}
 	}
-	if updated, _, _, ok := e.Doc.CellAt(leaf.Block.ID); ok {
+	if updated, _, _, ok := e.Engine.CellAt(leaf.Block.ID); ok {
 		return focusCellAt(updated, len(updated.Children)-1, targetCol)
 	}
 	return true
@@ -464,7 +464,7 @@ func (e *Editor) atTableBottomLastLine(position int) (*document.Block, bool) {
 	if leaf.Block == nil || leaf.Block.Kind != "cell" {
 		return nil, false
 	}
-	table, rowIdx, _, ok := e.Doc.CellAt(leaf.Block.ID)
+	table, rowIdx, _, ok := e.Engine.CellAt(leaf.Block.ID)
 	if !ok || table == nil || len(table.Children) == 0 {
 		return nil, false
 	}
@@ -768,8 +768,8 @@ func (e *Editor) cellRange() (string, document.CellRange, bool) {
 	if a.Block == z.Block || a.Block.Kind != "cell" || z.Block.Kind != "cell" || a.Owner != z.Owner {
 		return "", document.CellRange{}, false
 	}
-	table, r0, c0, ok0 := e.Doc.CellAt(a.Block.ID)
-	_, r1, c1, ok1 := e.Doc.CellAt(z.Block.ID)
+	table, r0, c0, ok0 := e.Engine.CellAt(a.Block.ID)
+	_, r1, c1, ok1 := e.Engine.CellAt(z.Block.ID)
 	if !ok0 || !ok1 {
 		return "", document.CellRange{}, false
 	}
@@ -880,7 +880,7 @@ func (e *Editor) tableToolbar(surface ui.Element) {
 		beforeIcon, afterIcon = iconInsertAbove, iconInsertBelow
 		lines = document.CellRange{Row0: sel.index, Col0: 0, Row1: sel.index, Col1: len(d.cols) - 2}
 	}
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		bar := ui.Row().Key("table-toolbar").Style(style.Position(style.Absolute), style.Left(bounds.X+x), style.Top(bounds.Y+y), style.Height(40), style.Padding(0, 8, 0, 8), style.Gap(8), style.Align(style.Center))
 		e.popover(bar).Children(func() {
 			insert := func(at int) {
@@ -917,9 +917,7 @@ func (e *Editor) tableToolbar(surface ui.Element) {
 			del := ui.ButtonBase().Key("table:delete").Style(style.Width(24), style.Height(24)).Style(style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Label(remove).Tooltip(remove + " (⌫)").KeepFocus()
 			del.OnHover(func(in bool) {
 				e.tableDanger = in
-				if e.mount != nil {
-					e.mount.surface.Repaint()
-				}
+				e.repaintSurfaces()
 			})
 			del.Style(style.Hover(style.Background(e.page.DangerCell)))
 			del.Children(func() {
@@ -940,7 +938,7 @@ func (e *Editor) cellToolbar(bounds ui.Rect, id string, r document.CellRange) {
 	if len(d.cols) <= r.Col1+1 || len(d.rows) <= r.Row1+1 {
 		return
 	}
-	table, _, _, _ := e.Doc.CellAt(e.Engine.LeafAt(e.Selection().Range.Start).Block.ID)
+	table, _, _, _ := e.Engine.CellAt(e.Engine.LeafAt(e.Selection().Range.Start).Block.ID)
 	if table == nil {
 		return
 	}
@@ -958,7 +956,7 @@ func (e *Editor) cellToolbar(bounds ui.Rect, id string, r document.CellRange) {
 	}()
 	x, y := d.cols[r.Col0], d.rows[r.Row0]-46
 	current := table.Children[r.Row0].Children[r.Col0].Background
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		bar := ui.Row().Key("cell-toolbar").Style(style.Position(style.Absolute), style.Left(bounds.X+x), style.Top(bounds.Y+y), style.Height(40), style.Padding(0, 8, 0, 8), style.Gap(8), style.Align(style.Center))
 		e.popover(bar).Children(func() {
 			if !single {
@@ -1012,7 +1010,7 @@ func (e *Editor) SortCaretColumn(descending bool) bool {
 	if !ok {
 		return false
 	}
-	table, _, col, ok := e.Doc.CellAt(cell.ID)
+	table, _, col, ok := e.Engine.CellAt(cell.ID)
 	if !ok || !e.Doc.CanSortTable(table.ID) {
 		return false
 	}

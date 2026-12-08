@@ -115,25 +115,38 @@ func (e *Editor) layoutColumns(b *document.Block, x, y, w float32, hidden map[st
 		for col := 0; col < n-1; col++ {
 			seamX := colRights[col] + gap/2
 			e.resizers = append(e.resizers, columnHandle{
-				id:     b.ID,
-				col:    col,
-				x:      seamX,
-				y:      top,
-				h:      groupH,
-				width:  avail,
-				widths: widths,
+				id:        b.ID,
+				col:       col,
+				x:         seamX,
+				y:         top,
+				h:         groupH,
+				width:     avail,
+				widths:    widths,
+				isColumns: true,
 			})
+			e.hasColumnResizers = true
 		}
 	}
 	return bottom - top + 12
 }
 
 func (e *Editor) hoveredResizer() *columnHandle {
-	if e.ReadOnly || !e.pointerInside || e.dragging || e.dragID != "" {
+	if e.ReadOnly || !e.pointerInside || e.dragging || e.dragID != "" || len(e.resizers) == 0 {
 		return nil
 	}
 	px, py := e.pointer.X, e.pointer.Y
-	for i := range e.resizers {
+	start, end := 0, len(e.resizers)
+	if e.hasLazyY && len(e.handleEnds) == len(e.handles) && len(e.handles) > 0 {
+		hs, he := e.visibleHandleRange(py, py)
+		if hs >= len(e.handleEnds) || he == 0 {
+			return nil
+		}
+		if hs > 0 {
+			start = e.handleEnds[hs-1].resEnd
+		}
+		end = e.handleEnds[min(he, len(e.handleEnds))-1].resEnd
+	}
+	for i := start; i < end; i++ {
 		r := e.indexedResizer(i)
 		if math.Abs(float64(px-r.x)) < 5 && py >= r.y && py <= r.y+r.h {
 			return r
@@ -145,16 +158,15 @@ func (e *Editor) hoveredResizer() *columnHandle {
 // paintColumnsResizers draws the subtle middle-seam grip on hovered multi-column
 // blocks and the live guide + percentage pill while resizing a column seam.
 func (e *Editor) paintColumnsResizers(p *ui.Painter, bounds ui.Rect) {
-	if e.ReadOnly {
+	if e.ReadOnly || !e.hasColumnResizers {
 		return
 	}
 	for i := range e.resizers {
-		res := e.indexedResizer(i)
-		if res.y+res.h < e.Scroll.Y()-40 || res.y > e.Scroll.Y()+e.viewport+40 {
+		if !e.resizers[i].isColumns {
 			continue
 		}
-		blk := e.blockByID(res.id)
-		if blk == nil || blk.Kind != "columns" {
+		res := e.indexedResizer(i)
+		if res.y+res.h < e.Scroll.Y()-40 || res.y > e.Scroll.Y()+e.viewport+40 {
 			continue
 		}
 		ownerDY := e.ownerVisualDY(res.id)

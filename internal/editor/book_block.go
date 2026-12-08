@@ -266,6 +266,7 @@ func (e *Editor) pinBookBlockChapter(id string, ch1Based int) {
 func (e *Editor) layoutBookEmbed(r *row, o Options, gap float32) float32 {
 	b := r.leaf.Block
 	r.bookEmbed = true
+	e.hasMediaEmbeds = true
 	browsing := !e.printing && e.bookBrowsing == b.ID && e.bookModalID != b.ID
 	r.bookBrowsing = browsing
 	r.bookErr = ""
@@ -539,7 +540,7 @@ func (e *Editor) bookURLAtCurrentChapter(id, rawURL string) string {
 func (e *Editor) bookControls(o Options, r row, bounds func() ui.Rect) {
 	c := ui.Current()
 	t := o.Theme
-	box := bounds()
+	box := ui.Untrack(bounds)
 	b := r.leaf.Block
 	id := b.ID
 
@@ -933,7 +934,7 @@ func (e *Editor) bookModalView(o Options) {
 	clean, pinned, _ := ParseBookURLRef(b.URL)
 	isEPUB := IsEPUBURL(clean)
 
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		backdrop := ui.Box().Key("book-modal-bg").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(e.page.Scrim), style.Align(style.Center), style.Justify(style.Center)).Modal()
 		backdrop.OnClick(func() {
 		})

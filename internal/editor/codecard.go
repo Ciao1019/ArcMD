@@ -53,7 +53,7 @@ func (e *Editor) ToggleCodeFold(id string) {
 		e.unfoldPending = true
 	}
 	if e.langOpen && e.langID == id {
-		e.langOpen = false
+		e.closeLangPicker()
 	}
 	e.Engine.ToggleFold(id)
 	e.sync()
@@ -248,8 +248,7 @@ func (e *Editor) handleCodeCardPointer(d decoration, x, y float32, clicks int) b
 		return true
 	}
 	if !e.ReadOnly && in(codeLanguagePillRect(d, false)) {
-		e.langOpen = !(e.langOpen && e.langID == d.id)
-		e.langID, e.langAt = d.id, codeLanguagePillRect(d, false)
+		e.toggleLangPicker(d.id, codeLanguagePillRect(d, false))
 		return true
 	}
 	if in(copyButton(d)) {
@@ -291,7 +290,8 @@ func (e *Editor) handleCodeCardPointer(d decoration, x, y float32, clicks int) b
 		return true
 	}
 	if in(codeHeaderRect(d)) {
-		e.colorOpen, e.langOpen = false, false
+		e.colorOpen = false
+		e.closeLangPicker()
 		if clicks >= 2 {
 			e.ToggleCodeFold(d.id)
 		}

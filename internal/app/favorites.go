@@ -240,7 +240,7 @@ func (a *App) favoritesDrag(box ui.Element, resting []int) {
 // It reports whether the tile is being dragged.
 func (a *App) favoriteTile(i int, f space.Favorite, g favoriteGrid, slot int, hidden bool) bool {
 	c := ui.Current()
-	t := c.Theme()
+	t := spaceTheme(a.baseTheme(c), a.look)
 	sp := a.state.Get(f.Space)
 	title := vault.Title(f.Path)
 	tip := title
@@ -251,11 +251,12 @@ func (a *App) favoriteTile(i int, f space.Favorite, g favoriteGrid, slot int, hi
 	x, y := g.frame(slot)
 	tile := ui.Box().Key("favorite:"+f.Space+"/"+f.Path).Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Radius(favoriteCorner), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), ui.Animate(&ui.Transition{Animation: favoriteSlide, Position: true, Size: true})).Style(s.Width(g.tileW), s.Height(favoriteTileH)).
 		Focusable().Role(ui.RoleButton).
-		Label(title).Tooltip(tip).Selected(open).Drag(favoriteDrag{i})
+		Label(title).Tooltip(tip).AccessSelected(open).Drag(favoriteDrag{i})
 
-	dragging := ui.NewSignal(false)
+	dragging := ui.NewSignal(a.favDragging && a.favDrop != nil && a.favDrop.from == i)
 	tile.OnDragging(func(on bool) {
 		dragging.Set(on)
+		a.favDragging = on
 		if !on {
 			a.favDrop = nil
 		}
@@ -337,12 +338,12 @@ func (a *App) renameUnder(tile ui.Element) {
 // favorites are hidden at rest), 36 saying "添加到收藏" while a document not
 // pinned yet is dragged over it.
 func (a *App) favoritesStrip(has, forceTarget bool) {
-	c := ui.Current()
-	t := c.Theme()
-	h := float32(0)
+	baseH := float32(0)
 	if has {
-		h = 6
+		baseH = 6
 	}
+	over := ui.NewSignal(forceTarget)
+	targeted := func() bool { return forceTarget || over.Get() }
 	strip := ui.Box().Key("favorites-strip").Style(s.Radius(10), s.Align(s.Center), s.Justify(s.Center))
 	strip.OnDrop[dragged](func(d dragged, _ ui.Point) {
 		if !a.acceptsFavoriteDrop(d) {
@@ -354,20 +355,33 @@ func (a *App) favoritesStrip(has, forceTarget bool) {
 		a.favStripOver = false
 		a.modelChanged()
 	})
-	over := ui.NewSignal(forceTarget)
-	strip.OnDragOver[dragged](func(d dragged, in bool) { over.Set(forceTarget || in && a.acceptsFavoriteDrop(d)) })
-	ui.DynamicOn(over.Get, func(targeted bool) {
-		a.favStripOver = targeted
-		if targeted {
-			h = 36
-			strip.Style(s.Background(hoverFill(t))).Draw(func(p *ui.Painter, r ui.Rect) {
-				p.StrokeDashed(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, s.Palette.TextMuted.Alpha(0.6), 10, 1)
-			})
-		}
-		strip.Style(s.Height(h), ui.Animate(&ui.Transition{Animation: listAnim, Height: true})).Children(func() {
-			if targeted {
-				ui.Text(i18n.T("添加到收藏")).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
+	strip.OnDragOver[dragged](func(d dragged, in bool) {
+		t := in && a.acceptsFavoriteDrop(d)
+		over.Set(t)
+		a.favStripOver = forceTarget || t
+	})
+	strip.Style(
+		s.Height(func() float32 {
+			if targeted() {
+				return 36
 			}
+			return baseH
+		}),
+		ui.Animate(&ui.Transition{Animation: listAnim, Height: true}),
+		s.Dynamic(func() s.Attr {
+			if targeted() {
+				return s.Background(hoverFill(spaceTheme(a.baseTheme(ui.Current()), a.look)))
+			}
+			return s.Attr{}
+		}),
+	).Draw(func(p *ui.Painter, r ui.Rect) {
+		if targeted() {
+			p.StrokeDashed(ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: r.W - 1, H: r.H - 1}, s.Palette.TextMuted.Alpha(0.6), 10, 1)
+		}
+	})
+	strip.Children(func() {
+		ui.Show(targeted, func() {
+			ui.Text(i18n.T("添加到收藏")).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
 		})
 	})
 }
@@ -378,7 +392,7 @@ func (a *App) favoritesStrip(has, forceTarget bool) {
 // half faded, and its × closes it for good.
 func (a *App) favoritesCard() {
 	c := ui.Current()
-	t := c.Theme()
+	t := spaceTheme(a.baseTheme(c), a.look)
 	col := ui.Column().Key("favorites").Style(s.Padding(0, 10, 0, 10))
 	a.tourMark("favorites", col)
 	col.Children(func() {

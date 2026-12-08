@@ -37,6 +37,7 @@ const (
 	petStrollPause    = 1100 * time.Millisecond
 	petStrollDur      = petStrollStandDur + petStrollLegDur + petStrollPause + petStrollLegDur + petStrollStandDur
 	petSleepIntroDur  = 520 * time.Millisecond
+	petDeepSleepDelay = 2 * time.Minute
 	petWakeDur        = 380 * time.Millisecond
 	petRestDur        = 18 * time.Second
 	petViewSyncSlice  = 320 * time.Millisecond
@@ -89,6 +90,8 @@ type petParticle struct {
 }
 
 type beaverPet struct {
+	viewCtx           *ui.Context
+	wakeCanvas        func()
 	lastActivityAt    time.Time
 	lastWriteAt       time.Time
 	lastPaintNow      time.Time
@@ -150,6 +153,12 @@ func (a *App) petEnabled() bool {
 }
 
 func (a *App) petNow() time.Time {
+	if a.pet.viewCtx != nil {
+		return a.pet.viewCtx.Now()
+	}
+	if a.mainCtx != nil {
+		return a.mainCtx.Now()
+	}
 	if a.pet.lastPaintNow.After(a.now) {
 		return a.pet.lastPaintNow
 	}
@@ -265,6 +274,9 @@ func (a *App) petOnActivity(kind editor.InputActivity) {
 		p.writeStreak++
 		if p.act == petActNone && p.writeStreak >= petStartActKeys && p.playRequestedAt.IsZero() {
 			p.playRequestedAt = now
+			if p.wakeCanvas != nil && windowAwake(p.viewCtx) {
+				p.wakeCanvas()
+			}
 		}
 	}
 }
@@ -532,7 +544,8 @@ func (a *App) petUpdateParticles(now time.Time, mood petMood) {
 
 	switch mood {
 	case petSleeping:
-		if now.Sub(p.animation.entered) >= petSleepIntroDur &&
+		sleepAge := now.Sub(p.animation.entered)
+		if sleepAge >= petSleepIntroDur && sleepAge < petDeepSleepDelay &&
 			(p.lastSleepSpawnAt.IsZero() || now.Sub(p.lastSleepSpawnAt) >= 1350*time.Millisecond) {
 			p.lastSleepSpawnAt = now
 			a.petSpawnSleepZ(now)
@@ -589,31 +602,42 @@ func (a *App) petView() {
 		return
 	}
 
-	winW, winH := c.Size().Get().Width, c.Size().Get().Height
-	if winW < 360 || winH < 240 {
-		return
-	}
-	now := c.Now()
+	var winW, winH, minX, maxX, minY, maxY, homeX, baseY, layoutPetX, layoutPetY float32
+	var now time.Time
 	p := &a.pet
-	if p.lastActivityAt.IsZero() {
-		p.lastActivityAt = now
-	}
-	if p.lastPaintNow.Before(now) {
-		p.lastPaintNow = now
-	}
+	p.viewCtx = c
+	ui.OnCleanup(func() {
+		if p.viewCtx == c {
+			p.viewCtx = nil
+		}
+	})
+	if !ui.Untrack(func() bool {
+		winW, winH = c.Size().Get().Width, c.Size().Get().Height
+		if winW < 360 || winH < 240 {
+			return false
+		}
+		now = c.Now()
+		if p.lastActivityAt.IsZero() {
+			p.lastActivityAt = now
+		}
+		if p.lastPaintNow.Before(now) {
+			p.lastPaintNow = now
+		}
 
-	minX, maxX, minY, maxY := a.petSafeBounds(winW, winH)
-	homeX, baseY := a.petBasePos(winW, winH)
-	a.petAdvance(now, minX, maxX, homeX)
-	layoutPetX := min(max(homeX+p.strollOffset, minX), maxX)
-	layoutPetY := baseY
-	if p.dragging {
-		layoutPetX, layoutPetY = p.dragCurX, p.dragCurY
+		minX, maxX, minY, maxY = a.petSafeBounds(winW, winH)
+		homeX, baseY = a.petBasePos(winW, winH)
+		a.petAdvance(now, minX, maxX, homeX)
+		layoutPetX = min(max(homeX+p.strollOffset, minX), maxX)
+		layoutPetY = baseY
+		if p.dragging {
+			layoutPetX, layoutPetY = p.dragCurX, p.dragCurY
+		}
+		return true
+	}) {
+		return
 	}
 
 	ui.Overlay(func() {
-		colors := petColors(a.paperDark)
-
 		// The padded layout box contains the moving hit target between builds.
 		hitW := petDisplaySize + petHitPadX*2
 		box := ui.Box().Key("beaver-pet").Style(style.Position(style.Absolute)).Style(style.Width(hitW), style.Height(petDisplaySize)).
@@ -708,11 +732,13 @@ func (a *App) petView() {
 			}
 		})
 
-		if p.dragging {
-			box.Style(style.Cursor(style.CursorGrabbing))
-		} else {
-			box.Style(style.Hover(style.Cursor(style.CursorPointer)))
-		}
+		box.Style(style.Cursor(func() style.CursorShape {
+			a.watchModel()
+			if p.dragging {
+				return style.CursorGrabbing
+			}
+			return style.CursorPointer
+		}))
 
 		boxLeft := min(max(layoutPetX-petHitPadX, 0), max(0, winW-hitW))
 		box.Style(style.Left(boxLeft)).Style(style.Top(layoutPetY)).HitTest(func(x, y float32, r ui.Rect) bool {
@@ -762,9 +788,14 @@ func (a *App) petView() {
 		canvas := ui.Box().Key("beaver-pet-canvas").Style(style.Position(style.Absolute), style.Left(canvasL), style.Top(canvasT)).
 			Style(style.Width(max(1, canvasR-canvasL)), style.Height(max(1, canvasB-canvasT))).
 			PassThrough(true)
+		p.wakeCanvas = canvas.Repaint
+		ui.OnCleanup(func() { p.wakeCanvas = nil })
 
+		winActive := c.WindowActive()
+		winHidden := c.WindowHidden()
 		ui.Effect(func() {
 			a.watchModel()
+			paused := !winActive.Get() || winHidden.Get()
 			size := c.Size().Get()
 			winW, winH = size.Width, size.Height
 			minX, maxX, minY, maxY = a.petSafeBounds(winW, winH)
@@ -782,10 +813,15 @@ func (a *App) petView() {
 			canvasT = max(0, layoutPetY-72)
 			canvasB = min(winH, layoutPetY+petDisplaySize+60)
 			canvas.Style(style.Left(canvasL), style.Top(canvasT), style.Width(max(1, canvasR-canvasL)), style.Height(max(1, canvasB-canvasT)))
+			if paused {
+				return
+			}
 			canvas.Repaint()
 			a.petScheduleViewSync(now)
 		})
 		canvas.Draw(func(pt *ui.Painter, _ ui.Rect) {
+			paused := !winActive.Peek() || winHidden.Peek()
+			colors := petColors(a.paperDark)
 			pNow := pt.Now()
 			if pNow.Before(now) {
 				pNow = now
@@ -801,7 +837,9 @@ func (a *App) petView() {
 			mood := a.petMoodAt(pNow)
 			p.wasSleeping = mood == petSleeping
 			pose := a.petPoseAt(pNow, mood)
-			a.petUpdateParticles(pNow, mood)
+			if !paused {
+				a.petUpdateParticles(pNow, mood)
+			}
 
 			shadowScale := float32(1)
 			if pose.bob < 0 {
@@ -844,10 +882,17 @@ func (a *App) petView() {
 				tl.Draw(pt, bx+(bw-tw)/2, by+(bh-th)/2, colors.text.Alpha(bAlpha))
 			}
 
-			if !a.reduceMotion {
-				if (mood == petIdle || mood == petPlaying || mood == petSleeping) && !bubbleAnim && len(p.particles) == 0 && !p.animation.blending(pNow) {
+			if !a.reduceMotion && !paused {
+				switch {
+				case mood == petIdle && !bubbleAnim && len(p.particles) == 0 && !p.animation.blending(pNow):
+					pt.RepaintAfter(a.petIdleNextDelay(pNow))
+				case mood == petSleeping && !bubbleAnim && !p.animation.blending(pNow):
+					if pNow.Sub(p.animation.entered) < petDeepSleepDelay || len(p.particles) > 0 {
+						pt.AnimationFrameRate(12)
+					}
+				case mood == petPlaying && !bubbleAnim && len(p.particles) == 0 && !p.animation.blending(pNow):
 					pt.AnimationFrameRate(24)
-				} else {
+				default:
 					pt.RepaintNext()
 				}
 			}
@@ -857,6 +902,16 @@ func (a *App) petView() {
 }
 
 func (a *App) petScheduleViewSync(now time.Time) {
+	ctx := a.pet.viewCtx
+	if ctx == nil {
+		ctx = a.mainCtx
+	}
+	if ctx == nil {
+		ctx = ui.Current()
+	}
+	if !windowAwake(ctx) {
+		return
+	}
 	p := &a.pet
 	soonest := time.Hour
 	consider := func(d time.Duration) {

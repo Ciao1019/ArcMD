@@ -126,7 +126,8 @@ func (e *Editor) openListNumPopover(id string, curNum int, at ui.Rect, focusInpu
 		}
 	}
 	e.menuOpen, e.menuSub = false, ""
-	e.colorOpen, e.langOpen, e.slashOpen = false, false, false
+	e.colorOpen, e.slashOpen = false, false
+	e.closeLangPicker()
 	e.listNumOpen = true
 	e.listNumOpened = false
 	e.listNumID = id
@@ -170,7 +171,7 @@ func (e *Editor) listNumPopover(surface ui.Element) {
 
 	bounds := e.surfaceBounds(surface)
 
-	windowW, windowH := c.Size().Get().Width, c.Size().Get().Height
+	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	anchor := ui.Rect{
 		X: bounds.X + e.listNumAt.X,
 		Y: bounds.Y + e.listNumAt.Y + e.ownerVisualDY(e.listNumID),
@@ -179,7 +180,7 @@ func (e *Editor) listNumPopover(surface ui.Element) {
 	}
 	x, y, _ := placeMenu(anchor, popW, popH, 6, windowW, windowH)
 
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		panel := ui.Column().Key("list-num-popover").Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Width(popW), style.Padding(8), style.Gap(2), style.Background(e.page.Popover), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(6), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: style.Palette.Text.Alpha(.12)})).Style(popoverTransition)
 		panel.Children(func() {
 			if showContinue {

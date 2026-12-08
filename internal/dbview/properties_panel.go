@@ -58,6 +58,9 @@ func PagePropertiesView(
 			if collapsed != nil {
 				*collapsed = !*collapsed
 				folded.Set(*collapsed)
+				if opts.OnPropsToggle != nil {
+					opts.OnPropsToggle(*collapsed)
+				}
 			}
 		})
 

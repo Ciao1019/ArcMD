@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +35,7 @@ func (a *App) Content() *ui.Content { return ui.View(a.View) }
 func (a *App) View() {
 	c := ui.Current()
 	a.services = c
+	a.mainCtx = c
 	a.bindWindowModel(c, true)
 	a.pointer = ui.NewSignal(windowPointer{})
 	c.Root().OnPointerMove(func(x, y float32) { a.pointer.Set(windowPointer{x, y, true}) }).OnHover(func(in bool) {
@@ -44,11 +46,34 @@ func (a *App) View() {
 	a.now, a.reduceMotion = c.Now(), c.Preferences().ReduceMotion
 	ui.Watch(func() float32 { return c.Size().Get().Width }, func(w, _ float32) { a.narrowTick(w); a.modelChanged() })
 	a.syncOpen()
-	chrome := ui.NewSignalFunc(c.Theme(), func(a, b *ui.Theme) bool { return reflect.DeepEqual(a, b) })
+	initialChrome := a.updateWindowTheme(c, c.Theme())
+	chrome := ui.NewSignalFunc(initialChrome, func(a, b *ui.Theme) bool { return reflect.DeepEqual(a, b) })
+	lookRev := ui.NewSignal(uint64(0))
 	ui.OnCleanup(func() {
+		a.stopStyleConfigPoll()
+		if a.mainCtx == c {
+			a.mainCtx = nil
+		}
 		if a.cancelMaintenance != nil {
 			a.cancelMaintenance()
 			a.cancelMaintenance = nil
+		}
+	})
+	ui.Watch(func() bool { return c.WindowActive().Get() && !c.WindowHidden().Get() }, func(awake, wasAwake bool) {
+		if !awake {
+			a.stopStyleConfigPoll()
+			return
+		}
+		if !wasAwake {
+			changed := false
+			if a.styleCfg.loaded {
+				a.styleCfg.lastCheck = c.Now()
+				_, changed = a.checkStyleConfigDetailed(false)
+			}
+			a.scheduleStyleConfigPoll(c, styleConfigPollInterval)
+			if changed || space.ThemeOf(a.state.ActiveSpace()).IsTimeGradient() {
+				a.modelChanged()
+			}
 		}
 	})
 	type appearance struct {
@@ -58,7 +83,11 @@ func (a *App) View() {
 	}
 	ui.Watch(func() appearance { return appearance{a.watchModel(), c.Theme(), c.Preferences().ReduceMotion} }, func(v, _ appearance) {
 		a.now, a.reduceMotion = c.Now(), v.reduced
+		prevLook := a.look
 		next := a.updateWindowTheme(c, v.base)
+		if !looksEqual(prevLook, a.look) || a.pager.moving() {
+			lookRev.Set(lookRev.Peek() + 1)
+		}
 		if !reflect.DeepEqual(chrome.Peek(), next) {
 			chrome.Set(next)
 			a.modelChanged()
@@ -70,16 +99,16 @@ func (a *App) View() {
 		a.watchModel()
 		return i18n.Language()
 	}, func(string) {
-		ui.Themed(chrome).Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Transparent)).Children(func() { a.windowContents(c) })
+		ui.Themed(chrome).Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Transparent)).Children(func() { a.windowContents(c, lookRev) })
 	})
 	a.clearStartupGuard()
 }
 
-func (a *App) windowContents(c *ui.Context) {
+func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.shortcuts()
 	frame := ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch))
 	ui.Effect(func() {
-		a.watchModel()
+		lookRev.Get()
 		if c.Vibrancy().Get() {
 			c.Root().Style(style.Background(style.Transparent))
 		}
@@ -187,6 +216,13 @@ func (a *App) pointerPosition() (float32, float32, bool) {
 	return p.x, p.y, p.inside
 }
 
+func (a *App) baseTheme(c *ui.Context) *ui.Theme {
+	if a.docTheme != nil {
+		return a.docTheme
+	}
+	return c.Theme()
+}
+
 func (a *App) updateWindowTheme(c *ui.Context, base *ui.Theme) *ui.Theme {
 	a.pagerTick()
 	a.tourTheme()
@@ -204,7 +240,9 @@ func (a *App) updateWindowTheme(c *ui.Context, base *ui.Theme) *ui.Theme {
 	a.paperDark = a.paperLook.Dark
 	if th.IsTimeGradient() {
 		a.paperDark = space.SunPaperDark(sunNow)
-		a.wakeModelAfter(time.Minute - time.Duration(sunNow.Second())*time.Second)
+		if windowAwake(c) {
+			a.wakeModelAfter(time.Minute - time.Duration(sunNow.Second())*time.Second)
+		}
 	}
 	if !a.spaceForm.open && a.pager.moving() {
 		// Paging, the window's tint is the two spaces either side mixed.
@@ -218,10 +256,29 @@ func (a *App) updateWindowTheme(c *ui.Context, base *ui.Theme) *ui.Theme {
 		a.look = mixLooks(x, y, float32(pos-float64(lo)))
 	}
 	t := spaceTheme(base, a.look)
+	a.chromeTheme = t
 
 	c.SetMenuPresentation(ui.PopoverMenus)
-	dbview.SetMenuAccent(accentFill(a.look))
 	return t
+}
+
+func looksEqual(a, b spaceLook) bool {
+	return a.Dark == b.Dark &&
+		a.Solid == b.Solid &&
+		a.Noise == b.Noise &&
+		a.darkness == b.darkness &&
+		a.accent == b.accent &&
+		a.text == b.text &&
+		a.muted == b.muted &&
+		a.systemDark == b.systemDark &&
+		slices.Equal(a.stops, b.stops)
+}
+
+func (a *App) columnTheme(c *ui.Context, sp *space.Space) *ui.Theme {
+	if sp == a.state.ActiveSpace() && !a.pager.moving() && !a.spaceForm.open && a.chromeTheme != nil {
+		return a.chromeTheme
+	}
+	return spaceTheme(a.baseTheme(c), a.columnLook(sp))
 }
 
 func (a *App) maintainWindow(c *ui.Context) {
@@ -440,7 +497,6 @@ func (a *App) peekSidebar() {
 		return b2f(a.peek)
 	}
 	progress := ui.AnimateTo(show, ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut})
-	look := a.look
 	ui.Overlay(func() {
 		ui.Box().Key("peek-edge").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0), style.Width(func() float32 {
 			if progress.Get() > 0.001 {
@@ -449,7 +505,7 @@ func (a *App) peekSidebar() {
 			return 8
 		})).OnHover(edge.Set)
 
-		panel := ui.Column().Key("peek").Style(style.Position(style.Absolute), style.Left(6), style.Top(6), style.Width(sidebarWidth), style.Bottom(6), style.Radius(12), style.Background(a.look.opaqueTop()), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 32, Spread: 0, Color: black.Alpha(0.28)}), style.Overflow(style.Clip)).Draw(func(p *ui.Painter, r ui.Rect) { look.paint(p, r, 12, false) })
+		panel := ui.Column().Key("peek").Style(style.Position(style.Absolute), style.Left(6), style.Top(6), style.Width(sidebarWidth), style.Bottom(6), style.Radius(12), style.Background(func() style.Color { a.watchModel(); return a.look.opaqueTop() }), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 32, Spread: 0, Color: black.Alpha(0.28)}), style.Overflow(style.Clip)).Draw(func(p *ui.Painter, r ui.Rect) { a.look.paint(p, r, 12, false) })
 
 		panel.Style(style.X(func() float32 { return -(sidebarWidth + 24) * (1 - progress.Get()) })).Hidden(func() bool { return progress.Get() < 0.01 })
 		panel.OnHover(panelHover.Set)
@@ -473,7 +529,6 @@ func (a *App) main(docked float32) { a.mainWithDock(func() float32 { return dock
 
 func (a *App) mainWithDock(dock func() float32) {
 	c := ui.Current()
-	t := c.Theme()
 	main := ui.Row().Key("main").Style(style.Grow(1), style.MinWidth(0), style.Align(style.Stretch))
 	isOpen := func() bool {
 		a.watchModel()
@@ -510,29 +565,49 @@ func (a *App) mainWithDock(dock func() float32) {
 					if a.doc != nil {
 						rel = a.doc.rel
 					}
-					return toolbarState{rel, a.pagePresentation(a.doc), a.doc, a.library.open, a.folded(), a.updates.whatsNewOpen, a.pageZoom(), a.qa.open, int(cardWidth()), a.captionWidth(), c.TitleBar().Get()}
+					cw := cardWidth()
+					pw := panel()
+					return toolbarState{
+						rel: rel, presentation: a.pagePresentation(a.doc), doc: a.doc, library: a.library.open,
+						folded: a.folded(), news: a.updates.whatsNewOpen, zoom: a.pageZoom(), qa: a.qa.open,
+						width: int(cw), panel: int(pw + 0.5), caption: a.captionWidth(), bar: c.TitleBar().Get(),
+						dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5),
+					}
 				}, func(state toolbarState) {
-					caption := max(0, state.caption-panel())
-					a.toolbar(state.library && panel() <= .5 && caption > 0 && cardWidth() < 400, caption, cardWidth())
+					caption := max(0, state.caption-float32(state.panel))
+					a.toolbar(state.library && state.panel == 0 && caption > 0 && state.width < 400, caption, float32(state.width), state.bar)
 				})
-				card := ui.Themed(func() *ui.Theme { a.watchModel(); return a.documentTheme(a.paperDark) }).Key("card").Style(style.Grow(1), style.MinHeight(0), style.Radius(10), style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: cardShadow(t)}), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.35)), style.Overflow(style.Clip))
-				if a.isSpaceDeskActive() {
-					deskPal := spaceDeskColors(a.look.Dark, a.look)
-					// Space Desk sits over the static window gradient, so skipping
-					// full-card realtime backdrop blur prevents AddBackdrops from
-					// expanding overlay/menu hover damage into a full-screen redraw.
-					card.Style(style.Background(style.Transparent)).
-						Style(style.BorderWidth(1)).
-						Style(ui.BorderGradient(spaceDeskCardRim(deskPal))).
-						Style(style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 28, Spread: -6, Color: deskPal.cardShadow})).
-						Draw(func(p *ui.Painter, r ui.Rect) {
-							paintSpaceDeskGlass(p, r, 10, deskPal)
-						})
-				}
+				card := ui.Themed(func() *ui.Theme { a.watchModel(); return a.documentTheme(a.paperDark) }).Key("card").Style(style.Grow(1), style.MinHeight(0), style.Radius(10), style.Overflow(style.Clip))
+				// Space Desk sits over the static window gradient, so skipping
+				// full-card realtime backdrop blur prevents AddBackdrops from
+				// expanding overlay/menu hover damage into a full-screen redraw.
+				card.Style(style.Dynamic(func() style.Attr {
+					a.watchModel()
+					if a.isSpaceDeskActive() {
+						deskPal := spaceDeskColors(a.look.Dark, a.look)
+						return style.Of(
+							style.Background(style.Transparent),
+							style.BorderWidth(1),
+							ui.BorderGradient(spaceDeskCardRim(deskPal)),
+							style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 28, Spread: -6, Color: deskPal.cardShadow}),
+						)
+					}
+					docTheme := a.documentTheme(a.paperDark)
+					return style.Of(
+						style.BorderWidth(1),
+						style.BorderColor(style.Palette.Border.Alpha(0.35)),
+						style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: cardShadow(docTheme)}),
+					)
+				})).Draw(func(p *ui.Painter, r ui.Rect) {
+					if a.isSpaceDeskActive() {
+						deskPal := spaceDeskColors(a.look.Dark, a.look)
+						paintSpaceDeskGlass(p, r, 10, deskPal)
+					}
+				})
 				a.splitDropTarget(card)
 				a.tourMark("bookmarks", card)
 				card.Children(func() {
-					ui.DynamicOn(func() documentPresentation { return a.pagePresentation(a.doc) }, func(state documentPresentation) { a.documentContent(state.doc, cardWidth()) })
+					ui.DynamicOn(func() documentPresentation { return a.pagePresentation(a.doc) }, func(state documentPresentation) { a.documentContent(state.doc, ui.Untrack(cardWidth)) })
 				})
 			})
 		})
@@ -547,7 +622,7 @@ func (a *App) mainWithDock(dock func() float32) {
 				a.qaPanel(target, panel)
 			}
 		})
-		a.modalView(isOpen, func() { a.qaResizeHandle(c.Size().Get().Width, dock(), panel) })
+		a.modalView(isOpen, func() { a.qaResizeHandle(panel) })
 	})
 }
 
@@ -555,6 +630,9 @@ type documentPresentation struct {
 	archivePage                          string
 	archiveRail                          bool
 	newsVersion                          string
+	draftName, draftIcon, draftSymbol    string
+	draftRoot                            string
+	draftCardOpen                        bool
 	doc                                  *document
 	space                                *space.Space
 	key                                  string
@@ -565,6 +643,13 @@ type documentPresentation struct {
 func (a *App) pagePresentation(d *document) documentPresentation {
 	a.watchModel()
 	m := documentPresentation{newsVersion: a.updates.whatsNewVersion, doc: d, space: a.state.ActiveSpace(), news: a.updates.whatsNewOpen, draft: a.spaceForm.open && a.spaceForm.id == "", dark: a.paperDark}
+	if m.draft {
+		m.draftName = a.spaceForm.name
+		m.draftIcon = a.spaceForm.icon
+		m.draftSymbol = a.spaceForm.symbol
+		m.draftRoot = a.spaceForm.root
+		m.draftCardOpen = a.spaceForm.cardOpen
+	}
 	if d != nil {
 		m.key = d.viewKey()
 		if d.mdz != nil {
@@ -585,9 +670,11 @@ type toolbarState struct {
 	library, folded, news bool
 	zoom                  float32
 	qa                    bool
-	width                 int
+	width, panel          int
 	caption               float32
 	bar                   ui.TitleBar
+	dark                  bool
+	darkness              int
 }
 
 func (a *App) documentContent(d *document, cardWidth float32) {
@@ -680,9 +767,9 @@ func (a *App) documentContent(d *document, cardWidth float32) {
 // toolbar is the row above the card: the history's arrows, the address
 // of the document, as Arc's, the editor's word count and format menu,
 // and the more menu. It drags the window.
-func (a *App) toolbar(compact bool, caption, cardWidth float32) {
+func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar) {
 	c := ui.Current()
-	bar := c.TitleBar().Get()
+	t := spaceTheme(a.baseTheme(c), a.look)
 	// The sidebar reserves the left controls; Windows and Linux can keep
 	// their window buttons on the right, over this toolbar instead.
 	right := bar.Right
@@ -708,20 +795,20 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32) {
 		}
 		if a.folded() {
 			ui.Box().Style(style.Width(bar.Left + 4))
-			iconButton("show-sidebar", iconSidebar, i18n.T("展开侧边栏"), a.withKey(i18n.T("展开侧边栏"), "sidebar"), false).OnClick(func() {
+			iconButtonWithTheme(t, "show-sidebar", iconSidebar, i18n.T("展开侧边栏"), a.withKey(i18n.T("展开侧边栏"), "sidebar"), false).OnClick(func() {
 				a.toggleSidebar()
 			})
 		}
-		iconButton("back", iconBack, i18n.T("后退"), a.withKey(i18n.T("后退"), "back"), !a.canGo(-1)).OnClick(func() {
+		iconButtonWithTheme(t, "back", iconBack, i18n.T("后退"), a.withKey(i18n.T("后退"), "back"), !a.canGo(-1)).OnClick(func() {
 			a.goHistory(-1)
 		})
-		iconButton("forward", iconForward, i18n.T("前进"), a.withKey(i18n.T("前进"), "forward"), !a.canGo(1)).OnClick(func() {
+		iconButtonWithTheme(t, "forward", iconForward, i18n.T("前进"), a.withKey(i18n.T("前进"), "forward"), !a.canGo(1)).OnClick(func() {
 			a.goHistory(1)
 		})
 		if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
-			homeBtn := iconButton("space-home", iconHome, i18n.T("空间书桌"), a.withKey(i18n.T("空间书桌"), "space-home"), false)
+			homeBtn := iconButtonWithTheme(t, "space-home", iconHome, i18n.T("空间书桌"), a.withKey(i18n.T("空间书桌"), "space-home"), false)
 			if !a.updates.whatsNewOpen && a.doc == nil && a.split == nil && !(a.spaceForm.open && a.spaceForm.id == "") {
-				homeBtn.Style(style.Background(glass(c.Theme())))
+				homeBtn.Style(style.Background(glass(t)))
 			}
 			homeBtn.OnClick(func() {
 				a.openSpaceHome()
@@ -750,9 +837,9 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32) {
 			a.documentCornerWidth(a.doc, cardWidth)
 			a.gitToolbarButton()
 		}
-		ask := iconButton("ask", iconAsk, i18n.T("问答"), a.withKey(i18n.T("向当前空间提问"), "ask"), a.state.ActiveSpace() == nil)
+		ask := iconButtonWithTheme(t, "ask", iconAsk, i18n.T("问答"), a.withKey(i18n.T("向当前空间提问"), "ask"), a.state.ActiveSpace() == nil)
 		if a.qa.open {
-			ask.Style(style.Background(glass(c.Theme())))
+			ask.Style(style.Background(glass(t)))
 		}
 		ask.OnClick(func() {
 			a.toggleQA()
@@ -766,7 +853,7 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32) {
 // empty strip to its right remains part of the toolbar's DragWindow region.
 func (a *App) address(reserveDrag bool) {
 	c := ui.Current()
-	t := c.Theme()
+	t := spaceTheme(a.baseTheme(c), a.look)
 	f := ui.Row().Key("address").Style(style.Shrink(1), style.MinWidth(0), style.Height(30), style.Radius(8), style.Padding(0, 8, 0, 8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("文档路径"))
 	if reserveDrag {
 		f.Style(style.MaxWidth(style.Percent(80)))
@@ -846,7 +933,11 @@ func iconButton(key string, icon *ui.SVG, label, tip string, disabled bool) ui.E
 }
 
 func iconButtonWithTheme(t *ui.Theme, key string, icon *ui.SVG, label, tip string, disabled bool) ui.Element {
-	b := ui.Box().Key(key).Style(style.Width(30), style.Height(30)).Style(style.Radius(8), style.Align(style.Center), style.Justify(style.Center)).Focusable().Role(ui.RoleButton).
+	return styleIconButton(ui.Box().Role(ui.RoleButton), t, key, icon, label, tip, disabled)
+}
+
+func styleIconButton(b ui.Element, t *ui.Theme, key string, icon *ui.SVG, label, tip string, disabled bool) ui.Element {
+	b.Key(key).Style(style.Width(30), style.Height(30)).Style(style.Radius(8), style.Align(style.Center), style.Justify(style.Center)).Focusable().
 		Label(label).Tooltip(tip).Disabled(disabled)
 	color := t.Text.Alpha(0.72)
 	if disabled {

@@ -61,15 +61,21 @@ func (e *Editor) relayoutText(o Options) bool {
 				return false
 			}
 			e.outline = slices.Delete(e.outline, at, at+1)
+			e.outlineState.version++
 		case at >= 0:
 			e.outline[at].text = text
+			e.outlineState.version++
 		case text != "":
 			if e.hasLazyY {
 				return false
 			}
 			at = sort.Search(len(e.outline), func(j int) bool { return e.outline[j].y >= old.rect.Y })
 			e.outline = slices.Insert(e.outline, at, outlineItem{b.ID, text, b.Level, old.rect.Y, 0})
+			e.outlineState.version++
 		}
+	}
+	if _, marked := e.bookmarks.marks[b.ID]; marked {
+		e.outlineState.version++
 	}
 	handleShift := float32(0)
 	if j, ok := e.handleIDs[b.ID]; ok {
@@ -150,7 +156,8 @@ func (e *Editor) relayoutTable(o Options, change document.TextChange, rowIndex i
 		e.decorationSpace.update(decStart+k, dc.rect)
 	}
 	next := 0
-	for j := range e.resizers {
+	resStart, resEnd := e.resizerRangeForOwner(owner)
+	for j := resStart; j < resEnd; j++ {
 		if e.resizers[j].id == owner && next < len(handles) {
 			rs := handles[next]
 			rs.yApplied = e.resizerYOff.query64(j)
@@ -163,6 +170,9 @@ func (e *Editor) relayoutTable(o Options, change document.TextChange, rowIndex i
 	}
 	oldHeight := oldTable.rect.H + 44
 	e.shiftFollowing(to, start+oldHeight, height-oldHeight, decStart, decEnd, owner, 0)
+	if _, marked := e.bookmarks.marks[owner]; marked {
+		e.outlineState.version++
+	}
 	return true
 }
 

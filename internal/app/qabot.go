@@ -31,12 +31,17 @@ func qaGhostAvatar(s *qaBotState, pointer func() (float32, float32, bool)) ui.El
 
 	box := ui.Box().Key("qa-ghost-avatar").Style(style.Width(qaBotSize), style.Height(qaBotSize)).Style(style.NoShrink(true), style.Radius(8), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("小幽灵，点击跳跃"))
 	box.Style(style.Focused(style.BorderWidth(1), style.BorderColor(style.Palette.Accent)))
+	winActive := c.WindowActive()
+	winHidden := c.WindowHidden()
 	ui.Effect(func() {
 		reduced = c.Preferences().ReduceMotion
-		if !reduced {
+		awake := winActive.Get() && !winHidden.Get()
+		if !reduced && awake {
 			pointer()
 		}
-		box.Repaint()
+		if awake {
+			box.Repaint()
+		}
 	})
 	box.OnClick(func() {
 		if !reduced {
@@ -45,10 +50,12 @@ func qaGhostAvatar(s *qaBotState, pointer func() (float32, float32, bool)) ui.El
 		}
 	})
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		px, py, inside := pointer()
+		awake := winActive.Peek() && !winHidden.Peek()
 		now := p.Now()
 		pose := botRestPose(s.motion.state)
-		if !reduced {
+		switch {
+		case !reduced && awake:
+			px, py, inside := pointer()
 			dx, dy := (float64(px-box.Bounds().X)-16)/qaBotSize, (float64(py-box.Bounds().Y)-16)/qaBotSize
 			d := math.Hypot(dx, dy)
 			strength := botClamp(1-(d-1)/2, 0, 1)
@@ -66,8 +73,13 @@ func qaGhostAvatar(s *qaBotState, pointer func() (float32, float32, bool)) ui.El
 			} else {
 				p.RepaintAfter(s.motion.nextWakeDelay())
 			}
+			s.last = now
+		case !reduced && !awake:
+			pose = s.motion.pose
+			s.last = time.Time{}
+		default:
+			s.last = now
 		}
-		s.last = now
 		s.painter.draw(p, r, pose)
 	})
 	return box

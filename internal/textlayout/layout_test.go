@@ -22,6 +22,12 @@ func TestEditorOffsets(t *testing.T) {
 	if l.Caret(1) != l.Caret(0) || l.Caret(3) != l.Caret(2) {
 		t.Fatal("caret split a surrogate pair or combining sequence")
 	}
+	if got := l.PreviousBoundary(1); got != 0 {
+		t.Fatalf("PreviousBoundary(1) from inside surrogate pair = %d; want 0", got)
+	}
+	if got := l.PreviousBoundary(3); got != 2 {
+		t.Fatalf("PreviousBoundary(3) from inside combining sequence = %d; want 2", got)
+	}
 	rects := l.SelectionRects(ui.TextInputRange{Start: 4, End: 2})
 	if len(rects) != 1 || rects[0].W <= 0 || rects[0].H <= 0 {
 		t.Fatalf("reversed selection: %+v", rects)

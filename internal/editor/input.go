@@ -65,6 +65,32 @@ func (e *Editor) handleZoomInput(ev canvasinput.Event) bool {
 	return false
 }
 
+func (e *Editor) handleContextMenuPress(x, y float32) {
+	e.pointer = ui.Point{X: x, Y: y}
+	if _, composing := e.MarkedRange(); composing {
+		DismissNativeIME()
+		e.UnmarkText()
+	}
+	if e.inInlineMathPopover(x, y) {
+		return
+	}
+	if e.Anchor == e.Caret && len(e.blocks.ids) == 0 && !e.inSideMargin(x, y) {
+		if at, ok := e.IndexForPoint(ui.Point{X: x, Y: y}); ok {
+			if e.clickSourcePreview(canvasinput.Event{Kind: canvasinput.PointerDown, Button: 1, X: x, Y: y}, at) {
+				e.invalidate()
+				return // The normal context menu still owns the click.
+			}
+			e.UnmarkText()
+			e.SetSelection(at, at)
+			e.vertical = false
+			if leaf := e.Engine.LeafAt(e.Caret); e.isCodeFolded(leaf.Block) {
+				e.revealKey = [2]uint64{e.Revision(), uint64(e.Caret)}
+			}
+		}
+	}
+	e.invalidate()
+}
+
 func (e *Editor) input(ev canvasinput.Event, read func() string, write func(string), open func(string)) bool {
 	e.lastInput = ev.Time
 	if e.handleZoomInput(ev) || e.scrollInlineMathSource(ev) {
@@ -117,26 +143,7 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 	switch ev.Kind {
 	case canvasinput.PointerDown:
 		if ev.Button == 1 {
-			if _, composing := e.MarkedRange(); composing {
-				DismissNativeIME()
-				e.UnmarkText()
-			}
-			if e.inInlineMathPopover(ev.X, ev.Y) {
-				return false
-			}
-			if e.Anchor == e.Caret && len(e.blocks.ids) == 0 && !e.inSideMargin(ev.X, ev.Y) {
-				if at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: ev.Y}); ok {
-					if e.clickSourcePreview(ev, at) {
-						return false // The normal context menu still owns the click.
-					}
-					e.UnmarkText()
-					e.SetSelection(at, at)
-					e.vertical = false
-					if leaf := e.Engine.LeafAt(e.Caret); e.isCodeFolded(leaf.Block) {
-						e.revealKey = [2]uint64{e.Revision(), uint64(e.Caret)}
-					}
-				}
-			}
+			e.handleContextMenuPress(ev.X, ev.Y)
 			return false
 		}
 		if ev.Button != 0 {
@@ -459,7 +466,8 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 	}
 	if e.colorOpen || e.langOpen {
 		// Any key puts a picker away; Escape does nothing else.
-		e.colorOpen, e.langOpen = false, false
+		e.colorOpen = false
+		e.closeLangPicker()
 		if key == ui.KeyEscape {
 			return true
 		}

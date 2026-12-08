@@ -143,29 +143,48 @@ func (a *App) splitLayout(s *splitGroup, bar ui.TitleBar, caption float32) {
 
 func (a *App) splitPaneView(s *splitGroup, pane *splitPane, index int, width func() float32, caption float32) {
 	c := ui.Current()
-	t := c.Theme()
 	d := pane.doc
-	card := ui.Themed(a.documentTheme(a.paperDark)).Key("card").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Radius(10), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: cardShadow(t)})).Label(fmt.Sprintf(i18n.T("分屏 %d"), index+1))
-	if d == nil {
-		card.Style(style.Background(splitEmpty(t)))
-	}
+	card := ui.Themed(func() *ui.Theme { a.watchModel(); return a.documentTheme(a.paperDark) }).Key("card").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Radius(10), style.Overflow(style.Clip)).Label(fmt.Sprintf(i18n.T("分屏 %d"), index+1))
+	card.Style(style.Dynamic(func() style.Attr {
+		a.watchModel()
+		t := spaceTheme(a.baseTheme(c), a.look)
+		if d == nil {
+			return style.Of(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: cardShadow(t)}), style.Background(splitEmpty(t)))
+		}
+		return style.Of(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: cardShadow(t)}))
+	}))
 	a.splitDropTargetFor(card, index)
 	card.Children(func() {
 		type barState struct {
-			wide, icon, format bool
-			rel                string
-			at, history        int
+			wide, icon, format       bool
+			rel                      string
+			at, history              int
+			dirty, saveErr, conflict bool
+			missing                  bool
+			options                  uint64
+			width                    int
+			dark                     bool
+			darkness                 int
+			paperDark                bool
 		}
 		ui.DynamicOn(func() barState {
 			a.watchModel()
-			w := width() - caption
-			k := barState{wide: w >= 260, icon: w >= 325, format: w >= 480, at: pane.at, history: len(pane.history)}
+			rawW := width()
+			w := rawW - caption
+			k := barState{
+				wide: w >= 260, icon: w >= 325, format: w >= 480, at: pane.at, history: len(pane.history),
+				options: a.optionsRevision, width: int(rawW), dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5), paperDark: a.paperDark,
+			}
 			if d != nil {
 				k.rel = d.rel
+				k.dirty = d.dirty()
+				k.saveErr = d.saveErr != nil
+				k.conflict = d.conflict
+				k.missing = d.missing
 			}
 			return k
 		},
-			func(barState) { a.paneToolbar(s, pane, index, width(), caption) })
+			func(st barState) { a.paneToolbar(s, pane, index, float32(st.width), caption) })
 		if d == nil {
 			ui.Box().Style(style.Height(1), style.Background(style.Palette.Border.Alpha(0.4)))
 			ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Align(style.Center), style.Justify(style.Center), style.Padding(16), style.Gap(12)).Children(func() {
@@ -178,12 +197,12 @@ func (a *App) splitPaneView(s *splitGroup, pane *splitPane, index int, width fun
 				})
 			})
 		} else {
-			a.documentContent(d, width()-2)
+			a.documentContent(d, ui.Untrack(width)-2)
 		}
 	})
 	card.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if a.split == s && s.active == index {
-			p.Border(r, splitFocus(t), 2, 10)
+			p.Border(r, splitFocus(spaceTheme(a.baseTheme(c), a.look)), 2, 10)
 		}
 	})
 }
@@ -244,8 +263,7 @@ func (a *App) paneToolbar(s *splitGroup, pane *splitPane, index int, width, capt
 			a.documentCornerWidth(d, width)
 		})
 		ui.Show(full, func() {
-			options := iconButton("options", iconSplit, fmt.Sprintf(i18n.T("分屏 %d 选项"), index+1), i18n.T("分屏选项"), false).Style(style.Width(26), style.Height(26))
-			a.menuButton(options, func(m *editor.PopupMenu) { a.splitMenu(m, index) })
+			a.iconMenuButton("options", iconSplit, fmt.Sprintf(i18n.T("分屏 %d 选项"), index+1), i18n.T("分屏选项"), false, func(m *editor.PopupMenu) { a.splitMenu(m, index) }).Style(style.Width(26), style.Height(26))
 		})
 		iconButton("close", iconX, fmt.Sprintf(i18n.T("关闭分屏 %d"), index+1), a.withKey(i18n.T("关闭此分屏"), "split-close"), false).Style(style.Width(26), style.Height(26)).OnClick(func() {
 			a.closePane(index)
@@ -272,6 +290,7 @@ func (a *App) splitMenu(m *editor.PopupMenu, index int) {
 	}
 	menuItem(m, iconColumns2, label).OnClick(func() {
 		s.vertical = !s.vertical
+		a.modelChanged()
 	})
 	menuItem(m, iconArrowLeftRight, i18n.T("均分所有分屏")).OnClick(func() {
 		a.equalSplit()
@@ -301,6 +320,7 @@ func (a *App) movePane(from, to int) {
 			s.active = i
 		}
 	}
+	a.modelChanged()
 }
 
 func (a *App) splitDivider(s *splitGroup, index int, rect func() ui.Rect, sizes func() []float32) {
@@ -535,20 +555,21 @@ func (a *App) splitDropTargetFor(target ui.Element, index int) {
 
 func (a *App) splitSidebarRow(sp *space.Space) {
 	c := ui.Current()
+	t := spaceTheme(a.baseTheme(c), a.columnLook(sp))
 	s := a.session(sp.ID).split
 	if s == nil || len(s.panes) < 2 {
 		return
 	}
 	row := ui.Row().Key("split-row").Style(style.Height(a.sidebarRowHeight()), style.Padding(4), style.Gap(4), style.Radius(a.sidebarRowRadius()), style.Margin(2, 0, 4, 0))
 	if a.split == s {
-		row.Style(style.Background(glass(c.Theme())))
+		row.Style(style.Background(glass(t)))
 	} else {
-		row.Style(style.Hover(style.Background(hoverFill(c.Theme()))))
+		row.Style(style.Hover(style.Background(hoverFill(t))))
 	}
 	row.Children(func() {
 		for i, p := range slices.Clone(s.panes) {
 			if i > 0 {
-				ui.Box().Style(style.Width(1), style.Height(18), style.AlignSelf(style.Center), style.Background(separator(c.Theme())))
+				ui.Box().Style(style.Width(1), style.Height(18), style.AlignSelf(style.Center), style.Background(separator(t)))
 			}
 			name := i18n.T("新分屏")
 			if p.doc != nil {
@@ -556,7 +577,7 @@ func (a *App) splitSidebarRow(sp *space.Space) {
 			}
 			cell := ui.Row().Key(fmt.Sprintf("pane:%p", p)).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(0, 4, 0, 4), style.Gap(4), style.Radius(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(fmt.Sprintf(i18n.T("打开分屏 %d：%s"), i+1, name)).Tooltip(name)
 			if a.split == s && s.active == i {
-				cell.Style(style.Background(hoverFill(c.Theme())))
+				cell.Style(style.Background(hoverFill(t)))
 			}
 			cell.Children(func() {
 				if p.doc != nil {

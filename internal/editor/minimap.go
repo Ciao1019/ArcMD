@@ -306,7 +306,7 @@ func (e *Editor) minimapView(pane ui.Element, theme *ui.Theme, rightInset float3
 	if e.outlineState.right && e.outlineState.mode == outlineFloating && e.outlineState.floating {
 		return
 	}
-	track, _ := e.minimapGeometry()
+	track := ui.Untrack(func() ui.Rect { tr, _ := e.minimapGeometry(); return tr })
 	if track.W <= 0 || track.H <= 0 {
 		return
 	}

@@ -323,7 +323,7 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 				continue
 			case "toggle":
 				var inner []*document.Block
-				for i+1 < len(bs) && bs[i+1].Kind != "heading" && bs[i+1].Indent > b.Indent {
+				for i+1 < len(bs) && bs[i+1].Indent > b.Indent {
 					c := *bs[i+1]
 					c.Indent -= b.Indent + 1
 					inner = append(inner, &c)
@@ -603,6 +603,8 @@ func mermaidSVG(src string, theme HTMLTheme) (string, bool) {
 		alt = i18n.T("时序图")
 	case "state":
 		alt = i18n.T("状态图")
+	case "timeline":
+		alt = i18n.T("时间线图")
 	}
 	light := mermaid.ExportSVG(diagram, exportMermaidPalette(theme.Light), alt)
 	dark := mermaid.ExportSVG(diagram, exportMermaidPalette(theme.Dark), alt)

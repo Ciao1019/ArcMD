@@ -742,7 +742,7 @@ func (e *Editor) annotationPanel(x, y float32) {
 
 	style := e.Engine.CurrentStyle()
 
-	windowW := c.Size().Get().Width
+	windowW := c.Size().Peek().Width
 	x = max(8, min(x, windowW-annotationPanelWidth-8))
 	title := func(text string) {
 		ui.Text(text).Style(mygostyle.FontSize(12), mygostyle.TextColor(mygostyle.Palette.Text), mygostyle.Margin(7, 0, 6, 0))
@@ -916,7 +916,7 @@ func (e *Editor) markBar(surface ui.Element) {
 	bounds := surface.Bounds()
 	const w, h = float32(markBarWidth), float32(78)
 
-	windowW := c.Size().Get().Width
+	windowW := c.Size().Peek().Width
 	x := max(8, min(bounds.X+first.X-12, windowW-w-12))
 	// Over the stretch's first line, clear of a circle or box round it.
 	y := bounds.Y + first.Y - h - 14
@@ -925,7 +925,7 @@ func (e *Editor) markBar(surface ui.Element) {
 	}
 	pg := e.page
 
-	ui.Overlay(func() {
+	themedOverlay(func() {
 		bar := ui.Column().Key("mark-bar").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(w), mygostyle.Padding(6, 8, 6, 8), mygostyle.Gap(4))
 		e.popover(bar).Children(func() {
 			ui.Row().Style(mygostyle.Gap(2)).Children(func() {

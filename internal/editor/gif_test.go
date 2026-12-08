@@ -559,3 +559,58 @@ func TestPasteClipboardGIFPreservesAnimation(t *testing.T) {
 		}
 	})
 }
+
+func TestEditorCaretAndGIFStopRepaintingWhenWindowInactive(t *testing.T) {
+	gifData := encodeTestAnimatedGIF(t, 160, 100, 2, 10)
+	frames, delays, origW, origH, ok := DecodeGIFFrames(gifData)
+	if !ok {
+		t.Fatal("DecodeGIFFrames failed")
+	}
+	res := ImageResource{
+		Bitmap: frames[0],
+		Frames: frames,
+		Delays: delays,
+		Width:  origW,
+		Height: origH,
+		Local:  true,
+	}
+	e, tt := imageTester("Hello\n\n![anim](anim.gif)", 600, res, nil, nil)
+	focus(e, tt)
+	if tt.Timers() == 0 {
+		t.Fatal("expected active focused editor with animated GIF to have active timers")
+	}
+
+	tt.SetWindowActive(false)
+	tt.Frame()
+	if !e.windowInactive {
+		t.Fatal("expected e.windowInactive true after SetWindowActive(false)")
+	}
+	if tt.FrameRequested() {
+		t.Fatal("inactive editor requested frame after blur flush")
+	}
+	// Drain at most one pre-blur RepaintAfter timer, then assert zero timers and frames over 5s.
+	tt.Advance(600 * time.Millisecond)
+	if tt.Timers() != 0 || tt.FrameRequested() {
+		t.Fatalf("inactive editor kept timers/frames after drain: timers=%d requested=%v", tt.Timers(), tt.FrameRequested())
+	}
+	beforeFrames := tt.Stats().Frames
+	for range 5 {
+		tt.Advance(time.Second)
+		if tt.Timers() != 0 || tt.FrameRequested() {
+			t.Fatalf("inactive editor scheduled work while unfocused: timers=%d requested=%v", tt.Timers(), tt.FrameRequested())
+		}
+	}
+	if got := tt.Stats().Frames - beforeFrames; got != 0 {
+		t.Fatalf("expected zero painted frames while inactive, got %d", got)
+	}
+
+	// Reactivating resumes GIF (and caret after focus).
+	tt.SetWindowActive(true)
+	tt.Frame()
+	if e.windowInactive {
+		t.Fatal("expected e.windowInactive false after SetWindowActive(true)")
+	}
+	if tt.Timers() == 0 {
+		t.Fatal("expected GIF timer to resume on SetWindowActive(true)")
+	}
+}

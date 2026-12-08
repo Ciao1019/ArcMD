@@ -60,6 +60,12 @@ const (
 	blurHold
 )
 
+type markerLayoutKey struct {
+	label    string
+	font     string
+	fontSize float32
+}
+
 type databaseResourceState struct {
 	target, viewID string
 	revision       uint64
@@ -67,11 +73,13 @@ type databaseResourceState struct {
 }
 
 type Editor struct {
+	markerLayouts               map[markerLayoutKey]*textlayout.TextLayout
 	resourceGeneration          uint64
 	mapUpdates                  map[*ui.FrameLoop]struct{}
 	slashMainPill, slashSubPill glassMenuPillState
 	contextOpen                 *ui.Signal[bool]
 	mount                       *editorMount
+	mounts                      map[*editorMount]bool
 	pointerWindow               ui.Point
 	noteSectionRows             []int
 	noteSections                map[string]*noteSectionCache
@@ -111,6 +119,10 @@ type Editor struct {
 	decorations                                    []decoration
 	handles                                        []blockHandle
 	resizers                                       []columnHandle
+	hasColumnResizers                              bool
+	hasLayoutImages                                bool
+	hasDBEmbeds                                    bool
+	hasMediaEmbeds                                 bool
 	cache                                          map[string]cachedShape
 	cacheClock                                     uint64
 	heightHints                                    map[string]heightHint
@@ -230,6 +242,7 @@ type Editor struct {
 	colorID                   string
 	langOpen                  bool
 	langID                    string
+	langClosedByOutside       string
 	langAt                    ui.Rect
 	colorAt                   ui.Rect
 	listNumOpen               bool
@@ -255,6 +268,7 @@ type Editor struct {
 	// printing paints for paper: no caret, hints, controls or hover
 	// (print.go).
 	printing         bool
+	windowInactive   bool
 	noteSectionChild bool
 	printPageH       float32
 	mapTablePreview  bool // compact cell metrics for read-only document map previews
@@ -345,6 +359,7 @@ type Editor struct {
 	codeLex                     map[string]*codeLexCache
 	spaceWidths                 map[textlayout.Font]float32
 	codeNoWrap                  bool
+	noCodeAutoFormat            bool
 	codeWrapOverride            map[string]bool
 	codeScrollX                 map[string]float32
 	codeBarDrag                 string
@@ -597,24 +612,6 @@ func languageButton(d decoration) ui.Rect {
 	return codeLanguagePillRect(d, false)
 }
 
-// codeLanguages are the languages the picker offers, by fence name.
-var codeLanguages = []struct{ name, label string }{
-	{"", "纯文本"}, {"go", "Go"}, {"javascript", "JavaScript"}, {"typescript", "TypeScript"}, {"python", "Python"},
-	{"rust", "Rust"}, {"java", "Java"}, {"c", "C"}, {"cpp", "C++"}, {"csharp", "C#"}, {"swift", "Swift"},
-	{"kotlin", "Kotlin"}, {"ruby", "Ruby"}, {"php", "PHP"}, {"bash", "Shell"}, {"sql", "SQL"},
-	{"html", "HTML"}, {"css", "CSS"}, {"json", "JSON"}, {"yaml", "YAML"}, {"toml", "TOML"}, {"markdown", "Markdown"}, {"mermaid", "Mermaid"}, {"excalidraw", "Excalidraw"},
-}
-
-// languageLabel names a fence language for people.
-func languageLabel(name string) string {
-	for _, l := range codeLanguages {
-		if strings.EqualFold(l.name, name) {
-			return i18n.T(l.label)
-		}
-	}
-	return name
-}
-
 // paintLanguage draws a code block's language button.
 func (e *Editor) paintLanguage(p *ui.Painter, r ui.Rect, d decoration, t *ui.Theme) {
 	label := languageLabel(d.label)
@@ -714,6 +711,7 @@ type columnHandle struct {
 	col            int
 	x, y, h, width float32
 	widths         []float32
+	isColumns      bool
 	yApplied       float64
 }
 
@@ -782,6 +780,7 @@ type Options struct {
 	Resizing             bool
 	NoAutoPair           bool
 	CodeNoWrap           bool
+	NoCodeAutoFormat     bool
 	CodeMaxHeight        float32
 	ImageMaxHeight       float32
 	FontSize, LineHeight float32
@@ -965,6 +964,13 @@ func newEditorWithBuffer(buf *Buffer) *Editor {
 		e.RefreshResources()
 		if m := e.mount; m != nil && m.options.OnDocumentChange != nil {
 			m.options.OnDocumentChange()
+			return
+		}
+		for m := range e.mounts {
+			if m.options.OnDocumentChange != nil {
+				m.options.OnDocumentChange()
+				break
+			}
 		}
 	}
 	return e
@@ -1138,6 +1144,7 @@ func View(e *Editor, o Options) ui.Element {
 		o = mount.options
 		e.asyncPDF = o.AsyncPDF && !c.Instant()
 		e.noAutoPair, e.autoSpace, e.copyPlainText, e.codeNoWrap = o.NoAutoPair, o.AutoSpace, o.CopyPlainText, o.CodeNoWrap
+		e.noCodeAutoFormat = o.NoCodeAutoFormat
 		e.codeMaxHeight, e.imageMaxHeight = o.CodeMaxHeight, o.ImageMaxHeight
 		if e.ReadOnly {
 			o.Attach = nil
@@ -1213,7 +1220,7 @@ func View(e *Editor, o Options) ui.Element {
 	e.reduceMotion = c.Preferences().ReduceMotion
 	if e.viewport <= 0 {
 
-		e.viewport = c.Size().Get().Height
+		e.viewport = c.Size().Peek().Height
 	}
 	paneWidth := o.Width
 	var reserve, leftReserve, rightReserve, minimapRoom float32
@@ -1385,25 +1392,115 @@ func View(e *Editor, o Options) ui.Element {
 				handleCanvasInput.Keys(surface)
 				handleCanvasInput.Gestures(surface)
 				handleCanvasInput.PointerEvents(surface)
+				winActive := c.WindowActive()
+				winHidden := c.WindowHidden()
+				ui.Effect(func() {
+					inactive := !winActive.Get() || winHidden.Get()
+					if e.windowInactive != inactive {
+						e.windowInactive = inactive
+						surface.Repaint()
+					}
+				})
 				e.bodyContextMenu(surface, o, services.Clipboard().Text, services.WriteClipboard)
 				surface.Draw(func(p *ui.Painter, r ui.Rect) {
 					now := p.Now()
-					caret := !e.ReadOnly && e.focused && (now.Sub(e.lastInput) < time.Second || now.UnixMilli()/530%2 == 0)
-					if e.focused && !e.ReadOnly {
+					caret := !e.ReadOnly && e.focused && !e.windowInactive && (now.Sub(e.lastInput) < time.Second || now.UnixMilli()/530%2 == 0)
+					if e.focused && !e.ReadOnly && !e.windowInactive {
 						p.RepaintAfter(530*time.Millisecond - time.Duration(now.UnixMilli()%530)*time.Millisecond)
 					}
 					e.updateMotion(now, o)
 					e.paint(p, r, o.Theme, caret)
 				})
-				ui.Effect(func() {
-					mount.revision.Get()
-					e.reduceMotion = c.Preferences().ReduceMotion
-					e.viewport = scrollSize.Get().Height
+				scrollStyled := false
+				lastRightReserve := float32(0)
+				lastVScroll := false
+				contentStyled := false
+				lastContentW, lastContentH, lastLeftReserve := float32(0), float32(0), float32(0)
+				hasPrev := false
+				bookmarkScroll := ui.NewSignal(uint64(0))
+				lastBookmarkBucket := 0
+				type layoutTrigger struct {
+					rev                    uint64
+					reduceMotion           bool
+					scrollSize             ui.Size
+					windowSize             ui.Size
+					paneSize               ui.Size
+					scrollX, scrollY       float32
+					scrollMaxX, scrollMaxY float32
+				}
+				ui.Watch(func() layoutTrigger {
+					var maxX, maxY float32
+					if st := e.Scroll.Track(); st != nil {
+						maxX, maxY = st.MaxX(), st.MaxY()
+					}
+					return layoutTrigger{
+						rev:          mount.revision.Get(),
+						reduceMotion: c.Preferences().ReduceMotion,
+						scrollSize:   scrollSize.Get(),
+						windowSize:   windowSize.Get(),
+						paneSize:     paneSize.Get(),
+						scrollX:      e.Scroll.X(),
+						scrollY:      e.Scroll.Y(),
+						scrollMaxX:   maxX,
+						scrollMaxY:   maxY,
+					}
+				}, func(in, prev layoutTrigger) {
+					hasOpenOverlay := e.slashOpen || e.colorOpen || e.menuOpen || e.wiki.open || e.complete.open ||
+						e.dbPickerOpen || e.markPop.open || e.selMenuOpen() || e.cellFillOpen || e.annotatePanel ||
+						e.wikiHover.open || e.wikiHover.name != "" || ((e.focused || e.ctxMenuOpen) && e.Anchor != e.Caret)
+					pureScroll := hasPrev &&
+						in.rev == prev.rev &&
+						in.reduceMotion == prev.reduceMotion &&
+						in.scrollSize == prev.scrollSize &&
+						in.windowSize == prev.windowSize &&
+						in.paneSize == prev.paneSize &&
+						in.scrollMaxX == prev.scrollMaxX &&
+						in.scrollMaxY == prev.scrollMaxY &&
+						e.ready &&
+						!e.resizePending &&
+						!e.reveal &&
+						e.revealAt == nil &&
+						!e.dragging &&
+						e.outlineState.jump.id == "" &&
+						!e.scrollGlide.active &&
+						e.bookmarks.reveal == "" &&
+						!hasOpenOverlay
+					hasPrev = true
+					if pureScroll {
+						if e.shouldVirtualize() && o.Theme != nil {
+							e.ensureVisibleShaped(40, o.Theme)
+							e.trimShapeCache(e.virtualWindow())
+							height := e.scrollContentHeight(o.Footer != nil)
+							e.outlineState.scrollMax = max(0, height-e.viewport)
+							targetH := max(height, e.viewport)
+							if targetH != lastContentH {
+								lastContentH = targetH
+								content.Style(s.Width(o.Width), s.Height(targetH), s.MarginStart(leftReserve))
+								surface.Style(s.Width(o.Width), s.Height(targetH))
+							}
+						}
+						if e.hasDBEmbeds || e.hasMediaEmbeds {
+							e.materializeViewport(o)
+						}
+						if e.hasLayoutImages || len(e.images) > 0 || (e.Doc.Cover != "" && !strings.HasPrefix(e.Doc.Cover, "gradient:")) {
+							e.syncViewportImages(o)
+						}
+						if len(e.bookmarks.marks) > 0 {
+							bucket := int(in.scrollY / 400)
+							if bucket != lastBookmarkBucket {
+								lastBookmarkBucket = bucket
+								bookmarkScroll.Set(bookmarkScroll.Peek() + 1)
+							}
+						}
+						return
+					}
+					e.reduceMotion = in.reduceMotion
+					e.viewport = in.scrollSize.Height
 					if e.viewport <= 0 {
-						e.viewport = windowSize.Get().Height
+						e.viewport = in.windowSize.Height
 					}
 					paneWidth = mount.options.Width
-					if size := paneSize.Get(); size.Width > 0 {
+					if size := in.paneSize; size.Width > 0 {
 						paneWidth = size.Width
 					}
 					o.Width, o.Resizing = paneWidth, mount.options.Resizing
@@ -1419,8 +1516,13 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					minimapRoom = e.minimapReserve(o)
 					o.Width -= minimapRoom
-					scroll.Style(s.MarginEnd(rightReserve))
-					scroll.ScrollbarAxes(true, minimapRoom == 0)
+					if !scrollStyled || rightReserve != lastRightReserve || (minimapRoom == 0) != lastVScroll {
+						scrollStyled = true
+						lastRightReserve = rightReserve
+						lastVScroll = minimapRoom == 0
+						scroll.Style(s.MarginEnd(rightReserve))
+						scroll.ScrollbarAxes(true, minimapRoom == 0)
+					}
 					geometry.Set([5]float32{paneWidth, reserve, leftReserve, rightReserve, minimapRoom})
 					e.scrollBounds = scroll.Bounds()
 					e.surfaceReserve = leftReserve
@@ -1458,6 +1560,10 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					e.stepJump()
 					e.stepScrollGlide()
+					if e.shouldVirtualize() && o.Theme != nil {
+						e.ensureVisibleShaped(40, o.Theme)
+						e.trimShapeCache(e.virtualWindow())
+					}
 					if e.revealAt != nil && e.viewport > 0 {
 						e.revealCodeOffsetV(e.revealAt.Start)
 						// A find match scrolls to a third of the way down the page.
@@ -1497,9 +1603,15 @@ func View(e *Editor, o Options) ui.Element {
 					height := e.scrollContentHeight(o.Footer != nil)
 					e.outlineState.scrollMax = max(0, height-e.viewport)
 					e.revealPending()
-					content.Style(s.Width(o.Width), s.Height(max(height, e.viewport)), s.MarginStart(leftReserve))
-					surface.Style(s.Width(o.Width), s.Height(max(height, e.viewport)))
+					targetH := max(height, e.viewport)
+					if !contentStyled || o.Width != lastContentW || targetH != lastContentH || leftReserve != lastLeftReserve {
+						contentStyled = true
+						lastContentW, lastContentH, lastLeftReserve = o.Width, targetH, leftReserve
+						content.Style(s.Width(o.Width), s.Height(targetH), s.MarginStart(leftReserve))
+						surface.Style(s.Width(o.Width), s.Height(targetH))
+					}
 					surface.Repaint()
+					lastBookmarkBucket = int(in.scrollY / 400)
 					layoutUpdate.Set(layoutUpdate.Peek() + 1)
 				})
 				gripItems := ui.NewSignalFunc([]embedGrip(nil), func(a, b []embedGrip) bool { return len(a) == 0 && len(b) == 0 })
@@ -1531,7 +1643,20 @@ func View(e *Editor, o Options) ui.Element {
 				})
 				e.noteSectionControls(&o, layoutUpdate)
 				e.mountDatabaseControls(&o, layoutUpdate, gripItems)
-				ui.DynamicOn(layoutUpdate.Get, func(uint64) { e.bookmarkMarks() })
+				ui.DynamicOn(func() [2]uint64 {
+					rev := layoutUpdate.Get()
+					bmRev := bookmarkScroll.Get()
+					b := &e.bookmarks
+					if b.toggle == nil || (len(b.marks) == 0 && e.hoverID == "" && b.ghost == "") {
+						b.ghost = ""
+						return [2]uint64{}
+					}
+					return [2]uint64{rev, bmRev}
+				}, func(v [2]uint64) {
+					if v[0] != 0 {
+						e.bookmarkMarks()
+					}
+				})
 				if o.Footer != nil {
 					footer := ui.Column().Key("page-footer").Style(s.Position(s.Absolute),
 						s.Left(func() float32 { layoutUpdate.Get(); return e.padding }),
@@ -1560,7 +1685,7 @@ func View(e *Editor, o Options) ui.Element {
 					return metadataState{h.fmRect, h.fmBarH, e.zoomFactor(), h.fmEditing, h.fmCollapsed, e.ReadOnly, e.hideFrontmatter, e.Doc.Frontmatter, !h.fmCopiedAt.IsZero() && c.Now().Sub(h.fmCopiedAt) < 1500*time.Millisecond}
 				}, func(metadataState) { e.frontmatterControls() })
 				e.imageControls(&o)
-				e.mountEmbeddedControls(o)
+				e.mountEmbeddedControls(o, mount)
 				e.mountEmbedGrips(gripItems)
 			})
 		})
@@ -1590,18 +1715,27 @@ func View(e *Editor, o Options) ui.Element {
 		ui.DynamicOn(func() outlinePresentation {
 			layoutUpdate.Get()
 			s := &e.outlineState
-			return outlinePresentation{geometry.Get(), e.Revision(), mount.options.BookmarkGeneration, s.mode, s.floating, s.right, e.viewport, s.buttonTop, s.width, s.metrics, len(e.outline), s.dragging, e.bookmarks.renaming}
+			return outlinePresentation{geometry.Get(), s.version, mount.options.BookmarkGeneration, s.mode, s.floating, s.right, e.viewport, s.buttonTop, s.width, s.metrics, len(e.outline), s.dragging, e.bookmarks.renaming}
 		}, func(outlinePresentation) { e.outlineView(pane, reserve, paneWidth) })
 		type countBadge struct {
-			enabled             bool
-			offset              float32
-			goal, anchor, caret int
-			revision            uint64
+			enabled          bool
+			offset           float32
+			words, goal      int
+			selStart, selEnd int
+			selRevision      uint64
 		}
 		ui.DynamicOn(func() countBadge {
 			layoutUpdate.Get()
 			geometry.Get()
-			return countBadge{o.ShowWordBadge, rightReserve + minimapRoom, e.Doc.Goal, e.Anchor, e.Caret, e.Revision()}
+			if !o.ShowWordBadge {
+				return countBadge{}
+			}
+			var selStart, selEnd int
+			var selRev uint64
+			if e.Anchor != e.Caret {
+				selStart, selEnd, selRev = e.Anchor, e.Caret, e.Revision()
+			}
+			return countBadge{true, rightReserve + minimapRoom, e.wordCount(), e.Doc.Goal, selStart, selEnd, selRev}
 		}, func(badge countBadge) {
 			if badge.enabled {
 				e.wordCornerBadge(badge.offset)
@@ -1631,6 +1765,21 @@ func View(e *Editor, o Options) ui.Element {
 	} {
 		ui.DynamicOn(func() bool { layoutUpdate.Get(); return modal.open() }, func(bool) { modal.view() })
 	}
+	type langPickerState struct {
+		open bool
+		id   string
+	}
+	ui.DynamicOn(func() langPickerState {
+		layoutUpdate.Get()
+		if e.ReadOnly || !e.langOpen || e.langID == "" {
+			return langPickerState{}
+		}
+		return langPickerState{open: true, id: e.langID}
+	}, func(st langPickerState) {
+		if st.open {
+			e.codeLanguagePopover(surface)
+		}
+	})
 	type headerPopup struct {
 		icon, cover        string
 		pos                ui.Rect
@@ -1672,7 +1821,19 @@ func View(e *Editor, o Options) ui.Element {
 			e.blockMenu(surface)
 		}
 	})
-	ui.DynamicOn(layoutUpdate.Get, func(uint64) {
+	ui.DynamicOn(func() uint64 {
+		rev := layoutUpdate.Get()
+		sel := e.Selection().Range
+		hasPopup := !e.ReadOnly && (e.slashOpen || e.colorOpen || e.wiki.open || e.complete.open || e.dbPickerOpen || e.markPop.open || e.selMenuOpen() || e.tableSel.ok || e.tableDanger || e.cellFillOpen || ((e.focused || e.ctxMenuOpen) && sel.Start != sel.End))
+		hasWikiPreview := o.PreviewWiki != nil && (e.wikiHover.open || e.wikiHover.name != "" || (e.pointerInside && e.wikiAtPoint(e.pointer.X, e.pointer.Y) != ""))
+		if !hasPopup && !hasWikiPreview {
+			return 0
+		}
+		return rev
+	}, func(rev uint64) {
+		if rev == 0 {
+			return
+		}
 		if !e.ReadOnly {
 			e.popups(surface)
 			e.wikiMenu(surface)
@@ -1898,6 +2059,10 @@ func (e *Editor) layout(o Options) {
 	e.decorations = e.decorations[:0]
 	e.handles = e.handles[:0]
 	e.resizers = e.resizers[:0]
+	e.hasColumnResizers = false
+	e.hasLayoutImages = false
+	e.hasDBEmbeds = false
+	e.hasMediaEmbeds = false
 	hidden, foldable := inputs.hidden, inputs.foldable
 	wantLazyY := e.shouldVirtualize()
 	if cap(e.rows) == 0 && wantLazyY && len(hidden) == 0 {
@@ -1996,6 +2161,17 @@ func (e *Editor) layout(o Options) {
 			})
 		}
 		y += h
+	}
+	outlineDigest := fnvMixUint64(14695981039346656037, uint64(len(e.outline)))
+	for _, item := range e.outline {
+		outlineDigest = fnvMixString(outlineDigest, item.id)
+		outlineDigest = fnvMixString(outlineDigest, item.text)
+		outlineDigest = fnvMixUint64(outlineDigest, uint64(item.level))
+	}
+	if !e.outlineState.hasDigest || e.outlineState.digest != outlineDigest {
+		e.outlineState.digest = outlineDigest
+		e.outlineState.hasDigest = true
+		e.outlineState.version++
 	}
 	if e.handleIDs == nil {
 		e.handleIDs = make(map[string]int, len(e.handles))
@@ -2133,6 +2309,11 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		if e.printing && b.Kind == "raw" && isHTMLCommentBlock(b.Text()) {
 			return 0
 		}
+		if b.Kind != "bullet" && b.Kind != "numbered" && b.Kind != "task" && b.Kind != "toggle" && b.Indent > 0 {
+			indent := min(float32(b.Indent)*20, max(0, w-80))
+			x += indent
+			w -= indent
+		}
 		if b.Kind == "columns" {
 			prev := inColumns
 			inColumns = true
@@ -2144,11 +2325,6 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 			tableActive := virtualize && (b.ID == e.dragID || b.ID == caretOwner || b.ID == anchorOwner || b.ID == revealOwner)
 			counters = nil
 			return e.layoutTable(b, x, y, w, virtualize && !tableActive && !inColumns, winTop, winBottom, leafOf, &cellTop, &header, blockLayout)
-		}
-		if b.Kind != "bullet" && b.Kind != "numbered" && b.Kind != "task" && b.Kind != "toggle" && b.Indent > 0 {
-			indent := min(float32(b.Indent)*20, max(0, w-80))
-			x += indent
-			w -= indent
 		}
 		m := e.blockMetrics(b, w, header)
 		font := m.font
@@ -2217,18 +2393,23 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 					d := decoration{kind: b.Kind, id: b.ID, ownerID: leaf.Owner, rect: ui.Rect{X: x, Y: y, W: w, H: total - gap}}
 					if isWhiteboardEmbed(b) {
 						d.kind, d.id, d.boardEmbed, d.boardURL, d.boardEditing = "whiteboard-embed", b.ID, true, b.URL, row.boardEditing
+						e.hasMediaEmbeds = true
 					} else if isPDFEmbed(b) {
 						d.kind, d.id, d.pdfEmbed, d.pdfURL, d.pdfBrowsing = "pdf-embed", b.ID, true, b.URL, row.pdfBrowsing
+						e.hasMediaEmbeds = true
 					} else if isBookEmbed(b) {
 						d.kind, d.id, d.bookEmbed, d.bookURL, d.bookBrowsing = "book-embed", b.ID, true, b.URL, row.bookBrowsing
+						e.hasMediaEmbeds = true
 					} else if isWhiteboardBlock(b) {
 						d.kind, d.label, d.id = "whiteboard", b.Language, b.ID
+						e.hasMediaEmbeds = true
 					} else if isMermaidBlock(b) {
 						d.kind, d.label, d.id, d.mermaidHidden = "mermaid", b.Language, b.ID, true
 					} else if b.Kind == "code" {
 						e.populateCodeDecoration(&d, b, row)
 					} else if isDatabaseBlock(b) {
 						d.kind, d.id, d.dbEmbed = "database", b.ID, true
+						e.hasDBEmbeds = true
 					} else if b.Kind == "raw" && isHTMLCommentBlock(b.Text()) {
 						d.label = i18n.T("HTML 注释")
 					}
@@ -2260,6 +2441,9 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		_, h = laid.Size()
 		h = max(h, font.Size*font.LineHeight)
 		row := row{leafRevision: e.Revision(), leaf: leaf, layout: laid, rect: ui.Rect{X: x, Y: y, W: w}, x: x + left, y: y + top, number: number, size: font.Size, tableHeader: header}
+		if laid != nil && laid.hasImages {
+			e.hasLayoutImages = true
+		}
 		total := e.applyCodeCompact(&row, top, bottom, gap, h)
 		if isNoteSectionEmbed(b) {
 			total = e.layoutNoteSection(&row, o, gap)
@@ -3058,8 +3242,7 @@ func (e *Editor) hoverControl(x, y float32, clicks int) bool {
 		case d.kind == "code" && d.id != "" && e.handleCodeCardPointer(d, x, y, clicks):
 			return true
 		case d.kind == "mermaid" && d.id != "" && !d.mermaidHidden && in(mermaidLanguageButton(d)):
-			e.langOpen = !(e.langOpen && e.langID == d.id)
-			e.langID, e.langAt = d.id, mermaidLanguageButton(d)
+			e.toggleLangPicker(d.id, mermaidLanguageButton(d))
 			return true
 		case d.kind == "mermaid" && d.id != "" && d.mermaidHidden && in(mermaidZoomButton(d, e.ReadOnly)) && e.hovered(d.rect, 0):
 			return e.openMermaidPreview(d.id)
@@ -3203,9 +3386,30 @@ func (e *Editor) paintMarker(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 				}
 			}
 		}
-		span := ui.Span{Text: label, Style: s.Of(s.FontSize(16*z), s.TextColor(fg), s.FontFeatures("tnum"))}
-		w, h := measureSpan(p, span)
-		p.RichText(x-6*z-w, cy-h/2, 0, span)
+		fontSize := 16 * z
+		font := ""
+		if pt := p.Theme(); pt != nil {
+			font = pt.Font
+		}
+		key := markerLayoutKey{label: label, font: font, fontSize: fontSize}
+		l := e.markerLayouts[key]
+		if l == nil {
+			if e.markerLayouts == nil {
+				e.markerLayouts = make(map[markerLayoutKey]*textlayout.TextLayout, 32)
+			} else if len(e.markerLayouts) >= 256 {
+				clear(e.markerLayouts)
+			}
+			var st s.Attr
+			if font != "" {
+				st = s.Of(s.Font(font), s.FontSize(fontSize), s.FontFeatures("tnum"))
+			} else {
+				st = s.Of(s.FontSize(fontSize), s.FontFeatures("tnum"))
+			}
+			l = textlayout.ShapeText(label, st, 0)
+			e.markerLayouts[key] = l
+		}
+		w, h := l.Size()
+		l.Draw(p, x-6*z-w, cy-h/2, fg)
 	case "task":
 		boxSize := 16 * z
 		box := ui.Rect{X: x - 24*z, Y: cy - boxSize/2, W: boxSize, H: boxSize}
@@ -3418,7 +3622,8 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 			e.insertEmptyParagraphAt(len(e.Doc.Blocks))
 			return true
 		}
-		e.colorOpen, e.langOpen = false, false
+		e.colorOpen = false
+		e.closeLangPicker()
 		e.tableSel = tableSelection{}
 		for ri := range e.resizers {
 			resize := *e.indexedResizer(ri)
@@ -3635,7 +3840,8 @@ func (e *Editor) blur() {
 	}
 	e.ctxMenuOpen = false
 	e.selTurnOpen, e.selAlignOpen = false, false
-	e.colorOpen, e.langOpen, e.listNumOpen = false, false, false
+	e.colorOpen, e.listNumOpen = false, false
+	e.closeLangPicker()
 	e.linkOpen = false
 	e.markPop = markPopover{}
 	e.annotatePanel = false
