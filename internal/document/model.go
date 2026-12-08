@@ -174,7 +174,7 @@ type Block struct {
 	Widths      []float32       `json:"widths,omitempty"`
 	// Color is a callout's color, one of CalloutColors (version 2).
 	Color string `json:"color,omitempty"`
-	// Folded hides what a heading or list item holds (version 4).
+	// Folded is the saved fold state. On a toggle it is the authored default.
 	Folded bool `json:"folded,omitempty"`
 	// Background is a table cell's (version 4) or text block's (version 11)
 	// fill, one of TextHighlights; ColSpan and RowSpan merge a cell with the
@@ -234,7 +234,7 @@ func NewID() string {
 }
 
 func NewBlock(kind, text string) *Block {
-	return &Block{ID: NewID(), Kind: kind, Runs: []Run{{Text: text}}}
+	return &Block{ID: NewID(), Kind: kind, Folded: kind == "toggle", Runs: []Run{{Text: text}}}
 }
 
 func New() *Document {

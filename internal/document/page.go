@@ -43,7 +43,11 @@ func (e *Engine) SetFrontmatter(fm string) {
 // does; the caret goes to the start.
 func (e *Engine) ReplaceDocument(doc *Document) {
 	fresh := doc.Clone()
+	revision := e.Revision()
+	resetFolds := false
 	e.Edit(func() {
+		resetFolds = len(e.toggleFolds) > 0
+		e.toggleFolds = nil
 		e.Doc.Blocks, e.Doc.Icon, e.Doc.Cover, e.Doc.CoverY = fresh.Blocks, fresh.Icon, fresh.Cover, fresh.CoverY
 		e.Doc.Goal, e.Doc.Frontmatter, e.Doc.ImportSource = fresh.Goal, fresh.Frontmatter, fresh.ImportSource
 		if len(e.Doc.Blocks) == 0 {
@@ -51,6 +55,10 @@ func (e *Engine) ReplaceDocument(doc *Document) {
 		}
 		e.SetSelection(0, 0)
 	})
+	// An identical replacement can still restore the authored visibility.
+	if resetFolds && e.Revision() == revision {
+		e.changed()
+	}
 }
 
 // MapText runs change over the text of every run of the document, as one

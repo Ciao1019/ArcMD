@@ -12,10 +12,10 @@ type layoutInputs struct {
 	foldable map[string]bool
 }
 
-func (in *layoutInputs) refresh(doc *document.Document, revision uint64, ready bool) {
-	if ready && in.doc == doc && in.revision == revision {
+func (in *layoutInputs) refresh(engine *document.Engine, ready bool) {
+	if ready && in.doc == engine.Doc && in.revision == engine.Revision() {
 		return
 	}
-	in.doc, in.revision = doc, revision
-	in.hidden, in.foldable = doc.HiddenBlocks(), doc.FoldableBlocks()
+	in.doc, in.revision = engine.Doc, engine.Revision()
+	in.hidden, in.foldable = engine.HiddenBlocks(), engine.Doc.FoldableBlocks()
 }

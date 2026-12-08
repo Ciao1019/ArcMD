@@ -2022,7 +2022,7 @@ func (e *Editor) layout(o Options) {
 		e.Engine.InvalidateIndex()
 	}
 	inputs := &e.layoutInputs
-	inputs.refresh(e.Doc, e.Revision(), e.ready)
+	inputs.refresh(e.Engine, e.ready)
 	e.resizePending = false
 	e.resizeScroll = e.Scroll.Y()
 	e.ready, e.width, e.cacheRevision, e.cacheTheme, e.laidPage = true, o.Width, e.Revision(), *o.Theme, pageKey
@@ -2152,7 +2152,7 @@ func (e *Editor) layout(o Options) {
 				fx = e.padding + float32(b.Indent)*20*z - z
 				tri = 16 * z
 			}
-			e.foldButtons = append(e.foldButtons, foldButton{id: b.ID, rect: ui.Rect{X: fx, Y: hy + 12 - tri/2, W: tri, H: tri}, folded: b.Folded, always: b.Kind == "toggle"})
+			e.foldButtons = append(e.foldButtons, foldButton{id: b.ID, rect: ui.Rect{X: fx, Y: hy + 12 - tri/2, W: tri, H: tri}, folded: e.IsFolded(b), always: b.Kind == "toggle"})
 			if fx-hx < 26 {
 				hx = fx - 28
 			}
@@ -3903,13 +3903,13 @@ func listNumber(n, indent int) string {
 // toggleFold folds or unfolds block id; a caret folded away moves to the
 // end of the block that hides it.
 func (e *Editor) toggleFold(id string) {
-	if b := e.blockByID(id); b != nil && b.Folded {
+	if b := e.blockByID(id); b != nil && e.IsFolded(b) {
 		e.unfoldPending = true
 	}
 	e.Engine.ToggleFold(id)
 	e.sync()
 	leaf := e.Engine.LeafAt(e.Caret)
-	hidden := e.Doc.HiddenBlocks()
+	hidden := e.HiddenBlocks()
 	if hidden[leaf.Owner] == id || hidden[leaf.Block.ID] == id {
 		for _, l := range e.Doc.Leaves() {
 			if l.Block.ID == id {
@@ -3953,7 +3953,7 @@ func (e *Editor) UnfoldAll() {
 	var walk func([]*document.Block)
 	walk = func(blocks []*document.Block) {
 		for _, b := range blocks {
-			if b.Folded {
+			if e.IsFolded(b) {
 				e.unfoldPending = true
 				e.Engine.ToggleFold(b.ID)
 				changed = true

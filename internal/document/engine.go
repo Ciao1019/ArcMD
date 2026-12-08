@@ -33,6 +33,7 @@ type Engine struct {
 	hiddenDoc            *Document
 	hiddenRevision       uint64
 	hidden               map[string]string
+	toggleFolds          map[string]bool // View overrides for authored toggle defaults, keyed by block ID.
 	textChange           TextChange
 	// OnChange schedules observers after a content or selection change.
 	OnChange           func()
@@ -462,7 +463,7 @@ func (e *Engine) replace(a, z int, text string) {
 			for i, lineRuns := range split {
 				block := first.Block.Clone()
 				if i == 0 && first.Block.Kind == "toggle" {
-					block.Folded = false
+					e.setToggleFolded(block, false)
 				}
 				if i > 0 || runsHasText(lineRuns) || slices.ContainsFunc(lineRuns, Run.IsImage) {
 					block.RawSpacer = false
@@ -826,16 +827,19 @@ func (e *Engine) Enter(soft bool) {
 // OpenToggle gives the toggle id an empty line of content, indented under
 // it, unless it has content already, keeping the caret in its title.
 func (e *Engine) OpenToggle(id string) {
+	parent, index := e.find(id)
+	if e.ReadOnly || parent == nil || (*parent)[index].Kind != "toggle" {
+		return
+	}
+	b := (*parent)[index]
+	if index+1 < len(*parent) && (*parent)[index+1].Indent > b.Indent {
+		if e.IsFolded(b) {
+			e.setFolded(b, false)
+		}
+		return
+	}
 	e.Edit(func() {
-		parent, index := e.find(id)
-		if parent == nil || (*parent)[index].Kind != "toggle" {
-			return
-		}
-		b := (*parent)[index]
-		b.Folded = false
-		if index+1 < len(*parent) && (*parent)[index+1].Indent > b.Indent {
-			return
-		}
+		e.setToggleFolded(b, false)
 		inner := NewBlock("paragraph", "")
 		inner.Indent = min(12, b.Indent+1)
 		*parent = append(append(append([]*Block(nil), (*parent)[:index+1]...), inner), (*parent)[index+1:]...)
@@ -853,7 +857,7 @@ func (e *Engine) enterToggle(b *Block) {
 		next := NewBlock("paragraph", "")
 		next.Indent = min(12, b.Indent+1)
 		at := index + 1
-		if b.Folded {
+		if e.IsFolded(b) {
 			next.Indent = b.Indent
 			at += foldReach(*parent, index)
 		}
@@ -999,7 +1003,7 @@ func (e *Engine) Paste(fragment *Document) {
 			b.Runs = prefix
 			b.Comments = prefixComments
 			if inToggleHeader {
-				b.Folded = false
+				e.setToggleFolded(b, false)
 			}
 			blocks = append(blocks, b)
 		}
@@ -1049,6 +1053,20 @@ func (e *Engine) Paste(fragment *Document) {
 	})
 }
 
+func (e *Engine) setBlockKind(b *Block, kind string, level int) {
+	if b.Kind != kind {
+		switch {
+		case kind == "toggle":
+			// Start closed on disk but open for editing.
+			b.Folded = true
+			e.setToggleFolded(b, false)
+		case b.Kind == "toggle":
+			b.Folded = false
+		}
+	}
+	b.Kind, b.Level = kind, level
+}
+
 func (e *Engine) SetKind(kind string, level int) {
 	e.Edit(func() {
 		a, z := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
@@ -1056,7 +1074,7 @@ func (e *Engine) SetKind(kind string, level int) {
 			if leaf.End < a || leaf.Start > z || leaf.Block.Kind == "cell" {
 				continue
 			}
-			leaf.Block.Kind, leaf.Block.Level = kind, level
+			e.setBlockKind(leaf.Block, kind, level)
 			leaf.Block.URL = ""
 			if kind != "numbered" {
 				leaf.Block.Start = 0
@@ -1270,7 +1288,7 @@ func (e *Engine) Insert(block *Block) {
 			}
 			(*parent)[index] = block
 		} else if owner.Kind == "toggle" {
-			if owner.Folded {
+			if e.IsFolded(owner) {
 				if owner.Indent > 0 && block.Indent == 0 {
 					block.Indent = owner.Indent
 				}
