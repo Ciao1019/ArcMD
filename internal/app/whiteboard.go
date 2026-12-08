@@ -104,6 +104,7 @@ func (a *App) newWhiteboard(dir string) {
 		sp.SetExpanded(dir, true)
 		a.saveState()
 	}
+	a.clearLibraryState()
 	a.clearPicks("")
 	a.refreshTree()
 	a.open(rel)

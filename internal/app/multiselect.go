@@ -327,15 +327,24 @@ func (a *App) inDraggedGroup(spID, rel string) bool {
 	return false
 }
 
+// modalBlocksLibraryEsc reports whether a modal dialog, rename input, tour,
+// shortcut recording, or active drag should handle Escape before the library
+// closes.
+func (a *App) modalBlocksLibraryEsc() bool {
+	return a.palette.open || a.newModal.open || a.webClipModal.open || a.settingsOpen || a.toolbarModal.open || a.replace.open || a.tagRename.open ||
+		a.versions.open || a.cleanupModal.open || a.assetsNameModal.open || a.updates.window || a.updates.communityOpen || a.updates.sponsorOpen ||
+		a.pdfExport != nil || a.imgExport != nil || a.docxExport != nil || a.pluginModalOpen() ||
+		a.gitChanges.open || a.mergeUI.open || a.unsaved.open || a.qa.historyDeleteID != "" ||
+		a.spaceForm.open || a.renaming != "" || a.tour.open || a.recording != "" ||
+		(a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek) ||
+		a.carrying != nil || a.carried != nil
+}
+
 // modalBlocksSidebarKeys reports whether a modal dialog, rename input or drag
 // is active that should block sidebar file shortcuts (Cmd+C / Cmd+V / Cmd+⌫).
 // Passive hover previews do not block focused sidebar shortcuts.
 func (a *App) modalBlocksSidebarKeys() bool {
-	return a.palette.open || a.newModal.open || a.webClipModal.open || a.settingsOpen || a.toolbarModal.open || a.replace.open || a.tagRename.open ||
-		a.versions.open || a.updates.window || a.updates.communityOpen || a.updates.sponsorOpen || a.pdfExport != nil || a.imgExport != nil || a.docxExport != nil || a.pluginModalOpen() ||
-		a.unsaved.open || a.qa.historyDeleteID != "" || a.library.open || a.spaceForm.open || a.renaming != "" || a.tour.open ||
-		(a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek) ||
-		a.carrying != nil || a.carried != nil
+	return a.modalBlocksLibraryEsc() || a.library.open
 }
 
 // modalOrOverlayBlocksEsc reports whether an overlay, rename field or dialog

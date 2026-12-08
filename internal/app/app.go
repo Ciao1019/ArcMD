@@ -1621,6 +1621,7 @@ func (a *App) newDocAt(dir string, index int) {
 		sp.Place(dir, names, path.Base(rel), index)
 		a.saveState()
 	}
+	a.clearLibraryState()
 	a.clearPicks("")
 	a.refreshTree()
 	a.open(rel)
@@ -1771,6 +1772,7 @@ func (a *App) newFolder(dir string) {
 	}
 	a.clearPicks("")
 	a.refreshTree()
+	a.revealSidebar()
 	a.startRename(rel)
 }
 
