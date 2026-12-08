@@ -1417,7 +1417,7 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 		} else if a.doc.isBook() {
 			a.doc.book.Focus()
 		} else if a.doc.isMDZ() {
-			a.doc.mdz.requestFocus = true
+			a.doc.mdz.focusPage()
 		} else if a.doc.isDatabase() {
 			a.doc.dbView.Focus()
 		} else {
@@ -1589,6 +1589,10 @@ func (a *App) newDocAt(dir string, index int) {
 		a.notify("请在普通空间中新建文档。")
 		return
 	}
+	// Resolve pending edits before allocating an untitled file or a sidebar slot.
+	if !a.confirmLeaveDocs(a.leavingCurrentDoc(), func() { a.newDocAt(dir, index) }) {
+		return
+	}
 	var names []string
 	if index >= 0 {
 		kids := a.childrenOf(dir)
@@ -1621,15 +1625,17 @@ func (a *App) newDocAt(dir string, index int) {
 		sp.Place(dir, names, path.Base(rel), index)
 		a.saveState()
 	}
-	a.clearLibraryState()
 	a.clearPicks("")
 	a.refreshTree()
-	a.open(rel)
-	if d := a.doc; d != nil && d.rel == rel && d.loadErr == nil {
+	a.openIn(sp, rel, func(d *document) {
+		a.clearLibraryState()
+		if d.loadErr != nil {
+			return
+		}
 		d.ensureBodyParagraph()
 		d.ed.SetSelection(0, 0)
 		d.ed.Focus()
-	}
+	})
 }
 
 // untitled is a new document's file name until its title names it.

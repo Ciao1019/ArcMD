@@ -61,6 +61,9 @@ func (a *App) toggleSidebar() {
 		if a.narrow {
 			a.narrowShown = true
 		}
+		if !a.modalBlocksSidebarKeys() {
+			a.focusActiveDocument(true)
+		}
 		return
 	}
 	if a.library.open {
@@ -87,8 +90,7 @@ func (a *App) toggleSidebar() {
 }
 
 // focusActiveDocument returns keyboard focus to whichever document surface is
-// active. remounting should be true when the caller flips a.focus so widgets
-// whose host subtree will remount next frame schedule deferred focus.
+// active. When its host is about to remount, defer database focus to the new root.
 func (a *App) focusActiveDocument(remounting bool) {
 	if a.updates.whatsNewOpen && a.updates.whatsNewEd != nil {
 		a.updates.whatsNewEd.Focus()
@@ -112,9 +114,7 @@ func (a *App) focusActiveDocument(remounting bool) {
 			d.book.Focus()
 		}
 	case d.isMDZ():
-		if d.mdz != nil {
-			d.mdz.requestFocus = true
-		}
+		d.mdz.focusPage()
 	case d.isDatabase():
 		if d.dbView != nil {
 			if remounting {
@@ -163,7 +163,9 @@ func (a *App) clearPendingDocumentFocus() {
 		d.book.RequestFocus = false
 	}
 	if d.mdz != nil {
-		d.mdz.requestFocus = false
+		if ed := d.mdz.editors[d.mdz.currentPage]; ed != nil {
+			ed.RequestFocus = false
+		}
 	}
 	if d.dbView != nil {
 		d.dbView.ClearPendingFocus()
@@ -180,6 +182,7 @@ func (a *App) toggleFocus() {
 	a.peekLeave = time.Time{}
 	a.home.closeOverlays()
 	if !a.focus {
+		a.qa.focusInput = false
 		a.clearLibraryState()
 		a.focus = true
 	} else {

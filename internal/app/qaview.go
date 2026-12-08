@@ -440,15 +440,17 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 				return fmt.Sprintf(i18n.T("让助手处理「%s」…"), name)
 			})
 			in.Style(style.Grow(1), style.MinWidth(0), style.Height(36), style.Radius(10), style.Padding(0, 12, 0, 12), style.Background(field(t))).Label(i18n.T("问题"))
-			if a.qa.focusInput && !a.qa.historyOpen {
+			// The composer stays mounted while Library is open. Consume each
+			// focus request here, including ones superseded by another surface.
+			ui.Watch(a.watchModel, func(_, _ uint64) {
+				if !a.qa.focusInput {
+					return
+				}
 				a.qa.focusInput = false
-				in.AutoFocus()
-				c.After(0, func() {
-					if !a.qa.historyOpen && a.qa.open {
-						in.Focus()
-					}
-				})
-			}
+				if a.qa.open && !a.qa.historyOpen && !a.focus && !a.modalBlocksSidebarKeys() {
+					in.Focus()
+				}
+			})
 			in.OnSubmit(func() {
 				a.askQA()
 			})

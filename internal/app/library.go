@@ -174,6 +174,7 @@ func (a *App) openLibrary(page libraryPage) {
 	defer a.modelChanged()
 	a.finishSpaceEdit()
 	a.focus = false
+	a.qa.focusInput = false
 	a.clearPendingDocumentFocus()
 	a.moreMenuOpen = false
 	a.peek = false
@@ -600,7 +601,6 @@ func (a *App) spaceCard(s *space.Space) ui.Element {
 				menuItem(m, iconFilePlus, i18n.T("新建文档")).Disabled(s.IsExternal()).OnClick(func() {
 					a.switchSpace(s.ID)
 					if a.state.ActiveSpace() == s {
-						a.closeLibrary()
 						a.newDoc("")
 					}
 				})
