@@ -613,7 +613,8 @@ func (e *Editor) outlineList() {
 				for i := a; i < z; i++ {
 					item := *e.indexedOutline(i)
 					index := i
-					row := ui.ButtonBase().Key("outline:"+item.id).Style(style.Height(m.row), style.Radius(m.radius), style.Padding(0, 8, 0, 8+float32(min(item.level-top, 4))*m.indent), style.Cursor(style.CursorPointer)).Label(i18n.T("跳到 ") + item.text).Tooltip(item.text).KeepFocus()
+					label := e.outlineHeadingLabel(item)
+					row := ui.ButtonBase().Key("outline:"+item.id).Style(style.Height(m.row), style.Radius(m.radius), style.Padding(0, 8, 0, 8+float32(min(item.level-top, 4))*m.indent), style.Cursor(style.CursorPointer)).Label(i18n.T("跳到 ") + label).Tooltip(label).KeepFocus()
 					if item.id != title {
 						row.Drag(outlineDrag{item.id})
 					}
@@ -659,7 +660,7 @@ func (e *Editor) outlineList() {
 									ui.Box().Key("outline-math:"+item.id).Style(style.Height(m.row), style.MinWidth(0), style.Shrink(1), style.Grow(1)).
 										Draw(func(p *ui.Painter, r ui.Rect) { e.paintOutlineMath(p, r, om, color, weight, t) })
 								} else {
-									ui.Text(item.text).Style(style.FontSize(m.fontSize), style.FontWeight(style.Weight(weight)), style.TextColor(color), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
+									ui.Text(label).Style(style.FontSize(m.fontSize), style.FontWeight(style.Weight(weight)), style.TextColor(color), style.SingleLine(true), style.MinWidth(0), style.Shrink(1))
 								}
 							})
 						})
@@ -741,7 +742,7 @@ func (e *Editor) outlineMathRow(item outlineItem, weight int) *outlineMathLayout
 		return nil
 	}
 	useCache := cand <= 64
-	key := outlineMathKey{text: item.text, weight: weight, mask: mask, row: m.row, fontSize: m.fontSize}
+	key := outlineMathKey{text: e.outlineHeadingLabel(item), weight: weight, mask: mask, row: m.row, fontSize: m.fontSize}
 	if useCache {
 		if cached, ok := e.outlineState.mathCache[key]; ok {
 			return cached
@@ -762,6 +763,11 @@ func (e *Editor) outlineMathRow(item outlineItem, weight int) *outlineMathLayout
 	var spans []ui.Span
 	var objs []outlineMathObj
 	pos, visIdx := 0, 0
+	if number := e.layoutInputs.headingNumbers[item.id]; number != "" {
+		prefix := number + " "
+		spans = append(spans, ui.Span{Text: prefix})
+		visIdx = len(prefix)
+	}
 	for _, tok := range tokens {
 		box, err := tex.LayoutInline(tok.source, mathFontSize, e.mathMeasurer())
 		if err != nil {

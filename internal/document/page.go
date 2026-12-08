@@ -38,7 +38,14 @@ func (e *Engine) SetFrontmatter(fm string) {
 	e.Edit(func() { e.Doc.Frontmatter = trimmed })
 }
 
-// ReplaceDocument puts the blocks, icon and cover of doc in place of the
+// SetHeadingNumbering changes the page's numbering setting as one history step.
+func (e *Engine) SetHeadingNumbering(enabled bool) {
+	if e.Doc.HeadingNumbering != enabled {
+		e.Edit(func() { e.Doc.HeadingNumbering = enabled })
+	}
+}
+
+// ReplaceDocument puts the blocks and page metadata of doc in place of the
 // document's, as one step of the history, as restoring an earlier version
 // does; the caret goes to the start.
 func (e *Engine) ReplaceDocument(doc *Document) {
@@ -46,6 +53,7 @@ func (e *Engine) ReplaceDocument(doc *Document) {
 	e.Edit(func() {
 		e.Doc.Blocks, e.Doc.Icon, e.Doc.Cover, e.Doc.CoverY = fresh.Blocks, fresh.Icon, fresh.Cover, fresh.CoverY
 		e.Doc.Goal, e.Doc.Frontmatter, e.Doc.ImportSource = fresh.Goal, fresh.Frontmatter, fresh.ImportSource
+		e.Doc.HeadingNumbering = fresh.HeadingNumbering
 		if len(e.Doc.Blocks) == 0 {
 			e.Doc.Blocks = []*Block{NewBlock("paragraph", "")}
 		}

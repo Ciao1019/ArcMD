@@ -28,6 +28,14 @@ func (e *Editor) relayoutText(o Options) bool {
 	if b.ID != change.ID || old.leaf.Block.ID != change.ID {
 		return false
 	}
+	if e.Doc.HeadingNumbering && b.Kind == "heading" && old.leaf.Owner == b.ID &&
+		!(e.Doc.HasPageTitle() && e.Doc.Blocks[0].ID == b.ID) {
+		// Starting or clearing a heading changes all following section numbers.
+		wasNumbered := e.layoutInputs.headingNumbers[b.ID] != ""
+		if wasNumbered != (b.VisibleText() != "") {
+			return false
+		}
+	}
 	if old.leaf.Owner != b.ID {
 		return e.relayoutTable(o, change, i)
 	}

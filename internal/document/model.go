@@ -202,6 +202,8 @@ type Document struct {
 	// Goal is how many words the writer means the page to reach, 0 for
 	// none (version 8).
 	Goal int `json:"goal,omitempty"`
+	// HeadingNumbering enables generated section numbers in the editor.
+	HeadingNumbering bool `json:"headingNumbering,omitempty"`
 	// Frontmatter holds user YAML frontmatter keys preserved across Markdown
 	// round-trips outside ArcMD's own page metadata.
 	Frontmatter string `json:"frontmatter,omitempty"`
@@ -626,6 +628,7 @@ func (dh *docHasher) docHeader(d *Document) {
 	dh.str(d.Cover)
 	dh.float64(d.CoverY)
 	dh.uint64(uint64(d.Goal))
+	dh.bool(d.HeadingNumbering)
 	dh.str(d.Frontmatter)
 	dh.str(d.ImportSource)
 	dh.uint64(uint64(len(d.Blocks)))
@@ -762,6 +765,7 @@ func SameDocument(a, b *Document) bool {
 	}
 	if a.Format != b.Format || a.Version != b.Version || a.Icon != b.Icon ||
 		a.Cover != b.Cover || a.CoverY != b.CoverY || a.Goal != b.Goal ||
+		a.HeadingNumbering != b.HeadingNumbering ||
 		a.Frontmatter != b.Frontmatter || a.ImportSource != b.ImportSource ||
 		len(a.Blocks) != len(b.Blocks) {
 		return false

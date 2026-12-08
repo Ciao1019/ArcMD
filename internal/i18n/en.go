@@ -1544,6 +1544,8 @@ var en = map[string]string{
 	"剪切分支":           "Cut Branch",
 	"复制分支为":          "Copy Branch As",
 	"纯文本大纲":          "Plain Text Outline",
+	"开启标题编号":         "Enable Heading Numbering",
+	"关闭标题编号":         "Disable Heading Numbering",
 	"PNG 图片":         "PNG Image",
 	"导出分支为":          "Export Branch As",
 	"PNG 图片…":        "PNG Image…",
