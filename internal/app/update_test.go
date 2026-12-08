@@ -69,6 +69,7 @@ func withUpdates(a *App, f *fakeUpdates) (relaunched *int, opened *[]string) {
 
 func TestUpdateBackgroundDownloadsAndRestarts(t *testing.T) {
 	a, tt := newTestApp(t)
+	a.prefs.AutoDownloadUpdate = true
 	f := &fakeUpdates{release: &fakeRelease{version: "0.2.0"}}
 	relaunched, _ := withUpdates(a, f)
 	tt.Frame()
@@ -78,7 +79,7 @@ func TestUpdateBackgroundDownloadsAndRestarts(t *testing.T) {
 	tt.Advance(update.FirstCheck)
 	tt.Frame()
 	if f.checks != 1 || f.release.installs != 1 {
-		t.Fatalf("checks %d, installs %d: a background check downloads the update", f.checks, f.release.installs)
+		t.Fatalf("checks %d, installs %d: background download opted in", f.checks, f.release.installs)
 	}
 	tt.Advance(time.Second)
 	if !tt.HasText("更新已准备就绪！") || !tt.HasText("点击重新启动") {
@@ -92,7 +93,7 @@ func TestUpdateBackgroundDownloadsAndRestarts(t *testing.T) {
 	if a.prefs.PendingUpdate != "0.2.0" {
 		t.Fatalf("pending update %q", a.prefs.PendingUpdate)
 	}
-	// Eight hours on, a downloaded update is not checked again.
+	// Two hours on, a downloaded update is not checked again.
 	a.updates.next = a.services.Now() // the next check falls due
 	tt.Frame()
 	if f.checks != 1 {
@@ -100,9 +101,11 @@ func TestUpdateBackgroundDownloadsAndRestarts(t *testing.T) {
 	}
 }
 
-func TestUpdateFoundWithoutAutomaticDownload(t *testing.T) {
+func TestUpdateDefaultNotifiesFirstThenDownloads(t *testing.T) {
 	a, tt := newTestApp(t)
-	a.prefs.NoAutoUpdate = true
+	if a.prefs.AutoDownloadUpdate {
+		t.Fatal("AutoDownloadUpdate must be false by default")
+	}
 	f := &fakeUpdates{release: &fakeRelease{version: "0.3.0", notes: "## 新功能\n\n- 自动更新"}}
 	withUpdates(a, f)
 	tt.Frame()
@@ -110,7 +113,10 @@ func TestUpdateFoundWithoutAutomaticDownload(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	if f.release.installs != 0 {
-		t.Fatal("automatic downloads are off")
+		t.Fatal("default mode must prompt before downloading")
+	}
+	if a.updates.toast != nil || tt.HasText("查看更新") {
+		t.Fatalf("toast must not duplicate sidebar card when sidebar is visible: %q", tt.Texts())
 	}
 	if !tt.HasText("ArcMD 有新版本") || !tt.HasText("ArcMD 0.3.0") {
 		t.Fatalf("the available card: %q", tt.Texts())
@@ -129,6 +135,55 @@ func TestUpdateFoundWithoutAutomaticDownload(t *testing.T) {
 	tt.Frame()
 	if a.updates.window || !tt.HasText("更新已准备就绪！") {
 		t.Fatalf("later leaves the ready card: %q", tt.Texts())
+	}
+}
+
+func TestUpdateBackgroundDownloadFailureFallsBackToNotice(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.prefs.AutoDownloadUpdate = true
+	f := &fakeUpdates{release: &fakeRelease{version: "0.3.0", err: errors.New("network timeout")}}
+	withUpdates(a, f)
+	tt.Frame()
+	tt.Advance(update.FirstCheck)
+	tt.Frame()
+	tt.Advance(time.Second)
+	if a.updates.found != "0.3.0" || a.updates.ready != "" {
+		t.Fatalf("expected fallback found=0.3.0 ready='', got found=%q ready=%q", a.updates.found, a.updates.ready)
+	}
+	if a.updates.toast != nil {
+		t.Fatalf("toast must stay nil while sidebar is visible, got %+v", a.updates.toast)
+	}
+	if !tt.HasText("ArcMD 有新版本") || !tt.HasText("ArcMD 0.3.0") {
+		t.Fatalf("expected fallback sidebar banner after background download error: %q", tt.Texts())
+	}
+	if summary := a.updateSummary(); !strings.Contains(summary, "0.3.0") {
+		t.Fatalf("expected available summary, got %q", summary)
+	}
+	if a.updates.checkErr == nil || !strings.Contains(a.updates.checkErr.Error(), "network timeout") {
+		t.Fatalf("expected checkErr to retain download error, got %v", a.updates.checkErr)
+	}
+}
+
+func TestUpdateCheckFailureRetriesSooner(t *testing.T) {
+	a, tt := newTestApp(t)
+	f := &fakeUpdates{err: errors.New("offline")}
+	withUpdates(a, f)
+	tt.Frame()
+	tt.Advance(update.FirstCheck)
+	tt.Frame()
+	if f.checks != 1 {
+		t.Fatalf("expected 1 check, got %d", f.checks)
+	}
+	// Should retry after update.RetryInterval (15m), not update.Interval (2h).
+	tt.Advance(update.RetryInterval - time.Second)
+	tt.Frame()
+	if f.checks != 1 {
+		t.Fatalf("expected no retry before RetryInterval, got %d checks", f.checks)
+	}
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	if f.checks != 2 {
+		t.Fatalf("expected retry after RetryInterval, got %d checks", f.checks)
 	}
 }
 
@@ -553,6 +608,50 @@ func TestSnapshotUpdates(t *testing.T) {
 			tt.Advance(1200 * time.Millisecond)
 			tt.Frame()
 			savePNG(t, filepath.Join(dir, "update-"+name+".png"), tt)
+		})
+	}
+}
+
+func TestUpdatePlanASnapshot(t *testing.T) {
+	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render Plan A update flow")
+	rel := &fakeRelease{
+		version: "0.8.1",
+		notes:   "## 重点更新\n\n- 发现新版本立即弹出提示，点击后再下载\n- 修复自动更新初始化时序与下载失败降级提醒\n- 检查失败改为 15 分钟短重试",
+	}
+	for _, tc := range []struct {
+		name string
+		dark bool
+	}{
+		{"plan-a-light-available", false},
+		{"plan-a-dark-available", true},
+		{"plan-a-window-found", false},
+		{"plan-a-light-ready", false},
+		{"plan-a-settings", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			tt.SetTitleBar(ui.TitleBar{Height: 46, Left: 78})
+			tt.SetDark(tc.dark)
+			withUpdates(a, &fakeUpdates{release: rel})
+			switch tc.name {
+			case "plan-a-light-available", "plan-a-dark-available":
+				tt.Frame()
+				tt.Advance(update.FirstCheck)
+			case "plan-a-window-found":
+				tt.Frame()
+				tt.Advance(update.FirstCheck)
+				tt.Frame()
+				tt.Advance(800 * time.Millisecond)
+				tt.Click("ArcMD 有新版本")
+			case "plan-a-light-ready":
+				a.updates.ready = "0.8.1"
+			case "plan-a-settings":
+				a.openSettings(tabGeneral)
+			}
+			tt.Frame()
+			tt.Advance(1000 * time.Millisecond)
+			tt.Frame()
+			savePNG(t, filepath.Join(dir, tc.name+".png"), tt)
 		})
 	}
 }

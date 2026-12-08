@@ -542,9 +542,9 @@ func (a *App) actions() []action {
 	if n := a.updateNotice(); n != nil && n.Kind == update.Ready {
 		cmd(i18n.T("重新启动以安装更新"), "", a.installUpdate)
 	}
-	auto := i18n.T("关闭自动更新")
-	if a.prefs.NoAutoUpdate {
-		auto = i18n.T("开启自动更新")
+	auto := i18n.T("开启后台自动下载更新")
+	if a.prefs.AutoDownloadUpdate {
+		auto = i18n.T("关闭后台自动下载更新")
 	}
 	cmd(auto, "", a.toggleAutoUpdate)
 	cmd(i18n.T("刷新文档列表"), "", a.refreshTree)

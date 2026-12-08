@@ -118,9 +118,10 @@ type Prefs struct {
 	// Keys rebind commands, by their IDs, to shortcuts written as
 	// "Cmd+Shift+K"; a command left out keeps its default.
 	Keys map[string]string `json:"keys,omitempty"`
-	// NoAutoUpdate leaves new versions to the user: a background check
-	// then only says one is out, instead of downloading it.
-	NoAutoUpdate bool `json:"noAutoUpdate,omitempty"`
+	// AutoDownloadUpdate downloads new versions in the background as soon as
+	// a check finds one. When false (default), ArcMD notifies the user first
+	// and downloads only after they confirm in the update dialog.
+	AutoDownloadUpdate bool `json:"autoDownloadUpdate,omitempty"`
 	// PendingUpdate is the version ArcMD restarted to install; the launch
 	// that runs it says ArcMD was updated, then clears it.
 	PendingUpdate string `json:"pendingUpdate,omitempty"`

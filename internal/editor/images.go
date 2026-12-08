@@ -613,17 +613,19 @@ func (e *Editor) layoutImageResource(src string, y float32, o Options) ImageReso
 	return e.probeImageResource(src, o)
 }
 
-func (e *Editor) syncViewportImages(o Options) {
+// syncViewportImages reports when a deferred image has changed its appearance.
+func (e *Editor) syncViewportImages(o Options) bool {
 	if e.printing || o.ProbeImage == nil || o.LoadImage == nil {
-		return
+		return false
 	}
 	if !e.hasLayoutImages && len(e.images) == 0 && (e.Doc.Cover == "" || strings.HasPrefix(e.Doc.Cover, "gradient:")) {
-		return
+		return false
 	}
 	overscan := e.imagePreloadOverscan()
 	vp := max(e.viewport, 900)
 	winTop, winBottom := e.Scroll.Y()-overscan, e.Scroll.Y()+vp+overscan
 
+	changed := false
 	if cover := e.Doc.Cover; cover != "" && !strings.HasPrefix(cover, "gradient:") {
 		cr := e.header.coverRect
 		if cr.Y+cr.H >= winTop && cr.Y <= winBottom && e.header.coverImage == nil {
@@ -631,6 +633,7 @@ func (e *Editor) syncViewportImages(o Options) {
 			if res.Bitmap != nil {
 				e.header.coverImage = res.Bitmap
 				e.header.coverRes = res
+				changed = true
 			}
 		}
 	}
@@ -646,6 +649,7 @@ func (e *Editor) syncViewportImages(o Options) {
 			oldW, oldH := f.resource.IntrinsicSize()
 			res := e.imageResource(r.leaf.Block.URL, o)
 			f.resource = res
+			changed = changed || !res.Deferred
 			newW, newH := res.IntrinsicSize()
 			if (oldW != newW || oldH != newH) || (!res.Loading && !res.Deferred && !res.HasVisual()) {
 				needRelayout = true
@@ -660,6 +664,7 @@ func (e *Editor) syncViewportImages(o Options) {
 				oldW, oldH := obj.imageRes.IntrinsicSize()
 				res := e.imageResource(obj.image.URL, o)
 				obj.imageRes = res
+				changed = changed || !res.Deferred
 				newW, newH := res.IntrinsicSize()
 				if (oldW != newW || oldH != newH) || (!res.Loading && !res.Deferred && !res.HasVisual()) {
 					// Keep the resolved resource so relayout uses its final dimensions or error.
@@ -732,6 +737,7 @@ func (e *Editor) syncViewportImages(o Options) {
 			}
 		}
 	}
+	return changed
 }
 
 func (e *Editor) layoutImage(r *row, o Options) float32 {

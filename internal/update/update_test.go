@@ -23,12 +23,12 @@ func TestCurrent(t *testing.T) {
 
 func TestNoticeTexts(t *testing.T) {
 	r := Notice{Ready, "0.2.0"}
-	if r.Title() != "更新已准备就绪！" || r.Subtitle() != "点击重新启动" || r.Button() != "重新启动" {
-		t.Fatalf("ready texts: %q %q %q", r.Title(), r.Subtitle(), r.Button())
+	if r.Title() != "更新已准备就绪！" || r.ToastTitle() != "更新已准备就绪！" || r.Subtitle() != "点击重新启动" || r.Button() != "重新启动" {
+		t.Fatalf("ready texts: %q %q %q %q", r.Title(), r.ToastTitle(), r.Subtitle(), r.Button())
 	}
 	a := Notice{Available, "0.2.0"}
-	if a.Title() != "ArcMD 有新版本" || a.Subtitle() != "ArcMD 0.2.0" || a.Button() != "更新" {
-		t.Fatalf("available texts: %q %q %q", a.Title(), a.Subtitle(), a.Button())
+	if a.Title() != "ArcMD 有新版本" || a.ToastTitle() != "ArcMD 0.2.0 可用" || a.Subtitle() != "ArcMD 0.2.0" || a.Button() != "查看更新" {
+		t.Fatalf("available texts: %q %q %q %q", a.Title(), a.ToastTitle(), a.Subtitle(), a.Button())
 	}
 }
 

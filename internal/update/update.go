@@ -7,6 +7,7 @@
 package update
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -18,9 +19,10 @@ const (
 	// FirstCheck is how long after launch the first background check runs,
 	// so that it does not slow the start.
 	FirstCheck = 10 * time.Second
-	// Interval is the time between background checks while ArcMD runs, as
-	// Arc's and Cra's eight hours.
-	Interval = 8 * time.Hour
+	// Interval is the time between background checks while ArcMD runs.
+	Interval = 2 * time.Hour
+	// RetryInterval is how soon a failed background check is retried.
+	RetryInterval = 15 * time.Minute
 )
 
 // Repository is where releases are published.
@@ -83,12 +85,20 @@ func (n Notice) Subtitle() string {
 	return "ArcMD " + n.Version
 }
 
+// ToastTitle is the text shown on the top-right floating toast.
+func (n Notice) ToastTitle() string {
+	if n.Kind == Ready {
+		return i18n.T("更新已准备就绪！")
+	}
+	return fmt.Sprintf(i18n.T("ArcMD %s 可用"), n.Version)
+}
+
 // Button is the toast's button: what clicking the banner does.
 func (n Notice) Button() string {
 	if n.Kind == Ready {
 		return i18n.T("重新启动")
 	}
-	return i18n.T("更新")
+	return i18n.T("查看更新")
 }
 
 // Toast returns the notice to toast, or nil: only while the sidebar, which

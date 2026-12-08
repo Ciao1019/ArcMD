@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -794,6 +795,54 @@ func TestAppZeroRepaintsWhenWindowInactiveAndHidden(t *testing.T) {
 	// Unhiding resumes cleanly.
 	tt.SetWindowHidden(false)
 	tt.Frame()
+}
+
+func TestPetAnimationDuringDocumentScroll(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mood petMood
+	}{
+		{"playing", petPlaying},
+		{"sleeping", petSleeping},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := newPetTestApp(t)
+			openWritingDocForPet(t, a, tt, strings.Repeat("正文段落。\n\n", 120))
+			if tc.mood == petPlaying {
+				for range petStartActKeys {
+					tt.Type("x")
+				}
+				tt.Advance(time.Second)
+			} else {
+				tt.Advance(petSleepDelay + time.Second)
+			}
+			if mood := a.petMoodAt(a.petNow()); mood != tc.mood {
+				t.Fatalf("pet mood = %v, want %v", mood, tc.mood)
+			}
+			// Both pacing APIs use timers. MyGo's Tester does not expose the
+			// frame rate sent to its surface, which is what limits scrolling.
+			surfaceRate := reflect.ValueOf(tt).Elem().FieldByName("h").Elem().FieldByName("frameRate")
+			if hz := surfaceRate.Float(); hz != 0 {
+				t.Fatalf("pet requested a window refresh rate of %g Hz before scrolling", hz)
+			}
+			at := ui.Point{X: 750, Y: 350}
+			for _, dy := range []float32{12, 12, -12, -12} {
+				before := a.doc.ed.Scroll.Y()
+				tt.Scroll(at, 0, dy)
+				if hz := surfaceRate.Float(); hz != 0 {
+					t.Fatalf("pet requested a window refresh rate of %g Hz during scrolling", hz)
+				}
+				if got := a.doc.ed.Scroll.Y() - before; got != dy {
+					t.Fatalf("scroll delta = %v, want %v", got, dy)
+				}
+			}
+			lastPaint := a.pet.lastPaintNow
+			tt.Advance(100 * time.Millisecond)
+			if !a.pet.lastPaintNow.After(lastPaint) || tt.FrameRequested() {
+				t.Fatalf("pet paint %v -> %v, next frame requested = %v", lastPaint, a.pet.lastPaintNow, tt.FrameRequested())
+			}
+		})
+	}
 }
 
 func TestPetDeepSleepStopsRepaintingWhileWindowActive(t *testing.T) {

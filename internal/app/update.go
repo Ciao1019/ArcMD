@@ -135,8 +135,9 @@ type updateState struct {
 	// updatedTo is the version this launch was updated to, for the
 	// "updated" card, until its ✕.
 	updatedTo string
-	// dismissed hides the ready banner until the next launch.
-	dismissed bool
+	// dismissed hides the ready/found banner until a newer version or launch.
+	dismissed        bool
+	dismissedVersion string
 	// window shows the update window on phase; failure is why it failed.
 	window          bool
 	communityOpen   bool
@@ -271,6 +272,7 @@ func (a *App) checked(rel updateRelease, err error) {
 	asked := u.window && u.phase == phaseChecking
 	switch {
 	case err != nil:
+		u.next = a.now.Add(update.RetryInterval)
 		if asked {
 			u.phase, u.failure = phaseFailed, i18n.T("无法检查更新：")+err.Error()
 		}
@@ -281,17 +283,24 @@ func (a *App) checked(rel updateRelease, err error) {
 	case asked:
 		// The user checked: the window offers the download.
 		u.release = rel
+		u.dismissed = false
+		u.dismissedVersion = ""
 		u.phase = phaseFound
-	case !a.prefs.NoAutoUpdate:
+	case a.prefs.AutoDownloadUpdate:
 		u.release = rel
 		a.downloadUpdate()
 	default:
 		u.release, u.found = rel, rel.Version()
+		if u.dismissedVersion != rel.Version() {
+			u.dismissed = false
+			u.dismissedVersion = ""
+		}
 	}
 }
 
 // downloadUpdate downloads the release found, which a restart installs.
 func (a *App) downloadUpdate() {
+	defer a.modelChanged()
 	u := &a.updates
 	if u.release == nil || u.downloading {
 		return
@@ -338,13 +347,23 @@ func (a *App) downloaded(rel updateRelease, err error) {
 		if errors.Is(err, context.Canceled) {
 			return
 		}
+		u.checkErr = err
+		if u.ready == "" {
+			u.release, u.found = rel, rel.Version()
+			if u.dismissedVersion != rel.Version() {
+				u.dismissed = false
+				u.dismissedVersion = ""
+			}
+		}
 		if u.window && u.phase == phaseDownloading {
 			u.phase, u.failure = phaseFailed, i18n.T("下载更新失败：")+err.Error()
 		}
 		return
 	}
+	u.checkErr = nil
 	u.ready, u.found = rel.Version(), ""
 	u.dismissed = false
+	u.dismissedVersion = ""
 	if u.window {
 		u.phase = phaseReady
 	}
@@ -354,6 +373,7 @@ func (a *App) downloaded(rel updateRelease, err error) {
 // found first. Documents are saved as on quitting: a document that cannot
 // be saved keeps ArcMD open.
 func (a *App) installUpdate() {
+	defer a.modelChanged()
 	u := &a.updates
 	if u.ready == "" {
 		a.downloadUpdate()
@@ -397,6 +417,7 @@ func (a *App) updateNotice() *update.Notice {
 
 // actOnNotice is a click on the banner or the toast's button.
 func (a *App) actOnNotice(n update.Notice) {
+	defer a.modelChanged()
 	u := &a.updates
 	u.toast = nil
 	if n.Kind == update.Ready {
@@ -406,16 +427,20 @@ func (a *App) actOnNotice(n update.Notice) {
 	u.window, u.phase = true, phaseFound
 }
 
-// dismissBanner is a banner's ✕: the ready card hides until the next
-// launch, a found update is put off, the updated card goes.
+// dismissBanner is a banner's ✕: the ready/found card hides until a newer
+// version or launch, the updated card goes.
 func (a *App) dismissBanner() {
 	defer a.modelChanged()
 	u := &a.updates
 	switch {
 	case u.ready != "":
 		u.dismissed = true
+		u.dismissedVersion = u.ready
+		u.toast = nil
 	case u.found != "":
+		u.dismissedVersion = u.found
 		u.found, u.release = "", nil
+		u.toast = nil
 	default:
 		u.updatedTo = ""
 	}
@@ -432,12 +457,14 @@ func (a *App) openUpdatePage(url string) {
 
 // openCommunityGroup opens the community QR code dialog from the post-update banner.
 func (a *App) openCommunityGroup() {
+	defer a.modelChanged()
 	a.updates.communityOpen = true
 }
 
 // openSponsor opens the WeChat appreciation QR code dialog from the
 // post-update banner or Settings → About.
 func (a *App) openSponsor() {
+	defer a.modelChanged()
 	a.updates.sponsorOpen = true
 }
 
@@ -493,6 +520,10 @@ func (a *App) whatsNewTitle() string {
 // updateToastTick toasts the banner's news while the sidebar is hidden.
 func (a *App) updateToastTick() {
 	u := &a.updates
+	if u.window {
+		u.toast = nil
+		return
+	}
 	n := a.updateNotice()
 	if n == nil {
 		u.toast = nil
@@ -507,12 +538,13 @@ func (a *App) updateToastTick() {
 	}
 }
 
-// toggleAutoUpdate turns the automatic download of new versions on or off.
+// toggleAutoUpdate turns automatic background downloading of new versions on or off.
 func (a *App) toggleAutoUpdate() {
-	a.prefs.NoAutoUpdate = !a.prefs.NoAutoUpdate
+	defer a.modelChanged()
+	a.prefs.AutoDownloadUpdate = !a.prefs.AutoDownloadUpdate
 	a.savePrefs()
 	u := &a.updates
-	if !a.prefs.NoAutoUpdate && u.found != "" && u.release != nil {
+	if a.prefs.AutoDownloadUpdate && u.found != "" && u.release != nil {
 		// Turned on with an update found: download it now.
 		u.found = ""
 		a.downloadUpdate()

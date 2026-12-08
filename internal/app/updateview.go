@@ -501,12 +501,25 @@ func paintUpdateHeart(p *ui.Painter, r ui.Rect, color style.Color, f float32) {
 // a damping ratio of 0.67: Arc's 4% overshoot.
 var toastSpring = ui.Animation{Spring: ui.SpringOptions{Mass: 1, Stiffness: 440, Damping: 28}}
 
-// updateToast says the banner's news at the top right of the page while
-// the sidebar is hidden (Cra's update toast), until its ✕ or its button.
+// updateToast says the banner's news at the top right of the page (Cra's
+// update toast), until its ✕ or its button.
 func (a *App) updateToast() {
-	ui.DynamicOn(func() *update.Notice { a.watchModel(); return a.updates.toast }, func(n *update.Notice) {
-		if n != nil {
-			a.updateToastContent(*n)
+	type toastKey struct {
+		show   bool
+		notice update.Notice
+		dark   bool
+		focus  bool
+	}
+	ui.DynamicOn(func() toastKey {
+		a.watchModel()
+		n := a.updates.toast
+		if n == nil {
+			return toastKey{}
+		}
+		return toastKey{show: true, notice: *n, dark: a.look.Dark, focus: a.focus}
+	}, func(k toastKey) {
+		if k.show {
+			a.updateToastContent(k.notice)
 		}
 	})
 }
@@ -515,23 +528,28 @@ func (a *App) updateToastContent(n update.Notice) {
 	u := &a.updates
 
 	tl := toastColors(a.look)
+	bl := bannerColors(a.look)
 	top := float32(8)
 	if !a.focus {
 		top += max(c.TitleBar().Get().Height, 46)
 	}
 	ui.Overlay(func() {
 		pill := ui.Row().Key("update-toast").Style(style.Position(style.Absolute), style.Right(8+9), style.Top(top), style.Height(42), style.Radius(10), style.PaddingStart(12), style.PaddingEnd(8), style.Gap(10), style.Align(style.Center), style.BorderWidth(1), style.BorderColor(tl.outline), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: black.Alpha(0.12)})).Style(style.Origin(0.5, 0)).
-			Role(ui.RoleStatus).Label(n.Title())
+			Role(ui.RoleStatus).Label(n.ToastTitle())
 		pill.Draw(func(p *ui.Painter, r ui.Rect) {
 			p.FillGradient(r, ui.LinearGradient{From: tl.top, To: tl.bottom, Angle: 180}, 10)
 		})
 		pill.Style(style.Enter(style.Scale(.4)), ui.Animate(&ui.Transition{Animation: toastSpring, Pose: true}))
 		pill.Children(func() {
-			ui.Text(n.Title()).Style(style.FontSize(14), style.FontWeight(500), style.TextColor(tl.text), style.SingleLine(true))
+			heart := bl.heart
+			ui.Box().Key("toast-heart").Style(style.Width(18), style.Height(17), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+				paintUpdateHeart(p, r, heart, 0)
+			})
+			ui.Text(n.ToastTitle()).Style(style.FontSize(14), style.FontWeight(500), style.TextColor(tl.text), style.SingleLine(true))
 			b := ui.Box().Key("act").Style(style.Height(26), style.Padding(0, 10, 0, 10), style.Radius(13), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
 				Focusable().Role(ui.RoleButton).Label(n.Button())
 			b.Style(style.Background(tl.text.Alpha(.1)), style.Hover(style.Background(tl.text.Alpha(.16)))).Children(func() {
-				ui.Text(n.Button()).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(tl.text))
+				ui.Text(n.Button()).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(tl.text), style.NoWrap(true))
 			})
 			x := ui.Box().Key("close").Style(style.Width(26), style.Height(26)).Style(style.Radius(13), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
 				Focusable().Role(ui.RoleButton).Label(i18n.T("关闭")).Tooltip(i18n.T("关闭"))

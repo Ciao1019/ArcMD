@@ -112,7 +112,13 @@ func (e *Editor) restoreResizeAnchor(anchor resizeAnchor) {
 		if abs32(dy) <= 0.01 {
 			return
 		}
-		e.Scroll.SetY(nextY)
+		if scroller := e.Scroll.drawingIn; scroller.Valid() {
+			// The container is already laid out. Correct it now so the next
+			// wheel delta adds to the anchor before the next frame.
+			scroller.ScrollTo(e.Scroll.X(), nextY)
+		} else {
+			e.Scroll.SetY(nextY)
+		}
 		if e.scrollGlide.active {
 			e.scrollGlide.to = max(0, e.scrollGlide.to+dy)
 			e.scrollGlide.lastY = max(0, e.scrollGlide.lastY+dy)

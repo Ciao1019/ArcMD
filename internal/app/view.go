@@ -12,6 +12,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -71,7 +72,7 @@ func (a *App) View() {
 				_, changed = a.checkStyleConfigDetailed(false)
 			}
 			a.scheduleStyleConfigPoll(c, styleConfigPollInterval)
-			if changed || space.ThemeOf(a.state.ActiveSpace()).IsTimeGradient() {
+			if changed || space.ThemeOf(a.state.ActiveSpace()).IsTimeGradient() || (a.updatesEnabled() && update.Due(a.updates.next, c.Now())) {
 				a.modelChanged()
 			}
 		}

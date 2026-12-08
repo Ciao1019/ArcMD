@@ -1253,8 +1253,8 @@ func (a *App) settingsSpaces(pal settingsLook) {
 // new versions by itself, and the check of "检查更新…".
 func (a *App) settingsUpdates(pal settingsLook) {
 	settingsSection(pal, i18n.T("更新"), "")
-	auto := !a.prefs.NoAutoUpdate
-	settingsToggleRow(pal, "auto-update", i18n.T("自动更新 ArcMD"), i18n.T("在后台下载新版本，重新启动后安装。关闭后只提示有新版本。"), &auto, func() {
+	auto := a.prefs.AutoDownloadUpdate
+	settingsToggleRow(pal, "auto-update", i18n.T("自动在后台下载更新"), i18n.T("默认发现新版本时先提示你，点击后再下载；开启后将在后台静默下载，重启生效。"), &auto, func() {
 		a.toggleAutoUpdate()
 	})
 	settingsDivider(pal)

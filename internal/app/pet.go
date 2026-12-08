@@ -883,15 +883,16 @@ func (a *App) petView() {
 			}
 
 			if !a.reduceMotion && !paused {
+				// Pace the pet's canvas locally so scrolling can use every display refresh.
 				switch {
 				case mood == petIdle && !bubbleAnim && len(p.particles) == 0 && !p.animation.blending(pNow):
 					pt.RepaintAfter(a.petIdleNextDelay(pNow))
 				case mood == petSleeping && !bubbleAnim && !p.animation.blending(pNow):
 					if pNow.Sub(p.animation.entered) < petDeepSleepDelay || len(p.particles) > 0 {
-						pt.AnimationFrameRate(12)
+						pt.RepaintAfter(time.Second / 12)
 					}
 				case mood == petPlaying && !bubbleAnim && len(p.particles) == 0 && !p.animation.blending(pNow):
-					pt.AnimationFrameRate(24)
+					pt.RepaintAfter(time.Second / 24)
 				default:
 					pt.RepaintNext()
 				}

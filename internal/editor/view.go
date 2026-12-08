@@ -103,7 +103,7 @@ type Editor struct {
 	noAutoPair                  bool
 	hoverID                     string
 	*Buffer
-	Scroll scrollPosition
+	Scroll documentScroll
 
 	RequestFocus                                   bool
 	blurStage                                      uint8
@@ -1238,12 +1238,6 @@ func View(e *Editor, o Options) ui.Element {
 			content.Children(func() {
 				surface = ui.Box().Key("writing-surface").Style(s.NoShrink(true)).TextInputClient(e).Role(ui.RoleTextField).Label(i18n.T("文档")).FocusRing(false)
 				mount.surface = surface
-				// MyGo can reuse this canvas when its scroll container moves.
-				// Its display list contains only the visible document rows.
-				ui.Effect(func() {
-					e.Scroll.Track().Y()
-					surface.Repaint()
-				})
 				accessTextValue(surface.Access, e.accessText)
 				sink := ui.Box().Key("blur-sink").Style(s.Position(s.Absolute), s.Width(0), s.Height(0), s.Opacity(0)).PassThrough(true).AccessHidden(true).FocusRing(false)
 				surface.OnFocus(func(focused bool) {
@@ -1382,6 +1376,9 @@ func View(e *Editor, o Options) ui.Element {
 						}
 					}
 					handled := e.input(ev, services.Clipboard().Text, services.WriteClipboard, o.OpenLink)
+					if !handled && ev.Kind == canvasinput.Scroll {
+						handled = e.scrollVirtualPage(ev)
+					}
 					if handled {
 						e.invalidate()
 					} else if ev.Kind == canvasinput.PointerMove {
@@ -1403,6 +1400,12 @@ func View(e *Editor, o Options) ui.Element {
 				})
 				e.bodyContextMenu(surface, o, services.Clipboard().Text, services.WriteClipboard)
 				surface.Draw(func(p *ui.Painter, r ui.Rect) {
+					// Visible marks this viewport-dependent display list for redraw
+					// when it moves, even when the previous viewport was blank.
+					p.Visible()
+					e.Scroll.paintY = max(0, scroll.LayoutBounds().Y-surface.LayoutBounds().Y)
+					e.Scroll.drawingIn = scroll
+					defer func() { e.Scroll.drawingIn = ui.Element{} }()
 					now := p.Now()
 					caret := !e.ReadOnly && e.focused && !e.windowInactive && (now.Sub(e.lastInput) < time.Second || now.UnixMilli()/530%2 == 0)
 					if e.focused && !e.ReadOnly && !e.windowInactive {
@@ -1455,7 +1458,7 @@ func View(e *Editor, o Options) ui.Element {
 						in.windowSize == prev.windowSize &&
 						in.paneSize == prev.paneSize &&
 						in.scrollMaxX == prev.scrollMaxX &&
-						in.scrollMaxY == prev.scrollMaxY &&
+						(in.scrollMaxY == prev.scrollMaxY || e.shouldVirtualize()) &&
 						e.ready &&
 						!e.resizePending &&
 						!e.reveal &&
@@ -1482,8 +1485,8 @@ func View(e *Editor, o Options) ui.Element {
 						if e.hasDBEmbeds || e.hasMediaEmbeds {
 							e.materializeViewport(o)
 						}
-						if e.hasLayoutImages || len(e.images) > 0 || (e.Doc.Cover != "" && !strings.HasPrefix(e.Doc.Cover, "gradient:")) {
-							e.syncViewportImages(o)
+						if e.syncViewportImages(o) {
+							surface.Repaint()
 						}
 						if len(e.bookmarks.marks) > 0 {
 							bucket := int(in.scrollY / 400)

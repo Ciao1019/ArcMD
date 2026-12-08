@@ -2936,4 +2936,12 @@ var en = map[string]string{
 	"格式化代码":      "Format Code",
 	"粘贴代码时自动格式化": "Auto-Format Pasted Code",
 	"根据代码块语言自动整理缩进与排版；按住 Shift 粘贴保持原文。": "Format code according to the block language when pasting; hold Shift to paste raw text.",
+
+	// Update prompt-first flow
+	"ArcMD %s 可用": "ArcMD %s is available",
+	"查看更新":        "View Update",
+	"自动在后台下载更新":   "Download Updates in Background",
+	"默认发现新版本时先提示你，点击后再下载；开启后将在后台静默下载，重启生效。": "By default, ArcMD notifies you when a new version is out and downloads after you confirm. When on, it downloads silently in the background.",
+	"开启后台自动下载更新": "Turn On Background Update Downloads",
+	"关闭后台自动下载更新": "Turn Off Background Update Downloads",
 }

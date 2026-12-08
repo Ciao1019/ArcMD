@@ -671,6 +671,7 @@ func (a *App) Run() error {
 			{Role: mygo.RoleWindow, Submenu: windowItems},
 		}))
 		a.watchFiles = a.watchFolder
+		a.updates.svc, a.updates.async = mygoUpdates{}, true
 		a.win = newAppWindow(mygo.WindowOptions{
 			Title:                "ArcMD",
 			Width:                1240,
@@ -704,7 +705,6 @@ func (a *App) Run() error {
 		// finds text at once.
 		a.search.async = true
 		a.refreshSearch()
-		a.updates.svc, a.updates.async = mygoUpdates{}, true
 		_ = a.startAgentIPC()
 		a.win.OnClose(func(event *mygo.CloseEvent) {
 			if !a.closeMain(a.win, runtime.GOOS) {
