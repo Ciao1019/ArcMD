@@ -1243,15 +1243,14 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 			if a.picksSpace == sp.ID && len(a.picks) > 0 && !a.picks[n.Path] {
 				a.clearPicks("")
 			}
-			var rb ui.Rect
-			for _, pf := range prev {
-				if pf.rel == n.Path {
-					rb = pf.r
-					break
+			rb := row.Bounds()
+			if rb.W <= 0 || rb.H <= 0 {
+				for _, pf := range prev {
+					if pf.rel == n.Path {
+						rb = pf.r
+						break
+					}
 				}
-			}
-			if rb.W <= 0 {
-				rb = row.Bounds()
 			}
 			cardX, cardY, cardW := rb.X+inset, rb.Y, rb.W-inset
 			if cardW <= 0 {
@@ -1367,22 +1366,21 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 	}
 
 	if live {
-		rb := row.Bounds()
+		// Use the row's resting box for drops. Sampling a position transition
+		// can leave the hit target halfway between rows until the next resize.
+		rb := row.LayoutBounds()
 		rowIndex := len(a.rows)
 		size := row.Size()
 		ui.Effect(func() {
 			a.watchModel()
 			size.Get()
 			if rowIndex < len(a.rows) && a.rows[rowIndex].rel == n.Path {
-				a.rows[rowIndex].r = row.Bounds()
+				a.rows[rowIndex].r = row.LayoutBounds()
 			}
 		})
 		a.rows = append(a.rows, rowFrame{rel: n.Path, parent: parent, index: index, depth: depth, dir: n.Dir, open: open, r: rb})
 		if settling {
-			tr := row.LayoutBounds()
-			if tr.W <= 0 {
-				tr = rb
-			}
+			tr := rb
 			if tr.W <= 0 {
 				for _, pf := range prev {
 					if pf.slot && pf.parent == parent {
