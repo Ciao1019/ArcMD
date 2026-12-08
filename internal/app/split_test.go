@@ -69,6 +69,34 @@ func TestSplitIndependentEditing(t *testing.T) {
 	}
 }
 
+func TestSplitShortcutsLeaveLibrary(t *testing.T) {
+	a, tt := splitTestApp(t)
+	left, right := a.split.panes[0].doc, a.doc
+	tt.Key(ctrlCmd(), ui.KeyS)
+	settle(tt)
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyTab)
+	settle(tt)
+	if a.library.open || a.doc != left {
+		t.Fatal("cycling panes from Library should show the next document")
+	}
+	tt.Type("cycled")
+	if !strings.Contains(left.ed.Text(), "cycled") {
+		t.Fatal("the selected pane did not receive typing")
+	}
+
+	tt.Key(ctrlCmd(), ui.KeyS)
+	settle(tt)
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyMinus)
+	settle(tt)
+	if a.library.open || a.split != nil || a.doc != right {
+		t.Fatal("closing a pane from Library should show the remaining document")
+	}
+	tt.Type("remaining")
+	if !strings.Contains(right.ed.Text(), "remaining") {
+		t.Fatal("the remaining document did not receive typing")
+	}
+}
+
 func TestSplitPickerAndControls(t *testing.T) {
 	a, tt := newTestApp(t)
 	first := a.doc
@@ -378,10 +406,15 @@ func TestSplitFourPanesAndSeparation(t *testing.T) {
 	if len(a.split.panes) != splitLimit {
 		t.Fatal("four panes")
 	}
-	a.addSplitPane()
-	if len(a.split.panes) != splitLimit || a.palette.open {
-		t.Fatal("pane limit")
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
+	settle(tt)
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyEqual)
+	settle(tt)
+	if len(a.split.panes) != splitLimit || a.palette.open || !a.focus {
+		t.Fatal("the pane limit should preserve the current mode")
 	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
+	settle(tt)
 	separated := a.doc
 	a.separateSplit()
 	settle(tt)

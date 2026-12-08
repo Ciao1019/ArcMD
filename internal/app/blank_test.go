@@ -58,6 +58,40 @@ func TestNewDocumentIsNamedByItsTitle(t *testing.T) {
 	}
 }
 
+func TestNewDocumentFromLibraryWaitsForUnsavedDecision(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.prefs.NoAutosave = true
+	caretAtEnd(a, tt)
+	tt.Type(" pending edit")
+	old := a.doc
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyL)
+	settle(tt)
+	tt.Key(ui.Cmd, ui.KeyN)
+	settle(tt)
+	if !a.unsaved.open || !a.library.open {
+		t.Fatal("creating a document should ask before leaving Library")
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if !a.library.open || a.doc != old || !old.dirty() {
+		t.Fatal("canceling should keep Library and the pending edit")
+	}
+	if _, err := os.Stat(filepath.Join(root(a), untitled+".md")); !os.IsNotExist(err) {
+		t.Fatalf("canceling left a new document on disk: stat error %v", err)
+	}
+	tt.Key(ui.Cmd, ui.KeyN)
+	settle(tt)
+	if err := tt.Click("不保存"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if a.library.open || a.unsaved.open || a.doc == nil || a.doc.rel != untitled+".md" || !tt.Focused("文档") {
+		t.Fatal("confirming should create a single document and focus its editor")
+	}
+}
+
 // A title another file has is numbered, and an existing document is
 // never renamed for its title.
 func TestTitleNameTakenAndOldDocuments(t *testing.T) {

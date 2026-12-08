@@ -909,7 +909,7 @@ func (a *App) openCitation(spaceID string, c agent.Citation) {
 				}
 			}
 		}
-		a.doc.mdz.requestFocus = true
+		a.doc.mdz.focusPage()
 		return
 	}
 	if a.doc.isDatabase() {

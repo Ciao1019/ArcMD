@@ -240,6 +240,9 @@ func TestModeShortcutSidebarQASplitAndCreate(t *testing.T) {
 	if a.focus || a.folded() || !tt.HasText("收藏") {
 		t.Fatalf("focus -> sidebar: focus=%v folded=%v", a.focus, a.folded())
 	}
+	if !tt.Focused("文档") {
+		t.Fatal("showing the sidebar from focus mode lost the typing focus")
+	}
 
 	// Open library -> sidebar shortcut closes library and folds sidebar;
 	// pressing sidebar shortcut again unfolds it.
