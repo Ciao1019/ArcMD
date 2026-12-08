@@ -105,6 +105,11 @@ func (a *App) focusPane(index int, keyboard bool) {
 	if s == nil || index < 0 || index >= len(s.panes) {
 		return
 	}
+	remount := false
+	if keyboard && a.focus {
+		a.focus = false
+		remount = true
+	}
 	a.syncSplit()
 	if a.doc != nil && s.active != index {
 		a.doc.ed.UnmarkText()
@@ -113,7 +118,7 @@ func (a *App) focusPane(index int, keyboard bool) {
 	p := s.panes[index]
 	a.doc, a.history, a.at = p.doc, p.history, p.at
 	if keyboard && a.doc != nil {
-		a.doc.ed.Focus()
+		a.focusActiveDocument(remount)
 	}
 }
 
@@ -140,6 +145,7 @@ func (a *App) cyclePane() {
 
 func (a *App) beginSplit() bool {
 	if a.split != nil {
+		a.focus = false
 		return true
 	}
 	if a.doc == nil || (a.autosaveEnabled() && !a.flush()) {
@@ -156,6 +162,7 @@ func (a *App) addSplitPane() {
 	if !a.beginSplit() {
 		return
 	}
+	a.clearLibraryState()
 	if len(a.split.panes) >= splitLimit {
 		a.notify("最多同时打开四个分屏。")
 		return
@@ -254,6 +261,7 @@ func (a *App) closePane(index int) {
 	if !a.confirmLeaveDocs(leaving, func() { a.closePane(index) }) {
 		return
 	}
+	a.focus = false
 	a.rememberReadingPosition(closed)
 	s.panes = slices.Delete(s.panes, index, index+1)
 	if index < s.active {

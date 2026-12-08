@@ -173,12 +173,18 @@ func (a *App) dropInLibrary(d cardDragged, dst *space.Space, dir string) {
 func (a *App) openLibrary(page libraryPage) {
 	defer a.modelChanged()
 	a.finishSpaceEdit()
+	a.focus = false
+	a.clearPendingDocumentFocus()
+	a.moreMenuOpen = false
+	a.peek = false
+	a.peekLeave = time.Time{}
+	a.home.closeOverlays()
 	l := &a.library
 	if !l.open {
 		l.frames = 0
 	}
 	l.open, l.page = true, page
-	a.spaceForm = spaceForm{}
+	a.spaceForm = spaceForm{knob: -1}
 	a.renaming = ""
 	a.palette.open = false
 	a.loadLibrary()
@@ -206,17 +212,30 @@ func (a *App) loadLibrary() {
 	}
 }
 
+// clearLibraryState resets the library overlay state without altering focus,
+// used when another exclusive surface (focus mode, Space Desk, sidebar, etc.)
+// takes over.
+func (a *App) clearLibraryState() {
+	if a.library.open || a.library.frames != 0 || a.library.move != nil {
+		a.library.open, a.library.frames, a.library.move, a.library.spring = false, 0, nil, cardSpring{}
+	}
+}
+
 // closeLibrary gives the sidebar back its spaces.
 func (a *App) closeLibrary() {
 	defer a.modelChanged()
-	if a.library.open {
-		a.library.open, a.library.frames, a.library.move, a.library.spring = false, 0, nil, cardSpring{}
+	if !a.library.open {
+		return
+	}
+	a.clearLibraryState()
+	if !a.focus && !a.modalBlocksSidebarKeys() {
+		a.focusActiveDocument(false)
 	}
 }
 
 // toggleLibrary opens the library on the page last shown, or closes it.
 func (a *App) toggleLibrary() {
-	if a.library.open {
+	if !a.focus && a.library.open {
 		a.closeLibrary()
 		return
 	}
@@ -225,7 +244,7 @@ func (a *App) toggleLibrary() {
 
 // toggleOverview opens the library on its spaces, or closes it there.
 func (a *App) toggleOverview() {
-	if a.library.open && a.library.page == libSpaces {
+	if !a.focus && a.library.open && a.library.page == libSpaces {
 		a.closeLibrary()
 		return
 	}
@@ -265,7 +284,7 @@ func (a *App) libraryView(width float32) {
 	l := &a.library
 	row := ui.Row().Key("library").Style(style.Width(func() float32 { a.watchModel(); return a.libraryWidth(ui.Current().Size().Get().Width) }), style.Grow(1), style.Align(style.Stretch))
 	ui.Shortcut(0, ui.KeyEscape, func() {
-		if a.palette.open || a.settingsOpen || a.pluginModalOpen() {
+		if a.modalBlocksLibraryEsc() {
 			return
 		}
 		if m := l.move; m != nil && !m.settling {

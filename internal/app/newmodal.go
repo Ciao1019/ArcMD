@@ -105,6 +105,7 @@ func (a *App) newDatabaseNamed(dir, title string) {
 	}
 	sp.SetExpanded(rel, true)
 	a.saveState()
+	a.clearLibraryState()
 	a.clearPicks("")
 	a.refreshTree()
 	a.refreshSearch()
@@ -147,6 +148,7 @@ func (a *App) newWhiteboardNamed(dir, title string) {
 		sp.SetExpanded(dir, true)
 		a.saveState()
 	}
+	a.clearLibraryState()
 	a.clearPicks("")
 	a.refreshTree()
 	a.open(rel)

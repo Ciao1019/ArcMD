@@ -142,6 +142,7 @@ func (a *App) openDaily() {
 		return
 	}
 	sp.SetExpanded(templates.Folder(), true)
+	a.clearLibraryState()
 	a.refreshTree()
 	a.open(rel)
 	if d := a.doc; d != nil && d.rel == rel && d.loadErr == nil {

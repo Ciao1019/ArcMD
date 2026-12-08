@@ -595,6 +595,17 @@ func (a *App) qaSpace(spaceID string) *spacefs.FS {
 
 // toggleQA opens or closes the panel; opening puts the caret in it.
 func (a *App) toggleQA() {
+	if a.focus || a.library.open {
+		a.focus = false
+		a.clearLibraryState()
+		a.moreMenuOpen = false
+		a.peek = false
+		a.peekLeave = time.Time{}
+		a.qa.open = true
+		a.qa.focusInput = true
+		a.modelChanged()
+		return
+	}
 	a.qa.open = !a.qa.open
 	a.qa.focusInput = a.qa.open
 	a.modelChanged()

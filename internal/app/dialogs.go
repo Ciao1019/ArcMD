@@ -131,9 +131,7 @@ func (a *App) revealSidebar() {
 	a.sidebarHidden = false
 	a.narrowShown = true
 	a.focus = false
-	if a.library.open {
-		a.library.open, a.library.frames = false, 0
-	}
+	a.clearLibraryState()
 	a.peek = false
 }
 
