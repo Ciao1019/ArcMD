@@ -562,6 +562,55 @@ func TestSourceModeSplitPreviewLiveSyncAndSwap(t *testing.T) {
 	tt.Frame()
 }
 
+func TestSourceSplitPreservesAuthoredDetailsOpen(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Resize(1240, 820)
+	const name = "Details.md"
+	const closed = "<details>\n<summary>More</summary>\n\nBody\n\n</details>\n"
+	open := strings.Replace(closed, "<details>", "<details open>", 1)
+	if err := vault.Write(root(a), name, closed); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open(name)
+	a.toggleSource()
+	tt.Frame()
+	if err := tt.Click("分栏预览"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	for _, next := range []string{open, closed} {
+		before := a.doc.preview
+		ed := a.doc.sourcePreviewEd
+		ed.SetSelection(0, 0)
+		ed.ToggleFoldAtCaret()
+		tt.Frame()
+		if a.doc.dirty() || a.doc.preview != before {
+			t.Fatalf("toggling the preview changed the source: got %q, want %q", a.doc.preview, before)
+		}
+		if err := tt.Click("Markdown 源码编辑器"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Key(ui.Cmd, ui.KeyA)
+		tt.SetClipboard(next)
+		tt.Key(ui.Cmd, ui.KeyV)
+		tt.Frame()
+		tt.Advance(sourcePreviewDebounce + time.Millisecond)
+		tt.Frame()
+		b := ed.Doc.Blocks[0]
+		if b.Kind != "toggle" || ed.IsFolded(b) != (next == closed) {
+			t.Fatalf("source edit did not update the preview: kind=%s folded=%v for %q", b.Kind, ed.IsFolded(b), next)
+		}
+		tt.Advance(autosaveDelay + time.Millisecond)
+		tt.Frame()
+		got, err := vault.Read(root(a), name)
+		if err != nil || got != next {
+			t.Fatalf("autosaved source = %q, %v; want %q", got, err, next)
+		}
+	}
+}
+
 func TestSourceModeSplitSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render source split snapshots")
 	sample := strings.Join([]string{
