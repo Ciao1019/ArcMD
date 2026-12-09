@@ -2338,8 +2338,7 @@ func (e *Editor) layoutOptions() Options {
 }
 
 func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hidden map[string]string, forceShape bool) func(*document.Block, float32, float32, float32) float32 {
-	// counters numbers the items of numbered lists by indent; any other
-	// block ends the list.
+	// Each open ordered list keeps its counter while its children are laid out.
 	var counters []int
 	header := false
 	// cellTop is where the table row being laid out starts. Cells are laid
