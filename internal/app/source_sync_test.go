@@ -92,6 +92,81 @@ func TestSourceScrollAnchorsMonotonicAndInvertible(t *testing.T) {
 	}
 }
 
+func TestSourceSplitClicksAlignWrappedRows(t *testing.T) {
+	before := strings.Repeat("Before.\n\n", 24)
+	paragraph := strings.TrimSpace(strings.Repeat("words that wrap ", 28))
+	raw := before + paragraph + "\n\n" + strings.Repeat("After.\n\n", 24)
+	a, tt := newTestApp(t)
+	tt.Resize(1160, 800)
+	if err := vault.Write(root(a), "Wrapped.md", raw); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("Wrapped.md")
+	tt.Frame()
+	a.toggleSource()
+	d := a.doc
+	a.toggleSourceSplit(d)
+	settle(tt)
+
+	src, ok := tt.Find("Markdown 源码视口")
+	if !ok {
+		t.Fatal("missing source viewport")
+	}
+	preview, ok := tt.Find("文档")
+	if !ok {
+		t.Fatal("missing rendered preview")
+	}
+	ed := d.sourcePreviewEd
+	line := strings.Count(before, "\n")
+	rows := d.sourceLines.Rows(line)
+	if len(rows) < 7 {
+		t.Fatalf("expected a paragraph with at least seven visual rows, got %d", len(rows))
+	}
+	blockID, _ := d.sourcePreviewMap.BlockAtRuneOffset(ed.Doc, len(before))
+	leaf, ok := ed.Engine.LeafByID(blockID)
+	if !ok || leaf.Block.Text() != paragraph {
+		t.Fatal("could not find the wrapped paragraph in the preview")
+	}
+	rowY := func(row int) float32 {
+		top := d.sourceLines.Top(line)
+		height := (d.sourceLines.Top(line+1) - top) / float32(len(rows))
+		return sourcePadTop + top + float32(row)*height
+	}
+	caretRect := func(column int) ui.Rect {
+		at := leaf.Start + column
+		r, _, ok := ed.BoundsForRange(ui.TextInputRange{Start: at, End: at})
+		if !ok {
+			t.Fatalf("missing preview caret at column %d", column)
+		}
+		return r
+	}
+	d.previewScroll.SetY(rowY(3) - 200)
+	tt.Frame()
+	tt.ClickAt(ui.Point{X: src.X + sourcePadLeft + 10, Y: src.Y + rowY(3) - d.previewScroll.Y() + 6})
+	settle(tt)
+	column := d.sourceCaret - len(before) // The fixture is ASCII.
+	if column < rows[3] || column >= rows[4] {
+		t.Fatalf("source click missed the fourth visual row: column %d, row starts %v", column, rows)
+	}
+	if delta := (caretRect(column).Y - ed.Scroll.Y()) - (rowY(3) - d.previewScroll.Y()); abs32Doc(delta) > 8 {
+		t.Errorf("preview missed the clicked source row by %.1f DIP", delta)
+	}
+
+	r := caretRect(rows[5] + 2)
+	ed.SetScrollYImmediate(r.Y - 300)
+	tt.Frame()
+	tt.ClickAt(ui.Point{X: preview.X + r.X + 1, Y: src.Y + r.Y - ed.Scroll.Y() + 6})
+	settle(tt)
+	column = d.sourceCaret - len(before)
+	if column < rows[5] || column >= rows[6] {
+		t.Fatalf("preview click mapped to column %d, want the sixth source row", column)
+	}
+	if delta := (rowY(5) - d.previewScroll.Y()) - (r.Y - ed.Scroll.Y()); abs32Doc(delta) > 8 {
+		t.Errorf("source missed the clicked preview row by %.1f DIP", delta)
+	}
+}
+
 func issue172SampleMarkdown() string {
 	var sb strings.Builder
 	sb.WriteString("# 标题1\n\n")
