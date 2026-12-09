@@ -800,9 +800,25 @@ func TestOMMLTextCommandEscapes(t *testing.T) {
 	if !strings.Contains(escOMML, "&amp;") {
 		t.Fatalf("expected XML-escaped ampersand in OMML: %s", escOMML)
 	}
+}
 
-	_, badDOM := mustOMML(t, "\\text{bad\\_\xff\xfebytes}", false)
-	if strings.Contains(badDOM.allText(), `\`) || !strings.Contains(badDOM.allText(), "bad_") {
-		t.Fatalf("expected unescaped underscore with invalid UTF-8 bytes preserved cleanly, got %q", badDOM.allText())
+func TestOMMLTextArgumentInvalidUTF8(t *testing.T) {
+	for _, cmd := range []struct{ name, letter string }{
+		{"text", "R"},
+		{"mathcal", "ℛ"},
+		{"mathbb", "ℝ"},
+	} {
+		prefix := `\` + cmd.name
+		for _, tc := range []struct{ name, src, want string }{
+			{"braced", prefix + "{R\\_\xff\xfe:\uFFFD}", cmd.letter + "_:\uFFFD"},
+			{"unbraced", prefix + "\xff+" + prefix + "\uFFFD+" + prefix + `\_`, "+\uFFFD+_"},
+		} {
+			t.Run(cmd.name+"/"+tc.name, func(t *testing.T) {
+				_, dom := mustOMML(t, tc.src, false)
+				if got := dom.allText(); got != tc.want {
+					t.Fatalf("%q OMML text = %q, want %q", tc.src, got, tc.want)
+				}
+			})
+		}
 	}
 }

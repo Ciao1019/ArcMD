@@ -446,9 +446,10 @@ func (p *parser) rawArgument() (string, error) {
 		if p.pos >= len(p.src) {
 			return "", errors.New("tex: missing argument")
 		}
-		r, n := utf8.DecodeRuneInString(p.src[p.pos:])
+		start := p.pos
+		_, n := utf8.DecodeRuneInString(p.src[start:])
 		p.pos += n
-		return string(r), nil
+		return p.src[start:p.pos], nil
 	}
 	depth, start := 0, p.pos+1
 	for i := p.pos; i < len(p.src); i++ {
@@ -468,50 +469,48 @@ func (p *parser) rawArgument() (string, error) {
 	return "", errors.New("tex: unbalanced braces")
 }
 
-// textRawArgument reads a text/font command argument and unescapes standard
-// TeX single-character text escapes without altering other content or raw bytes.
+// textRawArgument reads a group or a single TeX token, keeping its source bytes.
 func (p *parser) textRawArgument() (string, error) {
 	p.skipSpace()
-	if p.peek() != '{' {
-		if p.pos >= len(p.src) {
-			return "", errors.New("tex: missing argument")
-		}
-		if p.peek() == '\\' {
-			save := p.pos
-			p.command()
-			return unescapeTextArg(p.src[save:p.pos]), nil
-		}
-		r, n := utf8.DecodeRuneInString(p.src[p.pos:])
-		p.pos += n
-		return string(r), nil
+	if p.peek() == '\\' {
+		start := p.pos
+		p.command()
+		return p.src[start:p.pos], nil
 	}
-	raw, err := p.rawArgument()
-	if err != nil {
-		return "", err
-	}
-	return unescapeTextArg(raw), nil
+	return p.rawArgument()
 }
 
-func unescapeTextArg(raw string) string {
-	if strings.IndexByte(raw, '\\') < 0 {
+func isLiteralTextEscape(cmd string) bool {
+	return len(cmd) == 1 && strings.IndexByte("{}#$%&_ ", cmd[0]) >= 0
+}
+
+// formatTextArgument unescapes literal text symbols and maps ordinary
+// letters and digits to the requested alphabet. Other control sequences
+// and unmapped source bytes are copied verbatim.
+func formatTextArgument(raw string, alphabet map[rune]rune) string {
+	if alphabet == nil && strings.IndexByte(raw, '\\') < 0 {
 		return raw
 	}
 	var b strings.Builder
 	b.Grow(len(raw))
-	for i := 0; i < len(raw); i++ {
-		if raw[i] == '\\' && i+1 < len(raw) {
-			switch raw[i+1] {
-			case '{', '}', '#', '$', '%', '&', '_', ' ':
-				b.WriteByte(raw[i+1])
-				i++
+	scan := parser{src: raw}
+	for scan.pos < len(raw) {
+		start := scan.pos
+		if scan.peek() == '\\' {
+			cmd := scan.command()
+			if isLiteralTextEscape(cmd) {
+				b.WriteString(cmd)
 				continue
-			case '\\':
-				b.WriteString(`\\`)
-				i++
+			}
+		} else {
+			r, n := utf8.DecodeRuneInString(raw[start:])
+			scan.pos += n
+			if mapped, ok := alphabet[r]; ok {
+				b.WriteRune(mapped)
 				continue
 			}
 		}
-		b.WriteByte(raw[i])
+		b.WriteString(raw[start:scan.pos])
 	}
 	return b.String()
 }
@@ -684,21 +683,23 @@ func (p *parser) commandNode(name string) (*node, error) {
 	case "emptyset", "varnothing":
 		return &node{kind: "ord", text: "∅", face: FaceAMS}, nil
 	case "text", "textrm", "mathrm", "operatorname", "textit", "mbox", "mathbf", "textbf", "mathit", "mathsf", "mathtt", "mathcal", "mathbb":
-		text, err := p.textRawArgument()
+		raw, err := p.textRawArgument()
 		if err != nil {
 			return nil, err
 		}
-		n := &node{kind: "text", text: text}
+		n := &node{kind: "text"}
+		var alphabet map[rune]rune
 		switch name {
 		case "operatorname":
 			n.kind = "func"
 		case "mathit", "textit":
 			n.italic = true
 		case "mathbb":
-			n.text = mapRunes(text, blackboard)
+			alphabet = blackboard
 		case "mathcal":
-			n.text = mapRunes(text, calligraphic)
+			alphabet = calligraphic
 		}
+		n.text = formatTextArgument(raw, alphabet)
 		return n, nil
 	case "left":
 		if err := p.enter(); err != nil {
@@ -921,15 +922,6 @@ func linesToRows(lines []parsedLine) ([][][]*node, []float32) {
 	return rows, gaps
 }
 
-func mapRunes(s string, table map[rune]rune) string {
-	return strings.Map(func(r rune) rune {
-		if m, ok := table[r]; ok {
-			return m
-		}
-		return r
-	}, s)
-}
-
 // tagNode parses \tag{...} or \tag*{...} in upright text mode (supporting
 // spaces, escaped punctuation, text styling commands, and embedded $...$ math).
 func (p *parser) tagNode() (*node, error) {
@@ -1057,11 +1049,10 @@ func (p *parser) textGroup() ([]*node, error) {
 
 func (p *parser) textEscape() ([]*node, error) {
 	cmd := p.command()
-	switch cmd {
-	case "{", "}", "#", "%", "&", "_", "$":
+	if isLiteralTextEscape(cmd) {
 		return []*node{{kind: "text", text: cmd}}, nil
-	case " ":
-		return []*node{{kind: "text", text: " "}}, nil
+	}
+	switch cmd {
 	case "textbf", "mathbf":
 		sub, err := p.textArgument()
 		if err != nil {
