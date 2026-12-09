@@ -16,11 +16,13 @@ import (
 	"unicode/utf8"
 )
 
-// Measure supplies advance and line metrics, plus optional vertical ink bounds.
+// Measure supplies advance and line metrics, plus optional ink bounds.
 // Ink may report equal bounds with ok=true for text with no visible ink.
 type Measure struct {
 	Text func(face Face, text string, size float32, italic, bold bool) (w, ascent, descent float32)
 	Ink  func(face Face, text string, size float32, italic, bold bool) (top, bottom float32, ok bool)
+	// GlyphRight measures a glyph's right ink edge from its baseline origin.
+	GlyphRight func(face Face, glyph rune, size float32, italic, bold bool) (right float32, ok bool)
 }
 
 // Face selects a specific family instead of the default math font cascade.
@@ -340,9 +342,8 @@ func (p *parser) list() ([]*node, string, error) {
 		case '&':
 			p.pos++
 			return out, "&", nil
-		case '^', '_':
-			p.pos++
-			script, err := p.argument()
+		case '^', '_', '\'':
+			script, err := p.script()
 			if err != nil {
 				return nil, "", err
 			}
@@ -350,10 +351,13 @@ func (p *parser) list() ([]*node, string, error) {
 				out = append(out, &node{kind: "ord"})
 			}
 			last := out[len(out)-1]
-			if c == '^' {
-				last.sup, last.hasSup = script, true
-			} else {
+			if c == '_' {
 				last.sub, last.hasSub = script, true
+			} else {
+				if last.hasSup {
+					return nil, "", errors.New("tex: double superscript")
+				}
+				last.sup, last.hasSup = script, true
 			}
 			continue
 		case '\\':
@@ -400,6 +404,27 @@ func (p *parser) list() ([]*node, string, error) {
 			out = append(out, charNode(r))
 		}
 	}
+}
+
+// script reads a postfix script. TeX groups successive primes and any
+// immediately following ^ argument in a single superscript.
+func (p *parser) script() ([]*node, error) {
+	if p.peek() != '\'' {
+		p.pos++
+		return p.argument()
+	}
+	var primes []*node
+	for p.peek() == '\'' {
+		p.pos++
+		primes = append(primes, charNode('\''))
+		p.skipSpace()
+	}
+	if p.peek() == '^' {
+		p.pos++
+		tail, err := p.argument()
+		return append(primes, tail...), err
+	}
+	return primes, nil
 }
 
 // argument reads a command's argument: a group or one atom.
