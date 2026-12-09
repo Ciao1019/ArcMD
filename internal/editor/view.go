@@ -1727,7 +1727,12 @@ func View(e *Editor, o Options) ui.Element {
 		})
 		if !e.disableFind {
 			ui.DynamicOn(func() bool { layoutUpdate.Get(); return e.find.open }, func(bool) { e.findShortcuts() })
-			ui.DynamicOn(func() [2]bool { layoutUpdate.Get(); return [2]bool{e.find.open, e.find.replace} }, func([2]bool) { e.findBox() })
+			ui.DynamicOn(func() [3]bool {
+				layoutUpdate.Get()
+				return [3]bool{e.find.open, e.find.replace, e.ReadOnly}
+			}, func([3]bool) {
+				e.findBox(func() float32 { layoutUpdate.Get(); return paneSize.Get().Width })
+			})
 		}
 		ui.DynamicOn(func() [4]float32 {
 			layoutUpdate.Get()

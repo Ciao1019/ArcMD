@@ -148,6 +148,16 @@ func findSourceMatches(text, query string) [][2]int {
 	return out
 }
 
+// openDocumentFind sends menu commands to the note's visible editing mode.
+func (a *App) openDocumentFind(d *document, replace bool) {
+	if d.source {
+		a.openSourceFind(d, replace)
+		a.modelChanged()
+		return
+	}
+	d.ed.OpenFind(replace)
+}
+
 func (a *App) openSourceFind(d *document, replace bool) {
 	if d == nil {
 		return
@@ -160,10 +170,8 @@ func (a *App) openSourceFind(d *document, replace bool) {
 	if sel := runeSlice(d.preview, d.sourceSelStart, d.sourceSelEnd); sel != "" && !strings.ContainsAny(sel, "\n\r") && utf8.RuneCountInString(sel) <= 80 {
 		f.query = sel
 	}
-	f.open = true
-	f.replace = replace || (f.replace && f.open)
+	f.open, f.replace = true, replace || (f.replace && f.open)
 	f.focusQuery = true
-	f.cacheQuery = ""
 	d.sourceActiveSide = sourceSideCode
 	f.refresh(d.preview)
 	if len(f.matches) > 0 {
@@ -260,7 +268,10 @@ func (a *App) sourceView(d *document, cardWidth float32) ui.Element {
 			a.watchModel()
 			return [4]bool{d.sourceSplit, d.sourceFind.open, d.ed.ReadOnly, width() < 680}
 		}, func([4]bool) { a.sourceHeaderBar(d, pg, width()) })
-		ui.DynamicOn(func() [2]bool { a.watchModel(); return [2]bool{d.sourceFind.open, d.sourceFind.replace} }, func(state [2]bool) {
+		ui.DynamicOn(func() [3]bool {
+			a.watchModel()
+			return [3]bool{d.sourceFind.open, d.sourceFind.replace, d.ed.ReadOnly}
+		}, func(state [3]bool) {
 			if state[0] {
 				a.sourceFindBar(d, pg)
 			}
@@ -865,27 +876,20 @@ func sourceBarTextBtn(key, label, tip string, accent bool, pg editor.Page) ui.El
 func (a *App) sourceFindBar(d *document, pg editor.Page) {
 	f := &d.sourceFind
 	f.refresh(d.preview)
+	focusWith := f.replace && !f.focusQuery && f.query != ""
 
 	ui.Column().Key("source-find-bar").Style(s.Padding(8, 14), s.Gap(6), s.Background(s.Palette.Text.Alpha(0.025)), s.BorderColor(s.Palette.Border.Alpha(0.55)), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-			if !d.ed.ReadOnly {
-				chev := iconChevronRight
-				if f.replace {
-					chev = iconChevronDown
-				}
-				toggle := sourceBarIconBtn("source-find-replace-toggle", chev, i18n.T("展开替换"), i18n.T("展开替换"), f.replace, pg)
-				toggle.OnClick(func() {
-					f.replace = !f.replace
-				})
-			}
 			in := a.textInput(&f.query).Placeholder(i18n.T("在源码中查找…"))
-			in.Style(s.Width(240), s.Height(28), s.FontSize(12.5)).Label(i18n.T("查找"))
-			if f.focusQuery {
-				in.Focus()
-				f.focusQuery = false
-			}
+			in.Style(s.Width(240), s.MinWidth(0), s.Shrink(1), s.Height(28), s.FontSize(12.5)).Label(i18n.T("查找"))
+			ui.Effect(func() {
+				a.watchModel()
+				if f.focusQuery {
+					f.focusQuery = false
+					in.Focus()
+				}
+			})
 			in.OnChange(func() {
-				f.cacheQuery = ""
 				f.refresh(d.preview)
 				if len(f.matches) > 0 {
 					f.current = 0
@@ -929,15 +933,24 @@ func (a *App) sourceFindBar(d *document, pg editor.Page) {
 				f.step(1)
 			})
 			ui.Spacer()
+			if !d.ed.ReadOnly {
+				editor.FindReplaceToggle(f.replace, a.keyLabel("replace"), pg).OnClick(func() {
+					f.replace = !f.replace
+					f.focusQuery = !f.replace || f.query == ""
+					a.modelChanged()
+				})
+			}
 			sourceBarIconBtn("source-find-close", iconX, i18n.T("关闭查找"), i18n.T("关闭查找"), false, pg).OnClick(func() {
 				a.closeSourceFind(d)
 			})
 		})
 		if f.replace && !d.ed.ReadOnly {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Box().Style(s.Width(26))
 				rin := a.textInput(&f.with).Placeholder(i18n.T("替换为…"))
-				rin.Style(s.Width(240), s.Height(28), s.FontSize(12.5)).Label(i18n.T("替换为"))
+				rin.Style(s.Width(240), s.MinWidth(0), s.Shrink(1), s.Height(28), s.FontSize(12.5)).Label(i18n.T("替换为"))
+				if focusWith {
+					rin.Focus()
+				}
 				rin.OnSubmit(func() {
 					if len(f.matches) > 0 {
 						f.replaceOne = true
@@ -1294,7 +1307,6 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 							m := f.matches[f.current]
 							ta.ReplaceText(m[0], m[1], f.with)
 							d.preview = draft.Peek()
-							f.cacheText = ""
 							f.refresh(d.preview)
 							if len(f.matches) > 0 {
 								nextStart := m[0] + utf8.RuneCountInString(f.with)
@@ -1315,7 +1327,6 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 						if replaced, n := replaceFold(d.preview, f.query, f.with); n > 0 {
 							ta.ReplaceText(0, utf8.RuneCountInString(d.preview), replaced)
 							d.preview = draft.Peek()
-							f.cacheText = ""
 							f.refresh(d.preview)
 						}
 					}
