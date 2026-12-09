@@ -420,6 +420,8 @@ type Editor struct {
 	captionedImages map[string]bool
 	scrollBounds    ui.Rect
 	surfaceReserve  float32
+	uiTextCache     map[uiTextCacheKey]*textlayout.TextLayout
+	codeLineStarts  map[string]cachedCodeLines
 }
 
 type row struct {
@@ -1289,10 +1291,24 @@ func View(e *Editor, o Options) ui.Element {
 					}
 				})
 				content.OnHover(func(inside bool) {
+					prevHeaderShown := !e.ReadOnly && e.headerShown()
+					prevCoverHover := !e.ReadOnly && !e.header.moving && e.hovered(e.header.coverRect, 0)
+					prevHoverID := e.hoverID
 					e.pointerInside = inside
 					if !inside {
 						e.hoverID = ""
 						e.boardHoverID = ""
+						if prevHeaderShown || prevCoverHover || (e.bookmarks.toggle != nil && prevHoverID != "") || e.wikiHover.open || e.wikiHover.name != "" {
+							e.invalidate()
+							return
+						}
+					} else {
+						curHeaderShown := !e.ReadOnly && e.headerShown()
+						curCoverHover := !e.ReadOnly && !e.header.moving && e.hovered(e.header.coverRect, 0)
+						if prevHeaderShown != curHeaderShown || prevCoverHover != curCoverHover {
+							e.invalidate()
+							return
+						}
 					}
 					surface.Repaint()
 				})
@@ -1314,7 +1330,12 @@ func View(e *Editor, o Options) ui.Element {
 					})
 					surface.OnFileDrop(func(files []string) { o.DropFiles(files, dropAt); e.invalidate() })
 				}
-				updatePointer := func(px, py float32) {
+				var lastCursor s.CursorShape
+				hasCursor := false
+				updatePointer := func(px, py float32) bool {
+					prevHoverID := e.hoverID
+					prevHeaderShown := !e.ReadOnly && e.headerShown()
+					prevCoverHover := !e.ReadOnly && !e.header.moving && e.hovered(e.header.coverRect, 0)
 					inside := surface.Bounds().Contains(ui.Point{X: surface.Bounds().X + px, Y: surface.Bounds().Y + py})
 					e.pointer = ui.Point{X: px, Y: py}
 					e.pointerWindow = ui.Point{X: surface.Bounds().X + px, Y: surface.Bounds().Y + py}
@@ -1331,26 +1352,30 @@ func View(e *Editor, o Options) ui.Element {
 					_, hoveredEndParagraph := e.hoveredEndParagraph()
 					_, hoveredFold := e.foldControlAt(px, py)
 					hoveredToggle := hoveredFold || e.hoveredToggleSummary(px, py)
-					surface.Style(s.Cursor(s.CursorText))
+					cursor := s.CursorText
 					switch {
 					case e.dragging:
 						// Keep the text cursor while dragging a text selection across margins.
 					case e.resizing != nil || e.hoveredResizer() != nil:
-						surface.Style(s.Cursor(s.CursorResizeEW))
+						cursor = s.CursorResizeEW
 					case e.dragID != "" || e.tableDrag.holding || e.tableColDrag.holding || e.blocks.marquee || e.codeBarDrag != "" || e.codeVBarDrag != "":
-						surface.Style(s.Cursor(s.CursorDefault))
+						cursor = s.CursorDefault
 					case hoveredDirectLink || hoveredToggle:
-						surface.Style(s.Cursor(s.CursorPointer))
+						cursor = s.CursorPointer
 					case !e.ReadOnly && e.hoveredNumberedMarker() != nil:
-						surface.Style(s.Cursor(s.CursorPointer))
+						cursor = s.CursorPointer
 					case hoveredEndParagraph:
-						surface.Style(s.Cursor(s.CursorPointer))
+						cursor = s.CursorPointer
 					case inside && !e.inInlineMathPopover(px, py):
 						if cur, ok := e.codeCardCursor(px, py); ok {
-							surface.Style(s.Cursor(cur))
+							cursor = cur
 						} else if e.inSideMargin(px, py) {
-							surface.Style(s.Cursor(s.CursorDefault))
+							cursor = s.CursorDefault
 						}
+					}
+					if !hasCursor || cursor != lastCursor {
+						surface.Style(s.Cursor(cursor))
+						hasCursor, lastCursor = true, cursor
 					}
 					e.hoverID = ""
 					e.boardHoverID = ""
@@ -1359,12 +1384,19 @@ func View(e *Editor, o Options) ui.Element {
 							e.hoverID = e.indexedHandle(i).id
 						}
 					}
+					curHeaderShown := !e.ReadOnly && e.headerShown()
+					curCoverHover := !e.ReadOnly && !e.header.moving && e.hovered(e.header.coverRect, 0)
+					return prevHeaderShown != curHeaderShown ||
+						prevCoverHover != curCoverHover ||
+						(e.bookmarks.toggle != nil && prevHoverID != e.hoverID) ||
+						(o.PreviewWiki != nil && (e.wikiHover.open || e.wikiHover.name != "" || (inside && e.wikiAtPoint(px, py) != "")))
 				}
 				services := c
 
 				handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
+					needTreeUpdate := false
 					if ev.Kind == canvasinput.PointerMove || ev.Kind == canvasinput.PointerDown || ev.Kind == canvasinput.PointerUp {
-						updatePointer(ev.X, ev.Y)
+						needTreeUpdate = updatePointer(ev.X, ev.Y)
 					}
 					if e.dragging {
 						switch ev.Kind {
@@ -1375,13 +1407,17 @@ func View(e *Editor, o Options) ui.Element {
 						}
 					}
 					handled := e.input(ev, services.Clipboard().Text, services.WriteClipboard, o.OpenLink)
-					if !handled && ev.Kind == canvasinput.Scroll {
-						handled = e.scrollVirtualPage(ev)
+					if !handled && ev.Kind == canvasinput.Scroll && e.scrollVirtualPage(ev) {
+						return true
 					}
 					if handled {
 						e.invalidate()
 					} else if ev.Kind == canvasinput.PointerMove {
-						e.invalidate()
+						if needTreeUpdate {
+							e.invalidate()
+						} else {
+							surface.Repaint()
+						}
 					}
 					return handled
 				})
@@ -1447,9 +1483,10 @@ func View(e *Editor, o Options) ui.Element {
 						scrollMaxY:   maxY,
 					}
 				}, func(in, prev layoutTrigger) {
+					_, _, hasCellRange := e.cellRange()
 					hasOpenOverlay := e.slashOpen || e.colorOpen || e.menuOpen || e.wiki.open || e.complete.open ||
 						e.dbPickerOpen || e.markPop.open || e.selMenuOpen() || e.cellFillOpen || e.annotatePanel ||
-						e.wikiHover.open || e.wikiHover.name != "" || ((e.focused || e.ctxMenuOpen) && e.Anchor != e.Caret)
+						e.wikiHover.open || e.wikiHover.name != "" || e.tableSel.ok || hasCellRange
 					pureScroll := hasPrev &&
 						in.rev == prev.rev &&
 						in.reduceMotion == prev.reduceMotion &&
@@ -1463,8 +1500,6 @@ func View(e *Editor, o Options) ui.Element {
 						!e.reveal &&
 						e.revealAt == nil &&
 						!e.dragging &&
-						e.outlineState.jump.id == "" &&
-						!e.scrollGlide.active &&
 						e.bookmarks.reveal == "" &&
 						!hasOpenOverlay
 					hasPrev = true
@@ -1475,7 +1510,7 @@ func View(e *Editor, o Options) ui.Element {
 							height := e.scrollContentHeight(o.Footer != nil)
 							e.outlineState.scrollMax = max(0, height-e.viewport)
 							targetH := max(height, e.viewport)
-							if targetH != lastContentH {
+							if abs32(targetH-lastContentH) >= 0.5 {
 								lastContentH = targetH
 								content.Style(s.Width(o.Width), s.Height(targetH), s.MarginStart(leftReserve))
 								surface.Style(s.Width(o.Width), s.Height(targetH))
@@ -1560,8 +1595,6 @@ func View(e *Editor, o Options) ui.Element {
 						height := e.scrollContentHeight(o.Footer != nil)
 						e.outlineState.scrollMax = max(0, max(height, e.viewport)-e.viewport)
 					}
-					e.stepJump()
-					e.stepScrollGlide()
 					if e.shouldVirtualize() && o.Theme != nil {
 						e.ensureVisibleShaped(40, o.Theme)
 						e.trimShapeCache(e.virtualWindow())
@@ -2012,6 +2045,8 @@ func (e *Editor) layout(o Options) {
 		clear(e.boardScenes)
 		clear(e.codeLex)
 		clear(e.spaceWidths)
+		clear(e.uiTextCache)
+		clear(e.codeLineStarts)
 		pageKey.page = clonePage(e.page)
 	} else {
 		pageKey.page = e.laidPage.page
@@ -2705,16 +2740,20 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	if !e.printing {
 		e.stepMotion(p.Now())
 	}
-	offset := func(r ui.Rect) ui.Rect { r.X += bounds.X; r.Y += bounds.Y; return r }
-	e.paintHeader(p, bounds)
 	plan := e.currentDragPlan()
 	if !e.printing {
 		rowSlack := float32(40)
 		if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
 			rowSlack = 200
 		}
+		beforeY := e.Scroll.Y()
 		e.ensureVisibleShaped(rowSlack, t)
+		if dy := e.Scroll.Y() - beforeY; abs32(dy) > 0.01 {
+			bounds.Y -= dy
+		}
 	}
+	offset := func(r ui.Rect) ui.Rect { r.X += bounds.X; r.Y += bounds.Y; return r }
+	e.paintHeader(p, bounds)
 	if plan.active && !e.printing {
 		slot := ui.Rect{
 			X: bounds.X + e.padding,
@@ -2755,8 +2794,9 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				p.Fill(r, pg.CodeFill, 8)
 				p.Border(r, pg.CodeBorder, 1, 8)
 				if d.label != "" {
-					lw, _ := measureSpan(p, ui.Span{Text: d.label, Style: s.Of(s.Font("system-ui"), s.FontSize(11))})
-					p.Text(p.ShapeText(d.label, s.FontSize(11), 0), r.X+r.W-lw-14, r.Y+10, pg.Caption)
+					tl := e.cachedTextLayout(d.label, textlayout.Font{Family: "system-ui", Size: 11})
+					lw, _ := tl.Size()
+					tl.Draw(p, r.X+r.W-lw-14, r.Y+10, pg.Caption)
 				}
 			case "mermaid":
 				e.paintMermaidDecoration(p, bounds, d, ddx, ddy, t)
@@ -3495,7 +3535,10 @@ func (e *Editor) paintGutterLineNumbers(p *ui.Painter, bounds ui.Rect, d decorat
 	if r.layout == nil {
 		return
 	}
-	text := r.leaf.Block.Text()
+	starts := e.codeBlockLineStarts(r.leaf.Block)
+	if len(starts) == 0 {
+		return
+	}
 	clip := !e.printing && e.viewport > 0
 	visTop := e.Scroll.Y() - 40
 	visBot := e.Scroll.Y() + e.viewport + 40
@@ -3505,43 +3548,48 @@ func (e *Editor) paintGutterLineNumbers(p *ui.Painter, bounds ui.Rect, d decorat
 	gutterX := max(float32(28), baseGutterX*z)
 	clipW := max(float32(40), 54*z)
 	_, vClipBox, viewH, _, scrollY, compact := e.codeVScrollFor(*r)
+	numFont := textlayout.Font{Family: "monospace", Features: "tnum", Size: lineSize}
 	drawNums := func() {
-		pos := 0
-		at := 0
-		for i := 0; ; i++ {
-			nl := strings.IndexByte(text[pos:], '\n')
-			var line string
-			if nl < 0 {
-				line = text[pos:]
-			} else {
-				line = text[pos : pos+nl]
+		startIdx := 0
+		if compact {
+			startIdx = sort.Search(len(starts), func(i int) bool {
+				caret := r.layout.Caret(starts[i])
+				return caret.Y+max(caret.H, lineH) >= scrollY-24
+			})
+			if startIdx > 0 {
+				startIdx--
 			}
-			caret := r.layout.Caret(at)
+		} else if clip {
+			startIdx = sort.Search(len(starts), func(i int) bool {
+				caret := r.layout.Caret(starts[i])
+				return r.y+caret.Y+max(caret.H, lineH) >= visTop
+			})
+			if startIdx > 0 {
+				startIdx--
+			}
+		}
+		for i := startIdx; i < len(starts); i++ {
+			caret := r.layout.Caret(starts[i])
 			lineY := r.y + caret.Y - scrollY
 			if compact {
 				if caret.Y > scrollY+viewH+24 {
 					break
 				}
 				if caret.Y+max(caret.H, lineH) >= scrollY-24 {
-					span := ui.Span{Text: strconv.Itoa(i + 1), Style: s.Of(s.Font("monospace"), s.FontSize(lineSize), s.TextColor(numColor), s.FontFeatures("tnum"))}
-					w, h := measureSpan(p, span)
-					p.RichText(bounds.X+d.rect.X+gutterX-w, bounds.Y+lineY+(lineH-h)/2, 0, span)
+					tl := e.cachedTextLayout(strconv.Itoa(i+1), numFont)
+					w, h := tl.Size()
+					tl.Draw(p, bounds.X+d.rect.X+gutterX-w, bounds.Y+lineY+(lineH-h)/2, numColor)
 				}
 			} else {
 				if clip && lineY > visBot {
 					break
 				}
 				if !clip || lineY+max(caret.H, lineH) >= visTop {
-					span := ui.Span{Text: strconv.Itoa(i + 1), Style: s.Of(s.Font("monospace"), s.FontSize(lineSize), s.TextColor(numColor), s.FontFeatures("tnum"))}
-					w, h := measureSpan(p, span)
-					p.RichText(bounds.X+d.rect.X+gutterX-w, bounds.Y+lineY+(lineH-h)/2, 0, span)
+					tl := e.cachedTextLayout(strconv.Itoa(i+1), numFont)
+					w, h := tl.Size()
+					tl.Draw(p, bounds.X+d.rect.X+gutterX-w, bounds.Y+lineY+(lineH-h)/2, numColor)
 				}
 			}
-			if nl < 0 {
-				break
-			}
-			pos += nl + 1
-			at += document.Len(line) + 1
 		}
 	}
 	if compact {

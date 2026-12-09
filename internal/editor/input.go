@@ -422,6 +422,14 @@ func (e *Editor) command(command string, read func() string, write func(string))
 	return true
 }
 
+func validNavMods(mods ui.Modifiers) bool {
+	m := mods &^ ui.Shift
+	if runtime.GOOS != "darwin" {
+		return m == 0 || m == ui.Ctrl
+	}
+	return m == 0 || m == ui.Alt || m == ui.Cmd
+}
+
 func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string)) bool {
 	mods, key := ev.Mods, ev.Key
 	e.readOnlySpace = false
@@ -444,6 +452,9 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		// key puts the selection away.
 		switch key {
 		case ui.KeyBackspace, ui.KeyDelete:
+			if !validNavMods(mods) {
+				return false
+			}
 			e.deleteTableLine()
 			return true
 		case ui.KeyEscape:
@@ -577,6 +588,9 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 	position := e.Caret
 	switch key {
 	case ui.KeyLeft, ui.KeyRight:
+		if !validNavMods(mods) {
+			return false
+		}
 		direction := -1
 		if key == ui.KeyRight {
 			direction = 1
@@ -621,6 +635,9 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		}
 		e.vertical = false
 	case ui.KeyUp, ui.KeyDown, ui.KeyPageUp, ui.KeyPageDown:
+		if !validNavMods(mods) {
+			return false
+		}
 		if line {
 			position = 0
 			if key == ui.KeyDown {
@@ -646,6 +663,9 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 			e.vertical = true
 		}
 	case ui.KeyHome, ui.KeyEnd:
+		if m := mods &^ ui.Shift; m != 0 && m != ui.Ctrl {
+			return false
+		}
 		a, z := e.lineRange(position)
 		if mods&ui.Ctrl != 0 {
 			a, z = 0, e.Len()
@@ -656,6 +676,9 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		}
 		e.vertical = false
 	case ui.KeyBackspace, ui.KeyDelete:
+		if !validNavMods(mods) {
+			return false
+		}
 		direction := -1
 		if key == ui.KeyDelete {
 			direction = 1
@@ -667,6 +690,9 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		e.reveal, e.vertical = true, false
 		return true
 	case ui.KeyEnter:
+		if mods&^ui.Shift != 0 {
+			return false
+		}
 		if mods == 0 && !e.ReadOnly && e.sourcePreview.id != "" {
 			e.sourcePreview, e.reveal = sourcePreview{}, true
 			return true

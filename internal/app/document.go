@@ -111,6 +111,10 @@ type document struct {
 	sourceSelStart             int
 	sourceSelEnd               int
 	sourceCaretMoved           bool
+	sourceCaretLineVer         uint64
+	sourceCaretLinePos         int
+	sourceCaretLine            int
+	sourceCaretLineOK          bool
 	sourceLines                ui.TextLines
 	sourcePlain                string
 	sourcePlainCodeSpans       [][2]int
@@ -289,6 +293,21 @@ func (d *document) targetLineEnding() editor.LineEnding {
 		return editor.ResolveLineEnding(editor.LineEndingAuto, d.diskText)
 	}
 	return editor.LineEndingLF
+}
+
+func (d *document) cachedSourceCaretLine() int {
+	if d == nil {
+		return 1
+	}
+	if d.sourceCaretLineOK && d.sourceCaretLineVer == d.sourceVersion && d.sourceCaretLinePos == d.sourceCaret {
+		return d.sourceCaretLine
+	}
+	line, _ := lineColAtRune(d.preview, d.sourceCaret)
+	d.sourceCaretLine = line
+	d.sourceCaretLinePos = d.sourceCaret
+	d.sourceCaretLineVer = d.sourceVersion
+	d.sourceCaretLineOK = true
+	return line
 }
 
 func (d *document) isArcmd() bool { return strings.EqualFold(path.Ext(d.rel), ".arcmd") }

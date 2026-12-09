@@ -325,7 +325,7 @@ func (e *Editor) jumpTo(id string, y float32) {
 		return
 	}
 	e.outlineState.jump = outlineJump{id: id, from: e.Scroll.Y(), to: to, last: e.Scroll.Y(), start: c.Now()}
-	e.updateAfter(0)
+	e.startScrollLoop()
 }
 
 // stepJump moves a jump on; scrolling by hand stops it.
@@ -352,7 +352,6 @@ func (e *Editor) stepJump() {
 	t = 1 - (1-t)*(1-t)*(1-t)
 	j.last = j.from + (j.to-j.from)*t
 	e.Scroll.SetY(j.last)
-	e.updateAfter(0)
 }
 
 // outlineView draws the collapsed outline's button or the outline; reserve
@@ -641,6 +640,33 @@ func (e *Editor) outlineRows() {
 					}
 				})
 				row.Children(func() {
+					if !strings.ContainsRune(item.text, '$') {
+						ui.Show(func() bool { return active.Get() == index }, func() {
+							slidingPill(outlinePillMatch{e}, style.Palette.Accent.Alpha(0.08), m.radius)
+							ui.Box().Key("active-bar").Style(style.Position(style.Absolute), style.Left(1), style.Top(m.barInset), style.Bottom(m.barInset), style.Width(2.5), style.Radius(1.5), style.Background(style.Palette.Accent), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Match: outlineBarMatch{e}})).PassThrough(true)
+						})
+						ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Justify(style.Start), style.Align(style.Center)).Children(func() {
+							ui.Text(label).Style(
+								style.FontSize(m.fontSize),
+								style.FontWeight(func() style.Weight {
+									if active.Get() == index {
+										return style.Weight(e.page.HeadingFontWeight())
+									}
+									return 400
+								}),
+								style.TextColor(func() style.Color {
+									if active.Get() == index {
+										return style.Palette.Accent
+									}
+									return style.Palette.Text.Alpha(.72)
+								}),
+								style.SingleLine(true),
+								style.MinWidth(0),
+								style.Shrink(1),
+							)
+						})
+						return
+					}
 					ui.DynamicOn(func() bool { return active.Get() == index }, func(on bool) {
 						color, weight := style.Palette.Text.Alpha(.72), 400
 						if on {

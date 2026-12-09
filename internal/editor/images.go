@@ -679,7 +679,7 @@ func (e *Editor) syncViewportImages(o Options) bool {
 		e.updateAfter(0)
 	}
 
-	if o.TrimImages != nil {
+	if o.TrimImages != nil && len(e.images) >= 16 {
 		keepMargin := max(float32(3200), vp*3.5)
 		keepTop, keepBottom := e.Scroll.Y()-keepMargin, e.Scroll.Y()+vp+keepMargin
 		keep := make(map[string]bool, 16)
@@ -1070,22 +1070,31 @@ func (e *Editor) imageControls(options *Options) {
 		bounds            ui.Rect
 		readonly          bool
 	}
+	scrollBucket := ui.NewMemo(func() int {
+		step := max(float32(250), e.viewport*0.5)
+		return int(e.Scroll.Y() / step)
+	})
 	rows := func() []pictureRow {
 		e.mount.revision.Get()
-		var visible []pictureRow
 		if e.printing || e.dragActive || !e.hasLayoutImages {
-			return visible
+			return nil
 		}
-		for i := range e.visibleRows(0) {
-			row := e.indexedRow(i)
-			f := row.picture
-			if f == nil || f.resource.Loading || f.resource.Deferred ||
-				row.rect.Y+row.rect.H < e.Scroll.Y() || row.rect.Y > e.Scroll.Y()+e.viewport {
-				continue
+		_ = scrollBucket.Get()
+		return ui.Untrack(func() []pictureRow {
+			var visible []pictureRow
+			overscan := max(float32(250), e.viewport*0.5)
+			scrollY := e.Scroll.Y()
+			for i := range e.visibleRows(overscan) {
+				row := e.indexedRow(i)
+				f := row.picture
+				if f == nil || f.resource.Loading || f.resource.Deferred ||
+					row.rect.Y+row.rect.H < scrollY-overscan || row.rect.Y > scrollY+e.viewport+overscan {
+					continue
+				}
+				visible = append(visible, pictureRow{row.leaf.Block.ID, i, row.leaf.Start, row.leaf.End, f, f.bounds, e.ReadOnly})
 			}
-			visible = append(visible, pictureRow{row.leaf.Block.ID, i, row.leaf.Start, row.leaf.End, f, f.bounds, e.ReadOnly})
-		}
-		return visible
+			return visible
+		})
 	}
 	ui.For(rows, func(r pictureRow) string { return r.id }, func(item pictureRow) {
 		c := ui.Current()

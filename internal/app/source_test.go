@@ -1242,3 +1242,36 @@ func TestSourceModeSplitBidirectionalLocateAndClickFlash(t *testing.T) {
 		t.Fatalf("arrow Down in rendered pane did not advance source caret past line %d: got %d", wantBudgetLine, afterArrowLine)
 	}
 }
+
+func TestCachedSourceCaretLineHitsAndInvalidates(t *testing.T) {
+	d := &document{
+		preview:       "line 1\nline 2\nline 3\nline 4",
+		sourceVersion: 1,
+		sourceCaret:   7,
+	}
+	if got := d.cachedSourceCaretLine(); got != 2 {
+		t.Fatalf("initial cachedSourceCaretLine = %d, want 2", got)
+	}
+	if !d.sourceCaretLineOK || d.sourceCaretLineVer != 1 || d.sourceCaretLinePos != 7 || d.sourceCaretLine != 2 {
+		t.Fatalf("cache fields not populated: ok=%v ver=%d pos=%d line=%d", d.sourceCaretLineOK, d.sourceCaretLineVer, d.sourceCaretLinePos, d.sourceCaretLine)
+	}
+
+	// Mutating preview without bumping sourceVersion or moving sourceCaret proves cache hit returns stored value.
+	d.preview = "a\nb\nc\nd\ne\nf"
+	if got := d.cachedSourceCaretLine(); got != 2 {
+		t.Fatalf("cache hit returned %d, want 2", got)
+	}
+
+	// Moving sourceCaret invalidates and recomputes.
+	d.sourceCaret = 4
+	if got := d.cachedSourceCaretLine(); got != 3 || d.sourceCaretLinePos != 4 {
+		t.Fatalf("after caret move got=%d pos=%d, want line 3 pos 4", got, d.sourceCaretLinePos)
+	}
+
+	// Bumping sourceVersion invalidates and recomputes at the same rune offset.
+	d.preview = "single line without breaks"
+	d.sourceVersion++
+	if got := d.cachedSourceCaretLine(); got != 1 || d.sourceCaretLineVer != 2 {
+		t.Fatalf("after sourceVersion bump got=%d ver=%d, want line 1 ver 2", got, d.sourceCaretLineVer)
+	}
+}

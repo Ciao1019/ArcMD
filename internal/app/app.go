@@ -155,7 +155,6 @@ type App struct {
 	// overClosed the one the frame before; it shows no preview.
 	overClose, overClosed place
 	spaceScroll           uistate.ScrollPosition
-	spaceBarFor           string
 	// imgResolved caches where image URLs resolved, keyed by document and
 	// URL, so a missing picture does not walk the attachment folder every
 	// frame; dropped whenever files change.

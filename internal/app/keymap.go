@@ -225,20 +225,11 @@ func (a *App) ensureKeyCache() {
 		}
 	}
 	var res []editor.Combo
-	for _, id := range bookmarkKeys {
-		res = append(res, a.combos(id)...)
-	}
-	res = append(res, a.combos("ask")...)
-	res = append(res, a.combos("mindmap")...)
-	if a.prefs != nil {
-		for _, b := range bindings {
-			if b.editor {
-				continue
-			}
-			if _, ok := a.prefs.Keys[b.id]; ok {
-				res = append(res, a.combos(b.id)...)
-			}
+	for _, b := range bindings {
+		if b.editor {
+			continue
 		}
+		res = append(res, a.combos(b.id)...)
 	}
 	a.cachedEditorBindings = eb
 	a.cachedReserved = res
