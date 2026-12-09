@@ -801,11 +801,7 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 			dst := ui.Rect{X: ox, Y: oy + padY, W: o.rect.W, H: max(1, o.rect.H-2*padY)}
 			if bitmap := o.imageRes.BitmapFor(t.Dark); bitmap != nil {
 				if !e.printing && !e.reduceMotion && !e.windowInactive && dst.Y+dst.H > bounds.Y+e.Scroll.Y() && dst.Y < bounds.Y+e.Scroll.Y()+e.viewport {
-					frame, next := o.imageRes.frameAt(p.Now())
-					if next > 0 {
-						bitmap = frame
-						p.RepaintAfter(next)
-					}
+					bitmap = o.imageRes.playbackBitmap(p, bitmap)
 				}
 				p.Image(bitmap, dst, ui.Contain)
 			} else if svg := o.imageRes.SVGFor(t.Dark); svg != nil {

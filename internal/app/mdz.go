@@ -262,7 +262,7 @@ func (m *mdzState) ensurePreview() {
 	m.previewTitle = m.archive.Title()
 	if cov := m.archive.CoverPath(); cov != "" {
 		if data, err := m.archive.ReadFile(cov); err == nil {
-			if bmp, decErr := ui.DecodeBitmapScaled(data, 480); decErr == nil {
+			if bmp, decErr := editor.DecodeThumbnail(data, 480); decErr == nil {
 				m.previewCover = bmp
 			}
 		}

@@ -119,10 +119,11 @@ type ImageResource struct {
 	LoadedAt      time.Time
 	Problem       ImageProblem
 	Local         bool
-	// Frames and Delays animate a GIF: Bitmap is its first frame, which
+	// Frames and Delays animate a GIF or WebP. Bitmap is its first frame, which
 	// prints, and shows when the system reduces motion.
-	Frames []*ui.Bitmap
-	Delays []time.Duration
+	Frames    []*ui.Bitmap
+	Delays    []time.Duration
+	LoopCount uint16 // Number of plays from LoadedAt. Zero repeats indefinitely.
 }
 
 // HasValidSVG reports whether r holds an SVG with finite, positive dimensions.
@@ -356,6 +357,13 @@ func (r ImageResource) frameAt(now time.Time) (*ui.Bitmap, time.Duration) {
 		return r.Bitmap, 0
 	}
 	at := time.Duration(now.UnixNano()) % total
+	if r.LoopCount != 0 {
+		elapsed := max(now.Sub(r.LoadedAt), 0)
+		if elapsed/total >= time.Duration(r.LoopCount) {
+			return r.Frames[len(r.Frames)-1], 0
+		}
+		at = elapsed % total
+	}
 	if at < 0 {
 		at += total
 	}
@@ -366,6 +374,19 @@ func (r ImageResource) frameAt(now time.Time) (*ui.Bitmap, time.Duration) {
 		at -= d
 	}
 	return r.Frames[0], r.Delays[0]
+}
+
+// playbackBitmap selects the frame to draw and schedules the next one.
+// A finished finite animation keeps its final bitmap.
+func (r ImageResource) playbackBitmap(p *ui.Painter, poster *ui.Bitmap) *ui.Bitmap {
+	if len(r.Frames) < 2 || len(r.Delays) != len(r.Frames) {
+		return poster
+	}
+	frame, next := r.frameAt(p.Now())
+	if next > 0 {
+		p.RepaintAfter(next)
+	}
+	return frame
 }
 
 // imageFigure owns the geometry shared by drawing, hit targets and printing.
@@ -402,6 +423,7 @@ type imageViewer struct {
 	bitmapDark   *ui.Bitmap
 	frames       []*ui.Bitmap
 	delays       []time.Duration
+	loopCount    uint16
 	width        int
 	height       int
 	svg          *ui.SVG
@@ -908,12 +930,7 @@ func (e *Editor) paintImage(p *ui.Painter, bounds ui.Rect, row row, t *ui.Theme)
 			var isSVG bool
 			if bitmap := f.resource.BitmapFor(t.Dark); bitmap != nil {
 				if !e.printing && !e.reduceMotion && !e.windowInactive && r.Y+r.H > bounds.Y+e.Scroll.Y() && r.Y < bounds.Y+e.Scroll.Y()+e.viewport {
-					// An animated GIF in view plays.
-					frame, next := f.resource.frameAt(p.Now())
-					if next > 0 {
-						bitmap = frame
-						p.RepaintAfter(next)
-					}
+					bitmap = f.resource.playbackBitmap(p, bitmap)
 				}
 				src = bitmap
 			} else if svg := f.resource.SVGFor(t.Dark); svg != nil {
@@ -1565,6 +1582,7 @@ func (e *Editor) openImageLightbox(name string, res ImageResource, origin ui.Rec
 		bitmapDark: res.BitmapDark,
 		frames:     res.Frames,
 		delays:     res.Delays,
+		loopCount:  res.LoopCount,
 		width:      res.Width,
 		height:     res.Height,
 		svg:        res.SVGFor(false),
