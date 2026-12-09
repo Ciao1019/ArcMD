@@ -2946,4 +2946,16 @@ var en = map[string]string{
 	"默认发现新版本时先提示你，点击后再下载；开启后将在后台静默下载，重启生效。": "By default, ArcMD notifies you when a new version is out and downloads after you confirm. When on, it downloads silently in the background.",
 	"开启后台自动下载更新": "Turn On Background Update Downloads",
 	"关闭后台自动下载更新": "Turn Off Background Update Downloads",
+	// Sticky note
+	"速记":      "Quick Note",
+	"速记内容":    "Quick note",
+	"记点什么…":   "Jot something down...",
+	"已存入 %s":  "Saved to %s",
+	"写入失败：%v": "Couldn't write: %v",
+	"没有可写入的位置，内容仍在面板里":             "Nowhere to write, so the text stays here",
+	"草稿未存入，下次呼出带回来":                "Draft not saved; it comes back next time",
+	"Esc 收起即存入 · ⌘↩ 存入 · Alt+↑ 最近": "Esc saves and closes · ⌘↩ saves · Alt+↑ recent",
+	"再次按 ⌘↑ 收起":                    "⌘↑ again to hide",
+	"速记快捷键 %s 注册失败，可能被其他应用占用。":     "Couldn't register the quick note shortcut %s; another app may hold it.",
+	"%s 已被占用，速记改用 %s。":             "Another app holds %s, so the quick note uses %s instead.",
 }

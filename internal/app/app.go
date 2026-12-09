@@ -109,6 +109,7 @@ type App struct {
 	testCaptionWindow   captionWindow
 	quitting            bool
 	hideAfterFullScreen bool
+	sticky              stickyState
 	store               *space.Store
 	state               *space.State
 	plugins             *plugin.Manager
@@ -584,6 +585,9 @@ func (a *App) Run() error {
 	}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		// Keep what is in the sticky note when the app goes away, without the
+		// refreshes a running app needs.
+		a.stickyOnQuit()
 	})
 	mygo.App.OnQuitCanceled(func() {
 		a.quitting = false
@@ -631,6 +635,12 @@ func (a *App) Run() error {
 			{Role: mygo.RoleMinimize},
 			{Role: mygo.RoleZoom},
 		}
+		windowItems = append([]*mygo.MenuItem{
+			&mygo.MenuItem{Label: i18n.T("速记"), Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.showSticky()
+			}},
+			mygo.Separator(),
+		}, windowItems...)
 		if runtime.GOOS == "darwin" {
 			windowItems = append([]*mygo.MenuItem{
 				{Label: i18n.T("主窗口"), Accelerator: "CmdOrCtrl+Shift+0", Click: func(*mygo.MenuItem, *mygo.Window) {
@@ -707,6 +717,7 @@ func (a *App) Run() error {
 		a.search.async = true
 		a.refreshSearch()
 		_ = a.startAgentIPC()
+		a.startStickyShortcut()
 		a.win.OnClose(func(event *mygo.CloseEvent) {
 			if !a.closeMain(a.win, runtime.GOOS) {
 				event.PreventDefault()
