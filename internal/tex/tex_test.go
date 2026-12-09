@@ -837,7 +837,9 @@ func TestTextCommandEscapes(t *testing.T) {
 	if _, err := Layout(`\text{a\}`, 20, fixed); err == nil || !strings.Contains(err.Error(), "unbalanced braces") {
 		t.Fatalf("expected unbalanced braces error, got %v", err)
 	}
-	if _, err := Layout(`\mathrm`, 20, fixed); err == nil || !strings.Contains(err.Error(), "missing argument") {
-		t.Fatalf("expected missing argument error, got %v", err)
+	for _, src := range []string{`\mathrm`, `{\mathrm}`, `\text ^2`, `\text _n`, `\begin{aligned}a+\text &b\end{aligned}`} {
+		if _, err := Layout(src, 20, fixed); err == nil || !strings.Contains(err.Error(), "missing argument") {
+			t.Errorf("%s: expected missing argument error, got %v", src, err)
+		}
 	}
 }

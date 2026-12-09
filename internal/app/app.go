@@ -1222,16 +1222,19 @@ func (a *App) openFavorite(f space.Favorite) {
 // or in the window that already has it.
 func (a *App) openIn(sp *space.Space, rel string, shown ...func(*document)) {
 	if sp != nil && a.showIn(sp, rel, shown...) {
-		p := place{sp.ID, rel}
-		if a.at < len(a.history) && a.history[a.at] == p {
-			return
-		}
-		if len(a.history) > 0 && a.at < len(a.history) {
-			a.history = a.history[:a.at+1]
-		}
-		a.history = append(a.history, p)
-		a.at = len(a.history) - 1
+		a.recordVisit(place{sp.ID, rel})
 	}
+}
+
+func (a *App) recordVisit(p place) {
+	if a.at < len(a.history) && a.history[a.at] == p {
+		return
+	}
+	if len(a.history) > 0 && a.at < len(a.history) {
+		a.history = a.history[:a.at+1]
+	}
+	a.history = append(a.history, p)
+	a.at = len(a.history) - 1
 }
 
 // show shows the document at rel of the active space, saving the one
@@ -1310,25 +1313,8 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 		}
 		return false
 	}
-	if a.autosaveEnabled() {
-		if !a.flush() {
-			return false
-		}
-	} else {
-		paneIdx := -1
-		if a.paneNavigation && a.split != nil {
-			paneIdx = a.split.active
-		}
-		if !a.confirmLeaveDocs(a.leavingCurrentDoc(), func() {
-			if paneIdx >= 0 && a.split != nil && paneIdx < len(a.split.panes) {
-				a.focusPane(paneIdx, false)
-				a.navigateInPane(a.doc, func() { a.openIn(sp, rel, shown...) })
-				return
-			}
-			a.openIn(sp, rel, shown...)
-		}) {
-			return false
-		}
+	if !a.confirmNavigation(func() { a.openIn(sp, rel, shown...) }) {
+		return false
 	}
 	if a.split != nil && a.doc != nil && !a.paneNavigation {
 		a.suspendSplit()
@@ -1591,7 +1577,7 @@ func (a *App) newDocAt(dir string, index int) {
 		return
 	}
 	// Resolve pending edits before allocating an untitled file or a sidebar slot.
-	if !a.confirmLeaveDocs(a.leavingCurrentDoc(), func() { a.newDocAt(dir, index) }) {
+	if !a.confirmNavigation(func() { a.newDocAt(dir, index) }) {
 		return
 	}
 	var names []string
@@ -2078,20 +2064,36 @@ func (a *App) switchSpace(id string) {
 	if !a.switchSpaceOnly(id) || a.doc != nil {
 		return
 	}
-	sp := a.state.ActiveSpace()
+	a.restoreSpaceSession(a.state.ActiveSpace())
+}
+
+func (a *App) restoreSpaceSession(sp *space.Space) {
+	session := a.session(sp.ID)
 	clearSessionDoc := func() {
-		if s := a.sessions[id]; s != nil && s.doc != nil {
-			old := s.doc
-			s.doc = nil
+		if session.doc != nil {
+			old := session.doc
+			session.doc = nil
 			a.retireClosedDocuments(old)
 		}
 	}
-	if session := a.session(id); session.splitShown && session.split != nil {
+	if session.splitShown && session.split != nil {
 		a.restoreSplit(session.split, session.split.active)
 		clearSessionDoc()
 		return
 	}
-	if d := a.session(id).doc; d != nil && d.space != sp && a.state.IsFavorite(d.space.ID, d.rel) {
+	// Reattach a draft before consulting the filesystem. Reopening by path
+	// would discard its only reference if a watcher hasn't seen a deletion yet.
+	if d := session.doc; d != nil && d.hasLiveEdits() {
+		a.doc, session.doc = d, nil
+		if !d.saving && d.dirty() {
+			a.checkDisk()
+		}
+		if d.space == sp {
+			a.recordVisit(place{sp.ID, d.rel})
+		}
+		return
+	}
+	if d := session.doc; d != nil && d.space != sp && a.state.IsFavorite(d.space.ID, d.rel) {
 		if a.showIn(d.space, d.rel) {
 			clearSessionDoc()
 			return

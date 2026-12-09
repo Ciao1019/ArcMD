@@ -941,7 +941,7 @@ func updateNumberingMarkdown(source string, enabled bool) string {
 	if enabled && (strings.HasPrefix(source, "\n") || strings.HasPrefix(source, "\r\n")) {
 		// Reserve the blank separator consumed by SplitFrontmatter, so removing
 		// this new frontmatter later restores all the body's leading blank lines.
-		source = "\n" + source
+		source = source[:strings.IndexByte(source, '\n')+1] + source
 	}
 	return database.ApplyFrontmatter(source, func(fm *database.FrontmatterDoc) {
 		if _, valid := fm.Bool(document.HeadingNumberingKey); !enabled && !valid {

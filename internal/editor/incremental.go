@@ -61,6 +61,8 @@ func (e *Editor) relayoutText(o Options) bool {
 	if b.Kind == "heading" {
 		// The heading's identity and level did not change; only its label
 		// and presence in the outline can change in a text transaction.
+		// A later full layout must compare against the current outline.
+		e.outlineState.hasDigest = false
 		at := slices.IndexFunc(e.outline, func(item outlineItem) bool { return item.id == b.ID })
 		text := b.VisibleText()
 		switch {

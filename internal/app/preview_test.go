@@ -95,7 +95,7 @@ func TestPreviewCloses(t *testing.T) {
 
 // A mode shortcut leaves even a folder search kept open by typing.
 func TestModeSwitchDismissesFolderPreview(t *testing.T) {
-	for _, dest := range []string{"focus", "library"} {
+	for _, dest := range []string{"focus", "library", "folded"} {
 		t.Run(dest, func(t *testing.T) {
 			a, tt := newTestApp(t)
 			a.state.Favorites = nil
@@ -111,9 +111,12 @@ func TestModeSwitchDismissesFolderPreview(t *testing.T) {
 				t.Fatal("folder search did not take focus")
 			}
 
-			if dest == "focus" {
+			switch dest {
+			case "folded":
+				tt.Key(ui.Cmd, ui.KeyBackslash)
+			case "focus":
 				tt.Key(ui.Cmd|ui.Shift, ui.KeyF)
-			} else {
+			default:
 				tt.Key(ctrlCmd(), ui.KeyS)
 			}
 			settle(tt)
@@ -124,7 +127,7 @@ func TestModeSwitchDismissesFolderPreview(t *testing.T) {
 				if !a.focus || !a.doc.ed.Focused() {
 					t.Fatal("the document did not receive focus")
 				}
-			} else if !a.library.open || !tt.Focused("空间") {
+			} else if dest == "library" && (!a.library.open || !tt.Focused("空间")) {
 				t.Fatal("the library tab did not receive focus")
 			}
 		})
