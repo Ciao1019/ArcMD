@@ -2135,6 +2135,10 @@ func (a *App) spaceBarContents() {
 			menuItem(m, iconFolderOpen, i18n.T("打开已有文件夹作为空间…")).OnClick(func() {
 				a.openFolderAsSpace()
 			})
+			if a.hasCloudSyncEnabled() {
+				m.Separator()
+				menuItem(m, iconCloud, i18n.T("从云端拉取空间…")).OnClick(a.openCloudSyncPull)
+			}
 		})
 		addSpace.OnClick(func() {
 			a.newSpaceForm()

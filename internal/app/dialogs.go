@@ -234,7 +234,9 @@ func (a *App) removeSpace(id string) {
 	if a.state.ActiveSpace() != nil && a.state.ActiveSpace().ID == id {
 		a.suspendSplit()
 	}
+	var removedName string
 	if sp := a.state.Get(id); sp != nil {
+		removedName = sp.Name
 		a.releasePDFHandles(sp, "")
 	}
 	for _, d := range a.residentDocuments() {
@@ -249,6 +251,7 @@ func (a *App) removeSpace(id string) {
 		a.invalidateConflictsCache()
 		a.forgetCopiedSpace(id)
 		a.forgetSpaceReadingPositions(id)
+		hadCloudBinding := a.forgetCloudSyncSpace(id)
 		delete(a.sessions, id)
 		a.saveState()
 		if a.settingsOpen && a.settingsTab == tabSpaces {
@@ -262,6 +265,9 @@ func (a *App) removeSpace(id string) {
 			} else if sp.LastOpen != "" {
 				a.open(sp.LastOpen)
 			}
+		}
+		if hadCloudBinding && removedName != "" {
+			a.notify("已移除本地空间「%s」，云端备份仍保留，可在云同步设置中重新拉取。", removedName)
 		}
 	}
 }

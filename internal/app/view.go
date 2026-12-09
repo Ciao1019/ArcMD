@@ -829,7 +829,7 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 			a.whatsNewCorner()
 		} else {
 			a.documentCornerWidth(a.doc, cardWidth)
-			a.gitToolbarButton()
+			modelView(a, a.cloudStatus, a.gitToolbarButton)
 		}
 		ask := iconButtonWithTheme(t, "ask", iconAsk, i18n.T("问答"), a.withKey(i18n.T("向当前空间提问"), "ask"), a.state.ActiveSpace() == nil)
 		if a.qa.open {

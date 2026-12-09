@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -760,4 +762,110 @@ func buildSpamStdioWASM(fd int32, iterations int32) []byte {
 	sec(11, dsec.Bytes())
 
 	return mod.Bytes()
+}
+
+func TestWASMHostStateSetBatchAndHTTPBatchConcurrency(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+
+	var inFlight atomic.Int32
+	var maxInFlight atomic.Int32
+	barrierReady := make(chan struct{})
+	var readyOnce sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		if cur >= 2 {
+			readyOnce.Do(func() { close(barrierReady) })
+		}
+		select {
+		case <-barrierReady:
+		case <-r.Context().Done():
+		}
+		inFlight.Add(-1)
+		_, _ = w.Write([]byte("resp:" + r.URL.Path))
+	}))
+	defer srv.Close()
+
+	host, err := NewWASMHost(ctx, HostConfig{DataDir: dataDir, HTTPClient: srv.Client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+
+	inv := &invocationState{
+		installed: &Installed{
+			Manifest: &Manifest{
+				ID:          "dev.arcmd.batch",
+				Name:        "Batch",
+				Version:     "0.1.0",
+				Runtime:     RuntimeWASM,
+				Main:        "plugin.wasm",
+				Permissions: []Permission{PermNetwork},
+			},
+		},
+	}
+
+	// 1. state.set_batch writes multiple keys readable via state.get.
+	var stateFrames [][]byte
+	for _, kv := range [][2]string{{"k1.txt", "alpha"}, {"k2.txt", "beta"}, {"k3.txt", "gamma"}} {
+		f, err := EncodeFrame(StateBatchEntry{Key: kv[0]}, []byte(kv[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stateFrames = append(stateFrames, f)
+	}
+	stateBatch, err := EncodeBatch(stateFrames)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, _ := host.dispatch(ctx, inv, HostRequest{Op: "state.set_batch"}, stateBatch)
+	if !rep.OK {
+		t.Fatalf("state.set_batch failed: %+v", rep)
+	}
+	for _, kv := range [][2]string{{"k1.txt", "alpha"}, {"k2.txt", "beta"}, {"k3.txt", "gamma"}} {
+		gRep, gBody := host.dispatch(ctx, inv, HostRequest{Op: "state.get", Key: kv[0]}, nil)
+		if !gRep.OK || string(gBody) != kv[1] {
+			t.Fatalf("state.get(%q) = %+v %q, want %q", kv[0], gRep, gBody, kv[1])
+		}
+	}
+
+	// 2. http.batch executes requests concurrently and preserves exact order.
+	paths := []string{"/one", "/two", "/three", "/four"}
+	reqFrames := make([][]byte, len(paths))
+	for i, p := range paths {
+		f, err := EncodeFrame(HostRequest{Op: "http.request", Method: "GET", URL: srv.URL + p}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqFrames[i] = f
+	}
+	httpBatch, err := EncodeBatch(reqFrames)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hRep, hBody := host.dispatch(ctx, inv, HostRequest{Op: "http.batch"}, httpBatch)
+	if !hRep.OK {
+		t.Fatalf("http.batch failed: %+v", hRep)
+	}
+	if maxInFlight.Load() < 2 {
+		t.Fatalf("expected concurrent execution in http.batch, maxInFlight=%d", maxInFlight.Load())
+	}
+	replyFrames, err := DecodeBatch(hBody)
+	if err != nil || len(replyFrames) != len(paths) {
+		t.Fatalf("DecodeBatch failed: len=%d err=%v", len(replyFrames), err)
+	}
+	for i, rf := range replyFrames {
+		var sub HostReply
+		body, err := DecodeFrame(rf, &sub)
+		if err != nil || !sub.OK || sub.Status != 200 || string(body) != "resp:"+paths[i] {
+			t.Fatalf("reply[%d] = %+v %q err=%v", i, sub, body, err)
+		}
+	}
+	_ = strconv.Itoa
 }

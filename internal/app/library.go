@@ -464,6 +464,23 @@ func (a *App) librarySpaces() {
 			plus := ui.Box().Key("library-new-space").Style(style.Width(libraryPlus), style.Height(libraryPlus)).Style(style.NoShrink(true), style.AlignSelf(style.Center), style.Margin(0, 0, 0, libraryPlusGap-libraryCardGap), style.Radius(libraryPlus/2), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.Background(style.Palette.Accent)).Focusable().Role(ui.RoleButton).Label(i18n.T("新建空间")).Tooltip(i18n.T("新建空间"))
 			plus.Style(style.Hover(style.Background(t.Accent.Mix(white, 0.15))))
 			plus.Children(func() { ui.Icon(iconPlus).Style(style.FontSize(16), style.TextColor(white)) })
+			a.contextMenu(plus, func(m *editor.PopupMenu) {
+				menuItem(m, iconPlus, i18n.T("新建空白空间…")).OnClick(func() {
+					a.closeLibrary()
+					a.newSpaceForm()
+				})
+				menuItem(m, iconFolderOpen, i18n.T("打开已有文件夹作为空间…")).OnClick(func() {
+					a.closeLibrary()
+					a.openFolderAsSpace()
+				})
+				if a.hasCloudSyncEnabled() {
+					m.Separator()
+					menuItem(m, iconCloud, i18n.T("从云端拉取空间…")).OnClick(func() {
+						a.closeLibrary()
+						a.openCloudSyncPull()
+					})
+				}
+			})
 			plus.OnClick(func() {
 				a.closeLibrary()
 				a.newSpaceForm()

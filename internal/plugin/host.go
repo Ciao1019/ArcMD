@@ -74,11 +74,27 @@ type Edit struct {
 	Text  string `json:"text"`
 }
 
+// SpaceThemeInfo captures a space's visual theme for cross-device sync plugins.
+type SpaceThemeInfo struct {
+	Colors       []string `json:"colors,omitempty"`
+	Intensity    float64  `json:"intensity,omitempty"`
+	Noise        float64  `json:"noise,omitempty"`
+	Appearance   string   `json:"appearance,omitempty"`
+	TimeGradient bool     `json:"timeGradient,omitempty"`
+}
+
 // SpaceInfo describes a space exposed to plugins with space:read.
 type SpaceInfo struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	AttachmentsDir string `json:"attachmentsDir,omitempty"`
+	ID              string          `json:"id"`
+	Name            string          `json:"name"`
+	Icon            string          `json:"icon,omitempty"`
+	Symbol          string          `json:"symbol,omitempty"`
+	Color           string          `json:"color,omitempty"`
+	Theme           *SpaceThemeInfo `json:"theme,omitempty"`
+	AttachmentsDir  string          `json:"attachmentsDir,omitempty"`
+	PerDocAssets    bool            `json:"perDocAssets,omitempty"`
+	DocSubdirAssets bool            `json:"docSubdirAssets,omitempty"`
+	AssetsDirName   string          `json:"assetsDirName,omitempty"`
 }
 
 // SpaceFileEntry describes a syncable file in a space.
@@ -215,4 +231,59 @@ func DecodeFrame(frame []byte, headerOut any) ([]byte, error) {
 		return nil, err
 	}
 	return frame[4+hdrLen:], nil
+}
+
+// StateBatchEntry is one key/value item inside a state.set_batch request.
+type StateBatchEntry struct {
+	Key string `json:"key"`
+}
+
+// EncodeBatch packs multiple binary frames into a single length-prefixed blob.
+func EncodeBatch(items [][]byte) ([]byte, error) {
+	total := 4
+	for _, it := range items {
+		total += 4 + len(it)
+	}
+	if total > MaxFrameBytes {
+		return nil, fmt.Errorf("plugin: batch size %d exceeds %d", total, MaxFrameBytes)
+	}
+	out := make([]byte, total)
+	binary.BigEndian.PutUint32(out[:4], uint32(len(items)))
+	off := 4
+	for _, it := range items {
+		binary.BigEndian.PutUint32(out[off:off+4], uint32(len(it)))
+		off += 4
+		copy(out[off:off+len(it)], it)
+		off += len(it)
+	}
+	return out, nil
+}
+
+// DecodeBatch unpacks a length-prefixed batch blob produced by EncodeBatch.
+func DecodeBatch(blob []byte) ([][]byte, error) {
+	if len(blob) < 4 {
+		return nil, errors.New("plugin: truncated batch header")
+	}
+	count := int(binary.BigEndian.Uint32(blob[:4]))
+	if count < 0 || count > 256 {
+		return nil, fmt.Errorf("plugin: invalid batch count %d", count)
+	}
+	items := make([][]byte, count)
+	off := 4
+	for i := 0; i < count; i++ {
+		if off+4 > len(blob) {
+			return nil, errors.New("plugin: truncated batch item length")
+		}
+		n := int(binary.BigEndian.Uint32(blob[off : off+4]))
+		off += 4
+		if n < 0 || off+n > len(blob) {
+			return nil, errors.New("plugin: invalid batch item length")
+		}
+		items[i] = blob[off : off+n]
+		off += n
+	}
+	if off != len(blob) {
+		return nil, errors.New("plugin: trailing bytes in batch")
+	}
+	return items, nil
 }
