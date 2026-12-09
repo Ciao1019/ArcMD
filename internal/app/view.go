@@ -370,13 +370,22 @@ func (a *App) shortcuts() {
 			}
 		})
 		a.commandShortcut("palette", func() { a.openPalette() })
-		a.commandShortcut("split-add", func() { a.addSplitPane() })
-		a.commandShortcut("split-close", func() {
+		// Library allows switching workspace modes, while a dialog over it
+		// must keep its keyboard focus and pending edits.
+		modeShortcut := func(id string, run func()) {
+			a.commandShortcut(id, func() {
+				if !a.modalBlocksLibraryEsc() {
+					run()
+				}
+			})
+		}
+		modeShortcut("split-add", a.addSplitPane)
+		modeShortcut("split-close", func() {
 			if a.split != nil {
 				a.closePane(a.split.active)
 			}
 		})
-		a.commandShortcut("split-next", func() { a.cyclePane() })
+		modeShortcut("split-next", a.cyclePane)
 		a.commandShortcut("new-doc", func() { a.newDoc(a.currentDir()) })
 		a.commandShortcut("new-board", func() { a.newWhiteboard(a.currentDir()) })
 		a.commandShortcut("new-database", func() { a.newDatabase(a.currentDir()) })
@@ -384,7 +393,7 @@ func (a *App) shortcuts() {
 		a.commandShortcut("daily", func() { a.openDaily() })
 		a.commandShortcut("replace-all", func() { a.openReplaceAll() })
 		a.commandShortcut("sidebar", func() { a.toggleSidebar() })
-		a.commandShortcut("focus", func() { a.toggleFocus() })
+		modeShortcut("focus", a.toggleFocus)
 		a.commandShortcut("source", func() { a.toggleSource() })
 		a.commandShortcut("back", func() { a.goHistory(-1) })
 		a.commandShortcut("forward", func() { a.goHistory(1) })
@@ -435,7 +444,7 @@ func (a *App) shortcuts() {
 		for i, k := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9} {
 			if i < splitLimit {
 				ui.Shortcut(ui.Ctrl|ui.Shift, k, func() {
-					if a.recording == "" && !a.tour.open {
+					if !a.modalBlocksLibraryEsc() {
 						a.focusPane(i, true)
 					}
 				})

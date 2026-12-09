@@ -472,7 +472,10 @@ func (p *parser) rawArgument() (string, error) {
 // textRawArgument reads a group or a single TeX token, keeping its source bytes.
 func (p *parser) textRawArgument() (string, error) {
 	p.skipSpace()
-	if p.peek() == '\\' {
+	switch p.peek() {
+	case '}', '^', '_', '&':
+		return "", errors.New("tex: missing argument")
+	case '\\':
 		start := p.pos
 		p.command()
 		return p.src[start:p.pos], nil

@@ -351,6 +351,12 @@ func (d *document) toolbarRichEditor() *editor.Editor {
 	return nil
 }
 
+// hasLiveEdits covers committed edits, an IME composition, a save in flight,
+// and unresolved changes on disk. Keep this editor attached across navigation.
+func (d *document) hasLiveEdits() bool {
+	return d.conflict || d.missing || d.saving || d.sourceModeComposing() || d.ed != nil && d.ed.Composing() || d.dirty()
+}
+
 func (d *document) sourceModeComposing() bool {
 	if d == nil || !d.source {
 		return false

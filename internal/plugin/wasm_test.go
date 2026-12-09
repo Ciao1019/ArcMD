@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,28 @@ import (
 )
 
 type memSecrets map[string][]byte
+
+func TestPluginRedirectTransportPolicy(t *testing.T) {
+	https := &url.URL{Scheme: "https", Host: "example.test"}
+	local := &url.URL{Scheme: "http", Host: "localhost"}
+	remote := &url.URL{Scheme: "http", Host: "example.test"}
+	for _, tc := range []struct {
+		from, to      *url.URL
+		allowInsecure bool
+		wantOK        bool
+	}{
+		{https, local, false, false},
+		{https, remote, false, false},
+		{https, https, false, true},
+		{local, local, false, true},
+		{local, https, false, true},
+		{https, remote, true, true},
+	} {
+		if err := checkPluginHTTPRedirect(tc.from, tc.to, tc.allowInsecure); (err == nil) != tc.wantOK {
+			t.Errorf("%s -> %s, allowInsecure=%v: got %v", tc.from, tc.to, tc.allowInsecure, err)
+		}
+	}
+}
 
 func (m memSecrets) Get(key string) ([]byte, error) {
 	v, ok := m[key]

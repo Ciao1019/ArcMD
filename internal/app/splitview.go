@@ -588,6 +588,7 @@ func (a *App) splitSidebarRow(sp *space.Space) {
 				ui.Text(name).Style(style.FontSize(12), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 			})
 			a.contextMenu(cell, func(m *editor.PopupMenu) {
+				a.holdSidebarMenu()
 				if a.split == s {
 					a.splitMenu(m, i)
 				} else {
