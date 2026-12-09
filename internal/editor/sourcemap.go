@@ -3,6 +3,7 @@ package editor
 import (
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
@@ -278,37 +279,18 @@ func (m *MarkdownSourceMap) refineAnchorAtByte(docBlk, srcBlk *document.Block, s
 		anchor.LeafID = docBlk.ID
 		anchor.UTF16Off = utf16StartOfLine(docBlk.Text(), li)
 		anchor.FromCaret = true
-	case "callout":
-		lines := splitSourceLines(m.source, sp[0], sp[1])
-		if len(lines) == 0 {
-			return
-		}
-		li := lineIndexAtByte(lines, targetByte)
-		bodyStart := skipCalloutMarkerLine(m.source, sp[0], sp[1], docBlk.Text())
-		if bodyStart > sp[0] && li == 0 {
-			return
-		}
-		bodyLine := li
-		if bodyStart > sp[0] && bodyLine > 0 {
-			bodyLine--
-		}
-		anchor.LeafID = docBlk.ID
-		anchor.UTF16Off = utf16StartOfLine(docBlk.Text(), bodyLine)
-		anchor.FromCaret = true
-	case "heading", "paragraph", "bullet", "numbered", "task", "quote", "footnote":
+	case "heading", "paragraph", "bullet", "numbered", "task", "quote", "footnote", "callout":
 		plain := docBlk.Text()
+		start := sp[0]
+		if docBlk.Kind == "callout" {
+			start = skipCalloutMarkerLine(m.source, start, sp[1], plain)
+			if targetByte < start {
+				return
+			}
+		}
 		anchor.LeafID = docBlk.ID
 		anchor.FromCaret = true
-		if strings.ContainsAny(plain, "\n\u2028") {
-			lines := splitSourceLines(m.source, sp[0], sp[1])
-			if len(lines) > 0 {
-				li := lineIndexAtByte(lines, targetByte)
-				anchor.UTF16Off = utf16StartOfLine(plain, li)
-			}
-		} else if trimEnd := trimSpanTrailingBlankLines(m.source, sp[0], sp[1]); trimEnd > sp[0] && targetByte > sp[0] {
-			frac := min(max(float32(targetByte-sp[0])/float32(trimEnd-sp[0]), 0), 1)
-			anchor.UTF16Off = utf16OffsetAtFraction(plain, frac)
-		}
+		anchor.UTF16Off = inlineUTF16AtSource(m.source[start:sp[1]], docBlk.Kind, plain, targetByte-start)
 	}
 }
 
@@ -349,29 +331,6 @@ func utf16StartOfLine(s string, lineIdx int) int {
 		}
 	}
 	return lastLineStart
-}
-
-func utf16OffsetAtFraction(s string, frac float32) int {
-	if frac <= 0 || s == "" {
-		return 0
-	}
-	total := document.Len(s)
-	if frac >= 1 || total <= 0 {
-		return total
-	}
-	target := int(frac * float32(total))
-	units := 0
-	for _, r := range s {
-		w := 1
-		if r >= 0x10000 {
-			w = 2
-		}
-		if units+w > target {
-			return units
-		}
-		units += w
-	}
-	return units
 }
 
 // SourceLineSpan resolves anchor in doc to an inclusive 0-based [startLine, endLine]
@@ -1068,56 +1027,66 @@ func mapInlineCaretToSource(src string, bStart, bEnd int, kind, plain string, pl
 	if bStart >= bEnd || plainOff <= 0 {
 		return bStart
 	}
-	if plainOff > len(plain) {
-		plainOff = len(plain)
-	}
 	if kind == "callout" {
 		bStart = skipCalloutMarkerLine(src, bStart, bEnd, plain)
 	}
 	raw := src[bStart:bEnd]
 	pos := skipBlockPrefix(raw, kind)
-	before := plain[:plainOff]
-
-	for _, pr := range before {
-		if pr == '\u2028' || pr == '\n' {
-			// A line break in rich text can originate from either a newline or an inline <br>.
-			nl := strings.IndexByte(raw[pos:], '\n')
-			brIdx := findInlineBR(raw, pos, nl)
-			if brIdx >= 0 {
-				pos = brIdx
-				continue
-			}
-			if nl >= 0 {
-				pos += nl + 1
-				for pos < len(raw) && (raw[pos] == ' ' || raw[pos] == '\t') {
-					pos++
-				}
-				if kind == "quote" || kind == "callout" {
-					for pos < len(raw) && (raw[pos] == '>' || raw[pos] == ' ' || raw[pos] == '\t') {
-						pos++
-					}
-				}
-			}
-			continue
-		}
-		if pr == '\uFFFC' {
-			pos = skipInlineImageToken(raw, pos)
-			continue
-		}
-		pos = skipTransparentInlineSyntax(raw, pos, pr)
+	for _, r := range plain[:min(plainOff, len(plain))] {
 		if pos >= len(raw) {
 			break
 		}
-		if r, sz := utf8.DecodeRuneInString(raw[pos:]); r == pr && sz > 0 {
-			pos += sz
-			continue
+		pos = afterInlineRune(raw, pos, kind, r)
+	}
+	return bStart + pos
+}
+
+// inlineUTF16AtSource uses the same Markdown walk in the opposite direction.
+// A source offset inside markup stays beside the text that is actually rendered.
+func inlineUTF16AtSource(raw, kind, plain string, sourceByte int) int {
+	pos := skipBlockPrefix(raw, kind)
+	units := 0
+	for _, r := range plain {
+		if pos >= sourceByte || pos >= len(raw) {
+			break
 		}
-		// Scan forward within the current line (or short bounded window) skipping inline markup.
-		if nextPos, ok := findNextMatchingRune(raw, pos, pr); ok {
-			pos = nextPos
+		pos = afterInlineRune(raw, pos, kind, r)
+		if pos > sourceByte {
+			break
+		}
+		units += utf16.RuneLen(r)
+	}
+	return units
+}
+
+func afterInlineRune(raw string, pos int, kind string, r rune) int {
+	switch r {
+	case '\u2028', '\n':
+		// Both a physical newline and <br> can produce a rich line break.
+		nl := strings.IndexByte(raw[pos:], '\n')
+		if end := findInlineBR(raw, pos, nl); end >= 0 {
+			return end
+		}
+		if nl >= 0 {
+			pos += nl + 1
+			for pos < len(raw) && (raw[pos] == ' ' || raw[pos] == '\t' || raw[pos] == '>' && (kind == "quote" || kind == "callout")) {
+				pos++
+			}
+		}
+		return pos
+	case '\uFFFC':
+		return skipInlineImageToken(raw, pos)
+	}
+	pos = skipTransparentInlineSyntax(raw, pos, r)
+	if pos < len(raw) {
+		if got, size := utf8.DecodeRuneInString(raw[pos:]); got == r {
+			return pos + size
+		}
+		if next, ok := findNextMatchingRune(raw, pos, r); ok {
+			return next
 		}
 	}
-	return bStart + min(pos, len(raw))
+	return pos
 }
 
 func findInlineBR(raw string, pos, nl int) int {

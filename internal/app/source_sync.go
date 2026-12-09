@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -57,8 +58,10 @@ func quantizeHalfDIP(v float32) int32 {
 // buildSourceScrollAnchors builds a strictly monotonic, bidirectionally
 // invertible piecewise-linear scroll mapping from content anchor pairs.
 //
-// Each content anchor (S_k, P_k) is projected into scroll space using a
-// symmetric viewport reference line t_k = 0.5*(S_k/H_S + P_k/H_P):
+// The reading line moves from the top to the bottom of the preview viewport
+// as the preview scrolls through the document. A block at P_k crosses this
+// line at fraction t_k = P_k/H_P. Use that fraction in both panes so wrapping
+// the Markdown source cannot shift where the preview block crosses the line:
 //
 //	s_k = clamp(S_k - t_k*V_S, 0, M_S)
 //	p_k = clamp(P_k - t_k*V_P, 0, M_P)
@@ -71,14 +74,11 @@ func buildSourceScrollAnchors(pairs []contentAnchorPair, srcViewportH, srcMax, p
 	if srcMax <= 0.5 || prevMax <= 0.5 || srcViewportH <= 0 || prevViewportH <= 0 {
 		return nil
 	}
-	srcTotalH := srcViewportH + srcMax
 	prevTotalH := prevViewportH + prevMax
 	out := make([]sourceScrollAnchor, 0, len(pairs)+2)
 	out = append(out, sourceScrollAnchor{srcY: 0, prevY: 0})
 	for _, p := range pairs {
-		sFrac := min(max(p.srcContentY/srcTotalH, 0), 1)
-		pFrac := min(max(p.prevContentY/prevTotalH, 0), 1)
-		t := 0.5 * (sFrac + pFrac)
+		t := min(max(p.prevContentY/prevTotalH, 0), 1)
 		sk := min(max(p.srcContentY-t*srcViewportH, 0), srcMax)
 		pk := min(max(p.prevContentY-t*prevViewportH, 0), prevMax)
 		last := out[len(out)-1]
@@ -150,6 +150,22 @@ func (a *App) sourcePadBottomFor(d *document) float32 {
 		return sourceSplitPadBottom
 	}
 	return sourcePadBottom
+}
+
+// sourceCaretRow returns the text-space bounds of the visual row containing
+// the one-based line and rune column reported by lineColAtRune.
+func sourceCaretRow(lines ui.TextLines, line, column int) (top, bottom float32) {
+	index := max(0, min(line-1, lines.Count()-1))
+	var local [8]int
+	starts := lines.AppendRows(local[:0], index)
+	top, bottom = lines.Top(index), lines.Top(index+1)
+	if len(starts) <= 1 {
+		return top, bottom
+	}
+	row := sort.SearchInts(starts, column) - 1 // Row starts are zero-based.
+	height := (bottom - top) / float32(len(starts))
+	top += float32(max(0, row)) * height
+	return top, top + height
 }
 
 func (a *App) sourceViewportHeightFor(d *document) float32 {

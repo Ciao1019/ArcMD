@@ -463,13 +463,12 @@ func (a *App) syncPreviewToCode(d *document) {
 	d.sourceCaret = targetOff
 	d.sourceSelStart, d.sourceSelEnd = targetOff, targetOff
 	d.sourceCaretMoved = true
-	curLine, _ := lineColAtRune(activeSrc, targetOff)
+	curLine, column := lineColAtRune(activeSrc, targetOff)
 	d.sourcePreviewLine = curLine
 	d.sourceScrollLeader = sourceScrollNone
 	aligned := false
 	if d.sourceLines.Count() > 0 && curLine >= 1 {
-		lineIdx := max(0, min(curLine-1, d.sourceLines.Count()-1))
-		lineTop := sourcePadTop + d.sourceLines.Top(lineIdx)
+		rowTop, _ := sourceCaretRow(d.sourceLines, curLine, column)
 		prevScrollY, _, prevVP, _, _ := d.sourcePreviewEd.ScrollMetrics()
 		anchorY, ok := d.sourcePreviewEd.AnchorContentY(anchor)
 		if ok && prevVP > 96 {
@@ -480,7 +479,7 @@ func (a *App) syncPreviewToCode(d *document) {
 					maxTargetY = min(maxTargetY, srcVP-32)
 				}
 				targetY := min(max(anchorScreenY, 12), maxTargetY)
-				wantSrcY := max(0, lineTop-targetY)
+				wantSrcY := max(0, sourcePadTop+rowTop-targetY)
 				if maxSrc := a.sourceMaxScrollY(d); maxSrc >= 0 {
 					wantSrcY = min(wantSrcY, maxSrc)
 				}
@@ -544,7 +543,7 @@ func (a *App) syncCodeToPreview(d *document, created bool) {
 		d.sourcePreviewDirty = false
 	}
 
-	curLine, _ := lineColAtRune(d.preview, d.sourceCaret)
+	curLine, column := lineColAtRune(d.preview, d.sourceCaret)
 	if clicked || updated || (d.sourceActiveSide == sourceSideCode && curLine != d.sourcePreviewLine) {
 		d.sourcePreviewLine = curLine
 		d.sourceScrollLeader = sourceScrollNone
@@ -559,9 +558,8 @@ func (a *App) syncCodeToPreview(d *document, created bool) {
 		vpH := a.sourceViewportHeightFor(d)
 		srcScrollY := d.previewScroll.Y()
 		if d.sourceLines.Count() > 0 && curLine >= 1 && vpH > 96 {
-			lineIdx := max(0, min(curLine-1, d.sourceLines.Count()-1))
-			lineTop := sourcePadTop + d.sourceLines.Top(lineIdx)
-			srcScreenY := lineTop - srcScrollY
+			rowTop, _ := sourceCaretRow(d.sourceLines, curLine, column)
+			srcScreenY := sourcePadTop + rowTop - srcScrollY
 			if srcScreenY >= -8 && srcScreenY <= vpH-16 {
 				targetViewportY = min(max(srcScreenY, 12), vpH-32)
 				hasTargetY = true
@@ -1365,9 +1363,8 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 				// The source viewport is shared with the line gutter. Reveal a
 				// keyboard move or edit that takes the caret beyond either edge.
 				if caret != d.sourceCaret && d.sourceActiveSide == sourceSideCode && !d.previewScrollCenterPending && d.sourceViewHeight > 0 && d.sourceLines.Count() > 0 {
-					line, _ := lineColAtRune(d.preview, caret)
-					top := d.sourceLines.Top(line - 1)
-					bottom := d.sourceLines.Top(line)
+					line, column := lineColAtRune(d.preview, caret)
+					top, bottom := sourceCaretRow(d.sourceLines, line, column)
 					y := d.previewScroll.Y()
 					if top < y {
 						d.previewScroll.SetY(top)

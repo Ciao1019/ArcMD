@@ -35,6 +35,45 @@ func lineNumberContaining(t *testing.T, md, needle string) int {
 	return 1 + strings.Count(md[:idx], "\n")
 }
 
+func TestSourceClickMapsToVisibleProseOffset(t *testing.T) {
+	for _, md := range []string{
+		"## 前🌿缀 **加粗** [链接](https://example.org/a/long/destination) target here",
+		"> [!NOTE]\n> 中文🌿 first line\n> 前缀 target here",
+	} {
+		doc := ImportMarkdown(md)
+		block := doc.Blocks[0]
+		plain := block.Text()
+		target := strings.Index(plain, "target")
+		if target < 0 {
+			t.Fatal("missing target text in rendered block")
+		}
+		sourceOff := utf8.RuneCountInString(md[:strings.Index(md, "target")])
+		m := BuildMarkdownSourceMap(md)
+		anchor, _, _ := m.AnchorAtRuneOffset(doc, sourceOff)
+		if !anchor.FromCaret || anchor.LeafID != block.ID || anchor.UTF16Off != document.Len(plain[:target]) {
+			t.Errorf("%s: source click mapped to %+v, want UTF-16 offset %d", block.Kind, anchor, document.Len(plain[:target]))
+		}
+	}
+}
+
+func TestScrollAnchorsSkipFoldedBlocks(t *testing.T) {
+	e, tt := newTester("# Outer\n\nHidden paragraph.\n\n# Next")
+	heading, hidden, next := e.Doc.Blocks[0], e.Doc.Blocks[1], e.Doc.Blocks[2]
+	e.toggleFold(heading.ID)
+	tt.Frame()
+	if _, ok := e.BlockAnchorY(hidden.ID); ok {
+		t.Error("folded paragraph contributed a scroll anchor")
+	}
+	if _, ok := e.BlockAnchorY(next.ID); !ok {
+		t.Error("heading after the folded section lost its scroll anchor")
+	}
+	top, _, ok := e.BlockBand(hidden.ID)
+	headingTop, _, _ := e.BlockBand(heading.ID)
+	if !ok || top != headingTop {
+		t.Error("explicit navigation to a folded paragraph should resolve to its heading")
+	}
+}
+
 func TestMarkdownSourceOffsetNonCanonicalAndBrokenMarkdown(t *testing.T) {
 	md := strings.Join([]string{
 		"---",                  // L1

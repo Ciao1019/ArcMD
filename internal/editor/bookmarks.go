@@ -333,12 +333,15 @@ func (e *Editor) AnchorContentY(anchor SourceAnchor) (float32, bool) {
 	return top, ok
 }
 
-// BlockAnchorY returns the content-space vertical anchor of top-level block id
-// for scroll synchronization. Headings return the visual top of the heading
-// text (excluding top margin) so they align cleanly with their Markdown source
-// line without forcing offscreen layout shaping.
+// BlockAnchorY returns the top of a visible block for scroll synchronization.
+// A folded section contributes only its heading. Hidden blocks have no
+// position of their own, and resolving each one would rescan the document.
 func (e *Editor) BlockAnchorY(id string) (float32, bool) {
 	if e == nil || id == "" {
+		return 0, false
+	}
+	hi, visible := e.handleIDs[id]
+	if !visible {
 		return 0, false
 	}
 	if b := e.blockByID(id); b != nil && b.Kind == "heading" {
@@ -346,8 +349,7 @@ func (e *Editor) BlockAnchorY(id string) (float32, bool) {
 			return e.indexedRow(ri).y, true
 		}
 	}
-	top, _, ok := e.BlockBand(id)
-	return top, ok
+	return e.indexedHandle(hi).top, true
 }
 
 // LeafTopY returns the laid-out content-space vertical top of leafID in O(1)
