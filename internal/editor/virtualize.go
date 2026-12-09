@@ -702,7 +702,7 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 		}
 		if b.Kind == "math" {
 			m.font.Size, m.font.LineHeight = 14.4*z, 22.0/14.4
-			m.left, m.right = mathPaddingX, mathPaddingX
+			m.left, m.right = mathSourcePadX, mathSourcePadX
 		}
 	case "quote":
 		m.left, m.top, m.bottom, m.gap = 14*z, 0, 8*z, 8*z
@@ -852,7 +852,7 @@ func (e *Editor) shapeBlock(b *document.Block, key shapeStyle, shapeWidth float3
 	if key.align == "right" {
 		align = mygostyle.End
 	}
-	if b.Kind == "math" || b.Kind == "image" {
+	if b.Kind == "image" {
 		align = mygostyle.Center
 	}
 	layoutWidth := shapeWidth
