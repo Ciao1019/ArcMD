@@ -627,6 +627,55 @@ func TestStandaloneVertDelimiters(t *testing.T) {
 	}
 }
 
+func TestNamedSquareBrackets(t *testing.T) {
+	for _, tc := range []struct{ named, literal string }{
+		{`\lbrack -x\rbrack + y`, `[-x] + y`},
+		{`t \in \left\lbrack {2, {2.1}}\right\rbrack`, `t \in \left[ {2, {2.1}}\right]`},
+		{`\left\lbrack\frac{a}{b}\right\rbrack`, `\left[\frac{a}{b}\right]`},
+		{`\bigl\lbrack x\bigr\rbrack`, `\bigl[ x\bigr]`},
+	} {
+		t.Run(tc.named, func(t *testing.T) {
+			if !reflect.DeepEqual(layout(t, tc.named), layout(t, tc.literal)) {
+				t.Errorf("%s differs from %s", tc.named, tc.literal)
+			}
+		})
+	}
+}
+
+func TestExplicitMathSpaceAddsToAtomSpacing(t *testing.T) {
+	for _, tc := range []struct {
+		plain, spaced string
+		mu            int
+	}{
+		{"ab", `a\;b`, 5},
+		{"a=b", `a\;=b`, 5},
+		{"a+b", `a\;+\;b`, 10},
+		{"(-x)", `(\;-x)`, 5},
+		{"x+", `x+\;`, 5},
+		{"a=b", `a=\!b`, -3},
+	} {
+		t.Run(tc.spaced, func(t *testing.T) {
+			plain, spaced := layout(t, tc.plain), layout(t, tc.spaced)
+			if !reflect.DeepEqual(texts(plain), texts(spaced)) {
+				t.Fatalf("spacing changed the rendered glyphs: %v", texts(spaced))
+			}
+			want := float64(tc.mu) * 20 / 18
+			if diff := float64(spaced.W - plain.W); math.Abs(diff-want) > .001 {
+				t.Errorf("added width = %g, want %g", diff, want)
+			}
+		})
+	}
+	const src = `a\;=\;b\;=\;c`
+	plain := layout(t, "a=b=c")
+	wrapped, err := LayoutInlineWidth(src, 20, plain.W+10, fixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrapped.Ascent+wrapped.Descent <= plain.Ascent+plain.Descent {
+		t.Fatalf("explicit spaces should wrap the equation: %+v", wrapped)
+	}
+}
+
 func TestVerticalDelimitersUseMathGlyphs(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{`|x|`, "∣x∣"},
@@ -823,6 +872,9 @@ func TestTextCommandEscapes(t *testing.T) {
 		{`\text{a\_b}`, "a_b"},
 		{`\textrm{a\_b}`, "a_b"},
 		{`\mathrm{a\_b}`, "a_b"},
+		{`\mathrm{a\;b}`, "a\u2004b"},
+		{`\text{a\;b}`, "a\u2004b"},
+		{`\text{a\\;b}`, `a\\;b`},
 		{`\operatorname{max\_val}`, "max_val"},
 		{`\textit{a\_b}`, "a_b"},
 		{`\mbox{a\_b}`, "a_b"},

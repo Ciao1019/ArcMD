@@ -512,9 +512,9 @@ func isLiteralTextEscape(cmd string) bool {
 	return len(cmd) == 1 && strings.IndexByte("{}#$%&_ ", cmd[0]) >= 0
 }
 
-// formatTextArgument unescapes literal text symbols and maps ordinary
-// letters and digits to the requested alphabet. Other control sequences
-// and unmapped source bytes are copied verbatim.
+// formatTextArgument decodes literal symbols and spacing commands and maps
+// ordinary letters and digits to the requested alphabet. Other control
+// sequences and unmapped source bytes are copied verbatim.
 func formatTextArgument(raw string, alphabet map[rune]rune) string {
 	if alphabet == nil && strings.IndexByte(raw, '\\') < 0 {
 		return raw
@@ -528,6 +528,10 @@ func formatTextArgument(raw string, alphabet map[rune]rune) string {
 			cmd := scan.command()
 			if isLiteralTextEscape(cmd) {
 				b.WriteString(cmd)
+				continue
+			}
+			if width, ok := spaces[cmd]; ok {
+				b.WriteString(mathSpaceText(width))
 				continue
 			}
 		} else {
@@ -552,8 +556,9 @@ func (p *parser) delimiter() (string, error) {
 	}
 	if p.peek() == '\\' {
 		name := p.command()
-		if d, ok := delimiters[name]; ok {
-			return d, nil
+		s := symbols[name]
+		if s.kind == "open" || s.kind == "close" || name == "vert" || name == "Vert" || name == "|" {
+			return s.text, nil
 		}
 		return "", fmt.Errorf("tex: unknown delimiter \\%s", name)
 	}
@@ -563,12 +568,6 @@ func (p *parser) delimiter() (string, error) {
 		return "", nil
 	}
 	return mathChar(r), nil
-}
-
-var delimiters = map[string]string{
-	"{": "{", "}": "}", "|": "∥", "langle": "⟨", "rangle": "⟩", "lfloor": "⌊", "rfloor": "⌋",
-	"lceil": "⌈", "rceil": "⌉", "vert": "∣", "Vert": "∥", "lbrace": "{", "rbrace": "}",
-	"lvert": "∣", "rvert": "∣", "lVert": "∥", "rVert": "∥",
 }
 
 func mathChar(r rune) string {
