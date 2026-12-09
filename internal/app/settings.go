@@ -153,7 +153,7 @@ func (a *App) settingsView() {
 		},
 	}
 
-	a.dialog("settings", func() { a.settingsOpen = false }, func(backdrop, panel ui.Element) {
+	a.dialog("settings", &a.settingsOpen, func() { a.settingsOpen = false }, func(backdrop, panel ui.Element) {
 		styleModalBackdrop(backdrop, t, a.look)
 
 		panel.Style(style.Width(modalW), style.Height(modalH), style.Radius(modalRadius), style.Background(pal.shellBg), style.Shadow(style.BoxShadow{Y: 24, Blur: 64, Spread: -12, Color: pal.shadow}), style.Overflow(style.Clip)).

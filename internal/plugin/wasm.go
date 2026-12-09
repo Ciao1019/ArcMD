@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
@@ -418,6 +419,11 @@ func (h *WASMHost) dispatch(ctx context.Context, inv *invocationState, req HostR
 		if err != nil {
 			return fail(CodeInvalidArgument, err)
 		}
+		type stateWrite struct {
+			path string
+			data []byte
+		}
+		writes := make([]stateWrite, 0, len(items))
 		for _, item := range items {
 			var entry StateBatchEntry
 			val, err := DecodeFrame(item, &entry)
@@ -431,12 +437,17 @@ func (h *WASMHost) dispatch(ctx context.Context, inv *invocationState, req HostR
 			if err != nil {
 				return fail(CodeInvalidArgument, err)
 			}
-			dir := filepath.Dir(p)
+			writes = append(writes, stateWrite{p, val})
+		}
+		if len(writes) > 0 {
+			dir := filepath.Dir(writes[0].path)
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				return fail(CodeInternal, err)
 			}
 			_ = os.Chmod(dir, 0o700)
-			if err := fsutil.WriteFileAtomicNoSync(p, val, 0o600); err != nil {
+		}
+		for _, write := range writes {
+			if err := fsutil.WriteFileAtomicNoSync(write.path, write.data, 0o600); err != nil {
 				return fail(CodeInternal, err)
 			}
 		}
@@ -533,20 +544,20 @@ func (h *WASMHost) dispatch(ctx context.Context, inv *invocationState, req HostR
 		if !inv.hasPerm(PermNetwork) {
 			return fail(CodePermissionDenied, fmt.Errorf("missing %q permission", PermNetwork))
 		}
-		return h.doHTTP(ctx, req, body)
+		return h.doHTTP(ctx, req, body, nil)
 
 	case "http.batch":
 		if !inv.hasPerm(PermNetwork) {
 			return fail(CodePermissionDenied, fmt.Errorf("missing %q permission", PermNetwork))
 		}
-		return h.doHTTPBatch(ctx, body)
+		return h.doHTTPBatch(ctx, body, MaxFrameBytes)
 
 	default:
 		return fail(CodeInvalidArgument, fmt.Errorf("unknown host operation %q", req.Op))
 	}
 }
 
-func (h *WASMHost) doHTTP(ctx context.Context, req HostRequest, body []byte) (HostReply, []byte) {
+func (h *WASMHost) doHTTP(ctx context.Context, req HostRequest, body []byte, budget *httpBatchBudget) (HostReply, []byte) {
 	fail := func(code string, err error) (HostReply, []byte) {
 		return HostReply{OK: false, Code: code, Error: err.Error()}, nil
 	}
@@ -621,12 +632,19 @@ func (h *WASMHost) doHTTP(ctx context.Context, req HostRequest, body []byte) (Ho
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBodyBytes+1))
-	if err != nil {
-		return fail(CodeNetworkError, err)
+	r := io.LimitReader(resp.Body, maxHTTPBodyBytes+1)
+	if budget != nil {
+		r = io.TeeReader(r, budget)
 	}
-	if int64(len(respBody)) > maxHTTPBodyBytes {
-		return fail(CodeNetworkError, fmt.Errorf("response body exceeds %d bytes", maxHTTPBodyBytes))
+	respBody, err := io.ReadAll(r)
+	if err == nil && len(respBody) > maxHTTPBodyBytes {
+		err = fmt.Errorf("response body exceeds %d bytes", maxHTTPBodyBytes)
+	}
+	if err != nil {
+		if budget != nil {
+			budget.remaining.Add(int64(len(respBody))) // This body is discarded.
+		}
+		return fail(CodeNetworkError, err)
 	}
 	headers := make(map[string]string, len(resp.Header))
 	for k, vals := range resp.Header {
@@ -639,20 +657,37 @@ func (h *WASMHost) doHTTP(ctx context.Context, req HostRequest, body []byte) (Ho
 	}, respBody
 }
 
-func (h *WASMHost) doHTTPBatch(ctx context.Context, body []byte) (HostReply, []byte) {
+// httpBatchBudget accounts for the complete framed reply while workers read
+// bodies. Crossing the limit stops outstanding HTTP requests immediately.
+type httpBatchBudget struct {
+	remaining atomic.Int64
+	cancel    context.CancelCauseFunc
+}
+
+var errBatchReplyTooLarge = errors.New("plugin: HTTP batch response exceeds frame size limit")
+
+func (b *httpBatchBudget) reserve(n int) bool {
+	if b.remaining.Add(-int64(n)) < 0 {
+		b.cancel(errBatchReplyTooLarge)
+		return false
+	}
+	return true
+}
+
+func (b *httpBatchBudget) Write(p []byte) (int, error) {
+	if !b.reserve(len(p)) {
+		return 0, errBatchReplyTooLarge
+	}
+	return len(p), nil
+}
+
+func (h *WASMHost) doHTTPBatch(ctx context.Context, body []byte, maxReplyBytes int) (HostReply, []byte) {
 	fail := func(code string, err error) (HostReply, []byte) {
 		return HostReply{OK: false, Code: code, Error: err.Error()}, nil
 	}
 	rawItems, err := DecodeBatch(body)
 	if err != nil {
 		return fail(CodeInvalidArgument, err)
-	}
-	if len(rawItems) == 0 {
-		packed, err := EncodeBatch(nil)
-		if err != nil {
-			return fail(CodeInternal, err)
-		}
-		return HostReply{OK: true}, packed
 	}
 	if len(rawItems) > maxHTTPBatchSize {
 		return fail(CodeInvalidArgument, fmt.Errorf("plugin: batch size %d exceeds %d", len(rawItems), maxHTTPBatchSize))
@@ -672,9 +707,20 @@ func (h *WASMHost) doHTTPBatch(ctx context.Context, body []byte) (HostReply, []b
 		reqs[i] = subReq{req: r, body: b}
 	}
 
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	budget := &httpBatchBudget{cancel: cancel}
+	budget.remaining.Store(int64(maxReplyBytes))
+	reply := HostReply{OK: true}
+	header, err := EncodeFrame(reply, nil)
+	if err != nil {
+		return fail(CodeInternal, err)
+	}
+	// Outer frame header, batch count, and one length per nested frame.
+	if !budget.reserve(len(header) + 4 + 4*len(reqs)) {
+		return fail(CodeNetworkError, errBatchReplyTooLarge)
+	}
 	results := make([][]byte, len(reqs))
-	var encodeErr error
-	var errMu sync.Mutex
 
 	workers := min(len(reqs), maxHTTPBatchConcurrency)
 	jobs := make(chan int, len(reqs))
@@ -685,33 +731,35 @@ func (h *WASMHost) doHTTPBatch(ctx context.Context, body []byte) (HostReply, []b
 
 	var wg sync.WaitGroup
 	wg.Add(workers)
-	for w := 0; w < workers; w++ {
+	for range workers {
 		go func() {
 			defer wg.Done()
 			for idx := range jobs {
-				rep, rbody := h.doHTTP(ctx, reqs[idx].req, reqs[idx].body)
+				if ctx.Err() != nil {
+					return
+				}
+				rep, rbody := h.doHTTP(ctx, reqs[idx].req, reqs[idx].body, budget)
 				frame, ferr := EncodeFrame(rep, rbody)
 				if ferr != nil {
-					errMu.Lock()
-					if encodeErr == nil {
-						encodeErr = ferr
-					}
-					errMu.Unlock()
-					continue
+					cancel(ferr)
+					return
+				}
+				if !budget.reserve(len(frame) - len(rbody)) {
+					return
 				}
 				results[idx] = frame
 			}
 		}()
 	}
 	wg.Wait()
-	if encodeErr != nil {
-		return fail(CodeInternal, encodeErr)
+	if err := context.Cause(ctx); err != nil {
+		return fail(CodeNetworkError, err)
 	}
 	packed, err := EncodeBatch(results)
 	if err != nil {
 		return fail(CodeNetworkError, err)
 	}
-	return HostReply{OK: true}, packed
+	return reply, packed
 }
 
 func validHTTPMethod(m string) bool {

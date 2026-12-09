@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
@@ -20,6 +21,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 	uiglass "github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/style"
@@ -34,16 +36,17 @@ const (
 )
 
 type pluginState struct {
-	host          *plugin.WASMHost
-	cfg           *plugin.ConfigStore
-	instances     map[string]plugin.Instance
-	startInstance func(p *plugin.Installed) (plugin.Instance, error)
-	cachedConfigs map[string]map[string]any
-	httpClient    *http.Client
-	defaultClient *http.Client
-	runCtx        context.Context
-	runCancel     context.CancelFunc
-	sync          bool
+	cloudDiscoverySequence uint64
+	host                   *plugin.WASMHost
+	cfg                    *plugin.ConfigStore
+	instances              map[string]plugin.Instance
+	startInstance          func(p *plugin.Installed) (plugin.Instance, error)
+	cachedConfigs          map[string]map[string]any
+	httpClient             *http.Client
+	defaultClient          *http.Client
+	runCtx                 context.Context
+	runCancel              context.CancelFunc
+	sync                   bool
 
 	query       string
 	status      map[string]*pluginRunState
@@ -75,6 +78,7 @@ type pendingPullInfo struct {
 }
 
 type bindConfirmState struct {
+	targetRoot  string // selected folder before it is registered as a space
 	spaceID     string
 	spaceName   string
 	item        remoteSpaceItem
@@ -120,6 +124,7 @@ type remoteSpaceItem struct {
 }
 
 type pluginSettingsState struct {
+	cloudConnection      cloudConnectionSettings
 	open                 bool
 	pluginID             string
 	values               map[string]any
@@ -131,6 +136,8 @@ type pluginSettingsState struct {
 	secretSuffix         map[string]string
 	secretBufs           map[string]*string
 	remoteSpaces         []remoteSpaceItem
+	skippedRemoteFolders int
+	exactRemoteFolders   bool
 	remoteSpacesLoaded   bool
 	remoteSpacesLoading  bool
 	remoteSpacesErr      string
@@ -144,6 +151,8 @@ type pluginSettingsState struct {
 	spacesViewDirty      bool
 	spacesViewRevision   uint64
 	cachedBindings       map[string]pluginSpaceBinding
+	cachedFolderOwners   map[string]string
+	cachedLocalFolders   map[string]string
 	cachedRemoteFolders  map[string]bool
 	cachedRemoteByFolder map[string]remoteSpaceItem
 	cachedUnpulled       []remoteSpaceItem
@@ -913,9 +922,9 @@ func (a *App) uninstallPlugin(id string) {
 	a.notify("已卸载插件「%s」。", name)
 }
 
-func (a *App) hasCloudSyncEnabled() bool {
+func (a *App) canPullCloudSpaces() bool {
 	p := a.findInstalledPlugin(cloudSyncPluginID)
-	return p != nil && p.Enabled
+	return p != nil && p.Enabled && pluginHasCommand(p.Manifest, "list-remote-spaces")
 }
 
 func (a *App) openCloudSyncPull() {
@@ -994,16 +1003,20 @@ func (a *App) openPluginSettings(id string) {
 	a.pluginsUI.settings = ss
 	a.modelChanged()
 	a.pluginsUI.settings.spacesViewDirty = true
-	if id == cloudSyncPluginID && pluginHasCommand(p.Manifest, "list-remote-spaces") && a.cloudSyncConfigured(vals) {
-		a.fetchCloudSyncRemoteSpaces(true)
+	if id == cloudSyncPluginID {
+		a.pluginsUI.settings.cloudConnection = cloudConnectionOf(vals)
+		a.advanceCloudDiscovery()
+		if a.canPullCloudSpaces() && a.cloudSyncConfigured(vals) {
+			a.fetchCloudSyncRemoteSpaces(true)
+		}
 	}
 }
 
-func (a *App) savePluginSettings() {
+func (a *App) savePluginSettings() bool {
 	ss := &a.pluginsUI.settings
 	p := a.findInstalledPlugin(ss.pluginID)
 	if p == nil || p.Manifest == nil || a.pluginsUI.cfg == nil {
-		return
+		return false
 	}
 	for _, f := range p.Manifest.Contributes.Settings {
 		switch f.Type {
@@ -1032,9 +1045,15 @@ func (a *App) savePluginSettings() {
 			ss.values[f.ID] = ids
 		}
 	}
+	if ss.pluginID == cloudSyncPluginID {
+		if connection := cloudConnectionOf(ss.values); connection != ss.cloudConnection {
+			ss.cloudConnection = connection
+			a.invalidateCloudDiscovery()
+		}
+	}
 	if err := a.pluginsUI.cfg.Save(p.Manifest, ss.values); err != nil {
 		ss.err = err.Error()
-		return
+		return false
 	}
 	ss.err = ""
 	if a.pluginsUI.cachedConfigs == nil {
@@ -1043,47 +1062,54 @@ func (a *App) savePluginSettings() {
 	a.pluginsUI.cachedConfigs[p.Manifest.ID] = maps.Clone(ss.values)
 	ss.spacesViewDirty = true
 	ss.spacesViewRevision++
+	return true
 }
 
-func (a *App) savePluginSecret(fieldID string) {
+func (a *App) savePluginSecret(fieldID string) bool {
 	ss := &a.pluginsUI.settings
 	ptr := ss.secretBufs[fieldID]
 	if ptr == nil {
-		return
+		return true
 	}
 	val := strings.TrimSpace(*ptr)
 	if val == "" {
-		return
+		return true
 	}
 	sk, err := plugin.SecretKey(ss.pluginID, fieldID)
 	if err != nil {
 		ss.err = err.Error()
-		return
+		return false
 	}
 	if a.qa.secrets == nil {
 		ss.err = "secret store unavailable"
-		return
+		return false
 	}
 	if err := a.qa.secrets.Set(sk, []byte(val)); err != nil {
 		ss.err = err.Error()
-		return
+		return false
+	}
+	if ss.pluginID == cloudSyncPluginID {
+		a.invalidateCloudDiscovery()
 	}
 	ss.secretSaved[fieldID] = true
 	ss.secretSuffix[fieldID] = lastRunes(val, 4)
 	*ptr = ""
 	ss.err = ""
+	return true
 }
 
-func (a *App) savePendingPluginSecrets() {
+func (a *App) savePendingPluginSecrets() bool {
 	ss := &a.pluginsUI.settings
-	if ss.pluginID == "" {
-		return
-	}
 	for id, ptr := range ss.secretBufs {
-		if ptr != nil && strings.TrimSpace(*ptr) != "" {
-			a.savePluginSecret(id)
+		if ptr != nil && strings.TrimSpace(*ptr) != "" && !a.savePluginSecret(id) {
+			return false
 		}
 	}
+	return true
+}
+
+func (a *App) persistPluginSettings() bool {
+	return a.savePendingPluginSecrets() && a.savePluginSettings()
 }
 
 func (a *App) removePluginSecret(fieldID string) {
@@ -1097,6 +1123,9 @@ func (a *App) removePluginSecret(fieldID string) {
 			ss.err = err.Error()
 			return
 		}
+	}
+	if ss.pluginID == cloudSyncPluginID {
+		a.invalidateCloudDiscovery()
 	}
 	delete(ss.secretSaved, fieldID)
 	delete(ss.secretSuffix, fieldID)
@@ -1183,18 +1212,22 @@ func (a *App) pluginSettingsView() {
 		return
 	}
 
-	w, h := c.Size().Get().Width, c.Size().Get().Height
+	size := c.Size()
 	m := p.Manifest
 	name := i18n.T(m.Name)
 	st := a.pluginRunState(m.ID)
 
 	dismiss := func() {
-		a.savePendingPluginSecrets()
-		a.savePluginSettings()
-		ss.open = false
+		if a.persistPluginSettings() {
+			ss.open = false
+		}
 	}
 	a.spaceModalWithDismiss("plugin-settings-"+m.ID, &ss.open, dismiss, func(t *ui.Theme) {
-		ui.Column().Key("plugin-settings-body").Style(style.Width(min(540, w-t.Space(20))), style.Height(min(560, h-t.Space(20)))).Style(style.Gap(12)).Children(func() {
+		ui.Column().Key("plugin-settings-body").Style(
+			style.Width(func() float32 { return min(540, max(0, size.Get().Width-t.Space(20))) }),
+			style.Height(func() float32 { return min(560, max(0, size.Get().Height-t.Space(20))) }),
+			style.Gap(12),
+		).Children(func() {
 			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 				ui.Box().Style(style.Width(32), style.Height(32)).Style(style.NoShrink(true), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Background(t.Accent.Alpha(0.14))).Children(func() {
 					ui.Icon(pluginIconSVG(m.Icon)).Style(style.FontSize(16), style.TextColor(t.Accent))
@@ -1299,25 +1332,26 @@ func (a *App) pluginSettingsView() {
 						}
 						cmd := pc
 						label := i18n.T(shortCommandLabel(m.Name, cmd.Title))
+						variant := sbtnSecondary
 						if cmd.Primary {
-							a.button("cmd-"+cmd.ID, label, sbtnPrimary, st.busy || !p.Enabled).OnClick(func() {
-								a.savePendingPluginSecrets()
-								a.savePluginSettings()
-								a.runPluginCommand(p, cmd.ID, nil, false)
-							})
-						} else {
-							a.button("cmd-"+cmd.ID, label, sbtnSecondary, st.busy || !p.Enabled).OnClick(func() {
-								a.savePendingPluginSecrets()
-								a.savePluginSettings()
-								a.runPluginCommand(p, cmd.ID, nil, false)
-							})
+							variant = sbtnPrimary
 						}
+						a.button("cmd-"+cmd.ID, label, variant, st.busy || !p.Enabled).OnClick(func() {
+							if a.persistPluginSettings() {
+								a.runPluginCommand(p, cmd.ID, nil, false)
+							}
+						})
 					}
 				})
 				ui.Spacer()
 				a.button("done", i18n.T("完成"), sbtnSecondary, false).OnClick(dismiss)
 			})
 		})
+	}, func(panel ui.Element) {
+		panel.Style(
+			style.MaxWidth(func() float32 { return max(0, size.Get().Width-40) }),
+			style.MaxHeight(func() float32 { return max(0, size.Get().Height-40) }),
+		)
 	})
 }
 
@@ -1341,7 +1375,7 @@ func (a *App) pluginSettingRow(f plugin.SettingField) {
 			ptr = &b
 			ss.boolBufs[f.ID] = ptr
 		}
-		toggleRow("fld-"+f.ID, label, note, ptr, a.savePluginSettings)
+		toggleRow("fld-"+f.ID, label, note, ptr, func() { a.savePluginSettings() })
 
 	case "segmented":
 		ptr := ss.segBufs[f.ID]
@@ -1418,7 +1452,7 @@ func (a *App) pluginSettingRow(f plugin.SettingField) {
 				}
 			})
 			ui.Row().Style(style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
-				a.textInput(ptr).Placeholder(i18n.T(f.Placeholder)).Style(style.Grow(1), style.MinWidth(0)).Label(label).OnChange(a.savePluginSettings)
+				a.textInput(ptr).Placeholder(i18n.T(f.Placeholder)).Style(style.Grow(1), style.MinWidth(0)).Label(label).OnChange(func() { a.savePluginSettings() })
 				if len(f.Presets) > 0 {
 					ui.MenuButton(i18n.T("常用服务"), func(m *ui.Menu) {
 						for _, pre := range f.Presets {
@@ -1538,13 +1572,20 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 	if p == nil || p.Manifest == nil {
 		return
 	}
+	if p.Manifest.ID == cloudSyncPluginID && cmdID == "list-remote-spaces" {
+		a.fetchCloudSyncRemoteSpaces(quiet)
+		return
+	}
 	if p.Manifest.ID == imageHostPluginID && cmdID == "upload-doc-images" {
 		a.uploadCurrentDocumentImages(p)
 		return
 	}
+	onlySpaceIDs := stringSliceValue(args["spaceIds"])
+	isCloudSync := p.Manifest.ID == cloudSyncPluginID && cmdID == "sync-now"
+	isPull := isCloudSync && args["trigger"] == "pull" && len(onlySpaceIDs) != 0
 	st := a.pluginRunState(p.Manifest.ID)
 	if st.busy {
-		if p.Manifest.ID == cloudSyncPluginID && cmdID == "sync-now" {
+		if isCloudSync && len(onlySpaceIDs) == 0 {
 			trig, _ := args["trigger"].(string)
 			if !st.pendingSync {
 				st.pendingSync = true
@@ -1562,6 +1603,10 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 	inst, err := a.ensurePluginInstance(p)
 	if err != nil {
 		st.err = err.Error()
+		if isPull {
+			a.pluginsUI.settings.pullingFolders = nil
+			a.finalizePendingPulls(onlySpaceIDs, true)
+		}
 		if !quiet {
 			a.notify("%v", err)
 		}
@@ -1570,7 +1615,7 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 	if !quiet && cmdID == "sync-now" {
 		// Save cleanable edits before a manual sync so local changes go up immediately.
 		for _, d := range a.residentDocuments() {
-			if d.loadErr == nil && d.dirty() && !d.conflict && !d.missing && !d.ed.Composing() && !d.sourceModeComposing() {
+			if d.loadErr == nil && d.dirty() && !d.conflict && !d.missing && (d.ed == nil || !d.ed.Composing()) && !d.sourceModeComposing() {
 				a.withDocument(d, func() { _ = d.save() })
 			}
 		}
@@ -1671,36 +1716,16 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 	}
 	st.err = ""
 
-	var onlySpaceIDs []string
-	if args != nil {
-		onlySpaceIDs = stringSliceValue(args["spaceIds"])
-	}
-
+	discoveryGen := a.pluginsUI.settings.remoteSpacesGen
 	finish := func(resp *plugin.Response, err error) {
 		st.busy = false
 		st.busyCmd = ""
 		st.busyLabel = ""
-		if cmdID == "list-remote-spaces" {
-			a.pluginsUI.settings.remoteSpacesLoading = false
-			if err != nil {
-				a.pluginsUI.settings.remoteSpacesErr = err.Error()
-				if !quiet {
-					a.notify("获取云端空间失败。%v", err)
-				}
-				return
-			}
-			a.pluginsUI.settings.remoteSpacesErr = ""
-			if resp != nil && resp.Data != nil {
-				if items, ok := parseRemoteSpaceItems(resp.Data["remoteSpaces"]); ok {
-					a.pluginsUI.settings.remoteSpaces = items
-					a.pluginsUI.settings.remoteSpacesLoaded = true
-				}
-			}
-			return
-		}
+		defer a.runQueuedPluginSync(p.Manifest.ID, st)
+		showDiscovery := p.Manifest.ID == cloudSyncPluginID && cmdID == "test-connection" && a.cloudDiscoveryCurrent(discoveryGen)
 		if err != nil {
 			st.err = err.Error()
-			if p.Manifest.ID == cloudSyncPluginID && cmdID == "sync-now" {
+			if isPull {
 				a.pluginsUI.settings.pullingFolders = nil
 				a.finalizePendingPulls(onlySpaceIDs, true)
 			}
@@ -1710,10 +1735,8 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 			return
 		}
 		if resp != nil {
-			if p.Manifest.ID == cloudSyncPluginID && resp.Data != nil {
-				if items, ok := parseRemoteSpaceItems(resp.Data["remoteSpaces"]); ok {
-					a.setCloudSyncRemoteSpaces(items)
-				}
+			if showDiscovery && resp.Data != nil {
+				a.applyCloudDiscoveryResult(resp.Data)
 			}
 			if resp.Status != "" {
 				st.status = resp.Status
@@ -1733,15 +1756,16 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 				}
 			}
 		}
-		if p.Manifest.ID == cloudSyncPluginID && cmdID == "sync-now" {
-			a.pluginsUI.settings.pullingFolders = nil
+		if isCloudSync {
 			if st.err == "" {
 				st.lastSyncAt = time.Now()
 			}
-			a.finalizePendingPulls(onlySpaceIDs, st.err != "")
+			if isPull {
+				a.pluginsUI.settings.pullingFolders = nil
+				a.finalizePendingPulls(onlySpaceIDs, st.err != "")
+			}
 		}
-		if p.Manifest.ID == cloudSyncPluginID && cmdID == "test-connection" &&
-			st.err == "" && a.pluginsUI.settings.open && a.pluginsUI.settings.pluginID == cloudSyncPluginID &&
+		if showDiscovery && st.err == "" &&
 			(resp == nil || resp.Data == nil || resp.Data["remoteSpaces"] == nil) &&
 			pluginHasCommand(p.Manifest, "list-remote-spaces") {
 			a.fetchCloudSyncRemoteSpaces(true)
@@ -1778,20 +1802,7 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 				a.openMergeForConflict(conflicts[0])
 			}
 		}
-		if st.pendingSync {
-			trig := st.pendingSyncTrigger
-			pQuiet := st.pendingSyncQuiet
-			st.pendingSync = false
-			st.pendingSyncTrigger = ""
-			st.pendingSyncQuiet = false
-			if cur := a.findInstalledPlugin(p.Manifest.ID); cur != nil && cur.Enabled {
-				var nextArgs map[string]any
-				if trig != "" {
-					nextArgs = map[string]any{"trigger": trig}
-				}
-				a.runPluginCommand(cur, "sync-now", nextArgs, pQuiet)
-			}
-		}
+
 	}
 
 	timeout := 2 * time.Minute
@@ -1817,6 +1828,19 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 		resp, err := inst.Invoke(ctx, req)
 		post(func() { finish(resp, err) })
 	}()
+}
+
+func (a *App) runQueuedPluginSync(id string, st *pluginRunState) {
+	if !st.pendingSync {
+		return
+	}
+	trig, quiet := st.pendingSyncTrigger, st.pendingSyncQuiet
+	st.pendingSync = false
+	st.pendingSyncTrigger = ""
+	st.pendingSyncQuiet = false
+	if cur := a.findInstalledPlugin(id); cur != nil && cur.Enabled {
+		a.runPluginCommand(cur, "sync-now", map[string]any{"trigger": trig}, quiet)
+	}
 }
 
 // onDocumentSaved arms the debounced post-save cloud sync when enabled for spaceID.
@@ -1980,14 +2004,67 @@ func (a *App) cloudSyncConfigured(vals map[string]any) bool {
 	return false
 }
 
+// Only changes to the active remote connection invalidate a discovered list.
+type cloudConnectionSettings struct {
+	provider, endpoint, user, root, bucket, region string
+	pathStyle, insecure                            bool
+}
+
+func cloudConnectionOf(vals map[string]any) cloudConnectionSettings {
+	text := func(key string) string { v, _ := vals[key].(string); return v }
+	conn := cloudConnectionSettings{provider: text("provider")}
+	conn.insecure, _ = vals["allowInsecureHTTP"].(bool)
+	if conn.provider == "webdav" {
+		conn.endpoint, conn.user, conn.root = text("webdavURL"), text("webdavUsername"), text("webdavRoot")
+	} else {
+		conn.endpoint, conn.user, conn.root = text("s3Endpoint"), text("s3AccessKey"), text("s3Prefix")
+		conn.bucket, conn.region = text("s3Bucket"), text("s3Region")
+		conn.pathStyle, _ = vals["s3PathStyle"].(bool)
+	}
+	return conn
+}
+
+// Request IDs remain unique when the settings dialog is closed and reopened.
+func (a *App) advanceCloudDiscovery() {
+	a.pluginsUI.cloudDiscoverySequence++
+	a.pluginsUI.settings.remoteSpacesGen = a.pluginsUI.cloudDiscoverySequence
+}
+
+func (a *App) cloudDiscoveryCurrent(gen uint64) bool {
+	ss := &a.pluginsUI.settings
+	return ss.open && ss.pluginID == cloudSyncPluginID && ss.remoteSpacesGen == gen
+}
+
+func (a *App) invalidateCloudDiscovery() {
+	ss := &a.pluginsUI.settings
+	a.advanceCloudDiscovery()
+	ss.remoteSpaces = nil
+	ss.skippedRemoteFolders = 0
+	ss.exactRemoteFolders = false
+	ss.remoteSpacesLoaded = false
+	ss.remoteSpacesLoading = false
+	ss.remoteSpacesErr = ""
+	ss.bindConfirm = nil
+	ss.lastPulledSpaceID = ""
+	ss.lastPulledSpaceName = ""
+	ss.lastPulledCount = 0
+	a.modelChanged()
+}
+
 func (a *App) setCloudSyncRemoteSpaces(items []remoteSpaceItem) {
 	ss := &a.pluginsUI.settings
 	a.modelChanged()
-	ss.remoteSpaces = items
+	ss.remoteSpaces = make([]remoteSpaceItem, 0, len(items))
+	for _, item := range items {
+		if ss.canBindFolderName(item.Folder) {
+			ss.remoteSpaces = append(ss.remoteSpaces, item)
+		}
+	}
+	ss.skippedRemoteFolders = len(items) - len(ss.remoteSpaces)
 	ss.remoteSpacesLoaded = true
 	ss.remoteSpacesLoading = false
 	ss.remoteSpacesErr = ""
-	ss.remoteSpacesGen++
+	a.advanceCloudDiscovery()
 	ss.spacesViewDirty = true
 	ss.spacesViewRevision++
 }
@@ -2011,12 +2088,12 @@ func (a *App) fetchCloudSyncRemoteSpaces(quiet bool) {
 	}
 	ss.remoteSpacesLoading = true
 	ss.remoteSpacesErr = ""
-	ss.remoteSpacesGen++
+	a.advanceCloudDiscovery()
 	gen := ss.remoteSpacesGen
 
 	finish := func(resp *plugin.Response, err error) {
 		cur := &a.pluginsUI.settings
-		if !cur.open || cur.pluginID != cloudSyncPluginID || cur.remoteSpacesGen != gen {
+		if !a.cloudDiscoveryCurrent(gen) {
 			return
 		}
 		cur.remoteSpacesLoading = false
@@ -2029,9 +2106,7 @@ func (a *App) fetchCloudSyncRemoteSpaces(quiet bool) {
 		}
 		cur.remoteSpacesErr = ""
 		if resp != nil && resp.Data != nil {
-			if items, ok := parseRemoteSpaceItems(resp.Data["remoteSpaces"]); ok {
-				a.setCloudSyncRemoteSpaces(items)
-			}
+			a.applyCloudDiscoveryResult(resp.Data)
 		}
 	}
 
@@ -2054,6 +2129,13 @@ func (a *App) fetchCloudSyncRemoteSpaces(quiet bool) {
 		resp, err := inst.Invoke(ctx, req)
 		post(func() { finish(resp, err) })
 	}()
+}
+
+func (a *App) applyCloudDiscoveryResult(data map[string]any) {
+	if items, ok := parseRemoteSpaceItems(data["remoteSpaces"]); ok {
+		a.pluginsUI.settings.exactRemoteFolders, _ = data["exactRemoteFolderNames"].(bool)
+		a.setCloudSyncRemoteSpaces(items)
+	}
 }
 
 func parseRemoteSpaceItems(raw any) ([]remoteSpaceItem, bool) {
@@ -2088,6 +2170,15 @@ func sanitizeCloudFolderName(name string) string {
 	return name
 }
 
+func (ss *pluginSettingsState) canBindFolderName(folder string) bool {
+	if folder == "" || folder == "node_modules" || strings.HasPrefix(folder, ".") ||
+		strings.ContainsAny(folder, `/\`) || strings.IndexFunc(folder, unicode.IsControl) >= 0 {
+		return false
+	}
+	// Earlier plugins rewrite explicit bindings using their local naming rules.
+	return ss.exactRemoteFolders || sanitizeCloudFolderName(folder) == folder
+}
+
 type pluginSpaceBinding struct {
 	RemoteFolder string `json:"remoteFolder"`
 	RemoteID     string `json:"remoteId,omitempty"`
@@ -2119,9 +2210,9 @@ func pluginSpaceBindingsMap(vals map[string]any) map[string]pluginSpaceBinding {
 			case map[string]any:
 				rf, _ := item["remoteFolder"].(string)
 				rid, _ := item["remoteId"].(string)
-				if strings.TrimSpace(rf) != "" {
+				if rf != "" {
 					out[k] = pluginSpaceBinding{
-						RemoteFolder: strings.TrimSpace(rf),
+						RemoteFolder: rf,
 						RemoteID:     strings.TrimSpace(rid),
 					}
 				}
@@ -2136,11 +2227,11 @@ func setPluginSpaceBinding(vals map[string]any, spaceID, remoteFolder, remoteID 
 		return
 	}
 	cur := pluginSpaceBindingsMap(vals)
-	if strings.TrimSpace(remoteFolder) == "" {
+	if remoteFolder == "" {
 		delete(cur, spaceID)
 	} else {
 		cur[spaceID] = pluginSpaceBinding{
-			RemoteFolder: strings.TrimSpace(remoteFolder),
+			RemoteFolder: remoteFolder,
 			RemoteID:     strings.TrimSpace(remoteID),
 		}
 	}
@@ -2185,10 +2276,12 @@ func (a *App) forgetCloudSyncSpace(spaceID string) bool {
 	if !changed {
 		return false
 	}
-	if err := a.pluginsUI.cfg.Save(p.Manifest, vals); err == nil {
-		if a.pluginsUI.cachedConfigs != nil {
-			a.pluginsUI.cachedConfigs[p.Manifest.ID] = maps.Clone(vals)
-		}
+	if err := a.pluginsUI.cfg.Save(p.Manifest, vals); err != nil {
+		a.notify("清除云同步关联失败。%v", err)
+		return false
+	}
+	if a.pluginsUI.cachedConfigs != nil {
+		a.pluginsUI.cachedConfigs[p.Manifest.ID] = maps.Clone(vals)
 	}
 	if a.pluginsUI.settings.open && a.pluginsUI.settings.pluginID == cloudSyncPluginID {
 		delete(a.pluginsUI.settings.spaceBufs, spaceID)
@@ -2226,27 +2319,48 @@ func (a *App) ensureSpacesViewCache() {
 	ss.cachedRemoteFolders = remoteFolders
 	ss.cachedRemoteByFolder = remoteByFolder
 
+	// The plugin reserves explicit folders first, then disambiguates selected
+	// spaces with the same generated folder using their ID prefix.
 	selected := stringSliceValue(ss.values["spaces"])
-	boundFolders := make(map[string]bool, len(a.state.Spaces))
+	used := map[string]bool{}
+	owners := map[string]string{}
+	folders := map[string]string{}
+	counts := map[string]int{}
+	var unbound []*space.Space
 	for _, sp := range a.state.Spaces {
 		if sp.IsExternal() {
-			continue
-		}
-		if b, ok := ss.cachedBindings[sp.ID]; ok && b.RemoteFolder != "" {
-			boundFolders[b.RemoteFolder] = true
 			continue
 		}
 		on := slices.Contains(selected, sp.ID)
 		if ptr := ss.spaceBufs[sp.ID]; ptr != nil {
 			on = *ptr
 		}
-		if on {
-			boundFolders[sanitizeCloudFolderName(sp.Name)] = true
+		if folder := ss.cachedBindings[sp.ID].RemoteFolder; folder != "" {
+			owners[folder] = sp.ID
+			if on {
+				used[folder] = true
+			}
+		} else if on {
+			name := sanitizeCloudFolderName(sp.Name)
+			folders[sp.ID] = name
+			counts[name]++
+			unbound = append(unbound, sp)
 		}
 	}
+	for _, sp := range unbound {
+		folder := folders[sp.ID]
+		if counts[folder] > 1 || used[folder] {
+			folder += "-" + sp.ID[:min(6, len(sp.ID))]
+		}
+		folders[sp.ID] = folder
+		owners[folder] = sp.ID
+		used[folder] = true
+	}
+	ss.cachedLocalFolders = folders
+	ss.cachedFolderOwners = owners
 	var unpulled []remoteSpaceItem
 	for _, rs := range ss.remoteSpaces {
-		if !boundFolders[rs.Folder] {
+		if owners[rs.Folder] == "" {
 			unpulled = append(unpulled, rs)
 		}
 	}
@@ -2307,8 +2421,14 @@ func (a *App) pluginSpacesSettingRow(f plugin.SettingField, label, note string) 
 					} else {
 						sub = sub + " · " + fmt.Sprintf(i18n.T("云端目录：%s · 已暂停"), bound.RemoteFolder)
 					}
-				} else if cand := sanitizeCloudFolderName(sp.Name); ss.cachedRemoteFolders[cand] {
-					sub = sub + " · " + fmt.Sprintf(i18n.T("匹配远端：%s"), cand)
+				} else {
+					candidate := ss.cachedLocalFolders[sp.ID]
+					if candidate == "" {
+						candidate = sanitizeCloudFolderName(sp.Name)
+					}
+					if ss.cachedRemoteFolders[candidate] {
+						sub += " · " + fmt.Sprintf(i18n.T("匹配远端：%s"), candidate)
+					}
 				}
 			}
 
@@ -2342,10 +2462,9 @@ func (a *App) pluginSpacesSettingRow(f plugin.SettingField, label, note string) 
 							if item.Name != item.Folder {
 								title = item.Name + " (" + item.Folder + ")"
 							}
-							menuChoiceItem(m, title, curFolder == item.Folder).OnClick(func() {
-								setPluginSpaceBinding(ss.values, spCopy.ID, item.Folder, item.RemoteID)
-								*ptr = true
-								a.savePluginSettings()
+							owner := ss.cachedFolderOwners[item.Folder]
+							menuChoiceItem(m, title, curFolder == item.Folder).Disabled(owner != "" && owner != spCopy.ID).OnClick(func() {
+								a.requestBindRemoteSpace(spCopy.ID, item)
 							})
 						}
 					}).Style(style.Width(24), style.Height(24))
@@ -2358,18 +2477,21 @@ func (a *App) pluginSpacesSettingRow(f plugin.SettingField, label, note string) 
 		if !isCloudSync {
 			return
 		}
+		p := a.findInstalledPlugin(cloudSyncPluginID)
+		if p == nil || !pluginHasCommand(p.Manifest, "list-remote-spaces") {
+			ui.Text(i18n.T("当前版本的云同步插件仅支持同步本机空间。")).Style(style.FontSize(12), style.TextColor(t.TextMuted))
+			return
+		}
 
 		unpulled := ss.cachedUnpulled
 
 		st := a.pluginRunState(cloudSyncPluginID)
-		p := a.findInstalledPlugin(cloudSyncPluginID)
-		hasListCmd := p != nil && pluginHasCommand(p.Manifest, "list-remote-spaces")
 
 		ui.Box().Style(style.Height(1), style.Margin(4, 0), style.Background(t.Text.Alpha(0.06)))
 		hdr := ui.Row().Key("remote-spaces-hdr").Style(style.Gap(8), style.Align(style.Center))
 		if ss.scrollToRemote {
-			hdr.ScrollIntoView(ui.ScrollIntoViewOptions{})
-			ss.scrollToRemote = false
+			hdr.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Start})
+			ss.scrollToRemote = ss.remoteSpacesLoading
 		}
 		hdr.Children(func() {
 			ui.Text(i18n.T("仅在云端的空间")).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(t.TextMuted), style.Grow(1))
@@ -2378,34 +2500,37 @@ func (a *App) pluginSpacesSettingRow(f plugin.SettingField, label, note string) 
 					a.pullAllRemoteSpaces(unpulled)
 				})
 			}
-			if hasListCmd {
+			if p.Enabled {
 				a.button("refresh-remote-spaces", i18n.T("刷新云端"), sbtnGhost, ss.remoteSpacesLoading).OnClick(func() {
-					a.savePendingPluginSecrets()
-					a.savePluginSettings()
-					a.fetchCloudSyncRemoteSpaces(false)
+					if a.persistPluginSettings() {
+						a.fetchCloudSyncRemoteSpaces(false)
+					}
 				})
 			}
 		})
 
+		if ss.skippedRemoteFolders > 0 && !ss.remoteSpacesLoading && ss.remoteSpacesErr == "" {
+			ui.Text(fmt.Sprintf(i18n.T("已跳过 %d 个目录，云同步插件无法按原名关联。"), ss.skippedRemoteFolders)).Style(style.FontSize(12), style.TextColor(t.TextMuted))
+		}
 		switch {
 		case ss.remoteSpacesLoading:
 			ui.Text(i18n.T("正在获取云端空间列表…")).Style(style.FontSize(12), style.TextColor(t.TextMuted))
 		case ss.remoteSpacesErr != "":
 			ui.Row().Key("remote-spaces-err").Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				ui.Text(ss.remoteSpacesErr).Style(style.FontSize(12), style.TextColor(t.Danger), style.Grow(1), style.MinWidth(0))
-				if hasListCmd {
+				if p.Enabled {
 					a.button("retry-remote-spaces", i18n.T("重试"), sbtnSecondary, ss.remoteSpacesLoading).OnClick(func() {
-						a.savePendingPluginSecrets()
-						a.savePluginSettings()
-						a.fetchCloudSyncRemoteSpaces(false)
+						if a.persistPluginSettings() {
+							a.fetchCloudSyncRemoteSpaces(false)
+						}
 					})
 				}
 			})
 		case !ss.remoteSpacesLoaded:
 			ui.Text(i18n.T("配置连接后点击「测试连接」或「刷新云端」，即可查看并拉取远端空间。")).Style(style.FontSize(12), style.TextColor(t.TextMuted))
-		case len(ss.remoteSpaces) == 0:
+		case len(ss.remoteSpaces) == 0 && ss.skippedRemoteFolders == 0:
 			ui.Text(i18n.T("云端暂无空间（开启本机空间开关并同步后将上传）。")).Style(style.FontSize(12), style.TextColor(t.TextMuted))
-		case len(unpulled) == 0:
+		case len(unpulled) == 0 && ss.skippedRemoteFolders == 0:
 			ui.Text(i18n.T("所有云端空间都已关联到本地。")).Style(style.FontSize(12), style.TextColor(t.TextMuted))
 		default:
 			for _, rs := range unpulled {
@@ -2473,11 +2598,15 @@ func (a *App) pluginSpacesSettingRow(f plugin.SettingField, label, note string) 
 }
 
 func (a *App) uniqueSpaceRoot(name string) string {
-	base := a.defaultRoot(name)
+	folder := sanitizeCloudFolderName(name)
+	if !filepath.IsLocal(folder) {
+		folder = "Space"
+	}
+	base := a.defaultRoot(folder)
 	cand := base
 	for i := 2; i < 1000; i++ {
 		if a.findSpaceByRoot(cand) == nil {
-			info, err := os.Stat(cand)
+			info, err := os.Lstat(cand)
 			if err != nil && os.IsNotExist(err) {
 				return cand
 			}
@@ -2492,7 +2621,7 @@ func (a *App) uniqueSpaceRoot(name string) string {
 	return base + "-" + space.NewID()[:6]
 }
 
-func (a *App) createLocalSpaceFromRemote(item remoteSpaceItem, targetRoot string) (*space.Space, bool, bool) {
+func (a *App) createLocalSpaceFromRemote(item remoteSpaceItem, targetRoot string) (*space.Space, bool) {
 	name := strings.TrimSpace(item.Name)
 	if name == "" {
 		name = strings.TrimSpace(item.Folder)
@@ -2500,32 +2629,39 @@ func (a *App) createLocalSpaceFromRemote(item remoteSpaceItem, targetRoot string
 	if name == "" {
 		name = i18n.T("空间")
 	}
-	root := strings.TrimSpace(targetRoot)
-	if root != "" {
-		root = filepath.Clean(root)
-		if existing := a.findSpaceByRoot(root); existing != nil {
-			return existing, false, true
-		}
-	} else {
+	root := targetRoot
+	if root == "" {
 		root = a.uniqueSpaceRoot(name)
 	}
+	resolved, err := vault.ExistingPath(root)
+	if err != nil {
+		a.notify("无法使用该文件夹。%v", err)
+		return nil, false
+	}
+	if existing := a.findSpaceByRoot(resolved); existing != nil {
+		a.notify("该文件夹已作为空间「%s」打开。", existing.Name)
+		return nil, false
+	}
+	if overlap, _ := a.findOverlappingSpace(resolved); overlap != nil {
+		a.notify("与空间「%s」目录重叠", overlap.Name)
+		return nil, false
+	}
 	_, statErr := os.Stat(root)
-	hadDir := statErr == nil
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		a.notify("创建文件夹 %s 失败。%v", root, err)
-		return nil, false, false
+		return nil, false
 	}
 	s := a.state.Add(name, root)
 	a.applyRemoteSpaceFields(s, item)
 	s.ExternalHistory = !a.isManagedSpaceRoot(root)
-	return s, true, hadDir
+	return s, statErr == nil
 }
 
-func (a *App) applyRemoteSpaceFields(s *space.Space, item remoteSpaceItem) {
+func applyRemoteSpaceAppearance(s *space.Space, item remoteSpaceItem) {
 	if s == nil {
 		return
 	}
-	if item.Symbol != "" || item.Icon != "" {
+	if item.HasMeta || item.Symbol != "" || item.Icon != "" {
 		s.SetIcon(item.Icon, item.Symbol)
 	}
 	if item.Theme != nil && len(item.Theme.Colors) > 0 {
@@ -2536,9 +2672,14 @@ func (a *App) applyRemoteSpaceFields(s *space.Space, item remoteSpaceItem) {
 			Appearance:   item.Theme.Appearance,
 			TimeGradient: item.Theme.TimeGradient,
 		})
-	} else if _, ok := validHexColor(item.Color); ok {
+	} else if space.ValidHex(item.Color) {
+		s.Theme = nil
 		s.Color = item.Color
 	}
+}
+
+func (a *App) applyRemoteSpaceFields(s *space.Space, item remoteSpaceItem) {
+	applyRemoteSpaceAppearance(s, item)
 	if item.AttachmentsDir != "" {
 		s.SetAttachmentsDir(item.AttachmentsDir)
 	} else if item.PerDocAssets {
@@ -2556,128 +2697,178 @@ func (a *App) applyRemoteSpaceMeta(s *space.Space, item remoteSpaceItem) {
 	if s == nil {
 		return
 	}
-	a.applyRemoteSpaceFields(s, item)
+	applyRemoteSpaceAppearance(s, item)
 	a.saveState()
 	a.notify("已同步空间「%s」的图标与主题。", s.Name)
 }
 
 func (a *App) pullRemoteSpace(item remoteSpaceItem, targetRoot string) {
-	p := a.findInstalledPlugin(cloudSyncPluginID)
-	if p == nil || !p.Enabled {
+	if !a.canBindCloudFolder("", item) {
 		return
 	}
-	s, created, hadDir := a.createLocalSpaceFromRemote(item, targetRoot)
-	if s == nil {
-		return
-	}
-	ss := &a.pluginsUI.settings
-	if ss.spaceBufs == nil {
-		ss.spaceBufs = map[string]*bool{}
-	}
-	on := true
-	ss.spaceBufs[s.ID] = &on
-	setPluginSpaceBinding(ss.values, s.ID, item.Folder, item.RemoteID)
-	if a.pluginsUI.pendingPulls == nil {
-		a.pluginsUI.pendingPulls = map[string]pendingPullInfo{}
-	}
-	a.pluginsUI.pendingPulls[s.ID] = pendingPullInfo{
-		item:    item,
-		created: created,
-		hadDir:  hadDir,
-	}
-	if ss.pullingFolders == nil {
-		ss.pullingFolders = map[string]bool{}
-	}
-	ss.pullingFolders[item.Folder] = true
-	ss.lastPulledSpaceID = ""
-	ss.lastPulledSpaceName = ""
-	ss.lastPulledCount = 0
-	if created {
-		a.saveState()
-		if a.settingsOpen && a.settingsTab == tabSpaces {
-			a.refreshSettingsSpacesCache()
+	if targetRoot != "" {
+		targetRoot = filepath.Clean(targetRoot)
+		if existing := a.findSpaceByRoot(targetRoot); existing != nil {
+			a.requestBindRemoteSpace(existing.ID, item)
+			return
+		}
+		if overlap, _ := a.findOverlappingSpace(targetRoot); overlap != nil {
+			a.notify("与空间「%s」目录重叠", overlap.Name)
+			return
+		}
+		if _, err := os.Stat(targetRoot); !errors.Is(err, os.ErrNotExist) {
+			count, _, err := inspectLocalSpaceFiles(targetRoot)
+			if err != nil {
+				a.notify("无法使用该文件夹。%v", err)
+				return
+			}
+			if count > 0 {
+				a.pluginsUI.settings.bindConfirm = &bindConfirmState{
+					targetRoot: targetRoot, spaceName: shortPath(targetRoot), item: item, fileCount: count,
+				}
+				a.modelChanged()
+				return
+			}
 		}
 	}
-	a.savePendingPluginSecrets()
-	a.savePluginSettings()
-	a.pluginRunState(cloudSyncPluginID).status = fmt.Sprintf(i18n.T("正在拉取远端空间「%s」…"), s.Name)
-	a.runPluginCommand(p, "sync-now", map[string]any{"trigger": "pull", "spaceIds": []string{s.ID}}, false)
+	a.startRemoteSpacePull([]remoteSpaceItem{item}, targetRoot)
 }
 
 func (a *App) pullAllRemoteSpaces(items []remoteSpaceItem) {
-	if len(items) == 0 {
-		return
-	}
-	p := a.findInstalledPlugin(cloudSyncPluginID)
-	if p == nil || !p.Enabled {
-		return
-	}
+	a.startRemoteSpacePull(items, "")
+}
+
+func (a *App) canBindCloudFolder(spaceID string, item remoteSpaceItem) bool {
 	ss := &a.pluginsUI.settings
-	if ss.spaceBufs == nil {
-		ss.spaceBufs = map[string]*bool{}
+	if !ss.canBindFolderName(item.Folder) || !ss.open || ss.pluginID != cloudSyncPluginID || a.pluginRunState(cloudSyncPluginID).busy {
+		return false
 	}
-	if a.pluginsUI.pendingPulls == nil {
-		a.pluginsUI.pendingPulls = map[string]pendingPullInfo{}
+	a.ensureSpacesViewCache()
+	if owner := ss.cachedFolderOwners[item.Folder]; owner != "" && owner != spaceID {
+		a.notify("云端目录「%s」已关联其他本机空间。", item.Folder)
+		return false
 	}
-	if ss.pullingFolders == nil {
-		ss.pullingFolders = map[string]bool{}
+	return true
+}
+
+// Saving an edited connection invalidates the old discovery list. A row from
+// that list must never start a sync against the newly selected account.
+func (a *App) saveCloudPullSource() bool {
+	gen := a.pluginsUI.settings.remoteSpacesGen
+	return a.cloudDiscoveryCurrent(gen) && a.persistPluginSettings() && a.cloudDiscoveryCurrent(gen)
+}
+
+func (a *App) startRemoteSpacePull(items []remoteSpaceItem, targetRoot string) {
+	p := a.findInstalledPlugin(cloudSyncPluginID)
+	if p == nil || !p.Enabled || len(items) == 0 || a.pluginRunState(cloudSyncPluginID).busy || !a.saveCloudPullSource() {
+		return
 	}
-	ss.lastPulledSpaceID = ""
-	ss.lastPulledSpaceName = ""
-	ss.lastPulledCount = 0
+	created := map[string]pendingPullInfo{}
+	seen := map[string]bool{}
 	var ids []string
-	anyCreated := false
 	for _, item := range items {
-		s, created, hadDir := a.createLocalSpaceFromRemote(item, "")
+		if seen[item.Folder] || !a.canBindCloudFolder("", item) {
+			continue
+		}
+		s, hadDir := a.createLocalSpaceFromRemote(item, targetRoot)
 		if s == nil {
 			continue
 		}
-		if created {
-			anyCreated = true
-		}
-		on := true
-		ss.spaceBufs[s.ID] = &on
-		setPluginSpaceBinding(ss.values, s.ID, item.Folder, item.RemoteID)
-		a.pluginsUI.pendingPulls[s.ID] = pendingPullInfo{
-			item:    item,
-			created: created,
-			hadDir:  hadDir,
-		}
-		ss.pullingFolders[item.Folder] = true
+		seen[item.Folder] = true
+		created[s.ID] = pendingPullInfo{item: item, created: true, hadDir: hadDir}
 		ids = append(ids, s.ID)
 	}
 	if len(ids) == 0 {
 		return
 	}
-	if anyCreated {
-		a.saveState()
-		if a.settingsOpen && a.settingsTab == tabSpaces {
-			a.refreshSettingsSpacesCache()
+	undoCreation := func() {
+		for _, id := range ids {
+			sp := a.state.Get(id)
+			_ = a.state.Remove(id)
+			if !created[id].hadDir {
+				_ = os.Remove(sp.Root) // only removes an empty directory
+			}
 		}
+		a.pluginsUI.settings.spacesViewDirty = true
 	}
-	a.savePendingPluginSecrets()
-	a.savePluginSettings()
-	a.pluginRunState(cloudSyncPluginID).status = fmt.Sprintf(i18n.T("正在拉取 %d 个远端空间…"), len(ids))
+	if err := a.saveStateStrict(); err != nil {
+		undoCreation()
+		a.notify("保存空间设置失败。%v", err)
+		return
+	}
+	if _, ok := a.persistCloudBindings(created); !ok {
+		undoCreation()
+		a.saveState()
+		return
+	}
+	ss := &a.pluginsUI.settings
+	ss.bindConfirm = nil
+	ss.lastPulledSpaceID, ss.lastPulledSpaceName, ss.lastPulledCount = "", "", 0
+	if ss.pullingFolders == nil {
+		ss.pullingFolders = map[string]bool{}
+	}
+	if a.pluginsUI.pendingPulls == nil {
+		a.pluginsUI.pendingPulls = map[string]pendingPullInfo{}
+	}
+	for id, info := range created {
+		ss.pullingFolders[info.item.Folder] = true
+		a.pluginsUI.pendingPulls[id] = info
+	}
+	if a.settingsOpen && a.settingsTab == tabSpaces {
+		a.refreshSettingsSpacesCache()
+	}
+	st := a.pluginRunState(cloudSyncPluginID)
+	if len(ids) == 1 {
+		st.status = fmt.Sprintf(i18n.T("正在拉取远端空间「%s」…"), a.state.Get(ids[0]).Name)
+	} else {
+		st.status = fmt.Sprintf(i18n.T("正在拉取 %d 个远端空间…"), len(ids))
+	}
 	a.runPluginCommand(p, "sync-now", map[string]any{"trigger": "pull", "spaceIds": ids}, false)
+}
+
+// persistCloudBindings stages the switches and explicit folders as one settings
+// write. A failed write leaves the user's previous selections available to retry.
+func (a *App) persistCloudBindings(entries map[string]pendingPullInfo) (undo func(), ok bool) {
+	ss := &a.pluginsUI.settings
+	prevBufs := ss.spaceBufs
+	prevSpaces, prevBindings := ss.values["spaces"], ss.values["spaceBindings"]
+	ss.spaceBufs = make(map[string]*bool, len(prevBufs)+len(entries))
+	maps.Copy(ss.spaceBufs, prevBufs)
+	for id, entry := range entries {
+		on := true
+		ss.spaceBufs[id] = &on
+		setPluginSpaceBinding(ss.values, id, entry.item.Folder, entry.item.RemoteID)
+	}
+	restore := func() {
+		ss.spaceBufs = prevBufs
+		ss.values["spaces"] = prevSpaces
+		if prevBindings == nil {
+			delete(ss.values, "spaceBindings")
+		} else {
+			ss.values["spaceBindings"] = prevBindings
+		}
+		ss.spacesViewDirty = true
+	}
+	if !a.persistPluginSettings() {
+		restore()
+		return nil, false
+	}
+	return func() {
+		restore()
+		a.savePluginSettings()
+	}, true
 }
 
 func (a *App) finalizePendingPulls(spaceIDs []string, failed bool) {
 	if len(a.pluginsUI.pendingPulls) == 0 {
 		return
 	}
-	targets := spaceIDs
-	if len(targets) == 0 {
-		targets = make([]string, 0, len(a.pluginsUI.pendingPulls))
-		for id := range a.pluginsUI.pendingPulls {
-			targets = append(targets, id)
-		}
-	}
 	var rolledBack []string
 	var succeededID, succeededName string
 	var succeededCount int
 	stateChanged := false
 
-	for _, id := range targets {
+	for _, id := range spaceIDs {
 		info, ok := a.pluginsUI.pendingPulls[id]
 		if !ok {
 			continue
@@ -2686,12 +2877,13 @@ func (a *App) finalizePendingPulls(spaceIDs []string, failed bool) {
 		sp := a.state.Get(id)
 		if failed {
 			if info.created && sp != nil && a.regularSpaceCount() > 1 {
-				if cnt, _ := inspectLocalSpaceFiles(sp.Root); cnt == 0 {
+				if cnt, _, err := inspectLocalSpaceFiles(sp.Root); err == nil && cnt == 0 && !a.cloudSpaceHasLiveEdits(sp.ID, "") {
 					a.forgetCloudSyncSpace(id)
 					if a.state.Remove(id) == nil {
 						stateChanged = true
 						if !info.hadDir {
-							removeEmptySpaceDir(sp.Root)
+							// Keep all files and history added during a failed pull.
+							_ = os.Remove(sp.Root)
 						}
 						rolledBack = append(rolledBack, info.item.Name)
 					}
@@ -2738,15 +2930,15 @@ func (a *App) finalizePendingPulls(spaceIDs []string, failed bool) {
 	}
 }
 
-func inspectLocalSpaceFiles(root string) (fileCount int, starterRel string) {
-	if strings.TrimSpace(root) == "" {
-		return 0, ""
+func inspectLocalSpaceFiles(root string) (fileCount int, starterRel string, err error) {
+	root, err = vault.ExistingPath(root)
+	if err != nil {
+		return 0, "", err
 	}
 	var singleRel string
-	var singleFull string
-	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		name := d.Name()
 		if d.IsDir() {
@@ -2759,35 +2951,32 @@ func inspectLocalSpaceFiles(root string) (fileCount int, starterRel string) {
 			return nil
 		}
 		fileCount++
-		if fileCount == 1 {
-			if rel, rerr := filepath.Rel(root, p); rerr == nil {
-				singleRel = filepath.ToSlash(rel)
-				singleFull = p
-			}
+		if fileCount == 1 && filepath.Dir(p) == root && d.Type().IsRegular() {
+			singleRel = name
 		}
 		return nil
 	})
-	if fileCount == 1 && (singleRel == starterName || singleRel == "Start here.md") {
-		if raw, err := os.ReadFile(singleFull); err == nil {
-			txt := strings.TrimSpace(string(raw))
-			if txt == strings.TrimSpace(starter) || txt == strings.TrimSpace(starterEnglish) {
-				starterRel = singleRel
-			}
+	if err == nil && fileCount == 1 && (singleRel == starterName || singleRel == "Start here.md") {
+		raw, readErr := os.ReadFile(filepath.Join(root, singleRel))
+		if readErr != nil {
+			return fileCount, "", readErr
+		}
+		text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+		if text == starter || text == starterEnglish {
+			starterRel = singleRel
 		}
 	}
-	return fileCount, starterRel
+	return fileCount, starterRel, err
 }
 
-func removeEmptySpaceDir(root string) {
-	if strings.TrimSpace(root) == "" {
-		return
+func (a *App) cloudSpaceHasLiveEdits(spaceID, rel string) bool {
+	for _, doc := range a.residentDocuments() {
+		if doc.space != nil && doc.space.ID == spaceID && (rel == "" || doc.rel == rel) &&
+			(doc.dirty() || doc.saving || doc.conflict || doc.missing || doc.sourceModeComposing() || doc.ed != nil && doc.ed.Composing()) {
+			return true
+		}
 	}
-	if cnt, _ := inspectLocalSpaceFiles(root); cnt > 0 {
-		return
-	}
-	_ = os.RemoveAll(filepath.Join(root, ".arcmd"))
-	_ = os.Remove(filepath.Join(root, ".DS_Store"))
-	_ = os.Remove(root)
+	return false
 }
 
 func formatRemoteUpdatedAt(raw string) string {
@@ -2813,39 +3002,62 @@ func formatRemoteUpdatedAt(raw string) string {
 func (a *App) requestBindRemoteSpace(spaceID string, item remoteSpaceItem) {
 	defer a.modelChanged()
 	sp := a.state.Get(spaceID)
-	if sp == nil || sp.IsExternal() {
+	if sp == nil || sp.IsExternal() || !a.canBindCloudFolder(spaceID, item) {
 		return
 	}
-	fileCount, starterRel := inspectLocalSpaceFiles(sp.Root)
-	if fileCount == 0 {
+	fileCount, starterRel, err := inspectLocalSpaceFiles(sp.Root)
+	if err != nil {
+		a.notify("无法使用该文件夹。%v", err)
+		return
+	}
+	if fileCount == 0 && !a.cloudSpaceHasLiveEdits(spaceID, "") {
 		a.bindAndSyncRemoteSpace(spaceID, item)
 		return
 	}
+	if starterRel != "" && a.cloudSpaceHasLiveEdits(spaceID, starterRel) {
+		starterRel = ""
+	}
 	a.pluginsUI.settings.bindConfirm = &bindConfirmState{
-		spaceID:     sp.ID,
-		spaceName:   sp.Name,
-		item:        item,
-		fileCount:   fileCount,
-		starterOnly: starterRel,
+		spaceID: spaceID, spaceName: sp.Name, item: item, fileCount: fileCount, starterOnly: starterRel,
 	}
 }
 
 func (a *App) bindAndSyncRemoteSpace(spaceID string, item remoteSpaceItem) {
-	p := a.findInstalledPlugin(cloudSyncPluginID)
-	if p == nil || !p.Enabled || spaceID == "" {
+	a.confirmCloudBinding(&bindConfirmState{spaceID: spaceID, item: item}, false)
+}
+
+func (a *App) confirmCloudBinding(bc *bindConfirmState, removeStarter bool) {
+	if bc.targetRoot != "" {
+		a.startRemoteSpacePull([]remoteSpaceItem{bc.item}, bc.targetRoot)
 		return
 	}
-	ss := &a.pluginsUI.settings
-	if ss.spaceBufs == nil {
-		ss.spaceBufs = map[string]*bool{}
+	p := a.findInstalledPlugin(cloudSyncPluginID)
+	sp := a.state.Get(bc.spaceID)
+	if p == nil || !p.Enabled || sp == nil || sp.IsExternal() || !a.canBindCloudFolder(sp.ID, bc.item) || !a.saveCloudPullSource() {
+		return
 	}
-	on := true
-	ss.spaceBufs[spaceID] = &on
-	setPluginSpaceBinding(ss.values, spaceID, item.Folder, item.RemoteID)
-	ss.bindConfirm = nil
-	a.savePendingPluginSecrets()
-	a.savePluginSettings()
-	a.runPluginCommand(p, "sync-now", map[string]any{"trigger": "bind", "spaceIds": []string{spaceID}}, false)
+	if removeStarter {
+		_, current, err := inspectLocalSpaceFiles(sp.Root)
+		if err != nil || current == "" || current != bc.starterOnly || a.cloudSpaceHasLiveEdits(sp.ID, current) {
+			a.requestBindRemoteSpace(sp.ID, bc.item)
+			return
+		}
+	}
+	undo, ok := a.persistCloudBindings(map[string]pendingPullInfo{sp.ID: {item: bc.item}})
+	if !ok {
+		return
+	}
+	if removeStarter {
+		if err := a.trashItem(filepath.Join(sp.Root, bc.starterOnly)); err != nil {
+			undo()
+			a.notify("无法移除引导页。%v", err)
+			return
+		}
+		a.closeSpaceStarterIfOpen(sp, bc.starterOnly)
+		a.refreshTree()
+	}
+	a.pluginsUI.settings.bindConfirm = nil
+	a.runPluginCommand(p, "sync-now", map[string]any{"trigger": "bind", "spaceIds": []string{sp.ID}}, false)
 }
 
 func (a *App) cloudBindConfirmBanner(t *ui.Theme, bc *bindConfirmState) {
@@ -2871,21 +3083,16 @@ func (a *App) cloudBindConfirmBanner(t *ui.Theme, bc *bindConfirmState) {
 			})
 			if bc.starterOnly != "" {
 				a.button("bind-confirm-merge", i18n.T("保留并合并"), sbtnSecondary, false).OnClick(func() {
-					a.bindAndSyncRemoteSpace(bc.spaceID, bc.item)
+					a.confirmCloudBinding(bc, false)
 					return
 				})
 				a.button("bind-confirm-replace", i18n.T("移除引导页并拉取"), sbtnPrimary, false).OnClick(func() {
-					if sp := a.state.Get(bc.spaceID); sp != nil {
-						a.closeSpaceStarterIfOpen(sp, bc.starterOnly)
-						_ = os.Remove(filepath.Join(sp.Root, filepath.FromSlash(bc.starterOnly)))
-						a.refreshTree()
-					}
-					a.bindAndSyncRemoteSpace(bc.spaceID, bc.item)
+					a.confirmCloudBinding(bc, true)
 					return
 				})
 			} else {
 				a.button("bind-confirm-ok", i18n.T("确认关联并同步"), sbtnPrimary, false).OnClick(func() {
-					a.bindAndSyncRemoteSpace(bc.spaceID, bc.item)
+					a.confirmCloudBinding(bc, false)
 					return
 				})
 			}
@@ -2927,12 +3134,14 @@ func (a *App) cloudPulledBanner(t *ui.Theme, ss *pluginSettingsState) {
 }
 
 func (a *App) pickFolderAndPullRemoteSpace(item remoteSpaceItem) {
+	gen := a.pluginsUI.settings.remoteSpacesGen
+	pull := func(chosen string) {
+		if strings.TrimSpace(chosen) != "" && a.cloudDiscoveryCurrent(gen) {
+			a.pullRemoteSpace(item, chosen)
+		}
+	}
 	if a.pluginsUI.pickDir != nil {
-		a.pluginsUI.pickDir(func(chosen string) {
-			if strings.TrimSpace(chosen) != "" {
-				a.pullRemoteSpace(item, chosen)
-			}
-		})
+		a.pluginsUI.pickDir(pull)
 		return
 	}
 	if a.win == nil {
@@ -2949,6 +3158,6 @@ func (a *App) pickFolderAndPullRemoteSpace(item remoteSpaceItem) {
 			return
 		}
 		chosen := paths[0]
-		win.Update(func() { a.pullRemoteSpace(item, chosen) })
+		win.Update(func() { pull(chosen) })
 	}()
 }

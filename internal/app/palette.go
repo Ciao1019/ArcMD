@@ -293,7 +293,7 @@ func (a *App) actions() []action {
 	}
 	cmd(i18n.T("新建空间…"), "", a.newSpaceForm)
 	cmd(i18n.T("打开文件夹作为空间…"), "", a.openFolderAsSpace)
-	if a.hasCloudSyncEnabled() {
+	if a.canPullCloudSpaces() {
 		cmd(i18n.T("从云端拉取空间…"), "", a.openCloudSyncPull)
 	}
 	if active != nil {

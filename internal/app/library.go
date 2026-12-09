@@ -473,7 +473,7 @@ func (a *App) librarySpaces() {
 					a.closeLibrary()
 					a.openFolderAsSpace()
 				})
-				if a.hasCloudSyncEnabled() {
+				if a.canPullCloudSpaces() {
 					m.Separator()
 					menuItem(m, iconCloud, i18n.T("从云端拉取空间…")).OnClick(func() {
 						a.closeLibrary()

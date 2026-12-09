@@ -1611,6 +1611,7 @@ func TestCloudSyncUXImprovements(t *testing.T) {
 }`
 
 	a, tt := newTestApp(t)
+	a.trashFile = os.Remove
 	regSrv := newMockPluginRegistry(t, "", manifest)
 	a.pluginsUI.registryURL = regSrv.URL + "/index.json"
 	a.pluginsUI.httpClient = regSrv.Client()

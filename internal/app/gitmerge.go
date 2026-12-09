@@ -944,7 +944,7 @@ func (a *App) spaceModalWithDismiss(key string, open *bool, dismiss func(), fn f
 
 	w, h := c.Size().Get().Width, c.Size().Get().Height
 	const radius float32 = 16
-	a.dialog(key, dismiss, func(backdrop, panel ui.Element) {
+	a.dialog(key, open, dismiss, func(backdrop, panel ui.Element) {
 		styleModalBackdrop(backdrop, base, look)
 		panel.Style(s.Padding(20)).Style(s.Gap(12)).Style(s.Radius(radius)).Style(s.MaxWidth(w - 40)).Style(s.MaxHeight(h - 40)).
 			Style(s.Background(s.Transparent)).
