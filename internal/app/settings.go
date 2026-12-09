@@ -1125,10 +1125,12 @@ func (a *App) settingsAppearance(pal settingsLook) {
 			a.prefs.FontSize, a.prefs.LineHeight, a.prefs.Font, a.prefs.Page, a.prefs.SidebarDensity, a.prefs.PaperPreset = 0, 0, "", "", "", ""
 			a.prefs.PreferPresetPaper = a.hasCustomPaper()
 			a.prefs.OutlineDensity, a.prefs.OutlinePosition, a.prefs.OutlineWidth = "", "", 0
+			a.prefs.SidebarWidth = 0
 			a.prefs.Minimap = false
 			a.styleCfg.mergedValid = false
 			a.pageWidthBeforeFull = ""
 			a.savePrefs()
+			a.jumpDockToSidebar()
 		})
 	})
 }

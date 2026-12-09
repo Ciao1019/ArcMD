@@ -17,12 +17,9 @@ import (
 )
 
 // narrowWidth is the window width below which the sidebar folds away by
-// itself, as Arc's does. Widening again waits until narrowUnfoldWidth so
+// itself, as Arc's does. Widening again waits until sidebarUnfoldWidth so
 // re-opening the sidebar never makes the document narrower than before.
-const (
-	narrowWidth       = 900
-	narrowUnfoldWidth = narrowWidth + sidebarWidth + 10
-)
+const narrowWidth = 900
 
 // narrowTick notes whether the window is narrow; crossing the threshold
 // forgets the sidebar shown while narrow.
@@ -34,7 +31,7 @@ func (a *App) narrowTick(w float32) {
 		a.narrowReady = true
 	case !a.narrow && w < narrowWidth:
 		narrow = true
-	case a.narrow && w >= narrowUnfoldWidth:
+	case a.narrow && w >= a.sidebarUnfoldWidth(w):
 		narrow = false
 	}
 	if narrow != a.narrow {
@@ -429,7 +426,7 @@ func (a *App) documentEditor(d *document, width float32, focus bool) {
 	}
 	ui.Watch(func() editorConfig {
 		a.watchModel()
-		return editorConfig{accentFill(a.look), a.optionsRevision, a.bookmarkGen, ui.Current().Theme().Dark, d.ed.ReadOnly, a.dockSliding || a.qa.resizing || a.splitResizing}
+		return editorConfig{accentFill(a.look), a.optionsRevision, a.bookmarkGen, ui.Current().Theme().Dark, d.ed.ReadOnly, a.dockSliding || a.qa.resizing || a.splitResizing || a.sidebarResize.dragging}
 	}, func(next, prev editorConfig) {
 		if next != prev {
 			d.ed.SetOptions(a.editorOptionsFor(width, focus, d))
@@ -517,7 +514,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		CodeMaxHeight:      a.prefs.CodeMaxHeight,
 		ImageMaxHeight:     a.prefs.ImageMaxHeight,
 		EmojiSuggest:       suggestEmoji,
-		Resizing:           a.splitResizing || a.qa.resizing || a.dockSliding,
+		Resizing:           a.splitResizing || a.qa.resizing || a.dockSliding || a.sidebarResize.dragging,
 		Width:              width,
 		Theme:              a.documentTheme(dark),
 		Page:               a.pageStyleFor(d, dark),

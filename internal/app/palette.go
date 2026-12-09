@@ -317,6 +317,9 @@ func (a *App) actions() []action {
 		}
 	}
 	cmd(i18n.T("切换侧边栏"), a.keyLabel("sidebar"), a.toggleSidebar)
+	if a.prefs != nil && a.prefs.SidebarWidth != 0 {
+		cmd(i18n.T("侧边栏：恢复默认宽度"), "", a.resetSidebarWidth)
+	}
 	cmd(i18n.T("资料库"), a.keyLabel("library"), a.toggleLibrary)
 	cmd(i18n.T("所有空间"), a.keyLabel("overview"), a.toggleOverview)
 	if active != nil && !active.IsExternal() {

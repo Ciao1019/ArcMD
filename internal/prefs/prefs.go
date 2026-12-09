@@ -40,6 +40,14 @@ const (
 	DefaultAssistantWidth float32 = 380
 )
 
+// File sidebar width bounds and default in DIPs; 0 in prefs.json means
+// DefaultSidebarWidth, the Zen-aligned 230.
+const (
+	MinSidebarWidth     float32 = 180
+	MaxSidebarWidth     float32 = 480
+	DefaultSidebarWidth float32 = 230
+)
+
 // Prefs are the preferences.
 type Prefs struct {
 	Version    int     `json:"version"`
@@ -95,6 +103,8 @@ type Prefs struct {
 	OutlinePosition string  `json:"outlinePosition,omitempty"`
 	OutlineWidth    float32 `json:"outlineWidth,omitempty"`
 	AssistantWidth  float32 `json:"assistantWidth,omitempty"`
+	// SidebarWidth is the docked file sidebar's width. 0 keeps the default 230.
+	SidebarWidth float32 `json:"sidebarWidth,omitempty"`
 	// PreferPresetPaper uses the selected swatch's background even when
 	// style.json specifies a paper color. Other style fields still apply.
 	PreferPresetPaper bool `json:"preferPresetPaper,omitempty"`
@@ -406,6 +416,30 @@ func (p *Prefs) EffectiveAssistantWidth() float32 {
 	return NormalizeAssistantWidth(p.AssistantWidth)
 }
 
+// NormalizeSidebarWidth clamps width to [MinSidebarWidth, MaxSidebarWidth]
+// rounded to whole DIPs, returning DefaultSidebarWidth for invalid or non-positive values.
+func NormalizeSidebarWidth(w float32) float32 {
+	if math.IsNaN(float64(w)) || math.IsInf(float64(w), 0) || w <= 0 {
+		return DefaultSidebarWidth
+	}
+	d := float32(math.Round(float64(w)))
+	if d < MinSidebarWidth {
+		return MinSidebarWidth
+	}
+	if d > MaxSidebarWidth {
+		return MaxSidebarWidth
+	}
+	return d
+}
+
+// EffectiveSidebarWidth returns the file sidebar width in DIPs (230 when unset).
+func (p *Prefs) EffectiveSidebarWidth() float32 {
+	if p == nil {
+		return DefaultSidebarWidth
+	}
+	return NormalizeSidebarWidth(p.SidebarWidth)
+}
+
 // OutlineOnRight reports whether the outline panel sits on the right side of the page.
 func (p *Prefs) OutlineOnRight() bool {
 	return p != nil && p.OutlinePosition == "right"
@@ -456,6 +490,14 @@ func (p *Prefs) normalize() {
 			p.AssistantWidth = 0
 		} else {
 			p.AssistantWidth = w
+		}
+	}
+	if p.SidebarWidth != 0 {
+		w := NormalizeSidebarWidth(p.SidebarWidth)
+		if w == DefaultSidebarWidth {
+			p.SidebarWidth = 0
+		} else {
+			p.SidebarWidth = w
 		}
 	}
 	if !(p.FontSize >= 12 && p.FontSize <= 28) {

@@ -303,7 +303,7 @@ func (a *App) sidebar(floating bool) {
 						if drop := a.favDrop; drop != nil && drop.from < 0 {
 							slots++
 						}
-						return gridOf(slots).h
+						return a.gridOf(slots).h
 					}, listAnim)
 					type gridState struct {
 						revision uint64
@@ -1268,7 +1268,7 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 			}
 			cardX, cardY, cardW := rb.X+inset, rb.Y, rb.W-inset
 			if cardW <= 0 {
-				cardW = sidebarWidth - 2*rowInset - inset
+				cardW = a.sidebarPaneWidth() - 2*rowInset - inset
 			}
 			gx := min(max(px-cardX, 8), max(8, cardW-8))
 			gy := min(max(py-cardY, 4), rh-4)
@@ -1416,7 +1416,7 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 				}
 			}
 			if tr.W <= 0 {
-				tr = ui.Rect{X: rowInset, Y: a.dragSettle.fromY, W: sidebarWidth - 2*rowInset, H: rh}
+				tr = ui.Rect{X: rowInset, Y: a.dragSettle.fromY, W: a.sidebarPaneWidth() - 2*rowInset, H: rh}
 			}
 			a.dragSettle.toRect = ui.Rect{X: tr.X + inset, Y: tr.Y, W: tr.W - inset, H: tr.H}
 			a.dragSettle.hasTarget = true

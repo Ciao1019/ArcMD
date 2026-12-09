@@ -486,7 +486,7 @@ func (a *App) fileDropOverlayView() {
 				})
 			case fileDropSidebar, fileDropFolder:
 				root.Children(func() {
-					pill := ui.Row().Key("file-drop-pill").Style(s.Position(s.Absolute), s.Left(10), s.Bottom(56), s.Width(sidebarWidth-20), s.Padding(10, 12), s.Radius(12), s.Gap(10), s.Align(s.Center), s.Background(cols.fill), s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 22, Spread: 0, Color: scaleAlpha(cols.shadow, v)}), s.Opacity(v)).Style(s.Translate(0, 8*(1-v)))
+					pill := ui.Row().Key("file-drop-pill").Style(s.Position(s.Absolute), s.Left(10), s.Bottom(56), s.Width(func() float32 { a.watchModel(); return max(80, a.sidebarPaneWidth()-20) }), s.Padding(10, 12), s.Radius(12), s.Gap(10), s.Align(s.Center), s.Background(cols.fill), s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 22, Spread: 0, Color: scaleAlpha(cols.shadow, v)}), s.Opacity(v)).Style(s.Translate(0, 8*(1-v)))
 					pill.Draw(func(p *ui.Painter, r ui.Rect) {
 						p.Border(r, scaleAlpha(cols.rim, v), 1, 12)
 						inset := ui.Rect{X: r.X + 2.5, Y: r.Y + 2.5, W: max(0, r.W-5), H: max(0, r.H-5)}
@@ -507,7 +507,7 @@ func (a *App) fileDropOverlayView() {
 				})
 			case fileDropSpaceBar:
 				root.Children(func() {
-					pill := ui.Row().Key("file-drop-spacebar-pill").Style(s.Position(s.Absolute), s.Left(10), s.Bottom(48), s.Width(sidebarWidth-20), s.Padding(10, 12), s.Radius(12), s.Gap(10), s.Align(s.Center), s.Background(cols.fill), s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 22, Spread: 0, Color: scaleAlpha(cols.shadow, v)}), s.Opacity(v)).Style(s.Translate(0, 8*(1-v)))
+					pill := ui.Row().Key("file-drop-spacebar-pill").Style(s.Position(s.Absolute), s.Left(10), s.Bottom(48), s.Width(func() float32 { a.watchModel(); return max(80, a.sidebarPaneWidth()-20) }), s.Padding(10, 12), s.Radius(12), s.Gap(10), s.Align(s.Center), s.Background(cols.fill), s.Shadow(s.BoxShadow{X: 0, Y: 8, Blur: 22, Spread: 0, Color: scaleAlpha(cols.shadow, v)}), s.Opacity(v)).Style(s.Translate(0, 8*(1-v)))
 					pill.Draw(func(p *ui.Painter, r ui.Rect) {
 						p.Border(r, scaleAlpha(cols.rim, v), 1, 12)
 						inset := ui.Rect{X: r.X + 2.5, Y: r.Y + 2.5, W: max(0, r.W-5), H: max(0, r.H-5)}

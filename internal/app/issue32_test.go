@@ -43,7 +43,7 @@ func TestNarrowWindowWideningHysteresisKeepsBodyWide(t *testing.T) {
 		t.Fatalf("widening window from 840 to 1020 did not widen document surface: %v -> %v", surface840.W, surface1020.W)
 	}
 
-	// Widening past narrowUnfoldWidth (1140+) brings the sidebar back while
+	// Widening past the default sidebar's unfold width (1140+) brings the sidebar back while
 	// keeping the document card wider than it was at 840.
 	tt.Resize(1200, 720)
 	tt.Frame()

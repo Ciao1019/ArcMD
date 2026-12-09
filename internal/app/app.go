@@ -175,9 +175,16 @@ type App struct {
 	// sidebarHidden folds the sidebar away with ⌘\; it peeks out
 	// over the content while the pointer is at the window's edge.
 	sidebarHidden bool
-	peek          bool
-	peekLeave     time.Time
-	peekMenus     int // mounted root menus in the floating sidebar
+	sidebarResize sidebarResize
+	// windowWidth is the last known window width, so layout can clamp the
+	// sidebar outside a view callback without calling ui.Current.
+	windowWidth float32
+	// dockWidth is the sidebar column's animated width. A drag jumps it
+	// so the edge follows the pointer instead of easing over the fold.
+	dockWidth *ui.Animated
+	peek      bool
+	peekLeave time.Time
+	peekMenus int // mounted root menus in the floating sidebar
 	// renaming is the path of the file or folder whose name is being
 	// edited in the sidebar, and newName the name typed.
 	renaming      string
