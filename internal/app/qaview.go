@@ -203,17 +203,14 @@ func (a *App) qaPanel(targetW, shown func() float32) {
 		}
 		bar := c.TitleBar().Get()
 		caption := func() float32 { a.watchModel(); return a.captionWidth() }
-		width := targetW()
-		if width <= 0 {
-			width = qaWidth
-		}
 
 		ui.Column().Key("qa").Style(style.Width(func() float32 {
 			a.watchModel()
 			if caption() > 0 || a.qa.dragging {
 				return shown()
 			}
-			return max(width, targetW())
+			// Lay out at the current target while the dock slides open or closed.
+			return targetW()
 		}), style.Grow(1), style.MinHeight(0), style.Padding(0, 8, 8, 6)).Children(func() {
 			s := a.qaSession(sp.ID)
 			header := ui.Row().Key("qa-head").Style(style.Height(max(bar.Height, 46)), style.PaddingStart(6), style.PaddingEnd(func() float32 { return c.TitleBar().Get().Right + min(shown(), caption()) }), style.Gap(6), style.Align(style.Center)).DragWindow()

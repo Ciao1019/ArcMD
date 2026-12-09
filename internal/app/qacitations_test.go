@@ -356,7 +356,7 @@ func TestQAFitChip(t *testing.T) {
 	}
 	const leftPad, rightPad float32 = 0, 2
 	const title = "2026年产品路线图与发布里程碑计划"
-	defaultLabel := qaChipLabel(title)
+	const defaultLabel = "2026年产品路线图与…"
 
 	cases := []struct {
 		name        string
@@ -390,6 +390,37 @@ func TestQAFitChip(t *testing.T) {
 	}
 }
 
+func TestQAFitChipKeepsGraphemes(t *testing.T) {
+	measure := func(s string) float32 { return float32(len([]rune(s))) * 10 }
+	for _, cluster := range []string{"#️⃣", "e\u0301", "🇨🇳", "👩‍💻"} {
+		t.Run(cluster, func(t *testing.T) {
+			title := "A" + cluster + "文档"
+			maxWidth := qaChipWidth(measure, "A字…", "", 0, 2, false)
+			got := qaFitChipWith(measure, title, "", 1, 0, 2, maxWidth)
+			if got.compact || got.label != "A…" {
+				t.Errorf("truncating %q to width %v gave %+v, want A…", title, maxWidth, got)
+			}
+			want := "A" + cluster + "…"
+			maxWidth = qaChipWidth(measure, want, "", 0, 2, false)
+			got = qaFitChipWith(measure, title, "", 1, 0, 2, maxWidth)
+			if got.compact || got.label != want {
+				t.Errorf("width %v fits %q, got %+v", maxWidth, want, got)
+			}
+			title = "0123456789" + cluster + "文档"
+			got = qaFitChipWith(measure, title, "", 1, 0, 2, -1)
+			if got.compact || got.label != "0123456789…" {
+				t.Errorf("12-rune cap on %q gave %+v, want 0123456789…", title, got)
+			}
+		})
+	}
+	// A single combining sequence can exceed the entire title cap by itself.
+	title := "e" + strings.Repeat("\u0301", qaChipMaxRunes)
+	got := qaFitChipWith(measure, title, "", 2, 0, 2, -1)
+	if !got.compact || got.label != "2" || got.width != qaChipWidth(measure, "2", "", 0, 2, true) {
+		t.Errorf("unconstrained number badge for %q has layout %+v", title, got)
+	}
+}
+
 func TestQATableCitationBoundsAndResize(t *testing.T) {
 	a, tt := newTestApp(t)
 	os.WriteFile(filepath.Join(root(a), "2026年产品路线图与待办清单.md"), []byte("# 2026年产品路线图与待办清单\n\n完成支付回调与证书审批。\n"), 0o644)
@@ -400,7 +431,7 @@ func TestQATableCitationBoundsAndResize(t *testing.T) {
 	s.turns = []*qaTurn{{
 		question: "帮我看看有什么任务未完成",
 		answer: "常规段落说明 [发布检查单说明.md#L3]。\n\n" +
-			"| 任务 | 状态 | 来源 | 多来源 |\n" +
+			"| 任务 | 状态 | 单来源 | 多来源 |\n" +
 			"| --- | --- | --- | --- |\n" +
 			"| 支付回调 | 未完成 | [2026年产品路线图与待办清单.md#L3] | 详见 [2026年产品路线图与待办清单.md#L3], [项目周报归档记录文档.md#L3] |",
 	}}
@@ -409,20 +440,28 @@ func TestQATableCitationBoundsAndResize(t *testing.T) {
 	tt.Advance(slide)
 	tt.Frame()
 
+	find := func(label string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing %q", label)
+		}
+		return r
+	}
+	const multiLabel = "来源：2026年产品路线图与待办清单, 项目周报归档记录文档"
 	checkBounds := func(stage string) (para, single ui.Rect) {
 		t.Helper()
-		col3Head, okH := tt.Find("多来源")
-		para, okP := tt.Find("来源：发布检查单说明")
-		single, okS := tt.Find("来源：2026年产品路线图与待办清单")
-		multi, okM := tt.Find("来源：2026年产品路线图与待办清单, 项目周报归档记录文档")
-		if !okH || !okP || !okS || !okM {
-			t.Fatalf("%s: missing elements head=%v para=%v single=%v multi=%v", stage, okH, okP, okS, okM)
-		}
-		if single.X+single.W > col3Head.X+0.5 {
-			t.Fatalf("%s: single chip %+v crosses into col 3 (%+v)", stage, single, col3Head)
-		}
-		if panelRight := s.preview.panelRect.X + s.preview.panelRect.W; multi.X+multi.W > panelRight+0.5 {
-			t.Fatalf("%s: multi chip %+v overflows panel right edge %v", stage, multi, panelRight)
+		singleHead, multiHead := find("单来源"), find("多来源")
+		para = find("来源：发布检查单说明")
+		single = find("来源：2026年产品路线图与待办清单")
+		multi := find(multiLabel)
+		// Headers and data cells share the same padded, equal-width columns.
+		contentWidth := multiHead.X - singleHead.X - 2*qaTableCellPad
+		for _, pair := range [][2]ui.Rect{{singleHead, single}, {multiHead, multi}} {
+			header, chip := pair[0], pair[1]
+			if chip.X < header.X-1 || chip.X+chip.W > header.X+contentWidth+1 {
+				t.Fatalf("%s: citation %+v outside cell content [%v, %v]", stage, chip, header.X, header.X+contentWidth)
+			}
 		}
 		return para, single
 	}
@@ -449,5 +488,15 @@ func TestQATableCitationBoundsAndResize(t *testing.T) {
 	}
 	if math.Abs(float64(narrowPara.W-defaultPara.W)) > 0.5 {
 		t.Fatalf("paragraph chip width changed across resize: got %v want %v", narrowPara.W, defaultPara.W)
+	}
+	if err := tt.Click(multiLabel); err != nil {
+		t.Fatalf("clicking the final column at minimum width: %v", err)
+	}
+	tt.Frame()
+	if a.doc == nil || a.doc.rel != "2026年产品路线图与待办清单.md" {
+		t.Fatal("the multi-source chip did not open its first document")
+	}
+	if got := a.doc.ed.Doc.Blocks[a.doc.ed.CaretBlock()].Text(); got != "完成支付回调与证书审批。" {
+		t.Fatalf("citation opened the wrong line: %q", got)
 	}
 }
