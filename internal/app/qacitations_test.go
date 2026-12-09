@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -346,5 +347,107 @@ func TestQACitationPreviewDoesNotOccludeAnswerText(t *testing.T) {
 	}
 	if s.preview.renderedY < chip.Y+chip.H {
 		t.Fatalf("narrow preview (%v) overlaps chip (%+v) or preceding claim", s.preview.renderedY, chip)
+	}
+}
+
+func TestQAFitChip(t *testing.T) {
+	measure := func(s string) float32 {
+		return float32(len([]rune(s))) * 10
+	}
+	const leftPad, rightPad float32 = 0, 2
+	const title = "2026年产品路线图与发布里程碑计划"
+	defaultLabel := qaChipLabel(title)
+
+	cases := []struct {
+		name        string
+		extra       string
+		num         int
+		maxWidth    float32
+		wantLabel   string
+		wantExtra   string
+		wantCompact bool
+		wantWidth   float32
+	}{
+		{"unconstrained", "+2", 1, -1, defaultLabel, "+2", false, qaChipWidth(measure, defaultLabel, "+2", leftPad, rightPad, false)},
+		{"narrow single", "", 2, 80, "2026…", "", false, 80},
+		{"tiny single", "", 2, 40, "2", "", true, 24},
+		{"medium multi", "+2", 3, 95, "202…", "+2", false, 94},
+		{"narrow multi", "+2", 3, 60, "3", "+2", true, 48},
+		{"zero width clamp", "+2", 12, 0, "12", "", true, 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := qaFitChipWith(measure, title, tc.extra, tc.num, leftPad, rightPad, tc.maxWidth)
+			if got.label != tc.wantLabel || got.extra != tc.wantExtra || got.compact != tc.wantCompact || got.width != tc.wantWidth {
+				t.Fatalf("qaFitChipWith() = %+v, want {label:%q extra:%q compact:%v width:%v}",
+					got, tc.wantLabel, tc.wantExtra, tc.wantCompact, tc.wantWidth)
+			}
+			if tc.maxWidth > 0 && got.width > tc.maxWidth {
+				t.Fatalf("width %v exceeds maxWidth %v", got.width, tc.maxWidth)
+			}
+		})
+	}
+}
+
+func TestQATableCitationBoundsAndResize(t *testing.T) {
+	a, tt := newTestApp(t)
+	os.WriteFile(filepath.Join(root(a), "2026年产品路线图与待办清单.md"), []byte("# 2026年产品路线图与待办清单\n\n完成支付回调与证书审批。\n"), 0o644)
+	os.WriteFile(filepath.Join(root(a), "项目周报归档记录文档.md"), []byte("# 项目周报归档记录文档\n\n后端联调已完成。\n"), 0o644)
+	os.WriteFile(filepath.Join(root(a), "发布检查单说明.md"), []byte("# 发布检查单说明\n\n发布前核对配置。\n"), 0o644)
+
+	s := a.qaSession(a.state.ActiveSpace().ID)
+	s.turns = []*qaTurn{{
+		question: "帮我看看有什么任务未完成",
+		answer: "常规段落说明 [发布检查单说明.md#L3]。\n\n" +
+			"| 任务 | 状态 | 来源 | 多来源 |\n" +
+			"| --- | --- | --- | --- |\n" +
+			"| 支付回调 | 未完成 | [2026年产品路线图与待办清单.md#L3] | 详见 [2026年产品路线图与待办清单.md#L3], [项目周报归档记录文档.md#L3] |",
+	}}
+	a.toggleQA()
+	tt.Frame()
+	tt.Advance(slide)
+	tt.Frame()
+
+	checkBounds := func(stage string) (para, single ui.Rect) {
+		t.Helper()
+		col3Head, okH := tt.Find("多来源")
+		para, okP := tt.Find("来源：发布检查单说明")
+		single, okS := tt.Find("来源：2026年产品路线图与待办清单")
+		multi, okM := tt.Find("来源：2026年产品路线图与待办清单, 项目周报归档记录文档")
+		if !okH || !okP || !okS || !okM {
+			t.Fatalf("%s: missing elements head=%v para=%v single=%v multi=%v", stage, okH, okP, okS, okM)
+		}
+		if single.X+single.W > col3Head.X+0.5 {
+			t.Fatalf("%s: single chip %+v crosses into col 3 (%+v)", stage, single, col3Head)
+		}
+		if panelRight := s.preview.panelRect.X + s.preview.panelRect.W; multi.X+multi.W > panelRight+0.5 {
+			t.Fatalf("%s: multi chip %+v overflows panel right edge %v", stage, multi, panelRight)
+		}
+		return para, single
+	}
+
+	defaultPara, defaultSingle := checkBounds("default")
+
+	a.setQAPrefsWidth(680)
+	tt.Frame()
+	tt.Advance(slide)
+	tt.Frame()
+	_, wideSingle := checkBounds("wide")
+	if wideSingle.W <= defaultSingle.W {
+		t.Fatalf("expected table chip to expand on wider panel: wide=%v default=%v", wideSingle.W, defaultSingle.W)
+	}
+
+	a.setQAPrefsWidth(qaMinWidth)
+	tt.Resize(640, 600)
+	tt.Frame()
+	tt.Advance(slide)
+	tt.Frame()
+	narrowPara, narrowSingle := checkBounds("narrow")
+	if narrowSingle.W >= wideSingle.W {
+		t.Fatalf("expected table chip to shrink on narrower window: narrow=%v wide=%v", narrowSingle.W, wideSingle.W)
+	}
+	if math.Abs(float64(narrowPara.W-defaultPara.W)) > 0.5 {
+		t.Fatalf("paragraph chip width changed across resize: got %v want %v", narrowPara.W, defaultPara.W)
 	}
 }
