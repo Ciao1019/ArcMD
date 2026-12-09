@@ -28,6 +28,32 @@ const (
 	DailyTemplate = "日记"
 )
 
+// DailyDirHant is the daily notes' folder for an interface shown in
+// Traditional Chinese.
+const DailyDirHant = "日記"
+
+// IsDailyTemplate reports whether a template named name is the one daily
+// notes start from, whatever language the interface showed when it was
+// made: 日记, 日記 or Daily.
+func IsDailyTemplate(name string) bool {
+	for _, n := range []string{DailyTemplate, DailyDirHant, "Daily"} {
+		if strings.EqualFold(name, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// FindDaily is the space's daily template in list, if it has one.
+func FindDaily(list []Template) (Template, bool) {
+	for _, t := range list {
+		if IsDailyTemplate(t.Name) {
+			return t, true
+		}
+	}
+	return Template{}, false
+}
+
 // Template is one template: its name (the file's, without .arcmd) and
 // where it is in the space.
 type Template struct {
@@ -130,10 +156,17 @@ func DailyPath(now time.Time) string { return path.Join(DailyDir, DailyName(now)
 // November 12, 2026.
 var English = false
 
+// Traditional names the daily notes' folder 日記, for an interface shown
+// in Traditional Chinese. English wins when both are set.
+var Traditional = false
+
 // Folder is the daily notes' folder in the language shown.
 func Folder() string {
-	if English {
+	switch {
+	case English:
 		return "Daily"
+	case Traditional:
+		return DailyDirHant
 	}
 	return DailyDir
 }

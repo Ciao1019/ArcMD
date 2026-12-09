@@ -892,7 +892,7 @@ func (a *App) ctlDocCreate(raw []byte) (any, error) {
 		if !existed {
 			var tmplDoc *model.Document
 			for _, t := range a.spaceTemplates(sp) {
-				if strings.EqualFold(t.Name, "日记") || strings.EqualFold(t.Name, "Daily") {
+				if templates.IsDailyTemplate(t.Name) {
 					tmplDoc, _ = readTemplate(sp, t)
 					break
 				}

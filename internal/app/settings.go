@@ -988,14 +988,14 @@ func (a *App) settingsAppearance(pal settingsLook) {
 
 	// Open hairline rows for typography & interface settings.
 	language := func() {
-		at := map[string]int{"": 0, "zh-Hans": 1, "en": 2}[a.prefs.Language]
+		at := map[string]int{"": 0, "zh-Hans": 1, "zh-Hant": 2, "en": 3}[a.prefs.Language]
 		ui.Row().Key("language").Style(style.Padding(14, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2.5)).Children(func() {
 				ui.Text(i18n.T("界面语言")).Style(style.FontSize(13.5), style.FontWeight(500), style.TextColor(pal.text))
 				ui.Text(i18n.T("菜单栏在重新启动后切换。")).Style(style.FontSize(12), style.TextColor(pal.muted))
 			})
-			settingsSegmented(pal, "choice", i18n.T("界面语言"), &at, i18n.T("跟随系统"), "简体中文", "English").OnChange(func() {
-				a.prefs.Language = []string{"", "zh-Hans", "en"}[at]
+			settingsSegmented(pal, "choice", i18n.T("界面语言"), &at, i18n.T("跟随系统"), "简体中文", "繁體中文", "English").OnChange(func() {
+				a.prefs.Language = []string{"", "zh-Hans", "zh-Hant", "en"}[at]
 				a.savePrefs()
 				a.applyLanguage()
 			})
