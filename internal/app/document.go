@@ -27,6 +27,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/history"
+	"github.com/Ciao1019/ArcMD/internal/imagecodec"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/uistate"
@@ -1998,7 +1999,7 @@ func (d *document) imageResource(url string) editor.ImageResource {
 
 // thumbImageResource decodes local images scaled down to thumbnail dimensions
 // so sidebar hover previews never allocate full-resolution multi-megabyte
-// bitmaps or multi-frame GIF buffers.
+// bitmaps or multi-frame animation buffers.
 func (d *document) thumbImageResource(url string) editor.ImageResource {
 	full, err := d.displayImage(url)
 	if err != nil {
@@ -2045,7 +2046,7 @@ func decodeRawImageFile(full string) image.Image {
 	if err != nil || !finfo.Mode().IsRegular() {
 		return nil
 	}
-	img, _, err := image.Decode(io.LimitReader(f, maxLocalImageBytes))
+	img, _, err := imagecodec.Decode(io.LimitReader(f, maxLocalImageBytes))
 	if err != nil {
 		return nil
 	}
@@ -2325,6 +2326,10 @@ const (
 )
 
 func decodeImageBytes(data []byte, local bool) editor.ImageResource {
+	if res, ok := editor.DecodeAnimation(data); ok {
+		res.Local = local
+		return res
+	}
 	if cfg, fmtName, cfgErr := image.DecodeConfig(bytes.NewReader(data)); cfgErr == nil && cfg.Width > 0 && cfg.Height > 0 {
 		origW, origH := cfg.Width, cfg.Height
 		if jpegOrientation(data) >= 5 {
@@ -2339,16 +2344,6 @@ func decodeImageBytes(data []byte, local bool) editor.ImageResource {
 			if bmp, err := ui.DecodeBitmapScaled(data, maxSide); err == nil {
 				return editor.ImageResource{Bitmap: bmp, Width: origW, Height: origH, Local: local}
 			}
-		}
-	}
-	if frames, delays, gw, gh, ok := editor.DecodeGIFFrames(data); ok {
-		return editor.ImageResource{
-			Bitmap: frames[0],
-			Frames: frames,
-			Delays: delays,
-			Width:  gw,
-			Height: gh,
-			Local:  local,
 		}
 	}
 	if bmp, err := ui.DecodeBitmap(data); err == nil {
@@ -2413,7 +2408,7 @@ func decodeLocalImageThumb(full string) editor.ImageResource {
 	if !ok {
 		return editor.ImageResource{Problem: problem, Local: true}
 	}
-	bmp, err := ui.DecodeBitmapScaled(data, 640)
+	bmp, err := editor.DecodeThumbnail(data, 640)
 	if err != nil {
 		if looksLikeSVG(data) {
 			if svg, svgErr := ui.ParseSVG(data); svgErr == nil {
