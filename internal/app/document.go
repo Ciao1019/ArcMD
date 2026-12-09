@@ -147,6 +147,13 @@ type document struct {
 	sourceRichReplacePending   bool
 	sourceRichReplaceText      string
 	sourceViewHeight           float32
+	sourceViewportH            float32
+	sourceScrollLeader         sourceScrollSide
+	sourceScrollSuppress       sourceScrollSide
+	sourceScrollSuppressY      float32
+	sourceSyncCacheKey         sourceSyncCacheKey
+	sourceSyncCacheValid       bool
+	sourceSyncAnchors          []sourceScrollAnchor
 	sourceFlash                sourceFlashState
 	modeSwitchPending          bool
 	modeAt                     time.Time
@@ -479,6 +486,11 @@ func (d *document) initSourceBuffer(rawDisk string, richDirty bool) {
 	d.sourceInRichStreak = false
 	d.sourceRichReplacePending = false
 	d.sourceRichReplaceText = ""
+	d.sourceScrollLeader = sourceScrollNone
+	d.sourceScrollSuppress = sourceScrollNone
+	d.sourceScrollSuppressY = 0
+	d.sourceSyncCacheValid = false
+	d.sourceSyncAnchors = nil
 }
 
 func (d *document) ensureSourceInit() {
@@ -600,6 +612,11 @@ func (d *document) refreshSourceFromModel() {
 	d.sourceInRichStreak = false
 	d.sourceRichReplacePending = false
 	d.sourceRichReplaceText = ""
+	d.sourceScrollLeader = sourceScrollNone
+	d.sourceScrollSuppress = sourceScrollNone
+	d.sourceScrollSuppressY = 0
+	d.sourceSyncCacheValid = false
+	d.sourceSyncAnchors = nil
 	d.sourceVersion++
 	d.sourcePlainKnown = false
 	if !d.modelDirty() {
@@ -1967,6 +1984,11 @@ func (d *document) releaseSourcePreview() {
 	d.sourceInRichStreak = false
 	d.sourceRichReplacePending = false
 	d.sourceRichReplaceText = ""
+	d.sourceScrollLeader = sourceScrollNone
+	d.sourceScrollSuppress = sourceScrollNone
+	d.sourceScrollSuppressY = 0
+	d.sourceSyncCacheValid = false
+	d.sourceSyncAnchors = nil
 	d.sourceFlash = sourceFlashState{}
 }
 

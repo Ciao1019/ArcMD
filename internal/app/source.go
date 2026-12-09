@@ -246,7 +246,7 @@ func (a *App) sourceView(d *document, cardWidth float32) ui.Element {
 			})
 		}
 	})
-	box := ui.Column().Key("source-page:"+d.viewKey()).Style(s.Grow(1), s.MinHeight(0))
+	box := ui.Column().Key("source-page:"+d.viewKey()).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
 	size := box.Size()
 	width := func() float32 {
 		if w := size.Get().Width; w > 0 {
@@ -465,15 +465,46 @@ func (a *App) syncPreviewToCode(d *document) {
 	d.sourceCaretMoved = true
 	curLine, _ := lineColAtRune(activeSrc, targetOff)
 	d.sourcePreviewLine = curLine
-	if d.sourceLines.Count() > 0 {
+	d.sourceScrollLeader = sourceScrollNone
+	aligned := false
+	if d.sourceLines.Count() > 0 && curLine >= 1 {
 		lineIdx := max(0, min(curLine-1, d.sourceLines.Count()-1))
-		lineTop := d.sourceLines.Top(lineIdx)
-		lineBot := d.sourceLines.Top(lineIdx + 1)
-		if lineTop < d.previewScroll.Y()+16 || (d.sourceViewHeight > 0 && lineBot > d.previewScroll.Y()+d.sourceViewHeight-16) {
+		lineTop := sourcePadTop + d.sourceLines.Top(lineIdx)
+		prevScrollY, _, prevVP, _, _ := d.sourcePreviewEd.ScrollMetrics()
+		anchorY, ok := d.sourcePreviewEd.AnchorContentY(anchor)
+		if ok && prevVP > 96 {
+			anchorScreenY := anchorY - prevScrollY
+			if anchorScreenY >= -8 && anchorScreenY <= prevVP-16 {
+				maxTargetY := prevVP - 32
+				if srcVP := a.sourceViewportHeightFor(d); srcVP > 96 {
+					maxTargetY = min(maxTargetY, srcVP-32)
+				}
+				targetY := min(max(anchorScreenY, 12), maxTargetY)
+				wantSrcY := max(0, lineTop-targetY)
+				if maxSrc := a.sourceMaxScrollY(d); maxSrc >= 0 {
+					wantSrcY = min(wantSrcY, maxSrc)
+				}
+				if abs32Doc(d.previewScroll.Y()-wantSrcY) > 1.5 {
+					d.sourceScrollSuppress = sourceScrollCode
+					d.sourceScrollSuppressY = wantSrcY
+					d.previewScroll.SetY(wantSrcY)
+				}
+				d.previewScrollCenterPending = false
+				aligned = true
+			}
+		}
+	}
+	if !aligned {
+		if d.sourceLines.Count() > 0 {
+			lineIdx := max(0, min(curLine-1, d.sourceLines.Count()-1))
+			lineTop := d.sourceLines.Top(lineIdx)
+			lineBot := d.sourceLines.Top(lineIdx + 1)
+			if lineTop < d.previewScroll.Y()+16 || (d.sourceViewHeight > 0 && lineBot > d.previewScroll.Y()+d.sourceViewHeight-16) {
+				d.previewScrollCenterPending = true
+			}
+		} else if targetOff > 0 {
 			d.previewScrollCenterPending = true
 		}
-	} else if targetOff > 0 {
-		d.previewScrollCenterPending = true
 	}
 	if clicked {
 		if sLine, eLine, ok := d.sourcePreviewMap.SourceLineSpan(committed, anchor); ok {
@@ -516,17 +547,51 @@ func (a *App) syncCodeToPreview(d *document, created bool) {
 	curLine, _ := lineColAtRune(d.preview, d.sourceCaret)
 	if clicked || updated || (d.sourceActiveSide == sourceSideCode && curLine != d.sourcePreviewLine) {
 		d.sourcePreviewLine = curLine
-		if !clicked && (d.sourceCaret <= 0 || curLine <= 1) {
-			d.sourcePreviewEd.Scroll.SetY(0)
-		} else {
-			if d.sourcePreviewMap == nil {
-				d.sourcePreviewMap = editor.BuildMarkdownSourceMap(d.sourcePreviewText)
+		d.sourceScrollLeader = sourceScrollNone
+		if d.sourcePreviewMap == nil {
+			d.sourcePreviewMap = editor.BuildMarkdownSourceMap(d.sourcePreviewText)
+		}
+
+		// Compute the caret line's screen Y inside the source viewport so the
+		// rendered pane aligns the corresponding block to the exact same eye-line.
+		hasTargetY := false
+		var targetViewportY float32
+		vpH := a.sourceViewportHeightFor(d)
+		srcScrollY := d.previewScroll.Y()
+		if d.sourceLines.Count() > 0 && curLine >= 1 && vpH > 96 {
+			lineIdx := max(0, min(curLine-1, d.sourceLines.Count()-1))
+			lineTop := sourcePadTop + d.sourceLines.Top(lineIdx)
+			srcScreenY := lineTop - srcScrollY
+			if srcScreenY >= -8 && srcScreenY <= vpH-16 {
+				targetViewportY = min(max(srcScreenY, 12), vpH-32)
+				hasTargetY = true
 			}
-			id, first, frac := d.sourcePreviewMap.BlockAndFractionAtRuneOffset(d.sourcePreviewEd.Doc, d.sourceCaret)
+		}
+
+		if created && !hasTargetY && srcScrollY > 1 && d.sourceLines.Count() > 0 {
+			// Split preview opened while scrolled away from the caret: align
+			// directly to the visible top line of the source viewport.
+			visLine := max(0, min(d.sourceLines.At(max(0, srcScrollY-sourcePadTop)), d.sourceLines.Count()-1))
+			visOff := runeOffsetAtLine(d.sourcePreviewText, visLine)
+			anchor, first, frac := d.sourcePreviewMap.AnchorAtRuneOffset(d.sourcePreviewEd.Doc, visOff)
+			visScreenY := max(float32(0), sourcePadTop+d.sourceLines.Top(visLine)-srcScrollY)
+			if first && d.sourcePreviewEd.Doc.Frontmatter != "" {
+				d.sourcePreviewEd.LocateFrontmatter(false)
+			} else if anchor.BlockID != "" {
+				d.sourcePreviewEd.LocateAnchorAt(anchor, frac, visScreenY, false)
+			}
+		} else if !clicked && !created && (d.sourceCaret <= 0 || curLine <= 1) && srcScrollY <= 1 {
+			d.sourcePreviewEd.SetScrollYImmediate(0)
+		} else {
+			anchor, first, frac := d.sourcePreviewMap.AnchorAtRuneOffset(d.sourcePreviewEd.Doc, d.sourceCaret)
 			if first && d.sourcePreviewEd.Doc.Frontmatter != "" {
 				d.sourcePreviewEd.LocateFrontmatter(clicked)
-			} else if id != "" {
-				d.sourcePreviewEd.LocateBlock(id, frac, clicked)
+			} else if anchor.BlockID != "" {
+				if hasTargetY {
+					d.sourcePreviewEd.LocateAnchorAt(anchor, frac, targetViewportY, clicked)
+				} else {
+					d.sourcePreviewEd.LocateBlock(anchor.BlockID, frac, clicked)
+				}
 			}
 		}
 		if clicked {
@@ -565,6 +630,11 @@ func (a *App) sourceWorkspace(d *document, pg editor.Page, width func() float32)
 			return s.Horizontal
 		}), s.Reverse(swapped))
 	size := ws.Size()
+	ui.Watch(size.Get, func(cur, old ui.Size) {
+		if old.Width > 0 && (abs32Doc(cur.Width-old.Width) > 0.5 || abs32Doc(cur.Height-old.Height) > 0.5) {
+			d.sourceScrollLeader = sourceScrollNone
+		}
+	})
 	ws.Children(func() {
 		ui.Show(func() bool { a.watchModel(); return d.sourceSplit }, func() {
 			created := a.ensureSourcePreviewEditor(d)
@@ -580,6 +650,9 @@ func (a *App) sourceWorkspace(d *document, pg editor.Page, width func() float32)
 				total, fraction := size.Get().Width, horiz.Get()
 				if vertical {
 					total, fraction = size.Get().Height, vert.Get()
+				}
+				if total <= 0 && !vertical {
+					total = width()
 				}
 				if swapped() {
 					fraction = 1 - fraction
@@ -599,15 +672,106 @@ func (a *App) sourceWorkspace(d *document, pg editor.Page, width func() float32)
 					}
 					return s.Fill
 				}))
+			pane.OnScroll(func(ui.ScrollEvent) bool {
+				d.sourceScrollLeader = sourceScrollPreview
+				d.sourceScrollSuppress = sourceScrollNone
+				return false
+			})
 			pane.ObserveInput(func(ev ui.InputEvent) {
 				switch ev.Kind {
 				case ui.InputPointerDown:
-					if ev.Button == 0 && ev.X < pane.LayoutBounds().W-14 {
-						d.sourceActiveSide = sourceSidePreview
-						d.previewClickPending = true
+					if ev.Button == 0 {
+						if ev.X >= pane.LayoutBounds().W-sourceScrollbarHitW {
+							d.sourceScrollLeader = sourceScrollPreview
+							d.sourceScrollSuppress = sourceScrollNone
+						} else if ev.X < pane.LayoutBounds().W-14 {
+							d.sourceActiveSide = sourceSidePreview
+							d.previewClickPending = true
+							d.sourceScrollLeader = sourceScrollNone
+						}
 					}
-				case ui.InputKeyDown, ui.InputText, ui.InputCommand:
+				case ui.InputKeyDown:
 					d.sourceActiveSide = sourceSidePreview
+					if ev.Key == ui.KeyPageUp || ev.Key == ui.KeyPageDown || (ev.Key == ui.KeySpace && d.ed.ReadOnly) {
+						d.sourceScrollLeader = sourceScrollPreview
+						d.sourceScrollSuppress = sourceScrollNone
+					}
+				case ui.InputText, ui.InputCommand:
+					d.sourceActiveSide = sourceSidePreview
+				}
+			})
+
+			ui.Watch(func() float32 { return d.sourcePreviewEd.Scroll.Track().Y() }, func(prevY, oldY float32) {
+				if !d.sourceSplit || d.sourcePreviewEd == nil {
+					return
+				}
+				if d.sourceScrollSuppress == sourceScrollPreview {
+					if abs32Doc(prevY-d.sourceScrollSuppressY) <= 1.5 {
+						d.sourceScrollSuppress = sourceScrollNone
+					}
+					return
+				}
+				if d.sourceScrollLeader != sourceScrollPreview || abs32Doc(prevY-oldY) <= 0.25 {
+					return
+				}
+				if targetSrcY, ok := a.mapPreviewScrollToSource(d, prevY); ok {
+					if abs32Doc(d.previewScroll.Y()-targetSrcY) > 0.5 {
+						d.sourceScrollSuppress = sourceScrollCode
+						d.sourceScrollSuppressY = targetSrcY
+						d.previewScroll.SetY(targetSrcY)
+					}
+				}
+			})
+			ui.Watch(func() float32 { return d.previewScroll.Track().Y() }, func(srcY, oldY float32) {
+				if !d.sourceSplit || d.sourcePreviewEd == nil {
+					return
+				}
+				if d.sourceScrollSuppress == sourceScrollCode {
+					if abs32Doc(srcY-d.sourceScrollSuppressY) <= 1.5 {
+						d.sourceScrollSuppress = sourceScrollNone
+					}
+					return
+				}
+				if d.sourceScrollLeader != sourceScrollCode || abs32Doc(srcY-oldY) <= 0.25 {
+					return
+				}
+				if targetPrevY, ok := a.mapSourceScrollToPreview(d, srcY); ok {
+					if abs32Doc(d.sourcePreviewEd.Scroll.Y()-targetPrevY) > 0.5 {
+						d.sourceScrollSuppress = sourceScrollPreview
+						d.sourceScrollSuppressY = targetPrevY
+						d.sourcePreviewEd.SetScrollYImmediate(targetPrevY)
+					}
+				}
+			})
+			lastReflowText := d.preview
+			ui.Watch(func() [2]float32 {
+				return [2]float32{d.sourcePreviewEd.Scroll.Track().MaxY(), d.previewScroll.Track().MaxY()}
+			}, func(cur, old [2]float32) {
+				sameText := d.preview == lastReflowText
+				lastReflowText = d.preview
+				if !sameText || !d.source || !d.sourceSplit || d.sourcePreviewEd == nil {
+					return
+				}
+				if d.previewScrollCenterPending || d.sourceScrollLeader != sourceScrollNone || d.sourceClickPending || d.previewClickPending {
+					return
+				}
+				// Re-align after a layout-width or window reflow (detached window,
+				// resize, splitter drag, side-by-side <-> stacked), while leaving
+				// a freshly opened split preview (oldPrevMax == 0) untouched.
+				reflowed := (old[0] > 0.5 && abs32Doc(cur[0]-old[0]) > 1.5) || (old[1] > 0.5 && cur[0] > 0.5 && abs32Doc(cur[1]-old[1]) > 1.5)
+				if !reflowed {
+					return
+				}
+				prevY, prevMax, prevVP, _, _ := d.sourcePreviewEd.ScrollMetrics()
+				if prevVP <= 0 || prevY <= 0.5 || prevMax <= 0.5 {
+					return
+				}
+				if targetSrcY, ok := a.mapPreviewScrollToSource(d, prevY); ok {
+					if abs32Doc(d.previewScroll.Y()-targetSrcY) > 1.5 {
+						d.sourceScrollSuppress = sourceScrollCode
+						d.sourceScrollSuppressY = targetSrcY
+						d.previewScroll.SetY(targetSrcY)
+					}
 				}
 			})
 
@@ -625,6 +789,7 @@ func (a *App) sourceWorkspace(d *document, pg editor.Page, width func() float32)
 					divider.Style(s.Width(7), s.Cursor(s.CursorResizeEW))
 				}
 				splitter(divider, vertical, func(delta float32) {
+					d.sourceScrollLeader = sourceScrollNone
 					total := size.Get().Width
 					if vertical {
 						total = size.Get().Height
@@ -632,10 +797,20 @@ func (a *App) sourceWorkspace(d *document, pg editor.Page, width func() float32)
 					total = max(1, total-7)
 					*value = snapSourceSplitFraction(min(float32(.75), max(float32(.25), *value+delta/total)), total)
 					sig.Set(*value)
-				}, func() { *value = .5; sig.Set(.5) })
+				}, func() {
+					d.sourceScrollLeader = sourceScrollNone
+					*value = .5
+					sig.Set(.5)
+				})
 			})
 		})
-		ui.Column().Key("source-editor-pane:"+d.viewKey()).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() { a.sourceEditorBody(d, pg) })
+		editorPane := ui.Column().Key("source-editor-pane:"+d.viewKey()).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip))
+		editorPane.OnScroll(func(ui.ScrollEvent) bool {
+			d.sourceScrollLeader = sourceScrollCode
+			d.sourceScrollSuppress = sourceScrollNone
+			return false
+		})
+		editorPane.Children(func() { a.sourceEditorBody(d, pg) })
 	})
 }
 
@@ -790,11 +965,15 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 	fontSize := max(float32(12), a.prefs.ReadingSize()-2)
 	const (
 		lineHeightMult = float32(1.65)
-		padTop         = float32(14)
-		padRight       = float32(24)
-		padBottom      = float32(40)
-		padLeft        = float32(16)
+		padTop         = sourcePadTop
+		padRight       = sourcePadRight
+		padBottom      = sourcePadBottom
+		padLeft        = sourcePadLeft
 	)
+	effectivePadBottom := func() float32 {
+		a.watchModel()
+		return a.sourcePadBottomFor(d)
+	}
 	totalLines := max(1, 1+strings.Count(d.preview, "\n"))
 	digits := max(2, len(strconv.Itoa(totalLines)))
 	gutterW := float32(digits)*8.5 + 22
@@ -860,23 +1039,145 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 		// The viewport owns scrolling so the gutter, reading position and split
 		// preview can all seek the same pixel offset. TrackScroll on a text
 		// area itself only measures the enclosing widget's overflow.
+		d.sourceScrollLeader = sourceScrollNone
+		d.sourceScrollSuppress = sourceScrollNone
+		restoreY := d.previewScroll.Y()
+		pendingRestore := !d.previewScrollCenterPending && (restoreY > 0.5 || (d.sourceSplit && d.sourcePreviewEd != nil && d.sourcePreviewEd.Scroll.Y() > 0.5))
 		viewport := ui.ScrollView().Key("source-scroll").Role(ui.RoleGroup).Label(i18n.T("Markdown 源码视口")).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).TrackScroll(d.previewScroll.Track())
+		viewport.ObserveInput(func(ev ui.InputEvent) {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				pendingRestore = false
+				if ev.Button == 0 && ev.X >= viewport.LayoutBounds().W-sourceScrollbarHitW {
+					d.sourceScrollLeader = sourceScrollCode
+					d.sourceScrollSuppress = sourceScrollNone
+				}
+			case ui.InputKeyDown:
+				pendingRestore = false
+				if ev.Key == ui.KeyPageUp || ev.Key == ui.KeyPageDown {
+					d.sourceScrollLeader = sourceScrollCode
+					d.sourceScrollSuppress = sourceScrollNone
+				}
+			}
+		})
 		viewport.Children(func() {
 			draft := ui.NewSignal(d.preview)
 			ta := ui.TextAreaBase(draft)
+			if !d.previewCaretPending && (d.sourceSelStart > 0 || d.sourceSelEnd > 0 || d.sourceCaret > 0) {
+				maxR := utf8.RuneCountInString(d.preview)
+				selA := min(max(d.sourceSelStart, 0), maxR)
+				selB := min(max(d.sourceSelEnd, 0), maxR)
+				if selA == 0 && selB == 0 && d.sourceCaret > 0 {
+					selA = min(d.sourceCaret, maxR)
+					selB = selA
+				}
+				ta.SetTextSelection(selA, selB)
+			}
 			lines := ta.TrackLines()
 			ta.ReadOnly(func() bool { a.watchModel(); return d.ed.ReadOnly }).Key("source-editor:"+d.viewKey()).
-				Style(s.NoShrink(true), s.MinWidth(0), s.Height(func() float32 { return max(size.Get().Height, lines.Get().Height()+padTop+padBottom) }), s.Font("monospace"), s.FontSize(fontSize), s.LineHeight(lineHeightMult), s.TextColor(pg.CodeText), s.Background(s.Transparent), s.BorderWidth(0), s.Padding(padTop, padRight, padBottom, padLeft)).FocusRing(false).Label(i18n.T("Markdown 源码编辑器"))
+				Style(s.NoShrink(true), s.MinWidth(0), s.Height(func() float32 {
+					lh := lines.Get().Height()
+					if lh <= 0 {
+						lh = d.sourceLines.Height()
+					}
+					return max(size.Get().Height, lh+padTop+effectivePadBottom())
+				}), s.Font("monospace"), s.FontSize(fontSize), s.LineHeight(lineHeightMult), s.TextColor(pg.CodeText), s.Background(s.Transparent), s.BorderWidth(0), s.Padding(padTop, padRight, padBottom, padLeft)).FocusRing(false).Label(i18n.T("Markdown 源码编辑器"))
 			a.glassInput(ta.Element)
+			lastLinesH := d.sourceLines.Height()
+			lastLinesText := d.preview
+			alignSourceToPreview := func() bool {
+				if !d.source || !d.sourceSplit || d.sourcePreviewEd == nil || d.previewScrollCenterPending ||
+					d.sourceScrollLeader != sourceScrollNone || d.sourceClickPending || d.previewClickPending {
+					return false
+				}
+				if d.sourceLines.Count() <= 0 || d.sourceViewportH <= 0 {
+					return false
+				}
+				prevY, prevMax, prevVP, _, _ := d.sourcePreviewEd.ScrollMetrics()
+				if prevVP <= 0 || prevY <= 0.5 || prevMax <= 0.5 {
+					return false
+				}
+				targetSrcY, ok := a.mapPreviewScrollToSource(d, prevY)
+				if !ok {
+					return false
+				}
+				if abs32Doc(d.previewScroll.Y()-targetSrcY) > 1.5 {
+					d.sourceScrollSuppress = sourceScrollCode
+					d.sourceScrollSuppressY = targetSrcY
+					d.previewScroll.SetY(targetSrcY)
+				}
+				return true
+			}
+			applyInitialRestore := func() {
+				if !d.source || d.previewScrollCenterPending || d.sourceScrollLeader != sourceScrollNone || d.sourceClickPending || d.previewClickPending {
+					return
+				}
+				if d.sourceLines.Count() <= 0 || d.sourceViewportH <= 0 {
+					return
+				}
+				if alignSourceToPreview() {
+					return
+				}
+				if restoreY > 0.5 {
+					target := restoreY
+					if maxSrc := a.sourceMaxScrollY(d); maxSrc > 0 {
+						target = min(target, maxSrc)
+					}
+					if abs32Doc(d.previewScroll.Y()-target) > 1.5 {
+						if d.sourceSplit {
+							d.sourceScrollSuppress = sourceScrollCode
+							d.sourceScrollSuppressY = target
+						}
+						d.previewScroll.SetY(target)
+					}
+				}
+			}
+			tryRestoreScroll := func() {
+				if !pendingRestore {
+					return
+				}
+				if d.previewScrollCenterPending || d.sourceScrollLeader != sourceScrollNone || d.sourceClickPending || d.previewClickPending {
+					pendingRestore = false
+					return
+				}
+				if lines.Peek().Count() <= 0 || size.Peek().Height <= 0 {
+					return
+				}
+				pendingRestore = false
+				applyInitialRestore()
+				if d.sourceSplit {
+					// Re-check once on the next frame in case the paired
+					// rendered preview finished reflowing to a new window size
+					// after this text area's initial layout pass.
+					c.After(0, func() { _ = alignSourceToPreview() })
+				}
+			}
 			ui.Watch(lines.Get, func(l, _ ui.TextLines) {
-				d.sourceLines = l
+				if l.Count() > 0 {
+					d.sourceLines = l
+				}
 				gutter.Repaint()
+				heightChanged := l.Count() > 0 && abs32Doc(l.Height()-lastLinesH) > 1.5
+				sameText := d.preview == lastLinesText
+				if l.Count() > 0 {
+					lastLinesH = l.Height()
+					lastLinesText = d.preview
+				}
+				if pendingRestore {
+					tryRestoreScroll()
+				} else if heightChanged && sameText && d.sourceSplit {
+					// Pane width changed (window resize or splitter drag) and
+					// re-wrapped source lines: keep source aligned with preview.
+					_ = alignSourceToPreview()
+				}
 				if d.previewScrollCenterPending {
 					a.modelChanged()
 				}
 			})
 			ui.Watch(func() float32 { return size.Get().Height }, func(h, _ float32) {
+				d.sourceViewportH = max(0, h)
 				d.sourceViewHeight = max(0, h-padTop-padBottom)
+				tryRestoreScroll()
 				if d.previewScrollCenterPending {
 					a.modelChanged()
 				}
@@ -895,6 +1196,7 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 					if ev.Button == 0 && ev.X < ta.LayoutBounds().W-14 {
 						d.sourceActiveSide = sourceSideCode
 						d.sourceClickPending = true
+						d.sourceScrollLeader = sourceScrollNone
 					}
 				case ui.InputText:
 					d.sourceActiveSide = sourceSideCode

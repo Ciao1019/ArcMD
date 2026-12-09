@@ -734,8 +734,9 @@ const pageTop = 48
 // pageBottom is the room left below the last block, and starterRoom the
 // more a blank document leaves for the starter.
 const (
-	pageBottom  = 140
-	starterRoom = 120
+	pageBottom       = 140
+	PageBottomMargin = pageBottom
+	starterRoom      = 120
 )
 
 // Keep exact, immutable inputs instead of JSON-encoding every paragraph on
