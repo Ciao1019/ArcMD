@@ -125,7 +125,13 @@ func arrangeNodes(sp *space.Space, dir string, nodes []*vault.Node) {
 			return strings.Compare(strings.ToLower(x.Title()), strings.ToLower(y.Title()))
 		})
 	case "modified":
-		slices.SortStableFunc(nodes, func(x, y *vault.Node) int { return y.Modified.Compare(x.Modified) })
+		// Folders first, then documents, each newest-first — same grouping as "name".
+		slices.SortStableFunc(nodes, func(x, y *vault.Node) int {
+			if x.Dir != y.Dir {
+				return b2i(y.Dir) - b2i(x.Dir)
+			}
+			return y.Modified.Compare(x.Modified)
+		})
 	default:
 		names := make([]string, len(nodes))
 		byName := make(map[string]*vault.Node, len(nodes))
