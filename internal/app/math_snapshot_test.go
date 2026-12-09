@@ -157,6 +157,13 @@ func TestMermaidSourceSnapshot(t *testing.T) {
 		tt.MoveTo(ui.Point{X: bounds.X + 4, Y: y})
 		tt.Advance(350 * time.Millisecond)
 		savePNG(t, filepath.Join(dir, "mermaid-source-open.png"), tt)
+		tt.Key(0, ui.KeyHome)
+		tt.Key(0, ui.KeyTab)
+		if !strings.Contains(leaf.Block.Text(), "\n\t") {
+			t.Fatalf("Tab did not indent the diagram source: %q", leaf.Block.Text())
+		}
+		tt.Advance(350 * time.Millisecond)
+		savePNG(t, filepath.Join(dir, "mermaid-source-indented.png"), tt)
 		return
 	}
 	t.Fatal("missing Mermaid block")
