@@ -1330,19 +1330,26 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 	if n.Dir {
 		gap = 10
 	}
-	row.Style(style.Height(rh)).Style(style.PaddingStart(float32(10 + depth*rowIndent))).Style(style.PaddingEnd(8)).
-		Style(style.Gap(gap)).Style(style.Align(style.Center)).Style(style.Cursor(style.CursorPointer)).Focusable().FocusRing(false).Label(n.Title())
+	externalTip := ""
+	if sp.IsExternal() {
+		externalTip = sp.ExternalFiles[n.Path]
+		if n.Missing {
+			externalTip = i18n.T("文件已不存在") + " · " + externalTip
+		}
+	}
+	if externalTip != "" {
+		// Keep the path description on the focusable row for assistive tech,
+		// while hosting the tooltip on a non-focusable inner row so focus on
+		// the row does not keep the path tooltip open after the pointer leaves.
+		row.Style(style.Height(rh)).Style(style.Cursor(style.CursorPointer)).Focusable().FocusRing(false).Label(n.Title()).Description(externalTip)
+	} else {
+		row.Style(style.Height(rh)).Style(style.PaddingStart(float32(10 + depth*rowIndent))).Style(style.PaddingEnd(8)).
+			Style(style.Gap(gap)).Style(style.Align(style.Center)).Style(style.Cursor(style.CursorPointer)).Focusable().FocusRing(false).Label(n.Title())
+	}
 	if n.Dir {
 		row.Role(ui.RoleTreeItem).Expanded(open).AccessSelected(highlighted)
 	} else {
 		row.Role(ui.RoleTreeItem).AccessSelected(highlighted)
-	}
-	if sp.IsExternal() {
-		tip := sp.ExternalFiles[n.Path]
-		if n.Missing {
-			tip = i18n.T("文件已不存在") + " · " + tip
-		}
-		row.Tooltip(tip)
 	}
 
 	justLanded := a.carrying == nil && live && a.dragGrab.active && !a.dragGrab.consumed && a.dragGrab.space == sp.ID && a.dragGrab.rel == n.Path
@@ -1530,7 +1537,7 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 	})
 	closed := false
 	if !settling {
-		row.Children(func() {
+		buildContent := func() {
 			if n.Dir {
 				folderGlyph(a.columnLook(sp), open, a.holdsOpen(sp, n.Path), func() bool { a.watchModel(); return sp.IsExpanded(n.Path) })
 			} else if icon := fileIcon(n.Path, n.Title(), iconSize); dim {
@@ -1623,6 +1630,18 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 			if into {
 				intoBadge()
 			}
+		}
+		row.Children(func() {
+			if externalTip != "" {
+				body := ui.Row().Key("body").Style(style.Grow(1), style.MinWidth(0), style.Height(rh)).
+					Style(style.PaddingStart(float32(10+depth*rowIndent)), style.PaddingEnd(8), style.Gap(gap), style.Align(style.Center))
+				if !renaming {
+					body.Tooltip(externalTip)
+				}
+				body.Children(buildContent)
+				return
+			}
+			buildContent()
 		})
 	}
 	if !live {
