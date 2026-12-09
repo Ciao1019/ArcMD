@@ -63,6 +63,7 @@ func (a *App) spaceIconDrag(b ui.Element, sp *space.Space, isActive func() bool)
 		}
 	}
 	ui.OnCleanup(stop)
+	a.trackDragCard(b)
 	b.OnDragOver[dragged](func(d dragged, inside bool) {
 		over.Set(inside && d.space != sp.ID)
 		if !inside || isActive() {
