@@ -2,6 +2,7 @@ package tex
 
 import (
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -68,6 +69,39 @@ func TestSymbolsAndScripts(t *testing.T) {
 		if want := op.Text == "E" || op.Text == "m" || op.Text == "c" || op.Text == "α" || op.Text == "n" || op.Text == "i"; op.Italic != want {
 			t.Errorf("%q italic %v", op.Text, op.Italic)
 		}
+	}
+}
+
+func TestPrimeShorthand(t *testing.T) {
+	for _, tc := range []struct{ shorthand, explicit string }{
+		{`P'`, `P^{\prime}`},
+		{`x', y'`, `x^{\prime}, y^{\prime}`},
+		{`f'''(x)`, `f^{\prime\prime\prime}(x)`},
+		{`x_i'`, `x_i^{\prime}`},
+		{`x'_i`, `x_i^{\prime}`},
+		{`x' '^2`, `x^{\prime\prime 2}`},
+		{`(x+y)'^{n+1}`, `(x+y)^{\prime n+1}`},
+		{`P' = K \begin{bmatrix}R & T\end{bmatrix} P_w`, `P^{\prime} = K \begin{bmatrix}R & T\end{bmatrix} P_w`},
+	} {
+		t.Run(tc.shorthand, func(t *testing.T) {
+			for _, render := range []func(string, float32, Measure) (Box, error){LayoutInline, Layout} {
+				got, err := render(tc.shorthand, 20, fixed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want, err := render(tc.explicit, 20, fixed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("%q and %q differ in layout", tc.shorthand, tc.explicit)
+				}
+			}
+		})
+	}
+	b := layout(t, `\text{don't} \prime`)
+	if len(b.Ops) != 2 || b.Ops[0].Text != "don't" || b.Ops[1].Text != "′" || b.Ops[1].Y != b.Ops[0].Y {
+		t.Fatalf("literal text and a standalone prime should stay on the baseline: %+v", b.Ops)
 	}
 }
 
@@ -349,7 +383,7 @@ func TestBoxed(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
-	for _, src := range []string{`\frac{a}`, `\boxed`, `\boxed{x`, `{a`, `a}`, `\left( x`, `\begin{matrix} a`, `x^`, `\sqrt[2`} {
+	for _, src := range []string{`\frac{a}`, `\boxed`, `\boxed{x`, `{a`, `a}`, `\left( x`, `\begin{matrix} a`, `x^`, `x'^`, `x^2'`, `\sqrt[2`} {
 		if _, err := Layout(src, 20, fixed); err == nil {
 			t.Errorf("%q laid out", src)
 		}

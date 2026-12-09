@@ -1,6 +1,9 @@
 package tex
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 type layouter struct {
 	m    Measure
@@ -453,6 +456,33 @@ func (l *layouter) xarrow(n *node, size float32) Box {
 	return out
 }
 
+// primeCorrection leaves clearance beyond an italic letter's visible shoulder.
+// Its ink can extend well past its advance (P, for example).
+func (l *layouter) primeCorrection(base, sup Box, size float32) float32 {
+	if l.m.GlyphRight == nil || len(base.Ops) == 0 || len(sup.Ops) == 0 {
+		return 0
+	}
+	if first := sup.Ops[0]; first.Text != "′" || first.X != 0 || first.Y != 0 {
+		return 0
+	}
+	last := base.Ops[len(base.Ops)-1]
+	if !last.Italic || last.Y != 0 {
+		return 0
+	}
+	glyph, n := utf8.DecodeLastRuneInString(last.Text)
+	right, ok := l.m.GlyphRight(last.Face, glyph, last.Size, last.Italic, last.Bold)
+	if !ok {
+		return 0
+	}
+	if n < len(last.Text) {
+		// A multi-letter italic run includes the advance up to its last glyph.
+		runWidth, _, _ := l.m.Text(last.Face, last.Text, last.Size, last.Italic, last.Bold)
+		lastWidth, _, _ := l.m.Text(last.Face, last.Text[len(last.Text)-n:], last.Size, last.Italic, last.Bold)
+		right += runWidth - lastWidth
+	}
+	return last.X + right + size*.04 - base.W
+}
+
 // scripts sets a superscript and a subscript beside a base.
 func (l *layouter) scripts(base Box, sup, sub *Box, size, correction float32) Box {
 	out := Box{}
@@ -483,6 +513,7 @@ func (l *layouter) scripts(base Box, sup, sub *Box, size, correction float32) Bo
 	}
 	w := float32(0)
 	if sup != nil {
+		correction = max(correction, l.primeCorrection(base, *sup, size))
 		out.place(*sup, x+correction, -up)
 		w = max(w, sup.W+correction)
 	}
