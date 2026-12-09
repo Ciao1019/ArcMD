@@ -237,6 +237,10 @@ func (a *App) sidebar(floating bool) {
 	// The strip of spaces runs edge to edge, so the sidebar's margins are
 	// its parts' own.
 	col := ui.Column().Key("sidebar").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, 0, 10, 0))
+	// Follow the card through gaps in the list and the space bar.
+	// MyGo sends drag moves only to drop targets. A gap commits no move.
+	col.OnDrop[dragged](func(dragged, ui.Point) {})
+	a.trackDragCard(col)
 	// A sideways swipe over the sidebar pages through the spaces.
 	col.OnScroll(func(ev ui.ScrollEvent) bool {
 		if a.pagerScroll(ev, c.Now()) {
@@ -375,7 +379,9 @@ func (a *App) pagerView(favShown bool) {
 		}, func(sp *space.Space) string { return sp.ID }, func(sp *space.Space) {
 			isLive := func() bool {
 				a.watchModel()
-				return sp == a.state.ActiveSpace() && !a.pager.moving()
+				// A spring-loaded destination takes the carried row as
+				// soon as its tree slides under the pointer.
+				return sp == a.state.ActiveSpace() && (!a.pager.moving() || a.carried != nil)
 			}
 			ui.Column().Key("page-"+sp.ID).Style(style.Position(style.Absolute), style.Left(func() float32 { return left(sp) }),
 				style.Top(0), style.Width(style.Percent(100)), style.Height(style.Percent(100))).Children(func() {
@@ -466,6 +472,7 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 				dragged  string
 				drop     listDrop
 				dragging bool
+				floating bool
 			}
 			tree.Children(func() {
 				ui.DynamicOn(func() window {
@@ -473,6 +480,9 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 					if live {
 						a.watchModel()
 						w.dragging = a.listDragging
+						// Restore the landed row when the floating card finishes
+						// its glide, even if the pointer hasn't moved.
+						w.floating = a.dragGrab.active || a.dragSettle.active
 						if a.carrying != nil {
 							w.dragged = a.carrying.rel
 						}
