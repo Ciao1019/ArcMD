@@ -3022,4 +3022,13 @@ var en = map[string]string{
 	"同步中…":                              "Syncing…",
 	"清除云同步关联失败。%v":                      "Couldn't remove the cloud sync link. %v",
 	"当前版本的云同步插件仅支持同步本机空间。":              "This version of Cloud Sync only supports syncing local spaces.",
+
+	// System tray & close-to-tray
+	"显示主窗口":    "Show Main Window",
+	"隐藏到托盘":    "Hide to Tray",
+	"窗口与托盘":    "Window & Tray",
+	"显示系统托盘图标": "Show system tray icon",
+	"在系统托盘常驻图标，方便快速唤出主窗口并保持本地服务在线。":           "Keep an icon in the system tray to reopen the window quickly and keep local services running.",
+	"关闭主窗口时最小化到托盘":                            "Minimize to tray when closing window",
+	"点击关闭按钮时隐藏窗口到托盘，需从托盘菜单或快捷键退出应用；关闭后将直接退出。": "Hide the main window to the tray when closed instead of quitting. Turn this off to quit on close.",
 }

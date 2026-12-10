@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -779,7 +780,35 @@ func (a *App) settingsGeneral(pal settingsLook) {
 	a.compactHeightRow(pal, "image-max-h", i18n.T("图片最大高度"), i18n.T("超出高度时折叠并支持块内滚动，可随时展开完整图片。"),
 		[]float32{0, 320, 480, 640}, &a.prefs.ImageMaxHeight, &a.imageMaxHBuf, &a.imageMaxHSynced)
 
+	if runtime.GOOS != "darwin" {
+		a.settingsTray(pal)
+	}
 	a.settingsUpdates(pal)
+}
+
+func (a *App) settingsTray(pal settingsLook) {
+	settingsSection(pal, i18n.T("窗口与托盘"), "")
+	showTray := !a.prefs.HideTrayIcon
+	settingsToggleRow(pal, "show-tray-icon", i18n.T("显示系统托盘图标"), i18n.T("在系统托盘常驻图标，方便快速唤出主窗口并保持本地服务在线。"), &showTray, func() {
+		a.prefs.HideTrayIcon = !showTray
+		a.savePrefs()
+		a.syncTray()
+	})
+	ui.DynamicOn(func() bool { a.watchModel(); return !a.prefs.HideTrayIcon }, func(visible bool) {
+		if !visible {
+			return
+		}
+		settingsDivider(pal)
+		closeToTray := a.prefs.EffectiveCloseBehavior() == prefs.CloseBehaviorTray
+		settingsToggleRow(pal, "close-to-tray", i18n.T("关闭主窗口时最小化到托盘"), i18n.T("点击关闭按钮时隐藏窗口到托盘，需从托盘菜单或快捷键退出应用；关闭后将直接退出。"), &closeToTray, func() {
+			if closeToTray {
+				a.prefs.CloseBehavior = prefs.CloseBehaviorTray
+			} else {
+				a.prefs.CloseBehavior = prefs.CloseBehaviorQuit
+			}
+			a.savePrefs()
+		})
+	})
 }
 
 func (a *App) lineEndingRow(pal settingsLook) {

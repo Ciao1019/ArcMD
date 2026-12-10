@@ -148,10 +148,11 @@ func TestAutosaveToggleAndUnsavedPrompt(t *testing.T) {
 		t.Fatalf("Cmd+S did not write Ideas.md to disk: %q", ideasDisk)
 	}
 
-	// 4. Quitting / closing on non-darwin with unsaved edits prompts and Save writes before closing.
+	// 4. Quitting on non-darwin with unsaved edits prompts and Save writes before closing.
 	caretAtEnd(a, tt)
 	tt.Type(" Save on quit.")
 	tt.Frame()
+	a.quitting = true
 	if a.closeMain(nil, "linux") {
 		t.Fatal("closeMain allowed exit with unsaved edits while NoAutosave was enabled")
 	}

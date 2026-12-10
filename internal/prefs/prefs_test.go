@@ -595,3 +595,27 @@ func TestLanguageRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestTrayAndCloseBehaviorRoundTrip(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	p, err := s.Load()
+	if err != nil || p.HideTrayIcon || p.CloseBehavior != "" || p.EffectiveCloseBehavior() != CloseBehaviorTray {
+		t.Fatalf("defaults = %+v, err=%v", p, err)
+	}
+	p.HideTrayIcon = true
+	p.CloseBehavior = CloseBehaviorQuit
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Load()
+	if err != nil || !got.HideTrayIcon || got.CloseBehavior != CloseBehaviorQuit || got.EffectiveCloseBehavior() != CloseBehaviorQuit {
+		t.Fatalf("roundtrip = %+v, err=%v", got, err)
+	}
+	if err := os.WriteFile(s.Path, []byte(`{"version":1,"closeBehavior":"invalid"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sanitized, err := s.Load()
+	if err != nil || sanitized.CloseBehavior != "" || sanitized.EffectiveCloseBehavior() != CloseBehaviorTray {
+		t.Fatalf("invalid closeBehavior = %q, err=%v", sanitized.CloseBehavior, err)
+	}
+}

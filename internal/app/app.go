@@ -109,6 +109,8 @@ type App struct {
 	startupPending      string
 	win                 *mygo.Window
 	testCaptionWindow   captionWindow
+	tray                *mygo.Tray
+	trayFailed          bool
 	quitting            bool
 	hideAfterFullScreen bool
 	store               *space.Store
@@ -596,10 +598,14 @@ func (a *App) Run() error {
 	mygo.App.OnQuitCanceled(func() {
 		a.quitting = false
 	})
+	mygo.App.OnWindowAllClosed(func() {
+		if runtime.GOOS != "darwin" && a.tray == nil {
+			mygo.App.Quit()
+		}
+	})
 	if runtime.GOOS == "darwin" {
 		// Standard macOS lifecycle: closing all windows with ⌘W or the red
 		// button leaves ArcMD running in the Dock until ⌘Q.
-		mygo.App.OnWindowAllClosed(func() {})
 		mygo.App.OnActivate(func(hasVisibleWindows bool) {
 			if !hasVisibleWindows {
 				a.showMainWindow()
@@ -698,6 +704,7 @@ func (a *App) Run() error {
 				a.hideAfterFullScreen = false
 				if !a.quitting {
 					a.win.Hide()
+					a.refreshTrayMenu()
 				}
 			}
 		})
@@ -720,10 +727,12 @@ func (a *App) Run() error {
 				event.PreventDefault()
 			}
 		})
+		a.syncTray()
 	})
 	err := mygo.App.Run()
 	a.clearStartupGuard()
 	a.stopAgentIPC()
+	a.destroyTray()
 	return err
 }
 
@@ -748,6 +757,8 @@ type mainWindow interface {
 	Show()
 	Hide()
 	Focus()
+	Restore()
+	IsMinimized() bool
 	IsFullScreen() bool
 	SetFullScreen(bool)
 }
@@ -763,23 +774,19 @@ func (a *App) showMain(w mainWindow) {
 		return
 	}
 	a.hideAfterFullScreen = false
+	if w.IsMinimized() {
+		w.Restore()
+	}
 	w.Show()
 	w.Focus()
+	a.refreshTrayMenu()
 }
 
-// closeMain flushes unsaved state when the main window is asked to close. On
-// macOS, closing the window with ⌘W or the red close button hides it so the
-// app stays running in the Dock until an explicit Quit (⌘Q).
-func (a *App) closeMain(w mainWindow, goos string) bool {
+// hideMain flushes autosaved documents and hides the main window without
+// tearing down background services (IPC, file watches, or plugins).
+func (a *App) hideMain(w mainWindow) bool {
 	if a.autosaveEnabled() {
 		if !a.flush() {
-			if w != nil {
-				a.showMain(w)
-			}
-			return false
-		}
-	} else if a.quitting || goos != "darwin" {
-		if !a.confirmLeaveDocs(a.residentDocuments(), func() { a.retryCloseMain(w, goos) }) {
 			if w != nil {
 				a.showMain(w)
 			}
@@ -791,23 +798,53 @@ func (a *App) closeMain(w mainWindow, goos string) bool {
 		a.saveState()
 	}
 	a.flushReadingPositions()
-	if goos == "darwin" && !a.quitting {
-		if w != nil {
-			if w.IsFullScreen() {
-				a.hideAfterFullScreen = true
-				w.SetFullScreen(false)
-			} else {
-				w.Hide()
-			}
+	if w != nil {
+		if w.IsFullScreen() {
+			a.hideAfterFullScreen = true
+			w.SetFullScreen(false)
+		} else {
+			w.Hide()
 		}
-		return false
 	}
+	a.refreshTrayMenu()
+	return false
+}
+
+// closeMain flushes unsaved state when the main window is asked to close. On
+// macOS, or when close-to-tray is active on Linux/Windows, closing the main
+// window hides it so the app stays running until an explicit Quit.
+func (a *App) closeMain(w mainWindow, goos string) bool {
+	if !a.quitting && a.closeToTrayFor(goos) {
+		return a.hideMain(w)
+	}
+	if a.autosaveEnabled() {
+		if !a.flush() {
+			if w != nil {
+				a.showMain(w)
+			}
+			return false
+		}
+	} else {
+		quitting := a.quitting
+		if !a.confirmLeaveDocs(a.residentDocuments(), func() { a.retryCloseMain(w, goos, quitting) }) {
+			if w != nil {
+				a.showMain(w)
+			}
+			return false
+		}
+	}
+	a.finishSpaceEdit()
+	if a.captureSplits() {
+		a.saveState()
+	}
+	a.flushReadingPositions()
 	a.cancelPDF()
 	a.cancelLongImage()
 	a.cancelDOCX()
 	a.clearDBThumbCache("")
 	a.stopAgentIPC()
 	a.closePlugins()
+	a.destroyTray()
 	return true
 }
 
@@ -2367,4 +2404,5 @@ func (a *App) applyLanguage() {
 	} else if a.win != nil {
 		mygo.App.SetLocale(locale)
 	}
+	a.refreshTrayMenu()
 }
