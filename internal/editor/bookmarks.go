@@ -745,19 +745,20 @@ func (e *Editor) paintFlash(p *ui.Painter, bounds ui.Rect) {
 	p.RepaintNext()
 }
 
-// bookmarkMarks draws the mark beside each bookmarked block, right of the
-// text column: a click takes the bookmark away. The block under the pointer
-// shows a hollow mark in the same place, which adds one, as the + and the
-// grip show left of it. They are elements beside the surface, not painted
-// on it, for their tooltips, and so that they work in a read-only page too.
-func (e *Editor) bookmarkMarks() {
+type bookmarkButton struct {
+	id, label, tip string
+	x, y           float32
+	marked         bool
+}
+
+func (e *Editor) visibleBookmarkButtons() []bookmarkButton {
 	b := &e.bookmarks
 	if b.toggle == nil {
 		b.ghost = ""
-		return
+		return nil
 	}
 	if len(b.marks) == 0 && e.hoverID == "" && b.ghost == "" {
-		return
+		return nil
 	}
 
 	x := e.width - e.rightPadding + 12
@@ -765,6 +766,7 @@ func (e *Editor) bookmarkMarks() {
 	winTop := scrollY - 1200
 	winBottom := scrollY + max(e.viewport, 900) + 64
 	hs, he := e.visibleHandleRange(winTop, winBottom)
+	var buttons []bookmarkButton
 	for hi := hs; hi < he; hi++ {
 		h := *e.indexedHandle(hi)
 		_, marked := b.marks[h.id]
@@ -788,37 +790,57 @@ func (e *Editor) bookmarkMarks() {
 				markX = max(markX, d.rect.X+d.rect.W+12)
 			}
 		}
-		label, tip, icon := i18n.T("移除书签"), e.bookmarkTip(i18n.T("书签 · 点击移除")), iconBookmarkFilled
-		color := style.Palette.Accent.Alpha(.75)
+		label, tip := i18n.T("移除书签"), e.bookmarkTip(i18n.T("书签 · 点击移除"))
 		if !marked {
-			label, tip, icon = i18n.T("添加书签"), e.bookmarkTip(i18n.T("添加书签")), iconBookmark
-			color = style.Palette.Text.Alpha(.3)
+			label, tip = i18n.T("添加书签"), e.bookmarkTip(i18n.T("添加书签"))
 		}
-		mark := ui.ButtonBase().Key("bookmark-mark:"+id).Style(style.Position(style.Absolute), style.Left(markX), style.Top(top), style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Style(style.Width(bookmarkMark), style.Height(bookmarkMark)).
-			Label(label).Tooltip(tip).KeepFocus()
+		buttons = append(buttons, bookmarkButton{id: id, label: label, tip: tip, x: markX, y: top, marked: marked})
+	}
+	return buttons
+}
+
+// Keep each margin button mounted across layout refreshes so a release in
+// a later frame still reaches the button that received the press.
+func (e *Editor) bookmarkMarks(layoutUpdate, bookmarkScroll *ui.Signal[uint64]) {
+	ui.ForStore(func() []bookmarkButton {
+		layoutUpdate.Get()
+		bookmarkScroll.Get()
+		return e.visibleBookmarkButtons()
+	}, func(b bookmarkButton) string { return b.id }, func(button *ui.Store[bookmarkButton]) {
+		id := button.Peek().id
+		mark := ui.ButtonBase().Key("bookmark-mark:"+id).KeepFocus().
+			Label(func() string { return button.Get().label }).Tooltip(func() string { return button.Get().tip }).
+			Style(style.Position(style.Absolute), style.Left(func() float32 { return button.Get().x }), style.Top(func() float32 { return button.Get().y }),
+				style.Width(bookmarkMark), style.Height(bookmarkMark), style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer))
 		markHover := hoverSignal(mark)
 		mark.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.06))))
 		ui.Effect(func() {
-			if !marked {
-				if markHover.Get() {
-					b.ghost = id
-				} else if b.ghost == id {
-					b.ghost = ""
-				}
+			if markHover.Get() {
+				e.bookmarks.ghost = id
+			} else if e.bookmarks.ghost == id {
+				e.bookmarks.ghost = ""
 			}
 		})
 		mark.Children(func() {
-			ui.Icon(icon).Style(style.FontSize(14), style.TextColor(func() style.Color {
+			ui.Icon(func() *ui.SVG {
+				if button.Get().marked {
+					return iconBookmarkFilled
+				}
+				return iconBookmark
+			}).Style(style.FontSize(14), style.TextColor(func() style.Color {
 				if markHover.Get() {
 					return style.Palette.Accent
 				}
-				return color
+				if button.Get().marked {
+					return style.Palette.Accent.Alpha(.75)
+				}
+				return style.Palette.Text.Alpha(.3)
 			}))
 		})
 		mark.OnClick(func() {
-			b.toggle(id)
+			e.bookmarks.toggle(id)
 		})
-	}
+	})
 }
 
 // bookmarkTip is a mark's tooltip, with the key that does the same.

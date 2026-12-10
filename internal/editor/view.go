@@ -1679,20 +1679,7 @@ func View(e *Editor, o Options) ui.Element {
 				})
 				e.noteSectionControls(&o, layoutUpdate)
 				e.mountDatabaseControls(&o, layoutUpdate, gripItems)
-				ui.DynamicOn(func() [2]uint64 {
-					rev := layoutUpdate.Get()
-					bmRev := bookmarkScroll.Get()
-					b := &e.bookmarks
-					if b.toggle == nil || (len(b.marks) == 0 && e.hoverID == "" && b.ghost == "") {
-						b.ghost = ""
-						return [2]uint64{}
-					}
-					return [2]uint64{rev, bmRev}
-				}, func(v [2]uint64) {
-					if v[0] != 0 {
-						e.bookmarkMarks()
-					}
-				})
+				e.bookmarkMarks(layoutUpdate, bookmarkScroll)
 				if o.Footer != nil {
 					footer := ui.Column().Key("page-footer").Style(s.Position(s.Absolute),
 						s.Left(func() float32 { layoutUpdate.Get(); return e.padding }),

@@ -392,10 +392,10 @@ func TestBookmarkHoverToAdd(t *testing.T) {
 	if !ok {
 		t.Fatal("hovering a block shows no hollow mark")
 	}
-	tt.MoveTo(ui.Point{X: mark.X + mark.W/2, Y: mark.Y + mark.H/2})
-	tt.Frame()
-	tt.ClickAt(ui.Point{X: mark.X + mark.W/2, Y: mark.Y + mark.H/2})
-	tt.Frame()
+	tt.MoveTo(mark.Center())
+	// A native pointer press and release can arrive in separate frames.
+	tt.PressButton(mark.Center(), 0, 1)
+	tt.ReleaseButton(mark.Center(), 0)
 	if a.state.BookmarkIndex(a.doc.space.ID, "Hover.arcmd", ids[2]) < 0 {
 		t.Fatalf("the hollow mark added no bookmark: %+v", a.state.Bookmarks)
 	}
@@ -412,8 +412,8 @@ func TestBookmarkHoverToAdd(t *testing.T) {
 	if !ok {
 		t.Fatal("a read-only page shows no mark")
 	}
-	tt.ClickAt(ui.Point{X: solid.X + solid.W/2, Y: solid.Y + solid.H/2})
-	tt.Frame()
+	tt.PressButton(solid.Center(), 0, 1)
+	tt.ReleaseButton(solid.Center(), 0)
 	if len(a.state.Bookmarks) != 0 {
 		t.Fatalf("a read-only page kept the bookmark: %+v", a.state.Bookmarks)
 	}
