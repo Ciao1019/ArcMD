@@ -891,11 +891,8 @@ func (a *App) ctlDocCreate(raw []byte) (any, error) {
 		}
 		if !existed {
 			var tmplDoc *model.Document
-			for _, t := range a.spaceTemplates(sp) {
-				if templates.IsDailyTemplate(t.Name) {
-					tmplDoc, _ = readTemplate(sp, t)
-					break
-				}
+			if t, ok := templates.FindDaily(a.spaceTemplates(sp)); ok {
+				tmplDoc, _ = readTemplate(sp, t)
 			}
 			initial := editor.ExportMarkdown(templates.Daily(tmplDoc, now))
 			if strings.TrimSpace(p.Content) != "" {

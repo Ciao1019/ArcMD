@@ -72,6 +72,9 @@ func TestTraditionalInterface(t *testing.T) {
 	if !i18n.Traditional() || !hasHant || hasHans {
 		t.Fatal("the interface shows Traditional Chinese", tt.Texts())
 	}
+	if _, ok := tt.AccessNamed("調整側邊欄寬度"); !ok {
+		t.Fatal("the sidebar resize handle should follow the interface language")
+	}
 	saved, _ := (prefs.Store{Path: a.prefStore.Path}).Load()
 	if saved.Language != "zh-Hant" {
 		t.Fatal("kept", saved.Language)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
+	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -100,6 +101,16 @@ func TestTableRenderAndBrowse(t *testing.T) {
 	// Default footer displays total count "共 3 条".
 	if !tt.HasText("共 3 条") {
 		t.Fatalf("expected row count badge in header, got texts=%v", tt.Texts())
+	}
+}
+
+func TestTraditionalTableRecordCount(t *testing.T) {
+	lang := i18n.Language()
+	t.Cleanup(func() { i18n.SetLanguage(lang) })
+	i18n.SetLanguage("zh-Hant")
+	_, tt, _, _, _ := makeTester(t, buildTestStore(t))
+	if !tt.HasText("3 筆資料") {
+		t.Fatalf("table record count is missing: %v", tt.Texts())
 	}
 }
 

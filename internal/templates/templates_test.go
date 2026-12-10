@@ -98,3 +98,18 @@ func TestDailyFolderByLanguage(t *testing.T) {
 		t.Error("FindDaily", tpl, ok)
 	}
 }
+
+func TestFindDailyPrefersInterfaceLanguage(t *testing.T) {
+	english, traditional := English, Traditional
+	t.Cleanup(func() { English, Traditional = english, traditional })
+	list := []Template{{Name: "daily"}, {Name: "日記"}, {Name: "日记"}}
+	for _, tc := range []struct {
+		english, traditional bool
+		want                 string
+	}{{false, false, "日记"}, {false, true, "日記"}, {true, false, "daily"}} {
+		English, Traditional = tc.english, tc.traditional
+		if got, ok := FindDaily(list); !ok || got.Name != tc.want {
+			t.Errorf("daily template for %s = %q, want %q", Folder(), got.Name, tc.want)
+		}
+	}
+}

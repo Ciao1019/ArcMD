@@ -579,11 +579,8 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 		clipChunk := strings.TrimSpace(p.Content)
 		if !existed {
 			var tmplDoc *model.Document
-			for _, t := range a.spaceTemplates(sp) {
-				if templates.IsDailyTemplate(t.Name) {
-					tmplDoc, _ = readTemplate(sp, t)
-					break
-				}
+			if t, ok := templates.FindDaily(a.spaceTemplates(sp)); ok {
+				tmplDoc, _ = readTemplate(sp, t)
 			}
 			initial := editor.ExportMarkdown(templates.Daily(tmplDoc, now))
 			if clipChunk != "" {
