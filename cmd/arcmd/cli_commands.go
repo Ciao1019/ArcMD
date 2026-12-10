@@ -1451,6 +1451,28 @@ func handlePluginInstall(ctx cliExecContext) int {
 	return 0
 }
 
+func handlePluginUpdate(ctx cliExecContext) int {
+	params := map[string]any{}
+	if id := strings.TrimSpace(ctx.kv.get("id")); id != "" {
+		params["id"] = id
+	}
+	if ctx.kv.flag("check") {
+		params["check"] = true
+	}
+	res, live, code := execControlAction(ctx, "plugin.update", params)
+	if code != 0 {
+		return code
+	}
+	if ctx.kv.JSON {
+		return writeControlJSON(ctx, res, live)
+	}
+	formatPluginUpdateOutput(ctx.stdout, res)
+	if intVal(normalizeMap(res), "failedCount") > 0 {
+		return 1
+	}
+	return 0
+}
+
 func handlePluginUninstall(ctx cliExecContext) int {
 	id := strings.TrimSpace(ctx.kv.get("id"))
 	if id == "" {
@@ -2527,6 +2549,23 @@ func buildCLIRegistry() []CommandSpec {
 			Examples:    []string{`arcmd plugin:install source="dev.arcmd.image-host"`, `arcmd plugin:install source="./my-plugin.zip"`},
 			NoSpaceHint: true,
 			Handler:     handlePluginInstall,
+		},
+		{
+			Name:     "plugin:update",
+			Category: "Plugins",
+			Summary:  "Check for or install updates for installed catalog plugins",
+			Usage:    "plugin:update [id=<plugin-id>] [check] [json]",
+			Params: []ParamSpec{
+				{Name: "id", Aliases: []string{"name"}, ValueHint: "<plugin-id>", Complete: "plugin", Description: "Optional plugin ID (default: all installed plugins)"},
+			},
+			Flags: []FlagSpec{
+				{Name: "check", Description: "Only check for available updates without installing"},
+				{Name: "json", Description: "Output structured JSON"},
+			},
+			Positional:  []string{"id"},
+			Examples:    []string{`arcmd plugin:update`, `arcmd plugin:update check`, `arcmd plugin:update id="dev.arcmd.cloud-sync"`},
+			NoSpaceHint: true,
+			Handler:     handlePluginUpdate,
 		},
 		{
 			Name:     "plugin:uninstall",

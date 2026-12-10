@@ -1258,6 +1258,11 @@ func (a *App) settingsUpdates(pal settingsLook) {
 		a.toggleAutoUpdate()
 	})
 	settingsDivider(pal)
+	autoPlugins := a.prefs.AutoUpdatePlugins
+	settingsToggleRow(pal, "auto-update-plugins", i18n.T("自动更新官方插件"), i18n.T("开启后将在后台检查官方目录并自动更新无新增权限的已安装插件；若版本新增权限仍会提示确认。"), &autoPlugins, func() {
+		a.toggleAutoUpdatePlugins()
+	})
+	settingsDivider(pal)
 	ui.Row().Key("check").Style(style.Padding(14, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2.5)).Children(func() {
 			ui.Text(i18n.T("当前版本 ")+Version).Style(style.FontSize(13.5), style.FontWeight(500), style.TextColor(pal.text))

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -798,6 +799,76 @@ func TestAgentCtlPluginsLifecycle(t *testing.T) {
 	}
 	if catRes.(map[string]any)["id"] != man.ID || liveApp.findInstalledPlugin(man.ID) == nil {
 		t.Fatalf("expected live App to reload installed catalog plugin, got %+v", catRes)
+	}
+
+	// 7. Check and apply plugin updates via plugin.update while preserving disabled state.
+	if _, err := liveApp.handleControl(ControlRequest{Action: "plugin.disable", Params: func() []byte { b, _ := json.Marshal(map[string]any{"id": man.ID}); return b }()}); err != nil {
+		t.Fatal(err)
+	}
+	manV2 := man
+	manV2.Version = "1.2.4"
+	manV2.Permissions = append(slices.Clone(man.Permissions), plugin.PermSecrets)
+	manV2Bytes, _ := json.Marshal(manV2)
+	var v2Buf bytes.Buffer
+	zw2 := zip.NewWriter(&v2Buf)
+	w2a, _ := zw2.Create("arcmd-plugin.json")
+	_, _ = w2a.Write(manV2Bytes)
+	w2b, _ := zw2.Create("plugin.wasm")
+	_, _ = w2b.Write([]byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00})
+	_ = zw2.Close()
+	zipV2Bytes := v2Buf.Bytes()
+	sumV2 := sha256.Sum256(zipV2Bytes)
+	shaV2Hex := hex.EncodeToString(sumV2[:])
+
+	var srv2 *httptest.Server
+	srv2 = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/index.json":
+			idx := plugin.Index{
+				Version: 1,
+				Plugins: []plugin.Listing{{
+					ID:          manV2.ID,
+					Name:        manV2.Name,
+					Version:     manV2.Version,
+					Description: manV2.Description,
+					Permissions: manV2.Permissions,
+					Download:    srv2.URL + "/pkg-v2.zip",
+					SHA256:      shaV2Hex,
+				}},
+			}
+			_ = json.NewEncoder(w).Encode(idx)
+		case "/pkg-v2.zip":
+			_, _ = w.Write(zipV2Bytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv2.Close()
+	liveApp.pluginsUI.httpClient = srv2.Client()
+	liveApp.pluginsUI.registryURL = srv2.URL + "/index.json"
+
+	chkRaw, _ := json.Marshal(map[string]any{"check": true})
+	chkRes, err := liveApp.handleControl(ControlRequest{Action: "plugin.update", Params: chkRaw})
+	if err != nil {
+		t.Fatalf("plugin.update check failed: %v", err)
+	}
+	chkMap := chkRes.(map[string]any)
+	if chkMap["updatesAvailable"] != 1 || chkMap["updatedCount"] != 0 {
+		t.Fatalf("unexpected plugin.update check summary: %+v", chkMap)
+	}
+
+	updRaw, _ := json.Marshal(map[string]any{"id": man.ID})
+	updRes, err := liveApp.handleControl(ControlRequest{Action: "plugin.update", Params: updRaw})
+	if err != nil {
+		t.Fatalf("plugin.update failed: %v", err)
+	}
+	updMap := updRes.(map[string]any)
+	if updMap["updatedCount"] != 1 {
+		t.Fatalf("expected updatedCount=1, got %+v", updMap)
+	}
+	updatedPlug := liveApp.findInstalledPlugin(man.ID)
+	if updatedPlug == nil || updatedPlug.Manifest.Version != "1.2.4" || updatedPlug.Enabled {
+		t.Fatalf("expected live App plugin at 1.2.4 preserving disabled state, got %+v", updatedPlug)
 	}
 }
 

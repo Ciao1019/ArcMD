@@ -122,6 +122,10 @@ type Prefs struct {
 	// a check finds one. When false (default), ArcMD notifies the user first
 	// and downloads only after they confirm in the update dialog.
 	AutoDownloadUpdate bool `json:"autoDownloadUpdate,omitempty"`
+	// AutoUpdatePlugins checks the official plugin catalog in the background
+	// and automatically installs newer versions of installed plugins that do
+	// not request additional permissions.
+	AutoUpdatePlugins bool `json:"autoUpdatePlugins,omitempty"`
 	// PendingUpdate is the version ArcMD restarted to install; the launch
 	// that runs it says ArcMD was updated, then clears it.
 	PendingUpdate string `json:"pendingUpdate,omitempty"`
