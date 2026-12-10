@@ -752,6 +752,23 @@ func (e *Engine) Enter(soft bool) {
 	if e.enterMath(leaf) || e.enterCodeFence(leaf) || e.enterMermaidExit(leaf) || e.enterRawExit(leaf) || e.enterPipeTable(leaf) {
 		return
 	}
+	if e.Anchor == e.Caret && leaf.Block.Kind == "paragraph" && leaf.Start == leaf.End && leaf.Owner != leaf.Block.ID && leaf.Index+1 == len(*leaf.Parent) {
+		if quote := enclosingQuote(e.BlockByID(leaf.Owner), leaf.Parent); quote != nil {
+			// Enter on the final empty line continues writing outside the quote.
+			e.Edit(func() {
+				parent, i := e.find(quote.ID)
+				quote.Children = quote.Children[:leaf.Index]
+				leaf.Block.Indent = quote.Indent
+				if len(quote.Children) == 0 {
+					(*parent)[i] = leaf.Block
+				} else {
+					*parent = slices.Insert(*parent, i+1, leaf.Block)
+				}
+				e.FocusBlock(leaf.Block.ID)
+			})
+			return
+		}
+	}
 	if (leaf.Block.Kind == "image" || isWhiteboardBlockLang(leaf.Block)) && leaf.Parent != nil {
 		e.Edit(func() {
 			next := NewBlock("paragraph", "")
@@ -822,6 +839,18 @@ func (e *Engine) Enter(soft bool) {
 		return
 	}
 	e.Replace(a, z, "\n")
+}
+
+func enclosingQuote(owner *Block, children *[]*Block) *Block {
+	if owner.Kind == "blockquote" && &owner.Children == children {
+		return owner
+	}
+	for _, child := range owner.Children {
+		if q := enclosingQuote(child, children); q != nil {
+			return q
+		}
+	}
+	return nil
 }
 
 // OpenToggle gives the toggle id an empty line of content, indented under

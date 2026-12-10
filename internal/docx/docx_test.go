@@ -1238,6 +1238,25 @@ func TestLexCodeNewlineNormalizationAndOrderedRestarts(t *testing.T) {
 	_ = runMacOSTextutil(t, data)
 }
 
+func TestBlockquoteKeepsListInBorderedCell(t *testing.T) {
+	doc := document.New()
+	doc.Blocks = []*document.Block{{ID: "quote", Kind: "blockquote", Children: []*document.Block{
+		document.NewBlock("paragraph", "Intro"),
+		document.NewBlock("numbered", "First option"),
+		document.NewBlock("numbered", "Second option"),
+	}}, document.NewBlock("paragraph", "After")}
+	data, err := Export(doc, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	xml := string(validateDOCXArchive(t, data)["word/document.xml"])
+	table, after, ok := strings.Cut(xml, "</w:tbl>")
+	if !ok || !strings.Contains(table, `<w:left w:val="single"`) || strings.Count(table, "<w:numPr>") != 2 ||
+		!strings.Contains(table, "Intro") || !strings.Contains(table, "Second option") || !strings.Contains(after, "After") {
+		t.Fatalf("quoted list was not contained in one bordered cell: %s", xml)
+	}
+}
+
 func TestEastAsiaLanguage(t *testing.T) {
 	doc := document.New()
 	doc.Blocks = []*document.Block{document.NewBlock("paragraph", "繁體中文")}
