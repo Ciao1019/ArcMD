@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"iter"
 	"sort"
 	"strings"
 	"time"
@@ -15,7 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Bookmarks mark top-level blocks the reader wants to come back to. The
+// Bookmarks mark reading positions in the document. The
 // host keeps them (Options.Bookmarks, ToggleBookmark, LabelBookmark); the
 // page shows a mark in its right margin beside each, the outline lists them
 // below the headings, and RevealBlock scrolls to one and flashes it.
@@ -137,15 +138,62 @@ func BlockExcerpt(b *document.Block) string {
 	return i18n.T("空白段落")
 }
 
-// BookmarkTarget is the top-level block a bookmark at the caret marks.
+// BookmarkBlocks yields reading positions in document order. A quote shares
+// one margin line while its paragraphs and list items keep their own bookmarks.
+func BookmarkBlocks(blocks []*document.Block) iter.Seq[*document.Block] {
+	return func(yield func(*document.Block) bool) {
+		var walk func([]*document.Block) bool
+		walk = func(blocks []*document.Block) bool {
+			for _, b := range blocks {
+				if b.Kind == "blockquote" {
+					if !walk(b.Children) {
+						return false
+					}
+				} else if !yield(b) {
+					return false
+				}
+			}
+			return true
+		}
+		walk(blocks)
+	}
+}
+
+func firstBookmarkLeaf(b *document.Block) *document.Block {
+	for len(b.Children) > 0 {
+		b = b.Children[0]
+	}
+	return b
+}
+
+func firstBookmarkBlock(b *document.Block) *document.Block {
+	for b.Kind == "blockquote" {
+		b = b.Children[0]
+	}
+	return b
+}
+
+// BookmarkTarget is the block a bookmark at the caret marks.
 func (e *Editor) BookmarkTarget() *document.Block {
 	e.sync()
 	if len(e.blocks.ids) > 0 {
 		if b := e.blockByID(e.blocks.ids[0]); b != nil {
-			return b
+			return firstBookmarkBlock(b)
 		}
 	}
-	return e.blockByID(e.Engine.LeafAt(e.Caret).Owner)
+	leaf := e.Engine.LeafAt(e.Caret)
+	owner := e.blockByID(leaf.Owner)
+	if owner != nil && owner.Kind == "blockquote" {
+		if leaf.Parent == &owner.Children {
+			return leaf.Block
+		}
+		for b := range BookmarkBlocks(owner.Children) {
+			if blockContainsID(b, leaf.Block.ID) {
+				return b
+			}
+		}
+	}
+	return owner
 }
 
 // CaretBlock is the index among the top-level blocks of the caret's.
@@ -159,15 +207,17 @@ func (e *Editor) CaretBlock() int {
 	return 0
 }
 
-// RevealBlock puts the caret at the start of the top-level block, unfolds
+// RevealBlock puts the caret at the start of the block, unfolds
 // what hides it, scrolls to it and lights it up for a moment.
 func (e *Editor) RevealBlock(id string) {
 	defer e.invalidate()
-	if e.blockByID(id) == nil {
+	block := e.blockByID(id)
+	if block == nil {
 		return
 	}
+	leaf := firstBookmarkLeaf(block)
 	e.Engine.Reveal(id)
-	e.Engine.FocusBlock(id)
+	e.Engine.FocusBlock(leaf.ID)
 	e.sync()
 	e.bookmarks.reveal = id
 	e.bookmarks.quiet = false
@@ -603,6 +653,14 @@ func (e *Editor) revealPending() {
 		return
 	}
 	hi, ok := e.handleIDs[id]
+	if !ok && !quiet {
+		if r, found := e.blockSpan(id); found {
+			e.jumpTo(id, r.Y)
+			b.flash, b.flashAt = id, c.Now()
+			e.updateAfter(0)
+			return
+		}
+	}
 	if !ok && quiet {
 		// Hidden under a folded heading or toggle: scroll to the nearest preceding visible block.
 		hi, ok = e.visibleHandleIndex(id)
@@ -704,6 +762,16 @@ func (e *Editor) blockSpan(id string) (ui.Rect, bool) {
 		}
 		return ui.Rect{X: bx - 8, Y: h.top - 4, W: bw + 16, H: bottom - h.top}, true
 	}
+	if b := e.blockByID(id); b != nil {
+		if i, ok := e.rowIDs[firstBookmarkLeaf(b).ID]; ok {
+			if r := e.indexedRow(i); r.quoteItem != nil && r.quoteItem.ID == id {
+				if d, found := e.tableDecoration(id); found {
+					return d.rect, true
+				}
+				return r.rect, true
+			}
+		}
+	}
 	return ui.Rect{}, false
 }
 
@@ -751,6 +819,20 @@ type bookmarkButton struct {
 	marked         bool
 }
 
+func (e *Editor) hoveredBookmarkID() string {
+	if e.bookmarks.toggle != nil {
+		if b := e.blockByID(e.hoverID); b != nil && b.Kind == "blockquote" {
+			if i := e.rowSpace.nearest(e.pointer); i >= 0 {
+				if r := &e.rows[i]; r.leaf.Owner == b.ID && r.quoteItem != nil {
+					return r.quoteItem.ID
+				}
+			}
+			return ""
+		}
+	}
+	return e.hoverID
+}
+
 func (e *Editor) visibleBookmarkButtons() []bookmarkButton {
 	b := &e.bookmarks
 	if b.toggle == nil {
@@ -766,27 +848,28 @@ func (e *Editor) visibleBookmarkButtons() []bookmarkButton {
 	winTop := scrollY - 1200
 	winBottom := scrollY + max(e.viewport, 900) + 64
 	hs, he := e.visibleHandleRange(winTop, winBottom)
+	hoverID := e.hoveredBookmarkID()
 	var buttons []bookmarkButton
-	for hi := hs; hi < he; hi++ {
-		h := *e.indexedHandle(hi)
-		_, marked := b.marks[h.id]
+	add := func(block *document.Block, handleY, blockTop float32) {
+		id := block.ID
+		_, marked := b.marks[id]
 		// The hollow mark stays while the pointer is on it, though the
 		// pointer has left the block for the margin.
-		hover := !marked && e.dragID == "" && (h.id == e.hoverID || h.id == b.ghost)
+		hover := !marked && e.dragID == "" && (id == hoverID || id == b.ghost)
 		if !marked && !hover {
-			continue
+			return
 		}
-		if h.rect.Y+bookmarkMark < scrollY-600 || h.rect.Y > scrollY+e.viewport+600 {
-			continue
+		if handleY+bookmarkMark < scrollY-600 || handleY > scrollY+e.viewport+600 {
+			return
 		}
-		id := h.id
-		top := h.rect.Y + 2
+		top := handleY + 2
 		markX := x
-		if blk := e.blockByID(id); blk != nil && blk.Kind == "table" {
+		if block.Kind == "table" {
 			// A table's handle sits by its column bar; the mark goes by its
 			// first row.
-			top = h.top + 32
+			top = blockTop + 32
 			if d, ok := e.tableDecoration(id); ok {
+				top = d.rect.Y + 10
 				markX = max(markX, d.rect.X+d.rect.W+12)
 			}
 		}
@@ -795,6 +878,27 @@ func (e *Editor) visibleBookmarkButtons() []bookmarkButton {
 			label, tip = i18n.T("添加书签"), e.bookmarkTip(i18n.T("添加书签"))
 		}
 		buttons = append(buttons, bookmarkButton{id: id, label: label, tip: tip, x: markX, y: top, marked: marked})
+	}
+	for hi := hs; hi < he; hi++ {
+		h := e.indexedHandle(hi)
+		block := e.blockByID(h.id)
+		if block == nil {
+			continue
+		}
+		if block.Kind != "blockquote" {
+			add(block, h.rect.Y, h.top)
+			continue
+		}
+		bottom := scrollY + e.viewport + 600
+		if hi+1 < len(e.handles) {
+			bottom = min(bottom, e.indexedHandle(hi+1).top)
+		}
+		for i := range e.rowSpace.between(max(h.top, scrollY-600), bottom) {
+			r := e.indexedRow(i)
+			if r.leaf.Owner == block.ID && r.quoteItem != nil && r.leaf.Block.ID == firstBookmarkLeaf(r.quoteItem).ID {
+				add(r.quoteItem, e.blockHandleY(r.rect.Y, *r), r.rect.Y)
+			}
+		}
 	}
 	return buttons
 }
@@ -861,7 +965,7 @@ func (e *Editor) bookmarkSection() {
 		return
 	}
 	var blocks []*document.Block
-	for _, block := range e.Doc.Blocks {
+	for block := range BookmarkBlocks(e.Doc.Blocks) {
 		if _, ok := b.marks[block.ID]; ok {
 			blocks = append(blocks, block)
 		}

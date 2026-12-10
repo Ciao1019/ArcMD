@@ -194,7 +194,7 @@ func (e *Editor) hasBookmarks() bool {
 	if len(e.bookmarks.marks) == 0 || e.bookmarks.toggle == nil {
 		return false
 	}
-	for _, b := range e.Doc.Blocks {
+	for b := range BookmarkBlocks(e.Doc.Blocks) {
 		if _, ok := e.bookmarks.marks[b.ID]; ok {
 			return true
 		}

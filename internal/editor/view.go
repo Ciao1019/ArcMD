@@ -438,6 +438,7 @@ type row struct {
 	// size is the font size, which sizes the row's hand-drawn marks.
 	size        float32
 	tableHeader bool
+	quoteItem   *document.Block
 	// emptyColumn uses its outline as the hint, keeping the writing area clear.
 	emptyColumn bool
 	// Math geometry is relative to rect, so moving preceding paragraphs
@@ -1334,7 +1335,7 @@ func View(e *Editor, o Options) ui.Element {
 				var lastCursor s.CursorShape
 				hasCursor := false
 				updatePointer := func(px, py float32) bool {
-					prevHoverID := e.hoverID
+					prevBookmark := e.hoveredBookmarkID()
 					prevHeaderShown := !e.ReadOnly && e.headerShown()
 					prevCoverHover := !e.ReadOnly && !e.header.moving && e.hovered(e.header.coverRect, 0)
 					inside := surface.Bounds().Contains(ui.Point{X: surface.Bounds().X + px, Y: surface.Bounds().Y + py})
@@ -1389,7 +1390,7 @@ func View(e *Editor, o Options) ui.Element {
 					curCoverHover := !e.ReadOnly && !e.header.moving && e.hovered(e.header.coverRect, 0)
 					return prevHeaderShown != curHeaderShown ||
 						prevCoverHover != curCoverHover ||
-						(e.bookmarks.toggle != nil && prevHoverID != e.hoverID) ||
+						(e.bookmarks.toggle != nil && prevBookmark != e.hoveredBookmarkID()) ||
 						(o.PreviewWiki != nil && (e.wikiHover.open || e.wikiHover.name != "" || (inside && e.wikiAtPoint(px, py) != "")))
 				}
 				services := c
@@ -2340,6 +2341,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 	cellTop := float32(0)
 	virtualize := !forceShape && e.shouldVirtualize()
 	inColumns := false
+	var quoteItem *document.Block
 	var winTop, winBottom float32
 	var caretID, anchorID, revealID, caretOwner, anchorOwner, revealOwner string
 	if virtualize {
@@ -2356,6 +2358,25 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 			x += indent
 			w -= indent
 		}
+		if b.Kind == "blockquote" {
+			outerCounters, _ := document.AdvanceListCounters(b, counters)
+			outerItem := quoteItem
+			counters = nil
+			inset := 14 * e.zoomFactor()
+			var height float32
+			for _, child := range b.Children {
+				if hidden[child.ID] == "" {
+					if outerItem == nil || outerItem == b {
+						quoteItem = child
+					}
+					height += blockLayout(child, x+inset, y+height, max(24, w-inset))
+				}
+			}
+			e.decorations = append(e.decorations, decoration{kind: "quote", id: b.ID, ownerID: b.ID,
+				rect: ui.Rect{X: x, Y: y, W: w, H: max(0, height-8*e.zoomFactor())}})
+			counters, quoteItem = outerCounters, outerItem
+			return height
+		}
 		if b.Kind == "columns" {
 			prev := inColumns
 			inColumns = true
@@ -2366,7 +2387,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		if b.Kind == "table" {
 			tableActive := virtualize && (b.ID == e.dragID || b.ID == caretOwner || b.ID == anchorOwner || b.ID == revealOwner)
 			counters = nil
-			return e.layoutTable(b, x, y, w, virtualize && !tableActive && !inColumns, winTop, winBottom, leafOf, &cellTop, &header, blockLayout)
+			return e.layoutTable(b, x, y, w, virtualize && !tableActive && !inColumns && quoteItem == nil, winTop, winBottom, leafOf, &cellTop, &header, blockLayout)
 		}
 		m := e.blockMetrics(b, w, header)
 		font := m.font
@@ -2422,7 +2443,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 				if ok {
 					delete(e.cache, b.ID)
 				}
-				row := row{leafRevision: e.Revision(), leaf: leaf, rect: ui.Rect{X: x, Y: y, W: w, H: total}, x: x + left, y: y + top, number: number, size: font.Size, tableHeader: header}
+				row := row{leafRevision: e.Revision(), leaf: leaf, rect: ui.Rect{X: x, Y: y, W: w, H: total}, x: x + left, y: y + top, number: number, size: font.Size, tableHeader: header, quoteItem: quoteItem}
 				if b.Kind == "math" {
 					row.mathHidden = true
 				} else if isMermaidBlock(b) {
@@ -2482,7 +2503,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		}
 		_, h = laid.Size()
 		h = max(h, font.Size*font.LineHeight)
-		row := row{leafRevision: e.Revision(), leaf: leaf, layout: laid, rect: ui.Rect{X: x, Y: y, W: w}, x: x + left, y: y + top, number: number, size: font.Size, tableHeader: header}
+		row := row{leafRevision: e.Revision(), leaf: leaf, layout: laid, rect: ui.Rect{X: x, Y: y, W: w}, x: x + left, y: y + top, number: number, size: font.Size, tableHeader: header, quoteItem: quoteItem}
 		if laid != nil && laid.hasImages {
 			e.hasLayoutImages = true
 		}
@@ -2994,7 +3015,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				}
 				e.paintAnnotations(p, shiftedBounds, r, true)
 				textColor := t.Text
-				if r.leaf.Block.Kind == "image" && e.imageCaptionID != r.leaf.Block.ID {
+				if r.quoteItem != nil || r.leaf.Block.Kind == "image" && e.imageCaptionID != r.leaf.Block.ID {
 					textColor = e.page.Caption
 				} else if r.leaf.Block.Kind == "raw" && isHTMLCommentBlock(r.leaf.Block.Text()) {
 					textColor = e.page.Caption
@@ -3814,7 +3835,7 @@ func blockLabel(b *document.Block) string {
 		return i18n.T("代码块")
 	case "cell":
 		return i18n.T("表格")
-	case "quote":
+	case "quote", "blockquote":
 		return i18n.T("引用")
 	case "task":
 		return i18n.T("任务")

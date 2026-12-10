@@ -33,6 +33,22 @@ func TestHeadingNumberingFormatMigration(t *testing.T) {
 	}
 }
 
+func TestBlockquoteFormatMigration(t *testing.T) {
+	const structured = `{"id":"q","kind":"blockquote","children":[{"id":"n","kind":"numbered"}]}`
+	doc, err := Decode(`{"format":"arcmd","version":12,"blocks":[{"id":"q","kind":"quote","runs":[{"text":"old"}]}]}`)
+	if err != nil || doc.Version != CurrentVersion || doc.PlainText() != "old" {
+		t.Fatalf("legacy quote failed to migrate: %v", err)
+	}
+	if _, err := Decode(`{"format":"arcmd","version":12,"blocks":[` + structured + `]}`); err == nil {
+		t.Fatal("accepted a structured quote in a document that predates it")
+	}
+	for _, b := range []string{`{"id":"q","kind":"blockquote"}`, `{"id":"q","kind":"blockquote","runs":[{"text":"lost"}],"children":[{"id":"p","kind":"paragraph"}]}`} {
+		if _, err := Decode(fmt.Sprintf(`{"format":"arcmd","version":%d,"blocks":[%s]}`, CurrentVersion, b)); err == nil {
+			t.Fatalf("accepted malformed quote %s", b)
+		}
+	}
+}
+
 func TestDecodeRejectsMalformedTableCells(t *testing.T) {
 	for version := 1; version <= CurrentVersion; version++ {
 		for _, cells := range []string{

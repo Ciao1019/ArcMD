@@ -1166,7 +1166,8 @@ func (e *Editor) blockMenu(surface ui.Element) {
 						}
 						glassMenuSeparator(pal)
 						if e.bookmarks.toggle != nil {
-							_, marked := e.bookmarks.marks[id]
+							bookmarkID := firstBookmarkBlock(b).ID
+							_, marked := e.bookmarks.marks[bookmarkID]
 							bmIcon := iconBookmark
 							bmTint := mygostyle.Color{}
 							label := i18n.T("添加书签")
@@ -1177,7 +1178,7 @@ func (e *Editor) blockMenu(surface ui.Element) {
 							}
 							hover(e.glassMenuRow("bm-bookmark", bmIcon, bmTint, label, e.bookmarks.key, glassRowOpts{}, pal), "").OnClick(func() {
 								toggle := e.bookmarks.toggle
-								act(func() { toggle(id) })()
+								act(func() { toggle(bookmarkID) })()
 							})
 						}
 						hover(e.glassMenuRow("bm-add", iconSquarePlus, mygostyle.Color{}, i18n.T("在下方添加"), "", glassRowOpts{}, pal), "").OnClick(func() {
