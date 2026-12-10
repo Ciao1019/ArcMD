@@ -301,14 +301,15 @@ func (a *App) sidebar(floating bool) {
 			}
 			body.Children(func() {
 				if favShown {
-					gridHeight := ui.AnimateTo(func() float32 {
+					grid := ui.NewMemo(func() favoriteGrid {
 						a.watchModel()
 						slots := len(a.state.Favorites)
 						if drop := a.favDrop; drop != nil && drop.from < 0 {
 							slots++
 						}
-						return a.gridOf(slots).h
-					}, listAnim)
+						return a.gridOf(slots)
+					})
+					gridHeight := ui.AnimateTo(func() float32 { return grid.Get().h }, listAnim)
 					type gridState struct {
 						revision uint64
 						doc      *document
@@ -332,7 +333,7 @@ func (a *App) sidebar(floating bool) {
 							k.drop = *a.favDrop
 						}
 						return k
-					}, func(k gridState) { a.favorites(k.over, gridHeight) })
+					}, func(k gridState) { a.favorites(k.over, grid, gridHeight) })
 				} else {
 					a.favStripOver = false
 				}

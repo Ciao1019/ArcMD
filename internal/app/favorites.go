@@ -83,11 +83,11 @@ func (a *App) gridOf(n int) favoriteGrid {
 	return g
 }
 
-// frame is where the slot i goes, on a half DIP as Arc puts each tile.
-func (g favoriteGrid) frame(i int) (x, y float32) {
+// position is where the slot i goes, on a half DIP as Arc puts each tile.
+func (g favoriteGrid) position(i int) ui.Point {
 	r, col := i/g.cols, i%g.cols
-	x = float32(int(float32(col)*(g.tileW+favoriteGap)*2+0.5)) / 2
-	return x, float32(r) * (favoriteTileH + favoriteGap)
+	x := float32(int(float32(col)*(g.tileW+favoriteGap)*2+0.5)) / 2
+	return ui.Point{X: x, Y: float32(r) * (favoriteTileH + favoriteGap)}
 }
 
 // slotAt is the slot a tile dragged to (x, y) would land in: the one under
@@ -123,7 +123,7 @@ func (a *App) acceptsFavoriteDrop(d dragged) bool {
 // favorites builds the favorites: the grid and the strip under it, or the
 // card standing for none. When forceStrip is true (dragging a document over
 // the top bar while favorites are hidden), the drop strip opens immediately.
-func (a *App) favorites(forceStrip bool, height *ui.Animated) {
+func (a *App) favorites(forceStrip bool, grid *ui.Memo[favoriteGrid], height *ui.Animated) {
 	favs := a.state.Favorites
 	drop := a.favDrop
 	if len(favs) == 0 && !a.state.FavoritesHintDismissed {
@@ -138,11 +138,6 @@ func (a *App) favorites(forceStrip bool, height *ui.Animated) {
 			resting = append(resting, i)
 		}
 	}
-	slots := len(resting)
-	if drop != nil {
-		slots++
-	}
-	g := a.gridOf(slots)
 	col := ui.Column().Key("favorites").Style(s.Padding(0, 10, 0, 10))
 	a.tourMark("favorites", col)
 	col.Children(func() {
@@ -159,13 +154,13 @@ func (a *App) favorites(forceStrip bool, height *ui.Animated) {
 				if drop != nil && k >= drop.slot {
 					slot = k + 1
 				}
-				if a.favoriteTile(i, favs[i], g, slot, false) {
+				if a.favoriteTile(i, favs[i], grid, slot, false) {
 					dragging = true
 				}
 			}
 			if drop != nil && drop.from >= 0 && drop.from < len(favs) {
 				// The favorite dragged waits, hidden, in the open slot.
-				if a.favoriteTile(drop.from, favs[drop.from], g, drop.slot, true) {
+				if a.favoriteTile(drop.from, favs[drop.from], grid, drop.slot, true) {
 					dragging = true
 				}
 			}
@@ -233,10 +228,10 @@ func (a *App) favoritesDrag(box ui.Element, resting []int) {
 	})
 }
 
-// favoriteTile is the tile of the favorite at index i in slot of the grid
-// g; hidden, it is the favorite being dragged, waiting in the open slot.
+// favoriteTile shows the favorite at index i in the given grid slot.
+// A hidden tile is the favorite being dragged, waiting in the open slot.
 // It reports whether the tile is being dragged.
-func (a *App) favoriteTile(i int, f space.Favorite, g favoriteGrid, slot int, hidden bool) bool {
+func (a *App) favoriteTile(i int, f space.Favorite, grid *ui.Memo[favoriteGrid], slot int, hidden bool) bool {
 	c := ui.Current()
 	t := spaceTheme(a.baseTheme(c), a.look)
 	sp := a.state.Get(f.Space)
@@ -246,8 +241,12 @@ func (a *App) favoriteTile(i int, f space.Favorite, g favoriteGrid, slot int, hi
 		tip = title + " · " + sp.Name
 	}
 	open := !a.updates.whatsNewOpen && a.doc != nil && a.doc.space == sp && a.doc.rel == f.Path
-	x, y := g.frame(slot)
-	tile := ui.Box().Key("favorite:"+f.Space+"/"+f.Path).Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Radius(favoriteCorner), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), ui.Animate(&ui.Transition{Animation: favoriteSlide, Position: true, Size: true})).Style(s.Width(g.tileW), s.Height(favoriteTileH)).
+	position := func() ui.Point { return grid.Get().position(slot) }
+	width := func() float32 { return grid.Get().tileW }
+	tile := ui.Box().Key("favorite:"+f.Space+"/"+f.Path).Style(s.Position(s.Absolute),
+		s.Left(func() float32 { return position().X }), s.Top(func() float32 { return position().Y }),
+		s.Width(width), s.Height(favoriteTileH), s.Radius(favoriteCorner), s.Align(s.Center), s.Justify(s.Center),
+		s.Cursor(s.CursorPointer), ui.Animate(&ui.Transition{Animation: favoriteSlide, Position: true, Size: true})).
 		Focusable().Role(ui.RoleButton).
 		Label(title).Tooltip(tip).AccessSelected(open).Drag(favoriteDrag{i})
 
@@ -282,9 +281,9 @@ func (a *App) favoriteTile(i int, f space.Favorite, g favoriteGrid, slot int, hi
 			fileIcon(f.Path, title, favoriteIcon)
 			return
 		}
-		ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(2), s.Padding(0, 5, 0, 5), s.MaxWidth(g.tileW)).Children(func() {
+		ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(2), s.Padding(0, 5, 0, 5), s.MaxWidth(width)).Children(func() {
 			fileIcon(f.Path, title, 16)
-			ui.Text(docName(title)).Style(s.FontSize(10), s.TextColor(s.Palette.Text.Alpha(0.76)), s.SingleLine(true), s.MaxWidth(max(12, g.tileW-10)))
+			ui.Text(docName(title)).Style(s.FontSize(10), s.TextColor(s.Palette.Text.Alpha(0.76)), s.SingleLine(true), s.MaxWidth(func() float32 { return max(12, width()-10) }))
 		})
 	})
 	if sp != nil && a.renameSpace == sp.ID && a.renaming == f.Path {

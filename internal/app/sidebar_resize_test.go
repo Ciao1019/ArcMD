@@ -304,6 +304,73 @@ func TestWideSidebarDelaysAutoUnfold(t *testing.T) {
 	}
 }
 
+func TestSidebarResizeReflowsFavoriteTiles(t *testing.T) {
+	a, tt := newTestApp(t)
+	sp := a.state.ActiveSpace()
+	a.state.Favorites = nil
+	for _, name := range []string{"First", "Second", "Third", "Fourth"} {
+		rel := name + ".md"
+		if err := vault.Write(sp.Root, rel, "# "+name+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		a.state.ToggleFavorite(sp.ID, rel)
+	}
+	a.refreshTree()
+	tt.Frame()
+	tile := func(name string) ui.Rect {
+		t.Helper()
+		info, ok := tt.AccessByRole(ui.RoleButton, name)
+		if !ok {
+			t.Fatalf("favorite %q is missing", name)
+		}
+		return info.Bounds
+	}
+	if tile("Fourth").Y <= tile("First").Y {
+		t.Fatal("four favorites should start on two rows")
+	}
+
+	h, ok := tt.Find("调整侧边栏宽度")
+	if !ok {
+		t.Fatal("resize handle is missing")
+	}
+	start := ui.Point{X: h.X + h.W/2, Y: h.Y + h.H/2}
+	end := ui.Point{X: start.X + 130, Y: start.Y}
+	tt.Press(start, 0)
+	tt.MoveTo(end)
+	tt.Advance(slide)
+	tt.Frame()
+	first, fourth := tile("First"), tile("Fourth")
+	if !nearWidth(first.Y, fourth.Y) || !nearWidth(fourth.X+fourth.W, end.X-10) {
+		t.Fatalf("four favorites should fill one row during the drag: first=%+v fourth=%+v", first, fourth)
+	}
+	tt.Release(end)
+	tt.ClickAt(ui.Point{X: fourth.X + fourth.W - 6, Y: fourth.Y + fourth.H/2})
+	tt.Frame()
+	if a.doc == nil || a.doc.rel != "Fourth.md" {
+		t.Fatal("clicking the last tile at its new position did not open Fourth.md")
+	}
+}
+
+func TestSidebarClampedClickPreservesPreferredWidth(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.setSidebarWidth(prefs.MaxSidebarWidth)
+	tt.Resize(900, 760)
+	tt.Advance(slide)
+	tt.Frame()
+	h, ok := tt.Find("调整侧边栏宽度")
+	if !ok || !nearWidth(h.X+h.W/2, 900-sidebarMinDocWidth) {
+		t.Fatalf("expected the resize handle at the window limit, got %+v", h)
+	}
+	tt.ClickAt(ui.Point{X: h.X + h.W/2, Y: h.Y + h.H/2})
+	tt.Key(0, ui.KeyRight)
+	tt.Resize(1200, 760)
+	tt.Advance(slide)
+	tt.Frame()
+	if got := sidebarEdge(t, tt); !nearWidth(got, prefs.MaxSidebarWidth) {
+		t.Fatalf("a click or a nudge against the limit replaced the saved width: got %v, want %v", got, prefs.MaxSidebarWidth)
+	}
+}
+
 func TestSidebarResizeSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the sidebar resize")
 	a, tt := newTestApp(t)
