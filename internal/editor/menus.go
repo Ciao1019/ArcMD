@@ -72,6 +72,7 @@ var insertions = []insertion{
 	{name: "PDF 文档", kind: "pdf", search: "pdf document paper slide wendang wd", icon: iconFileDoc, tint: "orange", category: "media"},
 	{name: "EPUB 电子书", kind: "epub", search: "epub book ebook dianzishu dzs yuedu", icon: iconBookOpen, tint: "teal", category: "media"},
 	{name: "HTML 文档", kind: "html", search: "html htm web page wangye wy", icon: iconFileCode, tint: "blue", category: "media"},
+	{name: "知识卡片", kind: "card", search: "card knowledge zhishikapian zskp kapian kp", icon: iconLayers, tint: "indigo", category: "media"},
 	{name: "表格", kind: "table", search: "table biaoge bg", icon: iconTable, tint: "teal"},
 	{name: "折叠块", kind: "toggle", search: "toggle details fold collapse zhediekuai zdk zhedie", icon: iconToggle, tint: "indigo"},
 	{name: "分栏", kind: "columns", search: "columns grid fenlan fl shuanglan", icon: iconColumns, tint: "indigo"},
@@ -119,6 +120,7 @@ var (
 			{kind: "pdf"},
 			{kind: "epub"},
 			{kind: "html"},
+			{kind: "card"},
 		},
 		"diagrams": {
 			{kind: "mermaid-flow"},
@@ -196,6 +198,8 @@ func (e *Editor) slashItemAvailable(it insertion) bool {
 		return e.listDatabases != nil
 	case "db-new":
 		return e.createDatabase != nil
+	case "card":
+		return e.pickCard != nil
 	default:
 		return true
 	}
@@ -1336,6 +1340,9 @@ func (e *Editor) selectionBar(surface ui.Element) {
 	last, _, _ := e.BoundsForRange(ui.TextInputRange{Start: sel.End, End: sel.End})
 	bounds := surface.Bounds()
 	width, height := float32(422), float32(42)
+	if e.createCard != nil {
+		width += 30
+	}
 
 	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
 	x := max(8, min(bounds.X+first.X-12, windowW-width-12))
@@ -1443,6 +1450,14 @@ func (e *Editor) selectionBar(surface ui.Element) {
 			clearBtn.OnClick(func() {
 				e.ClearFormatting()
 			})
+			if e.createCard != nil {
+				cardBtn := markButton(e.page, "float:card", iconLayers, i18n.T("创建知识卡片"), false).Label(i18n.T("创建知识卡片"))
+				cardBtn.OnClick(func() {
+					selText := e.SelectedText()
+					blkID := e.Engine.LeafAt(e.Caret).Block.ID
+					e.createCard(selText, "", blkID)
+				})
+			}
 		})
 		if e.annotatePanel {
 			y := selectionTop()

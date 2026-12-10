@@ -1341,6 +1341,15 @@ func (e *Editor) imageControls(options *Options) {
 						o.SaveImageAs(src)
 					})
 				}
+				if o.CreateCard != nil && src != "" {
+					capText := ""
+					if blk != nil {
+						capText = strings.TrimSpace(blk.Text())
+					}
+					GlassMenuItem(m, iconLayers, i18n.T("创建知识卡片")).OnClick(func() {
+						o.CreateCard(capText, src, id)
+					})
+				}
 			}
 
 			// 3. Edit & replace.

@@ -1700,7 +1700,11 @@ func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live b
 		activeViewID = a.doc.dbView.ActiveViewID()
 	}
 
-	ui.Column().Key("db-views:" + sp.ID + "/" + n.Path).Style(style.Gap(1)).Children(func() {
+	col := ui.Column().Key("db-views:" + sp.ID + "/" + n.Path).Style(style.Gap(1))
+	if a.sidebarRowMatchEnabled(live, false) {
+		col.Style(ui.Animate(&ui.Transition{Match: sidebarRowMatch{sp.ID, "db-views", n.Path}, Animation: listAnim, Position: true}))
+	}
+	col.Children(func() {
 		for _, v := range views {
 			vw := v
 			chosen := isDocActive && activeViewID == vw.ID

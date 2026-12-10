@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/agentmcp"
+	"github.com/Ciao1019/ArcMD/internal/cards"
 	"github.com/Ciao1019/ArcMD/internal/clipper"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -104,6 +105,14 @@ type App struct {
 	// bookmarkGen counts changes to the bookmarks, which documents resolve
 	// again (bookmarks.go).
 	bookmarkGen uint64
+
+	// Knowledge cards index, modal/picker state, and virtual image holders (cards.go).
+	cardIndex   *cards.Index
+	cardGen     uint64
+	cardUI      cardLibraryState
+	cardModal   cardModalState
+	cardPicker  cardPickerState
+	cardImgDocs map[string]*document
 
 	cfg                 Config
 	startupPending      string
@@ -244,6 +253,8 @@ type App struct {
 	dividerY     float32
 	rows         []rowFrame
 	slot         slotState
+	dragOffset   ui.Point // press within the sidebar row, after its indent
+	dragPose     *ui.Signal[dragCardPose]
 	dragGrab     dragGrab
 	dragSettle   dragSettle
 	fileDrop     fileDropState
@@ -1962,6 +1973,7 @@ func (a *App) movedImpl(sp *space.Space, from, to string, refreshTree, relinkSec
 	a.followOpen(sp.ID, from, sp.ID, to)
 	a.followSplitPaths(sp.ID, from, sp.ID, to)
 	a.followDatabaseRecordMove(sp, from, to)
+	a.followCardSourceMove(sp, from, to)
 	a.saveState()
 	if refreshTree {
 		a.refreshTree()
@@ -2242,6 +2254,16 @@ func (a *App) trash(rel string) {
 		a.notify("将 %s 移到废纸篓失败。%v", path.Base(rel), err)
 		return
 	}
+	a.forgetRemovedFile(sp, rel)
+	a.invalidateConflictsCache()
+	a.saveState()
+	a.refreshTree()
+	if ok {
+		a.offerUndo(i18n.T("已移到废纸篓"), path.Base(rel), func() { a.restoreDeleted(kept) })
+	}
+}
+
+func (a *App) forgetRemovedFile(sp *space.Space, rel string) {
 	for _, d := range a.residentDocuments() {
 		if d.space == sp && within(d.rel, rel) {
 			a.replaceReferences(d, nil)
@@ -2251,12 +2273,6 @@ func (a *App) trash(rel string) {
 	a.forgetCopied(sp.ID, rel)
 	a.state.Forget(sp.ID, rel)
 	a.forgetReadingPositions(sp.ID, rel)
-	a.invalidateConflictsCache()
-	a.saveState()
-	a.refreshTree()
-	if ok {
-		a.offerUndo(i18n.T("已移到废纸篓"), path.Base(rel), func() { a.restoreDeleted(kept) })
-	}
 }
 
 // revealInFinder shows the file or folder at rel of the active space in

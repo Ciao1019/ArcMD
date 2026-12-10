@@ -40,7 +40,9 @@ type parsedMarkdown struct {
 // semantic HTML extensions) to the native document tree. The original text is
 // retained in ImportSource so unedited blocks preserve their author formatting.
 func ImportMarkdown(source string) *document.Document {
-	return parseMarkdownSourceMode(source, false, false).doc
+	doc := parseMarkdownSource(source).doc
+	doc.RestoreLegacyChapterHeadings()
+	return doc
 }
 
 // ExtractMarkdownText extracts plain block text and the page icon for search
@@ -80,7 +82,9 @@ func parseMarkdownSource(source string) parsedMarkdown {
 }
 
 func parseMarkdownWithSpans(source string) parsedMarkdown {
-	return parseMarkdownSourceMode(source, false, true)
+	parsed := parseMarkdownSourceMode(source, false, true)
+	parsed.doc.RestoreLegacyChapterHeadings()
+	return parsed
 }
 
 func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsedMarkdown {

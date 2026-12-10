@@ -65,6 +65,16 @@ func (b Bin) Add(space, spaceName, root, rel string, now time.Time) (Item, error
 // directory assetsRel alongside rel when non-empty (instead of only checking
 // sibling <stem>.assets).
 func (b Bin) AddWithAssets(space, spaceName, root, rel, assetsRel string, now time.Time) (Item, error) {
+	return b.add(space, spaceName, root, rel, assetsRel, now, true)
+}
+
+// AddFile backs up only the file when its attachments remain in the space,
+// as when merging several documents into one that still uses their images.
+func (b Bin) AddFile(space, spaceName, root, rel string, now time.Time) (Item, error) {
+	return b.add(space, spaceName, root, rel, "", now, false)
+}
+
+func (b Bin) add(space, spaceName, root, rel, assetsRel string, now time.Time, withAssets bool) (Item, error) {
 	src, err := vault.Resolve(root, rel)
 	if err != nil {
 		return Item{}, err
@@ -75,7 +85,7 @@ func (b Bin) AddWithAssets(space, spaceName, root, rel, assetsRel string, now ti
 	}
 	total := size(src)
 	var assetsSrc, storedAssetsRel string
-	if !info.IsDir() {
+	if withAssets && !info.IsDir() {
 		if cleanAssets := strings.TrimSpace(filepath.ToSlash(assetsRel)); cleanAssets != "" {
 			cleanAssets = path.Clean(cleanAssets)
 			afull, rErr := vault.Resolve(root, cleanAssets)

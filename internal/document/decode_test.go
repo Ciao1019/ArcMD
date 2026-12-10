@@ -92,3 +92,21 @@ func FuzzDecode(f *testing.F) {
 		}
 	})
 }
+
+func TestDecodeLegacyChapterPreservesBlockID(t *testing.T) {
+	doc := New()
+	marker := NewBlock("raw", `<!-- arcmd:chapter {"id":"old","level":1,"title":"Section"} -->`)
+	doc.Blocks = []*Block{marker, NewBlock("paragraph", "Body")}
+	raw, err := doc.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := decoded.Blocks[0]
+	if b.Kind != "heading" || b.Level != 1 || b.Text() != "Section" || b.ID != marker.ID {
+		t.Fatalf("legacy block after reopening: %+v", b)
+	}
+}
