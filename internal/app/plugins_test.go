@@ -2014,6 +2014,102 @@ func TestPluginUpdateCheckAndManualUpdate(t *testing.T) {
 	}
 }
 
+func TestPluginUpdateAllReviewsEachPackage(t *testing.T) {
+	a, tt := libraryApp(t)
+	var releases []string
+	for _, name := range []string{"Alpha", "Beta"} {
+		m := plugin.Manifest{ID: "dev.example." + strings.ToLower(name), Name: name, Version: "1.0.0", Runtime: plugin.RuntimeWASM, Main: "plugin.wasm"}
+		raw, _ := json.Marshal(m)
+		_, archive, sum := buildMockPluginZip(t, string(raw))
+		if _, err := a.plugins.InstallArchive(archive, plugin.Listing{ID: m.ID, Version: m.Version, SHA256: sum}); err != nil {
+			t.Fatal(err)
+		}
+		m.Version = "2.0.0"
+		m.Permissions = []plugin.Permission{plugin.PermUIPanel, plugin.PermDocumentRead}
+		raw, _ = json.Marshal(m)
+		releases = append(releases, string(raw))
+	}
+	srv := newMockPluginRegistry(t, "", releases...)
+	a.pluginsUI.sync = true
+	a.pluginsUI.registryURL, a.pluginsUI.httpClient = srv.URL+"/index.json", srv.Client()
+	a.reloadPlugins()
+	a.openPlugins()
+	settle(tt)
+	// The catalog summary for Beta omits one permission from the package.
+	for i := range a.pluginsUI.remoteCatalog {
+		if a.pluginsUI.remoteCatalog[i].ID == "dev.example.beta" {
+			a.pluginsUI.remoteCatalog[i].Permissions = []plugin.Permission{plugin.PermUIPanel}
+		}
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
+	}
+	click("全部更新")
+	if st := a.pluginsUI.install; st.manifest == nil || st.manifest.Name != "Alpha" {
+		t.Fatal("missing first confirmation")
+	}
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	if st := a.pluginsUI.install; st.manifest == nil || st.manifest.Name != "Beta" || tt.HasText(pluginPermissionLabel(plugin.PermDocumentRead)) {
+		t.Fatal("second confirmation did not show the catalog permissions")
+	}
+	click("下载并更新")
+	if !tt.HasText(pluginPermissionLabel(plugin.PermDocumentRead)) || !tt.HasText("确认更新") {
+		t.Fatalf("verified package permissions were not displayed: %q", tt.Texts())
+	}
+	if os.Getenv("ARCMD_SNAPSHOT") != "" {
+		saveSnapshotPNG(t, filepath.Join(snapshotDir(t, ""), "plugin-verified-update.png"), tt)
+	}
+	for _, id := range []string{"dev.example.alpha", "dev.example.beta"} {
+		if got := a.findInstalledPlugin(id).Manifest.Version; got != "1.0.0" {
+			t.Fatalf("%s installed before confirmation: %s", id, got)
+		}
+	}
+	click("确认更新")
+	if a.findInstalledPlugin("dev.example.beta").Manifest.Version != "2.0.0" || a.findInstalledPlugin("dev.example.alpha").Manifest.Version != "1.0.0" {
+		t.Fatal("the decision was applied to the wrong plugin")
+	}
+}
+
+func TestPluginUpdateHonorsChangesDuringDownload(t *testing.T) {
+	a, tt := libraryApp(t)
+	v2 := strings.Replace(testCloudSyncManifestJSON, `"0.1.0"`, `"0.2.3"`, 1)
+	srv := newMockPluginRegistry(t, "", v2)
+	man, archive, sum := buildMockPluginZip(t, testCloudSyncManifestJSON)
+	if _, err := a.plugins.InstallArchive(archive, plugin.Listing{ID: man.ID, Version: man.Version, SHA256: sum}); err != nil {
+		t.Fatal(err)
+	}
+	a.pluginsUI.registryURL, a.pluginsUI.httpClient = srv.URL+"/index.json", srv.Client()
+	a.reloadPlugins()
+	a.openPlugins()
+	settle(tt)
+	listing, ok := a.availablePluginUpdate(a.findInstalledPlugin(man.ID))
+	if !ok {
+		t.Fatal("missing catalog update")
+	}
+	a.search.async = true
+	a.pluginsUI.sync = false
+	done := make(chan func(), 1)
+	a.runAsync = func(f func()) { done <- f }
+	a.prefs.AutoUpdatePlugins = true
+	a.applyCatalogPluginUpdate(listing, true)
+	a.prefs.AutoUpdatePlugins = false
+	(<-done)()
+	if got := a.findInstalledPlugin(man.ID).Manifest.Version; got != man.Version {
+		t.Fatal("disabling automatic updates during download still installed the package")
+	}
+	a.applyCatalogPluginUpdate(listing, false)
+	a.pluginRunState(man.ID).busy = true
+	(<-done)()
+	if got := a.findInstalledPlugin(man.ID).Manifest.Version; got != man.Version {
+		t.Fatal("a plugin that started running during download was replaced")
+	}
+}
+
 func TestPluginAutoUpdatePreferenceAndBackgroundCheck(t *testing.T) {
 	a, tt := libraryApp(t)
 	if a.prefs.AutoUpdatePlugins {

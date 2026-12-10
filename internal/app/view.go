@@ -11,6 +11,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -193,7 +194,12 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.imageExportView()
 	a.docxExportView()
 	a.modalView(func() bool { return a.pluginsUI.settings.open }, a.pluginSettingsView)
-	a.modalView(func() bool { return a.pluginsUI.install.open }, a.pluginInstallConfirmView)
+	modelView(a, func() *plugin.Manifest {
+		if a.pluginsUI.install.open {
+			return a.pluginsUI.install.manifest
+		}
+		return nil
+	}, a.pluginInstallConfirmView)
 	a.modalView(func() bool { return a.pluginsUI.sheet.open }, a.pluginMarkdownView)
 	a.modalView(func() bool { return a.gitChanges.open }, a.gitChangesView)
 	a.modalView(func() bool { return a.mergeUI.open }, a.mergeView)

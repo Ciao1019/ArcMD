@@ -147,7 +147,7 @@ type SettingCondition struct {
 
 var (
 	idPattern      = regexp.MustCompile(`^[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z0-9-]+$`)
-	versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`)
+	versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
 	localID        = regexp.MustCompile(`^[a-z0-9][a-z0-9-_.]*$`)
 	settingID      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-_.]*$`)
 )

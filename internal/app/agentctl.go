@@ -183,8 +183,6 @@ func (a *App) handleControl(req ControlRequest) (any, error) {
 		return a.ctlPluginSetEnabled(req.Params, false)
 	case "plugin.install":
 		return a.ctlPluginInstall(req.Params)
-	case "plugin.update":
-		return a.ctlPluginUpdate(req.Params)
 	case "plugin.uninstall":
 		return a.ctlPluginUninstall(req.Params)
 	case "doc.active":

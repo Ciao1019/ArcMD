@@ -23,6 +23,27 @@ func newTestCLIConfig(t *testing.T) app.Config {
 	}
 }
 
+func TestPluginUpdateExitStatus(t *testing.T) {
+	for _, tc := range []struct {
+		failed, pending, code int
+	}{{0, 0, 0}, {1, 0, 1}, {0, 1, 1}} {
+		for _, asJSON := range []bool{false, true} {
+			var out bytes.Buffer
+			ctx := cliExecContext{stdout: &out, kv: &kvArgs{JSON: asJSON}}
+			summary := map[string]any{"failedCount": tc.failed, "confirmationCount": tc.pending}
+			if got := writePluginUpdateResult(ctx, summary, true); got != tc.code {
+				t.Fatalf("json=%v, result=%v: exit %d, want %d", asJSON, summary, got, tc.code)
+			}
+			if asJSON {
+				var reply app.ControlResponse
+				if err := json.Unmarshal(out.Bytes(), &reply); err != nil || reply.OK != (tc.code == 0) || reply.Result == nil {
+					t.Fatalf("unexpected JSON reply: %s", &out)
+				}
+			}
+		}
+	}
+}
+
 func TestDispatchCLIDesktopFallbackAndHelpVersion(t *testing.T) {
 	cfg := newTestCLIConfig(t)
 
