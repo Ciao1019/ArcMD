@@ -294,7 +294,7 @@ func (a *App) windowView(w *docWindow) {
 			ui.DynamicOn(func() winDocState {
 				pres := a.pagePresentation(w.doc)
 				var width float32
-				if pres.doc != nil && (pres.doc.isMDZ() || pres.doc.isDatabase() || pres.source || pres.mapView != nil) {
+				if pres.doc != nil && (pres.doc.isMDZ() || pres.doc.isDatabase() || pres.mapView != nil) {
 					width = c.Size().Get().Width
 				}
 				return winDocState{pres, width, paperTheme.Get().Dark}
@@ -328,7 +328,7 @@ func (a *App) windowView(w *docWindow) {
 					return
 				}
 				if d.source {
-					a.sourceView(d, state.w)
+					a.sourceView(d, c.Size().Peek().Width)
 					return
 				}
 				a.documentMapWorkspace(d, state.w)

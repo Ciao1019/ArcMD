@@ -490,6 +490,7 @@ func (e *Editor) layoutTable(b *document.Block, x, y, w float32, canDefer bool, 
 	top := y
 	cols := len(b.Children[0].Children)
 	var widths []float32
+	var tStamp runsStamp
 	if len(b.Widths) == cols {
 		widths = make([]float32, cols)
 		sum := float32(0)
@@ -505,8 +506,15 @@ func (e *Editor) layoutTable(b *document.Block, x, y, w float32, canDefer bool, 
 			}
 			widths[i] = w * v / sum
 		}
+		if canDefer || e.shouldVirtualize() {
+			tStamp = tableStamp(b)
+		}
 	} else {
-		widths = distributeTableWidths(e.cachedTableNaturalWidths(b, padX), w)
+		cw := e.cachedTableNaturalWidths(b, padX)
+		widths = distributeTableWidths(cw, w)
+		if canDefer || e.shouldVirtualize() {
+			tStamp = cw.stamp
+		}
 	}
 	colEdges := []float32{x}
 	for _, cw := range widths {
@@ -514,11 +522,6 @@ func (e *Editor) layoutTable(b *document.Block, x, y, w float32, canDefer bool, 
 	}
 	covered := document.CoveredCells(b)
 	nrows := len(b.Children)
-
-	var tStamp runsStamp
-	if canDefer || e.shouldVirtualize() {
-		tStamp = tableStamp(b)
-	}
 	if canDefer {
 		estInner := e.estimateTableInnerHeight(b, w, widths, cols, tStamp)
 		estTotal := estInner + 44
@@ -699,7 +702,7 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 		}
 		if b.Kind == "math" {
 			m.font.Size, m.font.LineHeight = 14.4*z, 22.0/14.4
-			m.left, m.right = mathPaddingX, mathPaddingX
+			m.left, m.right = mathSourcePadX, mathSourcePadX
 		}
 	case "quote":
 		m.left, m.top, m.bottom, m.gap = 14*z, 0, 8*z, 8*z
@@ -849,7 +852,7 @@ func (e *Editor) shapeBlock(b *document.Block, key shapeStyle, shapeWidth float3
 	if key.align == "right" {
 		align = mygostyle.End
 	}
-	if b.Kind == "math" || b.Kind == "image" {
+	if b.Kind == "image" {
 		align = mygostyle.Center
 	}
 	layoutWidth := shapeWidth
@@ -1322,7 +1325,7 @@ func (e *Editor) materializeRows(targets []int, theme *ui.Theme) int {
 	if len(targets) == 0 || theme == nil {
 		return 0
 	}
-	anchor := e.resizeAnchor()
+	anchor := e.materializeAnchor()
 	if e.cache == nil {
 		e.cache = make(map[string]cachedShape)
 	}

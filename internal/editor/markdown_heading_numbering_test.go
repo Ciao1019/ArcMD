@@ -79,10 +79,13 @@ func TestHeadingNumberingOnlyEditPreservesBodyBytes(t *testing.T) {
 		}
 	}
 
-	for _, src := range []string{"\n\n\n# Title\n\n\n", "\n\n", "## Section\n\n"} {
+	for _, src := range []string{"\n\n\n# Title\n\n\n", "\n\n", "## Section\n\n", "\r\n# Title\r\n", "\r\n\r\n"} {
 		doc := ImportMarkdown(src)
 		doc.HeadingNumbering = true
 		numbered := ExportMarkdown(doc)
+		if strings.HasPrefix(src, "\r\n") && strings.Contains(strings.ReplaceAll(numbered, "\r\n", ""), "\n") {
+			t.Errorf("numbering introduced a bare LF into CRLF Markdown: %q", numbered)
+		}
 		doc = ImportMarkdown(numbered)
 		doc.HeadingNumbering = false
 		if got := ExportMarkdown(doc); got != src {

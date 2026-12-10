@@ -56,13 +56,15 @@ type bookmarkState struct {
 	// quiet skips moving focus/flashing when syncing reading mode scroll;
 	// locate keeps already-visible blocks steady and optionally flashes;
 	// flash the block lit up since flashAt.
-	reveal      string
-	quiet       bool
-	locate      bool
-	locateFrac  float32
-	locateFlash bool
-	flash       string
-	flashAt     time.Time
+	reveal        string
+	quiet         bool
+	locate        bool
+	locateAnchor  SourceAnchor
+	locateFrac    float32
+	locateTargetY float32
+	locateFlash   bool
+	flash         string
+	flashAt       time.Time
 	// renaming is the outline entry whose label is being typed.
 	renaming, name string
 	focused        bool
@@ -170,6 +172,8 @@ func (e *Editor) RevealBlock(id string) {
 	e.bookmarks.reveal = id
 	e.bookmarks.quiet = false
 	e.bookmarks.locate = false
+	e.bookmarks.locateAnchor = SourceAnchor{}
+	e.bookmarks.locateTargetY = -1
 	e.bookmarks.locateFlash = false
 	e.Focus()
 }
@@ -184,6 +188,8 @@ func (e *Editor) ScrollToBlock(id string) {
 	e.bookmarks.reveal = id
 	e.bookmarks.quiet = true
 	e.bookmarks.locate = false
+	e.bookmarks.locateAnchor = SourceAnchor{}
+	e.bookmarks.locateTargetY = -1
 	e.bookmarks.locateFlash = false
 }
 
@@ -191,14 +197,35 @@ func (e *Editor) ScrollToBlock(id string) {
 // off-screen (without stealing selection or focus), keeping the scroll steady
 // when the block is already visible, and optionally flashes it briefly.
 func (e *Editor) LocateBlock(id string, relFrac float32, flash bool) {
+	e.locateBlockInternal(SourceAnchor{BlockID: id}, relFrac, -1, flash)
+}
+
+// LocateBlockAt aligns a top-level block to targetViewportY inside the editor
+// viewport once laid out (without stealing selection or focus), and optionally
+// flashes it briefly. A negative targetViewportY falls back to LocateBlock.
+func (e *Editor) LocateBlockAt(id string, relFrac, targetViewportY float32, flash bool) {
+	e.locateBlockInternal(SourceAnchor{BlockID: id}, relFrac, targetViewportY, flash)
+}
+
+// LocateAnchorAt aligns anchor (resolving to its exact leaf/caret line such as
+// a specific table row, code line, or heading text when available) to
+// targetViewportY inside the editor viewport once laid out, without stealing
+// selection or focus, and optionally flashes the owning top-level block.
+func (e *Editor) LocateAnchorAt(anchor SourceAnchor, relFrac, targetViewportY float32, flash bool) {
+	e.locateBlockInternal(anchor, relFrac, targetViewportY, flash)
+}
+
+func (e *Editor) locateBlockInternal(anchor SourceAnchor, relFrac, targetViewportY float32, flash bool) {
 	defer e.invalidate()
-	if id == "" || e.blockByID(id) == nil {
+	if anchor.BlockID == "" || e.blockByID(anchor.BlockID) == nil {
 		return
 	}
-	e.bookmarks.reveal = id
+	e.bookmarks.reveal = anchor.BlockID
 	e.bookmarks.quiet = true
 	e.bookmarks.locate = true
+	e.bookmarks.locateAnchor = anchor
 	e.bookmarks.locateFrac = min(max(relFrac, 0), 1)
+	e.bookmarks.locateTargetY = targetViewportY
 	e.bookmarks.locateFlash = flash
 }
 
@@ -209,8 +236,174 @@ func (e *Editor) LocateFrontmatter(flash bool) {
 	e.bookmarks.reveal = frontmatterFlashID
 	e.bookmarks.quiet = true
 	e.bookmarks.locate = true
+	e.bookmarks.locateAnchor = SourceAnchor{}
 	e.bookmarks.locateFrac = 0
+	e.bookmarks.locateTargetY = -1
 	e.bookmarks.locateFlash = flash
+}
+
+// ScrollMetrics returns the current vertical scroll geometry of the editor.
+func (e *Editor) ScrollMetrics() (scrollY, scrollMax, viewport, contentEnd, contentHeight float32) {
+	if e == nil {
+		return 0, 0, 0, 0, 0
+	}
+	scrollY = e.Scroll.Y()
+	scrollMax = max(0, e.outlineState.scrollMax)
+	viewport = e.viewport
+	contentEnd = e.contentEnd
+	contentHeight = max(e.height, viewport)
+	if scrollMax > 0 && viewport > 0 {
+		contentHeight = viewport + scrollMax
+	}
+	return scrollY, scrollMax, viewport, contentEnd, contentHeight
+}
+
+// BlockBand returns the laid-out vertical [top, bottom] range of top-level
+// block id in document content coordinates. When id is hidden under a folded
+// heading or toggle, it resolves to the nearest preceding visible block.
+func (e *Editor) BlockBand(id string) (top, bottom float32, ok bool) {
+	if e == nil || id == "" {
+		return 0, 0, false
+	}
+	hi, found := e.visibleHandleIndex(id)
+	if !found {
+		return 0, 0, false
+	}
+	h := e.indexedHandle(hi)
+	bottom = e.contentEnd
+	if hi+1 < len(e.handles) {
+		bottom = e.indexedHandle(hi + 1).top
+	}
+	if bottom < h.top {
+		bottom = h.top
+	}
+	return h.top, bottom, true
+}
+
+// FrontmatterBand returns the vertical [top, bottom] band of the rendered YAML
+// frontmatter card when visible.
+func (e *Editor) FrontmatterBand() (top, bottom float32, ok bool) {
+	if e == nil || e.Doc == nil || e.Doc.Frontmatter == "" || e.hideFrontmatter {
+		return 0, 0, false
+	}
+	r, ok := e.blockSpan(frontmatterFlashID)
+	if !ok {
+		return 0, 0, false
+	}
+	return r.Y, r.Y + r.H, true
+}
+
+func (e *Editor) leafContentY(leafID string, utf16Off int) (float32, bool) {
+	if e == nil || leafID == "" {
+		return 0, false
+	}
+	if _, hasRow := e.rowIDs[leafID]; !hasRow {
+		return 0, false
+	}
+	leaf, ok := e.Engine.LeafByID(leafID)
+	if !ok {
+		return 0, false
+	}
+	pos := min(max(leaf.Start+utf16Off, leaf.Start), leaf.End)
+	rect, _, ok := e.BoundsForRange(ui.TextInputRange{Start: pos, End: pos})
+	if !ok {
+		return 0, false
+	}
+	return rect.Y, true
+}
+
+// AnchorContentY returns the vertical content-space Y of anchor inside the
+// rendered editor, resolving to the exact leaf/caret line (such as a specific
+// table row, code line, heading text line, or nested block) when available,
+// and falling back to the top-level block or frontmatter band.
+func (e *Editor) AnchorContentY(anchor SourceAnchor) (float32, bool) {
+	if e == nil {
+		return 0, false
+	}
+	if anchor.BlockID == "" {
+		top, _, ok := e.FrontmatterBand()
+		return top, ok
+	}
+	if anchor.FromCaret && anchor.LeafID != "" {
+		if y, ok := e.leafContentY(anchor.LeafID, anchor.UTF16Off); ok {
+			return y, true
+		}
+	}
+	top, _, ok := e.BlockBand(anchor.BlockID)
+	return top, ok
+}
+
+// BlockAnchorY returns the top of a visible block for scroll synchronization.
+// A folded section contributes only its heading. Hidden blocks have no
+// position of their own, and resolving each one would rescan the document.
+func (e *Editor) BlockAnchorY(id string) (float32, bool) {
+	if e == nil || id == "" {
+		return 0, false
+	}
+	hi, visible := e.handleIDs[id]
+	if !visible {
+		return 0, false
+	}
+	if b := e.blockByID(id); b != nil && b.Kind == "heading" {
+		if ri, ok := e.rowIDs[id]; ok {
+			return e.indexedRow(ri).y, true
+		}
+	}
+	return e.indexedHandle(hi).top, true
+}
+
+// LeafTopY returns the laid-out content-space vertical top of leafID in O(1)
+// without forcing offscreen text shaping, or false when leafID has no visible row.
+func (e *Editor) LeafTopY(leafID string) (float32, bool) {
+	if e == nil || leafID == "" {
+		return 0, false
+	}
+	if ri, ok := e.rowIDs[leafID]; ok {
+		return e.indexedRow(ri).y, true
+	}
+	return 0, false
+}
+
+// SetScrollYImmediate sets the vertical scroll directly to y (clamped to
+// [0, scrollMax] once laid out) and cancels any active glide or pending reveal.
+func (e *Editor) SetScrollYImmediate(y float32) {
+	if e == nil {
+		return
+	}
+	if y < 0 {
+		y = 0
+	}
+	if e.viewport > 0 && y > e.outlineState.scrollMax {
+		y = e.outlineState.scrollMax
+	}
+	e.scrollGlide = scrollGlideState{}
+	e.outlineState.jump = outlineJump{}
+	e.bookmarks.reveal = ""
+	e.bookmarks.locate = false
+	e.bookmarks.locateAnchor = SourceAnchor{}
+	e.bookmarks.locateTargetY = -1
+	if abs32(e.Scroll.Y()-y) <= 0.5 {
+		return
+	}
+	e.Scroll.SetY(y)
+	e.updateAfter(0)
+}
+
+func (e *Editor) visibleHandleIndex(id string) (int, bool) {
+	if hi, ok := e.handleIDs[id]; ok {
+		return hi, true
+	}
+	for i, blk := range e.Doc.Blocks {
+		if blk.ID == id {
+			for k := i - 1; k >= 0; k-- {
+				if prev, has := e.handleIDs[e.Doc.Blocks[k].ID]; has {
+					return prev, true
+				}
+			}
+			break
+		}
+	}
+	return 0, false
 }
 
 // FlashingBlock returns the ID of the block currently highlighted by a flash
@@ -394,11 +587,12 @@ func (e *Editor) revealPending() {
 	if b.reveal == "" {
 		return
 	}
-	id, quiet, locate, locateFrac, locateFlash := b.reveal, b.quiet, b.locate, b.locateFrac, b.locateFlash
-	b.reveal, b.quiet, b.locate, b.locateFrac, b.locateFlash = "", false, false, 0, false
+	id, quiet, locate, locateAnchor, locateFrac, locateTargetY, locateFlash := b.reveal, b.quiet, b.locate, b.locateAnchor, b.locateFrac, b.locateTargetY, b.locateFlash
+	b.reveal, b.quiet, b.locate, b.locateAnchor, b.locateFrac, b.locateTargetY, b.locateFlash = "", false, false, SourceAnchor{}, 0, -1, false
 	if id == frontmatterFlashID {
 		if e.Scroll.Y() > 24 {
 			e.scrollGlide = scrollGlideState{}
+			e.outlineState.jump = outlineJump{}
 			e.Scroll.SetY(0)
 			e.updateAfter(0)
 		}
@@ -411,17 +605,7 @@ func (e *Editor) revealPending() {
 	hi, ok := e.handleIDs[id]
 	if !ok && quiet {
 		// Hidden under a folded heading or toggle: scroll to the nearest preceding visible block.
-		for i, blk := range e.Doc.Blocks {
-			if blk.ID == id {
-				for k := i - 1; k >= 0; k-- {
-					if prev, has := e.handleIDs[e.Doc.Blocks[k].ID]; has {
-						hi, ok = prev, true
-						break
-					}
-				}
-				break
-			}
-		}
+		hi, ok = e.visibleHandleIndex(id)
 	}
 	if ok {
 		h := *e.indexedHandle(hi)
@@ -432,14 +616,33 @@ func (e *Editor) revealPending() {
 			}
 			bh := max(24, bottom-h.top)
 			vp := e.viewport
-			if vp <= 96 {
+			if locateTargetY >= 0 && vp > 96 {
+				targetY := h.top
+				if locateAnchor.FromCaret && locateAnchor.LeafID != "" {
+					if ay, hasLeaf := e.leafContentY(locateAnchor.LeafID, locateAnchor.UTF16Off); hasLeaf {
+						targetY = ay
+					}
+				} else if bh > 40 && locateFrac > 0 {
+					targetY = h.top + locateFrac*max(0, bh-26)
+				}
+				clampedTarget := min(max(locateTargetY, 0), vp-32)
+				want := min(e.outlineState.scrollMax, max(0, targetY-clampedTarget))
+				if abs32(e.Scroll.Y()-want) > 1.5 {
+					e.scrollGlide = scrollGlideState{}
+					e.outlineState.jump = outlineJump{}
+					e.Scroll.SetY(want)
+					e.updateAfter(0)
+				}
+			} else if vp <= 96 {
 				e.scrollGlide = scrollGlideState{}
+				e.outlineState.jump = outlineJump{}
 				e.Scroll.SetY(max(0, h.top-48))
 				e.updateAfter(0)
 			} else if bh <= vp-48 {
 				if h.top < e.Scroll.Y()+24 || bottom > e.Scroll.Y()+vp-24 {
 					pad := min(120, vp*0.24)
 					e.scrollGlide = scrollGlideState{}
+					e.outlineState.jump = outlineJump{}
 					e.Scroll.SetY(min(e.outlineState.scrollMax, max(0, h.top-pad)))
 					e.updateAfter(0)
 				}
@@ -447,6 +650,7 @@ func (e *Editor) revealPending() {
 				targetY := h.top + locateFrac*bh
 				if targetY < e.Scroll.Y()+32 || targetY > e.Scroll.Y()+vp-48 {
 					e.scrollGlide = scrollGlideState{}
+					e.outlineState.jump = outlineJump{}
 					e.Scroll.SetY(min(e.outlineState.scrollMax, max(0, targetY-vp*0.28)))
 					e.updateAfter(0)
 				}
@@ -459,6 +663,7 @@ func (e *Editor) revealPending() {
 		}
 		if quiet {
 			e.scrollGlide = scrollGlideState{}
+			e.outlineState.jump = outlineJump{}
 			e.Scroll.SetY(max(0, h.top-48))
 			e.updateAfter(0)
 			return

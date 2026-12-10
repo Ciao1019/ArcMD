@@ -16,13 +16,14 @@ import (
 // a unified card with the live centered formula on top and a rounded monospace
 // TeX input bar directly below.
 const (
-	mathSize     = 16 * 1.21 // KaTeX's size relative to the document body.
-	mathMargin   = 18
-	mathPaddingX = 12
-	mathPaddingY = 8
-	mathFenceH   = 20
-	mathPreviewY = 16
-	mathPreviewW = 520
+	mathSize       = 16 * 1.21 // KaTeX's size relative to the document body.
+	mathMargin     = 18
+	mathPaddingX   = 12
+	mathSourcePadX = 20 // 10px card→well inset + 10px inner padding, aligned with "$$".
+	mathPaddingY   = 8
+	mathFenceH     = 20
+	mathPreviewY   = 16
+	mathPreviewW   = 520
 )
 
 // mathFont is the family formulas are set in: a book face, as TeX's.
@@ -130,7 +131,7 @@ func (e *Editor) measureMath(face tex.Face, text string, size float32, italic, b
 }
 
 func (e *Editor) mathMeasurer() tex.Measure {
-	return tex.Measure{Text: e.measureMath, Ink: mathGlyphInk}
+	return tex.Measure{Text: e.measureMath, Ink: mathGlyphInk, GlyphRight: mathGlyphRight}
 }
 
 // formula lays out the formula of a math block, kept while its TeX is

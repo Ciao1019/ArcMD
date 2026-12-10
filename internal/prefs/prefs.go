@@ -88,7 +88,7 @@ type Prefs struct {
 	// RecentCommands are the command bar's commands used last, latest
 	// first, which it lists first.
 	RecentCommands []string `json:"recentCommands,omitempty"`
-	// Language is the interface's language, "zh-Hans" or "en"; "" follows
+	// Language is the interface's language, "zh-Hans", "zh-Hant" or "en"; "" follows
 	// the system.
 	Language string `json:"language,omitempty"`
 	// Font is the body text's typeface, one of Fonts ("" the system's);
@@ -132,6 +132,10 @@ type Prefs struct {
 	// a check finds one. When false (default), ArcMD notifies the user first
 	// and downloads only after they confirm in the update dialog.
 	AutoDownloadUpdate bool `json:"autoDownloadUpdate,omitempty"`
+	// AutoUpdatePlugins checks the official plugin catalog in the background
+	// and automatically installs newer versions of installed plugins that do
+	// not request additional permissions.
+	AutoUpdatePlugins bool `json:"autoUpdatePlugins,omitempty"`
 	// PendingUpdate is the version ArcMD restarted to install; the launch
 	// that runs it says ArcMD was updated, then clears it.
 	PendingUpdate string `json:"pendingUpdate,omitempty"`
@@ -452,7 +456,7 @@ func (p *Prefs) normalize() {
 	if p.AI.WritePolicy != AIWriteAsk && p.AI.WritePolicy != AIWriteAuto {
 		p.AI.WritePolicy = ""
 	}
-	if p.Language != "zh-Hans" && p.Language != "en" {
+	if p.Language != "zh-Hans" && p.Language != "zh-Hant" && p.Language != "en" {
 		p.Language = ""
 	}
 	if p.LineEnding != "lf" && p.LineEnding != "crlf" {

@@ -11,6 +11,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -214,7 +215,12 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.imageExportView()
 	a.docxExportView()
 	a.modalView(func() bool { return a.pluginsUI.settings.open }, a.pluginSettingsView)
-	a.modalView(func() bool { return a.pluginsUI.install.open }, a.pluginInstallConfirmView)
+	modelView(a, func() *plugin.Manifest {
+		if a.pluginsUI.install.open {
+			return a.pluginsUI.install.manifest
+		}
+		return nil
+	}, a.pluginInstallConfirmView)
 	a.modalView(func() bool { return a.pluginsUI.sheet.open }, a.pluginMarkdownView)
 	a.modalView(func() bool { return a.gitChanges.open }, a.gitChangesView)
 	a.modalView(func() bool { return a.mergeUI.open }, a.mergeView)
@@ -354,6 +360,7 @@ func (a *App) maintainWindow(c *ui.Context) {
 		}
 	}
 	a.pluginSyncTick()
+	a.pluginUpdateTick()
 	a.styleConfigTick()
 	for _, n := range a.notices {
 		c.Toast(n)
@@ -391,13 +398,22 @@ func (a *App) shortcuts() {
 			}
 		})
 		a.commandShortcut("palette", func() { a.openPalette() })
-		a.commandShortcut("split-add", func() { a.addSplitPane() })
-		a.commandShortcut("split-close", func() {
+		// Library allows switching workspace modes, while a dialog over it
+		// must keep its keyboard focus and pending edits.
+		modeShortcut := func(id string, run func()) {
+			a.commandShortcut(id, func() {
+				if !a.modalBlocksLibraryEsc() {
+					run()
+				}
+			})
+		}
+		modeShortcut("split-add", a.addSplitPane)
+		modeShortcut("split-close", func() {
 			if a.split != nil {
 				a.closePane(a.split.active)
 			}
 		})
-		a.commandShortcut("split-next", func() { a.cyclePane() })
+		modeShortcut("split-next", a.cyclePane)
 		a.commandShortcut("new-doc", func() { a.newDoc(a.currentDir()) })
 		a.commandShortcut("new-board", func() { a.newWhiteboard(a.currentDir()) })
 		a.commandShortcut("new-database", func() { a.newDatabase(a.currentDir()) })
@@ -405,7 +421,7 @@ func (a *App) shortcuts() {
 		a.commandShortcut("daily", func() { a.openDaily() })
 		a.commandShortcut("replace-all", func() { a.openReplaceAll() })
 		a.commandShortcut("sidebar", func() { a.toggleSidebar() })
-		a.commandShortcut("focus", func() { a.toggleFocus() })
+		modeShortcut("focus", a.toggleFocus)
 		a.commandShortcut("source", func() { a.toggleSource() })
 		a.commandShortcut("back", func() { a.goHistory(-1) })
 		a.commandShortcut("forward", func() { a.goHistory(1) })
@@ -456,7 +472,7 @@ func (a *App) shortcuts() {
 		for i, k := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9} {
 			if i < splitLimit {
 				ui.Shortcut(ui.Ctrl|ui.Shift, k, func() {
-					if a.recording == "" && !a.tour.open {
+					if !a.modalBlocksLibraryEsc() {
 						a.focusPane(i, true)
 					}
 				})

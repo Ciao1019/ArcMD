@@ -237,6 +237,10 @@ func (a *App) sidebar(floating bool) {
 	// The strip of spaces runs edge to edge, so the sidebar's margins are
 	// its parts' own.
 	col := ui.Column().Key("sidebar").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, 0, 10, 0))
+	// Follow the card through gaps in the list and the space bar.
+	// MyGo sends drag moves only to drop targets. A gap commits no move.
+	col.OnDrop[dragged](func(dragged, ui.Point) {})
+	a.trackDragCard(col)
 	// A sideways swipe over the sidebar pages through the spaces.
 	col.OnScroll(func(ev ui.ScrollEvent) bool {
 		if a.pagerScroll(ev, c.Now()) {
@@ -351,32 +355,37 @@ func (a *App) pagerView(favShown bool) {
 			a.pager.width = w
 		}
 	})
-	left := func(i int) float32 {
+	left := func(sp *space.Space) float32 {
 		a.watchModel()
+		i := a.spaceIndex(sp.ID)
+		if i < 0 {
+			return 0
+		}
 		return float32(i-a.activeIndex())*size.Get().Width + float32(a.pagerOffset())
 	}
-	type page struct {
-		sp    *space.Space
-		index int
-		live  bool
-	}
 	box.Children(func() {
-		ui.For(func() []page {
+		ui.For(func() []*space.Space {
 			a.watchModel()
 			active, w := a.activeIndex(), size.Get().Width
-			var visible []page
+			var visible []*space.Space
 			for i, sp := range a.state.Spaces {
-				x := left(i)
+				x := left(sp)
 				carrying := a.carried != nil && a.carried.space == sp.ID
 				if i == active || carrying || w > 0 && x < w && x+w > 0 {
-					visible = append(visible, page{sp, i, i == active && !a.pager.moving()})
+					visible = append(visible, sp)
 				}
 			}
 			return visible
-		}, func(p page) string { return p.sp.ID }, func(p page) {
-			ui.Column().Key("page-"+p.sp.ID).Style(style.Position(style.Absolute), style.Left(func() float32 { return left(p.index) }),
+		}, func(sp *space.Space) string { return sp.ID }, func(sp *space.Space) {
+			isLive := func() bool {
+				a.watchModel()
+				// A spring-loaded destination takes the carried row as
+				// soon as its tree slides under the pointer.
+				return sp == a.state.ActiveSpace() && (!a.pager.moving() || a.carried != nil)
+			}
+			ui.Column().Key("page-"+sp.ID).Style(style.Position(style.Absolute), style.Left(func() float32 { return left(sp) }),
 				style.Top(0), style.Width(style.Percent(100)), style.Height(style.Percent(100))).Children(func() {
-				a.spaceColumn(p.sp, p.live, true, favShown)
+				a.spaceColumn(sp, isLive, true, favShown)
 			})
 		})
 	})
@@ -385,11 +394,11 @@ func (a *App) pagerView(favShown bool) {
 // spaceColumn is a space's page: its header, its pinned documents and
 // folders, Cra's line, and the rest of its folders, in its own look. live
 // is the active space at rest, whose rows act; the others show only.
-func (a *App) spaceColumn(sp *space.Space, live, header, favShown bool) {
+func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown bool) {
 	c := ui.Current()
 	pinHeight := ui.NewAnimated(0, listAnim)
-	pinMeasured := false
-	build := func() {
+	pinMeasured := ui.NewSignal(false)
+	build := func(live bool) {
 		t := a.columnTheme(c, sp)
 		nodes, err := a.treeOf(sp)
 		if sp.IsExternal() {
@@ -463,6 +472,7 @@ func (a *App) spaceColumn(sp *space.Space, live, header, favShown bool) {
 				dragged  string
 				drop     listDrop
 				dragging bool
+				floating bool
 			}
 			tree.Children(func() {
 				ui.DynamicOn(func() window {
@@ -470,6 +480,9 @@ func (a *App) spaceColumn(sp *space.Space, live, header, favShown bool) {
 					if live {
 						a.watchModel()
 						w.dragging = a.listDragging
+						// Restore the landed row when the floating card finishes
+						// its glide, even if the pointer hasn't moved.
+						w.floating = a.dragGrab.active || a.dragSettle.active
 						if a.carrying != nil {
 							w.dragged = a.carrying.rel
 						}
@@ -494,7 +507,11 @@ func (a *App) spaceColumn(sp *space.Space, live, header, favShown bool) {
 					var virt *sidebarVirtual
 					if rowCount > sidebarVirtualThreshold {
 						top := float32(w.band) * sidebarVirtualOverscan
-						virt = &sidebarVirtual{winTop: top - sidebarVirtualOverscan, winBottom: top + w.height + 2*sidebarVirtualOverscan}
+						height := w.height
+						if height <= 0 {
+							height = 800
+						}
+						virt = &sidebarVirtual{winTop: top - sidebarVirtualOverscan, winBottom: top + height + 2*sidebarVirtualOverscan}
 					}
 
 					if err != nil {
@@ -528,7 +545,12 @@ func (a *App) spaceColumn(sp *space.Space, live, header, favShown bool) {
 					// The sections, the line and the rows all move as Cra's list
 					// moves its views: rows coming fade in, rows going fade out
 					// where they were, the rest slide, over 0.22 s.
-					pinClip := ui.Column().Style(style.Height(pinHeight.Get), style.Overflow(style.Clip), style.NoShrink(true))
+					pinClip := ui.Column().Style(style.Height(func() style.Length {
+						if !pinMeasured.Get() {
+							return style.Auto
+						}
+						return style.Px(pinHeight.Get())
+					}), style.Overflow(style.Clip), style.NoShrink(true))
 					pinClip.Children(func() {
 						pinned := ui.Column().Key("pinned").Style(style.NoShrink(true)).Style(style.Gap(rowGap), style.Radius(10)).Style(sectionMove)
 						if highlight == sectionPinned && restingPins > 0 {
@@ -584,9 +606,9 @@ func (a *App) spaceColumn(sp *space.Space, live, header, favShown bool) {
 							if measured.Width == 0 {
 								return
 							}
-							if !pinMeasured {
+							if !pinMeasured.Peek() {
 								pinHeight.Jump(measured.Height)
-								pinMeasured = true
+								pinMeasured.Set(true)
 							} else {
 								pinHeight.Set(measured.Height)
 							}
@@ -603,13 +625,11 @@ func (a *App) spaceColumn(sp *space.Space, live, header, favShown bool) {
 					}
 					rest.Children(func() {
 						virt.beginSection("today")
-						if live {
-							a.splitSidebarRow(sp)
-							if virt != nil {
-								if s := sess.split; s != nil && len(s.panes) >= 2 {
-									virt.curY += rh + 6
-									virt.inColumn = true
-								}
+						a.splitSidebarRow(sp, live)
+						if virt != nil {
+							if s := sess.split; s != nil && len(s.panes) >= 2 {
+								virt.curY += rh + 6
+								virt.inColumn = true
 							}
 						}
 						a.nodes(sp, nodes, 0, "", live, prev, virt)
@@ -648,7 +668,7 @@ func (a *App) spaceColumn(sp *space.Space, live, header, favShown bool) {
 		doc                          *document
 		renaming, spaceName, density string
 		picks                        string
-		edit, dark                   bool
+		live, edit, dark             bool
 		darkness                     int
 	}
 	ui.Themed(th).Key("theme").Style(style.Grow(1), style.MinHeight(0), style.Background(style.Transparent)).Children(func() {
@@ -663,26 +683,26 @@ func (a *App) spaceColumn(sp *space.Space, live, header, favShown bool) {
 				pad.Children(func() {
 					type headerState struct {
 						name, icon, symbol, edit string
-						collapsed                bool
+						collapsed, live          bool
 					}
 					ui.DynamicOn(func() headerState {
 						a.watchModel()
-						h := headerState{sp.Name, sp.Icon, sp.Symbol, "", sp.PinsCollapsed}
+						h := headerState{sp.Name, sp.Icon, sp.Symbol, "", sp.PinsCollapsed, isLive()}
 						if f := &a.spaceForm; f.open && f.id == sp.ID {
 							h.edit = f.edit
 						}
 						return h
-					}, func(headerState) { a.spaceHeader(sp, live) })
+					}, func(h headerState) { a.spaceHeader(sp, h.live) })
 				})
 			}
 			ui.DynamicOn(func() treeState {
 				a.watchModel()
 				lk := a.columnLook(sp)
 				return treeState{
-					a.sidebarRevision, a.doc, a.renaming, sp.Name, a.sidebarDensity(), a.picksFingerprint(), a.spaceForm.open,
+					a.sidebarRevision, a.doc, a.renaming, sp.Name, a.sidebarDensity(), a.picksFingerprint(), isLive(), a.spaceForm.open,
 					lk.Dark, int(lk.darkness*100 + 0.5),
 				}
-			}, func(treeState) { build() })
+			}, func(ts treeState) { build(ts.live) })
 		})
 	})
 }
@@ -1310,19 +1330,26 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 	if n.Dir {
 		gap = 10
 	}
-	row.Style(style.Height(rh)).Style(style.PaddingStart(float32(10 + depth*rowIndent))).Style(style.PaddingEnd(8)).
-		Style(style.Gap(gap)).Style(style.Align(style.Center)).Style(style.Cursor(style.CursorPointer)).Focusable().FocusRing(false).Label(n.Title())
+	externalTip := ""
+	if sp.IsExternal() {
+		externalTip = sp.ExternalFiles[n.Path]
+		if n.Missing {
+			externalTip = i18n.T("文件已不存在") + " · " + externalTip
+		}
+	}
+	if externalTip != "" {
+		// Keep the path description on the focusable row for assistive tech,
+		// while hosting the tooltip on a non-focusable inner row so focus on
+		// the row does not keep the path tooltip open after the pointer leaves.
+		row.Style(style.Height(rh)).Style(style.Cursor(style.CursorPointer)).Focusable().FocusRing(false).Label(n.Title()).Description(externalTip)
+	} else {
+		row.Style(style.Height(rh)).Style(style.PaddingStart(float32(10 + depth*rowIndent))).Style(style.PaddingEnd(8)).
+			Style(style.Gap(gap)).Style(style.Align(style.Center)).Style(style.Cursor(style.CursorPointer)).Focusable().FocusRing(false).Label(n.Title())
+	}
 	if n.Dir {
 		row.Role(ui.RoleTreeItem).Expanded(open).AccessSelected(highlighted)
 	} else {
 		row.Role(ui.RoleTreeItem).AccessSelected(highlighted)
-	}
-	if sp.IsExternal() {
-		tip := sp.ExternalFiles[n.Path]
-		if n.Missing {
-			tip = i18n.T("文件已不存在") + " · " + tip
-		}
-		row.Tooltip(tip)
 	}
 
 	justLanded := a.carrying == nil && live && a.dragGrab.active && !a.dragGrab.consumed && a.dragGrab.space == sp.ID && a.dragGrab.rel == n.Path
@@ -1510,7 +1537,7 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 	})
 	closed := false
 	if !settling {
-		row.Children(func() {
+		buildContent := func() {
 			if n.Dir {
 				folderGlyph(a.columnLook(sp), open, a.holdsOpen(sp, n.Path), func() bool { a.watchModel(); return sp.IsExpanded(n.Path) })
 			} else if icon := fileIcon(n.Path, n.Title(), iconSize); dim {
@@ -1603,6 +1630,18 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 			if into {
 				intoBadge()
 			}
+		}
+		row.Children(func() {
+			if externalTip != "" {
+				body := ui.Row().Key("body").Style(style.Grow(1), style.MinWidth(0), style.Height(rh)).
+					Style(style.PaddingStart(float32(10+depth*rowIndent)), style.PaddingEnd(8), style.Gap(gap), style.Align(style.Center))
+				if !renaming {
+					body.Tooltip(externalTip)
+				}
+				body.Children(buildContent)
+				return
+			}
+			buildContent()
 		})
 	}
 	if !live {
@@ -1981,40 +2020,43 @@ func (a *App) spaceEditMenu(m *editor.PopupMenu, sp *space.Space) {
 // the spaces spread evenly across the middle (scrolling when they do not
 // fit), the chosen one bright and the others faint, and + at the right.
 func (a *App) spaceBar() {
-	type state struct {
-		revision uint64
-		active   string
-		count    int
-		draft    bool
-	}
-	ui.DynamicOn(func() state {
-		a.watchModel()
-		return state{a.sidebarRevision, a.state.Active, len(a.state.Spaces), a.spaceForm.open && a.spaceForm.id == ""}
-	}, func(state) { a.spaceBarContents() })
+	a.spaceBarContents()
 }
 
 func (a *App) spaceBarContents() {
 	c := ui.Current()
-	t := c.Theme()
-	barTheme := a.spaceBarTheme(t)
-	active := a.state.ActiveSpace()
-	changed := active != nil && a.spaceBarFor != active.ID
-	if active != nil {
-		a.spaceBarFor = active.ID
+	barTheme := func() *ui.Theme {
+		a.watchModel()
+		return a.spaceBarTheme(c.Theme())
 	}
-	draft := a.spaceForm.open && a.spaceForm.id == ""
+	isDraft := func() bool {
+		a.watchModel()
+		return a.spaceForm.open && a.spaceForm.id == ""
+	}
 	foot := ui.Row().Key("spaces").Style(style.Height(36), style.Gap(2), style.Align(style.Center), style.Radius(10))
-	if !a.modalBlocksSidebarKeys() {
-		over := ui.NewSignal(false)
-		foot.OnFileDragOver(func(in bool) { over.Set(in); a.fileDropTarget(in, fileDropSpaceBar, "", ""); foot.Repaint() })
-		foot.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if !over.Peek() {
-				return
-			}
-			p.StrokeDashed(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: max(0, r.H-2)}, barTheme.Accent.Alpha(0.75), 10, 1.5)
-		})
-		foot.OnFileDrop(func(files []string) { a.openDroppedFoldersAsSpaces(files); a.modelChanged() })
-	}
+	over := ui.NewSignal(false)
+	foot.OnFileDragOver(func(in bool) {
+		if a.modalBlocksSidebarKeys() {
+			over.Set(false)
+			return
+		}
+		over.Set(in)
+		a.fileDropTarget(in, fileDropSpaceBar, "", "")
+		foot.Repaint()
+	})
+	foot.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if a.modalBlocksSidebarKeys() || !over.Peek() {
+			return
+		}
+		p.StrokeDashed(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: max(0, r.W-2), H: max(0, r.H-2)}, barTheme().Accent.Alpha(0.75), 10, 1.5)
+	})
+	foot.OnFileDrop(func(files []string) {
+		if a.modalBlocksSidebarKeys() {
+			return
+		}
+		a.openDroppedFoldersAsSpaces(files)
+		a.modelChanged()
+	})
 	a.tourMark("spaces", foot)
 	foot.Children(func() {
 		a.libraryFootButton(barTheme).OnClick(func() {
@@ -2026,39 +2068,75 @@ func (a *App) spaceBarContents() {
 		list.Children(func() {
 			// As wide as the bar at least, so a few spaces spread across it.
 			ui.Row().Key("space-row").Style(style.MinWidth(func() float32 { return size.Get().Width }), style.Height(34), style.Gap(2), style.Justify(style.SpaceEvenly), style.Align(style.Center)).Children(func() {
-				for i, s := range a.state.Spaces {
-					tip := s.Name
-					if i < 9 {
-						tip = fmt.Sprintf("%s (⌘%d)", s.Name, i+1)
+				ui.For(func() []*space.Space {
+					a.watchModel()
+					return slices.Clone(a.state.Spaces)
+				}, func(s *space.Space) string { return s.ID }, func(s *space.Space) {
+					isActive := func() bool {
+						a.watchModel()
+						return !isDraft() && a.state.Active == s.ID
 					}
 					b := ui.Box().Key("space-"+s.ID).Style(style.Width(30), style.Height(30)).Style(style.NoShrink(true), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
-						Focusable().Role(ui.RoleButton).Label(i18n.T("切换到 ") + s.Name).Tooltip(tip)
-					on := active != nil && s.ID == active.ID && !draft
-					b.Checked(on)
-					if on {
-						b.Tooltip(i18n.T("更改空间图标")).Expanded(a.spaceForm.open && a.spaceForm.id == s.ID && a.spaceForm.edit == "icon")
+						Focusable().Role(ui.RoleButton)
+					type spaceBtnMeta struct {
+						name           string
+						index          int
+						on, pickerOpen bool
 					}
-					if on && changed && list.FocusWithin() {
-						b.Focus()
+					meta := func() spaceBtnMeta {
+						a.watchModel()
+						on := isActive()
+						return spaceBtnMeta{
+							name:       s.Name,
+							index:      a.spaceIndex(s.ID),
+							on:         on,
+							pickerOpen: on && a.spaceForm.open && a.spaceForm.id == s.ID && a.spaceForm.edit == "icon",
+						}
 					}
-					ui.Effect(func() {
-						if b.FocusVisible() || on && changed {
+					applyMeta := func(m spaceBtnMeta) {
+						tip := m.name
+						if m.on {
+							tip = i18n.T("更改空间图标")
+						} else if m.index >= 0 && m.index < 9 {
+							tip = fmt.Sprintf("%s (⌘%d)", m.name, m.index+1)
+						}
+						b.Label(i18n.T("切换到 ") + m.name).Tooltip(tip).Checked(m.on).Expanded(m.pickerOpen)
+					}
+					applyMeta(meta())
+					ui.Watch(meta, func(m, prev spaceBtnMeta) {
+						applyMeta(m)
+						if m.on && !prev.on {
+							if list.FocusWithin() {
+								b.Focus()
+							}
 							b.ScrollIntoView(ui.ScrollIntoViewOptions{})
 						}
 					})
-					targeted := a.spaceIconDrag(b, s, on)
-					if !on {
-						b.Style(style.Hover(style.Background(hoverFill(barTheme))))
-					}
+					ui.Effect(func() {
+						if b.FocusVisible() {
+							b.ScrollIntoView(ui.ScrollIntoViewOptions{})
+						}
+					})
+					targeted := a.spaceIconDrag(b, s, isActive)
+					over := hoverState(b)
 					b.Style(style.Background(func() style.Color {
-						if targeted.Get() {
-							return hoverFill(barTheme)
+						if targeted.Get() || (!isActive() && over.Get()) {
+							return hoverFill(barTheme())
 						}
 						return style.Transparent
 					}))
-					over := hoverState(b)
 					b.Children(func() {
-						ui.DynamicOn(over.Get, func(in bool) { a.spaceBarGlyph(barTheme, s.Icon, s.Symbol, s.Name, on, in) })
+						type glyphKey struct {
+							icon, symbol, name string
+							on, hovered        bool
+							text, accent       style.Color
+						}
+						ui.DynamicOn(func() glyphKey {
+							bt := barTheme()
+							return glyphKey{s.Icon, s.Symbol, s.Name, isActive(), over.Get(), bt.Text, bt.Accent}
+						}, func(g glyphKey) {
+							a.spaceBarGlyph(barTheme(), g.icon, g.symbol, g.name, g.on, g.hovered)
+						})
 					})
 					a.contextMenu(b, func(m *editor.PopupMenu) {
 						a.holdSidebarMenu()
@@ -2089,7 +2167,7 @@ func (a *App) spaceBarContents() {
 						}
 					})
 					b.OnClick(func() {
-						if on {
+						if isActive() {
 							if a.spaceForm.open && a.spaceForm.id == s.ID && a.spaceForm.edit == "icon" {
 								a.cancelSpaceForm()
 							} else {
@@ -2099,34 +2177,53 @@ func (a *App) spaceBarContents() {
 							a.switchSpace(s.ID)
 						}
 					})
-					if on {
-						picker := func() bool {
-							a.watchModel()
-							return a.spaceForm.open && a.spaceForm.id == s.ID && a.spaceForm.edit == "icon"
-						}
-						ui.Watch(picker, func(open, was bool) {
-							b.Expanded(open)
-							if was && !open {
-								b.Focus(ui.FocusOptions{PreventScroll: true})
-							}
-						})
-						ui.Show(picker, func() { a.iconPicker(&a.spaceForm, b) })
+					picker := func() bool {
+						a.watchModel()
+						return isActive() && a.spaceForm.open && a.spaceForm.id == s.ID && a.spaceForm.edit == "icon"
 					}
-				}
-				if f := &a.spaceForm; draft {
+					ui.Watch(picker, func(open, was bool) {
+						if was && !open && isActive() {
+							b.Focus(ui.FocusOptions{PreventScroll: true})
+						}
+					})
+					ui.Show(picker, func() { a.iconPicker(&a.spaceForm, b) })
+				})
+				ui.Show(isDraft, func() {
 					// The draft takes its place at the end, chosen.
 					d := ui.Box().Key("space-draft").Style(style.Width(30), style.Height(30)).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Label(i18n.T("新空间"))
-					if changed || a.spaceBarFor != "draft" {
-						d.ScrollIntoView(ui.ScrollIntoViewOptions{})
-					}
-					d.Children(func() { a.spaceBarGlyph(barTheme, f.icon, f.symbol, f.name, true, false) })
-				}
+					d.ScrollIntoView(ui.ScrollIntoViewOptions{})
+					d.Children(func() {
+						type draftGlyphKey struct {
+							icon, symbol, name string
+							text, accent       style.Color
+						}
+						ui.DynamicOn(func() draftGlyphKey {
+							a.watchModel()
+							bt := barTheme()
+							f := &a.spaceForm
+							return draftGlyphKey{f.icon, f.symbol, f.name, bt.Text, bt.Accent}
+						}, func(g draftGlyphKey) {
+							a.spaceBarGlyph(barTheme(), g.icon, g.symbol, g.name, true, false)
+						})
+					})
+				})
 			})
 		})
-		if draft {
-			a.spaceBarFor = "draft"
-		}
-		addSpace := iconButtonWithTheme(barTheme, "add-space", iconPlus, i18n.T("新建空间"), i18n.T("新建空间"), false).Style(style.NoShrink(true))
+		addSpace := ui.Box().Key("add-space").Role(ui.RoleButton).
+			Style(style.Width(30), style.Height(30)).Style(style.NoShrink(true), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
+			Focusable().Label(i18n.T("新建空间")).Tooltip(i18n.T("新建空间"))
+		addOver := hoverState(addSpace)
+		addSpace.Style(style.Background(func() style.Color {
+			if addOver.Get() {
+				return hoverFill(barTheme())
+			}
+			return style.Transparent
+		}))
+		addSpace.Children(func() {
+			ui.Icon(iconPlus).Style(style.FontSize(16), style.TextColor(func() style.Color {
+				return barTheme().Text.Alpha(0.72)
+			}))
+		})
 		a.contextMenu(addSpace, func(m *editor.PopupMenu) {
 			a.holdSidebarMenu()
 			menuItem(m, iconPlus, i18n.T("新建空白空间…")).OnClick(func() {

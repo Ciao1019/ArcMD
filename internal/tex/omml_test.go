@@ -385,6 +385,14 @@ func TestFractionsBinomialsAndRoots(t *testing.T) {
 	mustOMML(t, `\sqrt{x}^2 + x^{} + x_{} + {}_1^2 X + ^3`, false)
 }
 
+func TestPrimeShorthandOMML(t *testing.T) {
+	got, _ := mustOMML(t, `P_i''`, false)
+	want, _ := mustOMML(t, `P_i^{\prime\prime}`, false)
+	if got != want {
+		t.Fatalf("expected two primes and a subscript on P, got %s", got)
+	}
+}
+
 func TestNaryOperatorsAndOperandConsumption(t *testing.T) {
 	// 1. Display \sum_{i=1}^n x_i = S: undOvr, consumes x_i into <m:e>, leaves = S outside <m:nary>.
 	sumDisp, sumDOM := mustOMML(t, `\sum_{i=1}^n x_i = S`, true)

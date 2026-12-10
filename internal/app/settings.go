@@ -988,14 +988,14 @@ func (a *App) settingsAppearance(pal settingsLook) {
 
 	// Open hairline rows for typography & interface settings.
 	language := func() {
-		at := map[string]int{"": 0, "zh-Hans": 1, "en": 2}[a.prefs.Language]
+		at := map[string]int{"": 0, "zh-Hans": 1, "zh-Hant": 2, "en": 3}[a.prefs.Language]
 		ui.Row().Key("language").Style(style.Padding(14, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2.5)).Children(func() {
 				ui.Text(i18n.T("界面语言")).Style(style.FontSize(13.5), style.FontWeight(500), style.TextColor(pal.text))
 				ui.Text(i18n.T("菜单栏在重新启动后切换。")).Style(style.FontSize(12), style.TextColor(pal.muted))
 			})
-			settingsSegmented(pal, "choice", i18n.T("界面语言"), &at, i18n.T("跟随系统"), "简体中文", "English").OnChange(func() {
-				a.prefs.Language = []string{"", "zh-Hans", "en"}[at]
+			settingsSegmented(pal, "choice", i18n.T("界面语言"), &at, i18n.T("跟随系统"), "简体中文", "繁體中文", "English").OnChange(func() {
+				a.prefs.Language = []string{"", "zh-Hans", "zh-Hant", "en"}[at]
 				a.savePrefs()
 				a.applyLanguage()
 			})
@@ -1258,6 +1258,11 @@ func (a *App) settingsUpdates(pal settingsLook) {
 	auto := a.prefs.AutoDownloadUpdate
 	settingsToggleRow(pal, "auto-update", i18n.T("自动在后台下载更新"), i18n.T("默认发现新版本时先提示你，点击后再下载；开启后将在后台静默下载，重启生效。"), &auto, func() {
 		a.toggleAutoUpdate()
+	})
+	settingsDivider(pal)
+	autoPlugins := a.prefs.AutoUpdatePlugins
+	settingsToggleRow(pal, "auto-update-plugins", i18n.T("自动更新官方插件"), i18n.T("开启后将在后台检查官方目录并自动更新无新增权限的已安装插件；若版本新增权限仍会提示确认。"), &autoPlugins, func() {
+		a.toggleAutoUpdatePlugins()
 	})
 	settingsDivider(pal)
 	ui.Row().Key("check").Style(style.Padding(14, 0), style.Gap(12), style.Align(style.Center)).Children(func() {

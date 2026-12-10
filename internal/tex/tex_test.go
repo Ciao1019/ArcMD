@@ -2,6 +2,7 @@ package tex
 
 import (
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -68,6 +69,39 @@ func TestSymbolsAndScripts(t *testing.T) {
 		if want := op.Text == "E" || op.Text == "m" || op.Text == "c" || op.Text == "α" || op.Text == "n" || op.Text == "i"; op.Italic != want {
 			t.Errorf("%q italic %v", op.Text, op.Italic)
 		}
+	}
+}
+
+func TestPrimeShorthand(t *testing.T) {
+	for _, tc := range []struct{ shorthand, explicit string }{
+		{`P'`, `P^{\prime}`},
+		{`x', y'`, `x^{\prime}, y^{\prime}`},
+		{`f'''(x)`, `f^{\prime\prime\prime}(x)`},
+		{`x_i'`, `x_i^{\prime}`},
+		{`x'_i`, `x_i^{\prime}`},
+		{`x' '^2`, `x^{\prime\prime 2}`},
+		{`(x+y)'^{n+1}`, `(x+y)^{\prime n+1}`},
+		{`P' = K \begin{bmatrix}R & T\end{bmatrix} P_w`, `P^{\prime} = K \begin{bmatrix}R & T\end{bmatrix} P_w`},
+	} {
+		t.Run(tc.shorthand, func(t *testing.T) {
+			for _, render := range []func(string, float32, Measure) (Box, error){LayoutInline, Layout} {
+				got, err := render(tc.shorthand, 20, fixed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want, err := render(tc.explicit, 20, fixed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("%q and %q differ in layout", tc.shorthand, tc.explicit)
+				}
+			}
+		})
+	}
+	b := layout(t, `\text{don't} \prime`)
+	if len(b.Ops) != 2 || b.Ops[0].Text != "don't" || b.Ops[1].Text != "′" || b.Ops[1].Y != b.Ops[0].Y {
+		t.Fatalf("literal text and a standalone prime should stay on the baseline: %+v", b.Ops)
 	}
 }
 
@@ -349,7 +383,7 @@ func TestBoxed(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
-	for _, src := range []string{`\frac{a}`, `\boxed`, `\boxed{x`, `{a`, `a}`, `\left( x`, `\begin{matrix} a`, `x^`, `\sqrt[2`} {
+	for _, src := range []string{`\frac{a}`, `\boxed`, `\boxed{x`, `{a`, `a}`, `\left( x`, `\begin{matrix} a`, `x^`, `x'^`, `x^2'`, `\sqrt[2`} {
 		if _, err := Layout(src, 20, fixed); err == nil {
 			t.Errorf("%q laid out", src)
 		}
@@ -593,6 +627,55 @@ func TestStandaloneVertDelimiters(t *testing.T) {
 	}
 }
 
+func TestNamedSquareBrackets(t *testing.T) {
+	for _, tc := range []struct{ named, literal string }{
+		{`\lbrack -x\rbrack + y`, `[-x] + y`},
+		{`t \in \left\lbrack {2, {2.1}}\right\rbrack`, `t \in \left[ {2, {2.1}}\right]`},
+		{`\left\lbrack\frac{a}{b}\right\rbrack`, `\left[\frac{a}{b}\right]`},
+		{`\bigl\lbrack x\bigr\rbrack`, `\bigl[ x\bigr]`},
+	} {
+		t.Run(tc.named, func(t *testing.T) {
+			if !reflect.DeepEqual(layout(t, tc.named), layout(t, tc.literal)) {
+				t.Errorf("%s differs from %s", tc.named, tc.literal)
+			}
+		})
+	}
+}
+
+func TestExplicitMathSpaceAddsToAtomSpacing(t *testing.T) {
+	for _, tc := range []struct {
+		plain, spaced string
+		mu            int
+	}{
+		{"ab", `a\;b`, 5},
+		{"a=b", `a\;=b`, 5},
+		{"a+b", `a\;+\;b`, 10},
+		{"(-x)", `(\;-x)`, 5},
+		{"x+", `x+\;`, 5},
+		{"a=b", `a=\!b`, -3},
+	} {
+		t.Run(tc.spaced, func(t *testing.T) {
+			plain, spaced := layout(t, tc.plain), layout(t, tc.spaced)
+			if !reflect.DeepEqual(texts(plain), texts(spaced)) {
+				t.Fatalf("spacing changed the rendered glyphs: %v", texts(spaced))
+			}
+			want := float64(tc.mu) * 20 / 18
+			if diff := float64(spaced.W - plain.W); math.Abs(diff-want) > .001 {
+				t.Errorf("added width = %g, want %g", diff, want)
+			}
+		})
+	}
+	const src = `a\;=\;b\;=\;c`
+	plain := layout(t, "a=b=c")
+	wrapped, err := LayoutInlineWidth(src, 20, plain.W+10, fixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrapped.Ascent+wrapped.Descent <= plain.Ascent+plain.Descent {
+		t.Fatalf("explicit spaces should wrap the equation: %+v", wrapped)
+	}
+}
+
 func TestVerticalDelimitersUseMathGlyphs(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{`|x|`, "∣x∣"},
@@ -789,6 +872,9 @@ func TestTextCommandEscapes(t *testing.T) {
 		{`\text{a\_b}`, "a_b"},
 		{`\textrm{a\_b}`, "a_b"},
 		{`\mathrm{a\_b}`, "a_b"},
+		{`\mathrm{a\;b}`, "a\u2004b"},
+		{`\text{a\;b}`, "a\u2004b"},
+		{`\text{a\\;b}`, `a\\;b`},
 		{`\operatorname{max\_val}`, "max_val"},
 		{`\textit{a\_b}`, "a_b"},
 		{`\mbox{a\_b}`, "a_b"},
@@ -837,7 +923,9 @@ func TestTextCommandEscapes(t *testing.T) {
 	if _, err := Layout(`\text{a\}`, 20, fixed); err == nil || !strings.Contains(err.Error(), "unbalanced braces") {
 		t.Fatalf("expected unbalanced braces error, got %v", err)
 	}
-	if _, err := Layout(`\mathrm`, 20, fixed); err == nil || !strings.Contains(err.Error(), "missing argument") {
-		t.Fatalf("expected missing argument error, got %v", err)
+	for _, src := range []string{`\mathrm`, `{\mathrm}`, `\text ^2`, `\text _n`, `\begin{aligned}a+\text &b\end{aligned}`} {
+		if _, err := Layout(src, 20, fixed); err == nil || !strings.Contains(err.Error(), "missing argument") {
+			t.Errorf("%s: expected missing argument error, got %v", src, err)
+		}
 	}
 }

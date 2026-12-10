@@ -57,7 +57,7 @@ func readTemplate(sp *space.Space, t templates.Template) (*model.Document, error
 // file is untitled until its title names it, as a new document's is.
 func (a *App) newFromTemplate(dir string, t templates.Template) {
 	sp := a.state.ActiveSpace()
-	if sp == nil || sp.IsExternal() || !a.flush() {
+	if sp == nil || sp.IsExternal() || !a.confirmNavigation(func() { a.newFromTemplate(dir, t) }) {
 		return
 	}
 	tmpl, err := readTemplate(sp, t)
@@ -133,30 +133,36 @@ func (a *App) openTemplatesFolder() {
 // space's 日记 template when it has one — the first time.
 func (a *App) openDaily() {
 	sp := a.state.ActiveSpace()
-	if sp == nil || sp.IsExternal() || !a.flush() {
+	if sp == nil || sp.IsExternal() {
 		return
 	}
-	rel, _, err := a.ensureDailyNote(sp, today(), "")
+	now := today()
+	if _, exists := a.dailyNotePath(sp, now); !exists && !a.confirmNavigation(a.openDaily) {
+		return
+	}
+	rel, _, err := a.ensureDailyNote(sp, now, "")
 	if err != nil {
 		a.notify("打开今日笔记失败。%v", err)
 		return
 	}
-	sp.SetExpanded(templates.Folder(), true)
-	a.clearLibraryState()
-	a.refreshTree()
-	a.open(rel)
-	if d := a.doc; d != nil && d.rel == rel && d.loadErr == nil {
-		d.ensureBodyParagraph()
-		end := d.ed.Len()
-		d.ed.SetSelection(end, end)
-		d.ed.Focus()
-	}
+	a.openIn(sp, rel, func(d *document) {
+		sp.SetExpanded(templates.Folder(), true)
+		a.clearLibraryState()
+		a.refreshTree()
+		if d.loadErr == nil {
+			d.ensureBodyParagraph()
+			end := d.ed.Len()
+			d.ed.SetSelection(end, end)
+			d.ed.Focus()
+		}
+	})
 }
 
 // ensureDailyNote resolves the same canonical journal for the editor and the desk.
 // Include the initial capture in the exclusive creation so another creator can win safely.
 func (a *App) ensureDailyNote(sp *space.Space, now time.Time, entry string) (rel string, created bool, err error) {
 	templates.English = i18n.English()
+	templates.Traditional = i18n.Traditional()
 	rel = templates.PathFor(now)
 	for _, candidate := range []string{rel, strings.TrimSuffix(rel, ".md") + ".arcmd"} {
 		full, err := vault.Resolve(sp.Root, candidate)
@@ -178,7 +184,7 @@ func (a *App) ensureDailyNote(sp *space.Space, now time.Time, entry string) (rel
 		}
 	}
 	var tmpl *model.Document
-	if t, ok := templates.Find(a.spaceTemplates(sp), templates.DailyTemplate); ok {
+	if t, ok := templates.FindDaily(a.spaceTemplates(sp)); ok {
 		if tmpl, err = readTemplate(sp, t); err != nil {
 			a.notify("模板「%s」无法读取，今日笔记从空白开始。%v", t.Name, err)
 			tmpl = nil
@@ -245,8 +251,11 @@ const starterName = "从这里开始.md"
 
 // starterFile is its name in the language shown.
 func starterFile() string {
-	if i18n.English() {
+	switch {
+	case i18n.English():
 		return "Start here.md"
+	case i18n.Traditional():
+		return "從這裡開始.md"
 	}
 	return starterName
 }
@@ -275,6 +284,29 @@ const starter = `# 从这里开始
 > 读完可以删掉这一页，它只是一个示例。
 `
 
+// starterHant is the starter page for an interface in Traditional Chinese.
+const starterHant = `# 從這裡開始
+
+這個空間還沒有其他文件。下面是幾種常用的寫法，可以直接在這一頁試試。
+
+- 輸入「/」插入標題、清單、表格、摺疊區塊和公式
+- 輸入「[[」連結到其他文件，被連結的文件底部會列出反向連結
+- 輸入「:」加英文名稱插入表情符號，例如 :tada:；輸入「@」插入日期
+- 按 ⌘D 為目前段落加上書籤，⌃⌘↑ / ⌃⌘↓ 在書籤之間跳轉
+- 按 Esc 選取整個區塊，再按 ⇧↑ / ⇧↓ 選取多個區塊，可以一起移動、轉換或刪除
+- 按 ⌥⌘T 開啟今日筆記，按 ⌘K 開啟命令列找到所有功能
+
+<details>
+<summary>整理文件的小技巧</summary>
+
+把文件拖到收藏或置頂區，常用的就在手邊；在資料夾上按右鍵可以依名稱或修改時間排序，也可以從範本新增文件。
+
+</details>
+
+> [!TIP]
+> 讀完可以刪掉這一頁，它只是一個範例。
+`
+
 // starterEnglish is the starter page for an interface in English.
 const starterEnglish = `# Start here
 
@@ -301,8 +333,11 @@ Drag documents into favorites or the pinned section to keep them at hand; right-
 // writeStarter writes the starter page at rel of the folder root.
 func (a *App) writeStarter(root, rel string) error {
 	text := starter
-	if i18n.English() {
+	switch {
+	case i18n.English():
 		text = starterEnglish
+	case i18n.Traditional():
+		text = starterHant
 	}
 	return vault.Write(root, rel, a.formatNewMarkdown(text))
 }

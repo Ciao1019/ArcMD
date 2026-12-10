@@ -1185,9 +1185,6 @@ func TestClearAndHideExternalClearsFixedIDState(t *testing.T) {
 func TestClearAndHideExternalRestoresSplit(t *testing.T) {
 	a, _ := newTestApp(t)
 	personal := a.state.ActiveSpace()
-	if !a.beginSplit() {
-		t.Fatal("begin split")
-	}
 	a.addSplitPane()
 	a.palette.open = false
 	a.palette.pane = nil
@@ -1212,5 +1209,133 @@ func TestClearAndHideExternalRestoresSplit(t *testing.T) {
 	}
 	if a.doc == nil || a.doc.space != personal {
 		t.Fatalf("unexpected active document: %+v", a.doc)
+	}
+}
+
+func TestExternalRowTooltipHidesOnPointerLeaveWhileFocused(t *testing.T) {
+	a, tt := newTestApp(t)
+	f1 := externalFile(t, "Alpha.md", "# Alpha\n\nBody 1")
+	f2 := externalFile(t, "Beta.md", "# Beta\n\nBody 2")
+	gone := externalFile(t, "Gone.md", "# Gone\n\nBody 3")
+	a.openSystemFile(f1)
+	a.openSystemFile(gone)
+	a.openSystemFile(f2)
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshExternalTree(a.state.ActiveSpace())
+	settle(tt)
+
+	away := ui.Point{X: 800, Y: 400}
+
+	// 1. Clicking another external row (switching Beta -> Alpha) keeps focus on
+	// the clicked row without pinning its path tooltip open after pointer leave.
+	alpha, ok := tt.AccessByRole(ui.RoleTreeItem, "Alpha")
+	if !ok {
+		t.Fatal("missing Alpha external row")
+	}
+	tt.ClickAt(ui.Point{X: alpha.Bounds.X + alpha.Bounds.W/2, Y: alpha.Bounds.Y + alpha.Bounds.H/2})
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	tt.MoveTo(away)
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	alphaAfter, ok := tt.AccessByRole(ui.RoleTreeItem, "Alpha")
+	if !ok || !alphaAfter.Focused || !alphaAfter.Selected {
+		t.Fatalf("expected Alpha row focused & selected after click, got %+v (ok=%v)", alphaAfter, ok)
+	}
+	if alphaAfter.Description != f1 {
+		t.Fatalf("expected Alpha row assistive description %q, got %q", f1, alphaAfter.Description)
+	}
+	if tt.HasText(f1) {
+		t.Fatalf("path tooltip %q stayed visible after pointer left clicked external row", f1)
+	}
+
+	// 2. Clicking the already-open external row again also keeps focus without a stuck tooltip.
+	tt.ClickAt(ui.Point{X: alphaAfter.Bounds.X + alphaAfter.Bounds.W/2, Y: alphaAfter.Bounds.Y + alphaAfter.Bounds.H/2})
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	tt.MoveTo(away)
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	alphaAfter, ok = tt.AccessByRole(ui.RoleTreeItem, "Alpha")
+	if !ok || !alphaAfter.Focused {
+		t.Fatalf("expected Alpha row to stay focused after second click, got %+v (ok=%v)", alphaAfter, ok)
+	}
+	if tt.HasText(f1) {
+		t.Fatalf("path tooltip %q stayed visible after re-clicking external row", f1)
+	}
+
+	// 3. Hovering the focused external row (including its left padding) still shows
+	// the full path tooltip, and moving the pointer away dismisses it immediately.
+	tt.MoveTo(ui.Point{X: alphaAfter.Bounds.X + 4, Y: alphaAfter.Bounds.Y + alphaAfter.Bounds.H/2})
+	tt.Advance(1 * time.Second)
+	tt.Frame()
+	if !tt.HasText(f1) {
+		t.Fatalf("hovering focused external row did not show path tooltip %q", f1)
+	}
+	tt.MoveTo(away)
+	tt.Advance(50 * time.Millisecond)
+	tt.Frame()
+	if tt.HasText(f1) {
+		t.Fatalf("path tooltip %q did not disappear when pointer left focused external row", f1)
+	}
+	if alphaStill, _ := tt.AccessByRole(ui.RoleTreeItem, "Alpha"); !alphaStill.Focused {
+		t.Fatal("pointer leave should not drop row focus")
+	}
+
+	// 4. Keyboard focus on another external row does not keep its path tooltip pinned.
+	if err := tt.Focus("Beta"); err != nil {
+		t.Fatalf("focus Beta row: %v", err)
+	}
+	tt.MoveTo(away)
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	if tt.HasText(f2) {
+		t.Fatalf("path tooltip %q stayed visible under keyboard focus without hover", f2)
+	}
+	beta, ok := tt.AccessByRole(ui.RoleTreeItem, "Beta")
+	if !ok || !beta.Focused {
+		t.Fatalf("expected Beta row focused, got %+v (ok=%v)", beta, ok)
+	}
+	tt.MoveTo(ui.Point{X: beta.Bounds.X + beta.Bounds.W/2, Y: beta.Bounds.Y + beta.Bounds.H/2})
+	tt.Advance(1 * time.Second)
+	tt.Frame()
+	if !tt.HasText(f2) {
+		t.Fatalf("hovering keyboard-focused external row did not show path tooltip %q", f2)
+	}
+	tt.MoveTo(away)
+	tt.Advance(50 * time.Millisecond)
+	tt.Frame()
+	if tt.HasText(f2) {
+		t.Fatalf("path tooltip %q did not disappear after leaving keyboard-focused row", f2)
+	}
+
+	// 5. Missing external file rows keep their warning+path tooltip on hover and hide on leave.
+	goneTip := "文件已不存在 · " + gone
+	if err := tt.Focus("Gone"); err != nil {
+		t.Fatalf("focus Gone row: %v", err)
+	}
+	tt.MoveTo(away)
+	tt.Advance(1 * time.Second)
+	tt.Frame()
+	if tt.HasText(goneTip) {
+		t.Fatalf("missing external tooltip %q stayed visible without hover", goneTip)
+	}
+	goneRow, ok := tt.AccessByRole(ui.RoleTreeItem, "Gone")
+	if !ok {
+		t.Fatal("missing Gone external row")
+	}
+	tt.MoveTo(ui.Point{X: goneRow.Bounds.X + goneRow.Bounds.W/2, Y: goneRow.Bounds.Y + goneRow.Bounds.H/2})
+	tt.Advance(1 * time.Second)
+	tt.Frame()
+	if !tt.HasText(goneTip) {
+		t.Fatalf("hovering missing external row did not show tooltip %q", goneTip)
+	}
+	tt.MoveTo(away)
+	tt.Advance(50 * time.Millisecond)
+	tt.Frame()
+	if tt.HasText(goneTip) {
+		t.Fatalf("missing external tooltip %q stayed visible after pointer leave", goneTip)
 	}
 }

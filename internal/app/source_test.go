@@ -316,7 +316,10 @@ func TestSourceModeFindReplaceAndTabIndent(t *testing.T) {
 		t.Fatalf("expected 3 matches with '1 / 3', got %d texts=%q", len(a.doc.sourceFind.matches), tt.Texts())
 	}
 
-	a.doc.sourceFind.with = "bar"
+	if err := tt.Click("替换为"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("bar")
 	tt.Frame()
 	if err := tt.Click("替换"); err != nil {
 		t.Fatal(err)
@@ -338,6 +341,85 @@ func TestSourceModeFindReplaceAndTabIndent(t *testing.T) {
 	tt.Frame()
 	if a.doc.sourceFind.open {
 		t.Fatal("Escape did not close source find bar")
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if a.doc.preview != "bar one\nfoo two\nfoo three\n" {
+		t.Fatalf("one undo should restore the batch: %q", a.doc.preview)
+	}
+}
+
+func TestSourceFindReplaceWithEmptyText(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := vault.Write(root(a), "Single.md", "待删"); err != nil {
+		t.Fatal(err)
+	}
+	a.open("Single.md")
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("待删")
+	if err := tt.Click("展开替换"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.Focused("替换为") {
+		t.Fatal("expanding after a source search should focus the replacement")
+	}
+	if err := tt.Click("查找"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(0, ui.KeyBackspace)
+	if len(a.doc.sourceFind.matches) != 0 {
+		t.Fatal("clearing the query left stale matches")
+	}
+	tt.Type("待删")
+	if err := tt.Click("全部替换"); err != nil {
+		t.Fatal(err)
+	}
+	if a.doc.preview != "" || len(a.doc.sourceFind.matches) != 0 || !tt.HasExactText("无匹配") {
+		t.Fatalf("deleting the last match left source %q, matches %v", a.doc.preview, a.doc.sourceFind.matches)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if a.doc.preview != "待删" {
+		t.Fatalf("undo did not restore source text: %q", a.doc.preview)
+	}
+}
+
+func TestDocumentReplaceMenuAndPalette(t *testing.T) {
+	for _, mode := range []string{"rich text", "source"} {
+		t.Run(mode, func(t *testing.T) {
+			_, tt := newTestApp(t)
+			if mode == "source" {
+				tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+			}
+			if err := tt.Click("更多"); err != nil {
+				t.Fatal(err)
+			}
+			if err := tt.Click("查找和替换"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if !tt.Focused("查找") || !tt.HasExactText("全部替换") {
+				t.Fatal("document menu did not open replace in the visible editor")
+			}
+			if err := tt.Click("替换为"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Key(ui.Cmd|ui.Shift, ui.KeyH)
+			if !tt.Focused("查找") {
+				t.Fatal("reopening replace should return focus to the query")
+			}
+			tt.Key(0, ui.KeyEscape)
+
+			tt.Key(ui.Cmd, ui.KeyK)
+			tt.Type("查找和替换")
+			if err := tt.Click("查找和替换"); err != nil {
+				t.Fatal(err)
+			}
+			if !tt.Focused("查找") || !tt.HasExactText("全部替换") {
+				t.Fatal("command palette did not open replace in the visible editor")
+			}
+		})
 	}
 }
 
@@ -1240,5 +1322,38 @@ func TestSourceModeSplitBidirectionalLocateAndClickFlash(t *testing.T) {
 	afterArrowLine, _ := lineColAtRune(a.doc.preview, a.doc.sourceCaret)
 	if afterArrowLine <= wantBudgetLine {
 		t.Fatalf("arrow Down in rendered pane did not advance source caret past line %d: got %d", wantBudgetLine, afterArrowLine)
+	}
+}
+
+func TestCachedSourceCaretLineHitsAndInvalidates(t *testing.T) {
+	d := &document{
+		preview:       "line 1\nline 2\nline 3\nline 4",
+		sourceVersion: 1,
+		sourceCaret:   7,
+	}
+	if got := d.cachedSourceCaretLine(); got != 2 {
+		t.Fatalf("initial cachedSourceCaretLine = %d, want 2", got)
+	}
+	if !d.sourceCaretLineOK || d.sourceCaretLineVer != 1 || d.sourceCaretLinePos != 7 || d.sourceCaretLine != 2 {
+		t.Fatalf("cache fields not populated: ok=%v ver=%d pos=%d line=%d", d.sourceCaretLineOK, d.sourceCaretLineVer, d.sourceCaretLinePos, d.sourceCaretLine)
+	}
+
+	// Mutating preview without bumping sourceVersion or moving sourceCaret proves cache hit returns stored value.
+	d.preview = "a\nb\nc\nd\ne\nf"
+	if got := d.cachedSourceCaretLine(); got != 2 {
+		t.Fatalf("cache hit returned %d, want 2", got)
+	}
+
+	// Moving sourceCaret invalidates and recomputes.
+	d.sourceCaret = 4
+	if got := d.cachedSourceCaretLine(); got != 3 || d.sourceCaretLinePos != 4 {
+		t.Fatalf("after caret move got=%d pos=%d, want line 3 pos 4", got, d.sourceCaretLinePos)
+	}
+
+	// Bumping sourceVersion invalidates and recomputes at the same rune offset.
+	d.preview = "single line without breaks"
+	d.sourceVersion++
+	if got := d.cachedSourceCaretLine(); got != 1 || d.sourceCaretLineVer != 2 {
+		t.Fatalf("after sourceVersion bump got=%d ver=%d, want line 1 ver 2", got, d.sourceCaretLineVer)
 	}
 }

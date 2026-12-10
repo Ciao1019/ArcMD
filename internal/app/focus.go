@@ -89,6 +89,9 @@ func (a *App) toggleSidebar() {
 // focusActiveDocument returns keyboard focus to whichever document surface is
 // active. When its host is about to remount, defer database focus to the new root.
 func (a *App) focusActiveDocument(remounting bool) {
+	if a.modalOwnsKeyboard() {
+		return
+	}
 	if a.updates.whatsNewOpen && a.updates.whatsNewEd != nil {
 		a.updates.whatsNewEd.Focus()
 		return
@@ -139,7 +142,15 @@ func (a *App) clearPendingDocumentFocus() {
 	if a.updates.whatsNewEd != nil {
 		a.updates.whatsNewEd.RequestFocus = false
 	}
-	d := a.doc
+	a.doc.clearPendingFocus()
+	if s := a.split; s != nil {
+		for _, pane := range s.panes {
+			pane.doc.clearPendingFocus()
+		}
+	}
+}
+
+func (d *document) clearPendingFocus() {
 	if d == nil {
 		return
 	}

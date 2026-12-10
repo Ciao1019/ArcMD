@@ -79,38 +79,7 @@ func encodeWhiteboardFile(rel string, scene *whiteboard.Scene) (string, error) {
 }
 
 func (a *App) newWhiteboard(dir string) {
-	sp := a.state.ActiveSpace()
-	if sp == nil {
-		return
-	}
-	if sp.IsExternal() {
-		a.notify("请在普通空间中新建白板。")
-		return
-	}
-	if !a.flush() {
-		return
-	}
-	content, err := whiteboard.ExportEmbeddedSVG(whiteboard.NewScene(), whiteboardSVGPalette(pageStyle(false).Whiteboard))
-	if err != nil {
-		a.notify("新建白板失败。%v", err)
-		return
-	}
-	rel, err := vault.CreateFile(sp.Root, dir, untitledBoard, vault.ExtWhiteboard, content)
-	if err != nil {
-		a.notify("新建白板失败。%v", err)
-		return
-	}
-	if dir != "" {
-		sp.SetExpanded(dir, true)
-		a.saveState()
-	}
-	a.clearLibraryState()
-	a.clearPicks("")
-	a.refreshTree()
-	a.open(rel)
-	if d := a.doc; d != nil && d.rel == rel && d.board != nil {
-		d.board.Focus()
-	}
+	a.newWhiteboardNamed(dir, untitledBoard)
 }
 
 func (a *App) boardOptionsFor(d *document) editor.BoardOptions {

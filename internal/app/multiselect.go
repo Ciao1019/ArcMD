@@ -331,13 +331,16 @@ func (a *App) inDraggedGroup(spID, rel string) bool {
 // shortcut recording, or active drag should handle Escape before the library
 // closes.
 func (a *App) modalBlocksLibraryEsc() bool {
+	return a.modalOwnsKeyboard() || a.carrying != nil || a.carried != nil
+}
+
+func (a *App) modalOwnsKeyboard() bool {
 	return a.palette.open || a.newModal.open || a.webClipModal.open || a.settingsOpen || a.toolbarModal.open || a.replace.open || a.tagRename.open ||
 		a.versions.open || a.cleanupModal.open || a.assetsNameModal.open || a.updates.window || a.updates.communityOpen || a.updates.sponsorOpen ||
 		a.pdfExport != nil || a.imgExport != nil || a.docxExport != nil || a.pluginModalOpen() ||
 		a.gitChanges.open || a.mergeUI.open || a.unsaved.open || a.qa.historyDeleteID != "" ||
 		a.spaceForm.open || a.renaming != "" || a.tour.open || a.recording != "" ||
-		(a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek) ||
-		a.carrying != nil || a.carried != nil
+		(a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek)
 }
 
 // modalBlocksSidebarKeys reports whether a modal dialog, rename input or drag
@@ -797,9 +800,13 @@ func (a *App) trashGroup(group []string) {
 // equal-width split group, focusing the first document, as Cra's "Open in
 // Split View" on picked tabs.
 func (a *App) openPickedInSplit(sp *space.Space, docRels []string) {
-	if sp == nil || len(docRels) < 2 || len(docRels) > splitLimit || !a.flush() {
+	if sp == nil || len(docRels) < 2 || len(docRels) > splitLimit {
 		return
 	}
+	var keep []*document
+	// Release any newly loaded editors if a later file fails to open or the
+	// user defers replacing the group at the unsaved-changes prompt.
+	defer func() { a.retireClosedDocuments(keep...) }()
 	panes := make([]*splitPane, 0, len(docRels))
 	share := 1 / float32(len(docRels))
 	for _, rel := range docRels {
@@ -815,6 +822,7 @@ func (a *App) openPickedInSplit(sp *space.Space, docRels []string) {
 			}
 			d = a.openDoc(sp, rel, text, false)
 		}
+		keep = append(keep, d)
 		panes = append(panes, &splitPane{
 			doc:         d,
 			history:     []place{{sp.ID, rel}},
@@ -827,6 +835,10 @@ func (a *App) openPickedInSplit(sp *space.Space, docRels []string) {
 	if len(panes) < 2 {
 		return
 	}
+	leaving := a.replacingSplitDocs(keep)
+	if !a.confirmLeaveDocs(leaving, func() { a.openPickedInSplit(sp, docRels) }) {
+		return
+	}
 	a.suspendSplit()
 	a.syncOpen()
 	group := &splitGroup{panes: panes, active: 0}
@@ -835,6 +847,7 @@ func (a *App) openPickedInSplit(sp *space.Space, docRels []string) {
 	a.focus = false
 	a.clearPicks("")
 	a.selectSplitActive()
+	a.retireClosedDocuments(leaving...)
 	if a.doc != nil {
 		a.doc.ed.Focus()
 	}

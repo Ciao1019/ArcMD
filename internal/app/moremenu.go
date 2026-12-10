@@ -635,6 +635,11 @@ func (a *App) moreMenu() {
 			})
 		}, ui.Placement{Side: ui.SideRight, Offset: moreSubMenuOffset, EdgeMargin: 12})
 
+		if !noDoc && !wb && !isPDF && !isBook && !isMDZ && !isDB && d.mindMap == nil && !d.ed.ReadOnly {
+			actionRow(m.Item(), iconSearch, i18n.T("查找和替换"), a.keyLabel("replace"), false, false).OnClick(func() {
+				a.openDocumentFind(d, true)
+			})
+		}
 		{
 			printRow := actionRow(m.Item(), iconPrinter, i18n.T("打印…"), "", noDoc || isBook || isMDZ || isDB, false)
 			printRow.OnClick(func() {

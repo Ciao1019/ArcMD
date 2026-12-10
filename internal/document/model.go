@@ -1029,29 +1029,34 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 	return nil
 }
 
+// ListNesting is the number of ancestor list levels a block can continue.
+// A continuation paragraph or display formula sits one level below its marker.
+func (b *Block) ListNesting() int {
+	if isListKind(b.Kind) || b.Kind == "math" || b.Kind == "paragraph" {
+		return b.Indent
+	}
+	return 0
+}
+
 // AdvanceListCounters updates ordered-list counters across sibling blocks and
 // returns the 1-based number for b when b.Kind == "numbered".
 func AdvanceListCounters(b *Block, counters []int) (next []int, num int) {
 	if b == nil {
 		return nil, 0
 	}
-	switch b.Kind {
-	case "bullet", "task":
-		return counters[:min(len(counters), b.Indent)], 0
-	case "numbered":
-		counters = counters[:min(len(counters), b.Indent+1)]
-		for len(counters) <= b.Indent {
-			counters = append(counters, 0)
-		}
-		if b.Start > 0 {
-			counters[b.Indent] = b.Start
-		} else {
-			counters[b.Indent]++
-		}
-		return counters, counters[b.Indent]
-	default:
-		return nil, 0
+	if b.Kind != "numbered" {
+		return counters[:min(len(counters), b.ListNesting())], 0
 	}
+	counters = counters[:min(len(counters), b.Indent+1)]
+	for len(counters) <= b.Indent {
+		counters = append(counters, 0)
+	}
+	if b.Start > 0 {
+		counters[b.Indent] = b.Start
+	} else {
+		counters[b.Indent]++
+	}
+	return counters, counters[b.Indent]
 }
 
 // ListNumbers computes the displayed 1-based number for every block in blocks
@@ -1067,7 +1072,7 @@ func ListNumbers(blocks []*Block) []int {
 
 // PreviousListNumber returns the resolved 1-based number of the most recent
 // preceding numbered item at blocks[index]'s indent level within the same parent
-// slice, and reports whether only deeper list items lie between them.
+// slice, and reports whether all intervening blocks belong to those items.
 func PreviousListNumber(blocks []*Block, index int) (prevNum int, adjacent bool) {
 	if index <= 0 || index >= len(blocks) || blocks[index] == nil || blocks[index].Kind != "numbered" {
 		return 0, false
@@ -1077,19 +1082,15 @@ func PreviousListNumber(blocks []*Block, index int) (prevNum int, adjacent bool)
 	onlyDeeper := true
 	for i := index - 1; i >= 0; i-- {
 		b := blocks[i]
-		if b == nil {
+		if b == nil || b.ListNesting() > indent {
 			continue
 		}
-		isListItem := b.Kind == "bullet" || b.Kind == "numbered" || b.Kind == "task"
-		if !isListItem {
+		if !isListKind(b.Kind) {
 			onlyDeeper = false
 			continue
 		}
 		if b.Indent < indent {
 			break
-		}
-		if b.Indent > indent {
-			continue
 		}
 		if b.Kind == "numbered" {
 			return nums[i], onlyDeeper

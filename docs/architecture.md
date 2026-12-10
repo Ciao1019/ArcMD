@@ -282,8 +282,9 @@ documents are rescanned and rewritten in the background with a kept history
 snapshot of the previous content — while reading alone already resolves them,
 so opening a document never writes it. missing pictures keep their negative
 resolution in a cache cleared on file events, so a broken reference does not
-walk the folder every frame. Animated GIFs play in view, falling back to their
-first frame for print, export, thumbnails, and reduced motion.
+walk the folder every frame. GIF and animated WebP play in view. The renderer
+samples long animations within a shared frame budget. Thumbnails, print and
+reduced motion use the first composited frame.
 
 `editor/images.go` owns image layout, recovery cards, focus targets and the
 image preview. Figures follow Textus: natural size, centered in the column,

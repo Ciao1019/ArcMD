@@ -149,3 +149,44 @@ func choosePeekNameSort(t *testing.T, a *App, tt *ui.Tester, dir string) {
 		t.Fatal("choosing a sort did not release the floating sidebar")
 	}
 }
+
+func TestSidebarPeekSplitAndDatabaseMenus(t *testing.T) {
+	for _, tc := range []struct {
+		trigger, item string
+		role          ui.AccessRole
+		contextMenu   bool
+		setup         func(*App)
+	}{
+		{"打开分屏 1：Welcome", "均分所有分屏", ui.RoleButton, true, func(a *App) {
+			a.openSplit(a.state.ActiveSpace(), "Journal/Ideas.md", false, false)
+		}},
+		{"表格视图", "重命名视图…", ui.RoleTreeItem, true, func(a *App) { a.newDatabase("") }},
+		{"新建视图", "甘特视图", ui.RoleMenuButton, false, func(a *App) { a.newDatabase("") }},
+	} {
+		t.Run(tc.trigger, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			tc.setup(a)
+			settle(tt)
+			openTestSidebarPeek(t, a, tt)
+			trigger, ok := tt.AccessByRole(tc.role, tc.trigger)
+			if !ok {
+				t.Fatalf("missing sidebar control %q", tc.trigger)
+			}
+			if tc.contextMenu {
+				tt.RightClickAt(trigger.Bounds.Center())
+			} else {
+				tt.ClickAt(trigger.Bounds.Center())
+			}
+			tt.MoveTo(ui.Point{X: 900, Y: 400})
+			settle(tt)
+			if !a.peek || !tt.HasText(tc.item) {
+				t.Fatalf("moving out of the sidebar dismissed %q", tc.item)
+			}
+			tt.Key(0, ui.KeyEscape)
+			settle(tt)
+			if a.peek || a.peekMenus != 0 {
+				t.Fatal("dismissed menu retained the floating sidebar")
+			}
+		})
+	}
+}

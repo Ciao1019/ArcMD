@@ -609,7 +609,7 @@ func (h *WASMHost) doHTTP(ctx context.Context, req HostRequest, body []byte, bud
 		}
 	} else {
 		guarded.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-			if err := checkPluginHTTPURL(next.URL, req.AllowInsecureHTTP); err != nil {
+			if err := checkPluginHTTPRedirect(via[len(via)-1].URL, next.URL, req.AllowInsecureHTTP); err != nil {
 				return err
 			}
 			if originKey(next.URL) != origOrigin {
@@ -790,6 +790,13 @@ func checkPluginHTTPURL(u *url.URL, allowInsecure bool) error {
 	default:
 		return fmt.Errorf("plugin: unsupported URL scheme %q", u.Scheme)
 	}
+}
+
+func checkPluginHTTPRedirect(from, to *url.URL, allowInsecure bool) error {
+	if !allowInsecure && from.Scheme == "https" {
+		return secureURL(to)
+	}
+	return checkPluginHTTPURL(to, allowInsecure)
 }
 
 func isLoopbackHost(host string) bool {

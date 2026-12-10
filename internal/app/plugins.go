@@ -21,6 +21,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 	uiglass "github.com/egoist/mygo/plugins/glass"
@@ -43,7 +44,6 @@ type pluginState struct {
 	startInstance          func(p *plugin.Installed) (plugin.Instance, error)
 	cachedConfigs          map[string]map[string]any
 	httpClient             *http.Client
-	defaultClient          *http.Client
 	runCtx                 context.Context
 	runCancel              context.CancelFunc
 	sync                   bool
@@ -55,12 +55,16 @@ type pluginState struct {
 	settings    pluginSettingsState
 	sheet       pluginSheetState
 
-	catalogRevision uint64
-	registryURL     string
-	remoteCatalog   []plugin.Listing
-	registryLoading bool
-	registryLoaded  bool
-	registryErr     string
+	catalogRevision    uint64
+	registryURL        string
+	remoteCatalog      []plugin.Listing
+	registryLoading    bool
+	registryLoaded     bool
+	registryErr        string
+	updating           map[string]bool
+	manualUpdates      []plugin.Listing
+	autoUpdateNext     time.Time
+	notifiedPermUpdate map[string]string
 
 	lastAutoSync time.Time
 	saveSyncDue  time.Time
@@ -99,12 +103,14 @@ type pluginRunState struct {
 }
 
 type pluginInstallState struct {
-	open        bool
-	downloading bool
-	manifest    *plugin.Manifest
-	listing     plugin.Listing
-	archive     []byte
-	err         string
+	open         bool
+	downloading  bool
+	updatingFrom string
+	prevPerms    []plugin.Permission
+	manifest     *plugin.Manifest
+	listing      plugin.Listing
+	archive      []byte
+	err          string
 }
 
 type remoteSpaceItem struct {
@@ -178,9 +184,6 @@ func (a *App) initPlugins() {
 		a.pluginsUI.host = nil
 	}
 	a.pluginsUI.runCtx, a.pluginsUI.runCancel = context.WithCancel(context.Background())
-	if a.pluginsUI.defaultClient == nil {
-		a.pluginsUI.defaultClient = &http.Client{Timeout: 90 * time.Second}
-	}
 	dataDir := filepath.Join(a.cfg.ConfigDir, "plugins-data")
 	a.pluginsUI.cfg = &plugin.ConfigStore{Dir: dataDir}
 	a.pluginsUI.instances = map[string]plugin.Instance{}
@@ -200,19 +203,15 @@ func (a *App) ensureWASMHost() (*plugin.WASMHost, error) {
 	if a.pluginsUI.cfg == nil {
 		a.pluginsUI.cfg = &plugin.ConfigStore{Dir: dataDir}
 	}
+	client := a.pluginsUI.httpClient
+	if client == nil {
+		client = &http.Client{Timeout: 90 * time.Second}
+	}
 	host, err := plugin.NewWASMHost(a.pluginsUI.runCtx, plugin.HostConfig{
-		DataDir: dataDir,
-		Config:  a.pluginsUI.cfg,
-		Secrets: a.qa.secrets,
-		HTTPClient: func() *http.Client {
-			if a.pluginsUI.httpClient != nil {
-				return a.pluginsUI.httpClient
-			}
-			if a.pluginsUI.defaultClient == nil {
-				a.pluginsUI.defaultClient = &http.Client{Timeout: 90 * time.Second}
-			}
-			return a.pluginsUI.defaultClient
-		},
+		DataDir:    dataDir,
+		Config:     a.pluginsUI.cfg,
+		Secrets:    a.qa.secrets,
+		HTTPClient: func() *http.Client { return client },
 	})
 	if err != nil {
 		return nil, fmt.Errorf(i18n.T("初始化插件运行时失败。%v"), err)
@@ -395,6 +394,9 @@ func (a *App) fetchPluginRegistry(force bool) {
 		a.pluginsUI.registryLoading = false
 		if err != nil {
 			a.pluginsUI.registryErr = err.Error()
+			if a.prefs != nil && a.prefs.AutoUpdatePlugins {
+				a.pluginsUI.autoUpdateNext = a.now.Add(update.RetryInterval)
+			}
 			return
 		}
 		a.pluginsUI.registryLoaded = true
@@ -403,6 +405,12 @@ func (a *App) fetchPluginRegistry(force bool) {
 			a.pluginsUI.remoteCatalog = idx.Plugins
 		} else {
 			a.pluginsUI.remoteCatalog = nil
+		}
+		if a.prefs != nil && a.prefs.AutoUpdatePlugins {
+			a.pluginsUI.autoUpdateNext = a.now.Add(update.Interval)
+			for _, listing := range a.updatablePlugins() {
+				a.applyCatalogPluginUpdate(listing, true)
+			}
 		}
 	}
 
@@ -498,10 +506,12 @@ func (a *App) libraryPlugins() {
 		query, failure string
 		revision       uint64
 		loading        bool
+		autoUpdate     bool
 	}
 	ui.DynamicOn(func() listKey {
 		a.watchModel()
-		return listKey{a.pluginsUI.query, a.pluginsUI.registryErr, a.pluginsUI.catalogRevision, a.pluginsUI.registryLoading}
+		autoUpdate := a.prefs != nil && a.prefs.AutoUpdatePlugins
+		return listKey{a.pluginsUI.query, a.pluginsUI.registryErr, a.pluginsUI.catalogRevision, a.pluginsUI.registryLoading, autoUpdate}
 	}, func(k listKey) { a.pluginList(k.query, t, ink) })
 }
 
@@ -539,7 +549,9 @@ func (a *App) pluginList(query string, t *ui.Theme, ink style.Color) {
 		}
 	}
 
+	updatable := a.updatablePlugins()
 	hasCatalogSection := len(shownRemote) > 0 || a.pluginsUI.registryLoading || a.pluginsUI.registryErr != ""
+	showAutoToggle := a.pluginRegistryURL() != "" && len(words) == 0 && a.prefs != nil
 	if len(shownInstalled) == 0 && len(a.brokenPlugins) == 0 && !hasCatalogSection {
 		if len(words) > 0 {
 			ui.Text(i18n.T("没有符合搜索的插件")).Style(style.FontSize(13), style.TextColor(ink.Alpha(0.55)), style.AlignSelf(style.Center), style.Margin(24, 0, 0, 0))
@@ -551,7 +563,15 @@ func (a *App) pluginList(query string, t *ui.Theme, ink style.Color) {
 
 	ui.ScrollView().Key("plugins-list").Style(style.Grow(1), style.MinHeight(0), style.Padding(4, 8, 12, 8), style.Gap(8)).Children(func() {
 		if len(shownInstalled) > 0 {
-			ui.Text(i18n.T("已安装")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(ink.Alpha(0.6)), style.Padding(4, 4, 0, 4))
+			ui.Row().Key("installed-header").Style(style.Padding(4, 4, 0, 4), style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Text(i18n.T("已安装")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(ink.Alpha(0.6)))
+				ui.Spacer()
+				if len(updatable) > 1 {
+					pluginGlassButton("update-all-plugins", i18n.T("全部更新"), i18n.T("全部更新"), len(a.pluginsUI.updating) > 0).OnClick(func() {
+						a.updateAllPluginsFromCatalog()
+					})
+				}
+			})
 			for _, p := range shownInstalled {
 				ui.DynamicOn(func() pluginRunState { a.watchModel(); return *a.pluginRunState(p.Manifest.ID) }, func(pluginRunState) { a.installedPluginCard(p) })
 			}
@@ -584,6 +604,20 @@ func (a *App) pluginList(query string, t *ui.Theme, ink style.Color) {
 					})
 				})
 			}
+		}
+		if showAutoToggle {
+			pluginGlassCard("plugin-auto-update").Children(func() {
+				ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1.5)).Children(func() {
+						ui.Text(i18n.T("自动更新官方插件")).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(ink.Alpha(0.9)))
+						ui.Text(i18n.T("后台检查目录并自动更新无新增权限的官方插件")).Style(style.FontSize(11.5), style.LineHeight(1.4), style.TextColor(ink.Alpha(0.58)))
+					})
+					auto := ui.NewSignal(a.prefs.AutoUpdatePlugins)
+					ui.Switch(auto, "").Key("toggle-plugin-auto-update").Label(i18n.T("切换自动更新官方插件")).OnChange(func() {
+						a.toggleAutoUpdatePlugins()
+					})
+				})
+			})
 		}
 	})
 }
@@ -642,6 +676,8 @@ func (a *App) installedPluginCard(p *plugin.Installed) {
 	m := p.Manifest
 	name := i18n.T(m.Name)
 	st := a.pluginRunState(m.ID)
+	updateListing, hasUpdate := a.availablePluginUpdate(p)
+	isUpdating := a.isPluginUpdating(m.ID)
 
 	pluginGlassCard("installed-" + m.ID).Children(func() {
 		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
@@ -652,7 +688,13 @@ func (a *App) installedPluginCard(p *plugin.Installed) {
 			pluginGlassIconTile(pluginIconSVG(m.Icon), iconCol)
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1.5)).Children(func() {
 				ui.Text(name).Style(style.FontSize(14), style.FontWeight(600), style.TextColor(ink.Alpha(0.92)), style.SingleLine(true))
-				ui.Text("v"+m.Version).Style(style.FontSize(11), style.TextColor(ink.Alpha(0.52)), style.SingleLine(true))
+				verText := "v" + m.Version
+				verCol := ink.Alpha(0.52)
+				if hasUpdate {
+					verText = fmt.Sprintf(i18n.T("v%s → v%s 可更新"), m.Version, updateListing.Version)
+					verCol = style.Palette.Accent
+				}
+				ui.Text(verText).Style(style.FontSize(11), style.TextColor(verCol), style.SingleLine(true))
 			})
 			enabled := ui.NewSignal(p.Enabled)
 			ui.Switch(enabled, "").Key("toggle-" + m.ID).Label(i18n.T("启用 ") + name).OnChange(func() { a.setPluginEnabled(m.ID, enabled.Peek()) })
@@ -661,6 +703,8 @@ func (a *App) installedPluginCard(p *plugin.Installed) {
 			ui.Text(i18n.T(m.Description)).Style(style.FontSize(12), style.LineHeight(1.48), style.TextColor(ink.Alpha(0.72)))
 		}
 		switch {
+		case isUpdating:
+			ui.Text(i18n.T("正在更新…")).Style(style.FontSize(12), style.TextColor(style.Palette.Accent))
 		case st.busy:
 			ui.Text(i18n.T("正在执行…")).Style(style.FontSize(12), style.TextColor(style.Palette.Accent))
 		case st.err != "":
@@ -669,6 +713,15 @@ func (a *App) installedPluginCard(p *plugin.Installed) {
 			ui.Text(st.status).Style(style.FontSize(12), style.TextColor(ink.Alpha(0.65)))
 		}
 		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+			if hasUpdate {
+				updLabel := i18n.T("更新")
+				if isUpdating {
+					updLabel = i18n.T("正在更新…")
+				}
+				pluginGlassButton("update-"+m.ID, updLabel, i18n.T("更新 ")+name, st.busy || isUpdating).Tooltip(fmt.Sprintf(i18n.T("更新到 v%s"), updateListing.Version)).OnClick(func() {
+					a.updatePluginFromCatalog(updateListing)
+				})
+			}
 			if p.Enabled {
 				for _, pc := range m.Contributes.Commands {
 					if !pc.Primary {
@@ -676,7 +729,7 @@ func (a *App) installedPluginCard(p *plugin.Installed) {
 					}
 					cmd := pc
 					btnLabel := i18n.T(shortCommandLabel(m.Name, cmd.Title))
-					pluginGlassButton("primary-"+m.ID+"-"+cmd.ID, btnLabel, "", st.busy).OnClick(func() {
+					pluginGlassButton("primary-"+m.ID+"-"+cmd.ID, btnLabel, "", st.busy || isUpdating).OnClick(func() {
 						a.runPluginCommand(p, cmd.ID, nil, false)
 					})
 					break
@@ -691,12 +744,18 @@ func (a *App) installedPluginCard(p *plugin.Installed) {
 						a.openPluginSettings(m.ID)
 					})
 				}
-			} else {
+			} else if !hasUpdate {
 				ui.Text(i18n.T("已停用")).Style(style.FontSize(12), style.TextColor(ink.Alpha(0.45)))
 			}
 			ui.Spacer()
 			a.iconMenuButton("menu-"+m.ID, iconEllipsis, name+i18n.T(" 的菜单"), i18n.T("更多"), false,
 				func(menu *editor.PopupMenu) {
+					if hasUpdate {
+						menuItem(menu, iconRefresh, fmt.Sprintf(i18n.T("更新到 v%s"), updateListing.Version)).Disabled(st.busy || isUpdating).OnClick(func() {
+							a.updatePluginFromCatalog(updateListing)
+						})
+						menu.Separator()
+					}
 					if p.Enabled {
 						for _, pc := range m.Contributes.Commands {
 							if pc.Hidden {
@@ -766,21 +825,277 @@ func (a *App) promptInstallPlugin(man *plugin.Manifest, listing plugin.Listing, 
 	}
 }
 
+func (a *App) promptUpdatePlugin(prev *plugin.Manifest, man *plugin.Manifest, listing plugin.Listing, archive []byte) {
+	var prevVer string
+	var prevPerms []plugin.Permission
+	if prev != nil {
+		prevVer = prev.Version
+		prevPerms = prev.Permissions
+	}
+	a.pluginsUI.install = pluginInstallState{
+		open:         true,
+		updatingFrom: prevVer,
+		prevPerms:    prevPerms,
+		manifest:     man,
+		listing:      listing,
+		archive:      archive,
+	}
+}
+
+func (a *App) listingManifest(listing plugin.Listing) *plugin.Manifest {
+	return &plugin.Manifest{
+		ID:          listing.ID,
+		Name:        listing.Name,
+		Version:     listing.Version,
+		Description: listing.Description,
+		Author:      listing.Author,
+		Homepage:    listing.Homepage,
+		Icon:        listing.Icon,
+		Runtime:     plugin.RuntimeWASM,
+		Permissions: listing.Permissions,
+	}
+}
+
 func (a *App) promptInstallRemotePlugin(listing plugin.Listing) {
 	a.pluginsUI.install = pluginInstallState{
-		open: true,
-		manifest: &plugin.Manifest{
-			ID:          listing.ID,
-			Name:        listing.Name,
-			Version:     listing.Version,
-			Description: listing.Description,
-			Author:      listing.Author,
-			Homepage:    listing.Homepage,
-			Icon:        listing.Icon,
-			Runtime:     plugin.RuntimeWASM,
-			Permissions: listing.Permissions,
-		},
-		listing: listing,
+		open:     true,
+		manifest: a.listingManifest(listing),
+		listing:  listing,
+	}
+}
+
+func (a *App) promptUpdateRemotePlugin(prev *plugin.Manifest, listing plugin.Listing) {
+	a.promptUpdatePlugin(prev, a.listingManifest(listing), listing, nil)
+}
+
+func (a *App) availablePluginUpdate(p *plugin.Installed) (plugin.Listing, bool) {
+	if p == nil || p.Manifest == nil {
+		return plugin.Listing{}, false
+	}
+	for _, listing := range a.pluginsUI.remoteCatalog {
+		if listing.ID == p.Manifest.ID && plugin.IsNewerVersion(listing.Version, p.Manifest.Version) {
+			return listing, true
+		}
+	}
+	return plugin.Listing{}, false
+}
+
+func (a *App) updatablePlugins() []plugin.Listing {
+	var out []plugin.Listing
+	for _, p := range a.installed {
+		if listing, ok := a.availablePluginUpdate(p); ok {
+			out = append(out, listing)
+		}
+	}
+	return out
+}
+
+func (a *App) isPluginUpdating(id string) bool {
+	return a.pluginsUI.updating[id]
+}
+
+func (a *App) setPluginUpdating(id string, on bool) {
+	if a.pluginsUI.updating == nil {
+		a.pluginsUI.updating = map[string]bool{}
+	}
+	if on {
+		a.pluginsUI.updating[id] = true
+	} else {
+		delete(a.pluginsUI.updating, id)
+	}
+	a.pluginsUI.catalogRevision++
+	a.modelChanged()
+}
+
+func (a *App) pluginHTTPClient(timeout time.Duration) *http.Client {
+	if a.pluginsUI.httpClient != nil {
+		return a.pluginsUI.httpClient
+	}
+	return &http.Client{Timeout: timeout}
+}
+
+// Prepare the package off the window thread. Only the permission decision and
+// final directory rename belong on the UI thread.
+func (a *App) preparePluginInstall(listing plugin.Listing, archive []byte, finish func([]byte, *plugin.StagedInstall, error)) {
+	mgr, client := a.plugins, a.pluginHTTPClient(60*time.Second)
+	ctx := a.pluginsUI.runCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	prepare := func() func() {
+		var staged *plugin.StagedInstall
+		var err error
+		if len(archive) == 0 {
+			archive, staged, err = mgr.PrepareDownload(ctx, client, listing)
+		} else {
+			staged, err = mgr.PrepareArchive(archive, listing)
+		}
+		// A closed window can discard its queued callbacks.
+		var stopCleanup func() bool
+		if staged != nil {
+			stopCleanup = context.AfterFunc(ctx, staged.Discard)
+		}
+		return func() {
+			if staged != nil {
+				if !stopCleanup() {
+					return
+				}
+				defer staged.Discard()
+			}
+			if ctx.Err() == nil {
+				finish(archive, staged, err)
+			}
+		}
+	}
+	post := a.asyncPost()
+	if post == nil || a.pluginsUI.sync {
+		prepare()()
+		return
+	}
+	go func() { post(prepare()) }()
+}
+
+func (a *App) notifyPluginNewPermissionUpdate(rawName, id, version string) {
+	if a.pluginsUI.notifiedPermUpdate == nil {
+		a.pluginsUI.notifiedPermUpdate = map[string]string{}
+	}
+	if a.pluginsUI.notifiedPermUpdate[id] == version {
+		return
+	}
+	a.pluginsUI.notifiedPermUpdate[id] = version
+	a.notify("插件「%s」有新版本 v%s（包含新增权限），请前往插件页确认更新。", i18n.T(rawName), version)
+}
+
+func (a *App) updatePluginFromCatalog(listing plugin.Listing) {
+	a.queuePluginUpdates([]plugin.Listing{listing})
+}
+
+func (a *App) updateAllPluginsFromCatalog() {
+	a.queuePluginUpdates(a.updatablePlugins())
+}
+
+func (a *App) queuePluginUpdates(listings []plugin.Listing) {
+	for _, l := range listings {
+		if !a.isPluginUpdating(l.ID) && !slices.ContainsFunc(a.pluginsUI.manualUpdates, func(q plugin.Listing) bool { return q.ID == l.ID }) {
+			a.pluginsUI.manualUpdates = append(a.pluginsUI.manualUpdates, l)
+		}
+	}
+	a.modelChanged()
+}
+
+func (a *App) applyCatalogPluginUpdate(listing plugin.Listing, auto bool) {
+	cur := a.findInstalledPlugin(listing.ID)
+	if cur == nil || !plugin.IsNewerVersion(listing.Version, cur.Manifest.Version) {
+		return
+	}
+	if a.isPluginUpdating(listing.ID) || a.pluginRunState(listing.ID).busy {
+		return
+	}
+	if len(plugin.AddedPermissions(cur.Manifest.Permissions, listing.Permissions)) > 0 {
+		if auto {
+			a.notifyPluginNewPermissionUpdate(cur.Manifest.Name, listing.ID, listing.Version)
+		} else {
+			a.promptUpdateRemotePlugin(cur.Manifest, listing)
+		}
+		return
+	}
+	a.setPluginUpdating(listing.ID, true)
+	a.preparePluginInstall(listing, nil, func(archive []byte, staged *plugin.StagedInstall, err error) {
+		a.setPluginUpdating(listing.ID, false)
+		latestCur := a.findInstalledPlugin(listing.ID)
+		if err != nil {
+			if auto {
+				a.pluginsUI.autoUpdateNext = a.now.Add(update.RetryInterval)
+			} else {
+				name := listing.Name
+				if latestCur != nil && latestCur.Manifest != nil {
+					name = latestCur.Manifest.Name
+				}
+				a.notify("更新插件「%s」失败。%v", i18n.T(name), err)
+			}
+			return
+		}
+		man := staged.Manifest
+		if latestCur == nil || !plugin.IsNewerVersion(man.Version, latestCur.Manifest.Version) || (auto && !a.prefs.AutoUpdatePlugins) {
+			return
+		}
+		if a.pluginRunState(listing.ID).busy {
+			if !auto {
+				a.queuePluginUpdates([]plugin.Listing{listing})
+			}
+			return
+		}
+		if pluginNeedsReview(latestCur.Manifest, man) {
+			if auto {
+				a.notifyPluginNewPermissionUpdate(man.Name, listing.ID, man.Version)
+			} else if a.pluginsUI.install.open {
+				// A different confirmation opened during the download. Resume after it closes.
+				a.pluginsUI.manualUpdates = append(a.pluginsUI.manualUpdates, listing)
+			} else {
+				a.promptUpdatePlugin(latestCur.Manifest, man, listing, archive)
+			}
+			return
+		}
+		inst, err := staged.CommitUpdate(latestCur.Manifest)
+		if err != nil {
+			if !auto {
+				a.notify("更新插件「%s」失败。%v", i18n.T(latestCur.Manifest.Name), err)
+			}
+			return
+		}
+		a.closePluginInstance(listing.ID)
+		a.reloadPlugins()
+		if auto {
+			a.notify("已自动更新插件「%s」到 v%s。", i18n.T(inst.Manifest.Name), inst.Manifest.Version)
+		} else {
+			a.notify("已更新插件「%s」到 v%s。", i18n.T(inst.Manifest.Name), inst.Manifest.Version)
+		}
+	})
+}
+
+func (a *App) toggleAutoUpdatePlugins() {
+	if a.prefs == nil {
+		return
+	}
+	a.prefs.AutoUpdatePlugins = !a.prefs.AutoUpdatePlugins
+	a.savePrefs()
+	a.pluginsUI.catalogRevision++
+	a.modelChanged()
+	if a.prefs.AutoUpdatePlugins && a.pluginRegistryURL() != "" {
+		a.pluginsUI.autoUpdateNext = time.Time{}
+		a.fetchPluginRegistry(true)
+	}
+}
+
+// pluginUpdateTick checks the official plugin catalog on launch and
+// periodically while AutoUpdatePlugins is enabled.
+func (a *App) pluginUpdateTick() {
+	// Only one manual download or confirmation owns the dialog at a time.
+	for len(a.pluginsUI.manualUpdates) > 0 && !a.pluginsUI.install.open && len(a.pluginsUI.updating) == 0 {
+		i := slices.IndexFunc(a.pluginsUI.manualUpdates, func(l plugin.Listing) bool { return !a.pluginRunState(l.ID).busy })
+		if i < 0 {
+			break
+		}
+		next := a.pluginsUI.manualUpdates[i]
+		a.pluginsUI.manualUpdates = slices.Delete(a.pluginsUI.manualUpdates, i, i+1)
+		a.applyCatalogPluginUpdate(next, false)
+	}
+	if a.prefs == nil || !a.prefs.AutoUpdatePlugins || a.pluginRegistryURL() == "" || len(a.installed) == 0 {
+		return
+	}
+	c := ui.Current()
+	now := c.Now()
+	if a.pluginsUI.autoUpdateNext.IsZero() {
+		a.pluginsUI.autoUpdateNext = now.Add(update.FirstCheck)
+	}
+	if update.Due(a.pluginsUI.autoUpdateNext, now) {
+		a.pluginsUI.autoUpdateNext = now.Add(update.Interval)
+		if !a.pluginsUI.registryLoading {
+			a.fetchPluginRegistry(true)
+		}
+	}
+	if wait := a.pluginsUI.autoUpdateNext.Sub(now); wait > 0 {
+		a.wakeModelAfter(wait)
 	}
 }
 
@@ -799,7 +1114,7 @@ func (a *App) pickLocalPluginArchive() {
 			a.notify("无效的插件包。%v", err)
 			return
 		}
-		a.promptInstallPlugin(man, plugin.Listing{
+		listing := plugin.Listing{
 			ID:          man.ID,
 			Name:        man.Name,
 			Version:     man.Version,
@@ -808,7 +1123,12 @@ func (a *App) pickLocalPluginArchive() {
 			Icon:        man.Icon,
 			Permissions: man.Permissions,
 			SHA256:      shaHex,
-		}, b)
+		}
+		if cur := a.findInstalledPlugin(man.ID); cur != nil && cur.Manifest != nil {
+			a.promptUpdatePlugin(cur.Manifest, man, listing, b)
+			return
+		}
+		a.promptInstallPlugin(man, listing, b)
 	}
 	if a.pluginsUI.pickFile != nil {
 		a.pluginsUI.pickFile(openArchive)
@@ -833,63 +1153,77 @@ func (a *App) pickLocalPluginArchive() {
 
 func (a *App) confirmInstallPlugin() {
 	st := &a.pluginsUI.install
-	if st.manifest == nil || st.downloading {
+	if !st.open || st.manifest == nil || st.downloading {
 		return
 	}
-	finish := func(inst *plugin.Installed, err error) {
+	listing, reviewed := st.listing, st.manifest
+	updatingFrom := st.updatingFrom
+	st.downloading = true
+	st.err = ""
+	a.modelChanged()
+	a.preparePluginInstall(listing, st.archive, func(archive []byte, staged *plugin.StagedInstall, err error) {
+		if !st.open || st.manifest != reviewed {
+			return
+		}
 		defer a.modelChanged()
 		st.downloading = false
 		if err != nil {
 			st.err = err.Error()
 			return
 		}
-		if err := a.plugins.SetEnabled(inst.Manifest.ID, true); err != nil {
+		cur := a.findInstalledPlugin(listing.ID)
+		if (updatingFrom == "" && cur != nil) || (updatingFrom != "" && (cur == nil || cur.Manifest.Version != updatingFrom)) {
+			*st = pluginInstallState{}
+			a.notify("插件的安装状态已更改，请重新检查更新。")
+			return
+		}
+		man := staged.Manifest
+		if pluginNeedsReview(reviewed, man) {
+			// Only grant the permissions displayed for this exact package.
+			st.manifest, st.archive = man, archive
+			return
+		}
+		if a.pluginRunState(listing.ID).busy {
+			st.err = i18n.T("插件正在运行，请稍后重试。")
+			return
+		}
+		var inst *plugin.Installed
+		if cur == nil {
+			inst, err = staged.Commit()
+		} else {
+			inst, err = staged.CommitUpdate(cur.Manifest)
+		}
+		if err != nil {
 			st.err = err.Error()
 			return
+		}
+		if updatingFrom == "" {
+			if err := a.plugins.SetEnabled(inst.Manifest.ID, true); err != nil {
+				st.err = err.Error()
+				return
+			}
 		}
 		id := inst.Manifest.ID
 		hasSettings := len(inst.Manifest.Contributes.Settings) > 0
 		name := i18n.T(inst.Manifest.Name)
+		ver := inst.Manifest.Version
 		*st = pluginInstallState{}
 		a.closePluginInstance(id)
 		a.reloadPlugins()
+		if updatingFrom != "" {
+			a.notify("已更新插件「%s」到 v%s。", name, ver)
+			return
+		}
 		a.notify("已安装插件「%s」。", name)
 		if hasSettings {
 			a.openPluginSettings(id)
 		}
-	}
+	})
+}
 
-	if len(st.archive) > 0 {
-		inst, err := a.plugins.InstallArchive(st.archive, st.listing)
-		finish(inst, err)
-		return
-	}
-	if st.listing.Download == "" {
-		return
-	}
-	st.downloading = true
-	a.modelChanged()
-	st.err = ""
-	listing := st.listing
-	client := a.pluginsUI.httpClient
-	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
-	}
-	post := a.asyncPost()
-	if a.pluginsUI.sync || post == nil {
-		inst, err := a.plugins.Install(context.Background(), client, listing)
-		finish(inst, err)
-		return
-	}
-	go func() {
-		inst, err := a.plugins.Install(context.Background(), client, listing)
-		post(func() {
-			if !st.open || st.manifest == nil || st.manifest.ID != listing.ID {
-				return
-			}
-			finish(inst, err)
-		})
-	}()
+func pluginNeedsReview(reviewed, next *plugin.Manifest) bool {
+	return (next.Runtime == plugin.RuntimeProcess && reviewed.Runtime != next.Runtime) ||
+		len(plugin.AddedPermissions(reviewed.Permissions, next.Permissions)) > 0
 }
 
 func (a *App) setPluginEnabled(id string, on bool) {
@@ -945,7 +1279,7 @@ func (a *App) openPluginSettings(id string) {
 	vals, err := a.pluginsUI.cfg.Load(p.Manifest)
 	if err != nil {
 		a.notify("读取插件设置失败。%v", err)
-		vals = map[string]any{}
+		return
 	}
 	ss := pluginSettingsState{
 		open:         true,
@@ -1141,7 +1475,12 @@ func (a *App) pluginInstallConfirmView() {
 	}
 	m := st.manifest
 	name := i18n.T(m.Name)
-	a.spaceModal("plugin-install-confirm", &st.open, func(t *ui.Theme) {
+	dismiss := func() {
+		if st.manifest == m {
+			*st = pluginInstallState{}
+		}
+	}
+	a.spaceModalWithDismiss("plugin-install-confirm", &st.open, dismiss, func(t *ui.Theme) {
 		ui.Column().Key("plugin-install-body").Style(style.Width(420), style.Gap(14)).Children(func() {
 			ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
 				ui.Box().Style(style.Width(36), style.Height(36)).Style(style.NoShrink(true), style.Radius(9), style.Align(style.Center), style.Justify(style.Center), style.Background(t.Accent.Alpha(0.14))).Children(func() {
@@ -1150,6 +1489,9 @@ func (a *App) pluginInstallConfirmView() {
 				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 					ui.Text(name).Style(style.FontSize(18), style.FontWeight(600))
 					meta := "v" + m.Version
+					if st.updatingFrom != "" {
+						meta = "v" + st.updatingFrom + " → v" + m.Version
+					}
 					if m.Author != "" {
 						meta += " · " + m.Author
 					}
@@ -1160,10 +1502,20 @@ func (a *App) pluginInstallConfirmView() {
 				ui.Text(i18n.T(m.Description)).Style(style.FontSize(13), style.LineHeight(1.5), style.TextColor(t.TextMuted))
 			}
 			settingsGroup("plugin-perms", func() {
-				ui.Text(i18n.T("此插件请求以下权限：")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(t.TextMuted), style.Padding(10, 12, 4, 12))
+				permHeader := i18n.T("此插件请求以下权限：")
+				if st.updatingFrom != "" {
+					permHeader = i18n.T("此更新请求以下权限：")
+				}
+				ui.Text(permHeader).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(t.TextMuted), style.Padding(10, 12, 4, 12))
 				if len(m.Permissions) == 0 {
 					ui.Text(i18n.T("此插件不请求额外系统权限。")).Style(style.FontSize(13), style.Padding(4, 12, 10, 12))
 					return
+				}
+				addedPerms := map[plugin.Permission]bool{}
+				if st.updatingFrom != "" {
+					for _, ap := range plugin.AddedPermissions(st.prevPerms, m.Permissions) {
+						addedPerms[ap] = true
+					}
 				}
 				for i, perm := range m.Permissions {
 					if i > 0 {
@@ -1172,6 +1524,9 @@ func (a *App) pluginInstallConfirmView() {
 					ui.Row().Key(string(perm)).Style(style.Padding(8, 12), style.Gap(8), style.Align(style.Center)).Children(func() {
 						ui.Icon(iconCheck).Style(style.FontSize(13), style.TextColor(t.Accent))
 						ui.Text(pluginPermissionLabel(perm)).Style(style.FontSize(13), style.Grow(1), style.MinWidth(0))
+						if addedPerms[perm] {
+							ui.Text(i18n.T("新增")).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(t.Accent))
+						}
 					})
 				}
 			})
@@ -1180,19 +1535,25 @@ func (a *App) pluginInstallConfirmView() {
 			}
 			ui.Text(func() string { a.watchModel(); return st.err }).Style(style.FontSize(12), style.TextColor(t.Danger)).Hidden(func() bool { a.watchModel(); return st.err == "" })
 			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
-				a.button("cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(func() {
-					*st = pluginInstallState{}
-				})
+				a.button("cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(dismiss)
 				modelView(a, func() bool { return st.downloading }, func() {
 					label := i18n.T("安装并启用")
+					if st.updatingFrom != "" {
+						label = i18n.T("确认更新")
+					}
 					if len(st.archive) == 0 && st.listing.Download != "" {
 						label = i18n.T("下载并安装")
+						if st.updatingFrom != "" {
+							label = i18n.T("下载并更新")
+						}
 						if st.downloading {
 							label = i18n.T("正在下载…")
 						}
 					}
 					a.button("confirm", label, sbtnPrimary, st.downloading).OnClick(func() {
-						a.confirmInstallPlugin()
+						if st.manifest == m {
+							a.confirmInstallPlugin()
+						}
 					})
 				})
 			})
@@ -1311,11 +1672,11 @@ func (a *App) pluginSettingsView() {
 					showPulled           bool
 				}
 				modelView(a, func() bannerState {
-					return bannerState{ss.bindConfirm, ss.lastPulledSpaceID, ss.lastPulledSpaceName, !st.busy && st.err == "" && ss.lastPulledCount > 0}
+					return bannerState{ss.bindConfirm, ss.lastPulledSpaceID, ss.lastPulledSpaceName, !st.busy && ss.lastPulledCount > 0}
 				}, func() {
 					if ss.bindConfirm != nil {
 						a.cloudBindConfirmBanner(t, ss.bindConfirm)
-					} else if !st.busy && st.err == "" && ss.lastPulledCount > 0 {
+					} else if !st.busy && ss.lastPulledCount > 0 {
 						a.cloudPulledBanner(t, ss)
 					}
 				})
@@ -1344,6 +1705,13 @@ func (a *App) pluginSettingsView() {
 					}
 				})
 				ui.Spacer()
+				modelView(a, func() bool { return ss.err != "" }, func() {
+					if ss.err != "" {
+						a.button("discard", i18n.T("放弃修改并关闭"), sbtnGhost, false).OnClick(func() {
+							*ss = pluginSettingsState{}
+						})
+					}
+				})
 				a.button("done", i18n.T("完成"), sbtnSecondary, false).OnClick(dismiss)
 			})
 		})
@@ -1605,14 +1973,14 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 		st.err = err.Error()
 		if isPull {
 			a.pluginsUI.settings.pullingFolders = nil
-			a.finalizePendingPulls(onlySpaceIDs, true)
+			a.finalizePendingPulls(onlySpaceIDs, nil, true)
 		}
 		if !quiet {
 			a.notify("%v", err)
 		}
 		return
 	}
-	if !quiet && cmdID == "sync-now" {
+	if !quiet && cmdID == "sync-now" && a.autosaveEnabled() {
 		// Save cleanable edits before a manual sync so local changes go up immediately.
 		for _, d := range a.residentDocuments() {
 			if d.loadErr == nil && d.dirty() && !d.conflict && !d.missing && (d.ed == nil || !d.ed.Composing()) && !d.sourceModeComposing() {
@@ -1679,7 +2047,7 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 		if d.space == nil || d.space.IsExternal() {
 			continue
 		}
-		if d.dirty() || d.saving || d.conflict || d.missing || (!d.isWhiteboard() && !d.isDatabase() && d.ed != nil && (d.ed.Composing() || d.sourceModeComposing())) {
+		if d.hasLiveEdits() {
 			dirty[plugin.SpaceFileKey{SpaceID: d.space.ID, Path: d.rel}] = true
 		}
 	}
@@ -1727,7 +2095,7 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 			st.err = err.Error()
 			if isPull {
 				a.pluginsUI.settings.pullingFolders = nil
-				a.finalizePendingPulls(onlySpaceIDs, true)
+				a.finalizePendingPulls(onlySpaceIDs, nil, len(onlySpaceIDs) == 1)
 			}
 			if !quiet {
 				a.notify("插件「%s」执行失败。%v", i18n.T(p.Manifest.Name), err)
@@ -1762,7 +2130,18 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 			}
 			if isPull {
 				a.pluginsUI.settings.pullingFolders = nil
-				a.finalizePendingPulls(onlySpaceIDs, st.err != "")
+				// Older plugins report one status for the whole batch. On partial
+				// failure, preserve empty spaces whose individual result is unknown.
+				var synced []string
+				known := false
+				if resp != nil {
+					synced = stringSliceValue(resp.Data["syncedSpaceIds"])
+					known = synced != nil
+				}
+				if !known && st.err == "" {
+					synced, known = onlySpaceIDs, true
+				}
+				a.finalizePendingPulls(onlySpaceIDs, synced, known || len(onlySpaceIDs) == 1)
 			}
 		}
 		if showDiscovery && st.err == "" &&
@@ -2250,17 +2629,18 @@ func setPluginSpaceBinding(vals map[string]any, spaceID, remoteFolder, remoteID 
 	vals["spaceBindings"] = encoded
 }
 
-func (a *App) forgetCloudSyncSpace(spaceID string) bool {
+func (a *App) forgetCloudSyncSpace(spaceID string) (bool, error) {
 	if spaceID == "" || a.pluginsUI.cfg == nil {
-		return false
+		return false, nil
 	}
 	p := a.findInstalledPlugin(cloudSyncPluginID)
 	if p == nil || p.Manifest == nil {
-		return false
+		return false, nil
 	}
 	vals, err := a.pluginsUI.cfg.Load(p.Manifest)
-	if err != nil || vals == nil {
-		return false
+	if err != nil {
+		a.notify("清除云同步关联失败。%v", err)
+		return false, err
 	}
 	changed := false
 	ids := stringSliceValue(vals["spaces"])
@@ -2274,11 +2654,11 @@ func (a *App) forgetCloudSyncSpace(spaceID string) bool {
 		changed = true
 	}
 	if !changed {
-		return false
+		return false, nil
 	}
 	if err := a.pluginsUI.cfg.Save(p.Manifest, vals); err != nil {
 		a.notify("清除云同步关联失败。%v", err)
-		return false
+		return false, err
 	}
 	if a.pluginsUI.cachedConfigs != nil {
 		a.pluginsUI.cachedConfigs[p.Manifest.ID] = maps.Clone(vals)
@@ -2293,7 +2673,7 @@ func (a *App) forgetCloudSyncSpace(spaceID string) bool {
 		}
 		a.pluginsUI.settings.spacesViewDirty = true
 	}
-	return true
+	return true, nil
 }
 
 func (a *App) ensureSpacesViewCache() {
@@ -2389,6 +2769,7 @@ func (a *App) pluginSpacesSettingRow(f plugin.SettingField, label, note string) 
 		a.ensureSpacesViewCache()
 	}
 	bindings := ss.cachedBindings
+	st := a.pluginRunState(ss.pluginID)
 
 	ui.Column().Key("fld-"+f.ID).Style(style.Padding(10, 12), style.Gap(8)).Children(func() {
 		ui.Column().Style(style.Gap(2)).Children(func() {
@@ -2443,15 +2824,20 @@ func (a *App) pluginSpacesSettingRow(f plugin.SettingField, label, note string) 
 				if isCloudSync && len(ss.remoteSpaces) > 0 {
 					spCopy := sp
 					curFolder := bound.RemoteFolder
-					a.iconMenuButton("bind-"+sp.ID, iconLink, i18n.T("关联远端空间"), i18n.T("关联远端空间目录"), false, func(m *editor.PopupMenu) {
+					a.iconMenuButton("bind-"+sp.ID, iconLink, i18n.T("关联远端空间"), i18n.T("关联远端空间目录"), st.busy, func(m *editor.PopupMenu) {
 						menuChoiceItem(m, i18n.T("按空间名自动映射"), curFolder == "").OnClick(func() {
+							if st.busy || curFolder == "" {
+								return
+							}
 							setPluginSpaceBinding(ss.values, spCopy.ID, "", "")
 							a.savePluginSettings()
 						})
 						if curFolder != "" {
 							if rs, ok := ss.cachedRemoteByFolder[curFolder]; ok && rs.HasMeta {
 								menuItem(m, iconPalette, i18n.T("从云端同步图标与主题")).OnClick(func() {
-									a.applyRemoteSpaceMeta(spCopy, rs)
+									if !st.busy {
+										a.applyRemoteSpaceMeta(spCopy, rs)
+									}
 								})
 							}
 						}
@@ -2470,7 +2856,7 @@ func (a *App) pluginSpacesSettingRow(f plugin.SettingField, label, note string) 
 					}).Style(style.Width(24), style.Height(24))
 				}
 				enabled := ui.NewSignal(*ptr)
-				ui.Switch(enabled, "").Key("sw-" + sp.ID).Label(sp.Name).OnChange(func() { *ptr = enabled.Peek(); a.savePluginSettings() })
+				ui.Switch(enabled, "").Key("sw-" + sp.ID).Label(sp.Name).Disabled(isCloudSync && st.busy).OnChange(func() { *ptr = enabled.Peek(); a.savePluginSettings() })
 			})
 		}
 
@@ -2484,8 +2870,6 @@ func (a *App) pluginSpacesSettingRow(f plugin.SettingField, label, note string) 
 		}
 
 		unpulled := ss.cachedUnpulled
-
-		st := a.pluginRunState(cloudSyncPluginID)
 
 		ui.Box().Style(style.Height(1), style.Margin(4, 0), style.Background(t.Text.Alpha(0.06)))
 		hdr := ui.Row().Key("remote-spaces-hdr").Style(style.Gap(8), style.Align(style.Center))
@@ -2823,6 +3207,7 @@ func (a *App) startRemoteSpacePull(items []remoteSpaceItem, targetRoot string) {
 	} else {
 		st.status = fmt.Sprintf(i18n.T("正在拉取 %d 个远端空间…"), len(ids))
 	}
+	a.sidebarChanged()
 	a.runPluginCommand(p, "sync-now", map[string]any{"trigger": "pull", "spaceIds": ids}, false)
 }
 
@@ -2859,14 +3244,17 @@ func (a *App) persistCloudBindings(entries map[string]pendingPullInfo) (undo fun
 	}, true
 }
 
-func (a *App) finalizePendingPulls(spaceIDs []string, failed bool) {
+func (a *App) finalizePendingPulls(spaceIDs, syncedIDs []string, resultsKnown bool) {
 	if len(a.pluginsUI.pendingPulls) == 0 {
 		return
 	}
 	var rolledBack []string
 	var succeededID, succeededName string
 	var succeededCount int
-	stateChanged := false
+	synced := make(map[string]bool, len(syncedIDs))
+	for _, id := range syncedIDs {
+		synced[id] = true
+	}
 
 	for _, id := range spaceIDs {
 		info, ok := a.pluginsUI.pendingPulls[id]
@@ -2875,37 +3263,33 @@ func (a *App) finalizePendingPulls(spaceIDs []string, failed bool) {
 		}
 		delete(a.pluginsUI.pendingPulls, id)
 		sp := a.state.Get(id)
-		if failed {
-			if info.created && sp != nil && a.regularSpaceCount() > 1 {
-				if cnt, _, err := inspectLocalSpaceFiles(sp.Root); err == nil && cnt == 0 && !a.cloudSpaceHasLiveEdits(sp.ID, "") {
-					a.forgetCloudSyncSpace(id)
-					if a.state.Remove(id) == nil {
-						stateChanged = true
-						if !info.hadDir {
-							// Keep all files and history added during a failed pull.
-							_ = os.Remove(sp.Root)
-						}
-						rolledBack = append(rolledBack, info.item.Name)
-					}
-				}
-			}
+		if sp == nil {
 			continue
 		}
-		if sp != nil {
+		if synced[id] {
 			succeededCount++
-			succeededID = sp.ID
-			succeededName = sp.Name
+			succeededID, succeededName = sp.ID, sp.Name
+			continue
 		}
-	}
-	if stateChanged {
-		a.saveState()
-		if a.settingsOpen && a.settingsTab == tabSpaces {
-			a.refreshSettingsSpacesCache()
+		if !resultsKnown || !info.created || a.regularSpaceCount() <= 1 {
+			continue
 		}
-		a.refreshTree()
-		a.pluginsUI.settings.spacesViewDirty = true
+		count, _, err := inspectLocalSpaceFiles(sp.Root)
+		if err != nil || count > 0 || a.cloudSpaceHasLiveEdits(id, "") {
+			continue
+		}
+		if _, err := a.forgetCloudSyncSpace(id); err != nil {
+			continue
+		}
+		a.detachSpace(sp)
+		if !info.hadDir {
+			// Remove only a directory that is still completely empty.
+			_ = os.Remove(sp.Root)
+		}
+		rolledBack = append(rolledBack, info.item.Name)
 	}
 	if len(rolledBack) > 0 {
+		a.pluginsUI.settings.spacesViewDirty = true
 		msg := fmt.Sprintf(i18n.T("拉取空间「%s」失败，已恢复未拉取状态，请检查网络或配置后重试。"), strings.Join(rolledBack, "、"))
 		if a.pluginsUI.settings.open && a.pluginsUI.settings.pluginID == cloudSyncPluginID {
 			st := a.pluginRunState(cloudSyncPluginID)
@@ -2918,7 +3302,7 @@ func (a *App) finalizePendingPulls(spaceIDs []string, failed bool) {
 			a.notify("%s", msg)
 		}
 	}
-	if !failed && succeededCount > 0 && a.pluginsUI.settings.open && a.pluginsUI.settings.pluginID == cloudSyncPluginID {
+	if succeededCount > 0 && a.pluginsUI.settings.open && a.pluginsUI.settings.pluginID == cloudSyncPluginID {
 		a.pluginsUI.settings.lastPulledCount = succeededCount
 		if succeededCount == 1 {
 			a.pluginsUI.settings.lastPulledSpaceID = succeededID
@@ -2936,18 +3320,22 @@ func inspectLocalSpaceFiles(root string) (fileCount int, starterRel string, err 
 		return 0, "", err
 	}
 	var singleRel string
+	metadataDir := filepath.Join(root, ".arcmd")
 	err = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if p != root && (name == ".arcmd" || name == ".git" || name == ".obsidian" || name == ".trash") {
+			if filepath.Dir(p) == metadataDir && name != "templates" {
+				return filepath.SkipDir
+			}
+			if p != root && (name == ".arcmd" && p != metadataDir || name == ".git" || name == ".obsidian" || name == ".trash") {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if name == ".DS_Store" || name == "Thumbs.db" {
+		if filepath.Dir(p) == metadataDir || name == ".DS_Store" || name == "Thumbs.db" {
 			return nil
 		}
 		fileCount++
@@ -2971,8 +3359,8 @@ func inspectLocalSpaceFiles(root string) (fileCount int, starterRel string, err 
 
 func (a *App) cloudSpaceHasLiveEdits(spaceID, rel string) bool {
 	for _, doc := range a.residentDocuments() {
-		if doc.space != nil && doc.space.ID == spaceID && (rel == "" || doc.rel == rel) &&
-			(doc.dirty() || doc.saving || doc.conflict || doc.missing || doc.sourceModeComposing() || doc.ed != nil && doc.ed.Composing()) {
+		belongs := doc.space != nil && doc.space.ID == spaceID && (rel == "" || doc.rel == rel)
+		if (belongs || rel == "" && a.spaceSessionContains(spaceID, doc)) && doc.hasLiveEdits() {
 			return true
 		}
 	}
@@ -3003,6 +3391,9 @@ func (a *App) requestBindRemoteSpace(spaceID string, item remoteSpaceItem) {
 	defer a.modelChanged()
 	sp := a.state.Get(spaceID)
 	if sp == nil || sp.IsExternal() || !a.canBindCloudFolder(spaceID, item) {
+		return
+	}
+	if a.pluginsUI.settings.cachedBindings[spaceID].RemoteFolder == item.Folder {
 		return
 	}
 	fileCount, starterRel, err := inspectLocalSpaceFiles(sp.Root)

@@ -698,6 +698,13 @@ func (a *App) actions() []action {
 				})
 			}
 		} else {
+			d := a.doc
+			if d.loadErr == nil && d.mindMap == nil {
+				cmd(i18n.T("查找"), a.keyLabel("find"), func() { a.openDocumentFind(d, false) })
+				if !d.ed.ReadOnly {
+					cmd(i18n.T("查找和替换"), a.keyLabel("replace"), func() { a.openDocumentFind(d, true) })
+				}
+			}
 			mode := i18n.T("Markdown 源码模式")
 			if a.doc.source {
 				mode = i18n.T("返回富文本编辑")
@@ -1085,7 +1092,6 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(lock, "", func() { ed.SetReadOnly(!ed.ReadOnly) })
 	cmd(i18n.T("阅读设置…"), "", func() { a.openSettings(tabAppearance) })
 	cmd(i18n.T("跳转脚注 / 返回正文"), "", func() { ed.FollowFootnote() })
-	cmd(i18n.T("查找"), a.keyLabel("find"), func() { ed.OpenFind(false) })
 	cmd(i18n.T("复制为纯文本"), a.keyLabel("copy-plain"), after(ed.CopyPlainText))
 	if ed.ReadOnly {
 		return
@@ -1096,7 +1102,6 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 		numberingLabel = "关闭标题编号"
 	}
 	cmd(i18n.T(numberingLabel), "", after(func() { ed.SetHeadingNumbering(numbering) }))
-	cmd(i18n.T("查找和替换"), a.keyLabel("replace"), func() { ed.OpenFind(true) })
 	for _, n := range []int{500, 1000, 2000, 3000, 5000} {
 		cmd(fmt.Sprintf(i18n.T("字数目标：%d 字"), n), "", after(func() { ed.SetGoal(n) }))
 	}

@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -86,5 +87,49 @@ func TestPaletteRecentCommandsAndConfirm(t *testing.T) {
 	a.runPaletteAction(act)
 	if ran != 1 {
 		t.Fatal("the second runs it")
+	}
+}
+
+// Modified sort keeps folders above documents, matching name sort's grouping (#228).
+func TestFolderSortModifiedFoldersFirst(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+	sp := a.state.ActiveSpace()
+	dir := filepath.Join(root(a), "Journal")
+	for _, name := range []string{"Archive", "Projects"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Draft.md"), []byte("# Draft\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Oldest to newest. Within each group, newest-first reverses name order.
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, name := range []string{"Draft.md", "Archive", "Projects", "Ideas.md"} {
+		at := base.Add(time.Duration(i) * time.Minute)
+		if err := os.Chtimes(filepath.Join(dir, name), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.setSort(sp, "Journal", "modified")
+	settle(tt)
+	var names []string
+	for _, n := range a.childrenOf("Journal") {
+		names = append(names, n.Name)
+	}
+	want := []string{"Projects", "Archive", "Ideas.md", "Draft.md"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("modified folders-first: got %v want %v", names, want)
+	}
+	// Name sort still folders first, then by title.
+	a.setSort(sp, "Journal", "name")
+	var byName []string
+	for _, n := range a.childrenOf("Journal") {
+		byName = append(byName, n.Name)
+	}
+	wantName := []string{"Archive", "Projects", "Draft.md", "Ideas.md"}
+	if !slices.Equal(byName, wantName) {
+		t.Fatalf("name folders-first: got %v want %v", byName, wantName)
 	}
 }

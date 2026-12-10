@@ -214,7 +214,7 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 				if tail := raw[len(strings.TrimRight(raw, " \t")):]; tail != "" {
 					b.Runs = document.Compact(append(b.Runs, document.Run{Text: tail}))
 				}
-				if context != "" {
+				if context != "" && (parsed.Block(parent).Kind != parser.Item || index == parent+1) {
 					b.Kind = context
 				}
 				if node.Kind == parser.Heading {
@@ -303,7 +303,6 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 				for item := range parsed.Children(index) {
 					it := parsed.Block(item)
 					itemEnd, itemSpanOK := resolveContainerSpanEnd(parsed, item, it.End)
-					splitFromPrev := false
 					if !forSearch && parent == 0 && listSpanOK && prevItemEnd >= 0 && it.Start >= prevItemEnd && len(out) > segStartIdx {
 						gap := text[prevItemEnd:it.Start]
 						if nl, ok := countWhitespaceNewlines(gap); ok && nl >= 3 {
@@ -322,7 +321,6 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 							}
 							segStartIdx = len(out)
 							segStartOff = it.Start
-							splitFromPrev = true
 						}
 					}
 					itemKind := kind
@@ -347,13 +345,19 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 							recordSpan(children[0], it.Start, itemEnd)
 						}
 					}
-					if !forSearch && len(children) > 0 {
-						if !isList(children[0].Kind) && children[0].Indent == d && children[0].MapList == nil {
+					if len(children) > 0 {
+						if !forSearch && !isList(children[0].Kind) && children[0].Indent == d && children[0].MapList == nil {
 							children[0].MapList = &document.ListPlacement{Depth: d, Item: true}
 						}
 						for _, child := range children[1:] {
-							if child.Indent == d && child.MapList == nil {
+							if child.Indent != d || child.MapList != nil {
+								continue
+							}
+							if !forSearch {
 								child.MapList = &document.ListPlacement{Depth: d}
+							}
+							if child.Kind == "math" || child.Kind == "paragraph" {
+								child.Indent = min(12, d+1)
 							}
 						}
 					}
@@ -363,16 +367,12 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 						}
 					}
 					if node.Ordered && len(children) > 0 && children[0].Kind == "numbered" && children[0].Indent == d {
-						if firstItem {
-							if node.Number > 1 {
-								children[0].Start = node.Number
-							} else if hasAdjacentNumberedItem(out, d) {
-								children[0].Start = 1
-							}
-						} else if splitFromPrev && it.Start < itemEnd && itemEnd <= len(text) {
-							if num := parseOrderedMarkerNumber(text[it.Start:itemEnd]); num > 1 {
-								children[0].Start = num
-							}
+						switch {
+						case it.Number > 1 && (firstItem || !hasAdjacentNumberedItem(out, d)):
+							// Keep the written start when the flattened list has a break.
+							children[0].Start = min(it.Number, 999999)
+						case firstItem && hasAdjacentNumberedItem(out, d):
+							children[0].Start = 1
 						}
 					}
 					firstItem = false
@@ -457,6 +457,12 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 					b.Children = append(b.Children, tr)
 				}
 			case parser.MathBlock:
+				if parsed.Block(parent).Kind == parser.Item && index == parent+1 {
+					// The marker needs its own block when the formula opens the item.
+					marker := &document.Block{ID: nextID(), Kind: context, Indent: indent}
+					out = append(out, marker)
+					recordSpan(marker, parsed.Block(parent).Start, node.Start)
+				}
 				b.Kind = "math"
 				b.Runs = []document.Run{{Text: strings.TrimSpace(parsed.Lines(index))}}
 			default:
@@ -494,13 +500,7 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 						endOff = extendSetextUnderline(text, endOff)
 					}
 				case parser.MathBlock:
-					if node.Open {
-						includeSpan = false
-					} else if extEnd, ok := extendMathBlockEnd(text, node.Start, endOff); ok {
-						endOff = extEnd
-					} else {
-						includeSpan = false
-					}
+					includeSpan = !node.Open
 				case parser.CodeBlock:
 					if node.Fenced && node.Open {
 						includeSpan = false
@@ -574,22 +574,6 @@ func countWhitespaceNewlines(s string) (int, bool) {
 		}
 	}
 	return n, true
-}
-
-func parseOrderedMarkerNumber(raw string) int {
-	s := strings.TrimLeft(raw, " \t")
-	i := 0
-	for i < len(s) && s[i] >= '0' && s[i] <= '9' && i < 9 {
-		i++
-	}
-	if i == 0 || i >= len(s) || (s[i] != '.' && s[i] != ')') {
-		return 0
-	}
-	n, err := strconv.Atoi(s[:i])
-	if err != nil || n < 0 {
-		return 0
-	}
-	return n
 }
 
 func trimmedSpanEnd(text string, start, end int) int {
@@ -941,7 +925,7 @@ func updateNumberingMarkdown(source string, enabled bool) string {
 	if enabled && (strings.HasPrefix(source, "\n") || strings.HasPrefix(source, "\r\n")) {
 		// Reserve the blank separator consumed by SplitFrontmatter, so removing
 		// this new frontmatter later restores all the body's leading blank lines.
-		source = "\n" + source
+		source = source[:strings.IndexByte(source, '\n')+1] + source
 	}
 	return database.ApplyFrontmatter(source, func(fm *database.FrontmatterDoc) {
 		if _, valid := fm.Bool(document.HeadingNumberingKey); !enabled && !valid {
@@ -3251,6 +3235,15 @@ func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets
 				continue
 			}
 			if sameBlockSliceSemantics(blocks[i:i+spanLen], orig.doc.Blocks[ch.from:ch.to]) {
+				// Extending a list changes the source chunk. Its original markers
+				// may use a different delimiter or content column than fresh ones.
+				if isMarkdownListKind(blocks[i].Kind) && !strings.HasPrefix(strings.TrimSpace(ch.raw), "<") {
+					grewBefore := joinsListAt(blocks, i) && !joinsListAt(orig.doc.Blocks, ch.from)
+					grewAfter := joinsListAt(blocks, i+spanLen) && !joinsListAt(orig.doc.Blocks, ch.to)
+					if grewBefore || grewAfter {
+						break
+					}
+				}
 				matched = ci
 				break
 			}
@@ -3272,7 +3265,7 @@ func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets
 			lastBlk := blocks[i+spanLen-1]
 			trimmedRaw := strings.TrimSpace(ch.raw)
 			isList := isMarkdownListKind(firstKind) && blocks[i].Align == "" && blocks[i].Background == "" &&
-				isMarkdownListKind(lastBlk.Kind) && lastBlk.Align == "" && lastBlk.Background == "" &&
+				(isMarkdownListKind(lastBlk.Kind) || lastBlk.ListNesting() > 0) && lastBlk.Align == "" && lastBlk.Background == "" &&
 				!strings.HasPrefix(trimmedRaw, "<") && !strings.HasSuffix(trimmedRaw, ">")
 			if !isList {
 				clear(listCols)
@@ -3372,6 +3365,20 @@ func isMarkdownListKind(kind string) bool {
 	return kind == "bullet" || kind == "numbered" || kind == "task"
 }
 
+// joinsListAt reports whether the next block needs the preceding list's
+// marker width or ordered sequence to write its Markdown.
+func joinsListAt(blocks []*document.Block, i int) bool {
+	if i == 0 || i == len(blocks) {
+		return false
+	}
+	b := blocks[i]
+	if b.ListNesting() > 0 {
+		prev := blocks[i-1]
+		return isMarkdownListKind(prev.Kind) || prev.ListNesting() > 0
+	}
+	return b.Kind == "numbered" && b.Start == 0 && hasAdjacentNumberedItem(blocks[:i], b.Indent)
+}
+
 func renderMarkdownBlockList(blocks []*document.Block) string {
 	numberedSeq := map[int]int{}
 	numberedDelim := map[int]byte{}
@@ -3423,29 +3430,22 @@ func renderMarkdownBlockList(blocks []*document.Block) string {
 }
 
 func advanceListState(b *document.Block, numberedSeq, listCols map[int]int, numberedDelim map[int]byte) (padCols, num int, delim byte) {
-	if b.Kind != "numbered" {
-		for d := range numberedSeq {
-			if !isMarkdownListKind(b.Kind) || d >= b.Indent {
-				delete(numberedSeq, d)
-				delete(numberedDelim, d)
-			}
+	depth := b.ListNesting()
+	for d := range numberedSeq {
+		if d > depth || d == depth && b.Kind != "numbered" {
+			delete(numberedSeq, d)
+			delete(numberedDelim, d)
 		}
-	} else {
-		for d := range numberedSeq {
-			if d > b.Indent {
-				delete(numberedSeq, d)
-				delete(numberedDelim, d)
-			}
+	}
+	for d, col := range listCols {
+		if d >= depth {
+			delete(listCols, d)
+		} else {
+			padCols = max(padCols, col)
 		}
 	}
 	if !isMarkdownListKind(b.Kind) {
-		clear(listCols)
-		return 0, 0, '.'
-	}
-	for d := range listCols {
-		if d >= b.Indent {
-			delete(listCols, d)
-		}
+		return padCols, 0, '.'
 	}
 	padCols = 2 * b.Indent
 	if b.Indent > 0 {
@@ -3540,8 +3540,14 @@ func renderSingleMarkdownItem(blocks []*document.Block, i int, numberedSeq, list
 			text = formatBlockWrapperOpen("", 0, b.Background) + "\n\n" + text + "\n\n</div>"
 		}
 	case "paragraph":
-		if align != "" || b.Indent > 0 || b.Background != "" {
-			text = formatAlignedBlockHTML("p", align, b.Indent, b.Background, exportHTMLRunsWithComments(b.Runs, b.Comments, true))
+		indent := b.Indent
+		if padCols > 0 {
+			indent = 0 // The item's content column supplies the indentation.
+		}
+		if align != "" || indent > 0 || b.Background != "" {
+			text = formatAlignedBlockHTML("p", align, indent, b.Background, exportHTMLRunsWithComments(b.Runs, b.Comments, true))
+		} else if inline == "" && padCols > 0 {
+			text = "<br>"
 		} else {
 			text = inline
 		}
@@ -3623,6 +3629,7 @@ func renderSingleMarkdownItem(blocks []*document.Block, i int, numberedSeq, list
 		text = b.Text()
 	case "math":
 		text = "$$\n" + b.Text() + "\n$$"
+		isList = padCols > 0
 	case "table":
 		if isSimpleMarkdownTable(b) {
 			text = exportPipeTable(b)
@@ -3651,6 +3658,9 @@ func renderSingleMarkdownItem(blocks []*document.Block, i int, numberedSeq, list
 		text = openTag + "\n\n" + strings.Join(cols, "\n\n") + "\n\n</div>"
 	default:
 		text = inline
+	}
+	if padCols > 0 && !isMarkdownListKind(b.Kind) {
+		text = pad + strings.ReplaceAll(text, "\n", "\n"+pad)
 	}
 	return text, consumed, isList
 }
@@ -4523,16 +4533,13 @@ func importAlignedWrappers(blocks []*document.Block, spanStart, spanEnd map[*doc
 	return out
 }
 
-// hasAdjacentNumberedItem detects a restart at 1 without computing prior
-// numbers. Only deeper list items may separate the two same-level items.
+// hasAdjacentNumberedItem finds an active ordered list without computing prior
+// numbers. Nested list items and their contents may separate the two markers.
 func hasAdjacentNumberedItem(blocks []*document.Block, indent int) bool {
 	for i := len(blocks) - 1; i >= 0; i-- {
 		b := blocks[i]
-		if !isList(b.Kind) || b.Indent < indent {
-			return false
-		}
-		if b.Indent == indent {
-			return b.Kind == "numbered"
+		if b.ListNesting() <= indent {
+			return b.Kind == "numbered" && b.Indent == indent
 		}
 	}
 	return false
@@ -5222,57 +5229,11 @@ func extendSetextUnderline(text string, end int) int {
 	return end
 }
 
-// extendMathBlockEnd advances a closed MathBlock end past its closing delimiter
-// line because mygo's parser rewinds b.End to the last formula content line.
-func extendMathBlockEnd(text string, start, end int) (int, bool) {
-	if start < 0 || end < start || end > len(text) {
-		return 0, false
-	}
-	var closeDelim string
-	switch {
-	case strings.HasPrefix(text[start:], "$$"):
-		closeDelim = "$$"
-	case strings.HasPrefix(text[start:], `\[`):
-		closeDelim = `\]`
-	default:
-		return 0, false
-	}
-	already := strings.TrimRight(text[start:end], " \t\r\n")
-	if len(already) >= 2*len(closeDelim) && strings.Trim(already[len(closeDelim):], " \t\r\n") == closeDelim {
-		return end, true
-	}
-	readLine := func(s string) (trimmed string, consumed int) {
-		if nl := strings.IndexByte(s, '\n'); nl >= 0 {
-			consumed = nl + 1
-			trimmed = strings.TrimRight(s[:nl], "\r")
-		} else {
-			consumed = len(s)
-			trimmed = strings.TrimRight(s, "\r")
-		}
-		return strings.Trim(trimmed, " \t"), consumed
-	}
-	rest := text[end:]
-	cur, n1 := readLine(rest)
-	if cur == closeDelim {
-		return end + n1, true
-	}
-	if cur == "" && n1 < len(rest) {
-		next, n2 := readLine(rest[n1:])
-		if next == closeDelim {
-			return end + n1 + n2, true
-		}
-	}
-	return 0, false
-}
-
 func resolveContainerSpanEnd(parsed *parser.Document, index int, endOff int) (int, bool) {
 	node := parsed.Block(index)
 	for dIdx := index + 1; dIdx < node.Next; dIdx++ {
 		desc := parsed.Block(dIdx)
 		if desc.Open && (desc.Kind == parser.MathBlock || (desc.Kind == parser.CodeBlock && desc.Fenced)) {
-			return 0, false
-		}
-		if desc.Kind == parser.MathBlock && dIdx == node.Next-1 {
 			return 0, false
 		}
 		endOff = max(endOff, desc.End)
