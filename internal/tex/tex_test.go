@@ -105,10 +105,57 @@ func TestPrimeShorthand(t *testing.T) {
 	}
 }
 
-func TestSlantedInequalities(t *testing.T) {
+func TestRomanDeclarationScope(t *testing.T) {
+	for _, tc := range []struct{ src, upright, italic string }{
+		{`x^{a,\rm rel}y`, "rel", "xay"},
+		{`{\rm A_i{b}\mathit{z}\frac c d}w`, "Aibcd", "zw"},
+		{`{\rm\sqrt[n]{x}\xrightarrow[k]{m}}t`, "nxkm", "t"},
+		{`\begin{matrix}\rm a & b \\ c & \rm d\end{matrix}e`, "ad", "bce"},
+	} {
+		t.Run(tc.src, func(t *testing.T) {
+			for _, render := range []func(string, float32, Measure) (Box, error){LayoutInline, Layout} {
+				b, err := render(tc.src, 20, fixed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var seen strings.Builder
+				for _, op := range b.Ops {
+					if op.Error {
+						t.Fatalf("unexpected error marker %q", op.Text)
+					}
+					if op.Kind != "text" || !strings.Contains(tc.upright+tc.italic, op.Text) {
+						continue
+					}
+					seen.WriteString(op.Text)
+					if want := strings.Contains(tc.italic, op.Text); op.Italic != want {
+						t.Errorf("%q italic = %v, want %v", op.Text, op.Italic, want)
+					}
+				}
+				for _, r := range tc.upright + tc.italic {
+					if !strings.ContainsRune(seen.String(), r) {
+						t.Errorf("missing letter %c", r)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestCalligraphicCapitalI(t *testing.T) {
+	for _, src := range []string{`\mathcal I+I`, `\mathcal{I}+I`} {
+		b := layout(t, src)
+		if got := strings.Join(texts(b), ""); got != "ℐ+I" {
+			t.Errorf("%s produced %q", src, got)
+		}
+	}
+}
+
+func TestInequalityRelations(t *testing.T) {
 	for _, tc := range []struct{ command, glyph string }{
 		{`\leqslant`, "⩽"},
 		{`\geqslant`, "⩾"},
+		{`\preceq`, "⪯"},
+		{`\succeq`, "⪰"},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			relation := layout(t, "a=b")

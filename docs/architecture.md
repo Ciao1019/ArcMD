@@ -204,7 +204,10 @@ source panel and a separate live preview with reserved space below. Complete
 `$$` or `\[...\]` clipboard formulas import as math, and a copied math block
 retains its type. Typing `$$` then Enter opens a math block; Enter on a closing
 `$$` line returns to a paragraph. Inline `$...$` formulas use the same fonts in
-text style. A retained layout wrapper maps model UTF-16 ranges to native object
+text style. Both forms support the group-scoped `\rm` declaration for upright
+Latin letters, the ordering relations `\preceq` and `\succeq`, and the script
+capital I in `\mathcal I` or `\mathcal{I}`.
+A retained layout wrapper maps model UTF-16 ranges to native object
 positions for selection, caret placement, search and print output. Clicking a
 formula reveals source until the caret leaves. Escaped dollars retain a literal
 mark. This is native

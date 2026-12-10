@@ -57,6 +57,10 @@ func TestSlantedInequalitiesUseEmbeddedAMS(t *testing.T) {
 	assertMathGlyphAdvances(t, tex.FaceDefault, "KaTeX_AMS-Regular", "⩽⩾")
 }
 
+func TestOrderRelationsUseEmbeddedMain(t *testing.T) {
+	assertMathGlyphAdvances(t, tex.FaceDefault, "KaTeX_Main-Regular", "⪯⪰")
+}
+
 func TestIntegralGlyphsUseEmbeddedFallback(t *testing.T) {
 	assertMathGlyphAdvances(t, tex.FaceDefault, "KaTeX_Main-Regular", "∫")
 	assertMathGlyphAdvances(t, tex.FaceDefault, "KaTeX_Size1-Regular", "∬∭∮")

@@ -288,6 +288,15 @@ func TestRunsStylesBoldAndText(t *testing.T) {
 		t.Errorf("allText = %q", got)
 	}
 
+	order, orderDOM := mustOMML(t, `{\rm A}\preceq\mathcal I\succeq I`, false)
+	if got := orderDOM.allText(); got != "A⪯ℐ⪰I" {
+		t.Errorf("matrix order text = %q", got)
+	}
+	if !strings.Contains(order, `<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>A</m:t></m:r>`) ||
+		!strings.Contains(order, `<m:r><m:t>I</m:t></m:r>`) {
+		t.Errorf("expected upright A within the group and default italic I afterwards: %s", order)
+	}
+
 	// Bold italic vs bold upright scoping.
 	boldOMML, _ := mustOMML(t, `\boldsymbol{x + \Gamma + 1}_i + y`, false)
 	if !strings.Contains(boldOMML, `<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>x</m:t></m:r>`) {
