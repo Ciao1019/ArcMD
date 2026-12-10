@@ -126,6 +126,8 @@ Release & distribution model:
 
 Library › Plugins (`插件`) fetches the marketplace catalog on open, lists available official plugins alongside installed plugins, or lets users install any local `.zip` package (`Manager.InstallArchive`), inspect requested permissions before downloading/enabling, verify the archive SHA-256 digest automatically, toggle enable/disable, configure declarative settings, trigger commands (also available via `⌘K`), or uninstall cleanly.
 
+`arcmd plugin:update check` lists available catalog updates. Run `arcmd plugin:update` to install them. Updates that need new permissions stay pending until reviewed in Library › Plugins or granted individually, for example with `arcmd plugin:update id=dev.arcmd.cloud-sync allow=network`. Both text and JSON output return a nonzero exit status if any requested update fails or still needs confirmation.
+
 The marketplace registry format is a static `index.json`:
 
 ```json

@@ -3045,87 +3045,81 @@ func (a *App) ctlPluginInstall(raw []byte) (any, error) {
 }
 
 type pluginUpdateItem struct {
-	ID               string   `json:"id"`
-	Name             string   `json:"name"`
-	FromVersion      string   `json:"fromVersion"`
-	ToVersion        string   `json:"toVersion,omitempty"`
-	Status           string   `json:"status"`
-	Enabled          bool     `json:"enabled"`
-	AddedPermissions []string `json:"addedPermissions,omitempty"`
-	Error            string   `json:"error,omitempty"`
+	ID               string              `json:"id"`
+	Name             string              `json:"name"`
+	FromVersion      string              `json:"fromVersion"`
+	ToVersion        string              `json:"toVersion,omitempty"`
+	Status           string              `json:"status"`
+	Enabled          bool                `json:"enabled"`
+	AddedPermissions []plugin.Permission `json:"addedPermissions,omitempty"`
+	Error            string              `json:"error,omitempty"`
 }
 
-func permissionStrings(perms []plugin.Permission) []string {
-	if len(perms) == 0 {
-		return nil
-	}
-	out := make([]string, len(perms))
-	for i, p := range perms {
-		out[i] = string(p)
-	}
-	return out
-}
-
-func (a *App) ctlPluginUpdate(raw []byte) (any, error) {
+func (a *App) ctlPluginUpdate(ctx context.Context, raw []byte) (any, error) {
 	var p struct {
-		ID    string `json:"id"`
-		Check bool   `json:"check"`
+		ID    string              `json:"id"`
+		Check bool                `json:"check"`
+		Allow []plugin.Permission `json:"allowPermissions"`
 	}
-	if len(raw) > 0 {
-		if err := decodeParams(raw, &p); err != nil {
-			return nil, err
-		}
+	if err := decodeParams(raw, &p); err != nil {
+		return nil, err
 	}
 	id := strings.TrimSpace(p.ID)
-	mgr := a.pluginManagerForControl()
-	installed, _, err := mgr.Scan()
+	if len(p.Allow) > 0 && (id == "" || p.Check) {
+		return nil, errors.New("grant permissions only when updating one named plugin")
+	}
+	for _, perm := range p.Allow {
+		if _, ok := plugin.Permissions[perm]; !ok {
+			return nil, fmt.Errorf("unknown plugin permission %q", perm)
+		}
+	}
+	type source struct {
+		manager   *plugin.Manager
+		client    *http.Client
+		url       string
+		installed []*plugin.Installed
+	}
+	setup, err := a.invokeOnMain(ctx, func() (any, error) {
+		mgr := a.pluginManagerForControl()
+		installed, _, err := mgr.Scan()
+		url := a.pluginRegistryURL()
+		if url == "" {
+			url = defaultPluginRegistryURL
+		}
+		return source{mgr, a.pluginHTTPClient(60 * time.Second), url, installed}, err
+	})
 	if err != nil {
 		return nil, err
 	}
-	var targets []*plugin.Installed
+	src := setup.(source)
+	targets := src.installed
 	if id != "" {
-		for _, inst := range installed {
-			if strings.EqualFold(inst.Manifest.ID, id) {
-				targets = append(targets, inst)
-				break
-			}
-		}
-		if len(targets) == 0 {
+		i := slices.IndexFunc(targets, func(inst *plugin.Installed) bool { return strings.EqualFold(inst.Manifest.ID, id) })
+		if i < 0 {
 			return nil, fmt.Errorf("plugin %q is not installed", id)
 		}
-	} else {
-		targets = installed
+		targets = targets[i : i+1]
 	}
-	if len(targets) == 0 {
-		return map[string]any{
-			"checked":          0,
-			"updatesAvailable": 0,
-			"updatedCount":     0,
-			"failedCount":      0,
-			"check":            p.Check,
-			"plugins":          []pluginUpdateItem{},
-		}, nil
-	}
-
-	client := a.pluginHTTPClient(60 * time.Second)
-	regURL := a.pluginRegistryURL()
-	if regURL == "" {
-		regURL = defaultPluginRegistryURL
-	}
-	idx, err := plugin.FetchIndex(context.Background(), client, regURL)
-	if err != nil {
-		return nil, fmt.Errorf("fetch plugin catalog: %w", err)
-	}
-	byID := make(map[string]plugin.Listing, len(idx.Plugins))
-	for _, l := range idx.Plugins {
-		byID[l.ID] = l
+	byID := make(map[string]plugin.Listing)
+	if len(targets) > 0 {
+		idx, err := plugin.FetchIndex(ctx, src.client, src.url)
+		if err != nil {
+			return nil, fmt.Errorf("fetch plugin catalog: %w", err)
+		}
+		for _, l := range idx.Plugins {
+			byID[l.ID] = l
+		}
 	}
 
 	results := make([]pluginUpdateItem, 0, len(targets))
 	updatesAvailable := 0
 	updatedCount := 0
 	failedCount := 0
+	confirmationCount := 0
 	for _, inst := range targets {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		m := inst.Manifest
 		item := pluginUpdateItem{
 			ID:          m.ID,
@@ -3149,52 +3143,84 @@ func (a *App) ctlPluginUpdate(raw []byte) (any, error) {
 			continue
 		}
 		updatesAvailable++
-		added := plugin.AddedPermissions(m.Permissions, listing.Permissions)
 		if p.Check {
 			item.Status = "available"
-			item.AddedPermissions = permissionStrings(added)
+			item.AddedPermissions = plugin.AddedPermissions(m.Permissions, listing.Permissions)
 			results = append(results, item)
 			continue
 		}
-		archive, man, fetchErr := plugin.FetchArchive(context.Background(), client, listing)
-		if fetchErr != nil {
+		item, err = a.applyControlPluginUpdate(ctx, src.manager, src.client, listing, item, p.Allow)
+		if err != nil {
 			if id != "" {
-				return nil, fetchErr
+				return nil, err
 			}
 			item.Status = "failed"
-			item.Error = fetchErr.Error()
+			item.Error = err.Error()
 			failedCount++
-			results = append(results, item)
-			continue
+		} else if item.Status == "requires_confirmation" {
+			confirmationCount++
+		} else if item.Status == "updated" {
+			updatedCount++
 		}
-		added = plugin.AddedPermissions(m.Permissions, man.Permissions)
-		updatedInst, instErr := mgr.InstallArchive(archive, listing)
-		if instErr != nil {
-			if id != "" {
-				return nil, instErr
-			}
-			item.Status = "failed"
-			item.Error = instErr.Error()
-			failedCount++
-			results = append(results, item)
-			continue
-		}
-		a.syncPluginsAfterControl(updatedInst.Manifest.ID, true)
-		item.Status = "updated"
-		item.ToVersion = updatedInst.Manifest.Version
-		item.Enabled = updatedInst.Enabled
-		item.AddedPermissions = permissionStrings(added)
-		updatedCount++
 		results = append(results, item)
 	}
 	return map[string]any{
-		"checked":          len(targets),
-		"updatesAvailable": updatesAvailable,
-		"updatedCount":     updatedCount,
-		"failedCount":      failedCount,
-		"check":            p.Check,
-		"plugins":          results,
+		"checked":           len(targets),
+		"updatesAvailable":  updatesAvailable,
+		"updatedCount":      updatedCount,
+		"failedCount":       failedCount,
+		"confirmationCount": confirmationCount,
+		"check":             p.Check,
+		"plugins":           results,
 	}, nil
+}
+
+func (a *App) applyControlPluginUpdate(ctx context.Context, mgr *plugin.Manager, client *http.Client, listing plugin.Listing, item pluginUpdateItem, allow []plugin.Permission) (pluginUpdateItem, error) {
+	_, staged, err := mgr.PrepareDownload(ctx, client, listing)
+	if err != nil {
+		return item, err
+	}
+	defer staged.Discard()
+	out, err := a.invokeOnMain(ctx, func() (any, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		installed, _, err := mgr.Scan()
+		if err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(installed, func(p *plugin.Installed) bool { return p.Manifest.ID == listing.ID })
+		if i < 0 {
+			return nil, fmt.Errorf("plugin %q is no longer installed", listing.ID)
+		}
+		current := installed[i]
+		result := item
+		result.FromVersion, result.Enabled = current.Manifest.Version, current.Enabled
+		if !plugin.IsNewerVersion(listing.Version, current.Manifest.Version) {
+			result.Status = "up_to_date"
+			return result, nil
+		}
+		result.AddedPermissions = plugin.AddedPermissions(current.Manifest.Permissions, staged.Manifest.Permissions)
+		processChange := staged.Manifest.Runtime == plugin.RuntimeProcess && current.Manifest.Runtime != plugin.RuntimeProcess
+		if processChange || len(plugin.AddedPermissions(allow, result.AddedPermissions)) > 0 {
+			result.Status = "requires_confirmation"
+			return result, nil
+		}
+		if a.isPluginUpdating(listing.ID) || a.pluginRunState(listing.ID).busy {
+			return nil, fmt.Errorf("plugin %q is busy, retry after it finishes", listing.ID)
+		}
+		updated, err := staged.CommitUpdate(current.Manifest)
+		if err != nil {
+			return nil, err
+		}
+		a.syncPluginsAfterControl(listing.ID, true)
+		result.Enabled, result.Status = updated.Enabled, "updated"
+		return result, nil
+	})
+	if err != nil {
+		return item, err
+	}
+	return out.(pluginUpdateItem), nil
 }
 
 func (a *App) ctlPluginUninstall(raw []byte) (any, error) {

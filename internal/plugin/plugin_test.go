@@ -237,6 +237,11 @@ func TestCompareVersionsAndAddedPermissions(t *testing.T) {
 		{"1.0.0", "1.0.0-rc.1", 1},
 		{"1.0.0-alpha.2", "1.0.0-alpha.10", -1},
 		{"1.0.0-1", "1.0.0-alpha", -1},
+		{"1.0.0--1", "1.0.0-2", 1},
+		{"1.0.0-99999999999999999999", "1.0.0-beta", -1},
+		{"100000000000000000000.0.0", "99999999999999999999.0.0", 1},
+		{"1.0.0+build.23", "v1.0.0+different", 0},
+		{"1.0.0-rc.1+build.23", "1.0.0", -1},
 	}
 	for _, tc := range cases {
 		got, err := CompareVersions(tc.a, tc.b)
@@ -280,5 +285,50 @@ func TestFetchArchiveValidatesManifestAndPreservesDisabledOnUpdate(t *testing.T)
 	inst, err := m.InstallArchive(raw, l2)
 	if err != nil || inst.Manifest.Version != "0.2.0" || inst.Enabled {
 		t.Fatalf("update did not preserve disabled state: %+v, err=%v", inst, err)
+	}
+}
+
+func TestStagedUpdatePreservesOtherInstallations(t *testing.T) {
+	mgr := NewManager(t.TempDir())
+	prepare := func(id, version string) *StagedInstall {
+		t.Helper()
+		manifest := strings.NewReplacer("dev.arcmd.ai-writer", id, "0.1.0", version).Replace(goodManifest)
+		data := zipOf(t, map[string]string{ManifestFile: manifest, "plugin.wasm": "wasm"})
+		staged, err := mgr.PrepareArchive(data, Listing{ID: id, Version: version, SHA256: hexSum(data)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(staged.Discard)
+		return staged
+	}
+	const id = "dev.example.writer"
+	original, err := prepare(id, "1.0.0").Commit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepare(id+".old", "1.0.0").Commit(); err != nil {
+		t.Fatal(err)
+	}
+	delayed := prepare(id, "2.0.0")
+	if _, err := prepare(id, "3.0.0").CommitUpdate(original.Manifest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := delayed.CommitUpdate(original.Manifest); err == nil {
+		t.Fatal("a stale download replaced a newer installation")
+	}
+	installed, broken, err := mgr.Scan()
+	if err != nil || len(broken) != 0 || len(installed) != 2 {
+		t.Fatalf("unexpected plugin directories: %+v, %+v, %v", installed, broken, err)
+	}
+	for _, p := range installed {
+		if p.Manifest.ID == id && p.Manifest.Version != "3.0.0" {
+			t.Fatalf("newer installation was changed: %+v", p.Manifest)
+		}
+	}
+	if err := mgr.Uninstall(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := delayed.CommitUpdate(original.Manifest); err == nil {
+		t.Fatal("a stale download reinstalled a removed plugin")
 	}
 }

@@ -1459,15 +1459,25 @@ func handlePluginUpdate(ctx cliExecContext) int {
 	if ctx.kv.flag("check") {
 		params["check"] = true
 	}
+	if allow := splitComma(ctx.kv.get("allow")); len(allow) > 0 {
+		params["allowPermissions"] = allow
+	}
 	res, live, code := execControlAction(ctx, "plugin.update", params)
 	if code != 0 {
 		return code
 	}
+	return writePluginUpdateResult(ctx, res, live)
+}
+
+func writePluginUpdateResult(ctx cliExecContext, res any, live bool) int {
+	summary := normalizeMap(res)
+	complete := intVal(summary, "failedCount") == 0 && intVal(summary, "confirmationCount") == 0
 	if ctx.kv.JSON {
-		return writeControlJSON(ctx, res, live)
+		writeJSON(ctx.stdout, map[string]any{"ok": complete, "liveWindow": live, "result": res})
+	} else {
+		formatPluginUpdateOutput(ctx.stdout, summary)
 	}
-	formatPluginUpdateOutput(ctx.stdout, res)
-	if intVal(normalizeMap(res), "failedCount") > 0 {
+	if !complete {
 		return 1
 	}
 	return 0
@@ -2554,9 +2564,10 @@ func buildCLIRegistry() []CommandSpec {
 			Name:     "plugin:update",
 			Category: "Plugins",
 			Summary:  "Check for or install updates for installed catalog plugins",
-			Usage:    "plugin:update [id=<plugin-id>] [check] [json]",
+			Usage:    "plugin:update [id=<plugin-id>] [check] [allow=<permission,...>] [json]",
 			Params: []ParamSpec{
 				{Name: "id", Aliases: []string{"name"}, ValueHint: "<plugin-id>", Complete: "plugin", Description: "Optional plugin ID (default: all installed plugins)"},
+				{Name: "allow", ValueHint: "<permission,...>", Description: "Grant listed new permissions when updating one named plugin"},
 			},
 			Flags: []FlagSpec{
 				{Name: "check", Description: "Only check for available updates without installing"},

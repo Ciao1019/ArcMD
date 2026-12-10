@@ -988,8 +988,7 @@ func formatPluginInfoOutput(w io.Writer, res any) {
 	}
 }
 
-func formatPluginUpdateOutput(w io.Writer, res any) {
-	m := normalizeMap(res)
+func formatPluginUpdateOutput(w io.Writer, m map[string]any) {
 	items := sliceVal(m, "plugins")
 	if len(items) == 0 {
 		fmt.Fprintln(w, "(no plugins installed)")
@@ -1009,6 +1008,9 @@ func formatPluginUpdateOutput(w io.Writer, res any) {
 		detail := ""
 		if added := strSliceVal(p, "addedPermissions"); len(added) > 0 {
 			detail = "new permissions: " + strings.Join(added, ", ")
+		}
+		if status == "requires_confirmation" {
+			detail = strings.TrimSpace(detail + "  Review in Library > Plugins.")
 		}
 		if errMsg := strVal(p, "error"); errMsg != "" {
 			detail = errMsg

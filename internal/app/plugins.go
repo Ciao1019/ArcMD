@@ -62,8 +62,8 @@ type pluginState struct {
 	registryLoaded     bool
 	registryErr        string
 	updating           map[string]bool
+	manualUpdates      []plugin.Listing
 	autoUpdateNext     time.Time
-	autoUpdating       bool
 	notifiedPermUpdate map[string]string
 
 	lastAutoSync time.Time
@@ -395,7 +395,7 @@ func (a *App) fetchPluginRegistry(force bool) {
 		if err != nil {
 			a.pluginsUI.registryErr = err.Error()
 			if a.prefs != nil && a.prefs.AutoUpdatePlugins {
-				a.pluginsUI.autoUpdateNext = time.Now().Add(update.RetryInterval)
+				a.pluginsUI.autoUpdateNext = a.now.Add(update.RetryInterval)
 			}
 			return
 		}
@@ -407,7 +407,10 @@ func (a *App) fetchPluginRegistry(force bool) {
 			a.pluginsUI.remoteCatalog = nil
 		}
 		if a.prefs != nil && a.prefs.AutoUpdatePlugins {
-			a.maybeAutoUpdatePlugins()
+			a.pluginsUI.autoUpdateNext = a.now.Add(update.Interval)
+			for _, listing := range a.updatablePlugins() {
+				a.applyCatalogPluginUpdate(listing, true)
+			}
 		}
 	}
 
@@ -564,7 +567,7 @@ func (a *App) pluginList(query string, t *ui.Theme, ink style.Color) {
 				ui.Text(i18n.T("已安装")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(ink.Alpha(0.6)))
 				ui.Spacer()
 				if len(updatable) > 1 {
-					pluginGlassButton("update-all-plugins", i18n.T("全部更新"), i18n.T("全部更新"), a.pluginsUI.autoUpdating).OnClick(func() {
+					pluginGlassButton("update-all-plugins", i18n.T("全部更新"), i18n.T("全部更新"), len(a.pluginsUI.updating) > 0).OnClick(func() {
 						a.updateAllPluginsFromCatalog()
 					})
 				}
@@ -911,6 +914,47 @@ func (a *App) pluginHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout}
 }
 
+// Prepare the package off the window thread. Only the permission decision and
+// final directory rename belong on the UI thread.
+func (a *App) preparePluginInstall(listing plugin.Listing, archive []byte, finish func([]byte, *plugin.StagedInstall, error)) {
+	mgr, client := a.plugins, a.pluginHTTPClient(60*time.Second)
+	ctx := a.pluginsUI.runCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	prepare := func() func() {
+		var staged *plugin.StagedInstall
+		var err error
+		if len(archive) == 0 {
+			archive, staged, err = mgr.PrepareDownload(ctx, client, listing)
+		} else {
+			staged, err = mgr.PrepareArchive(archive, listing)
+		}
+		// A closed window can discard its queued callbacks.
+		var stopCleanup func() bool
+		if staged != nil {
+			stopCleanup = context.AfterFunc(ctx, staged.Discard)
+		}
+		return func() {
+			if staged != nil {
+				if !stopCleanup() {
+					return
+				}
+				defer staged.Discard()
+			}
+			if ctx.Err() == nil {
+				finish(archive, staged, err)
+			}
+		}
+	}
+	post := a.asyncPost()
+	if post == nil || a.pluginsUI.sync {
+		prepare()()
+		return
+	}
+	go func() { post(prepare()) }()
+}
+
 func (a *App) notifyPluginNewPermissionUpdate(rawName, id, version string) {
 	if a.pluginsUI.notifiedPermUpdate == nil {
 		a.pluginsUI.notifiedPermUpdate = map[string]string{}
@@ -923,50 +967,28 @@ func (a *App) notifyPluginNewPermissionUpdate(rawName, id, version string) {
 }
 
 func (a *App) updatePluginFromCatalog(listing plugin.Listing) {
-	a.applyCatalogPluginUpdate(listing, false, nil)
+	a.queuePluginUpdates([]plugin.Listing{listing})
 }
 
 func (a *App) updateAllPluginsFromCatalog() {
-	updatable := a.updatablePlugins()
-	if len(updatable) == 0 {
-		return
-	}
-	var promptFirst *plugin.Listing
-	var promptPrev *plugin.Manifest
-	for i := range updatable {
-		l := updatable[i]
-		cur := a.findInstalledPlugin(l.ID)
-		if cur == nil || cur.Manifest == nil {
-			continue
-		}
-		if len(plugin.AddedPermissions(cur.Manifest.Permissions, l.Permissions)) > 0 {
-			if promptFirst == nil {
-				copyL := l
-				promptFirst = &copyL
-				promptPrev = cur.Manifest
-			}
-			continue
-		}
-		a.applyCatalogPluginUpdate(l, false, nil)
-	}
-	if promptFirst != nil {
-		a.promptUpdateRemotePlugin(promptPrev, *promptFirst)
-	}
+	a.queuePluginUpdates(a.updatablePlugins())
 }
 
-func (a *App) applyCatalogPluginUpdate(listing plugin.Listing, auto bool, onDone func()) {
-	doneOnce := func() {
-		if onDone != nil {
-			onDone()
+func (a *App) queuePluginUpdates(listings []plugin.Listing) {
+	for _, l := range listings {
+		if !a.isPluginUpdating(l.ID) && !slices.ContainsFunc(a.pluginsUI.manualUpdates, func(q plugin.Listing) bool { return q.ID == l.ID }) {
+			a.pluginsUI.manualUpdates = append(a.pluginsUI.manualUpdates, l)
 		}
 	}
+	a.modelChanged()
+}
+
+func (a *App) applyCatalogPluginUpdate(listing plugin.Listing, auto bool) {
 	cur := a.findInstalledPlugin(listing.ID)
-	if cur == nil || cur.Manifest == nil {
-		doneOnce()
+	if cur == nil || !plugin.IsNewerVersion(listing.Version, cur.Manifest.Version) {
 		return
 	}
 	if a.isPluginUpdating(listing.ID) || a.pluginRunState(listing.ID).busy {
-		doneOnce()
 		return
 	}
 	if len(plugin.AddedPermissions(cur.Manifest.Permissions, listing.Permissions)) > 0 {
@@ -975,22 +997,16 @@ func (a *App) applyCatalogPluginUpdate(listing plugin.Listing, auto bool, onDone
 		} else {
 			a.promptUpdateRemotePlugin(cur.Manifest, listing)
 		}
-		doneOnce()
 		return
 	}
-	if listing.Download == "" {
-		doneOnce()
-		return
-	}
-
 	a.setPluginUpdating(listing.ID, true)
-	client := a.pluginHTTPClient(60 * time.Second)
-	finish := func(archive []byte, man *plugin.Manifest, err error) {
+	a.preparePluginInstall(listing, nil, func(archive []byte, staged *plugin.StagedInstall, err error) {
 		a.setPluginUpdating(listing.ID, false)
-		defer doneOnce()
 		latestCur := a.findInstalledPlugin(listing.ID)
 		if err != nil {
-			if !auto {
+			if auto {
+				a.pluginsUI.autoUpdateNext = a.now.Add(update.RetryInterval)
+			} else {
 				name := listing.Name
 				if latestCur != nil && latestCur.Manifest != nil {
 					name = latestCur.Manifest.Name
@@ -999,82 +1015,42 @@ func (a *App) applyCatalogPluginUpdate(listing plugin.Listing, auto bool, onDone
 			}
 			return
 		}
-		if latestCur == nil || latestCur.Manifest == nil {
+		man := staged.Manifest
+		if latestCur == nil || !plugin.IsNewerVersion(man.Version, latestCur.Manifest.Version) || (auto && !a.prefs.AutoUpdatePlugins) {
 			return
 		}
-		if len(plugin.AddedPermissions(latestCur.Manifest.Permissions, man.Permissions)) > 0 {
+		if a.pluginRunState(listing.ID).busy {
+			if !auto {
+				a.queuePluginUpdates([]plugin.Listing{listing})
+			}
+			return
+		}
+		if pluginNeedsReview(latestCur.Manifest, man) {
 			if auto {
 				a.notifyPluginNewPermissionUpdate(man.Name, listing.ID, man.Version)
+			} else if a.pluginsUI.install.open {
+				// A different confirmation opened during the download. Resume after it closes.
+				a.pluginsUI.manualUpdates = append(a.pluginsUI.manualUpdates, listing)
 			} else {
 				a.promptUpdatePlugin(latestCur.Manifest, man, listing, archive)
 			}
 			return
 		}
-		a.closePluginInstance(listing.ID)
-		inst, err := a.plugins.InstallArchive(archive, listing)
+		inst, err := staged.CommitUpdate(latestCur.Manifest)
 		if err != nil {
 			if !auto {
 				a.notify("更新插件「%s」失败。%v", i18n.T(latestCur.Manifest.Name), err)
 			}
 			return
 		}
+		a.closePluginInstance(listing.ID)
 		a.reloadPlugins()
 		if auto {
 			a.notify("已自动更新插件「%s」到 v%s。", i18n.T(inst.Manifest.Name), inst.Manifest.Version)
 		} else {
 			a.notify("已更新插件「%s」到 v%s。", i18n.T(inst.Manifest.Name), inst.Manifest.Version)
 		}
-	}
-
-	post := a.asyncPost()
-	if a.pluginsUI.sync || post == nil {
-		archive, man, err := plugin.FetchArchive(context.Background(), client, listing)
-		finish(archive, man, err)
-		return
-	}
-	go func() {
-		archive, man, err := plugin.FetchArchive(context.Background(), client, listing)
-		post(func() { finish(archive, man, err) })
-	}()
-}
-
-func (a *App) maybeAutoUpdatePlugins() {
-	if a.prefs == nil || !a.prefs.AutoUpdatePlugins || a.pluginsUI.autoUpdating {
-		return
-	}
-	updatable := a.updatablePlugins()
-	if len(updatable) == 0 {
-		return
-	}
-	var safe []plugin.Listing
-	for _, l := range updatable {
-		cur := a.findInstalledPlugin(l.ID)
-		if cur == nil || cur.Manifest == nil {
-			continue
-		}
-		if len(plugin.AddedPermissions(cur.Manifest.Permissions, l.Permissions)) > 0 {
-			a.notifyPluginNewPermissionUpdate(cur.Manifest.Name, l.ID, l.Version)
-			continue
-		}
-		if a.isPluginUpdating(l.ID) || a.pluginRunState(l.ID).busy {
-			continue
-		}
-		safe = append(safe, l)
-	}
-	if len(safe) == 0 {
-		return
-	}
-	a.pluginsUI.autoUpdating = true
-	remaining := len(safe)
-	for _, l := range safe {
-		a.applyCatalogPluginUpdate(l, true, func() {
-			remaining--
-			if remaining == 0 {
-				a.pluginsUI.autoUpdating = false
-				a.modelChanged()
-			}
-		})
-	}
+	})
 }
 
 func (a *App) toggleAutoUpdatePlugins() {
@@ -1094,6 +1070,16 @@ func (a *App) toggleAutoUpdatePlugins() {
 // pluginUpdateTick checks the official plugin catalog on launch and
 // periodically while AutoUpdatePlugins is enabled.
 func (a *App) pluginUpdateTick() {
+	// Only one manual download or confirmation owns the dialog at a time.
+	for len(a.pluginsUI.manualUpdates) > 0 && !a.pluginsUI.install.open && len(a.pluginsUI.updating) == 0 {
+		i := slices.IndexFunc(a.pluginsUI.manualUpdates, func(l plugin.Listing) bool { return !a.pluginRunState(l.ID).busy })
+		if i < 0 {
+			break
+		}
+		next := a.pluginsUI.manualUpdates[i]
+		a.pluginsUI.manualUpdates = slices.Delete(a.pluginsUI.manualUpdates, i, i+1)
+		a.applyCatalogPluginUpdate(next, false)
+	}
 	if a.prefs == nil || !a.prefs.AutoUpdatePlugins || a.pluginRegistryURL() == "" || len(a.installed) == 0 {
 		return
 	}
@@ -1104,7 +1090,7 @@ func (a *App) pluginUpdateTick() {
 	}
 	if update.Due(a.pluginsUI.autoUpdateNext, now) {
 		a.pluginsUI.autoUpdateNext = now.Add(update.Interval)
-		if !a.pluginsUI.registryLoading && !a.pluginsUI.autoUpdating {
+		if !a.pluginsUI.registryLoading {
 			a.fetchPluginRegistry(true)
 		}
 	}
@@ -1167,13 +1153,46 @@ func (a *App) pickLocalPluginArchive() {
 
 func (a *App) confirmInstallPlugin() {
 	st := &a.pluginsUI.install
-	if st.manifest == nil || st.downloading {
+	if !st.open || st.manifest == nil || st.downloading {
 		return
 	}
+	listing, reviewed := st.listing, st.manifest
 	updatingFrom := st.updatingFrom
-	finish := func(inst *plugin.Installed, err error) {
+	st.downloading = true
+	st.err = ""
+	a.modelChanged()
+	a.preparePluginInstall(listing, st.archive, func(archive []byte, staged *plugin.StagedInstall, err error) {
+		if !st.open || st.manifest != reviewed {
+			return
+		}
 		defer a.modelChanged()
 		st.downloading = false
+		if err != nil {
+			st.err = err.Error()
+			return
+		}
+		cur := a.findInstalledPlugin(listing.ID)
+		if (updatingFrom == "" && cur != nil) || (updatingFrom != "" && (cur == nil || cur.Manifest.Version != updatingFrom)) {
+			*st = pluginInstallState{}
+			a.notify("插件的安装状态已更改，请重新检查更新。")
+			return
+		}
+		man := staged.Manifest
+		if pluginNeedsReview(reviewed, man) {
+			// Only grant the permissions displayed for this exact package.
+			st.manifest, st.archive = man, archive
+			return
+		}
+		if a.pluginRunState(listing.ID).busy {
+			st.err = i18n.T("插件正在运行，请稍后重试。")
+			return
+		}
+		var inst *plugin.Installed
+		if cur == nil {
+			inst, err = staged.Commit()
+		} else {
+			inst, err = staged.CommitUpdate(cur.Manifest)
+		}
 		if err != nil {
 			st.err = err.Error()
 			return
@@ -1199,39 +1218,12 @@ func (a *App) confirmInstallPlugin() {
 		if hasSettings {
 			a.openPluginSettings(id)
 		}
-	}
+	})
+}
 
-	if len(st.archive) > 0 {
-		inst, err := a.plugins.InstallArchive(st.archive, st.listing)
-		finish(inst, err)
-		return
-	}
-	if st.listing.Download == "" {
-		return
-	}
-	st.downloading = true
-	a.modelChanged()
-	st.err = ""
-	listing := st.listing
-	client := a.pluginsUI.httpClient
-	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
-	}
-	post := a.asyncPost()
-	if a.pluginsUI.sync || post == nil {
-		inst, err := a.plugins.Install(context.Background(), client, listing)
-		finish(inst, err)
-		return
-	}
-	go func() {
-		inst, err := a.plugins.Install(context.Background(), client, listing)
-		post(func() {
-			if !st.open || st.manifest == nil || st.manifest.ID != listing.ID {
-				return
-			}
-			finish(inst, err)
-		})
-	}()
+func pluginNeedsReview(reviewed, next *plugin.Manifest) bool {
+	return (next.Runtime == plugin.RuntimeProcess && reviewed.Runtime != next.Runtime) ||
+		len(plugin.AddedPermissions(reviewed.Permissions, next.Permissions)) > 0
 }
 
 func (a *App) setPluginEnabled(id string, on bool) {
@@ -1483,7 +1475,12 @@ func (a *App) pluginInstallConfirmView() {
 	}
 	m := st.manifest
 	name := i18n.T(m.Name)
-	a.spaceModal("plugin-install-confirm", &st.open, func(t *ui.Theme) {
+	dismiss := func() {
+		if st.manifest == m {
+			*st = pluginInstallState{}
+		}
+	}
+	a.spaceModalWithDismiss("plugin-install-confirm", &st.open, dismiss, func(t *ui.Theme) {
 		ui.Column().Key("plugin-install-body").Style(style.Width(420), style.Gap(14)).Children(func() {
 			ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
 				ui.Box().Style(style.Width(36), style.Height(36)).Style(style.NoShrink(true), style.Radius(9), style.Align(style.Center), style.Justify(style.Center), style.Background(t.Accent.Alpha(0.14))).Children(func() {
@@ -1538,9 +1535,7 @@ func (a *App) pluginInstallConfirmView() {
 			}
 			ui.Text(func() string { a.watchModel(); return st.err }).Style(style.FontSize(12), style.TextColor(t.Danger)).Hidden(func() bool { a.watchModel(); return st.err == "" })
 			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
-				a.button("cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(func() {
-					*st = pluginInstallState{}
-				})
+				a.button("cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(dismiss)
 				modelView(a, func() bool { return st.downloading }, func() {
 					label := i18n.T("安装并启用")
 					if st.updatingFrom != "" {
@@ -1556,7 +1551,9 @@ func (a *App) pluginInstallConfirmView() {
 						}
 					}
 					a.button("confirm", label, sbtnPrimary, st.downloading).OnClick(func() {
-						a.confirmInstallPlugin()
+						if st.manifest == m {
+							a.confirmInstallPlugin()
+						}
 					})
 				})
 			})
