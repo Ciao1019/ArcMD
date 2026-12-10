@@ -80,7 +80,7 @@ type Prefs struct {
 	// RecentCommands are the command bar's commands used last, latest
 	// first, which it lists first.
 	RecentCommands []string `json:"recentCommands,omitempty"`
-	// Language is the interface's language, "zh-Hans" or "en"; "" follows
+	// Language is the interface's language, "zh-Hans", "zh-Hant" or "en"; "" follows
 	// the system.
 	Language string `json:"language,omitempty"`
 	// Font is the body text's typeface, one of Fonts ("" the system's);
@@ -422,7 +422,7 @@ func (p *Prefs) normalize() {
 	if p.AI.WritePolicy != AIWriteAsk && p.AI.WritePolicy != AIWriteAuto {
 		p.AI.WritePolicy = ""
 	}
-	if p.Language != "zh-Hans" && p.Language != "en" {
+	if p.Language != "zh-Hans" && p.Language != "zh-Hant" && p.Language != "en" {
 		p.Language = ""
 	}
 	if p.LineEnding != "lf" && p.LineEnding != "crlf" {

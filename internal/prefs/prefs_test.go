@@ -528,3 +528,21 @@ func TestAIWritePolicyRoundTripAndNormalize(t *testing.T) {
 		t.Fatalf("invalid WritePolicy = %q (effective %q) err=%v", sanitized.AI.WritePolicy, sanitized.AI.EffectiveWritePolicy(), err)
 	}
 }
+
+func TestLanguageRoundTrip(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	for _, tc := range []struct{ in, want string }{
+		{"zh-Hans", "zh-Hans"},
+		{"zh-Hant", "zh-Hant"},
+		{"en", "en"},
+		{"fr", ""},
+	} {
+		if err := s.Save(&Prefs{Language: tc.in}); err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.Load()
+		if err != nil || p.Language != tc.want {
+			t.Errorf("language %q loaded as %q, %v; want %q", tc.in, p.Language, err, tc.want)
+		}
+	}
+}

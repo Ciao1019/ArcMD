@@ -229,6 +229,7 @@ func countMarkdownWords(text string) int {
 
 func (a *App) dailyNotePath(sp *space.Space, now time.Time) (rel string, exists bool) {
 	templates.English = i18n.English()
+	templates.Traditional = i18n.Traditional()
 	canonical := templates.PathFor(now)
 	candidates := []string{canonical, strings.TrimSuffix(canonical, ".md") + ".arcmd"}
 	for _, cand := range candidates {
@@ -252,11 +253,12 @@ func (a *App) ensureDailyForControl(sp *space.Space, now time.Time) (rel string,
 		return existing, false, nil
 	}
 	templates.English = i18n.English()
+	templates.Traditional = i18n.Traditional()
 	rel = templates.PathFor(now)
 
 	var tmplDoc *model.Document
 	for _, t := range a.spaceTemplates(sp) {
-		if strings.EqualFold(t.Name, templates.DailyTemplate) || strings.EqualFold(t.Name, "Daily") {
+		if templates.IsDailyTemplate(t.Name) {
 			tmplDoc, _ = readTemplate(sp, t)
 			break
 		}
