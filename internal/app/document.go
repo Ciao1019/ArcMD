@@ -30,7 +30,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/imagecodec"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
-	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo/ui"
@@ -94,7 +93,7 @@ type document struct {
 	baselineOrigRuns           map[string][]model.Run
 	loadErr                    error
 	preview                    string
-	previewScroll              uistate.ScrollPosition
+	previewScroll              sourceScrollPosition
 	previewCaret               int
 	previewCaretPending        bool
 	previewScrollCenterPending bool
