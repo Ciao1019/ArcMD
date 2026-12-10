@@ -2281,7 +2281,7 @@ var en = map[string]string{
 	"重命名列":           "Rename Column",
 
 	// beUI Motion Table
-	"%d 行":    "%d rows",
+	"%d 行":    "%d lines",
 	"已选 %d 项": "%d selected",
 	"清除排序":    "Clear sort",
 	"列选项":     "Column options",

@@ -44,8 +44,12 @@ func IsDailyTemplate(name string) bool {
 	return false
 }
 
-// FindDaily is the space's daily template in list, if it has one.
+// FindDaily prefers the template named for the current language, then
+// accepts a daily template created in another language.
 func FindDaily(list []Template) (Template, bool) {
+	if t, ok := Find(list, Folder()); ok {
+		return t, true
+	}
 	for _, t := range list {
 		if IsDailyTemplate(t.Name) {
 			return t, true

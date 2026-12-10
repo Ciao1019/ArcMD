@@ -158,7 +158,6 @@ func (a *App) sidebarResizeHandle(dock func() float32) {
 		return w
 	}
 	apply := func(w float32) {
-		w = clamp(w)
 		a.sidebarResize.width = w
 		if a.dockWidth != nil {
 			a.dockWidth.Jump(w)
@@ -183,7 +182,7 @@ func (a *App) sidebarResizeHandle(dock func() float32) {
 			apply(cur)
 		case ui.PointerMove:
 			if a.sidebarResize.dragging {
-				apply(a.sidebarResize.originW + ev.Window.X - a.sidebarResize.originX)
+				apply(clamp(a.sidebarResize.originW + ev.Window.X - a.sidebarResize.originX))
 			}
 		case ui.PointerRelease, ui.PointerCancel:
 			if !a.sidebarResize.dragging {
@@ -191,7 +190,7 @@ func (a *App) sidebarResizeHandle(dock func() float32) {
 			}
 			live := a.sidebarResize.width
 			a.sidebarResize.dragging = false
-			if ev.Kind == ui.PointerCancel {
+			if ev.Kind == ui.PointerCancel || live == a.sidebarResize.originW {
 				a.modelChanged()
 				a.jumpDockToSidebar()
 				return
@@ -203,7 +202,10 @@ func (a *App) sidebarResizeHandle(dock func() float32) {
 		if a.sidebarResize.dragging {
 			return
 		}
-		a.setSidebarWidth(clamp(a.sidebarPaneWidth() + delta))
+		cur := a.sidebarPaneWidth()
+		if w := clamp(cur + delta); w != cur {
+			a.setSidebarWidth(w)
+		}
 	}
 	handle.OnShortcut(0, ui.KeyLeft, func() { nudge(-sidebarNudge) })
 	handle.OnShortcut(0, ui.KeyRight, func() { nudge(sidebarNudge) })

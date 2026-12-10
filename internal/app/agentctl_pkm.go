@@ -257,11 +257,8 @@ func (a *App) ensureDailyForControl(sp *space.Space, now time.Time) (rel string,
 	rel = templates.PathFor(now)
 
 	var tmplDoc *model.Document
-	for _, t := range a.spaceTemplates(sp) {
-		if templates.IsDailyTemplate(t.Name) {
-			tmplDoc, _ = readTemplate(sp, t)
-			break
-		}
+	if t, ok := templates.FindDaily(a.spaceTemplates(sp)); ok {
+		tmplDoc, _ = readTemplate(sp, t)
 	}
 	doc := templates.Daily(tmplDoc, now)
 	if err := doc.Validate(); err != nil {
