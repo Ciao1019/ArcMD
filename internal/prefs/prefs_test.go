@@ -301,6 +301,55 @@ func TestOutlinePrefsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSidebarWidthPrefs(t *testing.T) {
+	if DefaultSidebarWidth != 230 || MinSidebarWidth != 180 || MaxSidebarWidth != 480 {
+		t.Fatalf("sidebar bounds = %v–%v default %v", MinSidebarWidth, MaxSidebarWidth, DefaultSidebarWidth)
+	}
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	p, err := s.Load()
+	if err != nil || p.SidebarWidth != 0 || p.EffectiveSidebarWidth() != DefaultSidebarWidth {
+		t.Fatalf("default sidebar width: %+v err=%v", p, err)
+	}
+	p.SidebarWidth = 310.4
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Load()
+	if err != nil || got.SidebarWidth != 310 || got.EffectiveSidebarWidth() != 310 {
+		t.Fatalf("round-trip: %+v err=%v", got, err)
+	}
+	got.SidebarWidth = DefaultSidebarWidth
+	if err := s.Save(got); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "sidebarWidth") {
+		t.Fatalf("default sidebar width should be omitted, got:\n%s", data)
+	}
+	got.SidebarWidth = 40
+	if err := s.Save(got); err != nil {
+		t.Fatal(err)
+	}
+	clamped, err := s.Load()
+	if err != nil || clamped.EffectiveSidebarWidth() != MinSidebarWidth || clamped.SidebarWidth != MinSidebarWidth {
+		t.Fatalf("min clamp: %+v err=%v", clamped, err)
+	}
+	clamped.SidebarWidth = 900
+	if err := s.Save(clamped); err != nil {
+		t.Fatal(err)
+	}
+	clamped, err = s.Load()
+	if err != nil || clamped.EffectiveSidebarWidth() != MaxSidebarWidth {
+		t.Fatalf("max clamp: %+v err=%v", clamped, err)
+	}
+	if NormalizeSidebarWidth(0) != DefaultSidebarWidth || NormalizeSidebarWidth(-3) != DefaultSidebarWidth {
+		t.Fatal("non-positive width did not fall back to the default")
+	}
+}
+
 func TestNoDefaultTitleAndToolbarItemsNormalize(t *testing.T) {
 	if len(ValidToolbarItems) != 23 {
 		t.Fatalf("ValidToolbarItems len = %d; want 23", len(ValidToolbarItems))

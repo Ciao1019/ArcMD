@@ -21,7 +21,8 @@ import (
 )
 
 const (
-	// sidebarWidth matches the reference Zen profile's 230 CSS-pixel sidebar.
+	// sidebarWidth is the Zen profile's 230 CSS-pixel sidebar, used when
+	// prefs leave the width unset. A drag on the docked edge can change it.
 	sidebarWidth = 230
 	// slide is how long the sidebar takes to fold and unfold.
 	slide = 240 * time.Millisecond
@@ -46,7 +47,12 @@ func (a *App) View() {
 		}
 	})
 	a.now, a.reduceMotion = c.Now(), c.Preferences().ReduceMotion
-	ui.Watch(func() float32 { return c.Size().Get().Width }, func(w, _ float32) { a.narrowTick(w); a.modelChanged() })
+	a.windowWidth = c.Size().Peek().Width
+	ui.Watch(func() float32 { return c.Size().Get().Width }, func(w, _ float32) {
+		a.windowWidth = w
+		a.narrowTick(w)
+		a.modelChanged()
+	})
 	a.syncOpen()
 	initialChrome := a.updateWindowTheme(c, c.Theme())
 	chrome := ui.NewSignalFunc(initialChrome, func(a, b *ui.Theme) bool { return reflect.DeepEqual(a, b) })
@@ -131,6 +137,7 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 		ui.DynamicOn(func() bool { a.watchModel(); return a.focus }, func(focus bool) {
 			if focus {
 				a.dockSliding = false
+				a.dockWidth = nil
 				a.focusView()
 				return
 			}
@@ -142,9 +149,15 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 				if a.folded() {
 					return 0
 				}
-				return sidebarWidth
+				return a.sidebarPaneWidth()
 			}
 			width := ui.AnimateTo(target, ui.Animation{Duration: slide, Ease: ui.EaseOut})
+			a.dockWidth = width
+			ui.OnCleanup(func() {
+				if a.dockWidth == width {
+					a.dockWidth = nil
+				}
+			})
 			dock := ui.Column().Key("dock").Style(style.NoShrink(true), style.Overflow(style.Clip), style.Width(width.Get)).Hidden(func() bool { return width.Get() < 0.5 })
 			ui.Watch(width.Settled, func(settled, _ bool) { a.dockSliding = !settled; a.modelChanged() })
 			dock.Children(func() {
@@ -153,11 +166,19 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 						a.libraryView(target())
 						return
 					}
-					side := ui.Column().Key("side").Style(style.Width(sidebarWidth), style.Grow(1), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: librarySlideIn, Ease: ui.EaseOut}, Opacity: true}), style.Enter(style.Opacity(0)))
+					side := ui.Column().Key("side").Style(style.Width(func() float32 { a.watchModel(); return a.sidebarPaneWidth() }), style.Grow(1), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: librarySlideIn, Ease: ui.EaseOut}, Opacity: true}), style.Enter(style.Opacity(0)))
 					side.Children(func() { ui.Show(func() bool { return width.Get() > .5 }, func() { a.sidebar(false) }) })
 				})
 			})
 			a.mainWithDock(width.Get)
+			ui.DynamicOn(func() bool {
+				a.watchModel()
+				return !a.library.open && !a.folded()
+			}, func(show bool) {
+				if show {
+					a.sidebarResizeHandle(width.Get)
+				}
+			})
 		})
 	})
 	a.mainWindowButtons()
@@ -513,17 +534,18 @@ func (a *App) peekSidebar() {
 		return b2f(a.peek)
 	}
 	progress := ui.AnimateTo(show, ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut})
+	pane := func() float32 { a.watchModel(); return a.sidebarPaneWidth() }
 	ui.Overlay(func() {
 		ui.Box().Key("peek-edge").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0), style.Width(func() float32 {
 			if progress.Get() > 0.001 {
-				return sidebarWidth + 12
+				return pane() + 12
 			}
 			return 8
 		})).OnHover(edge.Set)
 
-		panel := ui.Column().Key("peek").Style(style.Position(style.Absolute), style.Left(6), style.Top(6), style.Width(sidebarWidth), style.Bottom(6), style.Radius(12), style.Background(func() style.Color { a.watchModel(); return a.look.opaqueTop() }), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 32, Spread: 0, Color: black.Alpha(0.28)}), style.Overflow(style.Clip)).Draw(func(p *ui.Painter, r ui.Rect) { a.look.paint(p, r, 12, false) })
+		panel := ui.Column().Key("peek").Style(style.Position(style.Absolute), style.Left(6), style.Top(6), style.Width(pane), style.Bottom(6), style.Radius(12), style.Background(func() style.Color { a.watchModel(); return a.look.opaqueTop() }), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 32, Spread: 0, Color: black.Alpha(0.28)}), style.Overflow(style.Clip)).Draw(func(p *ui.Painter, r ui.Rect) { a.look.paint(p, r, 12, false) })
 
-		panel.Style(style.X(func() float32 { return -(sidebarWidth + 24) * (1 - progress.Get()) })).Hidden(func() bool { return progress.Get() < 0.01 })
+		panel.Style(style.X(func() float32 { return -(pane() + 24) * (1 - progress.Get()) })).Hidden(func() bool { return progress.Get() < 0.01 })
 		panel.OnHover(panelHover.Set)
 		// A right-click returns focus to the sidebar when its menu closes.
 		panel.FocusRing(false).OnMenuPress(func(ui.Point) {

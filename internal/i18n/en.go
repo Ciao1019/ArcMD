@@ -2584,6 +2584,8 @@ var en = map[string]string{
 	"目录：移到右侧":       "Outline: Move to Right",
 	"目录：移到左侧":       "Outline: Move to Left",
 	"目录：恢复默认宽度":     "Outline: Reset Width",
+	"调整侧边栏宽度":       "Resize sidebar",
+	"侧边栏：恢复默认宽度":    "Sidebar: Reset Width",
 
 	// Sidebar copy path
 	"复制相对路径":       "Copy Relative Path",

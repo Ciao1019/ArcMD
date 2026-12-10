@@ -28,8 +28,6 @@ const (
 	favoriteGap    = 8
 	favoriteCorner = 13
 	favoriteIcon   = 20
-	// favoriteWidth is the grid's width: the sidebar less its margins.
-	favoriteWidth = float32(sidebarWidth) - 20
 	// favoriteCardH is the empty card's fill; the list goes 4 DIPs below.
 	favoriteCardH = 93.5
 )
@@ -76,8 +74,8 @@ type favoriteGrid struct {
 	tileW, h float32
 }
 
-func gridOf(n int) favoriteGrid {
-	cols, w := favoriteLayout(n, favoriteWidth)
+func (a *App) gridOf(n int) favoriteGrid {
+	cols, w := favoriteLayout(n, a.favoriteGridWidth())
 	g := favoriteGrid{n: n, cols: cols, tileW: w}
 	if rows := (n + cols - 1) / cols; rows > 0 {
 		g.h = float32(rows)*favoriteTileH + float32(rows-1)*favoriteGap
@@ -144,7 +142,7 @@ func (a *App) favorites(forceStrip bool, height *ui.Animated) {
 	if drop != nil {
 		slots++
 	}
-	g := gridOf(slots)
+	g := a.gridOf(slots)
 	col := ui.Column().Key("favorites").Style(s.Padding(0, 10, 0, 10))
 	a.tourMark("favorites", col)
 	col.Children(func() {
@@ -186,7 +184,7 @@ func (a *App) favorites(forceStrip bool, height *ui.Animated) {
 // favoritesDrag opens a slot under a document or a favorite dragged over
 // the grid box, and puts it there when let go.
 func (a *App) favoritesDrag(box ui.Element, resting []int) {
-	slotUnder := func(at ui.Point) int { r := box.Bounds(); return gridOf(len(resting)+1).slotAt(at.X-r.X, at.Y-r.Y) }
+	slotUnder := func(at ui.Point) int { r := box.Bounds(); return a.gridOf(len(resting)+1).slotAt(at.X-r.X, at.Y-r.Y) }
 	box.OnDrop[sidebarDrag](func(dropped sidebarDrag, at ui.Point) {
 		defer a.modelChanged()
 		if d, ok := dropped.(favoriteDrag); ok {
@@ -269,7 +267,7 @@ func (a *App) favoriteTile(i int, f space.Favorite, g favoriteGrid, slot int, hi
 			// The favorites' tiles sit in the sidebar's margin, so the card
 			// lines up with the rows'.
 			b := tile.Bounds()
-			b.W = sidebarWidth - rowInset - b.X
+			b.W = a.sidebarPaneWidth() - rowInset - b.X
 			a.hoverRow(previewDoc, sp, f.Path, b)
 		} else {
 			a.leavePreviewRow(place{f.Space, f.Path})
