@@ -106,7 +106,7 @@ func TestLongSourceScrollEditAndLocate(t *testing.T) {
 		t.Fatalf("edit missed dragged-to line %d", wantLine+1)
 	}
 
-	tt.Key(ui.Cmd, ui.KeyDown)
+	tt.Key(ui.Ctrl, ui.KeyEnd)
 	tt.Type("文末")
 	if !strings.HasSuffix(d.preview, "文末") || d.sourceCaret != utf8.RuneCountInString(d.preview) {
 		t.Fatal("keyboard navigation missed the end of the document")
