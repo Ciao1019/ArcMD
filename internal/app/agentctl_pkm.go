@@ -3044,6 +3044,159 @@ func (a *App) ctlPluginInstall(raw []byte) (any, error) {
 	}, nil
 }
 
+type pluginUpdateItem struct {
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	FromVersion      string   `json:"fromVersion"`
+	ToVersion        string   `json:"toVersion,omitempty"`
+	Status           string   `json:"status"`
+	Enabled          bool     `json:"enabled"`
+	AddedPermissions []string `json:"addedPermissions,omitempty"`
+	Error            string   `json:"error,omitempty"`
+}
+
+func permissionStrings(perms []plugin.Permission) []string {
+	if len(perms) == 0 {
+		return nil
+	}
+	out := make([]string, len(perms))
+	for i, p := range perms {
+		out[i] = string(p)
+	}
+	return out
+}
+
+func (a *App) ctlPluginUpdate(raw []byte) (any, error) {
+	var p struct {
+		ID    string `json:"id"`
+		Check bool   `json:"check"`
+	}
+	if len(raw) > 0 {
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, err
+		}
+	}
+	id := strings.TrimSpace(p.ID)
+	mgr := a.pluginManagerForControl()
+	installed, _, err := mgr.Scan()
+	if err != nil {
+		return nil, err
+	}
+	var targets []*plugin.Installed
+	if id != "" {
+		for _, inst := range installed {
+			if strings.EqualFold(inst.Manifest.ID, id) {
+				targets = append(targets, inst)
+				break
+			}
+		}
+		if len(targets) == 0 {
+			return nil, fmt.Errorf("plugin %q is not installed", id)
+		}
+	} else {
+		targets = installed
+	}
+	if len(targets) == 0 {
+		return map[string]any{
+			"checked":          0,
+			"updatesAvailable": 0,
+			"updatedCount":     0,
+			"failedCount":      0,
+			"check":            p.Check,
+			"plugins":          []pluginUpdateItem{},
+		}, nil
+	}
+
+	client := a.pluginHTTPClient(60 * time.Second)
+	regURL := a.pluginRegistryURL()
+	if regURL == "" {
+		regURL = defaultPluginRegistryURL
+	}
+	idx, err := plugin.FetchIndex(context.Background(), client, regURL)
+	if err != nil {
+		return nil, fmt.Errorf("fetch plugin catalog: %w", err)
+	}
+	byID := make(map[string]plugin.Listing, len(idx.Plugins))
+	for _, l := range idx.Plugins {
+		byID[l.ID] = l
+	}
+
+	results := make([]pluginUpdateItem, 0, len(targets))
+	updatesAvailable := 0
+	updatedCount := 0
+	failedCount := 0
+	for _, inst := range targets {
+		m := inst.Manifest
+		item := pluginUpdateItem{
+			ID:          m.ID,
+			Name:        m.Name,
+			FromVersion: m.Version,
+			Enabled:     inst.Enabled,
+		}
+		listing, ok := byID[m.ID]
+		if !ok {
+			if id != "" {
+				return nil, fmt.Errorf("plugin %q not found in catalog", m.ID)
+			}
+			item.Status = "not_in_catalog"
+			results = append(results, item)
+			continue
+		}
+		item.ToVersion = listing.Version
+		if !plugin.IsNewerVersion(listing.Version, m.Version) {
+			item.Status = "up_to_date"
+			results = append(results, item)
+			continue
+		}
+		updatesAvailable++
+		added := plugin.AddedPermissions(m.Permissions, listing.Permissions)
+		if p.Check {
+			item.Status = "available"
+			item.AddedPermissions = permissionStrings(added)
+			results = append(results, item)
+			continue
+		}
+		archive, man, fetchErr := plugin.FetchArchive(context.Background(), client, listing)
+		if fetchErr != nil {
+			if id != "" {
+				return nil, fetchErr
+			}
+			item.Status = "failed"
+			item.Error = fetchErr.Error()
+			failedCount++
+			results = append(results, item)
+			continue
+		}
+		added = plugin.AddedPermissions(m.Permissions, man.Permissions)
+		updatedInst, instErr := mgr.InstallArchive(archive, listing)
+		if instErr != nil {
+			if id != "" {
+				return nil, instErr
+			}
+			item.Status = "failed"
+			item.Error = instErr.Error()
+			failedCount++
+			results = append(results, item)
+			continue
+		}
+		a.syncPluginsAfterControl(updatedInst.Manifest.ID, true)
+		item.Status = "updated"
+		item.ToVersion = updatedInst.Manifest.Version
+		item.Enabled = updatedInst.Enabled
+		item.AddedPermissions = permissionStrings(added)
+		updatedCount++
+		results = append(results, item)
+	}
+	return map[string]any{
+		"checked":          len(targets),
+		"updatesAvailable": updatesAvailable,
+		"updatedCount":     updatedCount,
+		"failedCount":      failedCount,
+		"check":            p.Check,
+		"plugins":          results,
+	}, nil
+}
+
 func (a *App) ctlPluginUninstall(raw []byte) (any, error) {
 	var p struct {
 		ID string `json:"id"`

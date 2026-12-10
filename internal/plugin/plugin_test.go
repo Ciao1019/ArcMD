@@ -225,3 +225,60 @@ func TestInstallRejectsZipBombAndUint64SizeOverflow(t *testing.T) {
 		t.Fatalf("partial output file was not removed on size limit overflow: %v", err)
 	}
 }
+
+func TestCompareVersionsAndAddedPermissions(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"0.1.1", "0.2.3", -1},
+		{"0.2.10", "0.2.3", 1},
+		{"v0.2.3", "0.2.3", 0},
+		{"1.0.0", "1.0.0-rc.1", 1},
+		{"1.0.0-alpha.2", "1.0.0-alpha.10", -1},
+		{"1.0.0-1", "1.0.0-alpha", -1},
+	}
+	for _, tc := range cases {
+		got, err := CompareVersions(tc.a, tc.b)
+		if err != nil || got != tc.want {
+			t.Fatalf("CompareVersions(%q, %q) = (%d, %v), want (%d, nil)", tc.a, tc.b, got, err, tc.want)
+		}
+	}
+	if IsNewerVersion("bad", "0.1.0") || IsNewerVersion("0.1.0", "0.1.0") || !IsNewerVersion("0.2.3", "0.1.1") {
+		t.Fatal("IsNewerVersion returned unexpected result")
+	}
+
+	added := AddedPermissions(
+		[]Permission{PermSpaceRead, PermNetwork},
+		[]Permission{PermNetwork, PermSpaceWrite, PermSecrets, PermSpaceWrite},
+	)
+	if len(added) != 2 || added[0] != PermSpaceWrite || added[1] != PermSecrets {
+		t.Fatalf("AddedPermissions = %v", added)
+	}
+	if len(AddedPermissions([]Permission{PermNetwork, PermSecrets}, []Permission{PermNetwork})) != 0 {
+		t.Fatal("subset permissions should report no added permissions")
+	}
+}
+
+func TestFetchArchiveValidatesManifestAndPreservesDisabledOnUpdate(t *testing.T) {
+	m := NewManager(filepath.Join(t.TempDir(), "plugins"))
+	l1, c1 := serve(t, zipOf(t, map[string]string{ManifestFile: goodManifest, "plugin.wasm": "\x00asm"}))
+	if _, err := m.Install(context.Background(), c1, l1); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetEnabled(l1.ID, false); err != nil {
+		t.Fatal(err)
+	}
+
+	v2Manifest := strings.Replace(goodManifest, `"0.1.0"`, `"0.2.0"`, 1)
+	l2, c2 := serve(t, zipOf(t, map[string]string{ManifestFile: v2Manifest, "plugin.wasm": "\x00asm"}))
+	l2.Version = "0.2.0"
+	raw, man, err := FetchArchive(context.Background(), c2, l2)
+	if err != nil || man.Version != "0.2.0" {
+		t.Fatalf("FetchArchive = (%d bytes, %+v, %v)", len(raw), man, err)
+	}
+	inst, err := m.InstallArchive(raw, l2)
+	if err != nil || inst.Manifest.Version != "0.2.0" || inst.Enabled {
+		t.Fatalf("update did not preserve disabled state: %+v, err=%v", inst, err)
+	}
+}

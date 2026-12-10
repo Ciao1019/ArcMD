@@ -333,6 +333,7 @@ func (a *App) maintainWindow(c *ui.Context) {
 		}
 	}
 	a.pluginSyncTick()
+	a.pluginUpdateTick()
 	a.styleConfigTick()
 	for _, n := range a.notices {
 		c.Toast(n)

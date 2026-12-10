@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -116,13 +117,155 @@ func InspectArchive(b []byte) (*Manifest, string, error) {
 	return man, hex.EncodeToString(sum[:]), nil
 }
 
+// CompareVersions compares two semantic versions (with optional leading "v").
+// It returns -1 if a < b, 0 if a == b, or 1 if a > b.
+func CompareVersions(a, b string) (int, error) {
+	pa, err := parseSemver(a)
+	if err != nil {
+		return 0, err
+	}
+	pb, err := parseSemver(b)
+	if err != nil {
+		return 0, err
+	}
+	for i := range 3 {
+		if pa.core[i] != pb.core[i] {
+			if pa.core[i] < pb.core[i] {
+				return -1, nil
+			}
+			return 1, nil
+		}
+	}
+	if len(pa.pre) == 0 && len(pb.pre) == 0 {
+		return 0, nil
+	}
+	if len(pa.pre) == 0 {
+		return 1, nil
+	}
+	if len(pb.pre) == 0 {
+		return -1, nil
+	}
+	n := min(len(pa.pre), len(pb.pre))
+	for i := range n {
+		if c := comparePreIdentifier(pa.pre[i], pb.pre[i]); c != 0 {
+			return c, nil
+		}
+	}
+	switch {
+	case len(pa.pre) < len(pb.pre):
+		return -1, nil
+	case len(pa.pre) > len(pb.pre):
+		return 1, nil
+	default:
+		return 0, nil
+	}
+}
+
+// IsNewerVersion reports whether candidate is a valid semantic version strictly
+// greater than current.
+func IsNewerVersion(candidate, current string) bool {
+	cmp, err := CompareVersions(candidate, current)
+	return err == nil && cmp > 0
+}
+
+// AddedPermissions returns permissions present in next that are not in current,
+// preserving order and removing duplicates.
+func AddedPermissions(current, next []Permission) []Permission {
+	have := make(map[Permission]bool, len(current))
+	for _, p := range current {
+		have[p] = true
+	}
+	seen := make(map[Permission]bool, len(next))
+	var added []Permission
+	for _, p := range next {
+		if have[p] || seen[p] {
+			continue
+		}
+		seen[p] = true
+		added = append(added, p)
+	}
+	return added
+}
+
+type parsedSemver struct {
+	core [3]int
+	pre  []string
+}
+
+func parseSemver(raw string) (parsedSemver, error) {
+	s := strings.TrimPrefix(strings.TrimSpace(raw), "v")
+	if !versionPattern.MatchString(s) {
+		return parsedSemver{}, fmt.Errorf("plugin: invalid semantic version %q", raw)
+	}
+	coreStr, preStr, hasPre := strings.Cut(s, "-")
+	parts := strings.Split(coreStr, ".")
+	var out parsedSemver
+	for i := range 3 {
+		n, err := strconv.Atoi(parts[i])
+		if err != nil {
+			return parsedSemver{}, fmt.Errorf("plugin: invalid semantic version %q", raw)
+		}
+		out.core[i] = n
+	}
+	if hasPre {
+		out.pre = strings.Split(preStr, ".")
+	}
+	return out, nil
+}
+
+func comparePreIdentifier(a, b string) int {
+	na, erra := strconv.Atoi(a)
+	nb, errb := strconv.Atoi(b)
+	switch {
+	case erra == nil && errb == nil:
+		if na < nb {
+			return -1
+		}
+		if na > nb {
+			return 1
+		}
+		return 0
+	case erra == nil:
+		return -1
+	case errb == nil:
+		return 1
+	default:
+		return strings.Compare(a, b)
+	}
+}
+
+// FetchArchive downloads l's zip archive over HTTPS, verifies its SHA-256 digest
+// and zip safety limits, and confirms the embedded manifest matches l.ID and l.Version.
+func FetchArchive(ctx context.Context, client *http.Client, l Listing) ([]byte, *Manifest, error) {
+	if !idPattern.MatchString(l.ID) {
+		return nil, nil, fmt.Errorf("plugin: invalid id %q", l.ID)
+	}
+	b, err := get(ctx, client, l.Download, MaxPackageSize)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !strings.EqualFold(hexSum(b), l.SHA256) {
+		return nil, nil, fmt.Errorf("plugin: %s: the download's SHA-256 does not match the index", l.ID)
+	}
+	man, _, err := InspectArchive(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	if man.ID != l.ID || man.Version != l.Version {
+		return nil, nil, fmt.Errorf("plugin: the package is %s %s, the index says %s %s", man.ID, man.Version, l.ID, l.Version)
+	}
+	return b, man, nil
+}
+
+func hexSum(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
 // Install downloads the listing's zip, checks its digest and manifest, and
 // unpacks it into the plugins folder, replacing an older version.
 func (m *Manager) Install(ctx context.Context, client *http.Client, l Listing) (*Installed, error) {
-	if !idPattern.MatchString(l.ID) {
-		return nil, fmt.Errorf("plugin: invalid id %q", l.ID)
-	}
-	b, err := get(ctx, client, l.Download, MaxPackageSize)
+	b, _, err := FetchArchive(ctx, client, l)
 	if err != nil {
 		return nil, err
 	}
