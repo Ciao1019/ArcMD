@@ -159,6 +159,27 @@ type Prefs struct {
 	PetCustomPos bool    `json:"petCustomPos,omitempty"`
 	PetPosX      float32 `json:"petPosX,omitempty"`
 	PetPosY      float32 `json:"petPosY,omitempty"`
+	// HideTrayIcon hides the system tray icon on Linux and Windows.
+	HideTrayIcon bool `json:"hideTrayIcon,omitempty"`
+	// CloseBehavior controls what closing the main window does on Linux and
+	// Windows: "" or "tray" hides to the system tray (when the tray icon is
+	// shown), while "quit" exits immediately.
+	CloseBehavior string `json:"closeBehavior,omitempty"`
+}
+
+// Close-window behaviors on platforms with a system tray.
+const (
+	CloseBehaviorTray = "tray"
+	CloseBehaviorQuit = "quit"
+)
+
+// EffectiveCloseBehavior returns CloseBehaviorQuit when CloseBehavior is
+// "quit", otherwise CloseBehaviorTray.
+func (p *Prefs) EffectiveCloseBehavior() string {
+	if p != nil && p.CloseBehavior == CloseBehaviorQuit {
+		return CloseBehaviorQuit
+	}
+	return CloseBehaviorTray
 }
 
 // AI write permission policies for the built-in Space Assistant.
@@ -461,6 +482,9 @@ func (p *Prefs) normalize() {
 	}
 	if p.LineEnding != "lf" && p.LineEnding != "crlf" {
 		p.LineEnding = ""
+	}
+	if p.CloseBehavior != CloseBehaviorTray && p.CloseBehavior != CloseBehaviorQuit {
+		p.CloseBehavior = ""
 	}
 	if _, ok := fontFamilies[p.Font]; !ok {
 		p.Font = ""
