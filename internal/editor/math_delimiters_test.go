@@ -26,17 +26,22 @@ func TestMatrixDelimitersExportAsCubicContours(t *testing.T) {
 }
 
 func TestPDFMathTextUsesLayoutAdvance(t *testing.T) {
-	// In KaTeX Main, AA spans 1.5 em. Model a narrower editor font to exercise
-	// the same fallback-width difference as a run of calligraphic capitals.
-	m := tex.Measure{Text: func(_ tex.Face, _ string, size float32, _, _ bool) (float32, float32, float32) {
-		return 1.2 * size, .8 * size, .2 * size
-	}}
-	box, err := tex.Layout(`\mathrm{AA}`, 20, m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if drawing := mathPDFDrawing(t, New(""), box); !bytes.Contains(drawing, []byte("80.00 Tz")) {
-		t.Fatalf("PDF text should fit the measured 1.2 em advance:\n%s", drawing)
+	// AA spans 1.5 em in KaTeX Main. System fallback faces can differ
+	// enough to place following punctuation inside a calligraphic run.
+	for _, tc := range []struct {
+		em    float32
+		scale string
+	}{{1.2, "80.00 Tz"}, {.9, "60.00 Tz"}, {1.8, "120.00 Tz"}} {
+		m := tex.Measure{Text: func(_ tex.Face, _ string, size float32, _, _ bool) (float32, float32, float32) {
+			return tc.em * size, .8 * size, .2 * size
+		}}
+		box, err := tex.Layout(`\mathrm{AA}`, 20, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if drawing := mathPDFDrawing(t, New(""), box); !bytes.Contains(drawing, []byte(tc.scale)) {
+			t.Errorf("advance %g em: expected %s in PDF content:\n%s", tc.em, tc.scale, drawing)
+		}
 	}
 }
 
