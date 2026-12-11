@@ -64,12 +64,12 @@ func (e *Editor) upgradeEmptyDollarPair(l document.Leaf, pos int) bool {
 }
 
 func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
-	if e.noAutoPair || e.ReadOnly {
+	if e.pairRevision != e.Revision() || e.noAutoPair {
 		e.pairs = nil
-		return false
 	}
-	if e.pairRevision != e.Revision() {
-		e.pairs = nil
+	backtick := strings.HasSuffix(text, "`") && !strings.ContainsAny(text, "\r\n\u2028")
+	if e.ReadOnly || (e.noAutoPair && !backtick) {
+		return false
 	}
 	target := e.Selection().Range
 	if e.mark != nil {
@@ -79,9 +79,27 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 		target = e.validRange(*r)
 	}
 	l := e.LeafAt(target.Start)
-	if literalBlock(l.Block.Kind) || e.CurrentStyle().Code || e.CurrentStyle().Kbd {
+	cur := e.CurrentStyle()
+	if literalBlock(l.Block.Kind) || cur.Code || cur.Kbd {
 		e.pairs = nil
 		return false
+	}
+	if backtick && cur.Link == "" && !e.inInlineMathAt(target.Start) && !e.inImageDestination(target.Start, target.End) &&
+		e.typeInlineCodeDelimiter(l, r, text) {
+		return true
+	}
+	if e.noAutoPair {
+		return false
+	}
+	pair, ok := bracketPairs[text]
+	if ok || text == "-" || text == "." || text == "*" || text == "~" || text == ">" {
+		if (target.Start == target.End || e.mark != nil) && inUnclosedInlineCode(l, target.Start) {
+			e.smartBack = smartRollback{}
+			e.shiftPairs(target, document.Len(text))
+			e.Buffer.ReplaceText(r, text)
+			e.pairRevision = e.Revision()
+			return true
+		}
 	}
 	inMath := e.inInlineMathAt(target.Start)
 	// An IME owns its preedit range. Pair only the final committed character,
@@ -113,7 +131,6 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 			return true
 		}
 	}
-	pair, ok := bracketPairs[text]
 	inImage := e.inImageDestination(target.Start, target.End)
 	if inImage && text != "(" {
 		ok = false
