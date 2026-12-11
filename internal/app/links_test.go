@@ -391,7 +391,10 @@ func TestFollowLinkMissingRelativeDocumentNotifies(t *testing.T) {
 	a.open("Guide.md")
 	settle(tt)
 
-	for _, bad := range []string{"docs/missing.md", "../outside.md"} {
+	if err := os.Mkdir(filepath.Join(root(a), "folder.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"docs/missing.md", "../outside.md", "folder.md"} {
 		a.notices = nil
 		a.followLink(bad)
 		if len(a.notices) == 0 || !strings.Contains(a.notices[len(a.notices)-1], "找不到链接目标") {

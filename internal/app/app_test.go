@@ -274,7 +274,7 @@ func TestResolveLink(t *testing.T) {
 	if _, fragment, ok := d.resolveLink("../Welcome.arcmd#top"); !ok || fragment != "top" {
 		t.Errorf("resolveLink fragment = %q, %v; want top", fragment, ok)
 	}
-	for _, url := range []string{"https://x.dev/a.md", "#h", "image.png", "../../out.md", `C:\temp\a.md`, `\\server\share\a.md`} {
+	for _, url := range []string{"https://x.dev/a.md", "#h", "image.png", "../../out.md", `\root.md`, `/\share/a.md`, "%5Croot.md", `C:\temp\a.md`, `\\server\share\a.md`} {
 		if got, _, ok := d.resolveLink(url); ok {
 			t.Errorf("resolveLink(%q) = %q, want none", url, got)
 		}

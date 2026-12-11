@@ -139,11 +139,19 @@ func existingSpaceRel(sp *space.Space, dir, src string) (string, bool) {
 // dir of sp (or registers dropped files in the external space), skipping
 // unsupported entries with a notice, then opens the first imported document.
 func (a *App) importDroppedFiles(sp *space.Space, dir string, paths []string) {
+	if rel := a.importDroppedPaths(sp, dir, paths); rel != "" {
+		a.openIn(sp, rel)
+	}
+}
+
+// importDroppedPaths imports a batch without navigating away from the editor.
+// Window drops may register other files in the external space in the same batch.
+func (a *App) importDroppedPaths(sp *space.Space, dir string, paths []string) string {
 	if sp == nil || len(paths) == 0 {
-		return
+		return ""
 	}
 	if a.autosaveEnabled() && !a.flush() {
-		return
+		return ""
 	}
 	var created, existing, skipped []string
 	var createdDirs, existingDirs []string
@@ -211,7 +219,7 @@ func (a *App) importDroppedFiles(sp *space.Space, dir string, paths []string) {
 		}
 	}
 	if len(created) == 0 && len(existing) == 0 {
-		return
+		return ""
 	}
 	if len(created) > 0 {
 		expandDirChain(sp, dir)
@@ -260,8 +268,8 @@ func (a *App) importDroppedFiles(sp *space.Space, dir string, paths []string) {
 		if len(created) > 0 && !a.now.IsZero() {
 			a.fileDrop.landAt = a.now
 		}
-		a.openIn(sp, firstDoc)
 	}
+	return firstDoc
 }
 
 func (a *App) firstImportedDoc(sp *space.Space, rels []string, dirs map[string]bool) string {
@@ -346,39 +354,9 @@ func (a *App) pickAndImportFolder() {
 	}()
 }
 
-// inAnyFolderSpace reports whether file already resides inside any non-external
-// space folder so dropping an in-space Markdown file does not fork it into the
-// external space.
-func (a *App) inAnyFolderSpace(file string) bool {
-	full, err := filepath.Abs(file)
-	if err != nil {
-		return false
-	}
-	if eval, err := filepath.EvalSymlinks(full); err == nil {
-		full = eval
-	}
-	for _, sp := range a.state.Spaces {
-		if sp.IsExternal() {
-			continue
-		}
-		root := sp.Root
-		if eval, err := filepath.EvalSymlinks(root); err == nil {
-			root = eval
-		} else {
-			root = filepath.Clean(root)
-		}
-		r, err := filepath.Rel(root, full)
-		if err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) && !filepath.IsAbs(r) {
-			return true
-		}
-	}
-	return false
-}
-
-// handleWindowOrEditorFileDrop opens regular Markdown files that live outside
-// any folder space directly in place (via openSystemFile) while forwarding all
-// remaining drops (folders, in-space files, PDF/HTML/EPUB/MDZ, or drops onto an
-// already active external space) to importDroppedFiles.
+// Window and editor drops open out-of-space Markdown files in place. Sidebar
+// drops retain explicit import semantics. Register the whole batch before
+// navigating once, so a pending save decision applies to the entire drop.
 func (a *App) handleWindowOrEditorFileDrop(sp *space.Space, dir string, paths []string) {
 	if sp == nil || len(paths) == 0 {
 		return
@@ -387,19 +365,47 @@ func (a *App) handleWindowOrEditorFileDrop(sp *space.Space, dir string, paths []
 		a.importDroppedFiles(sp, dir, paths)
 		return
 	}
-	var openInPlace, remaining []string
-	for _, p := range paths {
-		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && isMarkdownFile(p) && !a.inAnyFolderSpace(p) {
-			openInPlace = append(openInPlace, p)
-			continue
+	var external, imported []string
+	firstExternal, firstImport := len(paths), len(paths)
+	for i, p := range paths {
+		if isMarkdownFile(p) {
+			full, err := filepath.Abs(p)
+			if err == nil {
+				full, err = filepath.EvalSymlinks(full)
+			}
+			if err == nil && isMarkdownFile(full) {
+				if info, err := os.Stat(full); err == nil && info.Mode().IsRegular() {
+					if owner, _ := a.folderSpaceForFile(full); owner == nil {
+						firstExternal = min(firstExternal, i)
+						external = append(external, full)
+						continue
+					}
+				}
+			}
 		}
-		remaining = append(remaining, p)
+		if info, err := os.Stat(p); err == nil && (info.IsDir() || info.Mode().IsRegular() && isImportableDoc(p)) {
+			firstImport = min(firstImport, i)
+		}
+		imported = append(imported, p)
 	}
-	if len(remaining) > 0 {
-		a.importDroppedFiles(sp, dir, remaining)
+	if len(external) == 0 {
+		a.importDroppedFiles(sp, dir, imported)
+		return
 	}
-	for i := len(openInPlace) - 1; i >= 0; i-- {
-		a.openSystemFile(openInPlace[i])
+	if !a.confirmNavigation(func() { a.handleWindowOrEditorFileDrop(sp, dir, paths) }) {
+		return
+	}
+	ext, err := a.externalSpace()
+	if err != nil {
+		a.notify("无法打开文件。%v", err)
+		return
+	}
+	regularRel := a.importDroppedPaths(sp, dir, imported)
+	externalRel := a.importDroppedPaths(ext, "", external)
+	if externalRel != "" && (firstExternal < firstImport || regularRel == "") {
+		a.showSystemDocument(ext, externalRel)
+	} else if regularRel != "" {
+		a.openIn(sp, regularRel)
 	}
 }
 
@@ -408,36 +414,35 @@ func (a *App) handleWindowOrEditorFileDrop(sp *space.Space, dir string, paths []
 // other importable docs import into the active space, and remaining drops fall
 // back to insertImages (PDF/book blocks or skip notice).
 func (a *App) handleEditorFileDrop(paths []string, at int) {
-	hasImage, hasImportable := false, false
 	sp := a.state.ActiveSpace()
-	allowDir := sp != nil && !sp.IsExternal()
+	// In a picture drop, keep the existing inline PDF/book and skip-notice
+	// behavior. Route real Markdown files separately so they are not lost.
+	var markdown, others []string
+	hasImage, hasFolder := false, false
 	for _, p := range paths {
 		info, err := os.Stat(p)
-		if err != nil {
-			continue
-		}
-		if info.IsDir() {
-			if allowDir {
-				hasImportable = true
+		if err == nil && info.Mode().IsRegular() {
+			if isMarkdownFile(p) || vault.IsMDZ(p) {
+				markdown = append(markdown, p)
+				continue
 			}
-			continue
+			hasImage = hasImage || isImage(p)
+		} else if err == nil && info.IsDir() && sp != nil && !sp.IsExternal() {
+			hasFolder = true
 		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		if isImage(p) {
-			hasImage = true
-			break
-		}
-		if isMarkdownFile(p) || vault.IsMDZ(p) {
-			hasImportable = true
-		}
+		others = append(others, p)
 	}
-	if hasImage || !hasImportable {
+	switch {
+	case hasImage:
+		a.insertImages(others, at)
+		if len(markdown) != 0 {
+			a.handleWindowOrEditorFileDrop(sp, a.currentDir(), markdown)
+		}
+	case len(markdown) != 0 || hasFolder:
+		a.handleWindowOrEditorFileDrop(sp, a.currentDir(), paths)
+	default:
 		a.insertImages(paths, at)
-		return
 	}
-	a.handleWindowOrEditorFileDrop(sp, a.currentDir(), paths)
 }
 
 // applyImportPulse animates a freshly imported sidebar row sliding in and

@@ -701,3 +701,83 @@ func TestSnapshotFileDrop(t *testing.T) {
 		})
 	}
 }
+
+func TestMixedWindowDropWaitsForSaveDecision(t *testing.T) {
+	for _, choice := range []string{"保存", "不保存"} {
+		t.Run(choice, func(t *testing.T) {
+			a, tt := dropApp(t)
+			doc, sp := a.doc, a.state.ActiveSpace()
+			prev, err := os.ReadFile(doc.fullPath())
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.prefs.NoAutosave = true
+			doc.ed.ReplaceText(nil, "pending edit")
+			tt.Frame()
+			dir := t.TempDir()
+			first := writeExternalFile(t, dir, "First.md", []byte("first"))
+			second := writeExternalFile(t, dir, "Second.md", []byte("second"))
+			pdf := writeExternalFile(t, dir, "Paper.pdf", buildRichSamplePDF(t))
+			drop := func() {
+				t.Helper()
+				if !tt.DropFiles(ui.Point{X: 300, Y: 18}, first, pdf, second) {
+					t.Fatal("window did not receive drop")
+				}
+				tt.Frame()
+				if !a.unsaved.open || a.doc != doc || !doc.dirty() {
+					t.Fatal("drop bypassed the save decision")
+				}
+				if ext := a.state.Get(space.ExternalID); ext != nil && len(ext.ExternalFiles) > 0 {
+					t.Fatal("external files registered before the decision")
+				}
+				if _, err := os.Stat(filepath.Join(sp.Root, "Paper.pdf")); !os.IsNotExist(err) {
+					t.Fatal("imported a file before the decision")
+				}
+				if got, err := os.ReadFile(doc.fullPath()); err != nil || string(got) != string(prev) {
+					t.Fatal("drop wrote the pending edit before the decision")
+				}
+			}
+			drop()
+			if err := tt.Click("取消"); err != nil {
+				t.Fatal(err)
+			}
+			settle(tt)
+			drop()
+			if err := tt.Click(choice); err != nil {
+				t.Fatal(err)
+			}
+			settle(tt)
+			ext := a.state.Get(space.ExternalID)
+			if ext == nil || len(ext.ExternalFiles) != 2 || a.doc.space != ext || a.doc.rel != "First.md" {
+				t.Fatal("the batch did not open the first document and register both Markdown files")
+			}
+			if _, err := os.Stat(filepath.Join(sp.Root, "Paper.pdf")); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(doc.fullPath())
+			if err != nil || strings.Contains(string(got), "pending edit") != (choice == "保存") {
+				t.Fatal("disk content does not match the user's decision")
+			}
+			for _, visit := range a.history {
+				if visit.rel == "Paper.pdf" || visit.rel == "Second.md" {
+					t.Fatal("batch navigated through intermediate documents")
+				}
+			}
+		})
+	}
+}
+
+func TestEditorDropKeepsPictureAndOpensMarkdown(t *testing.T) {
+	a, tt := dropApp(t)
+	sp := a.state.ActiveSpace()
+	picture, _ := pngFile(t, "plot.png")
+	file := writeExternalFile(t, t.TempDir(), "Lab.md", []byte("notes"))
+	dropAt(t, a, tt, "beta", picture, file)
+	if a.doc == nil || !a.doc.space.IsExternal() || a.doc.rel != "Lab.md" {
+		t.Fatal("the Markdown file in a mixed drop did not open")
+	}
+	raw, err := vault.Read(sp.Root, "Drop.arcmd")
+	if err != nil || !strings.Contains(raw, "plot.png") {
+		t.Fatal("the picture was not inserted in the original document")
+	}
+}

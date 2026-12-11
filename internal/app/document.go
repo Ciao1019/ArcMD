@@ -2785,30 +2785,19 @@ func resolveSpaceImage(sp *space.Space, rel, url string) (string, error) {
 		return "", err
 	}
 	direct, err := localImageFile(root, docRel, url)
-	if err != nil {
-		if sp != nil && !sp.IsExternal() {
-			if norm, ok := normalizeRelativeRef(url); ok {
-				if found, ok := lookupSpaceFallbackImage(sp, root, docRel, url, norm); ok {
-					return found, nil
-				}
-			}
-		}
+	decoded, allowed := normalizeRelativeRef(unescapeImagePath(url))
+	if !allowed || sp == nil || sp.IsExternal() {
 		return direct, err
 	}
-	if sp == nil || sp.IsExternal() {
-		return direct, nil
-	}
-	if info, stErr := os.Stat(direct); stErr == nil && !info.IsDir() {
-		return direct, nil
-	}
-	decoded := unescapeImagePath(url)
-	if norm, ok := normalizeRelativeRef(decoded); ok {
-		decoded = norm
+	if err == nil {
+		if info, stErr := os.Stat(direct); stErr == nil && info.Mode().IsRegular() {
+			return direct, nil
+		}
 	}
 	if found, ok := lookupSpaceFallbackImage(sp, root, docRel, url, decoded); ok {
 		return found, nil
 	}
-	return direct, nil
+	return direct, err
 }
 
 // resolveDisplayImage resolves images for read-only display, PDF rasterization,
@@ -2868,23 +2857,29 @@ func findSpaceAttachment(root, name string) (string, bool) {
 	return bestPath, bestPath != ""
 }
 
+// splitDocumentLink separates the fragment before decoding the filename. The
+// raw file part is retained for resolvers that perform their own single decode.
+func splitDocumentLink(url string) (rawFile, file, fragment string, ok bool) {
+	if url == "" || strings.Contains(url, "://") || strings.HasPrefix(url, "#") || strings.HasPrefix(url, "mailto:") {
+		return "", "", "", false
+	}
+	rawFile, fragment, _ = strings.Cut(url, "#")
+	file = unescapeImagePath(rawFile)
+	return rawFile, file, fragment, vault.IsDocument(file)
+}
+
 // resolveLink returns the space path a link of the document points to and
 // the fragment after its "#", when it is a relative link to a document of
 // the space.
 func (d *document) resolveLink(url string) (rel string, fragment string, ok bool) {
-	if url == "" || strings.Contains(url, "://") || strings.HasPrefix(url, "#") || strings.HasPrefix(url, "mailto:") {
+	rawFile, file, fragment, ok := splitDocumentLink(url)
+	if !ok {
 		return "", "", false
 	}
-	rawFile, fragment, _ := strings.Cut(url, "#")
-	file := rawFile
-	if decoded, err := neturl.PathUnescape(rawFile); err == nil {
-		file = decoded
-	}
-	if file == "" || strings.ContainsAny(file, ":\x00") || hasControlByte(file) || strings.HasPrefix(file, `\\`) || strings.HasPrefix(file, "//") {
-		return "", "", false
-	}
-	norm := strings.ReplaceAll(file, `\`, "/")
-	if !vault.IsDocument(norm) {
+	// Only a single forward slash denotes the root of a folder space.
+	fromRoot := strings.HasPrefix(file, "/")
+	norm, valid := normalizeRelativeRef(strings.TrimPrefix(file, "/"))
+	if !valid || fromRoot && d.space.IsExternal() {
 		return "", "", false
 	}
 	if d.space.IsExternal() {
@@ -2900,8 +2895,8 @@ func (d *document) resolveLink(url string) (rel string, fragment string, ok bool
 		}
 		return "", "", false
 	}
-	if strings.HasPrefix(norm, "/") {
-		rel = strings.TrimPrefix(path.Clean(norm), "/")
+	if fromRoot {
+		rel = path.Clean(norm)
 	} else {
 		rel = path.Join(path.Dir(d.rel), norm)
 	}

@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	neturl "net/url"
 	"os"
 	"path"
 	"reflect"
@@ -16,7 +15,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/update"
-	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -991,16 +989,9 @@ func errText(err error) string {
 	return i18n.T(err.Error())
 }
 
-func isRelativeDocumentLink(raw string) bool {
-	if raw == "" || strings.Contains(raw, "://") || strings.HasPrefix(raw, "#") || strings.HasPrefix(raw, "mailto:") {
-		return false
-	}
-	base, _, _ := strings.Cut(raw, "#")
-	if decoded, err := neturl.PathUnescape(base); err == nil {
-		base = decoded
-	}
-	base = strings.ReplaceAll(base, `\`, "/")
-	return vault.IsDocument(base)
+func regularLinkTarget(full string) bool {
+	info, err := os.Stat(full)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // followLink opens a link of the document: another document of the space,
@@ -1019,35 +1010,22 @@ func (a *App) followLink(url string) {
 		atHeading := func(fragment string) func(*document) {
 			return func(d *document) { a.jumpToHeading(d, fragment) }
 		}
-		if a.doc.space.IsExternal() {
-			file, fragment, _ := strings.Cut(url, "#")
-			if isRelativeDocumentLink(url) {
-				full, err := a.doc.localImage(file)
-				if err != nil {
-					a.notify("找不到链接目标：%s", url)
-					return
-				}
-				if info, statErr := os.Stat(full); statErr != nil || info.IsDir() {
-					a.notify("找不到链接目标：%s", url)
-					return
-				}
-				a.openSystemFile(full, atHeading(fragment))
-				return
-			}
-		}
 		if fragment, ok := strings.CutPrefix(url, "#"); ok {
 			a.jumpToHeading(a.doc, fragment)
 			return
 		}
-		if rel, fragment, ok := a.doc.resolveLink(url); ok {
-			if !a.exists(a.doc.space, rel) {
-				a.notify("找不到链接目标：%s", url)
-				return
+		if raw, _, fragment, ok := splitDocumentLink(url); ok {
+			if a.doc.space.IsExternal() {
+				if full, err := a.doc.localImage(raw); err == nil && regularLinkTarget(full) {
+					a.openSystemFile(full, atHeading(fragment))
+					return
+				}
+			} else if rel, _, ok := a.doc.resolveLink(url); ok {
+				if full, err := resolveFile(a.doc.space, rel); err == nil && regularLinkTarget(full) {
+					a.openIn(a.doc.space, rel, atHeading(fragment))
+					return
+				}
 			}
-			a.openIn(a.doc.space, rel, atHeading(fragment))
-			return
-		}
-		if isRelativeDocumentLink(url) {
 			a.notify("找不到链接目标：%s", url)
 			return
 		}
