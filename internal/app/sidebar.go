@@ -240,6 +240,16 @@ func (a *App) sidebar(floating bool) {
 	// Follow the card through gaps in the list and the space bar.
 	// MyGo sends drag moves only to drop targets. A gap commits no move.
 	col.OnDrop[dragged](func(dragged, ui.Point) {})
+	col.OnFileDragOver(func(in bool) {
+		if cur := a.state.ActiveSpace(); cur != nil && !a.modalBlocksSidebarKeys() {
+			a.fileDropTarget(in, fileDropSidebar, "", cur.Name)
+		}
+	}).OnFileDrop(func(files []string) {
+		if cur := a.state.ActiveSpace(); cur != nil && !a.modalBlocksSidebarKeys() {
+			a.importDroppedFiles(cur, "", files)
+			a.modelChanged()
+		}
+	})
 	a.trackDragCard(col)
 	// A sideways swipe over the sidebar pages through the spaces.
 	col.OnScroll(func(ev ui.ScrollEvent) bool {
