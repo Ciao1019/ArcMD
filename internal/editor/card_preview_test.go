@@ -24,6 +24,8 @@ func TestCardSelectionMarkdown(t *testing.T) {
 	check(display, leaves[2].Block.ID)
 	e.SetSelection(leaves[1].Start+7, leaves[1].End-6)
 	check("$x^2$", leaves[1].Block.ID)
+	e.SetSelection(0, e.Len())
+	check(body, leaves[0].Block.ID)
 	e.SetSelection(e.Len(), 0)
 	check(body, leaves[0].Block.ID)
 	e.SelectBlocks(leaves[1].Block.ID, leaves[2].Block.ID)
@@ -62,5 +64,17 @@ func TestCardPreviewTypesetsCompleteFormulas(t *testing.T) {
 		if got := tc.editor.previewBottom(top + height/2 - sectionInsetY); got != want {
 			t.Fatalf("excerpt through formula in row %d ends at %v, want %v", tc.row, got, want)
 		}
+	}
+}
+
+func TestCardExcerptOfTableCellsKeepsMarkdown(t *testing.T) {
+	e, _ := newTester("| Heading | Value | Ignored |\n| --- | --- | --- |\n| **speed** | $v^2$ | other |")
+	table := e.Doc.Blocks[0]
+	leaves := e.Doc.Leaves()
+	e.SetSelection(leaves[3].Start, leaves[4].End)
+	body, source := e.CardSelectionMarkdown()
+	if source != table.ID || !strings.Contains(body, "**speed**") || !strings.Contains(body, "$v^2$") ||
+		strings.Contains(body, "other") || strings.Contains(body, "Heading") {
+		t.Fatalf("selected cells = %q, source %q", body, source)
 	}
 }

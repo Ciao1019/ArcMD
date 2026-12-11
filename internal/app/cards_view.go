@@ -509,7 +509,7 @@ func (a *App) libraryCardTile(t *ui.Theme, c cards.Card) {
 						})
 						ui.Text(c.Title).Style(style.FontSize(13.5), style.FontWeight(style.Semibold), style.TextColor(ink.Alpha(0.92)), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
 					})
-					a.cardBodyPreview(t, c, 12.5, 1.48, ink.Alpha(0.68), 4)
+					a.cardBodyPreview(t, c, 12.5, 1.48, ink.Alpha(0.68), cardPreviewOptions{lines: 4, separateCover: true})
 				}
 				if c.ParseError != "" {
 					ui.Text(i18n.T("元数据无法读取")).Style(style.FontSize(11), style.TextColor(style.RGB(220, 38, 38)))
@@ -645,7 +645,14 @@ func (a *App) libraryCardsAlbum(t *ui.Theme, items []cards.Card, cols int) {
 	})
 }
 
-func (a *App) cardBodyPreview(t *ui.Theme, c cards.Card, size, line float32, ink style.Color, maxLines int) {
+type cardPreviewOptions struct {
+	lines         int
+	separateCover bool
+	draftAssets   cardDraftAssets
+}
+
+func (a *App) cardBodyPreview(t *ui.Theme, c cards.Card, size, line float32, ink style.Color, preview cardPreviewOptions) {
+	maxLines := preview.lines
 	body := strings.TrimSpace(c.Body)
 	if body == "" {
 		return
@@ -661,7 +668,7 @@ func (a *App) cardBodyPreview(t *ui.Theme, c cards.Card, size, line float32, ink
 	}
 	// The cover is presented separately from the body text.
 	for i, block := range doc.Blocks {
-		if block.Kind == "image" && block.URL == c.CoverImage {
+		if preview.separateCover && block.Kind == "image" && block.URL == c.CoverImage {
 			doc.Blocks = slices.Delete(doc.Blocks, i, i+1)
 			break
 		}
@@ -670,7 +677,12 @@ func (a *App) cardBodyPreview(t *ui.Theme, c cards.Card, size, line float32, ink
 		return
 	}
 	options := editor.Options{Theme: t, FontSize: size, LineHeight: line, FontFamily: a.prefs.BodyFamily(),
-		LoadImage: func(url string) editor.ImageResource { return a.cardImageResource(c, url) }}
+		LoadImage: func(url string) editor.ImageResource {
+			if data, staged := preview.draftAssets[url]; staged {
+				return decodeImageBytes(data, true)
+			}
+			return a.cardImageResource(c, url, maxLines == 0)
+		}}
 	editor.MarkdownPreview(doc, options, float32(maxLines)*size*line).Role(ui.RoleText).Label(label)
 }
 
@@ -706,9 +718,11 @@ func (a *App) libraryCardDetail(t *ui.Theme, c cards.Card, width float32) {
 			ui.Column().Style(style.Gap(12)).Children(func() {
 				ui.Text(c.Title).Style(style.FontSize(16), style.FontWeight(style.Semibold), style.TextColor(ink.Alpha(0.95)), style.LineHeight(1.38))
 
+				coverShown := false
 				if c.CoverImage != "" {
-					res := a.cardCoverImage(c)
+					res := a.cardImageResource(c, c.CoverImage, true)
 					if res.Bitmap != nil {
+						coverShown = true
 						imgBox := ui.Box().Style(style.Height(180), style.AlignSelf(style.Stretch), style.Radius(10), style.Overflow(style.Clip), style.Background(ink.Alpha(0.05)))
 						imgBox.Draw(func(p *ui.Painter, r ui.Rect) {
 							p.Image(res.Bitmap, r, ui.Contain)
@@ -716,7 +730,7 @@ func (a *App) libraryCardDetail(t *ui.Theme, c cards.Card, width float32) {
 					}
 				}
 
-				a.cardBodyPreview(t, c, 13.5, 1.55, ink.Alpha(0.84), 0)
+				a.cardBodyPreview(t, c, 13.5, 1.55, ink.Alpha(0.84), cardPreviewOptions{separateCover: coverShown})
 
 				if len(c.Tags) > 0 {
 					ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
@@ -836,10 +850,13 @@ func (a *App) cardModalView() {
 
 				// Live miniature card preview.
 				type previewState struct {
-					title, body, kind string
-					source            cards.Source
+					title, body, kind, spaceID string
+					generation                 uint64
+					source                     cards.Source
 				}
-				modelView(a, func() previewState { return previewState{m.title, m.body, m.kind, a.cardModalSource()} }, func() {
+				modelView(a, func() previewState {
+					return previewState{m.title, m.body, m.kind, m.spaceID, a.cardGen, a.cardModalSource()}
+				}, func() {
 					prev := a.cardModalPreview()
 					tint := cardKindAccent(prev.Kind, mt)
 					prevBox := ui.Column().Style(style.Radius(11), style.Background(cardSurfaceFill(mt, false)), style.BorderWidth(1), style.BorderColor(ink.Alpha(0.1)), style.Padding(10, 12), style.Gap(5))
@@ -856,7 +873,11 @@ func (a *App) cardModalView() {
 							})
 							ui.Text(prev.Title).Style(style.FontSize(13), style.FontWeight(style.Semibold), style.TextColor(ink.Alpha(0.92)), style.Grow(1), style.SingleLine(true))
 						})
-						a.cardBodyPreview(mt, prev, 12, 1.45, ink.Alpha(0.65), 2)
+						var draft cardDraftAssets
+						if m.assets != nil {
+							draft = *m.assets
+						}
+						a.cardBodyPreview(mt, prev, 12, 1.45, ink.Alpha(0.65), cardPreviewOptions{lines: 2, draftAssets: draft})
 						if !prev.Source.Empty() {
 							ui.Row().Style(style.Align(style.Center), style.Gap(4)).Children(func() {
 								ui.Icon(cardSourceIcon(prev.Source.Kind)).Style(style.FontSize(11), style.TextColor(mt.Accent))
@@ -1249,7 +1270,7 @@ func (a *App) cardPickerView() {
 												})
 												ui.Text(c.Title).Style(style.FontSize(13), style.FontWeight(style.Semibold), style.TextColor(ink.Alpha(0.92)), style.Grow(1), style.SingleLine(true))
 											})
-											a.cardBodyPreview(mt, c, 11.5, 1.42, ink.Alpha(0.62), 2)
+											a.cardBodyPreview(mt, c, 11.5, 1.42, ink.Alpha(0.62), cardPreviewOptions{lines: 2})
 											if !c.Source.Empty() {
 												ui.Text(c.Source.DisplayLabel()).Style(style.FontSize(10.5), style.TextColor(mt.Accent), style.SingleLine(true))
 											}

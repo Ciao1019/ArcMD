@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -702,5 +703,84 @@ func TestRenamedCardPreservesLiveEditsAndCodeExamples(t *testing.T) {
 		if !embed || !example || (rel == "Live.md" && !strings.Contains(raw, "unsaved prose")) {
 			t.Errorf("%s after rename:\n%s", rel, raw)
 		}
+	}
+}
+
+func TestCardDraftPreviewsAndSavesResizedImage(t *testing.T) {
+	a, _ := newTestApp(t)
+	src := a.state.ActiveSpace()
+	dest := a.state.Get(addSpace(t, a, "Album", nil))
+	const body = "<img src=\"plots/fig.png\" alt=\"plot\" width=\"48\">"
+	source := &document{space: src, rel: "notes/lab.md"}
+	writeSamplePNG(t, filepath.Join(src.Root, "notes/plots/fig.png"), color.RGBA{15, 30, 233, 255})
+	a.openCreateCardFromSelection(source, body, "", "")
+	m := &a.cardModal
+	m.spaceID = dest.ID
+	c := a.cardModalPreview()
+	if !m.open || c.CoverImage == "" || len((*m.assets)[c.CoverImage]) == 0 || !strings.Contains(c.Body, `width="48"`) {
+		t.Fatalf("resized image not staged in draft: %q", c.Body)
+	}
+	checkPixels := func(preview cardPreviewOptions) {
+		t.Helper()
+		tt := ui.NewTester(func() {
+			th := ui.Current().Theme()
+			a.cardBodyPreview(th, c, 12, 1.45, th.Text, preview)
+		}, 250, 90)
+		tt.Frame()
+		img := tt.Image()
+		for y := 0; y < img.Bounds().Dy(); y++ {
+			for x := 0; x < img.Bounds().Dx(); x++ {
+				p := img.RGBAAt(x, y)
+				if p.B == 233 && p.R < 100 && p.G < 100 {
+					return
+				}
+			}
+		}
+		t.Fatal("the image-only preview has no pixels from the illustration")
+	}
+	checkPixels(cardPreviewOptions{lines: 2, draftAssets: *m.assets})
+	if !a.saveCardModal() {
+		t.Fatal("resized image was not saved")
+	}
+	c = a.ensureCardIndex().All()[0]
+	checkPixels(cardPreviewOptions{lines: 2})
+}
+
+func TestCardAssetScopeAndReadLimit(t *testing.T) {
+	sp := &space.Space{Root: t.TempDir()}
+	if err := vault.Write(sp.Root, "plots/figure.png", "small"); err != nil {
+		t.Fatal(err)
+	}
+	file, err := locateCardAsset(sp, "notes/lab.md", "../plots/figure.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := file.read(5); err != nil || string(data) != "small" {
+		t.Fatalf("bounded read = %q, %v", data, err)
+	}
+	if _, err := file.read(4); err == nil {
+		t.Fatal("accepted an oversized asset")
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(sp.Root, "elsewhere")); err != nil {
+		t.Skip(err)
+	}
+	if _, err := locateCardAsset(sp, "notes/lab.md", "../elsewhere"); !errors.Is(err, vault.ErrOutside) {
+		t.Fatalf("out-of-space location = %v, want ErrOutside", err)
+	}
+}
+
+func TestPassiveCardPreviewUsesOnlyCachedRemoteImages(t *testing.T) {
+	a, _ := newTestApp(t)
+	c := cards.Card{SpaceID: a.state.ActiveSpace().ID, CoverImage: "https://example.invalid/figure.png"}
+	a.search.async = true
+	a.runAsync = func(func()) {}
+	if res := a.cardCoverImage(c); res.Loading || res.HasVisual() || res.Problem != editor.ImageRemote {
+		t.Fatalf("uncached remote thumbnail = %+v", res)
+	}
+	writeSamplePNG(t, a.remoteImageCachePath(c.CoverImage), color.RGBA{100, 98, 24, 255})
+	a.search.async = false
+	if res := a.cardCoverImage(c); !res.HasVisual() || res.Local {
+		t.Fatal("cached remote thumbnail unavailable")
 	}
 }
