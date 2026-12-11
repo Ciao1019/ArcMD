@@ -37,8 +37,7 @@ type mathFenceRollback struct {
 }
 
 // trySmartInput applies smart typography (-- → —, --- → divider, ... → …) and
-// live inline Markdown compilation (**bold**, *italic*, ~~strike~~, ~strike~,
-// `code`) when typing single characters at a collapsed caret in prose.
+// live emphasis and strikethrough when typing single characters in prose.
 func (e *Editor) trySmartInput(r *ui.TextInputRange, text string) bool {
 	if r != nil || e.mark != nil || e.ReadOnly || e.noAutoPair {
 		return false
@@ -62,11 +61,7 @@ func (e *Editor) trySmartInput(r *ui.TextInputRange, text string) bool {
 	if text == "-" && strings.HasPrefix(trimmedLine, "|") {
 		return false
 	}
-	lastToken := lineBefore
-	if sp := strings.LastIndexAny(lineBefore, " \t([“‘\"'"); sp >= 0 {
-		lastToken = lineBefore[sp+1:]
-	}
-	if strings.Contains(lastToken, "://") {
+	if inURLToken(lineBefore) {
 		return false
 	}
 
@@ -82,12 +77,17 @@ func (e *Editor) trySmartInput(r *ui.TextInputRange, text string) bool {
 		return e.trySmartDash(l, lineBefore)
 	case ".":
 		return e.trySmartEllipsis(l, lineBefore)
-	case "*", "~", "`":
+	case "*", "~":
 		return e.tryLiveInlineMarkdown(l, raw, lineStartByte, bytePos, text)
 	case ">":
 		return e.tryLiveHTMLTag(l, raw, lineStartByte, bytePos)
 	}
 	return false
+}
+
+func inURLToken(before string) bool {
+	start := strings.LastIndexAny(before, " \t([“‘\"'") + 1
+	return strings.Contains(before[start:], "://")
 }
 
 func inOpenHTMLComment(s string) bool {
@@ -242,7 +242,21 @@ func (e *Editor) trySmartEllipsis(l document.Leaf, lineBefore string) bool {
 	return true
 }
 
-func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByte, caretByte int, ch string) bool {
+// typed ends in the ASCII delimiter. An IME can commit the final word and
+// backtick together. Match against those runs before publishing a single edit.
+func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByte, caretByte int, typed string) bool {
+	ch := typed[len(typed)-1:]
+	committed := typed[:len(typed)-1]
+	if committed != "" {
+		b := *l.Block
+		at := e.Caret - l.Start
+		b.Runs = append(document.SliceRuns(b.Runs, 0, at), document.Run{Text: committed, Style: e.CurrentStyle()})
+		b.Runs = append(b.Runs, document.SliceRuns(l.Block.Runs, at, l.End-l.Start)...)
+		l.Block, l.End = &b, l.End+document.Len(committed)
+		b.Comments = document.ShiftComments(b.Comments, at, at, document.Len(committed), l.End-l.Start)
+		raw = raw[:caretByte] + committed + raw[caretByte:]
+		caretByte += len(committed)
+	}
 	if idx := strings.LastIndex(raw[:caretByte], "\u2028"); idx >= 0 && idx+len("\u2028") > lineStartByte {
 		lineStartByte = idx + len("\u2028")
 	}
@@ -369,6 +383,9 @@ func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByt
 	if innerEndByte <= innerStartByte {
 		return false
 	}
+	if mark == "code" && (inOpenHTMLComment(raw[:openStartByte]) || inURLToken(raw[lineStartByte:openStartByte])) {
+		return false
+	}
 	inner := raw[innerStartByte:innerEndByte]
 	if mark != "code" {
 		first, _ := utf8.DecodeRuneInString(inner)
@@ -391,6 +408,9 @@ func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByt
 	}
 	for _, tok := range inlineTokensInBlock(l.Block, raw) {
 		ta, tz := document.Len(raw[:tok.start]), document.Len(raw[:tok.end])
+		if mark == "code" && blockInnerStartU16 <= ta && tz <= blockInnerEndU16 {
+			continue // Math and footnote syntax inside backticks is literal.
+		}
 		if blockOpenU16 < tz && blockCloseEndU16 > ta {
 			return false
 		}
@@ -409,6 +429,9 @@ func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByt
 	}
 
 	baseTyping := e.CurrentStyle()
+	if committed != "" {
+		e.shiftPairs(e.Selection().Range, document.Len(committed))
+	}
 	e.shiftPairs(ui.TextInputRange{Start: docStart, End: docCloseEnd}, innerLen)
 	totalU16 := l.End - l.Start
 	runs := l.Block.Runs
@@ -444,7 +467,19 @@ func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByt
 		nextStyle.Code = false
 	}
 	nextRuns := append(append(prefix, middle...), suffix...)
-	e.Engine.ReplaceBlockRuns(l.Block.ID, nextRuns, newCaret, newCaret, nextStyle, true)
+	var literalComments []document.InlineComment
+	if len(l.Block.Comments) > 0 {
+		at := document.Len(raw[:caretByte])
+		literalComments = document.ShiftComments(l.Block.Comments, at, at, 1, totalU16+1)
+		// Remove the delimiters from right to left so comments inside the
+		// contents keep their relative UTF-16 positions.
+		n := totalU16 - (blockCloseEndU16 - blockInnerEndU16)
+		comments := document.ShiftComments(l.Block.Comments, blockInnerEndU16, blockCloseEndU16, 0, n)
+		comments = document.ShiftComments(comments, blockOpenU16, blockInnerStartU16, 0, n-(blockInnerStartU16-blockOpenU16))
+		e.Engine.ReplaceBlockRunsAndComments(l.Block.ID, nextRuns, comments, newCaret, newCaret, nextStyle, true)
+	} else {
+		e.Engine.ReplaceBlockRuns(l.Block.ID, nextRuns, newCaret, newCaret, nextStyle, true)
+	}
 	e.sync()
 	e.pairRevision = e.Revision()
 	e.smartBack = smartRollback{
@@ -456,6 +491,7 @@ func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByt
 		restoreCaret: restoreCaret,
 		literal:      literal,
 		clearMark:    mark,
+		prevComments: literalComments,
 	}
 	return true
 }
@@ -625,7 +661,7 @@ func (e *Editor) rollbackSmartInput() bool {
 	e.smartBack = smartRollback{}
 	rep := ui.TextInputRange{Start: sb.start, End: sb.end}
 	e.shiftPairs(rep, document.Len(sb.literal))
-	if sb.clearMark == "comment" {
+	if sb.clearMark == "comment" || sb.prevComments != nil {
 		runs := l.Block.Runs
 		a, z := sb.start-l.Start, sb.end-l.Start
 		total := l.End - l.Start

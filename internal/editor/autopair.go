@@ -64,12 +64,14 @@ func (e *Editor) upgradeEmptyDollarPair(l document.Leaf, pos int) bool {
 }
 
 func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
-	if e.noAutoPair || e.ReadOnly {
+	if e.pairRevision != e.Revision() || e.noAutoPair {
 		e.pairs = nil
-		return false
 	}
-	if e.pairRevision != e.Revision() {
-		e.pairs = nil
+	if !e.ReadOnly && strings.HasSuffix(text, "`") && !strings.ContainsAny(text, "\r\n\u2028") && e.typeInlineCodeDelimiter(r, text) {
+		return true
+	}
+	if e.noAutoPair || e.ReadOnly {
+		return false
 	}
 	target := e.Selection().Range
 	if e.mark != nil {
@@ -82,6 +84,16 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 	if literalBlock(l.Block.Kind) || e.CurrentStyle().Code || e.CurrentStyle().Kbd {
 		e.pairs = nil
 		return false
+	}
+	pair, ok := bracketPairs[text]
+	if ok || text == "-" || text == "." || text == "*" || text == "~" || text == ">" {
+		if (target.Start == target.End || e.mark != nil) && inUnclosedInlineCode(l, target.Start) {
+			e.smartBack = smartRollback{}
+			e.shiftPairs(target, document.Len(text))
+			e.Buffer.ReplaceText(r, text)
+			e.pairRevision = e.Revision()
+			return true
+		}
 	}
 	inMath := e.inInlineMathAt(target.Start)
 	// An IME owns its preedit range. Pair only the final committed character,
@@ -113,7 +125,6 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 			return true
 		}
 	}
-	pair, ok := bracketPairs[text]
 	inImage := e.inImageDestination(target.Start, target.End)
 	if inImage && text != "(" {
 		ok = false
