@@ -50,7 +50,8 @@ type Op struct {
 	Bold    bool
 	// Error marks text TeX did not understand, drawn as a warning.
 	Error bool
-	// W and H are a rule's, frame's or outline's size.
+	// W is a text run's measured advance. W and H give the size of rules,
+	// frames, dashes and outlines.
 	W, H float32
 	// Points are a path's; Width is the stroke width of a path or frame.
 	Points [][2]float32

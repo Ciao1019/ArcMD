@@ -141,12 +141,26 @@ func TestRomanDeclarationScope(t *testing.T) {
 	}
 }
 
-func TestCalligraphicCapitalI(t *testing.T) {
-	for _, src := range []string{`\mathcal I+I`, `\mathcal{I}+I`} {
-		b := layout(t, src)
-		if got := strings.Join(texts(b), ""); got != "ℐ+I" {
-			t.Errorf("%s produced %q", src, got)
+func TestCalligraphicCapitals(t *testing.T) {
+	const latin = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	const script = "𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵"
+	for i, glyph := range []rune(script) {
+		letter := string(latin[i])
+		for _, src := range []string{`\mathcal ` + letter + "+" + letter, `\mathcal{` + letter + "}+" + letter} {
+			for _, render := range []func(string, float32, Measure) (Box, error){LayoutInline, Layout} {
+				b, err := render(src, 20, fixed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, want := strings.Join(texts(b), ""), string(glyph)+"+"+letter; got != want {
+					t.Errorf("%s produced %q, want %q", src, got, want)
+				}
+			}
 		}
+	}
+	_, dom := mustOMML(t, `\mathcal{`+latin+"}", false)
+	if got := dom.allText(); got != script {
+		t.Errorf("calligraphic alphabet in Office Math = %q, want %q", got, script)
 	}
 }
 

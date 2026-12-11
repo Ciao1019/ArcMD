@@ -10,12 +10,18 @@ import (
 
 func TestMathOrderRenderAndExport(t *testing.T) {
 	a, tt := newTestApp(t)
-	const source = `# Matrix order
+	const source = `# Matrix order and calligraphic capitals
 
 Inline $\mathcal I \preceq A_{\rm ref} \succeq I$.
 
 $$
 \mathcal{I} \preceq A_{\rm ref} \succeq I
+$$
+
+Inline alphabet: $\mathcal{ABCDEFGHIJKLMNOPQRSTUVWXYZ}$.
+
+$$
+\mathcal{ABCDEFGHIJKLMNOPQRSTUVWXYZ}
 $$
 `
 	if err := writeNative(root(a), "Order.arcmd", source); err != nil {
@@ -36,9 +42,15 @@ $$
 	}
 	defer doc.Close()
 	text := strings.Join(strings.Fields(doc.PageText(0)), "")
-	for _, want := range []string{"ℐ", "⪯", "ref", "⪰"} {
-		if n := strings.Count(text, want); n != 2 {
-			t.Errorf("want %q in inline and display math, got %d occurrences in %q", want, n, text)
+	for _, want := range []struct {
+		text  string
+		count int
+	}{
+		{"ℐ", 4}, {"⪯", 2}, {"ref", 2}, {"⪰", 2},
+		{"𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵", 2},
+	} {
+		if n := strings.Count(text, want.text); n != want.count {
+			t.Errorf("PDF contains %q %d times, want %d in %q", want.text, n, want.count, text)
 		}
 	}
 	if strings.Contains(text, `\`) {
