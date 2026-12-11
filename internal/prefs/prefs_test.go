@@ -351,8 +351,8 @@ func TestSidebarWidthPrefs(t *testing.T) {
 }
 
 func TestNoDefaultTitleAndToolbarItemsNormalize(t *testing.T) {
-	if len(ValidToolbarItems) != 23 {
-		t.Fatalf("ValidToolbarItems len = %d; want 23", len(ValidToolbarItems))
+	if len(ValidToolbarItems) != 24 {
+		t.Fatalf("ValidToolbarItems len = %d; want 24", len(ValidToolbarItems))
 	}
 	for _, id := range ValidToolbarItems {
 		if !IsValidToolbarItem(id) {
@@ -373,7 +373,7 @@ func TestNoDefaultTitleAndToolbarItemsNormalize(t *testing.T) {
 	}
 
 	p.NoDefaultTitle = true
-	p.ToolbarItems = []string{"math", "invalid", "table", "math", "code-block", "", "source", "table"}
+	p.ToolbarItems = []string{"math", ToolbarSeparator, "invalid", "table", "math", "code-block", ToolbarSeparator, "", "source", "table"}
 	if err := s.Save(p); err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +384,7 @@ func TestNoDefaultTitleAndToolbarItemsNormalize(t *testing.T) {
 	if !loaded.NoDefaultTitle {
 		t.Fatal("NoDefaultTitle did not round-trip")
 	}
-	want := []string{"math", "table", "code-block", "source"}
+	want := []string{"math", ToolbarSeparator, "table", "code-block", ToolbarSeparator, "source"}
 	if len(loaded.ToolbarItems) != len(want) {
 		t.Fatalf("ToolbarItems = %v; want %v", loaded.ToolbarItems, want)
 	}

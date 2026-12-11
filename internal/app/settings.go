@@ -1125,7 +1125,7 @@ func (a *App) settingsAppearance(pal settingsLook) {
 			ui.Text(i18n.T("文档快捷工具栏")).Style(style.FontSize(13.5), style.FontWeight(500), style.TextColor(pal.text))
 			note := i18n.T("在文档右上角放置表格、代码块、链接、公式等常用按钮。")
 			if n := len(a.activeToolbarItems()); n > 0 {
-				note = fmt.Sprintf(i18n.T("已启用 %d 个快捷按钮"), n)
+				note = fmt.Sprintf(i18n.T("已启用 %d 项"), n)
 			}
 			ui.Text(note).Style(style.FontSize(12), style.LineHeight(1.45), style.TextColor(pal.muted))
 		})

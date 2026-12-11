@@ -67,8 +67,7 @@ type Prefs struct {
 	// NoDefaultTitle starts newly created blank documents with an empty
 	// paragraph instead of a default H1 page title.
 	NoDefaultTitle bool `json:"noDefaultTitle,omitempty"`
-	// ToolbarItems lists the quick-action IDs shown in the document toolbar,
-	// in user-chosen order.
+	// ToolbarItems lists quick actions and group separators in display order.
 	ToolbarItems []string `json:"toolbarItems,omitempty"`
 	// AutoSpace puts a space between Chinese and Latin text as it is typed.
 	AutoSpace bool `json:"autoSpace,omitempty"`
@@ -328,13 +327,16 @@ var (
 	LineEndings      = []string{"", "lf", "crlf"}
 )
 
-// ValidToolbarItems are the quick-action IDs supported in the customizable
+// ToolbarSeparator is a visual divider. Each occurrence is an independent item.
+const ToolbarSeparator = "separator"
+
+// ValidToolbarItems are the item IDs supported in the customizable
 // document toolbar.
 var ValidToolbarItems = []string{
 	"table", "code-block", "link", "image", "math", "inline-math",
 	"callout", "task", "bullet", "numbered", "quote", "toggle",
 	"rule", "columns", "mermaid", "whiteboard", "bold", "italic",
-	"underline", "strike", "inline-code", "annotate", "source",
+	"underline", "strike", "inline-code", "annotate", "source", ToolbarSeparator,
 }
 
 var validToolbarItemSet = func() map[string]struct{} {
@@ -345,7 +347,7 @@ var validToolbarItemSet = func() map[string]struct{} {
 	return m
 }()
 
-// IsValidToolbarItem reports whether id is a valid customizable toolbar action.
+// IsValidToolbarItem reports whether id is a valid customizable toolbar item.
 func IsValidToolbarItem(id string) bool {
 	_, ok := validToolbarItemSet[id]
 	return ok
@@ -544,7 +546,7 @@ func (p *Prefs) normalize() {
 	}
 	p.CodeMaxHeight = sanitizeMaxHeight(p.CodeMaxHeight)
 	p.ImageMaxHeight = sanitizeMaxHeight(p.ImageMaxHeight)
-	p.ToolbarItems = normalizeToolbarItems(p.ToolbarItems)
+	p.ToolbarItems = NormalizeToolbarItems(p.ToolbarItems)
 	if d := strings.TrimSpace(p.SpacesDir); d != "" {
 		d = filepath.Clean(d)
 		if filepath.IsAbs(d) {
@@ -574,7 +576,9 @@ func clampUnitFloat32(v float32) float32 {
 	return v
 }
 
-func normalizeToolbarItems(items []string) []string {
+// NormalizeToolbarItems copies the supported items in order. Actions occur at
+// most once, while a separator can mark any number of group boundaries.
+func NormalizeToolbarItems(items []string) []string {
 	if len(items) == 0 {
 		return nil
 	}
@@ -584,7 +588,7 @@ func normalizeToolbarItems(items []string) []string {
 		if !IsValidToolbarItem(id) {
 			continue
 		}
-		if _, dup := seen[id]; dup {
+		if _, dup := seen[id]; dup && id != ToolbarSeparator {
 			continue
 		}
 		seen[id] = struct{}{}
