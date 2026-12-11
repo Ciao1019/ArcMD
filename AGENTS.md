@@ -68,10 +68,12 @@ go vet ./...
 GOOS=linux go build ./... && GOOS=windows go build ./...   # 交叉编译必须通过
 ARCMD_SNAPSHOT=/tmp/shots go test -run Snapshot ./internal/app   # 无窗口渲染界面截图（PNG）用于目检
 ARCMD_AI_KEY=sk-xxx go run ./cmd/arcmd ask -space 工作 "为什么延期？"   # 终端里提问：打印每次搜索与阅读、回答和引用校验（评测用）
-gofmt -l .                                           # 必须无输出
+./tools/gofmt --check .                              # 与 CI 相同，格式有差异时退出失败
 ```
 
-改动完成前至少跑：`gofmt -l .`、`go vet ./...`、`go test ./...`、Linux/Windows 交叉编译。改了界面就跑 Snapshot 并看图。
+格式化 Go 文件用 `./tools/gofmt -w <文件>`，它按 `go.mod` 的 `go` 指令选择对应版本的 gofmt。新克隆可运行一次 `git config --local core.hooksPath .githooks`，在提交前检查暂存的 Go 文件。Windows 下在 Git Bash 中运行这些命令。
+
+改动完成前至少跑 `./tools/gofmt --check .`、`go vet ./...`、`go test ./...` 与 Linux/Windows 交叉编译。改了界面就跑 Snapshot 并看图。
 
 ## MyGo 使用约定
 
@@ -281,7 +283,7 @@ gofmt -l .                                           # 必须无输出
 - **禁止直接推送到 `main`**：所有改动必须基于 `origin/main` 切出新分支（按改动内容命名，如 `feat/...`、`fix/...`、`docs/...`），推送分支并向 `main` 提交 Pull Request，绝不直接向 `main` 推送提交。
 - **不自行合并 PR**：创建 PR 后等待人工审阅与 CI 通过，除非用户明确要求，否则不要自行合并 PR。
 - **PR 与提交信息**：PR 采用 squash 合并，标题用一句简洁清晰的英文说明改了什么，正文说明修改原因与验证方法（涉及界面变动时附截图或快照说明，关联 issue 使用 `Closes #123`）；提交信息使用清晰英文说明改了什么及原因，不附带无关的自动生成尾注。
-- **提交前自检与红线**：开 PR 前须在本地跑通 `gofmt -l .`、`go vet ./...`、`go test ./...` 与 Linux / Windows 交叉编译；不得通过修改 CI 配置或放宽测试断言来让检查通过。
+- **提交前自检与红线**：开 PR 前须在本地跑通 `./tools/gofmt --check .`、`go vet ./...`、`go test ./...` 与 Linux / Windows 交叉编译；不得通过修改 CI 配置或放宽测试断言来让检查通过。
 
 ## 更新日志（CHANGELOG.md）编写规范
 

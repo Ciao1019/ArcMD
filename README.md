@@ -207,10 +207,12 @@ CGO_ENABLED=0 go run "github.com/egoist/mygo/cmd/mygo@${mygo_version}" build
 
 欢迎在[功能路线图（#80）](https://github.com/Ciao1019/ArcMD/issues/80)查看后续规划与参与投票，或通过 [GitHub Issues](https://github.com/Ciao1019/ArcMD/issues) 提交问题与建议、直接发起 Pull Request。动手前请先阅读[架构说明（英文）](docs/architecture.md)与[贡献约定](AGENTS.md)。
 
-提交改动前请确保以下检查通过：
+用 `./tools/gofmt -w <文件>` 格式化 Go 代码，本地和 CI 都会使用 `go.mod` 指定版本的 gofmt。每次克隆后可运行一次 `git config --local core.hooksPath .githooks`，让 Git 在提交前检查暂存的 Go 文件。Windows 下请使用 Git Bash。
+
+提交改动前请运行以下检查。
 
 ```sh
-gofmt -l .
+./tools/gofmt --check .
 CGO_ENABLED=0 go vet ./...
 CGO_ENABLED=0 go test ./...
 CGO_ENABLED=0 GOOS=linux go build ./...
