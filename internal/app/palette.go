@@ -501,7 +501,11 @@ func (a *App) actions() []action {
 	if a.doc != nil && a.doc.loadErr == nil {
 		docTitle := a.doc.title()
 		cmdKey(i18n.T("让助手总结当前文档"), "", "助手 总结 摘要 问答 ai ask assistant summarize", func() {
-			a.openAssistantWithPrompt(fmt.Sprintf(i18n.T("请总结当前文档《%s》的核心要点和关键结论。"), docTitle), true)
+			prompt := fmt.Sprintf(i18n.T("请总结当前文档《%s》的核心要点和关键结论。"), docTitle)
+			if a.qaQuickPromptOverride("summarize") != "" {
+				prompt = a.qaQuickPrompt("summarize", false)
+			}
+			a.openAssistantWithDocumentPrompt(prompt)
 		})
 		if ed := a.doc.activeRichEditor(); ed != nil {
 			selHint := ""

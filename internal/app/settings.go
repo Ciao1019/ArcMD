@@ -492,6 +492,16 @@ func settingsInputStyle(input *ui.TextInputElement, pal settingsLook) *ui.TextIn
 	return input
 }
 
+// settingsTextAreaStyle gives Settings multiline inputs the same crisp
+// white/recessed surface and focus polish as settingsInputStyle.
+func settingsTextAreaStyle(area *ui.TextAreaElement, pal settingsLook) *ui.TextAreaElement {
+	area.Style(style.Radius(8.5), style.Padding(8, 10), style.FontSize(13), style.LineHeight(1.45),
+		style.Background(pal.inputBg),
+		style.Shadow(style.BoxShadow{Y: 1, Blur: 2, Color: pal.inputShadow}),
+		style.Focused(style.Shadow(style.BoxShadow{})))
+	return area
+}
+
 // settingsSwitch renders a refined tactile capsule toggle using SwitchBase.
 func settingsSwitch(pal settingsLook, key, label string, on *ui.Signal[bool]) ui.Element {
 	sw := ui.SwitchBase(on).Key(key).Style(style.Width(40), style.Height(22)).Style(style.Radius(11), style.Cursor(style.CursorPointer), style.NoShrink(true)).Label(label)

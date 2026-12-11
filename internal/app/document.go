@@ -359,12 +359,7 @@ func (a *App) handleEditorAskAssistant(action, selection string) {
 	if a.state.ActiveSpace() == nil {
 		return
 	}
-	switch action {
-	case "polish", "rewrite", "translate", "summarize":
-		a.qaApplySelectionQuickAction(action)
-	default:
-		a.openAssistantWithPrompt("", false)
-	}
+	a.qaApplySelectionQuickAction(action)
 }
 
 func (d *document) toolbarRichEditor() *editor.Editor {

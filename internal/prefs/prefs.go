@@ -198,6 +198,10 @@ type AI struct {
 	// before mutating space files: "" or "ask" prompts every write (default),
 	// while "auto" runs normal writes automatically (destructive ops still ask).
 	WritePolicy string `json:"writePolicy,omitempty"`
+	// QuickPrompts customizes the assistant's quick-action shortcuts.
+	// nil uses the default built-in shortcuts; a non-nil empty slice means
+	// the user explicitly removed every shortcut.
+	QuickPrompts *[]QuickPrompt `json:"quickPrompts,omitempty"`
 }
 
 // EffectiveWritePolicy returns AIWriteAuto when WritePolicy is "auto",
@@ -479,6 +483,7 @@ func (p *Prefs) normalize() {
 	if p.AI.WritePolicy != AIWriteAsk && p.AI.WritePolicy != AIWriteAuto {
 		p.AI.WritePolicy = ""
 	}
+	p.AI.normalizeQuickPrompts()
 	if p.Language != "zh-Hans" && p.Language != "zh-Hant" && p.Language != "en" {
 		p.Language = ""
 	}
