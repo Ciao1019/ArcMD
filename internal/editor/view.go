@@ -345,6 +345,15 @@ type Editor struct {
 	listDatabases               func() []database.SpaceDBInfo
 	createDatabase              func(string) (string, string, string, error)
 	databaseSnapshot            func(string, string) string
+	createCard                  func(text, imageURL, blockID string)
+	pickCard                    func()
+	editCardEmbed               func(ref string)
+	convertCardEmbed            func(blockID, ref string)
+	openCardSource              func(ref string)
+	revealCardEmbed             func(ref string)
+	relatedCards                func() []RelatedCardItem
+	openRelatedCard             func(item RelatedCardItem)
+	cardGen                     uint64
 	laidFindKey                 string
 	bindings                    map[string]Combo
 	onCustomizeToolbar          func()
@@ -946,6 +955,16 @@ type Options struct {
 	ListDatabases    func() []database.SpaceDBInfo
 	CreateDatabase   func(title string) (targetRel, viewID, snapshotMD string, err error)
 	DatabaseSnapshot func(target, viewID string) string
+	// Knowledge Card integration callbacks.
+	CreateCard       func(text, imageURL, blockID string)
+	PickCard         func()
+	EditCardEmbed    func(ref string)
+	ConvertCardEmbed func(blockID, ref string)
+	OpenCardSource   func(ref string)
+	RevealCardEmbed  func(ref string)
+	RelatedCards     func() []RelatedCardItem
+	OpenRelatedCard  func(item RelatedCardItem)
+	CardGeneration   uint64
 }
 
 func New(markdown string) *Editor { return FromOwnedDocument(ImportMarkdown(markdown)) }
@@ -1204,6 +1223,18 @@ func View(e *Editor, o Options) ui.Element {
 		e.listDatabases = o.ListDatabases
 		e.createDatabase = o.CreateDatabase
 		e.databaseSnapshot = o.DatabaseSnapshot
+		e.createCard = o.CreateCard
+		e.pickCard = o.PickCard
+		e.editCardEmbed = o.EditCardEmbed
+		e.convertCardEmbed = o.ConvertCardEmbed
+		e.openCardSource = o.OpenCardSource
+		e.revealCardEmbed = o.RevealCardEmbed
+		e.relatedCards = o.RelatedCards
+		e.openRelatedCard = o.OpenRelatedCard
+		if e.cardGen != o.CardGeneration {
+			e.cardGen = o.CardGeneration
+			e.outlineState.version++
+		}
 		e.header.pickCover = o.PickCover
 		e.bookmarks.marks, e.bookmarks.toggle, e.bookmarks.label, e.bookmarks.key = o.Bookmarks, o.ToggleBookmark, o.LabelBookmark, o.BookmarkKey
 		e.reserved = o.Reserved

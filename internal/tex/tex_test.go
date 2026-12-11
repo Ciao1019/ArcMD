@@ -150,12 +150,14 @@ func TestCalligraphicCapitalI(t *testing.T) {
 	}
 }
 
-func TestInequalityRelations(t *testing.T) {
+func TestRelationSymbols(t *testing.T) {
 	for _, tc := range []struct{ command, glyph string }{
 		{`\leqslant`, "⩽"},
 		{`\geqslant`, "⩾"},
 		{`\preceq`, "⪯"},
 		{`\succeq`, "⪰"},
+		{`\because`, "∵"},
+		{`\therefore`, "∴"},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			relation := layout(t, "a=b")

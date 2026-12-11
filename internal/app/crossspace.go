@@ -38,11 +38,6 @@ func (a *App) foreign(d dragged) bool {
 	return sp != nil && d.space != sp.ID
 }
 
-// sees records that the row d is being dragged this frame. Once its space
-// pages away its page stays built for it (pagerView), as MyGo keeps a drag
-// only while its source is built, and draws the drag's copy from it.
-func (a *App) sees(d dragged) { a.carrying = &d }
-
 // spaceIconDrag makes the space bar's icon b of the space s take rows:
 // it reports whether one is over it, opens s after it rests there, and
 // moves it to the end of s's root when let go.

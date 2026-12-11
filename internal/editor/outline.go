@@ -215,7 +215,7 @@ func (e *Editor) outlineReserve(o Options) float32 {
 	}
 	was := s.mode
 	s.mode = outlineOff
-	if s.set != nil && (e.hasHeadings() || e.hasBookmarks()) {
+	if s.set != nil && (e.hasHeadings() || e.hasBookmarks() || e.hasRelatedCards()) {
 		s.mode = outlineFloating
 		minPage := float32(outlineMinPage)
 		unfolding := was == outlineFloating && s.open
@@ -719,6 +719,7 @@ func (e *Editor) outlineRows() {
 			}
 		})
 		e.bookmarkSection()
+		e.relatedCardsSection()
 	})
 }
 

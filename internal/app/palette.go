@@ -531,6 +531,8 @@ func (a *App) actions() []action {
 	cmd(i18n.T("浏览器剪藏设置…"), "", func() { a.openSettings(tabAI) })
 	cmd(i18n.T("安装浏览器剪藏连接"), "", a.installClipperHostAction)
 	cmd(i18n.T("书签…"), a.keyLabel("bookmarks"), a.openBookmarks)
+	cmd(i18n.T("知识卡片库…"), "", a.openCardsLibrary)
+	cmd(i18n.T("新建知识卡片…"), "", a.openNewCardModal)
 	cmd(i18n.T("按标签浏览"), "#", func() { a.openPalette(); a.palette.query = "#" })
 	cmd(i18n.T("最近删除…"), "", a.openTrash)
 	if len(a.state.Spaces) > 1 {
@@ -1236,6 +1238,18 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("插入 PDF…"), "", a.pickPDFs)
 	cmd(i18n.T("插入 EPUB…"), "", a.pickEPUBFiles)
 	cmd(i18n.T("插入 HTML…"), "", a.pickHTMLFiles)
+	cmd(i18n.T("插入知识卡片…"), "", a.openCardPicker)
+	cmd(i18n.T("从选区创建知识卡片…"), "", func() {
+		sel := strings.TrimSpace(ed.SelectedText())
+		blkID := ""
+		if leaf := ed.Engine.LeafAt(ed.Caret); leaf.Block != nil {
+			blkID = leaf.Block.ID
+			if sel == "" {
+				sel = strings.TrimSpace(leaf.Block.Text())
+			}
+		}
+		a.openCreateCardFromSelection(a.doc, sel, "", blkID)
+	})
 	if b := ed.Engine.LeafAt(ed.Caret).Block; b.Kind == "code" && !strings.EqualFold(strings.TrimSpace(b.Language), "mermaid") {
 		cmd(i18n.T("代码块：切换自动换行"), "", after(func() { ed.ToggleCodeWrap(b.ID) }))
 	}

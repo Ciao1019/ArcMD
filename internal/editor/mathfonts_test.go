@@ -53,8 +53,8 @@ func TestMathDelimitersAndEmptySetFaces(t *testing.T) {
 	assertMathGlyphAdvances(t, tex.FaceAMS, "KaTeX_AMS-Regular", "∅")
 }
 
-func TestSlantedInequalitiesUseEmbeddedAMS(t *testing.T) {
-	assertMathGlyphAdvances(t, tex.FaceDefault, "KaTeX_AMS-Regular", "⩽⩾")
+func TestRelationSymbolsUseEmbeddedAMS(t *testing.T) {
+	assertMathGlyphAdvances(t, tex.FaceDefault, "KaTeX_AMS-Regular", "⩽⩾∵∴")
 }
 
 func TestOrderRelationsUseEmbeddedMain(t *testing.T) {

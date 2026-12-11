@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/Ciao1019/ArcMD/internal/cards"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -206,7 +207,11 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 	structural := false
 	var treeNodes []*vault.Node
 	treeLoaded := false
+	cardsTouched := false
 	for _, e := range events {
+		if e.Path == "." || within(e.Path, cards.DirName) || within(e.OldPath, cards.DirName) {
+			cardsTouched = true
+		}
 		if e.Path == "." || vault.IsDocument(e.Path) || vault.IsDocument(e.OldPath) || e.Op != mygo.FileWrite {
 			a.home.indexDirty = true
 		}
@@ -239,6 +244,11 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 				}
 			}
 		}
+	}
+	if cardsTouched && a.cardIndex != nil {
+		a.releaseNoteResource(a.cardImgDocs[id])
+		delete(a.cardImgDocs, id)
+		a.refreshCards()
 	}
 	if structural {
 		delete(a.pageTrees, id)

@@ -115,6 +115,8 @@ func (a *App) View() {
 func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.shortcuts()
 	frame := ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch))
+	frame.OnDrop[dragged](func(dragged, ui.Point) {})
+	a.trackDragCard(frame)
 	ui.Effect(func() {
 		lookRev.Get()
 		if c.Vibrancy().Get() {
@@ -188,16 +190,12 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 			a.petView()
 		}
 	})
-	ui.DynamicOn(func() uint64 {
-		rev := a.watchModel()
-		if a.dragGrab.active || a.dragSettle.active {
-			return rev
-		}
-		return 0
-	}, func(uint64) { a.dragOverlayView() })
+	a.dragOverlayView()
 	a.fileDropOverlayView()
 	a.previewView()
 	a.modalView(func() bool { return a.palette.open }, a.paletteView)
+	a.modalView(func() bool { return a.cardModal.open }, a.cardModalView)
+	a.modalView(func() bool { return a.cardPicker.open }, a.cardPickerView)
 	a.modalView(func() bool { return a.newModal.open }, a.newModalView)
 	a.modalView(func() bool { return a.webClipModal.open }, a.webClipModalView)
 	a.updateToast()
@@ -998,6 +996,10 @@ func (a *App) followLink(url string) {
 	if a.doc != nil {
 		if editor.IsPDFURL(url) && !strings.Contains(url, "://") {
 			a.openPDFFrom(a.doc, url, false)
+			return
+		}
+		if editor.IsBookURL(url) && !strings.Contains(url, "://") {
+			a.openBookFrom(a.doc, url, false)
 			return
 		}
 		atHeading := func(fragment string) func(*document) {

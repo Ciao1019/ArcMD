@@ -320,7 +320,47 @@ func Decode(text string) (*Document, error) {
 	if err := d.Validate(); err != nil {
 		return nil, err
 	}
+	d.RestoreLegacyChapterHeadings()
 	return &d, nil
+}
+
+// LegacyChapterHeading reads the standalone comment that older versions
+// wrote in place of a heading. Only top-level raw blocks used this format.
+func LegacyChapterHeading(raw string) (string, int, bool) {
+	payload, ok := strings.CutPrefix(strings.TrimSpace(raw), "<!-- arcmd:chapter")
+	if !ok {
+		return "", 0, false
+	}
+	payload, ok = strings.CutSuffix(payload, "-->")
+	if !ok || strings.ContainsAny(payload, "\r\n") || strings.Contains(payload, "-->") {
+		return "", 0, false
+	}
+	var marker struct {
+		ID, Title string
+		Level     int
+	}
+	if json.Unmarshal([]byte(payload), &marker) != nil || marker.ID == "" {
+		return "", 0, false
+	}
+	return marker.Title, min(6, max(1, marker.Level)), true
+}
+
+// RestoreLegacyChapterHeadings recovers ordinary headings in memory. When the
+// generator kept a leading page title it numbered the remaining H2s from one.
+func (d *Document) RestoreLegacyChapterHeadings() {
+	offset := 0
+	if d.HasPageTitle() {
+		offset = 1
+	}
+	for _, b := range d.Blocks {
+		if b.Kind != "raw" {
+			continue
+		}
+		if title, level, ok := LegacyChapterHeading(b.Text()); ok {
+			b.Kind, b.Level = "heading", min(6, level+offset)
+			b.Runs = []Run{{Text: title}}
+		}
+	}
 }
 
 // linkFiles turns the file blocks older documents may hold into

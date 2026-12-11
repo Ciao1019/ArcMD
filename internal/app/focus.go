@@ -637,6 +637,17 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		},
 		LabelBookmark: func(id, label string) { a.labelBookmark(d.space.ID, d.rel, id, label) },
 		BookmarkKey:   a.cachedBookmarkShortKey(),
-		Reserved:      a.reservedKeys(),
+		CreateCard: func(text, imageURL, blockID string) {
+			run(func() { a.openCreateCardFromSelection(d, text, imageURL, blockID) })
+		},
+		PickCard:         func() { run(a.openCardPicker) },
+		EditCardEmbed:    func(ref string) { a.editCardByRef(d, ref) },
+		ConvertCardEmbed: func(blockID, ref string) { a.convertCardEmbedToPlain(d, blockID, ref) },
+		OpenCardSource:   func(ref string) { a.openCardSourceByRef(d, ref) },
+		RevealCardEmbed:  func(ref string) { a.revealCardByRef(d, ref) },
+		RelatedCards:     func() []editor.RelatedCardItem { return a.relatedCardItemsForDoc(d) },
+		OpenRelatedCard:  a.openRelatedCard,
+		CardGeneration:   a.cardGen,
+		Reserved:         a.reservedKeys(),
 	}
 }

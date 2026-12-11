@@ -180,6 +180,7 @@ func (a *App) favorites(forceStrip bool, grid *ui.Memo[favoriteGrid], height *ui
 // the grid box, and puts it there when let go.
 func (a *App) favoritesDrag(box ui.Element, resting []int) {
 	slotUnder := func(at ui.Point) int { r := box.Bounds(); return a.gridOf(len(resting)+1).slotAt(at.X-r.X, at.Y-r.Y) }
+	a.trackDragCard(box)
 	box.OnDrop[sidebarDrag](func(dropped sidebarDrag, at ui.Point) {
 		defer a.modelChanged()
 		if d, ok := dropped.(favoriteDrag); ok {
@@ -343,6 +344,7 @@ func (a *App) favoritesStrip(has, forceTarget bool) {
 	over := ui.NewSignal(forceTarget)
 	targeted := func() bool { return forceTarget || over.Get() }
 	strip := ui.Box().Key("favorites-strip").Style(s.Radius(10), s.Align(s.Center), s.Justify(s.Center))
+	a.trackDragCard(strip)
 	strip.OnDrop[dragged](func(d dragged, _ ui.Point) {
 		if !a.acceptsFavoriteDrop(d) {
 			return
@@ -395,10 +397,12 @@ func (a *App) favoritesCard() {
 	a.tourMark("favorites", col)
 	col.Children(func() {
 		card := ui.Column().Key("favorites-card").Style(s.Height(favoriteCardH), s.Radius(12), s.Align(s.Center)).Label(i18n.T("收藏"))
+		a.trackDragCard(card)
 		card.OnDrop[dragged](func(d dragged, _ ui.Point) {
 			if len(a.dragDocsOf(d)) == 0 {
 				return
 			}
+			a.dragGrab.consumed = true
 			a.pinAt(d, 0)
 			a.listDrop = nil
 			a.modelChanged()
