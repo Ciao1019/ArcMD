@@ -151,7 +151,10 @@ func TestDropImportOnWindowEmptyState(t *testing.T) {
 	if a.doc != nil {
 		t.Fatalf("expected empty state with no open doc, got %+v", a.doc)
 	}
-	srcDir := t.TempDir()
+	srcDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	mdPath := writeExternalFile(t, srcDir, "ExternalDrop.md", []byte("# External\n\nBody\n"))
 
 	// Dropping an external .md onto the window opens it in-place in External Space without copying.
@@ -240,7 +243,10 @@ func TestDropImportRejectsNonMDAndNonPDF(t *testing.T) {
 func TestDropMarkdownOntoOpenEditorImportsDocument(t *testing.T) {
 	a, tt := dropApp(t)
 	sp := a.state.ActiveSpace()
-	srcDir := t.TempDir()
+	srcDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	mdPath := writeExternalFile(t, srcDir, "Chapter.md", []byte("# Chapter 1\n\nHello\n"))
 
 	dropAt(t, a, tt, "beta", mdPath)
@@ -259,7 +265,10 @@ func TestDropExternalRepoMarkdownPreservesRelativeImagesAndLinks(t *testing.T) {
 	a, tt := dropApp(t)
 	sp := a.state.ActiveSpace()
 
-	repo := t.TempDir()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, dir := range []string{filepath.Join(repo, "docs", "imgs"), filepath.Join(repo, "docs", "architecture")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
