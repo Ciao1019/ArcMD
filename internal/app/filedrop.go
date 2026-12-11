@@ -354,19 +354,22 @@ func (a *App) pickAndImportFolder() {
 	}()
 }
 
-// Window and editor drops open out-of-space Markdown files in place. Sidebar
+// Window and editor drops open Markdown files in place: a file that already
+// lives in a folder space opens there (the deepest space wins, as for file
+// associations), and any other one opens in the external space. Sidebar
 // drops retain explicit import semantics. Register the whole batch before
-// navigating once, so a pending save decision applies to the entire drop.
+// navigating once, so a pending save decision applies to the entire drop,
+// then open the batch's first document.
 func (a *App) handleWindowOrEditorFileDrop(sp *space.Space, dir string, paths []string) {
 	if sp == nil || len(paths) == 0 {
 		return
 	}
-	if sp.IsExternal() {
-		a.importDroppedFiles(sp, dir, paths)
-		return
-	}
 	var external, imported []string
-	firstExternal, firstImport := len(paths), len(paths)
+	// Only the first resident file matters: the others are already where
+	// they belong, and the batch opens a single document.
+	var resident *space.Space
+	var residentRel string
+	firstResident, firstExternal, firstImport := len(paths), len(paths), len(paths)
 	for i, p := range paths {
 		if isMarkdownFile(p) {
 			full, err := filepath.Abs(p)
@@ -375,7 +378,15 @@ func (a *App) handleWindowOrEditorFileDrop(sp *space.Space, dir string, paths []
 			}
 			if err == nil && isMarkdownFile(full) {
 				if info, err := os.Stat(full); err == nil && info.Mode().IsRegular() {
-					if owner, _ := a.folderSpaceForFile(full); owner == nil {
+					if owner, rel := a.folderSpaceForFile(full); owner != nil {
+						if resident == nil {
+							resident, residentRel, firstResident = owner, rel, i
+						}
+						continue
+					}
+					// The external space registers out-of-space files
+					// through its own import below.
+					if !sp.IsExternal() {
 						firstExternal = min(firstExternal, i)
 						external = append(external, full)
 						continue
@@ -388,29 +399,41 @@ func (a *App) handleWindowOrEditorFileDrop(sp *space.Space, dir string, paths []
 		}
 		imported = append(imported, p)
 	}
-	if len(external) == 0 {
+	if resident == nil && len(external) == 0 {
 		a.importDroppedFiles(sp, dir, imported)
 		return
 	}
 	if !a.confirmNavigation(func() { a.handleWindowOrEditorFileDrop(sp, dir, paths) }) {
 		return
 	}
-	ext, err := a.externalSpace()
-	if err != nil {
-		a.notify("无法打开文件。%v", err)
-		return
+	var ext *space.Space
+	if len(external) > 0 {
+		var err error
+		if ext, err = a.externalSpace(); err != nil {
+			a.notify("无法打开文件。%v", err)
+			return
+		}
 	}
 	regularRel := a.importDroppedPaths(sp, dir, imported)
-	externalRel := a.importDroppedPaths(ext, "", external)
-	if externalRel != "" && (firstExternal < firstImport || regularRel == "") {
-		a.showSystemDocument(ext, externalRel)
-	} else if regularRel != "" {
-		a.openIn(sp, regularRel)
+	externalRel := ""
+	if ext != nil {
+		externalRel = a.importDroppedPaths(ext, "", external)
 	}
+	first, open := len(paths), func() {}
+	if resident != nil {
+		first, open = firstResident, func() { a.showSystemDocument(resident, residentRel) }
+	}
+	if externalRel != "" && firstExternal < first {
+		first, open = firstExternal, func() { a.showSystemDocument(ext, externalRel) }
+	}
+	if regularRel != "" && firstImport < first {
+		open = func() { a.openIn(sp, regularRel) }
+	}
+	open()
 }
 
 // handleEditorFileDrop routes files dropped onto an open document editor:
-// images keep inline insertion, external .md files open in place, folders and
+// images keep inline insertion, .md files open in place, folders and
 // other importable docs import into the active space, and remaining drops fall
 // back to insertImages (PDF/book blocks or skip notice).
 func (a *App) handleEditorFileDrop(paths []string, at int) {

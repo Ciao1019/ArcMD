@@ -781,3 +781,147 @@ func TestEditorDropKeepsPictureAndOpensMarkdown(t *testing.T) {
 		t.Fatal("the picture was not inserted in the original document")
 	}
 }
+
+// openDoc names the open document for test failures.
+func openDoc(a *App) string {
+	if a.doc == nil {
+		return "<none>"
+	}
+	return a.doc.space.Name + ":" + a.doc.rel
+}
+
+// writeSubfolderDoc writes sub/Deep.md into the folder space sp.
+func writeSubfolderDoc(t *testing.T, sp *space.Space) string {
+	t.Helper()
+	sub := filepath.Join(sp.Root, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return writeExternalFile(t, sub, "Deep.md", []byte("# Deep\n\nNested\n"))
+}
+
+// A Markdown file in a subfolder of a folder space opens where it lives,
+// whether it lands on the window or on the editor, instead of being copied
+// to the space root (issue #280).
+func TestDropSubfolderMarkdownOpensInPlace(t *testing.T) {
+	for _, target := range []string{"window", "editor"} {
+		t.Run(target, func(t *testing.T) {
+			a, tt := dropApp(t)
+			sp := a.state.ActiveSpace()
+			deep := writeSubfolderDoc(t, sp)
+			a.refreshTree()
+			settle(tt)
+
+			if target == "window" {
+				if !tt.DropFiles(ui.Point{X: 300, Y: 18}, deep) {
+					t.Fatal("window did not accept the drop")
+				}
+				tt.Frame()
+			} else {
+				dropAt(t, a, tt, "beta", deep)
+			}
+			if a.doc == nil || a.doc.space != sp || a.doc.rel != "sub/Deep.md" {
+				t.Fatalf("expected sub/Deep.md to open in place, got %s", openDoc(a))
+			}
+			if _, err := os.Stat(filepath.Join(sp.Root, "Deep.md")); !os.IsNotExist(err) {
+				t.Fatalf("sub/Deep.md was copied to the space root: err=%v", err)
+			}
+			if ext := a.state.Get(space.ExternalID); ext != nil && len(ext.ExternalFiles) > 0 {
+				t.Fatalf("in-space file leaked into the external space: %v", ext.ExternalFiles)
+			}
+		})
+	}
+}
+
+// The deepest folder space that contains the file wins, as for file
+// associations, even when another space is active.
+func TestDropMarkdownOpensInDeepestSpace(t *testing.T) {
+	a, tt := dropApp(t)
+	outer := a.state.ActiveSpace()
+	deep := writeSubfolderDoc(t, outer)
+	inner := a.state.Add("Inner", filepath.Join(outer.Root, "sub"))
+	settle(tt)
+
+	if !tt.DropFiles(ui.Point{X: 300, Y: 18}, deep) {
+		t.Fatal("window did not accept the drop")
+	}
+	settle(tt)
+	if a.doc == nil || a.doc.space != inner || a.doc.rel != "Deep.md" {
+		t.Fatalf("expected Inner:Deep.md, got %s", openDoc(a))
+	}
+	if _, err := os.Stat(filepath.Join(outer.Root, "Deep.md")); !os.IsNotExist(err) {
+		t.Fatalf("Deep.md was copied to the outer space root: err=%v", err)
+	}
+}
+
+// In a mixed drop the in-space file opens in place, the out-of-space one is
+// registered in the external space, other documents still import, and the
+// batch opens whichever document came first.
+func TestMixedDropWithSubfolderMarkdown(t *testing.T) {
+	a, tt := dropApp(t)
+	sp := a.state.ActiveSpace()
+	deep := writeSubfolderDoc(t, sp)
+	outside := externalFile(t, "Outside.md", "# Outside\n")
+	pdf := writeExternalFile(t, t.TempDir(), "Paper.pdf", buildRichSamplePDF(t))
+	a.refreshTree()
+	settle(tt)
+
+	if !tt.DropFiles(ui.Point{X: 300, Y: 18}, deep, outside, pdf) {
+		t.Fatal("window did not accept the drop")
+	}
+	settle(tt)
+	if a.doc == nil || a.doc.space != sp || a.doc.rel != "sub/Deep.md" {
+		t.Fatalf("expected sub/Deep.md to open first, got %s", openDoc(a))
+	}
+	ext := a.state.Get(space.ExternalID)
+	if ext == nil || len(ext.ExternalFiles) != 1 || ext.ExternalFiles["Outside.md"] != outside {
+		t.Fatalf("expected only Outside.md in the external space, got %+v", ext)
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, "Paper.pdf")); err != nil {
+		t.Fatalf("Paper.pdf was not imported: %v", err)
+	}
+	for _, name := range []string{"Deep.md", "Outside.md"} {
+		if _, err := os.Stat(filepath.Join(sp.Root, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s was copied to the space root: err=%v", name, err)
+		}
+	}
+
+	// With the outside file first, it is the one that opens.
+	if !tt.DropFiles(ui.Point{X: 300, Y: 18}, outside, deep) {
+		t.Fatal("window did not accept the second drop")
+	}
+	settle(tt)
+	if a.doc == nil || a.doc.space != ext || a.doc.fullPath() != outside {
+		t.Fatalf("expected Outside.md to open in the external space, got %s", openDoc(a))
+	}
+	if len(ext.ExternalFiles) != 1 {
+		t.Fatalf("the second drop registered a duplicate: %v", ext.ExternalFiles)
+	}
+}
+
+// With the external space active, a file that lives in a folder space still
+// opens in that space rather than being registered as an external file.
+func TestDropSubfolderMarkdownWhileExternalSpaceActive(t *testing.T) {
+	a, tt := newTestApp(t)
+	folder := a.state.ActiveSpace()
+	deep := writeSubfolderDoc(t, folder)
+	if !a.openSystemFile(externalFile(t, "Solo.md", "# Solo\n")) {
+		t.Fatal("failed to open external file")
+	}
+	settle(tt)
+	ext := a.state.ActiveSpace()
+	if !ext.IsExternal() {
+		t.Fatalf("expected the external space to be active, got %s", ext.Name)
+	}
+
+	if !tt.DropFiles(ui.Point{X: 300, Y: 18}, deep) {
+		t.Fatal("window did not accept the drop")
+	}
+	settle(tt)
+	if a.doc == nil || a.doc.space != folder || a.doc.rel != "sub/Deep.md" {
+		t.Fatalf("expected sub/Deep.md to open in its folder space, got %s", openDoc(a))
+	}
+	if len(ext.ExternalFiles) != 1 {
+		t.Fatalf("in-space file was registered as external: %v", ext.ExternalFiles)
+	}
+}
