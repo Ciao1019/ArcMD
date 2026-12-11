@@ -137,17 +137,20 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 					ui.RichText(func() { ui.Text(sep) }).Key(fmt.Sprintf("sp-%d", i))
 					runePos++
 				}
-				rightPad := float32(2) * scale
+				citeScale := qaCitationScale(scale)
+				rightPad := float32(2) * citeScale
 				fit := ui.NewMemo(func() qaChipLayout {
 					limit := float32(-1)
 					if maxChipWidth != nil {
 						limit = maxChipWidth()
 					}
-					return qaFitChip(turn, firstTitle, extra, firstNum, leftPad, rightPad, limit, scale)
+					return qaFitChip(turn, firstTitle, extra, firstNum, leftPad, rightPad, limit, citeScale)
 				})
-				shift := (max(0, (fontSize-14)*0.3) - qaChipObjDescent) * scale
+				chipH := qaChipObjHeight * citeScale
+				targetCenter := (qaChipObjHeight/2 - qaChipObjDescent + max(0, (fontSize-14)*0.3)) * scale
+				shift := targetCenter - chipH/2
 
-				chip := ui.Box().Key(i).Style(style.Width(func() float32 { return fit.Get().width }), style.Height(qaChipObjHeight*scale), style.BaselineShift(shift)).
+				chip := ui.Box().Key(i).Style(style.Width(func() float32 { return fit.Get().width }), style.Height(chipH), style.BaselineShift(shift)).
 					Style(style.Cursor(style.CursorPointer)).Focusable().FocusRing(false).Role(ui.RoleButton).
 					Label(fmt.Sprintf(i18n.T("来源：%s"), strings.Join(titles, ", ")))
 
@@ -185,7 +188,7 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 					alpha := fade.alpha(p.Now(), start)
 					layout := fit.Peek()
 					paintQAChipObject(p, qaDrawnChip{
-						leftPad: leftPad, rightPad: rightPad, compact: layout.compact, scale: scale,
+						leftPad: leftPad, rightPad: rightPad, compact: layout.compact, scale: citeScale,
 						monogram: glyph, isEmoji: isEmoji, label: layout.label, extra: layout.extra,
 						bg: bg.Alpha(alpha), ink: fg.Alpha(alpha),
 						monoBg: cols.monoFill.Alpha(alpha), monoInk: cols.monoInk.Alpha(alpha),

@@ -572,10 +572,21 @@ func qaMonogram(title string, size, radius float32, cols qaCitationLook) ui.Elem
 	})
 }
 
+// qaCitationScale applies gentle damped scaling to citation chrome (inline
+// source chips, collapsed/expanded sources list, and hover preview cards) so
+// metadata stays legible at larger assistant text sizes without overwhelming
+// the main answer prose.
+func qaCitationScale(scale float32) float32 {
+	if scale <= 0 {
+		return 1
+	}
+	return 1 + (scale-1)*0.36
+}
+
 // qaCitationPreview renders Kokonut UI's warm-gliding floating preview card
 // above (or below) the active inline source chip.
 func (a *App) qaCitationPreview(s *qaSession) {
-	scale := a.qaReadingStyle().scale
+	scale := qaCitationScale(a.qaReadingStyle().scale)
 	c := ui.Current()
 	p := &s.preview
 	if !p.open || p.turn == nil || len(p.nums) == 0 {
@@ -693,7 +704,7 @@ func (a *App) qaSources(spaceID string, turn *qaTurn) {
 	t := c.Theme()
 	cols := qaCitationColors(t)
 	countLabel := qaSourcesCountLabel(len(refs))
-	scale := a.qaReadingStyle().scale
+	scale := qaCitationScale(a.qaReadingStyle().scale)
 
 	ui.Column().Key("sources").Style(style.Padding(4, 0, 0, 0)).Children(func() {
 		ui.Row().Children(func() {
@@ -702,10 +713,9 @@ func (a *App) qaSources(spaceID string, turn *qaTurn) {
 			btn.Style(style.Hover(style.Background(cols.toggleHover)))
 			btn.Children(func() {
 				k := min(len(refs), 4)
-				iconScale := 1 + (scale-1)*0.65
-				circleD := 20 * iconScale
-				stepX := 16 * iconScale
-				ringPad := 2 * iconScale
+				circleD := 20 * scale
+				stepX := 16 * scale
+				ringPad := 2 * scale
 				stackW := circleD + float32(max(0, k-1))*stepX
 				ui.Box().Key("stack").Style(style.Width(stackW), style.Height(circleD)).Style(style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 					for i := range k {
@@ -715,12 +725,12 @@ func (a *App) qaSources(spaceID string, turn *qaTurn) {
 						glyph, isEmoji := qaMonogramGlyph(refs[i].title)
 						if isEmoji {
 							p.Fill(circle, cols.monoFill, circleD/2)
-							sp := ui.Span{Text: glyph, Style: style.Of(style.FontSize(11*iconScale), style.TextColor(cols.monoInk))}
+							sp := ui.Span{Text: glyph, Style: style.Of(style.FontSize(11*scale), style.TextColor(cols.monoInk))}
 							mw, mh := measureSpan(sp)
 							p.RichText(circle.X+(circle.W-mw)/2, circle.Y+(circle.H-mh)/2, 0, sp)
 						} else {
 							p.Fill(circle, cols.monoFill, circleD/2)
-							sp := ui.Span{Text: glyph, Style: style.Of(style.FontSize(9.5*iconScale), style.FontWeight(600), style.TextColor(cols.monoInk))}
+							sp := ui.Span{Text: glyph, Style: style.Of(style.FontSize(9.5*scale), style.FontWeight(600), style.TextColor(cols.monoInk))}
 							mw, mh := measureSpan(sp)
 							p.RichText(circle.X+(circle.W-mw)/2, circle.Y+(circle.H-mh)/2, 0, sp)
 						}
@@ -734,11 +744,11 @@ func (a *App) qaSources(spaceID string, turn *qaTurn) {
 					}
 					return style.Transform{}
 				}
-				chevD := 14 * iconScale
+				chevD := 14 * scale
 				ui.Box().Key("chev").Style(style.Width(chevD), style.Height(chevD)).Style(style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).
 					Style(style.Pose(rot), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: qaCiteEase}, Pose: true})).
 					Children(func() {
-						ui.Icon(iconChevronDown).Style(style.FontSize(13.5*iconScale), style.TextColor(cols.chevInk))
+						ui.Icon(iconChevronDown).Style(style.FontSize(13.5*scale), style.TextColor(cols.chevInk))
 					})
 			})
 			btn.OnClick(func() {
@@ -789,7 +799,7 @@ func (a *App) qaSources(spaceID string, turn *qaTurn) {
 							}
 							return cols.arrowInk
 						}
-						ui.Icon(iconArrowUpRight).Style(style.FontSize(13.5), style.TextColor(arrowCol), style.NoShrink(true))
+						ui.Icon(iconArrowUpRight).Style(style.FontSize(13.5*scale), style.TextColor(arrowCol), style.NoShrink(true))
 					})
 					row.OnClick(func() {
 						a.openCitation(spaceID, ref.cite)

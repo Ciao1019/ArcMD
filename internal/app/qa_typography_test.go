@@ -1,6 +1,9 @@
 package app
 
 import (
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/prefs"
@@ -98,6 +101,10 @@ func TestAssistantTextSizeReflowsNarrowConversation(t *testing.T) {
 			t.Errorf("200%%, %q: old=%+v new=%+v outside panel=%+v or did not grow", txt, before[txt], got, panel)
 		}
 	}
+	// Citations use damped scaling so metadata stays compact relative to 200% prose.
+	if chipGot := qaTextBounds(t, tt, "来源：A"); chipGot.H >= before["来源：A"].H*1.6 {
+		t.Errorf("citation chip scaled too aggressively at 200%%: old=%.1f new=%.1f", before["来源：A"].H, chipGot.H)
+	}
 	if err := tt.Click("复制代码"); err != nil {
 		t.Fatal(err)
 	}
@@ -111,4 +118,40 @@ func TestAssistantTextSizeReflowsNarrowConversation(t *testing.T) {
 	if got := qaTextBounds(t, tt, code); got.H >= wrapped.H {
 		t.Errorf("explicit horizontal-scroll preference was ignored: wrapped H=%v, unwrapped H=%v", wrapped.H, got.H)
 	}
+}
+
+func TestAssistantTypographySnapshot(t *testing.T) {
+	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render assistant typography snapshots")
+	savePNG := func(name string, tt *ui.Tester) {
+		t.Helper()
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	a, tt := qaApp(t, &scripted{})
+	tt.Resize(1120, 820)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.prefs.AssistantFontSize = prefs.MaxAssistantFontSize
+	a.qa.open = true
+	a.qa.width = 360
+	s := a.qaSession(a.state.ActiveSpace().ID)
+	s.turns = []*qaTurn{{
+		question: "请汇总关键架构与配置项",
+		answer:   "助手字号独立于正文缩放，表格与代码行自动换行且不插入伪字符 [Alpha.md#L1-L5] [Beta.md#L2-L8] [Gamma.md#L3-L9]。\n\n| 模块 | 说明 |\n| --- | --- |\n| 助手字号 | 12–28 DIP 独立调节 |\n\n```go\nfunc wrapWithoutPhantomGlyphs(line string) string { return line }\n```",
+	}}
+	a.modelChanged()
+	settle(tt)
+	savePNG("qa-200pct-pure.png", tt)
+
+	if err := tt.Click("3 个来源"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	savePNG("qa-200pct-sources-open.png", tt)
 }
