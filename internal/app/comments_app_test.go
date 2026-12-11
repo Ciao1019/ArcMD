@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -387,6 +388,9 @@ func TestM12IdempotencyMismatchRejected(t *testing.T) {
 }
 
 func TestRestoreTrashPreservesBinItemOnCheckpointFailureAndRetriesCleanly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0555 does not block directory writes on Windows")
+	}
 	a, tt := newTestApp(t)
 	sp := a.state.ActiveSpace()
 	if err := vault.Write(sp.Root, "Note.md", "# Note\n\nTarget text.\n"); err != nil {
@@ -453,6 +457,9 @@ func TestRestoreTrashPreservesBinItemOnCheckpointFailureAndRetriesCleanly(t *tes
 }
 
 func TestRestoreTrashRollsBackOnItemJSONWriteFailureAndReRestoresMissingTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0555 does not block directory writes on Windows")
+	}
 	a, tt := newTestApp(t)
 	sp := a.state.ActiveSpace()
 	if err := vault.Write(sp.Root, "Doc.md", "# Doc\n\nBody text.\n"); err != nil {
@@ -523,6 +530,9 @@ func TestRestoreTrashRollsBackOnItemJSONWriteFailureAndReRestoresMissingTarget(t
 }
 
 func TestRestoreTrashRewritesAssetsOnReRestoreAndRetryDoesNotConsumeMissingTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0555 does not block directory writes on Windows")
+	}
 	a, tt := newTestApp(t)
 	sp := a.state.ActiveSpace()
 	if err := vault.Write(sp.Root, "Pic.md", "# Pic\n\nTarget caption.\n\n![img](Pic.assets/p.png)\n"); err != nil {
