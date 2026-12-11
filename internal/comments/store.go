@@ -243,6 +243,9 @@ func RenameDoc(srcSpaceRoot, oldRel, dstSpaceRoot, newRel string) error {
 	if srcPath == dstPath {
 		return nil
 	}
+	if _, err := os.Stat(srcPath); os.IsNotExist(err) {
+		return nil
+	}
 
 	firstLock, secondLock := srcPath+".lock", dstPath+".lock"
 	if secondLock < firstLock {
@@ -392,6 +395,9 @@ func CopyDir(srcSpaceRoot, oldDir, dstSpaceRoot, newDir string) error {
 // DeleteDoc removes the sidecar for relPath.
 func DeleteDoc(spaceRoot, relPath string) error {
 	p := SidecarPath(spaceRoot, relPath)
+	if _, err := os.Stat(p); os.IsNotExist(err) {
+		return nil
+	}
 	unlock, err := acquireFileLock(p + ".lock")
 	if err != nil {
 		return err

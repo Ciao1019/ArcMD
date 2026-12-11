@@ -80,6 +80,10 @@ func (d *document) syncCommentsOnSaveSnapshot(snap *comments.SaveSnapshot) {
 	if !d.comments.HasPending() && d.comments.BaseDocumentDigest == snap.Digest && len(snap.PendingCopies) == 0 {
 		return
 	}
+	if len(d.comments.Threads) == 0 && len(d.comments.DeletedIDs) == 0 && !d.comments.HasPending() && len(snap.PendingCopies) == 0 && len(snap.SavedAnchors) == 0 {
+		d.comments.BaseDocumentDigest = snap.Digest
+		return
+	}
 	livePending := d.comments.LiveThreadsForSave(*snap)
 	updated, err := comments.UpdateWithOptions(d.space.Root, d.rel, comments.UpdateOptions{}, func(dc *comments.DocumentComments) (bool, error) {
 		dc.BaseDocumentDigest = snap.Digest
