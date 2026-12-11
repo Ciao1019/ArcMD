@@ -57,24 +57,32 @@ func TestInlineCodeClosingBacktick(t *testing.T) {
 	}
 }
 
-func TestInlineCodeSplitAtComma(t *testing.T) {
-	const prefix, left, right = "用量😀 ", "_read_count", "_write_count"
-	e, tt := newTester(prefix + "`" + left + "," + right + "`。")
-	focus(e, tt)
-	split := document.Len(prefix + left)
-	e.SetSelection(split, split)
-	tt.Type("`")
-	code := document.Style{Code: true}
-	want := []document.Run{{Text: prefix}, {Text: left, Style: code}, {Text: ","}, {Text: right, Style: code}, {Text: "。"}}
-	if got := e.Doc.Blocks[0].Runs; !slices.Equal(got, want) || e.CurrentStyle().Code {
-		t.Fatalf("splitting at the comma: %+v, typing code %t", got, e.CurrentStyle().Code)
-	}
-	if got := ImportMarkdown(ExportMarkdown(e.Doc)).Blocks[0].Runs; !slices.Equal(got, want) {
-		t.Fatalf("reopening the split spans: %+v", got)
-	}
-	tt.Key(ui.Cmd, ui.KeyZ)
-	if runs := e.Doc.Blocks[0].Runs; len(runs) != 3 || !runs[1].Style.Code || runs[1].Text != left+","+right {
-		t.Fatalf("undo did not restore the whole code span: %+v", runs)
+func TestBacktickInsideExistingInlineCodeIsLiteral(t *testing.T) {
+	for _, tc := range []struct{ left, right string }{
+		{"read_count", ",write_count"},
+		{"read_count,", "write_count"},
+		{"a😀", "b"},
+	} {
+		t.Run(tc.left+"|"+tc.right, func(t *testing.T) {
+			const prefix = "见 "
+			e, tt := newTester(prefix + "`" + tc.left + tc.right + "`。")
+			focus(e, tt)
+			pos := document.Len(prefix + tc.left)
+			e.SetSelection(pos, pos)
+			tt.Type("`")
+			tt.Type("x")
+			want := []document.Run{
+				{Text: prefix},
+				{Text: tc.left + "`x" + tc.right, Style: document.Style{Code: true}},
+				{Text: "。"},
+			}
+			if got := e.Doc.Blocks[0].Runs; !slices.Equal(got, want) || !e.CurrentStyle().Code {
+				t.Fatalf("typing inside code: %+v", got)
+			}
+			if got := ImportMarkdown(ExportMarkdown(e.Doc)).Blocks[0].Runs; !slices.Equal(got, want) {
+				t.Fatalf("literal backtick changed on reopen: %+v", got)
+			}
+		})
 	}
 }
 
@@ -95,20 +103,15 @@ func TestInlineCodeIMECommitsTextAndCloserTogether(t *testing.T) {
 	}
 }
 
-func TestInlineCodeTypingBetweenHalves(t *testing.T) {
-	e, tt := newTester("见 **`ab😀cd`**。")
+func TestBacktickBeforeExistingInlineCodeStaysInProse(t *testing.T) {
+	e, tt := newTester("前 `code`")
 	focus(e, tt)
-	at := document.Len("见 ab😀")
-	e.SetSelection(at, at)
+	pos := document.Len("前 ")
+	e.SetSelection(pos, pos)
 	tt.Type("`")
-	tt.Type(" 与 ")
-	tt.Type("`")
-	tt.Type("x")
-	bold := document.Style{Bold: true}
-	code := document.Style{Bold: true, Code: true}
-	want := []document.Run{{Text: "见 "}, {Text: "ab😀", Style: code}, {Text: " 与 ", Style: bold}, {Text: "xcd", Style: code}, {Text: "。"}}
-	if got := e.Doc.Blocks[0].Runs; !slices.Equal(got, want) {
-		t.Fatalf("typing in the gap and resuming code: %+v", got)
+	want := []document.Run{{Text: "前 `"}, {Text: "code", Style: document.Style{Code: true}}}
+	if got := e.Doc.Blocks[0].Runs; !slices.Equal(got, want) || e.CurrentStyle().Code {
+		t.Fatalf("backtick at code boundary: %+v", got)
 	}
 }
 

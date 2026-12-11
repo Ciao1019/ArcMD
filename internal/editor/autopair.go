@@ -67,10 +67,8 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 	if e.pairRevision != e.Revision() || e.noAutoPair {
 		e.pairs = nil
 	}
-	if !e.ReadOnly && strings.HasSuffix(text, "`") && !strings.ContainsAny(text, "\r\n\u2028") && e.typeInlineCodeDelimiter(r, text) {
-		return true
-	}
-	if e.noAutoPair || e.ReadOnly {
+	backtick := strings.HasSuffix(text, "`") && !strings.ContainsAny(text, "\r\n\u2028")
+	if e.ReadOnly || (e.noAutoPair && !backtick) {
 		return false
 	}
 	target := e.Selection().Range
@@ -81,8 +79,16 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 		target = e.validRange(*r)
 	}
 	l := e.LeafAt(target.Start)
-	if literalBlock(l.Block.Kind) || e.CurrentStyle().Code || e.CurrentStyle().Kbd {
+	cur := e.CurrentStyle()
+	if literalBlock(l.Block.Kind) || cur.Code || cur.Kbd {
 		e.pairs = nil
+		return false
+	}
+	if backtick && cur.Link == "" && !e.inInlineMathAt(target.Start) && !e.inImageDestination(target.Start, target.End) &&
+		e.typeInlineCodeDelimiter(l, r, text) {
+		return true
+	}
+	if e.noAutoPair {
 		return false
 	}
 	pair, ok := bracketPairs[text]

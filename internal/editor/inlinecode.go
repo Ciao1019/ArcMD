@@ -9,7 +9,7 @@ import (
 
 // typeInlineCodeDelimiter handles a backtick committed at the caret. Both
 // delimiters are typed by the writer, independently of bracket auto-pairing.
-func (e *Editor) typeInlineCodeDelimiter(r *ui.TextInputRange, text string) bool {
+func (e *Editor) typeInlineCodeDelimiter(l document.Leaf, r *ui.TextInputRange, text string) bool {
 	if e.mark != nil {
 		// Replay only a preedit inserted at the original caret. A reconversion
 		// or replacement of selected text still belongs to the input method.
@@ -19,35 +19,16 @@ func (e *Editor) typeInlineCodeDelimiter(r *ui.TextInputRange, text string) bool
 		e.shiftPairs(*e.mark, 0)
 		e.cancelComposition()
 		e.pairRevision = e.Revision()
+		l = e.LeafAt(e.Caret)
 	} else if e.Anchor != e.Caret || r != nil && *r != e.Selection().Range {
 		return false
 	}
 
-	l := e.LeafAt(e.Caret)
-	cur := e.CurrentStyle()
 	raw := l.Block.Text()
 	at := document.ByteOffset(raw, e.Caret-l.Start)
-	before := raw[:at]
-	if !literalBlock(l.Block.Kind) && !cur.Kbd && cur.Link == "" &&
-		!e.inInlineMathAt(e.Caret) && !e.inImageDestination(e.Caret, e.Caret) &&
-		!strings.HasSuffix(before, `\`) {
-		if cur.Code && text == "`" {
-			e.splitInlineCode(l, raw, at, cur)
-			return true
-		}
-		lineStart := strings.LastIndexByte(before, '\n') + 1
-		if !cur.Code && e.tryLiveInlineMarkdown(l, raw, lineStart, at, text) {
-			return true
-		}
-		// The right half of a split already has an opening delimiter. Accept
-		// it when the writer types backticks on both sides of a separator.
-		if text == "`" && !cur.Code && !strings.HasSuffix(before, "`") && !inOpenHTMLComment(before) {
-			if next := runStyleAfter(l, e.Caret); next.Code && !next.Kbd && next.Link == "" {
-				e.Engine.Typing, e.Engine.Explicit = next, true
-				e.smartBack = smartRollback{}
-				return true
-			}
-		}
+	lineStart := strings.LastIndexByte(raw[:at], '\n') + 1
+	if e.tryLiveInlineMarkdown(l, raw, lineStart, at, text) {
+		return true
 	}
 	e.smartBack = smartRollback{}
 	e.shiftPairs(e.Selection().Range, document.Len(text))
@@ -95,35 +76,4 @@ func inUnclosedInlineCode(l document.Leaf, pos int) bool {
 		}
 	}
 	return false
-}
-
-// splitInlineCode leaves the caret in prose between the two halves. If a
-// separator is already there, it becomes the gap without adding any text.
-func (e *Editor) splitInlineCode(l document.Leaf, raw string, at int, typing document.Style) {
-	isSeparator := func(r rune) bool {
-		return strings.ContainsRune(" \t,;，；、", r)
-	}
-	left := strings.TrimRightFunc(raw[:at], isSeparator)
-	right := strings.TrimLeftFunc(raw[at:], isSeparator)
-	a, z := document.Len(left), l.End-l.Start-document.Len(right)
-	typing.Code = false
-	e.smartBack = smartRollback{}
-	if a < z && a > 0 && z < l.End-l.Start &&
-		runStyleAfter(l, l.Start+a-1).Code && runStyleAfter(l, l.Start+z).Code {
-		runs := l.Block.Runs
-		middle := document.SliceRuns(runs, a, z)
-		for i := range middle {
-			if middle[i].Style.Kbd || middle[i].Style.Link != "" {
-				e.Engine.Typing, e.Engine.Explicit = typing, true
-				return
-			}
-			middle[i].Style.Code = false
-		}
-		runs = append(append(document.SliceRuns(runs, 0, a), middle...), document.SliceRuns(runs, z, l.End-l.Start)...)
-		e.Engine.ReplaceBlockRuns(l.Block.ID, runs, e.Caret, e.Caret, typing, true)
-		e.sync()
-		e.pairRevision = e.Revision()
-		return
-	}
-	e.Engine.Typing, e.Engine.Explicit = typing, true
 }

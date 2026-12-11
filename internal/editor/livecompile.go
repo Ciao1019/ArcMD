@@ -468,7 +468,7 @@ func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByt
 	}
 	nextRuns := append(append(prefix, middle...), suffix...)
 	var literalComments []document.InlineComment
-	if len(l.Block.Comments) > 0 {
+	if mark == "code" && len(l.Block.Comments) > 0 {
 		at := document.Len(raw[:caretByte])
 		literalComments = document.ShiftComments(l.Block.Comments, at, at, 1, totalU16+1)
 		// Remove the delimiters from right to left so comments inside the
