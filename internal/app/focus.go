@@ -435,10 +435,8 @@ func (a *App) documentEditor(d *document, width float32, focus bool) {
 		}
 		return width
 	}
-	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-			editor.View(d.ed, a.editorOptionsFor(edWidth(), focus, d))
-		})
+	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+		editor.View(d.ed, a.editorOptionsFor(edWidth(), focus, d))
 		ui.Show(func() bool {
 			a.watchModel()
 			return d != nil && d.commentsOpen && d.supportsComments()
