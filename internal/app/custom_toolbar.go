@@ -272,6 +272,13 @@ func toolbarDividerLine(t *ui.Theme) {
 	ui.Box().Style(s.Width(1), s.Height(14), s.Background(t.Text.Alpha(0.32)))
 }
 
+func toolbarItemWidth(id string) float32 {
+	if id == prefs.ToolbarSeparator {
+		return toolbarSeparatorWidth
+	}
+	return toolbarButtonWidth
+}
+
 // toolbarInlineCount reserves room for the overflow button only when the
 // whole strip does not fit. A divider takes less room than an action.
 func toolbarInlineCount(items []string, cardWidth float32) int {
@@ -285,11 +292,7 @@ func toolbarInlineCount(items []string, cardWidth float32) int {
 		if i != 0 {
 			used += toolbarGap
 		}
-		if id == prefs.ToolbarSeparator {
-			used += toolbarSeparatorWidth
-		} else {
-			used += toolbarButtonWidth
-		}
+		used += toolbarItemWidth(id)
 		if used > available {
 			if !slices.ContainsFunc(items[i:], toolbarAction) {
 				return i // Only trailing dividers would overflow.

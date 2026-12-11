@@ -349,6 +349,9 @@ func TestIssue92ToolbarAndHeadingSnapshots(t *testing.T) {
 // tool selects a different gap, including the two sides of a narrow divider.
 func dragToolbarTool(t *testing.T, tt *ui.Tester, from, to string, fraction float32) {
 	t.Helper()
+	// Start a separate gesture at the settled controls. The hover tests
+	// exercise the positions in motion before a drop or cancellation.
+	tt.Advance(listAnim.Duration)
 	source, ok := tt.Find(from)
 	if !ok {
 		t.Fatalf("drag source %q missing", from)
