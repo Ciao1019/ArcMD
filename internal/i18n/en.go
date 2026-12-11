@@ -1645,6 +1645,9 @@ var en = map[string]string{
 	"导入 %s 失败。%v":                          "Couldn't import %s. %v",
 	"已导入到「%s」":                             "Imported into “%s”",
 	"松手导入到「%s」":                            "Drop to import into “%s”",
+	"松手打开或导入到「%s」":                         "Drop to open or import into “%s”",
+	"外部 .md 原位打开，文件夹与其它文档导入":               "External .md opens in place; folders & other docs import",
+	"松手插入图片或打开/导入文档":                       "Drop to insert image or open/import document",
 	"仅支持 Markdown (.md)、PDF、HTML 和 EPUB":   "Markdown (.md), PDF, HTML, and EPUB only",
 	"支持文件夹、Markdown (.md)、PDF、HTML 和 EPUB": "Folders, Markdown (.md), PDF, HTML, and EPUB",
 	"导入到「%s」":                              "Import into “%s”",
@@ -2945,6 +2948,7 @@ var en = map[string]string{
 
 	// Heading links
 	"文档中找不到链接目标：%s": "Link target not found in this document: %s",
+	"找不到链接目标：%s":    "Link target not found: %s",
 
 	// Code language search & auto-format
 	"搜索语言":       "Search Languages",

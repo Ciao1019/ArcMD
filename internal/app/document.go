@@ -2672,8 +2672,23 @@ func localDisplayImageFile(rawURL string) (string, bool) {
 	return primary, true
 }
 
+func normalizeRelativeRef(s string) (string, bool) {
+	if s == "" || strings.ContainsAny(s, ":\x00") || hasControlByte(s) {
+		return "", false
+	}
+	if strings.HasPrefix(s, "/") || strings.HasPrefix(s, `\`) {
+		return "", false
+	}
+	norm := strings.ReplaceAll(s, `\`, "/")
+	if path.IsAbs(norm) || filepath.IsAbs(s) || filepath.IsAbs(norm) {
+		return "", false
+	}
+	return norm, true
+}
+
 func isSafeRelativeImageRef(s string) bool {
-	return s != "" && !strings.ContainsAny(s, ":\\\x00") && !hasControlByte(s) && !path.IsAbs(s) && !filepath.IsAbs(s)
+	_, ok := normalizeRelativeRef(s)
+	return ok
 }
 
 // localImageFile resolves read-only resources against the document, not the
@@ -2684,27 +2699,29 @@ func localImageFile(root, rel, url string) (string, error) {
 	if err != nil {
 		// Allow literal unescaped '%' in relative filenames (e.g. assets/50%-中文.png)
 		// only when the raw relative path passes the same boundary checks and exists on disk.
-		if !isSafeRelativeImageRef(url) {
+		norm, ok := normalizeRelativeRef(url)
+		if !ok {
 			return "", err
 		}
 		file, rErr := vault.Resolve(root, rel)
 		if rErr != nil {
 			return "", rErr
 		}
-		cand := filepath.Join(filepath.Dir(file), filepath.FromSlash(url))
+		cand := filepath.Join(filepath.Dir(file), filepath.FromSlash(norm))
 		if info, stErr := os.Stat(cand); stErr == nil && !info.IsDir() {
 			return cand, nil
 		}
 		return "", err
 	}
-	if !isSafeRelativeImageRef(decoded) {
+	norm, ok := normalizeRelativeRef(decoded)
+	if !ok {
 		return "", errors.New("image reference must be a relative local path")
 	}
 	file, err := vault.Resolve(root, rel)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(filepath.Dir(file), filepath.FromSlash(decoded)), nil
+	return filepath.Join(filepath.Dir(file), filepath.FromSlash(norm)), nil
 }
 
 func lookupSpaceFallbackImage(sp *space.Space, root, docRel, url, decoded string) (string, bool) {
@@ -2769,9 +2786,11 @@ func resolveSpaceImage(sp *space.Space, rel, url string) (string, error) {
 	}
 	direct, err := localImageFile(root, docRel, url)
 	if err != nil {
-		if sp != nil && !sp.IsExternal() && isSafeRelativeImageRef(url) {
-			if found, ok := lookupSpaceFallbackImage(sp, root, docRel, url, url); ok {
-				return found, nil
+		if sp != nil && !sp.IsExternal() {
+			if norm, ok := normalizeRelativeRef(url); ok {
+				if found, ok := lookupSpaceFallbackImage(sp, root, docRel, url, norm); ok {
+					return found, nil
+				}
 			}
 		}
 		return direct, err
@@ -2783,6 +2802,9 @@ func resolveSpaceImage(sp *space.Space, rel, url string) (string, error) {
 		return direct, nil
 	}
 	decoded := unescapeImagePath(url)
+	if norm, ok := normalizeRelativeRef(decoded); ok {
+		decoded = norm
+	}
 	if found, ok := lookupSpaceFallbackImage(sp, root, docRel, url, decoded); ok {
 		return found, nil
 	}
@@ -2853,27 +2875,35 @@ func (d *document) resolveLink(url string) (rel string, fragment string, ok bool
 	if url == "" || strings.Contains(url, "://") || strings.HasPrefix(url, "#") || strings.HasPrefix(url, "mailto:") {
 		return "", "", false
 	}
-	url, fragment, _ = strings.Cut(url, "#")
-	if !vault.IsDocument(url) {
+	rawFile, fragment, _ := strings.Cut(url, "#")
+	file := rawFile
+	if decoded, err := neturl.PathUnescape(rawFile); err == nil {
+		file = decoded
+	}
+	if file == "" || strings.ContainsAny(file, ":\x00") || hasControlByte(file) || strings.HasPrefix(file, `\\`) || strings.HasPrefix(file, "//") {
+		return "", "", false
+	}
+	norm := strings.ReplaceAll(file, `\`, "/")
+	if !vault.IsDocument(norm) {
 		return "", "", false
 	}
 	if d.space.IsExternal() {
 		// Only links to already opened files belong to this collection.
-		full, err := d.localImage(url)
+		full, err := d.localImage(rawFile)
 		if err != nil {
 			return "", "", false
 		}
-		for rel, file := range d.space.ExternalFiles {
-			if filepath.Clean(file) == filepath.Clean(full) {
+		for rel, extFile := range d.space.ExternalFiles {
+			if filepath.Clean(extFile) == filepath.Clean(full) {
 				return rel, fragment, true
 			}
 		}
 		return "", "", false
 	}
-	if strings.HasPrefix(url, "/") {
-		rel = strings.TrimPrefix(path.Clean(url), "/")
+	if strings.HasPrefix(norm, "/") {
+		rel = strings.TrimPrefix(path.Clean(norm), "/")
 	} else {
-		rel = path.Join(path.Dir(d.rel), url)
+		rel = path.Join(path.Dir(d.rel), norm)
 	}
 	if _, err := resolveFile(d.space, rel); err != nil {
 		return "", "", false

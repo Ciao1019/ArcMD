@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+	neturl "net/url"
+	"os"
 	"path"
 	"reflect"
 	"slices"
@@ -131,7 +133,7 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 		}
 	}).OnFileDrop(func(files []string) {
 		if sp := a.state.ActiveSpace(); sp != nil && !a.modalBlocksSidebarKeys() {
-			a.importDroppedFiles(sp, "", files)
+			a.handleWindowOrEditorFileDrop(sp, "", files)
 			a.modelChanged()
 		}
 	})
@@ -989,6 +991,18 @@ func errText(err error) string {
 	return i18n.T(err.Error())
 }
 
+func isRelativeDocumentLink(raw string) bool {
+	if raw == "" || strings.Contains(raw, "://") || strings.HasPrefix(raw, "#") || strings.HasPrefix(raw, "mailto:") {
+		return false
+	}
+	base, _, _ := strings.Cut(raw, "#")
+	if decoded, err := neturl.PathUnescape(base); err == nil {
+		base = decoded
+	}
+	base = strings.ReplaceAll(base, `\`, "/")
+	return vault.IsDocument(base)
+}
+
 // followLink opens a link of the document: another document of the space,
 // a heading of this document or of another one, or a web address in the
 // browser.
@@ -1007,11 +1021,18 @@ func (a *App) followLink(url string) {
 		}
 		if a.doc.space.IsExternal() {
 			file, fragment, _ := strings.Cut(url, "#")
-			if vault.IsDocument(file) {
-				if full, err := a.doc.localImage(file); err == nil {
-					a.openSystemFile(full, atHeading(fragment))
+			if isRelativeDocumentLink(url) {
+				full, err := a.doc.localImage(file)
+				if err != nil {
+					a.notify("找不到链接目标：%s", url)
 					return
 				}
+				if info, statErr := os.Stat(full); statErr != nil || info.IsDir() {
+					a.notify("找不到链接目标：%s", url)
+					return
+				}
+				a.openSystemFile(full, atHeading(fragment))
+				return
 			}
 		}
 		if fragment, ok := strings.CutPrefix(url, "#"); ok {
@@ -1019,7 +1040,15 @@ func (a *App) followLink(url string) {
 			return
 		}
 		if rel, fragment, ok := a.doc.resolveLink(url); ok {
+			if !a.exists(a.doc.space, rel) {
+				a.notify("找不到链接目标：%s", url)
+				return
+			}
 			a.openIn(a.doc.space, rel, atHeading(fragment))
+			return
+		}
+		if isRelativeDocumentLink(url) {
+			a.notify("找不到链接目标：%s", url)
 			return
 		}
 	}

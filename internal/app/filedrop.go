@@ -346,10 +346,67 @@ func (a *App) pickAndImportFolder() {
 	}()
 }
 
+// inAnyFolderSpace reports whether file already resides inside any non-external
+// space folder so dropping an in-space Markdown file does not fork it into the
+// external space.
+func (a *App) inAnyFolderSpace(file string) bool {
+	full, err := filepath.Abs(file)
+	if err != nil {
+		return false
+	}
+	if eval, err := filepath.EvalSymlinks(full); err == nil {
+		full = eval
+	}
+	for _, sp := range a.state.Spaces {
+		if sp.IsExternal() {
+			continue
+		}
+		root := sp.Root
+		if eval, err := filepath.EvalSymlinks(root); err == nil {
+			root = eval
+		} else {
+			root = filepath.Clean(root)
+		}
+		r, err := filepath.Rel(root, full)
+		if err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) && !filepath.IsAbs(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// handleWindowOrEditorFileDrop opens regular Markdown files that live outside
+// any folder space directly in place (via openSystemFile) while forwarding all
+// remaining drops (folders, in-space files, PDF/HTML/EPUB/MDZ, or drops onto an
+// already active external space) to importDroppedFiles.
+func (a *App) handleWindowOrEditorFileDrop(sp *space.Space, dir string, paths []string) {
+	if sp == nil || len(paths) == 0 {
+		return
+	}
+	if sp.IsExternal() {
+		a.importDroppedFiles(sp, dir, paths)
+		return
+	}
+	var openInPlace, remaining []string
+	for _, p := range paths {
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && isMarkdownFile(p) && !a.inAnyFolderSpace(p) {
+			openInPlace = append(openInPlace, p)
+			continue
+		}
+		remaining = append(remaining, p)
+	}
+	if len(remaining) > 0 {
+		a.importDroppedFiles(sp, dir, remaining)
+	}
+	for i := len(openInPlace) - 1; i >= 0; i-- {
+		a.openSystemFile(openInPlace[i])
+	}
+}
+
 // handleEditorFileDrop routes files dropped onto an open document editor:
-// images keep inline insertion, Markdown/MDZ/folder drops import into the
-// active space, and remaining drops fall back to insertImages (PDF/book blocks
-// or skip notice).
+// images keep inline insertion, external .md files open in place, folders and
+// other importable docs import into the active space, and remaining drops fall
+// back to insertImages (PDF/book blocks or skip notice).
 func (a *App) handleEditorFileDrop(paths []string, at int) {
 	hasImage, hasImportable := false, false
 	sp := a.state.ActiveSpace()
@@ -380,7 +437,7 @@ func (a *App) handleEditorFileDrop(paths []string, at int) {
 		a.insertImages(paths, at)
 		return
 	}
-	a.importDroppedFiles(sp, a.currentDir(), paths)
+	a.handleWindowOrEditorFileDrop(sp, a.currentDir(), paths)
 }
 
 // applyImportPulse animates a freshly imported sidebar row sliding in and
@@ -450,9 +507,11 @@ func (a *App) fileDropOverlayView() {
 			}
 			sp := a.state.ActiveSpace()
 			external := sp != nil && sp.IsExternal()
-			windowHint := i18n.T("支持文件夹、Markdown (.md)、PDF、HTML 和 EPUB")
+			windowTitle := fmt.Sprintf(i18n.T("松手打开或导入到「%s」"), name)
+			windowHint := i18n.T("外部 .md 原位打开，文件夹与其它文档导入")
 			sidebarHint := i18n.T("文件夹 / .md / .pdf 等")
 			if external {
+				windowTitle = fmt.Sprintf(i18n.T("松手导入到「%s」"), name)
 				windowHint = i18n.T("仅支持 Markdown (.md)、PDF、HTML 和 EPUB")
 				sidebarHint = i18n.T("仅支持 .md / .pdf / .html / .epub")
 			}
@@ -478,7 +537,7 @@ func (a *App) fileDropOverlayView() {
 						glyph.Draw(func(p *ui.Painter, r ui.Rect) {
 							paintFannedDocCards(p, r, t, cols, a.paperDark, v, 2.5*wave(p, 2.4))
 						})
-						ui.Textf(i18n.T("松手导入到「%s」"), name).
+						ui.Text(windowTitle).
 							Style(s.FontSize(15), s.FontWeight(600), s.TextColor(cols.title), s.SingleLine(true))
 						ui.Text(windowHint).
 							Style(s.FontSize(12), s.TextColor(cols.muted), s.SingleLine(true))
