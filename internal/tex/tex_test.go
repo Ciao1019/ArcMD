@@ -105,10 +105,12 @@ func TestPrimeShorthand(t *testing.T) {
 	}
 }
 
-func TestSlantedInequalities(t *testing.T) {
+func TestRelationSymbols(t *testing.T) {
 	for _, tc := range []struct{ command, glyph string }{
 		{`\leqslant`, "⩽"},
 		{`\geqslant`, "⩾"},
+		{`\because`, "∵"},
+		{`\therefore`, "∴"},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
 			relation := layout(t, "a=b")

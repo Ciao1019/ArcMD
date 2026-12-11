@@ -593,7 +593,7 @@ func charNode(r rune) *node {
 			s = "∗"
 		}
 		return &node{kind: "bin", text: s}
-	case strings.ContainsRune("=<>≤≥⩽⩾≠≈≡∼∈∉:", r):
+	case strings.ContainsRune("=<>≤≥⩽⩾≠≈≡∼∈∉∵∴:", r):
 		return &node{kind: "rel", text: s}
 	case strings.ContainsRune("([", r):
 		return &node{kind: "open", text: s}

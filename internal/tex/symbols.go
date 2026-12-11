@@ -52,6 +52,7 @@ func init() {
 		"nvdash": "⊬", "nvDash": "⊭", "nVdash": "⊮",
 		"in": "∈", "notin": "∉", "ni": "∋", "subset": "⊂", "subseteq": "⊆", "supset": "⊃", "supseteq": "⊇",
 		"perp": "⊥", "parallel": "∥", "mid": "∣", "vdash": "⊢", "models": "⊨",
+		"because": "∵", "therefore": "∴",
 	} {
 		symbols[name] = symbol{"rel", s, false}
 	}
