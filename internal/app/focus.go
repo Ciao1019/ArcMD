@@ -429,18 +429,46 @@ func b2f(b bool) float32 {
 // The pane measures its own width. Preference updates change the retained
 // editor's configuration without unmounting its native input client.
 func (a *App) documentEditor(d *document, width float32, focus bool) {
-	editor.View(d.ed, a.editorOptionsFor(width, focus, d))
+	edWidth := func() float32 {
+		if d != nil && d.commentsOpen && width > commentsPanelWidth+240 {
+			return width - commentsPanelWidth
+		}
+		return width
+	}
+	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+			editor.View(d.ed, a.editorOptionsFor(edWidth(), focus, d))
+		})
+		ui.Show(func() bool {
+			a.watchModel()
+			return d != nil && d.commentsOpen && d.supportsComments()
+		}, func() {
+			a.commentsPanel(d)
+		})
+	})
 	type editorConfig struct {
-		menuAccent               s.Color
-		options, bookmarks       uint64
-		dark, readOnly, resizing bool
+		menuAccent                         s.Color
+		options, bookmarks, commentsRev    uint64
+		dark, readOnly, resizing           bool
+		commentsOpen, commentsShowResolved bool
+		commentsActiveID                   string
 	}
 	ui.Watch(func() editorConfig {
 		a.watchModel()
-		return editorConfig{accentFill(a.look), a.optionsRevision, a.bookmarkGen, ui.Current().Theme().Dark, d.ed.ReadOnly, a.dockSliding || a.qa.resizing || a.splitResizing || a.sidebarResize.dragging}
+		open, showRes, activeID := false, false, ""
+		if d != nil {
+			open = d.commentsOpen
+			showRes = d.commentsShowResolved
+			activeID = d.commentsActiveID
+		}
+		return editorConfig{
+			accentFill(a.look), a.optionsRevision, a.bookmarkGen, a.commentsOverlayGen(d),
+			ui.Current().Theme().Dark, d.ed.ReadOnly, a.dockSliding || a.qa.resizing || a.splitResizing || a.sidebarResize.dragging,
+			open, showRes, activeID,
+		}
 	}, func(next, prev editorConfig) {
 		if next != prev {
-			d.ed.SetOptions(a.editorOptionsFor(width, focus, d))
+			d.ed.SetOptions(a.editorOptionsFor(edWidth(), focus, d))
 		}
 	})
 }
@@ -640,14 +668,17 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		CreateCard: func(text, imageURL, blockID string) {
 			run(func() { a.openCreateCardFromSelection(d, text, imageURL, blockID) })
 		},
-		PickCard:         func() { run(a.openCardPicker) },
-		EditCardEmbed:    func(ref string) { a.editCardByRef(d, ref) },
-		ConvertCardEmbed: func(blockID, ref string) { a.convertCardEmbedToPlain(d, blockID, ref) },
-		OpenCardSource:   func(ref string) { a.openCardSourceByRef(d, ref) },
-		RevealCardEmbed:  func(ref string) { a.revealCardByRef(d, ref) },
-		RelatedCards:     func() []editor.RelatedCardItem { return a.relatedCardItemsForDoc(d) },
-		OpenRelatedCard:  a.openRelatedCard,
-		CardGeneration:   a.cardGen,
-		Reserved:         a.reservedKeys(),
+		PickCard:           func() { run(a.openCardPicker) },
+		EditCardEmbed:      func(ref string) { a.editCardByRef(d, ref) },
+		ConvertCardEmbed:   func(blockID, ref string) { a.convertCardEmbedToPlain(d, blockID, ref) },
+		OpenCardSource:     func(ref string) { a.openCardSourceByRef(d, ref) },
+		RevealCardEmbed:    func(ref string) { a.revealCardByRef(d, ref) },
+		RelatedCards:       func() []editor.RelatedCardItem { return a.relatedCardItemsForDoc(d) },
+		OpenRelatedCard:    a.openRelatedCard,
+		CardGeneration:     a.cardGen,
+		Reserved:           a.reservedKeys(),
+		Comments:           a.visibleCommentSpans(d),
+		OnCommentSelection: func(sel editor.CommentSelection) { run(func() { a.startCommentDraft(d, sel) }) },
+		OnCommentClick:     func(id string) { run(func() { a.selectCommentThread(d, id) }) },
 	}
 }

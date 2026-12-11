@@ -247,6 +247,14 @@ func (a *App) moreMenu() {
 				},
 				a.toggleOutline)
 
+			quickTile(iconMessageSquare, func() string { return i18n.T("评论") }, i18n.T("评论"), "",
+				func() bool { a.watchModel(); return a.doc != nil && a.doc.commentsOpen },
+				func() bool {
+					a.watchModel()
+					return a.doc == nil || !a.doc.supportsComments()
+				},
+				a.toggleCommentsPanel)
+
 			sourceMode := i18n.T("Markdown 源码模式")
 			if d != nil && d.source {
 				sourceMode = i18n.T("返回富文本编辑")

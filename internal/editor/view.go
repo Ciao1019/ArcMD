@@ -372,6 +372,9 @@ type Editor struct {
 	codeScrollX                 map[string]float32
 	codeBarDrag                 string
 	codeBarGrab                 float32
+	comments                    []CommentSpan
+	onCommentSelection          func(CommentSelection)
+	onCommentClick              func(string)
 	codeMaxHeight               float32
 	imageMaxHeight              float32
 	codeExpanded                map[string]bool
@@ -965,6 +968,10 @@ type Options struct {
 	RelatedCards     func() []RelatedCardItem
 	OpenRelatedCard  func(item RelatedCardItem)
 	CardGeneration   uint64
+	// Comments overlay and selection trigger callbacks.
+	Comments           []CommentSpan
+	OnCommentSelection func(CommentSelection)
+	OnCommentClick     func(threadID string)
 }
 
 func New(markdown string) *Editor { return FromOwnedDocument(ImportMarkdown(markdown)) }
@@ -1238,6 +1245,9 @@ func View(e *Editor, o Options) ui.Element {
 		e.header.pickCover = o.PickCover
 		e.bookmarks.marks, e.bookmarks.toggle, e.bookmarks.label, e.bookmarks.key = o.Bookmarks, o.ToggleBookmark, o.LabelBookmark, o.BookmarkKey
 		e.reserved = o.Reserved
+		e.comments = slices.Clone(o.Comments)
+		e.onCommentSelection = o.OnCommentSelection
+		e.onCommentClick = o.OnCommentClick
 
 		if cb := o.SetOutline; cb != nil {
 			o.SetOutline = func(open bool) { mount.options.Outline = open; cb(open) }
@@ -2961,6 +2971,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 		e.paintEndParagraph(p, bounds)
 		e.paintTables(p, bounds)
 		e.paintColumnsResizers(p, bounds)
+		e.paintComments(p, bounds)
 		e.paintMatches(p, bounds)
 		e.paintFlash(p, bounds)
 	}

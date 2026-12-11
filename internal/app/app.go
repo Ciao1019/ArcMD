@@ -27,6 +27,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/agentmcp"
 	"github.com/Ciao1019/ArcMD/internal/cards"
 	"github.com/Ciao1019/ArcMD/internal/clipper"
+	"github.com/Ciao1019/ArcMD/internal/comments"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/history"
@@ -1962,6 +1963,20 @@ func (a *App) movedImpl(sp *space.Space, from, to string, refreshTree, relinkSec
 		delete(sp.ExternalFiles, from)
 	}
 	_ = history.Move(a.historyRoot(sp), from, to)
+	if !sp.IsExternal() {
+		var cErr error
+		if vault.IsDocument(from) && vault.IsDocument(to) {
+			cErr = comments.RenameDoc(sp.Root, from, sp.Root, to)
+		} else {
+			cErr = comments.MoveDir(sp.Root, from, sp.Root, to)
+			if cErr == nil {
+				cErr = comments.RenameDoc(sp.Root, from, sp.Root, to)
+			}
+		}
+		if cErr != nil {
+			a.notify("迁移评论失败：%v", cErr)
+		}
+	}
 	a.state.Renamed(sp.ID, from, to)
 	a.invalidateResolvedImages()
 	a.invalidateConflictsCache()
@@ -2244,12 +2259,19 @@ func (a *App) trash(rel string) {
 	if a.autosaveEnabled() && !a.flush() {
 		return
 	}
-	kept, ok := a.keepDeleted(sp.ID, sp.Name, sp.Root, rel)
+	kept, ok, commentArchID, kErr := a.keepDeletedChecked(sp.ID, sp.Name, sp.Root, rel)
+	if kErr != nil {
+		a.notify("将 %s 移到废纸篓失败：%v", path.Base(rel), kErr)
+		return
+	}
 	a.releasePDFHandles(sp, rel)
 	if err := a.trashDocOrItem(sp, rel, p); err != nil {
 		a.reopenResidentPDFs(sp, rel)
 		if ok {
 			a.bin.Forget(kept)
+		}
+		if !sp.IsExternal() && commentArchID != "" {
+			comments.DiscardTrashBackup(sp.Root, commentArchID)
 		}
 		a.notify("将 %s 移到废纸篓失败。%v", path.Base(rel), err)
 		return
