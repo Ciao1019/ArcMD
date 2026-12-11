@@ -239,6 +239,8 @@ ARCMD_SNAPSHOT=/tmp/arcmd-shots CGO_ENABLED=0 go test -run Snapshot ./internal/a
 
 <sub>如果 ArcMD 对你有帮助，点一颗 ⭐ Star 同样是最好的支持。</sub>
 
+<sub>💖 <a href="https://github.com/Ciao1019/ArcMD/issues/278">查看赞赏致谢墙</a></sub>
+
 </div>
 
 ## Star History

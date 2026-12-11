@@ -247,6 +247,8 @@ If ArcMD is useful to you, a **⭐ Star** in the top-right corner means a lot!
 
 <sub>If ArcMD helps your workflow, starring the repo with a ⭐ is also a wonderful way to support the project.</sub>
 
+<sub>💖 <a href="https://github.com/Ciao1019/ArcMD/issues/278">See our supporters</a></sub>
+
 </div>
 
 ## Star History
