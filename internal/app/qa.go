@@ -23,6 +23,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mdz"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
@@ -124,18 +125,19 @@ type qaSession struct {
 	spaceID string
 	// id is the conversation's ID for services that route by it; a new
 	// conversation gets another.
-	id        string
-	title     string
-	createdAt time.Time
-	updatedAt time.Time
-	history   []agent.Message
-	turns     []*qaTurn
-	cancel    context.CancelFunc
-	list      *ui.ListElement[qaRow, qaRow]
-	scroll    *ui.ScrollState
-	rows      []qaRow
-	rowState  []qaRowsState
-	preview   qaPreviewState
+	id          string
+	title       string
+	createdAt   time.Time
+	updatedAt   time.Time
+	history     []agent.Message
+	turns       []*qaTurn
+	cancel      context.CancelFunc
+	list        *ui.ListElement[qaRow, qaRow]
+	scroll      *ui.ScrollState
+	scrollAtEnd bool
+	rows        []qaRow
+	rowState    []qaRowsState
+	preview     qaPreviewState
 }
 
 func (s *qaSession) running() bool {
@@ -626,12 +628,17 @@ func (a *App) askQA() {
 func (a *App) ask(spaceID, question string) {
 	defer a.modelChanged()
 	s := a.qaSession(spaceID)
+	if a.prefs.AssistantFollowMode() == prefs.AssistantScrollAlways {
+		if s.list == nil {
+			s.scroll = nil
+		} else {
+			// Resume following before the new rows are laid out. ScrollToEnd
+			// here would ask MyGo for the previous last row instead.
+			s.list.FollowEnd()
+		}
+	}
 	turn := &qaTurn{question: question, start: len(s.history), running: true}
 	s.turns = append(s.turns, turn)
-	if s.list != nil {
-		s.list.FollowEnd()
-		s.list.ScrollToEnd()
-	}
 	if err := a.qaReady(); err != nil {
 		turn.running, turn.err = false, err
 		return
