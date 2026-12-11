@@ -41,6 +41,33 @@ func cardKindTint(kind string, theme *ui.Theme) s.Color {
 	}
 }
 
+// CardSelectionMarkdown returns the selected Markdown (or the block at the caret)
+// and the block that the card's source link should reveal.
+func (e *Editor) CardSelectionMarkdown() (string, string) {
+	e.sync()
+	leaf := e.Engine.LeafAt(e.Caret)
+	if leaf.Block == nil {
+		return "", ""
+	}
+	blocks := []*document.Block{leaf.Block}
+	sourceID := leaf.Block.ID
+	switch {
+	case len(e.blocks.ids) > 0:
+		blocks = e.Engine.BlocksFragment(e.BlockSelection()).Blocks
+		sourceID = e.blocks.ids[0]
+	case e.Anchor != e.Caret:
+		blocks = e.Engine.Fragment().Blocks
+		if id, cells, ok := e.cellRange(); ok && !(len(blocks) == 1 && blocks[0].Kind == "table") {
+			if table := e.blockByID(id); table != nil {
+				return exportCellRangePlainText(table, cells), leaf.Block.ID
+			}
+		}
+	}
+	// Export the fragment's blocks only. Selecting the whole page must not
+	// copy its frontmatter, cover or other page metadata into the card.
+	return renderMarkdownBlockList(blocks), sourceID
+}
+
 func (e *Editor) paintCardEmbed(painter *ui.Painter, box ui.Rect, r row, card *CardEmbedMeta, deltaY float32, theme *ui.Theme) bool {
 	const (
 		radius  = float32(12)

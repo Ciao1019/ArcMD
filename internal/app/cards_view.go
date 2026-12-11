@@ -509,9 +509,7 @@ func (a *App) libraryCardTile(t *ui.Theme, c cards.Card) {
 						})
 						ui.Text(c.Title).Style(style.FontSize(13.5), style.FontWeight(style.Semibold), style.TextColor(ink.Alpha(0.92)), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
 					})
-					if c.Excerpt != "" {
-						ui.Text(c.Excerpt).Style(style.FontSize(12.5), style.LineHeight(1.48), style.TextColor(ink.Alpha(0.68)), style.MaxLines(4))
-					}
+					a.cardBodyPreview(t, c, 12.5, 1.48, ink.Alpha(0.68), 4)
 				}
 				if c.ParseError != "" {
 					ui.Text(i18n.T("元数据无法读取")).Style(style.FontSize(11), style.TextColor(style.RGB(220, 38, 38)))
@@ -647,6 +645,35 @@ func (a *App) libraryCardsAlbum(t *ui.Theme, items []cards.Card, cols int) {
 	})
 }
 
+func (a *App) cardBodyPreview(t *ui.Theme, c cards.Card, size, line float32, ink style.Color, maxLines int) {
+	body := strings.TrimSpace(c.Body)
+	if body == "" {
+		return
+	}
+	label := body
+	if maxLines > 0 {
+		label = c.Excerpt
+	}
+	doc := editor.ImportMarkdown(body)
+	if len(doc.Blocks) == 1 && doc.Blocks[0].Kind == "paragraph" && doc.Blocks[0].Text() == body && !strings.ContainsAny(body, "$\\") {
+		ui.Text(label).Style(style.FontSize(size), style.LineHeight(line), style.TextColor(ink), style.MaxLines(maxLines))
+		return
+	}
+	// The cover is presented separately from the body text.
+	for i, block := range doc.Blocks {
+		if block.Kind == "image" && block.URL == c.CoverImage {
+			doc.Blocks = slices.Delete(doc.Blocks, i, i+1)
+			break
+		}
+	}
+	if len(doc.Blocks) == 0 {
+		return
+	}
+	options := editor.Options{Theme: t, FontSize: size, LineHeight: line, FontFamily: a.prefs.BodyFamily(),
+		LoadImage: func(url string) editor.ImageResource { return a.cardImageResource(c, url) }}
+	editor.MarkdownPreview(doc, options, float32(maxLines)*size*line).Role(ui.RoleText).Label(label)
+}
+
 func (a *App) libraryCardDetail(t *ui.Theme, c cards.Card, width float32) {
 	ink := libraryInk(t)
 	tint := cardKindAccent(c.Kind, t)
@@ -689,9 +716,7 @@ func (a *App) libraryCardDetail(t *ui.Theme, c cards.Card, width float32) {
 					}
 				}
 
-				if bodyText := strings.TrimSpace(c.Body); bodyText != "" {
-					ui.Text(bodyText).Style(style.FontSize(13.5), style.LineHeight(1.55), style.TextColor(ink.Alpha(0.84)))
-				}
+				a.cardBodyPreview(t, c, 13.5, 1.55, ink.Alpha(0.84), 0)
 
 				if len(c.Tags) > 0 {
 					ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
@@ -831,9 +856,7 @@ func (a *App) cardModalView() {
 							})
 							ui.Text(prev.Title).Style(style.FontSize(13), style.FontWeight(style.Semibold), style.TextColor(ink.Alpha(0.92)), style.Grow(1), style.SingleLine(true))
 						})
-						if prev.Excerpt != "" {
-							ui.Text(prev.Excerpt).Style(style.FontSize(12), style.LineHeight(1.45), style.TextColor(ink.Alpha(0.65)), style.MaxLines(2))
-						}
+						a.cardBodyPreview(mt, prev, 12, 1.45, ink.Alpha(0.65), 2)
 						if !prev.Source.Empty() {
 							ui.Row().Style(style.Align(style.Center), style.Gap(4)).Children(func() {
 								ui.Icon(cardSourceIcon(prev.Source.Kind)).Style(style.FontSize(11), style.TextColor(mt.Accent))
@@ -1226,9 +1249,7 @@ func (a *App) cardPickerView() {
 												})
 												ui.Text(c.Title).Style(style.FontSize(13), style.FontWeight(style.Semibold), style.TextColor(ink.Alpha(0.92)), style.Grow(1), style.SingleLine(true))
 											})
-											if c.Excerpt != "" {
-												ui.Text(c.Excerpt).Style(style.FontSize(11.5), style.LineHeight(1.42), style.TextColor(ink.Alpha(0.62)), style.MaxLines(2))
-											}
+											a.cardBodyPreview(mt, c, 11.5, 1.42, ink.Alpha(0.62), 2)
 											if !c.Source.Empty() {
 												ui.Text(c.Source.DisplayLabel()).Style(style.FontSize(10.5), style.TextColor(mt.Accent), style.SingleLine(true))
 											}

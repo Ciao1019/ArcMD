@@ -59,6 +59,20 @@ type noteSectionCache struct {
 	options  Options
 }
 
+const (
+	sectionInsetX = 16
+	sectionInsetY = 8
+)
+
+func newReadOnlySection(doc *document.Document) *Editor {
+	ed := FromOwnedDocument(doc)
+	ed.SetReadOnly(true)
+	ed.printing = true
+	ed.noteSectionChild = true
+	ed.hideFrontmatter = true
+	return ed
+}
+
 func isNoteSectionEmbed(block *document.Block) bool {
 	if block == nil || block.Kind != "image" {
 		return false
@@ -128,11 +142,7 @@ func (e *Editor) layoutNoteSection(r *row, options Options, gap float32) float32
 		}
 		cached = &noteSectionCache{ref: ref, layout: layout, revision: section.Revision, key: section.Key, err: message, card: section.Card}
 		if message == "" {
-			cached.editor = FromOwnedDocument(section.Document.Clone())
-			cached.editor.SetReadOnly(true)
-			cached.editor.printing = true
-			cached.editor.noteSectionChild = true
-			cached.editor.hideFrontmatter = true
+			cached.editor = newReadOnlySection(section.Document.Clone())
 			cached.editor.noteAncestors = map[string]bool{section.Key: true}
 			for key := range e.noteAncestors {
 				cached.editor.noteAncestors[key] = true

@@ -401,6 +401,99 @@ func TestCardsEndToEndWorkflow(t *testing.T) {
 	}
 }
 
+func TestCardSelectionStagesImagesWithMath(t *testing.T) {
+	a, tt := newTestApp(t)
+	src := a.state.ActiveSpace()
+	dest := a.state.Get(addSpace(t, a, "Cards", nil))
+	const md = "Inline $x^2$.\n\n![plot](plots/graph.png)\n\n`![example](plots/graph.png)`"
+	if err := vault.Write(src.Root, "notes/example.md", md); err != nil {
+		t.Fatal(err)
+	}
+	writeSamplePNG(t, filepath.Join(src.Root, "notes/plots/graph.png"), color.RGBA{84, 132, 224, 255})
+	a.openAnywhere(src.ID, "notes/example.md")
+	settle(tt)
+	a.doc.ed.SetSelection(0, a.doc.ed.Len())
+	body, id := a.doc.ed.CardSelectionMarkdown()
+	a.openCreateCardFromSelection(a.doc, body, "", id)
+	a.cardModal.spaceID = dest.ID
+	if !a.saveCardModal() {
+		t.Fatal("could not save the mixed selection")
+	}
+	items := a.ensureCardIndex().All()
+	if len(items) != 1 || items[0].SpaceID != dest.ID || items[0].CoverImage == "" ||
+		!strings.Contains(items[0].Body, "Inline $x^2$") ||
+		!strings.Contains(items[0].Body, "`![example](plots/graph.png)`") {
+		t.Fatalf("reopened selection = %+v", items)
+	}
+	if res := a.cardCoverImage(items[0]); res.Bitmap == nil {
+		t.Fatal("selected image could not be loaded relative to the saved card")
+	}
+}
+
+func TestKnowledgeCardFormulaPreviewSnapshot(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Resize(1180, 760)
+	const inline = `Inline $x^2$ and $g=(1,1)^\top$.`
+	const matrix = `\mathcal I_1=\operatorname{Diag}(1,3)`
+	const fraction = `\frac{1}{2}`
+	body := inline + "\n\n$$\n" + matrix + "\n$$\n\n$$\n" + fraction + "\n$$"
+	if err := writeNative(root(a), "Formulas.arcmd", "# Source\n\n"+body); err != nil {
+		t.Fatal(err)
+	}
+	a.open("Formulas.arcmd")
+	settle(tt)
+	ed := a.doc.ed
+	ed.SetSelection(ed.Doc.Leaves()[1].Start, ed.Len())
+	a.editorActions(func(title, _ string, run func()) {
+		if title == "从选区创建知识卡片…" {
+			run()
+		}
+	})
+	if !a.cardModal.open || a.cardModal.body != body {
+		t.Fatalf("card draft = %q, want %q", a.cardModal.body, body)
+	}
+	settle(tt)
+	if err := tt.Click("文字"); err != nil {
+		t.Fatal(err)
+	}
+	a.cardModal.title = "Matrix notation"
+	t.Run("DraftSnapshot", func(t *testing.T) {
+		dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the card creation preview")
+		a.modelChanged()
+		settle(tt)
+		savePNG(t, filepath.Join(dir, "knowledge-card-formulas-draft.png"), tt)
+	})
+	if !a.saveCardModal() {
+		t.Fatal("could not save the card")
+	}
+	a.cardIndex = nil
+	items := a.ensureCardIndex().All()
+	if len(items) != 1 || items[0].Kind != cards.KindText || strings.TrimSpace(items[0].Body) != body {
+		t.Fatalf("reopened cards = %+v", items)
+	}
+	a.openCardsLibrary()
+	settle(tt)
+	if err := tt.Click("Matrix notation"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if !a.cardUI.detailOpen || !tt.HasExactText(body) {
+		t.Fatal("the detail should expose the full formula source for accessibility")
+	}
+	t.Run("Snapshot", func(t *testing.T) {
+		dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the formula card in the grid and detail")
+		savePNG(t, filepath.Join(dir, "knowledge-card-formulas.png"), tt)
+		tt.Resize(720, 760)
+		settle(tt)
+		savePNG(t, filepath.Join(dir, "knowledge-card-formulas-narrow.png"), tt)
+		a.closeLibrary()
+		a.openCardPicker()
+		tt.Resize(1180, 760)
+		settle(tt)
+		savePNG(t, filepath.Join(dir, "knowledge-card-formulas-picker.png"), tt)
+	})
+}
+
 func TestCardsSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render knowledge cards")
 	for _, mode := range []string{"library", "library-dark", "library-narrow", "album", "modal", "modal-short", "embed"} {

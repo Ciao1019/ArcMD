@@ -2111,8 +2111,8 @@ func (e *Editor) layout(o Options) {
 		centerPad = (o.Width - e.column) / 2
 	}
 	if e.noteSectionChild {
-		e.padding = 16
-		e.rightPadding = 16
+		e.padding = sectionInsetX
+		e.rightPadding = sectionInsetX
 	} else if e.printing {
 		e.padding = max(46, centerPad)
 		e.rightPadding = e.padding

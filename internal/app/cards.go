@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -252,7 +253,7 @@ func (a *App) openCreateCardFromSelection(d *document, text, imgURL, blockID str
 			body.WriteString(strings.TrimSpace(text))
 		}
 	} else if strings.TrimSpace(text) != "" {
-		body.WriteString(strings.TrimSpace(text))
+		body.WriteString(assets.stageSelectionImages(d, strings.TrimSpace(text)))
 	}
 
 	draft := cards.Card{
@@ -600,6 +601,39 @@ func (a *App) trashCard(c cards.Card) (trashbin.Item, bool) {
 // Draft images stay in memory until Save chooses their final space. Only
 // URLs still present in the edited Markdown are published.
 type cardDraftAssets map[string][]byte
+
+// Selection Markdown is relative to the source document. Stage its local
+// images until the user chooses a destination space and saves the new card.
+func (assets *cardDraftAssets) stageSelectionImages(d *document, body string) string {
+	if d == nil || d.space == nil || !strings.Contains(body, "![") {
+		return body
+	}
+	staged := map[string]string{}
+	result, _ := mapCardImages(body, func(raw string) (string, error) {
+		if dest, ok := staged[raw]; ok {
+			return dest, nil
+		}
+		rel := unescapeImagePath(raw)
+		if !isSafeRelativeImageRef(rel) || !isDisplayImageExt(rel) {
+			return raw, nil
+		}
+		full, err := resolveSpaceImage(d.space, d.rel, raw)
+		if err != nil {
+			return raw, nil
+		}
+		full, err = filepath.EvalSymlinks(full)
+		if err != nil || !isVaultScopedImagePath(d, full) {
+			return raw, nil
+		}
+		data, _, ok := readRegularImageFile(full, maxLocalImageBytes)
+		if !ok || !(strings.HasPrefix(http.DetectContentType(data), "image/") || looksLikeSVG(data)) {
+			return raw, nil
+		}
+		staged[raw] = assets.add(filepath.Base(full), data, body)
+		return staged[raw], nil
+	})
+	return result
+}
 
 func (assets *cardDraftAssets) add(filename string, data []byte, body string) string {
 	if *assets == nil {
@@ -980,7 +1014,11 @@ func (a *App) followCardSourceMove(sp *space.Space, from, to string) {
 // cardCoverImage loads a card's cover image using the existing image resource
 // pipeline so thumbnails render cleanly in the Card Library and Album view.
 func (a *App) cardCoverImage(c cards.Card) editor.ImageResource {
-	if c.CoverImage == "" {
+	return a.cardImageResource(c, c.CoverImage)
+}
+
+func (a *App) cardImageResource(c cards.Card, url string) editor.ImageResource {
+	if url == "" {
 		return editor.ImageResource{}
 	}
 	sp := a.state.Get(c.SpaceID)
@@ -991,7 +1029,7 @@ func (a *App) cardCoverImage(c cards.Card) editor.ImageResource {
 	if rel == "" {
 		rel = cards.DirName + "/_preview.md"
 	}
-	// Cache lightweight virtual document per space to reuse image decoding cache.
+	// Indexed cards share an image base directory within each space.
 	if a.cardImgDocs == nil {
 		a.cardImgDocs = map[string]*document{}
 	}
@@ -1000,5 +1038,5 @@ func (a *App) cardCoverImage(c cards.Card) editor.ImageResource {
 		holder = &document{space: sp, rel: rel}
 		a.cardImgDocs[sp.ID] = holder
 	}
-	return a.imageResourceFor(holder, c.CoverImage)
+	return a.imageResourceFor(holder, url)
 }
