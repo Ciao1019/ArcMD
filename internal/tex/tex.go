@@ -116,7 +116,7 @@ func layoutMode(src string, size float32, m Measure, display bool) (Box, error) 
 
 func layoutModeWidth(src string, size, lineWidth float32, m Measure, display bool) (Box, error) {
 	p := &parser{src: src}
-	lines, err := p.lines(nil)
+	lines, err := p.lines(nil, p.list)
 	if err != nil {
 		return Box{}, err
 	}
@@ -205,11 +205,14 @@ func (p *parser) command() string {
 }
 
 // lines reads lists separated by \\ until the end, a closing brace, \right
-// or \end, which stop is set to.
-func (p *parser) lines(stop *string) ([]parsedLine, error) {
+// or \end, which stop is set to. Ordinary line breaks share declarations
+// within the formula. Alignment rows use scopedList to give each row a group.
+func (p *parser) lines(stop *string, readLine func() ([]*node, string, error)) ([]parsedLine, error) {
+	roman := p.roman
+	defer func() { p.roman = roman }()
 	var out []parsedLine
 	for {
-		list, end, err := p.list()
+		list, end, err := readLine()
 		if err != nil {
 			return nil, err
 		}
@@ -326,12 +329,17 @@ func parseDimenEm(s string) (float32, bool) {
 	return float32(val * scale), true
 }
 
+// scopedList keeps font declarations inside a braced group or alignment cell.
+func (p *parser) scopedList() ([]*node, string, error) {
+	roman := p.roman
+	defer func() { p.roman = roman }()
+	return p.list()
+}
+
 // list reads atoms until the end of the source or a terminator: "}",
 // "&", `\\`, `\right`, `\end`, which it returns (consumed but for \right
 // and \end, whose arguments the caller reads).
 func (p *parser) list() ([]*node, string, error) {
-	roman := p.roman
-	defer func() { p.roman = roman }()
 	p.lastBreak = 0
 	var out []*node
 	for {
@@ -396,7 +404,7 @@ func (p *parser) list() ([]*node, string, error) {
 				return nil, "", err
 			}
 			p.pos++
-			inner, end, err := p.list()
+			inner, end, err := p.scopedList()
 			p.depth--
 			if err != nil {
 				return nil, "", err
@@ -447,7 +455,7 @@ func (p *parser) argument() ([]*node, error) {
 	switch c := p.peek(); c {
 	case '{':
 		p.pos++
-		inner, end, err := p.list()
+		inner, end, err := p.scopedList()
 		if err != nil {
 			return nil, err
 		}
@@ -749,7 +757,7 @@ func (p *parser) commandNode(name string) (*node, error) {
 			return nil, err
 		}
 		var stop string
-		inner, err := p.lines(&stop)
+		inner, err := p.lines(&stop, p.list)
 		if err != nil {
 			return nil, err
 		}
@@ -825,7 +833,7 @@ func (p *parser) commandNode(name string) (*node, error) {
 					array.horizontal[len(rows)] = rules
 				}
 			}
-			cell, end, err := p.list()
+			cell, end, err := p.scopedList()
 			if err != nil {
 				return nil, err
 			}
@@ -876,7 +884,7 @@ func (p *parser) substack() (*node, error) {
 	defer func() { p.depth-- }()
 	p.pos++
 	var stop string
-	lines, err := p.lines(&stop)
+	lines, err := p.lines(&stop, p.scopedList)
 	if err != nil {
 		return nil, err
 	}

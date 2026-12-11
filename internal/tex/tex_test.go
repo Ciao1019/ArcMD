@@ -107,6 +107,9 @@ func TestPrimeShorthand(t *testing.T) {
 
 func TestRomanDeclarationScope(t *testing.T) {
 	for _, tc := range []struct{ src, upright, italic string }{
+		{`\rm a \\ b`, "ab", ""},
+		{`\left(\rm a \\ b\right)c`, "ab", "c"},
+		{`\substack{\rm a \\ b}c`, "a", "bc"},
 		{`x^{a,\rm rel}y`, "rel", "xay"},
 		{`{\rm A_i{b}\mathit{z}\frac c d}w`, "Aibcd", "zw"},
 		{`{\rm\sqrt[n]{x}\xrightarrow[k]{m}}t`, "nxkm", "t"},
