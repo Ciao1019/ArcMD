@@ -1453,9 +1453,8 @@ func (e *Editor) selectionBar(surface ui.Element) {
 			if e.createCard != nil {
 				cardBtn := markButton(e.page, "float:card", iconLayers, i18n.T("创建知识卡片"), false).Label(i18n.T("创建知识卡片"))
 				cardBtn.OnClick(func() {
-					selText := e.SelectedText()
-					blkID := e.Engine.LeafAt(e.Caret).Block.ID
-					e.createCard(selText, "", blkID)
+					body, blockID := e.CardSelectionMarkdown()
+					e.createCard(body, "", blockID)
 				})
 			}
 		})

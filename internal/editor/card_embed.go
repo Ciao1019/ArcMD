@@ -41,6 +41,43 @@ func cardKindTint(kind string, theme *ui.Theme) s.Color {
 	}
 }
 
+// CardSelectionMarkdown returns the selected Markdown (or the block at the caret)
+// and the block that the card's source link should reveal.
+func (e *Editor) CardSelectionMarkdown() (string, string) {
+	e.sync()
+	leaf := e.Engine.LeafAt(min(e.Anchor, e.Caret))
+	if leaf.Block == nil {
+		return "", ""
+	}
+	blocks := []*document.Block{leaf.Block}
+	sourceID := leaf.Block.ID
+	switch {
+	case len(e.blocks.ids) > 0:
+		blocks = e.Engine.BlocksFragment(e.BlockSelection()).Blocks
+		sourceID = e.blocks.ids[0]
+	case e.Anchor != e.Caret:
+		blocks = e.Engine.Fragment().Blocks
+		if id, cells, ok := e.cellRange(); ok && !(len(blocks) == 1 && blocks[0].Kind == "table") {
+			if table := e.blockByID(id); table != nil {
+				// The selection is rectangular. Keep its cell formatting and
+				// merged spans without including cells outside that rectangle.
+				fragment := *table
+				fragment.Children = nil
+				fragment.Widths = table.Widths[min(cells.Col0, len(table.Widths)):min(cells.Col1+1, len(table.Widths))]
+				for _, row := range table.Children[cells.Row0:min(cells.Row1+1, len(table.Children))] {
+					tr := *row
+					tr.Children = row.Children[min(cells.Col0, len(row.Children)):min(cells.Col1+1, len(row.Children))]
+					fragment.Children = append(fragment.Children, &tr)
+				}
+				return renderMarkdownBlockList([]*document.Block{&fragment}), table.ID
+			}
+		}
+	}
+	// Export the fragment's blocks only. Selecting the whole page must not
+	// copy its frontmatter, cover or other page metadata into the card.
+	return renderMarkdownBlockList(blocks), sourceID
+}
+
 func (e *Editor) paintCardEmbed(painter *ui.Painter, box ui.Rect, r row, card *CardEmbedMeta, deltaY float32, theme *ui.Theme) bool {
 	const (
 		radius  = float32(12)

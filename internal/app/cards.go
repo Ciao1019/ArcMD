@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -234,13 +235,17 @@ func (a *App) openCreateCardFromSelection(d *document, text, imgURL, blockID str
 	if imgURL != "" {
 		resolvedImg := imgURL
 		if d != nil && !isRemoteImageURL(imgURL) && !strings.HasPrefix(imgURL, "data:") {
-			full := a.resolveImageAbsPath(d, imgURL)
-			data, err := os.ReadFile(full)
+			asset, err := locateCardAsset(d.space, d.rel, imgURL)
 			if err != nil {
 				a.notify("插入 %s 失败。%v", imgURL, err)
 				return
 			}
-			resolvedImg = assets.add(filepath.Base(full), data, "")
+			data, err := asset.readImage(maxLocalImageBytes)
+			if err != nil {
+				a.notify("插入 %s 失败。%v", imgURL, err)
+				return
+			}
+			resolvedImg = assets.add(filepath.Base(asset.name), data, "")
 		}
 		body.WriteString("![")
 		body.WriteString(strings.NewReplacer("\\", "\\\\", "]", "\\]").Replace(strings.TrimSpace(text)))
@@ -252,7 +257,11 @@ func (a *App) openCreateCardFromSelection(d *document, text, imgURL, blockID str
 			body.WriteString(strings.TrimSpace(text))
 		}
 	} else if strings.TrimSpace(text) != "" {
-		body.WriteString(strings.TrimSpace(text))
+		markdown, err := assets.stageSelectionImages(d, strings.TrimSpace(text))
+		if err != nil {
+			a.notify("部分图片未复制，已保留原引用。%v", err)
+		}
+		body.WriteString(markdown)
 	}
 
 	draft := cards.Card{
@@ -402,6 +411,7 @@ func (a *App) cardModalPreview() cards.Card {
 	return cards.Card{
 		ID:         m.origID,
 		SpaceID:    m.spaceID,
+		RelPath:    m.origRel,
 		Title:      title,
 		Kind:       kind,
 		Tags:       slices.Clone(m.tags),
@@ -601,6 +611,95 @@ func (a *App) trashCard(c cards.Card) (trashbin.Item, bool) {
 // URLs still present in the edited Markdown are published.
 type cardDraftAssets map[string][]byte
 
+// Card attachments may be copied only from the source space, or from the
+// source document's directory for a registered external file. Displaying a
+// picture in the editor allows more paths than copying it into another space.
+type cardAssetFile struct{ root, name string }
+
+func locateCardAsset(sp *space.Space, docRel, url string) (cardAssetFile, error) {
+	root, _, err := fileLocation(sp, docRel)
+	if err != nil {
+		return cardAssetFile{}, err
+	}
+	full, err := resolveSpaceImage(sp, docRel, url)
+	if err != nil {
+		return cardAssetFile{}, err
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return cardAssetFile{}, err
+	}
+	full, err = filepath.EvalSymlinks(full)
+	if err != nil {
+		return cardAssetFile{}, err
+	}
+	rel, err := filepath.Rel(root, full)
+	if err != nil || !filepath.IsLocal(rel) {
+		return cardAssetFile{}, vault.ErrOutside
+	}
+	return cardAssetFile{root, rel}, nil
+}
+
+func (file cardAssetFile) read(limit int64) ([]byte, error) {
+	root, err := os.OpenRoot(file.root)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if limit > 0 {
+		if data, _, ok := readRegularImageAt(root, file.name, limit); ok {
+			return data, nil
+		}
+	}
+	return nil, fmt.Errorf(i18n.T("附件无法读取或超过 %d MiB 的大小限制：%s"), maxLocalImageBytes>>20, filepath.Base(file.name))
+}
+
+func (file cardAssetFile) readImage(limit int64) ([]byte, error) {
+	data, err := file.read(limit)
+	if err == nil && !(isDisplayImageExt(file.name) && (strings.HasPrefix(http.DetectContentType(data), "image/") || looksLikeSVG(data))) {
+		return nil, errors.New(i18n.T("图片路径无效，请重新选择图片。"))
+	}
+	return data, err
+}
+
+// Selection Markdown is relative to the source document. Stage actual image
+// nodes, including HTML images emitted for resized or aligned illustrations.
+func (assets *cardDraftAssets) stageSelectionImages(d *document, body string) (string, error) {
+	if d == nil || d.space == nil {
+		return body, nil
+	}
+	staged := map[string]string{}
+	remaining := int64(maxLocalImageBytes)
+	var firstErr error
+	result, _ := mapCardImages(body, func(raw string) (string, error) {
+		if dest, ok := staged[raw]; ok {
+			return dest, nil
+		}
+		rel := unescapeImagePath(raw)
+		if !isSafeRelativeImageRef(rel) || !isDisplayImageExt(rel) {
+			return raw, nil
+		}
+		file, err := locateCardAsset(d.space, d.rel, raw)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			return raw, nil
+		}
+		data, err := file.readImage(remaining)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			return raw, nil
+		}
+		remaining -= int64(len(data))
+		staged[raw] = assets.add(filepath.Base(file.name), data, body)
+		return staged[raw], nil
+	})
+	return result, firstErr
+}
+
 func (assets *cardDraftAssets) add(filename string, data []byte, body string) string {
 	if *assets == nil {
 		*assets = make(cardDraftAssets)
@@ -689,13 +788,17 @@ func (a *App) cardBodyForDocument(c cards.Card, target *document, copies *cardAs
 		if !isSafeRelativeImageRef(unescapeImagePath(base)) {
 			return raw, nil
 		}
-		full, err := resolveSpaceImage(src, c.RelPath, base)
+		decoded := unescapeImagePath(base)
+		if !isDisplayImageExt(decoded) && !vault.IsDocument(decoded) {
+			return raw, nil
+		}
+		file, err := locateCardAsset(src, c.RelPath, base)
 		if err != nil {
 			return "", err
 		}
-		rel, err := filepath.Rel(root, full)
-		if err != nil || !filepath.IsLocal(rel) || src != target.space {
-			data, err := os.ReadFile(full)
+		rel := file.name
+		if src != target.space {
+			data, err := file.read(maxLocalImageBytes)
 			if err != nil {
 				return "", err
 			}
@@ -703,7 +806,7 @@ func (a *App) cardBodyForDocument(c cards.Card, target *document, copies *cardAs
 			if !target.space.IsExternal() && !cards.IsCardPath(targetRel) {
 				writeDir = resolveDocAssetDest(target.space, dir, targetRel).writeDir
 			}
-			rel, err = copies.write(root, writeDir, escapeImagePath(filepath.Base(full)), data)
+			rel, err = copies.write(root, writeDir, escapeImagePath(filepath.Base(file.name)), data)
 			if err != nil {
 				return "", err
 			}
@@ -980,7 +1083,11 @@ func (a *App) followCardSourceMove(sp *space.Space, from, to string) {
 // cardCoverImage loads a card's cover image using the existing image resource
 // pipeline so thumbnails render cleanly in the Card Library and Album view.
 func (a *App) cardCoverImage(c cards.Card) editor.ImageResource {
-	if c.CoverImage == "" {
+	return a.cardImageResource(c, c.CoverImage, false)
+}
+
+func (a *App) cardImageResource(c cards.Card, url string, allowRemote bool) editor.ImageResource {
+	if url == "" {
 		return editor.ImageResource{}
 	}
 	sp := a.state.Get(c.SpaceID)
@@ -991,14 +1098,33 @@ func (a *App) cardCoverImage(c cards.Card) editor.ImageResource {
 	if rel == "" {
 		rel = cards.DirName + "/_preview.md"
 	}
-	// Cache lightweight virtual document per space to reuse image decoding cache.
+	// Share decoded files, but resolve each reference against its own card.
+	// A per-document attachment directory can give the same URL different images.
 	if a.cardImgDocs == nil {
 		a.cardImgDocs = map[string]*document{}
 	}
 	holder, ok := a.cardImgDocs[sp.ID]
 	if !ok || holder.space != sp {
-		holder = &document{space: sp, rel: rel}
+		holder = &document{space: sp, rel: rel, onImageChange: func() { a.cardGen++ }}
 		a.cardImgDocs[sp.ID] = holder
 	}
-	return a.imageResourceFor(holder, c.CoverImage)
+	if isRemoteImageURL(url) {
+		if allowRemote {
+			return a.remoteImageResource(holder, url)
+		}
+		// Scrolling the library, searching or editing a draft should not send
+		// a request to a third-party image host. An open detail can fetch it.
+		full := a.remoteImageCachePath(url)
+		if info, err := os.Stat(full); err == nil && info.Mode().IsRegular() {
+			res := holder.imageResourceFrom(full, url, a.asyncPost())
+			res.Local = false
+			return res
+		}
+		return editor.ImageResource{Problem: editor.ImageRemote}
+	}
+	full, err := resolveDisplayImage(sp, rel, url)
+	if err != nil {
+		return editor.ImageResource{Problem: editor.ImageInvalid}
+	}
+	return holder.imageResourceFrom(full, full, a.asyncPost())
 }

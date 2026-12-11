@@ -177,6 +177,9 @@ type document struct {
 	imgCache map[string]cachedImage
 	imgDims  map[string]cachedImageDim
 	imgClock uint64
+	// Read-only card previews have no resident editor. Rebuild their retained
+	// views when an asynchronous image load finishes.
+	onImageChange func()
 	// closed is set once the document is no longer resident, cancelling any
 	// queued background image decodes and releasing cached bitmaps.
 	closed atomic.Bool
@@ -2088,6 +2091,9 @@ func (d *document) invalidateImage(url string) {
 	if d == nil {
 		return
 	}
+	if d.onImageChange != nil {
+		d.onImageChange()
+	}
 	if d.ed != nil {
 		d.ed.InvalidateImage(url)
 	}
@@ -2385,7 +2391,16 @@ const maxLocalImageBytes = 64 << 20
 // readRegularImageFile reads a local regular file up to maxBytes, checking
 // os.Stat before os.Open so FIFOs, directories, and device nodes never block.
 func readRegularImageFile(full string, maxBytes int64) ([]byte, editor.ImageProblem, bool) {
-	info, err := os.Stat(full)
+	return readRegularImageAt(nil, full, maxBytes)
+}
+
+// A root confines attachment reads even if a path changes after resolution.
+func readRegularImageAt(root *os.Root, name string, maxBytes int64) ([]byte, editor.ImageProblem, bool) {
+	stat, open := os.Stat, os.Open
+	if root != nil {
+		stat, open = root.Stat, root.Open
+	}
+	info, err := stat(name)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, editor.ImageMissing, false
@@ -2398,7 +2413,7 @@ func readRegularImageFile(full string, maxBytes int64) ([]byte, editor.ImageProb
 	if maxBytes > 0 && info.Size() > maxBytes {
 		return nil, editor.ImageUnreadable, false
 	}
-	f, err := os.Open(full)
+	f, err := open(name)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, editor.ImageMissing, false

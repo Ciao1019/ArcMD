@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -401,6 +402,99 @@ func TestCardsEndToEndWorkflow(t *testing.T) {
 	}
 }
 
+func TestCardSelectionStagesImagesWithMath(t *testing.T) {
+	a, tt := newTestApp(t)
+	src := a.state.ActiveSpace()
+	dest := a.state.Get(addSpace(t, a, "Cards", nil))
+	const md = "Inline $x^2$.\n\n![plot](plots/graph.png)\n\n`![example](plots/graph.png)`"
+	if err := vault.Write(src.Root, "notes/example.md", md); err != nil {
+		t.Fatal(err)
+	}
+	writeSamplePNG(t, filepath.Join(src.Root, "notes/plots/graph.png"), color.RGBA{84, 132, 224, 255})
+	a.openAnywhere(src.ID, "notes/example.md")
+	settle(tt)
+	a.doc.ed.SetSelection(0, a.doc.ed.Len())
+	body, id := a.doc.ed.CardSelectionMarkdown()
+	a.openCreateCardFromSelection(a.doc, body, "", id)
+	a.cardModal.spaceID = dest.ID
+	if !a.saveCardModal() {
+		t.Fatal("could not save the mixed selection")
+	}
+	items := a.ensureCardIndex().All()
+	if len(items) != 1 || items[0].SpaceID != dest.ID || items[0].CoverImage == "" ||
+		!strings.Contains(items[0].Body, "Inline $x^2$") ||
+		!strings.Contains(items[0].Body, "`![example](plots/graph.png)`") {
+		t.Fatalf("reopened selection = %+v", items)
+	}
+	if res := a.cardCoverImage(items[0]); res.Bitmap == nil {
+		t.Fatal("selected image could not be loaded relative to the saved card")
+	}
+}
+
+func TestKnowledgeCardFormulaPreviewSnapshot(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Resize(1180, 760)
+	const inline = `Inline $x^2$ and $g=(1,1)^\top$.`
+	const matrix = `\mathcal I_1=\operatorname{Diag}(1,3)`
+	const fraction = `\frac{1}{2}`
+	body := inline + "\n\n$$\n" + matrix + "\n$$\n\n$$\n" + fraction + "\n$$"
+	if err := writeNative(root(a), "Formulas.arcmd", "# Source\n\n"+body); err != nil {
+		t.Fatal(err)
+	}
+	a.open("Formulas.arcmd")
+	settle(tt)
+	ed := a.doc.ed
+	ed.SetSelection(ed.Doc.Leaves()[1].Start, ed.Len())
+	a.editorActions(func(title, _ string, run func()) {
+		if title == "从选区创建知识卡片…" {
+			run()
+		}
+	})
+	if !a.cardModal.open || a.cardModal.body != body {
+		t.Fatalf("card draft = %q, want %q", a.cardModal.body, body)
+	}
+	settle(tt)
+	if err := tt.Click("文字"); err != nil {
+		t.Fatal(err)
+	}
+	a.cardModal.title = "Matrix notation"
+	t.Run("DraftSnapshot", func(t *testing.T) {
+		dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the card creation preview")
+		a.modelChanged()
+		settle(tt)
+		savePNG(t, filepath.Join(dir, "knowledge-card-formulas-draft.png"), tt)
+	})
+	if !a.saveCardModal() {
+		t.Fatal("could not save the card")
+	}
+	a.cardIndex = nil
+	items := a.ensureCardIndex().All()
+	if len(items) != 1 || items[0].Kind != cards.KindText || strings.TrimSpace(items[0].Body) != body {
+		t.Fatalf("reopened cards = %+v", items)
+	}
+	a.openCardsLibrary()
+	settle(tt)
+	if err := tt.Click("Matrix notation"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if !a.cardUI.detailOpen || !tt.HasExactText(body) {
+		t.Fatal("the detail should expose the full formula source for accessibility")
+	}
+	t.Run("Snapshot", func(t *testing.T) {
+		dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render the formula card in the grid and detail")
+		savePNG(t, filepath.Join(dir, "knowledge-card-formulas.png"), tt)
+		tt.Resize(720, 760)
+		settle(tt)
+		savePNG(t, filepath.Join(dir, "knowledge-card-formulas-narrow.png"), tt)
+		a.closeLibrary()
+		a.openCardPicker()
+		tt.Resize(1180, 760)
+		settle(tt)
+		savePNG(t, filepath.Join(dir, "knowledge-card-formulas-picker.png"), tt)
+	})
+}
+
 func TestCardsSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render knowledge cards")
 	for _, mode := range []string{"library", "library-dark", "library-narrow", "album", "modal", "modal-short", "embed"} {
@@ -609,5 +703,84 @@ func TestRenamedCardPreservesLiveEditsAndCodeExamples(t *testing.T) {
 		if !embed || !example || (rel == "Live.md" && !strings.Contains(raw, "unsaved prose")) {
 			t.Errorf("%s after rename:\n%s", rel, raw)
 		}
+	}
+}
+
+func TestCardDraftPreviewsAndSavesResizedImage(t *testing.T) {
+	a, _ := newTestApp(t)
+	src := a.state.ActiveSpace()
+	dest := a.state.Get(addSpace(t, a, "Album", nil))
+	const body = "<img src=\"plots/fig.png\" alt=\"plot\" width=\"48\">"
+	source := &document{space: src, rel: "notes/lab.md"}
+	writeSamplePNG(t, filepath.Join(src.Root, "notes/plots/fig.png"), color.RGBA{15, 30, 233, 255})
+	a.openCreateCardFromSelection(source, body, "", "")
+	m := &a.cardModal
+	m.spaceID = dest.ID
+	c := a.cardModalPreview()
+	if !m.open || c.CoverImage == "" || len((*m.assets)[c.CoverImage]) == 0 || !strings.Contains(c.Body, `width="48"`) {
+		t.Fatalf("resized image not staged in draft: %q", c.Body)
+	}
+	checkPixels := func(preview cardPreviewOptions) {
+		t.Helper()
+		tt := ui.NewTester(func() {
+			th := ui.Current().Theme()
+			a.cardBodyPreview(th, c, 12, 1.45, th.Text, preview)
+		}, 250, 90)
+		tt.Frame()
+		img := tt.Image()
+		for y := 0; y < img.Bounds().Dy(); y++ {
+			for x := 0; x < img.Bounds().Dx(); x++ {
+				p := img.RGBAAt(x, y)
+				if p.B == 233 && p.R < 100 && p.G < 100 {
+					return
+				}
+			}
+		}
+		t.Fatal("the image-only preview has no pixels from the illustration")
+	}
+	checkPixels(cardPreviewOptions{lines: 2, draftAssets: *m.assets})
+	if !a.saveCardModal() {
+		t.Fatal("resized image was not saved")
+	}
+	c = a.ensureCardIndex().All()[0]
+	checkPixels(cardPreviewOptions{lines: 2})
+}
+
+func TestCardAssetScopeAndReadLimit(t *testing.T) {
+	sp := &space.Space{Root: t.TempDir()}
+	if err := vault.Write(sp.Root, "plots/figure.png", "small"); err != nil {
+		t.Fatal(err)
+	}
+	file, err := locateCardAsset(sp, "notes/lab.md", "../plots/figure.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := file.read(5); err != nil || string(data) != "small" {
+		t.Fatalf("bounded read = %q, %v", data, err)
+	}
+	if _, err := file.read(4); err == nil {
+		t.Fatal("accepted an oversized asset")
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(sp.Root, "elsewhere")); err != nil {
+		t.Skip(err)
+	}
+	if _, err := locateCardAsset(sp, "notes/lab.md", "../elsewhere"); !errors.Is(err, vault.ErrOutside) {
+		t.Fatalf("out-of-space location = %v, want ErrOutside", err)
+	}
+}
+
+func TestPassiveCardPreviewUsesOnlyCachedRemoteImages(t *testing.T) {
+	a, _ := newTestApp(t)
+	c := cards.Card{SpaceID: a.state.ActiveSpace().ID, CoverImage: "https://example.invalid/figure.png"}
+	a.search.async = true
+	a.runAsync = func(func()) {}
+	if res := a.cardCoverImage(c); res.Loading || res.HasVisual() || res.Problem != editor.ImageRemote {
+		t.Fatalf("uncached remote thumbnail = %+v", res)
+	}
+	writeSamplePNG(t, a.remoteImageCachePath(c.CoverImage), color.RGBA{100, 98, 24, 255})
+	a.search.async = false
+	if res := a.cardCoverImage(c); !res.HasVisual() || res.Local {
+		t.Fatal("cached remote thumbnail unavailable")
 	}
 }

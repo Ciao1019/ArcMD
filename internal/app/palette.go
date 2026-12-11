@@ -1240,15 +1240,8 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("插入 HTML…"), "", a.pickHTMLFiles)
 	cmd(i18n.T("插入知识卡片…"), "", a.openCardPicker)
 	cmd(i18n.T("从选区创建知识卡片…"), "", func() {
-		sel := strings.TrimSpace(ed.SelectedText())
-		blkID := ""
-		if leaf := ed.Engine.LeafAt(ed.Caret); leaf.Block != nil {
-			blkID = leaf.Block.ID
-			if sel == "" {
-				sel = strings.TrimSpace(leaf.Block.Text())
-			}
-		}
-		a.openCreateCardFromSelection(a.doc, sel, "", blkID)
+		body, blockID := ed.CardSelectionMarkdown()
+		a.openCreateCardFromSelection(a.doc, body, "", blockID)
 	})
 	if b := ed.Engine.LeafAt(ed.Caret).Block; b.Kind == "code" && !strings.EqualFold(strings.TrimSpace(b.Language), "mermaid") {
 		cmd(i18n.T("代码块：切换自动换行"), "", after(func() { ed.ToggleCodeWrap(b.ID) }))

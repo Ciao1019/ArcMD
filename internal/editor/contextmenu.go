@@ -1035,20 +1035,11 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 		}
 
 		if o.CreateCard != nil {
-			selText := strings.TrimSpace(e.SelectedText())
-			if selText == "" {
-				if leaf := e.Engine.LeafAt(e.Caret); leaf.Block != nil {
-					selText = strings.TrimSpace(leaf.Block.Text())
-				}
-			}
-			blkID := ""
-			if leaf := e.Engine.LeafAt(e.Caret); leaf.Block != nil {
-				blkID = leaf.Block.ID
-			}
 			glassMenuSeparator(pal)
 			cardItem, _ := menuRow(m.Item(), iconLayers, s.Color{}, i18n.T("创建知识卡片"), "", false, false)
 			cardItem.OnClick(func() {
-				o.CreateCard(selText, "", blkID)
+				body, blockID := e.CardSelectionMarkdown()
+				o.CreateCard(body, "", blockID)
 			})
 		}
 
