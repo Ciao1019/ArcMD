@@ -25,6 +25,20 @@ const (
 	qaMinDocWidth = float32(280)
 )
 
+type qaReadingStyle struct {
+	scale      float32
+	codeNoWrap bool
+}
+
+// Keep the conversation's type hierarchy proportional without zooming controls,
+// diagrams or the document. The panel-only renderer is also used without an App.
+func (a *App) qaReadingStyle() qaReadingStyle {
+	if a == nil || a.prefs == nil {
+		return qaReadingStyle{scale: 1}
+	}
+	return qaReadingStyle{a.prefs.AssistantReadingSize() / prefs.DefaultAssistantFontSize, a.prefs.CodeNoWrap}
+}
+
 func (a *App) qaPreferredWidth() float32 {
 	if a.qa.width > 0 {
 		return prefs.NormalizeAssistantWidth(a.qa.width)
@@ -275,7 +289,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 	wrap.Draw(func(_ *ui.Painter, r ui.Rect) {
 		s.preview.panelRect = r
 	})
-	wrap.Children(func() {
+	listBody := func(manual bool) {
 		list := ui.List(rowsNow, func(r qaRow) qaRow { return r }, func(r qaRow, row ui.ListRow) {
 			rows := s.rows
 			gap := r.gap()
@@ -287,9 +301,9 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 				case qaEmptyRow:
 					modelView(a, a.qaMode, func() { a.qaEmpty(name) })
 				case qaQuestionRow:
-					a.qaQuestion(r.turn)
+					modelView(a, a.prefs.AssistantReadingSize, func() { a.qaQuestion(r.turn) })
 				case qaNarrativeRow:
-					a.qaNarrativeRow(r.turn, r.index)
+					modelView(a, a.prefs.AssistantReadingSize, func() { a.qaNarrativeRow(r.turn, r.index) })
 				case qaStepsRow:
 					type timeline struct {
 						count         int
@@ -306,6 +320,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 					type content struct {
 						raw      string
 						revision uint32
+						reading  qaReadingStyle
 						partBase int
 						kind     qaBlockKind
 					}
@@ -315,7 +330,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 							return content{}
 						}
 						b := &r.turn.view.blocks[r.index]
-						return content{b.raw, b.revision, b.partBase, b.kind}
+						return content{b.raw, b.revision, a.qaReadingStyle(), b.partBase, b.kind}
 					}, func(content) {
 						if r.index < len(r.turn.view.blocks) {
 							a.qaAnswerBlock(spaceID, s, r.turn, &r.turn.view.blocks[r.index])
@@ -324,7 +339,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 				case qaActionsRow:
 					ui.DynamicOn(func() uint64 { a.watchModel(); return r.turn.actionVer }, func(uint64) { a.qaActions(r.turn) })
 				case qaSourcesRow:
-					a.qaSources(spaceID, r.turn)
+					modelView(a, a.prefs.AssistantReadingSize, func() { a.qaSources(spaceID, r.turn) })
 				case qaStatusRow:
 					type status struct {
 						running, stopped, thinking, retrying bool
@@ -339,33 +354,37 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			})
 		})
 		list.Label(i18n.T("助手对话")).Style(style.Grow(1), style.MinHeight(0), style.Padding(14)).Key("qa-scroll-" + spaceID).Scrollbars(false)
-		restoreReading := s.scroll != nil && ui.Untrack(func() bool { return s.scroll.Y()+1 < s.scroll.MaxY() })
+		restoreAtEnd := false
+		if !manual {
+			// MyGo tracks the reader's intent across both appended and resized
+			// rows. Streaming callbacks must not rearm it against their wishes.
+			list.FollowEnd().FollowAnimation(ui.Smooth)
+			if s.scroll != nil {
+				list.HoldPlace()
+			}
+		} else if s.scroll == nil && s.scrollAtEnd {
+			restoreAtEnd = true
+		}
+		s.scrollAtEnd = false
 		if s.scroll == nil {
 			s.scroll = ui.NewScrollState()
 		}
 		list.TrackScroll(s.scroll)
-		list.FollowAnimation(ui.Smooth)
-		ui.Watch(func() bool {
-			a.watchModel()
-			if n := len(s.turns); n > 0 {
-				last := s.turns[n-1]
-				return last.running || last.revealing || !last.stepsOpen()
-			}
-			return true
-		}, func(follow, _ bool) {
-			if follow {
-				list.FollowEnd()
-				if restoreReading {
-					list.HoldPlace()
-				}
-			} else {
-				list.HoldPlace()
-			}
-			restoreReading = false
-		})
+		if restoreAtEnd {
+			// Preserve the bottom anchor when reopening in manual mode after
+			// closing a following conversation, without arming auto-follow.
+			list.ScrollToEnd()
+		}
 		s.list = list
 		ui.OnCleanup(func() {
 			if s.list == list {
+				atEnd := list.AtEnd()
+				s.scrollAtEnd = atEnd
+				// Restore a reading anchor on remount, but never restore a
+				// stale offset for a conversation that was following a stream.
+				if !manual && atEnd {
+					s.scroll = nil
+				}
 				s.list = nil
 			}
 		})
@@ -392,6 +411,15 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			})
 		})
 		ui.DynamicOn(func() int { a.watchModel(); return len(s.rows) }, func(int) { a.qaThreadTOC(spaceID, s, s.rows) })
+	}
+	wrap.Children(func() {
+		// MyGo's FollowEnd is a mount-time feature without a disable method.
+		// Only crossing the manual boundary remounts the list, with the same
+		// tracked row anchor. The composer stays mounted.
+		ui.DynamicOn(func() bool {
+			a.watchModel()
+			return a.prefs.AssistantFollowMode() == prefs.AssistantScrollManual
+		}, listBody)
 	})
 	ui.Watch(a.watchModel, func(_, _ uint64) { s.finishCitationFrame(a.wakeModelAfter) })
 	ui.DynamicOn(func() struct {
@@ -414,7 +442,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 		x, y float32
 		open bool
 	}) {
-		a.qaCitationPreview(s)
+		modelView(a, a.prefs.AssistantReadingSize, func() { a.qaCitationPreview(s) })
 	})
 
 	ui.Box().Style(style.Height(1), style.Background(separator(t)))
@@ -640,7 +668,7 @@ func (a *App) qaQuestion(turn *qaTurn) {
 	ui.Row().Key("q").Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Y(5), style.Opacity(0)))).Children(func() {
 		ui.Spacer()
 		ui.Box().Key("bubble").Style(style.Padding(9, 13), style.Radius(13), style.Background(style.Palette.Accent.Alpha(0.13)), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.20)), style.MaxWidth(style.Percent(84))).Children(func() {
-			ui.Text(turn.question).Style(style.FontSize(13.5), style.LineHeight(1.5)).Selectable()
+			ui.Text(turn.question).Style(style.FontSize(13.5*a.qaReadingStyle().scale), style.LineHeight(1.5)).Selectable()
 		})
 	})
 }
@@ -1083,6 +1111,10 @@ func (a *App) qaSteps(spaceID string, turn *qaTurn) {
 			})
 		})
 		head.OnClick(func() {
+			if list := a.qaSession(spaceID).list; !open && list != nil {
+				// Keep the heading under the pointer as its details unfold.
+				list.HoldPlace()
+			}
 			turn.expanded = !open
 			turn.userToggled = true
 			a.modelChanged()
