@@ -207,10 +207,12 @@ CGO_ENABLED=0 go run "github.com/egoist/mygo/cmd/mygo@${mygo_version}" build
 
 Explore upcoming plans and vote on priorities in the [Roadmap (#80)](https://github.com/Ciao1019/ArcMD/issues/80). Bug reports, ideas, and pull requests are welcome via [GitHub Issues](https://github.com/Ciao1019/ArcMD/issues). Start with the [architecture guide](docs/architecture.md) and [contributor conventions](AGENTS.md).
 
-Before submitting changes, run:
+Format Go files with `./tools/gofmt -w <files>`. Both local development and CI use the gofmt version specified in `go.mod`. To check staged Go files before committing, run `git config --local core.hooksPath .githooks` once per clone. Use Git Bash on Windows.
+
+Run these checks before submitting changes.
 
 ```sh
-gofmt -l .
+./tools/gofmt --check .
 CGO_ENABLED=0 go vet ./...
 CGO_ENABLED=0 go test ./...
 CGO_ENABLED=0 GOOS=linux go build ./...
