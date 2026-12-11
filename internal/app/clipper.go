@@ -820,6 +820,9 @@ func (a *App) handleClipAIAsync(ctx context.Context, raw []byte) (any, error) {
 		return nil, err
 	}
 	setup := setupAny.(aiSetup)
+	if setup.provider == nil {
+		return nil, errors.New("clip.ai provider is not configured")
+	}
 
 	mode := strings.ToLower(strings.TrimSpace(p.Mode))
 	if mode == "" {
@@ -853,7 +856,7 @@ func (a *App) handleClipAIAsync(ctx context.Context, raw []byte) (any, error) {
 		Messages: []agent.Message{
 			{Role: agent.User, Text: userMsg.String()},
 		},
-	}, nil)
+	}, func(agent.Delta) {})
 	if err != nil {
 		return nil, err
 	}
