@@ -245,12 +245,8 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 			if run.math != "" {
 				start := *index
 				*index++
-				alpha := float32(1)
-				if fade != nil && fade.active(now.Peek()) {
-					alpha = fade.alpha(now.Get(), start)
-				}
 				resolvedInk := style.Resolve(style.Of(style.TextColor(ink))).TextColor()
-				if qaInlineMathBox(i, run.math, fontSize, resolvedInk, alpha) {
+				if qaInlineMathBox(i, run.math, fontSize, resolvedInk, fade, start, now) {
 					runePos++
 					continue
 				}

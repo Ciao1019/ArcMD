@@ -318,3 +318,119 @@ func TestQAMarkdownInternalLinksWikiAndRenderSmoke(t *testing.T) {
 		t.Fatalf("expected narrative inline runs to parse code and math, got %+v", narRuns)
 	}
 }
+
+func TestQAMarkdownUnicodeAndNestedDetails(t *testing.T) {
+	// 'Ⱥ' (U+023A, 2 UTF-8 bytes) lowercases to 'ⱥ' (U+2C65, 3 UTF-8 bytes).
+	// ASCII-only tag scanning must never slice out of bounds or corrupt content.
+	src := "<DETAILS open><SUMMARY>ȺȺȺȺ标题</SUMMARY>正文内容</DETAILS>" +
+		"<details><summary>第二块</summary>第二内容</details>"
+	var v qaTurnView
+	v.parse(src, false)
+
+	var details []qaBlock
+	for _, b := range v.blocks {
+		if b.kind == qaDetails {
+			details = append(details, b)
+		}
+	}
+	if len(details) != 2 {
+		t.Fatalf("expected 2 consecutive details blocks, got %d: %+v", len(details), v.blocks)
+	}
+	if details[0].summary != "ȺȺȺȺ标题" || !details[0].detailsOpen || details[0].text != "正文内容" {
+		t.Fatalf("unicode details corrupted: %+v", details[0])
+	}
+	if details[1].summary != "第二块" || details[1].text != "第二内容" {
+		t.Fatalf("second details corrupted: %+v", details[1])
+	}
+
+	// Nested <details> must not close early on the inner </details>.
+	nested := "<details>\n<summary>外层</summary>\n\n<details><summary>内层</summary>内层内容</details>\n\n外层尾部\n\n</details>\n\n外部段落"
+	var v2 qaTurnView
+	v2.parse(nested, false)
+	if len(v2.blocks) < 2 || v2.blocks[0].kind != qaDetails {
+		t.Fatalf("expected outer details + trailing paragraph, got %+v", v2.blocks)
+	}
+	if !strings.Contains(v2.blocks[0].text, "外层尾部") {
+		t.Fatalf("outer details truncated before inner close: %q", v2.blocks[0].text)
+	}
+	var sawInnerDetails bool
+	for _, ch := range v2.blocks[0].children {
+		if ch.kind == qaDetails && ch.summary == "内层" {
+			sawInnerDetails = true
+		}
+	}
+	if !sawInnerDetails {
+		t.Fatalf("expected nested inner details child, got %+v", v2.blocks[0].children)
+	}
+}
+
+func TestQAMarkdownRelativePrioritySpaceIsolationAndSymlinkEscape(t *testing.T) {
+	a, _ := newTestApp(t)
+	spaceID := a.state.ActiveSpace().ID
+
+	// Create root note.md, folder/current.md, folder/note.md, and assets/pic.png.
+	if err := os.WriteFile(filepath.Join(root(a), "note.md"), []byte("# 根目录笔记\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	folderDir := filepath.Join(root(a), "folder")
+	assetsDir := filepath.Join(root(a), "assets")
+	if err := os.MkdirAll(folderDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(assetsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folderDir, "current.md"), []byte("# 当前文档\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folderDir, "note.md"), []byte("# 同目录笔记\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var pngBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	_ = png.Encode(&pngBuf, img)
+	if err := os.WriteFile(filepath.Join(assetsDir, "pic.png"), pngBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a second space with a doc that does not exist in spaceID.
+	otherRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(otherRoot, "OnlyInOther.md"), []byte("# Other\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.state.Add("OtherSpace", otherRoot)
+	a.refreshTree()
+
+	// Open folder/current.md so relative paths resolve against folder/ first.
+	a.open("folder/current.md")
+	if !a.openQALink(spaceID, "./note.md") {
+		t.Fatal("expected ./note.md to open")
+	}
+	if a.doc == nil || a.doc.rel != "folder/note.md" {
+		t.Fatalf("expected ./note.md to prefer folder/note.md over root note.md, got %v", a.doc)
+	}
+
+	// Re-open folder/current.md and verify ../assets/pic.png resolves cleanly inside space.
+	a.open("folder/current.md")
+	if _, ok := a.qaResolveSpaceImage(spaceID, "../assets/pic.png"); !ok {
+		t.Fatal("expected ../assets/pic.png from folder/current.md to resolve inside space")
+	}
+
+	// Relative Markdown link must NOT fall back to a document in another space.
+	if a.openQALink(spaceID, "OnlyInOther.md") {
+		t.Fatal("relative markdown link must not jump across spaces")
+	}
+
+	// Symlink pointing outside space root must be rejected by vault.Resolve.
+	outsideDir := t.TempDir()
+	outsideImg := filepath.Join(outsideDir, "secret.png")
+	if err := os.WriteFile(outsideImg, pngBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(root(a), "escape.png")
+	if err := os.Symlink(outsideImg, linkPath); err == nil {
+		if _, ok := a.qaResolveSpaceImage(spaceID, "escape.png"); ok {
+			t.Fatal("symlink escaping space root must be rejected")
+		}
+	}
+}

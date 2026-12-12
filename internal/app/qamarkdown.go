@@ -267,13 +267,11 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 				b.listCont = true
 			}
 		case parser.HTMLBlock:
-			htmlText := doc.Lines(index)
-			if isQAHTMLCommentBlock(htmlText) {
+			if htmlText := doc.Lines(index); isQAHTMLCommentBlock(htmlText) {
 				continue
-			}
-			if summary, body, defOpen, ok := parseQASingleDetailsHTML(htmlText); ok {
+			} else if sum, body, after, defOpen, ok := parseQASingleDetailsHTML(htmlText); ok {
 				b.kind = qaDetails
-				b.summary = summary
+				b.summary = sum
 				b.detailsOpen = defOpen
 				b.text = strings.TrimSpace(body)
 				if b.text != "" {
@@ -284,16 +282,38 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 				}
 				b.fade = reuseQAFade(old, b.start)
 				blocks = append(blocks, b)
+				if trailing := strings.TrimSpace(after); trailing != "" {
+					extra := qaParseSubBlocks(trailing, streaming)
+					for ei := range extra {
+						extra[ei].indent += depth
+						extra[ei].quoteDepth += quoteDepth
+						if depth > 0 {
+							extra[ei].listCont = true
+						}
+					}
+					blocks = append(blocks, extra...)
+				}
 				marker = ""
 				continue
-			}
-			if summary, rest, defOpen, ok := parseQADetailsOpenTag(htmlText); ok {
+			} else if summary, rest, defOpen, ok := parseQADetailsOpenTag(htmlText); ok {
 				endIdx := -1
+				trailingAfterClose := ""
+				detailsDepth := 1
 				var innerParts []string
 				if strings.TrimSpace(rest) != "" {
-					innerParts = append(innerParts, rest)
+					beforeClose, afterClose, nextDepth, closed := scanQADetailsSegment(rest, detailsDepth)
+					detailsDepth = nextDepth
+					if closed {
+						if strings.TrimSpace(beforeClose) != "" {
+							innerParts = append(innerParts, beforeClose)
+						}
+						trailingAfterClose = afterClose
+						endIdx = ci
+					} else {
+						innerParts = append(innerParts, rest)
+					}
 				}
-				for j := ci + 1; j < len(childrenIdx); j++ {
+				for j := ci + 1; endIdx < 0 && j < len(childrenIdx); j++ {
 					jn := doc.Block(childrenIdx[j])
 					jRaw := ""
 					if jn.Start >= 0 && jn.End <= len(source) && jn.Start <= jn.End {
@@ -301,29 +321,27 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 					}
 					if jn.Kind == parser.HTMLBlock {
 						jLines := doc.Lines(childrenIdx[j])
-						if summary == "" {
-							if s2, after, okSum := parseQASummaryTag(jLines); okSum {
+						seg := jLines
+						if summary == "" && detailsDepth == 1 {
+							if s2, afterSum, okSum := parseQASummaryTag(seg); okSum {
 								summary = s2
-								if strings.TrimSpace(after) != "" {
-									innerParts = append(innerParts, after)
-								}
-								if beforeClose, closed := splitQADetailsClose(jLines); closed {
-									if strings.TrimSpace(beforeClose) != "" && !okSum {
-										innerParts = append(innerParts, beforeClose)
-									}
-									endIdx = j
-									break
-								}
-								continue
+								seg = afterSum
 							}
 						}
-						if beforeClose, closed := splitQADetailsClose(jLines); closed {
+						beforeClose, afterClose, nextDepth, closed := scanQADetailsSegment(seg, detailsDepth)
+						detailsDepth = nextDepth
+						if closed {
 							if strings.TrimSpace(beforeClose) != "" {
 								innerParts = append(innerParts, beforeClose)
 							}
+							trailingAfterClose = afterClose
 							endIdx = j
 							break
 						}
+						if strings.TrimSpace(seg) != "" {
+							innerParts = append(innerParts, seg)
+						}
+						continue
 					}
 					innerParts = append(innerParts, jRaw)
 				}
@@ -359,10 +377,22 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 					}
 					b.fade = reuseQAFade(old, b.start)
 					blocks = append(blocks, b)
+					if trailing := strings.TrimSpace(trailingAfterClose); trailing != "" {
+						extra := qaParseSubBlocks(trailing, streaming)
+						for ei := range extra {
+							extra[ei].indent += depth
+							extra[ei].quoteDepth += quoteDepth
+							if depth > 0 {
+								extra[ei].listCont = true
+							}
+						}
+						blocks = append(blocks, extra...)
+					}
 					marker = ""
 					continue
 				}
 			}
+			htmlText := doc.Lines(index)
 			b.kind, b.language = qaCodeBlock, "html"
 			b.text = strings.TrimSuffix(htmlText, "\n")
 			if marker == "" && depth > 0 {
@@ -608,24 +638,92 @@ func isQAHTMLCommentBlock(s string) bool {
 	return strings.HasPrefix(t, "<!--") && strings.HasSuffix(t, "-->")
 }
 
+func lowerASCIIByte(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+func hasPrefixFoldASCII(s, prefix string) bool {
+	if len(s) < len(prefix) {
+		return false
+	}
+	for i := 0; i < len(prefix); i++ {
+		if lowerASCIIByte(s[i]) != lowerASCIIByte(prefix[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// indexFoldASCII finds the first byte offset of ASCII-only needle in s using
+// ASCII case-insensitive comparison. Because only ASCII bytes are compared,
+// returned offsets are always exact valid UTF-8 byte indices into s.
+func indexFoldASCII(s, needle string) int {
+	n := len(needle)
+	if n == 0 {
+		return 0
+	}
+	if len(s) < n {
+		return -1
+	}
+	first := lowerASCIIByte(needle[0])
+	for i := 0; i <= len(s)-n; i++ {
+		if lowerASCIIByte(s[i]) != first {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			if lowerASCIIByte(s[i+j]) != lowerASCIIByte(needle[j]) {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
+func isHTMLTagNameEnd(ch byte) bool {
+	return ch == '>' || ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '/'
+}
+
+func hasOpenHTMLAttr(tagHeader string) bool {
+	// Check ASCII word boundary around "open" inside <details ...>.
+	pos := 0
+	for pos < len(tagHeader) {
+		idx := indexFoldASCII(tagHeader[pos:], "open")
+		if idx < 0 {
+			return false
+		}
+		abs := pos + idx
+		beforeOK := abs > 0 && (tagHeader[abs-1] == ' ' || tagHeader[abs-1] == '\t' || tagHeader[abs-1] == '\n' || tagHeader[abs-1] == '\r')
+		afterIdx := abs + 4
+		afterOK := afterIdx < len(tagHeader) && (tagHeader[afterIdx] == '>' || tagHeader[afterIdx] == ' ' || tagHeader[afterIdx] == '\t' || tagHeader[afterIdx] == '\n' || tagHeader[afterIdx] == '\r' || tagHeader[afterIdx] == '=' || tagHeader[afterIdx] == '/')
+		if beforeOK && afterOK {
+			return true
+		}
+		pos = abs + 4
+	}
+	return false
+}
+
 func parseQADetailsOpenTag(htmlText string) (summary, rest string, openAttr, ok bool) {
 	t := strings.TrimSpace(htmlText)
-	lower := strings.ToLower(t)
-	if !strings.HasPrefix(lower, "<details") {
+	if !hasPrefixFoldASCII(t, "<details") {
 		return "", "", false, false
 	}
-	if len(lower) > len("<details") {
-		ch := lower[len("<details")]
-		if ch != '>' && ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' {
-			return "", "", false, false
-		}
+	if len(t) > len("<details") && !isHTMLTagNameEnd(t[len("<details")]) {
+		return "", "", false, false
 	}
 	gt := strings.IndexByte(t, '>')
 	if gt < 0 {
 		return "", "", false, false
 	}
-	tagHeader := strings.ToLower(t[:gt+1])
-	openAttr = strings.Contains(tagHeader, " open") || strings.Contains(tagHeader, "\topen") || strings.Contains(tagHeader, "\nopen")
+	openAttr = hasOpenHTMLAttr(t[:gt+1])
 	after := t[gt+1:]
 	if s, afterSum, hasSum := parseQASummaryTag(after); hasSum {
 		return s, afterSum, openAttr, true
@@ -634,44 +732,80 @@ func parseQADetailsOpenTag(htmlText string) (summary, rest string, openAttr, ok 
 }
 
 func parseQASummaryTag(s string) (summary, after string, ok bool) {
-	lower := strings.ToLower(s)
-	start := strings.Index(lower, "<summary")
-	if start < 0 {
-		return "", s, false
+	pos := 0
+	for pos < len(s) {
+		rel := indexFoldASCII(s[pos:], "<summary")
+		if rel < 0 {
+			return "", s, false
+		}
+		start := pos + rel
+		tagEnd := start + len("<summary")
+		if tagEnd < len(s) && !isHTMLTagNameEnd(s[tagEnd]) {
+			pos = tagEnd
+			continue
+		}
+		openEnd := strings.IndexByte(s[start:], '>')
+		if openEnd < 0 {
+			return "", s, false
+		}
+		contentStart := start + openEnd + 1
+		closeRel := indexFoldASCII(s[contentStart:], "</summary>")
+		if closeRel < 0 {
+			return "", s, false
+		}
+		summary = strings.TrimSpace(s[contentStart : contentStart+closeRel])
+		after = s[contentStart+closeRel+len("</summary>"):]
+		return summary, after, true
 	}
-	openEnd := strings.IndexByte(s[start:], '>')
-	if openEnd < 0 {
-		return "", s, false
-	}
-	contentStart := start + openEnd + 1
-	closeRel := strings.Index(lower[contentStart:], "</summary>")
-	if closeRel < 0 {
-		return "", s, false
-	}
-	summary = strings.TrimSpace(s[contentStart : contentStart+closeRel])
-	after = s[contentStart+closeRel+len("</summary>"):]
-	return summary, after, true
+	return "", s, false
 }
 
-func splitQADetailsClose(s string) (before string, closed bool) {
-	lower := strings.ToLower(s)
-	idx := strings.Index(lower, "</details>")
-	if idx < 0 {
-		return "", false
+// scanQADetailsSegment tracks nested <details> / </details> depth across s and
+// returns the content before the matching outer </details> (and any trailing
+// text after it) once depth drops to 0.
+func scanQADetailsSegment(s string, depth int) (before, after string, nextDepth int, closed bool) {
+	pos := 0
+	for pos < len(s) {
+		openRel := indexFoldASCII(s[pos:], "<details")
+		closeRel := indexFoldASCII(s[pos:], "</details>")
+		if openRel < 0 && closeRel < 0 {
+			return s, "", depth, false
+		}
+		if openRel >= 0 && (closeRel < 0 || openRel < closeRel) {
+			abs := pos + openRel
+			nameEnd := abs + len("<details")
+			if nameEnd < len(s) && !isHTMLTagNameEnd(s[nameEnd]) {
+				pos = nameEnd
+				continue
+			}
+			gt := strings.IndexByte(s[abs:], '>')
+			if gt < 0 {
+				return s, "", depth, false
+			}
+			depth++
+			pos = abs + gt + 1
+			continue
+		}
+		abs := pos + closeRel
+		depth--
+		if depth <= 0 {
+			return s[:abs], s[abs+len("</details>"):], 0, true
+		}
+		pos = abs + len("</details>")
 	}
-	return s[:idx], true
+	return s, "", depth, false
 }
 
-func parseQASingleDetailsHTML(htmlText string) (summary, body string, openAttr, ok bool) {
+func parseQASingleDetailsHTML(htmlText string) (summary, body, after string, openAttr, ok bool) {
 	sum, rest, defOpen, isOpen := parseQADetailsOpenTag(htmlText)
 	if !isOpen {
-		return "", "", false, false
+		return "", "", "", false, false
 	}
-	before, closed := splitQADetailsClose(rest)
+	before, trailing, _, closed := scanQADetailsSegment(rest, 1)
 	if !closed {
-		return "", "", false, false
+		return "", "", "", false, false
 	}
-	return sum, before, defOpen, true
+	return sum, before, trailing, defOpen, true
 }
 
 func offsetRunCitationIDs(runs []qaRun, delta int, clone bool) []qaRun {

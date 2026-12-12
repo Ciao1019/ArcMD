@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/tex"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -25,6 +27,7 @@ const (
 	qaWideTableColMinW = float32(104)
 	qaMathCacheMax     = 256
 	qaImageCacheMax    = 64
+	qaImageMaxBytes    = 25 * 1024 * 1024
 )
 
 type qaMathKey struct {
@@ -44,8 +47,11 @@ var (
 	qaDetailsStateMu sync.Mutex
 	qaDetailsByFade  = map[*qaFade]*qaDetailsState{}
 
-	qaImageCacheMu sync.Mutex
-	qaImageCache   = map[string]qaImageCacheEntry{}
+	qaImageCacheMu  sync.Mutex
+	qaImageCache    = map[string]qaImageCacheEntry{}
+	qaImageLRU      []string
+	qaImageInflight = map[string]bool{}
+	qaImageSem      = make(chan struct{}, 4)
 )
 
 type qaDetailsState struct {
@@ -54,11 +60,9 @@ type qaDetailsState struct {
 }
 
 type qaImageCacheEntry struct {
-	modTime int64
-	size    int64
-	bmp     *ui.Bitmap
-	w, h    int
-	ok      bool
+	bmp  *ui.Bitmap
+	w, h int
+	ok   bool
 }
 
 func qaDetailsStateFor(b *qaBlock) *qaDetailsState {
@@ -104,7 +108,9 @@ func qaLayoutMath(src string, size float32) (tex.Box, error) {
 
 // qaInlineMathBox renders an inline TeX equation inside ui.RichText aligned to
 // the surrounding text baseline using ArcMD's native internal/tex renderer.
-func qaInlineMathBox(key any, src string, fontSize float32, ink style.Color, alpha float32) bool {
+// Fade alpha is evaluated dynamically during paint and repainted on animation
+// frames so streaming inline equations always settle to full opacity.
+func qaInlineMathBox(key any, src string, fontSize float32, ink style.Color, fade *qaFade, start int, now *ui.Signal[time.Time]) bool {
 	if fontSize <= 0 {
 		fontSize = 14
 	}
@@ -124,8 +130,22 @@ func qaInlineMathBox(key any, src string, fontSize float32, ink style.Color, alp
 		style.BaselineShift(shift),
 	).Role(ui.RoleImage).Label(src).Tooltip(src)
 
+	if now != nil {
+		ui.Effect(func() {
+			now.Get()
+			el.Repaint()
+		})
+	}
+
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := ui.Current().Theme()
+		alpha := float32(1)
+		if fade != nil {
+			at := p.Now()
+			if fade.active(at) {
+				alpha = fade.alpha(at, start)
+			}
+		}
 		drawInk := ink
 		if alpha < 1 {
 			drawInk = qaFadeInk(ink, alpha)
@@ -458,97 +478,158 @@ func (a *App) qaWideTableView(spaceID string, s *qaSession, turn *qaTurn, b *qaB
 	})
 }
 
-func (a *App) qaResolveSpaceImage(spaceID, rawURL string) (string, bool) {
-	if a == nil || a.state == nil {
-		return "", false
-	}
-	trimmed := strings.TrimSpace(rawURL)
+// qaSpaceCandidateRels returns ordered space-relative candidate paths for a
+// Markdown link or image target. Relative paths ("./", "../", or unrooted paths)
+// are resolved relative to the open document's folder in spaceID first, then
+// relative to the space root. Explicit root-prefixed paths ("/...") check the
+// space root directly. Every candidate is later validated with vault.Resolve.
+func (a *App) qaSpaceCandidateRels(spaceID, rawTarget string) []string {
+	trimmed := strings.TrimSpace(rawTarget)
 	if trimmed == "" {
-		return "", false
+		return nil
 	}
-	lower := strings.ToLower(trimmed)
-	if strings.Contains(lower, "://") || strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "mailto:") {
-		return "", false
+	if qaBlockedLinkScheme(trimmed) || qaWebLink(trimmed) {
+		return nil
+	}
+	if i := strings.IndexAny(trimmed, "?#"); i >= 0 {
+		trimmed = strings.TrimSpace(trimmed[:i])
 	}
 	if unesc, err := url.PathUnescape(trimmed); err == nil {
 		trimmed = unesc
 	}
-	if i := strings.IndexAny(trimmed, "?#"); i >= 0 {
-		trimmed = trimmed[:i]
+	trimmed = strings.ReplaceAll(trimmed, "\\", "/")
+	if trimmed == "" || filepath.VolumeName(trimmed) != "" {
+		return nil
+	}
+
+	explicitRoot := strings.HasPrefix(trimmed, "/")
+	explicitRel := strings.HasPrefix(trimmed, "./") || strings.HasPrefix(trimmed, "../") || trimmed == ".." || trimmed == "."
+
+	var cands []string
+	addCand := func(rel string) {
+		clean := path.Clean(strings.TrimPrefix(rel, "/"))
+		if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+			return
+		}
+		if !slices.Contains(cands, clean) {
+			cands = append(cands, clean)
+		}
+	}
+
+	if !explicitRoot && a != nil && a.doc != nil && a.doc.space != nil && a.doc.space.ID == spaceID && a.doc.rel != "" {
+		docDir := path.Dir(a.doc.rel)
+		if docDir != "." && docDir != "/" && docDir != "" {
+			addCand(path.Join(docDir, trimmed))
+		}
+	}
+	if !explicitRel {
+		addCand(trimmed)
+	} else {
+		// Also try space root if no document subdirectory was active.
+		addCand(trimmed)
+	}
+	return cands
+}
+
+// qaResolveSpaceFile resolves a candidate relative path inside spaceID's root
+// using vault.Resolve (enforcing symlink / Windows junction boundaries) and
+// confirms the resolved target is a regular file.
+func (a *App) qaResolveSpaceFile(spaceID, rawTarget string, allowMDExt bool) (rel, absPath string, ok bool) {
+	if a == nil || a.state == nil {
+		return "", "", false
 	}
 	sp := a.state.Get(spaceID)
 	if sp == nil || sp.Root == "" {
-		return "", false
+		return "", "", false
 	}
-	cleanRel := path.Clean(strings.ReplaceAll(trimmed, "\\", "/"))
-	cleanRel = strings.TrimPrefix(cleanRel, "/")
-	if cleanRel == "" || cleanRel == "." || strings.HasPrefix(cleanRel, "../") || cleanRel == ".." {
-		return "", false
-	}
-	var candidates []string
-	candidates = append(candidates, filepath.Join(sp.Root, filepath.FromSlash(cleanRel)))
-	if a.doc != nil && a.doc.space != nil && a.doc.space.ID == spaceID && a.doc.rel != "" {
-		docDir := path.Dir(a.doc.rel)
-		if docDir != "." && docDir != "" {
-			joined := path.Clean(path.Join(docDir, cleanRel))
-			if !strings.HasPrefix(joined, "../") && joined != ".." {
-				candidates = append(candidates, filepath.Join(sp.Root, filepath.FromSlash(joined)))
+	cands := a.qaSpaceCandidateRels(spaceID, rawTarget)
+	for _, baseRel := range cands {
+		variants := []string{baseRel}
+		if allowMDExt && path.Ext(baseRel) == "" {
+			variants = append(variants, baseRel+".md")
+		}
+		for _, v := range variants {
+			full, err := vault.Resolve(sp.Root, v)
+			if err != nil {
+				continue
 			}
+			info, err := os.Stat(full)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			return v, full, true
 		}
 	}
-	rootAbs, err := filepath.Abs(sp.Root)
-	if err != nil {
-		return "", false
-	}
-	for _, cand := range candidates {
-		abs, err := filepath.Abs(cand)
-		if err != nil {
-			continue
-		}
-		rel, err := filepath.Rel(rootAbs, abs)
-		if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
-			continue
-		}
-		if info, err := os.Stat(abs); err == nil && !info.IsDir() {
-			return abs, true
-		}
-	}
-	return "", false
+	return "", "", false
 }
 
-func qaCachedImageBitmap(absPath string) (*ui.Bitmap, int, int, bool) {
-	info, err := os.Stat(absPath)
-	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > 25*1024*1024 {
-		return nil, 0, 0, false
-	}
-	mod := info.ModTime().UnixNano()
-	sz := info.Size()
+func (a *App) qaResolveSpaceImage(spaceID, rawURL string) (string, bool) {
+	_, absPath, ok := a.qaResolveSpaceFile(spaceID, rawURL, false)
+	return absPath, ok
+}
 
+func qaImageLookupCached(absPath string) (qaImageCacheEntry, bool) {
 	qaImageCacheMu.Lock()
-	if ent, ok := qaImageCache[absPath]; ok && ent.modTime == mod && ent.size == sz {
-		qaImageCacheMu.Unlock()
-		return ent.bmp, ent.w, ent.h, ent.ok
+	defer qaImageCacheMu.Unlock()
+	ent, ok := qaImageCache[absPath]
+	if !ok {
+		return qaImageCacheEntry{}, false
 	}
-	qaImageCacheMu.Unlock()
+	if idx := slices.Index(qaImageLRU, absPath); idx >= 0 && idx < len(qaImageLRU)-1 {
+		qaImageLRU = append(qaImageLRU[:idx], qaImageLRU[idx+1:]...)
+		qaImageLRU = append(qaImageLRU, absPath)
+	}
+	return ent, true
+}
 
-	data, err := os.ReadFile(absPath)
-	if err != nil {
-		return nil, 0, 0, false
-	}
-	bmp, err := editor.DecodeThumbnail(data, 640)
-	ent := qaImageCacheEntry{modTime: mod, size: sz}
-	if err == nil && bmp != nil {
-		w, h := bmp.Size()
-		ent.bmp, ent.w, ent.h, ent.ok = bmp, w, h, w > 0 && h > 0
-	}
-
+func qaImageStoreCached(absPath string, ent qaImageCacheEntry) {
 	qaImageCacheMu.Lock()
-	if len(qaImageCache) >= qaImageCacheMax {
-		clear(qaImageCache)
+	defer qaImageCacheMu.Unlock()
+	if _, exists := qaImageCache[absPath]; !exists {
+		if len(qaImageLRU) >= qaImageCacheMax {
+			evict := qaImageLRU[0]
+			qaImageLRU = qaImageLRU[1:]
+			delete(qaImageCache, evict)
+		}
+		qaImageLRU = append(qaImageLRU, absPath)
 	}
 	qaImageCache[absPath] = ent
+}
+
+func (a *App) qaRequestImageAsync(absPath string, notify func()) {
+	qaImageCacheMu.Lock()
+	if _, ok := qaImageCache[absPath]; ok || qaImageInflight[absPath] {
+		qaImageCacheMu.Unlock()
+		return
+	}
+	qaImageInflight[absPath] = true
 	qaImageCacheMu.Unlock()
-	return ent.bmp, ent.w, ent.h, ent.ok
+
+	go func() {
+		qaImageSem <- struct{}{}
+		defer func() {
+			<-qaImageSem
+			qaImageCacheMu.Lock()
+			delete(qaImageInflight, absPath)
+			qaImageCacheMu.Unlock()
+		}()
+
+		var ent qaImageCacheEntry
+		if info, err := os.Stat(absPath); err == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= qaImageMaxBytes {
+			if data, err := os.ReadFile(absPath); err == nil {
+				if bmp, err := editor.DecodeThumbnail(data, 640); err == nil && bmp != nil {
+					w, h := bmp.Size()
+					if w > 0 && h > 0 {
+						ent = qaImageCacheEntry{bmp: bmp, w: w, h: h, ok: true}
+					}
+				}
+			}
+		}
+		qaImageStoreCached(absPath, ent)
+		if notify != nil {
+			notify()
+		}
+	}()
 }
 
 func (a *App) qaInlineImageView(key any, spaceID, rawURL, alt string, pending bool) {
@@ -559,29 +640,46 @@ func (a *App) qaInlineImageView(key any, spaceID, rawURL, alt string, pending bo
 	if label == "" || label == "." || label == "/" {
 		label = i18n.T("图片")
 	}
+
+	var ent qaImageCacheEntry
+	var resolved bool
 	if !pending {
 		if absPath, ok := a.qaResolveSpaceImage(spaceID, rawURL); ok {
-			if bmp, w, h, decoded := qaCachedImageBitmap(absPath); decoded {
-				maxW, maxH := float32(280), float32(180)
-				scale := min(float32(1), maxW/float32(w), maxH/float32(h))
-				dw := max(24, float32(w)*scale)
-				dh := max(24, float32(h)*scale)
-				imgBox := ui.Box().Key(key).Style(
-					style.Width(dw),
-					style.Height(dh),
-					style.Radius(8),
-					style.BorderWidth(1),
-					style.BorderColor(style.Palette.Border.Alpha(0.35)),
-					style.Overflow(style.Clip),
-				).Role(ui.RoleImage).Label(label).Tooltip(label)
-				imgBox.Draw(func(p *ui.Painter, r ui.Rect) {
-					p.Image(bmp, r, ui.Contain)
+			if cached, hit := qaImageLookupCached(absPath); hit {
+				ent, resolved = cached, cached.ok
+			} else {
+				a.qaRequestImageAsync(absPath, func() {
+					if a == nil {
+						return
+					}
+					if a.win != nil {
+						a.win.Update(func() { a.modelChanged() })
+					}
 				})
-				return
 			}
 		}
 	}
-	// Graceful fallback pill for external/unresolved/streaming images.
+
+	if resolved && ent.bmp != nil && ent.w > 0 && ent.h > 0 {
+		maxW, maxH := float32(280), float32(180)
+		scale := min(float32(1), maxW/float32(ent.w), maxH/float32(ent.h))
+		dw := max(24, float32(ent.w)*scale)
+		dh := max(24, float32(ent.h)*scale)
+		imgBox := ui.Box().Key(key).Style(
+			style.Width(dw),
+			style.Height(dh),
+			style.Radius(8),
+			style.BorderWidth(1),
+			style.BorderColor(style.Palette.Border.Alpha(0.35)),
+			style.Overflow(style.Clip),
+		).Role(ui.RoleImage).Label(label).Tooltip(label)
+		imgBox.Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Image(ent.bmp, r, ui.Contain)
+		})
+		return
+	}
+
+	// Graceful fallback pill for external/loading/unresolved images.
 	pill := ui.Row().Key(key).Style(
 		style.Padding(1, 6),
 		style.Gap(4),
@@ -594,6 +692,34 @@ func (a *App) qaInlineImageView(key any, spaceID, rawURL, alt string, pending bo
 		ui.Icon(iconImage).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 		ui.Text(label).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
 	})
+}
+
+func (a *App) findNamedInSpace(spaceID, name string) (string, bool) {
+	if a == nil || a.state == nil || strings.TrimSpace(name) == "" {
+		return "", false
+	}
+	sp := a.state.Get(spaceID)
+	if sp == nil {
+		return "", false
+	}
+	var nodes []*vault.Node
+	if active := a.state.ActiveSpace(); active != nil && active.ID == sp.ID {
+		nodes = a.tree
+	} else {
+		nodes, _ = a.treeOf(sp)
+	}
+	var matches []string
+	visitDocNodes(nodes, func(n *vault.Node) bool {
+		if wiki.Same(n.Title(), name) {
+			matches = append(matches, n.Path)
+		}
+		return true
+	})
+	if len(matches) == 0 {
+		return "", false
+	}
+	slices.Sort(matches)
+	return matches[0], true
 }
 
 func (a *App) openQAWikiLink(spaceID, target string) bool {
@@ -622,74 +748,26 @@ func (a *App) openQALink(spaceID, rawURL string) bool {
 		return false
 	}
 	target := strings.TrimSpace(rawURL)
-	if target == "" {
+	if target == "" || qaBlockedLinkScheme(target) {
 		return false
 	}
-	lower := strings.ToLower(target)
-	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "file:") {
-		return false
-	}
-	if hash := strings.IndexByte(target, '#'); hash >= 0 {
-		target = strings.TrimSpace(target[:hash])
-	}
-	if q := strings.IndexByte(target, '?'); q >= 0 {
-		target = strings.TrimSpace(target[:q])
-	}
-	if unesc, err := url.PathUnescape(target); err == nil {
-		target = unesc
-	}
-	target = strings.ReplaceAll(target, "\\", "/")
-	if target == "" {
-		return false
+	if rel, _, ok := a.qaResolveSpaceFile(spaceID, target, true); ok {
+		return a.openAnywhere(spaceID, rel)
 	}
 
-	sp := a.state.Get(spaceID)
-	if sp == nil || sp.Root == "" {
-		return false
+	// Fallback: match by document title strictly within the active space
+	// (never jump across spaces for relative Markdown links).
+	clean := target
+	if i := strings.IndexAny(clean, "?#"); i >= 0 {
+		clean = strings.TrimSpace(clean[:i])
 	}
-	tryOpenRel := func(rel string) bool {
-		clean := path.Clean(strings.TrimPrefix(rel, "/"))
-		if clean == "" || clean == "." || strings.HasPrefix(clean, "../") || clean == ".." {
-			return false
-		}
-		candidates := []string{clean}
-		if path.Ext(clean) == "" {
-			candidates = append(candidates, clean+".md")
-		}
-		for _, c := range candidates {
-			abs := filepath.Join(sp.Root, filepath.FromSlash(c))
-			rootAbs, err1 := filepath.Abs(sp.Root)
-			candAbs, err2 := filepath.Abs(abs)
-			if err1 != nil || err2 != nil {
-				continue
-			}
-			relCheck, err := filepath.Rel(rootAbs, candAbs)
-			if err != nil || strings.HasPrefix(relCheck, "..") || filepath.IsAbs(relCheck) {
-				continue
-			}
-			if info, err := os.Stat(candAbs); err == nil && !info.IsDir() {
-				return a.openAnywhere(spaceID, c)
-			}
-		}
-		return false
+	if unesc, err := url.PathUnescape(clean); err == nil {
+		clean = unesc
 	}
-
-	if tryOpenRel(target) {
-		return true
-	}
-	if a.doc != nil && a.doc.space != nil && a.doc.space.ID == spaceID && a.doc.rel != "" {
-		docDir := path.Dir(a.doc.rel)
-		if docDir != "." && docDir != "" {
-			if tryOpenRel(path.Join(docDir, target)) {
-				return true
-			}
-		}
-	}
-	// Fallback: match by document title in space.
-	title := vault.Title(target)
-	if title != "" {
-		if foundSp, rel, ok := a.findNamedFrom(spaceID, title); ok {
-			return a.openAnywhere(foundSp.ID, rel)
+	title := vault.Title(clean)
+	if title != "" && !strings.Contains(clean, "..") {
+		if rel, ok := a.findNamedInSpace(spaceID, title); ok {
+			return a.openAnywhere(spaceID, rel)
 		}
 	}
 	a.notify(i18n.T("找不到引用的文档：%s"), rawURL)
