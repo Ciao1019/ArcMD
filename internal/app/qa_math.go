@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -28,6 +29,10 @@ const (
 	qaMathCacheMax     = 256
 	qaImageCacheMax    = 64
 	qaImageMaxBytes    = 25 * 1024 * 1024
+	qaImageFailTTL     = 3 * time.Second
+	qaImageRecheckTTL  = 2 * time.Second
+	qaImageWorkers     = 4
+	qaImageQueueCap    = 128
 )
 
 type qaMathKey struct {
@@ -47,12 +52,20 @@ var (
 	qaDetailsStateMu sync.Mutex
 	qaDetailsByFade  = map[*qaFade]*qaDetailsState{}
 
-	qaImageCacheMu  sync.Mutex
-	qaImageCache    = map[string]qaImageCacheEntry{}
-	qaImageLRU      []string
-	qaImageInflight = map[string]bool{}
-	qaImageSem      = make(chan struct{}, 4)
+	qaImageCacheMu    sync.Mutex
+	qaImageCache      = map[string]qaImageCacheEntry{}
+	qaImageLRU        []string
+	qaImageInflight   = map[string][]func(){}
+	qaImageCacheRev   atomic.Uint64
+	qaImageWorkerOnce sync.Once
+	qaImageWorkCh     = make(chan qaImageJob, qaImageQueueCap)
 )
+
+type qaImageJob struct {
+	key       string
+	spaceRoot string
+	cands     []string
+}
 
 type qaDetailsState struct {
 	initialized bool
@@ -60,9 +73,34 @@ type qaDetailsState struct {
 }
 
 type qaImageCacheEntry struct {
-	bmp  *ui.Bitmap
-	w, h int
-	ok   bool
+	absPath   string
+	modTime   int64
+	size      int64
+	bmp       *ui.Bitmap
+	w, h      int
+	ok        bool
+	checkedAt time.Time
+}
+
+// qaFadeBlock wraps block-level rich cards (code, math, alert, details) with a
+// frame-driven reactive opacity so newly arrived non-tail blocks always animate
+// cleanly to full opacity (1.0) instead of freezing at their initial alpha.
+func qaFadeBlock(fade *qaFade, body func()) {
+	c := ui.Current()
+	if fade == nil || fade.blockBirth.IsZero() {
+		ui.Column().Children(body)
+		return
+	}
+	now := ui.NewSignal(c.Now())
+	if qaFadeAlpha(now.Peek(), fade.blockBirth) < 1 {
+		ui.OnFrame(func(f ui.Frame) bool {
+			now.Set(f.Now)
+			return qaFadeAlpha(f.Now, fade.blockBirth) < 1
+		})
+	}
+	ui.Column().Style(style.Opacity(func() float32 {
+		return qaFadeAlpha(now.Get(), fade.blockBirth)
+	})).Children(body)
 }
 
 func qaDetailsStateFor(b *qaBlock) *qaDetailsState {
@@ -568,68 +606,139 @@ func (a *App) qaResolveSpaceImage(spaceID, rawURL string) (string, bool) {
 	return absPath, ok
 }
 
-func qaImageLookupCached(absPath string) (qaImageCacheEntry, bool) {
+func qaStartImageWorkers() {
+	qaImageWorkerOnce.Do(func() {
+		for range qaImageWorkers {
+			go func() {
+				for job := range qaImageWorkCh {
+					ent := qaDecodeImageJob(job)
+					qaImageStoreCached(job.key, ent)
+					qaImageCacheRev.Add(1)
+
+					qaImageCacheMu.Lock()
+					callbacks := qaImageInflight[job.key]
+					delete(qaImageInflight, job.key)
+					qaImageCacheMu.Unlock()
+					for _, cb := range callbacks {
+						if cb != nil {
+							cb()
+						}
+					}
+				}
+			}()
+		}
+	})
+}
+
+func qaDecodeImageJob(job qaImageJob) qaImageCacheEntry {
+	now := time.Now()
+	var resolved string
+	var info os.FileInfo
+	for _, cand := range job.cands {
+		full, err := vault.Resolve(job.spaceRoot, cand)
+		if err != nil {
+			continue
+		}
+		st, err := os.Stat(full)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		resolved, info = full, st
+		break
+	}
+	if resolved == "" || info == nil || info.Size() <= 0 || info.Size() > qaImageMaxBytes {
+		return qaImageCacheEntry{checkedAt: now}
+	}
+	mod := info.ModTime().UnixNano()
+	sz := info.Size()
+
+	// Fast-path: if cached entry already holds the exact same file version, reuse bitmap.
+	if prev, ok := qaImageLookupCached(job.key); ok && prev.ok && prev.absPath == resolved && prev.modTime == mod && prev.size == sz {
+		prev.checkedAt = now
+		return prev
+	}
+
+	data, err := os.ReadFile(resolved)
+	if err != nil {
+		return qaImageCacheEntry{absPath: resolved, checkedAt: now}
+	}
+	bmp, err := editor.DecodeThumbnail(data, 640)
+	if err != nil || bmp == nil {
+		return qaImageCacheEntry{absPath: resolved, modTime: mod, size: sz, checkedAt: now}
+	}
+	w, h := bmp.Size()
+	if w <= 0 || h <= 0 {
+		return qaImageCacheEntry{absPath: resolved, modTime: mod, size: sz, checkedAt: now}
+	}
+	return qaImageCacheEntry{
+		absPath:   resolved,
+		modTime:   mod,
+		size:      sz,
+		bmp:       bmp,
+		w:         w,
+		h:         h,
+		ok:        true,
+		checkedAt: now,
+	}
+}
+
+func qaImageLookupCached(key string) (qaImageCacheEntry, bool) {
 	qaImageCacheMu.Lock()
 	defer qaImageCacheMu.Unlock()
-	ent, ok := qaImageCache[absPath]
+	ent, ok := qaImageCache[key]
 	if !ok {
 		return qaImageCacheEntry{}, false
 	}
-	if idx := slices.Index(qaImageLRU, absPath); idx >= 0 && idx < len(qaImageLRU)-1 {
+	if idx := slices.Index(qaImageLRU, key); idx >= 0 && idx < len(qaImageLRU)-1 {
 		qaImageLRU = append(qaImageLRU[:idx], qaImageLRU[idx+1:]...)
-		qaImageLRU = append(qaImageLRU, absPath)
+		qaImageLRU = append(qaImageLRU, key)
 	}
 	return ent, true
 }
 
-func qaImageStoreCached(absPath string, ent qaImageCacheEntry) {
+func qaImageStoreCached(key string, ent qaImageCacheEntry) {
 	qaImageCacheMu.Lock()
 	defer qaImageCacheMu.Unlock()
-	if _, exists := qaImageCache[absPath]; !exists {
+	if _, exists := qaImageCache[key]; !exists {
 		if len(qaImageLRU) >= qaImageCacheMax {
 			evict := qaImageLRU[0]
 			qaImageLRU = qaImageLRU[1:]
 			delete(qaImageCache, evict)
 		}
-		qaImageLRU = append(qaImageLRU, absPath)
+		qaImageLRU = append(qaImageLRU, key)
 	}
-	qaImageCache[absPath] = ent
+	qaImageCache[key] = ent
 }
 
-func (a *App) qaRequestImageAsync(absPath string, notify func()) {
+func (a *App) qaRequestImageAsync(key, spaceRoot string, cands []string, notify func()) {
+	if spaceRoot == "" || len(cands) == 0 {
+		return
+	}
+	qaStartImageWorkers()
 	qaImageCacheMu.Lock()
-	if _, ok := qaImageCache[absPath]; ok || qaImageInflight[absPath] {
+	if cbs, busy := qaImageInflight[key]; busy {
+		if notify != nil {
+			qaImageInflight[key] = append(cbs, notify)
+		}
 		qaImageCacheMu.Unlock()
 		return
 	}
-	qaImageInflight[absPath] = true
+	var cbs []func()
+	if notify != nil {
+		cbs = append(cbs, notify)
+	}
+	qaImageInflight[key] = cbs
 	qaImageCacheMu.Unlock()
 
-	go func() {
-		qaImageSem <- struct{}{}
-		defer func() {
-			<-qaImageSem
-			qaImageCacheMu.Lock()
-			delete(qaImageInflight, absPath)
-			qaImageCacheMu.Unlock()
-		}()
-
-		var ent qaImageCacheEntry
-		if info, err := os.Stat(absPath); err == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= qaImageMaxBytes {
-			if data, err := os.ReadFile(absPath); err == nil {
-				if bmp, err := editor.DecodeThumbnail(data, 640); err == nil && bmp != nil {
-					w, h := bmp.Size()
-					if w > 0 && h > 0 {
-						ent = qaImageCacheEntry{bmp: bmp, w: w, h: h, ok: true}
-					}
-				}
-			}
-		}
-		qaImageStoreCached(absPath, ent)
-		if notify != nil {
-			notify()
-		}
-	}()
+	job := qaImageJob{key: key, spaceRoot: spaceRoot, cands: slices.Clone(cands)}
+	select {
+	case qaImageWorkCh <- job:
+	default:
+		// Queue saturated: drop inflight marker so a later frame can retry cleanly.
+		qaImageCacheMu.Lock()
+		delete(qaImageInflight, key)
+		qaImageCacheMu.Unlock()
+	}
 }
 
 func (a *App) qaInlineImageView(key any, spaceID, rawURL, alt string, pending bool) {
@@ -641,56 +750,85 @@ func (a *App) qaInlineImageView(key any, spaceID, rawURL, alt string, pending bo
 		label = i18n.T("图片")
 	}
 
-	var ent qaImageCacheEntry
-	var resolved bool
-	if !pending {
-		if absPath, ok := a.qaResolveSpaceImage(spaceID, rawURL); ok {
-			if cached, hit := qaImageLookupCached(absPath); hit {
-				ent, resolved = cached, cached.ok
-			} else {
-				a.qaRequestImageAsync(absPath, func() {
-					if a == nil {
-						return
-					}
-					if a.win != nil {
-						a.win.Update(func() { a.modelChanged() })
-					}
-				})
+	var spaceRoot string
+	var cands []string
+	var cacheKey string
+	if !pending && a != nil && a.state != nil {
+		if sp := a.state.Get(spaceID); sp != nil && sp.Root != "" {
+			cands = a.qaSpaceCandidateRels(spaceID, rawURL)
+			if len(cands) > 0 {
+				spaceRoot = sp.Root
+				cacheKey = spaceRoot + "\x00" + strings.Join(cands, "\x00")
 			}
 		}
 	}
 
-	if resolved && ent.bmp != nil && ent.w > 0 && ent.h > 0 {
-		maxW, maxH := float32(280), float32(180)
-		scale := min(float32(1), maxW/float32(ent.w), maxH/float32(ent.h))
-		dw := max(24, float32(ent.w)*scale)
-		dh := max(24, float32(ent.h)*scale)
-		imgBox := ui.Box().Key(key).Style(
-			style.Width(dw),
-			style.Height(dh),
-			style.Radius(8),
-			style.BorderWidth(1),
-			style.BorderColor(style.Palette.Border.Alpha(0.35)),
-			style.Overflow(style.Clip),
-		).Role(ui.RoleImage).Label(label).Tooltip(label)
-		imgBox.Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Image(ent.bmp, r, ui.Contain)
+	renderFallback := func() {
+		pill := ui.Row().Style(
+			style.Padding(1, 6),
+			style.Gap(4),
+			style.Radius(5),
+			style.Align(style.Center),
+			style.Background(style.Palette.Text.Alpha(0.06)),
+			style.BaselineShift(-3),
+		).Role(ui.RoleImage).Label(label).Tooltip(rawURL)
+		pill.Children(func() {
+			ui.Icon(iconImage).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+			ui.Text(label).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
 		})
+	}
+
+	if cacheKey == "" {
+		ui.Box().Key(key).Children(renderFallback)
 		return
 	}
 
-	// Graceful fallback pill for external/loading/unresolved images.
-	pill := ui.Row().Key(key).Style(
-		style.Padding(1, 6),
-		style.Gap(4),
-		style.Radius(5),
-		style.Align(style.Center),
-		style.Background(style.Palette.Text.Alpha(0.06)),
-		style.BaselineShift(-3),
-	).Role(ui.RoleImage).Label(label).Tooltip(rawURL)
-	pill.Children(func() {
-		ui.Icon(iconImage).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
-		ui.Text(label).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
+	notify := func() {
+		if a != nil && a.win != nil {
+			a.win.Update(func() { a.modelChanged() })
+		}
+	}
+
+	ui.Box().Key(key).Children(func() {
+		ui.DynamicOn(func() uint64 {
+			if a != nil {
+				a.watchModel()
+			}
+			return qaImageCacheRev.Load()
+		}, func(uint64) {
+			now := time.Now()
+			ent, hit := qaImageLookupCached(cacheKey)
+			needLoad := !hit
+			if hit {
+				if !ent.ok && now.Sub(ent.checkedAt) >= qaImageFailTTL {
+					needLoad = true
+				} else if ent.ok && now.Sub(ent.checkedAt) >= qaImageRecheckTTL {
+					needLoad = true
+				}
+			}
+			if needLoad {
+				a.qaRequestImageAsync(cacheKey, spaceRoot, cands, notify)
+			}
+			if hit && ent.ok && ent.bmp != nil && ent.w > 0 && ent.h > 0 {
+				maxW, maxH := float32(280), float32(180)
+				scale := min(float32(1), maxW/float32(ent.w), maxH/float32(ent.h))
+				dw := max(24, float32(ent.w)*scale)
+				dh := max(24, float32(ent.h)*scale)
+				imgBox := ui.Box().Key("img").Style(
+					style.Width(dw),
+					style.Height(dh),
+					style.Radius(8),
+					style.BorderWidth(1),
+					style.BorderColor(style.Palette.Border.Alpha(0.35)),
+					style.Overflow(style.Clip),
+				).Role(ui.RoleImage).Label(label).Tooltip(label)
+				imgBox.Draw(func(p *ui.Painter, r ui.Rect) {
+					p.Image(ent.bmp, r, ui.Contain)
+				})
+				return
+			}
+			renderFallback()
+		})
 	})
 }
 

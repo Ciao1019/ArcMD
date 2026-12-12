@@ -36,7 +36,7 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 		case qaRule:
 			ui.Box().Style(style.Height(1), style.Background(separator(t)), style.Padding(7, 0, 7, 0))
 		case qaCodeBlock:
-			ui.Column().Style(style.Opacity(qaFadeAlpha(c.Now(), b.fade.blockBirth))).Children(func() {
+			qaFadeBlock(b.fade, func() {
 				if isQAMermaidLang(b.language) {
 					a.qaMermaidCard(turn, b)
 				} else {
@@ -44,15 +44,15 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 				}
 			})
 		case qaMathBlock:
-			ui.Column().Style(style.Opacity(qaFadeAlpha(c.Now(), b.fade.blockBirth))).Children(func() {
+			qaFadeBlock(b.fade, func() {
 				a.qaMathBlockView(turn, b)
 			})
 		case qaAlert:
-			ui.Column().Style(style.Opacity(qaFadeAlpha(c.Now(), b.fade.blockBirth))).Children(func() {
+			qaFadeBlock(b.fade, func() {
 				a.qaAlertBlockView(spaceID, s, turn, b)
 			})
 		case qaDetails:
-			ui.Column().Style(style.Opacity(qaFadeAlpha(c.Now(), b.fade.blockBirth))).Children(func() {
+			qaFadeBlock(b.fade, func() {
 				a.qaDetailsBlockView(spaceID, s, turn, b)
 			})
 		case qaFootnoteDef:

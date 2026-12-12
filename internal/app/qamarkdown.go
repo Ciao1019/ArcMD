@@ -69,25 +69,43 @@ func (v *qaTurnView) parse(answer string, streaming bool) {
 			}
 		}
 	}
-	v.numbers, v.refs, v.byNum, v.enrichedFor = map[string]int{}, nil, nil, ""
-	for _, ci := range agent.Citations(answer) {
-		key := citeKey(ci)
-		if v.numbers[key] == 0 {
-			n := len(v.refs) + 1
-			v.numbers[key] = n
-			v.refs = append(v.refs, citeRef{
-				n:      n,
-				cite:   ci,
-				title:  vault.Title(ci.Path),
-				folder: docFolderBreadcrumb(ci.Path),
-			})
-		}
-	}
 	tableSeq := 0
 	blocks := qaBuildBlocks(v.doc, parsedSource, 0, 0, 0, "", old, &tableSeq, streaming)
 	nextPart := 1
 	qaAssignCitationParts(blocks, &nextPart)
+	v.numbers, v.refs, v.byNum, v.enrichedFor = map[string]int{}, nil, nil, ""
+	qaCollectRenderedCitations(blocks, v.numbers, &v.refs)
 	v.blocks = blocks
+}
+
+func qaCollectRenderedCitations(blocks []qaBlock, numbers map[string]int, refs *[]citeRef) {
+	recordRuns := func(runs []qaRun) {
+		for _, r := range runs {
+			for _, ci := range r.cites {
+				key := citeKey(ci)
+				if numbers[key] == 0 {
+					n := len(*refs) + 1
+					numbers[key] = n
+					*refs = append(*refs, citeRef{
+						n:      n,
+						cite:   ci,
+						title:  vault.Title(ci.Path),
+						folder: docFolderBreadcrumb(ci.Path),
+					})
+				}
+			}
+		}
+	}
+	for i := range blocks {
+		b := &blocks[i]
+		recordRuns(b.runs)
+		for ci := range b.cells {
+			recordRuns(b.cells[ci].runs)
+		}
+		if len(b.children) > 0 {
+			qaCollectRenderedCitations(b.children, numbers, refs)
+		}
+	}
 }
 
 func qaAssignCitationParts(blocks []qaBlock, nextPart *int) {
@@ -731,33 +749,49 @@ func parseQADetailsOpenTag(htmlText string) (summary, rest string, openAttr, ok 
 	return "", after, openAttr, true
 }
 
-func parseQASummaryTag(s string) (summary, after string, ok bool) {
+// skipLeadingWSAndComments advances past ASCII whitespace and HTML comments so
+// direct-child tag matching (e.g. <summary> directly under <details>) never
+// skips over outer prose or nested <details> blocks.
+func skipLeadingWSAndComments(s string) int {
 	pos := 0
 	for pos < len(s) {
-		rel := indexFoldASCII(s[pos:], "<summary")
-		if rel < 0 {
-			return "", s, false
+		for pos < len(s) && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\n' || s[pos] == '\r') {
+			pos++
 		}
-		start := pos + rel
-		tagEnd := start + len("<summary")
-		if tagEnd < len(s) && !isHTMLTagNameEnd(s[tagEnd]) {
-			pos = tagEnd
+		if strings.HasPrefix(s[pos:], "<!--") {
+			end := strings.Index(s[pos+4:], "-->")
+			if end < 0 {
+				return pos
+			}
+			pos += 4 + end + 3
 			continue
 		}
-		openEnd := strings.IndexByte(s[start:], '>')
-		if openEnd < 0 {
-			return "", s, false
-		}
-		contentStart := start + openEnd + 1
-		closeRel := indexFoldASCII(s[contentStart:], "</summary>")
-		if closeRel < 0 {
-			return "", s, false
-		}
-		summary = strings.TrimSpace(s[contentStart : contentStart+closeRel])
-		after = s[contentStart+closeRel+len("</summary>"):]
-		return summary, after, true
+		break
 	}
-	return "", s, false
+	return pos
+}
+
+func parseQASummaryTag(s string) (summary, after string, ok bool) {
+	start := skipLeadingWSAndComments(s)
+	if !hasPrefixFoldASCII(s[start:], "<summary") {
+		return "", s, false
+	}
+	tagEnd := start + len("<summary")
+	if tagEnd < len(s) && !isHTMLTagNameEnd(s[tagEnd]) {
+		return "", s, false
+	}
+	openEnd := strings.IndexByte(s[start:], '>')
+	if openEnd < 0 {
+		return "", s, false
+	}
+	contentStart := start + openEnd + 1
+	closeRel := indexFoldASCII(s[contentStart:], "</summary>")
+	if closeRel < 0 {
+		return "", s, false
+	}
+	summary = strings.TrimSpace(s[contentStart : contentStart+closeRel])
+	after = s[contentStart+closeRel+len("</summary>"):]
+	return summary, after, true
 }
 
 // scanQADetailsSegment tracks nested <details> / </details> depth across s and

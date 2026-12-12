@@ -362,6 +362,31 @@ func TestQAMarkdownUnicodeAndNestedDetails(t *testing.T) {
 	if !sawInnerDetails {
 		t.Fatalf("expected nested inner details child, got %+v", v2.blocks[0].children)
 	}
+
+	// Outer details without <summary> must NOT steal inner <summary> or drop outer prose.
+	noOuterSum := "<details>外层正文<details><summary>内层标题</summary>内层正文</details>外层结尾</details>"
+	var v3 qaTurnView
+	v3.parse(noOuterSum, false)
+	if len(v3.blocks) != 1 || v3.blocks[0].kind != qaDetails {
+		t.Fatalf("expected 1 outer details block, got %+v", v3.blocks)
+	}
+	if v3.blocks[0].summary != "" {
+		t.Fatalf("outer details stole inner summary: %q", v3.blocks[0].summary)
+	}
+	if !strings.Contains(v3.blocks[0].text, "外层正文") || !strings.Contains(v3.blocks[0].text, "外层结尾") {
+		t.Fatalf("outer prose lost: %q", v3.blocks[0].text)
+	}
+}
+
+func TestQAMarkdownCitationsExcludeCodeAndMath(t *testing.T) {
+	src := "示例 `code [fake1.md#L1]` 与公式 $[fake2.md#L2]$。\n\n" +
+		"```md\n[fake3.md#L3]\n```\n\n" +
+		"真实引用见 [real.md#L4]。"
+	var v qaTurnView
+	v.parse(src, false)
+	if len(v.refs) != 1 || v.refs[0].cite.Path != "real.md" || v.refs[0].n != 1 {
+		t.Fatalf("expected only real.md#L4 as citation #1, got %+v", v.refs)
+	}
 }
 
 func TestQAMarkdownRelativePrioritySpaceIsolationAndSymlinkEscape(t *testing.T) {
