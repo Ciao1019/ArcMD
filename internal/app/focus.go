@@ -86,6 +86,34 @@ func (a *App) toggleSidebar() {
 	}
 }
 
+// sidebarAutoPeekEnabled reports whether moving the pointer to the window's
+// left edge reveals the floating sidebar while the sidebar is folded.
+func (a *App) sidebarAutoPeekEnabled() bool {
+	return a.prefs == nil || !a.prefs.NoSidebarAutoPeek
+}
+
+// setSidebarAutoPeek enables or disables left-edge hover auto-peek for the
+// folded sidebar, immediately dismissing any active floating peek when off.
+func (a *App) setSidebarAutoPeek(on bool) {
+	if a.prefs == nil {
+		return
+	}
+	next := !on
+	if a.prefs.NoSidebarAutoPeek == next && (!next || !a.peek) {
+		return
+	}
+	a.prefs.NoSidebarAutoPeek = next
+	if next {
+		a.peek = false
+		a.peekLeave = time.Time{}
+	}
+	a.savePrefs()
+}
+
+func (a *App) toggleSidebarAutoPeek() {
+	a.setSidebarAutoPeek(!a.sidebarAutoPeekEnabled())
+}
+
 // focusActiveDocument returns keyboard focus to whichever document surface is
 // active. When its host is about to remount, defer database focus to the new root.
 func (a *App) focusActiveDocument(remounting bool) {

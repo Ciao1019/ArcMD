@@ -320,6 +320,11 @@ func (a *App) actions() []action {
 	if a.prefs != nil && a.prefs.SidebarWidth != 0 {
 		cmd(i18n.T("侧边栏：恢复默认宽度"), "", a.resetSidebarWidth)
 	}
+	sidebarAutoPeek := i18n.T("关闭侧边栏自动弹出")
+	if !a.sidebarAutoPeekEnabled() {
+		sidebarAutoPeek = i18n.T("开启侧边栏自动弹出")
+	}
+	cmd(sidebarAutoPeek, "", a.toggleSidebarAutoPeek)
 	cmd(i18n.T("资料库"), a.keyLabel("library"), a.toggleLibrary)
 	cmd(i18n.T("所有空间"), a.keyLabel("overview"), a.toggleOverview)
 	if active != nil && !active.IsExternal() {
@@ -731,7 +736,12 @@ func (a *App) actions() []action {
 				cmd(i18n.T("打印…"), "", a.printDoc)
 			}
 		}
-		cmd(i18n.T("重命名文档"), "", func() { a.renameIn(sp, rel) })
+		cmd(i18n.T("重命名文档"), "", func() {
+			if a.focus || a.library.open || (a.folded() && !a.sidebarAutoPeekEnabled()) {
+				a.revealSidebar()
+			}
+			a.renameIn(sp, rel)
+		})
 		cmd(i18n.T("复制当前文档"), "", func() { a.copyEntries(sp, []string{rel}) })
 		if !sp.IsExternal() {
 			cmd(i18n.T("创建当前文档副本"), "", func() { a.duplicateEntry(sp, rel) })

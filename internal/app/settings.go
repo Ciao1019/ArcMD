@@ -780,14 +780,29 @@ func (a *App) settingsGeneral(pal settingsLook) {
 	a.compactHeightRow(pal, "image-max-h", i18n.T("图片最大高度"), i18n.T("超出高度时折叠并支持块内滚动，可随时展开完整图片。"),
 		[]float32{0, 320, 480, 640}, &a.prefs.ImageMaxHeight, &a.imageMaxHBuf, &a.imageMaxHSynced)
 
-	if runtime.GOOS != "darwin" {
-		a.settingsTray(pal)
-	}
+	a.settingsWindow(pal)
 	a.settingsUpdates(pal)
 }
 
-func (a *App) settingsTray(pal settingsLook) {
-	settingsSection(pal, i18n.T("窗口与托盘"), "")
+func (a *App) settingsWindow(pal settingsLook) {
+	title := i18n.T("窗口")
+	if runtime.GOOS != "darwin" {
+		title = i18n.T("窗口与托盘")
+	}
+	settingsSection(pal, title, "")
+	autoPeek := a.sidebarAutoPeekEnabled()
+	settingsToggleRow(
+		pal,
+		"sidebar-auto-peek",
+		i18n.T("侧边栏收起时自动弹出"),
+		fmt.Sprintf(i18n.T("指针移至窗口左边缘时浮出侧边栏；关闭后仅通过 %s 或工具栏按钮手动展开。"), a.keyLabel("sidebar")),
+		&autoPeek,
+		func() { a.setSidebarAutoPeek(autoPeek) },
+	)
+	if runtime.GOOS == "darwin" {
+		return
+	}
+	settingsDivider(pal)
 	showTray := !a.prefs.HideTrayIcon
 	settingsToggleRow(pal, "show-tray-icon", i18n.T("显示系统托盘图标"), i18n.T("在系统托盘常驻图标，方便快速唤出主窗口并保持本地服务在线。"), &showTray, func() {
 		a.prefs.HideTrayIcon = !showTray
