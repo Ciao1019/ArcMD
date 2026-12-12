@@ -9,8 +9,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/mdz"
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 )
 
 const (
@@ -27,6 +29,10 @@ type readingPosition struct {
 	Page          int     `json:"page,omitempty"`
 	PageFrac      float32 `json:"pageFrac,omitempty"`
 	MDZPage       string  `json:"mdzPage,omitempty"`
+	Zoom          float32 `json:"zoom,omitempty"`
+	FitMode       uint8   `json:"fitMode,omitempty"`
+	PanX          float32 `json:"panX,omitempty"`
+	PanY          float32 `json:"panY,omitempty"`
 	UpdatedAt     int64   `json:"updatedAt,omitempty"`
 }
 
@@ -46,25 +52,50 @@ func sameReadingPosition(a, b readingPosition) bool {
 		a.Chapter == b.Chapter &&
 		a.Page == b.Page &&
 		a.MDZPage == b.MDZPage &&
+		a.FitMode == b.FitMode &&
 		math.Abs(float64(a.ScrollY-b.ScrollY)) < 0.5 &&
 		math.Abs(float64(a.SourceScrollY-b.SourceScrollY)) < 0.5 &&
-		math.Abs(float64(a.PageFrac-b.PageFrac)) < 0.002
+		math.Abs(float64(a.PageFrac-b.PageFrac)) < 0.002 &&
+		math.Abs(float64(a.Zoom-b.Zoom)) < 0.002 &&
+		math.Abs(float64(a.PanX-b.PanX)) < 0.5 &&
+		math.Abs(float64(a.PanY-b.PanY)) < 0.5
+}
+
+func normalizedRememberedDocZoom(z float32) float32 {
+	if z <= 0 {
+		return 0
+	}
+	norm := prefs.NormalizePageZoom(z)
+	if math.Abs(float64(norm-prefs.DefaultPageZoom)) < 0.002 {
+		return 0
+	}
+	return norm
 }
 
 func captureReadingPosition(d *document) (pos readingPosition, isDefault bool, ok bool) {
-	if d == nil || d.space == nil || d.rel == "" || d.loadErr != nil || d.closed.Load() || d.isWhiteboard() || d.isDatabase() {
+	if d == nil || d.space == nil || d.rel == "" || d.loadErr != nil || d.closed.Load() || d.isDatabase() {
 		return readingPosition{}, false, false
 	}
+	if d.isWhiteboard() {
+		panX, panY, zoom, custom := d.board.Viewport()
+		if !custom {
+			return readingPosition{Kind: "board"}, true, true
+		}
+		pos = readingPosition{Kind: "board", Zoom: zoom, PanX: panX, PanY: panY}
+		return pos, false, true
+	}
+	docZoom := normalizedRememberedDocZoom(d.rememberedZoom)
 	if d.isBook() {
 		ch, y := d.book.Position()
-		pos = readingPosition{Kind: "book", Chapter: ch, ScrollY: y}
-		isDefault = ch == 0 && y < 1
+		pos = readingPosition{Kind: "book", Chapter: ch, ScrollY: y, Zoom: docZoom}
+		isDefault = ch == 0 && y < 1 && docZoom == 0
 		return pos, isDefault, true
 	}
 	if d.isPDF() {
 		page, frac := d.pdf.Position()
-		pos = readingPosition{Kind: "pdf", Page: page, PageFrac: frac}
-		isDefault = page == 0 && frac < 0.002
+		zoom, fitMode := d.pdf.ViewState()
+		pos = readingPosition{Kind: "pdf", Page: page, PageFrac: frac, Zoom: zoom, FitMode: uint8(fitMode)}
+		isDefault = page == 0 && frac < 0.002 && fitMode == editor.PDFFitWidth && math.Abs(float64(zoom-1.0)) < 0.002
 		return pos, isDefault, true
 	}
 	if d.isMDZ() {
@@ -76,17 +107,17 @@ func captureReadingPosition(d *document) (pos readingPosition, isDefault bool, o
 		if ed := d.mdz.editors[cur]; ed != nil {
 			y = max(0, ed.Scroll.Y())
 		}
-		pos = readingPosition{Kind: "mdz", MDZPage: cur, ScrollY: y}
-		isDefault = (cur == "" || cur == d.mdz.archive.EntryPoint()) && y < 1
+		pos = readingPosition{Kind: "mdz", MDZPage: cur, ScrollY: y, Zoom: docZoom}
+		isDefault = (cur == "" || cur == d.mdz.archive.EntryPoint()) && y < 1 && docZoom == 0
 		return pos, isDefault, true
 	}
-	pos = readingPosition{Kind: "doc"}
+	pos = readingPosition{Kind: "doc", Zoom: docZoom}
 	if d.source {
 		pos.SourceScrollY = max(0, d.previewScroll.Y())
 	} else if d.ed != nil {
 		pos.ScrollY = max(0, d.ed.Scroll.Y())
 	}
-	isDefault = pos.ScrollY < 1 && pos.SourceScrollY < 1
+	isDefault = pos.ScrollY < 1 && pos.SourceScrollY < 1 && docZoom == 0
 	return pos, isDefault, true
 }
 
@@ -109,7 +140,7 @@ func (a *App) rememberReadingPositionNoSave(d *document) {
 		} else {
 			pos.SourceScrollY = old.SourceScrollY
 		}
-		isDefault = pos.ScrollY < 1 && pos.SourceScrollY < 1
+		isDefault = pos.ScrollY < 1 && pos.SourceScrollY < 1 && pos.Zoom == 0
 	}
 	if isDefault {
 		if exists {
@@ -143,14 +174,24 @@ func (a *App) restoreReadingPosition(d *document) {
 	if !ok {
 		return
 	}
+	if d.isWhiteboard() {
+		if pos.Kind == "board" && pos.Zoom > 0 {
+			d.board.RestoreViewport(pos.PanX, pos.PanY, pos.Zoom)
+		}
+		return
+	}
 	if d.isBook() {
 		if pos.Kind == "book" {
 			d.book.RestorePosition(pos.Chapter, pos.ScrollY)
+			a.restoreDocPageZoom(d, pos.Zoom)
 		}
 		return
 	}
 	if d.isPDF() {
 		if pos.Kind == "pdf" {
+			if pos.Zoom > 0 || pos.FitMode != 0 {
+				d.pdf.RestoreViewState(pos.Zoom, editor.PDFFitMode(pos.FitMode))
+			}
 			d.pdf.RestorePosition(pos.Page, pos.PageFrac)
 		}
 		return
@@ -167,6 +208,7 @@ func (a *App) restoreReadingPosition(d *document) {
 					ed.Scroll.SetY(pos.ScrollY)
 				}
 			}
+			a.restoreDocPageZoom(d, pos.Zoom)
 		}
 		return
 	}
@@ -177,6 +219,34 @@ func (a *App) restoreReadingPosition(d *document) {
 			}
 		} else if pos.ScrollY > 0 && d.ed != nil {
 			d.ed.Scroll.SetY(pos.ScrollY)
+		}
+		a.restoreDocPageZoom(d, pos.Zoom)
+	}
+}
+
+func (a *App) restoreDocPageZoom(d *document, zoom float32) {
+	if a == nil || d == nil {
+		return
+	}
+	norm := normalizedRememberedDocZoom(zoom)
+	if norm == 0 {
+		return
+	}
+	d.rememberedZoom = norm
+	a.applyRememberedPageZoom(norm)
+}
+
+func (a *App) syncActiveDocRememberedZoom(d *document) {
+	if a == nil || d == nil || d.isPDF() || d.isWhiteboard() || d.isDatabase() {
+		return
+	}
+	if d.rememberedZoom > 0 {
+		a.applyRememberedPageZoom(d.rememberedZoom)
+		return
+	}
+	if d.space != nil && d.rel != "" {
+		if pos, ok := a.readingPos[place{d.space.ID, d.rel}]; ok && pos.Zoom > 0 {
+			a.restoreDocPageZoom(d, pos.Zoom)
 		}
 	}
 }

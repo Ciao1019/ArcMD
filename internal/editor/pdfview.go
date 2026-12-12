@@ -343,6 +343,36 @@ func (v *PDFViewer) StepPage(delta int) {
 	}
 }
 
+// ViewState returns the active zoom factor and fit mode for persistence.
+func (v *PDFViewer) ViewState() (zoom float32, fitMode PDFFitMode) {
+	if v == nil {
+		return 1.0, PDFFitWidth
+	}
+	z := v.Zoom
+	if z < 0.25 || z > 4.0 {
+		z = 1.0
+	}
+	return z, v.FitMode
+}
+
+// RestoreViewState restores a previously saved zoom factor and fit mode without
+// clobbering any pending page/fraction jump.
+func (v *PDFViewer) RestoreViewState(zoom float32, fitMode PDFFitMode) {
+	if v == nil {
+		return
+	}
+	if fitMode > PDFFreeZoom {
+		fitMode = PDFFitWidth
+	}
+	if zoom >= 0.25 && zoom <= 4.0 {
+		v.Zoom = zoom
+	} else {
+		v.Zoom = 1.0
+	}
+	v.FitMode = fitMode
+	v.changed()
+}
+
 // SetZoom updates zoom clamped to [0.25, 4.0] and switches to free zoom mode.
 func (v *PDFViewer) SetZoom(z float32) {
 	if v == nil {

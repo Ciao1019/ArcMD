@@ -44,8 +44,8 @@ func (a *App) overlayBlocksZoom() bool {
 	return a.modalBlocksSidebarKeys() || a.gitChanges.open || a.mergeUI.open || a.dbPeek.open
 }
 
-func (a *App) setPageZoom(zoom float32) {
-	if a.prefs == nil {
+func (a *App) applyRememberedPageZoom(zoom float32) {
+	if a == nil || a.prefs == nil {
 		return
 	}
 	next := prefs.NormalizePageZoom(zoom)
@@ -57,7 +57,30 @@ func (a *App) setPageZoom(zoom float32) {
 	} else {
 		a.prefs.PageZoom = next
 	}
-	a.savePrefs()
+	a.modelChanged()
+}
+
+func (a *App) setPageZoom(zoom float32) {
+	if a.prefs == nil {
+		return
+	}
+	next := prefs.NormalizePageZoom(zoom)
+	changed := next != a.prefs.Zoom()
+	if changed {
+		if next == prefs.DefaultPageZoom {
+			a.prefs.PageZoom = 0
+		} else {
+			a.prefs.PageZoom = next
+		}
+		a.savePrefs()
+	}
+	if a.doc != nil && a.canZoomPage(a.doc) {
+		docNext := normalizedRememberedDocZoom(next)
+		if math.Abs(float64(a.doc.rememberedZoom-docNext)) >= 0.002 {
+			a.doc.rememberedZoom = docNext
+			a.rememberReadingPosition(a.doc)
+		}
+	}
 }
 
 func (a *App) stepPageZoom(delta int) {

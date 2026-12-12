@@ -327,6 +327,39 @@ func (b *Board) PreserveViewport(from *Board) {
 	b.PanY = from.PanY
 	b.Zoom = from.Zoom
 	b.fitted = from.fitted
+	b.userViewport = from.userViewport
+	b.pendingFit = from.pendingFit
+}
+
+// Viewport returns the board's pan offset, zoom level, and whether the user
+// explicitly moved or zoomed the viewport away from automatic fit-to-content.
+func (b *Board) Viewport() (panX, panY, zoom float32, custom bool) {
+	if b == nil {
+		return 0, 0, 1.0, false
+	}
+	z := b.Zoom
+	if z < 0.1 || z > 8.0 {
+		z = 1.0
+	}
+	return b.PanX, b.PanY, z, b.userViewport
+}
+
+// RestoreViewport restores a persisted pan offset and zoom level, preventing
+// the initial layout pass from overwriting it with automatic fit-to-content.
+func (b *Board) RestoreViewport(panX, panY, zoom float32) {
+	if b == nil {
+		return
+	}
+	if zoom < 0.1 || zoom > 8.0 {
+		return
+	}
+	b.PanX = panX
+	b.PanY = panY
+	b.Zoom = zoom
+	b.fitted = true
+	b.userViewport = true
+	b.pendingFit = false
+	b.bump(false)
 }
 
 // RewriteWikiLinks updates [[from]] links across elements, recording an undo step.

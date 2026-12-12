@@ -1393,8 +1393,12 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 		if !resident.dirty() && resident.diskText != text {
 			replacement := a.openDoc(sp, rel, text, resident.source)
 			if resident.isPDF() && replacement.isPDF() {
+				zoom, fit := resident.pdf.ViewState()
 				page, frac := resident.pdf.Position()
+				replacement.pdf.RestoreViewState(zoom, fit)
 				replacement.pdf.RestorePosition(page, frac)
+			} else if resident.isWhiteboard() && replacement.isWhiteboard() {
+				replacement.board.PreserveViewport(resident.board)
 			} else if resident.isBook() && replacement.isBook() {
 				ch, sy := resident.book.Position()
 				replacement.book.RestorePosition(ch, sy)
@@ -1416,10 +1420,13 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 			resident = replacement
 		}
 		a.doc = resident
+		a.syncActiveDocRememberedZoom(a.doc)
 	} else if kept := a.keptDoc(sp, rel, text); kept != nil {
 		a.doc = kept // a pinned document kept open, as it was left
+		a.syncActiveDocRememberedZoom(a.doc)
 	} else if cached != nil && cached.rel == rel && cached.diskText == text {
 		a.doc = cached
+		a.syncActiveDocRememberedZoom(a.doc)
 	} else {
 		preferSource := cached != nil && cached.rel == rel && cached.source
 		a.doc = a.openDoc(sp, rel, text, preferSource)
@@ -1589,8 +1596,12 @@ func (a *App) reload() {
 	}
 	next := a.openDoc(a.doc.space, rel, text, source)
 	if a.doc.isPDF() && next.isPDF() {
+		zoom, fit := a.doc.pdf.ViewState()
 		page, frac := a.doc.pdf.Position()
+		next.pdf.RestoreViewState(zoom, fit)
 		next.pdf.RestorePosition(page, frac)
+	} else if a.doc.isWhiteboard() && next.isWhiteboard() {
+		next.board.PreserveViewport(a.doc.board)
 	} else if a.doc.isBook() && next.isBook() {
 		ch, sy := a.doc.book.Position()
 		next.book.RestorePosition(ch, sy)
