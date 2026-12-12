@@ -1269,6 +1269,17 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 					d.sourceFind.open = false
 					return true
 				}
+				if delta := a.sourceMoveLineDelta(k); delta != 0 {
+					start, end := ta.TextSelection()
+					if editStart, editEnd, rep, newStart, newEnd, ok := applySourceMoveLines(k.Text(), start, end, delta); ok {
+						ta.ReplaceText(editStart, editEnd, rep)
+						d.preview = draft.Peek()
+						d.noteSourceText()
+						ta.SetTextSelection(newStart, newEnd)
+						a.modelChanged()
+					}
+					return true
+				}
 				return false
 			})
 
@@ -1532,6 +1543,68 @@ func applySourceIndent(text string, start, end int, indent bool) (editStart, edi
 	newStart = max(lineStart, start+firstDelta)
 	newEnd = max(newStart, end+totalDelta)
 	return lineStart, lineEnd, rep, newStart, newEnd, true
+}
+
+func (a *App) sourceMoveLineDelta(k ui.TextKey) int {
+	got := editor.Combo{Mods: k.Mods, Key: k.Key}
+	for _, c := range a.combos("move-line-up") {
+		if c == got {
+			return -1
+		}
+	}
+	for _, c := range a.combos("move-line-down") {
+		if c == got {
+			return 1
+		}
+	}
+	return 0
+}
+
+func applySourceMoveLines(text string, start, end, delta int) (editStart, editEnd int, rep string, newStart, newEnd int, ok bool) {
+	if delta == 0 {
+		return 0, 0, "", start, end, false
+	}
+	runes := []rune(text)
+	n := len(runes)
+	start = max(0, min(start, n))
+	end = max(0, min(end, n))
+	if start > end {
+		start, end = end, start
+	}
+	lineStart := start
+	for lineStart > 0 && runes[lineStart-1] != '\n' {
+		lineStart--
+	}
+	endAnchor := end
+	if endAnchor > start && endAnchor > 0 && runes[endAnchor-1] == '\n' {
+		endAnchor--
+	}
+	lineEnd := endAnchor
+	for lineEnd < n && runes[lineEnd] != '\n' {
+		lineEnd++
+	}
+	if delta < 0 {
+		if lineStart == 0 {
+			return 0, 0, "", start, end, false
+		}
+		prevStart := lineStart - 1
+		for prevStart > 0 && runes[prevStart-1] != '\n' {
+			prevStart--
+		}
+		shift := -(lineStart - prevStart)
+		rep = string(runes[lineStart:lineEnd]) + "\n" + string(runes[prevStart:lineStart-1])
+		return prevStart, lineEnd, rep, start + shift, end + shift, true
+	}
+	if lineEnd >= n {
+		return 0, 0, "", start, end, false
+	}
+	nextEnd := lineEnd + 1
+	for nextEnd < n && runes[nextEnd] != '\n' {
+		nextEnd++
+	}
+	shift := nextEnd - lineEnd
+	rep = string(runes[lineEnd+1:nextEnd]) + "\n" + string(runes[lineStart:lineEnd])
+	return lineStart, nextEnd, rep, start + shift, min(n, end+shift), true
 }
 
 func lineColAtRune(text string, runeOff int) (line, col int) {
