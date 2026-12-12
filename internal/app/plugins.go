@@ -1381,6 +1381,25 @@ func (a *App) savePluginSettings() bool {
 	}
 	if ss.pluginID == cloudSyncPluginID {
 		if connection := cloudConnectionOf(ss.values); connection != ss.cloudConnection {
+			wasSelfHosted := ss.cloudConnection.provider == "selfhosted"
+			isSelfHosted := connection.provider == "selfhosted"
+			if wasSelfHosted != isSelfHosted {
+				a.swapCloudSpaces(isSelfHosted)
+			} else if isSelfHosted {
+				// Never expose the previous account's password or remote folders
+				// to a new endpoint, even if deleting the credential fails.
+				if !a.clearStoredPluginSecret("selfHostedPassword") {
+					return false
+				}
+				delete(ss.values, "spaceBindings")
+			}
+			if wasSelfHosted || isSelfHosted {
+				// A queued save or merge belongs to the previous account.
+				a.pluginsUI.saveSyncArm = false
+				a.pluginsUI.saveSyncDue = time.Time{}
+				a.pluginsUI.lastAutoSync = time.Time{}
+				a.pluginRunState(ss.pluginID).pendingSync = false
+			}
 			ss.cloudConnection = connection
 			a.invalidateCloudDiscovery()
 		}
@@ -1408,6 +1427,10 @@ func (a *App) savePluginSecret(fieldID string) bool {
 	val := strings.TrimSpace(*ptr)
 	if val == "" {
 		return true
+	}
+	// Commit an edited identity before storing a password entered with it.
+	if ss.pluginID == cloudSyncPluginID && fieldID == "selfHostedPassword" && !a.savePluginSettings() {
+		return false
 	}
 	sk, err := plugin.SecretKey(ss.pluginID, fieldID)
 	if err != nil {
@@ -1446,23 +1469,33 @@ func (a *App) persistPluginSettings() bool {
 	return a.savePendingPluginSecrets() && a.savePluginSettings()
 }
 
-func (a *App) removePluginSecret(fieldID string) {
+func (a *App) clearStoredPluginSecret(fieldID string) bool {
 	ss := &a.pluginsUI.settings
 	sk, err := plugin.SecretKey(ss.pluginID, fieldID)
 	if err != nil {
-		return
+		return false
 	}
-	if a.qa.secrets != nil {
-		if err := a.qa.secrets.Delete(sk); err != nil {
-			ss.err = err.Error()
-			return
-		}
+	if a.qa.secrets == nil {
+		ss.err = "secret store unavailable"
+		return false
 	}
-	if ss.pluginID == cloudSyncPluginID {
-		a.invalidateCloudDiscovery()
+	if err := a.qa.secrets.Delete(sk); err != nil {
+		ss.err = err.Error()
+		return false
 	}
 	delete(ss.secretSaved, fieldID)
 	delete(ss.secretSuffix, fieldID)
+	return true
+}
+
+func (a *App) removePluginSecret(fieldID string) {
+	if !a.clearStoredPluginSecret(fieldID) {
+		return
+	}
+	ss := &a.pluginsUI.settings
+	if ss.pluginID == cloudSyncPluginID {
+		a.invalidateCloudDiscovery()
+	}
 	if ptr := ss.secretBufs[fieldID]; ptr != nil {
 		*ptr = ""
 	}
@@ -1821,6 +1854,10 @@ func (a *App) pluginSettingRow(f plugin.SettingField) {
 			})
 			ui.Row().Style(style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
 				a.textInput(ptr).Placeholder(i18n.T(f.Placeholder)).Style(style.Grow(1), style.MinWidth(0)).Label(label).OnChange(func() { a.savePluginSettings() })
+				if ss.pluginID == cloudSyncPluginID && f.ID == "selfHostedDomain" {
+					ui.Link(i18n.T("部署指南"), "https://github.com/Ciao1019/arcmd-plugins/blob/main/plugins/cloud-sync/SELF_HOSTED.md").
+						Key("self-hosted-guide").Style(style.FontSize(12), style.NoWrap(true), style.NoShrink(true))
+				}
 				if len(f.Presets) > 0 {
 					ui.MenuButton(i18n.T("常用服务"), func(m *ui.Menu) {
 						for _, pre := range f.Presets {
@@ -2367,20 +2404,24 @@ func (a *App) cloudSyncConfigured(vals map[string]any) bool {
 		if strings.TrimSpace(ep) == "" || strings.TrimSpace(bk) == "" || strings.TrimSpace(ak) == "" {
 			return false
 		}
-		if a.qa.secrets == nil {
-			return false
-		}
-		sk, err := plugin.SecretKey(cloudSyncPluginID, "s3SecretKey")
-		if err != nil {
-			return false
-		}
-		raw, err := a.qa.secrets.Get(sk)
-		return err == nil && len(raw) > 0
+		return a.cloudSecretSaved("s3SecretKey")
+	case "selfhosted":
+		conn := cloudConnectionOf(vals)
+		return conn.endpoint != "" && conn.user != "" && a.cloudSecretSaved("selfHostedPassword")
 	case "webdav":
 		u, _ := vals["webdavURL"].(string)
 		return strings.TrimSpace(u) != ""
 	}
 	return false
+}
+
+func (a *App) cloudSecretSaved(field string) bool {
+	sk, err := plugin.SecretKey(cloudSyncPluginID, field)
+	if err != nil || a.qa.secrets == nil {
+		return false
+	}
+	raw, err := a.qa.secrets.Get(sk)
+	return err == nil && len(raw) > 0
 }
 
 // Only changes to the active remote connection invalidate a discovered list.
@@ -2392,6 +2433,11 @@ type cloudConnectionSettings struct {
 func cloudConnectionOf(vals map[string]any) cloudConnectionSettings {
 	text := func(key string) string { v, _ := vals[key].(string); return v }
 	conn := cloudConnectionSettings{provider: text("provider")}
+	if conn.provider == "selfhosted" {
+		conn.endpoint = strings.ToLower(strings.TrimSpace(text("selfHostedDomain")))
+		conn.user = strings.TrimSpace(text("selfHostedUsername"))
+		return conn
+	}
 	conn.insecure, _ = vals["allowInsecureHTTP"].(bool)
 	if conn.provider == "webdav" {
 		conn.endpoint, conn.user, conn.root = text("webdavURL"), text("webdavUsername"), text("webdavRoot")
@@ -2629,6 +2675,31 @@ func setPluginSpaceBinding(vals map[string]any, spaceID, remoteFolder, remoteID 
 	vals["spaceBindings"] = encoded
 }
 
+// The plugin consumes only the active spaces and spaceBindings. Keep the
+// self-hosted selection separate so its initial opt-in never expands an
+// existing S3 or WebDAV selection. An explicitly empty selection is sticky.
+func (a *App) swapCloudSpaces(selfHosted bool) {
+	ss := &a.pluginsUI.settings
+	inactive, seen := ss.values["inactiveCloudSpaces"].(map[string]any)
+	ss.values["inactiveCloudSpaces"] = map[string]any{
+		"spaces": ss.values["spaces"], "spaceBindings": ss.values["spaceBindings"],
+	}
+	ss.values["spaceBindings"] = inactive["spaceBindings"]
+	selected := stringSliceValue(inactive["spaces"])
+	var ids []string
+	for _, sp := range a.state.Spaces {
+		if sp.IsExternal() {
+			continue
+		}
+		on := (selfHosted && !seen) || slices.Contains(selected, sp.ID)
+		ss.spaceBufs[sp.ID] = &on
+		if on {
+			ids = append(ids, sp.ID)
+		}
+	}
+	ss.values["spaces"] = ids
+}
+
 func (a *App) forgetCloudSyncSpace(spaceID string) (bool, error) {
 	if spaceID == "" || a.pluginsUI.cfg == nil {
 		return false, nil
@@ -2642,15 +2713,8 @@ func (a *App) forgetCloudSyncSpace(spaceID string) (bool, error) {
 		a.notify("清除云同步关联失败。%v", err)
 		return false, err
 	}
-	changed := false
-	ids := stringSliceValue(vals["spaces"])
-	if slices.Contains(ids, spaceID) {
-		vals["spaces"] = slices.DeleteFunc(ids, func(id string) bool { return id == spaceID })
-		changed = true
-	}
-	bindings := pluginSpaceBindingsMap(vals)
-	if _, ok := bindings[spaceID]; ok {
-		setPluginSpaceBinding(vals, spaceID, "", "")
+	changed := forgetCloudSelection(vals, spaceID)
+	if inactive, ok := vals["inactiveCloudSpaces"].(map[string]any); ok && forgetCloudSelection(inactive, spaceID) {
 		changed = true
 	}
 	if !changed {
@@ -2666,6 +2730,9 @@ func (a *App) forgetCloudSyncSpace(spaceID string) (bool, error) {
 	if a.pluginsUI.settings.open && a.pluginsUI.settings.pluginID == cloudSyncPluginID {
 		delete(a.pluginsUI.settings.spaceBufs, spaceID)
 		a.pluginsUI.settings.values["spaces"] = vals["spaces"]
+		if inactive, ok := vals["inactiveCloudSpaces"]; ok {
+			a.pluginsUI.settings.values["inactiveCloudSpaces"] = inactive
+		}
 		if v, ok := vals["spaceBindings"]; ok {
 			a.pluginsUI.settings.values["spaceBindings"] = v
 		} else {
@@ -2674,6 +2741,21 @@ func (a *App) forgetCloudSyncSpace(spaceID string) (bool, error) {
 		a.pluginsUI.settings.spacesViewDirty = true
 	}
 	return true, nil
+}
+
+func forgetCloudSelection(vals map[string]any, spaceID string) bool {
+	changed := false
+	ids := stringSliceValue(vals["spaces"])
+	if slices.Contains(ids, spaceID) {
+		vals["spaces"] = slices.DeleteFunc(ids, func(id string) bool { return id == spaceID })
+		changed = true
+	}
+	bindings := pluginSpaceBindingsMap(vals)
+	if _, ok := bindings[spaceID]; ok {
+		setPluginSpaceBinding(vals, spaceID, "", "")
+		changed = true
+	}
+	return changed
 }
 
 func (a *App) ensureSpacesViewCache() {

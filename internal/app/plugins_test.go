@@ -56,7 +56,7 @@ const testCloudSyncManifestJSON = `{
       {"id": "status", "title": "云端同步", "icon": "☁"}
     ],
     "settings": [
-      {"id": "provider", "title": "同步方式", "group": "连接设置", "type": "segmented", "default": "s3", "options": [{"value": "s3", "label": "S3 对象存储"}, {"value": "webdav", "label": "WebDAV"}]},
+      {"id": "provider", "title": "同步方式", "group": "连接设置", "type": "segmented", "default": "s3", "options": [{"value": "s3", "label": "S3 对象存储"}, {"value": "webdav", "label": "WebDAV"}, {"value": "selfhosted", "label": "自托管"}]},
       {"id": "s3Endpoint", "title": "Endpoint", "description": "S3 兼容服务地址", "group": "连接设置", "type": "string", "placeholder": "https://...r2.cloudflarestorage.com", "when": {"field": "provider", "equals": "s3"}, "presets": [{"name": "Cloudflare R2", "values": {"s3Endpoint": "https://<accountid>.r2.cloudflarestorage.com", "s3Region": "auto", "s3PathStyle": false}}, {"name": "AWS S3", "values": {"s3Endpoint": "https://s3.us-east-1.amazonaws.com", "s3Region": "us-east-1", "s3PathStyle": false}}]},
       {"id": "s3Region", "title": "Region", "group": "连接设置", "type": "string", "default": "auto", "when": {"field": "provider", "equals": "s3"}},
       {"id": "s3Bucket", "title": "Bucket", "group": "连接设置", "type": "string", "when": {"field": "provider", "equals": "s3"}},
@@ -68,6 +68,9 @@ const testCloudSyncManifestJSON = `{
       {"id": "webdavUsername", "title": "用户名", "group": "连接设置", "type": "string", "when": {"field": "provider", "equals": "webdav"}},
       {"id": "webdavPassword", "title": "密码 / 应用密码", "description": "坚果云请在网页端生成应用专用密码；保存在本机凭据目录", "group": "连接设置", "type": "secret", "when": {"field": "provider", "equals": "webdav"}},
       {"id": "webdavRoot", "title": "远端目录", "group": "连接设置", "type": "string", "default": "ArcMD", "when": {"field": "provider", "equals": "webdav"}},
+      {"id": "selfHostedDomain", "title": "域名", "description": "仅填域名，可带端口，省略 https:// 和路径。", "group": "连接设置", "type": "string", "placeholder": "sync.example.com", "when": {"field": "provider", "equals": "selfhosted"}},
+      {"id": "selfHostedUsername", "title": "账号", "group": "连接设置", "type": "string", "when": {"field": "provider", "equals": "selfhosted"}},
+      {"id": "selfHostedPassword", "title": "密码", "group": "连接设置", "type": "secret", "when": {"field": "provider", "equals": "selfhosted"}},
       {"id": "spaces", "title": "选择要同步的空间", "description": "每个勾选的空间会同步到远端前缀下各自名称的目录，跳过本地版本历史快照。", "group": "同步空间", "type": "spaces"},
       {"id": "autoSync", "title": "定时自动同步", "description": "每隔一段时间在后台自动双向增量同步。", "group": "自动同步", "type": "bool", "default": false},
       {"id": "intervalMinutes", "title": "同步间隔", "group": "自动同步", "type": "segmented", "default": "15", "options": [{"value": "5", "label": "5 分钟"}, {"value": "15", "label": "15 分钟"}, {"value": "30", "label": "30 分钟"}, {"value": "60", "label": "60 分钟"}], "when": {"field": "autoSync", "equals": true}},
@@ -758,6 +761,113 @@ func TestPluginInstallPermissionAndSettings(t *testing.T) {
 	}
 }
 
+func TestCloudSyncSelfHostedSpaceSelection(t *testing.T) {
+	a, tt := newTestApp(t)
+	first := a.state.ActiveSpace().ID
+	second := addSpace(t, a, "Other", nil)
+	a.state.EnsureExternal("External", t.TempDir())
+	installCloudSyncViaUI(t, a, tt)
+	ss := &a.pluginsUI.settings
+	p := a.findInstalledPlugin(cloudSyncPluginID)
+	*ss.spaceBufs[first] = true
+	setPluginSpaceBinding(ss.values, first, "Original", "id1")
+	if !a.savePluginSettings() {
+		t.Fatal(ss.err)
+	}
+	check := func(provider, folder string, ids ...string) {
+		t.Helper()
+		if err := tt.Click(provider); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
+		cfg := a.pluginConfig(p)
+		if got := stringSliceValue(cfg["spaces"]); !slices.Equal(got, ids) {
+			t.Fatalf("%s (active %s) selected %v, want %v", provider, cfg["provider"], got, ids)
+		}
+		if got := pluginSpaceBindingsMap(cfg)[first].RemoteFolder; got != folder {
+			t.Fatalf("%s folder %q, want %q", provider, got, folder)
+		}
+	}
+	check("自托管", "", first, second)
+	if !tt.HasText("域名") || tt.HasText("服务器地址") || tt.HasText("Bucket") {
+		t.Fatal("wrong connection fields for self-hosted sync")
+	}
+	if err := tt.Click("部署指南"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tt.OpenedURLs(); !slices.Equal(got, []string{"https://github.com/Ciao1019/arcmd-plugins/blob/main/plugins/cloud-sync/SELF_HOSTED.md"}) {
+		t.Fatalf("unexpected deployment guide: %v", got)
+	}
+	a.onDocumentSaved(second)
+	if !a.pluginsUI.saveSyncArm {
+		t.Fatal("selected spaces did not arm save sync")
+	}
+	*ss.spaceBufs[first], *ss.spaceBufs[second] = false, false
+	setPluginSpaceBinding(ss.values, first, "Private", "id2")
+	check("WebDAV", "Original", first)
+	if tt.HasText("部署指南") {
+		t.Fatal("the self-hosted guide remained visible in WebDAV settings")
+	}
+	if a.pluginsUI.saveSyncArm || !a.pluginsUI.saveSyncDue.IsZero() {
+		t.Fatal("a pending save followed the provider switch")
+	}
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	a.openPluginSettings(cloudSyncPluginID)
+	settle(tt)
+	check("自托管", "Private")
+	if changed, err := a.forgetCloudSyncSpace(first); err != nil || !changed {
+		t.Fatalf("forget space: %v, %v", changed, err)
+	}
+	check("S3 对象存储", "")
+	check("自托管", "")
+}
+
+func TestCloudSyncSelfHostedIdentity(t *testing.T) {
+	a, tt := newTestApp(t)
+	secrets := memSecrets{}
+	a.qa.secrets = secrets
+	installCloudSyncViaUI(t, a, tt)
+	if err := tt.Click("自托管"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	ss := &a.pluginsUI.settings
+	key, _ := plugin.SecretKey(cloudSyncPluginID, "selfHostedPassword")
+	*ss.strBufs["selfHostedDomain"], *ss.strBufs["selfHostedUsername"] = "sync.example.org", "alice"
+	if !a.savePluginSettings() || a.cloudSyncConfigured(ss.values) {
+		t.Fatal("discovery needs a saved password")
+	}
+	*ss.secretBufs["selfHostedPassword"] = "old"
+	if !a.persistPluginSettings() || !a.cloudSyncConfigured(ss.values) {
+		t.Fatalf("self-hosted discovery unavailable: %s", ss.err)
+	}
+	a.setCloudSyncRemoteSpaces([]remoteSpaceItem{{Folder: "Private"}})
+	setPluginSpaceBinding(ss.values, a.state.ActiveSpace().ID, "Private", "id")
+	*ss.strBufs["selfHostedDomain"] = " SYNC.example.org "
+	*ss.strBufs["s3Endpoint"] = "other"
+	if !a.savePluginSettings() || !ss.remoteSpacesLoaded || string(secrets[key]) != "old" {
+		t.Fatal("equivalent or inactive settings invalidated the connection")
+	}
+	*ss.strBufs["selfHostedDomain"] = "new.example.org"
+	a.qa.secrets = failingSecrets{}
+	if a.savePluginSettings() {
+		t.Fatal("changed domains despite failing to remove the old password")
+	}
+	a.qa.secrets = secrets
+	if !a.savePluginSettings() || ss.remoteSpacesLoaded || len(pluginSpaceBindingsMap(ss.values)) != 0 || len(secrets[key]) != 0 || ss.secretSaved["selfHostedPassword"] {
+		t.Fatal("switching domains retained the old account")
+	}
+	*ss.strBufs["selfHostedUsername"], *ss.secretBufs["selfHostedPassword"] = "bob", "new"
+	if !a.persistPluginSettings() || string(secrets[key]) != "new" {
+		t.Fatalf("lost the password entered with the new account: %s", ss.err)
+	}
+	*ss.strBufs["selfHostedUsername"] = "carol"
+	if !a.savePluginSettings() || a.cloudSyncConfigured(ss.values) {
+		t.Fatal("the new username inherited a password")
+	}
+}
+
 func TestPluginCloudSyncWebDAVLiveReloadConflictAndTrash(t *testing.T) {
 	dav, srv := newAppDAVServer(t, "alice", "app-pass")
 	a, tt := newTestApp(t)
@@ -1066,6 +1176,12 @@ func TestPluginSnapshot(t *testing.T) {
 			_ = tt.Click("下载并安装")
 		})
 	}
+	render("plugin-settings-selfhosted", false, func(a *App, tt *ui.Tester) {
+		installCloudSyncViaUI(t, a, tt)
+		if err := tt.Click("自托管"); err != nil {
+			t.Fatal(err)
+		}
+	})
 	render("plugin-settings-webdav", false, func(a *App, tt *ui.Tester) {
 		wireCloudSyncMock(t, a)
 		a.openPlugins()
