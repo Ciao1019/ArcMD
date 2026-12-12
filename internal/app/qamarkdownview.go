@@ -35,7 +35,9 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 			if isQAMermaidLang(b.language) {
 				a.qaMermaidCard(turn, b)
 			} else {
-				qaMarkdownCode(b)
+				a.qaMarkdownCodeWithInsert(b, a.canInsertQAIntoDoc, func() {
+					a.insertQACodeIntoCurrentDoc(b.language, b.text)
+				})
 			}
 		})
 	case qaHeading:
@@ -349,6 +351,11 @@ func qaCodePreviewLine(text string, maxRunes int) (string, bool) {
 }
 
 func qaMarkdownCode(b *qaBlock) {
+	var nilApp *App
+	nilApp.qaMarkdownCodeWithInsert(b, nil, nil)
+}
+
+func (a *App) qaMarkdownCodeWithInsert(b *qaBlock, canInsert func() bool, onInsert func()) {
 	c := ui.Current()
 	t := c.Theme()
 	pg := qaCodePage(t)
@@ -448,6 +455,36 @@ func qaMarkdownCode(b *qaBlock) {
 					state.copiedAt = c.Now()
 					refresh()
 				})
+
+				if onInsert != nil && canInsert != nil {
+					ui.DynamicOn(func() string {
+						if a != nil {
+							a.watchModel()
+							return a.qaInsertDisabledReason()
+						}
+						if canInsert() {
+							return ""
+						}
+						return i18n.T("请先打开一篇 Markdown 文档")
+					}, func(disabledReason string) {
+						allowed := disabledReason == ""
+						insertTip := i18n.T("插入到当前打开的 Markdown 文档")
+						if !allowed {
+							insertTip = disabledReason
+						}
+						insBtn := ui.Row().Key("insert").Style(style.Radius(6), style.Padding(4, 8), style.Gap(4), style.Align(style.Center), style.Background(pg.CodeCard.PillFill)).Role(ui.RoleButton).Label(i18n.T("插入代码")).Tooltip(insertTip)
+						if allowed {
+							insBtn.Focusable().Style(style.Cursor(style.CursorPointer), style.Hover(style.Background(pg.CodeCard.PillHover)))
+							insBtn.OnClick(onInsert)
+						} else {
+							insBtn.Disabled(true).Style(ui.LiveOpacity(0.55))
+						}
+						insBtn.Children(func() {
+							ui.Icon(iconFilePlus).Style(style.FontSize(12), style.TextColor(pg.CodeCard.HeaderInk))
+							ui.Text(i18n.T("插入")).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(pg.CodeCard.HeaderInk), style.NoWrap(true))
+						})
+					})
+				}
 			})
 
 			ui.Box().Key("div").Style(style.Height(1), style.Background(pg.CodeCard.HeaderDivider))

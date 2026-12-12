@@ -233,7 +233,7 @@ func TestQAMultiStepNarrativesPreserveOrderAndStepsOpen(t *testing.T) {
 	}
 
 	rows = s.visibleRows()
-	wantFinal := []qaRowKind{qaQuestionRow, qaNarrativeRow, qaStepsRow, qaNarrativeRow, qaAnswerRow}
+	wantFinal := []qaRowKind{qaQuestionRow, qaNarrativeRow, qaStepsRow, qaNarrativeRow, qaAnswerRow, qaAnswerActionsRow}
 	if len(rows) != len(wantFinal) {
 		t.Fatalf("final rows = %+v, want %v", rows, wantFinal)
 	}

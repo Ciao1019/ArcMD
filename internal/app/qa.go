@@ -171,6 +171,10 @@ type qaTurn struct {
 	pendingApproval *qaPendingApproval
 	actions         []*qaActionCard
 	actionVer       uint64
+	copiedMDAt      time.Time
+	copiedPlainAt   time.Time
+	prevTurn        *qaTurn
+	prevHistory     []agent.Message
 }
 
 // stepsOpen reports whether the agent exploration timeline is expanded.
@@ -624,20 +628,42 @@ func (a *App) askQA() {
 
 // ask runs a question in the space with the ID.
 func (a *App) ask(spaceID, question string) {
+	a.askWithRollback(spaceID, question, nil, nil)
+}
+
+func (a *App) askWithRollback(spaceID, question string, prevTurn *qaTurn, prevHistory []agent.Message) {
 	defer a.modelChanged()
 	s := a.qaSession(spaceID)
-	turn := &qaTurn{question: question, start: len(s.history), running: true}
+	turn := &qaTurn{
+		question:    question,
+		start:       len(s.history),
+		running:     true,
+		prevTurn:    prevTurn,
+		prevHistory: prevHistory,
+	}
 	s.turns = append(s.turns, turn)
 	if s.list != nil {
 		s.list.FollowEnd()
 		s.list.ScrollToEnd()
 	}
 	if err := a.qaReady(); err != nil {
+		if prevTurn != nil {
+			s.turns[len(s.turns)-1] = prevTurn
+			s.history = prevHistory
+			a.notify("%v", err)
+			return
+		}
 		turn.running, turn.err = false, err
 		return
 	}
 	fs := a.qaSpace(spaceID)
 	if fs == nil {
+		if prevTurn != nil {
+			s.turns[len(s.turns)-1] = prevTurn
+			s.history = prevHistory
+			a.notify("空间已不存在")
+			return
+		}
 		turn.running, turn.err = false, errors.New(i18n.T("空间已不存在"))
 		return
 	}
@@ -781,6 +807,29 @@ func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error
 	if t.pendingApproval != nil && !t.pendingApproval.resolved {
 		a.resolveQAApproval(t, false)
 	}
+	// A partial stream is not a completed replacement. Keep any write actions
+	// visible even if the model failed after executing them.
+	if t.prevTurn != nil && len(t.actions) == 0 && (err != nil || t.stopped || strings.TrimSpace(t.answer) == "") {
+		prevTurn, prevHist := t.prevTurn, t.prevHistory
+		t.prevTurn, t.prevHistory = nil, nil
+		if n := len(s.turns); n > 0 && s.turns[n-1] == t {
+			s.turns[n-1] = prevTurn
+			s.history = prevHist
+		}
+		if s.preview.turn == t || s.preview.pendingTurn == t || (s.preview.observed != nil && s.preview.observed.turn == t) {
+			s.preview = qaPreviewState{}
+		}
+		if err != nil && !errors.Is(err, context.Canceled) {
+			a.notify("%s", qaErrorText(err))
+			a.petOnAIError()
+		}
+		if s.id != "" && (a.qa.deletedSessions == nil || !a.qa.deletedSessions[s.id]) {
+			isActive := a.qa.sessions != nil && a.qa.sessions[s.spaceID] == s
+			a.saveQASessionWithActive(s.spaceID, s, isActive)
+		}
+		return
+	}
+	t.prevTurn, t.prevHistory = nil, nil
 	s.history = append(s.history, added...)
 	if n := len(s.history); n == 0 || s.history[n-1].Role != agent.Assistant || len(s.history[n-1].Calls) > 0 {
 		note := "[The answer was stopped by the user.]"
@@ -839,18 +888,40 @@ func (a *App) stopQA() {
 	}
 }
 
-// retryQA asks a failed question again, in place of its turn.
-func (a *App) retryQA(spaceID string, t *qaTurn) {
+// regenerateQA re-runs the latest turn while preserving a snapshot of a
+// previously successful answer so configuration errors, cancellation, or
+// transport failures never erase the existing reply.
+func (a *App) regenerateQA(spaceID string, t *qaTurn) {
 	s := a.qaSession(spaceID)
 	if s.running() || len(s.turns) == 0 || s.turns[len(s.turns)-1] != t {
 		return
+	}
+	if err := a.qaReady(); err != nil {
+		a.notify("%v", err)
+		return
+	}
+	if a.qaSpace(spaceID) == nil {
+		a.notify("空间已不存在")
+		return
+	}
+	// Preserve turns that already executed mutating tool actions so their
+	// undo cards and audit trail are never discarded; re-ask as a new turn.
+	if len(t.actions) > 0 {
+		a.ask(spaceID, t.question)
+		return
+	}
+	var prevTurn *qaTurn
+	var prevHist []agent.Message
+	if strings.TrimSpace(t.answer) != "" && t.err == nil && !t.stopped {
+		prevTurn = t
+		prevHist = append([]agent.Message(nil), s.history...)
 	}
 	if s.preview.turn == t || s.preview.pendingTurn == t {
 		s.preview = qaPreviewState{}
 	}
 	s.turns = s.turns[:len(s.turns)-1]
-	s.history = s.history[:t.start]
-	a.ask(spaceID, t.question)
+	s.history = s.history[:min(t.start, len(s.history))]
+	a.askWithRollback(spaceID, t.question, prevTurn, prevHist)
 }
 
 // clearQA starts a new conversation in the active space, archiving any existing

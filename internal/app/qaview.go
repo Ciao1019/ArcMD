@@ -323,6 +323,8 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 					})
 				case qaActionsRow:
 					ui.DynamicOn(func() uint64 { a.watchModel(); return r.turn.actionVer }, func(uint64) { a.qaActions(r.turn) })
+				case qaAnswerActionsRow:
+					a.qaAnswerActionBar(spaceID, s, r.turn)
 				case qaSourcesRow:
 					a.qaSources(spaceID, r.turn)
 				case qaStatusRow:
@@ -920,7 +922,7 @@ func (a *App) qaStatus(spaceID string, turn *qaTurn) {
 			})
 			ui.Row().Style(style.Gap(8)).Children(func() {
 				a.button("retry", i18n.T("重试"), sbtnSecondary, false).OnClick(func() {
-					a.retryQA(spaceID, turn)
+					a.regenerateQA(spaceID, turn)
 				})
 				if a.qaReady() != nil {
 					a.button("setup", i18n.T("设置模型…"), sbtnSecondary, false).OnClick(func() {

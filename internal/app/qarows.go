@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
@@ -17,6 +18,7 @@ const (
 	qaApprovalRow
 	qaAnswerRow
 	qaActionsRow
+	qaAnswerActionsRow
 	qaSourcesRow
 	qaStatusRow
 )
@@ -40,6 +42,8 @@ func (r qaRow) gap() float32 {
 		return 6
 	case qaApprovalRow, qaActionsRow, qaSourcesRow:
 		return 10
+	case qaAnswerActionsRow:
+		return 6
 	default:
 		return 10
 	}
@@ -175,7 +179,7 @@ func (s *qaSession) visibleRowsWith(fs func() *spacefs.FS) []qaRow {
 		}
 		return cachedFS
 	}
-	for _, turn := range s.turns {
+	for ti, turn := range s.turns {
 		s.rowState = append(s.rowState, turn.rowsState())
 		if turn.view.epoch != turn.epoch {
 			turn.view = qaTurnView{epoch: turn.epoch}
@@ -214,6 +218,9 @@ func (s *qaSession) visibleRowsWith(fs func() *spacefs.FS) []qaRow {
 		}
 		if len(turn.actions) > 0 {
 			s.rows = append(s.rows, qaRow{turn: turn, kind: qaActionsRow})
+		}
+		if !active && (strings.TrimSpace(turn.answer) != "" || (ti == len(s.turns)-1 && (turn.stopped || turn.err != nil))) {
+			s.rows = append(s.rows, qaRow{turn: turn, kind: qaAnswerActionsRow})
 		}
 		if !active && len(turn.view.refs) > 0 {
 			s.rows = append(s.rows, qaRow{turn: turn, kind: qaSourcesRow})

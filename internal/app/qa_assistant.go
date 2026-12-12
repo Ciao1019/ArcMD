@@ -1288,6 +1288,12 @@ func (a *App) snapshotQASession(spaceID string, s *qaSession) *agent.StoredSessi
 	if updated.IsZero() {
 		updated = now
 	}
+	hist := s.history
+	if n := len(s.turns); n > 0 {
+		if last := s.turns[n-1]; last != nil && last.prevTurn != nil && len(last.actions) == 0 {
+			hist = last.prevHistory
+		}
+	}
 	snap := &agent.StoredSession{
 		Version:   agent.SessionStoreVersion,
 		SessionID: s.id,
@@ -1296,10 +1302,13 @@ func (a *App) snapshotQASession(spaceID string, s *qaSession) *agent.StoredSessi
 		Mode:      a.qaMode(),
 		CreatedAt: created,
 		UpdatedAt: updated,
-		History:   append([]agent.Message(nil), s.history...),
+		History:   append([]agent.Message(nil), hist...),
 		Turns:     make([]agent.StoredTurn, 0, len(s.turns)),
 	}
 	for _, t := range s.turns {
+		if t.prevTurn != nil && len(t.actions) == 0 {
+			t = t.prevTurn
+		}
 		st := agent.StoredTurn{
 			Question: t.question,
 			Start:    t.start,
