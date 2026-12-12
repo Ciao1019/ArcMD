@@ -1181,6 +1181,8 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 		cmd(i18n.T("转换为")+item.name, hint, after(func() { ed.Prefix(item.prefix) }))
 	}
 	cmd(i18n.T("在下方新建段落"), a.keyLabel("newline"), after(func() { ed.Engine.Insert(model.NewBlock("paragraph", "")) }))
+	cmd(i18n.T("上移行"), a.keyLabel("move-line-up"), after(func() { ed.MoveLines(-1) }))
+	cmd(i18n.T("下移行"), a.keyLabel("move-line-down"), after(func() { ed.MoveLines(1) }))
 	cmd(i18n.T("插入链接…"), "", ed.EditLink)
 	cmd(i18n.T("下划线"), a.keyLabel("underline"), after(func() { ed.Wrap("_") }))
 	cmd(i18n.T("清除样式"), a.keyLabel("clear-format"), after(ed.ClearFormatting))

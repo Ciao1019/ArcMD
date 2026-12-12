@@ -96,6 +96,8 @@ var bindings = []binding{
 	{id: "find", label: "查找", editor: true},
 	{id: "replace", label: "查找和替换", editor: true},
 	{id: "newline", label: "在下方新建段落", editor: true},
+	{id: "move-line-up", label: "上移行", editor: true},
+	{id: "move-line-down", label: "下移行", editor: true},
 }
 
 func init() {

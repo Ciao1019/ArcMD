@@ -561,6 +561,12 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		e.sync()
 		e.reveal, e.vertical = true, false
 		return true
+	case "move-line-up":
+		e.MoveLines(-1)
+		return true
+	case "move-line-down":
+		e.MoveLines(1)
+		return true
 	case "find", "replace":
 		// The find box takes them through the window's shortcuts.
 		return false
