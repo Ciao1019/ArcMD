@@ -13,11 +13,21 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
+const qaMarkdownExtensions = parser.GFM | parser.ExtMath | parser.ExtDollarMath | parser.ExtAlerts | parser.ExtFootnotes
+
 type qaRun struct {
 	text                 string
 	weight               int
 	italic, strike, code bool
+	underline, kbd       bool
+	sup, sub, mark       bool
 	url                  string
+	wikiTarget           string
+	math                 string
+	mathDisplay          bool
+	footnote             string
+	imageURL             string
+	imageAlt             string
 	pending              bool
 	cites                []agent.Citation
 	partID               int
@@ -41,17 +51,18 @@ func (v *qaTurnView) parse(answer string, streaming bool) {
 			old[b.start] = b
 		}
 	}
+	parsedSource := normalizeQAMarkdownMath(answer, streaming)
 	if v.doc == nil {
-		v.doc = parser.New(parser.GFM)
+		v.doc = parser.New(qaMarkdownExtensions)
 	}
 	v.doc.SetStreaming(streaming)
-	v.doc.Set(answer)
+	v.doc.Set(parsedSource)
 	v.source, v.streaming = answer, streaming
 	v.tailUnits = 0
 	for i := range v.doc.Children(0) {
 		b := v.doc.Block(i)
 		v.tailUnits = 0
-		for _, r := range answer[b.Start:b.End] {
+		for _, r := range parsedSource[b.Start:b.End] {
 			v.tailUnits++
 			if r > 0xffff {
 				v.tailUnits++
@@ -72,122 +83,595 @@ func (v *qaTurnView) parse(answer string, streaming bool) {
 			})
 		}
 	}
-	blocks := make([]qaBlock, 0, len(v.blocks)+1)
-	var walk func(int, int, bool, string)
-	walk = func(parent, depth int, quoted bool, marker string) {
-		for index := range v.doc.Children(parent) {
-			node := v.doc.Block(index)
-			b := qaBlock{start: node.Start, end: node.End, indent: depth, marker: marker, raw: answer[node.Start:node.End]}
-			switch node.Kind {
-			case parser.Quote:
-				walk(index, depth, true, marker)
-				continue
-			case parser.List:
-				number := node.Number
-				for item := range v.doc.Children(index) {
-					mark := "•"
-					if depth%2 == 1 {
-						mark = "◦"
-					}
-					if node.Ordered {
-						mark = strconv.Itoa(number) + "."
-						number++
-					}
-					switch v.doc.Block(item).Task {
-					case parser.Unchecked:
-						mark = "☐"
-					case parser.Checked:
-						mark = "☑"
-					}
-					walk(item, depth+1, quoted, mark)
-				}
-				continue
-			case parser.Paragraph, parser.Heading:
-				in := v.doc.Inlines(index)
-				b.revision = v.doc.Block(index).Revision()
-				b.text = strings.TrimSpace(v.doc.Lines(index))
-				if quoted {
-					b.kind = qaQuote
-				}
-				if marker != "" {
-					b.kind = qaListItem
-				}
-				if node.Kind == parser.Heading {
-					b.kind = qaHeading
-					b.size = []float32{19.25, 17.5, 15.75, 14.875, 14, 14}[node.Level-1]
-				}
-				if prev, ok := old[b.start]; ok && prev.revision == b.revision && prev.kind == b.kind && prev.text == b.text {
-					b.runs = prev.runs
-					b.partBase = prev.partBase
-					b.partCount = prev.partCount
-					b.reused = true
-				} else {
-					b.runs, b.partCount = qaMarkdownRuns(in)
-					b.partBase = 1
-				}
-			case parser.CodeBlock, parser.HTMLBlock:
-				b.kind, b.language = qaCodeBlock, node.Language()
-				b.text = v.doc.Lines(index)
-				if !node.Open {
-					b.text = strings.TrimSuffix(b.text, "\n")
-				}
-			case parser.ThematicBreak:
-				b.kind = qaRule
-			case parser.Table:
-				for row := range v.doc.Children(index) {
-					rn := v.doc.Block(row)
-					tr := qaBlock{kind: qaTableRow, start: rn.Start, end: rn.End, header: rn.Header, partBase: 1}
-					for cell := range v.doc.Children(row) {
-						align := parser.AlignNone
-						if len(tr.cells) < len(node.Align) {
-							align = node.Align[len(tr.cells)]
-						}
-						cRuns, cParts := qaMarkdownRuns(v.doc.Inlines(cell))
-						if cParts > 0 && tr.partCount > 0 {
-							cRuns = offsetRunCitationIDs(cRuns, tr.partCount, false)
-						}
-						tr.partCount += cParts
-						tr.cells = append(tr.cells, qaCell{cRuns, align})
-					}
-					tr.text = answer[tr.start:tr.end]
-					tr.raw = tr.text
-					tr.fade = old[tr.start].fade
-					if tr.fade == nil {
-						tr.fade = &qaFade{}
-					}
-					blocks = append(blocks, tr)
-				}
-				continue
-			default:
-				continue
-			}
-			b.fade = old[b.start].fade
-			if b.fade == nil {
-				b.fade = &qaFade{}
-			}
-			blocks = append(blocks, b)
-			marker = "" // a continuation paragraph has no second bullet
-		}
-	}
-	walk(0, 0, false, "")
+	tableSeq := 0
+	blocks := qaBuildBlocks(v.doc, parsedSource, 0, 0, 0, "", old, &tableSeq, streaming)
 	nextPart := 1
+	qaAssignCitationParts(blocks, &nextPart)
+	v.blocks = blocks
+}
+
+func qaAssignCitationParts(blocks []qaBlock, nextPart *int) {
 	for i := range blocks {
 		b := &blocks[i]
-		if b.partCount == 0 {
+		if b.partCount > 0 {
+			if delta := *nextPart - b.partBase; delta != 0 {
+				if len(b.runs) > 0 {
+					b.runs = offsetRunCitationIDs(b.runs, delta, b.reused)
+				}
+				for ci := range b.cells {
+					b.cells[ci].runs = offsetRunCitationIDs(b.cells[ci].runs, delta, b.reused)
+				}
+				b.partBase = *nextPart
+			}
+			*nextPart += b.partCount
+		}
+		if len(b.children) > 0 {
+			qaAssignCitationParts(b.children, nextPart)
+		}
+	}
+}
+
+func qaParseSubBlocks(src string, streaming bool) []qaBlock {
+	parsedSource := normalizeQAMarkdownMath(src, streaming)
+	doc := parser.New(qaMarkdownExtensions)
+	doc.SetStreaming(streaming)
+	doc.Set(parsedSource)
+	tableSeq := 0
+	return qaBuildBlocks(doc, parsedSource, 0, 0, 0, "", nil, &tableSeq, streaming)
+}
+
+func qaParseInlineRuns(text string) []qaRun {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return nil
+	}
+	parsedSource := normalizeQAMarkdownMath(trimmed, false)
+	doc := parser.New(qaMarkdownExtensions)
+	doc.Set(parsedSource)
+	var out []qaRun
+	for i := range doc.Children(0) {
+		node := doc.Block(i)
+		switch node.Kind {
+		case parser.Paragraph, parser.Heading:
+			runs, _ := qaMarkdownRuns(doc.Inlines(i))
+			if len(out) > 0 && len(runs) > 0 {
+				out = append(out, qaRun{text: "\n"})
+			}
+			out = append(out, runs...)
+		case parser.MathBlock:
+			if len(out) > 0 {
+				out = append(out, qaRun{text: "\n"})
+			}
+			texSrc := strings.TrimSpace(doc.Lines(i))
+			if texSrc != "" {
+				out = append(out, qaRun{math: texSrc, mathDisplay: true, text: texSrc})
+			}
+		default:
+			raw := strings.TrimSpace(parsedSource[node.Start:node.End])
+			if raw != "" {
+				if len(out) > 0 {
+					out = append(out, qaRun{text: "\n"})
+				}
+				out = append(out, qaRun{text: raw})
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []qaRun{{text: trimmed}}
+	}
+	return out
+}
+
+func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDepth int, marker string, old map[int]qaBlock, tableSeq *int, streaming bool) []qaBlock {
+	var childrenIdx []int
+	for index := range doc.Children(parent) {
+		childrenIdx = append(childrenIdx, index)
+	}
+	blocks := make([]qaBlock, 0, len(childrenIdx))
+	for ci := 0; ci < len(childrenIdx); ci++ {
+		index := childrenIdx[ci]
+		node := doc.Block(index)
+		raw := ""
+		if node.Start >= 0 && node.End <= len(source) && node.Start <= node.End {
+			raw = source[node.Start:node.End]
+		}
+		b := qaBlock{
+			start:      node.Start,
+			end:        node.End,
+			indent:     depth,
+			quoteDepth: quoteDepth,
+			marker:     marker,
+			raw:        raw,
+		}
+		switch node.Kind {
+		case parser.Quote:
+			if node.Alert != parser.NoAlert {
+				b.kind = qaAlert
+				b.alert = node.Alert
+				b.children = qaBuildBlocks(doc, source, index, 0, 0, "", nil, tableSeq, streaming)
+				b.text = strings.TrimSpace(raw)
+				b.fade = reuseQAFade(old, b.start)
+				blocks = append(blocks, b)
+				marker = ""
+				continue
+			}
+			sub := qaBuildBlocks(doc, source, index, depth, quoteDepth+1, marker, old, tableSeq, streaming)
+			blocks = append(blocks, sub...)
+			if len(sub) > 0 {
+				marker = ""
+			}
+			continue
+		case parser.List:
+			number := node.Number
+			for item := range doc.Children(index) {
+				mark := "•"
+				if depth%2 == 1 {
+					mark = "◦"
+				}
+				if node.Ordered {
+					mark = strconv.Itoa(number) + "."
+					number++
+				}
+				switch doc.Block(item).Task {
+				case parser.Unchecked:
+					mark = "☐"
+				case parser.Checked:
+					mark = "☑"
+				}
+				sub := qaBuildBlocks(doc, source, item, depth+1, quoteDepth, mark, old, tableSeq, streaming)
+				blocks = append(blocks, sub...)
+			}
+			marker = ""
+			continue
+		case parser.Paragraph, parser.Heading:
+			in := doc.Inlines(index)
+			b.revision = doc.Block(index).Revision()
+			b.text = strings.TrimSpace(doc.Lines(index))
+			if marker != "" {
+				b.kind = qaListItem
+			} else if depth > 0 {
+				b.kind = qaParagraph
+				b.listCont = true
+			} else if quoteDepth > 0 {
+				b.kind = qaQuote
+			}
+			if node.Kind == parser.Heading {
+				b.kind = qaHeading
+				lvl := max(1, min(6, node.Level))
+				b.size = []float32{19.25, 17.5, 15.75, 14.875, 14, 14}[lvl-1]
+			}
+			if prev, ok := old[b.start]; ok && prev.revision == b.revision && prev.kind == b.kind && prev.text == b.text && prev.quoteDepth == b.quoteDepth && prev.indent == b.indent && prev.listCont == b.listCont {
+				b.runs = prev.runs
+				b.partBase = prev.partBase
+				b.partCount = prev.partCount
+				b.reused = true
+			} else {
+				b.runs, b.partCount = qaMarkdownRuns(in)
+				b.partBase = 1
+			}
+		case parser.MathBlock:
+			b.kind = qaMathBlock
+			b.open = node.Open
+			b.text = strings.TrimSpace(doc.Lines(index))
+			if marker == "" && depth > 0 {
+				b.listCont = true
+			}
+		case parser.CodeBlock:
+			b.kind, b.language = qaCodeBlock, node.Language()
+			b.open = node.Open
+			b.text = doc.Lines(index)
+			if !node.Open {
+				b.text = strings.TrimSuffix(b.text, "\n")
+			}
+			if marker == "" && depth > 0 {
+				b.listCont = true
+			}
+		case parser.HTMLBlock:
+			htmlText := doc.Lines(index)
+			if isQAHTMLCommentBlock(htmlText) {
+				continue
+			}
+			if summary, body, defOpen, ok := parseQASingleDetailsHTML(htmlText); ok {
+				b.kind = qaDetails
+				b.summary = summary
+				b.detailsOpen = defOpen
+				b.text = strings.TrimSpace(body)
+				if b.text != "" {
+					b.children = qaParseSubBlocks(b.text, false)
+				}
+				if marker == "" && depth > 0 {
+					b.listCont = true
+				}
+				b.fade = reuseQAFade(old, b.start)
+				blocks = append(blocks, b)
+				marker = ""
+				continue
+			}
+			if summary, rest, defOpen, ok := parseQADetailsOpenTag(htmlText); ok {
+				endIdx := -1
+				var innerParts []string
+				if strings.TrimSpace(rest) != "" {
+					innerParts = append(innerParts, rest)
+				}
+				for j := ci + 1; j < len(childrenIdx); j++ {
+					jn := doc.Block(childrenIdx[j])
+					jRaw := ""
+					if jn.Start >= 0 && jn.End <= len(source) && jn.Start <= jn.End {
+						jRaw = source[jn.Start:jn.End]
+					}
+					if jn.Kind == parser.HTMLBlock {
+						jLines := doc.Lines(childrenIdx[j])
+						if summary == "" {
+							if s2, after, okSum := parseQASummaryTag(jLines); okSum {
+								summary = s2
+								if strings.TrimSpace(after) != "" {
+									innerParts = append(innerParts, after)
+								}
+								if beforeClose, closed := splitQADetailsClose(jLines); closed {
+									if strings.TrimSpace(beforeClose) != "" && !okSum {
+										innerParts = append(innerParts, beforeClose)
+									}
+									endIdx = j
+									break
+								}
+								continue
+							}
+						}
+						if beforeClose, closed := splitQADetailsClose(jLines); closed {
+							if strings.TrimSpace(beforeClose) != "" {
+								innerParts = append(innerParts, beforeClose)
+							}
+							endIdx = j
+							break
+						}
+					}
+					innerParts = append(innerParts, jRaw)
+				}
+				if endIdx >= 0 || streaming {
+					if endIdx >= 0 {
+						en := doc.Block(childrenIdx[endIdx])
+						b.end = en.End
+						if b.start >= 0 && b.end <= len(source) && b.start <= b.end {
+							b.raw = source[b.start:b.end]
+						}
+						ci = endIdx
+					} else {
+						b.open = true
+						if len(childrenIdx) > 0 {
+							en := doc.Block(childrenIdx[len(childrenIdx)-1])
+							b.end = en.End
+							if b.start >= 0 && b.end <= len(source) && b.start <= b.end {
+								b.raw = source[b.start:b.end]
+							}
+						}
+						ci = len(childrenIdx) - 1
+					}
+					b.kind = qaDetails
+					b.summary = summary
+					b.detailsOpen = defOpen
+					joined := strings.TrimSpace(strings.Join(innerParts, "\n\n"))
+					b.text = joined
+					if joined != "" {
+						b.children = qaParseSubBlocks(joined, b.open)
+					}
+					if marker == "" && depth > 0 {
+						b.listCont = true
+					}
+					b.fade = reuseQAFade(old, b.start)
+					blocks = append(blocks, b)
+					marker = ""
+					continue
+				}
+			}
+			b.kind, b.language = qaCodeBlock, "html"
+			b.text = strings.TrimSuffix(htmlText, "\n")
+			if marker == "" && depth > 0 {
+				b.listCont = true
+			}
+		case parser.FootnoteDefinition:
+			b.kind = qaFootnoteDef
+			b.label = node.Label()
+			b.children = qaBuildBlocks(doc, source, index, 0, 0, "", nil, tableSeq, streaming)
+			b.text = strings.TrimSpace(raw)
+			b.fade = reuseQAFade(old, b.start)
+			blocks = append(blocks, b)
+			marker = ""
+			continue
+		case parser.ThematicBreak:
+			b.kind = qaRule
+		case parser.Table:
+			*tableSeq++
+			tKey := *tableSeq
+			var rows []qaBlock
+			maxCols := 0
+			for row := range doc.Children(index) {
+				rn := doc.Block(row)
+				tr := qaBlock{
+					kind:       qaTableRow,
+					start:      rn.Start,
+					end:        rn.End,
+					header:     rn.Header,
+					indent:     depth,
+					quoteDepth: quoteDepth,
+					listCont:   marker == "" && depth > 0,
+					tableKey:   tKey,
+					partBase:   1,
+				}
+				for cell := range doc.Children(row) {
+					align := parser.AlignNone
+					if len(tr.cells) < len(node.Align) {
+						align = node.Align[len(tr.cells)]
+					}
+					cRuns, cParts := qaMarkdownRuns(doc.Inlines(cell))
+					if cParts > 0 && tr.partCount > 0 {
+						cRuns = offsetRunCitationIDs(cRuns, tr.partCount, false)
+					}
+					tr.partCount += cParts
+					tr.cells = append(tr.cells, qaCell{cRuns, align})
+				}
+				if len(tr.cells) > maxCols {
+					maxCols = len(tr.cells)
+				}
+				if tr.start >= 0 && tr.end <= len(source) && tr.start <= tr.end {
+					tr.text = source[tr.start:tr.end]
+				}
+				tr.raw = tr.text
+				tr.fade = reuseQAFade(old, tr.start)
+				rows = append(rows, tr)
+			}
+			if maxCols >= qaWideTableMinCols && len(rows) > 0 {
+				tb := qaBlock{
+					kind:       qaWideTable,
+					start:      node.Start,
+					end:        node.End,
+					indent:     depth,
+					quoteDepth: quoteDepth,
+					listCont:   marker == "" && depth > 0,
+					tableKey:   tKey,
+					raw:        raw,
+					text:       raw,
+					children:   rows,
+					fade:       reuseQAFade(old, node.Start),
+				}
+				blocks = append(blocks, tb)
+			} else {
+				blocks = append(blocks, rows...)
+			}
+			marker = ""
+			continue
+		default:
 			continue
 		}
-		if delta := nextPart - b.partBase; delta != 0 {
-			if len(b.runs) > 0 {
-				b.runs = offsetRunCitationIDs(b.runs, delta, b.reused)
-			}
-			for ci := range b.cells {
-				b.cells[ci].runs = offsetRunCitationIDs(b.cells[ci].runs, delta, b.reused)
-			}
-			b.partBase = nextPart
-		}
-		nextPart += b.partCount
+		b.fade = reuseQAFade(old, b.start)
+		blocks = append(blocks, b)
+		marker = "" // a continuation paragraph has no second bullet
 	}
-	v.blocks = blocks
+	return blocks
+}
+
+func reuseQAFade(old map[int]qaBlock, start int) *qaFade {
+	if old != nil {
+		if prev, ok := old[start]; ok && prev.fade != nil {
+			return prev.fade
+		}
+	}
+	return &qaFade{}
+}
+
+// normalizeQAMarkdownMath rewrites multiline display math written with content
+// on the opening/closing $$ lines (e.g. "$$ P{T=k}\n=\n\\frac{a}{b} $$") into
+// fenced $$ lines so CommonMark Setext heading rules never swallow standalone
+// "=" or "-" lines inside equations. Fenced code blocks are untouched.
+func normalizeQAMarkdownMath(src string, streaming bool) string {
+	if !strings.Contains(src, "$$") {
+		return src
+	}
+	lines := strings.Split(src, "\n")
+	out := make([]string, 0, len(lines)+4)
+	inFence := false
+	var fenceCh byte
+	fenceLen := 0
+	inMath := false
+	modified := false
+
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		prefix, body := splitQAQuoteIndentPrefix(line)
+		trimmed := strings.TrimSpace(body)
+
+		if !inMath {
+			if !inFence {
+				if ch, n, ok := qaCodeFenceOpen(trimmed); ok {
+					inFence, fenceCh, fenceLen = true, ch, n
+					out = append(out, line)
+					continue
+				}
+			} else {
+				if qaCodeFenceClose(trimmed, fenceCh, fenceLen) {
+					inFence = false
+				}
+				out = append(out, line)
+				continue
+			}
+
+			if trimmed == "$$" {
+				inMath = true
+				out = append(out, line)
+				continue
+			}
+
+			if strings.HasPrefix(trimmed, "$$") {
+				rest := strings.TrimSpace(trimmed[2:])
+				if rest != "" && !strings.Contains(rest, "$$") {
+					if streaming || qaHasClosingMathFence(lines, i+1) {
+						out = append(out, prefix+"$$")
+						out = append(out, prefix+rest)
+						inMath = true
+						modified = true
+						continue
+					}
+				}
+			}
+			out = append(out, line)
+			continue
+		}
+
+		// Inside a display math block.
+		if trimmed == "$$" {
+			inMath = false
+			out = append(out, line)
+			continue
+		}
+		if strings.HasSuffix(trimmed, "$$") {
+			before := strings.TrimSpace(trimmed[:len(trimmed)-2])
+			if before != "" {
+				out = append(out, prefix+before)
+				out = append(out, prefix+"$$")
+				modified = true
+			} else {
+				out = append(out, line)
+			}
+			inMath = false
+			continue
+		}
+		out = append(out, line)
+	}
+	if !modified {
+		return src
+	}
+	return strings.Join(out, "\n")
+}
+
+func splitQAQuoteIndentPrefix(line string) (prefix, rest string) {
+	i := 0
+	for i < len(line) {
+		switch line[i] {
+		case ' ', '\t':
+			i++
+		case '>':
+			i++
+			if i < len(line) && line[i] == ' ' {
+				i++
+			}
+		default:
+			return line[:i], line[i:]
+		}
+	}
+	return line, ""
+}
+
+func qaCodeFenceOpen(trimmed string) (byte, int, bool) {
+	if len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
+		return 0, 0, false
+	}
+	ch := trimmed[0]
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	if ch == '`' && strings.Contains(trimmed[n:], "`") {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func qaCodeFenceClose(trimmed string, ch byte, minLen int) bool {
+	if len(trimmed) < minLen || trimmed[0] != ch {
+		return false
+	}
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	return n >= minLen && strings.TrimSpace(trimmed[n:]) == ""
+}
+
+func qaHasClosingMathFence(lines []string, start int) bool {
+	for i := start; i < len(lines); i++ {
+		_, body := splitQAQuoteIndentPrefix(lines[i])
+		trimmed := strings.TrimSpace(body)
+		if _, _, isFence := qaCodeFenceOpen(trimmed); isFence {
+			return false
+		}
+		if trimmed == "$$" || strings.HasSuffix(trimmed, "$$") {
+			return true
+		}
+	}
+	return false
+}
+
+func isQAHTMLCommentBlock(s string) bool {
+	t := strings.TrimSpace(s)
+	return strings.HasPrefix(t, "<!--") && strings.HasSuffix(t, "-->")
+}
+
+func parseQADetailsOpenTag(htmlText string) (summary, rest string, openAttr, ok bool) {
+	t := strings.TrimSpace(htmlText)
+	lower := strings.ToLower(t)
+	if !strings.HasPrefix(lower, "<details") {
+		return "", "", false, false
+	}
+	if len(lower) > len("<details") {
+		ch := lower[len("<details")]
+		if ch != '>' && ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' {
+			return "", "", false, false
+		}
+	}
+	gt := strings.IndexByte(t, '>')
+	if gt < 0 {
+		return "", "", false, false
+	}
+	tagHeader := strings.ToLower(t[:gt+1])
+	openAttr = strings.Contains(tagHeader, " open") || strings.Contains(tagHeader, "\topen") || strings.Contains(tagHeader, "\nopen")
+	after := t[gt+1:]
+	if s, afterSum, hasSum := parseQASummaryTag(after); hasSum {
+		return s, afterSum, openAttr, true
+	}
+	return "", after, openAttr, true
+}
+
+func parseQASummaryTag(s string) (summary, after string, ok bool) {
+	lower := strings.ToLower(s)
+	start := strings.Index(lower, "<summary")
+	if start < 0 {
+		return "", s, false
+	}
+	openEnd := strings.IndexByte(s[start:], '>')
+	if openEnd < 0 {
+		return "", s, false
+	}
+	contentStart := start + openEnd + 1
+	closeRel := strings.Index(lower[contentStart:], "</summary>")
+	if closeRel < 0 {
+		return "", s, false
+	}
+	summary = strings.TrimSpace(s[contentStart : contentStart+closeRel])
+	after = s[contentStart+closeRel+len("</summary>"):]
+	return summary, after, true
+}
+
+func splitQADetailsClose(s string) (before string, closed bool) {
+	lower := strings.ToLower(s)
+	idx := strings.Index(lower, "</details>")
+	if idx < 0 {
+		return "", false
+	}
+	return s[:idx], true
+}
+
+func parseQASingleDetailsHTML(htmlText string) (summary, body string, openAttr, ok bool) {
+	sum, rest, defOpen, isOpen := parseQADetailsOpenTag(htmlText)
+	if !isOpen {
+		return "", "", false, false
+	}
+	before, closed := splitQADetailsClose(rest)
+	if !closed {
+		return "", "", false, false
+	}
+	return sum, before, defOpen, true
 }
 
 func offsetRunCitationIDs(runs []qaRun, delta int, clone bool) []qaRun {
@@ -211,19 +695,79 @@ func offsetRunCitationIDs(runs []qaRun, delta int, clone bool) []qaRun {
 
 func qaMarkdownRuns(in []parser.Inline) ([]qaRun, int) {
 	var out []qaRun
+	appendTextWithWiki := func(text string, style qaRun) {
+		if text == "" {
+			return
+		}
+		if style.code || style.url != "" || style.math != "" || style.imageURL != "" {
+			style.text = text
+			out = append(out, style)
+			return
+		}
+		pos := 0
+		for pos < len(text) {
+			openIdx := strings.Index(text[pos:], "[[")
+			if openIdx < 0 {
+				break
+			}
+			absOpen := pos + openIdx
+			closeIdx := strings.Index(text[absOpen+2:], "]]")
+			if closeIdx < 0 {
+				break
+			}
+			absClose := absOpen + 2 + closeIdx
+			inner := text[absOpen+2 : absClose]
+			if strings.ContainsAny(inner, "\r\n[]") {
+				run := style
+				run.text = text[pos : absOpen+2]
+				out = append(out, run)
+				pos = absOpen + 2
+				continue
+			}
+			target, label := inner, inner
+			if pipe := strings.IndexByte(inner, '|'); pipe >= 0 {
+				target = inner[:pipe]
+				label = inner[pipe+1:]
+			}
+			target = strings.TrimSpace(target)
+			label = strings.TrimSpace(label)
+			if label == "" {
+				label = target
+			}
+			if target == "" {
+				run := style
+				run.text = text[pos : absClose+2]
+				out = append(out, run)
+				pos = absClose + 2
+				continue
+			}
+			if absOpen > pos {
+				run := style
+				run.text = text[pos:absOpen]
+				out = append(out, run)
+			}
+			run := style
+			run.text = label
+			run.wikiTarget = target
+			out = append(out, run)
+			pos = absClose + 2
+		}
+		if pos < len(text) {
+			style.text = text[pos:]
+			out = append(out, style)
+		}
+	}
 	add := func(text string, style qaRun) {
 		if text == "" {
 			return
 		}
 		// Citations are the app's extension, kept as an interactive inline
-		// object. Code and destinations are never interpreted as citations.
+		// object. Code, math, images and destinations are never interpreted as citations.
 		pos := 0
-		if !style.code && style.url == "" {
+		if !style.code && style.url == "" && style.math == "" && style.imageURL == "" {
 			for _, ci := range agent.Citations(text) {
 				if ci.Start > pos {
-					run := style
-					run.text = text[pos:ci.Start]
-					out = append(out, run)
+					appendTextWithWiki(text[pos:ci.Start], style)
 				}
 				run := style
 				run.text, run.cites = text[ci.Start:ci.End], []agent.Citation{ci}
@@ -232,9 +776,104 @@ func qaMarkdownRuns(in []parser.Inline) ([]qaRun, int) {
 			}
 		}
 		if pos < len(text) {
-			style.text = text[pos:]
-			out = append(out, style)
+			appendTextWithWiki(text[pos:], style)
 		}
+	}
+	type htmlState struct {
+		kbd, sup, sub, mark, underline, bold, italic, strike int
+	}
+	var hState htmlState
+	applyHTMLStyle := func(s qaRun) qaRun {
+		if hState.kbd > 0 {
+			s.kbd = true
+		}
+		if hState.sup > 0 {
+			s.sup = true
+		}
+		if hState.sub > 0 {
+			s.sub = true
+		}
+		if hState.mark > 0 {
+			s.mark = true
+		}
+		if hState.underline > 0 {
+			s.underline = true
+		}
+		if hState.bold > 0 {
+			s.weight = 600
+		}
+		if hState.italic > 0 {
+			s.italic = true
+		}
+		if hState.strike > 0 {
+			s.strike = true
+		}
+		return s
+	}
+	handleInlineHTML := func(raw string, s qaRun) {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			return
+		}
+		if strings.HasPrefix(t, "<!--") && strings.HasSuffix(t, "-->") {
+			return
+		}
+		lower := strings.ToLower(t)
+		if lower == "<br>" || lower == "<br/>" || lower == "<br />" {
+			add("\n", applyHTMLStyle(s))
+			return
+		}
+		if !strings.HasPrefix(lower, "<") || !strings.HasSuffix(lower, ">") {
+			add(raw, applyHTMLStyle(s))
+			return
+		}
+		inner := strings.TrimSpace(lower[1 : len(lower)-1])
+		closing := strings.HasPrefix(inner, "/")
+		if closing {
+			inner = strings.TrimSpace(inner[1:])
+		}
+		if sp := strings.IndexAny(inner, " \t\n\r/"); sp >= 0 {
+			inner = inner[:sp]
+		}
+		delta := 1
+		if closing {
+			delta = -1
+		}
+		adj := func(v *int) {
+			*v = max(0, *v+delta)
+		}
+		switch inner {
+		case "kbd":
+			adj(&hState.kbd)
+		case "sup":
+			adj(&hState.sup)
+		case "sub":
+			adj(&hState.sub)
+		case "mark":
+			adj(&hState.mark)
+		case "u":
+			adj(&hState.underline)
+		case "b", "strong":
+			adj(&hState.bold)
+		case "i", "em":
+			adj(&hState.italic)
+		case "s", "del":
+			adj(&hState.strike)
+		default:
+			add(raw, applyHTMLStyle(s))
+		}
+	}
+	collectPlain := func(start, end int) string {
+		var sb strings.Builder
+		for i := start; i < end; i++ {
+			switch in[i].Kind {
+			case parser.Text, parser.Code, parser.Math:
+				sb.WriteString(in[i].Text)
+			case parser.SoftBreak:
+				sb.WriteByte(' ')
+			}
+		}
+		return strings.TrimSpace(sb.String())
 	}
 	var walk func(int, int, qaRun)
 	walk = func(start, end int, style qaRun) {
@@ -253,6 +892,41 @@ func qaMarkdownRuns(in []parser.Inline) ([]qaRun, int) {
 				s.code = true
 			case parser.Link:
 				s.url, s.pending = n.Dest, n.Pending
+			case parser.Math:
+				texSrc := strings.TrimSpace(n.Text)
+				if texSrc != "" {
+					run := applyHTMLStyle(s)
+					run.math = texSrc
+					run.mathDisplay = n.Display
+					run.text = texSrc
+					out = append(out, run)
+				}
+				i = next
+				continue
+			case parser.FootnoteRef:
+				label := strings.TrimSpace(n.Text)
+				if label != "" {
+					run := applyHTMLStyle(s)
+					run.footnote = label
+					run.text = label
+					out = append(out, run)
+				}
+				i = next
+				continue
+			case parser.Image:
+				alt := collectPlain(i+1, next)
+				run := applyHTMLStyle(s)
+				run.imageURL = n.Dest
+				run.imageAlt = alt
+				run.text = alt
+				run.pending = n.Pending
+				out = append(out, run)
+				i = next
+				continue
+			case parser.HTML:
+				handleInlineHTML(n.Text, s)
+				i = next
+				continue
 			}
 			if next > i+1 {
 				walk(i+1, next, s)
@@ -264,13 +938,17 @@ func qaMarkdownRuns(in []parser.Inline) ([]qaRun, int) {
 				case parser.LineBreak:
 					text = "\n"
 				}
-				add(text, s)
+				add(text, applyHTMLStyle(s))
 			}
 			i = next
 		}
 	}
 	walk(0, len(in), qaRun{})
 	return finalizeCitationRuns(out)
+}
+
+func (r qaRun) isSpecialInline() bool {
+	return r.math != "" || r.imageURL != "" || r.footnote != "" || r.wikiTarget != ""
 }
 
 func isCitationSeparator(s string) bool {
@@ -317,7 +995,7 @@ func finalizeCitationRuns(in []qaRun) ([]qaRun, int) {
 		r := in[i]
 		if len(r.cites) == 0 {
 			if i+1 < len(in) && len(in[i+1].cites) > 0 && len(merged) > 0 && len(merged[len(merged)-1].cites) > 0 &&
-				!r.code && r.url == "" && isCitationSeparator(r.text) {
+				!r.code && r.url == "" && !r.isSpecialInline() && isCitationSeparator(r.text) {
 				// Skip separator between two citation chips.
 				continue
 			}
@@ -340,7 +1018,7 @@ func finalizeCitationRuns(in []qaRun) ([]qaRun, int) {
 		if len(r.cites) > 0 {
 			for len(cleaned) > 0 {
 				prev := &cleaned[len(cleaned)-1]
-				if len(prev.cites) > 0 || prev.code {
+				if len(prev.cites) > 0 || prev.code || prev.isSpecialInline() {
 					break
 				}
 				prev.text = strings.TrimRight(prev.text, " \t")
@@ -370,7 +1048,7 @@ func finalizeCitationRuns(in []qaRun) ([]qaRun, int) {
 		// clause/sentence punctuation so it stays un-highlighted.
 		for claimStart < len(out) {
 			txt := out[claimStart].text
-			if out[claimStart].code || out[claimStart].url != "" {
+			if out[claimStart].code || out[claimStart].url != "" || out[claimStart].isSpecialInline() {
 				break
 			}
 			cut := leadingNonClaimOffset(txt, afterPrevCite)
@@ -457,7 +1135,7 @@ func isClaimLeadingPunct(r rune) bool {
 func findLastSentenceBoundary(runs []qaRun) (int, int) {
 	bestRun, bestByte := -1, 0
 	for ri, r := range runs {
-		if r.code || r.url != "" || len(r.cites) > 0 {
+		if r.code || r.url != "" || r.wikiTarget != "" || r.math != "" || r.imageURL != "" || r.footnote != "" || len(r.cites) > 0 {
 			continue
 		}
 		s := r.text
@@ -519,20 +1197,15 @@ func qaRunChars(r qaRun) int {
 	if r.code {
 		return 0
 	} // upstream skips pre/code/svg/math
-	if len(r.cites) > 0 {
+	if len(r.cites) > 0 || r.math != "" || r.imageURL != "" || r.footnote != "" {
 		return 1
 	}
 	return utf8.RuneCountInString(r.text)
 }
 
-func (v *qaTurnView) animate(now time.Time, enabled bool) {
-	if v.animated && v.animatedSource == v.source && v.animationEnabled == enabled {
-		return
-	}
-	v.animated, v.animatedSource, v.animationEnabled = true, v.source, enabled
-	gap := now.Sub(v.revealAt)
-	for i := range v.blocks {
-		b := &v.blocks[i]
+func qaAnimateBlocks(blocks []qaBlock, now time.Time, enabled bool, gap time.Duration, isOuterLast bool) {
+	for i := range blocks {
+		b := &blocks[i]
 		count := 0
 		for _, r := range b.runs {
 			count += qaRunChars(r)
@@ -542,8 +1215,20 @@ func (v *qaTurnView) animate(now time.Time, enabled bool) {
 				count += qaRunChars(r)
 			}
 		}
-		b.fade.update(now, count, utf8.RuneCountInString(b.raw), i == len(v.blocks)-1, enabled, gap)
+		b.fade.update(now, count, utf8.RuneCountInString(b.raw), isOuterLast && i == len(blocks)-1, enabled, gap)
+		if len(b.children) > 0 {
+			qaAnimateBlocks(b.children, now, enabled, gap, isOuterLast && i == len(blocks)-1)
+		}
 	}
+}
+
+func (v *qaTurnView) animate(now time.Time, enabled bool) {
+	if v.animated && v.animatedSource == v.source && v.animationEnabled == enabled {
+		return
+	}
+	v.animated, v.animatedSource, v.animationEnabled = true, v.source, enabled
+	gap := now.Sub(v.revealAt)
+	qaAnimateBlocks(v.blocks, now, enabled, gap, true)
 	v.revealAt = now
 }
 

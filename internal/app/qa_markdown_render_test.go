@@ -1,0 +1,320 @@
+package app
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui/markdown/parser"
+)
+
+func TestQAMarkdownMathAndSetextProtection(t *testing.T) {
+	// Exact pattern from user report: opening $$ with inline expression followed
+	// by standalone "=" line must parse as qaMathBlock, never a Setext heading.
+	src := "### 第一轮：填空记忆\n\n" +
+		"$$ P{T=k}\n=\n\\frac{\\lambda^{\\square}}{\\square!} e^{-\\square} $$\n\n" +
+		"假设 $T\\sim P(\\lambda)$ 且 $x_1 + x_2 = 1$。\n\n" +
+		"```markdown\n$$ A\n=\nB $$\n```"
+
+	var v qaTurnView
+	v.parse(src, false)
+
+	var mathBlocks, headings, codeBlocks []qaBlock
+	var inlineMath []string
+	var sawItalic bool
+	for _, b := range v.blocks {
+		switch b.kind {
+		case qaMathBlock:
+			mathBlocks = append(mathBlocks, b)
+		case qaHeading:
+			headings = append(headings, b)
+		case qaCodeBlock:
+			codeBlocks = append(codeBlocks, b)
+		}
+		for _, r := range b.runs {
+			if r.math != "" {
+				inlineMath = append(inlineMath, r.math)
+			}
+			if r.italic {
+				sawItalic = true
+			}
+		}
+	}
+
+	if len(headings) != 1 || headings[0].text != "第一轮：填空记忆" {
+		t.Fatalf("unexpected headings (possible Setext corruption): %+v", headings)
+	}
+	if len(mathBlocks) != 1 {
+		t.Fatalf("expected 1 math block, got %d: %+v", len(mathBlocks), v.blocks)
+	}
+	if !strings.Contains(mathBlocks[0].text, "=") || !strings.Contains(mathBlocks[0].text, `\frac`) {
+		t.Fatalf("math block lost content: %q", mathBlocks[0].text)
+	}
+	if len(inlineMath) != 2 || inlineMath[0] != `T\sim P(\lambda)` || inlineMath[1] != `x_1 + x_2 = 1` {
+		t.Fatalf("unexpected inline math runs: %#v", inlineMath)
+	}
+	if sawItalic {
+		t.Fatalf("underscores inside inline math were parsed as emphasis")
+	}
+	if len(codeBlocks) != 1 || !strings.Contains(codeBlocks[0].text, "$$ A\n=\nB $$") {
+		t.Fatalf("code fence math was altered: %+v", codeBlocks)
+	}
+}
+
+func TestQAMarkdownStreamingMathHealing(t *testing.T) {
+	var v qaTurnView
+	v.parse("$$ P{T=k}\n=\n\\frac{a}{b}", true)
+	if len(v.blocks) != 1 || v.blocks[0].kind != qaMathBlock || !v.blocks[0].open {
+		t.Fatalf("streaming unclosed display math should stay qaMathBlock(open=true), got %+v", v.blocks)
+	}
+	v.parse("$$ P{T=k}\n=\n\\frac{a}{b} $$", false)
+	if len(v.blocks) != 1 || v.blocks[0].kind != qaMathBlock || v.blocks[0].open {
+		t.Fatalf("closed display math should become qaMathBlock(open=false), got %+v", v.blocks)
+	}
+}
+
+func TestQAMarkdownAlertsDetailsAndHTML(t *testing.T) {
+	src := strings.Join([]string{
+		"<!-- hidden comment -->",
+		"",
+		"> [!NOTE]",
+		"> 注意事项内容",
+		"",
+		"> [!WARNING]",
+		"> 警告信息",
+		"",
+		"<details>",
+		"<summary>点击查看答案</summary>",
+		"",
+		"答案是 $x = 42$。",
+		"",
+		"</details>",
+		"",
+		"<details open><summary>默认展开</summary>内部文本</details>",
+		"",
+		"| 项目 | 说明 |",
+		"| --- | --- |",
+		"| 快捷键 | 按 <kbd>Ctrl</kbd>+<kbd>K</kbd><br/>第二行 |",
+		"",
+		"上标 H<sup>2</sup>O 与 下标 x<sub>i</sub> 与 <mark>重点</mark> 与 <u>下划线</u>。",
+	}, "\n")
+
+	var v qaTurnView
+	v.parse(src, false)
+
+	var alerts []parser.Alert
+	var details []qaBlock
+	var hasCodeBlock bool
+	var tableHasNewline bool
+	var hasKbd, hasSup, hasSub, hasMark, hasUnderline bool
+
+	for _, b := range v.blocks {
+		switch b.kind {
+		case qaCodeBlock:
+			hasCodeBlock = true
+		case qaAlert:
+			alerts = append(alerts, b.alert)
+		case qaDetails:
+			details = append(details, b)
+		case qaTableRow:
+			for _, cell := range b.cells {
+				for _, r := range cell.runs {
+					if strings.Contains(r.text, "\n") {
+						tableHasNewline = true
+					}
+					if r.kbd {
+						hasKbd = true
+					}
+				}
+			}
+		}
+		for _, r := range b.runs {
+			if r.sup {
+				hasSup = true
+			}
+			if r.sub {
+				hasSub = true
+			}
+			if r.mark {
+				hasMark = true
+			}
+			if r.underline {
+				hasUnderline = true
+			}
+		}
+	}
+
+	if hasCodeBlock {
+		t.Fatalf("HTML comments or details blocks should not degrade into code blocks: %+v", v.blocks)
+	}
+	if len(alerts) != 2 || alerts[0] != parser.AlertNote || alerts[1] != parser.AlertWarning {
+		t.Fatalf("expected Note and Warning alerts, got %+v", alerts)
+	}
+	if len(details) != 2 || details[0].summary != "点击查看答案" || details[0].detailsOpen || details[1].summary != "默认展开" || !details[1].detailsOpen {
+		t.Fatalf("unexpected details blocks: %+v", details)
+	}
+	if len(details[0].children) == 0 {
+		t.Fatalf("expected parsed child blocks inside details")
+	}
+	if !tableHasNewline || !hasKbd {
+		t.Fatalf("expected <br/> newline (%v) and <kbd> (%v) inside table cell", tableHasNewline, hasKbd)
+	}
+	if !hasSup || !hasSub || !hasMark || !hasUnderline {
+		t.Fatalf("expected inline HTML styles sup=%v sub=%v mark=%v u=%v", hasSup, hasSub, hasMark, hasUnderline)
+	}
+}
+
+func TestQAMarkdownNestedQuotesAndListIndent(t *testing.T) {
+	src := "> 1. 引用中的有序项\n>\n>    引用中的续段\n\n- 外层项\n\n  列表续段\n\n  ```go\n  x := 1\n  ```"
+	var v qaTurnView
+	v.parse(src, false)
+
+	var quotedList, listCont, indentedCode bool
+	for _, b := range v.blocks {
+		if b.kind == qaListItem && b.quoteDepth > 0 {
+			quotedList = true
+		}
+		if b.kind == qaParagraph && b.indent > 0 && b.listCont {
+			listCont = true
+		}
+		if b.kind == qaCodeBlock && b.indent > 0 {
+			indentedCode = true
+		}
+	}
+	if !quotedList || !listCont || !indentedCode {
+		t.Fatalf("expected quotedList=%v listCont=%v indentedCode=%v; blocks=%+v", quotedList, listCont, indentedCode, v.blocks)
+	}
+}
+
+func TestQAMarkdownWideTableAndFootnotes(t *testing.T) {
+	src := "| C1 | C2 | C3 | C4 | C5 |\n" +
+		"| --- | --- | --- | --- | --- |\n" +
+		"| a | b | c | d | e |\n\n" +
+		"正文引用脚注[^1]。\n\n" +
+		"[^1]: 这是脚注说明。"
+
+	var v qaTurnView
+	v.parse(src, false)
+
+	var wideTables, footDefs int
+	var hasFootRef bool
+	for _, b := range v.blocks {
+		if b.kind == qaWideTable {
+			wideTables++
+			if len(b.children) != 2 {
+				t.Fatalf("expected 2 rows inside wide table, got %d", len(b.children))
+			}
+		}
+		if b.kind == qaFootnoteDef {
+			footDefs++
+		}
+		for _, r := range b.runs {
+			if r.footnote == "1" {
+				hasFootRef = true
+			}
+		}
+	}
+	if wideTables != 1 || footDefs != 1 || !hasFootRef {
+		t.Fatalf("expected wideTables=1 footDefs=1 hasFootRef=true; got %d %d %v", wideTables, footDefs, hasFootRef)
+	}
+}
+
+func TestQAMarkdownInternalLinksWikiAndRenderSmoke(t *testing.T) {
+	a, tt := newTestApp(t)
+	spaceID := a.state.ActiveSpace().ID
+
+	subDir := filepath.Join(root(a), "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "target.md"), []byte("# 目标文档\n\n内容\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root(a), "泊松分布.md"), []byte("# 泊松分布\n\n公式笔记\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var pngBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	img.Set(0, 0, color.RGBA{R: 80, G: 140, B: 220, A: 255})
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root(a), "chart.png"), pngBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+
+	s := a.qaSession(spaceID)
+	s.turns = []*qaTurn{{
+		question: "测试渲染",
+		narratives: []qaNarrative{
+			{text: "先读取 `target.md` 和公式 $a+b$", stepIndex: 0},
+		},
+		answer: "$$ P{T=k}\n=\n\\frac{\\lambda^k}{k!} e^{-\\lambda} $$\n\n" +
+			"参考 [相对目标](sub/target.md) 与 [[泊松分布|泊松笔记]]。\n\n" +
+			"![示意](chart.png)\n\n" +
+			"> [!TIP]\n> 提示内容\n\n" +
+			"<details><summary>展开答案</summary>\n\n隐藏内容\n\n</details>\n\n" +
+			"| A | B | C | D | E |\n| - | - | - | - | - |\n| 1 | 2 | 3 | 4 | 5 |",
+	}}
+
+	a.toggleQA()
+	tt.Frame()
+	tt.Advance(slide)
+	tt.Frame()
+
+	// Relative link and wikilink resolve cleanly; path traversal and dangerous schemes fail safely.
+	if !a.openQALink(spaceID, "sub/target.md#L1") {
+		t.Fatal("expected relative space link to open")
+	}
+	if a.doc == nil || a.doc.rel != "sub/target.md" {
+		t.Fatalf("expected sub/target.md open, got %v", a.doc)
+	}
+	if !a.openQAWikiLink(spaceID, "泊松分布") {
+		t.Fatal("expected wikilink to open")
+	}
+	if a.doc == nil || a.doc.rel != "泊松分布.md" {
+		t.Fatalf("expected 泊松分布.md open, got %v", a.doc)
+	}
+	if a.openQALink(spaceID, "../../outside.md") {
+		t.Fatal("path traversal link must be rejected")
+	}
+	if a.openQALink(spaceID, "javascript:alert(1)") {
+		t.Fatal("javascript link must be rejected")
+	}
+	if _, ok := a.qaResolveSpaceImage(spaceID, "chart.png"); !ok {
+		t.Fatal("expected local space image to resolve")
+	}
+	if _, ok := a.qaResolveSpaceImage(spaceID, "../../secret.png"); ok {
+		t.Fatal("path traversal image must be rejected")
+	}
+
+	// Click details toggle in UI and ensure it expands without panic.
+	if err := tt.Click("展开答案"); err != nil {
+		t.Fatalf("clicking details summary failed: %v", err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find("隐藏内容"); !ok {
+		t.Fatal("expected details child content to appear after click")
+	}
+
+	// Verify narrative inline parser handles code + math.
+	narRuns := qaParseInlineRuns("先读取 `target.md` 和公式 $a+b$")
+	var sawCode, sawMath bool
+	for _, r := range narRuns {
+		if r.code && r.text == "target.md" {
+			sawCode = true
+		}
+		if r.math == "a+b" {
+			sawMath = true
+		}
+	}
+	if !sawCode || !sawMath {
+		t.Fatalf("expected narrative inline runs to parse code and math, got %+v", narRuns)
+	}
+}
