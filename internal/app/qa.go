@@ -807,9 +807,10 @@ func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error
 	if t.pendingApproval != nil && !t.pendingApproval.resolved {
 		a.resolveQAApproval(t, false)
 	}
-	// If regenerating a previously successful answer fails or is cancelled
-	// before producing any replacement text, restore the original turn intact.
-	if t.prevTurn != nil && (err != nil || t.stopped) && strings.TrimSpace(t.answer) == "" {
+	// If regenerating a previously successful answer produces no replacement
+	// text (failed, cancelled, or empty response) and performed no write
+	// actions, restore the original turn and re-persist the session cleanly.
+	if t.prevTurn != nil && len(t.actions) == 0 && strings.TrimSpace(t.answer) == "" {
 		prevTurn, prevHist := t.prevTurn, t.prevHistory
 		t.prevTurn, t.prevHistory = nil, nil
 		if n := len(s.turns); n > 0 && s.turns[n-1] == t {
@@ -819,6 +820,10 @@ func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error
 		if err != nil && !errors.Is(err, context.Canceled) {
 			a.notify("%s", qaErrorText(err))
 			a.petOnAIError()
+		}
+		if s.id != "" && (a.qa.deletedSessions == nil || !a.qa.deletedSessions[s.id]) {
+			isActive := a.qa.sessions != nil && a.qa.sessions[s.spaceID] == s
+			a.saveQASessionWithActive(s.spaceID, s, isActive)
 		}
 		return
 	}
@@ -909,6 +914,12 @@ func (a *App) regenerateQA(spaceID string, t *qaTurn) {
 	}
 	if a.qaSpace(spaceID) == nil {
 		a.notify("%s", i18n.T("空间已不存在"))
+		return
+	}
+	// Preserve turns that already executed mutating tool actions so their
+	// undo cards and audit trail are never discarded; re-ask as a new turn.
+	if len(t.actions) > 0 {
+		a.ask(spaceID, t.question)
 		return
 	}
 	var prevTurn *qaTurn

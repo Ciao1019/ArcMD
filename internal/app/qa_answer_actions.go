@@ -24,7 +24,6 @@ var (
 	qaPlainRuleRe    = regexp.MustCompile(`(?m)^[ \t]{0,3}(?:---+|\*\*\*+|___+)[ \t]*$`)
 	qaPlainBoldRe    = regexp.MustCompile(`\*\*([^*]+)\*\*|__([^_]+)__`)
 	qaPlainStrikeRe  = regexp.MustCompile(`~~([^~]+)~~`)
-	qaPlainCodeRe    = regexp.MustCompile("`([^`]+)`")
 	qaPlainMultiNLRe = regexp.MustCompile(`\n{3,}`)
 )
 
@@ -100,6 +99,26 @@ func qaAnswerFenceClose(trimmed string, ch byte, minLen int) bool {
 	return n >= minLen && strings.TrimSpace(trimmed[n:]) == ""
 }
 
+// findMatchingBackticks finds the closing run of backticks matching exactLen
+// (not adjacent to additional backticks) per CommonMark code span rules.
+func findMatchingBackticks(s string, exactLen int) int {
+	for i := 0; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		j := i
+		for j < len(s) && s[j] == '`' {
+			j++
+		}
+		if j-i == exactLen {
+			return i
+		}
+		i = j
+	}
+	return -1
+}
+
 // stripCitationsOutsideInlineCode removes [path#L12] citations from prose while
 // leaving inline `code` spans untouched.
 func stripCitationsOutsideInlineCode(prose string) string {
@@ -116,19 +135,18 @@ func stripCitationsOutsideInlineCode(prose string) string {
 		if absTick > pos {
 			out.WriteString(stripCitationsRaw(prose[pos:absTick]))
 		}
-		// Measure opening backtick run length.
 		endTick := absTick
 		for endTick < len(prose) && prose[endTick] == '`' {
 			endTick++
 		}
-		delim := prose[absTick:endTick]
-		closeRel := strings.Index(prose[endTick:], delim)
+		delimLen := endTick - absTick
+		closeRel := findMatchingBackticks(prose[endTick:], delimLen)
 		if closeRel < 0 {
-			// Unclosed backticks: treat rest as literal prose.
-			out.WriteString(stripCitationsRaw(prose[absTick:]))
-			break
+			out.WriteString(stripCitationsRaw(prose[absTick:endTick]))
+			pos = endTick
+			continue
 		}
-		spanEnd := endTick + closeRel + len(delim)
+		spanEnd := endTick + closeRel + delimLen
 		out.WriteString(prose[absTick:spanEnd])
 		pos = spanEnd
 	}
@@ -182,8 +200,8 @@ func qaAnswerCleanMarkdown(answer string) string {
 	return strings.TrimSpace(qaStripCitations(norm))
 }
 
-func qaPlainProse(prose string) string {
-	s := stripCitationsOutsideInlineCode(prose)
+func qaPlainTextSegment(s string) string {
+	s = stripCitationsRaw(s)
 	s = qaPlainRuleRe.ReplaceAllString(s, "")
 	s = qaPlainHeadingRe.ReplaceAllString(s, "")
 	s = qaPlainQuoteRe.ReplaceAllString(s, "")
@@ -200,11 +218,45 @@ func qaPlainProse(prose string) string {
 	})
 	s = qaPlainBoldRe.ReplaceAllString(s, "$1$2")
 	s = qaPlainStrikeRe.ReplaceAllString(s, "$1")
-	s = qaPlainCodeRe.ReplaceAllString(s, "$1")
 	s = strings.ReplaceAll(s, "<br/>", "\n")
 	s = strings.ReplaceAll(s, "<br />", "\n")
 	s = strings.ReplaceAll(s, "<br>", "\n")
 	return s
+}
+
+func qaPlainProse(prose string) string {
+	var out strings.Builder
+	out.Grow(len(prose))
+	pos := 0
+	for pos < len(prose) {
+		tick := strings.IndexByte(prose[pos:], '`')
+		if tick < 0 {
+			out.WriteString(qaPlainTextSegment(prose[pos:]))
+			break
+		}
+		absTick := pos + tick
+		if absTick > pos {
+			out.WriteString(qaPlainTextSegment(prose[pos:absTick]))
+		}
+		endTick := absTick
+		for endTick < len(prose) && prose[endTick] == '`' {
+			endTick++
+		}
+		delimLen := endTick - absTick
+		closeRel := findMatchingBackticks(prose[endTick:], delimLen)
+		if closeRel < 0 {
+			out.WriteString(prose[absTick:endTick])
+			pos = endTick
+			continue
+		}
+		codeInner := prose[endTick : endTick+closeRel]
+		if len(codeInner) >= 2 && codeInner[0] == ' ' && codeInner[len(codeInner)-1] == ' ' && strings.TrimSpace(codeInner) != "" {
+			codeInner = codeInner[1 : len(codeInner)-1]
+		}
+		out.WriteString(codeInner)
+		pos = endTick + closeRel + delimLen
+	}
+	return qaPlainMultiNLRe.ReplaceAllString(out.String(), "\n\n")
 }
 
 func stripFenceDelimiters(codeBlock string) string {
@@ -227,7 +279,7 @@ func stripFenceDelimiters(codeBlock string) string {
 }
 
 // qaAnswerPlainText converts an assistant Markdown reply into clean plain text
-// while keeping fenced code block contents verbatim (stripping only the fence lines).
+// while keeping fenced code blocks and inline code spans verbatim.
 func qaAnswerPlainText(answer string) string {
 	norm := strings.ReplaceAll(strings.ReplaceAll(answer, "\r\n", "\n"), "\r", "\n")
 	if strings.TrimSpace(norm) == "" {
@@ -242,9 +294,7 @@ func qaAnswerPlainText(answer string) string {
 			parts = append(parts, qaPlainProse(seg.text))
 		}
 	}
-	out := strings.Join(parts, "\n")
-	out = qaPlainMultiNLRe.ReplaceAllString(out, "\n\n")
-	return strings.TrimSpace(out)
+	return strings.Trim(strings.Join(parts, "\n"), "\n")
 }
 
 func qaAnswerSuggestedTitle(turn *qaTurn) string {
@@ -307,12 +357,32 @@ func qaCodeFenceForSnippet(lang, code string) string {
 	return fence + strings.TrimSpace(lang) + "\n" + code + "\n" + fence
 }
 
+// qaFormatSourceInsertion pads snippet with blank lines when inserted inside an
+// existing line so fenced blocks and headings stay structurally valid Markdown.
+func qaFormatSourceInsertion(text string, start, end int, snippet string) string {
+	runes := []rune(text)
+	maxR := len(runes)
+	if start > end {
+		start, end = end, start
+	}
+	start = min(max(start, 0), maxR)
+	end = min(max(end, start), maxR)
+	ins := snippet
+	if start > 0 && runes[start-1] != '\n' {
+		ins = "\n\n" + ins
+	}
+	if end < maxR && runes[end] != '\n' {
+		ins = ins + "\n\n"
+	}
+	return ins
+}
+
 // insertSnippetIntoSource inserts raw Markdown directly at the active source
 // editor caret/selection, preserving original Markdown formatting and the
 // native source undo stack when the source text area is mounted.
-func (a *App) insertSnippetIntoSource(d *document, snippet string) bool {
+func (a *App) insertSnippetIntoSource(d *document, snippet string) (committed bool, queued bool) {
 	if d == nil || !d.source || d.ed == nil || d.ed.ReadOnly || snippet == "" {
-		return false
+		return false, false
 	}
 	if !d.sourceInit {
 		d.refreshSourceFromModel()
@@ -322,7 +392,7 @@ func (a *App) insertSnippetIntoSource(d *document, snippet string) bool {
 		d.sourceInsertPending = true
 		d.sourceFocusPending = true
 		a.modelChanged()
-		return true
+		return true, true
 	}
 	runes := []rune(d.preview)
 	maxR := len(runes)
@@ -336,13 +406,7 @@ func (a *App) insertSnippetIntoSource(d *document, snippet string) bool {
 	start = min(max(start, 0), maxR)
 	end = min(max(end, start), maxR)
 
-	ins := snippet
-	if start > 0 && runes[start-1] != '\n' {
-		ins = "\n\n" + ins
-	}
-	if end < maxR && runes[end] != '\n' {
-		ins = ins + "\n\n"
-	}
+	ins := qaFormatSourceInsertion(d.preview, start, end, snippet)
 	insRunes := []rune(ins)
 	next := make([]rune, 0, len(runes)-(end-start)+len(insRunes))
 	next = append(next, runes[:start]...)
@@ -352,10 +416,9 @@ func (a *App) insertSnippetIntoSource(d *document, snippet string) bool {
 	caret := start + len(insRunes)
 	d.sourceCaret = caret
 	d.sourceSelStart, d.sourceSelEnd = caret, caret
-	d.sourceVersion++
 	d.noteSourceText()
 	a.modelChanged()
-	return true
+	return true, false
 }
 
 // insertQAAnswerIntoCurrentDoc parses the assistant Markdown reply and inserts
@@ -379,11 +442,11 @@ func (a *App) insertQAAnswerIntoCurrentDoc(answer string) bool {
 		return false
 	}
 	if d.source {
-		if a.insertSnippetIntoSource(d, cleaned) {
+		ok, queued := a.insertSnippetIntoSource(d, cleaned)
+		if ok && !queued {
 			a.notify(i18n.T("已插入到当前文档"))
-			return true
 		}
-		return false
+		return ok
 	}
 	d.ed.UnmarkText()
 	d.ed.InsertMarkdownBlocks(cleaned)
@@ -413,11 +476,11 @@ func (a *App) insertQACodeIntoCurrentDoc(lang, codeSrc string) bool {
 	}
 	if d.source {
 		fenced := qaCodeFenceForSnippet(lang, code)
-		if a.insertSnippetIntoSource(d, fenced) {
+		ok, queued := a.insertSnippetIntoSource(d, fenced)
+		if ok && !queued {
 			a.notify(i18n.T("已插入到当前文档"))
-			return true
 		}
-		return false
+		return ok
 	}
 	d.ed.UnmarkText()
 

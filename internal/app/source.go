@@ -1303,19 +1303,6 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 					}
 					a.syncPreviewToCode(d)
 				}
-				if d.sourceInsertPending && !d.ed.ReadOnly {
-					snippet := d.sourceInsertText
-					d.sourceInsertPending = false
-					d.sourceInsertText = ""
-					start, end := ta.TextSelection()
-					ta.ReplaceText(start, end, snippet)
-					d.preview = draft.Peek()
-					d.noteSourceText()
-					caret := start + utf8.RuneCountInString(snippet)
-					ta.SetTextSelection(caret, caret)
-					d.sourceCaret = caret
-					d.sourceSelStart, d.sourceSelEnd = caret, caret
-				}
 				if d.sourceTabOp != 0 && !d.ed.ReadOnly {
 					op := d.sourceTabOp
 					d.sourceTabOp = 0
@@ -1335,6 +1322,23 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 					ta.ReplaceText(0, utf8.RuneCountInString(d.preview), rep)
 					d.preview = draft.Peek()
 					d.sourcePreviewText = d.preview
+				}
+
+				if d.sourceInsertPending && !d.ed.ReadOnly {
+					snippet := d.sourceInsertText
+					d.sourceInsertPending = false
+					d.sourceInsertText = ""
+					start, end := ta.TextSelection()
+					ins := qaFormatSourceInsertion(d.preview, start, end, snippet)
+					ta.ReplaceText(start, end, ins)
+					d.preview = draft.Peek()
+					d.noteSourceText()
+					caret := start + utf8.RuneCountInString(ins)
+					ta.SetTextSelection(caret, caret)
+					d.sourceCaret = caret
+					d.sourceSelStart, d.sourceSelEnd = caret, caret
+					d.previewCaretPending = false
+					a.notify(i18n.T("已插入到当前文档"))
 				}
 
 				f := &d.sourceFind

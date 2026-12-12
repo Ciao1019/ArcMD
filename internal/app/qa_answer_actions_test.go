@@ -129,6 +129,12 @@ func TestQAAnswerCleaningPreservesCodeBlocksAndInlineCode(t *testing.T) {
 	if !strings.Contains(plain, "# keep comment") || !strings.Contains(plain, "def __init__(self):") || !strings.Contains(plain, `print("[notes/a.md#L5]")`) {
 		t.Fatalf("plain text corrupted fenced code content: %q", plain)
 	}
+
+	inlineRaw := "调用 `__init__` 和 `<br>` 保持原样，**粗体**正常去除。"
+	inlinePlain := qaAnswerPlainText(inlineRaw)
+	if !strings.Contains(inlinePlain, "__init__") || !strings.Contains(inlinePlain, "<br>") || strings.Contains(inlinePlain, "**") {
+		t.Fatalf("plain text corrupted inline code spans: %q", inlinePlain)
+	}
 }
 
 func TestQARegeneratePreservesOriginalAnswerOnFailure(t *testing.T) {
@@ -239,5 +245,53 @@ func TestQAAnswerActionBarHidesRegenerateOnOlderTurns(t *testing.T) {
 	}
 	if regenCount != 1 {
 		t.Fatalf("expected exactly 1 Regenerate button for 2 turns, got %d (texts=%q)", regenCount, tt.Texts())
+	}
+}
+
+func TestQARegenerateSnapshotAndMutatingActionPreservation(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.qa.sync = true
+	spaceID := a.state.ActiveSpace().ID
+	s := a.qaSession(spaceID)
+
+	// 1. Mid-regenerate snapshot preserves previous successful turn and history.
+	orig := &qaTurn{question: "Q1", answer: "原回答", start: 0}
+	origHist := []agent.Message{
+		{Role: agent.User, Text: "Q1"},
+		{Role: agent.Assistant, Text: "原回答"},
+	}
+	inFlight := &qaTurn{
+		question:    "Q1",
+		start:       0,
+		running:     true,
+		prevTurn:    orig,
+		prevHistory: origHist,
+	}
+	s.turns = []*qaTurn{inFlight}
+	s.history = []agent.Message{{Role: agent.User, Text: "Q1"}}
+
+	snap := a.snapshotQASession(spaceID, s)
+	if len(snap.Turns) != 1 || snap.Turns[0].Answer != "原回答" || len(snap.History) != 2 {
+		t.Fatalf("mid-regenerate snapshot lost original answer/history: %+v", snap)
+	}
+
+	// 2. Regenerating a turn that performed mutating actions keeps original turn & card.
+	a.prefs.AI.Provider = "openai"
+	a.prefs.AI.Model = "gpt-test"
+	a.qa.key = "sk-test"
+	a.qa.keyRead = true
+	a.qa.provider = func(agent.Settings) agent.Provider {
+		return failingQAProvider{err: errors.New("boom")}
+	}
+	actTurn := &qaTurn{
+		question: "修改笔记",
+		answer:   "已修改",
+		actions:  []*qaActionCard{{ID: "a1", Title: "编辑笔记"}},
+	}
+	s.turns = []*qaTurn{actTurn}
+	s.history = []agent.Message{{Role: agent.User, Text: "修改笔记"}, {Role: agent.Assistant, Text: "已修改"}}
+	a.regenerateQA(spaceID, actTurn)
+	if len(s.turns) != 2 || s.turns[0] != actTurn || len(s.turns[0].actions) != 1 {
+		t.Fatalf("regenerating mutating turn must preserve original turn and action cards: %+v", s.turns)
 	}
 }
