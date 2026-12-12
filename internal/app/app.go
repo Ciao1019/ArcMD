@@ -1606,6 +1606,11 @@ func (a *App) reload() {
 		next.book.ShowSource = a.doc.book.ShowSource
 	} else if a.doc.isMDZ() && next.isMDZ() {
 		next.mdz.preserveFrom(a.doc.mdz)
+	} else if a.doc.ed != nil && next.ed != nil {
+		next.ed.Scroll.SetY(a.doc.ed.Scroll.Y())
+		if source && next.source {
+			next.previewScroll.SetY(a.doc.previewScroll.Y())
+		}
 	}
 	a.search.writeSeq++
 	next.savedSeq = a.search.writeSeq

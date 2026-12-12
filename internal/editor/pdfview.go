@@ -382,19 +382,13 @@ func (v *PDFViewer) SetZoom(z float32) {
 	if math.Abs(float64(clamped-v.Zoom)) < 0.001 && v.FitMode == PDFFreeZoom {
 		return
 	}
-	prevMax := v.Scroll.MaxY()
-	frac := float32(0)
-	if prevMax > 0 {
-		frac = min(max(v.Scroll.Y()/prevMax, 0), 1)
+	// Capture the page-relative offset against the old layout before zooming.
+	if v.Scroll.MaxY() > 0 {
+		v.pendingJumpPage, v.pendingJumpFrac = v.Position()
+		v.pendingInstant = true
 	}
 	v.FitMode = PDFFreeZoom
 	v.Zoom = clamped
-	if prevMax > 0 {
-		// Preserve approximate reading position across zoom changes.
-		v.pendingJumpPage = v.CurrentPage
-		v.pendingInstant = true
-		_ = frac
-	}
 	v.changed()
 }
 

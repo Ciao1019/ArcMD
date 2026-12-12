@@ -12,6 +12,52 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestPDFZoomKeepsPageFractionAcrossSwitch(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := os.WriteFile(filepath.Join(root(a), "Spec.pdf"), buildRichSamplePDF(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(root(a), "Other.md", "# Other\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("Spec.pdf")
+	settle(tt)
+	a.doc.pdf.Scroll.SetY(100)
+	tt.Frame()
+	page, frac := a.doc.pdf.Position()
+	if frac <= 0 {
+		t.Fatal("expected an offset within the first page")
+	}
+	a.doc.pdf.SetZoom(1.5)
+	// Switch before layout consumes the pending jump.
+	a.open("Other.md")
+	tt.Frame()
+	a.open("Spec.pdf")
+	settle(tt)
+	if p, f := a.doc.pdf.Position(); p != page || math.Abs(float64(f-frac)) > 0.01 {
+		t.Fatalf("after zoom and switch: got (%d, %.3f), want (%d, %.3f)", p, f, page, frac)
+	}
+}
+
+func TestMarkdownZoomReloadKeepsScroll(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := vault.Write(root(a), "Long.md", makeLongMarkdown("Long", 80)); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("Long.md")
+	a.setPageZoom(1.3)
+	settle(tt)
+	a.doc.ed.Scroll.SetY(320)
+	tt.Frame()
+	a.reload()
+	settle(tt)
+	if y := a.doc.ed.Scroll.Y(); math.Abs(float64(y-320)) > 2 {
+		t.Fatalf("after reload at 130%%: scroll=%v, want 320", y)
+	}
+}
+
 func TestPDFRemembersZoomAndFitModeAcrossSwitchAndRestart(t *testing.T) {
 	a, tt := newTestApp(t)
 	if err := os.WriteFile(filepath.Join(root(a), "lecture.pdf"), buildRichSamplePDF(t), 0o644); err != nil {
