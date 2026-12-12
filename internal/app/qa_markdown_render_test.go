@@ -544,4 +544,90 @@ func TestQAMarkdownRelativePrioritySpaceIsolationAndSymlinkEscape(t *testing.T) 
 			t.Fatal("symlink escaping space root must be rejected")
 		}
 	}
+
+	// Protocol-relative URLs, non-web schemes, and drive prefixes must be blocked.
+	for _, blocked := range []string{"//cdn.example.com/pic.png", "about:blank", "obsidian://open?vault=x", "C:/secret.md"} {
+		if !qaBlockedLinkScheme(blocked) {
+			t.Fatalf("expected %q to be blocked", blocked)
+		}
+		if cands := a.qaSpaceCandidateRels(spaceID, blocked); len(cands) != 0 {
+			t.Fatalf("blocked target %q produced candidates %q", blocked, cands)
+		}
+	}
+}
+
+func TestQAMarkdownNestedFadeReuseContainerCitationsAndEdgeCases(t *testing.T) {
+	// 1. Wide table parent and rows keep distinct, reusable *qaFade pointers across appends.
+	src1 := "| C1 | C2 | C3 | C4 | C5 |\n| - | - | - | - | - |\n| 1 | 2 | 3 | 4 | 5 |"
+	src2 := src1 + "\n| 6 | 7 | 8 | 9 | 10 |"
+	var v qaTurnView
+	v.parse(src1, true)
+	if len(v.blocks) != 1 || v.blocks[0].kind != qaWideTable || len(v.blocks[0].children) != 2 {
+		t.Fatalf("unexpected wide table: %+v", v.blocks)
+	}
+	parentFade := v.blocks[0].fade
+	row0Fade := v.blocks[0].children[0].fade
+	row1Fade := v.blocks[0].children[1].fade
+	if parentFade == row0Fade {
+		t.Fatal("wide table parent and first row must not share the same *qaFade")
+	}
+	v.parse(src2, true)
+	if v.blocks[0].fade != parentFade || v.blocks[0].children[0].fade != row0Fade || v.blocks[0].children[1].fade != row1Fade {
+		t.Fatal("wide table parent and existing row fades must be reused across streaming appends")
+	}
+
+	// 2. Container block propagates shifted partBase when an earlier citation appears.
+	var vc qaTurnView
+	vc.parse("前文\n\n> [!NOTE]\n> 见 [b.md#L2]", true)
+	if len(vc.blocks) != 2 || vc.blocks[1].kind != qaAlert || vc.blocks[1].partBase != 1 {
+		t.Fatalf("expected alert partBase=1, got %+v", vc.blocks)
+	}
+	vc.parse("前文 [a.md#L1]\n\n> [!NOTE]\n> 见 [b.md#L2]", false)
+	if len(vc.blocks) != 2 || vc.blocks[1].kind != qaAlert || vc.blocks[1].partBase != 2 {
+		t.Fatalf("expected alert partBase to shift to 2, got %+v", vc.blocks)
+	}
+
+	// 3. HTML comments sandwiching <details> must not be dropped, and quoted "open" attr must not open it.
+	htmlSrc := "<!-- c1 -->\n<details class=\"not open\"><summary>标题</summary>正文</details>\n<!-- c2 -->"
+	var vh qaTurnView
+	vh.parse(htmlSrc, false)
+	if len(vh.blocks) != 1 || vh.blocks[0].kind != qaDetails || vh.blocks[0].detailsOpen || vh.blocks[0].summary != "标题" {
+		t.Fatalf("unexpected details parse for commented/quoted attrs: %+v", vh.blocks)
+	}
+
+	// 4. Unclosed $$ inside a blockquote must not swallow a following outside paragraph's $$.
+	quoteMath := "> $$ x = 1\n> + 2\n\n外部公式 $$y = 3$$ 正常。"
+	var vq qaTurnView
+	vq.parse(quoteMath, false)
+	var sawOutsideInlineMath bool
+	for _, b := range vq.blocks {
+		for _, r := range b.runs {
+			if r.math == "y = 3" {
+				sawOutsideInlineMath = true
+			}
+		}
+	}
+	if !sawOutsideInlineMath {
+		t.Fatalf("unclosed quoted math leaked across quote boundary: %+v", vq.blocks)
+	}
+
+	// 5. Image cache must never let a stale lower-generation entry overwrite a newer generation.
+	key := "test-gen-guard\x00pic.png"
+	t1 := time.Now()
+	t2 := t1.Add(time.Second)
+	qaImageStoreCached(key, qaImageCacheEntry{generation: 2, absPath: "new.png", ok: true, checkedAt: t1})
+	qaImageStoreCached(key, qaImageCacheEntry{generation: 1, absPath: "old.png", ok: true, checkedAt: t2})
+	got, ok := qaImageLookupCached(key)
+	if !ok || got.generation != 2 || got.absPath != "new.png" {
+		t.Fatalf("stale lower-generation entry overwrote newer cache entry: %+v", got)
+	}
+	qaImageCacheMu.Lock()
+	delete(qaImageCache, key)
+	for i := 0; i < len(qaImageLRU); i++ {
+		if qaImageLRU[i] == key {
+			qaImageLRU = append(qaImageLRU[:i], qaImageLRU[i+1:]...)
+			break
+		}
+	}
+	qaImageCacheMu.Unlock()
 }

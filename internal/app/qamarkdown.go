@@ -24,7 +24,6 @@ type qaRun struct {
 	url                  string
 	wikiTarget           string
 	math                 string
-	mathDisplay          bool
 	footnote             string
 	imageURL             string
 	imageAlt             string
@@ -111,6 +110,7 @@ func qaCollectRenderedCitations(blocks []qaBlock, numbers map[string]int, refs *
 func qaAssignCitationParts(blocks []qaBlock, nextPart *int) {
 	for i := range blocks {
 		b := &blocks[i]
+		base := *nextPart
 		if b.partCount > 0 {
 			if delta := *nextPart - b.partBase; delta != 0 {
 				if len(b.runs) > 0 {
@@ -125,17 +125,37 @@ func qaAssignCitationParts(blocks []qaBlock, nextPart *int) {
 		}
 		if len(b.children) > 0 {
 			qaAssignCitationParts(b.children, nextPart)
+			// Propagate the starting citation ID to container blocks so
+			// qaAnswerRow's DynamicOn notices upstream citation shifts.
+			if b.partCount == 0 && *nextPart > base {
+				b.partBase = base
+			}
 		}
 	}
 }
 
-func qaParseSubBlocks(src string, streaming bool) []qaBlock {
+func qaChildOldMap(old map[int]qaBlock, start int, kind qaBlockKind) map[int]qaBlock {
+	if old == nil {
+		return nil
+	}
+	prev, ok := old[start]
+	if !ok || prev.kind != kind || len(prev.children) == 0 {
+		return nil
+	}
+	m := make(map[int]qaBlock, len(prev.children))
+	for _, ch := range prev.children {
+		m[ch.start] = ch
+	}
+	return m
+}
+
+func qaParseSubBlocks(src string, streaming bool, old map[int]qaBlock) []qaBlock {
 	parsedSource := normalizeQAMarkdownMath(src, streaming)
 	doc := parser.New(qaMarkdownExtensions)
 	doc.SetStreaming(streaming)
 	doc.Set(parsedSource)
 	tableSeq := 0
-	return qaBuildBlocks(doc, parsedSource, 0, 0, 0, "", nil, &tableSeq, streaming)
+	return qaBuildBlocks(doc, parsedSource, 0, 0, 0, "", old, &tableSeq, streaming)
 }
 
 func qaParseInlineRuns(text string) []qaRun {
@@ -162,7 +182,7 @@ func qaParseInlineRuns(text string) []qaRun {
 			}
 			texSrc := strings.TrimSpace(doc.Lines(i))
 			if texSrc != "" {
-				out = append(out, qaRun{math: texSrc, mathDisplay: true, text: texSrc})
+				out = append(out, qaRun{math: texSrc, text: texSrc})
 			}
 		default:
 			raw := strings.TrimSpace(parsedSource[node.Start:node.End])
@@ -206,7 +226,8 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 			if node.Alert != parser.NoAlert {
 				b.kind = qaAlert
 				b.alert = node.Alert
-				b.children = qaBuildBlocks(doc, source, index, 0, 0, "", nil, tableSeq, streaming)
+				childOld := qaChildOldMap(old, b.start, qaAlert)
+				b.children = qaBuildBlocks(doc, source, index, 0, 0, "", childOld, tableSeq, streaming)
 				b.text = strings.TrimSpace(raw)
 				b.fade = reuseQAFade(old, b.start)
 				blocks = append(blocks, b)
@@ -285,35 +306,11 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 				b.listCont = true
 			}
 		case parser.HTMLBlock:
-			if htmlText := doc.Lines(index); isQAHTMLCommentBlock(htmlText) {
+			htmlText := doc.Lines(index)
+			if isQAHTMLCommentBlock(htmlText) {
 				continue
-			} else if sum, body, after, defOpen, ok := parseQASingleDetailsHTML(htmlText); ok {
-				b.kind = qaDetails
-				b.summary = sum
-				b.detailsOpen = defOpen
-				b.text = strings.TrimSpace(body)
-				if b.text != "" {
-					b.children = qaParseSubBlocks(b.text, false)
-				}
-				if marker == "" && depth > 0 {
-					b.listCont = true
-				}
-				b.fade = reuseQAFade(old, b.start)
-				blocks = append(blocks, b)
-				if trailing := strings.TrimSpace(after); trailing != "" {
-					extra := qaParseSubBlocks(trailing, streaming)
-					for ei := range extra {
-						extra[ei].indent += depth
-						extra[ei].quoteDepth += quoteDepth
-						if depth > 0 {
-							extra[ei].listCont = true
-						}
-					}
-					blocks = append(blocks, extra...)
-				}
-				marker = ""
-				continue
-			} else if summary, rest, defOpen, ok := parseQADetailsOpenTag(htmlText); ok {
+			}
+			if summary, rest, defOpen, ok := parseQADetailsOpenTag(htmlText); ok {
 				endIdx := -1
 				trailingAfterClose := ""
 				detailsDepth := 1
@@ -338,9 +335,8 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 						jRaw = source[jn.Start:jn.End]
 					}
 					if jn.Kind == parser.HTMLBlock {
-						jLines := doc.Lines(childrenIdx[j])
-						seg := jLines
-						if summary == "" && detailsDepth == 1 {
+						seg := doc.Lines(childrenIdx[j])
+						if summary == "" && detailsDepth == 1 && len(innerParts) == 0 {
 							if s2, afterSum, okSum := parseQASummaryTag(seg); okSum {
 								summary = s2
 								seg = afterSum
@@ -388,7 +384,13 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 					joined := strings.TrimSpace(strings.Join(innerParts, "\n\n"))
 					b.text = joined
 					if joined != "" {
-						b.children = qaParseSubBlocks(joined, b.open)
+						var childOld map[int]qaBlock
+						if old != nil {
+							if prev, ok := old[b.start]; ok && prev.kind == qaDetails && strings.HasPrefix(joined, prev.text) {
+								childOld = qaChildOldMap(old, b.start, qaDetails)
+							}
+						}
+						b.children = qaParseSubBlocks(joined, b.open, childOld)
 					}
 					if marker == "" && depth > 0 {
 						b.listCont = true
@@ -396,7 +398,7 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 					b.fade = reuseQAFade(old, b.start)
 					blocks = append(blocks, b)
 					if trailing := strings.TrimSpace(trailingAfterClose); trailing != "" {
-						extra := qaParseSubBlocks(trailing, streaming)
+						extra := qaParseSubBlocks(trailing, streaming, nil)
 						for ei := range extra {
 							extra[ei].indent += depth
 							extra[ei].quoteDepth += quoteDepth
@@ -410,7 +412,6 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 					continue
 				}
 			}
-			htmlText := doc.Lines(index)
 			b.kind, b.language = qaCodeBlock, "html"
 			b.text = strings.TrimSuffix(htmlText, "\n")
 			if marker == "" && depth > 0 {
@@ -419,7 +420,8 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 		case parser.FootnoteDefinition:
 			b.kind = qaFootnoteDef
 			b.label = node.Label()
-			b.children = qaBuildBlocks(doc, source, index, 0, 0, "", nil, tableSeq, streaming)
+			childOld := qaChildOldMap(old, b.start, qaFootnoteDef)
+			b.children = qaBuildBlocks(doc, source, index, 0, 0, "", childOld, tableSeq, streaming)
 			b.text = strings.TrimSpace(raw)
 			b.fade = reuseQAFade(old, b.start)
 			blocks = append(blocks, b)
@@ -464,10 +466,13 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 					tr.text = source[tr.start:tr.end]
 				}
 				tr.raw = tr.text
-				tr.fade = reuseQAFade(old, tr.start)
 				rows = append(rows, tr)
 			}
 			if maxCols >= qaWideTableMinCols && len(rows) > 0 {
+				rowOld := qaChildOldMap(old, node.Start, qaWideTable)
+				for ri := range rows {
+					rows[ri].fade = reuseQAFade(rowOld, rows[ri].start)
+				}
 				tb := qaBlock{
 					kind:       qaWideTable,
 					start:      node.Start,
@@ -483,6 +488,9 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 				}
 				blocks = append(blocks, tb)
 			} else {
+				for ri := range rows {
+					rows[ri].fade = reuseQAFade(old, rows[ri].start)
+				}
 				blocks = append(blocks, rows...)
 			}
 			marker = ""
@@ -520,12 +528,17 @@ func normalizeQAMarkdownMath(src string, streaming bool) string {
 	var fenceCh byte
 	fenceLen := 0
 	inMath := false
+	mathQuoteDepth := 0
 	modified := false
 
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
-		prefix, body := splitQAQuoteIndentPrefix(line)
+		prefix, body, qDepth := splitQAQuoteIndentPrefix(line)
 		trimmed := strings.TrimSpace(body)
+
+		if inMath && qDepth < mathQuoteDepth {
+			inMath = false
+		}
 
 		if !inMath {
 			if !inFence {
@@ -544,6 +557,7 @@ func normalizeQAMarkdownMath(src string, streaming bool) string {
 
 			if trimmed == "$$" {
 				inMath = true
+				mathQuoteDepth = qDepth
 				out = append(out, line)
 				continue
 			}
@@ -551,10 +565,11 @@ func normalizeQAMarkdownMath(src string, streaming bool) string {
 			if strings.HasPrefix(trimmed, "$$") {
 				rest := strings.TrimSpace(trimmed[2:])
 				if rest != "" && !strings.Contains(rest, "$$") {
-					if streaming || qaHasClosingMathFence(lines, i+1) {
+					if streaming || qaHasClosingMathFence(lines, i+1, qDepth) {
 						out = append(out, prefix+"$$")
 						out = append(out, prefix+rest)
 						inMath = true
+						mathQuoteDepth = qDepth
 						modified = true
 						continue
 					}
@@ -590,22 +605,23 @@ func normalizeQAMarkdownMath(src string, streaming bool) string {
 	return strings.Join(out, "\n")
 }
 
-func splitQAQuoteIndentPrefix(line string) (prefix, rest string) {
+func splitQAQuoteIndentPrefix(line string) (prefix, rest string, quoteDepth int) {
 	i := 0
 	for i < len(line) {
 		switch line[i] {
 		case ' ', '\t':
 			i++
 		case '>':
+			quoteDepth++
 			i++
 			if i < len(line) && line[i] == ' ' {
 				i++
 			}
 		default:
-			return line[:i], line[i:]
+			return line[:i], line[i:], quoteDepth
 		}
 	}
-	return line, ""
+	return line, "", quoteDepth
 }
 
 func qaCodeFenceOpen(trimmed string) (byte, int, bool) {
@@ -637,9 +653,12 @@ func qaCodeFenceClose(trimmed string, ch byte, minLen int) bool {
 	return n >= minLen && strings.TrimSpace(trimmed[n:]) == ""
 }
 
-func qaHasClosingMathFence(lines []string, start int) bool {
+func qaHasClosingMathFence(lines []string, start, minQuoteDepth int) bool {
 	for i := start; i < len(lines); i++ {
-		_, body := splitQAQuoteIndentPrefix(lines[i])
+		_, body, qDepth := splitQAQuoteIndentPrefix(lines[i])
+		if qDepth < minQuoteDepth {
+			return false
+		}
 		trimmed := strings.TrimSpace(body)
 		if _, _, isFence := qaCodeFenceOpen(trimmed); isFence {
 			return false
@@ -653,7 +672,7 @@ func qaHasClosingMathFence(lines []string, start int) bool {
 
 func isQAHTMLCommentBlock(s string) bool {
 	t := strings.TrimSpace(s)
-	return strings.HasPrefix(t, "<!--") && strings.HasSuffix(t, "-->")
+	return strings.HasPrefix(t, "<!--") && skipLeadingWSAndComments(t) == len(t)
 }
 
 func lowerASCIIByte(b byte) byte {
@@ -710,27 +729,52 @@ func isHTMLTagNameEnd(ch byte) bool {
 }
 
 func hasOpenHTMLAttr(tagHeader string) bool {
-	// Check ASCII word boundary around "open" inside <details ...>.
-	pos := 0
-	for pos < len(tagHeader) {
-		idx := indexFoldASCII(tagHeader[pos:], "open")
-		if idx < 0 {
+	// Scan attributes after "<details" while skipping quoted values so
+	// class="not open" or data-state="open" never triggers open=true.
+	i := len("<details")
+	for i < len(tagHeader) {
+		for i < len(tagHeader) && (tagHeader[i] == ' ' || tagHeader[i] == '\t' || tagHeader[i] == '\n' || tagHeader[i] == '\r' || tagHeader[i] == '/') {
+			i++
+		}
+		if i >= len(tagHeader) || tagHeader[i] == '>' {
 			return false
 		}
-		abs := pos + idx
-		beforeOK := abs > 0 && (tagHeader[abs-1] == ' ' || tagHeader[abs-1] == '\t' || tagHeader[abs-1] == '\n' || tagHeader[abs-1] == '\r')
-		afterIdx := abs + 4
-		afterOK := afterIdx < len(tagHeader) && (tagHeader[afterIdx] == '>' || tagHeader[afterIdx] == ' ' || tagHeader[afterIdx] == '\t' || tagHeader[afterIdx] == '\n' || tagHeader[afterIdx] == '\r' || tagHeader[afterIdx] == '=' || tagHeader[afterIdx] == '/')
-		if beforeOK && afterOK {
+		nameStart := i
+		for i < len(tagHeader) && !isHTMLTagNameEnd(tagHeader[i]) && tagHeader[i] != '=' {
+			i++
+		}
+		if name := tagHeader[nameStart:i]; len(name) == 4 && hasPrefixFoldASCII(name, "open") {
 			return true
 		}
-		pos = abs + 4
+		for i < len(tagHeader) && (tagHeader[i] == ' ' || tagHeader[i] == '\t' || tagHeader[i] == '\n' || tagHeader[i] == '\r') {
+			i++
+		}
+		if i < len(tagHeader) && tagHeader[i] == '=' {
+			i++
+			for i < len(tagHeader) && (tagHeader[i] == ' ' || tagHeader[i] == '\t' || tagHeader[i] == '\n' || tagHeader[i] == '\r') {
+				i++
+			}
+			if i < len(tagHeader) && (tagHeader[i] == '"' || tagHeader[i] == '\'') {
+				quote := tagHeader[i]
+				i++
+				for i < len(tagHeader) && tagHeader[i] != quote {
+					i++
+				}
+				if i < len(tagHeader) {
+					i++
+				}
+			} else {
+				for i < len(tagHeader) && !isHTMLTagNameEnd(tagHeader[i]) {
+					i++
+				}
+			}
+		}
 	}
 	return false
 }
 
 func parseQADetailsOpenTag(htmlText string) (summary, rest string, openAttr, ok bool) {
-	t := strings.TrimSpace(htmlText)
+	t := htmlText[skipLeadingWSAndComments(htmlText):]
 	if !hasPrefixFoldASCII(t, "<details") {
 		return "", "", false, false
 	}
@@ -828,18 +872,6 @@ func scanQADetailsSegment(s string, depth int) (before, after string, nextDepth 
 		pos = abs + len("</details>")
 	}
 	return s, "", depth, false
-}
-
-func parseQASingleDetailsHTML(htmlText string) (summary, body, after string, openAttr, ok bool) {
-	sum, rest, defOpen, isOpen := parseQADetailsOpenTag(htmlText)
-	if !isOpen {
-		return "", "", "", false, false
-	}
-	before, trailing, _, closed := scanQADetailsSegment(rest, 1)
-	if !closed {
-		return "", "", "", false, false
-	}
-	return sum, before, trailing, defOpen, true
 }
 
 func offsetRunCitationIDs(runs []qaRun, delta int, clone bool) []qaRun {
@@ -1065,7 +1097,6 @@ func qaMarkdownRuns(in []parser.Inline) ([]qaRun, int) {
 				if texSrc != "" {
 					run := applyHTMLStyle(s)
 					run.math = texSrc
-					run.mathDisplay = n.Display
 					run.text = texSrc
 					out = append(out, run)
 				}

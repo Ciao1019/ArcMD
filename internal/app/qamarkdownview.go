@@ -245,8 +245,7 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 			if run.math != "" {
 				start := *index
 				*index++
-				resolvedInk := style.Resolve(style.Of(style.TextColor(ink))).TextColor()
-				if qaInlineMathBox(i, run.math, fontSize, resolvedInk, fade, start, now) {
+				if qaInlineMathBox(i, run.math, fontSize, ink, fade, start, now) {
 					runePos++
 					continue
 				}
@@ -384,8 +383,8 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 					a.openQAWikiLink(spaceID, target)
 				}).Children(func() { ui.Spans(styledSpans) })
 			} else if run.url != "" && !run.pending && qaWebLink(run.url) {
-				ui.Link("", run.url).Key(i).Label(run.text).Tooltip(run.url).Children(func() { ui.Spans(styledSpans) })
-			} else if run.url != "" && !run.pending && !qaBlockedLinkScheme(run.url) {
+				ui.Link("", strings.TrimSpace(run.url)).Key(i).Label(run.text).Tooltip(run.url).Children(func() { ui.Spans(styledSpans) })
+			} else if run.url != "" && !run.pending && !qaBlockedLinkScheme(run.url) && !strings.HasPrefix(strings.TrimSpace(run.url), "#") {
 				target := run.url
 				ui.Link("", "").Key(i).Label(run.text).Tooltip(target).OnClick(func() {
 					a.openQALink(spaceID, target)
@@ -399,20 +398,44 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 	return para
 }
 
-func qaWebLink(url string) bool {
-	lower := strings.ToLower(url)
+func qaWebLink(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
 	return strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "mailto:")
 }
 
 func qaBlockedLinkScheme(raw string) bool {
-	lower := strings.ToLower(strings.TrimSpace(raw))
-	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "vbscript:") || strings.HasPrefix(lower, "file:") {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "//") {
 		return true
 	}
-	if idx := strings.Index(lower, "://"); idx > 0 {
-		return !qaWebLink(lower)
+	if qaWebLink(trimmed) {
+		return false
+	}
+	if colon := strings.IndexByte(trimmed, ':'); colon > 0 {
+		prefix := trimmed[:colon]
+		if !strings.ContainsAny(prefix, "/\\?#") && isASCIIScheme(prefix) {
+			return true
+		}
 	}
 	return false
+}
+
+func isASCIIScheme(s string) bool {
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		isAlpha := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+		isDigit := ch >= '0' && ch <= '9'
+		if i == 0 {
+			if !isAlpha {
+				return false
+			}
+			continue
+		}
+		if !isAlpha && !isDigit && ch != '+' && ch != '-' && ch != '.' {
+			return false
+		}
+	}
+	return len(s) > 0
 }
 
 type qaCodeCardState struct {

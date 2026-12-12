@@ -71,8 +71,8 @@ type qaImageJob struct {
 }
 
 type qaDetailsState struct {
-	initialized bool
-	open        bool
+	userSet bool
+	open    bool
 }
 
 type qaImageCacheEntry struct {
@@ -117,11 +117,11 @@ func qaDetailsStateFor(b *qaBlock) *qaDetailsState {
 		if len(qaDetailsByFade) >= 256 {
 			clear(qaDetailsByFade)
 		}
-		st := &qaDetailsState{initialized: true, open: b.detailsOpen}
+		st := &qaDetailsState{open: b.detailsOpen}
 		qaDetailsByFade[b.fade] = st
 		return st
 	}
-	return &qaDetailsState{initialized: true, open: b.detailsOpen}
+	return &qaDetailsState{open: b.detailsOpen}
 }
 
 func qaLayoutMath(src string, size float32) (tex.Box, error) {
@@ -188,15 +188,18 @@ func qaInlineMathBox(key any, src string, fontSize float32, ink style.Color, fad
 				alpha = fade.alpha(at, start)
 			}
 		}
-		drawInk := ink
+		drawInk := t.Resolve(ink)
 		if alpha < 1 {
-			drawInk = qaFadeInk(ink, alpha)
+			drawInk = qaFadeInk(drawInk, alpha)
 		}
 		errInk := t.Danger
 		if alpha < 1 {
 			errInk = qaFadeInk(errInk, alpha)
 		}
-		editor.PaintMathScaled(p, box, r.X+padX, r.Y+padY+box.Ascent, 1, drawInk, errInk)
+		// Anchor baseline to the bottom edge so short formulas (h == fontSize)
+		// still match BaselineShift(-(box.Descent + padY)) instead of floating.
+		baselineY := r.Y + r.H - padY - box.Descent
+		editor.PaintMathScaled(p, box, r.X+padX, baselineY, 1, drawInk, errInk)
 	})
 	return true
 }
@@ -204,116 +207,125 @@ func qaInlineMathBox(key any, src string, fontSize float32, ink style.Color, fad
 // qaMathBlockView renders a standalone display TeX block with horizontal scroll
 // for wide equations and a hover Copy TeX button.
 func (a *App) qaMathBlockView(turn *qaTurn, b *qaBlock) {
-	c := ui.Current()
-	t := c.Theme()
-	pg := qaCodePage(t)
-
-	streamingOpen := b.open && turn != nil && (turn.running || turn.revealing || turn.view.streaming)
 	src := strings.TrimSpace(b.text)
-	if streamingOpen || src == "" {
-		qaMathFallbackCard(src, pg)
-		return
-	}
-	const mathBlockFontSize = float32(16.5)
-	box, err := qaLayoutMath(src, mathBlockFontSize)
-	if err != nil || box.W <= 0 || box.Ascent+box.Descent <= 0 {
-		qaMathFallbackCard(src, pg)
-		return
-	}
+	render := func(streamingOpen bool) {
+		c := ui.Current()
+		t := c.Theme()
+		pg := qaCodePage(t)
+		if streamingOpen || src == "" {
+			qaMathFallbackCard(src, pg)
+			return
+		}
+		const mathBlockFontSize = float32(16.5)
+		box, err := qaLayoutMath(src, mathBlockFontSize)
+		if err != nil || box.W <= 0 || box.Ascent+box.Descent <= 0 {
+			qaMathFallbackCard(src, pg)
+			return
+		}
 
-	state := qaCodeStateFor(b)
-	hover := ui.NewSignal(false)
-	changed := ui.NewSignal(0)
-	refresh := func() { changed.Set(changed.Peek() + 1) }
+		state := qaCodeStateFor(b)
+		hover := ui.NewSignal(false)
+		changed := ui.NewSignal(0)
+		refresh := func() { changed.Set(changed.Peek() + 1) }
 
-	card := ui.Box().Key("math-card").Style(
-		style.Radius(10),
-		style.Background(style.Palette.Text.Alpha(0.035)),
-		style.BorderWidth(1),
-		style.BorderColor(style.Palette.Border.Alpha(0.32)),
-		style.Padding(12, 12, 12, 12),
-		style.Overflow(style.Clip),
-	)
-	card.OnHover(hover.Set)
-	card.Children(func() {
-		padX := float32(8)
-		padY := float32(4)
-		canvasW := box.W + 2*padX
-		canvasH := max(26, box.Ascent+box.Descent+2*padY)
+		card := ui.Box().Key("math-card").Style(
+			style.Radius(10),
+			style.Background(style.Palette.Text.Alpha(0.035)),
+			style.BorderWidth(1),
+			style.BorderColor(style.Palette.Border.Alpha(0.32)),
+			style.Padding(12, 12, 12, 12),
+			style.Overflow(style.Clip),
+		)
+		card.OnHover(hover.Set)
+		card.Children(func() {
+			padX := float32(8)
+			padY := float32(4)
+			canvasW := box.W + 2*padX
+			canvasH := max(26, box.Ascent+box.Descent+2*padY)
 
-		ui.ScrollView().Key("math-scroll").Style(
-			style.Direction(style.Horizontal),
-			style.Overflow(style.ScrollX),
-		).Children(func() {
-			inner := ui.Row().Key("math-center").Style(
-				style.MinWidth(style.Percent(100)),
-				style.Justify(style.Center),
-				style.Align(style.Center),
-			)
-			inner.Children(func() {
-				canvas := ui.Box().Key("math-canvas").Style(
-					style.Width(canvasW),
-					style.Height(canvasH),
-					style.NoShrink(true),
-				).Role(ui.RoleImage).Label(src)
-				canvas.Draw(func(p *ui.Painter, r ui.Rect) {
-					curTheme := ui.Current().Theme()
-					editor.PaintMathScaled(p, box, r.X+padX, r.Y+padY+box.Ascent, 1, curTheme.Text, curTheme.Danger)
+			ui.ScrollView().Key("math-scroll").Style(
+				style.Direction(style.Horizontal),
+				style.Overflow(style.ScrollX),
+			).Children(func() {
+				inner := ui.Row().Key("math-center").Style(
+					style.MinWidth(style.Percent(100)),
+					style.Justify(style.Center),
+					style.Align(style.Center),
+				)
+				inner.Children(func() {
+					canvas := ui.Box().Key("math-canvas").Style(
+						style.Width(canvasW),
+						style.Height(canvasH),
+						style.NoShrink(true),
+					).Role(ui.RoleImage).Label(src)
+					canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+						curTheme := ui.Current().Theme()
+						topPad := (r.H - (box.Ascent + box.Descent)) / 2
+						editor.PaintMathScaled(p, box, r.X+padX, r.Y+topPad+box.Ascent, 1, curTheme.Text, curTheme.Danger)
+					})
 				})
 			})
-		})
 
-		ui.DynamicOn(func() struct {
-			hovered bool
-			tick    int
-		} {
-			return struct {
+			ui.DynamicOn(func() struct {
 				hovered bool
 				tick    int
-			}{hover.Get(), changed.Get()}
-		}, func(st struct {
-			hovered bool
-			tick    int
-		}) {
-			const copyFeedbackDur = 1500 * time.Millisecond
-			wait := state.copiedAt.Add(copyFeedbackDur).Sub(c.Now())
-			copied := !state.copiedAt.IsZero() && wait > 0
-			if copied {
-				ui.OnCleanup(c.After(wait, refresh))
-			}
-			if !st.hovered && !copied {
-				return
-			}
-			copyBtn := ui.Row().Key("math-copy").Style(
-				style.Position(style.Absolute),
-				style.Top(6),
-				style.Right(6),
-				style.Radius(6),
-				style.Padding(3, 7),
-				style.Gap(4),
-				style.Align(style.Center),
-				style.Cursor(style.CursorPointer),
-			).Focusable().Role(ui.RoleButton).Label(i18n.T("复制公式")).Tooltip(i18n.T("复制 LaTeX 公式"))
-			if copied {
-				copyBtn.Style(style.Background(pg.CodeCard.CopiedFill))
-				copyBtn.Children(func() {
-					ui.Icon(iconCheck).Style(style.FontSize(11.5), style.TextColor(pg.CodeCard.CopiedInk))
-					ui.Text(i18n.T("已复制")).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(pg.CodeCard.CopiedInk), style.NoWrap(true))
+			} {
+				return struct {
+					hovered bool
+					tick    int
+				}{hover.Get(), changed.Get()}
+			}, func(st struct {
+				hovered bool
+				tick    int
+			}) {
+				const copyFeedbackDur = 1500 * time.Millisecond
+				wait := state.copiedAt.Add(copyFeedbackDur).Sub(c.Now())
+				copied := !state.copiedAt.IsZero() && wait > 0
+				if copied {
+					ui.OnCleanup(c.After(wait, refresh))
+				}
+				if !st.hovered && !copied {
+					return
+				}
+				copyBtn := ui.Row().Key("math-copy").Style(
+					style.Position(style.Absolute),
+					style.Top(6),
+					style.Right(6),
+					style.Radius(6),
+					style.Padding(3, 7),
+					style.Gap(4),
+					style.Align(style.Center),
+					style.Cursor(style.CursorPointer),
+				).Focusable().Role(ui.RoleButton).Label(i18n.T("复制公式")).Tooltip(i18n.T("复制 LaTeX 公式"))
+				if copied {
+					copyBtn.Style(style.Background(pg.CodeCard.CopiedFill))
+					copyBtn.Children(func() {
+						ui.Icon(iconCheck).Style(style.FontSize(11.5), style.TextColor(pg.CodeCard.CopiedInk))
+						ui.Text(i18n.T("已复制")).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(pg.CodeCard.CopiedInk), style.NoWrap(true))
+					})
+				} else {
+					copyBtn.Style(style.Background(pg.CodeCard.PillFill), style.Hover(style.Background(pg.CodeCard.PillHover)))
+					copyBtn.Children(func() {
+						ui.Icon(iconCopy).Style(style.FontSize(11.5), style.TextColor(pg.CodeCard.HeaderInk))
+						ui.Text("TeX").Style(style.FontSize(11), style.FontWeight(500), style.TextColor(pg.CodeCard.HeaderInk), style.NoWrap(true))
+					})
+				}
+				copyBtn.OnClick(func() {
+					c.WriteClipboard(src)
+					state.copiedAt = c.Now()
+					refresh()
 				})
-			} else {
-				copyBtn.Style(style.Background(pg.CodeCard.PillFill), style.Hover(style.Background(pg.CodeCard.PillHover)))
-				copyBtn.Children(func() {
-					ui.Icon(iconCopy).Style(style.FontSize(11.5), style.TextColor(pg.CodeCard.HeaderInk))
-					ui.Text("TeX").Style(style.FontSize(11), style.FontWeight(500), style.TextColor(pg.CodeCard.HeaderInk), style.NoWrap(true))
-				})
-			}
-			copyBtn.OnClick(func() {
-				c.WriteClipboard(src)
-				state.copiedAt = c.Now()
-				refresh()
 			})
 		})
-	})
+	}
+	if b.open && turn != nil {
+		ui.DynamicOn(func() bool {
+			a.watchModel()
+			return turn.running || turn.revealing || turn.view.streaming
+		}, render)
+		return
+	}
+	render(false)
 }
 
 func qaMathFallbackCard(src string, pg editor.Page) {
@@ -393,11 +405,19 @@ func (a *App) qaAlertBlockView(spaceID string, s *qaSession, turn *qaTurn, b *qa
 
 func (a *App) qaDetailsBlockView(spaceID string, s *qaSession, turn *qaTurn, b *qaBlock) {
 	state := qaDetailsStateFor(b)
-	streamingOpen := b.open && turn != nil && (turn.running || turn.revealing || turn.view.streaming)
-	openSig := ui.NewSignal(state.open || streamingOpen)
 	summaryText := strings.TrimSpace(b.summary)
 	if summaryText == "" {
 		summaryText = i18n.T("展开详情")
+	}
+	changed := ui.NewSignal(0)
+	isOpenNow := func() bool {
+		if state.userSet {
+			return state.open
+		}
+		if b.detailsOpen {
+			return true
+		}
+		return b.open && turn != nil && (turn.running || turn.revealing || turn.view.streaming)
 	}
 
 	ui.Column().Key("qa-details").Style(
@@ -407,7 +427,13 @@ func (a *App) qaDetailsBlockView(spaceID string, s *qaSession, turn *qaTurn, b *
 		style.BorderColor(style.Palette.Border.Alpha(0.38)),
 		style.Overflow(style.Clip),
 	).Children(func() {
-		ui.DynamicOn(openSig.Get, func(isOpen bool) {
+		ui.DynamicOn(func() bool {
+			changed.Get()
+			if !state.userSet && b.open && turn != nil {
+				a.watchModel()
+			}
+			return isOpenNow()
+		}, func(isOpen bool) {
 			head := ui.Row().Key("details-head").Style(
 				style.Padding(8, 11),
 				style.Gap(7),
@@ -424,9 +450,9 @@ func (a *App) qaDetailsBlockView(spaceID string, s *qaSession, turn *qaTurn, b *
 				ui.Text(summaryText).Style(style.FontSize(13.5), style.FontWeight(500), style.TextColor(style.Palette.Text), style.Shrink(1), style.MinWidth(0))
 			})
 			head.OnClick(func() {
-				next := !isOpen
-				state.open = next
-				openSig.Set(next)
+				state.userSet = true
+				state.open = !isOpen
+				changed.Set(changed.Peek() + 1)
 			})
 
 			if isOpen && len(b.children) > 0 {
@@ -540,16 +566,15 @@ func (a *App) qaSpaceCandidateRels(spaceID, rawTarget string) []string {
 		trimmed = unesc
 	}
 	trimmed = strings.ReplaceAll(trimmed, "\\", "/")
-	if trimmed == "" || strings.ContainsRune(trimmed, '\x00') || filepath.VolumeName(trimmed) != "" {
+	if trimmed == "" || strings.HasPrefix(trimmed, "//") || strings.ContainsRune(trimmed, '\x00') || filepath.VolumeName(trimmed) != "" {
 		return nil
 	}
 
 	explicitRoot := strings.HasPrefix(trimmed, "/")
-	explicitRel := strings.HasPrefix(trimmed, "./") || strings.HasPrefix(trimmed, "../") || trimmed == ".." || trimmed == "."
 
 	var cands []string
 	addCand := func(rel string) {
-		clean := path.Clean(strings.TrimPrefix(rel, "/"))
+		clean := path.Clean(strings.TrimLeft(rel, "/"))
 		if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
 			return
 		}
@@ -564,12 +589,7 @@ func (a *App) qaSpaceCandidateRels(spaceID, rawTarget string) []string {
 			addCand(path.Join(docDir, trimmed))
 		}
 	}
-	if !explicitRel {
-		addCand(trimmed)
-	} else {
-		// Also try space root if no document subdirectory was active.
-		addCand(trimmed)
-	}
+	addCand(trimmed)
 	return cands
 }
 
@@ -686,6 +706,13 @@ func qaDecodeImageJob(job qaImageJob) qaImageCacheEntry {
 	}
 }
 
+func qaImageTouchLRU(key string) {
+	if idx := slices.Index(qaImageLRU, key); idx >= 0 && idx < len(qaImageLRU)-1 {
+		qaImageLRU = append(qaImageLRU[:idx], qaImageLRU[idx+1:]...)
+		qaImageLRU = append(qaImageLRU, key)
+	}
+}
+
 func qaImageLookupCached(key string) (qaImageCacheEntry, bool) {
 	qaImageCacheMu.Lock()
 	defer qaImageCacheMu.Unlock()
@@ -693,10 +720,7 @@ func qaImageLookupCached(key string) (qaImageCacheEntry, bool) {
 	if !ok {
 		return qaImageCacheEntry{}, false
 	}
-	if idx := slices.Index(qaImageLRU, key); idx >= 0 && idx < len(qaImageLRU)-1 {
-		qaImageLRU = append(qaImageLRU[:idx], qaImageLRU[idx+1:]...)
-		qaImageLRU = append(qaImageLRU, key)
-	}
+	qaImageTouchLRU(key)
 	return ent, true
 }
 
@@ -704,9 +728,10 @@ func qaImageStoreCached(key string, ent qaImageCacheEntry) {
 	qaImageCacheMu.Lock()
 	defer qaImageCacheMu.Unlock()
 	if prev, exists := qaImageCache[key]; exists {
-		if prev.checkedAt.After(ent.checkedAt) {
+		if ent.generation < prev.generation || (ent.generation == prev.generation && prev.checkedAt.After(ent.checkedAt)) {
 			return
 		}
+		qaImageTouchLRU(key)
 	} else {
 		if len(qaImageLRU) >= qaImageCacheMax {
 			evict := qaImageLRU[0]
@@ -804,15 +829,24 @@ func (a *App) qaInlineImageView(key any, spaceID, rawURL, alt string, pending bo
 				// evicted images continuously displace each other from the LRU.
 				var request func()
 				var cancel func()
+				disposed := false
 				request = func() {
+					if disposed {
+						return
+					}
 					if !qaRequestImageAsync(job, func(entry qaImageCacheEntry) {
-						c.Post(func() { result.Set(entry) })
+						c.Post(func() {
+							if !disposed {
+								result.Set(entry)
+							}
+						})
 					}) {
 						cancel = c.After(100*time.Millisecond, request)
 					}
 				}
 				request()
 				ui.OnCleanup(func() {
+					disposed = true
 					if cancel != nil {
 						cancel()
 					}
@@ -910,11 +944,15 @@ func (a *App) openQALink(spaceID, rawURL string) bool {
 	if i := strings.IndexAny(clean, "?#"); i >= 0 {
 		clean = strings.TrimSpace(clean[:i])
 	}
+	if clean == "" {
+		return false
+	}
 	if unesc, err := url.PathUnescape(clean); err == nil {
 		clean = unesc
 	}
+	clean = strings.ReplaceAll(clean, "\\", "/")
 	title := vault.Title(clean)
-	if title != "" && !strings.Contains(clean, "..") && (path.Ext(clean) == "" || vault.IsDocument(clean)) {
+	if title != "" && !strings.HasPrefix(clean, "//") && !strings.Contains(clean, "..") && filepath.VolumeName(clean) == "" && (path.Ext(clean) == "" || vault.IsDocument(clean)) {
 		if rel, ok := a.findNamedInSpace(spaceID, title); ok {
 			return a.openAnywhere(spaceID, rel)
 		}
