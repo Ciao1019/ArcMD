@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -614,5 +615,109 @@ func TestQuickPromptsNativeSettingsSnapshot(t *testing.T) {
 			settle(tt)
 			savePNG(t, shot.name, tt)
 		})
+	}
+}
+
+func TestQuickPromptsReorderButtonsChipsKeyboardAndSync(t *testing.T) {
+	a, tt := qaApp(t, &scripted{})
+	tt.Resize(1280, 800)
+
+	// 1. Verify drop target index calculation (before/after across directions).
+	base := []prefs.QuickPrompt{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}}
+	for _, tc := range []struct {
+		drag, target string
+		after        bool
+		want         int
+		moved        bool
+	}{
+		{"a", "c", true, 2, true},
+		{"a", "c", false, 1, true},
+		{"d", "b", false, 1, true},
+		{"d", "b", true, 2, true},
+		{"b", "a", true, -1, false},
+		{"b", "c", false, -1, false},
+		{"b", "b", true, -1, false},
+	} {
+		got, moved := quickPromptDropTargetIndex(base, tc.drag, tc.target, tc.after)
+		if got != tc.want || moved != tc.moved {
+			t.Fatalf("drop(%s->%s after=%v) = (%d,%v); want (%d,%v)", tc.drag, tc.target, tc.after, got, moved, tc.want, tc.moved)
+		}
+	}
+
+	// 2. Reorder via toolbar move buttons and order-chip keyboard navigation.
+	a.openSettings(tabAI)
+	scrollSettingsTo(t, tt, "快捷提示词")
+	tt.Frame()
+
+	// First item ("润色") has move-left disabled and move-right enabled.
+	if n, ok := tt.AccessNamed("前移快捷指令"); !ok || !n.Disabled {
+		t.Fatalf("first item should disable move-left: ok=%v disabled=%v", ok, n.Disabled)
+	}
+	if n, ok := tt.AccessNamed("后移快捷指令"); !ok || n.Disabled {
+		t.Fatalf("first item should enable move-right: ok=%v disabled=%v", ok, n.Disabled)
+	}
+
+	// Move "润色" right once -> [rewrite, polish, translate, summarize].
+	if err := tt.Click("后移快捷指令"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	checkOrder := func(want ...string) {
+		t.Helper()
+		list := a.prefs.AI.EffectiveQuickPrompts()
+		got := make([]string, len(list))
+		for i, it := range list {
+			got[i] = it.ID
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("quick prompts order = %v; want %v", got, want)
+		}
+		shortcuts := a.qaEditorShortcuts()
+		gotMenu := make([]string, len(shortcuts))
+		for i, sc := range shortcuts {
+			gotMenu[i] = sc.ID
+		}
+		if !slices.Equal(gotMenu, want) {
+			t.Fatalf("editor context menu order = %v; want %v", gotMenu, want)
+		}
+	}
+	checkOrder("rewrite", "polish", "translate", "summarize")
+
+	// Click order chip "总结（第 4 位）" to select it, then press Left twice to move it to index 1.
+	if err := tt.Click("总结（第 4 位）"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Focus("总结（第 4 位）"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	checkOrder("rewrite", "polish", "summarize", "translate")
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	checkOrder("rewrite", "summarize", "polish", "translate")
+
+	// Close settings and verify selection bar button X-coordinates reflect the new order.
+	a.settingsOpen = false
+	a.qa.open = true
+	a.qa.width = 420
+	text := "检查重排后的选区快捷按钮顺序。"
+	a.doc.ed.SetSelection(0, 0)
+	a.doc.ed.ReplaceText(nil, text)
+	a.doc.ed.SetSelection(0, ui.UTF16Len(text))
+	a.modelChanged()
+	settle(tt)
+
+	rRewrite, ok1 := tt.Find("改写")
+	rSummarize, ok2 := tt.Find("总结")
+	rPolish, ok3 := tt.Find("润色")
+	rTranslate, ok4 := tt.Find("翻译")
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		t.Fatalf("selection bar buttons missing: rewrite=%v summarize=%v polish=%v translate=%v", ok1, ok2, ok3, ok4)
+	}
+	if !(rRewrite.X < rSummarize.X && rSummarize.X < rPolish.X && rPolish.X < rTranslate.X) {
+		t.Fatalf("selection bar button order mismatch: rewrite=%.1f summarize=%.1f polish=%.1f translate=%.1f",
+			rRewrite.X, rSummarize.X, rPolish.X, rTranslate.X)
 	}
 }

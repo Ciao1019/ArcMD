@@ -110,6 +110,28 @@ func (a *AI) SetQuickPrompts(items []QuickPrompt) {
 	a.normalizeQuickPrompts()
 }
 
+// MoveQuickPrompt moves the shortcut with ID to target index to (clamped to
+// [0, len-1]) and reports whether the order changed.
+func (a *AI) MoveQuickPrompt(id string, to int) bool {
+	if a == nil {
+		return false
+	}
+	list := a.EffectiveQuickPrompts()
+	from := slices.IndexFunc(list, func(item QuickPrompt) bool { return item.ID == id })
+	if from < 0 || len(list) < 2 {
+		return false
+	}
+	to = min(max(to, 0), len(list)-1)
+	if from == to {
+		return false
+	}
+	item := list[from]
+	list = slices.Delete(list, from, from+1)
+	list = slices.Insert(list, to, item)
+	a.SetQuickPrompts(list)
+	return true
+}
+
 // ResetQuickPrompts restores the default built-in shortcuts.
 func (a *AI) ResetQuickPrompts() {
 	if a == nil {

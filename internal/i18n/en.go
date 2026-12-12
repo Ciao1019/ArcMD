@@ -3165,4 +3165,11 @@ var en = map[string]string{
 	"当前文档":    "the current document",
 	"请对当前选中的内容执行上述操作。": "Apply the instructions above to the selected text.",
 	"请对当前文档执行上述操作。":    "Apply the instructions above to the current document.",
+	"前移快捷指令":           "Move Shortcut Earlier",
+	"后移快捷指令":           "Move Shortcut Later",
+	"前移一位":             "Move earlier",
+	"后移一位":             "Move later",
+	"显示顺序":             "Display Order",
+	"拖动或按左右方向键调整顺序":    "Drag or use Left/Right keys to reorder",
+	"%s（第 %d 位）":       "%s (position %d)",
 }

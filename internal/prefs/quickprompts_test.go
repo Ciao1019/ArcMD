@@ -86,3 +86,45 @@ func TestQuickPromptsPrefsRoundTrip(t *testing.T) {
 		t.Fatalf("default quick prompts should be omitted from JSON, got:\n%s", raw)
 	}
 }
+
+func TestMoveQuickPromptOrderAndDefaultCollapse(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	p, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.AI.MoveQuickPrompt("polish", 0) {
+		t.Fatal("moving first item to 0 should be a no-op")
+	}
+	if p.AI.MoveQuickPrompt("missing", 1) {
+		t.Fatal("moving unknown id should return false")
+	}
+	if !p.AI.MoveQuickPrompt("summarize", 0) {
+		t.Fatal("expected summarize to move to index 0")
+	}
+	if !p.AI.HasCustomQuickPrompts() {
+		t.Fatal("reordered default list should mark HasCustomQuickPrompts")
+	}
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotIDs := make([]string, 0, 4)
+	for _, it := range reloaded.AI.EffectiveQuickPrompts() {
+		gotIDs = append(gotIDs, it.ID)
+	}
+	wantIDs := []string{"summarize", "polish", "rewrite", "translate"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("reloaded order = %v; want %v", gotIDs, wantIDs)
+	}
+	// Moving summarize back to end restores default order and collapses storage back to nil.
+	if !reloaded.AI.MoveQuickPrompt("summarize", 99) {
+		t.Fatal("expected summarize to clamp and move back to end")
+	}
+	if reloaded.AI.HasCustomQuickPrompts() || reloaded.AI.QuickPrompts != nil {
+		t.Fatalf("restoring default order should collapse QuickPrompts to nil: %+v", reloaded.AI.QuickPrompts)
+	}
+}
