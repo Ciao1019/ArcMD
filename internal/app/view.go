@@ -184,7 +184,7 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 		})
 	})
 	a.mainWindowButtons()
-	a.modalView(func() bool { return a.folded() && !a.library.open && !a.focus }, a.peekSidebar)
+	a.modalView(func() bool { return a.folded() && !a.library.open && !a.focus && a.sidebarAutoPeekEnabled() }, a.peekSidebar)
 	ui.DynamicOn(func() bool { a.watchModel(); return a.petEnabled() && !a.tour.open }, func(on bool) {
 		if on {
 			a.petView()
@@ -512,7 +512,7 @@ func (a *App) peekSidebar() {
 		over := edge.Get() || panelHover.Get()
 
 		switch {
-		case a.palette.open || a.settingsOpen:
+		case a.palette.open || a.settingsOpen || !a.sidebarAutoPeekEnabled():
 			a.peek = false
 			a.peekLeave = time.Time{}
 		case over || a.peekMenus > 0 || a.renaming != "":
