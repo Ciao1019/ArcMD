@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -139,25 +140,29 @@ func existingSpaceRel(sp *space.Space, dir, src string) (string, bool) {
 // dir of sp (or registers dropped files in the external space), skipping
 // unsupported entries with a notice, then opens the first imported document.
 func (a *App) importDroppedFiles(sp *space.Space, dir string, paths []string) {
-	if rel := a.importDroppedPaths(sp, dir, paths); rel != "" {
+	if rel, _ := a.importDroppedPaths(sp, dir, paths); rel != "" {
 		a.openIn(sp, rel)
 	}
 }
 
 // importDroppedPaths imports a batch without navigating away from the editor.
-// Window drops may register other files in the external space in the same batch.
-func (a *App) importDroppedPaths(sp *space.Space, dir string, paths []string) string {
+// It returns the first document and its original drop index. Slots handled
+// by another space stay empty, so an empty folder cannot win navigation
+// on behalf of a later file.
+func (a *App) importDroppedPaths(sp *space.Space, dir string, paths []string) (string, int) {
 	if sp == nil || len(paths) == 0 {
-		return ""
+		return "", -1
 	}
 	if a.autosaveEnabled() && !a.flush() {
-		return ""
+		return "", -1
 	}
-	var created, existing, skipped []string
-	var createdDirs, existingDirs []string
-	createdDirSet := map[string]bool{}
-	existingDirSet := map[string]bool{}
-	for _, src := range paths {
+	var created, skipped []string
+	rels := make([]string, len(paths))
+	dirs := map[string]bool{}
+	for i, src := range paths {
+		if src == "" {
+			continue
+		}
 		info, err := os.Stat(src)
 		if err != nil {
 			skipped = append(skipped, filepath.Base(src))
@@ -169,9 +174,7 @@ func (a *App) importDroppedPaths(sp *space.Space, dir string, paths []string) st
 				continue
 			}
 			if rel, ok := existingSpaceRel(sp, dir, src); ok {
-				existing = append(existing, rel)
-				existingDirs = append(existingDirs, rel)
-				existingDirSet[rel] = true
+				rels[i], dirs[rel] = rel, true
 				continue
 			}
 			rel, err := vault.ImportFolder(src, sp.Root, dir)
@@ -180,8 +183,7 @@ func (a *App) importDroppedPaths(sp *space.Space, dir string, paths []string) st
 				continue
 			}
 			created = append(created, rel)
-			createdDirs = append(createdDirs, rel)
-			createdDirSet[rel] = true
+			rels[i], dirs[rel] = rel, true
 			continue
 		}
 		if !info.Mode().IsRegular() || !isImportableDoc(src) {
@@ -197,11 +199,12 @@ func (a *App) importDroppedPaths(sp *space.Space, dir string, paths []string) st
 				a.notify("导入 %s 失败。%v", filepath.Base(src), err)
 				continue
 			}
-			created = append(created, sp.AddExternal(full))
+			rels[i] = sp.AddExternal(full)
+			created = append(created, rels[i])
 			continue
 		}
 		if rel, ok := existingSpaceRel(sp, dir, src); ok {
-			existing = append(existing, rel)
+			rels[i] = rel
 			continue
 		}
 		rel, err := vault.ImportFile(src, sp.Root, dir)
@@ -210,6 +213,7 @@ func (a *App) importDroppedPaths(sp *space.Space, dir string, paths []string) st
 			continue
 		}
 		created = append(created, rel)
+		rels[i] = rel
 	}
 	if len(skipped) > 0 {
 		if sp.IsExternal() {
@@ -218,17 +222,14 @@ func (a *App) importDroppedPaths(sp *space.Space, dir string, paths []string) st
 			a.notify("仅支持拖入文件夹及 Markdown (.md)、MDZip (.mdz)、PDF、HTML 和 EPUB 文档：%s 未导入。", strings.Join(skipped, "、"))
 		}
 	}
-	if len(created) == 0 && len(existing) == 0 {
-		return ""
+	if !slices.ContainsFunc(rels, func(rel string) bool { return rel != "" }) {
+		return "", -1
+	}
+	expandDirChain(sp, dir)
+	for d := range dirs {
+		sp.SetExpanded(d, true)
 	}
 	if len(created) > 0 {
-		expandDirChain(sp, dir)
-		for _, d := range createdDirs {
-			sp.SetExpanded(d, true)
-		}
-		for _, d := range existingDirs {
-			sp.SetExpanded(d, true)
-		}
 		a.clearPicks("")
 		a.dismissPreview()
 		a.saveState()
@@ -249,49 +250,39 @@ func (a *App) importDroppedPaths(sp *space.Space, dir string, paths []string) st
 				a.trashCopied(targets)
 			})
 		}
-	} else {
-		if dir != "" {
-			expandDirChain(sp, dir)
-		}
-		for _, d := range existingDirs {
-			sp.SetExpanded(d, true)
-		}
-		if len(existingDirs) > 0 {
-			a.saveState()
-		}
+	} else if len(dirs) > 0 {
+		a.saveState()
 	}
-	firstDoc := a.firstImportedDoc(sp, created, createdDirSet)
-	if firstDoc == "" {
-		firstDoc = a.firstImportedDoc(sp, existing, existingDirSet)
+	firstDoc, index := a.firstImportedDoc(sp, rels, dirs)
+	if firstDoc != "" && len(created) > 0 && !a.now.IsZero() {
+		a.fileDrop.landAt = a.now
 	}
-	if firstDoc != "" {
-		if len(created) > 0 && !a.now.IsZero() {
-			a.fileDrop.landAt = a.now
-		}
-	}
-	return firstDoc
+	return firstDoc, index
 }
 
-func (a *App) firstImportedDoc(sp *space.Space, rels []string, dirs map[string]bool) string {
-	for _, rel := range rels {
+func (a *App) firstImportedDoc(sp *space.Space, rels []string, dirs map[string]bool) (string, int) {
+	for i, rel := range rels {
+		if rel == "" {
+			continue
+		}
 		if !dirs[rel] {
-			return rel
+			return rel, i
 		}
 		if sp == a.state.ActiveSpace() {
 			if node := vault.Find(a.tree, rel); node != nil {
 				if doc := firstTreeDoc(node); doc != "" {
-					return doc
+					return doc, i
 				}
 				continue
 			}
 		}
 		if full, err := vault.Resolve(sp.Root, rel); err == nil {
 			if docs, err := vault.List(full); err == nil && len(docs) > 0 {
-				return path.Join(rel, docs[0].Path)
+				return path.Join(rel, docs[0].Path), i
 			}
 		}
 	}
-	return ""
+	return "", -1
 }
 
 func firstTreeDoc(n *vault.Node) string {
@@ -365,11 +356,11 @@ func (a *App) handleWindowOrEditorFileDrop(sp *space.Space, dir string, paths []
 		return
 	}
 	var external, imported []string
-	// Only the first resident file matters: the others are already where
-	// they belong, and the batch opens a single document.
-	var resident *space.Space
-	var residentRel string
-	firstResident, firstExternal, firstImport := len(paths), len(paths), len(paths)
+	// Keep only the first Markdown target. Other resident files already
+	// belong to their spaces, and the batch opens a single document.
+	var target *space.Space
+	var targetRel string
+	firstMarkdown := len(paths)
 	for i, p := range paths {
 		if isMarkdownFile(p) {
 			full, err := filepath.Abs(p)
@@ -379,27 +370,29 @@ func (a *App) handleWindowOrEditorFileDrop(sp *space.Space, dir string, paths []
 			if err == nil && isMarkdownFile(full) {
 				if info, err := os.Stat(full); err == nil && info.Mode().IsRegular() {
 					if owner, rel := a.folderSpaceForFile(full); owner != nil {
-						if resident == nil {
-							resident, residentRel, firstResident = owner, rel, i
+						if target == nil {
+							target, targetRel, firstMarkdown = owner, rel, i
 						}
 						continue
 					}
 					// The external space registers out-of-space files
 					// through its own import below.
 					if !sp.IsExternal() {
-						firstExternal = min(firstExternal, i)
-						external = append(external, full)
+						if external == nil {
+							external = make([]string, len(paths))
+						}
+						external[i] = full
 						continue
 					}
 				}
 			}
 		}
-		if info, err := os.Stat(p); err == nil && (info.IsDir() || info.Mode().IsRegular() && isImportableDoc(p)) {
-			firstImport = min(firstImport, i)
+		if imported == nil {
+			imported = make([]string, len(paths))
 		}
-		imported = append(imported, p)
+		imported[i] = p
 	}
-	if resident == nil && len(external) == 0 {
+	if target == nil && len(external) == 0 {
 		a.importDroppedFiles(sp, dir, imported)
 		return
 	}
@@ -414,22 +407,16 @@ func (a *App) handleWindowOrEditorFileDrop(sp *space.Space, dir string, paths []
 			return
 		}
 	}
-	regularRel := a.importDroppedPaths(sp, dir, imported)
-	externalRel := ""
-	if ext != nil {
-		externalRel = a.importDroppedPaths(ext, "", external)
+	regularRel, firstImport := a.importDroppedPaths(sp, dir, imported)
+	externalRel, firstExternal := a.importDroppedPaths(ext, "", external)
+	if externalRel != "" && firstExternal < firstMarkdown {
+		target, targetRel, firstMarkdown = ext, externalRel, firstExternal
 	}
-	first, open := len(paths), func() {}
-	if resident != nil {
-		first, open = firstResident, func() { a.showSystemDocument(resident, residentRel) }
+	if regularRel != "" && firstImport < firstMarkdown {
+		a.openIn(sp, regularRel)
+	} else if target != nil {
+		a.showSystemDocument(target, targetRel)
 	}
-	if externalRel != "" && firstExternal < first {
-		first, open = firstExternal, func() { a.showSystemDocument(ext, externalRel) }
-	}
-	if regularRel != "" && firstImport < first {
-		open = func() { a.openIn(sp, regularRel) }
-	}
-	open()
 }
 
 // handleEditorFileDrop routes files dropped onto an open document editor:

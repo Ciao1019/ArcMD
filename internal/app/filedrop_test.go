@@ -925,3 +925,29 @@ func TestDropSubfolderMarkdownWhileExternalSpaceActive(t *testing.T) {
 		t.Fatalf("in-space file was registered as external: %v", ext.ExternalFiles)
 	}
 }
+
+func TestMixedDropSkipsEmptyFolderWhenChoosingFirstDocument(t *testing.T) {
+	a, tt := dropApp(t)
+	sp := a.state.ActiveSpace()
+	empty := filepath.Join(t.TempDir(), "Empty")
+	if err := os.Mkdir(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deep := writeSubfolderDoc(t, sp)
+	pdf := writeExternalFile(t, t.TempDir(), "Paper.pdf", buildRichSamplePDF(t))
+	a.refreshTree()
+	settle(tt)
+
+	if !tt.DropFiles(ui.Point{X: 300, Y: 18}, empty, deep, pdf) {
+		t.Fatal("window did not receive the drop")
+	}
+	settle(tt)
+	if a.doc == nil || a.doc.space != sp || a.doc.rel != "sub/Deep.md" {
+		t.Fatalf("first document should be sub/Deep.md, got %s", openDoc(a))
+	}
+	for _, name := range []string{"Empty", "Paper.pdf"} {
+		if _, err := os.Stat(filepath.Join(sp.Root, name)); err != nil {
+			t.Fatalf("%s was not imported: %v", name, err)
+		}
+	}
+}
