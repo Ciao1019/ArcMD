@@ -247,6 +247,65 @@ func TestSpaceHomeActionMorphLifecycle(t *testing.T) {
 	}
 }
 
+func TestSpaceHomeShortcutsLeaveComposerText(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Resize(1360, 860)
+	a.openSpaceHome()
+	tt.Frame()
+
+	tt.Key(0, ui.KeyN)
+	settle(tt)
+	if a.home.morphView != homeMorphComposer {
+		t.Fatal("N did not open the composer")
+	}
+
+	tt.Type("nice")
+	tt.Frame()
+	spID := a.state.ActiveSpace().ID
+	if got := a.session(spID).morphDrafts[homeActNote].text; got != "nice" {
+		t.Fatalf("composer swallowed letters, got %q", got)
+	}
+
+	tt.Key(0, ui.KeyN)
+	tt.Key(0, ui.KeyC)
+	tt.Frame()
+	if a.home.morphView != homeMorphComposer {
+		t.Fatalf("N/C shortcuts stole keys from the composer, view=%v", a.home.morphView)
+	}
+	if got := a.session(spID).morphDrafts[homeActNote].text; got != "nice" {
+		t.Fatalf("N/C shortcuts changed the draft, got %q", got)
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.home.morphView != homeMorphMenu {
+		t.Fatalf("Escape in the composer should return to the menu, got %v", a.home.morphView)
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.home.morphView != homeMorphFAB {
+		t.Fatalf("Escape in the menu should return to the FAB, got %v", a.home.morphView)
+	}
+
+	tt.Key(0, ui.KeyC)
+	tt.Frame()
+	if a.home.morphView != homeMorphMenu {
+		t.Fatal("C did not open the menu")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.home.morphView != homeMorphFAB {
+		t.Fatalf("Escape after C should return to the FAB, got %v", a.home.morphView)
+	}
+
+	tt.Key(0, ui.KeyN)
+	tt.Frame()
+	if a.home.morphView != homeMorphComposer {
+		t.Fatal("N after closing did not reopen the composer")
+	}
+}
+
 func TestSpaceHomeRhythmUnlinkedAndEnglish(t *testing.T) {
 	a, tt := newTestApp(t)
 	t.Cleanup(func() { i18n.SetLanguage("zh-Hans") })

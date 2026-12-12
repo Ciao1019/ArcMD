@@ -677,32 +677,41 @@ func (a *App) spaceHomeView(sp *space.Space, cardWidth float32) {
 	}
 
 	// Single-key shortcuts directly on the Space Desk when no input has focus.
-	shortcut := func(key ui.Key, fn func()) {
-		ui.Shortcut(0, key, func() {
-			if h.morphView == homeMorphFAB && !h.unlinkedOpen && !a.modalBlocksSidebarKeys() && !c.FocusTakesText() {
+	ui.DynamicOn(func() bool {
+		a.watchModel()
+		return h.morphView == homeMorphFAB && !h.unlinkedOpen && !a.modalBlocksSidebarKeys()
+	}, func(armed bool) {
+		if !armed {
+			return
+		}
+		shortcut := func(key ui.Key, fn func()) {
+			ui.Shortcut(0, key, func() {
+				if c.FocusTakesText() {
+					return
+				}
 				fn()
 				a.modelChanged()
+			})
+		}
+		shortcut(ui.KeyEscape, func() {
+			if h.openFolder != "" {
+				if h.openSubfolder != "" {
+					h.openSubfolder = ""
+					h.folderFilter = ""
+				} else {
+					h.openFolder = ""
+					h.folderFilter = ""
+					h.lastOpenRowPlus1 = 0
+					h.revealActive = false
+					h.revealPending = false
+				}
+			} else {
+				h.footprintOpen = false
 			}
 		})
-	}
-	shortcut(ui.KeyEscape, func() {
-		if h.openFolder != "" {
-			if h.openSubfolder != "" {
-				h.openSubfolder = ""
-				h.folderFilter = ""
-			} else {
-				h.openFolder = ""
-				h.folderFilter = ""
-				h.lastOpenRowPlus1 = 0
-				h.revealActive = false
-				h.revealPending = false
-			}
-		} else {
-			h.footprintOpen = false
-		}
+		shortcut(ui.KeyN, func() { a.setMorphView(homeMorphComposer, homeActNote) })
+		shortcut(ui.KeyC, func() { a.setMorphView(homeMorphMenu, h.morphAction) })
 	})
-	shortcut(ui.KeyN, func() { a.setMorphView(homeMorphComposer, homeActNote) })
-	shortcut(ui.KeyC, func() { a.setMorphView(homeMorphMenu, h.morphAction) })
 	pal := spaceDeskColors(a.look.Dark, a.look)
 	root := ui.ScrollView().Key("space-desk-scroll").Style(style.Grow(1), style.MinHeight(0), style.Background(pal.deskBg)).TrackScroll(h.scroll.Track())
 	size := root.Size()
