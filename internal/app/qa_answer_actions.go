@@ -388,8 +388,7 @@ func (a *App) insertSnippetIntoSource(d *document, snippet string) (committed bo
 		d.refreshSourceFromModel()
 	}
 	if d.sourceLiveTA {
-		d.sourceInsertText = snippet
-		d.sourceInsertPending = true
+		d.sourceInsertions = append(d.sourceInsertions, snippet)
 		d.sourceFocusPending = true
 		a.modelChanged()
 		return true, true

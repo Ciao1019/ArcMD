@@ -1324,10 +1324,12 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 					d.sourcePreviewText = d.preview
 				}
 
-				if d.sourceInsertPending && !d.ed.ReadOnly {
-					snippet := d.sourceInsertText
-					d.sourceInsertPending = false
-					d.sourceInsertText = ""
+				insertions := d.sourceInsertions
+				d.sourceInsertions = nil
+				for _, snippet := range insertions {
+					if d.ed.ReadOnly {
+						break
+					}
 					start, end := ta.TextSelection()
 					ins := qaFormatSourceInsertion(d.preview, start, end, snippet)
 					ta.ReplaceText(start, end, ins)

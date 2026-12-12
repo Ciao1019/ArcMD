@@ -176,10 +176,68 @@ func TestQARegeneratePreservesOriginalAnswerOnFailure(t *testing.T) {
 	}
 }
 
-type failingQAProvider struct{ err error }
+type failingQAProvider struct {
+	err     error
+	partial string
+}
 
-func (p failingQAProvider) Complete(context.Context, agent.Request, func(agent.Delta)) (agent.Response, error) {
+func (p failingQAProvider) Complete(_ context.Context, _ agent.Request, emit func(agent.Delta)) (agent.Response, error) {
+	if p.partial != "" {
+		emit(agent.Delta{Text: p.partial})
+	}
 	return agent.Response{}, p.err
+}
+
+func TestQARegenerateInterruptedStreamKeepsCompleteTurn(t *testing.T) {
+	for _, failure := range []error{context.Canceled, errors.New("connection lost")} {
+		a, _ := qaApp(t, &scripted{})
+		id := a.state.ActiveSpace().ID
+		s := a.qaSession(id)
+		orig := &qaTurn{question: "Q", answer: "complete"}
+		s.turns = []*qaTurn{orig}
+		s.history = []agent.Message{{Role: agent.User, Text: "Q"}, {Role: agent.Assistant, Text: orig.answer}}
+		a.qa.provider = func(agent.Settings) agent.Provider {
+			return failingQAProvider{err: failure, partial: "unfinished"}
+		}
+		a.regenerateQA(id, orig)
+		if len(s.turns) != 1 || s.turns[0] != orig || len(s.history) != 2 || s.history[1].Text != orig.answer {
+			t.Errorf("interrupted regeneration (%v) replaced the complete answer: %+v", failure, s.history)
+		}
+	}
+}
+
+func TestQARetryAfterWriteKeepsActionCard(t *testing.T) {
+	a, tt := qaApp(t, &scripted{steps: []func(agent.Request) agent.Message{reply("Done")}})
+	s := a.qaSession(a.state.ActiveSpace().ID)
+	original := &qaTurn{question: "Q", err: errors.New("connection lost"), actions: []*qaActionCard{{ID: "a1", Title: "Edit"}}}
+	s.turns = []*qaTurn{original}
+	s.history = []agent.Message{{Role: agent.User, Text: "Q"}, {Role: agent.Assistant, Text: "Failed"}}
+	a.toggleQA()
+	settle(tt)
+	tt.Click("重试")
+	tt.Frame()
+	if len(s.turns) != 2 || s.turns[0] != original || len(original.actions) != 1 || s.turns[1].answer != "Done" {
+		t.Fatalf("retry lost the write action or failed to start a new turn: %+v", s.turns)
+	}
+}
+
+func TestQAQueuedSourceInsertionsKeepOrder(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := os.WriteFile(filepath.Join(root(a), "draft.md"), []byte("# Draft\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("draft.md")
+	tt.Frame()
+	a.toggleSource()
+	settle(tt)
+	if !a.doc.sourceLiveTA || !a.insertQAAnswerIntoCurrentDoc("First") || !a.insertQACodeIntoCurrentDoc("go", "second()") {
+		t.Fatal("expected two queued edits in a mounted source editor")
+	}
+	settle(tt)
+	if !strings.Contains(a.doc.preview, "First\n\n```go\nsecond()\n```") || !strings.Contains(a.doc.preview, "# Draft") {
+		t.Fatalf("source insertions lost or reordered: %q", a.doc.preview)
+	}
 }
 
 func TestQASourceModeInsertAtSourceCaretPreservesMarkdown(t *testing.T) {
@@ -273,6 +331,11 @@ func TestQARegenerateSnapshotAndMutatingActionPreservation(t *testing.T) {
 	snap := a.snapshotQASession(spaceID, s)
 	if len(snap.Turns) != 1 || snap.Turns[0].Answer != "原回答" || len(snap.History) != 2 {
 		t.Fatalf("mid-regenerate snapshot lost original answer/history: %+v", snap)
+	}
+	inFlight.apply(agent.Event{Kind: agent.TextDelta, Text: "partial"})
+	snap = a.snapshotQASession(spaceID, s)
+	if len(snap.Turns) != 1 || snap.Turns[0].Answer != orig.answer || len(snap.History) != 2 || snap.History[1].Text != orig.answer {
+		t.Fatalf("streaming snapshot overwrote the complete turn: %+v", snap)
 	}
 
 	// 2. Regenerating a turn that performed mutating actions keeps original turn & card.

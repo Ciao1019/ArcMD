@@ -1290,7 +1290,7 @@ func (a *App) snapshotQASession(spaceID string, s *qaSession) *agent.StoredSessi
 	}
 	hist := s.history
 	if n := len(s.turns); n > 0 {
-		if last := s.turns[n-1]; last != nil && last.prevTurn != nil && len(last.actions) == 0 && strings.TrimSpace(last.answer) == "" {
+		if last := s.turns[n-1]; last != nil && last.prevTurn != nil && len(last.actions) == 0 {
 			hist = last.prevHistory
 		}
 	}
@@ -1306,7 +1306,7 @@ func (a *App) snapshotQASession(spaceID string, s *qaSession) *agent.StoredSessi
 		Turns:     make([]agent.StoredTurn, 0, len(s.turns)),
 	}
 	for _, t := range s.turns {
-		if t.prevTurn != nil && len(t.actions) == 0 && strings.TrimSpace(t.answer) == "" {
+		if t.prevTurn != nil && len(t.actions) == 0 {
 			t = t.prevTurn
 		}
 		st := agent.StoredTurn{

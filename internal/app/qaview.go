@@ -922,7 +922,7 @@ func (a *App) qaStatus(spaceID string, turn *qaTurn) {
 			})
 			ui.Row().Style(style.Gap(8)).Children(func() {
 				a.button("retry", i18n.T("重试"), sbtnSecondary, false).OnClick(func() {
-					a.retryQA(spaceID, turn)
+					a.regenerateQA(spaceID, turn)
 				})
 				if a.qaReady() != nil {
 					a.button("setup", i18n.T("设置模型…"), sbtnSecondary, false).OnClick(func() {

@@ -807,10 +807,9 @@ func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error
 	if t.pendingApproval != nil && !t.pendingApproval.resolved {
 		a.resolveQAApproval(t, false)
 	}
-	// If regenerating a previously successful answer produces no replacement
-	// text (failed, cancelled, or empty response) and performed no write
-	// actions, restore the original turn and re-persist the session cleanly.
-	if t.prevTurn != nil && len(t.actions) == 0 && strings.TrimSpace(t.answer) == "" {
+	// A partial stream is not a completed replacement. Keep any write actions
+	// visible even if the model failed after executing them.
+	if t.prevTurn != nil && len(t.actions) == 0 && (err != nil || t.stopped || strings.TrimSpace(t.answer) == "") {
 		prevTurn, prevHist := t.prevTurn, t.prevHistory
 		t.prevTurn, t.prevHistory = nil, nil
 		if n := len(s.turns); n > 0 && s.turns[n-1] == t {
@@ -884,20 +883,6 @@ func (a *App) stopQA() {
 		}
 		t.stream.sync(t.answer, a.now)
 	}
-}
-
-// retryQA asks a failed question again, in place of its turn.
-func (a *App) retryQA(spaceID string, t *qaTurn) {
-	s := a.qaSession(spaceID)
-	if s.running() || len(s.turns) == 0 || s.turns[len(s.turns)-1] != t {
-		return
-	}
-	if s.preview.turn == t || s.preview.pendingTurn == t {
-		s.preview = qaPreviewState{}
-	}
-	s.turns = s.turns[:len(s.turns)-1]
-	s.history = s.history[:t.start]
-	a.ask(spaceID, t.question)
 }
 
 // regenerateQA re-runs the latest turn while preserving a snapshot of a
