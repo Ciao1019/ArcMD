@@ -94,35 +94,15 @@ func (e *Engine) moveLines(delta int, allowIntraBlock bool) bool {
 	lastIdx := max(stepA.index, stepB.index)
 
 	var bands []blockBand
-	minBand := 0
 	if stepA.owner != nil && stepA.owner.Kind == "table" {
-		bands = tableRowBands(stepA.owner)
-		minBand = 1 // Keep header row (and any rows merged into it) fixed.
+		bands = tableBodyBands(stepA.owner)
 	} else {
 		bands = siblingBands(*list, e.IsFolded)
 	}
 
-	bandLo := bandIndexOf(bands, firstIdx)
-	bandHi := bandIndexOf(bands, lastIdx)
-	if bandLo < minBand || bandHi < bandLo {
+	left, right, ok := adjacentBands(bands, firstIdx, lastIdx, dir)
+	if !ok {
 		return false
-	}
-
-	var aStart, aEnd, bEnd int
-	if dir < 0 {
-		if bandLo <= minBand {
-			return false
-		}
-		aStart = bands[bandLo-1].start
-		aEnd = bands[bandLo-1].end
-		bEnd = bands[bandHi].end
-	} else {
-		if bandHi >= len(bands)-1 {
-			return false
-		}
-		aStart = bands[bandLo].start
-		aEnd = bands[bandHi].end
-		bEnd = bands[bandHi+1].end
 	}
 
 	scopeID := ""
@@ -132,10 +112,51 @@ func (e *Engine) moveLines(delta int, allowIntraBlock bool) bool {
 
 	beforeVer := e.version
 	e.Edit(func() {
-		*list = swapAdjacentSlices(*list, aStart, aEnd, bEnd)
+		*list = swapAdjacentSlices(*list, left.start, left.end, right.end)
 		e.restoreMovedSelection(loID, loOff, hiID, hiOff, trailingSep, reversed, scopeID)
 	})
 	return e.version != beforeVer
+}
+
+// ShiftTableRow moves a row selected by its handle independently of the text
+// caret. It returns the row's new index, or the original index on a no-op.
+func (e *Engine) ShiftTableRow(id string, row, delta int) int {
+	table := e.table(id)
+	if table == nil || e.ReadOnly || delta == 0 {
+		return row
+	}
+	left, right, ok := adjacentBands(tableBodyBands(table), row, row, delta)
+	if !ok {
+		return row
+	}
+	first, shift := left.start, right.end-right.start+1
+	if delta < 0 {
+		first, shift = right.start, left.start-right.start
+	}
+	// A row inside a vertical merge can be completely covered. The first
+	// cell of the whole band is always visible.
+	cell := table.Children[first].Children[0]
+	e.Edit(func() {
+		table.Children = swapAdjacentSlices(table.Children, left.start, left.end, right.end)
+		e.FocusBlock(cell.ID)
+	})
+	return row + shift
+}
+
+// adjacentBands expands the selection over any folded or merged content
+// and returns it and its neighbor in document order.
+func adjacentBands(bands []blockBand, first, last, delta int) (blockBand, blockBand, bool) {
+	lo, hi := bandIndexOf(bands, first), bandIndexOf(bands, last)
+	if lo >= 0 && hi >= lo {
+		selected := blockBand{bands[lo].start, bands[hi].end}
+		if delta < 0 && lo > 0 {
+			return bands[lo-1], selected, true
+		}
+		if delta > 0 && hi+1 < len(bands) {
+			return selected, bands[hi+1], true
+		}
+	}
+	return blockBand{}, blockBand{}, false
 }
 
 func (e *Engine) moveVerbatimLines(leaf Leaf, lo, hi int, reversed bool, dir int) bool {
@@ -300,9 +321,9 @@ func siblingBands(list []*Block, isFolded func(*Block) bool) []blockBand {
 	return bands
 }
 
-// tableRowBands partitions table rows into atomic bands so vertically merged
-// cells (RowSpan > 1) are never split across swapped rows.
-func tableRowBands(table *Block) []blockBand {
+// tableBodyBands groups vertically merged rows and excludes the header
+// and any rows merged into it.
+func tableBodyBands(table *Block) []blockBand {
 	n := len(table.Children)
 	if n == 0 {
 		return nil
@@ -325,7 +346,9 @@ func tableRowBands(table *Block) []blockBand {
 				end = maxEnd[j]
 			}
 		}
-		bands = append(bands, blockBand{start: i, end: end})
+		if i > 0 {
+			bands = append(bands, blockBand{start: i, end: end})
+		}
 		i = end + 1
 	}
 	return bands

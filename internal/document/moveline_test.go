@@ -381,3 +381,29 @@ func TestMoveLinesInColumnsBlockquoteAndReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestShiftTableRowKeepsMergedRowsTogether(t *testing.T) {
+	d := New()
+	tbl := DelimitedTable([][]string{{"H"}, {"A"}, {"B"}, {"C"}, {"D"}})
+	d.Blocks = []*Block{tbl}
+	e := NewEngineOwned(d)
+	e.MergeCells(tbl.ID, CellRange{Row0: 1, Row1: 2})
+	selected, merged := tbl.Children[2], tbl.Children[1]
+	if got := e.ShiftTableRow(tbl.ID, 2, 1); got != 3 || tbl.Children[3] != selected || tbl.Children[2] != merged {
+		t.Fatalf("moving a covered row down split the merge or lost the selection: index %d", got)
+	}
+	if got := e.ShiftTableRow(tbl.ID, 1, 1); got != 3 || tbl.Children[1] != merged || tbl.Children[2] != selected {
+		t.Fatalf("moving past the merged rows stopped at index %d", got)
+	}
+	if got := e.ShiftTableRow(tbl.ID, 3, -1); got != 1 || tbl.Children[2] != merged || tbl.Children[3] != selected {
+		t.Fatalf("moving up past the merged rows stopped at index %d", got)
+	}
+	if err := e.Doc.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	e.ReadOnly = true
+	before := e.Version()
+	if got := e.ShiftTableRow(tbl.ID, 3, -1); got != 3 || e.Version() != before {
+		t.Fatal("read-only row move changed the table or the selection")
+	}
+}

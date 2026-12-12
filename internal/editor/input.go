@@ -447,9 +447,10 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 	if key == ui.KeyEscape && e.closeHeader() {
 		return true
 	}
-	if e.tableSel.ok {
+	cmd := e.boundCommand(mods, key)
+	if e.tableSel.ok && cmd != "move-line-up" && cmd != "move-line-down" {
 		// A selected row or column takes Backspace and Delete; any other
-		// key puts the selection away.
+		// key except a line move puts the selection away.
 		switch key {
 		case ui.KeyBackspace, ui.KeyDelete:
 			if !validNavMods(mods) {
@@ -517,7 +518,6 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		}
 		return false
 	}
-	cmd := e.boundCommand(mods, key)
 	if level, ok := headingCommandLevel(cmd); ok {
 		if e.ReadOnly {
 			e.refused = true

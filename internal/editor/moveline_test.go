@@ -179,3 +179,46 @@ func TestMoveLineShortcutReadOnlyAndRebinding(t *testing.T) {
 		t.Fatalf("non-darwin label = %q, want Alt+Down", got)
 	}
 }
+
+func TestMoveLineShortcutTargetsSelectedTableRow(t *testing.T) {
+	e, tt := newTester("intro\n\n| H | V |\n| --- | --- |\n| A | 1 |\n| B | 2 |\n| C | 3 |\n\ntail")
+	focus(e, tt)
+	tbl := e.Doc.Blocks[1]
+	e.SetSelection(0, 0)
+	e.SelectTableLine(tbl.ID, true, 1)
+	tt.Frame()
+	tt.Key(ui.Alt, ui.KeyDown)
+	tt.Frame()
+	if e.Doc.Blocks[1] != tbl || tbl.Children[2].Children[0].Text() != "A" {
+		t.Fatal("moving a selected table row acted on the previous caret instead")
+	}
+	if !e.tableSel.ok || e.tableSel.index != 2 {
+		t.Fatalf("row selection did not follow the move: %+v", e.tableSel)
+	}
+	tt.Key(ui.Alt, ui.KeyDown)
+	tt.Frame()
+	if tbl.Children[3].Children[0].Text() != "A" || e.tableSel.index != 3 {
+		t.Fatal("second shortcut did not move the same row")
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Frame()
+	if e.Doc.Blocks[1].Children[2].Children[0].Text() != "A" {
+		t.Fatal("undo should reverse one row move")
+	}
+}
+
+func TestMoveLineShortcutProtectsTableHeaderAndColumnSelection(t *testing.T) {
+	e, tt := newTester("intro\n\n| H | V |\n| --- | --- |\n| A | 1 |\n| B | 2 |\n\ntail")
+	focus(e, tt)
+	for _, rows := range []bool{true, false} {
+		e.SetSelection(0, 0)
+		e.SelectTableLine(e.Doc.Blocks[1].ID, rows, 0)
+		tt.Frame()
+		version, sel := e.Version(), e.tableSel
+		tt.Key(ui.Alt, ui.KeyDown)
+		tt.Frame()
+		if e.Version() != version || e.tableSel != sel {
+			t.Fatalf("moving a header or column should be a no-op: rows=%v", rows)
+		}
+	}
+}

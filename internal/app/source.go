@@ -1084,6 +1084,9 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 					selA = min(d.sourceCaret, maxR)
 					selB = selA
 				}
+				if selA < selB && d.sourceCaret == selA {
+					selA, selB = selB, selA
+				}
 				ta.SetTextSelection(selA, selB)
 			}
 			lines := ta.TrackLines()
@@ -1253,6 +1256,9 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 				p.RepaintNext()
 			})
 
+			// TextSelection reports sorted offsets. A move changes both ends,
+			// so remember the active end until the viewport catches up.
+			movedCaret := -1
 			ta.OnTextKey(func(k ui.TextKey) bool {
 				if d.ed.ReadOnly {
 					return false
@@ -1272,9 +1278,13 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 				if delta := a.sourceMoveLineDelta(k); delta != 0 {
 					start, end := ta.TextSelection()
 					if editStart, editEnd, rep, newStart, newEnd, ok := applySourceMoveLines(k.Text(), start, end, delta); ok {
+						if start < end && (movedCaret == start || movedCaret < 0 && d.sourceCaret == start) {
+							newStart, newEnd = newEnd, newStart
+						}
 						ta.ReplaceText(editStart, editEnd, rep)
 						d.preview = draft.Peek()
 						d.noteSourceText()
+						movedCaret = newEnd
 						ta.SetTextSelection(newStart, newEnd)
 						a.modelChanged()
 					}
@@ -1385,9 +1395,12 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 
 				selA, selB := ta.TextSelection()
 				caret := selB
-				if selA != selB && (selB == d.sourceSelEnd && selA != d.sourceSelStart || selA == d.sourceSelStart && selB == d.sourceSelEnd && d.sourceCaret == selA) {
+				if movedCaret == selA || movedCaret == selB {
+					caret = movedCaret
+				} else if selA != selB && (selB == d.sourceSelEnd && selA != d.sourceSelStart || selA == d.sourceSelStart && selB == d.sourceSelEnd && d.sourceCaret == selA) {
 					caret = selA
 				}
+				movedCaret = -1
 				if resumeOnClick {
 					resumeOnClick = false
 					if selA == selB {

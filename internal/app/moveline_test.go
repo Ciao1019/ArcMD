@@ -163,3 +163,35 @@ func TestMoveLineShortcutsInAppRichSourceAndCustomBindings(t *testing.T) {
 		t.Fatalf("zh-Hant i18n mismatch: up=%q down=%q", i18n.T("上移行"), i18n.T("下移行"))
 	}
 }
+
+func TestSourceMoveLinesRetainsBackwardSelection(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	tt.Frame()
+	if err := tt.Click("Markdown 源码编辑器"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.SetClipboard("one\ntwo\nabc")
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Frame()
+	tt.Key(ui.Shift, ui.KeyLeft)
+	tt.Frame()
+	tt.Key(ui.Shift, ui.KeyLeft)
+	tt.Frame()
+	d := a.doc
+	if d.sourceCaret != 9 || d.sourceSelStart != 9 || d.sourceSelEnd != 11 {
+		t.Fatalf("expected backward selection over bc, got %d..%d caret %d", d.sourceSelStart, d.sourceSelEnd, d.sourceCaret)
+	}
+	tt.Key(ui.Alt, ui.KeyUp)
+	tt.Frame()
+	if d.preview != "one\nabc\ntwo" || d.sourceSelStart != 5 || d.sourceSelEnd != 7 || d.sourceCaret != 5 {
+		t.Fatalf("moved selection in %q = %d..%d caret %d", d.preview, d.sourceSelStart, d.sourceSelEnd, d.sourceCaret)
+	}
+	// Extending to the left must select all of abc, not shrink bc to b.
+	tt.Key(ui.Shift, ui.KeyLeft)
+	tt.Frame()
+	if d.sourceSelStart != 4 || d.sourceSelEnd != 7 {
+		t.Fatalf("extended selection = %d..%d, want 4..7", d.sourceSelStart, d.sourceSelEnd)
+	}
+}

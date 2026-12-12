@@ -899,6 +899,7 @@ func TestSidebarAutoPeekI18n(t *testing.T) {
 	keys := []string{
 		"窗口",
 		"侧边栏收起时自动弹出",
+		"指针移至窗口左边缘时浮出侧边栏。关闭后可通过工具栏按钮手动展开。",
 		"指针移至窗口左边缘时浮出侧边栏；关闭后仅通过 %s 或工具栏按钮手动展开。",
 		"关闭侧边栏自动弹出",
 		"开启侧边栏自动弹出",
@@ -953,5 +954,23 @@ func TestSidebarToggleButtonTooltipMatchesPlatformKey(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText(wantPin) {
 		t.Fatalf("expected floating sidebar toggle tooltip %q, texts=%v", wantPin, tt.Texts())
+	}
+}
+
+func TestSidebarAutoPeekHintWithoutShortcut(t *testing.T) {
+	a, tt := newTestApp(t)
+	if !a.rebind("sidebar", nil) {
+		t.Fatal("could not clear sidebar shortcut")
+	}
+	a.openSettings(tabGeneral)
+	tt.Frame()
+	scrollSettingsTo(t, tt, "侧边栏收起时自动弹出")
+	if !tt.HasText("指针移至窗口左边缘时浮出侧边栏。关闭后可通过工具栏按钮手动展开。") {
+		t.Fatal("sidebar hint should omit the shortcut when it is unbound")
+	}
+	if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+		tt.Advance(200 * time.Millisecond)
+		tt.Frame()
+		savePNG(t, filepath.Join(dir, "settings-sidebar-auto-peek-unbound.png"), tt)
 	}
 }

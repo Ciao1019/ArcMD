@@ -127,13 +127,20 @@ func (e *Editor) MoveLines(delta int) bool {
 		return true
 	}
 	e.UnmarkText()
-	e.tableSel = tableSelection{}
-	leaf := e.Engine.LeafAt(min(e.Anchor, e.Caret))
 	var moved bool
-	if isAtomicVisualBlock(leaf.Block) || e.sourcePreview.id == leaf.Block.ID {
-		moved = e.Engine.MoveBlocksAtSelection(delta)
+	if sel := e.tableSel; sel.ok {
+		if !sel.rows {
+			return false
+		}
+		e.tableSel.index = e.Engine.ShiftTableRow(sel.id, sel.index, delta)
+		moved = e.tableSel.index != sel.index
 	} else {
-		moved = e.Engine.MoveLines(delta)
+		leaf := e.Engine.LeafAt(min(e.Anchor, e.Caret))
+		if isAtomicVisualBlock(leaf.Block) || e.sourcePreview.id == leaf.Block.ID {
+			moved = e.Engine.MoveBlocksAtSelection(delta)
+		} else {
+			moved = e.Engine.MoveLines(delta)
+		}
 	}
 	if moved {
 		e.sync()
