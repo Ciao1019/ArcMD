@@ -335,6 +335,21 @@ func (a *App) actions() []action {
 		focus = i18n.T("退出专注模式")
 	}
 	cmd(focus, a.keyLabel("focus"), a.toggleFocus)
+	if a.doc != nil && a.doc.supportsComments() {
+		commentsCmd := i18n.T("打开评论")
+		if a.doc.commentsOpen {
+			commentsCmd = i18n.T("关闭评论")
+		}
+		cmd(commentsCmd, "", a.toggleCommentsPanel)
+		resolvedCmd := i18n.T("显示已解决评论")
+		if a.doc.commentsShowResolved {
+			resolvedCmd = i18n.T("隐藏已解决评论")
+		}
+		cmd(resolvedCmd, "", func() { a.toggleShowResolvedComments(a.doc) })
+	}
+	if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
+		cmd(i18n.T("重试恢复评论"), "", a.retryPendingCommentRestores)
+	}
 	if a.doc != nil && a.doc.isPDF() && a.doc.loadErr == nil {
 		outline := i18n.T("展开缩略图与目录")
 		if a.outlineOpen() {
