@@ -1854,6 +1854,10 @@ func (a *App) pluginSettingRow(f plugin.SettingField) {
 			})
 			ui.Row().Style(style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
 				a.textInput(ptr).Placeholder(i18n.T(f.Placeholder)).Style(style.Grow(1), style.MinWidth(0)).Label(label).OnChange(func() { a.savePluginSettings() })
+				if ss.pluginID == cloudSyncPluginID && f.ID == "selfHostedDomain" {
+					ui.Link(i18n.T("部署指南"), "https://github.com/Ciao1019/arcmd-plugins/blob/main/plugins/cloud-sync/SELF_HOSTED.md").
+						Key("self-hosted-guide").Style(style.FontSize(12), style.NoWrap(true), style.NoShrink(true))
+				}
 				if len(f.Presets) > 0 {
 					ui.MenuButton(i18n.T("常用服务"), func(m *ui.Menu) {
 						for _, pre := range f.Presets {
