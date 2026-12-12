@@ -121,19 +121,23 @@ func (a *App) resetPageZoom() {
 }
 
 func (a *App) pageZoomMenu(m *editor.PopupMenu) {
+	if a != nil && a.updates.whatsNewOpen {
+		a.pageZoomMenuFor(nil, m)
+		return
+	}
 	a.pageZoomMenuFor(a.doc, m)
 }
 
 func (a *App) pageZoomMenuFor(d *document, m *editor.PopupMenu) {
 	z := a.pageZoomFor(d)
 	a.menuKey(m.Item(i18n.T("放大页面")), "zoom-in").Disabled(z >= prefs.MaxPageZoom).OnClick(func() {
-		a.setPageZoomFor(d, prefs.StepPageZoom(a.pageZoomFor(d), 1))
+		a.stepPageZoomFor(d, 1)
 	})
 	a.menuKey(m.Item(i18n.T("缩小页面")), "zoom-out").Disabled(z <= prefs.MinPageZoom).OnClick(func() {
-		a.setPageZoomFor(d, prefs.StepPageZoom(a.pageZoomFor(d), -1))
+		a.stepPageZoomFor(d, -1)
 	})
 	a.menuKey(m.Item(i18n.T("重置为 100%")), "zoom-reset").Disabled(z == prefs.DefaultPageZoom).OnClick(func() {
-		a.setPageZoomFor(d, prefs.DefaultPageZoom)
+		a.resetPageZoomFor(d)
 	})
 	m.Separator()
 	curPct := pageZoomPercent(z)

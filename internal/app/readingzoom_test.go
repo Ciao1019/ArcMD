@@ -416,3 +416,55 @@ func TestBookAndMDZDynamicZoomUpdatesWhileMounted(t *testing.T) {
 		t.Fatalf("switching back to EPUB zoom=%v texts=%q", a.pageZoom(), tt.Texts())
 	}
 }
+
+func TestZoomPDFFitOffsetAndBoardSanitization(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := os.WriteFile(filepath.Join(root(a), "Doc.pdf"), buildRichSamplePDF(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scene := whiteboard.NewScene()
+	svg, err := whiteboard.ExportEmbeddedSVG(scene, whiteboardSVGPalette(pageStyle(false).Whiteboard))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vault.CreateFile(root(a), "", "Board", vault.ExtWhiteboard, svg); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+
+	// 1. PDF SetFitMode retains page-relative scroll offset across mode switches.
+	a.open("Doc.pdf")
+	settle(tt)
+	a.doc.pdf.SetZoom(1.6)
+	settle(tt)
+	a.doc.pdf.Scroll.SetY(120)
+	tt.Frame()
+	wantPage, wantFrac := a.doc.pdf.Position()
+	if wantFrac <= 0 {
+		t.Fatal("expected non-zero PDF page fraction before SetFitMode")
+	}
+	a.doc.pdf.SetFitMode(editor.PDFFitWidth)
+	if gotPage, gotFrac := a.doc.pdf.Position(); gotPage != wantPage || math.Abs(float64(gotFrac-wantFrac)) > 0.01 {
+		t.Fatalf("SetFitMode lost PDF page offset: got (%d, %.3f), want (%d, %.3f)", gotPage, gotFrac, wantPage, wantFrac)
+	}
+	if _, fit := a.doc.pdf.ViewState(); fit != editor.PDFFitWidth {
+		t.Fatalf("SetFitMode did not switch to PDFFitWidth: got %v", fit)
+	}
+
+	// 2. Whiteboard RestoreViewport ignores NaN/Inf and RequestFit clears custom persistence.
+	a.open("Board" + vault.ExtWhiteboard)
+	tt.Frame()
+	a.doc.board.RestoreViewport(40, 60, 1.5)
+	a.doc.board.RestoreViewport(float32(math.NaN()), 0, 2.0)
+	a.doc.board.RestoreViewport(0, 0, float32(math.Inf(1)))
+	px, py, z, custom := a.doc.board.Viewport()
+	if !custom || math.Abs(float64(px-40)) > 0.5 || math.Abs(float64(py-60)) > 0.5 || math.Abs(float64(z-1.5)) > 0.005 {
+		t.Fatalf("invalid NaN/Inf RestoreViewport corrupted board viewport: (%v, %v, %v, custom=%v)", px, py, z, custom)
+	}
+	a.rememberReadingPosition(a.doc)
+	a.doc.board.RequestFit()
+	a.rememberReadingPosition(a.doc)
+	if _, exists := a.readingPos[place{a.state.ActiveSpace().ID, a.doc.rel}]; exists {
+		t.Fatal("RequestFit did not clear persisted whiteboard viewport")
+	}
+}
