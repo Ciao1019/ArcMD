@@ -57,17 +57,19 @@ func TestDatabasePeekKeepsPastedImageDecoded(t *testing.T) {
 
 	// Deliver background decodes and render frames until the picture is
 	// decoded, then keep rendering: maintenance must not take it away again.
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
 	for {
-		drainUpdates(updates)
 		tt.Frame()
 		if c, ok := pd.imgCache[url]; ok && c.resource.HasVisual() {
 			break
 		}
-		if time.Now().After(deadline) {
+		select {
+		case update := <-updates:
+			update()
+		case <-deadline.C:
 			t.Fatalf("pasted image never decoded in the side peek; cache=%+v", pd.imgCache[url])
 		}
-		time.Sleep(2 * time.Millisecond)
 	}
 	for range 5 {
 		drainUpdates(updates)
@@ -79,6 +81,10 @@ func TestDatabasePeekKeepsPastedImageDecoded(t *testing.T) {
 	}
 	if res := a.imageResourceFor(pd, url); !res.HasVisual() {
 		t.Fatalf("image resource is not visual: %+v", res)
+	}
+	a.closeRecordPeek()
+	if slices.Contains(a.visibleDocuments(), pd) {
+		t.Fatal("closed peek still counts as visible")
 	}
 }
 
