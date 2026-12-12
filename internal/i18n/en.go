@@ -3033,6 +3033,7 @@ var en = map[string]string{
 	"窗口":         "Window",
 	"窗口与托盘":      "Window & Tray",
 	"侧边栏收起时自动弹出": "Auto-peek folded sidebar",
+	"指针移至窗口左边缘时浮出侧边栏。关闭后可通过工具栏按钮手动展开。":      "Reveal the sidebar when moving the pointer to the window's left edge. When off, use the toolbar button to open it.",
 	"指针移至窗口左边缘时浮出侧边栏；关闭后仅通过 %s 或工具栏按钮手动展开。": "Reveal the sidebar when moving the pointer to the window's left edge. Turn off to open it only with %s or the toolbar button.",
 	"关闭侧边栏自动弹出": "Disable Sidebar Auto-Peek",
 	"开启侧边栏自动弹出": "Enable Sidebar Auto-Peek",

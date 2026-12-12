@@ -791,11 +791,15 @@ func (a *App) settingsWindow(pal settingsLook) {
 	}
 	settingsSection(pal, title, "")
 	autoPeek := a.sidebarAutoPeekEnabled()
+	hint := i18n.T("指针移至窗口左边缘时浮出侧边栏。关闭后可通过工具栏按钮手动展开。")
+	if key := a.keyLabel("sidebar"); key != "" {
+		hint = fmt.Sprintf(i18n.T("指针移至窗口左边缘时浮出侧边栏；关闭后仅通过 %s 或工具栏按钮手动展开。"), key)
+	}
 	settingsToggleRow(
 		pal,
 		"sidebar-auto-peek",
 		i18n.T("侧边栏收起时自动弹出"),
-		fmt.Sprintf(i18n.T("指针移至窗口左边缘时浮出侧边栏；关闭后仅通过 %s 或工具栏按钮手动展开。"), a.keyLabel("sidebar")),
+		hint,
 		&autoPeek,
 		func() { a.setSidebarAutoPeek(autoPeek) },
 	)
