@@ -1398,7 +1398,15 @@ var en = map[string]string{
 
 	// Cloud Sync plugin manifest & labels
 	"云端同步": "Cloud Sync",
-	"通过 S3（兼容 R2 / OSS / COS / MinIO）或 WebDAV（坚果云 / Nextcloud / Alist）双向增量同步空间文档与附件。": "Bidirectional incremental sync for Space documents and attachments via S3 (R2, OSS, COS, MinIO) or WebDAV (Jianguoyun, Nextcloud, Alist).",
+	"通过 S3（兼容 R2 / OSS / COS / MinIO）或 WebDAV（坚果云 / Nextcloud / Alist）双向增量同步空间文档与附件。":      "Bidirectional incremental sync for Space documents and attachments via S3 (R2, OSS, COS, MinIO) or WebDAV (Jianguoyun, Nextcloud, Alist).",
+	"通过 S3（兼容 R2 / OSS / COS / MinIO）、WebDAV（坚果云 / Nextcloud / Alist）或自托管服务双向增量同步空间文档与附件。": "Sync Space documents and attachments bidirectionally via S3 (R2, OSS, COS, MinIO), WebDAV (Jianguoyun, Nextcloud, Alist) or a self-hosted server.",
+	"自托管": "Self-hosted",
+	"域名":  "Domain",
+	"账号":  "Account",
+	"密码":  "Password",
+	"仅填写域名，可带端口。自动通过 HTTPS 连接 /dav/，请先配置反向代理。":            "Enter a domain with an optional port. Configure a reverse proxy for HTTPS requests to /dav/ first.",
+	"保存在本机凭据目录，与 WebDAV 密码分开保存。":                          "Stored locally, separately from your WebDAV password.",
+	"仅适用于 S3 和 WebDAV，建议仅在局域网 NAS 上开启。本机 localhost 默认允许。": "Applies only to S3 and WebDAV. Enable only for a NAS on your local network. Localhost is allowed by default.",
 	"云端同步：立即同步":          "Cloud Sync: Sync Now",
 	"云端同步：测试连接":          "Cloud Sync: Test Connection",
 	"云端同步：查看同步记录":        "Cloud Sync: View Sync History",
