@@ -9,6 +9,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestPDFRemembersZoomAndFitModeAcrossSwitchAndRestart(t *testing.T) {
@@ -238,5 +239,134 @@ func TestMarkdownExplicit100PercentZoomReloadAndSplitIsolation(t *testing.T) {
 	reloaded.open("DocB.md")
 	if math.Abs(float64(reloaded.pageZoom()-1.0)) > 0.005 {
 		t.Fatalf("reloaded DocB zoom = %v; want 1.0", reloaded.pageZoom())
+	}
+}
+
+func TestOpenDocumentBaselineIsolationAndOptionsRevisionRefresh(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := vault.Write(root(a), "A.md", "# A\n\nBody A\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(root(a), "B.md", "# B\n\nBody B\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+
+	// Both docs opened at default 100% (no explicit doc zoom yet).
+	sp := a.state.ActiveSpace()
+	docA := a.openDoc(sp, "A.md", "# A\n\nBody A\n", false)
+	docB := a.openDoc(sp, "B.md", "# B\n\nBody B\n", false)
+	a.setPageZoomFor(docA, 1.5)
+	if math.Abs(float64(a.pageZoomFor(docB)-1.0)) > 0.005 {
+		t.Fatalf("modifying docA polluted already-open docB zoom to %v; want 1.0", a.pageZoomFor(docB))
+	}
+
+	// Now global pref is 1.0 (from resetting docB), while docA is 1.5.
+	// Resetting docA back to 1.0 leaves global pref unchanged (1.0 -> 1.0),
+	// yet MUST still bump optionsRevision so mounted views & pills refresh.
+	a.setPageZoomFor(docB, 1.0)
+	revBefore := a.optionsRevision
+	a.setPageZoomFor(docA, 1.0)
+	if a.optionsRevision <= revBefore {
+		t.Fatalf("optionsRevision did not increment when docA reset from 1.5 to 1.0 with global pref already 1.0")
+	}
+
+	// Opening What's New and zooming must not mutate the underlying document's zoom.
+	a.open("A.md")
+	tt.Frame()
+	a.setPageZoom(1.2)
+	a.openWhatsNew("0.9.0")
+	tt.Frame()
+	a.setPageZoom(1.6)
+	tt.Frame()
+	if math.Abs(float64(a.pageZoomFor(a.doc)-1.2)) > 0.005 {
+		t.Fatalf("whatsNew zoom polluted background doc zoom to %v; want 1.2", a.pageZoomFor(a.doc))
+	}
+	a.closeWhatsNew()
+	tt.Frame()
+	if math.Abs(float64(a.pageZoom()-1.2)) > 0.005 {
+		t.Fatalf("after closing whatsNew, doc zoom = %v; want 1.2", a.pageZoom())
+	}
+}
+
+func TestStandaloneWindowZoomFollowsReloadedDocument(t *testing.T) {
+	a, _ := newTestApp(t)
+	if err := vault.Write(root(a), "WinDoc.md", "# V1\n\nHello\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+
+	var made []*fakeWindow
+	a.newWindow = func(title string, view func(), close func() bool) windowHandle {
+		w := &fakeWindow{title: title, view: view, close: close}
+		made = append(made, w)
+		return w
+	}
+	sp := a.state.ActiveSpace()
+	a.openInWindow(sp, "WinDoc.md")
+	if len(made) != 1 || len(a.windows) != 1 {
+		t.Fatalf("expected 1 standalone window, got %d / %d", len(made), len(a.windows))
+	}
+	wt := ui.NewTester(made[0].view, 1200, 800)
+	wt.Frame()
+
+	// Simulate an external reload replacing w.doc with a new *document instance.
+	oldDoc := a.windows[0].doc
+	newDoc := a.openDoc(sp, "WinDoc.md", "# V2\n\nReloaded\n", false)
+	preserveDocumentViewState(oldDoc, newDoc)
+	a.windows[0].doc = newDoc
+	a.modelChanged()
+	wt.Frame()
+
+	wt.Key(ui.Cmd, ui.KeyEqual)
+	wt.Frame()
+	if math.Abs(float64(a.pageZoomFor(newDoc)-1.1)) > 0.005 {
+		t.Fatalf("standalone Cmd+= did not zoom reloaded w.doc: got %v want 1.1", a.pageZoomFor(newDoc))
+	}
+	if !wt.HasText("110%") {
+		t.Fatalf("standalone window missing 110%% pill after reload zoom: %q", wt.Texts())
+	}
+	if oldDoc.hasDocZoom {
+		t.Fatalf("standalone Cmd+= mutated stale pre-reload document")
+	}
+}
+
+func TestBookAndMDZDynamicZoomUpdatesWhileMounted(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Resize(1400, 860)
+	if err := os.WriteFile(filepath.Join(root(a), "sample.epub"), buildSampleEPUB(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root(a), "manual.mdz"), buildTestProjectMDZ(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+
+	// 1. Mounted EPUB updates zoom dynamically and restores after switch.
+	a.open("sample.epub")
+	settle(tt)
+	a.setPageZoom(1.3)
+	tt.Frame()
+	if !tt.HasText("130%") {
+		t.Fatalf("mounted EPUB missing 130%% zoom pill: %q", tt.Texts())
+	}
+
+	// 2. Mounted MDZ updates zoom dynamically and remembers independently from EPUB.
+	a.open("manual.mdz")
+	settle(tt)
+	a.setPageZoom(0.9)
+	tt.Frame()
+	if !tt.HasText("90%") {
+		t.Fatalf("mounted MDZ missing 90%% zoom pill: %q", tt.Texts())
+	}
+	if ed := a.doc.mdz.activeEditor(); ed == nil {
+		t.Fatal("expected active MDZ editor")
+	}
+
+	// Switching back to EPUB restores 130%.
+	a.open("sample.epub")
+	settle(tt)
+	if math.Abs(float64(a.pageZoom()-1.3)) > 0.005 || !tt.HasText("130%") {
+		t.Fatalf("switching back to EPUB zoom=%v texts=%q", a.pageZoom(), tt.Texts())
 	}
 }

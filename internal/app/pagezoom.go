@@ -22,16 +22,23 @@ func (a *App) defaultPageZoom() float32 {
 
 // pageZoomFor returns the effective zoom factor for document d. Documents with
 // a saved per-file zoom keep their own zoom independently across split panes
-// and standalone windows; otherwise they fall back to the global preference.
+// and standalone windows; open documents without a saved zoom keep the default
+// zoom active when they were opened so zooming another document does not
+// silently rescale them.
 func (a *App) pageZoomFor(d *document) float32 {
-	if d != nil && d.hasDocZoom {
-		return prefs.NormalizePageZoom(d.docZoom)
+	if d != nil {
+		if d.hasDocZoom {
+			return prefs.NormalizePageZoom(d.docZoom)
+		}
+		if d.baseZoom > 0 {
+			return prefs.NormalizePageZoom(d.baseZoom)
+		}
 	}
 	return a.defaultPageZoom()
 }
 
 func (a *App) pageZoom() float32 {
-	if a != nil && a.doc != nil && a.canZoomPage(a.doc) {
+	if a != nil && !a.updates.whatsNewOpen && a.doc != nil && a.canZoomPage(a.doc) {
 		return a.pageZoomFor(a.doc)
 	}
 	return a.defaultPageZoom()
@@ -66,12 +73,14 @@ func (a *App) setPageZoomFor(d *document, zoom float32) {
 		return
 	}
 	next := prefs.NormalizePageZoom(zoom)
+	docChanged := false
 	if d != nil && a.canZoomPage(d) {
+		prev := a.pageZoomFor(d)
 		if !d.hasDocZoom || math.Abs(float64(d.docZoom-next)) >= 0.002 {
 			d.hasDocZoom = true
 			d.docZoom = next
 			a.rememberReadingPosition(d)
-			a.modelChanged()
+			docChanged = math.Abs(float64(prev-next)) >= 0.002
 		}
 	}
 	if next != a.prefs.Zoom() {
@@ -81,10 +90,25 @@ func (a *App) setPageZoomFor(d *document, zoom float32) {
 			a.prefs.PageZoom = next
 		}
 		a.savePrefs()
+	} else if docChanged {
+		a.optionsRevision++
+		a.modelChanged()
 	}
 }
 
+func (a *App) stepPageZoomFor(d *document, delta int) {
+	a.setPageZoomFor(d, prefs.StepPageZoom(a.pageZoomFor(d), delta))
+}
+
+func (a *App) resetPageZoomFor(d *document) {
+	a.setPageZoomFor(d, prefs.DefaultPageZoom)
+}
+
 func (a *App) setPageZoom(zoom float32) {
+	if a != nil && a.updates.whatsNewOpen {
+		a.setPageZoomFor(nil, zoom)
+		return
+	}
 	a.setPageZoomFor(a.doc, zoom)
 }
 
