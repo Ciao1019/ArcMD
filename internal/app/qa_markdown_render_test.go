@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
@@ -389,6 +390,82 @@ func TestQAMarkdownCitationsExcludeCodeAndMath(t *testing.T) {
 	}
 }
 
+func TestQAMarkdownImageRefreshesInMountedAnswer(t *testing.T) {
+	a, tt := newTestApp(t)
+	id := a.state.ActiveSpace().ID
+	writeImage := func(dir string, h int) {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 120, h))); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root(a), dir, "chart.png"), buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root(a), "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root(a), "sub", "note.md"), []byte("# Note"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeImage("", 64)
+	writeImage("sub", 92)
+	a.refreshTree()
+	a.qaSession(id).turns = []*qaTurn{{question: "Q", answer: "![Local chart](chart.png)"}}
+	a.toggleQA()
+	settle(tt)
+	waitHeight := func(want float32) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			tt.Frame()
+			r, found := tt.Find("Local chart")
+			if found && r.H == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("image found=%v, bounds=%+v, want height %v", found, r, want)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	waitHeight(64)
+	a.open("sub/note.md")
+	waitHeight(92)
+	writeImage("sub", 108)
+	a.invalidateResolvedImages()
+	a.modelChanged()
+	waitHeight(108)
+}
+
+func TestQAMarkdownExternalLinksUseRegisteredFilesOnly(t *testing.T) {
+	a, _ := newTestApp(t)
+	sp, err := a.externalSpace()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"metadata.md", "metadata.png"} {
+		if err := os.WriteFile(filepath.Join(sp.Root, name), []byte("private"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := a.qaResolveSpaceImage(sp.ID, "metadata.png"); ok {
+		t.Fatal("external metadata directory was used as an image root")
+	}
+	if _, _, ok := a.qaResolveSpaceFile(sp.ID, "metadata.md", true); ok {
+		t.Fatal("unregistered external document resolved")
+	}
+	full := filepath.Join(t.TempDir(), "registered.md")
+	if err := os.WriteFile(full, []byte("# Registered"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	name := sp.AddExternal(full)
+	if _, got, ok := a.qaResolveSpaceFile(sp.ID, name, true); !ok || got != full {
+		t.Fatalf("registered external file resolved to %q, want %q", got, full)
+	}
+}
+
 func TestQAMarkdownRelativePrioritySpaceIsolationAndSymlinkEscape(t *testing.T) {
 	a, _ := newTestApp(t)
 	spaceID := a.state.ActiveSpace().ID
@@ -417,6 +494,9 @@ func TestQAMarkdownRelativePrioritySpaceIsolationAndSymlinkEscape(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(assetsDir, "pic.png"), pngBuf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root(a), "pic.md"), []byte("# Unrelated"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	// Create a second space with a doc that does not exist in spaceID.
 	otherRoot := t.TempDir()
@@ -439,6 +519,12 @@ func TestQAMarkdownRelativePrioritySpaceIsolationAndSymlinkEscape(t *testing.T) 
 	a.open("folder/current.md")
 	if _, ok := a.qaResolveSpaceImage(spaceID, "../assets/pic.png"); !ok {
 		t.Fatal("expected ../assets/pic.png from folder/current.md to resolve inside space")
+	}
+	if a.openQALink(spaceID, "/assets/pic.png") || a.doc.rel != "folder/current.md" {
+		t.Fatal("an image attachment must not open as an editable document")
+	}
+	if cands := a.qaSpaceCandidateRels(spaceID, "bad%00path.png"); len(cands) != 0 {
+		t.Fatalf("image cache separator accepted in a path: %q", cands)
 	}
 
 	// Relative Markdown link must NOT fall back to a document in another space.

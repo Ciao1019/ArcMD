@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -55,14 +54,18 @@ var (
 	qaImageCacheMu    sync.Mutex
 	qaImageCache      = map[string]qaImageCacheEntry{}
 	qaImageLRU        []string
-	qaImageInflight   = map[string][]func(){}
-	qaImageCacheRev   atomic.Uint64
+	qaImageInflight   = map[qaImageRequest][]func(qaImageCacheEntry){}
 	qaImageWorkerOnce sync.Once
 	qaImageWorkCh     = make(chan qaImageJob, qaImageQueueCap)
 )
 
+type qaImageRequest struct {
+	key        string
+	generation uint64
+}
+
 type qaImageJob struct {
-	key       string
+	qaImageRequest
 	spaceRoot string
 	cands     []string
 }
@@ -73,13 +76,14 @@ type qaDetailsState struct {
 }
 
 type qaImageCacheEntry struct {
-	absPath   string
-	modTime   int64
-	size      int64
-	bmp       *ui.Bitmap
-	w, h      int
-	ok        bool
-	checkedAt time.Time
+	generation uint64
+	absPath    string
+	modTime    int64
+	size       int64
+	bmp        *ui.Bitmap
+	w, h       int
+	ok         bool
+	checkedAt  time.Time
 }
 
 // qaFadeBlock wraps block-level rich cards (code, math, alert, details) with a
@@ -536,7 +540,7 @@ func (a *App) qaSpaceCandidateRels(spaceID, rawTarget string) []string {
 		trimmed = unesc
 	}
 	trimmed = strings.ReplaceAll(trimmed, "\\", "/")
-	if trimmed == "" || filepath.VolumeName(trimmed) != "" {
+	if trimmed == "" || strings.ContainsRune(trimmed, '\x00') || filepath.VolumeName(trimmed) != "" {
 		return nil
 	}
 
@@ -569,10 +573,9 @@ func (a *App) qaSpaceCandidateRels(spaceID, rawTarget string) []string {
 	return cands
 }
 
-// qaResolveSpaceFile resolves a candidate relative path inside spaceID's root
-// using vault.Resolve (enforcing symlink / Windows junction boundaries) and
-// confirms the resolved target is a regular file.
-func (a *App) qaResolveSpaceFile(spaceID, rawTarget string, allowMDExt bool) (rel, absPath string, ok bool) {
+// qaResolveSpaceFile follows the same folder and external collection
+// boundaries as the document opener and only accepts regular files.
+func (a *App) qaResolveSpaceFile(spaceID, rawTarget string, documentOnly bool) (rel, absPath string, ok bool) {
 	if a == nil || a.state == nil {
 		return "", "", false
 	}
@@ -583,11 +586,14 @@ func (a *App) qaResolveSpaceFile(spaceID, rawTarget string, allowMDExt bool) (re
 	cands := a.qaSpaceCandidateRels(spaceID, rawTarget)
 	for _, baseRel := range cands {
 		variants := []string{baseRel}
-		if allowMDExt && path.Ext(baseRel) == "" {
+		if documentOnly && path.Ext(baseRel) == "" {
 			variants = append(variants, baseRel+".md")
 		}
 		for _, v := range variants {
-			full, err := vault.Resolve(sp.Root, v)
+			if documentOnly && !vault.IsDocument(v) {
+				continue
+			}
+			full, err := resolveFile(sp, v)
 			if err != nil {
 				continue
 			}
@@ -612,17 +618,15 @@ func qaStartImageWorkers() {
 			go func() {
 				for job := range qaImageWorkCh {
 					ent := qaDecodeImageJob(job)
+					ent.generation = job.generation
 					qaImageStoreCached(job.key, ent)
-					qaImageCacheRev.Add(1)
 
 					qaImageCacheMu.Lock()
-					callbacks := qaImageInflight[job.key]
-					delete(qaImageInflight, job.key)
+					callbacks := qaImageInflight[job.qaImageRequest]
+					delete(qaImageInflight, job.qaImageRequest)
 					qaImageCacheMu.Unlock()
 					for _, cb := range callbacks {
-						if cb != nil {
-							cb()
-						}
+						cb(ent)
 					}
 				}
 			}()
@@ -699,7 +703,11 @@ func qaImageLookupCached(key string) (qaImageCacheEntry, bool) {
 func qaImageStoreCached(key string, ent qaImageCacheEntry) {
 	qaImageCacheMu.Lock()
 	defer qaImageCacheMu.Unlock()
-	if _, exists := qaImageCache[key]; !exists {
+	if prev, exists := qaImageCache[key]; exists {
+		if prev.checkedAt.After(ent.checkedAt) {
+			return
+		}
+	} else {
 		if len(qaImageLRU) >= qaImageCacheMax {
 			evict := qaImageLRU[0]
 			qaImageLRU = qaImageLRU[1:]
@@ -710,34 +718,21 @@ func qaImageStoreCached(key string, ent qaImageCacheEntry) {
 	qaImageCache[key] = ent
 }
 
-func (a *App) qaRequestImageAsync(key, spaceRoot string, cands []string, notify func()) {
-	if spaceRoot == "" || len(cands) == 0 {
-		return
-	}
+func qaRequestImageAsync(job qaImageJob, notify func(qaImageCacheEntry)) bool {
 	qaStartImageWorkers()
 	qaImageCacheMu.Lock()
-	if cbs, busy := qaImageInflight[key]; busy {
-		if notify != nil {
-			qaImageInflight[key] = append(cbs, notify)
-		}
-		qaImageCacheMu.Unlock()
-		return
+	defer qaImageCacheMu.Unlock()
+	id := job.qaImageRequest
+	if cbs, busy := qaImageInflight[id]; busy {
+		qaImageInflight[id] = append(cbs, notify)
+		return true
 	}
-	var cbs []func()
-	if notify != nil {
-		cbs = append(cbs, notify)
-	}
-	qaImageInflight[key] = cbs
-	qaImageCacheMu.Unlock()
-
-	job := qaImageJob{key: key, spaceRoot: spaceRoot, cands: slices.Clone(cands)}
 	select {
 	case qaImageWorkCh <- job:
+		qaImageInflight[id] = []func(qaImageCacheEntry){notify}
+		return true
 	default:
-		// Queue saturated: drop inflight marker so a later frame can retry cleanly.
-		qaImageCacheMu.Lock()
-		delete(qaImageInflight, key)
-		qaImageCacheMu.Unlock()
+		return false
 	}
 }
 
@@ -748,19 +743,6 @@ func (a *App) qaInlineImageView(key any, spaceID, rawURL, alt string, pending bo
 	}
 	if label == "" || label == "." || label == "/" {
 		label = i18n.T("图片")
-	}
-
-	var spaceRoot string
-	var cands []string
-	var cacheKey string
-	if !pending && a != nil && a.state != nil {
-		if sp := a.state.Get(spaceID); sp != nil && sp.Root != "" {
-			cands = a.qaSpaceCandidateRels(spaceID, rawURL)
-			if len(cands) > 0 {
-				spaceRoot = sp.Root
-				cacheKey = spaceRoot + "\x00" + strings.Join(cands, "\x00")
-			}
-		}
 	}
 
 	renderFallback := func() {
@@ -778,38 +760,69 @@ func (a *App) qaInlineImageView(key any, spaceID, rawURL, alt string, pending bo
 		})
 	}
 
-	if cacheKey == "" {
+	if pending || a == nil || a.state == nil {
 		ui.Box().Key(key).Children(renderFallback)
 		return
 	}
 
-	notify := func() {
-		if a != nil && a.win != nil {
-			a.win.Update(func() { a.modelChanged() })
-		}
+	// Relative images follow the same document folder as links. File events
+	// invalidate both hits and misses, even inside the cache TTL.
+	type imageSource struct {
+		root, dir  string
+		generation uint64
 	}
-
+	c := ui.Current()
 	ui.Box().Key(key).Children(func() {
-		ui.DynamicOn(func() uint64 {
-			if a != nil {
-				a.watchModel()
-			}
-			return qaImageCacheRev.Load()
-		}, func(uint64) {
-			now := time.Now()
-			ent, hit := qaImageLookupCached(cacheKey)
-			needLoad := !hit
-			if hit {
-				if !ent.ok && now.Sub(ent.checkedAt) >= qaImageFailTTL {
-					needLoad = true
-				} else if ent.ok && now.Sub(ent.checkedAt) >= qaImageRecheckTTL {
-					needLoad = true
+		ui.DynamicOn(func() imageSource {
+			a.watchModel()
+			src := imageSource{generation: a.imgRefGen}
+			// External spaces list individual documents. Their root contains
+			// private metadata, never an attachment directory.
+			if sp := a.state.Get(spaceID); sp != nil && !sp.IsExternal() {
+				src.root = sp.Root
+				if a.doc != nil && a.doc.space == sp {
+					src.dir = path.Dir(a.doc.rel)
 				}
 			}
-			if needLoad {
-				a.qaRequestImageAsync(cacheKey, spaceRoot, cands, notify)
+			return src
+		}, func(src imageSource) {
+			cands := a.qaSpaceCandidateRels(spaceID, rawURL)
+			if src.root == "" || len(cands) == 0 {
+				renderFallback()
+				return
 			}
-			if hit && ent.ok && ent.bmp != nil && ent.w > 0 && ent.h > 0 {
+			cacheKey := src.root + "\x00" + strings.Join(cands, "\x00")
+			ent, hit := qaImageLookupCached(cacheKey)
+			result := ui.NewSignal(ent)
+			ttl := qaImageRecheckTTL
+			if !ent.ok {
+				ttl = qaImageFailTTL
+			}
+			if !hit || ent.generation != src.generation || time.Since(ent.checkedAt) >= ttl {
+				job := qaImageJob{qaImageRequest{cacheKey, src.generation}, src.root, cands}
+				// Only update this mounted image. A global refresh can make
+				// evicted images continuously displace each other from the LRU.
+				var request func()
+				var cancel func()
+				request = func() {
+					if !qaRequestImageAsync(job, func(entry qaImageCacheEntry) {
+						c.Post(func() { result.Set(entry) })
+					}) {
+						cancel = c.After(100*time.Millisecond, request)
+					}
+				}
+				request()
+				ui.OnCleanup(func() {
+					if cancel != nil {
+						cancel()
+					}
+				})
+			}
+			ui.DynamicOn(result.Get, func(ent qaImageCacheEntry) {
+				if !ent.ok || ent.bmp == nil || ent.w <= 0 || ent.h <= 0 {
+					renderFallback()
+					return
+				}
 				maxW, maxH := float32(280), float32(180)
 				scale := min(float32(1), maxW/float32(ent.w), maxH/float32(ent.h))
 				dw := max(24, float32(ent.w)*scale)
@@ -825,9 +838,7 @@ func (a *App) qaInlineImageView(key any, spaceID, rawURL, alt string, pending bo
 				imgBox.Draw(func(p *ui.Painter, r ui.Rect) {
 					p.Image(ent.bmp, r, ui.Contain)
 				})
-				return
-			}
-			renderFallback()
+			})
 		})
 	})
 }
@@ -903,7 +914,7 @@ func (a *App) openQALink(spaceID, rawURL string) bool {
 		clean = unesc
 	}
 	title := vault.Title(clean)
-	if title != "" && !strings.Contains(clean, "..") {
+	if title != "" && !strings.Contains(clean, "..") && (path.Ext(clean) == "" || vault.IsDocument(clean)) {
 		if rel, ok := a.findNamedInSpace(spaceID, title); ok {
 			return a.openAnywhere(spaceID, rel)
 		}
