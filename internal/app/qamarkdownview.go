@@ -35,7 +35,7 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 			if isQAMermaidLang(b.language) {
 				a.qaMermaidCard(turn, b)
 			} else {
-				qaMarkdownCodeWithInsert(b, a.canInsertQAIntoDoc(), func() {
+				a.qaMarkdownCodeWithInsert(b, a.canInsertQAIntoDoc, func() {
 					a.insertQACodeIntoCurrentDoc(b.language, b.text)
 				})
 			}
@@ -351,10 +351,11 @@ func qaCodePreviewLine(text string, maxRunes int) (string, bool) {
 }
 
 func qaMarkdownCode(b *qaBlock) {
-	qaMarkdownCodeWithInsert(b, false, nil)
+	var nilApp *App
+	nilApp.qaMarkdownCodeWithInsert(b, nil, nil)
 }
 
-func qaMarkdownCodeWithInsert(b *qaBlock, canInsert bool, onInsert func()) {
+func (a *App) qaMarkdownCodeWithInsert(b *qaBlock, canInsert func() bool, onInsert func()) {
 	c := ui.Current()
 	t := c.Theme()
 	pg := qaCodePage(t)
@@ -455,22 +456,29 @@ func qaMarkdownCodeWithInsert(b *qaBlock, canInsert bool, onInsert func()) {
 					refresh()
 				})
 
-				if onInsert != nil {
-					insertTip := i18n.T("插入到当前打开的 Markdown 文档")
-					if !canInsert {
-						insertTip = i18n.T("请先打开一篇 Markdown 文档")
-					}
-					insBtn := ui.Row().Key("insert").Style(style.Radius(6), style.Padding(4, 8), style.Gap(4), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Background(pg.CodeCard.PillFill)).Focusable().Role(ui.RoleButton).Label(i18n.T("插入代码")).Tooltip(insertTip)
-					if canInsert {
-						insBtn.Style(style.Hover(style.Background(pg.CodeCard.PillHover)))
-					} else {
-						insBtn.Style(ui.LiveOpacity(0.65))
-					}
-					insBtn.Children(func() {
-						ui.Icon(iconFilePlus).Style(style.FontSize(12), style.TextColor(pg.CodeCard.HeaderInk))
-						ui.Text(i18n.T("插入")).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(pg.CodeCard.HeaderInk), style.NoWrap(true))
+				if onInsert != nil && canInsert != nil {
+					ui.DynamicOn(func() bool {
+						if a != nil {
+							a.watchModel()
+						}
+						return canInsert()
+					}, func(allowed bool) {
+						insertTip := i18n.T("插入到当前打开的 Markdown 文档")
+						if !allowed {
+							insertTip = i18n.T("请先打开一篇 Markdown 文档")
+						}
+						insBtn := ui.Row().Key("insert").Style(style.Radius(6), style.Padding(4, 8), style.Gap(4), style.Align(style.Center), style.Background(pg.CodeCard.PillFill)).Role(ui.RoleButton).Label(i18n.T("插入代码")).Tooltip(insertTip)
+						if allowed {
+							insBtn.Focusable().Style(style.Cursor(style.CursorPointer), style.Hover(style.Background(pg.CodeCard.PillHover)))
+							insBtn.OnClick(onInsert)
+						} else {
+							insBtn.Disabled(true).Style(ui.LiveOpacity(0.55))
+						}
+						insBtn.Children(func() {
+							ui.Icon(iconFilePlus).Style(style.FontSize(12), style.TextColor(pg.CodeCard.HeaderInk))
+							ui.Text(i18n.T("插入")).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(pg.CodeCard.HeaderInk), style.NoWrap(true))
+						})
 					})
-					insBtn.OnClick(onInsert)
 				}
 			})
 

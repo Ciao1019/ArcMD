@@ -4,7 +4,6 @@ import (
 	"path"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -17,20 +16,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-type qaAnswerActionState struct {
-	copiedMDAt    time.Time
-	copiedPlainAt time.Time
-}
-
 var (
-	qaAnswerActionMu sync.Mutex
-	qaAnswerActions  = map[*qaTurn]*qaAnswerActionState{}
-
 	qaPlainLinkRe    = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
 	qaPlainWikiRe    = regexp.MustCompile(`\[\[([^\]|]+)(?:\|([^\]]+))?\]\]`)
 	qaPlainHeadingRe = regexp.MustCompile(`(?m)^[ \t]{0,3}#{1,6}[ \t]+`)
 	qaPlainQuoteRe   = regexp.MustCompile(`(?m)^[ \t]{0,3}>[ \t]?`)
-	qaPlainFenceRe   = regexp.MustCompile("(?m)^[ \t]{0,3}(?:```+|~~~+).*$")
 	qaPlainRuleRe    = regexp.MustCompile(`(?m)^[ \t]{0,3}(?:---+|\*\*\*+|___+)[ \t]*$`)
 	qaPlainBoldRe    = regexp.MustCompile(`\*\*([^*]+)\*\*|__([^_]+)__`)
 	qaPlainStrikeRe  = regexp.MustCompile(`~~([^~]+)~~`)
@@ -38,23 +28,114 @@ var (
 	qaPlainMultiNLRe = regexp.MustCompile(`\n{3,}`)
 )
 
-func qaAnswerActionStateFor(turn *qaTurn) *qaAnswerActionState {
-	qaAnswerActionMu.Lock()
-	defer qaAnswerActionMu.Unlock()
-	if st, ok := qaAnswerActions[turn]; ok {
-		return st
-	}
-	if len(qaAnswerActions) >= 128 {
-		clear(qaAnswerActions)
-	}
-	st := &qaAnswerActionState{}
-	qaAnswerActions[turn] = st
-	return st
+type qaMarkdownSegment struct {
+	codeBlock bool
+	text      string
 }
 
-// qaStripCitations removes ArcMD internal citation tags like [path#L12-L18]
-// while cleaning horizontal whitespace directly preceding them.
-func qaStripCitations(src string) string {
+func splitQAMarkdownFences(src string) []qaMarkdownSegment {
+	lines := strings.Split(src, "\n")
+	var segs []qaMarkdownSegment
+	var buf []string
+	inFence := false
+	var fenceCh byte
+	fenceLen := 0
+
+	flush := func(isCode bool) {
+		if len(buf) == 0 {
+			return
+		}
+		segs = append(segs, qaMarkdownSegment{codeBlock: isCode, text: strings.Join(buf, "\n")})
+		buf = buf[:0]
+	}
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(strings.TrimLeft(line, " \t>"))
+		if !inFence {
+			if ch, n, ok := qaAnswerFenceOpen(trimmed); ok {
+				flush(false)
+				inFence, fenceCh, fenceLen = true, ch, n
+				buf = append(buf, line)
+				continue
+			}
+			buf = append(buf, line)
+		} else {
+			buf = append(buf, line)
+			if qaAnswerFenceClose(trimmed, fenceCh, fenceLen) {
+				flush(true)
+				inFence = false
+			}
+		}
+	}
+	flush(inFence)
+	return segs
+}
+
+func qaAnswerFenceOpen(trimmed string) (byte, int, bool) {
+	if len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
+		return 0, 0, false
+	}
+	ch := trimmed[0]
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	if ch == '`' && strings.Contains(trimmed[n:], "`") {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func qaAnswerFenceClose(trimmed string, ch byte, minLen int) bool {
+	if len(trimmed) < minLen || trimmed[0] != ch {
+		return false
+	}
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	return n >= minLen && strings.TrimSpace(trimmed[n:]) == ""
+}
+
+// stripCitationsOutsideInlineCode removes [path#L12] citations from prose while
+// leaving inline `code` spans untouched.
+func stripCitationsOutsideInlineCode(prose string) string {
+	var out strings.Builder
+	out.Grow(len(prose))
+	pos := 0
+	for pos < len(prose) {
+		tick := strings.IndexByte(prose[pos:], '`')
+		if tick < 0 {
+			out.WriteString(stripCitationsRaw(prose[pos:]))
+			break
+		}
+		absTick := pos + tick
+		if absTick > pos {
+			out.WriteString(stripCitationsRaw(prose[pos:absTick]))
+		}
+		// Measure opening backtick run length.
+		endTick := absTick
+		for endTick < len(prose) && prose[endTick] == '`' {
+			endTick++
+		}
+		delim := prose[absTick:endTick]
+		closeRel := strings.Index(prose[endTick:], delim)
+		if closeRel < 0 {
+			// Unclosed backticks: treat rest as literal prose.
+			out.WriteString(stripCitationsRaw(prose[absTick:]))
+			break
+		}
+		spanEnd := endTick + closeRel + len(delim)
+		out.WriteString(prose[absTick:spanEnd])
+		pos = spanEnd
+	}
+	return out.String()
+}
+
+func stripCitationsRaw(src string) string {
 	cites := agent.Citations(src)
 	if len(cites) == 0 {
 		return src
@@ -64,8 +145,7 @@ func qaStripCitations(src string) string {
 	pos := 0
 	for _, ci := range cites {
 		if ci.Start > pos {
-			seg := src[pos:ci.Start]
-			seg = strings.TrimRight(seg, " \t")
+			seg := strings.TrimRight(src[pos:ci.Start], " \t")
 			sb.WriteString(seg)
 		}
 		pos = ci.End
@@ -73,24 +153,37 @@ func qaStripCitations(src string) string {
 	if pos < len(src) {
 		sb.WriteString(src[pos:])
 	}
-	return strings.TrimSpace(sb.String())
+	return sb.String()
+}
+
+// qaStripCitations removes ArcMD internal citation tags like [path#L12-L18]
+// from prose while strictly preserving fenced code blocks and inline code spans.
+func qaStripCitations(src string) string {
+	segs := splitQAMarkdownFences(src)
+	if len(segs) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(segs))
+	for _, seg := range segs {
+		if seg.codeBlock {
+			parts = append(parts, seg.text)
+		} else {
+			parts = append(parts, stripCitationsOutsideInlineCode(seg.text))
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n"))
 }
 
 // qaAnswerCleanMarkdown prepares an assistant reply for insertion into or saving
-// as a Markdown note by stripping internal citation brackets and normalizing line endings.
+// as a Markdown note by stripping internal citation brackets from prose and
+// normalizing line endings while keeping code intact.
 func qaAnswerCleanMarkdown(answer string) string {
 	norm := strings.ReplaceAll(strings.ReplaceAll(answer, "\r\n", "\n"), "\r", "\n")
 	return strings.TrimSpace(qaStripCitations(norm))
 }
 
-// qaAnswerPlainText converts an assistant Markdown reply into clean plain text
-// for pasting into external apps.
-func qaAnswerPlainText(answer string) string {
-	s := qaAnswerCleanMarkdown(answer)
-	if s == "" {
-		return ""
-	}
-	s = qaPlainFenceRe.ReplaceAllString(s, "")
+func qaPlainProse(prose string) string {
+	s := stripCitationsOutsideInlineCode(prose)
 	s = qaPlainRuleRe.ReplaceAllString(s, "")
 	s = qaPlainHeadingRe.ReplaceAllString(s, "")
 	s = qaPlainQuoteRe.ReplaceAllString(s, "")
@@ -111,8 +204,47 @@ func qaAnswerPlainText(answer string) string {
 	s = strings.ReplaceAll(s, "<br/>", "\n")
 	s = strings.ReplaceAll(s, "<br />", "\n")
 	s = strings.ReplaceAll(s, "<br>", "\n")
-	s = qaPlainMultiNLRe.ReplaceAllString(s, "\n\n")
-	return strings.TrimSpace(s)
+	return s
+}
+
+func stripFenceDelimiters(codeBlock string) string {
+	lines := strings.Split(codeBlock, "\n")
+	if len(lines) == 0 {
+		return ""
+	}
+	start := 0
+	if _, _, ok := qaAnswerFenceOpen(strings.TrimSpace(strings.TrimLeft(lines[0], " \t>"))); ok {
+		start = 1
+	}
+	end := len(lines)
+	if end > start {
+		last := strings.TrimSpace(strings.TrimLeft(lines[end-1], " \t>"))
+		if len(last) >= 3 && (last[0] == '`' || last[0] == '~') && strings.Trim(last, string(last[0])) == "" {
+			end--
+		}
+	}
+	return strings.Join(lines[start:end], "\n")
+}
+
+// qaAnswerPlainText converts an assistant Markdown reply into clean plain text
+// while keeping fenced code block contents verbatim (stripping only the fence lines).
+func qaAnswerPlainText(answer string) string {
+	norm := strings.ReplaceAll(strings.ReplaceAll(answer, "\r\n", "\n"), "\r", "\n")
+	if strings.TrimSpace(norm) == "" {
+		return ""
+	}
+	segs := splitQAMarkdownFences(norm)
+	parts := make([]string, 0, len(segs))
+	for _, seg := range segs {
+		if seg.codeBlock {
+			parts = append(parts, stripFenceDelimiters(seg.text))
+		} else {
+			parts = append(parts, qaPlainProse(seg.text))
+		}
+	}
+	out := strings.Join(parts, "\n")
+	out = qaPlainMultiNLRe.ReplaceAllString(out, "\n\n")
+	return strings.TrimSpace(out)
 }
 
 func qaAnswerSuggestedTitle(turn *qaTurn) string {
@@ -167,8 +299,68 @@ func (a *App) canSaveQAAsDoc(spaceID string) bool {
 	return sp != nil && !sp.IsExternal()
 }
 
+func qaCodeFenceForSnippet(lang, code string) string {
+	fence := "```"
+	for strings.Contains(code, fence) {
+		fence += "`"
+	}
+	return fence + strings.TrimSpace(lang) + "\n" + code + "\n" + fence
+}
+
+// insertSnippetIntoSource inserts raw Markdown directly at the active source
+// editor caret/selection, preserving original Markdown formatting and the
+// native source undo stack when the source text area is mounted.
+func (a *App) insertSnippetIntoSource(d *document, snippet string) bool {
+	if d == nil || !d.source || d.ed == nil || d.ed.ReadOnly || snippet == "" {
+		return false
+	}
+	if !d.sourceInit {
+		d.refreshSourceFromModel()
+	}
+	if d.sourceLiveTA {
+		d.sourceInsertText = snippet
+		d.sourceInsertPending = true
+		d.sourceFocusPending = true
+		a.modelChanged()
+		return true
+	}
+	runes := []rune(d.preview)
+	maxR := len(runes)
+	start, end := d.sourceSelStart, d.sourceSelEnd
+	if start > end {
+		start, end = end, start
+	}
+	if start == 0 && end == 0 && d.sourceCaret > 0 {
+		start, end = d.sourceCaret, d.sourceCaret
+	}
+	start = min(max(start, 0), maxR)
+	end = min(max(end, start), maxR)
+
+	ins := snippet
+	if start > 0 && runes[start-1] != '\n' {
+		ins = "\n\n" + ins
+	}
+	if end < maxR && runes[end] != '\n' {
+		ins = ins + "\n\n"
+	}
+	insRunes := []rune(ins)
+	next := make([]rune, 0, len(runes)-(end-start)+len(insRunes))
+	next = append(next, runes[:start]...)
+	next = append(next, insRunes...)
+	next = append(next, runes[end:]...)
+	d.preview = string(next)
+	caret := start + len(insRunes)
+	d.sourceCaret = caret
+	d.sourceSelStart, d.sourceSelEnd = caret, caret
+	d.sourceVersion++
+	d.noteSourceText()
+	a.modelChanged()
+	return true
+}
+
 // insertQAAnswerIntoCurrentDoc parses the assistant Markdown reply and inserts
 // it into the currently open Markdown document as a single undoable edit.
+// In Markdown source mode, it inserts directly at the source caret/selection.
 func (a *App) insertQAAnswerIntoCurrentDoc(answer string) bool {
 	if a == nil {
 		return false
@@ -187,19 +379,21 @@ func (a *App) insertQAAnswerIntoCurrentDoc(answer string) bool {
 		return false
 	}
 	if d.source {
-		d.syncSourceToModel()
+		if a.insertSnippetIntoSource(d, cleaned) {
+			a.notify(i18n.T("已插入到当前文档"))
+			return true
+		}
+		return false
 	}
 	d.ed.UnmarkText()
 	d.ed.InsertMarkdownBlocks(cleaned)
-	if d.source {
-		d.refreshSourceFromModel()
-	}
 	a.notify(i18n.T("已插入到当前文档"))
 	return true
 }
 
 // insertQACodeIntoCurrentDoc inserts a fenced code block into the currently
 // open Markdown document as a single undoable edit.
+// In Markdown source mode, it inserts a fenced block at the source caret/selection.
 func (a *App) insertQACodeIntoCurrentDoc(lang, codeSrc string) bool {
 	if a == nil {
 		return false
@@ -218,7 +412,12 @@ func (a *App) insertQACodeIntoCurrentDoc(lang, codeSrc string) bool {
 		return false
 	}
 	if d.source {
-		d.syncSourceToModel()
+		fenced := qaCodeFenceForSnippet(lang, code)
+		if a.insertSnippetIntoSource(d, fenced) {
+			a.notify(i18n.T("已插入到当前文档"))
+			return true
+		}
+		return false
 	}
 	d.ed.UnmarkText()
 
@@ -240,9 +439,6 @@ func (a *App) insertQACodeIntoCurrentDoc(lang, codeSrc string) bool {
 	}
 
 	d.ed.RevealBlock(block.ID)
-	if d.source {
-		d.refreshSourceFromModel()
-	}
 	a.notify(i18n.T("已插入到当前文档"))
 	return true
 }
@@ -302,38 +498,42 @@ func (a *App) qaAnswerActionBar(spaceID string, s *qaSession, turn *qaTurn) {
 	c := ui.Current()
 	t := c.Theme()
 	pg := qaCodePage(t)
-	st := qaAnswerActionStateFor(turn)
 	changed := ui.NewSignal(0)
 	refresh := func() { changed.Set(changed.Peek() + 1) }
 
-	hasAnswer := strings.TrimSpace(turn.answer) != ""
-	isLast := s != nil && len(s.turns) > 0 && s.turns[len(s.turns)-1] == turn
+	type barState struct {
+		tick      int
+		model     uint64
+		running   bool
+		isLast    bool
+		hasAnswer bool
+		canInsert bool
+		canSave   bool
+	}
 
-	ui.DynamicOn(func() struct {
-		tick    int
-		model   uint64
-		running bool
-	} {
+	ui.DynamicOn(func() barState {
+		m := a.watchModel()
 		running := s != nil && s.running()
-		return struct {
-			tick    int
-			model   uint64
-			running bool
-		}{changed.Get(), a.watchModel(), running}
-	}, func(v struct {
-		tick    int
-		model   uint64
-		running bool
-	}) {
+		isLast := s != nil && len(s.turns) > 0 && s.turns[len(s.turns)-1] == turn
+		return barState{
+			tick:      changed.Get(),
+			model:     m,
+			running:   running,
+			isLast:    isLast,
+			hasAnswer: strings.TrimSpace(turn.answer) != "",
+			canInsert: a.canInsertQAIntoDoc(),
+			canSave:   a.canSaveQAAsDoc(spaceID),
+		}
+	}, func(v barState) {
 		const copyFeedbackDur = 1500 * time.Millisecond
 		now := c.Now()
-		waitMD := st.copiedMDAt.Add(copyFeedbackDur).Sub(now)
-		copiedMD := !st.copiedMDAt.IsZero() && waitMD > 0
+		waitMD := turn.copiedMDAt.Add(copyFeedbackDur).Sub(now)
+		copiedMD := !turn.copiedMDAt.IsZero() && waitMD > 0
 		if copiedMD {
 			ui.OnCleanup(c.After(waitMD, refresh))
 		}
-		waitPlain := st.copiedPlainAt.Add(copyFeedbackDur).Sub(now)
-		copiedPlain := !st.copiedPlainAt.IsZero() && waitPlain > 0
+		waitPlain := turn.copiedPlainAt.Add(copyFeedbackDur).Sub(now)
+		copiedPlain := !turn.copiedPlainAt.IsZero() && waitPlain > 0
 		if copiedPlain {
 			ui.OnCleanup(c.After(waitPlain, refresh))
 		}
@@ -344,14 +544,14 @@ func (a *App) qaAnswerActionBar(spaceID string, s *qaSession, turn *qaTurn) {
 			style.Align(style.Center),
 			style.Wrap(true),
 		).Children(func() {
-			if hasAnswer {
+			if v.hasAnswer {
 				mdIcon, mdLabel := iconCopy, i18n.T("复制")
 				if copiedMD {
 					mdIcon, mdLabel = iconCheck, i18n.T("已复制")
 				}
-				qaAnswerActionButton("copy-md", mdIcon, mdLabel, i18n.T("复制完整 Markdown 回答"), pg, copiedMD, false).OnClick(func() {
+				qaAnswerActionButton("copy-md", mdIcon, mdLabel, i18n.T("复制完整 Markdown 回答"), pg, copiedMD, false, func() {
 					c.WriteClipboard(turn.answer)
-					st.copiedMDAt = c.Now()
+					turn.copiedMDAt = c.Now()
 					refresh()
 				})
 
@@ -359,51 +559,51 @@ func (a *App) qaAnswerActionBar(spaceID string, s *qaSession, turn *qaTurn) {
 				if copiedPlain {
 					plainIcon, plainLabel = iconCheck, i18n.T("已复制")
 				}
-				qaAnswerActionButton("copy-plain", plainIcon, plainLabel, i18n.T("复制为纯文本"), pg, copiedPlain, false).OnClick(func() {
+				qaAnswerActionButton("copy-plain", plainIcon, plainLabel, i18n.T("复制为纯文本"), pg, copiedPlain, false, func() {
 					c.WriteClipboard(qaAnswerPlainText(turn.answer))
-					st.copiedPlainAt = c.Now()
+					turn.copiedPlainAt = c.Now()
 					refresh()
 				})
 
-				canInsert := a.canInsertQAIntoDoc()
 				insertTip := i18n.T("插入到当前打开的 Markdown 文档")
-				if !canInsert {
+				if !v.canInsert {
 					insertTip = i18n.T("请先打开一篇 Markdown 文档")
 				}
-				qaAnswerActionButton("insert-doc", iconFilePlus, i18n.T("插入正文"), insertTip, pg, false, !canInsert).OnClick(func() {
+				qaAnswerActionButton("insert-doc", iconFilePlus, i18n.T("插入正文"), insertTip, pg, false, !v.canInsert, func() {
 					a.insertQAAnswerIntoCurrentDoc(turn.answer)
 				})
 
-				canSave := a.canSaveQAAsDoc(spaceID)
 				saveTip := i18n.T("将回答保存为新的 Markdown 文档")
-				if !canSave {
+				if !v.canSave {
 					saveTip = i18n.T("请在普通空间中另存为新文档。")
 				}
-				qaAnswerActionButton("save-doc", iconFile, i18n.T("存为文档"), saveTip, pg, false, !canSave).OnClick(func() {
+				qaAnswerActionButton("save-doc", iconFile, i18n.T("存为文档"), saveTip, pg, false, !v.canSave, func() {
 					a.saveQAAnswerAsNewDoc(spaceID, turn)
 				})
 			}
 
-			if isLast && !v.running {
-				qaAnswerActionButton("retry-turn", iconRefresh, i18n.T("重新生成"), i18n.T("重新生成本轮回答"), pg, false, false).OnClick(func() {
-					a.retryQA(spaceID, turn)
+			if v.isLast && !v.running {
+				qaAnswerActionButton("retry-turn", iconRefresh, i18n.T("重新生成"), i18n.T("重新生成本轮回答"), pg, false, false, func() {
+					a.regenerateQA(spaceID, turn)
 				})
 			}
 		})
 	})
 }
 
-func qaAnswerActionButton(key string, icon *ui.SVG, label, tooltip string, pg editor.Page, copied, muted bool) ui.Element {
+func qaAnswerActionButton(key string, icon *ui.SVG, label, tooltip string, pg editor.Page, copied, disabled bool, onClick func()) ui.Element {
 	btn := ui.Row().Key(key).Style(
 		style.Radius(6),
 		style.Padding(3, 7),
 		style.Gap(4),
 		style.Align(style.Center),
-		style.Cursor(style.CursorPointer),
-	).Focusable().Role(ui.RoleButton).Label(label).Tooltip(tooltip)
+	).Role(ui.RoleButton).Label(label).Tooltip(tooltip)
 
 	if copied {
-		btn.Style(style.Background(pg.CodeCard.CopiedFill))
+		btn.Focusable().Style(style.Cursor(style.CursorPointer), style.Background(pg.CodeCard.CopiedFill))
+		if onClick != nil {
+			btn.OnClick(onClick)
+		}
 		btn.Children(func() {
 			ui.Icon(icon).Style(style.FontSize(11.5), style.TextColor(pg.CodeCard.CopiedInk), style.NoShrink(true))
 			ui.Text(label).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(pg.CodeCard.CopiedInk), style.NoWrap(true))
@@ -412,10 +612,13 @@ func qaAnswerActionButton(key string, icon *ui.SVG, label, tooltip string, pg ed
 	}
 
 	ink := style.Palette.TextMuted
-	if !muted {
-		btn.Style(style.Hover(style.Background(style.Palette.Text.Alpha(0.06)), style.TextColor(style.Palette.Text)))
+	if disabled {
+		btn.Disabled(true).Style(ui.LiveOpacity(0.5))
 	} else {
-		btn.Style(ui.LiveOpacity(0.55))
+		btn.Focusable().Style(style.Cursor(style.CursorPointer), style.Hover(style.Background(style.Palette.Text.Alpha(0.06)), style.TextColor(style.Palette.Text)))
+		if onClick != nil {
+			btn.OnClick(onClick)
+		}
 	}
 	btn.Children(func() {
 		ui.Icon(icon).Style(style.FontSize(11.5), style.TextColor(ink), style.NoShrink(true))

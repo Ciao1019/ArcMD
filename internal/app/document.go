@@ -111,6 +111,9 @@ type document struct {
 	sourceSelStart             int
 	sourceSelEnd               int
 	sourceCaretMoved           bool
+	sourceLiveTA               bool
+	sourceInsertPending        bool
+	sourceInsertText           string
 	sourceCaretLineVer         uint64
 	sourceCaretLinePos         int
 	sourceCaretLine            int

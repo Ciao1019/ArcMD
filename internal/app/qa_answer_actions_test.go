@@ -1,11 +1,14 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 )
 
@@ -100,5 +103,141 @@ func TestQAAnswerInsertSaveAndCodeInsert(t *testing.T) {
 		if _, found := tt.Find(label); !found {
 			t.Fatalf("expected action button %q in QA answer action bar", label)
 		}
+	}
+}
+
+func TestQAAnswerCleaningPreservesCodeBlocksAndInlineCode(t *testing.T) {
+	raw := "说明正文 [notes/a.md#L5]，保留行内 `[notes/a.md#L5]`。\n\n" +
+		"```python\n" +
+		"# keep comment\n" +
+		"def __init__(self):\n" +
+		"    print(\"[notes/a.md#L5]\")\n" +
+		"```\n"
+
+	cleaned := qaAnswerCleanMarkdown(raw)
+	if !strings.Contains(cleaned, "`[notes/a.md#L5]`") {
+		t.Fatalf("inline code citation literal was stripped: %q", cleaned)
+	}
+	if !strings.Contains(cleaned, `print("[notes/a.md#L5]")`) {
+		t.Fatalf("code block citation literal was stripped: %q", cleaned)
+	}
+	if strings.Contains(cleaned, "说明正文 [notes/a.md#L5]") {
+		t.Fatalf("prose citation was not stripped: %q", cleaned)
+	}
+
+	plain := qaAnswerPlainText(raw)
+	if !strings.Contains(plain, "# keep comment") || !strings.Contains(plain, "def __init__(self):") || !strings.Contains(plain, `print("[notes/a.md#L5]")`) {
+		t.Fatalf("plain text corrupted fenced code content: %q", plain)
+	}
+}
+
+func TestQARegeneratePreservesOriginalAnswerOnFailure(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.qa.sync = true
+	spaceID := a.state.ActiveSpace().ID
+	s := a.qaSession(spaceID)
+
+	origTurn := &qaTurn{question: "什么是泊松分布", answer: "原有完整回答内容", start: 0}
+	s.turns = []*qaTurn{origTurn}
+	s.history = []agent.Message{
+		{Role: agent.User, Text: "什么是泊松分布"},
+		{Role: agent.Assistant, Text: "原有完整回答内容"},
+	}
+
+	// 1. Model not configured -> regenerate must keep original turn intact.
+	a.regenerateQA(spaceID, origTurn)
+	if len(s.turns) != 1 || s.turns[0] != origTurn || s.turns[0].answer != "原有完整回答内容" {
+		t.Fatalf("unconfigured regenerate lost original answer: %+v", s.turns)
+	}
+	if len(s.history) != 2 {
+		t.Fatalf("unconfigured regenerate corrupted history: %+v", s.history)
+	}
+
+	// 2. Provider fails -> regenerate must roll back to original turn & history.
+	a.prefs.AI.Provider = "openai"
+	a.prefs.AI.Model = "gpt-test"
+	a.qa.key = "sk-test"
+	a.qa.keyRead = true
+	a.qa.provider = func(agent.Settings) agent.Provider {
+		return failingQAProvider{err: errors.New("network timeout")}
+	}
+	a.regenerateQA(spaceID, origTurn)
+	if len(s.turns) != 1 || s.turns[0] != origTurn || s.turns[0].answer != "原有完整回答内容" {
+		t.Fatalf("failed regenerate did not roll back original answer: %+v", s.turns)
+	}
+	if len(s.history) != 2 || s.history[1].Text != "原有完整回答内容" {
+		t.Fatalf("failed regenerate did not restore history: %+v", s.history)
+	}
+}
+
+type failingQAProvider struct{ err error }
+
+func (p failingQAProvider) Complete(context.Context, agent.Request, func(agent.Delta)) (agent.Response, error) {
+	return agent.Response{}, p.err
+}
+
+func TestQASourceModeInsertAtSourceCaretPreservesMarkdown(t *testing.T) {
+	a, tt := newTestApp(t)
+	orig := "*keep asterisk bullet*\n\n第二段\n"
+	if err := os.WriteFile(filepath.Join(root(a), "src.md"), []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("src.md")
+	tt.Frame()
+
+	// Switch to Markdown source mode and place caret at end of document.
+	a.doc.source = true
+	a.doc.preview = orig
+	a.doc.sourceInit = true
+	a.doc.sourceSynced = orig
+	a.doc.sourceCaret = len([]rune(orig))
+	a.doc.sourceSelStart, a.doc.sourceSelEnd = a.doc.sourceCaret, a.doc.sourceCaret
+
+	if !a.insertQAAnswerIntoCurrentDoc("新增结论 [src.md#L1]") {
+		t.Fatal("expected source-mode answer insert to succeed")
+	}
+	if !strings.HasPrefix(a.doc.preview, "*keep asterisk bullet*") {
+		t.Fatalf("source-mode insert rewrote original markdown syntax: %q", a.doc.preview)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(a.doc.preview), "新增结论") {
+		t.Fatalf("source-mode insert did not land at source caret: %q", a.doc.preview)
+	}
+
+	// Code insert in source mode also lands at current source caret.
+	if !a.insertQACodeIntoCurrentDoc("go", "x := 1") {
+		t.Fatal("expected source-mode code insert to succeed")
+	}
+	if !strings.Contains(a.doc.preview, "```go\nx := 1\n```") {
+		t.Fatalf("source-mode code fence missing: %q", a.doc.preview)
+	}
+}
+
+func TestQAAnswerActionBarHidesRegenerateOnOlderTurns(t *testing.T) {
+	a, tt := newTestApp(t)
+	spaceID := a.state.ActiveSpace().ID
+	s := a.qaSession(spaceID)
+
+	t1 := &qaTurn{question: "第一问", answer: "第一答"}
+	s.turns = []*qaTurn{t1}
+	a.toggleQA()
+	tt.Frame()
+	tt.Advance(slide)
+	tt.Frame()
+
+	// Append a second completed turn; only the latest turn should have Regenerate.
+	t2 := &qaTurn{question: "第二问", answer: "第二答"}
+	s.turns = []*qaTurn{t1, t2}
+	a.modelChanged()
+	tt.Frame()
+
+	regenCount := 0
+	for _, txt := range tt.Texts() {
+		if txt == "重新生成" {
+			regenCount++
+		}
+	}
+	if regenCount != 1 {
+		t.Fatalf("expected exactly 1 Regenerate button for 2 turns, got %d (texts=%q)", regenCount, tt.Texts())
 	}
 }

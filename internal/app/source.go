@@ -1293,12 +1293,28 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 				return false
 			})
 
+			d.sourceLiveTA = true
+			ui.OnCleanup(func() { d.sourceLiveTA = false })
+
 			ui.Watch(a.watchModel, func(uint64, uint64) {
 				if d.sourceSplit {
 					if d.sourceActiveSide == sourceSidePreview || d.sourceScrollLeader == sourceScrollPreview {
 						scroll.native.Set(false)
 					}
 					a.syncPreviewToCode(d)
+				}
+				if d.sourceInsertPending && !d.ed.ReadOnly {
+					snippet := d.sourceInsertText
+					d.sourceInsertPending = false
+					d.sourceInsertText = ""
+					start, end := ta.TextSelection()
+					ta.ReplaceText(start, end, snippet)
+					d.preview = draft.Peek()
+					d.noteSourceText()
+					caret := start + utf8.RuneCountInString(snippet)
+					ta.SetTextSelection(caret, caret)
+					d.sourceCaret = caret
+					d.sourceSelStart, d.sourceSelEnd = caret, caret
 				}
 				if d.sourceTabOp != 0 && !d.ed.ReadOnly {
 					op := d.sourceTabOp
