@@ -35,7 +35,9 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 			if isQAMermaidLang(b.language) {
 				a.qaMermaidCard(turn, b)
 			} else {
-				qaMarkdownCode(b)
+				qaMarkdownCodeWithInsert(b, a.canInsertQAIntoDoc(), func() {
+					a.insertQACodeIntoCurrentDoc(b.language, b.text)
+				})
 			}
 		})
 	case qaHeading:
@@ -349,6 +351,10 @@ func qaCodePreviewLine(text string, maxRunes int) (string, bool) {
 }
 
 func qaMarkdownCode(b *qaBlock) {
+	qaMarkdownCodeWithInsert(b, false, nil)
+}
+
+func qaMarkdownCodeWithInsert(b *qaBlock, canInsert bool, onInsert func()) {
 	c := ui.Current()
 	t := c.Theme()
 	pg := qaCodePage(t)
@@ -448,6 +454,24 @@ func qaMarkdownCode(b *qaBlock) {
 					state.copiedAt = c.Now()
 					refresh()
 				})
+
+				if onInsert != nil {
+					insertTip := i18n.T("插入到当前打开的 Markdown 文档")
+					if !canInsert {
+						insertTip = i18n.T("请先打开一篇 Markdown 文档")
+					}
+					insBtn := ui.Row().Key("insert").Style(style.Radius(6), style.Padding(4, 8), style.Gap(4), style.Align(style.Center), style.Cursor(style.CursorPointer), style.Background(pg.CodeCard.PillFill)).Focusable().Role(ui.RoleButton).Label(i18n.T("插入代码")).Tooltip(insertTip)
+					if canInsert {
+						insBtn.Style(style.Hover(style.Background(pg.CodeCard.PillHover)))
+					} else {
+						insBtn.Style(ui.LiveOpacity(0.65))
+					}
+					insBtn.Children(func() {
+						ui.Icon(iconFilePlus).Style(style.FontSize(12), style.TextColor(pg.CodeCard.HeaderInk))
+						ui.Text(i18n.T("插入")).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(pg.CodeCard.HeaderInk), style.NoWrap(true))
+					})
+					insBtn.OnClick(onInsert)
+				}
 			})
 
 			ui.Box().Key("div").Style(style.Height(1), style.Background(pg.CodeCard.HeaderDivider))

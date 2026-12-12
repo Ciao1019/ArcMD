@@ -323,6 +323,8 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 					})
 				case qaActionsRow:
 					ui.DynamicOn(func() uint64 { a.watchModel(); return r.turn.actionVer }, func(uint64) { a.qaActions(r.turn) })
+				case qaAnswerActionsRow:
+					a.qaAnswerActionBar(spaceID, s, r.turn)
 				case qaSourcesRow:
 					a.qaSources(spaceID, r.turn)
 				case qaStatusRow:

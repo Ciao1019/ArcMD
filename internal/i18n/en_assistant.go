@@ -183,6 +183,20 @@ func init() {
 		"请将当前文档的内容翻译为英文（若原文为英文则翻译为中文），保留原有格式与专业术语。": "Please translate the current document into English (or into Chinese if it is already in English), preserving formatting and terminology.",
 		"请总结当前选中的内容，提炼核心要点与关键结论。":                   "Please summarize the selected text, highlighting key points and conclusions.",
 		"请总结当前文档的核心内容、关键结论与待办事项。":                   "Please summarize the current document's key points, conclusions, and action items.",
+		"AI 回答":            "AI Reply",
+		"纯文本":              "Plain text",
+		"复制完整 Markdown 回答": "Copy full Markdown reply",
+		"复制为纯文本":           "Copy as plain text",
+		"存为文档":             "Save note",
+		"将回答保存为新的 Markdown 文档": "Save reply as a new Markdown note",
+		"请在普通空间中另存为新文档。":       "Please save as a new note in a regular space.",
+		"保存新文档失败：%v":           "Failed to save new note: %v",
+		"已存为新文档：%s":            "Saved as new note: %s",
+		"重新生成":                 "Regenerate",
+		"重新生成本轮回答":             "Regenerate this reply",
+		"插入":                   "Insert",
+		"插入正文":                 "Insert into note",
+		"插入代码":                 "Insert code",
 	}
 	for k, v := range assistantStrings {
 		if _, exists := en[k]; !exists {
