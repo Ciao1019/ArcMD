@@ -193,6 +193,7 @@ func (a *App) settingsAI(pal settingsLook) {
 	})
 
 	settingsCallout(pal, "ai-privacy", iconLock, i18n.T("提问时，问题和模型读到的文档片段会发送给上面的服务；服务地址须为 https（本机服务除外）。ArcMD 不会把文档发到别处。"))
+	a.settingsQuickPrompts(pal)
 	a.settingsLocalAgents(pal, sep, row)
 	a.settingsWebClipper(pal, sep, row)
 }
