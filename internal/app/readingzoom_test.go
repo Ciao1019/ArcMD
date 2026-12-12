@@ -169,4 +169,74 @@ func TestWhiteboardRemembersViewportZoomAcrossSwitchAndRestart(t *testing.T) {
 	if !custom || math.Abs(float64(zoom-1.6)) > 0.005 || math.Abs(float64(panX-120)) > 1 || math.Abs(float64(panY+45)) > 1 {
 		t.Fatalf("restored whiteboard viewport = (%v, %v, %v, custom=%v); want (120, -45, 1.6, true)", panX, panY, zoom, custom)
 	}
+
+	// Out-of-range zoom values clamp to the interactive upper bound (4.0).
+	reloaded.doc.board.RestoreViewport(10, 20, 7.5)
+	_, _, clampedZ, _ := reloaded.doc.board.Viewport()
+	if math.Abs(float64(clampedZ-4.0)) > 0.005 {
+		t.Fatalf("expected whiteboard zoom 7.5 to clamp to 4.0, got %v", clampedZ)
+	}
+}
+
+func TestMarkdownExplicit100PercentZoomReloadAndSplitIsolation(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := vault.Write(root(a), "DocA.md", "# A\n\nBody A\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(root(a), "DocB.md", "# B\n\nBody B\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+
+	// 1. A=150%, B explicitly reset to 100%, return to A (150%), then back to B (must stay 100%).
+	a.open("DocA.md")
+	tt.Frame()
+	a.setPageZoom(1.5)
+
+	a.open("DocB.md")
+	tt.Frame()
+	a.resetPageZoom()
+
+	a.open("DocA.md")
+	tt.Frame()
+	if math.Abs(float64(a.pageZoom()-1.5)) > 0.005 {
+		t.Fatalf("DocA zoom = %v; want 1.5", a.pageZoom())
+	}
+
+	// Reload DocA and verify per-document zoom survives reload + switch + restart.
+	a.reload()
+	tt.Frame()
+	if math.Abs(float64(a.pageZoom()-1.5)) > 0.005 {
+		t.Fatalf("DocA zoom after reload = %v; want 1.5", a.pageZoom())
+	}
+
+	a.open("DocB.md")
+	tt.Frame()
+	if math.Abs(float64(a.pageZoom()-1.0)) > 0.005 {
+		t.Fatalf("DocB explicitly reset to 100%% was polluted to %v", a.pageZoom())
+	}
+
+	// Split panes evaluate each document's own zoom independently.
+	docA := a.openDoc(a.state.ActiveSpace(), "DocA.md", "# A\n\nBody A\n", false)
+	a.restoreReadingPosition(docA)
+	docB := a.openDoc(a.state.ActiveSpace(), "DocB.md", "# B\n\nBody B\n", false)
+	a.restoreReadingPosition(docB)
+	if math.Abs(float64(a.pageZoomFor(docA)-1.5)) > 0.005 || math.Abs(float64(a.pageZoomFor(docB)-1.0)) > 0.005 {
+		t.Fatalf("split docs zoom = (A:%v, B:%v); want (1.5, 1.0)", a.pageZoomFor(docA), a.pageZoomFor(docB))
+	}
+
+	// Restart persistence verifies both 150% and explicit 100% survive reload.
+	a.flushReadingPositions()
+	reloaded, err := New(a.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded.open("DocA.md")
+	if math.Abs(float64(reloaded.pageZoom()-1.5)) > 0.005 {
+		t.Fatalf("reloaded DocA zoom = %v; want 1.5", reloaded.pageZoom())
+	}
+	reloaded.open("DocB.md")
+	if math.Abs(float64(reloaded.pageZoom()-1.0)) > 0.005 {
+		t.Fatalf("reloaded DocB zoom = %v; want 1.0", reloaded.pageZoom())
+	}
 }

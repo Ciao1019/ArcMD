@@ -92,7 +92,8 @@ type document struct {
 	baselineRuns               map[string][16]byte
 	baselineOrigRuns           map[string][]model.Run
 	loadErr                    error
-	rememberedZoom             float32
+	hasDocZoom                 bool
+	docZoom                    float32
 	preview                    string
 	previewScroll              sourceScrollPosition
 	previewCaret               int

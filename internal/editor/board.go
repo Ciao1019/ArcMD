@@ -338,24 +338,21 @@ func (b *Board) Viewport() (panX, panY, zoom float32, custom bool) {
 		return 0, 0, 1.0, false
 	}
 	z := b.Zoom
-	if z < 0.1 || z > 8.0 {
+	if z <= 0 {
 		z = 1.0
 	}
-	return b.PanX, b.PanY, z, b.userViewport
+	return b.PanX, b.PanY, clampZoom(z), b.userViewport
 }
 
 // RestoreViewport restores a persisted pan offset and zoom level, preventing
 // the initial layout pass from overwriting it with automatic fit-to-content.
 func (b *Board) RestoreViewport(panX, panY, zoom float32) {
-	if b == nil {
-		return
-	}
-	if zoom < 0.1 || zoom > 8.0 {
+	if b == nil || zoom <= 0 {
 		return
 	}
 	b.PanX = panX
 	b.PanY = panY
-	b.Zoom = zoom
+	b.Zoom = clampZoom(zoom)
 	b.fitted = true
 	b.userViewport = true
 	b.pendingFit = false

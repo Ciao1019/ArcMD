@@ -29,6 +29,7 @@ type readingPosition struct {
 	Page          int     `json:"page,omitempty"`
 	PageFrac      float32 `json:"pageFrac,omitempty"`
 	MDZPage       string  `json:"mdzPage,omitempty"`
+	HasZoom       bool    `json:"hasZoom,omitempty"`
 	Zoom          float32 `json:"zoom,omitempty"`
 	FitMode       uint8   `json:"fitMode,omitempty"`
 	PanX          float32 `json:"panX,omitempty"`
@@ -52,6 +53,7 @@ func sameReadingPosition(a, b readingPosition) bool {
 		a.Chapter == b.Chapter &&
 		a.Page == b.Page &&
 		a.MDZPage == b.MDZPage &&
+		a.HasZoom == b.HasZoom &&
 		a.FitMode == b.FitMode &&
 		math.Abs(float64(a.ScrollY-b.ScrollY)) < 0.5 &&
 		math.Abs(float64(a.SourceScrollY-b.SourceScrollY)) < 0.5 &&
@@ -59,17 +61,6 @@ func sameReadingPosition(a, b readingPosition) bool {
 		math.Abs(float64(a.Zoom-b.Zoom)) < 0.002 &&
 		math.Abs(float64(a.PanX-b.PanX)) < 0.5 &&
 		math.Abs(float64(a.PanY-b.PanY)) < 0.5
-}
-
-func normalizedRememberedDocZoom(z float32) float32 {
-	if z <= 0 {
-		return 0
-	}
-	norm := prefs.NormalizePageZoom(z)
-	if math.Abs(float64(norm-prefs.DefaultPageZoom)) < 0.002 {
-		return 0
-	}
-	return norm
 }
 
 func captureReadingPosition(d *document) (pos readingPosition, isDefault bool, ok bool) {
@@ -81,14 +72,18 @@ func captureReadingPosition(d *document) (pos readingPosition, isDefault bool, o
 		if !custom {
 			return readingPosition{Kind: "board"}, true, true
 		}
-		pos = readingPosition{Kind: "board", Zoom: zoom, PanX: panX, PanY: panY}
+		pos = readingPosition{Kind: "board", HasZoom: true, Zoom: zoom, PanX: panX, PanY: panY}
 		return pos, false, true
 	}
-	docZoom := normalizedRememberedDocZoom(d.rememberedZoom)
+	hasZoom := d.hasDocZoom
+	var docZoom float32
+	if hasZoom {
+		docZoom = prefs.NormalizePageZoom(d.docZoom)
+	}
 	if d.isBook() {
 		ch, y := d.book.Position()
-		pos = readingPosition{Kind: "book", Chapter: ch, ScrollY: y, Zoom: docZoom}
-		isDefault = ch == 0 && y < 1 && docZoom == 0
+		pos = readingPosition{Kind: "book", Chapter: ch, ScrollY: y, HasZoom: hasZoom, Zoom: docZoom}
+		isDefault = ch == 0 && y < 1 && !hasZoom
 		return pos, isDefault, true
 	}
 	if d.isPDF() {
@@ -107,17 +102,17 @@ func captureReadingPosition(d *document) (pos readingPosition, isDefault bool, o
 		if ed := d.mdz.editors[cur]; ed != nil {
 			y = max(0, ed.Scroll.Y())
 		}
-		pos = readingPosition{Kind: "mdz", MDZPage: cur, ScrollY: y, Zoom: docZoom}
-		isDefault = (cur == "" || cur == d.mdz.archive.EntryPoint()) && y < 1 && docZoom == 0
+		pos = readingPosition{Kind: "mdz", MDZPage: cur, ScrollY: y, HasZoom: hasZoom, Zoom: docZoom}
+		isDefault = (cur == "" || cur == d.mdz.archive.EntryPoint()) && y < 1 && !hasZoom
 		return pos, isDefault, true
 	}
-	pos = readingPosition{Kind: "doc", Zoom: docZoom}
+	pos = readingPosition{Kind: "doc", HasZoom: hasZoom, Zoom: docZoom}
 	if d.source {
 		pos.SourceScrollY = max(0, d.previewScroll.Y())
 	} else if d.ed != nil {
 		pos.ScrollY = max(0, d.ed.Scroll.Y())
 	}
-	isDefault = pos.ScrollY < 1 && pos.SourceScrollY < 1 && docZoom == 0
+	isDefault = pos.ScrollY < 1 && pos.SourceScrollY < 1 && !hasZoom
 	return pos, isDefault, true
 }
 
@@ -140,7 +135,7 @@ func (a *App) rememberReadingPositionNoSave(d *document) {
 		} else {
 			pos.SourceScrollY = old.SourceScrollY
 		}
-		isDefault = pos.ScrollY < 1 && pos.SourceScrollY < 1 && pos.Zoom == 0
+		isDefault = pos.ScrollY < 1 && pos.SourceScrollY < 1 && !pos.HasZoom
 	}
 	if isDefault {
 		if exists {
@@ -183,7 +178,7 @@ func (a *App) restoreReadingPosition(d *document) {
 	if d.isBook() {
 		if pos.Kind == "book" {
 			d.book.RestorePosition(pos.Chapter, pos.ScrollY)
-			a.restoreDocPageZoom(d, pos.Zoom)
+			restoreDocZoomField(d, pos)
 		}
 		return
 	}
@@ -208,7 +203,7 @@ func (a *App) restoreReadingPosition(d *document) {
 					ed.Scroll.SetY(pos.ScrollY)
 				}
 			}
-			a.restoreDocPageZoom(d, pos.Zoom)
+			restoreDocZoomField(d, pos)
 		}
 		return
 	}
@@ -220,34 +215,33 @@ func (a *App) restoreReadingPosition(d *document) {
 		} else if pos.ScrollY > 0 && d.ed != nil {
 			d.ed.Scroll.SetY(pos.ScrollY)
 		}
-		a.restoreDocPageZoom(d, pos.Zoom)
+		restoreDocZoomField(d, pos)
 	}
 }
 
-func (a *App) restoreDocPageZoom(d *document, zoom float32) {
-	if a == nil || d == nil {
+func restoreDocZoomField(d *document, pos readingPosition) {
+	if d == nil {
 		return
 	}
-	norm := normalizedRememberedDocZoom(zoom)
-	if norm == 0 {
-		return
-	}
-	d.rememberedZoom = norm
-	a.applyRememberedPageZoom(norm)
-}
-
-func (a *App) syncActiveDocRememberedZoom(d *document) {
-	if a == nil || d == nil || d.isPDF() || d.isWhiteboard() || d.isDatabase() {
-		return
-	}
-	if d.rememberedZoom > 0 {
-		a.applyRememberedPageZoom(d.rememberedZoom)
-		return
-	}
-	if d.space != nil && d.rel != "" {
-		if pos, ok := a.readingPos[place{d.space.ID, d.rel}]; ok && pos.Zoom > 0 {
-			a.restoreDocPageZoom(d, pos.Zoom)
+	if pos.HasZoom || pos.Zoom > 0 {
+		z := pos.Zoom
+		if z <= 0 {
+			z = prefs.DefaultPageZoom
 		}
+		d.hasDocZoom = true
+		d.docZoom = prefs.NormalizePageZoom(z)
+	}
+}
+
+// preserveDocumentViewState carries per-document zoom and viewport state across
+// document reloads and external disk refreshes.
+func preserveDocumentViewState(from, to *document) {
+	if from == nil || to == nil {
+		return
+	}
+	if from.hasDocZoom && !to.hasDocZoom {
+		to.hasDocZoom = true
+		to.docZoom = from.docZoom
 	}
 }
 
@@ -305,6 +299,9 @@ func (a *App) loadReadingPositions() {
 	for _, ent := range data.Entries {
 		if ent.Space == "" || ent.Path == "" || ent.Kind == "" {
 			continue
+		}
+		if (ent.Kind == "doc" || ent.Kind == "book" || ent.Kind == "mdz") && ent.Zoom > 0 {
+			ent.HasZoom = true
 		}
 		a.readingPos[place{ent.Space, ent.Path}] = ent.readingPosition
 	}

@@ -1420,13 +1420,10 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 			resident = replacement
 		}
 		a.doc = resident
-		a.syncActiveDocRememberedZoom(a.doc)
 	} else if kept := a.keptDoc(sp, rel, text); kept != nil {
 		a.doc = kept // a pinned document kept open, as it was left
-		a.syncActiveDocRememberedZoom(a.doc)
 	} else if cached != nil && cached.rel == rel && cached.diskText == text {
 		a.doc = cached
-		a.syncActiveDocRememberedZoom(a.doc)
 	} else {
 		preferSource := cached != nil && cached.rel == rel && cached.source
 		a.doc = a.openDoc(sp, rel, text, preferSource)
