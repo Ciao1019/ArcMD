@@ -1294,7 +1294,12 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 			})
 
 			d.sourceLiveTA = true
-			ui.OnCleanup(func() { d.sourceLiveTA = false })
+			ui.OnCleanup(func() {
+				d.sourceLiveTA = false
+				if !d.source {
+					d.sourceInsertions = nil
+				}
+			})
 
 			ui.Watch(a.watchModel, func(uint64, uint64) {
 				if d.sourceSplit {
@@ -1326,12 +1331,16 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 
 				insertions := d.sourceInsertions
 				d.sourceInsertions = nil
+				applied := false
 				for _, snippet := range insertions {
 					if d.ed.ReadOnly {
 						break
 					}
 					start, end := ta.TextSelection()
-					ins := qaFormatSourceInsertion(d.preview, start, end, snippet)
+					if start > end {
+						start, end = end, start
+					}
+					ins := qaFormatSourceInsertion(draft.Peek(), start, end, snippet)
 					ta.ReplaceText(start, end, ins)
 					d.preview = draft.Peek()
 					d.noteSourceText()
@@ -1340,7 +1349,10 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 					d.sourceCaret = caret
 					d.sourceSelStart, d.sourceSelEnd = caret, caret
 					d.previewCaretPending = false
-					a.notify(i18n.T("已插入到当前文档"))
+					applied = true
+				}
+				if applied {
+					a.notify("已插入到当前文档")
 				}
 
 				f := &d.sourceFind

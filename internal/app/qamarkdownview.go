@@ -457,15 +457,20 @@ func (a *App) qaMarkdownCodeWithInsert(b *qaBlock, canInsert func() bool, onInse
 				})
 
 				if onInsert != nil && canInsert != nil {
-					ui.DynamicOn(func() bool {
+					ui.DynamicOn(func() string {
 						if a != nil {
 							a.watchModel()
+							return a.qaInsertDisabledReason()
 						}
-						return canInsert()
-					}, func(allowed bool) {
+						if canInsert() {
+							return ""
+						}
+						return i18n.T("请先打开一篇 Markdown 文档")
+					}, func(disabledReason string) {
+						allowed := disabledReason == ""
 						insertTip := i18n.T("插入到当前打开的 Markdown 文档")
 						if !allowed {
-							insertTip = i18n.T("请先打开一篇 Markdown 文档")
+							insertTip = disabledReason
 						}
 						insBtn := ui.Row().Key("insert").Style(style.Radius(6), style.Padding(4, 8), style.Gap(4), style.Align(style.Center), style.Background(pg.CodeCard.PillFill)).Role(ui.RoleButton).Label(i18n.T("插入代码")).Tooltip(insertTip)
 						if allowed {

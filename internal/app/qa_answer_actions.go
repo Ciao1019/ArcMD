@@ -24,6 +24,7 @@ var (
 	qaPlainRuleRe    = regexp.MustCompile(`(?m)^[ \t]{0,3}(?:---+|\*\*\*+|___+)[ \t]*$`)
 	qaPlainBoldRe    = regexp.MustCompile(`\*\*([^*]+)\*\*|__([^_]+)__`)
 	qaPlainStrikeRe  = regexp.MustCompile(`~~([^~]+)~~`)
+	qaPlainBreakRe   = regexp.MustCompile(`(?i)<br\s*/?>`)
 	qaPlainMultiNLRe = regexp.MustCompile(`\n{3,}`)
 )
 
@@ -119,21 +120,19 @@ func findMatchingBackticks(s string, exactLen int) int {
 	return -1
 }
 
-// stripCitationsOutsideInlineCode removes [path#L12] citations from prose while
-// leaving inline `code` spans untouched.
-func stripCitationsOutsideInlineCode(prose string) string {
-	var out strings.Builder
-	out.Grow(len(prose))
+// walkQAInlineCode scans CommonMark inline code spans in prose, invoking
+// onProse for regular text and onCode with the raw span and decoded content.
+func walkQAInlineCode(prose string, onProse func(string), onCode func(raw, inner string)) {
 	pos := 0
 	for pos < len(prose) {
 		tick := strings.IndexByte(prose[pos:], '`')
 		if tick < 0 {
-			out.WriteString(stripCitationsRaw(prose[pos:]))
+			onProse(prose[pos:])
 			break
 		}
 		absTick := pos + tick
 		if absTick > pos {
-			out.WriteString(stripCitationsRaw(prose[pos:absTick]))
+			onProse(prose[pos:absTick])
 		}
 		endTick := absTick
 		for endTick < len(prose) && prose[endTick] == '`' {
@@ -142,14 +141,30 @@ func stripCitationsOutsideInlineCode(prose string) string {
 		delimLen := endTick - absTick
 		closeRel := findMatchingBackticks(prose[endTick:], delimLen)
 		if closeRel < 0 {
-			out.WriteString(stripCitationsRaw(prose[absTick:endTick]))
+			onProse(prose[absTick:endTick])
 			pos = endTick
 			continue
 		}
 		spanEnd := endTick + closeRel + delimLen
-		out.WriteString(prose[absTick:spanEnd])
+		inner := prose[endTick : endTick+closeRel]
+		if len(inner) >= 2 && inner[0] == ' ' && inner[len(inner)-1] == ' ' && strings.TrimSpace(inner) != "" {
+			inner = inner[1 : len(inner)-1]
+		}
+		onCode(prose[absTick:spanEnd], inner)
 		pos = spanEnd
 	}
+}
+
+// stripCitationsOutsideInlineCode removes [path#L12] citations from prose while
+// leaving inline `code` spans untouched.
+func stripCitationsOutsideInlineCode(prose string) string {
+	var out strings.Builder
+	out.Grow(len(prose))
+	walkQAInlineCode(prose, func(seg string) {
+		out.WriteString(stripCitationsRaw(seg))
+	}, func(raw, _ string) {
+		out.WriteString(raw)
+	})
 	return out.String()
 }
 
@@ -218,44 +233,18 @@ func qaPlainTextSegment(s string) string {
 	})
 	s = qaPlainBoldRe.ReplaceAllString(s, "$1$2")
 	s = qaPlainStrikeRe.ReplaceAllString(s, "$1")
-	s = strings.ReplaceAll(s, "<br/>", "\n")
-	s = strings.ReplaceAll(s, "<br />", "\n")
-	s = strings.ReplaceAll(s, "<br>", "\n")
+	s = qaPlainBreakRe.ReplaceAllString(s, "\n")
 	return s
 }
 
 func qaPlainProse(prose string) string {
 	var out strings.Builder
 	out.Grow(len(prose))
-	pos := 0
-	for pos < len(prose) {
-		tick := strings.IndexByte(prose[pos:], '`')
-		if tick < 0 {
-			out.WriteString(qaPlainTextSegment(prose[pos:]))
-			break
-		}
-		absTick := pos + tick
-		if absTick > pos {
-			out.WriteString(qaPlainTextSegment(prose[pos:absTick]))
-		}
-		endTick := absTick
-		for endTick < len(prose) && prose[endTick] == '`' {
-			endTick++
-		}
-		delimLen := endTick - absTick
-		closeRel := findMatchingBackticks(prose[endTick:], delimLen)
-		if closeRel < 0 {
-			out.WriteString(prose[absTick:endTick])
-			pos = endTick
-			continue
-		}
-		codeInner := prose[endTick : endTick+closeRel]
-		if len(codeInner) >= 2 && codeInner[0] == ' ' && codeInner[len(codeInner)-1] == ' ' && strings.TrimSpace(codeInner) != "" {
-			codeInner = codeInner[1 : len(codeInner)-1]
-		}
-		out.WriteString(codeInner)
-		pos = endTick + closeRel + delimLen
-	}
+	walkQAInlineCode(prose, func(seg string) {
+		out.WriteString(qaPlainTextSegment(seg))
+	}, func(_, inner string) {
+		out.WriteString(inner)
+	})
 	return qaPlainMultiNLRe.ReplaceAllString(out.String(), "\n\n")
 }
 
@@ -265,13 +254,14 @@ func stripFenceDelimiters(codeBlock string) string {
 		return ""
 	}
 	start := 0
-	if _, _, ok := qaAnswerFenceOpen(strings.TrimSpace(strings.TrimLeft(lines[0], " \t>"))); ok {
+	fenceCh, fenceLen, hasOpen := qaAnswerFenceOpen(strings.TrimSpace(strings.TrimLeft(lines[0], " \t>")))
+	if hasOpen {
 		start = 1
 	}
 	end := len(lines)
-	if end > start {
+	if hasOpen && end > start {
 		last := strings.TrimSpace(strings.TrimLeft(lines[end-1], " \t>"))
-		if len(last) >= 3 && (last[0] == '`' || last[0] == '~') && strings.Trim(last, string(last[0])) == "" {
+		if qaAnswerFenceClose(last, fenceCh, fenceLen) {
 			end--
 		}
 	}
@@ -299,11 +289,17 @@ func qaAnswerPlainText(answer string) string {
 
 func qaAnswerSuggestedTitle(turn *qaTurn) string {
 	if turn != nil {
-		for _, line := range strings.Split(strings.ReplaceAll(turn.answer, "\r\n", "\n"), "\n") {
-			t := strings.TrimSpace(line)
-			if strings.HasPrefix(t, "#") {
-				title := strings.TrimSpace(strings.TrimLeft(t, "#"))
-				title = sanitizeQAFilename(title)
+		norm := strings.ReplaceAll(strings.ReplaceAll(turn.answer, "\r\n", "\n"), "\r", "\n")
+		for _, seg := range splitQAMarkdownFences(norm) {
+			if seg.codeBlock {
+				continue
+			}
+			for _, line := range strings.Split(seg.text, "\n") {
+				if !qaPlainHeadingRe.MatchString(line) {
+					continue
+				}
+				rawHeading := qaPlainHeadingRe.ReplaceAllString(line, "")
+				title := sanitizeQAFilename(qaPlainProse(rawHeading))
 				if title != "" {
 					return title
 				}
@@ -336,6 +332,17 @@ func sanitizeQAFilename(s string) string {
 
 func (a *App) canInsertQAIntoDoc() bool {
 	return a.canInsertMermaidIntoDoc()
+}
+
+func (a *App) qaInsertDisabledReason() string {
+	d := a.currentMarkdownDoc()
+	if d == nil {
+		return i18n.T("请先打开一篇 Markdown 文档")
+	}
+	if d.ed.ReadOnly {
+		return i18n.T("当前文档处于只读模式")
+	}
+	return ""
 }
 
 func (a *App) canSaveQAAsDoc(spaceID string) bool {
@@ -429,11 +436,11 @@ func (a *App) insertQAAnswerIntoCurrentDoc(answer string) bool {
 	}
 	d := a.currentMarkdownDoc()
 	if d == nil {
-		a.notify(i18n.T("请先打开一篇 Markdown 文档"))
+		a.notify("请先打开一篇 Markdown 文档")
 		return false
 	}
 	if d.ed.ReadOnly {
-		a.notify(i18n.T("当前文档处于只读模式"))
+		a.notify("当前文档处于只读模式")
 		return false
 	}
 	cleaned := qaAnswerCleanMarkdown(answer)
@@ -443,13 +450,13 @@ func (a *App) insertQAAnswerIntoCurrentDoc(answer string) bool {
 	if d.source {
 		ok, queued := a.insertSnippetIntoSource(d, cleaned)
 		if ok && !queued {
-			a.notify(i18n.T("已插入到当前文档"))
+			a.notify("已插入到当前文档")
 		}
 		return ok
 	}
 	d.ed.UnmarkText()
 	d.ed.InsertMarkdownBlocks(cleaned)
-	a.notify(i18n.T("已插入到当前文档"))
+	a.notify("已插入到当前文档")
 	return true
 }
 
@@ -462,11 +469,11 @@ func (a *App) insertQACodeIntoCurrentDoc(lang, codeSrc string) bool {
 	}
 	d := a.currentMarkdownDoc()
 	if d == nil {
-		a.notify(i18n.T("请先打开一篇 Markdown 文档"))
+		a.notify("请先打开一篇 Markdown 文档")
 		return false
 	}
 	if d.ed.ReadOnly {
-		a.notify(i18n.T("当前文档处于只读模式"))
+		a.notify("当前文档处于只读模式")
 		return false
 	}
 	code := strings.TrimRight(strings.ReplaceAll(strings.ReplaceAll(codeSrc, "\r\n", "\n"), "\r", "\n"), "\n")
@@ -477,7 +484,7 @@ func (a *App) insertQACodeIntoCurrentDoc(lang, codeSrc string) bool {
 		fenced := qaCodeFenceForSnippet(lang, code)
 		ok, queued := a.insertSnippetIntoSource(d, fenced)
 		if ok && !queued {
-			a.notify(i18n.T("已插入到当前文档"))
+			a.notify("已插入到当前文档")
 		}
 		return ok
 	}
@@ -501,7 +508,7 @@ func (a *App) insertQACodeIntoCurrentDoc(lang, codeSrc string) bool {
 	}
 
 	d.ed.RevealBlock(block.ID)
-	a.notify(i18n.T("已插入到当前文档"))
+	a.notify("已插入到当前文档")
 	return true
 }
 
@@ -519,7 +526,7 @@ func (a *App) saveQAAnswerAsNewDoc(spaceID string, turn *qaTurn) (string, bool) 
 		return "", false
 	}
 	if sp.IsExternal() {
-		a.notify(i18n.T("请在普通空间中另存为新文档。"))
+		a.notify("请在普通空间中另存为新文档。")
 		return "", false
 	}
 	cleaned := qaAnswerCleanMarkdown(turn.answer)
@@ -538,7 +545,7 @@ func (a *App) saveQAAnswerAsNewDoc(spaceID string, turn *qaTurn) (string, bool) 
 	title := qaAnswerSuggestedTitle(turn)
 	rel, err := vault.CreateFile(sp.Root, dir, title, ".md", cleaned+"\n")
 	if err != nil {
-		a.notify(i18n.T("保存新文档失败：%v"), err)
+		a.notify("保存新文档失败：%v", err)
 		return "", false
 	}
 	a.clearPicks("")
@@ -549,7 +556,7 @@ func (a *App) saveQAAnswerAsNewDoc(spaceID string, turn *qaTurn) (string, bool) 
 		a.openAnywhere(sp.ID, rel)
 	}
 	a.refreshSearch()
-	a.notify(i18n.T("已存为新文档：%s"), vault.Title(rel))
+	a.notify("已存为新文档：%s", vault.Title(rel))
 	return rel, true
 }
 
@@ -564,29 +571,31 @@ func (a *App) qaAnswerActionBar(spaceID string, s *qaSession, turn *qaTurn) {
 	refresh := func() { changed.Set(changed.Peek() + 1) }
 
 	type barState struct {
-		tick      int
-		model     uint64
-		running   bool
-		isLast    bool
-		hasAnswer bool
-		canInsert bool
-		canSave   bool
+		tick         int
+		running      bool
+		isLast       bool
+		hasAnswer    bool
+		insertReason string
+		canSave      bool
 	}
 
 	ui.DynamicOn(func() barState {
-		m := a.watchModel()
+		a.watchModel()
 		running := s != nil && s.running()
 		isLast := s != nil && len(s.turns) > 0 && s.turns[len(s.turns)-1] == turn
 		return barState{
-			tick:      changed.Get(),
-			model:     m,
-			running:   running,
-			isLast:    isLast,
-			hasAnswer: strings.TrimSpace(turn.answer) != "",
-			canInsert: a.canInsertQAIntoDoc(),
-			canSave:   a.canSaveQAAsDoc(spaceID),
+			tick:         changed.Get(),
+			running:      running,
+			isLast:       isLast,
+			hasAnswer:    strings.TrimSpace(turn.answer) != "",
+			insertReason: a.qaInsertDisabledReason(),
+			canSave:      a.canSaveQAAsDoc(spaceID),
 		}
 	}, func(v barState) {
+		showRegenerate := v.isLast && !v.running
+		if !v.hasAnswer && !showRegenerate {
+			return
+		}
 		const copyFeedbackDur = 1500 * time.Millisecond
 		now := c.Now()
 		waitMD := turn.copiedMDAt.Add(copyFeedbackDur).Sub(now)
@@ -627,11 +636,12 @@ func (a *App) qaAnswerActionBar(spaceID string, s *qaSession, turn *qaTurn) {
 					refresh()
 				})
 
+				canInsert := v.insertReason == ""
 				insertTip := i18n.T("插入到当前打开的 Markdown 文档")
-				if !v.canInsert {
-					insertTip = i18n.T("请先打开一篇 Markdown 文档")
+				if !canInsert {
+					insertTip = v.insertReason
 				}
-				qaAnswerActionButton("insert-doc", iconFilePlus, i18n.T("插入正文"), insertTip, pg, false, !v.canInsert, func() {
+				qaAnswerActionButton("insert-doc", iconFilePlus, i18n.T("插入正文"), insertTip, pg, false, !canInsert, func() {
 					a.insertQAAnswerIntoCurrentDoc(turn.answer)
 				})
 
@@ -644,7 +654,7 @@ func (a *App) qaAnswerActionBar(spaceID string, s *qaSession, turn *qaTurn) {
 				})
 			}
 
-			if v.isLast && !v.running {
+			if showRegenerate {
 				qaAnswerActionButton("retry-turn", iconRefresh, i18n.T("重新生成"), i18n.T("重新生成本轮回答"), pg, false, false, func() {
 					a.regenerateQA(spaceID, turn)
 				})

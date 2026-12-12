@@ -83,6 +83,9 @@ func TestQAAnswerInsertSaveAndCodeInsert(t *testing.T) {
 	if !ok || rel == "" {
 		t.Fatal("expected saving answer as new doc to succeed")
 	}
+	if strings.Contains(rel, "draft.md") || strings.Contains(rel, "[") {
+		t.Fatalf("saved note filename leaked citation tag: %q", rel)
+	}
 	data, err := os.ReadFile(filepath.Join(root(a), filepath.FromSlash(rel)))
 	if err != nil {
 		t.Fatalf("reading saved note: %v", err)
@@ -356,5 +359,52 @@ func TestQARegenerateSnapshotAndMutatingActionPreservation(t *testing.T) {
 	a.regenerateQA(spaceID, actTurn)
 	if len(s.turns) != 2 || s.turns[0] != actTurn || len(s.turns[0].actions) != 1 {
 		t.Fatalf("regenerating mutating turn must preserve original turn and action cards: %+v", s.turns)
+	}
+}
+
+func TestQAAnswerSuggestedTitleReadOnlyReasonAndEmptyOlderErrorRow(t *testing.T) {
+	// 1. Suggested title skips code block comments, non-ATX hashes, and strips citations/markup.
+	codeFirst := &qaTurn{
+		question: "怎么安装依赖",
+		answer:   "```python\n# not a heading\npip install x\n```\n\n#tag 不是标题\n\n## **安装步骤** [notes/setup.md#L2]",
+	}
+	if got := qaAnswerSuggestedTitle(codeFirst); got != "安装步骤" {
+		t.Fatalf("qaAnswerSuggestedTitle = %q, want %q", got, "安装步骤")
+	}
+	codeOnly := &qaTurn{
+		question: "脚本怎么写",
+		answer:   "```sh\n# shell comment\necho hi\n```",
+	}
+	if got := qaAnswerSuggestedTitle(codeOnly); got != "脚本怎么写" {
+		t.Fatalf("code-only title fell into comment: %q", got)
+	}
+
+	// 2. Unclosed 4-backtick fence keeps inner 3-backtick line intact in plain text.
+	nestedFence := "````md\n```go\nfmt.Println(1)\n```"
+	if got := qaAnswerPlainText(nestedFence); !strings.HasSuffix(got, "```") {
+		t.Fatalf("unclosed 4-backtick fence stripped inner triple-backtick line: %q", got)
+	}
+
+	// 3. Read-only doc reports the specific read-only reason.
+	a, _ := newTestApp(t)
+	if err := os.WriteFile(filepath.Join(root(a), "ro.md"), []byte("# RO\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("ro.md")
+	a.doc.ed.ReadOnly = true
+	if got := a.qaInsertDisabledReason(); got == "" || !strings.Contains(got, "只读") {
+		t.Fatalf("expected read-only disabled reason, got %q", got)
+	}
+
+	// 4. Older empty failed turn must not emit an empty qaAnswerActionsRow.
+	s := a.qaSession(a.state.ActiveSpace().ID)
+	t1 := &qaTurn{question: "Q1", err: errors.New("timeout")}
+	t2 := &qaTurn{question: "Q2", answer: "回答二"}
+	s.turns = []*qaTurn{t1, t2}
+	for _, r := range s.visibleRows() {
+		if r.turn == t1 && r.kind == qaAnswerActionsRow {
+			t.Fatalf("older empty failed turn emitted empty qaAnswerActionsRow: %+v", s.visibleRows())
+		}
 	}
 }

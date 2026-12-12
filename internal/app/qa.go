@@ -661,7 +661,7 @@ func (a *App) askWithRollback(spaceID, question string, prevTurn *qaTurn, prevHi
 		if prevTurn != nil {
 			s.turns[len(s.turns)-1] = prevTurn
 			s.history = prevHistory
-			a.notify("%s", i18n.T("空间已不存在"))
+			a.notify("空间已不存在")
 			return
 		}
 		turn.running, turn.err = false, errors.New(i18n.T("空间已不存在"))
@@ -816,6 +816,9 @@ func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error
 			s.turns[n-1] = prevTurn
 			s.history = prevHist
 		}
+		if s.preview.turn == t || s.preview.pendingTurn == t || (s.preview.observed != nil && s.preview.observed.turn == t) {
+			s.preview = qaPreviewState{}
+		}
 		if err != nil && !errors.Is(err, context.Canceled) {
 			a.notify("%s", qaErrorText(err))
 			a.petOnAIError()
@@ -898,7 +901,7 @@ func (a *App) regenerateQA(spaceID string, t *qaTurn) {
 		return
 	}
 	if a.qaSpace(spaceID) == nil {
-		a.notify("%s", i18n.T("空间已不存在"))
+		a.notify("空间已不存在")
 		return
 	}
 	// Preserve turns that already executed mutating tool actions so their

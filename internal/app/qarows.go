@@ -179,7 +179,7 @@ func (s *qaSession) visibleRowsWith(fs func() *spacefs.FS) []qaRow {
 		}
 		return cachedFS
 	}
-	for _, turn := range s.turns {
+	for ti, turn := range s.turns {
 		s.rowState = append(s.rowState, turn.rowsState())
 		if turn.view.epoch != turn.epoch {
 			turn.view = qaTurnView{epoch: turn.epoch}
@@ -219,7 +219,7 @@ func (s *qaSession) visibleRowsWith(fs func() *spacefs.FS) []qaRow {
 		if len(turn.actions) > 0 {
 			s.rows = append(s.rows, qaRow{turn: turn, kind: qaActionsRow})
 		}
-		if !active && (strings.TrimSpace(turn.answer) != "" || turn.stopped || turn.err != nil) {
+		if !active && (strings.TrimSpace(turn.answer) != "" || (ti == len(s.turns)-1 && (turn.stopped || turn.err != nil))) {
 			s.rows = append(s.rows, qaRow{turn: turn, kind: qaAnswerActionsRow})
 		}
 		if !active && len(turn.view.refs) > 0 {
