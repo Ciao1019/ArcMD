@@ -235,8 +235,16 @@ func (t *qaTurn) animateAnswer() bool {
 }
 
 func (v *qaTurnView) fading(now time.Time) bool {
-	for _, b := range v.blocks {
+	return qaBlocksFading(v.blocks, now)
+}
+
+func qaBlocksFading(blocks []qaBlock, now time.Time) bool {
+	for i := range blocks {
+		b := &blocks[i]
 		if b.fade != nil && b.fade.active(now) {
+			return true
+		}
+		if len(b.children) > 0 && qaBlocksFading(b.children, now) {
 			return true
 		}
 	}
