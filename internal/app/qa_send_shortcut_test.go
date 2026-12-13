@@ -293,6 +293,137 @@ func TestQASendShortcutIgnoresEnterDuringIMEComposition(t *testing.T) {
 	if len(s.turns) != 0 {
 		t.Fatalf("Enter/Cmd+Enter during IME composition must not send, got %d turns", len(s.turns))
 	}
+	client := tt.TextInputState().Client
+	if client == nil {
+		t.Fatal("lost composer input client")
+	}
+	if _, marked := client.MarkedRange(); !marked || a.qa.input != "你好" {
+		t.Fatal("Enter disturbed the uncommitted candidate or draft")
+	}
+	button, ok := tt.Find("发送 (Enter)")
+	if !ok {
+		t.Fatal("missing send button")
+	}
+	tt.ClickAt(button.Center())
+	if len(s.turns) != 0 || a.qa.input != "你好" {
+		t.Fatal("clicking send submitted a partial draft during composition")
+	}
+}
+
+func TestQASendShortcutModifiersAndBusyDraft(t *testing.T) {
+	for _, mode := range []prefs.AISendShortcut{prefs.AISendEnter, prefs.AISendCmdEnterMultiline, prefs.AISendCmdEnter} {
+		t.Run(string(mode), func(t *testing.T) {
+			a, tt := qaApp(t, &scripted{})
+			a.prefs.AI.SendShortcut = mode
+			openQAComposer(t, a, tt)
+			s := a.qaSession(a.state.ActiveSpace().ID)
+			tt.Type("  \n ")
+			tt.Key(ui.Cmd, ui.KeyEnter)
+			if len(s.turns) != 0 || a.qa.input != "  \n " {
+				t.Fatal("send shortcut changed a whitespace-only draft")
+			}
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Type("Draft")
+			for _, mods := range []ui.Modifiers{ui.Alt, ui.Cmd | ui.Shift, ui.Cmd | ui.Alt} {
+				tt.Key(mods, ui.KeyEnter)
+				if len(s.turns) != 0 || a.qa.input != "Draft" {
+					t.Fatalf("unexpected edit or send with modifiers %v", mods)
+				}
+			}
+			s.cancel = func() { t.Fatal("send shortcut stopped the current reply") }
+			a.modelChanged()
+			tt.Frame()
+			if _, ok := tt.Find("停止"); !ok {
+				t.Fatal("missing stop button during reply")
+			}
+			tt.Key(ui.Cmd, ui.KeyEnter)
+			tt.Key(0, ui.KeyEnter)
+			tt.Key(ui.Shift, ui.KeyEnter)
+			want := "Draft\n"
+			if mode == prefs.AISendCmdEnter {
+				want += "\n"
+			}
+			if len(s.turns) != 0 || a.qa.input != want {
+				t.Fatalf("busy draft = %q, want %q", a.qa.input, want)
+			}
+			s.cancel = nil
+		})
+	}
+}
+
+func TestQASendShortcutPasteUndoAndLineLimit(t *testing.T) {
+	for _, width := range []float32{prefs.MinAssistantWidth, prefs.MaxAssistantWidth} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			a, tt := qaApp(t, &scripted{steps: []func(agent.Request) agent.Message{reply("OK")}})
+			tt.Resize(1560, 920)
+			a.prefs.AssistantWidth = width
+			a.prefs.AI.SendShortcut = prefs.AISendCmdEnterMultiline
+			openQAComposer(t, a, tt)
+			bounds := func(label string) ui.Rect {
+				t.Helper()
+				r, ok := tt.Find(label)
+				if !ok {
+					t.Fatalf("missing %q", label)
+				}
+				return r
+			}
+			const single = "发送 (Enter)"
+			multi := fmt.Sprintf("发送 (%s+Enter)", qaSendModName())
+			checkTip := func(label string) {
+				t.Helper()
+				tt.MoveTo(bounds(label).Center())
+				tt.Advance(time.Second)
+				count := 0
+				for _, text := range tt.Texts() {
+					if text == label {
+						count++
+					}
+				}
+				if count < 2 {
+					t.Fatalf("expected both button and tooltip to show %q", label)
+				}
+				tt.MoveTo(bounds("问题").Center())
+			}
+			tt.Type("A")
+			one := bounds("问题")
+			tt.SetClipboard("\r\nB\r\nC\r\nD\r\nE\r\nF")
+			tt.Key(ui.Cmd, ui.KeyV)
+			six := bounds("问题")
+			if six.H <= one.H || a.qa.input != "A\nB\nC\nD\nE\nF" || bounds(multi).X < six.X+six.W {
+				t.Fatalf("paste failed: draft=%q single=%+v six=%+v", a.qa.input, one, six)
+			}
+			tt.Key(ui.Cmd, ui.KeyZ)
+			if a.qa.input != "A" || bounds("问题").H != one.H {
+				t.Fatal("undo did not restore one line")
+			}
+			checkTip(single)
+			tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+			if bounds("问题").H != six.H || a.qa.input != "A\nB\nC\nD\nE\nF" {
+				t.Fatal("redo did not restore six lines")
+			}
+			checkTip(multi)
+			tt.Key(0, ui.KeyEnter)
+			tt.Type("G")
+			if bounds("问题").H != six.H || !strings.HasSuffix(a.qa.input, "\nG") {
+				t.Fatal("seventh line should scroll within the field")
+			}
+			if caret, ok := tt.TextCaret(); !ok || caret.Y < six.Y || caret.Y+caret.H > six.Y+six.H+1 {
+				t.Fatalf("caret outside scrolling composer: %+v in %+v", caret, six)
+			}
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Type(strings.Repeat("wrapped text ", 100))
+			if bounds("问题").H != six.H {
+				t.Fatal("long wrapped draft did not respect the line limit")
+			}
+			bounds(single)
+			tt.Key(ui.Cmd, ui.KeyZ)
+			tt.Key(ui.Cmd, ui.KeyEnter)
+			s := a.qaSession(a.state.ActiveSpace().ID)
+			if len(s.turns) != 1 || s.turns[0].question != "A\nB\nC\nD\nE\nF\nG" {
+				t.Fatalf("sent stale text after undo: %q", firstTurnQuestion(s))
+			}
+		})
+	}
 }
 
 func firstTurnQuestion(s *qaSession) string {

@@ -449,43 +449,26 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 				}
 			})
 			in.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key != ui.KeyEnter {
+				if k.Key != ui.KeyEnter || in.Composing() {
 					return false
 				}
-				// Shift+Enter always inserts a newline in every mode.
-				if k.Mods == ui.Shift {
+				// Leave Shift+Enter and other editing keys to the text area.
+				if k.Mods != ui.Cmd && (k.Mods != 0 || a.qaRequiresSendMod(k.Text())) {
 					return false
 				}
-				// Cmd+Enter (Ctrl+Enter on Windows/Linux, ⌘+Enter on macOS) always sends.
-				if k.Mods == ui.Cmd {
-					a.askQA()
-					return true
-				}
-				if k.Mods != 0 {
-					return false
-				}
-				switch a.qaSendShortcut() {
-				case prefs.AISendCmdEnter:
-					return false
-				case prefs.AISendCmdEnterMultiline:
-					if strings.ContainsAny(k.Text(), "\r\n") {
-						return false
-					}
-					a.askQA()
-					return true
-				default:
-					a.askQA()
-					return true
-				}
+				a.askQA()
+				return true
 			})
 			type sendState struct {
-				busy, empty bool
-				label       string
+				busy, disabled bool
+				label          string
 			}
 			ui.Box().Key("qa-send-wrap").Style(style.Padding(0, 0, 2, 0), style.NoShrink(true)).Children(func() {
 				ui.DynamicOn(func() sendState {
 					a.watchModel()
-					return sendState{s.running(), strings.TrimSpace(a.qa.input) == "", a.qaSendButtonLabel(a.qa.input)}
+					// Disable before pointer down: taking focus can discard the
+					// marked text before the button's click handler runs.
+					return sendState{s.running(), in.Composing() || strings.TrimSpace(a.qa.input) == "", a.qaSendButtonLabel(a.qa.input)}
 				}, func(state sendState) {
 					if state.busy {
 						a.qaRoundButton("qa-stop", iconStop, i18n.T("停止"), false).OnClick(func() {
@@ -493,9 +476,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 						})
 						return
 					}
-					a.qaRoundButton("qa-send", iconArrowUp, state.label, state.empty).OnClick(func() {
-						a.askQA()
-					})
+					a.qaRoundButton("qa-send", iconArrowUp, state.label, state.disabled).OnClick(a.askQA)
 				})
 			})
 		})
@@ -525,14 +506,19 @@ func qaSendModName() string {
 	return "Ctrl"
 }
 
-func (a *App) qaSendButtonLabel(draft string) string {
+func (a *App) qaRequiresSendMod(draft string) bool {
 	switch a.qaSendShortcut() {
 	case prefs.AISendCmdEnter:
-		return fmt.Sprintf(i18n.T("发送 (%s+Enter)"), qaSendModName())
+		return true
 	case prefs.AISendCmdEnterMultiline:
-		if strings.ContainsAny(draft, "\r\n") {
-			return fmt.Sprintf(i18n.T("发送 (%s+Enter)"), qaSendModName())
-		}
+		return strings.ContainsAny(draft, "\r\n")
+	}
+	return false
+}
+
+func (a *App) qaSendButtonLabel(draft string) string {
+	if a.qaRequiresSendMod(draft) {
+		return fmt.Sprintf(i18n.T("发送 (%s+Enter)"), qaSendModName())
 	}
 	return i18n.T("发送 (Enter)")
 }

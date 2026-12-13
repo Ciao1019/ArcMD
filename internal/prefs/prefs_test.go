@@ -660,6 +660,13 @@ func TestAISendShortcutPrefs(t *testing.T) {
 		if err := store.Save(&Prefs{AI: AI{SendShortcut: tc.raw}}); err != nil {
 			t.Fatalf("save %q: %v", tc.raw, err)
 		}
+		data, err := os.ReadFile(store.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), `"sendShortcut"`) != (tc.wantStored != "") {
+			t.Fatalf("unexpected serialized shortcut for %q: %s", tc.raw, data)
+		}
 		got, err := store.Load()
 		if err != nil {
 			t.Fatalf("load %q: %v", tc.raw, err)
@@ -668,5 +675,21 @@ func TestAISendShortcutPrefs(t *testing.T) {
 			t.Fatalf("raw=%q: got stored=%q mode=%q, want stored=%q mode=%q",
 				tc.raw, got.AI.SendShortcut, got.AI.EffectiveSendShortcut(), tc.wantStored, tc.wantMode)
 		}
+	}
+}
+
+func TestAISendShortcutLoadUnknownValue(t *testing.T) {
+	store := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	const raw = `{"version":1,"ai":{"model":"local","sendShortcut":"future-mode","writePolicy":"ask"}}`
+	if err := os.WriteFile(store.Path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.AI.SendShortcut != "" || p.AI.EffectiveSendShortcut() != AISendEnter ||
+		p.AI.Model != "local" || p.AI.WritePolicy != AIWriteAsk {
+		t.Fatalf("unexpected normalization: %+v", p.AI)
 	}
 }
