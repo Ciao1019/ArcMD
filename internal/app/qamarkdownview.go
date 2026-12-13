@@ -23,61 +23,117 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 	c := ui.Current()
 	t := c.Theme()
 
-	index := 0
-	text := func(key string, runs []qaRun, ink style.Color, fontSize float32) ui.Element {
-		return a.qaMarkdownText(key, spaceID, s, turn, runs, b.fade, &index, ink, fontSize, nil)
-	}
-	switch b.kind {
-	case qaRule:
-		ui.Box().Style(style.Height(1), style.Background(separator(t)), style.Padding(7, 0, 7, 0))
-	case qaCodeBlock:
-		ui.Column().Style(style.Opacity(qaFadeAlpha(c.Now(), b.fade.blockBirth))).Children(func() {
-			if isQAMermaidLang(b.language) {
-				a.qaMermaidCard(turn, b)
-			} else {
-				qaMarkdownCode(b)
-			}
-		})
-	case qaHeading:
-		text("text", b.runs, style.Palette.Text, b.size).Style(style.FontSize(b.size)).Style(style.FontWeight(style.Weight(700))).Style(style.LineHeight(1.38)).Style(style.Padding(7, 0, 7, 0))
-	case qaQuote:
-		ui.Row().Style(style.Gap(14)).Children(func() {
-			ui.Box().Style(style.Width(4), style.Radius(2), style.AlignSelf(style.Stretch), style.Background(style.Palette.Accent.Alpha(0.35)))
-			text("text", b.runs, style.Palette.TextMuted, 14).Style(style.Shrink(1)).Style(style.MinWidth(0))
-		})
-	case qaListItem:
-		ui.Row().Style(style.Gap(8), style.Align(style.Start), style.Padding(0, 0, 0, float32(max(0, b.indent-1))*20)).Children(func() {
-			ui.Text(b.marker).Style(style.FontSize(14), style.LineHeight(1.72), style.TextColor(style.Palette.TextMuted), style.Width(20), style.TextAlign(style.End), style.NoShrink(true))
-			text("text", b.runs, style.Palette.Text, 14).Style(style.Shrink(1)).Style(style.MinWidth(0))
-		})
-	case qaTableRow:
-		row := ui.Row().Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.5)))
-		if b.header {
-			row.Style(style.Background(style.Palette.Text.Alpha(0.04))).Style(style.FontWeight(style.Weight(600)))
+	renderBody := func(quoted bool) {
+		index := 0
+		bodyInk := style.Palette.Text
+		if quoted {
+			bodyInk = style.Palette.TextMuted
 		}
-		row.Children(func() {
-			for i, cell := range b.cells {
-				box := ui.Box().Key(i).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(qaTableCellPad), style.Overflow(style.Clip))
-				box.Children(func() {
-					cellWidth := func() float32 { return max(0, box.Size().Get().Width-2*qaTableCellPad) }
-					e := a.qaMarkdownText("cell", spaceID, s, turn, cell.runs, b.fade, &index, style.Palette.Text, 14, cellWidth)
-					switch cell.align {
-					case parser.AlignCenter:
-						e.Style(style.TextAlign(style.Center))
-					case parser.AlignRight:
-						e.Style(style.TextAlign(style.End))
-					}
-				})
+		text := func(key string, runs []qaRun, ink style.Color, fontSize float32) ui.Element {
+			return a.qaMarkdownText(key, spaceID, s, turn, runs, b.fade, &index, ink, fontSize, nil)
+		}
+		switch b.kind {
+		case qaRule:
+			ui.Box().Style(style.Height(1), style.Background(separator(t)), style.Padding(7, 0, 7, 0))
+		case qaCodeBlock:
+			qaFadeBlock(b.fade, func() {
+				if isQAMermaidLang(b.language) {
+					a.qaMermaidCard(turn, b)
+				} else {
+					qaMarkdownCode(b)
+				}
+			})
+		case qaMathBlock:
+			qaFadeBlock(b.fade, func() {
+				a.qaMathBlockView(turn, b)
+			})
+		case qaAlert:
+			qaFadeBlock(b.fade, func() {
+				a.qaAlertBlockView(spaceID, s, turn, b)
+			})
+		case qaDetails:
+			qaFadeBlock(b.fade, func() {
+				a.qaDetailsBlockView(spaceID, s, turn, b)
+			})
+		case qaFootnoteDef:
+			a.qaFootnoteDefView(spaceID, s, turn, b)
+		case qaWideTable:
+			a.qaWideTableView(spaceID, s, turn, b)
+		case qaHeading:
+			text("text", b.runs, style.Palette.Text, b.size).Style(style.FontSize(b.size)).Style(style.FontWeight(style.Weight(700))).Style(style.LineHeight(1.38)).Style(style.Padding(7, 0, 7, 0))
+		case qaQuote:
+			text("text", b.runs, style.Palette.TextMuted, 14).Style(style.Shrink(1)).Style(style.MinWidth(0))
+		case qaListItem:
+			ui.Row().Style(style.Gap(8), style.Align(style.Start), style.Padding(0, 0, 0, float32(max(0, b.indent-1))*20)).Children(func() {
+				ui.Text(b.marker).Style(style.FontSize(14), style.LineHeight(1.72), style.TextColor(style.Palette.TextMuted), style.Width(20), style.TextAlign(style.End), style.NoShrink(true))
+				text("text", b.runs, bodyInk, 14).Style(style.Shrink(1)).Style(style.MinWidth(0))
+			})
+		case qaTableRow:
+			row := ui.Row().Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.5)))
+			if b.header {
+				row.Style(style.Background(style.Palette.Text.Alpha(0.04))).Style(style.FontWeight(style.Weight(600)))
 			}
-		})
-	default:
-		text("text", b.runs, style.Palette.Text, 14)
+			row.Children(func() {
+				for i, cell := range b.cells {
+					box := ui.Box().Key(i).Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(qaTableCellPad), style.Overflow(style.Clip))
+					box.Children(func() {
+						cellWidth := func() float32 { return max(0, box.Size().Get().Width-2*qaTableCellPad) }
+						e := a.qaMarkdownText("cell", spaceID, s, turn, cell.runs, b.fade, &index, style.Palette.Text, 14, cellWidth)
+						switch cell.align {
+						case parser.AlignCenter:
+							e.Style(style.TextAlign(style.Center))
+						case parser.AlignRight:
+							e.Style(style.TextAlign(style.End))
+						}
+					})
+				}
+			})
+		default:
+			text("text", b.runs, bodyInk, 14)
+		}
 	}
+
+	// Preserve list indentation for continuation paragraphs and nested blocks
+	// (code blocks, math blocks, quotes, tables, details) inside list items.
+	padLeft := float32(0)
+	if b.kind != qaListItem && b.indent > 0 {
+		padLeft = float32(max(0, b.indent-1))*20 + 28
+	}
+	quoteBars := b.quoteDepth
+	if b.kind == qaQuote && quoteBars == 0 {
+		quoteBars = 1
+	}
+
+	renderWithQuotes := func(level int) {
+		if level <= 0 {
+			renderBody(quoteBars > 0)
+			return
+		}
+		ui.Row().Style(style.Gap(12)).Children(func() {
+			for q := 0; q < min(level, 4); q++ {
+				ui.Box().Key(q).Style(style.Width(4), style.Radius(2), style.AlignSelf(style.Stretch), style.Background(style.Palette.Accent.Alpha(0.35)), style.NoShrink(true))
+			}
+			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				renderBody(true)
+			})
+		})
+	}
+
+	if padLeft > 0 {
+		ui.Column().Style(style.Padding(0, 0, 0, padLeft)).Children(func() {
+			renderWithQuotes(quoteBars)
+		})
+		return
+	}
+	renderWithQuotes(quoteBars)
 }
 
 func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, runs []qaRun, fade *qaFade, index *int, ink style.Color, fontSize float32, maxChipWidth func() float32) ui.Element {
 	c := ui.Current()
 	t := c.Theme()
+	if fade == nil {
+		fade = &qaFade{}
+	}
 	cols := qaCitationColors(t)
 	now := ui.NewSignal(c.Now())
 	if fade.active(now.Peek()) {
@@ -186,17 +242,67 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 				continue
 			}
 
+			if run.math != "" {
+				start := *index
+				*index++
+				if qaInlineMathBox(i, run.math, fontSize, ink, fade, start, now) {
+					runePos++
+					continue
+				}
+				// Fallback to literal TeX span if layout failed.
+				ui.Spans([]ui.Span{{
+					Text:  "$" + run.math + "$",
+					Style: style.Of(style.Font("monospace"), style.FontSize(max(11, fontSize-1.5)), style.TextColor(ink), style.Background(style.Palette.Text.Alpha(0.06)), style.Radius(4)),
+				}}).Key(i)
+				runePos += utf8.RuneCountInString(run.math) + 2
+				continue
+			}
+
+			if run.imageURL != "" {
+				*index++
+				a.qaInlineImageView(i, spaceID, run.imageURL, run.imageAlt, run.pending)
+				runePos++
+				continue
+			}
+
+			if run.footnote != "" {
+				*index++
+				pill := ui.Box().Key(i).Style(
+					style.Padding(0, 4),
+					style.Radius(4),
+					style.Background(style.Palette.Accent.Alpha(0.12)),
+					style.BaselineShift(4),
+				).Tooltip(run.footnote)
+				pill.Children(func() {
+					ui.Text("["+run.footnote+"]").Style(style.FontSize(max(9.5, fontSize*0.72)), style.FontWeight(600), style.TextColor(style.Palette.Accent), style.NoWrap(true))
+				})
+				runePos++
+				continue
+			}
+
 			start := *index
 			*index += qaRunChars(run)
 			styledSpans := func() []ui.Span {
 				idx := start
 				at := now.Get()
 				base := ui.Span{Text: run.text, Style: style.Of(style.FontWeight(style.Weight(run.weight)), style.Italic(run.italic), style.Strikethrough(run.strike), style.TextColor(ink))}
+				if run.underline {
+					base.Style = style.Of(base.Style, style.Underline(true))
+				}
 				if run.strike {
 					base.Style = style.Of(base.Style, style.TextColor(style.Palette.TextMuted))
 				}
-				if run.url != "" {
+				if run.url != "" || run.wikiTarget != "" {
 					base.Style = style.Of(base.Style, style.TextColor(style.Palette.Accent))
+				}
+				if run.mark {
+					base.Style = style.Of(base.Style, style.Background(style.Palette.Accent.Alpha(0.18)), style.Radius(3))
+				}
+				if run.kbd {
+					base.Style = style.Of(base.Style, style.Font("monospace"), style.FontSize(max(11, fontSize*0.85)), style.FontWeight(500), style.Background(style.Palette.Text.Alpha(0.09)), style.Radius(4))
+				}
+				if run.sup || run.sub {
+					base.Style = style.Of(base.Style, style.FontSize(max(10, fontSize*0.76)))
 				}
 				if run.code {
 					base.Style = style.Of(base.Style, style.Font("monospace"), style.FontSize(12.25), style.Background(style.Palette.Text.Alpha(0.07)), style.Radius(4))
@@ -271,8 +377,18 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 				}
 				return spans
 			}
-			if run.url != "" && !run.pending && qaWebLink(run.url) {
-				ui.Link("", run.url).Key(i).Label(run.text).Tooltip(run.url).Children(func() { ui.Spans(styledSpans) })
+			if run.wikiTarget != "" {
+				target := run.wikiTarget
+				ui.Link("", "").Key(i).Label(run.text).Tooltip(target).OnClick(func() {
+					a.openQAWikiLink(spaceID, target)
+				}).Children(func() { ui.Spans(styledSpans) })
+			} else if run.url != "" && !run.pending && qaWebLink(run.url) {
+				ui.Link("", strings.TrimSpace(run.url)).Key(i).Label(run.text).Tooltip(run.url).Children(func() { ui.Spans(styledSpans) })
+			} else if run.url != "" && !run.pending && !qaBlockedLinkScheme(run.url) && !strings.HasPrefix(strings.TrimSpace(run.url), "#") {
+				target := run.url
+				ui.Link("", "").Key(i).Label(run.text).Tooltip(target).OnClick(func() {
+					a.openQALink(spaceID, target)
+				}).Children(func() { ui.Spans(styledSpans) })
 			} else {
 				ui.Spans(styledSpans).Key(i)
 			}
@@ -282,9 +398,44 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 	return para
 }
 
-func qaWebLink(url string) bool {
-	lower := strings.ToLower(url)
+func qaWebLink(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
 	return strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "mailto:")
+}
+
+func qaBlockedLinkScheme(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+		return true
+	}
+	if qaWebLink(trimmed) {
+		return false
+	}
+	if colon := strings.IndexByte(trimmed, ':'); colon > 0 {
+		prefix := trimmed[:colon]
+		if !strings.ContainsAny(prefix, "/\\?#") && isASCIIScheme(prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isASCIIScheme(s string) bool {
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		isAlpha := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+		isDigit := ch >= '0' && ch <= '9'
+		if i == 0 {
+			if !isAlpha {
+				return false
+			}
+			continue
+		}
+		if !isAlpha && !isDigit && ch != '+' && ch != '-' && ch != '.' {
+			return false
+		}
+	}
+	return len(s) > 0
 }
 
 type qaCodeCardState struct {
