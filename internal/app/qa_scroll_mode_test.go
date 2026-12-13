@@ -706,3 +706,138 @@ func TestQAScrollWheelInterruptedByCloseOrManual(t *testing.T) {
 		})
 	}
 }
+
+func TestQAScrollWheelUpTallRowsAndStreaming(t *testing.T) {
+	modes := []prefs.AssistantScrollMode{
+		prefs.AssistantScrollManual,
+		prefs.AssistantScrollSmart,
+		prefs.AssistantScrollAlways,
+	}
+	for _, mode := range modes {
+		for _, kind := range []string{"wrapped_large_font", "tall_code_block", "single_long_paragraph"} {
+			t.Run(fmt.Sprintf("%s/%s", mode, kind), func(t *testing.T) {
+				a, tt := qaApp(t, &scripted{})
+				tt.SetPreferences(ui.Preferences{ReduceMotion: false})
+				tt.Resize(1200, 880)
+				a.prefs.AssistantScrollMode = mode
+				a.prefs.AssistantFontSize = 24
+				a.prefs.AssistantWidth = 331
+
+				var body strings.Builder
+				switch kind {
+				case "wrapped_large_font":
+					for i := range 80 {
+						fmt.Fprintf(&body, "Paragraph %03d with multi-line wrapping text at large reading font size.\n\n", i)
+					}
+				case "tall_code_block":
+					body.WriteString("Intro.\n\n```go\n")
+					for i := range 120 {
+						fmt.Fprintf(&body, "fmt.Println(\"tall code line %03d\")\n", i)
+					}
+					body.WriteString("```\n\nTail.\n")
+				case "single_long_paragraph":
+					for i := range 260 {
+						fmt.Fprintf(&body, "Sentence %03d inside one single tall markdown paragraph. ", i)
+					}
+				}
+				sp := a.state.ActiveSpace()
+				s := a.qaSession(sp.ID)
+				s.turns = []*qaTurn{{question: "Tall content", answer: body.String()}}
+				a.toggleQA()
+				qaAdvance(tt, 400*time.Millisecond)
+
+				view := qaTextBounds(t, tt, "助手对话")
+				if !s.list.AtEnd() {
+					t.Fatalf("expected initial position at end, y=%.1f/%.1f", s.scroll.Y(), s.scroll.MaxY())
+				}
+				startY := s.scroll.Y()
+				p := view.Center()
+				tt.Wheel(p, 0, -99, false, 0)
+				qaAdvance(tt, 300*time.Millisecond)
+				afterOne := s.scroll.Y()
+				if s.list.AtEnd() || afterOne >= startY-80 {
+					t.Fatalf("first upward wheel notch snapped back: startY=%.1f afterOne=%.1f atEnd=%v", startY, afterOne, s.list.AtEnd())
+				}
+				for range 5 {
+					tt.Wheel(p, 0, -99, false, 0)
+					qaAdvance(tt, 30*time.Millisecond)
+				}
+				qaAdvance(tt, 400*time.Millisecond)
+				afterSix := s.scroll.Y()
+				if s.list.AtEnd() || afterSix >= afterOne-350 {
+					t.Fatalf("subsequent upward wheel notches snapped back: afterOne=%.1f afterSix=%.1f atEnd=%v", afterOne, afterSix, s.list.AtEnd())
+				}
+			})
+		}
+	}
+
+	// Also verify upward notched wheel scrolling over tall content while new
+	// streamed paragraphs are actively arriving and appending rows.
+	for _, mode := range modes {
+		t.Run("streaming/"+string(mode), func(t *testing.T) {
+			a, tt := qaApp(t, &scripted{})
+			tt.SetPreferences(ui.Preferences{ReduceMotion: false})
+			tt.Resize(1200, 880)
+			a.prefs.AssistantScrollMode = mode
+			a.prefs.AssistantFontSize = 24
+			a.prefs.AssistantWidth = 331
+
+			var parts qaScrollReply
+			for i := range 24 {
+				parts = append(parts, fmt.Sprintf("Streamed paragraph %02d with enough text to wrap cleanly in a narrow sidebar.\n\n", i))
+			}
+			a.qa.provider = func(agent.Settings) agent.Provider { return parts }
+			var queued []func()
+			a.qa.deliver = func(fn func()) { queued = append(queued, fn) }
+
+			sp := a.state.ActiveSpace()
+			s := a.qaSession(sp.ID)
+			var hist strings.Builder
+			hist.WriteString("```go\n")
+			for i := range 70 {
+				fmt.Fprintf(&hist, "fmt.Println(\"history line %03d\")\n", i)
+			}
+			hist.WriteString("```\n\n")
+			for i := range 20 {
+				fmt.Fprintf(&hist, "History paragraph %02d for large font scroll check.\n\n", i)
+			}
+			s.turns = []*qaTurn{{question: "Initial", answer: hist.String()}}
+			a.toggleQA()
+			qaAdvance(tt, 400*time.Millisecond)
+
+			view := qaTextBounds(t, tt, "助手对话")
+			a.ask(sp.ID, "Stream follow-up")
+			qaAdvance(tt, 100*time.Millisecond)
+			if mode == prefs.AssistantScrollManual && !s.list.AtEnd() {
+				s.list.ScrollToEnd()
+				tt.Frame()
+			}
+			for range 5 {
+				if len(queued) > 0 {
+					queued[0]()
+					queued = queued[1:]
+				}
+				qaAdvance(tt, 25*time.Millisecond)
+			}
+			startY := s.scroll.Y()
+			p := view.Center()
+			for range 8 {
+				tt.Wheel(p, 0, -99, false, 0)
+				if len(queued) > 0 {
+					queued[0]()
+					queued = queued[1:]
+				}
+				qaAdvance(tt, 30*time.Millisecond)
+			}
+			for len(queued) > 0 {
+				queued[0]()
+				queued = queued[1:]
+				qaAdvance(tt, 20*time.Millisecond)
+			}
+			qaAdvance(tt, 500*time.Millisecond)
+			if s.list.AtEnd() || s.scroll.Y() >= startY-250 {
+				t.Fatalf("upward wheel during streaming failed: startY=%.1f endY=%.1f/%.1f atEnd=%v", startY, s.scroll.Y(), s.scroll.MaxY(), s.list.AtEnd())
+			}
+		})
+	}
+}

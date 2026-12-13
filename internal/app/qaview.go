@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -39,7 +40,7 @@ func (a *App) qaReadingStyle() qaReadingStyle {
 	return qaReadingStyle{a.prefs.AssistantReadingSize() / prefs.DefaultAssistantFontSize, a.prefs.CodeNoWrap}
 }
 
-func (s *qaSession) stepWheel(now time.Time, manual bool, wake func(time.Duration)) {
+func (s *qaSession) stepWheel(now time.Time, manual bool, schedule func()) {
 	if s == nil || !s.wheel.active || s.list == nil {
 		s.cancelWheel()
 		return
@@ -47,7 +48,7 @@ func (s *qaSession) stepWheel(now time.Time, manual bool, wake func(time.Duratio
 	dt := now.Sub(s.wheel.lastAt)
 	if dt <= 0 {
 		s.wheel.lastAt = now
-		wake(16 * time.Millisecond)
+		schedule()
 		return
 	}
 	s.wheel.lastAt = now
@@ -68,7 +69,7 @@ func (s *qaSession) stepWheel(now time.Time, manual bool, wake func(time.Duratio
 		s.cancelWheel()
 		return
 	}
-	wake(16 * time.Millisecond)
+	schedule()
 }
 
 func (a *App) qaPreferredWidth() float32 {
@@ -317,12 +318,17 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 		}
 		return rows
 	}
+	// Deduplicate identical row lists so model ticks that only mutate inline text
+	// or UI state do not mark the virtual list stale and wipe measured row heights.
+	rowsMemo := ui.NewMemoFunc(func() []qaRow {
+		return append([]qaRow(nil), rowsNow()...)
+	}, slices.Equal)
 	wrap := ui.Column().Key("qa-list-wrap").Style(style.Grow(1), style.MinHeight(0))
 	wrap.Draw(func(_ *ui.Painter, r ui.Rect) {
 		s.preview.panelRect = r
 	})
 	listBody := func(manual bool) {
-		list := ui.List(rowsNow, func(r qaRow) qaRow { return r }, func(r qaRow, row ui.ListRow) {
+		list := ui.List(rowsMemo, func(r qaRow) qaRow { return r }, func(r qaRow, row ui.ListRow) {
 			rows := s.rows
 			gap := r.gap()
 			if row.Index()+1 < len(rows) && rows[row.Index()+1].turn != r.turn {
@@ -413,6 +419,26 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			// arming auto-follow.
 			list.ScrollToEnd()
 		}
+		var scheduleWheel func()
+		scheduleWheel = func() {
+			if s.wheel.cancel != nil {
+				return
+			}
+			// Drive the notched wheel glide on a dedicated timer instead of
+			// wakeModelAfter/modelChanged so gliding never triggers a global
+			// model broadcast or invalidates virtual row height measurements.
+			s.wheel.cancel = c.After(16*time.Millisecond, func() {
+				s.wheel.cancel = nil
+				if s.list != list {
+					return
+				}
+				if !a.qa.open || c.Preferences().ReduceMotion {
+					s.cancelWheel()
+					return
+				}
+				s.stepWheel(c.Now(), manual, scheduleWheel)
+			})
+		}
 		list.OnScroll(func(ev ui.ScrollEvent) bool {
 			dy := ev.DY
 			// At a code block's horizontal edge, ignore vertical drift from
@@ -453,19 +479,17 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			}
 			s.wheel.active = true
 			s.wheel.lastAt = c.Now()
-			a.wakeModelAfter(16 * time.Millisecond)
+			scheduleWheel()
 			return true
 		})
 		s.list = list
-		ui.Watch(a.watchModel, func(_, _ uint64) {
-			if s.list != list {
-				return
-			}
-			if !a.qa.open || c.Preferences().ReduceMotion {
+		ui.Watch(func() bool {
+			a.watchModel()
+			return !a.qa.open || c.Preferences().ReduceMotion
+		}, func(stop, _ bool) {
+			if stop && s.list == list {
 				s.cancelWheel()
-				return
 			}
-			s.stepWheel(c.Now(), manual, a.wakeModelAfter)
 		})
 		ui.OnCleanup(func() {
 			if s.list == list {
@@ -503,7 +527,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 				})
 			})
 		})
-		ui.DynamicOn(func() int { a.watchModel(); return len(s.rows) }, func(int) { a.qaThreadTOC(spaceID, s, s.rows) })
+		ui.DynamicOn(func() int { return len(rowsMemo.Get()) }, func(int) { a.qaThreadTOC(spaceID, s, s.rows) })
 	}
 	wrap.Children(func() {
 		// MyGo's FollowEnd is a mount-time feature without a disable method.

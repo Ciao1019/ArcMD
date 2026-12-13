@@ -124,6 +124,7 @@ type qaWheelGlide struct {
 	active    bool
 	remaining float32
 	lastAt    time.Time
+	cancel    func()
 }
 
 // qaSession is one space's conversation.
@@ -147,9 +148,13 @@ type qaSession struct {
 }
 
 func (s *qaSession) cancelWheel() {
-	if s != nil {
-		s.wheel = qaWheelGlide{}
+	if s == nil {
+		return
 	}
+	if s.wheel.cancel != nil {
+		s.wheel.cancel()
+	}
+	s.wheel = qaWheelGlide{}
 }
 
 func (s *qaSession) running() bool {
