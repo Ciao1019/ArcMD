@@ -289,7 +289,11 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 				return spans
 			}
 			if run.url != "" && !run.pending && qaWebLink(run.url) {
-				ui.Link("", run.url).Key(i).Label(run.text).Tooltip(run.url).Children(func() { ui.Spans(styledSpans) })
+				// MyGo composes the run itself, not children of a Link.
+				// Keep the styled glyphs and the activation on the same run.
+				ui.Spans(styledSpans).Key(i).Role(ui.RoleLink).Label(run.text).Tooltip(run.url).OnClick(func() {
+					c.OpenURL(run.url)
+				})
 			} else {
 				ui.Spans(styledSpans).Key(i)
 			}

@@ -707,6 +707,51 @@ func TestQAScrollWheelInterruptedByCloseOrManual(t *testing.T) {
 	}
 }
 
+func TestQAScrollWheelInterruptedByPreferencesOrSession(t *testing.T) {
+	for _, changeSession := range []bool{false, true} {
+		t.Run(fmt.Sprintf("changeSession=%v", changeSession), func(t *testing.T) {
+			a, tt := qaApp(t, &scripted{})
+			s := qaScrollModeFixture(a, tt)
+			tt.SetPreferences(ui.Preferences{})
+			tt.Wheel(qaTextBounds(t, tt, "助手对话").Center(), 0, -120, false, 0)
+			if !s.wheel.active || s.wheel.cancel == nil {
+				t.Fatal("missing wheel timer")
+			}
+			if changeSession {
+				a.newQASession(a.state.ActiveSpace().ID)
+			} else {
+				tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+			}
+			tt.Frame()
+			if s.wheel.active || s.wheel.cancel != nil {
+				t.Fatal("pending movement survived the interruption")
+			}
+			qaAdvance(tt, 400*time.Millisecond)
+			if changeSession && s.list != nil {
+				t.Fatal("old session retained its list")
+			}
+		})
+	}
+}
+
+func TestQAScrollLinkOnlyParagraph(t *testing.T) {
+	a, tt := qaApp(t, &scripted{})
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.prefs.AssistantFontSize = 24
+	s := a.qaSession(a.state.ActiveSpace().ID)
+	s.turns = []*qaTurn{{question: "Question", answer: "[Read this guide](https://example.com/guide)"}}
+	a.toggleQA()
+	settle(tt)
+	r, ok := tt.Find("Read this guide")
+	if !ok || r.W <= 0 || r.H <= 0 {
+		t.Fatalf("link-only answer has no visible text: %v", r)
+	}
+	tt.ClickAt(ui.Point{X: r.X + 12, Y: r.Center().Y})
+	if got := tt.OpenedURLs(); len(got) != 1 || got[0] != "https://example.com/guide" {
+		t.Fatalf("click opened %v", got)
+	}
+}
+
 func TestQAScrollPressStopsGlideOverSelectableAnswer(t *testing.T) {
 	a, tt := qaApp(t, &scripted{})
 	s := qaScrollModeFixture(a, tt)
