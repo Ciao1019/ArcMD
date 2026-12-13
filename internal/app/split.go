@@ -414,19 +414,29 @@ func (a *App) residentDocument(id, rel string) *document {
 	return nil
 }
 
+// visibleDocuments lists the documents on screen: the active pane or split
+// panes, plus the database record peek, which is drawn beside the board, table
+// or gallery. The peek must count as visible, or the window maintenance evicts
+// its decoded images every frame and pictures in a record never appear.
 func (a *App) visibleDocuments() []*document {
 	a.syncSplit()
-	if a.split == nil {
-		if a.doc != nil {
-			return []*document{a.doc}
-		}
-		return nil
-	}
 	var out []*document
-	for _, p := range a.split.panes {
-		if p.doc != nil {
-			out = append(out, p.doc)
+	seen := map[*document]bool{}
+	add := func(d *document) {
+		if d != nil && !seen[d] {
+			seen[d] = true
+			out = append(out, d)
 		}
+	}
+	if a.split == nil {
+		add(a.doc)
+	} else {
+		for _, p := range a.split.panes {
+			add(p.doc)
+		}
+	}
+	if a.dbPeek.open {
+		add(a.dbPeek.doc)
 	}
 	return out
 }

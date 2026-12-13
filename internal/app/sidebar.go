@@ -285,7 +285,7 @@ func (a *App) sidebar(floating bool) {
 			if floating {
 				label = i18n.T("固定侧边栏")
 			}
-			iconButton("toggle-sidebar", iconSidebar, label, label+" (⌘\\)", false).OnClick(func() {
+			iconButton("toggle-sidebar", iconSidebar, label, a.withKey(label, "sidebar"), false).OnClick(func() {
 				a.toggleSidebar()
 			})
 		})

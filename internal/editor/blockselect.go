@@ -185,6 +185,10 @@ func (e *Editor) blockKeys(ev canvasinput.Event, write func(string)) bool {
 			delta = -1
 		}
 		return edit(func() { e.Engine.ShiftBlocks(ids, delta) })
+	case e.boundCommand(mods, key) == "move-line-up":
+		return edit(func() { e.Engine.ShiftBlocks(ids, -1) })
+	case e.boundCommand(mods, key) == "move-line-down":
+		return edit(func() { e.Engine.ShiftBlocks(ids, 1) })
 	case (key == ui.KeyUp || key == ui.KeyDown) && mods == ui.Shift:
 		// The end away from the anchor moves.
 		anchor := e.handleIndex(e.blocks.anchor)
