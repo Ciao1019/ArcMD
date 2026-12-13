@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -215,5 +217,340 @@ func TestPenScrollTapPlacesCaretAndLongPressOrDoubleTapSelects(t *testing.T) {
 	if e.Anchor == e.Caret {
 		t.Fatalf("stylus tap-then-drag with slight drift should select text, got collapsed caret %d", e.Caret)
 	}
-	_ = opened
+	if len(opened) != 0 {
+		t.Fatalf("selection opened links: %v", opened)
+	}
+}
+
+func TestPenScrollHoldCancelAndFocus(t *testing.T) {
+	var opened []string
+	e, tt := newPenScrollTester(t, "[Jump to guide](guide.md)\n\n"+longPenDoc(), true, func(s string) { opened = append(opened, s) })
+	e.SetReadOnly(true)
+	changeOptions(e, func(o *Options) { o.DirectLinks = true })
+	tt.Frame()
+	r := e.rows[0]
+	p := ui.Point{X: r.x + 15, Y: r.y + 10}
+	tt.UsePointer(ui.PointerPen, .5)
+	tt.Press(p, 0)
+	if !tt.Focused("文档") || e.pen.phase != penPending {
+		t.Fatal("initial press did not focus the writing surface")
+	}
+	tt.CancelPress()
+	tt.Advance(time.Second)
+	if e.pen.phase != penIdle || e.pen.cancelLongPress != nil || e.dragging || len(opened) != 0 {
+		t.Fatal("canceled press survived its timer")
+	}
+	for _, cancel := range []bool{true, false} {
+		tt.Press(p, 0)
+		tt.Advance(penLongPressDelay + time.Millisecond)
+		if !e.dragging || e.pen.phase != penSelecting || e.Anchor != e.Caret || e.Caret == 0 {
+			t.Fatalf("hold did not place a collapsed caret: %v %d..%d", e.pen.phase, e.Anchor, e.Caret)
+		}
+		if cancel {
+			tt.CancelPress()
+		} else {
+			tt.Release(p)
+		}
+		if e.dragging || e.pen.phase != penIdle || len(opened) != 0 {
+			t.Fatalf("hold armed a click or left a selection drag: %v", opened)
+		}
+	}
+	tt.Press(p, 0)
+	tt.SetWindowActive(false)
+	tt.Advance(time.Second)
+	if e.pen.phase != penIdle || e.pen.cancelLongPress != nil || e.dragging {
+		t.Fatal("inactive window retained a pen gesture")
+	}
+	tt.CancelPress()
+	tt.SetWindowActive(true)
+	tt.ClickAt(p)
+	if len(opened) != 1 || opened[0] != "guide.md" {
+		t.Fatalf("tap opened %v", opened)
+	}
+}
+
+func TestPenScrollFlingInterruptionAndAnchor(t *testing.T) {
+	e, tt := newPenScrollTester(t, strings.Repeat("Virtual paragraph.\n\n", virtualizeLeafThreshold+100), true, nil)
+	changeOptions(e, func(o *Options) { o.OnZoom = func(float32) {} })
+	tt.Frame()
+	tt.UsePointer(ui.PointerPen, .6)
+	p, q := ui.Point{X: 300, Y: 330}, ui.Point{X: 300, Y: 240}
+	flick := func() {
+		t.Helper()
+		tt.Press(p, 0)
+		tt.Advance(16 * time.Millisecond)
+		tt.MoveTo(q)
+		tt.Release(q)
+		if !e.pen.flingActive {
+			t.Fatal("fast release did not start inertia")
+		}
+	}
+	flick()
+	a := e.materializeAnchor()
+	a.offset += 5
+	before := e.Scroll.Y()
+	e.restoreResizeAnchor(a)
+	corrected := e.Scroll.Y()
+	tt.Advance(16 * time.Millisecond)
+	tt.Frame()
+	if corrected <= before+1 || !e.pen.flingActive || e.Scroll.Y() <= corrected {
+		t.Fatalf("reflow interrupted fling: %g -> %g -> %g", before, corrected, e.Scroll.Y())
+	}
+	tt.Pinch(q, 1.1)
+	if e.pen.flingActive {
+		t.Fatal("handled pinch left inertia active")
+	}
+	flick()
+	tt.Wheel(q, 0, -30, false, ui.Ctrl)
+	if e.pen.flingActive {
+		t.Fatal("zoom wheel left inertia active")
+	}
+	flick()
+	tt.Key(0, ui.KeyEscape)
+	if e.pen.flingActive {
+		t.Fatal("key did not interrupt inertia")
+	}
+	flick()
+	tt.Scroll(q, 0, 35)
+	if e.pen.flingActive {
+		t.Fatal("wheel did not interrupt inertia")
+	}
+	flick()
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Advance(16 * time.Millisecond)
+	tt.Frame()
+	if e.pen.flingActive {
+		t.Fatal("ReduceMotion did not stop ongoing inertia")
+	}
+	tt.SetPreferences(ui.Preferences{})
+	e.Scroll.SetY(0)
+	tt.Frame()
+	tt.Press(q, 0)
+	tt.Advance(16 * time.Millisecond)
+	tt.MoveTo(p)
+	tt.Release(p)
+	if e.pen.flingActive || e.Scroll.Y() != 0 {
+		t.Fatal("outward drag at top started a phantom fling")
+	}
+}
+
+func TestPenScrollControlTapsAndHover(t *testing.T) {
+	e, tt := newPenScrollTester(t, "- [ ] task\n\n<details>\n<summary>More</summary>\n\nBody\n\n</details>\n\n"+longPenDoc(), true, nil)
+	tt.UsePointer(ui.PointerPen, .5)
+	r := e.rows[0]
+	task := ui.Point{X: r.x - 12, Y: r.y + 10}
+	tt.Press(task, 0)
+	e.input(canvasinput.Event{Kind: canvasinput.PointerMove, Button: -1, Y: 300}, nil, nil, nil)
+	if e.pen.phase != penPending {
+		t.Fatal("hover started a pan")
+	}
+	tt.Release(task)
+	if !e.Doc.Blocks[0].Checked {
+		t.Fatal("task tap lost")
+	}
+	tt.Press(task, 0)
+	tt.CancelPress()
+	if !e.Doc.Blocks[0].Checked {
+		t.Fatal("canceled second press toggled task")
+	}
+	tt.ClickCount(task, 2)
+	if e.Doc.Blocks[0].Checked {
+		t.Fatal("second native click did not uncheck task")
+	}
+	if len(e.foldButtons) == 0 {
+		t.Fatal("missing toggle button")
+	}
+	f := e.foldButtons[0].rect
+	p := ui.Point{X: f.X + f.W/2, Y: f.Y + f.H/2}
+	for _, folded := range []bool{false, true} {
+		tt.ClickAt(p)
+		tt.Frame()
+		if e.IsFolded(e.Doc.Blocks[1]) != folded {
+			t.Fatalf("fold state after successive taps, want %v", folded)
+		}
+	}
+}
+
+func TestPenScrollUnmountCancelsOnlyOwningPane(t *testing.T) {
+	for _, second := range []bool{true, false} {
+		e := New(longPenDoc())
+		show := ui.NewSignal(true)
+		tt := ui.NewTester(func() {
+			o := Options{Width: 420, Theme: ui.Current().Theme(), PenScroll: true}
+			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				View(e, o)
+				ui.Show(show.Get, func() { View(e, o) })
+			})
+		}, 900, 620)
+		tt.Frame()
+		right := e.mount
+		p := ui.Point{X: 200, Y: 180}
+		if second {
+			p.X = 650
+		}
+		tt.UsePointer(ui.PointerPen, .5)
+		tt.Press(p, 0)
+		if e.pen.phase != penPending || (e.pen.owner == right) != second {
+			t.Fatalf("wrong gesture owner for second=%v", second)
+		}
+		show.Set(false)
+		tt.Frame()
+		tt.Advance(time.Second)
+		if second {
+			if e.pen.owner != nil || e.pen.cancelLongPress != nil || e.dragging {
+				t.Fatal("removed pane kept its press")
+			}
+		} else if e.pen.phase != penSelecting || !e.dragging {
+			t.Fatal("removing another pane interrupted selection")
+		}
+		tt.CancelPress()
+	}
+}
+
+func TestPenScrollCodeButtonsAndHorizontalDrag(t *testing.T) {
+	e, tt := newPenScrollTester(t, "```go\n"+strings.Repeat("var a = 1; ", 35)+"\n```\n\n"+longPenDoc(), true, nil)
+	tt.UsePointer(ui.PointerPen, .6)
+	d := findCodeDecoration(t, e, "")
+	b := wrapButton(d)
+	tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
+	tt.Frame()
+	box, _, _, _, _, nowrap := e.codeScrollFor(e.rows[0])
+	if !nowrap || box.H <= 14 {
+		t.Fatalf("pen tap did not toggle wrapping: %+v", box)
+	}
+	p := ui.Point{X: box.X + 200, Y: box.Y + 6}
+	q := ui.Point{X: p.X - 80, Y: p.Y}
+	tt.Press(p, 0)
+	tt.MoveTo(q)
+	tt.Release(q)
+	if e.codeScrollX[d.id] != 80 || e.pressedCodeID != "" || e.Scroll.Y() != 0 {
+		t.Fatalf("horizontal drag x=%v, pressed=%q", e.codeScrollX[d.id], e.pressedCodeID)
+	}
+	p.Y = box.Y + box.H - 5
+	tt.Press(p, 0)
+	if e.codeBarDrag != d.id || e.pen.phase != penIdle {
+		t.Fatal("pen stole the horizontal scrollbar")
+	}
+	tt.Release(p)
+}
+
+func TestPenScrollCompactBlocks(t *testing.T) {
+	for _, picture := range []bool{false, true} {
+		md := "```go\n" + strings.Repeat("println(1)\n", 40) + "```"
+		if picture {
+			md = "![Tall](tall.png)"
+		}
+		e, tt := compactTester(md+"\n\n"+longPenDoc(), 900, 180, 180, ImageResource{Bitmap: makeTallGradientBitmap(400, 520), Width: 400, Height: 520, Local: true})
+		changeOptions(e, func(o *Options) { o.PenScroll = true })
+		tt.Frame()
+		r := e.rows[0]
+		p := ui.Point{X: r.rect.X + r.rect.W/2, Y: r.y + 110}
+		if picture {
+			b := r.picture.bounds
+			p = ui.Point{X: b.X + b.W/2, Y: b.Y + 110}
+		}
+		tt.UsePointer(ui.PointerPen, .6)
+		q := ui.Point{X: p.X, Y: p.Y - 60}
+		tt.Press(p, 0)
+		tt.Advance(20 * time.Millisecond)
+		tt.MoveTo(q)
+		tt.Advance(150 * time.Millisecond)
+		tt.Release(q)
+		tt.Frame()
+		id := r.leaf.Block.ID
+		got := e.codeScrollY[id]
+		if picture {
+			got = e.imageScrollY[id]
+		}
+		if got != 60 || e.Scroll.Y() != 0 || e.pen.flingActive || e.pressedCodeID != "" || e.pen.phase != penIdle {
+			t.Fatalf("picture=%v: inner=%g outer=%g pressed=%q phase=%v", picture, got, e.Scroll.Y(), e.pressedCodeID, e.pen.phase)
+		}
+		tt.Press(p, 0)
+		tt.Advance(20 * time.Millisecond)
+		tt.MoveTo(q)
+		tt.Release(q)
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+		if !e.pen.flingActive || e.codeScrollY[id]+e.imageScrollY[id] <= 120 || e.Scroll.Y() != 0 {
+			t.Fatalf("picture=%v: expected inertia inside compact block", picture)
+		}
+		tt.Wheel(p, 0, 3000, false, 0)
+		tt.Press(p, 0)
+		tt.MoveTo(q)
+		tt.Release(q)
+		if e.Scroll.Y() < 50 {
+			t.Fatalf("picture=%v: edge did not hand off to page", picture)
+		}
+	}
+}
+
+func TestPenScrollDirectHandlesAndEndParagraph(t *testing.T) {
+	e, tt := newPenScrollTester(t, "First\n\nSecond\n\n| A | B |\n|---|---|\n| 1 | 2 |", true, nil)
+	tt.UsePointer(ui.PointerPen, .6)
+	first, second := e.handles[0].rect, e.handles[1].rect
+	tt.Press(ui.Point{X: first.X + 10, Y: first.Y + 10}, 0)
+	tt.Release(ui.Point{X: second.X + 10, Y: second.Y + 10})
+	if e.Doc.Blocks[1].Text() != "First" {
+		t.Fatal("block handle did not move the block")
+	}
+	h := e.resizers[0]
+	tt.Press(ui.Point{X: h.x, Y: h.y + 12}, 0)
+	tt.Release(ui.Point{X: h.x + 35, Y: h.y + 12})
+	if widths := e.Doc.Blocks[2].Widths; len(widths) != 2 || widths[0] <= widths[1] {
+		t.Fatalf("resize handle did not resize: %v", widths)
+	}
+	d, ok := e.tableDecoration(e.Doc.Blocks[2].ID)
+	if !ok {
+		t.Fatal("missing table")
+	}
+	b := columnBar(d, 0)
+	p := ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}
+	tt.Press(p, 0)
+	if !e.tableColDrag.holding || e.pen.phase != penIdle {
+		t.Fatal("column bar lost the pen press")
+	}
+	tt.Release(p)
+	end, ok := e.endParagraphRect()
+	if !ok {
+		t.Fatal("missing insertion affordance")
+	}
+	p = ui.Point{X: end.X + 80, Y: end.Y + 15}
+	tt.Press(p, 0)
+	tt.Advance(time.Second)
+	tt.CancelPress()
+	if len(e.Doc.Blocks) != 3 {
+		t.Fatal("canceled hold inserted a paragraph")
+	}
+	tt.ClickAt(p)
+	if len(e.Doc.Blocks) != 4 {
+		t.Fatal("tap did not insert exactly one paragraph")
+	}
+}
+
+func TestPenScrollAnnotationAndInlineMath(t *testing.T) {
+	e, tt := newPenScrollTester(t, "Hand drawn notes\n\nBefore $x^2+1$ after.", true, nil)
+	tt.UsePointer(ui.PointerPen, .5)
+	focus(e, tt)
+	e.SetSelection(5, 10)
+	e.Annotate("wavy", "")
+	tt.Frame()
+	clickAt(e, tt, 7)
+	if !e.markPop.open || e.markPop.start != 5 || e.markPop.end != 10 {
+		t.Fatal("pen tap did not open the annotation")
+	}
+	tt.Key(0, ui.KeyEscape)
+	r := e.rows[1]
+	obj := r.layout.objects[0].rect
+	tt.ClickAt(ui.Point{X: r.x + obj.X + obj.W/2, Y: r.y + obj.Y + obj.H/2})
+	if e.inlinePopLayout == nil {
+		t.Fatal("pen tap did not open the formula")
+	}
+	p := ui.Point{X: e.inlinePopSource.X + e.inlinePopLayout.Caret(0).X, Y: e.inlinePopRect.Y + e.inlinePopRect.H/2}
+	q := ui.Point{X: e.inlinePopSource.X + e.inlinePopLayout.Caret(3).X, Y: p.Y}
+	tt.Press(p, 0)
+	tt.MoveTo(q)
+	tt.Release(q)
+	if e.Anchor != e.inlinePopStart || e.Caret != e.inlinePopStart+3 || e.pen.phase != penIdle {
+		t.Fatalf("pen did not select formula source: %d..%d", e.Anchor, e.Caret)
+	}
 }

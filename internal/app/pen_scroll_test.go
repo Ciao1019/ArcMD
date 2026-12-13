@@ -10,6 +10,32 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestPenScrollNarrowSettingsLanguages(t *testing.T) {
+	a, tt := newTestApp(t)
+	defer func() {
+		a.prefs.Language = "zh-Hans"
+		a.applyLanguage()
+	}()
+	tt.Resize(580, 680)
+	a.openSettings(tabGeneral)
+	for _, tc := range []struct{ lang, title, selectText, scroll string }{
+		{"zh-Hans", "手写笔滑动", "选择文字", "滚动页面"},
+		{"zh-Hant", "手寫筆滑動", "選取文字", "捲動頁面"},
+		{"en", "Stylus Drag", "Select Text", "Scroll Page"},
+	} {
+		a.prefs.Language = tc.lang
+		a.applyLanguage()
+		tt.SetDark(tc.lang != "zh-Hans")
+		tt.Frame()
+		for _, label := range []string{tc.title, tc.selectText, tc.scroll} {
+			r, ok := tt.Find(label)
+			if !ok || r.W <= 0 || r.X < 0 || r.X+r.W > 580 {
+				t.Fatalf("%s: missing or clipped %q: %+v", tc.lang, label, r)
+			}
+		}
+	}
+}
+
 func TestPenScrollSettingsAndEditorIntegration(t *testing.T) {
 	a, tt := newTestApp(t)
 	var sb strings.Builder

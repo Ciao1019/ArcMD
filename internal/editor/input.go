@@ -93,13 +93,13 @@ func (e *Editor) handleContextMenuPress(x, y float32) {
 
 func (e *Editor) input(ev canvasinput.Event, read func() string, write func(string), open func(string)) bool {
 	e.lastInput = ev.Time
+	if handled, stop := e.handlePenActive(ev, read, write, open); stop {
+		return handled
+	}
 	if e.handleZoomInput(ev) || e.scrollInlineMathSource(ev) {
 		return true
 	}
 	e.sync()
-	if handled, stop := e.handlePenActive(ev, read, write, open); stop {
-		return handled
-	}
 	if ev.Button == 0 {
 		switch ev.Kind {
 		case canvasinput.PointerDown:
@@ -135,7 +135,7 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 	if e.handleCompactScrollInput(ev) {
 		return true
 	}
-	if e.handlePenPress(ev, read, write, open) {
+	if e.handlePenPress(ev) {
 		return true
 	}
 	if ev.Kind == canvasinput.PointerDown && ev.Button == 0 {

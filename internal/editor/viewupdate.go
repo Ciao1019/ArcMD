@@ -66,7 +66,7 @@ func (e *Editor) bindView() *editorMount {
 			m.cancel()
 		}
 		delete(e.mounts, m)
-		if len(e.mounts) == 0 {
+		if len(e.mounts) == 0 || e.pen.owner == m {
 			e.resetPenState()
 		}
 		if e.mount == m {

@@ -1078,7 +1078,7 @@ func (e *Editor) paintFileDropPreview(p *ui.Painter, bounds ui.Rect, t *ui.Theme
 	})
 }
 
-func (e *Editor) imageControls(options *Options) {
+func (e *Editor) imageControls(options *Options, mount *editorMount) {
 	pictureHoverID := ui.NewSignal("")
 	type pictureRow struct {
 		id                string
@@ -1092,7 +1092,7 @@ func (e *Editor) imageControls(options *Options) {
 		return int(e.Scroll.Y() / step)
 	})
 	rows := func() []pictureRow {
-		e.mount.revision.Get()
+		mount.revision.Get()
 		if e.printing || e.dragActive || !e.hasLayoutImages {
 			return nil
 		}
@@ -1208,7 +1208,19 @@ func (e *Editor) imageControls(options *Options) {
 				pictureHoverID.Set("")
 			}
 		})
+		// This focusable box captures the press instead of the writing surface.
+		// Keep its native click for taps only, even if a pan ends inside it.
+		var penGen uint64
+		var suppressClick bool
+		ui.OnCleanup(func() {
+			if penGen != 0 && e.pen.gen == penGen && e.pen.phase != penIdle {
+				e.resetPenState()
+			}
+		})
 		picture.OnClick(func() {
+			if suppressClick {
+				return
+			}
 			e.FocusBlock(id)
 			if e.imageCaptionID != "" {
 				e.imageCaptionID, e.ready = "", false
@@ -1218,13 +1230,48 @@ func (e *Editor) imageControls(options *Options) {
 		open := func() { e.openImageLightbox(f.name, f.resource, picture.Bounds(), src, o); e.invalidate() }
 		picture.OnShortcut(0, ui.KeyEnter, open).OnShortcut(0, ui.KeySpace, open)
 		handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
-			if ev.Kind == canvasinput.PointerDown && ev.Button == 0 && ev.Clicks == 2 {
+			if ev.Kind == canvasinput.PointerDown {
+				suppressClick = false
+				if ev.Pointer != ui.PointerPen || ev.Button != 0 || ev.Mods != 0 {
+					e.stopPenFling()
+				}
+			}
+			if ev.Kind == canvasinput.Scroll || ev.Kind == canvasinput.KeyDown || ev.Kind == canvasinput.Zoom {
+				e.stopPenFling()
+			}
+			if ev.Kind == canvasinput.PointerDown && ev.Button == 0 && ev.Clicks == 2 && !e.pen.flingActive {
 				open()
 				return true
 			}
 			if e.handleImageBoxInput(id, r, ev) {
+				e.stopPenFling()
 				e.invalidate()
 				return true
+			}
+			if e.penScroll && ev.Kind == canvasinput.PointerDown && ev.Pointer == ui.PointerPen && ev.Button == 0 && ev.Mods == 0 {
+				ev.X += r.X
+				ev.Y += r.Y
+				e.beginPenPending(ev, e.pen.flingActive, true)
+				e.pen.owner = mount
+				penGen = e.pen.gen
+				return true
+			}
+			if penGen != 0 && (ev.Kind == canvasinput.PointerMove || ev.Kind == canvasinput.PointerUp) {
+				current := penGen == e.pen.gen
+				if ev.Kind == canvasinput.PointerUp {
+					suppressClick = !current || e.pen.phase != penPending || e.pen.stoppedFling
+					penGen = 0
+					c.Post(func() { suppressClick = false })
+					if current && e.pen.phase == penPending {
+						e.resetPenState()
+						return true
+					}
+				}
+				if !current {
+					return false
+				}
+				handled, _ := e.handlePenActive(ev, nil, nil, nil)
+				return handled
 			}
 			if ev.Kind != canvasinput.KeyDown {
 				return false

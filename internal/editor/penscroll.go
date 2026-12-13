@@ -47,6 +47,7 @@ const (
 )
 
 type penScrollState struct {
+	owner           *editorMount
 	phase           penGesturePhase
 	axis            penPanAxis
 	gen             uint64
@@ -59,6 +60,8 @@ type penScrollState struct {
 	hasVelocity     bool
 	velY            float32
 	stoppedFling    bool
+	selectOnDrag    bool
+	insideCompact   bool
 	codeID          string
 	cancelLongPress func()
 	replaying       bool
@@ -87,15 +90,16 @@ func (e *Editor) stopPenFling() {
 }
 
 func (e *Editor) resetPenState() {
-	e.pen.gen++
 	e.cancelPenLongPress()
-	e.stopPenFling()
-	e.pen.phase = penIdle
-	e.pen.axis = penAxisNone
-	e.pen.stoppedFling = false
-	e.pen.codeID = ""
-	e.pen.hasVelocity = false
-	e.pen.velY = 0
+	if e.pen.phase == penSelecting {
+		e.dragging = false
+		e.pendingLink = linkSpan{}
+		e.pendingToggleID = ""
+	}
+	if e.pen.phase != penIdle {
+		e.pressedCodeID = ""
+	}
+	e.pen = penScrollState{gen: e.pen.gen + 1}
 }
 
 func (e *Editor) penWindowPos(ev canvasinput.Event) (float32, float32) {
@@ -116,9 +120,28 @@ func (e *Editor) penHitsDirectControl(x, y float32) bool {
 				return true
 			}
 		}
-		for _, h := range e.handles {
+		start, end := e.visibleHandleRange(y-64, y+64)
+		for i := start; i < end; i++ {
+			h := e.indexedHandle(i)
 			if x >= h.rect.X && x <= h.rect.X+h.rect.W && y >= h.rect.Y && y <= h.rect.Y+h.rect.H {
 				return true
+			}
+		}
+		for i := range e.decorationSpace.between(y-28, y+28) {
+			d := *e.indexedDecoration(i)
+			if d.kind != "table" || !e.barsShown(d) {
+				continue
+			}
+			p := ui.Point{X: x, Y: y}
+			for j := 0; j+1 < len(d.cols); j++ {
+				if columnBar(d, j).Contains(p) {
+					return true
+				}
+			}
+			for j := 0; j+1 < len(d.rows); j++ {
+				if rowBar(d, j).Contains(p) {
+					return true
+				}
 			}
 		}
 	}
@@ -152,13 +175,27 @@ func (e *Editor) penHorizontalCodeID(x, y float32) string {
 	return ""
 }
 
+func (e *Editor) scrollPenCompact(deltaY float32) bool {
+	down := e.pen.downEv
+	if !e.handleCompactScrollInput(canvasinput.Event{Kind: canvasinput.Scroll, X: down.X, Y: down.Y, DY: deltaY}) {
+		return false
+	}
+	e.invalidate()
+	return true
+}
+
 func (e *Editor) applyPenDocScroll(deltaY float32) bool {
 	if deltaY == 0 {
 		return false
 	}
-	e.scrollGlide.active = false
-	e.scrollGlide.wheel = false
-	e.outlineState.jump = outlineJump{}
+	// Give the compact block under the initial press first refusal, just
+	// like the wheel. Once it reaches an edge, stay with the outer page.
+	if e.pen.insideCompact {
+		if e.scrollPenCompact(deltaY) {
+			return true
+		}
+		e.pen.insideCompact = false
+	}
 
 	cur := e.Scroll.Y()
 	maxY := e.Scroll.MaxY()
@@ -198,43 +235,58 @@ func (e *Editor) replayPenEvent(ev canvasinput.Event, read func() string, write 
 	return e.input(ev, read, write, open)
 }
 
-func (e *Editor) activatePenLongPress(read func() string, write func(string), open func(string)) {
+func (e *Editor) activatePenSelection() {
 	if e.pen.phase != penPending {
 		return
 	}
 	e.cancelPenLongPress()
 	down := e.pen.downEv
 	e.pen.phase = penSelecting
-	e.pen.stoppedFling = false
-	e.replayPenEvent(down, read, write, open)
+	// A hold is a selection gesture. Replaying a click here could toggle
+	// a task, insert a paragraph, or arm a link before release/cancel.
+	if !e.inSideMargin(down.X, down.Y) {
+		if at, ok := e.IndexForPoint(ui.Point{X: down.X, Y: down.Y}); ok {
+			e.UnmarkText()
+			e.clearBlocks()
+			e.pendingLink = linkSpan{}
+			e.pendingToggleID = ""
+			e.markPop = markPopover{}
+			e.startTextSelection(down, at)
+		}
+	}
 	e.invalidate()
 }
 
 // handlePenActive handles ongoing pen-scroll gestures (pending/panning/selecting)
 // and stops fling inertia on competing user inputs.
 func (e *Editor) handlePenActive(ev canvasinput.Event, read func() string, write func(string), open func(string)) (handled, stop bool) {
-	if e.pen.replaying {
+	if !e.penScroll || e.pen.replaying {
 		return false, false
 	}
 	switch ev.Kind {
-	case canvasinput.Scroll, canvasinput.KeyDown, canvasinput.Zoom:
-		e.stopPenFling()
+	case canvasinput.Scroll, canvasinput.KeyDown, canvasinput.Zoom, canvasinput.Command:
+		if e.pen.phase != penSelecting {
+			e.resetPenState()
+		}
 		return false, false
 	case canvasinput.PointerDown:
-		if ev.Pointer != ui.PointerPen || ev.Button != 0 || ev.Mods != 0 || ev.Clicks >= 2 {
+		if ev.Pointer != ui.PointerPen || ev.Button != 0 || ev.Mods != 0 {
 			e.resetPenState()
 			return false, false
 		}
 		if e.pen.flingActive {
 			// Tapping while a pen fling is coasting stops inertia cleanly
 			// without accidentally activating links or editing controls.
-			e.beginPenPending(ev, true, read, write, open)
+			e.beginPenPending(ev, true, false)
 			return true, true
+		}
+		if ev.Clicks >= 2 || e.pen.phase != penIdle {
+			e.resetPenState()
 		}
 		return false, false
 	case canvasinput.PointerMove:
-		if ev.Button == -1 {
-			return false, false
+		if ev.Button != 0 || ev.Pointer != ui.PointerPen {
+			return false, e.pen.phase != penIdle
 		}
 		switch e.pen.phase {
 		case penPending:
@@ -244,6 +296,13 @@ func (e *Editor) handlePenActive(ev canvasinput.Event, read func() string, write
 		}
 		return false, false
 	case canvasinput.PointerUp:
+		if e.pen.phase != penIdle && (ev.Canceled || ev.Button != 0 || ev.Pointer != ui.PointerPen) {
+			e.resetPenState()
+			return true, true
+		}
+		if e.pen.phase != penIdle {
+			e.pressedCodeID = ""
+		}
 		switch e.pen.phase {
 		case penPending:
 			return e.handlePenPendingUp(ev, read, write, open), true
@@ -260,30 +319,32 @@ func (e *Editor) handlePenActive(ev canvasinput.Event, read func() string, write
 
 // handlePenPress intercepts primary single-tap stylus presses in pen-scroll
 // mode after dedicated overlays and scrollbars have had first refusal.
-func (e *Editor) handlePenPress(ev canvasinput.Event, read func() string, write func(string), open func(string)) bool {
+func (e *Editor) handlePenPress(ev canvasinput.Event) bool {
 	if e.pen.replaying || !e.penScroll {
 		return false
 	}
-	if ev.Kind != canvasinput.PointerDown || ev.Pointer != ui.PointerPen || ev.Button != 0 || ev.Mods != 0 || ev.Clicks != 1 {
+	if ev.Kind != canvasinput.PointerDown || ev.Pointer != ui.PointerPen || ev.Button != 0 || ev.Mods != 0 || ev.Clicks >= 2 {
 		return false
 	}
 	if e.penHitsDirectControl(ev.X, ev.Y) {
+		e.pen.lastTapAt = time.Time{}
 		return false
 	}
 	wx, wy := e.penWindowPos(ev)
-	if !e.pen.lastTapAt.IsZero() && !ev.Time.IsZero() && ev.Time.Sub(e.pen.lastTapAt) <= penDoubleTapWindow {
+	double := false
+	if dt := ev.Time.Sub(e.pen.lastTapAt); !e.pen.lastTapAt.IsZero() && dt >= 0 && dt <= penDoubleTapWindow {
 		dx, dy := wx-e.pen.lastTapWinX, wy-e.pen.lastTapWinY
-		if dx*dx+dy*dy <= penDoubleTapRadius*penDoubleTapRadius {
-			e.pen.lastTapAt = time.Time{}
-			return false
-		}
+		double = dx*dx+dy*dy <= penDoubleTapRadius*penDoubleTapRadius
 	}
-	e.beginPenPending(ev, false, read, write, open)
+	e.beginPenPending(ev, false, false)
+	e.pen.selectOnDrag = double
 	return true
 }
 
-func (e *Editor) beginPenPending(ev canvasinput.Event, stoppedFling bool, read func() string, write func(string), open func(string)) {
+func (e *Editor) beginPenPending(ev canvasinput.Event, stoppedFling, picture bool) {
 	e.resetPenState()
+	e.scrollGlide.active, e.scrollGlide.wheel = false, false
+	e.outlineState.jump = outlineJump{}
 	wx, wy := e.penWindowPos(ev)
 	e.pen.phase = penPending
 	e.pen.axis = penAxisNone
@@ -292,15 +353,19 @@ func (e *Editor) beginPenPending(ev canvasinput.Event, stoppedFling bool, read f
 	e.pen.lastWinX, e.pen.lastWinY = wx, wy
 	e.pen.lastMoveAt = ev.Time
 	e.pen.stoppedFling = stoppedFling
+	e.pen.insideCompact = e.codeMaxHeight > 0 || e.imageMaxHeight > 0
+	if picture {
+		return
+	}
 	e.pen.codeID = e.penHorizontalCodeID(ev.X, ev.Y)
 
-	if e.services != nil {
+	if e.services != nil && !stoppedFling {
 		gen := e.pen.gen
 		e.pen.cancelLongPress = e.services.After(penLongPressDelay, func() {
 			if e.pen.gen != gen || e.pen.phase != penPending {
 				return
 			}
-			e.activatePenLongPress(read, write, open)
+			e.activatePenSelection()
 		})
 	}
 }
@@ -310,11 +375,11 @@ func (e *Editor) handlePenPendingMove(ev canvasinput.Event, read func() string, 
 	dx := wx - e.pen.downWinX
 	dy := wy - e.pen.downWinY
 	if dx*dx+dy*dy <= penSlop*penSlop {
-		if !ev.Time.IsZero() && !e.pen.downEv.Time.IsZero() && ev.Time.Sub(e.pen.downEv.Time) >= penLongPressDelay {
-			e.activatePenLongPress(read, write, open)
-			return e.replayPenEvent(ev, read, write, open)
-		}
 		return true
+	}
+	if e.pen.selectOnDrag {
+		e.activatePenSelection()
+		return e.replayPenEvent(ev, read, write, open)
 	}
 	e.cancelPenLongPress()
 	e.pen.phase = penPanning
@@ -383,9 +448,11 @@ func (e *Editor) handlePenPendingUp(ev canvasinput.Event, read func() string, wr
 		return true
 	}
 	wx, wy := e.penWindowPos(ev)
-	e.pen.lastTapAt = ev.Time
-	e.pen.lastTapWinX, e.pen.lastTapWinY = wx, wy
 	e.replayPenEvent(down, read, write, open)
+	if e.dragging && e.pendingLink.url == "" && e.pendingToggleID == "" && !e.pen.selectOnDrag {
+		e.pen.lastTapAt = ev.Time
+		e.pen.lastTapWinX, e.pen.lastTapWinY = wx, wy
+	}
 	e.replayPenEvent(ev, read, write, open)
 	return true
 }
@@ -404,6 +471,9 @@ func (e *Editor) handlePenPanUp(ev canvasinput.Event) bool {
 	e.pen.velY = 0
 
 	if ev.Canceled || axis != penAxisDocY || !hasVel {
+		return true
+	}
+	if y := e.Scroll.Y(); !e.pen.insideCompact && ((velY < 0 && y <= 0) || (velY > 0 && y >= e.Scroll.MaxY())) {
 		return true
 	}
 	if !ev.Time.IsZero() && !lastMoveAt.IsZero() && ev.Time.Sub(lastMoveAt) > penFlingStaleMove {
@@ -433,7 +503,7 @@ func (e *Editor) stepPenFling() {
 		return
 	}
 	c := ui.Current()
-	if c.Preferences().ReduceMotion || e.dragging {
+	if c.Preferences().ReduceMotion || e.dragging || e.scrollGlide.active || e.outlineState.jump.id != "" {
 		e.stopPenFling()
 		return
 	}
@@ -458,13 +528,22 @@ func (e *Editor) stepPenFling() {
 	dist := float32(float64(e.pen.flingVel) * (decay - 1.0) / k)
 	e.pen.flingVel = float32(float64(e.pen.flingVel) * decay)
 
+	// A direct drag can hand off at an edge. Inertia stays in the block
+	// where it started so it never unexpectedly moves the surrounding page.
+	if e.pen.insideCompact {
+		if !e.scrollPenCompact(dist) || abs32(e.pen.flingVel) < penFlingStop {
+			e.stopPenFling()
+		}
+		return
+	}
+
 	baseY := curY
 	if math.Abs(float64(curY-e.pen.flingLastY)) <= 1 && math.Abs(float64(e.pen.flingPendingY-curY)) > 1 {
 		baseY = e.pen.flingPendingY
 	}
 	maxY := e.Scroll.MaxY()
 	nextY := min(max(0, baseY+dist), maxY)
-	if math.Abs(float64(nextY-baseY)) < 0.05 || abs32(e.pen.flingVel) < penFlingStop {
+	if nextY == 0 || nextY == maxY || math.Abs(float64(nextY-baseY)) < 0.05 || abs32(e.pen.flingVel) < penFlingStop {
 		if math.Abs(float64(nextY-baseY)) >= 0.05 {
 			e.Scroll.SetY(nextY)
 		}
