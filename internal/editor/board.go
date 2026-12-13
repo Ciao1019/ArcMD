@@ -52,6 +52,7 @@ type BoardOptions struct {
 	Page              Page
 	Compact           bool // true when embedded inline inside a Markdown document
 	ReadOnly          bool
+	PenScroll         bool
 	WikiSuggest       func(query string) []string
 	OpenWiki          func(name string, split bool)
 	LinkedMentions    func() (names []string, loading bool) // other documents mentioning this whiteboard
@@ -76,6 +77,7 @@ type Board struct {
 	Scene      *whiteboard.Scene
 	History    whiteboard.History
 	ReadOnly   bool
+	penScroll  bool
 	Tool       BoardTool
 	ToolLocked bool
 	ShowGrid   bool

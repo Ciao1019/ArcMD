@@ -32,7 +32,9 @@ func formView(
 		fcfg := ensureFormConfig(&view, db)
 		fields := resolvedFormFields(db, fcfg)
 
-		ui.ScrollView().Key("form-scroll").TrackScroll(st.FormScroll).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
+		formScroll := ui.ScrollView().Key("form-scroll").TrackScroll(st.FormScroll).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
+		st.attachPenScroll(formScroll, st.FormScroll)
+		formScroll.Children(func() {
 			ui.Column().Key("form-center").Style(style.Width(style.Fill), style.Align(style.Center), style.Padding(20, 22, 32, 22)).Children(func() {
 				ui.Column().Key("form-shell").Style(style.Width(640), style.MaxWidth(style.Percent(100)), style.Gap(12)).Children(func() {
 					if !opts.ReadOnly {

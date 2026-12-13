@@ -37,12 +37,22 @@ func (e *Editor) extendSelection(x, y float32) {
 		return
 	}
 	if at, ok := e.IndexForPoint(ui.Point{X: x, Y: y}); ok {
-		if at > e.Anchor {
+		anchor := e.Anchor
+		// Pointer moves and edge-autoscroll frames must preserve the same
+		// initial word, even as the nib crosses back through it.
+		if e.pen.phase == penSelecting && e.pen.hasAnchorSpan {
+			if at < e.pen.anchorStart {
+				e.SetSelection(e.pen.anchorEnd, at)
+				return
+			}
+			anchor, at = e.pen.anchorStart, max(at, e.pen.anchorEnd)
+		}
+		if at > anchor {
 			if leaf := e.Engine.LeafAt(at); e.isAtomicOrHiddenImage(leaf.Block) {
 				at = leaf.End
 			}
 		}
-		e.SetSelection(e.Anchor, at)
+		e.SetSelection(anchor, at)
 	}
 }
 

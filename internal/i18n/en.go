@@ -3149,4 +3149,9 @@ var en = map[string]string{
 	"可用工具":                     "Available Tools",
 	"可重复添加":                    "Reusable",
 	"拖入预览，或按 Enter 添加":         "Drag into the preview or press Enter to add.",
+
+	"手写笔滑动": "Stylus Drag",
+	"仅对手写笔生效。选择「滚动页面」后，拖滑像手指一样平滑滚屏并带惯性；轻点仍定位光标与链接，长按停顿或双击后拖动可临时选字。不影响鼠标与白板绘画。": "Applies to stylus input only. In Scroll Page mode, dragging pans smoothly with inertia like touch; taps still place the caret and open links, and long-pressing or double-tapping then dragging selects text. Mouse selection and whiteboard drawing are unaffected.",
+	"选择文字": "Select Text",
+	"滚动页面": "Scroll Page",
 }

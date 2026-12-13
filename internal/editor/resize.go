@@ -157,6 +157,11 @@ func (e *Editor) restoreResizeAnchor(anchor resizeAnchor) {
 				e.scrollGlide.pending = nextY
 			}
 		}
+		if e.pen.flingActive {
+			// The same content is still in view. Don't mistake the corrected
+			// offset for an external scroll on the next inertia frame.
+			e.pen.flingLastY, e.pen.flingPendingY = nextY, nextY
+		}
 		if e.outlineState.jump.id != "" {
 			e.outlineState.jump.from = max(0, e.outlineState.jump.from+dy)
 			e.outlineState.jump.to = max(0, e.outlineState.jump.to+dy)

@@ -431,6 +431,7 @@ func (a *App) librarySpaces() {
 	t := c.Theme()
 	row := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinHeight(0)).Key("library-cards").TrackScroll(a.library.cards.Track()).
 		FocusGroup(ui.Horizontal)
+	xPen := a.penScroll(row, a.library.cards.Track(), uistate.PenScrollX)
 	// The cards are as tall as the row, which a scroll does not give its
 	// content by itself.
 	size := row.Size()
@@ -441,7 +442,7 @@ func (a *App) librarySpaces() {
 			// the order changes. A pose moves the held card between its siblings.
 			ui.For(func() []*space.Space { a.watchModel(); return a.state.Spaces },
 				func(sp *space.Space) string { return sp.ID }, func(sp *space.Space) {
-					card := a.spaceCard(sp)
+					card := a.spaceCard(sp, xPen)
 					ui.Effect(func() {
 						a.watchModel()
 						m := a.library.move
@@ -507,7 +508,7 @@ func (a *App) librarySpaces() {
 // documents, and a foot to make a document or open the space's menu.
 // moved is the card the grip drags or one gliding into its slot, which the
 // caller places; the others slide as the slots change.
-func (a *App) spaceCard(s *space.Space) ui.Element {
+func (a *App) spaceCard(s *space.Space, xPen *uistate.PenScroller) ui.Element {
 	base := a.docTheme
 	look := lookOf(space.ThemeOf(s), base.Dark)
 	t := spaceTheme(base, look)
@@ -526,14 +527,15 @@ func (a *App) spaceCard(s *space.Space) ui.Element {
 	}
 	over := hoverState(card)
 	cardHovered := func() bool { return canInteract && !active && over.Get() }
+	openSpace := func() {
+		a.switchSpace(s.ID)
+		if a.state.ActiveSpace() == s {
+			a.closeLibrary()
+		}
+	}
 	if canInteract && !active {
 		card.Style(style.Cursor(style.CursorPointer))
-		card.OnClick(func() {
-			a.switchSpace(s.ID)
-			if a.state.ActiveSpace() == s {
-				a.closeLibrary()
-			}
-		})
+		xPen.OnClick(card, openSpace)
 	}
 	card.Draw(func(p *ui.Painter, r ui.Rect) {
 		look.paint(p, r, 14, false)
@@ -579,13 +581,17 @@ func (a *App) spaceCard(s *space.Space) ui.Element {
 				a.editSpace(s)
 			})
 		})
-		h.OnClick(func() {
-			a.switchSpace(s.ID)
-			if a.state.ActiveSpace() == s {
-				a.closeLibrary()
-			}
-		})
+		xPen.OnClick(h, openSpace)
 		body := ui.ScrollView().Key("body").Style(style.Grow(1), style.MinHeight(0), style.Gap(1))
+		pen := a.penScroll(body, nil).NestIn(xPen)
+		// The scroll view captures blank presses that used to hit the card.
+		if canInteract && !active {
+			body.OnClick(func() {
+				if !pen.ConsumeSuppressedClick() {
+					openSpace()
+				}
+			})
+		}
 		body.Children(func() {
 			type contents struct {
 				revision uint64
@@ -610,7 +616,7 @@ func (a *App) spaceCard(s *space.Space) ui.Element {
 				if len(nodes) == 0 {
 					ui.Text(i18n.T("暂无文档")).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.Padding(6, 10))
 				}
-				a.cardNodes(s, nodes, 0)
+				a.cardNodes(s, nodes, 0, pen)
 			})
 		})
 		ui.Row().Key("foot").Style(style.Height(30), style.Gap(2), style.Align(style.Center)).Children(func() {
@@ -660,11 +666,11 @@ func (a *App) spaceCard(s *space.Space) ui.Element {
 }
 
 // cardNodes builds a card's folders and documents.
-func (a *App) cardNodes(s *space.Space, nodes []*vault.Node, depth int) {
+func (a *App) cardNodes(s *space.Space, nodes []*vault.Node, depth int, pen *uistate.PenScroller) {
 	c := ui.Current()
 	for _, n := range nodes {
 		if !n.Dir {
-			a.cardDoc(s, n, depth)
+			a.cardDoc(s, n, depth, pen)
 			continue
 		}
 		t := c.Theme()
@@ -672,7 +678,7 @@ func (a *App) cardNodes(s *space.Space, nodes []*vault.Node, depth int) {
 		row := a.cardRow("dir:"+n.Path, n.Title(), depth).Role(ui.RoleTreeItem).Expanded(open)
 		into := ui.NewSignal(false)
 		if a.library.move == nil {
-			row.Drag(cardDragged{space: s.ID, rel: n.Path, dir: true})
+			pen.Drag(row, cardDragged{space: s.ID, rel: n.Path, dir: true})
 			row.OnDragging(func(in bool) {
 				alpha := float32(1)
 				if in {
@@ -723,12 +729,12 @@ func (a *App) cardNodes(s *space.Space, nodes []*vault.Node, depth int) {
 				cardIntoBadge()
 			})
 		})
-		row.OnClick(func() {
+		pen.OnClick(row, func() {
 			s.SetExpanded(n.Path, !open)
 			a.saveState()
 		})
 		if s.IsExpanded(n.Path) {
-			a.cardNodes(s, n.Children, depth+1)
+			a.cardNodes(s, n.Children, depth+1, pen)
 		}
 	}
 }
@@ -749,7 +755,7 @@ func cardIntoBadge() {
 
 // cardDoc is a document's row in a card; the open document is glass. A
 // click opens it in its space and closes the library.
-func (a *App) cardDoc(s *space.Space, n *vault.Node, depth int) {
+func (a *App) cardDoc(s *space.Space, n *vault.Node, depth int, pen *uistate.PenScroller) {
 	c := ui.Current()
 	t := c.Theme()
 	rel, title := n.Path, n.Title()
@@ -757,7 +763,7 @@ func (a *App) cardDoc(s *space.Space, n *vault.Node, depth int) {
 	chosen := a.doc != nil && a.doc.space == s && a.doc.rel == rel
 	row := a.cardRow("doc:"+rel, title, depth).Role(ui.RoleTreeItem).AccessSelected(chosen)
 	if !missing && a.library.move == nil {
-		row.Drag(cardDragged{space: s.ID, rel: rel})
+		pen.Drag(row, cardDragged{space: s.ID, rel: rel})
 		row.OnDragging(func(in bool) {
 			alpha := float32(1)
 			if in {
@@ -788,7 +794,7 @@ func (a *App) cardDoc(s *space.Space, n *vault.Node, depth int) {
 			ui.Icon(iconAlert).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted.Alpha(0.75)), style.NoShrink(true))
 		}
 	})
-	row.OnClick(func() {
+	pen.OnClick(row, func() {
 		a.switchSpaceOnly(s.ID)
 		if a.state.ActiveSpace() != s {
 			return // the open document could not be saved
@@ -877,7 +883,9 @@ func (a *App) libraryTrashRows(l *library, ink style.Color) {
 		return
 	}
 	now := time.Now()
-	ui.ScrollView().Key("trash-list").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+	trashScroll := ui.ScrollView().Key("trash-list").Style(style.Grow(1), style.MinHeight(0))
+	trashPen := a.penScroll(trashScroll, nil)
+	trashScroll.Children(func() {
 		day := ""
 		for _, it := range shown {
 			if d := dayLabel(it.Deleted, now); d != day {
@@ -886,7 +894,7 @@ func (a *App) libraryTrashRows(l *library, ink style.Color) {
 					ui.Text(d).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(ink.Alpha(0.6)))
 				})
 			}
-			a.trashRow(it, now)
+			a.trashRow(it, now, trashPen)
 		}
 	})
 }
@@ -895,7 +903,7 @@ func (a *App) libraryTrashRows(l *library, ink style.Color) {
 // over where it was and when it went, and, under the pointer, the bin
 // (forget ArcMD's copy) and the arrow putting it back. A click puts it
 // back too, as a click on an archived tab restores it in Arc.
-func (a *App) trashRow(it trashbin.Item, now time.Time) {
+func (a *App) trashRow(it trashbin.Item, now time.Time, trashPen *uistate.PenScroller) {
 	c := ui.Current()
 	t := c.Theme()
 	ink := libraryInk(t)
@@ -937,7 +945,7 @@ func (a *App) trashRow(it trashbin.Item, now time.Time) {
 				a.restoreDeleted(it)
 			})
 		})
-		card.OnClick(func() {
+		trashPen.OnClick(card, func() {
 			if !acted {
 				a.restoreDeleted(it)
 			}

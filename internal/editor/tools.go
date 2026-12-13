@@ -692,7 +692,9 @@ func (e *Editor) popups(surface ui.Element) {
 		themedOverlay(func() {
 			panel := ui.Column().Key("callout-colors").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(230))
 			e.popover(panel).Children(func() {
-				ui.ScrollView().Key("callout-colors-scroll").Style(mygostyle.MaxHeight(max(72, maxH-2))).Children(func() {
+				colorScroll := ui.ScrollView().Key("callout-colors-scroll").Style(mygostyle.MaxHeight(max(72, maxH-2)))
+				e.attachPenScroll(colorScroll, nil)
+				colorScroll.Children(func() {
 					ui.Column().Style(mygostyle.Padding(10), mygostyle.Gap(6)).Children(func() {
 						ui.Text(i18n.T("高亮块颜色")).Style(mygostyle.FontSize(12), mygostyle.TextColor(mygostyle.Palette.Text))
 						e.colorSwatches(e.colorID, func() { e.colorOpen = false })

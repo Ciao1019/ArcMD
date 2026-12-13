@@ -11,6 +11,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/tex"
 	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -115,7 +116,8 @@ type outlineState struct {
 	// list is where the entries are scrolled; dragging is the heading
 	// being dragged, whose row is built while it is out of view so that
 	// the drag goes on (outlineRows).
-	list scrollPosition
+	list    scrollPosition
+	listPen *uistate.PenScroller
 
 	dragging string
 
@@ -443,7 +445,15 @@ func (e *Editor) outlineView(reserve, paneWidth float32, entries func()) {
 		close.OnClick(func() {
 			e.ToggleOutline()
 		})
-		ui.ScrollView().Key("outline-scroll").Style(style.Grow(1), style.MinHeight(0)).TrackScroll(s.list.Track()).Children(entries)
+		scroll := ui.ScrollView().Key("outline-scroll").Style(style.Grow(1), style.MinHeight(0)).TrackScroll(s.list.Track())
+		pen := e.attachPenScroll(scroll, s.list.Track())
+		s.listPen = pen
+		ui.OnCleanup(func() {
+			if s.listPen == pen {
+				s.listPen = nil
+			}
+		})
+		scroll.Children(entries)
 	})
 	panel.OnPressOutside(func() {
 		if s.mode == outlineFloating && s.floating {
@@ -612,7 +622,12 @@ func (e *Editor) outlineRows() {
 				label := e.outlineHeadingLabel(item)
 				row := ui.ButtonBase().Key("outline:"+item.id).Style(style.Height(m.row), style.Radius(m.radius), style.Padding(0, 8, 0, 8+float32(min(item.level-top, 4))*m.indent), style.Cursor(style.CursorPointer)).Label(i18n.T("跳到 ") + label).Tooltip(label).KeepFocus()
 				if item.id != title {
-					row.Drag(outlineDrag{item.id})
+					row.DragFrom(func() any {
+						if s.listPen != nil && s.listPen.Active() {
+							return nil
+						}
+						return outlineDrag{item.id}
+					})
 				}
 				row.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.05))))
 				// A section dragged onto a heading goes before it.
@@ -688,7 +703,7 @@ func (e *Editor) outlineRows() {
 						})
 					})
 				})
-				row.OnClick(func() {
+				s.listPen.OnClick(row, func() {
 					y := item.y
 					if index < len(e.outline) && e.outline[index].id == item.id {
 						y = e.indexedOutline(index).y

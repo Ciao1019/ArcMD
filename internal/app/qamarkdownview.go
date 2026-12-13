@@ -9,6 +9,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -35,7 +36,7 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 			if isQAMermaidLang(b.language) {
 				a.qaMermaidCard(turn, b)
 			} else {
-				qaMarkdownCode(b)
+				qaMarkdownCodeView(a, s, b)
 			}
 		})
 	case qaHeading:
@@ -180,7 +181,7 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 				})
 				runePos++
 
-				chip.OnClick(func() {
+				s.pen.OnClick(chip, func() {
 					a.openCitation(spaceID, first)
 				})
 				continue
@@ -272,13 +273,20 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 				return spans
 			}
 			if run.url != "" && !run.pending && qaWebLink(run.url) {
-				ui.Link("", run.url).Key(i).Label(run.text).Tooltip(run.url).Children(func() { ui.Spans(styledSpans) })
+				// MyGo composes the run itself, not children of a Link.
+				// Keep the styled glyphs and the activation on the same run.
+				ui.Spans(styledSpans).Key(i).Role(ui.RoleLink).Label(run.text).Tooltip(run.url).OnClick(func() {
+					if s == nil || !s.pen.ConsumeSuppressedClick() {
+						c.OpenURL(run.url)
+					}
+				})
 			} else {
 				ui.Spans(styledSpans).Key(i)
 			}
 			runePos += utf8.RuneCountInString(run.text)
 		}
 	}).Key(key).Style(style.FontSize(fontSize), style.LineHeight(1.72), style.LetterSpacing(0.28), style.TextColor(ink)).Selectable()
+	s.forwardSelectable(para)
 	return para
 }
 
@@ -349,6 +357,10 @@ func qaCodePreviewLine(text string, maxRunes int) (string, bool) {
 }
 
 func qaMarkdownCode(b *qaBlock) {
+	qaMarkdownCodeView(nil, nil, b)
+}
+
+func qaMarkdownCodeView(a *App, s *qaSession, b *qaBlock) {
 	c := ui.Current()
 	t := c.Theme()
 	pg := qaCodePage(t)
@@ -471,8 +483,17 @@ func qaMarkdownCode(b *qaBlock) {
 			}
 
 			spans := editor.CodeSpansFor(b.language, b.text, pg)
-			ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX)).Key("scroll").Children(func() {
-				ui.Spans(spans).Key("code").Style(style.Font("monospace"), style.FontSize(12.5), style.LineHeight(1.62), style.NoWrap(true), style.Padding(10, 14, 12, 14)).Selectable()
+			codeScroll := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX)).Key("scroll")
+			var codePen *uistate.PenScroller
+			if a != nil {
+				codePen = a.penScroll(codeScroll, nil, uistate.PenScrollX)
+			}
+			codeScroll.Children(func() {
+				codeEl := ui.Spans(spans).Key("code").Style(style.Font("monospace"), style.FontSize(12.5), style.LineHeight(1.62), style.NoWrap(true), style.Padding(10, 14, 12, 14)).Selectable()
+				if s != nil {
+					codePen.NestIn(s.pen)
+				}
+				codePen.ForwardSelectable(codeEl)
 			})
 		})
 	})

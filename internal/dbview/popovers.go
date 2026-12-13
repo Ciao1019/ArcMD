@@ -124,6 +124,7 @@ func optionCellPopover(
 		}
 
 		listBox := ui.ScrollView().Key("opt-scroll").Style(style.MaxHeight(240), style.MinWidth(0))
+		pen := st.attachPenScroll(listBox, nil)
 		listBox.Children(func() {
 			ui.Column().Style(style.Gap(2)).Children(func() {
 				renderOptionRow := func(opt database.SelectOption, idx int) {
@@ -195,7 +196,7 @@ func optionCellPopover(
 							})
 						}, dbGlassMenuBtnOptions())
 					})
-					row.OnClick(func() {
+					pen.OnClick(row, func() {
 						commitOption(opt.Name)
 					})
 				}
@@ -580,7 +581,9 @@ func relationCellPopover(
 
 		ui.DynamicOn(st.RelationQuery.Get, func(query string) {
 			filtered := matches(query)
-			ui.ScrollView().Key("rel-cand-scroll").Style(style.MaxHeight(196), style.MinWidth(0)).Children(func() {
+			relCandScroll := ui.ScrollView().Key("rel-cand-scroll").Style(style.MaxHeight(196), style.MinWidth(0))
+			pen := st.attachPenScroll(relCandScroll, nil)
+			relCandScroll.Children(func() {
 				ui.Column().Style(style.Gap(2)).Children(func() {
 					if len(filtered) == 0 {
 
@@ -608,7 +611,7 @@ func relationCellPopover(
 								ui.Icon(iconCheck).Style(style.FontSize(13), style.TextColor(pal.Accent))
 							}
 						})
-						row.OnClick(func() {
+						pen.OnClick(row, func() {
 							toggleRef(rc.Ref)
 						})
 					}

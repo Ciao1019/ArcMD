@@ -12,6 +12,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/bookdoc"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -67,6 +68,7 @@ type BookOptions struct {
 	FullWidth  bool
 	Zoom       float32
 	OnZoom     func(float32)
+	PenScroll  bool
 
 	PinnedChapter int // 1-based pinned chapter for EPUB embeds when > 0
 	PinChapter    func(ch1Based int)
@@ -92,6 +94,7 @@ type BookOptions struct {
 type BookViewer struct {
 	viewUpdates
 	releasePending bool
+	penScroll      bool
 	Doc            *bookdoc.Document
 	LoadErr        error
 	RequestFocus   bool
@@ -827,6 +830,9 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 	pg := opts.Page
 	wb := pg.Whiteboard
 
+	if v != nil {
+		v.penScroll = opts.PenScroll
+	}
 	root := ui.Row().Key("book-root").Style(s.Grow(1), s.Width(s.Percent(100)), s.Height(s.Percent(100)), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip))
 	if v == nil || v.LoadErr != nil || v.Doc == nil || v.Doc.ChapterCount() == 0 {
 		root.Style(s.Align(s.Center), s.Justify(s.Center)).Style(s.Background(t.Background)).Children(func() {
@@ -1128,6 +1134,7 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 						FullWidth:          fullW,
 						Zoom:               zoom,
 						OnZoom:             onZoom,
+						PenScroll:          opts.PenScroll,
 						CompactMargins:     opts.Compact,
 						Outline:            false,
 						DirectLinks:        true,
@@ -1318,7 +1325,11 @@ func (v *BookViewer) sidebarView(t *ui.Theme, pg Page, opts BookOptions) {
 				ui.Text(i18n.T("此文档没有目录条目")).Style(s.FontSize(12.5), s.TextColor(t.TextMuted))
 			})
 		} else {
-			ui.ScrollView().Key("book-toc-scroll").Style(s.Grow(1), s.MinHeight(0)).TrackScroll(v.TOCScroll.Track()).Children(func() {
+			tocScroll := ui.ScrollView().Key("book-toc-scroll").Style(s.Grow(1), s.MinHeight(0)).TrackScroll(v.TOCScroll.Track())
+			tocPen := uistate.AttachPenScroll(tocScroll, v.TOCScroll.Track(), uistate.PenScrollOptions{
+				Enabled: func() bool { return v.penScroll },
+			})
+			tocScroll.Children(func() {
 				list := ui.Column().Key("book-toc-list").Style(s.Padding(8), s.Gap(2))
 				list.Children(func() {
 					for i, item := range v.tocFlat {
@@ -1343,7 +1354,7 @@ func (v *BookViewer) sidebarView(t *ui.Theme, pg Page, opts BookOptions) {
 						row.Children(func() {
 							ui.Text(item.title).Style(s.FontSize(13), s.FontWeight(s.Weight(weight)), s.TextColor(fg), s.Grow(1), s.MinWidth(0), s.MaxLines(2))
 						})
-						row.OnClick(func() {
+						tocPen.OnClick(row, func() {
 							if item.chapter >= 0 {
 								v.GoToTOCItem(item)
 							}

@@ -12,6 +12,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
 	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo/style"
@@ -280,8 +281,10 @@ func (a *App) qaMermaidCard(turn *qaTurn, b *qaBlock) {
 			// Body: native vector diagram preview or highlighted Mermaid source.
 			if state.showSource {
 				spans := editor.CodeSpansFor("mermaid", b.text, pg)
-				ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX)).Key("scroll").Children(func() {
-					ui.Spans(spans).Key("code").Style(style.Font("monospace"), style.FontSize(12.5), style.LineHeight(1.62), style.NoWrap(true), style.Padding(10, 14, 12, 14)).Selectable()
+				srcScroll := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX)).Key("scroll")
+				srcPen := a.penScroll(srcScroll, nil, uistate.PenScrollX)
+				srcScroll.Children(func() {
+					srcPen.ForwardSelectable(ui.Spans(spans).Key("code").Style(style.Font("monospace"), style.FontSize(12.5), style.LineHeight(1.62), style.NoWrap(true), style.Padding(10, 14, 12, 14)).Selectable())
 				})
 			} else {
 				estW := float32(320)

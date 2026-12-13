@@ -830,7 +830,9 @@ func (e *Editor) databasePickerControl(surface ui.Element, o Options) {
 				}
 			})
 
-			ui.ScrollView().Key("db-pick-scroll").Style(mygostyle.MaxHeight(216), mygostyle.MinWidth(0)).Children(func() {
+			pickScroll := ui.ScrollView().Key("db-pick-scroll").Style(mygostyle.MaxHeight(216), mygostyle.MinWidth(0))
+			pen := e.attachPenScroll(pickScroll, nil)
+			pickScroll.Children(func() {
 				ui.Column().Style(mygostyle.Gap(2)).Children(func() {
 					if len(groups) == 0 {
 						ui.Text(i18n.T("没有匹配的视图")).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(6, 4))
@@ -853,7 +855,7 @@ func (e *Editor) databasePickerControl(surface ui.Element, o Options) {
 									ui.Icon(dbview.ViewIcon(vv.Type)).Style(mygostyle.FontSize(13), mygostyle.TextColor(t.TextMuted))
 									ui.Text(vName).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true), mygostyle.Grow(1), mygostyle.MinWidth(0))
 								})
-								row.OnClick(func() {
+								pen.OnClick(row, func() {
 									insertTarget(dbi.RelPath, vv.ID)
 									return
 								})
@@ -869,7 +871,7 @@ func (e *Editor) databasePickerControl(surface ui.Element, o Options) {
 							ui.Text(dbi.Title).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.Text), mygostyle.SingleLine(true), mygostyle.Grow(1), mygostyle.MinWidth(0))
 							ui.Text(dbi.RelPath).Style(mygostyle.FontSize(11), mygostyle.TextColor(t.TextMuted), mygostyle.SingleLine(true))
 						})
-						row.OnClick(func() {
+						pen.OnClick(row, func() {
 							insertTarget(dbi.RelPath, "")
 							return
 						})

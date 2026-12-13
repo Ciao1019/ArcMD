@@ -325,7 +325,9 @@ func (a *App) settingsView() {
 									if a.settingsTab == tabAbout {
 										scrollPadTop, scrollPadBot = 4, 20
 									}
-									ui.ScrollView().Key("settings-page-"+a.settingsTab).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(scrollPadTop, padH, scrollPadBot, padH), style.Gap(0)).Children(func() {
+									pageScroll := ui.ScrollView().Key("settings-page-"+a.settingsTab).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(scrollPadTop, padH, scrollPadBot, padH), style.Gap(0))
+									a.penScroll(pageScroll, nil)
+									pageScroll.Children(func() {
 										switch a.settingsTab {
 										case tabAppearance:
 											type appearance struct {
@@ -744,6 +746,8 @@ func (a *App) settingsGeneral(pal settingsLook) {
 	settingsDivider(pal)
 	settingsToggleRow(pal, "typewriter", i18n.T("打字机滚动"), i18n.T("正在写的一行始终停在页面中间。"), &a.prefs.Typewriter, a.savePrefs)
 	settingsDivider(pal)
+	a.penScrollRow(pal)
+	settingsDivider(pal)
 	settingsToggleRow(pal, "draw-annotations", i18n.T("打开文档时画出手绘标注"), i18n.T("页面上的标注依次画出来；减弱动态效果时直接显示。"), &a.prefs.DrawAnnotations, a.savePrefs)
 	settingsDivider(pal)
 	petOn := !a.prefs.PetHidden
@@ -845,6 +849,24 @@ func (a *App) lineEndingRow(pal settingsLook) {
 		})
 		settingsSegmented(pal, "choice", i18n.T("换行符"), &at, i18n.T("自动"), "LF", "CRLF").OnChange(func() {
 			a.prefs.LineEnding = prefs.LineEndings[at]
+			a.savePrefs()
+		})
+	})
+}
+
+func (a *App) penScrollRow(pal settingsLook) {
+	at := 0
+	if a.prefs.PenScroll {
+		at = 1
+	}
+	// Leave the description the full pane width, including in narrow windows.
+	ui.Column().Key("pen-scroll").Style(style.Padding(14, 0), style.Gap(8)).Children(func() {
+		ui.Column().Style(style.MinWidth(0), style.Gap(2.5)).Children(func() {
+			ui.Text(i18n.T("手写笔滑动")).Style(style.FontSize(13.5), style.FontWeight(500), style.TextColor(pal.text))
+			ui.Text(i18n.T("仅对手写笔生效。选择「滚动页面」后，拖滑像手指一样平滑滚屏并带惯性；轻点仍定位光标与链接，长按停顿或双击后拖动可临时选字。不影响鼠标与白板绘画。")).Style(style.FontSize(12), style.LineHeight(1.45), style.TextColor(pal.muted))
+		})
+		settingsSegmented(pal, "choice", i18n.T("手写笔滑动"), &at, i18n.T("选择文字"), i18n.T("滚动页面")).Style(style.AlignSelf(style.Start)).OnChange(func() {
+			a.prefs.PenScroll = at == 1
 			a.savePrefs()
 		})
 	})

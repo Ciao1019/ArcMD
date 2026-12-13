@@ -659,7 +659,9 @@ func (e *Editor) slashMenu(surface ui.Element) {
 			var subTriggerOffset float32
 
 			panel.Children(func() {
-				ui.ScrollView().Key("slash-scroll").Style(mygostyle.MaxHeight(min(float32(slashMaxH), maxH) - 2)).TrackScroll(e.slashScroll.Track()).Children(func() {
+				slashScroll := ui.ScrollView().Key("slash-scroll").Style(mygostyle.MaxHeight(min(float32(slashMaxH), maxH) - 2)).TrackScroll(e.slashScroll.Track())
+				pen := e.attachPenScroll(slashScroll, e.slashScroll.Track())
+				slashScroll.Children(func() {
 					topAnchor := ui.Box().Key("slash-top").Style(mygostyle.Height(0))
 					var selectedEl ui.Element
 					var hasSelected bool
@@ -732,7 +734,7 @@ func (e *Editor) slashMenu(surface ui.Element) {
 									subTriggerEl = row
 									subTriggerOffset = yOff
 								}
-								row.OnClick(func() {
+								pen.OnClick(row, func() {
 									e.slashIndex = i
 									e.slashSub = sub.id
 									e.slashSubIndex = 0
@@ -743,7 +745,7 @@ func (e *Editor) slashMenu(surface ui.Element) {
 								seenDirect = true
 								it := en.item
 								row = e.slashMenuRow("slash-row:"+it.label(), it.icon, e.tint(it.tint), it.label(), it.hint, it.rowTooltip(), selected, false, false, pal)
-								row.OnClick(func() {
+								pen.OnClick(row, func() {
 									run(it)
 								})
 							}
@@ -801,7 +803,9 @@ func (e *Editor) slashMenu(surface ui.Element) {
 					paintGlassMenuPill(pt, r, contextMenuRadius, subPill, tgt)
 				})
 				subPanel.Children(func() {
-					ui.ScrollView().Key("slash-sub-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2)).Children(func() {
+					subScroll := ui.ScrollView().Key("slash-sub-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2))
+					subPen := e.attachPenScroll(subScroll, nil)
+					subScroll.Children(func() {
 						ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
 							for si, it := range activeSub.items {
 								selected := si == e.slashSubIndex
@@ -818,7 +822,7 @@ func (e *Editor) slashMenu(surface ui.Element) {
 										e.invalidate()
 									}
 								})
-								row.OnClick(func() {
+								subPen.OnClick(row, func() {
 									e.insertItem(it)
 								})
 							}
@@ -1078,11 +1082,13 @@ func (e *Editor) blockMenu(surface ui.Element) {
 			menu := ui.Column().Key("block-menu").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(menuWidth))
 			panel, pal := e.glassPopover(menu)
 			panel.Children(func() {
-				ui.ScrollView().Key("block-menu-scroll").Style(mygostyle.MaxHeight(maxH - 2)).TrackScroll(e.menuScroll.Track()).Children(func() {
+				menuScroll := ui.ScrollView().Key("block-menu-scroll").Style(mygostyle.MaxHeight(maxH - 2)).TrackScroll(e.menuScroll.Track())
+				pen := e.attachPenScroll(menuScroll, e.menuScroll.Track())
+				menuScroll.Children(func() {
 					ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
 						if items := turnItems(b); len(items) > 0 {
 							iconGrid(items, func(_ int, it insertion) {
-								e.gridCell("turn:"+it.label(), it, false, sameKind(b, it), true, pal).OnClick(func() {
+								pen.OnClick(e.gridCell("turn:"+it.label(), it, false, sameKind(b, it), true, pal), func() {
 									e.Engine.FocusBlock(id)
 									e.sync()
 									e.insertItem(it)
@@ -1100,7 +1106,7 @@ func (e *Editor) blockMenu(surface ui.Element) {
 							}
 							row.OnPointerMove(func(_, _ float32) { choose() })
 							if sub != "" {
-								row.OnClick(choose)
+								pen.OnClick(row, choose)
 							}
 							return row
 						}
@@ -1121,14 +1127,14 @@ func (e *Editor) blockMenu(surface ui.Element) {
 								foldLabel = i18n.T("展开代码")
 								foldIcon = iconChevronRight
 							}
-							hover(e.glassMenuRow("bm-code-fold", foldIcon, mygostyle.Color{}, foldLabel, "", glassRowOpts{}, pal), "").OnClick(func() {
+							pen.OnClick(hover(e.glassMenuRow("bm-code-fold", foldIcon, mygostyle.Color{}, foldLabel, "", glassRowOpts{}, pal), ""), func() {
 								act(func() { e.ToggleCodeFold(id) })()
 							})
-							hover(e.glassMenuRow("bm-wrap", iconWrapText, mygostyle.Color{}, i18n.T("自动换行"), "", glassRowOpts{checked: !e.isCodeNoWrap(b)}, pal), "").OnClick(func() {
+							pen.OnClick(hover(e.glassMenuRow("bm-wrap", iconWrapText, mygostyle.Color{}, i18n.T("自动换行"), "", glassRowOpts{checked: !e.isCodeNoWrap(b)}, pal), ""), func() {
 								act(func() { e.ToggleCodeWrap(id) })()
 							})
 							if CanFormatCodeLanguage(b.Language) && strings.TrimSpace(b.Text()) != "" {
-								hover(e.glassMenuRow("bm-format", iconSparkles, mygostyle.Color{}, i18n.T("格式化代码"), "", glassRowOpts{}, pal), "").OnClick(func() {
+								pen.OnClick(hover(e.glassMenuRow("bm-format", iconSparkles, mygostyle.Color{}, i18n.T("格式化代码"), "", glassRowOpts{}, pal), ""), func() {
 									act(func() { e.FormatCodeBlock(id) })()
 								})
 							}
@@ -1137,7 +1143,7 @@ func (e *Editor) blockMenu(surface ui.Element) {
 								if e.indexedRow(idx).codeCompact {
 									label = i18n.T("展开完整代码")
 								}
-								hover(e.glassMenuRow("bm-code-expand", iconChevron, mygostyle.Color{}, label, "", glassRowOpts{}, pal), "").OnClick(func() {
+								pen.OnClick(hover(e.glassMenuRow("bm-code-expand", iconChevron, mygostyle.Color{}, label, "", glassRowOpts{}, pal), ""), func() {
 									act(func() { e.ToggleCodeExpand(id) })()
 								})
 							}
@@ -1154,7 +1160,7 @@ func (e *Editor) blockMenu(surface ui.Element) {
 							{"bm-duplicate", i18n.T("创建副本"), iconDuplicate, false, func() { e.Engine.Duplicate(id) }},
 							{"bm-delete", i18n.T("删除"), iconTrash, true, func() { e.Engine.DeleteBlock(id) }},
 						} {
-							hover(e.glassMenuRow(row.key, row.icon, mygostyle.Color{}, row.label, "", glassRowOpts{danger: row.danger}, pal), "").OnClick(func() {
+							pen.OnClick(hover(e.glassMenuRow(row.key, row.icon, mygostyle.Color{}, row.label, "", glassRowOpts{danger: row.danger}, pal), ""), func() {
 								act(row.run)()
 							})
 						}
@@ -1164,7 +1170,7 @@ func (e *Editor) blockMenu(surface ui.Element) {
 							icon       *ui.SVG
 							delta      int
 						}{{"bm-up", i18n.T("上移"), iconArrowUp, -1}, {"bm-down", i18n.T("下移"), iconArrowDown, 1}} {
-							hover(e.glassMenuRow(row.key, row.icon, mygostyle.Color{}, row.label, "", glassRowOpts{}, pal), "").OnClick(func() {
+							pen.OnClick(hover(e.glassMenuRow(row.key, row.icon, mygostyle.Color{}, row.label, "", glassRowOpts{}, pal), ""), func() {
 								act(func() { e.Engine.MoveBlock(id, handle.index+row.delta) })()
 							})
 						}
@@ -1180,12 +1186,12 @@ func (e *Editor) blockMenu(surface ui.Element) {
 								bmTint = pal.accent
 								label = i18n.T("移除书签")
 							}
-							hover(e.glassMenuRow("bm-bookmark", bmIcon, bmTint, label, e.bookmarks.key, glassRowOpts{}, pal), "").OnClick(func() {
+							pen.OnClick(hover(e.glassMenuRow("bm-bookmark", bmIcon, bmTint, label, e.bookmarks.key, glassRowOpts{}, pal), ""), func() {
 								toggle := e.bookmarks.toggle
 								act(func() { toggle(bookmarkID) })()
 							})
 						}
-						hover(e.glassMenuRow("bm-add", iconSquarePlus, mygostyle.Color{}, i18n.T("在下方添加"), "", glassRowOpts{}, pal), "").OnClick(func() {
+						pen.OnClick(hover(e.glassMenuRow("bm-add", iconSquarePlus, mygostyle.Color{}, i18n.T("在下方添加"), "", glassRowOpts{}, pal), ""), func() {
 							e.menuOpen, e.menuSub = false, ""
 							e.insertAfter(id)
 						})
@@ -1223,7 +1229,9 @@ func (e *Editor) blockMenu(surface ui.Element) {
 				side := ui.Column().Key("block-menu-side").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(sideX), mygostyle.Top(sideY), mygostyle.Width(menuWidth))
 				sidePanel, _ := e.glassPopover(side)
 				sidePanel.Children(func() {
-					ui.ScrollView().Key("block-menu-side-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2)).Children(func() {
+					sideScroll := ui.ScrollView().Key("block-menu-side-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2))
+					pen := e.attachPenScroll(sideScroll, nil)
+					sideScroll.Children(func() {
 						ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
 							switch e.menuSub {
 							case "indent":
@@ -1231,16 +1239,16 @@ func (e *Editor) blockMenu(surface ui.Element) {
 									for _, a := range []struct{ key, label, value string }{{"al-l", i18n.T("左对齐"), "left"}, {"al-c", i18n.T("居中对齐"), "center"}, {"al-r", i18n.T("右对齐"), "right"}} {
 										on := b.Align == a.value || a.value == "left" && b.Align == ""
 										icon := map[string]*ui.SVG{"left": iconAlignLeft, "center": iconAlignCenter, "right": iconAlignRight}[a.value]
-										e.glassMenuRow(a.key, icon, mygostyle.Color{}, a.label, "", glassRowOpts{checked: on}, pal).OnClick(func() {
+										pen.OnClick(e.glassMenuRow(a.key, icon, mygostyle.Color{}, a.label, "", glassRowOpts{checked: on}, pal), func() {
 											act(func() { e.Engine.FocusBlock(id); e.Engine.Align(a.value) })()
 										})
 									}
 									glassMenuSeparator(pal)
 								}
-								e.glassMenuRow("in-inc", iconIndent, mygostyle.Color{}, i18n.T("增加缩进"), "Tab", glassRowOpts{}, pal).OnClick(func() {
+								pen.OnClick(e.glassMenuRow("in-inc", iconIndent, mygostyle.Color{}, i18n.T("增加缩进"), "Tab", glassRowOpts{}, pal), func() {
 									act(func() { e.Engine.FocusBlock(id); e.Engine.Indent(1) })()
 								})
-								e.glassMenuRow("in-dec", iconOutdent, mygostyle.Color{}, i18n.T("减少缩进"), "Shift + Tab", glassRowOpts{}, pal).OnClick(func() {
+								pen.OnClick(e.glassMenuRow("in-dec", iconOutdent, mygostyle.Color{}, i18n.T("减少缩进"), "Shift + Tab", glassRowOpts{}, pal), func() {
 									act(func() { e.Engine.FocusBlock(id); e.Engine.Indent(-1) })()
 								})
 							case "color":
@@ -1255,17 +1263,17 @@ func (e *Editor) blockMenu(surface ui.Element) {
 								_, curNum, prevNum, adjacent := e.listNumInfo(id)
 								if prevNum > 0 && (!adjacent || b.Start > 0) {
 									hint := listNumber(prevNum+1, b.Indent) + "."
-									e.glassMenuRow("ln-side-continue", iconOrdered, mygostyle.Color{}, i18n.T("继续之前的编号"), hint, glassRowOpts{}, pal).OnClick(func() {
+									pen.OnClick(e.glassMenuRow("ln-side-continue", iconOrdered, mygostyle.Color{}, i18n.T("继续之前的编号"), hint, glassRowOpts{}, pal), func() {
 										act(func() { e.Engine.ContinueListNumbering(id) })()
 									})
 								}
 								if curNum > 1 {
 									hint := listNumber(1, b.Indent) + "."
-									e.glassMenuRow("ln-side-restart", iconSquarePlus, mygostyle.Color{}, i18n.T("开始新列表"), hint, glassRowOpts{}, pal).OnClick(func() {
+									pen.OnClick(e.glassMenuRow("ln-side-restart", iconSquarePlus, mygostyle.Color{}, i18n.T("开始新列表"), hint, glassRowOpts{}, pal), func() {
 										act(func() { e.Engine.SetListStart(id, 1) })()
 									})
 								}
-								e.glassMenuRow("ln-side-edit", iconPencil, mygostyle.Color{}, i18n.T("修改编号值…"), "", glassRowOpts{}, pal).OnClick(func() {
+								pen.OnClick(e.glassMenuRow("ln-side-edit", iconPencil, mygostyle.Color{}, i18n.T("修改编号值…"), "", glassRowOpts{}, pal), func() {
 									mr := anchor
 									if idx, ok := e.rowIDs[id]; ok {
 										r := *e.indexedRow(idx)
@@ -1579,13 +1587,15 @@ func (e *Editor) blocksMenu(surface ui.Element, handle *blockHandle) {
 			menu := ui.Column().Key("blocks-menu").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(menuWidth))
 			panel, pal := e.glassPopover(menu)
 			panel.Children(func() {
-				ui.ScrollView().Key("blocks-menu-scroll").Style(mygostyle.MaxHeight(maxH - 2)).TrackScroll(e.menuScroll.Track()).Children(func() {
+				blocksScroll := ui.ScrollView().Key("blocks-menu-scroll").Style(mygostyle.MaxHeight(maxH - 2)).TrackScroll(e.menuScroll.Track())
+				pen := e.attachPenScroll(blocksScroll, e.menuScroll.Track())
+				blocksScroll.Children(func() {
 					ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
 						ui.Row().Style(mygostyle.Height(26), mygostyle.Padding(0, 10), mygostyle.Align(mygostyle.Center)).Children(func() {
 							ui.Textf(i18n.T("已选 %d 个内容块"), len(ids)).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(pal.muted))
 						})
 						iconGrid(items, func(_ int, it insertion) {
-							e.gridCell("turn-all:"+it.label(), it, false, false, true, pal).OnClick(func() {
+							pen.OnClick(e.gridCell("turn-all:"+it.label(), it, false, false, true, pal), func() {
 								e.Engine.SetBlocksKind(ids, it.kind, it.level)
 								done()
 							})
@@ -1600,7 +1610,7 @@ func (e *Editor) blocksMenu(surface ui.Element, handle *blockHandle) {
 							}
 							row.OnPointerMove(func(_, _ float32) { choose() })
 							if sub != "" {
-								row.OnClick(choose)
+								pen.OnClick(row, choose)
 							}
 							return row
 						}
@@ -1629,7 +1639,7 @@ func (e *Editor) blocksMenu(surface ui.Element, handle *blockHandle) {
 							}},
 							{"bms-delete", i18n.T("删除"), (Combo{Key: ui.KeyBackspace}).Label(), iconTrash, true, func() { e.Engine.DeleteBlocks(ids); e.clearBlocks() }},
 						} {
-							hover(e.glassMenuRow(row.key, row.icon, mygostyle.Color{}, row.label, row.hint, glassRowOpts{danger: row.danger}, pal), "").OnClick(func() {
+							pen.OnClick(hover(e.glassMenuRow(row.key, row.icon, mygostyle.Color{}, row.label, row.hint, glassRowOpts{danger: row.danger}, pal), ""), func() {
 								row.run()
 								done()
 							})
@@ -1643,7 +1653,7 @@ func (e *Editor) blocksMenu(surface ui.Element, handle *blockHandle) {
 							{"bms-up", i18n.T("上移"), (Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyUp}).Label(), iconArrowUp, -1},
 							{"bms-down", i18n.T("下移"), (Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyDown}).Label(), iconArrowDown, 1},
 						} {
-							hover(e.glassMenuRow(row.key, row.icon, mygostyle.Color{}, row.label, row.hint, glassRowOpts{}, pal), "").OnClick(func() {
+							pen.OnClick(hover(e.glassMenuRow(row.key, row.icon, mygostyle.Color{}, row.label, row.hint, glassRowOpts{}, pal), ""), func() {
 								e.Engine.ShiftBlocks(ids, row.delta)
 								done()
 							})
@@ -1674,15 +1684,17 @@ func (e *Editor) blocksMenu(surface ui.Element, handle *blockHandle) {
 				side := ui.Column().Key("blocks-menu-side").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(sideX), mygostyle.Top(sideY), mygostyle.Width(menuWidth))
 				sidePanel, _ := e.glassPopover(side)
 				sidePanel.Children(func() {
-					ui.ScrollView().Key("blocks-menu-side-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2)).Children(func() {
+					sideScroll := ui.ScrollView().Key("blocks-menu-side-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2))
+					pen := e.attachPenScroll(sideScroll, nil)
+					sideScroll.Children(func() {
 						ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
 							switch e.menuSub {
 							case "indent":
-								e.glassMenuRow("bms-in-inc", iconIndent, mygostyle.Color{}, i18n.T("增加缩进"), "Tab", glassRowOpts{}, pal).OnClick(func() {
+								pen.OnClick(e.glassMenuRow("bms-in-inc", iconIndent, mygostyle.Color{}, i18n.T("增加缩进"), "Tab", glassRowOpts{}, pal), func() {
 									e.Engine.IndentBlocks(ids, 1)
 									done()
 								})
-								e.glassMenuRow("bms-in-dec", iconOutdent, mygostyle.Color{}, i18n.T("减少缩进"), "Shift + Tab", glassRowOpts{}, pal).OnClick(func() {
+								pen.OnClick(e.glassMenuRow("bms-in-dec", iconOutdent, mygostyle.Color{}, i18n.T("减少缩进"), "Shift + Tab", glassRowOpts{}, pal), func() {
 									e.Engine.IndentBlocks(ids, -1)
 									done()
 								})

@@ -44,6 +44,7 @@ func listView(
 			}
 		}).Style(s.Grow(1), s.MinHeight(0)).MoveAnimation(dbSpringList)
 		st.ListScroll.Key("list-rows").TrackScroll(st.ListScrollPosition)
+		st.listPen = attachPenScrollList(st, st.ListScroll, st.ListScrollPosition, nil)
 	})
 }
 
@@ -239,7 +240,7 @@ func renderListRecordRow(
 		renderCardProperties(st, rec, props, true, opts, pal, childClicked)
 	})
 
-	row.OnClick(func() {
+	st.listPen.OnClick(row, func() {
 		if *childClicked {
 			*childClicked = false
 			return

@@ -93,6 +93,7 @@ type spaceSession struct {
 	// a favorite of another space, which it shows again on coming back.
 	doc           *document
 	tree          uistate.ScrollPosition
+	treePen       *uistate.PenScroller
 	stickyNewDoc  bool
 	split         *splitGroup
 	splitShown    bool

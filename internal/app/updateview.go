@@ -626,7 +626,7 @@ func (a *App) updateWindowView() {
 				case phaseFound:
 					lines := update.Lines(u.release.Notes())
 					if len(lines) > 0 {
-						releaseNotes(lines)
+						a.releaseNotes(lines)
 					} else {
 						status(i18n.T("有新版本可用"))
 					}
@@ -702,17 +702,18 @@ func laterButton(label string, action func()) {
 }
 
 // releaseNotes are the new version's notes, 230 × 150 on a faint fill.
-func releaseNotes(lines []string) {
-	ui.ScrollView().Key("release-notes").Style(style.Margin(18, 0, 0, 0), style.Radius(8), style.Background(style.Palette.Text.Alpha(0.05)), style.Padding(10), style.Gap(2)).Style(style.Width(230), style.Height(150)).
-		Children(func() {
-			for i, l := range lines {
-				if l == "" {
-					ui.Box().Key(i).Style(style.Height(6))
-					continue
-				}
-				ui.Text(l).Key(i).Style(style.FontSize(12), style.LineHeight(1.6)).Selectable()
+func (a *App) releaseNotes(lines []string) {
+	notesScroll := ui.ScrollView().Key("release-notes").Style(style.Margin(18, 0, 0, 0), style.Radius(8), style.Background(style.Palette.Text.Alpha(0.05)), style.Padding(10), style.Gap(2)).Style(style.Width(230), style.Height(150))
+	notesPen := a.penScroll(notesScroll, nil)
+	notesScroll.Children(func() {
+		for i, l := range lines {
+			if l == "" {
+				ui.Box().Key(i).Style(style.Height(6))
+				continue
 			}
-		})
+			notesPen.ForwardSelectable(ui.Text(l).Key(i).Style(style.FontSize(12), style.LineHeight(1.6)).Selectable())
+		}
+	})
 }
 
 // communityGroupView displays the community group QR code card opened from

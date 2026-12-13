@@ -89,6 +89,7 @@ func (a *App) boardOptionsFor(d *document) editor.BoardOptions {
 		Theme:             c.Theme(),
 		Page:              a.pageStyle(a.paperDark),
 		ReadOnly:          d.boardReadOnly,
+		PenScroll:         a.penScrollEnabled(),
 		WikiSuggest:       func(q string) []string { return a.boardWikiNames(d, q) },
 		OpenWiki:          func(name string, split bool) { a.openWikiFromBoard(d, name, split) },
 		LinkedMentions:    func() ([]string, bool) { return a.linkedMentionsFor(d, services) },

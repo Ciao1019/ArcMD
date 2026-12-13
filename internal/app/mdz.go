@@ -774,7 +774,9 @@ func (a *App) mdzView(d *document, width float32, focus bool) {
 			ui.Text(i18n.T("该 MDZip 归档未声明入口文件且包含多个文档，请手动选择一篇开始阅读。")).
 				Style(style.FontSize(13), style.TextColor(dt.TextMuted), style.MaxWidth(440), style.TextAlign(style.Center))
 			boxW := min(float32(460), max(float32(260), width-64))
-			ui.ScrollView().Key("mdz-picker-list").Style(style.Width(boxW), style.MaxHeight(300), style.Radius(10), style.BorderWidth(1), style.BorderColor(dt.Border), style.Background(dt.Background.Mix(dt.Text, 0.02)), style.Padding(6)).Children(func() {
+			pickerScroll := ui.ScrollView().Key("mdz-picker-list").Style(style.Width(boxW), style.MaxHeight(300), style.Radius(10), style.BorderWidth(1), style.BorderColor(dt.Border), style.Background(dt.Background.Mix(dt.Text, 0.02)), style.Padding(6))
+			pickerPen := a.penScroll(pickerScroll, nil)
+			pickerScroll.Children(func() {
 				for _, pagePath := range m.pages {
 					p := pagePath
 					row := ui.Row().Key("pick:"+p).Style(style.Height(36), style.Padding(0, 10, 0, 10), style.Radius(7), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(p)
@@ -783,7 +785,7 @@ func (a *App) mdzView(d *document, width float32, focus bool) {
 						ui.Icon(iconFile).Style(style.FontSize(14), style.TextColor(dt.TextMuted))
 						ui.Text(p).Style(style.FontSize(13), style.TextColor(dt.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 					})
-					row.OnClick(func() {
+					pickerPen.OnClick(row, func() {
 						m.openPage(p, true, "")
 					})
 				}
@@ -844,7 +846,9 @@ func (a *App) mdzPageRail(d *document, dt *ui.Theme) {
 			})
 		})
 		ui.Box().Style(style.Height(1), style.NoShrink(true), style.Background(dt.Border.Alpha(0.6)))
-		ui.ScrollView().Key("mdz-rail-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(6)).Children(func() {
+		railScroll := ui.ScrollView().Key("mdz-rail-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(6))
+		railPen := a.penScroll(railScroll, nil)
+		railScroll.Children(func() {
 			lastDir := ""
 			for i, pagePath := range m.pages {
 				p := pagePath
@@ -885,7 +889,7 @@ func (a *App) mdzPageRail(d *document, dt *ui.Theme) {
 					ui.Icon(iconFile).Style(style.FontSize(13), style.TextColor(iconColor))
 					ui.Text(path.Base(p)).Style(style.FontSize(12.5), style.FontWeight(style.Weight(weight)), style.TextColor(textColor), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 				})
-				row.OnClick(func() {
+				railPen.OnClick(row, func() {
 					m.openPage(p, true, "")
 				})
 			}

@@ -8,6 +8,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -19,6 +20,7 @@ func View(st *State, opts Options) {
 	if st == nil || st.Store == nil {
 		return
 	}
+	st.penScroll = opts.PenScroll
 	var revision *ui.Signal[uint64]
 	initial, cancel := st.Store.ObserveRevision(func(next uint64) {
 		c.Post(func() { revision.Set(next) })
@@ -279,6 +281,7 @@ func renderViewToolbar(st *State, db *database.Database, view database.ViewConfi
 		// Left: View Tabs (hidden in full-page workspace where views live in the left sidebar tree).
 		if !opts.HideViewTabs {
 			tabsScroll := ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(160), s.Align(s.Center)).Key("view-tabs").TrackScroll(st.TabScroll)
+			pen := st.attachPenScroll(tabsScroll, st.TabScroll, uistate.PenScrollX)
 			tabsScroll.Children(func() {
 				ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
 					for _, v := range db.Views {
@@ -326,7 +329,7 @@ func renderViewToolbar(st *State, db *database.Database, view database.ViewConfi
 									lbl.Style(s.TextColor(pal.TextMuted))
 								}
 							})
-							tab.OnClick(func() {
+							pen.OnClick(tab, func() {
 								st.SetActiveView(vc.ID)
 								if !st.LocalView && opts.OnChanged != nil {
 									opts.OnChanged(nil)

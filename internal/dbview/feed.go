@@ -38,6 +38,7 @@ func feedView(
 	cardProps := visibleNonTitleProps(db, &view, excludeIDs...)
 
 	scroller := ui.ScrollView().Key("feed-scroll").TrackScroll(st.FeedScroll).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+	st.feedPen = st.attachPenScroll(scroller, st.FeedScroll)
 	scroller.Children(func() {
 		ui.Column().Key("feed-center").Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(16, 20, 28, 20)).Children(func() {
 			ui.Column().Key("feed-stream").Style(s.Width(720), s.MaxWidth(s.Percent(100)), s.Gap(12)).Children(func() {
@@ -240,7 +241,7 @@ func renderFeedCard(
 		}
 	})
 
-	card.OnClick(func() {
+	st.feedPen.OnClick(card, func() {
 		if *childClicked {
 			*childClicked = false
 			return

@@ -33,6 +33,7 @@ func galleryView(
 	minCardW, coverH := galleryCardDimensions(gcfg.CardSize)
 
 	scroller := ui.ScrollView().Key("gallery-scroll").TrackScroll(st.GalleryScroll).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+	st.galleryPen = st.attachPenScroll(scroller, st.GalleryScroll)
 	padX := float32(22)
 	gap := float32(14)
 	props := visibleNonTitleProps(db, &view)
@@ -194,7 +195,7 @@ func renderGalleryCard(
 	cardDragging := false
 	cardSettling := st.Motion.isSettling(dragKindCard, rec.ID)
 	if !opts.ReadOnly && len(view.Sorts) == 0 {
-		card.Drag(rowDrag{recordID: rec.ID})
+		st.galleryPen.Drag(card, rowDrag{recordID: rec.ID})
 		cardDragging = st.Motion.trackDrag(card, dragKindCard, rec.ID, rec.Title, "", pal.Accent, false)
 	}
 	if cardDragging {
@@ -241,7 +242,7 @@ func renderGalleryCard(
 		})
 	})
 
-	card.OnClick(func() {
+	st.galleryPen.OnClick(card, func() {
 		if *childClicked {
 			*childClicked = false
 			return

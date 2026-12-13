@@ -546,6 +546,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		Column:             a.prefs.Column(),
 		FullWidth:          a.prefs.FullWidth(),
 		NoAutoPair:         a.prefs.NoAutoPair,
+		PenScroll:          a.prefs.PenScroll,
 		AutoSpace:          a.prefs.AutoSpace,
 		CopyPlainText:      a.prefs.CopyPlainText,
 		CodeNoWrap:         a.prefs.CodeNoWrap,

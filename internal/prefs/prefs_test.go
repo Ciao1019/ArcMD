@@ -643,3 +643,41 @@ func TestSidebarAutoPeekDefaultAndRoundTrip(t *testing.T) {
 		t.Fatalf("saved false roundtrip = %v, err=%v", got.NoSidebarAutoPeek, err)
 	}
 }
+
+func TestPenScrollDefaultAndRoundTrip(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	p, err := s.Load()
+	if err != nil || p.PenScroll {
+		t.Fatalf("default PenScroll = %v, err=%v", p.PenScroll, err)
+	}
+	p.PenScroll = true
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"penScroll": true`) {
+		t.Fatalf("PenScroll=true not persisted: %s", data)
+	}
+	got, err := s.Load()
+	if err != nil || !got.PenScroll {
+		t.Fatalf("saved true roundtrip = %v, err=%v", got.PenScroll, err)
+	}
+	got.PenScroll = false
+	if err := s.Save(got); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "penScroll") {
+		t.Fatalf("default PenScroll=false should be omitted: %s", data)
+	}
+	got, err = s.Load()
+	if err != nil || got.PenScroll {
+		t.Fatalf("saved false roundtrip = %v, err=%v", got.PenScroll, err)
+	}
+}

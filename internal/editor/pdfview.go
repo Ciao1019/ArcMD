@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -95,6 +96,7 @@ type PDFOptions struct {
 	RelatedCards       func() []RelatedCardItem
 	OpenRelatedCard    func(item RelatedCardItem)
 	CardGeneration     uint64
+	PenScroll          bool
 }
 
 // PDFViewer holds immediate-mode UI state and bounded multi-resolution page
@@ -102,6 +104,7 @@ type PDFOptions struct {
 type PDFViewer struct {
 	viewUpdates
 	releasePending bool
+	penScroll      bool
 	Doc            *pdfdoc.Document
 	LoadErr        error
 	RequestFocus   bool
@@ -761,6 +764,9 @@ func PDFView(v *PDFViewer, opts PDFOptions) ui.Element {
 	pg := opts.Page
 	wb := pg.Whiteboard
 
+	if v != nil {
+		v.penScroll = opts.PenScroll
+	}
 	root := ui.Row().Key("pdf-root").Style(s.Grow(1), s.Width(s.Percent(100)), s.Height(s.Percent(100)), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip))
 	if v == nil || v.LoadErr != nil || v.Doc == nil || v.Doc.PageCount() == 0 {
 		root.Style(s.Align(s.Center), s.Justify(s.Center)).Style(s.Background(t.Background)).Children(func() {
@@ -878,6 +884,10 @@ func PDFView(v *PDFViewer, opts PDFOptions) ui.Element {
 		stageSize := stage.Size()
 		stage.Children(func() {
 			scroll := ui.ScrollView().Style(s.Overflow(s.ScrollBoth), s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Key("pdf-scroll").TrackScroll(v.Scroll.Track()).Focusable().FocusRing(false).Role(ui.RoleRegion).Label(i18n.T("PDF 阅读器"))
+			pdfPen := uistate.AttachPenScroll(scroll, v.Scroll.Track(), uistate.PenScrollOptions{
+				Enabled: func() bool { return v.penScroll && !v.CropMode },
+				Axis:    uistate.PenScrollBoth,
+			})
 			scroll.Children(func() {
 				canvas := ui.Box().Key("pdf-canvas").Style(s.NoShrink(true), s.Cursor(func() s.CursorShape {
 					v.observe()
@@ -892,6 +902,9 @@ func PDFView(v *PDFViewer, opts PDFOptions) ui.Element {
 					}
 				})
 				canvas.OnPointer(func(ev ui.PointerEvent) {
+					if pdfPen.HandlePointer(ev) {
+						return
+					}
 					if !v.CropMode {
 						return
 					}
@@ -1385,7 +1398,11 @@ func (v *PDFViewer) sidebarView(t *ui.Theme, pg Page, opts PDFOptions, invalidat
 		}
 
 		if hasOutlines && v.SidebarTab == 1 {
-			ui.ScrollView().Key("pdf-outline-scroll").Style(s.Grow(1), s.MinHeight(0)).TrackScroll(v.OutlineScroll.Track()).Children(func() {
+			outlineScroll := ui.ScrollView().Key("pdf-outline-scroll").Style(s.Grow(1), s.MinHeight(0)).TrackScroll(v.OutlineScroll.Track())
+			outlinePen := uistate.AttachPenScroll(outlineScroll, v.OutlineScroll.Track(), uistate.PenScrollOptions{
+				Enabled: func() bool { return v.penScroll },
+			})
+			outlineScroll.Children(func() {
 				list := ui.Column().Key("pdf-outline-list").Style(s.Padding(8), s.Gap(2))
 				list.Children(func() {
 					for i, item := range v.outlinesFlat {
@@ -1408,7 +1425,7 @@ func (v *PDFViewer) sidebarView(t *ui.Theme, pg Page, opts PDFOptions, invalidat
 								ui.Text(strconv.Itoa(item.page+1)).Style(s.FontSize(11), s.TextColor(t.TextMuted))
 							}
 						})
-						row.OnClick(func() {
+						outlinePen.OnClick(row, func() {
 							defer v.changed()
 							if item.page >= 0 {
 								v.GoToPage(item.page, false)
@@ -1423,7 +1440,11 @@ func (v *PDFViewer) sidebarView(t *ui.Theme, pg Page, opts PDFOptions, invalidat
 		// Virtualized thumbnail strip.
 		const itemH = float32(174)
 		cnt := v.PageCount()
-		ui.ScrollView().Key("pdf-thumb-scroll").Style(s.Grow(1), s.MinHeight(0)).TrackScroll(v.ThumbScroll.Track()).Children(func() {
+		thumbScroll := ui.ScrollView().Key("pdf-thumb-scroll").Style(s.Grow(1), s.MinHeight(0)).TrackScroll(v.ThumbScroll.Track())
+		thumbPen := uistate.AttachPenScroll(thumbScroll, v.ThumbScroll.Track(), uistate.PenScrollOptions{
+			Enabled: func() bool { return v.penScroll },
+		})
+		thumbScroll.Children(func() {
 			totalH := float32(cnt)*itemH + 16
 			wrap := ui.Box().Key("pdf-thumb-wrap").Style(s.Height(totalH), s.NoShrink(true))
 			visTop := max(0, v.ThumbScroll.Y()-itemH*2)
@@ -1475,7 +1496,7 @@ func (v *PDFViewer) sidebarView(t *ui.Theme, pg Page, opts PDFOptions, invalidat
 						}
 						ui.Text(strconv.Itoa(pageIdx+1)).Style(s.FontSize(11.5), s.FontWeight(s.Weight(numWeight)), s.TextColor(numFg))
 					})
-					cell.OnClick(func() {
+					thumbPen.OnClick(cell, func() {
 						defer v.changed()
 						v.GoToPage(pageIdx, false)
 					})

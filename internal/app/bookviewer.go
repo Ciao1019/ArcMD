@@ -146,6 +146,7 @@ func (a *App) bookOptionsFor(d *document) editor.BookOptions {
 		FullWidth:      a.prefs.FullWidth(),
 		Zoom:           a.pageZoom(),
 		OnZoom:         a.setPageZoom,
+		PenScroll:      a.prefs.PenScroll,
 		RevealFile:     revealFn,
 		OpenInBrowser:  browserFn,
 		SaveAsMarkdown: saveMDFn,

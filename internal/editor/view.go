@@ -140,6 +140,8 @@ type Editor struct {
 	cacheTheme                                     ui.Theme
 	ready, focused, dragging, reveal               bool
 	selectionDrag                                  selectionDrag
+	penScroll                                      bool
+	pen                                            penScrollState
 	pressedCodeID, contextCodeID                   string
 	preferredX                                     float32
 	vertical                                       bool
@@ -791,6 +793,7 @@ type Options struct {
 	// Hosts must clear it on release; the final layout is always exact.
 	Resizing             bool
 	NoAutoPair           bool
+	PenScroll            bool
 	CodeNoWrap           bool
 	NoCodeAutoFormat     bool
 	CodeMaxHeight        float32
@@ -1166,6 +1169,10 @@ func View(e *Editor, o Options) ui.Element {
 		o = mount.options
 		e.asyncPDF = o.AsyncPDF && !c.Instant()
 		e.noAutoPair, e.autoSpace, e.copyPlainText, e.codeNoWrap = o.NoAutoPair, o.AutoSpace, o.CopyPlainText, o.CodeNoWrap
+		if e.penScroll && (!o.PenScroll || clampPageZoom(o.Zoom) != e.zoomFactor()) {
+			e.resetPenState()
+		}
+		e.penScroll = o.PenScroll
 		e.noCodeAutoFormat = o.NoCodeAutoFormat
 		e.codeMaxHeight, e.imageMaxHeight = o.CodeMaxHeight, o.ImageMaxHeight
 		if e.ReadOnly {
@@ -1278,6 +1285,8 @@ func View(e *Editor, o Options) ui.Element {
 					e.focused = focused
 					if focused {
 						e.lastInput = c.Now()
+					} else if e.pen.owner == mount {
+						e.resetPenState()
 					}
 					e.invalidate()
 				})
@@ -1427,6 +1436,14 @@ func View(e *Editor, o Options) ui.Element {
 				services := c
 
 				handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
+					if ev.Kind == canvasinput.PointerDown && e.pen.owner != nil && e.pen.owner != mount {
+						e.resetPenState()
+					}
+					if e.pen.phase != penIdle && (ev.Kind == canvasinput.PointerMove || ev.Kind == canvasinput.PointerUp) {
+						if e.pen.owner != mount || (ev.Kind == canvasinput.PointerMove && ev.Button != 0) {
+							return false
+						}
+					}
 					needTreeUpdate := false
 					if ev.Kind == canvasinput.PointerMove || ev.Kind == canvasinput.PointerDown || ev.Kind == canvasinput.PointerUp {
 						needTreeUpdate = updatePointer(ev.X, ev.Y)
@@ -1440,6 +1457,18 @@ func View(e *Editor, o Options) ui.Element {
 						}
 					}
 					handled := e.input(ev, services.Clipboard().Text, services.WriteClipboard, o.OpenLink)
+					if ev.Kind == canvasinput.PointerDown && e.penScroll && ev.Pointer == ui.PointerPen {
+						if e.dragging && ev.Clicks >= 2 {
+							e.pen.phase = penSelecting
+						}
+						if e.pen.phase != penIdle {
+							e.pen.owner = mount
+						}
+					}
+					if ev.Kind == canvasinput.PointerMove && e.pen.phase == penPanning && e.pen.axis == penAxisDocY && !needTreeUpdate {
+						// Scroll tracking already schedules painting and virtual layout.
+						return true
+					}
 					if !handled && ev.Kind == canvasinput.Scroll && e.scrollVirtualPage(ev) {
 						return true
 					}
@@ -1461,6 +1490,9 @@ func View(e *Editor, o Options) ui.Element {
 				winHidden := c.WindowHidden()
 				ui.Effect(func() {
 					inactive := !winActive.Get() || winHidden.Get()
+					if inactive && e.pen.owner == mount {
+						e.resetPenState()
+					}
 					if e.windowInactive != inactive {
 						e.windowInactive = inactive
 						surface.Repaint()
@@ -1739,7 +1771,7 @@ func View(e *Editor, o Options) ui.Element {
 					h := &e.header
 					return metadataState{h.fmRect, h.fmBarH, e.zoomFactor(), h.fmEditing, h.fmCollapsed, e.ReadOnly, e.hideFrontmatter, e.Doc.Frontmatter, !h.fmCopiedAt.IsZero() && c.Now().Sub(h.fmCopiedAt) < 1500*time.Millisecond}
 				}, func(metadataState) { e.frontmatterControls() })
-				e.imageControls(&o)
+				e.imageControls(&o, mount)
 				e.mountEmbeddedControls(o, mount)
 				e.mountEmbedGrips(gripItems)
 			})
@@ -3918,6 +3950,7 @@ func (e *Editor) inInlineMathPopover(x, y float32) bool {
 // blur exits active editing on the writing surface, hiding the caret and
 // dismissing transient block, formula, and menu states.
 func (e *Editor) blur() {
+	e.resetPenState()
 	e.UnmarkText()
 	if p, ok := e.pendingImagePair(); ok {
 		e.compileTypedImage(p.end + 1)

@@ -70,6 +70,7 @@ func BoardView(b *Board, o BoardOptions) ui.Element {
 	pg := pageOf(o.Page, o.Theme)
 	wb := pg.Whiteboard
 	b.ReadOnly = o.ReadOnly
+	b.penScroll = o.PenScroll
 	b.liveMods = c.Modifiers()
 
 	root := ui.Box().Key("whiteboard-root").Style(s.Grow(1), s.Width(s.Percent(100)), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip))

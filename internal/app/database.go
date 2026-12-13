@@ -665,8 +665,9 @@ func (a *App) databaseOptionsForStore(sp *space.Space, store *database.Store, db
 		store.SetRelationSyncer(host)
 	}
 	return dbview.Options{
-		ReadOnly: ro,
-		Now:      now,
+		ReadOnly:  ro,
+		PenScroll: a.penScrollEnabled(),
+		Now:       now,
 		ListSpaceDBs: func() []database.SpaceDBInfo {
 			if sp == nil || sp.IsExternal() || sp.Root == "" {
 				return nil
