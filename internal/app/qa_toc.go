@@ -336,6 +336,7 @@ func (a *App) qaThreadTOC(spaceID string, s *qaSession, rows []qaRow) {
 			body.Children(func() {
 				scroll := ui.ScrollView().Key("qa-toc-scroll-"+spaceID).
 					TrackScroll(st.scroll.Track()).Style(style.MaxHeight(maxH), style.MinHeight(0))
+				tocPen := a.penScroll(scroll, st.scroll.Track())
 				if expanded {
 					scroll.Style(style.Width(expW - 16))
 				} else {
@@ -393,7 +394,7 @@ func (a *App) qaThreadTOC(spaceID string, s *qaSession, rows []qaRow) {
 								row.Children(func() {
 									ui.Text(item.label).Style(style.FontSize(12), style.FontWeight(style.Weight(weight)), style.TextColor(hoverValue(overRow, ink, hot)), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 								})
-								row.OnClick(func() {
+								tocPen.OnClick(row, func() {
 									a.selectQATOCItem(s, st, item, len(rows))
 								})
 							} else {
@@ -422,7 +423,7 @@ func (a *App) qaThreadTOC(spaceID string, s *qaSession, rows []qaRow) {
 								row.Children(func() {
 									ui.Box().Key("bar").Style(style.Width(barW), style.Height(2)).Style(style.Radius(1), style.Background(hoverValue(overRow, barColor, hot)))
 								})
-								row.OnClick(func() {
+								tocPen.OnClick(row, func() {
 									a.selectQATOCItem(s, st, item, len(rows))
 								})
 							}

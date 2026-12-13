@@ -561,7 +561,9 @@ func (a *App) pluginList(query string, t *ui.Theme, ink style.Color) {
 		return
 	}
 
-	ui.ScrollView().Key("plugins-list").Style(style.Grow(1), style.MinHeight(0), style.Padding(4, 8, 12, 8), style.Gap(8)).Children(func() {
+	pluginsScroll := ui.ScrollView().Key("plugins-list").Style(style.Grow(1), style.MinHeight(0), style.Padding(4, 8, 12, 8), style.Gap(8))
+	a.penScroll(pluginsScroll, nil)
+	pluginsScroll.Children(func() {
 		if len(shownInstalled) > 0 {
 			ui.Row().Key("installed-header").Style(style.Padding(4, 4, 0, 4), style.Gap(8), style.Align(style.Center)).Children(func() {
 				ui.Text(i18n.T("已安装")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(ink.Alpha(0.6)))
@@ -1600,7 +1602,9 @@ func (a *App) pluginSettingsView() {
 				iconButton("close", iconX, i18n.T("关闭"), i18n.T("关闭"), false).Style(style.Width(28), style.Height(28)).OnClick(dismiss)
 			})
 
-			ui.ScrollView().Key("plugin-settings-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, 4, 2, 0), style.Gap(12)).Children(func() {
+			settingsScroll := ui.ScrollView().Key("plugin-settings-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, 4, 2, 0), style.Gap(12))
+			a.penScroll(settingsScroll, nil)
+			settingsScroll.Children(func() {
 				ui.DynamicOn(func() string {
 					a.watchModel()
 					var visible strings.Builder
@@ -1929,7 +1933,9 @@ func (a *App) pluginMarkdownView() {
 					sh.open = false
 				})
 			})
-			ui.ScrollView().Key("plugin-sheet-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, 4, 0, 0)).Children(func() {
+			sheetScroll := ui.ScrollView().Key("plugin-sheet-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, 4, 0, 0))
+			a.penScroll(sheetScroll, nil)
+			sheetScroll.Children(func() {
 				markdown.View(sh.markdown, &sh.mdOpts)
 			})
 		})

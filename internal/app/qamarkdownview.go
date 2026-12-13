@@ -9,6 +9,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -35,7 +36,7 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 			if isQAMermaidLang(b.language) {
 				a.qaMermaidCard(turn, b)
 			} else {
-				qaMarkdownCode(b)
+				qaMarkdownCodeView(a, s, b)
 			}
 		})
 	case qaHeading:
@@ -279,6 +280,7 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 			runePos += utf8.RuneCountInString(run.text)
 		}
 	}).Key(key).Style(style.FontSize(fontSize), style.LineHeight(1.72), style.LetterSpacing(0.28), style.TextColor(ink)).Selectable()
+	s.forwardSelectable(para)
 	return para
 }
 
@@ -349,6 +351,10 @@ func qaCodePreviewLine(text string, maxRunes int) (string, bool) {
 }
 
 func qaMarkdownCode(b *qaBlock) {
+	qaMarkdownCodeView(nil, nil, b)
+}
+
+func qaMarkdownCodeView(a *App, s *qaSession, b *qaBlock) {
 	c := ui.Current()
 	t := c.Theme()
 	pg := qaCodePage(t)
@@ -471,8 +477,15 @@ func qaMarkdownCode(b *qaBlock) {
 			}
 
 			spans := editor.CodeSpansFor(b.language, b.text, pg)
-			ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX)).Key("scroll").Children(func() {
-				ui.Spans(spans).Key("code").Style(style.Font("monospace"), style.FontSize(12.5), style.LineHeight(1.62), style.NoWrap(true), style.Padding(10, 14, 12, 14)).Selectable()
+			codeScroll := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX)).Key("scroll")
+			var codePen *uistate.PenScroller
+			if a != nil {
+				codePen = a.penScroll(codeScroll, nil, uistate.PenScrollX)
+			}
+			codeScroll.Children(func() {
+				codeEl := ui.Spans(spans).Key("code").Style(style.Font("monospace"), style.FontSize(12.5), style.LineHeight(1.62), style.NoWrap(true), style.Padding(10, 14, 12, 14)).Selectable()
+				codePen.ForwardSelectable(codeEl)
+				s.forwardSelectable(codeEl)
 			})
 		})
 	})

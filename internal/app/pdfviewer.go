@@ -230,6 +230,7 @@ func (a *App) pdfOptionsFor(d *document) editor.PDFOptions {
 		RelatedCards:    func() []editor.RelatedCardItem { return a.relatedCardItemsForDoc(d) },
 		OpenRelatedCard: a.openRelatedCard,
 		CardGeneration:  a.cardGen,
+		PenScroll:       a.prefs != nil && a.prefs.PenScroll,
 	}
 }
 

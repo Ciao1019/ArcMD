@@ -659,7 +659,9 @@ func (e *Editor) slashMenu(surface ui.Element) {
 			var subTriggerOffset float32
 
 			panel.Children(func() {
-				ui.ScrollView().Key("slash-scroll").Style(mygostyle.MaxHeight(min(float32(slashMaxH), maxH) - 2)).TrackScroll(e.slashScroll.Track()).Children(func() {
+				slashScroll := ui.ScrollView().Key("slash-scroll").Style(mygostyle.MaxHeight(min(float32(slashMaxH), maxH) - 2)).TrackScroll(e.slashScroll.Track())
+				e.attachPenScroll(slashScroll, e.slashScroll.Track())
+				slashScroll.Children(func() {
 					topAnchor := ui.Box().Key("slash-top").Style(mygostyle.Height(0))
 					var selectedEl ui.Element
 					var hasSelected bool
@@ -801,7 +803,9 @@ func (e *Editor) slashMenu(surface ui.Element) {
 					paintGlassMenuPill(pt, r, contextMenuRadius, subPill, tgt)
 				})
 				subPanel.Children(func() {
-					ui.ScrollView().Key("slash-sub-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2)).Children(func() {
+					subScroll := ui.ScrollView().Key("slash-sub-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2))
+					e.attachPenScroll(subScroll, nil)
+					subScroll.Children(func() {
 						ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
 							for si, it := range activeSub.items {
 								selected := si == e.slashSubIndex
@@ -1078,7 +1082,9 @@ func (e *Editor) blockMenu(surface ui.Element) {
 			menu := ui.Column().Key("block-menu").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(menuWidth))
 			panel, pal := e.glassPopover(menu)
 			panel.Children(func() {
-				ui.ScrollView().Key("block-menu-scroll").Style(mygostyle.MaxHeight(maxH - 2)).TrackScroll(e.menuScroll.Track()).Children(func() {
+				menuScroll := ui.ScrollView().Key("block-menu-scroll").Style(mygostyle.MaxHeight(maxH - 2)).TrackScroll(e.menuScroll.Track())
+				e.attachPenScroll(menuScroll, e.menuScroll.Track())
+				menuScroll.Children(func() {
 					ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
 						if items := turnItems(b); len(items) > 0 {
 							iconGrid(items, func(_ int, it insertion) {
@@ -1223,7 +1229,9 @@ func (e *Editor) blockMenu(surface ui.Element) {
 				side := ui.Column().Key("block-menu-side").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(sideX), mygostyle.Top(sideY), mygostyle.Width(menuWidth))
 				sidePanel, _ := e.glassPopover(side)
 				sidePanel.Children(func() {
-					ui.ScrollView().Key("block-menu-side-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2)).Children(func() {
+					sideScroll := ui.ScrollView().Key("block-menu-side-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2))
+					e.attachPenScroll(sideScroll, nil)
+					sideScroll.Children(func() {
 						ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
 							switch e.menuSub {
 							case "indent":
@@ -1579,7 +1587,9 @@ func (e *Editor) blocksMenu(surface ui.Element, handle *blockHandle) {
 			menu := ui.Column().Key("blocks-menu").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(menuWidth))
 			panel, pal := e.glassPopover(menu)
 			panel.Children(func() {
-				ui.ScrollView().Key("blocks-menu-scroll").Style(mygostyle.MaxHeight(maxH - 2)).TrackScroll(e.menuScroll.Track()).Children(func() {
+				blocksScroll := ui.ScrollView().Key("blocks-menu-scroll").Style(mygostyle.MaxHeight(maxH - 2)).TrackScroll(e.menuScroll.Track())
+				e.attachPenScroll(blocksScroll, e.menuScroll.Track())
+				blocksScroll.Children(func() {
 					ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
 						ui.Row().Style(mygostyle.Height(26), mygostyle.Padding(0, 10), mygostyle.Align(mygostyle.Center)).Children(func() {
 							ui.Textf(i18n.T("已选 %d 个内容块"), len(ids)).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(pal.muted))
@@ -1674,7 +1684,9 @@ func (e *Editor) blocksMenu(surface ui.Element, handle *blockHandle) {
 				side := ui.Column().Key("blocks-menu-side").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(sideX), mygostyle.Top(sideY), mygostyle.Width(menuWidth))
 				sidePanel, _ := e.glassPopover(side)
 				sidePanel.Children(func() {
-					ui.ScrollView().Key("blocks-menu-side-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2)).Children(func() {
+					sideScroll := ui.ScrollView().Key("blocks-menu-side-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2))
+					e.attachPenScroll(sideScroll, nil)
+					sideScroll.Children(func() {
 						ui.Column().Style(mygostyle.Padding(6), mygostyle.Gap(2)).Children(func() {
 							switch e.menuSub {
 							case "indent":

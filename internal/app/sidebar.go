@@ -12,6 +12,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -434,6 +435,13 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 		}
 		ui.Column().Key("tree-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 			tree := ui.ScrollView().Key("tree").Style(style.Grow(1), style.MinHeight(0)).TrackScroll(sess.tree.Track())
+			treePen := a.penScroll(tree, sess.tree.Track())
+			sess.treePen = treePen
+			ui.OnCleanup(func() {
+				if sess.treePen == treePen {
+					sess.treePen = nil
+				}
+			})
 			restingPins := len(pins)
 			highlight := 0
 			if live {
@@ -1290,8 +1298,14 @@ func (a *App) nodeRow(sp *space.Space, n *vault.Node, depth int, parent string, 
 	// The row dragged to another space keeps dragging from its page,
 	// which no longer acts.
 	carried := a.carried != nil && *a.carried == dragged{sp.ID, n.Path}
+	treePen := a.session(sp.ID).treePen
 	if live && !renaming || carried {
-		row.Drag(dragged{sp.ID, n.Path})
+		row.DragFrom(func() any {
+			if treePen != nil && treePen.Active() {
+				return nil
+			}
+			return dragged{sp.ID, n.Path}
+		})
 		row.ObserveInput(func(ev ui.InputEvent) {
 			if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 				a.dragOffset = ui.Point{X: ev.X - inset, Y: ev.Y}
@@ -1645,7 +1659,7 @@ func (a *App) nodeRow(sp *space.Space, n *vault.Node, depth int, parent string, 
 		})
 	}
 	if !renaming && !closed {
-		row.OnClick(func() {
+		treePen.OnClick(row, func() {
 			a.dismissPreview()
 			a.sidebarRefocus = place{sp.ID, n.Path}
 			a.sidebarRefocusClick = true
@@ -1662,6 +1676,8 @@ func (a *App) nodeRow(sp *space.Space, n *vault.Node, depth int, parent string, 
 				}
 			}
 		})
+	} else if treePen != nil {
+		treePen.Forward(row)
 	}
 }
 
@@ -2019,6 +2035,7 @@ func (a *App) spaceBarContents() {
 		})
 		list := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.Height(34)).Key("space-list").
 			FocusGroup(ui.Horizontal).TrackScroll(a.spaceScroll.Track()).Scrollbars(false)
+		spacePen := a.penScroll(list, a.spaceScroll.Track(), uistate.PenScrollX)
 		size := list.Size()
 		list.Children(func() {
 			// As wide as the bar at least, so a few spaces spread across it.
@@ -2121,7 +2138,7 @@ func (a *App) spaceBarContents() {
 							})
 						}
 					})
-					b.OnClick(func() {
+					spacePen.OnClick(b, func() {
 						if isActive() {
 							if a.spaceForm.open && a.spaceForm.id == s.ID && a.spaceForm.edit == "icon" {
 								a.cancelSpaceForm()

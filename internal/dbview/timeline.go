@@ -8,6 +8,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -171,6 +172,7 @@ func timelineView(
 
 		// 2. Horizontally scrollable Timeline ruler + virtualized rows.
 		scrollerX := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Align(style.Stretch), style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Key("tl-x").TrackScroll(st.TimelineScrollX)
+		st.attachPenScrollGuard(scrollerX, st.TimelineScrollX, func() bool { return !st.TimelineDragActive }, uistate.PenScrollX)
 
 		// Center near Today on initial entry or zoom change (queued on ScrollState for first layout).
 		centerKey := view.ID + ":" + spec.id
@@ -211,6 +213,7 @@ func timelineView(
 					}
 				}).Style(style.Grow(1), style.MinHeight(0)).MoveAnimation(dbSpringList)
 				st.TimelineRowScroll.Key("tl-rows").TrackScroll(st.TimelineRowScrollPosition)
+				attachPenScrollList(st, st.TimelineRowScroll, st.TimelineRowScrollPosition, func() bool { return !st.TimelineDragActive })
 			})
 		})
 	})

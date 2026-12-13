@@ -1017,7 +1017,9 @@ func (a *App) paletteView() {
 					ui.Text(empty).Style(style.TextColor(t.TextMuted), style.Padding(10, 12))
 					return
 				}
-				ui.ScrollView().Key("palette-results").Style(style.MaxHeight(max(80, winH-190)), style.MinHeight(0)).Children(func() {
+				resultsScroll := ui.ScrollView().Key("palette-results").Style(style.MaxHeight(max(80, winH-190)), style.MinHeight(0))
+				a.penScroll(resultsScroll, nil)
+				resultsScroll.Children(func() {
 					for i, act := range res {
 						row := ui.Row().Key(i).Style(style.Gap(10), style.Padding(7, 12), style.Radius(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label(act.title)
 						confirming := act.danger && p.confirm == act.title

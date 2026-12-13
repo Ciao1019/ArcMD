@@ -308,7 +308,9 @@ func (a *App) replaceView() {
 				for _, hit := range hits {
 					total += hit.Count
 				}
-				ui.ScrollView().Key("replace-hits").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+				hitsScroll := ui.ScrollView().Key("replace-hits").Style(style.Grow(1), style.MinHeight(0))
+				a.penScroll(hitsScroll, nil)
+				hitsScroll.Children(func() {
 					ui.Column().Style(style.Gap(2)).Children(func() {
 						switch {
 						case !search.Worth(r.find):

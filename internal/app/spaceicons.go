@@ -171,7 +171,7 @@ func (a *App) iconPicker(f *spaceForm, anchor ui.Element) {
 			a.pickerHeader(f, tab, choose)
 			ui.DynamicOn(tab.Get, func(symbols bool) {
 				if symbols {
-					symbolGrid(f, choose)
+					a.symbolGrid(f, choose)
 				} else {
 					emojiGrid(f, choose, func() { open.Set(false) })
 				}
@@ -318,8 +318,10 @@ func emojiGrid(f *spaceForm, choose func(string, string), close func()) {
 }
 
 // symbolGrid is the symbol tab: Arc's 56 glyphs in a scrollable six-column grid.
-func symbolGrid(f *spaceForm, choose func(string, string)) {
-	ui.ScrollView().Key("symbol-scroll").Style(s.Grow(1), s.MinHeight(0), s.Margin(8, 0, 0, 0)).Children(func() {
+func (a *App) symbolGrid(f *spaceForm, choose func(string, string)) {
+	symbolScroll := ui.ScrollView().Key("symbol-scroll").Style(s.Grow(1), s.MinHeight(0), s.Margin(8, 0, 0, 0))
+	a.penScroll(symbolScroll, nil)
+	symbolScroll.Children(func() {
 		ui.Box().Key("symbols").Style(s.Columns(s.Repeat(6, s.Fr(1))), s.Gap(8), s.AlignSelf(s.Center)).Label(i18n.T("图标列表")).FocusGroup(ui.Horizontal).Children(func() {
 
 			for _, name := range spaceSymbols {

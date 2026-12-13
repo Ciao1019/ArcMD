@@ -124,6 +124,7 @@ func optionCellPopover(
 		}
 
 		listBox := ui.ScrollView().Key("opt-scroll").Style(style.MaxHeight(240), style.MinWidth(0))
+		st.attachPenScroll(listBox, nil)
 		listBox.Children(func() {
 			ui.Column().Style(style.Gap(2)).Children(func() {
 				renderOptionRow := func(opt database.SelectOption, idx int) {
@@ -580,7 +581,9 @@ func relationCellPopover(
 
 		ui.DynamicOn(st.RelationQuery.Get, func(query string) {
 			filtered := matches(query)
-			ui.ScrollView().Key("rel-cand-scroll").Style(style.MaxHeight(196), style.MinWidth(0)).Children(func() {
+			relCandScroll := ui.ScrollView().Key("rel-cand-scroll").Style(style.MaxHeight(196), style.MinWidth(0))
+			st.attachPenScroll(relCandScroll, nil)
+			relCandScroll.Children(func() {
 				ui.Column().Style(style.Gap(2)).Children(func() {
 					if len(filtered) == 0 {
 

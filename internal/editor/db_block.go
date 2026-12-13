@@ -830,7 +830,9 @@ func (e *Editor) databasePickerControl(surface ui.Element, o Options) {
 				}
 			})
 
-			ui.ScrollView().Key("db-pick-scroll").Style(mygostyle.MaxHeight(216), mygostyle.MinWidth(0)).Children(func() {
+			pickScroll := ui.ScrollView().Key("db-pick-scroll").Style(mygostyle.MaxHeight(216), mygostyle.MinWidth(0))
+			e.attachPenScroll(pickScroll, nil)
+			pickScroll.Children(func() {
 				ui.Column().Style(mygostyle.Gap(2)).Children(func() {
 					if len(groups) == 0 {
 						ui.Text(i18n.T("没有匹配的视图")).Style(mygostyle.FontSize(12.5), mygostyle.TextColor(t.TextMuted), mygostyle.Padding(6, 4))

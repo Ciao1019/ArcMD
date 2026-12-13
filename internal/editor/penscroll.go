@@ -7,26 +7,23 @@ import (
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/canvasinput"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/egoist/mygo/ui"
 )
 
 const (
-	// penSlop matches touchSlop in MyGo (~1mm in DIPs) before a pen press
-	// transitions from tap/long-press candidate into touch-like panning.
-	penSlop = float32(8)
+	// penSlop matches uistate.PenScrollSlop (5 DIPs) for finer stylus control.
+	penSlop      = uistate.PenScrollSlop
+	penBrakeSlop = uistate.PenScrollBrakeSlop
 	// penLongPressDelay is how long the stylus must rest within penSlop before
 	// entering text-selection mode in pen-scroll mode. Kept well below Windows'
 	// ~750ms press-and-hold right-click threshold so users see immediate
 	// selection feedback and can drag smoothly without triggering a context menu.
 	penLongPressDelay = 260 * time.Millisecond
-	// penFlingDecay is the per-millisecond velocity retention factor (same as
-	// UIKit / MyGo touch fling deceleration).
-	penFlingDecay    = 0.998
-	penFlingMinStart = float32(80)
-	penFlingStop     = float32(20)
-	penFlingMaxVel   = float32(4000)
-	// penFlingStaleMove drops fling velocity when the pen paused before lifting.
-	penFlingStaleMove = 100 * time.Millisecond
+	penFlingDecay     = uistate.PenFlingDecay
+	penFlingMinStart  = uistate.PenFlingMinStart
+	penFlingStop      = uistate.PenFlingStop
+	penFlingMaxVel    = uistate.PenFlingMaxVel
 	// penDoubleTapWindow / Radius allow tap-then-drag selection even when the
 	// stylus nib drifts slightly beyond the OS mouse double-click box.
 	penDoubleTapWindow = 380 * time.Millisecond
@@ -60,9 +57,7 @@ type penScrollState struct {
 	downWinY        float32
 	lastWinX        float32
 	lastWinY        float32
-	lastMoveAt      time.Time
-	hasVelocity     bool
-	velY            float32
+	vel             uistate.PenVelocityTracker
 	stoppedFling    bool
 	selectOnDrag    bool
 	hasAnchorSpan   bool
@@ -460,7 +455,7 @@ func (e *Editor) beginPenPending(ev canvasinput.Event, stoppedFling, picture boo
 	e.pen.downEv = ev
 	e.pen.downWinX, e.pen.downWinY = wx, wy
 	e.pen.lastWinX, e.pen.lastWinY = wx, wy
-	e.pen.lastMoveAt = ev.Time
+	e.pen.vel.Reset()
 	e.pen.stoppedFling = stoppedFling
 	e.pen.insideCompact = e.codeMaxHeight > 0 || e.imageMaxHeight > 0
 	if picture {
@@ -483,7 +478,14 @@ func (e *Editor) handlePenPendingMove(ev canvasinput.Event, read func() string, 
 	wx, wy := e.penWindowPos(ev)
 	dx := wx - e.pen.downWinX
 	dy := wy - e.pen.downWinY
-	if dx*dx+dy*dy <= penSlop*penSlop {
+	slop := penSlop
+	if e.pen.stoppedFling {
+		// When braking active inertia to fine-tune reading position, start
+		// panning immediately without waiting through the full tap slop.
+		slop = penBrakeSlop
+	}
+	dist := float32(math.Hypot(float64(dx), float64(dy)))
+	if dist <= slop {
 		if !e.pen.stoppedFling && !ev.Time.IsZero() && !e.pen.downEv.Time.IsZero() && ev.Time.Sub(e.pen.downEv.Time) >= penLongPressDelay {
 			e.activatePenSelection(true)
 			return true
@@ -496,21 +498,17 @@ func (e *Editor) handlePenPendingMove(ev canvasinput.Event, read func() string, 
 	}
 	e.cancelPenLongPress()
 	e.pen.phase = penPanning
+	scale := (dist - slop) / dist
+	stepDX, stepDY := -dx*scale, -dy*scale
 	if e.pen.codeID != "" && abs32(dx) > abs32(dy)*1.2 {
 		e.pen.axis = penAxisCodeX
-		e.applyPenCodeScroll(-dx)
+		e.applyPenCodeScroll(stepDX)
 	} else {
 		e.pen.axis = penAxisDocY
-		e.applyPenDocScroll(-dy)
-		if !ev.Time.IsZero() && !e.pen.downEv.Time.IsZero() {
-			if dt := ev.Time.Sub(e.pen.downEv.Time).Seconds(); dt > 0 && dt <= 0.2 {
-				e.pen.velY = clampPenVel(-dy / float32(dt))
-				e.pen.hasVelocity = true
-			}
-		}
+		e.applyPenDocScroll(stepDY)
+		e.pen.vel.Add(ev.Time, 0, stepDY)
 	}
 	e.pen.lastWinX, e.pen.lastWinY = wx, wy
-	e.pen.lastMoveAt = ev.Time
 	return true
 }
 
@@ -525,25 +523,8 @@ func (e *Editor) handlePenPanMove(ev canvasinput.Event) bool {
 		e.applyPenCodeScroll(-dx)
 	default:
 		e.applyPenDocScroll(-dy)
-		if !ev.Time.IsZero() && !e.pen.lastMoveAt.IsZero() {
-			dt := ev.Time.Sub(e.pen.lastMoveAt)
-			if dt > 0 {
-				if dt > penFlingStaleMove {
-					e.pen.velY = 0
-					e.pen.hasVelocity = false
-				} else {
-					inst := clampPenVel(-dy / float32(dt.Seconds()))
-					if !e.pen.hasVelocity {
-						e.pen.velY = inst
-						e.pen.hasVelocity = true
-					} else {
-						e.pen.velY = 0.65*inst + 0.35*e.pen.velY
-					}
-				}
-			}
-		}
+		e.pen.vel.Add(ev.Time, 0, -dy)
 	}
-	e.pen.lastMoveAt = ev.Time
 	return true
 }
 
@@ -573,23 +554,17 @@ func (e *Editor) handlePenPendingUp(ev canvasinput.Event, read func() string, wr
 func (e *Editor) handlePenPanUp(ev canvasinput.Event) bool {
 	e.cancelPenLongPress()
 	axis := e.pen.axis
-	velY := e.pen.velY
-	hasVel := e.pen.hasVelocity
-	lastMoveAt := e.pen.lastMoveAt
+	_, velY, hasVel := e.pen.vel.Velocity(ev.Time)
 	e.pen.phase = penIdle
 	e.pen.axis = penAxisNone
 	e.pen.stoppedFling = false
 	e.pen.codeID = ""
-	e.pen.hasVelocity = false
-	e.pen.velY = 0
+	e.pen.vel.Reset()
 
 	if ev.Canceled || axis != penAxisDocY || !hasVel {
 		return true
 	}
 	if y := e.Scroll.Y(); !e.pen.insideCompact && ((velY < 0 && y <= 0) || (velY > 0 && y >= e.Scroll.MaxY())) {
-		return true
-	}
-	if !ev.Time.IsZero() && !lastMoveAt.IsZero() && ev.Time.Sub(lastMoveAt) > penFlingStaleMove {
 		return true
 	}
 	if abs32(velY) < penFlingMinStart {
@@ -603,7 +578,7 @@ func (e *Editor) handlePenPanUp(ev canvasinput.Event) bool {
 		now = e.services.Now()
 	}
 	e.pen.flingActive = true
-	e.pen.flingVel = clampPenVel(velY)
+	e.pen.flingVel = uistate.ClampPenVel(velY)
 	e.pen.flingAt = now
 	e.pen.flingLastY = e.Scroll.Y()
 	e.pen.flingPendingY = e.pen.flingLastY
@@ -668,15 +643,13 @@ func (e *Editor) stepPenFling() {
 	e.pen.flingLastY = e.Scroll.Y()
 }
 
-func clampPenVel(v float32) float32 {
-	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
-		return 0
+func (e *Editor) attachPenScroll(el ui.Element, state *ui.ScrollState, axis ...uistate.PenScrollAxis) *uistate.PenScroller {
+	ax := uistate.PenScrollY
+	if len(axis) > 0 {
+		ax = axis[0]
 	}
-	if v > penFlingMaxVel {
-		return penFlingMaxVel
-	}
-	if v < -penFlingMaxVel {
-		return -penFlingMaxVel
-	}
-	return v
+	return uistate.AttachPenScroll(el, state, uistate.PenScrollOptions{
+		Enabled: func() bool { return e != nil && e.penScroll },
+		Axis:    ax,
+	})
 }

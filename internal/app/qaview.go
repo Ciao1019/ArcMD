@@ -12,6 +12,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -287,9 +288,9 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 				case qaEmptyRow:
 					modelView(a, a.qaMode, func() { a.qaEmpty(name) })
 				case qaQuestionRow:
-					a.qaQuestion(r.turn)
+					a.qaQuestion(s, r.turn)
 				case qaNarrativeRow:
-					a.qaNarrativeRow(r.turn, r.index)
+					a.qaNarrativeRowIn(s, r.turn, r.index)
 				case qaStepsRow:
 					type timeline struct {
 						count         int
@@ -334,7 +335,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 						a.watchModel()
 						t := r.turn
 						return status{t.running || t.revealing, t.stopped, t.thinking, t.retrying, errText(t.err)}
-					}, func(status) { a.qaStatus(spaceID, r.turn) })
+					}, func(status) { a.qaStatus(spaceID, s, r.turn) })
 				}
 			})
 		})
@@ -344,6 +345,21 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			s.scroll = ui.NewScrollState()
 		}
 		list.TrackScroll(s.scroll)
+		qaPen := uistate.AttachPenScrollList(list, s.scroll, uistate.PenScrollOptions{
+			Enabled:             a.penScrollEnabled,
+			ClearSelectionOnPan: true,
+			OnPanStep: func(_, dy float32) {
+				if dy < 0 {
+					list.HoldPlace()
+				}
+			},
+		})
+		s.pen = qaPen
+		ui.OnCleanup(func() {
+			if s.pen == qaPen {
+				s.pen = nil
+			}
+		})
 		list.FollowAnimation(ui.Smooth)
 		ui.Watch(func() bool {
 			a.watchModel()
@@ -636,11 +652,11 @@ func (a *App) qaEmpty(name string) {
 	})
 }
 
-func (a *App) qaQuestion(turn *qaTurn) {
+func (a *App) qaQuestion(s *qaSession, turn *qaTurn) {
 	ui.Row().Key("q").Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Y(5), style.Opacity(0)))).Children(func() {
 		ui.Spacer()
 		ui.Box().Key("bubble").Style(style.Padding(9, 13), style.Radius(13), style.Background(style.Palette.Accent.Alpha(0.13)), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.20)), style.MaxWidth(style.Percent(84))).Children(func() {
-			ui.Text(turn.question).Style(style.FontSize(13.5), style.LineHeight(1.5)).Selectable()
+			s.forwardSelectable(ui.Text(turn.question).Style(style.FontSize(13.5), style.LineHeight(1.5)).Selectable())
 		})
 	})
 }
@@ -889,7 +905,7 @@ func qaActionCardSubtitle(card *qaActionCard) string {
 	}
 }
 
-func (a *App) qaStatus(spaceID string, turn *qaTurn) {
+func (a *App) qaStatus(spaceID string, s *qaSession, turn *qaTurn) {
 	if (turn.running || turn.revealing) && turn.displayAnswer() == "" && len(turn.steps) == 0 && turn.pendingApproval == nil {
 		label := i18n.T("正在查找…")
 		switch {
@@ -916,7 +932,7 @@ func (a *App) qaStatus(spaceID string, turn *qaTurn) {
 		ui.Column().Key("error").Style(style.Gap(8), style.Padding(10, 12), style.Radius(10), style.Background(style.Palette.Danger.Alpha(0.08)), style.BorderWidth(1), style.BorderColor(style.Palette.Danger.Alpha(0.22))).Children(func() {
 			ui.Row().Style(style.Gap(8), style.Align(style.Start)).Children(func() {
 				ui.Icon(iconAlert).Style(style.FontSize(14), style.TextColor(style.Palette.Danger), style.Padding(2, 0, 0, 0))
-				ui.Text(qaErrorText(turn.err)).Style(style.FontSize(13), style.LineHeight(1.45), style.TextColor(style.Palette.Danger), style.Shrink(1), style.MinWidth(0)).Selectable()
+				s.forwardSelectable(ui.Text(qaErrorText(turn.err)).Style(style.FontSize(13), style.LineHeight(1.45), style.TextColor(style.Palette.Danger), style.Shrink(1), style.MinWidth(0)).Selectable())
 			})
 			ui.Row().Style(style.Gap(8)).Children(func() {
 				a.button("retry", i18n.T("重试"), sbtnSecondary, false).OnClick(func() {

@@ -24,6 +24,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/mdz"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo/ui"
@@ -133,6 +134,7 @@ type qaSession struct {
 	cancel    context.CancelFunc
 	list      *ui.ListElement[qaRow, qaRow]
 	scroll    *ui.ScrollState
+	pen       *uistate.PenScroller
 	rows      []qaRow
 	rowState  []qaRowsState
 	preview   qaPreviewState
@@ -140,6 +142,18 @@ type qaSession struct {
 
 func (s *qaSession) running() bool {
 	return s != nil && (s.cancel != nil || len(s.turns) > 0 && s.turns[len(s.turns)-1].revealing)
+}
+
+func (s *qaSession) forwardSelectable(el ui.Element) ui.Element {
+	if s == nil {
+		return el
+	}
+	el.OnPointer(func(ev ui.PointerEvent) {
+		if s.pen != nil {
+			s.pen.HandlePointer(ev)
+		}
+	})
+	return el
 }
 
 // qaTurn is a question and what was done to answer it.

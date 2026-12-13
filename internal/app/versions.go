@@ -402,7 +402,9 @@ func (a *App) versionContents(t *ui.Theme) {
 					filterBtn("filter-all", "全部", !v.milestonesOnly, func() { a.toggleMilestonesFilter(false) })
 					filterBtn("filter-milestones", "里程碑", v.milestonesOnly, func() { a.toggleMilestonesFilter(true) })
 				})
-				ui.ScrollView().Key("version-list").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+				versionScroll := ui.ScrollView().Key("version-list").Style(s.Grow(1), s.MinHeight(0))
+				a.penScroll(versionScroll, nil)
+				versionScroll.Children(func() {
 					now := time.Now()
 					shownCount := 0
 					for i, ver := range v.versions {
@@ -490,7 +492,9 @@ func (a *App) versionContents(t *ui.Theme) {
 					ui.Textf(i18n.T("与当前内容相比：恢复后增加 %d 行、删除 %d 行"), v.added, v.gone).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 				}
 				pg := pageStyle(a.paperDark)
-				ui.ScrollView().Key("version-diff:"+v.shown).Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+				diffScroll := ui.ScrollView().Key("version-diff:"+v.shown).Style(s.Grow(1), s.MinHeight(0))
+				a.penScroll(diffScroll, nil)
+				diffScroll.Children(func() {
 					ui.Column().Style(s.Gap(1)).Children(func() {
 						for i, l := range v.diff {
 							if l.Op == history.Same && !nearChange(v.diff, i) {

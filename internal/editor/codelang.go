@@ -7,6 +7,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -425,6 +426,9 @@ func (e *Editor) codeLanguagePopover(surface ui.Element) {
 				})
 			}).RowHeight(GlassMenuRowHeight).Overscan(4)
 			list.Key("code-languages-scroll").Style(s.Height(listH), s.Width(s.Fill)).Hidden(func() bool { return len(choices.Get()) == 0 })
+			uistate.AttachPenScrollList(list, nil, uistate.PenScrollOptions{
+				Enabled: func() bool { return e != nil && e.penScroll },
+			})
 			list.OnPointerMove(func(_, _ float32) {
 				if kbIdx.Peek() != -1 {
 					kbIdx.Set(-1)

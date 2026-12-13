@@ -8,6 +8,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -186,6 +187,7 @@ func tableView(
 
 				card.Children(func() {
 					scroller := ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Align(s.Stretch), s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Key("table-x").TrackScroll(st.TableScrollX)
+					st.attachPenScroll(scroller, st.TableScrollX, uistate.PenScrollX)
 
 					frozenWFn := func() float32 {
 						if freezeFirst {
@@ -241,6 +243,7 @@ func tableView(
 								}
 							}).Style(s.Grow(1), s.MinHeight(0)).MoveAnimation(dbSpringList)
 							st.RowScroll.Key("table-rows").TrackScroll(st.RowScrollPosition)
+							attachPenScrollList(st, st.RowScroll, st.RowScrollPosition, nil)
 
 							// 3. Sticky Aggregation Footer Row.
 							renderTableFooterRow(st, &view, db, frozenCol, rightCols, freezeFirst, frozenWFn, contentWFn, st.TableScrollX.X, res, be, opts, pal)

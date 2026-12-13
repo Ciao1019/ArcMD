@@ -696,6 +696,7 @@ func (a *App) folderPreview() {
 			return
 		}
 		list := ui.ScrollView().Key("preview-rows").Style(s.Grow(1), s.MinHeight(0), s.Padding(previewListInset, 0, previewListInset, 0))
+		a.penScroll(list, nil)
 		now := c.Now()
 		list.Children(func() {
 			for i, it := range shown {

@@ -503,8 +503,10 @@ func renderDayflowInlineDateTimePicker(
 
 					ui.Row().Style(s.Height(156), s.Gap(4), s.Align(s.Start)).Children(func() {
 						// Hours 00..23
-						ui.ScrollView().Key("cdp-hrs").TrackScroll(st.CalendarDetailHourScroll).
-							Style(s.Width(0), s.Grow(1), s.Height(156), s.MaxHeight(156), s.Overflow(s.Clip)).Children(func() {
+						hrsScroll := ui.ScrollView().Key("cdp-hrs").TrackScroll(st.CalendarDetailHourScroll).
+							Style(s.Width(0), s.Grow(1), s.Height(156), s.MaxHeight(156), s.Overflow(s.Clip))
+						st.attachPenScroll(hrsScroll, st.CalendarDetailHourScroll)
+						hrsScroll.Children(func() {
 							ui.Column().Style(s.Gap(2)).Children(func() {
 								for h := 0; h < 24; h++ {
 									hr := h
@@ -531,8 +533,10 @@ func renderDayflowInlineDateTimePicker(
 						})
 
 						// Minutes
-						ui.ScrollView().Key("cdp-mins").TrackScroll(st.CalendarDetailMinScroll).
-							Style(s.Width(0), s.Grow(1), s.Height(156), s.MaxHeight(156), s.Overflow(s.Clip)).Children(func() {
+						minsScroll := ui.ScrollView().Key("cdp-mins").TrackScroll(st.CalendarDetailMinScroll).
+							Style(s.Width(0), s.Grow(1), s.Height(156), s.MaxHeight(156), s.Overflow(s.Clip))
+						st.attachPenScroll(minsScroll, st.CalendarDetailMinScroll)
+						minsScroll.Children(func() {
 							ui.Column().Style(s.Gap(2)).Children(func() {
 								for _, m := range minChoices {
 									mn := m

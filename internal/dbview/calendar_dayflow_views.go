@@ -569,7 +569,9 @@ func renderDayRightPanel(
 				return
 			}
 
-			ui.ScrollView().Key("cal-day-rscroll").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+			dayRScroll := ui.ScrollView().Key("cal-day-rscroll").Style(s.Grow(1), s.MinHeight(0))
+			st.attachPenScroll(dayRScroll, nil)
+			dayRScroll.Children(func() {
 				ui.Column().Style(s.Gap(6)).Children(func() {
 					for _, ev := range dayEvents {
 						item := ev
@@ -788,7 +790,9 @@ func renderDayOrWeekTimeGrid(
 			nowMins := now.Hour()*60 + now.Minute()
 			nowY := float32(nowMins) / 60 * dfHourHeight
 
-			ui.ScrollView().Key("cal-tg-scroll").TrackScroll(st.CalendarTimeScroll).Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+			tgScroll := ui.ScrollView().Key("cal-tg-scroll").TrackScroll(st.CalendarTimeScroll).Style(s.Grow(1), s.MinHeight(0))
+			st.attachPenScroll(tgScroll, st.CalendarTimeScroll)
+			tgScroll.Children(func() {
 				gridRow := ui.Row().Key("cal-tg-canvas").Style(s.Height(totalGridH), s.Align(s.Stretch))
 				gridRow.Children(func() {
 					// Left Hour Gutter (00:00 .. 23:00 + current time badge).
@@ -1156,7 +1160,9 @@ func renderYearFixedWeekView(
 			})
 
 			// 2. Scrollable 12-Month rows below header.
-			ui.ScrollView().Key("cal-yr-fscroll").TrackScroll(st.CalendarYearScroll).Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+			yrFScroll := ui.ScrollView().Key("cal-yr-fscroll").TrackScroll(st.CalendarYearScroll).Style(s.Grow(1), s.MinHeight(0))
+			st.attachPenScroll(yrFScroll, st.CalendarYearScroll)
+			yrFScroll.Children(func() {
 				ui.Column().Key("cal-yr-rows").Children(func() {
 					for m := time.January; m <= time.December; m++ {
 						first := time.Date(year, m, 1, 0, 0, 0, 0, loc)
@@ -1300,6 +1306,7 @@ func renderYearCanvasView(
 	}
 
 	scroll := ui.ScrollView().Key("cal-yr-cscroll").TrackScroll(st.CalendarYearScroll).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+	st.attachPenScroll(scroll, st.CalendarYearScroll)
 
 	scroll.Children(func() {
 		size := scroll.Size()
@@ -1488,7 +1495,9 @@ func renderAgendaView(
 		}
 	}
 
-	ui.ScrollView().Key("cal-agenda-scroll").TrackScroll(st.CalendarAgendaScroll).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(14, 22)).Children(func() {
+	agendaScroll := ui.ScrollView().Key("cal-agenda-scroll").TrackScroll(st.CalendarAgendaScroll).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(14, 22))
+	st.attachPenScroll(agendaScroll, st.CalendarAgendaScroll)
+	agendaScroll.Children(func() {
 		if len(daysList) == 0 {
 			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(48), s.Gap(8)).Children(func() {
 				ui.Icon(iconViewCalendar).Style(s.FontSize(28), s.TextColor(pal.TextMuted.Alpha(0.45)))

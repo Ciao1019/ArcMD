@@ -431,6 +431,7 @@ func (a *App) librarySpaces() {
 	t := c.Theme()
 	row := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinHeight(0)).Key("library-cards").TrackScroll(a.library.cards.Track()).
 		FocusGroup(ui.Horizontal)
+	a.penScroll(row, a.library.cards.Track(), uistate.PenScrollX)
 	// The cards are as tall as the row, which a scroll does not give its
 	// content by itself.
 	size := row.Size()
@@ -586,6 +587,7 @@ func (a *App) spaceCard(s *space.Space) ui.Element {
 			}
 		})
 		body := ui.ScrollView().Key("body").Style(style.Grow(1), style.MinHeight(0), style.Gap(1))
+		a.penScroll(body, nil)
 		body.Children(func() {
 			type contents struct {
 				revision uint64
@@ -877,7 +879,9 @@ func (a *App) libraryTrashRows(l *library, ink style.Color) {
 		return
 	}
 	now := time.Now()
-	ui.ScrollView().Key("trash-list").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+	trashScroll := ui.ScrollView().Key("trash-list").Style(style.Grow(1), style.MinHeight(0))
+	a.penScroll(trashScroll, nil)
+	trashScroll.Children(func() {
 		day := ""
 		for _, it := range shown {
 			if d := dayLabel(it.Deleted, now); d != day {

@@ -1201,7 +1201,9 @@ func (a *App) gitChangesView() {
 
 				scrollWrap := ui.Box().Key("git-cards-wrap").Style(s.Grow(1), s.MinHeight(0))
 				scrollWrap.Children(func() {
-					ui.ScrollView().Key("git-cards-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(2, 4, 14, 0), s.Gap(12)).TrackScroll(gc.scroll.Track()).Children(func() {
+					cardsScroll := ui.ScrollView().Key("git-cards-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(2, 4, 14, 0), s.Gap(12)).TrackScroll(gc.scroll.Track())
+					a.penScroll(cardsScroll, gc.scroll.Track())
+					cardsScroll.Children(func() {
 						for idx := range gc.items {
 							a.gitCollapsibleDiffCard(idx, dl)
 						}
@@ -1725,7 +1727,9 @@ func (a *App) mergeThreePanesView(ml mergeLook) {
 		ui.Box().Style(s.Height(1), s.Background(ml.border))
 
 		// Synchronized 3-pane + 2 Bezier-gutter scroll body
-		ui.ScrollView().Key("merge-panes-scroll").Style(s.Grow(1), s.MinHeight(0)).TrackScroll(ms.scroll.Track()).Children(func() {
+		mergeScroll := ui.ScrollView().Key("merge-panes-scroll").Style(s.Grow(1), s.MinHeight(0)).TrackScroll(ms.scroll.Track())
+		a.penScroll(mergeScroll, ms.scroll.Track())
+		mergeScroll.Children(func() {
 			ui.Row().Key("merge-panes-row").Style(s.Height(contentH), s.Align(s.Stretch)).Children(func() {
 				// 1. LEFT PANE (Yours)
 				leftCol := ui.Column().Key("pane-left").Style(s.Grow(1), s.MinWidth(0), s.Background(ml.paneBg), s.Overflow(s.Clip))

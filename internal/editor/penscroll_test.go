@@ -423,7 +423,7 @@ func TestPenScrollCodeButtonsAndHorizontalDrag(t *testing.T) {
 	tt.Press(p, 0)
 	tt.MoveTo(q)
 	tt.Release(q)
-	if e.codeScrollX[d.id] != 80 || e.pressedCodeID != "" || e.Scroll.Y() != 0 {
+	if e.codeScrollX[d.id] != 80-penSlop || e.pressedCodeID != "" || e.Scroll.Y() != 0 {
 		t.Fatalf("horizontal drag x=%v, pressed=%q", e.codeScrollX[d.id], e.pressedCodeID)
 	}
 	p.Y = box.Y + box.H - 5
@@ -462,7 +462,7 @@ func TestPenScrollCompactBlocks(t *testing.T) {
 		if picture {
 			got = e.imageScrollY[id]
 		}
-		if got != 60 || e.Scroll.Y() != 0 || e.pen.flingActive || e.pressedCodeID != "" || e.pen.phase != penIdle {
+		if got != 60-penSlop || e.Scroll.Y() != 0 || e.pen.flingActive || e.pressedCodeID != "" || e.pen.phase != penIdle {
 			t.Fatalf("picture=%v: inner=%g outer=%g pressed=%q phase=%v", picture, got, e.Scroll.Y(), e.pressedCodeID, e.pen.phase)
 		}
 		tt.Press(p, 0)
@@ -471,7 +471,7 @@ func TestPenScrollCompactBlocks(t *testing.T) {
 		tt.Release(q)
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
-		if !e.pen.flingActive || e.codeScrollY[id]+e.imageScrollY[id] <= 120 || e.Scroll.Y() != 0 {
+		if !e.pen.flingActive || e.codeScrollY[id]+e.imageScrollY[id] <= 2*(60-penSlop) || e.Scroll.Y() != 0 {
 			t.Fatalf("picture=%v: expected inertia inside compact block", picture)
 		}
 		tt.Wheel(p, 0, 3000, false, 0)
@@ -609,4 +609,37 @@ func TestPenScrollLongPressHighlightsWordOrCharAndDragsBothWays(t *testing.T) {
 	if got := e.SelectedText(); len([]rune(got)) < 3 {
 		t.Fatalf("dragging right after long-press did not extend selection: %q", got)
 	}
+}
+
+func TestPenScrollBrakeFineTuneHasNoSlopLag(t *testing.T) {
+	e, tt := newPenScrollTester(t, longPenDoc(), true, nil)
+	tt.UsePointer(ui.PointerPen, 0.6)
+
+	// Start inertial coasting with a quick flick.
+	tt.Press(ui.Point{X: 360, Y: 380}, 0)
+	tt.Advance(16 * time.Millisecond)
+	tt.MoveTo(ui.Point{X: 360, Y: 300})
+	tt.Advance(16 * time.Millisecond)
+	tt.MoveTo(ui.Point{X: 360, Y: 200})
+	tt.Advance(16 * time.Millisecond)
+	tt.Release(ui.Point{X: 360, Y: 200})
+	tt.Frame()
+	if !e.pen.flingActive {
+		t.Fatal("expected fling to be active")
+	}
+	tt.Advance(16 * time.Millisecond)
+	tt.Frame()
+
+	// Press again mid-fling to brake and nudge by only 3 DIP (< penSlop=5):
+	// fine-tuning must respond immediately without waiting for the full slop.
+	yBefore := e.Scroll.Y()
+	tt.Press(ui.Point{X: 360, Y: 220}, 0)
+	tt.Advance(10 * time.Millisecond)
+	tt.MoveTo(ui.Point{X: 360, Y: 217})
+	tt.Frame()
+	if e.pen.phase != penPanning || e.Scroll.Y() <= yBefore+1 {
+		t.Fatalf("fine-tuning mid-fling lagged behind slop: phase=%v y %.1f -> %.1f", e.pen.phase, yBefore, e.Scroll.Y())
+	}
+	tt.Release(ui.Point{X: 360, Y: 217})
+	tt.Frame()
 }

@@ -325,7 +325,9 @@ func (a *App) settingsView() {
 									if a.settingsTab == tabAbout {
 										scrollPadTop, scrollPadBot = 4, 20
 									}
-									ui.ScrollView().Key("settings-page-"+a.settingsTab).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(scrollPadTop, padH, scrollPadBot, padH), style.Gap(0)).Children(func() {
+									pageScroll := ui.ScrollView().Key("settings-page-"+a.settingsTab).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(scrollPadTop, padH, scrollPadBot, padH), style.Gap(0))
+									a.penScroll(pageScroll, nil)
+									pageScroll.Children(func() {
 										switch a.settingsTab {
 										case tabAppearance:
 											type appearance struct {

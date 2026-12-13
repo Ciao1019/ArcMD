@@ -7,6 +7,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -126,7 +127,9 @@ func (a *App) qaHistoryDrawer(spaceID string, s *qaSession) {
 			ui.Box().Style(style.Height(1), style.Background(separator(t)))
 
 			list := ui.NewMemoFunc(func() []agent.SessionSummary { a.watchModel(); return slices.Clone(a.qaSessionList(spaceID)) }, slices.Equal)
-			ui.ScrollView().Key("qa-history-scroll-"+spaceID).Style(style.Grow(1), style.MinHeight(0), style.Padding(2, 0, 6, 0), style.Gap(2)).Children(func() {
+			histScroll := ui.ScrollView().Key("qa-history-scroll-"+spaceID).Style(style.Grow(1), style.MinHeight(0), style.Padding(2, 0, 6, 0), style.Gap(2))
+			histPen := a.penScroll(histScroll, nil)
+			histScroll.Children(func() {
 				query := ui.NewMemo(func() string { a.watchModel(); return a.qa.historyQuery })
 				ui.Dynamic(func() {
 					buckets := qaHistoryBuckets(list.Get(), c.Now(), query.Get())
@@ -149,7 +152,7 @@ func (a *App) qaHistoryDrawer(spaceID string, s *qaSession) {
 						ui.Column().Key("bucket-"+bucket.Key).Style(style.Padding(topPad, 0, 0, 0), style.Gap(2)).Children(func() {
 							ui.Text(bucket.Label).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.Padding(2, 8, 2, 8), style.NoWrap(true))
 							for _, item := range bucket.Sessions {
-								a.qaHistoryRow(spaceID, s, item, col)
+								a.qaHistoryRow(spaceID, s, item, col, histPen)
 							}
 						})
 					}
@@ -159,7 +162,7 @@ func (a *App) qaHistoryDrawer(spaceID string, s *qaSession) {
 	})
 }
 
-func (a *App) qaHistoryRow(spaceID string, s *qaSession, item agent.SessionSummary, col previewLook) {
+func (a *App) qaHistoryRow(spaceID string, s *qaSession, item agent.SessionSummary, col previewLook, pen *uistate.PenScroller) {
 	c := ui.Current()
 	t := c.Theme()
 	title := strings.TrimSpace(item.Title)
@@ -200,7 +203,7 @@ func (a *App) qaHistoryRow(spaceID string, s *qaSession, item agent.SessionSumma
 				return ink
 			}), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 		})
-		openBtn.OnClick(func() {
+		pen.OnClick(openBtn, func() {
 			a.switchQASession(spaceID, item.SessionID)
 		})
 

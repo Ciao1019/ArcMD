@@ -235,7 +235,9 @@ func (e *Editor) completeMenu(surface ui.Element) {
 		panel.Children(func() {
 			ui.Text(title).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(pal.muted), s.Padding(8, 12, 5, 12), s.AlignSelf(s.Start))
 			ui.Box().Style(s.Height(1), s.Margin(0, 6), s.Background(pal.sep), s.NoShrink(true))
-			ui.ScrollView().Key("complete-scroll").Style(s.MaxHeight(min(8*(rowH+2)+10, max(rowH, maxH-34)))).TrackScroll(m.scroll.Track()).Children(func() {
+			compScroll := ui.ScrollView().Key("complete-scroll").Style(s.MaxHeight(min(8*(rowH+2)+10, max(rowH, maxH-34)))).TrackScroll(m.scroll.Track())
+			e.attachPenScroll(compScroll, m.scroll.Track())
+			compScroll.Children(func() {
 				topAnchor := ui.Box().Key("complete-top").Style(s.Height(0))
 				var selectedEl ui.Element
 				var hasSelected bool

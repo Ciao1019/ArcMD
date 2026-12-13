@@ -13,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -54,7 +55,11 @@ func (v *BookViewer) relatedCardsListView(t *ui.Theme, pg Page, items []RelatedC
 		})
 		return
 	}
-	ui.ScrollView().Key("book-cards-scroll").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+	cardsScroll := ui.ScrollView().Key("book-cards-scroll").Style(s.Grow(1), s.MinHeight(0))
+	cardsPen := uistate.AttachPenScroll(cardsScroll, nil, uistate.PenScrollOptions{
+		Enabled: func() bool { return v.penScroll },
+	})
+	cardsScroll.Children(func() {
 		ui.Column().Style(s.Padding(8), s.Gap(8)).Children(func() {
 			for _, item := range items {
 				item := item
@@ -89,7 +94,7 @@ func (v *BookViewer) relatedCardsListView(t *ui.Theme, pg Page, items []RelatedC
 						ui.Text(fmt.Sprintf(i18n.T("第 %d 章"), chIdx+1)).Style(s.FontSize(10.5), s.TextColor(t.Accent))
 					}
 				})
-				card.OnClick(func() {
+				cardsPen.OnClick(card, func() {
 					if hasCh {
 						v.GoToChapterAnchor(chIdx, anchor, false)
 					} else if opts.OpenRelatedCard != nil {
@@ -110,7 +115,11 @@ func (v *PDFViewer) relatedCardsListView(t *ui.Theme, pg Page, items []RelatedCa
 		})
 		return
 	}
-	ui.ScrollView().Key("pdf-cards-scroll").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+	pdfCardsScroll := ui.ScrollView().Key("pdf-cards-scroll").Style(s.Grow(1), s.MinHeight(0))
+	pdfCardsPen := uistate.AttachPenScroll(pdfCardsScroll, nil, uistate.PenScrollOptions{
+		Enabled: func() bool { return v.penScroll },
+	})
+	pdfCardsScroll.Children(func() {
 		ui.Column().Style(s.Padding(8), s.Gap(8)).Children(func() {
 			for _, item := range items {
 				item := item
@@ -145,7 +154,7 @@ func (v *PDFViewer) relatedCardsListView(t *ui.Theme, pg Page, items []RelatedCa
 						ui.Text(fmt.Sprintf(i18n.T("第 %d 页"), pageIdx+1)).Style(s.FontSize(10.5), s.TextColor(t.Accent))
 					}
 				})
-				card.OnClick(func() {
+				pdfCardsPen.OnClick(card, func() {
 					if hasPage {
 						v.GoToPage(pageIdx, false)
 					} else if opts.OpenRelatedCard != nil {

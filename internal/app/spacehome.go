@@ -705,6 +705,7 @@ func (a *App) spaceHomeView(sp *space.Space, cardWidth float32) {
 	shortcut(ui.KeyC, func() { a.setMorphView(homeMorphMenu, h.morphAction) })
 	pal := spaceDeskColors(a.look.Dark, a.look)
 	root := ui.ScrollView().Key("space-desk-scroll").Style(style.Grow(1), style.MinHeight(0), style.Background(pal.deskBg)).TrackScroll(h.scroll.Track())
+	a.penScroll(root, h.scroll.Track())
 	size := root.Size()
 	ui.Watch(h.scroll.Y, func(y, _ float32) {
 		if h.revealActive && !h.revealPending && math.Abs(float64(y-h.revealLastY)) > 1.5 {

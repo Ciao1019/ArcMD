@@ -394,7 +394,9 @@ func renderCalendarSidebar(
 			}
 		})
 
-		ui.ScrollView().Key("cal-sb-cats").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, 8, 8, 8)).Children(func() {
+		calCatsScroll := ui.ScrollView().Key("cal-sb-cats").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, 8, 8, 8))
+		st.attachPenScroll(calCatsScroll, nil)
+		calCatsScroll.Children(func() {
 			ui.Column().Style(style.Gap(2)).Children(func() {
 				for _, cat := range categories {
 					item := cat
@@ -849,6 +851,7 @@ func renderMonthView(
 		renderCalendarWeekdayBar(ccfg, pal)
 
 		scroll := ui.ScrollView().Key("cal-scroll").TrackScroll(st.CalendarScroll).Style(style.Grow(1), style.MinHeight(0))
+		st.attachPenScroll(scroll, st.CalendarScroll)
 
 		scroll.Children(func() {
 			size := scroll.Size()
@@ -1089,7 +1092,9 @@ func renderMonthDayCell(
 				styledPopover("cal-ov-pop:"+dayKey, moreBtn, st.CalendarOverflowOpen, pal, func() {
 					ui.Column().Key("cal-ov-box").Style(style.Width(252), style.Gap(5), style.Padding(8)).Children(func() {
 						ui.Text(dayKey).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(pal.Text))
-						ui.ScrollView().Style(style.MaxHeight(240)).Children(func() {
+						calOvScroll := ui.ScrollView().Style(style.MaxHeight(240))
+						st.attachPenScroll(calOvScroll, nil)
+						calOvScroll.Children(func() {
 							ui.Column().Style(style.Gap(4)).Children(func() {
 								for _, ev := range allDayEvents {
 									ak := "ov:" + dayKey + ":" + ev.rec.ID
@@ -1454,7 +1459,9 @@ func renderCalendarUnscheduledDrawer(
 		}
 
 		todayKey := today.Format("2006-01-02")
-		ui.ScrollView().Key("cal-unsched-scroll").TrackScroll(st.CalendarUnschedScroll).Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		unschedScroll := ui.ScrollView().Key("cal-unsched-scroll").TrackScroll(st.CalendarUnschedScroll).Style(style.Grow(1), style.MinHeight(0))
+		st.attachPenScroll(unschedScroll, st.CalendarUnschedScroll)
+		unschedScroll.Children(func() {
 			ui.Column().Style(style.Padding(8, 10), style.Gap(6)).Children(func() {
 				for _, r := range unscheduled {
 					rec := r

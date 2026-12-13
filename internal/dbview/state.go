@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/database"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,6 +23,7 @@ type Options struct {
 	ReadOnly             bool
 	Embedded             bool
 	HideViewTabs         bool
+	PenScroll            bool
 	Now                  time.Time
 	LoadImage            func(recPath, imgURL string) *ui.Bitmap
 	OnChanged            func(affectedPaths []string)
@@ -39,6 +41,10 @@ type Options struct {
 // properties panel.
 type State struct {
 	Store             *database.Store
+	penScroll         bool
+	galleryPen        *uistate.PenScroller
+	feedPen           *uistate.PenScroller
+	listPen           *uistate.PenScroller
 	selectionRevision *ui.Signal[uint64]
 	categoryRevision  *ui.Signal[uint64]
 	formValidation    *ui.Signal[uint64]

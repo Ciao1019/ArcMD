@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -309,7 +310,11 @@ func (b *Board) libraryDrawer(wb WhiteboardStyle, o BoardOptions) {
 			}
 		}
 
-		ui.ScrollView().Key("board-lib-scroll").Style(style.MaxHeight(maxScrollH)).Children(func() {
+		libScroll := ui.ScrollView().Key("board-lib-scroll").Style(style.MaxHeight(maxScrollH))
+		uistate.AttachPenScroll(libScroll, nil, uistate.PenScrollOptions{
+			Enabled: func() bool { return b.penScroll },
+		})
+		libScroll.Children(func() {
 			ui.Column().Style(style.Padding(10), style.Gap(8)).Children(func() {
 				if len(visible) == 0 {
 					ui.Text(i18n.T("暂无素材组件")).Style(style.FontSize(12), style.TextColor(t.TextMuted))
@@ -510,7 +515,11 @@ func (b *Board) floatingStylePanel(wb WhiteboardStyle, o BoardOptions) {
 	panel := ui.Column().Key("board-style-panel").Style(style.Position(style.Absolute), style.Left(14), style.Top(62), style.Width(212), style.Radius(12), style.Background(wb.IslandFill), style.BorderWidth(1), style.BorderColor(wb.IslandBorder), style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: 0, Color: wb.IslandShadow}), style.Overflow(style.Clip))
 
 	panel.Children(func() {
-		ui.ScrollView().Key("board-style-scroll").Style(style.MaxHeight(maxH)).Children(func() {
+		styleScroll := ui.ScrollView().Key("board-style-scroll").Style(style.MaxHeight(maxH))
+		uistate.AttachPenScroll(styleScroll, nil, uistate.PenScrollOptions{
+			Enabled: func() bool { return b.penScroll },
+		})
+		styleScroll.Children(func() {
 			ui.Column().Style(style.Padding(11), style.Gap(9)).Children(func() {
 				if b.editingGroupID != "" {
 					b.pillChoice("grp-exit-iso", i18n.T("退出组内编辑 (Esc)"), true, wb, t).OnClick(func() {

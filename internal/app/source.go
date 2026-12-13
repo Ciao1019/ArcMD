@@ -1057,6 +1057,7 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page) {
 		restoreY := d.previewScroll.Y()
 		pendingRestore := !d.previewScrollCenterPending && (restoreY > 0.5 || (d.sourceSplit && d.sourcePreviewEd != nil && d.sourcePreviewEd.Scroll.Y() > 0.5))
 		viewport := ui.ScrollView().Key("source-scroll").Role(ui.RoleGroup).Label(i18n.T("Markdown 源码视口")).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).TrackScroll(d.previewScroll.Track())
+		a.penScroll(viewport, d.previewScroll.Track())
 		viewport.ObserveInput(func(ev ui.InputEvent) {
 			switch ev.Kind {
 			case ui.InputPointerDown:

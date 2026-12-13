@@ -8,6 +8,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -180,6 +181,7 @@ func renderBoardColumns(
 	pal Palette,
 ) {
 	scroller := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Align(style.Stretch)).Key("board-x").TrackScroll(st.BoardScrollX)
+	st.attachPenScrollGuard(scroller, st.BoardScrollX, func() bool { return !st.BoardDrag.grab.active }, uistate.PenScrollX)
 
 	scroller.Children(func() {
 		ui.Row().Key("board-row").Style(style.Padding(12, 18, 18, 18), style.Gap(12), style.Align(style.Stretch), style.MinHeight(style.Percent(100))).Children(func() {
@@ -436,7 +438,9 @@ func renderExpandedBoardColumn(
 		}
 
 		// Cards Scroll Body.
-		ui.ScrollView().Key("bcol-sc:"+g.Key).Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		colScroll := ui.ScrollView().Key("bcol-sc:"+g.Key).Style(style.Grow(1), style.MinHeight(0))
+		st.attachPenScrollGuard(colScroll, nil, func() bool { return !st.BoardDrag.grab.active })
+		colScroll.Children(func() {
 			ui.Column().Key("bcards:"+g.Key).Style(style.Padding(2, 8, 10, 8), style.Gap(8)).Children(func() {
 				var ids []string
 				for _, rec := range rows {
@@ -652,6 +656,7 @@ func renderBoardSwimlanes(
 	lanes := collectBoardSwimlanes(res.Groups, subCfg)
 
 	scrollerX := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Align(style.Stretch)).Key("board-swim-x").TrackScroll(st.BoardScrollX)
+	st.attachPenScrollGuard(scrollerX, st.BoardScrollX, func() bool { return !st.BoardDrag.grab.active }, uistate.PenScrollX)
 
 	scrollerX.Children(func() {
 		ui.Column().Key("board-swim-root").Style(style.Padding(12, 18, 18, 18), style.Gap(8), style.Grow(1), style.MinHeight(0)).Children(func() {
@@ -697,7 +702,9 @@ func renderBoardSwimlanes(
 			})
 
 			// Vertically scrollable Swimlane Matrix.
-			ui.ScrollView().Key("board-swim-y").TrackScroll(st.BoardScrollY).Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+			swimY := ui.ScrollView().Key("board-swim-y").TrackScroll(st.BoardScrollY).Style(style.Grow(1), style.MinHeight(0))
+			st.attachPenScrollGuard(swimY, st.BoardScrollY, func() bool { return !st.BoardDrag.grab.active })
+			swimY.Children(func() {
 				ui.Column().Key("bswim-lanes").Style(style.Gap(10)).Children(func() {
 					for _, lane := range lanes {
 						ln := lane

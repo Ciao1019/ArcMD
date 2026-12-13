@@ -559,7 +559,9 @@ func (a *App) attachmentCleanupView() {
 					Style(s.FontSize(12), s.TextColor(t.TextMuted))
 			})
 
-			ui.ScrollView().Key("cleanup-list").Style(s.MaxHeight(300)).TrackScroll(m.scroll.Track()).Children(func() {
+			cleanupScroll := ui.ScrollView().Key("cleanup-list").Style(s.MaxHeight(300)).TrackScroll(m.scroll.Track())
+			a.penScroll(cleanupScroll, m.scroll.Track())
+			cleanupScroll.Children(func() {
 				ui.Column().Style(s.Gap(4)).Children(func() {
 					for i := range m.items {
 						it := &m.items[i]
