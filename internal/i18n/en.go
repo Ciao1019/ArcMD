@@ -3149,4 +3149,9 @@ var en = map[string]string{
 	"可用工具":                     "Available Tools",
 	"可重复添加":                    "Reusable",
 	"拖入预览，或按 Enter 添加":         "Drag into the preview or press Enter to add.",
+
+	// Plugin context menu install warnings.
+	"注意：将忽略不支持的菜单位置：%s":               "Note: unsupported menu location(s) will be ignored: %s",
+	"已安装插件「%s」（已忽略不支持的菜单位置：%s）。":      "Installed plugin \"%s\" (ignored unsupported menu locations: %s).",
+	"已更新插件「%s」到 v%s（已忽略不支持的菜单位置：%s）。": "Updated plugin \"%s\" to v%s (ignored unsupported menu locations: %s).",
 }
