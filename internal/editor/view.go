@@ -1440,7 +1440,7 @@ func View(e *Editor, o Options) ui.Element {
 						e.resetPenState()
 					}
 					if e.pen.phase != penIdle && (ev.Kind == canvasinput.PointerMove || ev.Kind == canvasinput.PointerUp) {
-						if e.pen.owner != mount || ev.Kind == canvasinput.PointerMove && (ev.Button != 0 || ev.Pointer != ui.PointerPen) {
+						if e.pen.owner != mount || (ev.Kind == canvasinput.PointerMove && ev.Button != 0) {
 							return false
 						}
 					}

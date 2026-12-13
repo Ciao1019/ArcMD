@@ -3,6 +3,8 @@ package editor
 import (
 	"math"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/egoist/mygo/ui"
@@ -13,8 +15,10 @@ const (
 	// transitions from tap/long-press candidate into touch-like panning.
 	penSlop = float32(8)
 	// penLongPressDelay is how long the stylus must rest within penSlop before
-	// entering text-selection mode in pen-scroll mode.
-	penLongPressDelay = 380 * time.Millisecond
+	// entering text-selection mode in pen-scroll mode. Kept well below Windows'
+	// ~750ms press-and-hold right-click threshold so users see immediate
+	// selection feedback and can drag smoothly without triggering a context menu.
+	penLongPressDelay = 260 * time.Millisecond
 	// penFlingDecay is the per-millisecond velocity retention factor (same as
 	// UIKit / MyGo touch fling deceleration).
 	penFlingDecay    = 0.998
@@ -61,6 +65,9 @@ type penScrollState struct {
 	velY            float32
 	stoppedFling    bool
 	selectOnDrag    bool
+	hasAnchorSpan   bool
+	anchorStart     int
+	anchorEnd       int
 	insideCompact   bool
 	codeID          string
 	cancelLongPress func()
@@ -235,26 +242,119 @@ func (e *Editor) replayPenEvent(ev canvasinput.Event, read func() string, write 
 	return e.input(ev, read, write, open)
 }
 
-func (e *Editor) activatePenSelection() {
+func isPenWordRune(r rune) bool {
+	return r < 0x80 && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_')
+}
+
+// penInitialSelectionRange chooses a touch-friendly initial highlight around
+// at when a stylus long-press activates selection mode: ASCII words expand to
+// the full word, while CJK / non-ASCII text selects the single character under
+// the nib so a paragraph without spaces is not selected whole.
+func (e *Editor) penInitialSelectionRange(at int) (int, int) {
+	at = e.clamp(at)
+	a, z := e.lineRange(at)
+	if a >= z {
+		return at, at
+	}
+	text := e.slice(a, z)
+	off := ui.UTF16ByteOffset(text, min(at, z)-a)
+	if off >= len(text) {
+		r, n := utf8.DecodeLastRuneInString(text)
+		if n == 0 || unicode.IsSpace(r) {
+			return at, at
+		}
+		off = len(text) - n
+	}
+	r, n := utf8.DecodeRuneInString(text[off:])
+	if n == 0 {
+		return at, at
+	}
+	if unicode.IsSpace(r) && off > 0 {
+		if prevR, prevN := utf8.DecodeLastRuneInString(text[:off]); prevN > 0 && !unicode.IsSpace(prevR) {
+			off -= prevN
+			r, n = prevR, prevN
+		}
+	}
+	if unicode.IsSpace(r) {
+		return at, at
+	}
+	start, end := off, off+n
+	if isPenWordRune(r) {
+		for start > 0 {
+			pr, pn := utf8.DecodeLastRuneInString(text[:start])
+			if !isPenWordRune(pr) {
+				break
+			}
+			start -= pn
+		}
+		for end < len(text) {
+			nr, nn := utf8.DecodeRuneInString(text[end:])
+			if !isPenWordRune(nr) {
+				break
+			}
+			end += nn
+		}
+	}
+	return a + ui.UTF16Len(text[:start]), a + ui.UTF16Len(text[:end])
+}
+
+func (e *Editor) activatePenSelection(highlightInitial bool) {
 	if e.pen.phase != penPending {
 		return
 	}
 	e.cancelPenLongPress()
 	down := e.pen.downEv
 	e.pen.phase = penSelecting
+	e.pen.hasAnchorSpan = false
 	// A hold is a selection gesture. Replaying a click here could toggle
 	// a task, insert a paragraph, or arm a link before release/cancel.
 	if !e.inSideMargin(down.X, down.Y) {
 		if at, ok := e.IndexForPoint(ui.Point{X: down.X, Y: down.Y}); ok {
+			e.Focus()
 			e.UnmarkText()
 			e.clearBlocks()
 			e.pendingLink = linkSpan{}
 			e.pendingToggleID = ""
 			e.markPop = markPopover{}
 			e.startTextSelection(down, at)
+			if highlightInitial {
+				start, end := e.penInitialSelectionRange(at)
+				if end > start {
+					e.SetSelection(start, end)
+					e.pen.hasAnchorSpan = true
+					e.pen.anchorStart = start
+					e.pen.anchorEnd = end
+				}
+			}
 		}
 	}
+	e.repaintSurfaces()
 	e.invalidate()
+}
+
+func (e *Editor) extendPenAnchoredSelection(ev canvasinput.Event) bool {
+	if !e.dragging {
+		return false
+	}
+	if !e.selectionDrag.moved {
+		e.selectionDrag.at = ev.Time
+	}
+	e.selectionDrag.moved = true
+	y := min(max(ev.Y, e.Scroll.Y()), e.Scroll.Y()+e.viewport)
+	if at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: y}); ok {
+		switch {
+		case at < e.pen.anchorStart:
+			e.SetSelection(e.pen.anchorEnd, at)
+		case at > e.pen.anchorEnd:
+			if leaf := e.Engine.LeafAt(at); e.isAtomicOrHiddenImage(leaf.Block) {
+				at = leaf.End
+			}
+			e.SetSelection(e.pen.anchorStart, at)
+		default:
+			e.SetSelection(e.pen.anchorStart, e.pen.anchorEnd)
+		}
+	}
+	return true
 }
 
 // handlePenActive handles ongoing pen-scroll gestures (pending/panning/selecting)
@@ -285,18 +385,26 @@ func (e *Editor) handlePenActive(ev canvasinput.Event, read func() string, write
 		}
 		return false, false
 	case canvasinput.PointerMove:
-		if ev.Button != 0 || ev.Pointer != ui.PointerPen {
-			return false, e.pen.phase != penIdle
+		if ev.Button != 0 {
+			return false, false
+		}
+		if e.pen.phase == penIdle {
+			return false, false
 		}
 		switch e.pen.phase {
 		case penPending:
 			return e.handlePenPendingMove(ev, read, write, open), true
 		case penPanning:
 			return e.handlePenPanMove(ev), true
+		case penSelecting:
+			if e.pen.hasAnchorSpan {
+				return e.extendPenAnchoredSelection(ev), true
+			}
+			return false, false
 		}
 		return false, false
 	case canvasinput.PointerUp:
-		if e.pen.phase != penIdle && (ev.Canceled || ev.Button != 0 || ev.Pointer != ui.PointerPen) {
+		if e.pen.phase != penIdle && (ev.Canceled || ev.Button != 0) {
 			e.resetPenState()
 			return true, true
 		}
@@ -310,6 +418,7 @@ func (e *Editor) handlePenActive(ev canvasinput.Event, read func() string, write
 			return e.handlePenPanUp(ev), true
 		case penSelecting:
 			e.pen.phase = penIdle
+			e.pen.hasAnchorSpan = false
 			return false, false
 		}
 		return false, false
@@ -365,7 +474,7 @@ func (e *Editor) beginPenPending(ev canvasinput.Event, stoppedFling, picture boo
 			if e.pen.gen != gen || e.pen.phase != penPending {
 				return
 			}
-			e.activatePenSelection()
+			e.activatePenSelection(true)
 		})
 	}
 }
@@ -375,10 +484,14 @@ func (e *Editor) handlePenPendingMove(ev canvasinput.Event, read func() string, 
 	dx := wx - e.pen.downWinX
 	dy := wy - e.pen.downWinY
 	if dx*dx+dy*dy <= penSlop*penSlop {
+		if !e.pen.stoppedFling && !ev.Time.IsZero() && !e.pen.downEv.Time.IsZero() && ev.Time.Sub(e.pen.downEv.Time) >= penLongPressDelay {
+			e.activatePenSelection(true)
+			return true
+		}
 		return true
 	}
 	if e.pen.selectOnDrag {
-		e.activatePenSelection()
+		e.activatePenSelection(false)
 		return e.replayPenEvent(ev, read, write, open)
 	}
 	e.cancelPenLongPress()

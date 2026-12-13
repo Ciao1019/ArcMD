@@ -243,8 +243,8 @@ func TestPenScrollHoldCancelAndFocus(t *testing.T) {
 	for _, cancel := range []bool{true, false} {
 		tt.Press(p, 0)
 		tt.Advance(penLongPressDelay + time.Millisecond)
-		if !e.dragging || e.pen.phase != penSelecting || e.Anchor != e.Caret || e.Caret == 0 {
-			t.Fatalf("hold did not place a collapsed caret: %v %d..%d", e.pen.phase, e.Anchor, e.Caret)
+		if !e.dragging || e.pen.phase != penSelecting || e.SelectedText() != "Jump" {
+			t.Fatalf("hold did not highlight word for selection: %v %q (%d..%d)", e.pen.phase, e.SelectedText(), e.Anchor, e.Caret)
 		}
 		if cancel {
 			tt.CancelPress()
@@ -552,5 +552,61 @@ func TestPenScrollAnnotationAndInlineMath(t *testing.T) {
 	tt.Release(q)
 	if e.Anchor != e.inlinePopStart || e.Caret != e.inlinePopStart+3 || e.pen.phase != penIdle {
 		t.Fatalf("pen did not select formula source: %d..%d", e.Anchor, e.Caret)
+	}
+}
+
+func penPointFor(e *Editor, tt *ui.Tester, at int) ui.Point {
+	r, _, _ := e.BoundsForRange(ui.TextInputRange{Start: at, End: at})
+	b, _ := tt.Find("文档")
+	return ui.Point{X: b.X + r.X + 2, Y: b.Y + r.Y + r.H/2}
+}
+
+func TestPenScrollLongPressHighlightsWordOrCharAndDragsBothWays(t *testing.T) {
+	md := "Hello Stable Diffusion world.\n\n波兰数字艺术家长用古典油画质感画奇幻游戏原画。"
+	e, tt := newPenScrollTester(t, md, true, nil)
+	tt.UsePointer(ui.PointerPen, 0.5)
+
+	// 1. Long-press on an ASCII word immediately highlights the whole word and keeps it on release.
+	wordIdx := strings.Index(md, "Stable") + 2
+	wordPt := penPointFor(e, tt, wordIdx)
+	tt.Press(wordPt, 0)
+	tt.Advance(penLongPressDelay + 20*time.Millisecond)
+	tt.Frame()
+	if got := e.SelectedText(); got != "Stable" {
+		t.Fatalf("long-press on ASCII word selected %q, want %q", got, "Stable")
+	}
+	tt.Release(wordPt)
+	tt.Frame()
+	if got := e.SelectedText(); got != "Stable" {
+		t.Fatalf("releasing after long-press lost word selection: got %q", got)
+	}
+
+	// 2. Long-press on CJK text selects the single character under the nib (not the whole paragraph),
+	// and dragging left keeps the initial character included even if the driver drops PointerPen mid-drag.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	cjkStart := ui.UTF16Len("Hello Stable Diffusion world.\n") // UTF-16 offset of second paragraph
+	cjkPt := penPointFor(e, tt, cjkStart+5)                    // '艺'
+	leftPt := penPointFor(e, tt, cjkStart+2)                   // '数'
+	rightPt := penPointFor(e, tt, cjkStart+9)                  // '典'
+
+	tt.Press(cjkPt, 0)
+	tt.Advance(penLongPressDelay + 20*time.Millisecond)
+	tt.Frame()
+	if got := e.SelectedText(); len([]rune(got)) != 1 {
+		t.Fatalf("long-press on CJK should select 1 rune, got %q", got)
+	}
+	// Simulate a stylus driver omitting MI_WP_SIGNATURE on subsequent Move/Up frames.
+	tt.UsePointer(ui.PointerMouse, 0)
+	tt.MoveTo(leftPt)
+	tt.Frame()
+	if got := e.SelectedText(); len([]rune(got)) < 3 {
+		t.Fatalf("dragging left after long-press did not extend selection: %q", got)
+	}
+	tt.MoveTo(rightPt)
+	tt.Release(rightPt)
+	tt.Frame()
+	if got := e.SelectedText(); len([]rune(got)) < 3 {
+		t.Fatalf("dragging right after long-press did not extend selection: %q", got)
 	}
 }
