@@ -643,3 +643,30 @@ func TestSidebarAutoPeekDefaultAndRoundTrip(t *testing.T) {
 		t.Fatalf("saved false roundtrip = %v, err=%v", got.NoSidebarAutoPeek, err)
 	}
 }
+
+func TestAISendShortcutPrefs(t *testing.T) {
+	for _, tc := range []struct {
+		raw        AISendShortcut
+		wantStored AISendShortcut
+		wantMode   AISendShortcut
+	}{
+		{"", "", AISendEnter},
+		{AISendEnter, "", AISendEnter},
+		{AISendCmdEnterMultiline, AISendCmdEnterMultiline, AISendCmdEnterMultiline},
+		{AISendCmdEnter, AISendCmdEnter, AISendCmdEnter},
+		{"unexpected", "", AISendEnter},
+	} {
+		store := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+		if err := store.Save(&Prefs{AI: AI{SendShortcut: tc.raw}}); err != nil {
+			t.Fatalf("save %q: %v", tc.raw, err)
+		}
+		got, err := store.Load()
+		if err != nil {
+			t.Fatalf("load %q: %v", tc.raw, err)
+		}
+		if got.AI.SendShortcut != tc.wantStored || got.AI.EffectiveSendShortcut() != tc.wantMode {
+			t.Fatalf("raw=%q: got stored=%q mode=%q, want stored=%q mode=%q",
+				tc.raw, got.AI.SendShortcut, got.AI.EffectiveSendShortcut(), tc.wantStored, tc.wantMode)
+		}
+	}
+}

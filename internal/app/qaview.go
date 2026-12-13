@@ -428,15 +428,15 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 				a.qaSelectionBar(v.text, v.busy)
 			}
 		})
-		ui.Row().Key("qa-input").Style(style.Padding(10, 10, 6, 10), style.Gap(8), style.Align(style.Center)).Children(func() {
-			in := a.textInput(&a.qa.input).Placeholder(func() string {
+		ui.Row().Key("qa-input").Style(style.Padding(10, 10, 6, 10), style.Gap(8), style.Align(style.End)).Children(func() {
+			in := a.textArea(&a.qa.input).Lines(1, 6).Placeholder(func() string {
 				a.watchModel()
 				if a.qaMode() == agent.ModeAsk {
 					return fmt.Sprintf(i18n.T("询问「%s」…"), name)
 				}
 				return fmt.Sprintf(i18n.T("让助手处理「%s」…"), name)
 			})
-			in.Style(style.Grow(1), style.MinWidth(0), style.Height(36), style.Radius(10), style.Padding(0, 12, 0, 12), style.Background(field(t))).Label(i18n.T("问题"))
+			in.Style(style.Grow(1), style.MinWidth(0), style.MinHeight(36), style.Radius(10), style.Padding(8, 12, 8, 12), style.Background(field(t))).Label(i18n.T("问题"))
 			// The composer stays mounted while Library is open. Consume each
 			// focus request here, including ones superseded by another surface.
 			ui.Watch(a.watchModel, func(_, _ uint64) {
@@ -448,19 +448,54 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 					in.Focus()
 				}
 			})
-			in.OnSubmit(func() {
-				a.askQA()
-			})
-			type sendState struct{ busy, empty bool }
-			ui.DynamicOn(func() sendState { a.watchModel(); return sendState{s.running(), strings.TrimSpace(a.qa.input) == ""} }, func(state sendState) {
-				if state.busy {
-					a.qaRoundButton("qa-stop", iconStop, i18n.T("停止"), false).OnClick(func() {
-						a.stopQA()
-					})
-					return
+			in.OnTextKey(func(k ui.TextKey) bool {
+				if k.Key != ui.KeyEnter {
+					return false
 				}
-				a.qaRoundButton("qa-send", iconArrowUp, i18n.T("发送 (Enter)"), state.empty).OnClick(func() {
+				// Shift+Enter always inserts a newline in every mode.
+				if k.Mods == ui.Shift {
+					return false
+				}
+				// Cmd+Enter (Ctrl+Enter on Windows/Linux, ⌘+Enter on macOS) always sends.
+				if k.Mods == ui.Cmd {
 					a.askQA()
+					return true
+				}
+				if k.Mods != 0 {
+					return false
+				}
+				switch a.qaSendShortcut() {
+				case prefs.AISendCmdEnter:
+					return false
+				case prefs.AISendCmdEnterMultiline:
+					if strings.ContainsAny(k.Text(), "\r\n") {
+						return false
+					}
+					a.askQA()
+					return true
+				default:
+					a.askQA()
+					return true
+				}
+			})
+			type sendState struct {
+				busy, empty bool
+				label       string
+			}
+			ui.Box().Key("qa-send-wrap").Style(style.Padding(0, 0, 2, 0), style.NoShrink(true)).Children(func() {
+				ui.DynamicOn(func() sendState {
+					a.watchModel()
+					return sendState{s.running(), strings.TrimSpace(a.qa.input) == "", a.qaSendButtonLabel(a.qa.input)}
+				}, func(state sendState) {
+					if state.busy {
+						a.qaRoundButton("qa-stop", iconStop, i18n.T("停止"), false).OnClick(func() {
+							a.stopQA()
+						})
+						return
+					}
+					a.qaRoundButton("qa-send", iconArrowUp, state.label, state.empty).OnClick(func() {
+						a.askQA()
+					})
 				})
 			})
 		})
@@ -474,6 +509,32 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			return modeInfo{a.qaMode(), a.qaWritePolicy(), a.qaSessionAllowsWrites(spaceID)}
 		}, func(modeInfo) { a.qaModeBar() })
 	})
+}
+
+func (a *App) qaSendShortcut() prefs.AISendShortcut {
+	if a.prefs == nil {
+		return prefs.AISendEnter
+	}
+	return a.prefs.AI.EffectiveSendShortcut()
+}
+
+func qaSendModName() string {
+	if ui.Cmd == ui.Super {
+		return "⌘"
+	}
+	return "Ctrl"
+}
+
+func (a *App) qaSendButtonLabel(draft string) string {
+	switch a.qaSendShortcut() {
+	case prefs.AISendCmdEnter:
+		return fmt.Sprintf(i18n.T("发送 (%s+Enter)"), qaSendModName())
+	case prefs.AISendCmdEnterMultiline:
+		if strings.ContainsAny(draft, "\r\n") {
+			return fmt.Sprintf(i18n.T("发送 (%s+Enter)"), qaSendModName())
+		}
+	}
+	return i18n.T("发送 (Enter)")
 }
 
 // qaModeBar renders the compact segmented Assistant / Q&A-only pill in the composer footer.

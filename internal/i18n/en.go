@@ -3149,4 +3149,10 @@ var en = map[string]string{
 	"可用工具":                     "Available Tools",
 	"可重复添加":                    "Reusable",
 	"拖入预览，或按 Enter 添加":         "Drag into the preview or press Enter to add.",
+
+	"发送快捷键": "Send Shortcut",
+	"选择 Enter 是发送提示词还是插入换行": "Choose whether Enter sends the prompt or inserts a newline.",
+	"%s + Enter 发送多行提示词":    "%s + Enter for multiline prompts",
+	"始终 %s + Enter":         "Always %s + Enter",
+	"发送 (%s+Enter)":         "Send (%s+Enter)",
 }
