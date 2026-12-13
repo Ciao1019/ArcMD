@@ -444,7 +444,9 @@ func (a *App) selectQATOCItem(s *qaSession, st *qaTOCState, item qaTOCItem, rowC
 	st.activeID = item.id
 	st.lastReveal = item.id
 	st.lockUntil = c.Now().Add(qaTOCClickLockDuration)
-	if item.rowIdx >= 0 && item.rowIdx < rowCount {
+	if s.list != nil && item.rowIdx >= 0 && item.rowIdx < rowCount {
+		s.cancelWheel()
+		s.list.HoldPlace()
 		s.list.ScrollTo(item.rowIdx, style.Start)
 	}
 	a.wakeModelAfter(qaTOCClickLockDuration)

@@ -120,6 +120,12 @@ type qaState struct {
 	deletedSessions    map[string]bool
 }
 
+type qaWheelGlide struct {
+	active    bool
+	remaining float32
+	lastAt    time.Time
+}
+
 // qaSession is one space's conversation.
 type qaSession struct {
 	spaceID string
@@ -135,9 +141,16 @@ type qaSession struct {
 	list        *ui.ListElement[qaRow, qaRow]
 	scroll      *ui.ScrollState
 	scrollAtEnd bool
+	wheel       qaWheelGlide
 	rows        []qaRow
 	rowState    []qaRowsState
 	preview     qaPreviewState
+}
+
+func (s *qaSession) cancelWheel() {
+	if s != nil {
+		s.wheel = qaWheelGlide{}
+	}
 }
 
 func (s *qaSession) running() bool {
@@ -629,8 +642,10 @@ func (a *App) ask(spaceID, question string) {
 	defer a.modelChanged()
 	s := a.qaSession(spaceID)
 	if a.prefs.AssistantFollowMode() == prefs.AssistantScrollAlways {
+		s.cancelWheel()
 		if s.list == nil {
 			s.scroll = nil
+			s.scrollAtEnd = true
 		} else {
 			// Resume following before the new rows are laid out. ScrollToEnd
 			// here would ask MyGo for the previous last row instead.

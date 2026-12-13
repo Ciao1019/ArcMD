@@ -376,3 +376,222 @@ func TestQAScrollModeAnimatedStreamingAndInterrupt(t *testing.T) {
 		t.Fatal("jumping to latest did not resume animated following")
 	}
 }
+
+func TestQAScrollModeNotchedWheelDuringStreaming(t *testing.T) {
+	for _, mode := range []prefs.AssistantScrollMode{
+		prefs.AssistantScrollSmart,
+		prefs.AssistantScrollAlways,
+		prefs.AssistantScrollManual,
+	} {
+		t.Run(string(mode), func(t *testing.T) {
+			a, tt := qaApp(t, &scripted{})
+			tt.Resize(1200, 880)
+			// Keep ReduceMotion = false and use large assistant font to exercise
+			// real Windows notched mouse wheel scrolling while rows stream and resize.
+			a.prefs.AssistantFontSize = 24
+			a.prefs.AssistantWidth = 319
+			a.prefs.AssistantScrollMode = mode
+			a.savePrefs()
+
+			chunks := make(qaScrollReply, 25)
+			for i := range chunks {
+				chunks[i] = fmt.Sprintf("Streamed reply paragraph %02d with enough text to wrap.\n\n", i)
+			}
+			a.qa.provider = func(agent.Settings) agent.Provider { return chunks }
+			var queued []func()
+			a.qa.deliver = func(fn func()) { queued = append(queued, fn) }
+
+			s := a.qaSession(a.state.ActiveSpace().ID)
+			var hist strings.Builder
+			for i := range 40 {
+				fmt.Fprintf(&hist, "History paragraph %02d.\n\n", i)
+			}
+			s.turns = []*qaTurn{{question: "Initial Q", answer: hist.String()}}
+			tt.Key(ui.Cmd, ui.KeyJ)
+			tt.Advance(slide)
+			qaAdvance(tt, 200*time.Millisecond)
+
+			view := qaTextBounds(t, tt, "助手对话")
+			if mode == prefs.AssistantScrollManual {
+				// Scroll through history so earlier rows are measured before streaming.
+				tt.MoveTo(view.Center())
+				tt.Scroll(view.Center(), 0, -600)
+				qaAdvance(tt, 100*time.Millisecond)
+			}
+
+			if err := tt.Click("问题"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Type("Notched wheel question")
+			tt.Key(0, ui.KeyEnter)
+			qaAdvance(tt, 200*time.Millisecond)
+
+			for range 6 {
+				if len(queued) > 0 {
+					queued[0]()
+					queued = queued[1:]
+				}
+				qaAdvance(tt, 50*time.Millisecond)
+			}
+			firstBefore, _ := s.list.Visible()
+			tt.MoveTo(view.Center())
+			// Real Windows mouse wheel notch: Precise=false, dy=-120 DIPs upward.
+			tt.Wheel(view.Center(), 0, -120, false, 0)
+			for len(queued) > 0 {
+				queued[0]()
+				queued = queued[1:]
+				qaAdvance(tt, 33*time.Millisecond)
+			}
+			qaSettle(t, tt, s.turns[1])
+			qaAdvance(tt, 400*time.Millisecond)
+
+			firstAfter, _ := s.list.Visible()
+			if s.list.AtEnd() {
+				t.Fatalf("%s: notched wheel up during streaming was pulled back to bottom (first %d -> %d)", mode, firstBefore, firstAfter)
+			}
+			if firstAfter > firstBefore {
+				t.Fatalf("%s: notched wheel up jumped downward (first %d -> %d)", mode, firstBefore, firstAfter)
+			}
+			if tt.HasText("Streamed reply paragraph 24") {
+				t.Fatalf("%s: tail of reply should stay offscreen after scrolling up", mode)
+			}
+
+			if mode == prefs.AssistantScrollAlways {
+				// Sending another question in always mode still jumps to latest and follows.
+				if err := tt.Click("问题"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Type("Follow-up after wheel pause")
+				tt.Key(0, ui.KeyEnter)
+				for len(queued) > 0 {
+					queued[0]()
+					queued = queued[1:]
+					qaAdvance(tt, 33*time.Millisecond)
+				}
+				qaSettle(t, tt, s.turns[2])
+				qaAdvance(tt, 400*time.Millisecond)
+				if !s.list.AtEnd() || !tt.HasText("Streamed reply paragraph 24") {
+					t.Fatal("always mode did not resume following on the next send after wheel pause")
+				}
+			}
+		})
+	}
+}
+
+func TestQAScrollModeManualOpensAtLatestAndSwitchesCleanlyToSmart(t *testing.T) {
+	const replyTail = "Manual-to-smart tail marker."
+	a, tt := qaApp(t, &scripted{steps: []func(agent.Request) agent.Message{
+		reply(strings.Repeat("Manual reply paragraph.\n\n", 18) + "Manual turn end."),
+		reply(strings.Repeat("Smart reply paragraph.\n\n", 18) + replyTail),
+	}})
+	tt.Resize(1200, 880)
+	a.prefs.AssistantFontSize = 24
+	a.prefs.AssistantWidth = 319
+	a.prefs.AssistantScrollMode = prefs.AssistantScrollManual
+	a.savePrefs()
+
+	s := a.qaSession(a.state.ActiveSpace().ID)
+	var hist strings.Builder
+	for i := range 50 {
+		fmt.Fprintf(&hist, "Stored history paragraph %02d.\n\n", i)
+	}
+	s.turns = []*qaTurn{{question: "Stored Q", answer: hist.String()}}
+	tt.Key(ui.Cmd, ui.KeyJ)
+	tt.Advance(slide)
+	qaAdvance(tt, 200*time.Millisecond)
+
+	if !s.list.AtEnd() || !tt.HasText("Stored history paragraph 49.") {
+		t.Fatalf("manual mode opened existing conversation away from latest: atEnd=%v", s.list.AtEnd())
+	}
+
+	// Sending in manual mode keeps the viewport anchored without following.
+	if err := tt.Click("问题"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("Manual send")
+	tt.Key(0, ui.KeyEnter)
+	qaSettle(t, tt, s.turns[1])
+	qaAdvance(tt, 200*time.Millisecond)
+	if s.list.AtEnd() || tt.HasText("Manual turn end.") {
+		t.Fatal("manual mode auto-followed after initial open at latest")
+	}
+
+	// Jump to latest, switch manual -> smart at the bottom, then send: smart must follow.
+	if err := tt.Click("回到最新"); err != nil {
+		t.Fatal(err)
+	}
+	qaAdvance(tt, 200*time.Millisecond)
+	if !s.list.AtEnd() {
+		t.Fatal("回到最新 did not reach bottom")
+	}
+	setQAScrollChoice(t, a, tt, "只手动滚动", "智能跟随")
+	if !s.list.AtEnd() {
+		t.Fatal("switching manual -> smart at bottom lost the bottom anchor")
+	}
+	if err := tt.Click("问题"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("Smart send after switch")
+	tt.Key(0, ui.KeyEnter)
+	qaSettle(t, tt, s.turns[2])
+	qaAdvance(tt, 400*time.Millisecond)
+	if !s.list.AtEnd() || !tt.HasText(replyTail) {
+		t.Fatal("smart mode failed to follow after switching from manual at the bottom")
+	}
+}
+
+func TestQAScrollModeTOCClickPausesAnimatedFollow(t *testing.T) {
+	a, tt := qaApp(t, &scripted{})
+	tt.Resize(1200, 880)
+	parts := qaScrollReply{
+		strings.Repeat("TOC stream batch 1.\n\n", 15) + "TOC_B1",
+		"\n\n" + strings.Repeat("TOC stream batch 2.\n\n", 20) + "TOC_B2",
+	}
+	a.qa.provider = func(agent.Settings) agent.Provider { return parts }
+	var queued []func()
+	a.qa.deliver = func(fn func()) { queued = append(queued, fn) }
+
+	s := a.qaSession(a.state.ActiveSpace().ID)
+	var hist strings.Builder
+	for i := range 60 {
+		fmt.Fprintf(&hist, "Earlier TOC paragraph %02d.\n\n", i)
+	}
+	s.turns = []*qaTurn{{question: "Very First Question", answer: hist.String()}}
+	tt.Key(ui.Cmd, ui.KeyJ)
+	tt.Advance(slide)
+	qaAdvance(tt, 200*time.Millisecond)
+
+	if err := tt.Click("问题"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("Second Question")
+	tt.Key(0, ui.KeyEnter)
+	qaAdvance(tt, 200*time.Millisecond)
+	turn := s.turns[1]
+	for len(queued) > 0 && !strings.HasSuffix(turn.answer, "TOC_B1") {
+		queued[0]()
+		queued = queued[1:]
+	}
+	qaAdvance(tt, 80*time.Millisecond)
+
+	tocRect, ok := tt.Find("对话大纲")
+	if !ok {
+		t.Fatal("conversation TOC did not mount")
+	}
+	tt.MoveTo(tocRect.Center())
+	tt.Frame()
+	if err := tt.Click("Very First Question"); err != nil {
+		t.Fatalf("clicking TOC entry failed: %v", err)
+	}
+	qaAdvance(tt, 200*time.Millisecond)
+	for _, fn := range queued {
+		fn()
+	}
+	qaSettle(t, tt, turn)
+	qaAdvance(tt, 400*time.Millisecond)
+
+	firstVis, _ := s.list.Visible()
+	if s.list.AtEnd() || firstVis != 0 || !tt.HasText("Very First Question") || tt.HasText("TOC_B2") {
+		t.Fatalf("clicking TOC during animated streaming was pulled back to bottom: firstVis=%d atEnd=%v", firstVis, s.list.AtEnd())
+	}
+}

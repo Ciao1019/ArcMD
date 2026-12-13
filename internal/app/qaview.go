@@ -39,6 +39,41 @@ func (a *App) qaReadingStyle() qaReadingStyle {
 	return qaReadingStyle{a.prefs.AssistantReadingSize() / prefs.DefaultAssistantFontSize, a.prefs.CodeNoWrap}
 }
 
+func (s *qaSession) stepWheel(now time.Time, manual bool, wake func(time.Duration)) {
+	if s == nil || !s.wheel.active || s.list == nil {
+		s.cancelWheel()
+		return
+	}
+	dt := now.Sub(s.wheel.lastAt)
+	if dt < 0 {
+		s.wheel.lastAt = now
+		wake(16 * time.Millisecond)
+		return
+	}
+	if dt == 0 {
+		return
+	}
+	s.wheel.lastAt = now
+	frac := float32(1 - math.Exp(-dt.Seconds()/0.045))
+	step := s.wheel.remaining * frac
+	if math.Abs(float64(s.wheel.remaining)) < 0.75 || math.Abs(float64(s.wheel.remaining-step)) < 0.5 {
+		step = s.wheel.remaining
+	}
+	if step < 0 && !manual {
+		s.list.HoldPlace()
+	}
+	if !s.list.ScrollBy(step) {
+		s.cancelWheel()
+		return
+	}
+	s.wheel.remaining -= step
+	if math.Abs(float64(s.wheel.remaining)) < 0.5 {
+		s.cancelWheel()
+		return
+	}
+	wake(16 * time.Millisecond)
+}
+
 func (a *App) qaPreferredWidth() float32 {
 	if a.qa.width > 0 {
 		return prefs.NormalizeAssistantWidth(a.qa.width)
@@ -354,15 +389,25 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			})
 		})
 		list.Label(i18n.T("助手对话")).Style(style.Grow(1), style.MinHeight(0), style.Padding(14)).Key("qa-scroll-" + spaceID).Scrollbars(false)
+		// DynamicOn mounts the replacement list before running the previous
+		// list's OnCleanup, so capture the live bottom state before overwriting s.list.
+		prevList := s.list
+		hadPrevList := prevList != nil
+		prevAtEnd := hadPrevList && prevList.AtEnd()
+		s.cancelWheel()
 		restoreAtEnd := false
 		if !manual {
 			// MyGo tracks the reader's intent across both appended and resized
 			// rows. Streaming callbacks must not rearm it against their wishes.
+			atEnd := (hadPrevList && prevAtEnd) || (!hadPrevList && (s.scroll == nil || s.scrollAtEnd))
 			list.FollowEnd().FollowAnimation(ui.Smooth)
-			if s.scroll != nil {
+			if atEnd {
+				s.scroll = nil
+			} else {
 				list.HoldPlace()
 			}
-		} else if s.scroll == nil && s.scrollAtEnd {
+		} else if (hadPrevList && prevAtEnd) || (!hadPrevList && s.scroll == nil && (s.scrollAtEnd || len(s.turns) > 0)) {
+			s.scroll = nil
 			restoreAtEnd = true
 		}
 		s.scrollAtEnd = false
@@ -371,18 +416,63 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 		}
 		list.TrackScroll(s.scroll)
 		if restoreAtEnd {
-			// Preserve the bottom anchor when reopening in manual mode after
-			// closing a following conversation, without arming auto-follow.
+			// Preserve or initialize the bottom anchor in manual mode without
+			// arming auto-follow.
 			list.ScrollToEnd()
 		}
+		list.OnScroll(func(ev ui.ScrollEvent) bool {
+			dy := ev.DY
+			if dy == 0 || ev.Mods&ui.Shift != 0 {
+				return false
+			}
+			if dy < 0 && !manual {
+				// Disarm auto-follow and smooth follow glide immediately on
+				// upward scroll so streaming cannot pull the viewport back down.
+				list.HoldPlace()
+			}
+			if ev.Precise || c.Preferences().ReduceMotion {
+				s.cancelWheel()
+				return list.ScrollBy(dy)
+			}
+			// Bypass MyGo's absolute-offset notched wheel glide, which can
+			// jump to the bottom when streaming invalidates virtual row heights.
+			const (
+				immediateFrac = float32(0.35)
+				maxPending    = float32(1200)
+			)
+			first := dy * immediateFrac
+			if !list.ScrollBy(first) {
+				s.cancelWheel()
+				return false
+			}
+			rest := dy - first
+			if s.wheel.active && (s.wheel.remaining < 0) == (rest < 0) {
+				s.wheel.remaining += rest
+			} else {
+				s.wheel.remaining = rest
+			}
+			if s.wheel.remaining > maxPending {
+				s.wheel.remaining = maxPending
+			} else if s.wheel.remaining < -maxPending {
+				s.wheel.remaining = -maxPending
+			}
+			s.wheel.active = true
+			s.wheel.lastAt = c.Now()
+			a.wakeModelAfter(16 * time.Millisecond)
+			return true
+		})
 		s.list = list
+		ui.Watch(a.watchModel, func(_, _ uint64) {
+			s.stepWheel(c.Now(), manual, a.wakeModelAfter)
+		})
 		ui.OnCleanup(func() {
 			if s.list == list {
+				s.cancelWheel()
 				atEnd := list.AtEnd()
 				s.scrollAtEnd = atEnd
-				// Restore a reading anchor on remount, but never restore a
-				// stale offset for a conversation that was following a stream.
-				if !manual && atEnd {
+				// Restore a reading anchor on remount, but clear stale offsets
+				// when closing at the bottom so reopening lands cleanly at end.
+				if atEnd {
 					s.scroll = nil
 				}
 				s.list = nil
@@ -406,6 +496,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 					ui.Text(i18n.T("回到最新")).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(col.title), style.NoWrap(true))
 				})
 				pill.OnClick(func() {
+					s.cancelWheel()
 					s.list.ScrollToEnd()
 				})
 			})
