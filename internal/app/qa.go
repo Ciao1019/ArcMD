@@ -624,6 +624,12 @@ func (a *App) askQA() {
 
 // ask runs a question in the space with the ID.
 func (a *App) ask(spaceID, question string) {
+	a.askWithSelection(spaceID, question, true)
+}
+
+// askWithSelection runs a question in spaceID, optionally omitting the active
+// editor selection without dismissing the selection bar.
+func (a *App) askWithSelection(spaceID, question string, includeSelection bool) {
 	defer a.modelChanged()
 	s := a.qaSession(spaceID)
 	turn := &qaTurn{question: question, start: len(s.history), running: true}
@@ -672,7 +678,10 @@ func (a *App) ask(spaceID, question string) {
 	}
 	name := a.state.Get(spaceID).Name
 	mode := a.qaMode()
-	selection := a.qaSelection()
+	selection := ""
+	if includeSelection {
+		selection = a.qaSelection()
+	}
 	now := a.now
 	s.history = append(s.history, agent.Message{Role: agent.User, Text: question})
 	history := append([]agent.Message(nil), s.history...)

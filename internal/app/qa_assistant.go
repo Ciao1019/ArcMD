@@ -225,6 +225,11 @@ func (a *App) openAssistantWithPrompt(prompt string, autoSend bool) {
 		a.qa.mode = agent.ModeAssistant
 	}
 	a.qa.selectionDismissed = ""
+	if sp := a.state.ActiveSpace(); autoSend && sp != nil && a.qaSession(sp.ID).running() {
+		a.qa.focusInput = true
+		a.modelChanged()
+		return
+	}
 	a.qa.input = prompt
 	a.qa.focusInput = true
 	if autoSend && strings.TrimSpace(prompt) != "" {
@@ -232,45 +237,28 @@ func (a *App) openAssistantWithPrompt(prompt string, autoSend bool) {
 	}
 }
 
-// qaApplySelectionQuickAction triggers a built-in writing/selection quick action
-// (polish, rewrite, translate, summarize, or ask) from the composer chips or
-// editor context menu.
-func (a *App) qaApplySelectionQuickAction(kind string) {
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "ask", "":
-		a.openAssistantWithPrompt("", false)
+// openAssistantWithDocumentPrompt opens the assistant panel and dispatches a
+// whole-document prompt without attaching or dismissing the active selection.
+func (a *App) openAssistantWithDocumentPrompt(prompt string) {
+	a.qa.open = true
+	a.qa.mode = agent.ModeAssistant
+	a.qa.focusInput = true
+	sp := a.state.ActiveSpace()
+	text := strings.TrimSpace(prompt)
+	if text == "" || sp == nil || a.qaSession(sp.ID).running() {
+		a.modelChanged()
 		return
-	case "polish":
-		a.qa.selectionDismissed = ""
-		if a.qaSelection() != "" {
-			a.openAssistantWithPrompt(i18n.T("请润色当前选中的内容，优化表达与流畅度，保持原意不变，并直接修改文档中对应段落。"), true)
-		} else {
-			a.openAssistantWithPrompt(i18n.T("请润色当前文档的内容，优化表达与流畅度，保持原意不变。"), true)
-		}
-	case "rewrite":
-		a.qa.selectionDismissed = ""
-		if a.qaSelection() != "" {
-			a.openAssistantWithPrompt(i18n.T("请改写当前选中的内容，使其更清晰简洁、结构更有条理，并直接修改文档中对应段落。"), true)
-		} else {
-			a.openAssistantWithPrompt(i18n.T("请改写当前文档的内容，使其更清晰简洁、结构更有条理。"), true)
-		}
-	case "translate":
-		a.qa.selectionDismissed = ""
-		if a.qaSelection() != "" {
-			a.openAssistantWithPrompt(i18n.T("请将当前选中的内容翻译为英文（若原文为英文则翻译为中文），保留原有格式与专业术语。"), true)
-		} else {
-			a.openAssistantWithPrompt(i18n.T("请将当前文档的内容翻译为英文（若原文为英文则翻译为中文），保留原有格式与专业术语。"), true)
-		}
-	case "summarize":
-		a.qa.selectionDismissed = ""
-		if a.qaSelection() != "" {
-			a.openAssistantWithPrompt(i18n.T("请总结当前选中的内容，提炼核心要点与关键结论。"), true)
-		} else {
-			a.openAssistantWithPrompt(i18n.T("请总结当前文档的核心内容、关键结论与待办事项。"), true)
-		}
-	default:
-		a.openAssistantWithPrompt("", false)
 	}
+	a.qa.input = ""
+	a.askWithSelection(sp.ID, text, false)
+}
+
+// qaApplySelectionQuickAction uses the same prompt for a shortcut regardless
+// of whether it is invoked by the composer or the editor context menu.
+func (a *App) qaApplySelectionQuickAction(kind string) {
+	a.qa.selectionDismissed = ""
+	prompt := a.qaQuickPrompt(kind, a.qaSelection() != "")
+	a.openAssistantWithPrompt(prompt, prompt != "")
 }
 
 // resolveQAApproval resolves the pending action approval on turn.

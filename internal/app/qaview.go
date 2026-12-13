@@ -176,19 +176,6 @@ var qaAskExamples = []qaExampleItem{
 	{icon: iconAlert, text: "有没有前后矛盾的记录？"},
 }
 
-type qaQuickAction struct {
-	kind  string
-	label string
-	icon  *ui.SVG
-}
-
-var qaSelectionQuickActions = []qaQuickAction{
-	{kind: "polish", label: "润色", icon: iconSparkles},
-	{kind: "rewrite", label: "改写", icon: iconPencil},
-	{kind: "translate", label: "翻译", icon: iconArrowLeftRight},
-	{kind: "summarize", label: "总结", icon: iconAlignJustify},
-}
-
 // qaPanel is the assistant panel right of the document: its header level
 // with the toolbar, a card with the conversation and the composer.
 // It slides open as the sidebar does.
@@ -549,22 +536,37 @@ func (a *App) qaSelectionBar(sel string, running bool) {
 			})
 		})
 
-		ui.Row().Key("qa-sel-actions").Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-			for _, act := range qaSelectionQuickActions {
-				lbl := i18n.T(act.label)
-				pill := ui.Row().Key("qa-sel-"+act.kind).Style(style.Height(24), style.Padding(0, 9), style.Radius(7), style.Gap(4), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(0.045)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.24)), style.NoShrink(true)).Focusable().Role(ui.RoleButton).Label(lbl).Disabled(running)
-				if !running {
-					pill.Style(style.Cursor(style.CursorPointer))
-					pill.Style(style.Hover(style.Background(hoverFill(t)), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.38))))
-				}
-				pill.Children(func() {
-					ui.Icon(act.icon).Style(style.FontSize(11), style.TextColor(style.Palette.Accent))
-					ui.Text(lbl).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(style.Palette.Text.Alpha(0.86)), style.NoWrap(true))
-				})
-				pill.OnClick(func() {
-					a.qaApplySelectionQuickAction(act.kind)
-				})
+		modelView(a, a.qaQuickPromptsSignature, func() {
+			actions := a.prefs.AI.EffectiveQuickPrompts()
+			if len(actions) == 0 {
+				return
 			}
+			ui.ScrollView().Key("qa-sel-actions-scroll").Style(
+				style.Direction(style.Horizontal),
+				style.Overflow(style.ScrollX),
+				style.Height(24),
+				style.MinWidth(0),
+				style.NoShrink(true),
+			).Scrollbars(false).Children(func() {
+				ui.Row().Key("qa-sel-actions").Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					for _, item := range actions {
+						id := item.ID
+						lbl := qaQuickPromptLabel(item)
+						pill := ui.Row().Key("qa-sel-"+id).Style(style.Height(24), style.Padding(0, 9), style.Radius(7), style.Gap(4), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(0.045)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.24)), style.NoShrink(true)).Focusable().Role(ui.RoleButton).Label(lbl).Tooltip(lbl).Disabled(running)
+						if !running {
+							pill.Style(style.Cursor(style.CursorPointer))
+							pill.Style(style.Hover(style.Background(hoverFill(t)), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.38))))
+						}
+						pill.Children(func() {
+							ui.Icon(qaQuickPromptIcon(id)).Style(style.FontSize(11), style.TextColor(style.Palette.Accent), style.NoShrink(true))
+							ui.Text(lbl).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(style.Palette.Text.Alpha(0.86)), style.SingleLine(true), style.MaxWidth(120))
+						})
+						pill.OnClick(func() {
+							a.qaApplySelectionQuickAction(id)
+						})
+					}
+				})
+			})
 		})
 	})
 }

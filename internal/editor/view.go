@@ -784,6 +784,9 @@ const (
 	ActivityDelete
 )
 
+// AssistantShortcut is a host-provided selection action in the Ask Assistant submenu.
+type AssistantShortcut struct{ ID, Label string }
+
 type Options struct {
 	// OnDocumentChange wakes the host after a content or selection change.
 	OnDocumentChange func()
@@ -886,9 +889,10 @@ type Options struct {
 	Bindings           map[string]Combo
 	OnCustomizeToolbar func()
 	// OnAskAssistant invokes the Space Assistant from the editor context menu.
-	// action is one of "polish", "rewrite", "translate", "summarize", or "ask";
-	// selection is the editor's current SelectedText() (empty when collapsed).
-	OnAskAssistant func(action, selection string)
+	// action is "ask" or an ID from AssistantShortcuts (or a built-in ID when
+	// AssistantShortcuts is nil); selection is SelectedText().
+	OnAskAssistant     func(action, selection string)
+	AssistantShortcuts func() []AssistantShortcut
 	// Outline opens the outline beside the page; SetOutline, when set,
 	// shows the outline's buttons and keeps what the reader picks. Without
 	// it the page has no outline, as in thumbnails.

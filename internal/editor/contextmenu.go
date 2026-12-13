@@ -1055,11 +1055,33 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 							o.OnAskAssistant(action, selText)
 						})
 					}
-					addAssist("polish", i18n.T("润色选区"), iconLaser)
-					addAssist("rewrite", i18n.T("改写表达"), iconPencil)
-					addAssist("translate", i18n.T("翻译选区"), iconGlobe)
-					addAssist("summarize", i18n.T("总结选区"), iconFileDoc)
-					glassMenuSeparator(pal)
+					iconFor := func(id string) *ui.SVG {
+						switch id {
+						case "rewrite":
+							return iconPencil
+						case "translate":
+							return iconGlobe
+						case "summarize":
+							return iconFileDoc
+						default:
+							return iconLaser
+						}
+					}
+					if o.AssistantShortcuts != nil {
+						shortcuts := o.AssistantShortcuts()
+						for _, action := range shortcuts {
+							addAssist(action.ID, action.Label, iconFor(action.ID))
+						}
+						if len(shortcuts) != 0 {
+							glassMenuSeparator(pal)
+						}
+					} else {
+						addAssist("polish", i18n.T("润色选区"), iconLaser)
+						addAssist("rewrite", i18n.T("改写表达"), iconPencil)
+						addAssist("translate", i18n.T("翻译选区"), iconGlobe)
+						addAssist("summarize", i18n.T("总结选区"), iconFileDoc)
+						glassMenuSeparator(pal)
+					}
 					addAssist("ask", i18n.T("向助手提问…"), iconMessageCircle)
 
 				})
