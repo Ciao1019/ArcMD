@@ -4,9 +4,11 @@ import (
 	"path"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/comments"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -126,8 +128,34 @@ func (a *App) moveAcross(fromID, rel, toID, dir string) string {
 		a.notify("移动 %s 到「%s」失败。%v", path.Base(rel), dst.Name, err)
 		return ""
 	}
+	if !src.IsExternal() && !dst.IsExternal() {
+		var cErr error
+		if copied {
+			if vault.IsDocument(rel) && vault.IsDocument(to) {
+				cErr = comments.CopyDoc(src.Root, rel, dst.Root, to)
+			} else {
+				cErr = comments.CopyDir(src.Root, rel, dst.Root, to)
+			}
+		} else {
+			if vault.IsDocument(rel) && vault.IsDocument(to) {
+				cErr = comments.RenameDoc(src.Root, rel, dst.Root, to)
+			} else {
+				cErr = comments.MoveDir(src.Root, rel, dst.Root, to)
+				if cErr == nil {
+					cErr = comments.RenameDoc(src.Root, rel, dst.Root, to)
+				}
+			}
+		}
+		if cErr != nil {
+			a.notify("迁移评论失败：%v", cErr)
+			if copied {
+				// Abort deleting source document/comments when cross-disk comment copy failed.
+				return ""
+			}
+		}
+	}
 	if copied {
-		// Another disk: the copy is there; the original goes to the trash.
+		// Another disk: the copy (including comments) is there; the original goes to the trash.
 		if p, err := resolveFile(src, rel); err == nil {
 			if err := a.trashDocOrItem(src, rel, p); err != nil {
 				a.notify("已复制 %s 到「%s」，但未能将原件移到废纸篓。%v", path.Base(rel), dst.Name, err)
