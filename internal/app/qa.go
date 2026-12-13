@@ -131,20 +131,19 @@ type qaSession struct {
 	spaceID string
 	// id is the conversation's ID for services that route by it; a new
 	// conversation gets another.
-	id          string
-	title       string
-	createdAt   time.Time
-	updatedAt   time.Time
-	history     []agent.Message
-	turns       []*qaTurn
-	cancel      context.CancelFunc
-	list        *ui.ListElement[qaRow, qaRow]
-	scroll      *ui.ScrollState
-	scrollAtEnd bool
-	wheel       qaWheelGlide
-	rows        []qaRow
-	rowState    []qaRowsState
-	preview     qaPreviewState
+	id        string
+	title     string
+	createdAt time.Time
+	updatedAt time.Time
+	history   []agent.Message
+	turns     []*qaTurn
+	cancel    context.CancelFunc
+	list      *ui.ListElement[qaRow, qaRow]
+	scroll    *ui.ScrollState
+	wheel     qaWheelGlide
+	rows      []qaRow
+	rowState  []qaRowsState
+	preview   qaPreviewState
 }
 
 func (s *qaSession) cancelWheel() {
@@ -645,7 +644,6 @@ func (a *App) ask(spaceID, question string) {
 		s.cancelWheel()
 		if s.list == nil {
 			s.scroll = nil
-			s.scrollAtEnd = true
 		} else {
 			// Resume following before the new rows are laid out. ScrollToEnd
 			// here would ask MyGo for the previous last row instead.

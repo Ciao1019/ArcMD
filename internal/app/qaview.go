@@ -45,12 +45,9 @@ func (s *qaSession) stepWheel(now time.Time, manual bool, wake func(time.Duratio
 		return
 	}
 	dt := now.Sub(s.wheel.lastAt)
-	if dt < 0 {
+	if dt <= 0 {
 		s.wheel.lastAt = now
 		wake(16 * time.Millisecond)
-		return
-	}
-	if dt == 0 {
 		return
 	}
 	s.wheel.lastAt = now
@@ -391,38 +388,36 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 		list.Label(i18n.T("助手对话")).Style(style.Grow(1), style.MinHeight(0), style.Padding(14)).Key("qa-scroll-" + spaceID).Scrollbars(false)
 		// DynamicOn mounts the replacement list before running the previous
 		// list's OnCleanup, so capture the live bottom state before overwriting s.list.
-		prevList := s.list
-		hadPrevList := prevList != nil
-		prevAtEnd := hadPrevList && prevList.AtEnd()
+		atEnd := s.scroll == nil
+		if s.list != nil {
+			atEnd = s.list.AtEnd()
+		}
 		s.cancelWheel()
-		restoreAtEnd := false
+		if atEnd {
+			s.scroll = nil
+		}
 		if !manual {
 			// MyGo tracks the reader's intent across both appended and resized
 			// rows. Streaming callbacks must not rearm it against their wishes.
-			atEnd := (hadPrevList && prevAtEnd) || (!hadPrevList && (s.scroll == nil || s.scrollAtEnd))
 			list.FollowEnd().FollowAnimation(ui.Smooth)
-			if atEnd {
-				s.scroll = nil
-			} else {
+			if !atEnd {
 				list.HoldPlace()
 			}
-		} else if (hadPrevList && prevAtEnd) || (!hadPrevList && s.scroll == nil && (s.scrollAtEnd || len(s.turns) > 0)) {
-			s.scroll = nil
-			restoreAtEnd = true
 		}
-		s.scrollAtEnd = false
 		if s.scroll == nil {
 			s.scroll = ui.NewScrollState()
 		}
 		list.TrackScroll(s.scroll)
-		if restoreAtEnd {
+		if manual && atEnd && len(s.turns) > 0 {
 			// Preserve or initialize the bottom anchor in manual mode without
 			// arming auto-follow.
 			list.ScrollToEnd()
 		}
 		list.OnScroll(func(ev ui.ScrollEvent) bool {
 			dy := ev.DY
-			if dy == 0 || ev.Mods&ui.Shift != 0 {
+			// At a code block's horizontal edge, ignore vertical drift from
+			// a sideways swipe instead of breaking reply follow.
+			if s.list != list || !a.qa.open || dy == 0 || ev.Mods&ui.Shift != 0 || math.Abs(float64(ev.DX)) > math.Abs(float64(dy)) {
 				return false
 			}
 			if dy < 0 && !manual {
@@ -463,16 +458,21 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 		})
 		s.list = list
 		ui.Watch(a.watchModel, func(_, _ uint64) {
+			if s.list != list {
+				return
+			}
+			if !a.qa.open || c.Preferences().ReduceMotion {
+				s.cancelWheel()
+				return
+			}
 			s.stepWheel(c.Now(), manual, a.wakeModelAfter)
 		})
 		ui.OnCleanup(func() {
 			if s.list == list {
 				s.cancelWheel()
-				atEnd := list.AtEnd()
-				s.scrollAtEnd = atEnd
 				// Restore a reading anchor on remount, but clear stale offsets
 				// when closing at the bottom so reopening lands cleanly at end.
-				if atEnd {
+				if list.AtEnd() {
 					s.scroll = nil
 				}
 				s.list = nil
@@ -496,8 +496,10 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 					ui.Text(i18n.T("回到最新")).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(col.title), style.NoWrap(true))
 				})
 				pill.OnClick(func() {
-					s.cancelWheel()
-					s.list.ScrollToEnd()
+					if s.list == list {
+						s.cancelWheel()
+						list.ScrollToEnd()
+					}
 				})
 			})
 		})

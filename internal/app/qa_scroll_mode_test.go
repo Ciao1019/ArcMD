@@ -595,3 +595,114 @@ func TestQAScrollModeTOCClickPausesAnimatedFollow(t *testing.T) {
 		t.Fatalf("clicking TOC during animated streaming was pulled back to bottom: firstVis=%d atEnd=%v", firstVis, s.list.AtEnd())
 	}
 }
+
+func TestQAScrollWheelDistanceAndDirection(t *testing.T) {
+	for _, reduce := range []bool{false, true} {
+		for _, precise := range []bool{false, true} {
+			t.Run(fmt.Sprintf("reduce=%v/precise=%v", reduce, precise), func(t *testing.T) {
+				a, tt := qaApp(t, &scripted{})
+				s := qaScrollModeFixture(a, tt)
+				tt.SetPreferences(ui.Preferences{ReduceMotion: reduce})
+				p := qaTextBounds(t, tt, "助手对话").Center()
+				for _, d := range []struct {
+					x, y float32
+					mods ui.Modifiers
+				}{{-120, 0, 0}, {0, -120, ui.Shift}, {-120, -4, 0}} {
+					tt.Wheel(p, d.x, d.y, precise, d.mods)
+					if !s.list.AtEnd() || s.wheel.active {
+						t.Fatalf("horizontal gesture %+v interrupted follow", d)
+					}
+				}
+				const label = "Earlier paragraph 102."
+				y := func() float32 { return qaTextBounds(t, tt, label).Y }
+				start := y()
+				tt.Wheel(p, 3, -120, precise, 0)
+				// Wheel presents a frame, so part of the glide can already have run.
+				travel := y() - start
+				if s.wheel.active != (!precise && !reduce) || travel <= 0 || travel > 120.5 ||
+					math.Abs(float64(travel-s.wheel.remaining-120)) > 0.5 {
+					t.Fatalf("initial upward travel = %.2f, wheel = %+v", travel, s.wheel)
+				}
+				qaAdvance(tt, 450*time.Millisecond)
+				if got := y() - start; s.wheel.active || math.Abs(float64(got-120)) > 0.5 {
+					t.Fatalf("settled travel = %.2f, wheel = %+v", got, s.wheel)
+				}
+				tt.Wheel(p, 0, 240, precise, 0)
+				qaAdvance(tt, 450*time.Millisecond)
+				if !s.list.AtEnd() || s.wheel.active || math.Abs(float64(y()-start)) > 0.5 {
+					t.Fatal("downward scroll did not clamp at the bottom")
+				}
+			})
+		}
+	}
+}
+
+func TestQAScrollManualSwitchHistory(t *testing.T) {
+	const tail = "Stored reply tail."
+	var history strings.Builder
+	for i := range 60 {
+		fmt.Fprintf(&history, "Stored paragraph %02d.\n\n", i)
+	}
+	a, tt := qaApp(t, &scripted{steps: []func(agent.Request) agent.Message{
+		reply(history.String() + tail),
+		reply(strings.Repeat("Another paragraph.\n\n", 30) + "Another tail."),
+	}})
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.prefs.AssistantScrollMode = prefs.AssistantScrollManual
+	id := a.state.ActiveSpace().ID
+	a.ask(id, "Stored question")
+	stored := a.qaSession(id).id
+	a.newQASession(id)
+	a.toggleQA()
+	settle(tt)
+	if !a.switchQASession(id, stored) {
+		t.Fatal("could not load stored conversation")
+	}
+	settle(tt)
+	s := a.qaSession(id)
+	if s.list == nil || !s.list.AtEnd() || !tt.HasText(tail) {
+		t.Fatal("manual mode did not open history at the latest answer")
+	}
+	hold := qaScrollModeAnchor(t, tt, s)
+	a.ask(id, "Next question")
+	settle(tt)
+	hold("reply after switching history")
+	if s.list.AtEnd() || tt.HasText("Another tail.") {
+		t.Fatal("history switch armed follow in manual mode")
+	}
+}
+
+func TestQAScrollWheelInterruptedByCloseOrManual(t *testing.T) {
+	for _, closePanel := range []bool{true, false} {
+		t.Run(fmt.Sprintf("close=%v", closePanel), func(t *testing.T) {
+			a, tt := qaApp(t, &scripted{})
+			s := qaScrollModeFixture(a, tt)
+			tt.SetPreferences(ui.Preferences{})
+			tt.Wheel(qaTextBounds(t, tt, "助手对话").Center(), 0, -120, false, 0)
+			if !s.wheel.active {
+				t.Fatal("missing pending wheel movement")
+			}
+			hold := qaScrollModeAnchor(t, tt, s)
+			if closePanel {
+				a.toggleQA()
+			} else {
+				a.prefs.AssistantScrollMode = prefs.AssistantScrollManual
+				a.modelChanged()
+			}
+			tt.Frame()
+			if s.wheel.active {
+				t.Fatal("pending wheel survived interruption")
+			}
+			qaAdvance(tt, 400*time.Millisecond)
+			if closePanel {
+				if s.list != nil {
+					t.Fatal("closed panel retained the list")
+				}
+				a.toggleQA()
+				tt.Frame()
+				qaAdvance(tt, 400*time.Millisecond)
+			}
+			hold("interrupting wheel movement")
+		})
+	}
+}

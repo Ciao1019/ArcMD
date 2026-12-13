@@ -264,6 +264,9 @@ func resolveQATOCActiveID(items []qaTOCItem, st *qaTOCState, now time.Time, atEn
 // qaThreadTOC renders the right-edge floating conversation outline inside
 // qa-list-wrap without pushing or reflowing the conversation list.
 func (a *App) qaThreadTOC(spaceID string, s *qaSession, rows []qaRow) {
+	if s == nil || s.list == nil {
+		return
+	}
 	c := ui.Current()
 	items := buildQATOCItems(s, rows)
 	if len(items) == 0 {
