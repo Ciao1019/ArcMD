@@ -3150,6 +3150,20 @@ var en = map[string]string{
 	"可重复添加":                    "Reusable",
 	"拖入预览，或按 Enter 添加":         "Drag into the preview or press Enter to add.",
 
+	// Plugin document edits.
+	"插件已停用或变更，未应用修改。":     "The plugin was disabled or changed. Its edits were skipped.",
+	"当前文档处于只读模式，未应用插件修改。": "The document is read-only; plugin edits were not applied.",
+	"文档已切换，未应用插件修改。":      "Switched documents; plugin edits were not applied.",
+	"文档内容已变更，未应用插件修改。":    "The document changed while the plugin was running; edits were not applied.",
+	"当前视图不支持应用插件修改。":      "The current view does not support plugin edits.",
+	"插件返回的编辑范围无效，未应用修改。":  "The plugin returned invalid edit ranges; edits were not applied.",
+
+	// Plugin context menu install warnings.
+	"已自动更新插件「%s」到 v%s（已忽略不支持的菜单位置：%s）。": "Auto-updated plugin “%s” to v%s (ignored unsupported menu locations: %s).",
+	"注意：将忽略不支持的菜单位置：%s":                 "Note: unsupported menu location(s) will be ignored: %s",
+	"已安装插件「%s」（已忽略不支持的菜单位置：%s）。":        "Installed plugin \"%s\" (ignored unsupported menu locations: %s).",
+	"已更新插件「%s」到 v%s（已忽略不支持的菜单位置：%s）。":   "Updated plugin \"%s\" to v%s (ignored unsupported menu locations: %s).",
+
 	"发送快捷键": "Send Shortcut",
 	"选择 Enter 是发送提示词还是插入换行": "Choose whether Enter sends the prompt or inserts a newline.",
 	"%s + Enter 发送多行提示词":    "%s + Enter for multiline prompts",

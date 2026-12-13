@@ -144,8 +144,7 @@ type Editor struct {
 	preferredX                                     float32
 	vertical                                       bool
 	lastInput                                      time.Time
-	dragID                                         string
-	dropIndex                                      int
+	dragID, dropID                                 string
 	resizing                                       *columnHandle
 	resizeX                                        float32
 	menuOpen                                       bool
@@ -889,6 +888,9 @@ type Options struct {
 	// action is one of "polish", "rewrite", "translate", "summarize", or "ask";
 	// selection is the editor's current SelectedText() (empty when collapsed).
 	OnAskAssistant func(action, selection string)
+	// PluginMenuItems returns plugin-contributed editor context menu items for
+	// the current selection state (hasSelection is true when Anchor != Caret).
+	PluginMenuItems func(hasSelection bool) []PluginMenuItem
 	// Outline opens the outline beside the page; SetOutline, when set,
 	// shows the outline's buttons and keeps what the reader picks. Without
 	// it the page has no outline, as in thumbnails.
@@ -980,7 +982,7 @@ func FromOwnedDocument(doc *document.Document) *Editor {
 
 func newEditorWithBuffer(buf *Buffer) *Editor {
 	// The color button starts out as a yellow highlighter.
-	e := &Editor{Buffer: buf, cache: make(map[string]cachedShape), images: make(map[string]ImageResource), dropIndex: -1, lastAnnotation: "wavy",
+	e := &Editor{Buffer: buf, cache: make(map[string]cachedShape), images: make(map[string]ImageResource), lastAnnotation: "wavy",
 		wiki: wikiState{dismissed: -1}, complete: completion{dismissed: -1}}
 	buf.OnChange = func() {
 		e.RefreshResources()
@@ -3198,9 +3200,11 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			p.Icon(iconPlus, ui.Rect{X: pr.X + 4, Y: pr.Y + 4, W: 16, H: 16}, t.TextMuted.Alpha(.7))
 		}
 	}
-	if e.dragID != "" && !plan.active && e.dropIndex >= 0 && e.dropIndex < len(e.handles) {
-		y := bounds.Y + e.indexedHandle(e.dropIndex).top - 4
-		p.Fill(ui.Rect{X: bounds.X + e.padding, Y: y - 1, W: e.bodyWidth(), H: 2}, t.Accent, 1)
+	if e.dragID != "" && !plan.active {
+		if ti := e.handleIndex(e.dropID); ti >= 0 {
+			y := bounds.Y + e.indexedHandle(ti).top - 4
+			p.Fill(ui.Rect{X: bounds.X + e.padding, Y: y - 1, W: e.bodyWidth(), H: 2}, t.Accent, 1)
+		}
 	}
 	if e.fileOver >= 0 {
 		e.paintFileDropPreview(p, bounds, t)
@@ -3766,7 +3770,7 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 				if !e.blockSelected(h.id) {
 					e.clearBlocks()
 				}
-				e.dragID, e.dropIndex = h.id, h.index
+				e.dragID, e.dropID = h.id, h.id
 				e.dragStartY, e.dragY, e.dragActive = ev.Y, ev.Y, false
 				return true
 			}
@@ -3803,36 +3807,28 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 				e.dragActive = true
 			}
 			if idx := sort.Search(len(e.handles), func(i int) bool { return e.indexedHandle(i).top-6 > ev.Y }) - 1; idx >= 0 {
-				e.dropIndex = e.handles[idx].index
+				e.dropID = e.handles[idx].id
 			} else if len(e.handles) > 0 {
-				e.dropIndex = e.handles[0].index
+				e.dropID = e.handles[0].id
 			}
 			return true
 		}
 		if ev.Kind == canvasinput.PointerUp {
-			old := 0
-			for _, h := range e.handles {
-				if h.id == e.dragID {
-					old = h.index
+			if !e.dragActive {
+				e.menuOpen, e.menuID, e.menuSub = true, e.dragID, ""
+				e.menuScroll = scrollPosition{}
+			} else if plan := e.currentDragPlan(); plan.active {
+				e.commitBlockDragMotion(plan)
+				if plan.insertAt >= 0 {
+					// Even one handle can own a whole folded section.
+					ids := []string{e.dragID}
+					if plan.first != plan.last {
+						ids = e.BlockSelection()
+					}
+					e.Engine.MoveBlocks(ids, plan.insertAt)
 				}
 			}
-			switch {
-			case !e.dragActive && old == e.dropIndex:
-				e.menuOpen, e.menuID, e.menuSub = true, e.dragID, ""
-
-				e.menuScroll = scrollPosition{}
-			case old == e.dropIndex:
-				e.commitBlockDragMotion()
-			case len(e.blocks.ids) > 1 && e.blockSelected(e.dragID):
-				// The selected blocks go together, before the block the line
-				// shows.
-				e.commitBlockDragMotion()
-				e.Engine.MoveBlocks(e.BlockSelection(), e.dropIndex)
-			default:
-				e.commitBlockDragMotion()
-				e.Engine.MoveBlock(e.dragID, e.dropIndex)
-			}
-			e.dragID, e.dragActive = "", false
+			e.dragID, e.dropID, e.dragActive = "", "", false
 			e.Focus()
 			return true
 		}

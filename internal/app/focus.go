@@ -559,6 +559,14 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		Page:               a.pageStyleFor(d, dark),
 		OnCustomizeToolbar: a.openCustomToolbar,
 		OnAskAssistant:     func(action, selection string) { run(func() { a.handleEditorAskAssistant(action, selection) }) },
+		PluginMenuItems: func(hasSelection bool) []editor.PluginMenuItem {
+			// Source previews and inline records share these options, but cannot
+			// supply a matching rich-text selection or accept range edits.
+			if !pluginRichDoc(d) || d.ed.Composing() {
+				return nil
+			}
+			return a.editorPluginMenuItems(hasSelection, run)
+		},
 		Attach:             func() { run(a.pickImages) },
 		DropFiles:          func(paths []string, at int) { run(func() { a.handleEditorFileDrop(paths, at) }) },
 		PasteImage:         func(data []byte) { run(func() { a.pasteImage(data) }) },

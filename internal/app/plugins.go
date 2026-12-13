@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pinyin"
@@ -250,11 +252,19 @@ func (a *App) pluginRunState(id string) *pluginRunState {
 
 func (a *App) findInstalledPlugin(id string) *plugin.Installed {
 	for _, p := range a.installed {
-		if p.Manifest.ID == id {
+		if p != nil && p.Manifest != nil && p.Manifest.ID == id {
 			return p
 		}
 	}
 	return nil
+}
+
+func (a *App) enabledPluginVersion(m *plugin.Manifest) *plugin.Installed {
+	p := a.findInstalledPlugin(m.ID)
+	if p == nil || !p.Enabled || p.Manifest.Version != m.Version {
+		return nil
+	}
+	return p
 }
 
 func (a *App) syncPluginInstances() {
@@ -1045,12 +1055,23 @@ func (a *App) applyCatalogPluginUpdate(listing plugin.Listing, auto bool) {
 		}
 		a.closePluginInstance(listing.ID)
 		a.reloadPlugins()
-		if auto {
-			a.notify("已自动更新插件「%s」到 v%s。", i18n.T(inst.Manifest.Name), inst.Manifest.Version)
-		} else {
-			a.notify("已更新插件「%s」到 v%s。", i18n.T(inst.Manifest.Name), inst.Manifest.Version)
-		}
+		a.notifyPluginUpdated(inst.Manifest, auto)
 	})
+}
+
+func (a *App) notifyPluginUpdated(m *plugin.Manifest, auto bool) {
+	name := i18n.T(m.Name)
+	unknown := strings.Join(m.UnknownMenuLocations(), ", ")
+	switch {
+	case auto && unknown != "":
+		a.notify("已自动更新插件「%s」到 v%s（已忽略不支持的菜单位置：%s）。", name, m.Version, unknown)
+	case unknown != "":
+		a.notify("已更新插件「%s」到 v%s（已忽略不支持的菜单位置：%s）。", name, m.Version, unknown)
+	case auto:
+		a.notify("已自动更新插件「%s」到 v%s。", name, m.Version)
+	default:
+		a.notify("已更新插件「%s」到 v%s。", name, m.Version)
+	}
 }
 
 func (a *App) toggleAutoUpdatePlugins() {
@@ -1204,18 +1225,20 @@ func (a *App) confirmInstallPlugin() {
 			}
 		}
 		id := inst.Manifest.ID
-		hasSettings := len(inst.Manifest.Contributes.Settings) > 0
-		name := i18n.T(inst.Manifest.Name)
-		ver := inst.Manifest.Version
 		*st = pluginInstallState{}
 		a.closePluginInstance(id)
 		a.reloadPlugins()
 		if updatingFrom != "" {
-			a.notify("已更新插件「%s」到 v%s。", name, ver)
+			a.notifyPluginUpdated(inst.Manifest, false)
 			return
 		}
-		a.notify("已安装插件「%s」。", name)
-		if hasSettings {
+		name := i18n.T(inst.Manifest.Name)
+		if unknownMenus := inst.Manifest.UnknownMenuLocations(); len(unknownMenus) > 0 {
+			a.notify("已安装插件「%s」（已忽略不支持的菜单位置：%s）。", name, strings.Join(unknownMenus, ", "))
+		} else {
+			a.notify("已安装插件「%s」。", name)
+		}
+		if len(inst.Manifest.Contributes.Settings) > 0 {
 			a.openPluginSettings(id)
 		}
 	})
@@ -1532,6 +1555,9 @@ func (a *App) pluginInstallConfirmView() {
 			})
 			if m.Runtime == plugin.RuntimeProcess {
 				ui.Text(i18n.T("注意：此插件以本机进程运行，拥有你的系统用户权限。")).Style(style.FontSize(12), style.TextColor(t.Danger))
+			}
+			if unknown := m.UnknownMenuLocations(); len(unknown) > 0 {
+				ui.Text(fmt.Sprintf(i18n.T("注意：将忽略不支持的菜单位置：%s"), strings.Join(unknown, ", "))).Style(style.FontSize(12), style.TextColor(t.TextMuted))
 			}
 			ui.Text(func() string { a.watchModel(); return st.err }).Style(style.FontSize(12), style.TextColor(t.Danger)).Hidden(func() bool { a.watchModel(); return st.err == "" })
 			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
@@ -1936,6 +1962,90 @@ func (a *App) pluginMarkdownView() {
 	})
 }
 
+func (a *App) editorPluginMenuItems(hasSelection bool, run func(func())) []editor.PluginMenuItem {
+	type entry struct {
+		group    string
+		order    int
+		hasOrder bool
+		item     editor.PluginMenuItem
+	}
+	var entries []entry
+	for _, p := range a.installed {
+		if p == nil || !p.Enabled || p.Manifest == nil || len(p.Manifest.Contributes.Menus) == 0 {
+			continue
+		}
+		cmds := make(map[string]plugin.Command, len(p.Manifest.Contributes.Commands))
+		for _, c := range p.Manifest.Contributes.Commands {
+			cmds[c.ID] = c
+		}
+		for _, menu := range p.Manifest.Contributes.Menus {
+			where := strings.TrimSpace(menu.Where)
+			cmd, ok := cmds[menu.Command]
+			if !ok || !plugin.KnownMenuWhere(where) {
+				continue
+			}
+			needsSelection := where == plugin.MenuWhereEditorSelection || cmd.When == "selection"
+			if needsSelection && !hasSelection {
+				continue
+			}
+			label := i18n.T(cmd.Title)
+			if strings.TrimSpace(label) == "" {
+				label = cmd.ID
+			}
+			group, order, hasOrder := plugin.ParseMenuGroup(menu.Group)
+			entries = append(entries, entry{
+				group:    group,
+				order:    order,
+				hasOrder: hasOrder,
+				item: editor.PluginMenuItem{
+					Label: label,
+					Group: group,
+					Run: func() {
+						run(func() {
+							// An open menu may outlive the selection or plugin version.
+							current := a.enabledPluginVersion(p.Manifest)
+							if current == nil || !pluginRichDoc(a.doc) || a.doc.ed.Composing() ||
+								(needsSelection && a.doc.ed.Anchor == a.doc.ed.Caret) {
+								return
+							}
+							a.runPluginCommand(current, cmd.ID, nil, false)
+						})
+					},
+				},
+			})
+		}
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	slices.SortStableFunc(entries, func(x, y entry) int {
+		if x.group != y.group {
+			if x.group == "" {
+				return 1
+			}
+			if y.group == "" {
+				return -1
+			}
+			return strings.Compare(x.group, y.group)
+		}
+		if x.hasOrder != y.hasOrder {
+			if x.hasOrder {
+				return -1
+			}
+			return 1
+		}
+		if x.hasOrder {
+			return cmp.Compare(x.order, y.order)
+		}
+		return 0
+	})
+	out := make([]editor.PluginMenuItem, len(entries))
+	for i, e := range entries {
+		out[i] = e.item
+	}
+	return out
+}
+
 func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[string]any, quiet bool) {
 	if p == nil || p.Manifest == nil {
 		return
@@ -1996,20 +2106,28 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 	if active := a.state.ActiveSpace(); active != nil && !active.IsExternal() {
 		req.ActiveSpace = active.ID
 	}
+	editTarget := a.capturePluginEditTarget()
+	canWriteDoc := slices.Contains(p.Manifest.Permissions, plugin.PermDocumentWrite)
+
 	if a.doc != nil && a.doc.loadErr == nil && slices.Contains(p.Manifest.Permissions, plugin.PermDocumentRead) {
 		docText := a.doc.text()
 		var sel plugin.Range
-		if !a.doc.isWhiteboard() && !a.doc.isDatabase() && a.doc.ed != nil {
+		var selText string
+		if editTarget.doc != nil {
 			s, e := a.doc.ed.Positions()
 			if s > e {
 				s, e = e, s
 			}
 			sel = plugin.Range{Start: s, End: e}
+			if s < e {
+				selText = a.doc.ed.Engine.TextRange(s, e)
+			}
 		}
 		req.Document = &plugin.DocumentContext{
-			Path:      a.doc.rel,
-			Text:      docText,
-			Selection: sel,
+			Path:          a.doc.rel,
+			Text:          docText,
+			Selection:     sel,
+			SelectionText: selText,
 		}
 	}
 
@@ -2103,6 +2221,17 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 			return
 		}
 		if resp != nil {
+			editNotice := ""
+			if len(resp.Edits) > 0 && canWriteDoc {
+				// The user can disable or remove a plugin while its result is
+				// waiting on the window thread.
+				current := a.enabledPluginVersion(p.Manifest)
+				if current == nil || a.pluginsUI.instances[p.Manifest.ID] == nil || !slices.Contains(current.Manifest.Permissions, plugin.PermDocumentWrite) {
+					editNotice = "插件已停用或变更，未应用修改。"
+				} else {
+					editNotice = a.applyPluginEdits(editTarget, resp.Edits)
+				}
+			}
 			if showDiscovery && resp.Data != nil {
 				a.applyCloudDiscoveryResult(resp.Data)
 			}
@@ -2112,7 +2241,11 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 					st.err = resp.Status
 				}
 			}
-			if resp.Toast != "" && (!quiet || strings.Contains(resp.Toast, "失败") || strings.Contains(resp.Toast, "冲突") ||
+			if editNotice != "" {
+				if !quiet {
+					a.notify("%s", i18n.T(editNotice))
+				}
+			} else if resp.Toast != "" && (!quiet || strings.Contains(resp.Toast, "失败") || strings.Contains(resp.Toast, "冲突") ||
 				strings.Contains(resp.Toast, "上传") || strings.Contains(resp.Toast, "下载") || strings.Contains(resp.Toast, "删除")) {
 				a.notify("%s", resp.Toast)
 			}
@@ -2207,6 +2340,100 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 		resp, err := inst.Invoke(ctx, req)
 		post(func() { finish(resp, err) })
 	}()
+}
+
+func pluginRichDoc(d *document) bool {
+	return d != nil && d.loadErr == nil && !d.source &&
+		!d.isWhiteboard() && !d.isDatabase() && !d.isPDF() && !d.isBook() && !d.isMDZ() &&
+		d.ed != nil
+}
+
+// withDocument restores the main pane as soon as a menu callback returns.
+// Asynchronous edits must still belong to the editor that started the command.
+type pluginEditTarget struct {
+	doc      *document
+	model    *model.Document
+	revision uint64
+	window   *docWindow
+	peek     bool
+}
+
+func (a *App) capturePluginEditTarget() pluginEditTarget {
+	d := a.doc
+	if !pluginRichDoc(d) || d.ed.Composing() {
+		return pluginEditTarget{}
+	}
+	t := pluginEditTarget{doc: d, model: d.ed.Doc, revision: d.ed.Revision()}
+	if a.dbPeek.open && a.dbPeek.doc == d {
+		t.peek = true
+	} else {
+		for _, w := range a.windows {
+			if w.doc == d {
+				t.window = w
+				break
+			}
+		}
+	}
+	return t
+}
+
+func (t pluginEditTarget) active(a *App) bool {
+	switch {
+	case t.peek:
+		return a.dbPeek.open && a.dbPeek.doc == t.doc
+	case t.window != nil:
+		return t.window.doc == t.doc && slices.Contains(a.windows, t.window)
+	default:
+		return a.doc == t.doc
+	}
+}
+
+// applyPluginEdits applies literal edits returned by a plugin command to the
+// rich-text document that was active when the command started. It returns an
+// untranslated user-facing reason when edits had to be skipped, or "" on
+// success (including valid no-op edits).
+func (a *App) applyPluginEdits(origin pluginEditTarget, edits []plugin.Edit) string {
+	if len(edits) == 0 {
+		return ""
+	}
+	target := origin.doc
+	if target == nil {
+		if a.doc != nil && a.doc.loadErr == nil && a.doc.ed != nil && a.doc.ed.Composing() {
+			return "文档内容已变更，未应用插件修改。"
+		}
+		return "当前视图不支持应用插件修改。"
+	}
+	if !origin.active(a) {
+		return "文档已切换，未应用插件修改。"
+	}
+	if !pluginRichDoc(target) {
+		return "当前视图不支持应用插件修改。"
+	}
+	if target.ed.ReadOnly {
+		return "当前文档处于只读模式，未应用插件修改。"
+	}
+	if target.ed.Composing() || target.ed.Doc != origin.model || target.ed.Revision() != origin.revision {
+		return "文档内容已变更，未应用插件修改。"
+	}
+	literalEdits := make([]editor.LiteralEdit, len(edits))
+	for i, e := range edits {
+		literalEdits[i] = editor.LiteralEdit{
+			Start: e.Range.Start,
+			End:   e.Range.End,
+			Text:  e.Text,
+		}
+	}
+	changed, err := target.ed.ApplyLiteralEdits(literalEdits)
+	if err != nil {
+		if errors.Is(err, editor.ErrReadOnly) {
+			return "当前文档处于只读模式，未应用插件修改。"
+		}
+		return "插件返回的编辑范围无效，未应用修改。"
+	}
+	if changed {
+		a.modelChanged()
+	}
+	return ""
 }
 
 func (a *App) runQueuedPluginSync(id string, st *pluginRunState) {

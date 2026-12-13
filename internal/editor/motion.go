@@ -699,7 +699,9 @@ func (e *Editor) recordTableRowAnchors(snap, revChanged bool, decay float32) {
 		}
 		for ri, tr := range b.Children {
 			m.seen[tr.ID] = true
-			y := d.rows[ri]
+			// Store row Y relative to the table top so whole-table block
+			// translation only animates once via m.blocks[tableID].
+			y := d.rows[ri] - d.rect.Y
 			if snap {
 				m.tableRows[tr.ID] = blockSlide{laidY: y}
 				continue
@@ -752,7 +754,9 @@ func (e *Editor) recordTableColAnchors(snap, revChanged bool, decay float32) {
 		}
 		for ci, cell := range b.Children[0].Children {
 			m.seen[cell.ID] = true
-			x := d.cols[ci]
+			// Store column X relative to the table left edge so horizontal
+			// table shifts do not double-animate cell content.
+			x := d.cols[ci] - d.rect.X
 			if snap {
 				m.tableCols[cell.ID] = blockSlide{laidX: x}
 				continue
@@ -793,6 +797,8 @@ func (e *Editor) blockBottom(j int) float32 {
 type dragPlan struct {
 	active       bool
 	first, last  int
+	target       int // Visible handle under the pointer.
+	insertAt     int // Original document index before which to insert, or -1 to stay put.
 	slotY, slotH float32
 	floatDY      float32
 }
@@ -806,8 +812,7 @@ func (e *Editor) currentDragPlan() dragPlan {
 		return dragPlan{}
 	}
 	first, last := old, old
-	multi := len(e.blocks.ids) > 1 && e.blockSelected(e.dragID)
-	if multi {
+	if len(e.blocks.ids) > 1 && e.blockSelected(e.dragID) {
 		first, last = e.selectionEnds()
 		if first < 0 || last < 0 {
 			return dragPlan{}
@@ -815,29 +820,33 @@ func (e *Editor) currentDragPlan() dragPlan {
 	}
 	slotH := max(26, e.blockBottom(last)-e.indexedHandle(first).top)
 	slotY := e.indexedHandle(first).top
-	target := max(0, min(e.dropIndex, len(e.handles)-1))
-	if multi {
-		switch {
-		case target < first:
-			slotY = e.indexedHandle(target).top
-		case target > last:
-			slotY = e.blockBottom(target) - slotH
-		}
-	} else {
-		switch {
-		case target < old:
-			slotY = e.indexedHandle(target).top
-		case target > old:
-			slotY = e.blockBottom(target) - slotH
+	// A handle spans all its folded children. Derive both the slot and the
+	// document insertion point from the same pair of visible neighbors.
+	target := e.handleIndex(e.dropID)
+	if target < 0 {
+		target = old
+	}
+	insertAt := -1
+	switch {
+	case target < first:
+		slotY = e.indexedHandle(target).top
+		insertAt = e.handles[target].index
+	case target > last:
+		slotY = e.blockBottom(target) - slotH
+		insertAt = len(e.Doc.Blocks)
+		if target+1 < len(e.handles) {
+			insertAt = e.handles[target+1].index
 		}
 	}
 	return dragPlan{
-		active:  true,
-		first:   first,
-		last:    last,
-		slotY:   slotY,
-		slotH:   slotH,
-		floatDY: e.dragY - e.dragStartY,
+		active:   true,
+		first:    first,
+		last:     last,
+		target:   target,
+		insertAt: insertAt,
+		slotY:    slotY,
+		slotH:    slotH,
+		floatDY:  e.dragY - e.dragStartY,
 	}
 }
 
@@ -866,7 +875,7 @@ func (e *Editor) updateDragShifts(dt float64) {
 	if dt > 0 {
 		alpha = 1 - float32(math.Exp(-dt/0.038))
 	}
-	target := max(0, min(e.dropIndex, len(e.handles)-1))
+	target := plan.target
 	for idx, h := range e.handles {
 		var want float32
 		switch {
@@ -979,14 +988,10 @@ func (e *Editor) tableColVisualDX(tableID string, colIdx int) float32 {
 	return dx
 }
 
-// commitBlockDragMotion seeds block slide offsets right before MoveBlock/MoveBlocks
+// commitBlockDragMotion seeds block slide offsets right before MoveBlocks
 // so dropped blocks settle smoothly from their dragged coordinates without jumping.
-func (e *Editor) commitBlockDragMotion() {
+func (e *Editor) commitBlockDragMotion(plan dragPlan) {
 	if e.reduceMotion || e.printing {
-		return
-	}
-	plan := e.currentDragPlan()
-	if !plan.active {
 		return
 	}
 	m := &e.motion

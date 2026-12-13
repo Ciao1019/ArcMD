@@ -677,32 +677,53 @@ func (a *App) spaceHomeView(sp *space.Space, cardWidth float32) {
 	}
 
 	// Single-key shortcuts directly on the Space Desk when no input has focus.
+	// Mount them conditionally so they never claim plain letters (n/c) or Esc
+	// while the quick-note composer, the AI assistant input, or a modal is active.
+	canTakeDeskShortcuts := func() bool {
+		a.watchModel()
+		return h.morphView == homeMorphFAB &&
+			!h.unlinkedOpen &&
+			!(a.preview.shown != nil && !a.preview.closing) &&
+			!a.modalBlocksSidebarKeys() &&
+			!a.qaInputFocused()
+	}
 	shortcut := func(key ui.Key, fn func()) {
 		ui.Shortcut(0, key, func() {
-			if h.morphView == homeMorphFAB && !h.unlinkedOpen && !a.modalBlocksSidebarKeys() && !c.FocusTakesText() {
+			if h.morphView == homeMorphFAB &&
+				!h.unlinkedOpen &&
+				!(a.preview.shown != nil && !a.preview.closing) &&
+				!a.modalBlocksSidebarKeys() &&
+				!a.qaInputFocused() &&
+				!c.FocusTakesText() {
 				fn()
 				a.modelChanged()
 			}
 		})
 	}
-	shortcut(ui.KeyEscape, func() {
-		if h.openFolder != "" {
-			if h.openSubfolder != "" {
-				h.openSubfolder = ""
-				h.folderFilter = ""
+	ui.Show(func() bool {
+		return canTakeDeskShortcuts() && (h.openFolder != "" || h.footprintOpen)
+	}, func() {
+		shortcut(ui.KeyEscape, func() {
+			if h.openFolder != "" {
+				if h.openSubfolder != "" {
+					h.openSubfolder = ""
+					h.folderFilter = ""
+				} else {
+					h.openFolder = ""
+					h.folderFilter = ""
+					h.lastOpenRowPlus1 = 0
+					h.revealActive = false
+					h.revealPending = false
+				}
 			} else {
-				h.openFolder = ""
-				h.folderFilter = ""
-				h.lastOpenRowPlus1 = 0
-				h.revealActive = false
-				h.revealPending = false
+				h.footprintOpen = false
 			}
-		} else {
-			h.footprintOpen = false
-		}
+		})
 	})
-	shortcut(ui.KeyN, func() { a.setMorphView(homeMorphComposer, homeActNote) })
-	shortcut(ui.KeyC, func() { a.setMorphView(homeMorphMenu, h.morphAction) })
+	ui.Show(canTakeDeskShortcuts, func() {
+		shortcut(ui.KeyN, func() { a.setMorphView(homeMorphComposer, homeActNote) })
+		shortcut(ui.KeyC, func() { a.setMorphView(homeMorphMenu, h.morphAction) })
+	})
 	pal := spaceDeskColors(a.look.Dark, a.look)
 	root := ui.ScrollView().Key("space-desk-scroll").Style(style.Grow(1), style.MinHeight(0), style.Background(pal.deskBg)).TrackScroll(h.scroll.Track())
 	size := root.Size()
@@ -1111,39 +1132,44 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 				})
 
 			case homeMorphMenu:
-				ui.Shortcut(0, ui.KeyEscape, func() {
-					a.setMorphView(homeMorphFAB, h.morphAction)
-					return
-				})
-				ui.Shortcut(0, ui.KeyDown, func() {
-					if len(actions) > 0 {
-						h.morphMenuIdx = (h.morphMenuIdx + 1) % len(actions)
-					}
-				})
-				ui.Shortcut(0, ui.KeyUp, func() {
-					if len(actions) > 0 {
-						h.morphMenuIdx = (h.morphMenuIdx - 1 + len(actions)) % len(actions)
-					}
-				})
-				ui.Shortcut(0, ui.KeyHome, func() {
-					if len(actions) > 0 {
-						h.morphMenuIdx = 0
-					}
-				})
-				ui.Shortcut(0, ui.KeyEnd, func() {
-					if len(actions) > 0 {
-						h.morphMenuIdx = len(actions) - 1
-					}
-				})
-				for idx, act := range actions {
-					ui.Shortcut(0, act.key, func() {
-						if c.Modifiers() == 0 {
-							h.morphMenuIdx = idx
-							a.setMorphView(homeMorphComposer, act.id)
-							return
+				ui.Show(func() bool {
+					a.watchModel()
+					return !(a.preview.shown != nil && !a.preview.closing) && !a.modalBlocksSidebarKeys() && !a.qaInputFocused()
+				}, func() {
+					ui.Shortcut(0, ui.KeyEscape, func() {
+						if !a.modalBlocksSidebarKeys() && !c.FocusTakesText() {
+							a.setMorphView(homeMorphFAB, h.morphAction)
 						}
 					})
-				}
+					ui.Shortcut(0, ui.KeyDown, func() {
+						if !a.modalBlocksSidebarKeys() && !c.FocusTakesText() && len(actions) > 0 {
+							h.morphMenuIdx = (h.morphMenuIdx + 1) % len(actions)
+						}
+					})
+					ui.Shortcut(0, ui.KeyUp, func() {
+						if !a.modalBlocksSidebarKeys() && !c.FocusTakesText() && len(actions) > 0 {
+							h.morphMenuIdx = (h.morphMenuIdx - 1 + len(actions)) % len(actions)
+						}
+					})
+					ui.Shortcut(0, ui.KeyHome, func() {
+						if !a.modalBlocksSidebarKeys() && !c.FocusTakesText() && len(actions) > 0 {
+							h.morphMenuIdx = 0
+						}
+					})
+					ui.Shortcut(0, ui.KeyEnd, func() {
+						if !a.modalBlocksSidebarKeys() && !c.FocusTakesText() && len(actions) > 0 {
+							h.morphMenuIdx = len(actions) - 1
+						}
+					})
+					for idx, act := range actions {
+						ui.Shortcut(0, act.key, func() {
+							if c.Modifiers() == 0 && !a.modalBlocksSidebarKeys() && !c.FocusTakesText() {
+								h.morphMenuIdx = idx
+								a.setMorphView(homeMorphComposer, act.id)
+							}
+						})
+					}
+				})
 
 				ui.Column().Key("morph-menu-face").Style(style.Width(homeMorphMenuW), style.Padding(10, 8, 8, 8)).Children(func() {
 					ui.Row().Key("morph-menu-head").Style(style.Height(30), style.Padding(0, 4, 0, 8), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
@@ -1327,29 +1353,40 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 								track := ui.Row().Key("choice-track").Style(style.Width(trackW), style.Height(34), style.Padding(3), style.Radius(17), style.Background(pal.morphTrackBg)).
 									Role(ui.RoleRadioGroup).Label(activeSpec.choiceTitle)
 								pillX := ui.Spring(func() float32 { a.watchModel(); return float32(draft.choice) * segW }, ui.SpringOptions{Duration: 210 * time.Millisecond, Bounce: .08})
+								ui.Effect(func() { pillX.Get(); track.Repaint() })
 								track.Draw(func(p *ui.Painter, r ui.Rect) {
-									pr := ui.Rect{X: r.X + 3 + pillX.Get(), Y: r.Y + 3, W: segW, H: r.H - 6}
+									pr := ui.Rect{X: r.X + 3 + pillX.Peek(), Y: r.Y + 3, W: segW, H: r.H - 6}
 									p.Shadow(pr, 14, 0, 1, 4, 0, pal.morphPillShadow)
 									p.Fill(pr, pal.morphPillBg, 14)
 								})
 								track.Children(func() {
 									for idx, ch := range activeSpec.choices {
 										ci := idx
-										checked := ci == draft.choice
+										checked := func() bool { a.watchModel(); return ci == draft.choice }
 										cb := ui.Box().Key(fmt.Sprintf("ch-%d", ci)).Style(style.Grow(1), style.Basis(0), style.Height(28), style.Radius(14), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable().
 											Role(ui.RoleRadio).Checked(checked).Label(ch)
-										ink := pal.muted
-										weight := 500
-										if checked {
-											ink = pal.ink
-											weight = 650
-										}
 										cb.Children(func() {
-											ui.Text(ch).Style(style.FontSize(12.5), style.FontWeight(style.Weight(weight)), style.TextColor(ink), style.SingleLine(true))
+											ui.Text(ch).Style(
+												style.FontSize(12.5),
+												style.FontWeight(func() style.Weight {
+													if checked() {
+														return 650
+													}
+													return 500
+												}),
+												style.TextColor(func() style.Color {
+													if checked() {
+														return pal.ink
+													}
+													return pal.muted
+												}),
+												style.SingleLine(true),
+											)
 										})
 										cb.OnClick(func() {
 											draft.choice = ci
 											h.morphFocus = true
+											a.modelChanged()
 										})
 									}
 								})
