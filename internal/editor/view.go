@@ -140,6 +140,8 @@ type Editor struct {
 	cacheTheme                                     ui.Theme
 	ready, focused, dragging, reveal               bool
 	selectionDrag                                  selectionDrag
+	penScroll                                      bool
+	pen                                            penScrollState
 	pressedCodeID, contextCodeID                   string
 	preferredX                                     float32
 	vertical                                       bool
@@ -791,6 +793,7 @@ type Options struct {
 	// Hosts must clear it on release; the final layout is always exact.
 	Resizing             bool
 	NoAutoPair           bool
+	PenScroll            bool
 	CodeNoWrap           bool
 	NoCodeAutoFormat     bool
 	CodeMaxHeight        float32
@@ -1166,6 +1169,10 @@ func View(e *Editor, o Options) ui.Element {
 		o = mount.options
 		e.asyncPDF = o.AsyncPDF && !c.Instant()
 		e.noAutoPair, e.autoSpace, e.copyPlainText, e.codeNoWrap = o.NoAutoPair, o.AutoSpace, o.CopyPlainText, o.CodeNoWrap
+		if e.penScroll && !o.PenScroll {
+			e.resetPenState()
+		}
+		e.penScroll = o.PenScroll
 		e.noCodeAutoFormat = o.NoCodeAutoFormat
 		e.codeMaxHeight, e.imageMaxHeight = o.CodeMaxHeight, o.ImageMaxHeight
 		if e.ReadOnly {

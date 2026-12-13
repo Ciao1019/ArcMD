@@ -116,6 +116,11 @@ type Prefs struct {
 	// DrawAnnotations lets the hand-drawn marks in view draw themselves,
 	// one after another, when a document opens.
 	DrawAnnotations bool `json:"drawAnnotations,omitempty"`
+	// PenScroll makes stylus (PointerPen) drags scroll documents like touch
+	// panning with inertia instead of selecting text; taps still work and a
+	// long-press or double-tap drag selects text. Mouse and whiteboard pen
+	// drawing are unaffected.
+	PenScroll bool `json:"penScroll,omitempty"`
 	// NoDim keeps the other paragraphs bright in focus mode, which fades
 	// them by default.
 	NoDim bool `json:"noDim,omitempty"`

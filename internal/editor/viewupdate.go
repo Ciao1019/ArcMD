@@ -53,7 +53,7 @@ func (e *Editor) bindView() *editorMount {
 	m.next = ui.OnFrame(func(ui.Frame) bool { m.revision.Set(m.revision.Peek() + 1); return false })
 	m.next.Stop()
 	m.glide = ui.OnFrame(func(ui.Frame) bool { return e.stepScrollAnimations() })
-	if !e.scrollGlide.active && e.outlineState.jump.id == "" {
+	if !e.scrollGlide.active && !e.pen.flingActive && e.outlineState.jump.id == "" {
 		m.glide.Stop()
 	}
 	if e.mounts == nil {
@@ -66,6 +66,9 @@ func (e *Editor) bindView() *editorMount {
 			m.cancel()
 		}
 		delete(e.mounts, m)
+		if len(e.mounts) == 0 {
+			e.resetPenState()
+		}
 		if e.mount == m {
 			e.mount = nil
 			for other := range e.mounts {
@@ -106,7 +109,8 @@ func (e *Editor) startScrollLoop() {
 func (e *Editor) stepScrollAnimations() bool {
 	e.stepJump()
 	e.stepScrollGlide()
-	return e.scrollGlide.active || e.outlineState.jump.id != ""
+	e.stepPenFling()
+	return e.scrollGlide.active || e.pen.flingActive || e.outlineState.jump.id != ""
 }
 
 func (e *Editor) repaintSurfaces() {

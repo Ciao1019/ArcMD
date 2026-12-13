@@ -67,6 +67,7 @@ type BookOptions struct {
 	FullWidth  bool
 	Zoom       float32
 	OnZoom     func(float32)
+	PenScroll  bool
 
 	PinnedChapter int // 1-based pinned chapter for EPUB embeds when > 0
 	PinChapter    func(ch1Based int)
@@ -1128,6 +1129,7 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 						FullWidth:          fullW,
 						Zoom:               zoom,
 						OnZoom:             onZoom,
+						PenScroll:          opts.PenScroll,
 						CompactMargins:     opts.Compact,
 						Outline:            false,
 						DirectLinks:        true,

@@ -97,6 +97,9 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 		return true
 	}
 	e.sync()
+	if handled, stop := e.handlePenActive(ev, read, write, open); stop {
+		return handled
+	}
 	if ev.Button == 0 {
 		switch ev.Kind {
 		case canvasinput.PointerDown:
@@ -130,6 +133,9 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 		return true
 	}
 	if e.handleCompactScrollInput(ev) {
+		return true
+	}
+	if e.handlePenPress(ev, read, write, open) {
 		return true
 	}
 	if ev.Kind == canvasinput.PointerDown && ev.Button == 0 {
