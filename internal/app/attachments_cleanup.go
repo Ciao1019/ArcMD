@@ -560,7 +560,7 @@ func (a *App) attachmentCleanupView() {
 			})
 
 			cleanupScroll := ui.ScrollView().Key("cleanup-list").Style(s.MaxHeight(300)).TrackScroll(m.scroll.Track())
-			a.penScroll(cleanupScroll, m.scroll.Track())
+			pen := a.penScroll(cleanupScroll, m.scroll.Track())
 			cleanupScroll.Children(func() {
 				ui.Column().Style(s.Gap(4)).Children(func() {
 					for i := range m.items {
@@ -573,7 +573,7 @@ func (a *App) attachmentCleanupView() {
 							btn.Children(func() {
 								ui.Icon(iconFolderOpen).Style(s.FontSize(14), s.TextColor(t.TextMuted))
 							})
-							btn.OnClick(func() {
+							pen.OnClick(btn, func() {
 								if a.revealFile != nil {
 									a.revealFile(it.full)
 								} else {

@@ -350,12 +350,12 @@ func (a *App) libraryCardResults(t *ui.Theme, activeSpaceID string) {
 		cols := max(1, min(4, int((totalW+12)/224)))
 
 		scroll := ui.ScrollView().Key("lib-card-scroll").Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0)).TrackScroll(a.cardUI.scroll.Track())
-		a.penScroll(scroll, a.cardUI.scroll.Track())
+		pen := a.penScroll(scroll, a.cardUI.scroll.Track())
 		scroll.Children(func() {
 			if a.cardUI.kind == cards.KindImage {
-				a.libraryCardsAlbum(t, filtered, max(2, cols))
+				a.libraryCardsAlbum(t, filtered, max(2, cols), pen)
 			} else {
-				a.libraryCardsMasonry(t, filtered, cols)
+				a.libraryCardsMasonry(t, filtered, cols, pen)
 			}
 		})
 
@@ -418,7 +418,7 @@ func (a *App) libraryCardsEmpty(t *ui.Theme, trulyEmpty bool) {
 // libraryCardsMasonry lays out cards into N balanced vertical columns using
 // estimated card heights so tall image/mixed cards and short quote cards pack
 // organically without awkward blank rows.
-func (a *App) libraryCardsMasonry(t *ui.Theme, items []cards.Card, cols int) {
+func (a *App) libraryCardsMasonry(t *ui.Theme, items []cards.Card, cols int, pen *uistate.PenScroller) {
 	buckets := make([][]cards.Card, cols)
 	heights := make([]int, cols)
 	for _, c := range items {
@@ -450,14 +450,14 @@ func (a *App) libraryCardsMasonry(t *ui.Theme, items []cards.Card, cols int) {
 			colItems := buckets[ci]
 			ui.Column().Key(fmt.Sprintf("card-col:%d", ci)).Style(style.Grow(1), style.MinWidth(0), style.Gap(12)).Children(func() {
 				ui.For(func() []cards.Card { return colItems }, func(c cards.Card) string { return c.SpaceID + ":" + c.ID }, func(c cards.Card) {
-					a.libraryCardTile(t, c)
+					a.libraryCardTile(t, c, pen)
 				})
 			})
 		}
 	})
 }
 
-func (a *App) libraryCardTile(t *ui.Theme, c cards.Card) {
+func (a *App) libraryCardTile(t *ui.Theme, c cards.Card, pen *uistate.PenScroller) {
 	ink := libraryInk(t)
 	tint := cardKindAccent(c.Kind, t)
 	selected := a.cardUI.detailOpen && a.cardUI.selectedID == c.ID && a.cardUI.selectedSp == c.SpaceID
@@ -543,7 +543,7 @@ func (a *App) libraryCardTile(t *ui.Theme, c cards.Card) {
 		}
 	})
 
-	card.OnClick(func() {
+	pen.OnClick(card, func() {
 		a.cardUI.selectedID = c.ID
 		a.cardUI.selectedSp = c.SpaceID
 		a.cardUI.detailOpen = true
@@ -575,7 +575,7 @@ func (a *App) libraryCardTile(t *ui.Theme, c cards.Card) {
 }
 
 // libraryCardsAlbum renders image cards as a tight photo album grouped by tag.
-func (a *App) libraryCardsAlbum(t *ui.Theme, items []cards.Card, cols int) {
+func (a *App) libraryCardsAlbum(t *ui.Theme, items []cards.Card, cols int, pen *uistate.PenScroller) {
 	ink := libraryInk(t)
 	type albumGroup struct {
 		name  string
@@ -631,7 +631,7 @@ func (a *App) libraryCardsAlbum(t *ui.Theme, items []cards.Card, cols int) {
 							tile.Children(func() {
 								ui.Text(c.Title).Style(style.FontSize(12.5), style.FontWeight(style.Medium), style.TextColor(white), style.SingleLine(true))
 							})
-							tile.OnClick(func() {
+							pen.OnClick(tile, func() {
 								a.cardUI.selectedID = c.ID
 								a.cardUI.selectedSp = c.SpaceID
 								a.cardUI.detailOpen = true
@@ -1259,7 +1259,7 @@ func (a *App) cardPickerView() {
 					})
 				} else {
 					pickerScroll := ui.ScrollView().Key("card-picker-scroll").Style(style.Height(290), style.MinHeight(120)).TrackScroll(pk.scroll.Track())
-					a.penScroll(pickerScroll, pk.scroll.Track())
+					pickerPen := a.penScroll(pickerScroll, pk.scroll.Track())
 					pickerScroll.Children(func() {
 						ui.Column().Style(style.Gap(8)).Children(func() {
 							for i := 0; i < len(items); i += 2 {
@@ -1284,7 +1284,7 @@ func (a *App) cardPickerView() {
 												ui.Text(c.Source.DisplayLabel()).Style(style.FontSize(10.5), style.TextColor(mt.Accent), style.SingleLine(true))
 											}
 										})
-										tile.OnClick(func() {
+										pickerPen.OnClick(tile, func() {
 											if pk.selected == idxItem {
 												pk.open = false
 												a.insertCardIntoDoc(pk.target, c, false)

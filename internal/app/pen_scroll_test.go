@@ -8,9 +8,53 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestPenScrollAssistantLinkDragAndTap(t *testing.T) {
+	a, tt := qaApp(t, &scripted{})
+	a.prefs.PenScroll = true
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	s := a.qaSession(a.state.ActiveSpace().ID)
+	s.turns = []*qaTurn{{question: "Question", answer: "[Read this guide](https://example.com/guide)"}}
+	a.toggleQA()
+	settle(tt)
+	r, ok := tt.Find("Read this guide")
+	if !ok || r.W <= 0 || r.H <= 0 {
+		t.Fatal("link missing from the answer")
+	}
+	// Find may return the full-width paragraph containing the link.
+	p := ui.Point{X: r.X + 12, Y: r.Center().Y}
+	tt.UsePointer(ui.PointerPen, .5)
+	tt.Press(p, 0)
+	tt.MoveTo(ui.Point{X: p.X, Y: p.Y + 12})
+	if !s.pen.Panning() {
+		t.Fatal("drag on the inline link did not start a pan")
+	}
+	tt.MoveTo(p)
+	tt.Release(p)
+	if got := tt.OpenedURLs(); len(got) != 0 {
+		t.Fatalf("pan returning to link opened %v", got)
+	}
+	tt.ClickAt(p)
+	if got := tt.OpenedURLs(); len(got) != 1 || got[0] != "https://example.com/guide" {
+		t.Fatalf("tap at %v opened %v", r, got)
+	}
+}
+
+func TestPenScrollRefreshesRetainedViewerOptions(t *testing.T) {
+	a, _ := newTestApp(t)
+	for _, d := range []*document{{pdf: &editor.PDFViewer{}}, {book: &editor.BookViewer{}}, {board: &editor.Board{}}} {
+		a.prefs.PenScroll = false
+		before := a.pagePresentation(d)
+		a.prefs.PenScroll = true
+		if a.pagePresentation(d) == before {
+			t.Fatalf("switching pen mode would keep stale options for %s", d.viewKey())
+		}
+	}
+}
 
 func TestPenScrollNarrowSettingsLanguages(t *testing.T) {
 	a, tt := newTestApp(t)

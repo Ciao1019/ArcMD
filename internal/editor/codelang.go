@@ -382,6 +382,7 @@ func (e *Editor) codeLanguagePopover(surface ui.Element) {
 				)
 			})
 
+			var pen *uistate.PenScroller
 			maxListH := min(float32(264), max(float32(80), maxH-54))
 			listH := func() float32 {
 				n := len(choices.Get())
@@ -421,12 +422,12 @@ func (e *Editor) codeLanguagePopover(surface ui.Element) {
 						ui.Icon(iconCheck).Style(s.FontSize(13.5), s.NoShrink(true))
 					}
 				})
-				row.OnClick(func() {
+				pen.OnClick(row, func() {
 					e.applyCodeLanguage(langID, choice.name)
 				})
 			}).RowHeight(GlassMenuRowHeight).Overscan(4)
 			list.Key("code-languages-scroll").Style(s.Height(listH), s.Width(s.Fill)).Hidden(func() bool { return len(choices.Get()) == 0 })
-			uistate.AttachPenScrollList(list, nil, uistate.PenScrollOptions{
+			pen = uistate.AttachPenScrollList(list, nil, uistate.PenScrollOptions{
 				Enabled: func() bool { return e != nil && e.penScroll },
 			})
 			list.OnPointerMove(func(_, _ float32) {

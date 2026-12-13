@@ -320,7 +320,7 @@ func emojiGrid(f *spaceForm, choose func(string, string), close func()) {
 // symbolGrid is the symbol tab: Arc's 56 glyphs in a scrollable six-column grid.
 func (a *App) symbolGrid(f *spaceForm, choose func(string, string)) {
 	symbolScroll := ui.ScrollView().Key("symbol-scroll").Style(s.Grow(1), s.MinHeight(0), s.Margin(8, 0, 0, 0))
-	a.penScroll(symbolScroll, nil)
+	pen := a.penScroll(symbolScroll, nil)
 	symbolScroll.Children(func() {
 		ui.Box().Key("symbols").Style(s.Columns(s.Repeat(6, s.Fr(1))), s.Gap(8), s.AlignSelf(s.Center)).Label(i18n.T("图标列表")).FocusGroup(ui.Horizontal).Children(func() {
 
@@ -340,7 +340,7 @@ func (a *App) symbolGrid(f *spaceForm, choose func(string, string)) {
 				})
 				b.Children(func() { ui.Icon(lucideIcons[name]).Style(s.FontSize(15), s.TextColor(s.Palette.Text)) })
 
-				b.OnClick(func() {
+				pen.OnClick(b, func() {
 					choose("", name)
 				})
 			}

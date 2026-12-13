@@ -148,12 +148,7 @@ func (s *qaSession) forwardSelectable(el ui.Element) ui.Element {
 	if s == nil {
 		return el
 	}
-	el.OnPointer(func(ev ui.PointerEvent) {
-		if s.pen != nil {
-			s.pen.HandlePointer(ev)
-		}
-	})
-	return el
+	return s.pen.ForwardSelectable(el)
 }
 
 // qaTurn is a question and what was done to answer it.

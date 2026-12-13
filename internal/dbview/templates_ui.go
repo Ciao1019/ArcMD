@@ -147,7 +147,7 @@ func templatesPopover(
 					ui.Text(i18n.T("暂无模板，可新建带有默认属性与正文的模板。")).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
 				} else {
 					tplScroll := ui.ScrollView().Key("tpl-scroll").Style(s.MaxHeight(240))
-					st.attachPenScroll(tplScroll, nil)
+					pen := st.attachPenScroll(tplScroll, nil)
 					tplScroll.Children(func() {
 						ui.Column().Style(s.Gap(3)).Children(func() {
 							for i, tpl := range curDB.Templates {
@@ -189,7 +189,7 @@ func templatesPopover(
 										})
 									}
 								})
-								row.OnClick(func() {
+								pen.OnClick(row, func() {
 									if *actClicked {
 										*actClicked = false
 										return

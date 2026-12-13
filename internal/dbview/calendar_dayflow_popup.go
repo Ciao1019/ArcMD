@@ -505,7 +505,7 @@ func renderDayflowInlineDateTimePicker(
 						// Hours 00..23
 						hrsScroll := ui.ScrollView().Key("cdp-hrs").TrackScroll(st.CalendarDetailHourScroll).
 							Style(s.Width(0), s.Grow(1), s.Height(156), s.MaxHeight(156), s.Overflow(s.Clip))
-						st.attachPenScroll(hrsScroll, st.CalendarDetailHourScroll)
+						hoursPen := st.attachPenScroll(hrsScroll, st.CalendarDetailHourScroll)
 						hrsScroll.Children(func() {
 							ui.Column().Style(s.Gap(2)).Children(func() {
 								for h := 0; h < 24; h++ {
@@ -524,7 +524,7 @@ func renderDayflowInlineDateTimePicker(
 
 										ui.Textf("%02d", hr).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(ink), s.NoWrap(true))
 									})
-									item.OnClick(func() {
+									hoursPen.OnClick(item, func() {
 										nextT := time.Date(curT.Year(), curT.Month(), curT.Day(), hr, curT.Minute(), 0, 0, loc)
 										*targetStr = formatDateTimeToken(nextT, true)
 									})
@@ -535,7 +535,7 @@ func renderDayflowInlineDateTimePicker(
 						// Minutes
 						minsScroll := ui.ScrollView().Key("cdp-mins").TrackScroll(st.CalendarDetailMinScroll).
 							Style(s.Width(0), s.Grow(1), s.Height(156), s.MaxHeight(156), s.Overflow(s.Clip))
-						st.attachPenScroll(minsScroll, st.CalendarDetailMinScroll)
+						minsPen := st.attachPenScroll(minsScroll, st.CalendarDetailMinScroll)
 						minsScroll.Children(func() {
 							ui.Column().Style(s.Gap(2)).Children(func() {
 								for _, m := range minChoices {
@@ -554,7 +554,7 @@ func renderDayflowInlineDateTimePicker(
 
 										ui.Textf("%02d", mn).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(ink), s.NoWrap(true))
 									})
-									item.OnClick(func() {
+									minsPen.OnClick(item, func() {
 										nextT := time.Date(curT.Year(), curT.Month(), curT.Day(), curT.Hour(), mn, 0, 0, loc)
 										*targetStr = formatDateTimeToken(nextT, true)
 									})

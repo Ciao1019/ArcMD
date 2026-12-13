@@ -363,7 +363,7 @@ func (e *Editor) wikiMenu(surface ui.Element) {
 			ui.Text(title).Style(mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(pal.muted), mygostyle.Padding(8, 12, 5, 12), mygostyle.AlignSelf(mygostyle.Start))
 			ui.Box().Style(mygostyle.Height(1), mygostyle.Margin(0, 6), mygostyle.Background(pal.sep), mygostyle.NoShrink(true))
 			wikiScroll := ui.ScrollView().Key("wiki-scroll").Style(mygostyle.MaxHeight(min(8*(rowH+2)+10, max(rowH, maxH-34)))).TrackScroll(w.scroll.Track())
-			e.attachPenScroll(wikiScroll, w.scroll.Track())
+			pen := e.attachPenScroll(wikiScroll, w.scroll.Track())
 			wikiScroll.Children(func() {
 				topAnchor := ui.Box().Key("wiki-top").Style(mygostyle.Height(0))
 				var selectedEl ui.Element
@@ -404,7 +404,7 @@ func (e *Editor) wikiMenu(surface ui.Element) {
 						if selected {
 							selectedEl, hasSelected = row, true
 						}
-						row.OnClick(func() {
+						pen.OnClick(row, func() {
 							e.completeWiki(it)
 							e.Focus()
 						})

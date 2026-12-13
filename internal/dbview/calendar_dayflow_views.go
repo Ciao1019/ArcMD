@@ -10,6 +10,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -327,8 +328,8 @@ func trackTimedEventDrag(
 	dateProp database.Property,
 	loc *time.Location,
 	opts Options,
-	moved *bool) {
-	onPointerDrag(el, func(kind ui.PointerEventKind, dx, dy float32) {
+	moved *bool, pen *uistate.PenScroller) {
+	onPointerDragWithPen(el, pen, func(kind ui.PointerEventKind, dx, dy float32) {
 		if kind == ui.PointerPress && moved != nil {
 			*moved = false
 		}
@@ -570,7 +571,7 @@ func renderDayRightPanel(
 			}
 
 			dayRScroll := ui.ScrollView().Key("cal-day-rscroll").Style(s.Grow(1), s.MinHeight(0))
-			st.attachPenScroll(dayRScroll, nil)
+			pen := st.attachPenScroll(dayRScroll, nil)
 			dayRScroll.Children(func() {
 				ui.Column().Style(s.Gap(6)).Children(func() {
 					for _, ev := range dayEvents {
@@ -610,7 +611,7 @@ func renderDayRightPanel(
 							ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(fg), s.SingleLine(true))
 							ui.Text(formatEventTimeRange(item)).Style(s.FontSize(11), s.TextColor(subFg), s.SingleLine(true))
 						})
-						onRecordClick(card, func() {
+						onRecordClick(card, pen, func() {
 							openCalendarDetailPopover(st, item, ak, loc)
 						}, func() {
 							st.CalendarDetailOpen.Set(false)
@@ -772,7 +773,7 @@ func renderDayOrWeekTimeGrid(
 								w = 18
 							}
 							ak := "allday:" + seg.ev.rec.ID
-							renderSpanningEventBar(st, db, dateProp, seg.ev, ak, x, y, w, 20, dayW, seg.contLeft, seg.contRight, readOnlyDate, openMode, opts, pal, df, loc)
+							renderSpanningEventBar(st, db, dateProp, seg.ev, ak, x, y, w, 20, dayW, seg.contLeft, seg.contRight, readOnlyDate, openMode, opts, pal, df, loc, nil)
 						}
 					}
 				})
@@ -791,7 +792,7 @@ func renderDayOrWeekTimeGrid(
 			nowY := float32(nowMins) / 60 * dfHourHeight
 
 			tgScroll := ui.ScrollView().Key("cal-tg-scroll").TrackScroll(st.CalendarTimeScroll).Style(s.Grow(1), s.MinHeight(0))
-			st.attachPenScroll(tgScroll, st.CalendarTimeScroll)
+			pen := st.attachPenScroll(tgScroll, st.CalendarTimeScroll)
 			tgScroll.Children(func() {
 				gridRow := ui.Row().Key("cal-tg-canvas").Style(s.Height(totalGridH), s.Align(s.Stretch))
 				gridRow.Children(func() {
@@ -846,6 +847,7 @@ func renderDayOrWeekTimeGrid(
 										for h := 0; h < 24; h++ {
 											hr := h
 											slot := ui.Box().Key(fmt.Sprintf("tg-slot:%s:%02d", dKey, hr)).Style(s.Height(dfHourHeight))
+											pen.Forward(slot)
 											slot.OnPointer(func(ev ui.PointerEvent) {
 												if ev.Button == 0 && ev.Kind == ui.PointerPress && ev.Clicks == 2 {
 													sStr := fmt.Sprintf("%sT%02d:00", dKey, hr)
@@ -871,7 +873,7 @@ func renderDayOrWeekTimeGrid(
 							laidOut := layoutOverlappingTimedEvents(timedByDay[ci])
 							colLeft := float32(ci) * (dayW + 1)
 							for _, slot := range laidOut {
-								renderTimedEventBlock(st, db, dateProp, slot, colLeft, dayW, numCols, dKey, readOnlyDate, openMode, opts, pal, df, loc)
+								renderTimedEventBlock(st, db, dateProp, slot, colLeft, dayW, numCols, dKey, readOnlyDate, openMode, opts, pal, df, loc, pen)
 							}
 						}
 
@@ -906,6 +908,7 @@ func renderTimedEventBlock(
 	pal Palette,
 	df dfCalChrome,
 	loc *time.Location,
+	pen *uistate.PenScroller,
 ) {
 	ev := slot.ev
 	draggingTimed := func() bool {
@@ -1003,14 +1006,14 @@ func renderTimedEventBlock(
 			if !readOnlyDate {
 				tGrip := ui.Box().Key("ctmT:"+anchorKey).Style(s.Height(5), s.Cursor(s.CursorResizeNS)).
 					Role(ui.RoleButton).Label(i18n.T("调整开始时间") + ": " + ev.rec.Title)
-				trackTimedEventDrag(st, tGrip, ev, calDragTimedTop, dayW, numDays, dateProp, loc, opts, &moved)
+				trackTimedEventDrag(st, tGrip, ev, calDragTimedTop, dayW, numDays, dateProp, loc, opts, &moved, nil)
 			}
 
 			// Center draggable body.
 			body := ui.Column().Key("ctmB:"+anchorKey).Style(s.Grow(1), s.MinHeight(0), s.Padding(2, 6), s.Gap(1))
 			if !readOnlyDate {
 				body.Style(s.Cursor(s.CursorGrab))
-				trackTimedEventDrag(st, body, ev, calDragTimedMove, dayW, numDays, dateProp, loc, opts, &moved)
+				trackTimedEventDrag(st, body, ev, calDragTimedMove, dayW, numDays, dateProp, loc, opts, &moved, pen)
 			}
 			body.Children(func() {
 				title := strings.TrimSpace(ev.rec.Title)
@@ -1044,12 +1047,12 @@ func renderTimedEventBlock(
 			if !readOnlyDate {
 				bGrip := ui.Box().Key("ctmBot:"+anchorKey).Style(s.Height(5), s.Cursor(s.CursorResizeNS)).
 					Role(ui.RoleButton).Label(i18n.T("调整结束时间") + ": " + ev.rec.Title)
-				trackTimedEventDrag(st, bGrip, ev, calDragTimedBottom, dayW, numDays, dateProp, loc, opts, &moved)
+				trackTimedEventDrag(st, bGrip, ev, calDragTimedBottom, dayW, numDays, dateProp, loc, opts, &moved, nil)
 			}
 		})
 	})
 
-	onRecordClick(blk, func() {
+	onRecordClick(blk, pen, func() {
 		if isEditingTitle() {
 			return
 		}
@@ -1161,7 +1164,7 @@ func renderYearFixedWeekView(
 
 			// 2. Scrollable 12-Month rows below header.
 			yrFScroll := ui.ScrollView().Key("cal-yr-fscroll").TrackScroll(st.CalendarYearScroll).Style(s.Grow(1), s.MinHeight(0))
-			st.attachPenScroll(yrFScroll, st.CalendarYearScroll)
+			pen := st.attachPenScroll(yrFScroll, st.CalendarYearScroll)
 			yrFScroll.Children(func() {
 				ui.Column().Key("cal-yr-rows").Children(func() {
 					for m := time.January; m <= time.December; m++ {
@@ -1253,7 +1256,7 @@ func renderYearFixedWeekView(
 													}
 												})
 											})
-											cell.OnClick(func() {
+											pen.OnClick(cell, func() {
 												st.CalendarCursor.Set(d)
 												st.CalendarMiniMonth.Set(first)
 											})
@@ -1268,7 +1271,7 @@ func renderYearFixedWeekView(
 										x := float32(seg.c0)*colW + 1
 										w := max(colW-2, float32(seg.c1-seg.c0+1)*colW-2)
 										ak := fmt.Sprintf("yfw:%d:%d:%s", year, int(m), seg.ev.rec.ID)
-										renderYearEventPill(st, view, db, dateProp, seg.ev, ak, x, y, w, 16, seg.cLeft, seg.cRight, openMode, opts, pal, df, loc)
+										renderYearEventPill(st, view, db, dateProp, seg.ev, ak, x, y, w, 16, seg.cLeft, seg.cRight, openMode, opts, pal, df, loc, pen)
 									}
 								}
 							})
@@ -1306,7 +1309,7 @@ func renderYearCanvasView(
 	}
 
 	scroll := ui.ScrollView().Key("cal-yr-cscroll").TrackScroll(st.CalendarYearScroll).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
-	st.attachPenScroll(scroll, st.CalendarYearScroll)
+	pen := st.attachPenScroll(scroll, st.CalendarYearScroll)
 
 	scroll.Children(func() {
 		size := scroll.Size()
@@ -1360,7 +1363,7 @@ func renderYearCanvasView(
 										}
 									})
 								})
-								cell.OnClick(func() {
+								pen.OnClick(cell, func() {
 									st.CalendarCursor.Set(d)
 									st.CalendarMiniMonth.Set(time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, loc))
 								})
@@ -1373,7 +1376,7 @@ func renderYearCanvasView(
 								x := float32(seg.colStart)*colW + 2
 								w := max(float32(14), float32(seg.colEnd-seg.colStart+1)*colW-4)
 								ak := fmt.Sprintf("ycnv:%d:%s", rowStart, seg.ev.rec.ID)
-								renderYearEventPill(st, view, db, dateProp, seg.ev, ak, x, y, w, 16, seg.contLeft, seg.contRight, openMode, opts, pal, df, loc)
+								renderYearEventPill(st, view, db, dateProp, seg.ev, ak, x, y, w, 16, seg.contLeft, seg.contRight, openMode, opts, pal, df, loc, pen)
 							}
 						}
 					})
@@ -1397,6 +1400,7 @@ func renderYearEventPill(
 	pal Palette,
 	df dfCalChrome,
 	loc *time.Location,
+	pen *uistate.PenScroller,
 ) {
 	_ = view
 	evCol := dayflowEventColors(pal.Dark, ev.color)
@@ -1431,7 +1435,7 @@ func renderYearEventPill(
 		}
 		ui.Text(title).Style(s.FontSize(10), s.FontWeight(500), s.TextColor(fg), s.SingleLine(true))
 	})
-	onRecordClick(pill, func() {
+	onRecordClick(pill, pen, func() {
 		openCalendarDetailPopover(st, ev, anchorKey, loc)
 	}, func() {
 		st.CalendarDetailOpen.Set(false)
@@ -1496,7 +1500,7 @@ func renderAgendaView(
 	}
 
 	agendaScroll := ui.ScrollView().Key("cal-agenda-scroll").TrackScroll(st.CalendarAgendaScroll).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(14, 22))
-	st.attachPenScroll(agendaScroll, st.CalendarAgendaScroll)
+	pen := st.attachPenScroll(agendaScroll, st.CalendarAgendaScroll)
 	agendaScroll.Children(func() {
 		if len(daysList) == 0 {
 			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(48), s.Gap(8)).Children(func() {
@@ -1541,7 +1545,7 @@ func renderAgendaView(
 											Style(s.FontSize(11), s.TextColor(evCol.text.Alpha(0.75)), s.NoWrap(true))
 									}
 								})
-								onRecordClick(chip, func() {
+								onRecordClick(chip, pen, func() {
 									openCalendarDetailPopover(st, item, ak, loc)
 								}, func() {
 									st.CalendarDetailOpen.Set(false)
@@ -1576,7 +1580,7 @@ func renderAgendaView(
 								})
 							}
 						})
-						onRecordClick(row, func() {
+						onRecordClick(row, pen, func() {
 							openCalendarDetailPopover(st, item, ak, loc)
 						}, func() {
 							st.CalendarDetailOpen.Set(false)

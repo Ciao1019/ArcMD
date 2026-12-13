@@ -45,6 +45,8 @@ type State struct {
 	galleryPen        *uistate.PenScroller
 	feedPen           *uistate.PenScroller
 	listPen           *uistate.PenScroller
+	tablePen          *uistate.PenScroller
+	timelinePen       *uistate.PenScroller
 	selectionRevision *ui.Signal[uint64]
 	categoryRevision  *ui.Signal[uint64]
 	formValidation    *ui.Signal[uint64]

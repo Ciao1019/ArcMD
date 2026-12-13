@@ -7,6 +7,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -286,7 +287,11 @@ func cellViewStyled(
 			}
 		})
 
-		box.OnClick(func() {
+		var pen *uistate.PenScroller
+		if inTable {
+			pen = st.tablePen
+		}
+		pen.OnClick(box, func() {
 			if onSelect != nil {
 				onSelect()
 			}

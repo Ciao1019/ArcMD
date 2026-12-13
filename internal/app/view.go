@@ -659,6 +659,7 @@ func (a *App) mainWithDock(dock func() float32) {
 type documentPresentation struct {
 	archivePage                          string
 	archiveRail                          bool
+	penScroll                            bool
 	newsVersion                          string
 	draftName, draftIcon, draftSymbol    string
 	draftRoot                            string
@@ -682,6 +683,11 @@ func (a *App) pagePresentation(d *document) documentPresentation {
 	}
 	if d != nil {
 		m.key = d.viewKey()
+		// Unlike the text editor, these retained views receive their options
+		// only when the presentation changes.
+		if d.isWhiteboard() || d.isPDF() || d.isBook() || d.isDatabase() || d.isMDZ() {
+			m.penScroll = a.penScrollEnabled()
+		}
 		if d.mdz != nil {
 			m.archivePage = d.mdz.currentPage
 			m.archiveRail = d.mdz.sidebarOpen

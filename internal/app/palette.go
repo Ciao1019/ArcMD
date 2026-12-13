@@ -1018,7 +1018,7 @@ func (a *App) paletteView() {
 					return
 				}
 				resultsScroll := ui.ScrollView().Key("palette-results").Style(style.MaxHeight(max(80, winH-190)), style.MinHeight(0))
-				a.penScroll(resultsScroll, nil)
+				pen := a.penScroll(resultsScroll, nil)
 				resultsScroll.Children(func() {
 					for i, act := range res {
 						row := ui.Row().Key(i).Style(style.Gap(10), style.Padding(7, 12), style.Radius(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label(act.title)
@@ -1077,7 +1077,7 @@ func (a *App) paletteView() {
 								}).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true), style.MinWidth(0))
 							})
 						})
-						row.OnClick(func() {
+						pen.OnClick(row, func() {
 							run(act)
 							return
 						})

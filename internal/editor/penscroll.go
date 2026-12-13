@@ -253,22 +253,9 @@ func (e *Editor) penInitialSelectionRange(at int) (int, int) {
 	}
 	text := e.slice(a, z)
 	off := ui.UTF16ByteOffset(text, min(at, z)-a)
-	if off >= len(text) {
-		r, n := utf8.DecodeLastRuneInString(text)
-		if n == 0 || unicode.IsSpace(r) {
-			return at, at
-		}
-		off = len(text) - n
-	}
 	r, n := utf8.DecodeRuneInString(text[off:])
 	if n == 0 {
 		return at, at
-	}
-	if unicode.IsSpace(r) && off > 0 {
-		if prevR, prevN := utf8.DecodeLastRuneInString(text[:off]); prevN > 0 && !unicode.IsSpace(prevR) {
-			off -= prevN
-			r, n = prevR, prevN
-		}
 	}
 	if unicode.IsSpace(r) {
 		return at, at
@@ -293,6 +280,37 @@ func (e *Editor) penInitialSelectionRange(at int) (int, int) {
 	return a + ui.UTF16Len(text[:start]), a + ui.UTF16Len(text[:end])
 }
 
+// IndexForPoint snaps to the nearest caret, including in the blank space
+// beyond a line. Check both adjacent clusters against the actual nib position.
+func (e *Editor) penHighlightAt(at int, p ui.Point) (int, int) {
+	row := e.ensureRow(e.rowSpace.nearest(p))
+	if row.layout == nil {
+		return at, at
+	}
+	p.X -= row.x
+	p.Y -= row.y
+	if _, _, _, _, x, nowrap := e.codeScrollFor(*row); nowrap {
+		p.X += x
+	}
+	if _, _, _, _, y, compact := e.codeVScrollFor(*row); compact {
+		p.Y += y
+	}
+	i := at - row.leaf.Start
+	for _, start := range []int{i, row.layout.PreviousBoundary(i)} {
+		end := row.layout.NextBoundary(start)
+		for _, rect := range row.layout.SelectionRects(ui.TextInputRange{Start: start, End: end}) {
+			if rect.Contains(p) {
+				a, z := e.penInitialSelectionRange(row.leaf.Start + start)
+				if z > a {
+					return a, max(z, row.leaf.Start+end)
+				}
+				return at, at
+			}
+		}
+	}
+	return at, at
+}
+
 func (e *Editor) activatePenSelection(highlightInitial bool) {
 	if e.pen.phase != penPending {
 		return
@@ -313,7 +331,7 @@ func (e *Editor) activatePenSelection(highlightInitial bool) {
 			e.markPop = markPopover{}
 			e.startTextSelection(down, at)
 			if highlightInitial {
-				start, end := e.penInitialSelectionRange(at)
+				start, end := e.penHighlightAt(at, ui.Point{X: down.X, Y: down.Y})
 				if end > start {
 					e.SetSelection(start, end)
 					e.pen.hasAnchorSpan = true
@@ -336,19 +354,7 @@ func (e *Editor) extendPenAnchoredSelection(ev canvasinput.Event) bool {
 	}
 	e.selectionDrag.moved = true
 	y := min(max(ev.Y, e.Scroll.Y()), e.Scroll.Y()+e.viewport)
-	if at, ok := e.IndexForPoint(ui.Point{X: ev.X, Y: y}); ok {
-		switch {
-		case at < e.pen.anchorStart:
-			e.SetSelection(e.pen.anchorEnd, at)
-		case at > e.pen.anchorEnd:
-			if leaf := e.Engine.LeafAt(at); e.isAtomicOrHiddenImage(leaf.Block) {
-				at = leaf.End
-			}
-			e.SetSelection(e.pen.anchorStart, at)
-		default:
-			e.SetSelection(e.pen.anchorStart, e.pen.anchorEnd)
-		}
-	}
+	e.extendSelection(ev.X, y)
 	return true
 }
 
@@ -456,6 +462,7 @@ func (e *Editor) beginPenPending(ev canvasinput.Event, stoppedFling, picture boo
 	e.pen.downWinX, e.pen.downWinY = wx, wy
 	e.pen.lastWinX, e.pen.lastWinY = wx, wy
 	e.pen.vel.Reset()
+	e.pen.vel.Add(ev.Time, 0, 0)
 	e.pen.stoppedFling = stoppedFling
 	e.pen.insideCompact = e.codeMaxHeight > 0 || e.imageMaxHeight > 0
 	if picture {

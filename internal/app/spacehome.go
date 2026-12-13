@@ -175,6 +175,7 @@ type spaceHomeData struct {
 
 type spaceHomeState struct {
 	scroll           uistate.ScrollPosition
+	pen              *uistate.PenScroller
 	activeSpaceID    string
 	rangeMode        string // "today", "week", "month"
 	selectedDay      time.Time
@@ -705,7 +706,13 @@ func (a *App) spaceHomeView(sp *space.Space, cardWidth float32) {
 	shortcut(ui.KeyC, func() { a.setMorphView(homeMorphMenu, h.morphAction) })
 	pal := spaceDeskColors(a.look.Dark, a.look)
 	root := ui.ScrollView().Key("space-desk-scroll").Style(style.Grow(1), style.MinHeight(0), style.Background(pal.deskBg)).TrackScroll(h.scroll.Track())
-	a.penScroll(root, h.scroll.Track())
+	pen := a.penScroll(root, h.scroll.Track())
+	h.pen = pen
+	ui.OnCleanup(func() {
+		if h.pen == pen {
+			h.pen = nil
+		}
+	})
 	size := root.Size()
 	ui.Watch(h.scroll.Y, func(y, _ float32) {
 		if h.revealActive && !h.revealPending && math.Abs(float64(y-h.revealLastY)) > 1.5 {
@@ -1618,7 +1625,7 @@ func (a *App) renderHomeRecentCard(sp *space.Space, item spaceHomeCard, pal spac
 		})
 	})
 
-	card.OnClick(func() {
+	a.home.pen.OnClick(card, func() {
 		a.open(item.rel)
 	})
 }
@@ -1890,7 +1897,7 @@ func (a *App) renderFolderCard(f spaceHomeFolder, rowIdx int, pal spaceDeskPalet
 		})
 	})
 
-	card.OnClick(func() {
+	h.pen.OnClick(card, func() {
 		if expanded() {
 			h.openFolder = ""
 			h.lastOpenRowPlus1 = 0

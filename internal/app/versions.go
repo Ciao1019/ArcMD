@@ -403,7 +403,7 @@ func (a *App) versionContents(t *ui.Theme) {
 					filterBtn("filter-milestones", "里程碑", v.milestonesOnly, func() { a.toggleMilestonesFilter(true) })
 				})
 				versionScroll := ui.ScrollView().Key("version-list").Style(s.Grow(1), s.MinHeight(0))
-				a.penScroll(versionScroll, nil)
+				pen := a.penScroll(versionScroll, nil)
 				versionScroll.Children(func() {
 					now := time.Now()
 					shownCount := 0
@@ -452,7 +452,7 @@ func (a *App) versionContents(t *ui.Theme) {
 									ui.Text(note).Style(s.FontSize(11), s.TextColor(t.TextMuted))
 								})
 							})
-							row.OnClick(func() {
+							pen.OnClick(row, func() {
 								a.selectVersion(i)
 							})
 							over := hoverState(rowWrap)

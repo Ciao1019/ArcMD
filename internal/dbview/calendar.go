@@ -10,6 +10,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -395,7 +396,7 @@ func renderCalendarSidebar(
 		})
 
 		calCatsScroll := ui.ScrollView().Key("cal-sb-cats").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, 8, 8, 8))
-		st.attachPenScroll(calCatsScroll, nil)
+		catsPen := st.attachPenScroll(calCatsScroll, nil)
 		calCatsScroll.Children(func() {
 			ui.Column().Style(style.Gap(2)).Children(func() {
 				for _, cat := range categories {
@@ -426,7 +427,7 @@ func renderCalendarSidebar(
 							ui.Textf("%d", item.count).Style(style.FontSize(11), style.TextColor(pal.TextMuted), style.NoWrap(true))
 						}
 					})
-					row.OnClick(func() {
+					catsPen.OnClick(row, func() {
 						defer func() { st.categoryRevision.Set(st.categoryRevision.Peek() + 1) }()
 						if st.CalendarHiddenCats == nil {
 							st.CalendarHiddenCats = make(map[string]bool)
@@ -851,7 +852,7 @@ func renderMonthView(
 		renderCalendarWeekdayBar(ccfg, pal)
 
 		scroll := ui.ScrollView().Key("cal-scroll").TrackScroll(st.CalendarScroll).Style(style.Grow(1), style.MinHeight(0))
-		st.attachPenScroll(scroll, st.CalendarScroll)
+		pen := st.attachPenScroll(scroll, st.CalendarScroll)
 
 		scroll.Children(func() {
 			size := scroll.Size()
@@ -863,7 +864,7 @@ func renderMonthView(
 
 				ui.Column().Key("cal-weeks").Children(func() {
 					for wi, wDays := range weekRows {
-						renderMonthWeekRow(st, view, db, dateProp, wDays, visibleEvents, eventsByDay, today, cursor, gridW, readOnlyDate, openMode, opts, pal, df, loc)
+						renderMonthWeekRow(st, view, db, dateProp, wDays, visibleEvents, eventsByDay, today, cursor, gridW, readOnlyDate, openMode, opts, pal, df, loc, pen)
 						if wi+1 < len(weekRows) {
 							ui.Box().Style(style.Height(1), style.Background(df.gridLine))
 						}
@@ -890,6 +891,7 @@ func renderMonthWeekRow(
 	pal Palette,
 	df dfCalChrome,
 	loc *time.Location,
+	pen *uistate.PenScroller,
 ) {
 	if len(days) == 0 {
 		return
@@ -947,7 +949,7 @@ func renderMonthWeekRow(
 						singleDayEvs = append(singleDayEvs, ev)
 					}
 				}
-				renderMonthDayCell(st, view, db, dateProp, day, singleDayEvs, dayEvs, today, cursor, spanAreaH, len(lanes), readOnlyDate, openMode, opts, pal, df, loc)
+				renderMonthDayCell(st, view, db, dateProp, day, singleDayEvs, dayEvs, today, cursor, spanAreaH, len(lanes), readOnlyDate, openMode, opts, pal, df, loc, pen)
 			}
 		})
 
@@ -961,7 +963,7 @@ func renderMonthWeekRow(
 					w = 18
 				}
 				anchorKey := fmt.Sprintf("mspan:%s:%s", weekKey, seg.ev.rec.ID)
-				renderSpanningEventBar(st, db, dateProp, seg.ev, anchorKey, x, y, w, spanRowH, dayW, seg.contLeft, seg.contRight, readOnlyDate, openMode, opts, pal, df, loc)
+				renderSpanningEventBar(st, db, dateProp, seg.ev, anchorKey, x, y, w, spanRowH, dayW, seg.contLeft, seg.contRight, readOnlyDate, openMode, opts, pal, df, loc, pen)
 			}
 		}
 	})
@@ -984,6 +986,7 @@ func renderMonthDayCell(
 	pal Palette,
 	df dfCalChrome,
 	loc *time.Location,
+	pen *uistate.PenScroller,
 ) {
 	dayKey := day.Format("2006-01-02")
 	isToday := day.Year() == today.Year() && day.Month() == today.Month() && day.Day() == today.Day()
@@ -1074,7 +1077,7 @@ func renderMonthDayCell(
 
 		for _, ev := range sortedSingle[:limit] {
 			anchorKey := "month:" + dayKey + ":" + ev.rec.ID
-			renderCalendarEventChip(st, view, db, dateProp, ev, day, anchorKey, true, readOnlyDate, openMode, opts, pal, df, loc)
+			renderCalendarEventChip(st, view, db, dateProp, ev, day, anchorKey, true, readOnlyDate, openMode, opts, pal, df, loc, pen)
 		}
 
 		if overflow > 0 {
@@ -1093,12 +1096,12 @@ func renderMonthDayCell(
 					ui.Column().Key("cal-ov-box").Style(style.Width(252), style.Gap(5), style.Padding(8)).Children(func() {
 						ui.Text(dayKey).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(pal.Text))
 						calOvScroll := ui.ScrollView().Style(style.MaxHeight(240))
-						st.attachPenScroll(calOvScroll, nil)
+						popupPen := st.attachPenScroll(calOvScroll, nil)
 						calOvScroll.Children(func() {
 							ui.Column().Style(style.Gap(4)).Children(func() {
 								for _, ev := range allDayEvents {
 									ak := "ov:" + dayKey + ":" + ev.rec.ID
-									renderCalendarEventChip(st, view, db, dateProp, ev, day, ak, false, readOnlyDate, openMode, opts, pal, df, loc)
+									renderCalendarEventChip(st, view, db, dateProp, ev, day, ak, false, readOnlyDate, openMode, opts, pal, df, loc, popupPen)
 								}
 							})
 						})
@@ -1108,6 +1111,7 @@ func renderMonthDayCell(
 		}
 	})
 
+	pen.Forward(cell)
 	cell.OnPointer(func(ev ui.PointerEvent) {
 		if ev.Button == 0 && ev.Kind == ui.PointerPress && ev.Clicks == 2 && !readOnlyDate {
 			createRecordWithInitial(st, db, map[string]database.Value{
@@ -1131,6 +1135,7 @@ func renderSpanningEventBar(
 	pal Palette,
 	df dfCalChrome,
 	loc *time.Location,
+	pen *uistate.PenScroller,
 ) {
 	evCol := dayflowEventColors(pal.Dark, ev.color)
 	isSelected := func() bool { return st.CalendarDetailOpen.Get() && st.CalendarDetailRecordID == ev.rec.ID }
@@ -1218,7 +1223,8 @@ func renderSpanningEventBar(
 
 			body := ui.Row().Key("cspanB:"+anchorKey).Style(style.Grow(1), style.MinWidth(0), style.Height(h), style.Padding(0, 5), style.Gap(4), style.Align(style.Center))
 			if !readOnlyDate {
-				body.Drag(calEventDrag{
+				pen.Forward(body)
+				pen.Drag(body, calEventDrag{
 					recordID:    ev.rec.ID,
 					origStart:   ev.origVal.Start,
 					origEnd:     ev.origVal.End,
@@ -1254,7 +1260,7 @@ func renderSpanningEventBar(
 		})
 	})
 
-	onRecordClick(bar, func() {
+	onRecordClick(bar, pen, func() {
 		if isEditingTitle() {
 			return
 		}
@@ -1304,6 +1310,7 @@ func renderCalendarEventChip(
 	pal Palette,
 	df dfCalChrome,
 	loc *time.Location,
+	pen *uistate.PenScroller,
 ) {
 	rec := ev.rec
 	evCol := dayflowEventColors(pal.Dark, ev.color)
@@ -1330,7 +1337,7 @@ func renderCalendarEventChip(
 	chip.Style(style.When(func() bool { return chipHover.Get() && !isSelected() }, style.Background(evCol.bg.Mix(pal.Text, 0.06))))
 
 	if !readOnlyDate {
-		chip.Drag(calEventDrag{
+		pen.Drag(chip, calEventDrag{
 			recordID:    rec.ID,
 			origStart:   ev.origVal.Start,
 			origEnd:     ev.origVal.End,
@@ -1392,7 +1399,7 @@ func renderCalendarEventChip(
 		})
 	})
 
-	onRecordClick(chip, func() {
+	onRecordClick(chip, pen, func() {
 		if isEditingTitle() {
 			return
 		}
@@ -1460,7 +1467,7 @@ func renderCalendarUnscheduledDrawer(
 
 		todayKey := today.Format("2006-01-02")
 		unschedScroll := ui.ScrollView().Key("cal-unsched-scroll").TrackScroll(st.CalendarUnschedScroll).Style(style.Grow(1), style.MinHeight(0))
-		st.attachPenScroll(unschedScroll, st.CalendarUnschedScroll)
+		pen := st.attachPenScroll(unschedScroll, st.CalendarUnschedScroll)
 		unschedScroll.Children(func() {
 			ui.Column().Style(style.Padding(8, 10), style.Gap(6)).Children(func() {
 				for _, r := range unscheduled {
@@ -1469,7 +1476,7 @@ func renderCalendarUnscheduledDrawer(
 					hovered := hoverState(card)
 					card.Style(style.When(hovered, style.BorderWidth(1), style.BorderColor(pal.BorderStrong)))
 					if !readOnlyDate {
-						card.Drag(calEventDrag{recordID: rec.ID})
+						pen.Drag(card, calEventDrag{recordID: rec.ID})
 					}
 					attachRecordContextMenu(card, st, rec, opts)
 
@@ -1500,7 +1507,7 @@ func renderCalendarUnscheduledDrawer(
 							})
 						}
 					})
-					card.OnClick(func() {
+					pen.OnClick(card, func() {
 						if *schedClicked {
 							*schedClicked = false
 							return

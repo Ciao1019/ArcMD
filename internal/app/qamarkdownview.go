@@ -181,7 +181,7 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 				})
 				runePos++
 
-				chip.OnClick(func() {
+				s.pen.OnClick(chip, func() {
 					a.openCitation(spaceID, first)
 				})
 				continue
@@ -273,7 +273,13 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 				return spans
 			}
 			if run.url != "" && !run.pending && qaWebLink(run.url) {
-				ui.Link("", run.url).Key(i).Label(run.text).Tooltip(run.url).Children(func() { ui.Spans(styledSpans) })
+				// MyGo composes the run itself, not children of a Link.
+				// Keep the styled glyphs and the activation on the same run.
+				ui.Spans(styledSpans).Key(i).Role(ui.RoleLink).Label(run.text).Tooltip(run.url).OnClick(func() {
+					if s == nil || !s.pen.ConsumeSuppressedClick() {
+						c.OpenURL(run.url)
+					}
+				})
 			} else {
 				ui.Spans(styledSpans).Key(i)
 			}
@@ -484,8 +490,10 @@ func qaMarkdownCodeView(a *App, s *qaSession, b *qaBlock) {
 			}
 			codeScroll.Children(func() {
 				codeEl := ui.Spans(spans).Key("code").Style(style.Font("monospace"), style.FontSize(12.5), style.LineHeight(1.62), style.NoWrap(true), style.Padding(10, 14, 12, 14)).Selectable()
+				if s != nil {
+					codePen.NestIn(s.pen)
+				}
 				codePen.ForwardSelectable(codeEl)
-				s.forwardSelectable(codeEl)
 			})
 		})
 	})

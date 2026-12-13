@@ -28,6 +28,7 @@ const (
 )
 
 type penVelSample struct {
+	from   time.Time
 	at     time.Time
 	dx, dy float32
 }
@@ -52,8 +53,11 @@ func (t *PenVelocityTracker) Add(at time.Time, dx, dy float32) {
 	if at.IsZero() {
 		return
 	}
-	if !t.lastAt.IsZero() && at.Sub(t.lastAt) > PenFlingStaleMove {
+	from := t.lastAt
+	if from.IsZero() || at.Before(from) || at.Sub(from) > PenFlingStaleMove {
 		t.Reset()
+		// A delta following a pause has no reliable start inside the window.
+		from, dx, dy = at, 0, 0
 	}
 	t.lastAt = at
 	idx := (t.head + t.count) % len(t.samples)
@@ -62,14 +66,14 @@ func (t *PenVelocityTracker) Add(at time.Time, dx, dy float32) {
 	} else {
 		t.count++
 	}
-	t.samples[idx] = penVelSample{at: at, dx: dx, dy: dy}
+	t.samples[idx] = penVelSample{from: from, at: at, dx: dx, dy: dy}
 }
 
 func (t *PenVelocityTracker) Velocity(releaseAt time.Time) (vx, vy float32, ok bool) {
 	if t.count == 0 || t.lastAt.IsZero() {
 		return 0, 0, false
 	}
-	if !releaseAt.IsZero() && releaseAt.Sub(t.lastAt) > PenFlingStaleMove {
+	if !releaseAt.IsZero() && (releaseAt.Before(t.lastAt) || releaseAt.Sub(t.lastAt) > PenFlingStaleMove) {
 		return 0, 0, false
 	}
 	ref := releaseAt
@@ -85,8 +89,14 @@ func (t *PenVelocityTracker) Velocity(releaseAt time.Time) (vx, vy float32, ok b
 		if s.at.Before(cutoff) {
 			continue
 		}
+		// Only the part of the first interval inside the window contributes.
+		if s.from.Before(cutoff) {
+			f := float32(s.at.Sub(cutoff)) / float32(s.at.Sub(s.from))
+			s.dx, s.dy = s.dx*f, s.dy*f
+			s.from = cutoff
+		}
 		if earliest.IsZero() {
-			earliest = s.at
+			earliest = s.from
 		}
 		sumX += s.dx
 		sumY += s.dy
@@ -95,7 +105,7 @@ func (t *PenVelocityTracker) Velocity(releaseAt time.Time) (vx, vy float32, ok b
 	if used == 0 {
 		return 0, 0, false
 	}
-	span := t.lastAt.Sub(earliest)
+	span := ref.Sub(earliest)
 	if span < penVelMinSpan {
 		span = penVelMinSpan
 	}
@@ -146,10 +156,6 @@ type PenScrollOptions struct {
 	// OnScroll is never attached automatically so native list wheel handling is
 	// never overridden.
 	SkipScrollHook bool
-	// ClearSelectionOnPan moves focus to the scroll container (without a focus
-	// ring or tab stop) once a stylus drag starts/ends panning so forwarded
-	// Selectable texts do not retain an accidental selection highlight.
-	ClearSelectionOnPan bool
 }
 
 type penScrollPhase uint8
@@ -168,13 +174,13 @@ type penScrollList interface {
 // PenScroller adds touch-like stylus panning and inertial coasting to a
 // ui.ScrollView or ui.List without affecting mouse clicks/selection or touch.
 type PenScroller struct {
-	c              *ui.Context
-	el             ui.Element
-	state          *ui.ScrollState
-	list           penScrollList
-	opts           PenScrollOptions
-	loop           *ui.FrameLoop
-	clearSelection bool
+	c     *ui.Context
+	el    ui.Element
+	state *ui.ScrollState
+	list  penScrollList
+	opts  PenScrollOptions
+	loop  *ui.FrameLoop
+	cross *PenScroller
 
 	phase         penScrollPhase
 	downWin       ui.Point
@@ -251,9 +257,6 @@ func newPenScroller(state *ui.ScrollState, list penScrollList, opts PenScrollOpt
 
 func (ps *PenScroller) bindElement(el ui.Element) {
 	ps.el = el
-	if ps.opts.ClearSelectionOnPan {
-		ps.enableClearSelection()
-	}
 	if !ps.opts.SkipPointerHook {
 		el.OnPointer(func(ev ui.PointerEvent) {
 			ps.handlePointer(ev)
@@ -267,22 +270,14 @@ func (ps *PenScroller) bindElement(el ui.Element) {
 	}
 }
 
-func (ps *PenScroller) enableClearSelection() {
-	if ps == nil || ps.clearSelection {
-		return
+// NestIn lets the dominant direction choose one of two perpendicular
+// containers. MyGo captures the press on the child and does not bubble moves.
+func (ps *PenScroller) NestIn(outer *PenScroller) *PenScroller {
+	if ps != nil && outer != nil && ps.opts.Axis != outer.opts.Axis &&
+		ps.opts.Axis != PenScrollBoth && outer.opts.Axis != PenScrollBoth {
+		ps.cross = outer
 	}
-	ps.clearSelection = true
-	ps.el.Focusable().FocusRing(false).TabStop(false)
-}
-
-func (ps *PenScroller) clearForwardedSelection() {
-	if ps == nil || !ps.clearSelection || ps.c == nil {
-		return
-	}
-	el := ps.el
-	ps.c.Post(func() {
-		el.Focus()
-	})
+	return ps
 }
 
 // HandlePointer feeds a pointer event to this scroller and reports whether the
@@ -342,8 +337,24 @@ func (ps *PenScroller) ForwardSelectable(el ui.Element) ui.Element {
 	if ps == nil {
 		return el
 	}
-	ps.enableClearSelection()
-	return ps.Forward(el)
+	return el.OnPointer(func(ev ui.PointerEvent) {
+		ps.handlePointer(ev)
+		// Only release the selection owned by this press. A delayed Focus
+		// could steal focus from another field or reveal a distant container.
+		if ev.Kind == ui.PointerMove && (ps.Panning() || ps.cross.Panning()) && el.Focused() && el.Selecting() {
+			ps.el.Focus(ui.FocusOptions{PreventScroll: true})
+		}
+	})
+}
+
+// Drag keeps native drag and drop for presses that are not pen gestures.
+func (ps *PenScroller) Drag(el ui.Element, value any) {
+	el.DragFrom(func() any {
+		if ps.Active() {
+			return nil
+		}
+		return value
+	})
 }
 
 // OnClick attaches a click handler to el that is forwarded to ps and skipped
@@ -408,6 +419,7 @@ func (ps *PenScroller) Reset() {
 	ps.StopFling()
 	ps.phase = penScrollIdle
 	ps.stoppedFling = false
+	ps.suppressClick = false
 	ps.vel.Reset()
 	ps.hasLocal = false
 }
@@ -417,6 +429,39 @@ func (ps *PenScroller) enabled() bool {
 }
 
 func (ps *PenScroller) handlePointer(ev ui.PointerEvent) {
+	// MyGo dispatches a click synchronously after release, if still over
+	// the target. Do not suppress a future keyboard activation if it didn't.
+	if (ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel) && ps.suppressClick {
+		ps.c.Post(func() {
+			if !ps.Active() {
+				ps.suppressClick = false
+			}
+			if ps.cross != nil && !ps.cross.Active() {
+				ps.cross.suppressClick = false
+			}
+		})
+	}
+	other := ps.cross
+	if other == nil {
+		ps.handleAxis(ev)
+		return
+	}
+	if ev.Kind == ui.PointerMove && ps.Active() && other.Active() {
+		dx, dy := absF32(ev.Window.X-ps.downWin.X), absF32(ev.Window.Y-ps.downWin.Y)
+		if other.Panning() || !ps.Panning() && (dx > dy) == (other.opts.Axis == PenScrollX) {
+			other.handleAxis(ev)
+			ps.suppressClick = ps.suppressClick || other.Panning()
+		} else {
+			ps.handleAxis(ev)
+		}
+		return
+	}
+	other.handleAxis(ev)
+	ps.handleAxis(ev)
+	ps.suppressClick = ps.suppressClick || other.suppressClick
+}
+
+func (ps *PenScroller) handleAxis(ev ui.PointerEvent) {
 	if !ps.enabled() {
 		if ps.phase != penScrollIdle || ps.flingActive {
 			ps.Reset()
@@ -438,6 +483,7 @@ func (ps *PenScroller) handlePointer(ev ui.PointerEvent) {
 		ps.downWin = ev.Window
 		ps.lastWin = ev.Window
 		ps.vel.Reset()
+		ps.vel.Add(now, 0, 0)
 		ps.stoppedFling = braked
 		ps.hasLocal = false
 		if braked {
@@ -491,7 +537,6 @@ func (ps *PenScroller) handlePointer(ev ui.PointerEvent) {
 			}
 			ps.phase = penScrollPanning
 			ps.suppressClick = true
-			ps.clearForwardedSelection()
 			if ps.opts.OnPanStart != nil {
 				ps.opts.OnPanStart(stepDX, stepDY)
 			}
@@ -517,9 +562,6 @@ func (ps *PenScroller) handlePointer(ev ui.PointerEvent) {
 		ps.stoppedFling = false
 		ps.vel.Reset()
 		ps.hasLocal = false
-		if wasPanning {
-			ps.clearForwardedSelection()
-		}
 
 		if ev.Kind == ui.PointerCancel || ev.Button != 0 || !wasPanning || !hasVel {
 			return

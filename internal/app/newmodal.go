@@ -451,7 +451,7 @@ func (a *App) newModalView() {
 						m.index = max(0, min(m.index, len(items)-1))
 						// 2. Results list (padding 8px 10px, gap 3px, 42px rows, radius 11px, soft translucent active pill).
 						modalList := ui.ScrollView().Key("new-modal-list").Style(s.MaxHeight(min(float32(340), max(120, winH-topPad-140))), s.MinHeight(0), s.Padding(8, 10))
-						a.penScroll(modalList, nil)
+						pen := a.penScroll(modalList, nil)
 						modalList.Children(func() {
 							ui.Column().Style(s.Gap(3)).Children(func() {
 								for i, it := range items {
@@ -522,7 +522,7 @@ func (a *App) newModalView() {
 											ui.Text(item.visitHint).Style(s.FontSize(11.5), s.TextColor(pal.muted), s.NoWrap(true))
 										}
 									})
-									row.OnClick(func() {
+									pen.OnClick(row, func() {
 										execItem(item)
 										return
 									})

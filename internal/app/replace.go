@@ -18,6 +18,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -309,7 +310,7 @@ func (a *App) replaceView() {
 					total += hit.Count
 				}
 				hitsScroll := ui.ScrollView().Key("replace-hits").Style(style.Grow(1), style.MinHeight(0))
-				a.penScroll(hitsScroll, nil)
+				pen := a.penScroll(hitsScroll, nil)
 				hitsScroll.Children(func() {
 					ui.Column().Style(style.Gap(2)).Children(func() {
 						switch {
@@ -319,7 +320,7 @@ func (a *App) replaceView() {
 							ui.Text(i18n.T("没有找到「")+strings.TrimSpace(r.find)+"」。").Style(style.FontSize(13), style.TextColor(t.TextMuted), style.Padding(16, 4))
 						}
 						for _, hit := range hits {
-							a.replaceRow(hit)
+							a.replaceRow(hit, pen)
 						}
 					})
 				})
@@ -343,7 +344,7 @@ func (a *App) replaceView() {
 
 // replaceRow is a document holding the text: its name, where it is, the
 // count and the first match in its line; clicking opens it there.
-func (a *App) replaceRow(hit search.Hit) {
+func (a *App) replaceRow(hit search.Hit, pen *uistate.PenScroller) {
 	c := ui.Current()
 	t := c.Theme()
 	sp := a.state.Get(hit.Space)
@@ -366,7 +367,7 @@ func (a *App) replaceRow(hit search.Hit) {
 		})
 		ui.Textf(i18n.T("%d 处"), hit.Count).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
 	})
-	row.OnClick(func() {
+	pen.OnClick(row, func() {
 		a.replace.open = false
 		a.openAtText(hit.Space, hit.Path, a.replace.find)
 	})

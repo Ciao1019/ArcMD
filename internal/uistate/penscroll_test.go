@@ -9,6 +9,63 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestPenScrollSelectableFocusAndCopy(t *testing.T) {
+	enabled := true
+	var field, text ui.Element
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(300), style.Height(300)).Children(func() {
+			field = ui.Box().Focusable().Style(style.Height(36))
+			sv := ui.ScrollView().Style(style.Height(200))
+			pen := AttachPenScroll(sv, nil, PenScrollOptions{Enabled: func() bool { return enabled }})
+			sv.Children(func() {
+				text = pen.ForwardSelectable(ui.Text("Selectable answer").Selectable().Style(style.Height(80)))
+				ui.Box().Style(style.Height(500))
+			})
+		})
+	}, 320, 320)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	p := text.Bounds().Center()
+	p.X = 4
+	tt.UsePointer(ui.PointerPen, .5)
+	tt.Press(p, 0)
+	tt.MoveTo(ui.Point{X: p.X, Y: p.Y + 24})
+	field.Focus()
+	tt.Release(ui.Point{X: p.X, Y: p.Y + 24})
+	tt.Frame()
+	if !field.Focused() {
+		t.Fatal("pan release stole focus from a newly focused control")
+	}
+	for _, device := range []ui.PointerType{ui.PointerMouse, ui.PointerPen} {
+		enabled = device == ui.PointerMouse
+		tt.UsePointer(device, .5)
+		tt.SetClipboard("")
+		tt.Drag(p, ui.Point{X: p.X + 130, Y: p.Y})
+		tt.Key(ui.Cmd, ui.KeyC)
+		if !text.Focused() || tt.Clipboard() == "" {
+			t.Fatalf("selection or copy failed for %v", device)
+		}
+	}
+}
+
+func TestPenVelocityUsesElapsedTimeAndDropsStaleDeltas(t *testing.T) {
+	var v PenVelocityTracker
+	start := time.Unix(1, 0)
+	v.Add(start, 0, 0)
+	v.Add(start.Add(40*time.Millisecond), 0, 6)
+	if _, y, ok := v.Velocity(start.Add(40 * time.Millisecond)); !ok || y != 150 {
+		t.Fatalf("slow stroke should not start a fling, got %v", y)
+	}
+	v.Add(start.Add(100*time.Millisecond), 0, 0)
+	if _, y, ok := v.Velocity(start.Add(100 * time.Millisecond)); !ok || y != 37.5 {
+		t.Fatalf("expected only the last half of the initial move, got %v", y)
+	}
+	v.Add(start.Add(time.Second), 0, 90)
+	if _, y, _ := v.Velocity(start.Add(time.Second)); y != 0 {
+		t.Fatalf("stale move started a fling at %v", y)
+	}
+}
+
 func TestAttachPenScrollVerticalInertiaAndForwardSuppressesClick(t *testing.T) {
 	enabled := true
 	state := ui.NewScrollState()

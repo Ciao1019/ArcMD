@@ -311,7 +311,7 @@ func (b *Board) libraryDrawer(wb WhiteboardStyle, o BoardOptions) {
 		}
 
 		libScroll := ui.ScrollView().Key("board-lib-scroll").Style(style.MaxHeight(maxScrollH))
-		uistate.AttachPenScroll(libScroll, nil, uistate.PenScrollOptions{
+		pen := uistate.AttachPenScroll(libScroll, nil, uistate.PenScrollOptions{
 			Enabled: func() bool { return b.penScroll },
 		})
 		libScroll.Children(func() {
@@ -353,7 +353,7 @@ func (b *Board) libraryDrawer(wb WhiteboardStyle, o BoardOptions) {
 									})
 								})
 							})
-							card.OnClick(func() {
+							pen.OnClick(card, func() {
 								cx, cy := b.viewportCenterScene()
 								elems := whiteboard.InstantiateLibraryItem(item, cx, cy)
 								if len(elems) > 0 {

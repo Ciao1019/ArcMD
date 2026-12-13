@@ -6,6 +6,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -501,7 +502,7 @@ func renderCompactCardProp(
 
 // onRecordClick distinguishes opening record details from opening the document.
 // A keyboard activation follows the same path as a single click.
-func onRecordClick(el ui.Element, single, double func()) {
+func onRecordClick(el ui.Element, pen *uistate.PenScroller, single, double func()) {
 	wasDouble := false
 	el.OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind == ui.PointerPress && ev.Button == 0 {
@@ -513,7 +514,7 @@ func onRecordClick(el ui.Element, single, double func()) {
 			wasDouble = false
 		}
 	})
-	el.OnClick(func() {
+	pen.OnClick(el, func() {
 		if !wasDouble {
 			single()
 		}

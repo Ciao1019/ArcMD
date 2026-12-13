@@ -575,6 +575,11 @@ func TestPenScrollLongPressHighlightsWordOrCharAndDragsBothWays(t *testing.T) {
 	if got := e.SelectedText(); got != "Stable" {
 		t.Fatalf("long-press on ASCII word selected %q, want %q", got, "Stable")
 	}
+	tt.MoveTo(penPointFor(e, tt, wordIdx+1))
+	tt.Advance(40 * time.Millisecond)
+	if got := e.SelectedText(); got != "Stable" {
+		t.Fatalf("movement within the original word shrank it to %q", got)
+	}
 	tt.Release(wordPt)
 	tt.Frame()
 	if got := e.SelectedText(); got != "Stable" {
@@ -608,6 +613,26 @@ func TestPenScrollLongPressHighlightsWordOrCharAndDragsBothWays(t *testing.T) {
 	tt.Frame()
 	if got := e.SelectedText(); len([]rune(got)) < 3 {
 		t.Fatalf("dragging right after long-press did not extend selection: %q", got)
+	}
+}
+
+func TestPenScrollHoldOffTextAndOnRightHalfOfGlyph(t *testing.T) {
+	e, tt := newPenScrollTester(t, "中文 hello", true, nil)
+	tt.UsePointer(ui.PointerPen, .5)
+	p, next := penPointFor(e, tt, 0), penPointFor(e, tt, 1)
+	p.X = next.X - 4
+	tt.Press(p, 0)
+	tt.Advance(penLongPressDelay + time.Millisecond)
+	tt.Release(p)
+	if got := e.SelectedText(); got != "中" {
+		t.Fatalf("right half of first glyph selected %q", got)
+	}
+	p.X += 200
+	tt.Press(p, 0)
+	tt.Advance(penLongPressDelay + time.Millisecond)
+	tt.Release(p)
+	if got := e.SelectedText(); got != "" {
+		t.Fatalf("blank space selected %q", got)
 	}
 }
 

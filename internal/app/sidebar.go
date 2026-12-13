@@ -1300,12 +1300,7 @@ func (a *App) nodeRow(sp *space.Space, n *vault.Node, depth int, parent string, 
 	carried := a.carried != nil && *a.carried == dragged{sp.ID, n.Path}
 	treePen := a.session(sp.ID).treePen
 	if live && !renaming || carried {
-		row.DragFrom(func() any {
-			if treePen != nil && treePen.Active() {
-				return nil
-			}
-			return dragged{sp.ID, n.Path}
-		})
+		treePen.Drag(row, dragged{sp.ID, n.Path})
 		row.ObserveInput(func(ev ui.InputEvent) {
 			if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 				a.dragOffset = ui.Point{X: ev.X - inset, Y: ev.Y}

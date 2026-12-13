@@ -847,7 +847,7 @@ func (a *App) mdzPageRail(d *document, dt *ui.Theme) {
 		})
 		ui.Box().Style(style.Height(1), style.NoShrink(true), style.Background(dt.Border.Alpha(0.6)))
 		railScroll := ui.ScrollView().Key("mdz-rail-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(6))
-		a.penScroll(railScroll, nil)
+		railPen := a.penScroll(railScroll, nil)
 		railScroll.Children(func() {
 			lastDir := ""
 			for i, pagePath := range m.pages {
@@ -889,7 +889,7 @@ func (a *App) mdzPageRail(d *document, dt *ui.Theme) {
 					ui.Icon(iconFile).Style(style.FontSize(13), style.TextColor(iconColor))
 					ui.Text(path.Base(p)).Style(style.FontSize(12.5), style.FontWeight(style.Weight(weight)), style.TextColor(textColor), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 				})
-				row.OnClick(func() {
+				railPen.OnClick(row, func() {
 					m.openPage(p, true, "")
 				})
 			}

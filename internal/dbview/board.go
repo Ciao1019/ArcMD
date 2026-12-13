@@ -181,7 +181,7 @@ func renderBoardColumns(
 	pal Palette,
 ) {
 	scroller := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Align(style.Stretch)).Key("board-x").TrackScroll(st.BoardScrollX)
-	st.attachPenScrollGuard(scroller, st.BoardScrollX, func() bool { return !st.BoardDrag.grab.active }, uistate.PenScrollX)
+	xPen := st.attachPenScrollGuard(scroller, st.BoardScrollX, func() bool { return !st.BoardDrag.grab.active }, uistate.PenScrollX)
 
 	scroller.Children(func() {
 		ui.Row().Key("board-row").Style(style.Padding(12, 18, 18, 18), style.Gap(12), style.Align(style.Stretch), style.MinHeight(style.Percent(100))).Children(func() {
@@ -192,7 +192,7 @@ func renderBoardColumns(
 					renderCollapsedBoardColumn(st, &view, db, res, groupProp, g, len(filteredRows), bcfg.ColorColumn, opts, pal)
 					continue
 				}
-				renderExpandedBoardColumn(st, &view, db, res, groupProp, g, filteredRows, bcfg, colW, covH, cardProps, opts, pal)
+				renderExpandedBoardColumn(st, &view, db, res, groupProp, g, filteredRows, bcfg, colW, covH, cardProps, opts, pal, xPen)
 			}
 
 			if canAddBoardGroup(groupProp, view.Group, opts) {
@@ -280,6 +280,7 @@ func renderExpandedBoardColumn(
 	cardProps []database.Property,
 	opts Options,
 	pal Palette,
+	xPen *uistate.PenScroller,
 ) {
 	bg := columnFillColor(g.Color, bcfg.ColorColumn, pal)
 	colAccent := columnAccentColor(g.Color, pal)
@@ -439,7 +440,7 @@ func renderExpandedBoardColumn(
 
 		// Cards Scroll Body.
 		colScroll := ui.ScrollView().Key("bcol-sc:"+g.Key).Style(style.Grow(1), style.MinHeight(0))
-		st.attachPenScrollGuard(colScroll, nil, func() bool { return !st.BoardDrag.grab.active })
+		pen := st.attachPenScrollGuard(colScroll, nil, func() bool { return !st.BoardDrag.grab.active }).NestIn(xPen)
 		colScroll.Children(func() {
 			ui.Column().Key("bcards:"+g.Key).Style(style.Padding(2, 8, 10, 8), style.Gap(8)).Children(func() {
 				var ids []string
@@ -456,7 +457,7 @@ func renderExpandedBoardColumn(
 					if !opts.ReadOnly {
 						st.BoardDrag.slotBefore(colAccent, g.Key, "", index, ids)
 					}
-					renderBoardCard(st, view, db, res, rec, g.Key, "", index, bcfg, covH, cardProps, colAccent, opts, pal)
+					renderBoardCard(st, view, db, res, rec, g.Key, "", index, bcfg, covH, cardProps, colAccent, opts, pal, pen)
 					index++
 				}
 				if !opts.ReadOnly {
@@ -471,7 +472,7 @@ func renderExpandedBoardColumn(
 						ui.Icon(iconPlus).Style(style.FontSize(13), style.TextColor(colAccent.Alpha(0.8)))
 						ui.Text(i18n.T("新建")).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(colAccent.Alpha(0.85)), style.SingleLine(true))
 					})
-					footAdd.OnClick(func() {
+					pen.OnClick(footAdd, func() {
 						createBoardRecordInBucket(st, db, groupProp, grpCfg, g, nil, nil, database.RecordGroup{}, opts)
 					})
 				}
@@ -495,6 +496,7 @@ func renderBoardCard(
 	colAccent style.Color,
 	opts Options,
 	pal Palette,
+	pen *uistate.PenScroller,
 ) {
 	borderCol := pal.Border.Alpha(0.85)
 	cardBg := pal.Paper
@@ -506,7 +508,7 @@ func renderBoardCard(
 	card := ui.Column().Key("bcard:" + fromGroupKey + ":" + fromSubKey + ":" + rec.ID)
 
 	if !opts.ReadOnly {
-		card.Drag(boardCardDrag{
+		pen.Drag(card, boardCardDrag{
 			state:        st,
 			recordID:     rec.ID,
 			fromGroupKey: fromGroupKey,
@@ -590,7 +592,7 @@ func renderBoardCard(
 		renderBoardCardContent(st, db, rec, bcfg, covH, cardProps, opts, pal, childClicked)
 	})
 
-	card.OnClick(func() {
+	pen.OnClick(card, func() {
 		if *childClicked {
 			*childClicked = false
 			return
@@ -656,7 +658,7 @@ func renderBoardSwimlanes(
 	lanes := collectBoardSwimlanes(res.Groups, subCfg)
 
 	scrollerX := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Align(style.Stretch)).Key("board-swim-x").TrackScroll(st.BoardScrollX)
-	st.attachPenScrollGuard(scrollerX, st.BoardScrollX, func() bool { return !st.BoardDrag.grab.active }, uistate.PenScrollX)
+	xPen := st.attachPenScrollGuard(scrollerX, st.BoardScrollX, func() bool { return !st.BoardDrag.grab.active }, uistate.PenScrollX)
 
 	scrollerX.Children(func() {
 		ui.Column().Key("board-swim-root").Style(style.Padding(12, 18, 18, 18), style.Gap(8), style.Grow(1), style.MinHeight(0)).Children(func() {
@@ -703,7 +705,7 @@ func renderBoardSwimlanes(
 
 			// Vertically scrollable Swimlane Matrix.
 			swimY := ui.ScrollView().Key("board-swim-y").TrackScroll(st.BoardScrollY).Style(style.Grow(1), style.MinHeight(0))
-			st.attachPenScrollGuard(swimY, st.BoardScrollY, func() bool { return !st.BoardDrag.grab.active })
+			pen := st.attachPenScrollGuard(swimY, st.BoardScrollY, func() bool { return !st.BoardDrag.grab.active }).NestIn(xPen)
 			swimY.Children(func() {
 				ui.Column().Key("bswim-lanes").Style(style.Gap(10)).Children(func() {
 					for _, lane := range lanes {
@@ -829,7 +831,7 @@ func renderBoardSwimlanes(
 											if !opts.ReadOnly {
 												st.BoardDrag.slotBefore(colAccent, g.Key, ln.key, index, ids)
 											}
-											renderBoardCard(st, &view, db, res, rec, g.Key, ln.key, index, bcfg, covH, cardProps, colAccent, opts, pal)
+											renderBoardCard(st, &view, db, res, rec, g.Key, ln.key, index, bcfg, covH, cardProps, colAccent, opts, pal, pen)
 											index++
 										}
 										if !opts.ReadOnly {

@@ -346,8 +346,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 		}
 		list.TrackScroll(s.scroll)
 		qaPen := uistate.AttachPenScrollList(list, s.scroll, uistate.PenScrollOptions{
-			Enabled:             a.penScrollEnabled,
-			ClearSelectionOnPan: true,
+			Enabled: a.penScrollEnabled,
 			OnPanStep: func(_, dy float32) {
 				if dy < 0 {
 					list.HoldPlace()

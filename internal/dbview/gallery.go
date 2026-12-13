@@ -195,12 +195,7 @@ func renderGalleryCard(
 	cardDragging := false
 	cardSettling := st.Motion.isSettling(dragKindCard, rec.ID)
 	if !opts.ReadOnly && len(view.Sorts) == 0 {
-		card.DragFrom(func() any {
-			if st.galleryPen != nil && st.galleryPen.Active() {
-				return nil
-			}
-			return rowDrag{recordID: rec.ID}
-		})
+		st.galleryPen.Drag(card, rowDrag{recordID: rec.ID})
 		cardDragging = st.Motion.trackDrag(card, dragKindCard, rec.ID, rec.Title, "", pal.Accent, false)
 	}
 	if cardDragging {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -598,9 +599,16 @@ func fadeOn(on func() bool, idle, active float32) *ui.Animated {
 // onPointerDrag reports incremental window-space motion for one primary press.
 // Coordinates stay consistent when a resize moves the element under the cursor.
 func onPointerDrag(el ui.Element, update func(ui.PointerEventKind, float32, float32)) {
+	onPointerDragWithPen(el, nil, update)
+}
+
+func onPointerDragWithPen(el ui.Element, pen *uistate.PenScroller, update func(ui.PointerEventKind, float32, float32)) {
 	var last ui.Point
 	var active bool
 	el.OnPointer(func(e ui.PointerEvent) {
+		if pen.HandlePointer(e) {
+			return
+		}
 		if e.Kind == ui.PointerPress && e.Button == 0 {
 			active = true
 			last = e.Window

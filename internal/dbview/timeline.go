@@ -172,7 +172,7 @@ func timelineView(
 
 		// 2. Horizontally scrollable Timeline ruler + virtualized rows.
 		scrollerX := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Align(style.Stretch), style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Key("tl-x").TrackScroll(st.TimelineScrollX)
-		st.attachPenScrollGuard(scrollerX, st.TimelineScrollX, func() bool { return !st.TimelineDragActive }, uistate.PenScrollX)
+		xPen := st.attachPenScrollGuard(scrollerX, st.TimelineScrollX, func() bool { return !st.TimelineDragActive }, uistate.PenScrollX)
 
 		// Center near Today on initial entry or zoom change (queued on ScrollState for first layout).
 		centerKey := view.ID + ":" + spec.id
@@ -213,7 +213,7 @@ func timelineView(
 					}
 				}).Style(style.Grow(1), style.MinHeight(0)).MoveAnimation(dbSpringList)
 				st.TimelineRowScroll.Key("tl-rows").TrackScroll(st.TimelineRowScrollPosition)
-				attachPenScrollList(st, st.TimelineRowScroll, st.TimelineRowScrollPosition, func() bool { return !st.TimelineDragActive })
+				st.timelinePen = attachPenScrollList(st, st.TimelineRowScroll, st.TimelineRowScrollPosition, func() bool { return !st.TimelineDragActive }).NestIn(xPen)
 			})
 		})
 	})
@@ -676,6 +676,8 @@ func renderTimelineRecordRow(
 					wasMoved := false
 					if !readOnlyDate {
 						trackTimelineDrag(st, body, rec, tlDragMove, sDay, eDay, sVal, eVal, startProp, endProp, spec.dayW, loc, opts, &wasMoved)
+					} else {
+						st.timelinePen.Forward(body)
 					}
 					body.Children(func() {
 						if rec.Icon != "" {
@@ -694,7 +696,7 @@ func renderTimelineRecordRow(
 						})
 					})
 					body.OnClick(func() {
-						if !wasMoved && opts.OnOpenRecord != nil {
+						if !st.timelinePen.ConsumeSuppressedClick() && !wasMoved && opts.OnOpenRecord != nil {
 							opts.OnOpenRecord(rec, openMode)
 						}
 					})
@@ -749,7 +751,7 @@ func renderTimelineRecordRow(
 					}
 				}
 			})
-			fz.OnClick(func() {
+			st.timelinePen.OnClick(fz, func() {
 				if *titleClicked {
 					*titleClicked = false
 					return
@@ -801,7 +803,11 @@ func trackTimelineDrag(
 	loc *time.Location,
 	opts Options,
 	moved *bool) {
-	onPointerDrag(el, func(kind ui.PointerEventKind, dx, _ float32) {
+	var pen *uistate.PenScroller
+	if mode == tlDragMove {
+		pen = st.timelinePen
+	}
+	onPointerDragWithPen(el, pen, func(kind ui.PointerEventKind, dx, _ float32) {
 		if kind == ui.PointerPress && moved != nil {
 			*moved = false
 		}
