@@ -707,6 +707,25 @@ func TestQAScrollWheelInterruptedByCloseOrManual(t *testing.T) {
 	}
 }
 
+func TestQAScrollPressStopsGlideOverSelectableAnswer(t *testing.T) {
+	a, tt := qaApp(t, &scripted{})
+	s := qaScrollModeFixture(a, tt)
+	tt.SetPreferences(ui.Preferences{})
+	tt.Wheel(qaTextBounds(t, tt, "助手对话").Center(), 0, -120, false, 0)
+	if !s.wheel.active {
+		t.Fatal("missing pending wheel movement")
+	}
+	p := qaTextBounds(t, tt, "Earlier paragraph 102.").Center()
+	tt.PressButton(p, 0, 1)
+	defer tt.ReleaseButton(p, 0)
+	if s.wheel.active || s.wheel.cancel != nil {
+		t.Fatal("answer selection did not interrupt wheel movement")
+	}
+	hold := qaScrollModeAnchor(t, tt, s)
+	qaAdvance(tt, 400*time.Millisecond)
+	hold("holding down the pointer on an answer")
+}
+
 func TestQAScrollWheelUpTallRowsAndStreaming(t *testing.T) {
 	modes := []prefs.AssistantScrollMode{
 		prefs.AssistantScrollManual,

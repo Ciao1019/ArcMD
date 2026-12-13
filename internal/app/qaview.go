@@ -428,10 +428,10 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			// wakeModelAfter/modelChanged so gliding never triggers a global
 			// model broadcast or invalidates virtual row height measurements.
 			s.wheel.cancel = c.After(16*time.Millisecond, func() {
-				s.wheel.cancel = nil
 				if s.list != list {
 					return
 				}
+				s.wheel.cancel = nil
 				if !a.qa.open || c.Preferences().ReduceMotion {
 					s.cancelWheel()
 					return
@@ -439,6 +439,13 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 				s.stepWheel(c.Now(), manual, scheduleWheel)
 			})
 		}
+		// Stop coasting before a child starts selecting text or dragging.
+		// Observe the press without taking pointer capture from the child.
+		list.ObserveInput(func(ev ui.InputEvent) {
+			if ev.Kind == ui.InputPointerDown && s.list == list {
+				s.cancelWheel()
+			}
+		})
 		list.OnScroll(func(ev ui.ScrollEvent) bool {
 			dy := ev.DY
 			// At a code block's horizontal edge, ignore vertical drift from
