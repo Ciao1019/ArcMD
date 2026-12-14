@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
@@ -19,13 +20,17 @@ import (
 func phoneTest(t *testing.T, width, height float32) (*App, *ui.Tester) {
 	t.Helper()
 	dir := t.TempDir()
-	a, err := New(Config{ConfigDir: filepath.Join(dir, "config"), DocumentsDir: filepath.Join(dir, "spaces"), Phone: true})
+	cfg := Config{ConfigDir: filepath.Join(dir, "config"), DocumentsDir: filepath.Join(dir, "spaces"), Phone: true}
+	// New creates the localized starter files before the tester sets its locale.
+	store := prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")}
+	if err := store.Save(&prefs.Prefs{Language: "zh-Hans"}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { i18n.SetLanguage("zh-Hans"); a.closePlugins(); mobile.SetLook(mobile.Automatic) })
-	a.systemLanguage = "zh-Hans"
-	a.applyLanguage()
 	mobile.SetLook(mobile.Material)
 	tt := ui.NewTester(a.phoneView, width, height)
 	tt.SetLocale("zh-Hans")
