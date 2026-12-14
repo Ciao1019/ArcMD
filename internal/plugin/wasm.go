@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -83,8 +84,7 @@ func NewWASMHost(ctx context.Context, cfg HostConfig) (*WASMHost, error) {
 		defaultClient := &http.Client{Timeout: 60 * time.Second}
 		cfg.HTTPClient = func() *http.Client { return defaultClient }
 	}
-	rCfg := wazero.NewRuntimeConfig().WithMemoryLimitPages(wasmMemoryLimitPage).WithCloseOnContextDone(true)
-	rt := wazero.NewRuntimeWithConfig(ctx, rCfg)
+	rt := wazero.NewRuntimeWithConfig(ctx, newWASMRuntimeConfig(runtime.GOOS))
 	if _, err := wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
 		_ = rt.Close(ctx)
 		return nil, fmt.Errorf("plugin: wasm wasi init: %w", err)
@@ -103,6 +103,22 @@ func NewWASMHost(ctx context.Context, cfg HostConfig) (*WASMHost, error) {
 		return nil, fmt.Errorf("plugin: wasm host init: %w", err)
 	}
 	return h, nil
+}
+
+// newWASMRuntimeConfig returns the wazero runtime configuration for goos.
+// Notarized macOS builds reject wazero's dynamically generated executable pages
+// (CODESIGNING Invalid Page); using the interpreter preserves Hardened Runtime
+// protections.
+func newWASMRuntimeConfig(goos string) wazero.RuntimeConfig {
+	var rCfg wazero.RuntimeConfig
+	if goos == "darwin" {
+		rCfg = wazero.NewRuntimeConfigInterpreter()
+	} else {
+		rCfg = wazero.NewRuntimeConfig()
+	}
+	return rCfg.
+		WithMemoryLimitPages(wasmMemoryLimitPage).
+		WithCloseOnContextDone(true)
 }
 
 // Runtime implements Host.

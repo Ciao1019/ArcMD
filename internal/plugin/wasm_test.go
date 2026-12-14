@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -310,6 +312,13 @@ func TestWASMHostDispatchPermissionsAndNetwork(t *testing.T) {
 }
 
 func TestWASMHostRealModuleExecution(t *testing.T) {
+	assertRealModuleExecution(t)
+}
+
+// assertRealModuleExecution compiles and invokes a real WASI module through the
+// host and checks the install flow of its archive.
+func assertRealModuleExecution(t *testing.T) {
+	t.Helper()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	pluginDir := t.TempDir()
@@ -1207,4 +1216,70 @@ func buildStdinEchoWithEditsWASM() []byte {
 	sec(11, dsec.Bytes())
 
 	return mod.Bytes()
+}
+
+// hardenedChildEnv marks the copy of this test binary that
+// TestWASMHostUnderHardenedRuntime signs with the Hardened Runtime and runs.
+const hardenedChildEnv = "ARCMD_TEST_WASM_HARDENED_CHILD"
+
+// TestWASMHostUnderHardenedRuntime runs a real module in a copy of this test
+// binary signed with the Hardened Runtime enabled, matching notarized macOS
+// builds. Ordinary go test binaries run without the Hardened Runtime and would
+// not catch rejected executable code pages.
+func TestWASMHostUnderHardenedRuntime(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the Hardened Runtime is a macOS code-signing option")
+	}
+	if os.Getenv(hardenedChildEnv) == "1" {
+		assertRealModuleExecution(t)
+		return
+	}
+	codesign, err := exec.LookPath("codesign")
+	if err != nil {
+		t.Skip("codesign is not installed")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.Open(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	hardened := filepath.Join(t.TempDir(), "plugin-hardened.test")
+	dst, err := os.OpenFile(hardened, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		t.Fatal(err)
+	}
+	if err := dst.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(codesign, "--force", "--sign", "-", "--options", "runtime", hardened).CombinedOutput(); err != nil {
+		t.Fatalf("codesign: %v\n%s", err, out)
+	}
+	// The copy must really be under the Hardened Runtime, or a pass proves nothing.
+	out, err := exec.Command(codesign, "-dv", hardened).CombinedOutput()
+	if err != nil {
+		t.Fatalf("codesign -dv: %v\n%s", err, out)
+	}
+	hasRuntimeFlag := false
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if strings.HasPrefix(line, "CodeDirectory ") && strings.Contains(line, "runtime") {
+			hasRuntimeFlag = true
+			break
+		}
+	}
+	if !hasRuntimeFlag {
+		t.Fatalf("the copy is not flagged with Hardened Runtime:\n%s", out)
+	}
+	cmd := exec.Command(hardened, "-test.run=^TestWASMHostUnderHardenedRuntime$", "-test.v")
+	cmd.Env = append(os.Environ(), hardenedChildEnv+"=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("plugins did not run under the Hardened Runtime: %v\n%s", err, out)
+	}
 }
