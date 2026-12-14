@@ -580,6 +580,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		NoAutoPair:         a.prefs.NoAutoPair,
 		AutoSpace:          a.prefs.AutoSpace,
 		CopyPlainText:      a.prefs.CopyPlainText,
+		DecodePastedURLs:   a.prefs.DecodePastedURLs,
 		CodeNoWrap:         a.prefs.CodeNoWrap,
 		NoCodeAutoFormat:   a.prefs.NoCodeAutoFormat,
 		CodeMaxHeight:      a.prefs.CodeMaxHeight,
