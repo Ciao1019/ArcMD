@@ -619,6 +619,9 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			}
 		}
 
+		// Anchor horizontally so the menu can use the full window height
+		// even when the selection is near the vertical midpoint.
+		panel.Style(s.Overflow(s.Scroll))
 		mainPill := NewGlassMenuPanel(panel, contextMenuRadius)
 		styleGlassMenuPanel(panel, contextMenuWidth, pal, func(p *ui.Painter, r ui.Rect) { mainPill.Paint(p, r, pal.highlight) })
 		curPill := mainPill
@@ -1224,5 +1227,5 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			}
 			e.Focus()
 		})
-	})
+	}, ui.Placement{Side: ui.SideRight})
 }

@@ -1608,8 +1608,12 @@ func (a *App) ctlDocOrganize(raw []byte) (any, error) {
 			return nil, mvErr
 		}
 		if copied {
-			if origFull, rErr := resolveFile(sp, rel); rErr == nil {
-				_ = a.trashDocOrItem(sp, rel, origFull)
+			origFull, cleanupErr := resolveFile(sp, rel)
+			if cleanupErr == nil {
+				cleanupErr = a.trashDocOrItem(sp, rel, origFull)
+			}
+			if cleanupErr != nil {
+				return nil, fmt.Errorf("copied to %q but could not trash the original: %w", to, cleanupErr)
 			}
 		}
 		if sp.ID == dst.ID {
@@ -1764,11 +1768,16 @@ func (a *App) ctlDocDelete(raw []byte) (any, error) {
 		if sp == nil {
 			return nil, fmt.Errorf("original Space %q is no longer registered in ArcMD", chosen.SpaceName)
 		}
-		restoredRel, err := a.bin.Restore(*chosen, sp.Root)
+		restoredRel, err := a.restoreTrashItem(sp, *chosen)
+		if restoredRel != "" {
+			a.noteExternalWrite(sp, restoredRel)
+		}
 		if err != nil {
+			if restoredRel != "" {
+				return nil, fmt.Errorf("restored %q, retry restore to finish comments: %w", restoredRel, err)
+			}
 			return nil, err
 		}
-		a.noteExternalWrite(sp, restoredRel)
 		if a.library.open {
 			a.loadLibrary()
 		}

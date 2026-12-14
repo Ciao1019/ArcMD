@@ -35,6 +35,8 @@ const (
 )
 
 var (
+	ErrUnsupportedSchema   = errors.New("comments: unsupported schema version")
+	ErrReplayDeleted       = errors.New("comments: original idempotent result was deleted")
 	ErrCorruptSidecar      = errors.New("comments: corrupt sidecar file")
 	ErrRevisionConflict    = errors.New("comments: revision conflict")
 	ErrThreadNotFound      = errors.New("comments: thread not found")
@@ -49,6 +51,7 @@ var (
 // inside a single leaf block of a document.
 type CommentAnchor struct {
 	BlockID      string       `json:"blockId"`
+	Line         int          `json:"line,omitempty"` // 1-based leaf index in the saved snapshot
 	BlockExcerpt string       `json:"blockExcerpt,omitempty"`
 	Start        int          `json:"start"`
 	End          int          `json:"end"`
@@ -60,24 +63,27 @@ type CommentAnchor struct {
 
 // Reply represents one message inside a comment thread.
 type Reply struct {
-	ID        string    `json:"id"`
-	Author    string    `json:"author,omitempty"`
-	Body      string    `json:"body"`
-	Edited    bool      `json:"edited,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	Source       string    `json:"source,omitempty"` // "local" or "mcp", independent of the display name
+	ID           string    `json:"id"`
+	Author       string    `json:"author,omitempty"`
+	Body         string    `json:"body"`
+	Edited       bool      `json:"edited,omitempty"`
+	EditedSource string    `json:"editedSource,omitempty"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
 // Thread represents a single discussion anchored to a document span.
 type Thread struct {
-	ID         string        `json:"id"`
-	Status     ThreadStatus  `json:"status"`
-	Anchor     CommentAnchor `json:"anchor"`
-	Replies    []Reply       `json:"replies"`
-	CreatedAt  time.Time     `json:"createdAt"`
-	UpdatedAt  time.Time     `json:"updatedAt"`
-	ResolvedAt *time.Time    `json:"resolvedAt,omitempty"`
-	ResolvedBy string        `json:"resolvedBy,omitempty"`
+	ID             string        `json:"id"`
+	Status         ThreadStatus  `json:"status"`
+	Anchor         CommentAnchor `json:"anchor"`
+	Replies        []Reply       `json:"replies"`
+	CreatedAt      time.Time     `json:"createdAt"`
+	UpdatedAt      time.Time     `json:"updatedAt"`
+	ResolvedAt     *time.Time    `json:"resolvedAt,omitempty"`
+	ResolvedBy     string        `json:"resolvedBy,omitempty"`
+	ResolvedSource string        `json:"resolvedSource,omitempty"`
 
 	// Pending marks a draft thread created on an unsaved document revision;
 	// it is held in memory until the document save commits.
@@ -112,6 +118,7 @@ type Summary struct {
 	Quote           string       `json:"quote"`
 	ReplyCount      int          `json:"replyCount"`
 	Author          string       `json:"author,omitempty"`
+	Source          string       `json:"source,omitempty"`
 	LastBodyPreview string       `json:"lastBodyPreview"`
 	CreatedAt       time.Time    `json:"createdAt"`
 	UpdatedAt       time.Time    `json:"updatedAt"`

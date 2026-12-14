@@ -121,9 +121,11 @@ type document struct {
 	commentsDraftFocus         bool
 	commentsDraftSel           *editor.CommentSelection
 	commentsDraftText          string
+	commentsDraftTracker       *comments.Session
 	commentsEditingThreadID    string
 	commentsEditingReplyID     string
 	commentsEditingText        string
+	commentsEditingOriginal    comments.Reply
 	commentsEditingFocus       bool
 	commentsReplyBuf           map[string]*string
 	commentsExpandedResolved   map[string]bool
@@ -411,7 +413,7 @@ func (d *document) toolbarRichEditor() *editor.Editor {
 // hasLiveEdits covers committed edits, an IME composition, a save in flight,
 // and unresolved changes on disk. Keep this editor attached across navigation.
 func (d *document) hasLiveEdits() bool {
-	return d.conflict || d.missing || d.saving || d.sourceModeComposing() || d.ed != nil && d.ed.Composing() || d.dirty()
+	return d.conflict || d.missing || d.saving || d.sourceModeComposing() || d.ed != nil && d.ed.Composing() || d.hasUnsavedChanges()
 }
 
 func (d *document) sourceModeComposing() bool {
@@ -663,6 +665,12 @@ func (d *document) ensureBodyParagraph() {
 		d.ed.Doc.Blocks = append(d.ed.Doc.Blocks, model.NewBlock("paragraph", ""))
 		d.initLazyBaseline()
 	}
+}
+
+// Pending comments can outlive a successful body write. Keep the body
+// baseline clean while blocking destructive reloads and navigation.
+func (d *document) hasUnsavedChanges() bool {
+	return d.dirty() || d.comments != nil && d.comments.HasPending()
 }
 
 // dirty reports whether the document differs from what was saved. Text-only
@@ -1142,7 +1150,10 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 					}
 				}
 			}
-			d.syncCommentsOnSaveSnapshot(res.commentSnap)
+			if err := d.syncCommentsOnSaveSnapshot(res.commentSnap); err != nil {
+				d.failedVersion = res.version
+				return
+			}
 			d.justSaved = true
 			return
 		}
@@ -1216,7 +1227,10 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 			d.sourceSavedText = d.preview
 			d.sourceSavedKnown = true
 		}
-		d.syncCommentsOnSaveSnapshot(res.commentSnap)
+		if err := d.syncCommentsOnSaveSnapshot(res.commentSnap); err != nil {
+			d.failedVersion = res.version
+			return
+		}
 		d.justSaved = true
 	}
 }
@@ -1274,8 +1288,7 @@ func (d *document) write(force bool) error {
 	if dirty, known := d.pendingDirtyState(); known {
 		if !dirty && !force {
 			d.saveErr = nil
-			d.flushPendingCommentsIfClean()
-			return nil
+			return d.flushPendingCommentsIfClean()
 		}
 	} else {
 		prevBaseline := d.ensureBaseline()
@@ -1287,8 +1300,7 @@ func (d *document) write(force bool) error {
 		changed := digErr != nil || baseline != prevBaseline
 		if !changed && !force {
 			d.saveErr = nil
-			d.flushPendingCommentsIfClean()
-			return nil
+			return d.flushPendingCommentsIfClean()
 		}
 	}
 	if !force {
@@ -1356,7 +1368,9 @@ func (d *document) write(force bool) error {
 	d.rememberBaseline(committed)
 	if commentSnap != nil {
 		commentSnap.Digest = comments.DocumentDigest([]byte(text))
-		d.syncCommentsOnSaveSnapshot(commentSnap)
+		if err := d.syncCommentsOnSaveSnapshot(commentSnap); err != nil {
+			return err
+		}
 	}
 	d.justSaved = true
 	return nil
@@ -1365,8 +1379,7 @@ func (d *document) write(force bool) error {
 func (d *document) writeSource(force bool) error {
 	if !force && !d.sourceDirty() {
 		d.saveErr = nil
-		d.flushPendingCommentsIfClean()
-		return nil
+		return d.flushPendingCommentsIfClean()
 	}
 	if !force {
 		disk, err := readFile(d.space, d.rel)
@@ -1421,7 +1434,9 @@ func (d *document) writeSource(force bool) error {
 	d.conflict, d.missing, d.diskNow = false, false, ""
 	if commentSnap != nil {
 		commentSnap.Digest = comments.DocumentDigest([]byte(text))
-		d.syncCommentsOnSaveSnapshot(commentSnap)
+		if err := d.syncCommentsOnSaveSnapshot(commentSnap); err != nil {
+			return err
+		}
 	}
 	d.justSaved = true
 	return nil

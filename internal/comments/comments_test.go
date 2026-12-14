@@ -377,3 +377,82 @@ func TestRestoreTrashCheckpointAndRetryMerge(t *testing.T) {
 		t.Fatal("expected archive cleaned up after retry succeeded")
 	}
 }
+
+func TestUnknownSchemasRemainIntact(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, Dir, "trash")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const future = `{"schemaVersion":99,"relPath":"Note.md","threads":[{"id":"1"}],"futureData":true}`
+	p := SidecarPath(root, "Note.md")
+	if err := os.WriteFile(p, []byte(future), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Update(root, "Note.md", 0, func(*DocumentComments) error { t.Fatal("mutated unsupported schema"); return nil }); !errors.Is(err, ErrUnsupportedSchema) {
+		t.Fatalf("version error: %v", err)
+	}
+	if raw, err := os.ReadFile(p); err != nil || string(raw) != future {
+		t.Fatalf("sidecar changed: %s", raw)
+	}
+	for _, archive := range []string{future, `{"schemaVersion":99,"items":[]}`, `{"items":[` + future + `]}`} {
+		file := filepath.Join(dir, "backup.json")
+		if err := os.WriteFile(file, []byte(archive), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := RestoreTrash(root, "backup", "Note.md", "Restored.md"); !errors.Is(err, ErrUnsupportedSchema) {
+			t.Fatalf("restore error: %v", err)
+		}
+		if raw, err := os.ReadFile(file); err != nil || string(raw) != archive {
+			t.Fatal("archive changed before version check")
+		}
+	}
+}
+
+func TestCrossDeviceCommentTransferPreservesIDs(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	_, err := Update(src, "A.md", 0, func(dc *DocumentComments) error {
+		dc.Threads = []Thread{{ID: "thread", Replies: []Reply{{ID: "reply"}}}}
+		RecordIdempotencyTyped(dc, "request", "create", "fingerprint", "thread")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := TransferDoc(src, "A.md", dst, "B.md", true)
+	if !created || err != nil {
+		t.Fatal(created, err)
+	}
+	for root, rel := range map[string]string{src: "A.md", dst: "B.md"} {
+		dc, err := Load(root, rel)
+		if err != nil || len(dc.Threads) != 1 || dc.Threads[0].ID != "thread" || dc.Threads[0].Replies[0].ID != "reply" || dc.IdempotencyRecords["request"].ResultID != "thread" {
+			t.Fatalf("transfer lost IDs: %+v, %v", dc, err)
+		}
+	}
+}
+
+func TestSplitAndJoinKeepAnchorOnMovedText(t *testing.T) {
+	doc := document.New()
+	doc.Blocks = []*document.Block{document.NewBlock("paragraph", "One target"), document.NewBlock("paragraph", "target")}
+	eng := document.NewEngine(doc)
+	sess := NewSession("Note.md", nil)
+	defer eng.SubscribeTx(sess.ApplyTx)()
+	anchor, err := BuildAnchor(eng.Doc.Blocks[0], 4, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.CreateDraft(anchor, "me", "note", false, time.Now())
+	eng.Anchor, eng.Caret = 4, 4
+	eng.Enter(false)
+	if got := sess.Threads[0].Anchor; got.Status != AnchorAttached || got.BlockID != eng.Doc.Blocks[1].ID || got.Start != 0 {
+		t.Fatalf("split bound to unrelated duplicate: %+v", got)
+	}
+	// Ordinary paragraphs join by deleting the newline at the caret.
+	eng.Replace(eng.Caret-1, eng.Caret, "")
+	if len(eng.Doc.Blocks) != 2 || eng.Doc.Blocks[0].Text() != "One target" {
+		t.Fatal("join failed")
+	}
+	if got := sess.Threads[0].Anchor; got.Status != AnchorAttached || got.BlockID != eng.Doc.Blocks[0].ID || got.Start != 4 {
+		t.Fatalf("lost joined text: %+v", got)
+	}
+}

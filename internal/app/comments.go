@@ -1,8 +1,8 @@
 package app
 
 import (
+	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -26,6 +26,31 @@ func (d *document) supportsComments() bool {
 		!d.isWhiteboard() && !d.isDatabase() && !d.isPDF() && !d.isBook() && !d.isMDZ()
 }
 
+// Markdown imports generate new in-memory IDs. Scope persistent block IDs to
+// the exact saved bytes and leaf number, then verify the quote on rebind.
+func markdownCommentBlockID(digest string, line int) string {
+	return fmt.Sprintf("md:%s:%d", digest, line)
+}
+
+func (d *document) bindCommentIDs(dc *comments.DocumentComments) {
+	if d.isArcmd() || len(dc.Threads) == 0 || d.dirty() {
+		return
+	}
+	leaves := d.ed.Committed().Leaves()
+	digest := comments.DocumentDigest([]byte(d.diskText))
+	for i := range dc.Threads {
+		a := &dc.Threads[i].Anchor
+		if a.Line > 0 && a.Line <= len(leaves) && a.BlockID == markdownCommentBlockID(digest, a.Line) {
+			a.BlockID = leaves[a.Line-1].Block.ID
+		}
+	}
+}
+
+func (d *document) mergeComments(dc *comments.DocumentComments) {
+	d.bindCommentIDs(dc)
+	d.comments.MergeFromDisk(dc, d.ed.Committed(), d.dirty())
+}
+
 func (a *App) initDocComments(d *document) {
 	if !d.supportsComments() {
 		return
@@ -36,6 +61,7 @@ func (a *App) initDocComments(d *document) {
 		d.comments = comments.NewSession(d.rel, nil)
 	} else {
 		d.commentsErr = nil
+		d.bindCommentIDs(loaded)
 		d.comments = comments.NewSession(d.rel, loaded)
 		d.comments.RebindFromDisk(d.ed.Doc)
 	}
@@ -44,7 +70,21 @@ func (a *App) initDocComments(d *document) {
 	d.commentsExpandedResolved = make(map[string]bool)
 	d.commentsUnsub = d.ed.Engine.SubscribeTx(func(ev model.TxEvent) {
 		if d.comments != nil {
+			if len(d.comments.Threads) == 0 && d.commentsDraftTracker == nil {
+				return
+			}
 			d.comments.ApplyTx(ev)
+			if tracker := d.commentsDraftTracker; tracker != nil {
+				tracker.ApplyTx(ev)
+				d.comments.BumpOverlay()
+				anchor := tracker.Threads[0].Anchor
+				sel := d.commentsDraftSel
+				if anchor.Status == comments.AnchorAttached && anchor.Quote == sel.Quote {
+					sel.BlockID, sel.Start, sel.End = anchor.BlockID, anchor.Start, anchor.End
+				} else {
+					sel.BlockID = ""
+				}
+			}
 			a.modelChanged()
 		}
 	})
@@ -73,23 +113,31 @@ func (d *document) replyBufFor(threadID string) *string {
 }
 
 func (d *document) captureCommentsSaveSnapshot(savedDoc *model.Document, digest string) *comments.SaveSnapshot {
-	if d == nil || d.comments == nil || !d.supportsComments() {
+	if d == nil || d.comments == nil || !d.supportsComments() || len(d.comments.Threads) == 0 && !d.comments.HasPending() {
 		return nil
 	}
 	snap := d.comments.CaptureSaveSnapshot(savedDoc, digest)
 	return &snap
 }
 
-func (d *document) syncCommentsOnSaveSnapshot(snap *comments.SaveSnapshot) {
+func (d *document) syncCommentsOnSaveSnapshot(snap *comments.SaveSnapshot) error {
 	if d == nil || d.comments == nil || snap == nil || !d.supportsComments() {
-		return
+		return nil
 	}
 	if !d.comments.HasPending() && d.comments.BaseDocumentDigest == snap.Digest && len(snap.PendingCopies) == 0 {
-		return
+		return nil
 	}
 	if len(d.comments.Threads) == 0 && len(d.comments.DeletedIDs) == 0 && !d.comments.HasPending() && len(snap.PendingCopies) == 0 && len(snap.SavedAnchors) == 0 {
 		d.comments.BaseDocumentDigest = snap.Digest
-		return
+		return nil
+	}
+	if !d.isArcmd() {
+		for id, anchor := range snap.SavedAnchors {
+			if anchor.Status == comments.AnchorAttached && anchor.Line > 0 {
+				anchor.BlockID = markdownCommentBlockID(snap.Digest, anchor.Line)
+				snap.SavedAnchors[id] = anchor
+			}
+		}
 	}
 	livePending := d.comments.LiveThreadsForSave(*snap)
 	updated, err := comments.UpdateWithOptions(d.space.Root, d.rel, comments.UpdateOptions{}, func(dc *comments.DocumentComments) (bool, error) {
@@ -116,30 +164,24 @@ func (d *document) syncCommentsOnSaveSnapshot(snap *comments.SaveSnapshot) {
 		return true, nil
 	})
 	if err != nil {
-		d.comments.Dirty = true
-		d.commentsErr = err
-		return
+		d.comments.SaveFailed = true
+		d.commentsErr, d.saveErr, d.failedVersion = err, err, d.version
+		return err
 	}
 	d.comments.AcknowledgeSave(*snap, updated.CommentsRevision)
-	d.comments.MergeFromDisk(updated, d.ed.Doc, d.dirty())
-	d.commentsErr = nil
+	d.mergeComments(updated)
+	d.commentsErr, d.saveErr = nil, nil
+	return nil
 }
 
-func (d *document) flushPendingCommentsIfClean() {
+func (d *document) flushPendingCommentsIfClean() error {
 	if d == nil || d.comments == nil || !d.supportsComments() || !d.comments.HasPending() {
-		return
+		return nil
 	}
 	if d.dirty() {
-		return
+		return nil
 	}
-	digest := ""
-	if d.diskText != "" {
-		digest = comments.DocumentDigest([]byte(d.diskText))
-	} else if full, err := resolveFile(d.space, d.rel); err == nil {
-		if raw, readErr := os.ReadFile(full); readErr == nil {
-			digest = comments.DocumentDigest(raw)
-		}
-	}
+	digest := comments.DocumentDigest([]byte(d.diskText))
 	var doc *model.Document
 	if d.source {
 		doc = editor.ImportMarkdown(d.sourceEffectiveText())
@@ -147,7 +189,7 @@ func (d *document) flushPendingCommentsIfClean() {
 		doc = d.ed.Committed()
 	}
 	snap := d.captureCommentsSaveSnapshot(doc, digest)
-	d.syncCommentsOnSaveSnapshot(snap)
+	return d.syncCommentsOnSaveSnapshot(snap)
 }
 
 func (a *App) reloadDocCommentsFromDisk(d *document) {
@@ -161,10 +203,11 @@ func (a *App) reloadDocCommentsFromDisk(d *document) {
 		return
 	}
 	if d.comments == nil {
+		d.bindCommentIDs(loaded)
 		d.comments = comments.NewSession(d.rel, loaded)
 		d.comments.RebindFromDisk(d.ed.Doc)
 	} else {
-		d.comments.MergeFromDisk(loaded, d.ed.Doc, d.dirty())
+		d.mergeComments(loaded)
 	}
 	d.commentsErr = nil
 	a.modelChanged()
@@ -208,15 +251,35 @@ func (a *App) visibleCommentSpans(d *document) []editor.CommentSpan {
 	return out
 }
 
+func (a *App) canStartComment(d *document) bool {
+	return d.supportsComments() && d.comments != nil && !d.source && !a.inWindow(d) &&
+		a.dbPeek.doc != d && !a.cfg.Phone && !errors.Is(d.commentsErr, comments.ErrUnsupportedSchema)
+}
+
 func (a *App) startCommentDraft(d *document, sel editor.CommentSelection) {
-	if d == nil || !d.supportsComments() || d.source {
+	if !a.canStartComment(d) {
 		return
 	}
-	cp := sel
+	leaf, ok := d.ed.Engine.LeafByID(sel.BlockID)
+	if !ok || d.ed.Composing() {
+		return
+	}
+	anchor, err := comments.BuildAnchor(leaf.Block, sel.Start, sel.End)
+	if err != nil || sel.Quote != "" && sel.Quote != anchor.Quote {
+		a.notify(i18n.T("原选区已失效，请重新划词评论。"))
+		return
+	}
+	sel.Quote = anchor.Quote
+	// Track the unsubmitted selection through the same transactions as a
+	// thread without including it in counts, disk saves or MCP results.
+	d.commentsDraftTracker = comments.NewSession(d.rel, &comments.DocumentComments{Threads: []comments.Thread{{ID: "draft", Anchor: anchor}}})
+	if a.focus || a.qa.open {
+		d.commentsOpen = false
+	}
 	d.commentsComposing = true
 	d.commentsDraftFocus = true
-	d.commentsDraftSel = &cp
-	d.commentsDraftText = ""
+	d.commentsDraftSel = &sel
+	d.comments.BumpOverlay()
 	d.commentsActiveID = ""
 	d.commentsEditingThreadID = ""
 	d.commentsEditingReplyID = ""
@@ -239,7 +302,7 @@ func (a *App) cancelCommentDraft(d *document) {
 	wasPopover := d.commentsPopoverOpen && d.commentsComposing
 	d.commentsComposing = false
 	d.commentsDraftFocus = false
-	d.commentsDraftSel = nil
+	d.commentsDraftSel, d.commentsDraftTracker = nil, nil
 	d.commentsDraftText = ""
 	if wasPopover {
 		d.commentsPopoverOpen = false
@@ -262,15 +325,16 @@ func (a *App) submitCommentDraft(d *document) {
 	}
 	sel := *d.commentsDraftSel
 	leaf, ok := d.ed.Engine.LeafByID(sel.BlockID)
-	if !ok {
-		a.notify(i18n.T("原选区已失效，请重新划词评论。"))
-		a.cancelCommentDraft(d)
-		return
+	var anchor comments.CommentAnchor
+	if ok && !d.ed.Composing() {
+		anchor, _ = comments.BuildAnchor(leaf.Block, sel.Start, sel.End)
 	}
-	anchor, err := comments.BuildAnchor(leaf.Block, sel.Start, sel.End)
-	if err != nil {
-		a.notify(i18n.T("无法为当前选区创建评论。"))
-		a.cancelCommentDraft(d)
+	if anchor.Quote == "" || anchor.Quote != sel.Quote {
+		// Preserve the typed text for the next selection.
+		d.commentsComposing, d.commentsDraftFocus, d.commentsPopoverOpen = false, false, false
+		d.commentsDraftSel, d.commentsDraftTracker = nil, nil
+		a.notify(i18n.T("原选区已失效，请重新划词评论。"))
+		a.modelChanged()
 		return
 	}
 	now := time.Now().UTC()
@@ -279,7 +343,7 @@ func (a *App) submitCommentDraft(d *document) {
 	d.commentsActiveID = th.ID
 	d.commentsComposing = false
 	d.commentsDraftFocus = false
-	d.commentsDraftSel = nil
+	d.commentsDraftSel, d.commentsDraftTracker = nil, nil
 	d.commentsDraftText = ""
 	if d.commentsPopoverOpen {
 		d.commentsPopoverThreadID = th.ID
@@ -290,38 +354,8 @@ func (a *App) submitCommentDraft(d *document) {
 	}
 
 	if !dirty {
-		digest := d.comments.BaseDocumentDigest
-		if digest == "" {
-			if full, rerr := resolveFile(d.space, d.rel); rerr == nil {
-				if raw, readErr := os.ReadFile(full); readErr == nil {
-					digest = comments.DocumentDigest(raw)
-				}
-			}
-		}
-		persisted := th.Clone()
-		persisted.Pending = false
-		updated, uerr := comments.UpdateWithOptions(d.space.Root, d.rel, comments.UpdateOptions{}, func(dc *comments.DocumentComments) (bool, error) {
-			if digest != "" {
-				dc.BaseDocumentDigest = digest
-			}
-			dc.Threads = append(dc.Threads, persisted)
-			return true, nil
-		})
-		if uerr != nil {
-			d.comments.Dirty = true
-			d.commentsErr = uerr
-			a.notify(i18n.T("保存评论失败：%v"), uerr)
-		} else {
-			for i := range d.comments.Threads {
-				if d.comments.Threads[i].ID == th.ID {
-					d.comments.Threads[i].Pending = false
-					break
-				}
-			}
-			d.comments.Dirty = d.comments.HasPending()
-			d.comments.SetSavedAnchor(th.ID, anchor)
-			d.comments.MergeFromDisk(updated, d.ed.Doc, d.dirty())
-			d.commentsErr = nil
+		if err := d.flushPendingCommentsIfClean(); err != nil {
+			a.notify(i18n.T("保存评论失败：%v"), err)
 		}
 	}
 	a.modelChanged()
@@ -344,6 +378,7 @@ func (a *App) replyComment(d *document, threadID string) {
 		reply := comments.Reply{
 			ID:        comments.NewID(),
 			Author:    "me",
+			Source:    "local",
 			Body:      body,
 			CreatedAt: now,
 			UpdatedAt: now,
@@ -371,7 +406,7 @@ func (a *App) replyComment(d *document, threadID string) {
 			a.notify(i18n.T("保存评论失败：%v"), err)
 		} else {
 			*buf = ""
-			d.comments.MergeFromDisk(updated, d.ed.Doc, d.dirty())
+			d.mergeComments(updated)
 			d.commentsErr = nil
 		}
 		a.modelChanged()
@@ -385,6 +420,15 @@ func (a *App) startEditComment(d *document, threadID, replyID, body string) {
 	}
 	d.commentsEditingThreadID = threadID
 	d.commentsEditingReplyID = replyID
+	d.commentsEditingOriginal = comments.Reply{Body: body}
+	if th, ok := a.findThread(d, threadID); ok {
+		for _, reply := range th.Replies {
+			if reply.ID == replyID {
+				d.commentsEditingOriginal.UpdatedAt = reply.UpdatedAt
+				break
+			}
+		}
+	}
 	d.commentsEditingText = body
 	d.commentsEditingFocus = true
 	a.modelChanged()
@@ -421,6 +465,7 @@ func (a *App) saveEditComment(d *document) {
 				if d.comments.Threads[i].Replies[rIdx].ID == replyID {
 					d.comments.Threads[i].Replies[rIdx].Body = body
 					d.comments.Threads[i].Replies[rIdx].Edited = true
+					d.comments.Threads[i].Replies[rIdx].EditedSource = "local"
 					d.comments.Threads[i].Replies[rIdx].UpdatedAt = now
 					d.comments.Threads[i].UpdatedAt = now
 					break
@@ -436,8 +481,13 @@ func (a *App) saveEditComment(d *document) {
 				}
 				for rIdx := range dc.Threads[j].Replies {
 					if dc.Threads[j].Replies[rIdx].ID == replyID {
+						original, current := d.commentsEditingOriginal, dc.Threads[j].Replies[rIdx]
+						if current.Body != original.Body || !current.UpdatedAt.Equal(original.UpdatedAt) {
+							return false, comments.ErrRevisionConflict
+						}
 						dc.Threads[j].Replies[rIdx].Body = body
 						dc.Threads[j].Replies[rIdx].Edited = true
+						dc.Threads[j].Replies[rIdx].EditedSource = "local"
 						dc.Threads[j].Replies[rIdx].UpdatedAt = now
 						dc.Threads[j].UpdatedAt = now
 						return true, nil
@@ -453,7 +503,7 @@ func (a *App) saveEditComment(d *document) {
 			a.modelChanged()
 			return
 		}
-		d.comments.MergeFromDisk(updated, d.ed.Doc, d.dirty())
+		d.mergeComments(updated)
 		d.commentsErr = nil
 		a.cancelEditComment(d)
 		return
@@ -477,6 +527,7 @@ func (a *App) toggleResolveComment(d *document, threadID string) {
 				ts := now
 				th.ResolvedAt = &ts
 				th.ResolvedBy = "me"
+				th.ResolvedSource = "local"
 				if d.commentsFilter != "resolved" && d.commentsActiveID == threadID {
 					d.commentsActiveID = ""
 				}
@@ -484,6 +535,7 @@ func (a *App) toggleResolveComment(d *document, threadID string) {
 				th.Status = comments.StatusOpen
 				th.ResolvedAt = nil
 				th.ResolvedBy = ""
+				th.ResolvedSource = ""
 				delete(d.commentsExpandedResolved, threadID)
 			}
 			th.UpdatedAt = now
@@ -505,10 +557,12 @@ func (a *App) toggleResolveComment(d *document, threadID string) {
 					ts := now
 					dc.Threads[j].ResolvedAt = &ts
 					dc.Threads[j].ResolvedBy = "me"
+					dc.Threads[j].ResolvedSource = "local"
 				} else {
 					dc.Threads[j].Status = comments.StatusOpen
 					dc.Threads[j].ResolvedAt = nil
 					dc.Threads[j].ResolvedBy = ""
+					dc.Threads[j].ResolvedSource = ""
 				}
 				dc.Threads[j].UpdatedAt = now
 				return true, nil
@@ -529,7 +583,7 @@ func (a *App) toggleResolveComment(d *document, threadID string) {
 				d.commentsPopoverOpen = false
 				d.commentsPopoverThreadID = ""
 			}
-			d.comments.MergeFromDisk(updated, d.ed.Doc, d.dirty())
+			d.mergeComments(updated)
 			d.commentsErr = nil
 		}
 		a.modelChanged()
@@ -586,7 +640,7 @@ func (a *App) deleteCommentReply(d *document, threadID, replyID string) {
 			d.commentsErr = err
 			a.notify(i18n.T("保存评论失败：%v"), err)
 		} else {
-			d.comments.MergeFromDisk(updated, d.ed.Doc, d.dirty())
+			d.mergeComments(updated)
 			d.commentsErr = nil
 		}
 		a.modelChanged()
@@ -643,7 +697,7 @@ func (a *App) deleteCommentThread(d *document, threadID string) {
 		} else {
 			d.comments.ClearDeleted(threadID)
 			cleanup()
-			d.comments.MergeFromDisk(updated, d.ed.Doc, d.dirty())
+			d.mergeComments(updated)
 			d.commentsErr = nil
 		}
 		a.modelChanged()
@@ -681,7 +735,7 @@ func (a *App) openCommentPopoverForThread(d *document, threadID string, anchor u
 		return
 	}
 	d.commentsComposing = false
-	d.commentsDraftSel = nil
+	d.commentsDraftSel, d.commentsDraftTracker = nil, nil
 	d.commentsDraftText = ""
 	d.commentsActiveID = threadID
 	if d.commentsOpen {
@@ -704,7 +758,7 @@ func (a *App) openCommentPopoverForBlock(d *document, blockID string, anchor ui.
 		return
 	}
 	d.commentsComposing = false
-	d.commentsDraftSel = nil
+	d.commentsDraftSel, d.commentsDraftTracker = nil, nil
 	d.commentsDraftText = ""
 	d.commentsActiveID = threads[0].ID
 	if d.commentsOpen {
@@ -728,7 +782,7 @@ func (a *App) closeCommentPopover(d *document) {
 	if d.commentsComposing {
 		d.commentsComposing = false
 		d.commentsDraftFocus = false
-		d.commentsDraftSel = nil
+		d.commentsDraftSel, d.commentsDraftTracker = nil, nil
 		d.commentsDraftText = ""
 	}
 	d.commentsEditingThreadID = ""
@@ -881,7 +935,14 @@ func formatCommentTime(t, now time.Time) string {
 	return t.Local().Format("01-02")
 }
 
-func commentAuthorDisplay(author string) string {
+func commentAuthorDisplay(reply comments.Reply) string {
+	author := strings.TrimSpace(reply.Author)
+	if reply.Source == "mcp" {
+		if author == "" || author == "agent" {
+			return "Agent"
+		}
+		return "Agent · " + author
+	}
 	switch strings.TrimSpace(author) {
 	case "", "me":
 		return i18n.T("我")
@@ -1187,11 +1248,19 @@ func (a *App) commentThreadView(d *document, threadID string, inPopover bool, pa
 					ui.Column().Key("comment-reply:" + reply.ID).Style(s.Gap(0)).Children(func() {
 						// Author header row.
 						ui.Row().Style(s.Gap(7), s.Align(s.Center), s.MinHeight(22)).Children(func() {
-							commentAvatar(reply.Author, pal)
-							ui.Text(commentAuthorDisplay(reply.Author)).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(pal.text), s.NoWrap(true))
+							if reply.Source == "mcp" {
+								commentAvatar("agent", pal)
+							} else {
+								commentAvatar(reply.Author, pal)
+							}
+							ui.Text(commentAuthorDisplay(reply)).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(pal.text), s.NoWrap(true))
 							ui.Text(formatCommentTime(reply.CreatedAt, c.Now())).Style(s.FontSize(11), s.TextColor(pal.muted), s.NoWrap(true))
 							if reply.Edited {
-								ui.Text(i18n.T("(已编辑)")).Style(s.FontSize(10.5), s.TextColor(pal.muted), s.NoWrap(true))
+								label := i18n.T("(已编辑)")
+								if reply.EditedSource == "mcp" {
+									label = i18n.T("(由 Agent 编辑)")
+								}
+								ui.Text(label).Style(s.FontSize(10.5), s.TextColor(pal.muted), s.NoWrap(true))
 							}
 							if isFirst && isResolved {
 								ui.Box().Style(s.Padding(1, 6), s.Radius(4), s.Background(pal.resolvedBadge)).Children(func() {
@@ -1348,22 +1417,28 @@ func (a *App) commentFloatingPopover(d *document) {
 	c := ui.Current()
 	pal := commentColors(a.paperDark, a.look)
 	winW, winH := c.Size().Get().Width, c.Size().Get().Height
-	pw := min(commentsPopoverWidth, max(240, winW-24))
+	pw := min(commentsPopoverWidth, max(0, winW-24))
 
 	anchor := d.commentsPopoverAnchor
 	if anchor.W <= 0 && anchor.H <= 0 {
 		anchor = ui.Rect{X: winW/2 - pw/2, Y: winH / 3, W: 40, H: 20}
 	}
 	px := max(12, min(winW-pw-12, anchor.X))
-	estH := float32(190)
-	if !d.commentsComposing {
-		estH = 260
+	// Prefer below the selection. On short windows use the larger side,
+	// keeping the footer fixed and scrolling only the discussion.
+	below := max(12, anchor.Y+anchor.H+8)
+	above := max(12, winH-anchor.Y+8)
+	desired := commentsPopoverMaxH
+	if d.commentsComposing {
+		desired = 140
 	}
-	py := anchor.Y + anchor.H + 8
-	if py+estH > winH-16 && anchor.Y-estH-8 >= 16 {
-		py = anchor.Y - estH - 8
+	top := below <= above || winH-below-12 >= desired
+	offset := above
+	if top {
+		offset = below
 	}
-	py = max(12, min(winH-120, py))
+	offset = max(12, min(offset, winH-12-150))
+	maxHeight := max(0, min(commentsPopoverMaxH, winH-offset-12))
 
 	ui.Overlay(func() {
 		ui.Shortcut(0, ui.KeyEscape, func() {
@@ -1373,7 +1448,7 @@ func (a *App) commentFloatingPopover(d *document) {
 			a.closeCommentPopover(d)
 		}).Children(func() {
 			pop := ui.Column().Key("comment-floating-popover").Style(
-				s.Position(s.Absolute), s.Left(px), s.Top(py), s.Width(pw), s.MaxHeight(commentsPopoverMaxH),
+				s.Position(s.Absolute), s.Left(px), s.Width(pw), s.MaxHeight(maxHeight),
 				s.Radius(14), s.Background(pal.popoverBg),
 				s.BorderWidth(1), s.BorderColor(pal.popoverBorder),
 				s.Shadow(s.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: -4, Color: pal.popoverShadow}),
@@ -1381,6 +1456,11 @@ func (a *App) commentFloatingPopover(d *document) {
 				ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Opacity: true, Pose: true}),
 				s.Enter(s.Opacity(0.88), s.Scale(0.97), s.Y(4)),
 			).KeepFocus()
+			if top {
+				pop.Style(s.Top(offset))
+			} else {
+				pop.Style(s.Bottom(offset))
+			}
 			pop.Children(func() {
 				if d.commentsComposing {
 					a.commentDraftCard(d, pal, true)
@@ -1402,7 +1482,7 @@ func (a *App) commentFloatingPopover(d *document) {
 					})
 					return
 				}
-				ui.ScrollView().Key("comment-popover-scroll").Style(s.MaxHeight(commentsPopoverMaxH-38), s.MinHeight(0)).Children(func() {
+				ui.ScrollView().Key("comment-popover-scroll").Style(s.MaxHeight(max(0, maxHeight-38)), s.MinHeight(0)).Children(func() {
 					ui.Column().Children(func() {
 						for idx, id := range threadIDs {
 							if idx > 0 {
@@ -1415,7 +1495,7 @@ func (a *App) commentFloatingPopover(d *document) {
 				openCnt, resolvedCnt := a.commentCounts(d)
 				total := openCnt + resolvedCnt
 				ui.Row().Style(
-					s.Height(34), s.Padding(0, 12), s.Align(s.Center),
+					s.Height(34), s.NoShrink(true), s.Padding(0, 12), s.Align(s.Center),
 					s.BorderWidth(1, 0, 0, 0), s.BorderColor(pal.line),
 				).Children(func() {
 					ui.Textf(i18n.T("文档共 %d 条批注"), total).Style(s.FontSize(11), s.TextColor(pal.muted), s.Grow(1))
@@ -1425,9 +1505,7 @@ func (a *App) commentFloatingPopover(d *document) {
 							d.commentsPopoverOpen = false
 							d.commentsPopoverThreadID = ""
 							d.commentsPopoverBlockID = ""
-							d.commentsOpen = true
-							a.qa.open = false
-							a.modelChanged()
+							a.toggleCommentsPanel()
 						})
 					allBtn.Children(func() {
 						ui.Text(i18n.T("在侧栏查看全部")).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(pal.accent))
@@ -1537,11 +1615,16 @@ func (a *App) commentsPanel(d *document, targetW, shown func() float32) {
 
 				ui.ScrollView().Key("comments-scroll").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 					ui.Column().Style(s.Padding(10, 10, 14, 10), s.Gap(10)).Children(func() {
-						ui.Show(func() bool {
+						ui.DynamicOn(func() *editor.CommentSelection {
 							a.watchModel()
-							return d.commentsComposing && !d.commentsPopoverOpen
-						}, func() {
-							a.commentDraftCard(d, pal, false)
+							if d.commentsComposing && !d.commentsPopoverOpen {
+								return d.commentsDraftSel
+							}
+							return nil
+						}, func(sel *editor.CommentSelection) {
+							if sel != nil {
+								a.commentDraftCard(d, pal, false)
+							}
 						})
 
 						ui.Show(func() bool {

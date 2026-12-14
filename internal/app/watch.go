@@ -265,6 +265,15 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 		if e.Op == mygo.FileRename && e.OldPath != "" && !strings.HasPrefix(path.Base(e.OldPath), ".") {
 			a.moved(sp, e.OldPath, e.Path)
 		}
+		if e.Op == mygo.FileRemove && !sp.IsExternal() && vault.IsDocument(e.Path) && a.residentDocument(sp.ID, e.Path) == nil {
+			if full, err := vault.Resolve(sp.Root, e.Path); err == nil {
+				if _, err := os.Lstat(full); errors.Is(err, os.ErrNotExist) {
+					if err := comments.ArchiveMissing(sp.Root, e.Path); err != nil {
+						a.notify("清理「%s」的评论存储失败：%v", path.Base(e.Path), err)
+					}
+				}
+			}
+		}
 		if e.Op == mygo.FileRemove && attachmentFolder(sp) != "" && within(sp.AttachmentsDir, e.Path) {
 			if folder, ok := folderPath(sp.Root, sp.AttachmentsDir); ok {
 				if _, err := os.Stat(folder); errors.Is(err, os.ErrNotExist) {
@@ -352,7 +361,7 @@ func (a *App) checkDisk() {
 		if !errors.Is(err, os.ErrNotExist) && !(d.space.IsExternal() && vault.Files(d.space.ExternalFiles).Missing(d.rel)) {
 			return
 		}
-		if d.loadErr != nil || !d.dirty() {
+		if d.loadErr != nil || !d.hasUnsavedChanges() {
 			a.closeMissing()
 			return
 		}
@@ -364,7 +373,7 @@ func (a *App) checkDisk() {
 		d.conflict = false
 		return
 	}
-	if d.loadErr != nil || !d.dirty() {
+	if d.loadErr != nil || !d.hasUnsavedChanges() {
 		a.replaceDoc(text)
 		return
 	}
@@ -410,6 +419,13 @@ func (a *App) replaceDoc(text string) {
 // closeMissing closes the open document whose file is gone.
 func (a *App) closeMissing() {
 	d := a.doc
+	if d.supportsComments() {
+		if err := comments.ArchiveMissing(d.space.Root, d.rel); err != nil {
+			d.missing = true
+			a.notify("清理「%s」的评论存储失败：%v", d.title(), err)
+			return
+		}
+	}
 	a.replaceReferences(d, nil)
 	a.forgetCopied(d.space.ID, d.rel)
 	a.state.Forget(d.space.ID, d.rel)

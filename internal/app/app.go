@@ -478,6 +478,7 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	a.state = st
+	a.configureCommentTrash()
 	a.migrateLegacySpaces()
 	if p := a.searchCachePath(); p != "" {
 		if ix, err := search.LoadCache(p); err == nil {
@@ -1406,7 +1407,7 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 		}
 	}
 	if resident := a.residentDocument(sp.ID, rel); resident != nil {
-		if !resident.dirty() && resident.diskText != text {
+		if !resident.hasUnsavedChanges() && resident.diskText != text {
 			replacement := a.openDoc(sp, rel, text, resident.source)
 			if resident.isPDF() && replacement.isPDF() {
 				zoom, fit := resident.pdf.ViewState()
@@ -1741,7 +1742,7 @@ func isUntitled(name string) bool {
 // by hand keeps its name. A title taken by another file is numbered.
 func (a *App) followTitle() {
 	d := a.doc
-	if d == nil || d.isWhiteboard() || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() || d.space.IsExternal() || d.loadErr != nil || d.conflict || d.missing || !vault.IsDocument(d.rel) || d.dirty() {
+	if d == nil || d.isWhiteboard() || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() || d.space.IsExternal() || d.loadErr != nil || d.conflict || d.missing || !vault.IsDocument(d.rel) || d.hasUnsavedChanges() {
 		return
 	}
 	if d.sourceModeComposing() {
@@ -2180,7 +2181,7 @@ func (a *App) restoreSpaceSession(sp *space.Space) {
 	// would discard its only reference if a watcher hasn't seen a deletion yet.
 	if d := session.doc; d != nil && d.hasLiveEdits() {
 		a.doc, session.doc = d, nil
-		if !d.saving && d.dirty() {
+		if !d.saving && d.hasUnsavedChanges() {
 			a.checkDisk()
 		}
 		if d.space == sp {

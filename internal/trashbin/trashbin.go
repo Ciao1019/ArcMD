@@ -32,7 +32,13 @@ const (
 )
 
 // Bin is the folder holding the copies, one folder each.
-type Bin struct{ Dir string }
+type Bin struct {
+	Dir string
+	// A host may keep companion files outside the bin. Clean them up
+	// before forgetting an item and sweep unpaired backups on list.
+	BeforeForget func(Item) error
+	AfterList    func(time.Time, []Item) error
+}
 
 // Item is something deleted.
 type Item struct {
@@ -204,13 +210,11 @@ func copyAll(src, dst string) error {
 // is older than Keep.
 func (b Bin) List(now time.Time) ([]Item, error) {
 	entries, err := os.ReadDir(b.Dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	var out []Item
+	var cleanupErr error
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -224,14 +228,21 @@ func (b Bin) List(now time.Time) ([]Item, error) {
 			continue
 		}
 		it.ID = e.Name()
-		if now.Sub(it.Deleted) > Keep {
-			os.RemoveAll(filepath.Join(b.Dir, e.Name()))
-			continue
+		// An unfinished restore is still needed for recovery.
+		if it.RestoredPath == "" && now.Sub(it.Deleted) > Keep {
+			if err := b.Forget(it); err == nil {
+				continue
+			} else {
+				cleanupErr = errors.Join(cleanupErr, err)
+			}
 		}
 		out = append(out, it)
 	}
 	slices.SortFunc(out, func(x, y Item) int { return y.Deleted.Compare(x.Deleted) })
-	return out, nil
+	if b.AfterList != nil {
+		cleanupErr = errors.Join(cleanupErr, b.AfterList(now, out))
+	}
+	return out, cleanupErr
 }
 
 func (b Bin) itemDir(it Item) (string, error) {
@@ -373,6 +384,11 @@ func (b Bin) Forget(it Item) error {
 	dir, err := b.itemDir(it)
 	if err != nil {
 		return err
+	}
+	if b.BeforeForget != nil {
+		if err := b.BeforeForget(it); err != nil {
+			return err
+		}
 	}
 	return os.RemoveAll(dir)
 }

@@ -192,7 +192,8 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	})
 	type commentPopKey struct {
 		open, composing bool
-		rel             string
+		doc             *document
+		size            ui.Size
 		threadID        string
 		blockID         string
 		editThreadID    string
@@ -204,13 +205,14 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	ui.DynamicOn(func() commentPopKey {
 		a.watchModel()
 		d := a.doc
-		if d == nil || !d.supportsComments() || !d.commentsPopoverOpen || d.commentsOpen || a.qa.open || a.library.open || a.focus {
+		if d == nil || !d.supportsComments() || !d.commentsPopoverOpen || d.commentsOpen {
 			return commentPopKey{}
 		}
 		return commentPopKey{
 			open:         true,
 			composing:    d.commentsComposing,
-			rel:          d.rel,
+			doc:          d,
+			size:         c.Size().Get(),
 			threadID:     d.commentsPopoverThreadID,
 			blockID:      d.commentsPopoverBlockID,
 			editThreadID: d.commentsEditingThreadID,
@@ -220,7 +222,7 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 			paperDark:    a.paperDark,
 		}
 	}, func(k commentPopKey) {
-		if k.open && a.doc != nil && a.doc.rel == k.rel {
+		if k.open && a.doc == k.doc {
 			a.commentFloatingPopover(a.doc)
 		}
 	})
@@ -1075,7 +1077,7 @@ func (a *App) address(reserveDrag bool) {
 			if d.saveErr != nil {
 				return errText(d.saveErr)
 			}
-			if d.dirty() {
+			if d.hasUnsavedChanges() {
 				return i18n.T("已修改")
 			}
 			return ""

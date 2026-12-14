@@ -36,7 +36,7 @@ type Session struct {
 	BaseDocumentDigest string
 	CommentsRevision   uint64
 	OverlayGen         uint64
-	Dirty              bool
+	SaveFailed         bool
 	Threads            []Thread
 	DeletedIDs         map[string]bool
 
@@ -105,6 +105,7 @@ func (s *Session) CreateDraft(anchor CommentAnchor, author, body string, docDirt
 		Replies: []Reply{{
 			ID:        NewID(),
 			Author:    author,
+			Source:    "local",
 			Body:      body,
 			CreatedAt: now,
 			UpdatedAt: now,
@@ -114,9 +115,7 @@ func (s *Session) CreateDraft(anchor CommentAnchor, author, body string, docDirt
 		Pending:   docDirty,
 	}
 	s.Threads = append(s.Threads, th)
-	if docDirty {
-		s.Dirty = true
-	} else {
+	if !docDirty {
 		s.savedAnchors[id] = anchor
 	}
 	s.OverlayGen++
@@ -181,26 +180,27 @@ func (s *Session) ApplyTx(ev document.TxEvent) {
 		}
 		s.OverlayGen++
 
-	case document.TxUndo:
+	case document.TxUndo, document.TxRedo:
 		s.previewBackup = nil
-		if pair, ok := s.history[ev.HistoryID]; ok {
-			covered := s.restoreAnchors(pair.before, nil)
-			s.shiftUncoveredThreads(ev, covered)
-			s.OverlayGen++
-			return
+		// Threads created after the original edit need both sides of the
+		// history entry too. An inverse diff alone cannot revive deleted text.
+		pair := s.history[ev.HistoryID]
+		target := pair.before
+		if ev.Kind == document.TxRedo {
+			target = pair.after
 		}
-		s.shiftUncoveredThreads(ev, nil)
-		s.OverlayGen++
-
-	case document.TxRedo:
-		s.previewBackup = nil
-		if pair, ok := s.history[ev.HistoryID]; ok {
-			covered := s.restoreAnchors(pair.after, nil)
+		current := s.captureAllAnchors()
+		covered := s.restoreAnchors(target, nil)
+		if len(covered) < len(s.Threads) {
 			s.shiftUncoveredThreads(ev, covered)
-			s.OverlayGen++
-			return
+			if ev.HistoryID != 0 {
+				next := s.captureAllAnchors()
+				if ev.Kind == document.TxUndo {
+					current, next = next, current
+				}
+				s.recordHistory(ev.HistoryID, historyPair{before: current, after: next})
+			}
 		}
-		s.shiftUncoveredThreads(ev, nil)
 		s.OverlayGen++
 
 	case document.TxReplaceDocument:
@@ -243,9 +243,13 @@ func (s *Session) applyStructuralTx(beforeDoc, afterDoc *document.Document, skip
 			beforeByID[lf.Block.ID] = lf.Block.Text()
 		}
 	}
+	unchanged := make(map[string]bool)
 	afterByID := make(map[string]string)
 	for _, lf := range afterDoc.Leaves() {
 		afterByID[lf.Block.ID] = lf.Block.Text()
+		if old, ok := beforeByID[lf.Block.ID]; ok && old == afterByID[lf.Block.ID] {
+			unchanged[lf.Block.ID] = true
+		}
 	}
 
 	for i := range s.Threads {
@@ -270,7 +274,7 @@ func (s *Session) applyStructuralTx(beforeDoc, afterDoc *document.Document, skip
 				}
 			}
 		}
-		rebound := RebindAnchor(afterDoc, a)
+		rebound := rebindAnchor(afterDoc, a, unchanged)
 		if rebound.Status == AnchorMissing {
 			rebound.Status = AnchorDeleted
 		}
@@ -318,7 +322,7 @@ func (s *Session) MergeFromDisk(loaded *DocumentComments, liveDoc *document.Docu
 		seen[diskTh.ID] = true
 		cp := diskTh.Clone()
 		s.savedAnchors[cp.ID] = cp.Anchor
-		if existing, ok := liveByID[cp.ID]; ok && docDirty {
+		if existing, ok := liveByID[cp.ID]; ok && (docDirty || s.previewBackup != nil || s.SaveFailed) {
 			// Keep the live in-memory anchor when the document has unsaved edits.
 			cp.Anchor = existing.Anchor
 		} else if liveDoc != nil {
@@ -346,8 +350,16 @@ func (s *Session) CaptureSaveSnapshot(savedDoc *document.Document, digest string
 		SavedAnchors: make(map[string]CommentAnchor, len(s.Threads)),
 		PromotedIDs:  make(map[string]bool),
 	}
+	// Autosave serializes the committed model, never the IME preview.
+	committed := make(map[string]CommentAnchor, len(s.previewBackup))
+	for _, entry := range s.previewBackup {
+		committed[entry.threadID] = entry.anchor
+	}
 	for _, th := range s.Threads {
-		anchor := th.Anchor
+		anchor, ok := committed[th.ID]
+		if !ok {
+			anchor = th.Anchor
+		}
 		if savedDoc != nil {
 			anchor = RebindAnchor(savedDoc, anchor)
 		}
@@ -409,22 +421,18 @@ func (s *Session) AcknowledgeSave(snap SaveSnapshot, newRev uint64) {
 	for id, a := range snap.SavedAnchors {
 		s.savedAnchors[id] = a
 	}
-	stillPending := false
 	for i := range s.Threads {
 		if snap.PromotedIDs[s.Threads[i].ID] {
 			s.Threads[i].Pending = false
 		}
-		if s.Threads[i].Pending {
-			stillPending = true
-		}
 	}
-	s.Dirty = stillPending
+	s.SaveFailed = false
 	s.OverlayGen++
 }
 
 // HasPending returns whether any thread is still waiting for document save.
 func (s *Session) HasPending() bool {
-	if s.Dirty {
+	if s.SaveFailed {
 		return true
 	}
 	for _, th := range s.Threads {
@@ -460,7 +468,7 @@ func (s *Session) DiscardPending() {
 		kept = append(kept, th)
 	}
 	s.Threads = slices.Clip(kept)
-	s.Dirty = false
+	s.SaveFailed = false
 	s.OverlayGen++
 }
 

@@ -196,7 +196,7 @@ func (a *App) liveDocsForSpace(sp *space.Space) []database.LiveDoc {
 		if !vault.IsMarkdown(res.rel) {
 			continue
 		}
-		if !res.dirty() && !(a.dbPeek.open && a.dbPeek.doc == res) && res != a.doc {
+		if !res.hasUnsavedChanges() && !(a.dbPeek.open && a.dbPeek.doc == res) && res != a.doc {
 			continue
 		}
 		out = append(out, database.LiveDoc{
@@ -388,7 +388,7 @@ func (a *App) flushDatabaseEditsToDocs(sp *space.Space, dbDoc *document, store *
 		}
 		if res := a.residentDocument(sp.ID, rel); res != nil && res.loadErr == nil && !res.isDatabase() && !res.isWhiteboard() && !res.isPDF() && res.ed != nil {
 			if !res.ed.ReadOnly {
-				wasDirty := res.dirty()
+				wasDirty := res.hasUnsavedChanges()
 				var fm *database.FrontmatterDoc
 				if strings.TrimSpace(res.ed.Doc.Frontmatter) != "" {
 					fm, _, _, _ = database.SplitFrontmatter("---\n" + res.ed.Doc.Frontmatter + "\n---\n")
@@ -985,7 +985,7 @@ func (a *App) detachPeekDoc() {
 	if prev == nil {
 		return
 	}
-	if a.autosaveEnabled() && prev.dirty() && prev.loadErr == nil {
+	if a.autosaveEnabled() && prev.hasUnsavedChanges() && prev.loadErr == nil {
 		_ = prev.save()
 	}
 	for _, r := range a.residentDocuments() {

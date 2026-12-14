@@ -219,6 +219,9 @@ func (a *App) toggleFocus() {
 	a.home.closeOverlays()
 	if !a.focus {
 		a.qa.focusInput = false
+		if a.doc != nil {
+			a.doc.commentsOpen = false
+		}
 		a.clearLibraryState()
 		a.focus = true
 	} else {
@@ -469,6 +472,7 @@ func (a *App) documentEditor(d *document, width float32, focus bool) {
 		commentPopBlock          string
 		commentPopOpen           bool
 		commentComposing         bool
+		canComment               bool
 		dark, readOnly, resizing bool
 	}
 	ui.Watch(func() editorConfig {
@@ -489,6 +493,7 @@ func (a *App) documentEditor(d *document, width float32, focus bool) {
 			commentPopBlock:  d.commentsPopoverBlockID,
 			commentPopOpen:   d.commentsPopoverOpen,
 			commentComposing: d.commentsComposing,
+			canComment:       a.canStartComment(d),
 			dark:             ui.Current().Theme().Dark,
 			readOnly:         d.ed.ReadOnly,
 			resizing:         a.dockSliding || a.qa.resizing || a.splitResizing || a.sidebarResize.dragging,
@@ -558,7 +563,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		}
 	}
 
-	return editor.Options{
+	opts := editor.Options{
 		OnDocumentChange:   func() { a.onEditorDocumentChange(d) },
 		BookmarkGeneration: a.bookmarkGen,
 		FontSize:           a.prefs.ReadingSize(),
@@ -737,13 +742,20 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 			})
 		},
 		OnCommentHover: func(threadID string) {
-			run(func() {
-				if d.commentsHoverID != threadID {
-					d.commentsHoverID = threadID
-					a.modelChanged()
-				}
-			})
+			if d.commentsHoverID != threadID {
+				d.commentsHoverID = threadID
+				a.modelChanged()
+			}
 		},
 		Reserved: a.reservedKeys(),
 	}
+	// Only main-window document panes host the comment composer.
+	if !a.canStartComment(d) {
+		opts.Comments = nil
+		opts.OnCommentSelection = nil
+		opts.OnCommentClick = nil
+		opts.OnCommentBlockClick = nil
+		opts.OnCommentHover = nil
+	}
+	return opts
 }

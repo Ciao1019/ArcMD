@@ -54,6 +54,9 @@ func loadFromPath(sidecarPath, normRel string) (*DocumentComments, error) {
 		writeCorruptBackupOnce(sidecarPath, raw)
 		return nil, fmt.Errorf("%w: %v", ErrCorruptSidecar, err)
 	}
+	if err := validateSchema(dc.SchemaVersion); err != nil {
+		return nil, err
+	}
 	if dc.SchemaVersion == 0 {
 		dc.SchemaVersion = SchemaVersion
 	}
@@ -61,6 +64,13 @@ func loadFromPath(sidecarPath, normRel string) (*DocumentComments, error) {
 		dc.RelPath = normRel
 	}
 	return &dc, nil
+}
+
+func validateSchema(version int) error {
+	if version != 0 && version != SchemaVersion {
+		return fmt.Errorf("%w: %d", ErrUnsupportedSchema, version)
+	}
+	return nil
 }
 
 func writeCorruptBackupOnce(sidecarPath string, raw []byte) {
@@ -234,15 +244,23 @@ func RecordIdempotencyTyped(dc *DocumentComments, key, op, fingerprint, resultID
 // If the source sidecar does not exist (e.g. repeated rename notifications),
 // it returns nil without touching any already-migrated destination sidecar.
 func RenameDoc(srcSpaceRoot, oldRel, dstSpaceRoot, newRel string) error {
+	_, err := TransferDoc(srcSpaceRoot, oldRel, dstSpaceRoot, newRel, false)
+	return err
+}
+
+// TransferDoc publishes one moved sidecar without changing thread, reply or
+// request IDs. Cross-device moves keep the original until the body is trashed.
+// The result reports whether a destination was created for rollback.
+func TransferDoc(srcSpaceRoot, oldRel, dstSpaceRoot, newRel string, keepSource bool) (bool, error) {
 	oldNorm := NormalizeRelPath(oldRel)
 	newNorm := NormalizeRelPath(newRel)
 	srcPath := SidecarPath(srcSpaceRoot, oldNorm)
 	dstPath := SidecarPath(dstSpaceRoot, newNorm)
 	if srcPath == dstPath {
-		return nil
+		return false, nil
 	}
 	if _, err := os.Stat(srcPath); os.IsNotExist(err) {
-		return nil
+		return false, nil
 	}
 
 	firstLock, secondLock := srcPath+".lock", dstPath+".lock"
@@ -251,38 +269,45 @@ func RenameDoc(srcSpaceRoot, oldRel, dstSpaceRoot, newRel string) error {
 	}
 	u1, err := acquireFileLock(firstLock)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer u1()
 	u2, err := acquireFileLock(secondLock)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer u2()
 
 	if _, err := os.Stat(srcPath); os.IsNotExist(err) {
-		return nil
+		return false, nil
 	}
 	dc, err := loadFromPath(srcPath, oldNorm)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if _, statErr := os.Lstat(dstPath); statErr == nil {
+		return false, fmt.Errorf("comments: destination %s already has a sidecar: %w", newNorm, os.ErrExist)
+	} else if !os.IsNotExist(statErr) {
+		return false, statErr
 	}
 	dc.RelPath = newNorm
 	dc.CommentsRevision++
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
-		return err
+		return false, err
 	}
 	encoded, err := json.MarshalIndent(dc, "", "  ")
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := fsutil.WriteFileAtomic(dstPath, append(encoded, '\n'), 0o644); err != nil {
-		return err
+		return false, err
 	}
-	if err := os.Remove(srcPath); err != nil && !os.IsNotExist(err) {
-		return err
+	if !keepSource {
+		if err := os.Remove(srcPath); err != nil && !os.IsNotExist(err) {
+			return false, errors.Join(err, os.Remove(dstPath))
+		}
 	}
-	return nil
+	return true, nil
 }
 
 // MoveDir migrates all sidecars whose RelPath falls under oldDir to newDir.
@@ -457,7 +482,7 @@ func BackupTrash(spaceRoot, relPath, archiveID string) error {
 		if loadErr != nil {
 			return loadErr
 		}
-		if len(dc.Threads) > 0 {
+		if len(dc.Threads) > 0 || len(dc.IdempotencyKeys) > 0 {
 			items = append(items, *dc)
 		}
 	}
@@ -473,7 +498,7 @@ func BackupTrash(spaceRoot, relPath, archiveID string) error {
 				continue
 			}
 			rel := NormalizeRelPath(dc.RelPath)
-			if strings.HasPrefix(rel, norm+"/") && len(dc.Threads) > 0 {
+			if strings.HasPrefix(rel, norm+"/") && (len(dc.Threads) > 0 || len(dc.IdempotencyKeys) > 0) {
 				items = append(items, *dc)
 			}
 		}
@@ -493,12 +518,89 @@ func BackupTrash(spaceRoot, relPath, archiveID string) error {
 	return fsutil.WriteFileAtomic(archivePath, append(encoded, '\n'), 0o644)
 }
 
-// DiscardTrashBackup removes a trash archive backup (e.g. when trash deletion failed).
-func DiscardTrashBackup(spaceRoot, archiveID string) {
-	if archiveID == "" {
-		return
+// ArchiveMissing detaches a confirmed external deletion from its reusable
+// path. Keep the original bytes, even for an unsupported schema.
+func ArchiveMissing(spaceRoot, rel string) error {
+	p := SidecarPath(spaceRoot, rel)
+	if _, err := os.Lstat(p); os.IsNotExist(err) {
+		return nil
 	}
-	_ = os.Remove(filepath.Join(spaceRoot, Dir, "trash", archiveID+".json"))
+	unlock, err := acquireFileLock(p + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	raw, err := os.ReadFile(p)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(spaceRoot, Dir, "trash")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	dst := filepath.Join(dir, NewID()+".json")
+	if err := fsutil.WriteFileAtomic(dst, raw, 0o600); err != nil {
+		return err
+	}
+	if err := os.Remove(p); err != nil {
+		return errors.Join(err, os.Remove(dst))
+	}
+	return nil
+}
+
+// DiscardTrashBackup removes a companion archive along with its bin entry.
+func DiscardTrashBackup(spaceRoot, archiveID string) error {
+	if archiveID == "" {
+		return nil
+	}
+	if !filepath.IsLocal(archiveID) || filepath.Base(archiveID) != archiveID {
+		return os.ErrInvalid
+	}
+	err := os.Remove(filepath.Join(spaceRoot, Dir, "trash", archiveID+".json"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
+// PruneTrash applies the same retention to archives without a body backup
+// (e.g. externally removed or oversized documents). Never expire a retry.
+func PruneTrash(spaceRoot string, cutoff time.Time, kept map[string]bool) error {
+	dir := filepath.Join(spaceRoot, Dir, "trash")
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs error
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), ".json")
+		if !ok || kept[id] || !entry.Type().IsRegular() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			errs = errors.Join(errs, err)
+			continue
+		}
+		var header struct {
+			TargetRel string `json:"targetRel"`
+		}
+		if json.Unmarshal(raw, &header) != nil || header.TargetRel != "" {
+			continue
+		}
+		errs = errors.Join(errs, DiscardTrashBackup(spaceRoot, id))
+	}
+	return errs
 }
 
 // RestoreTrash restores archived sidecar(s) from archiveID, remapping paths
@@ -515,13 +617,17 @@ func RestoreTrash(spaceRoot, archiveID, origRel, targetRel string) error {
 		return err
 	}
 	var probe struct {
-		OrigRel   string              `json:"origRel"`
-		TargetRel string              `json:"targetRel"`
-		Items     *[]DocumentComments `json:"items"`
-		Threads   *[]Thread           `json:"threads"`
+		SchemaVersion int                 `json:"schemaVersion"`
+		OrigRel       string              `json:"origRel"`
+		TargetRel     string              `json:"targetRel"`
+		Items         *[]DocumentComments `json:"items"`
+		Threads       *[]Thread           `json:"threads"`
 	}
 	if err := json.Unmarshal(raw, &probe); err != nil {
 		return fmt.Errorf("%w: invalid trash archive %s: %v", ErrCorruptSidecar, archiveID, err)
+	}
+	if err := validateSchema(probe.SchemaVersion); err != nil {
+		return err
 	}
 	var arch trashArchive
 	switch {
@@ -541,6 +647,11 @@ func RestoreTrash(spaceRoot, archiveID, origRel, targetRel string) error {
 		return fmt.Errorf("%w: unrecognized trash archive format %s", ErrCorruptSidecar, archiveID)
 	}
 
+	for _, item := range arch.Items {
+		if err := validateSchema(item.SchemaVersion); err != nil {
+			return err
+		}
+	}
 	origNorm := strings.TrimSuffix(NormalizeRelPath(origRel), "/")
 	if origNorm == "" {
 		origNorm = strings.TrimSuffix(NormalizeRelPath(arch.OrigRel), "/")
@@ -580,6 +691,18 @@ func RestoreTrash(spaceRoot, archiveID, origRel, targetRel string) error {
 				existing[t.ID] = true
 			}
 			added := false
+			// Keep retry results (including tombstones) across delete/restore.
+			for key, id := range srcItem.IdempotencyKeys {
+				if _, ok := cur.IdempotencyKeys[key]; ok {
+					continue
+				}
+				rec, typed := srcItem.IdempotencyRecords[key]
+				RecordIdempotencyTyped(cur, key, rec.Op, rec.Fingerprint, id)
+				if !typed {
+					delete(cur.IdempotencyRecords, key)
+				}
+				added = true
+			}
 			for _, t := range srcItem.Threads {
 				if !existing[t.ID] {
 					cur.Threads = append(cur.Threads, t.Clone())
@@ -607,8 +730,7 @@ func RestoreTrash(spaceRoot, archiveID, origRel, targetRel string) error {
 		}
 		return firstErr
 	}
-	_ = os.Remove(archivePath)
-	return nil
+	return DiscardTrashBackup(spaceRoot, archiveID)
 }
 
 // RetryPendingTrashRestores retries any trash comment archives that previously
@@ -718,9 +840,10 @@ func ListSpaceWithErrors(spaceRoot string, opts ListOptions) ([]Summary, int, []
 			if opts.Author != "" && !threadHasAuthor(th, opts.Author) {
 				continue
 			}
-			var author, preview string
+			var author, source, preview string
 			if len(th.Replies) > 0 {
 				author = th.Replies[0].Author
+				source = th.Replies[0].Source
 				preview = truncatePreview(th.Replies[len(th.Replies)-1].Body, 120)
 			}
 			all = append(all, Summary{
@@ -731,6 +854,7 @@ func ListSpaceWithErrors(spaceRoot string, opts ListOptions) ([]Summary, int, []
 				Quote:           truncatePreview(th.Anchor.Quote, 80),
 				ReplyCount:      len(th.Replies),
 				Author:          author,
+				Source:          source,
 				LastBodyPreview: preview,
 				CreatedAt:       th.CreatedAt,
 				UpdatedAt:       th.UpdatedAt,
@@ -820,10 +944,12 @@ func BatchResolve(spaceRoot, relPath string, threadIDs []string, reopen bool, ac
 			if reopen {
 				th.ResolvedAt = nil
 				th.ResolvedBy = ""
+				th.ResolvedSource = ""
 			} else {
 				ts := now
 				th.ResolvedAt = &ts
 				th.ResolvedBy = actor
+				th.ResolvedSource = "mcp"
 			}
 			results[i] = BatchItemResult{ThreadID: id, OK: true, Changed: true}
 			anyChanged = true

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/comments"
+	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/trashbin"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -17,6 +19,28 @@ import (
 // Recently deleted (package trashbin): what goes to the system's trash
 // from ArcMD is copied first, so that the library's page can list it and
 // put it back where it was for thirty days (library.go).
+
+func (a *App) configureCommentTrash() {
+	a.bin.BeforeForget = func(it trashbin.Item) error {
+		if sp := a.state.Get(it.Space); sp != nil && !sp.IsExternal() {
+			return comments.DiscardTrashBackup(sp.Root, it.ID)
+		}
+		return nil
+	}
+	a.bin.AfterList = func(now time.Time, items []trashbin.Item) error {
+		kept := make(map[string]bool, len(items))
+		for _, it := range items {
+			kept[it.ID] = true
+		}
+		var err error
+		for _, sp := range a.state.Spaces {
+			if !sp.IsExternal() && sp.Root != "" {
+				err = errors.Join(err, comments.PruneTrash(sp.Root, now.Add(-trashbin.Keep), kept))
+			}
+		}
+		return err
+	}
+}
 
 func (a *App) hasOtherDocRefsUnderDir(sp *space.Space, excludeDocRel, dirFull string) bool {
 	if sp == nil || sp.IsExternal() || dirFull == "" {
@@ -84,7 +108,7 @@ func (a *App) keepDeletedChecked(spaceID, spaceName, root, rel string) (trashbin
 			if binOK {
 				_ = a.bin.Forget(it)
 			}
-			return trashbin.Item{}, false, "", fmt.Errorf("备份评论失败：%w", bErr)
+			return trashbin.Item{}, false, "", fmt.Errorf(i18n.T("备份评论失败：%w"), bErr)
 		}
 	} else {
 		commentArchiveID = ""
@@ -126,6 +150,25 @@ func (a *App) trashDocOrItem(sp *space.Space, rel, full string) error {
 	return nil
 }
 
+// A non-empty path with an error means the body was restored. The bin
+// checkpoint remains available so UI and MCP retries reuse the same path.
+func (a *App) restoreTrashItem(sp *space.Space, it trashbin.Item) (string, error) {
+	updated, rel, copied, err := a.bin.RestorePreservingItem(it, sp.Root)
+	if err != nil {
+		return "", err
+	}
+	if copied && updated.Assets && rel != updated.Path && vault.IsDocument(rel) {
+		rewriteRestoredDocAssets(sp.Root, updated.Path, rel, attachmentAssetsName(sp), updated.AssetsRel)
+	}
+	if !sp.IsExternal() {
+		if err := comments.RestoreTrash(sp.Root, updated.ID, updated.Path, rel); err != nil {
+			return rel, err
+		}
+		a.syncResidentComments(sp, rel)
+	}
+	return rel, a.bin.Forget(updated)
+}
+
 // restoreDeleted puts the item back in its space, numbered when its name
 // is taken, and opens it when it is a document of the active space.
 func (a *App) restoreDeleted(it trashbin.Item) {
@@ -134,25 +177,13 @@ func (a *App) restoreDeleted(it trashbin.Item) {
 		a.notify("「%s」所在的空间「%s」已从 ArcMD 移除，无法恢复。", it.Name(), it.SpaceName)
 		return
 	}
-	updatedIt, rel, bodyCopied, err := a.bin.RestorePreservingItem(it, sp.Root)
-	if err != nil {
+	rel, err := a.restoreTrashItem(sp, it)
+	if rel == "" {
 		a.notify("恢复「%s」失败。%v", it.Name(), err)
 		return
 	}
-	if bodyCopied && updatedIt.Assets && rel != updatedIt.Path && vault.IsDocument(rel) {
-		rewriteRestoredDocAssets(sp.Root, updatedIt.Path, rel, attachmentAssetsName(sp), updatedIt.AssetsRel)
-	}
-	var commentRestoreErr error
-	if !sp.IsExternal() {
-		if rErr := comments.RestoreTrash(sp.Root, updatedIt.ID, updatedIt.Path, rel); rErr != nil {
-			commentRestoreErr = rErr
-			a.notify("「%s」正文已恢复，但评论恢复失败（可重新恢复或运行「重试恢复评论」）：%v", updatedIt.Name(), rErr)
-		} else {
-			_ = comments.RetryPendingTrashRestores(sp.Root)
-			_ = a.bin.Forget(updatedIt)
-		}
-	} else {
-		_ = a.bin.Forget(updatedIt)
+	if err != nil {
+		a.notify("「%s」正文已恢复，但评论恢复失败（可重新恢复或运行「重试恢复评论」）：%v", it.Name(), err)
 	}
 	a.invalidateResolvedImages()
 	a.invalidateConflictsCache()
@@ -167,7 +198,7 @@ func (a *App) restoreDeleted(it trashbin.Item) {
 			a.open(rel)
 		}
 	}
-	if commentRestoreErr == nil {
+	if err == nil {
 		a.notify("已恢复「%s」到 %s / %s", path.Base(rel), sp.Name, strings.TrimSuffix(rel, "/"+path.Base(rel)))
 	}
 }
@@ -177,33 +208,31 @@ func (a *App) retryPendingCommentRestores() {
 	if sp == nil || sp.IsExternal() || sp.Root == "" {
 		return
 	}
-	var firstErr error
-	if items, lErr := a.bin.List(time.Now()); lErr == nil {
-		for _, it := range items {
-			if it.Space != sp.ID || it.RestoredPath == "" {
-				continue
-			}
-			if target, rErr := vault.Resolve(sp.Root, it.RestoredPath); rErr == nil {
-				if _, stErr := os.Lstat(target); stErr == nil {
-					if cErr := comments.RestoreTrash(sp.Root, it.ID, it.Path, it.RestoredPath); cErr != nil {
-						if firstErr == nil {
-							firstErr = cErr
-						}
-					} else {
-						_ = a.bin.Forget(it)
-					}
-				} else if firstErr == nil {
-					firstErr = fmt.Errorf("已恢复的正文 %q 不存在，请在废纸篓重新恢复该条目", it.RestoredPath)
-				}
-			}
+	items, retryErr := a.bin.List(time.Now())
+	for _, it := range items {
+		if it.Space != sp.ID || it.RestoredPath == "" {
+			continue
 		}
-		a.library.items, a.library.err = a.bin.List(time.Now())
+		target, err := vault.Resolve(sp.Root, it.RestoredPath)
+		if err == nil {
+			_, err = os.Lstat(target)
+		}
+		if err != nil {
+			retryErr = errors.Join(retryErr, fmt.Errorf(i18n.T("已恢复的正文 %q 不存在，请在废纸篓重新恢复该条目"), it.RestoredPath))
+			continue
+		}
+		if err := comments.RestoreTrash(sp.Root, it.ID, it.Path, it.RestoredPath); err != nil {
+			retryErr = errors.Join(retryErr, err)
+		} else {
+			retryErr = errors.Join(retryErr, a.bin.Forget(it))
+		}
 	}
-	if err := comments.RetryPendingTrashRestores(sp.Root); err != nil && firstErr == nil {
-		firstErr = err
+	if retryErr == nil {
+		retryErr = comments.RetryPendingTrashRestores(sp.Root)
 	}
-	if firstErr != nil {
-		a.notify("重试恢复评论失败：%v", firstErr)
+	a.library.items, a.library.err = a.bin.List(time.Now())
+	if retryErr != nil {
+		a.notify("重试恢复评论失败：%v", retryErr)
 		return
 	}
 	for _, d := range a.residentDocuments() {

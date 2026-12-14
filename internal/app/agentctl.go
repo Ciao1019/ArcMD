@@ -42,6 +42,7 @@ func newHeadlessApp(cfg Config) (*App, error) {
 		return nil, err
 	}
 	a.state = st
+	a.configureCommentTrash()
 	if sp := st.Get(space.ExternalID); sp != nil {
 		sp.Name = i18n.T("外部空间")
 		sp.Root = filepath.Join(cfg.ConfigDir, "external")

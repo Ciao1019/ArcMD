@@ -197,6 +197,11 @@ type AnchorCandidate struct {
 // RebindAnchor attempts to locate a CommentAnchor in doc after reload or structural edits.
 // Never guesses when multiple equally strong candidates exist (returns AnchorAmbiguous).
 func RebindAnchor(doc *document.Document, a CommentAnchor) CommentAnchor {
+	return rebindAnchor(doc, a, nil)
+}
+
+// Structural edits can only transfer text to newly created or changed leaves.
+func rebindAnchor(doc *document.Document, a CommentAnchor, unchanged map[string]bool) CommentAnchor {
 	if doc == nil {
 		a.Status = AnchorMissing
 		return a
@@ -207,13 +212,14 @@ func RebindAnchor(doc *document.Document, a CommentAnchor) CommentAnchor {
 	leaves := doc.Leaves()
 
 	// 1. Fast path: exact BlockID + exact range/quote match.
-	for _, lf := range leaves {
-		if lf.Block.ID != a.BlockID {
+	for idx, lf := range leaves {
+		if lf.Block.ID != a.BlockID || unchanged[lf.Block.ID] {
 			continue
 		}
 		text := lf.Block.Text()
 		total := document.Len(text)
 		if a.Start >= 0 && a.End <= total && a.Start < a.End && SliceUTF16(text, a.Start, a.End) == a.Quote {
+			a.Line = idx + 1
 			a.BlockExcerpt = BlockExcerpt(text)
 			a.Prefix, _, a.Suffix = ContextAround(text, a.Start, a.End)
 			a.Status = AnchorAttached
@@ -230,6 +236,9 @@ func RebindAnchor(doc *document.Document, a CommentAnchor) CommentAnchor {
 	var best []AnchorCandidate
 	bestScore := -1
 	for idx, lf := range leaves {
+		if unchanged[lf.Block.ID] {
+			continue
+		}
 		text := lf.Block.Text()
 		if !strings.Contains(text, a.Quote) {
 			continue
@@ -283,6 +292,7 @@ func RebindAnchor(doc *document.Document, a CommentAnchor) CommentAnchor {
 	win := best[0]
 	text := leaves[win.BlockIndex].Block.Text()
 	a.BlockID = win.BlockID
+	a.Line = win.Line
 	a.BlockExcerpt = win.BlockExcerpt
 	a.Start = win.Start
 	a.End = win.End
@@ -354,6 +364,7 @@ func FindTextAnchor(doc *document.Document, q TextAnchorQuery) (CommentAnchor, [
 		}
 		chosen := candidates[q.Occurrence-1]
 		anchor, err := BuildAnchor(leaves[chosen.BlockIndex].Block, chosen.Start, chosen.End)
+		anchor.Line = chosen.Line
 		return anchor, nil, err
 	}
 	if len(candidates) > 1 {
@@ -362,6 +373,7 @@ func FindTextAnchor(doc *document.Document, q TextAnchorQuery) (CommentAnchor, [
 
 	chosen := candidates[0]
 	anchor, err := BuildAnchor(leaves[chosen.BlockIndex].Block, chosen.Start, chosen.End)
+	anchor.Line = chosen.Line
 	return anchor, nil, err
 }
 

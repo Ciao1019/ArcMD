@@ -62,7 +62,11 @@ func (a *App) loadDiskDocModel(sp *space.Space, rel string) (*model.Document, st
 		}
 		return doc, digest, nil
 	}
-	return editor.ImportMarkdown(string(raw)), digest, nil
+	doc := editor.ImportMarkdown(string(raw))
+	for i, leaf := range doc.Leaves() {
+		leaf.Block.ID = markdownCommentBlockID(digest, i+1)
+	}
+	return doc, digest, nil
 }
 
 func (a *App) ctlDocCommentsList(raw []byte) (any, error) {
@@ -234,33 +238,24 @@ func (a *App) ctlDocCommentsCreate(raw []byte) (any, error) {
 	// Fast-path idempotency check before checking dirty or re-matching quote,
 	// so retries after document edits still return the original created thread.
 	if p.IdempotencyKey != "" {
-		if existingDC, loadErr := comments.Load(sp.Root, rel); loadErr == nil {
-			if rec, ok := existingDC.IdempotencyRecords[p.IdempotencyKey]; ok {
-				if rec.Op != "create" || rec.Fingerprint != reqFP {
-					return nil, fmt.Errorf("%w: key %q", comments.ErrIdempotencyMismatch, p.IdempotencyKey)
-				}
-				for _, th := range existingDC.Threads {
-					if th.ID == rec.ResultID {
-						return map[string]any{
-							"space":            sp.Name,
-							"path":             rel,
-							"commentsRevision": existingDC.CommentsRevision,
-							"thread":           th,
-						}, nil
-					}
-				}
-			} else if existingID, ok := existingDC.IdempotencyKeys[p.IdempotencyKey]; ok {
-				for _, th := range existingDC.Threads {
-					if th.ID == existingID {
-						return map[string]any{
-							"space":            sp.Name,
-							"path":             rel,
-							"commentsRevision": existingDC.CommentsRevision,
-							"thread":           th,
-						}, nil
-					}
+		existingDC, err := comments.Load(sp.Root, rel)
+		if err != nil {
+			return nil, err
+		}
+		id, found := existingDC.IdempotencyKeys[p.IdempotencyKey]
+		if rec, ok := existingDC.IdempotencyRecords[p.IdempotencyKey]; ok {
+			if rec.Op != "create" || rec.Fingerprint != reqFP {
+				return nil, fmt.Errorf("%w: key %q", comments.ErrIdempotencyMismatch, p.IdempotencyKey)
+			}
+			id, found = rec.ResultID, true
+		}
+		if found {
+			for _, th := range existingDC.Threads {
+				if th.ID == id {
+					return map[string]any{"space": sp.Name, "path": rel, "commentsRevision": existingDC.CommentsRevision, "thread": th}, nil
 				}
 			}
+			return nil, comments.ErrReplayDeleted
 		}
 	}
 
@@ -297,7 +292,7 @@ func (a *App) ctlDocCommentsCreate(raw []byte) (any, error) {
 					return true, nil
 				}
 			}
-			return false, nil
+			return false, comments.ErrReplayDeleted
 		},
 		func(dc *comments.DocumentComments) error {
 			dc.BaseDocumentDigest = digest
@@ -308,6 +303,7 @@ func (a *App) ctlDocCommentsCreate(raw []byte) (any, error) {
 				Replies: []comments.Reply{{
 					ID:        comments.NewID(),
 					Author:    author,
+					Source:    "mcp",
 					Body:      body,
 					CreatedAt: now,
 					UpdatedAt: now,
@@ -391,7 +387,7 @@ func (a *App) ctlDocCommentsReply(raw []byte) (any, error) {
 					}
 				}
 			}
-			return false, nil
+			return false, comments.ErrReplayDeleted
 		},
 		func(dc *comments.DocumentComments) error {
 			for i := range dc.Threads {
@@ -401,6 +397,7 @@ func (a *App) ctlDocCommentsReply(raw []byte) (any, error) {
 				outReply = comments.Reply{
 					ID:        comments.NewID(),
 					Author:    author,
+					Source:    "mcp",
 					Body:      body,
 					CreatedAt: now,
 					UpdatedAt: now,
@@ -483,6 +480,7 @@ func (a *App) ctlDocCommentsEdit(raw []byte) (any, error) {
 			}
 			dc.Threads[i].Replies[targetIdx].Body = body
 			dc.Threads[i].Replies[targetIdx].Edited = true
+			dc.Threads[i].Replies[targetIdx].EditedSource = "mcp"
 			dc.Threads[i].Replies[targetIdx].UpdatedAt = now
 			dc.Threads[i].UpdatedAt = now
 			outThread = dc.Threads[i]
