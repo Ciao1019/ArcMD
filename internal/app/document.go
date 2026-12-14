@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Ciao1019/ArcMD/internal/comments"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -105,6 +106,28 @@ type document struct {
 	sourceSynced               string
 	sourceObserved             string
 	sourceSavedText            string
+	comments                   *comments.Session
+	commentsUnsub              func()
+	commentsOpen               bool
+	commentsFilter             string
+	commentsShowResolved       bool
+	commentsActiveID           string
+	commentsHoverID            string
+	commentsPopoverOpen        bool
+	commentsPopoverThreadID    string
+	commentsPopoverBlockID     string
+	commentsPopoverAnchor      ui.Rect
+	commentsComposing          bool
+	commentsDraftFocus         bool
+	commentsDraftSel           *editor.CommentSelection
+	commentsDraftText          string
+	commentsEditingThreadID    string
+	commentsEditingReplyID     string
+	commentsEditingText        string
+	commentsEditingFocus       bool
+	commentsReplyBuf           map[string]*string
+	commentsExpandedResolved   map[string]bool
+	commentsErr                error
 	sourceSavedKnown           bool
 	sourceBaselineStale        bool
 	sourceVersion              uint64
@@ -272,6 +295,7 @@ func (a *App) openDoc(sp *space.Space, rel, text string, preferSource bool) *doc
 		d.prefs = a.prefs
 		d.historyRoot = a.historyRoot(sp)
 		d.baseZoom = a.defaultPageZoom()
+		a.initDocComments(d)
 	}
 	return d
 }
@@ -900,6 +924,7 @@ type asyncSaveResult struct {
 	err              error
 	version          uint64
 	revision         uint64
+	commentSnap      *comments.SaveSnapshot
 }
 
 type cachedImage struct {
@@ -1054,6 +1079,7 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 	case res.unchanged:
 		d.saveErr = nil
 		if res.source {
+			d.flushPendingCommentsIfClean()
 			return
 		}
 		if res.db {
@@ -1085,6 +1111,7 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 			d.textDirtyKnown = false
 			d.skeletonDirty = false
 		}
+		d.flushPendingCommentsIfClean()
 	case res.missing:
 		d.missing = true
 		d.failedVersion = res.version
@@ -1115,6 +1142,7 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 					}
 				}
 			}
+			d.syncCommentsOnSaveSnapshot(res.commentSnap)
 			d.justSaved = true
 			return
 		}
@@ -1188,6 +1216,7 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 			d.sourceSavedText = d.preview
 			d.sourceSavedKnown = true
 		}
+		d.syncCommentsOnSaveSnapshot(res.commentSnap)
 		d.justSaved = true
 	}
 }
@@ -1245,6 +1274,7 @@ func (d *document) write(force bool) error {
 	if dirty, known := d.pendingDirtyState(); known {
 		if !dirty && !force {
 			d.saveErr = nil
+			d.flushPendingCommentsIfClean()
 			return nil
 		}
 	} else {
@@ -1257,6 +1287,7 @@ func (d *document) write(force bool) error {
 		changed := digErr != nil || baseline != prevBaseline
 		if !changed && !force {
 			d.saveErr = nil
+			d.flushPendingCommentsIfClean()
 			return nil
 		}
 	}
@@ -1275,6 +1306,7 @@ func (d *document) write(force bool) error {
 		}
 	}
 	committed := d.ed.Committed()
+	commentSnap := d.captureCommentsSaveSnapshot(committed, "")
 	var text string
 	var err error
 	arcmd := strings.EqualFold(path.Ext(d.rel), ".arcmd")
@@ -1322,6 +1354,10 @@ func (d *document) write(force bool) error {
 	d.recordVersion(before)
 	d.conflict, d.missing, d.diskNow = false, false, ""
 	d.rememberBaseline(committed)
+	if commentSnap != nil {
+		commentSnap.Digest = comments.DocumentDigest([]byte(text))
+		d.syncCommentsOnSaveSnapshot(commentSnap)
+	}
 	d.justSaved = true
 	return nil
 }
@@ -1329,6 +1365,7 @@ func (d *document) write(force bool) error {
 func (d *document) writeSource(force bool) error {
 	if !force && !d.sourceDirty() {
 		d.saveErr = nil
+		d.flushPendingCommentsIfClean()
 		return nil
 	}
 	if !force {
@@ -1348,10 +1385,11 @@ func (d *document) writeSource(force bool) error {
 	rawSource := d.sourceEffectiveText()
 	arcmd := d.isArcmd()
 	targetLE := d.targetLineEnding()
+	parsed := editor.ImportMarkdown(rawSource)
+	commentSnap := d.captureCommentsSaveSnapshot(parsed, "")
 	var text string
 	var err error
 	if arcmd {
-		parsed := editor.ImportMarkdown(rawSource)
 		text, err = parsed.Encode()
 	} else {
 		text = editor.NormalizeLineEndings(rawSource, targetLE)
@@ -1381,6 +1419,10 @@ func (d *document) writeSource(force bool) error {
 	}
 	d.recordVersion(before)
 	d.conflict, d.missing, d.diskNow = false, false, ""
+	if commentSnap != nil {
+		commentSnap.Digest = comments.DocumentDigest([]byte(text))
+		d.syncCommentsOnSaveSnapshot(commentSnap)
+	}
 	d.justSaved = true
 	return nil
 }
@@ -1468,7 +1510,13 @@ func (d *document) autosaveWith(post func(func()), wake func(time.Duration)) {
 		}
 		d.version, d.edited = ver, edited
 	}
-	if d.saving || d.conflict || d.missing || d.sourceModeComposing() || !d.dirty() || d.saveErr != nil && d.version == d.failedVersion {
+	if d.saving || d.conflict || d.missing || d.sourceModeComposing() || d.saveErr != nil && d.version == d.failedVersion {
+		return
+	}
+	if !d.dirty() {
+		if d.comments != nil && d.comments.HasPending() {
+			d.flushPendingCommentsIfClean()
+		}
 		return
 	}
 	if wait := autosaveDelay - c.Now().Sub(d.edited); wait > 0 {
@@ -1507,6 +1555,7 @@ func (d *document) startAsyncAutosave(post func(func())) {
 	}
 	committed := d.ed.Committed()
 	snapshot := committed.Clone()
+	commentSnap := d.captureCommentsSaveSnapshot(snapshot, "")
 	arcmd := strings.EqualFold(path.Ext(d.rel), ".arcmd")
 	targetLE := d.targetLineEnding()
 	prevBaseline := d.ensureBaseline()
@@ -1560,14 +1609,18 @@ func (d *document) startAsyncAutosave(post func(func())) {
 				baseline, _ = snapshot.Digest()
 			}
 		}
+		if commentSnap != nil {
+			commentSnap.Digest = comments.DocumentDigest([]byte(outText))
+		}
 		res := asyncSaveResult{
-			text:       outText,
-			baseline:   baseline,
-			committed:  committed,
-			arcmd:      arcmd,
-			lineEnding: targetLE,
-			version:    ver,
-			revision:   rev,
+			text:        outText,
+			baseline:    baseline,
+			committed:   committed,
+			arcmd:       arcmd,
+			lineEnding:  targetLE,
+			version:     ver,
+			revision:    rev,
+			commentSnap: commentSnap,
 		}
 		if prepErr != nil {
 			res.err = prepErr
@@ -1631,6 +1684,11 @@ func (d *document) startAsyncSourceAutosave(post func(func())) {
 	needInitialHistory := !d.historyOff && !d.historyStarted && expectedDisk != ""
 	fullPath := d.fullPath()
 	ver := d.version
+	var commentSnap *comments.SaveSnapshot
+	if d.comments != nil && d.supportsComments() {
+		parsedForComments := editor.ImportMarkdown(rawSource)
+		commentSnap = d.captureCommentsSaveSnapshot(parsedForComments, "")
+	}
 	ch := make(chan asyncSaveResult, 1)
 	d.saving = true
 	d.saveDone = ch
@@ -1654,13 +1712,17 @@ func (d *document) startAsyncSourceAutosave(post func(func())) {
 				return
 			}
 		}
+		if commentSnap != nil {
+			commentSnap.Digest = comments.DocumentDigest([]byte(outText))
+		}
 		res := asyncSaveResult{
-			text:       outText,
-			source:     true,
-			sourceText: rawSource,
-			arcmd:      arcmd,
-			lineEnding: targetLE,
-			version:    ver,
+			text:        outText,
+			source:      true,
+			sourceText:  rawSource,
+			arcmd:       arcmd,
+			lineEnding:  targetLE,
+			version:     ver,
+			commentSnap: commentSnap,
 		}
 		if prepErr != nil {
 			res.err = prepErr
@@ -1893,6 +1955,7 @@ func (d *document) close() {
 	if d.ed != nil {
 		d.ed.ClearImages()
 	}
+	d.closeComments()
 	d.releaseSourcePreview()
 }
 

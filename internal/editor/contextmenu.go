@@ -986,6 +986,14 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			glassMenuSeparator(pal)
 		}
 
+		if e.onCommentSelection != nil && e.CanCommentSelection() {
+			commentRow, _ := menuRow(m.Item(), iconMessageSquareText, s.Color{}, i18n.T("添加批注"), (Combo{Mods: ui.Cmd | ui.Alt, Key: ui.KeyC}).Label(), false, false)
+			commentRow.OnClick(func() {
+				e.TriggerCommentSelection()
+			})
+			glassMenuSeparator(pal)
+		}
+
 		// Clipboard actions.
 		if !e.ReadOnly {
 			cut, _ := menuRow(m.Item(), iconScissors, s.Color{}, i18n.T("剪切"), (Combo{Mods: ui.Cmd, Key: ui.KeyX}).Label(), !hasSelection, false)

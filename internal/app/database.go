@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/comments"
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	model "github.com/Ciao1019/ArcMD/internal/document"
@@ -475,6 +476,11 @@ func (a *App) followDatabaseRecordMove(sp *space.Space, from, to string) {
 								movedDir, mvErr = vault.Move(sp.Root, oldDir, parentDir(newDir))
 							}
 							if mvErr == nil && movedDir != "" {
+								if !sp.IsExternal() {
+									if cErr := comments.MoveDir(sp.Root, oldDir, sp.Root, movedDir); cErr != nil {
+										a.notify("迁移目录评论失败：%v", cErr)
+									}
+								}
 								a.state.Renamed(sp.ID, oldDir, movedDir)
 								a.followOpenDocMove(sp, oldDir, movedDir)
 								a.followCopied(sp.ID, oldDir, sp.ID, movedDir)
@@ -618,12 +624,19 @@ func (a *App) trashDatabaseBackingPath(sp *space.Space, rel string) bool {
 		a.renaming = ""
 		a.openAfterRename = ""
 	}
-	kept, ok := a.keepDeleted(sp.ID, sp.Name, sp.Root, rel)
+	kept, ok, commentArchID, kErr := a.keepDeletedChecked(sp.ID, sp.Name, sp.Root, rel)
+	if kErr != nil {
+		a.notify("将 %s 移到废纸篓失败。%v", path.Base(rel), kErr)
+		return false
+	}
 	a.releasePDFHandles(sp, rel)
 	if err := a.trashDocOrItem(sp, rel, p); err != nil {
 		a.reopenResidentPDFs(sp, rel)
 		if ok {
 			a.bin.Forget(kept)
+		}
+		if !sp.IsExternal() && commentArchID != "" {
+			comments.DiscardTrashBackup(sp.Root, commentArchID)
 		}
 		a.notify("将 %s 移到废纸篓失败。%v", path.Base(rel), err)
 		return false
