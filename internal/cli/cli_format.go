@@ -161,6 +161,7 @@ func formatHelpOverview(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  arcmd [space=\"Name\"] <command> [key=value ...]    Run a CLI command (live IPC or offline)")
+	fmt.Fprintln(w, "  arcmd [--mode=rich|source|split] <file.md>        Launch desktop window in the chosen view mode")
 	fmt.Fprintln(w, "  arcmd shell                                       Launch interactive TUI shell (aliases: tui, -i)")
 	fmt.Fprintln(w, "  arcmd schema [command]                            Print JSON schema for AI agents & tooling")
 	fmt.Fprintln(w)
