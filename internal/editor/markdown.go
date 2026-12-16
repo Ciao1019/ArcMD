@@ -3766,9 +3766,9 @@ func renderSingleMarkdownItem(blocks []*document.Block, i int, numberedSeq, list
 	inline := exportRunsWithComments(b.Runs, b.Comments, b.Kind != "heading")
 	switch b.Kind {
 	case "paragraph", "bullet", "numbered", "task", "quote", "footnote":
-		inline = escapeLeadingBlockSyntax(inline, false)
+		inline = escapeLeadingBlockSyntax(inline, false, leadingLiteralTildes(b.Runs))
 	case "callout":
-		inline = escapeLeadingBlockSyntax(inline, true)
+		inline = escapeLeadingBlockSyntax(inline, true, leadingLiteralTildes(b.Runs))
 	}
 	switch b.Kind {
 	case "toggle":

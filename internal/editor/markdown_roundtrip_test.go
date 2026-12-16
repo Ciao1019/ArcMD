@@ -745,3 +745,50 @@ func TestIssue383LeadingBracketAndBlockSyntaxRoundTrip(t *testing.T) {
 		}
 	})
 }
+
+// Leading "~~~" and "$$" are escaped so they cannot open a code fence or a
+// display formula, but the escape must not swallow a strikethrough that
+// follows literal tildes or leave a second "$" free to pair as inline math.
+func TestLeadingTildeAndDollarEscapesKeepInlineMarks(t *testing.T) {
+	strike := document.Style{Strike: true}
+	para := func(runs ...document.Run) *document.Block {
+		return &document.Block{ID: document.NewID(), Kind: "paragraph", Runs: runs}
+	}
+	for _, tc := range []struct {
+		name  string
+		block *document.Block
+		want  string
+		// textOnly compares the reloaded text instead of the runs: a leading
+		// "$$" without NoMath comes back as escaped literal dollars.
+		textOnly bool
+	}{
+		{"literal-tilde-then-strike", para(document.Run{Text: "~"}, document.Run{Text: "approx", Style: strike}), `\~~~approx~~`, false},
+		{"two-literal-tildes-then-strike", para(document.Run{Text: "~~"}, document.Run{Text: "approx", Style: strike}), `\~\~~~approx~~`, false},
+		{"literal-tildes-with-trailing-pair", para(document.Run{Text: "~~~a~~"}), `\~\~\~a~~`, false},
+		{"strike-text-starting-with-tilde", para(document.Run{Text: "~approx", Style: strike}), `<del>~approx</del>`, false},
+		{"strike-after-soft-break", para(document.Run{Text: "x ~"}, document.Run{Text: "approx", Style: strike}), "x  \n" + `\~~~approx~~`, false},
+		{"callout-tilde-then-strike", &document.Block{ID: document.NewID(), Kind: "callout", Runs: []document.Run{{Text: "~"}, {Text: "approx", Style: strike}}}, `\~~~approx~~`, false},
+		{"leading-double-dollar", para(document.Run{Text: "$$100 and $200$"}), `\$\$100 and $200$`, true},
+		{"leading-double-dollar-literal", para(document.Run{Text: "$$100 and $200$", Style: document.Style{NoMath: true}}), `\$\$100 and \$200\$`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := document.New()
+			doc.Blocks = []*document.Block{tc.block}
+			if err := doc.Validate(); err != nil {
+				t.Fatalf("fixture invalid: %v", err)
+			}
+			md := ExportMarkdown(doc)
+			if !strings.Contains(md, tc.want) {
+				t.Fatalf("export %q does not contain %q", md, tc.want)
+			}
+			reloaded := ImportMarkdown(md)
+			if len(reloaded.Blocks) != 1 || reloaded.Blocks[0].Kind != tc.block.Kind || reloaded.Blocks[0].Text() != tc.block.Text() ||
+				!tc.textOnly && !sameBlockSemantics(tc.block, reloaded.Blocks[0]) {
+				t.Fatalf("round-trip changed the block\nmd: %q\nwant: %+v\ngot:  %+v", md, *tc.block, reloaded.Blocks)
+			}
+			if again := ExportMarkdown(reloaded); again != md {
+				t.Fatalf("second export differs:\nfirst:  %q\nsecond: %q", md, again)
+			}
+		})
+	}
+}

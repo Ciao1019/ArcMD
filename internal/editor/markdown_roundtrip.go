@@ -3,6 +3,7 @@ package editor
 import (
 	"strings"
 
+	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
@@ -420,6 +421,13 @@ func endsWithUnescapedCloseBracket(s string) bool {
 	return bs%2 == 1
 }
 
+// findBracketMathCloseLine returns the index of the line that closes a "\["
+// display-math opener, or -1 when there is none. The search deliberately
+// stops at the first blank line even though MyGo's parser.MathBlock accepts
+// blank lines inside a math block: an unclosed literal "\[" in one paragraph
+// must never pair with a "\]" several paragraphs later and swallow the prose
+// in between. Bracket math that needs blank lines inside is rare, and when it
+// is not recognized here it still round-trips as literal text.
 func findBracketMathCloseLine(text string, lines []mdLineSpan, startIdx, quoteDepth, minContCol int) int {
 	for j := startIdx; j < len(lines); j++ {
 		line := text[lines[j].start:lines[j].end]
@@ -467,17 +475,27 @@ func quoteStartsWithRawAlert(parseText string, parsed *parser.Document, quoteInd
 // thematic/setext rules, indented code blocks, or display math. When
 // firstLineIsContinuation is true (as for callout bodies following "> [!NOTE]"),
 // line 0 is also guarded against setext heading underlines ("===" / "--").
-func escapeLeadingBlockSyntax(inline string, firstLineIsContinuation bool) string {
+//
+// literalTildes gives, for each output line, how many leading "~" come from
+// literal text rather than strikethrough delimiters (see
+// leadingLiteralTildes); nil means unknown, and every leading tilde is then
+// treated as literal.
+func escapeLeadingBlockSyntax(inline string, firstLineIsContinuation bool, literalTildes []int) string {
 	if inline == "" {
 		return ""
 	}
 	if !strings.ContainsRune(inline, '\n') {
-		return escapeLeadingBlockLine(inline, firstLineIsContinuation)
+		return escapeLeadingBlockLine(inline, firstLineIsContinuation, literalTildesAt(literalTildes, 0))
 	}
 	lines := strings.Split(inline, "\n")
+	if literalTildes != nil && len(literalTildes) != len(lines) {
+		// Something other than prose line breaks (an inline comment, say)
+		// split the output, so the per-line counts no longer line up.
+		literalTildes = nil
+	}
 	changed := false
 	for i, line := range lines {
-		escaped := escapeLeadingBlockLine(line, firstLineIsContinuation || i > 0)
+		escaped := escapeLeadingBlockLine(line, firstLineIsContinuation || i > 0, literalTildesAt(literalTildes, i))
 		if escaped != line {
 			lines[i] = escaped
 			changed = true
@@ -489,7 +507,71 @@ func escapeLeadingBlockSyntax(inline string, firstLineIsContinuation bool) strin
 	return strings.Join(lines, "\n")
 }
 
-func escapeLeadingBlockLine(line string, continuation bool) string {
+func literalTildesAt(counts []int, i int) int {
+	if counts == nil || i >= len(counts) {
+		return -1
+	}
+	return counts[i]
+}
+
+// leadingLiteralTildes counts, for each prose line of runs (split on U+2028
+// and "\n", as the Markdown exporter splits them), the "~" characters that
+// open the line after its leading spaces and tabs. Those characters are
+// literal text; any further tildes the exporter puts at the start of the line
+// are the "~~" that opens a strikethrough, because canUseMarkdownDelim never
+// lets strikethrough content itself begin with "~".
+func leadingLiteralTildes(runs []document.Run) []int {
+	counts := []int{0}
+	atStart, inIndent := true, true
+	for _, r := range runs {
+		if r.IsImage() {
+			atStart = false
+			continue
+		}
+		for _, ch := range r.Text {
+			switch {
+			case ch == '\u2028' || ch == '\n':
+				counts = append(counts, 0)
+				atStart, inIndent = true, true
+			case !atStart:
+			case inIndent && (ch == ' ' || ch == '\t'):
+			case ch == '~' && !r.Style.Code:
+				inIndent = false
+				counts[len(counts)-1]++
+			default:
+				atStart = false
+			}
+		}
+	}
+	return counts
+}
+
+// escapeLeadingTildeFence keeps a line that starts with three or more "~" from
+// opening a fenced code block. Only the literal tildes are escaped, each on
+// its own, so a later "~~" stays a strikethrough delimiter and a literal "~~~"
+// cannot turn into "~" followed by "~~...~~" strikethrough. literal < 0 means
+// the split between text and delimiters is unknown.
+func escapeLeadingTildeFence(rest string, literal int) string {
+	n := 0
+	for n < len(rest) && rest[n] == '~' {
+		n++
+	}
+	if n < 3 {
+		return rest
+	}
+	if literal < 0 || literal > n {
+		literal = n
+	}
+	if literal == 0 {
+		// The run is entirely a "~~" strikethrough opener followed by "~"
+		// content, which the exporter never produces; leave it untouched
+		// rather than break the delimiter.
+		return rest
+	}
+	return strings.Repeat(`\~`, literal) + rest[literal:]
+}
+
+func escapeLeadingBlockLine(line string, continuation bool, literalTildes int) string {
 	if line == "" {
 		return ""
 	}
@@ -540,11 +622,13 @@ func escapeLeadingBlockLine(line string, continuation bool) string {
 		}
 	case '~':
 		if strings.HasPrefix(rest, "~~~") {
-			return line[:ws] + `\` + rest
+			return line[:ws] + escapeLeadingTildeFence(rest, literalTildes)
 		}
 	case '$':
+		// Escape both dollars: "\$$" would leave the second "$" free to pair
+		// with a later "$" on the line as inline math ("$$100 and $200$").
 		if strings.HasPrefix(rest, "$$") {
-			return line[:ws] + `\` + rest
+			return line[:ws] + `\$\$` + rest[2:]
 		}
 	case '[':
 		if isFootnoteDefPrefix(rest) {
