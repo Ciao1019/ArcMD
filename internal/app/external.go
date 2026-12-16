@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/history"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
@@ -85,6 +87,12 @@ func renameFile(sp *space.Space, rel, name string) (string, error) {
 	}
 	to, err := vault.Rename(root, disk, name)
 	if err == nil && sp.IsExternal() {
+		if _, _, inDir := sp.ExternalDirOf(rel); inDir {
+			newRel := path.Join(path.Dir(rel), to)
+			delete(sp.ExternalFiles, rel)
+			sp.ExternalFiles[newRel] = filepath.Join(root, to)
+			return newRel, nil
+		}
 		to = sp.AddExternal(filepath.Join(root, to))
 	}
 	return to, err
@@ -102,6 +110,14 @@ func (d *document) displayImage(url string) (string, error) {
 // identical to leaving a normal document; no user's file goes to the trash.
 func (a *App) forgetExternal(sp *space.Space, rel string) {
 	if !sp.IsExternal() {
+		return
+	}
+	if _, ok := sp.ExternalDirs[rel]; ok {
+		a.forgetExternalDir(sp, rel)
+		return
+	}
+	if alias, _, inDir := sp.ExternalDirOf(rel); inDir {
+		a.notify("此文件属于导入的文件夹「%s」，请移除整个文件夹。", alias)
 		return
 	}
 	doc := a.residentDocument(sp.ID, rel)
@@ -188,6 +204,11 @@ func (a *App) clearAndHideExternal() {
 		delete(sp.ExternalFiles, rel)
 		_ = history.Forget(sp.Root, rel)
 	}
+	for alias := range sp.ExternalDirs {
+		a.state.Forget(sp.ID, alias)
+		_ = history.Forget(sp.Root, alias)
+	}
+	sp.ExternalDirs = nil
 	if a.state.HideExternal() != nil {
 		return
 	}
@@ -284,7 +305,9 @@ func (a *App) externalSpace() (*space.Space, error) {
 func countMissingNodes(nodes []*vault.Node) int {
 	n := 0
 	for _, node := range nodes {
-		if !node.Dir && node.Missing {
+		if node.Dir {
+			n += countMissingNodes(node.Children)
+		} else if node.Missing {
 			n++
 		}
 	}
@@ -368,8 +391,15 @@ func (a *App) cleanMissingExternal(sp *space.Space) (removed, skipped int) {
 		}
 	}
 	if len(missing) == 0 {
-		a.refreshExternalTree(sp)
-		a.notify("外部空间中没有不存在的文件。")
+		if removedDirs := a.cleanMissingExternalRoots(sp); removedDirs > 0 {
+			a.saveState()
+			a.refreshExternalTree(sp)
+			a.refreshSearch()
+			a.notify("已清理外部空间中 %d 个不存在的文件夹。", removedDirs)
+		} else {
+			a.refreshExternalTree(sp)
+			a.notify("外部空间中没有不存在的文件。")
+		}
 		return 0, 0
 	}
 
@@ -412,7 +442,9 @@ func (a *App) cleanMissingExternal(sp *space.Space) (removed, skipped int) {
 		removed++
 	}
 
-	if removed > 0 {
+	removedDirs := a.cleanMissingExternalRoots(sp)
+
+	if removed > 0 || removedDirs > 0 {
 		a.invalidateConflictsCache()
 		a.saveState()
 		a.refreshExternalTree(sp)
@@ -422,16 +454,51 @@ func (a *App) cleanMissingExternal(sp *space.Space) (removed, skipped int) {
 	}
 
 	switch {
-	case removed == 0 && skipped == 1:
+	case removed == 0 && removedDirs == 0 && skipped == 1:
 		a.notify("1 个不存在的文件有未保存修改，已跳过。")
-	case removed == 0 && skipped > 1:
+	case removed == 0 && removedDirs == 0 && skipped > 1:
 		a.notify("%d 个不存在的文件有未保存修改，已跳过。", skipped)
-	case removed == 1 && skipped == 0:
+	case removedDirs > 0 && removed == 0 && skipped == 0:
+		a.notify("已清理外部空间中 %d 个不存在的文件夹。", removedDirs)
+	case removedDirs > 0 && removed == 0:
+		a.notify("已清理外部空间中 %d 个不存在的文件夹，另有 %d 个文件因存在未保存修改已跳过。", removedDirs, skipped)
+	case removed == 1 && skipped == 0 && removedDirs == 0:
 		a.notify("已清理外部空间中 1 个不存在的文件。")
-	case removed > 1 && skipped == 0:
+	case removed > 1 && skipped == 0 && removedDirs == 0:
 		a.notify("已清理外部空间中 %d 个不存在的文件。", removed)
+	case removed > 0 && skipped == 0:
+		a.notify("已清理外部空间中 %d 个不存在的文件和 %d 个不存在的文件夹。", removed, removedDirs)
 	default:
 		a.notify("已清理外部空间中 %d 个不存在的文件，另有 %d 个因存在未保存修改已跳过。", removed, skipped)
 	}
 	return removed, skipped
+}
+
+// cleanMissingExternalRoots drops imported folders whose directories are
+// gone while no registered document remains under them.
+func (a *App) cleanMissingExternalRoots(sp *space.Space) int {
+	removed := 0
+	for alias, dir := range sp.ExternalDirs {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			continue
+		}
+		// Keep a missing root while any document under it is still kept,
+		// e.g. skipped for unsaved edits.
+		has := false
+		prefix := alias + "/"
+		for rel := range sp.ExternalFiles {
+			if strings.HasPrefix(rel, prefix) {
+				has = true
+				break
+			}
+		}
+		if has {
+			continue
+		}
+		a.state.Forget(sp.ID, alias)
+		_ = history.Forget(a.historyRoot(sp), alias)
+		delete(sp.ExternalDirs, alias)
+		removed++
+	}
+	return removed
 }

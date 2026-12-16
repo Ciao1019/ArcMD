@@ -46,8 +46,13 @@ type Space struct {
 	// Root is the absolute path of the folder holding the space's files.
 	Root string `json:"root"`
 	// ExternalFiles maps the built-in external space's local names to the
-	// explicitly opened absolute files. Root holds only private metadata.
+	// explicitly opened absolute files. Documents inside an imported folder
+	// use "<folder>/<path>" keys. Root holds only private metadata.
 	ExternalFiles map[string]string `json:"externalFiles,omitempty"`
+	// ExternalDirs maps the built-in external space's top-level folder names
+	// to the absolute folders imported into it (version 15). Documents under
+	// each folder live in ExternalFiles under their relative paths.
+	ExternalDirs map[string]string `json:"externalDirs,omitempty"`
 	// Pinned is what version 3 kept of the space's pinned documents; Load
 	// moves it to State.Favorites, which every space shows.
 	Pinned []string `json:"pinned,omitempty"`
@@ -594,7 +599,9 @@ type State struct {
 // Version 13 adds Space.ExternalHistory for keeping version snapshots outside
 // the space folder.
 // Version 14 adds Space.DocSubdirAssets and Space.AssetsDirName.
-const CurrentVersion = 14
+// Version 15 adds Space.ExternalDirs for folders imported into the built-in
+// external space; ExternalFiles keys may then carry folder-relative paths.
+const CurrentVersion = 15
 
 // ErrNotFound reports a space ID the state does not have.
 var ErrNotFound = errors.New("space: not found")

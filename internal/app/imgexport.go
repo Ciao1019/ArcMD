@@ -114,6 +114,7 @@ func exportSourceDoc(d *document) (root, dir string, source *document, err error
 			ID:            d.space.ID,
 			Root:          d.space.Root,
 			ExternalFiles: maps.Clone(d.space.ExternalFiles),
+			ExternalDirs:  maps.Clone(d.space.ExternalDirs),
 		}
 		relCopy = d.rel
 	}

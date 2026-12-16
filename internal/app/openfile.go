@@ -47,7 +47,11 @@ func (a *App) openSystemFile(file string, shown ...func(*document)) bool {
 			a.notify("无法打开文件。%v", err)
 			return false
 		}
-		rel = target.AddExternal(full)
+		rel = a.registerExternalFile(target, full)
+		if rel == "" {
+			a.notify("无法打开文件。%v", filepath.Base(full))
+			return false
+		}
 		delete(a.pageTrees, target.ID)
 		if a.state.ActiveSpace() == target {
 			a.refreshTree()

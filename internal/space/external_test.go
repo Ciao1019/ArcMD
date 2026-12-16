@@ -1,6 +1,7 @@
 package space
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -59,5 +60,74 @@ func TestExternalSpacePersistsAndCannotBeRemoved(t *testing.T) {
 	}
 	if sp.AddExternal("relative.md") != "" {
 		t.Fatal("accepted relative file")
+	}
+}
+
+func TestExternalDirsNameUniquelyAndPersist(t *testing.T) {
+	st := &State{}
+	root := t.TempDir()
+	sp := st.EnsureExternal("External", root)
+	first := filepath.Join(t.TempDir(), "Notes")
+	second := filepath.Join(t.TempDir(), "Notes")
+	if err := os.MkdirAll(first, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(second, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := sp.AddExternalDir(first); got != "Notes" {
+		t.Fatalf("first alias = %q", got)
+	}
+	if got := sp.AddExternalDir(first); got != "Notes" {
+		t.Fatalf("re-import alias = %q", got)
+	}
+	if got := sp.AddExternalDir(second); got != "Notes 2" {
+		t.Fatalf("second alias = %q", got)
+	}
+	if sp.AddExternalDir("relative") != "" {
+		t.Fatal("accepted a relative folder")
+	}
+	if sp.AddExternalDir(string(filepath.Separator)) != "" && filepath.VolumeName(string(filepath.Separator)) == "" {
+		// On Unix the separator is the filesystem root and must be refused.
+		t.Fatal("accepted the filesystem root")
+	}
+	if _, _, ok := sp.ExternalDirOf("README.md"); ok {
+		t.Fatal("standalone file treated as imported")
+	}
+	alias, sub, ok := sp.ExternalDirOf("Notes/sub/a.md")
+	if !ok || alias != "Notes" || sub != "sub/a.md" {
+		t.Fatalf("ExternalDirOf = %q, %q, %v", alias, sub, ok)
+	}
+
+	// A folder named like a file must not be shadowed by a later flat entry.
+	clash := filepath.Join(t.TempDir(), "doc.md")
+	if err := os.MkdirAll(clash, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := sp.AddExternalDir(clash); got != "doc.md" {
+		t.Fatalf("clash alias = %q", got)
+	}
+	flat := filepath.Join(t.TempDir(), "doc.md")
+	if err := os.WriteFile(flat, []byte("# Doc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := sp.AddExternal("doc.md"); got != "" && got == "doc.md" {
+		t.Fatal("flat file reused imported folder's name")
+	}
+	if got := sp.AddExternal(flat); got != "doc 2.md" {
+		t.Fatalf("flat file alias = %q", got)
+	}
+
+	store := NewStore(filepath.Join(root, "spaces.json"))
+	if err := store.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := loaded.Get(ExternalID)
+	if got == nil || len(got.ExternalDirs) != 3 || got.ExternalDirs["Notes"] != first || got.ExternalDirs["Notes 2"] != second {
+		t.Fatalf("persisted dirs = %+v", got)
 	}
 }

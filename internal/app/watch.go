@@ -127,13 +127,23 @@ func (a *App) syncWatches() {
 	type target struct {
 		sp        *space.Space
 		root, rel string
+		alias     string // imported external folder watched as a directory
 	}
 	targets := map[string]target{}
 	for id, sp := range want {
 		if sp.IsExternal() {
+			for alias, dir := range sp.ExternalDirs {
+				if dir == "" {
+					continue
+				}
+				targets[id+":dir:"+alias] = target{sp: sp, root: dir, alias: alias}
+			}
 			for rel := range sp.ExternalFiles {
+				if _, _, inDir := sp.ExternalDirOf(rel); inDir {
+					continue
+				}
 				if full, err := vault.Files(sp.ExternalFiles).Resolve(rel); err == nil {
-					targets[id+":"+rel] = target{sp, full, rel}
+					targets[id+":"+rel] = target{sp: sp, root: full, rel: rel}
 				}
 			}
 		} else {
@@ -158,7 +168,11 @@ func (a *App) syncWatches() {
 		stop := a.watchFiles(target.root, func(events []mygo.FileEvent) {
 			defer a.modelChanged()
 			if target.sp.IsExternal() {
-				a.externalChanged(target.sp, target.rel, target.root, events)
+				if target.alias != "" {
+					a.externalDirChanged(target.sp, target.alias, target.root, events)
+				} else {
+					a.externalChanged(target.sp, target.rel, target.root, events)
+				}
 			} else {
 				a.filesChanged(target.sp.ID, events)
 			}
@@ -190,6 +204,85 @@ func (a *App) externalChanged(sp *space.Space, rel, full string, events []mygo.F
 		}
 	}
 	a.refreshExternalTree(sp)
+}
+
+func watchRelPath(p string) string {
+	p = filepath.ToSlash(filepath.Clean(filepath.FromSlash(p)))
+	if p == "." || p == ".." || strings.HasPrefix(p, "../") || strings.HasPrefix(p, "/") {
+		return ""
+	}
+	return p
+}
+
+// externalDirChanged follows changes inside an imported folder of the
+// external space: renames and moves keep references, new and removed
+// documents resync the folder while open documents check their files.
+func (a *App) externalDirChanged(sp *space.Space, alias, dir string, events []mygo.FileEvent) {
+	if sp == nil || !sp.IsExternal() || sp.ExternalDirs[alias] != dir {
+		return
+	}
+	a.invalidateConflictsCache()
+	prefix := alias + "/"
+	type relMove struct{ from, to string }
+	var moves []relMove
+	seen := map[string]bool{}
+	addMove := func(from, to string) {
+		if from == to || seen[from] {
+			return
+		}
+		seen[from] = true
+		moves = append(moves, relMove{from, to})
+	}
+	for _, e := range events {
+		if e.Op != mygo.FileRename || e.OldPath == "" || e.Path == "" {
+			continue
+		}
+		oldSub, newSub := watchRelPath(e.OldPath), watchRelPath(e.Path)
+		if oldSub == "" || newSub == "" {
+			continue
+		}
+		oldRel, newRel := prefix+oldSub, prefix+newSub
+		if _, exists := sp.ExternalFiles[oldRel]; exists {
+			if vault.IsDocument(newRel) {
+				if _, err := vault.Resolve(dir, newSub); err == nil {
+					addMove(oldRel, newRel)
+				}
+			}
+			continue
+		}
+		// A renamed folder carries every registered document inside it.
+		for rel := range sp.ExternalFiles {
+			if strings.HasPrefix(rel, oldRel+"/") && vault.IsDocument(rel) {
+				addMove(rel, newRel+rel[len(oldRel):])
+			}
+		}
+	}
+	var applied []relMove
+	for _, m := range moves {
+		sub := strings.TrimPrefix(m.to, prefix)
+		full, err := vault.Resolve(dir, sub)
+		if err != nil {
+			continue
+		}
+		delete(sp.ExternalFiles, m.from)
+		sp.ExternalFiles[m.to] = full
+		applied = append(applied, m)
+	}
+	for _, m := range applied {
+		a.followExternalRel(sp, m.from, m.to)
+	}
+	for _, d := range a.residentDocuments() {
+		if d.space != sp || !strings.HasPrefix(d.rel, prefix) {
+			continue
+		}
+		a.withDocument(d, a.checkDisk)
+	}
+	changed := a.syncExternalDir(sp, alias)
+	if len(applied) > 0 || changed {
+		a.saveState()
+	}
+	a.refreshExternalTree(sp)
+	a.refreshSearch()
 }
 
 // filesChanged follows changes to the folder of the space with the ID:

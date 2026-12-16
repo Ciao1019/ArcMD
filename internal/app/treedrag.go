@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -50,6 +51,29 @@ type pageTree struct {
 func readTree(sp *space.Space) ([]*vault.Node, error) {
 	if sp.IsExternal() {
 		nodes := vault.Files(sp.ExternalFiles).Tree()
+		// Imported folders without registered documents still show as empty
+		// folder rows so they can be revealed or removed.
+		for alias, dir := range sp.ExternalDirs {
+			if vault.Find(nodes, alias) != nil {
+				continue
+			}
+			n := &vault.Node{Name: alias, Path: alias, Dir: true}
+			if info, err := os.Stat(dir); err == nil {
+				n.Modified = info.ModTime()
+			} else {
+				n.Missing = true
+			}
+			nodes = append(nodes, n)
+		}
+		slices.SortStableFunc(nodes, func(x, y *vault.Node) int {
+			if x.Dir != y.Dir {
+				if x.Dir {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
+		})
 		arrangeNodes(sp, "", nodes)
 		return nodes, nil
 	}
@@ -394,6 +418,13 @@ func (a *App) resolveDrop(rel string, px, py float32, rows []rowFrame) *listDrop
 		switch {
 		case inDragged(hit.rel):
 			return nil
+		case hit.dir && sp != nil && sp.IsExternal():
+			// External folders are imported views, never move targets.
+			if f < 0.5 {
+				before()
+			} else {
+				after()
+			}
 		case hit.dir && f < 0.25:
 			before()
 		case hit.dir && f >= 0.75 && hit.open:
@@ -799,6 +830,14 @@ func (a *App) applyDrop(d *listDrop) {
 // among what the folder dir holds, into dir when it is elsewhere.
 func (a *App) placeEntry(rel, dir string, index int) {
 	sp := a.state.ActiveSpace()
+	if sp == nil {
+		return
+	}
+	if sp.IsExternal() && parentDir(rel) != dir {
+		// Imported folders are read-only views of the user's disk; external
+		// rows may only reorder within the folder they already belong to.
+		return
+	}
 	kids := a.childrenOf(dir)
 	names := make([]string, len(kids))
 	for i, n := range kids {

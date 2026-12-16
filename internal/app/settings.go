@@ -1250,7 +1250,7 @@ func (a *App) settingsSpacesKey() string {
 		offline := !sp.IsExternal() && ((isActive && a.treeErr != nil) || a.settingsSpaceOffline[sp.ID])
 		fmt.Fprintf(&b, "%s|%s|%s|%s|%s|%v|%v|%v;", sp.ID, sp.Name, sp.Root, sp.Icon, sp.Symbol, isActive, sp.ExternalHistory, offline)
 	}
-	fmt.Fprintf(&b, "|%v|%d", a.look.systemDark, a.regularSpaceCount())
+	fmt.Fprintf(&b, "|%v|%d|%v", a.look.systemDark, a.regularSpaceCount(), a.prefs != nil && a.prefs.ExternalAutoImport)
 	return b.String()
 }
 
@@ -1332,7 +1332,35 @@ func (a *App) settingsSpaces(pal settingsLook) {
 				}
 			})
 		})
+		if isExternal {
+			a.settingsExternalAutoImport(pal)
+		}
 	}
+}
+
+// settingsExternalAutoImport is the external space's option to import a
+// file's folder when the file is opened.
+func (a *App) settingsExternalAutoImport(pal settingsLook) {
+	on := a.prefs != nil && a.prefs.ExternalAutoImport
+	settingsToggleRow(pal, "external-auto-import", i18n.T("打开外部文件时导入所在文件夹"), i18n.T("从访达、命令行或「打开文件…」打开外部文件时，将它所在的文件夹加入外部空间，显示其中所有文档。"), &on, func() {
+		a.setExternalAutoImport(on)
+	})
+}
+
+func (a *App) setExternalAutoImport(on bool) {
+	if a.prefs == nil || a.prefs.ExternalAutoImport == on {
+		return
+	}
+	a.prefs.ExternalAutoImport = on
+	a.savePrefs()
+	a.modelChanged()
+}
+
+func (a *App) toggleExternalAutoImport() {
+	if a.prefs == nil {
+		return
+	}
+	a.setExternalAutoImport(!a.prefs.ExternalAutoImport)
 }
 
 // settingsUpdates is the general tab's updates: whether ArcMD downloads

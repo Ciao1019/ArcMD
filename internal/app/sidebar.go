@@ -13,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -887,7 +888,7 @@ func (a *App) buildSidebarSnapshot(sp *space.Space, live bool, rowEls map[string
 		settling := live && !renaming && a.dragSettle.active && a.dragSettle.space == sp.ID && a.dragSettle.rel == n.Path
 		externalTip := ""
 		if sp.IsExternal() {
-			externalTip = sp.ExternalFiles[n.Path]
+			externalTip = externalNodePath(sp, n.Path)
 			if n.Missing {
 				externalTip = i18n.T("文件已不存在") + " · " + externalTip
 			}
@@ -1983,7 +1984,7 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 	// The row dragged to another space keeps dragging from its page,
 	// which no longer acts.
 	carried := a.carried != nil && *a.carried == dragged{sp.ID, n.Path}
-	if live && !renaming || carried {
+	if (live && !renaming && !(n.Dir && sp.IsExternal())) || carried {
 		row.Drag(dragged{sp.ID, n.Path})
 		row.ObserveInput(func(ev ui.InputEvent) {
 			if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
@@ -2030,7 +2031,7 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 	}
 	externalTip := ""
 	if sp.IsExternal() {
-		externalTip = sp.ExternalFiles[n.Path]
+		externalTip = externalNodePath(sp, n.Path)
 		if n.Missing {
 			externalTip = i18n.T("文件已不存在") + " · " + externalTip
 		}
@@ -2482,6 +2483,10 @@ func (a *App) nodeMenu(m *editor.PopupMenu, sp *space.Space, n *vault.Node) {
 		pin, pinIcon = i18n.T("取消置顶"), iconPinOff
 	}
 	if n.Dir {
+		if sp.IsExternal() {
+			a.externalFolderMenu(m, sp, n)
+			return
+		}
 		menuItem(m, iconPencil, i18n.T("重命名…")).OnClick(func() {
 			a.renameIn(sp, n.Path)
 		})
@@ -2594,12 +2599,20 @@ func (a *App) nodeMenu(m *editor.PopupMenu, sp *space.Space, n *vault.Node) {
 			a.spacesMenu(m, sp, n.Path)
 			m.Separator()
 			a.copyPathMenuItems(m, sp, []string{n.Path})
+			_, _, inDir := sp.ExternalDirOf(n.Path)
+			if !inDir {
+				menuItem(m, iconFolderInput, i18n.T("导入当前文件夹目录")).OnClick(func() {
+					a.importExternalDirForDoc(sp, n.Path)
+				})
+			}
 			menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
 				a.revealIn(sp, n.Path)
 			})
-			menuDangerItem(m, iconTrash, i18n.T("从外部空间移除")).OnClick(func() {
-				a.forgetExternal(sp, n.Path)
-			})
+			if !inDir {
+				menuDangerItem(m, iconTrash, i18n.T("从外部空间移除")).OnClick(func() {
+					a.forgetExternal(sp, n.Path)
+				})
+			}
 			return
 		}
 		folders := collectFolders(a.tree)
@@ -2639,6 +2652,29 @@ func (a *App) nodeMenu(m *editor.PopupMenu, sp *space.Space, n *vault.Node) {
 	menuDangerItem(m, iconTrash, i18n.T("移到废纸篓")).OnClick(func() {
 		a.trash(n.Path)
 	})
+}
+
+// externalFolderMenu is the context menu of a folder imported into the
+// built-in external space: it can be revealed or removed, never edited or
+// moved, because the folder stays the user's own on disk.
+func (a *App) externalFolderMenu(m *editor.PopupMenu, sp *space.Space, n *vault.Node) {
+	if full := externalNodePath(sp, n.Path); full != "" {
+		menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
+			mygo.Shell.ShowItemInFolder(full)
+		})
+	}
+	alias := n.Path
+	if i := strings.IndexByte(alias, '/'); i >= 0 {
+		alias = alias[:i]
+	}
+	if n.Path == alias {
+		if _, ok := sp.ExternalDirs[alias]; ok {
+			m.Separator()
+			menuDangerItem(m, iconTrash, i18n.T("移除导入的文件夹")).OnClick(func() {
+				a.forgetExternalDir(sp, alias)
+			})
+		}
+	}
 }
 
 // listMenu is the menu of the list's empty space, as Cra's: the space's
@@ -2766,6 +2802,12 @@ func (a *App) spaceEditMenu(m *editor.PopupMenu, sp *space.Space) {
 	menuItem(m, iconBroom, i18n.T("清理未引用附件…")).Disabled(sp.IsExternal()).OnClick(func() {
 		a.openAttachmentCleanup(sp)
 	})
+	if sp.IsExternal() {
+		m.Separator()
+		menuCheckItem(m, iconFolderInput, i18n.T("打开外部文件时导入所在文件夹"), a.prefs != nil && a.prefs.ExternalAutoImport).OnClick(func() {
+			a.toggleExternalAutoImport()
+		})
+	}
 }
 
 // spaceBar is the foot of the sidebar, as Arc's: the library at the left,

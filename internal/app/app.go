@@ -1276,6 +1276,10 @@ func (a *App) syncTree() {
 		return
 	}
 	a.treeFor = sp.ID
+	if sp.IsExternal() && a.syncExternalDirs(sp) {
+		a.saveState()
+		a.refreshSearch()
+	}
 	a.tree, a.treeErr = readTree(sp)
 	if a.treeErr == nil {
 		// Pins of what is gone go with it.

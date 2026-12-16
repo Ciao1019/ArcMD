@@ -1085,7 +1085,9 @@ func (a *App) address(reserveDrag bool) {
 		ui.Text(strings.Join(parts, " / ")+" /").Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 		tip := a.doc.rel
 		if sp.IsExternal() {
-			tip = sp.ExternalFiles[a.doc.rel]
+			if full := externalNodePath(sp, a.doc.rel); full != "" {
+				tip = full
+			}
 		}
 		ui.Text(path.Base(a.doc.rel)).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Tooltip(tip)
 		d := a.doc

@@ -823,7 +823,9 @@ func (a *App) cardNodes(s *space.Space, nodes []*vault.Node, depth int) {
 		row := a.cardRow("dir:"+n.Path, n.Title(), depth).Role(ui.RoleTreeItem).Expanded(open)
 		into := ui.NewSignal(false)
 		if a.library.move == nil {
-			row.Drag(cardDragged{space: s.ID, rel: n.Path, dir: true})
+			if !s.IsExternal() {
+				row.Drag(cardDragged{space: s.ID, rel: n.Path, dir: true})
+			}
 			row.OnDragging(func(in bool) {
 				alpha := float32(1)
 				if in {
@@ -918,7 +920,7 @@ func (a *App) cardDoc(s *space.Space, n *vault.Node, depth int) {
 		})
 	}
 	if missing {
-		row.Tooltip(i18n.T("文件已不存在") + " · " + s.ExternalFiles[rel])
+		row.Tooltip(i18n.T("文件已不存在") + " · " + externalNodePath(s, rel))
 	}
 	if chosen {
 		row.Style(style.Background(glass(t))).Style(style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: black.Alpha(0.07)}))

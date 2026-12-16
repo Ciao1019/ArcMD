@@ -438,6 +438,9 @@ func (a *App) placeEntriesWithUndo(group []string, dir string, index int, withUn
 	if sp == nil || !a.flush() {
 		return
 	}
+	if sp.IsExternal() && len(group) > 0 && parentDir(group[0]) != dir {
+		return
+	}
 	kids := a.childrenOf(dir)
 	inGroup := make(map[string]bool, len(group))
 	for _, p := range group {

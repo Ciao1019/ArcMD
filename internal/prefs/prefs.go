@@ -91,6 +91,10 @@ type Prefs struct {
 	ToolbarItems []string `json:"toolbarItems,omitempty"`
 	// AutoSpace puts a space between Chinese and Latin text as it is typed.
 	AutoSpace bool `json:"autoSpace,omitempty"`
+	// ExternalAutoImport imports the folder of an external file into the
+	// built-in external space when that file is opened, showing every
+	// document beside it.
+	ExternalAutoImport bool `json:"externalAutoImport,omitempty"`
 	// CopyPlainText strips Markdown formatting and omits external HTML/Markdown
 	// pasteboard formats on standard copy while keeping ArcMD's internal
 	// fragment format for in-app rich paste.

@@ -628,6 +628,7 @@ func (a *App) planDOCXTasks(job *docxExport) {
 											DocSubdirAssets: sp.DocSubdirAssets,
 											AssetsDirName:   sp.AssetsDirName,
 											ExternalFiles:   sp.ExternalFiles,
+											ExternalDirs:    sp.ExternalDirs,
 										},
 										rel: rel,
 									}

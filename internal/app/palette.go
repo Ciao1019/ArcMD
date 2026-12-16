@@ -262,7 +262,7 @@ func (a *App) actions() []action {
 			cmd(i18n.T("清理外部空间中不存在的文件"), "", func() { a.cleanMissingExternal(ext) })
 		}
 		if a.regularSpaceCount() > 0 {
-			if len(ext.ExternalFiles) > 0 {
+			if len(ext.ExternalFiles) > 0 || len(ext.ExternalDirs) > 0 {
 				// Clearing a non-empty collection also drops its history and
 				// references, so the command bar asks for a second Enter.
 				danger(i18n.T("清空并隐藏外部空间"), "", a.clearAndHideExternal)

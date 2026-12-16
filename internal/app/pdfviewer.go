@@ -331,7 +331,11 @@ func (a *App) openPDFFrom(d *document, rawURL string, split bool) {
 			a.notify("无法打开 PDF。%v", err)
 			return
 		}
-		name := extSp.AddExternal(full)
+		name := a.registerExternalFile(extSp, full)
+		if name == "" {
+			a.notify("无法打开 PDF。%v", filepath.Base(full))
+			return
+		}
 		a.saveState()
 		sp, rel = extSp, name
 	}

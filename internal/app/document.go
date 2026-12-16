@@ -1594,13 +1594,7 @@ func (d *document) startAsyncAutosave(post func(func())) {
 	targetLE := d.targetLineEnding()
 	prevBaseline := d.ensureBaseline()
 
-	spClone := *d.space
-	if d.space.ExternalFiles != nil {
-		spClone.ExternalFiles = make(map[string]string, len(d.space.ExternalFiles))
-		for k, v := range d.space.ExternalFiles {
-			spClone.ExternalFiles[k] = v
-		}
-	}
+	spClone := cloneSpaceForSave(d.space)
 	rel := d.rel
 	expectedDisk := d.diskText
 	historyOff := d.historyOff
@@ -1704,13 +1698,7 @@ func (d *document) startAsyncSourceAutosave(post func(func())) {
 	savedText := d.sourceSavedText
 	savedKnown := d.sourceSavedKnown
 
-	spClone := *d.space
-	if d.space.ExternalFiles != nil {
-		spClone.ExternalFiles = make(map[string]string, len(d.space.ExternalFiles))
-		for k, v := range d.space.ExternalFiles {
-			spClone.ExternalFiles[k] = v
-		}
-	}
+	spClone := cloneSpaceForSave(d.space)
 	rel := d.rel
 	expectedDisk := d.diskText
 	historyOff := d.historyOff
@@ -1799,13 +1787,7 @@ func (d *document) startAsyncWhiteboardAutosave(post func(func())) {
 	snap := d.board.SceneSnapshot()
 	prevBaseline := d.boardBaseline
 
-	spClone := *d.space
-	if d.space.ExternalFiles != nil {
-		spClone.ExternalFiles = make(map[string]string, len(d.space.ExternalFiles))
-		for k, v := range d.space.ExternalFiles {
-			spClone.ExternalFiles[k] = v
-		}
-	}
+	spClone := cloneSpaceForSave(d.space)
 	rel := d.rel
 	expectedDisk := d.diskText
 	historyOff := d.historyOff
@@ -1881,13 +1863,7 @@ func (d *document) startAsyncDatabaseAutosave(post func(func())) {
 	prevBaseline := d.dbBaseline
 	dirty := d.databaseDirty()
 
-	spClone := *d.space
-	if d.space.ExternalFiles != nil {
-		spClone.ExternalFiles = make(map[string]string, len(d.space.ExternalFiles))
-		for k, v := range d.space.ExternalFiles {
-			spClone.ExternalFiles[k] = v
-		}
-	}
+	spClone := cloneSpaceForSave(d.space)
 	rel := d.rel
 	expectedDisk := d.diskText
 	historyOff := d.historyOff

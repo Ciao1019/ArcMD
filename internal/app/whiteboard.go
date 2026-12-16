@@ -179,7 +179,7 @@ func (a *App) linkedMentionsFor(d *document, services *ui.Context) ([]string, bo
 		sources = append(sources, space.Space{
 			ID: sp.ID, Root: sp.Root, AttachmentsDir: sp.AttachmentsDir,
 			PerDocAssets: sp.PerDocAssets, DocSubdirAssets: sp.DocSubdirAssets, AssetsDirName: sp.AssetsDirName,
-			ExternalFiles: maps.Clone(sp.ExternalFiles), Sort: maps.Clone(sp.Sort), Order: order,
+			ExternalFiles: maps.Clone(sp.ExternalFiles), ExternalDirs: maps.Clone(sp.ExternalDirs), Sort: maps.Clone(sp.Sort), Order: order,
 		})
 	}
 	*cache = boardMentionCache{location: location, index: key, loading: true}

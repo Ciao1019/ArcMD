@@ -246,8 +246,10 @@ func (a *App) importDroppedPaths(sp *space.Space, dir string, paths []string) (s
 			continue
 		}
 		if sp.IsExternal() {
-			rels[i] = sp.AddExternal(full)
-			created = append(created, rels[i])
+			rels[i] = a.registerExternalFile(sp, full)
+			if rels[i] != "" {
+				created = append(created, rels[i])
+			}
 			continue
 		}
 		if rel, ok := existingSpaceRel(sp, dir, src); ok {

@@ -2,23 +2,43 @@ package vault
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 )
 
 // Files is an explicit collection of local names mapped to absolute files.
-// It never traverses their parent directories. Callers own the map and must
-// copy it before handing it to a worker.
+// Names may carry slash-separated folders for documents inside an imported
+// directory; it never traverses their parent directories. Callers own the map
+// and must copy it before handing it to a worker.
 type Files map[string]string
+
+// validExternalRel reports whether rel is a clean slash-separated relative
+// path: no absolute or parent segments, no backslashes, and no empty parts.
+func validExternalRel(rel string) bool {
+	if rel == "" || strings.ContainsAny(rel, "\\\x00") || strings.HasPrefix(rel, "/") || strings.HasSuffix(rel, "/") {
+		return false
+	}
+	if path.Clean(rel) != rel {
+		return false
+	}
+	for seg := range strings.SplitSeq(rel, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
 
 // Resolve accepts only registered document names. Ordinary vault.Resolve
 // retains its folder boundary; external files do not weaken that boundary.
 func (f Files) Resolve(rel string) (string, error) {
 	full, ok := f[rel]
-	if !ok || !filepath.IsLocal(rel) || strings.ContainsAny(rel, "/\\") || !IsDocument(rel) || !filepath.IsAbs(full) || !IsDocument(full) {
+	if !ok || !validExternalRel(rel) || !IsDocument(rel) || !filepath.IsAbs(full) || !IsDocument(full) {
 		return "", ErrOutside
 	}
 	return filepath.Clean(full), nil
@@ -56,11 +76,28 @@ func isMissingExternalPath(full string) bool {
 	return fsutil.IsMissingFile(full, err)
 }
 
-// Tree is flat: opening a document does not import its siblings or folders.
+// Tree builds the folders of the registered paths: standalone names stay at
+// the top level while paths with folders become nested folder nodes.
 func (f Files) Tree() []*Node {
-	var nodes []*Node
+	var roots []*Node
+	dirs := map[string]*Node{}
+	var dirNode func(rel string) *Node
+	dirNode = func(rel string) *Node {
+		if n, ok := dirs[rel]; ok {
+			return n
+		}
+		n := &Node{Name: path.Base(rel), Path: rel, Dir: true}
+		dirs[rel] = n
+		if parent := path.Dir(rel); parent != "." {
+			p := dirNode(parent)
+			p.Children = append(p.Children, n)
+		} else {
+			roots = append(roots, n)
+		}
+		return n
+	}
 	for _, d := range f.List() {
-		n := &Node{Name: d.Path, Path: d.Path}
+		n := &Node{Name: path.Base(d.Path), Path: d.Path}
 		full := f[d.Path]
 		if info, err := os.Stat(full); err == nil {
 			if info.IsDir() {
@@ -71,7 +108,38 @@ func (f Files) Tree() []*Node {
 		} else if fsutil.IsMissingFile(full, err) {
 			n.Missing = true
 		}
-		nodes = append(nodes, n)
+		if i := strings.LastIndexByte(d.Path, '/'); i > 0 {
+			parent := dirNode(d.Path[:i])
+			parent.Children = append(parent.Children, n)
+		} else {
+			roots = append(roots, n)
+		}
 	}
-	return nodes
+	var arrange func([]*Node) time.Time
+	arrange = func(nodes []*Node) time.Time {
+		var latest time.Time
+		for _, n := range nodes {
+			if n.Dir {
+				t := arrange(n.Children)
+				n.Modified = t
+				if t.After(latest) {
+					latest = t
+				}
+			} else if n.Modified.After(latest) {
+				latest = n.Modified
+			}
+		}
+		slices.SortStableFunc(nodes, func(a, b *Node) int {
+			if a.Dir != b.Dir {
+				if a.Dir {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+		})
+		return latest
+	}
+	arrange(roots)
+	return roots
 }

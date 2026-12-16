@@ -342,7 +342,11 @@ func (a *App) openBookFrom(d *document, rawURL string, split bool) {
 			a.notify("无法打开文档。%v", err)
 			return
 		}
-		name := extSp.AddExternal(full)
+		name := a.registerExternalFile(extSp, full)
+		if name == "" {
+			a.notify("无法打开文档。%v", filepath.Base(full))
+			return
+		}
 		a.saveState()
 		sp, rel = extSp, name
 	}

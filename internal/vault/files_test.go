@@ -91,3 +91,54 @@ func TestFilesMissingDetection(t *testing.T) {
 		}
 	}
 }
+
+func TestFilesNestedPathsAndTree(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{"standalone.md", "notes/a.md", "notes/sub/b.md"} {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(rel), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := Files{
+		"standalone.md":    filepath.Join(root, "standalone.md"),
+		"notes/a.md":       filepath.Join(root, "notes", "a.md"),
+		"notes/sub/b.md":   filepath.Join(root, "notes", "sub", "b.md"),
+		"../escape.md":     filepath.Join(root, "standalone.md"),
+		"notes/../up.md":   filepath.Join(root, "standalone.md"),
+		"notes\\win.md":    filepath.Join(root, "standalone.md"),
+		"notes//double.md": filepath.Join(root, "standalone.md"),
+		"/abs.md":          filepath.Join(root, "standalone.md"),
+	}
+	for _, rel := range []string{"standalone.md", "notes/a.md", "notes/sub/b.md"} {
+		if _, err := f.Resolve(rel); err != nil {
+			t.Fatalf("Resolve(%q): %v", rel, err)
+		}
+	}
+	for _, rel := range []string{"../escape.md", "notes/../up.md", "notes\\win.md", "notes//double.md", "/abs.md", "notes"} {
+		if _, err := f.Resolve(rel); err == nil {
+			t.Fatalf("Resolve(%q) succeeded", rel)
+		}
+	}
+	if docs := f.List(); len(docs) != 3 {
+		t.Fatalf("List = %v", docs)
+	}
+	nodes := f.Tree()
+	if len(nodes) != 2 || !nodes[0].Dir || nodes[0].Name != "notes" || nodes[0].Path != "notes" || nodes[1].Dir || nodes[1].Name != "standalone.md" {
+		t.Fatalf("top-level tree = %+v", nodes)
+	}
+	notes := nodes[0]
+	if len(notes.Children) != 2 || !notes.Children[0].Dir || notes.Children[0].Name != "sub" || notes.Children[1].Dir || notes.Children[1].Name != "a.md" {
+		t.Fatalf("notes children = %+v", notes.Children)
+	}
+	sub := notes.Children[0]
+	if len(sub.Children) != 1 || sub.Children[0].Path != "notes/sub/b.md" || sub.Children[0].Dir {
+		t.Fatalf("sub children = %+v", sub.Children)
+	}
+	if n := Find(nodes, "notes/sub/b.md"); n == nil || n.Dir || n.Missing {
+		t.Fatalf("Find nested = %+v", n)
+	}
+}
