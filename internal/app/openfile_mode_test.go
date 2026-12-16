@@ -113,6 +113,37 @@ func TestParseLaunchArgs(t *testing.T) {
 	if req.mode != OpenModeSource || len(req.files) != 0 || req.invalidMode != "" {
 		t.Fatalf("--source alone -> %+v", req)
 	}
+
+	// 10. A folder in the working directory named like a mode (source/, md/,
+	// preview/ …) must not turn the mode value into a folder argument.
+	for _, name := range []string{"source", "code", "raw", "md", "preview", "rich"} {
+		if err := os.MkdirAll(filepath.Join(wd, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		value string
+		want  OpenViewMode
+	}{
+		{"source", OpenModeSource},
+		{"code", OpenModeSource},
+		{"raw", OpenModeSource},
+		{"md", OpenModeSource},
+		{"preview", OpenModeSplit},
+		{"rich", OpenModeRich},
+	} {
+		req = parseLaunchArgs([]string{"--mode", tc.value, "a.md"}, wd)
+		if req.mode != tc.want || req.invalidMode != "" || len(req.files) != 1 || req.files[0] != docA {
+			t.Fatalf("--mode %s a.md with %s/ folder present -> %+v", tc.value, tc.value, req)
+		}
+	}
+
+	// 11. An unrecognised value that names an existing folder is still left
+	// for the folder argument.
+	req = parseLaunchArgs([]string{"--mode", "VaultDir"}, wd)
+	if req.invalidMode == "" || req.mode != OpenModeDefault || len(req.files) != 1 || req.files[0] != folder {
+		t.Fatalf("--mode VaultDir -> %+v", req)
+	}
 }
 
 func TestLaunchOpenModesWithUIAndPrefsIsolation(t *testing.T) {

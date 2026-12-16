@@ -247,13 +247,19 @@ func parseLaunchArgs(args []string, workingDir string) launchRequest {
 			case "--mode", "-mode":
 				if i+1 < len(args) {
 					next := args[i+1]
+					// A recognised mode name always wins, even when the working
+					// directory happens to contain a folder with the same name
+					// (source/, code/, md/ …). Only an unrecognised value is
+					// checked against the file system, so that a missing value
+					// does not swallow the document path that follows it.
+					if m, ok := ParseOpenViewMode(next); ok && m != OpenModeDefault {
+						i++
+						req.mode, req.invalidMode = m, ""
+						continue
+					}
 					if !strings.HasPrefix(next, "-") && !isDocumentOrDirArg(next, workingDir) {
 						i++
-						if m, ok := ParseOpenViewMode(next); ok && m != OpenModeDefault {
-							req.mode, req.invalidMode = m, ""
-						} else {
-							req.invalidMode = next
-						}
+						req.invalidMode = next
 						continue
 					}
 				}
