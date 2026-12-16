@@ -526,3 +526,41 @@ func TestExternalAutoImportMergesNestedFolder(t *testing.T) {
 		t.Fatalf("reloaded merged dirs = %+v", got)
 	}
 }
+
+func TestExternalAutoImportWithNilManifestMap(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.setExternalAutoImport(true)
+	firstDir := externalDir(t)
+	first := externalDoc(t, firstDir, "First.md", "# First\n")
+	if !a.openSystemFile(first) {
+		t.Fatal("open first")
+	}
+	sp := a.doc.space
+	alias := ""
+	for name, root := range sp.ExternalDirs {
+		if root == firstDir {
+			alias = name
+		}
+	}
+	a.forgetExternalDir(sp, alias)
+	// An external space with no documents omits externalFiles when saved, so
+	// reload leaves the manifest map nil.
+	sp.ExternalFiles = nil
+	secondDir := externalDir(t)
+	second := externalDoc(t, secondDir, "Second.md", "# Second\n")
+	if !a.openSystemFile(second) {
+		t.Fatal("open second")
+	}
+	if sp.ExternalDirs == nil || len(sp.ExternalDirs) != 1 {
+		t.Fatalf("dirs = %v", sp.ExternalDirs)
+	}
+	secondAlias := ""
+	for name, root := range sp.ExternalDirs {
+		if root == secondDir {
+			secondAlias = name
+		}
+	}
+	if secondAlias == "" || sp.ExternalFiles[secondAlias+"/Second.md"] != second {
+		t.Fatalf("files = %v, rel = %q", sp.ExternalFiles, a.doc.rel)
+	}
+}

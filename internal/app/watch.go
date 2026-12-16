@@ -221,6 +221,7 @@ func (a *App) externalDirChanged(sp *space.Space, alias, dir string, events []my
 	if sp == nil || !sp.IsExternal() || sp.ExternalDirs[alias] != dir {
 		return
 	}
+	ensureExternalFiles(sp)
 	a.invalidateConflictsCache()
 	prefix := alias + "/"
 	type relMove struct{ from, to string }

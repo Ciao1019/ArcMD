@@ -30,6 +30,15 @@ func cloneSpaceForSave(sp *space.Space) space.Space {
 	return clone
 }
 
+// ensureExternalFiles makes the manifest writable before recording entries.
+// A space with no documents omits the map in spaces.json, so a reload leaves
+// it nil even though the built-in space itself exists.
+func ensureExternalFiles(sp *space.Space) {
+	if sp != nil && sp.IsExternal() && sp.ExternalFiles == nil {
+		sp.ExternalFiles = map[string]string{}
+	}
+}
+
 // canonicalExternalPath returns an absolute, symlink-resolved path when it can
 // be resolved, falling back to a cleaned absolute path for missing targets.
 func canonicalExternalPath(p string) string {
@@ -181,6 +190,7 @@ func (a *App) syncExternalDir(sp *space.Space, alias string) bool {
 	if !ok {
 		return false
 	}
+	ensureExternalFiles(sp)
 	scanned, err := a.scanExternalDir(sp, alias, dir)
 	if err != nil {
 		// A missing or unreadable root keeps its registered entries so they
@@ -279,6 +289,7 @@ func (a *App) importExternalDir(sp *space.Space, dir, openFull string) (alias, r
 	if sp == nil || !sp.IsExternal() {
 		return "", "", errors.New(i18n.T("只能导入到外部空间。"))
 	}
+	ensureExternalFiles(sp)
 	clean := canonicalExternalPath(dir)
 	info, statErr := os.Stat(clean)
 	if statErr != nil {
@@ -445,6 +456,7 @@ func (a *App) registerExternalFile(sp *space.Space, full string) string {
 	if sp == nil || !sp.IsExternal() || !filepath.IsAbs(full) {
 		return ""
 	}
+	ensureExternalFiles(sp)
 	full = canonicalExternalPath(full)
 	if rel := a.externalRelForFull(sp, full); rel != "" {
 		return rel
