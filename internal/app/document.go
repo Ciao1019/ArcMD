@@ -20,7 +20,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/comments"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
@@ -101,7 +100,8 @@ type document struct {
 	previewCaret               int
 	previewCaretPending        bool
 	previewScrollCenterPending bool
-	previewEnteredY            float32
+	sourceReturn               *sourceReturnPosition
+	splitReturn                *sourcePreviewPosition
 	sourceInit                 bool
 	sourceSynced               string
 	sourceObserved             string
@@ -176,8 +176,6 @@ type document struct {
 	sourceViewHeight           float32
 	sourceViewportH            float32
 	sourceScrollLeader         sourceScrollSide
-	sourceScrollSuppress       sourceScrollSide
-	sourceScrollSuppressY      float32
 	sourceSyncCacheKey         sourceSyncCacheKey
 	sourceSyncCacheValid       bool
 	sourceSyncAnchors          []sourceScrollAnchor
@@ -523,8 +521,6 @@ func (d *document) initSourceBuffer(rawDisk string, richDirty bool) {
 	d.sourceRichReplacePending = false
 	d.sourceRichReplaceText = ""
 	d.sourceScrollLeader = sourceScrollNone
-	d.sourceScrollSuppress = sourceScrollNone
-	d.sourceScrollSuppressY = 0
 	d.sourceSyncCacheValid = false
 	d.sourceSyncAnchors = nil
 }
@@ -649,8 +645,6 @@ func (d *document) refreshSourceFromModel() {
 	d.sourceRichReplacePending = false
 	d.sourceRichReplaceText = ""
 	d.sourceScrollLeader = sourceScrollNone
-	d.sourceScrollSuppress = sourceScrollNone
-	d.sourceScrollSuppressY = 0
 	d.sourceSyncCacheValid = false
 	d.sourceSyncAnchors = nil
 	d.sourceVersion++
@@ -988,15 +982,21 @@ func (d *document) toggleMode() {
 		anchor := d.ed.SourceAnchor()
 		richDirty := d.dirty()
 		doc := d.ed.Committed()
+		previous := d.preview
 		d.initSourceBuffer(d.diskText, richDirty)
-		d.previewCaret = editor.MarkdownSourceOffset(doc, d.preview, anchor)
+		if pos := d.sourceReturn; pos != nil && pos.matchesRich(d, anchor) && previous == d.preview {
+			d.previewCaret = pos.caret
+		} else {
+			d.sourceReturn = nil
+			d.splitReturn = nil
+			d.previewCaret = editor.MarkdownSourceOffset(doc, d.preview, anchor)
+		}
 		d.sourceCaret = d.previewCaret
 		d.sourceSelStart, d.sourceSelEnd = d.previewCaret, d.previewCaret
 		d.previewScroll.SetY(0)
 		d.previewCaretPending = true
-		d.previewScrollCenterPending = d.previewCaret > 0
+		d.previewScrollCenterPending = true
 		d.sourceFocusPending = true
-		d.previewEnteredY = -1
 		d.source = true
 		d.sourceSplit = d.prefs != nil && d.prefs.SourceSplit
 		if d.sourceSplit {
@@ -1022,6 +1022,7 @@ func (d *document) toggleMode() {
 	d.flushSourcePreviewEdits(true)
 	caret := d.sourceCaret
 	caretMoved := d.sourceCaretMoved
+	pos := d.sourcePositionAt(d.sourceLines.ScrollY)
 	changed := d.syncSourceToModel()
 	d.sourceFind.open = false
 	d.sourceComposing = false
@@ -1044,12 +1045,22 @@ func (d *document) toggleMode() {
 				}
 			}
 		}
-	} else if d.previewScroll.MaxY() > 0 && (d.previewEnteredY < 0 || abs32Doc(d.previewScroll.Y()-d.previewEnteredY) > 4) {
-		frac := min(max(d.previewScroll.Y()/d.previewScroll.MaxY(), 0), 1)
-		if id := markdownBlockAtFraction(doc, d.preview, frac); id != "" {
-			d.ed.ScrollToBlock(id)
+	} else if pos != nil && !pos.sameViewport(d.sourceReturn) {
+		// Keep the rich view untouched when the source returned to its
+		// starting position, even if the user scrolled in between.
+		if pos.line == 0 && pos.offset < 1 {
+			d.ed.SetScrollYImmediate(0)
+		} else {
+			at := runeOffsetAtLine(d.preview, pos.line)
+			anchor, _, frac := editor.BuildMarkdownSourceMap(d.preview).AnchorAtRuneOffset(doc, at)
+			d.ed.LocateAnchorAt(anchor, frac, max(0, sourcePadTop-pos.offset), false)
 		}
 	}
+	d.sourceReturn = pos
+	// TextLines retains the old field. Its width and estimated heights
+	// must never drive the new field's initial scroll.
+	d.sourceLines = ui.TextLines{}
+	d.sourceViewportH, d.sourceViewHeight = 0, 0
 	d.source = false
 	d.sourceSplit = false
 	d.ed.Focus()
@@ -1064,11 +1075,6 @@ func abs32Doc(v float32) float32 {
 
 func markdownBlockRuneOffset(doc *model.Document, md, blockID string) int {
 	return editor.MarkdownSourceOffset(doc, md, editor.SourceAnchor{BlockID: blockID})
-}
-
-func markdownBlockAtFraction(doc *model.Document, md string, frac float32) string {
-	totalRunes := utf8.RuneCountInString(md)
-	return markdownBlockAtRuneOffset(doc, md, int(float32(totalRunes)*frac))
 }
 
 func markdownBlockAtRuneOffset(doc *model.Document, md string, targetRune int) string {
@@ -2113,6 +2119,7 @@ func (d *document) releaseSourcePreview() {
 		return
 	}
 	if d.sourcePreviewEd != nil {
+		d.splitReturn = d.capturePreviewPosition()
 		d.sourcePreviewEd.ClearImages()
 		d.sourcePreviewEd = nil
 	}
@@ -2135,8 +2142,6 @@ func (d *document) releaseSourcePreview() {
 	d.sourceRichReplacePending = false
 	d.sourceRichReplaceText = ""
 	d.sourceScrollLeader = sourceScrollNone
-	d.sourceScrollSuppress = sourceScrollNone
-	d.sourceScrollSuppressY = 0
 	d.sourceSyncCacheValid = false
 	d.sourceSyncAnchors = nil
 	d.sourceFlash = sourceFlashState{}

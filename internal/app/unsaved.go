@@ -49,7 +49,7 @@ func (a *App) discardEdits(d *document) {
 	} else {
 		clean.ed.Scroll = d.ed.Scroll
 		if d.source {
-			clean.previewScroll = d.previewScroll
+			clean.previewScroll.SetY(d.previewScroll.Y())
 		}
 	}
 	a.replaceReferences(d, clean)

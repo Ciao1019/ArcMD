@@ -478,6 +478,17 @@ func b2f(b bool) float32 {
 // editor's configuration without unmounting its native input client.
 func (a *App) documentEditor(d *document, width float32, focus bool) {
 	editor.View(d.ed, a.editorOptionsFor(width, focus, d))
+	if pos := d.sourceReturn; pos != nil && pos.anchor.BlockID == "" {
+		// Pending reveals take effect during the first rich layout.
+		ui.Current().After(0, func() {
+			if !d.source && d.sourceReturn == pos {
+				pos.anchor = d.ed.SourceAnchor()
+				y, _ := d.ed.AnchorContentY(pos.anchor)
+				pos.richOffset = y - d.ed.Scroll.Y()
+				pos.version = d.ed.Version()
+			}
+		})
+	}
 	type editorConfig struct {
 		menuAccent               s.Color
 		options, bookmarks       uint64

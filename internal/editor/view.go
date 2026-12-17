@@ -830,6 +830,9 @@ type Options struct {
 	// OnZoom, when set, receives updated zoom values from ⌘/Ctrl+wheel and trackpad pinch.
 	Zoom   float32
 	OnZoom func(float32)
+	// OnVirtualWheel runs when a virtual page consumes a mouse wheel event
+	// before it can reach an enclosing scroll handler.
+	OnVirtualWheel func()
 	// OnActivity, when set, receives lightweight typing/enter/delete signals.
 	OnActivity func(InputActivity)
 	// Column is the text column's width, 0 for 820. FullWidth spans the full
@@ -1524,6 +1527,9 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					handled := e.input(ev, services.Clipboard().Text, services.WriteClipboard, o.OpenLink)
 					if !handled && ev.Kind == canvasinput.Scroll && e.scrollVirtualPage(ev) {
+						if o.OnVirtualWheel != nil {
+							o.OnVirtualWheel()
+						}
 						return true
 					}
 					if handled {

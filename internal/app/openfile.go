@@ -165,9 +165,6 @@ func (a *App) applyDocumentOpenMode(d *document, mode OpenViewMode) bool {
 		}
 		if d.sourceSplit {
 			d.sourceSplit = false
-			if d.previewScroll.native != nil {
-				d.previewScroll.native.Set(d.previewScroll.Y() <= 0.5)
-			}
 			d.flushSourcePreviewEdits(true)
 			d.releaseSourcePreview()
 		}
@@ -177,9 +174,6 @@ func (a *App) applyDocumentOpenMode(d *document, mode OpenViewMode) bool {
 		}
 		if !d.sourceSplit {
 			d.sourceSplit = true
-			if d.previewScroll.native != nil {
-				d.previewScroll.native.Set(d.previewScroll.Y() <= 0.5)
-			}
 			d.sourcePreviewLine = 0
 			d.sourcePreviewCaret = -1
 			d.sourcePreviewBlock = ""

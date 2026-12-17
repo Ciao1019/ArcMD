@@ -247,6 +247,10 @@ func (m *MarkdownSourceMap) refineAnchorAtByte(docBlk, srcBlk *document.Block, s
 		anchor.LeafID = docBlk.ID
 		anchor.UTF16Off = 0
 		anchor.FromCaret = true
+	case "math":
+		anchor.LeafID = docBlk.ID
+		anchor.UTF16Off = 0
+		anchor.FromCaret = true
 	case "code":
 		lines := splitSourceLines(m.source, sp[0], sp[1])
 		if len(lines) == 0 {

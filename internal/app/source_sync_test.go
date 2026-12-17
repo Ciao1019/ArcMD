@@ -13,6 +13,156 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestExternalMarkdownModeRoundTrips(t *testing.T) {
+	var raw strings.Builder
+	for i := range 600 {
+		// Character fractions and estimated pixel fractions diverge on
+		// documents with uneven wrapping and many short formula lines.
+		fmt.Fprintf(&raw, "## Section %d\n\n", i)
+		if i%5 == 0 {
+			raw.WriteString(strings.Repeat("一段很长的 **说明** 和公式 $x^2+y^2$。", 12))
+			raw.WriteString("\n\n")
+		}
+		fmt.Fprintf(&raw, "Answer %d\n\n$$\nx = %d\n$$\n\n", i, i)
+	}
+	for _, split := range []bool{false, true} {
+		t.Run(fmt.Sprintf("split=%v", split), func(t *testing.T) {
+			a, tt := newExternalTestApp(t)
+			a.prefs.SourceSplit = split
+			if !a.openSystemFile(externalFile(t, "Answers.md", raw.String())) {
+				t.Fatal("open external Markdown")
+			}
+			d := a.doc
+			settle := func() { tt.Advance(400 * time.Millisecond); tt.Frame() }
+			toggle := func() { tt.Key(ui.Cmd|ui.Shift, ui.KeyM); settle() }
+			settle()
+			d.ed.SetScrollYImmediate(d.ed.Scroll.MaxY() * .67)
+			settle()
+			richY, richBlock := d.ed.Scroll.Y(), d.ed.SourceAnchor().BlockID
+			if richY < 10000 {
+				t.Fatal("expected a deep reading position")
+			}
+			for pass := range 3 {
+				toggle()
+				line, _ := lineColAtRune(d.preview, d.sourceCaret)
+				if y := d.sourceLines.Top(line-1) - d.sourceLines.ScrollY; y < -1 || y > d.sourceViewportH {
+					t.Fatalf("mapped line %d is outside the source viewport at %.1f", line, y)
+				}
+				if pass == 1 {
+					// Returning to the same line and offset should be equivalent
+					// to an untouched view, even after real scroll events.
+					r, ok := tt.Find("Markdown 源码视口")
+					if !ok {
+						t.Fatal("missing source viewport")
+					}
+					tt.Scroll(r.Center(), 0, 8)
+					tt.Scroll(r.Center(), 0, -8)
+					settle()
+				}
+				toggle()
+				if d.ed.SourceAnchor().BlockID != richBlock || abs32Doc(d.ed.Scroll.Y()-richY) > 1 {
+					t.Fatalf("untouched rich view drifted from %.1f to %.1f", richY, d.ed.Scroll.Y())
+				}
+			}
+			toggle()
+			r, ok := tt.Find("Markdown 源码视口")
+			if !ok {
+				t.Fatal("missing source viewport")
+			}
+			tt.Scroll(r.Center(), 0, -6500)
+			settle()
+			// Compare actual content on screen, not the pixel total MyGo
+			// estimates for all the unmeasured paragraphs above it.
+			line := d.sourceLines.At(d.sourceLines.ScrollY)
+			top := d.sourceLines.Top(line) - d.sourceLines.ScrollY
+			checkSource := func() {
+				t.Helper()
+				if got := d.sourceLines.Top(line) - d.sourceLines.ScrollY; abs32Doc(got-top) > 1 {
+					t.Fatalf("source line %d moved from %.1f to %.1f", line, top, got)
+				}
+			}
+			var previewRune int
+			var previewTop float32
+			if split {
+				ed := d.sourcePreviewEd
+				anchor := ed.SourceAnchor()
+				previewRune = d.sourcePreviewMap.SourceOffset(ed.Doc, anchor)
+				y, _, _ := ed.BlockBand(anchor.BlockID)
+				previewTop = y - ed.Scroll.Y()
+			}
+			checkPreview := func() {
+				t.Helper()
+				if split {
+					ed := d.sourcePreviewEd
+					anchor, _, _ := d.sourcePreviewMap.AnchorAtRuneOffset(ed.Doc, previewRune)
+					y, _, ok := ed.BlockBand(anchor.BlockID)
+					if !ok || abs32Doc(y-ed.Scroll.Y()-previewTop) > 1 {
+						t.Fatalf("preview block moved from %.1f to %.1f", previewTop, y-ed.Scroll.Y())
+					}
+				}
+			}
+			toggle()
+			if abs32Doc(d.ed.Scroll.Y()-richY) < 1000 {
+				t.Fatal("deliberate source scroll did not navigate the rich view")
+			}
+			toggle()
+			checkSource()
+			checkPreview()
+			for range 2 {
+				for range 2 {
+					if err := tt.Click("分栏预览"); err != nil {
+						t.Fatal(err)
+					}
+					settle()
+				}
+				checkSource()
+				checkPreview()
+			}
+			if split {
+				// Virtual pages consume mouse notches before they bubble to
+				// the split pane. Scroll() alone only covers precise input.
+				src, ok := tt.Find("Markdown 源码视口")
+				if !ok {
+					t.Fatal("missing source viewport")
+				}
+				prev, ok := tt.Find("文档")
+				if !ok {
+					t.Fatal("missing preview")
+				}
+				previewPoint := ui.Point{X: prev.Center().X, Y: src.Center().Y}
+				for _, point := range []ui.Point{previewPoint, src.Center(), previewPoint} {
+					from := d.sourceLines.At(d.sourceLines.ScrollY)
+					offset := d.sourceLines.ScrollY - d.sourceLines.Top(from)
+					y := d.sourcePreviewEd.Scroll.Y()
+					for range 4 {
+						tt.Wheel(point, 0, 99, false, 0)
+						tt.Advance(40 * time.Millisecond)
+					}
+					settle()
+					to := d.sourceLines.At(d.sourceLines.ScrollY)
+					if to <= from || d.sourcePreviewEd.Scroll.Y() <= y {
+						t.Fatalf("wheel at %v: source line %d -> %d, preview %.1f -> %.1f", point, from, to, y, d.sourcePreviewEd.Scroll.Y())
+					}
+					if point == src.Center() {
+						distance := d.sourceLines.ScrollY - d.sourceLines.Top(from) - offset
+						if abs32Doc(distance-4*99) > 1 {
+							t.Fatalf("source wheel moved %.1f DIP after reflow, want 396", distance)
+						}
+					}
+				}
+			}
+			// The old source position must not override new rich navigation.
+			toggle()
+			d.ed.SetScrollYImmediate(0)
+			settle()
+			toggle()
+			if d.sourceLines.ScrollY > 1 {
+				t.Fatalf("returning after rich navigation restored stale source Y %.1f", d.sourceLines.ScrollY)
+			}
+		})
+	}
+}
+
 func TestSourceScrollAnchorsMonotonicAndInvertible(t *testing.T) {
 	cases := []struct {
 		name                           string
@@ -164,6 +314,65 @@ func TestSourceSplitClicksAlignWrappedRows(t *testing.T) {
 	}
 	if delta := (rowY(5) - d.previewScroll.Y()) - (r.Y - ed.Scroll.Y()); abs32Doc(delta) > 8 {
 		t.Errorf("source missed the clicked preview row by %.1f DIP", delta)
+	}
+}
+
+func TestSourceSplitMathClickAlignsWithoutColumnDrift(t *testing.T) {
+	// Force virtual layout so locating the formula changes the preview's
+	// estimated height without moving the clicked source line.
+	raw := strings.Repeat("Before.\n\n", 900) +
+		"$$\n\\frac{a^2+b^2}{x^2+y^2} = 1\n$$\n\n" +
+		"$$ x^2 + y^2 = z^2 $$\n\n" +
+		strings.Repeat("After.\n\n", 24)
+	a, tt := newTestApp(t)
+	tt.Resize(1360, 820)
+	if err := vault.Write(root(a), "Math.md", raw); err != nil {
+		t.Fatal(err)
+	}
+	a.open("Math.md")
+	a.toggleSource()
+	d := a.doc
+	a.toggleSourceSplit(d)
+	settle(tt)
+	src, ok := tt.Find("Markdown 源码视口")
+	if !ok {
+		t.Fatal("missing source viewport")
+	}
+	ed := d.sourcePreviewEd
+	for _, needle := range []string{"\\frac", "$$ x^2"} {
+		line := strings.Count(raw[:strings.Index(raw, needle)], "\n")
+		id, _ := d.sourcePreviewMap.BlockAtRuneOffset(ed.Doc, runeOffsetAtLine(raw, line))
+		if b := ed.Engine.BlockByID(id); b == nil || b.Kind != "math" {
+			t.Fatalf("missing display math at line %d", line+1)
+		}
+		d.previewScroll.SetY(d.sourceLineScrollY(line, -200))
+		ed.SetScrollYImmediate(0)
+		settle(tt)
+		rowY := sourcePadTop + d.sourceLines.Top(line) - d.sourceLines.ScrollY
+		var aligned float32
+		caret := -1
+		for i, x := range []float32{6, 110, 50} {
+			tt.ClickAt(ui.Point{X: src.X + sourcePadLeft + x, Y: src.Y + rowY + 6})
+			for range 4 {
+				tt.Frame()
+			}
+			if got, _ := lineColAtRune(raw, d.sourceCaret); got != line+1 || d.sourceCaret == caret || ed.FlashingBlock() != id {
+				t.Fatalf("click %d did not move the caret on line %d and highlight its formula", i, line+1)
+			}
+			caret = d.sourceCaret
+			if y := sourcePadTop + d.sourceLines.Top(line) - d.sourceLines.ScrollY; abs32Doc(y-rowY) > 1 {
+				t.Fatalf("click moved source line %d from %.1f to %.1f", line+1, rowY, y)
+			}
+			if i == 0 {
+				aligned = ed.Scroll.Y()
+				y, ok := ed.LeafTopY(id)
+				if !ok || abs32Doc(y-aligned-rowY) > 2 {
+					t.Errorf("formula at %.1f, want source row at %.1f", y-aligned, rowY)
+				}
+			} else if abs32Doc(ed.Scroll.Y()-aligned) > 1 {
+				t.Errorf("changing columns on line %d moved preview from %.1f to %.1f", line+1, aligned, ed.Scroll.Y())
+			}
+		}
 	}
 }
 
