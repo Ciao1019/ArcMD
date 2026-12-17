@@ -938,9 +938,21 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 	root.OnShortcut(ui.Cmd, ui.KeyG, func() { findNext(1) })
 	root.OnShortcut(ui.Cmd|ui.Shift, ui.KeyG, func() { findNext(-1) })
 	root.OnKey(func(ev ui.KeyEvent) bool {
-		if ev.Key == ui.KeyEscape && ev.Mods == 0 && v.FindOpen {
+		if ev.Mods == 0 && ev.Key == ui.KeyEscape && v.FindOpen {
 			v.closeFind()
 			return true
+		}
+		// MyGo leaves printable shortcuts to the chapter's read-only text
+		// client. Handle brackets here, but let the find field type them.
+		if ev.Mods == 0 && !v.FindOpen && v.IsEPUB() && v.ChapterCount() > 1 {
+			switch ev.Key {
+			case ui.KeyBracketLeft:
+				v.StepChapter(-1)
+				return true
+			case ui.KeyBracketRight:
+				v.StepChapter(1)
+				return true
+			}
 		}
 		return false
 	})
@@ -953,10 +965,8 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 	}
 	navigate(0, ui.KeyLeft, -1)
 	navigate(ui.Alt, ui.KeyLeft, -1)
-	navigate(0, ui.KeyBracketLeft, -1)
 	navigate(0, ui.KeyRight, 1)
 	navigate(ui.Alt, ui.KeyRight, 1)
-	navigate(0, ui.KeyBracketRight, 1)
 	for _, key := range []ui.Key{ui.KeyUp, ui.KeyDown, ui.KeyPageUp, ui.KeyPageDown} {
 		root.OnShortcut(0, key, func() {
 			if v.FindOpen || v.ShowSource || v.activeWebView != nil {

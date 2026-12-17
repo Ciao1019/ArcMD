@@ -228,7 +228,12 @@ func tourThemePreview(anchor ui.Element, place ui.Placement, build func(ui.Eleme
 		card.IgnoreInput(true).AccessHidden(true).Style(style.Origin(0, .5), style.Dynamic(func() style.Attr {
 			const room = tourCardWidth + tourMargin + tourGap + tourHolePad
 			limit := win.Get().Width - room
-			left := anchor.LayoutBounds().X + anchor.Size().Get().Width + place.Offset
+			b := anchor.LayoutBounds()
+			aw := anchor.Size().Get().Width
+			if aw == 0 {
+				aw = b.W
+			}
+			left := b.X + aw + place.Offset
 			if left >= room || left+editorCardW <= limit {
 				return style.Of(style.X(0), style.Scale(1))
 			}

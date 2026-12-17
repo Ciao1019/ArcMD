@@ -244,7 +244,7 @@ func (p *toolbarPicker) tile(t *ui.Theme, def toolbarItemDef) {
 		ink := t.Text.Alpha(0.72)
 		if added {
 			ink = t.Accent
-			tile.Disabled(true).Description(i18n.T("已启用")).Style(s.Background(t.Accent.Alpha(0.10)), s.BorderColor(t.Accent.Alpha(0.32)))
+			tile.Disabled(true).IgnoreInput(true).Description(i18n.T("已启用")).Style(s.Background(t.Accent.Alpha(0.10)), s.BorderColor(t.Accent.Alpha(0.32)))
 		} else {
 			d := toolbarDrag{id: def.id, from: -1}
 			tile.Tooltip(i18n.T(def.tip)+"\n"+hint).Style(s.Cursor(s.CursorGrab), s.Background(t.Text.Alpha(0.035)),

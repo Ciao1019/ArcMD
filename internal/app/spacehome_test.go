@@ -1565,21 +1565,27 @@ func TestSpaceHomeShortcutsDoNotSwallowTyping(t *testing.T) {
 	}
 
 	// 2. Inside every morph composer (Note, Doc, Board, Ask), bare n and c must
-	// not be claimed by Space Home's window shortcuts (Issue #292).
+	// not be claimed by Space Home's window shortcuts (Issue #292). MyGo's
+	// FocusTakesText also suppresses window shortcuts while the composer input
+	// takes text, so verify both that the input stays active and receives typed
+	// letters without changing Space Home's morph state.
 	for _, act := range []homeMorphAction{homeActNote, homeActDoc, homeActBoard, homeActAsk} {
 		a.setMorphView(homeMorphComposer, act)
 		a.modelChanged()
 		tt.Frame()
-		beforeN, beforeC := passed[ui.KeyN], passed[ui.KeyC]
+		if !tt.TextInputState().Active {
+			t.Fatalf("composer action=%v did not focus its text input", act)
+		}
 		tt.Key(0, ui.KeyN)
 		tt.Key(0, ui.KeyC)
+		tt.Type("nc")
 		tt.Frame()
-		if passed[ui.KeyN] != beforeN+1 || passed[ui.KeyC] != beforeC+1 {
-			t.Fatalf("composer action=%v swallowed n/c: passedN=%d->%d passedC=%d->%d",
-				act, beforeN, passed[ui.KeyN], beforeC, passed[ui.KeyC])
-		}
 		if a.home.morphView != homeMorphComposer || a.home.morphAction != act {
 			t.Fatalf("typing n/c changed composer state: view=%v act=%v", a.home.morphView, a.home.morphAction)
+		}
+		gotText := a.session(a.state.ActiveSpace().ID).morphDrafts[act].text
+		if !strings.Contains(gotText, "nc") {
+			t.Fatalf("composer action=%v did not receive typed n/c: draft=%q", act, gotText)
 		}
 	}
 
@@ -1608,13 +1614,21 @@ func TestSpaceHomeShortcutsDoNotSwallowTyping(t *testing.T) {
 	tt.Frame()
 	a.toggleQA()
 	tt.Frame()
-	beforeN, beforeC = passed[ui.KeyN], passed[ui.KeyC]
+	beforeN = passed[ui.KeyN]
 	tt.Key(0, ui.KeyN)
-	tt.Key(0, ui.KeyC)
 	tt.Frame()
-	if passed[ui.KeyN] != beforeN+1 || passed[ui.KeyC] != beforeC+1 || a.home.morphView != homeMorphFAB {
-		t.Fatalf("QA input beside Space Home had n/c swallowed: passedN=%d->%d passedC=%d->%d view=%v",
-			beforeN, passed[ui.KeyN], beforeC, passed[ui.KeyC], a.home.morphView)
+	if !tt.TextInputState().Active {
+		t.Fatal("opening QA beside Space Home did not focus the QA input")
+	}
+	if a.home.morphView != homeMorphFAB || passed[ui.KeyN] != beforeN+1 {
+		t.Fatalf("QA input beside Space Home had immediate n swallowed: passedN=%d->%d view=%v",
+			beforeN, passed[ui.KeyN], a.home.morphView)
+	}
+	tt.Key(0, ui.KeyC)
+	tt.Type("nc")
+	tt.Frame()
+	if a.home.morphView != homeMorphFAB || !strings.Contains(a.qa.input, "nc") {
+		t.Fatalf("QA input beside Space Home did not receive typed n/c: view=%v qaInput=%q", a.home.morphView, a.qa.input)
 	}
 
 	// 5. Even if homeMorphMenu is open while QA input has focus, N/D/B/A must not hijack typing.
@@ -1622,13 +1636,16 @@ func TestSpaceHomeShortcutsDoNotSwallowTyping(t *testing.T) {
 	a.modelChanged()
 	tt.Frame()
 	for _, k := range []ui.Key{ui.KeyN, ui.KeyD, ui.KeyB, ui.KeyA} {
-		before := passed[k]
 		tt.Key(0, k)
 		tt.Frame()
-		if passed[k] != before+1 || a.home.morphView != homeMorphMenu {
-			t.Fatalf("homeMorphMenu hijacked key %v while QA input focused: passed=%d->%d view=%v",
-				k, before, passed[k], a.home.morphView)
+		if a.home.morphView != homeMorphMenu {
+			t.Fatalf("homeMorphMenu hijacked key %v while QA input focused: view=%v", k, a.home.morphView)
 		}
+	}
+	tt.Type("ndba")
+	tt.Frame()
+	if a.home.morphView != homeMorphMenu || !strings.Contains(a.qa.input, "ndba") {
+		t.Fatalf("homeMorphMenu prevented typing ndba into QA input: view=%v qaInput=%q", a.home.morphView, a.qa.input)
 	}
 
 	// Closing QA returns focus away from text input so resting N works again.
