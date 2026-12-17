@@ -1141,7 +1141,8 @@ func (a *App) paletteView() {
 
 // editorActions exposes Markdown operations without permanent formatting UI.
 func (a *App) editorActions(cmd func(string, string, func())) {
-	ed := a.doc.ed
+	d := a.doc
+	ed := d.ed
 	after := func(run func()) func() {
 		return func() { run(); ed.Focus() }
 	}
@@ -1149,7 +1150,7 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	if ed.ReadOnly {
 		lock = i18n.T("解锁文档")
 	}
-	cmd(lock, "", func() { ed.SetReadOnly(!ed.ReadOnly) })
+	cmd(lock, "", func() { a.setDocumentReadOnly(d, !ed.ReadOnly) })
 	cmd(i18n.T("阅读设置…"), "", func() { a.openSettings(tabAppearance) })
 	cmd(i18n.T("跳转脚注 / 返回正文"), "", func() { ed.FollowFootnote() })
 	cmd(i18n.T("复制为纯文本"), a.keyLabel("copy-plain"), after(ed.CopyPlainText))

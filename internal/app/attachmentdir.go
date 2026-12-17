@@ -930,7 +930,7 @@ func prepareAttachmentRewrite(sp *space.Space, rel, text string, moves map[strin
 }
 
 func (a *App) applyAttachmentRewrite(sp *space.Space, change attachmentRewrite) {
-	if a.residentDocument(sp.ID, change.rel) != nil {
+	if sp.IsReadOnly(change.rel) || a.residentDocument(sp.ID, change.rel) != nil {
 		return
 	}
 	if now, err := readFile(sp, change.rel); err != nil || now != change.before {

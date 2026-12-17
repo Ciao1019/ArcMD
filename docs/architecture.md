@@ -4,7 +4,7 @@ ArcMD is one Go binary with no web stack: [MyGo](https://github.com/egoist/mygo)
 opens the window and draws the interface on the GPU from Go (`package ui`).
 
 ```
-cmd/arcmd ──▶ internal/app ──▶ internal/space       spaces and spaces.json (v10)
+cmd/arcmd ──▶ internal/app ──▶ internal/space       spaces and spaces.json (v15)
     │              │      ├──▶ internal/vault       documents and file ops inside a Space
     │              │      ├──▶ internal/document    rich document model, codec and transactions
     │              │      ├──▶ internal/editor      native layout, input and Markdown interchange
@@ -389,6 +389,10 @@ Image resizing previews a width outside the document and commits once on
 release; arrow keys resize and Home restores natural size. The preview supports
 5%–800% continuous zoom at the pointer, pan, fit and original-size controls.
 Reading font size and line height are global preferences, separate from fixed
-PDF paper metrics. Each retained editor has a session reading lock. The engine
-rejects text and structural transactions, composition, undo and redo while
-locked; selection, copy, search and navigation remain available.
+PDF paper metrics. Locking a document or whiteboard records its relative path
+in the owning space's `readOnlyDocs` in the local `spaces.json`. Unlocking
+removes that entry. Locks follow renames and moves across spaces, survive
+restarts, and are cleared when the document is removed. Temporary external
+files keep their locks in memory until promoted. The engine rejects text and
+structural transactions, composition, undo and redo while locked. Selection,
+copy, search and navigation remain available.

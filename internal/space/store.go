@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
@@ -140,6 +141,10 @@ func (st *State) persistedCopy() *State {
 
 func cloneExternalWithoutTemp(sp *Space, temp map[string]bool) *Space {
 	cp := *sp
+	cp.ReadOnlyDocs = maps.Clone(sp.ReadOnlyDocs)
+	for rel := range temp {
+		delete(cp.ReadOnlyDocs, rel)
+	}
 	if len(sp.ExternalFiles) > 0 {
 		cp.ExternalFiles = make(map[string]string, len(sp.ExternalFiles))
 		for rel, full := range sp.ExternalFiles {
