@@ -2121,13 +2121,25 @@ func reparseBlockInlineSource(raw string, baseline []parser.Inline) ([]parser.In
 // unescape them.
 func rescuedBlockInlines(parsed *parser.Document, index int) ([]parser.Inline, string, string) {
 	in := parsed.Inlines(index)
-	raw, changed := rewriteImageDestinations(blockInlineSource(parsed, index))
+	inSrc := parsed.Source()
+	raw := blockInlineSource(parsed, index)
+	rewritten, changed := rewriteImageDestinations(raw)
 	if changed {
-		if subIn, subSrc, ok := reparseBlockInlineSource(raw, in); ok {
-			return subIn, raw, subSrc
+		if subIn, subSrc, ok := reparseBlockInlineSource(rewritten, in); ok {
+			in, raw, inSrc = subIn, rewritten, subSrc
 		}
 	}
-	return in, raw, parsed.Source()
+	if needsFalseBracketMathRescue(in, inSrc) {
+		if fixed, fixedChanged := rewriteFalseBracketMath(raw); fixedChanged {
+			if subIn, subSrc, ok := reparseBlockInlineSource(fixed, in); ok {
+				return subIn, fixed, subSrc
+			}
+			if spliced, ok := spliceRescuedBracketMath(in, inSrc); ok {
+				return spliced, fixed, inSrc
+			}
+		}
+	}
+	return in, raw, inSrc
 }
 
 func isRescuableLocalMediaDest(dest string) bool {
@@ -2285,11 +2297,7 @@ func rewriteImageDestinations(raw string) (string, bool) {
 		switch raw[i] {
 		case '\\':
 			if i+1 < len(raw) && (raw[i+1] == '(' || raw[i+1] == '[') {
-				endDelim := `\)`
-				if raw[i+1] == '[' {
-					endDelim = `\]`
-				}
-				if k := strings.Index(raw[i+2:], endDelim); k > 0 {
+				if k := findInlineBracketMathClose(raw[i+2:], raw[i+1]); k > 0 {
 					i = i + 2 + k + 2
 					continue
 				}
@@ -2633,11 +2641,7 @@ func rewriteInlineDollarMath(raw string) (rewritten, tag string, formulas []stri
 		switch raw[i] {
 		case '\\':
 			if i+1 < len(raw) && (raw[i+1] == '(' || raw[i+1] == '[') {
-				endDelim := `\)`
-				if raw[i+1] == '[' {
-					endDelim = `\]`
-				}
-				if k := strings.Index(raw[i+2:], endDelim); k > 0 {
+				if k := findInlineBracketMathClose(raw[i+2:], raw[i+1]); k > 0 {
 					end := i + 2 + k + 2
 					out.WriteString(raw[i:end])
 					i = end
@@ -3829,7 +3833,7 @@ func renderSingleMarkdownItem(blocks []*document.Block, i int, numberedSeq, list
 		if align != "" || b.Indent > 0 || b.Background != "" {
 			text = formatAlignedBlockHTML(fmt.Sprintf("h%d", lvl), align, b.Indent, b.Background, exportHTMLRunsWithComments(b.Runs, b.Comments, true))
 		} else {
-			text = strings.Repeat("#", lvl) + " " + inline
+			text = strings.Repeat("#", lvl) + " " + escapeLeadingHeadingWhitespace(inline)
 		}
 	case "bullet":
 		if align != "" || b.Background != "" || (b.Indent > 0 && !hasParentList) {
@@ -4678,7 +4682,16 @@ func alertMetadata(children []*document.Block) (color, emoji, align string, ok b
 		}
 	}
 	rest := text[end+1:]
-	trimmed := strings.TrimLeft(rest, " \t\n\u2028")
+	// Skip horizontal whitespace on the marker line, then consume at most the
+	// single line break separating "[!TYPE]" from the body so intentional
+	// leading spaces or tabs on the body line are preserved.
+	trimmed := strings.TrimLeft(rest, " \t")
+	switch {
+	case strings.HasPrefix(trimmed, "\n"):
+		trimmed = trimmed[1:]
+	case strings.HasPrefix(trimmed, "\u2028"):
+		trimmed = trimmed[len("\u2028"):]
+	}
 	if strings.HasPrefix(trimmed, "<span ") {
 		if closeIdx := strings.IndexByte(trimmed, '>'); closeIdx > 0 {
 			tagRaw := trimmed[:closeIdx+1]
