@@ -100,19 +100,31 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 	}
 	l := e.LeafAt(target.Start)
 	cur := e.CurrentStyle()
+	if cur.Code && e.filledInline != nil && len(e.pairs) > 0 {
+		// Code stays literal while surrounding bracket pairs move with it.
+		e.shiftPairs(target, document.Len(text))
+		e.Buffer.ReplaceText(r, text)
+		e.pairRevision = e.Revision()
+		return true
+	}
 	if literalBlock(l.Block.Kind) || cur.Code || cur.Kbd {
 		e.pairs = nil
 		return false
 	}
-	if backtick && cur.Link == "" && !e.inInlineMathAt(target.Start) && !e.inImageDestination(target.Start, target.End) &&
-		e.typeInlineCodeDelimiter(l, r, text) {
-		return true
+	if cur.Link == "" && e.caretCommit(r) {
+		if !e.noAutoPair && e.tryFillInline(l, target, text) {
+			return true
+		}
+		if backtick && !e.inInlineMathAt(target.Start) && !e.inImageDestination(target.Start, target.End) {
+			e.typeInlineCodeDelimiter(l, text)
+			return true
+		}
 	}
 	if e.noAutoPair {
 		return false
 	}
 	pair, ok := bracketPairs[text]
-	if ok || text == "”" || text == "’" || text == "-" || text == "." || text == "*" || text == "~" || text == "=" || text == ">" {
+	if ok || text == "”" || text == "’" || text == "-" || text == "." || text == "*" || text == "_" || text == "~" || text == "=" || text == ">" {
 		if (target.Start == target.End || e.mark != nil) && inUnclosedInlineCode(l, target.Start) {
 			e.smartBack = smartRollback{}
 			e.shiftPairs(target, document.Len(text))
@@ -335,6 +347,7 @@ func (e *Editor) tabOutPair() bool {
 	e.smartBack = smartRollback{}
 	if p.close == ")" {
 		e.compileTypedImage(after)
+		e.compileTypedLink()
 	}
 	e.reveal = true
 	return true
@@ -342,6 +355,16 @@ func (e *Editor) tabOutPair() bool {
 
 func (e *Editor) paintActivePair(p *ui.Painter, bounds ui.Rect, t *ui.Theme) {
 	if !e.focused || e.ReadOnly || e.printing {
+		return
+	}
+	if e.inFilledInline() {
+		if rect, _, ok := e.BoundsForRange(e.Selection().Range); ok {
+			row := e.ensureRow(e.rowIndexAt(e.Caret))
+			dx, dy := e.visualOffset(*row)
+			rect.X += bounds.X + dx
+			rect.Y += bounds.Y + dy
+			e.paintTabOutBadge(p, rect, t)
+		}
 		return
 	}
 	ap, _, ok := e.activePair()

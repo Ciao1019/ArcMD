@@ -385,6 +385,13 @@ editors, and disappear on scrolling or Escape. They never create documents.
 `autopair.go` tracks only generated closers, wraps existing styled selections,
 and pairs IME text only on commit. Paste bypasses pairing.
 
+`liveinline.go` applies an inline Markdown edit to one leaf. When a writer
+fills an empty pair such as `****` or the label in `[](url)`, the first
+committed text replaces the markers in one undo step. Typing continues in
+that style until Tab or Right Arrow restores the surrounding style.
+Immediate Backspace restores the literal syntax and the caret inside it.
+Link destinations use the Markdown importer's parser and URL checks.
+
 Image resizing previews a width outside the document and commits once on
 release; arrow keys resize and Home restores natural size. The preview supports
 5%–800% continuous zoom at the pointer, pan, fit and original-size controls.
