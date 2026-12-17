@@ -257,7 +257,7 @@ func (a *App) copyLongImageWith(d *document, dark bool, widthDIP int, scale floa
 	if err != nil {
 		source = d
 	}
-	store, _, _, _ := a.owningDatabaseFor(d)
+	store, _, _ := a.owningDatabaseFor(d)
 	eo := a.longImageEditorOptions(source, d.title(), store != nil, widthDIP, dark)
 	ed := editor.FromDocument(doc)
 	plan := editor.PlanLongImage(ed, editor.LongImageOptions{
@@ -306,7 +306,7 @@ func (a *App) startLongImageRender(job *imgExport) {
 		a.notify("导出失败。%v", err)
 		return
 	}
-	store, _, _, _ := a.owningDatabaseFor(d)
+	store, _, _ := a.owningDatabaseFor(d)
 	job.doc = d
 	job.source = source
 	job.root = root

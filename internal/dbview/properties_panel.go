@@ -13,17 +13,16 @@ import (
 func PagePropertiesView(
 	store *database.Store,
 	recordID string,
-	st *State,
 	collapsed *bool,
 	opts Options,
 ) {
 	c := ui.Current()
-	if store == nil || st == nil {
+	if store == nil || store.SchemaSnapshot() == nil || store.Record(recordID) == nil {
 		return
 	}
-	if store.SchemaSnapshot() == nil || store.Record(recordID) == nil {
-		return
-	}
+	// The table and a record sheet can show the same cell at once. Share the
+	// store, but keep edit signals local so only the clicked view opens a popover.
+	st := NewState(store)
 	pal := paletteOf(ui.Untrack(func() *ui.Theme { return c.Theme() }))
 
 	var revision *ui.Signal[uint64]
@@ -43,10 +42,7 @@ func PagePropertiesView(
 	var lastRev uint64 = initial
 	revKey := func() uint64 {
 		cur := revision.Get()
-		busy := (st.Editing.Get() && st.EditRecordID.Get() == recordID) ||
-			(st.EditPopoverOpen.Get() && st.ActivePopoverRecordID.Get() == recordID) ||
-			st.AddPropOpen.Get()
-		if busy {
+		if st.Editing.Get() || st.EditPopoverOpen.Get() || st.AddPropOpen.Get() {
 			return lastRev
 		}
 		lastRev = cur
@@ -118,6 +114,11 @@ func PagePropertiesView(
 						ui.Show(st.AddPropOpen, func() {
 							addPropertyPopover(addBtn, st, db, opts, pal)
 						})
+						// Adding a relation, rollup or formula rebuilds the sheet with the
+						// new property. Anchor its settings here, even without a toolbar.
+						if prop, idx := db.PropertyByID(st.ConfigPropID.Peek()); idx >= 0 {
+							propertyConfigPopover(addBtn, st, db, *prop, opts, pal)
+						}
 					}
 				})
 			})

@@ -8,6 +8,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -343,7 +344,7 @@ func TestNewRecordOpenPeekAndPageProperties(t *testing.T) {
 	pt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		dbview.PagePropertiesView(st, targetRec.ID, state, &collapsed, dbview.Options{})
+		dbview.PagePropertiesView(st, targetRec.ID, &collapsed, dbview.Options{})
 	}, 480, 400)
 	pt.SetLocale("zh-Hans")
 	pt.Frame()
@@ -536,7 +537,6 @@ func TestBeuiTableSortSelectHandlesAndInsert(t *testing.T) {
 
 func TestPagePropertiesViewUpdatesOnStoreRevision(t *testing.T) {
 	st := buildTestStore(t)
-	state := dbview.NewState(st)
 	rec := st.RecordByPath("产品路线图/plan.md")
 	if rec == nil {
 		t.Fatal("missing plan.md record")
@@ -546,7 +546,7 @@ func TestPagePropertiesViewUpdatesOnStoreRevision(t *testing.T) {
 	pt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		dbview.PagePropertiesView(st, rec.ID, state, &collapsed, dbview.Options{})
+		dbview.PagePropertiesView(st, rec.ID, &collapsed, dbview.Options{})
 	}, 480, 400)
 	pt.SetLocale("zh-Hans")
 	pt.Frame()
@@ -563,6 +563,33 @@ func TestPagePropertiesViewUpdatesOnStoreRevision(t *testing.T) {
 
 	if !pt.HasText("已阻断") || pt.HasText("进行中") {
 		t.Fatalf("expected PagePropertiesView to update status to 已阻断, texts=%v", pt.Texts())
+	}
+}
+
+func TestPagePropertiesConfigureNewRelation(t *testing.T) {
+	store := buildTestStore(t)
+	rec := store.RecordByPath("产品路线图/plan.md")
+	tt := ui.NewTester(func() {
+		dbview.PagePropertiesView(store, rec.ID, nil, dbview.Options{})
+	}, 560, 800)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	for _, label := range []string{"添加属性", "属性类型"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(300 * time.Millisecond)
+	}
+	if err := uitest.ChooseMenuItem(tt, "关联"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("创建"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasExactText("双向关联") || tt.HasExactText("属性名称") {
+		t.Fatalf("expected the new relation's settings in the record sheet, got %v", tt.Texts())
 	}
 }
 
@@ -585,12 +612,11 @@ func TestPagePropertiesURLHoverDoesNotJitterLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	state := dbview.NewState(st)
 	collapsed := false
 	pt := ui.NewTester(func() {
 		c := ui.Current()
 		c.SetTheme(ui.LightTheme())
-		dbview.PagePropertiesView(st, rec.ID, state, &collapsed, dbview.Options{})
+		dbview.PagePropertiesView(st, rec.ID, &collapsed, dbview.Options{})
 	}, 440, 480)
 	pt.SetLocale("zh-Hans")
 	pt.Frame()
