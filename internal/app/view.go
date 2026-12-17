@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/update"
+	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -1239,6 +1240,14 @@ func (a *App) followLink(url string) {
 			}
 			a.notify("找不到链接目标：%s", url)
 			return
+		}
+		// A link to a local file that is not a document is an attachment:
+		// open it in the system's default application.
+		if raw, file, _, ok := splitDocumentLink(url); !ok && file != "" {
+			if full, err := a.doc.localImage(raw); err == nil && regularLinkTarget(full) && !vault.IsDocument(full) {
+				a.openWithDefaultApp(full)
+				return
+			}
 		}
 	}
 	if ui.SafeToOpen(url) {
