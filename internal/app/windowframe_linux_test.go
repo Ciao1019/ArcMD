@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo"
 )
 
 func TestKDEDesktop(t *testing.T) {
@@ -31,6 +33,26 @@ func TestKDEDesktop(t *testing.T) {
 			}
 			if got := hasAppWindowControls(); got != tc.want {
 				t.Fatalf("XDG_CURRENT_DESKTOP=%q: hasAppWindowControls() = %v, want %v", tc.desktop, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNiriWindowsUseTransparentSurfaces(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		socket      string
+		transparent bool
+	}{
+		{name: "other compositor"},
+		{name: "Niri", socket: "/run/user/1000/niri.wayland-1.sock", transparent: true},
+		{name: "unset Niri socket", socket: " ", transparent: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("NIRI_SOCKET", tc.socket)
+			opts := applyLinuxFrameOptions(mygo.WindowOptions{})
+			if opts.Transparent != tc.transparent {
+				t.Fatalf("NIRI_SOCKET=%q: Transparent = %v, want %v", tc.socket, opts.Transparent, tc.transparent)
 			}
 		})
 	}
