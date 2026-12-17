@@ -1288,3 +1288,42 @@ func TestEastAsiaLanguage(t *testing.T) {
 		}
 	}
 }
+
+func TestImageBlockDefaultLeftAlignment(t *testing.T) {
+	doc := document.New()
+	leftImg := document.NewBlock("image", "Default Left")
+	leftImg.URL = "assets/left.png"
+	centerImg := document.NewBlock("image", "Explicit Center")
+	centerImg.URL = "assets/center.png"
+	centerImg.Align = "center"
+	filenameAltImg := document.NewBlock("image", "a.png")
+	filenameAltImg.URL = "assets/a.png"
+	stemAltImg := document.NewBlock("image", "b")
+	stemAltImg.URL = "assets/b.png"
+	pastedAltImg := document.NewBlock("image", "粘贴的图片")
+	pastedAltImg.URL = "assets/c.png"
+	doc.Blocks = []*document.Block{leftImg, centerImg, filenameAltImg, stemAltImg, pastedAltImg}
+
+	pngBytes := makeSolidPNG(120, 60, color.RGBA{51, 109, 244, 255})
+	data, err := Export(doc, Options{
+		LoadImage: func(u string) (*RenderedMedia, error) {
+			return &RenderedMedia{Data: pngBytes, Ext: "png", WidthDIP: 120, HeightDIP: 60}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	xml := string(validateDOCXArchive(t, data)["word/document.xml"])
+	if got := strings.Count(xml, `<w:jc w:val="left"/>`); got < 5 {
+		t.Fatalf("expected default left images and caption (>=5 left jc), got %d in:\n%s", got, xml)
+	}
+	if got := strings.Count(xml, `<w:jc w:val="center"/>`); got < 2 {
+		t.Fatalf("expected explicit centered image and caption (>=2 center jc), got %d in:\n%s", got, xml)
+	}
+	if !strings.Contains(xml, "Default Left") || !strings.Contains(xml, "Explicit Center") {
+		t.Fatalf("real captions missing from DOCX:\n%s", xml)
+	}
+	if got := strings.Count(xml, `<w:pStyle w:val="Caption"/>`); got != 2 {
+		t.Fatalf("expected only 2 caption paragraphs (default filename/pasted alts omitted), got %d in:\n%s", got, xml)
+	}
+}

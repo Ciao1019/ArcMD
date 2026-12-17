@@ -329,9 +329,10 @@ type imageEnterEntry struct {
 	pending bool
 }
 
-// FocusInsertedImage focuses a freshly inserted picture's caption line (with
-// its default filename alt selected so typing immediately writes a caption)
-// and triggers its Polaroid-to-page spring expansion.
+// FocusInsertedImage focuses a freshly inserted picture's caption line (empty
+// placeholder for newly inserted pictures, or selecting any pre-populated alt
+// so typing immediately replaces it) and triggers its Polaroid-to-page spring
+// expansion.
 func (e *Editor) FocusInsertedImage(id string) {
 	e.sync()
 	leaf, ok := e.Engine.LeafByID(id)
@@ -381,14 +382,54 @@ func (e *Editor) FocusInsertedImages(ids []string) {
 	e.reveal = true
 }
 
-func (e *Editor) captionVisible(b *document.Block) bool {
-	if e.printing || b == nil || isAtomicVisualBlock(b) {
-		return false
-	}
-	if e.imageCaptionID == b.ID {
+func isDefaultImageAlt(alt, src string) bool {
+	alt = strings.TrimSpace(alt)
+	if alt == "" {
 		return true
 	}
-	return e.captionedImages[b.ID] && strings.TrimSpace(b.Text()) != ""
+	name := imageName(src)
+	if strings.EqualFold(alt, name) {
+		return true
+	}
+	if ext := path.Ext(name); ext != "" && strings.EqualFold(alt, strings.TrimSuffix(name, ext)) {
+		return true
+	}
+	return alt == i18n.T("粘贴的图片") || alt == "粘贴的图片" || alt == "Pasted image"
+}
+
+func (e *Editor) imageBroken(b *document.Block) bool {
+	if b == nil || b.Kind != "image" {
+		return false
+	}
+	if idx, ok := e.rowIDs[b.ID]; ok && idx >= 0 && idx < len(e.rows) {
+		if f := e.rows[idx].picture; f != nil {
+			return !f.resource.HasVisual() && !f.resource.Loading && !f.resource.Deferred
+		}
+	}
+	if res, ok := e.images[b.URL]; ok {
+		return !res.HasVisual() && !res.Loading && !res.Deferred
+	}
+	return false
+}
+
+func (e *Editor) captionVisible(b *document.Block) bool {
+	if b == nil || e.hideImageCaptions || isAtomicVisualBlock(b) {
+		return false
+	}
+	if !e.printing && e.imageCaptionID == b.ID {
+		return true
+	}
+	if e.imageBroken(b) {
+		return false
+	}
+	text := strings.TrimSpace(b.Text())
+	if text == "" {
+		return false
+	}
+	if e.captionedImages[b.ID] {
+		return true
+	}
+	return !isDefaultImageAlt(text, b.URL)
 }
 
 // frameAt is the frame of an animated picture at now, and how long until
@@ -438,8 +479,9 @@ func (r ImageResource) playbackBitmap(p *ui.Painter, poster *ui.Bitmap) *ui.Bitm
 }
 
 // imageFigure owns the geometry shared by drawing, hit targets and printing.
-// Like Textus, figures are centered at their natural size, constrained only by
-// the column; failed pictures become a compact, actionable dashed card.
+// Figures default to left-aligned at their natural size, constrained only by
+// the column (centered or right-aligned when explicitly set); failed pictures
+// become a compact, actionable dashed card.
 type imageFigure struct {
 	resource           ImageResource
 	bounds             ui.Rect
@@ -877,10 +919,10 @@ func (e *Editor) layoutImage(r *row, o Options) float32 {
 				ph = e.imageMaxHeight
 			}
 		}
-		fx := x + (w-pw)/2
+		fx := x
 		switch b.Align {
-		case "left":
-			fx = x
+		case "center":
+			fx = x + (w-pw)/2
 		case "right":
 			fx = x + w - pw
 		}
@@ -920,10 +962,10 @@ func (e *Editor) layoutImage(r *row, o Options) float32 {
 	}
 	cardW := min(w, max(natural(title, headFont)+22, natural(alt, altFont), natural(f.resource.Problem.text(), reasonFont), 250)+28)
 	cardW = min(cardW, 640)
-	cardX := x + (w-cardW)/2
+	cardX := x
 	switch b.Align {
-	case "left":
-		cardX = x
+	case "center":
+		cardX = x + (w-cardW)/2
 	case "right":
 		cardX = x + w - cardW
 	}
@@ -969,7 +1011,7 @@ func (e *Editor) layoutImage(r *row, o Options) float32 {
 	}
 	f.bounds.H = cursor + 10
 	r.x, r.y = f.bounds.X+14, y+f.altY
-	if e.captionVisible(b) {
+	if !e.printing && e.imageCaptionID == b.ID {
 		// Captions are editable through the block's text input. Keep the
 		// editing line outside the recovery card and its action targets.
 		r.x, r.y = x, y+f.bounds.H+8
@@ -1106,7 +1148,14 @@ func (e *Editor) paintImage(p *ui.Painter, bounds ui.Rect, row row, t *ui.Theme)
 	if !e.printing && e.imageCaptionID == row.leaf.Block.ID && row.leaf.Block.Text() == "" {
 		ph := textlayout.ShapeText(i18n.T("添加图片说明…"), style.Of(style.Font("system-ui"), style.FontSize(13)), 0)
 		pw, _ := ph.Size()
-		ph.Draw(p, bounds.X+row.rect.X+dx+(row.rect.W-pw)/2, bounds.Y+row.y+dy, e.page.Placeholder)
+		phX := bounds.X + row.rect.X + dx
+		switch row.leaf.Block.Align {
+		case "center":
+			phX += (row.rect.W - pw) / 2
+		case "right":
+			phX += row.rect.W - pw
+		}
+		ph.Draw(p, phX, bounds.Y+row.y+dy, e.page.Placeholder)
 	}
 }
 
@@ -1345,6 +1394,20 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 			if ev.Kind != canvasinput.KeyDown {
 				return false
 			}
+			if ev.Key == ui.KeyZ && (ev.Mods == ui.Cmd || ev.Mods == ui.Cmd|ui.Shift) {
+				if e.ReadOnly {
+					e.refused = true
+					e.invalidate()
+					return true
+				}
+				if ev.Mods == ui.Cmd|ui.Shift {
+					e.Redo()
+				} else {
+					e.Undo()
+				}
+				e.Focus()
+				return true
+			}
 			switch ev.Key {
 			case ui.KeyEscape:
 				if e.imgDrag.holding || e.imgDrag.active {
@@ -1474,7 +1537,16 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 						sub.Separator()
 						GlassMenuItem(sub, iconSplit, i18n.T("拆分为独立行")).OnClick(func() {
 							e.seedImageMotion(nil)
-							if e.Engine.ExtractFromColumns(id, -1) {
+							insertAt := -1
+							if f.colIndex == 0 {
+								for i, b := range e.Doc.Blocks {
+									if b.ID == f.rowID {
+										insertAt = i
+										break
+									}
+								}
+							}
+							if e.Engine.ExtractFromColumns(id, insertAt) {
 								e.ready = false
 								e.sync()
 							}
@@ -1488,14 +1560,14 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 						})
 					})
 				} else {
-					GlassSubmenuItem(m, iconAlignCenter, i18n.T("大小与对齐"), func(sub *PopupMenu) {
-						GlassChoiceItem(sub, i18n.T("左对齐"), blk.Align == "left").OnClick(func() {
-							e.seedImageMotion(nil)
-							e.SetBlockAlign(id, "left")
-						})
-						GlassChoiceItem(sub, i18n.T("居中"), blk.Align == "" || blk.Align == "center").OnClick(func() {
+					GlassSubmenuItem(m, iconAlignLeft, i18n.T("大小与对齐"), func(sub *PopupMenu) {
+						GlassChoiceItem(sub, i18n.T("左对齐"), blk.Align == "" || blk.Align == "left").OnClick(func() {
 							e.seedImageMotion(nil)
 							e.SetBlockAlign(id, "")
+						})
+						GlassChoiceItem(sub, i18n.T("居中"), blk.Align == "center").OnClick(func() {
+							e.seedImageMotion(nil)
+							e.SetBlockAlign(id, "center")
 						})
 						GlassChoiceItem(sub, i18n.T("右对齐"), blk.Align == "right").OnClick(func() {
 							e.seedImageMotion(nil)
@@ -1722,14 +1794,14 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 					key, val, tip string
 					icon          *ui.SVG
 				}{
-					{"left", "left", i18n.T("左对齐"), iconAlignLeft},
-					{"center", "", i18n.T("居中"), iconAlignCenter},
+					{"left", "", i18n.T("左对齐"), iconAlignLeft},
+					{"center", "center", i18n.T("居中"), iconAlignCenter},
 					{"right", "right", i18n.T("右对齐"), iconAlignRight},
 				} {
-					active := (opt.val == "" && (curAlign == "" || curAlign == "center")) || curAlign == opt.val
+					active := (opt.val == "" && (curAlign == "" || curAlign == "left")) || curAlign == opt.val
 					btn := ui.ButtonBase().Key(key+":align:"+opt.key).
 						Style(style.Width(24), style.Height(22), style.Radius(11), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
-						Label(opt.tip).Tooltip(opt.tip)
+						Label(opt.tip).Tooltip(opt.tip).KeepFocus()
 					if active {
 						btn.Style(style.Background(e.page.Hover))
 					}
@@ -1746,6 +1818,7 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 					btn.OnClick(func() {
 						e.seedImageMotion(nil)
 						e.SetBlockAlign(id, val)
+						e.Focus()
 						e.invalidate()
 					})
 				}
@@ -1772,7 +1845,7 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 			}
 			tw, _ := textlayout.ShapeText(toggleLabel, style.Of(style.Font("system-ui"), style.FontSize(13)), 0).Size()
 			bw := min(r.W-16, max(float32(96), tw+28))
-			btn := e.imageButton(key+":"+"expand", toggleLabel, ui.Rect{X: r.X + (r.W-bw)/2, Y: r.Y + r.H - 36, W: bw, H: 28})
+			btn := e.imageButton(key+":"+"expand", toggleLabel, ui.Rect{X: r.X + (r.W-bw)/2, Y: r.Y + r.H - 36, W: bw, H: 28}).KeepFocus()
 			btn.Style(style.Background(e.page.Popover.Alpha(0.92))).Hidden(func() bool {
 				e.mount.revision.Get()
 				return e.imgDrag.active
@@ -2017,7 +2090,7 @@ func imageBlockMarkdown(b *document.Block) string {
 		return ""
 	}
 	align := b.Align
-	if align == "center" {
+	if align == "left" {
 		align = ""
 	}
 	return exportImageMarkdown(b, align)

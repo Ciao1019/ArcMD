@@ -146,7 +146,7 @@ func (a *App) insertLocalImages(paths []string, at int) []pendingImage {
 			}
 			toUpload = append(toUpload, pendingImage{
 				name: filepath.Base(src),
-				alt:  filepath.Base(src),
+				alt:  "",
 				data: data,
 			})
 			continue
@@ -156,7 +156,7 @@ func (a *App) insertLocalImages(paths []string, at int) []pendingImage {
 			a.notify("插入 %s 失败。%v", filepath.Base(src), err)
 			continue
 		}
-		blocks = append(blocks, imageBlock(filepath.Base(src), rel))
+		blocks = append(blocks, imageBlock("", rel))
 	}
 	if len(skipped) > 0 {
 		supported := append(slices.Clone(imageExtensions), "pdf", "epub", "html", "htm")
@@ -191,7 +191,7 @@ func (a *App) pasteImage(data []byte) {
 	if a.imageHostAutoUploadEnabled() {
 		a.uploadImagesViaHost(d, []pendingImage{{
 			name:        fileName,
-			alt:         i18n.T("粘贴的图片"),
+			alt:         "",
 			contentType: contentType,
 			data:        data,
 		}}, -1, nil)
@@ -202,7 +202,7 @@ func (a *App) pasteImage(data []byte) {
 		a.notify("粘贴图片失败。%v", err)
 		return
 	}
-	a.placeImages([]*model.Block{imageBlock(i18n.T("粘贴的图片"), rel)}, -1)
+	a.placeImages([]*model.Block{imageBlock("", rel)}, -1)
 }
 
 func imageBlock(alt, rel string) *model.Block {

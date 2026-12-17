@@ -1759,7 +1759,8 @@ func parseHTMLHeight(n *html.Node) float32 {
 }
 
 // parseImageAlign extracts an image's explicit horizontal alignment, keeping
-// "left" distinct from "" because block images default to centered.
+// "left" distinct from "" so explicitly floated/aligned HTML images preserve
+// align="left" on export and inside centered wrappers.
 func parseImageAlign(n *html.Node) string {
 	a := strings.ToLower(strings.TrimSpace(attr(n, "align")))
 	if a == "" {

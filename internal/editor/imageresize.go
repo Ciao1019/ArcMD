@@ -52,9 +52,9 @@ func (e *Editor) imageHandles(id string, hovered *ui.Signal[string]) {
 			if e.imageResize.id != id {
 				e.imageResize = imageResize{id, r.picture.bounds.W}
 			}
-			mult := float32(2)
-			if align := r.leaf.Block.Align; align == "left" || align == "right" {
-				mult = 1
+			mult := float32(1)
+			if r.leaf.Block.Align == "center" {
+				mult = 2
 			}
 			e.imageResize.width = max(48, min(r.rect.W, e.imageResize.width+float32(side)*mult*dx))
 			e.ready = false
@@ -68,12 +68,27 @@ func (e *Editor) imageHandles(id string, hovered *ui.Signal[string]) {
 			}
 			e.imageResize = imageResize{}
 			e.ready = false
+			e.Focus()
 			e.invalidate()
 		})
 		h.OnKey(func(ev ui.KeyEvent) bool {
 			r := current()
 			if r == nil || r.picture == nil {
 				return false
+			}
+			if ev.Key == ui.KeyZ && (ev.Mods == ui.Cmd || ev.Mods == ui.Cmd|ui.Shift) {
+				if e.ReadOnly {
+					e.refused = true
+					e.invalidate()
+					return true
+				}
+				if ev.Mods == ui.Cmd|ui.Shift {
+					e.Redo()
+				} else {
+					e.Undo()
+				}
+				e.invalidate()
+				return true
 			}
 			z := e.zoomFactor()
 			switch ev.Key {

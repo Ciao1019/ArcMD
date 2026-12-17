@@ -1693,7 +1693,13 @@ func (e *Engine) ContinueListNumbering(id string) {
 }
 
 func (e *Engine) Align(align string) {
-	e.Edit(func() { e.LeafAt(e.Caret).Block.Align = align })
+	e.Edit(func() {
+		b := e.LeafAt(e.Caret).Block
+		if b.Kind == "image" && align == "left" {
+			align = ""
+		}
+		b.Align = align
+	})
 }
 
 func isWhiteboardBlockLang(b *Block) bool {

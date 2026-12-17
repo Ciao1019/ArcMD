@@ -369,17 +369,35 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 						out.WriteString(`<figure class="arcmd-book"><a href="` + html.EscapeString(b.URL) + `">` + html.EscapeString(imageName(b.URL)) + `</a></figure>`)
 						continue
 					}
-					out.WriteString("<img src=\"" + html.EscapeString(b.URL) + "\" alt=\"" + html.EscapeString(b.Text()) + "\"")
+					caption := strings.TrimSpace(b.Text())
+					showCaption := theme != nil && !isDefaultImageAlt(caption, b.URL)
+					var img strings.Builder
+					img.WriteString("<img src=\"" + html.EscapeString(b.URL) + "\" alt=\"" + html.EscapeString(b.Text()) + "\"")
 					if b.ImageWidth > 0 {
-						fmt.Fprintf(&out, " width=\"%.0f\"", b.ImageWidth)
+						fmt.Fprintf(&img, " width=\"%.0f\"", b.ImageWidth)
 					}
 					if b.ImageHeight > 0 {
-						fmt.Fprintf(&out, " height=\"%.0f\"", b.ImageHeight)
+						fmt.Fprintf(&img, " height=\"%.0f\"", b.ImageHeight)
 					}
-					if b.Align == "left" || b.Align == "right" {
-						out.WriteString(` align="` + b.Align + `"`)
+					if theme == nil && (b.Align == "left" || b.Align == "right") {
+						img.WriteString(` align="` + b.Align + `"`)
 					}
-					out.WriteString(">")
+					img.WriteString(">")
+					if theme != nil {
+						figStyle := ""
+						if b.Align == "center" || b.Align == "right" {
+							figStyle = ` style="text-align:` + b.Align + `"`
+						}
+						figCap := ""
+						if showCaption {
+							figCap = `<figcaption>` + html.EscapeString(caption) + `</figcaption>`
+						}
+						out.WriteString(`<figure class="arcmd-figure"` + figStyle + `>` + img.String() + figCap + `</figure>`)
+					} else if b.Align == "center" {
+						out.WriteString(`<p style="text-align:center">` + img.String() + `</p>`)
+					} else {
+						out.WriteString(img.String())
+					}
 				}
 				continue
 			case "table":
@@ -479,6 +497,9 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 			out.WriteString("<" + tag + attrs + ">" + body + "</" + tag + ">")
 		}
 		return out.String()
+	}
+	if theme != nil {
+		return blocks(doc.Blocks)
 	}
 	return "<html><body><!--StartFragment-->" + blocks(doc.Blocks) + "<!--EndFragment--></body></html>"
 }

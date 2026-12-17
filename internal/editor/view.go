@@ -425,39 +425,40 @@ type Editor struct {
 	loadRawImage      func(string) image.Image
 	ctxInlineImg      inlineImageContext
 
-	motion          motionState
-	dragStartY      float32
-	dragX, dragY    float32
-	dragActive      bool
-	imgDrag         imageDragState
-	handleImageDrop imageDropTarget
-	inlineMath      inlineMathEdit
-	inlineValidBox  tex.Box
-	inlineValidID   string
-	inlinePopRect   ui.Rect
-	inlinePopSource ui.Rect
-	inlinePopLayout *textlayout.TextLayout
-	inlinePopStart  int
-	inlinePopLen    int
-	inlineScroll    inlineSourceScroll
-	smartBack       smartRollback
-	mathFence       mathFenceRollback
-	tableDrag       tableRowDrag
-	tableColDrag    tableColDrag
-	resizeMoved     bool
-	scrollGlide     scrollGlideState
-	unfoldPending   bool
-	taskAnim        map[string]time.Time
-	imageEnters     map[string]imageEnterEntry
-	captionedImages map[string]bool
-	inImageRow      bool
-	imageRowID      string
-	imageRowCol     int
-	imageRowCount   int
-	scrollBounds    ui.Rect
-	surfaceReserve  float32
-	uiTextCache     map[uiTextCacheKey]*textlayout.TextLayout
-	codeLineStarts  map[string]cachedCodeLines
+	motion            motionState
+	dragStartY        float32
+	dragX, dragY      float32
+	dragActive        bool
+	imgDrag           imageDragState
+	handleImageDrop   imageDropTarget
+	inlineMath        inlineMathEdit
+	inlineValidBox    tex.Box
+	inlineValidID     string
+	inlinePopRect     ui.Rect
+	inlinePopSource   ui.Rect
+	inlinePopLayout   *textlayout.TextLayout
+	inlinePopStart    int
+	inlinePopLen      int
+	inlineScroll      inlineSourceScroll
+	smartBack         smartRollback
+	mathFence         mathFenceRollback
+	tableDrag         tableRowDrag
+	tableColDrag      tableColDrag
+	resizeMoved       bool
+	scrollGlide       scrollGlideState
+	unfoldPending     bool
+	taskAnim          map[string]time.Time
+	imageEnters       map[string]imageEnterEntry
+	captionedImages   map[string]bool
+	hideImageCaptions bool
+	inImageRow        bool
+	imageRowID        string
+	imageRowCol       int
+	imageRowCount     int
+	scrollBounds      ui.Rect
+	surfaceReserve    float32
+	uiTextCache       map[uiTextCacheKey]*textlayout.TextLayout
+	codeLineStarts    map[string]cachedCodeLines
 }
 
 type row struct {

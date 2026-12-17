@@ -549,6 +549,7 @@ func (v *BookViewer) chapterEntry(chIdx int) *bookChapterEntry {
 		res = ImportHTMLDocument(markup, HTMLImportOptions{EmbedImages: true})
 	}
 	ed := FromOwnedDocument(res.Doc)
+	ed.hideImageCaptions = true
 	ed.SetReadOnly(true)
 
 	v.chapterSeq++
