@@ -466,20 +466,33 @@ func (l *TextLayout) DrawBackgrounds(p *ui.Painter, x, y float32) {
 		}
 		return k
 	}
+	canMergeHug := func(a, b int) bool {
+		if a == b {
+			return true
+		}
+		if a < 0 || b < 0 {
+			return false
+		}
+		sa, sb := &l.bgSpecs[a], &l.bgSpecs[b]
+		return sa.bg.IsSet() && sa.hugs && !sa.padded &&
+			sb.bg.IsSet() && sb.hugs && !sb.padded &&
+			sa.bg == sb.bg && sa.radius == sb.radius && sa.baselineShift == sb.baselineShift
+	}
 	for li := range nat.Lines {
 		line := &nat.Lines[li]
 		gs := line.Glyphs
 		for i := 0; i < len(gs); {
 			k := spanAt(gs[i].Cluster)
 			x0, x1 := float32(math.MaxFloat32), float32(-math.MaxFloat32)
+			size := gs[i].Size
 			j := i
-			for ; j < len(gs) && spanAt(gs[j].Cluster) == k; j++ {
+			for ; j < len(gs) && canMergeHug(k, spanAt(gs[j].Cluster)) && gs[j].RTL == gs[i].RTL; j++ {
 				x0, x1 = min(x0, gs[j].X), max(x1, gs[j].X+gs[j].Advance)
+				size = max(size, gs[j].Size)
 			}
 			if k >= 0 {
 				spec := &l.bgSpecs[k]
 				if spec.bg.IsSet() && spec.hugs {
-					size := gs[i].Size
 					px, extraStart := min(size*0.22, spec.radius), float32(0)
 					var pt, pb float32
 					if spec.padded {
@@ -532,6 +545,12 @@ func (l *TextLayout) Draw(p *ui.Painter, x, y float32, ink style.Color) {
 	}
 	if l.plain {
 		p.Text(native(l), x, y, ink)
+		return
+	}
+	l.initBackgrounds()
+	if l.bgHugs {
+		l.DrawBackgrounds(p, x, y)
+		l.DrawForeground(p, x, y, ink)
 		return
 	}
 	p.TextSpans(native(l), l.spans, x, y, ink)

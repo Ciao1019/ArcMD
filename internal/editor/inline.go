@@ -454,7 +454,11 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font textlayout
 			if !ok {
 				continue
 			}
-			obj.label = textlayout.ShapeText(fmt.Sprint(note.number), style.Of(style.Font(font.Family), style.FontSize(font.Size*.72)), 0)
+			noteFont := font.Family
+			if e.latinFontFamily != "" {
+				noteFont = e.latinFontFamily
+			}
+			obj.label = textlayout.ShapeText(fmt.Sprint(note.number), style.Of(style.Font(noteFont), style.FontSize(font.Size*.72)), 0)
 		} else {
 			availW := float32(0)
 			if shape.Width > 0 {

@@ -23,8 +23,17 @@ func TestFontPreferencesReachHTMLAndDOCX(t *testing.T) {
 		t.Fatalf("DOCX fonts: %+v", opts)
 	}
 	css := a.htmlFontCSS()
-	if !strings.Contains(css, `body { font-family: "Georgia", "Source Han Serif SC", sans-serif; }`) || !strings.Contains(css, `pre, code { font-family: "JetBrains Mono", monospace; }`) {
+	if !strings.Contains(css, `body { font-family: "Source Han Serif SC", sans-serif; }`) ||
+		!strings.Contains(css, `.arcmd-latin { font-family: "Georgia", "Source Han Serif SC", sans-serif; }`) ||
+		!strings.Contains(css, `pre, code { font-family: "JetBrains Mono", monospace; }`) {
 		t.Fatalf("HTML fonts: %s", css)
+	}
+	// Preset body font (kai) + CJK-capable Latin font must keep kai on body and isolate Latin in .arcmd-latin.
+	kaiApp := &App{prefs: &prefs.Prefs{Font: "kai", LatinFontFamily: "Maple Mono NF CN"}}
+	kaiCSS := kaiApp.htmlFontCSS()
+	if !strings.Contains(kaiCSS, "body { font-family: Kaiti SC,") || strings.Contains(strings.Split(kaiCSS, "\n")[0], "Maple") ||
+		!strings.Contains(kaiCSS, `.arcmd-latin { font-family: "Maple Mono NF CN", Kaiti SC,`) {
+		t.Fatalf("kai preset HTML CSS: %s", kaiCSS)
 	}
 	malicious := &App{prefs: &prefs.Prefs{FontFamily: `</style><script>alert(1)</script>`, LatinFontFamily: `</style><script>alert(2)</script>`}}
 	if strings.Contains(malicious.htmlFontCSS(), "</style>") {
@@ -79,11 +88,32 @@ func TestImportedLatinOnlyFontUsedInPDF(t *testing.T) {
 	a.exportPDF()
 	job := a.pdfExport
 	finishTestPDF(t, a, tt)
-	if !job.opts.PDFBodyFont || !strings.Contains(job.opts.FontFamily, `"Go"`) {
+	if !job.opts.PDFBodyLatinFont || job.opts.PDFBodyFont || !strings.Contains(job.opts.LatinFontFamily, `"Go"`) || strings.Contains(job.opts.FontFamily, `"Go"`) {
 		t.Fatalf("PDF latin font options: %+v", job.opts)
 	}
 	data, err := os.ReadFile(filepath.Join(root(a), "LatinFont.pdf"))
 	if err != nil || !bytes.Contains(data, []byte("/Subtype /Type3")) || !bytes.Contains(data, []byte("/ToUnicode")) {
 		t.Fatalf("PDF did not embed selectable latin font outlines: %v", err)
+	}
+}
+
+func TestExportHTMLPageIsolatesBodyAndLatinFonts(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.prefs.Font = "kai"
+	a.prefs.LatinFontFamily = "Maple Mono NF CN"
+	if err := vault.Write(root(a), "Mixed.md", "测试 English 123 正文\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.open("Mixed.md")
+	a.exportHTML()
+	raw, err := os.ReadFile(filepath.Join(root(a), "Mixed.html"))
+	if err != nil {
+		t.Fatalf("read exported html: %v", err)
+	}
+	html := string(raw)
+	if !strings.Contains(html, `body { font-family: Kaiti SC,`) ||
+		!strings.Contains(html, `.arcmd-latin { font-family: "Maple Mono NF CN", Kaiti SC,`) ||
+		!strings.Contains(html, `测试 <span class="arcmd-latin">English 123</span> 正文`) {
+		t.Fatalf("exported HTML did not isolate body and Latin fonts:\n%s", html)
 	}
 }

@@ -19,18 +19,31 @@ func TestCustomFontFamiliesRoundTrip(t *testing.T) {
 	if !strings.HasPrefix(got.UIFamily(), `"Inter"`) || got.BodyFamily() != `"Georgia", "思源宋体", system-ui` || !strings.Contains(got.CodeFamily(), "JetBrains Mono") {
 		t.Fatalf("family lists: %q %q %q", got.UIFamily(), got.BodyFamily(), got.CodeFamily())
 	}
+	if got.BodyBaseFamily() != `"思源宋体", system-ui` || got.BodyLatinFamily() != `"Georgia", "思源宋体", system-ui` {
+		t.Fatalf("separated body/latin families: base=%q latin=%q", got.BodyBaseFamily(), got.BodyLatinFamily())
+	}
 	got.LatinFontFamily = "思源宋体"
-	if got.BodyFamily() != `"思源宋体", system-ui` {
-		t.Fatalf("duplicate body/latin family not deduplicated: %q", got.BodyFamily())
+	if got.BodyFamily() != `"思源宋体", system-ui` || got.BodyBaseFamily() != `"思源宋体", system-ui` || got.BodyLatinFamily() != "" {
+		t.Fatalf("duplicate body/latin family not deduplicated: body=%q base=%q latin=%q", got.BodyFamily(), got.BodyBaseFamily(), got.BodyLatinFamily())
 	}
 	got.LatinFontFamily = "Inter"
 	got.FontFamily = ""
 	if (&Prefs{}).UIFamily() != "" || !strings.HasPrefix(got.BodyFamily(), `"Inter", Georgia`) || (&Prefs{}).CodeFamily() != "monospace" {
 		t.Fatal("legacy fonts or defaults changed")
 	}
+	if !strings.HasPrefix(got.BodyBaseFamily(), "Georgia, Songti SC") || !strings.HasPrefix(got.BodyLatinFamily(), `"Inter", Georgia`) {
+		t.Fatalf("preset body/latin separation failed: base=%q latin=%q", got.BodyBaseFamily(), got.BodyLatinFamily())
+	}
+	kaiWithCJKCapableLatin := &Prefs{Font: "kai", LatinFontFamily: "Maple Mono NF CN"}
+	if strings.Contains(kaiWithCJKCapableLatin.BodyBaseFamily(), "Maple") || !strings.Contains(kaiWithCJKCapableLatin.BodyBaseFamily(), "KaiTi") {
+		t.Fatalf("kai base family polluted by latin font: %q", kaiWithCJKCapableLatin.BodyBaseFamily())
+	}
+	if !strings.HasPrefix(kaiWithCJKCapableLatin.BodyLatinFamily(), `"Maple Mono NF CN", Kaiti SC`) {
+		t.Fatalf("kai latin family chain: %q", kaiWithCJKCapableLatin.BodyLatinFamily())
+	}
 	onlyLatin := &Prefs{LatinFontFamily: "Inter"}
-	if onlyLatin.BodyFamily() != `"Inter", system-ui` {
-		t.Fatalf("latin only body family: %q", onlyLatin.BodyFamily())
+	if onlyLatin.BodyFamily() != `"Inter", system-ui` || onlyLatin.BodyBaseFamily() != "" || onlyLatin.BodyLatinFamily() != `"Inter", system-ui` {
+		t.Fatalf("latin only body family: body=%q base=%q latin=%q", onlyLatin.BodyFamily(), onlyLatin.BodyBaseFamily(), onlyLatin.BodyLatinFamily())
 	}
 }
 

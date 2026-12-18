@@ -461,19 +461,44 @@ func (p *Prefs) UIFamily() string {
 	return ""
 }
 
-// BodyFamily is the family list body text is set in, "" for the system's.
-func (p *Prefs) BodyFamily() string {
+// BodyBaseFamily is the family list non-Latin body text is set in, "" for the
+// system's default font. It never prepends LatinFontFamily so a CJK-capable
+// Latin font cannot hijack non-Latin prose.
+func (p *Prefs) BodyBaseFamily() string {
 	if p.FontFamily != "" {
-		return FontFamilyChain("system-ui", p.LatinFontFamily, p.FontFamily)
-	}
-	if p.LatinFontFamily != "" {
-		fallback := fontFamilies[p.Font]
-		if fallback == "" {
-			fallback = "system-ui"
-		}
-		return FontFamilyChain(fallback, p.LatinFontFamily)
+		return FontFamilyList(p.FontFamily, "system-ui")
 	}
 	return fontFamilies[p.Font]
+}
+
+// BodyLatinFamily is the family list applied to Latin letters, digits, and
+// ASCII punctuation in body text. It returns "" when Latin text follows the
+// primary body font directly.
+func (p *Prefs) BodyLatinFamily() string {
+	if p.LatinFontFamily == "" {
+		return ""
+	}
+	if p.FontFamily != "" {
+		if strings.EqualFold(p.LatinFontFamily, p.FontFamily) {
+			return ""
+		}
+		return FontFamilyChain("system-ui", p.LatinFontFamily, p.FontFamily)
+	}
+	fallback := fontFamilies[p.Font]
+	if fallback == "" {
+		fallback = "system-ui"
+	}
+	return FontFamilyChain(fallback, p.LatinFontFamily)
+}
+
+// BodyFamily is the combined fallback family list body text is set in, "" for
+// the system's. Prefer BodyBaseFamily paired with BodyLatinFamily for renderers
+// that can isolate Latin runs from non-Latin prose.
+func (p *Prefs) BodyFamily() string {
+	if latin := p.BodyLatinFamily(); latin != "" {
+		return latin
+	}
+	return p.BodyBaseFamily()
 }
 
 func (p *Prefs) CodeFamily() string {
