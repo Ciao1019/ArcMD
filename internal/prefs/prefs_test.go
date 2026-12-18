@@ -405,8 +405,11 @@ func TestSidebarWidthPrefs(t *testing.T) {
 }
 
 func TestNoDefaultTitleAndToolbarItemsNormalize(t *testing.T) {
-	if len(ValidToolbarItems) != 25 {
-		t.Fatalf("ValidToolbarItems len = %d; want 25", len(ValidToolbarItems))
+	if len(ValidToolbarItems) != 26 {
+		t.Fatalf("ValidToolbarItems len = %d; want 26", len(ValidToolbarItems))
+	}
+	if !IsValidToolbarItem("inline-color") {
+		t.Fatal("工具栏缺少文字颜色")
 	}
 	if !IsValidToolbarItem("highlight") {
 		t.Fatal(`IsValidToolbarItem("highlight") = false; want true`)
@@ -430,7 +433,7 @@ func TestNoDefaultTitleAndToolbarItemsNormalize(t *testing.T) {
 	}
 
 	p.NoDefaultTitle = true
-	p.ToolbarItems = []string{"math", ToolbarSeparator, "invalid", "table", "math", "code-block", ToolbarSeparator, "", "source", "table"}
+	p.ToolbarItems = []string{"math", ToolbarSeparator, "invalid", "table", "math", "code-block", ToolbarSeparator, "", "source", "table", "inline-color", "inline-color"}
 	if err := s.Save(p); err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +444,7 @@ func TestNoDefaultTitleAndToolbarItemsNormalize(t *testing.T) {
 	if !loaded.NoDefaultTitle {
 		t.Fatal("NoDefaultTitle did not round-trip")
 	}
-	want := []string{"math", ToolbarSeparator, "table", "code-block", ToolbarSeparator, "source"}
+	want := []string{"math", ToolbarSeparator, "table", "code-block", ToolbarSeparator, "source", "inline-color"}
 	if len(loaded.ToolbarItems) != len(want) {
 		t.Fatalf("ToolbarItems = %v; want %v", loaded.ToolbarItems, want)
 	}

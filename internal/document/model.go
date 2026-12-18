@@ -31,7 +31,7 @@ import (
 // blockquotes with structured children, version 14 hierarchical list
 // numbering, and version 15 table cell vertical alignment. Older documents
 // are read and migrated in memory, and written back only when edited.
-const CurrentVersion = 15
+const CurrentVersion = 16 // Version 16 separates text backgrounds from highlights.
 
 // HeadingNumberingKey stores the page's numbering preference in Markdown frontmatter.
 const HeadingNumberingKey = "arcmd-heading-numbering"
@@ -107,8 +107,9 @@ type Style struct {
 	Link      string `json:"link,omitempty"`
 	// Color and Highlight name a text color and a highlight, one of
 	// TextColors and TextHighlights (version 3).
-	Color     string `json:"color,omitempty"`
-	Highlight string `json:"highlight,omitempty"`
+	Color      string `json:"color,omitempty"`
+	Highlight  string `json:"highlight,omitempty"`
+	Background string `json:"background,omitempty"` // Text background beneath the highlight.
 	// Annotation is a hand-drawn mark, one of Annotations, in
 	// AnnotationColor, one of TextColors, or its own color when ""
 	// (version 7).
@@ -421,7 +422,8 @@ func (d *Document) migrate() error {
 				continue
 			}
 			for _, r := range b.Runs {
-				if r.Style.Color != "" || r.Style.Highlight != "" {
+				if d.Version < 3 && (r.Style.Color != "" || r.Style.Highlight != "") ||
+					d.Version < 16 && r.Style.Background != "" {
 					return true
 				}
 			}
@@ -434,8 +436,8 @@ func (d *Document) migrate() error {
 	if d.Version < 2 && blockColor(d.Blocks) {
 		return errors.New("document: version 1 has no block colors")
 	}
-	if d.Version < 3 && textColor(d.Blocks) {
-		return fmt.Errorf("document: version %d has no text colors", d.Version)
+	if textColor(d.Blocks) {
+		return fmt.Errorf("document: unsupported text color in version %d", d.Version)
 	}
 	var newer func([]*Block) bool
 	newer = func(blocks []*Block) bool {
@@ -677,6 +679,7 @@ func (dh *docHasher) runs(runs []Run) {
 		dh.str(st.Link)
 		dh.str(st.Color)
 		dh.str(st.Highlight)
+		dh.str(st.Background)
 		dh.str(st.Annotation)
 		dh.str(st.AnnotationColor)
 		img := &r.Image
@@ -997,7 +1000,8 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 			if r.Style.Script != "" && r.Style.Script != "sup" && r.Style.Script != "sub" {
 				return errors.New("document: invalid script")
 			}
-			if r.Style.Color != "" && !oneOf(r.Style.Color, TextColors) || r.Style.Highlight != "" && !oneOf(r.Style.Highlight, TextHighlights) {
+			if r.Style.Color != "" && !oneOf(r.Style.Color, TextColors) || r.Style.Highlight != "" && !oneOf(r.Style.Highlight, TextHighlights) ||
+				r.Style.Background != "" && !oneOf(r.Style.Background, TextHighlights) {
 				return errors.New("document: invalid text color")
 			}
 			if r.Style.Annotation != "" && !oneOf(r.Style.Annotation, Annotations) ||

@@ -852,6 +852,9 @@ func clearHTMLAddedStyle(base, added document.Style) document.Style {
 	if added.Script != "" {
 		base.Script = ""
 	}
+	if added.Background != "" {
+		base.Background = ""
+	}
 	if added.Highlight != "" {
 		base.Highlight = ""
 	}

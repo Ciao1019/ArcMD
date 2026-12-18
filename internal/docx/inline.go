@@ -417,8 +417,12 @@ func (e *exporter) styleToRunProps(st document.Style, isWikiLink, inHyperlink bo
 		rp.shdFill = hexRGB(e.pal.CodeHeader)
 	}
 
-	if st.Highlight != "" {
-		if c, ok := e.pal.Highlights[st.Highlight]; ok {
+	background := st.Highlight
+	if background == "" {
+		background = st.Background
+	}
+	if background != "" {
+		if c, ok := e.pal.Highlights[background]; ok {
 			rp.shdFill = hexRGB(c)
 		}
 	}
@@ -451,7 +455,7 @@ func (e *exporter) styleToRunProps(st document.Style, isWikiLink, inHyperlink bo
 				rp.colorHex = annotHex
 			}
 		case "highlight":
-			if st.Highlight == "" {
+			if background == "" {
 				rp.shdFill = e.annotationHighlightHex(st.AnnotationColor)
 			}
 		case "box":

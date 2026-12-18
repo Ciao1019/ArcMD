@@ -647,6 +647,22 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		TransformImage: func(id string, inlineAt int, url string, op editor.ImageTransform) {
 			a.transformImage(d, id, inlineAt, url, op)
 		},
+		ColorPreset: func(slot int) editor.ColorPreset {
+			return editor.ColorPreset(a.prefs.InlineColorPresets[slot+1])
+		},
+		SaveColorPresets: func(values [4]editor.ColorPreset) {
+			for slot, value := range values {
+				if value.Equal(editor.DefaultColorPreset(slot)) {
+					delete(a.prefs.InlineColorPresets, slot+1)
+				} else {
+					if a.prefs.InlineColorPresets == nil {
+						a.prefs.InlineColorPresets = make(prefs.ColorPresets)
+					}
+					a.prefs.InlineColorPresets[slot+1] = prefs.ColorPreset(value)
+				}
+			}
+			a.savePrefs()
+		},
 		CanOverwriteImage:     func(url string) bool { _, _, ok := a.canSafelyMutateSpaceImage(d, url); return ok },
 		CopyImage:             func(url string) { a.copyImageToClipboard(d, url) },
 		SaveImageAs:           func(url string) { a.saveImageAs(d, url) },

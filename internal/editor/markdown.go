@@ -2859,7 +2859,17 @@ func importRunsAndCommentsWithBreak(in []parser.Inline, inSrc string, base docum
 		return nil, nil
 	}
 	var acc runAccumulator
-	acc.runs = make([]document.Run, 0, min(len(in), 8))
+	// Count leaves only. Formatting containers share their children's runs.
+	runCount := 0
+	for i, node := range in {
+		if node.Next <= i+1 || node.Kind == parser.Image {
+			runCount++
+			if runCount == 8 {
+				break
+			}
+		}
+	}
+	acc.runs = make([]document.Run, 0, runCount)
 	var comments []document.InlineComment
 	var walk func(int, int, document.Style)
 	walk = func(start, stop int, initial document.Style) {
@@ -5509,6 +5519,7 @@ func fnvMixStyle(h uint64, st document.Style) uint64 {
 	h = fnvMixString(h, st.Link)
 	h = fnvMixString(h, st.Color)
 	h = fnvMixString(h, st.Highlight)
+	h = fnvMixString(h, st.Background)
 	h = fnvMixString(h, st.Annotation)
 	return fnvMixString(h, st.AnnotationColor)
 }

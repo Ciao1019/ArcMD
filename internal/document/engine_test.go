@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -497,6 +498,24 @@ func TestTableInsertAndDeleteLines(t *testing.T) {
 	}
 }
 
+func TestInlineColorBackgroundVersion(t *testing.T) {
+	const old = `{"format":"arcmd","version":15,"blocks":[{"id":"a","kind":"paragraph","runs":[{"text":"x","style":{"highlight":"light-blue"}}]}]}`
+	doc, err := Decode(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := doc.Blocks[0].Runs[0].Style; st.Highlight != "light-blue" || st.Background != "" || doc.Version != CurrentVersion {
+		t.Fatal(st, doc.Version)
+	}
+	if _, err := Decode(strings.Replace(old, "highlight", "background", 1)); err == nil {
+		t.Fatal("旧版本接受了文字背景色")
+	}
+	doc.Blocks[0].Runs[0].Style.Background = "unknown"
+	if doc.Validate() == nil {
+		t.Fatal("接受了无效背景色")
+	}
+}
+
 func TestTextColorsMigrateValidateAndUndo(t *testing.T) {
 	// Versions 1 and 2 migrate; neither may carry text colors.
 	for _, v := range []string{"1", "2"} {
@@ -518,7 +537,7 @@ func TestTextColorsMigrateValidateAndUndo(t *testing.T) {
 	red, marker := "red", "light-yellow"
 	e.SetTextColor(&red, &marker)
 	runs := e.Doc.Blocks[0].Runs
-	if len(runs) != 2 || runs[1].Style.Color != "red" || runs[1].Style.Highlight != "light-yellow" || runs[0].Style.Color != "" {
+	if len(runs) != 2 || runs[1].Style.Color != "red" || runs[1].Style.Background != "light-yellow" || runs[1].Style.Highlight != "" || runs[0].Style.Color != "" {
 		t.Fatal("color", runs)
 	}
 	encoded, err := e.Doc.Encode()
@@ -531,7 +550,7 @@ func TestTextColorsMigrateValidateAndUndo(t *testing.T) {
 	}
 	none := ""
 	e.SetTextColor(&none, nil)
-	if r := e.Doc.Blocks[0].Runs[1]; r.Style.Color != "" || r.Style.Highlight != "light-yellow" {
+	if r := e.Doc.Blocks[0].Runs[1]; r.Style.Color != "" || r.Style.Background != "light-yellow" {
 		t.Fatal("clear color only", r.Style)
 	}
 	e.Undo()
@@ -543,7 +562,7 @@ func TestTextColorsMigrateValidateAndUndo(t *testing.T) {
 	blue := "blue"
 	e.SetTextColor(&blue, &none)
 	e.Replace(11, 11, "!")
-	if last := e.Doc.Blocks[0].Runs[len(e.Doc.Blocks[0].Runs)-1]; last.Text != "!" || last.Style.Color != "blue" || last.Style.Highlight != "" {
+	if last := e.Doc.Blocks[0].Runs[len(e.Doc.Blocks[0].Runs)-1]; last.Text != "!" || last.Style.Color != "blue" || last.Style.Background != "" || last.Style.Highlight != "" {
 		t.Fatal("typing color", last)
 	}
 }
@@ -1554,12 +1573,15 @@ func TestToggleHighlightSelectionAndTyping(t *testing.T) {
 		t.Fatalf("after Undo, CurrentStyle().Highlight = %q, want light-yellow", got)
 	}
 
-	// Any existing highlight color (e.g., light-blue) toggles off on Toggle("highlight").
+	// Turning off the highlighter must reveal the original background.
 	blue := "light-blue"
 	e.SetTextColor(nil, &blue)
+	if st := e.CurrentStyle(); st.Highlight != "light-yellow" || st.Background != blue {
+		t.Fatal(st)
+	}
 	e.Toggle("highlight")
-	if got := e.CurrentStyle().Highlight; got != "" {
-		t.Fatalf("Toggle(highlight) on light-blue left %q", got)
+	if st := e.CurrentStyle(); st.Highlight != "" || st.Background != blue {
+		t.Fatal(st)
 	}
 
 	// Collapsed caret toggles explicit typing highlight.

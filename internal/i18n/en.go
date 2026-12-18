@@ -2,6 +2,19 @@ package i18n
 
 // en translates the interface's messages into English, by their Chinese.
 var en = map[string]string{
+	"文字颜色":    "Text Color",
+	"背景色":     "Background",
+	"字色":      "Text color",
+	"混合":      "Mixed",
+	"常用配色":    "Presets",
+	"常用配色 %d": "Color preset %d",
+	"编辑配色":    "Edit presets",
+	"清除颜色":    "Clear colors",
+	"常用配色 1":  "Color preset 1",
+	"常用配色 2":  "Color preset 2",
+	"常用配色 3":  "Color preset 3",
+	"常用配色 4":  "Color preset 4",
+
 	"字体将从 ArcMD 字体库移除，重新启动后完整卸载。": "Remove the font from ArcMD's library; restart to fully unload it.",
 	"PDF 字体读取失败，将使用默认字体。%v":       "Could not load PDF fonts; using default fonts. %v",
 	"代码字体预览":   "Code font preview",

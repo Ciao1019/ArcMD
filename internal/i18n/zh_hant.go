@@ -4,6 +4,19 @@ package i18n
 // written in Taiwan, by their Simplified Chinese. A message missing
 // here shows in Simplified Chinese.
 var zhHant = map[string]string{
+	"文字颜色":    "文字顏色",
+	"背景色":     "背景色",
+	"字色":      "字色",
+	"混合":      "混合",
+	"常用配色":    "常用配色",
+	"常用配色 %d": "常用配色 %d",
+	"编辑配色":    "編輯配色",
+	"清除颜色":    "清除顏色",
+	"常用配色 1":  "常用配色 1",
+	"常用配色 2":  "常用配色 2",
+	"常用配色 3":  "常用配色 3",
+	"常用配色 4":  "常用配色 4",
+
 	"字体将从 ArcMD 字体库移除，重新启动后完整卸载。": "字型將從 ArcMD 字型庫移除，重新啟動後完整卸載。",
 	"PDF 字体读取失败，将使用默认字体。%v":       "PDF 字型讀取失敗，將使用預設字型。%v",
 	"代码字体预览":   "程式碼字型預覽",
