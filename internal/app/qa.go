@@ -1459,9 +1459,10 @@ func qaErrorText(err error) string {
 	return errText(err)
 }
 
-// modelsKey is what a model list is for: the service's address and key.
+// modelsKey is what a model list is for: the service's address, key, and protocol family.
 func modelsKey(s agent.Settings) string {
-	return strings.TrimSpace(s.BaseURL) + "\x00" + s.APIKey
+	proto := (agent.Settings{BaseURL: s.BaseURL, Protocol: s.Protocol}).EffectiveProtocol()
+	return strings.TrimSpace(s.BaseURL) + "\x00" + s.APIKey + "\x00" + proto
 }
 
 // modelListSettings includes a key still in the field, so getting the

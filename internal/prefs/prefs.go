@@ -642,7 +642,7 @@ func (p *Prefs) OutlineOnRight() bool {
 }
 
 func (p *Prefs) normalize() {
-	if p.AI.Protocol != "responses" && p.AI.Protocol != "chat-completions" {
+	if p.AI.Protocol != "responses" && p.AI.Protocol != "chat-completions" && p.AI.Protocol != "anthropic" {
 		p.AI.Protocol = ""
 	}
 	if p.AI.WritePolicy != AIWriteAsk && p.AI.WritePolicy != AIWriteAuto {
