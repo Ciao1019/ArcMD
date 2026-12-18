@@ -1201,7 +1201,7 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	}
 	hasDB := false
 	if a.doc != nil {
-		store, _, _, _ := a.owningDatabaseFor(a.doc)
+		store, _, _ := a.owningDatabaseFor(a.doc)
 		hasDB = store != nil
 	}
 	if !hasDB {

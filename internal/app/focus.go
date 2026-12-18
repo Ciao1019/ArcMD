@@ -558,7 +558,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 	hasDB := false
 	if d != nil {
 		docTitle = d.title()
-		store, _, _, _ := a.owningDatabaseFor(d)
+		store, _, _ := a.owningDatabaseFor(d)
 		hasDB = store != nil
 	}
 	var htmlWVFn func(url, slot string, scrollToContainer bool) editor.HTMLWebView

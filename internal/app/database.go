@@ -50,7 +50,6 @@ type dbPeekState struct {
 type pageDBEntry struct {
 	dbRel string
 	store *database.Store
-	state *dbview.State
 }
 
 type sidebarDBView struct {
@@ -1433,7 +1432,7 @@ func (a *App) databasePeekContent(dbDoc *document, width float32) {
 		a.dbPeek.propsExpanded = !collapsed
 		a.modelChanged()
 	}
-	dbview.PagePropertiesView(store, rec.ID, dbDoc.dbView, &peekCollapsed, peekOpts)
+	dbview.PagePropertiesView(store, rec.ID, &peekCollapsed, peekOpts)
 
 	// Record body editor or inline note markdown editor.
 	if pd := a.dbPeek.doc; pd != nil {
@@ -1512,12 +1511,12 @@ func (a *App) databaseCorner(d *document) {
 	})
 }
 
-func (a *App) owningDatabaseFor(d *document) (*database.Store, string, *dbview.State, *document) {
+func (a *App) owningDatabaseFor(d *document) (*database.Store, string, *document) {
 	if d == nil || d.space == nil || d.loadErr != nil || d.isDatabase() || d.isWhiteboard() || d.isPDF() {
-		return nil, "", nil, nil
+		return nil, "", nil
 	}
 	if !vault.IsMarkdown(d.rel) {
-		return nil, "", nil, nil
+		return nil, "", nil
 	}
 	rel := filepath.ToSlash(d.rel)
 
@@ -1525,7 +1524,7 @@ func (a *App) owningDatabaseFor(d *document) (*database.Store, string, *dbview.S
 	for _, res := range a.residentDocuments() {
 		if res != nil && res.space == d.space && res.loadErr == nil && res.isDatabase() {
 			if rec := res.dbView.Store.RecordByPath(rel); rec != nil {
-				return res.dbView.Store, rec.ID, res.dbView, res
+				return res.dbView.Store, rec.ID, res
 			}
 		}
 	}
@@ -1534,12 +1533,12 @@ func (a *App) owningDatabaseFor(d *document) (*database.Store, string, *dbview.S
 	key := d.space.ID + "\x00" + rel
 	if entry, ok := a.pageDBCache[key]; ok {
 		if entry == nil || entry.store == nil {
-			return nil, "", nil, nil
+			return nil, "", nil
 		}
 		if rec := entry.store.RecordByPath(rel); rec != nil {
-			return entry.store, rec.ID, entry.state, nil
+			return entry.store, rec.ID, nil
 		}
-		return nil, "", nil, nil
+		return nil, "", nil
 	}
 
 	// 3. Probe candidate .db.md databases: first sibling <parentDir>.db.md, then any .db.md in space tree.
@@ -1565,7 +1564,7 @@ func (a *App) owningDatabaseFor(d *document) (*database.Store, string, *dbview.S
 	}
 	if len(candidates) == 0 {
 		a.pageDBCache[key] = &pageDBEntry{}
-		return nil, "", nil, nil
+		return nil, "", nil
 	}
 
 	var live []database.LiveDoc
@@ -1589,21 +1588,20 @@ func (a *App) owningDatabaseFor(d *document) (*database.Store, string, *dbview.S
 		}
 		_, _ = store.Refresh(live)
 		if rec := store.RecordByPath(rel); rec != nil {
-			st := dbview.NewState(store)
-			a.pageDBCache[key] = &pageDBEntry{dbRel: cand, store: store, state: st}
-			return store, rec.ID, st, nil
+			a.pageDBCache[key] = &pageDBEntry{dbRel: cand, store: store}
+			return store, rec.ID, nil
 		}
 	}
 
 	a.pageDBCache[key] = &pageDBEntry{}
-	return nil, "", nil, nil
+	return nil, "", nil
 }
 
 func (a *App) pagePropertiesHeader(d *document) {
 	if d == nil || d.source || d.loadErr != nil || d.isDatabase() || d.isWhiteboard() || d.isPDF() {
 		return
 	}
-	store, recID, st, dbDoc := a.owningDatabaseFor(d)
+	store, recID, dbDoc := a.owningDatabaseFor(d)
 	if store == nil || recID == "" {
 		return
 	}
@@ -1614,7 +1612,7 @@ func (a *App) pagePropertiesHeader(d *document) {
 	collapsed := !a.pagePropsExpanded[key]
 	opts := a.databaseOptionsForStore(d.space, store, dbDoc, d)
 	ui.Themed(a.documentTheme(a.paperDark)).Key("page-props:" + key).Style(style.Background(style.Transparent)).Children(func() {
-		dbview.PagePropertiesView(store, recID, st, &collapsed, opts)
+		dbview.PagePropertiesView(store, recID, &collapsed, opts)
 	})
 	a.pagePropsExpanded[key] = !collapsed
 }
