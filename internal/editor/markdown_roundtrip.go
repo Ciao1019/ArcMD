@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
@@ -484,8 +485,12 @@ func escapeLeadingBlockSyntax(inline string, firstLineIsContinuation bool, liter
 	if inline == "" {
 		return ""
 	}
+	// Callouts (firstLineIsContinuation == true) also preserve 1-3 leading
+	// spaces/tabs on their body lines so intentional leading indentation survives
+	// alert parsing alongside 4+-column whitespace.
+	preserveAnyLeadingWS := firstLineIsContinuation
 	if !strings.ContainsRune(inline, '\n') {
-		return escapeLeadingBlockLine(inline, firstLineIsContinuation, literalTildesAt(literalTildes, 0))
+		return escapeLeadingBlockLine(inline, firstLineIsContinuation, preserveAnyLeadingWS, literalTildesAt(literalTildes, 0))
 	}
 	lines := strings.Split(inline, "\n")
 	if literalTildes != nil && len(literalTildes) != len(lines) {
@@ -495,7 +500,7 @@ func escapeLeadingBlockSyntax(inline string, firstLineIsContinuation bool, liter
 	}
 	changed := false
 	for i, line := range lines {
-		escaped := escapeLeadingBlockLine(line, firstLineIsContinuation || i > 0, literalTildesAt(literalTildes, i))
+		escaped := escapeLeadingBlockLine(line, firstLineIsContinuation || i > 0, preserveAnyLeadingWS, literalTildesAt(literalTildes, i))
 		if escaped != line {
 			lines[i] = escaped
 			changed = true
@@ -571,7 +576,7 @@ func escapeLeadingTildeFence(rest string, literal int) string {
 	return strings.Repeat(`\~`, literal) + rest[literal:]
 }
 
-func escapeLeadingBlockLine(line string, continuation bool, literalTildes int) string {
+func escapeLeadingBlockLine(line string, continuation, preserveAnyLeadingWS bool, literalTildes int) string {
 	if line == "" {
 		return ""
 	}
@@ -587,14 +592,25 @@ func escapeLeadingBlockLine(line string, continuation bool, literalTildes int) s
 	if ws == len(line) {
 		return line
 	}
-	// Preserve 4+-column leading whitespace without triggering an indented code block.
-	if col >= 4 {
-		if line[0] == '\t' {
-			return "&#9;" + line[1:]
-		}
-		return "&#32;" + line[1:]
-	}
 	rest := line[ws:]
+	// Entity-escape the first leading space or tab when preserving any leading
+	// whitespace (callouts) or when 4+ columns would trigger an indented code
+	// block. Starting with '&' also neutralizes leading block prefixes, while
+	// inline ~~~ / $$ still need their own guards.
+	if ws > 0 && (preserveAnyLeadingWS || col >= 4) {
+		prefix := "&#32;" + line[1:ws]
+		if line[0] == '\t' {
+			prefix = "&#9;" + line[1:ws]
+		}
+		switch {
+		case strings.HasPrefix(rest, "~~~"):
+			return prefix + escapeLeadingTildeFence(rest, literalTildes)
+		case strings.HasPrefix(rest, "$$"):
+			return prefix + `\$\$` + rest[2:]
+		default:
+			return prefix + rest
+		}
+	}
 	switch rest[0] {
 	case '>':
 		return line[:ws] + `\` + rest
@@ -647,6 +663,321 @@ func escapeLeadingBlockLine(line string, continuation bool, literalTildes int) s
 		}
 	}
 	return line
+}
+
+// escapeLeadingHeadingWhitespace entity-escapes the first leading space or tab
+// of an ATX heading's inline content so CommonMark's ATX heading parser does
+// not strip intentional leading whitespace after "# ".
+func escapeLeadingHeadingWhitespace(inline string) string {
+	if inline == "" {
+		return ""
+	}
+	ws := 0
+	for ws < len(inline) && (inline[ws] == ' ' || inline[ws] == '\t') {
+		ws++
+	}
+	if ws == 0 || ws == len(inline) {
+		return inline
+	}
+	if inline[0] == '\t' {
+		return "&#9;" + inline[1:]
+	}
+	return "&#32;" + inline[1:]
+}
+
+// needsFalseBracketMathRescue reports whether MyGo produced any inline
+// backslash-delimited parser.Math node ("\[...\]" or "\(...\)") in this block.
+func needsFalseBracketMathRescue(in []parser.Inline, inSrc string) bool {
+	if inSrc == "" {
+		return false
+	}
+	for _, node := range in {
+		if node.Kind != parser.Math {
+			continue
+		}
+		if node.Start < 0 || node.End > len(inSrc) || node.End-node.Start < 4 {
+			continue
+		}
+		if inSrc[node.Start] == '\\' && (inSrc[node.Start+1] == '[' || inSrc[node.Start+1] == '(') {
+			return true
+		}
+	}
+	return false
+}
+
+// findInlineBracketMathClose returns the byte offset k (> 0) of a genuine
+// unescaped closing delimiter ("\]" for '[' or "\)" for '(') in body, or -1 if
+// none exists. It skips escaped backslash pairs ("\\]"), nested openers
+// ("\[" / "\("), code spans, HTML comments/tags, link destinations, and dollar
+// math spans so MyGo's naive strings.Index scan cannot swallow literal text.
+func findInlineBracketMathClose(body string, open byte) int {
+	closeCh := byte(']')
+	if open == '(' {
+		closeCh = ')'
+	}
+	for j := 0; j < len(body); {
+		switch body[j] {
+		case '\\':
+			if j+1 >= len(body) {
+				return -1
+			}
+			next := body[j+1]
+			if next == '\\' {
+				j += 2
+				continue
+			}
+			if next == closeCh {
+				if j > 0 {
+					return j
+				}
+				return -1
+			}
+			if next == open {
+				// Inline \[...\] / \(...\) math does not nest; a second unescaped
+				// opener means the first was a literal escaped bracket/paren.
+				return -1
+			}
+			j += 2
+		case '`':
+			if end, closed := scanMarkdownBackticks(body, j); closed {
+				j = end
+				continue
+			}
+			j++
+		case '<':
+			if end, ok := scanBracketMathHTMLSpan(body, j); ok {
+				j = end
+				continue
+			}
+			j++
+		case ']':
+			if end, ok := scanMarkdownLinkDest(body, j); ok {
+				j = end
+				continue
+			}
+			j++
+		case '$':
+			if strings.HasPrefix(body[j:], "$$") {
+				if k := strings.Index(body[j+2:], "$$"); k >= 0 && strings.Trim(body[j+2:j+2+k], " \t\n") != "" {
+					j = j + 2 + k + 2
+					continue
+				}
+			} else if z, ok := scanMarkdownInlineDollar(body, j); ok {
+				j = z + 1
+				continue
+			}
+			j++
+		default:
+			j++
+		}
+	}
+	return -1
+}
+
+// scanBracketMathHTMLSpan skips HTML comments ("<!--...-->"), autolinks, and
+// well-formed HTML tags without mistaking TeX inequalities like "\[a<b\] and x>y"
+// for an HTML tag.
+func scanBracketMathHTMLSpan(s string, start int) (int, bool) {
+	if start+2 >= len(s) || s[start] != '<' {
+		return 0, false
+	}
+	if strings.HasPrefix(s[start:], "<!--") {
+		if end := strings.Index(s[start+4:], "-->"); end >= 0 {
+			return start + 4 + end + 3, true
+		}
+		return 0, false
+	}
+	j := start + 1
+	closing := false
+	if s[j] == '/' {
+		closing = true
+		j++
+	}
+	if j >= len(s) || !((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z')) {
+		return 0, false
+	}
+	nameStart := j
+	for j < len(s) && ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z') || (s[j] >= '0' && s[j] <= '9') || s[j] == '-') {
+		j++
+	}
+	if !closing && j < len(s) && (s[j] == ':' || s[j] == '@' || s[j] == '.') {
+		hasColonOrAt := s[j] == ':' || s[j] == '@'
+		for k := j + 1; k < len(s); k++ {
+			ch := s[k]
+			if ch == '>' {
+				if hasColonOrAt && k > nameStart+1 {
+					return k + 1, true
+				}
+				return 0, false
+			}
+			if ch == ' ' || ch == '\t' || ch == '\n' || ch == '<' {
+				return 0, false
+			}
+			if ch == ':' || ch == '@' {
+				hasColonOrAt = true
+			}
+		}
+		return 0, false
+	}
+	if j >= len(s) || (s[j] != '>' && s[j] != '/' && s[j] != ' ' && s[j] != '\t') {
+		return 0, false
+	}
+	var quote byte
+	for ; j < len(s); j++ {
+		ch := s[j]
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '"', '\'':
+			quote = ch
+		case '>':
+			return j + 1, true
+		case '<', '\\', '\n':
+			return 0, false
+		}
+	}
+	return 0, false
+}
+
+// rewriteFalseBracketMath rewrites inline "\[" / "\(" openers in raw to
+// "&#91;" / "&#40;" when they have no valid unescaped closing "\]" / "\)"
+// delimiter, preventing MyGo's ExtMath parser from turning literal escapes
+// such as "\\\[a\\]" into inline math.
+func rewriteFalseBracketMath(raw string) (string, bool) {
+	if !strings.Contains(raw, `\[`) && !strings.Contains(raw, `\(`) {
+		return raw, false
+	}
+	var out strings.Builder
+	changed := false
+	last := 0
+	for i := 0; i < len(raw); {
+		switch raw[i] {
+		case '\\':
+			if i+1 >= len(raw) {
+				i++
+				continue
+			}
+			next := raw[i+1]
+			if next == '[' || next == '(' {
+				if k := findInlineBracketMathClose(raw[i+2:], next); k > 0 {
+					i = i + 2 + k + 2
+					continue
+				}
+				if !changed {
+					out.Grow(len(raw) + 16)
+					changed = true
+				}
+				out.WriteString(raw[last:i])
+				if next == '[' {
+					out.WriteString("&#91;")
+				} else {
+					out.WriteString("&#40;")
+				}
+				i += 2
+				last = i
+				continue
+			}
+			if isMarkdownASCIIPunct(next) {
+				i += 2
+				continue
+			}
+			i++
+		case '`':
+			end, _ := scanMarkdownBackticks(raw, i)
+			i = end
+		case '<':
+			if end, ok := scanMarkdownAngleSpan(raw, i); ok {
+				i = end
+				continue
+			}
+			i++
+		case ']':
+			if end, ok := scanMarkdownLinkDest(raw, i); ok {
+				i = end
+				continue
+			}
+			i++
+		case 'h', 'w':
+			if end, ok := scanMarkdownBareURL(raw, i); ok {
+				i = end
+				continue
+			}
+			i++
+		case '$':
+			if strings.HasPrefix(raw[i:], "$$") {
+				if k := strings.Index(raw[i+2:], "$$"); k >= 0 && strings.Trim(raw[i+2:i+2+k], " \t\n") != "" {
+					i = i + 2 + k + 2
+					continue
+				}
+			} else if z, ok := scanMarkdownInlineDollar(raw, i); ok {
+				i = z + 1
+				continue
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	if !changed {
+		return raw, false
+	}
+	out.WriteString(raw[last:])
+	return out.String(), true
+}
+
+// spliceRescuedBracketMath reparses individual false parser.Math nodes when
+// whole-block reparsing cannot be used (for example, when the block also
+// contains a document-level reference link whose definition is outside raw).
+func spliceRescuedBracketMath(in []parser.Inline, inSrc string) ([]parser.Inline, bool) {
+	if len(in) == 0 || inSrc == "" {
+		return nil, false
+	}
+	type origRef struct {
+		newIdx   int
+		origNext int
+	}
+	oldToNew := make([]int, len(in)+1)
+	out := make([]parser.Inline, 0, len(in))
+	refs := make([]origRef, 0, len(in))
+	splicedAny := false
+
+	for i, node := range in {
+		oldToNew[i] = len(out)
+		if node.Kind == parser.Math && node.Next == i+1 &&
+			node.Start >= 0 && node.End <= len(inSrc) && node.End-node.Start >= 4 &&
+			inSrc[node.Start] == '\\' && (inSrc[node.Start+1] == '[' || inSrc[node.Start+1] == '(') {
+			frag := inSrc[node.Start:node.End]
+			if fixedFrag, changed := rewriteFalseBracketMath(frag); changed {
+				if subIn, _, ok := reparseBlockInlineSource(fixedFrag, nil); ok && len(subIn) > 0 {
+					base := len(out)
+					for _, sn := range subIn {
+						sn.Next += base
+						sn.Start = -1
+						sn.End = -1
+						out = append(out, sn)
+					}
+					splicedAny = true
+					continue
+				}
+			}
+		}
+		refs = append(refs, origRef{newIdx: len(out), origNext: node.Next})
+		out = append(out, node)
+	}
+	if !splicedAny {
+		return nil, false
+	}
+	oldToNew[len(in)] = len(out)
+	for _, ref := range refs {
+		if ref.origNext >= 0 && ref.origNext < len(oldToNew) {
+			out[ref.newIdx].Next = oldToNew[ref.origNext]
+		}
+	}
+	return slices.Clip(out), true
 }
 
 func isDashThematicBreakLine(s string) bool {
