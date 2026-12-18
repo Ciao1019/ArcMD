@@ -1117,27 +1117,47 @@ func (e *Editor) exportVectorRowText(
 			continue
 		}
 		// Pass 1: inline span backgrounds (code pills, highlights, tags) and 3D keycaps.
-		for _, sg := range segs {
-			if mygostyle.Resolve(sg.span.Style).Background().A == 0 {
+		for si := 0; si < len(segs); {
+			sg := segs[si]
+			res := mygostyle.Resolve(sg.span.Style)
+			bg := res.Background()
+			if bg.A == 0 {
+				si++
 				continue
 			}
-			for _, sub := range subtractRanges(max(line.Start, sg.start), min(line.End, sg.end), objRanges) {
+			rad := res.Radius()
+			padding := res.Padding()
+			hasPadX := padding.Left > 0 || padding.Right > 0
+			segStart, segEnd := sg.start, sg.end
+			sj := si + 1
+			if !hasPadX {
+				for sj < len(segs) && segs[sj].start == segEnd {
+					r2 := mygostyle.Resolve(segs[sj].span.Style)
+					p2 := r2.Padding()
+					if r2.Background() == bg && r2.Radius() == rad && p2.Left <= 0 && p2.Right <= 0 {
+						segEnd = segs[sj].end
+						sj++
+						continue
+					}
+					break
+				}
+			}
+			for _, sub := range subtractRanges(max(line.Start, segStart), min(line.End, segEnd), objRanges) {
 				for _, rc := range r.layout.SelectionRects(ui.TextInputRange{Start: sub[0], End: sub[1]}) {
 					rx, ry, rw, rh := rc.X, rc.Y, rc.W, rc.H
-					rad := float64(mygostyle.Resolve(sg.span.Style).Radius()) * sc
-					padding := mygostyle.Resolve(sg.span.Style).Padding()
-					if padding.Left > 0 || padding.Right > 0 {
+					if hasPadX {
 						pl := max(padding.Left, 0)
 						pr := max(padding.Right, 0)
 						rx -= pl
 						rw += pl + pr
-					} else if mygostyle.Resolve(sg.span.Style).Radius() > 0 {
+					} else if rad > 0 {
 						rx -= 1.5
 						rw += 3
 					}
-					vp.FillRect(px(r.x-scrollX+rx), py(r.y+ry), pw(rw), ph(rh), rad, pdfRGBA(mygostyle.Resolve(sg.span.Style).Background()))
+					vp.FillRect(px(r.x-scrollX+rx), py(r.y+ry), pw(rw), ph(rh), float64(rad)*sc, pdfRGBA(bg))
 				}
 			}
+			si = sj
 		}
 		for _, kr := range kRuns {
 			a, z := max(line.Start, kr.start), min(line.End, kr.end)
@@ -1294,7 +1314,11 @@ func (e *Editor) exportVectorRowText(
 			if !obj.script {
 				ox += 2
 			}
-			vp.DrawText(labelText, px(ox), py(r.y+obj.rect.Y+base), pw(obj.rect.W), float64(font.Size*0.72)*sy, e.pdfTextStyleFor(font, ui.Span{}), pdfRGBA(col))
+			noteSpan := ui.Span{}
+			if e.latinFontFamily != "" {
+				noteSpan.Style = mygostyle.Font(e.latinFontFamily)
+			}
+			vp.DrawText(labelText, px(ox), py(r.y+obj.rect.Y+base), pw(obj.rect.W), float64(font.Size*0.72)*sy, e.pdfTextStyleFor(font, noteSpan), pdfRGBA(col))
 		}
 	}
 
@@ -1374,6 +1398,8 @@ func (e *Editor) pdfTextStyleFor(base textlayout.Font, sp ui.Span) pdf.TextStyle
 	}
 	if e.pdfCodeFont && family == e.codeFamily() {
 		st.Family = pdf.FontCode
+	} else if e.pdfBodyLatinFont && e.latinFontFamily != "" && family == e.latinFontFamily {
+		st.Family = pdf.FontBodyLatin
 	} else if e.pdfBodyFont && family == bodyFamily(e.fontFamily) {
 		st.Family = pdf.FontBody
 	}

@@ -135,16 +135,17 @@ func (a *App) bookOptionsFor(d *document) editor.BookOptions {
 		}
 	}
 	return editor.BookOptions{
-		Theme:      c.Theme(),
-		Page:       a.withMenuAccent(pageStyle(a.paperDark)),
-		Title:      d.title(),
-		Async:      a.win != nil,
-		FontSize:   a.prefs.ReadingSize(),
-		LineHeight: a.prefs.ReadingLine(),
-		FontFamily: a.prefs.BodyFamily(),
-		Column:     a.prefs.Column(),
-		FullWidth:  a.prefs.FullWidth(),
-		Zoom:       a.pageZoomFor(d),
+		Theme:           c.Theme(),
+		Page:            a.withMenuAccent(pageStyle(a.paperDark)),
+		Title:           d.title(),
+		Async:           a.win != nil,
+		FontSize:        a.prefs.ReadingSize(),
+		LineHeight:      a.prefs.ReadingLine(),
+		FontFamily:      a.prefs.BodyBaseFamily(),
+		LatinFontFamily: a.prefs.BodyLatinFamily(),
+		Column:          a.prefs.Column(),
+		FullWidth:       a.prefs.FullWidth(),
+		Zoom:            a.pageZoomFor(d),
 		ZoomFunc: func() float32 {
 			a.watchModel()
 			return a.pageZoomFor(d)

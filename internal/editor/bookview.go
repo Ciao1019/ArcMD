@@ -55,19 +55,20 @@ type HTMLWebView interface {
 
 // BookOptions configures BookView rendering and host callbacks.
 type BookOptions struct {
-	Theme      *ui.Theme
-	Page       Page
-	Title      string
-	Compact    bool
-	Async      bool
-	FontSize   float32
-	LineHeight float32
-	FontFamily string
-	Column     float32
-	FullWidth  bool
-	Zoom       float32
-	ZoomFunc   func() float32
-	OnZoom     func(float32)
+	Theme           *ui.Theme
+	Page            Page
+	Title           string
+	Compact         bool
+	Async           bool
+	FontSize        float32
+	LineHeight      float32
+	FontFamily      string
+	LatinFontFamily string
+	Column          float32
+	FullWidth       bool
+	Zoom            float32
+	ZoomFunc        func() float32
+	OnZoom          func(float32)
 
 	PinnedChapter int // 1-based pinned chapter for EPUB embeds when > 0
 	PinChapter    func(ch1Based int)
@@ -1139,6 +1140,7 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 						FontSize:           fs,
 						LineHeight:         lh,
 						FontFamily:         opts.FontFamily,
+						LatinFontFamily:    opts.LatinFontFamily,
 						Column:             col,
 						FullWidth:          fullW,
 						Zoom:               zoom,

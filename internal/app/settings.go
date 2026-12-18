@@ -16,6 +16,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/egoist/mygo"
 	uiglass "github.com/egoist/mygo/plugins/glass"
@@ -960,10 +961,11 @@ func (a *App) compactHeightRow(pal settingsLook, key, label, note string, preset
 // miniature paper preset cards, followed by clean hairline typography controls.
 func (a *App) settingsAppearance(pal settingsLook) {
 	// Studio preview well wrapping the live miniature document sheet.
-	family := a.prefs.BodyFamily()
+	family := a.prefs.BodyBaseFamily()
 	if family == "" {
 		family = "system-ui"
 	}
+	latinFamily := a.prefs.BodyLatinFamily()
 	sampleTheme := a.documentTheme(a.paperDark)
 	samplePage := a.pageStyle(a.paperDark)
 	sampleHeading := sampleTheme.Text
@@ -981,8 +983,9 @@ func (a *App) settingsAppearance(pal settingsLook) {
 					ui.Textf("%.2g px · %.2g", size, line).Style(style.FontSize(10.5), style.FontWeight(500), style.TextColor(sampleTheme.TextMuted), style.NoWrap(true))
 				})
 			})
-			ui.Text(i18n.T("留一点空白")).Style(style.Font(family), style.FontSize(size*1.25), style.FontWeight(style.Weight(samplePage.HeadingFontWeight())), style.TextColor(sampleHeading))
-			ui.Text(i18n.T("写作可以很简单。打开一页，记下此刻的想法，让文字慢慢成为自己的形状。Quiet words, written slowly.")).
+			ui.Spans(textlayout.SplitLatinText(i18n.T("留一点空白"), latinFamily)).
+				Style(style.Font(family), style.FontSize(size*1.25), style.FontWeight(style.Weight(samplePage.HeadingFontWeight())), style.TextColor(sampleHeading))
+			ui.Spans(textlayout.SplitLatinText(i18n.T("写作可以很简单。打开一页，记下此刻的想法，让文字慢慢成为自己的形状。Quiet words, written slowly."), latinFamily)).
 				Style(style.Font(family), style.FontSize(size), style.LineHeight(line), style.TextColor(sampleTheme.Text))
 			ui.Text(`const idea = "写下你的想法";`).Style(style.Font(a.prefs.CodeFamily()), style.FontSize(12.5), style.TextColor(sampleTheme.Text),
 				style.Padding(7, 9), style.Radius(6), style.Background(samplePage.CodeFill), style.SingleLine(true)).Label(i18n.T("代码字体预览"))

@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
@@ -373,8 +374,32 @@ func canUseMarkdownDelim(inner string, before, after rune, delim string) bool {
 // exportHTMLRuns renders runs as semantic HTML (for HTML blocks in Markdown and
 // clipboard HTML export), merging shared outer marks across adjacent runs.
 func exportHTMLRuns(runs []document.Run, preserveNoMath bool) string {
+	return exportHTMLRunsWithLatin(runs, preserveNoMath, false)
+}
+
+func exportHTMLRunsWithLatin(runs []document.Run, preserveNoMath, wrapLatin bool) string {
 	runs = document.Compact(runs)
-	return renderHTMLRunSlice(runs, preserveNoMath)
+	return renderHTMLRunSliceWithLatin(runs, preserveNoMath, wrapLatin)
+}
+
+func htmlEscapeWithLatin(text string) string {
+	segs := textlayout.SplitLatinSegments(text)
+	if len(segs) == 0 {
+		return ""
+	}
+	br := strings.NewReplacer("\u2028", "<br>", "\n", "<br>")
+	var out strings.Builder
+	for _, seg := range segs {
+		part := br.Replace(html.EscapeString(text[seg.Start:seg.End]))
+		if seg.Latin {
+			out.WriteString(`<span class="arcmd-latin">`)
+			out.WriteString(part)
+			out.WriteString(`</span>`)
+		} else {
+			out.WriteString(part)
+		}
+	}
+	return out.String()
 }
 
 func formatHTMLImgTag(img document.InlineImage) string {
@@ -405,6 +430,10 @@ func buildHTMLImgTag(img document.InlineImage) string {
 }
 
 func renderHTMLRunSlice(runs []document.Run, preserveNoMath bool) string {
+	return renderHTMLRunSliceWithLatin(runs, preserveNoMath, false)
+}
+
+func renderHTMLRunSliceWithLatin(runs []document.Run, preserveNoMath, wrapLatin bool) string {
 	var out strings.Builder
 	for i := 0; i < len(runs); {
 		r := runs[i]
@@ -415,8 +444,13 @@ func renderHTMLRunSlice(runs []document.Run, preserveNoMath bool) string {
 				i++
 				continue
 			}
-			s := html.EscapeString(r.Text)
-			s = strings.NewReplacer("\u2028", "<br>", "\n", "<br>").Replace(s)
+			var s string
+			if wrapLatin && !r.Style.Code {
+				s = htmlEscapeWithLatin(r.Text)
+			} else {
+				s = html.EscapeString(r.Text)
+				s = strings.NewReplacer("\u2028", "<br>", "\n", "<br>").Replace(s)
+			}
 			if r.Style.Code {
 				s = "<code>" + s + "</code>"
 			}
@@ -439,7 +473,8 @@ func renderHTMLRunSlice(runs []document.Run, preserveNoMath bool) string {
 		for k := i; k < j; k++ {
 			sub[k-i] = clearHTMLMark(runs[k], kind)
 		}
-		inner := renderHTMLRunSlice(sub, preserveNoMath)
+		childLatin := wrapLatin && kind != "kbd"
+		inner := renderHTMLRunSliceWithLatin(sub, preserveNoMath, childLatin)
 		switch kind {
 		case "link":
 			if safeHTMLURL(val) {

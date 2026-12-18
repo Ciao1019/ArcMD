@@ -217,6 +217,9 @@ type HTMLStyle struct {
 // the default light or dark theme.
 type HTMLTheme struct {
 	Light, Dark HTMLStyle
+	// LatinFont wraps Latin/ASCII/digit body text segments in <span class="arcmd-latin">
+	// so exported pages can pair a CJK-capable Latin font with a separate body font.
+	LatinFont bool
 }
 
 // ExportHTMLPage renders the body of an exported page in its paper theme:
@@ -236,8 +239,9 @@ func ExportHTMLPage(doc *document.Document, theme HTMLTheme) string {
 // HTML, which has no page style sheet.
 func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 	var blocks func([]*document.Block) string
+	wrapLatin := theme != nil && theme.LatinFont
 	runs := func(rs []document.Run) string {
-		return exportHTMLRuns(rs, false)
+		return exportHTMLRunsWithLatin(rs, false, wrapLatin)
 	}
 	blocks = func(bs []*document.Block) string {
 		var out strings.Builder
@@ -390,7 +394,11 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 						}
 						figCap := ""
 						if showCaption {
-							figCap = `<figcaption>` + html.EscapeString(caption) + `</figcaption>`
+							capHTML := html.EscapeString(caption)
+							if wrapLatin {
+								capHTML = htmlEscapeWithLatin(caption)
+							}
+							figCap = `<figcaption>` + capHTML + `</figcaption>`
 						}
 						out.WriteString(`<figure class="arcmd-figure"` + figStyle + `>` + img.String() + figCap + `</figure>`)
 					} else if b.Align == "center" {
