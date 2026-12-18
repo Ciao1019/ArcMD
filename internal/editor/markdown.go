@@ -146,6 +146,16 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 			case parser.Paragraph, parser.Heading:
 				origIn := parsed.Inlines(index)
 				in, raw, inSrc := rescuedBlockInlines(parsed, index)
+				// MyGo requires text after a task marker. For empty tasks, match
+				// only the raw marker on the item's opening line so escapes stay literal.
+				if node.Kind == parser.Paragraph && index == parent+1 && (context == "bullet" || context == "numbered") {
+					marker := strings.TrimRight(raw, " \t")
+					prefix := parseText[parsed.Block(parent).Start:node.Start]
+					if (marker == "[ ]" || marker == "[x]" || marker == "[X]") && !strings.ContainsAny(prefix, "\r\n") {
+						b.Kind, b.Checked = "task", marker != "[ ]"
+						break
+					}
+				}
 				if node.Kind == parser.Paragraph && context == "" {
 					if img, ok := tryImportInlineImageBlock(in, explicitLeft); ok && indent == 0 {
 						out = append(out, img)
@@ -377,7 +387,7 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 						}
 					}
 					for _, child := range children {
-						if child.Kind == "task" && child.Indent == d {
+						if it.Task != parser.NoTask && child.Kind == "task" && child.Indent == d {
 							child.Checked = it.Task == parser.Checked
 						}
 					}

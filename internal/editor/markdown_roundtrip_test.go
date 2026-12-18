@@ -44,6 +44,41 @@ func TestMarkdownTrailingProseWhitespace(t *testing.T) {
 	}
 }
 
+func TestMarkdownEmptyTaskMarkers(t *testing.T) {
+	for _, tc := range []struct {
+		source, kind, text string
+		checked            bool
+	}{
+		{"- [ ] \n", "task", "", false},
+		{"- [x] \n", "task", "", true},
+		{"* [X]\t\r\n", "task", "", true},
+		{"+ [ ]", "task", "", false},
+		{"1. [x]", "task", "", true},
+		{"- \\[x]", "bullet", "[x]", false},
+		{"- [ ] [x]", "task", "[x]", false},
+		{"- [x]word", "bullet", "[x]word", false},
+		{"- [x]\n  next", "bullet", "[x]\nnext", false},
+		{"-\n  [x]", "bullet", "[x]", false},
+	} {
+		doc := ImportMarkdown(tc.source)
+		if len(doc.Blocks) != 1 {
+			t.Errorf("import %q: got %d blocks", tc.source, len(doc.Blocks))
+			continue
+		}
+		b := doc.Blocks[0]
+		if b.Kind != tc.kind || b.Text() != tc.text || b.Checked != tc.checked {
+			t.Errorf("import %q: kind=%q text=%q checked=%v", tc.source, b.Kind, b.Text(), b.Checked)
+		}
+		if tc.kind == "task" {
+			doc.ImportSource = ""
+			out := ExportMarkdown(doc)
+			if !sameDocumentSemantics(ImportMarkdown(out), doc) {
+				t.Errorf("task changed when reopening %q as %q", tc.source, out)
+			}
+		}
+	}
+}
+
 func TestRichMarkdownLosslessRoundTripAllFeatures(t *testing.T) {
 	doc := document.New()
 	doc.Icon = "🚀"
