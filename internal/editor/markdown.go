@@ -351,10 +351,14 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 						depth++
 					}
 					d := min(12, depth)
-					// The last source item can be empty and therefore absent from out.
-					tailItem = document.ListPlacement{Depth: d, Item: it.Next == item+1}
+					empty := it.Next == item+1
+					tailItem = document.ListPlacement{Depth: d, Item: empty}
 					children := blocks(item, itemKind, d)
-					if len(children) > 0 && children[0].Kind == "blockquote" {
+					if empty {
+						// Keep the marker in the list's semantic span. Otherwise a
+						// saved chunk can restore it after Backspace exits the list.
+						children = append(children, &document.Block{ID: nextID(), Kind: itemKind, Indent: d})
+					} else if len(children) > 0 && children[0].Kind == "blockquote" {
 						// A quote opening an item still needs the outer list marker.
 						marker := &document.Block{ID: nextID(), Kind: itemKind, Indent: d}
 						recordSpan(marker, it.Start, parsed.Block(item+1).Start)
