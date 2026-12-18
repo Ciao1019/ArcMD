@@ -23,6 +23,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
@@ -576,7 +577,12 @@ func (a *App) pluginList(query string, t *ui.Theme, ink style.Color) {
 		return
 	}
 
-	ui.ScrollView().Key("plugins-list").Style(style.Grow(1), style.MinHeight(0), style.Padding(4, 8, 12, 8), style.Gap(8)).Children(func() {
+	var pluginsScroll ui.Element
+	ui.Column().Key("plugins-list-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		pluginsScroll = ui.ScrollView().Key("plugins-list").Style(style.Grow(1), style.MinHeight(0), style.Padding(4, uiscroll.Gutter+2, 12, 8), style.Gap(8))
+		uiscroll.Attach(pluginsScroll, uiscroll.Options{Vertical: true})
+	})
+	pluginsScroll.Children(func() {
 		if len(shownInstalled) > 0 {
 			ui.Row().Key("installed-header").Style(style.Padding(4, 4, 0, 4), style.Gap(8), style.Align(style.Center)).Children(func() {
 				ui.Text(i18n.T("已安装")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(ink.Alpha(0.6)))
@@ -1653,7 +1659,12 @@ func (a *App) pluginSettingsView() {
 				iconButton("close", iconX, i18n.T("关闭"), i18n.T("关闭"), false).Style(style.Width(28), style.Height(28)).OnClick(dismiss)
 			})
 
-			ui.ScrollView().Key("plugin-settings-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, 4, 2, 0), style.Gap(12)).Children(func() {
+			var settingsScroll ui.Element
+			ui.Column().Key("plugin-settings-scroll-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+				settingsScroll = ui.ScrollView().Key("plugin-settings-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter+2, 2, 2), style.Gap(12))
+				uiscroll.Attach(settingsScroll, uiscroll.Options{Vertical: true})
+			})
+			settingsScroll.Children(func() {
 				ui.DynamicOn(func() string {
 					a.watchModel()
 					var visible strings.Builder
@@ -1982,9 +1993,13 @@ func (a *App) pluginMarkdownView() {
 					sh.open = false
 				})
 			})
-			ui.ScrollView().Key("plugin-sheet-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, 4, 0, 0)).Children(func() {
-				markdown.View(sh.markdown, &sh.mdOpts)
-			})
+			uiscroll.Wrap("plugin-sheet-scroll", uiscroll.Options{Vertical: true},
+				[]style.Attr{style.Grow(1), style.MinHeight(0)},
+				[]style.Attr{style.Padding(2, uiscroll.Gutter+2, 2, 2)},
+				func() {
+					markdown.View(sh.markdown, &sh.mdOpts)
+				},
+			)
 		})
 	})
 }

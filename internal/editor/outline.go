@@ -12,6 +12,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/tex"
 	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -382,7 +383,7 @@ func (e *Editor) outlineView(reserve, paneWidth float32, entries func()) {
 	}
 	if shown < 1 {
 		open := ui.ButtonBase().Key("outline-open").Style(style.Position(style.Absolute), style.Top(s.buttonTop), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.Opacity(1-shown)).Style(style.Width(28), style.Height(28)).
-			Label(i18n.T("展开目录")).Tooltip(i18n.T("展开目录")).KeepFocus()
+			FocusRingOffset(-1.5).Label(i18n.T("展开目录")).Tooltip(i18n.T("展开目录")).KeepFocus()
 		if s.right {
 			open.Style(style.Right(16))
 		} else {
@@ -429,7 +430,7 @@ func (e *Editor) outlineView(reserve, paneWidth float32, entries func()) {
 		panel.Style(style.Background(e.page.Popover)).Style(style.Shadow(style.BoxShadow{X: shadowX, Y: 0, Blur: 24, Spread: 0, Color: style.Palette.Text.Alpha(.12)})).KeepFocus()
 	}
 	panel.Children(func() {
-		close := ui.ButtonBase().Key("outline-close").Style(style.Width(28), style.Height(28)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.AlignSelf(closeAlign), style.Cursor(style.CursorPointer)).Label(i18n.T("收起目录")).Tooltip(i18n.T("收起目录")).KeepFocus()
+		close := ui.ButtonBase().Key("outline-close").Style(style.Width(28), style.Height(28)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.AlignSelf(closeAlign), style.Cursor(style.CursorPointer)).FocusRingOffset(-1.5).Label(i18n.T("收起目录")).Tooltip(i18n.T("收起目录")).KeepFocus()
 		hover := hoverSignal(close)
 		color := func() style.Color {
 			if hover.Get() {
@@ -444,7 +445,12 @@ func (e *Editor) outlineView(reserve, paneWidth float32, entries func()) {
 		close.OnClick(func() {
 			e.ToggleOutline()
 		})
-		ui.ScrollView().Key("outline-scroll").Style(style.Grow(1), style.MinHeight(0)).TrackScroll(s.list.Track()).Children(entries)
+		var scroll ui.Element
+		ui.Column().Key("outline-scroll-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+			scroll = ui.ScrollView().Key("outline-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 2, 0))
+			uiscroll.Attach(scroll, uiscroll.Options{Vertical: true, Track: s.list.Track()})
+		})
+		scroll.Children(entries)
 	})
 	panel.OnPressOutside(func() {
 		if s.mode == outlineFloating && s.floating {
@@ -618,7 +624,7 @@ func (e *Editor) outlineRows() {
 				item := *e.indexedOutline(i)
 				index := i
 				label := e.outlineHeadingLabel(item)
-				row := ui.ButtonBase().Key("outline:"+item.id).Style(style.Height(m.row), style.Radius(m.radius), style.Padding(0, 8, 0, 8+float32(min(item.level-top, 4))*m.indent), style.Cursor(style.CursorPointer)).Label(i18n.T("跳到 ") + label).Tooltip(label).KeepFocus()
+				row := ui.ButtonBase().Key("outline:"+item.id).Style(style.Height(m.row), style.Radius(m.radius), style.Padding(0, 8, 0, 8+float32(min(item.level-top, 4))*m.indent), style.Cursor(style.CursorPointer)).FocusRingOffset(-1.5).Label(i18n.T("跳到 ") + label).Tooltip(label).KeepFocus()
 				if item.id != title {
 					id := item.id
 					row.Drag(outlineDrag{id}).OnDragging(func(in bool) {

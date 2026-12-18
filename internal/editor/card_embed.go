@@ -333,7 +333,7 @@ func (e *Editor) relatedCardsSection() {
 			row := ui.Column().Key("outline-card:"+item.key()).
 				Style(s.Padding(6, 8), s.Radius(6), s.Gap(2), s.Cursor(s.CursorPointer)).
 				Style(s.Hover(s.Background(s.Palette.Text.Alpha(0.05)))).
-				Label(item.Title).Tooltip(item.Title).KeepFocus()
+				FocusRingOffset(-1.5).Label(item.Title).Tooltip(item.Title).KeepFocus()
 			row.Children(func() {
 				ui.Text(item.Title).Style(s.FontSize(12.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text.Alpha(0.84)), s.SingleLine(true))
 				if item.Excerpt != "" {

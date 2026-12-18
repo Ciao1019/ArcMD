@@ -10,6 +10,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/fuzzy"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	uiglass "github.com/egoist/mygo/plugins/glass"
@@ -446,7 +447,12 @@ func (a *App) newModalView() {
 						}
 						m.index = max(0, min(m.index, len(items)-1))
 						// 2. Results list (padding 8px 10px, gap 3px, 42px rows, radius 11px, soft translucent active pill).
-						ui.ScrollView().Key("new-modal-list").Style(s.MaxHeight(min(float32(340), max(120, winH-topPad-140))), s.MinHeight(0), s.Padding(8, 10)).Children(func() {
+						var newModalScroll ui.Element
+						ui.Column().Key("new-modal-list-wrap").Style(s.MaxHeight(min(float32(340), max(120, winH-topPad-140))), s.MinHeight(0)).Children(func() {
+							newModalScroll = ui.ScrollView().Key("new-modal-list").Style(s.Grow(1), s.MinHeight(0), s.Padding(8, max(float32(10), uiscroll.Gutter+2), 8, 10))
+							uiscroll.Attach(newModalScroll, uiscroll.Options{Vertical: true})
+						})
+						newModalScroll.Children(func() {
 							ui.Column().Style(s.Gap(3)).Children(func() {
 								for i, it := range items {
 									item := it

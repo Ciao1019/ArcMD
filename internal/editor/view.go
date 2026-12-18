@@ -20,6 +20,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/tex"
 	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -730,20 +731,34 @@ type blockHandle struct {
 	yApplied float64
 }
 
+const (
+	// marginBtnSize, marginBtnRadius and marginBtnStep keep the left-margin
+	// edit controls (+, grip, heading/fold) and right-margin bookmark button
+	// identical in cube size, radius, spacing and hover styling.
+	marginBtnSize   float32 = 22
+	marginBtnRadius float32 = 6
+	marginBtnStep   float32 = 24
+)
+
 // plus is the add button left of the grip, as Notion's.
 func (h blockHandle) plus() ui.Rect {
 	r := h.rect
-	r.X -= 26
+	r.X -= marginBtnStep
 	return r
 }
 
-// foldButton is the triangle that folds a heading or list item.
+// foldButton is the triangle that folds a heading or list item, or a heading's
+// hover level badge (H1..H6) that morphs into the fold triangle on direct hover.
 type foldButton struct {
 	id     string
 	rect   ui.Rect
 	folded bool
 	// always shows the triangle, as a toggle's, not only under the pointer.
-	always   bool
+	always bool
+	// headingLevel is 1..6 for heading blocks (0 for lists and toggles).
+	headingLevel int
+	// foldable reports whether clicking this slot toggles folding.
+	foldable bool
 	yApplied float64
 }
 
@@ -1347,7 +1362,7 @@ func View(e *Editor, o Options) ui.Element {
 	var surface ui.Element
 	pane.Children(func() {
 		scroll := ui.ScrollView().Key("page-scroll").Style(s.Grow(1), s.MinHeight(0))
-		scroll.TrackScroll(e.Scroll.Track())
+		scroll.Scrollbars(false).TrackScroll(e.Scroll.Track())
 		scrollSize := scroll.Size()
 		windowSize := c.Size()
 		scroll.Children(func() {
@@ -1455,6 +1470,13 @@ func View(e *Editor, o Options) ui.Element {
 					inside := surface.Bounds().Contains(ui.Point{X: surface.Bounds().X + px, Y: surface.Bounds().Y + py})
 					e.pointer = ui.Point{X: px, Y: py}
 					e.pointerWindow = ui.Point{X: surface.Bounds().X + px, Y: surface.Bounds().Y + py}
+					e.hoverID = ""
+					e.boardHoverID = ""
+					if inside {
+						if i := sort.Search(len(e.handles), func(i int) bool { return e.indexedHandle(i).top > py+4 }) - 1; i >= 0 {
+							e.hoverID = e.indexedHandle(i).id
+						}
+					}
 					hoveredDirectLink := false
 					if inside {
 						if e.ReadOnly && e.directLinks {
@@ -1467,7 +1489,9 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					_, hoveredEndParagraph := e.hoveredEndParagraph()
 					_, hoveredFold := e.foldControlAt(px, py)
-					hoveredToggle := hoveredFold || e.hoveredToggleSummary(px, py)
+					_, hoveredEllipsis := e.foldedHeadingEllipsisAt(px, py)
+					hoveredHandle := !e.ReadOnly && e.hoveredHandleButton(px, py)
+					hoveredToggle := hoveredFold || hoveredEllipsis || hoveredHandle || e.hoveredToggleSummary(px, py)
 					hoveredCommentBadge, _, hasCommentBadge := "", ui.Rect{}, false
 					hoveredCommentID := ""
 					if inside {
@@ -1509,13 +1533,6 @@ func View(e *Editor, o Options) ui.Element {
 					if !hasCursor || cursor != lastCursor {
 						surface.Style(s.Cursor(cursor))
 						hasCursor, lastCursor = true, cursor
-					}
-					e.hoverID = ""
-					e.boardHoverID = ""
-					if inside {
-						if i := sort.Search(len(e.handles), func(i int) bool { return e.indexedHandle(i).top > py+4 }) - 1; i >= 0 {
-							e.hoverID = e.indexedHandle(i).id
-						}
 					}
 					curHeaderShown := !e.ReadOnly && e.headerShown()
 					curCoverHover := !e.ReadOnly && !e.header.moving && e.hovered(e.header.coverRect, 0)
@@ -1694,7 +1711,6 @@ func View(e *Editor, o Options) ui.Element {
 						lastRightReserve = rightReserve
 						lastVScroll = minimapRoom == 0
 						scroll.Style(s.MarginEnd(rightReserve))
-						scroll.ScrollbarAxes(true, minimapRoom == 0)
 					}
 					geometry.Set([5]float32{paneWidth, reserve, leftReserve, rightReserve, minimapRoom})
 					e.scrollBounds = scroll.Bounds()
@@ -1917,6 +1933,18 @@ func View(e *Editor, o Options) ui.Element {
 			if badge.enabled {
 				e.wordCornerBadge(badge.offset)
 			}
+		})
+		uiscroll.Attach(scroll, uiscroll.Options{
+			Vertical:   true,
+			Horizontal: true,
+			Track:      e.Scroll.Track(),
+			InsetsFn: func() s.Edges {
+				g := geometry.Get()
+				return s.Edges{Right: g[3] + g[4]}
+			},
+			VerticalEnabledFn: func() bool {
+				return geometry.Get()[4] == 0
+			},
 		})
 		ui.DynamicOn(func() bool {
 			layoutUpdate.Get()
@@ -2316,17 +2344,25 @@ func (e *Editor) layout(o Options) {
 		if start < len(e.rows) {
 			hy = e.blockHandleY(y, e.rows[start])
 		}
-		hx := e.padding - 30
+		hx := e.padding - 28
 		if b.Kind == "table" {
 			// A table's handle sits left of its column bar, clear of the
 			// row bar.
 			hx, hy = bx-48, y+22-21
 		}
-		if foldable[b.ID] && b.Kind != "code" {
-			// The fold triangle sits just left of the block, 20
-			// left of the text; the handle further out.
-			fx := e.padding - 22
-			tri := float32(16)
+		if (foldable[b.ID] && b.Kind != "code") || b.Kind == "heading" {
+			// The fold triangle (or heading H1..H6 badge) sits just left of the
+			// block; the handle further out. All margin controls share one
+			// 22x22 cube size so hover/active backgrounds match cleanly.
+			fx := e.padding - 25
+			w := marginBtnSize
+			tri := marginBtnSize
+			fy := hy
+			headingLevel := 0
+			canFold := foldable[b.ID] && b.Kind != "code"
+			if b.Kind == "heading" {
+				headingLevel = max(1, min(6, b.Level))
+			}
 			if isList(b.Kind) {
 				fx += float32(b.Indent) * 24 * z
 			}
@@ -2334,10 +2370,19 @@ func (e *Editor) layout(o Options) {
 				// A toggle's triangle is its marker, always shown.
 				fx = e.padding + float32(b.Indent)*20*z - z
 				tri = 16 * z
+				w = tri
+				fy = hy + marginBtnSize/2 - tri/2
 			}
-			e.foldButtons = append(e.foldButtons, foldButton{id: b.ID, rect: ui.Rect{X: fx, Y: hy + 12 - tri/2, W: tri, H: tri}, folded: e.IsFolded(b), always: b.Kind == "toggle"})
-			if fx-hx < 26 {
-				hx = fx - 28
+			e.foldButtons = append(e.foldButtons, foldButton{
+				id:           b.ID,
+				rect:         ui.Rect{X: fx, Y: fy, W: w, H: tri},
+				folded:       canFold && e.IsFolded(b),
+				always:       b.Kind == "toggle",
+				headingLevel: headingLevel,
+				foldable:     canFold,
+			})
+			if fx-hx < marginBtnStep {
+				hx = fx - marginBtnStep
 			}
 		}
 		if b.Kind == "heading" && b.VisibleText() != "" {
@@ -2346,7 +2391,7 @@ func (e *Editor) layout(o Options) {
 		e.handles = append(e.handles, blockHandle{
 			id:    b.ID,
 			index: i,
-			rect:  ui.Rect{X: hx, Y: hy, W: 24, H: 24},
+			rect:  ui.Rect{X: hx, Y: hy, W: marginBtnSize, H: marginBtnSize},
 			top:   y,
 		})
 		if wantLazyY {
@@ -2448,18 +2493,19 @@ func (e *Editor) layout(o Options) {
 // margin handle, aligning with the picture top for images (or vertically
 // centered when shorter than 24 DIP) and with the first line otherwise.
 func (e *Editor) blockHandleY(y float32, r row) float32 {
+	half := marginBtnSize / 2
 	if r.codeFolded {
-		return y + codeHeaderHeight(e.zoomFactor())/2 - 12
+		return y + codeHeaderHeight(e.zoomFactor())/2 - half
 	}
 	if r.picture != nil {
-		if r.picture.bounds.H < 24 {
-			return r.picture.bounds.Y + r.picture.bounds.H/2 - 12
+		if r.picture.bounds.H < marginBtnSize {
+			return r.picture.bounds.Y + r.picture.bounds.H/2 - half
 		}
 		return r.picture.bounds.Y
 	}
 	if r.layout != nil {
 		c := r.layout.Caret(0)
-		return r.y + c.Y + max(c.H, 20)/2 - 12
+		return r.y + c.Y + max(c.H, 20)/2 - half
 	}
 	return y + 2
 }
@@ -3187,6 +3233,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				e.paintInline(p, bounds, r, t)
 				e.paintAnnotations(p, shiftedBounds, r, false)
 				if !e.printing {
+					e.paintFoldedHeadingEllipsis(p, bounds, r, dx-scrollX, dy-scrollY, t)
 					e.paintHint(p, bounds, r, t)
 				}
 				if e.mark != nil && e.mark.End >= r.leaf.Start && e.mark.Start <= r.leaf.End {
@@ -3271,14 +3318,49 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	}
 	e.paintActivePair(p, bounds, t)
 	e.paintReadOnlyNotice(p, bounds, t)
-	for i := sort.Search(len(e.foldButtons), func(i int) bool { return e.indexedFold(i).rect.Y+16 >= e.Scroll.Y() }); i < len(e.foldButtons) && e.indexedFold(i).rect.Y <= e.Scroll.Y()+e.viewport; i++ {
+	for i := sort.Search(len(e.foldButtons), func(i int) bool { return e.indexedFold(i).rect.Y+marginBtnSize >= e.Scroll.Y() }); i < len(e.foldButtons) && e.indexedFold(i).rect.Y <= e.Scroll.Y()+e.viewport; i++ {
 		f := *e.indexedFold(i)
 		if !f.folded && !f.always && f.id != e.hoverID {
 			continue
 		}
-		color := e.page.Caption
-		if e.hovered(f.rect, 2) {
+		fr := offset(f.rect)
+		fr.Y += e.ownerVisualDY(f.id)
+		hotPad := float32(1)
+		if f.always {
+			hotPad = 3
+		}
+		hot := f.foldable && e.hovered(f.rect, hotPad)
+		if f.headingLevel > 0 && !hot {
+			// Show clean borderless H1..H6 label both when hovering a heading
+			// row and at rest on a folded heading; hovering directly on the
+			// label reveals the unified 22x22 cube background and morphs into
+			// the fold/unfold triangle below.
+			label := "H" + strconv.Itoa(f.headingLevel)
+			ink := e.page.Caption
+			if f.folded {
+				ink = t.TextMuted
+			}
+			tl := textlayout.ShapeText(label, s.Of(s.Font("system-ui"), s.FontSize(11), s.FontWeight(600)), 0)
+			tw, th := tl.Size()
+			tl.Draw(p, fr.X+(fr.W-tw)/2, fr.Y+(fr.H-th)/2, ink)
+			continue
+		}
+		if !f.foldable {
+			continue
+		}
+		color := t.TextMuted.Alpha(.72)
+		if f.always {
+			color = e.page.Caption
+		}
+		if hot {
 			color = t.Text
+		}
+		iconRect := fr
+		if !f.always {
+			if hot || f.folded {
+				p.Fill(fr, t.Text.Alpha(.07), marginBtnRadius)
+			}
+			iconRect = ui.Rect{X: fr.X + (fr.W-16)/2, Y: fr.Y + (fr.H-16)/2, W: 16, H: 16}
 		}
 		angle := float32(0)
 		if f.folded {
@@ -3289,16 +3371,14 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				angle = a
 			}
 		}
-		fr := offset(f.rect)
-		fr.Y += e.ownerVisualDY(f.id)
 		switch angle {
 		case 0:
-			p.Icon(iconTriangleDown, fr, color)
+			p.Icon(iconTriangleDown, iconRect, color)
 		case -90:
-			p.Icon(iconTriangleRight, fr, color)
+			p.Icon(iconTriangleRight, iconRect, color)
 		default:
-			p.Transform(ui.Rotation(angle).Around(fr.X+fr.W/2, fr.Y+fr.H/2), func() {
-				p.Icon(iconTriangleDown, fr, color)
+			p.Transform(ui.Rotation(angle).Around(iconRect.X+iconRect.W/2, iconRect.Y+iconRect.H/2), func() {
+				p.Icon(iconTriangleDown, iconRect, color)
 			})
 		}
 	}
@@ -3316,14 +3396,29 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 		hdy := e.ownerVisualDY(h.id)
 		hr := offset(h.rect)
 		hr.Y += hdy
-		if h.id == e.dragID || (e.menuOpen && e.menuID == h.id) {
-			p.Fill(hr, t.Text.Alpha(.06), 6)
+		gripHot := e.hovered(h.rect, 0)
+		gripActive := h.id == e.dragID || (e.menuOpen && e.menuID == h.id)
+		if gripActive || gripHot {
+			p.Fill(hr, t.Text.Alpha(.07), marginBtnRadius)
 		}
-		p.Icon(iconGrip, ui.Rect{X: hr.X + 4, Y: hr.Y + 4, W: 16, H: 16}, t.TextMuted.Alpha(.7))
+		gripInk := t.TextMuted.Alpha(.72)
+		if gripActive || gripHot {
+			gripInk = t.Text
+		}
+		p.Icon(iconGrip, ui.Rect{X: hr.X + (hr.W-16)/2, Y: hr.Y + (hr.H-16)/2, W: 16, H: 16}, gripInk)
 		if e.dragID == "" {
-			pr := offset(h.plus())
+			prDoc := h.plus()
+			pr := offset(prDoc)
 			pr.Y += hdy
-			p.Icon(iconPlus, ui.Rect{X: pr.X + 4, Y: pr.Y + 4, W: 16, H: 16}, t.TextMuted.Alpha(.7))
+			plusHot := e.hovered(prDoc, 0)
+			if plusHot {
+				p.Fill(pr, t.Text.Alpha(.07), marginBtnRadius)
+			}
+			plusInk := t.TextMuted.Alpha(.72)
+			if plusHot {
+				plusInk = t.Text
+			}
+			p.Icon(iconPlus, ui.Rect{X: pr.X + (pr.W-16)/2, Y: pr.Y + (pr.H-16)/2, W: 16, H: 16}, plusInk)
 		}
 	}
 	if e.dragID != "" && !plan.active && e.handleImageDrop.mode == imageDropNone {
@@ -3443,18 +3538,114 @@ func (e *Editor) foldControlAt(x, y float32) (foldButton, bool) {
 	fs, fe := e.visibleFoldRange(y-24, y+24)
 	for i := fs; i < fe; i++ {
 		f := *e.indexedFold(i)
-		if (f.folded || f.always || f.id == e.hoverID) &&
-			x >= f.rect.X-3 && x <= f.rect.X+f.rect.W+3 &&
-			y >= f.rect.Y-3 && y <= f.rect.Y+f.rect.H+3 {
+		pad := float32(1)
+		if f.always {
+			pad = 3
+		}
+		if f.foldable && (f.folded || f.always || f.id == e.hoverID) &&
+			x >= f.rect.X-pad && x <= f.rect.X+f.rect.W+pad &&
+			y >= f.rect.Y-pad && y <= f.rect.Y+f.rect.H+pad {
 			return f, true
 		}
 	}
 	return foldButton{}, false
 }
 
+func (e *Editor) hoveredHandleButton(x, y float32) bool {
+	if e.hoverID == "" && e.dragID == "" {
+		return false
+	}
+	hs, he := e.visibleHandleRange(y-48, y+48)
+	pt := ui.Point{X: x, Y: y}
+	for hi := hs; hi < he; hi++ {
+		h := *e.indexedHandle(hi)
+		if h.id != e.hoverID && h.id != e.dragID && !(e.menuOpen && e.menuID == h.id) {
+			continue
+		}
+		if h.rect.Contains(pt) || (e.dragID == "" && h.plus().Contains(pt)) {
+			return true
+		}
+	}
+	return false
+}
+
+// foldedHeadingEllipsisRect returns the document-space hit & hover-box rect
+// for the three trailing dots aligned along the bottom baseline of a folded
+// heading's last visual line.
+func (e *Editor) foldedHeadingEllipsisRect(r row) (ui.Rect, bool) {
+	if r.layout == nil || r.leaf.Block == nil || r.leaf.Block.Kind != "heading" || !e.IsFolded(r.leaf.Block) {
+		return ui.Rect{}, false
+	}
+	lines := r.layout.Lines()
+	if len(lines) == 0 {
+		return ui.Rect{}, false
+	}
+	last := lines[len(lines)-1]
+	z := e.zoomFactor()
+	pillW := 24 * z
+	pillH := 18 * z
+	endX := r.x + last.Rect.X + last.Rect.W
+	maxRight := r.rect.X + r.rect.W + 4*z
+	if r.rect.W <= 0 {
+		maxRight = e.padding + e.bodyWidth() + 4*z
+	}
+	pillX := min(endX+6*z, maxRight)
+	// MyGo's text.Line.Baseline already includes line.Y (layout-relative),
+	// so do not add last.Rect.Y again or multi-line wrapped headings shift
+	// the trailing ellipsis down onto a phantom extra line.
+	baselineY := r.y + last.Baseline
+	if last.Baseline <= 0 {
+		baselineY = r.y + last.Rect.Y + last.Rect.H*0.82
+	}
+	// Anchor the three dots near the bottom baseline of the last visual line.
+	dotCenterY := baselineY - 2*z
+	return ui.Rect{X: pillX, Y: dotCenterY - pillH/2, W: pillW, H: pillH}, true
+}
+
+func (e *Editor) foldedHeadingEllipsisAt(x, y float32) (string, bool) {
+	for i := range e.rowSpace.between(y-48, y+48) {
+		r := *e.indexedRow(i)
+		er, ok := e.foldedHeadingEllipsisRect(r)
+		if !ok {
+			continue
+		}
+		if x >= er.X-2 && x <= er.X+er.W+2 && y >= er.Y-2 && y <= er.Y+er.H+2 {
+			return r.leaf.Block.ID, true
+		}
+	}
+	return "", false
+}
+
+func (e *Editor) paintFoldedHeadingEllipsis(p *ui.Painter, bounds ui.Rect, r row, dx, dy float32, t *ui.Theme) {
+	er, ok := e.foldedHeadingEllipsisRect(r)
+	if !ok {
+		return
+	}
+	z := e.zoomFactor()
+	sr := ui.Rect{X: bounds.X + er.X + dx, Y: bounds.Y + er.Y + dy, W: er.W, H: er.H}
+	hot := e.hovered(er, 2)
+	dotInk := t.TextMuted.Alpha(.72)
+	if hot {
+		p.Fill(sr, t.Text.Alpha(.07), marginBtnRadius*z)
+		dotInk = t.Text
+	}
+	dotD := 3.2 * z
+	dotR := dotD / 2
+	step := 5.2 * z
+	cx := sr.X + sr.W/2
+	cy := sr.Y + sr.H/2
+	for _, off := range [3]float32{-step, 0, step} {
+		p.Fill(ui.Rect{X: cx + off - dotR, Y: cy - dotR, W: dotD, H: dotD}, dotInk, dotR)
+	}
+}
+
 func (e *Editor) clickFoldControl(x, y float32) bool {
 	if f, ok := e.foldControlAt(x, y); ok {
 		e.toggleFold(f.id)
+		return true
+	}
+	if id, ok := e.foldedHeadingEllipsisAt(x, y); ok {
+		e.toggleFold(id)
 		return true
 	}
 	return false

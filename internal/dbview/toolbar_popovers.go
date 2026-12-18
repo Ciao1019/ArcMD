@@ -10,6 +10,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -596,7 +597,12 @@ func propertiesPopover(
 		ordered := orderedViewProperties(db, &view)
 		ui.Column().Key("props-box").Style(s.Width(260), s.Gap(6), s.Padding(6)).Children(func() {
 			ui.Text(i18n.T("显示属性")).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(pal.Text))
-			ui.ScrollView().Key("props-scroll").Style(s.MaxHeight(260)).Children(func() {
+			var propsScroll ui.Element
+			ui.Column().Key("props-scroll-wrap").Style(s.MaxHeight(260)).Children(func() {
+				propsScroll = ui.ScrollView().Key("props-scroll").Style(s.Grow(1), s.MinHeight(0), s.Padding(2, uiscroll.Gutter, 2, 2))
+				uiscroll.Attach(propsScroll, uiscroll.Options{Vertical: true})
+			})
+			propsScroll.Children(func() {
 				ui.Column().Style(s.Gap(2)).Children(func() {
 					for i, item := range ordered {
 						idx := i

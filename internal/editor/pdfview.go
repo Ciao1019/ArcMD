@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -946,7 +947,8 @@ func PDFView(v *PDFViewer, opts PDFOptions) ui.Element {
 		stage := ui.Column().Key("pdf-stage").Style(s.Grow(1), s.Height(s.Percent(100)), s.MinWidth(0), s.MinHeight(0))
 		stageSize := stage.Size()
 		stage.Children(func() {
-			scroll := ui.ScrollView().Style(s.Overflow(s.ScrollBoth), s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Key("pdf-scroll").TrackScroll(v.Scroll.Track()).Focusable().FocusRing(false).Role(ui.RoleRegion).Label(i18n.T("PDF 阅读器"))
+			scroll := ui.ScrollView().Style(s.Overflow(s.ScrollBoth), s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.PaddingEnd(uiscroll.Gutter), s.PaddingBottom(uiscroll.Gutter)).Key("pdf-scroll").Focusable().FocusRing(false).Role(ui.RoleRegion).Label(i18n.T("PDF 阅读器"))
+			uiscroll.Attach(scroll, uiscroll.Options{Vertical: true, Horizontal: true, Track: v.Scroll.Track()})
 			scroll.Children(func() {
 				canvas := ui.Box().Key("pdf-canvas").Style(s.NoShrink(true), s.Cursor(func() s.CursorShape {
 					v.observe()

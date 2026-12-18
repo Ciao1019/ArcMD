@@ -18,6 +18,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -308,7 +309,12 @@ func (a *App) replaceView() {
 				for _, hit := range hits {
 					total += hit.Count
 				}
-				ui.ScrollView().Key("replace-hits").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+				var hitsScroll ui.Element
+				ui.Column().Key("replace-hits-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+					hitsScroll = ui.ScrollView().Key("replace-hits").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 2, 2))
+					uiscroll.Attach(hitsScroll, uiscroll.Options{Vertical: true})
+				})
+				hitsScroll.Children(func() {
 					ui.Column().Style(style.Gap(2)).Children(func() {
 						switch {
 						case !search.Worth(r.find):

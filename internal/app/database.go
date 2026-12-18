@@ -1900,7 +1900,7 @@ func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live b
 				continue
 			}
 
-			row := ui.Row().Key("dbv:"+sp.ID+"/"+n.Path+"/"+vw.ID).Style(style.Height(32), style.Margin(0, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().
+			row := ui.Row().Key("dbv:"+sp.ID+"/"+n.Path+"/"+vw.ID).Style(style.Height(32), style.Margin(0, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().FocusRingOffset(-1.5).
 				Role(ui.RoleTreeItem).AccessSelected(chosen).Label(vw.Name)
 			switch {
 			case chosen:

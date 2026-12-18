@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -1066,7 +1067,12 @@ func (a *App) paletteView() {
 					ui.Text(empty).Style(style.TextColor(t.TextMuted), style.Padding(10, 12))
 					return
 				}
-				ui.ScrollView().Key("palette-results").TrackScroll(paletteScroll.Track()).Style(style.MaxHeight(max(80, winH-190)), style.MinHeight(0)).Children(func() {
+				var resultsScroll ui.Element
+				ui.Column().Key("palette-results-wrap").Style(style.MaxHeight(max(80, winH-190)), style.MinHeight(0)).Children(func() {
+					resultsScroll = ui.ScrollView().Key("palette-results").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 2, 2))
+					uiscroll.Attach(resultsScroll, uiscroll.Options{Vertical: true, Track: paletteScroll.Track()})
+				})
+				resultsScroll.Children(func() {
 					for i, act := range res {
 						row := ui.Row().Key(fmt.Sprintf("%s:%s:%d", act.kind, act.title, i)).Style(style.Gap(10), style.Padding(7, 12), style.Radius(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label(act.title)
 						confirming := act.danger && p.confirm == act.title
