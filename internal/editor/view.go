@@ -441,6 +441,7 @@ type Editor struct {
 	inlinePopLen    int
 	inlineScroll    inlineSourceScroll
 	smartBack       smartRollback
+	filledInline    *inlineFill
 	mathFence       mathFenceRollback
 	tableDrag       tableRowDrag
 	tableColDrag    tableColDrag
@@ -1140,12 +1141,18 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 			text = e.spaced(text, e.Caret)
 		}
 	}
+	e.continueInlineFill(r, text == "")
+	typedCloser := strings.HasSuffix(text, ")") && e.caretCommit(r)
 	if !e.skipNoteSectionCloser(r, text) && !e.pairInput(r, text) {
 		e.Buffer.ReplaceText(r, text)
 	}
 	if strings.HasSuffix(text, ")") {
 		e.compileTypedImage(e.Caret)
+		if typedCloser {
+			e.compileTypedLink()
+		}
 	}
+	e.advanceInlineFill()
 	e.promoteNoteSection()
 	e.reveal, e.vertical = true, false
 	leaf := e.Engine.LeafAt(e.Caret)
@@ -1176,6 +1183,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 	// The IME edits the visible preedit range before it commits. Keep a
 	// surrounding auto-pair at its new offsets during each replacement.
 	trackPairs := len(e.pairs) > 0 && e.pairRevision == e.Revision()
+	cancelAtCaret := text == "" && r == nil && e.mark != nil && e.markAtCaret
 	if trackPairs {
 		if _, ok := e.pendingImagePair(); ok && !e.Composing() {
 			// Capture the committed path before the IME displays its preedit.
@@ -1191,7 +1199,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		e.shiftPairs(target, document.Len(text))
 	}
 	e.Buffer.SetMarkedText(r, text, selected)
-	if trackPairs && e.Composing() {
+	if trackPairs && (e.Composing() || cancelAtCaret) {
 		e.pairRevision = e.Revision()
 	}
 	e.reveal = true
