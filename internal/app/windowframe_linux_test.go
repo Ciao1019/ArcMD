@@ -58,6 +58,28 @@ func TestNiriWindowsUseTransparentSurfaces(t *testing.T) {
 	}
 }
 
+func TestNiriCompositorRequiresWaylandBackend(t *testing.T) {
+	t.Setenv("NIRI_SOCKET", "/run/user/1000/niri.wayland-1.sock")
+	for _, tc := range []struct {
+		name    string
+		backend string
+		want    bool
+	}{
+		{name: "default", want: true},
+		{name: "wayland", backend: "wayland", want: true},
+		{name: "x11 only", backend: "x11", want: false},
+		{name: "x11 then wayland", backend: "x11,wayland", want: false},
+		{name: "wayland then x11", backend: "wayland,x11", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GDK_BACKEND", tc.backend)
+			if got := niriCompositor(); got != tc.want {
+				t.Fatalf("GDK_BACKEND=%q: niriCompositor() = %v, want %v", tc.backend, got, tc.want)
+			}
+		})
+	}
+}
+
 // Regression for #207: after the GTK 4 migration, loading GDK/GTK 3 in this
 // process re-registers GdkDisplayManager and crashes on KDE startup.
 func TestWindowFrameLinuxAvoidsGDK3(t *testing.T) {

@@ -136,7 +136,10 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	})
 	frame.Draw(func(p *ui.Painter, r ui.Rect) {
 		if niri {
-			a.look.paint(p, r, 0, true)
+			// Niri needs the GTK backing surface to be clear, but the space
+			// theme still has to paint its normal opaque material fallback.
+			// The compositor then applies the window rule once to the result.
+			a.look.paint(p, r, 0, false)
 			return
 		}
 		a.look.paint(p, r, 0, c.Vibrancy().Get())
