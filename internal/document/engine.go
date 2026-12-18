@@ -15,7 +15,7 @@ type Snapshot struct {
 // Engine applies structural changes atomically and owns one history for every
 // paragraph, table cell and column. Snapshots never alias mutable documents.
 type Engine struct {
-	ReadOnly             bool // Session reading lock; does not change the stored document.
+	ReadOnly             bool // The host manages this lock separately from the stored document.
 	depth                int
 	Doc                  *Document
 	Anchor, Caret        int

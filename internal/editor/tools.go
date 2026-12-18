@@ -94,7 +94,7 @@ func (e *Editor) insertItemAfter(prepare func(), item insertion) {
 // in its toolbar beside the address. The page has no format bar: text is
 // formatted from the bar over a selection, blocks from "/", the "+" and the
 // handle beside each block, and everything from the command bar.
-func (e *Editor) Corner() {
+func (e *Editor) Corner(setReadOnly func(bool)) {
 	ui.Row().Key("page-corner").Style(mygostyle.Gap(2), mygostyle.Align(mygostyle.Center)).Children(func() {
 		// The lock and the format menu keep their places in both modes, so
 		// the toolbar never shifts under the pointer: read-only dims the
@@ -109,7 +109,7 @@ func (e *Editor) Corner() {
 			icon, tip = iconLocked, i18n.T("只读，点击恢复编辑")
 		}
 		toolButton("reading-lock", icon, tip, e.ReadOnly).OnClick(func() {
-			e.SetReadOnly(!e.ReadOnly)
+			setReadOnly(!e.ReadOnly)
 		})
 	})
 }

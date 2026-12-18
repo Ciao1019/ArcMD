@@ -174,9 +174,8 @@ func (p *phoneUI) documentActions(at place) {
 			}
 			p.option("read", label, icon, func() {
 				if p.savePhoneSession() {
-					d.ed.SetReadOnly(!d.ed.ReadOnly)
+					p.setDocumentReadOnly(d, !d.ed.ReadOnly)
 					p.hapticLight()
-					p.modelChanged()
 					p.dismissSheets()
 				}
 			})

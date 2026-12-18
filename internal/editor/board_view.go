@@ -256,12 +256,12 @@ func (b *Board) Corner(o BoardOptions, setReadOnly func(bool)) {
 		}
 
 		icon, tip := iconUnlocked, i18n.T("编辑中，点击设为只读")
-		if b.ReadOnly {
+		if o.ReadOnly {
 			icon, tip = iconLocked, i18n.T("只读，点击恢复编辑")
 		}
-		toolButton("board-lock", icon, tip, b.ReadOnly).OnClick(func() {
+		toolButton("board-lock", icon, tip, o.ReadOnly).OnClick(func() {
 			if setReadOnly != nil {
-				setReadOnly(!b.ReadOnly)
+				setReadOnly(!o.ReadOnly)
 			}
 		})
 	})

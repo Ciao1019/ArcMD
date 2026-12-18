@@ -141,7 +141,7 @@ func (a *App) replaceEverywhere() {
 			n += k
 			return out
 		}
-		if vault.IsPDF(h.Path) || vault.IsBook(h.Path) || vault.IsMDZ(h.Path) {
+		if sp.IsReadOnly(h.Path) || vault.IsPDF(h.Path) || vault.IsBook(h.Path) || vault.IsMDZ(h.Path) {
 			skipped++
 			continue
 		}
@@ -242,7 +242,7 @@ func (a *App) undoReplace(files []replacedFile, edited []*document) {
 	kept := 0
 	for _, f := range files {
 		sp := a.state.Get(f.space)
-		if sp == nil {
+		if sp == nil || sp.IsReadOnly(f.rel) {
 			kept++
 			continue
 		}

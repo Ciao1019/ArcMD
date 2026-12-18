@@ -47,9 +47,8 @@ func (p *phoneUI) page(d *document) {
 					}
 					phoneIcon("lock", label, icon, func() {
 						if p.savePhoneSession() {
-							d.ed.SetReadOnly(!d.ed.ReadOnly)
+							p.setDocumentReadOnly(d, !d.ed.ReadOnly)
 							p.hapticLight()
-							p.modelChanged()
 						}
 					})
 				})

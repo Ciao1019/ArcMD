@@ -66,6 +66,9 @@ type Space struct {
 	PinsCollapsed bool `json:"pinsCollapsed,omitempty"`
 	// LastOpen is the document shown when the space was left.
 	LastOpen string `json:"lastOpen,omitempty"`
+	// ReadOnlyDocs holds the paths the reader locked locally. Older spaces
+	// have no locks. The files themselves stay unchanged.
+	ReadOnlyDocs map[string]bool `json:"readOnlyDocs,omitempty"`
 	// Expanded lists the folders open in the sidebar.
 	Expanded []string `json:"expanded,omitempty"`
 	// Order is the order the sidebar shows each folder's files and
@@ -297,6 +300,21 @@ func (s *Space) reorderRenamed(from, to string) {
 	}
 }
 
+// IsReadOnly reports whether the reader locked this document in this space.
+func (s *Space) IsReadOnly(rel string) bool { return s != nil && s.ReadOnlyDocs[rel] }
+
+// SetReadOnly remembers only explicit locks, never an entry for an unlocked file.
+func (s *Space) SetReadOnly(rel string, on bool) {
+	if !on {
+		delete(s.ReadOnlyDocs, rel)
+		return
+	}
+	if s.ReadOnlyDocs == nil {
+		s.ReadOnlyDocs = make(map[string]bool)
+	}
+	s.ReadOnlyDocs[rel] = true
+}
+
 // IsExpanded reports whether the folder at rel is open in the sidebar.
 func (s *Space) IsExpanded(rel string) bool { return slices.Contains(s.Expanded, rel) }
 
@@ -324,8 +342,7 @@ func renamer(from, to string) func(string) string {
 // under reports whether p is rel or inside it.
 func under(p, rel string) bool { return p == rel || strings.HasPrefix(p, rel+"/") }
 
-// Renamed follows a file or folder moved from one path to another in the
-// open folders, LastOpen and the attachment folder.
+// Renamed follows a file or folder move in the space's path-based settings.
 func (s *Space) Renamed(from, to string) {
 	s.reorderRenamed(from, to)
 	re := renamer(from, to)
@@ -339,6 +356,11 @@ func (s *Space) Renamed(from, to string) {
 	}
 	for i, p := range s.Pins {
 		s.Pins[i] = re(p)
+	}
+	locks := s.ReadOnlyDocs
+	s.ReadOnlyDocs = nil
+	for p, locked := range locks {
+		s.SetReadOnly(re(p), locked)
 	}
 	for i, p := range s.Expanded {
 		s.Expanded[i] = re(p)
@@ -361,10 +383,14 @@ func (s *Space) Unpin(rel string) {
 	s.Pins = slices.DeleteFunc(s.Pins, func(p string) bool { return p == rel })
 }
 
-// Forget drops rel, and what is under it, from the open folders, LastOpen
-// and the attachment folder, as after it is gone.
+// Forget drops rel and its descendants from the space's path-based settings.
 func (s *Space) Forget(rel string) {
 	s.Pins = slices.DeleteFunc(s.Pins, func(p string) bool { return under(p, rel) })
+	for p := range s.ReadOnlyDocs {
+		if under(p, rel) {
+			delete(s.ReadOnlyDocs, p)
+		}
+	}
 	if s.AttachmentsDir != "" && under(s.AttachmentsDir, rel) {
 		s.AttachmentsDir = ""
 	}
@@ -485,6 +511,11 @@ func (st *State) MovedAcross(fromID, from, toID, to string) {
 	re := renamer(from, to)
 	src, dst := st.Get(fromID), st.Get(toID)
 	if src != nil && dst != nil {
+		for p, locked := range src.ReadOnlyDocs {
+			if under(p, from) {
+				dst.SetReadOnly(re(p), locked)
+			}
+		}
 		for _, p := range src.Expanded {
 			if under(p, from) {
 				dst.SetExpanded(re(p), true)
@@ -603,7 +634,9 @@ type State struct {
 // Version 13 adds Space.ExternalHistory for keeping version snapshots outside
 // the space folder.
 // Version 14 adds Space.DocSubdirAssets and Space.AssetsDirName.
-const CurrentVersion = 14
+// Version 15 adds Space.ReadOnlyDocs. A missing map means all documents
+// start unlocked, as they did on startup in earlier versions.
+const CurrentVersion = 15
 
 // ErrNotFound reports a space ID the state does not have.
 var ErrNotFound = errors.New("space: not found")

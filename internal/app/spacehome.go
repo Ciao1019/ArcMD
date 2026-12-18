@@ -524,10 +524,10 @@ func (a *App) appendQuickCapture(sp *space.Space, text string, choice int, now t
 // checks for external edits, preserves line endings and records version history.
 func (a *App) appendDeskEntry(sp *space.Space, rel, entry, separator string) error {
 	d := a.residentDocument(sp.ID, rel)
+	if sp.IsReadOnly(rel) || d != nil && d.ed.ReadOnly {
+		return errors.New(i18n.T("只读"))
+	}
 	if d != nil {
-		if d.ed.ReadOnly {
-			return errors.New(i18n.T("只读"))
-		}
 		d.waitAsyncSave()
 	}
 	raw, err := vault.Read(sp.Root, rel)

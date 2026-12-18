@@ -208,6 +208,29 @@ func TestWatchFollowsFiles(t *testing.T) {
 	}
 }
 
+func TestWatchForgetsReadingLockOnlyAfterRemoval(t *testing.T) {
+	a, tt, w := watchApp(t)
+	const rel = "Journal/Ideas.md"
+	a.open(rel)
+	a.setDocumentReadOnly(a.doc, true)
+	a.open("Welcome.md")
+	sp := a.state.ActiveSpace()
+	remove := mygo.FileEvent{Op: mygo.FileRemove, Path: rel}
+	writeElsewhere(t, a, rel, "# Updated")
+	w.fire(t, a, tt, remove, mygo.FileEvent{Op: mygo.FileCreate, Path: rel})
+	if !sp.IsReadOnly(rel) {
+		t.Fatal("a replacement save should preserve the lock")
+	}
+	if err := os.Remove(filepath.Join(sp.Root, rel)); err != nil {
+		t.Fatal(err)
+	}
+	w.fire(t, a, tt, remove)
+	st, err := a.store.Load()
+	if err != nil || st.Get(sp.ID).IsReadOnly(rel) {
+		t.Fatalf("removed file kept its lock on disk: %v", err)
+	}
+}
+
 // A document moved by another app stays open where it went, its favorite
 // along.
 func TestWatchFollowsRename(t *testing.T) {

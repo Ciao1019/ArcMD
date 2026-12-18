@@ -123,6 +123,8 @@ func TestMixedPermanentAndTemporaryExternalFilesOnSave(t *testing.T) {
 	tempPath := filepath.Join(t.TempDir(), "Temp.md")
 	tempRel := ext.AddExternalTemporary(tempPath)
 	ext.LastOpen = tempRel
+	ext.SetReadOnly(savedRel, true)
+	ext.SetReadOnly(tempRel, true)
 
 	store := NewStore(filepath.Join(extRoot, "spaces.json"))
 	if err := store.Save(st); err != nil {
@@ -141,6 +143,9 @@ func TestMixedPermanentAndTemporaryExternalFilesOnSave(t *testing.T) {
 	}
 	if loadedExt.LastOpen != "" {
 		t.Fatalf("loaded LastOpen = %q, want empty", loadedExt.LastOpen)
+	}
+	if !loadedExt.IsReadOnly(savedRel) || loadedExt.IsReadOnly(tempRel) || !ext.IsReadOnly(tempRel) {
+		t.Fatal("only permanent external files should persist their locks")
 	}
 
 	// Promoting the temporary file persists it.

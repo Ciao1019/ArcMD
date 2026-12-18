@@ -253,6 +253,7 @@ func openDocument(sp *space.Space, rel, text string, preferSource bool) *documen
 			scene = whiteboard.NewScene()
 		}
 		d.board = editor.NewBoard(scene)
+		d.boardReadOnly = sp.IsReadOnly(rel)
 		d.boardBaseline = scene.Digest()
 		d.ed = editor.FromOwnedDocument(model.New())
 		d.initLazyBaseline()
@@ -272,11 +273,32 @@ func openDocument(sp *space.Space, rel, text string, preferSource bool) *documen
 		d.lineEnding = editor.DetectLineEnding(text)
 	}
 	d.ed = editor.FromOwnedDocument(doc)
+	if sp.IsReadOnly(rel) {
+		d.ed.SetReadOnly(true)
+	}
 	d.initLazyBaseline()
 	if preferSource {
 		d.initSourceBuffer(text, false)
 	}
 	return d
+}
+
+// setDocumentReadOnly handles explicit lock actions. Temporary editors and
+// intrinsically read-only viewers never write a document preference.
+func (a *App) setDocumentReadOnly(d *document, on bool) {
+	if d.isWhiteboard() {
+		d.boardReadOnly = on
+	} else {
+		d.ed.SetReadOnly(on)
+		if d.sourcePreviewEd != nil {
+			d.sourcePreviewEd.SetReadOnly(on)
+		}
+		if on {
+			d.sourceFind.replace = false
+		}
+	}
+	d.space.SetReadOnly(d.rel, on)
+	a.saveState()
 }
 
 func (d *document) historyBase() string {

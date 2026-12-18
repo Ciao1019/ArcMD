@@ -812,6 +812,7 @@ type documentPresentation struct {
 	space                                *space.Space
 	key                                  string
 	mapView                              *editor.MindMap
+	boardReadOnly                        bool
 	source, news, draft, dark, loadError bool
 }
 
@@ -832,6 +833,7 @@ func (a *App) pagePresentation(d *document) documentPresentation {
 			m.archiveRail = d.mdz.sidebarOpen
 		}
 		m.source = d.source
+		m.boardReadOnly = d.boardReadOnly
 		m.mapView = d.mindMap
 		m.loadError = d.loadErr != nil
 	}
