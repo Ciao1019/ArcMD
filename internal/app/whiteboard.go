@@ -273,9 +273,10 @@ func (a *App) documentCornerContents(d *document, cardWidth float32) {
 		a.databaseCorner(d)
 		return
 	}
+	setReadOnly := func(on bool) { a.setDocumentReadOnly(d, on) }
 	if d.isWhiteboard() {
-		d.board.Corner(a.boardOptionsFor(d), func(ro bool) {
-			d.boardReadOnly = ro
+		modelView(a, func() bool { return d.boardReadOnly }, func() {
+			d.board.Corner(a.boardOptionsFor(d), setReadOnly)
 		})
 		return
 	}
@@ -293,7 +294,7 @@ func (a *App) documentCornerContents(d *document, cardWidth float32) {
 			a.pageWidthButton(d)
 		}
 		a.customToolbarCorner(d, cardWidth)
-		modelView(a, func() bool { return d.ed.ReadOnly }, d.ed.Corner)
+		modelView(a, func() bool { return d.ed.ReadOnly }, func() { d.ed.Corner(setReadOnly) })
 	})
 }
 
@@ -454,6 +455,10 @@ func (a *App) saveWhiteboardFor(d *document, url string, scene *whiteboard.Scene
 	}
 	sp, rel, ok := a.resolveWhiteboardRef(d, url)
 	if !ok {
+		return 0
+	}
+	if sp.IsReadOnly(rel) {
+		a.notify("保存白板失败。%v", i18n.T("只读"))
 		return 0
 	}
 	if res := a.residentDocument(sp.ID, rel); res != nil && res.loadErr == nil && res.isWhiteboard() {

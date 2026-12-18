@@ -193,12 +193,12 @@ func TestPhoneLongPressAndPin(t *testing.T) {
 		t.Fatal("pin must remove the favorite")
 	}
 	phoneTap(t, tt, "锁定文档（只读）")
-	if !a.doc.ed.ReadOnly {
+	if !a.doc.ed.ReadOnly || !d.space.IsReadOnly(d.rel) {
 		t.Fatal("not locked")
 	}
 	phoneTap(t, tt, "文档操作")
 	phoneTap(t, tt, "解锁文档")
-	if a.doc.ed.ReadOnly {
+	if a.doc.ed.ReadOnly || d.space.IsReadOnly(d.rel) {
 		t.Fatal("still locked")
 	}
 	tt.Key(0, ui.KeyBack)

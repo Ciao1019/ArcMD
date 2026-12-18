@@ -622,6 +622,12 @@ func (a *App) copyDocuments(sp *space.Space, rel string) ([]*movingDocument, err
 			return nil, err
 		}
 		doc.MapImages(func(url string) string { d.urls[url] = url; return url })
+		doc.MapLinks(func(url string) string {
+			if a.isAttachmentLink(sp, p.Path, url) {
+				d.urls[url] = url
+			}
+			return url
+		})
 		docs = append(docs, d)
 	}
 	return docs, nil
@@ -653,6 +659,11 @@ func copyDocumentText(rel, text string, urls, coverURLs map[string]string) (stri
 					if b.Runs[i].Image.URL != "" {
 						if to, ok := urls[b.Runs[i].Image.URL]; ok {
 							b.Runs[i].Image.URL = to
+						}
+					}
+					if b.Runs[i].Style.Link != "" {
+						if to, ok := urls[b.Runs[i].Style.Link]; ok {
+							b.Runs[i].Style.Link = to
 						}
 					}
 				}

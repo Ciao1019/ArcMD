@@ -251,6 +251,97 @@ func TestDatabasePeekTwoWaySyncAndFullPage(t *testing.T) {
 	}
 }
 
+func TestDatabaseRecordPropertyPopovers(t *testing.T) {
+	for _, mode := range []string{dbview.OpenSidePeek, dbview.OpenCenterPeek, "split"} {
+		t.Run(mode, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			_, dbRel := seedAppDatabase(t, a, "Tasks")
+			const path = "Tasks/spec.md"
+			if err := vault.Write(root(a), path, "---\nstatus: 未开始\n---\n\n# 设计评审\n\n评审正文。\n"); err != nil {
+				t.Fatal(err)
+			}
+			a.refreshTree()
+			a.open(dbRel)
+			tt.Frame()
+			store := a.doc.dbView.Store
+			// With four properties, the In Progress option overlaps Add property (#397).
+			if _, err := store.DeleteProperty("prop_score"); err != nil {
+				t.Fatal(err)
+			}
+			rec := store.RecordByPath(path)
+			if rec == nil {
+				t.Fatal("missing record")
+			}
+			if mode == "split" {
+				a.openSplit(a.state.ActiveSpace(), path, false, false)
+				settle(tt)
+				if err := tt.Click("页面属性"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				a.openRecordPeek(a.doc, store, a.state.ActiveSpace(), rec, mode)
+			}
+			settle(tt)
+
+			// Both views display this value. Target the one under the record header.
+			header, ok := tt.Find("页面属性")
+			if !ok {
+				t.Fatal("missing record properties")
+			}
+			var status ui.Rect
+			for _, el := range tt.AccessAll() {
+				if el.Name == "未开始" && !el.Offscreen && el.Bounds.X > header.X && el.Bounds.Y > header.Y {
+					status = el.Bounds
+					break
+				}
+			}
+			if status.W == 0 {
+				t.Fatal("missing record status")
+			}
+
+			requireCount := func(label string, want int) {
+				t.Helper()
+				n := 0
+				for _, text := range tt.Texts() {
+					if text == label {
+						n++
+					}
+				}
+				if n != want {
+					t.Fatalf("found %d occurrences of %q, want %d in %v", n, label, want, tt.Texts())
+				}
+			}
+
+			tt.ClickAt(status.Center())
+			settle(tt)
+			requireCount("选项搜索", 1)
+			if err := tt.Click("进行中"); err != nil {
+				t.Fatal(err)
+			}
+			settle(tt)
+			requireCount("选项搜索", 0)
+			requireCount("属性名称", 0)
+			if got := store.Record(rec.ID).Props["prop_status"].Text; got != "进行中" {
+				t.Fatalf("status = %q, want 进行中", got)
+			}
+			if raw, err := vault.Read(root(a), path); err != nil || !strings.Contains(raw, "status: 进行中") {
+				t.Fatalf("status was not saved to the record: %q, %v", raw, err)
+			}
+			requireCount("进行中", 2)
+
+			if err := tt.Click("添加属性"); err != nil {
+				t.Fatal(err)
+			}
+			settle(tt)
+			requireCount("属性名称", 1)
+			tt.Key(0, ui.KeyEscape)
+			settle(tt)
+			requireCount("属性名称", 0)
+			requireCount("页面属性", 1)
+		})
+	}
+}
+
 func TestDatabaseSidebarManagedFolderFoldingAndExternalRefresh(t *testing.T) {
 	a, tt := newTestApp(t)
 	sp := a.state.ActiveSpace()

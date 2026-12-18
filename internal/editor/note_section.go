@@ -443,19 +443,28 @@ func (e *Editor) promoteIdleNoteSection() {
 }
 
 func (e *Editor) UnmarkText() {
-	composing := e.Composing()
-	trackPairs := composing && e.pairRevision == e.Revision()
+	if e.mark == nil {
+		return
+	}
+	defer e.invalidate()
+	trackPairs := e.pairRevision == e.Revision()
+	if !e.ReadOnly && !e.noAutoPair && e.markAtCaret {
+		m := *e.mark
+		l := e.LeafAt(m.Start)
+		if !literalBlock(l.Block.Kind) && !runDisallowsInlineToken(e.CurrentStyle()) && e.tryFillInline(l, m, e.slice(m.Start, m.End)) {
+			return
+		}
+	}
+	e.continueInlineFill(nil, false)
 	e.Buffer.UnmarkText()
+	e.advanceInlineFill()
 	if trackPairs {
 		e.pairRevision = e.Revision()
 		if e.Caret > 0 && e.slice(e.Caret-1, e.Caret) == ")" {
 			e.compileTypedImage(e.Caret)
 		}
 	}
-	if composing {
-		e.invalidate()
-		e.promoteNoteSection()
-	}
+	e.promoteNoteSection()
 }
 
 func (e *Editor) skipNoteSectionCloser(replacement *ui.TextInputRange, text string) bool {

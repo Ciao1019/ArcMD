@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -332,11 +333,21 @@ func (a *App) qaSession(spaceID string) *qaSession {
 	return s
 }
 
-// QAPage is a document file as the agent reads it: its Markdown, each
-// line knowing its top-level block.
+// QAPage renders a document for the headless agent, mapping each line
+// of Markdown back to its top-level block.
 func QAPage(name, content string) (*spacefs.Page, error) {
+	return qaPage(name, content, false)
+}
+
+func qaPage(name, content string, liveWindow bool) (*spacefs.Page, error) {
 	if vault.IsPDF(name) {
-		doc, err := pdfdoc.OpenBytes([]byte(content))
+		openPDF := pdfdoc.OpenBytes
+		if runtime.GOOS == "darwin" && !liveWindow {
+			// Without a running desktop app, PDFKit can abort inside
+			// initWithData: before OpenBytes can fall back to Go (#402).
+			openPDF = pdfdoc.OpenBytesPureGo
+		}
+		doc, err := openPDF([]byte(content))
 		if err != nil {
 			return nil, err
 		}
@@ -615,7 +626,10 @@ func (a *App) qaSpace(spaceID string) *spacefs.FS {
 	}
 	fs := q.spaces[spaceID]
 	if fs == nil || fs.Root != sp.Root {
-		fs = spacefs.New(sp.Root, QAPage)
+		liveWindow := a.isLiveWindow()
+		fs = spacefs.New(sp.Root, func(name, content string) (*spacefs.Page, error) {
+			return qaPage(name, content, liveWindow)
+		})
 		q.spaces[spaceID] = fs
 	}
 	if sp.IsExternal() {

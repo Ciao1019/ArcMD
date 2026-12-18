@@ -220,6 +220,7 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 	docs := a.residentDocuments()
 	touched := map[*document]bool{}
 	structural := false
+	removedLocks := false
 	var treeNodes []*vault.Node
 	treeLoaded := false
 	cardsTouched := false
@@ -268,6 +269,12 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 		if e.Op == mygo.FileRemove && !sp.IsExternal() && vault.IsDocument(e.Path) && a.residentDocument(sp.ID, e.Path) == nil {
 			if full, err := vault.Resolve(sp.Root, e.Path); err == nil {
 				if _, err := os.Lstat(full); errors.Is(err, os.ErrNotExist) {
+					// A later file at this path should start unlocked. Atomic
+					// replacements keep their lock because the file still exists.
+					if sp.IsReadOnly(e.Path) {
+						sp.SetReadOnly(e.Path, false)
+						removedLocks = true
+					}
 					if err := comments.ArchiveMissing(sp.Root, e.Path); err != nil {
 						a.notify("清理「%s」的评论存储失败：%v", path.Base(e.Path), err)
 					}
@@ -283,6 +290,9 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 				}
 			}
 		}
+	}
+	if removedLocks {
+		a.saveState()
 	}
 	if cardsTouched && a.cardIndex != nil {
 		a.releaseNoteResource(a.cardImgDocs[id])

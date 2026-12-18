@@ -478,7 +478,7 @@ func (a *App) handleWindowOrEditorFileDrop(w *docWindow, sp *space.Space, dir st
 // handleEditorFileDrop routes files dropped onto an open document editor:
 // images keep inline insertion, .md files open in place, folders and
 // other importable docs import into the active space, and remaining drops fall
-// back to insertImages (PDF/book blocks or skip notice).
+// back to insertImages (PDF/book blocks, attachment links, or a skip notice).
 func (a *App) handleEditorFileDrop(d *document, paths []string, at int) {
 	if d == nil || d.closed.Load() {
 		return

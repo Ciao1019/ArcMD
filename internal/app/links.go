@@ -637,6 +637,9 @@ func (a *App) relinkSpacePairs(pairsBySpace map[string][][2]string, displayTo st
 			continue
 		}
 		sp := a.state.Get(file.space)
+		if sp.IsReadOnly(file.rel) {
+			continue
+		}
 		pairs := pairsBySpace[file.space]
 		names := namesBySpace[file.space]
 		text, err := readFile(sp, file.rel)
@@ -743,7 +746,7 @@ func (a *App) relinkWhiteboardEmbed(sp *space.Space, oldRel, newRel string) {
 		return
 	}
 	for _, info := range docs {
-		if resident[info.Path] || vault.IsWhiteboard(info.Path) || vault.IsPDF(info.Path) || vault.IsBook(info.Path) || vault.IsMDZ(info.Path) || vault.IsDatabase(info.Path) {
+		if resident[info.Path] || sp.IsReadOnly(info.Path) || vault.IsWhiteboard(info.Path) || vault.IsPDF(info.Path) || vault.IsBook(info.Path) || vault.IsMDZ(info.Path) || vault.IsDatabase(info.Path) {
 			continue
 		}
 		text, rErr := readFile(sp, info.Path)

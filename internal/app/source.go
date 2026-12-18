@@ -350,13 +350,7 @@ func (a *App) sourceHeaderBar(d *document, pg editor.Page, cardWidth float32) {
 		lockBtn := sourceBarIconBtn("source-lock-btn", lockIcon, lockLabel, lockLabel, d.ed.ReadOnly, pg)
 		lockBtn.OnClick(func() {
 			a.activateDocument(d)
-			d.ed.SetReadOnly(!d.ed.ReadOnly)
-			if d.sourcePreviewEd != nil {
-				d.sourcePreviewEd.SetReadOnly(d.ed.ReadOnly)
-			}
-			if d.ed.ReadOnly {
-				d.sourceFind.replace = false
-			}
+			a.setDocumentReadOnly(d, !d.ed.ReadOnly)
 		})
 
 		sourceBarTextBtn("source-export-btn", i18n.T("导出 Markdown 文件"), "", false, pg).OnClick(func() {

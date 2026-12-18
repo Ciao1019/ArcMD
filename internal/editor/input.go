@@ -678,6 +678,9 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 			direction = 1
 		}
 		selection := e.Selection().Range
+		if mods == 0 && direction > 0 && e.exitFilledInline() {
+			return true
+		}
 		if !shift && !word && !line && selection.Start == selection.End {
 			l := e.LeafAt(position)
 			if direction < 0 && position == l.Start {
@@ -800,7 +803,7 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		return true
 	case ui.KeyTab:
 		if !shift && mods == 0 && e.Anchor == e.Caret && !e.ReadOnly {
-			if e.exitInlineMath() || e.tabOutPair() || e.exitDisplayMath() || e.tabFromMermaidPreview() {
+			if e.exitInlineMath() || e.exitFilledInline() || e.tabOutPair() || e.exitDisplayMath() || e.tabFromMermaidPreview() {
 				e.vertical = false
 				return true
 			}
