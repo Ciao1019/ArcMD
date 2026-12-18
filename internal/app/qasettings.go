@@ -145,14 +145,15 @@ func (a *App) settingsAI(pal settingsLook) {
 	})
 
 	sep()
-	protocols := []string{"", agent.ProtocolChat, agent.ProtocolResponses}
-	names := []string{i18n.T("自动选择"), "Chat Completions", "Responses"}
+	protocols := []string{"", agent.ProtocolChat, agent.ProtocolResponses, agent.ProtocolAnthropic}
+	names := []string{i18n.T("自动选择"), "Chat Completions", "Responses", "Anthropic"}
 	modelView(a, func() [2]string { return [2]string{ai.Protocol, a.qaSettings().EffectiveProtocol()} }, func() {
 		effective := names[slices.Index(protocols, a.qaSettings().EffectiveProtocol())]
 		row("protocol", i18n.T("接口协议"), fmt.Sprintf(i18n.T("当前使用 %s，流式输出"), effective), func() {
 			at := max(0, slices.Index(protocols, ai.Protocol))
 			settingsSegmented(pal, "choice", i18n.T("接口协议"), &at, names...).OnChange(func() {
 				ai.Protocol = protocols[at]
+				a.dropStaleModels()
 				a.savePrefs()
 			})
 		})

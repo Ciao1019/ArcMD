@@ -71,6 +71,7 @@ func TestAskProtocolOverrides(t *testing.T) {
 		{"saved", "", "", "/responses"},
 		{"environment", "chat-completions", "", "/chat/completions"},
 		{"flag", "chat-completions", "responses", "/responses"},
+		{"anthropic_flag", "chat-completions", "anthropic", "/v1/messages"},
 		{"automatic", "responses", "auto", "/chat/completions"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -84,9 +85,13 @@ func TestAskProtocolOverrides(t *testing.T) {
 				if r.URL.Path != tc.path {
 					t.Errorf("got %s, want %s", r.URL.Path, tc.path)
 				}
-				if r.URL.Path == "/responses" {
+				switch r.URL.Path {
+				case "/responses":
 					fmt.Fprintln(w, `data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}}`)
-				} else {
+				case "/v1/messages":
+					fmt.Fprintln(w, `data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}`)
+					fmt.Fprintln(w, `data: {"type":"message_stop"}`)
+				default:
 					fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`)
 				}
 			}))
