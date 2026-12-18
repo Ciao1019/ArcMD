@@ -845,10 +845,15 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 		if c, ok := pg.TextColors[style.Color]; ok {
 			attrs = append(attrs, mygostyle.TextColor(c), mygostyle.DecorationColor(c))
 		}
-		if !style.Kbd && style.Highlight != "" {
+		if !style.Kbd && (style.Highlight != "" || style.Background != "") {
+			// Highlights cover the text background without replacing it.
+			name := style.Highlight
+			if name == "" {
+				name = style.Background
+			}
 			if style.Highlight == "light-yellow" && pg.HighlightDefault != (mygostyle.Color{}) {
 				attrs = append(attrs, mygostyle.Background(pg.HighlightDefault), mygostyle.Radius(2))
-			} else if c, ok := pg.Highlights[style.Highlight]; ok {
+			} else if c, ok := pg.Highlights[name]; ok {
 				attrs = append(attrs, mygostyle.Background(c), mygostyle.Radius(2))
 			}
 		}
@@ -860,10 +865,13 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 				weight = max(weight, e.tableHeaderWeight())
 			}
 			attrs = append(attrs, mygostyle.FontWeight(mygostyle.Weight(weight)))
-		case b.Kind == "quote":
+		case b.Kind == "quote" && style.Color == "":
 			attrs = append(attrs, mygostyle.TextColor(pg.Caption))
 		case b.Kind == "task" && b.Checked:
-			attrs = append(attrs, mygostyle.TextColor(pg.TaskDone), mygostyle.Strikethrough(true), mygostyle.DecorationColor(pg.TaskDone))
+			attrs = append(attrs, mygostyle.Strikethrough(true))
+			if style.Color == "" {
+				attrs = append(attrs, mygostyle.TextColor(pg.TaskDone), mygostyle.DecorationColor(pg.TaskDone))
+			}
 		}
 		span := ui.Span{Text: run.Text}
 		if len(attrs) > 0 {

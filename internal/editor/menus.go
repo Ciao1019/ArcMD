@@ -1320,7 +1320,7 @@ func (e *Editor) copyBlockContent(id string) {
 	e.Explicit = explicit
 }
 
-func (e *Editor) selMenuOpen() bool { return e.selTurnOpen || e.selAlignOpen }
+func (e *Editor) selMenuOpen() bool { return e.selTurnOpen || e.selAlignOpen || e.colors != nil }
 
 // selectionBar floats over selected text once the pointer lets go:
 // block type and alignment menus, the marks, the
@@ -1349,7 +1349,7 @@ func (e *Editor) selectionBar(surface ui.Element) {
 	}
 	last, _, _ := e.BoundsForRange(ui.TextInputRange{Start: sel.End, End: sel.End})
 	bounds := surface.Bounds()
-	width, height := float32(454), float32(42)
+	width, height := float32(486), float32(42)
 	if !canFormat {
 		width = 40
 	} else {
@@ -1485,6 +1485,7 @@ func (e *Editor) selectionBar(surface ui.Element) {
 			}
 			hlTip += "\n" + i18n.T("Markdown：==文本==")
 			mark("float:==", iconHighlighter, hlTip, "==", style.Highlight != "")
+			e.inlineColorButton(style.Color)
 			sep()
 			e.annotateSplit()
 			clearTip := i18n.T("清除样式")

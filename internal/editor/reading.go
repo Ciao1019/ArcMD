@@ -23,6 +23,7 @@ func (e *Editor) SetReadOnly(on bool) {
 	e.slashOpen, e.linkOpen, e.menuOpen, e.ctxMenuOpen, e.colorOpen = false, false, false, false, false
 	e.closeLangPicker()
 	e.cellFillOpen, e.annotatePanel = false, false
+	e.colors = nil
 	e.selTurnOpen, e.selAlignOpen = false, false
 	e.find.replace = false
 	e.pairs = nil

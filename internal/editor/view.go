@@ -173,6 +173,7 @@ type Editor struct {
 	lastAnnotation, lastAnnotationColor string
 	drawIn                              annotationReveal
 	annotatePanel, annotatePanelOpened  bool
+	colors                              *inlineColorPanel // Active color panel.
 	reduceMotion                        bool
 	markPop                             markPopover
 	openReveal                          openReveal
@@ -934,6 +935,8 @@ type Options struct {
 	// Bindings rebind the editor's commands (DefaultBindings) to other
 	// keys; a command left out keeps its default.
 	Bindings           map[string]Combo
+	ColorPreset        func(int) ColorPreset // Loads a preset by slot.
+	SaveColorPresets   func([4]ColorPreset)  // Saves presets without editing the document.
 	OnCustomizeToolbar func()
 	// OnAskAssistant invokes the Space Assistant from the editor context menu.
 	// action is one of "polish", "rewrite", "translate", "summarize", or "ask";
@@ -1361,6 +1364,8 @@ func View(e *Editor, o Options) ui.Element {
 					e.focused = focused
 					if focused {
 						e.lastInput = c.Now()
+					} else {
+						e.colors = nil
 					}
 					e.invalidate()
 				})
@@ -4124,6 +4129,7 @@ func (e *Editor) blur() {
 	e.linkOpen = false
 	e.markPop = markPopover{}
 	e.annotatePanel = false
+	e.colors = nil
 	e.tableSel = tableSelection{}
 	e.cellFillOpen = false
 	e.closeHeader()

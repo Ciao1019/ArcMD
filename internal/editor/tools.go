@@ -130,6 +130,11 @@ func (e *Editor) moreMenu() {
 			GlassChoiceItem(sub, i18n.T("高亮"), style.Highlight != "").OnClick(func() {
 				e.Wrap("==")
 			})
+			colors := GlassMenuItem(sub, iconPalette, i18n.T("文字颜色"))
+			if c := e.binding("inline-color"); c.Valid() {
+				colors.Shortcut(c.Mods, c.Key)
+			}
+			colors.OnClick(e.OpenInlineColors)
 			GlassChoiceItem(sub, i18n.T("上标"), style.Script == "sup").OnClick(func() {
 				e.SetScript("sup")
 			})
@@ -713,6 +718,7 @@ func (e *Editor) popups(surface ui.Element) {
 	c := ui.Current()
 	e.slashMenu(surface)
 	e.selectionBar(surface)
+	e.inlineColorMenu(surface)
 	e.markBar(surface)
 	if e.colorOpen && e.colorID != "" {
 		bounds := e.surfaceBounds(surface)

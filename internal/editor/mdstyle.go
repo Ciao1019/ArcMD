@@ -77,10 +77,10 @@ func validStyleName(name string, allowed []string) bool {
 // as either a standard <mark> element or a <span> with both inline CSS (for
 // external Markdown viewers) and lossless data-* attributes (for ArcMD).
 func spanTagAndAttrs(s document.Style) (tag, attrs string) {
-	if s.Color == "" && s.Highlight == "light-yellow" && s.Annotation == "" {
+	if s.Color == "" && s.Background == "" && s.Highlight == "light-yellow" && s.Annotation == "" {
 		return "mark", ""
 	}
-	if s.Color == "" && s.Highlight == "" && s.Annotation == "" {
+	if s.Color == "" && s.Background == "" && s.Highlight == "" && s.Annotation == "" {
 		return "", ""
 	}
 	var css []string
@@ -88,6 +88,12 @@ func spanTagAndAttrs(s document.Style) (tag, attrs string) {
 	if hex := textColorHex[s.Color]; hex != "" {
 		css = append(css, "color:"+hex)
 		data = append(data, `data-color="`+s.Color+`"`)
+	}
+	if hex := highlightHex[s.Background]; hex != "" {
+		data = append(data, `data-text-bg="`+s.Background+`"`)
+		if s.Highlight == "" {
+			css = append(css, "background-color:"+hex)
+		}
 	}
 	if hex := highlightHex[s.Highlight]; hex != "" {
 		css = append(css, "background-color:"+hex)
@@ -110,7 +116,7 @@ func spanTagAndAttrs(s document.Style) (tag, attrs string) {
 		case "strike", "cross":
 			css = append(css, "text-decoration:line-through "+markHex)
 		case "highlight":
-			if s.Highlight == "" {
+			if s.Highlight == "" && s.Background == "" {
 				bg := "#FFF67A"
 				if s.AnnotationColor != "" {
 					if h := highlightHex["light-"+s.AnnotationColor]; h != "" {
@@ -310,6 +316,9 @@ func applyNodeRichStyle(n *xhtml.Node, style document.Style, allowLightGray bool
 	if c := attr(n, "data-color"); validStyleName(c, document.TextColors) {
 		style.Color = c
 	}
+	if bg := attr(n, "data-text-bg"); validStyleName(bg, document.TextHighlights) {
+		style.Background = bg
+	}
 	if h := attr(n, "data-highlight"); validStyleName(h, document.TextHighlights) {
 		style.Highlight = h
 	}
@@ -330,7 +339,7 @@ func applyNodeRichStyle(n *xhtml.Node, style document.Style, allowLightGray bool
 			style.Color = c
 		}
 	}
-	if style.Highlight == "" {
+	if style.Highlight == "" && style.Background == "" {
 		bg := props["background-color"]
 		if bg == "" {
 			bg = props["background"]
@@ -488,8 +497,9 @@ func outerHTMLMark(s document.Style) (kind, val string) {
 		return "underline", "1"
 	case s.Script != "":
 		return "script", s.Script
-	case s.Color != "" || s.Highlight != "" || s.Annotation != "":
-		return "span", fmt.Sprintf("%s|%s|%s|%s", s.Color, s.Highlight, s.Annotation, s.AnnotationColor)
+	case s.Color != "" || s.Background != "" || s.Highlight != "" || s.Annotation != "":
+		_, val := hasHTMLMark(s, "span")
+		return "span", val
 	}
 	return "", ""
 }
@@ -511,8 +521,8 @@ func hasHTMLMark(s document.Style, kind string) (bool, string) {
 	case "script":
 		return s.Script != "", s.Script
 	case "span":
-		on := s.Color != "" || s.Highlight != "" || s.Annotation != ""
-		return on, fmt.Sprintf("%s|%s|%s|%s", s.Color, s.Highlight, s.Annotation, s.AnnotationColor)
+		on := s.Color != "" || s.Background != "" || s.Highlight != "" || s.Annotation != ""
+		return on, fmt.Sprintf("%s|%s|%s|%s|%s", s.Color, s.Background, s.Highlight, s.Annotation, s.AnnotationColor)
 	}
 	return false, ""
 }
@@ -534,7 +544,7 @@ func clearHTMLMark(r document.Run, kind string) document.Run {
 	case "script":
 		r.Style.Script = ""
 	case "span":
-		r.Style.Color, r.Style.Highlight = "", ""
+		r.Style.Color, r.Style.Background, r.Style.Highlight = "", "", ""
 		r.Style.Annotation, r.Style.AnnotationColor = "", ""
 	}
 	return r
@@ -867,7 +877,7 @@ func applyInlineHTMLToken(raw string, stack *[]htmlStyleFrame, style *document.S
 			case atom.Mark:
 				style.Highlight = ""
 			case atom.Span, atom.Font:
-				style.Color, style.Highlight = "", ""
+				style.Color, style.Background, style.Highlight = "", "", ""
 				style.Annotation, style.AnnotationColor = "", ""
 			case atom.A:
 				style.Link = ""

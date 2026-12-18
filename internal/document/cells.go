@@ -18,6 +18,32 @@ func (e *Engine) table(id string) *Block {
 	return nil
 }
 
+// formatCells styles nonempty, uncovered cells in one edit.
+func (e *Engine) formatCells(id string, r CellRange, change func(*Style)) {
+	e.Edit(func() {
+		table := e.table(id)
+		if table == nil {
+			return
+		}
+		covered := CoveredCells(table)
+		for ri := max(0, r.Row0); ri <= min(r.Row1, len(table.Children)-1); ri++ {
+			row := table.Children[ri]
+			for ci := max(0, r.Col0); ci <= min(r.Col1, len(row.Children)-1); ci++ {
+				cell := row.Children[ci]
+				if covered[cell] || len(cell.Runs) == 0 {
+					continue
+				}
+				runs := make([]Run, len(cell.Runs))
+				for i, run := range cell.Runs {
+					change(&run.Style)
+					runs[i] = run
+				}
+				cell.Runs = Compact(runs)
+			}
+		}
+	})
+}
+
 // CellAt finds a cell: its table and position.
 func (d *Document) CellAt(cellID string) (table *Block, row, col int, ok bool) {
 	var walk func([]*Block) bool
@@ -162,6 +188,9 @@ func (e *Engine) CellsStyle(id string, r CellRange) Style {
 				if common.Color != run.Style.Color {
 					common.Color = ""
 				}
+				if common.Background != run.Style.Background {
+					common.Background = ""
+				}
 				if common.Highlight != run.Style.Highlight {
 					common.Highlight = ""
 				}
@@ -182,7 +211,7 @@ func (e *Engine) ToggleCells(id string, r CellRange, mark string) {
 		if st.Highlight != "" {
 			next = ""
 		}
-		e.SetCellsTextColor(id, r, nil, &next)
+		e.formatCells(id, r, func(s *Style) { s.Highlight = next })
 		return
 	}
 	get := func(s *Style) *bool {
@@ -207,68 +236,30 @@ func (e *Engine) ToggleCells(id string, r CellRange, mark string) {
 		return
 	}
 	on := !*get(&st)
-	e.Edit(func() {
-		table := e.table(id)
-		if table == nil {
-			return
-		}
-		covered := CoveredCells(table)
-		for ri := max(0, r.Row0); ri <= min(r.Row1, len(table.Children)-1); ri++ {
-			row := table.Children[ri]
-			for ci := max(0, r.Col0); ci <= min(r.Col1, len(row.Children)-1); ci++ {
-				cell := row.Children[ci]
-				if covered[cell] || len(cell.Runs) == 0 {
-					continue
-				}
-				runs := make([]Run, len(cell.Runs))
-				for i, run := range cell.Runs {
-					*get(&run.Style) = on
-					if on {
-						switch mark {
-						case "kbd":
-							run.Style.Code = false
-						case "code":
-							run.Style.Kbd = false
-						}
-					}
-					runs[i] = run
-				}
-				cell.Runs = Compact(runs)
+	e.formatCells(id, r, func(s *Style) {
+		*get(s) = on
+		if on {
+			switch mark {
+			case "kbd":
+				s.Code = false
+			case "code":
+				s.Kbd = false
 			}
 		}
 	})
 }
 
-// SetCellsTextColor sets text color and/or highlight across all uncovered cells in r.
-func (e *Engine) SetCellsTextColor(id string, r CellRange, color, highlight *string) {
+// SetCellsTextColor sets text and background colors without changing cell fills.
+func (e *Engine) SetCellsTextColor(id string, r CellRange, color, background *string) {
 	if e.ReadOnly {
 		return
 	}
-	e.Edit(func() {
-		table := e.table(id)
-		if table == nil {
-			return
+	e.formatCells(id, r, func(s *Style) {
+		if color != nil {
+			s.Color = *color
 		}
-		covered := CoveredCells(table)
-		for ri := max(0, r.Row0); ri <= min(r.Row1, len(table.Children)-1); ri++ {
-			row := table.Children[ri]
-			for ci := max(0, r.Col0); ci <= min(r.Col1, len(row.Children)-1); ci++ {
-				cell := row.Children[ci]
-				if covered[cell] || len(cell.Runs) == 0 {
-					continue
-				}
-				runs := make([]Run, len(cell.Runs))
-				for i, run := range cell.Runs {
-					if color != nil {
-						run.Style.Color = *color
-					}
-					if highlight != nil {
-						run.Style.Highlight = *highlight
-					}
-					runs[i] = run
-				}
-				cell.Runs = Compact(runs)
-			}
+		if background != nil {
+			s.Background = *background
 		}
 	})
 }

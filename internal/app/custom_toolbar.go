@@ -69,6 +69,7 @@ var toolbarItemDefs = []toolbarItemDef{
 	{id: "underline", label: "下划线", tip: "下划线", shortcut: "underline", icon: iconUnderline, group: "文字与视图"},
 	{id: "strike", label: "删除线", tip: "删除线", shortcut: "strike", icon: iconStrikethrough, group: "文字与视图"},
 	{id: "highlight", label: "高亮", tip: "文字高亮", shortcut: "highlight", icon: iconHighlighter, group: "文字与视图"},
+	{id: "inline-color", label: "文字颜色", tip: "文字颜色", shortcut: "inline-color", icon: iconPalette, group: "文字与视图"},
 	{id: "inline-code", label: "行内代码", tip: "行内代码", shortcut: "code", icon: iconCode, group: "文字与视图"},
 	{id: "annotate", label: "手绘标注", tip: "手绘标注", icon: iconPencil, group: "文字与视图"},
 	{id: "source", label: "源码模式", tip: "Markdown 源码模式", shortcut: "source", icon: iconFileCode, group: "文字与视图"},
@@ -243,6 +244,8 @@ func (a *App) runToolbarItem(d *document, id string) {
 		case "strike":
 			ed.Wrap("~~")
 			ed.Focus()
+		case "inline-color":
+			ed.OpenInlineColors()
 		case "highlight":
 			ed.Wrap("==")
 			ed.Focus()
