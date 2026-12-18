@@ -1276,6 +1276,11 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page, metrics *ui.Signal[s
 					}
 					return true
 				}
+				// After rebinding a move, keep its old shortcut from moving the
+				// caret to another paragraph in MyGo's macOS text area.
+				if k.Mods == ui.Alt && (k.Key == ui.KeyUp || k.Key == ui.KeyDown) {
+					return !slices.Contains(a.reservedKeys(), editor.Combo{Mods: k.Mods, Key: k.Key})
+				}
 				return false
 			})
 
