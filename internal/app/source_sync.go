@@ -208,7 +208,7 @@ func (a *App) alignSourceToPreview(d *document) bool {
 
 func (a *App) followPreviewScroll(d *document, y, tolerance float32) bool {
 	target, ok := a.mapPreviewScrollToSource(d, y)
-	if delta := abs32Doc(d.previewScroll.Y()-target); ok && delta > tolerance {
+	if delta := abs32Doc(d.previewScroll.Y() - target); ok && delta > tolerance {
 		// Nearby lines are already laid out. Only a jump outside the
 		// viewport or to the final page needs a fresh measurement.
 		if delta >= d.sourceViewportH || target >= d.previewScroll.MaxY() {
