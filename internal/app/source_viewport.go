@@ -1,121 +1,318 @@
 package app
 
 import (
-	"github.com/Ciao1019/ArcMD/internal/uistate"
+	"math"
+
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// SetY can be called by a preview, reading-position restore or caret seek.
-// Hand off before the next layout so even a click immediately after the seek
-// lands on the displayed line. Native wheel offsets only mirror to the bar.
+// A source line can have several wrapped rows, or no rich counterpart
+// (blank lines and Markdown delimiters). Keep its exact place for a return
+// trip while the rich view has not navigated or changed the document.
+type sourceReturnPosition struct {
+	line, caret int
+	offset      float32
+	richOffset  float32
+	anchor      editor.SourceAnchor
+	version     uint64
+}
+
+func (d *document) sourcePositionAt(y float32) *sourceReturnPosition {
+	l := d.sourceLines
+	if l.Count() == 0 || d.previewScrollCenterPending {
+		return nil
+	}
+	i := l.At(y)
+	return &sourceReturnPosition{line: i, offset: y - l.Top(i), caret: d.sourceCaret}
+}
+
+func (pos *sourceReturnPosition) sameViewport(other *sourceReturnPosition) bool {
+	return other != nil && pos.line == other.line && abs32Doc(pos.offset-other.offset) < 1
+}
+
+func (pos *sourceReturnPosition) matchesRich(d *document, anchor editor.SourceAnchor) bool {
+	if pos.version != d.ed.Version() || pos.anchor != anchor {
+		return false
+	}
+	// The virtual rich layout may shift both content and scroll by the
+	// same amount as it measures blocks above the visible one.
+	y, ok := d.ed.AnchorContentY(anchor)
+	return ok && abs32Doc(y-d.ed.Scroll.Y()-pos.richOffset) < 1
+}
+
+// The preview editor is recreated on every split. Its imported block IDs
+// and estimated heights change, but block order in unchanged Markdown does not.
+type sourcePreviewPosition struct {
+	block   int
+	offset  float32
+	version uint64
+}
+
+func (d *document) capturePreviewPosition() *sourcePreviewPosition {
+	ed := d.sourcePreviewEd
+	if d.sourcePreviewText != d.preview || ed.Scroll.Y() <= 0 {
+		return nil
+	}
+	id := ed.SourceAnchor().BlockID
+	top, _, ok := ed.BlockBand(id)
+	if !ok {
+		return nil
+	}
+	for i, b := range ed.Doc.Blocks {
+		if b.ID == id {
+			return &sourcePreviewPosition{block: i, offset: ed.Scroll.Y() - top, version: d.sourceVersion}
+		}
+	}
+	return nil
+}
+
+func (d *document) restorePreviewPosition() bool {
+	pos, ed := d.splitReturn, d.sourcePreviewEd
+	if pos == nil || ed == nil || pos.version != d.sourceVersion || pos.block >= len(ed.Doc.Blocks) {
+		return false
+	}
+	top, _, ok := ed.BlockBand(ed.Doc.Blocks[pos.block].ID)
+	if ok {
+		ed.SetScrollYImmediate(top + pos.offset)
+	}
+	return ok
+}
+
+// TextArea estimates every unmeasured line from the average of the measured
+// ones. Measure just the destination viewport before converting the anchor
+// to pixels, or wrapping a single new row can shift a deep target by pages.
+func (d *document) sourceLineScrollY(line int, offset float32) float32 {
+	l := d.sourceLines
+	var buf [8]int
+	measure := func(i int) float32 {
+		l.AppendRows(buf[:0], i)
+		return l.Top(i+1) - l.Top(i)
+	}
+	for i, left := line-1, sourcePadTop-offset; i >= 0 && left > 0; i-- {
+		left -= measure(i)
+	}
+	for i, left := line, d.sourceViewportH+offset; i < l.Count() && left >= 0; i++ {
+		left -= measure(i)
+	}
+	return max(0, l.Top(line)+offset)
+}
+
+// Anchor a seek before wrapping changes the estimated height. At the end,
+// measure backwards from the final line so a single jump reaches the bottom.
+func (d *document) measuredSourceY(y float32) float32 {
+	l := d.sourceLines
+	if y <= 0 || l.Count() == 0 {
+		return y
+	}
+	if limit := d.previewScroll.MaxY(); limit > 0 && y >= limit {
+		return d.sourceLineScrollY(l.Count(), limit-l.Height())
+	}
+	line := l.At(y)
+	return d.sourceLineScrollY(line, y-l.Top(line))
+}
+
+// The TextArea owns scrolling. Keep the last requested or painted position
+// while the field is unmounted, without retaining its input session.
 type sourceScrollPosition struct {
-	uistate.ScrollPosition
-	native *ui.Signal[bool]
+	y    float32
+	view *sourceTextViewport
+}
+
+func (p *sourceScrollPosition) Y() float32 { return p.y }
+
+func (p *sourceScrollPosition) MaxY() float32 {
+	if p.view == nil {
+		return 0
+	}
+	return p.view.metrics.Peek().maxY
 }
 
 func (p *sourceScrollPosition) SetY(y float32) {
-	if p.native != nil && p.native.Peek() && abs32Doc(y-p.Y()) > 0.5 {
-		p.native.Set(false)
+	if p.view != nil {
+		p.view.wheel.Stop()
 	}
-	p.ScrollPosition.SetY(y)
+	p.scrollTo(y)
 }
 
-// A viewport-sized TextArea lays out and paints only the paragraphs on screen.
-// The ScrollView around it owns the scrollbar and the saved pixel position.
-// Split preview and independent scrollbar seeks can position the full field
-// without moving its selection or replacing its native undo/IME session.
+func (p *sourceScrollPosition) scrollTo(y float32) {
+	p.y = max(0, y)
+	if v := p.view; v != nil {
+		v.field.ScrollTo(0, p.y)
+		v.gutter.Repaint()
+	}
+}
+
+// Split synchronization follows the actual position after layout, including
+// scrollbar drags, caret reveals and adjustments for wrapped lines.
+type sourceScrollMetrics struct {
+	y, maxY float32
+}
+
 type sourceTextViewport struct {
-	native       *ui.Signal[bool]
-	revealHeight *ui.Signal[float32]
+	field   *ui.TextAreaElement
+	gutter  ui.Element
+	track   ui.Element
+	wheel   *ui.FrameLoop
+	metrics *ui.Signal[sourceScrollMetrics]
 }
 
-func (a *App) bindSourceTextViewport(d *document, field *ui.TextAreaElement, size ui.Reader[ui.Size], lines ui.Reader[ui.TextLines], restoring bool) sourceTextViewport {
-	if d.previewScroll.native == nil {
-		d.previewScroll.native = ui.NewSignal(!restoring)
-	} else {
-		d.previewScroll.native.Set(!restoring)
+// TextArea applies discrete mouse notches in a single frame. Glide them
+// like the rich editor, leaving precise input and reduced motion immediate.
+func (v *sourceTextViewport) bindWheel(d *document) {
+	var target, remaining float32
+	seek := func(y float32) {
+		// Measuring newly visible wrapped lines can shift the estimated
+		// height above the viewport by pages. Move the wheel target by the
+		// same amount so the next frame continues from the visible line.
+		measured := d.measuredSourceY(y)
+		target += measured - y
+		d.previewScroll.scrollTo(measured)
 	}
-	v := sourceTextViewport{native: d.previewScroll.native, revealHeight: ui.NewSignal(float32(0))}
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		if d.sourceScrollLeader != sourceScrollCode {
+			return false
+		}
+		if limit := d.previewScroll.MaxY(); target > limit {
+			target = limit
+			remaining = target - d.previewScroll.Y()
+		}
+		// Decay the distance with the rich editor's 45 ms time constant.
+		// At deep float32 offsets, adding a small step to Y can round back
+		// to Y forever. The remaining distance still shrinks on every tick.
+		remaining *= float32(math.Exp(-f.Delta.Seconds() / .045))
+		if abs32Doc(remaining) < .5 || ui.Current().Preferences().ReduceMotion {
+			seek(target)
+			return false
+		}
+		seek(target - remaining)
+		return true
+	})
+	loop.Stop()
+	onScroll := func(ev ui.ScrollEvent) bool {
+		if ev.DY == 0 {
+			return false
+		}
+		y := d.previewScroll.Y()
+		base := y
+		immediate := ev.Precise || ui.Current().Preferences().ReduceMotion
+		// Accumulate notches in the same direction, reverse from the visible row.
+		if !immediate && loop.Running() && (target-y)*ev.DY > 0 {
+			base = target
+		}
+		target = min(max(0, base+ev.DY), d.previewScroll.MaxY())
+		if target == y {
+			loop.Stop()
+			return false
+		}
+		d.sourceScrollLeader = sourceScrollCode
+		d.splitReturn = nil
+		if immediate {
+			loop.Stop()
+			seek(target)
+		} else {
+			remaining = target - y
+			loop.Start()
+		}
+		return true
+	}
+	v.field.OnScroll(onScroll)
+	v.gutter.OnScroll(onScroll)
+	v.track.OnScroll(onScroll)
+	v.wheel = loop
+}
+
+// Use the preview's scale in split mode. Matching blocks can be at different
+// fractions of the two documents because their lines wrap differently.
+func (d *document) sourceScrollbar(box ui.Rect, theme *ui.Theme) (ui.Scrollbar, bool) {
+	y, limit := d.previewScroll.Y(), d.previewScroll.MaxY()
+	shared := d.sourceSplit && d.sourcePreviewEd != nil && limit > 0 && d.sourcePreviewEd.Scroll.MaxY() > 0
+	if shared {
+		y, limit = d.sourcePreviewEd.Scroll.Y(), d.sourcePreviewEd.Scroll.MaxY()
+	}
+	return ui.Scrollbar{Box: box, View: box.H, Content: box.H + limit, Offset: y, Style: ui.ScrollbarStyle{}.Resolve(theme)}, shared
+}
+
+func (a *App) bindSourceScrollbar(d *document, v *sourceTextViewport) {
+	track := v.track
+	ui.Effect(func() {
+		a.watchModel()
+		v.metrics.Get()
+		if d.sourceSplit && d.sourcePreviewEd != nil {
+			d.sourcePreviewEd.Scroll.Track().Y()
+		}
+		track.Repaint()
+	})
+	var grab float32
+	var dragging bool
+	track.Draw(func(p *ui.Painter, box ui.Rect) {
+		bar, _ := d.sourceScrollbar(box, p.Theme())
+		p.Scrollbar(bar, ui.ScrollbarState{Hovered: p.Hovered(), Dragging: dragging})
+	})
+	track.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel {
+			dragging = false
+			track.Repaint()
+			return
+		}
+		if ev.Button != 0 || (ev.Kind != ui.PointerPress && !dragging) {
+			return
+		}
+		bar, shared := d.sourceScrollbar(ui.Rect{H: track.LayoutBounds().H}, ui.Current().Theme())
+		if !bar.Scrolls() {
+			return
+		}
+		if ev.Kind == ui.PointerPress {
+			v.wheel.Stop()
+			d.splitReturn = nil
+			dragging = true
+			track.Repaint()
+			start, length := bar.Thumb()
+			grab = ev.Y - start
+			if grab >= 0 && grab <= length {
+				return
+			}
+			grab = length / 2
+		}
+		y := bar.OffsetAt(ev.Y - grab)
+		if shared {
+			d.beginPreviewScroll()
+			d.sourcePreviewEd.SetScrollYImmediate(y)
+		} else {
+			d.sourceScrollLeader = sourceScrollCode
+			d.previewScroll.SetY(d.measuredSourceY(y))
+		}
+	})
+}
+
+func (a *App) bindSourceTextViewport(d *document, field *ui.TextAreaElement, gutter ui.Element, size ui.Reader[ui.Size], metrics *ui.Signal[sourceScrollMetrics]) *ui.FrameLoop {
 	windowSize := ui.Current().Size()
-	bottomPadding := ui.NewMemo(func() float32 { a.watchModel(); return a.sourcePadBottomFor(d) })
-	extent := func() float32 {
-		h := lines.Get().Height()
-		if h <= 0 {
-			h = d.sourceLines.Height()
-		}
-		return max(size.Get().Height, h+sourcePadTop+bottomPadding.Get())
-	}
-	field.Style(s.NoShrink(true), s.MinWidth(0), s.Top(0), s.Position(func() s.PositionMode {
-		if v.native.Get() {
-			return s.Sticky
-		}
-		return s.Relative
-	}), s.Height(func() float32 {
-		if v.native.Get() {
+	field.Style(
+		s.NoShrink(true), s.MinWidth(0),
+		s.Height(func() float32 {
 			if h := size.Get().Height; h > 0 {
 				return h
 			}
 			return windowSize.Get().Height
-		}
-		return extent()
-	}), s.Padding(sourcePadTop, sourcePadRight, sourcePadBottom, sourcePadLeft), s.PaddingBottom(func() float32 {
-		if h := v.revealHeight.Get(); h > 0 {
-			return max(0, size.Get().Height-sourcePadTop-h)
-		}
-		if v.native.Get() {
-			return bottomPadding.Get()
-		}
-		return sourcePadBottom
-	}), s.ClipInset(s.Inset{Right: 8})) // the outer viewport paints and handles the scrollbar
-	ui.Box().Style(s.NoShrink(true), s.Height(func() float32 {
-		if v.native.Get() {
-			return max(0, extent()-size.Get().Height)
-		}
-		return 0
-	}))
-
-	// ScrollState publishes after paint. During consecutive wheel events the
-	// container can acknowledge the previous field offset a frame later.
-	var previousY, mirroredY float32
-	ui.Watch(lines.Get, func(l, prev ui.TextLines) {
-		if v.native.Peek() && l.ScrollY != prev.ScrollY {
-			previousY, mirroredY = mirroredY, l.ScrollY
-			if d.sourceSplit && v.revealHeight.Peek() == 0 && !d.sourceClickPending && d.sourceScrollSuppress != sourceScrollCode {
-				d.sourceScrollLeader = sourceScrollCode
-				d.sourceScrollSuppress = sourceScrollNone
-			}
-			d.previewScroll.ScrollPosition.SetY(l.ScrollY)
+		}),
+		s.Padding(sourcePadTop, sourcePadRight, sourcePadBottom, sourcePadLeft),
+		s.PaddingBottom(func() float32 { a.watchModel(); return a.sourcePadBottomFor(d) }),
+		// TextArea draws its own thumb inside the text padding, leaving
+		// the page bottom margin below the thumb even at the end.
+		s.ClipInset(s.Inset{Right: 10}),
+	)
+	p := &d.previewScroll
+	view := &sourceTextViewport{field: field, gutter: gutter, metrics: metrics}
+	view.track = ui.Box().Key("source-scrollbar").KeepFocus().Style(
+		s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(0), s.Width(sourceScrollbarHitW))
+	a.bindSourceScrollbar(d, view)
+	view.bindWheel(d)
+	p.view = view
+	ui.OnCleanup(func() {
+		if p.view == view {
+			p.view = nil
 		}
 	})
-	ui.Watch(func() float32 { return d.previewScroll.Track().Y() }, func(y, old float32) {
-		if y == old {
-			return
-		}
-		if v.native.Peek() && abs32Doc(y-mirroredY) > 1.5 && abs32Doc(y-previousY) > 1.5 {
-			v.native.Set(false)
-		} else if y == 0 && lines.Peek().ScrollY == 0 {
-			v.native.Set(true)
-		}
-	})
-	return v
-}
-
-// Reveal the caret at its current screen position while handing scrolling back
-// to the native field. Its caret reveal aligns to the bottom of its content
-// box, so reserve the space below the row for the first paint.
-func (v sourceTextViewport) revealAt(d *document, field *ui.TextAreaElement, caret int, rowBottom, scrollY float32) {
-	h := rowBottom - scrollY
-	if field.Composing() || d.sourceSplit && d.sourceActiveSide == sourceSidePreview || h <= 0 || h > d.sourceViewHeight {
-		return
-	}
-	v.revealHeight.Set(h)
-	v.native.Set(true)
-	field.SetTextSelection(caret, caret)
-}
-
-func (v sourceTextViewport) finishReveal(c *ui.Context) {
-	if v.revealHeight.Peek() > 0 {
-		c.After(0, func() { v.revealHeight.Set(0) })
-	}
+	return view.wheel
 }

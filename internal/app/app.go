@@ -1545,7 +1545,7 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 			} else {
 				replacement.ed.Scroll = resident.ed.Scroll
 				if resident.source {
-					replacement.previewScroll = resident.previewScroll
+					replacement.previewScroll.SetY(resident.previewScroll.Y())
 				}
 			}
 			a.replaceReferences(resident, replacement)

@@ -417,7 +417,7 @@ func (a *App) replaceDoc(text string) {
 	} else {
 		d.ed.Scroll = old.ed.Scroll
 		if old.source {
-			d.previewScroll = old.previewScroll
+			d.previewScroll.SetY(old.previewScroll.Y())
 		}
 	}
 	a.search.writeSeq++
