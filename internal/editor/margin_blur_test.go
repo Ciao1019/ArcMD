@@ -311,10 +311,17 @@ func TestSideMarginCursorWideTableAndBookmarks(t *testing.T) {
 	if tt.Cursor() != s.CursorText {
 		t.Fatalf("expected CursorText inside prose column, got %v", tt.Cursor())
 	}
-	tt.MoveTo(ui.Point{X: bounds.X + e.padding - 40, Y: paraY})
+	tt.MoveTo(ui.Point{X: bounds.X + e.padding - 80, Y: paraY})
 	tt.Frame()
 	if tt.Cursor() != s.CursorDefault {
-		t.Fatalf("expected CursorDefault in left margin, got %v", tt.Cursor())
+		t.Fatalf("expected CursorDefault in empty left margin, got %v", tt.Cursor())
+	}
+	// Hovering the left + button shows CursorPointer.
+	plus := e.handles[0].plus()
+	tt.MoveTo(ui.Point{X: bounds.X + plus.X + plus.W/2, Y: bounds.Y + plus.Y + plus.H/2})
+	tt.Frame()
+	if tt.Cursor() != s.CursorPointer {
+		t.Fatalf("expected CursorPointer over left plus button, got %v", tt.Cursor())
 	}
 	tt.MoveTo(ui.Point{X: bounds.X + e.padding + e.BodyWidth() + 48, Y: paraY})
 	tt.Frame()

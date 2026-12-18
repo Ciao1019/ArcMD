@@ -497,7 +497,7 @@ func TestImageBlockHandlePositionAndCaptionRelayout(t *testing.T) {
 		}
 		wantY := pic.bounds.Y
 		if want.center {
-			wantY = pic.bounds.Y + pic.bounds.H/2 - 12
+			wantY = pic.bounds.Y + pic.bounds.H/2 - marginBtnSize/2
 		}
 		if math.Abs(float64(h.rect.Y-wantY)) > 0.5 {
 			t.Fatalf("handle %d Y = %.2f, want %.2f (bounds=%+v)", i, h.rect.Y, wantY, pic.bounds)
