@@ -9,6 +9,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -123,7 +124,11 @@ func optionCellPopover(
 			}
 		}
 
-		listBox := ui.ScrollView().Key("opt-scroll").Style(style.MaxHeight(240), style.MinWidth(0))
+		var listBox ui.Element
+		ui.Column().Key("opt-scroll-wrap").Style(style.MaxHeight(240), style.MinWidth(0)).Children(func() {
+			listBox = ui.ScrollView().Key("opt-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 2, 2))
+			uiscroll.Attach(listBox, uiscroll.Options{Vertical: true})
+		})
 		listBox.Children(func() {
 			ui.Column().Style(style.Gap(2)).Children(func() {
 				renderOptionRow := func(opt database.SelectOption, idx int) {
@@ -580,7 +585,12 @@ func relationCellPopover(
 
 		ui.DynamicOn(st.RelationQuery.Get, func(query string) {
 			filtered := matches(query)
-			ui.ScrollView().Key("rel-cand-scroll").Style(style.MaxHeight(196), style.MinWidth(0)).Children(func() {
+			var relScroll ui.Element
+			ui.Column().Key("rel-cand-scroll-wrap").Style(style.MaxHeight(196), style.MinWidth(0)).Children(func() {
+				relScroll = ui.ScrollView().Key("rel-cand-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 2, 2))
+				uiscroll.Attach(relScroll, uiscroll.Options{Vertical: true})
+			})
+			relScroll.Children(func() {
 				ui.Column().Style(style.Gap(2)).Children(func() {
 					if len(filtered) == 0 {
 

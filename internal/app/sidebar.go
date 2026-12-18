@@ -12,6 +12,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -433,7 +434,11 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 			return stiff
 		}
 		ui.Column().Key("tree-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
-			tree := ui.ScrollView().Key("tree").Style(style.Grow(1), style.MinHeight(0)).TrackScroll(sess.tree.Track())
+			var tree ui.Element
+			ui.Column().Key("tree-scroll-box").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+				tree = ui.ScrollView().Key("tree").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 2, rowInset))
+				uiscroll.Attach(tree, uiscroll.Options{Vertical: true, Track: sess.tree.Track()})
+			})
 			restingPins := len(pins)
 			highlight := 0
 			if live {
@@ -655,7 +660,7 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 				})
 			})
 			ui.Show(sticky, func() {
-				footer := ui.Box().Key("new-doc-sticky").Style(style.Padding(6, 0, 0, 0), style.NoShrink(true))
+				footer := ui.Box().Key("new-doc-sticky").Style(style.Padding(6, uiscroll.Gutter, 0, rowInset), style.NoShrink(true))
 				footer.Draw(func(p *ui.Painter, r ui.Rect) {
 					if sess.tree.Y() < sess.tree.MaxY()-1 {
 						p.Fill(ui.Rect{X: r.X + 4, Y: r.Y, W: max(0, r.W-8), H: 1}, separator(t), 0)
@@ -688,9 +693,12 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 	ui.Themed(th).Key("theme").Style(style.Grow(1), style.MinHeight(0), style.Background(style.Transparent)).Children(func() {
 		// Cra's column: the header 8 DIPs under the favorites when shown, or
 		// aligned flush with the main card's top edge when favorites are hidden.
-		ui.Column().Key("column").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, rowInset, 0, rowInset)).Children(func() {
+		// The file tree owns its own horizontal padding (rowInset on the left,
+		// uiscroll.Gutter on the right) so row highlights and focus rings never
+		// clip against the scroll viewport or collide with the floating scrollbar.
+		ui.Column().Key("column").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 			if header {
-				pad := ui.Column().Key("header-pad")
+				pad := ui.Column().Key("header-pad").Style(style.Padding(0, rowInset, 0, rowInset))
 				if favShown {
 					pad.Style(style.Margin(8, 0, 0, 0))
 				}
@@ -729,7 +737,9 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 				}
 			}, func(ts treeState) {
 				if ts.folder != "" {
-					a.externalFolderSidebar(sp, ts.folder)
+					ui.Column().Key("external-folder-pad").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, rowInset, 0, rowInset)).Children(func() {
+						a.externalFolderSidebar(sp, ts.folder)
+					})
 					return
 				}
 				if !ts.virtualized {
@@ -749,8 +759,8 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 					if label == "" {
 						return
 					}
-					btn := ui.ButtonBase().Key("external-folder-switch").Style(style.Height(28), style.Margin(2, 0, 4, 0), style.Padding(0, 10), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.NoShrink(true)).
-						Label(i18n.T(label))
+					btn := ui.ButtonBase().Key("external-folder-switch").Style(style.Height(28), style.Margin(2, rowInset, 4, rowInset), style.Padding(0, 10), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.NoShrink(true)).
+						FocusRingOffset(-1.5).Label(i18n.T(label))
 					btn.Style(style.Hover(style.Background(hoverFill(th()))))
 					btn.Children(func() {
 						ui.Text(i18n.T(label)).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
@@ -1173,7 +1183,7 @@ func (a *App) renderSidebarItem(sp *space.Space, live bool, snap *ui.Memo[sideba
 		c := ui.Current()
 		t := c.Theme()
 		indent := float32(it.depth * rowIndent)
-		hdr := ui.Row().Key("db-files-hdr:"+sp.ID+"/"+it.path).Style(style.Height(28), style.Margin(2, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().
+		hdr := ui.Row().Key("db-files-hdr:"+sp.ID+"/"+it.path).Style(style.Height(28), style.Margin(2, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().FocusRingOffset(-1.5).
 			Role(ui.RoleButton).Label(i18n.T("收起数据文件")).Tooltip(i18n.T("收起数据文件"))
 		hdrTr := &ui.Transition{Animation: listAnim, Position: true, Opacity: true, Pose: true, ExitDuration: 140 * time.Millisecond, ExitEase: ui.EaseOut}
 		hdr.Style(style.Of(ui.Animate(hdrTr), style.Enter(style.Y(-6), style.Opacity(0)), style.Exit(style.Y(-6), style.Opacity(0))))
@@ -1235,7 +1245,11 @@ func (a *App) spaceColumnPersistent(sp *space.Space, live bool, pinHeight *ui.An
 	}
 
 	ui.Column().Key("tree-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
-		tree := ui.ScrollView().Key("tree").Style(style.Grow(1), style.MinHeight(0)).TrackScroll(sess.tree.Track())
+		var tree ui.Element
+		ui.Column().Key("tree-scroll-box").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+			tree = ui.ScrollView().Key("tree").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 2, rowInset))
+			uiscroll.Attach(tree, uiscroll.Options{Vertical: true, Track: sess.tree.Track()})
+		})
 		if live {
 			if !a.modalBlocksSidebarKeys() {
 				over := ui.NewSignal(false)
@@ -1365,7 +1379,7 @@ func (a *App) spaceColumnPersistent(sp *space.Space, live bool, pinHeight *ui.An
 			ui.Box().Style(style.Height(6))
 		})
 		ui.Show(sticky, func() {
-			footer := ui.Box().Key("new-doc-sticky").Style(style.Padding(6, 0, 0, 0), style.NoShrink(true))
+			footer := ui.Box().Key("new-doc-sticky").Style(style.Padding(6, uiscroll.Gutter, 0, rowInset), style.NoShrink(true))
 			footer.Draw(func(p *ui.Painter, r ui.Rect) {
 				if sess.tree.Y() < sess.tree.MaxY()-1 {
 					p.Fill(ui.Rect{X: r.X + 4, Y: r.Y, W: max(0, r.W-8), H: 1}, separator(a.columnTheme(c, sp)), 0)
@@ -1529,7 +1543,7 @@ func (a *App) newDocRow(sp *space.Space, live, inline bool) {
 	rh, rad, insetY := a.sidebarRowHeight(), a.sidebarRowRadius(), a.sidebarRowInsetY()
 	row := ui.Row().Key("new-doc-row").Style(style.Height(rh), style.Padding(0, 10, 0, 10), style.Gap(6), style.Radius(rad), style.Align(style.Center), style.Justify(style.Center), style.Background(style.Transparent))
 	if live {
-		row.Style(style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(label).Tooltip(tip)
+		row.Style(style.Cursor(style.CursorPointer)).Focusable().FocusRingOffset(-1.5).Role(ui.RoleButton).Label(label).Tooltip(tip)
 	}
 	if a.sidebarRowMatchEnabled(live, false) && inline {
 		row.Style(ui.Animate(&ui.Transition{Match: sidebarRowMatch{sp.ID, "new-doc", ""}, Animation: listAnim, Position: true}))
@@ -1865,7 +1879,7 @@ func (a *App) databaseManagedFolderContent(sp *space.Space, mdir *vault.Node, de
 	t := c.Theme()
 	indent := float32(depth * rowIndent)
 	count := docCount(mdir)
-	hdr := ui.Row().Key("db-files-hdr:"+sp.ID+"/"+mdir.Path).Style(style.Height(28), style.Margin(2, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().
+	hdr := ui.Row().Key("db-files-hdr:"+sp.ID+"/"+mdir.Path).Style(style.Height(28), style.Margin(2, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().FocusRingOffset(-1.5).
 		Role(ui.RoleButton).Label(i18n.T("收起数据文件")).Tooltip(i18n.T("收起数据文件"))
 	hdrTr := &ui.Transition{Animation: listAnim, Position: true, Opacity: true, Pose: true}
 	if a.sidebarRowMatchEnabled(live, virt != nil) {
@@ -2035,7 +2049,7 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 			r := row.Bounds()
 			cardW := r.W - inset
 			if cardW <= 0 {
-				cardW = a.sidebarPaneWidth() - 2*rowInset - inset
+				cardW = a.sidebarPaneWidth() - rowInset - uiscroll.Gutter - inset
 			}
 			cardW = max(48, cardW)
 			gx := min(max(a.dragOffset.X, 8), max(8, cardW-8))
@@ -2071,10 +2085,10 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 		// Keep the path description on the focusable row for assistive tech,
 		// while hosting the tooltip on a non-focusable inner row so focus on
 		// the row does not keep the path tooltip open after the pointer leaves.
-		row.Style(style.Height(rh)).Style(style.Cursor(style.CursorPointer)).Focusable().FocusRing(false).Label(n.Title()).Description(externalTip)
+		row.Style(style.Height(rh)).Style(style.Cursor(style.CursorPointer)).Focusable().FocusRing(false).FocusRingOffset(-1.5).Label(n.Title()).Description(externalTip)
 	} else {
 		row.Style(style.Height(rh)).Style(style.PaddingStart(float32(10 + depth*rowIndent))).Style(style.PaddingEnd(8)).
-			Style(style.Gap(gap)).Style(style.Align(style.Center)).Style(style.Cursor(style.CursorPointer)).Focusable().FocusRing(false).Label(n.Title())
+			Style(style.Gap(gap)).Style(style.Align(style.Center)).Style(style.Cursor(style.CursorPointer)).Focusable().FocusRing(false).FocusRingOffset(-1.5).Label(n.Title())
 	}
 	if n.Dir {
 		if rowEls != nil {
@@ -2861,12 +2875,12 @@ func (a *App) spaceBarContents() {
 		a.libraryFootButton(barTheme).OnClick(func() {
 			a.toggleLibrary()
 		})
-		list := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.Height(34)).Key("space-list").
+		list := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.Height(36)).Key("space-list").
 			FocusGroup(ui.Horizontal).TrackScroll(a.spaceScroll.Track()).Scrollbars(false)
 		size := list.Size()
 		list.Children(func() {
 			// As wide as the bar at least, so a few spaces spread across it.
-			ui.Row().Key("space-row").Style(style.MinWidth(func() float32 { return size.Get().Width }), style.Height(34), style.Gap(2), style.Justify(style.SpaceEvenly), style.Align(style.Center)).Children(func() {
+			ui.Row().Key("space-row").Style(style.MinWidth(func() float32 { return size.Get().Width }), style.Height(36), style.Gap(2), style.Justify(style.SpaceEvenly), style.Align(style.Center)).Children(func() {
 				ui.For(func() []*space.Space {
 					a.watchModel()
 					return slices.Clone(a.state.Spaces)
@@ -2876,7 +2890,7 @@ func (a *App) spaceBarContents() {
 						return !isDraft() && a.state.Active == s.ID
 					}
 					b := ui.Box().Key("space-"+s.ID).Style(style.Width(30), style.Height(30)).Style(style.NoShrink(true), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
-						Focusable().Role(ui.RoleButton)
+						Focusable().FocusRingOffset(-2).Role(ui.RoleButton)
 					type spaceBtnMeta struct {
 						name           string
 						index          int
@@ -3010,7 +3024,7 @@ func (a *App) spaceBarContents() {
 		})
 		addSpace := ui.Box().Key("add-space").Role(ui.RoleButton).
 			Style(style.Width(30), style.Height(30)).Style(style.NoShrink(true), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
-			Focusable().Label(i18n.T("新建空间")).Tooltip(i18n.T("新建空间"))
+			Focusable().FocusRingOffset(-1.5).Label(i18n.T("新建空间")).Tooltip(i18n.T("新建空间"))
 		addOver := hoverState(addSpace)
 		addSpace.Style(style.Background(func() style.Color {
 			if addOver.Get() {

@@ -20,6 +20,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/tex"
 	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -1347,7 +1348,7 @@ func View(e *Editor, o Options) ui.Element {
 	var surface ui.Element
 	pane.Children(func() {
 		scroll := ui.ScrollView().Key("page-scroll").Style(s.Grow(1), s.MinHeight(0))
-		scroll.TrackScroll(e.Scroll.Track())
+		scroll.Scrollbars(false).TrackScroll(e.Scroll.Track())
 		scrollSize := scroll.Size()
 		windowSize := c.Size()
 		scroll.Children(func() {
@@ -1694,7 +1695,6 @@ func View(e *Editor, o Options) ui.Element {
 						lastRightReserve = rightReserve
 						lastVScroll = minimapRoom == 0
 						scroll.Style(s.MarginEnd(rightReserve))
-						scroll.ScrollbarAxes(true, minimapRoom == 0)
 					}
 					geometry.Set([5]float32{paneWidth, reserve, leftReserve, rightReserve, minimapRoom})
 					e.scrollBounds = scroll.Bounds()
@@ -1917,6 +1917,18 @@ func View(e *Editor, o Options) ui.Element {
 			if badge.enabled {
 				e.wordCornerBadge(badge.offset)
 			}
+		})
+		uiscroll.Attach(scroll, uiscroll.Options{
+			Vertical:   true,
+			Horizontal: true,
+			Track:      e.Scroll.Track(),
+			InsetsFn: func() s.Edges {
+				g := geometry.Get()
+				return s.Edges{Right: g[3] + g[4]}
+			},
+			VerticalEnabledFn: func() bool {
+				return geometry.Get()[4] == 0
+			},
 		})
 		ui.DynamicOn(func() bool {
 			layoutUpdate.Get()

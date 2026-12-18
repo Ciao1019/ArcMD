@@ -7,6 +7,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -127,7 +128,12 @@ func (a *App) qaHistoryDrawer(spaceID string, s *qaSession) {
 			ui.Box().Style(style.Height(1), style.Background(separator(t)))
 
 			list := ui.NewMemoFunc(func() []agent.SessionSummary { a.watchModel(); return slices.Clone(a.qaSessionList(spaceID)) }, slices.Equal)
-			ui.ScrollView().Key("qa-history-scroll-"+spaceID).Style(style.Grow(1), style.MinHeight(0), style.Padding(2, 0, 6, 0), style.Gap(2)).Children(func() {
+			var histScroll ui.Element
+			ui.Column().Key("qa-history-scroll-wrap-"+spaceID).Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+				histScroll = ui.ScrollView().Key("qa-history-scroll-"+spaceID).Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 6, 2), style.Gap(2))
+				uiscroll.Attach(histScroll, uiscroll.Options{Vertical: true})
+			})
+			histScroll.Children(func() {
 				query := ui.NewMemo(func() string { a.watchModel(); return a.qa.historyQuery })
 				ui.Dynamic(func() {
 					buckets := qaHistoryBuckets(list.Get(), c.Now(), query.Get())

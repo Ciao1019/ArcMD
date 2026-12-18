@@ -51,6 +51,10 @@ type Options struct {
 	InsetsFn func() style.Edges
 	// EnabledFn optionally toggles scrollbar visibility dynamically.
 	EnabledFn func() bool
+	// VerticalEnabledFn optionally toggles only the vertical bar dynamically
+	// (e.g., when the document minimap replaces the vertical scrollbar while
+	// keeping horizontal scrolling available).
+	VerticalEnabledFn func() bool
 	// NoGutter disables the automatic 10 DIP transparent padding reserved by
 	// Wrap (use when the caller already reserves the gutter explicitly).
 	NoGutter bool
@@ -297,6 +301,9 @@ func mountAxis(state *ui.ScrollState, horizontal, hasOtherAxis bool, opts Option
 		if opts.EnabledFn != nil && !opts.EnabledFn() {
 			return false
 		}
+		if !horizontal && opts.VerticalEnabledFn != nil && !opts.VerticalEnabledFn() {
+			return false
+		}
 		_, maxOff := readOffset()
 		return maxOff > 0.5
 	}
@@ -345,6 +352,9 @@ func mountAxis(state *ui.ScrollState, horizontal, hasOtherAxis bool, opts Option
 		off, maxOff := readOffset()
 		if opts.EnabledFn != nil {
 			opts.EnabledFn()
+		}
+		if !horizontal && opts.VerticalEnabledFn != nil {
+			opts.VerticalEnabledFn()
 		}
 		if !st.initialized {
 			st.initialized = true
