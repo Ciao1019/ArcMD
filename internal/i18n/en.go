@@ -1738,6 +1738,7 @@ var en = map[string]string{
 	"无法打开 PDF。%v":                        "Couldn't open PDF. %v",
 	"支持的文档":                              "Supported Documents",
 	"只能插入图片、PDF、HTML 或 EPUB（%s）：%s 未插入。": "Only images, PDFs, HTML, or EPUB (%s) can be inserted: %s skipped.",
+	"以下项目不能作为附件插入：%s。":                   "These items cannot be attached: %s.",
 	"仅支持拖入 Markdown (.md)、MDZip (.mdz)、PDF、HTML 和 EPUB 文档：%s 未导入。":     "Only Markdown (.md), MDZip (.mdz), PDF, HTML, and EPUB documents can be imported: %s skipped.",
 	"仅支持拖入文件夹及 Markdown (.md)、MDZip (.mdz)、PDF、HTML 和 EPUB 文档：%s 未导入。": "Only folders, Markdown (.md), MDZip (.mdz), PDF, HTML, and EPUB documents can be imported: %s skipped.",
 	"导入 %s 失败。%v":                          "Couldn't import %s. %v",

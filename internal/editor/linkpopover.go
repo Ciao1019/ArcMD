@@ -270,7 +270,11 @@ func (e *Editor) linkPopover(surface ui.Element) {
 	b := surface.Bounds()
 
 	w, h := c.Size().Peek().Width, c.Size().Peek().Height
+	reveal := e.canRevealLink != nil && e.revealLink != nil && e.canRevealLink(strings.TrimSpace(e.linkURL))
 	pw := min(float32(340), w-24)
+	if reveal {
+		pw = min(float32(430), w-24)
+	}
 	x := max(float32(12), min(w-pw-12, b.X+r.X))
 	y := b.Y + r.Y + r.H + 8
 	if y+205 > h-12 {
@@ -318,6 +322,11 @@ func (e *Editor) linkPopover(surface ui.Element) {
 						e.openLink(strings.TrimSpace(e.linkURL))
 					}
 				})
+				if reveal {
+					ui.Button(i18n.T("在文件夹中显示")).OnClick(func() {
+						e.revealLink(strings.TrimSpace(e.linkURL))
+					})
+				}
 				ui.Button(i18n.T("移除链接")).OnClick(func() {
 					e.applyLink(true)
 				})

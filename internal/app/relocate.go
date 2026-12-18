@@ -248,6 +248,7 @@ func (a *App) moveWithResources(src *space.Space, rel string, dst *space.Space, 
 			continue
 		}
 		d.live.ed.RelocateImages(d.urls)
+		d.live.ed.RelocateLinks(d.urls)
 		text, _ := relocateText(d.rel, d.original, d.urls)
 		d.live.diskText = text
 		d.live.baseline, _ = d.live.ed.Committed().Digest()
@@ -320,6 +321,12 @@ func (a *App) movingDocuments(sp *space.Space, rel string) ([]*movingDocument, e
 				return err
 			}
 			doc.MapImages(func(url string) string { d.urls[url] = url; return url })
+			doc.MapLinks(func(url string) string {
+				if a.isAttachmentLink(sp, p.Path, url) {
+					d.urls[url] = url
+				}
+				return url
+			})
 			return nil
 		}
 		if err := collect(text); err != nil {
@@ -328,6 +335,11 @@ func (a *App) movingDocuments(sp *space.Space, rel string) ([]*movingDocument, e
 		if d.live != nil {
 			for _, url := range d.live.ed.ImageURLs() {
 				d.urls[url] = url
+			}
+			for _, url := range d.live.ed.LinkURLs() {
+				if a.isAttachmentLink(sp, p.Path, url) {
+					d.urls[url] = url
+				}
 			}
 		}
 		histRoot := a.historyRoot(sp)
@@ -377,6 +389,12 @@ func relocateText(rel, text string, urls map[string]string) (string, error) {
 	}
 	mapURLs := func(doc *model.Document) {
 		doc.MapImages(func(url string) string {
+			if to, ok := urls[url]; ok {
+				return to
+			}
+			return url
+		})
+		doc.MapLinks(func(url string) string {
 			if to, ok := urls[url]; ok {
 				return to
 			}

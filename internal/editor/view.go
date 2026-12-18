@@ -230,6 +230,8 @@ type Editor struct {
 	fontRevision              uint64
 	pdfBodyFont, pdfCodeFont  bool
 	openLink                  func(string)
+	canRevealLink             func(string) bool
+	revealLink                func(string)
 	directLinks               bool
 	disableFind               bool
 	hideReadOnlyNotice        bool
@@ -887,6 +889,10 @@ type Options struct {
 	// Page are the page's colors beyond Theme; empty ones follow Theme.
 	Page     Page
 	OpenLink func(string)
+	// CanRevealLink reports whether url is a local attachment link the host
+	// can show in the file manager; RevealLink shows it.
+	CanRevealLink func(url string) bool
+	RevealLink    func(url string)
 	// OpenWiki opens the document a [[link]] names, ⌘-clicked; OpenTag
 	// shows the documents of a #tag. WikiSuggest lists the documents to
 	// complete a [[link]] being typed with, by what is typed of its name.
@@ -1264,6 +1270,7 @@ func View(e *Editor, o Options) ui.Element {
 			e.openReveal = openReveal{checked: true, pending: o.DrawAnnotations && hasAnnotations(e.Doc.Blocks)}
 		}
 		e.openWiki, e.openTag, e.openLink = o.OpenWiki, o.OpenTag, o.OpenLink
+		e.canRevealLink, e.revealLink = o.CanRevealLink, o.RevealLink
 		e.directLinks, e.disableFind, e.hideReadOnlyNotice, e.hideFrontmatter = o.DirectLinks, o.DisableFind, o.HideReadOnlyNotice, o.HideFrontmatter
 		e.readOnlyNotice = o.ReadOnlyNotice
 		e.loadWhiteboard = o.LoadWhiteboard
