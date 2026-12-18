@@ -116,6 +116,9 @@ func TestDropImagesWhereTheyFall(t *testing.T) {
 	if got := blockList(a); !slices.Equal(got, want) {
 		t.Fatalf("blocks = %q, want %q", got, want)
 	}
+	if alt := a.doc.ed.Doc.Blocks[2].Text(); alt != "" {
+		t.Fatalf("inserted image should start with empty caption alt, got %q", alt)
+	}
 	stored, err := os.ReadFile(filepath.Join(root(a), "assets", "one.png"))
 	if err != nil || !bytes.Equal(stored, data) {
 		t.Fatal("picture not copied", err)
@@ -188,6 +191,9 @@ func TestPasteImages(t *testing.T) {
 	want := []string{"Drop", "alpha", "beta", "gamma", "image:assets/20261206-192503.png"}
 	if got := blockList(a); !slices.Equal(got, want) {
 		t.Fatalf("pasted PNG: %q", got)
+	}
+	if alt := ed.Doc.Blocks[len(ed.Doc.Blocks)-1].Text(); alt != "" {
+		t.Fatalf("pasted image should start with empty caption alt, got %q", alt)
 	}
 	stored, err := os.ReadFile(filepath.Join(root(a), "assets", "20261206-192503.png"))
 	if err != nil || !bytes.Equal(stored, data) {

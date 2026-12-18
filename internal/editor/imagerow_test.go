@@ -306,19 +306,29 @@ func TestImageRowHandleDragAlignmentPillMenusAndLightbox(t *testing.T) {
 	focus(e, tt)
 	tt.Frame()
 
-	// 1. Standalone hover alignment pill switches left / right alignment.
+	// 1. Standalone hover alignment pill switches center / left alignment.
 	pic0, ok := tt.Find("查看图片：wide.png")
 	if !ok {
 		t.Fatal("missing wide.png button")
 	}
 	tt.MoveTo(ui.Point{X: pic0.X + pic0.W/2, Y: pic0.Y + pic0.H/2})
 	tt.Frame()
+	if err := tt.Click("居中"); err != nil {
+		t.Fatalf("hover alignment pill 居中 failed: %v", err)
+	}
+	tt.Frame()
+	if e.Doc.Blocks[0].Align != "center" {
+		t.Fatalf("expected Align=center, got %q", e.Doc.Blocks[0].Align)
+	}
+	pic0, _ = tt.Find("查看图片：wide.png")
+	tt.MoveTo(ui.Point{X: pic0.X + pic0.W/2, Y: pic0.Y + pic0.H/2})
+	tt.Frame()
 	if err := tt.Click("左对齐"); err != nil {
 		t.Fatalf("hover alignment pill 左对齐 failed: %v", err)
 	}
 	tt.Frame()
-	if e.Doc.Blocks[0].Align != "left" {
-		t.Fatalf("expected Align=left, got %q", e.Doc.Blocks[0].Align)
+	if e.Doc.Blocks[0].Align != "" {
+		t.Fatalf("expected Align=\"\" (default left), got %q", e.Doc.Blocks[0].Align)
 	}
 
 	// 2. Block-handle drag on picture 1 onto left half of picture 0 -> [tall.png, wide.png].
@@ -679,5 +689,76 @@ func TestLightboxDuplicateImageURLSelectsClickedBlock(t *testing.T) {
 	}
 	if e.imageViewer.galleryIndex != 2 {
 		t.Fatalf("expected galleryIndex 2 for duplicate URL 3rd image, got %d", e.imageViewer.galleryIndex)
+	}
+}
+
+func TestImageRowExtractFirstPreservesOrderAndHoverPillDuringCaptionEdit(t *testing.T) {
+	md := "![wide](wide.png)\n\n![tall](tall.png)\n\n![square](square.png)\n"
+	e, tt := makeGalleryTester(md, false)
+	focus(e, tt)
+	tt.Frame()
+
+	// 1. Clicking hover alignment pill while actively editing the image caption must
+	//    work on the very first click (KeepFocus prevents blur/relayout mid-click)
+	//    and support immediate Cmd+Z undo.
+	id0 := e.Doc.Blocks[0].ID
+	e.FocusInsertedImage(id0)
+	tt.Frame()
+	pic0, ok := tt.Find("查看图片：wide.png")
+	if !ok {
+		t.Fatal("missing wide.png button")
+	}
+	tt.MoveTo(ui.Point{X: pic0.X + pic0.W/2, Y: pic0.Y + pic0.H/2})
+	tt.Frame()
+	if err := tt.Click("右对齐"); err != nil {
+		t.Fatalf("first click on hover pill 右对齐 during caption edit failed: %v", err)
+	}
+	tt.Frame()
+	if e.Doc.Blocks[0].Align != "right" {
+		t.Fatalf("expected Align=right on first click, got %q", e.Doc.Blocks[0].Align)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Frame()
+	if e.Doc.Blocks[0].Align != "" {
+		t.Fatalf("Cmd+Z immediately after hover pill click failed: got %q", e.Doc.Blocks[0].Align)
+	}
+
+	// 2. Pair wide.png + tall.png, then extract first image wide.png -> order stays [wide, tall].
+	wideBox, _ := tt.Find("查看图片：wide.png")
+	tt.RightClickAt(ui.Point{X: wideBox.X + wideBox.W/2, Y: wideBox.Y + wideBox.H/2})
+	if err := choosePopoverItem(tt, "与下一张并排"); err != nil {
+		t.Fatalf("与下一张并排 failed: %v", err)
+	}
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+	if len(e.Doc.Blocks) != 2 || !isImageRow(e.Doc.Blocks[0]) {
+		t.Fatalf("expected 2-image row, got %+v", e.Doc.Blocks)
+	}
+
+	wideBox, _ = tt.Find("查看图片：wide.png")
+	tt.RightClickAt(ui.Point{X: wideBox.X + wideBox.W/2, Y: wideBox.Y + wideBox.H/2})
+	if err := choosePopoverItem(tt, "排列方式", "拆分为独立行"); err != nil {
+		t.Fatalf("拆分为独立行 on first image failed: %v", err)
+	}
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+	if len(e.Doc.Blocks) != 3 || e.Doc.Blocks[0].URL != "wide.png" || e.Doc.Blocks[1].URL != "tall.png" || e.Doc.Blocks[2].URL != "square.png" {
+		t.Fatalf("extracting first image reversed order: got [%s, %s, %s]", e.Doc.Blocks[0].URL, e.Doc.Blocks[1].URL, e.Doc.Blocks[2].URL)
+	}
+
+	// 3. In a 3-image row [wide, tall, square], extracting first image puts it before [tall, square].
+	e.Engine.MergeBlocksIntoColumns([]string{e.Doc.Blocks[0].ID, e.Doc.Blocks[1].ID, e.Doc.Blocks[2].ID})
+	e.ready = false
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+	wideBox, _ = tt.Find("查看图片：wide.png")
+	tt.RightClickAt(ui.Point{X: wideBox.X + wideBox.W/2, Y: wideBox.Y + wideBox.H/2})
+	if err := choosePopoverItem(tt, "排列方式", "拆分为独立行"); err != nil {
+		t.Fatalf("拆分为独立行 on first of 3 failed: %v", err)
+	}
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+	if len(e.Doc.Blocks) != 2 || e.Doc.Blocks[0].URL != "wide.png" || !isImageRow(e.Doc.Blocks[1]) || !slices.Equal(rowPictureURLs(e.Doc.Blocks[1]), []string{"tall.png", "square.png"}) {
+		t.Fatalf("extracting first of 3 broke order: got %+v", e.Doc.Blocks)
 	}
 }

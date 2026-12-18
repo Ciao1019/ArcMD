@@ -70,6 +70,7 @@ type action struct {
 type palettePillMatch struct{}
 
 func (a *App) openPalette() {
+	a.clearPendingDocumentFocus()
 	a.palette = palette{open: true}
 	defer a.modelChanged()
 	// Other spaces' folders are read again for their documents' names,

@@ -95,6 +95,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: 
 kbd { font: 500 0.85em/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #fff; color: #1f2329; border: 1px solid #d0d7de; border-bottom-width: 2px; border-radius: 5px; padding: .12em .4em; box-shadow: inset 0 -1px 0 #d0d7de; }
 pre code { background: none; padding: 0; }
 ` + editor.CodeTokenCSS(pageStyle(false).Tokens) + `figure { margin: 1em 0; }
+figure.arcmd-figure figcaption { margin-top: 6px; font-size: 13px; color: #646a73; }
 figure.arcmd-mermaid { margin: 1.2em 0; text-align: center; }
 figure.arcmd-mermaid svg { max-width: 100%; height: auto; }
 figure.arcmd-mermaid .arcmd-diagram-dark { display: none; }
@@ -114,6 +115,7 @@ li > .arcmd-bg { margin: 0; }
   figure.arcmd-mermaid .arcmd-diagram-dark { display: inline; }
 ` + editor.CodeTokenCSS(pageStyle(true).Tokens) + editor.BlockBackgroundCSS(pageStyle(true).CellFills) + `  kbd { background: #2b2c30; color: #e3e4e7; border-color: #46484f; box-shadow: inset 0 -1px 0 #46484f; }
   blockquote { border-color: #3a3b40; color: #a6a8ad; }
+  figure.arcmd-figure figcaption { color: #a6a8ad; }
   th, td, hr { border-color: #3a3b40; }
   a { color: #6b9bff; }
 }

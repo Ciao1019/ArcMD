@@ -292,6 +292,7 @@ func (e *Editor) pastePlainSelection(read func() string) {
 				} else {
 					plain = exportFragmentPlainBlocksForPaste(doc)
 				}
+				e.editImageCaption()
 				e.Buffer.ReplaceText(nil, plain)
 				return
 			}
@@ -299,6 +300,7 @@ func (e *Editor) pastePlainSelection(read func() string) {
 	}
 	e.UnmarkText()
 	e.clearBlocks()
+	e.editImageCaption()
 	e.Buffer.ReplaceText(nil, read())
 }
 
@@ -485,6 +487,7 @@ func (e *Editor) pasteSelection(read func() string) {
 	if kind == "code" {
 		text = e.autoFormatCodePaste(text)
 	}
+	e.editImageCaption()
 	e.Buffer.ReplaceText(nil, text)
 }
 

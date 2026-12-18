@@ -894,9 +894,6 @@ func (e *Editor) shapeBlock(b *document.Block, key shapeStyle, shapeWidth float3
 	if key.align == "right" {
 		align = mygostyle.End
 	}
-	if b.Kind == "image" {
-		align = mygostyle.Center
-	}
 	layoutWidth := shapeWidth
 	if key.noWrap {
 		layoutWidth = 0

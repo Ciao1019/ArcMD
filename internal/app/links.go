@@ -248,6 +248,7 @@ func (a *App) tagResults(q string) []action {
 		}
 		tag := tc.Name
 		out = append(out, action{kind: i18n.T("标签"), title: "#" + tag, hint: fmt.Sprintf(i18n.T("%d 篇文档"), tc.Count), run: func() {
+			a.clearPendingDocumentFocus()
 			a.palette.open = true
 			a.palette.query = "#" + tag
 		}})
