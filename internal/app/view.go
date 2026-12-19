@@ -123,18 +123,28 @@ func (a *App) View() {
 }
 
 func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
+	niri := niriCompositor()
 	a.shortcuts()
 	frame := ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch))
 	frame.OnDrop[dragged](func(dragged, ui.Point) {})
 	a.trackDragCard(frame)
 	ui.Effect(func() {
 		lookRev.Get()
-		if c.Vibrancy().Get() {
+		if c.Vibrancy().Get() || niri {
 			c.Root().Style(style.Background(style.Transparent))
 		}
 		frame.Repaint()
 	})
-	frame.Draw(func(p *ui.Painter, r ui.Rect) { a.look.paint(p, r, 0, c.Vibrancy().Get()) })
+	frame.Draw(func(p *ui.Painter, r ui.Rect) {
+		if niri {
+			// Niri needs the GTK backing surface to be clear, but the space
+			// theme still has to paint its normal opaque material fallback.
+			// The compositor then applies the window rule once to the result.
+			a.look.paint(p, r, 0, false)
+			return
+		}
+		a.look.paint(p, r, 0, c.Vibrancy().Get())
+	})
 	frame.OnFileDragOver(func(in bool) {
 		if sp := a.state.ActiveSpace(); sp != nil && !a.modalBlocksSidebarKeys() {
 			a.fileDropTarget(in, fileDropWindow, "", sp.Name)
