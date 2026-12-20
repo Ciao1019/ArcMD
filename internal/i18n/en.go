@@ -2386,6 +2386,7 @@ var en = map[string]string{
 	"%d 行":    "%d lines",
 	"已选 %d 项": "%d selected",
 	"清除排序":    "Clear sort",
+	"取消分组":    "Ungroup",
 	"列选项":     "Column options",
 	"行选项":     "Row options",
 	"新建列":     "New column",

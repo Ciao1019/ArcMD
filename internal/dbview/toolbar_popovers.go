@@ -580,6 +580,29 @@ func groupPopover(
 					})
 				})
 			}
+
+			if grp != nil && grp.PropertyID != "" {
+				ui.Box().Style(s.Height(1), s.Background(pal.Border))
+				clearBtn := ui.Row().Key("g-clear").Style(
+					s.Height(28), s.Padding(0, 10), s.Radius(6), s.Gap(6), s.Align(s.Center), s.Justify(s.Center),
+					s.Background(pal.Surface), s.Cursor(s.CursorPointer),
+					ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true}),
+				).Focusable().Role(ui.RoleButton).Label(i18n.T("取消分组"))
+				clearBtn.Style(s.Hover(s.Background(pal.RowHover)))
+				applyPressSpring(clearBtn, false)
+				clearBtn.Children(func() {
+					ui.Icon(iconX).Style(s.FontSize(12), s.TextColor(pal.Accent))
+					ui.Text(i18n.T("取消分组")).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(pal.Text), s.SingleLine(true))
+				})
+				clearBtn.OnClick(func() {
+					view.Group = nil
+					st.GroupOpen.Set(false)
+					saveViewAndNotify(st, view, opts)
+					if view.Type == database.ViewTable && st.FocusRow >= 0 {
+						st.ReturnFocusToTable()
+					}
+				})
+			}
 		})
 	})
 }
