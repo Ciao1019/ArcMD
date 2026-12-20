@@ -67,7 +67,7 @@ func optionCellPopover(
 			st.setCellAndNotify(rec.ID, prop.ID, database.ListValue(cur...), opts)
 		} else {
 			st.setCellAndNotify(rec.ID, prop.ID, database.TextValue(name), opts)
-			st.EditPopoverOpen.Set(false)
+			st.CloseCellPopoverToTable()
 		}
 	}
 
@@ -264,7 +264,7 @@ func optionCellPopover(
 			})
 			clearRow.OnClick(func() {
 				st.setCellAndNotify(rec.ID, prop.ID, database.EmptyValue(), opts)
-				st.EditPopoverOpen.Set(false)
+				st.CloseCellPopoverToTable()
 			})
 		}
 	})
@@ -388,7 +388,7 @@ func dateCellPopover(
 				st.EditDateEnd = ""
 				st.EditDateHasEnd = false
 				commitDate()
-				st.EditPopoverOpen.Set(false)
+				st.CloseCellPopoverToTable()
 			})
 		})
 	})
@@ -487,11 +487,13 @@ func relationCellPopover(
 		var next []string
 		if limitOne {
 			next = []string{ref}
-			st.EditPopoverOpen.Set(false)
 		} else {
 			next = append(slices.Clone(items), ref)
 		}
 		st.setCellAndNotify(rec.ID, prop.ID, database.ListValue(next...), opts)
+		if limitOne {
+			st.CloseCellPopoverToTable()
+		}
 	}
 
 	candTitle := func(ref string) string {

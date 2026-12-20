@@ -20,12 +20,72 @@ func View(st *State, opts Options) {
 		return
 	}
 	var revision *ui.Signal[uint64]
+	var deferRevision bool
+	var pendingRevision uint64
+	var hasPendingRevision bool
+	var cancelDeferTimer func()
+	flushPendingRevision := func() {
+		deferRevision = false
+		if cancelDeferTimer != nil {
+			cancelDeferTimer()
+			cancelDeferTimer = nil
+		}
+		if hasPendingRevision {
+			next := pendingRevision
+			hasPendingRevision = false
+			revision.Set(next)
+		}
+	}
 	initial, cancel := st.Store.ObserveRevision(func(next uint64) {
-		c.Post(func() { revision.Set(next) })
+		c.Post(func() {
+			if deferRevision {
+				pendingRevision = next
+				hasPendingRevision = true
+				return
+			}
+			revision.Set(next)
+		})
 	})
 	revision = ui.NewSignal(initial)
-	ui.OnCleanup(cancel)
+	ui.OnCleanup(func() {
+		if cancelDeferTimer != nil {
+			cancelDeferTimer()
+			cancelDeferTimer = nil
+		}
+		cancel()
+	})
 	root := ui.Column().Key("db-root").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Background(func() s.Color { return paletteOf(c.Theme()).Paper })).Focusable().Role(ui.RoleMain).Ref(&st.RootHandle)
+	// When clicking a button or another cell while an inline cell editor is open,
+	// pointer-down blurs and commits the edit immediately. Defer the full subtree
+	// revision remount until pointer-up finishes so the clicked control is never
+	// unmounted mid-click and drops its OnClick handler.
+	root.ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			if ev.Button == 0 && st.Editing.Peek() {
+				deferRevision = true
+				if cancelDeferTimer != nil {
+					cancelDeferTimer()
+				}
+				cancelDeferTimer = c.After(300*time.Millisecond, flushPendingRevision)
+			}
+		case ui.InputPointerUp:
+			if deferRevision && (ev.Button == 0 || ev.Canceled) {
+				deferRevision = false
+				if cancelDeferTimer != nil {
+					cancelDeferTimer()
+					cancelDeferTimer = nil
+				}
+				if hasPendingRevision {
+					c.Post(flushPendingRevision)
+				}
+			}
+		case ui.InputKeyDown:
+			if deferRevision {
+				flushPendingRevision()
+			}
+		}
+	})
 	if st.focusPending {
 		st.focusPending = false
 		root.Focus()
@@ -56,6 +116,9 @@ func View(st *State, opts Options) {
 				st.TimelineDragActive = false
 			case st.Editing.Peek() || st.EditPopoverOpen.Peek():
 				st.CancelEdit()
+				if v := st.ActiveView(); v != nil && v.Type == database.ViewTable {
+					st.ReturnFocusToTable()
+				}
 			case st.FilterOpen.Peek() || st.SortOpen.Peek() || st.GroupOpen.Peek() || st.PropsOpen.Peek() || st.LayoutOpen.Peek() || st.NewViewOpen.Peek() || st.AddPropOpen.Peek() || st.ColorRulesOpen.Peek() || st.TemplatesOpen.Peek() || st.EditPropOpen.Peek() || st.AddingGroup.Peek() || st.CalendarOverflowOpen.Peek():
 				st.CloseToolbarPopovers()
 			case len(st.SelectedIDs) > 0:
@@ -76,7 +139,8 @@ func View(st *State, opts Options) {
 		return viewKey{revision.Get(), st.LocalViewID.Get(), c.Theme().Dark}
 	}
 	root.Children(func() {
-		ui.DynamicOn(current, func(viewKey) {
+		ui.DynamicOn(current, func(vk viewKey) {
+			st.renderedRevision = vk.revision
 			pal := paletteOf(ui.Untrack(func() *ui.Theme { return c.Theme() }))
 			db := st.Store.SchemaSnapshot()
 			if db == nil {
@@ -245,7 +309,9 @@ func renderHeaderRightActions(st *State, db *database.Database, view database.Vi
 					Label(i18n.T("搜索记录")).Style(s.Width(sw), s.Height(sh))
 				if st.searchFocusPending {
 					sf.Focus()
-					st.searchFocusPending = false
+					if st.Store == nil || st.Store.Revision() == st.renderedRevision {
+						st.searchFocusPending = false
+					}
 				}
 				sf.OnShortcut(0, ui.KeyEscape, func() {
 					st.SearchQuery.Set("")
@@ -520,20 +586,70 @@ func renderViewToolbar(st *State, db *database.Database, view database.ViewConfi
 			})
 			sortPopover(sBtn, st, view, db, opts, pal)
 
-			gLabel := i18n.T("分组")
 			hasGroup := view.Group != nil && view.Group.PropertyID != ""
 			if hasGroup {
+				gLabel := i18n.T("分组")
 				if gp, idx := db.PropertyByID(view.Group.PropertyID); idx >= 0 {
-					gLabel = gp.Name
+					gLabel = i18n.T("分组") + " · " + gp.Name
 				}
+				pillH, pillRad, clearW := float32(27), float32(7), float32(24)
+				if opts.Compact {
+					pillH, pillRad, clearW = 34, 9, 28
+				}
+				gWrap := ui.Row().Key("tb-group-wrap").Style(
+					s.Height(pillH), s.Radius(pillRad), s.NoShrink(true), s.Align(s.Center),
+					s.Background(pal.AccentSoft), s.BorderWidth(1), s.BorderColor(pal.Accent.Alpha(0.20)), s.Overflow(s.Clip),
+				)
+				gWrap.Children(func() {
+					gMain := ui.Row().Key("tb-group").Style(
+						s.Height(s.Fill), s.Padding(0, 8, 0, 9), s.Gap(5), s.Align(s.Center),
+						s.Cursor(s.CursorPointer), s.TextColor(pal.Accent),
+						ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true}),
+					).Focusable().Role(ui.RoleButton).Label(gLabel)
+					gMain.Style(s.Hover(s.Background(pal.Accent.Alpha(0.10))))
+					applyPressSpring(gMain, false)
+					gMain.Children(func() {
+						ui.Icon(iconGroup).Style(s.FontSize(13))
+						ui.Text(gLabel).Style(s.FontSize(12.5), s.NoWrap(true))
+					})
+					gMain.OnClick(func() {
+						open := !st.GroupOpen.Peek()
+						st.CloseToolbarPopovers()
+						st.GroupOpen.Set(open)
+					})
+
+					ui.Box().Style(s.Width(1), s.Height(13), s.Background(pal.Accent.Alpha(0.22)), s.NoShrink(true))
+
+					gClear := ui.Box().Key("tb-group-clear").Style(
+						s.Width(clearW), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center),
+						s.Cursor(s.CursorPointer), s.TextColor(pal.Accent),
+						ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true}),
+					).Focusable().Role(ui.RoleButton).Label(i18n.T("取消分组")).Tooltip(i18n.T("取消分组"))
+					gClear.Style(s.Hover(s.Background(pal.Accent.Alpha(0.14))))
+					applyPressSpring(gClear, false)
+					gClear.Children(func() {
+						ui.Icon(iconX).Style(s.FontSize(11.5))
+					})
+					gClear.OnClick(func() {
+						vc := view.Clone()
+						vc.Group = nil
+						st.GroupOpen.Set(false)
+						saveViewAndNotify(st, vc, opts)
+						if vc.Type == database.ViewTable && st.FocusRow >= 0 {
+							st.ReturnFocusToTable()
+						}
+					})
+				})
+				groupPopover(gWrap, st, view, db, opts, pal)
+			} else {
+				gBtn := compactPill(toolbarPillBtnLive("tb-group", iconGroup, i18n.T("分组"), func() bool { return st.GroupOpen.Get() }, pal))
+				gBtn.OnClick(func() {
+					open := !st.GroupOpen.Peek()
+					st.CloseToolbarPopovers()
+					st.GroupOpen.Set(open)
+				})
+				groupPopover(gBtn, st, view, db, opts, pal)
 			}
-			gBtn := compactPill(toolbarPillBtnLive("tb-group", iconGroup, gLabel, func() bool { return hasGroup || st.GroupOpen.Get() }, pal))
-			gBtn.OnClick(func() {
-				open := !st.GroupOpen.Peek()
-				st.CloseToolbarPopovers()
-				st.GroupOpen.Set(open)
-			})
-			groupPopover(gBtn, st, view, db, opts, pal)
 
 			pBtn := compactPill(toolbarPillBtnLive("tb-props", iconSliders, i18n.T("属性"), func() bool { return st.PropsOpen.Get() || st.EditPropOpen.Get() }, pal))
 			pBtn.OnClick(func() {
@@ -753,6 +869,7 @@ func createRecordWithInitial(st *State, db *database.Database, initial map[strin
 		return
 	}
 	st.Motion.TrackCreated(rec.ID)
+	st.PendingFocusRecordID = rec.ID
 	if opts.OnAfterCreate != nil {
 		opts.OnAfterCreate(rec)
 	}
@@ -765,6 +882,7 @@ func createRecordWithInitial(st *State, db *database.Database, initial map[strin
 	}
 	if tp := db.TitleProperty(); tp != nil {
 		st.StartEditCell(rec.ID, tp.ID, rec.Title)
+		st.EditSelectAll = true
 	}
 }
 
