@@ -931,7 +931,7 @@ func (e *Editor) cellAlignPair(table *document.Block, r document.CellRange) (ali
 }
 
 func (e *Editor) tableToolbarState() tableToolbarKey {
-	if e.ReadOnly {
+	if e.ReadOnly || e.colors != nil {
 		return tableToolbarKey{}
 	}
 	activeFocus := e.focused || e.tableMenuOpen()
@@ -1089,7 +1089,7 @@ func (e *Editor) lineToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64]
 		before, after, remove = i18n.T("在上方插入行"), i18n.T("在下方插入行"), i18n.T("删除行")
 		beforeIcon, afterIcon = iconInsertAbove, iconInsertBelow
 	}
-	barW := float32(254)
+	barW := float32(284)
 	if st.canSort {
 		barW += 67
 	}
@@ -1139,6 +1139,7 @@ func (e *Editor) lineToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64]
 				e.sync()
 				e.Focus()
 			})
+			e.inlineColorButton(st.style.Color)
 			e.cellAlignButtons(surface, "table", st.tableID, st.r, st.align)
 			e.cellVAlignButtons(surface, "table", st.tableID, st.r, st.valign)
 			if st.canSort {
@@ -1326,7 +1327,7 @@ func (e *Editor) mergedCellToolbar(surface ui.Element, layoutUpdate *ui.Signal[u
 // cellToolbar floats over cells selected across: merge, split, alignment,
 // inline formatting, and background.
 func (e *Editor) cellToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64], st tableToolbarKey) {
-	barW := float32(314)
+	barW := float32(344)
 	if !st.single {
 		barW += 30
 	}
@@ -1378,6 +1379,7 @@ func (e *Editor) cellToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64]
 			}
 			e.cellFillButton()
 			ui.Box().Style(style.Width(1), style.Height(20)).Style(style.Background(style.Palette.Border))
+			e.inlineColorButton(st.style.Color)
 			e.cellAlignButtons(surface, "cell", st.tableID, st.r, st.align)
 			e.cellVAlignButtons(surface, "cell", st.tableID, st.r, st.valign)
 			ui.Box().Style(style.Width(1), style.Height(20)).Style(style.Background(style.Palette.Border))

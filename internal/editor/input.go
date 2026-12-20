@@ -479,6 +479,7 @@ func (e *Editor) command(command string, read func() string, write func(string))
 func isTableLineCommand(cmd string) bool {
 	switch cmd {
 	case "move-line-up", "move-line-down",
+		"inline-color", "inline-color-1", "inline-color-2", "inline-color-3", "inline-color-4",
 		"bold", "italic", "underline", "strike", "highlight", "code", "clear-format":
 		return true
 	}
@@ -501,7 +502,7 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 			return false
 		}
 	}
-	if e.slashKeys(ev) || e.wikiKeys(ev) || e.completeKeys(ev) || e.calcKeys(ev) {
+	if e.inlineColorKey(mods, key) || e.slashKeys(ev) || e.wikiKeys(ev) || e.completeKeys(ev) || e.calcKeys(ev) {
 		return true
 	}
 	if e.blockKeys(ev, write) {
@@ -607,6 +608,12 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		return e.command("underline", read, write)
 	case "strike":
 		return e.command("strikethrough", read, write)
+	case "inline-color":
+		e.OpenInlineColors()
+		return true
+	case "inline-color-1", "inline-color-2", "inline-color-3", "inline-color-4":
+		e.ApplyColorPreset(int(cmd[len(cmd)-1] - '1'))
+		return true
 	case "highlight":
 		e.Wrap("==")
 		e.reveal = true

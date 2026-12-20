@@ -505,6 +505,7 @@ func (e *Editor) closeTransientPopupsForContextMenu() {
 	e.resetSlashSub()
 	e.linkOpen = false
 	e.annotatePanel = false
+	e.colors = nil
 	e.selTurnOpen, e.selAlignOpen = false, false
 	e.colorOpen, e.listNumOpen = false, false
 	e.closeLangPicker()
@@ -998,6 +999,12 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 					e.ClearFormatting()
 				})
 			})
+			hint := ""
+			if c := e.binding("inline-color"); c.Valid() {
+				hint = c.Label()
+			}
+			colors, _ := menuRow(m.Item(), iconPalette, s.Color{}, i18n.T("文字颜色"), hint, false, false)
+			colors.OnClick(e.OpenInlineColors)
 			glassMenuSeparator(pal)
 		}
 

@@ -88,7 +88,8 @@ type Prefs struct {
 	// paragraph instead of a default H1 page title.
 	NoDefaultTitle bool `json:"noDefaultTitle,omitempty"`
 	// ToolbarItems lists quick actions and group separators in display order.
-	ToolbarItems []string `json:"toolbarItems,omitempty"`
+	ToolbarItems       []string     `json:"toolbarItems,omitempty"`
+	InlineColorPresets ColorPresets `json:"inlineColorPresets,omitempty"` // User presets by slot.
 	// AutoSpace puts a space between Chinese and Latin text as it is typed.
 	AutoSpace bool `json:"autoSpace,omitempty"`
 	// CopyPlainText strips Markdown formatting and omits external HTML/Markdown
@@ -427,7 +428,7 @@ var ValidToolbarItems = []string{
 	"table", "code-block", "link", "image", "math", "inline-math",
 	"callout", "task", "bullet", "numbered", "quote", "toggle",
 	"rule", "columns", "mermaid", "whiteboard", "bold", "italic",
-	"underline", "strike", "highlight", "inline-code", "annotate", "source", ToolbarSeparator,
+	"underline", "strike", "highlight", "inline-color", "inline-code", "annotate", "source", ToolbarSeparator,
 }
 
 var validToolbarItemSet = func() map[string]struct{} {

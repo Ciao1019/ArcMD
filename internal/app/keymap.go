@@ -87,6 +87,11 @@ var bindings = []binding{
 	{id: "underline", label: "下划线", editor: true},
 	{id: "strike", label: "删除线", editor: true},
 	{id: "highlight", label: "高亮", editor: true},
+	{id: "inline-color", label: "文字颜色", editor: true},
+	{id: "inline-color-1", label: "常用配色 1", editor: true},
+	{id: "inline-color-2", label: "常用配色 2", editor: true},
+	{id: "inline-color-3", label: "常用配色 3", editor: true},
+	{id: "inline-color-4", label: "常用配色 4", editor: true},
 	{id: "code", label: "行内代码", editor: true},
 	{id: "clear-format", label: "清除样式", editor: true},
 	{id: "copy-plain", label: "复制为纯文本", editor: true},
@@ -108,7 +113,7 @@ func init() {
 	defaults := editor.DefaultBindings()
 	for i, b := range bindings {
 		if b.editor {
-			if c, ok := defaults[b.id]; ok {
+			if c, ok := defaults[b.id]; ok && c.Valid() {
 				bindings[i].defaults = []editor.Combo{c}
 			}
 		}
@@ -168,6 +173,14 @@ func (a *App) combos(id string) []editor.Combo {
 		}
 	}
 	b, _ := bindingOf(id)
+	// Keep existing user shortcuts when adding the color picker.
+	if id == "inline-color" && a.prefs != nil && len(b.defaults) > 0 {
+		for _, raw := range a.prefs.Keys {
+			if c, ok := editor.ParseCombo(raw); ok && c == b.defaults[0] {
+				return nil
+			}
+		}
+	}
 	return b.defaults
 }
 
@@ -264,7 +277,7 @@ func (a *App) ensureKeyCache() {
 			if !b.editor {
 				continue
 			}
-			if _, ok := a.prefs.Keys[b.id]; ok {
+			if _, ok := a.prefs.Keys[b.id]; ok || b.id == "inline-color" {
 				ks := a.combos(b.id)
 				if len(ks) == 0 {
 					eb[b.id] = editor.Combo{} // matches no key

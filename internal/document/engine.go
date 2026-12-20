@@ -407,6 +407,9 @@ func intersectStyle(a, b Style) Style {
 	if a.Color == b.Color {
 		out.Color = a.Color
 	}
+	if a.Background == b.Background {
+		out.Background = a.Background
+	}
 	if a.Highlight == b.Highlight {
 		out.Highlight = a.Highlight
 	}
@@ -1343,10 +1346,8 @@ func (e *Engine) Toggle(mark string) {
 	e.applyFormat(apply)
 }
 
-// SetTextColor colors the selection's text, or what is typed next at a
-// collapsed caret: color and highlight replace the current ones unless
-// nil; "" clears one.
-func (e *Engine) SetTextColor(color, highlight *string) {
+// SetTextColor sets text and background colors at the selection or caret.
+func (e *Engine) SetTextColor(color, background *string) {
 	if e.ReadOnly {
 		return
 	}
@@ -1354,8 +1355,8 @@ func (e *Engine) SetTextColor(color, highlight *string) {
 		if color != nil {
 			s.Color = *color
 		}
-		if highlight != nil {
-			s.Highlight = *highlight
+		if background != nil {
+			s.Background = *background
 		}
 	}
 	if e.Anchor == e.Caret {

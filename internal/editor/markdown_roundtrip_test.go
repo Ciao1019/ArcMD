@@ -202,6 +202,7 @@ func TestAllPaletteColorsAndAnnotationsRoundTrip(t *testing.T) {
 	}
 	for _, h := range document.TextHighlights {
 		runs = append(runs, document.Run{Text: h, Style: document.Style{Highlight: h}}, document.Run{Text: " "})
+		runs = append(runs, document.Run{Text: h, Style: document.Style{Background: h}}, document.Run{Text: " "})
 	}
 	for i, a := range document.Annotations {
 		ac := document.TextColors[i%len(document.TextColors)]
@@ -210,6 +211,7 @@ func TestAllPaletteColorsAndAnnotationsRoundTrip(t *testing.T) {
 	// Intraword CJK + bold + color + annotation without spaces.
 	runs = append(runs,
 		document.Run{Text: "前缀"},
+		document.Run{Text: "叠加", Style: document.Style{Background: "light-blue", Highlight: "light-yellow", Color: "green"}},
 		document.Run{Text: "高亮重点", Style: document.Style{Bold: true, Italic: true, Color: "red", Highlight: "yellow", Annotation: "underline", AnnotationColor: "blue"}},
 		document.Run{Text: "后缀"},
 	)
