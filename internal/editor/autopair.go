@@ -87,8 +87,7 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 	if e.pairRevision != e.Revision() || e.noAutoPair {
 		e.pairs = nil
 	}
-	backtick := strings.HasSuffix(text, "`") && !strings.ContainsAny(text, "\r\n\u2028")
-	if e.ReadOnly || (e.noAutoPair && !backtick) {
+	if e.ReadOnly {
 		return false
 	}
 	target := e.Selection().Range
@@ -111,17 +110,22 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 		e.pairs = nil
 		return false
 	}
+	noBreak := !strings.ContainsAny(text, "\r\n\u2028")
+	backtick := noBreak && strings.HasSuffix(text, "`")
+	imeInlineDelim := e.mark != nil && noBreak && len(text) > 0 && strings.ContainsRune("*_~=", rune(text[len(text)-1]))
+	inImage := e.inImageDestination(target.Start, target.End)
 	if cur.Link == "" && e.caretCommit(r) {
 		if !e.noAutoPair && e.tryFillInline(l, target, text) {
 			return true
 		}
-		if backtick && !e.inInlineMathAt(target.Start) && !e.inImageDestination(target.Start, target.End) {
-			e.typeInlineCodeDelimiter(l, text)
+		if backtick && !e.inInlineMathAt(target.Start) && !inImage {
+			e.typeInlineDelimiter(l, text)
 			return true
 		}
-	}
-	if e.noAutoPair {
-		return false
+		if imeInlineDelim && !e.inInlineMathAt(target.Start) && !inImage && !inUnclosedInlineCode(l, target.Start) {
+			e.typeInlineDelimiter(l, text)
+			return true
+		}
 	}
 	pair, ok := bracketPairs[text]
 	if ok || text == "”" || text == "’" || text == "-" || text == "." || text == "*" || text == "_" || text == "~" || text == "=" || text == ">" {
@@ -132,6 +136,20 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 			e.pairRevision = e.Revision()
 			return true
 		}
+	}
+	if e.noAutoPair {
+		if !inImage && e.trySmartInput(r, text) {
+			return true
+		}
+		e.smartBack = smartRollback{}
+		if text == " " && r == nil && e.mark == nil && e.mathFence.dismissed && e.mathFence.rev == e.Revision() && l.Block.ID == e.mathFence.blockID {
+			e.mathFence = mathFenceRollback{}
+			e.Engine.ReplaceLiteral(target.Start, target.End, text)
+			e.sync()
+			e.pairRevision = e.Revision()
+			return true
+		}
+		return false
 	}
 	inMath := e.inInlineMathAt(target.Start)
 	// An IME owns its preedit range. Pair only the final committed character,
@@ -180,7 +198,6 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 			}
 		}
 	}
-	inImage := e.inImageDestination(target.Start, target.End)
 	if inImage && text != "(" {
 		ok = false
 	}
