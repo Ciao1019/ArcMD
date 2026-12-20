@@ -37,13 +37,13 @@ https://github.com/user-attachments/assets/3054c150-eaed-4c51-ad8c-69cd7e30afee
 
 ## Homebrew
 
-macOS 桌面端（已公证的原生应用，并自动软链 `arcmd` 命令行工具）：
+桌面版需要 macOS 13 或更高版本。安装已公证的原生应用时会同时链接 `arcmd` 命令行工具。
 
 ```sh
 brew install --cask ciao1019/tap/arcmd
 ```
 
-仅安装独立命令行工具（macOS / Linux，无需桌面端；若已安装上方 Cask 则自带 `arcmd` 命令，无需重复安装）：
+独立命令行工具支持 macOS 13 及以上版本和 Linux。已安装桌面版的用户无需重复安装。
 
 ```sh
 brew install ciao1019/tap/arcmd-cli

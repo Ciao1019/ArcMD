@@ -37,13 +37,13 @@ https://github.com/user-attachments/assets/3054c150-eaed-4c51-ad8c-69cd7e30afee
 
 ## Homebrew
 
-macOS desktop app (notarized native bundle; also symlinks the `arcmd` CLI):
+The notarized desktop app requires macOS 13 or later and links the `arcmd` CLI.
 
 ```sh
 brew install --cask ciao1019/tap/arcmd
 ```
 
-Standalone CLI only (macOS & Linux; skip if you already installed the desktop cask above):
+The standalone CLI runs on macOS 13 or later and on Linux. Skip this step if you installed the desktop cask.
 
 ```sh
 brew install ciao1019/tap/arcmd-cli

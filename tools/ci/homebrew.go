@@ -38,6 +38,9 @@ func parseChecksums(data []byte) (map[string]string, error) {
 		if !sha256HexRe.MatchString(hash) {
 			return nil, fmt.Errorf("line %d: invalid sha256 %q for %s", i+1, hash, name)
 		}
+		if _, exists := sums[name]; exists {
+			return nil, fmt.Errorf("line %d: duplicate checksum for %s", i+1, name)
+		}
 		sums[name] = hash
 	}
 	return sums, nil
@@ -93,7 +96,7 @@ func renderHomebrewCask(version string, c homebrewChecksums) string {
   end
 
   auto_updates true
-  depends_on macos: :monterey
+  depends_on macos: :ventura
 
   app "ArcMD.app"
   binary "#{appdir}/ArcMD.app/Contents/MacOS/ArcMD", target: "arcmd"
@@ -120,6 +123,8 @@ func renderHomebrewFormula(version string, c homebrewChecksums) string {
   end
 
   on_macos do
+    depends_on macos: :ventura
+
     on_arm do
       url "https://github.com/Ciao1019/ArcMD/releases/download/v%s/arcmd-cli-%s-darwin-arm64.tar.gz"
       sha256 "%s"

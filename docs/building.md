@@ -162,15 +162,17 @@ until publication is intended.
 macOS desktop cask (`Casks/arcmd.rb`) and the standalone macOS/Linux CLI formula
 (`Formula/arcmd-cli.rb`).
 
-After a stable `vX.Y.Z` tag release succeeds, the `homebrew` job in
-[CI and packages](../.github/workflows/build.yml) regenerates and pushes both
-files when the repository secret `HOMEBREW_TAP_TOKEN` is configured with a
-fine-grained PAT having `Contents: Read and write` access to
-`Ciao1019/homebrew-tap`:
+The [tap workflow](https://github.com/Ciao1019/homebrew-tap/actions/workflows/arcmd.yml)
+checks for a new stable ArcMD release every 30 minutes. It uses the tap's
+own GitHub token, verifies all six package hashes against the release assets
+and `SHA256SUMS.txt`, then updates the cask and CLI together. Both macOS
+packages require Ventura (13) or newer. The Linux CLI is unaffected.
 
-```sh
-gh secret set HOMEBREW_TAP_TOKEN --repo Ciao1019/ArcMD
-```
+To sync immediately, use **Run workflow** on the tap's default branch.
+GitHub can delay scheduled runs or disable them after a long period of
+inactivity. Check the tap workflow for the published version. ArcMD's release
+workflow independently generates a `homebrew-definitions` artifact from
+the stable release for review or manual recovery.
 
 To regenerate the tap files locally from a release `SHA256SUMS.txt`:
 
