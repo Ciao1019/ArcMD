@@ -44,6 +44,7 @@ func TestGenerateHomebrewTap(t *testing.T) {
 	}
 	for _, want := range []string{
 		`version "0.9.3"`,
+		`depends_on macos: :ventura`,
 		strings.Repeat("a", 64),
 		strings.Repeat("b", 64),
 		`url "https://github.com/Ciao1019/ArcMD/releases/download/v#{version}/arcmd-#{version}-#{arch}.dmg"`,
@@ -70,6 +71,7 @@ func TestGenerateHomebrewTap(t *testing.T) {
 	}
 	for _, want := range []string{
 		`class ArcmdCli < Formula`,
+		"on_macos do\n    depends_on macos: :ventura",
 		`v0.9.3/arcmd-cli-0.9.3-darwin-arm64.tar.gz`,
 		strings.Repeat("c", 64),
 		strings.Repeat("d", 64),
@@ -104,6 +106,10 @@ func TestGenerateHomebrewTapErrors(t *testing.T) {
 	}
 	if _, err := generateHomebrewTap("0.9.3", missingPath, filepath.Join(dir, "out")); err == nil {
 		t.Fatal("expected error for missing checksum")
+	}
+
+	if _, err := parseChecksums([]byte(lines[0] + "\n" + lines[0])); err == nil {
+		t.Fatal("accepted an ambiguous checksum list")
 	}
 
 	badHashPath := filepath.Join(dir, "badhash.txt")
