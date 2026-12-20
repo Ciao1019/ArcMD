@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"slices"
 
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 )
@@ -45,14 +46,57 @@ func (s *Store) Load() (*State, error) {
 	return &st, nil
 }
 
-// Save writes the state atomically.
+// Save writes the state atomically. Keep the live state on the current
+// schema, but only require v15 on disk for locks that survive a restart.
 func (s *Store) Save(st *State) error {
 	st.Version = CurrentVersion
-	b, err := json.MarshalIndent(st.persistedCopy(), "", "  ")
+	wire := *st.persistedCopy()
+	if CurrentVersion == 15 && !slices.ContainsFunc(wire.Spaces, func(sp *Space) bool {
+		return sp != nil && len(sp.ReadOnlyDocs) > 0
+	}) {
+		wire.Version = 14
+	}
+	b, err := json.MarshalIndent(&wire, "", "  ")
 	if err != nil {
 		return err
 	}
+	if wire.Version == 15 {
+		if err := s.backupBeforeLocks(); err != nil {
+			return fmt.Errorf("space: backing up %s before upgrading to v15: %w", s.path, err)
+		}
+	}
 	return fsutil.WriteFileAtomic(s.path, append(b, '\n'), 0o644)
+}
+
+// Preserve the exact pre-upgrade bytes, including fields older clients know
+// about. Never replace the first backup on later lock/unlock cycles.
+func (s *Store) backupBeforeLocks() error {
+	backup := s.path + ".pre-v15.bak"
+	if info, err := os.Lstat(backup); err == nil {
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return fmt.Errorf("invalid backup file %s", backup)
+		}
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	old, err := os.ReadFile(s.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var header struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(old, &header); err != nil {
+		return err
+	}
+	if header.Version >= 15 {
+		return nil
+	}
+	return fsutil.CreateFileAtomic(backup, old, 0o600)
 }
 
 func (st *State) persistedCopy() *State {
