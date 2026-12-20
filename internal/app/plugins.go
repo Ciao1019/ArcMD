@@ -147,6 +147,7 @@ type pluginSettingsState struct {
 	remoteSpaces         []remoteSpaceItem
 	skippedRemoteFolders int
 	exactRemoteFolders   bool
+	autoCloudFolders     map[string]string
 	remoteSpacesLoaded   bool
 	remoteSpacesLoading  bool
 	remoteSpacesErr      string
@@ -2689,6 +2690,7 @@ func (a *App) invalidateCloudDiscovery() {
 	ss.remoteSpaces = nil
 	ss.skippedRemoteFolders = 0
 	ss.exactRemoteFolders = false
+	ss.autoCloudFolders = nil
 	ss.remoteSpacesLoaded = false
 	ss.remoteSpacesLoading = false
 	ss.remoteSpacesErr = ""
@@ -2781,7 +2783,18 @@ func (a *App) fetchCloudSyncRemoteSpaces(quiet bool) {
 
 func (a *App) applyCloudDiscoveryResult(data map[string]any) {
 	if items, ok := parseRemoteSpaceItems(data["remoteSpaces"]); ok {
-		a.pluginsUI.settings.exactRemoteFolders, _ = data["exactRemoteFolderNames"].(bool)
+		ss := &a.pluginsUI.settings
+		ss.exactRemoteFolders, _ = data["exactRemoteFolderNames"].(bool)
+		ss.autoCloudFolders = nil
+		// These are local hints from the plugin for this connection only. Never
+		// promote them to explicit bindings or trust IDs in the remote index.
+		if raw, ok := data["automaticSpaceFolders"]; ok {
+			encoded, err := json.Marshal(raw)
+			var folders map[string]string
+			if err == nil && json.Unmarshal(encoded, &folders) == nil {
+				ss.autoCloudFolders = folders
+			}
+		}
 		a.setCloudSyncRemoteSpaces(items)
 	}
 }
@@ -2968,8 +2981,8 @@ func (a *App) ensureSpacesViewCache() {
 	ss.cachedRemoteFolders = remoteFolders
 	ss.cachedRemoteByFolder = remoteByFolder
 
-	// The plugin reserves explicit folders first, then disambiguates selected
-	// spaces with the same generated folder using their ID prefix.
+	// The plugin reserves explicit and remembered folders before disambiguating
+	// spaces with the same generated name using their ID prefix.
 	selected := stringSliceValue(ss.values["spaces"])
 	used := map[string]bool{}
 	owners := map[string]string{}
@@ -2990,6 +3003,12 @@ func (a *App) ensureSpacesViewCache() {
 				used[folder] = true
 			}
 		} else if on {
+			if folder := ss.autoCloudFolders[sp.ID]; ss.canBindFolderName(folder) {
+				folders[sp.ID] = folder
+				owners[folder] = sp.ID
+				used[folder] = true
+				continue
+			}
 			name := sanitizeCloudFolderName(sp.Name)
 			folders[sp.ID] = name
 			counts[name]++
@@ -3077,7 +3096,13 @@ func (a *App) pluginSpacesSettingRow(f plugin.SettingField, label, note string) 
 						candidate = sanitizeCloudFolderName(sp.Name)
 					}
 					if ss.cachedRemoteFolders[candidate] {
-						sub += " · " + fmt.Sprintf(i18n.T("匹配远端：%s"), candidate)
+						match := fmt.Sprintf(i18n.T("匹配远端：%s"), candidate)
+						if candidate == ss.autoCloudFolders[sp.ID] && candidate != sanitizeCloudFolderName(sp.Name) {
+							// Keep the original name visible even when the local path is truncated.
+							sub = match + " · " + sub
+						} else {
+							sub += " · " + match
+						}
 					}
 				}
 			}
@@ -3094,7 +3119,11 @@ func (a *App) pluginSpacesSettingRow(f plugin.SettingField, label, note string) 
 					spCopy := sp
 					curFolder := bound.RemoteFolder
 					a.iconMenuButton("bind-"+sp.ID, iconLink, i18n.T("关联远端空间"), i18n.T("关联远端空间目录"), st.busy, func(m *editor.PopupMenu) {
-						menuChoiceItem(m, i18n.T("按空间名自动映射"), curFolder == "").OnClick(func() {
+						autoLabel := i18n.T("按空间名自动映射")
+						if ss.autoCloudFolders != nil {
+							autoLabel = i18n.T("自动关联（改名保留云端目录）")
+						}
+						menuChoiceItem(m, autoLabel, curFolder == "").OnClick(func() {
 							if st.busy || curFolder == "" {
 								return
 							}
