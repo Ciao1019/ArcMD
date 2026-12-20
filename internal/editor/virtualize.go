@@ -771,10 +771,13 @@ func (e *Editor) blockShapeKey(b *document.Block, font textlayout.Font, header b
 		revealed = e.inlineEditing
 	}
 	lang := ""
+	latin := ""
 	if b.Kind == "code" {
 		lang = b.Language
+	} else if b.Kind != "raw" && b.Kind != "math" {
+		latin = e.latinFontFamily
 	}
-	return shapeStyle{font: font, align: e.effectiveBlockAlign(b, header), kind: b.Kind, language: lang, revealed: revealed, notes: e.noteKey(), checked: b.Checked, header: header, noWrap: e.isCodeNoWrap(b)}
+	return shapeStyle{font: font, latinFontFamily: latin, align: e.effectiveBlockAlign(b, header), kind: b.Kind, language: lang, revealed: revealed, notes: e.noteKey(), checked: b.Checked, header: header, noWrap: e.isCodeNoWrap(b)}
 }
 
 func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool, theme *ui.Theme) []ui.Span {
@@ -876,6 +879,9 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 		spans = append(spans, span)
 	}
 	if b.Kind != "math" && b.Kind != "raw" {
+		if e.latinFontFamily != "" {
+			spans = textlayout.SplitLatinSpans(spans, e.latinFontFamily)
+		}
 		spans = padDecoratedSpans(spans, b.Runs, font.Size)
 	}
 	if len(spans) == 0 {

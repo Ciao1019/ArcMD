@@ -163,8 +163,9 @@ func (a *App) exportHTML() {
 	d.ed.UnmarkText()
 	doc := a.documentForExport(d)
 	page := htmlPage(docName(d.title()), editor.ExportHTMLPage(doc, editor.HTMLTheme{
-		Light: editor.HTMLStyle{Theme: documentTheme(false), Page: pageStyle(false)},
-		Dark:  editor.HTMLStyle{Theme: documentTheme(true), Page: pageStyle(true)},
+		Light:     editor.HTMLStyle{Theme: documentTheme(false), Page: pageStyle(false)},
+		Dark:      editor.HTMLStyle{Theme: documentTheme(true), Page: pageStyle(true)},
+		LatinFont: a.prefs.BodyLatinFamily() != "",
 	}), a.htmlFontCSS())
 	root, nameOnDisk, err := fileLocation(d.space, d.rel)
 	if err != nil {

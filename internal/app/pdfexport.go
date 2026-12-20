@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/bookdoc"
@@ -39,7 +40,7 @@ type pdfExport struct {
 	open, printing, busy, cancelled             bool
 	fontsReady                                  bool
 	fontFamily, latinFontFamily, codeFontFamily string
-	bodyFamily, codeFamily                      string
+	bodyFamily, latinFamily, codeFamily         string
 	fontSize, lineHeight                        float32
 }
 
@@ -95,7 +96,7 @@ func (a *App) startPDF(printing bool) {
 	a.pdfExport = &pdfExport{source: source, outputRoot: root, outputDir: outDir, title: d.title(),
 		ed: editor.FromDocument(d.committedForRead()), file: file, writer: w,
 		open: true, printing: printing, fontFamily: a.prefs.FontFamily, latinFontFamily: a.prefs.LatinFontFamily, codeFontFamily: a.prefs.CodeFontFamily,
-		bodyFamily: a.prefs.BodyFamily(), codeFamily: a.prefs.CodeFamily(),
+		bodyFamily: a.prefs.BodyBaseFamily(), latinFamily: a.prefs.BodyLatinFamily(), codeFamily: a.prefs.CodeFamily(),
 		fontSize: a.prefs.ReadingSize(), lineHeight: a.prefs.ReadingLine()}
 	a.modelChanged()
 }
@@ -164,7 +165,7 @@ func (a *App) advancePDF(c *ui.Context, job *pdfExport) {
 		job.busy = true
 		assets := slices.Clone(a.fonts.assets)
 		latin, body, code := job.latinFontFamily, job.fontFamily, job.codeFontFamily
-		if latin == body {
+		if strings.EqualFold(latin, body) {
 			latin = ""
 		}
 		var families []string
@@ -227,21 +228,23 @@ func (a *App) advancePDF(c *ui.Context, job *pdfExport) {
 
 	if job.tops == nil {
 		job.opts = editor.Options{
-			Width:           paperWidth,
-			Theme:           documentTheme(false),
-			Page:            pageStyle(false),
-			FontSize:        job.fontSize,
-			LineHeight:      job.lineHeight,
-			FontFamily:      job.bodyFamily,
-			CodeFontFamily:  job.codeFamily,
-			PDFBodyFont:     job.latinFontFamily != "" || job.fontFamily != "",
-			PDFCodeFont:     job.codeFontFamily != "",
-			LoadImage:       func(url string) editor.ImageResource { return a.pdfImageResource(job.source, url) },
-			LoadRawImage:    func(url string) image.Image { return a.pdfRawImage(job.source, url) },
-			LoadNoteSection: func(ref string) (editor.NoteSection, error) { return a.loadNoteSectionForPDF(job.source, ref) },
-			LoadWhiteboard:  func(url string) (*whiteboard.Scene, uint64, error) { return a.loadWhiteboardFor(job.source, url) },
-			LoadPDF:         func(url string) (*pdfdoc.Document, uint64, error) { return a.loadPDFFor(job.source, url) },
-			LoadBook:        func(url string) (*bookdoc.Document, uint64, error) { return a.loadBookFor(job.source, url) },
+			Width:            paperWidth,
+			Theme:            documentTheme(false),
+			Page:             pageStyle(false),
+			FontSize:         job.fontSize,
+			LineHeight:       job.lineHeight,
+			FontFamily:       job.bodyFamily,
+			LatinFontFamily:  job.latinFamily,
+			CodeFontFamily:   job.codeFamily,
+			PDFBodyFont:      job.fontFamily != "",
+			PDFBodyLatinFont: job.latinFamily != "",
+			PDFCodeFont:      job.codeFontFamily != "",
+			LoadImage:        func(url string) editor.ImageResource { return a.pdfImageResource(job.source, url) },
+			LoadRawImage:     func(url string) image.Image { return a.pdfRawImage(job.source, url) },
+			LoadNoteSection:  func(ref string) (editor.NoteSection, error) { return a.loadNoteSectionForPDF(job.source, ref) },
+			LoadWhiteboard:   func(url string) (*whiteboard.Scene, uint64, error) { return a.loadWhiteboardFor(job.source, url) },
+			LoadPDF:          func(url string) (*pdfdoc.Document, uint64, error) { return a.loadPDFFor(job.source, url) },
+			LoadBook:         func(url string) (*bookdoc.Document, uint64, error) { return a.loadBookFor(job.source, url) },
 			LoadDatabase: func(target string) (*database.Store, dbview.Options, uint64, error) {
 				return a.loadDatabaseFor(job.source, target)
 			},

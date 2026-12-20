@@ -254,42 +254,55 @@ func TestBodyLatinFontPrecedesBodyFont(t *testing.T) {
 	fm := &fontManager{}
 	latin := &faceEntry{family: FontBodyLatin}
 	body := &faceEntry{family: FontBody}
+	sysCJK := &faceEntry{family: FontSans, cjk: true, score: 100}
 	fm.regFaces = append(fm.regFaces, body, latin)
-	got := fm.candidatesFor(TextStyle{Family: FontBody})
-	if len(got) != 2 || got[0] != latin || got[1] != body {
-		t.Fatalf("candidatesFor FontBody order = %+v, want [latin body]", got)
+	fm.sysFaces = append(fm.sysFaces, sysCJK)
+	gotLatin := fm.candidatesForRune(TextStyle{Family: FontBody}, 'Z')
+	if len(gotLatin) != 3 || gotLatin[0] != latin || gotLatin[1] != body || gotLatin[2] != sysCJK {
+		t.Fatalf("candidatesForRune FontBody Latin order = %+v, want [latin body sys]", gotLatin)
+	}
+	gotCJK := fm.candidatesForRune(TextStyle{Family: FontBody}, '中')
+	if len(gotCJK) != 3 || gotCJK[0] != body || gotCJK[1] != sysCJK || gotCJK[2] != latin {
+		t.Fatalf("candidatesForRune FontBody CJK order = %+v, want [body sys latin]", gotCJK)
 	}
 
-	var withLatin, bodyOnly bytes.Buffer
-	w1 := NewWriter(&withLatin, "Latin First")
-	w1.fm.sysFaces = nil
-	w1.RegisterFontData(FontBody, false, false, goregular.TTF)
-	w1.RegisterFontData(FontBodyLatin, false, false, gobold.TTF)
-	p1 := w1.NewVectorPage(A4Width, A4Height)
-	p1.DrawText("Z", 50, 100, 0, 16, TextStyle{Family: FontBody}, [4]uint8{0, 0, 0, 255})
-	if err := w1.FinishVectorPage(p1); err != nil {
-		t.Fatal(err)
-	}
-	if err := w1.Close(); err != nil {
-		t.Fatal(err)
+	renderGlyphs := func(withLatin bool, sample string) map[string][]byte {
+		var buf bytes.Buffer
+		w := NewWriter(&buf, "Latin Isolation")
+		w.fm.sysFaces = nil
+		w.RegisterFontData(FontBody, false, false, goregular.TTF)
+		if withLatin {
+			w.RegisterFontData(FontBodyLatin, false, false, gobold.TTF)
+		}
+		p := w.NewVectorPage(A4Width, A4Height)
+		p.DrawText(sample, 50, 100, 0, 16, TextStyle{Family: FontBody}, [4]uint8{0, 0, 0, 255})
+		if err := w.FinishVectorPage(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string][]byte{}
+		for _, sub := range w.fm.subsets {
+			for _, g := range sub.glyphs {
+				out[g.unicode] = g.stream
+			}
+		}
+		return out
 	}
 
-	w2 := NewWriter(&bodyOnly, "Body Only")
-	w2.fm.sysFaces = nil
-	w2.RegisterFontData(FontBody, false, false, goregular.TTF)
-	p2 := w2.NewVectorPage(A4Width, A4Height)
-	p2.DrawText("Z", 50, 100, 0, 16, TextStyle{Family: FontBody}, [4]uint8{0, 0, 0, 255})
-	if err := w2.FinishVectorPage(p2); err != nil {
-		t.Fatal(err)
+	// Both goregular and gobold cover Latin 'Z' and non-Latin Cyrillic 'Ж'.
+	// FontBodyLatin must override 'Z' while leaving 'Ж' on FontBody.
+	withLatin := renderGlyphs(true, "ZЖ")
+	bodyOnly := renderGlyphs(false, "ZЖ")
+	if len(withLatin["Z"]) == 0 || len(bodyOnly["Z"]) == 0 || len(withLatin["Ж"]) == 0 || len(bodyOnly["Ж"]) == 0 {
+		t.Fatalf("expected Type 3 outlines for both Z and Ж: withLatin=%d/%d bodyOnly=%d/%d",
+			len(withLatin["Z"]), len(withLatin["Ж"]), len(bodyOnly["Z"]), len(bodyOnly["Ж"]))
 	}
-	if err := w2.Close(); err != nil {
-		t.Fatal(err)
+	if bytes.Equal(withLatin["Z"], bodyOnly["Z"]) {
+		t.Fatal("FontBodyLatin did not override FontBody outline for Latin 'Z'")
 	}
-
-	if len(w1.fm.subsets) == 0 || len(w2.fm.subsets) == 0 {
-		t.Fatalf("expected Type 3 subsets for both PDFs")
-	}
-	if bytes.Equal(w1.fm.subsets[0].glyphs[0].stream, w2.fm.subsets[0].glyphs[0].stream) {
-		t.Fatal("FontBodyLatin did not override FontBody glyph outline")
+	if !bytes.Equal(withLatin["Ж"], bodyOnly["Ж"]) {
+		t.Fatal("FontBodyLatin hijacked non-Latin glyph 'Ж' away from FontBody")
 	}
 }

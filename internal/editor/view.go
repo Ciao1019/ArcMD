@@ -32,6 +32,7 @@ type layoutPageKey struct {
 	zoom                          float32
 	fullWidth                     bool
 	fontFamily                    string
+	latinFontFamily               string
 	codeFontFamily                string
 	fontRevision                  uint64
 	noteKey                       string
@@ -45,6 +46,7 @@ func sameLayoutPageKey(a, b layoutPageKey) bool {
 		a.fontSize == b.fontSize &&
 		a.lineHeight == b.lineHeight &&
 		a.fontFamily == b.fontFamily &&
+		a.latinFontFamily == b.latinFontFamily &&
 		a.codeFontFamily == b.codeFontFamily &&
 		a.fontRevision == b.fontRevision &&
 		a.column == b.column &&
@@ -202,76 +204,78 @@ type Editor struct {
 	slashReveal    bool
 	slashScroll    scrollPosition
 
-	linkOpen                  bool
-	linkURL                   string
-	linkText                  string
-	linkImage                 bool
-	linkImageAt               int
-	linkHasInlineImage        bool
-	linkRange                 ui.TextInputRange
-	linkOpened                bool
-	pendingLink               linkSpan
-	pendingLinkDown           ui.Point
-	pendingToggleID           string
-	pendingToggleDown         ui.Point
-	inlineEditing, laidInline string
-	notes                     map[string]noteTarget
-	noteReturn                int
-	noteHasReturn             bool
-	noteOriginID              string
-	noteOriginOffset          int
-	readingSize, readingLine  float32
-	pageZoom                  float32
-	onZoom                    func(float32)
-	onActivity                func(InputActivity)
-	zoomWheelAccum            float32
-	fontFamily                string
-	codeFontFamily            string
-	fontRevision              uint64
-	pdfBodyFont, pdfCodeFont  bool
-	openLink                  func(string)
-	canRevealLink             func(string) bool
-	revealLink                func(string)
-	directLinks               bool
-	disableFind               bool
-	hideReadOnlyNotice        bool
-	readOnlyNotice            string
-	hideFrontmatter           bool
-	laidFM                    frontmatterLayoutKey
-	outline                   []outlineItem
-	outlineState              outlineState
-	minimap                   minimapState
-	pointer                   ui.Point
-	pointerInside             bool
-	clickSeq                  uint64
-	clickPoint                ui.Point
-	copiedID                  string
-	copiedAt                  time.Time
-	page                      Page
-	laidPage                  layoutPageKey
-	colorOpen                 bool
-	colorID                   string
-	langOpen                  bool
-	langID                    string
-	langClosedByOutside       string
-	langAt                    ui.Rect
-	colorAt                   ui.Rect
-	listNumOpen               bool
-	listNumOpened             bool
-	listNumID                 string
-	listNumAt                 ui.Rect
-	listNumText               string
-	listNumFocusInput         bool
-	listNumRevision           uint64
-	words                     int
-	wordsRevision             uint64
-	wordsReady                bool
-	wordCache                 map[string]cachedWordCount
-	accessDoc                 *document.Document
-	accessRev                 uint64
-	accessStart               int
-	accessEnd                 int
-	accessVal                 string
+	linkOpen                      bool
+	linkURL                       string
+	linkText                      string
+	linkImage                     bool
+	linkImageAt                   int
+	linkHasInlineImage            bool
+	linkRange                     ui.TextInputRange
+	linkOpened                    bool
+	pendingLink                   linkSpan
+	pendingLinkDown               ui.Point
+	pendingToggleID               string
+	pendingToggleDown             ui.Point
+	inlineEditing, laidInline     string
+	notes                         map[string]noteTarget
+	noteReturn                    int
+	noteHasReturn                 bool
+	noteOriginID                  string
+	noteOriginOffset              int
+	readingSize, readingLine      float32
+	pageZoom                      float32
+	onZoom                        func(float32)
+	onActivity                    func(InputActivity)
+	zoomWheelAccum                float32
+	fontFamily                    string
+	latinFontFamily               string
+	codeFontFamily                string
+	fontRevision                  uint64
+	pdfBodyFont, pdfBodyLatinFont bool
+	pdfCodeFont                   bool
+	openLink                      func(string)
+	canRevealLink                 func(string) bool
+	revealLink                    func(string)
+	directLinks                   bool
+	disableFind                   bool
+	hideReadOnlyNotice            bool
+	readOnlyNotice                string
+	hideFrontmatter               bool
+	laidFM                        frontmatterLayoutKey
+	outline                       []outlineItem
+	outlineState                  outlineState
+	minimap                       minimapState
+	pointer                       ui.Point
+	pointerInside                 bool
+	clickSeq                      uint64
+	clickPoint                    ui.Point
+	copiedID                      string
+	copiedAt                      time.Time
+	page                          Page
+	laidPage                      layoutPageKey
+	colorOpen                     bool
+	colorID                       string
+	langOpen                      bool
+	langID                        string
+	langClosedByOutside           string
+	langAt                        ui.Rect
+	colorAt                       ui.Rect
+	listNumOpen                   bool
+	listNumOpened                 bool
+	listNumID                     string
+	listNumAt                     ui.Rect
+	listNumText                   string
+	listNumFocusInput             bool
+	listNumRevision               uint64
+	words                         int
+	wordsRevision                 uint64
+	wordsReady                    bool
+	wordCache                     map[string]cachedWordCount
+	accessDoc                     *document.Document
+	accessRev                     uint64
+	accessStart                   int
+	accessEnd                     int
+	accessVal                     string
 	// wiki completes the [[link]] being typed (wikilinks.go).
 	wiki wikiState
 	// footerH is the height the host's footer took the last frame.
@@ -787,6 +791,7 @@ const (
 // each resize frame. Runs are copied only when the shape actually changes.
 type shapeStyle struct {
 	font                                   textlayout.Font
+	latinFontFamily                        string
 	align, kind, language, revealed, notes string
 	checked, header, noWrap                bool
 }
@@ -841,21 +846,23 @@ type Options struct {
 	OnActivity func(InputActivity)
 	// Column is the text column's width, 0 for 820. FullWidth spans the full
 	// viewport width, keeping only the side gutters. Code keeps its monospace.
-	FontFamily     string
-	CodeFontFamily string
+	FontFamily      string
+	LatinFontFamily string
+	CodeFontFamily  string
 	// FontRevision changes when the host registers or removes a font face.
 	FontRevision uint64
-	// PDFBodyFont and PDFCodeFont identify faces registered by the PDF host.
-	PDFBodyFont, PDFCodeFont bool
-	DocTitle                 string
-	Column                   float32
-	FullWidth                bool
-	Width                    float32
-	Theme                    *ui.Theme
-	LoadImage                func(string) ImageResource
-	ProbeImage               func(string) ImageResource
-	TrimImages               func(keep map[string]bool) []string
-	LoadRawImage             func(string) image.Image
+	// PDFBodyFont, PDFBodyLatinFont and PDFCodeFont identify faces registered
+	// by the PDF host.
+	PDFBodyFont, PDFBodyLatinFont, PDFCodeFont bool
+	DocTitle                                   string
+	Column                                     float32
+	FullWidth                                  bool
+	Width                                      float32
+	Theme                                      *ui.Theme
+	LoadImage                                  func(string) ImageResource
+	ProbeImage                                 func(string) ImageResource
+	TrimImages                                 func(keep map[string]bool) []string
+	LoadRawImage                               func(string) image.Image
 	// StaticPreviewHeight limits image decoding to a non-scrolling thumbnail's
 	// visible height, in layout DIPs before scaling. Zero enables preloading.
 	StaticPreviewHeight float32
@@ -2114,28 +2121,30 @@ func (e *Editor) layout(o Options) {
 	e.probeImage = o.ProbeImage
 	e.loadRawImage = o.LoadRawImage
 	e.readingSize, e.readingLine, e.fontFamily = o.FontSize, o.LineHeight, o.FontFamily
+	e.latinFontFamily = o.LatinFontFamily
 	e.codeFontFamily = o.CodeFontFamily
 	e.fontRevision = o.FontRevision
-	e.pdfBodyFont, e.pdfCodeFont = o.PDFBodyFont, o.PDFCodeFont
+	e.pdfBodyFont, e.pdfBodyLatinFont, e.pdfCodeFont = o.PDFBodyFont, o.PDFBodyLatinFont, o.PDFCodeFont
 	e.pageZoom = clampPageZoom(o.Zoom)
 	z := e.zoomFactor()
 	defer func() { e.laidInline = e.inlineEditing }()
 	pageKey := layoutPageKey{
-		has:            true,
-		page:           e.page,
-		fontSize:       o.FontSize,
-		lineHeight:     o.LineHeight,
-		fontFamily:     o.FontFamily,
-		codeFontFamily: o.CodeFontFamily,
-		fontRevision:   o.FontRevision,
-		column:         o.Column,
-		zoom:           z,
-		fullWidth:      o.FullWidth,
-		noteKey:        e.noteKey(),
-		codeNoWrap:     e.codeNoWrap,
-		codeMaxHeight:  o.CodeMaxHeight,
-		imageMaxHeight: o.ImageMaxHeight,
-		compactMargins: o.CompactMargins,
+		has:             true,
+		page:            e.page,
+		fontSize:        o.FontSize,
+		lineHeight:      o.LineHeight,
+		fontFamily:      o.FontFamily,
+		latinFontFamily: o.LatinFontFamily,
+		codeFontFamily:  o.CodeFontFamily,
+		fontRevision:    o.FontRevision,
+		column:          o.Column,
+		zoom:            z,
+		fullWidth:       o.FullWidth,
+		noteKey:         e.noteKey(),
+		codeNoWrap:      e.codeNoWrap,
+		codeMaxHeight:   o.CodeMaxHeight,
+		imageMaxHeight:  o.ImageMaxHeight,
+		compactMargins:  o.CompactMargins,
 	}
 	finishResize := e.resizePending && (!o.Resizing || e.resizeBatch)
 	refreshResize := e.resizePending && e.resizeScroll != e.Scroll.Y()
@@ -2466,27 +2475,29 @@ func (e *Editor) blockHandleY(y float32, r row) float32 {
 
 func (e *Editor) layoutOptions() Options {
 	return Options{
-		Theme:           &e.cacheTheme,
-		Page:            e.page,
-		Width:           e.width,
-		FontSize:        e.readingSize,
-		LineHeight:      e.readingLine,
-		Zoom:            e.pageZoom,
-		FontFamily:      e.fontFamily,
-		CodeFontFamily:  e.codeFontFamily,
-		FontRevision:    e.fontRevision,
-		PDFBodyFont:     e.pdfBodyFont,
-		PDFCodeFont:     e.pdfCodeFont,
-		Column:          e.laidPage.column,
-		FullWidth:       e.laidPage.fullWidth,
-		CodeNoWrap:      e.codeNoWrap,
-		CodeMaxHeight:   e.codeMaxHeight,
-		ImageMaxHeight:  e.imageMaxHeight,
-		LoadImage:       e.loadImage,
-		ProbeImage:      e.probeImage,
-		LoadRawImage:    e.loadRawImage,
-		LoadWhiteboard:  e.loadWhiteboard,
-		LoadNoteSection: e.loadNoteSection,
+		Theme:            &e.cacheTheme,
+		Page:             e.page,
+		Width:            e.width,
+		FontSize:         e.readingSize,
+		LineHeight:       e.readingLine,
+		Zoom:             e.pageZoom,
+		FontFamily:       e.fontFamily,
+		LatinFontFamily:  e.latinFontFamily,
+		CodeFontFamily:   e.codeFontFamily,
+		FontRevision:     e.fontRevision,
+		PDFBodyFont:      e.pdfBodyFont,
+		PDFBodyLatinFont: e.pdfBodyLatinFont,
+		PDFCodeFont:      e.pdfCodeFont,
+		Column:           e.laidPage.column,
+		FullWidth:        e.laidPage.fullWidth,
+		CodeNoWrap:       e.codeNoWrap,
+		CodeMaxHeight:    e.codeMaxHeight,
+		ImageMaxHeight:   e.imageMaxHeight,
+		LoadImage:        e.loadImage,
+		ProbeImage:       e.probeImage,
+		LoadRawImage:     e.loadRawImage,
+		LoadWhiteboard:   e.loadWhiteboard,
+		LoadNoteSection:  e.loadNoteSection,
 	}
 }
 

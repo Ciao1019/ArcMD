@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/goregular"
@@ -106,6 +107,53 @@ func TestFontSettingsSnapshot(t *testing.T) {
 			}
 			defer file.Close()
 			if err := png.Encode(file, tt.Image()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestBodyLatinFontSnapshot(t *testing.T) {
+	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render body/latin font pairing")
+	for _, tc := range []struct {
+		name  string
+		font  string
+		body  string
+		latin string
+	}{
+		{name: "kai-preset-yahei-latin", font: "kai", latin: "Microsoft YaHei"},
+		{name: "kai-preset-courier-latin", font: "kai", latin: "Courier New"},
+		{name: "kaiti-custom-yahei-latin", body: "KaiTi", latin: "Microsoft YaHei"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			sample := "# test\n\n测试正文字体显示\n\ntest English\n\n中文 English 2026-12-18 ==高亮中文 Highlight== `code 123` #开发 #React\n"
+			if err := vault.Write(root(a), "FontMix.md", sample); err != nil {
+				t.Fatal(err)
+			}
+			a.open("FontMix.md")
+			a.prefs.Font = tc.font
+			a.prefs.FontFamily = tc.body
+			a.prefs.LatinFontFamily = tc.latin
+			a.savePrefs()
+			a.openSettings(tabAppearance)
+			settle(tt)
+			file, err := os.Create(filepath.Join(dir, "body-latin-"+tc.name+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			if err := png.Encode(file, tt.Image()); err != nil {
+				t.Fatal(err)
+			}
+			tt.Key(0, ui.KeyEscape)
+			settle(tt)
+			docFile, err := os.Create(filepath.Join(dir, "body-latin-"+tc.name+"-doc.png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer docFile.Close()
+			if err := png.Encode(docFile, tt.Image()); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -286,6 +334,9 @@ func TestBodyLatinFontPickerCompositionAndReset(t *testing.T) {
 	if want := `"Inter", "Microsoft YaHei", system-ui`; a.prefs.BodyFamily() != want {
 		t.Fatalf("BodyFamily = %q, want %q", a.prefs.BodyFamily(), want)
 	}
+	if wantBase, wantLatin := `"Microsoft YaHei", system-ui`, `"Inter", "Microsoft YaHei", system-ui`; a.prefs.BodyBaseFamily() != wantBase || a.prefs.BodyLatinFamily() != wantLatin {
+		t.Fatalf("BodyBaseFamily/BodyLatinFamily = %q / %q, want %q / %q", a.prefs.BodyBaseFamily(), a.prefs.BodyLatinFamily(), wantBase, wantLatin)
+	}
 	loaded, err := a.prefStore.Load()
 	if err != nil || loaded.LatinFontFamily != "Inter" || loaded.FontFamily != "Microsoft YaHei" {
 		t.Fatalf("fonts not saved: %+v %v", loaded, err)
@@ -302,6 +353,9 @@ func TestBodyLatinFontPickerCompositionAndReset(t *testing.T) {
 	}
 	if want := `"Microsoft YaHei", system-ui`; a.prefs.BodyFamily() != want {
 		t.Fatalf("BodyFamily after reset = %q, want %q", a.prefs.BodyFamily(), want)
+	}
+	if a.prefs.BodyLatinFamily() != "" {
+		t.Fatalf("BodyLatinFamily after reset = %q, want empty", a.prefs.BodyLatinFamily())
 	}
 
 	if err := tt.Click("选择正文英文字体"); err != nil {

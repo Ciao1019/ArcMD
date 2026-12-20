@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/sfnt"
@@ -302,7 +303,21 @@ func (fm *fontManager) registerFont(family FontFamily, bold, italic bool, data [
 	})
 }
 
+func isPDFBodyLatinRune(r rune) bool {
+	if r <= 0x007F {
+		return r >= 0x0020 && r <= 0x007E
+	}
+	if r >= 0xFF00 && r <= 0xFFEF {
+		return false
+	}
+	return unicode.Is(unicode.Latin, r)
+}
+
 func (fm *fontManager) candidatesFor(style TextStyle) []*faceEntry {
+	return fm.candidatesForRune(style, 'A')
+}
+
+func (fm *fontManager) candidatesForRune(style TextStyle, r rune) []*faceEntry {
 	var out []*faceEntry
 	// Keep the requested weight first within each embedded family. As on
 	// screen, a missing math italic glyph falls back to upright math (Main,
@@ -318,10 +333,20 @@ func (fm *fontManager) candidatesFor(style TextStyle) []*faceEntry {
 			}
 		}
 	}
-	if style.Family == FontBody {
+	deferLatinLast := false
+	switch style.Family {
+	case FontBodyLatin:
 		appendFamily(FontBodyLatin)
 		appendFamily(FontBody)
-	} else {
+	case FontBody:
+		if isPDFBodyLatinRune(r) {
+			appendFamily(FontBodyLatin)
+			appendFamily(FontBody)
+		} else {
+			appendFamily(FontBody)
+			deferLatinLast = true
+		}
+	default:
 		appendFamily(style.Family)
 	}
 	if style.Family == FontMathItalic || style.Family == FontMathAMS {
@@ -362,12 +387,15 @@ func (fm *fontManager) candidatesFor(style TextStyle) []*faceEntry {
 	for _, it := range list {
 		out = append(out, it.fe)
 	}
+	if deferLatinLast {
+		appendFamily(FontBodyLatin)
+	}
 	return out
 }
 
 // resolveRune writes a Type 3 glyph with the outline of glyph and maps it to r.
 func (fm *fontManager) resolveRune(r, glyph rune, style TextStyle, allocID func() int) (glyphRef, bool) {
-	cands := fm.candidatesFor(style)
+	cands := fm.candidatesForRune(style, r)
 	for _, fe := range cands {
 		f, err := fe.getFont()
 		if err != nil || f == nil {
