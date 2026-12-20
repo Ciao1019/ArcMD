@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.9.5
+<!-- arcmd-release: icon=📎 cover=gradient:forest -->
+
+> [!IMPORTANT]
+> <span data-emoji="📎"></span>现在可以把文件拖进正文作为<mark>本地附件</mark>，也可以为常读的文档设置<mark>只读锁</mark>。
+> 切换源码与富文本视图时，ArcMD 会记住阅读位置。文字底色和高亮也能分开设置了。
+
+<div class="arcmd-columns" data-widths="50,50" style="display:flex;gap:24px">
+
+<div class="arcmd-column" style="flex:50;min-width:0">
+
+### 让附件跟着文档走
+
+把压缩包等文件拖入正文，ArcMD 会把它们存入附件目录，并插入 Markdown 链接。用 ArcMD 移动或复制文档时，链接会随新位置调整。[#394](https://github.com/Ciao1019/ArcMD/pull/394)
+
+</div>
+
+<div class="arcmd-column" style="flex:50;min-width:0">
+
+### 锁住常读的文档
+
+点击工具栏的只读按钮，切换文档或重启后仍会保持只读。要继续写作，再点一次即可。只读状态保存在本机，不会改动正文。[#403](https://github.com/Ciao1019/ArcMD/pull/403)
+
+</div>
+
+</div>
+
+### 写作与阅读
+
+- **文字配色**　可以分别设置字色、底色和高亮。取消高亮会露出原来的底色，还可以保存四组常用配色，并为每组绑定快捷键。[#420](https://github.com/Ciao1019/ArcMD/pull/420)
+- **源码与富文本**　长文滚动更平滑，切换视图时能回到刚才读到的地方。在成对的 Markdown 标记中输入即可应用格式，按 <kbd>Tab</kbd> 或 <kbd>→</kbd> 继续输入普通文字。关闭括号自动配对后，手动输入标记依然有效。[#410](https://github.com/Ciao1019/ArcMD/pull/410) [#409](https://github.com/Ciao1019/ArcMD/pull/409) [#432](https://github.com/Ciao1019/ArcMD/pull/432)
+- **书签与标题**　书签预览会显示对应内容的摘要，能区分嵌入的白板、数据库和卡片。悬停标题可查看层级，点击折叠标题末尾的省略号即可展开。滚动条会在滚动或悬停时显示。[#423](https://github.com/Ciao1019/ArcMD/pull/423) [#434](https://github.com/Ciao1019/ArcMD/pull/434)
+- **图片与表格**　独立图片和图注默认左对齐。多列表格中的文字会在正文宽度内换行。[#399](https://github.com/Ciao1019/ArcMD/pull/399) [#429](https://github.com/Ciao1019/ArcMD/pull/429)
+- **文件定位**　按 <kbd>⌘⌥R</kbd>（Windows 和 Linux 用 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd>）在系统文件管理器中定位文档或文件夹。可在「设置 › 快捷键」中修改，已有的按键分配会保留。[#431](https://github.com/Ciao1019/ArcMD/pull/431)
+- **代码与图表**　代码块和源码模式新增 Verilog、SystemVerilog 与 UVM 语法高亮。Mermaid 流程图连向子图时，连线会落在子图边框上。[#408](https://github.com/Ciao1019/ArcMD/pull/408) [#406](https://github.com/Ciao1019/ArcMD/pull/406)
+
+### 数据库、问答与同步
+
+- **数据库表格**　用方向键移动选区，按 <kbd>Enter</kbd> 编辑，按 <kbd>Tab</kbd> 前往下一格。取消分组后，焦点会跟随原记录。属性弹窗也会留在打开它的视图中。[#433](https://github.com/Ciao1019/ArcMD/pull/433) [#404](https://github.com/Ciao1019/ArcMD/pull/404)
+- **空间问答**　回答中的数学公式和引用可以直接查看，宽表格在窄面板内也能横向滚动。[#437](https://github.com/Ciao1019/ArcMD/pull/437)
+- **云同步**　配合新版云同步插件，空间改名后仍能识别原来的云端目录，避免把同一空间重复导入。[#436](https://github.com/Ciao1019/ArcMD/pull/436)
+
+### 修复与兼容性
+
+- **Markdown 保存**　修复空任务重开后丢失复选框、自动保存后删除空列表项仍残留标记，以及作为普通文本输入的方括号和行首空白在保存后发生变化的问题。[#411](https://github.com/Ciao1019/ArcMD/pull/411) [#416](https://github.com/Ciao1019/ArcMD/pull/416) [#407](https://github.com/Ciao1019/ArcMD/pull/407)
+- **字体与平台**　正文英文字体不再覆盖中日韩文字，PDF 和 HTML 导出也会区分中英文字体。修复 macOS 离线搜索 PDF 时的崩溃，以及 Linux Niri 窗口动画结束后透明度异常的问题。[#422](https://github.com/Ciao1019/ArcMD/pull/422) [#405](https://github.com/Ciao1019/ArcMD/pull/405) [#428](https://github.com/Ciao1019/ArcMD/pull/428)
+- **Homebrew**　桌面版和独立 CLI 会一起跟进正式版。两者在 Mac 上都需要 macOS 13 或更高版本，独立 CLI 也支持 Linux。[#439](https://github.com/Ciao1019/ArcMD/pull/439)
+
+> [!TIP]
+> <span data-emoji="💛"></span>感谢 `@hup2c`、`@tajiaoyezi`、`@stoprain`、`@Apologzie2U`、`@DevilGenius`、`@zhoustack`、`@galaxypluto`、`@slowbyte-run` 和 `@zjc1772665101-source` 为本版贡献代码。
+
+<details>
+<summary>下载、安装与回退到 0.9.4</summary>
+
+可在应用内检查更新，或从 [GitHub Releases](https://github.com/Ciao1019/ArcMD/releases/tag/v0.9.5) 下载 macOS、Windows、Linux 和 Android 安装包。
+
+如果要退回 0.9.4，请先在新版中解除所有文档的只读锁，让 `spaces.json` 恢复为旧版可读的格式。首次因锁定文档而升级已有空间配置时，ArcMD 会在同一目录保留 `spaces.json.pre-v15.bak`。这份备份只包含当时的空间设置。[#438](https://github.com/Ciao1019/ArcMD/pull/438)
+
+旧格式的 `.arcmd` 文档如果使用了新版文字底色，请先清除底色并保存，或先导出 Markdown，再用旧版打开。[#434](https://github.com/Ciao1019/ArcMD/pull/434)
+
+</details>
+
 ## 0.9.4
 <!-- arcmd-release: icon=✨ cover=gradient:sea -->
 
