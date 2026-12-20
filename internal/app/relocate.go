@@ -405,7 +405,7 @@ func relocateText(rel, text string, urls map[string]string) (string, error) {
 		if strings.HasPrefix(strings.TrimSpace(text), "{") {
 			if doc, err := model.Decode(text); err == nil {
 				mapURLs(doc)
-				return doc.Encode()
+				return doc.EncodeFile()
 			}
 		}
 		doc := editor.ImportMarkdown(text)
@@ -420,7 +420,7 @@ func relocateText(rel, text string, urls map[string]string) (string, error) {
 		return "", err
 	}
 	mapURLs(doc)
-	return doc.Encode()
+	return doc.EncodeFile()
 }
 
 // publishCopy copies data into the folder destDir of root at the document

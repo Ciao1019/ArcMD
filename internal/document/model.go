@@ -398,6 +398,26 @@ func (d *Document) linkFiles() {
 	walk(d.Blocks)
 }
 
+// unsupportedTextColors checks the same format boundary when loading an
+// older document and deciding whether an edit still fits its file format.
+func unsupportedTextColors(blocks []*Block, version int) bool {
+	for _, b := range blocks {
+		if b == nil {
+			continue
+		}
+		for _, r := range b.Runs {
+			if version < 3 && (r.Style.Color != "" || r.Style.Highlight != "") ||
+				version < 16 && r.Style.Background != "" {
+				return true
+			}
+		}
+		if unsupportedTextColors(b.Children, version) {
+			return true
+		}
+	}
+	return false
+}
+
 // migrate brings a document of an older version to CurrentVersion. A
 // version 1 document has no colors; one that claims them is refused rather
 // than guessed at.
@@ -407,7 +427,7 @@ func (d *Document) migrate() error {
 	}
 	// A field an older version did not have means the file is damaged, not
 	// newer: refuse it rather than guess.
-	var blockColor, textColor func([]*Block) bool
+	var blockColor func([]*Block) bool
 	blockColor = func(blocks []*Block) bool {
 		for _, b := range blocks {
 			if b != nil && (b.Color != "" || blockColor(b.Children)) {
@@ -416,27 +436,10 @@ func (d *Document) migrate() error {
 		}
 		return false
 	}
-	textColor = func(blocks []*Block) bool {
-		for _, b := range blocks {
-			if b == nil {
-				continue
-			}
-			for _, r := range b.Runs {
-				if d.Version < 3 && (r.Style.Color != "" || r.Style.Highlight != "") ||
-					d.Version < 16 && r.Style.Background != "" {
-					return true
-				}
-			}
-			if textColor(b.Children) {
-				return true
-			}
-		}
-		return false
-	}
 	if d.Version < 2 && blockColor(d.Blocks) {
 		return errors.New("document: version 1 has no block colors")
 	}
-	if textColor(d.Blocks) {
+	if unsupportedTextColors(d.Blocks, d.Version) {
 		return fmt.Errorf("document: unsupported text color in version %d", d.Version)
 	}
 	var newer func([]*Block) bool
@@ -590,9 +593,26 @@ func hasBlockKind(blocks []*Block, kind string) bool {
 	return false
 }
 
+// Encode serializes the current in-memory format for document transfers.
 func (d *Document) Encode() (string, error) {
+	return d.encode(false)
+}
+
+// EncodeFile keeps .arcmd files readable by v15 clients until the document
+// actually needs a v16 text background. A later schema must opt in separately.
+func (d *Document) EncodeFile() (string, error) {
+	return d.encode(true)
+}
+
+func (d *Document) encode(file bool) (string, error) {
 	if err := d.Validate(); err != nil {
 		return "", err
+	}
+	if file && CurrentVersion == 16 && !unsupportedTextColors(d.Blocks, 15) {
+		// Saves can run concurrently with editing. Only change the copy's header.
+		wire := *d
+		wire.Version = 15
+		d = &wire
 	}
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)

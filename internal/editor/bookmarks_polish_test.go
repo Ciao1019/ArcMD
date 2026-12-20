@@ -87,6 +87,28 @@ func TestBookmarkKnowledgeCardRecognitionAndSummaryAlignment(t *testing.T) {
 	}
 }
 
+func TestBookmarkPreviewDoesNotBorrowNeighboringContent(t *testing.T) {
+	e := New("# Section\n\nFirst paragraph\n\nSecond paragraph\n\n$$\nx^2\n$$\n\n$$\ny^3\n$$\n\n## Next\n\nOther section")
+	marks := make(map[string]string)
+	for _, i := range []int{0, 1, 3, 4} {
+		marks[e.Doc.Blocks[i].ID] = ""
+	}
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: c.Size().Get().Width, Theme: c.Theme(), Outline: true,
+			SetOutline: func(bool) {}, Bookmarks: marks, ToggleBookmark: func(string) {}, LabelBookmark: func(string, string) {}})
+	}, 1280, 720)
+	tt.Frame()
+	if !tt.HasText("First paragraph Second paragraph") {
+		t.Fatal("section preview lost its paragraphs")
+	}
+	for _, text := range tt.Texts() {
+		if text == "y^3" || strings.Contains(text, "Second paragraph x^2") {
+			t.Fatalf("bookmark preview contains another block's formula: %q", text)
+		}
+	}
+}
+
 func TestBookmarkHoverHasNoVerticalJitter(t *testing.T) {
 	md := "# 标题\n\n## git init\n\ngit init 命令用于创建一个新的 Git 仓库或重新初始化一个已有仓库。运行该命令后会在当前目录创建配置。\n\n## git clone\n\n要将 Git 仓库从某处复制到另一处，我们使用 git clone 命令。它通常用于从远程仓库克隆。\n"
 	e := New(md)

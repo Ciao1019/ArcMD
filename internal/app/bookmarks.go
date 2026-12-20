@@ -153,10 +153,20 @@ func (a *App) marksOf(d *document) map[string]string {
 		blk := bookmarkBlockByID(d, b.Block)
 		if blk == nil && !mk.bound && b.Excerpt != "" {
 			for x := range editor.BookmarkBlocks(d.ed.Doc.Blocks) {
-				if _, taken := m[x.ID]; !taken && a.state.BookmarkIndex(b.Space, b.Path, x.ID) < 0 && editor.BlockExcerpt(x) == b.Excerpt {
-					blk, b.Block, rebound = x, x.ID, true
+				if _, taken := m[x.ID]; taken || a.state.BookmarkIndex(b.Space, b.Path, x.ID) >= 0 {
+					continue
+				}
+				if editor.BlockExcerpt(x) == b.Excerpt {
+					blk = x
 					break
 				}
+				// Prefer an exact match over the old generic image label.
+				if blk == nil && editor.LegacyEmbedExcerpt(x) == b.Excerpt {
+					blk = x
+				}
+			}
+			if blk != nil {
+				b.Block, b.Excerpt, rebound = blk.ID, editor.BlockExcerpt(blk), true
 			}
 		}
 		if blk != nil {

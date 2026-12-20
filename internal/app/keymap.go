@@ -173,8 +173,9 @@ func (a *App) combos(id string) []editor.Combo {
 		}
 	}
 	b, _ := bindingOf(id)
-	// Keep existing user shortcuts when adding the color picker.
-	if id == "inline-color" && a.prefs != nil && len(b.defaults) > 0 {
+	// An older preferences file may already assign a newly introduced
+	// shortcut to a different command. Leave that explicit choice in charge.
+	if (id == "inline-color" || id == "reveal") && a.prefs != nil && len(b.defaults) > 0 {
 		for _, raw := range a.prefs.Keys {
 			if c, ok := editor.ParseCombo(raw); ok && c == b.defaults[0] {
 				return nil

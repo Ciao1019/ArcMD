@@ -2596,7 +2596,7 @@ Folders open and close in the sidebar, as Arc's do.
 
 func writeNative(root, rel, markdown string) error {
 	if strings.EqualFold(path.Ext(rel), ".arcmd") {
-		text, err := editor.ImportMarkdown(markdown).Encode()
+		text, err := editor.ImportMarkdown(markdown).EncodeFile()
 		if err != nil {
 			return err
 		}

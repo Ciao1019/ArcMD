@@ -87,29 +87,7 @@ func BlockExcerpt(b *document.Block) string {
 		}
 		return i18n.T("数据库")
 	}
-	var text strings.Builder
-	var walk func(*document.Block)
-	walk = func(b *document.Block) {
-		if t := b.Text(); t != "" {
-			if text.Len() > 0 {
-				text.WriteByte(' ')
-			}
-			text.WriteString(t)
-		}
-		for _, c := range b.Children {
-			walk(c)
-		}
-	}
-	walk(b)
-	s := strings.Join(strings.FieldsFunc(text.String(), unicode.IsSpace), " ")
-	if r := []rune(s); len(r) > excerptRunes {
-		s = string(r[:excerptRunes]) + "…"
-	}
-	if s != "" {
-		return s
-	}
-	switch b.Kind {
-	case "image":
+	if b.Kind == "image" && strings.TrimSpace(b.Text()) == "" {
 		if target, ok := wiki.ParseCardRef(b.URL); ok {
 			if name := cleanEmbedName(target, ".md"); name != "" {
 				return i18n.T("卡片 · ") + name
@@ -133,6 +111,43 @@ func BlockExcerpt(b *document.Block) string {
 			}
 			return i18n.T("白板")
 		}
+	}
+	return basicBlockExcerpt(b)
+}
+
+// LegacyEmbedExcerpt recognizes bookmarks saved before embeds had their
+// own titles. Reopened Markdown documents do not retain their block IDs.
+func LegacyEmbedExcerpt(b *document.Block) string {
+	if isDatabaseBlock(b) || isNoteSectionEmbed(b) || (b.Kind == "image" && isWhiteboardURL(b.URL)) {
+		return basicBlockExcerpt(b)
+	}
+	return ""
+}
+
+func basicBlockExcerpt(b *document.Block) string {
+	var text strings.Builder
+	var walk func(*document.Block)
+	walk = func(b *document.Block) {
+		if t := b.Text(); t != "" {
+			if text.Len() > 0 {
+				text.WriteByte(' ')
+			}
+			text.WriteString(t)
+		}
+		for _, c := range b.Children {
+			walk(c)
+		}
+	}
+	walk(b)
+	s := strings.Join(strings.FieldsFunc(text.String(), unicode.IsSpace), " ")
+	if r := []rune(s); len(r) > excerptRunes {
+		s = string(r[:excerptRunes]) + "…"
+	}
+	if s != "" {
+		return s
+	}
+	switch b.Kind {
+	case "image":
 		clean, _ := ParsePDFURLPage(b.URL)
 		if IsBookURL(b.URL) {
 			clean, _, _ = ParseBookURLRef(b.URL)
@@ -1051,49 +1066,6 @@ func collectSummaryParagraphs(blocks []*document.Block, maxParagraphs int) strin
 	return joined
 }
 
-// bookmarkSummaryAfterBlock collects up to 2 subsequent body paragraphs after
-// block within the document (stopping at the next heading of same/higher level).
-func (e *Editor) bookmarkSummaryAfterBlock(block *document.Block, includeSelf bool) string {
-	if e == nil || e.Doc == nil || block == nil {
-		return ""
-	}
-	var seq []*document.Block
-	for b := range BookmarkBlocks(e.Doc.Blocks) {
-		seq = append(seq, b)
-	}
-	idx := -1
-	for i, b := range seq {
-		if b.ID == block.ID {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		if includeSelf {
-			return collectSummaryParagraphs([]*document.Block{block}, 2)
-		}
-		return ""
-	}
-	start := idx + 1
-	if includeSelf {
-		start = idx
-	}
-	var cands []*document.Block
-	for i := start; i < len(seq) && len(cands) < 2; i++ {
-		cur := seq[i]
-		if i > idx && cur.Kind == "heading" {
-			break
-		}
-		if cur.Kind == "image" && isNoteSectionEmbed(cur) {
-			continue
-		}
-		if txt := blockPlainText(cur); txt != "" {
-			cands = append(cands, cur)
-		}
-	}
-	return collectSummaryParagraphs(cands, 2)
-}
-
 // resolveBookmarkNoteSection looks up the cached or freshly loaded NoteSection
 // for a card or section embed block.
 func (e *Editor) resolveBookmarkNoteSection(ref string) (*CardEmbedMeta, *document.Document) {
@@ -1119,7 +1091,7 @@ func (e *Editor) resolveBookmarkNoteSection(ref string) (*CardEmbedMeta, *docume
 
 // bookmarkDisplay returns the aligned title and 2-paragraph summary for a
 // bookmarked block in the outline, recognizing knowledge cards and other embeds.
-func (e *Editor) bookmarkDisplay(block *document.Block, customLabel string) (title, summary string) {
+func (e *Editor) bookmarkDisplay(block *document.Block, customLabel string, sectionBody []*document.Block) (title, summary string) {
 	if block == nil {
 		return customLabel, ""
 	}
@@ -1148,28 +1120,18 @@ func (e *Editor) bookmarkDisplay(block *document.Block, customLabel string) (tit
 		return title, summary
 	}
 
-	// 2. Headings: title is the heading text, summary shows up to 2 body paragraphs below it.
+	title = customLabel
+	if title == "" {
+		title = BlockExcerpt(block)
+	}
+	// Only a heading owns subsequent paragraphs. In particular, a rendered
+	// formula must never display the next formula's TeX as its summary.
 	if block.Kind == "heading" {
-		title = customLabel
-		if title == "" {
-			title = BlockExcerpt(block)
-		}
-		summary = e.bookmarkSummaryAfterBlock(block, false)
-		return title, summary
-	}
-
-	// 3. Regular text / rich blocks: show custom label or excerpt as title and
-	// up to 2 body paragraphs as the preview summary.
-	if customLabel != "" {
-		title = customLabel
-		summary = e.bookmarkSummaryAfterBlock(block, true)
-		return title, summary
-	}
-	title = BlockExcerpt(block)
-	summary = e.bookmarkSummaryAfterBlock(block, false)
-	if summary == "" {
-		if full := blockPlainText(block); full != "" && full != title {
-			summary = full
+		summary = collectSummaryParagraphs(sectionBody, 2)
+	} else if !literalBlock(block.Kind) || customLabel != "" {
+		summary = collectSummaryParagraphs([]*document.Block{block}, 1)
+		if summary == title {
+			summary = ""
 		}
 	}
 	return title, summary
@@ -1184,13 +1146,32 @@ func (e *Editor) bookmarkSection() {
 	if len(b.marks) == 0 {
 		return
 	}
-	var blocks []*document.Block
+	// Collect at most two paragraphs for each marked heading in the same
+	// pass that orders the bookmarks, including paragraphs inside quotes.
+	type entry struct {
+		block *document.Block
+		body  []*document.Block
+	}
+	var entries []entry
+	heading := -1
 	for block := range BookmarkBlocks(e.Doc.Blocks) {
+		if block.Kind == "heading" {
+			heading = -1
+		} else if heading >= 0 && !literalBlock(block.Kind) && strings.TrimSpace(block.VisibleText()) != "" {
+			item := &entries[heading]
+			item.body = append(item.body, block)
+			if len(item.body) == 2 {
+				heading = -1
+			}
+		}
 		if _, ok := b.marks[block.ID]; ok {
-			blocks = append(blocks, block)
+			if block.Kind == "heading" {
+				heading = len(entries)
+			}
+			entries = append(entries, entry{block: block})
 		}
 	}
-	if len(blocks) == 0 {
+	if len(entries) == 0 {
 		return
 	}
 	m := e.outlineMetrics()
@@ -1199,13 +1180,13 @@ func (e *Editor) bookmarkSection() {
 		ui.Box().Style(style.Height(1), style.Background(style.Palette.Border.Alpha(0.6)), style.MarginBottom(6))
 		ui.Row().Style(style.Align(style.Center), style.Gap(5), style.Padding(0, 8, 2, 8)).Children(func() {
 			ui.Icon(iconBookmark).Style(style.FontSize(12), style.TextColor(style.Palette.Accent))
-			ui.Text(fmt.Sprintf("%s · %d", i18n.T("书签"), len(blocks))).Style(style.FontSize(11.5), style.FontWeight(style.Semibold), style.TextColor(style.Palette.TextMuted))
+			ui.Text(fmt.Sprintf("%s · %d", i18n.T("书签"), len(entries))).Style(style.FontSize(11.5), style.FontWeight(style.Semibold), style.TextColor(style.Palette.TextMuted))
 		})
-		for _, block := range blocks {
-			block := block
+		for _, item := range entries {
+			block := item.block
 			id := block.ID
 			custom := b.marks[id]
-			title, summary := e.bookmarkDisplay(block, custom)
+			title, summary := e.bookmarkDisplay(block, custom, item.body)
 			var formula *tex.Box
 			formulaH := m.row
 			if custom == "" && block.Kind == "math" && strings.TrimSpace(block.Text()) != "" {
