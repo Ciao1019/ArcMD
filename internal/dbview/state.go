@@ -22,9 +22,11 @@ type Options struct {
 	ReadOnly             bool
 	Embedded             bool
 	HideViewTabs         bool
+	Compact              bool
 	Now                  time.Time
 	LoadImage            func(recPath, imgURL string) *ui.Bitmap
 	OnChanged            func(affectedPaths []string)
+	OnRenameTitle        func(newTitle string) error
 	OnOpenRecord         func(rec *database.Record, mode string)
 	OnOpenRelationTarget func(targetDB, ref string)
 	ListSpaceDBs         func() []database.SpaceDBInfo
@@ -84,6 +86,14 @@ type State struct {
 	FocusRow int
 	FocusCol int
 
+	FocusRecordID        string
+	focusRowTracked      int
+	focusRevision        *ui.Signal[uint64]
+	TableHandle          ui.Element
+	tableFocusPending    bool
+	renderedRevision     uint64
+	PendingFocusRecordID string
+
 	Editing *ui.Signal[bool]
 
 	EditRecordID *ui.Signal[string]
@@ -93,6 +103,8 @@ type State struct {
 	EditText         string
 	EditFocusPending bool
 	EditWasFocused   bool
+	EditCaretEnd     bool
+	EditSelectAll    bool
 
 	EditPopoverOpen *ui.Signal[bool]
 
@@ -258,6 +270,7 @@ type State struct {
 func NewState(store *database.Store) *State {
 	return &State{
 		selectionRevision: ui.NewSignal(uint64(0)), categoryRevision: ui.NewSignal(uint64(0)), formValidation: ui.NewSignal(uint64(0)), formReset: ui.NewSignal(uint64(0)),
+		focusRevision:             ui.NewSignal(uint64(0)),
 		CalendarMiniMonth:         ui.NewSignal(time.Time{}),
 		CalendarCursor:            ui.NewSignal(time.Time{}),
 		TimelineUnscheduledOpen:   ui.NewSignal(false),
@@ -326,6 +339,7 @@ func NewState(store *database.Store) *State {
 		TimelineRowScrollPosition: ui.NewScrollState(),
 		FocusRow:                  -1,
 		FocusCol:                  -1,
+		focusRowTracked:           -1,
 		NewPropType:               database.PropText,
 		NewViewType:               database.ViewTable,
 		SelectedIDs:               make(map[string]bool),
@@ -359,6 +373,66 @@ func (s *State) RequestFocus() {
 // such as the Library takes focus before the next mount runs.
 func (s *State) ClearPendingFocus() {
 	s.focusPending = false
+	s.tableFocusPending = false
+}
+
+// BumpTableFocus notifies table cells to re-evaluate the focused cell highlight.
+func (s *State) BumpTableFocus() {
+	if s == nil || s.focusRevision == nil {
+		return
+	}
+	s.focusRevision.Set(s.focusRevision.Peek() + 1)
+}
+
+// SetTableFocus moves the active table cell coordinates and triggers a reactive
+// highlight update.
+func (s *State) SetTableFocus(row, col int) {
+	s.SetTableFocusRecord(row, col, "")
+}
+
+// SetTableFocusRecord moves the active table cell coordinates and records the
+// focused record ID so the selection ring follows the same record when grouping,
+// ungrouping, or sorting changes row indices.
+func (s *State) SetTableFocusRecord(row, col int, recID string) {
+	if s == nil {
+		return
+	}
+	s.FocusRow = row
+	s.FocusCol = col
+	s.FocusRecordID = recID
+	s.focusRowTracked = row
+	s.BumpTableFocus()
+}
+
+// ReturnFocusToTable returns keyboard focus to the table grid after committing
+// or cancelling an edit so arrow keys immediately navigate between cells.
+// If the store revision has already advanced past the last rendered frame,
+// tableFocusPending ensures the remounted table grid re-acquires focus.
+func (s *State) ReturnFocusToTable() {
+	if s == nil {
+		return
+	}
+	s.BumpTableFocus()
+	if s.Store != nil && s.Store.Revision() > s.renderedRevision {
+		s.tableFocusPending = true
+	} else {
+		s.tableFocusPending = false
+	}
+	if s.TableHandle.Valid() {
+		s.TableHandle.Focus(ui.FocusOptions{PreventScroll: true})
+	}
+}
+
+// CloseCellPopoverToTable dismisses the active cell popover and returns
+// keyboard focus to the table grid.
+func (s *State) CloseCellPopoverToTable() {
+	if s == nil {
+		return
+	}
+	s.EditPopoverOpen.Set(false)
+	s.ActivePopoverRecordID.Set("")
+	s.ActivePopoverPropID.Set("")
+	s.ReturnFocusToTable()
 }
 
 // Version returns the store's revision so autosave can track database changes.
@@ -418,7 +492,9 @@ func (s *State) SetActiveView(viewID string) {
 	}
 	s.CancelEdit()
 	s.CloseToolbarPopovers()
-	s.FocusRow, s.FocusCol = -1, -1
+	s.tableFocusPending = false
+	s.PendingFocusRecordID = ""
+	s.SetTableFocus(-1, -1)
 	s.FormSubmittedTitle.Set("")
 	s.calZeroWidthRetriedKey = ""
 	s.Motion.drag = dbDragPreview{}
@@ -474,12 +550,15 @@ func (s *State) OpenPropertyConfig(prop database.Property) {
 // StartEditCell opens inline text editing for (recordID, propID).
 func (s *State) StartEditCell(recordID, propID, initial string) {
 	s.CloseToolbarPopovers()
+	s.tableFocusPending = false
 	s.EditPopoverOpen.Set(false)
 	s.ActivePopoverRecordID.Set("")
 	s.ActivePopoverPropID.Set("")
 	s.EditText = initial
 	s.EditFocusPending = true
 	s.EditWasFocused = false
+	s.EditCaretEnd = false
+	s.EditSelectAll = false
 	s.EditRecordID.Set(recordID)
 	s.EditPropID.Set(propID)
 	s.Editing.Set(true)
@@ -491,6 +570,7 @@ func (s *State) OpenCellPopover(rec *database.Record, prop database.Property, no
 		return
 	}
 	s.CloseToolbarPopovers()
+	s.tableFocusPending = false
 	s.Editing.Set(false)
 	s.EditRecordID.Set("")
 	s.EditPropID.Set("")
@@ -527,6 +607,8 @@ func (s *State) CancelEdit() {
 	s.EditText = ""
 	s.EditFocusPending = false
 	s.EditWasFocused = false
+	s.EditCaretEnd = false
+	s.EditSelectAll = false
 	s.EditPopoverOpen.Set(false)
 	s.ActivePopoverRecordID.Set("")
 	s.ActivePopoverPropID.Set("")
@@ -548,6 +630,8 @@ func (s *State) CommitTextEdit(opts Options) {
 	s.EditPropID.Set("")
 	s.EditFocusPending = false
 	s.EditWasFocused = false
+	s.EditCaretEnd = false
+	s.EditSelectAll = false
 
 	db := s.Store.SchemaSnapshot()
 	if db == nil {

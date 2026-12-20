@@ -217,6 +217,9 @@ type HTMLStyle struct {
 // the default light or dark theme.
 type HTMLTheme struct {
 	Light, Dark HTMLStyle
+	// LatinFont wraps Latin/ASCII/digit body text segments in <span class="arcmd-latin">
+	// so exported pages can pair a CJK-capable Latin font with a separate body font.
+	LatinFont bool
 }
 
 // ExportHTMLPage renders the body of an exported page in its paper theme:
@@ -236,8 +239,9 @@ func ExportHTMLPage(doc *document.Document, theme HTMLTheme) string {
 // HTML, which has no page style sheet.
 func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 	var blocks func([]*document.Block) string
+	wrapLatin := theme != nil && theme.LatinFont
 	runs := func(rs []document.Run) string {
-		return exportHTMLRuns(rs, false)
+		return exportHTMLRunsWithLatin(rs, false, wrapLatin)
 	}
 	blocks = func(bs []*document.Block) string {
 		var out strings.Builder
@@ -369,17 +373,39 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 						out.WriteString(`<figure class="arcmd-book"><a href="` + html.EscapeString(b.URL) + `">` + html.EscapeString(imageName(b.URL)) + `</a></figure>`)
 						continue
 					}
-					out.WriteString("<img src=\"" + html.EscapeString(b.URL) + "\" alt=\"" + html.EscapeString(b.Text()) + "\"")
+					caption := strings.TrimSpace(b.Text())
+					showCaption := theme != nil && !isDefaultImageAlt(caption, b.URL)
+					var img strings.Builder
+					img.WriteString("<img src=\"" + html.EscapeString(b.URL) + "\" alt=\"" + html.EscapeString(b.Text()) + "\"")
 					if b.ImageWidth > 0 {
-						fmt.Fprintf(&out, " width=\"%.0f\"", b.ImageWidth)
+						fmt.Fprintf(&img, " width=\"%.0f\"", b.ImageWidth)
 					}
 					if b.ImageHeight > 0 {
-						fmt.Fprintf(&out, " height=\"%.0f\"", b.ImageHeight)
+						fmt.Fprintf(&img, " height=\"%.0f\"", b.ImageHeight)
 					}
-					if b.Align == "left" || b.Align == "right" {
-						out.WriteString(` align="` + b.Align + `"`)
+					if theme == nil && (b.Align == "left" || b.Align == "right") {
+						img.WriteString(` align="` + b.Align + `"`)
 					}
-					out.WriteString(">")
+					img.WriteString(">")
+					if theme != nil {
+						figStyle := ""
+						if b.Align == "center" || b.Align == "right" {
+							figStyle = ` style="text-align:` + b.Align + `"`
+						}
+						figCap := ""
+						if showCaption {
+							capHTML := html.EscapeString(caption)
+							if wrapLatin {
+								capHTML = htmlEscapeWithLatin(caption)
+							}
+							figCap = `<figcaption>` + capHTML + `</figcaption>`
+						}
+						out.WriteString(`<figure class="arcmd-figure"` + figStyle + `>` + img.String() + figCap + `</figure>`)
+					} else if b.Align == "center" {
+						out.WriteString(`<p style="text-align:center">` + img.String() + `</p>`)
+					} else {
+						out.WriteString(img.String())
+					}
 				}
 				continue
 			case "table":
@@ -397,8 +423,8 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 						}
 						cols, rows := document.Span(cell)
 						styleAttr := ""
+						var styles []string
 						if theme != nil {
-							var styles []string
 							cellAlign := cell.Align
 							if cellAlign == "" {
 								if i == 0 && theme.Light.Page.TableHeaderAlign != "" {
@@ -413,9 +439,14 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 							if i == 0 && theme.Light.Page.TableHeaderWeight > 0 {
 								styles = append(styles, fmt.Sprintf("font-weight:%d", theme.Light.Page.TableHeaderWeight))
 							}
-							if len(styles) > 0 {
-								styleAttr = ` style="` + strings.Join(styles, ";") + `"`
-							}
+						} else if cell.Align == "left" || cell.Align == "center" || cell.Align == "right" {
+							styles = append(styles, "text-align:"+cell.Align)
+						}
+						if va := normCellVAlign(cell.VAlign); va != "" {
+							styles = append(styles, "vertical-align:"+va)
+						}
+						if len(styles) > 0 {
+							styleAttr = ` style="` + strings.Join(styles, ";") + `"`
 						}
 						fmt.Fprintf(&out, "<%s colspan=\"%d\" rowspan=\"%d\"%s>%s</%s>", tag, cols, rows, styleAttr, runs(cell.Runs), tag)
 					}
@@ -474,6 +505,9 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 			out.WriteString("<" + tag + attrs + ">" + body + "</" + tag + ">")
 		}
 		return out.String()
+	}
+	if theme != nil {
+		return blocks(doc.Blocks)
 	}
 	return "<html><body><!--StartFragment-->" + blocks(doc.Blocks) + "<!--EndFragment--></body></html>"
 }

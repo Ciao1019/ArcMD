@@ -50,18 +50,17 @@ func (v *qaTurnView) parse(answer string, streaming bool) {
 			old[b.start] = b
 		}
 	}
-	parsedSource := normalizeQAMarkdownMath(answer, streaming)
 	if v.doc == nil {
 		v.doc = parser.New(qaMarkdownExtensions)
 	}
 	v.doc.SetStreaming(streaming)
-	v.doc.Set(parsedSource)
+	v.doc.Set(answer)
 	v.source, v.streaming = answer, streaming
 	v.tailUnits = 0
 	for i := range v.doc.Children(0) {
 		b := v.doc.Block(i)
 		v.tailUnits = 0
-		for _, r := range parsedSource[b.Start:b.End] {
+		for _, r := range answer[b.Start:b.End] {
 			v.tailUnits++
 			if r > 0xffff {
 				v.tailUnits++
@@ -69,7 +68,7 @@ func (v *qaTurnView) parse(answer string, streaming bool) {
 		}
 	}
 	tableSeq := 0
-	blocks := qaBuildBlocks(v.doc, parsedSource, 0, 0, 0, "", old, &tableSeq, streaming)
+	blocks := qaBuildBlocks(v.doc, answer, 0, 0, 0, "", old, &tableSeq, streaming, 0)
 	nextPart := 1
 	qaAssignCitationParts(blocks, &nextPart)
 	v.numbers, v.refs, v.byNum, v.enrichedFor = map[string]int{}, nil, nil, ""
@@ -129,6 +128,7 @@ func qaAssignCitationParts(blocks []qaBlock, nextPart *int) {
 			// qaAnswerRow's DynamicOn notices upstream citation shifts.
 			if b.partCount == 0 && *nextPart > base {
 				b.partBase = base
+				b.partCount = *nextPart - base
 			}
 		}
 	}
@@ -149,13 +149,17 @@ func qaChildOldMap(old map[int]qaBlock, start int, kind qaBlockKind) map[int]qaB
 	return m
 }
 
-func qaParseSubBlocks(src string, streaming bool, old map[int]qaBlock) []qaBlock {
-	parsedSource := normalizeQAMarkdownMath(src, streaming)
+// Details bodies have their own Markdown tree. Bound reparsing of deeply
+// nested HTML and show the remaining source verbatim when the limit is hit.
+func qaParseSubBlocks(src string, streaming bool, old map[int]qaBlock, nesting int) []qaBlock {
+	if nesting >= 24 {
+		return []qaBlock{{kind: qaCodeBlock, language: "html", text: src, raw: src, end: len(src), fade: &qaFade{}}}
+	}
 	doc := parser.New(qaMarkdownExtensions)
 	doc.SetStreaming(streaming)
-	doc.Set(parsedSource)
+	doc.Set(src)
 	tableSeq := 0
-	return qaBuildBlocks(doc, parsedSource, 0, 0, 0, "", old, &tableSeq, streaming)
+	return qaBuildBlocks(doc, src, 0, 0, 0, "", old, &tableSeq, streaming, nesting+1)
 }
 
 func qaParseInlineRuns(text string) []qaRun {
@@ -163,9 +167,8 @@ func qaParseInlineRuns(text string) []qaRun {
 	if trimmed == "" {
 		return nil
 	}
-	parsedSource := normalizeQAMarkdownMath(trimmed, false)
 	doc := parser.New(qaMarkdownExtensions)
-	doc.Set(parsedSource)
+	doc.Set(trimmed)
 	var out []qaRun
 	for i := range doc.Children(0) {
 		node := doc.Block(i)
@@ -185,7 +188,7 @@ func qaParseInlineRuns(text string) []qaRun {
 				out = append(out, qaRun{math: texSrc, text: texSrc})
 			}
 		default:
-			raw := strings.TrimSpace(parsedSource[node.Start:node.End])
+			raw := strings.TrimSpace(trimmed[node.Start:node.End])
 			if raw != "" {
 				if len(out) > 0 {
 					out = append(out, qaRun{text: "\n"})
@@ -200,7 +203,7 @@ func qaParseInlineRuns(text string) []qaRun {
 	return out
 }
 
-func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDepth int, marker string, old map[int]qaBlock, tableSeq *int, streaming bool) []qaBlock {
+func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDepth int, marker string, old map[int]qaBlock, tableSeq *int, streaming bool, nesting int) []qaBlock {
 	var childrenIdx []int
 	for index := range doc.Children(parent) {
 		childrenIdx = append(childrenIdx, index)
@@ -227,14 +230,14 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 				b.kind = qaAlert
 				b.alert = node.Alert
 				childOld := qaChildOldMap(old, b.start, qaAlert)
-				b.children = qaBuildBlocks(doc, source, index, 0, 0, "", childOld, tableSeq, streaming)
+				b.children = qaBuildBlocks(doc, source, index, 0, 0, "", childOld, tableSeq, streaming, nesting)
 				b.text = strings.TrimSpace(raw)
 				b.fade = reuseQAFade(old, b.start)
 				blocks = append(blocks, b)
 				marker = ""
 				continue
 			}
-			sub := qaBuildBlocks(doc, source, index, depth, quoteDepth+1, marker, old, tableSeq, streaming)
+			sub := qaBuildBlocks(doc, source, index, depth, quoteDepth+1, marker, old, tableSeq, streaming, nesting)
 			blocks = append(blocks, sub...)
 			if len(sub) > 0 {
 				marker = ""
@@ -257,7 +260,7 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 				case parser.Checked:
 					mark = "☑"
 				}
-				sub := qaBuildBlocks(doc, source, item, depth+1, quoteDepth, mark, old, tableSeq, streaming)
+				sub := qaBuildBlocks(doc, source, item, depth+1, quoteDepth, mark, old, tableSeq, streaming, nesting)
 				blocks = append(blocks, sub...)
 			}
 			marker = ""
@@ -390,7 +393,7 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 								childOld = qaChildOldMap(old, b.start, qaDetails)
 							}
 						}
-						b.children = qaParseSubBlocks(joined, b.open, childOld)
+						b.children = qaParseSubBlocks(joined, b.open, childOld, nesting)
 					}
 					if marker == "" && depth > 0 {
 						b.listCont = true
@@ -398,7 +401,7 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 					b.fade = reuseQAFade(old, b.start)
 					blocks = append(blocks, b)
 					if trailing := strings.TrimSpace(trailingAfterClose); trailing != "" {
-						extra := qaParseSubBlocks(trailing, streaming, nil)
+						extra := qaParseSubBlocks(trailing, streaming, nil, nesting)
 						for ei := range extra {
 							extra[ei].indent += depth
 							extra[ei].quoteDepth += quoteDepth
@@ -421,7 +424,7 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 			b.kind = qaFootnoteDef
 			b.label = node.Label()
 			childOld := qaChildOldMap(old, b.start, qaFootnoteDef)
-			b.children = qaBuildBlocks(doc, source, index, 0, 0, "", childOld, tableSeq, streaming)
+			b.children = qaBuildBlocks(doc, source, index, 0, 0, "", childOld, tableSeq, streaming, nesting)
 			b.text = strings.TrimSpace(raw)
 			b.fade = reuseQAFade(old, b.start)
 			blocks = append(blocks, b)
@@ -468,7 +471,10 @@ func qaBuildBlocks(doc *parser.Document, source string, parent, depth, quoteDept
 				tr.raw = tr.text
 				rows = append(rows, tr)
 			}
-			if maxCols >= qaWideTableMinCols && len(rows) > 0 {
+			// Four-column source comparisons use compact, responsive citation
+			// buttons. Keep them all reachable without panning at large text sizes.
+			compactCitations := maxCols == 4 && slices.ContainsFunc(rows, func(row qaBlock) bool { return row.partCount > 0 })
+			if maxCols >= qaWideTableMinCols || (maxCols == 4 && !compactCitations) {
 				rowOld := qaChildOldMap(old, node.Start, qaWideTable)
 				for ri := range rows {
 					rows[ri].fade = reuseQAFade(rowOld, rows[ri].start)
@@ -512,162 +518,6 @@ func reuseQAFade(old map[int]qaBlock, start int) *qaFade {
 		}
 	}
 	return &qaFade{}
-}
-
-// normalizeQAMarkdownMath rewrites multiline display math written with content
-// on the opening/closing $$ lines (e.g. "$$ P{T=k}\n=\n\\frac{a}{b} $$") into
-// fenced $$ lines so CommonMark Setext heading rules never swallow standalone
-// "=" or "-" lines inside equations. Fenced code blocks are untouched.
-func normalizeQAMarkdownMath(src string, streaming bool) string {
-	if !strings.Contains(src, "$$") {
-		return src
-	}
-	lines := strings.Split(src, "\n")
-	out := make([]string, 0, len(lines)+4)
-	inFence := false
-	var fenceCh byte
-	fenceLen := 0
-	inMath := false
-	mathQuoteDepth := 0
-	modified := false
-
-	for i := 0; i < len(lines); i++ {
-		line := lines[i]
-		prefix, body, qDepth := splitQAQuoteIndentPrefix(line)
-		trimmed := strings.TrimSpace(body)
-
-		if inMath && qDepth < mathQuoteDepth {
-			inMath = false
-		}
-
-		if !inMath {
-			if !inFence {
-				if ch, n, ok := qaCodeFenceOpen(trimmed); ok {
-					inFence, fenceCh, fenceLen = true, ch, n
-					out = append(out, line)
-					continue
-				}
-			} else {
-				if qaCodeFenceClose(trimmed, fenceCh, fenceLen) {
-					inFence = false
-				}
-				out = append(out, line)
-				continue
-			}
-
-			if trimmed == "$$" {
-				inMath = true
-				mathQuoteDepth = qDepth
-				out = append(out, line)
-				continue
-			}
-
-			if strings.HasPrefix(trimmed, "$$") {
-				rest := strings.TrimSpace(trimmed[2:])
-				if rest != "" && !strings.Contains(rest, "$$") {
-					if streaming || qaHasClosingMathFence(lines, i+1, qDepth) {
-						out = append(out, prefix+"$$")
-						out = append(out, prefix+rest)
-						inMath = true
-						mathQuoteDepth = qDepth
-						modified = true
-						continue
-					}
-				}
-			}
-			out = append(out, line)
-			continue
-		}
-
-		// Inside a display math block.
-		if trimmed == "$$" {
-			inMath = false
-			out = append(out, line)
-			continue
-		}
-		if strings.HasSuffix(trimmed, "$$") {
-			before := strings.TrimSpace(trimmed[:len(trimmed)-2])
-			if before != "" {
-				out = append(out, prefix+before)
-				out = append(out, prefix+"$$")
-				modified = true
-			} else {
-				out = append(out, line)
-			}
-			inMath = false
-			continue
-		}
-		out = append(out, line)
-	}
-	if !modified {
-		return src
-	}
-	return strings.Join(out, "\n")
-}
-
-func splitQAQuoteIndentPrefix(line string) (prefix, rest string, quoteDepth int) {
-	i := 0
-	for i < len(line) {
-		switch line[i] {
-		case ' ', '\t':
-			i++
-		case '>':
-			quoteDepth++
-			i++
-			if i < len(line) && line[i] == ' ' {
-				i++
-			}
-		default:
-			return line[:i], line[i:], quoteDepth
-		}
-	}
-	return line, "", quoteDepth
-}
-
-func qaCodeFenceOpen(trimmed string) (byte, int, bool) {
-	if len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
-		return 0, 0, false
-	}
-	ch := trimmed[0]
-	n := 0
-	for n < len(trimmed) && trimmed[n] == ch {
-		n++
-	}
-	if n < 3 {
-		return 0, 0, false
-	}
-	if ch == '`' && strings.Contains(trimmed[n:], "`") {
-		return 0, 0, false
-	}
-	return ch, n, true
-}
-
-func qaCodeFenceClose(trimmed string, ch byte, minLen int) bool {
-	if len(trimmed) < minLen || trimmed[0] != ch {
-		return false
-	}
-	n := 0
-	for n < len(trimmed) && trimmed[n] == ch {
-		n++
-	}
-	return n >= minLen && strings.TrimSpace(trimmed[n:]) == ""
-}
-
-func qaHasClosingMathFence(lines []string, start, minQuoteDepth int) bool {
-	for i := start; i < len(lines); i++ {
-		_, body, qDepth := splitQAQuoteIndentPrefix(lines[i])
-		if qDepth < minQuoteDepth {
-			return false
-		}
-		trimmed := strings.TrimSpace(body)
-		if _, _, isFence := qaCodeFenceOpen(trimmed); isFence {
-			return false
-		}
-		if trimmed == "$$" || strings.HasSuffix(trimmed, "$$") {
-			return true
-		}
-	}
-	return false
 }
 
 func isQAHTMLCommentBlock(s string) bool {

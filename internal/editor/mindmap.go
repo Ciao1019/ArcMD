@@ -186,6 +186,10 @@ func shouldSkipMapBlock(b *document.Block) bool {
 	if b.Kind == "rule" || (b.Kind == "raw" && isHTMLCommentBlock(b.Text())) {
 		return true
 	}
+	// An empty task still has a checkbox and a checked state.
+	if (b.Kind == "bullet" || b.Kind == "numbered") && len(b.Runs) == 0 {
+		return true
+	}
 	return b.Kind == "paragraph" && strings.TrimSpace(b.Text()) == ""
 }
 
@@ -905,7 +909,7 @@ func (b *mapBody) paint(p *ui.Painter, r ui.Rect, z float32, showBadge bool, t *
 
 func (m *MindMap) sync(e *Editor, o Options) {
 	doc := e.Doc
-	key := layoutPageKey{has: true, page: o.Page, fontFamily: o.FontFamily, lineHeight: o.LineHeight, column: m.wrapWidth}
+	key := layoutPageKey{has: true, page: o.Page, fontFamily: o.FontFamily, latinFontFamily: o.LatinFontFamily, lineHeight: o.LineHeight, column: m.wrapWidth}
 	reuse := m.theme == *o.Theme && sameLayoutPageKey(key, m.style) && m.syncHeadingsOnly == m.headingsOnly
 	if m.doc == doc && m.revision == e.Revision() && reuse && m.importSource == doc.ImportSource && m.docTitle == o.DocTitle {
 		return
@@ -987,10 +991,17 @@ func (m *MindMap) sync(e *Editor, o Options) {
 
 	lastVisible := m.title.ID
 	var headings, lists, counters []int
-	for _, b := range doc.Blocks[start:] {
+	for i := start; i < len(doc.Blocks); i++ {
+		b := doc.Blocks[i]
 		var listNum int
 		counters, listNum = document.AdvanceListCounters(b, counters)
-		if shouldSkipMapBlock(b) || (m.headingsOnly && b.Kind != "heading") {
+		// A formula or quote can occupy the entire body of a list item.
+		// Its marker still owns the indented content in the map.
+		skip := shouldSkipMapBlock(b)
+		if skip && isList(b.Kind) && i+1 < len(doc.Blocks) && doc.Blocks[i+1].Indent > b.Indent {
+			skip = false
+		}
+		if skip || (m.headingsOnly && b.Kind != "heading") {
 			m.itemIndex[b.ID] = -2
 			m.ownerMap[b.ID] = lastVisible
 			if b.Kind == "paragraph" && b.Indent == 0 {

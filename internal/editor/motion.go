@@ -13,6 +13,7 @@ import (
 const (
 	caretGlideTau = 0.036 // Seconds; reaches 95% in ~108ms.
 	blockSlideTau = 0.048 // Seconds; reaches 95% in ~144ms.
+	imageMorphTau = 0.044 // Seconds; reaches 95% in ~132ms.
 	motionEpsilon = 0.25
 )
 
@@ -42,12 +43,19 @@ type codeCardMotion struct {
 	compact bool
 }
 
+type imageRectSlide struct {
+	cur     ui.Rect
+	ownerID string
+}
+
 type motionState struct {
 	caret      caretGlide
 	blocks     map[string]blockSlide
 	indents    map[string]blockSlide
 	tableRows  map[string]blockSlide
 	tableCols  map[string]blockSlide
+	images     map[string]imageRectSlide
+	imageSeeds map[string]ui.Rect
 	dragShifts map[string]float32
 	foldAngles map[string]float32
 	foldFade   map[string]float32
@@ -142,6 +150,8 @@ func (m *motionState) reset(doc *document.Document, width, padding, bodyWidth, z
 	clear(m.indents)
 	clear(m.tableRows)
 	clear(m.tableCols)
+	clear(m.images)
+	clear(m.imageSeeds)
 	clear(m.dragShifts)
 	clear(m.foldAngles)
 	clear(m.foldFade)
@@ -169,6 +179,8 @@ func (e *Editor) updateMotion(now time.Time, o Options) {
 		m.indents = make(map[string]blockSlide, 32)
 		m.tableRows = make(map[string]blockSlide, 16)
 		m.tableCols = make(map[string]blockSlide, 16)
+		m.images = make(map[string]imageRectSlide, 16)
+		m.imageSeeds = make(map[string]ui.Rect, 8)
 		m.dragShifts = make(map[string]float32, 16)
 		m.foldAngles = make(map[string]float32, 16)
 		m.foldFade = make(map[string]float32, 16)
@@ -180,7 +192,7 @@ func (e *Editor) updateMotion(now time.Time, o Options) {
 	winTop, winBottom := e.motionWindow()
 	hs, he := e.visibleHandleRange(winTop, winBottom)
 	fs, fe := e.visibleFoldRange(winTop, winBottom)
-	resizing := o.Resizing || e.resizePending
+	resizing := o.Resizing || e.resizePending || (e.resizing != nil && e.resizing.isImageRow)
 	bodyW := e.bodyWidth()
 	z := e.zoomFactor()
 	if e.printing || e.reduceMotion || !m.ready || m.doc != e.Doc || m.width != e.width || m.padding != e.padding || m.bodyWidth != bodyW || m.zoom != z || resizing || m.resizing {
@@ -214,6 +226,7 @@ func (e *Editor) updateMotion(now time.Time, o Options) {
 		e.recordCodeCards(true, 0, 1, 1)
 		e.recordTableRowAnchors(true, false, 1)
 		e.recordTableColAnchors(true, false, 1)
+		e.recordImageRects(true, 1)
 		m.revision = e.Revision()
 		return
 	}
@@ -414,15 +427,18 @@ func (e *Editor) updateMotion(now time.Time, o Options) {
 	calloutAlpha := float32(0)
 	codeOpenAlpha := float32(0)
 	codeHoverAlpha := float32(0)
+	imageAlpha := float32(0)
 	if dt > 0 {
 		calloutAlpha = 1 - float32(math.Exp(-dt/0.042))
 		codeOpenAlpha = 1 - float32(math.Exp(-dt/0.035))
 		codeHoverAlpha = 1 - float32(math.Exp(-dt/0.032))
+		imageAlpha = 1 - float32(math.Exp(-dt/imageMorphTau))
 	}
 	e.recordCalloutColors(false, calloutAlpha)
 	e.recordCodeCards(false, decay, codeOpenAlpha, codeHoverAlpha)
 	e.recordTableRowAnchors(false, revChanged, decay)
 	e.recordTableColAnchors(false, revChanged, decay)
+	e.recordImageRects(false, imageAlpha)
 	e.updateDragShifts(dt)
 	m.revision = e.Revision()
 }
@@ -436,7 +452,7 @@ func (e *Editor) stepMotion(now time.Time) {
 	}
 	e.syncCodeCardHoverTargets()
 	plan := e.currentDragPlan()
-	if !m.moving && !plan.active {
+	if !m.moving && !plan.active && !e.imgDrag.active {
 		m.at = now
 		return
 	}
@@ -535,6 +551,7 @@ func (e *Editor) stepMotion(now time.Time) {
 	}
 	e.recordCalloutColors(false, 1-float32(math.Exp(-dt/0.042)))
 	e.recordCodeCards(false, decay, 1-float32(math.Exp(-dt/0.035)), 1-float32(math.Exp(-dt/0.032)))
+	e.stepImageRects(1 - float32(math.Exp(-dt/imageMorphTau)))
 	e.updateDragShifts(dt)
 }
 
@@ -699,7 +716,9 @@ func (e *Editor) recordTableRowAnchors(snap, revChanged bool, decay float32) {
 		}
 		for ri, tr := range b.Children {
 			m.seen[tr.ID] = true
-			y := d.rows[ri]
+			// Store row Y relative to the table top so whole-table block
+			// translation only animates once via m.blocks[tableID].
+			y := d.rows[ri] - d.rect.Y
 			if snap {
 				m.tableRows[tr.ID] = blockSlide{laidY: y}
 				continue
@@ -752,7 +771,9 @@ func (e *Editor) recordTableColAnchors(snap, revChanged bool, decay float32) {
 		}
 		for ci, cell := range b.Children[0].Children {
 			m.seen[cell.ID] = true
-			x := d.cols[ci]
+			// Store column X relative to the table left edge so horizontal
+			// table shifts do not double-animate cell content.
+			x := d.cols[ci] - d.rect.X
 			if snap {
 				m.tableCols[cell.ID] = blockSlide{laidX: x}
 				continue
@@ -793,12 +814,14 @@ func (e *Editor) blockBottom(j int) float32 {
 type dragPlan struct {
 	active       bool
 	first, last  int
+	target       int // Visible handle under the pointer.
+	insertAt     int // Original document index before which to insert, or -1 to stay put.
 	slotY, slotH float32
 	floatDY      float32
 }
 
 func (e *Editor) currentDragPlan() dragPlan {
-	if e.dragID == "" || !e.dragActive || len(e.handles) == 0 {
+	if e.dragID == "" || !e.dragActive || len(e.handles) == 0 || e.handleImageDrop.mode == imageDropSide || e.handleImageDrop.mode == imageDropInRow {
 		return dragPlan{}
 	}
 	old := e.handleIndex(e.dragID)
@@ -806,8 +829,7 @@ func (e *Editor) currentDragPlan() dragPlan {
 		return dragPlan{}
 	}
 	first, last := old, old
-	multi := len(e.blocks.ids) > 1 && e.blockSelected(e.dragID)
-	if multi {
+	if len(e.blocks.ids) > 1 && e.blockSelected(e.dragID) {
 		first, last = e.selectionEnds()
 		if first < 0 || last < 0 {
 			return dragPlan{}
@@ -815,29 +837,33 @@ func (e *Editor) currentDragPlan() dragPlan {
 	}
 	slotH := max(26, e.blockBottom(last)-e.indexedHandle(first).top)
 	slotY := e.indexedHandle(first).top
-	target := max(0, min(e.dropIndex, len(e.handles)-1))
-	if multi {
-		switch {
-		case target < first:
-			slotY = e.indexedHandle(target).top
-		case target > last:
-			slotY = e.blockBottom(target) - slotH
-		}
-	} else {
-		switch {
-		case target < old:
-			slotY = e.indexedHandle(target).top
-		case target > old:
-			slotY = e.blockBottom(target) - slotH
+	// A handle spans all its folded children. Derive both the slot and the
+	// document insertion point from the same pair of visible neighbors.
+	target := e.handleIndex(e.dropID)
+	if target < 0 {
+		target = old
+	}
+	insertAt := -1
+	switch {
+	case target < first:
+		slotY = e.indexedHandle(target).top
+		insertAt = e.handles[target].index
+	case target > last:
+		slotY = e.blockBottom(target) - slotH
+		insertAt = len(e.Doc.Blocks)
+		if target+1 < len(e.handles) {
+			insertAt = e.handles[target+1].index
 		}
 	}
 	return dragPlan{
-		active:  true,
-		first:   first,
-		last:    last,
-		slotY:   slotY,
-		slotH:   slotH,
-		floatDY: e.dragY - e.dragStartY,
+		active:   true,
+		first:    first,
+		last:     last,
+		target:   target,
+		insertAt: insertAt,
+		slotY:    slotY,
+		slotH:    slotH,
+		floatDY:  e.dragY - e.dragStartY,
 	}
 }
 
@@ -866,7 +892,7 @@ func (e *Editor) updateDragShifts(dt float64) {
 	if dt > 0 {
 		alpha = 1 - float32(math.Exp(-dt/0.038))
 	}
-	target := max(0, min(e.dropIndex, len(e.handles)-1))
+	target := plan.target
 	for idx, h := range e.handles {
 		var want float32
 		switch {
@@ -979,14 +1005,10 @@ func (e *Editor) tableColVisualDX(tableID string, colIdx int) float32 {
 	return dx
 }
 
-// commitBlockDragMotion seeds block slide offsets right before MoveBlock/MoveBlocks
+// commitBlockDragMotion seeds block slide offsets right before MoveBlocks
 // so dropped blocks settle smoothly from their dragged coordinates without jumping.
-func (e *Editor) commitBlockDragMotion() {
+func (e *Editor) commitBlockDragMotion(plan dragPlan) {
 	if e.reduceMotion || e.printing {
-		return
-	}
-	plan := e.currentDragPlan()
-	if !plan.active {
 		return
 	}
 	m := &e.motion
@@ -1043,4 +1065,172 @@ func (e *Editor) stepCaretGlide(now time.Time, target ui.Rect) (ui.Rect, bool) {
 	}
 	g.gliding = true
 	return g.current, true
+}
+
+func (e *Editor) imageOwnerTop(ownerID string) float32 {
+	if hi := e.handleIndex(ownerID); hi >= 0 {
+		return e.indexedHandle(hi).top
+	}
+	return 0
+}
+
+// imageVisualRect returns the painted document-space bounds for an image row,
+// incorporating smooth geometry morphs and owner block slide offsets.
+func (e *Editor) imageVisualRect(r row) ui.Rect {
+	if r.picture == nil {
+		return ui.Rect{}
+	}
+	if !e.printing && !e.reduceMotion && r.leaf.Block != nil {
+		if slide, ok := e.motion.images[r.leaf.Block.ID]; ok {
+			ownerTop := e.imageOwnerTop(r.leaf.Owner)
+			ownerDY := e.ownerVisualDY(r.leaf.Owner)
+			return ui.Rect{
+				X: slide.cur.X,
+				Y: ownerTop + slide.cur.Y + ownerDY,
+				W: slide.cur.W,
+				H: slide.cur.H,
+			}
+		}
+	}
+	dx, dy := e.visualOffset(r)
+	b := r.picture.bounds
+	return ui.Rect{X: b.X + dx, Y: b.Y + dy, W: b.W, H: b.H}
+}
+
+// seedImageMotion snapshots current visual image rects (plus optional overrides
+// such as a floating dragged card) right before a layout-changing edit so
+// pictures glide smoothly into their new positions and dimensions.
+func (e *Editor) seedImageMotion(extra map[string]ui.Rect) {
+	if e.printing || e.reduceMotion {
+		return
+	}
+	m := &e.motion
+	if m.imageSeeds == nil {
+		m.imageSeeds = make(map[string]ui.Rect, 8)
+	}
+	for i := range e.visibleRows(400) {
+		r := *e.indexedRow(i)
+		if r.picture != nil && r.leaf.Block != nil {
+			m.imageSeeds[r.leaf.Block.ID] = e.imageVisualRect(r)
+		}
+	}
+	for id, rect := range extra {
+		m.imageSeeds[id] = rect
+	}
+}
+
+func stepImageRect(cur, target ui.Rect, alpha float32) (ui.Rect, bool) {
+	if alpha > 0 {
+		cur.X += (target.X - cur.X) * alpha
+		cur.Y += (target.Y - cur.Y) * alpha
+		cur.W += (target.W - cur.W) * alpha
+		cur.H += (target.H - cur.H) * alpha
+	}
+	if math.Abs(float64(target.X-cur.X)) < motionEpsilon &&
+		math.Abs(float64(target.Y-cur.Y)) < motionEpsilon &&
+		math.Abs(float64(target.W-cur.W)) < motionEpsilon &&
+		math.Abs(float64(target.H-cur.H)) < motionEpsilon {
+		return target, false
+	}
+	return cur, true
+}
+
+func (e *Editor) recordImageRects(snap bool, alpha float32) {
+	m := &e.motion
+	if m.images == nil {
+		return
+	}
+	clear(m.seen)
+	var previewRects map[string]ui.Rect
+	if !snap {
+		previewRects = e.imageDragPreviewRects()
+	}
+	e.visibleRowRange(func(i int) {
+		r := e.indexedRow(i)
+		if r.picture == nil || r.leaf.Block == nil {
+			return
+		}
+		id := r.leaf.Block.ID
+		m.seen[id] = true
+		targetDoc := r.picture.bounds
+		if pr, ok := previewRects[id]; ok {
+			targetDoc = pr
+		}
+		ownerTop := e.imageOwnerTop(r.leaf.Owner)
+		targetRel := ui.Rect{
+			X: targetDoc.X,
+			Y: targetDoc.Y - ownerTop,
+			W: targetDoc.W,
+			H: targetDoc.H,
+		}
+		directResize := e.imageResize.id == id || (e.resizing != nil && e.resizing.id == r.leaf.Owner && e.resizing.isImageRow)
+		if snap || directResize {
+			delete(m.imageSeeds, id)
+			m.images[id] = imageRectSlide{cur: targetRel, ownerID: r.leaf.Owner}
+			return
+		}
+		var cur ui.Rect
+		if seed, ok := m.imageSeeds[id]; ok {
+			cur = ui.Rect{
+				X: seed.X,
+				Y: seed.Y - (ownerTop + e.ownerVisualDY(r.leaf.Owner)),
+				W: seed.W,
+				H: seed.H,
+			}
+			delete(m.imageSeeds, id)
+		} else if prev, ok := m.images[id]; ok {
+			cur = prev.cur
+		} else {
+			m.images[id] = imageRectSlide{cur: targetRel, ownerID: r.leaf.Owner}
+			return
+		}
+		next, moving := stepImageRect(cur, targetRel, alpha)
+		if moving {
+			m.moving = true
+		}
+		m.images[id] = imageRectSlide{cur: next, ownerID: r.leaf.Owner}
+	})
+	for id := range m.images {
+		if !m.seen[id] {
+			delete(m.images, id)
+		}
+	}
+	if snap {
+		clear(m.imageSeeds)
+	}
+}
+
+func (e *Editor) stepImageRects(alpha float32) {
+	m := &e.motion
+	if len(m.images) == 0 {
+		return
+	}
+	previewRects := e.imageDragPreviewRects()
+	for id, slide := range m.images {
+		idx, ok := e.rowIDs[id]
+		if !ok {
+			continue
+		}
+		r := e.indexedRow(idx)
+		if r.picture == nil {
+			continue
+		}
+		targetDoc := r.picture.bounds
+		if pr, ok := previewRects[id]; ok {
+			targetDoc = pr
+		}
+		ownerTop := e.imageOwnerTop(slide.ownerID)
+		targetRel := ui.Rect{
+			X: targetDoc.X,
+			Y: targetDoc.Y - ownerTop,
+			W: targetDoc.W,
+			H: targetDoc.H,
+		}
+		next, moving := stepImageRect(slide.cur, targetRel, alpha)
+		if moving {
+			m.moving = true
+		}
+		slide.cur = next
+		m.images[id] = slide
+	}
 }

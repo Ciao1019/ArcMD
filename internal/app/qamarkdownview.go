@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 	c := ui.Current()
 	t := c.Theme()
 
+	reading := a.qaReadingStyle()
 	renderBody := func(quoted bool) {
 		index := 0
 		bodyInk := style.Palette.Text
@@ -30,7 +32,18 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 			bodyInk = style.Palette.TextMuted
 		}
 		text := func(key string, runs []qaRun, ink style.Color, fontSize float32) ui.Element {
-			return a.qaMarkdownText(key, spaceID, s, turn, runs, b.fade, &index, ink, fontSize, nil)
+			render := func(limit func() float32) ui.Element {
+				return a.qaMarkdownText(key, spaceID, s, turn, runs, b.fade, &index, ink, fontSize, limit)
+			}
+			if !slices.ContainsFunc(runs, func(r qaRun) bool { return len(r.cites) > 0 }) {
+				return render(nil)
+			}
+			// Fit an inline source to the space left beside a list marker or quote
+			// rail, not the preferred width of the whole sidebar.
+			box := ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0))
+			var el ui.Element
+			box.Children(func() { el = render(func() float32 { return box.Size().Get().Width }) })
+			return el
 		}
 		switch b.kind {
 		case qaRule:
@@ -40,7 +53,7 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 				if isQAMermaidLang(b.language) {
 					a.qaMermaidCard(turn, b)
 				} else {
-					qaMarkdownCode(b)
+					qaMarkdownCode(b, reading)
 				}
 			})
 		case qaMathBlock:
@@ -60,12 +73,12 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 		case qaWideTable:
 			a.qaWideTableView(spaceID, s, turn, b)
 		case qaHeading:
-			text("text", b.runs, style.Palette.Text, b.size).Style(style.FontSize(b.size)).Style(style.FontWeight(style.Weight(700))).Style(style.LineHeight(1.38)).Style(style.Padding(7, 0, 7, 0))
+			text("text", b.runs, style.Palette.Text, b.size).Style(style.FontWeight(style.Weight(700))).Style(style.LineHeight(1.38)).Style(style.Padding(7, 0, 7, 0))
 		case qaQuote:
 			text("text", b.runs, style.Palette.TextMuted, 14).Style(style.Shrink(1)).Style(style.MinWidth(0))
 		case qaListItem:
 			ui.Row().Style(style.Gap(8), style.Align(style.Start), style.Padding(0, 0, 0, float32(max(0, b.indent-1))*20)).Children(func() {
-				ui.Text(b.marker).Style(style.FontSize(14), style.LineHeight(1.72), style.TextColor(style.Palette.TextMuted), style.Width(20), style.TextAlign(style.End), style.NoShrink(true))
+				ui.Text(b.marker).Style(style.FontSize(14*reading.scale), style.LineHeight(1.72), style.TextColor(style.Palette.TextMuted), style.MinWidth(20*reading.scale), style.TextAlign(style.End), style.NoShrink(true))
 				text("text", b.runs, bodyInk, 14).Style(style.Shrink(1)).Style(style.MinWidth(0))
 			})
 		case qaTableRow:
@@ -97,7 +110,7 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 	// (code blocks, math blocks, quotes, tables, details) inside list items.
 	padLeft := float32(0)
 	if b.kind != qaListItem && b.indent > 0 {
-		padLeft = float32(max(0, b.indent-1))*20 + 28
+		padLeft = float32(max(0, b.indent-1))*20 + 8 + 20*reading.scale
 	}
 	quoteBars := b.quoteDepth
 	if b.kind == qaQuote && quoteBars == 0 {
@@ -131,6 +144,7 @@ func (a *App) qaAnswerBlock(spaceID string, s *qaSession, turn *qaTurn, b *qaBlo
 func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, runs []qaRun, fade *qaFade, index *int, ink style.Color, fontSize float32, maxChipWidth func() float32) ui.Element {
 	c := ui.Current()
 	t := c.Theme()
+	scale := a.qaReadingStyle().scale
 	if fade == nil {
 		fade = &qaFade{}
 	}
@@ -179,17 +193,20 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 					ui.RichText(func() { ui.Text(sep) }).Key(fmt.Sprintf("sp-%d", i))
 					runePos++
 				}
-				rightPad := float32(2)
+				citeScale := qaCitationScale(scale)
+				rightPad := float32(2) * citeScale
 				fit := ui.NewMemo(func() qaChipLayout {
 					limit := float32(-1)
 					if maxChipWidth != nil {
 						limit = maxChipWidth()
 					}
-					return qaFitChip(turn, firstTitle, extra, firstNum, leftPad, rightPad, limit)
+					return qaFitChip(turn, firstTitle, extra, firstNum, leftPad, rightPad, limit, citeScale)
 				})
-				shift := max(0, (fontSize-14)*0.3)
+				chipH := qaChipObjHeight * citeScale
+				targetCenter := (qaChipObjHeight/2 - qaChipObjDescent + max(0, (fontSize-14)*0.3)) * scale
+				shift := targetCenter - chipH/2
 
-				chip := ui.Box().Key(i).Style(style.Width(func() float32 { return fit.Get().width }), style.Height(qaChipObjHeight), style.BaselineShift(shift-qaChipObjDescent)).
+				chip := ui.Box().Key(i).Style(style.Width(func() float32 { return fit.Get().width }), style.Height(chipH), style.BaselineShift(shift)).
 					Style(style.Cursor(style.CursorPointer)).Focusable().FocusRing(false).Role(ui.RoleButton).
 					Label(fmt.Sprintf(i18n.T("来源：%s"), strings.Join(titles, ", ")))
 
@@ -227,7 +244,7 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 					alpha := fade.alpha(p.Now(), start)
 					layout := fit.Peek()
 					paintQAChipObject(p, qaDrawnChip{
-						leftPad: leftPad, rightPad: rightPad, compact: layout.compact,
+						leftPad: leftPad, rightPad: rightPad, compact: layout.compact, scale: citeScale,
 						monogram: glyph, isEmoji: isEmoji, label: layout.label, extra: layout.extra,
 						bg: bg.Alpha(alpha), ink: fg.Alpha(alpha),
 						monoBg: cols.monoFill.Alpha(alpha), monoInk: cols.monoInk.Alpha(alpha),
@@ -245,14 +262,14 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 			if run.math != "" {
 				start := *index
 				*index++
-				if qaInlineMathBox(i, run.math, fontSize, ink, fade, start, now) {
+				if qaInlineMathBox(i, run.math, fontSize*scale, ink, fade, start, now) {
 					runePos++
 					continue
 				}
 				// Fallback to literal TeX span if layout failed.
 				ui.Spans([]ui.Span{{
 					Text:  "$" + run.math + "$",
-					Style: style.Of(style.Font("monospace"), style.FontSize(max(11, fontSize-1.5)), style.TextColor(ink), style.Background(style.Palette.Text.Alpha(0.06)), style.Radius(4)),
+					Style: style.Of(style.Font("monospace"), style.FontSize(max(11, fontSize-1.5)*scale), style.TextColor(ink), style.Background(style.Palette.Text.Alpha(0.06)), style.Radius(4)),
 				}}).Key(i)
 				runePos += utf8.RuneCountInString(run.math) + 2
 				continue
@@ -274,7 +291,7 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 					style.BaselineShift(4),
 				).Tooltip(run.footnote)
 				pill.Children(func() {
-					ui.Text("["+run.footnote+"]").Style(style.FontSize(max(9.5, fontSize*0.72)), style.FontWeight(600), style.TextColor(style.Palette.Accent), style.NoWrap(true))
+					ui.Text("["+run.footnote+"]").Style(style.FontSize(max(9.5, fontSize*0.72)*scale), style.FontWeight(600), style.TextColor(style.Palette.Accent), style.NoWrap(true))
 				})
 				runePos++
 				continue
@@ -299,13 +316,13 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 					base.Style = style.Of(base.Style, style.Background(style.Palette.Accent.Alpha(0.18)), style.Radius(3))
 				}
 				if run.kbd {
-					base.Style = style.Of(base.Style, style.Font("monospace"), style.FontSize(max(11, fontSize*0.85)), style.FontWeight(500), style.Background(style.Palette.Text.Alpha(0.09)), style.Radius(4))
+					base.Style = style.Of(base.Style, style.Font("monospace"), style.FontSize(max(11, fontSize*0.85)*scale), style.FontWeight(500), style.Background(style.Palette.Text.Alpha(0.09)), style.Radius(4))
 				}
 				if run.sup || run.sub {
-					base.Style = style.Of(base.Style, style.FontSize(max(10, fontSize*0.76)))
+					base.Style = style.Of(base.Style, style.FontSize(max(10, fontSize*0.76)*scale))
 				}
 				if run.code {
-					base.Style = style.Of(base.Style, style.Font("monospace"), style.FontSize(12.25), style.Background(style.Palette.Text.Alpha(0.07)), style.Radius(4))
+					base.Style = style.Of(base.Style, style.Font("monospace"), style.FontSize(12.25*scale), style.Background(style.Palette.Text.Alpha(0.07)), style.Radius(4))
 				}
 				if run.claimID > 0 {
 					a.watchModel()
@@ -377,24 +394,22 @@ func (a *App) qaMarkdownText(key, spaceID string, s *qaSession, turn *qaTurn, ru
 				}
 				return spans
 			}
-			if run.wikiTarget != "" {
-				target := run.wikiTarget
-				ui.Link("", "").Key(i).Label(run.text).Tooltip(target).OnClick(func() {
-					a.openQAWikiLink(spaceID, target)
-				}).Children(func() { ui.Spans(styledSpans) })
-			} else if run.url != "" && !run.pending && qaWebLink(run.url) {
-				ui.Link("", strings.TrimSpace(run.url)).Key(i).Label(run.text).Tooltip(run.url).Children(func() { ui.Spans(styledSpans) })
-			} else if run.url != "" && !run.pending && !qaBlockedLinkScheme(run.url) && !strings.HasPrefix(strings.TrimSpace(run.url), "#") {
-				target := run.url
-				ui.Link("", "").Key(i).Label(run.text).Tooltip(target).OnClick(func() {
-					a.openQALink(spaceID, target)
-				}).Children(func() { ui.Spans(styledSpans) })
-			} else {
-				ui.Spans(styledSpans).Key(i)
+			// MyGo composes the span itself. Keep the glyphs and the link action together.
+			span := ui.Spans(styledSpans).Key(i)
+			if run.pending {
+				runePos += utf8.RuneCountInString(run.text)
+				continue
+			}
+			if target := run.wikiTarget; target != "" {
+				span.Role(ui.RoleLink).Label(run.text).Tooltip(target).OnClick(func() { a.openQAWikiLink(spaceID, target) })
+			} else if target := strings.TrimSpace(run.url); qaWebLink(target) {
+				span.Role(ui.RoleLink).Label(run.text).Tooltip(target).OnClick(func() { c.OpenURL(target) })
+			} else if !qaBlockedLinkScheme(target) && !strings.HasPrefix(target, "#") {
+				span.Role(ui.RoleLink).Label(run.text).Tooltip(target).OnClick(func() { a.openQALink(spaceID, target) })
 			}
 			runePos += utf8.RuneCountInString(run.text)
 		}
-	}).Key(key).Style(style.FontSize(fontSize), style.LineHeight(1.72), style.LetterSpacing(0.28), style.TextColor(ink)).Selectable()
+	}).Key(key).Style(style.FontSize(fontSize*scale), style.LineHeight(1.72), style.LetterSpacing(0.28*scale), style.TextColor(ink)).Selectable()
 	return para
 }
 
@@ -499,7 +514,24 @@ func qaCodePreviewLine(text string, maxRunes int) (string, bool) {
 	return "", true
 }
 
-func qaMarkdownCode(b *qaBlock) {
+// Wrap only the visual layout; copied text always comes from the original fence.
+func qaCodeText(spans []ui.Span, reading qaReadingStyle) {
+	body := func() {
+		// With prose wrapping, some system text engines paint a hyphen
+		// that was never in the code. Break only at grapheme boundaries.
+		ui.Spans(spans).Key("code").Style(
+			style.MinWidth(0), style.Font("monospace"), style.FontSize(12.5*reading.scale), style.LineHeight(1.62),
+			style.NoWrap(reading.codeNoWrap), style.BreakAll(!reading.codeNoWrap), style.Padding(10, 14, 12, 14),
+		).Selectable()
+	}
+	if reading.codeNoWrap {
+		ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX)).Key("scroll").Children(body)
+	} else {
+		body()
+	}
+}
+
+func qaMarkdownCode(b *qaBlock, reading qaReadingStyle) {
 	c := ui.Current()
 	t := c.Theme()
 	pg := qaCodePage(t)
@@ -605,13 +637,13 @@ func qaMarkdownCode(b *qaBlock) {
 
 			if folded {
 				previewLine, empty := qaCodePreviewLine(b.text, 72)
-				preview := ui.Row().Key("preview").Style(style.Height(30), style.Padding(0, 12), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("展开代码"))
+				preview := ui.Row().Key("preview").Style(style.MinHeight(30), style.Padding(0, 12), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("展开代码"))
 				preview.Style(style.Hover(style.Background(pg.CodeCard.PreviewHover)))
 				preview.Children(func() {
 					if empty {
-						ui.Text(i18n.T("空代码块")).Style(style.FontSize(12), style.TextColor(pg.Placeholder), style.SingleLine(true))
+						ui.Text(i18n.T("空代码块")).Style(style.FontSize(12*reading.scale), style.TextColor(pg.Placeholder), style.SingleLine(true))
 					} else {
-						ui.Text(previewLine).Style(style.Font("monospace"), style.FontSize(12), style.TextColor(pg.CodeCard.HeaderMuted), style.SingleLine(true))
+						ui.Text(previewLine).Style(style.Font("monospace"), style.MinWidth(0), style.Shrink(1), style.FontSize(12*reading.scale), style.TextColor(pg.CodeCard.HeaderMuted), style.SingleLine(true))
 					}
 				})
 				preview.OnClick(func() {
@@ -622,9 +654,7 @@ func qaMarkdownCode(b *qaBlock) {
 			}
 
 			spans := editor.CodeSpansFor(b.language, b.text, pg)
-			ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX)).Key("scroll").Children(func() {
-				ui.Spans(spans).Key("code").Style(style.Font("monospace"), style.FontSize(12.5), style.LineHeight(1.62), style.NoWrap(true), style.Padding(10, 14, 12, 14)).Selectable()
-			})
+			qaCodeText(spans, reading)
 		})
 	})
 }

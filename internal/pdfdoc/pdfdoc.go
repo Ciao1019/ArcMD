@@ -162,6 +162,16 @@ func OpenBytes(data []byte) (*Document, error) {
 	return doc, nil
 }
 
+// OpenBytesPureGo opens a PDF without loading a native backend. It uses
+// the same parser and text extraction as the fallback in OpenBytes.
+func OpenBytesPureGo(data []byte) (*Document, error) {
+	doc := &Document{data: data, pageTexts: map[int]string{}}
+	if err := doc.initParsed(); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
 func (d *Document) init(openPlat func() (platformDoc, error)) error {
 	plat, platErr := openPlat()
 	if errors.Is(platErr, ErrEncrypted) {
@@ -204,7 +214,10 @@ func (d *Document) init(openPlat func() (platformDoc, error)) error {
 		plat.Close()
 	}
 
-	// Fall back to pure-Go structural parser.
+	return d.initParsed()
+}
+
+func (d *Document) initParsed() error {
 	raw, err := d.ensureParsed()
 	if err != nil {
 		return err

@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/update"
+	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -46,7 +47,12 @@ func (a *App) View() {
 			a.pointer.Set(windowPointer{})
 		}
 	})
-	a.now, a.reduceMotion = c.Now(), c.Preferences().ReduceMotion
+	a.now = c.Now()
+	a.reduceMotion = ui.Untrack(func() bool { return c.Preferences().ReduceMotion })
+	ui.Watch(func() bool { return c.Preferences().ReduceMotion }, func(v, _ bool) {
+		a.reduceMotion = v
+		a.modelChanged()
+	})
 	a.windowWidth = c.Size().Peek().Width
 	ui.Watch(func() float32 { return c.Size().Get().Width }, func(w, _ float32) {
 		a.windowWidth = w
@@ -54,12 +60,13 @@ func (a *App) View() {
 		a.modelChanged()
 	})
 	a.syncOpen()
-	initialChrome := a.updateWindowTheme(c, c.Theme())
+	initialChrome := a.updateWindowTheme(c, ui.Untrack(func() *ui.Theme { return c.Theme() }))
 	chrome := ui.NewSignalFunc(initialChrome, func(a, b *ui.Theme) bool { return reflect.DeepEqual(a, b) })
 	lookRev := ui.NewSignal(uint64(0))
 	ui.OnCleanup(func() {
 		a.stopStyleConfigPoll()
 		if a.mainCtx == c {
+			a.heapTrim.stop()
 			a.mainCtx = nil
 		}
 		if a.cancelMaintenance != nil {
@@ -90,6 +97,7 @@ func (a *App) View() {
 		reduced  bool
 	}
 	ui.Watch(func() appearance { return appearance{a.watchModel(), c.Theme(), c.Preferences().ReduceMotion} }, func(v, _ appearance) {
+		prevDocDark := a.docTheme != nil && a.docTheme.Dark
 		a.now, a.reduceMotion = c.Now(), v.reduced
 		prevLook := a.look
 		next := a.updateWindowTheme(c, v.base)
@@ -98,6 +106,8 @@ func (a *App) View() {
 		}
 		if !reflect.DeepEqual(chrome.Peek(), next) {
 			chrome.Set(next)
+			a.modelChanged()
+		} else if prevDocDark != (a.docTheme != nil && a.docTheme.Dark) {
 			a.modelChanged()
 		}
 		a.maintainWindow(c)
@@ -113,25 +123,35 @@ func (a *App) View() {
 }
 
 func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
+	niri := niriCompositor()
 	a.shortcuts()
 	frame := ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch))
 	frame.OnDrop[dragged](func(dragged, ui.Point) {})
 	a.trackDragCard(frame)
 	ui.Effect(func() {
 		lookRev.Get()
-		if c.Vibrancy().Get() {
+		if c.Vibrancy().Get() || niri {
 			c.Root().Style(style.Background(style.Transparent))
 		}
 		frame.Repaint()
 	})
-	frame.Draw(func(p *ui.Painter, r ui.Rect) { a.look.paint(p, r, 0, c.Vibrancy().Get()) })
+	frame.Draw(func(p *ui.Painter, r ui.Rect) {
+		if niri {
+			// Niri needs the GTK backing surface to be clear, but the space
+			// theme still has to paint its normal opaque material fallback.
+			// The compositor then applies the window rule once to the result.
+			a.look.paint(p, r, 0, false)
+			return
+		}
+		a.look.paint(p, r, 0, c.Vibrancy().Get())
+	})
 	frame.OnFileDragOver(func(in bool) {
 		if sp := a.state.ActiveSpace(); sp != nil && !a.modalBlocksSidebarKeys() {
 			a.fileDropTarget(in, fileDropWindow, "", sp.Name)
 		}
 	}).OnFileDrop(func(files []string) {
 		if sp := a.state.ActiveSpace(); sp != nil && !a.modalBlocksSidebarKeys() {
-			a.handleWindowOrEditorFileDrop(sp, "", files)
+			a.handleWindowOrEditorFileDrop(nil, sp, "", files)
 			a.modelChanged()
 		}
 	})
@@ -190,6 +210,42 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 			a.petView()
 		}
 	})
+	type commentPopKey struct {
+		open, composing bool
+		doc             *document
+		size            ui.Size
+		threadID        string
+		blockID         string
+		editThreadID    string
+		editReplyID     string
+		anchor          ui.Rect
+		gen             uint64
+		paperDark       bool
+	}
+	ui.DynamicOn(func() commentPopKey {
+		a.watchModel()
+		d := a.doc
+		if d == nil || !d.supportsComments() || !d.commentsPopoverOpen || d.commentsOpen {
+			return commentPopKey{}
+		}
+		return commentPopKey{
+			open:         true,
+			composing:    d.commentsComposing,
+			doc:          d,
+			size:         c.Size().Get(),
+			threadID:     d.commentsPopoverThreadID,
+			blockID:      d.commentsPopoverBlockID,
+			editThreadID: d.commentsEditingThreadID,
+			editReplyID:  d.commentsEditingReplyID,
+			anchor:       d.commentsPopoverAnchor,
+			gen:          a.commentsOverlayGen(d),
+			paperDark:    a.paperDark,
+		}
+	}, func(k commentPopKey) {
+		if k.open && a.doc == k.doc {
+			a.commentFloatingPopover(a.doc)
+		}
+	})
 	a.dragOverlayView()
 	a.fileDropOverlayView()
 	a.previewView()
@@ -212,6 +268,17 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.pdfExportView()
 	a.imageExportView()
 	a.docxExportView()
+	a.pluginDialogs()
+	a.modalView(func() bool { return a.gitChanges.open }, a.gitChangesView)
+	a.modalView(func() bool { return a.mergeUI.open }, a.mergeView)
+	a.modalView(func() bool { return a.unsaved.open }, a.unsavedPromptView)
+	a.modalView(func() bool { return a.qa.historyDeleteID != "" }, a.qaHistoryDeleteModal)
+	a.modalView(func() bool { return a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek }, a.databasePeekModal)
+	a.modalView(func() bool { return a.tour.open }, a.tourView)
+
+}
+
+func (a *App) pluginDialogs() {
 	a.modalView(func() bool { return a.pluginsUI.settings.open }, a.pluginSettingsView)
 	modelView(a, func() *plugin.Manifest {
 		if a.pluginsUI.install.open {
@@ -220,13 +287,6 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 		return nil
 	}, a.pluginInstallConfirmView)
 	a.modalView(func() bool { return a.pluginsUI.sheet.open }, a.pluginMarkdownView)
-	a.modalView(func() bool { return a.gitChanges.open }, a.gitChangesView)
-	a.modalView(func() bool { return a.mergeUI.open }, a.mergeView)
-	a.modalView(func() bool { return a.unsaved.open }, a.unsavedPromptView)
-	a.modalView(func() bool { return a.qa.historyDeleteID != "" }, a.qaHistoryDeleteModal)
-	a.modalView(func() bool { return a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek }, a.databasePeekModal)
-	a.modalView(func() bool { return a.tour.open }, a.tourView)
-
 }
 
 type windowPointer struct {
@@ -242,11 +302,28 @@ func (a *App) pointerPosition() (float32, float32, bool) {
 	return p.x, p.y, p.inside
 }
 
+func (a *App) withUIFont(t *ui.Theme, fallback string) *ui.Theme {
+	if t == nil {
+		return nil
+	}
+	f := a.prefs.UIFamily()
+	if f == "" {
+		f = fallback
+	}
+	if t.Font == f {
+		return t
+	}
+	cp := *t
+	cp.Font = f
+	return &cp
+}
+
 func (a *App) baseTheme(c *ui.Context) *ui.Theme {
 	if a.docTheme != nil {
 		return a.docTheme
 	}
-	return c.Theme()
+	base := c.Theme()
+	return a.withUIFont(base, base.Font)
 }
 
 func (a *App) updateWindowTheme(c *ui.Context, base *ui.Theme) *ui.Theme {
@@ -254,6 +331,7 @@ func (a *App) updateWindowTheme(c *ui.Context, base *ui.Theme) *ui.Theme {
 	a.tourTheme()
 	sp := a.state.ActiveSpace()
 
+	base = a.withUIFont(base, base.Font)
 	a.docTheme = base
 	th := space.ThemeOf(sp)
 	if f := &a.spaceForm; f.open && (f.id == "" || sp != nil && f.id == sp.ID) {
@@ -326,6 +404,16 @@ func (a *App) maintainWindow(c *ui.Context) {
 	if a.captureSplits() {
 		a.saveState()
 	}
+	a.maintainDocuments(c)
+	a.pluginSyncTick()
+	a.pluginUpdateTick()
+	a.styleConfigTick()
+	a.showNotices(c)
+	a.updateTick()
+	a.updateToastTick()
+}
+
+func (a *App) maintainDocuments(c *ui.Context) {
 	post := a.asyncPost()
 	visibleDocs := make(map[*document]bool, 4)
 	for _, vd := range a.visibleDocuments() {
@@ -342,10 +430,13 @@ func (a *App) maintainWindow(c *ui.Context) {
 			a.followTitle()
 			a.syncExcerpts(a.doc)
 		})
-		if !visibleDocs[d] {
-			d.evictBackgroundImages()
-		} else if a.win != nil {
-			d.releaseShownImagePixels(c.Now())
+		if !visibleDocs[d] && !a.inWindow(d) {
+			d.suspendRendering()
+		} else {
+			d.suspendWhenUnmounted = false
+			if a.win != nil {
+				d.releaseShownImagePixels(c.Now())
+			}
 		}
 		if d.justSaved {
 			d.justSaved = false
@@ -357,9 +448,9 @@ func (a *App) maintainWindow(c *ui.Context) {
 			}
 		}
 	}
-	a.pluginSyncTick()
-	a.pluginUpdateTick()
-	a.styleConfigTick()
+}
+
+func (a *App) showNotices(c *ui.Context) {
 	for _, n := range a.notices {
 		c.Toast(n)
 	}
@@ -372,9 +463,6 @@ func (a *App) maintainWindow(c *ui.Context) {
 		c.AddToast(u)
 	}
 	a.undos = a.undos[:0]
-	a.updateTick()
-	a.updateToastTick()
-
 }
 
 // shortcuts handles the window's keys.
@@ -432,6 +520,7 @@ func (a *App) shortcuts() {
 		a.commandShortcut("space-home", func() { a.openSpaceHome() })
 		a.commandShortcut("library", func() { a.toggleLibrary() })
 		a.commandShortcut("outline", func() { a.toggleOutline() })
+		a.commandShortcut("comments", func() { a.toggleCommentsPanel() })
 		a.commandShortcut("mindmap", func() { a.toggleActiveDocumentMap() })
 		a.commandShortcut("minimap", func() { a.toggleMinimap() })
 		a.commandShortcut("full-width", func() { a.toggleFullWidth() })
@@ -457,6 +546,7 @@ func (a *App) shortcuts() {
 		a.commandShortcut("history", func() { a.openVersions() })
 		a.commandShortcut("ask", func() { a.toggleQA() })
 		a.commandShortcut("export-pdf", func() { a.exportPDF() })
+		a.commandShortcut("reveal", a.revealCurrent)
 		ui.Shortcut(0, ui.KeyBack, func() {
 			if a.recording == "" && !a.tour.open {
 				a.stepSpace(-1)
@@ -557,17 +647,56 @@ func (a *App) peekSidebar() {
 // main is the toolbar over the card holding the open document.
 func (a *App) main(docked float32) { a.mainWithDock(func() float32 { return docked }) }
 
+const (
+	rightPanelNone uint8 = iota
+	rightPanelQA
+	rightPanelComments
+)
+
+func (a *App) rightPanelKind() uint8 {
+	if a.spaceForm.open && a.spaceForm.id == "" {
+		return rightPanelNone
+	}
+	if a.qa.open && a.state.ActiveSpace() != nil {
+		return rightPanelQA
+	}
+	if a.doc != nil && a.doc.commentsOpen && a.doc.supportsComments() {
+		return rightPanelComments
+	}
+	return rightPanelNone
+}
+
 func (a *App) mainWithDock(dock func() float32) {
 	c := ui.Current()
 	main := ui.Row().Key("main").Style(style.Grow(1), style.MinWidth(0), style.Align(style.Stretch))
-	isOpen := func() bool {
+	kind := func() uint8 {
 		a.watchModel()
-		return a.qa.open && a.state.ActiveSpace() != nil && (!a.spaceForm.open || a.spaceForm.id != "")
+		k := a.rightPanelKind()
+		if k != rightPanelNone {
+			a.lastRightPanel = k
+		}
+		return k
 	}
+	isOpen := func() bool { return kind() != rightPanelNone }
 	progress := ui.AnimateTo(func() float32 { return b2f(isOpen()) }, ui.Animation{Duration: slide, Ease: ui.EaseOut})
-	target := func() float32 { a.watchModel(); return a.qaTargetWidth(c.Size().Get().Width, dock()) }
+	activeKind := func() uint8 {
+		if k := kind(); k != rightPanelNone {
+			return k
+		}
+		return a.lastRightPanel
+	}
+	target := func() float32 {
+		a.watchModel()
+		if activeKind() == rightPanelComments {
+			return a.commentsPanelTargetWidth(c.Size().Get().Width, dock())
+		}
+		return a.qaTargetWidth(c.Size().Get().Width, dock())
+	}
 	panel := func() float32 { return target() * progress.Get() }
-	ui.Watch(panel, func(w, _ float32) { a.qa.shown = w })
+	ui.Watch(panel, func(w, _ float32) {
+		a.qa.shown = w
+		a.rightPanelShown = w
+	})
 	ui.Watch(func() bool { a.watchModel(); return a.qa.dragging || !progress.Settled() }, func(resizing, _ bool) { a.qa.resizing = resizing })
 	left := func() float32 {
 		if dock() > .5 {
@@ -597,9 +726,16 @@ func (a *App) mainWithDock(dock func() float32) {
 					}
 					cw := cardWidth()
 					pw := panel()
+					commentsOpen := false
+					commentsCount := 0
+					if a.doc != nil && a.doc.supportsComments() {
+						commentsOpen = a.doc.commentsOpen
+						commentsCount, _ = a.commentCounts(a.doc)
+					}
 					return toolbarState{
 						rel: rel, presentation: a.pagePresentation(a.doc), doc: a.doc, library: a.library.open,
 						folded: a.folded(), news: a.updates.whatsNewOpen, zoom: a.pageZoom(), qa: a.qa.open,
+						commentsOpen: commentsOpen, commentsCount: commentsCount,
 						width: int(cw), panel: int(pw + 0.5), caption: a.captionWidth(), bar: c.TitleBar().Get(),
 						dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5),
 					}
@@ -641,18 +777,39 @@ func (a *App) mainWithDock(dock func() float32) {
 				})
 			})
 		})
-		ui.DynamicOn(func() *qaSession {
+		type rightDockState struct {
+			kind   uint8
+			qaSess *qaSession
+			doc    *document
+		}
+		ui.DynamicOn(func() rightDockState {
 			a.watchModel()
-			if sp := a.state.ActiveSpace(); sp != nil && progress.Get() >= 0.001 {
-				return a.qaSession(sp.ID)
+			if progress.Get() < 0.001 {
+				return rightDockState{}
 			}
-			return nil
-		}, func(session *qaSession) {
-			if session != nil {
-				a.qaPanel(target, panel)
+			k := activeKind()
+			switch k {
+			case rightPanelQA:
+				if sp := a.state.ActiveSpace(); sp != nil {
+					return rightDockState{kind: k, qaSess: a.qaSession(sp.ID)}
+				}
+			case rightPanelComments:
+				if a.doc != nil && a.doc.supportsComments() {
+					return rightDockState{kind: k, doc: a.doc}
+				}
+			}
+			return rightDockState{}
+		}, func(st rightDockState) {
+			switch st.kind {
+			case rightPanelQA:
+				if st.qaSess != nil {
+					a.qaPanel(target, panel)
+				}
+			case rightPanelComments:
+				a.commentsPanel(st.doc, target, panel)
 			}
 		})
-		a.modalView(isOpen, func() { a.qaResizeHandle(panel) })
+		a.modalView(func() bool { return kind() == rightPanelQA }, func() { a.qaResizeHandle(panel) })
 	})
 }
 
@@ -667,6 +824,7 @@ type documentPresentation struct {
 	space                                *space.Space
 	key                                  string
 	mapView                              *editor.MindMap
+	boardReadOnly                        bool
 	source, news, draft, dark, loadError bool
 }
 
@@ -687,6 +845,7 @@ func (a *App) pagePresentation(d *document) documentPresentation {
 			m.archiveRail = d.mdz.sidebarOpen
 		}
 		m.source = d.source
+		m.boardReadOnly = d.boardReadOnly
 		m.mapView = d.mindMap
 		m.loadError = d.loadErr != nil
 	}
@@ -700,6 +859,8 @@ type toolbarState struct {
 	library, folded, news bool
 	zoom                  float32
 	qa                    bool
+	commentsOpen          bool
+	commentsCount         int
 	width, panel          int
 	caption               float32
 	bar                   ui.TitleBar
@@ -743,7 +904,12 @@ func (a *App) documentContent(d *document, cardWidth float32) {
 		d.modeSwitchPending = false
 		if !a.reduceMotion {
 			d.modeAt = c.Now()
-			c.After(90*time.Millisecond, func() { d.modeAt = time.Time{} })
+			started := d.modeAt
+			c.After(90*time.Millisecond, func() {
+				if d.modeAt == started {
+					d.modeAt = time.Time{}
+				}
+			})
 			el.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 90 * time.Millisecond, Ease: ui.EaseOut}, Opacity: true}), style.Enter(style.Opacity(.84)))
 		}
 	}
@@ -803,8 +969,8 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 	// The sidebar reserves the left controls; Windows and Linux can keep
 	// their window buttons on the right, over this toolbar instead.
 	right := bar.Right
-	if a.qa.shown > 0.5 {
-		right = 0 // the question panel's header holds the window buttons' room
+	if a.rightPanelShown > 0.5 {
+		right = 0 // the right dock panel's header holds the window buttons' room
 	}
 	right += caption
 	toolbar := ui.Row().Key("toolbar").Style(style.Height(max(bar.Height, 46)), style.Padding(0, right, 0, 0), style.Gap(2), style.Align(style.Center)).DragWindow()
@@ -812,9 +978,9 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 	if customMenu {
 		a.contextMenu(toolbar, a.customToolbarContextMenu)
 	}
-	if a.qa.shown > 0.5 {
+	if a.rightPanelShown > 0.5 {
 		// A narrow document's controls must not paint or receive clicks over
-		// the question panel while it takes room beside the document.
+		// the right dock panel while it takes room beside the document.
 		toolbar.Style(style.Overflow(style.Clip))
 	}
 	toolbar.Children(func() {
@@ -859,6 +1025,10 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 		}
 		slot.Children(func() {
 			a.address(usable >= 520)
+			if !a.updates.whatsNewOpen && a.doc != nil && a.doc.space.IsTemporaryExternal(a.doc.rel) {
+				ui.Box().Style(style.Width(6), style.NoShrink(true))
+				a.temporaryExternalControls(t, a.doc.space, a.doc.rel)
+			}
 		})
 		ui.Box().Style(style.Width(6))
 		if a.updates.whatsNewOpen {
@@ -866,6 +1036,32 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 		} else {
 			a.documentCornerWidth(a.doc, cardWidth)
 			modelView(a, a.cloudStatus, a.gitToolbarButton)
+			if a.doc != nil && a.doc.supportsComments() {
+				openCount, _ := a.commentCounts(a.doc)
+				cmtWrap := ui.Box().Key("comments-toolbar-btn-wrap").Style(style.Width(30), style.Height(30), style.Align(style.Center), style.Justify(style.Center))
+				cmtWrap.Children(func() {
+					cmtBtn := iconButtonWithTheme(t, "comments", iconMessageSquareText, i18n.T("批注"), a.withKey(i18n.T("显示/隐藏批注栏"), "comments"), false)
+					if a.doc.commentsOpen {
+						cmtBtn.Style(style.Background(glass(t)))
+					}
+					cmtBtn.OnClick(func() {
+						a.toggleCommentsPanel()
+					})
+					if openCount > 0 {
+						label := fmt.Sprintf("%d", openCount)
+						if openCount > 99 {
+							label = "99+"
+						}
+						ui.Box().Key("comments-toolbar-count").Style(
+							style.Position(style.Absolute), style.Top(2), style.Right(1),
+							style.MinWidth(14), style.Height(13), style.Padding(0, 3), style.Radius(7),
+							style.Background(accentFill(a.look)), style.Align(style.Center), style.Justify(style.Center),
+						).PassThrough(true).Children(func() {
+							ui.Text(label).Style(style.FontSize(8.5), style.FontWeight(700), style.TextColor(style.RGB(255, 255, 255)), style.SingleLine(true))
+						})
+					}
+				})
+			}
 		}
 		ask := iconButtonWithTheme(t, "ask", iconAsk, i18n.T("问答"), a.withKey(i18n.T("向当前空间提问"), "ask"), a.state.ActiveSpace() == nil)
 		if a.qa.open {
@@ -934,7 +1130,7 @@ func (a *App) address(reserveDrag bool) {
 			if d.saveErr != nil {
 				return errText(d.saveErr)
 			}
-			if d.dirty() {
+			if d.hasUnsavedChanges() {
 				return i18n.T("已修改")
 			}
 			return ""
@@ -955,11 +1151,40 @@ func (a *App) address(reserveDrag bool) {
 	})
 }
 
+func (a *App) temporaryExternalControls(t *ui.Theme, sp *space.Space, rel string) {
+	ui.Row().Key("temp-external-controls").Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		keep := ui.ButtonBase().Key("temp-external-keep").
+			Style(style.Height(22), style.Padding(0, 8), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
+			Style(style.Background(hoverFill(t)), style.Hover(style.Background(glass(t)))).
+			Label(i18n.T("保留到外部空间")).Tooltip(i18n.T("临时打开，关闭或退出后不会保留；点击可保留到外部空间"))
+		keep.Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Border(r, separator(t), 1, 6)
+		})
+		keep.Children(func() {
+			ui.Text(i18n.T("临时")).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(t.Text.Alpha(0.76)), style.NoWrap(true))
+		})
+		keep.OnClick(func() {
+			a.keepExternal(sp, rel)
+		})
+
+		closeBtn := ui.ButtonBase().Key("temp-external-close").
+			Style(style.Width(22), style.Height(22), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
+			Style(style.Hover(style.Background(hoverFill(t)))).
+			Label(i18n.T("关闭临时文档")).Tooltip(i18n.T("关闭临时文档"))
+		closeBtn.Children(func() {
+			ui.Icon(iconX).Style(style.FontSize(13), style.TextColor(t.Text.Alpha(0.68)))
+		})
+		closeBtn.OnClick(func() {
+			a.forgetExternal(sp, rel)
+		})
+	})
+}
+
 // iconButton is a quiet square button showing an icon, as in Arc's
 // toolbar.
 func iconButton(key string, icon *ui.SVG, label, tip string, disabled bool) ui.Element {
 	c := ui.Current()
-	return iconButtonWithTheme(c.Theme(), key, icon, label, tip, disabled)
+	return iconButtonWithTheme(ui.Untrack(func() *ui.Theme { return c.Theme() }), key, icon, label, tip, disabled)
 }
 
 func iconButtonWithTheme(t *ui.Theme, key string, icon *ui.SVG, label, tip string, disabled bool) ui.Element {
@@ -1028,6 +1253,14 @@ func (a *App) followLink(url string) {
 			}
 			a.notify("找不到链接目标：%s", url)
 			return
+		}
+		// A link to a local file that is not a document is an attachment:
+		// open it in the system's default application.
+		if raw, file, _, ok := splitDocumentLink(url); !ok && file != "" {
+			if full, err := a.doc.localImage(raw); err == nil && regularLinkTarget(full) && !vault.IsDocument(full) {
+				a.openWithDefaultApp(full)
+				return
+			}
 		}
 	}
 	if ui.SafeToOpen(url) {

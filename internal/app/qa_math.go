@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"net/url"
 	"os"
@@ -47,9 +48,6 @@ type qaMathEntry struct {
 var (
 	qaMathCacheMu sync.Mutex
 	qaMathCache   = map[qaMathKey]qaMathEntry{}
-
-	qaDetailsStateMu sync.Mutex
-	qaDetailsByFade  = map[*qaFade]*qaDetailsState{}
 
 	qaImageCacheMu    sync.Mutex
 	qaImageCache      = map[string]qaImageCacheEntry{}
@@ -105,23 +103,6 @@ func qaFadeBlock(fade *qaFade, body func()) {
 	ui.Column().Style(style.Opacity(func() float32 {
 		return qaFadeAlpha(now.Get(), fade.blockBirth)
 	})).Children(body)
-}
-
-func qaDetailsStateFor(b *qaBlock) *qaDetailsState {
-	qaDetailsStateMu.Lock()
-	defer qaDetailsStateMu.Unlock()
-	if b.fade != nil {
-		if st, ok := qaDetailsByFade[b.fade]; ok {
-			return st
-		}
-		if len(qaDetailsByFade) >= 256 {
-			clear(qaDetailsByFade)
-		}
-		st := &qaDetailsState{open: b.detailsOpen}
-		qaDetailsByFade[b.fade] = st
-		return st
-	}
-	return &qaDetailsState{open: b.detailsOpen}
 }
 
 func qaLayoutMath(src string, size float32) (tex.Box, error) {
@@ -213,13 +194,13 @@ func (a *App) qaMathBlockView(turn *qaTurn, b *qaBlock) {
 		t := c.Theme()
 		pg := qaCodePage(t)
 		if streamingOpen || src == "" {
-			qaMathFallbackCard(src, pg)
+			qaMathFallbackCard(src, pg, a.qaReadingStyle().scale)
 			return
 		}
-		const mathBlockFontSize = float32(16.5)
+		mathBlockFontSize := 16.5 * a.qaReadingStyle().scale
 		box, err := qaLayoutMath(src, mathBlockFontSize)
 		if err != nil || box.W <= 0 || box.Ascent+box.Descent <= 0 {
-			qaMathFallbackCard(src, pg)
+			qaMathFallbackCard(src, pg, a.qaReadingStyle().scale)
 			return
 		}
 
@@ -328,7 +309,7 @@ func (a *App) qaMathBlockView(turn *qaTurn, b *qaBlock) {
 	render(false)
 }
 
-func qaMathFallbackCard(src string, pg editor.Page) {
+func qaMathFallbackCard(src string, pg editor.Page, scale float32) {
 	ui.Box().Key("math-fallback").Style(
 		style.Radius(10),
 		style.Background(pg.CodeFill),
@@ -336,7 +317,7 @@ func qaMathFallbackCard(src string, pg editor.Page) {
 		style.BorderColor(pg.CodeBorder),
 		style.Padding(10, 12),
 	).Children(func() {
-		ui.Text(src).Style(style.Font("monospace"), style.FontSize(12.5), style.LineHeight(1.55), style.TextColor(style.Palette.TextMuted)).Selectable()
+		ui.Text(src).Style(style.Font("monospace"), style.FontSize(12.5*scale), style.LineHeight(1.55), style.TextColor(style.Palette.TextMuted)).Selectable()
 	})
 }
 
@@ -404,7 +385,11 @@ func (a *App) qaAlertBlockView(spaceID string, s *qaSession, turn *qaTurn, b *qa
 }
 
 func (a *App) qaDetailsBlockView(spaceID string, s *qaSession, turn *qaTurn, b *qaBlock) {
-	state := qaDetailsStateFor(b)
+	// Keep user toggles with the same retained block across streaming updates.
+	state := &qaDetailsState{}
+	if b.fade != nil {
+		state = &b.fade.details
+	}
 	summaryText := strings.TrimSpace(b.summary)
 	if summaryText == "" {
 		summaryText = i18n.T("展开详情")
@@ -447,7 +432,7 @@ func (a *App) qaDetailsBlockView(spaceID string, s *qaSession, turn *qaTurn, b *
 					chev = iconChevronDown
 				}
 				ui.Icon(chev).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
-				ui.Text(summaryText).Style(style.FontSize(13.5), style.FontWeight(500), style.TextColor(style.Palette.Text), style.Shrink(1), style.MinWidth(0))
+				ui.Text(summaryText).Style(style.FontSize(13.5*a.qaReadingStyle().scale), style.FontWeight(500), style.TextColor(style.Palette.Text), style.Shrink(1), style.MinWidth(0))
 			})
 			head.OnClick(func() {
 				state.userSet = true
@@ -501,15 +486,19 @@ func (a *App) qaWideTableView(spaceID string, s *qaSession, turn *qaTurn, b *qaB
 	if maxCols == 0 {
 		return
 	}
-	tableMinW := float32(maxCols) * qaWideTableColMinW
-	ui.ScrollView().Key("qa-wide-table").Style(
+	colWidth := qaWideTableColMinW * max(1, a.qaReadingStyle().scale)
+	tableMinW := float32(maxCols) * colWidth
+	scroller := ui.ScrollView().Key("qa-wide-table").Style(
 		style.Direction(style.Horizontal),
 		style.Overflow(style.ScrollX),
 		style.Radius(8),
 		style.BorderWidth(1),
 		style.BorderColor(style.Palette.Border.Alpha(0.45)),
-	).Children(func() {
-		ui.Column().Style(style.MinWidth(tableMinW)).Children(func() {
+	)
+	scroller.Children(func() {
+		ui.Column().Style(style.Width(func() float32 {
+			return max(tableMinW, scroller.Size().Get().Width-2)
+		})).Children(func() {
 			for ri := range b.children {
 				rowBlk := &b.children[ri]
 				row := ui.Row().Key(ri)
@@ -523,9 +512,9 @@ func (a *App) qaWideTableView(spaceID string, s *qaSession, turn *qaTurn, b *qaB
 				row.Children(func() {
 					for ci, cell := range rowBlk.cells {
 						box := ui.Box().Key(ci).Style(
-							style.Width(qaWideTableColMinW),
+							style.Width(colWidth),
 							style.Grow(1),
-							style.MinWidth(qaWideTableColMinW),
+							style.MinWidth(colWidth),
 							style.Padding(qaTableCellPad),
 							style.Overflow(style.Clip),
 						)
@@ -656,7 +645,7 @@ func qaStartImageWorkers() {
 
 func qaDecodeImageJob(job qaImageJob) qaImageCacheEntry {
 	now := time.Now()
-	var resolved string
+	var resolved, relative string
 	var info os.FileInfo
 	for _, cand := range job.cands {
 		full, err := vault.Resolve(job.spaceRoot, cand)
@@ -667,7 +656,7 @@ func qaDecodeImageJob(job qaImageJob) qaImageCacheEntry {
 		if err != nil || !st.Mode().IsRegular() {
 			continue
 		}
-		resolved, info = full, st
+		resolved, relative, info = full, cand, st
 		break
 	}
 	if resolved == "" || info == nil || info.Size() <= 0 || info.Size() > qaImageMaxBytes {
@@ -682,8 +671,15 @@ func qaDecodeImageJob(job qaImageJob) qaImageCacheEntry {
 		return prev
 	}
 
-	data, err := os.ReadFile(resolved)
+	// Recheck containment when opening the file and cap the read even if
+	// the file changed between the directory lookup and the worker read.
+	file, err := os.OpenInRoot(job.spaceRoot, filepath.FromSlash(relative))
 	if err != nil {
+		return qaImageCacheEntry{absPath: resolved, checkedAt: now}
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, qaImageMaxBytes+1))
+	if err != nil || len(data) > qaImageMaxBytes {
 		return qaImageCacheEntry{absPath: resolved, checkedAt: now}
 	}
 	bmp, err := editor.DecodeThumbnail(data, 640)

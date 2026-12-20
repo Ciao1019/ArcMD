@@ -15,7 +15,7 @@ type Snapshot struct {
 // Engine applies structural changes atomically and owns one history for every
 // paragraph, table cell and column. Snapshots never alias mutable documents.
 type Engine struct {
-	ReadOnly             bool // Session reading lock; does not change the stored document.
+	ReadOnly             bool // The host manages this lock separately from the stored document.
 	depth                int
 	Doc                  *Document
 	Anchor, Caret        int
@@ -35,6 +35,13 @@ type Engine struct {
 	hidden               map[string]string
 	toggleFolds          map[string]bool // View overrides for authored toggle defaults, keyed by block ID.
 	textChange           TextChange
+	nextTxID             uint64
+	nextHistoryID        uint64
+	nextTxSubID          uint64
+	preeditLeafID        string
+	preeditStart         int
+	preeditEnd           int
+	txListeners          []txListenerEntry
 	// OnChange schedules observers after a content or selection change.
 	OnChange           func()
 	OnBeforeChange     func()
@@ -78,11 +85,33 @@ func (e *Engine) Capture() Snapshot {
 	return Snapshot{e.Doc.Clone(), e.Anchor, e.Caret, e.Typing, e.Explicit}
 }
 
-func (e *Engine) Restore(s Snapshot) {
+func (e *Engine) restoreSnapshot(s Snapshot) {
 	e.notifyBeforeChange()
 	e.Doc, e.Anchor, e.Caret = s.Doc.Clone(), s.Anchor, s.Caret
 	e.Typing, e.Explicit = s.Typing, s.Explicit
 	e.changed()
+}
+
+func (e *Engine) Restore(s Snapshot) {
+	beforeRev, beforeVer := e.revision, e.version
+	var beforeDoc *Document
+	if e.hasTxListeners() && e.Doc != nil {
+		beforeDoc = e.Doc.Clone()
+	}
+	e.restoreSnapshot(s)
+	var afterDoc *Document
+	if e.hasTxListeners() && e.Doc != nil {
+		afterDoc = e.Doc.Clone()
+	}
+	e.emitTx(TxEvent{
+		Kind:           TxReplaceDocument,
+		BeforeRevision: beforeRev,
+		AfterRevision:  e.revision,
+		BeforeVersion:  beforeVer,
+		AfterVersion:   e.version,
+		BeforeDoc:      beforeDoc,
+		AfterDoc:       afterDoc,
+	})
 }
 
 func (e *Engine) SetSelection(a, z int) {
@@ -110,15 +139,30 @@ func (e *Engine) Edit(change func()) {
 	e.depth++
 	defer func() { e.depth--; e.indexDoc = nil }()
 	e.notifyBeforeChange()
+	beforeRev, beforeVer := e.revision, e.version
 	before := e.Capture()
 	change()
 	dropStrayColors(e.Doc.Blocks)
 	if SameDocument(before.Doc, e.Doc) {
 		return
 	}
-	e.recordUndo(historyEntry{state: before})
+	histID := e.recordUndo(historyEntry{state: before})
 	e.version++
 	e.changed()
+	var afterDoc *Document
+	if e.hasTxListeners() && e.Doc != nil {
+		afterDoc = e.Doc.Clone()
+	}
+	e.emitTx(TxEvent{
+		HistoryID:      histID,
+		Kind:           TxCommit,
+		BeforeRevision: beforeRev,
+		AfterRevision:  e.revision,
+		BeforeVersion:  beforeVer,
+		AfterVersion:   e.version,
+		BeforeDoc:      before.Doc,
+		AfterDoc:       afterDoc,
+	})
 }
 
 // dropStrayColors clears the color of blocks no longer callouts, as a
@@ -234,11 +278,45 @@ func (e *Engine) Undo() {
 	if !e.CanUndo() {
 		return
 	}
+	beforeRev, beforeVer := e.revision, e.version
 	entry := e.undo[len(e.undo)-1]
-	e.redo = append(e.redo, e.captureHistory(entry.blockID))
-	e.restoreHistory(entry)
+	redoEntry := e.captureHistory(entry.blockID)
+	redoEntry.txID = entry.txID
+	if entry.hasEditRange {
+		redoEntry.hasEditRange = true
+		redoEntry.editStart = entry.editStart
+		redoEntry.editEnd = entry.editStart + entry.insertLen
+		redoEntry.insertLen = entry.editEnd - entry.editStart
+	}
+	e.redo = append(e.redo, redoEntry)
+	var beforeDoc *Document
+	if entry.blockID == "" && e.hasTxListeners() && e.Doc != nil {
+		beforeDoc = e.Doc.Clone()
+	}
+	leafID, beforeText, afterText := e.restoreHistory(entry)
 	e.undo = e.undo[:len(e.undo)-1]
 	e.version++
+	var afterDoc *Document
+	if entry.blockID == "" && e.hasTxListeners() && e.Doc != nil {
+		afterDoc = e.Doc.Clone()
+	}
+	e.emitTx(TxEvent{
+		HistoryID:      entry.txID,
+		Kind:           TxUndo,
+		BeforeRevision: beforeRev,
+		AfterRevision:  e.revision,
+		BeforeVersion:  beforeVer,
+		AfterVersion:   e.version,
+		LeafID:         leafID,
+		BeforeText:     beforeText,
+		AfterText:      afterText,
+		HasEditRange:   redoEntry.hasEditRange,
+		EditStart:      redoEntry.editStart,
+		EditEnd:        redoEntry.editEnd,
+		InsertLen:      redoEntry.insertLen,
+		BeforeDoc:      beforeDoc,
+		AfterDoc:       afterDoc,
+	})
 }
 
 func (e *Engine) Redo() {
@@ -248,11 +326,45 @@ func (e *Engine) Redo() {
 	if !e.CanRedo() {
 		return
 	}
+	beforeRev, beforeVer := e.revision, e.version
 	entry := e.redo[len(e.redo)-1]
-	e.undo = append(e.undo, e.captureHistory(entry.blockID))
-	e.restoreHistory(entry)
+	undoEntry := e.captureHistory(entry.blockID)
+	undoEntry.txID = entry.txID
+	if entry.hasEditRange {
+		undoEntry.hasEditRange = true
+		undoEntry.editStart = entry.editStart
+		undoEntry.editEnd = entry.editStart + entry.insertLen
+		undoEntry.insertLen = entry.editEnd - entry.editStart
+	}
+	e.undo = append(e.undo, undoEntry)
+	var beforeDoc *Document
+	if entry.blockID == "" && e.hasTxListeners() && e.Doc != nil {
+		beforeDoc = e.Doc.Clone()
+	}
+	leafID, beforeText, afterText := e.restoreHistory(entry)
 	e.redo = e.redo[:len(e.redo)-1]
 	e.version++
+	var afterDoc *Document
+	if entry.blockID == "" && e.hasTxListeners() && e.Doc != nil {
+		afterDoc = e.Doc.Clone()
+	}
+	e.emitTx(TxEvent{
+		HistoryID:      entry.txID,
+		Kind:           TxRedo,
+		BeforeRevision: beforeRev,
+		AfterRevision:  e.revision,
+		BeforeVersion:  beforeVer,
+		AfterVersion:   e.version,
+		LeafID:         leafID,
+		BeforeText:     beforeText,
+		AfterText:      afterText,
+		HasEditRange:   undoEntry.hasEditRange,
+		EditStart:      undoEntry.editStart,
+		EditEnd:        undoEntry.editEnd,
+		InsertLen:      undoEntry.insertLen,
+		BeforeDoc:      beforeDoc,
+		AfterDoc:       afterDoc,
+	})
 }
 
 func styleAtRange(runs []Run, start, a, z int) Style {
@@ -294,6 +406,9 @@ func intersectStyle(a, b Style) Style {
 	}
 	if a.Color == b.Color {
 		out.Color = a.Color
+	}
+	if a.Background == b.Background {
+		out.Background = a.Background
 	}
 	if a.Highlight == b.Highlight {
 		out.Highlight = a.Highlight
@@ -620,13 +735,61 @@ func leadingHeadingPrefix(s string) (level, prefixBytes int, ok bool) {
 	return hashes, lead + hashes + 1, true
 }
 
+func canAutoformatKind(kind string) bool {
+	switch kind {
+	case "paragraph", "bullet", "numbered", "task", "quote", "heading":
+		return true
+	default:
+		return false
+	}
+}
+
+func needsAutoformatCheck(kind string, blockOffset int, text string) bool {
+	if !canAutoformatKind(kind) {
+		return false
+	}
+	if text == " " && blockOffset <= 10 {
+		return true
+	}
+	if blockOffset == 0 {
+		if _, _, ok := leadingHeadingPrefix(text); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func parseBlockAutoformatPrefix(prefix string) (kind string, level, listNum int, checked bool) {
+	switch prefix {
+	case "# ", "## ", "### ", "#### ", "##### ", "###### ":
+		return "heading", len(prefix) - 1, 0, false
+	case "- ", "* ", "+ ":
+		return "bullet", 0, 0, false
+	case "> ":
+		return "quote", 0, 0, false
+	case "[] ", "[ ] ", "【】 ", "【 】 ":
+		return "task", 0, 0, false
+	case "[x] ", "[X] ", "【x】 ", "【X】 ":
+		return "task", 0, 0, true
+	case "``` ":
+		return "code", 0, 0, false
+	case "$$ ":
+		return "math", 0, 0, false
+	default:
+		if n, ok := orderedListPrefix(prefix); ok {
+			return "numbered", 0, n, false
+		}
+		return "", 0, 0, false
+	}
+}
+
 func (e *Engine) autoformat(inserted string) {
 	if e.Anchor != e.Caret {
 		return
 	}
 	leaf := e.LeafAt(e.Caret)
 	b := leaf.Block
-	if b.Kind != "paragraph" && b.Kind != "bullet" && b.Kind != "heading" {
+	if !canAutoformatKind(b.Kind) {
 		return
 	}
 	var prefixUnits int
@@ -635,14 +798,12 @@ func (e *Engine) autoformat(inserted string) {
 		if prefixUnits <= 0 || prefixUnits > 11 {
 			return
 		}
-	} else if b.Kind == "paragraph" || b.Kind == "heading" {
+	} else {
 		_, prefBytes, ok := leadingHeadingPrefix(inserted)
 		if !ok || e.Caret-leaf.Start != Len(inserted) {
 			return
 		}
 		prefixUnits = Len(inserted[:prefBytes])
-	} else {
-		return
 	}
 	for _, r := range SliceRuns(b.Runs, 0, prefixUnits) {
 		if r.Style.Code || r.Style.Kbd || r.Style.Link != "" || !r.Image.IsZero() {
@@ -656,44 +817,25 @@ func (e *Engine) autoformat(inserted string) {
 		return
 	}
 	prefix := rawPrefix[lead:]
-	kind, level, listNum, checked := "", 0, 0, false
-	switch b.Kind {
-	case "bullet":
-		switch prefix {
-		case "[] ", "[ ] ":
-			kind = "task"
-		case "[x] ", "[X] ":
-			kind, checked = "task", true
-		}
-	case "heading":
-		switch prefix {
-		case "# ", "## ", "### ", "#### ", "##### ", "###### ":
-			kind, level = "heading", len(prefix)-1
-		}
-	default:
-		switch prefix {
-		case "# ", "## ", "### ", "#### ", "##### ", "###### ":
-			kind, level = "heading", len(prefix)-1
-		case "- ", "* ", "+ ":
-			kind = "bullet"
-		case "> ":
-			kind = "quote"
-		case "[] ", "[ ] ":
-			kind = "task"
-		case "[x] ", "[X] ":
-			kind, checked = "task", true
-		case "``` ":
-			kind = "code"
-		case "$$ ":
-			kind = "math"
-		default:
-			if n, ok := orderedListPrefix(prefix); ok {
-				kind, listNum = "numbered", n
-			}
-		}
-	}
+	kind, level, listNum, checked := parseBlockAutoformatPrefix(prefix)
 	if kind == "" {
 		return
+	}
+	oldKind := b.Kind
+	switch oldKind {
+	case "heading":
+		// Keep literal numbered titles such as "1. 引言" inside headings.
+		if kind == "numbered" {
+			return
+		}
+	case "bullet", "numbered", "quote":
+		if kind == oldKind {
+			return
+		}
+	case "task":
+		if kind == "task" && checked == b.Checked {
+			return
+		}
 	}
 	rest := SliceRuns(b.Runs, prefixUnits, leaf.End-leaf.Start)
 	if kind == "code" || kind == "math" {
@@ -721,6 +863,13 @@ func (e *Engine) autoformat(inserted string) {
 	} else {
 		b.Comments = SliceComments(b.Comments, prefixUnits, leaf.End-leaf.Start)
 	}
+	if !AllowsBackground(kind) {
+		b.Background = ""
+	}
+	if oldKind != kind && !(isListKind(oldKind) && isListKind(kind)) {
+		b.Folded = false
+	}
+	b.RawSpacer = false
 	b.Kind, b.Level, b.Checked, b.Runs = kind, level, checked, rest
 	if kind == "numbered" {
 		if parent, idx := e.find(b.ID); parent != nil {
@@ -934,6 +1083,26 @@ func (e *Engine) Fragment() *Document {
 			whole[block.ID] = block
 		}
 	}
+	if len(whole) == 0 {
+		firstLeaf, lastLeaf := e.LeafAt(a), e.LeafAt(z)
+		if firstLeaf.Block != nil && lastLeaf.Block != nil &&
+			firstLeaf.Block != lastLeaf.Block &&
+			firstLeaf.Block.Kind == "cell" && lastLeaf.Block.Kind == "cell" &&
+			firstLeaf.Owner != "" && firstLeaf.Owner == lastLeaf.Owner {
+			if table, r0, c0, ok0 := e.Doc.CellAt(firstLeaf.Block.ID); ok0 {
+				if _, r1, c1, ok1 := e.Doc.CellAt(lastLeaf.Block.ID); ok1 {
+					cr := Expand(table, CellRange{Row0: min(r0, r1), Col0: min(c0, c1), Row1: max(r0, r1), Col1: max(c0, c1)})
+					sub := sliceTableRange(table, cr)
+					if sub != nil {
+						out.Blocks = []*Block{sub}
+						dropStrayColors(out.Blocks)
+						clearRawSpacers(out.Blocks)
+						return out
+					}
+				}
+			}
+		}
+	}
 	copied := map[string]bool{}
 	for _, leaf := range leaves {
 		if leaf.End <= a || leaf.Start >= z {
@@ -954,7 +1123,7 @@ func (e *Engine) Fragment() *Document {
 			b.Kind = "paragraph"
 			b.Level, b.NoteLabel, b.ImageWidth, b.ImageHeight, b.URL = 0, "", 0, 0, ""
 			b.Background, b.ColSpan, b.RowSpan = "", 0, 0
-			b.Align, b.Indent, b.Checked, b.Language, b.MapList = "", 0, false, "", nil
+			b.Align, b.VAlign, b.Indent, b.Checked, b.Language, b.MapList = "", "", 0, false, "", nil
 		}
 		out.Blocks = append(out.Blocks, b)
 	}
@@ -1005,6 +1174,11 @@ func (e *Engine) Paste(fragment *Document) {
 			return
 		}
 		if leaf.Block.Kind == "cell" {
+			if len(fragment.Blocks) == 1 && fragment.Blocks[0].Kind == "table" {
+				if e.pasteTableIntoCell(leaf.Block.ID, fragment.Blocks[0]) {
+					return
+				}
+			}
 			e.replace(a, z, fragment.VisiblePlainText())
 			return
 		}
@@ -1120,6 +1294,22 @@ func (e *Engine) Toggle(mark string) {
 		return
 	}
 	style := e.CurrentStyle()
+	if mark == "highlight" {
+		next := "light-yellow"
+		if style.Highlight != "" {
+			next = ""
+		}
+		apply := func(s *Style) {
+			s.Highlight = next
+		}
+		if e.Anchor == e.Caret {
+			apply(&style)
+			e.Typing, e.Explicit = style, true
+			return
+		}
+		e.applyFormat(apply)
+		return
+	}
 	get := func(s *Style) *bool {
 		switch mark {
 		case "bold":
@@ -1156,10 +1346,8 @@ func (e *Engine) Toggle(mark string) {
 	e.applyFormat(apply)
 }
 
-// SetTextColor colors the selection's text, or what is typed next at a
-// collapsed caret: color and highlight replace the current ones unless
-// nil; "" clears one.
-func (e *Engine) SetTextColor(color, highlight *string) {
+// SetTextColor sets text and background colors at the selection or caret.
+func (e *Engine) SetTextColor(color, background *string) {
 	if e.ReadOnly {
 		return
 	}
@@ -1167,8 +1355,8 @@ func (e *Engine) SetTextColor(color, highlight *string) {
 		if color != nil {
 			s.Color = *color
 		}
-		if highlight != nil {
-			s.Highlight = *highlight
+		if background != nil {
+			s.Background = *background
 		}
 	}
 	if e.Anchor == e.Caret {
@@ -1368,6 +1556,17 @@ func (e *Engine) DeleteBlock(id string) {
 // focuses the replacement/next block otherwise.
 func (e *Engine) RemoveBlock(id string, backward bool) {
 	e.Edit(func() {
+		if cols, _, colIdx, _ := e.findBlockInColumns(id); cols != nil && IsImageRow(cols) {
+			if _, unwrappedAt, _, ok := e.detachBlockForMove(id); ok {
+				if unwrappedAt >= 0 {
+					e.FocusBlock(e.Doc.Blocks[unwrappedAt].ID)
+					return
+				}
+				nextCol := min(colIdx, len(cols.Children)-1)
+				e.FocusBlock(cols.Children[nextCol].Children[0].ID)
+				return
+			}
+		}
 		parent, index := e.find(id)
 		if parent == nil {
 			return
@@ -1495,7 +1694,13 @@ func (e *Engine) ContinueListNumbering(id string) {
 }
 
 func (e *Engine) Align(align string) {
-	e.Edit(func() { e.LeafAt(e.Caret).Block.Align = align })
+	e.Edit(func() {
+		b := e.LeafAt(e.Caret).Block
+		if b.Kind == "image" && align == "left" {
+			align = ""
+		}
+		b.Align = align
+	})
 }
 
 func isWhiteboardBlockLang(b *Block) bool {
@@ -1649,9 +1854,11 @@ func (e *Engine) ResizeTable(rows bool, delta int) {
 			return
 		}
 		if rows {
-			if delta > 0 {
-				table.Children = append(table.Children, Table(1, len(table.Children[0].Children)).Children[0])
-			} else if len(table.Children) > 1 {
+			if delta > 0 && len(table.Children) > 0 {
+				line := Table(1, len(table.Children[0].Children)).Children[0]
+				inheritRowAlignment(table, len(table.Children)-1, line)
+				table.Children = append(table.Children, line)
+			} else if delta <= 0 && len(table.Children) > 1 {
 				table.Children = table.Children[:len(table.Children)-1]
 			}
 		} else {
@@ -1668,6 +1875,35 @@ func (e *Engine) ResizeTable(rows bool, delta int) {
 	})
 }
 
+func tableCellAnchor(table *Block, row, col int) *Block {
+	if table == nil || row < 0 || row >= len(table.Children) || col < 0 || col >= len(table.Children[row].Children) {
+		return nil
+	}
+	for r := 0; r <= row; r++ {
+		tr := table.Children[r]
+		for c := 0; c <= col && c < len(tr.Children); c++ {
+			cell := tr.Children[c]
+			cols, rows := Span(cell)
+			if r <= row && row < r+rows && c <= col && col < c+cols {
+				return cell
+			}
+		}
+	}
+	return table.Children[row].Children[col]
+}
+
+func inheritRowAlignment(table *Block, refRow int, line *Block) {
+	if table == nil || refRow < 0 || refRow >= len(table.Children) || line == nil {
+		return
+	}
+	for ci, cell := range line.Children {
+		if src := tableCellAnchor(table, refRow, ci); src != nil {
+			cell.Align = src.Align
+			cell.VAlign = src.VAlign
+		}
+	}
+}
+
 // TableInsert adds an empty row (rows) or column to table id before line
 // at, which may be the count to append; the caret moves into the new line.
 func (e *Engine) TableInsert(id string, rows bool, at int) {
@@ -1678,13 +1914,18 @@ func (e *Engine) TableInsert(id string, rows bool, at int) {
 		}
 		table := (*parent)[index]
 		focus := ""
-		shiftSpans(table, rows, at, 1)
 		if rows {
+			if len(table.Children) == 0 {
+				return
+			}
 			at = max(0, min(at, len(table.Children)))
 			line := Table(1, len(table.Children[0].Children)).Children[0]
+			inheritRowAlignment(table, max(0, at-1), line)
+			shiftSpans(table, rows, at, 1)
 			table.Children = append(table.Children[:at:at], append([]*Block{line}, table.Children[at:]...)...)
 			focus = line.Children[0].ID
 		} else {
+			shiftSpans(table, rows, at, 1)
 			at = max(0, min(at, len(table.Children[0].Children)))
 			for i, row := range table.Children {
 				cell := NewBlock("cell", "")
@@ -1743,8 +1984,15 @@ func (e *Engine) TableDelete(id string, rows bool, at int) {
 }
 
 func (e *Engine) SetWidths(id string, widths []float32) {
+	if e.ReadOnly {
+		return
+	}
 	e.Edit(func() {
 		if parent, index := e.find(id); parent != nil {
+			if len(widths) == 0 {
+				(*parent)[index].Widths = nil
+				return
+			}
 			(*parent)[index].Widths = append([]float32(nil), widths...)
 		}
 	})

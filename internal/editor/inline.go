@@ -454,7 +454,11 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font textlayout
 			if !ok {
 				continue
 			}
-			obj.label = textlayout.ShapeText(fmt.Sprint(note.number), style.Of(style.Font(font.Family), style.FontSize(font.Size*.72)), 0)
+			noteFont := font.Family
+			if e.latinFontFamily != "" {
+				noteFont = e.latinFontFamily
+			}
+			obj.label = textlayout.ShapeText(fmt.Sprint(note.number), style.Of(style.Font(noteFont), style.FontSize(font.Size*.72)), 0)
 		} else {
 			availW := float32(0)
 			if shape.Width > 0 {
@@ -749,6 +753,10 @@ func (l *textLayout) IndexAt(p ui.Point) int {
 
 func (l *textLayout) SelectionRects(r ui.TextInputRange) []ui.Rect {
 	return l.TextLayout.SelectionRects(ui.TextInputRange{Start: l.visual(r.Start, false), End: l.visual(r.End, true)})
+}
+
+func (l *textLayout) HighlightRects(r ui.TextInputRange) []ui.Rect {
+	return l.TextLayout.HighlightRects(ui.TextInputRange{Start: l.visual(r.Start, false), End: l.visual(r.End, true)})
 }
 
 func (l *textLayout) NextBoundary(at int) int {

@@ -4,37 +4,29 @@ import (
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
-	"github.com/egoist/mygo/ui"
 )
 
-// typeInlineCodeDelimiter handles a backtick committed at the caret. Both
-// delimiters are typed by the writer, independently of bracket auto-pairing.
-func (e *Editor) typeInlineCodeDelimiter(l document.Leaf, r *ui.TextInputRange, text string) bool {
+// typeInlineDelimiter handles an inline Markdown delimiter committed at the
+// caret (including IME commits that bundle trailing prose with the closing
+// delimiter), independently of bracket auto-pairing.
+func (e *Editor) typeInlineDelimiter(l document.Leaf, text string) {
 	if e.mark != nil {
-		// Replay only a preedit inserted at the original caret. A reconversion
-		// or replacement of selected text still belongs to the input method.
-		if !e.markAtCaret || r != nil && *r != *e.mark {
-			return false
-		}
 		e.shiftPairs(*e.mark, 0)
 		e.cancelComposition()
 		e.pairRevision = e.Revision()
 		l = e.LeafAt(e.Caret)
-	} else if e.Anchor != e.Caret || r != nil && *r != e.Selection().Range {
-		return false
 	}
 
 	raw := l.Block.Text()
 	at := document.ByteOffset(raw, e.Caret-l.Start)
 	lineStart := strings.LastIndexByte(raw[:at], '\n') + 1
 	if e.tryLiveInlineMarkdown(l, raw, lineStart, at, text) {
-		return true
+		return
 	}
 	e.smartBack = smartRollback{}
 	e.shiftPairs(e.Selection().Range, document.Len(text))
 	e.Buffer.ReplaceText(nil, text)
 	e.pairRevision = e.Revision()
-	return true
 }
 
 // inUnclosedInlineCode keeps smart punctuation and brackets literal while

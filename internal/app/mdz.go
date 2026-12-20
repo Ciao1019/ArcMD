@@ -20,6 +20,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/mdz"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
@@ -774,10 +775,15 @@ func (a *App) mdzView(d *document, width float32, focus bool) {
 			ui.Text(i18n.T("该 MDZip 归档未声明入口文件且包含多个文档，请手动选择一篇开始阅读。")).
 				Style(style.FontSize(13), style.TextColor(dt.TextMuted), style.MaxWidth(440), style.TextAlign(style.Center))
 			boxW := min(float32(460), max(float32(260), width-64))
-			ui.ScrollView().Key("mdz-picker-list").Style(style.Width(boxW), style.MaxHeight(300), style.Radius(10), style.BorderWidth(1), style.BorderColor(dt.Border), style.Background(dt.Background.Mix(dt.Text, 0.02)), style.Padding(6)).Children(func() {
+			var pickerScroll ui.Element
+			ui.Column().Key("mdz-picker-list-wrap").Style(style.Width(boxW), style.MaxHeight(300), style.Radius(10), style.BorderWidth(1), style.BorderColor(dt.Border), style.Background(dt.Background.Mix(dt.Text, 0.02))).Children(func() {
+				pickerScroll = ui.ScrollView().Key("mdz-picker-list").Style(style.Grow(1), style.MinHeight(0), style.Padding(6, uiscroll.Gutter+2, 6, 6))
+				uiscroll.Attach(pickerScroll, uiscroll.Options{Vertical: true})
+			})
+			pickerScroll.Children(func() {
 				for _, pagePath := range m.pages {
 					p := pagePath
-					row := ui.Row().Key("pick:"+p).Style(style.Height(36), style.Padding(0, 10, 0, 10), style.Radius(7), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(p)
+					row := ui.Row().Key("pick:"+p).Style(style.Height(36), style.Padding(0, 10, 0, 10), style.Radius(7), style.Gap(8), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().FocusRingOffset(-1.5).Role(ui.RoleButton).Label(p)
 					row.Style(style.Hover(style.Background(dt.Text.Alpha(0.06))))
 					row.Children(func() {
 						ui.Icon(iconFile).Style(style.FontSize(14), style.TextColor(dt.TextMuted))
@@ -809,6 +815,20 @@ func (a *App) mdzView(d *document, width float32, focus bool) {
 		}
 		ui.Column().Key("mdz-editor-wrap").Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0), style.AlignSelf(style.Stretch)).Children(func() {
 			editor.View(ed, a.mdzEditorOptions(editorW, focus, showRail, d))
+			type mdzEditorConfig struct {
+				menuAccent style.Color
+				options    uint64
+				dark       bool
+				resizing   bool
+			}
+			ui.Watch(func() mdzEditorConfig {
+				a.watchModel()
+				return mdzEditorConfig{accentFill(a.look), a.optionsRevision, ui.Current().Theme().Dark, a.dockSliding || a.qa.resizing || a.splitResizing || a.sidebarResize.dragging}
+			}, func(next, prev mdzEditorConfig) {
+				if next != prev {
+					ed.SetOptions(a.mdzEditorOptions(editorW, focus, showRail, d))
+				}
+			})
 		})
 	})
 	if m.pendingOutline {
@@ -844,7 +864,12 @@ func (a *App) mdzPageRail(d *document, dt *ui.Theme) {
 			})
 		})
 		ui.Box().Style(style.Height(1), style.NoShrink(true), style.Background(dt.Border.Alpha(0.6)))
-		ui.ScrollView().Key("mdz-rail-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(6)).Children(func() {
+		var railScroll ui.Element
+		ui.Column().Key("mdz-rail-scroll-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+			railScroll = ui.ScrollView().Key("mdz-rail-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(6, uiscroll.Gutter+2, 6, 6))
+			uiscroll.Attach(railScroll, uiscroll.Options{Vertical: true})
+		})
+		railScroll.Children(func() {
 			lastDir := ""
 			for i, pagePath := range m.pages {
 				p := pagePath

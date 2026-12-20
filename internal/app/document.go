@@ -20,8 +20,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
+	"github.com/Ciao1019/ArcMD/internal/comments"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -92,16 +92,44 @@ type document struct {
 	baselineRuns               map[string][16]byte
 	baselineOrigRuns           map[string][]model.Run
 	loadErr                    error
+	hasDocZoom                 bool
+	docZoom                    float32
+	baseZoom                   float32
 	preview                    string
 	previewScroll              sourceScrollPosition
 	previewCaret               int
 	previewCaretPending        bool
 	previewScrollCenterPending bool
-	previewEnteredY            float32
+	sourceReturn               *sourceReturnPosition
+	splitReturn                *sourcePreviewPosition
 	sourceInit                 bool
 	sourceSynced               string
 	sourceObserved             string
 	sourceSavedText            string
+	comments                   *comments.Session
+	commentsUnsub              func()
+	commentsOpen               bool
+	commentsFilter             string
+	commentsShowResolved       bool
+	commentsActiveID           string
+	commentsHoverID            string
+	commentsPopoverOpen        bool
+	commentsPopoverThreadID    string
+	commentsPopoverBlockID     string
+	commentsPopoverAnchor      ui.Rect
+	commentsComposing          bool
+	commentsDraftFocus         bool
+	commentsDraftSel           *editor.CommentSelection
+	commentsDraftText          string
+	commentsDraftTracker       *comments.Session
+	commentsEditingThreadID    string
+	commentsEditingReplyID     string
+	commentsEditingText        string
+	commentsEditingOriginal    comments.Reply
+	commentsEditingFocus       bool
+	commentsReplyBuf           map[string]*string
+	commentsExpandedResolved   map[string]bool
+	commentsErr                error
 	sourceSavedKnown           bool
 	sourceBaselineStale        bool
 	sourceVersion              uint64
@@ -148,8 +176,6 @@ type document struct {
 	sourceViewHeight           float32
 	sourceViewportH            float32
 	sourceScrollLeader         sourceScrollSide
-	sourceScrollSuppress       sourceScrollSide
-	sourceScrollSuppressY      float32
 	sourceSyncCacheKey         sourceSyncCacheKey
 	sourceSyncCacheValid       bool
 	sourceSyncAnchors          []sourceScrollAnchor
@@ -174,9 +200,10 @@ type document struct {
 	saveDone  chan asyncSaveResult
 	justSaved bool
 	// Async image decode cache keyed by document-relative URL.
-	imgCache map[string]cachedImage
-	imgDims  map[string]cachedImageDim
-	imgClock uint64
+	imgCache             map[string]cachedImage
+	imgDims              map[string]cachedImageDim
+	imgClock             uint64
+	suspendWhenUnmounted bool
 	// Read-only card previews have no resident editor. Rebuild their retained
 	// views when an asynchronous image load finishes.
 	onImageChange func()
@@ -224,6 +251,7 @@ func openDocument(sp *space.Space, rel, text string, preferSource bool) *documen
 			scene = whiteboard.NewScene()
 		}
 		d.board = editor.NewBoard(scene)
+		d.boardReadOnly = sp.IsReadOnly(rel)
 		d.boardBaseline = scene.Digest()
 		d.ed = editor.FromOwnedDocument(model.New())
 		d.initLazyBaseline()
@@ -243,11 +271,32 @@ func openDocument(sp *space.Space, rel, text string, preferSource bool) *documen
 		d.lineEnding = editor.DetectLineEnding(text)
 	}
 	d.ed = editor.FromOwnedDocument(doc)
+	if sp.IsReadOnly(rel) {
+		d.ed.SetReadOnly(true)
+	}
 	d.initLazyBaseline()
 	if preferSource {
 		d.initSourceBuffer(text, false)
 	}
 	return d
+}
+
+// setDocumentReadOnly handles explicit lock actions. Temporary editors and
+// intrinsically read-only viewers never write a document preference.
+func (a *App) setDocumentReadOnly(d *document, on bool) {
+	if d.isWhiteboard() {
+		d.boardReadOnly = on
+	} else {
+		d.ed.SetReadOnly(on)
+		if d.sourcePreviewEd != nil {
+			d.sourcePreviewEd.SetReadOnly(on)
+		}
+		if on {
+			d.sourceFind.replace = false
+		}
+	}
+	d.space.SetReadOnly(d.rel, on)
+	a.saveState()
 }
 
 func (d *document) historyBase() string {
@@ -268,6 +317,11 @@ func (a *App) openDoc(sp *space.Space, rel, text string, preferSource bool) *doc
 	if d != nil && a != nil {
 		d.prefs = a.prefs
 		d.historyRoot = a.historyRoot(sp)
+		d.baseZoom = a.defaultPageZoom()
+		if d.source && a.prefs != nil && a.prefs.SourceSplit {
+			d.sourceSplit = true
+		}
+		a.initDocComments(d)
 	}
 	return d
 }
@@ -383,7 +437,7 @@ func (d *document) toolbarRichEditor() *editor.Editor {
 // hasLiveEdits covers committed edits, an IME composition, a save in flight,
 // and unresolved changes on disk. Keep this editor attached across navigation.
 func (d *document) hasLiveEdits() bool {
-	return d.conflict || d.missing || d.saving || d.sourceModeComposing() || d.ed != nil && d.ed.Composing() || d.dirty()
+	return d.conflict || d.missing || d.saving || d.sourceModeComposing() || d.ed != nil && d.ed.Composing() || d.hasUnsavedChanges()
 }
 
 func (d *document) sourceModeComposing() bool {
@@ -489,8 +543,6 @@ func (d *document) initSourceBuffer(rawDisk string, richDirty bool) {
 	d.sourceRichReplacePending = false
 	d.sourceRichReplaceText = ""
 	d.sourceScrollLeader = sourceScrollNone
-	d.sourceScrollSuppress = sourceScrollNone
-	d.sourceScrollSuppressY = 0
 	d.sourceSyncCacheValid = false
 	d.sourceSyncAnchors = nil
 }
@@ -615,8 +667,6 @@ func (d *document) refreshSourceFromModel() {
 	d.sourceRichReplacePending = false
 	d.sourceRichReplaceText = ""
 	d.sourceScrollLeader = sourceScrollNone
-	d.sourceScrollSuppress = sourceScrollNone
-	d.sourceScrollSuppressY = 0
 	d.sourceSyncCacheValid = false
 	d.sourceSyncAnchors = nil
 	d.sourceVersion++
@@ -635,6 +685,12 @@ func (d *document) ensureBodyParagraph() {
 		d.ed.Doc.Blocks = append(d.ed.Doc.Blocks, model.NewBlock("paragraph", ""))
 		d.initLazyBaseline()
 	}
+}
+
+// Pending comments can outlive a successful body write. Keep the body
+// baseline clean while blocking destructive reloads and navigation.
+func (d *document) hasUnsavedChanges() bool {
+	return d.dirty() || d.comments != nil && d.comments.HasPending()
 }
 
 // dirty reports whether the document differs from what was saved. Text-only
@@ -896,6 +952,7 @@ type asyncSaveResult struct {
 	err              error
 	version          uint64
 	revision         uint64
+	commentSnap      *comments.SaveSnapshot
 }
 
 type cachedImage struct {
@@ -947,16 +1004,36 @@ func (d *document) toggleMode() {
 		anchor := d.ed.SourceAnchor()
 		richDirty := d.dirty()
 		doc := d.ed.Committed()
+		previous := d.preview
 		d.initSourceBuffer(d.diskText, richDirty)
-		d.previewCaret = editor.MarkdownSourceOffset(doc, d.preview, anchor)
+		if pos := d.sourceReturn; pos != nil && pos.matchesRich(d, anchor) && previous == d.preview {
+			d.previewCaret = pos.caret
+		} else {
+			d.sourceReturn = nil
+			d.splitReturn = nil
+			d.previewCaret = editor.MarkdownSourceOffset(doc, d.preview, anchor)
+		}
 		d.sourceCaret = d.previewCaret
 		d.sourceSelStart, d.sourceSelEnd = d.previewCaret, d.previewCaret
 		d.previewScroll.SetY(0)
 		d.previewCaretPending = true
-		d.previewScrollCenterPending = d.previewCaret > 0
+		d.previewScrollCenterPending = true
 		d.sourceFocusPending = true
-		d.previewEnteredY = -1
 		d.source = true
+		d.sourceSplit = d.prefs != nil && d.prefs.SourceSplit
+		if d.sourceSplit {
+			d.sourcePreviewLine = 0
+			d.sourcePreviewCaret = -1
+			d.sourcePreviewBlock = ""
+			d.sourceActiveSide = sourceSideCode
+			d.sourceClickPending = false
+			d.previewClickPending = false
+		}
+		// The source preview has its own editor, but shares this document's
+		// image cache. Don't let the hidden rich view pin entries it evicts.
+		if len(d.imgCache) > 0 {
+			d.ed.EvictBitmaps()
+		}
 		return
 	}
 	d.ensureSourceInit()
@@ -967,6 +1044,7 @@ func (d *document) toggleMode() {
 	d.flushSourcePreviewEdits(true)
 	caret := d.sourceCaret
 	caretMoved := d.sourceCaretMoved
+	pos := d.sourcePositionAt(d.sourceLines.ScrollY)
 	changed := d.syncSourceToModel()
 	d.sourceFind.open = false
 	d.sourceComposing = false
@@ -989,13 +1067,24 @@ func (d *document) toggleMode() {
 				}
 			}
 		}
-	} else if d.previewScroll.MaxY() > 0 && (d.previewEnteredY < 0 || abs32Doc(d.previewScroll.Y()-d.previewEnteredY) > 4) {
-		frac := min(max(d.previewScroll.Y()/d.previewScroll.MaxY(), 0), 1)
-		if id := markdownBlockAtFraction(doc, d.preview, frac); id != "" {
-			d.ed.ScrollToBlock(id)
+	} else if pos != nil && !pos.sameViewport(d.sourceReturn) {
+		// Keep the rich view untouched when the source returned to its
+		// starting position, even if the user scrolled in between.
+		if pos.line == 0 && pos.offset < 1 {
+			d.ed.SetScrollYImmediate(0)
+		} else {
+			at := runeOffsetAtLine(d.preview, pos.line)
+			anchor, _, frac := editor.BuildMarkdownSourceMap(d.preview).AnchorAtRuneOffset(doc, at)
+			d.ed.LocateAnchorAt(anchor, frac, max(0, sourcePadTop-pos.offset), false)
 		}
 	}
+	d.sourceReturn = pos
+	// TextLines retains the old field. Its width and estimated heights
+	// must never drive the new field's initial scroll.
+	d.sourceLines = ui.TextLines{}
+	d.sourceViewportH, d.sourceViewHeight = 0, 0
 	d.source = false
+	d.sourceSplit = false
 	d.ed.Focus()
 }
 
@@ -1008,11 +1097,6 @@ func abs32Doc(v float32) float32 {
 
 func markdownBlockRuneOffset(doc *model.Document, md, blockID string) int {
 	return editor.MarkdownSourceOffset(doc, md, editor.SourceAnchor{BlockID: blockID})
-}
-
-func markdownBlockAtFraction(doc *model.Document, md string, frac float32) string {
-	totalRunes := utf8.RuneCountInString(md)
-	return markdownBlockAtRuneOffset(doc, md, int(float32(totalRunes)*frac))
 }
 
 func markdownBlockAtRuneOffset(doc *model.Document, md string, targetRune int) string {
@@ -1050,6 +1134,7 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 	case res.unchanged:
 		d.saveErr = nil
 		if res.source {
+			d.flushPendingCommentsIfClean()
 			return
 		}
 		if res.db {
@@ -1081,6 +1166,7 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 			d.textDirtyKnown = false
 			d.skeletonDirty = false
 		}
+		d.flushPendingCommentsIfClean()
 	case res.missing:
 		d.missing = true
 		d.failedVersion = res.version
@@ -1110,6 +1196,10 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 						cur.ImportSource = res.sourceText
 					}
 				}
+			}
+			if err := d.syncCommentsOnSaveSnapshot(res.commentSnap); err != nil {
+				d.failedVersion = res.version
+				return
 			}
 			d.justSaved = true
 			return
@@ -1184,6 +1274,10 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 			d.sourceSavedText = d.preview
 			d.sourceSavedKnown = true
 		}
+		if err := d.syncCommentsOnSaveSnapshot(res.commentSnap); err != nil {
+			d.failedVersion = res.version
+			return
+		}
 		d.justSaved = true
 	}
 }
@@ -1241,7 +1335,7 @@ func (d *document) write(force bool) error {
 	if dirty, known := d.pendingDirtyState(); known {
 		if !dirty && !force {
 			d.saveErr = nil
-			return nil
+			return d.flushPendingCommentsIfClean()
 		}
 	} else {
 		prevBaseline := d.ensureBaseline()
@@ -1253,7 +1347,7 @@ func (d *document) write(force bool) error {
 		changed := digErr != nil || baseline != prevBaseline
 		if !changed && !force {
 			d.saveErr = nil
-			return nil
+			return d.flushPendingCommentsIfClean()
 		}
 	}
 	if !force {
@@ -1271,12 +1365,13 @@ func (d *document) write(force bool) error {
 		}
 	}
 	committed := d.ed.Committed()
+	commentSnap := d.captureCommentsSaveSnapshot(committed, "")
 	var text string
 	var err error
 	arcmd := strings.EqualFold(path.Ext(d.rel), ".arcmd")
 	targetLE := d.targetLineEnding()
 	if arcmd {
-		text, err = committed.Encode()
+		text, err = committed.EncodeFile()
 		if err == nil && d.baselinePending {
 			baseline, _ = committed.Digest()
 		}
@@ -1318,6 +1413,12 @@ func (d *document) write(force bool) error {
 	d.recordVersion(before)
 	d.conflict, d.missing, d.diskNow = false, false, ""
 	d.rememberBaseline(committed)
+	if commentSnap != nil {
+		commentSnap.Digest = comments.DocumentDigest([]byte(text))
+		if err := d.syncCommentsOnSaveSnapshot(commentSnap); err != nil {
+			return err
+		}
+	}
 	d.justSaved = true
 	return nil
 }
@@ -1325,7 +1426,7 @@ func (d *document) write(force bool) error {
 func (d *document) writeSource(force bool) error {
 	if !force && !d.sourceDirty() {
 		d.saveErr = nil
-		return nil
+		return d.flushPendingCommentsIfClean()
 	}
 	if !force {
 		disk, err := readFile(d.space, d.rel)
@@ -1344,11 +1445,12 @@ func (d *document) writeSource(force bool) error {
 	rawSource := d.sourceEffectiveText()
 	arcmd := d.isArcmd()
 	targetLE := d.targetLineEnding()
+	parsed := editor.ImportMarkdown(rawSource)
+	commentSnap := d.captureCommentsSaveSnapshot(parsed, "")
 	var text string
 	var err error
 	if arcmd {
-		parsed := editor.ImportMarkdown(rawSource)
-		text, err = parsed.Encode()
+		text, err = parsed.EncodeFile()
 	} else {
 		text = editor.NormalizeLineEndings(rawSource, targetLE)
 	}
@@ -1377,6 +1479,12 @@ func (d *document) writeSource(force bool) error {
 	}
 	d.recordVersion(before)
 	d.conflict, d.missing, d.diskNow = false, false, ""
+	if commentSnap != nil {
+		commentSnap.Digest = comments.DocumentDigest([]byte(text))
+		if err := d.syncCommentsOnSaveSnapshot(commentSnap); err != nil {
+			return err
+		}
+	}
 	d.justSaved = true
 	return nil
 }
@@ -1437,7 +1545,7 @@ func (d *document) viewKey() string {
 		return fmt.Sprintf("board:%p", d.board)
 	}
 	if d.isDatabase() {
-		return fmt.Sprintf("db:%p", d.dbView)
+		return fmt.Sprintf("db:%p:%p", d.dbView, d.dbView.Store)
 	}
 	return fmt.Sprintf("editor:%p", d.ed)
 }
@@ -1464,7 +1572,13 @@ func (d *document) autosaveWith(post func(func()), wake func(time.Duration)) {
 		}
 		d.version, d.edited = ver, edited
 	}
-	if d.saving || d.conflict || d.missing || d.sourceModeComposing() || !d.dirty() || d.saveErr != nil && d.version == d.failedVersion {
+	if d.saving || d.conflict || d.missing || d.sourceModeComposing() || d.saveErr != nil && d.version == d.failedVersion {
+		return
+	}
+	if !d.dirty() {
+		if d.comments != nil && d.comments.HasPending() {
+			d.flushPendingCommentsIfClean()
+		}
 		return
 	}
 	if wait := autosaveDelay - c.Now().Sub(d.edited); wait > 0 {
@@ -1503,6 +1617,7 @@ func (d *document) startAsyncAutosave(post func(func())) {
 	}
 	committed := d.ed.Committed()
 	snapshot := committed.Clone()
+	commentSnap := d.captureCommentsSaveSnapshot(snapshot, "")
 	arcmd := strings.EqualFold(path.Ext(d.rel), ".arcmd")
 	targetLE := d.targetLineEnding()
 	prevBaseline := d.ensureBaseline()
@@ -1546,7 +1661,7 @@ func (d *document) startAsyncAutosave(post func(func())) {
 		var baseline [32]byte
 		var prepErr error
 		if arcmd {
-			outText, prepErr = snapshot.Encode()
+			outText, prepErr = snapshot.EncodeFile()
 			baseline = preBaseline
 		} else {
 			prepErr = snapshot.Validate()
@@ -1556,14 +1671,18 @@ func (d *document) startAsyncAutosave(post func(func())) {
 				baseline, _ = snapshot.Digest()
 			}
 		}
+		if commentSnap != nil {
+			commentSnap.Digest = comments.DocumentDigest([]byte(outText))
+		}
 		res := asyncSaveResult{
-			text:       outText,
-			baseline:   baseline,
-			committed:  committed,
-			arcmd:      arcmd,
-			lineEnding: targetLE,
-			version:    ver,
-			revision:   rev,
+			text:        outText,
+			baseline:    baseline,
+			committed:   committed,
+			arcmd:       arcmd,
+			lineEnding:  targetLE,
+			version:     ver,
+			revision:    rev,
+			commentSnap: commentSnap,
 		}
 		if prepErr != nil {
 			res.err = prepErr
@@ -1627,6 +1746,11 @@ func (d *document) startAsyncSourceAutosave(post func(func())) {
 	needInitialHistory := !d.historyOff && !d.historyStarted && expectedDisk != ""
 	fullPath := d.fullPath()
 	ver := d.version
+	var commentSnap *comments.SaveSnapshot
+	if d.comments != nil && d.supportsComments() {
+		parsedForComments := editor.ImportMarkdown(rawSource)
+		commentSnap = d.captureCommentsSaveSnapshot(parsedForComments, "")
+	}
 	ch := make(chan asyncSaveResult, 1)
 	d.saving = true
 	d.saveDone = ch
@@ -1641,7 +1765,7 @@ func (d *document) startAsyncSourceAutosave(post func(func())) {
 				return
 			}
 			parsed := editor.ImportMarkdown(rawSource)
-			outText, prepErr = parsed.Encode()
+			outText, prepErr = parsed.EncodeFile()
 		} else {
 			outText = editor.NormalizeLineEndings(rawSource, targetLE)
 			if outText == expectedDisk {
@@ -1650,13 +1774,17 @@ func (d *document) startAsyncSourceAutosave(post func(func())) {
 				return
 			}
 		}
+		if commentSnap != nil {
+			commentSnap.Digest = comments.DocumentDigest([]byte(outText))
+		}
 		res := asyncSaveResult{
-			text:       outText,
-			source:     true,
-			sourceText: rawSource,
-			arcmd:      arcmd,
-			lineEnding: targetLE,
-			version:    ver,
+			text:        outText,
+			source:      true,
+			sourceText:  rawSource,
+			arcmd:       arcmd,
+			lineEnding:  targetLE,
+			version:     ver,
+			commentSnap: commentSnap,
 		}
 		if prepErr != nil {
 			res.err = prepErr
@@ -1866,7 +1994,33 @@ var (
 	activeImageDecodes atomic.Int32
 )
 
-const maxResidentDocImages = 16
+const (
+	maxResidentDocImages = 16
+	maxDocBitmapBytes    = 32 << 20
+)
+
+// Use actual display pixels, not the source dimensions or file size. Scaled
+// bitmaps keep their pixels even after ReleasePixels. A GIF or WebP uses its
+// first frame as the poster, and an adaptive SVG may have a second raster.
+func bitmapBytes(r editor.ImageResource) int64 {
+	size := func(b *ui.Bitmap) int64 {
+		if b == nil {
+			return 0
+		}
+		w, h := b.Size()
+		return int64(w) * int64(h) * 4
+	}
+	n := size(r.Bitmap)
+	if r.BitmapDark != r.Bitmap {
+		n += size(r.BitmapDark)
+	}
+	for _, frame := range r.Frames {
+		if frame != r.Bitmap && frame != r.BitmapDark {
+			n += size(frame)
+		}
+	}
+	return n
+}
 
 func (d *document) close() {
 	if d == nil {
@@ -1889,16 +2043,25 @@ func (d *document) close() {
 	if d.ed != nil {
 		d.ed.ClearImages()
 	}
+	d.closeComments()
 	d.releaseSourcePreview()
 }
 
-// evictBackgroundImages releases decoded raster bitmaps for a pinned or inactive
-// resident document that is not currently visible in any pane or window, while
-// keeping its scroll position, caret, undo stack, and header dimensions intact.
-func (d *document) evictBackgroundImages() {
-	if d == nil || (len(d.imgCache) == 0 && (d.ed == nil)) {
+// Suspend rendering while preserving the document, scroll, caret and undo.
+func (d *document) suspendRendering() {
+	if d == nil {
 		return
 	}
+	if d.ed.IsMounted() || d.sourcePreviewEd.IsMounted() {
+		// Window maintenance runs before DynamicOn unmounts the outgoing view.
+		// Defer cache eviction until the view finishes unmounting so d.imgCache
+		// and d.ed.images stay in lockstep.
+		d.suspendWhenUnmounted = true
+		d.ed.SetOnUnmount(d.onEditorUnmounted)
+		d.sourcePreviewEd.SetOnUnmount(d.onEditorUnmounted)
+		return
+	}
+	d.suspendWhenUnmounted = false
 	if len(d.imgCache) > 0 {
 		for _, c := range d.imgCache {
 			if c.loading {
@@ -1908,26 +2071,34 @@ func (d *document) evictBackgroundImages() {
 		clear(d.imgCache)
 		d.imgCache = nil
 	}
-	if d.ed != nil {
-		d.ed.EvictBitmaps()
+	d.ed.Suspend()
+	d.sourcePreviewEd.Suspend()
+}
+
+func (d *document) onEditorUnmounted() {
+	if d == nil || !d.suspendWhenUnmounted {
+		return
 	}
-	if d.sourcePreviewEd != nil {
-		d.sourcePreviewEd.EvictBitmaps()
+	if d.ed.IsMounted() || d.sourcePreviewEd.IsMounted() {
+		return
 	}
+	d.suspendRendering()
 }
 
 func (d *document) trimImages(keep map[string]bool) []string {
-	if d == nil || d.sourceSplit || len(d.imgCache) == 0 {
+	if d == nil || len(d.imgCache) == 0 {
 		return nil
 	}
 	d.imgClock++
-	for u := range keep {
-		if c, ok := d.imgCache[u]; ok {
+	var rasterBytes int64
+	for u, c := range d.imgCache {
+		rasterBytes += bitmapBytes(c.resource)
+		if keep[u] {
 			c.lastUsed = d.imgClock
 			d.imgCache[u] = c
 		}
 	}
-	if len(d.imgCache) <= maxResidentDocImages {
+	if len(d.imgCache) <= maxResidentDocImages && rasterBytes <= maxDocBitmapBytes {
 		return nil
 	}
 	type cand struct {
@@ -1936,7 +2107,9 @@ func (d *document) trimImages(keep map[string]bool) []string {
 	}
 	var cands []cand
 	for u, c := range d.imgCache {
-		if c.loading || keep[u] || d.imgClock-c.lastUsed <= 4 {
+		// The preloaded viewport may exceed the budget. Evicting any of
+		// those pictures would immediately schedule another decode.
+		if c.loading || keep[u] {
 			continue
 		}
 		cands = append(cands, cand{url: u, lastUsed: c.lastUsed})
@@ -1950,12 +2123,15 @@ func (d *document) trimImages(keep map[string]bool) []string {
 		}
 		return strings.Compare(a.url, b.url)
 	})
-	need := len(d.imgCache) - maxResidentDocImages
 	var evicted []string
-	for i := 0; i < len(cands) && i < need; i++ {
-		u := cands[i].url
-		delete(d.imgCache, u)
-		evicted = append(evicted, u)
+	for _, c := range cands {
+		// Keep recently scrolled-off small images warm unless over budget.
+		if rasterBytes <= maxDocBitmapBytes && (len(d.imgCache) <= maxResidentDocImages || d.imgClock-c.lastUsed <= 4) {
+			break
+		}
+		rasterBytes -= bitmapBytes(d.imgCache[c.url].resource)
+		delete(d.imgCache, c.url)
+		evicted = append(evicted, c.url)
 	}
 	return evicted
 }
@@ -1965,6 +2141,7 @@ func (d *document) releaseSourcePreview() {
 		return
 	}
 	if d.sourcePreviewEd != nil {
+		d.splitReturn = d.capturePreviewPosition()
 		d.sourcePreviewEd.ClearImages()
 		d.sourcePreviewEd = nil
 	}
@@ -1987,8 +2164,6 @@ func (d *document) releaseSourcePreview() {
 	d.sourceRichReplacePending = false
 	d.sourceRichReplaceText = ""
 	d.sourceScrollLeader = sourceScrollNone
-	d.sourceScrollSuppress = sourceScrollNone
-	d.sourceScrollSuppressY = 0
 	d.sourceSyncCacheValid = false
 	d.sourceSyncAnchors = nil
 	d.sourceFlash = sourceFlashState{}

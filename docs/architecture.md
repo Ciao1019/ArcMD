@@ -4,7 +4,7 @@ ArcMD is one Go binary with no web stack: [MyGo](https://github.com/egoist/mygo)
 opens the window and draws the interface on the GPU from Go (`package ui`).
 
 ```
-cmd/arcmd ──▶ internal/app ──▶ internal/space       spaces and spaces.json (v10)
+cmd/arcmd ──▶ internal/app ──▶ internal/space       spaces and spaces.json (v15)
     │              │      ├──▶ internal/vault       documents and file ops inside a Space
     │              │      ├──▶ internal/document    rich document model, codec and transactions
     │              │      ├──▶ internal/editor      native layout, input and Markdown interchange
@@ -217,6 +217,27 @@ Autosave waits 700 ms using the frame clock. Writes use atomic replacement.
 New files use atomic exclusive publication to avoid import/export collisions.
 Switching documents, switching Spaces and closing the window flush first.
 
+### Font preferences
+
+Settings offers separate body and Markdown source/code families. Native
+`ui.FontFamilies` enumeration runs lazily off the window thread; the searchable,
+virtualized glass picker keeps the existing body presets and supports common
+Chinese aliases for Windows family names. `prefs.FontFamily` and
+`prefs.CodeFontFamily` preserve the chosen names without changing Markdown.
+
+`internal/fontlib` validates TTF/OTF/TTC/OTC files with the existing pure Go sfnt
+parser, keeps content-addressed copies under `<config>/fonts`, and restores them
+with `ui.RegisterFont` before opening documents. Imports never modify the source
+file. Removing a copy resets its active preferences when no other imported face
+of the family remains. Font changes invalidate retained editor geometry,
+including embedded note sections, without entering the document undo history.
+
+Long images use the same native font registration. PDF exports register imported
+faces or lazily opened installed font files for Type 3 vector subsets; installed
+file lookup uses the existing go-text fontscan dependency in a background task.
+HTML and DOCX exports retain the selected font names; their reader supplies fonts
+that are not embedded in those formats.
+
 ### Note section transclusion
 
 Standalone `![[note#heading]]` paragraphs reuse the atomic image-block model,
@@ -364,10 +385,21 @@ editors, and disappear on scrolling or Escape. They never create documents.
 `autopair.go` tracks only generated closers, wraps existing styled selections,
 and pairs IME text only on commit. Paste bypasses pairing.
 
+`liveinline.go` applies an inline Markdown edit to one leaf. When a writer
+fills an empty pair such as `****` or the label in `[](url)`, the first
+committed text replaces the markers in one undo step. Typing continues in
+that style until Tab or Right Arrow restores the surrounding style.
+Immediate Backspace restores the literal syntax and the caret inside it.
+Link destinations use the Markdown importer's parser and URL checks.
+
 Image resizing previews a width outside the document and commits once on
 release; arrow keys resize and Home restores natural size. The preview supports
 5%–800% continuous zoom at the pointer, pan, fit and original-size controls.
 Reading font size and line height are global preferences, separate from fixed
-PDF paper metrics. Each retained editor has a session reading lock. The engine
-rejects text and structural transactions, composition, undo and redo while
-locked; selection, copy, search and navigation remain available.
+PDF paper metrics. Locking a document or whiteboard records its relative path
+in the owning space's `readOnlyDocs` in the local `spaces.json`. Unlocking
+removes that entry. Locks follow renames and moves across spaces, survive
+restarts, and are cleared when the document is removed. Temporary external
+files keep their locks in memory until promoted. The engine rejects text and
+structural transactions, composition, undo and redo while locked. Selection,
+copy, search and navigation remain available.

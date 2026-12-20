@@ -236,6 +236,10 @@ func TestSnapshot(t *testing.T) {
 				ed.SetSelection(leaf.Start, leaf.Start+5)
 				ed.Focus()
 				tt.Frame()
+				if err := tt.Click("文字颜色"); err != nil {
+					t.Fatal(err)
+				}
+				settle(tt)
 			}
 			if name == "writing-readonly" {
 				// Typing on the locked page says why nothing happens.

@@ -45,6 +45,16 @@ func (a *App) folded() bool {
 	return a.sidebarHidden || a.narrow && !a.narrowShown
 }
 
+// setSidebarHidden updates whether the sidebar is folded by user preference
+// and persists the change to prefs.json.
+func (a *App) setSidebarHidden(hidden bool) {
+	a.sidebarHidden = hidden
+	if a.prefs != nil && a.prefs.SidebarClosed != hidden {
+		a.prefs.SidebarClosed = hidden
+		a.savePrefs()
+	}
+}
+
 func (a *App) toggleSidebar() {
 	defer a.modelChanged()
 	a.finishSpaceEdit()
@@ -54,7 +64,7 @@ func (a *App) toggleSidebar() {
 	if a.focus {
 		a.focus = false
 		a.clearLibraryState()
-		a.sidebarHidden = false
+		a.setSidebarHidden(false)
 		if a.narrow {
 			a.narrowShown = true
 		}
@@ -68,7 +78,7 @@ func (a *App) toggleSidebar() {
 		if a.narrow {
 			a.narrowShown = false
 		} else {
-			a.sidebarHidden = true
+			a.setSidebarHidden(true)
 		}
 		if !a.modalBlocksSidebarKeys() {
 			a.focusActiveDocument(false)
@@ -77,12 +87,13 @@ func (a *App) toggleSidebar() {
 	}
 	if a.narrow {
 		if a.folded() {
-			a.sidebarHidden, a.narrowShown = false, true
+			a.setSidebarHidden(false)
+			a.narrowShown = true
 		} else {
 			a.narrowShown = false
 		}
 	} else {
-		a.sidebarHidden = !a.sidebarHidden
+		a.setSidebarHidden(!a.sidebarHidden)
 	}
 }
 
@@ -219,6 +230,9 @@ func (a *App) toggleFocus() {
 	a.home.closeOverlays()
 	if !a.focus {
 		a.qa.focusInput = false
+		if a.doc != nil {
+			a.doc.commentsOpen = false
+		}
 		a.clearLibraryState()
 		a.focus = true
 	} else {
@@ -238,6 +252,12 @@ func (a *App) toggleTypewriter() {
 // right edge.
 func (a *App) toggleMinimap() {
 	a.prefs.Minimap = !a.prefs.Minimap
+	a.savePrefs()
+}
+
+// toggleBacklinks shows or hides the incoming backlinks section below documents.
+func (a *App) toggleBacklinks() {
+	a.prefs.HideBacklinks = !a.prefs.HideBacklinks
 	a.savePrefs()
 }
 
@@ -403,7 +423,7 @@ func (a *App) focusView() {
 			ui.DynamicOn(func() documentPresentation { return a.pagePresentation(a.doc) }, func(documentPresentation) {
 				if a.updates.whatsNewOpen {
 
-					w := c.Size().Get().Width
+					w := c.Size().Peek().Width
 					a.whatsNewDocumentView(w - 18)
 					return
 				}
@@ -418,12 +438,12 @@ func (a *App) focusView() {
 				}
 				if a.doc.source {
 
-					w := c.Size().Get().Width
+					w := c.Size().Peek().Width
 					a.sourceView(a.doc, w-18)
 					return
 				}
 
-				w := c.Size().Get().Width
+				w := c.Size().Peek().Width
 				ui.Column().Key("page").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 					a.documentConflictBars(a.doc)
 					if a.doc.isWhiteboard() {
@@ -458,14 +478,54 @@ func b2f(b bool) float32 {
 // editor's configuration without unmounting its native input client.
 func (a *App) documentEditor(d *document, width float32, focus bool) {
 	editor.View(d.ed, a.editorOptionsFor(width, focus, d))
+	if pos := d.sourceReturn; pos != nil && pos.anchor.BlockID == "" {
+		// Pending reveals take effect during the first rich layout.
+		ui.Current().After(0, func() {
+			if !d.source && d.sourceReturn == pos {
+				pos.anchor = d.ed.SourceAnchor()
+				y, _ := d.ed.AnchorContentY(pos.anchor)
+				pos.richOffset = y - d.ed.Scroll.Y()
+				pos.version = d.ed.Version()
+			}
+		})
+	}
 	type editorConfig struct {
 		menuAccent               s.Color
 		options, bookmarks       uint64
+		comments                 uint64
+		commentActive            string
+		commentHover             string
+		commentFilter            string
+		commentPopThread         string
+		commentPopBlock          string
+		commentPopOpen           bool
+		commentComposing         bool
+		canComment               bool
 		dark, readOnly, resizing bool
 	}
 	ui.Watch(func() editorConfig {
 		a.watchModel()
-		return editorConfig{accentFill(a.look), a.optionsRevision, a.bookmarkGen, ui.Current().Theme().Dark, d.ed.ReadOnly, a.dockSliding || a.qa.resizing || a.splitResizing || a.sidebarResize.dragging}
+		var cGen uint64
+		if d.comments != nil {
+			cGen = d.comments.OverlayGen
+		}
+		return editorConfig{
+			menuAccent:       accentFill(a.look),
+			options:          a.optionsRevision,
+			bookmarks:        a.bookmarkGen,
+			comments:         cGen,
+			commentActive:    d.commentsActiveID,
+			commentHover:     d.commentsHoverID,
+			commentFilter:    d.commentsFilter,
+			commentPopThread: d.commentsPopoverThreadID,
+			commentPopBlock:  d.commentsPopoverBlockID,
+			commentPopOpen:   d.commentsPopoverOpen,
+			commentComposing: d.commentsComposing,
+			canComment:       a.canStartComment(d),
+			dark:             ui.Current().Theme().Dark,
+			readOnly:         d.ed.ReadOnly,
+			resizing:         a.dockSliding || a.qa.resizing || a.splitResizing || a.sidebarResize.dragging,
+		}
 	}, func(next, prev editorConfig) {
 		if next != prev {
 			d.ed.SetOptions(a.editorOptionsFor(width, focus, d))
@@ -509,7 +569,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 	hasDB := false
 	if d != nil {
 		docTitle = d.title()
-		store, _, _, _ := a.owningDatabaseFor(d)
+		store, _, _ := a.owningDatabaseFor(d)
 		hasDB = store != nil
 	}
 	var htmlWVFn func(url, slot string, scrollToContainer bool) editor.HTMLWebView
@@ -531,15 +591,18 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		}
 	}
 
-	return editor.Options{
+	opts := editor.Options{
 		OnDocumentChange:   func() { a.onEditorDocumentChange(d) },
 		BookmarkGeneration: a.bookmarkGen,
 		FontSize:           a.prefs.ReadingSize(),
 		LineHeight:         a.prefs.ReadingLine(),
-		Zoom:               a.pageZoom(),
-		OnZoom:             a.setPageZoom,
+		Zoom:               a.pageZoomFor(d),
+		OnZoom:             func(z float32) { a.setPageZoomFor(d, z) },
 		OnActivity:         a.petOnActivity,
-		FontFamily:         a.prefs.BodyFamily(),
+		FontFamily:         a.prefs.BodyBaseFamily(),
+		LatinFontFamily:    a.prefs.BodyLatinFamily(),
+		CodeFontFamily:     a.prefs.CodeFamily(),
+		FontRevision:       a.fonts.revision,
 		DocTitle:           docTitle,
 		HideFrontmatter:    hasDB,
 		ShowWordBadge:      true,
@@ -548,6 +611,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		NoAutoPair:         a.prefs.NoAutoPair,
 		AutoSpace:          a.prefs.AutoSpace,
 		CopyPlainText:      a.prefs.CopyPlainText,
+		DecodePastedURLs:   a.prefs.DecodePastedURLs,
 		CodeNoWrap:         a.prefs.CodeNoWrap,
 		NoCodeAutoFormat:   a.prefs.NoCodeAutoFormat,
 		CodeMaxHeight:      a.prefs.CodeMaxHeight,
@@ -559,8 +623,16 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		Page:               a.pageStyleFor(d, dark),
 		OnCustomizeToolbar: a.openCustomToolbar,
 		OnAskAssistant:     func(action, selection string) { run(func() { a.handleEditorAskAssistant(action, selection) }) },
+		PluginMenuItems: func(hasSelection bool) []editor.PluginMenuItem {
+			// Source previews and inline records share these options, but cannot
+			// supply a matching rich-text selection or accept range edits.
+			if !pluginRichDoc(d) || d.ed.Composing() {
+				return nil
+			}
+			return a.editorPluginMenuItems(hasSelection, run)
+		},
 		Attach:             func() { run(a.pickImages) },
-		DropFiles:          func(paths []string, at int) { run(func() { a.handleEditorFileDrop(paths, at) }) },
+		DropFiles:          func(paths []string, at int) { a.handleEditorFileDrop(d, paths, at) },
 		PasteImage:         func(data []byte) { run(func() { a.pasteImage(data) }) },
 		LoadImage:          func(url string) editor.ImageResource { return a.imageResourceFor(d, url) },
 		ProbeImage:         func(url string) editor.ImageResource { return a.probeImageResourceFor(d, url) },
@@ -576,6 +648,22 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		TransformImage: func(id string, inlineAt int, url string, op editor.ImageTransform) {
 			a.transformImage(d, id, inlineAt, url, op)
 		},
+		ColorPreset: func(slot int) editor.ColorPreset {
+			return editor.ColorPreset(a.prefs.InlineColorPresets[slot+1])
+		},
+		SaveColorPresets: func(values [4]editor.ColorPreset) {
+			for slot, value := range values {
+				if value.Equal(editor.DefaultColorPreset(slot)) {
+					delete(a.prefs.InlineColorPresets, slot+1)
+				} else {
+					if a.prefs.InlineColorPresets == nil {
+						a.prefs.InlineColorPresets = make(prefs.ColorPresets)
+					}
+					a.prefs.InlineColorPresets[slot+1] = prefs.ColorPreset(value)
+				}
+			}
+			a.savePrefs()
+		},
 		CanOverwriteImage:     func(url string) bool { _, _, ok := a.canSafelyMutateSpaceImage(d, url); return ok },
 		CopyImage:             func(url string) { a.copyImageToClipboard(d, url) },
 		SaveImageAs:           func(url string) { a.saveImageAs(d, url) },
@@ -587,6 +675,8 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		CanTrashImage:         func(url string) bool { _, _, ok := a.canSafelyMutateSpaceImage(d, url); return ok },
 		TrashImageFile:        func(url string) bool { return a.trashImageFile(d, url) },
 		OpenLink:              func(url string) { a.navigateInPane(d, func() { a.followLink(url) }) },
+		CanRevealLink:         func(url string) bool { return a.canRevealAttachment(d, url) },
+		RevealLink:            func(url string) { a.revealImage(d, url) },
 		OpenWiki:              func(name string) { a.navigateInPane(d, func() { a.openWiki(name) }) },
 		OpenTag:               func(tag string) { run(func() { a.openTag(tag) }) },
 		PreviewWiki:           func(name string) editor.WikiPreview { return a.previewWikiFor(d, name) },
@@ -676,6 +766,46 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		RelatedCards:     func() []editor.RelatedCardItem { return a.relatedCardItemsForDoc(d) },
 		OpenRelatedCard:  a.openRelatedCard,
 		CardGeneration:   a.cardGen,
-		Reserved:         a.reservedKeys(),
+		Comments:         a.visibleCommentSpans(d),
+		OnCommentSelection: func(sel editor.CommentSelection) {
+			run(func() { a.startCommentDraft(d, sel) })
+		},
+		OnCommentClick: func(threadID string, anchor ui.Rect) {
+			run(func() {
+				if d.commentsOpen {
+					a.selectCommentThread(d, threadID)
+				} else {
+					a.openCommentPopoverForThread(d, threadID, anchor)
+				}
+			})
+		},
+		OnCommentBlockClick: func(blockID string, anchor ui.Rect) {
+			run(func() {
+				if d.commentsOpen {
+					threads := a.blockThreads(d, blockID)
+					if len(threads) > 0 {
+						a.selectCommentThread(d, threads[0].ID)
+					}
+				} else {
+					a.openCommentPopoverForBlock(d, blockID, anchor)
+				}
+			})
+		},
+		OnCommentHover: func(threadID string) {
+			if d.commentsHoverID != threadID {
+				d.commentsHoverID = threadID
+				a.modelChanged()
+			}
+		},
+		Reserved: a.reservedKeys(),
 	}
+	// Only main-window document panes host the comment composer.
+	if !a.canStartComment(d) {
+		opts.Comments = nil
+		opts.OnCommentSelection = nil
+		opts.OnCommentClick = nil
+		opts.OnCommentBlockClick = nil
+		opts.OnCommentHover = nil
+	}
+	return opts
 }

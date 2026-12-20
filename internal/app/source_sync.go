@@ -186,18 +186,37 @@ func (a *App) sourceMaxScrollY(d *document) float32 {
 	}
 	vpH := a.sourceViewportHeightFor(d)
 	padBot := a.sourcePadBottomFor(d)
-	computed := float32(0)
 	if vpH > 0 && d.sourceLines.Count() > 0 {
-		totalH := max(vpH, d.sourceLines.Height()+sourcePadTop+padBot)
-		computed = max(0, totalH-vpH)
+		return max(0, d.sourceLines.Height()+sourcePadTop+padBot-vpH)
 	}
-	if computed > 0 {
-		if nativeMax := d.previewScroll.MaxY(); nativeMax > 0 && abs32Doc(nativeMax-computed) <= 2 {
-			return nativeMax
+	return 0
+}
+
+// After a reflow the rendered block positions are the reference, unless
+// a user gesture or a pending caret reveal already chose the reading position.
+func (a *App) alignSourceToPreview(d *document) bool {
+	if !d.source || !d.sourceSplit || d.sourcePreviewEd == nil || d.previewScrollCenterPending ||
+		d.sourceScrollLeader != sourceScrollNone || d.sourceClickPending || d.previewClickPending {
+		return false
+	}
+	y, limit, height, _, _ := d.sourcePreviewEd.ScrollMetrics()
+	if height <= 0 || y <= 0.5 || limit <= 0.5 {
+		return false
+	}
+	return a.followPreviewScroll(d, y, 1.5)
+}
+
+func (a *App) followPreviewScroll(d *document, y, tolerance float32) bool {
+	target, ok := a.mapPreviewScrollToSource(d, y)
+	if delta := abs32Doc(d.previewScroll.Y() - target); ok && delta > tolerance {
+		// Nearby lines are already laid out. Only a jump outside the
+		// viewport or to the final page needs a fresh measurement.
+		if delta >= d.sourceViewportH || target >= d.previewScroll.MaxY() {
+			target = d.measuredSourceY(target)
 		}
-		return computed
+		d.previewScroll.SetY(target)
 	}
-	return d.previewScroll.MaxY()
+	return ok
 }
 
 func (a *App) ensureSourceScrollAnchors(d *document) ([]sourceScrollAnchor, float32, float32) {

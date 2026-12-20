@@ -43,51 +43,56 @@ func cellView(
 	opts Options,
 	pal Palette,
 ) {
-	cellViewStyled(st, rec, prop, focused, wrap, leftAlign, 34, nil, opts, pal, nil, nil)
+	cellViewStyled(st, rec, prop, func() bool { return focused }, wrap, leftAlign, 34, nil, opts, pal, nil, nil, nil)
 }
 
 func tableCellView(
 	st *State,
 	rec *database.Record,
 	prop database.Property,
-	focused bool,
+	focusedFn func() bool,
 	wrap bool,
 	leftAlign bool,
 	minH float32,
 	be beTableColors,
 	opts Options,
 	pal Palette,
-	onSelect func(), onTab func(int),
+	onSelect func(), onReturnFocus func(), onTab func(int),
 ) {
-	cellViewStyled(st, rec, prop, focused, wrap, leftAlign, minH, &be, opts, pal, onSelect, onTab)
+	cellViewStyled(st, rec, prop, focusedFn, wrap, leftAlign, minH, &be, opts, pal, onSelect, onReturnFocus, onTab)
 }
 
 func cellViewStyled(
 	st *State,
 	rec *database.Record,
 	prop database.Property,
-	focused bool,
+	focusedFn func() bool,
 	wrap bool,
 	leftAlign bool,
 	minH float32,
 	be *beTableColors,
 	opts Options,
 	pal Palette,
-	onSelect func(), onTab func(int),
+	onSelect func(), onReturnFocus func(), onTab func(int),
 ) {
 	if rec == nil {
 		return
 	}
 
-	type mode struct{ editing, popover bool }
+	type mode struct{ editing, popover, focused bool }
 	ui.DynamicOn(func() mode {
+		focused := false
+		if focusedFn != nil {
+			focused = focusedFn()
+		}
 		return mode{
 			st.Editing.Get() && st.EditRecordID.Get() == rec.ID && st.EditPropID.Get() == prop.ID,
 			st.EditPopoverOpen.Get() && st.ActivePopoverRecordID.Get() == rec.ID && st.ActivePopoverPropID.Get() == prop.ID,
+			focused,
 		}
 	}, func(current mode) {
 		inTable := be != nil
-		editingInline, popoverHere := current.editing, current.popover
+		editingInline, popoverHere, focused := current.editing, current.popover, current.focused
 
 		padY, padX := float32(5), float32(8)
 		fontSize := float32(13)
@@ -127,10 +132,40 @@ func cellViewStyled(
 					inBg, inBorder = be.headerBg, be.primary
 				}
 
-				in := uimenu.InlineInput(&st.EditText, func() { st.CommitTextEdit(opts) }, st.CancelEdit, onTab)
+				in := uimenu.CellInput(
+					&st.EditText,
+					func() {
+						st.CommitTextEdit(opts)
+						if onReturnFocus != nil {
+							onReturnFocus()
+						}
+					},
+					func() {
+						st.CommitTextEdit(opts)
+					},
+					func() {
+						st.CancelEdit()
+						if onReturnFocus != nil {
+							onReturnFocus()
+						}
+					},
+					onTab,
+				)
 				in.Style(s.Grow(1)).Style(s.MinWidth(0)).Style(s.Height(inH)).Style(s.Padding(2, inPadX)).
 					Style(s.TextColor(pal.Text)).Style(s.Background(inBg)).Style(s.Radius(inRad)).Style(s.BorderWidth(1), s.BorderColor(inBorder)).
 					AutoFocus().Label(prop.Name)
+				if st.EditSelectAll {
+					if st.Store == nil || st.Store.Revision() == st.renderedRevision {
+						st.EditSelectAll = false
+					}
+					in.SetTextSelection(0, len([]rune(st.EditText)))
+				} else if st.EditCaretEnd {
+					if st.Store == nil || st.Store.Revision() == st.renderedRevision {
+						st.EditCaretEnd = false
+					}
+					end := len([]rune(st.EditText))
+					in.SetTextSelection(end, end)
+				}
 				st.EditFocusPending = false
 			})
 			return
@@ -171,8 +206,14 @@ func cellViewStyled(
 					})
 				}
 				cb.OnChange(func() {
+					if onSelect != nil {
+						onSelect()
+					}
 					if !readOnlyProp {
 						st.setCellAndNotify(rec.ID, prop.ID, database.BoolValue(checked), opts)
+					}
+					if onReturnFocus != nil {
+						onReturnFocus()
 					}
 				})
 
@@ -229,18 +270,22 @@ func cellViewStyled(
 						el.Style(s.SingleLine(true))
 					}
 					boxHover := hoverState(box)
-					ui.Show(func() bool { return boxHover.Get() || focused }, func() {
-						btn := ui.Box().Key("open-url").Style(s.Width(22), s.Height(22)).Style(s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
-							Role(ui.RoleButton).Label(i18n.T("打开链接")).Tooltip(u)
-						btn.Style(s.Hover(s.Background(pal.Surface)))
-						btn.Children(func() {
-							ui.Icon(iconExternal).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
-						})
-						btn.OnClick(func() {
-							if opts.OnOpenURL != nil {
-								opts.OnOpenURL(u)
-							}
-							return
+					// Reserve the 22x22 slot unconditionally so showing the external-link
+					// button on hover never narrows wrapped URL text or jitters row height.
+					ui.Box().Key("open-url-slot").Style(s.Width(22), s.Height(22), s.NoShrink(true)).Children(func() {
+						ui.Show(func() bool { return boxHover.Get() || focused }, func() {
+							btn := ui.Box().Key("open-url").Style(s.Width(22), s.Height(22)).Style(s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer)).
+								Role(ui.RoleButton).Label(i18n.T("打开链接")).Tooltip(u)
+							btn.Style(s.Hover(s.Background(pal.Surface)))
+							btn.Children(func() {
+								ui.Icon(iconExternal).Style(s.FontSize(12), s.TextColor(pal.TextMuted))
+							})
+							btn.OnClick(func() {
+								if opts.OnOpenURL != nil {
+									opts.OnOpenURL(u)
+								}
+								return
+							})
 						})
 					})
 				}
@@ -299,9 +344,14 @@ func cellViewStyled(
 						initial = val.PlainString()
 					}
 					st.StartEditCell(rec.ID, prop.ID, initial)
+					return
 				} else if isPopoverProp(prop.Type) {
 					st.OpenCellPopover(rec, prop, opts.Now)
+					return
 				}
+			}
+			if onReturnFocus != nil {
+				onReturnFocus()
 			}
 		})
 

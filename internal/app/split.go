@@ -331,9 +331,7 @@ func (a *App) separateSplit() {
 	if !a.confirmLeaveDocs(leaving, a.separateSplit) {
 		return
 	}
-	for _, d := range leaving {
-		a.rememberReadingPosition(d)
-	}
+	a.rememberPanePositions()
 	s.panes = slices.Delete(s.panes, s.active, s.active+1)
 	s.active = min(s.active, len(s.panes)-1)
 	a.equalSplit()
@@ -356,7 +354,11 @@ func (a *App) separateSplit() {
 	a.modelChanged()
 }
 
-func (a *App) suspendSplit() { a.syncSplit(); a.split = nil }
+func (a *App) suspendSplit() {
+	a.syncSplit()
+	a.rememberPanePositions()
+	a.split = nil
+}
 
 func (a *App) restoreSplit(s *splitGroup, index int) bool {
 	if s == nil {
@@ -583,6 +585,7 @@ func (a *App) runPaletteAction(act action) {
 }
 
 func (a *App) replaceReferences(old, replacement *document) {
+	preserveDocumentViewState(old, replacement)
 	if a.doc == old {
 		a.doc = replacement
 	}
@@ -685,6 +688,12 @@ func (a *App) grouped(sp *space.Space, rel string) bool {
 // A suspended group's conflict must be reachable even when it prevents
 // navigation. Reveal it directly, without re-entering the save guard.
 func (a *App) showSaveFailure(d *document) {
+	// A detached editor already has a window for its conflict. Installing it
+	// as the main document as well would replace an unrelated draft.
+	if w := a.windowOf(d.space.ID, d.rel); w != nil && w.doc == d {
+		w.win.Focus()
+		return
+	}
 	if a.activateDocument(d) {
 		d.ed.Focus()
 		return

@@ -160,6 +160,20 @@ func TestOpenRenderExtractAndSearch(t *testing.T) {
 	}
 }
 
+func TestOpenBytesPureGo(t *testing.T) {
+	doc, err := OpenBytesPureGo(buildSamplePDF(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Close()
+	if doc.plat != nil {
+		t.Fatalf("unexpected native backend %T", doc.plat)
+	}
+	if doc.PageCount() != 2 || !strings.Contains(doc.PageText(0), "架构总览") || !strings.Contains(doc.PageText(1), "Benchmark") {
+		t.Fatalf("unexpected PDF pages: %d, %q", doc.PageCount(), doc.PlainText(0))
+	}
+}
+
 func TestCardCropSelectsOnlyOnePDFColumn(t *testing.T) {
 	var buf bytes.Buffer
 	w := pdf.NewWriter(&buf, "columns")
@@ -203,6 +217,9 @@ func TestInvalidAndEncryptedPDF(t *testing.T) {
 		"4 0 obj\n<< /Filter /Standard /V 2 /R 3 /O <00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF> /U <FFEEDDCCBBAA9988776655443322110000000000000000000000000000000000> /P -4 >>\nendobj\n" +
 		"xref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000184 00000 n \n" +
 		"trailer\n<< /Size 5 /Root 1 0 R /Encrypt 4 0 R >>\nstartxref\n365\n%%EOF\n"
+	if _, err := OpenBytesPureGo([]byte(encPDF)); !errors.Is(err, ErrEncrypted) {
+		t.Fatalf("OpenBytesPureGo: expected ErrEncrypted, got %v", err)
+	}
 	if _, err := parseRawPDF([]byte(encPDF)); !errors.Is(err, ErrEncrypted) {
 		t.Fatalf("expected ErrEncrypted from pure-Go parser, got %v", err)
 	}

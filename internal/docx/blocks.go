@@ -781,12 +781,13 @@ func (e *exporter) renderCodeBlock(bw *blockWriter, b *document.Block, availWidt
 				colHex = hexRGB(tok.Color)
 			}
 			rp := runProps{
-				monospace: true,
-				bold:      tok.Bold,
-				italic:    tok.Italic,
-				noProof:   true,
-				colorHex:  colHex,
-				szHalfPt:  19,
+				monospace:  true,
+				fontFamily: e.opts.CodeFontFamily,
+				bold:       tok.Bold,
+				italic:     tok.Italic,
+				noProof:    true,
+				colorHex:   colHex,
+				szHalfPt:   19,
 			}
 			p.WriteString(`<w:r>`)
 			writeRPr(&p, rp)
@@ -798,7 +799,7 @@ func (e *exporter) renderCodeBlock(bw *blockWriter, b *document.Block, availWidt
 		if !emittedAny {
 			// Preserve exact empty line vertical metrics inside code block
 			p.WriteString(`<w:r>`)
-			writeRPr(&p, runProps{monospace: true, noProof: true, szHalfPt: 19})
+			writeRPr(&p, runProps{monospace: true, fontFamily: e.opts.CodeFontFamily, noProof: true, szHalfPt: 19})
 			p.WriteString(`<w:t xml:space="preserve"> </w:t></w:r>`)
 		}
 		p.WriteString(`</w:p>`)
@@ -1275,7 +1276,7 @@ func (e *exporter) renderImageBlock(bw *blockWriter, b *document.Block, availWid
 	indDxa := baseIndentDxa + b.Indent*360
 	align := b.Align
 	if align == "" {
-		align = "center"
+		align = "left"
 	}
 	maxWidthDIP := float32(max(720, availWidthDxa-indDxa)) / dxaPerDIP
 
@@ -1382,11 +1383,28 @@ func (e *exporter) emitBlockPicture(bw *blockWriter, rm *RenderedMedia, reqW, re
 	return true
 }
 
+func isDefaultImageAlt(alt, src string) bool {
+	alt = strings.TrimSpace(alt)
+	if alt == "" {
+		return true
+	}
+	name := cleanResourceName(src)
+	if name != "" {
+		if strings.EqualFold(alt, name) {
+			return true
+		}
+		if ext := path.Ext(name); ext != "" && strings.EqualFold(alt, strings.TrimSuffix(name, ext)) {
+			return true
+		}
+	}
+	return alt == i18n.T("粘贴的图片") || alt == "粘贴的图片" || alt == "Pasted image"
+}
+
 func (e *exporter) emitBlockPictureAndCaption(bw *blockWriter, rm *RenderedMedia, b *document.Block, align string, indDxa int, maxWidthDIP float32, rels *relsTable, inFootnote bool, alt string) bool {
 	if !e.emitBlockPicture(bw, rm, b.ImageWidth, b.ImageHeight, align, indDxa, maxWidthDIP, rels, alt) {
 		return false
 	}
-	if strings.TrimSpace(b.VisibleText()) != "" {
+	if !isDefaultImageAlt(b.VisibleText(), b.URL) {
 		bw.writeParagraph(e.renderCaptionRuns(b.Runs, align, indDxa, maxWidthDIP, rels, inFootnote))
 	}
 	return true

@@ -20,6 +20,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/tex"
 	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -32,6 +33,9 @@ type layoutPageKey struct {
 	zoom                          float32
 	fullWidth                     bool
 	fontFamily                    string
+	latinFontFamily               string
+	codeFontFamily                string
+	fontRevision                  uint64
 	noteKey                       string
 	codeNoWrap                    bool
 	codeMaxHeight, imageMaxHeight float32
@@ -43,6 +47,9 @@ func sameLayoutPageKey(a, b layoutPageKey) bool {
 		a.fontSize == b.fontSize &&
 		a.lineHeight == b.lineHeight &&
 		a.fontFamily == b.fontFamily &&
+		a.latinFontFamily == b.latinFontFamily &&
+		a.codeFontFamily == b.codeFontFamily &&
+		a.fontRevision == b.fontRevision &&
 		a.column == b.column &&
 		a.zoom == b.zoom &&
 		a.fullWidth == b.fullWidth &&
@@ -126,6 +133,7 @@ type Editor struct {
 	cacheClock                                     uint64
 	heightHints                                    map[string]heightHint
 	images                                         map[string]ImageResource
+	imageKeep                                      map[string]bool // reusable scratch for TrimImages
 	loadImage                                      func(string) ImageResource
 	imageCaptionID                                 string
 	imageViewer                                    imageViewer
@@ -139,13 +147,14 @@ type Editor struct {
 	layoutInputs                                   layoutInputs
 	cacheTheme                                     ui.Theme
 	ready, focused, dragging, reveal               bool
+	suspended                                      bool
+	onUnmount                                      func()
 	selectionDrag                                  selectionDrag
 	pressedCodeID, contextCodeID                   string
 	preferredX                                     float32
 	vertical                                       bool
 	lastInput                                      time.Time
-	dragID                                         string
-	dropIndex                                      int
+	dragID, dropID                                 string
 	resizing                                       *columnHandle
 	resizeX                                        float32
 	menuOpen                                       bool
@@ -155,17 +164,19 @@ type Editor struct {
 	menuSub                                        string
 	menuScroll                                     scrollPosition
 
-	tableSel                     tableSelection
-	cellFillOpen, cellFillOpened bool
-	foldButtons                  []foldButton
-	revealKey                    [2]uint64
-	find                         finder
-	revealAt                     *ui.TextInputRange
+	tableSel                      tableSelection
+	cellFillOpen, cellFillOpened  bool
+	cellAlignOpen, cellVAlignOpen bool
+	foldButtons                   []foldButton
+	revealKey                     [2]uint64
+	find                          finder
+	revealAt                      *ui.TextInputRange
 	// lastAnnotation is the hand-drawn mark the bar's pen applies;
 	// drawIn the new mark drawing itself; annotatePanel the mark picker.
 	lastAnnotation, lastAnnotationColor string
 	drawIn                              annotationReveal
 	annotatePanel, annotatePanelOpened  bool
+	colors                              *inlineColorPanel // Active color panel.
 	reduceMotion                        bool
 	markPop                             markPopover
 	openReveal                          openReveal
@@ -195,71 +206,78 @@ type Editor struct {
 	slashReveal    bool
 	slashScroll    scrollPosition
 
-	linkOpen                  bool
-	linkURL                   string
-	linkText                  string
-	linkImage                 bool
-	linkImageAt               int
-	linkHasInlineImage        bool
-	linkRange                 ui.TextInputRange
-	linkOpened                bool
-	pendingLink               linkSpan
-	pendingLinkDown           ui.Point
-	pendingToggleID           string
-	pendingToggleDown         ui.Point
-	inlineEditing, laidInline string
-	notes                     map[string]noteTarget
-	noteReturn                int
-	noteHasReturn             bool
-	noteOriginID              string
-	noteOriginOffset          int
-	readingSize, readingLine  float32
-	pageZoom                  float32
-	onZoom                    func(float32)
-	onActivity                func(InputActivity)
-	zoomWheelAccum            float32
-	fontFamily                string
-	openLink                  func(string)
-	directLinks               bool
-	disableFind               bool
-	hideReadOnlyNotice        bool
-	readOnlyNotice            string
-	hideFrontmatter           bool
-	laidFM                    frontmatterLayoutKey
-	outline                   []outlineItem
-	outlineState              outlineState
-	minimap                   minimapState
-	pointer                   ui.Point
-	pointerInside             bool
-	clickSeq                  uint64
-	clickPoint                ui.Point
-	copiedID                  string
-	copiedAt                  time.Time
-	page                      Page
-	laidPage                  layoutPageKey
-	colorOpen                 bool
-	colorID                   string
-	langOpen                  bool
-	langID                    string
-	langClosedByOutside       string
-	langAt                    ui.Rect
-	colorAt                   ui.Rect
-	listNumOpen               bool
-	listNumOpened             bool
-	listNumID                 string
-	listNumAt                 ui.Rect
-	listNumText               string
-	listNumFocusInput         bool
-	listNumRevision           uint64
-	words                     int
-	wordsRevision             uint64
-	wordsReady                bool
-	wordCache                 map[string]cachedWordCount
-	accessDoc                 *document.Document
-	accessRev                 uint64
-	accessStart               int
-	accessEnd                 int
-	accessVal                 string
+	linkOpen                      bool
+	linkURL                       string
+	linkText                      string
+	linkImage                     bool
+	linkImageAt                   int
+	linkHasInlineImage            bool
+	linkRange                     ui.TextInputRange
+	linkOpened                    bool
+	pendingLink                   linkSpan
+	pendingLinkDown               ui.Point
+	pendingToggleID               string
+	pendingToggleDown             ui.Point
+	inlineEditing, laidInline     string
+	notes                         map[string]noteTarget
+	noteReturn                    int
+	noteHasReturn                 bool
+	noteOriginID                  string
+	noteOriginOffset              int
+	readingSize, readingLine      float32
+	pageZoom                      float32
+	onZoom                        func(float32)
+	onActivity                    func(InputActivity)
+	zoomWheelAccum                float32
+	fontFamily                    string
+	latinFontFamily               string
+	codeFontFamily                string
+	fontRevision                  uint64
+	pdfBodyFont, pdfBodyLatinFont bool
+	pdfCodeFont                   bool
+	openLink                      func(string)
+	canRevealLink                 func(string) bool
+	revealLink                    func(string)
+	directLinks                   bool
+	disableFind                   bool
+	hideReadOnlyNotice            bool
+	readOnlyNotice                string
+	hideFrontmatter               bool
+	laidFM                        frontmatterLayoutKey
+	outline                       []outlineItem
+	outlineState                  outlineState
+	minimap                       minimapState
+	pointer                       ui.Point
+	pointerInside                 bool
+	clickSeq                      uint64
+	clickPoint                    ui.Point
+	copiedID                      string
+	copiedAt                      time.Time
+	page                          Page
+	laidPage                      layoutPageKey
+	colorOpen                     bool
+	colorID                       string
+	langOpen                      bool
+	langID                        string
+	langClosedByOutside           string
+	langAt                        ui.Rect
+	colorAt                       ui.Rect
+	listNumOpen                   bool
+	listNumOpened                 bool
+	listNumID                     string
+	listNumAt                     ui.Rect
+	listNumText                   string
+	listNumFocusInput             bool
+	listNumRevision               uint64
+	words                         int
+	wordsRevision                 uint64
+	wordsReady                    bool
+	wordCache                     map[string]cachedWordCount
+	accessDoc                     *document.Document
+	accessRev                     uint64
+	accessStart                   int
+	accessEnd                     int
+	accessVal                     string
 	// wiki completes the [[link]] being typed (wikilinks.go).
 	wiki wikiState
 	// footerH is the height the host's footer took the last frame.
@@ -372,6 +390,14 @@ type Editor struct {
 	codeScrollX                 map[string]float32
 	codeBarDrag                 string
 	codeBarGrab                 float32
+	comments                    []CommentSpan
+	commentHoverID              string
+	commentHoverBadge           string
+	commentBadges               []commentBadgeHit
+	onCommentSelection          func(CommentSelection)
+	onCommentClick              func(string, ui.Rect)
+	onCommentBlockClick         func(string, ui.Rect)
+	onCommentHover              func(string)
 	codeMaxHeight               float32
 	imageMaxHeight              float32
 	codeExpanded                map[string]bool
@@ -389,10 +415,13 @@ type Editor struct {
 	// column is the text column's width as last laid out.
 	column float32
 	// complete is the list of emoji and mentions being typed (complete.go);
+	// calc is the inline math calculator pill under the caret (calc.go);
 	// autoSpace puts a space between Chinese and Latin text as it is typed.
-	complete      completion
-	autoSpace     bool
-	copyPlainText bool
+	complete         completion
+	calc             inlineCalc
+	autoSpace        bool
+	copyPlainText    bool
+	decodePastedURLs bool
 	// goalEditing shows the box that takes a word goal of the writer's own.
 	goalEditing bool
 	goalText    string
@@ -404,33 +433,41 @@ type Editor struct {
 	loadRawImage      func(string) image.Image
 	ctxInlineImg      inlineImageContext
 
-	motion          motionState
-	dragStartY      float32
-	dragY           float32
-	dragActive      bool
-	inlineMath      inlineMathEdit
-	inlineValidBox  tex.Box
-	inlineValidID   string
-	inlinePopRect   ui.Rect
-	inlinePopSource ui.Rect
-	inlinePopLayout *textlayout.TextLayout
-	inlinePopStart  int
-	inlinePopLen    int
-	inlineScroll    inlineSourceScroll
-	smartBack       smartRollback
-	mathFence       mathFenceRollback
-	tableDrag       tableRowDrag
-	tableColDrag    tableColDrag
-	resizeMoved     bool
-	scrollGlide     scrollGlideState
-	unfoldPending   bool
-	taskAnim        map[string]time.Time
-	imageEnter      imageEnterState
-	captionedImages map[string]bool
-	scrollBounds    ui.Rect
-	surfaceReserve  float32
-	uiTextCache     map[uiTextCacheKey]*textlayout.TextLayout
-	codeLineStarts  map[string]cachedCodeLines
+	motion            motionState
+	dragStartY        float32
+	dragX, dragY      float32
+	dragActive        bool
+	imgDrag           imageDragState
+	handleImageDrop   imageDropTarget
+	inlineMath        inlineMathEdit
+	inlineValidBox    tex.Box
+	inlineValidID     string
+	inlinePopRect     ui.Rect
+	inlinePopSource   ui.Rect
+	inlinePopLayout   *textlayout.TextLayout
+	inlinePopStart    int
+	inlinePopLen      int
+	inlineScroll      inlineSourceScroll
+	smartBack         smartRollback
+	filledInline      *inlineFill
+	mathFence         mathFenceRollback
+	tableDrag         tableRowDrag
+	tableColDrag      tableColDrag
+	resizeMoved       bool
+	scrollGlide       scrollGlideState
+	unfoldPending     bool
+	taskAnim          map[string]time.Time
+	imageEnters       map[string]imageEnterEntry
+	captionedImages   map[string]bool
+	hideImageCaptions bool
+	inImageRow        bool
+	imageRowID        string
+	imageRowCol       int
+	imageRowCount     int
+	scrollBounds      ui.Rect
+	surfaceReserve    float32
+	uiTextCache       map[uiTextCacheKey]*textlayout.TextLayout
+	codeLineStarts    map[string]cachedCodeLines
 }
 
 type row struct {
@@ -532,6 +569,7 @@ type decoration struct {
 	// visible without focus.
 	column         *document.Block
 	empty          bool
+	imageRow       bool
 	mermaidHidden  bool
 	mermaidWellOff float32
 	boardEditing   bool
@@ -698,20 +736,34 @@ type blockHandle struct {
 	yApplied float64
 }
 
+const (
+	// marginBtnSize, marginBtnRadius and marginBtnStep keep the left-margin
+	// edit controls (+, grip, heading/fold) and right-margin bookmark button
+	// identical in cube size, radius, spacing and hover styling.
+	marginBtnSize   float32 = 22
+	marginBtnRadius float32 = 6
+	marginBtnStep   float32 = 24
+)
+
 // plus is the add button left of the grip, as Notion's.
 func (h blockHandle) plus() ui.Rect {
 	r := h.rect
-	r.X -= 26
+	r.X -= marginBtnStep
 	return r
 }
 
-// foldButton is the triangle that folds a heading or list item.
+// foldButton is the triangle that folds a heading or list item, or a heading's
+// hover level badge (H1..H6) that morphs into the fold triangle on direct hover.
 type foldButton struct {
 	id     string
 	rect   ui.Rect
 	folded bool
 	// always shows the triangle, as a toggle's, not only under the pointer.
-	always   bool
+	always bool
+	// headingLevel is 1..6 for heading blocks (0 for lists and toggles).
+	headingLevel int
+	// foldable reports whether clicking this slot toggles folding.
+	foldable bool
 	yApplied float64
 }
 
@@ -722,7 +774,9 @@ type columnHandle struct {
 	col            int
 	x, y, h, width float32
 	widths         []float32
+	equalWidths    []float32
 	isColumns      bool
+	isImageRow     bool
 	yApplied       float64
 }
 
@@ -753,6 +807,7 @@ const (
 // each resize frame. Runs are copied only when the shape actually changes.
 type shapeStyle struct {
 	font                                   textlayout.Font
+	latinFontFamily                        string
 	align, kind, language, revealed, notes string
 	checked, header, noWrap                bool
 }
@@ -800,20 +855,33 @@ type Options struct {
 	// OnZoom, when set, receives updated zoom values from ⌘/Ctrl+wheel and trackpad pinch.
 	Zoom   float32
 	OnZoom func(float32)
+	// OnVirtualWheel runs when a virtual page consumes a mouse wheel event
+	// before it can reach an enclosing scroll handler.
+	OnVirtualWheel func()
 	// OnActivity, when set, receives lightweight typing/enter/delete signals.
 	OnActivity func(InputActivity)
 	// Column is the text column's width, 0 for 820. FullWidth spans the full
 	// viewport width, keeping only the side gutters. Code keeps its monospace.
-	FontFamily   string
-	DocTitle     string
-	Column       float32
-	FullWidth    bool
-	Width        float32
-	Theme        *ui.Theme
-	LoadImage    func(string) ImageResource
-	ProbeImage   func(string) ImageResource
-	TrimImages   func(keep map[string]bool) []string
-	LoadRawImage func(string) image.Image
+	FontFamily      string
+	LatinFontFamily string
+	CodeFontFamily  string
+	// FontRevision changes when the host registers or removes a font face.
+	FontRevision uint64
+	// PDFBodyFont, PDFBodyLatinFont and PDFCodeFont identify faces registered
+	// by the PDF host.
+	PDFBodyFont, PDFBodyLatinFont, PDFCodeFont bool
+	DocTitle                                   string
+	Column                                     float32
+	FullWidth                                  bool
+	Width                                      float32
+	Theme                                      *ui.Theme
+	LoadImage                                  func(string) ImageResource
+	ProbeImage                                 func(string) ImageResource
+	TrimImages                                 func(keep map[string]bool) []string
+	LoadRawImage                               func(string) image.Image
+	// StaticPreviewHeight limits image decoding to a non-scrolling thumbnail's
+	// visible height, in layout DIPs before scaling. Zero enables preloading.
+	StaticPreviewHeight float32
 	// ReplaceImage selects a new file for a stable block ID. RevealImage
 	// opens its local file (or nearest existing folder) in the file manager.
 	ReplaceImage       func(id, url string)
@@ -848,6 +916,10 @@ type Options struct {
 	// Page are the page's colors beyond Theme; empty ones follow Theme.
 	Page     Page
 	OpenLink func(string)
+	// CanRevealLink reports whether url is a local attachment link the host
+	// can show in the file manager; RevealLink shows it.
+	CanRevealLink func(url string) bool
+	RevealLink    func(url string)
 	// OpenWiki opens the document a [[link]] names, ⌘-clicked; OpenTag
 	// shows the documents of a #tag. WikiSuggest lists the documents to
 	// complete a [[link]] being typed with, by what is typed of its name.
@@ -867,8 +939,9 @@ type Options struct {
 	// clipboard during standard copy and omits external HTML/Markdown formats
 	// so external apps paste plain text while ArcMD keeps fragmentFormat for
 	// in-app rich paste.
-	CopyPlainText bool
-	PreviewWiki   func(name string) WikiPreview
+	CopyPlainText    bool
+	DecodePastedURLs bool
+	PreviewWiki      func(name string) WikiPreview
 	// Footer, when set, draws below the document, in the page's text
 	// column: the host's backlinks.
 	Footer func()
@@ -884,11 +957,16 @@ type Options struct {
 	// Bindings rebind the editor's commands (DefaultBindings) to other
 	// keys; a command left out keeps its default.
 	Bindings           map[string]Combo
+	ColorPreset        func(int) ColorPreset // Loads a preset by slot.
+	SaveColorPresets   func([4]ColorPreset)  // Saves presets without editing the document.
 	OnCustomizeToolbar func()
 	// OnAskAssistant invokes the Space Assistant from the editor context menu.
 	// action is one of "polish", "rewrite", "translate", "summarize", or "ask";
 	// selection is the editor's current SelectedText() (empty when collapsed).
 	OnAskAssistant func(action, selection string)
+	// PluginMenuItems returns plugin-contributed editor context menu items for
+	// the current selection state (hasSelection is true when Anchor != Caret).
+	PluginMenuItems func(hasSelection bool) []PluginMenuItem
 	// Outline opens the outline beside the page; SetOutline, when set,
 	// shows the outline's buttons and keeps what the reader picks. Without
 	// it the page has no outline, as in thumbnails.
@@ -965,6 +1043,12 @@ type Options struct {
 	RelatedCards     func() []RelatedCardItem
 	OpenRelatedCard  func(item RelatedCardItem)
 	CardGeneration   uint64
+	// Comments overlay, margin badges, and selection trigger callbacks.
+	Comments            []CommentSpan
+	OnCommentSelection  func(CommentSelection)
+	OnCommentClick      func(threadID string, anchor ui.Rect)
+	OnCommentBlockClick func(blockID string, anchor ui.Rect)
+	OnCommentHover      func(threadID string)
 }
 
 func New(markdown string) *Editor { return FromOwnedDocument(ImportMarkdown(markdown)) }
@@ -980,7 +1064,7 @@ func FromOwnedDocument(doc *document.Document) *Editor {
 
 func newEditorWithBuffer(buf *Buffer) *Editor {
 	// The color button starts out as a yellow highlighter.
-	e := &Editor{Buffer: buf, cache: make(map[string]cachedShape), images: make(map[string]ImageResource), dropIndex: -1, lastAnnotation: "wavy",
+	e := &Editor{Buffer: buf, cache: make(map[string]cachedShape), images: make(map[string]ImageResource), lastAnnotation: "wavy",
 		wiki: wikiState{dismissed: -1}, complete: completion{dismissed: -1}}
 	buf.OnChange = func() {
 		e.RefreshResources()
@@ -1072,6 +1156,7 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 		e.refused = true
 		return
 	}
+	e.noteTextInput()
 	e.readOnlySpace = false
 	e.sourcePreview = sourcePreview{}
 	e.revealFoldedCodeForEdit(r)
@@ -1091,12 +1176,18 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 			text = e.spaced(text, e.Caret)
 		}
 	}
+	e.continueInlineFill(r, text == "")
+	typedCloser := strings.HasSuffix(text, ")") && e.caretCommit(r)
 	if !e.skipNoteSectionCloser(r, text) && !e.pairInput(r, text) {
 		e.Buffer.ReplaceText(r, text)
 	}
 	if strings.HasSuffix(text, ")") {
 		e.compileTypedImage(e.Caret)
+		if typedCloser {
+			e.compileTypedLink()
+		}
 	}
+	e.advanceInlineFill()
 	e.promoteNoteSection()
 	e.reveal, e.vertical = true, false
 	leaf := e.Engine.LeafAt(e.Caret)
@@ -1114,6 +1205,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		e.refused = e.refused || text != ""
 		return
 	}
+	e.noteTextInput()
 	e.readOnlySpace = false
 	e.sourcePreview = sourcePreview{}
 	e.revealFoldedCodeForEdit(r)
@@ -1126,6 +1218,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 	// The IME edits the visible preedit range before it commits. Keep a
 	// surrounding auto-pair at its new offsets during each replacement.
 	trackPairs := len(e.pairs) > 0 && e.pairRevision == e.Revision()
+	cancelAtCaret := text == "" && r == nil && e.mark != nil && e.markAtCaret
 	if trackPairs {
 		if _, ok := e.pendingImagePair(); ok && !e.Composing() {
 			// Capture the committed path before the IME displays its preedit.
@@ -1141,12 +1234,19 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		e.shiftPairs(target, document.Len(text))
 	}
 	e.Buffer.SetMarkedText(r, text, selected)
-	if trackPairs && e.Composing() {
+	if trackPairs && (e.Composing() || cancelAtCaret) {
 		e.pairRevision = e.Revision()
 	}
 	e.reveal = true
 	if text != "" {
 		e.emitActivity(ActivityType)
+	}
+}
+
+// Native text and IME commits can arrive without a preceding key event.
+func (e *Editor) noteTextInput() {
+	if e.mount != nil && e.services != nil {
+		e.lastInput = e.services.Now()
 	}
 }
 
@@ -1166,6 +1266,7 @@ func View(e *Editor, o Options) ui.Element {
 		o = mount.options
 		e.asyncPDF = o.AsyncPDF && !c.Instant()
 		e.noAutoPair, e.autoSpace, e.copyPlainText, e.codeNoWrap = o.NoAutoPair, o.AutoSpace, o.CopyPlainText, o.CodeNoWrap
+		e.decodePastedURLs = o.DecodePastedURLs
 		e.noCodeAutoFormat = o.NoCodeAutoFormat
 		e.codeMaxHeight, e.imageMaxHeight = o.CodeMaxHeight, o.ImageMaxHeight
 		if e.ReadOnly {
@@ -1198,6 +1299,7 @@ func View(e *Editor, o Options) ui.Element {
 			e.openReveal = openReveal{checked: true, pending: o.DrawAnnotations && hasAnnotations(e.Doc.Blocks)}
 		}
 		e.openWiki, e.openTag, e.openLink = o.OpenWiki, o.OpenTag, o.OpenLink
+		e.canRevealLink, e.revealLink = o.CanRevealLink, o.RevealLink
 		e.directLinks, e.disableFind, e.hideReadOnlyNotice, e.hideFrontmatter = o.DirectLinks, o.DisableFind, o.HideReadOnlyNotice, o.HideFrontmatter
 		e.readOnlyNotice = o.ReadOnlyNotice
 		e.loadWhiteboard = o.LoadWhiteboard
@@ -1238,6 +1340,11 @@ func View(e *Editor, o Options) ui.Element {
 		e.header.pickCover = o.PickCover
 		e.bookmarks.marks, e.bookmarks.toggle, e.bookmarks.label, e.bookmarks.key = o.Bookmarks, o.ToggleBookmark, o.LabelBookmark, o.BookmarkKey
 		e.reserved = o.Reserved
+		e.comments = slices.Clone(o.Comments)
+		e.onCommentSelection = o.OnCommentSelection
+		e.onCommentClick = o.OnCommentClick
+		e.onCommentBlockClick = o.OnCommentBlockClick
+		e.onCommentHover = o.OnCommentHover
 
 		if cb := o.SetOutline; cb != nil {
 			o.SetOutline = func(open bool) { mount.options.Outline = open; cb(open) }
@@ -1251,7 +1358,8 @@ func View(e *Editor, o Options) ui.Element {
 	pane.ObserveInput(func(ui.InputEvent) { e.invalidate() })
 	// The outline, open, takes room beside the page: the page slides over
 	// as it opens, keeping offscreen shaping while it moves.
-	e.reduceMotion = c.Preferences().ReduceMotion
+	e.reduceMotion = ui.Untrack(func() bool { return c.Preferences().ReduceMotion })
+	ui.Watch(func() bool { return c.Preferences().ReduceMotion }, func(v, _ bool) { e.reduceMotion = v })
 	if e.viewport <= 0 {
 
 		e.viewport = c.Size().Peek().Height
@@ -1264,7 +1372,7 @@ func View(e *Editor, o Options) ui.Element {
 	var surface ui.Element
 	pane.Children(func() {
 		scroll := ui.ScrollView().Key("page-scroll").Style(s.Grow(1), s.MinHeight(0))
-		scroll.TrackScroll(e.Scroll.Track())
+		scroll.Scrollbars(false).TrackScroll(e.Scroll.Track())
 		scrollSize := scroll.Size()
 		windowSize := c.Size()
 		scroll.Children(func() {
@@ -1278,6 +1386,8 @@ func View(e *Editor, o Options) ui.Element {
 					e.focused = focused
 					if focused {
 						e.lastInput = c.Now()
+					} else {
+						e.colors = nil
 					}
 					e.invalidate()
 				})
@@ -1372,6 +1482,13 @@ func View(e *Editor, o Options) ui.Element {
 					inside := surface.Bounds().Contains(ui.Point{X: surface.Bounds().X + px, Y: surface.Bounds().Y + py})
 					e.pointer = ui.Point{X: px, Y: py}
 					e.pointerWindow = ui.Point{X: surface.Bounds().X + px, Y: surface.Bounds().Y + py}
+					e.hoverID = ""
+					e.boardHoverID = ""
+					if inside {
+						if i := sort.Search(len(e.handles), func(i int) bool { return e.indexedHandle(i).top > py+4 }) - 1; i >= 0 {
+							e.hoverID = e.indexedHandle(i).id
+						}
+					}
 					hoveredDirectLink := false
 					if inside {
 						if e.ReadOnly && e.directLinks {
@@ -1384,7 +1501,24 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					_, hoveredEndParagraph := e.hoveredEndParagraph()
 					_, hoveredFold := e.foldControlAt(px, py)
-					hoveredToggle := hoveredFold || e.hoveredToggleSummary(px, py)
+					_, hoveredEllipsis := e.foldedHeadingEllipsisAt(px, py)
+					hoveredHandle := !e.ReadOnly && e.hoveredHandleButton(px, py)
+					hoveredToggle := hoveredFold || hoveredEllipsis || hoveredHandle || e.hoveredToggleSummary(px, py)
+					hoveredCommentBadge, _, hasCommentBadge := "", ui.Rect{}, false
+					hoveredCommentID := ""
+					if inside {
+						hoveredCommentBadge, _, hasCommentBadge = e.commentBadgeAt(px, py)
+						if !hasCommentBadge {
+							hoveredCommentID, _ = e.commentAtPoint(px, py)
+						}
+					}
+					prevBadge := e.commentHoverBadge
+					prevCommentHover := e.commentHoverID
+					e.commentHoverBadge = hoveredCommentBadge
+					e.commentHoverID = hoveredCommentID
+					if prevCommentHover != hoveredCommentID && e.onCommentHover != nil {
+						e.onCommentHover(hoveredCommentID)
+					}
 					cursor := s.CursorText
 					switch {
 					case e.dragging:
@@ -1393,6 +1527,8 @@ func View(e *Editor, o Options) ui.Element {
 						cursor = s.CursorResizeEW
 					case e.dragID != "" || e.tableDrag.holding || e.tableColDrag.holding || e.blocks.marquee || e.codeBarDrag != "" || e.codeVBarDrag != "":
 						cursor = s.CursorDefault
+					case hasCommentBadge:
+						cursor = s.CursorPointer
 					case hoveredDirectLink || hoveredToggle:
 						cursor = s.CursorPointer
 					case !e.ReadOnly && e.hoveredNumberedMarker() != nil:
@@ -1410,17 +1546,12 @@ func View(e *Editor, o Options) ui.Element {
 						surface.Style(s.Cursor(cursor))
 						hasCursor, lastCursor = true, cursor
 					}
-					e.hoverID = ""
-					e.boardHoverID = ""
-					if inside {
-						if i := sort.Search(len(e.handles), func(i int) bool { return e.indexedHandle(i).top > py+4 }) - 1; i >= 0 {
-							e.hoverID = e.indexedHandle(i).id
-						}
-					}
 					curHeaderShown := !e.ReadOnly && e.headerShown()
 					curCoverHover := !e.ReadOnly && !e.header.moving && e.hovered(e.header.coverRect, 0)
 					return prevHeaderShown != curHeaderShown ||
 						prevCoverHover != curCoverHover ||
+						prevBadge != hoveredCommentBadge ||
+						prevCommentHover != hoveredCommentID ||
 						(e.bookmarks.toggle != nil && prevBookmark != e.hoveredBookmarkID()) ||
 						(o.PreviewWiki != nil && (e.wikiHover.open || e.wikiHover.name != "" || (inside && e.wikiAtPoint(px, py) != "")))
 				}
@@ -1441,6 +1572,9 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					handled := e.input(ev, services.Clipboard().Text, services.WriteClipboard, o.OpenLink)
 					if !handled && ev.Kind == canvasinput.Scroll && e.scrollVirtualPage(ev) {
+						if o.OnVirtualWheel != nil {
+							o.OnVirtualWheel()
+						}
 						return true
 					}
 					if handled {
@@ -1463,6 +1597,9 @@ func View(e *Editor, o Options) ui.Element {
 					inactive := !winActive.Get() || winHidden.Get()
 					if e.windowInactive != inactive {
 						e.windowInactive = inactive
+						if !inactive && e.focused {
+							e.lastInput = c.Now()
+						}
 						surface.Repaint()
 					}
 				})
@@ -1474,13 +1611,8 @@ func View(e *Editor, o Options) ui.Element {
 					e.Scroll.paintY = max(0, scroll.LayoutBounds().Y-surface.LayoutBounds().Y)
 					e.Scroll.drawingIn = scroll
 					defer func() { e.Scroll.drawingIn = ui.Element{} }()
-					now := p.Now()
-					caret := !e.ReadOnly && e.focused && !e.windowInactive && (now.Sub(e.lastInput) < time.Second || now.UnixMilli()/530%2 == 0)
-					if e.focused && !e.ReadOnly && !e.windowInactive {
-						p.RepaintAfter(530*time.Millisecond - time.Duration(now.UnixMilli()%530)*time.Millisecond)
-					}
-					e.updateMotion(now, o)
-					e.paint(p, r, o.Theme, caret)
+					e.updateMotion(p.Now(), o)
+					e.paint(p, r, o.Theme, !e.windowInactive)
 				})
 				scrollStyled := false
 				lastRightReserve := float32(0)
@@ -1591,7 +1723,6 @@ func View(e *Editor, o Options) ui.Element {
 						lastRightReserve = rightReserve
 						lastVScroll = minimapRoom == 0
 						scroll.Style(s.MarginEnd(rightReserve))
-						scroll.ScrollbarAxes(true, minimapRoom == 0)
 					}
 					geometry.Set([5]float32{paneWidth, reserve, leftReserve, rightReserve, minimapRoom})
 					e.scrollBounds = scroll.Bounds()
@@ -1624,6 +1755,7 @@ func View(e *Editor, o Options) ui.Element {
 					e.watchSlash()
 					e.watchWiki(o.WikiSuggest, o.WikiHeadingSuggest)
 					e.watchComplete(c.Now(), o.EmojiSuggest, o.WikiSuggest)
+					e.watchCalc()
 					if e.viewport > 0 {
 						height := e.scrollContentHeight(o.Footer != nil)
 						e.outlineState.scrollMax = max(0, max(height, e.viewport)-e.viewport)
@@ -1680,6 +1812,7 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					surface.Repaint()
 					lastBookmarkBucket = int(in.scrollY / 400)
+					e.watchWikiPreview(o.PreviewWiki)
 					layoutUpdate.Set(layoutUpdate.Peek() + 1)
 				})
 				gripItems := ui.NewSignalFunc([]embedGrip(nil), func(a, b []embedGrip) bool { return len(a) == 0 && len(b) == 0 })
@@ -1739,7 +1872,7 @@ func View(e *Editor, o Options) ui.Element {
 					h := &e.header
 					return metadataState{h.fmRect, h.fmBarH, e.zoomFactor(), h.fmEditing, h.fmCollapsed, e.ReadOnly, e.hideFrontmatter, e.Doc.Frontmatter, !h.fmCopiedAt.IsZero() && c.Now().Sub(h.fmCopiedAt) < 1500*time.Millisecond}
 				}, func(metadataState) { e.frontmatterControls() })
-				e.imageControls(&o)
+				e.imageControls(surface, &o)
 				e.mountEmbeddedControls(o, mount)
 				e.mountEmbedGrips(gripItems)
 			})
@@ -1812,6 +1945,18 @@ func View(e *Editor, o Options) ui.Element {
 			if badge.enabled {
 				e.wordCornerBadge(badge.offset)
 			}
+		})
+		uiscroll.Attach(scroll, uiscroll.Options{
+			Vertical:   true,
+			Horizontal: true,
+			Track:      e.Scroll.Track(),
+			InsetsFn: func() s.Edges {
+				g := geometry.Get()
+				return s.Edges{Right: g[3] + g[4]}
+			},
+			VerticalEnabledFn: func() bool {
+				return geometry.Get()[4] == 0
+			},
 		})
 		ui.DynamicOn(func() bool {
 			layoutUpdate.Get()
@@ -1893,27 +2038,40 @@ func View(e *Editor, o Options) ui.Element {
 			e.blockMenu(surface)
 		}
 	})
-	ui.DynamicOn(func() uint64 {
+	type popupState struct {
+		rev    uint64
+		bounds ui.Rect
+	}
+	ui.DynamicOn(func() popupState {
 		rev := layoutUpdate.Get()
 		sel := e.Selection().Range
-		hasPopup := !e.ReadOnly && (e.slashOpen || e.colorOpen || e.wiki.open || e.complete.open || e.dbPickerOpen || e.markPop.open || e.selMenuOpen() || e.tableSel.ok || e.tableDanger || e.cellFillOpen || ((e.focused || e.ctxMenuOpen) && sel.Start != sel.End))
-		hasWikiPreview := o.PreviewWiki != nil && (e.wikiHover.open || e.wikiHover.name != "" || (e.pointerInside && e.wikiAtPoint(e.pointer.X, e.pointer.Y) != ""))
-		if !hasPopup && !hasWikiPreview {
-			return 0
+		hasPopup := !e.ReadOnly && (e.slashOpen || e.colorOpen || e.wiki.open || e.complete.open || e.calc.open || e.dbPickerOpen || e.markPop.open || e.selMenuOpen() || ((e.focused || e.ctxMenuOpen) && sel.Start != sel.End))
+		if !hasPopup {
+			return popupState{}
 		}
-		return rev
-	}, func(rev uint64) {
-		if rev == 0 {
+		return popupState{rev: rev, bounds: e.surfaceBounds(surface)}
+	}, func(st popupState) {
+		if st.rev == 0 {
 			return
 		}
-		if !e.ReadOnly {
-			e.popups(surface)
-			e.wikiMenu(surface)
-			e.completeMenu(surface)
-			e.databasePickerControl(surface, o)
-		}
-		e.wikiPreview(surface, o.PreviewWiki)
+		e.popups(surface)
+		e.wikiMenu(surface)
+		e.completeMenu(surface)
+		e.calcPopover(surface)
+		e.databasePickerControl(surface, o)
 	})
+	ui.DynamicOn(func() tableToolbarKey {
+		layoutUpdate.Get()
+		return e.tableToolbarState()
+	}, func(st tableToolbarKey) {
+		e.tableToolbar(surface, layoutUpdate, st)
+	})
+	// Keep the preview button mounted between press and release. Entering
+	// the panel invalidates the editor, even though the preview hasn't changed.
+	ui.DynamicOn(func() wikiPreviewPanel {
+		layoutUpdate.Get()
+		return e.wikiPreviewPanel(surface)
+	}, e.wikiPreview)
 	ui.DynamicOn(func() string { layoutUpdate.Get(); return e.boardModalID }, func(string) { e.boardModalView(o) })
 	ui.DynamicOn(func() string { layoutUpdate.Get(); return e.pdfModalID }, func(string) { e.pdfModalView(o) })
 	ui.DynamicOn(func() string { layoutUpdate.Get(); return e.bookModalID }, func(string) { e.bookModalView(o) })
@@ -1985,6 +2143,7 @@ func (e *Editor) HasFullscreenModal() bool {
 }
 
 func (e *Editor) layout(o Options) {
+	e.suspended = false
 	if o.Theme != nil {
 		e.page = pageOf(o.Page, o.Theme)
 	}
@@ -1995,23 +2154,30 @@ func (e *Editor) layout(o Options) {
 	e.probeImage = o.ProbeImage
 	e.loadRawImage = o.LoadRawImage
 	e.readingSize, e.readingLine, e.fontFamily = o.FontSize, o.LineHeight, o.FontFamily
+	e.latinFontFamily = o.LatinFontFamily
+	e.codeFontFamily = o.CodeFontFamily
+	e.fontRevision = o.FontRevision
+	e.pdfBodyFont, e.pdfBodyLatinFont, e.pdfCodeFont = o.PDFBodyFont, o.PDFBodyLatinFont, o.PDFCodeFont
 	e.pageZoom = clampPageZoom(o.Zoom)
 	z := e.zoomFactor()
 	defer func() { e.laidInline = e.inlineEditing }()
 	pageKey := layoutPageKey{
-		has:            true,
-		page:           e.page,
-		fontSize:       o.FontSize,
-		lineHeight:     o.LineHeight,
-		fontFamily:     o.FontFamily,
-		column:         o.Column,
-		zoom:           z,
-		fullWidth:      o.FullWidth,
-		noteKey:        e.noteKey(),
-		codeNoWrap:     e.codeNoWrap,
-		codeMaxHeight:  o.CodeMaxHeight,
-		imageMaxHeight: o.ImageMaxHeight,
-		compactMargins: o.CompactMargins,
+		has:             true,
+		page:            e.page,
+		fontSize:        o.FontSize,
+		lineHeight:      o.LineHeight,
+		fontFamily:      o.FontFamily,
+		latinFontFamily: o.LatinFontFamily,
+		codeFontFamily:  o.CodeFontFamily,
+		fontRevision:    o.FontRevision,
+		column:          o.Column,
+		zoom:            z,
+		fullWidth:       o.FullWidth,
+		noteKey:         e.noteKey(),
+		codeNoWrap:      e.codeNoWrap,
+		codeMaxHeight:   o.CodeMaxHeight,
+		imageMaxHeight:  o.ImageMaxHeight,
+		compactMargins:  o.CompactMargins,
 	}
 	finishResize := e.resizePending && (!o.Resizing || e.resizeBatch)
 	refreshResize := e.resizePending && e.resizeScroll != e.Scroll.Y()
@@ -2192,17 +2358,25 @@ func (e *Editor) layout(o Options) {
 		if start < len(e.rows) {
 			hy = e.blockHandleY(y, e.rows[start])
 		}
-		hx := e.padding - 30
+		hx := e.padding - 28
 		if b.Kind == "table" {
 			// A table's handle sits left of its column bar, clear of the
 			// row bar.
 			hx, hy = bx-48, y+22-21
 		}
-		if foldable[b.ID] && b.Kind != "code" {
-			// The fold triangle sits just left of the block, 20
-			// left of the text; the handle further out.
-			fx := e.padding - 22
-			tri := float32(16)
+		if (foldable[b.ID] && b.Kind != "code") || b.Kind == "heading" {
+			// The fold triangle (or heading H1..H6 badge) sits just left of the
+			// block; the handle further out. All margin controls share one
+			// 22x22 cube size so hover/active backgrounds match cleanly.
+			fx := e.padding - 25
+			w := marginBtnSize
+			tri := marginBtnSize
+			fy := hy
+			headingLevel := 0
+			canFold := foldable[b.ID] && b.Kind != "code"
+			if b.Kind == "heading" {
+				headingLevel = max(1, min(6, b.Level))
+			}
 			if isList(b.Kind) {
 				fx += float32(b.Indent) * 24 * z
 			}
@@ -2210,10 +2384,19 @@ func (e *Editor) layout(o Options) {
 				// A toggle's triangle is its marker, always shown.
 				fx = e.padding + float32(b.Indent)*20*z - z
 				tri = 16 * z
+				w = tri
+				fy = hy + marginBtnSize/2 - tri/2
 			}
-			e.foldButtons = append(e.foldButtons, foldButton{id: b.ID, rect: ui.Rect{X: fx, Y: hy + 12 - tri/2, W: tri, H: tri}, folded: e.IsFolded(b), always: b.Kind == "toggle"})
-			if fx-hx < 26 {
-				hx = fx - 28
+			e.foldButtons = append(e.foldButtons, foldButton{
+				id:           b.ID,
+				rect:         ui.Rect{X: fx, Y: fy, W: w, H: tri},
+				folded:       canFold && e.IsFolded(b),
+				always:       b.Kind == "toggle",
+				headingLevel: headingLevel,
+				foldable:     canFold,
+			})
+			if fx-hx < marginBtnStep {
+				hx = fx - marginBtnStep
 			}
 		}
 		if b.Kind == "heading" && b.VisibleText() != "" {
@@ -2222,7 +2405,7 @@ func (e *Editor) layout(o Options) {
 		e.handles = append(e.handles, blockHandle{
 			id:    b.ID,
 			index: i,
-			rect:  ui.Rect{X: hx, Y: hy, W: 24, H: 24},
+			rect:  ui.Rect{X: hx, Y: hy, W: marginBtnSize, H: marginBtnSize},
 			top:   y,
 		})
 		if wantLazyY {
@@ -2324,41 +2507,48 @@ func (e *Editor) layout(o Options) {
 // margin handle, aligning with the picture top for images (or vertically
 // centered when shorter than 24 DIP) and with the first line otherwise.
 func (e *Editor) blockHandleY(y float32, r row) float32 {
+	half := marginBtnSize / 2
 	if r.codeFolded {
-		return y + codeHeaderHeight(e.zoomFactor())/2 - 12
+		return y + codeHeaderHeight(e.zoomFactor())/2 - half
 	}
 	if r.picture != nil {
-		if r.picture.bounds.H < 24 {
-			return r.picture.bounds.Y + r.picture.bounds.H/2 - 12
+		if r.picture.bounds.H < marginBtnSize {
+			return r.picture.bounds.Y + r.picture.bounds.H/2 - half
 		}
 		return r.picture.bounds.Y
 	}
 	if r.layout != nil {
 		c := r.layout.Caret(0)
-		return r.y + c.Y + max(c.H, 20)/2 - 12
+		return r.y + c.Y + max(c.H, 20)/2 - half
 	}
 	return y + 2
 }
 
 func (e *Editor) layoutOptions() Options {
 	return Options{
-		Theme:           &e.cacheTheme,
-		Page:            e.page,
-		Width:           e.width,
-		FontSize:        e.readingSize,
-		LineHeight:      e.readingLine,
-		Zoom:            e.pageZoom,
-		FontFamily:      e.fontFamily,
-		Column:          e.laidPage.column,
-		FullWidth:       e.laidPage.fullWidth,
-		CodeNoWrap:      e.codeNoWrap,
-		CodeMaxHeight:   e.codeMaxHeight,
-		ImageMaxHeight:  e.imageMaxHeight,
-		LoadImage:       e.loadImage,
-		ProbeImage:      e.probeImage,
-		LoadRawImage:    e.loadRawImage,
-		LoadWhiteboard:  e.loadWhiteboard,
-		LoadNoteSection: e.loadNoteSection,
+		Theme:            &e.cacheTheme,
+		Page:             e.page,
+		Width:            e.width,
+		FontSize:         e.readingSize,
+		LineHeight:       e.readingLine,
+		Zoom:             e.pageZoom,
+		FontFamily:       e.fontFamily,
+		LatinFontFamily:  e.latinFontFamily,
+		CodeFontFamily:   e.codeFontFamily,
+		FontRevision:     e.fontRevision,
+		PDFBodyFont:      e.pdfBodyFont,
+		PDFBodyLatinFont: e.pdfBodyLatinFont,
+		PDFCodeFont:      e.pdfCodeFont,
+		Column:           e.laidPage.column,
+		FullWidth:        e.laidPage.fullWidth,
+		CodeNoWrap:       e.codeNoWrap,
+		CodeMaxHeight:    e.codeMaxHeight,
+		ImageMaxHeight:   e.imageMaxHeight,
+		LoadImage:        e.loadImage,
+		ProbeImage:       e.probeImage,
+		LoadRawImage:     e.loadRawImage,
+		LoadWhiteboard:   e.loadWhiteboard,
+		LoadNoteSection:  e.loadNoteSection,
 	}
 }
 
@@ -2411,7 +2601,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		if b.Kind == "columns" {
 			prev := inColumns
 			inColumns = true
-			h := e.layoutColumns(b, x, y, w, hidden, blockLayout)
+			h := e.layoutColumns(b, x, y, w, hidden, o, blockLayout)
 			inColumns = prev
 			return h
 		}
@@ -2425,6 +2615,9 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		left, top, bottom, gap, shapeWidth := m.left, m.top, m.bottom, m.gap, m.shapeWidth
 		var number int
 		counters, number = document.AdvanceListCounters(b, counters)
+		if label, ok := e.layoutInputs.listNumbers[b.ID]; ok {
+			number = label.ordinal
+		}
 		if b.Kind == "numbered" && e.mapListNumber > 0 {
 			number = e.mapListNumber
 		}
@@ -2768,7 +2961,7 @@ func (e *Editor) decorationOffset(d decoration) (dx, dy float32) {
 
 func (e *Editor) scrollContentHeight(hasFooter bool) float32 {
 	height := e.height
-	if hasFooter {
+	if hasFooter && e.footerH > 0 {
 		height = max(height, e.footerTop()+e.footerH+pageBottom)
 	}
 	if e.typewriter {
@@ -2938,22 +3131,24 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 		}
 	}
 	paintDecorationPass(false)
-	if !e.printing && e.page.InlineTexFill.A != 0 {
-		rowSlack := float32(40)
-		if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
-			rowSlack = 200
+	rowSlack := float32(40)
+	if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
+		rowSlack = 200
+	}
+	e.seedOpenRevealOrder(rowSlack)
+	for i := range e.visibleRows(rowSlack) {
+		r := *e.indexedRow(i)
+		if r.rect.Y+r.rect.H < e.Scroll.Y()-rowSlack || r.rect.Y > e.Scroll.Y()+e.viewport+rowSlack {
+			continue
 		}
-		for i := range e.visibleRows(rowSlack) {
-			r := *e.indexedRow(i)
-			if r.layout == nil || r.rect.Y+r.rect.H < e.Scroll.Y()-rowSlack || r.rect.Y > e.Scroll.Y()+e.viewport+rowSlack {
-				continue
-			}
-			if plan.active && e.isDraggedOwner(r.leaf.Owner, plan) {
-				continue
-			}
-			dx, dy := e.visualOffset(r)
-			e.paintInlineTexBackgrounds(p, ui.Rect{X: bounds.X + dx, Y: bounds.Y + dy, W: bounds.W, H: bounds.H}, r)
+		if plan.active && e.isDraggedOwner(r.leaf.Owner, plan) {
+			continue
 		}
+		if e.isTableLiftedRow(r) || !e.rowShowsInlineText(r) {
+			continue
+		}
+		dx, dy := e.visualOffset(r)
+		e.paintRowInlineBackgrounds(p, ui.Rect{X: bounds.X + dx, Y: bounds.Y + dy, W: bounds.W, H: bounds.H}, r)
 	}
 	e.paintBlockSelection(p, bounds, t)
 	if !e.printing {
@@ -2964,12 +3159,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 		e.paintMatches(p, bounds)
 		e.paintFlash(p, bounds)
 	}
-	e.openReveal.order = nil
 	selection := e.Selection().Range
-	rowSlack := float32(40)
-	if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
-		rowSlack = 200
-	}
 	paintRowPass := func(draggedOnly bool) {
 		for i := range e.visibleRows(rowSlack) {
 			r := *e.indexedRow(i)
@@ -2995,16 +3185,15 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			e.paintMarker(p, bounds, r, t)
 			paintRowBody := func(scrollX, scrollY float32) {
 				shiftedBounds := ui.Rect{X: bounds.X + dx - scrollX, Y: bounds.Y + dy - scrollY, W: bounds.W, H: bounds.H}
-				if draggedOnly {
-					e.paintInlineTexBackgrounds(p, shiftedBounds, r)
+				if (draggedOnly || e.isTableLiftedRow(r)) && e.rowShowsInlineText(r) {
+					e.paintRowInlineBackgrounds(p, shiftedBounds, r)
 				}
-				e.paintKeycaps(p, shiftedBounds, r)
 				if r.leaf.Block.Kind == "math" && !r.mathHidden {
 					// The source well is a background, below the selection and TeX.
 					e.paintMath(p, bounds, r, t)
 				}
 				previewSelected := e.sourcePreview.selected && r.leaf.Block.ID == e.sourcePreview.id && (r.mathHidden && r.math != nil || r.mermaidHidden && r.mermaid != nil) && (e.focused || e.ctxMenuOpen) && !e.ReadOnly && !e.printing
-				textSelected := (e.focused || e.ctxMenuOpen || e.selMenuOpen()) && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID
+				textSelected := !hasCellSel && (e.focused || e.ctxMenuOpen || e.selMenuOpen()) && selection.End > r.leaf.Start && selection.Start < r.leaf.End && e.inlineMath.blockID != r.leaf.Block.ID
 				if len(e.blocks.ids) == 0 && (previewSelected || textSelected) {
 					if r.mathHidden && r.math != nil {
 						w, h := r.math.W*r.mathScale, (r.math.Ascent+r.math.Descent)*r.mathScale
@@ -3014,7 +3203,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 						p.Fill(ui.Rect{X: bounds.X + r.rect.X + dx + (r.rect.W-mw)/2 - 3, Y: bounds.Y + r.rect.Y + dy + r.mermaidTop - 2, W: mw + 6, H: mh + 4}, t.Selection, 4)
 					} else if !isWhiteboardBlock(r.leaf.Block) && !r.boardEmbed && !r.pdfEmbed && !r.bookEmbed && !r.dbEmbed && r.noteSection == nil {
 						local := ui.TextInputRange{Start: max(0, selection.Start-r.leaf.Start), End: min(r.leaf.End, selection.End) - r.leaf.Start}
-						for _, rect := range r.layout.SelectionRects(local) {
+						for _, rect := range r.layout.HighlightRects(local) {
 							rect.X += bounds.X + r.x + dx - scrollX - 1.5
 							rect.Y += bounds.Y + r.y + dy - scrollY
 							rect.W += 3
@@ -3044,7 +3233,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				if e.paintDatabaseRow(p, bounds, r, t) {
 					return
 				}
-				e.paintAnnotations(p, shiftedBounds, r, true)
+				e.paintRowComments(p, bounds, r, dx, dy, scrollX, scrollY)
 				textColor := t.Text
 				if r.quoteItem != nil || r.leaf.Block.Kind == "image" && e.imageCaptionID != r.leaf.Block.ID {
 					textColor = e.page.Caption
@@ -3056,10 +3245,11 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 						textColor = textColor.Alpha(float32(textColor.A) / 255 * op)
 					}
 				}
-				r.layout.TextLayout.Draw(p, bounds.X+r.x+dx-scrollX, bounds.Y+r.y+dy-scrollY, textColor)
+				r.layout.TextLayout.DrawForeground(p, bounds.X+r.x+dx-scrollX, bounds.Y+r.y+dy-scrollY, textColor)
 				e.paintInline(p, bounds, r, t)
 				e.paintAnnotations(p, shiftedBounds, r, false)
 				if !e.printing {
+					e.paintFoldedHeadingEllipsis(p, bounds, r, dx-scrollX, dy-scrollY, t)
 					e.paintHint(p, bounds, r, t)
 				}
 				if e.mark != nil && e.mark.End >= r.leaf.Start && e.mark.Start <= r.leaf.End {
@@ -3122,6 +3312,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	paintRowPass(false)
 	if !e.printing {
 		e.paintCodeCardOverlays(p, bounds, t, plan, false)
+		e.paintCommentBadges(p, bounds)
 	}
 	if plan.active && !e.printing {
 		card := ui.Rect{
@@ -3143,14 +3334,49 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	}
 	e.paintActivePair(p, bounds, t)
 	e.paintReadOnlyNotice(p, bounds, t)
-	for i := sort.Search(len(e.foldButtons), func(i int) bool { return e.indexedFold(i).rect.Y+16 >= e.Scroll.Y() }); i < len(e.foldButtons) && e.indexedFold(i).rect.Y <= e.Scroll.Y()+e.viewport; i++ {
+	for i := sort.Search(len(e.foldButtons), func(i int) bool { return e.indexedFold(i).rect.Y+marginBtnSize >= e.Scroll.Y() }); i < len(e.foldButtons) && e.indexedFold(i).rect.Y <= e.Scroll.Y()+e.viewport; i++ {
 		f := *e.indexedFold(i)
 		if !f.folded && !f.always && f.id != e.hoverID {
 			continue
 		}
-		color := e.page.Caption
-		if e.hovered(f.rect, 2) {
+		fr := offset(f.rect)
+		fr.Y += e.ownerVisualDY(f.id)
+		hotPad := float32(1)
+		if f.always {
+			hotPad = 3
+		}
+		hot := f.foldable && e.hovered(f.rect, hotPad)
+		if f.headingLevel > 0 && !hot {
+			// Show clean borderless H1..H6 label both when hovering a heading
+			// row and at rest on a folded heading; hovering directly on the
+			// label reveals the unified 22x22 cube background and morphs into
+			// the fold/unfold triangle below.
+			label := "H" + strconv.Itoa(f.headingLevel)
+			ink := e.page.Caption
+			if f.folded {
+				ink = t.TextMuted
+			}
+			tl := textlayout.ShapeText(label, s.Of(s.Font("system-ui"), s.FontSize(11), s.FontWeight(600)), 0)
+			tw, th := tl.Size()
+			tl.Draw(p, fr.X+(fr.W-tw)/2, fr.Y+(fr.H-th)/2, ink)
+			continue
+		}
+		if !f.foldable {
+			continue
+		}
+		color := t.TextMuted.Alpha(.72)
+		if f.always {
+			color = e.page.Caption
+		}
+		if hot {
 			color = t.Text
+		}
+		iconRect := fr
+		if !f.always {
+			if hot || f.folded {
+				p.Fill(fr, t.Text.Alpha(.07), marginBtnRadius)
+			}
+			iconRect = ui.Rect{X: fr.X + (fr.W-16)/2, Y: fr.Y + (fr.H-16)/2, W: 16, H: 16}
 		}
 		angle := float32(0)
 		if f.folded {
@@ -3161,16 +3387,14 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				angle = a
 			}
 		}
-		fr := offset(f.rect)
-		fr.Y += e.ownerVisualDY(f.id)
 		switch angle {
 		case 0:
-			p.Icon(iconTriangleDown, fr, color)
+			p.Icon(iconTriangleDown, iconRect, color)
 		case -90:
-			p.Icon(iconTriangleRight, fr, color)
+			p.Icon(iconTriangleRight, iconRect, color)
 		default:
-			p.Transform(ui.Rotation(angle).Around(fr.X+fr.W/2, fr.Y+fr.H/2), func() {
-				p.Icon(iconTriangleDown, fr, color)
+			p.Transform(ui.Rotation(angle).Around(iconRect.X+iconRect.W/2, iconRect.Y+iconRect.H/2), func() {
+				p.Icon(iconTriangleDown, iconRect, color)
 			})
 		}
 	}
@@ -3188,19 +3412,40 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 		hdy := e.ownerVisualDY(h.id)
 		hr := offset(h.rect)
 		hr.Y += hdy
-		if h.id == e.dragID || (e.menuOpen && e.menuID == h.id) {
-			p.Fill(hr, t.Text.Alpha(.06), 6)
+		gripHot := e.hovered(h.rect, 0)
+		gripActive := h.id == e.dragID || (e.menuOpen && e.menuID == h.id)
+		if gripActive || gripHot {
+			p.Fill(hr, t.Text.Alpha(.07), marginBtnRadius)
 		}
-		p.Icon(iconGrip, ui.Rect{X: hr.X + 4, Y: hr.Y + 4, W: 16, H: 16}, t.TextMuted.Alpha(.7))
+		gripInk := t.TextMuted.Alpha(.72)
+		if gripActive || gripHot {
+			gripInk = t.Text
+		}
+		p.Icon(iconGrip, ui.Rect{X: hr.X + (hr.W-16)/2, Y: hr.Y + (hr.H-16)/2, W: 16, H: 16}, gripInk)
 		if e.dragID == "" {
-			pr := offset(h.plus())
+			prDoc := h.plus()
+			pr := offset(prDoc)
 			pr.Y += hdy
-			p.Icon(iconPlus, ui.Rect{X: pr.X + 4, Y: pr.Y + 4, W: 16, H: 16}, t.TextMuted.Alpha(.7))
+			plusHot := e.hovered(prDoc, 0)
+			if plusHot {
+				p.Fill(pr, t.Text.Alpha(.07), marginBtnRadius)
+			}
+			plusInk := t.TextMuted.Alpha(.72)
+			if plusHot {
+				plusInk = t.Text
+			}
+			p.Icon(iconPlus, ui.Rect{X: pr.X + (pr.W-16)/2, Y: pr.Y + (pr.H-16)/2, W: 16, H: 16}, plusInk)
 		}
 	}
-	if e.dragID != "" && !plan.active && e.dropIndex >= 0 && e.dropIndex < len(e.handles) {
-		y := bounds.Y + e.indexedHandle(e.dropIndex).top - 4
-		p.Fill(ui.Rect{X: bounds.X + e.padding, Y: y - 1, W: e.bodyWidth(), H: 2}, t.Accent, 1)
+	if e.dragID != "" && !plan.active && e.handleImageDrop.mode == imageDropNone {
+		if ti := e.handleIndex(e.dropID); ti >= 0 {
+			y := bounds.Y + e.indexedHandle(ti).top - 4
+			p.Fill(ui.Rect{X: bounds.X + e.padding, Y: y - 1, W: e.bodyWidth(), H: 2}, t.Accent, 1)
+		}
+	}
+	e.paintImageDragOverlay(p, bounds, t)
+	if !e.printing {
+		e.paintActiveColumnResizer(p, bounds)
 	}
 	if e.fileOver >= 0 {
 		e.paintFileDropPreview(p, bounds, t)
@@ -3229,7 +3474,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 		if hasTarget {
 			cur, moving := e.stepCaretGlide(p.Now(), targetDoc)
 			caretMoving = moving
-			if caret || moving {
+			if moving || (caret && e.caretVisible(p, cur)) {
 				cur = offset(cur)
 				if hasInlineCaret {
 					p.Clip(offset(e.inlinePopSource), 0, func() { p.Fill(cur, t.Text, 0.85) })
@@ -3242,6 +3487,23 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	if e.motion.moving || caretMoving {
 		p.AnimationFrame()
 	}
+}
+
+// Keep an idle caret steady so the window can retire its GPU frame buffers.
+// Only a visible insertion point needs to wake the renderer for a blink.
+const caretIdleSteadyDelay = 15 * time.Second
+
+func (e *Editor) caretVisible(p *ui.Painter, r ui.Rect) bool {
+	if r.Y+r.H < e.Scroll.Y() || r.Y > e.Scroll.Y()+e.viewport {
+		return false
+	}
+	const halfPeriod = 530 * time.Millisecond
+	elapsed := max(time.Duration(0), p.Now().Sub(e.lastInput))
+	if e.reduceMotion || elapsed >= caretIdleSteadyDelay {
+		return true
+	}
+	p.RepaintAfter(halfPeriod - elapsed%halfPeriod)
+	return elapsed < time.Second || elapsed/halfPeriod%2 == 0
 }
 
 // paintHoverControls draws the controls a block shows under the pointer:
@@ -3292,18 +3554,114 @@ func (e *Editor) foldControlAt(x, y float32) (foldButton, bool) {
 	fs, fe := e.visibleFoldRange(y-24, y+24)
 	for i := fs; i < fe; i++ {
 		f := *e.indexedFold(i)
-		if (f.folded || f.always || f.id == e.hoverID) &&
-			x >= f.rect.X-3 && x <= f.rect.X+f.rect.W+3 &&
-			y >= f.rect.Y-3 && y <= f.rect.Y+f.rect.H+3 {
+		pad := float32(1)
+		if f.always {
+			pad = 3
+		}
+		if f.foldable && (f.folded || f.always || f.id == e.hoverID) &&
+			x >= f.rect.X-pad && x <= f.rect.X+f.rect.W+pad &&
+			y >= f.rect.Y-pad && y <= f.rect.Y+f.rect.H+pad {
 			return f, true
 		}
 	}
 	return foldButton{}, false
 }
 
+func (e *Editor) hoveredHandleButton(x, y float32) bool {
+	if e.hoverID == "" && e.dragID == "" {
+		return false
+	}
+	hs, he := e.visibleHandleRange(y-48, y+48)
+	pt := ui.Point{X: x, Y: y}
+	for hi := hs; hi < he; hi++ {
+		h := *e.indexedHandle(hi)
+		if h.id != e.hoverID && h.id != e.dragID && !(e.menuOpen && e.menuID == h.id) {
+			continue
+		}
+		if h.rect.Contains(pt) || (e.dragID == "" && h.plus().Contains(pt)) {
+			return true
+		}
+	}
+	return false
+}
+
+// foldedHeadingEllipsisRect returns the document-space hit & hover-box rect
+// for the three trailing dots aligned along the bottom baseline of a folded
+// heading's last visual line.
+func (e *Editor) foldedHeadingEllipsisRect(r row) (ui.Rect, bool) {
+	if r.layout == nil || r.leaf.Block == nil || r.leaf.Block.Kind != "heading" || !e.IsFolded(r.leaf.Block) {
+		return ui.Rect{}, false
+	}
+	lines := r.layout.Lines()
+	if len(lines) == 0 {
+		return ui.Rect{}, false
+	}
+	last := lines[len(lines)-1]
+	z := e.zoomFactor()
+	pillW := 24 * z
+	pillH := 18 * z
+	endX := r.x + last.Rect.X + last.Rect.W
+	maxRight := r.rect.X + r.rect.W + 4*z
+	if r.rect.W <= 0 {
+		maxRight = e.padding + e.bodyWidth() + 4*z
+	}
+	pillX := min(endX+6*z, maxRight)
+	// MyGo's text.Line.Baseline already includes line.Y (layout-relative),
+	// so do not add last.Rect.Y again or multi-line wrapped headings shift
+	// the trailing ellipsis down onto a phantom extra line.
+	baselineY := r.y + last.Baseline
+	if last.Baseline <= 0 {
+		baselineY = r.y + last.Rect.Y + last.Rect.H*0.82
+	}
+	// Anchor the three dots near the bottom baseline of the last visual line.
+	dotCenterY := baselineY - 2*z
+	return ui.Rect{X: pillX, Y: dotCenterY - pillH/2, W: pillW, H: pillH}, true
+}
+
+func (e *Editor) foldedHeadingEllipsisAt(x, y float32) (string, bool) {
+	for i := range e.rowSpace.between(y-48, y+48) {
+		r := *e.indexedRow(i)
+		er, ok := e.foldedHeadingEllipsisRect(r)
+		if !ok {
+			continue
+		}
+		if x >= er.X-2 && x <= er.X+er.W+2 && y >= er.Y-2 && y <= er.Y+er.H+2 {
+			return r.leaf.Block.ID, true
+		}
+	}
+	return "", false
+}
+
+func (e *Editor) paintFoldedHeadingEllipsis(p *ui.Painter, bounds ui.Rect, r row, dx, dy float32, t *ui.Theme) {
+	er, ok := e.foldedHeadingEllipsisRect(r)
+	if !ok {
+		return
+	}
+	z := e.zoomFactor()
+	sr := ui.Rect{X: bounds.X + er.X + dx, Y: bounds.Y + er.Y + dy, W: er.W, H: er.H}
+	hot := e.hovered(er, 2)
+	dotInk := t.TextMuted.Alpha(.72)
+	if hot {
+		p.Fill(sr, t.Text.Alpha(.07), marginBtnRadius*z)
+		dotInk = t.Text
+	}
+	dotD := 3.2 * z
+	dotR := dotD / 2
+	step := 5.2 * z
+	cx := sr.X + sr.W/2
+	cy := sr.Y + sr.H/2
+	for _, off := range [3]float32{-step, 0, step} {
+		p.Fill(ui.Rect{X: cx + off - dotR, Y: cy - dotR, W: dotD, H: dotD}, dotInk, dotR)
+	}
+}
+
 func (e *Editor) clickFoldControl(x, y float32) bool {
 	if f, ok := e.foldControlAt(x, y); ok {
 		e.toggleFold(f.id)
+		return true
+	}
+	if id, ok := e.foldedHeadingEllipsisAt(x, y); ok {
+		e.toggleFold(id)
 		return true
 	}
 	return false
@@ -3592,7 +3950,7 @@ func (e *Editor) paintGutterLineNumbers(p *ui.Painter, bounds ui.Rect, d decorat
 	gutterX := max(float32(28), baseGutterX*z)
 	clipW := max(float32(40), 54*z)
 	_, vClipBox, viewH, _, scrollY, compact := e.codeVScrollFor(*r)
-	numFont := textlayout.Font{Family: "monospace", Features: "tnum", Size: lineSize}
+	numFont := textlayout.Font{Family: e.codeFamily(), Features: "tnum", Size: lineSize}
 	drawNums := func() {
 		startIdx := 0
 		if compact {
@@ -3738,10 +4096,15 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 			resize := *e.indexedResizer(ri)
 			if math.Abs(float64(ev.X-resize.x)) < 5 && ev.Y >= resize.y && ev.Y <= resize.y+resize.h {
 				if ev.Clicks >= 2 && resize.col >= 0 && resize.col+1 < len(resize.widths) {
-					widths := append([]float32(nil), resize.widths...)
-					half := (widths[resize.col] + widths[resize.col+1]) * 0.5
-					widths[resize.col], widths[resize.col+1] = half, half
-					e.Engine.SetWidths(resize.id, widths)
+					if resize.isImageRow {
+						e.seedImageMotion(nil)
+						e.Engine.SetWidths(resize.id, nil)
+					} else {
+						widths := append([]float32(nil), resize.widths...)
+						half := (widths[resize.col] + widths[resize.col+1]) * 0.5
+						widths[resize.col], widths[resize.col+1] = half, half
+						e.Engine.SetWidths(resize.id, widths)
+					}
 					e.resizing = nil
 					e.resizeMoved = false
 					return true
@@ -3766,8 +4129,9 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 				if !e.blockSelected(h.id) {
 					e.clearBlocks()
 				}
-				e.dragID, e.dropIndex = h.id, h.index
-				e.dragStartY, e.dragY, e.dragActive = ev.Y, ev.Y, false
+				e.dragID, e.dropID = h.id, h.id
+				e.dragStartY, e.dragX, e.dragY, e.dragActive = ev.Y, ev.X, ev.Y, false
+				e.handleImageDrop = imageDropTarget{}
 				return true
 			}
 		}
@@ -3782,57 +4146,70 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 			if abs32(ev.X-e.resizing.x) > 8 {
 				e.resizeMoved = true
 			}
+			if e.resizing.isImageRow {
+				e.ready = false
+			}
 			return true
 		}
 		if ev.Kind == canvasinput.PointerUp {
 			r := e.resizing
 			widths := append([]float32(nil), r.widths...)
-			delta, _ := clampedResizeDelta(r, e.resizeX, e.resizeMoved)
-			widths[r.col] += delta
-			widths[r.col+1] -= delta
-			e.Engine.SetWidths(r.id, widths)
+			delta, _, equalSnap := clampedResizeDeltaEx(r, e.resizeX, e.resizeMoved)
+			if r.isImageRow && equalSnap {
+				e.seedImageMotion(nil)
+				e.Engine.SetWidths(r.id, nil)
+			} else {
+				widths[r.col] += delta
+				widths[r.col+1] -= delta
+				e.Engine.SetWidths(r.id, widths)
+			}
 			e.resizing = nil
 			e.resizeMoved = false
+			e.ready = false
 			return true
 		}
 	}
 	if e.dragID != "" {
 		if ev.Kind == canvasinput.PointerMove {
-			e.dragY = ev.Y
+			e.dragX, e.dragY = ev.X, ev.Y
 			if !e.dragActive && abs32(ev.Y-e.dragStartY) > 4 {
 				e.dragActive = true
 			}
+			e.handleImageDrop = imageDropTarget{}
+			if e.dragActive && !(len(e.blocks.ids) > 1 && e.blockSelected(e.dragID)) {
+				if blk := e.blockByID(e.dragID); isPictureBlock(blk) {
+					cand := e.resolveImageDropTarget(e.dragID, ev.X, ev.Y)
+					if cand.mode == imageDropSide || cand.mode == imageDropInRow {
+						e.handleImageDrop = cand
+					}
+				}
+			}
 			if idx := sort.Search(len(e.handles), func(i int) bool { return e.indexedHandle(i).top-6 > ev.Y }) - 1; idx >= 0 {
-				e.dropIndex = e.handles[idx].index
+				e.dropID = e.handles[idx].id
 			} else if len(e.handles) > 0 {
-				e.dropIndex = e.handles[0].index
+				e.dropID = e.handles[0].id
 			}
 			return true
 		}
 		if ev.Kind == canvasinput.PointerUp {
-			old := 0
-			for _, h := range e.handles {
-				if h.id == e.dragID {
-					old = h.index
+			if !e.dragActive {
+				e.menuOpen, e.menuID, e.menuSub = true, e.dragID, ""
+				e.menuScroll = scrollPosition{}
+			} else if e.handleImageDrop.mode == imageDropSide || e.handleImageDrop.mode == imageDropInRow {
+				e.applyImageDropTarget(e.dragID, e.handleImageDrop, ui.Rect{})
+			} else if plan := e.currentDragPlan(); plan.active {
+				e.commitBlockDragMotion(plan)
+				if plan.insertAt >= 0 {
+					// Even one handle can own a whole folded section.
+					ids := []string{e.dragID}
+					if plan.first != plan.last {
+						ids = e.BlockSelection()
+					}
+					e.Engine.MoveBlocks(ids, plan.insertAt)
 				}
 			}
-			switch {
-			case !e.dragActive && old == e.dropIndex:
-				e.menuOpen, e.menuID, e.menuSub = true, e.dragID, ""
-
-				e.menuScroll = scrollPosition{}
-			case old == e.dropIndex:
-				e.commitBlockDragMotion()
-			case len(e.blocks.ids) > 1 && e.blockSelected(e.dragID):
-				// The selected blocks go together, before the block the line
-				// shows.
-				e.commitBlockDragMotion()
-				e.Engine.MoveBlocks(e.BlockSelection(), e.dropIndex)
-			default:
-				e.commitBlockDragMotion()
-				e.Engine.MoveBlock(e.dragID, e.dropIndex)
-			}
-			e.dragID, e.dragActive = "", false
+			e.dragID, e.dropID, e.dragActive = "", "", false
+			e.handleImageDrop = imageDropTarget{}
 			e.Focus()
 			return true
 		}
@@ -3954,6 +4331,7 @@ func (e *Editor) blur() {
 	e.linkOpen = false
 	e.markPop = markPopover{}
 	e.annotatePanel = false
+	e.colors = nil
 	e.tableSel = tableSelection{}
 	e.cellFillOpen = false
 	e.closeHeader()
@@ -4088,6 +4466,76 @@ func (e *Editor) BodyWidth() float32 { return e.bodyWidth() }
 // bodyWidth returns the prose column width between the left and right page margins.
 func (e *Editor) bodyWidth() float32 {
 	return max(80, e.width-e.padding-e.rightPadding)
+}
+
+// rowShowsInlineText reports whether row r paints ordinary inline text (and
+// therefore may carry inline backgrounds such as inline code, highlights, tag
+// badges, keycaps, inline TeX fills, or under-text annotations).
+func (e *Editor) rowShowsInlineText(r row) bool {
+	if r.layout == nil || r.leaf.Block == nil {
+		return false
+	}
+	if r.leaf.Block.Kind == "code" || r.leaf.Block.Kind == "math" {
+		return false
+	}
+	if r.picture != nil && !e.captionVisible(r.leaf.Block) {
+		return false
+	}
+	return !r.mathHidden && !r.mermaidHidden && !isWhiteboardBlock(r.leaf.Block) && !r.boardEmbed && !r.pdfEmbed && !r.bookEmbed && !r.dbEmbed && r.noteSection == nil
+}
+
+// isTableLiftedRow reports whether row r belongs to a table row or column
+// currently lifted onto its floating drag card by paintTables.
+func (e *Editor) isTableLiftedRow(r row) bool {
+	if e.printing || r.leaf.Block == nil || r.leaf.Block.Kind != "cell" {
+		return false
+	}
+	ownerID := r.leaf.Owner
+	if !(e.tableDrag.active && e.tableDrag.id == ownerID) && !(e.tableColDrag.active && e.tableColDrag.id == ownerID) {
+		return false
+	}
+	_, rowIdx, colIdx, ok := e.Engine.CellAt(r.leaf.Block.ID)
+	if !ok {
+		return false
+	}
+	return (e.tableDrag.active && e.tableDrag.id == ownerID && e.tableDrag.from == rowIdx) ||
+		(e.tableColDrag.active && e.tableColDrag.id == ownerID && e.tableColDrag.from == colIdx)
+}
+
+// seedOpenRevealOrder numbers visible annotations in page order before the
+// split under/over annotation passes draw them.
+func (e *Editor) seedOpenRevealOrder(rowSlack float32) {
+	e.openReveal.order = nil
+	if e.printing || e.reduceMotion || (!e.openReveal.pending && e.openReveal.at.IsZero()) {
+		return
+	}
+	for i := range e.visibleRows(rowSlack) {
+		r := *e.indexedRow(i)
+		if !e.rowShowsInlineText(r) || r.rect.Y+r.rect.H < e.Scroll.Y()-rowSlack || r.rect.Y > e.Scroll.Y()+e.viewport+rowSlack {
+			continue
+		}
+		for _, run := range annotationRuns(r.leaf.Block.Runs) {
+			if _, ok := lookOf(run.variant); !ok {
+				continue
+			}
+			if e.openReveal.order == nil {
+				e.openReveal.order = map[int]int{}
+			}
+			a := r.leaf.Start + run.start
+			if _, dup := e.openReveal.order[a]; !dup {
+				e.openReveal.order[a] = len(e.openReveal.order)
+			}
+		}
+	}
+}
+
+// paintRowInlineBackgrounds draws all inline fills that belong below
+// block/cell/text selection and find highlights, and below text glyphs.
+func (e *Editor) paintRowInlineBackgrounds(p *ui.Painter, shiftedBounds ui.Rect, r row) {
+	e.paintInlineTexBackgrounds(p, shiftedBounds, r)
+	e.paintKeycaps(p, shiftedBounds, r)
+	r.layout.TextLayout.DrawBackgrounds(p, shiftedBounds.X+r.x, shiftedBounds.Y+r.y)
+	e.paintAnnotations(p, shiftedBounds, r, true)
 }
 
 // paintKeycaps draws 3-layer rounded 3D keycap surfaces behind Style.Kbd stretches.

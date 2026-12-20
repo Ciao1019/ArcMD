@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"fmt"
 	"iter"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/tex"
 	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -22,8 +24,9 @@ import (
 // below the headings, and RevealBlock scrolls to one and flashes it.
 
 const (
-	// bookmarkMark is the size of the mark beside a bookmarked block.
-	bookmarkMark = 20
+	// bookmarkMark is the size of the mark beside a bookmarked block, matching
+	// the left margin edit controls (22x22, radius 6).
+	bookmarkMark = 22
 	// flashHold is how long a revealed block stays marked, and flashFade
 	// how long the mark then takes to go.
 	flashHold = 400 * time.Millisecond
@@ -73,8 +76,55 @@ type bookmarkState struct {
 
 // BlockExcerpt is what a block is called where its bookmark is listed: the
 // start of its text on one line, or what kind of block it is when it has
-// no text, as an image, a table without words or a rule.
+// no text, as a card embed, an image, a table without words or a rule.
 func BlockExcerpt(b *document.Block) string {
+	if isDatabaseBlock(b) {
+		if spec, _, ok := ParseDatabaseEmbed(b.Text()); ok && spec.Target != "" {
+			name := cleanEmbedName(spec.Target, ".db.md")
+			if name != "" {
+				return i18n.T("数据库 · ") + name
+			}
+		}
+		return i18n.T("数据库")
+	}
+	if b.Kind == "image" && strings.TrimSpace(b.Text()) == "" {
+		if target, ok := wiki.ParseCardRef(b.URL); ok {
+			if name := cleanEmbedName(target, ".md"); name != "" {
+				return i18n.T("卡片 · ") + name
+			}
+			return i18n.T("卡片")
+		}
+		if target, heading, ok := wiki.ParseSectionRef(b.URL); ok {
+			base := cleanEmbedName(target, ".md")
+			switch {
+			case base != "" && heading != "":
+				return base + " · " + heading
+			case heading != "":
+				return heading
+			case base != "":
+				return base
+			}
+		}
+		if isWhiteboardURL(b.URL) {
+			if name := cleanEmbedName(b.URL, ".excalidraw.svg"); name != "" {
+				return i18n.T("白板 · ") + name
+			}
+			return i18n.T("白板")
+		}
+	}
+	return basicBlockExcerpt(b)
+}
+
+// LegacyEmbedExcerpt recognizes bookmarks saved before embeds had their
+// own titles. Reopened Markdown documents do not retain their block IDs.
+func LegacyEmbedExcerpt(b *document.Block) string {
+	if isDatabaseBlock(b) || isNoteSectionEmbed(b) || (b.Kind == "image" && isWhiteboardURL(b.URL)) {
+		return basicBlockExcerpt(b)
+	}
+	return ""
+}
+
+func basicBlockExcerpt(b *document.Block) string {
 	var text strings.Builder
 	var walk func(*document.Block)
 	walk = func(b *document.Block) {
@@ -136,6 +186,17 @@ func BlockExcerpt(b *document.Block) string {
 		return i18n.T("代码块")
 	}
 	return i18n.T("空白段落")
+}
+
+func cleanEmbedName(raw, suffix string) string {
+	s := strings.TrimSpace(strings.ReplaceAll(raw, `\`, "/"))
+	if i := strings.LastIndex(s, "/"); i >= 0 {
+		s = s[i+1:]
+	}
+	if suffix != "" && len(s) > len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix) {
+		s = s[:len(s)-len(suffix)]
+	}
+	return strings.TrimSpace(s)
 }
 
 // BookmarkBlocks yields reading positions in document order. A quote shares
@@ -862,7 +923,7 @@ func (e *Editor) visibleBookmarkButtons() []bookmarkButton {
 		if handleY+bookmarkMark < scrollY-600 || handleY > scrollY+e.viewport+600 {
 			return
 		}
-		top := handleY + 2
+		top := handleY
 		markX := x
 		if block.Kind == "table" {
 			// A table's handle sits by its column bar; the mark goes by its
@@ -915,9 +976,9 @@ func (e *Editor) bookmarkMarks(layoutUpdate, bookmarkScroll *ui.Signal[uint64]) 
 		mark := ui.ButtonBase().Key("bookmark-mark:"+id).KeepFocus().
 			Label(func() string { return button.Get().label }).Tooltip(func() string { return button.Get().tip }).
 			Style(style.Position(style.Absolute), style.Left(func() float32 { return button.Get().x }), style.Top(func() float32 { return button.Get().y }),
-				style.Width(bookmarkMark), style.Height(bookmarkMark), style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer))
+				style.Width(bookmarkMark), style.Height(bookmarkMark), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer))
 		markHover := hoverSignal(mark)
-		mark.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.06))))
+		mark.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.07))))
 		ui.Effect(func() {
 			if markHover.Get() {
 				e.bookmarks.ghost = id
@@ -955,101 +1016,250 @@ func (e *Editor) bookmarkTip(tip string) string {
 	return tip
 }
 
+// blockPlainText extracts normalized single-line plain text from a block.
+func blockPlainText(b *document.Block) string {
+	if b == nil || isDatabaseBlock(b) {
+		return ""
+	}
+	var text strings.Builder
+	var walk func(*document.Block)
+	walk = func(n *document.Block) {
+		if n == nil {
+			return
+		}
+		if t := n.VisibleText(); t != "" {
+			if text.Len() > 0 {
+				text.WriteByte(' ')
+			}
+			text.WriteString(t)
+		}
+		for _, ch := range n.Children {
+			walk(ch)
+		}
+	}
+	walk(b)
+	return strings.Join(strings.FieldsFunc(text.String(), unicode.IsSpace), " ")
+}
+
+// collectSummaryParagraphs collects up to maxParagraphs non-empty body snippets
+// from blocks and joins them cleanly for the 2-line bookmark preview.
+func collectSummaryParagraphs(blocks []*document.Block, maxParagraphs int) string {
+	var parts []string
+	for _, b := range blocks {
+		if len(parts) >= maxParagraphs {
+			break
+		}
+		if b == nil {
+			continue
+		}
+		if b.Kind == "rule" {
+			continue
+		}
+		if txt := blockPlainText(b); txt != "" {
+			parts = append(parts, txt)
+		}
+	}
+	joined := strings.Join(parts, " ")
+	if r := []rune(joined); len(r) > 140 {
+		return string(r[:140]) + "…"
+	}
+	return joined
+}
+
+// resolveBookmarkNoteSection looks up the cached or freshly loaded NoteSection
+// for a card or section embed block.
+func (e *Editor) resolveBookmarkNoteSection(ref string) (*CardEmbedMeta, *document.Document) {
+	if e == nil || ref == "" {
+		return nil, nil
+	}
+	for _, cached := range e.noteSections {
+		if cached != nil && cached.ref == ref {
+			var doc *document.Document
+			if cached.editor != nil {
+				doc = cached.editor.Doc
+			}
+			return cached.card, doc
+		}
+	}
+	if e.loadNoteSection != nil {
+		if sec, err := e.loadNoteSection(ref); err == nil {
+			return sec.Card, sec.Document
+		}
+	}
+	return nil, nil
+}
+
+// bookmarkDisplay returns the aligned title and 2-paragraph summary for a
+// bookmarked block in the outline, recognizing knowledge cards and other embeds.
+func (e *Editor) bookmarkDisplay(block *document.Block, customLabel string, sectionBody []*document.Block) (title, summary string) {
+	if block == nil {
+		return customLabel, ""
+	}
+	// 1. Knowledge card or section embed stored on an image block.
+	if block.Kind == "image" && isNoteSectionEmbed(block) {
+		card, secDoc := e.resolveBookmarkNoteSection(block.URL)
+		if customLabel != "" {
+			title = customLabel
+		} else if card != nil && strings.TrimSpace(card.Title) != "" {
+			title = strings.TrimSpace(card.Title)
+		} else if target, ok := wiki.ParseCardRef(block.URL); ok {
+			title = cleanEmbedName(target, ".md")
+		} else if target, heading, ok := wiki.ParseSectionRef(block.URL); ok {
+			if heading != "" {
+				title = heading
+			} else {
+				title = cleanEmbedName(target, ".md")
+			}
+		}
+		if title == "" {
+			title = BlockExcerpt(block)
+		}
+		if secDoc != nil {
+			summary = collectSummaryParagraphs(secDoc.Blocks, 2)
+		}
+		return title, summary
+	}
+
+	title = customLabel
+	if title == "" {
+		title = BlockExcerpt(block)
+	}
+	// Only a heading owns subsequent paragraphs. In particular, a rendered
+	// formula must never display the next formula's TeX as its summary.
+	if block.Kind == "heading" {
+		summary = collectSummaryParagraphs(sectionBody, 2)
+	} else if !literalBlock(block.Kind) || customLabel != "" {
+		summary = collectSummaryParagraphs([]*document.Block{block}, 1)
+		if summary == title {
+			summary = ""
+		}
+	}
+	return title, summary
+}
+
 // bookmarkSection lists the page's bookmarks below the outline's headings,
-// in the order of the page: a click goes to one, its × or its menu takes
-// it away, and its menu names it.
+// styled to match the related-cards section (icon + "书签 · N" header,
+// borderless card-style rows with title + 2-line body summary).
 func (e *Editor) bookmarkSection() {
 	c := ui.Current()
 	b := &e.bookmarks
 	if len(b.marks) == 0 {
 		return
 	}
-	var blocks []*document.Block
+	// Collect at most two paragraphs for each marked heading in the same
+	// pass that orders the bookmarks, including paragraphs inside quotes.
+	type entry struct {
+		block *document.Block
+		body  []*document.Block
+	}
+	var entries []entry
+	heading := -1
 	for block := range BookmarkBlocks(e.Doc.Blocks) {
+		if block.Kind == "heading" {
+			heading = -1
+		} else if heading >= 0 && !literalBlock(block.Kind) && strings.TrimSpace(block.VisibleText()) != "" {
+			item := &entries[heading]
+			item.body = append(item.body, block)
+			if len(item.body) == 2 {
+				heading = -1
+			}
+		}
 		if _, ok := b.marks[block.ID]; ok {
-			blocks = append(blocks, block)
+			if block.Kind == "heading" {
+				heading = len(entries)
+			}
+			entries = append(entries, entry{block: block})
 		}
 	}
-	if len(blocks) == 0 {
+	if len(entries) == 0 {
 		return
 	}
 	m := e.outlineMetrics()
 	t := c.Theme()
-	ui.Row().Key("outline-bookmarks").Style(style.Height(m.row), style.Padding(0, 8, 0, 8), style.Margin(12, 0, 0, 0), style.Align(style.Center)).Children(func() {
-		ui.Text(i18n.T("书签 · ")+itoa(len(blocks))).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(style.Palette.Text.Alpha(.5)))
-	})
-	for _, block := range blocks {
-		id := block.ID
-		title := b.marks[id]
-		var formula *tex.Box
-		height := m.row
-		if title == "" {
-			title = BlockExcerpt(block)
-			if block.Kind == "math" && strings.TrimSpace(block.Text()) != "" {
+	ui.Column().Key("outline-bookmarks").Style(style.MarginTop(12), style.Gap(4)).Children(func() {
+		ui.Box().Style(style.Height(1), style.Background(style.Palette.Border.Alpha(0.6)), style.MarginBottom(6))
+		ui.Row().Style(style.Align(style.Center), style.Gap(5), style.Padding(0, 8, 2, 8)).Children(func() {
+			ui.Icon(iconBookmark).Style(style.FontSize(12), style.TextColor(style.Palette.Accent))
+			ui.Text(fmt.Sprintf("%s · %d", i18n.T("书签"), len(entries))).Style(style.FontSize(11.5), style.FontWeight(style.Semibold), style.TextColor(style.Palette.TextMuted))
+		})
+		for _, item := range entries {
+			block := item.block
+			id := block.ID
+			custom := b.marks[id]
+			title, summary := e.bookmarkDisplay(block, custom, item.body)
+			var formula *tex.Box
+			formulaH := m.row
+			if custom == "" && block.Kind == "math" && strings.TrimSpace(block.Text()) != "" {
 				// The excerpt is for searching and recovering the bookmark;
 				// render from the complete source, never its shortened text.
 				s := e.formulaWidth("bookmark:"+id, strings.TrimSpace(block.Text()), 0)
 				if s.err == nil && s.box.W > 0 {
 					formula = &s.box
-					height = max(height, min(64, (s.box.Ascent+s.box.Descent)*14/mathSize+8))
+					formulaH = max(formulaH, min(64, (s.box.Ascent+s.box.Descent)*14/mathSize+8))
 				}
 			}
-		}
-		if b.renaming == id {
-			finish := func() { b.renaming = ""; e.invalidate() }
-			input := uimenu.InlineInput(&b.name, func() { b.label(id, strings.TrimSpace(b.name)); finish() }, finish, nil)
-			input.Placeholder(BlockExcerpt(block)).AutoFocus().Label(i18n.T("书签名称")).Style(style.FontSize(14), style.Padding(4, 8))
-			continue
-		}
-		row := ui.ButtonBase().Key("outline-bookmark:"+id).Style(style.Height(height), style.Radius(m.radius), style.Padding(0, 4, 0, 8), style.Cursor(style.CursorPointer)).Label(i18n.T("跳到书签 ") + title).Tooltip(title).KeepFocus()
-		hovered := hoverSignal(row)
-		row.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.05))))
-		glassContextMenu(row, c.Theme(), e.page, func(m *PopupMenu) {
-			GlassMenuItem(m, iconPencil, i18n.T("重命名…")).OnClick(func() {
-				// A context menu on a floating outline lives in its own layer.
-				// Keep the outline visible while its inline field takes focus.
-				if e.outlineState.mode == outlineFloating {
-					e.outlineState.floating = true
-				}
-				b.renaming, b.name, b.focused = id, b.marks[id], false
-				e.invalidate()
-			})
-			GlassDangerMenuItem(m, iconTrash, i18n.T("移除书签")).OnClick(func() {
-				b.toggle(id)
-			})
-		})
-
-		row.Children(func() {
-			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(8), style.Align(style.Center)).Children(func() {
-				ui.Icon(iconBookmark).Style(style.FontSize(13), style.TextColor(style.Palette.Accent.Alpha(.8)))
-				if formula != nil {
-					ui.Box().Key("bookmark-formula:"+id).Style(style.Height(height), style.MinWidth(0), style.Shrink(1), style.Grow(1)).
-						Draw(func(p *ui.Painter, r ui.Rect) { e.paintBookmarkFormula(p, r, *formula, t) })
-				} else {
-					ui.Text(title).Style(style.FontSize(m.fontSize), style.TextColor(style.Palette.Text.Alpha(.72)), style.SingleLine(true), style.MinWidth(0), style.Shrink(1), style.Grow(1))
-				}
-				ui.Show(hovered, func() {
-					x := ui.ButtonBase().Key("outline-bookmark-remove:"+id).Style(style.Width(20), style.Height(20)).Style(style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Label(i18n.T("移除书签")).Tooltip(i18n.T("移除书签")).KeepFocus()
-					hover := hoverSignal(x)
-					x.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.08))))
-					color := func() style.Color {
-						if hover.Get() {
-							return style.Palette.Text.Alpha(.85)
-						}
-						return style.Palette.Text.Alpha(.45)
+			if b.renaming == id {
+				finish := func() { b.renaming = ""; e.invalidate() }
+				input := uimenu.InlineInput(&b.name, func() { b.label(id, strings.TrimSpace(b.name)); finish() }, finish, nil)
+				input.Placeholder(title).AutoFocus().Label(i18n.T("书签名称")).Style(style.FontSize(13), style.Padding(4, 8))
+				continue
+			}
+			row := ui.ButtonBase().Key("outline-bookmark:"+id).
+				Style(style.Direction(style.Vertical), style.Align(style.Stretch), style.Padding(6, 8), style.Radius(6), style.Gap(2), style.Cursor(style.CursorPointer)).
+				FocusRingOffset(-1.5).Label(i18n.T("跳到书签 ") + title).Tooltip(title).KeepFocus()
+			hovered := hoverSignal(row)
+			row.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.05))))
+			glassContextMenu(row, c.Theme(), e.page, func(m *PopupMenu) {
+				GlassMenuItem(m, iconPencil, i18n.T("重命名…")).OnClick(func() {
+					// A context menu on a floating outline lives in its own layer.
+					// Keep the outline visible while its inline field takes focus.
+					if e.outlineState.mode == outlineFloating {
+						e.outlineState.floating = true
 					}
-					x.Children(func() {
-						ui.Icon(iconClose).Style(style.FontSize(12), style.TextColor(color))
-					})
-					x.OnClick(func() {
-						b.toggle(id)
-						e.invalidate()
-					})
+					b.renaming, b.name, b.focused = id, b.marks[id], false
+					e.invalidate()
+				})
+				GlassDangerMenuItem(m, iconTrash, i18n.T("移除书签")).OnClick(func() {
+					b.toggle(id)
 				})
 			})
-		})
-		row.OnClick(func() { e.RevealBlock(id); e.invalidate() })
-	}
+
+			row.Children(func() {
+				// Reserve a steady 20px title row height so showing the 18px remove
+				// button on hover never shifts the summary or sibling rows vertically.
+				ui.Row().Style(style.MinWidth(0), style.MinHeight(20), style.Gap(4), style.Align(style.Center)).Children(func() {
+					if formula != nil {
+						ui.Box().Key("bookmark-formula:"+id).Style(style.Height(formulaH), style.MinWidth(0), style.Shrink(1), style.Grow(1)).
+							Draw(func(p *ui.Painter, r ui.Rect) { e.paintBookmarkFormula(p, r, *formula, t) })
+					} else {
+						ui.Text(title).Style(style.FontSize(12.5), style.FontWeight(style.Medium), style.TextColor(style.Palette.Text.Alpha(.84)), style.SingleLine(true), style.MinWidth(0), style.Shrink(1), style.Grow(1))
+					}
+					ui.Show(hovered, func() {
+						x := ui.ButtonBase().Key("outline-bookmark-remove:"+id).Style(style.Width(18), style.Height(18), style.NoShrink(true)).Style(style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).FocusRingOffset(-1.5).Label(i18n.T("移除书签")).Tooltip(i18n.T("移除书签")).KeepFocus()
+						hover := hoverSignal(x)
+						x.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.08))))
+						color := func() style.Color {
+							if hover.Get() {
+								return style.Palette.Text.Alpha(.85)
+							}
+							return style.Palette.Text.Alpha(.45)
+						}
+						x.Children(func() {
+							ui.Icon(iconClose).Style(style.FontSize(11), style.TextColor(color))
+						})
+						x.OnClick(func() {
+							b.toggle(id)
+							e.invalidate()
+						})
+					})
+				})
+				if summary != "" {
+					ui.Text(summary).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.MaxLines(2))
+				}
+			})
+			row.OnClick(func() { e.RevealBlock(id); e.invalidate() })
+		}
+	})
 }
 
 // paintBookmarkFormula keeps the formula readable in the outline. Tall

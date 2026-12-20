@@ -58,6 +58,13 @@ func InlineInput(value *string, commit, cancel func(), step func(int)) *ui.TextI
 	return inlineInput(value, commit, commit, cancel, step)
 }
 
+// CellInput finishes an inline table-cell edit exactly once while distinguishing
+// an explicit Enter submit from an external focus blur so callers can return
+// keyboard focus to the grid on Enter/Esc without stealing focus on outside click.
+func CellInput(value *string, submit, blur, cancel func(), step func(int)) *ui.TextInputElement {
+	return inlineInput(value, submit, blur, cancel, step)
+}
+
 // RenameInput allows submitting a name to open it while a blur only saves it.
 func RenameInput(value *string, submit, blur, cancel func()) *ui.TextInputElement {
 	return inlineInput(value, submit, blur, cancel, nil)

@@ -150,6 +150,13 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 			return false
 		}
 		if left, right := e.contentSpanAt(ev.Y); ev.X < left || ev.X > right {
+			if e.onCommentBlockClick != nil {
+				if blockID, anchor, ok := e.commentBadgeAt(ev.X, ev.Y); ok {
+					e.blurStage = blurIdle
+					e.onCommentBlockClick(blockID, anchor)
+					return true
+				}
+			}
 			if e.clickNumberedMarker(ev.X, ev.Y) {
 				e.blurStage = blurIdle
 				return true
@@ -285,6 +292,12 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 			e.pendingToggleID = ""
 			if e.Anchor == e.Caret {
 				e.toggleFold(id)
+				return true
+			}
+		}
+		if e.Anchor == e.Caret && e.onCommentClick != nil {
+			if id, anchor := e.commentAtPoint(ev.X, ev.Y); id != "" {
+				e.onCommentClick(id, anchor)
 			}
 		}
 		return true
@@ -296,9 +309,39 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 	return false
 }
 
+// Wrap toggles an inline format mark. When a rectangular table cell range
+// or selected table row/column is active, it applies strictly to those cells.
+func (e *Editor) Wrap(marker string) {
+	if e.ReadOnly {
+		e.refused = true
+		return
+	}
+	marks := map[string]string{"**": "bold", "*": "italic", "~~": "strike", "`": "code", "_": "underline", "==": "highlight", "<kbd>": "kbd"}
+	if mark, ok := marks[marker]; ok {
+		if id, r, ok := e.cellRange(); ok {
+			e.UnmarkText()
+			e.Engine.ToggleCells(id, r, mark)
+			e.sync()
+			return
+		}
+		if d, ok := e.selectedLine(); ok {
+			sel := e.tableSel
+			r := document.CellRange{Row0: 0, Col0: sel.index, Row1: len(d.rows) - 2, Col1: sel.index}
+			if sel.rows {
+				r = document.CellRange{Row0: sel.index, Col0: 0, Row1: sel.index, Col1: len(d.cols) - 2}
+			}
+			e.UnmarkText()
+			e.Engine.ToggleCells(sel.id, r, mark)
+			e.sync()
+			return
+		}
+	}
+	e.Buffer.Wrap(marker)
+}
+
 // ClearFormatting strips inline formatting (including links, colors,
 // highlights and hand-drawn annotations) from the active text selection,
-// multi-block selection, or typing style at a collapsed caret.
+// multi-block selection, table cell selection, or typing style at a collapsed caret.
 func (e *Editor) ClearFormatting() {
 	if e.ReadOnly {
 		e.refused = true
@@ -307,6 +350,15 @@ func (e *Editor) ClearFormatting() {
 	e.UnmarkText()
 	if len(e.blocks.ids) > 0 {
 		e.Engine.ClearBlocksFormatting(e.BlockSelection())
+	} else if id, r, ok := e.cellRange(); ok {
+		e.Engine.ClearCellsFormatting(id, r)
+	} else if d, ok := e.selectedLine(); ok {
+		sel := e.tableSel
+		r := document.CellRange{Row0: 0, Col0: sel.index, Row1: len(d.rows) - 2, Col1: sel.index}
+		if sel.rows {
+			r = document.CellRange{Row0: sel.index, Col0: 0, Row1: sel.index, Col1: len(d.cols) - 2}
+		}
+		e.Engine.ClearCellsFormatting(sel.id, r)
 	} else {
 		e.Engine.ClearFormatting()
 	}
@@ -412,6 +464,8 @@ func (e *Editor) command(command string, read func() string, write func(string))
 		e.Wrap("_")
 	case "strikethrough":
 		e.Wrap("~~")
+	case "highlight":
+		e.Wrap("==")
 	case "clearFormatting":
 		e.ClearFormatting()
 	case "delete":
@@ -420,6 +474,16 @@ func (e *Editor) command(command string, read func() string, write func(string))
 		return false
 	}
 	return true
+}
+
+func isTableLineCommand(cmd string) bool {
+	switch cmd {
+	case "move-line-up", "move-line-down",
+		"inline-color", "inline-color-1", "inline-color-2", "inline-color-3", "inline-color-4",
+		"bold", "italic", "underline", "strike", "highlight", "code", "clear-format":
+		return true
+	}
+	return false
 }
 
 func validNavMods(mods ui.Modifiers) bool {
@@ -438,19 +502,23 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 			return false
 		}
 	}
-	if e.slashKeys(ev) || e.wikiKeys(ev) || e.completeKeys(ev) {
+	if e.inlineColorKey(mods, key) || e.slashKeys(ev) || e.wikiKeys(ev) || e.completeKeys(ev) || e.calcKeys(ev) {
 		return true
 	}
 	if e.blockKeys(ev, write) {
+		return true
+	}
+	if key == ui.KeyEscape && (e.imgDrag.holding || e.imgDrag.active) {
+		e.cancelImageDrag()
 		return true
 	}
 	if key == ui.KeyEscape && e.closeHeader() {
 		return true
 	}
 	cmd := e.boundCommand(mods, key)
-	if e.tableSel.ok && cmd != "move-line-up" && cmd != "move-line-down" {
-		// A selected row or column takes Backspace and Delete; any other
-		// key except a line move puts the selection away.
+	if e.tableSel.ok && !isTableLineCommand(cmd) {
+		// A selected row or column takes Backspace, Delete, line moves, and
+		// inline formatting commands; any other key puts the selection away.
 		switch key {
 		case ui.KeyBackspace, ui.KeyDelete:
 			if !validNavMods(mods) {
@@ -540,6 +608,16 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		return e.command("underline", read, write)
 	case "strike":
 		return e.command("strikethrough", read, write)
+	case "inline-color":
+		e.OpenInlineColors()
+		return true
+	case "inline-color-1", "inline-color-2", "inline-color-3", "inline-color-4":
+		e.ApplyColorPreset(int(cmd[len(cmd)-1] - '1'))
+		return true
+	case "highlight":
+		e.Wrap("==")
+		e.reveal = true
+		return true
 	case "code":
 		e.Wrap("`")
 		e.reveal = true
@@ -579,6 +657,11 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		if mods == ui.Cmd|ui.Shift && key == ui.KeyV {
 			return e.command("pasteAndMatchStyle", read, write)
 		}
+		if mods == ui.Cmd|ui.Alt && key == ui.KeyC {
+			if e.TriggerCommentSelection() {
+				return true
+			}
+		}
 		if mods == ui.Cmd {
 			if name, ok := commands[key]; ok {
 				return e.command(name, read, write)
@@ -602,6 +685,9 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 			direction = 1
 		}
 		selection := e.Selection().Range
+		if mods == 0 && direction > 0 && e.exitFilledInline() {
+			return true
+		}
 		if !shift && !word && !line && selection.Start == selection.End {
 			l := e.LeafAt(position)
 			if direction < 0 && position == l.Start {
@@ -724,7 +810,7 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		return true
 	case ui.KeyTab:
 		if !shift && mods == 0 && e.Anchor == e.Caret && !e.ReadOnly {
-			if e.exitInlineMath() || e.tabOutPair() || e.exitDisplayMath() || e.tabFromMermaidPreview() {
+			if e.exitInlineMath() || e.exitFilledInline() || e.tabOutPair() || e.exitDisplayMath() || e.tabFromMermaidPreview() {
 				e.vertical = false
 				return true
 			}

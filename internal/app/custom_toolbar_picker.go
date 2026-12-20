@@ -6,6 +6,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -181,8 +182,12 @@ func (p *toolbarPicker) keyboardDrop(d toolbarDrag, gap, focus int) {
 }
 
 func (p *toolbarPicker) catalog(t *ui.Theme, width func() float32) {
-	catalog := ui.ScrollView().Key("toolbar-catalog").Label(i18n.T("可用工具")).
-		Style(s.Grow(1), s.MinHeight(0), s.Gap(12), s.Padding(2))
+	var catalog ui.Element
+	ui.Column().Key("toolbar-catalog-wrap").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+		catalog = ui.ScrollView().Key("toolbar-catalog").Label(i18n.T("可用工具")).
+			Style(s.Grow(1), s.MinHeight(0), s.Gap(12), s.Padding(2, uiscroll.Gutter+2, 2, 2))
+		uiscroll.Attach(catalog, uiscroll.Options{Vertical: true})
+	})
 	p.track(catalog, toolbarCatalogZone, func(d toolbarDrag, _ ui.Point) {
 		if d.from >= 0 {
 			p.dropTool(d, -1)
@@ -244,7 +249,7 @@ func (p *toolbarPicker) tile(t *ui.Theme, def toolbarItemDef) {
 		ink := t.Text.Alpha(0.72)
 		if added {
 			ink = t.Accent
-			tile.Disabled(true).Description(i18n.T("已启用")).Style(s.Background(t.Accent.Alpha(0.10)), s.BorderColor(t.Accent.Alpha(0.32)))
+			tile.Disabled(true).IgnoreInput(true).Description(i18n.T("已启用")).Style(s.Background(t.Accent.Alpha(0.10)), s.BorderColor(t.Accent.Alpha(0.32)))
 		} else {
 			d := toolbarDrag{id: def.id, from: -1}
 			tile.Tooltip(i18n.T(def.tip)+"\n"+hint).Style(s.Cursor(s.CursorGrab), s.Background(t.Text.Alpha(0.035)),

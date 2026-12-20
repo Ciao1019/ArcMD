@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -427,7 +428,7 @@ func TestQAMarkdownImageRefreshesInMountedAnswer(t *testing.T) {
 			if time.Now().After(deadline) {
 				t.Fatalf("image found=%v, bounds=%+v, want height %v", found, r, want)
 			}
-			time.Sleep(5 * time.Millisecond)
+			runtime.Gosched()
 		}
 	}
 	waitHeight(64)
@@ -630,4 +631,73 @@ func TestQAMarkdownNestedFadeReuseContainerCitationsAndEdgeCases(t *testing.T) {
 		}
 	}
 	qaImageCacheMu.Unlock()
+}
+
+func TestQAMarkdownPreservesOriginalMathOffsetsAndNestedCitations(t *testing.T) {
+	const src = "$$ x\n=\ny $$\n\n> [!NOTE]\n> 见 [one.md#L1]\n\n普通引用 [two.md#L2]"
+	var turn qaTurn
+	for _, streaming := range []bool{true, false} {
+		turn.view.parse(src, streaming)
+		blocks := turn.view.blocks
+		if len(blocks) != 3 || blocks[0].kind != qaMathBlock || !strings.Contains(blocks[0].text, "=") || blocks[1].kind != qaAlert {
+			t.Fatalf("incorrect formula or alert: %+v", blocks)
+		}
+		for _, b := range blocks {
+			if got := src[b.start:b.end]; got != b.raw {
+				t.Fatalf("source offset changed: got %q, want %q", got, b.raw)
+			}
+		}
+		s := &qaSession{}
+		turn.hoverSource = 1
+		if !s.isClaimLit(&turn, 1) || s.isClaimLit(&turn, 2) {
+			t.Fatal("nested alert citation did not track the selected source")
+		}
+		turn.hoverSource = 2
+		if s.isClaimLit(&turn, 1) || !s.isClaimLit(&turn, 2) {
+			t.Fatal("citation after alert is out of order")
+		}
+	}
+}
+
+func TestQAMarkdownRichSnapshot(t *testing.T) {
+	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render assistant math and wide tables")
+	for _, name := range []string{"light", "narrow-dark"} {
+		a, tt := newTestApp(t)
+		tt.Resize(1020, 800)
+		if name == "narrow-dark" {
+			tt.SetDark(true)
+			a.setQAPrefsWidth(qaMinWidth)
+			a.prefs.AssistantFontSize = 17
+		}
+		id := a.state.ActiveSpace().ID
+		a.qaSession(id).turns = []*qaTurn{{
+			question: "怎样计算泊松分布的概率？",
+			answer:   "当平均发生次数为 $\\lambda$ 时，恰好发生 $k$ 次的概率为\n\n$$ P(X=k)\n=\n\\frac{\\lambda^k}{k!} e^{-\\lambda} $$\n\n> [!TIP]\n> 取 $k=0$ 时，结果为 $e^{-\\lambda}$。\n\n| 次数 | 概率 | 累计概率 | 备注 |\n|---|---|---|---|\n| 0 | 0.135 | 0.135 | 未发生 |\n| 1 | 0.271 | 0.406 | 发生一次 |",
+		}}
+		a.toggleQA()
+		settle(tt)
+		savePNG(t, filepath.Join(dir, "qa-formula-"+name+".png"), tt)
+	}
+}
+
+func TestQAMarkdownWideTableScrollsInNarrowSidebar(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.setQAPrefsWidth(qaMinWidth)
+	s := a.qaSession(a.state.ActiveSpace().ID)
+	s.turns = []*qaTurn{{question: "表格", answer: "| FirstCol | SecondCol | ThirdCol | LastCol |\n|---|---|---|---|\n| 11 | 22 | 33 | 44 |"}}
+	a.toggleQA()
+	settle(tt)
+	first := qaTextBounds(t, tt, "FirstCol")
+	tt.Scroll(first.Center(), 600, 0)
+	settle(tt)
+	last := qaTextBounds(t, tt, "LastCol")
+	panel := qaTextBounds(t, tt, "助手对话")
+	if last.X < panel.X || last.X+last.W > panel.X+panel.W+1 {
+		t.Fatalf("last column is outside the visible panel after scrolling: %v, panel %v", last, panel)
+	}
+	tt.Scroll(last.Center(), -600, 0)
+	settle(tt)
+	if got := qaTextBounds(t, tt, "FirstCol"); got.X != first.X {
+		t.Fatalf("first column moved from %v to %v", first, got)
+	}
 }

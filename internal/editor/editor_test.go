@@ -732,6 +732,46 @@ func TestSlashMenuGridAndSearch(t *testing.T) {
 	}
 }
 
+func TestBlockMenuMovesFoldedSectionsTogether(t *testing.T) {
+	for _, action := range []string{"下移", "上移", "shortcut"} {
+		t.Run(action, func(t *testing.T) {
+			e, tt := newTester("# A\n\nBody A\n\n# B\n\nBody B\n")
+			focus(e, tt)
+			a, b := e.Doc.Blocks[0].ID, e.Doc.Blocks[2].ID
+			e.Engine.ToggleFold(a)
+			e.Engine.ToggleFold(b)
+			e.SetSelection(0, 0)
+			tt.Frame()
+			if len(e.handles) != 2 {
+				t.Fatal("expected two collapsed headings")
+			}
+			before := dragBlockTexts(e)
+			if action == "shortcut" {
+				tt.Key(ui.Alt, ui.KeyDown)
+			} else {
+				id := a
+				if action == "上移" {
+					id = b
+				}
+				e.OpenBlockMenu(id, "")
+				tt.Frame()
+				tt.Advance(150 * time.Millisecond)
+				if err := tt.Click(action); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tt.Frame()
+			if got := dragBlockTexts(e); !reflect.DeepEqual(got, []string{"B", "Body B", "A", "Body A"}) {
+				t.Fatalf("moving a heading split the section: %q", got)
+			}
+			e.Engine.Undo()
+			if got := dragBlockTexts(e); !reflect.DeepEqual(got, before) {
+				t.Fatalf("one undo did not restore both sections: %q", got)
+			}
+		})
+	}
+}
+
 func TestBlockMenuTurnsIndentsAndDeletes(t *testing.T) {
 	e, tt := newTester("First\n\nSecond")
 	focus(e, tt)
@@ -784,17 +824,15 @@ func TestBlockMenuTurnsIndentsAndDeletes(t *testing.T) {
 func TestTextColorsAndExport(t *testing.T) {
 	e, tt := newTester("Hello world")
 	focus(e, tt)
-	// The selection bar has no color button: hand-drawn marks stand in for
-	// it, and colors stay in the command bar.
 	e.SetSelection(6, 11)
-	tt.Frame()
-	if tt.Click("文字颜色") == nil || tt.Click("应用颜色") == nil {
-		t.Fatal("selection bar still has a color button")
+	for _, label := range []string{"文字颜色", "字色：红色", "文字颜色", "背景色：浅蓝"} {
+		tt.Frame()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(label, err)
+		}
 	}
-	red, blue := "red", "light-blue"
-	e.Engine.SetTextColor(&red, &blue)
 	r := e.Doc.Blocks[0].Runs[1]
-	if r.Text != "world" || r.Style.Color != "red" || r.Style.Highlight != "light-blue" {
+	if r.Text != "world" || r.Style.Color != "red" || r.Style.Background != "light-blue" || r.Style.Highlight != "" {
 		t.Fatal("colors", e.Doc.Blocks[0].Runs)
 	}
 	// Colors preserve rich styles in Markdown without splitting outer marks.
@@ -807,13 +845,13 @@ func TestTextColorsAndExport(t *testing.T) {
 	round := ImportMarkdown(md)
 	if len(round.Blocks[0].Runs) != 2 || !round.Blocks[0].Runs[0].Style.Bold ||
 		!round.Blocks[0].Runs[1].Style.Bold || round.Blocks[0].Runs[1].Style.Color != "red" ||
-		round.Blocks[0].Runs[1].Style.Highlight != "light-blue" {
+		round.Blocks[0].Runs[1].Style.Background != "light-blue" || round.Blocks[0].Runs[1].Style.Highlight != "" {
 		t.Fatalf("roundtrip %+v", round.Blocks[0].Runs)
 	}
 	none := ""
 	e.Engine.SetTextColor(&none, &none)
 	for _, r := range e.Doc.Blocks[0].Runs {
-		if r.Style.Color != "" || r.Style.Highlight != "" {
+		if r.Style.Color != "" || r.Style.Background != "" || r.Style.Highlight != "" {
 			t.Fatal("reset", r.Style)
 		}
 	}

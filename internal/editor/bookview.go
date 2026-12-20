@@ -55,18 +55,20 @@ type HTMLWebView interface {
 
 // BookOptions configures BookView rendering and host callbacks.
 type BookOptions struct {
-	Theme      *ui.Theme
-	Page       Page
-	Title      string
-	Compact    bool
-	Async      bool
-	FontSize   float32
-	LineHeight float32
-	FontFamily string
-	Column     float32
-	FullWidth  bool
-	Zoom       float32
-	OnZoom     func(float32)
+	Theme           *ui.Theme
+	Page            Page
+	Title           string
+	Compact         bool
+	Async           bool
+	FontSize        float32
+	LineHeight      float32
+	FontFamily      string
+	LatinFontFamily string
+	Column          float32
+	FullWidth       bool
+	Zoom            float32
+	ZoomFunc        func() float32
+	OnZoom          func(float32)
 
 	PinnedChapter int // 1-based pinned chapter for EPUB embeds when > 0
 	PinChapter    func(ch1Based int)
@@ -548,6 +550,7 @@ func (v *BookViewer) chapterEntry(chIdx int) *bookChapterEntry {
 		res = ImportHTMLDocument(markup, HTMLImportOptions{EmbedImages: true})
 	}
 	ed := FromOwnedDocument(res.Doc)
+	ed.hideImageCaptions = true
 	ed.SetReadOnly(true)
 
 	v.chapterSeq++
@@ -937,9 +940,21 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 	root.OnShortcut(ui.Cmd, ui.KeyG, func() { findNext(1) })
 	root.OnShortcut(ui.Cmd|ui.Shift, ui.KeyG, func() { findNext(-1) })
 	root.OnKey(func(ev ui.KeyEvent) bool {
-		if ev.Key == ui.KeyEscape && ev.Mods == 0 && v.FindOpen {
+		if ev.Mods == 0 && ev.Key == ui.KeyEscape && v.FindOpen {
 			v.closeFind()
 			return true
+		}
+		// MyGo leaves printable shortcuts to the chapter's read-only text
+		// client. Handle brackets here, but let the find field type them.
+		if ev.Mods == 0 && !v.FindOpen && v.IsEPUB() && v.ChapterCount() > 1 {
+			switch ev.Key {
+			case ui.KeyBracketLeft:
+				v.StepChapter(-1)
+				return true
+			case ui.KeyBracketRight:
+				v.StepChapter(1)
+				return true
+			}
 		}
 		return false
 	})
@@ -952,10 +967,8 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 	}
 	navigate(0, ui.KeyLeft, -1)
 	navigate(ui.Alt, ui.KeyLeft, -1)
-	navigate(0, ui.KeyBracketLeft, -1)
 	navigate(0, ui.KeyRight, 1)
 	navigate(ui.Alt, ui.KeyRight, 1)
-	navigate(0, ui.KeyBracketRight, 1)
 	for _, key := range []ui.Key{ui.KeyUp, ui.KeyDown, ui.KeyPageUp, ui.KeyPageDown} {
 		root.OnShortcut(0, key, func() {
 			if v.FindOpen || v.ShowSource || v.activeWebView != nil {
@@ -1074,6 +1087,9 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 					}
 
 					zoom := opts.Zoom
+					if opts.ZoomFunc != nil {
+						zoom = ui.Untrack(opts.ZoomFunc)
+					}
 					onZoom := opts.OnZoom
 					if opts.Compact || v.ShowSource {
 						zoom = 0
@@ -1117,13 +1133,14 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 							opts.CreateCard(text, loc, label)
 						}
 					}
-					View(ed, Options{
+					edOpts := Options{
 						Width:              availW,
 						Theme:              t,
 						Page:               pg,
 						FontSize:           fs,
 						LineHeight:         lh,
 						FontFamily:         opts.FontFamily,
+						LatinFontFamily:    opts.LatinFontFamily,
 						Column:             col,
 						FullWidth:          fullW,
 						Zoom:               zoom,
@@ -1154,7 +1171,17 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 							}
 						},
 						Footer: footerFn,
-					}).Key(edKey)
+					}
+					View(ed, edOpts).Key(edKey)
+					if opts.ZoomFunc != nil && !opts.Compact && !v.ShowSource {
+						ui.Watch(opts.ZoomFunc, func(next, prev float32) {
+							if next != prev {
+								updated := edOpts
+								updated.Zoom = next
+								ed.SetOptions(updated)
+							}
+						})
+					}
 				}
 
 			})
