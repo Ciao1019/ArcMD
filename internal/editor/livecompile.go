@@ -38,12 +38,13 @@ type mathFenceRollback struct {
 }
 
 // trySmartInput applies smart typography (-- → —, --- → divider, ... → …) and
-// live emphasis and strikethrough when typing single characters in prose.
+// live inline Markdown/HTML compilation when typing closing characters in
+// prose, independently of bracket and quote auto-pairing.
 func (e *Editor) trySmartInput(r *ui.TextInputRange, text string) bool {
-	if r != nil || e.mark != nil || e.ReadOnly || e.noAutoPair {
+	if e.mark != nil || e.ReadOnly {
 		return false
 	}
-	if e.Anchor != e.Caret || len(text) != 1 || !strings.ContainsAny(text, "-.*_~=>") {
+	if e.Anchor != e.Caret || (r != nil && *r != e.Selection().Range) || len(text) != 1 || !strings.ContainsAny(text, "-.*_~=>") {
 		return false
 	}
 	l := e.LeafAt(e.Caret)
@@ -316,7 +317,7 @@ func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByt
 	if ch == "_" && !underscoreBoundary(raw[:openStartByte], raw[closeEndByte:]) {
 		return false
 	}
-	if mark == "code" && (inOpenHTMLComment(raw[:openStartByte]) || inURLToken(raw[lineStartByte:openStartByte])) {
+	if inOpenHTMLComment(raw[:openStartByte]) || inURLToken(raw[lineStartByte:openStartByte]) {
 		return false
 	}
 	inner := raw[innerStartByte:innerEndByte]

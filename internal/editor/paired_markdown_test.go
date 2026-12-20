@@ -2,6 +2,7 @@ package editor
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
@@ -296,4 +297,159 @@ func TestFillInlineLinkWithUnicodeDestination(t *testing.T) {
 	if e.Text() != "参考文献[详情😀](文档/说明(附录).md)。" || e.Caret != 9 || e.CurrentStyle().Link != "" {
 		t.Fatalf("rollback left %q at %d", e.Text(), e.Caret)
 	}
+}
+
+func TestManualLiveInlineMarkdownWithAutoPairDisabled(t *testing.T) {
+	cases := []struct {
+		name   string
+		src    string
+		wantMD string
+		style  document.Style
+	}{
+		{"italic star", "*斜体*", "*斜体*", document.Style{Italic: true}},
+		{"bold star", "**加粗**", "**加粗**", document.Style{Bold: true}},
+		{"bold italic star", "***粗斜***", "***粗斜***", document.Style{Bold: true, Italic: true}},
+		{"italic underscore", "_斜体_", "*斜体*", document.Style{Italic: true}},
+		{"bold underscore", "__加粗__", "**加粗**", document.Style{Bold: true}},
+		{"bold italic underscore", "___粗斜___", "***粗斜***", document.Style{Bold: true, Italic: true}},
+		{"strike single tilde", "~删除~", "~~删除~~", document.Style{Strike: true}},
+		{"strike double tilde", "~~删除~~", "~~删除~~", document.Style{Strike: true}},
+		{"highlight equals", "==高亮==", "<mark>高亮</mark>", document.Style{Highlight: "light-yellow"}},
+		{"inline code backtick", "`code`", "`code`", document.Style{Code: true}},
+		{"inline link", "[链接](https://example.org)", "[链接](https://example.org)", document.Style{Link: "https://example.org"}},
+		{"inline html underline", "<u>下划线</u>", "<u>下划线</u>", document.Style{Underline: true}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e, tt := newTester("")
+			focus(e, tt)
+			changeOptions(e, func(o *Options) { o.NoAutoPair = true })
+			typeKeys(tt, tc.src)
+			got := e.Doc.Blocks[0].Runs
+			if len(got) != 1 || got[0].Style != tc.style || e.CurrentStyle() != (document.Style{}) {
+				t.Fatalf("NoAutoPair typing %q gave runs %+v, typing style %+v", tc.src, got, e.CurrentStyle())
+			}
+			// Exported Markdown must preserve the compiled syntax rather than escaping literal markers.
+			if md := strings.TrimSpace(ExportMarkdown(e.Committed())); md != tc.wantMD {
+				t.Fatalf("ExportMarkdown(%q) = %q, want %q", tc.src, md, tc.wantMD)
+			}
+			// Immediate Backspace rolls back to the literal delimiters.
+			tt.Key(0, ui.KeyBackspace)
+			if e.Text() != tc.src || e.CurrentStyle() != (document.Style{}) {
+				t.Fatalf("rollback of %q left %q (style %+v)", tc.src, e.Text(), e.CurrentStyle())
+			}
+		})
+	}
+}
+
+func TestAutoPairDisabledGuardsSmartTypographyAndIME(t *testing.T) {
+	t.Run("brackets quotes and dollars do not auto-pair or wrap selection", func(t *testing.T) {
+		e, tt := newTester("")
+		focus(e, tt)
+		changeOptions(e, func(o *Options) { o.NoAutoPair = true })
+		for _, ch := range []string{"(", "[", "{", "\"", "'", "（", "“", "$"} {
+			e.SetSelection(0, e.Len())
+			tt.Key(0, ui.KeyBackspace)
+			tt.Type(ch)
+			if e.Text() != ch {
+				t.Fatalf("NoAutoPair typing %q produced %q", ch, e.Text())
+			}
+		}
+		e.SetSelection(0, e.Len())
+		tt.Key(0, ui.KeyBackspace)
+		typeKeys(tt, "hello")
+		e.SetSelection(0, e.Len())
+		tt.Type("(")
+		if e.Text() != "(" {
+			t.Fatalf("NoAutoPair wrapped selection instead of replacing: %q", e.Text())
+		}
+	})
+
+	t.Run("unclosed inline code keeps stars and dashes literal", func(t *testing.T) {
+		e, tt := newTester("")
+		focus(e, tt)
+		changeOptions(e, func(o *Options) { o.NoAutoPair = true })
+		typeKeys(tt, "`*bold* -- a...b`")
+		want := []document.Run{{Text: "*bold* -- a...b", Style: document.Style{Code: true}}}
+		if got := e.Doc.Blocks[0].Runs; !slices.Equal(got, want) {
+			t.Fatalf("unclosed inline code leaked live compile: %+v", got)
+		}
+	})
+
+	t.Run("forward star completion and IME commits work with NoAutoPair", func(t *testing.T) {
+		// Forward completion: existing "hello*" + typing leading "*".
+		e, tt := newTester("")
+		focus(e, tt)
+		changeOptions(e, func(o *Options) { o.NoAutoPair = true })
+		typeKeys(tt, "hello*")
+		e.SetSelection(0, 0)
+		tt.Type("*")
+		if got := e.Doc.Blocks[0].Runs; len(got) != 1 || got[0].Text != "hello" || !got[0].Style.Italic {
+			t.Fatalf("forward star completion failed: %+v", got)
+		}
+
+		// Caret range ReplaceText(&sel, "*") and IME composed commits.
+		for _, mode := range []string{"at caret", "composed star", "composed word+star"} {
+			t.Run(mode, func(t *testing.T) {
+				e, tt := newTester("")
+				focus(e, tt)
+				changeOptions(e, func(o *Options) { o.NoAutoPair = true })
+				typeKeys(tt, "*")
+				switch mode {
+				case "at caret":
+					tt.Type("中文")
+					r := e.Selection().Range
+					e.ReplaceText(&r, "*")
+				case "composed star":
+					tt.Type("中文")
+					tt.Compose("*", 1)
+					r, ok := e.MarkedRange()
+					if !ok {
+						t.Fatal("missing marked range")
+					}
+					e.ReplaceText(&r, "*")
+				case "composed word+star":
+					tt.Compose("zhongwen", 8)
+					r, ok := e.MarkedRange()
+					if !ok {
+						t.Fatal("missing marked range")
+					}
+					e.ReplaceText(&r, "中文*")
+				}
+				want := []document.Run{{Text: "中文", Style: document.Style{Italic: true}}}
+				if got := e.Doc.Blocks[0].Runs; !slices.Equal(got, want) || e.Composing() || e.CurrentStyle().Italic {
+					t.Fatalf("%s left runs %+v, composing=%v, typing=%+v", mode, got, e.Composing(), e.CurrentStyle())
+				}
+			})
+		}
+	})
+
+	t.Run("smart dash rule and ellipsis work with NoAutoPair", func(t *testing.T) {
+		e, tt := newTester("")
+		focus(e, tt)
+		changeOptions(e, func(o *Options) { o.NoAutoPair = true })
+		typeKeys(tt, "a--b...")
+		if e.Text() != "a—b…" {
+			t.Fatalf("smart typography with NoAutoPair got %q, want %q", e.Text(), "a—b…")
+		}
+		e.SetSelection(0, e.Len())
+		tt.Key(0, ui.KeyBackspace)
+		typeKeys(tt, "---")
+		if len(e.Doc.Blocks) < 1 || e.Doc.Blocks[0].Kind != "rule" {
+			t.Fatalf("triple dash did not create rule with NoAutoPair: %+v", e.Doc.Blocks)
+		}
+	})
+
+	t.Run("escaped star and URL remain literal with NoAutoPair", func(t *testing.T) {
+		e, tt := newTester("")
+		focus(e, tt)
+		changeOptions(e, func(o *Options) { o.NoAutoPair = true })
+		typeKeys(tt, `\*literal* https://example.com/*x*`)
+		for _, run := range e.Doc.Blocks[0].Runs {
+			if run.Style.Italic || run.Style.Bold {
+				t.Fatalf("escaped/URL star unexpectedly formatted: %+v", e.Doc.Blocks[0].Runs)
+			}
+		}
+	})
 }

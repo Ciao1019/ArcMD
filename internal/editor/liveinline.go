@@ -269,7 +269,7 @@ func liveLinkDestination(close string) string {
 }
 
 func (e *Editor) compileTypedLink() {
-	if e.ReadOnly || e.noAutoPair || e.Composing() || e.Anchor != e.Caret {
+	if e.ReadOnly || e.Composing() || e.Anchor != e.Caret {
 		return
 	}
 	l := e.LeafAt(e.Caret)

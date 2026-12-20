@@ -6,9 +6,10 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 )
 
-// typeInlineCodeDelimiter handles a backtick committed at the caret. Both
-// delimiters are typed by the writer, independently of bracket auto-pairing.
-func (e *Editor) typeInlineCodeDelimiter(l document.Leaf, text string) {
+// typeInlineDelimiter handles an inline Markdown delimiter committed at the
+// caret (including IME commits that bundle trailing prose with the closing
+// delimiter), independently of bracket auto-pairing.
+func (e *Editor) typeInlineDelimiter(l document.Leaf, text string) {
 	if e.mark != nil {
 		e.shiftPairs(*e.mark, 0)
 		e.cancelComposition()
