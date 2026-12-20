@@ -1060,6 +1060,57 @@ func TestSourceModeToggleLocatesCurrentLineAcrossTriggers(t *testing.T) {
 	}
 }
 
+func TestSourceListBackspaceAfterAutosave(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		t.Run(fmt.Sprintf("split=%v", split), func(t *testing.T) {
+			a, tt := newExternalTestApp(t)
+			a.prefs.SourceSplit = split
+			path := externalFile(t, "List.md", "- 条目\n")
+			if !a.openSystemFile(path) {
+				t.Fatal("open list")
+			}
+			d := a.doc
+			ed := d.ed
+			if split {
+				tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+				tt.Frame()
+				ed = d.sourcePreviewEd
+			}
+			if err := tt.Click("文档"); err != nil {
+				t.Fatal(err)
+			}
+			end := ed.Doc.Leaves()[0].End
+			ed.SetSelection(end, end)
+			tt.Frame()
+			tt.Key(0, ui.KeyEnter)
+			// Save the empty item as the new Markdown baseline before exiting it.
+			tt.Advance(autosaveDelay + 50*time.Millisecond)
+			d.waitAsyncSave()
+			if got := strings.TrimSpace(d.diskText); got != "- 条目\n-" {
+				t.Fatalf("expected saved empty item, got %q", d.diskText)
+			}
+			tt.Key(0, ui.KeyBackspace)
+			tt.Frame()
+			if blocks := ed.Doc.Blocks; len(blocks) != 2 || blocks[1].Kind != "paragraph" {
+				t.Fatal("Backspace did not exit the list")
+			}
+			if !split {
+				tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+				tt.Frame()
+			}
+			if got := d.preview; got != "- 条目\n\n\n" {
+				t.Fatalf("source after leaving the list: %q", got)
+			}
+			if err := d.save(); err != nil {
+				t.Fatal(err)
+			}
+			if saved, err := os.ReadFile(path); err != nil || string(saved) != d.preview {
+				t.Fatalf("saved list: %q, %v", saved, err)
+			}
+		})
+	}
+}
+
 func TestSourceModeSplitBidirectionalEditUndoAndSave(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Resize(1280, 820)
