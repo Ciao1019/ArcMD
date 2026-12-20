@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -565,6 +566,8 @@ func (st *State) MovedAcross(fromID, from, toID, to string) {
 // kept pins in each space, which become the favorites in space order.
 func (st *State) migrate() {
 	for _, s := range st.Spaces {
+		// Only an active lock needs space format v15.
+		maps.DeleteFunc(s.ReadOnlyDocs, func(_ string, locked bool) bool { return !locked })
 		if clean, ok := CleanAttachmentsDir(s.AttachmentsDir); ok {
 			s.AttachmentsDir = clean
 		} else {

@@ -4,7 +4,7 @@ ArcMD is one Go binary with no web stack: [MyGo](https://github.com/egoist/mygo)
 opens the window and draws the interface on the GPU from Go (`package ui`).
 
 ```
-cmd/arcmd ──▶ internal/app ──▶ internal/space       spaces and spaces.json (v15)
+cmd/arcmd ──▶ internal/app ──▶ internal/space       spaces and spaces.json (v14/v15)
     │              │      ├──▶ internal/vault       documents and file ops inside a Space
     │              │      ├──▶ internal/document    rich document model, codec and transactions
     │              │      ├──▶ internal/editor      native layout, input and Markdown interchange
@@ -268,6 +268,17 @@ Heading renames have no stable-ID redirect, and expanded content is not
 recursively added to the host's search/backlink index.
 
 ### Spaces
+
+ArcMD writes `spaces.json` in the format used by 0.9.4 (v14) unless a
+saved document has a read-only lock. Temporary external files do not count.
+The first upgrade to v15 saves the previous file as `spaces.json.pre-v15.bak`
+in the same directory. If the backup fails, the original stays in place.
+
+Before returning to 0.9.4, unlock all saved documents in the newer app.
+This writes v14 again with the latest space settings. If the newer app no
+longer runs, quit ArcMD, keep a copy of `spaces.json`, then copy the backup
+over it. The backup restores the space settings at the time of the first
+upgrade. It does not contain the documents themselves.
 
 A space is a folder plus a name, glyph, color and attachments folder, kept in
 `<config>/ArcMD/spaces.json` with the order, the active space, pins and the
