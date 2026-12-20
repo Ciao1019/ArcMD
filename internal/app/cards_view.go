@@ -9,6 +9,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/cards"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -260,9 +261,9 @@ func (a *App) libraryCardFilters() {
 		// Horizontally scrollable tag filter chips.
 		allTags := idx.Tags(activeSpaceID)
 		if len(allTags) > 0 {
-			tagScroll := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Height(28), style.NoShrink(true)).Key("lib-card-tags").Scrollbars(false)
+			tagScroll := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Height(32), style.NoShrink(true)).Key("lib-card-tags").Scrollbars(false)
 			tagScroll.Children(func() {
-				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.Gap(6), style.Padding(2, 2), style.Align(style.Center)).Children(func() {
 					for _, tag := range allTags {
 						tag := tag
 						on := slices.ContainsFunc(a.cardUI.tags, func(x string) bool { return strings.EqualFold(x, tag) })
@@ -347,7 +348,11 @@ func (a *App) libraryCardResults(t *ui.Theme, activeSpaceID string) {
 		}
 		cols := max(1, min(4, int((totalW+12)/224)))
 
-		scroll := ui.ScrollView().Key("lib-card-scroll").Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0)).TrackScroll(a.cardUI.scroll.Track())
+		var scroll ui.Element
+		ui.Column().Key("lib-card-scroll-wrap").Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0)).Children(func() {
+			scroll = ui.ScrollView().Key("lib-card-scroll").Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0), style.Padding(2, uiscroll.Gutter, 2, 2))
+			uiscroll.Attach(scroll, uiscroll.Options{Vertical: true, Track: a.cardUI.scroll.Track()})
+		})
 		scroll.Children(func() {
 			if a.cardUI.kind == cards.KindImage {
 				a.libraryCardsAlbum(t, filtered, max(2, cols))
@@ -714,7 +719,12 @@ func (a *App) libraryCardDetail(t *ui.Theme, c cards.Card, width float32) {
 		})
 
 		// Scrollable detail body.
-		ui.ScrollView().Key("card-detail-scroll").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		var detailScroll ui.Element
+		ui.Column().Key("card-detail-scroll-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+			detailScroll = ui.ScrollView().Key("card-detail-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 2, 2))
+			uiscroll.Attach(detailScroll, uiscroll.Options{Vertical: true})
+		})
+		detailScroll.Children(func() {
 			ui.Column().Style(style.Gap(12)).Children(func() {
 				ui.Text(c.Title).Style(style.FontSize(16), style.FontWeight(style.Semibold), style.TextColor(ink.Alpha(0.95)), style.LineHeight(1.38))
 
@@ -813,11 +823,16 @@ func (a *App) cardModalView() {
 		}
 
 		size := ui.Current().Size()
-		ui.ScrollView().Key("card-modal-scroll").Style(
+		var modalScroll ui.Element
+		ui.Column().Key("card-modal-scroll-wrap").Style(
 			style.Width(func() float32 { return min(520, size.Get().Width-84) }),
 			style.MaxHeight(func() float32 { return max(80, size.Get().Height-84) }),
 			style.MinHeight(0),
 		).Children(func() {
+			modalScroll = ui.ScrollView().Key("card-modal-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 2, 2))
+			uiscroll.Attach(modalScroll, uiscroll.Options{Vertical: true})
+		})
+		modalScroll.Children(func() {
 			ui.Column().Style(style.Gap(12)).Children(func() {
 				// Title row.
 				ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
@@ -1251,7 +1266,12 @@ func (a *App) cardPickerView() {
 						})
 					})
 				} else {
-					ui.ScrollView().Key("card-picker-scroll").Style(style.Height(290), style.MinHeight(120)).TrackScroll(pk.scroll.Track()).Children(func() {
+					var pickerScroll ui.Element
+					ui.Column().Key("card-picker-scroll-wrap").Style(style.Height(290), style.MinHeight(120)).Children(func() {
+						pickerScroll = ui.ScrollView().Key("card-picker-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 2, 2))
+						uiscroll.Attach(pickerScroll, uiscroll.Options{Vertical: true, Track: pk.scroll.Track()})
+					})
+					pickerScroll.Children(func() {
 						ui.Column().Style(style.Gap(8)).Children(func() {
 							for i := 0; i < len(items); i += 2 {
 								ui.Row().Style(style.Gap(8)).Children(func() {

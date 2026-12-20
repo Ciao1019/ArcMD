@@ -329,7 +329,7 @@ func renderViewToolbar(st *State, db *database.Database, view database.ViewConfi
 	toolbar.Children(func() {
 		// Left: View Tabs (hidden in full-page workspace where views live in the left sidebar tree).
 		if !opts.HideViewTabs {
-			tabsScroll := ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(160), s.Align(s.Center)).Key("view-tabs").TrackScroll(st.TabScroll)
+			tabsScroll := ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(160), s.Padding(2, 2), s.Align(s.Center)).Key("view-tabs").TrackScroll(st.TabScroll).Scrollbars(false)
 			tabsScroll.Children(func() {
 				ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
 					for _, v := range db.Views {

@@ -18,6 +18,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/egoist/mygo"
 	uiglass "github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/style"
@@ -326,7 +327,9 @@ func (a *App) settingsView() {
 									if a.settingsTab == tabAbout {
 										scrollPadTop, scrollPadBot = 4, 20
 									}
-									ui.ScrollView().Key("settings-page-"+a.settingsTab).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(scrollPadTop, padH, scrollPadBot, padH), style.Gap(0)).Children(func() {
+									sv := ui.ScrollView().Key("settings-page-"+a.settingsTab).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(scrollPadTop, max(padH, uiscroll.Gutter+4), scrollPadBot, padH), style.Gap(0))
+									uiscroll.Attach(sv, uiscroll.Options{Vertical: true})
+									sv.Children(func() {
 										switch a.settingsTab {
 										case tabAppearance:
 											type appearance struct {

@@ -10,6 +10,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo/style"
@@ -397,6 +398,15 @@ func paintGrainTint(p *ui.Painter, r ui.Rect, radius float32, tint style.Color, 
 	})
 }
 
+// applySpaceScrollbar tints the theme's scrollbar palette to match the active
+// Space's hue while preserving contrast on both chrome and paper surfaces.
+func applySpaceScrollbar(t *ui.Theme, accent style.Color, onPaper bool) {
+	st := uiscroll.StyleFor(accent, t.Text, t.Dark, onPaper)
+	t.Scrollbar = st.Thumb
+	t.ScrollbarWidth = st.ThumbWidth
+	t.ScrollbarStyle = st
+}
+
 // spaceTheme is the window's chrome in the space's look, as Arc paints its
 // whole window: light or dark as the look is, whatever the system shows,
 // with the look's ink and accent. The document's card uses its own white
@@ -413,6 +423,7 @@ func spaceTheme(base *ui.Theme, l spaceLook) *ui.Theme {
 	t.Focus = acc.Alpha(0.55)
 	t.Selection = acc.Alpha(0.28)
 	t.Radius = 8
+	applySpaceScrollbar(&t, acc, false)
 	return &t
 }
 
@@ -429,6 +440,7 @@ func (a *App) spaceBarTheme(t *ui.Theme) *ui.Theme {
 	lt.Text = ink
 	lt.TextMuted = ink.Alpha(0.64)
 	lt.Accent = style.Hex(space.ToolbarHex(a.look.Accent, false))
+	applySpaceScrollbar(&lt, lt.Accent, false)
 	return &lt
 }
 
@@ -451,6 +463,9 @@ func mixThemes(x, y *ui.Theme, f float32) ui.Theme {
 		{&out.Selection, &x.Selection, &y.Selection}, {&out.Focus, &x.Focus, &y.Focus},
 		{&out.Inverse, &x.Inverse, &y.Inverse}, {&out.InverseText, &x.InverseText, &y.InverseText},
 		{&out.Scrollbar, &x.Scrollbar, &y.Scrollbar},
+		{&out.ScrollbarStyle.Thumb, &x.ScrollbarStyle.Thumb, &y.ScrollbarStyle.Thumb},
+		{&out.ScrollbarStyle.Hover, &x.ScrollbarStyle.Hover, &y.ScrollbarStyle.Hover},
+		{&out.ScrollbarStyle.Active, &x.ScrollbarStyle.Active, &y.ScrollbarStyle.Active},
 	} {
 		*c.out = mixColor(*c.x, *c.y, f)
 	}
@@ -780,6 +795,7 @@ func documentTheme(dark bool) *ui.Theme {
 	t.Accent = style.Hex("#336DF4")
 	t.Selection = style.Hex("#1456F02E")
 	t.Focus = t.Accent.Alpha(0.55)
+	applySpaceScrollbar(&t, t.Accent, true)
 	return &t
 }
 
@@ -796,6 +812,7 @@ func darkPaperTheme() *ui.Theme {
 	t.Accent = style.Hex("#4C88FF")
 	t.Selection = style.Hex("#4C88FF4D")
 	t.Focus = t.Accent.Alpha(0.55)
+	applySpaceScrollbar(&t, t.Accent, true)
 	return &t
 }
 
@@ -1543,6 +1560,7 @@ func spaceModalTheme(base *ui.Theme, l spaceLook) *ui.Theme {
 		cp.SurfacePressed = white.Alpha(0.38)
 		cp.Border = l.text.Alpha(0.12)
 	}
+	applySpaceScrollbar(&cp, accentFill(l), false)
 	return &cp
 }
 
@@ -2086,6 +2104,7 @@ func settingsContentTheme(base *ui.Theme, pal settingsLook) *ui.Theme {
 	cp.AccentPressed = pal.accent.Mix(black, 0.14)
 	cp.Focus = pal.accent.Alpha(0.55)
 	cp.Selection = pal.accent.Alpha(0.22)
+	applySpaceScrollbar(&cp, pal.accent, true)
 	return &cp
 }
 

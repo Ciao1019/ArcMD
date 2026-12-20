@@ -3388,4 +3388,7 @@ var en = map[string]string{
 	"未找到可显示的同目录文档":                               "No supported documents in this folder",
 	"返回外部空间":                                     "Back to External Space",
 	"返回临时目录":                                     "Back to Folder Files",
+	"卡片 · ":                                      "Card · ",
+	"白板 · ":                                      "Whiteboard · ",
+	"数据库 · ":                                     "Database · ",
 }

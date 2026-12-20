@@ -12,6 +12,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/pinyin"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/trashbin"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/style"
@@ -478,8 +479,12 @@ func (a *App) spaceLookKeyOf(s *space.Space, c *ui.Context) spaceLookKey {
 // theme, and + making another.
 func (a *App) librarySpaces() {
 	c := ui.Current()
-	row := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinHeight(0)).Key("library-cards").TrackScroll(a.library.cards.Track()).
-		FocusGroup(ui.Horizontal)
+	var row ui.Element
+	ui.Column().Key("library-cards-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		row = ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinHeight(0), style.PaddingBottom(uiscroll.Gutter)).Key("library-cards").
+			FocusGroup(ui.Horizontal)
+		uiscroll.Attach(row, uiscroll.Options{Horizontal: true, Track: a.library.cards.Track()})
+	})
 	// The cards are as tall as the row, which a scroll does not give its
 	// content by itself. Fall back to the window height on the first build
 	// pass before row.Size() is measured so cards do not collapse for one frame.
@@ -710,7 +715,11 @@ func (a *App) spaceCard(s *space.Space) ui.Element {
 				a.closeLibrary()
 			}
 		})
-		body := ui.ScrollView().Key("body").Style(style.Grow(1), style.MinHeight(0), style.Gap(1))
+		var body ui.Element
+		ui.Column().Key("body-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+			body = ui.ScrollView().Key("body").Style(style.Grow(1), style.MinHeight(0), style.Gap(1), style.Padding(2, uiscroll.Gutter, 2, 2))
+			uiscroll.Attach(body, uiscroll.Options{Vertical: true})
+		})
 		body.Children(func() {
 			type contents struct {
 				revision uint64
@@ -953,7 +962,7 @@ func (a *App) cardDoc(s *space.Space, n *vault.Node, depth int) {
 func (a *App) cardRow(key, label string, depth int) ui.Element {
 	c := ui.Current()
 	t := c.Theme()
-	row := ui.Row().Key(key).Style(style.Height(libraryCardRow), style.NoShrink(true), style.PaddingStart(float32(8+depth*16)), style.PaddingEnd(8), style.Gap(8), style.Radius(8), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Label(label).Tooltip(label)
+	row := ui.Row().Key(key).Style(style.Height(libraryCardRow), style.NoShrink(true), style.PaddingStart(float32(8+depth*16)), style.PaddingEnd(8), style.Gap(8), style.Radius(8), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().FocusRingOffset(-1.5).Label(label).Tooltip(label)
 	row.Style(style.Hover(style.Background(hoverFill(t))))
 	return row
 }
@@ -1039,18 +1048,22 @@ func (a *App) libraryTrashRows(l *library, ink style.Color) {
 		return
 	}
 	now := time.Now()
-	ui.ScrollView().Key("trash-list").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
-		day := ""
-		for _, it := range shown {
-			if d := dayLabel(it.Deleted, now); d != day {
-				day = d
-				ui.Row().Key("day:"+d).Style(style.Height(libraryHeaderH), style.NoShrink(true), style.Padding(0, 0, 6, 11), style.Align(style.End)).Children(func() {
-					ui.Text(d).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(ink.Alpha(0.6)))
-				})
+	uiscroll.Wrap("trash-list", uiscroll.Options{Vertical: true},
+		[]style.Attr{style.Grow(1), style.MinHeight(0)},
+		[]style.Attr{style.Padding(2, uiscroll.Gutter, 2, 2)},
+		func() {
+			day := ""
+			for _, it := range shown {
+				if d := dayLabel(it.Deleted, now); d != day {
+					day = d
+					ui.Row().Key("day:"+d).Style(style.Height(libraryHeaderH), style.NoShrink(true), style.Padding(0, 0, 6, 11), style.Align(style.End)).Children(func() {
+						ui.Text(d).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(ink.Alpha(0.6)))
+					})
+				}
+				a.trashRow(it, now)
 			}
-			a.trashRow(it, now)
-		}
-	})
+		},
+	)
 }
 
 // trashRow is a deleted item's row: its icon on a faint tile, its name
@@ -1187,7 +1200,7 @@ func dayLabel(t, now time.Time) string {
 // Library glyph, as Cra draws it (LibraryGlyph), a quiet square like the
 // toolbar's buttons.
 func (a *App) libraryFootButton(themeOf func() *ui.Theme) ui.Element {
-	b := ui.Box().Key("library").Style(style.Width(30), style.Height(30)).Style(style.NoShrink(true), style.Radius(8), style.Cursor(style.CursorPointer)).Focusable().
+	b := ui.Box().Key("library").Style(style.Width(30), style.Height(30)).Style(style.NoShrink(true), style.Radius(8), style.Cursor(style.CursorPointer)).Focusable().FocusRingOffset(-1.5).
 		Role(ui.RoleButton).Label(i18n.T("资料库")).Tooltip(a.withKey(i18n.T("资料库"), "library")).Checked(a.library.open)
 	ui.Watch(func() bool { a.watchModel(); return a.library.open }, func(open, _ bool) {
 		b.Checked(open)

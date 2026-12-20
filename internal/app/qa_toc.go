@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -384,9 +385,18 @@ func (a *App) qaThreadTOC(spaceID string, s *qaSession, rows []qaRow) {
 			}))
 		animate(body, 400*time.Millisecond)
 		body.Children(func() {
-			scroll := ui.ScrollView().Key("qa-toc-scroll-"+spaceID).
-				TrackScroll(st.scroll.Track()).ScrollbarAxes(false, true).
-				Style(style.MaxHeight(maxH), style.MinHeight(0), style.Width(on(textW, qaTOCQuestionActiveW)))
+			var scroll ui.Element
+			ui.Column().Key("qa-toc-scroll-wrap-"+spaceID).Style(style.MaxHeight(maxH), style.MinHeight(0), style.Width(on(textW, qaTOCQuestionActiveW))).Children(func() {
+				scroll = ui.ScrollView().Key("qa-toc-scroll-"+spaceID).
+					Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 2, 0))
+				uiscroll.Attach(scroll, uiscroll.Options{
+					Vertical: true,
+					Track:    st.scroll.Track(),
+					EnabledFn: func() bool {
+						return expanded.Get()
+					},
+				})
+			})
 			scroll.Children(func() {
 				ui.Column().Key("qa-toc-list").Style(style.Gap(6)).Children(func() {
 					for _, item := range items {
@@ -398,7 +408,7 @@ func (a *App) qaThreadTOC(spaceID string, s *qaSession, rows []qaRow) {
 							ink, hot = style.Palette.Text.Alpha(.48), style.Palette.Text.Alpha(.76)
 						}
 						row := ui.Row().Key(item.id).Style(style.Height(24), style.Padding(4, 0), style.Align(style.Center), style.Justify(style.End), style.Radius(6), style.Cursor(style.CursorPointer)).
-							Focusable().Role(ui.RoleButton).AccessSelected(active).Label(func() string {
+							Focusable().FocusRingOffset(-1.5).Role(ui.RoleButton).AccessSelected(active).Label(func() string {
 							if expanded.Get() {
 								return item.label
 							}

@@ -11,6 +11,7 @@ import (
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -1486,7 +1487,12 @@ func (a *App) commentFloatingPopover(d *document) {
 					})
 					return
 				}
-				ui.ScrollView().Key("comment-popover-scroll").Style(s.MaxHeight(max(0, maxHeight-38)), s.MinHeight(0)).Children(func() {
+				var popScroll ui.Element
+				ui.Column().Key("comment-popover-scroll-wrap").Style(s.MaxHeight(max(0, maxHeight-38)), s.MinHeight(0)).Children(func() {
+					popScroll = ui.ScrollView().Key("comment-popover-scroll").Style(s.Grow(1), s.MinHeight(0), s.Padding(2, uiscroll.Gutter, 2, 2))
+					uiscroll.Attach(popScroll, uiscroll.Options{Vertical: true})
+				})
+				popScroll.Children(func() {
 					ui.Column().Children(func() {
 						for idx, id := range threadIDs {
 							if idx > 0 {
@@ -1628,7 +1634,12 @@ func (a *App) commentsPanel(d *document, targetW, shown func() float32) {
 					})
 				})
 
-				ui.ScrollView().Key("comments-scroll").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+				var commentsScroll ui.Element
+				ui.Column().Key("comments-scroll-wrap").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+					commentsScroll = ui.ScrollView().Key("comments-scroll").Style(s.Grow(1), s.MinHeight(0), s.PaddingEnd(uiscroll.Gutter))
+					uiscroll.Attach(commentsScroll, uiscroll.Options{Vertical: true})
+				})
+				commentsScroll.Children(func() {
 					ui.Column().Style(s.Padding(10, 10, 14, 10), s.Gap(10)).Children(func() {
 						ui.DynamicOn(func() *editor.CommentSelection {
 							a.watchModel()
