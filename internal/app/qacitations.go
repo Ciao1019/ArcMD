@@ -348,16 +348,20 @@ func (s *qaSession) isClaimLit(turn *qaTurn, claimID int) bool {
 	if turn.hoverSource <= 0 {
 		return false
 	}
-	for i := range turn.view.blocks {
-		b := &turn.view.blocks[i]
+	return qaBlocksContainClaimSource(turn.view.blocks, claimID, turn.hoverSource, turn.view.numbers)
+}
+
+func qaBlocksContainClaimSource(blocks []qaBlock, claimID, source int, numbers map[string]int) bool {
+	for i := range blocks {
+		b := &blocks[i]
 		if claimID < b.partBase || claimID >= b.partBase+b.partCount {
 			continue
 		}
-		if runsContainClaimSource(b.runs, claimID, turn.hoverSource, turn.view.numbers) {
+		if runsContainClaimSource(b.runs, claimID, source, numbers) || qaBlocksContainClaimSource(b.children, claimID, source, numbers) {
 			return true
 		}
 		for ci := range b.cells {
-			if runsContainClaimSource(b.cells[ci].runs, claimID, turn.hoverSource, turn.view.numbers) {
+			if runsContainClaimSource(b.cells[ci].runs, claimID, source, numbers) {
 				return true
 			}
 		}
