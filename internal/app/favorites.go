@@ -306,7 +306,7 @@ func (a *App) favoriteTile(i int, f space.Favorite, grid *ui.Memo[favoriteGrid],
 		})
 		m.Separator()
 		a.copyPathMenuItems(m, sp, []string{f.Path})
-		menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).Disabled(sp == nil).OnClick(func() {
+		a.menuKey(menuItem(m, iconFolderOpen, i18n.RevealInFileManager()), "reveal").Disabled(sp == nil).OnClick(func() {
 			a.revealIn(sp, f.Path)
 		})
 	})
@@ -314,6 +314,13 @@ func (a *App) favoriteTile(i int, f space.Favorite, grid *ui.Memo[favoriteGrid],
 		if sp != nil && a.renaming == "" && !c.FocusTakesText() && !a.modalBlocksSidebarKeys() {
 			a.copyEntries(sp, []string{f.Path})
 		}
+	})
+	a.onElementCommand(tile, "reveal", func() bool {
+		if sp == nil || a.renaming != "" || c.FocusTakesText() || a.modalBlocksSidebarKeys() {
+			return false
+		}
+		a.revealIn(sp, f.Path)
+		return true
 	})
 	tile.OnClick(func() {
 		a.openFavorite(f)

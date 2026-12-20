@@ -653,9 +653,9 @@ func (a *App) moreMenu() {
 			})
 		}
 		{
-			revealRow := actionRow(m.Item(), iconFolderOpen, i18n.RevealDocumentInFileManager(), "", noDoc, false)
+			revealRow := actionRow(m.Item(), iconFolderOpen, i18n.RevealDocumentInFileManager(), a.firstKey("reveal"), noDoc, false)
 			revealRow.OnClick(func() {
-				a.revealIn(d.space, d.rel)
+				a.revealDocument(d)
 			})
 		}
 

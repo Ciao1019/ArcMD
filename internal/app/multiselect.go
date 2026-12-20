@@ -1005,7 +1005,7 @@ func (a *App) pickedMenu(m *editor.PopupMenu, sp *space.Space, rawGroup []string
 		a.spacesGroupMenu(m, sp, group)
 		m.Separator()
 		a.copyPathMenuItems(m, sp, rawGroup)
-		menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
+		a.menuKey(menuItem(m, iconFolderOpen, i18n.RevealInFileManager()), "reveal").OnClick(func() {
 			for _, p := range group {
 				a.revealIn(sp, p)
 			}
@@ -1059,7 +1059,7 @@ func (a *App) pickedMenu(m *editor.PopupMenu, sp *space.Space, rawGroup []string
 
 	m.Separator()
 	a.copyPathMenuItems(m, sp, rawGroup)
-	menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
+	a.menuKey(menuItem(m, iconFolderOpen, i18n.RevealInFileManager()), "reveal").OnClick(func() {
 		for _, p := range group {
 			a.revealIn(sp, p)
 		}

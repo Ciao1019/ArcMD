@@ -282,6 +282,11 @@ func (a *App) windowDocument(w *docWindow, d *document, paperTheme *ui.Signal[*u
 	ui.Themed(paperTheme).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.DynamicOn(a.shortcutGeneration, func(uint64) {
 			a.commandShortcut("save", func() { a.withDocument(d, func() { a.flushCurrent() }) })
+			a.commandShortcut("reveal", func() {
+				if !a.modalBlocksLibraryEsc() {
+					a.revealDocument(d)
+				}
+			})
 			a.commandShortcut("source", func() { a.withDocument(d, a.toggleSource) })
 			a.commandShortcut("minimap", a.toggleMinimap)
 			a.commandShortcut("full-width", func() {
