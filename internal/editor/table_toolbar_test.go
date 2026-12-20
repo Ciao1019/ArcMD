@@ -240,7 +240,7 @@ func TestMergedCellToolbarHidesWhileCompetingPopupOpen(t *testing.T) {
 	}
 }
 
-func TestWideTablePreservesAutoExpandedWidthAfterColumnResizeAndResets(t *testing.T) {
+func TestWideTableKeepsBodyWidthAfterColumnResizeAndReset(t *testing.T) {
 	md := "| Col One Long Header | Col Two Long Header | Col Three Long Header | Col Four Long Header | Col Five Long Header |\n" +
 		"| --- | --- | --- | --- | --- |\n" +
 		"| long content column one | long content column two | long content column three | long content column four | long content column five |"
@@ -254,13 +254,17 @@ func TestWideTablePreservesAutoExpandedWidthAfterColumnResizeAndResets(t *testin
 	focus(e, tt)
 
 	tbl := e.Doc.Blocks[0]
-	decBefore, ok := e.tableDecoration(tbl.ID)
-	if !ok {
-		t.Fatal("missing table decoration")
+	checkBounds := func() {
+		t.Helper()
+		d, ok := e.tableDecoration(tbl.ID)
+		if !ok {
+			t.Fatal("missing table decoration")
+		}
+		if abs32(d.rect.X-e.padding) > 0.5 || abs32(d.rect.W-e.BodyWidth()) > 0.5 {
+			t.Fatalf("5-column table broke out of body column: table=%+v body=[%v, +%v]", d.rect, e.padding, e.BodyWidth())
+		}
 	}
-	if decBefore.rect.W <= 820 {
-		t.Fatalf("expected 5-column table to expand past 820px body width, got %v", decBefore.rect.W)
-	}
+	checkBounds()
 	if len(e.resizers) < 1 {
 		t.Fatalf("expected table column resizers, got %d", len(e.resizers))
 	}
@@ -278,13 +282,7 @@ func TestWideTablePreservesAutoExpandedWidthAfterColumnResizeAndResets(t *testin
 	if len(tbl.Widths) != 5 {
 		t.Fatalf("expected 5 custom widths after resize, got %v", tbl.Widths)
 	}
-	decAfter, ok := e.tableDecoration(tbl.ID)
-	if !ok {
-		t.Fatal("missing table decoration after resize")
-	}
-	if abs32(decAfter.rect.W-decBefore.rect.W) > 1 {
-		t.Fatalf("resized 5-column table width collapsed/changed: before=%v after=%v", decBefore.rect.W, decAfter.rect.W)
-	}
+	checkBounds()
 
 	// Select a column line and verify the "恢复自动列宽" toolbar button clears custom widths.
 	e.SelectTableLine(tbl.ID, false, 0)
@@ -297,6 +295,7 @@ func TestWideTablePreservesAutoExpandedWidthAfterColumnResizeAndResets(t *testin
 	if len(tbl.Widths) != 0 {
 		t.Fatalf("expected tbl.Widths cleared after reset, got %v", tbl.Widths)
 	}
+	checkBounds()
 	if exported := ExportMarkdown(e.Doc); strings.Contains(exported, "<colgroup>") {
 		t.Fatalf("expected clean Markdown pipe table after reset, got:\n%s", exported)
 	}

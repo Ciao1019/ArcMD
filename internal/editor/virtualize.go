@@ -449,9 +449,8 @@ func distributeTableWidths(cw cachedTableWidths, w float32) []float32 {
 	return widths
 }
 
-// tableSpan gives a top-level table wider horizontal room on wide pages when
-// many columns or inline formulas naturally exceed the standard prose column,
-// while keeping margins for its left block handle and right bookmark mark.
+// tableSpan keeps prose tables aligned with the body. Only inline formulas
+// need extra room because they cannot wrap within a cell.
 func (e *Editor) tableSpan(b *document.Block, pageW, bodyW float32) (x, w float32) {
 	if b == nil || b.Kind != "table" || b.Indent > 0 || e.printing || e.mapTablePreview || len(b.Children) == 0 || len(b.Children[0].Children) == 0 {
 		return e.padding, bodyW
@@ -464,22 +463,11 @@ func (e *Editor) tableSpan(b *document.Block, pageW, bodyW float32) (x, w float3
 	wantW := bodyW
 	if !cw.allEmpty {
 		baseMin := min(float32(52), bodyW/float32(cw.cols))
-		sumNat, sumMathMin := float32(0), float32(0)
-		hasMath := false
-		for i := range cw.cols {
-			sumNat += cw.nat[i]
-			if cw.mathNeed[i] > 0 {
-				hasMath = true
-			}
-			sumMathMin += max(baseMin, cw.mathNeed[i])
+		sumMathMin := float32(0)
+		for _, need := range cw.mathNeed {
+			sumMathMin += max(baseMin, need)
 		}
-		// Keep ordinary 1-4 column prose tables aligned to bodyW; only expand
-		// past the prose column for 5+ column tables or unbreakable wide math.
-		if cw.cols >= 5 {
-			wantW = max(wantW, sumNat)
-		} else if hasMath && sumMathMin > bodyW {
-			wantW = max(wantW, sumMathMin)
-		}
+		wantW = max(wantW, sumMathMin)
 	}
 	if len(b.Widths) == cw.cols {
 		sum := float32(0)

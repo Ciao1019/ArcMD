@@ -275,7 +275,7 @@ func TestSideMarginCursorWideTableAndBookmarks(t *testing.T) {
 		"",
 		"| Column Alpha Long | Column Beta Long | Column Gamma Long | Column Delta Long | Column Epsilon Long | Column Zeta Long |",
 		"|---|---|---|---|---|---|",
-		"| alpha value one | beta value two | gamma value three | delta value four | epsilon value five | zeta value six |",
+		strings.Repeat("| $x_{k+1} = A x_k + B u_k + E w_k$ ", 6) + "|",
 	}, "\n")
 	e := New(md)
 	bookmarked := map[string]string{}
