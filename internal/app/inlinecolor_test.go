@@ -3,11 +3,45 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestInlineColorLegacyFileVersion(t *testing.T) {
+	a, tt := newTestApp(t)
+	const old = `{"format":"arcmd","version":15,"blocks":[{"id":"p","kind":"paragraph","runs":[{"text":"hello"}]}]}`
+	writePage(t, a, "Legacy.arcmd", old)
+	a.open("Legacy.arcmd")
+	caretAtEnd(a, tt)
+	tt.Type("!")
+	save := func(wantVersion, background string) {
+		t.Helper()
+		if err := a.doc.save(); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(root(a), "Legacy.arcmd"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := model.Decode(string(data))
+		if err != nil || !strings.Contains(string(data), `"version": `+wantVersion) || decoded.PlainText() != "hello!" ||
+			decoded.Blocks[0].Runs[0].Style.Background != background {
+			t.Fatalf("saved document should use version %s and background %q: %s, %v", wantVersion, background, data, err)
+		}
+	}
+	save("15", "")
+	ed := a.doc.ed
+	ed.SetSelection(0, ed.Len())
+	ed.ApplyColorPreset(0)
+	save("16", "light-yellow")
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Frame()
+	save("15", "")
+}
 
 func TestInlineColorSwatchDoesNotToggleHighlighter(t *testing.T) {
 	a, tt := newTestApp(t)

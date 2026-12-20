@@ -39,6 +39,7 @@ func TestKDEDesktop(t *testing.T) {
 }
 
 func TestNiriWindowsUseTransparentSurfaces(t *testing.T) {
+	t.Setenv("GDK_BACKEND", "")
 	for _, tc := range []struct {
 		name        string
 		socket      string

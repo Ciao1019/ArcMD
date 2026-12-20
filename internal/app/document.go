@@ -1371,7 +1371,7 @@ func (d *document) write(force bool) error {
 	arcmd := strings.EqualFold(path.Ext(d.rel), ".arcmd")
 	targetLE := d.targetLineEnding()
 	if arcmd {
-		text, err = committed.Encode()
+		text, err = committed.EncodeFile()
 		if err == nil && d.baselinePending {
 			baseline, _ = committed.Digest()
 		}
@@ -1450,7 +1450,7 @@ func (d *document) writeSource(force bool) error {
 	var text string
 	var err error
 	if arcmd {
-		text, err = parsed.Encode()
+		text, err = parsed.EncodeFile()
 	} else {
 		text = editor.NormalizeLineEndings(rawSource, targetLE)
 	}
@@ -1661,7 +1661,7 @@ func (d *document) startAsyncAutosave(post func(func())) {
 		var baseline [32]byte
 		var prepErr error
 		if arcmd {
-			outText, prepErr = snapshot.Encode()
+			outText, prepErr = snapshot.EncodeFile()
 			baseline = preBaseline
 		} else {
 			prepErr = snapshot.Validate()
@@ -1765,7 +1765,7 @@ func (d *document) startAsyncSourceAutosave(post func(func())) {
 				return
 			}
 			parsed := editor.ImportMarkdown(rawSource)
-			outText, prepErr = parsed.Encode()
+			outText, prepErr = parsed.EncodeFile()
 		} else {
 			outText = editor.NormalizeLineEndings(rawSource, targetLE)
 			if outText == expectedDisk {

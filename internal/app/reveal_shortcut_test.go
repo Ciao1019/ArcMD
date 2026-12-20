@@ -12,6 +12,34 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestRevealShortcutKeepsExistingEditorBinding(t *testing.T) {
+	a, tt := newTestApp(t)
+	// A preferences file written before the reveal command existed.
+	key := combo(ui.Cmd|ui.Alt, ui.KeyR)
+	a.prefs.Keys = map[string]string{"bold": key.String()}
+	a.bindingsChanged()
+	a.savePrefs()
+	var revealed int
+	a.revealFile = func(string) { revealed++ }
+	caretAtEnd(a, tt)
+	tt.Type("x")
+	ed := a.doc.ed
+	ed.SetSelection(ed.Len()-1, ed.Len())
+	tt.Frame()
+	tt.Key(key.Mods, key.Key)
+	tt.Frame()
+	if revealed != 0 || !ed.CurrentStyle().Bold || a.keyLabel("reveal") != "" {
+		t.Fatalf("existing shortcut lost to reveal: bold=%t, reveals=%d, hint=%q", ed.CurrentStyle().Bold, revealed, a.keyLabel("reveal"))
+	}
+	a.resetKeys("bold")
+	tt.Frame()
+	tt.Key(key.Mods, key.Key)
+	tt.Frame()
+	if revealed != 1 || a.keyLabel("reveal") != key.Label() {
+		t.Fatalf("freed shortcut did not return to reveal: count=%d, hint=%q", revealed, a.keyLabel("reveal"))
+	}
+}
+
 func TestRevealShortcutActiveDocumentAndModes(t *testing.T) {
 	a, tt := newTestApp(t)
 	sp := a.state.ActiveSpace()

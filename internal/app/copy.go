@@ -680,7 +680,7 @@ func copyDocumentText(rel, text string, urls, coverURLs map[string]string) (stri
 		idMap := map[string]string{}
 		refreshBlockIDs(doc.Blocks, idMap)
 		mapCopyURLs(doc)
-		encoded, err := doc.Encode()
+		encoded, err := doc.EncodeFile()
 		return encoded, idMap, err
 	}
 	changed := false
@@ -707,7 +707,7 @@ func copyDocumentText(rel, text string, urls, coverURLs map[string]string) (stri
 				idMap := map[string]string{}
 				refreshBlockIDs(doc.Blocks, idMap)
 				mapCopyURLs(doc)
-				encoded, err := doc.Encode()
+				encoded, err := doc.EncodeFile()
 				return encoded, idMap, err
 			}
 		}

@@ -202,6 +202,31 @@ func TestBookmarkMarkdownFindsBlockByExcerpt(t *testing.T) {
 	}
 }
 
+func TestBookmarkRestoresLegacyEmbedExcerpts(t *testing.T) {
+	a, tt := newTestApp(t)
+	const name = "Embeds.md"
+	writePage(t, a, name, "# Notes\n\n![[卡片/Alpha]]\n\n![[Guide#Usage]]\n\n![](assets/map.excalidraw.svg)")
+	excerpts := []string{"图片 · Alpha", "图片 · Guide", "图片 · map.excalidraw.svg"}
+	// Markdown imports regenerate IDs, so the previous excerpt is the only link.
+	for i, excerpt := range excerpts {
+		a.state.AddBookmark(space.Bookmark{Space: a.doc.space.ID, Path: name,
+			Block: "old-" + excerpt, Excerpt: excerpt, Label: excerpt, Created: time.Unix(int64(i+1), 0)})
+	}
+	a.open(name)
+	tt.Frame()
+	marks := a.marksOf(a.doc)
+	for i, want := range excerpts {
+		block := a.doc.ed.Doc.Blocks[i+1]
+		if got := marks[block.ID]; got != want {
+			t.Fatalf("legacy bookmark %q did not reattach to %q: %v", want, block.URL, marks)
+		}
+		index := a.state.BookmarkIndex(a.doc.space.ID, name, block.ID)
+		if index < 0 || a.state.Bookmarks[index].Excerpt != editor.BlockExcerpt(block) {
+			t.Fatal("bookmark did not migrate to the current excerpt")
+		}
+	}
+}
+
 func TestBookmarkRenameInOutline(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Frame()

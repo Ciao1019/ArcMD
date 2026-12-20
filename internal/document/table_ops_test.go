@@ -6,6 +6,28 @@ import (
 	"testing"
 )
 
+func TestEncodeFileVersionTracksNestedTextBackgrounds(t *testing.T) {
+	table := Table(2, 2)
+	cell := table.Children[1].Children[1]
+	cell.Runs = []Run{{Text: "test", Style: Style{Highlight: "light-blue"}}}
+	cell.Background = "light-yellow"
+	doc := &Document{Format: "arcmd", Version: CurrentVersion, Blocks: []*Block{table}}
+	for _, tc := range []struct {
+		bg      string
+		version int
+	}{{"", 15}, {"light-red", 16}, {"", 15}} {
+		cell.Runs[0].Style.Background = tc.bg
+		data, err := doc.EncodeFile()
+		if err != nil || !strings.Contains(data, fmt.Sprintf(`"version": %d`, tc.version)) {
+			t.Fatalf("background %q encoded as %s, %v", tc.bg, data, err)
+		}
+		again, err := Decode(data)
+		if err != nil || doc.Version != CurrentVersion || !SameDocument(doc, again) {
+			t.Fatalf("text background %q failed to round-trip: %v", tc.bg, err)
+		}
+	}
+}
+
 func TestCellVAlignAndVersionValidation(t *testing.T) {
 	tbl := Table(2, 2)
 	tbl.Children[0].Children[0].Runs = []Run{{Text: "A"}}
