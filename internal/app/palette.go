@@ -324,6 +324,9 @@ func (a *App) actions() []action {
 			cmd(i18n.T("重命名空间…"), "", func() { a.editSpaceProperty(active, "name") })
 			cmd(i18n.T("刷新当前空间文件夹"), "", func() { a.refreshSpaceFolder(active, true) })
 			cmd(i18n.T("更换当前空间文件夹…"), "", func() { a.relocateSpaceFolder(active) })
+			if a.doc == nil {
+				cmd(i18n.RevealInFileManager(), a.keyLabel("reveal"), func() { a.revealSpace(active) })
+			}
 			if active.ExternalHistory {
 				cmd(i18n.T("将版本历史保留在空间文件夹内"), "", func() { a.setSpaceExternalHistory(active, false) })
 			} else {
@@ -831,8 +834,9 @@ func (a *App) actions() []action {
 			cmd(i18n.T("导出 HTML 网页"), "", a.exportHTML)
 			cmd(i18n.T("导出 MDZip (.mdz)"), "", a.exportMDZ)
 		}
+		doc := a.doc
 		cmd(i18n.T("在新窗口中打开当前文档"), "", func() { a.openInWindow(sp, rel) })
-		cmd(i18n.RevealDocumentInFileManager(), "", func() { a.revealIn(sp, rel) })
+		cmd(i18n.RevealDocumentInFileManager(), a.keyLabel("reveal"), func() { a.revealDocument(doc) })
 	}
 	for _, p := range a.installed {
 		if !p.Enabled {

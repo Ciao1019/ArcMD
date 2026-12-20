@@ -2451,8 +2451,91 @@ func (a *App) revealInFinder(rel string) { a.revealIn(a.state.ActiveSpace(), rel
 // manager.
 func (a *App) revealIn(sp *space.Space, rel string) {
 	if p, err := resolveFile(sp, rel); err == nil {
-		mygo.Shell.ShowItemInFolder(p)
+		a.revealLocalFile(p)
 	}
+}
+
+func (a *App) revealLocalFile(p string) {
+	if p == "" {
+		return
+	}
+	if a.revealFile != nil {
+		a.revealFile(p)
+		return
+	}
+	mygo.Shell.ShowItemInFolder(p)
+}
+
+func (a *App) revealDirectory(dir string) {
+	if dir == "" {
+		return
+	}
+	if a.openPath != nil {
+		a.openPath(dir)
+		return
+	}
+	revealDir(dir)
+}
+
+func (a *App) revealSpace(sp *space.Space) {
+	if sp == nil || sp.IsExternal() || sp.Root == "" {
+		return
+	}
+	if info, err := os.Stat(sp.Root); err != nil || !info.IsDir() {
+		return
+	}
+	a.revealDirectory(sp.Root)
+}
+
+func existingParentDir(filePath string, sp *space.Space) string {
+	dir := filepath.Dir(filePath)
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		return dir
+	}
+	if sp != nil && !sp.IsExternal() && sp.Root != "" {
+		if info, err := os.Stat(sp.Root); err == nil && info.IsDir() {
+			return sp.Root
+		}
+	}
+	return ""
+}
+
+// revealDocument shows d's file in the file manager, falling back to its
+// existing parent or space folder when the file has been removed from disk.
+func (a *App) revealDocument(d *document) {
+	if d == nil || d.space == nil {
+		return
+	}
+	p, err := resolveFile(d.space, d.rel)
+	if err != nil {
+		return
+	}
+	if _, err := os.Stat(p); err != nil {
+		if dir := existingParentDir(p, d.space); dir != "" {
+			a.revealDirectory(dir)
+			return
+		}
+	}
+	a.revealLocalFile(p)
+}
+
+// revealCurrent handles the global reveal-in-file-manager shortcut for the
+// active document, or the active space folder when no document is open.
+func (a *App) revealCurrent() {
+	if a.modalBlocksLibraryEsc() {
+		return
+	}
+	if a.library.open {
+		if a.library.page == libSpaces {
+			a.revealSpace(a.state.ActiveSpace())
+		}
+		return
+	}
+	if a.doc != nil {
+		a.revealDocument(a.doc)
+		return
+	}
+	a.revealSpace(a.state.ActiveSpace())
 }
 
 // reloadPlugins scans the plugins folder again.

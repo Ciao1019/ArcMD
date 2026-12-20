@@ -536,6 +536,7 @@ func (a *App) shortcuts() {
 		a.commandShortcut("history", func() { a.openVersions() })
 		a.commandShortcut("ask", func() { a.toggleQA() })
 		a.commandShortcut("export-pdf", func() { a.exportPDF() })
+		a.commandShortcut("reveal", a.revealCurrent)
 		ui.Shortcut(0, ui.KeyBack, func() {
 			if a.recording == "" && !a.tour.open {
 				a.stepSpace(-1)

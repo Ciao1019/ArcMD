@@ -476,6 +476,19 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 							a.pasteInto(sp, "", "")
 						}
 					})
+					a.onElementCommand(tree, "reveal", func() bool {
+						if a.renaming != "" || c.FocusTakesText() || a.modalBlocksSidebarKeys() {
+							return false
+						}
+						group := a.activePickedGroup()
+						if len(group) == 0 {
+							return false
+						}
+						for _, p := range group {
+							a.revealIn(sp, p)
+						}
+						return true
+					})
 				}
 			}
 			rh := a.sidebarRowHeight()
@@ -1273,6 +1286,19 @@ func (a *App) spaceColumnPersistent(sp *space.Space, live bool, pinHeight *ui.An
 				if a.canPasteInto(sp, "") {
 					a.pasteInto(sp, "", "")
 				}
+			})
+			a.onElementCommand(tree, "reveal", func() bool {
+				if a.renaming != "" || c.FocusTakesText() || a.modalBlocksSidebarKeys() {
+					return false
+				}
+				group := a.activePickedGroup()
+				if len(group) == 0 {
+					return false
+				}
+				for _, p := range group {
+					a.revealIn(sp, p)
+				}
+				return true
 			})
 		}
 
@@ -2460,6 +2486,17 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 			}
 		})
 	}
+	if !renaming {
+		a.onElementCommand(row, "reveal", func() bool {
+			if a.renaming != "" || c.FocusTakesText() || a.modalBlocksSidebarKeys() {
+				return false
+			}
+			for _, p := range a.dragGroup(sp.ID, n.Path) {
+				a.revealIn(sp, p)
+			}
+			return true
+		})
+	}
 	if live && !renaming && a.sidebarRefocus == (place{sp.ID, n.Path}) {
 		click := a.sidebarRefocusClick
 		a.sidebarRefocus = place{}
@@ -2632,7 +2669,7 @@ func (a *App) nodeMenu(m *editor.PopupMenu, sp *space.Space, n *vault.Node) {
 			a.spacesMenu(m, sp, n.Path)
 			m.Separator()
 			a.copyPathMenuItems(m, sp, []string{n.Path})
-			menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
+			a.menuKey(menuItem(m, iconFolderOpen, i18n.RevealInFileManager()), "reveal").OnClick(func() {
 				a.revealIn(sp, n.Path)
 			})
 			if sp.IsTemporaryExternal(n.Path) {
@@ -2680,7 +2717,7 @@ func (a *App) nodeMenu(m *editor.PopupMenu, sp *space.Space, n *vault.Node) {
 	a.spacesMenu(m, sp, n.Path)
 	m.Separator()
 	a.copyPathMenuItems(m, sp, []string{n.Path})
-	menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
+	a.menuKey(menuItem(m, iconFolderOpen, i18n.RevealInFileManager()), "reveal").OnClick(func() {
 		a.revealInFinder(n.Path)
 	})
 	menuDangerItem(m, iconTrash, i18n.T("移到废纸篓")).OnClick(func() {
@@ -2738,9 +2775,12 @@ func (a *App) listMenu(m *editor.PopupMenu, sp *space.Space) {
 	menuItem(m, iconFolderInput, i18n.T("更换文件夹…")).OnClick(func() {
 		a.relocateSpaceFolder(sp)
 	})
-	menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
-		revealDir(sp.Root)
+	revealItem := menuItem(m, iconFolderOpen, i18n.RevealInFileManager()).OnClick(func() {
+		a.revealDirectory(sp.Root)
 	})
+	if a.doc == nil {
+		a.menuKey(revealItem, "reveal")
+	}
 	menuItem(m, iconTrash, i18n.T("最近删除…")).OnClick(func() {
 		a.openTrash()
 	})

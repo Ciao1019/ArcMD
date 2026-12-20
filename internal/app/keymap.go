@@ -1,6 +1,7 @@
 package app
 
 import (
+	"runtime"
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -80,6 +81,7 @@ var bindings = []binding{
 	{id: "comments", label: "批注栏"},
 	{id: "history", label: "版本历史", defaults: []editor.Combo{combo(ui.Cmd|ui.Alt, ui.KeyY)}},
 	{id: "export-pdf", label: "导出 PDF", defaults: []editor.Combo{combo(ui.Cmd|ui.Shift, ui.KeyE)}},
+	{id: "reveal", label: "在访达中显示", defaults: []editor.Combo{combo(ui.Cmd|ui.Alt, ui.KeyR)}},
 	{id: "bold", label: "粗体", editor: true},
 	{id: "italic", label: "斜体", editor: true},
 	{id: "underline", label: "下划线", editor: true},
@@ -127,6 +129,24 @@ var fixedShortcuts = []struct{ keys, label string }{
 // unbound is how prefs.json writes a command with no key.
 const unbound = "none"
 
+func bindingRawLabel(b binding) string {
+	if b.id == "reveal" {
+		switch runtime.GOOS {
+		case "darwin":
+			return "在访达中显示"
+		case "windows":
+			return "在资源管理器中显示"
+		default:
+			return "在文件管理器中显示"
+		}
+	}
+	return b.label
+}
+
+func bindingLabel(b binding) string {
+	return i18n.T(bindingRawLabel(b))
+}
+
 func bindingOf(id string) (binding, bool) {
 	for _, b := range bindings {
 		if b.id == id {
@@ -164,6 +184,32 @@ func (a *App) bindingsChanged() {
 	if a.shortcutRevision != nil {
 		a.shortcutRevision.Set(a.keyGen)
 	}
+}
+
+// matchesCombo reports whether k matches any currently bound combo for id.
+func (a *App) matchesCombo(id string, k ui.KeyEvent) bool {
+	for _, c := range a.combos(id) {
+		if c.Mods == k.Mods && c.Key == k.Key {
+			return true
+		}
+	}
+	return false
+}
+
+// onElementCommand handles the current bindings for id on a focused element,
+// consulting a.combos(id) on every key press so rebinding takes effect without
+// rebuilding the element.
+func (a *App) onElementCommand(el ui.Element, id string, run func() bool) {
+	el.OnKey(func(k ui.KeyEvent) bool {
+		if a.recording != "" || a.tour.open || !a.matchesCombo(id, k) {
+			return false
+		}
+		if !run() {
+			return false
+		}
+		a.modelChanged()
+		return true
+	})
 }
 
 // commandShortcut installs the current user bindings for the lifetime of its view.
@@ -272,7 +318,7 @@ func (a *App) rebind(id string, k *editor.Combo) bool {
 			}
 			for _, other := range a.combos(b.id) {
 				if other == *k {
-					a.notify("%s 已被「%s」使用。", k.Label(), i18n.T(b.label))
+					a.notify("%s 已被「%s」使用。", k.Label(), bindingLabel(b))
 					return false
 				}
 			}
@@ -392,7 +438,7 @@ func (a *App) applyTyporaHeadings() {
 					a.prefs.Keys[b.id] = unbound
 					if !seenCleared[b.id] {
 						seenCleared[b.id] = true
-						cleared = append(cleared, i18n.T(b.label))
+						cleared = append(cleared, bindingLabel(b))
 					}
 					break
 				}
@@ -501,10 +547,11 @@ func (a *App) shortcutRows(pal settingsLook) {
 		id := b.id
 		row := ui.Row().Key("key-row:"+id).Style(style.Height(42), style.Gap(8), style.Align(style.Center))
 		row.Children(func() {
-			ui.Text(i18n.T(b.label)).Style(style.FontSize(13.5), style.TextColor(pal.text), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+			label := bindingLabel(b)
+			ui.Text(label).Style(style.FontSize(13.5), style.TextColor(pal.text), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
 			_, custom := a.prefs.Keys[id]
 			if custom && a.recording != id {
-				reset := ui.ButtonBase().Key("key-reset:"+id).Style(style.Height(24), style.Padding(0, 8, 0, 8), style.Radius(6), style.Cursor(style.CursorPointer)).Label(i18n.T("恢复默认：") + i18n.T(b.label))
+				reset := ui.ButtonBase().Key("key-reset:"+id).Style(style.Height(24), style.Padding(0, 8, 0, 8), style.Radius(6), style.Cursor(style.CursorPointer)).Label(i18n.T("恢复默认：") + label)
 				reset.Style(style.Hover(style.Background(pal.segHoverBg)))
 				reset.Children(func() {
 					ui.Text(i18n.T("恢复默认")).Style(style.FontSize(11.5), style.TextColor(pal.muted), style.NoWrap(true))
@@ -551,7 +598,7 @@ func (a *App) shortcutRows(pal settingsLook) {
 	} else {
 		var matched []binding
 		for _, b := range bindings {
-			if matchShortcut(q, i18n.T(b.label), b.label, a.keyLabel(b.id)) {
+			if matchShortcut(q, bindingLabel(b), bindingRawLabel(b), a.keyLabel(b.id)) {
 				matched = append(matched, b)
 			}
 		}
@@ -603,7 +650,7 @@ func (a *App) keyField(pal settingsLook, b binding) {
 	const r float32 = 7
 	recording := a.recording == b.id
 	f := ui.Box().Key("key-field:"+b.id).Style(style.Height(26), style.MinWidth(40), style.Padding(0, 9.5), style.Radius(r), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.NoShrink(true)).Focusable().
-		Role(ui.RoleButton).Label(i18n.T("更改快捷键：") + i18n.T(b.label))
+		Role(ui.RoleButton).Label(i18n.T("更改快捷键：") + bindingLabel(b))
 	switch {
 	case recording:
 		f.Style(style.Background(pal.accentSoftBg)).Style(style.BorderWidth(1.5), style.BorderColor(pal.accent))
