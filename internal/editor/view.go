@@ -219,6 +219,7 @@ type Editor struct {
 	pendingToggleID               string
 	pendingToggleDown             ui.Point
 	inlineEditing, laidInline     string
+	laidEscape                    bool
 	notes                         map[string]noteTarget
 	noteReturn                    int
 	noteHasReturn                 bool
@@ -449,6 +450,7 @@ type Editor struct {
 	inlinePopLen      int
 	inlineScroll      inlineSourceScroll
 	smartBack         smartRollback
+	escapes           liveEscapes
 	filledInline      *inlineFill
 	mathFence         mathFenceRollback
 	tableDrag         tableRowDrag
@@ -806,6 +808,7 @@ const (
 // Keep exact, immutable inputs instead of JSON-encoding every paragraph on
 // each resize frame. Runs are copied only when the shape actually changes.
 type shapeStyle struct {
+	escapeHint                             int
 	font                                   textlayout.Font
 	latinFontFamily                        string
 	align, kind, language, revealed, notes string
@@ -1067,6 +1070,7 @@ func newEditorWithBuffer(buf *Buffer) *Editor {
 	e := &Editor{Buffer: buf, cache: make(map[string]cachedShape), images: make(map[string]ImageResource), lastAnnotation: "wavy",
 		wiki: wikiState{dismissed: -1}, complete: completion{dismissed: -1}}
 	buf.OnChange = func() {
+		e.trackLiveEscapes()
 		e.RefreshResources()
 		if m := e.mount; m != nil && m.options.OnDocumentChange != nil {
 			m.options.OnDocumentChange()
@@ -1177,6 +1181,7 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 		}
 	}
 	e.continueInlineFill(r, text == "")
+	typedEscape := text == "\\" && e.caretCommit(r)
 	typedCloser := strings.HasSuffix(text, ")") && e.caretCommit(r)
 	if !e.skipNoteSectionCloser(r, text) && !e.pairInput(r, text) {
 		e.Buffer.ReplaceText(r, text)
@@ -1191,6 +1196,9 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 	e.promoteNoteSection()
 	e.reveal, e.vertical = true, false
 	leaf := e.Engine.LeafAt(e.Caret)
+	if typedEscape && !runDisallowsInlineToken(e.CurrentStyle()) {
+		e.startEscape(leaf)
+	}
 	if e.isSlashDismissed(leaf.Block.ID) && (!strings.HasPrefix(leaf.Block.Text(), "/") || (text == "/" && leaf.Block.Text() == "/")) {
 		e.clearSlashDismissed(leaf.Block.ID)
 	}
@@ -2160,7 +2168,7 @@ func (e *Editor) layout(o Options) {
 	e.pdfBodyFont, e.pdfBodyLatinFont, e.pdfCodeFont = o.PDFBodyFont, o.PDFBodyLatinFont, o.PDFCodeFont
 	e.pageZoom = clampPageZoom(o.Zoom)
 	z := e.zoomFactor()
-	defer func() { e.laidInline = e.inlineEditing }()
+	defer func() { e.laidInline, e.laidEscape = e.inlineEditing, e.showingEscape() }()
 	pageKey := layoutPageKey{
 		has:             true,
 		page:            e.page,
@@ -2218,7 +2226,7 @@ func (e *Editor) layout(o Options) {
 	}
 	fmKey := e.frontmatterLayoutState(o)
 	same := !finishResize && !refreshResize && !embedStale && e.ready && e.width == o.Width && e.cacheTheme == *o.Theme && pageSame && e.laidFM == fmKey && e.laidMath == e.mathEditing && e.laidMermaid == e.mermaidEditing && e.laidBoard == e.boardEditing && e.laidModalBoard == e.boardModalID && e.laidPDF == e.pdfBrowsing && e.laidModalPDF == e.pdfModalID && e.laidBook == e.bookBrowsing && e.laidModalBook == e.bookModalID && e.laidFindKey == findKey && e.laidInline == e.inlineEditing
-	if same && e.cacheRevision == e.Revision() {
+	if same && e.cacheRevision == e.Revision() && e.laidEscape == e.showingEscape() {
 		return
 	}
 	if same && e.relayoutText(o) {
@@ -3249,6 +3257,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				e.paintInline(p, bounds, r, t)
 				e.paintAnnotations(p, shiftedBounds, r, false)
 				if !e.printing {
+					e.paintEscapeHint(p, r, bounds.X+r.x+dx-scrollX, bounds.Y+r.y+dy-scrollY)
 					e.paintFoldedHeadingEllipsis(p, bounds, r, dx-scrollX, dy-scrollY, t)
 					e.paintHint(p, bounds, r, t)
 				}

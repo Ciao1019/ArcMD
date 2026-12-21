@@ -115,6 +115,9 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 	imeInlineDelim := e.mark != nil && noBreak && len(text) > 0 && strings.ContainsRune("*_~=", rune(text[len(text)-1]))
 	inImage := e.inImageDestination(target.Start, target.End)
 	if cur.Link == "" && e.caretCommit(r) {
+		if !inImage && !e.inInlineMathAt(target.Start) && e.tryEscape(l, target, text) {
+			return true
+		}
 		if !e.noAutoPair && e.tryFillInline(l, target, text) {
 			return true
 		}
@@ -152,9 +155,19 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 		return false
 	}
 	inMath := e.inInlineMathAt(target.Start)
+	// Typing \$ in TeX inserts a literal dollar before the paired closer.
+	// The unfinished escape may temporarily hide the inline math object.
+	escapedDollar := false
+	if text == "$" && target.Start > l.Start && e.caretCommit(r) {
+		before := e.slice(l.Start, target.Start)
+		escapedDollar = hasOddPrecedingBackslashes(before, len(before))
+		if escapedDollar {
+			ok = false
+		}
+	}
 	// An IME owns its preedit range. Pair only the final committed character,
 	// never the provisional candidate or an arbitrary replacement range.
-	if e.mark == nil && r == nil && target.Start == target.End {
+	if !escapedDollar && e.mark == nil && r == nil && target.Start == target.End {
 		for i := len(e.pairs) - 1; i >= 0; i-- {
 			p := e.pairs[i]
 			clLen := document.Len(p.close)
@@ -244,14 +257,17 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 			}
 		}
 		prev, _ := utf8.DecodeLastRuneInString(before)
-		if text == "$" && prev == '$' && e.mark == nil && r == nil && target.Start == target.End && target.Start == l.End && l.Block.Kind == "paragraph" && l.Parent != nil {
+		// A literal dollar next to an opener (\$$x$) is not a display fence.
+		at := target.Start - l.Start
+		doubleDollar := text == "$" && prev == '$' && tokenAllowed(l.Block, at-1, at)
+		if doubleDollar && e.mark == nil && r == nil && target.Start == target.End && target.Start == l.End && l.Block.Kind == "paragraph" && l.Parent != nil {
 			e.smartBack = smartRollback{}
 			e.Buffer.ReplaceText(r, text)
 			e.pairRevision = e.Revision()
 			e.tryCompileDisplayMathParagraph()
 			return true
 		}
-		if prev == '\\' || (text == "'" || text == "\"" || text == "’") && isWordQuoteNeighbor(prev) || text == "$" && prev == '$' || !inImage && image == nil && strings.Contains(before, "://") {
+		if prev == '\\' || (text == "'" || text == "\"" || text == "’") && isWordQuoteNeighbor(prev) || doubleDollar || !inImage && image == nil && strings.Contains(before, "://") {
 			e.pairs = nil
 			return false
 		}
@@ -262,7 +278,7 @@ func (e *Editor) pairInput(r *ui.TextInputRange, text string) bool {
 		if (text == "'" || text == "\"" || text == "’") && isWordQuoteNeighbor(next) {
 			return false
 		}
-		if text == "$" && (unicode.IsDigit(next) || next == '$') {
+		if text == "$" && (unicode.IsDigit(next) || next == '$' && tokenAllowed(l.Block, target.End-l.Start, target.End-l.Start+1)) {
 			return false
 		}
 	}

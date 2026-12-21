@@ -223,6 +223,9 @@ func (e *Editor) tryFillInline(l document.Leaf, target ui.TextInputRange, text s
 	if mark == "" || text[0] == open[0] || text[len(text)-1] == close[0] {
 		return false
 	}
+	if e.escapes.contains(l.Block.ID, a-len(open), a) || e.escapes.contains(l.Block.ID, z, z+len(close)) {
+		return false
+	}
 	// Inserting a space between the stars at the start of a paragraph
 	// would otherwise trigger the "* " bullet prefix and eat a star.
 	space := open == "*" && text == " "
