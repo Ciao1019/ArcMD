@@ -380,7 +380,7 @@ type Editor struct {
 	mathGlyphs                  map[mathGlyphKey]mathGlyph
 	tableWidths                 map[string]cachedTableWidths
 	mermaids                    map[string]mermaidShape
-	mermaidLayouts              map[string]*textlayout.TextLayout
+	mermaidLayouts              map[string]*mermaidLabel
 	mermaidViewer               mermaidViewer
 	codeLex                     map[string]*codeLexCache
 	spaceWidths                 map[textlayout.Font]float32

@@ -10,7 +10,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
-	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -643,24 +642,16 @@ func mermaidSVG(src string, theme HTMLTheme) (string, bool) {
 	case "timeline":
 		alt = i18n.T("时间线图")
 	}
-	light := mermaid.ExportSVG(diagram, exportMermaidPalette(theme.Light), alt)
-	dark := mermaid.ExportSVG(diagram, exportMermaidPalette(theme.Dark), alt)
+	light := mermaid.ExportSVGWith(diagram, exportMermaidPalette(theme.Light), alt, renderMermaidSVGLabel)
+	dark := mermaid.ExportSVGWith(diagram, exportMermaidPalette(theme.Dark), alt, renderMermaidSVGLabel)
 	return `<span class="arcmd-diagram-light">` + light + `</span><span class="arcmd-diagram-dark">` + dark + `</span>`, true
 }
 
-// exportMermaidMeasure measures a diagram label with the system font the
-// exported page shows, so the SVG's boxes and its text agree; mermaid's
-// default estimate narrows wide letters such as W.
+// exportMermaidMeasure measures a diagram label with the system font and math
+// metrics the exported picture uses, so the SVG's boxes and its text/formulas
+// agree; mermaid's default estimate narrows wide letters such as W.
 func exportMermaidMeasure(text string, size float32, bold bool) (w, h float32) {
-	if text == "" {
-		return 0, size * 1.3
-	}
-	weight := 400
-	if bold {
-		weight = 600
-	}
-	l := textlayout.ShapeText(text, mygostyle.Of(mygostyle.Font(mermaid.FontFamily), mygostyle.FontSize(size), mygostyle.FontWeight(weight)), 0)
-	return l.Size()
+	return MeasureMermaidLabel(text, size, bold)
 }
 
 // exportMermaidPalette colors an exported diagram from the page's own paper
