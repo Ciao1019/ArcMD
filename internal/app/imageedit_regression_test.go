@@ -1,11 +1,15 @@
 package app
 
 import (
+	"bytes"
 	"fmt"
+	"image"
 	"image/color"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/cards"
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -33,6 +37,58 @@ func newCardImageFixture(t *testing.T, body string) (*App, cards.Card) {
 	c.SpaceID = sp.ID
 	a.refreshCards()
 	return a, c
+}
+
+func TestCardImageHiddenCoverOccurrence(t *testing.T) {
+	a, c := newCardImageFixture(t, "![cover](assets/repeated.png)\n\n![body](assets/repeated.png)")
+	ed := a.ensureCardDetailEditor(c, true)
+	if len(ed.Doc.Blocks) != 1 || ed.Doc.Blocks[0].URL != repeatedImageSrc || a.cardUI.detailCoverBlock == nil {
+		t.Fatalf("fixture: %+v", ed.Doc.Blocks)
+	}
+	opts := a.cardImageOptions(c, ed)
+	result, err := opts.EditImage(cardAnnotation(ed))
+	next := result.Src
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := a.cardIndex.FindByRel(c.SpaceID, c.RelPath)
+	t.Logf("new=%s cover=%s body=%q", next, saved.Cover, saved.Body)
+	if saved.Cover != repeatedImageSrc || editor.ImportMarkdown(saved.Body).Blocks[1].URL != next {
+		t.Error("edited cover instead of body")
+	}
+}
+
+func TestCardImageRejectsExternalEdit(t *testing.T) {
+	a, c := newCardImageFixture(t, "![cover](assets/repeated.png)\n\nold")
+	sp := a.state.ActiveSpace()
+	opts := a.cardImageOptions(c, nil)
+	other := c
+	other.Body += "\n\nEXTERNAL_CHANGE"
+	if _, _, err := cards.Save(sp.Root, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.checkCardFile(sp, c); err == nil {
+		t.Fatal("expected conflict before test")
+	}
+	_, err := opts.EditImage(editor.ImageEdit{ImageTarget: editor.ImageTarget{InlineAt: -1, IsCover: true, Src: repeatedImageSrc}, Annotated: makeSolidRGBA(32, 16, color.RGBA{A: 255}), Mode: editor.ImageOverwriteCurrent})
+	if err == nil {
+		t.Fatal("accepted stale card")
+	}
+	text, _ := vault.Read(sp.Root, c.RelPath)
+	if !strings.Contains(text, "EXTERNAL_CHANGE") {
+		t.Errorf("lost newer text; save returned %v", err)
+	}
+}
+
+func TestCardImageFailedCommitRollsBack(t *testing.T) {
+	a, c := newCardImageFixture(t, "![cover](assets/repeated.png)")
+	sp := a.state.ActiveSpace()
+	// An unmatched ordinal forces failure after the sibling was created.
+	_, err := a.saveAnnotatedCardImageMode(c, 5, repeatedImageSrc, makeSolidRGBA(32, 16, color.RGBA{A: 255}), editor.ImageOverwriteCurrent)
+	files, _ := os.ReadDir(filepath.Join(sp.Root, cards.DirName, "assets"))
+	if err == nil || len(files) != 1 {
+		t.Errorf("err=%v, remaining=%v", err, files)
+	}
 }
 
 func TestImageRefsDetectNewDocumentBeforeWatcher(t *testing.T) {
@@ -90,6 +146,126 @@ func TestCardImagesRespectBitmapBudget(t *testing.T) {
 	}
 }
 
+func TestCardImageQuickDiscard(t *testing.T) {
+	a, c := newCardImageFixture(t, "![cover](assets/repeated.png)\n\n![body](assets/repeated.png)")
+	sp := a.state.ActiveSpace()
+	a.enterCardQuickEdit(c)
+	ed := a.cardUI.detailEd
+	opts := a.cardImageOptions(c, ed)
+	result, err := opts.EditImage(cardAnnotation(ed))
+	next := result.Src
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.exitCardQuickEdit(false) {
+		t.Fatal("cancel failed")
+	}
+	if _, err := os.Stat(filepath.Join(sp.Root, cards.DirName, next)); err == nil {
+		t.Errorf("discarded edit kept unused file %s", next)
+	}
+}
+
+func cardAnnotation(ed *editor.Editor) editor.ImageEdit {
+	b := ed.Doc.Blocks[0]
+	return editor.ImageEdit{ImageTarget: editor.ImageTarget{BlockID: b.ID, InlineAt: -1, Src: b.URL}, Annotated: makeSolidRGBA(32, 16, color.RGBA{R: 255, A: 255}), Mode: editor.ImageOverwriteCurrent}
+}
+
+func TestCardImageQuickEditPublication(t *testing.T) {
+	for _, picker := range []bool{false, true} {
+		name := "library"
+		if picker {
+			name = "picker"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, c := newCardImageFixture(t, "![cover](assets/repeated.png)\n\n![body](assets/repeated.png)")
+			sp := a.state.ActiveSpace()
+			var ed *editor.Editor
+			var exit func(bool) bool
+			if picker {
+				a.enterPickerCardQuickEdit(c)
+				ed, exit = a.cardPicker.detailEd, a.exitPickerCardQuickEdit
+			} else {
+				a.enterCardQuickEdit(c)
+				ed, exit = a.cardUI.detailEd, a.exitCardQuickEdit
+			}
+			opts := a.cardImageOptions(c, ed)
+			if caps := opts.ImageRefStatus(repeatedImageSrc); !caps.Draft || caps.CanOverwriteAll || !caps.CanOverwriteCurrent {
+				t.Fatalf("unsafe draft permissions: %+v", caps)
+			}
+			first, err := opts.EditImage(cardAnnotation(ed))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if opts.LoadRawImage(first.Src) == nil || opts.LoadImage(first.Src).Bitmap == nil {
+				t.Fatal("draft unavailable for chained edits")
+			}
+			req := cardAnnotation(ed)
+			req.Annotated = nil
+			req.Transform = editor.ImageRotateCW
+			next, err := opts.EditImage(req)
+			if err != nil || next.Src == first.Src {
+				t.Fatalf("chain failed: %+v %v", next, err)
+			}
+			dir := filepath.Join(sp.Root, cards.DirName, "assets")
+			files, err := os.ReadDir(dir)
+			if err != nil || len(files) != 1 {
+				t.Fatalf("premature publish: %v %v", files, err)
+			}
+			if !exit(true) {
+				t.Fatal("quick save failed")
+			}
+			raw, err := vault.Read(sp.Root, c.RelPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved := cards.Parse(c.RelPath, raw, time.Time{})
+			body := editor.ImportMarkdown(saved.Body)
+			if saved.Cover != repeatedImageSrc || len(body.Blocks) != 2 || body.Blocks[0].URL != repeatedImageSrc {
+				t.Fatalf("wrong cover: %q", raw)
+			}
+			files, err = os.ReadDir(dir)
+			if err != nil || len(files) != 2 {
+				t.Fatalf("published intermediate draft: %v %v", files, err)
+			}
+			data, err := os.ReadFile(filepath.Join(sp.Root, cards.DirName, body.Blocks[1].URL))
+			if err != nil {
+				t.Fatal(err)
+			}
+			img, _, err := image.Decode(bytes.NewReader(data))
+			if err != nil || img.Bounds().Size() != image.Pt(16, 32) {
+				t.Fatal("published wrong pixels")
+			}
+		})
+	}
+}
+
+func TestCardImageDraftConflictRollsBackAndRetainsEdits(t *testing.T) {
+	a, c := newCardImageFixture(t, "![cover](assets/repeated.png)\n\n![body](assets/repeated.png)")
+	sp := a.state.ActiveSpace()
+	a.enterPickerCardQuickEdit(c)
+	ed := a.cardPicker.detailEd
+	opts := a.cardImageOptions(c, ed)
+	result, err := opts.EditImage(cardAnnotation(ed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := c
+	other.Body += "\n\nnewer"
+	if _, _, err := cards.Save(sp.Root, other); err != nil {
+		t.Fatal(err)
+	}
+	if a.exitPickerCardQuickEdit(true) {
+		t.Fatal("stale draft committed")
+	}
+	files, err := os.ReadDir(filepath.Join(sp.Root, cards.DirName, "assets"))
+	if err != nil || len(files) != 1 || opts.LoadRawImage(result.Src) == nil {
+		t.Fatalf("failed rollback: %v %v", files, err)
+	}
+	if !a.exitPickerCardQuickEdit(false) || a.cardPicker.detailAssets != nil {
+		t.Fatal("cancel retained draft assets")
+	}
+}
+
 func TestImageReferenceScanRejectsStaleResult(t *testing.T) {
 	a, _ := newTestApp(t)
 	sp := a.state.ActiveSpace()
@@ -140,5 +316,23 @@ func TestCardGridSkipsOffscreenImages(t *testing.T) {
 	h := a.cardImgDocs[sp.ID]
 	if h == nil || len(h.imgCache) == 0 || len(h.imgCache) > 6 {
 		t.Fatal("grid decoded offscreen covers or skipped visible covers")
+	}
+}
+
+func TestPickerImageBeforeHiddenCover(t *testing.T) {
+	a, c := newCardImageFixture(t, "Text ![body](assets/repeated.png) end\n\n![cover](assets/repeated.png)")
+	ed := a.ensureCardPickerEditor(c, true)
+	if a.cardPicker.detailCoverIdx != 1 {
+		t.Fatal("expected a separately displayed cover after text")
+	}
+	opts := a.cardImageOptions(c, ed)
+	req := editor.ImageEdit{ImageTarget: editor.ImageTarget{InlineAt: ed.Doc.Leaves()[0].Start + 5, Src: repeatedImageSrc}, Mode: editor.ImageOverwriteCurrent, Annotated: makeSolidRGBA(32, 16, color.RGBA{A: 255})}
+	result, err := opts.EditImage(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, ok := a.cardIndex.FindByRel(c.SpaceID, c.RelPath)
+	if !ok || saved.Cover != repeatedImageSrc || !strings.Contains(saved.Body, result.Src) || !strings.Contains(saved.Body, repeatedImageSrc) {
+		t.Fatalf("unexpected card after inline edit: %q %q", saved.Cover, saved.Body)
 	}
 }
