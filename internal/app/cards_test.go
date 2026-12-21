@@ -1406,6 +1406,8 @@ func TestCardPickerUnifiedLayoutFiltersAndListScrollbarDrag(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Resize(1280, 820)
 	sp := a.state.ActiveSpace()
+	// The index prefers created over file mtime. Give the first two cards
+	// stable positions in the viewport even when saving spans a second.
 	baseTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	for i := range 18 {
 		kind := cards.AllKinds[i%len(cards.AllKinds)]
@@ -1413,18 +1415,17 @@ func TestCardPickerUnifiedLayoutFiltersAndListScrollbarDrag(t *testing.T) {
 		if i == 0 {
 			tag = "精选"
 		}
-		saved, _, err := cards.Save(sp.Root, cards.Card{
-			Title:  fmt.Sprintf("知识条目 · %02d", i+1),
-			Kind:   kind,
-			Tags:   []string{tag},
-			Body:   "正文包含 **加粗** 与列表：\n\n- 要点一\n- 要点二",
-			Source: cards.Source{Kind: cards.SourceDoc, Path: "笔记.md", Label: "笔记"},
+		_, _, err := cards.Save(sp.Root, cards.Card{
+			Created: baseTime.Add(-time.Duration(i) * time.Minute),
+			Title:   fmt.Sprintf("知识条目 · %02d", i+1),
+			Kind:    kind,
+			Tags:    []string{tag},
+			Body:    "正文包含 **加粗** 与列表：\n\n- 要点一\n- 要点二",
+			Source:  cards.Source{Kind: cards.SourceDoc, Path: "笔记.md", Label: "笔记"},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		mt := baseTime.Add(time.Duration(18-i) * time.Minute)
-		_ = os.Chtimes(filepath.Join(sp.Root, filepath.FromSlash(saved.RelPath)), mt, mt)
 	}
 	a.openCardPicker()
 	tt.Advance(200 * time.Millisecond)
@@ -1471,8 +1472,11 @@ func TestCardPickerUnifiedLayoutFiltersAndListScrollbarDrag(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("知识条目 · 02") {
-		t.Fatal("clearing filters did not restore picker list")
+	if len(a.cardPicker.tags) != 0 || tt.HasText("清除筛选") || !tt.HasText("知识条目 · 01") || !tt.HasText("知识条目 · 02") {
+		t.Fatalf("clearing filters did not restore picker list: tags=%v, visible=%v", a.cardPicker.tags, tt.Texts())
+	}
+	if y := a.cardPicker.listScroll.Track().Y(); y != 0 {
+		t.Fatalf("clearing filters left the picker scrolled to %v", y)
 	}
 }
 
