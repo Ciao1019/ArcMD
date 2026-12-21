@@ -631,7 +631,7 @@ func (a *App) saveCardModal() bool {
 			return false
 		}
 	}
-	var copies cardAssetCopies
+	var copies assetCopies
 	if m.assets != nil && len(*m.assets) > 0 {
 		body, published, err := m.assets.publish(sp, c.Body, &copies)
 		if err != nil {
@@ -2022,7 +2022,7 @@ func (a *App) insertCardIntoDoc(d *document, c cards.Card, asPlain bool) *editor
 		a.notify("当前没有可编辑文档")
 		return nil
 	}
-	var copies cardAssetCopies
+	var copies assetCopies
 	if asPlain || d.space.IsExternal() {
 		body, err := a.cardBodyForDocument(&c, d, &copies)
 		if err != nil {
@@ -2101,7 +2101,7 @@ func (a *App) convertCardEmbedToPlain(d *document, blockID, ref string) {
 		a.notify("找不到对应的知识卡片")
 		return
 	}
-	var copies cardAssetCopies
+	var copies assetCopies
 	body, err := a.cardBodyForDocument(&c, d, &copies)
 	if err != nil {
 		copies.rollback()

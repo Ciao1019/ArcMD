@@ -129,9 +129,9 @@ func (assets *cardDraftAssets) add(filename string, data []byte, body string) st
 
 // Track only newly created files. Reused attachments can already be in use
 // by another card and must survive a failed save or insertion.
-type cardAssetCopies []string
+type assetCopies []string
 
-func (copies *cardAssetCopies) write(root, dir, name string, data []byte) (string, error) {
+func (copies *assetCopies) write(root, dir, name string, data []byte) (string, error) {
 	rel, made, _, err := publishCopy(root, dir, name, data, true)
 	if made != "" {
 		*copies = append(*copies, made)
@@ -139,13 +139,13 @@ func (copies *cardAssetCopies) write(root, dir, name string, data []byte) (strin
 	return rel, err
 }
 
-func (copies cardAssetCopies) rollback() {
+func (copies assetCopies) rollback() {
 	for _, file := range copies {
 		_ = os.Remove(file)
 	}
 }
 
-func (assets cardDraftAssets) publish(sp *space.Space, body string, copies *cardAssetCopies) (string, map[string]string, error) {
+func (assets cardDraftAssets) publish(sp *space.Space, body string, copies *assetCopies) (string, map[string]string, error) {
 	published := map[string]string{}
 	out, err := mapCardImages(body, func(raw string) (string, error) {
 		data, ok := assets[raw]
@@ -187,7 +187,7 @@ func mapCardImages(body string, change func(string) (string, error)) (string, er
 	return editor.ExportMarkdown(doc), nil
 }
 
-func (a *App) cardBodyForDocument(c *cards.Card, target *document, copies *cardAssetCopies) (string, error) {
+func (a *App) cardBodyForDocument(c *cards.Card, target *document, copies *assetCopies) (string, error) {
 	src := a.state.Get(c.SpaceID)
 	if src == nil {
 		return "", fmt.Errorf("%s", i18n.T("来源文档所在空间不可用"))
