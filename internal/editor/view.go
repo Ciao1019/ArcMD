@@ -1896,30 +1896,30 @@ func View(e *Editor, o Options) ui.Element {
 			return [4]float32{rightReserve, e.minimap.room, e.viewport, hide}
 		}, func([4]float32) { e.minimapView(pane, o.Theme, rightReserve) })
 		type outlinePanel struct {
-			mode               outlineMode
-			floating, right    bool
-			height, top, width float32
-			paneWidth, reserve float32
+			mode      outlineMode
+			right     bool
+			height    float32
+			paneWidth float32
 		}
 		ui.DynamicOn(func() outlinePanel {
 			layoutUpdate.Get()
 			s := &e.outlineState
-			return outlinePanel{s.mode, s.floating, s.right, e.viewport, s.buttonTop, s.width, paneWidth, reserve}
+			return outlinePanel{s.mode, s.right, e.viewport, paneWidth}
 		}, func(panel outlinePanel) {
-			e.outlineView(panel.reserve, panel.paneWidth, func() {
+			e.outlineView(0, panel.paneWidth, layoutUpdate, func() {
 				// Update the entries inside the mounted scroll view. Replacing the
 				// panel here would replay its fade-in on every heading or bookmark edit.
 				type entries struct {
-					rev, marks         uint64
-					metrics            outlineMetrics
-					count              int
-					dragging, renaming string
+					rev, collapseRev, marks uint64
+					metrics                 outlineMetrics
+					count                   int
+					dragging, renaming      string
 				}
 				ui.DynamicOn(func() entries {
 					layoutUpdate.Get()
 					s := &e.outlineState
-					return entries{s.version, mount.options.BookmarkGeneration, s.metrics, len(e.outline), s.dragging, e.bookmarks.renaming}
-				}, func(entries) { e.outlineRows() })
+					return entries{s.version, s.collapseRev, mount.options.BookmarkGeneration, s.metrics, len(e.outline), s.dragging, e.bookmarks.renaming}
+				}, func(entries) { e.outlineRows(layoutUpdate) })
 			})
 		})
 		type countBadge struct {
@@ -1965,7 +1965,14 @@ func View(e *Editor, o Options) ui.Element {
 			return s.mode == outlineBeside && s.open && s.setWidth != nil
 		}, func(shown bool) {
 			if shown {
-				e.outlineResizeHandle(func() float32 { return geometry.Get()[0] }, func() float32 { return geometry.Get()[1] })
+				e.outlineResizeHandle(func() float32 { return geometry.Get()[0] }, func() float32 {
+					layoutUpdate.Get()
+					w := e.outlineState.width
+					if w <= 0 {
+						return outlineWidth
+					}
+					return w
+				})
 			}
 		})
 

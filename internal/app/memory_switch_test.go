@@ -227,6 +227,7 @@ func TestSwitchMarkdownFilesReclaimsClosedDocumentsAndBitmaps(t *testing.T) {
 // Neither cache should own the editor that originally built an outline row.
 func TestSwitchDocumentsWithOutlinesReleasesClosedEditors(t *testing.T) {
 	a, tt := newTestApp(t)
+	a.setOutline(true)
 	const count = 36
 	for i := range count {
 		text := fmt.Sprintf("# Note %d\n\n## Section %d\n\nBody\n\n## Area $x^2$\n\nMore text.\n", i, i)

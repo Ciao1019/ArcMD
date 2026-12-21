@@ -446,9 +446,9 @@ func TestOutlineCollapses(t *testing.T) {
 	if e.padding <= pad {
 		t.Fatal("page did not take the outline's room back", pad, e.padding)
 	}
-	// Collapsing leaves the pointer on the button that opens it again.
-	if openAt, ok := tt.Find("展开目录"); !ok || openAt != closeAt {
-		t.Fatal("open and collapse buttons apart", openAt, closeAt)
+	// Collapsing returns to the minimalist line-style floating TOC on the left edge.
+	if openAt, ok := tt.Find("展开目录"); !ok || openAt.X > 24 {
+		t.Fatal("missing floating TOC rail after collapse", openAt, closeAt)
 	}
 	if err := tt.Click("展开目录"); err != nil {
 		t.Fatal(err)
@@ -456,8 +456,8 @@ func TestOutlineCollapses(t *testing.T) {
 	tt.Advance(outlineSlide)
 	tt.Frame()
 	tt.Frame()
-	if !open || e.padding != pad {
-		t.Fatal("outline did not open", open, e.padding, pad)
+	if !open || !e.OutlineOpen() || e.padding != pad {
+		t.Fatal("outline did not open and symmetrically center page", open, e.OutlineOpen(), e.padding, pad)
 	}
 }
 
@@ -1662,8 +1662,8 @@ func TestFullWidthLayoutAndOutline(t *testing.T) {
 	if fullBody <= wideBody {
 		t.Fatalf("full width should exceed wide column at 1500: wide=%v full=%v", wideBody, fullBody)
 	}
-	if e.outlineState.buttonTop != 12 {
-		t.Fatalf("collapsed outline toggle should sit above title in full width: buttonTop=%v", e.outlineState.buttonTop)
+	if e.outlineState.buttonTop != outlinePadY {
+		t.Fatalf("outline vertical inset = %v; want %v", e.outlineState.buttonTop, outlinePadY)
 	}
 
 	outline = true

@@ -131,10 +131,14 @@ input and undo path. Their column widths are stored in the model. Narrow
 windows stack columns vertically. Toolbars, slash commands and block gestures
 invoke the same engine operations as the command palette.
 
-The outline and the optional document minimap reserve room beside the text
-column before layout: the outline takes its room first, on the chosen side,
-then the minimap takes 64 DIP at the right edge and hides when less than 560
-DIP would remain for the page. The minimap does not shape a second document.
+The floating minimalist TOC stays out of the text column while collapsed (using
+a vertically-centered DPI-aligned tick-line rail on wide margins and a quiet
+top-corner 3-line trigger on narrow/full-width margins, stepping clear of the
+minimap when both sit on the right edge) and reserves its width beside the text
+column before layout when pinned on wide panes, keeping the document
+symmetrically centered in the remaining space. The optional document minimap
+takes 64 DIP at the right edge after the pinned outline and hides when less than
+560 DIP would remain for the page. The minimap does not shape a second document.
 It derives a normalized 600-row profile from the top-level block geometry the
 layout already keeps (scaled to the full scroll height so short pages, footers
 and typewriter padding stay aligned with the viewport thumb), caches it against

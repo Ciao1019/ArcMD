@@ -3393,4 +3393,12 @@ var en = map[string]string{
 	"卡片 · ":                                      "Card · ",
 	"白板 · ":                                      "Whiteboard · ",
 	"数据库 · ":                                     "Database · ",
+	"固定目录":                                       "Pin Outline",
+	"取消固定，收起为线条大纲":                               "Unpin and collapse to line TOC",
+	"全部折叠子层级":                                    "Collapse all sub-levels",
+	"全部展开子层级":                                    "Expand all sub-levels",
+	"折叠子层级":                                      "Collapse sub-levels",
+	"展开子层级":                                      "Expand sub-levels",
+	"悬停查看大纲，点击固定":                                "Hover to preview outline, click to pin",
+	"文档大纲":                                       "Document Outline",
 }

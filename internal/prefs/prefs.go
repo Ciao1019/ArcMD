@@ -154,9 +154,12 @@ type Prefs struct {
 	// NoDim keeps the other paragraphs bright in focus mode, which fades
 	// them by default.
 	NoDim bool `json:"noDim,omitempty"`
-	// OutlineClosed collapses the outline left of the page, which is open
-	// by default.
+	// OutlineClosed is kept for backwards compatibility with older prefs files.
 	OutlineClosed bool `json:"outlineClosed,omitempty"`
+	// OutlinePinned pins the floating line-style TOC open beside the page
+	// (pushing the page aside on wide panes); false by default so documents
+	// open with the minimalist line-style floating TOC.
+	OutlinePinned bool `json:"outlinePinned,omitempty"`
 	// Minimap shows a scaled overview of the document at the editor's right
 	// edge, with a viewport thumb for navigation.
 	Minimap            bool `json:"minimap,omitempty"`

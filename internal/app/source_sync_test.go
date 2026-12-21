@@ -39,6 +39,11 @@ func TestExternalMarkdownModeRoundTrips(t *testing.T) {
 			d.ed.SetScrollYImmediate(d.ed.Scroll.MaxY() * .67)
 			settle()
 			richY, richBlock := d.ed.Scroll.Y(), d.ed.SourceAnchor().BlockID
+			richTop, _, ok := d.ed.BlockBand(richBlock)
+			if !ok {
+				t.Fatal("missing initial rich anchor band")
+			}
+			richOffset := richTop - richY
 			if richY < 10000 {
 				t.Fatal("expected a deep reading position")
 			}
@@ -60,8 +65,12 @@ func TestExternalMarkdownModeRoundTrips(t *testing.T) {
 					settle()
 				}
 				toggle()
-				if d.ed.SourceAnchor().BlockID != richBlock || abs32Doc(d.ed.Scroll.Y()-richY) > 1 {
-					t.Fatalf("untouched rich view drifted from %.1f to %.1f", richY, d.ed.Scroll.Y())
+				// Virtual overscan shaping above the viewport can shift both
+				// content coordinates and Scroll.Y together; verify the
+				// on-screen reading position stays pinned (matching matchesRich).
+				afterTop, _, _ := d.ed.BlockBand(richBlock)
+				if d.ed.SourceAnchor().BlockID != richBlock || abs32Doc((afterTop-d.ed.Scroll.Y())-richOffset) > 1 {
+					t.Fatalf("untouched rich view drifted from offset %.1f (y=%.1f) to %.1f (y=%.1f)", richOffset, richY, afterTop-d.ed.Scroll.Y(), d.ed.Scroll.Y())
 				}
 			}
 			toggle()

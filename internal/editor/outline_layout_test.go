@@ -155,7 +155,7 @@ func TestOutlineRightPlacementAndFindBox(t *testing.T) {
 		t.Fatalf("expected outline row on right side, got %+v", alphaRow)
 	}
 	closeAt, ok := tt.Find("收起目录")
-	if !ok || closeAt.X != 1200-16-28 {
+	if !ok || closeAt.X < 1200-outlineWidth {
 		t.Fatalf("unexpected right collapse button rect: %+v", closeAt)
 	}
 
@@ -167,7 +167,7 @@ func TestOutlineRightPlacementAndFindBox(t *testing.T) {
 		t.Fatalf("find box overlapped right outline: close=%+v", findClose)
 	}
 
-	// Collapsing on the right keeps open and close buttons at identical coordinates.
+	// Collapsing on the right returns to the minimalist line-style floating TOC on the right edge.
 	if err := tt.Click("收起目录"); err != nil {
 		t.Fatal(err)
 	}
@@ -175,8 +175,8 @@ func TestOutlineRightPlacementAndFindBox(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	openAt, ok := tt.Find("展开目录")
-	if !ok || openAt != closeAt {
-		t.Fatalf("right open and collapse buttons apart: open=%+v close=%+v", openAt, closeAt)
+	if !ok || openAt.X < 1200-outlineWidth {
+		t.Fatalf("expected right floating TOC rail after collapse: open=%+v close=%+v", openAt, closeAt)
 	}
 	// With find box open while right outline is collapsed, find box still leaves room for ≡.
 	// The close button sits one padding inset inside the find box's right edge.

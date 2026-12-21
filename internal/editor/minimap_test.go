@@ -227,7 +227,7 @@ func TestMinimapDoesNotBlockRightOutlineExpandButton(t *testing.T) {
 	if !ok {
 		t.Fatal("minimap not found")
 	}
-	if miniRect.Y < openBtn.Y+openBtn.H {
+	if !intersectRect(miniRect, openBtn).Empty() {
 		t.Fatalf("minimap overlaps right outline expand button: mini=%+v btn=%+v", miniRect, openBtn)
 	}
 

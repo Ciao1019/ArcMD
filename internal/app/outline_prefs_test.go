@@ -74,6 +74,7 @@ func TestOutlineStaysVisibleWhileTyping(t *testing.T) {
 			}
 			a.refreshTree()
 			a.open("Notes.md")
+			a.setOutline(true)
 			focusDocument(a, tt)
 			caretOn(a, a.doc.ed.Doc.Blocks[tc.block].ID)
 			if tc.bookmark {
@@ -125,6 +126,7 @@ func TestOutlineAppearanceSettingsAndPalette(t *testing.T) {
 	}
 	a.refreshTree()
 	a.open("OutlineTest.md")
+	a.setOutline(true)
 	settle(tt)
 
 	rowOf := func() (float32, float32) {
@@ -135,18 +137,19 @@ func TestOutlineAppearanceSettingsAndPalette(t *testing.T) {
 		}
 		return r.X, r.H
 	}
-	docX := func() float32 {
+	docRect := func() ui.Rect {
 		t.Helper()
 		r, ok := tt.Find("文档")
 		if !ok {
 			t.Fatal("document surface not found")
 		}
-		return r.X
+		return r
 	}
 
 	leftX, stdH := rowOf()
-	if stdH != 28 || leftX >= docX() {
-		t.Fatalf("expected default standard left outline: rowX=%v docX=%v rowH=%v", leftX, docX(), stdH)
+	dr := docRect()
+	if stdH != 28 || leftX >= dr.X {
+		t.Fatalf("expected default standard left outline: rowX=%v doc=%+v rowH=%v", leftX, dr, stdH)
 	}
 
 	// Drag resize outline narrower on the editor card.
@@ -195,8 +198,9 @@ func TestOutlineAppearanceSettingsAndPalette(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	rightX, compactH := rowOf()
-	if compactH != 24 || rightX <= docX() {
-		t.Fatalf("expected compact right outline: rowX=%v docX=%v rowH=%v", rightX, docX(), compactH)
+	dr = docRect()
+	if compactH != 24 || rightX <= dr.X {
+		t.Fatalf("expected compact right outline: rowX=%v doc=%+v rowH=%v", rightX, dr, compactH)
 	}
 
 	// Command palette toggles side and resets custom width.

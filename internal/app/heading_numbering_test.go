@@ -18,6 +18,7 @@ func TestHeadingNumberingSnapshot(t *testing.T) {
 	}
 	a.refreshTree()
 	a.open("实验记录.md")
+	a.setOutline(true)
 	tt.Resize(1360, 860)
 	settle(tt)
 	if !tt.HasText("2.2.1 样本") {
@@ -37,6 +38,7 @@ func TestHeadingNumberingCommandPersistsPerDocument(t *testing.T) {
 	}
 	a.refreshTree()
 	a.open("Numbered.md")
+	a.setOutline(true)
 	settle(tt)
 
 	runCommand := func(label string) {

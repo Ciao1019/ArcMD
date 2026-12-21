@@ -261,9 +261,9 @@ func (a *App) toggleBacklinks() {
 	a.savePrefs()
 }
 
-// setOutline opens or collapses the outline beside the page, in every
-// document.
+// setOutline pins or unpins the outline beside the page, in every document.
 func (a *App) setOutline(open bool) {
+	a.prefs.OutlinePinned = open
 	a.prefs.OutlineClosed = !open
 	a.savePrefs()
 }
@@ -688,7 +688,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		Dim:                   focus && !a.prefs.NoDim,
 		PickCover:             func(done func(string)) { run(func() { a.pickCover(done) }) },
 		Bindings:              a.editorBindings(),
-		Outline:               !a.prefs.OutlineClosed,
+		Outline:               a.prefs.OutlinePinned,
 		SetOutline:            a.setOutline,
 		OutlineWidth:          a.prefs.EffectiveOutlineWidth(),
 		SetOutlineWidth:       a.setOutlineWidth,
