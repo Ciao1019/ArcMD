@@ -806,7 +806,7 @@ func (e *Engine) autoformat(inserted string) {
 		prefixUnits = Len(inserted[:prefBytes])
 	}
 	for _, r := range SliceRuns(b.Runs, 0, prefixUnits) {
-		if r.Style.Code || r.Style.Kbd || r.Style.Link != "" || !r.Image.IsZero() {
+		if r.Style.Code || r.Style.Kbd || r.Style.NoMath || r.Style.Link != "" || !r.Image.IsZero() {
 			return
 		}
 	}

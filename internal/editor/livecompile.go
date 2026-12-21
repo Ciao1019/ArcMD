@@ -76,8 +76,14 @@ func (e *Editor) trySmartInput(r *ui.TextInputRange, text string) bool {
 
 	switch text {
 	case "-":
+		if e.escapes.contains(l.Block.ID, bytePos-1, bytePos) {
+			return false
+		}
 		return e.trySmartDash(l, lineBefore)
 	case ".":
+		if e.escapes.contains(l.Block.ID, bytePos-2, bytePos) {
+			return false
+		}
 		return e.trySmartEllipsis(l, lineBefore)
 	case "*", "_", "~", "=":
 		return e.tryLiveInlineMarkdown(l, raw, lineStartByte, bytePos, text)
@@ -288,7 +294,14 @@ func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByt
 		return false
 	}
 	prefix := line[:len(line)-n+1]
-	openIdx := findInlineOpener(prefix, delim)
+	// Skip escaped candidates while scanning, so *a\*b* still finds the
+	// outer pair. The just-typed delimiter may itself extend an escape.
+	if e.escapes.contains(l.Block.ID, caretByte-n+1, caretByte) {
+		return false
+	}
+	openIdx := findInlineOpener(prefix, delim, func(i, end int) bool {
+		return e.escapes.contains(l.Block.ID, lineStartByte+i, lineStartByte+end)
+	})
 	forward := openIdx < 0
 	var openStartByte, innerStartByte, innerEndByte, closeEndByte int
 	if !forward {
@@ -301,7 +314,10 @@ func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByt
 		if strings.HasSuffix(prefix, "\\") || strings.HasPrefix(after, ch) {
 			return false
 		}
-		closeOff := findInlineCloser(after, delim)
+		closeOff := findInlineCloser(after, delim, func(i int) bool {
+			at := caretByte - len(committed) + i
+			return e.escapes.contains(l.Block.ID, at, at+n)
+		})
 		if closeOff <= 0 {
 			return false
 		}
@@ -363,14 +379,14 @@ func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByt
 
 // findInlineCloser locates the leftmost exact delimiter run of delim in s
 // that is neither escaped nor part of a longer run of the same character.
-func findInlineCloser(s, delim string) int {
+func findInlineCloser(s, delim string, escaped func(int) bool) int {
 	ch := delim[0]
 	n := len(delim)
 	for i := 1; i+n <= len(s); i++ {
 		if s[i:i+n] != delim {
 			continue
 		}
-		if s[i-1] == ch || s[i-1] == '\\' {
+		if s[i-1] == ch || s[i-1] == '\\' || escaped(i) {
 			continue
 		}
 		if i+n < len(s) && s[i+n] == ch {
@@ -389,20 +405,22 @@ func findInlineCloser(s, delim string) int {
 
 // findInlineOpener locates the rightmost exact delimiter run of delim in s
 // that is neither escaped nor part of a longer run of the same character.
-func findInlineOpener(s, delim string) int {
+func findInlineOpener(s, delim string, escaped func(int, int) bool) int {
 	ch := delim[0]
 	n := len(delim)
 	for i := len(s) - n; i >= 0; i-- {
 		if s[i:i+n] != delim {
 			continue
 		}
-		if i > 0 && s[i-1] == ch {
+		// A literal star can sit directly beside a bold opener (\***x**).
+		// Do not reinterpret half of a suppressed pair as single emphasis.
+		if i > 0 && s[i-1] == ch && (n == 1 || !escaped(i-1, i)) {
 			continue
 		}
 		if i+n < len(s) && s[i+n] == ch {
 			continue
 		}
-		if i > 0 && s[i-1] == '\\' {
+		if i > 0 && s[i-1] == '\\' || escaped(i, i+n) {
 			continue
 		}
 		if ch != '`' && i+n < len(s) {
