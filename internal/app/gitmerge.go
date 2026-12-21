@@ -449,7 +449,7 @@ func (a *App) refreshGitChanges() {
 
 	// 1. Open editor external-disk conflicts (watch.go d.conflict).
 	for _, d := range a.residentDocuments() {
-		if d.space == nil || !d.conflict || d.isWhiteboard() || d.isDatabase() {
+		if d.space == nil || !d.conflict || !d.supportsThreeWayMerge() {
 			continue
 		}
 		key := "disk-conflict:" + d.space.ID + ":" + d.rel
@@ -762,7 +762,7 @@ func (a *App) openMergeForConflict(cf persistedConflict) {
 }
 
 func (a *App) openMergeForDiskConflict(d *document) {
-	if d == nil || d.space == nil || !d.conflict {
+	if d == nil || d.space == nil || !d.conflict || !d.supportsThreeWayMerge() {
 		return
 	}
 	a.openThreeWayMerge(
@@ -795,6 +795,10 @@ func (a *App) commitThreeWayMerge() {
 	// Case 1: External disk conflict on a live document.
 	if ms.diskConflictDoc != nil {
 		d := ms.diskConflictDoc
+		if !d.supportsThreeWayMerge() {
+			ms.open = false
+			return
+		}
 		a.activateDocument(d)
 		if !d.isWhiteboard() && !d.isDatabase() && d.ed != nil {
 			doc := editor.ImportMarkdown(mergedText)

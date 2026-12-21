@@ -42,6 +42,8 @@ func (a *App) discardEdits(d *document) {
 	clean := a.openDoc(d.space, d.rel, d.diskText, d.source)
 	if d.isWhiteboard() && clean.isWhiteboard() {
 		clean.board.PreserveViewport(d.board)
+	} else if d.isMDZ() && clean.isMDZ() {
+		clean.mdz.preserveFrom(d.mdz)
 	} else if d.isDatabase() && clean.isDatabase() {
 		if v := d.dbView.Store.Database().ActiveView; v != "" {
 			clean.dbView.SetActiveView(v)

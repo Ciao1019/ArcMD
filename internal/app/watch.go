@@ -470,6 +470,12 @@ func (a *App) keepMine() {
 		a.notify("保存 %s 失败。%v", d.title(), err)
 		return
 	}
+	if d.isMDZ() {
+		if full, err := resolveFile(d.space, d.rel); err == nil {
+			a.markSelfWrite(full)
+		}
+		a.flushMDZNotice(d)
+	}
 	a.syncSavedSearch(d)
 	if d.space.IsExternal() {
 		a.refreshExternalTree(d.space)
@@ -510,7 +516,7 @@ func (a *App) conflictBarFor(d *document) {
 	ui.Row().Key("conflict").Style(s.Padding(10, 16), s.Gap(10), s.Align(s.Center), s.Background(s.Palette.Warning.Alpha(0.14))).Role(ui.RoleStatus).Children(func() {
 		ui.Icon(iconAlert).Style(s.FontSize(15), s.TextColor(s.Palette.Warning))
 		ui.Text(msg).Style(s.Grow(1), s.MinWidth(0))
-		if d.conflict && !d.missing && !d.isWhiteboard() && !d.isDatabase() {
+		if d.conflict && !d.missing && d.supportsThreeWayMerge() {
 			a.button("merge3", i18n.T("三栏合并…"), sbtnSecondary, false).OnClick(func() {
 				a.activateDocument(d)
 				a.openMergeForDiskConflict(d)
