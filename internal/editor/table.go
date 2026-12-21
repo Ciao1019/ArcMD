@@ -33,6 +33,13 @@ type tableSelection struct {
 	ok    bool
 }
 
+// tableCellSelection is an explicitly selected single table cell (ordinary or merged).
+type tableCellSelection struct {
+	id     string
+	cellID string
+	ok     bool
+}
+
 type tableRowDrag struct {
 	id      string
 	from    int
@@ -82,6 +89,9 @@ func (e *Editor) barsShown(d decoration) bool {
 		return true
 	}
 	if e.tableSel.ok && e.tableSel.id == d.id {
+		return true
+	}
+	if e.tableCellSel.ok && e.tableCellSel.id == d.id {
 		return true
 	}
 	if e.focused && e.Engine.LeafAt(e.Caret).Owner == d.id {
@@ -217,6 +227,124 @@ func (e *Editor) tableColDragLandingX(d decoration) float32 {
 		return d.cols[to]
 	}
 	return d.cols[to+1] - dragW
+}
+
+// computeTableColResize computes updated pixel column widths and total width
+// for a table column drag in Excel/Feishu pixel mode: dragging an interior
+// border resizes the left column and adjusts total table width until maxTableW
+// is reached, after which further widening squeezes the adjacent right column;
+// dragging the right outer edge resizes the last column and total table width.
+func computeTableColResize(r *columnHandle, resizeX float32, movedFar bool) (widths []float32, totalW float32, delta float32, squeezed bool, snapped bool) {
+	if r == nil || r.col < 0 || r.col >= len(r.widths) {
+		return nil, 0, 0, false, false
+	}
+	widths = append([]float32(nil), r.widths...)
+	cols := len(widths)
+	c := r.col
+	raw := resizeX - r.x
+	maxW := max(r.width, r.maxTableW)
+	if maxW <= 0 {
+		maxW = r.width
+	}
+	lo := 48 - widths[c]
+	if c == cols-1 {
+		hi := max(0, maxW-r.width)
+		if r.bodyW > 0 {
+			bodyDelta := r.bodyW - r.width
+			if bodyDelta >= lo && bodyDelta <= hi && abs32(raw-bodyDelta) <= 6 && (abs32(bodyDelta) > 1 || movedFar) {
+				delta = bodyDelta
+				snapped = true
+			}
+		}
+		if !snapped {
+			delta = max(lo, min(raw, hi))
+		}
+		widths[c] += delta
+		totalW = r.width + delta
+		return widths, totalW, delta, false, snapped
+	}
+	room := max(0, maxW-r.width)
+	squeezeMax := max(0, widths[c+1]-48)
+	hi := room + squeezeMax
+	if room <= 0.5 {
+		// At max width, dragging interior seam squeezes the right neighbor;
+		// keep magnetic snap when both adjacent columns become equal.
+		equalDelta := (widths[c+1] - widths[c]) * 0.5
+		if equalDelta >= lo && equalDelta <= hi && abs32(raw-equalDelta) <= 6 && (abs32(equalDelta) > 1 || movedFar) {
+			delta = equalDelta
+			snapped = true
+		}
+	} else {
+		if r.bodyW > 0 {
+			bodyDelta := r.bodyW - r.width
+			if bodyDelta >= lo && bodyDelta <= room && abs32(raw-bodyDelta) <= 6 && (abs32(bodyDelta) > 1 || movedFar) {
+				delta = bodyDelta
+				snapped = true
+			}
+		}
+		if !snapped {
+			equalDelta := widths[c+1] - widths[c]
+			if equalDelta >= lo && equalDelta <= room && abs32(raw-equalDelta) <= 6 && (abs32(equalDelta) > 1 || movedFar) {
+				delta = equalDelta
+				snapped = true
+			}
+		}
+	}
+	if !snapped {
+		delta = max(lo, min(raw, hi))
+	}
+	widths[c] += delta
+	if delta > room {
+		squeeze := delta - room
+		widths[c+1] -= squeeze
+		totalW = maxW
+		squeezed = true
+	} else {
+		totalW = r.width + delta
+	}
+	return widths, totalW, delta, squeezed, snapped
+}
+
+func roundTablePixelWidths(widths []float32) ([]float32, float32) {
+	out := make([]float32, len(widths))
+	var total float32
+	for i, w := range widths {
+		rw := float32(math.Round(float64(max(48, w))))
+		out[i] = rw
+		total += rw
+	}
+	return out, total
+}
+
+func computeTableRowResize(r *columnHandle, resizeY float32) (newH float32, delta float32) {
+	if r == nil {
+		return 0, 0
+	}
+	minH := max(float32(28), r.minSize)
+	raw := resizeY - r.y
+	lo := minH - r.h
+	hi := float32(1000) - r.h
+	delta = max(lo, min(raw, hi))
+	return r.h + delta, delta
+}
+
+func tableHasCustomRowHeight(table *document.Block) bool {
+	if table == nil || table.Kind != "table" {
+		return false
+	}
+	for _, row := range table.Children {
+		if row != nil && row.RowHeight > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func tableResetSizeLabel(table *document.Block) string {
+	if tableHasCustomRowHeight(table) {
+		return i18n.T("恢复自动宽高")
+	}
+	return i18n.T("恢复自动列宽")
 }
 
 func clampedResizeDelta(r *columnHandle, resizeX float32, movedFar bool) (delta float32, snapped bool) {
@@ -608,7 +736,12 @@ func (e *Editor) paintTables(p *ui.Painter, bounds ui.Rect) {
 		}
 		if id, r, ok := e.cellRange(); ok && id == d.id {
 			cells := ui.Rect{X: d.cols[r.Col0], Y: d.rows[r.Row0], W: d.cols[r.Col1+1] - d.cols[r.Col0], H: d.rows[r.Row1+1] - d.rows[r.Row0]}
-			p.Clip(offset(d.rect), 8, func() { p.Fill(offset(cells), pg.CellSelected, 0) })
+			p.Clip(offset(d.rect), 8, func() {
+				p.Fill(offset(cells), pg.CellSelected, 0)
+				if e.tableCellSel.ok && e.tableCellSel.id == d.id {
+					p.Border(offset(cells), pg.Marker, 1.5, 0)
+				}
+			})
 		}
 		for i := 0; i < len(d.cols)-1; i++ {
 			cb := columnBar(d, i)
@@ -676,10 +809,33 @@ func (e *Editor) paintTables(p *ui.Painter, bounds ui.Rect) {
 
 func (e *Editor) paintColumnResizePreview(p *ui.Painter, bounds ui.Rect, d decoration, ownerDY float32) {
 	r := e.resizing
-	if r == nil || r.col < 0 || r.col+1 >= len(r.widths) {
+	if r == nil {
 		return
 	}
-	delta, snapped := clampedResizeDelta(r, e.resizeX, e.resizeMoved)
+	if r.isRowHeight {
+		newH, delta := computeTableRowResize(r, e.resizeY)
+		lineY := bounds.Y + r.y + delta + ownerDY
+		lineColor := e.page.Marker
+		p.Fill(ui.Rect{X: bounds.X + d.rect.X, Y: lineY - 1, W: d.rect.W, H: 2}, lineColor, 1)
+
+		label := fmt.Sprintf("%dpx", int(math.Round(float64(newH))))
+		span := ui.Span{Text: label, Style: style.Of(style.FontSize(11.5), style.FontWeight(600), style.TextColor(e.page.OnScrim), style.FontFeatures("tnum"))}
+		tw, th := measureSpan(p, span)
+		pw, ph := tw+14, float32(22)
+		pill := ui.Rect{
+			X: bounds.X + d.rect.X + (d.rect.W-pw)/2,
+			Y: lineY + 6,
+			W: pw,
+			H: ph,
+		}
+		p.Fill(pill, e.page.Scrim, 6)
+		p.RichText(pill.X+7, pill.Y+(ph-th)/2, 0, span)
+		return
+	}
+	if r.col < 0 || r.col >= len(r.widths) {
+		return
+	}
+	widths, totalW, delta, squeezed, snapped := computeTableColResize(r, e.resizeX, e.resizeMoved)
 	lineX := bounds.X + r.x + delta
 	topY := bounds.Y + d.rect.Y + ownerDY
 	lineColor := e.page.Marker
@@ -688,17 +844,23 @@ func (e *Editor) paintColumnResizePreview(p *ui.Painter, bounds ui.Rect, d decor
 	}
 	p.Fill(ui.Rect{X: lineX - 1, Y: topY, W: 2, H: d.rect.H}, lineColor, 1)
 
-	w0 := r.widths[r.col] + delta
-	w1 := r.widths[r.col+1] - delta
-	total := max(1, r.width)
-	pct0 := int(math.Round(float64(w0 * 100 / total)))
-	pct1 := int(math.Round(float64(w1 * 100 / total)))
-	label := fmt.Sprintf("%d%% · %d%%", pct0, pct1)
+	px0 := int(math.Round(float64(widths[r.col])))
+	pxTotal := int(math.Round(float64(totalW)))
+	var label string
+	switch {
+	case r.col == len(widths)-1:
+		label = fmt.Sprintf("%dpx · %s %dpx", px0, i18n.T("总宽"), pxTotal)
+	case squeezed && r.col+1 < len(widths):
+		px1 := int(math.Round(float64(widths[r.col+1])))
+		label = fmt.Sprintf("%dpx · %dpx", px0, px1)
+	default:
+		label = fmt.Sprintf("%dpx · %s %dpx", px0, i18n.T("总宽"), pxTotal)
+	}
 	span := ui.Span{Text: label, Style: style.Of(style.FontSize(11.5), style.FontWeight(600), style.TextColor(e.page.OnScrim), style.FontFeatures("tnum"))}
 	tw, th := measureSpan(p, span)
 	pw, ph := tw+14, float32(22)
 	pill := ui.Rect{
-		X: max(bounds.X+d.rect.X, min(lineX-pw/2, bounds.X+d.rect.X+d.rect.W-pw)),
+		X: max(bounds.X+d.rect.X, min(lineX-pw/2, bounds.X+d.rect.X+max(d.rect.W, totalW)-pw)),
 		Y: topY - tableBarGap - tableBar - ph - 4,
 		W: pw,
 		H: ph,
@@ -756,6 +918,7 @@ func (e *Editor) tableControl(d decoration, x, y float32) bool {
 	}
 	for i := 0; i < len(d.cols)-1; i++ {
 		if in(columnBar(d, i)) {
+			e.clearTableCellSel()
 			e.tableSel = tableSelection{id: d.id, index: i, ok: true}
 			if len(d.cols)-1 >= 2 {
 				e.tableColDrag = tableColDrag{id: d.id, from: i, to: i, startX: x, x: x, holding: true}
@@ -765,6 +928,7 @@ func (e *Editor) tableControl(d decoration, x, y float32) bool {
 	}
 	for i := 0; i < len(d.rows)-1; i++ {
 		if in(rowBar(d, i)) {
+			e.clearTableCellSel()
 			e.tableSel = tableSelection{id: d.id, rows: true, index: i, ok: true}
 			if len(d.rows)-1 >= 2 {
 				e.tableDrag = tableRowDrag{id: d.id, from: i, to: i, startY: y, y: y, holding: true}
@@ -778,7 +942,176 @@ func (e *Editor) tableControl(d decoration, x, y float32) bool {
 // SelectTableLine selects row (rows) or column index of table id, as a
 // press on its bar does.
 func (e *Editor) SelectTableLine(id string, rows bool, index int) {
+	e.clearTableCellSel()
 	e.tableSel = tableSelection{id: id, rows: rows, index: index, ok: true}
+}
+
+// clearTableCellSel dismisses any explicit single-cell selection.
+func (e *Editor) clearTableCellSel() {
+	e.tableCellSel = tableCellSelection{}
+}
+
+// SelectTableCell selects a single table cell (ordinary or merged) so the user
+// can inspect and apply cell-level formatting even on empty cells.
+func (e *Editor) SelectTableCell(tableID, cellID string) bool {
+	if e.ReadOnly || cellID == "" {
+		return false
+	}
+	table, _, _, ok := e.Engine.CellAt(cellID)
+	if !ok || table == nil || (tableID != "" && table.ID != tableID) {
+		return false
+	}
+	leaf, ok := e.Engine.LeafByID(cellID)
+	if !ok {
+		return false
+	}
+	e.UnmarkText()
+	e.clearBlocks()
+	e.tableSel = tableSelection{}
+	e.cellFillOpen, e.cellAlignOpen, e.cellVAlignOpen = false, false, false
+	e.SetSelection(leaf.End, leaf.End)
+	e.tableCellSel = tableCellSelection{id: table.ID, cellID: cellID, ok: true}
+	e.reveal = true
+	return true
+}
+
+// selectedTableCell resolves the active single-cell selection, clearing it if
+// the cell no longer exists.
+func (e *Editor) selectedTableCell() (string, document.CellRange, *document.Block, bool) {
+	if !e.tableCellSel.ok {
+		return "", document.CellRange{}, nil, false
+	}
+	table, row, col, ok := e.Engine.CellAt(e.tableCellSel.cellID)
+	if !ok || table == nil || table.ID != e.tableCellSel.id {
+		e.tableCellSel = tableCellSelection{}
+		return "", document.CellRange{}, nil, false
+	}
+	cr := document.Expand(table, document.CellRange{Row0: row, Col0: col, Row1: row, Col1: col})
+	return table.ID, cr, table.Children[row].Children[col], true
+}
+
+// tableCellEdgeAt reports whether (x, y) lies in a table cell's inner left
+// selection margin, clear of the column border resizer and row height border.
+func (e *Editor) tableCellEdgeAt(x, y float32) (tableID, cellID string, ok bool) {
+	if e.ReadOnly || e.dragging || e.dragID != "" || e.resizing != nil || e.tableDrag.holding || e.tableColDrag.holding {
+		return "", "", false
+	}
+	for i := range e.decorationSpace.between(y-2, y+2) {
+		d := *e.indexedDecoration(i)
+		if d.kind != "cell" || d.rect.W < 20 || d.rect.H < 12 {
+			continue
+		}
+		if x >= d.rect.X+5 && x <= d.rect.X+12 && y >= d.rect.Y+4 && y <= d.rect.Y+d.rect.H-4 {
+			return d.ownerID, d.id, true
+		}
+	}
+	return "", "", false
+}
+
+// moveSelectedTableCell moves an active single-cell selection by (dr, dc)
+// across visible cells, stepping over merged spans.
+func (e *Editor) moveSelectedTableCell(dr, dc int) bool {
+	if !e.tableCellSel.ok {
+		return false
+	}
+	table, row, col, ok := e.Engine.CellAt(e.tableCellSel.cellID)
+	if !ok || table == nil || len(table.Children) == 0 {
+		e.clearTableCellSel()
+		return false
+	}
+	nrows := len(table.Children)
+	ncols := len(table.Children[0].Children)
+	spanCols, spanRows := document.Span(table.Children[row].Children[col])
+	nr, nc := row, col
+	switch {
+	case dr > 0:
+		nr = row + spanRows
+	case dr < 0:
+		nr = row - 1
+	case dc > 0:
+		nc = col + spanCols
+	case dc < 0:
+		nc = col - 1
+	}
+	if nr < 0 || nr >= nrows || nc < 0 || nc >= ncols {
+		return true
+	}
+	target := tableCellAnchorBlock(table, nr, nc)
+	if target == nil {
+		return true
+	}
+	return e.SelectTableCell(table.ID, target.ID)
+}
+
+// stepSelectedTableCell moves an active single-cell selection to the next or
+// previous visible cell in reading order (Tab / Shift+Tab).
+func (e *Editor) stepSelectedTableCell(delta int) bool {
+	if !e.tableCellSel.ok {
+		return false
+	}
+	table, _, _, ok := e.Engine.CellAt(e.tableCellSel.cellID)
+	if !ok || table == nil {
+		e.clearTableCellSel()
+		return false
+	}
+	covered := document.CoveredCells(table)
+	var cells []*document.Block
+	curIdx := -1
+	for _, tr := range table.Children {
+		for _, cell := range tr.Children {
+			if covered[cell] {
+				continue
+			}
+			if cell.ID == e.tableCellSel.cellID {
+				curIdx = len(cells)
+			}
+			cells = append(cells, cell)
+		}
+	}
+	if curIdx < 0 || len(cells) == 0 {
+		return false
+	}
+	next := curIdx + delta
+	if next < 0 || next >= len(cells) {
+		return true
+	}
+	return e.SelectTableCell(table.ID, cells[next].ID)
+}
+
+func tableCellAnchorBlock(table *document.Block, row, col int) *document.Block {
+	if table == nil || row < 0 || row >= len(table.Children) || col < 0 || col >= len(table.Children[row].Children) {
+		return nil
+	}
+	for r := 0; r <= row; r++ {
+		tr := table.Children[r]
+		for c := 0; c <= col && c < len(tr.Children); c++ {
+			cell := tr.Children[c]
+			sc, sr := document.Span(cell)
+			if r <= row && row < r+sr && c <= col && col < c+sc {
+				return cell
+			}
+		}
+	}
+	return table.Children[row].Children[col]
+}
+
+// clearSelectedTableCellText clears the text inside the explicitly selected
+// single cell while keeping the cell selected.
+func (e *Editor) clearSelectedTableCellText() bool {
+	tableID, _, cell, ok := e.selectedTableCell()
+	if !ok || cell == nil {
+		return false
+	}
+	leaf, ok := e.Engine.LeafByID(cell.ID)
+	if !ok {
+		return false
+	}
+	if leaf.Start < leaf.End {
+		e.Engine.Replace(leaf.Start, leaf.End, "")
+		e.sync()
+	}
+	e.SelectTableCell(tableID, cell.ID)
+	return true
 }
 
 // deleteTableLine deletes the selected row or column.
@@ -790,24 +1123,26 @@ func (e *Editor) deleteTableLine() {
 	e.RequestFocus, e.reveal = true, true
 }
 
-// cellRange is the rectangle of cells a text selection spans when it
-// runs across two or more cells of one table, grown over merged cells.
+// cellRange is the rectangle of cells currently selected: either an explicit
+// single-cell selection or a text selection running across two or more cells
+// of one table, grown over merged cells.
 func (e *Editor) cellRange() (string, document.CellRange, bool) {
 	sel := e.Selection().Range
-	if sel.Start == sel.End {
-		return "", document.CellRange{}, false
+	if sel.Start != sel.End {
+		a, z := e.Engine.LeafAt(sel.Start), e.Engine.LeafAt(sel.End)
+		if a.Block != z.Block && a.Block.Kind == "cell" && z.Block.Kind == "cell" && a.Owner == z.Owner {
+			table, r0, c0, ok0 := e.Engine.CellAt(a.Block.ID)
+			_, r1, c1, ok1 := e.Engine.CellAt(z.Block.ID)
+			if ok0 && ok1 {
+				r := document.CellRange{Row0: min(r0, r1), Col0: min(c0, c1), Row1: max(r0, r1), Col1: max(c0, c1)}
+				return table.ID, document.Expand(table, r), true
+			}
+		}
 	}
-	a, z := e.Engine.LeafAt(sel.Start), e.Engine.LeafAt(sel.End)
-	if a.Block == z.Block || a.Block.Kind != "cell" || z.Block.Kind != "cell" || a.Owner != z.Owner {
-		return "", document.CellRange{}, false
+	if id, r, _, ok := e.selectedTableCell(); ok {
+		return id, r, true
 	}
-	table, r0, c0, ok0 := e.Engine.CellAt(a.Block.ID)
-	_, r1, c1, ok1 := e.Engine.CellAt(z.Block.ID)
-	if !ok0 || !ok1 {
-		return "", document.CellRange{}, false
-	}
-	r := document.CellRange{Row0: min(r0, r1), Col0: min(c0, c1), Row1: max(r0, r1), Col1: max(c0, c1)}
-	return table.ID, document.Expand(table, r), true
+	return "", document.CellRange{}, false
 }
 
 // caretCell is the merged cell holding the caret, if any.
@@ -902,7 +1237,9 @@ type tableToolbarKey struct {
 	rows            bool
 	index           int
 	canSort         bool
+	hasHeader       bool
 	hasCustomWidths bool
+	hasCustomRowH   bool
 	merged          bool
 	single          bool
 	style           document.Style
@@ -935,7 +1272,7 @@ func (e *Editor) tableToolbarState() tableToolbarKey {
 		return tableToolbarKey{}
 	}
 	activeFocus := e.focused || e.tableMenuOpen()
-	if id, r, ok := e.cellRange(); ok && activeFocus && !e.dragging {
+	if id, r, ok := e.cellRange(); ok && activeFocus && !e.dragging && !e.ctxMenuOpen {
 		d, ok := e.tableDecoration(id)
 		if !ok || len(d.cols) <= r.Col1+1 || len(d.rows) <= r.Row1+1 {
 			return tableToolbarKey{}
@@ -952,7 +1289,7 @@ func (e *Editor) tableToolbarState() tableToolbarKey {
 				}
 			}
 		}
-		single := merged && func() bool {
+		single := func() bool {
 			cols, rows := document.Span(table.Children[r.Row0].Children[r.Col0])
 			return r.Row1-r.Row0+1 == rows && r.Col1-r.Col0+1 == cols
 		}()
@@ -985,7 +1322,9 @@ func (e *Editor) tableToolbarState() tableToolbarKey {
 			rows:            sel.rows,
 			index:           sel.index,
 			canSort:         !sel.rows && e.Doc.CanSortTable(sel.id),
-			hasCustomWidths: table != nil && len(table.Widths) > 0,
+			hasHeader:       document.TableHasHeader(table),
+			hasCustomWidths: document.TableHasCustomSize(table),
+			hasCustomRowH:   tableHasCustomRowHeight(table),
 			style:           e.Engine.CellsStyle(sel.id, lines),
 			align:           align,
 			valign:          valign,
@@ -1090,6 +1429,9 @@ func (e *Editor) lineToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64]
 		beforeIcon, afterIcon = iconInsertAbove, iconInsertBelow
 	}
 	barW := float32(284)
+	if st.rows && st.index == 0 {
+		barW += 30
+	}
 	if st.canSort {
 		barW += 67
 	}
@@ -1142,6 +1484,17 @@ func (e *Editor) lineToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64]
 			e.inlineColorButton(st.style.Color)
 			e.cellAlignButtons(surface, "table", st.tableID, st.r, st.align)
 			e.cellVAlignButtons(surface, "table", st.tableID, st.r, st.valign)
+			if st.rows && st.index == 0 {
+				hdrTip := i18n.T("设为标题行")
+				if st.hasHeader {
+					hdrTip = i18n.T("取消标题行")
+				}
+				markButton(e.page, "table:header", iconTableHeader, hdrTip, st.hasHeader).OnClick(func() {
+					e.Engine.SetTableHeader(st.tableID, !st.hasHeader)
+					e.sync()
+					e.Focus()
+				})
+			}
 			if st.canSort {
 				ui.Box().Style(style.Width(1), style.Height(20)).Style(style.Background(style.Palette.Border))
 				// A column sorts the rows below the header by it.
@@ -1160,8 +1513,13 @@ func (e *Editor) lineToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64]
 				}
 			}
 			if st.hasCustomWidths {
-				markButton(e.page, "table:auto-widths", iconRotateCcw, i18n.T("恢复自动列宽"), false).OnClick(func() {
-					e.Engine.SetWidths(st.tableID, nil)
+				resetTip := i18n.T("恢复自动列宽")
+				if st.hasCustomRowH {
+					resetTip = i18n.T("恢复自动宽高")
+				}
+				markButton(e.page, "table:auto-widths", iconRotateCcw, resetTip, false).OnClick(func() {
+					e.tableSel, e.tableDanger = tableSelection{}, false
+					e.Engine.ResetTableSize(st.tableID)
 					e.sync()
 					e.Focus()
 				})
@@ -1288,9 +1646,9 @@ func (e *Editor) cellVAlignButtons(surface ui.Element, prefix, tableID string, r
 }
 
 // mergedCellToolbar floats over a single merged cell holding the caret so
-// users can split (unmerge) it or adjust vertical alignment directly.
+// users can split (unmerge) it or adjust alignment and background directly.
 func (e *Editor) mergedCellToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64], st tableToolbarKey) {
-	const barW = float32(110)
+	const barW = float32(150)
 	barPos := func() (float32, float32) {
 		layoutUpdate.Get()
 		d, ok := e.tableDecoration(st.tableID)
@@ -1317,6 +1675,7 @@ func (e *Editor) mergedCellToolbar(surface ui.Element, layoutUpdate *ui.Signal[u
 				e.sync()
 				e.Focus()
 			})
+			e.cellAlignButtons(surface, "merged", st.tableID, st.r, st.align)
 			e.cellVAlignButtons(surface, "merged", st.tableID, st.r, st.valign)
 			e.cellFillButton()
 		})

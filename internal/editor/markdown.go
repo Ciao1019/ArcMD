@@ -4073,11 +4073,14 @@ func normCellVAlign(v string) string {
 }
 
 func isSimpleMarkdownTable(b *document.Block) bool {
-	if len(b.Widths) != 0 || len(b.Children) == 0 {
+	if len(b.Widths) != 0 || b.TableWidth > 0 || b.NoHeader || len(b.Children) == 0 {
 		return false
 	}
 	head := b.Children[0].Children
 	for r, row := range b.Children {
+		if row.RowHeight > 0 {
+			return false
+		}
 		for c, cell := range row.Children {
 			if cell.ColSpan > 1 || cell.RowSpan > 1 || cell.Background != "" || normCellVAlign(cell.VAlign) != "" {
 				return false
@@ -4123,7 +4126,19 @@ func exportPipeTable(b *document.Block) string {
 
 func exportRichHTMLTable(b *document.Block) string {
 	var out strings.Builder
-	out.WriteString("<table>\n")
+	hasHeader := document.TableHasHeader(b)
+	var tblAttrs []string
+	if b.TableWidth > 0 {
+		tblAttrs = append(tblAttrs, fmt.Sprintf(`style="width:%.0fpx"`, b.TableWidth))
+	}
+	if !hasHeader {
+		tblAttrs = append(tblAttrs, `data-header="false"`)
+	}
+	if len(tblAttrs) > 0 {
+		out.WriteString("<table " + strings.Join(tblAttrs, " ") + ">\n")
+	} else {
+		out.WriteString("<table>\n")
+	}
 	if len(b.Widths) > 0 {
 		out.WriteString("<colgroup>")
 		for _, w := range b.Widths {
@@ -4132,33 +4147,37 @@ func exportRichHTMLTable(b *document.Block) string {
 		out.WriteString("</colgroup>\n")
 	}
 	covered := document.CoveredCells(b)
-	headerSpansBody := false
-	if len(b.Children) > 1 {
+	singleTBody := !hasHeader
+	if hasHeader && len(b.Children) > 1 {
 		for _, cell := range b.Children[0].Children {
 			if _, rows := document.Span(cell); rows > 1 {
-				headerSpansBody = true
+				singleTBody = true
 				break
 			}
 		}
 	}
-	if headerSpansBody {
+	if singleTBody {
 		out.WriteString("<tbody>\n")
 	}
 	for i, row := range b.Children {
-		if !headerSpansBody {
+		if !singleTBody {
 			if i == 0 {
 				out.WriteString("<thead>\n")
 			} else if i == 1 {
 				out.WriteString("<tbody>\n")
 			}
 		}
-		out.WriteString("<tr>")
+		if row.RowHeight > 0 {
+			fmt.Fprintf(&out, `<tr style="height:%.0fpx">`, row.RowHeight)
+		} else {
+			out.WriteString("<tr>")
+		}
 		for _, cell := range row.Children {
 			if covered[cell] {
 				continue
 			}
 			tag := "td"
-			if i == 0 {
+			if hasHeader && i == 0 {
 				tag = "th"
 			}
 			var attrs []string
@@ -4193,11 +4212,11 @@ func exportRichHTMLTable(b *document.Block) string {
 			out.WriteString("</" + tag + ">")
 		}
 		out.WriteString("</tr>\n")
-		if !headerSpansBody && i == 0 {
+		if !singleTBody && i == 0 {
 			out.WriteString("</thead>\n")
 		}
 	}
-	if headerSpansBody || len(b.Children) > 1 {
+	if singleTBody || len(b.Children) > 1 {
 		out.WriteString("</tbody>\n")
 	}
 	out.WriteString("</table>")
@@ -5445,7 +5464,8 @@ func sameBlockSemantics(a, b *document.Block) bool {
 		normCellVAlign(a.VAlign) != normCellVAlign(b.VAlign) ||
 		a.Color != b.Color || a.Emoji != b.Emoji ||
 		a.Background != b.Background || a.ColSpan != b.ColSpan || a.RowSpan != b.RowSpan ||
-		a.ImageWidth != b.ImageWidth || a.ImageHeight != b.ImageHeight || a.NoteLabel != b.NoteLabel {
+		a.ImageWidth != b.ImageWidth || a.ImageHeight != b.ImageHeight || a.NoteLabel != b.NoteLabel ||
+		a.TableWidth != b.TableWidth || a.NoHeader != b.NoHeader || a.RowHeight != b.RowHeight {
 		return false
 	}
 	if a.Kind == "toggle" && a.Folded != b.Folded {
@@ -5573,6 +5593,21 @@ func blockSemanticHash(b *document.Block) uint64 {
 		}
 		h = fnvMixUint32(h, math.Float32bits(w))
 	}
+	tblW := b.TableWidth
+	if tblW == 0 {
+		tblW = 0
+	}
+	h = fnvMixUint32(h, math.Float32bits(tblW))
+	if b.NoHeader {
+		h = fnvMixByte(h, 1)
+	} else {
+		h = fnvMixByte(h, 0)
+	}
+	rowH := b.RowHeight
+	if rowH == 0 {
+		rowH = 0
+	}
+	h = fnvMixUint32(h, math.Float32bits(rowH))
 	h = hashNormalizedRuns(h, b.Runs)
 	h = fnvMixUint64(h, uint64(len(b.Comments)))
 	for _, c := range b.Comments {

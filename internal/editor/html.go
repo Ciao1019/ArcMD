@@ -1539,6 +1539,7 @@ func tableOfMode(n *html.Node, exactWhitespace bool) *document.Block {
 func tableOfWithOptions(n *html.Node, exactWhitespace bool, classes map[string]map[string]string) *document.Block {
 	var colWidths []float32
 	var rawRows [][]*html.Node
+	var rawRowHeights []float32
 	var collect func(*html.Node)
 	collect = func(cur *html.Node) {
 		for c := cur.FirstChild; c != nil; c = c.NextSibling {
@@ -1567,6 +1568,11 @@ func tableOfWithOptions(n *html.Node, exactWhitespace bool, classes map[string]m
 				}
 				if len(tds) > 0 {
 					rawRows = append(rawRows, tds)
+					var rh float32
+					if exactWhitespace {
+						rh = parseHTMLHeight(c)
+					}
+					rawRowHeights = append(rawRowHeights, rh)
 				}
 			case atom.Table:
 				// A table inside a cell is not followed.
@@ -1660,6 +1666,16 @@ func tableOfWithOptions(n *html.Node, exactWhitespace bool, classes map[string]m
 	for pos, cell := range placed {
 		table.Children[pos[0]].Children[pos[1]] = cell
 	}
+	if strings.EqualFold(strings.TrimSpace(attr(n, "data-header")), "false") {
+		table.NoHeader = true
+	}
+	if exactWhitespace {
+		for r, rh := range rawRowHeights {
+			if r < len(table.Children) && rh > 0 && rh <= 10000 {
+				table.Children[r].RowHeight = rh
+			}
+		}
+	}
 	if exactWhitespace && len(colWidths) == numCols {
 		valid := true
 		for _, w := range colWidths {
@@ -1670,6 +1686,9 @@ func tableOfWithOptions(n *html.Node, exactWhitespace bool, classes map[string]m
 		}
 		if valid {
 			table.Widths = colWidths
+			if tw := parseHTMLWidth(n); tw > 0 && tw <= 10000 {
+				table.TableWidth = tw
+			}
 		}
 	}
 	if !exactWhitespace {

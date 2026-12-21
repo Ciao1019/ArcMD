@@ -302,3 +302,90 @@ func TestResizeTableAndTableInsertInheritRowAlignment(t *testing.T) {
 		}
 	}
 }
+
+func TestTableV17HeaderWidthAndRowHeight(t *testing.T) {
+	tbl := Table(2, 2)
+	tbl.Children[0].Children[0].Runs = []Run{{Text: "B"}}
+	tbl.Children[0].Children[1].Runs = []Run{{Text: "2"}}
+	tbl.Children[1].Children[0].Runs = []Run{{Text: "A"}}
+	tbl.Children[1].Children[1].Runs = []Run{{Text: "1"}}
+	e := NewEngine(&Document{Format: "arcmd", Version: CurrentVersion, Blocks: []*Block{tbl}})
+	tbl = e.Doc.Blocks[0]
+
+	// 1. Default table keeps v15 file compatibility.
+	if encoded, err := e.Doc.EncodeFile(); err != nil || !strings.Contains(encoded, `"version": 15`) {
+		t.Fatalf("plain table EncodeFile got err=%v data=%s", err, encoded)
+	}
+
+	// 2. Toggle header off -> v17, sortable with 2 rows, row 0 movable, undoable.
+	e.SetTableHeader(tbl.ID, false)
+	if !tbl.NoHeader || TableHasHeader(tbl) {
+		t.Fatalf("SetTableHeader(false) failed: NoHeader=%v", tbl.NoHeader)
+	}
+	if !e.Doc.CanSortTable(tbl.ID) {
+		t.Fatal("2-row headerless table should be sortable")
+	}
+	e.SortTable(tbl.ID, 0, false)
+	if tbl.Children[0].Children[0].Text() != "A" || tbl.Children[1].Children[0].Text() != "B" {
+		t.Fatalf("headerless sort failed: r0=%q r1=%q", tbl.Children[0].Children[0].Text(), tbl.Children[1].Children[0].Text())
+	}
+	if moved := e.ShiftTableRow(tbl.ID, 0, 1); moved != 1 || tbl.Children[0].Children[0].Text() != "B" {
+		t.Fatalf("headerless ShiftTableRow(0,+1) got moved=%d r0=%q", moved, tbl.Children[0].Children[0].Text())
+	}
+
+	// 3. Explicit pixel widths, column insert/delete adjustments, row height, and reset.
+	e.SetTableWidths(tbl.ID, []float32{200, 300}, 500)
+	e.SetTableRowHeight(tbl.ID, 1, 84)
+	if !TableHasCustomSize(tbl) || tbl.TableWidth != 500 || tbl.Children[1].RowHeight != 84 {
+		t.Fatalf("SetTableWidths/SetTableRowHeight mismatch: widths=%v tw=%v rh=%v", tbl.Widths, tbl.TableWidth, tbl.Children[1].RowHeight)
+	}
+	e.TableInsert(tbl.ID, false, 1)
+	if len(tbl.Widths) != 3 || tbl.TableWidth != 750 {
+		t.Fatalf("TableInsert col should extend TableWidth by avg: widths=%v tw=%v", tbl.Widths, tbl.TableWidth)
+	}
+	e.TableDelete(tbl.ID, false, 1)
+	if len(tbl.Widths) != 2 || tbl.TableWidth != 500 {
+		t.Fatalf("TableDelete col should shrink TableWidth: widths=%v tw=%v", tbl.Widths, tbl.TableWidth)
+	}
+
+	// 4. EncodeFile uses v17 and round-trips identically; v16 JSON is rejected.
+	fileData, err := e.Doc.EncodeFile()
+	if err != nil || !strings.Contains(fileData, `"version": 17`) {
+		t.Fatalf("v17 table EncodeFile got err=%v data=%s", err, fileData)
+	}
+	decoded, err := Decode(fileData)
+	if err != nil || !SameDocument(e.Doc, decoded) {
+		t.Fatalf("v17 Decode round-trip failed: err=%v", err)
+	}
+	v16 := strings.Replace(fileData, `"version": 17`, `"version": 16`, 1)
+	if _, err := Decode(v16); err == nil {
+		t.Fatal("v16 JSON with v17 table fields must fail to decode")
+	}
+
+	// 5. Validation rejects v17 table fields on wrong block kinds.
+	bad := New()
+	bad.Blocks[0].NoHeader = true
+	if err := bad.Validate(); err == nil {
+		t.Fatal("NoHeader on paragraph should fail Validate")
+	}
+	bad2 := New()
+	bad2.Blocks[0].TableWidth = 400
+	if err := bad2.Validate(); err == nil {
+		t.Fatal("TableWidth on paragraph should fail Validate")
+	}
+	bad3 := New()
+	bad3.Blocks[0].RowHeight = 60
+	if err := bad3.Validate(); err == nil {
+		t.Fatal("RowHeight on paragraph should fail Validate")
+	}
+
+	// 6. ResetTableSize clears widths, TableWidth, and RowHeight; SetTableHeader(true) returns to v15.
+	e.ResetTableSize(tbl.ID)
+	e.SetTableHeader(tbl.ID, true)
+	if TableHasCustomSize(tbl) || tbl.NoHeader {
+		t.Fatalf("reset failed: custom=%v noHeader=%v", TableHasCustomSize(tbl), tbl.NoHeader)
+	}
+	if backV15, err := e.Doc.EncodeFile(); err != nil || !strings.Contains(backV15, `"version": 15`) {
+		t.Fatalf("reset table should encode back as v15: err=%v data=%s", err, backV15)
+	}
+}

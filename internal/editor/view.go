@@ -157,6 +157,7 @@ type Editor struct {
 	dragID, dropID                                 string
 	resizing                                       *columnHandle
 	resizeX                                        float32
+	resizeY                                        float32
 	menuOpen                                       bool
 	ctxMenuOpen                                    bool
 	selTurnOpen, selAlignOpen                      bool
@@ -165,6 +166,7 @@ type Editor struct {
 	menuScroll                                     scrollPosition
 
 	tableSel                      tableSelection
+	tableCellSel                  tableCellSelection
 	cellFillOpen, cellFillOpened  bool
 	cellAlignOpen, cellVAlignOpen bool
 	foldButtons                   []foldButton
@@ -772,11 +774,17 @@ func isList(kind string) bool { return kind == "bullet" || kind == "numbered" ||
 type columnHandle struct {
 	id             string
 	col            int
+	row            int
 	x, y, h, width float32
+	minSize        float32
+	maxTableW      float32
+	bodyW          float32
 	widths         []float32
 	equalWidths    []float32
 	isColumns      bool
 	isImageRow     bool
+	isTable        bool
+	isRowHeight    bool
 	yApplied       float64
 }
 
@@ -1167,6 +1175,7 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 	}
 	e.editImageCaption()
 	e.clearBlocks()
+	e.clearTableCellSel()
 	if e.autoSpace {
 		// Typed at the caret, or committed by an input method in place of
 		// what it was composing.
@@ -1215,6 +1224,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		}
 	}
 	e.editImageCaption()
+	e.clearTableCellSel()
 	// The IME edits the visible preedit range before it commits. Keep a
 	// surrounding auto-pair at its new offsets during each replacement.
 	trackPairs := len(e.pairs) > 0 && e.pairRevision == e.Revision()
@@ -1524,7 +1534,15 @@ func View(e *Editor, o Options) ui.Element {
 					case e.dragging:
 						// Keep the text cursor while dragging a text selection across margins.
 					case e.resizing != nil || e.hoveredResizer() != nil:
-						cursor = s.CursorResizeEW
+						res := e.resizing
+						if res == nil {
+							res = e.hoveredResizer()
+						}
+						if res != nil && res.isRowHeight {
+							cursor = s.CursorResizeNS
+						} else {
+							cursor = s.CursorResizeEW
+						}
 					case e.dragID != "" || e.tableDrag.holding || e.tableColDrag.holding || e.blocks.marquee || e.codeBarDrag != "" || e.codeVBarDrag != "":
 						cursor = s.CursorDefault
 					case hasCommentBadge:
@@ -1534,6 +1552,8 @@ func View(e *Editor, o Options) ui.Element {
 					case !e.ReadOnly && e.hoveredNumberedMarker() != nil:
 						cursor = s.CursorPointer
 					case hoveredEndParagraph:
+						cursor = s.CursorPointer
+					case !e.ReadOnly && inside && func() bool { _, _, ok := e.tableCellEdgeAt(px, py); return ok }():
 						cursor = s.CursorPointer
 					case inside && !e.inInlineMathPopover(px, py):
 						if cur, ok := e.codeCardCursor(px, py); ok {
@@ -2608,7 +2628,13 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		if b.Kind == "table" {
 			tableActive := virtualize && (b.ID == e.dragID || b.ID == caretOwner || b.ID == anchorOwner || b.ID == revealOwner)
 			counters = nil
-			return e.layoutTable(b, x, y, w, virtualize && !tableActive && !inColumns && quoteItem == nil, winTop, winBottom, leafOf, &cellTop, &header, blockLayout)
+			maxTableW := w
+			bodyW := w
+			if !inColumns && quoteItem == nil && b.Indent == 0 && !e.printing && !e.mapTablePreview {
+				bodyW = e.bodyWidth()
+				maxTableW = max(bodyW, o.Width-160)
+			}
+			return e.layoutTable(b, x, y, w, maxTableW, bodyW, virtualize && !tableActive && !inColumns && quoteItem == nil, winTop, winBottom, leafOf, &cellTop, &header, blockLayout)
 		}
 		m := e.blockMetrics(b, w, header)
 		font := m.font
@@ -3457,7 +3483,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	inlineCaretDoc, hasInlineCaret := e.paintInlineMathPopover(p, bounds, t)
 	caretMoving := false
 	caretBlock := e.Engine.LeafAt(e.Caret).Block
-	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.sourcePreview.id != caretBlock.ID {
+	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && !e.tableCellSel.ok && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.sourcePreview.id != caretBlock.ID {
 		var targetDoc ui.Rect
 		hasTarget := false
 		if hasInlineCaret {
@@ -4085,6 +4111,64 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 		if e.hoverControl(ev.X, ev.Y, ev.Clicks) {
 			return true
 		}
+		if hit := e.resizerAt(ev.X, ev.Y); hit != nil {
+			e.colorOpen = false
+			e.closeLangPicker()
+			e.tableSel = tableSelection{}
+			e.clearTableCellSel()
+			resize := *hit
+			if ev.Clicks >= 2 {
+				switch {
+				case resize.isRowHeight:
+					e.Engine.SetTableRowHeight(resize.id, resize.row, 0)
+					e.resizing = nil
+					e.resizeMoved = false
+					return true
+				case resize.isImageRow && resize.col >= 0 && resize.col+1 < len(resize.widths):
+					e.seedImageMotion(nil)
+					e.Engine.SetWidths(resize.id, nil)
+					e.resizing = nil
+					e.resizeMoved = false
+					return true
+				case resize.isTable && resize.col == len(resize.widths)-1:
+					if resize.bodyW > 0 && abs32(resize.width-resize.bodyW) > 1 {
+						widths := append([]float32(nil), resize.widths...)
+						diff := resize.bodyW - resize.width
+						if widths[resize.col]+diff >= 48 {
+							widths[resize.col] += diff
+							widths, total := roundTablePixelWidths(widths)
+							e.Engine.SetTableWidths(resize.id, widths, total)
+						} else {
+							e.Engine.SetTableWidths(resize.id, widths, 0)
+						}
+					} else {
+						e.Engine.ResetTableSize(resize.id)
+					}
+					e.resizing = nil
+					e.resizeMoved = false
+					return true
+				case resize.col >= 0 && resize.col+1 < len(resize.widths):
+					widths := append([]float32(nil), resize.widths...)
+					half := (widths[resize.col] + widths[resize.col+1]) * 0.5
+					widths[resize.col], widths[resize.col+1] = half, half
+					if resize.isTable {
+						widths, total := roundTablePixelWidths(widths)
+						e.Engine.SetTableWidths(resize.id, widths, total)
+					} else {
+						e.Engine.SetWidths(resize.id, widths)
+					}
+					e.resizing = nil
+					e.resizeMoved = false
+					return true
+				}
+			}
+			value := resize
+			e.resizing = &value
+			e.resizeX = ev.X
+			e.resizeY = ev.Y
+			e.resizeMoved = false
+			return true
+		}
 		if ev.Mods == 0 && e.endParagraphHit(ev.X, ev.Y) {
 			e.insertEmptyParagraphAt(len(e.Doc.Blocks))
 			return true
@@ -4092,30 +4176,14 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 		e.colorOpen = false
 		e.closeLangPicker()
 		e.tableSel = tableSelection{}
-		for ri := range e.resizers {
-			resize := *e.indexedResizer(ri)
-			if math.Abs(float64(ev.X-resize.x)) < 5 && ev.Y >= resize.y && ev.Y <= resize.y+resize.h {
-				if ev.Clicks >= 2 && resize.col >= 0 && resize.col+1 < len(resize.widths) {
-					if resize.isImageRow {
-						e.seedImageMotion(nil)
-						e.Engine.SetWidths(resize.id, nil)
-					} else {
-						widths := append([]float32(nil), resize.widths...)
-						half := (widths[resize.col] + widths[resize.col+1]) * 0.5
-						widths[resize.col], widths[resize.col+1] = half, half
-						e.Engine.SetWidths(resize.id, widths)
-					}
-					e.resizing = nil
-					e.resizeMoved = false
+		if ev.Clicks == 1 && ev.Mods == 0 {
+			if tableID, cellID, ok := e.tableCellEdgeAt(ev.X, ev.Y); ok {
+				if e.SelectTableCell(tableID, cellID) {
 					return true
 				}
-				value := resize
-				e.resizing = &value
-				e.resizeX = ev.X
-				e.resizeMoved = false
-				return true
 			}
 		}
+		e.clearTableCellSel()
 		hs, he := e.visibleHandleRange(ev.Y-64, ev.Y+64)
 		for hi := hs; hi < he; hi++ {
 			h := *e.indexedHandle(hi)
@@ -4140,10 +4208,14 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 		return true
 	}
 	if e.resizing != nil {
-
 		if ev.Kind == canvasinput.PointerMove {
 			e.resizeX = ev.X
-			if abs32(ev.X-e.resizing.x) > 8 {
+			e.resizeY = ev.Y
+			if e.resizing.isRowHeight {
+				if abs32(ev.Y-e.resizing.y) > 8 {
+					e.resizeMoved = true
+				}
+			} else if abs32(ev.X-e.resizing.x) > 8 {
 				e.resizeMoved = true
 			}
 			if e.resizing.isImageRow {
@@ -4153,15 +4225,25 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 		}
 		if ev.Kind == canvasinput.PointerUp {
 			r := e.resizing
-			widths := append([]float32(nil), r.widths...)
-			delta, _, equalSnap := clampedResizeDeltaEx(r, e.resizeX, e.resizeMoved)
-			if r.isImageRow && equalSnap {
-				e.seedImageMotion(nil)
-				e.Engine.SetWidths(r.id, nil)
-			} else {
-				widths[r.col] += delta
-				widths[r.col+1] -= delta
-				e.Engine.SetWidths(r.id, widths)
+			switch {
+			case r.isRowHeight:
+				newH, _ := computeTableRowResize(r, e.resizeY)
+				e.Engine.SetTableRowHeight(r.id, r.row, float32(math.Round(float64(newH))))
+			case r.isTable:
+				widths, totalW, _, _, _ := computeTableColResize(r, e.resizeX, e.resizeMoved)
+				widths, totalW = roundTablePixelWidths(widths)
+				e.Engine.SetTableWidths(r.id, widths, totalW)
+			default:
+				widths := append([]float32(nil), r.widths...)
+				delta, _, equalSnap := clampedResizeDeltaEx(r, e.resizeX, e.resizeMoved)
+				if r.isImageRow && equalSnap {
+					e.seedImageMotion(nil)
+					e.Engine.SetWidths(r.id, nil)
+				} else {
+					widths[r.col] += delta
+					widths[r.col+1] -= delta
+					e.Engine.SetWidths(r.id, widths)
+				}
 			}
 			e.resizing = nil
 			e.resizeMoved = false
@@ -4333,6 +4415,7 @@ func (e *Editor) blur() {
 	e.annotatePanel = false
 	e.colors = nil
 	e.tableSel = tableSelection{}
+	e.clearTableCellSel()
 	e.cellFillOpen = false
 	e.closeHeader()
 	e.commitFrontmatterEdit()

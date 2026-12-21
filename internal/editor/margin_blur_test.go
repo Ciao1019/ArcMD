@@ -356,7 +356,7 @@ func TestSideMarginCursorWideTableAndBookmarks(t *testing.T) {
 		t.Fatalf("expected wide table to extend past prose column: table=%+v prose=[%v, %v]", tblDec.rect, e.padding, e.padding+e.BodyWidth())
 	}
 	extCellX := bounds.X + tblDec.rect.X + tblDec.rect.W - 20
-	extCellY := bounds.Y + tblDec.rect.Y + tblDec.rect.H/2
+	extCellY := bounds.Y + tblDec.rows[0] + (tblDec.rows[1]-tblDec.rows[0])/2
 	tt.MoveTo(ui.Point{X: extCellX, Y: extCellY})
 	tt.Frame()
 	if tt.Cursor() != s.CursorText {
