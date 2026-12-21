@@ -794,17 +794,51 @@ func (e *Editor) exportVectorMermaid(
 		if lb.Pill {
 			vp.FillRect(px(lb.X-4), py(lb.Y-1), float64((lb.W+8)*scale)*sx, float64((lb.H+2)*scale)*sy, 4*lineScale, pdfRGBA(t.Background.Alpha(0.92)))
 		}
-		tl := e.mermaidTextLayout(lb.Text, lb.Size, lb.Bold, lb.Align, max(8, lb.W))
-		_, th := tl.Size()
+		ml := e.mermaidLabelLayout(lb.Text, lb.Size, lb.Bold, lb.Align, max(8, lb.W))
+		_, th := ml.layout.Size()
 		startY := lb.Y + (lb.H-th)/2
-		lines := tl.Lines()
-		for _, ln := range lines {
-			sub := lb.Text[ui.UTF16ByteOffset(lb.Text, ln.Start):ui.UTF16ByteOffset(lb.Text, ln.End)]
-			if strings.TrimSpace(sub) == "" {
-				continue
+		if len(ml.objects) == 0 {
+			lines := ml.layout.Lines()
+			for _, ln := range lines {
+				sub := ml.visibleText[ui.UTF16ByteOffset(ml.visibleText, ln.Start):ui.UTF16ByteOffset(ml.visibleText, ln.End)]
+				if strings.TrimSpace(sub) == "" {
+					continue
+				}
+				lineX := lb.X + ln.Rect.X
+				vp.DrawText(sub, px(lineX), py(startY+ln.Baseline), float64(ln.Rect.W*scale)*sx, float64(lb.Size*scale)*sy, pdf.TextStyle{Family: pdf.FontSans, Bold: lb.Bold}, pdfRGBA(fg))
 			}
-			lineX := lb.X + ln.Rect.X
-			vp.DrawText(sub, px(lineX), py(startY+ln.Baseline), float64(ln.Rect.W*scale)*sx, float64(lb.Size*scale)*sy, pdf.TextStyle{Family: pdf.FontSans, Bold: lb.Bold}, pdfRGBA(fg))
+			continue
+		}
+		objRanges := make([][2]int, 0, len(ml.objects))
+		for _, o := range ml.objects {
+			objRanges = append(objRanges, [2]int{o.index, o.index + 1})
+		}
+		for _, ln := range ml.layout.Lines() {
+			for _, sub := range subtractRanges(ln.Start, ln.End, objRanges) {
+				txt := ml.visibleText[ui.UTF16ByteOffset(ml.visibleText, sub[0]):ui.UTF16ByteOffset(ml.visibleText, sub[1])]
+				if strings.TrimSpace(txt) == "" {
+					continue
+				}
+				rects := ml.layout.SelectionRects(ui.TextInputRange{Start: sub[0], End: sub[1]})
+				if len(rects) == 0 {
+					continue
+				}
+				rc := rects[0]
+				if len(rects) > 1 {
+					minX, maxX := rc.X, rc.X+rc.W
+					for _, alt := range rects[1:] {
+						minX = min(minX, alt.X)
+						maxX = max(maxX, alt.X+alt.W)
+					}
+					rc.X, rc.W = minX, maxX-minX
+				}
+				vp.DrawText(txt, px(lb.X+rc.X), py(startY+ln.Baseline), float64(rc.W*scale)*sx, float64(lb.Size*scale)*sy, pdf.TextStyle{Family: pdf.FontSans, Bold: lb.Bold}, pdfRGBA(fg))
+			}
+		}
+		ft := *t
+		ft.Text = fg
+		for _, o := range ml.objects {
+			e.exportVectorFormula(vp, o.box, docX+(lb.X+o.rect.X+o.padL)*scale, docY+(startY+o.rect.Y+o.padTop)*scale, scale, sx, sy, top, paperMargin, &ft)
 		}
 	}
 }
