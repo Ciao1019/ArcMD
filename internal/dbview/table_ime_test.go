@@ -1,6 +1,8 @@
 package dbview_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -472,5 +474,72 @@ func TestTableIMECandidateRectTracksCellSynchronously(t *testing.T) {
 	}
 	if titleBounds.Y >= syncBounds.Y-15 {
 		t.Fatalf("expected Row 1 Title Y (%.1f) above Row 2 Owner Y (%.1f)", titleBounds.Y, syncBounds.Y)
+	}
+}
+
+func TestTableIMEReplacesMiddleOfCell(t *testing.T) {
+	for _, action := range []string{"commit", "unmark", "cancel", "blur"} {
+		t.Run(action, func(t *testing.T) {
+			state, tt, _, _, _ := makeTester(t, buildTestStore(t))
+			if err := tt.Click("Alice"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			tt.Key(0, ui.KeyEscape)
+			tt.Frame()
+			client := tt.TextInputState().Client
+			if client == nil {
+				t.Fatal("expected the grid input client")
+			}
+
+			// Reconvert a word before a suffix in the same input turn.
+			client.ReplaceText(nil, "😀中后")
+			client.SetMarkedText(&ui.TextInputRange{Start: 2, End: 3}, "xin", ui.TextInputRange{Start: 3, End: 3})
+			tt.Frame()
+			if got, _ := client.TextForRange(ui.TextInputRange{End: 10}); got != "😀xin后" {
+				t.Fatalf("composition moved the suffix: %q", got)
+			}
+			if mark, ok := client.MarkedRange(); !ok || mark.Start != 2 || mark.End != 5 || client.Selection().Caret() != 5 {
+				t.Fatalf("wrong UTF-16 range: mark=%+v selection=%+v", mark, client.Selection())
+			}
+			if !tt.HasText("后") {
+				t.Fatal("missing suffix in the in-cell preview")
+			}
+			switch action {
+			case "cancel":
+				client.SetMarkedText(nil, "", ui.TextInputRange{})
+				tt.Frame()
+				if state.EditText != "😀中后" {
+					t.Fatalf("cancel lost committed text: %q", state.EditText)
+				}
+				return
+			case "blur":
+				if err := tt.Click("搜索"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Frame()
+				tt.Frame()
+				if !tt.HasText("😀中后") {
+					t.Fatalf("blur lost committed text: %v", tt.Texts())
+				}
+				return
+			case "unmark":
+				client.SetMarkedText(nil, "新", ui.TextInputRange{Start: 1, End: 1})
+				client.UnmarkText()
+			case "commit":
+				if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+					saveDBViewSnapshot(t, filepath.Join(dir, "table-ime-replacement.png"), tt)
+				}
+				client.ReplaceText(nil, "新")
+			}
+			tt.Frame()
+			if !state.Editing.Peek() || state.EditText != "😀新后" {
+				t.Fatalf("handoff text = %q", state.EditText)
+			}
+			tt.Type("字")
+			if state.EditText != "😀新字后" {
+				t.Fatalf("caret moved past suffix at handoff: %q", state.EditText)
+			}
+		})
 	}
 }
