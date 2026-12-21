@@ -714,7 +714,7 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 					if name == "" {
 						name = imageName(src)
 					}
-					e.openImageLightbox("", name, imgCtx.res, imgCtx.origin, src, o)
+					e.openInlineImageLightbox(imgCtx.at, name, imgCtx.res, imgCtx.origin, src, o)
 				})
 			} else if isRemote && o.ReloadImage != nil {
 				hasViewGroup = true
@@ -806,7 +806,7 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			}
 
 			// 3. Edit & replace.
-			canTransform := !e.ReadOnly && o.TransformImage != nil && imgCtx.res.Local && imgCtx.res.Bitmap != nil && len(imgCtx.res.Frames) == 0
+			canTransform := !e.ReadOnly && o.EditImage != nil && imgCtx.res.Local && imgCtx.res.Bitmap != nil && len(imgCtx.res.Frames) == 0
 			if !e.ReadOnly && (imgCtx.link != "" || canTransform || o.ReplaceInlineImage != nil) {
 				glassMenuSeparator(pal)
 				if imgCtx.link != "" {
@@ -820,32 +820,32 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 						{
 							it, _ := menuRow(m.Item(), iconRotateCw, s.Color{}, i18n.T("顺时针旋转 90°"), "", false, false)
 							it.OnClick(func() {
-								o.TransformImage("", imgCtx.at, src, ImageRotateCW)
+								o.transformImage("", imgCtx.at, src, ImageRotateCW)
 							})
 						}
 						{
 							it, _ := menuRow(m.Item(), iconRotateCcw, s.Color{}, i18n.T("逆时针旋转 90°"), "", false, false)
 							it.OnClick(func() {
-								o.TransformImage("", imgCtx.at, src, ImageRotateCCW)
+								o.transformImage("", imgCtx.at, src, ImageRotateCCW)
 							})
 						}
 						{
 							it, _ := menuRow(m.Item(), iconRefreshCW, s.Color{}, i18n.T("旋转 180°"), "", false, false)
 							it.OnClick(func() {
-								o.TransformImage("", imgCtx.at, src, ImageRotate180)
+								o.transformImage("", imgCtx.at, src, ImageRotate180)
 							})
 						}
 						glassMenuSeparator(pal)
 						{
 							it, _ := menuRow(m.Item(), iconFlipHorizontal, s.Color{}, i18n.T("水平翻转"), "", false, false)
 							it.OnClick(func() {
-								o.TransformImage("", imgCtx.at, src, ImageFlipH)
+								o.transformImage("", imgCtx.at, src, ImageFlipH)
 							})
 						}
 						{
 							it, _ := menuRow(m.Item(), iconFlipVertical, s.Color{}, i18n.T("垂直翻转"), "", false, false)
 							it.OnClick(func() {
-								o.TransformImage("", imgCtx.at, src, ImageFlipV)
+								o.transformImage("", imgCtx.at, src, ImageFlipV)
 							})
 						}
 					})
@@ -868,13 +868,13 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 				glassMenuSeparator(pal)
 				if imgCtx.res.Local {
 					if o.RevealImage != nil {
-						revIt, _ := menuRow(m.Item(), iconExternalLink, s.Color{}, i18n.T("在文件夹中显示"), "", false, false)
+						revIt, _ := menuRow(m.Item(), iconFolderOpen, s.Color{}, i18n.T("在文件夹中显示"), "", false, false)
 						revIt.OnClick(func() {
 							o.RevealImage(src)
 						})
 					}
 					if o.OpenImageExternal != nil {
-						openExtIt, _ := menuRow(m.Item(), iconFolderOpen, s.Color{}, i18n.T("用默认应用打开"), "", false, false)
+						openExtIt, _ := menuRow(m.Item(), iconExternalLink, s.Color{}, i18n.T("用默认应用打开"), "", false, false)
 						openExtIt.OnClick(func() {
 							o.OpenImageExternal(src)
 						})

@@ -355,7 +355,11 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 				a.refreshCards()
 			}
 		} else if cachedAssetChanged {
-			a.cardGen++
+			if a.isImageViewerActive() {
+				a.cardImgDirty = true
+			} else {
+				a.cardGen++
+			}
 		}
 	}
 	if structural {

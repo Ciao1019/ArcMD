@@ -315,6 +315,22 @@ func (a *App) loadCardImage(c cards.Card, url string, allowRemote bool, gridKey 
 	if !ok || holder.space != sp {
 		a.releaseNoteResource(holder)
 		holder = &document{cardViewport: &cardImageViewport{visible: map[string]bool{}}, space: sp, rel: rel, onImageChange: func() {
+			if a.cardLightbox.IsOpen() {
+				a.cardLightbox.InvalidateImage("", nil)
+			}
+			if a.cardUI.detailEd != nil && a.cardUI.detailEd.ImageViewerOpen() {
+				a.cardUI.detailEd.InvalidateImage("")
+			}
+			if a.cardPicker.detailEd != nil && a.cardPicker.detailEd.ImageViewerOpen() {
+				a.cardPicker.detailEd.InvalidateImage("")
+			}
+			// Defer rebuilding the card grid while a lightbox is open so the
+			// blurred backdrop stays smooth, but NEVER drop the refresh: flush
+			// it as soon as the viewer closes so no card tile ever stalls blank.
+			if a.isImageViewerActive() {
+				a.cardImgDirty = true
+				return
+			}
 			a.cardGen++
 		}}
 		a.cardImgDocs[sp.ID] = holder
@@ -344,4 +360,16 @@ func (a *App) loadCardImage(c cards.Card, url string, allowRemote bool, gridKey 
 		*gridKey = full
 	}
 	return holder.imageResourceFrom(full, full, a.asyncPost())
+}
+
+// flushPendingCardImages applies any card image refresh that was deferred while
+// an image viewer was open, ensuring card tiles always show freshly decoded or
+// overwritten bitmaps as soon as the viewer closes.
+func (a *App) flushPendingCardImages() {
+	if !a.cardImgDirty {
+		return
+	}
+	a.cardImgDirty = false
+	a.cardGen++
+	a.modelChanged()
 }
