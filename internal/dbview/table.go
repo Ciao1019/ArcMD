@@ -145,8 +145,24 @@ func tableView(
 		}
 
 		// Handle keyboard navigation when table has focus and no editor/popover is open.
+		st.tableCellHandles = make(map[tableCellKey]ui.Element)
 		tableArea := ui.Column().Key("table-area").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).
 			Focusable().Role(ui.RoleGrid).Label(db.Title).Ref(&st.TableHandle)
+		imeClient := &tableIMEClient{
+			st:                st,
+			c:                 c,
+			tableArea:         tableArea,
+			items:             items,
+			recordItemIndices: recordItemIndices,
+			cols:              cols,
+			opts:              opts,
+		}
+		tableArea.TextInputClient(imeClient)
+		tableArea.OnFocus(func(focused bool) {
+			if !focused {
+				st.commitTableIMEOnBlur(opts)
+			}
+		})
 		if st.tableFocusPending && !st.Editing.Peek() && !st.EditPopoverOpen.Peek() {
 			st.tableFocusPending = false
 			tableArea.Focus(ui.FocusOptions{PreventScroll: true})
@@ -201,7 +217,8 @@ func tableView(
 		}
 
 		tableArea.OnKey(func(ev ui.KeyEvent) bool {
-			canNav := tableArea.FocusWithin() && !c.FocusTakesText() &&
+			canNav := tableArea.FocusWithin() && (!c.FocusTakesText() || tableArea.Focused()) &&
+				!st.isTableIMEComposing() &&
 				!st.Editing.Peek() && !st.EditPopoverOpen.Peek() && !st.FilterOpen.Peek() && !st.SortOpen.Peek() &&
 				!st.GroupOpen.Peek() && !st.PropsOpen.Peek() && !st.NewViewOpen.Peek() && !st.AddPropOpen.Peek() &&
 				!st.ColorRulesOpen.Peek() && !st.TemplatesOpen.Peek() && !st.EditPropOpen.Peek() &&
@@ -311,20 +328,15 @@ func tableView(
 						activateCellEdit(st, rec, prop, opts)
 						return true
 					}
+					if !opts.ReadOnly && isInlineTextProp(prop.Type) {
+						// Do not let bare Space wipe an inline text cell via WM_CHAR/insertText
+						// while idle in cell-selection mode; active IME compositions handle Space
+						// before OnKey runs on every platform.
+						return true
+					}
 				}
 				return false
 			default:
-				if !opts.ReadOnly && st.FocusRow >= 0 && st.FocusRow < len(recordItemIndices) && st.FocusCol >= 0 && st.FocusCol < len(cols) {
-					if ch, ok := printableTableKeyText(ev.Key, ev.Mods); ok {
-						rec := items[recordItemIndices[st.FocusRow]].record
-						prop := cols[st.FocusCol].prop
-						if rec != nil && isInlineTextProp(prop.Type) {
-							st.StartEditCell(rec.ID, prop.ID, ch)
-							st.EditCaretEnd = true
-							return true
-						}
-					}
-				}
 				return false
 			}
 			return true
@@ -1153,7 +1165,11 @@ func renderRecordRow(
 					if opts.OnOpenRecord != nil {
 						ui.Show(func() bool {
 							editingTitle := st.Editing.Get() && st.EditRecordID.Get() == rec.ID && st.EditPropID.Get() == frozenCol.prop.ID
-							return !editingTitle && (hovered() || focusedFn())
+							composingTitle := st.imeCompose != nil && func() bool {
+								p := st.imeCompose.Get()
+								return p.active() && p.recordID == rec.ID && p.propID == frozenCol.prop.ID
+							}()
+							return !editingTitle && !composingTitle && (hovered() || focusedFn())
 						}, func() {
 							openBtn := ui.ButtonBase().Key("open-rec").Style(s.Height(24), s.Padding(0, 8), s.Radius(6), s.Background(be.headerBg), s.BorderWidth(1), s.BorderColor(be.border), s.Cursor(s.CursorPointer), s.Align(s.Center)).Role(ui.RoleButton).Label(i18n.T("打开")).
 								Tooltip(i18n.T("打开记录")).
@@ -1502,89 +1518,6 @@ func activateCellEdit(st *State, rec *database.Record, prop database.Property, o
 	case isPopoverProp(prop.Type):
 		st.OpenCellPopover(rec, prop, opts.Now)
 	}
-}
-
-// printableTableKeyText maps unmodified or Shift-modified ASCII keys pressed
-// while a table cell is focused into their initial edit character, matching
-// Feishu/spreadsheet direct-typing behavior.
-func printableTableKeyText(k ui.Key, mods ui.Modifiers) (string, bool) {
-	if mods != 0 && mods != ui.Shift {
-		return "", false
-	}
-	shift := mods == ui.Shift
-	if k >= ui.KeyA && k <= ui.KeyZ {
-		ch := byte('a' + (k - ui.KeyA))
-		if shift {
-			ch = byte('A' + (k - ui.KeyA))
-		}
-		return string(ch), true
-	}
-	if k >= ui.Key0 && k <= ui.Key9 {
-		const shiftedDigits = ")!@#$%^&*("
-		idx := int(k - ui.Key0)
-		if shift {
-			return string(shiftedDigits[idx]), true
-		}
-		return string(byte('0' + idx)), true
-	}
-	switch k {
-	case ui.KeyMinus:
-		if shift {
-			return "_", true
-		}
-		return "-", true
-	case ui.KeyEqual:
-		if shift {
-			return "+", true
-		}
-		return "=", true
-	case ui.KeyComma:
-		if shift {
-			return "<", true
-		}
-		return ",", true
-	case ui.KeyPeriod:
-		if shift {
-			return ">", true
-		}
-		return ".", true
-	case ui.KeySlash:
-		if shift {
-			return "?", true
-		}
-		return "/", true
-	case ui.KeySemicolon:
-		if shift {
-			return ":", true
-		}
-		return ";", true
-	case ui.KeyQuote:
-		if shift {
-			return `"`, true
-		}
-		return "'", true
-	case ui.KeyBracketLeft:
-		if shift {
-			return "{", true
-		}
-		return "[", true
-	case ui.KeyBracketRight:
-		if shift {
-			return "}", true
-		}
-		return "]", true
-	case ui.KeyBackslash:
-		if shift {
-			return "|", true
-		}
-		return `\`, true
-	case ui.KeyBackquote:
-		if shift {
-			return "~", true
-		}
-		return "`", true
-	}
-	return "", false
 }
 
 func setViewColumnWidth(st *State, view *database.ViewConfig, db *database.Database, propID string, width float32, opts Options) {
