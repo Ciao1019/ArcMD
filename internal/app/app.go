@@ -1139,7 +1139,11 @@ func (a *App) flushCurrent() bool {
 	if a.doc == nil || a.doc.loadErr != nil {
 		return true
 	}
-	a.doc.ed.UnmarkText()
+	if a.doc.isMDZ() {
+		a.doc.mdz.unmarkAll()
+	} else {
+		a.doc.ed.UnmarkText()
+	}
 	if err := a.doc.save(); err != nil {
 		if errors.Is(err, errConflict) || errors.Is(err, errMissing) {
 			a.notify("「%s」%v，请先在文档上方选择保留哪个版本。", a.doc.title(), err)
@@ -1147,6 +1151,12 @@ func (a *App) flushCurrent() bool {
 			a.notify("保存 %s 失败。%v", a.doc.title(), err)
 		}
 		return false
+	}
+	if a.doc.isMDZ() {
+		if full, err := resolveFile(a.doc.space, a.doc.rel); err == nil {
+			a.markSelfWrite(full)
+		}
+		a.flushMDZNotice(a.doc)
 	}
 	a.syncSavedSearch(a.doc)
 	a.followTitle()

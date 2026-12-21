@@ -651,7 +651,7 @@ func (a *App) qaSpace(spaceID string) *spacefs.FS {
 		if d.dirty() {
 			if d.isWhiteboard() {
 				live[d.rel] = pageOfWhiteboard(d.rel, d.board.Scene)
-			} else {
+			} else if !d.isPDF() && !d.isBook() && !d.isMDZ() {
 				live[d.rel] = pageOfDocument(d.rel, d.committedForRead())
 			}
 		}
@@ -1459,9 +1459,10 @@ func qaErrorText(err error) string {
 	return errText(err)
 }
 
-// modelsKey is what a model list is for: the service's address and key.
+// modelsKey is what a model list is for: the service's address, key, and protocol family.
 func modelsKey(s agent.Settings) string {
-	return strings.TrimSpace(s.BaseURL) + "\x00" + s.APIKey
+	proto := (agent.Settings{BaseURL: s.BaseURL, Protocol: s.Protocol}).EffectiveProtocol()
+	return strings.TrimSpace(s.BaseURL) + "\x00" + s.APIKey + "\x00" + proto
 }
 
 // modelListSettings includes a key still in the field, so getting the

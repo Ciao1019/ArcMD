@@ -123,11 +123,18 @@ func tableStamp(b *document.Block) runsStamp {
 	lo := uint64(14695981039346656037)
 	hi := uint64(0x9e3779b97f4a7c15) ^ uint64(len(b.Children))
 	lo = fnvMixUint64(lo, uint64(len(b.Widths)))
+	lo = fnvMixUint32(lo, math.Float32bits(b.TableWidth))
+	if b.NoHeader {
+		hi = fnvMixUint64(hi, 0x7a5c3d1e)
+	}
 	for _, w := range b.Widths {
 		lo = fnvMixUint32(lo, math.Float32bits(w))
 	}
 	for ri, tr := range b.Children {
 		hi = fnvMixUint64(hi, uint64(ri+1)<<8|uint64(len(tr.Children)))
+		if tr.RowHeight > 0 {
+			lo = fnvMixUint32(lo, math.Float32bits(tr.RowHeight))
+		}
 		for _, cell := range tr.Children {
 			st := makeRunsStamp(cell.Runs)
 			lo = fnvMixUint64(lo, st.lo^uint64(cell.ColSpan)<<16^uint64(cell.RowSpan))
@@ -316,8 +323,9 @@ func (e *Editor) cachedTableNaturalWidths(b *document.Block, padX float32) cache
 		cellNat, cellMathNeed float32
 	}
 	var spans []spanCell
+	hasHeader := document.TableHasHeader(b)
 	for ri, tr := range b.Children {
-		isHeader := ri == 0
+		isHeader := hasHeader && ri == 0
 		for ci, cell := range tr.Children {
 			if covered[cell] {
 				continue
@@ -449,17 +457,36 @@ func distributeTableWidths(cw cachedTableWidths, w float32) []float32 {
 	return widths
 }
 
-// tableSpan keeps prose tables aligned with the body. Only inline formulas
-// need extra room because they cannot wrap within a cell.
+// tableSpan positions a table horizontally. Explicit pixel-sized tables
+// honor TableWidth (left-aligned to the body column when <= bodyW, centered
+// when widened into margins up to availW). Automatic/proportional tables stay
+// aligned with the body unless inline formulas require wider cells.
 func (e *Editor) tableSpan(b *document.Block, pageW, bodyW float32) (x, w float32) {
 	if b == nil || b.Kind != "table" || b.Indent > 0 || e.printing || e.mapTablePreview || len(b.Children) == 0 || len(b.Children[0].Children) == 0 {
 		return e.padding, bodyW
 	}
 	availW := max(bodyW, pageW-160)
+	cw := e.cachedTableNaturalWidths(b, 14*e.zoomFactor())
+	if b.TableWidth > 0 && len(b.Widths) == cw.cols {
+		minTotal := min(availW, float32(cw.cols)*48)
+		wantW := max(minTotal, b.TableWidth)
+		if !cw.allEmpty {
+			baseMin := min(float32(52), bodyW/float32(cw.cols))
+			sumMathMin := float32(0)
+			for _, need := range cw.mathNeed {
+				sumMathMin += max(baseMin, need)
+			}
+			wantW = max(wantW, sumMathMin)
+		}
+		tw := min(availW, wantW)
+		if tw <= bodyW+0.5 {
+			return e.padding, tw
+		}
+		return (pageW - tw) / 2, tw
+	}
 	if availW <= bodyW {
 		return e.padding, bodyW
 	}
-	cw := e.cachedTableNaturalWidths(b, 14*e.zoomFactor())
 	wantW := bodyW
 	if !cw.allEmpty {
 		baseMin := min(float32(52), bodyW/float32(cw.cols))
@@ -489,7 +516,7 @@ func (e *Editor) tableSpan(b *document.Block, pageW, bodyW float32) (x, w float3
 	return (pageW - tw) / 2, tw
 }
 
-func (e *Editor) layoutTable(b *document.Block, x, y, w float32, canDefer bool, winTop, winBottom float32, leafOf func(string) document.Leaf, cellTop *float32, header *bool, blockLayout func(*document.Block, float32, float32, float32) float32) float32 {
+func (e *Editor) layoutTable(b *document.Block, x, y, w, maxTableW, bodyW float32, canDefer bool, winTop, winBottom float32, leafOf func(string) document.Leaf, cellTop *float32, header *bool, blockLayout func(*document.Block, float32, float32, float32) float32) float32 {
 	if len(b.Children) == 0 || b.Children[0] == nil || len(b.Children[0].Children) == 0 {
 		return 0
 	}
@@ -498,10 +525,17 @@ func (e *Editor) layoutTable(b *document.Block, x, y, w float32, canDefer bool, 
 	if e.mapTablePreview {
 		padX, padY, minRow, extra = mapCellX, mapCellY, mapCellMinRow, 2*mapCellY
 	}
+	hasHeader := document.TableHasHeader(b)
 	start := y
 	y += 22
 	top := y
 	cols := len(b.Children[0].Children)
+	if b.TableWidth > 0 && len(b.Widths) == cols && !e.printing && !e.mapTablePreview {
+		minTotal := min(w, float32(cols)*48)
+		if b.TableWidth < w {
+			w = max(minTotal, b.TableWidth)
+		}
+	}
 	var widths []float32
 	var tStamp runsStamp
 	if len(b.Widths) == cols {
@@ -550,6 +584,7 @@ func (e *Editor) layoutTable(b *document.Block, x, y, w float32, canDefer bool, 
 			table := ui.Rect{X: x, Y: top, W: w, H: estInner}
 			var cells []decoration
 			for ri, tr := range b.Children {
+				isHdr := hasHeader && ri == 0
 				for ci, cell := range tr.Children {
 					if ci >= cols || covered[cell] {
 						continue
@@ -568,17 +603,20 @@ func (e *Editor) layoutTable(b *document.Block, x, y, w float32, canDefer bool, 
 						x:            colEdges[ci] + padX,
 						y:            rect.Y + padY,
 						size:         14 * z,
-						tableHeader:  ri == 0,
+						tableHeader:  isHdr,
 					})
-					cells = append(cells, decoration{kind: "cell", rect: rect, table: table, header: ri == 0, right: ci+spanCols < cols, below: ri+spanRows < nrows, tone: cell.Background, id: cell.ID, ownerID: b.ID, rowIdx: ri, colIdx: ci, rowSpan: spanRows, colSpan: spanCols})
+					cells = append(cells, decoration{kind: "cell", rect: rect, table: table, header: isHdr, right: ci+spanCols < cols, below: ri+spanRows < nrows, tone: cell.Background, id: cell.ID, ownerID: b.ID, rowIdx: ri, colIdx: ci, rowSpan: spanRows, colSpan: spanCols})
 				}
 			}
 			e.decorations = append(e.decorations, cells...)
 			e.decorations = append(e.decorations, decoration{kind: "table", rect: table, id: b.ID, ownerID: b.ID, cols: colEdges, rows: rowEdges})
 			cx := x
-			for col := 0; col < cols-1; col++ {
+			for col := 0; col < cols; col++ {
 				cx += widths[col]
-				e.resizers = append(e.resizers, columnHandle{id: b.ID, col: col, x: cx, y: top, h: estInner, width: w, widths: widths})
+				e.resizers = append(e.resizers, columnHandle{id: b.ID, col: col, x: cx, y: top, h: estInner, width: w, maxTableW: maxTableW, bodyW: bodyW, widths: widths, isTable: true})
+			}
+			for ri := 0; ri < nrows; ri++ {
+				e.resizers = append(e.resizers, columnHandle{id: b.ID, row: ri, x: x, y: rowEdges[ri+1], h: rowH, width: w, minSize: max(28*z, minRow), isTable: true, isRowHeight: true})
 			}
 			return estTotal
 		}
@@ -591,11 +629,13 @@ func (e *Editor) layoutTable(b *document.Block, x, y, w float32, canDefer bool, 
 		cell                    *document.Block
 	}
 	var spots []placed
+	contentH := make([]float32, nrows)
 	heights := make([]float32, nrows)
+	naturalMin := make([]float32, nrows)
 	rowTop := top
 	for ri, tr := range b.Children {
-		heights[ri] = minRow
-		*header = ri == 0
+		contentH[ri] = 0
+		*header = hasHeader && ri == 0
 		*cellTop = rowTop
 		for ci, cell := range tr.Children {
 			if ci >= cols || covered[cell] {
@@ -611,10 +651,16 @@ func (e *Editor) layoutTable(b *document.Block, x, y, w float32, canDefer bool, 
 			}
 			spots = append(spots, placed{index, ri, ci, spanRows, spanCols, h, cell})
 			if spanRows == 1 {
-				heights[ri] = max(heights[ri], h)
+				contentH[ri] = max(contentH[ri], h)
 			}
 		}
 		*header = false
+		naturalMin[ri] = max(28*z, contentH[ri])
+		if tr.RowHeight > 0 {
+			heights[ri] = max(naturalMin[ri], tr.RowHeight)
+		} else {
+			heights[ri] = max(minRow, contentH[ri])
+		}
 		rowTop += heights[ri]
 	}
 	*cellTop = 0
@@ -625,7 +671,9 @@ func (e *Editor) layoutTable(b *document.Block, x, y, w float32, canDefer bool, 
 				sum += h
 			}
 			if sum < sp.h {
-				heights[sp.r+sp.rows-1] += sp.h - sum
+				lastRow := sp.r + sp.rows - 1
+				heights[lastRow] += sp.h - sum
+				naturalMin[lastRow] = max(naturalMin[lastRow], heights[lastRow])
 			}
 		}
 	}
@@ -637,20 +685,20 @@ func (e *Editor) layoutTable(b *document.Block, x, y, w float32, canDefer bool, 
 	for _, sp := range spots {
 		rect := ui.Rect{X: colEdges[sp.c], Y: rowEdges[sp.r], W: colEdges[sp.c+sp.cols] - colEdges[sp.c], H: rowEdges[sp.r+sp.rows] - rowEdges[sp.r]}
 		r := &e.rows[sp.index]
-		contentH := max(0, sp.h-extra)
+		cH := max(0, sp.h-extra)
 		availH := rect.H - 2*padY
 		dy := padY
-		if availH > contentH {
+		if availH > cH {
 			switch sp.cell.VAlign {
 			case "middle":
-				dy = padY + (availH-contentH)*0.5
+				dy = padY + (availH-cH)*0.5
 			case "bottom":
-				dy = rect.H - padY - contentH
+				dy = rect.H - padY - cH
 			}
 		}
 		r.y += rect.Y + dy
 		r.rect = rect
-		cells = append(cells, decoration{kind: "cell", rect: rect, header: sp.r == 0, right: sp.c+sp.cols < cols, below: sp.r+sp.rows < nrows, tone: sp.cell.Background, id: sp.cell.ID, ownerID: b.ID, rowIdx: sp.r, colIdx: sp.c, rowSpan: sp.rows, colSpan: sp.cols})
+		cells = append(cells, decoration{kind: "cell", rect: rect, header: hasHeader && sp.r == 0, right: sp.c+sp.cols < cols, below: sp.r+sp.rows < nrows, tone: sp.cell.Background, id: sp.cell.ID, ownerID: b.ID, rowIdx: sp.r, colIdx: sp.c, rowSpan: sp.rows, colSpan: sp.cols})
 	}
 	table := ui.Rect{X: x, Y: top, W: w, H: y - top}
 	for _, d := range cells {
@@ -659,9 +707,12 @@ func (e *Editor) layoutTable(b *document.Block, x, y, w float32, canDefer bool, 
 	}
 	e.decorations = append(e.decorations, decoration{kind: "table", rect: table, id: b.ID, ownerID: b.ID, cols: colEdges, rows: rowEdges})
 	cx := x
-	for col := 0; col < cols-1; col++ {
+	for col := 0; col < cols; col++ {
 		cx += widths[col]
-		e.resizers = append(e.resizers, columnHandle{id: b.ID, col: col, x: cx, y: top, h: y - top, width: w, widths: widths})
+		e.resizers = append(e.resizers, columnHandle{id: b.ID, col: col, x: cx, y: top, h: y - top, width: w, maxTableW: maxTableW, bodyW: bodyW, widths: widths, isTable: true})
+	}
+	for ri := 0; ri < nrows; ri++ {
+		e.resizers = append(e.resizers, columnHandle{id: b.ID, row: ri, x: x, y: rowEdges[ri+1], h: heights[ri], width: w, minSize: naturalMin[ri], isTable: true, isRowHeight: true})
 	}
 	if e.shouldVirtualize() {
 		e.recordTableHeight(b, w, cols, tStamp, y-top)
@@ -798,7 +849,7 @@ func (e *Editor) blockShapeKey(b *document.Block, font textlayout.Font, header b
 	} else if b.Kind != "raw" && b.Kind != "math" {
 		latin = e.latinFontFamily
 	}
-	return shapeStyle{font: font, latinFontFamily: latin, align: e.effectiveBlockAlign(b, header), kind: b.Kind, language: lang, revealed: revealed, notes: e.noteKey(), checked: b.Checked, header: header, noWrap: e.isCodeNoWrap(b)}
+	return shapeStyle{font: font, latinFontFamily: latin, align: e.effectiveBlockAlign(b, header), kind: b.Kind, language: lang, revealed: revealed, notes: e.noteKey(), checked: b.Checked, header: header, noWrap: e.isCodeNoWrap(b), escapeHint: e.escapeHint(b)}
 }
 
 func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool, theme *ui.Theme) []ui.Span {
@@ -906,6 +957,9 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 			continue
 		}
 		spans = append(spans, span)
+	}
+	if end := e.escapeHint(b); end > 0 {
+		spans = e.tintEscape(spans, end)
 	}
 	if b.Kind != "math" && b.Kind != "raw" {
 		if e.latinFontFamily != "" {

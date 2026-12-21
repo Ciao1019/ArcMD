@@ -257,6 +257,16 @@ func (e *Editor) moreMenu() {
 			GlassSubmenuItem(m, iconTable, i18n.T("表格"), func(sub *PopupMenu) {
 				if table, row, col, ok := e.Engine.CellAt(leaf.Block.ID); ok {
 					cellRange := document.CellRange{Row0: row, Col0: col, Row1: row, Col1: col}
+					GlassMenuItem(sub, iconTable, i18n.T("选中单元格")).OnClick(func() {
+						e.SelectTableCell(table.ID, leaf.Block.ID)
+						e.Focus()
+					})
+					GlassCheckMenuItem(sub, iconTableHeader, i18n.T("标题行"), document.TableHasHeader(table)).OnClick(func() {
+						e.Engine.SetTableHeader(table.ID, table.NoHeader)
+						e.sync()
+						e.Focus()
+					})
+					sub.Separator()
 					GlassSubmenuItem(sub, iconPaintBucket, i18n.T("单元格背景颜色"), func(fill *PopupMenu) {
 						for _, name := range append([]string{""}, document.TextHighlights...) {
 							label := i18n.T("无")
@@ -265,6 +275,23 @@ func (e *Editor) moreMenu() {
 							}
 							GlassColorMenuItem(fill, e.highlightDotColor(name), name == "", label, leaf.Block.Background == name).OnClick(func() {
 								e.Engine.SetCellBackground(table.ID, cellRange, name)
+							})
+						}
+					})
+					GlassSubmenuItem(sub, iconAlignLeft, i18n.T("水平对齐"), func(ha *PopupMenu) {
+						for _, item := range []struct {
+							icon       *ui.SVG
+							label, val string
+						}{
+							{iconAlignLeft, i18n.T("左对齐"), "left"},
+							{iconAlignCenter, i18n.T("居中对齐"), "center"},
+							{iconAlignRight, i18n.T("右对齐"), "right"},
+						} {
+							checked := leaf.Block.Align == item.val || (item.val == "left" && leaf.Block.Align == "")
+							GlassCheckMenuItem(ha, item.icon, item.label, checked).OnClick(func() {
+								e.Engine.SetCellAlign(table.ID, cellRange, item.val)
+								e.sync()
+								e.Focus()
 							})
 						}
 					})
@@ -291,9 +318,9 @@ func (e *Editor) moreMenu() {
 							e.Focus()
 						})
 					}
-					if len(table.Widths) > 0 {
-						GlassMenuItem(sub, iconRotateCcw, i18n.T("恢复自动列宽")).OnClick(func() {
-							e.Engine.SetWidths(table.ID, nil)
+					if document.TableHasCustomSize(table) {
+						GlassMenuItem(sub, iconRotateCcw, tableResetSizeLabel(table)).OnClick(func() {
+							e.Engine.ResetTableSize(table.ID)
 							e.sync()
 							e.Focus()
 						})

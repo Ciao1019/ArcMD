@@ -538,7 +538,7 @@ func (a *App) editorOptions(width float32, focus bool) editor.Options {
 }
 
 func (a *App) onEditorDocumentChange(d *document) {
-	if d == nil || d.ed == nil || a.mainCtx == nil || d.source || d.sourcePreviewEd != nil {
+	if d == nil || d.isMDZ() || d.ed == nil || a.mainCtx == nil || d.source || d.sourcePreviewEd != nil {
 		a.modelChanged()
 		return
 	}

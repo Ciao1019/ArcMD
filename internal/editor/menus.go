@@ -1004,8 +1004,11 @@ func (e *Editor) blockMenuHeight(b *document.Block) float32 {
 	if b.Kind == "numbered" {
 		h += 34
 	}
-	if b.Kind == "table" && len(b.Widths) > 0 {
+	if b.Kind == "table" {
 		h += 34
+		if document.TableHasCustomSize(b) {
+			h += 34
+		}
 	}
 	if isNormalCodeBlock(b) {
 		h += 68
@@ -1117,10 +1120,15 @@ func (e *Editor) blockMenu(surface ui.Element) {
 						if b.Kind == "numbered" {
 							hover(e.glassMenuRow("bm-listnum", iconOrdered, mygostyle.Color{}, i18n.T("编号设置"), "›", glassRowOpts{subOpen: e.menuSub == "listnum"}, pal), "listnum")
 						}
-						if b.Kind == "table" && len(b.Widths) > 0 {
-							hover(e.glassMenuRow("bm-table-auto-widths", iconRotateCcw, mygostyle.Color{}, i18n.T("恢复自动列宽"), "", glassRowOpts{}, pal), "").OnClick(func() {
-								act(func() { e.Engine.SetWidths(id, nil) })()
+						if b.Kind == "table" {
+							hover(e.glassMenuRow("bm-table-header", iconTableHeader, mygostyle.Color{}, i18n.T("标题行"), "", glassRowOpts{checked: document.TableHasHeader(b)}, pal), "").OnClick(func() {
+								act(func() { e.Engine.SetTableHeader(id, b.NoHeader) })()
 							})
+							if document.TableHasCustomSize(b) {
+								hover(e.glassMenuRow("bm-table-auto-widths", iconRotateCcw, mygostyle.Color{}, tableResetSizeLabel(b), "", glassRowOpts{}, pal), "").OnClick(func() {
+									act(func() { e.Engine.ResetTableSize(id) })()
+								})
+							}
 						}
 						if isNormalCodeBlock(b) {
 							foldLabel := i18n.T("折叠代码")

@@ -243,9 +243,14 @@ func blockStamp(b *document.Block) (runsStamp, uint64) {
 	for _, w := range b.Widths {
 		h = fnvMixUint32(h, math.Float32bits(w))
 	}
+	h = fnvMixUint32(h, math.Float32bits(b.TableWidth))
+	if b.NoHeader {
+		h = fnvMixByte(h, 1)
+	}
 	h = fnvMixUint64(h, uint64(len(b.Children)))
 	if b.Kind == "table" {
 		for _, tr := range b.Children {
+			h = fnvMixUint32(h, math.Float32bits(tr.RowHeight))
 			for _, cell := range tr.Children {
 				h = fnvMixString(h, cell.Background)
 			}

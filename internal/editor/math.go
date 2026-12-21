@@ -140,11 +140,8 @@ func cachedSharedMathGlyph(face tex.Face, text string, size float32, italic, bol
 	return g
 }
 
-// LayoutMath lays out TeX math source using ArcMD's embedded KaTeX fonts and
-// shared glyph metrics so non-editor views (such as the AI assistant sidebar)
-// match the main document renderer without duplicating font or layout code.
-func LayoutMath(src string, size, lineWidth float32) (tex.Box, error) {
-	measurer := tex.Measure{
+func sharedMathMeasurer() tex.Measure {
+	return tex.Measure{
 		Text: func(face tex.Face, text string, sz float32, italic, bold bool) (w, ascent, descent float32) {
 			g := cachedSharedMathGlyph(face, text, sz, italic, bold)
 			return g.width, g.ascent, g.descent
@@ -152,7 +149,13 @@ func LayoutMath(src string, size, lineWidth float32) (tex.Box, error) {
 		Ink:        mathGlyphInk,
 		GlyphRight: mathGlyphRight,
 	}
-	return tex.LayoutWidth(src, size, lineWidth, measurer)
+}
+
+// LayoutMath lays out TeX math source using ArcMD's embedded KaTeX fonts and
+// shared glyph metrics so non-editor views (such as the AI assistant sidebar)
+// match the main document renderer without duplicating font or layout code.
+func LayoutMath(src string, size, lineWidth float32) (tex.Box, error) {
+	return tex.LayoutWidth(src, size, lineWidth, sharedMathMeasurer())
 }
 
 // PaintMathScaled draws a laid-out tex.Box directly at the target scale using

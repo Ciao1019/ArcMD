@@ -2620,7 +2620,7 @@ func scanMarkdownBareURL(s string, start int) (int, bool) {
 }
 
 func scanMarkdownInlineDollar(s string, open int) (int, bool) {
-	if open < 0 || open+1 >= len(s) || s[open] != '$' || s[open+1] == '$' || (open > 0 && s[open-1] == '$') {
+	if open < 0 || open+1 >= len(s) || s[open] != '$' || s[open+1] == '$' || (open > 0 && s[open-1] == '$' && !hasOddPrecedingBackslashes(s, open-1)) {
 		return 0, false
 	}
 	first, _ := utf8.DecodeRuneInString(s[open+1:])
@@ -2642,8 +2642,7 @@ func scanMarkdownInlineDollar(s string, open int) (int, bool) {
 	if z >= len(s) || s[z] != '$' || z == open+1 {
 		return 0, false
 	}
-	last, _ := utf8.DecodeLastRuneInString(s[open+1 : z])
-	if unicode.IsSpace(last) || z+1 < len(s) && (s[z+1] >= '0' && s[z+1] <= '9' || s[z+1] == '$') {
+	if !canCloseInlineDollar(s, z) || z+1 < len(s) && s[z+1] == '$' {
 		return 0, false
 	}
 	return z, true
@@ -4124,11 +4123,14 @@ func normCellVAlign(v string) string {
 }
 
 func isSimpleMarkdownTable(b *document.Block) bool {
-	if len(b.Widths) != 0 || len(b.Children) == 0 {
+	if len(b.Widths) != 0 || b.TableWidth > 0 || b.NoHeader || len(b.Children) == 0 {
 		return false
 	}
 	head := b.Children[0].Children
 	for r, row := range b.Children {
+		if row.RowHeight > 0 {
+			return false
+		}
 		for c, cell := range row.Children {
 			if cell.ColSpan > 1 || cell.RowSpan > 1 || cell.Background != "" || normCellVAlign(cell.VAlign) != "" {
 				return false
@@ -4174,7 +4176,19 @@ func exportPipeTable(b *document.Block) string {
 
 func exportRichHTMLTable(b *document.Block) string {
 	var out strings.Builder
-	out.WriteString("<table>\n")
+	hasHeader := document.TableHasHeader(b)
+	var tblAttrs []string
+	if b.TableWidth > 0 {
+		tblAttrs = append(tblAttrs, fmt.Sprintf(`style="width:%.0fpx"`, b.TableWidth))
+	}
+	if !hasHeader {
+		tblAttrs = append(tblAttrs, `data-header="false"`)
+	}
+	if len(tblAttrs) > 0 {
+		out.WriteString("<table " + strings.Join(tblAttrs, " ") + ">\n")
+	} else {
+		out.WriteString("<table>\n")
+	}
 	if len(b.Widths) > 0 {
 		out.WriteString("<colgroup>")
 		for _, w := range b.Widths {
@@ -4183,33 +4197,37 @@ func exportRichHTMLTable(b *document.Block) string {
 		out.WriteString("</colgroup>\n")
 	}
 	covered := document.CoveredCells(b)
-	headerSpansBody := false
-	if len(b.Children) > 1 {
+	singleTBody := !hasHeader
+	if hasHeader && len(b.Children) > 1 {
 		for _, cell := range b.Children[0].Children {
 			if _, rows := document.Span(cell); rows > 1 {
-				headerSpansBody = true
+				singleTBody = true
 				break
 			}
 		}
 	}
-	if headerSpansBody {
+	if singleTBody {
 		out.WriteString("<tbody>\n")
 	}
 	for i, row := range b.Children {
-		if !headerSpansBody {
+		if !singleTBody {
 			if i == 0 {
 				out.WriteString("<thead>\n")
 			} else if i == 1 {
 				out.WriteString("<tbody>\n")
 			}
 		}
-		out.WriteString("<tr>")
+		if row.RowHeight > 0 {
+			fmt.Fprintf(&out, `<tr style="height:%.0fpx">`, row.RowHeight)
+		} else {
+			out.WriteString("<tr>")
+		}
 		for _, cell := range row.Children {
 			if covered[cell] {
 				continue
 			}
 			tag := "td"
-			if i == 0 {
+			if hasHeader && i == 0 {
 				tag = "th"
 			}
 			var attrs []string
@@ -4244,11 +4262,11 @@ func exportRichHTMLTable(b *document.Block) string {
 			out.WriteString("</" + tag + ">")
 		}
 		out.WriteString("</tr>\n")
-		if !headerSpansBody && i == 0 {
+		if !singleTBody && i == 0 {
 			out.WriteString("</thead>\n")
 		}
 	}
-	if headerSpansBody || len(b.Children) > 1 {
+	if singleTBody || len(b.Children) > 1 {
 		out.WriteString("</tbody>\n")
 	}
 	out.WriteString("</table>")
@@ -4392,11 +4410,12 @@ func renderMarkdownRuns(runs []document.Run, before, after rune, inKbd bool) str
 	var out strings.Builder
 	prev := before
 	escapeCrossHL := runsHaveCrossHighlightLiteral(runs)
+	escapeStrike := runsHaveLiteralStrike(runs)
 	for i := 0; i < len(runs); {
 		r := runs[i]
 		kind, val, j := chooseOuterMarkdownMark(runs, i)
 		if kind == "" {
-			leaf := formatMarkdownLeafRun(r, inKbd, escapeCrossHL)
+			leaf := formatMarkdownLeafRun(r, inKbd, escapeCrossHL, escapeStrike)
 			out.WriteString(leaf)
 			if lr := lastRuneOfString(leaf); lr != 0 {
 				prev = lr
@@ -4518,7 +4537,38 @@ func runsHaveCrossHighlightLiteral(runs []document.Run) bool {
 	return false
 }
 
-func formatMarkdownLeafRun(run document.Run, skipWiki, forceEscapeHL bool) string {
+// A matching pair of one or two literal tildes can become a strikethrough,
+// even around an inline formula or a styled run. Longer runs are fences.
+func runsHaveLiteralStrike(runs []document.Run) bool {
+	var open [3]bool
+	for _, run := range runs {
+		if run.IsImage() || run.Style.Code {
+			continue
+		}
+		for s := run.Text; ; {
+			i := strings.IndexByte(s, '~')
+			if i < 0 {
+				break
+			}
+			j := i + 1
+			for j < len(s) && s[j] == '~' {
+				j++
+			}
+			if n := j - i; n <= 2 && !betweenAlphanumerics(s, i) {
+				prev, _ := utf8.DecodeLastRuneInString(s[:i])
+				next, _ := utf8.DecodeRuneInString(s[j:])
+				if open[n] && !unicode.IsSpace(prev) {
+					return true
+				}
+				open[n] = open[n] || !unicode.IsSpace(next)
+			}
+			s = s[j:]
+		}
+	}
+	return false
+}
+
+func formatMarkdownLeafRun(run document.Run, skipWiki, forceEscapeHL, escapeStrike bool) string {
 	if run.IsImage() {
 		if !validImportedImageSrc(run.Image.URL) {
 			return escapePlainSegment(run.Image.Alt, skipWiki, forceEscapeHL)
@@ -4544,16 +4594,32 @@ func formatMarkdownLeafRun(run document.Run, skipWiki, forceEscapeHL bool) strin
 		forceEscapeHL = true
 	}
 	var escaped strings.Builder
+	writePlain := func(s string) {
+		text := escapePlainSegment(s, skipWiki, forceEscapeHL)
+		if escapeStrike {
+			// As for underscores, keep ranges such as 20~25 readable.
+			start := 0
+			for i := range text {
+				if text[i] == '~' && !betweenAlphanumerics(text, i) {
+					escaped.WriteString(text[start:i])
+					escaped.WriteByte('\\')
+					start = i
+				}
+			}
+			text = text[start:]
+		}
+		escaped.WriteString(text)
+	}
 	pos := 0
 	for _, token := range inlineTokens(source) {
 		if run.Style.NoMath && token.note == "" {
 			continue
 		}
-		escaped.WriteString(escapePlainSegment(source[pos:token.start], skipWiki, forceEscapeHL))
+		writePlain(source[pos:token.start])
 		escaped.WriteString(source[token.start:token.end])
 		pos = token.end
 	}
-	escaped.WriteString(escapePlainSegment(source[pos:], skipWiki, forceEscapeHL))
+	writePlain(source[pos:])
 	text := escaped.String()
 	if run.Style.NoMath {
 		text = strings.ReplaceAll(text, "$", `\$`)
@@ -4591,6 +4657,13 @@ func escapeMarkdownPlain(s string) string {
 	return escapeMarkdownPlainOpt(s, false)
 }
 
+// i points to an ASCII delimiter.
+func betweenAlphanumerics(s string, i int) bool {
+	prev, _ := utf8.DecodeLastRuneInString(s[:i])
+	next, _ := utf8.DecodeRuneInString(s[i+1:])
+	return (unicode.IsLetter(prev) || unicode.IsDigit(prev)) && (unicode.IsLetter(next) || unicode.IsDigit(next))
+}
+
 func escapeMarkdownPlainOpt(s string, forceEscapeHL bool) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -4598,7 +4671,15 @@ func escapeMarkdownPlainOpt(s string, forceEscapeHL bool) string {
 		r, n := utf8.DecodeRuneInString(s[i:])
 		switch r {
 		case '\\':
-			b.WriteString(`\\`)
+			// A lone backslash before a letter or digit is already literal
+			// in Markdown. Keep escaping runs and segment ends, where the
+			// next byte on disk may be a formatting delimiter or newline.
+			next, _ := utf8.DecodeRuneInString(s[i+n:])
+			if (i == 0 || s[i-1] != '\\') && (unicode.IsLetter(next) || unicode.IsDigit(next)) {
+				b.WriteByte('\\')
+			} else {
+				b.WriteString(`\\`)
+			}
 		case '*':
 			b.WriteString(`\*`)
 		case '[':
@@ -4608,17 +4689,7 @@ func escapeMarkdownPlainOpt(s string, forceEscapeHL bool) string {
 		case '<':
 			b.WriteString("&lt;")
 		case '_':
-			prevAlnum := false
-			if i > 0 {
-				pr, _ := utf8.DecodeLastRuneInString(s[:i])
-				prevAlnum = unicode.IsLetter(pr) || unicode.IsDigit(pr)
-			}
-			nextAlnum := false
-			if i+n < len(s) {
-				nr, _ := utf8.DecodeRuneInString(s[i+n:])
-				nextAlnum = unicode.IsLetter(nr) || unicode.IsDigit(nr)
-			}
-			if prevAlnum && nextAlnum {
+			if betweenAlphanumerics(s, i) {
 				b.WriteByte('_')
 			} else {
 				b.WriteString(`\_`)
@@ -5496,7 +5567,8 @@ func sameBlockSemantics(a, b *document.Block) bool {
 		normCellVAlign(a.VAlign) != normCellVAlign(b.VAlign) ||
 		a.Color != b.Color || a.Emoji != b.Emoji ||
 		a.Background != b.Background || a.ColSpan != b.ColSpan || a.RowSpan != b.RowSpan ||
-		a.ImageWidth != b.ImageWidth || a.ImageHeight != b.ImageHeight || a.NoteLabel != b.NoteLabel {
+		a.ImageWidth != b.ImageWidth || a.ImageHeight != b.ImageHeight || a.NoteLabel != b.NoteLabel ||
+		a.TableWidth != b.TableWidth || a.NoHeader != b.NoHeader || a.RowHeight != b.RowHeight {
 		return false
 	}
 	if a.Kind == "toggle" && a.Folded != b.Folded {
@@ -5624,6 +5696,21 @@ func blockSemanticHash(b *document.Block) uint64 {
 		}
 		h = fnvMixUint32(h, math.Float32bits(w))
 	}
+	tblW := b.TableWidth
+	if tblW == 0 {
+		tblW = 0
+	}
+	h = fnvMixUint32(h, math.Float32bits(tblW))
+	if b.NoHeader {
+		h = fnvMixByte(h, 1)
+	} else {
+		h = fnvMixByte(h, 0)
+	}
+	rowH := b.RowHeight
+	if rowH == 0 {
+		rowH = 0
+	}
+	h = fnvMixUint32(h, math.Float32bits(rowH))
 	h = hashNormalizedRuns(h, b.Runs)
 	h = fnvMixUint64(h, uint64(len(b.Comments)))
 	for _, c := range b.Comments {

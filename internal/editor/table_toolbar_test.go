@@ -282,7 +282,13 @@ func TestWideTableKeepsBodyWidthAfterColumnResizeAndReset(t *testing.T) {
 	if len(tbl.Widths) != 5 {
 		t.Fatalf("expected 5 custom widths after resize, got %v", tbl.Widths)
 	}
-	checkBounds()
+	dAfter, ok := e.tableDecoration(tbl.ID)
+	if !ok {
+		t.Fatal("missing table decoration after resize")
+	}
+	if abs32(dAfter.rect.W-844) > 2 || abs32(tbl.TableWidth-844) > 2 {
+		t.Fatalf("pixel resize expected table width ~844 (820+24), got rect.W=%v tableWidth=%v", dAfter.rect.W, tbl.TableWidth)
+	}
 
 	// Select a column line and verify the "恢复自动列宽" toolbar button clears custom widths.
 	e.SelectTableLine(tbl.ID, false, 0)

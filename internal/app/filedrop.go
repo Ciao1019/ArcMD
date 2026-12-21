@@ -518,7 +518,7 @@ func (a *App) handleEditorFileDrop(d *document, paths []string, at int) {
 	}
 	switch {
 	case hasImage && len(markdown) != 0:
-		a.insertImagesFor(d, others, at, func() {
+		afterDrop := func() {
 			// A late upload may finish after a manual switch. Never navigate
 			// the user's new document or replace another pending save prompt.
 			if a.unsaved.open || d.closed.Load() {
@@ -532,11 +532,21 @@ func (a *App) handleEditorFileDrop(d *document, paths []string, at int) {
 				return
 			}
 			a.handleWindowOrEditorFileDrop(w, sp, dir, markdown)
-		})
+		}
+		if d.isMDZ() {
+			a.mdzInsertImages(d, others, at)
+			afterDrop()
+		} else {
+			a.insertImagesFor(d, others, at, afterDrop)
+		}
 	case !hasImage && (len(markdown) != 0 || hasFolder):
 		a.handleWindowOrEditorFileDrop(w, sp, dir, paths)
 	default:
-		a.insertImagesFor(d, paths, at, nil)
+		if d.isMDZ() {
+			a.mdzInsertImages(d, paths, at)
+		} else {
+			a.insertImagesFor(d, paths, at, nil)
+		}
 	}
 }
 

@@ -457,6 +457,23 @@ func TestClipAILiveIPCWithRealProviders(t *testing.T) {
 				"",
 			}, "\n"),
 		},
+		{
+			name:     "anthropic",
+			protocol: agent.ProtocolAnthropic,
+			path:     "/v1/messages",
+			sseBody: strings.Join([]string{
+				`data: {"type":"message_start","message":{"id":"msg_1","usage":{"input_tokens":5}}}`,
+				`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
+				`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"analyzing"}}`,
+				`data: {"type":"content_block_stop","index":0}`,
+				`data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`,
+				fmt.Sprintf(`data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":%q}}`, replyJSON),
+				`data: {"type":"content_block_stop","index":1}`,
+				`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9}}`,
+				`data: {"type":"message_stop"}`,
+				"",
+			}, "\n"),
+		},
 	}
 
 	for _, tc := range cases {

@@ -441,6 +441,12 @@ func (a *App) maintainDocuments(c *ui.Context) {
 		}
 		if d.justSaved {
 			d.justSaved = false
+			if d.isMDZ() {
+				if full, err := resolveFile(d.space, d.rel); err == nil {
+					a.markSelfWrite(full)
+				}
+				a.flushMDZNotice(d)
+			}
 			if d.space != nil {
 				a.onDocumentSaved(d.space.ID)
 				if !d.isDatabase() {

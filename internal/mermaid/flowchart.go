@@ -1976,6 +1976,12 @@ func splitFlowChain(line string) ([]string, []flowLinkOp) {
 			i++
 			continue
 		}
+		if c == '$' {
+			if end := mathSpanEndAt(line, i); end > i {
+				i = end
+				continue
+			}
+		}
 		if c == '[' || c == '(' || c == '{' {
 			depth++
 			i++
@@ -2034,7 +2040,7 @@ func matchFlowEdge(s string) (flowLinkOp, int, bool) {
 			consumed := len(p.tok)
 			rest := strings.TrimLeft(s[consumed:], " \t")
 			if strings.HasPrefix(rest, "|") {
-				if end := strings.IndexByte(rest[1:], '|'); end >= 0 {
+				if end := findClosingPipe(rest[1:]); end >= 0 {
 					op.label = normalizeLabel(rest[1 : 1+end])
 					ws := len(s[consumed:]) - len(rest)
 					consumed += ws + 1 + end + 1
@@ -2118,6 +2124,40 @@ func matchFlowEdge(s string) (flowLinkOp, int, bool) {
 	return flowLinkOp{}, 0, false
 }
 
+func findClosingPipe(s string) int {
+	inQuote := byte(0)
+	for i := 0; i < len(s); {
+		c := s[i]
+		if inQuote != 0 {
+			if c == '\\' && i+1 < len(s) {
+				i += 2
+				continue
+			}
+			if c == inQuote {
+				inQuote = 0
+			}
+			i++
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inQuote = c
+			i++
+			continue
+		}
+		if c == '$' {
+			if end := mathSpanEndAt(s, i); end > i {
+				i = end
+				continue
+			}
+		}
+		if c == '|' {
+			return i
+		}
+		i++
+	}
+	return -1
+}
+
 func splitAmpersand(seg string) []string {
 	var out []string
 	inQuote := byte(0)
@@ -2138,6 +2178,12 @@ func splitAmpersand(seg string) []string {
 		if c == '"' || c == '\'' {
 			inQuote = c
 			continue
+		}
+		if c == '$' {
+			if end := mathSpanEndAt(seg, i); end > i {
+				i = end - 1
+				continue
+			}
 		}
 		switch c {
 		case '[', '(', '{':

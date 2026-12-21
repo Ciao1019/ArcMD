@@ -516,13 +516,22 @@ func sliceTableRange(table *Block, r CellRange) *Block {
 	if c0 > c1 {
 		return nil
 	}
-	out := &Block{ID: NewID(), Kind: "table"}
+	out := &Block{ID: NewID(), Kind: "table", NoHeader: table.NoHeader}
 	if len(table.Widths) == cols {
 		out.Widths = append([]float32(nil), table.Widths[c0:c1+1]...)
+		if table.TableWidth > 0 {
+			var sum float32
+			for _, w := range out.Widths {
+				sum += w
+			}
+			if sum > 0 {
+				out.TableWidth = min(10000, sum)
+			}
+		}
 	}
 	for ri := r0; ri <= r1; ri++ {
 		srcRow := table.Children[ri]
-		row := &Block{ID: NewID(), Kind: "row"}
+		row := &Block{ID: NewID(), Kind: "row", RowHeight: srcRow.RowHeight}
 		for ci := c0; ci <= c1; ci++ {
 			if ci < len(srcRow.Children) {
 				cell := srcRow.Children[ci].Clone()
@@ -578,6 +587,9 @@ func (e *Engine) pasteTableIntoCell(dstCellID string, src *Block) bool {
 			avg := sum / float32(dstCols)
 			for k := 0; k < addCols; k++ {
 				dstTable.Widths = append(dstTable.Widths, avg)
+			}
+			if dstTable.TableWidth > 0 {
+				dstTable.TableWidth = min(10000, dstTable.TableWidth+avg*float32(addCols))
 			}
 		}
 		dstCols = needCols
