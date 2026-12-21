@@ -764,12 +764,15 @@ func (d *document) captureMDZSaveSnapshot() (mdzSaveSnapshot, bool, error) {
 		}
 		// Only write staged assets that are actually referenced by a dirty page,
 		// so undoing a paste/drop before saving does not leave orphan files.
-		for _, u := range collectDocImageURLs(cloned) {
-			if archPath, data, ok := m.resolvePendingAsset(pagePath, u); ok {
-				if _, seen := assets[archPath]; !seen {
-					assets[archPath] = slices.Clone(data)
+		if len(m.pendingAssets) != 0 {
+			cloned.MapImages(func(u string) string {
+				if archPath, data, ok := m.resolvePendingAsset(pagePath, u); ok {
+					if _, seen := assets[archPath]; !seen {
+						assets[archPath] = slices.Clone(data)
+					}
 				}
-			}
+				return u
+			})
 		}
 	}
 	if len(pages) == 0 {
@@ -791,29 +794,6 @@ func (d *document) captureMDZSaveSnapshot() (mdzSaveSnapshot, bool, error) {
 		ver:             d.mdzVersion(),
 		rev:             d.mdzRevision(),
 	}, true, nil
-}
-
-func collectDocImageURLs(doc *model.Document) []string {
-	if doc == nil {
-		return nil
-	}
-	var urls []string
-	if doc.Cover != "" {
-		urls = append(urls, doc.Cover)
-	}
-	var walk func([]*model.Block)
-	walk = func(blocks []*model.Block) {
-		for _, b := range blocks {
-			if b.Kind == "image" && b.URL != "" {
-				urls = append(urls, b.URL)
-			}
-			if len(b.Children) > 0 {
-				walk(b.Children)
-			}
-		}
-	}
-	walk(doc.Blocks)
-	return urls
 }
 
 func checkMDZDiskState(full string, expectedModNano, expectedSize int64, expectedHash [32]byte, hashKnown bool) (stamp string, missing, conflict bool, err error) {
@@ -853,22 +833,6 @@ func executeMDZSave(snap mdzSaveSnapshot, force bool) asyncSaveResult {
 		version:  snap.ver,
 		revision: snap.rev,
 	}
-	if !force {
-		stamp, missing, conflict, err := checkMDZDiskState(snap.fullPath, snap.expectedModNano, snap.expectedSize, snap.expectedHash, snap.hashKnown)
-		switch {
-		case missing:
-			res.missing = true
-			return res
-		case err != nil:
-			res.err = err
-			return res
-		case conflict:
-			res.conflict = true
-			res.diskNow = stamp
-			return res
-		}
-	}
-
 	writeFiles := make([]mdz.File, 0, len(snap.pages)+len(snap.assets))
 	savedPages := make(map[string]mdzSavedPageState, len(snap.pages))
 	for pagePath, in := range snap.pages {
@@ -903,6 +867,39 @@ func executeMDZSave(snap mdzSaveSnapshot, force bool) asyncSaveResult {
 		res.err = err
 		return res
 	}
+	// Validate the rebuilt archive with the same limits as a fresh open.
+	// A rejected archive or a failed snapshot must leave the original intact.
+	newArc, newSnapPath, err := openMDZSnapshotFromBytes(outBytes)
+	if err != nil {
+		res.err = err
+		return res
+	}
+
+	defer func() {
+		if res.mdzArchive == nil {
+			_ = newArc.Close()
+			if newSnapPath != "" {
+				_ = os.Remove(newSnapPath)
+			}
+		}
+	}()
+
+	// Repacking can take time. Check for external edits just before publishing.
+	if !force {
+		stamp, missing, conflict, err := checkMDZDiskState(snap.fullPath, snap.expectedModNano, snap.expectedSize, snap.expectedHash, snap.hashKnown)
+		switch {
+		case missing:
+			res.missing = true
+			return res
+		case err != nil:
+			res.err = err
+			return res
+		case conflict:
+			res.conflict = true
+			res.diskNow = stamp
+			return res
+		}
+	}
 	if err := fsutil.WriteFileAtomic(snap.fullPath, outBytes, 0o644); err != nil {
 		res.err = err
 		return res
@@ -912,12 +909,6 @@ func executeMDZSave(snap mdzSaveSnapshot, force bool) asyncSaveResult {
 		res.err = err
 		return res
 	}
-	newArc, newSnapPath, err := openMDZSnapshotFromBytes(outBytes)
-	if err != nil {
-		res.err = err
-		return res
-	}
-
 	res.mdzArchive = newArc
 	res.mdzSnapPath = newSnapPath
 	res.mdzModNano = info.ModTime().UnixNano()

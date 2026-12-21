@@ -472,3 +472,48 @@ func TestAnthropicRedactedThinkingAndCoalescing(t *testing.T) {
 		t.Fatalf("redacted_thinking not replayed: %s (%v)", raw, err)
 	}
 }
+
+func TestAnthropicRedirectsStayOnConfiguredOrigin(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected cross-origin request to %s", r.URL.Path)
+	}))
+	defer other.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models", "/v1/messages":
+			http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+		case "/gateway/v1/models":
+			http.Redirect(w, r, "/available", http.StatusTemporaryRedirect)
+		case "/available":
+			if r.Header.Get("x-api-key") != "test-key" {
+				t.Error("missing key after same-origin redirect")
+			}
+			fmt.Fprint(w, `{"data":[{"id":"one"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	a := &Anthropic{BaseURL: server.URL, APIKey: "test-key"}
+	if _, err := a.Models(t.Context()); err == nil {
+		t.Error("expected cross-origin model list redirect to fail")
+	}
+	if _, err := a.Complete(t.Context(), Request{}, nil); err == nil {
+		t.Error("expected cross-origin message redirect to fail")
+	}
+
+	a.BaseURL += "/gateway"
+	a.Client = server.Client()
+	if ids, err := a.Models(t.Context()); err != nil || len(ids) != 1 || ids[0] != "one" {
+		t.Fatalf("same-origin model list redirect: %v, %v", ids, err)
+	}
+	if a.Client.CheckRedirect != nil {
+		t.Fatal("altered the caller's HTTP client")
+	}
+	denied := errors.New("redirects disabled by caller")
+	a.Client.CheckRedirect = func(*http.Request, []*http.Request) error { return denied }
+	if _, err := a.Models(t.Context()); !errors.Is(err, denied) {
+		t.Fatalf("expected caller redirect policy, got %v", err)
+	}
+}

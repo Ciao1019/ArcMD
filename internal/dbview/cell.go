@@ -154,8 +154,8 @@ func cellViewStyled(
 					Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.Padding(2, 8), s.Align(s.Center), s.Overflow(s.Clip)).
 					Style(s.Background(be.headerBg), s.Radius(6), s.BorderWidth(1), s.BorderColor(be.primary))
 				frame.Children(func() {
-					if preview.committed != "" {
-						ui.Text(preview.committed).Style(s.FontSize(fontSize), s.TextColor(pal.Text), s.SingleLine(true))
+					if preview.prefix != "" {
+						ui.Text(preview.prefix).Style(s.FontSize(fontSize), s.TextColor(pal.Text), s.SingleLine(true))
 					}
 					if preview.marked != "" {
 						caretByte := ui.UTF16ByteOffset(preview.marked, preview.caret)
@@ -173,6 +173,9 @@ func cellViewStyled(
 						})
 					} else {
 						ui.Box().Style(s.Width(1.5), s.Height(16), s.Background(be.primary), s.NoShrink(true))
+					}
+					if preview.suffix != "" {
+						ui.Text(preview.suffix).Style(s.FontSize(fontSize), s.TextColor(pal.Text), s.SingleLine(true))
 					}
 				})
 			})
@@ -219,11 +222,17 @@ func cellViewStyled(
 					if st.Store == nil || st.Store.Revision() == st.renderedRevision {
 						st.EditCaretEnd = false
 					}
-					end := len([]rune(st.EditText))
-					in.SetTextSelection(end, end)
+					before := st.EditText
+					if st.tableIME.handoffPending {
+						before = st.tableIME.committed[:st.tableIME.start]
+					}
+					caret := len([]rune(before))
+					in.SetTextSelection(caret, caret)
 				}
 				st.EditFocusPending = false
-				st.tableIME.handoffPending = false
+				if st.tableIME.handoffPending {
+					st.tableIME.reset()
+				}
 			})
 			return
 		}

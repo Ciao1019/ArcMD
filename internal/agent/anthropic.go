@@ -296,10 +296,38 @@ func (a *Anthropic) setHeaders(hr *http.Request) {
 }
 
 func (a *Anthropic) httpClient() *http.Client {
-	if a.Client != nil {
-		return a.Client
+	client := a.Client
+	if client == nil {
+		client = http.DefaultClient
 	}
-	return http.DefaultClient
+	// net/http copies x-api-key on redirects. Keep both the key and any
+	// replayed message body on the configured origin, without mutating the
+	// shared client or relaxing its redirect policy.
+	guarded := *client
+	guarded.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		from, to := via[0].URL, next.URL
+		if from.Scheme != to.Scheme || !strings.EqualFold(from.Hostname(), to.Hostname()) || servicePort(from) != servicePort(to) {
+			return errors.New("model service redirected to another origin")
+		}
+		if client.CheckRedirect != nil {
+			return client.CheckRedirect(next, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &guarded
+}
+
+func servicePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
 }
 
 // Complete sends a streaming Messages request and reads its SSE events.
