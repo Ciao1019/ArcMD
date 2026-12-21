@@ -1870,6 +1870,7 @@ func (e *Engine) ResizeTable(rows bool, delta int) {
 				}
 			}
 			table.Widths = nil
+			table.TableWidth = 0
 		}
 		e.FocusBlock(table.ID)
 	})
@@ -1942,6 +1943,9 @@ func (e *Engine) TableInsert(id string, rows bool, at int) {
 				}
 				avg := sum / float32(len(table.Widths))
 				table.Widths = append(table.Widths[:at:at], append([]float32{avg}, table.Widths[at:]...)...)
+				if table.TableWidth > 0 {
+					table.TableWidth = min(10000, table.TableWidth+avg)
+				}
 			}
 		}
 		e.FocusBlock(focus)
@@ -1976,7 +1980,15 @@ func (e *Engine) TableDelete(id string, rows bool, at int) {
 				row.Children = append(row.Children[:at:at], row.Children[at+1:]...)
 			}
 			if len(table.Widths) > at {
+				removed := table.Widths[at]
 				table.Widths = append(table.Widths[:at:at], table.Widths[at+1:]...)
+				if table.TableWidth > 0 {
+					if next := table.TableWidth - removed; next > 0 {
+						table.TableWidth = next
+					} else {
+						table.TableWidth = 0
+					}
+				}
 			}
 		}
 		e.FocusBlock(table.ID)
@@ -1989,11 +2001,93 @@ func (e *Engine) SetWidths(id string, widths []float32) {
 	}
 	e.Edit(func() {
 		if parent, index := e.find(id); parent != nil {
+			b := (*parent)[index]
 			if len(widths) == 0 {
-				(*parent)[index].Widths = nil
+				b.Widths = nil
+				b.TableWidth = 0
 				return
 			}
-			(*parent)[index].Widths = append([]float32(nil), widths...)
+			b.Widths = append([]float32(nil), widths...)
+			if b.Kind == "table" {
+				b.TableWidth = 0
+			}
 		}
+	})
+}
+
+// SetTableWidths sets a table's column widths and optional explicit total
+// pixel width (<= 0 means fit container proportionally).
+func (e *Engine) SetTableWidths(id string, widths []float32, tableWidth float32) {
+	if e.ReadOnly {
+		return
+	}
+	e.Edit(func() {
+		table := e.table(id)
+		if table == nil {
+			return
+		}
+		if len(widths) == 0 {
+			table.Widths = nil
+			table.TableWidth = 0
+			return
+		}
+		table.Widths = append([]float32(nil), widths...)
+		if tableWidth > 0 {
+			table.TableWidth = min(10000, tableWidth)
+		} else {
+			table.TableWidth = 0
+		}
+	})
+}
+
+// SetTableRowHeight sets a table row's custom minimum height in DIP; <= 0
+// restores automatic content height.
+func (e *Engine) SetTableRowHeight(id string, rowIdx int, height float32) {
+	if e.ReadOnly {
+		return
+	}
+	e.Edit(func() {
+		table := e.table(id)
+		if table == nil || rowIdx < 0 || rowIdx >= len(table.Children) {
+			return
+		}
+		if height <= 0 {
+			table.Children[rowIdx].RowHeight = 0
+			return
+		}
+		table.Children[rowIdx].RowHeight = min(10000, height)
+	})
+}
+
+// ResetTableSize clears custom column widths, explicit table width, and all
+// custom row heights on table id.
+func (e *Engine) ResetTableSize(id string) {
+	if e.ReadOnly {
+		return
+	}
+	e.Edit(func() {
+		table := e.table(id)
+		if table == nil {
+			return
+		}
+		table.Widths = nil
+		table.TableWidth = 0
+		for _, row := range table.Children {
+			row.RowHeight = 0
+		}
+	})
+}
+
+// SetTableHeader toggles whether table id treats its first row as a header.
+func (e *Engine) SetTableHeader(id string, header bool) {
+	if e.ReadOnly {
+		return
+	}
+	e.Edit(func() {
+		table := e.table(id)
+		if table == nil {
+			return
+		}
+		table.NoHeader = !header
 	})
 }

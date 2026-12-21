@@ -40,6 +40,7 @@ type colorTarget struct {
 	version       uint64             // Document version at selection time.
 	anchor, caret int                // Selection endpoints.
 	line          tableSelection     // Selected row or column.
+	cell          tableCellSelection // Selected single cell.
 	table         string             // Table ID.
 	cells         document.CellRange // Selected cell range.
 }
@@ -68,7 +69,7 @@ func (e *Editor) inlineColorSelection() *inlineColorPanel {
 	}
 	p := &inlineColorPanel{editor: e, slot: -1}
 	t := &p.target
-	*t = colorTarget{doc: e.Doc, version: e.Version(), anchor: e.Anchor, caret: e.Caret, line: e.tableSel}
+	*t = colorTarget{doc: e.Doc, version: e.Version(), anchor: e.Anchor, caret: e.Caret, line: e.tableSel, cell: e.tableCellSel}
 	seen := false
 	include := func(runs []document.Run) bool {
 		for _, r := range runs {
@@ -175,7 +176,7 @@ func (e *Editor) applyInlineColor(p *inlineColorPanel, value ColorPreset) {
 // colorTargetActive checks that the original selection is still editable.
 func (e *Editor) colorTargetActive(t colorTarget) bool {
 	return !e.ReadOnly && e.mark == nil && !e.Composing() && e.inlineEditing == "" && len(e.blocks.ids) == 0 &&
-		e.Doc == t.doc && e.Version() == t.version && e.Anchor == t.anchor && e.Caret == t.caret && e.tableSel == t.line
+		e.Doc == t.doc && e.Version() == t.version && e.Anchor == t.anchor && e.Caret == t.caret && e.tableSel == t.line && e.tableCellSel == t.cell
 }
 
 // inlineColorKey handles panel keys without moving the caret.

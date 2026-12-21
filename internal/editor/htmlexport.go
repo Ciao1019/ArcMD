@@ -408,16 +408,34 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 				}
 				continue
 			case "table":
-				out.WriteString("<table><tbody>")
+				hasHeader := document.TableHasHeader(b)
+				if b.TableWidth > 0 {
+					fmt.Fprintf(&out, `<table style="width:%.0fpx">`, b.TableWidth)
+				} else {
+					out.WriteString("<table>")
+				}
+				if len(b.Widths) > 0 {
+					out.WriteString("<colgroup>")
+					for _, w := range b.Widths {
+						fmt.Fprintf(&out, `<col style="width:%.0fpx">`, w)
+					}
+					out.WriteString("</colgroup>")
+				}
+				out.WriteString("<tbody>")
 				covered := document.CoveredCells(b)
 				for i, row := range b.Children {
-					out.WriteString("<tr>")
+					if row.RowHeight > 0 {
+						fmt.Fprintf(&out, `<tr style="height:%.0fpx">`, row.RowHeight)
+					} else {
+						out.WriteString("<tr>")
+					}
 					for _, cell := range row.Children {
 						if covered[cell] {
 							continue
 						}
 						tag := "td"
-						if i == 0 {
+						isHdr := hasHeader && i == 0
+						if isHdr {
 							tag = "th"
 						}
 						cols, rows := document.Span(cell)
@@ -426,7 +444,7 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 						if theme != nil {
 							cellAlign := cell.Align
 							if cellAlign == "" {
-								if i == 0 && theme.Light.Page.TableHeaderAlign != "" {
+								if isHdr && theme.Light.Page.TableHeaderAlign != "" {
 									cellAlign = theme.Light.Page.TableHeaderAlign
 								} else if theme.Light.Page.TableAlign != "" {
 									cellAlign = theme.Light.Page.TableAlign
@@ -435,7 +453,7 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 							if cellAlign == "left" || cellAlign == "center" || cellAlign == "right" {
 								styles = append(styles, "text-align:"+cellAlign)
 							}
-							if i == 0 && theme.Light.Page.TableHeaderWeight > 0 {
+							if isHdr && theme.Light.Page.TableHeaderWeight > 0 {
 								styles = append(styles, fmt.Sprintf("font-weight:%d", theme.Light.Page.TableHeaderWeight))
 							}
 						} else if cell.Align == "left" || cell.Align == "center" || cell.Align == "right" {

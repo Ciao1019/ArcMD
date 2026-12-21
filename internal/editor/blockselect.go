@@ -86,6 +86,7 @@ func (e *Editor) SelectBlocks(from, to string) {
 		e.blocks.ids = append(e.blocks.ids, e.handles[i].id)
 	}
 	e.UnmarkText()
+	e.clearTableCellSel()
 	e.menuOpen, e.slashOpen, e.markPop.open, e.annotatePanel = false, false, false, false
 }
 

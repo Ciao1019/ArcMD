@@ -205,14 +205,23 @@ func (e *Editor) layoutColumns(b *document.Block, x, y, w float32, hidden map[st
 	return bottom - top + spacing
 }
 
-func (e *Editor) hoveredResizer() *columnHandle {
-	if e.ReadOnly || !e.pointerInside || e.dragging || e.dragID != "" || len(e.resizers) == 0 {
+func resizerHit(r *columnHandle, px, py float32) bool {
+	if r == nil {
+		return false
+	}
+	if r.isRowHeight {
+		return math.Abs(float64(py-r.y)) <= 3 && px >= r.x && px <= r.x+r.width
+	}
+	return math.Abs(float64(px-r.x)) < 5 && py >= r.y && py <= r.y+r.h
+}
+
+func (e *Editor) resizerAt(px, py float32) *columnHandle {
+	if e.ReadOnly || len(e.resizers) == 0 {
 		return nil
 	}
-	px, py := e.pointer.X, e.pointer.Y
 	start, end := 0, len(e.resizers)
 	if e.hasLazyY && len(e.handleEnds) == len(e.handles) && len(e.handles) > 0 {
-		hs, he := e.visibleHandleRange(py, py)
+		hs, he := e.visibleHandleRange(py-8, py+8)
 		if hs >= len(e.handleEnds) || he == 0 {
 			return nil
 		}
@@ -221,13 +230,27 @@ func (e *Editor) hoveredResizer() *columnHandle {
 		}
 		end = e.handleEnds[min(he, len(e.handleEnds))-1].resEnd
 	}
+	// Prefer column border handles over horizontal row-height borders at corners.
 	for i := start; i < end; i++ {
 		r := e.indexedResizer(i)
-		if math.Abs(float64(px-r.x)) < 5 && py >= r.y && py <= r.y+r.h {
+		if !r.isRowHeight && resizerHit(r, px, py) {
+			return r
+		}
+	}
+	for i := start; i < end; i++ {
+		r := e.indexedResizer(i)
+		if r.isRowHeight && resizerHit(r, px, py) {
 			return r
 		}
 	}
 	return nil
+}
+
+func (e *Editor) hoveredResizer() *columnHandle {
+	if e.ReadOnly || !e.pointerInside || e.dragging || e.dragID != "" || len(e.resizers) == 0 {
+		return nil
+	}
+	return e.resizerAt(e.pointer.X, e.pointer.Y)
 }
 
 // paintColumnsResizers draws the subtle middle-seam grip on hovered multi-column

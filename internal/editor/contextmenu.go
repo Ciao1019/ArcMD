@@ -598,7 +598,7 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 		}
 		t := c.Theme()
 		pal := glassMenuColors(t, e.page)
-		hasSelection := e.Anchor != e.Caret || len(e.blocks.ids) > 0
+		hasSelection := e.Anchor != e.Caret || len(e.blocks.ids) > 0 || e.tableCellSel.ok
 		noContent := e.Len() == 0 && len(e.blocks.ids) == 0
 
 		// Resolve block background target: multi-block selection or caret block.
@@ -1052,6 +1052,32 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 		}
 
 		if !e.ReadOnly && len(e.blocks.ids) == 0 {
+			if leaf := e.Engine.LeafAt(e.Caret); leaf.Block != nil && leaf.Block.Kind == "cell" {
+				if table, _, _, ok := e.Engine.CellAt(leaf.Block.ID); ok && table != nil {
+					glassMenuSeparator(pal)
+					tableID, cellID := table.ID, leaf.Block.ID
+					selCell, _ := menuRow(m.Item(), iconTable, s.Color{}, i18n.T("选中单元格"), "", false, false)
+					selCell.OnClick(func() {
+						e.SelectTableCell(tableID, cellID)
+						e.Focus()
+					})
+					hdrItem, _ := menuRowOpts(m.Item(), iconTableHeader, i18n.T("标题行"), bodyMenuRowOpts{checked: document.TableHasHeader(table)})
+					hdrItem.OnClick(func() {
+						e.Engine.SetTableHeader(tableID, table.NoHeader)
+						e.sync()
+						e.Focus()
+					})
+					if document.TableHasCustomSize(table) {
+						resetLabel := tableResetSizeLabel(table)
+						resetItem, _ := menuRow(m.Item(), iconRotateCcw, s.Color{}, resetLabel, "", false, false)
+						resetItem.OnClick(func() {
+							e.Engine.ResetTableSize(tableID)
+							e.sync()
+							e.Focus()
+						})
+					}
+				}
+			}
 			var codeBlock *document.Block
 			if e.contextCodeID != "" {
 				codeBlock = e.blockByID(e.contextCodeID)

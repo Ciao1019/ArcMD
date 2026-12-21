@@ -1063,7 +1063,12 @@ func (e *exporter) renderTableBlock(b *document.Block, availWidthDxa, baseIndent
 	buf.WriteString(`</w:tblBorders>`)
 	buf.WriteString(`<w:tblLayout w:type="fixed"/>`)
 	buf.WriteString(`<w:tblCellMar><w:top w:w="100" w:type="dxa"/><w:left w:w="140" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/><w:right w:w="140" w:type="dxa"/></w:tblCellMar>`)
-	buf.WriteString(`<w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>`)
+	hasHeader := document.TableHasHeader(b)
+	firstRowFlag := "1"
+	if !hasHeader {
+		firstRowFlag = "0"
+	}
+	fmt.Fprintf(&buf, `<w:tblLook w:val="04A0" w:firstRow="%s" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>`, firstRowFlag)
 	buf.WriteString(`</w:tblPr>`)
 
 	buf.WriteString(`<w:tblGrid>`)
@@ -1073,12 +1078,14 @@ func (e *exporter) renderTableBlock(b *document.Block, availWidthDxa, baseIndent
 	buf.WriteString(`</w:tblGrid>`)
 
 	for r := 0; r < numRows; r++ {
-		buf.WriteString(`<w:tr>`)
-		if r == 0 {
-			buf.WriteString(`<w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>`)
-		} else {
-			buf.WriteString(`<w:trPr><w:cantSplit/></w:trPr>`)
+		buf.WriteString(`<w:tr><w:trPr><w:cantSplit/>`)
+		if hasHeader && r == 0 {
+			buf.WriteString(`<w:tblHeader/>`)
 		}
+		if rh := b.Children[r].RowHeight; rh > 0 {
+			fmt.Fprintf(&buf, `<w:trHeight w:val="%d" w:hRule="atLeast"/>`, int(math.Round(float64(rh*dxaPerDIP))))
+		}
+		buf.WriteString(`</w:trPr>`)
 
 		for c := 0; c < numCols; c++ {
 			pl := grid[r][c]
@@ -1093,7 +1100,7 @@ func (e *exporter) renderTableBlock(b *document.Block, availWidthDxa, baseIndent
 			shdHex := ""
 			if pl.cell != nil && pl.cell.Background != "" {
 				shdHex = e.blockFillHex(pl.cell.Background)
-			} else if pl.anchorRow == 0 {
+			} else if hasHeader && pl.anchorRow == 0 {
 				shdHex = hdrHex
 			}
 
@@ -1136,7 +1143,7 @@ func (e *exporter) renderTableBlock(b *document.Block, availWidthDxa, baseIndent
 						rels:        rels,
 						inFootnote:  inFootnote,
 						maxWidthDIP: float32(max(240, spanW-280)) / dxaPerDIP,
-						defaultBold: r == 0,
+						defaultBold: hasHeader && r == 0,
 					})
 				}
 				p.WriteString(`</w:p>`)

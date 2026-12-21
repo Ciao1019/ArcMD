@@ -79,6 +79,8 @@ var (
 	iconImage     = lucide(`<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>`)
 )
 
+var iconTableHeader = lucide(`<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/>`)
+
 // Icons of the block menu.
 var (
 	iconIndent        = lucide(`<path d="M21 5H11"/><path d="M21 12H11"/><path d="M21 19H11"/><path d="m3 8 4 4-4 4"/>`)

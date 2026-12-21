@@ -29,9 +29,11 @@ import (
 // list start numbers, version 11 inline images, image heights, and text block
 // backgrounds, version 12 per-document heading numbering, version 13
 // blockquotes with structured children, version 14 hierarchical list
-// numbering, and version 15 table cell vertical alignment. Older documents
-// are read and migrated in memory, and written back only when edited.
-const CurrentVersion = 16 // Version 16 separates text backgrounds from highlights.
+// numbering, version 15 table cell vertical alignment, version 16 separate
+// text backgrounds from highlights, and version 17 table header row toggle,
+// explicit table pixel widths, and row heights. Older documents are read and
+// migrated in memory, and written back only when edited.
+const CurrentVersion = 17 // Version 17 adds table header toggle, explicit table width, and row heights.
 
 // HeadingNumberingKey stores the page's numbering preference in Markdown frontmatter.
 const HeadingNumberingKey = "arcmd-heading-numbering"
@@ -182,6 +184,9 @@ type Block struct {
 	Align       string          `json:"align,omitempty"`
 	VAlign      string          `json:"valign,omitempty"`
 	Widths      []float32       `json:"widths,omitempty"`
+	TableWidth  float32         `json:"tableWidth,omitempty"` // Explicit table total width in DIP (version 17); 0 fits container.
+	NoHeader    bool            `json:"noHeader,omitempty"`   // Table first row is regular data, not a header (version 17).
+	RowHeight   float32         `json:"rowHeight,omitempty"`  // Custom minimum height of a table row in DIP (version 17); 0 is auto.
 	// Color is a callout's color, one of CalloutColors (version 2).
 	Color string `json:"color,omitempty"`
 	// Folded is the saved fold state. On a toggle it is the authored default.
@@ -580,8 +585,43 @@ func (d *Document) migrate() error {
 	if d.Version < 15 && v15(d.Blocks) {
 		return errors.New("document: cell vertical alignment requires version 15")
 	}
+	if d.Version < 17 && hasV17TableFields(d.Blocks) {
+		return errors.New("document: table header toggle, explicit table width, and row heights require version 17")
+	}
 	d.Version = CurrentVersion
 	return nil
+}
+
+func hasV17TableFields(blocks []*Block) bool {
+	for _, b := range blocks {
+		if b != nil && (b.TableWidth != 0 || b.NoHeader || b.RowHeight != 0 || hasV17TableFields(b.Children)) {
+			return true
+		}
+	}
+	return false
+}
+
+// TableHasHeader reports whether b is a table whose first row is styled and
+// treated as a header row.
+func TableHasHeader(b *Block) bool {
+	return b != nil && b.Kind == "table" && !b.NoHeader
+}
+
+// TableHasCustomSize reports whether a table has custom column widths, an
+// explicit total width, or any custom row height.
+func TableHasCustomSize(b *Block) bool {
+	if b == nil || b.Kind != "table" {
+		return false
+	}
+	if len(b.Widths) > 0 || b.TableWidth > 0 {
+		return true
+	}
+	for _, row := range b.Children {
+		if row != nil && row.RowHeight > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func hasBlockKind(blocks []*Block, kind string) bool {
@@ -598,8 +638,8 @@ func (d *Document) Encode() (string, error) {
 	return d.encode(false)
 }
 
-// EncodeFile keeps .arcmd files readable by v15 clients until the document
-// actually needs a v16 text background. A later schema must opt in separately.
+// EncodeFile keeps .arcmd files readable by older clients until the document
+// actually uses a newer schema feature.
 func (d *Document) EncodeFile() (string, error) {
 	return d.encode(true)
 }
@@ -608,10 +648,14 @@ func (d *Document) encode(file bool) (string, error) {
 	if err := d.Validate(); err != nil {
 		return "", err
 	}
-	if file && CurrentVersion == 16 && !unsupportedTextColors(d.Blocks, 15) {
+	if file && !hasV17TableFields(d.Blocks) {
 		// Saves can run concurrently with editing. Only change the copy's header.
 		wire := *d
-		wire.Version = 15
+		if unsupportedTextColors(d.Blocks, 15) {
+			wire.Version = 16
+		} else {
+			wire.Version = 15
+		}
 		d = &wire
 	}
 	var out bytes.Buffer
@@ -772,6 +816,9 @@ func (dh *docHasher) block(b *Block, includeLeafRuns bool, leafOverrides map[str
 	for _, w := range b.Widths {
 		dh.float32(w)
 	}
+	dh.float32(b.TableWidth)
+	dh.bool(b.NoHeader)
+	dh.float32(b.RowHeight)
 	dh.str(b.Color)
 	dh.bool(b.Folded)
 	dh.str(b.Background)
@@ -890,6 +937,7 @@ func SameBlock(a, b *Block) bool {
 		a.Level != b.Level || a.Indent != b.Indent || a.Start != b.Start ||
 		a.Checked != b.Checked || a.Language != b.Language ||
 		a.URL != b.URL || a.Align != b.Align || a.VAlign != b.VAlign ||
+		a.TableWidth != b.TableWidth || a.NoHeader != b.NoHeader || a.RowHeight != b.RowHeight ||
 		a.Color != b.Color || a.Folded != b.Folded ||
 		a.Background != b.Background || a.ColSpan != b.ColSpan ||
 		a.RowSpan != b.RowSpan || a.Emoji != b.Emoji ||
@@ -1006,6 +1054,15 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 		}
 		if !(b.ImageHeight >= 0 && b.ImageHeight <= 10000) || b.ImageHeight != 0 && b.Kind != "image" {
 			return errors.New("document: invalid image height")
+		}
+		if !(b.TableWidth >= 0 && b.TableWidth <= 10000) || b.TableWidth != 0 && b.Kind != "table" {
+			return errors.New("document: invalid table width")
+		}
+		if b.NoHeader && b.Kind != "table" {
+			return errors.New("document: header flag outside table")
+		}
+		if !(b.RowHeight >= 0 && b.RowHeight <= 10000) || b.RowHeight != 0 && b.Kind != "row" {
+			return errors.New("document: invalid table row height")
 		}
 		if b.Kind == "footnote" && (b.NoteLabel == "" || len(b.NoteLabel) > 1000 || strings.ContainsAny(b.NoteLabel, "[]\n\r\t ")) || b.Kind != "footnote" && b.NoteLabel != "" {
 			return errors.New("document: invalid footnote label")
