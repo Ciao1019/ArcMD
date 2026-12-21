@@ -550,7 +550,7 @@ func (a *App) trashImageFile(d *document, src string) bool {
 	}
 	// The editor has already removed the image block/run before invoking TrashImageFile.
 	// Refuse if any other reference still points to this file.
-	if a.collectSpaceAttachmentRefs(d.space, false)[targetEval] > 0 {
+	if a.hasLocalImageReferences(d.space, targetEval) {
 		a.notify("图片仍在其他位置被引用，已保留原文件。")
 		return false
 	}

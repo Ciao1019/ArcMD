@@ -177,7 +177,7 @@ type App struct {
 	// frame; dropped whenever files change.
 	imgResolved map[imageKey]resolvedImage
 	imgRefGen   uint64
-	imgRefCache map[string]cachedImageRefCount
+	imgRefCache imageRefIndex
 	// selfWrites remembers the files ArcMD just wrote, so its own asset
 	// writes do not trigger attachment relinking.
 	selfWrites map[string]time.Time
@@ -1342,7 +1342,6 @@ func (a *App) probeImageResourceFor(d *document, url string) editor.ImageResourc
 func (a *App) invalidateResolvedImages() {
 	a.imgResolved = nil
 	a.imgRefGen++
-	clear(a.imgRefCache)
 	a.invalidateNoteTargets()
 }
 
@@ -1361,7 +1360,6 @@ func (a *App) refreshTree() {
 	a.treeEpoch++
 	a.treeFor = ""
 	a.imgRefGen++
-	clear(a.imgRefCache)
 	a.invalidatePageDBCache("")
 	a.invalidateNoteTargets()
 	a.syncTree()
