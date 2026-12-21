@@ -68,6 +68,14 @@ func (e *Editor) layoutHeader(o Options) float32 {
 	if e.noteSectionChild {
 		return sectionInsetY
 	}
+	if e.hideHeader {
+		top := float32(4)
+		if e.headerSlotH > 0 {
+			top = e.headerSlotH + 10
+		}
+		h.titleTop = top
+		return top
+	}
 	y := float32(pageTop)
 	if cover := e.Doc.Cover; cover != "" {
 		h.coverRect = ui.Rect{X: 0, Y: 0, W: o.Width, H: coverHeight}
@@ -174,6 +182,9 @@ func (e *Editor) paintHeader(p *ui.Painter, bounds ui.Rect) {
 // headerShown reports whether the pointer is at the top of the page, where
 // the header offers its buttons.
 func (e *Editor) headerShown() bool {
+	if e.hideHeader {
+		return false
+	}
 	return e.header.iconOpen || e.header.coverOpen || e.header.moving ||
 		e.pointerInside && e.pointer.Y < e.header.titleTop+56 && e.pointer.Y >= e.Scroll.Y()-1
 }
@@ -200,7 +211,7 @@ func (e *Editor) headerButton(key string, icon *ui.SVG, label string, solid bool
 // add an icon or a cover above the title, change or remove the cover on
 // it, and the icon itself, which opens its picker.
 func (e *Editor) headerControls() {
-	if e.printing {
+	if e.printing || e.hideHeader {
 		return
 	}
 	h := &e.header

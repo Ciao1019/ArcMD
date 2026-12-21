@@ -223,11 +223,14 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 	removedLocks := false
 	var treeNodes []*vault.Node
 	treeLoaded := false
-	cardsTouched := false
+	cardsTouched, cardAssetsTouched := false, false
 	var touchedCommentSidecars map[string]bool
 	for _, e := range events {
 		if e.Path == "." || within(e.Path, cards.DirName) || within(e.OldPath, cards.DirName) {
 			cardsTouched = true
+			if e.Path == "." || !vault.IsMarkdown(e.Path) && !vault.IsMarkdown(e.OldPath) {
+				cardAssetsTouched = true
+			}
 		}
 		ep := filepath.ToSlash(e.Path)
 		op := filepath.ToSlash(e.OldPath)
@@ -295,9 +298,22 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 		a.saveState()
 	}
 	if cardsTouched && a.cardIndex != nil {
-		a.releaseNoteResource(a.cardImgDocs[id])
-		delete(a.cardImgDocs, id)
-		a.refreshCards()
+		if cardAssetsTouched {
+			a.releaseNoteResource(a.cardImgDocs[id])
+			delete(a.cardImgDocs, id)
+			for key, entry := range a.noteCache {
+				if res := entry.resource; res != nil && res.space == sp && cards.IsCardPath(res.rel) {
+					a.noteRevision++
+					entry.revision = a.noteRevision
+					a.noteCache[key] = entry
+				}
+			}
+		}
+		// An in-place cover save already updated the index. Verify the
+		// actual bytes before treating a watch event as our own echo.
+		if len(events) != 1 || !a.indexedCardWrite(sp, events[0]) {
+			a.refreshCards()
+		}
 	}
 	if structural {
 		delete(a.pageTrees, id)
@@ -328,6 +344,19 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 		}
 	}
 
+}
+
+func (a *App) indexedCardWrite(sp *space.Space, event mygo.FileEvent) bool {
+	if !vault.IsMarkdown(event.Path) || event.Op != mygo.FileWrite && event.Op != mygo.FileCreate &&
+		!(event.Op == mygo.FileRename && strings.HasPrefix(path.Base(event.OldPath), ".")) {
+		return false
+	}
+	card, ok := a.cardIndex.FindByRel(sp.ID, event.Path)
+	if !ok || card.RelPath != filepath.ToSlash(event.Path) {
+		return false
+	}
+	raw, err := vault.Read(sp.Root, card.RelPath)
+	return err == nil && card.MatchesContent(raw)
 }
 
 // knownWatcherOverwrite reports whether an atomic save overwrite emitted as

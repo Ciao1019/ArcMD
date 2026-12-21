@@ -264,30 +264,21 @@ func (a *App) openTrash() { a.openLibrary(libTrash) }
 // openPlugins shows the plugins.
 func (a *App) openPlugins() { a.openLibrary(libPlugins) }
 
-// libraryWidth is the sidebar's width with the library in it, the window
-// width wide: the rail and the list, or on the Spaces page as wide as
-// every card needs, leaving the document some room (the cards scroll
-// sideways when they do not fit).
+// libraryWidth is the sidebar's width with the library open: every library page
+// keeps a consistent width so the document peek on the right stays fixed at 25%
+// of the window width without stretching back and forth across tabs.
 func (a *App) libraryWidth(window float32) float32 {
 	base := float32(libraryRail + libraryList)
-	if a.library.page == libCards {
-		room := float32(libraryPageRoom)
-		if caption := a.captionWidth(); caption > 0 {
-			room = 8 + 30 + 2 + caption
-		}
-		want := min(float32(1060), max(float32(760), window-room))
-		return max(base, min(want, window-room))
-	}
-	if a.library.page != libSpaces {
+	if window <= 0 {
 		return base
 	}
-	n := float32(len(a.state.Spaces))
-	want := libraryRail + libraryCardLead + n*libraryCardW + max(n-1, 0)*libraryCardGap + libraryPlusGap + libraryPlus + libraryTrail
-	room := float32(libraryPageRoom)
+	room := max(window*0.25, float32(libraryPageRoom))
 	if caption := a.captionWidth(); caption > 0 {
-		room = 8 + 30 + 2 + caption
+		room = max(room, 8+30+2+caption)
 	}
-	return max(base, min(want, window-room))
+	avail := window - room
+	minW := min(base, max(float32(libraryRail+160), window-float32(libraryPageRoom)))
+	return max(minW, avail)
 }
 
 // libraryInk is the library's ink: black on light chrome, white on dark,
@@ -301,6 +292,17 @@ func (a *App) libraryView(width float32) {
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		if a.modalBlocksLibraryEsc() {
 			return
+		}
+		if a.library.page == libCards {
+			if a.cardUI.detailCoverMoving {
+				a.cardUI.detailCoverMoving = false
+				a.modelChanged()
+				return
+			}
+			if a.cardUI.detailEditing {
+				a.exitCardQuickEdit(false)
+				return
+			}
 		}
 		if m := l.move; m != nil && !m.settling {
 			m.canceled = true // Escape gives up a card's drag first

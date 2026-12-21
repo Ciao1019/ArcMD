@@ -22,6 +22,7 @@ type TagBadge struct {
 // metrics follow a Feishu-style theme. ArcMD's app passes them from internal/app/theme.go; a zero Page is derived from the
 // ui.Theme, so tests and other hosts need none.
 type Page struct {
+	CardColors CardKindColors
 	// Marker colors list bullets, numbers and a done task's check.
 	Marker s.Color
 	// Caption is secondary text: quotes, line numbers, labels.

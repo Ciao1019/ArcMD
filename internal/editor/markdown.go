@@ -1303,10 +1303,15 @@ func splitObsidianImageParagraph(text string, start, end int, in []parser.Inline
 			if imgURL, alt, width, ok := parseObsidianImageEmbed(trimmedRight); ok {
 				flushProse()
 				matched = true
+				align := ""
+				if _, _, isSection := wiki.ParseSectionRef(imgURL); isSection {
+					alt, align = splitSectionAlignLabel(alt)
+				}
 				blocks = append(blocks, &document.Block{
 					ID:         nextID(),
 					Kind:       "image",
 					Indent:     indent,
+					Align:      align,
 					URL:        imgURL,
 					ImageWidth: width,
 					Runs:       []document.Run{{Text: alt}},
@@ -4022,11 +4027,57 @@ func formatMarkdownDest(dest string) string {
 	return dest
 }
 
+func splitSectionAlignLabel(label string) (clean, align string) {
+	if label == "" {
+		return "", ""
+	}
+	var kept []string
+	for _, part := range strings.Split(label, "|") {
+		tok := strings.TrimSpace(part)
+		if tok == "" {
+			continue
+		}
+		if k, v, ok := strings.Cut(tok, "="); ok && strings.EqualFold(strings.TrimSpace(k), "align") {
+			switch strings.ToLower(strings.TrimSpace(v)) {
+			case "center":
+				align = "center"
+			case "right":
+				align = "right"
+			case "left", "":
+				align = ""
+			default:
+				kept = append(kept, tok)
+			}
+			continue
+		}
+		kept = append(kept, tok)
+	}
+	return strings.Join(kept, "|"), align
+}
+
+func formatSectionAlignLabel(label, align string) string {
+	clean, _ := splitSectionAlignLabel(label)
+	var extra string
+	switch strings.ToLower(strings.TrimSpace(align)) {
+	case "center":
+		extra = "align=center"
+	case "right":
+		extra = "align=right"
+	}
+	if extra == "" {
+		return clean
+	}
+	if clean == "" {
+		return extra
+	}
+	return clean + "|" + extra
+}
+
 func exportImageMarkdown(b *document.Block, align string) string {
 	if _, _, ok := wiki.ParseSectionRef(b.URL); ok {
 		ref := b.URL
-		if b.Text() != "" {
-			ref += "|" + b.Text()
+		if label := formatSectionAlignLabel(b.Text(), align); label != "" {
+			ref += "|" + label
 		}
 		return "![[" + ref + "]]"
 	}
