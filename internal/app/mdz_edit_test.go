@@ -782,3 +782,68 @@ func TestMDZInPlaceEditSymlinkNoticeNoManifestAndLeavePrompt(t *testing.T) {
 		}
 	})
 }
+
+func TestMDZRejectedSaveKeepsOriginal(t *testing.T) {
+	raw, _ := buildRichEditableTestMDZ(t)
+	full := filepath.Join(t.TempDir(), "Original.mdz")
+	if err := os.WriteFile(full, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	arc, snapPath, hash, mod, size, err := openMDZSnapshot(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer arc.Close()
+	if snapPath != "" {
+		defer os.Remove(snapPath)
+	}
+
+	// The reader rejects an entry over 1 MiB with a compression ratio above 200.
+	doc := model.New()
+	doc.Blocks[0].Runs = []model.Run{{Text: strings.Repeat("abcd", 300000)}}
+	snap := mdzSaveSnapshot{
+		baseArchive: arc, fullPath: full, expectedModNano: mod, expectedSize: size,
+		expectedHash: hash, hashKnown: true,
+		pages: map[string]mdzPageSaveInput{"index.md": {doc: doc}},
+	}
+	res := executeMDZSave(snap, false)
+	if !errors.Is(res.err, mdz.ErrLimitExceeded) {
+		t.Fatalf("expected the reader's safety limit, got %v", res.err)
+	}
+	got, err := os.ReadFile(full)
+	if err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("rejected save changed the original archive (read error %v)", err)
+	}
+}
+
+func TestMDZSaveStagedInlineImage(t *testing.T) {
+	a, tt := newTestApp(t)
+	raw, entries := buildRichEditableTestMDZ(t)
+	full := filepath.Join(a.state.ActiveSpace().Root, "Inline.mdz")
+	if err := os.WriteFile(full, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("Inline.mdz")
+	settle(tt)
+	a.setDocumentReadOnly(a.doc, false)
+	m := a.doc.mdz
+	m.openPage("guide/setup.md", true, "")
+	ed := m.activeEditor()
+	data := entries["images/diagram.png"]
+	name, url := m.stageAsset(m.currentPage, "inline.png", data)
+	ed.Engine.Edit(func() {
+		ed.Doc.Blocks[1].Runs = []model.Run{
+			{Text: "See "},
+			model.InlineImageRun(model.InlineImage{URL: url, Alt: "diagram"}, model.Style{}),
+			{Text: " for details."},
+		}
+	})
+	if err := a.doc.save(); err != nil {
+		t.Fatal(err)
+	}
+	got := readZIPRawMap(t, full)
+	if !bytes.Contains(got["guide/setup.md"], []byte(url)) || !bytes.Equal(got[name], data) {
+		t.Fatalf("inline image %s not saved with its page: %q", name, got["guide/setup.md"])
+	}
+}
