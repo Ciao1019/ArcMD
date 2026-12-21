@@ -35,6 +35,19 @@ https://github.com/user-attachments/assets/3054c150-eaed-4c51-ad8c-69cd7e30afee
 >
 > When Arc entered maintenance mode, we couldn't let go of its vertical sidebar, vibrant Spaces, effortless Favorites, and calm breathing canvas — so we carried that craft into local Markdown with pure Go and [MyGo](https://github.com/egoist/mygo) Native UI. For everyone who believes software should have taste and touch.
 
+<table>
+  <tr>
+    <td width="76" align="center" valign="middle">
+      <a href="https://kestray.wl.do"><img src="https://kestray.wl.do/media/kestray-64.png" width="52" height="52" alt="Kestray" /></a>
+    </td>
+    <td>
+      <strong>✨ Enjoying ArcMD? Check out my other product: <a href="https://kestray.wl.do">Kestray</a></strong><br>
+      Hit a shortcut to find any clue on your computer — files, semantic matches by meaning, words spoken in voice recordings, and that exact subtitle line in a video. <strong>A phrase, a voice clip, a frame of subtitles — there in milliseconds.</strong><br><br>
+      <a href="https://kestray.wl.do"><img src="https://img.shields.io/badge/Try_Kestray-kestray.wl.do-F25F11" alt="Try Kestray" /></a>
+    </td>
+  </tr>
+</table>
+
 ## Homebrew
 
 The notarized desktop app requires macOS 13 or later and links the `arcmd` CLI.

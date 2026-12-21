@@ -35,6 +35,19 @@ https://github.com/user-attachments/assets/3054c150-eaed-4c51-ad8c-69cd7e30afee
 >
 > The Browser Company 宣布 Arc 步入维护模式的那天，我们不舍得那些竖向侧栏、多彩 Space、全局收藏与安静克制的呼吸感。于是用纯 Go 与 [MyGo](https://github.com/egoist/mygo) Native UI，在本地文档编辑的世界里把它延续下去——献给相信「软件应该有审美与触感」的创作者。
 
+<table>
+  <tr>
+    <td width="76" align="center" valign="middle">
+      <a href="https://kestray.wl.do"><img src="https://kestray.wl.do/media/kestray-64.png" width="52" height="52" alt="Kestray" /></a>
+    </td>
+    <td>
+      <strong>✨ 如果觉得产品不错，也可以支持下我的其他产品：<a href="https://kestray.wl.do">Kestray</a></strong><br>
+      按下快捷键，马上搜到电脑里的任何线索——文件、按意思找的内容、录音里说过的话，还有视频里的那一句字幕。<strong>一句话、一段录音、一帧字幕，毫秒直达。</strong><br><br>
+      <a href="https://kestray.wl.do"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%BD%93%E9%AA%8C_Kestray-kestray.wl.do-F25F11" alt="立即体验 Kestray" /></a>
+    </td>
+  </tr>
+</table>
+
 ## Homebrew
 
 桌面版需要 macOS 13 或更高版本。安装已公证的原生应用时会同时链接 `arcmd` 命令行工具。
