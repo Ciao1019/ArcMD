@@ -81,3 +81,22 @@ func TestInsertSameImageDeduplicatesInTargetAssetsFolder(t *testing.T) {
 		t.Fatalf("expected dup-2.png for different image bytes: %v", err)
 	}
 }
+
+func TestImageDecodeCompletionCannotReplaceNewerPixels(t *testing.T) {
+	full := filepath.Join(t.TempDir(), "x.png")
+	if err := os.WriteFile(full, encodeSolidPNG(t, 3, 2, color.RGBA{A: 255}), 0644); err != nil {
+		t.Fatal(err)
+	}
+	d := &document{}
+	done := make(chan func(), 1)
+	if !d.imageResourceFrom(full, "x", func(f func()) { done <- f }).Loading {
+		t.Fatal("expected async decode")
+	}
+	finish := <-done
+	d.seedImageCache("x", full, makeSolidRGBA(3, 2, color.RGBA{R: 255, A: 255}))
+	want := d.imgCache["x"].resource.Bitmap
+	finish()
+	if d.imgCache["x"].resource.Bitmap != want {
+		t.Fatal("obsolete decode replaced a newer cache entry")
+	}
+}
