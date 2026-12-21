@@ -2685,7 +2685,7 @@ func buildCLIRegistry() []CommandSpec {
 				{Name: "space", ValueHint: "<name>", Complete: "space", Description: "Target Space name, ID, or folder"},
 				{Name: "model", ValueHint: "<model>", Description: "Override AI model name"},
 				{Name: "base-url", ValueHint: "<url>", Description: "Override AI API base URL"},
-				{Name: "protocol", ValueHint: "auto|chat-completions|responses", Values: []string{"auto", "chat-completions", "responses"}, Description: "API protocol"},
+				{Name: "protocol", ValueHint: "auto|chat-completions|responses|anthropic", Values: []string{"auto", "chat-completions", "responses", "anthropic"}, Description: "API protocol"},
 				{Name: "max-steps", ValueHint: "<n>", Description: "Max agent tool-calling steps"},
 			},
 			Flags:    []FlagSpec{{Name: "v", Description: "Print full tool results"}},

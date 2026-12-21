@@ -156,6 +156,13 @@ func TestLoadUnknownAIProtocol(t *testing.T) {
 	if err != nil || p.AI.Protocol != "" || p.AI.Model != "custom" {
 		t.Fatalf("loaded %+v, %v", p, err)
 	}
+	if err := os.WriteFile(s.Path, []byte(`{"version":1,"ai":{"model":"claude-opus-5-5","protocol":"anthropic"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err = s.Load()
+	if err != nil || p.AI.Protocol != "anthropic" || p.AI.Model != "claude-opus-5-5" {
+		t.Fatalf("loaded anthropic %+v, %v", p, err)
+	}
 }
 
 func TestMaxHeightNormalizeAndRoundTrip(t *testing.T) {
