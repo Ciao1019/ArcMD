@@ -176,6 +176,13 @@ func Wrap(key string, opts Options, wrapStyle []style.Attr, scrollStyle []style.
 // mounts the unified floating overlay scrollbar(s) inside the current parent
 // element (which must be the wrapper box matching scrollEl's bounds).
 func Attach(scrollEl ui.Element, opts Options) {
+	AttachHost(scrollEl, scrollEl, opts)
+}
+
+// AttachHost works like Attach, but listens for wheel events on wheelHost
+// instead of scrollEl. Use this for virtual containers like ui.List whose own
+// internal x.onScroll callback would be overwritten by scrollEl.OnScroll.
+func AttachHost(scrollEl, wheelHost ui.Element, opts Options) {
 	v, h := opts.axes()
 	state := opts.Track
 	if state == nil {
@@ -191,10 +198,11 @@ func Attach(scrollEl ui.Element, opts Options) {
 		notifyH = mountAxis(state, true, v, opts)
 	}
 	// Listen for real user wheel / trackpad gestures without consuming them:
-	// MyGo runs non-virtual OnScroll handlers before native ScrollView scrolling,
-	// so returning false preserves smooth scrolling and outer swipe handlers
-	// while ensuring programmatic layout/anchor adjustments never flash the bar.
-	scrollEl.OnScroll(func(ev ui.ScrollEvent) bool {
+	// MyGo runs non-virtual OnScroll handlers before native ScrollView or
+	// virtual List scrolling, so returning false preserves smooth scrolling
+	// and outer swipe handlers while ensuring programmatic layout/anchor
+	// adjustments never flash the bar.
+	wheelHost.OnScroll(func(ev ui.ScrollEvent) bool {
 		if notifyV != nil && ev.DY != 0 {
 			notifyV(ev.DX, ev.DY)
 		}
@@ -315,7 +323,7 @@ func mountAxis(state *ui.ScrollState, horizontal, hasOtherAxis bool, opts Option
 		return opts.Insets
 	}
 
-	bar := ui.Box().Key("uiscroll" + keySuffix).Style(style.Position(style.Absolute))
+	bar := ui.Box().Key("uiscroll"+keySuffix).Style(style.Position(style.Absolute), style.Cursor(style.CursorDefault))
 	if horizontal {
 		bar.Style(
 			style.Height(Gutter),
@@ -459,7 +467,7 @@ func mountAxis(state *ui.ScrollState, horizontal, hasOtherAxis bool, opts Option
 	}
 
 	bar.OnPointer(func(ev ui.PointerEvent) {
-		if ev.Button != 0 && ev.Kind != ui.PointerCancel {
+		if ev.Kind == ui.PointerPress && ev.Button != 0 {
 			return
 		}
 		bounds := bar.LayoutBounds()

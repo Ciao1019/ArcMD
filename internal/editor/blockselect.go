@@ -359,6 +359,16 @@ func (e *Editor) blockSelectionRect(bounds ui.Rect) (ui.Rect, bool) {
 	if plan := e.currentDragPlan(); plan.active && first >= plan.first && last <= plan.last {
 		return ui.Rect{}, false
 	}
+	if first == last {
+		id := e.handles[first].id
+		if r, ok := e.compactRect(id); ok {
+			dx, dy := e.visualOffset(*e.indexedRow(e.rowIDs[id]))
+			r.X += bounds.X + dx - 4
+			r.Y += bounds.Y + dy - 4
+			r.W += 8
+			return r, true
+		}
+	}
 	var visTop, visBottom float32
 	for i := first; i <= last; i++ {
 		h := e.indexedHandle(i)

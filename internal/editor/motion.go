@@ -804,10 +804,90 @@ func (e *Editor) recordTableColAnchors(snap, revChanged bool, decay float32) {
 
 // blockBottom returns the bottom Y of handle index j in page coordinates.
 func (e *Editor) blockBottom(j int) float32 {
+	if e.handles[j].pairSide < 0 {
+		j++
+	}
 	if j+1 < len(e.handles) {
 		return e.indexedHandle(j + 1).top
 	}
 	return e.contentEnd
+}
+
+func (e *Editor) clearBlockDrag() {
+	if e.dragCardHeight > 0 {
+		e.dragCardHeight = 0
+		e.ready = false
+		e.invalidate()
+	}
+	e.dragID, e.dropID, e.dragActive = "", "", false
+	e.dragCard = nil
+	e.handleCardDrop = cardDropTarget{}
+	e.handleImageDrop = imageDropTarget{}
+}
+
+func (e *Editor) blockDragEdge(y float32) float32 {
+	if e.viewport <= 0 {
+		return 0
+	}
+	band := min(float32(64), e.viewport/4)
+	return min(1, max(0, (band-y)/band)) - min(1, max(0, (y-e.viewport+band)/band))
+}
+
+// stepBlockDragScroll runs even when the pointer is stationary. Let a wheel
+// gesture finish before starting edge scrolling so neither cancels the other.
+func (e *Editor) stepBlockDragScroll(scroll ui.Element, delta time.Duration) bool {
+	if !e.dragActive || e.dragID == "" || e.viewport <= 0 {
+		return false
+	}
+	y := e.pointerWindow.Y - scroll.Bounds().Y
+	strength := e.blockDragEdge(y)
+	offset, limit := e.Scroll.Y(), e.Scroll.MaxY()
+	if strength == 0 || strength > 0 && offset <= 0 || strength < 0 && offset >= limit {
+		return false
+	}
+	e.dragScrolling = true
+	if !e.Scroll.Scrolling() {
+		dt := float32(min(delta, 40*time.Millisecond).Seconds())
+		speed := strength * (110 + 820*abs32(strength))
+		e.Scroll.SetY(min(limit, max(0, offset-speed*dt)))
+	}
+	return true
+}
+
+func (e *Editor) updateBlockDrag(x, y float32) {
+	e.dragX, e.dragY = x, y
+	e.dragViewportY = y - e.Scroll.Y()
+	if e.viewport > 0 {
+		e.dragViewportY = min(e.viewport, max(0, e.dragViewportY))
+	}
+	// Crossing cards while edge-scrolling should not repeatedly switch
+	// between a floating preview and a horizontal pairing preview.
+	edge := e.blockDragEdge(e.dragViewportY)
+	if edge > 0 && e.Scroll.Y() > 0 || edge < 0 && e.Scroll.Y() < e.Scroll.MaxY() {
+		e.dragScrolling = true
+	}
+	e.handleImageDrop = imageDropTarget{}
+	var pair cardDropTarget
+	if e.dragActive && !e.dragScrolling && !(len(e.blocks.ids) > 1 && e.blockSelected(e.dragID)) {
+		if blk := e.blockByID(e.dragID); e.compactCardEmbedAt(blk) {
+			pair = e.resolveCardDropTarget(e.dragID, x, y)
+		} else if isPictureBlock(blk) {
+			cand := e.resolveImageDropTarget(e.dragID, x, y)
+			if cand.mode == imageDropSide || cand.mode == imageDropInRow {
+				e.handleImageDrop = cand
+			}
+		}
+	}
+	e.handleCardDrop = pair
+	if len(e.handles) == 0 {
+		return
+	}
+	idx := max(0, sort.Search(len(e.handles), func(i int) bool { return e.indexedHandle(i).top-6 > y })-1)
+	// Keep a settled target through small reversals at the row boundary.
+	if prev := e.handleIndex(e.dropID); prev >= 0 && idx < prev && y >= e.indexedHandle(prev).top-10 {
+		return
+	}
+	e.dropID = e.handles[idx].id
 }
 
 // dragPlan describes the active top-level block drag displacement and slot.
@@ -818,10 +898,21 @@ type dragPlan struct {
 	insertAt     int // Original document index before which to insert, or -1 to stay put.
 	slotY, slotH float32
 	floatDY      float32
+	leavesPair   bool
+}
+
+// The spatial index holds the original geometry. Invert the floating
+// translation when querying it, including after scrolling past the source.
+func (e *Editor) dragPaintWindow(plan dragPlan, lifted bool, margin float32) (float32, float32) {
+	top := e.Scroll.Y()
+	if lifted {
+		top -= plan.floatDY
+	}
+	return top - margin, top + e.viewport + margin
 }
 
 func (e *Editor) currentDragPlan() dragPlan {
-	if e.dragID == "" || !e.dragActive || len(e.handles) == 0 || e.handleImageDrop.mode == imageDropSide || e.handleImageDrop.mode == imageDropInRow {
+	if e.dragID == "" || !e.dragActive || len(e.handles) == 0 || e.handleImageDrop.mode == imageDropSide || e.handleImageDrop.mode == imageDropInRow || e.handleCardDrop.active {
 		return dragPlan{}
 	}
 	old := e.handleIndex(e.dragID)
@@ -843,6 +934,16 @@ func (e *Editor) currentDragPlan() dragPlan {
 	if target < 0 {
 		target = old
 	}
+	// A two-card row has one vertical insertion boundary on each side.
+	// Pulling one member out leaves the original row occupied.
+	leavesPair := first == last && e.handles[first].pairSide != 0
+	if leavesPair && target == first-e.handles[first].pairSide {
+		target = first
+	} else if target < first && e.handles[target].pairSide > 0 {
+		target--
+	} else if target > last && e.handles[target].pairSide < 0 {
+		target++
+	}
 	insertAt := -1
 	switch {
 	case target < first:
@@ -850,20 +951,36 @@ func (e *Editor) currentDragPlan() dragPlan {
 		insertAt = e.handles[target].index
 	case target > last:
 		slotY = e.blockBottom(target) - slotH
+		if leavesPair {
+			slotY += slotH
+		}
 		insertAt = len(e.Doc.Blocks)
 		if target+1 < len(e.handles) {
 			insertAt = e.handles[target+1].index
 		}
 	}
+	// Scroll signals can trail the painted surface by a frame. Anchor the
+	// grip in viewport coordinates using this pass's actual scroll offset.
+	// Keep row displacement animated, but don't pull the grip toward each
+	// passing slot while the page moves beneath a stationary pointer.
+	dy := e.Scroll.Y() + e.dragViewportY - e.dragGrabY - e.indexedHandle(old).top
+	if insertAt >= 0 && !e.reduceMotion && !e.dragScrolling && !e.Scroll.Scrolling() {
+		// Lock the last few pixels, easing out to 1:1 tracking at the rim.
+		dist := slotY - (e.indexedHandle(first).top + dy)
+		radius := min(float32(28), slotH/2)
+		pull := min(1, max(0, (radius-abs32(dist))/(radius-5)))
+		dy += dist * pull * pull
+	}
 	return dragPlan{
-		active:   true,
-		first:    first,
-		last:     last,
-		target:   target,
-		insertAt: insertAt,
-		slotY:    slotY,
-		slotH:    slotH,
-		floatDY:  e.dragY - e.dragStartY,
+		active:     true,
+		first:      first,
+		last:       last,
+		target:     target,
+		insertAt:   insertAt,
+		slotY:      slotY,
+		slotH:      slotH,
+		floatDY:    dy,
+		leavesPair: leavesPair,
 	}
 }
 
@@ -898,6 +1015,10 @@ func (e *Editor) updateDragShifts(dt float64) {
 		switch {
 		case idx >= plan.first && idx <= plan.last:
 			want = 0
+		case plan.leavesPair:
+			if target < plan.first && idx >= target || target > plan.last && idx > target {
+				want = plan.slotH
+			}
 		case target < plan.first && idx >= target && idx < plan.first:
 			want = plan.slotH
 		case target > plan.last && idx > plan.last && idx <= target:
@@ -937,12 +1058,15 @@ func abs32(v float32) float32 {
 
 // visualOffset returns the paint-time (dx, dy) offset for row r.
 func (e *Editor) visualOffset(r row) (dx, dy float32) {
-	if e.printing || e.reduceMotion || r.leaf.Block == nil {
+	if e.printing || r.leaf.Block == nil {
 		return 0, 0
 	}
 	blockID, ownerID := r.leaf.Block.ID, r.leaf.Owner
 	dy = e.ownerVisualDY(ownerID)
 	m := &e.motion
+	if e.reduceMotion {
+		return 0, dy
+	}
 	if ind, ok := m.indents[blockID]; ok {
 		dx += ind.dx
 	}
@@ -963,7 +1087,13 @@ func (e *Editor) visualOffset(r row) (dx, dy float32) {
 }
 
 func (e *Editor) ownerVisualDY(ownerID string) float32 {
-	if e.printing || e.reduceMotion || ownerID == "" {
+	if e.printing || ownerID == "" {
+		return 0
+	}
+	if plan := e.currentDragPlan(); plan.active && e.isDraggedOwner(ownerID, plan) {
+		return plan.floatDY
+	}
+	if e.reduceMotion {
 		return 0
 	}
 	var dy float32
@@ -972,9 +1102,6 @@ func (e *Editor) ownerVisualDY(ownerID string) float32 {
 	}
 	if s, ok := e.motion.dragShifts[ownerID]; ok {
 		dy += s
-	}
-	if plan := e.currentDragPlan(); plan.active && e.isDraggedOwner(ownerID, plan) {
-		dy += plan.floatDY
 	}
 	return dy
 }
@@ -1012,6 +1139,9 @@ func (e *Editor) commitBlockDragMotion(plan dragPlan) {
 		return
 	}
 	m := &e.motion
+	if m.blocks == nil {
+		m.blocks = make(map[string]blockSlide, len(e.handles))
+	}
 	for idx, h := range e.handles {
 		cur := h.top + m.blocks[h.id].dy
 		if idx >= plan.first && idx <= plan.last {

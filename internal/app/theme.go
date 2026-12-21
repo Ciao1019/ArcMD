@@ -474,8 +474,21 @@ func mixThemes(x, y *ui.Theme, f float32) ui.Theme {
 
 // darknessOf is how dark a theme is, from its background: 0 for a light
 // one, 1 for a dark one, and between while two spaces' looks are mixed.
+// Tinted or translucent surfaces (such as spaceModalTheme or custom paper)
+// are never mid-paging blends between LightTheme and DarkTheme, so they use
+// t.Dark directly rather than letting a colored light backdrop wash light-mode
+// ink into mid-gray.
 func darknessOf(t *ui.Theme) float32 {
+	if t == nil {
+		return 0
+	}
 	b := t.Background
+	if b.A < 255 || t.Surface.A < 255 || max(b.R, max(b.G, b.B))-min(b.R, min(b.G, b.B)) > 6 {
+		if t.Dark {
+			return 1
+		}
+		return 0
+	}
 	l := (float32(b.R) + float32(b.G) + float32(b.B)) / (3 * 255)
 	return min(max((0.9-l)/0.7, 0), 1)
 }
@@ -504,6 +517,34 @@ func accentFill(l spaceLook) style.Color {
 	}
 	c.A = 255
 	for i := 0; i < 16 && 1.05/(relLuminance(c)+0.05) < 4.5; i++ {
+		c = c.Mix(black, 0.06)
+	}
+	return c
+}
+
+// accentInk derives a high-contrast foreground text/icon accent from t.Accent
+// for reading directly on t's surface. Because spaceTheme sets t.Accent to
+// accentFill (darkened for white text on solid buttons), dark surfaces lift it
+// toward white so links, tags, and icons remain crisp on dark cards and modals.
+func accentInk(t *ui.Theme) style.Color {
+	if t == nil {
+		return style.Hex("#2563EB")
+	}
+	c := t.Accent
+	if c.A == 0 {
+		if t.Dark {
+			return style.Hex("#93C5FD")
+		}
+		return style.Hex("#2563EB")
+	}
+	c.A = 255
+	if t.Dark {
+		for i := 0; i < 16 && relLuminance(c) < 0.42; i++ {
+			c = c.Mix(white, 0.12)
+		}
+		return c
+	}
+	for i := 0; i < 16 && 1.05/(relLuminance(c)+0.05) < 4.8; i++ {
 		c = c.Mix(black, 0.06)
 	}
 	return c
@@ -984,16 +1025,20 @@ func pageStyleWith(dark bool, cfg *prefs.StyleConfig) editor.Page {
 	return p
 }
 
+var cardColors = editor.DefaultCardKindColors()
+
 // pageStyle are the page's colors beyond the theme, from the same Feishu
 // document theme: blue list markers, gray code blocks with line numbers,
 // and callouts tinted with a matching border. Dark paper has its own.
 func pageStyle(dark bool) editor.Page {
 	if dark {
 		p := darkPageStyle()
+		p.CardColors = cardColors
 		p.ImageShadow = style.Hex("#00000026")
 		return p
 	}
 	return editor.Page{
+		CardColors:  cardColors,
 		ImageShadow: style.Hex("#00000014"),
 		MathBorder:  style.Hex("#DEE0E3"),
 		MathShadow:  style.Hex("#0000001F"),
@@ -1553,12 +1598,21 @@ func spaceModalTheme(base *ui.Theme, l spaceLook) *ui.Theme {
 		cp.SurfaceHover = white.Alpha(0.15)
 		cp.SurfacePressed = white.Alpha(0.06)
 		cp.Border = white.Alpha(0.13)
+		cp.Text = white.Alpha(0.94)
+		cp.TextMuted = white.Alpha(0.70)
 	} else {
 		cp.Background = face.Mix(white, 0.44)
 		cp.Surface = white.Alpha(0.54)
 		cp.SurfaceHover = white.Alpha(0.76)
 		cp.SurfacePressed = white.Alpha(0.38)
 		cp.Border = l.text.Alpha(0.12)
+		if l.text.A > 0 {
+			cp.Text = l.text
+			cp.TextMuted = l.text.Alpha(0.66)
+		} else {
+			cp.Text = black.Alpha(0.92)
+			cp.TextMuted = black.Alpha(0.64)
+		}
 	}
 	applySpaceScrollbar(&cp, accentFill(l), false)
 	return &cp

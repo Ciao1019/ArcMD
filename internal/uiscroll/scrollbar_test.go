@@ -140,3 +140,58 @@ func TestScrollbarHiddenAtRestRevealsOnScrollFadesAndThickensOnHover(t *testing.
 		t.Fatal("expected hovering right 10px gutter to summon scrollbar even without scrolling")
 	}
 }
+
+func TestAttachHostScrollsAndDragsVirtualList(t *testing.T) {
+	state := ui.NewScrollState()
+	th := *ui.LightTheme()
+	th.Background = style.RGB(255, 255, 255)
+	th.Accent = style.Hex("#2563EB")
+	th.ScrollbarStyle = StyleFor(th.Accent, th.Text, false, true)
+
+	items := make([]int, 40)
+	for i := range items {
+		items[i] = i
+	}
+
+	tt := ui.NewTester(func() {
+		ui.Themed(&th).Style(style.Width(200), style.Height(200), style.Background(style.RGB(255, 255, 255))).Children(func() {
+			wrap := ui.Column().Key("vlist:wrap").Style(style.Width(200), style.Height(200))
+			wrap.Children(func() {
+				l := ui.List(items, func(v int) int { return v }, func(v int, _ ui.ListRow) {
+					ui.Box().Style(style.Height(36), style.Background(style.RGB(255, 255, 255)))
+				}).RowHeight(40)
+				l.Key("vlist").Style(style.Grow(1), style.MinHeight(0), style.PaddingEnd(Gutter))
+				AttachHost(l.Element, wrap, Options{Vertical: true, Track: state})
+			})
+		})
+	}, 200, 200)
+	tt.Frame()
+
+	if state.MaxY() <= 100 {
+		t.Fatalf("expected virtual list to overflow: maxY=%v", state.MaxY())
+	}
+	if px, _, _ := countNonWhiteInStrip(tt.Image(), 190, 200, 0, 200); px != 0 {
+		t.Fatalf("expected virtual list scrollbar hidden at rest, found %d pixels", px)
+	}
+
+	// Wheel scrolling over the virtual list scrolls AND reveals the overlay pill.
+	tt.Scroll(ui.Point{X: 100, Y: 100}, 0, 120)
+	tt.Advance(150 * time.Millisecond)
+	tt.Frame()
+	if state.Y() <= 0 {
+		t.Fatalf("expected wheel scroll to move virtual list, got y=%v", state.Y())
+	}
+	if px, _, _ := countNonWhiteInStrip(tt.Image(), 190, 200, 0, 200); px == 0 {
+		t.Fatal("expected virtual list scrollbar visible after wheel scroll")
+	}
+
+	// Dragging the overlay thumb advances the virtual list scroll offset.
+	beforeDrag := state.Y()
+	tt.Press(ui.Point{X: 196, Y: 20}, 0)
+	tt.MoveTo(ui.Point{X: 196, Y: 140})
+	tt.Release(ui.Point{X: 196, Y: 140})
+	tt.Frame()
+	if state.Y() <= beforeDrag+150 {
+		t.Fatalf("expected dragging virtual list scrollbar thumb to scroll significantly: before=%v after=%v", beforeDrag, state.Y())
+	}
+}

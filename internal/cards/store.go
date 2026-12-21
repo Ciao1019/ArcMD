@@ -283,9 +283,26 @@ func (idx *Index) FindByID(id string) (Card, bool) {
 	return Card{}, false
 }
 
+// UpdateSaved replaces one indexed file after an in-place save. The next
+// scan verifies the disk stamp without re-reading the other spaces on click.
+func (idx *Index) UpdateSaved(c Card) bool {
+	key := c.SpaceID + "\x00" + c.RelPath
+	for i, old := range idx.cards {
+		if old.SpaceID == c.SpaceID && old.RelPath == c.RelPath && old.ID == c.ID {
+			idx.cards[i] = c
+			idx.files[key] = cachedFile{card: c}
+			return true
+		}
+	}
+	return false
+}
+
 // FindByRel returns the card matching spaceID and space-relative path.
 func (idx *Index) FindByRel(spaceID, rel string) (Card, bool) {
 	clean := strings.TrimPrefix(path.Clean(strings.ReplaceAll(rel, `\`, "/")), "/")
+	if f, ok := idx.files[spaceID+"\x00"+clean]; ok {
+		return f.card, true
+	}
 	for _, c := range idx.cards {
 		if (spaceID == "" || c.SpaceID == spaceID) && strings.EqualFold(c.RelPath, clean) {
 			return c, true

@@ -15,8 +15,10 @@ const (
 	imageRowGap = float32(12)
 )
 
-func isPictureBlock(b *document.Block) bool { return document.IsPictureBlock(b) }
-func isImageRow(b *document.Block) bool     { return document.IsImageRow(b) }
+func isPictureBlock(b *document.Block) bool {
+	return !isNoteSectionEmbed(b) && document.IsPictureBlock(b)
+}
+func isImageRow(b *document.Block) bool { return document.IsImageRow(b) }
 
 func distributeWidthsWithMin(weights []float32, avail float32) []float32 {
 	n := len(weights)

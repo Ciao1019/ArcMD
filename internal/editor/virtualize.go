@@ -732,6 +732,9 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 		bottom: 8 * z,
 		gap:    8 * z,
 	}
+	if e.cardDigest {
+		m.bottom, m.gap = 4*z, 4*z
+	}
 	if e.readingLine >= 1.2 && e.readingLine <= 2.2 {
 		m.font.LineHeight = e.readingLine
 	}
@@ -745,22 +748,42 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 	switch b.Kind {
 	case "heading":
 		level := min(6, max(1, b.Level))
-		baseH := []float32{26, 22, 20, 18, 16, 16}[level-1]
-		m.font.Size = baseH * z
-		m.font.LineHeight = []float32{36.4, 30.8, 28, 25.2, 26, 26}[level-1] / baseH
 		m.font.Weight = e.page.HeadingFontWeight()
+		if e.compactCardMode() {
+			sz, lh, top, bot := compactCardHeadingMetrics(level)
+			m.font.Size = sz * z
+			m.font.LineHeight = lh
+			m.top = top * z
+			m.bottom = bot * z
+			if len(e.Doc.Blocks) > 0 && e.Doc.Blocks[0].ID == b.ID {
+				m.top = 0
+			}
+		} else if e.cardExpanded {
+			sz, lh, top, bot := expandedCardHeadingMetrics(level)
+			m.font.Size = sz * z
+			m.font.LineHeight = lh
+			m.top = top * z
+			m.bottom = bot * z
+			if len(e.Doc.Blocks) > 0 && e.Doc.Blocks[0].ID == b.ID {
+				m.top = 0
+			}
+		} else {
+			baseH := []float32{26, 22, 20, 18, 16, 16}[level-1]
+			m.font.Size = baseH * z
+			m.font.LineHeight = []float32{36.4, 30.8, 28, 25.2, 26, 26}[level-1] / baseH
+			m.top = []float32{26, 22, 20, 18, 18, 16}[level-1] * z
+			m.bottom = []float32{10, 8, 8, 8, 8, 8}[level-1] * z
+			if len(e.Doc.Blocks) > 0 && e.Doc.Blocks[0].ID == b.ID {
+				m.top = 0
+				if b.Level <= 1 {
+					// A level-1 first heading is the page title: 34 on 55.25.
+					m.font.Size, m.font.LineHeight = 34*z, 55.25/34
+					m.bottom = 22 * z
+				}
+			}
+		}
 		if number := e.layoutInputs.headingNumbers[b.ID]; number != "" {
 			m.left = headingNumberInset(number, m.font.Size)
-		}
-		m.top = []float32{26, 22, 20, 18, 18, 16}[level-1] * z
-		m.bottom = []float32{10, 8, 8, 8, 8, 8}[level-1] * z
-		if len(e.Doc.Blocks) > 0 && e.Doc.Blocks[0].ID == b.ID {
-			m.top = 0
-			if b.Level <= 1 {
-				// A level-1 first heading is the page title: 34 on 55.25.
-				m.font.Size, m.font.LineHeight = 34*z, 55.25/34
-				m.bottom = 22 * z
-			}
 		}
 	case "code", "raw", "math":
 		m.font.Family, m.font.Size, m.font.LineHeight = e.codeFamily(), 14*z, 22.0/14
@@ -778,6 +801,10 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 		if b.Kind == "math" {
 			m.font.Size, m.font.LineHeight = 14.4*z, 22.0/14.4
 			m.left, m.right = mathSourcePadX, mathSourcePadX
+			if e.cardDigest {
+				m.gap = 4 * z
+				m.top, m.bottom = 6*z, 6*z+m.gap
+			}
 		}
 	case "quote":
 		m.left, m.top, m.bottom, m.gap = 14*z, 0, 8*z, 8*z
@@ -785,13 +812,19 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 		m.gap = 8 * z
 		m.left, m.right, m.top, m.bottom = 48*z, 16*z, 16*z, 16*z+m.gap
 	case "bullet", "numbered", "task":
-		m.left = (24 + float32(b.Indent)*24) * z
+		listStep := float32(24)
 		m.bottom = 8 * z
+		if e.cardDigest {
+			listStep = 20
+			m.bottom = 2.5 * z
+			m.gap = 2.5 * z
+		}
+		m.left = (listStep + float32(b.Indent)*listStep) * z
 		if number, ok := e.layoutInputs.listNumbers[b.ID]; ok {
 			// Deep lists need room for a marker wider than the usual gutter;
-			// keep single-digit top-level markers ("1."-"9.") aligned to 24*z.
-			extra := max(0, float32(len(number.label(number.ordinal)))*8+6-24) * z
-			m.left += min(extra, max(0, w-m.left-24*z))
+			// keep single-digit top-level markers ("1."-"9.") aligned to listStep*z.
+			extra := max(0, float32(len(number.label(number.ordinal)))*8+6-listStep) * z
+			m.left += min(extra, max(0, w-m.left-listStep*z))
 		}
 	case "toggle":
 		m.left = (20 + float32(b.Indent)*20) * z

@@ -692,7 +692,7 @@ handleTableCellPassedThrough:
 	if _, composing := e.MarkedRange(); !composing && key == ui.KeyEscape && mods == 0 && e.focused && e.escapeInlineMath() {
 		return true
 	}
-	if _, composing := e.MarkedRange(); !composing && key == ui.KeyEscape && mods == 0 && e.focused && !e.ReadOnly {
+	if _, composing := e.MarkedRange(); !composing && key == ui.KeyEscape && mods == 0 && e.focused && !e.ReadOnly && !e.compactCardMode() {
 		// Inside a table cell, the first Escape selects that cell; a second
 		// Escape (handled above) steps out to select the whole table block.
 		if leaf := e.Engine.LeafAt(e.Caret); leaf.Block != nil && leaf.Block.Kind == "cell" {
@@ -771,6 +771,9 @@ handleTableCellPassedThrough:
 	case "copy-plain":
 		return e.command("copyPlain", read, write)
 	case "newline":
+		if e.compactCardMode() {
+			return false
+		}
 		if e.ReadOnly {
 			e.refused = true
 			return true

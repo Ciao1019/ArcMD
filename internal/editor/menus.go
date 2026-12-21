@@ -1244,11 +1244,17 @@ func (e *Editor) blockMenu(surface ui.Element) {
 							switch e.menuSub {
 							case "indent":
 								if b.Kind != "code" && b.Kind != "callout" && b.Kind != "rule" && b.Kind != "table" && b.Kind != "columns" {
+									isCompactCard := e.compactCardEmbedAt(b)
+									pairedCard := isCompactCard && e.isCompactCardInPair(id)
 									for _, a := range []struct{ key, label, value string }{{"al-l", i18n.T("左对齐"), "left"}, {"al-c", i18n.T("居中对齐"), "center"}, {"al-r", i18n.T("右对齐"), "right"}} {
-										on := b.Align == a.value || a.value == "left" && b.Align == ""
+										on := !pairedCard && (b.Align == a.value || a.value == "left" && b.Align == "")
 										icon := map[string]*ui.SVG{"left": iconAlignLeft, "center": iconAlignCenter, "right": iconAlignRight}[a.value]
 										e.glassMenuRow(a.key, icon, mygostyle.Color{}, a.label, "", glassRowOpts{checked: on}, pal).OnClick(func() {
-											act(func() { e.Engine.FocusBlock(id); e.Engine.Align(a.value) })()
+											if isCompactCard {
+												act(func() { e.SetCardEmbedAlign(id, a.value) })()
+											} else {
+												act(func() { e.Engine.FocusBlock(id); e.Engine.Align(a.value) })()
+											}
 										})
 									}
 									glassMenuSeparator(pal)
