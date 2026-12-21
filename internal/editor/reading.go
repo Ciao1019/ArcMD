@@ -27,7 +27,7 @@ func (e *Editor) SetReadOnly(on bool) {
 	e.selTurnOpen, e.selAlignOpen = false, false
 	e.find.replace = false
 	e.pairs = nil
-	e.dragID = ""
+	e.clearBlockDrag()
 	e.dragging = false
 	e.pressedCodeID = ""
 	e.resizing = nil

@@ -62,6 +62,15 @@ The standalone CLI runs on macOS 13 or later and on Linux. Skip this step if you
 brew install ciao1019/tap/arcmd-cli
 ```
 
+## Knowledge cards
+
+Open **Library → Knowledge Cards** to organize reusable notes. Each card is a Markdown file in the Space’s `卡片/` folder.
+
+- Embed a card to follow its edits, or insert its content as independently editable blocks. Embedding across Spaces creates a local copy with the required images.
+- Drag two compact cards together to share a row. The right margin shows one bookmark indicator while the sidebar keeps each bookmark separate. Tall cards use a medium-height preview and placeholder during a drag.
+- Drag the cover to position the crop or show the entire image. Cover settings apply to all references to the same card.
+- When deleting a card, you can include unshared image attachments. ArcMD checks references again on confirmation and keeps images in use elsewhere.
+
 ## Performance
 
 Across **100 consecutive operations** in a mixed document of **1 million characters, 549 chapters, 500 tables, and 9,912 table cells** (median across three fresh processes):

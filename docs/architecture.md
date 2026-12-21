@@ -267,6 +267,28 @@ and cross-Space fallback; this is not a new globally unique reference scheme.
 Heading renames have no stable-ID redirect, and expanded content is not
 recursively added to the host's search/backlink index.
 
+### Knowledge cards
+
+`internal/cards` owns the Markdown files in each Space’s `卡片/` directory,
+front matter and index. The card owns its cover, fit mode (`cover-fit: contain`)
+and crop offsets (`cover-x`, `cover-y`). Each embed owns its size and alignment.
+`internal/editor/card_cover.go` supplies the placement and drawing code used by
+the editor and Library. Card colors come from the host page theme.
+
+The Library keeps a quick-edit draft keyed by Space and card ID across filter
+and cover changes. Cross-Space insertion copies the card and maps image URLs
+once per insertion, including the chosen cover when a filename collides.
+`internal/app/cards_delete.go` handles card and attachment removal separately.
+Only explicitly selected images are eligible. It rechecks references and file
+identity before moving each image to the trash, with a backup for undo.
+
+Two adjacent compact embeds form a row when the second carries `pair=1`.
+The margin combines bookmark visibility while bookmark records keep their
+original block IDs. Converting the left card to text clears the pairing in
+the same undo transaction. Drag previews use captured metadata so the source
+can leave the viewport. The temporary height limit applies to both preview
+and layout space and never changes the stored card size.
+
 ### Spaces
 
 ArcMD writes `spaces.json` in the format used by 0.9.4 (v14) unless a

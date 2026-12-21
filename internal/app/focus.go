@@ -758,8 +758,11 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		CreateCard: func(text, imageURL, blockID string) {
 			run(func() { a.openCreateCardFromSelection(d, text, imageURL, blockID) })
 		},
-		PickCard:         func() { run(a.openCardPicker) },
-		EditCardEmbed:    func(ref string) { a.editCardByRef(d, ref) },
+		PickCard:      func() { run(a.openCardPicker) },
+		EditCardEmbed: func(ref string) { a.editCardByRef(d, ref) },
+		CardCoverControls: func(ref string, cover ui.Element, bitmap *ui.Bitmap) {
+			a.embeddedCardCover(d, ref, cover, bitmap)
+		},
 		ConvertCardEmbed: func(blockID, ref string) { a.convertCardEmbedToPlain(d, blockID, ref) },
 		OpenCardSource:   func(ref string) { a.openCardSourceByRef(d, ref) },
 		RevealCardEmbed:  func(ref string) { a.revealCardByRef(d, ref) },

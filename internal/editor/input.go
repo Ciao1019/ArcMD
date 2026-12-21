@@ -558,7 +558,7 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 	if _, composing := e.MarkedRange(); !composing && key == ui.KeyEscape && mods == 0 && e.focused && e.escapeInlineMath() {
 		return true
 	}
-	if _, composing := e.MarkedRange(); !composing && key == ui.KeyEscape && mods == 0 && e.focused && !e.ReadOnly && e.SelectCaretBlock() {
+	if _, composing := e.MarkedRange(); !composing && key == ui.KeyEscape && mods == 0 && e.focused && !e.ReadOnly && !e.compactCardMode() && e.SelectCaretBlock() {
 		// Escape with nothing open selects the caret's block, as Notion's.
 		return true
 	}
@@ -628,6 +628,9 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 	case "copy-plain":
 		return e.command("copyPlain", read, write)
 	case "newline":
+		if e.compactCardMode() {
+			return false
+		}
 		if e.ReadOnly {
 			e.refused = true
 			return true

@@ -252,11 +252,18 @@ func (a *App) loadNoteSectionWithMode(source *document, ref string, forPDF bool)
 		}
 	}
 	if changed {
-		a.releaseNoteResource(previousResource)
+		// A crop or fit edit changes the card file but not the image
+		// owner. Keep its decoded bitmaps and any in-flight loads alive.
+		if cards.IsCardPath(rel) && previousResource != nil && previousResource.space == sp &&
+			previousResource.rel == rel && !previousResource.closed.Load() {
+			cached.resource = previousResource
+		} else {
+			a.releaseNoteResource(previousResource)
+			cached.resource = &document{space: sp, rel: rel}
+		}
 		a.noteRevision++
 		cached.revision = a.noteRevision
 		cached.sections = map[string]*model.Document{}
-		cached.resource = &document{space: sp, rel: rel}
 		if a.noteCache == nil {
 			a.noteCache = map[string]cachedNoteSource{}
 		}
@@ -295,6 +302,10 @@ func (a *App) loadNoteSectionWithMode(source *document, ref string, forPDF bool)
 				SourceKind:  card.Source.Kind,
 				HasSource:   !card.Source.Empty(),
 				ParseError:  card.ParseError,
+				CoverImage:  card.CoverImage,
+				CoverFit:    card.CoverFit,
+				CoverX:      card.CoverX,
+				CoverY:      card.CoverY,
 			}
 		} else {
 			result.Card = &editor.CardEmbedMeta{

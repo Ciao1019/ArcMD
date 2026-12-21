@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -76,5 +77,43 @@ func TestCardExcerptOfTableCellsKeepsMarkdown(t *testing.T) {
 	if source != table.ID || !strings.Contains(body, "**speed**") || !strings.Contains(body, "$v^2$") ||
 		strings.Contains(body, "other") || strings.Contains(body, "Heading") {
 		t.Fatalf("selected cells = %q, source %q", body, source)
+	}
+}
+
+func TestCardEmbedSizesAndSingleLineEllipsis(t *testing.T) {
+	// Default embed size is medium (single-row full-width card) for all card kinds.
+	for _, card := range []*CardEmbedMeta{
+		{Kind: "text"},
+		{Kind: "mixed", CoverImage: "assets/a.png"},
+		{Kind: "image", CoverImage: "assets/a.png"},
+	} {
+		if got := defaultCardEmbedSize(card); got != CardSizeMedium {
+			t.Fatalf("%s default size = %q, want medium", card.Kind, got)
+		}
+	}
+
+	// Persisting size changes through SetCardEmbedSize round-trips through Markdown and Undo.
+	e, _ := newTester("![[卡片/学习笔记]]")
+	blk := e.Doc.Blocks[0]
+	e.SetCardEmbedSize(blk.ID, CardSizeLarge)
+	if md := strings.TrimSpace(ExportMarkdown(e.Doc)); md != "![[卡片/学习笔记|size=large]]" {
+		t.Fatalf("exported large embed = %q", md)
+	}
+	e.SetCardEmbedSize(blk.ID, CardSizeMedium)
+	if md := strings.TrimSpace(ExportMarkdown(e.Doc)); md != "![[卡片/学习笔记|size=medium]]" {
+		t.Fatalf("exported medium embed = %q", md)
+	}
+	e.Undo()
+	if md := strings.TrimSpace(ExportMarkdown(e.Doc)); md != "![[卡片/学习笔记|size=large]]" {
+		t.Fatalf("after undo embed = %q", md)
+	}
+
+	// Long titles are strictly single-line ellipsized so they never wrap or clip vertically.
+	l := shapeSingleLineEllipsis("Dot长篇小说工作流非常长非常长的标题测试防止折行截断", s.Of(s.Font("system-ui"), s.FontSize(13.5), s.FontWeight(s.Semibold)), 96)
+	if len(l.Lines()) != 1 {
+		t.Fatalf("ellipsized title wrapped into %d lines, want 1", len(l.Lines()))
+	}
+	if w, _ := l.Size(); w > 96.5 {
+		t.Fatalf("ellipsized title width = %v, want <= 96", w)
 	}
 }

@@ -118,6 +118,9 @@ func TestOpenRenderExtractAndSearch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderPage(0, rot=90): %v", err)
 	}
+	if rotImg.Bounds().Dx() != 400 || rotImg.Bounds().Dy() != int(math.Round(400/doc.PageInfoRotated(0, 90).Aspect())) {
+		t.Fatalf("unexpected rotated page dimensions: %v", rotImg.Bounds())
+	}
 	rightPx := rotImg.RGBAAt(rotImg.Bounds().Dx()-12, rotImg.Bounds().Dy()/2)
 	if rightPx.R < 170 || rightPx.B > 90 {
 		t.Fatalf("expected rotated red band on right edge, got %+v", rightPx)

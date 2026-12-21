@@ -239,7 +239,7 @@ func (e *Editor) BookmarkTarget() *document.Block {
 	e.sync()
 	if len(e.blocks.ids) > 0 {
 		if b := e.blockByID(e.blocks.ids[0]); b != nil {
-			return firstBookmarkBlock(b)
+			return e.rowBookmarkTarget(firstBookmarkBlock(b))
 		}
 	}
 	leaf := e.Engine.LeafAt(e.Caret)
@@ -254,7 +254,31 @@ func (e *Editor) BookmarkTarget() *document.Block {
 			}
 		}
 	}
-	return owner
+	return e.rowBookmarkTarget(owner)
+}
+
+// The right margin represents the row, but bookmarks remain on the
+// individual blocks. Prefer the right bookmark when both exist.
+func (e *Editor) rowBookmarkTarget(b *document.Block) *document.Block {
+	if b == nil {
+		return nil
+	}
+	i := e.handleIndex(b.ID)
+	if i < 0 || e.handles[i].pairSide == 0 {
+		return b
+	}
+	if e.handles[i].pairSide < 0 {
+		i++
+	}
+	left, right := e.handles[i-1].id, e.handles[i].id
+	_, hasLeft := e.bookmarks.marks[left]
+	if _, hasRight := e.bookmarks.marks[right]; hasLeft && !hasRight {
+		right = left
+	}
+	if target := e.blockByID(right); target != nil {
+		return target
+	}
+	return b
 }
 
 // CaretBlock is the index among the top-level blocks of the caret's.
@@ -875,9 +899,9 @@ func (e *Editor) paintFlash(p *ui.Painter, bounds ui.Rect) {
 }
 
 type bookmarkButton struct {
-	id, label, tip string
-	x, y           float32
-	marked         bool
+	id, target, label, tip string
+	x, y                   float32
+	marked                 bool
 }
 
 func (e *Editor) hoveredBookmarkID() string {
@@ -890,6 +914,9 @@ func (e *Editor) hoveredBookmarkID() string {
 			}
 			return ""
 		}
+	}
+	if i := e.handleIndex(e.hoverID); i >= 0 && e.handles[i].pairSide < 0 {
+		return e.handles[i+1].id
 	}
 	return e.hoverID
 }
@@ -913,7 +940,8 @@ func (e *Editor) visibleBookmarkButtons() []bookmarkButton {
 	var buttons []bookmarkButton
 	add := func(block *document.Block, handleY, blockTop float32) {
 		id := block.ID
-		_, marked := b.marks[id]
+		target := e.rowBookmarkTarget(block).ID
+		_, marked := b.marks[target]
 		// The hollow mark stays while the pointer is on it, though the
 		// pointer has left the block for the margin.
 		hover := !marked && e.dragID == "" && (id == hoverID || id == b.ghost)
@@ -938,10 +966,15 @@ func (e *Editor) visibleBookmarkButtons() []bookmarkButton {
 		if !marked {
 			label, tip = i18n.T("添加书签"), e.bookmarkTip(i18n.T("添加书签"))
 		}
-		buttons = append(buttons, bookmarkButton{id: id, label: label, tip: tip, x: markX, y: top, marked: marked})
+		buttons = append(buttons, bookmarkButton{id: id, target: target, label: label, tip: tip, x: markX, y: top, marked: marked})
 	}
 	for hi := hs; hi < he; hi++ {
 		h := e.indexedHandle(hi)
+		// Both cards share a scroll destination. Keep existing saved
+		// bookmarks intact, with one margin action at the right edge.
+		if h.pairSide < 0 {
+			continue
+		}
 		block := e.blockByID(h.id)
 		if block == nil {
 			continue
@@ -966,7 +999,7 @@ func (e *Editor) visibleBookmarkButtons() []bookmarkButton {
 
 // Keep each margin button mounted across layout refreshes so a release in
 // a later frame still reaches the button that received the press.
-func (e *Editor) bookmarkMarks(layoutUpdate, bookmarkScroll *ui.Signal[uint64]) {
+func (e *Editor) bookmarkMarks(layoutUpdate, bookmarkScroll, sectionTick *ui.Signal[uint64]) {
 	ui.ForStore(func() []bookmarkButton {
 		layoutUpdate.Get()
 		bookmarkScroll.Get()
@@ -977,6 +1010,14 @@ func (e *Editor) bookmarkMarks(layoutUpdate, bookmarkScroll *ui.Signal[uint64]) 
 			Label(func() string { return button.Get().label }).Tooltip(func() string { return button.Get().tip }).
 			Style(style.Position(style.Absolute), style.Left(func() float32 { return button.Get().x }), style.Top(func() float32 { return button.Get().y }),
 				style.Width(bookmarkMark), style.Height(bookmarkMark), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer))
+		mark.Style(ui.LivePose(func() style.Transform {
+			layoutUpdate.Get()
+			sectionTick.Get()
+			if i, ok := e.rowIDs[id]; ok && e.rows[i].noteSection != nil {
+				return style.Transform{Y: e.ownerVisualDY(id)}
+			}
+			return style.Transform{}
+		}))
 		markHover := hoverSignal(mark)
 		mark.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.07))))
 		ui.Effect(func() {
@@ -1003,7 +1044,7 @@ func (e *Editor) bookmarkMarks(layoutUpdate, bookmarkScroll *ui.Signal[uint64]) 
 			}))
 		})
 		mark.OnClick(func() {
-			e.bookmarks.toggle(id)
+			e.bookmarks.toggle(button.Peek().target)
 		})
 	})
 }

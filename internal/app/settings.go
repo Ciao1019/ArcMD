@@ -440,7 +440,7 @@ func settingsBtn(pal settingsLook, key, label string, variant int, disabled bool
 			pt.Border(rect, pal.primaryRim, 1, r)
 		})
 	case sbtnGhost:
-		fg = pal.muted
+		fg = pal.btnText.Alpha(0.84)
 		if !disabled {
 			b.Style(style.Hover(style.Background(pal.segHoverBg)))
 		}

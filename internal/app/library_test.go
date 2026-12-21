@@ -1003,3 +1003,23 @@ func TestLibrarySpacesTimeGradientTickPreservesDragAndScroll(t *testing.T) {
 		t.Fatalf("reordered order not saved to disk: err=%v spaces=%+v", err, st)
 	}
 }
+
+// All four Library pages share a consistent 75% width so the document peek on
+// the right stays fixed at 25% without stretching back and forth across tabs.
+func TestLibraryFixed25PercentDocumentPeekAcrossPages(t *testing.T) {
+	a, tt := libraryApp(t)
+	tt.Resize(1400, 800)
+	tt.Frame()
+
+	const winW = float32(1400)
+	want := winW * 0.75 // 1050px library, 350px (25%) document peek
+
+	for _, page := range []libraryPage{libSpaces, libCards, libPlugins, libTrash} {
+		a.openLibrary(page)
+		tt.Frame()
+		got := a.libraryWidth(winW)
+		if math.Abs(float64(got-want)) > 1 {
+			t.Fatalf("page %d: libraryWidth(%.0f) = %.1f, want %.1f (leaving 25%% peek)", page, winW, got, want)
+		}
+	}
+}
