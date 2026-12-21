@@ -375,6 +375,88 @@ func TestPasteCodeStyledMarkdown(t *testing.T) {
 	}
 }
 
+func TestPasteTableInlineMath(t *testing.T) {
+	// Issue #449. Browsers may offer both an HTML table and a text fallback.
+	const html = `<table><tr><th>符号</th><th>含义</th></tr>
+		<tr><td>\(L\)</td><td>Transformer 层数</td></tr>
+		<tr><td><span>\(H_{KV}\)</span></td><td>K、V 的头数</td></tr></table>`
+	const katex = `<span class="katex"><span class="katex-mathml"><math><semantics>
+		<msub><mi>H</mi><mi>KV</mi></msub><annotation encoding="application/x-tex">H_{KV}</annotation>
+		</semantics></math></span><span class="katex-html" aria-hidden="true">HKV</span></span>`
+	const tsv = "符号\t含义\n\\(L\\)\tTransformer 层数\n\\(H_{KV}\\)\tK、V 的头数"
+	const md = `| 符号 | 含义 |
+| --- | --- |
+| \(L\) | Transformer 层数 |
+| \(H_{KV}\) | K、V 的头数 |`
+	for _, tc := range []struct{ name, text, html string }{
+		{"HTML", "plain fallback", html},
+		{"KaTeX", tsv, strings.Replace(html, `\(H_{KV}\)`, katex, 1)},
+		{"TSV", tsv, ""},
+		{"Markdown", md, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, tt := newTester("")
+			focus(e, tt)
+			if tc.html != "" {
+				tt.SetClipboardData(transfer.New(transfer.NewItem(
+					transfer.Bytes(transfer.Text, []byte(tc.text)),
+					transfer.Bytes(transfer.HTML, []byte(tc.html)),
+				)))
+			} else {
+				tt.SetClipboard(tc.text)
+			}
+			tt.Key(ui.Cmd, ui.KeyV)
+			check := func(ed *Editor) {
+				t.Helper()
+				table := ed.Doc.Blocks[0]
+				if table.Kind != "table" || len(table.Children) != 3 {
+					t.Fatalf("expected a three-row table, got %q", ed.Text())
+				}
+				for i, want := range []string{"$L$", "$H_{KV}$"} {
+					cell := table.Children[i+1].Children[0]
+					if got := cell.Text(); got != want {
+						t.Fatalf("cell = %q, want %q", got, want)
+					}
+					r, ok := findRowByBlockID(ed, cell.ID)
+					if !ok || r.layout == nil || len(r.layout.objects) != 1 || r.layout.objects[0].box == nil || r.layout.objects[0].hasErr {
+						t.Fatalf("cell %q did not render as inline math", want)
+					}
+				}
+			}
+			check(e)
+			reopened, _ := newTester(ExportMarkdown(e.Doc))
+			check(reopened)
+			tt.Key(ui.Cmd, ui.KeyZ)
+			if e.Text() != "" || e.Doc.HasKind("table") {
+				t.Fatal("undo did not remove the whole table")
+			}
+		})
+	}
+}
+
+func TestPasteTableInlineMathPreservesLiterals(t *testing.T) {
+	const html = `<p>\(plain\)</p><table><tr>
+		<td><b>结果 \( \frac{a}{b} \) 与 \[x_i\]</b></td>
+		<td><code>\(code\)</code><kbd>\(key\)</kbd><a href="https://example.com">\(link\)</a></td>
+		<td><pre>\(pre\)</pre></td></tr></table>`
+	doc := ImportHTML(html)
+	cells := doc.Blocks[1].Children[0].Children
+	if got := cells[0]; got.Text() != `结果 $\frac{a}{b}$ 与 $x_i$` || !got.Runs[0].Style.Bold {
+		t.Fatalf("styled formulas = %+v", got.Runs)
+	}
+	if doc.Blocks[0].Text() != `\(plain\)` || cells[1].Text() != `\(code\)\(key\)\(link\)` || cells[2].Text() != `\(pre\)` {
+		t.Fatalf("changed literal text: %q", doc.PlainText())
+	}
+	for _, s := range []string{
+		`\\(escaped\\)`, `\(escaped close\\)`, `\(unfinished`, `\( \)`, "\\(a\nb\\)",
+		"`\\(code\\)`", `$\text{\(x\)}$`, `C:\Notes\file.md`, `price $5 and $6`,
+	} {
+		if got := pastedCellText(s); got != s {
+			t.Errorf("literal %q changed to %q", s, got)
+		}
+	}
+}
+
 func TestSpreadsheetPasteOverPNGAndImagePastePreserved(t *testing.T) {
 	fakePNG := []byte("\x89PNG\r\n\x1a\nfake")
 	newPasteTester := func(markdown string, onImage func([]byte)) (*Editor, *ui.Tester) {

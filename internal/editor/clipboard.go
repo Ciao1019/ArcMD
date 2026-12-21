@@ -610,6 +610,55 @@ func unwrapSingleCellTable(doc *document.Document) (*document.Document, bool) {
 	return out, true
 }
 
+// HTML and delimited tables bypass Markdown import. Convert complete TeX
+// spans to the editor's inline syntax without interpreting the rest of the
+// cell as Markdown or changing an existing formula or code sample.
+func pastedCellText(s string) string {
+	if !strings.Contains(s, `\(`) && !strings.Contains(s, `\[`) {
+		return s
+	}
+	var out strings.Builder
+	last := 0
+	for i := 0; i+1 < len(s); {
+		switch s[i] {
+		case '`':
+			i, _ = scanMarkdownBackticks(s, i)
+		case '$':
+			if z, ok := scanMarkdownInlineDollar(s, i); ok {
+				i = z + 1
+			} else {
+				i++
+			}
+		case '\\':
+			open := s[i+1]
+			i += 2
+			if open != '(' && open != '[' {
+				continue
+			}
+			k := findInlineBracketMathClose(s[i:], open)
+			if k < 0 {
+				continue
+			}
+			body := strings.TrimSpace(s[i : i+k])
+			if body != "" && !strings.ContainsAny(s[i:i+k], "\r\n\u2028") {
+				out.WriteString(s[last : i-2])
+				out.WriteByte('$')
+				out.WriteString(body)
+				out.WriteByte('$')
+				last = i + k + 2
+			}
+			i += k + 2
+		default:
+			i++
+		}
+	}
+	if last == 0 {
+		return s
+	}
+	out.WriteString(s[last:])
+	return out.String()
+}
+
 // pastedMath only opts plain clipboard text into Markdown import when a
 // complete display formula exists. Unfinished delimiters, currency and
 // dollar signs in fenced code keep the ordinary paste behavior.
