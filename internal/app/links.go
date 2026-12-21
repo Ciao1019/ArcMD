@@ -294,7 +294,7 @@ func (a *App) liveTyping() time.Duration {
 	c := ui.Current()
 	var wait time.Duration
 	for _, d := range a.residentDocuments() {
-		if d.loadErr != nil || d.isWhiteboard() || d.isDatabase() || d.ed.ByteLen() < footerLong {
+		if d.loadErr != nil || d.isWhiteboard() || d.isDatabase() || d.isMDZ() || d.ed.ByteLen() < footerLong {
 			continue
 		}
 		rev := d.ed.Revision()

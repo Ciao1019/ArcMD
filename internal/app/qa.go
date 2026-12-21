@@ -651,7 +651,7 @@ func (a *App) qaSpace(spaceID string) *spacefs.FS {
 		if d.dirty() {
 			if d.isWhiteboard() {
 				live[d.rel] = pageOfWhiteboard(d.rel, d.board.Scene)
-			} else {
+			} else if !d.isPDF() && !d.isBook() && !d.isMDZ() {
 				live[d.rel] = pageOfDocument(d.rel, d.committedForRead())
 			}
 		}

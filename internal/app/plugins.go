@@ -2136,7 +2136,7 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 	if !quiet && cmdID == "sync-now" && a.autosaveEnabled() {
 		// Save cleanable edits before a manual sync so local changes go up immediately.
 		for _, d := range a.residentDocuments() {
-			if d.loadErr == nil && d.dirty() && !d.conflict && !d.missing && (d.ed == nil || !d.ed.Composing()) && !d.sourceModeComposing() {
+			if d.loadErr == nil && d.dirty() && !d.conflict && !d.missing && (d.ed == nil || !d.ed.Composing()) && !d.sourceModeComposing() && !d.mdzComposing() {
 				a.withDocument(d, func() { _ = d.save() })
 			}
 		}

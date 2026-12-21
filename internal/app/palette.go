@@ -649,7 +649,7 @@ func (a *App) actions() []action {
 		}
 		switch {
 		case a.doc.conflict:
-			if !a.doc.isWhiteboard() && !a.doc.isDatabase() {
+			if a.doc.supportsThreeWayMerge() {
 				cmd(i18n.T("三栏合并当前冲突…"), "", func() { a.openMergeForDiskConflict(a.doc) })
 			}
 			cmd(i18n.T("保留我的修改"), "", a.keepMine)
@@ -823,6 +823,13 @@ func (a *App) actions() []action {
 		}
 		if a.doc.loadErr == nil && !a.doc.source && !a.doc.isWhiteboard() && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() {
 			a.editorActions(cmd)
+		} else if a.doc.loadErr == nil && a.doc.isMDZ() && a.doc.mdz != nil && a.doc.mdz.hasActivePage() {
+			doc := a.doc
+			lock := i18n.T("解锁文档")
+			if doc.mdz.writable {
+				lock = i18n.T("锁定文档（只读）")
+			}
+			cmd(lock, "", func() { a.setDocumentReadOnly(doc, doc.mdz.writable) })
 		}
 		if !a.doc.isWhiteboard() && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() {
 			if a.doc.loadErr == nil {
