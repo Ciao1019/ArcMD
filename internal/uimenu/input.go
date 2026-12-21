@@ -19,7 +19,7 @@ func editMenu(el ui.Element, opening func()) {
 		if opening != nil {
 			opening()
 		}
-		dismissNativeIME()
+		DismissNativeIME()
 		m.Style(Panel(ui.Current().Theme()), s.Width(204))
 		m.EditItems()
 	})

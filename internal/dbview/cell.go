@@ -59,7 +59,20 @@ func tableCellView(
 	pal Palette,
 	onSelect func(), onReturnFocus func(), onTab func(int),
 ) {
-	cellViewStyled(st, rec, prop, focusedFn, wrap, leftAlign, minH, &be, opts, pal, onSelect, onReturnFocus, onTab)
+	if rec == nil {
+		return
+	}
+	// Keep a stable outer wrapper outside cellViewStyled's DynamicOn so
+	// BoundsForRange always reads valid laid-out cell geometry even when
+	// SetMarkedText synchronously rebuilds the inner preview before layout.
+	cellSlot := ui.Row().Key("cslot:"+rec.ID+":"+prop.ID).
+		Style(s.Grow(1), s.MinWidth(0), s.MinHeight(minH), s.Align(s.Stretch))
+	if st != nil && st.tableCellHandles != nil {
+		st.tableCellHandles[tableCellKey{recordID: rec.ID, propID: prop.ID}] = cellSlot
+	}
+	cellSlot.Children(func() {
+		cellViewStyled(st, rec, prop, focusedFn, wrap, leftAlign, minH, &be, opts, pal, onSelect, onReturnFocus, onTab)
+	})
 }
 
 func cellViewStyled(
@@ -79,20 +92,31 @@ func cellViewStyled(
 		return
 	}
 
-	type mode struct{ editing, popover, focused bool }
+	type mode struct {
+		editing, popover, focused bool
+		ime                       tableIMEPreview
+	}
 	ui.DynamicOn(func() mode {
 		focused := false
 		if focusedFn != nil {
 			focused = focusedFn()
 		}
+		var ime tableIMEPreview
+		if be != nil && st.imeCompose != nil {
+			if cur := st.imeCompose.Get(); cur.active() && cur.recordID == rec.ID && cur.propID == prop.ID {
+				ime = cur
+			}
+		}
 		return mode{
-			st.Editing.Get() && st.EditRecordID.Get() == rec.ID && st.EditPropID.Get() == prop.ID,
-			st.EditPopoverOpen.Get() && st.ActivePopoverRecordID.Get() == rec.ID && st.ActivePopoverPropID.Get() == prop.ID,
-			focused,
+			editing: st.Editing.Get() && st.EditRecordID.Get() == rec.ID && st.EditPropID.Get() == prop.ID,
+			popover: st.EditPopoverOpen.Get() && st.ActivePopoverRecordID.Get() == rec.ID && st.ActivePopoverPropID.Get() == prop.ID,
+			focused: focused,
+			ime:     ime,
 		}
 	}, func(current mode) {
 		inTable := be != nil
 		editingInline, popoverHere, focused := current.editing, current.popover, current.focused
+		imeHere := inTable && current.ime.active() && !editingInline && !opts.ReadOnly
 
 		padY, padX := float32(5), float32(8)
 		fontSize := float32(13)
@@ -107,7 +131,7 @@ func cellViewStyled(
 		box := ui.Row().Key("c:"+rec.ID+":"+prop.ID).
 			Style(s.Grow(1), s.MinWidth(0), s.MinHeight(minH), s.Padding(padY, padX), s.Gap(6), s.Align(s.Center))
 
-		if focused && !editingInline {
+		if focused && !editingInline && !imeHere {
 			ringCol := pal.Accent
 			rad := float32(4)
 			insets := float32(0.5)
@@ -122,6 +146,38 @@ func cellViewStyled(
 		}
 
 		val := rec.ValueFor(prop)
+
+		if imeHere {
+			box.Children(func() {
+				preview := current.ime
+				frame := ui.Row().Key("ime-preview").
+					Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.Padding(2, 8), s.Align(s.Center), s.Overflow(s.Clip)).
+					Style(s.Background(be.headerBg), s.Radius(6), s.BorderWidth(1), s.BorderColor(be.primary))
+				frame.Children(func() {
+					if preview.committed != "" {
+						ui.Text(preview.committed).Style(s.FontSize(fontSize), s.TextColor(pal.Text), s.SingleLine(true))
+					}
+					if preview.marked != "" {
+						caretByte := ui.UTF16ByteOffset(preview.marked, preview.caret)
+						before := preview.marked[:caretByte]
+						after := preview.marked[caretByte:]
+						markedWrap := ui.Row().Style(s.Align(s.Center), s.Padding(0, 0, 1, 0), s.BorderWidth(0, 0, 1.5, 0), s.BorderColor(pal.Text))
+						markedWrap.Children(func() {
+							if before != "" {
+								ui.Text(before).Style(s.FontSize(fontSize), s.TextColor(pal.Text), s.SingleLine(true))
+							}
+							ui.Box().Style(s.Width(1.5), s.Height(16), s.Background(be.primary), s.NoShrink(true))
+							if after != "" {
+								ui.Text(after).Style(s.FontSize(fontSize), s.TextColor(pal.Text), s.SingleLine(true))
+							}
+						})
+					} else {
+						ui.Box().Style(s.Width(1.5), s.Height(16), s.Background(be.primary), s.NoShrink(true))
+					}
+				})
+			})
+			return
+		}
 
 		if editingInline && !opts.ReadOnly {
 			box.Children(func() {
@@ -167,6 +223,7 @@ func cellViewStyled(
 					in.SetTextSelection(end, end)
 				}
 				st.EditFocusPending = false
+				st.tableIME.handoffPending = false
 			})
 			return
 		}

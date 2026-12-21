@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/database"
+	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -90,7 +91,12 @@ type State struct {
 	focusRowTracked      int
 	focusRevision        *ui.Signal[uint64]
 	TableHandle          ui.Element
+	tableCellHandles     map[tableCellKey]ui.Element
+	focusedCellRect      ui.Rect
+	focusedCellRectKey   tableCellKey
 	tableFocusPending    bool
+	tableIME             tableIMEState
+	imeCompose           *ui.Signal[tableIMEPreview]
 	renderedRevision     uint64
 	PendingFocusRecordID string
 
@@ -271,6 +277,7 @@ func NewState(store *database.Store) *State {
 	return &State{
 		selectionRevision: ui.NewSignal(uint64(0)), categoryRevision: ui.NewSignal(uint64(0)), formValidation: ui.NewSignal(uint64(0)), formReset: ui.NewSignal(uint64(0)),
 		focusRevision:             ui.NewSignal(uint64(0)),
+		imeCompose:                ui.NewSignal(tableIMEPreview{}),
 		CalendarMiniMonth:         ui.NewSignal(time.Time{}),
 		CalendarCursor:            ui.NewSignal(time.Time{}),
 		TimelineUnscheduledOpen:   ui.NewSignal(false),
@@ -390,12 +397,83 @@ func (s *State) SetTableFocus(row, col int) {
 	s.SetTableFocusRecord(row, col, "")
 }
 
+var dismissTableNativeIME = uimenu.DismissNativeIME
+
+func (s *State) syncTableIMEPreview() {
+	if s == nil || s.imeCompose == nil {
+		return
+	}
+	s.imeCompose.Set(s.tableIME.preview())
+}
+
+func (s *State) clearTableIME() {
+	if s == nil {
+		return
+	}
+	hadMarked := s.tableIME.hasMarked()
+	s.tableIME.reset()
+	if s.imeCompose != nil && s.imeCompose.Peek() != (tableIMEPreview{}) {
+		s.imeCompose.Set(tableIMEPreview{})
+	}
+	if hadMarked && dismissTableNativeIME != nil {
+		dismissTableNativeIME()
+	}
+}
+
+// commitTableIMEOnBlur persists any already-committed segments from an in-flight
+// table-level IME session when the grid loses focus before handoff, while
+// discarding unconfirmed preedit text so the original cell value stays intact.
+func (s *State) commitTableIMEOnBlur(opts Options) {
+	if s == nil {
+		return
+	}
+	recID := s.tableIME.recordID
+	propID := s.tableIME.propID
+	raw := s.tableIME.committed
+	s.clearTableIME()
+	if raw == "" || recID == "" || propID == "" || opts.ReadOnly || s.Store == nil || s.Editing.Peek() {
+		return
+	}
+	db := s.Store.SchemaSnapshot()
+	if db == nil {
+		return
+	}
+	prop, idx := db.PropertyByID(propID)
+	if idx < 0 {
+		return
+	}
+	val := database.CoerceValue(*prop, database.TextValue(raw))
+	if prop.Type == database.PropTitle {
+		val = database.TextValue(strings.TrimSpace(raw))
+	}
+	affected, err := s.Store.SetCell(recID, propID, val)
+	if err != nil {
+		if opts.OnNotify != nil {
+			opts.OnNotify(err.Error())
+		}
+		return
+	}
+	if opts.OnChanged != nil {
+		opts.OnChanged(affected)
+	}
+}
+
+func (s *State) isTableIMEComposing() bool {
+	if s == nil {
+		return false
+	}
+	return s.tableIME.hasMarked()
+}
+
 // SetTableFocusRecord moves the active table cell coordinates and records the
 // focused record ID so the selection ring follows the same record when grouping,
 // ungrouping, or sorting changes row indices.
 func (s *State) SetTableFocusRecord(row, col int, recID string) {
 	if s == nil {
 		return
+	}
+	if s.FocusRow != row || s.FocusCol != col || s.FocusRecordID != recID {
+		s.clearTableIME()
 	}
 	s.FocusRow = row
 	s.FocusCol = col
@@ -549,6 +627,7 @@ func (s *State) OpenPropertyConfig(prop database.Property) {
 
 // StartEditCell opens inline text editing for (recordID, propID).
 func (s *State) StartEditCell(recordID, propID, initial string) {
+	s.clearTableIME()
 	s.CloseToolbarPopovers()
 	s.tableFocusPending = false
 	s.EditPopoverOpen.Set(false)
@@ -569,6 +648,7 @@ func (s *State) OpenCellPopover(rec *database.Record, prop database.Property, no
 	if rec == nil {
 		return
 	}
+	s.clearTableIME()
 	s.CloseToolbarPopovers()
 	s.tableFocusPending = false
 	s.Editing.Set(false)
@@ -601,6 +681,7 @@ func (s *State) OpenCellPopover(rec *database.Record, prop database.Property, no
 
 // CancelEdit aborts any active inline text edit or cell popover without saving.
 func (s *State) CancelEdit() {
+	s.clearTableIME()
 	s.Editing.Set(false)
 	s.EditRecordID.Set("")
 	s.EditPropID.Set("")
@@ -618,6 +699,7 @@ func (s *State) CancelEdit() {
 
 // CommitTextEdit saves the active inline text edit into Store and notifies Options.
 func (s *State) CommitTextEdit(opts Options) {
+	s.clearTableIME()
 	if !s.Editing.Peek() || s.Store == nil {
 		s.CancelEdit()
 		return

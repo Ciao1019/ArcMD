@@ -90,11 +90,10 @@ func TestTableKeyboardEditCommitAndArrowNavigation(t *testing.T) {
 		t.Fatalf("expected table grid to regain focus after Esc cancel")
 	}
 
-	// 4. Direct ASCII typing on a focused inline-text cell starts editing with that character.
-	tt.Key(ui.Shift, ui.KeyZ)
-	tt.Frame()
+	// 4. Direct text typing on a focused inline-text cell starts editing with that character.
+	tt.Type("Z")
 	if !state.Editing.Peek() || state.EditText != "Z" {
-		t.Fatalf("expected direct Shift+Z to start editing with 'Z', editing=%v text=%q", state.Editing.Peek(), state.EditText)
+		t.Fatalf("expected direct typing 'Z' to start editing with 'Z', editing=%v text=%q", state.Editing.Peek(), state.EditText)
 	}
 	tt.Type("oe")
 	tt.Key(0, ui.KeyEnter)

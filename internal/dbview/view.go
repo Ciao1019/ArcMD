@@ -62,7 +62,7 @@ func View(st *State, opts Options) {
 	root.ObserveInput(func(ev ui.InputEvent) {
 		switch ev.Kind {
 		case ui.InputPointerDown:
-			if ev.Button == 0 && st.Editing.Peek() {
+			if ev.Button == 0 && (st.Editing.Peek() || st.tableIME.hasSession()) {
 				deferRevision = true
 				if cancelDeferTimer != nil {
 					cancelDeferTimer()
@@ -94,7 +94,7 @@ func View(st *State, opts Options) {
 
 	// Global database undo / redo / escape handling.
 	root.OnKey(func(k ui.KeyEvent) bool {
-		if c.FocusTakesText() {
+		if c.FocusTakesText() && (!st.TableHandle.Valid() || !st.TableHandle.Focused() || st.isTableIMEComposing()) {
 			return false
 		}
 		switch {
