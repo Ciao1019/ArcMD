@@ -150,8 +150,8 @@ type Style struct {
 	Code      bool   `json:"code,omitempty"`
 	Kbd       bool   `json:"kbd,omitempty"` // Keyboard key mark (version 9).
 	Link      string `json:"link,omitempty"`
-	// Color and Highlight name a text color and a highlight, one of
-	// TextColors and TextHighlights (version 3).
+	// Color and Background accept palette names or CSS hex literals.
+	// Highlight remains a separate, palette-only layer.
 	Color      string `json:"color,omitempty"`
 	Highlight  string `json:"highlight,omitempty"`
 	Background string `json:"background,omitempty"` // Text background beneath the highlight.
@@ -1156,8 +1156,8 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 			if r.Style.Script != "" && r.Style.Script != "sup" && r.Style.Script != "sub" {
 				return errors.New("document: invalid script")
 			}
-			if r.Style.Color != "" && !oneOf(r.Style.Color, TextColors) || r.Style.Highlight != "" && !oneOf(r.Style.Highlight, TextHighlights) ||
-				r.Style.Background != "" && !oneOf(r.Style.Background, TextHighlights) {
+			if r.Style.Color != "" && !ValidInlineColor(r.Style.Color, TextColors) || r.Style.Highlight != "" && !oneOf(r.Style.Highlight, TextHighlights) ||
+				r.Style.Background != "" && !ValidInlineColor(r.Style.Background, TextHighlights) {
 				return errors.New("document: invalid text color")
 			}
 			if r.Style.Annotation != "" && !oneOf(r.Style.Annotation, Annotations) ||
@@ -1950,4 +1950,22 @@ func SplitCommentsByNewline(text string, comments []InlineComment) [][]InlineCom
 		out[idx] = append(out[idx], InlineComment{Offset: off, Text: c.Text})
 	}
 	return out
+}
+
+// ParseInlineHex accepts only literal #RRGGBB and #RRGGBBAA colors.
+// The same values can safely appear in HTML attributes and CSS declarations.
+func ParseInlineHex(value string) ([4]byte, bool) {
+	var rgba [4]byte
+	if (len(value) != 7 && len(value) != 9) || value[0] != '#' {
+		return rgba, false
+	}
+	rgba[3] = 255
+	_, err := hex.Decode(rgba[:], []byte(value[1:]))
+	return rgba, err == nil
+}
+
+// ValidInlineColor checks a nonempty foreground or background value.
+func ValidInlineColor(value string, palette []string) bool {
+	_, ok := ParseInlineHex(value)
+	return ok || oneOf(value, palette)
 }

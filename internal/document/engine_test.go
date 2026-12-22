@@ -1600,3 +1600,16 @@ func TestToggleHighlightSelectionAndTyping(t *testing.T) {
 		t.Fatalf("second collapsed Toggle(highlight) did not clear typing highlight: %+v", e.Typing)
 	}
 }
+
+func TestInlineHexValidation(t *testing.T) {
+	for _, s := range []string{"#7a0D00", "#12345600", "#123456FF"} {
+		if !ValidInlineColor(s, TextColors) || !ValidInlineColor(s, TextHighlights) {
+			t.Fatal(s)
+		}
+	}
+	for _, s := range []string{"", "#abc", "123456", "#1234567", "#123456zz", "#123456;", "#123456\"x"} {
+		if ValidInlineColor(s, TextColors) || ValidInlineColor(s, TextHighlights) {
+			t.Fatal(s)
+		}
+	}
+}

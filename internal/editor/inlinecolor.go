@@ -29,6 +29,7 @@ type inlineColorPanel struct {
 	target   colorTarget      // Selection when the panel opened.
 	current  ColorPreset      // Nil marks a mixed color.
 	kbd      bool             // Keycaps hide text backgrounds.
+	picker   *inlinePicker    // Temporary custom color, committed on confirmation.
 	slot     int              // Negative outside preset editing.
 	drafts   [4]ColorPreset   // Unsaved changes by slot.
 	row, col int              // Keyboard focus position.
@@ -48,8 +49,8 @@ type colorTarget struct {
 // valid checks for a nonempty preset with valid colors.
 func (p ColorPreset) valid() bool {
 	return (p.Color != nil || p.Background != nil) &&
-		(p.Color == nil || *p.Color == "" || validStyleName(*p.Color, document.TextColors)) &&
-		(p.Background == nil || *p.Background == "" || validStyleName(*p.Background, document.TextHighlights))
+		(p.Color == nil || *p.Color == "" || document.ValidInlineColor(*p.Color, document.TextColors)) &&
+		(p.Background == nil || *p.Background == "" || document.ValidInlineColor(*p.Background, document.TextHighlights))
 }
 
 // colorPreset returns the saved preset or the slot's default.
@@ -190,6 +191,19 @@ func (e *Editor) inlineColorKey(mods ui.Modifiers, key ui.Key) bool {
 		e.invalidate()
 		return key == ui.KeyEnter || key == ui.KeyEscape || key == ui.KeySpace
 	}
+	if p.picker != nil {
+		switch key {
+		case ui.KeyEscape:
+			p.finishPicker(false)
+		case ui.KeyEnter:
+			p.finishPicker(true)
+		case ui.KeyTab:
+			return false
+		default:
+			return true
+		}
+		return true
+	}
 	if mods&^ui.Shift != 0 {
 		e.colors = nil
 		e.invalidate()
@@ -247,7 +261,7 @@ func (e *Editor) inlineColorButton(color string) {
 	btn := ui.ButtonBase().Key("inline-color").Label(label).Tooltip(tip).KeepFocus().
 		Style(s.Width(24), s.Height(24), s.Align(s.Center), s.Justify(s.Center), s.Radius(4), s.Cursor(s.CursorPointer), s.Hover(s.Background(e.page.Hover)))
 	ink := e.page.CodeText
-	if c, ok := e.page.TextColors[color]; ok {
+	if c, ok := inlinePaint(color, e.page.TextColors); ok {
 		ink = c
 	}
 	btn.Style(s.Direction(s.Vertical))
@@ -297,24 +311,53 @@ func (e *Editor) inlineColorMenu(surface ui.Element) {
 		anchor.X = p.triggerX - width/2
 	}
 	anchor.Y = max(8, min(anchor.Y, size.Height-anchor.H-8))
-	x, y, maxH := placeMenu(anchor, width, 256, 6, size.Width, size.Height)
+	x, y, maxH := placeMenu(anchor, width, colorPanelHeight, 6, size.Width, size.Height)
+	const gap = 7
+	showMain, left := true, false
+	if p.picker != nil && x+width+gap+pickerWidth > size.Width-8 {
+		if x >= 8+pickerWidth+gap {
+			left = true
+			x -= pickerWidth + gap
+		} else {
+			showMain = false
+		}
+	}
 	themedOverlay(func() {
-		panel, pal := e.glassPopover(ui.Column().Key("inline-color-panel").Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(width), s.MaxHeight(maxH), s.Padding(8), s.Gap(5)))
-		panel.Style(s.Overflow(s.Scroll)).Style(glassMenuTransition)
-		panel.OnPressOutside(func() {
+		p.palette = glassMenuColors(c.Theme(), e.page)
+		group := ui.Row().Key("inline-colors").Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Gap(gap), s.Align(s.Start))
+		group.OnPressOutside(func() {
 			if e.colors == p {
 				e.colors = nil
 				e.invalidate()
 			}
 		})
-		panel.Children(func() {
-			p.buttons = nil
-			p.palette = pal
-			p.swatches(true)
-			p.swatches(false)
-			p.presets()
-			p.row = min(p.row, len(p.buttons)-1)
-			p.col = min(p.col, len(p.buttons[p.row])-1)
+		group.Children(func() {
+			if left {
+				p.pickerView(width, maxH)
+			}
+			if showMain {
+				panel, _ := e.glassPopover(ui.Column().Key("inline-color-panel").Style(s.Width(width), s.MaxHeight(maxH), s.Padding(8), s.Gap(5)))
+				panel.Style(s.Overflow(s.Scroll), s.NoShrink(true)).Style(glassMenuTransition)
+				panel.Children(func() {
+					d := p.picker
+					ui.DynamicOn(func() int {
+						if d != nil {
+							return d.changed.Get()
+						}
+						return 0
+					}, func(int) {
+						p.buttons = nil
+						p.swatches(true)
+						p.swatches(false)
+						p.presets()
+						p.row = min(p.row, len(p.buttons)-1)
+						p.col = min(p.col, len(p.buttons[p.row])-1)
+					})
+				})
+			}
+			if !left && p.picker != nil {
+				p.pickerView(width, maxH)
+			}
 		})
 	})
 }
@@ -360,16 +403,13 @@ func (p *inlineColorPanel) swatches(bg bool) {
 	if editing {
 		value = p.drafts[p.slot]
 	}
+	value = p.preview(value)
 	title, names, current := i18n.T("字色"), document.TextColors, value.Color
 	if bg {
 		title, names, current = i18n.T("背景色"), document.TextHighlights, value.Background
 	}
-	ui.Row().Style(s.Height(20), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-		ui.Text(title).Style(s.FontSize(12), s.TextColor(pal.muted))
-		if !editing && current == nil {
-			ui.Text(i18n.T("混合")).Style(s.FontSize(12), s.TextColor(pal.muted))
-		}
-	})
+	more := p.moreColors(bg, current, !editing && current == nil)
+	firstRow := len(p.buttons)
 	items := append([]string{""}, names...)
 	for start := 0; start < len(items); start += colorColumns {
 		p.buttonRow(func() {
@@ -385,6 +425,11 @@ func (p *inlineColorPanel) swatches(bg bool) {
 				var action func()
 				if editing || !bg || !p.kbd || name == "" {
 					action = func() {
+						// Selecting a different channel keeps the current preview in the draft.
+						p.finishPicker(editing && p.picker != nil && p.picker.bg != bg)
+						if p.picker != nil {
+							return
+						}
 						if editing {
 							if bg {
 								p.drafts[p.slot].Background = &name
@@ -422,6 +467,7 @@ func (p *inlineColorPanel) swatches(bg bool) {
 			}
 		})
 	}
+	p.buttons[firstRow] = append(p.buttons[firstRow], more)
 }
 
 // presets shows saved colors or editable drafts.
@@ -437,13 +483,22 @@ func (p *inlineColorPanel) presets() {
 	ui.Text(i18n.T("常用配色")).Style(s.FontSize(12), s.TextColor(pal.muted))
 	p.buttonRow(func() {
 		for i := range 4 {
-			choice := e.colorPreset(i)
+			saved := e.colorPreset(i)
+			choice := saved
 			var action func()
 			if editing {
-				dirty = dirty || !p.drafts[i].Equal(choice)
 				choice = p.drafts[i]
-				valid = valid && choice.valid()
-				action = func() { p.slot = i }
+				if p.slot == i {
+					choice = p.preview(choice)
+				}
+				dirty = dirty || !choice.Equal(saved)
+				valid = valid && choice.valid() && (p.picker == nil || !p.picker.invalid)
+				action = func() {
+					p.finishPicker(true)
+					if p.picker == nil {
+						p.slot = i
+					}
+				}
 			} else if !p.kbd || choice.Background == nil || *choice.Background == "" {
 				action = func() { e.applyInlineColor(p, choice) }
 			}
@@ -457,10 +512,10 @@ func (p *inlineColorPanel) presets() {
 			b.Children(func() {
 				ink, fill := pal.text, s.Transparent
 				if choice.Color != nil && *choice.Color != "" {
-					ink = e.page.TextColors[*choice.Color]
+					ink, _ = inlinePaint(*choice.Color, e.page.TextColors)
 				}
 				if choice.Background != nil {
-					fill = e.page.Highlights[*choice.Background]
+					fill, _ = inlinePaint(*choice.Background, e.page.Highlights)
 				}
 				ui.Box().Style(s.Width(24), s.Height(20), s.Radius(4), s.Background(fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					ui.Text("A").Style(s.FontSize(16), s.FontWeight(600), s.TextColor(ink))
@@ -470,11 +525,12 @@ func (p *inlineColorPanel) presets() {
 	})
 	p.buttonRow(func() {
 		if editing {
-			textButton(i18n.T("恢复默认"), func() { p.drafts[p.slot] = DefaultColorPreset(p.slot) })
-			textButton(i18n.T("取消"), func() { p.slot = -1 })
+			textButton(i18n.T("恢复默认"), func() { p.finishPicker(false); p.drafts[p.slot] = DefaultColorPreset(p.slot) })
+			textButton(i18n.T("取消"), func() { p.finishPicker(false); p.slot = -1 })
 			var save func()
 			if dirty && valid && e.mount != nil && e.mount.options.SaveColorPresets != nil {
 				save = func() {
+					p.finishPicker(true)
 					e.mount.options.SaveColorPresets(p.drafts)
 					p.slot = -1
 				}
@@ -484,6 +540,7 @@ func (p *inlineColorPanel) presets() {
 			textButton(i18n.T("清除颜色"), func() { e.applyInlineColor(p, ColorPreset{new(""), new("")}) })
 			if e.mount != nil && e.mount.options.SaveColorPresets != nil {
 				textButton(i18n.T("编辑配色"), func() {
+					p.finishPicker(false)
 					for i := range p.drafts {
 						p.drafts[i] = e.colorPreset(i)
 					}

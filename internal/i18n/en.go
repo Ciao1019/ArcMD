@@ -2,6 +2,14 @@ package i18n
 
 // en translates the interface's messages into English, by their Chinese.
 var en = map[string]string{
+	"更多颜色":    "More colors",
+	"自定义字色":   "Text color",
+	"自定义背景色":  "Background color",
+	"色相":      "Hue",
+	"不透明度":    "Opacity",
+	"饱和度与明度":  "Saturation and brightness",
+	"应用颜色":    "Apply",
+	"色值无效":    "Invalid color",
 	"文字颜色":    "Text Color",
 	"背景色":     "Background",
 	"字色":      "Text color",

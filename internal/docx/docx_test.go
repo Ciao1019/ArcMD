@@ -1327,3 +1327,16 @@ func TestImageBlockDefaultLeftAlignment(t *testing.T) {
 		t.Fatalf("expected only 2 caption paragraphs (default filename/pasted alts omitted), got %d in:\n%s", got, xml)
 	}
 }
+
+func TestCustomInlineColorFlattening(t *testing.T) {
+	e := exporter{}
+	st := document.Style{Color: "#7A0D00", Background: "#00000080"}
+	rp := e.styleToRunProps(st, false, false, inlineContext{})
+	if rp.shdFill != "7F7F7F" || rp.colorHex != "7A0D00" {
+		t.Fatal(rp)
+	}
+	st.Color = "#FF000000"
+	if rp = e.styleToRunProps(st, false, false, inlineContext{}); rp.colorHex != rp.shdFill {
+		t.Fatal(rp)
+	}
+}

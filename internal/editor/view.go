@@ -1442,7 +1442,7 @@ func View(e *Editor, o Options) ui.Element {
 					e.focused = focused
 					if focused {
 						e.lastInput = c.Now()
-					} else {
+					} else if e.colors != nil && e.colors.picker == nil {
 						e.colors = nil
 					}
 					e.invalidate()
@@ -2183,6 +2183,29 @@ func View(e *Editor, o Options) ui.Element {
 		e.completeMenu(surface)
 		e.calcPopover(surface)
 		e.databasePickerControl(surface, o)
+	})
+	// Preserve input focus and pointer capture while a custom color is edited.
+	type colorMenuState struct {
+		panel  *inlineColorPanel
+		picker *inlinePicker
+		window ui.Size
+		bounds ui.Rect
+		rev    uint64
+	}
+	ui.DynamicOn(func() colorMenuState {
+		rev := layoutUpdate.Get()
+		p := e.colors
+		if p == nil {
+			return colorMenuState{}
+		}
+		if p.picker != nil && e.colorTargetActive(p.target) {
+			rev = 0
+		}
+		return colorMenuState{p, p.picker, c.Size().Get(), e.surfaceBounds(surface), rev}
+	}, func(st colorMenuState) {
+		if st.panel != nil {
+			e.inlineColorMenu(surface)
+		}
 	})
 	ui.DynamicOn(func() tableToolbarKey {
 		layoutUpdate.Get()

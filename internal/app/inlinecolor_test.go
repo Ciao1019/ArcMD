@@ -8,6 +8,7 @@ import (
 
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -182,5 +183,99 @@ func TestInlineColorPresetsAndShortcuts(t *testing.T) {
 	}
 	if len(a.prefs.InlineColorPresets) != 0 {
 		t.Fatal("恢复默认后仍有覆盖")
+	}
+}
+
+func TestInlineColorCustomSnapshot(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+	ed := a.doc.ed
+	ed.Focus()
+	ed.SetSelection(0, 7)
+	tt.Frame()
+	before := ed.Version()
+	click := func(name string) {
+		t.Helper()
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	snap := func(name string) {
+		settle(tt)
+		if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+			savePNG(t, filepath.Join(dir, name+".png"), tt)
+		}
+	}
+	click("文字颜色")
+	click("编辑配色")
+	click("常用配色 2")
+	click("自定义字色")
+	snap("inline-picker")
+	input := func(label, value string) {
+		t.Helper()
+		click(label)
+		tt.Key(ui.Cmd, ui.KeyA)
+		tt.Type(value)
+		tt.Frame()
+	}
+	input("HEX", "#7A0D00")
+	snap("inline-hex")
+	click("完成")
+	click("自定义背景色")
+	input("HEX", "#FFCC99")
+	input("不透明度 (%)", "47")
+	snap("inline-alpha")
+	click("保存")
+	if ed.Version() != before {
+		t.Fatal("editing presets changed the document")
+	}
+	stored, err := a.prefStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	preset := stored.InlineColorPresets[2]
+	if preset.Color == nil || *preset.Color != "#7A0D00" || preset.Background == nil || *preset.Background != "#FFCC9978" {
+		t.Fatalf("incorrect saved colors: %v", stored.InlineColorPresets)
+	}
+	click("常用配色 2")
+	if st := ed.CurrentStyle(); st.Color != "#7A0D00" || st.Background != "#FFCC9978" {
+		t.Fatal(st)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if ed.CurrentStyle().Color != "" {
+		t.Fatal("undo did not restore the text")
+	}
+}
+
+func TestInlineColorNarrowDarkSnapshot(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.state.ActiveSpace().SetTheme(space.Theme{Colors: []string{"#7394B5"}, Appearance: space.AppearanceDark, Intensity: .6})
+	tt.SetDark(true)
+	tt.Resize(480, 660)
+	settle(tt)
+	ed := a.doc.ed
+	ed.Focus()
+	ed.SetSelection(0, 7)
+	tt.Frame()
+	ed.OpenInlineColors()
+	tt.Frame()
+	if err := tt.Click("自定义背景色"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if _, ok := tt.Find("清除颜色"); ok {
+		t.Fatal("narrow window did not switch panels")
+	}
+	if r, ok := tt.Find("HEX"); !ok || r.X < 0 || r.X+r.W > 480 {
+		t.Fatal("missing field", r)
+	}
+	if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+		savePNG(t, filepath.Join(dir, "inline-color-narrow.png"), tt)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !tt.HasText("清除颜色") || tt.HasText("HEX") {
+		t.Fatal("Escape did not return to the palette", tt.Texts())
 	}
 }

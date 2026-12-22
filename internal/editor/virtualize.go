@@ -931,7 +931,7 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 		if style.Link != "" {
 			attrs = append(attrs, mygostyle.TextColor(theme.Accent), mygostyle.Underline(style.Underline), mygostyle.DecorationColor(theme.Accent.Alpha(.35)))
 		}
-		if c, ok := pg.TextColors[style.Color]; ok {
+		if c, ok := inlinePaint(style.Color, pg.TextColors); ok {
 			attrs = append(attrs, mygostyle.TextColor(c), mygostyle.DecorationColor(c))
 		}
 		if !style.Kbd && (style.Highlight != "" || style.Background != "") {
@@ -942,7 +942,7 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 			}
 			if style.Highlight == "light-yellow" && pg.HighlightDefault != (mygostyle.Color{}) {
 				attrs = append(attrs, mygostyle.Background(pg.HighlightDefault), mygostyle.Radius(2))
-			} else if c, ok := pg.Highlights[name]; ok {
+			} else if c, ok := inlinePaint(name, pg.Highlights); ok {
 				attrs = append(attrs, mygostyle.Background(c), mygostyle.Radius(2))
 			}
 		}
