@@ -164,7 +164,7 @@ func TestExportHTMLPageDrawsDarkDiagrams(t *testing.T) {
 	}
 	for _, want := range []string{
 		`fill="` + pal.Paper + `"`,
-		`fill="` + pal.NodeFill + `"`,
+		`fill="` + pal.Card + `"`,
 		`fill="` + pal.Text + `"`,
 	} {
 		if !strings.Contains(dark, want) {

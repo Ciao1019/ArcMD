@@ -473,6 +473,10 @@ func qaMermaidBlueCallout(pg editor.Page) editor.Callout {
 }
 
 func paintQAMermaidDiagram(p *ui.Painter, diag mermaid.Diagram, ox, oy float32, t *ui.Theme, pg editor.Page) {
+	if len(diag.Ops) > 0 {
+		editor.PaintFlowchart(p, &diag, ox, oy, t, &pg)
+		return
+	}
 	blue := qaMermaidBlueCallout(pg)
 	yellow := pg.Callouts["yellow"]
 

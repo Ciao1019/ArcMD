@@ -27,6 +27,10 @@ type Palette struct {
 	ActorFill, ActorBorder           string
 	NoteFill, NoteBorder             string
 	ActivationFill, ActivationBorder string
+	// Card and Edge color flowchart nodes and lines, and Tones their
+	// subgraphs. These are optional.
+	Card, CardLine, Edge string
+	Tones                []TonePalette
 }
 
 // FontFamily is the family an exported picture and the measurement that
@@ -45,7 +49,8 @@ const svgPadding = 4
 // ExportSVG draws d as a standalone SVG document on the palette's paper. alt
 // names the picture for screen readers and is omitted when empty. The drawing
 // order matches the editor: containers behind edges, edges behind nodes,
-// labels on top. Every Palette field is a CSS color and must be set.
+// labels on top. Palette fields are CSS colors and, except for the flowchart
+// ones, must be set.
 func ExportSVG(d Diagram, pal Palette, alt string) string {
 	return ExportSVGWith(d, pal, alt, nil)
 }
@@ -72,18 +77,10 @@ func ExportSVGWith(d Diagram, pal Palette, alt string, renderLabel func(l LabelO
 		math.Ceil(float64(w)), math.Ceil(float64(h)), w, h, aria, svgFontStack)
 	fmt.Fprintf(&b, `<rect x="0" y="0" width="%.2f" height="%.2f" fill="%s"/>`, w, h, pal.Paper)
 	fmt.Fprintf(&b, `<g transform="translate(%.1f,%.1f)">`, float32(svgPadding), float32(svgPadding))
-	for _, s := range d.Shapes {
-		if isContainerRole(s.Role) {
-			writeShape(&b, s, pal)
-		}
-	}
-	for _, p := range d.Paths {
-		writePath(&b, p, pal)
-	}
-	for _, s := range d.Shapes {
-		if !isContainerRole(s.Role) {
-			writeShape(&b, s, pal)
-		}
+	if len(d.Ops) > 0 {
+		writeFlowchart(&b, d.Ops, pal)
+	} else {
+		writeShapes(&b, d, pal)
 	}
 	for _, l := range d.Labels {
 		if renderLabel != nil {
@@ -96,6 +93,22 @@ func ExportSVGWith(d Diagram, pal Palette, alt string, renderLabel func(l LabelO
 	}
 	b.WriteString("</g></svg>")
 	return b.String()
+}
+
+func writeShapes(b *strings.Builder, d Diagram, pal Palette) {
+	for _, s := range d.Shapes {
+		if isContainerRole(s.Role) {
+			writeShape(b, s, pal)
+		}
+	}
+	for _, p := range d.Paths {
+		writePath(b, p, pal)
+	}
+	for _, s := range d.Shapes {
+		if !isContainerRole(s.Role) {
+			writeShape(b, s, pal)
+		}
+	}
 }
 
 func isContainerRole(r Role) bool {
@@ -351,10 +364,7 @@ func writeLabel(b *strings.Builder, l LabelOp, pal Palette) {
 	if strings.TrimSpace(l.Text) == "" || l.Size <= 0 {
 		return
 	}
-	fg := pal.Text
-	if l.Role == RoleSubgraph || l.Role == RoleFragment {
-		fg = pal.Caption
-	}
+	fg := pal.LabelColor(l)
 	if l.Pill {
 		fmt.Fprintf(b, `<rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="4" fill="%s" fill-opacity="0.92"/>`,
 			l.X-4, l.Y-1, l.W+8, l.H+2, pal.Paper)

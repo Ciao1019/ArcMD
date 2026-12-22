@@ -42,8 +42,9 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 
 	var nodeElems []*whiteboard.Element
 	var frameElems []*whiteboard.Element
+	shapeElems := make([]*whiteboard.Element, len(diag.Shapes))
 
-	for _, sh := range diag.Shapes {
+	for i, sh := range diag.Shapes {
 		if sh.W <= 1 || sh.H <= 1 {
 			continue
 		}
@@ -112,6 +113,7 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 			}
 			nodeElems = append(nodeElems, el)
 		}
+		shapeElems[i] = el
 		temp.Elements = append(temp.Elements, el)
 	}
 
@@ -123,6 +125,21 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 		}
 		if lb.Role == mermaid.RoleEdgeLabel {
 			edgeLabels = append(edgeLabels, lb)
+			continue
+		}
+		if lb.Shape > 0 && shapeElems[lb.Shape-1] != nil {
+			// A node's title and details are separate labels, but an element
+			// has one text. Its details come last and set the smaller size.
+			host := shapeElems[lb.Shape-1]
+			if host.Kind == whiteboard.KindFrame {
+				host.Name = txt
+				continue
+			}
+			if host.Text != "" {
+				host.Text += "\n"
+			}
+			host.Text += txt
+			host.FontSize = max(12, lb.Size)
 			continue
 		}
 		lx := lb.X + lb.W*0.5
@@ -182,8 +199,18 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 		}
 	}
 
+	bind := func(target *whiteboard.Element, at [2]float32) *whiteboard.Binding {
+		b := &whiteboard.Binding{ElementID: target.ID, Gap: 6}
+		if diag.Kind == "flowchart" {
+			// Keep the end where it was routed to, instead of aiming at the center.
+			b.FixedPoint = &[2]float32{(at[0] - target.X) / target.W, (at[1] - target.Y) / target.H}
+		}
+		return b
+	}
+
 	var edgeElems []*whiteboard.Element
-	for _, path := range diag.Paths {
+	pathElems := make([]*whiteboard.Element, len(diag.Paths))
+	for i, path := range diag.Paths {
 		if len(path.Points) < 2 {
 			continue
 		}
@@ -199,7 +226,9 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 		last := pts[len(pts)-1]
 		el := whiteboard.NewElement(kind, p0[0], p0[1], last[0], last[1])
 		el.Points = pts
-		el.Smooth = path.Smooth
+		// A flowchart's edges run around its nodes in straight pieces, which a
+		// curve through the same points would cut across.
+		el.Smooth = path.Smooth && diag.Kind != "flowchart"
 		el.StartArrowhead = mapMarker(path.StartMarker)
 		el.EndArrowhead = mapMarker(path.EndMarker)
 		el.StrokeColor = "ink"
@@ -213,17 +242,19 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 			startAbs := path.Points[0]
 			endAbs := path.Points[len(path.Points)-1]
 			if target := whiteboard.FindBindTarget(temp, el.ID, startAbs[0], startAbs[1], 18); target != nil {
-				el.StartBinding = &whiteboard.Binding{ElementID: target.ID, Gap: 6}
+				el.StartBinding = bind(target, startAbs)
 			}
 			if target := whiteboard.FindBindTarget(temp, el.ID, endAbs[0], endAbs[1], 18); target != nil {
-				el.EndBinding = &whiteboard.Binding{ElementID: target.ID, Gap: 6}
+				el.EndBinding = bind(target, endAbs)
 			}
 		}
 		edgeElems = append(edgeElems, el)
+		pathElems[i] = el
 		temp.Elements = append(temp.Elements, el)
 	}
 
-	// Attach edge labels to their nearest connector element.
+	// Attach edge labels to their connector, or to the nearest one when the
+	// diagram does not name it.
 	for _, lb := range edgeLabels {
 		txt := strings.TrimSpace(lb.Text)
 		if txt == "" {
@@ -232,9 +263,12 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 		lx := lb.X + lb.W*0.5
 		ly := lb.Y + lb.H*0.5
 		var bestEdge *whiteboard.Element
+		if lb.Path > 0 {
+			bestEdge = pathElems[lb.Path-1]
+		}
 		bestDist := float32(72)
 		for _, edge := range edgeElems {
-			if edge.Text != "" {
+			if lb.Path > 0 || edge.Text != "" {
 				continue
 			}
 			eb := whiteboard.ElementBounds(edge)

@@ -1156,6 +1156,21 @@ func pageStyle(dark bool) editor.Page {
 			"yellow": {Fill: style.Hex("#FFF5EB"), Border: style.Hex("#FED4A4"), Icon: style.Hex("#DE7802")},
 			"red":    {Fill: style.Hex("#FEF1F1"), Border: style.Hex("#FBBFBC"), Icon: style.Hex("#D83931")},
 		},
+		// A flowchart gives its subgraphs these tones in turn.
+		Diagram: editor.DiagramStyle{
+			Card:       style.Hex("#FFFFFF"),
+			CardLine:   style.Hex("#DADDE2"),
+			CardShadow: style.Hex("#1F232912"),
+			Edge:       style.Hex("#8A919C"),
+			Tones: [...]editor.DiagramTone{
+				{Fill: style.Hex("#F0F4FF"), Line: style.Hex("#BACEFD"), Ink: style.Hex("#245BDB")},
+				{Fill: style.Hex("#F6F1FE"), Line: style.Hex("#CDB2FA"), Ink: style.Hex("#6425D0")},
+				{Fill: style.Hex("#F0FBEF"), Line: style.Hex("#B7EDB1"), Ink: style.Hex("#23801A")},
+				{Fill: style.Hex("#FFF5EB"), Line: style.Hex("#FED4A4"), Ink: style.Hex("#B26206")},
+				{Fill: style.Hex("#EAF8F7"), Line: style.Hex("#A9E3DD"), Ink: style.Hex("#0F7A70")},
+				{Fill: style.Hex("#F5F6F7"), Line: style.Hex("#DEE0E3"), Ink: style.Hex("#646A73")},
+			},
+		},
 		Whiteboard: editor.WhiteboardStyle{
 			Canvas:       style.Hex("#FFFFFF"),
 			Grid:         style.Hex("#1F232914"),
@@ -1317,6 +1332,20 @@ func darkPageStyle() editor.Page {
 			"purple": {Fill: style.Hex("#2E2640"), Border: style.Hex("#4B3A76"), Icon: style.Hex("#A57CF5")},
 			"yellow": {Fill: style.Hex("#3B2D21"), Border: style.Hex("#694824"), Icon: style.Hex("#FF9A2E")},
 			"red":    {Fill: style.Hex("#3B2527"), Border: style.Hex("#6B3435"), Icon: style.Hex("#F76964")},
+		},
+		Diagram: editor.DiagramStyle{
+			Card:       style.Hex("#2B2D31"),
+			CardLine:   style.Hex("#43464D"),
+			CardShadow: style.Hex("#00000047"),
+			Edge:       style.Hex("#7C818A"),
+			Tones: [...]editor.DiagramTone{
+				{Fill: style.Hex("#232B3F"), Line: style.Hex("#36476F"), Ink: style.Hex("#8FB4FF")},
+				{Fill: style.Hex("#2C2740"), Line: style.Hex("#4B3F70"), Ink: style.Hex("#BFA3FA")},
+				{Fill: style.Hex("#233029"), Line: style.Hex("#38533F"), Ink: style.Hex("#8BD48A")},
+				{Fill: style.Hex("#352B22"), Line: style.Hex("#5E4830"), Ink: style.Hex("#F2B26B")},
+				{Fill: style.Hex("#20302F"), Line: style.Hex("#33524F"), Ink: style.Hex("#76D0C6")},
+				{Fill: style.Hex("#27282C"), Line: style.Hex("#3A3C42"), Ink: style.Hex("#A2A5AB")},
+			},
 		},
 		Whiteboard: editor.WhiteboardStyle{
 			Canvas:       style.Hex("#1F2023"),
