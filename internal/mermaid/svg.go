@@ -33,14 +33,15 @@ type Palette struct {
 	Tones                []TonePalette
 }
 
-// FontFamily is the family an exported picture and the measurement that
-// sized its boxes share. The rest of svgFontStack only supplies fallbacks for
-// platforms without a system UI family.
+// FontFamily is the family the boxes of an exported picture are measured in.
 const FontFamily = "system-ui"
 
-// svgFontStack is what the picture declares: the measured family first, then
-// the page's fallbacks.
-const svgFontStack = FontFamily + `, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif`
+// svgFontStack is what the picture declares. Segoe UI comes first because it
+// is what FontFamily measures with on Windows, while a browser there resolves
+// system-ui to the font of the display language: on a Chinese system that is
+// Microsoft YaHei UI, whose wider Latin letters overflow the boxes. Other
+// platforms lack Segoe UI and take FontFamily, then the fallbacks.
+const svgFontStack = `'Segoe UI', ` + FontFamily + `, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif`
 
 // svgPadding keeps glyphs that measure a little narrower than the browser's
 // font inside the picture.
