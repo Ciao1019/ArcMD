@@ -353,13 +353,13 @@ func (m *MindMap) movedBranchOrder(e *Editor, nodeID string, dir int) []*documen
 		start = 1
 	}
 	depths := make(map[string]int, len(blocks))
-	walkMapBlocks(blocks, start, m.headingsOnly, m.importHints, func(b *document.Block, depth, _ int, shown bool) {
+	walkMapBlocks(blocks, start, m.headingsOnly, m.importHints, m.newNode, func(b *document.Block, depth, _ int, shown bool) {
 		if shown {
 			depths[b.ID] = depth
 		}
 	})
 	same := true
-	walkMapBlocks(next, start, m.headingsOnly, m.importHints, func(b *document.Block, depth, _ int, shown bool) {
+	walkMapBlocks(next, start, m.headingsOnly, m.importHints, m.newNode, func(b *document.Block, depth, _ int, shown bool) {
 		if was, ok := depths[b.ID]; shown != ok || (ok && was != depth) {
 			same = false
 		}
@@ -395,6 +395,23 @@ func (m *MindMap) moveBranch(e *Editor, nodeID string, dir int) bool {
 // mapMaxIndent is the deepest Block.Indent Document.Validate accepts.
 const mapMaxIndent = 12
 
+// canAddChild reports whether nodeID's block can own other blocks. A quote,
+// code block, table or picture cannot, so a "child" added to one would land
+// beside it.
+func (m *MindMap) canAddChild(e *Editor, nodeID string) bool {
+	if e == nil || e.ReadOnly {
+		return false
+	}
+	if nodeID == "__map_root__" {
+		return true
+	}
+	b := e.blockByID(nodeID)
+	return b != nil && (b.Kind == "heading" || b.Kind == "paragraph" || ownsIndented(b.Kind))
+}
+
+// ownsIndented reports whether a block of kind owns the deeper blocks after it.
+func ownsIndented(kind string) bool { return isList(kind) || kind == "toggle" }
+
 func (m *MindMap) addChildNode(e *Editor, nodeID, mode string) bool {
 	if e == nil || e.ReadOnly {
 		return false
@@ -407,29 +424,33 @@ func (m *MindMap) addChildNode(e *Editor, nodeID, mode string) bool {
 	promoteParagraph := false
 	if nodeID == "__map_root__" {
 		if mode == "todo" {
-			newBlk = &document.Block{ID: document.NewID(), Kind: "todo", Runs: []document.Run{{Text: ""}}}
+			newBlk = &document.Block{ID: document.NewID(), Kind: "task", Runs: []document.Run{{Text: ""}}}
 		} else {
 			newBlk = &document.Block{ID: document.NewID(), Kind: "heading", Level: 2, Runs: []document.Run{{Text: ""}}}
 		}
 	} else {
 		parent := e.Doc.Blocks[start]
-		// A child of a list item or paragraph sits one indent deeper, and
+		if !m.canAddChild(e, nodeID) {
+			m.notify(i18n.T("此类内容块不能包含子节点，可按 Enter 添加同级节点"))
+			return false
+		}
+		// A child of a list item, toggle or paragraph sits one indent deeper, and
 		// Document.Validate refuses to save past mapMaxIndent. Clamping would
 		// quietly add a sibling instead, so refuse and say why.
-		if (isList(parent.Kind) || parent.Kind == "paragraph") && parent.Indent >= mapMaxIndent {
+		if (ownsIndented(parent.Kind) || parent.Kind == "paragraph") && parent.Indent >= mapMaxIndent {
 			m.notify(i18n.T("已达到最大缩进层级，无法添加子节点"))
 			return false
 		}
 		switch {
 		case mode == "todo":
 			indent := 0
-			if isList(parent.Kind) {
+			if ownsIndented(parent.Kind) {
 				indent = parent.Indent + 1
 			} else if parent.Kind == "paragraph" {
 				promoteParagraph = true
 				indent = parent.Indent + 1
 			}
-			newBlk = &document.Block{ID: document.NewID(), Kind: "todo", Indent: indent, Runs: []document.Run{{Text: ""}}}
+			newBlk = &document.Block{ID: document.NewID(), Kind: "task", Indent: indent, Runs: []document.Run{{Text: ""}}}
 		case parent.Kind == "heading":
 			if parent.Level < 6 {
 				newBlk = &document.Block{ID: document.NewID(), Kind: "heading", Level: parent.Level + 1, Runs: []document.Run{{Text: ""}}}
@@ -438,11 +459,9 @@ func (m *MindMap) addChildNode(e *Editor, nodeID, mode string) bool {
 			}
 		case isList(parent.Kind):
 			newBlk = &document.Block{ID: document.NewID(), Kind: parent.Kind, Indent: parent.Indent + 1, Runs: []document.Run{{Text: ""}}}
-		case parent.Kind == "paragraph":
-			promoteParagraph = true
+		default: // a paragraph or toggle, see canAddChild
+			promoteParagraph = parent.Kind == "paragraph"
 			newBlk = &document.Block{ID: document.NewID(), Kind: "bullet", Indent: parent.Indent + 1, Runs: []document.Run{{Text: ""}}}
-		default:
-			newBlk = &document.Block{ID: document.NewID(), Kind: "bullet", Indent: parent.Indent, Runs: []document.Run{{Text: ""}}}
 		}
 	}
 	if m.headingsOnly && newBlk.Kind != "heading" {
@@ -463,6 +482,7 @@ func (m *MindMap) addChildNode(e *Editor, nodeID, mode string) bool {
 	})
 	e.sync()
 	m.selected = newBlk.ID
+	m.newNode = newBlk.ID
 	m.locatePending = true
 	e.RevealBlock(newBlk.ID)
 	return true
@@ -497,6 +517,7 @@ func (m *MindMap) addSiblingNode(e *Editor, nodeID string) bool {
 	})
 	e.sync()
 	m.selected = newBlk.ID
+	m.newNode = newBlk.ID
 	m.locatePending = true
 	e.RevealBlock(newBlk.ID)
 	return true
@@ -546,7 +567,7 @@ func (m *MindMap) deleteOnlyNode(e *Editor, nodeID string) bool {
 			switch {
 			case removed.Kind == "heading" && b.Kind == "heading" && b.Level > 1:
 				b.Level--
-			case isList(removed.Kind) && b.Indent > 0:
+			case ownsIndented(removed.Kind) && b.Indent > 0:
 				b.Indent--
 			}
 		}
@@ -682,8 +703,9 @@ func (m *MindMap) buildNodeMenu(menu *PopupMenu, e *Editor, nodeID string, viewI
 
 	if canEdit {
 		menu.Separator()
+		canChild := m.canAddChild(e, nodeID)
 		GlassSubmenuItem(menu, iconPlus, i18n.T("添加"), func(sub *PopupMenu) {
-			GlassMenuItem(sub, iconPlus, i18n.T("添加子节点")).OnClick(func() {
+			GlassMenuItem(sub, iconPlus, i18n.T("添加子节点")).Disabled(!canChild).OnClick(func() {
 				m.addChildNode(e, nodeID, "auto")
 				m.refresh()
 			})
@@ -693,7 +715,7 @@ func (m *MindMap) buildNodeMenu(menu *PopupMenu, e *Editor, nodeID string, viewI
 					m.refresh()
 				})
 			}
-			GlassMenuItem(sub, iconTodo, i18n.T("添加子任务")).OnClick(func() {
+			GlassMenuItem(sub, iconTodo, i18n.T("添加子任务")).Disabled(!canChild).OnClick(func() {
 				m.addChildNode(e, nodeID, "todo")
 				m.refresh()
 			})

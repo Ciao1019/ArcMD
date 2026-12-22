@@ -3,6 +3,7 @@ package editor
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -310,5 +311,174 @@ func TestMapFoldButtonFollowsTree(t *testing.T) {
 	}
 	if _, ok := tt.Find("全部展开"); !ok {
 		t.Fatal("the fold button did not change to Expand All after a node folded")
+	}
+}
+
+// Undo and redo can remove the focused node. The focus moves to a node that
+// is left, so the map still answers the next Cmd+Z.
+func TestMapHistoryKeepsFocusInMap(t *testing.T) {
+	ed, m, tt := mountMap(t, xmindSample)
+	click := func() {
+		t.Helper()
+		for range 60 {
+			tt.Advance(16 * time.Millisecond)
+		}
+		if err := tt.Click("灰度发布"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	has := func() bool { return strings.Contains(ExportMarkdown(ed.Doc), "灰度发布") }
+	click()
+	tt.Key(0, ui.KeyDelete)
+	tt.Key(ui.Cmd, ui.KeyZ)
+	click()
+	for i := range 3 {
+		tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+		tt.Frame()
+		if has() {
+			t.Fatalf("round %d: Shift+Cmd+Z did not redo the delete", i)
+		}
+		if m.focusedNode == "" {
+			t.Fatalf("round %d: no node has the focus after redo removed it", i)
+		}
+		tt.Key(ui.Cmd, ui.KeyZ)
+		tt.Frame()
+		if !has() {
+			t.Fatalf("round %d: Cmd+Z did nothing after the focused node vanished", i)
+		}
+	}
+}
+
+// Enter on a block that is neither a heading nor a list item adds an empty
+// paragraph. The map leaves out empty paragraphs, but shows this one until
+// the caret leaves it.
+func TestMapEnterShowsEmptySibling(t *testing.T) {
+	for name, md := range map[string]string{
+		"paragraph": "节点文字",
+		"quote":     "> 节点文字",
+		"code":      "```go\n节点文字\n```",
+		"callout":   "> [!NOTE]\n> 节点文字",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ed, m, tt := mountMap(t, "# 根\n\n## 甲\n\n"+md+"\n\n## 乙")
+			id := ed.Doc.Blocks[2].ID
+			depth := m.items[m.itemIndex[id]].Depth
+			m.selected, m.focusID = id, id
+			m.refresh()
+			tt.Frame()
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			added := ed.Engine.LeafAt(ed.Caret).Owner
+			if added == id || ed.blockByID(added).Kind != "paragraph" {
+				t.Fatal("Enter did not add a paragraph")
+			}
+			idx := m.itemIndex[added]
+			if idx < 0 {
+				t.Fatal("the new node is not in the map")
+			}
+			if got := m.items[idx].Depth; got != depth {
+				t.Fatalf("the new node is at depth %d, want its sibling's %d", got, depth)
+			}
+			if m.selected != added {
+				t.Fatal("the new node is not selected")
+			}
+			if err := ed.Doc.Validate(); err != nil {
+				t.Fatal(err)
+			}
+
+			// Left empty, it goes once the caret is elsewhere.
+			ed.revealBlock(id, false)
+			m.refresh()
+			tt.Frame()
+			if m.itemIndex[added] != -2 {
+				t.Fatal("the abandoned empty paragraph is still a node")
+			}
+		})
+	}
+}
+
+// Only blocks that can own others take a child; on the rest it would land
+// beside them, so Tab refuses with a notice and keeps the focus.
+func TestMapChildOnlyOnOwningBlocks(t *testing.T) {
+	for _, c := range []struct {
+		name, md string
+		owns     bool
+	}{
+		{"quote", "> 节点文字", false},
+		{"code", "```go\n节点文字\n```", false},
+		{"callout", "> [!NOTE]\n> 节点文字", false},
+		{"table", "| 节点文字 | 列 |\n| --- | --- |\n| 1 | 2 |", false},
+		{"paragraph", "节点文字", true},
+		{"task", "- [ ] 节点文字", true},
+		{"toggle", "<details open>\n<summary>节点文字</summary>\n\n折叠内容\n\n</details>", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ed, m, tt := mountMap(t, "# 根\n\n## 甲\n\n"+c.md+"\n\n## 乙")
+			var notes []string
+			m.SetActions(MapActions{Notify: func(s string) { notes = append(notes, s) }})
+			id := ed.Doc.Blocks[2].ID
+			depth := m.items[m.itemIndex[id]].Depth
+			before := len(ed.Doc.Blocks)
+			if m.canAddChild(ed, id) != c.owns {
+				t.Fatalf("canAddChild = %v, want %v", !c.owns, c.owns)
+			}
+			// An arrow key picks a node, so Tab is its "add child".
+			m.selected, m.focusID = id, id
+			m.refresh()
+			tt.Frame()
+			m.keyNode = id
+			tt.Key(0, ui.KeyTab)
+			tt.Frame()
+			if !c.owns {
+				if len(ed.Doc.Blocks) != before || len(notes) != 1 || m.focusedNode != id {
+					t.Fatalf("Tab: blocks %d -> %d, notices %q, focus %q", before, len(ed.Doc.Blocks), notes, m.focusedNode)
+				}
+				return
+			}
+			added := ed.Engine.LeafAt(ed.Caret).Owner
+			if len(ed.Doc.Blocks) != before+1 || m.itemIndex[added] < 0 {
+				t.Fatal("Tab did not add a visible node")
+			}
+			if got := m.items[m.itemIndex[added]].Depth; got != depth+1 {
+				t.Fatalf("the child is at depth %d, want %d", got, depth+1)
+			}
+		})
+	}
+}
+
+// A toggle owns its content in the map as in the document, so a sibling goes
+// after the content and deleting the branch takes the content along.
+func TestMapToggleOwnsContent(t *testing.T) {
+	const md = "# 根\n\n<details open>\n<summary>折叠标题</summary>\n\n折叠内容\n\n</details>\n\n结尾"
+	ed, m, _ := mountMap(t, md)
+	toggle, content := blockWithText(t, ed, "折叠标题"), blockWithText(t, ed, "折叠内容")
+	if a, b := m.items[m.itemIndex[toggle]].Depth, m.items[m.itemIndex[content]].Depth; b != a+1 {
+		t.Fatalf("toggle at depth %d, its content at %d", a, b)
+	}
+	m.addSiblingNode(ed, toggle)
+	if i := blockIndexByID(ed.Doc.Blocks, content); i != 2 {
+		t.Fatalf("the sibling separated the toggle from its content (now at %d)", i)
+	}
+	ed.Undo()
+	m.sync(ed, Options{Theme: ui.LightTheme()})
+	m.deleteBranch(ed, toggle)
+	if got := ExportMarkdown(ed.Doc); strings.Contains(got, "折叠内容") || !strings.Contains(got, "结尾") {
+		t.Fatalf("deleting the toggle's branch left:\n%s", got)
+	}
+}
+
+// "Add Child Task" makes a task the document model knows, so it still saves.
+func TestMapAddChildTaskIsValid(t *testing.T) {
+	for _, node := range []string{"项目计划", "设计阶段", "架构拆分"} {
+		ed, m, _ := mountMap(t, xmindSample)
+		if !m.addChildNode(ed, blockWithText(t, ed, node), "todo") {
+			t.Fatalf("%s: no task added", node)
+		}
+		if err := ed.Doc.Validate(); err != nil {
+			t.Fatalf("%s: document no longer saves: %v", node, err)
+		}
+		if kind := ed.Engine.LeafAt(ed.Caret).Block.Kind; kind != "task" {
+			t.Fatalf("%s: added a %q block, want a task", node, kind)
+		}
 	}
 }

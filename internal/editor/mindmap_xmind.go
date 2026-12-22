@@ -39,10 +39,12 @@ func (m *MindMap) handleNodeKey(e *Editor, nodeID string, ev ui.KeyEvent) bool {
 		if nodeID != m.keyNode {
 			return false
 		}
+		// A refused child still takes the key: the notice says why, and the
+		// focus must not jump away from the picked node.
 		if m.addChildNode(e, nodeID, "auto") {
 			m.refresh()
-			return true
 		}
+		return true
 	case ev.Mods == 0 && ev.Key == ui.KeyEnter && canEdit:
 		if isViewRoot {
 			if m.addChildNode(e, nodeID, "auto") {
@@ -95,6 +97,39 @@ func (m *MindMap) handleNodeKey(e *Editor, nodeID string, ev ui.KeyEvent) bool {
 		return true
 	}
 	return false
+}
+
+// runHistory runs undo or redo from the map. Either can remove the focused
+// node, and with it the focus the map's shortcuts depend on.
+func (m *MindMap) runHistory(step func()) {
+	m.historyFrom = m.focusedNode
+	step()
+	m.refresh()
+}
+
+// refocusAfterHistory moves the focus to the caret's node when undo or redo
+// removed the focused one, so the next Cmd+Z still reaches the map. It runs
+// after sync, once the nodes that are left are known, and reports whether the
+// newly focused node has to be revealed.
+func (m *MindMap) refocusAfterHistory(caretOwner string) bool {
+	from := m.historyFrom
+	m.historyFrom = ""
+	if from == "" {
+		return false
+	}
+	root, items, _ := m.viewTree()
+	shown := func(id string) bool {
+		return id == root.ID || slices.ContainsFunc(items, func(it mindmap.Item) bool { return it.ID == id })
+	}
+	if shown(from) {
+		return false
+	}
+	next := caretOwner
+	if !shown(next) {
+		next = root.ID
+	}
+	m.selected, m.focusID, m.keyNode = next, next, next
+	return true
 }
 
 // OpenSearch opens and focuses the mind-map node search bar.

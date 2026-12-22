@@ -64,6 +64,10 @@ type MindMap struct {
 	treeLoop         *ui.FrameLoop // the mounted view's update loop, woken by tree changes
 	foldShown        mapFoldState  // what the toolbar's fold button was built for
 	keyNode          string        // node picked with a click or arrow key; it takes Tab until it loses the focus
+	focusedNode      string        // node with the keyboard focus, or empty
+	historyFrom      string        // node that had the focus when the map ran undo or redo, until the next layout
+	newNode          string        // block the map just added, shown while still empty until the caret leaves it
+	syncNewNode      string
 	headingsOnly     bool
 	syncHeadingsOnly bool
 	actions          MapActions
@@ -208,6 +212,13 @@ func shouldSkipMapBlock(b *document.Block) bool {
 		return true
 	}
 	return b.Kind == "paragraph" && strings.TrimSpace(b.Text()) == ""
+}
+
+// skipsMapBlock is shouldSkipMapBlock, except that the block added last from
+// the map stays: an empty paragraph has no node otherwise, so Enter on a
+// paragraph or quote would look as if nothing happened.
+func skipsMapBlock(b *document.Block, newNode string) bool {
+	return shouldSkipMapBlock(b) && (b == nil || newNode == "" || b.ID != newNode)
 }
 
 // A short unformatted label gets the component's original typography. Other
@@ -936,7 +947,7 @@ func (b *mapBody) paint(p *ui.Painter, r ui.Rect, z float32, showBadge bool, t *
 // walkMapBlocks visits blocks[start:] in order with the depth each takes in
 // the map. A block the map leaves out is visited with shown false. sync and
 // the branch moves share it, so a move can check that it keeps every level.
-func walkMapBlocks(blocks []*document.Block, start int, headingsOnly bool, hints map[string]document.ListPlacement, visit func(b *document.Block, depth, listNum int, shown bool)) {
+func walkMapBlocks(blocks []*document.Block, start int, headingsOnly bool, hints map[string]document.ListPlacement, newNode string, visit func(b *document.Block, depth, listNum int, shown bool)) {
 	var headings, lists, counters []int
 	for i := start; i < len(blocks); i++ {
 		b := blocks[i]
@@ -944,7 +955,7 @@ func walkMapBlocks(blocks []*document.Block, start int, headingsOnly bool, hints
 		counters, listNum = document.AdvanceListCounters(b, counters)
 		// A formula or quote can occupy the entire body of a list item.
 		// Its marker still owns the indented content in the map.
-		skip := shouldSkipMapBlock(b)
+		skip := skipsMapBlock(b, newNode)
 		if skip && isList(b.Kind) && i+1 < len(blocks) && blocks[i+1].Indent > b.Indent {
 			skip = false
 		}
@@ -965,7 +976,8 @@ func walkMapBlocks(blocks []*document.Block, start int, headingsOnly bool, hints
 		if b.MapList != nil {
 			placement, known = *b.MapList, true
 		}
-		level, listItem, body := b.Indent, isList(b.Kind), false
+		// A toggle owns the deeper blocks after it, as a list item does.
+		level, listItem, body := b.Indent, isList(b.Kind) || b.Kind == "toggle", false
 		if known {
 			level, listItem, body = placement.Depth, placement.Item, !placement.Item
 		}
@@ -994,13 +1006,13 @@ func (m *MindMap) sync(e *Editor, o Options) {
 	doc := e.Doc
 	key := layoutPageKey{has: true, page: o.Page, fontFamily: o.FontFamily, latinFontFamily: o.LatinFontFamily, lineHeight: o.LineHeight, column: m.wrapWidth}
 	reuse := m.theme == *o.Theme && sameLayoutPageKey(key, m.style) && m.syncHeadingsOnly == m.headingsOnly
-	if m.doc == doc && m.revision == e.Revision() && reuse && m.importSource == doc.ImportSource && m.docTitle == o.DocTitle {
+	if m.doc == doc && m.revision == e.Revision() && reuse && m.importSource == doc.ImportSource && m.docTitle == o.DocTitle && m.syncNewNode == m.newNode {
 		return
 	}
 	if m.cache == nil {
 		m.cache = make(map[string]*cachedMapBlock, len(doc.Blocks))
 	}
-	if m.doc == doc && reuse && m.importSource == doc.ImportSource && m.docTitle == o.DocTitle && m.itemIndex != nil {
+	if m.doc == doc && reuse && m.importSource == doc.ImportSource && m.docTitle == o.DocTitle && m.syncNewNode == m.newNode && m.itemIndex != nil {
 		if change, ok := e.TextChangeSince(m.revision); ok {
 			if leaf, exists := e.Engine.LeafByID(change.ID); exists {
 				if idx, known := m.itemIndex[leaf.Owner]; known {
@@ -1018,6 +1030,7 @@ func (m *MindMap) sync(e *Editor, o Options) {
 
 	m.layoutRevision++
 	m.syncHeadingsOnly = m.headingsOnly
+	m.syncNewNode = m.newNode
 	m.theme = *o.Theme
 	m.style = key
 	m.style.page = clonePage(o.Page)
@@ -1073,7 +1086,7 @@ func (m *MindMap) sync(e *Editor, o Options) {
 	}
 
 	lastVisible := m.title.ID
-	walkMapBlocks(doc.Blocks, start, m.headingsOnly, m.importHints, func(b *document.Block, depth, listNum int, shown bool) {
+	walkMapBlocks(doc.Blocks, start, m.headingsOnly, m.importHints, m.newNode, func(b *document.Block, depth, listNum int, shown bool) {
 		if !shown {
 			m.itemIndex[b.ID] = -2
 			m.ownerMap[b.ID] = lastVisible
@@ -1093,7 +1106,7 @@ func (m *MindMap) sync(e *Editor, o Options) {
 }
 
 func (m *MindMap) tryIncrementalUpdate(blk *document.Block, idx int, reuse bool, o Options) bool {
-	skippedNow := shouldSkipMapBlock(blk)
+	skippedNow := skipsMapBlock(blk, m.newNode)
 	if idx == -2 {
 		return skippedNow
 	}
@@ -1498,12 +1511,10 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 	// editor's, so its undo history must answer here too. The search field
 	// inside the pane takes these keys for its own text first.
 	pane.OnShortcut(ui.Cmd, ui.KeyZ, func() {
-		e.Undo()
-		m.refresh()
+		m.runHistory(e.Undo)
 	})
 	pane.OnShortcut(ui.Cmd|ui.Shift, ui.KeyZ, func() {
-		e.Redo()
-		m.refresh()
+		m.runHistory(e.Redo)
 	})
 	pane.OnShortcut(ui.Cmd, ui.KeyEqual, func() {
 		m.zoomAt(m.viewW/2, m.viewH/2, 1.2)
@@ -1689,6 +1700,9 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 						share = .50
 					}
 					m.wrapWidth = max(80, min(35*14, float32(math.Floor(float64((width-12)*share)))))
+					if m.newNode != "" && e.Engine.LeafAt(e.Caret).Owner != m.newNode {
+						m.newNode = ""
+					}
 					m.sync(e, o)
 					m.resourceGen = e.resourceGeneration
 					caretOwner := e.Engine.LeafAt(e.Caret).Owner
@@ -1702,6 +1716,9 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 					m.caretOwner, m.caret = caretOwner, e.Caret
 					if reveal || m.selected == "" {
 						m.selected = caretOwner
+					}
+					if m.refocusAfterHistory(caretOwner) {
+						reveal = true
 					}
 					id := m.selected
 					if !m.foldInitialized && len(m.items) > 0 {
@@ -1771,7 +1788,14 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 							return m.handleNodeKey(e, nodeID, ev)
 						},
 						OnNodeFocus: func(nodeID string, focused bool) {
-							if !focused && nodeID == m.keyNode {
+							if focused {
+								m.focusedNode = nodeID
+								return
+							}
+							if nodeID == m.focusedNode {
+								m.focusedNode = ""
+							}
+							if nodeID == m.keyNode {
 								m.keyNode = ""
 							}
 						},
