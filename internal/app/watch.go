@@ -379,6 +379,7 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 	if len(events) > 0 {
 		a.invalidatePageDBCache(id)
 		a.refreshOpenDatabases(id)
+		a.onGitSpaceChanged(id)
 	}
 	if len(touchedCommentSidecars) > 0 {
 		for _, d := range docs {

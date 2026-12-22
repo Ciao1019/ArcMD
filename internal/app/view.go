@@ -297,6 +297,7 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.docxExportView()
 	a.pluginDialogs()
 	a.modalView(func() bool { return a.gitChanges.open }, a.gitChangesView)
+	a.modalView(func() bool { return a.gitPanel.remote.open }, a.gitRemoteModalView)
 	a.modalView(func() bool { return a.mergeUI.open }, a.mergeView)
 	a.modalView(func() bool { return a.unsaved.open }, a.unsavedPromptView)
 	a.modalView(func() bool { return a.qa.historyDeleteID != "" }, a.qaHistoryDeleteModal)
@@ -475,6 +476,7 @@ func (a *App) maintainDocuments(c *ui.Context) {
 			}
 			if d.space != nil {
 				a.onDocumentSaved(d.space.ID)
+				a.onGitSpaceChanged(d.space.ID)
 				if !d.isDatabase() {
 					a.refreshOpenDatabases(d.space.ID)
 				}
@@ -578,6 +580,7 @@ func (a *App) shortcuts() {
 		a.commandShortcut("next-bookmark", func() { a.stepBookmark(1) })
 		a.commandShortcut("history", func() { a.openVersions() })
 		a.commandShortcut("ask", func() { a.toggleQA() })
+		a.commandShortcut("git", func() { a.toggleGitPanel() })
 		a.commandShortcut("export-pdf", func() { a.exportPDF() })
 		a.commandShortcut("reveal", a.revealCurrent)
 		ui.Shortcut(0, ui.KeyBack, func() {
@@ -772,6 +775,7 @@ func (a *App) mainWithDock(dock func() float32) {
 					// Neither the dock slide nor a pager tint changes its content.
 					if showTabs.Get() {
 						st := toolbarState{topTabs: true, doc: a.doc, rel: rel, news: a.updates.whatsNewOpen, qa: a.qa.open,
+							gitOpen: a.gitPanel.open, gitDirty: len(a.gitPanel.snap.Changes), gitConflicts: a.gitPanelConflictCount(),
 							panel: int(pw + .5), caption: a.captionWidth(), bar: c.TitleBar().Get(),
 							dark:       a.paperLook.Dark,
 							topTreeRev: a.sidebarRevision}
@@ -790,6 +794,7 @@ func (a *App) mainWithDock(dock func() float32) {
 					return toolbarState{
 						rel: rel, presentation: a.pagePresentation(a.doc), doc: a.doc, library: a.library.open,
 						folded: a.folded(), news: a.updates.whatsNewOpen, zoom: a.pageZoom(), qa: a.qa.open,
+						gitOpen: a.gitPanel.open, gitDirty: len(a.gitPanel.snap.Changes), gitConflicts: a.gitPanelConflictCount(),
 						commentsOpen: commentsOpen, commentsCount: commentsCount,
 						width: int(cw), panel: int(pw + 0.5), caption: a.captionWidth(), bar: c.TitleBar().Get(),
 						dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5),
@@ -833,8 +838,10 @@ func (a *App) mainWithDock(dock func() float32) {
 				a.tourMark("bookmarks", card)
 				card.Children(func() {
 					ui.DynamicOn(func() documentPresentation { return a.pagePresentation(a.doc) }, func(state documentPresentation) { a.documentContent(state.doc, ui.Untrack(cardWidth)) })
+					a.gitDeskSummonButton()
 				})
 			})
+			a.gitBottomDock()
 		})
 		type rightDockState struct {
 			kind   uint8
@@ -918,6 +925,9 @@ type toolbarState struct {
 	library, folded, news bool
 	zoom                  float32
 	qa                    bool
+	gitOpen               bool
+	gitDirty              int
+	gitConflicts          int
 	commentsOpen          bool
 	commentsCount         int
 	width, panel          int
@@ -1098,6 +1108,7 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 		} else {
 			a.documentCornerWidth(a.doc, cardWidth)
 			modelView(a, a.cloudStatus, a.gitToolbarButton)
+			a.gitPanelToolbarButton(t)
 			if a.doc != nil && a.doc.supportsComments() {
 				openCount, _ := a.commentCounts(a.doc)
 				cmtWrap := ui.Box().Key("comments-toolbar-btn-wrap").Style(style.Width(30), style.Height(30), style.Align(style.Center), style.Justify(style.Center))

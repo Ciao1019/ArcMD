@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/spacegit"
 	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/update"
@@ -600,7 +601,32 @@ func (a *App) actions() []action {
 		cmd(i18n.T("上一个空间"), a.keyLabel("prev-space"), func() { a.stepSpace(-1) })
 	}
 	cmd(i18n.T("插件…"), "", a.openPlugins)
-	cmd(i18n.T("变更与冲突 (Git Diff)…"), "", a.openGitChanges)
+	cmd(i18n.T("同步变更与冲突…"), "", a.openGitChanges)
+	cmd(i18n.T("Git 版本控制"), a.keyLabel("git"), a.toggleGitPanel)
+	if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
+		isRepo := a.gitPanel.snap.IsRepo && a.gitPanel.spaceID == sp.ID
+		if a.gitPanel.spaceID != sp.ID && sp.Root != "" {
+			isRepo = spacegit.IsRepo(sp.Root)
+		}
+		if isRepo {
+			cmd(i18n.T("Git：提交变更"), "", func() {
+				a.openGitPanel()
+			})
+			cmd(i18n.T("Git：拉取 (Pull)"), "", func() {
+				a.openGitPanel()
+				a.gitPull()
+			})
+			cmd(i18n.T("Git：推送 (Push)"), "", func() {
+				a.openGitPanel()
+				a.gitPush()
+			})
+		} else {
+			cmd(i18n.T("Git：初始化仓库"), "", func() {
+				a.openGitPanel()
+				a.gitInitRepo()
+			})
+		}
+	}
 	cmd(i18n.T("设置…"), a.keyLabel("settings"), func() { a.openSettings(tabGeneral) })
 	cmd(i18n.T("键盘快捷键"), "", func() { a.openSettings(tabShortcuts) })
 	cmd(i18n.T("关于 ArcMD"), "", func() { a.openSettings(tabAbout) })
