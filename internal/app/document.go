@@ -2155,7 +2155,7 @@ func (d *document) trimImages(keep map[string]bool) []string {
 	for u, c := range d.imgCache {
 		// The preloaded viewport may exceed the budget. Evicting any of
 		// those pictures would immediately schedule another decode.
-		if c.loading || keep[u] {
+		if c.loading || keep[u] || (d.cardViewport != nil && d.cardViewport.mounted[u] > 0) {
 			continue
 		}
 		cands = append(cands, cand{url: u, lastUsed: c.lastUsed})

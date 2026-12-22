@@ -226,7 +226,7 @@ func (a *App) cardModalImageResource(prev cards.Card, url string) editor.ImageRe
 			return decodeImageBytes(data, true)
 		}
 	}
-	return a.cardImageResource(prev, url, true)
+	return a.mountedCardImage(prev, url)
 }
 
 // cardModalLeftStage keeps the title input anchored at the top across both

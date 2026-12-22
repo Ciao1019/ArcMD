@@ -252,8 +252,44 @@ func (a *App) cardBodyForDocument(c *cards.Card, target *document, copies *asset
 }
 
 type cardImageViewport struct {
-	frame   time.Time
-	visible map[string]bool
+	frame       time.Time
+	visible     map[string]bool
+	mounted     map[string]int
+	trimPending bool
+}
+
+// A detail or modal may outlive many grid paint frames. Keep its images
+// through asynchronous decodes, even when their combined size exceeds the
+// cache budget. Multiple views may display the same file.
+func (a *App) mountedCardImage(c cards.Card, url string) editor.ImageResource {
+	var key string
+	res := a.loadCardImage(c, url, true, &key)
+	if key == "" {
+		return res
+	}
+	holder := a.cardImgDocs[c.SpaceID]
+	v := holder.cardViewport
+	if v.mounted == nil {
+		v.mounted = make(map[string]int)
+	}
+	v.mounted[key]++
+	ctx := ui.Current()
+	ui.OnCleanup(func() {
+		v.mounted[key]--
+		if v.mounted[key] == 0 {
+			delete(v.mounted, key)
+		}
+		// A refresh unmounts the old view before mounting its replacement.
+		// Trim once after the new view has reclaimed its images.
+		if !v.trimPending {
+			v.trimPending = true
+			ctx.After(0, func() {
+				v.trimPending = false
+				holder.trimImages(v.visible)
+			})
+		}
+	})
+	return res
 }
 
 // Keep only the cache key in each tile. Painting an offscreen tile must
@@ -294,7 +330,7 @@ func (a *App) cardImageResource(c cards.Card, url string, allowRemote bool) edit
 	return a.loadCardImage(c, url, allowRemote, nil)
 }
 
-func (a *App) loadCardImage(c cards.Card, url string, allowRemote bool, gridKey *string) editor.ImageResource {
+func (a *App) loadCardImage(c cards.Card, url string, allowRemote bool, cacheKey *string) editor.ImageResource {
 	if url == "" {
 		return editor.ImageResource{}
 	}
@@ -336,6 +372,9 @@ func (a *App) loadCardImage(c cards.Card, url string, allowRemote bool, gridKey 
 		a.cardImgDocs[sp.ID] = holder
 	}
 	if isRemoteImageURL(url) {
+		if cacheKey != nil {
+			*cacheKey = url
+		}
 		if allowRemote {
 			return a.remoteImageResource(holder, url)
 		}
@@ -343,9 +382,6 @@ func (a *App) loadCardImage(c cards.Card, url string, allowRemote bool, gridKey 
 		// a request to a third-party image host. An open detail can fetch it.
 		full := a.remoteImageCachePath(url)
 		if info, err := os.Stat(full); err == nil && info.Mode().IsRegular() {
-			if gridKey != nil {
-				*gridKey = url
-			}
 			res := holder.imageResourceFrom(full, url, a.asyncPost())
 			res.Local = false
 			return res
@@ -356,8 +392,8 @@ func (a *App) loadCardImage(c cards.Card, url string, allowRemote bool, gridKey 
 	if err != nil {
 		return editor.ImageResource{Problem: editor.ImageInvalid}
 	}
-	if gridKey != nil {
-		*gridKey = full
+	if cacheKey != nil {
+		*cacheKey = full
 	}
 	return holder.imageResourceFrom(full, full, a.asyncPost())
 }
