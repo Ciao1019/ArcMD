@@ -37,6 +37,7 @@ type State struct {
 	labelCache      map[string]cachedLabel
 	ox, oy          float32
 	revision        *ui.Signal[uint64]
+	onInvalidate    func()
 	Target          ui.Rect // selected node in unscaled map coordinates
 	closed          map[string]bool
 	Width, Height   float32 // natural size, independent of zoom
@@ -63,6 +64,7 @@ type Options struct {
 	FoldLabel, UnfoldLabel string
 	NodeMenu               func(ui.Element, string)
 	OnNodeKey              func(string, ui.KeyEvent) bool
+	OnNodeFocus            func(id string, focused bool) // a node takes or loses the keyboard focus
 	Highlights             map[string]bool
 	HighlightFill          style.Color
 	HighlightCurrentFill   style.Color
@@ -335,7 +337,16 @@ func (s *State) invalidate() {
 	if s.revision != nil {
 		s.revision.Set(s.revision.Peek() + 1)
 	}
+	if s.onInvalidate != nil {
+		s.onInvalidate()
+	}
 }
+
+// OnInvalidate runs fn whenever the visible tree changes, as when a node's
+// own toggle folds its branch, so a host can update controls that depend on
+// it, such as a "fold all" button. It may run while the map lays out, so fn
+// must not change the map's input; nil removes it.
+func (s *State) OnInvalidate(fn func()) { s.onInvalidate = fn }
 
 func (s *State) layout(rootItem Item, items []Item, o Options) {
 	c := ui.Current()
@@ -782,6 +793,9 @@ func buildMap(s *State, rootItem Item, items []Item, o Options) {
 					Role(ui.RoleButton).AccessSelected(selected).Label(text)
 				if o.FocusID != "" && o.FocusID == item.ID {
 					el.AutoFocus(ui.FocusOptions{PreventScroll: true})
+				}
+				if o.OnNodeFocus != nil {
+					el.OnFocus(func(on bool) { o.OnNodeFocus(item.ID, on) })
 				}
 				dragged := false
 				if o.Pan != nil {

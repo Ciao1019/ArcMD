@@ -554,8 +554,10 @@ func TestDocumentMapXMindShortcutsAndNodeSearch(t *testing.T) {
 	if len(a.doc.ed.Doc.Blocks) != beforeBlocks+1 {
 		t.Fatalf("Tab block count = %d; want %d", len(a.doc.ed.Doc.Blocks), beforeBlocks+1)
 	}
-	a.doc.ed.Undo()
-	tt.Frame()
+	// Undo as typed: a clicked node keeps the focus in the map. Let the
+	// restored nodes finish moving back before the next click.
+	tt.Key(ui.Cmd, ui.KeyZ)
+	settle(tt)
 
 	// 3. Enter adds a sibling node on a non-root node.
 	if err := tt.Click("灰度发布"); err != nil {
@@ -568,8 +570,10 @@ func TestDocumentMapXMindShortcutsAndNodeSearch(t *testing.T) {
 	if len(a.doc.ed.Doc.Blocks) != beforeBlocks+1 {
 		t.Fatalf("Enter block count = %d; want %d", len(a.doc.ed.Doc.Blocks), beforeBlocks+1)
 	}
-	a.doc.ed.Undo()
-	tt.Frame()
+	// Undo as typed: a clicked node keeps the focus in the map. Let the
+	// restored nodes finish moving back before the next click.
+	tt.Key(ui.Cmd, ui.KeyZ)
+	settle(tt)
 
 	// 4. Delete removes the selected branch.
 	if err := tt.Click("灰度发布"); err != nil {
@@ -581,8 +585,13 @@ func TestDocumentMapXMindShortcutsAndNodeSearch(t *testing.T) {
 	if strings.Contains(editor.ExportMarkdown(a.doc.ed.Doc), "灰度发布") {
 		t.Fatal("Delete did not remove selected branch")
 	}
-	a.doc.ed.Undo()
-	tt.Frame()
+	// Undo as typed: a clicked node keeps the focus in the map. Let the
+	// restored nodes finish moving back before the next click.
+	tt.Key(ui.Cmd, ui.KeyZ)
+	settle(tt)
+	if !strings.Contains(editor.ExportMarkdown(a.doc.ed.Doc), "灰度发布") {
+		t.Fatal("Cmd+Z with the map node focused did not undo the delete")
+	}
 
 	// 5. Collapse branches, then open node search and verify auto-unfold + match stepping.
 	a.doc.mindMap.CollapseBranches()

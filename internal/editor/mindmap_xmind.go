@@ -2,6 +2,7 @@ package editor
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,25 +14,37 @@ import (
 
 // handleNodeKey implements XMind-style keyboard editing and navigation
 // shortcuts on a focused mind-map node:
-//   - Tab: add child node
-//   - Enter: add sibling node (or child node on root)
+//   - Tab: add child node (only on a node the user picked, see keyNode)
+//   - Enter: add sibling node (or child node on the root of the view)
 //   - Delete / Backspace: delete non-root branch
 //   - Alt+Up / Alt+Down: reorder branch among siblings
+//
+// Undo and redo are the pane's shortcuts (View), so they work from any node.
 func (m *MindMap) handleNodeKey(e *Editor, nodeID string, ev ui.KeyEvent) bool {
 	if nodeID == "" {
 		return false
 	}
 	isRoot := nodeID == m.title.ID
+	// A focused branch is drawn as its own map: Enter on its root adds a
+	// child, as on the document root, because a sibling would land outside
+	// the view and look as if nothing happened.
+	isViewRoot := isRoot || (m.focusRoot != "" && nodeID == m.focusRoot)
 	canEdit := e != nil && !e.ReadOnly
 
 	switch {
 	case ev.Mods == 0 && ev.Key == ui.KeyTab && canEdit:
+		// Nodes are focusable buttons, so Tab also walks the focus through
+		// them. Only a node picked with a click or the arrow keys takes Tab;
+		// one merely reached with Tab passes it on.
+		if nodeID != m.keyNode {
+			return false
+		}
 		if m.addChildNode(e, nodeID, "auto") {
 			m.refresh()
 			return true
 		}
 	case ev.Mods == 0 && ev.Key == ui.KeyEnter && canEdit:
-		if isRoot {
+		if isViewRoot {
 			if m.addChildNode(e, nodeID, "auto") {
 				m.refresh()
 				return true
@@ -41,16 +54,27 @@ func (m *MindMap) handleNodeKey(e *Editor, nodeID string, ev ui.KeyEvent) bool {
 			return true
 		}
 	case ev.Mods == 0 && (ev.Key == ui.KeyDelete || ev.Key == ui.KeyBackspace) && canEdit && !isRoot:
+		// The focus moves on to the next node after a delete, so a held key
+		// would go on deleting branch after branch.
+		if ev.Repeat {
+			return true
+		}
+		_, viewItems, _ := m.viewTree()
 		if m.deleteBranch(e, nodeID) {
 			nextID := e.Engine.LeafAt(e.Caret).Owner
 			if mapped, ok := m.ownerMap[nextID]; ok {
 				nextID = mapped
 			}
-			if nextID == "" {
-				nextID = m.title.ID
+			if !slices.ContainsFunc(viewItems, func(it mindmap.Item) bool { return it.ID == nextID }) {
+				// Outside a focused branch, or gone with it: stay on the view's root.
+				nextID = m.focusRoot
+				if nextID == "" {
+					nextID = m.title.ID
+				}
 			}
 			m.selected = nextID
 			m.focusID = nextID
+			m.keyNode = nextID
 			m.refresh()
 			return true
 		}
@@ -61,6 +85,7 @@ func (m *MindMap) handleNodeKey(e *Editor, nodeID string, ev ui.KeyEvent) bool {
 		}
 		if m.moveBranch(e, nodeID, dir) {
 			m.focusID = nodeID
+			m.keyNode = nodeID
 			m.refresh()
 			return true
 		}
@@ -94,7 +119,7 @@ func (m *MindMap) CloseSearch() {
 	m.refresh()
 }
 
-func (m *MindMap) refreshSearchMatches(viewRoot mindmap.Item, viewItems []mindmap.Item) {
+func (m *MindMap) refreshSearchMatches(e *Editor, viewRoot mindmap.Item, viewItems []mindmap.Item) {
 	q := strings.ToLower(strings.TrimSpace(m.searchQuery))
 	if !m.searchOpen || q == "" {
 		m.searchMatches = nil
@@ -102,11 +127,11 @@ func (m *MindMap) refreshSearchMatches(viewRoot mindmap.Item, viewItems []mindma
 		return
 	}
 	var matches []string
-	if strings.Contains(strings.ToLower(viewRoot.Text), q) {
+	if mapNodeMatches(e, viewRoot, q) {
 		matches = append(matches, viewRoot.ID)
 	}
 	for _, it := range viewItems {
-		if strings.Contains(strings.ToLower(it.Text), q) {
+		if mapNodeMatches(e, it, q) {
 			matches = append(matches, it.ID)
 		}
 	}
@@ -118,6 +143,23 @@ func (m *MindMap) refreshSearchMatches(viewRoot mindmap.Item, viewItems []mindma
 	} else if m.searchIndex < 0 {
 		m.searchIndex = len(matches) - 1
 	}
+}
+
+// mapNodeMatches reports whether the node's block contains q, which is
+// lower case. Item.Text is only the excerpt the node shows (lists, code,
+// formatted text and long paragraphs keep the first 80 characters), so the
+// match reads the whole block, the cells of a table and columns included.
+// The excerpt still counts, for nodes such as "Image · name" whose label is
+// not text of the block.
+func mapNodeMatches(e *Editor, it mindmap.Item, q string) bool {
+	if strings.Contains(strings.ToLower(it.Text), q) {
+		return true
+	}
+	if e == nil {
+		return false
+	}
+	b := e.blockByID(it.ID)
+	return b != nil && strings.Contains(strings.ToLower(blockPlainText(b)), q)
 }
 
 func (m *MindMap) searchHighlights() map[string]bool {
@@ -218,7 +260,7 @@ func (m *MindMap) searchOverlay(e *Editor, o Options, paneW float32, revision fu
 		in.OnChange(func() {
 			viewRoot, viewItems, _ := m.viewTree()
 			m.searchIndex = 0
-			m.refreshSearchMatches(viewRoot, viewItems)
+			m.refreshSearchMatches(e, viewRoot, viewItems)
 			m.jumpToSearchMatch(e, viewItems)
 			m.refresh()
 		})
@@ -226,7 +268,7 @@ func (m *MindMap) searchOverlay(e *Editor, o Options, paneW float32, revision fu
 			switch ev.Key {
 			case ui.KeyEnter:
 				viewRoot, viewItems, _ := m.viewTree()
-				m.refreshSearchMatches(viewRoot, viewItems)
+				m.refreshSearchMatches(e, viewRoot, viewItems)
 				if ev.Mods&ui.Shift != 0 {
 					m.stepSearchMatch(e, viewItems, -1)
 				} else {

@@ -61,6 +61,9 @@ type MindMap struct {
 	selected         string
 	focusID          string
 	focusRoot        string
+	treeLoop         *ui.FrameLoop // the mounted view's update loop, woken by tree changes
+	foldShown        mapFoldState  // what the toolbar's fold button was built for
+	keyNode          string        // node picked with a click or arrow key; it takes Tab until it loses the focus
 	headingsOnly     bool
 	syncHeadingsOnly bool
 	actions          MapActions
@@ -171,6 +174,14 @@ func (m *MindMap) UnfoldAll() {
 // HasFolded reports whether any branch in the map is currently folded.
 func (m *MindMap) HasFolded() bool {
 	return m.tree.HasFolded()
+}
+
+// mapFoldState is what decides the toolbar's fold button.
+type mapFoldState struct{ foldable, folded bool }
+
+func (m *MindMap) foldState() mapFoldState {
+	foldable := m.tree.HasFoldable()
+	return mapFoldState{foldable, foldable && m.tree.HasFolded()}
 }
 
 // HasFoldable reports whether the map has any branch that can be folded.
@@ -922,6 +933,63 @@ func (b *mapBody) paint(p *ui.Painter, r ui.Rect, z float32, showBadge bool, t *
 	})
 }
 
+// walkMapBlocks visits blocks[start:] in order with the depth each takes in
+// the map. A block the map leaves out is visited with shown false. sync and
+// the branch moves share it, so a move can check that it keeps every level.
+func walkMapBlocks(blocks []*document.Block, start int, headingsOnly bool, hints map[string]document.ListPlacement, visit func(b *document.Block, depth, listNum int, shown bool)) {
+	var headings, lists, counters []int
+	for i := start; i < len(blocks); i++ {
+		b := blocks[i]
+		var listNum int
+		counters, listNum = document.AdvanceListCounters(b, counters)
+		// A formula or quote can occupy the entire body of a list item.
+		// Its marker still owns the indented content in the map.
+		skip := shouldSkipMapBlock(b)
+		if skip && isList(b.Kind) && i+1 < len(blocks) && blocks[i+1].Indent > b.Indent {
+			skip = false
+		}
+		if skip || (headingsOnly && b.Kind != "heading") {
+			if b.Kind == "paragraph" && b.Indent == 0 {
+				lists = nil
+			}
+			visit(b, 0, listNum, false)
+			continue
+		}
+		if b.Kind == "heading" {
+			for len(headings) > 0 && headings[len(headings)-1] >= b.Level {
+				headings = headings[:len(headings)-1]
+			}
+		}
+		depth := len(headings)
+		placement, known := hints[b.ID]
+		if b.MapList != nil {
+			placement, known = *b.MapList, true
+		}
+		level, listItem, body := b.Indent, isList(b.Kind), false
+		if known {
+			level, listItem, body = placement.Depth, placement.Item, !placement.Item
+		}
+		if listItem {
+			for len(lists) > 0 && lists[len(lists)-1] >= level {
+				lists = lists[:len(lists)-1]
+			}
+			depth += len(lists)
+			lists = append(lists, level)
+		} else if body || (b.Kind != "heading" && b.Indent > 0) {
+			for len(lists) > 0 && (lists[len(lists)-1] > level || (!body && lists[len(lists)-1] == level)) {
+				lists = lists[:len(lists)-1]
+			}
+			depth += len(lists)
+		} else {
+			lists = nil
+		}
+		visit(b, depth, listNum, true)
+		if b.Kind == "heading" {
+			headings = append(headings, b.Level)
+		}
+	}
+}
+
 func (m *MindMap) sync(e *Editor, o Options) {
 	doc := e.Doc
 	key := layoutPageKey{has: true, page: o.Page, fontFamily: o.FontFamily, latinFontFamily: o.LatinFontFamily, lineHeight: o.LineHeight, column: m.wrapWidth}
@@ -1005,60 +1073,16 @@ func (m *MindMap) sync(e *Editor, o Options) {
 	}
 
 	lastVisible := m.title.ID
-	var headings, lists, counters []int
-	for i := start; i < len(doc.Blocks); i++ {
-		b := doc.Blocks[i]
-		var listNum int
-		counters, listNum = document.AdvanceListCounters(b, counters)
-		// A formula or quote can occupy the entire body of a list item.
-		// Its marker still owns the indented content in the map.
-		skip := shouldSkipMapBlock(b)
-		if skip && isList(b.Kind) && i+1 < len(doc.Blocks) && doc.Blocks[i+1].Indent > b.Indent {
-			skip = false
-		}
-		if skip || (m.headingsOnly && b.Kind != "heading") {
+	walkMapBlocks(doc.Blocks, start, m.headingsOnly, m.importHints, func(b *document.Block, depth, listNum int, shown bool) {
+		if !shown {
 			m.itemIndex[b.ID] = -2
 			m.ownerMap[b.ID] = lastVisible
-			if b.Kind == "paragraph" && b.Indent == 0 {
-				lists = nil
-			}
-			continue
-		}
-		if b.Kind == "heading" {
-			for len(headings) > 0 && headings[len(headings)-1] >= b.Level {
-				headings = headings[:len(headings)-1]
-			}
-		}
-		depth := len(headings)
-		placement, known := m.importHints[b.ID]
-		if b.MapList != nil {
-			placement, known = *b.MapList, true
-		}
-		level, listItem, body := b.Indent, isList(b.Kind), false
-		if known {
-			level, listItem, body = placement.Depth, placement.Item, !placement.Item
-		}
-		if listItem {
-			for len(lists) > 0 && lists[len(lists)-1] >= level {
-				lists = lists[:len(lists)-1]
-			}
-			depth += len(lists)
-			lists = append(lists, level)
-		} else if body || (b.Kind != "heading" && b.Indent > 0) {
-			for len(lists) > 0 && (lists[len(lists)-1] > level || (!body && lists[len(lists)-1] == level)) {
-				lists = lists[:len(lists)-1]
-			}
-			depth += len(lists)
-		} else {
-			lists = nil
+			return
 		}
 		m.itemIndex[b.ID] = len(m.items)
 		m.items = append(m.items, m.buildItem(b, depth, listNum, reuse, o.Theme))
 		lastVisible = b.ID
-		if b.Kind == "heading" {
-			headings = append(headings, b.Level)
-		}
-	}
+	})
 	if len(m.cache) > len(doc.Blocks)*2+64 {
 		for id := range m.cache {
 			if _, ok := m.itemIndex[id]; !ok {
@@ -1425,8 +1449,12 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 		}
 	})
 	// A document map can remain visible without a mounted writing surface.
+	// It refreshes only on a change, not every frame. The toolbar is built
+	// before the first layout, when no branch can fold yet, and a node's own
+	// fold toggle changes the tree without touching the document, so the
+	// fold button it shows is checked against the tree as well.
 	loop := ui.OnFrame(func(ui.Frame) bool {
-		if m.doc != e.Doc || m.revision != e.Revision() || m.caret != e.Caret || m.resourceGen != e.resourceGeneration {
+		if m.doc != e.Doc || m.revision != e.Revision() || m.caret != e.Caret || m.resourceGen != e.resourceGeneration || m.foldShown != m.foldState() {
 			m.refresh()
 		}
 		return false
@@ -1435,7 +1463,15 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 		e.mapUpdates = make(map[*ui.FrameLoop]struct{})
 	}
 	e.mapUpdates[loop] = struct{}{}
-	ui.OnCleanup(func() { delete(e.mapUpdates, loop) })
+	m.treeLoop = loop
+	m.tree.OnInvalidate(loop.Start)
+	ui.OnCleanup(func() {
+		delete(e.mapUpdates, loop)
+		if m.treeLoop == loop {
+			m.treeLoop = nil
+			m.tree.OnInvalidate(nil)
+		}
+	})
 	revision := rev.Get
 	if m.zoom == 0 {
 		m.zoom = 1
@@ -1457,6 +1493,17 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 			_, viewItems, _ := m.viewTree()
 			m.stepSearchMatch(e, viewItems, -1)
 		}
+	})
+	// A node keeps the focus after a click, and the map's edits are the
+	// editor's, so its undo history must answer here too. The search field
+	// inside the pane takes these keys for its own text first.
+	pane.OnShortcut(ui.Cmd, ui.KeyZ, func() {
+		e.Undo()
+		m.refresh()
+	})
+	pane.OnShortcut(ui.Cmd|ui.Shift, ui.KeyZ, func() {
+		e.Redo()
+		m.refresh()
 	})
 	pane.OnShortcut(ui.Cmd, ui.KeyEqual, func() {
 		m.zoomAt(m.viewW/2, m.viewH/2, 1.2)
@@ -1500,6 +1547,7 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 					m.locatePending = true
 					m.refresh()
 				})
+				m.foldShown = m.foldState()
 				if m.tree.HasFoldable() {
 					if m.tree.HasFolded() {
 						mapControlButton("map-fold", iconMapExpand, i18n.T("全部展开")).OnClick(func() {
@@ -1668,7 +1716,7 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 					m.focusID = ""
 
 					viewRoot, viewItems, crumbs := m.viewTree()
-					m.refreshSearchMatches(viewRoot, viewItems)
+					m.refreshSearchMatches(e, viewRoot, viewItems)
 					pg := pageOf(o.Page, o.Theme)
 					m.updateMotion()
 					preparedThisFrame := 0
@@ -1702,6 +1750,7 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 							if id != "" {
 								m.selected = id
 								m.focusID = id
+								m.keyNode = id
 								e.revealBlock(id, false)
 								c.After(0, m.refresh)
 							}
@@ -1712,6 +1761,7 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 							}
 							m.selected = targetID
 							m.focusID = targetID
+							m.keyNode = targetID
 							m.locatePending = true
 							e.ScrollToBlock(targetID)
 							e.flashBlock(targetID)
@@ -1719,6 +1769,11 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 						},
 						OnNodeKey: func(nodeID string, ev ui.KeyEvent) bool {
 							return m.handleNodeKey(e, nodeID, ev)
+						},
+						OnNodeFocus: func(nodeID string, focused bool) {
+							if !focused && nodeID == m.keyNode {
+								m.keyNode = ""
+							}
 						},
 						NodeMenu: func(node ui.Element, nodeID string) {
 							glassContextMenu(node, t, e.page, func(menu *PopupMenu) {
@@ -1730,7 +1785,7 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 						HighlightCurrentFill: pg.FindCurrent,
 						FoldLabel:            i18n.T("折叠"), UnfoldLabel: i18n.T("展开"),
 					})
-					if moreToPrepare {
+					if moreToPrepare || m.foldShown != m.foldState() {
 						c.After(0, m.refresh)
 					}
 					if m.autoFit && v.W > 0 && v.H > 0 && m.tree.Width > 0 && m.tree.Height > 0 {
