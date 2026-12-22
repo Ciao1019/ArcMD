@@ -35,6 +35,7 @@ func (a *App) narrowTick(w float32) {
 	}
 	if narrow != a.narrow {
 		a.narrow, a.narrowShown = narrow, false
+		a.navMorph.reset()
 	}
 }
 
@@ -61,6 +62,7 @@ func (a *App) toggleSidebar() {
 	a.peek = false
 	a.peekLeave = time.Time{}
 	if a.focus {
+		a.navMorph.reset()
 		a.focus = false
 		a.clearLibraryState()
 		a.setSidebarHidden(false)
@@ -73,6 +75,7 @@ func (a *App) toggleSidebar() {
 		return
 	}
 	if a.library.open {
+		a.navMorph.reset()
 		a.clearLibraryState()
 		if a.narrow {
 			a.narrowShown = false
@@ -84,6 +87,7 @@ func (a *App) toggleSidebar() {
 		}
 		return
 	}
+	wasFolded := a.folded()
 	if a.narrow {
 		if a.folded() {
 			a.setSidebarHidden(false)
@@ -94,6 +98,47 @@ func (a *App) toggleSidebar() {
 	} else {
 		a.setSidebarHidden(!a.sidebarHidden)
 	}
+	nowFolded := a.folded()
+	if wasFolded != nowFolded && a.topTabsOnFoldEnabled() && !a.splitViewActive() {
+		a.startNavMorph(nowFolded)
+	}
+}
+
+// topTabsOnFoldEnabled reports whether folding the sidebar transitions into
+// the top tab bar instead of classic pure-fold + left-edge auto-peek.
+func (a *App) topTabsOnFoldEnabled() bool {
+	return a.prefs == nil || !a.prefs.NoTopTabsOnFold
+}
+
+// setTopTabsOnFold enables or disables transitioning into the top tab bar when
+// folding the sidebar, persisting the choice to prefs.json.
+func (a *App) setTopTabsOnFold(on bool) {
+	if a.prefs == nil {
+		return
+	}
+	next := !on
+	if a.prefs.NoTopTabsOnFold == next && !a.navMorph.active() {
+		return
+	}
+	a.prefs.NoTopTabsOnFold = next
+	a.navMorph.reset()
+	clear(a.topExpandedFolder)
+	if on {
+		a.peek = false
+		a.peekLeave = time.Time{}
+	}
+	a.savePrefs()
+	a.modelChanged()
+}
+
+func (a *App) toggleTopTabsOnFold() {
+	a.setTopTabsOnFold(!a.topTabsOnFoldEnabled())
+}
+
+// topTabsActive reports whether the single-row top tab bar should be mounted
+// in place of the standard document address toolbar.
+func (a *App) topTabsActive() bool {
+	return !a.focus && !a.library.open && !a.splitViewActive() && a.topTabsOnFoldEnabled() && (a.folded() || a.navMorph.showsTopBar())
 }
 
 // sidebarAutoPeekEnabled reports whether moving the pointer to the window's

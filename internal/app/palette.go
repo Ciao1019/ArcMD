@@ -350,6 +350,11 @@ func (a *App) actions() []action {
 		sidebarAutoPeek = i18n.T("开启侧边栏自动弹出")
 	}
 	cmd(sidebarAutoPeek, "", a.toggleSidebarAutoPeek)
+	topTabsCmd := i18n.T("关闭顶部标签栏")
+	if !a.topTabsOnFoldEnabled() {
+		topTabsCmd = i18n.T("开启顶部标签栏")
+	}
+	cmd(topTabsCmd, "", a.toggleTopTabsOnFold)
 	cmd(i18n.T("资料库"), a.keyLabel("library"), a.toggleLibrary)
 	cmd(i18n.T("所有空间"), a.keyLabel("overview"), a.toggleOverview)
 	if active != nil && !active.IsExternal() {
@@ -789,7 +794,7 @@ func (a *App) actions() []action {
 			}
 		}
 		cmd(i18n.T("重命名文档"), "", func() {
-			if a.focus || a.library.open || (a.folded() && !a.sidebarAutoPeekEnabled()) {
+			if a.focus || a.library.open || (a.folded() && (!a.sidebarAutoPeekEnabled() || a.topTabsActive())) {
 				a.revealSidebar()
 			}
 			a.renameIn(sp, rel)
