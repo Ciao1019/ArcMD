@@ -187,10 +187,11 @@ func openTallDiagram(t *testing.T, first, line string, up int) (*Editor, *ui.Tes
 	if e.rows[tallDiagramRow].mermaidHidden {
 		t.Fatal("the source should be open")
 	}
-	for range up {
-		tt.Key(0, ui.KeyUp)
-	}
-	tt.Key(ui.Cmd, ui.KeyRight)
+	// The keys for the end of a line differ between platforms.
+	leaf := e.rows[tallDiagramRow].leaf
+	lines := strings.Split(leaf.Block.Text(), "\n")
+	end := leaf.Start + len(strings.Join(lines[:len(lines)-up], "\n"))
+	e.SetSelection(end, end)
 	settleFrames(tt, 40)
 	return e, tt
 }
