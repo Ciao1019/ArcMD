@@ -110,18 +110,20 @@ type App struct {
 	bookmarkGen uint64
 
 	// Knowledge cards index, modal/picker state, and virtual image holders (cards.go).
-	cardIndex       *cards.Index
-	cardIdx         cardIndexState
-	cardGen         uint64
-	cardImageGen    uint64
-	cardImgDirty    bool
-	cardUI          cardLibraryState
-	cardModal       cardModalState
-	cardPicker      cardPickerState
-	cardDeleteModal cardDeleteModalState
-	cardImgDocs     map[string]*document
-	cardThumbs      *cardThumbManager
-	cardLightbox    editor.ImageViewer
+	cardIndex        *cards.Index
+	cardIdx          cardIndexState
+	cardGen          uint64
+	cardImageGen     uint64
+	cardImgDirty     bool
+	cardUI           cardLibraryState
+	cardModal        cardModalState
+	cardPicker       cardPickerState
+	cardDeleteModal  cardDeleteModalState
+	cardImgDocs      map[string]*document
+	cardThumbs       *cardThumbManager
+	cardHoverSeq     uint64
+	cardDetailMounts map[string]int
+	cardLightbox     editor.ImageViewer
 
 	cfg                 Config
 	startupPending      string

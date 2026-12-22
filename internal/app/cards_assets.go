@@ -255,6 +255,7 @@ func (a *App) cardBodyForDocument(c *cards.Card, target *document, copies *asset
 type cardImageViewport struct {
 	tiles        map[ui.Element]cardGridImage
 	stripTiles   map[ui.Element]cardGridImage
+	coverTiles   map[ui.Element]string
 	waiting      map[string]bool
 	mounted      map[string]int
 	editorKeep   map[*editor.Editor]map[string]bool
@@ -271,7 +272,7 @@ type cardGridImage struct {
 // Retained tiles can stay visible without painting on a selection change.
 // Use the tile's current bounds, not the set of draws in the last frame.
 func (v *cardImageViewport) visibleKeys() map[string]bool {
-	keep := make(map[string]bool, len(v.tiles)+len(v.stripTiles))
+	keep := make(map[string]bool, len(v.tiles))
 	for el, tile := range v.tiles {
 		if !el.Bounds().Intersect(tile.clip).Empty() {
 			keep[tile.key] = true
@@ -279,11 +280,8 @@ func (v *cardImageViewport) visibleKeys() map[string]bool {
 			delete(v.tiles, el)
 		}
 	}
-	for el, tile := range v.stripTiles {
-		if el.Bounds().Intersect(tile.clip).Empty() {
-			delete(v.stripTiles, el)
-		}
-	}
+	// Strip subscriptions own no pixels. Only unmount can remove them:
+	// a partial repaint's clip may exclude other still-visible buttons.
 	for _, keys := range v.editorKeep {
 		for k := range keys {
 			keep[k] = true
@@ -474,52 +472,108 @@ func (a *App) ensureCardImageHolder(sp *space.Space, rel string) *document {
 		viewport := &cardImageViewport{
 			tiles:      make(map[ui.Element]cardGridImage),
 			stripTiles: make(map[ui.Element]cardGridImage),
+			coverTiles: make(map[ui.Element]string),
 			waiting:    make(map[string]bool),
 		}
 		holder = &document{cardViewport: viewport, space: sp, rel: rel, onImageChange: func(key string) {
-			for el, tile := range viewport.tiles {
-				if tile.key == key {
-					el.Repaint()
-				}
-			}
-			for el, tile := range viewport.stripTiles {
-				if tile.key == key {
-					el.Repaint()
-				}
-			}
-			// A decode requested only by grid/strip tiles is complete after
-			// their repaint. Don't remount the detail editor, filters or other tiles.
-			if !viewport.waiting[key] {
-				return
-			}
-			delete(viewport.waiting, key)
-			if a.cardLightbox.IsOpen() {
-				a.cardLightbox.InvalidateImage("", nil)
-			}
-			if a.cardUI.detailEd != nil && a.cardUI.detailEd.ImageViewerOpen() {
-				a.cardUI.detailEd.InvalidateImage("")
-			}
-			if a.cardPicker.detailEd != nil && a.cardPicker.detailEd.ImageViewerOpen() {
-				a.cardPicker.detailEd.InvalidateImage("")
-			}
-			// Keep the viewer mounted until its close callback flushes the detail.
-			if a.isImageViewerActive() {
-				a.cardImgDirty = true
-				return
-			}
-			a.cardImageGen++
+			a.notifyCardImageChange(holder, key, editor.ImageResource{}, false)
 		}}
 		a.cardImgDocs[sp.ID] = holder
 	}
 	return holder
 }
 
-// A detail or modal may outlive many grid paint frames. Keep its images
-// through asynchronous decodes, even when their combined size exceeds the
-// cache budget. Multiple views may display the same file.
+// notifyCardImageChange localizes asynchronous image completion to matching
+// grid/strip/cover elements and active card editors so detail and picker panels
+// never remount when individual bitmaps finish decoding.
+func (a *App) notifyCardImageChange(holder *document, key string, decoded editor.ImageResource, hasDecoded bool) {
+	if holder == nil || holder.cardViewport == nil || key == "" {
+		return
+	}
+	viewport := holder.cardViewport
+	for el, tile := range viewport.tiles {
+		if tile.key == key {
+			el.Repaint()
+		}
+	}
+	for el, tile := range viewport.stripTiles {
+		if tile.key == key {
+			el.Repaint()
+		}
+	}
+	for el, ckey := range viewport.coverTiles {
+		if ckey == key {
+			el.Repaint()
+		}
+	}
+	updateEditor := func(ed *editor.Editor) {
+		if ed == nil || viewport.editorURLs == nil {
+			return
+		}
+		urlMap := viewport.editorURLs[ed]
+		if len(urlMap) == 0 {
+			return
+		}
+		for u, k := range urlMap {
+			if k != key {
+				continue
+			}
+			if hasDecoded {
+				ed.UpdateImage(u, decoded)
+			} else {
+				ed.InvalidateImage(u)
+			}
+		}
+	}
+	updateEditor(a.cardUI.detailEd)
+	updateEditor(a.cardPicker.detailEd)
+
+	if a.cardLightbox.IsOpen() {
+		a.cardLightbox.InvalidateImage("", nil)
+	}
+	if a.cardUI.detailEd != nil && a.cardUI.detailEd.ImageViewerOpen() {
+		a.cardUI.detailEd.InvalidateImage("")
+	}
+	if a.cardPicker.detailEd != nil && a.cardPicker.detailEd.ImageViewerOpen() {
+		a.cardPicker.detailEd.InvalidateImage("")
+	}
+
+	// Only edit modal consumers watch cardImageGen; detail and picker panels
+	// update locally above without remounting.
+	if !viewport.waiting[key] {
+		return
+	}
+	delete(viewport.waiting, key)
+	if a.isImageViewerActive() {
+		a.cardImgDirty = true
+		return
+	}
+	if a.cardModal.open {
+		a.cardImageGen++
+	}
+}
+
+// mountedCardImage loads a card image for a mounted cover or modal slot and
+// keeps it protected in holder.mounted while mounted.
 func (a *App) mountedCardImage(c cards.Card, url string) editor.ImageResource {
+	return a.mountedCardDetailImage(c, url, cardDetailBucket(380, a.windowScale()))
+}
+
+func (a *App) windowScale() float32 {
+	if a.mainCtx != nil {
+		if sc := a.mainCtx.Scale().Get() * a.mainCtx.Zoom(); sc > 0 {
+			return sc
+		}
+	}
+	return 2
+}
+
+// mountedCardDetailImage loads a display-tier detail preview for a mounted
+// cover/detail slot, returning the best cached tier immediately without
+// pinning full-resolution bitmaps in the shared cache.
+func (a *App) mountedCardDetailImage(c cards.Card, url string, wantSide int) editor.ImageResource {
 	var key string
-	res := a.loadCardImage(c, url, true, &key)
+	res := a.loadCardDetailImage(c, url, wantSide, true, &key)
 	if key == "" {
 		return res
 	}
@@ -543,6 +597,103 @@ func (a *App) mountedCardImage(c cards.Card, url string) editor.ImageResource {
 		a.scheduleCardHolderTrim(holder, ctx)
 	})
 	return res
+}
+
+// detailCover creates a live painter for a card detail/picker cover box that
+// reads the latest cached tier on every paint, shows a theme-tinted frosted
+// placeholder or tiny preview while cold, and crossfades smoothly (~150ms)
+// without remounting the detail panel when the sharp tier finishes decoding.
+func (a *App) detailCover(c cards.Card, url string, wantSide int, el ui.Element) (editor.ImageResource, func(p *ui.Painter, r ui.Rect, t *ui.Theme, page editor.Page, radius float32, contain bool, fx, fy float64) *ui.Bitmap) {
+	initial := a.mountedCardDetailImage(c, url, wantSide)
+	holder, key, _, _, ok := a.resolveCardImageKey(c, url)
+	if ok && holder != nil && holder.cardViewport != nil && key != "" && el.Valid() {
+		vp := holder.cardViewport
+		if vp.coverTiles == nil {
+			vp.coverTiles = make(map[ui.Element]string)
+		}
+		vp.coverTiles[el] = key
+		ui.OnCleanup(func() {
+			delete(vp.coverTiles, el)
+		})
+	}
+
+	var prevBmp *ui.Bitmap
+	var transitionFrom *ui.Bitmap
+	var transitionAt time.Time
+	var settledSharp bool
+	if !initial.Loading && !initial.IsPreview && initial.Bitmap != nil {
+		settledSharp = true
+		prevBmp = initial.Bitmap
+	} else if initial.Bitmap != nil {
+		prevBmp = initial.Bitmap
+	} else if initial.Preview != nil {
+		prevBmp = initial.Preview
+	}
+
+	lookupLive := func() editor.ImageResource {
+		if holder != nil && key != "" {
+			if ent, exists := holder.imgCache[key]; exists {
+				if ent.thumbDropped != nil && ent.thumbDropped.Load() {
+					delete(holder.imgCache, key)
+				} else {
+					return ent.resource
+				}
+			}
+		}
+		return a.loadCardDetailImage(c, url, wantSide, true, nil)
+	}
+
+	drawFn := func(p *ui.Painter, r ui.Rect, t *ui.Theme, page editor.Page, radius float32, contain bool, fx, fy float64) *ui.Bitmap {
+		res := lookupLive()
+		reduceMotion := false
+		if cur := ui.Current(); cur != nil {
+			reduceMotion = cur.Preferences().ReduceMotion
+		}
+		if res.Bitmap != nil && !res.Loading && !res.IsPreview {
+			if !settledSharp {
+				settledSharp = true
+				if !res.FromCache && !reduceMotion && prevBmp != res.Bitmap {
+					transitionFrom = prevBmp
+					transitionAt = p.Now()
+				}
+			}
+			prevBmp = res.Bitmap
+			const crossfadeDur = 150 * time.Millisecond
+			if !reduceMotion && !transitionAt.IsZero() {
+				elapsed := p.Now().Sub(transitionAt)
+				if elapsed >= 0 && elapsed < crossfadeDur {
+					u := float32(elapsed) / float32(crossfadeDur)
+					alpha := 1 - (1-u)*(1-u)
+					if transitionFrom != nil {
+						editor.PaintCardCover(p, transitionFrom, r, radius, contain, fx, fy)
+					} else {
+						editor.PaintFrostedImagePlaceholder(p, r, t, page, radius, false)
+					}
+					editor.PaintCardCoverAlpha(p, res.Bitmap, r, radius, contain, fx, fy, alpha)
+					p.AnimationFrame()
+					return res.Bitmap
+				}
+				transitionFrom = nil
+				transitionAt = time.Time{}
+			}
+			editor.PaintCardCover(p, res.Bitmap, r, radius, contain, fx, fy)
+			return res.Bitmap
+		}
+		if res.Bitmap != nil {
+			prevBmp = res.Bitmap
+			editor.PaintCardCover(p, res.Bitmap, r, radius, contain, fx, fy)
+			return res.Bitmap
+		}
+		if res.Preview != nil {
+			prevBmp = res.Preview
+			editor.PaintFrostedImagePlaceholder(p, r, t, page, radius, false)
+			editor.PaintCardCover(p, res.Preview, r, radius, contain, fx, fy)
+			return res.Preview
+		}
+		editor.PaintFrostedImagePlaceholder(p, r, t, page, radius, true)
+		return nil
+	}
+	return initial, drawFn
 }
 
 // Keep only the cache key in each tile. Painting an offscreen tile must
@@ -605,9 +756,6 @@ func (a *App) cardStripCover(c cards.Card, url string, draft *cardDraftAssets, e
 	return func(p *ui.Painter, r ui.Rect) *ui.Bitmap {
 		clip := p.Visible()
 		if clip.Intersect(r).Empty() {
-			if viewport != nil {
-				delete(viewport.stripTiles, el)
-			}
 			return nil
 		}
 		if draft != nil {
@@ -665,10 +813,10 @@ func (a *App) cardStripCover(c cards.Card, url string, draft *cardDraftAssets, e
 			return nil
 		}
 		modNano, size := info.ModTime().UnixNano(), info.Size()
-		// Reuse any fresh resident full/grid bitmap or coalesce with an
-		// already-inflight decode on holder without starting a duplicate job.
+		// Reuse any fresh resident bitmap from holder or cardThumbManager
+		// (strip/grid/detail) before checking inflight coalescing.
 		if ent, ok := holder.imgCache[key]; ok && ent.full == full && ent.modNano == modNano && ent.size == size {
-			if ent.resource.Bitmap != nil || (ent.loading && (ent.thumbDropped == nil || !ent.thumbDropped.Load())) {
+			if ent.resource.Bitmap != nil {
 				return ent.resource.Bitmap
 			}
 		}
@@ -676,6 +824,11 @@ func (a *App) cardStripCover(c cards.Card, url string, draft *cardDraftAssets, e
 		mgr := a.cardThumbMgr()
 		if res, ok := mgr.Lookup(full, cardThumbStripSide, modNano, size); ok {
 			return res.Bitmap
+		}
+		if ent, ok := holder.imgCache[key]; ok && ent.full == full && ent.modNano == modNano && ent.size == size {
+			if ent.loading && (ent.thumbDropped == nil || !ent.thumbDropped.Load()) {
+				return nil
+			}
 		}
 		post := a.asyncPost()
 		if post == nil {
@@ -908,20 +1061,139 @@ func (a *App) prefetchCardCovers(items []cards.Card, viewportGen uint64) {
 		if rel == "" {
 			rel = cards.DirName + "/_preview.md"
 		}
-		batch = append(batch, cardPrefetchSource{sp.Root, rel, c.CoverImage, viewportGen})
+		batch = append(batch, cardPrefetchSource{
+			root:     sp.Root,
+			rel:      rel,
+			url:      c.CoverImage,
+			cardKey:  cardSelectionKey(c),
+			maxSide:  cardThumbGridSide,
+			priority: cardThumbPriPrefetch,
+			gen:      viewportGen,
+		})
 	}
 	if len(batch) > 0 {
 		a.cardThumbMgr().prefetch(batch)
 	}
 }
 
-type cardPrefetchSource struct {
-	root, rel, url string
-	gen            uint64
+// prefetchVisibleCardBodies warms the first non-cover local body image of
+// visible cards at idle so opening any visible card paints its first body
+// image without cold placeholder flashes. Zero disk IO runs on the UI thread.
+func (a *App) prefetchVisibleCardBodies(items []cards.Card, viewportGen uint64, detailSide int) {
+	if a.asyncPost() == nil || len(items) == 0 {
+		return
+	}
+	if detailSide <= 0 {
+		detailSide = cardDetailBucket(380, a.windowScale())
+	}
+	var batch []cardPrefetchSource
+	seen := make(map[string]struct{}, len(items))
+	for _, c := range items {
+		if len(batch) >= 16 {
+			break
+		}
+		sp := a.state.Get(c.SpaceID)
+		if sp == nil || sp.IsExternal() {
+			continue
+		}
+		rel := c.RelPath
+		if rel == "" {
+			rel = cards.DirName + "/_preview.md"
+		}
+		var firstBody string
+		for _, u := range cards.AllImages(c.Body) {
+			if u == "" || u == c.CoverImage || isRemoteImageURL(u) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(u)), "data:") {
+				continue
+			}
+			firstBody = u
+			break
+		}
+		if firstBody == "" {
+			continue
+		}
+		dedupKey := sp.Root + "\x00" + rel + "\x00" + firstBody
+		if _, dup := seen[dedupKey]; dup {
+			continue
+		}
+		seen[dedupKey] = struct{}{}
+		batch = append(batch, cardPrefetchSource{
+			root:     sp.Root,
+			rel:      rel,
+			url:      firstBody,
+			cardKey:  cardSelectionKey(c),
+			maxSide:  detailSide,
+			priority: cardThumbPriViewport,
+			gen:      viewportGen,
+		})
+	}
+	if len(batch) > 0 {
+		a.cardThumbMgr().prefetchBody(batch)
+	}
 }
 
-// Keep at most one metadata worker and only the latest viewport. Never
-// walk a space looking for an offscreen attachment with a missing path.
+// prefetchHoveredCard warms the cover and body images of a card after the
+// pointer rests on it for ~80ms, prioritizing hover above viewport/background
+// prefetch without blocking foreground visible decodes.
+func (a *App) prefetchHoveredCard(c cards.Card, hoverGen uint64, detailSide int) {
+	if a.asyncPost() == nil {
+		return
+	}
+	sp := a.state.Get(c.SpaceID)
+	if sp == nil || sp.IsExternal() {
+		return
+	}
+	rel := c.RelPath
+	if rel == "" {
+		rel = cards.DirName + "/_preview.md"
+	}
+	if detailSide <= 0 {
+		detailSide = cardDetailBucket(380, a.windowScale())
+	}
+	cardKey := cardSelectionKey(c)
+	var batch []cardPrefetchSource
+	seen := make(map[string]struct{}, 6)
+	add := func(u string) {
+		if len(batch) >= 4 || u == "" || isRemoteImageURL(u) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(u)), "data:") {
+			return
+		}
+		if _, dup := seen[u]; dup {
+			return
+		}
+		seen[u] = struct{}{}
+		batch = append(batch, cardPrefetchSource{
+			root:     sp.Root,
+			rel:      rel,
+			url:      u,
+			cardKey:  cardKey,
+			maxSide:  detailSide,
+			priority: cardThumbPriHover,
+			gen:      a.cardThumbMgr().CurrentViewportGen(),
+			hoverGen: hoverGen,
+		})
+	}
+	if c.CoverImage != "" {
+		add(c.CoverImage)
+	}
+	for _, u := range cards.AllImages(c.Body) {
+		add(u)
+	}
+	if len(batch) > 0 {
+		a.cardThumbMgr().prefetchHover(batch)
+	}
+}
+
+type cardPrefetchSource struct {
+	root, rel, url string
+	cardKey        string
+	maxSide        int
+	priority       cardThumbPriority
+	gen            uint64
+	hoverGen       uint64
+}
+
+// Keep at most one metadata worker and only the latest viewport/hover batches.
+// Hover probes jump ahead of visible body probes and background cover probes.
+// Never walk a space looking for an offscreen attachment with a missing path.
 func (m *cardThumbManager) prefetch(batch []cardPrefetchSource) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -929,6 +1201,30 @@ func (m *cardThumbManager) prefetch(batch []cardPrefetchSource) {
 		return
 	}
 	m.pending = batch
+	m.startProbeLocked()
+}
+
+func (m *cardThumbManager) prefetchBody(batch []cardPrefetchSource) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
+	m.pendingBody = batch
+	m.startProbeLocked()
+}
+
+func (m *cardThumbManager) prefetchHover(batch []cardPrefetchSource) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
+	m.pendingHover = batch
+	m.startProbeLocked()
+}
+
+func (m *cardThumbManager) startProbeLocked() {
 	if m.probing {
 		return
 	}
@@ -936,16 +1232,31 @@ func (m *cardThumbManager) prefetch(batch []cardPrefetchSource) {
 	go func() {
 		for {
 			m.mu.Lock()
-			if m.closed || len(m.pending) == 0 {
+			if m.closed || (len(m.pendingHover) == 0 && len(m.pendingBody) == 0 && len(m.pending) == 0) {
 				m.probing = false
 				m.cond.Broadcast()
 				m.mu.Unlock()
 				return
 			}
-			src := m.pending[0]
-			m.pending = m.pending[1:]
+			var src cardPrefetchSource
+			switch {
+			case len(m.pendingHover) > 0:
+				src = m.pendingHover[0]
+				m.pendingHover = m.pendingHover[1:]
+			case len(m.pendingBody) > 0:
+				src = m.pendingBody[0]
+				m.pendingBody = m.pendingBody[1:]
+			default:
+				src = m.pending[0]
+				m.pending = m.pending[1:]
+			}
 			m.mu.Unlock()
-			if src.gen != m.CurrentViewportGen() {
+
+			if src.priority == cardThumbPriHover {
+				if src.hoverGen != m.CurrentHoverGen() {
+					continue
+				}
+			} else if src.gen != m.CurrentViewportGen() {
 				continue
 			}
 			full, err := localImageFile(src.root, src.rel, src.url)
@@ -956,9 +1267,269 @@ func (m *cardThumbManager) prefetch(batch []cardPrefetchSource) {
 			if err != nil || !info.Mode().IsRegular() || info.Size() > maxLocalImageBytes {
 				continue
 			}
-			m.Enqueue(cardThumbRequest{full: full, local: true, maxSide: cardThumbGridSide, modNano: info.ModTime().UnixNano(), size: info.Size(), priority: cardThumbPriPrefetch, viewportGen: src.gen})
+			maxSide := src.maxSide
+			if maxSide <= 0 {
+				maxSide = cardThumbGridSide
+			}
+			m.Enqueue(cardThumbRequest{
+				full:        full,
+				cardKey:     src.cardKey,
+				local:       true,
+				maxSide:     maxSide,
+				modNano:     info.ModTime().UnixNano(),
+				size:        info.Size(),
+				priority:    src.priority,
+				viewportGen: src.gen,
+				hoverGen:    src.hoverGen,
+			})
 		}
 	}()
+}
+
+// loadCardDetailImage resolves a detail or picker image through the shared
+// bounded detail preview cache (12-card LRU, 96 MiB), returning the best
+// matching cached tier (detail -> 512 -> 160 -> 48 tiny) immediately and
+// upgrading asynchronously without remounting the detail panel.
+func (a *App) loadCardDetailImage(c cards.Card, url string, wantSide int, allowRemote bool, cacheKey *string) editor.ImageResource {
+	if url == "" {
+		return editor.ImageResource{}
+	}
+	if wantSide <= 0 {
+		wantSide = cardDetailBucket(380, a.windowScale())
+	}
+	sp := a.state.Get(c.SpaceID)
+	if sp == nil || sp.IsExternal() {
+		return editor.ImageResource{}
+	}
+	rel := c.RelPath
+	if rel == "" {
+		rel = cards.DirName + "/_preview.md"
+	}
+	holder := a.ensureCardImageHolder(sp, rel)
+	if isRemoteImageURL(url) {
+		return a.loadCardImage(c, url, allowRemote, cacheKey)
+	}
+	full, err := resolveDisplayImage(sp, rel, url)
+	if err != nil {
+		return editor.ImageResource{Problem: editor.ImageInvalid}
+	}
+	key := full
+	if cacheKey != nil {
+		*cacheKey = key
+	}
+	// Animated GIFs and SVGs stay on the full animation/vector path.
+	ext := strings.ToLower(filepath.Ext(full))
+	if ext == ".gif" || ext == ".svg" || ext == ".webp" {
+		return a.loadCardImage(c, url, allowRemote, cacheKey)
+	}
+
+	info, err := os.Stat(full)
+	if err != nil {
+		problem := editor.ImageUnreadable
+		if errors.Is(err, os.ErrNotExist) {
+			problem = editor.ImageMissing
+		}
+		return editor.ImageResource{Problem: problem, Local: true}
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxLocalImageBytes {
+		return editor.ImageResource{Problem: editor.ImageUnreadable, Local: true}
+	}
+
+	modNano, size := info.ModTime().UnixNano(), info.Size()
+	cardKey := cardSelectionKey(c)
+	mgr := a.cardThumbMgr()
+	mgr.TouchDetailCard(cardKey, []string{full})
+
+	if holder.imgCache == nil {
+		holder.imgCache = make(map[string]cachedImage)
+	}
+
+	// Fast path 1: fresh full/detail resource already in holder.
+	if ent, ok := holder.imgCache[key]; ok && ent.full == full && ent.modNano == modNano && ent.size == size {
+		if !ent.loading && ent.resource.HasVisual() && (ent.thumbSide == 0 || ent.thumbSide >= wantSide) {
+			ent.lastUsed = holder.imgClock
+			holder.imgCache[key] = ent
+			res := ent.resource
+			res.FromCache = true
+			res.IsPreview = false
+			res.Local = true
+			return res
+		}
+	}
+
+	// A worker publishes to shared memory before the UI callback runs.
+	// Preserve the pending token until that callback repaints every subscriber,
+	// even when another layout pass can already see the finished bitmap.
+	if ent, ok := holder.imgCache[key]; ok && ent.loading && ent.full == full && ent.modNano == modNano && ent.size == size &&
+		(ent.thumbDropped == nil || !ent.thumbDropped.Load()) && (ent.thumbSide == 0 || ent.thumbSide >= wantSide) {
+		if best, exact, found := mgr.LookupBest(full, wantSide, modNano, size); found && exact {
+			best.Local = true
+			return best
+		}
+		return ent.resource
+	}
+
+	// Fast path 2: shared bounded detail cache (96 MiB, 12-card LRU).
+	best, exact, found := mgr.LookupBest(full, wantSide, modNano, size)
+	if found && exact {
+		best.Local = true
+		best.FromCache = true
+		best.IsPreview = false
+		best.Loading = false
+		holder.imgCache[key] = cachedImage{
+			full:      full,
+			modNano:   modNano,
+			size:      size,
+			thumbSide: wantSide,
+			lastUsed:  holder.imgClock,
+			resource:  best,
+		}
+		holder.trimCardImages(key)
+		return best
+	}
+
+	post := a.asyncPost()
+	if post == nil {
+		res := mgr.DecodeSyncCard(full, cardKey, true, wantSide, modNano, size)
+		res.Local = true
+		holder.imgCache[key] = cachedImage{
+			full:      full,
+			modNano:   modNano,
+			size:      size,
+			thumbSide: wantSide,
+			lastUsed:  holder.imgClock,
+			resource:  res,
+		}
+		holder.trimCardImages(key)
+		return res
+	}
+
+	w, h := best.Width, best.Height
+	if w <= 0 || h <= 0 {
+		w, h = holder.probeLocalImageDims(full, modNano, size)
+	}
+	placeholder := editor.ImageResource{
+		Width:   w,
+		Height:  h,
+		Loading: true,
+		Local:   true,
+	}
+	if found && best.HasVisual() && best.Bitmap != nil {
+		bw, bh := best.Bitmap.Size()
+		if bw <= 64 && bh <= 64 {
+			placeholder.Preview = best.Bitmap
+		} else {
+			placeholder.Bitmap = best.Bitmap
+			placeholder.IsPreview = true
+			placeholder.FromCache = true
+		}
+	}
+
+	request := new(byte)
+	dropped := new(atomic.Bool)
+	holder.imgCache[key] = cachedImage{
+		thumbDropped: dropped,
+		full:         full,
+		request:      request,
+		modNano:      modNano,
+		size:         size,
+		thumbSide:    wantSide,
+		loading:      true,
+		lastUsed:     holder.imgClock,
+		resource:     placeholder,
+	}
+	if !mgr.Enqueue(cardThumbRequest{
+		dropped:     dropped,
+		full:        full,
+		cardKey:     cardKey,
+		local:       true,
+		maxSide:     wantSide,
+		modNano:     modNano,
+		size:        size,
+		priority:    cardThumbPriVisible,
+		viewportGen: mgr.CurrentViewportGen(),
+		isStale:     func() bool { return holder.closed.Load() },
+		onDone: func(decoded editor.ImageResource) {
+			post(func() {
+				if holder.closed.Load() || holder.imgCache[key].request != request {
+					return
+				}
+				decoded.Local = true
+				decoded.FromCache = false
+				decoded.IsPreview = false
+				if decoded.HasVisual() {
+					decoded.LoadedAt = time.Now()
+				}
+				holder.imgCache[key] = cachedImage{
+					full:      full,
+					modNano:   modNano,
+					size:      size,
+					thumbSide: wantSide,
+					lastUsed:  holder.imgClock,
+					resource:  decoded,
+				}
+				holder.trimCardImages(key)
+				a.notifyCardImageChange(holder, key, decoded, true)
+			})
+		},
+	}) {
+		delete(holder.imgCache, key)
+	}
+	return placeholder
+}
+
+// Track mounted cards independently: a picker can overlap the library.
+// Only the bitmap holder pins visible images. Resolving every attachment
+// here would walk the filesystem on the UI thread for offscreen images.
+func (a *App) syncVisibleDetailCards(c cards.Card) {
+	if c.ID == "" {
+		return
+	}
+	key := cardSelectionKey(c)
+	m := a.cardThumbMgr()
+	if a.cardDetailMounts == nil {
+		a.cardDetailMounts = make(map[string]int)
+	}
+	syncMounts := func() {
+		keys := make([]string, 0, len(a.cardDetailMounts))
+		for k := range a.cardDetailMounts {
+			keys = append(keys, k)
+		}
+		m.SetVisibleDetailCards(keys, nil)
+	}
+	a.cardDetailMounts[key]++
+	syncMounts()
+	m.TouchDetailCard(key, nil)
+	ctx := ui.Current()
+	ui.OnCleanup(func() {
+		a.cardDetailMounts[key]--
+		if a.cardDetailMounts[key] == 0 {
+			delete(a.cardDetailMounts, key)
+			// Replacements mount before this callback. Keep requests that the
+			// new editor, grid or another mounted cover has already reclaimed.
+			ctx.After(0, func() {
+				if a.cardDetailMounts[key] != 0 {
+					return
+				}
+				holder := a.cardImgDocs[c.SpaceID]
+				if holder == nil || holder.cardViewport == nil || holder.closed.Load() {
+					return
+				}
+				keep := holder.cardViewport.visibleKeys()
+				for full, count := range holder.cardViewport.mounted {
+					if count > 0 {
+						keep[full] = true
+					}
+				}
+				for _, full := range m.cancelUnusedDetail(key, keep) {
+					if flag := holder.imgCache[full].thumbDropped; flag != nil && flag.Load() {
+						delete(holder.imgCache, full)
+					}
+				}
+			})
+		}
+		syncMounts()
+	})
 }
 
 func (a *App) cardImageResource(c cards.Card, url string, allowRemote bool) editor.ImageResource {

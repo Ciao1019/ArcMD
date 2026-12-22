@@ -164,6 +164,23 @@ func (a *App) invalidateReplacedImageCaches(d *document, full, src string, updat
 			holder.seedImageCache(full, full, updated)
 			cardTouched = true
 		}
+		if holder.cardViewport != nil {
+			for el, tile := range holder.cardViewport.tiles {
+				if tile.key == full {
+					el.Repaint()
+				}
+			}
+			for el, tile := range holder.cardViewport.stripTiles {
+				if tile.key == full {
+					el.Repaint()
+				}
+			}
+			for el, ckey := range holder.cardViewport.coverTiles {
+				if ckey == full {
+					el.Repaint()
+				}
+			}
+		}
 	}
 	if a.cardUI.detailEd != nil {
 		a.cardUI.detailEd.InvalidateImage(src)

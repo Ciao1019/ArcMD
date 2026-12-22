@@ -122,6 +122,17 @@ func (col cardMasonryColumn) spacers(span cardIndexSpan) (topH, botH float32) {
 	return topH, botH
 }
 
+func (l cardMasonryLayout) visibleCards(viewTop, viewBottom float32) []cards.Card {
+	var out []cards.Card
+	for _, col := range l.columns {
+		vis := col.visibleSpan(viewTop, viewBottom)
+		for i := vis.start; i < vis.end; i++ {
+			out = append(out, *col.items[i].card)
+		}
+	}
+	return out
+}
+
 func (l cardMasonryLayout) prefetchCandidates(viewTop, viewBottom float32) []cards.Card {
 	visTop := viewTop
 	visBot := viewBottom
@@ -267,6 +278,20 @@ func (l cardAlbumLayout) spacers(span cardIndexSpan) (topH, botH float32) {
 	renderedEnd := last.y + last.h + last.gapAfter
 	botH = max(0, l.totalH-renderedEnd)
 	return topH, botH
+}
+
+func (l cardAlbumLayout) visibleCards(viewTop, viewBottom float32) []cards.Card {
+	vis := l.visibleSpan(viewTop, viewBottom)
+	var out []cards.Card
+	for i := vis.start; i < vis.end; i++ {
+		if l.rows[i].isHeader {
+			continue
+		}
+		for _, c := range l.rows[i].cards {
+			out = append(out, *c)
+		}
+	}
+	return out
 }
 
 func (l cardAlbumLayout) prefetchCandidates(viewTop, viewBottom float32) []cards.Card {

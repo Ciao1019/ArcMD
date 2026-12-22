@@ -1644,7 +1644,7 @@ func (a *App) parkCardDetailEditor() {
 		return
 	}
 	a.clearCardEditorKeep(st.detailEd, nil)
-	st.detailEd.ClearImages()
+	st.detailEd.EvictBitmaps()
 	entry := cardDetailEdCacheEntry{
 		key:      st.detailEdKey,
 		body:     st.detailEdBody,
@@ -1658,7 +1658,7 @@ func (a *App) parkCardDetailEditor() {
 		return e.key == entry.key
 	})
 	st.detailEdCache = append(st.detailEdCache, entry)
-	const maxCachedDetailEds = 8
+	const maxCachedDetailEds = defaultCardDetailMaxRecentCards
 	for len(st.detailEdCache) > maxCachedDetailEds {
 		oldest := st.detailEdCache[0]
 		if oldest.ed != nil {
@@ -1990,7 +1990,7 @@ func (a *App) parkCardPickerEditor() {
 		return
 	}
 	a.clearCardEditorKeep(pk.detailEd, nil)
-	pk.detailEd.ClearImages()
+	pk.detailEd.EvictBitmaps()
 	entry := cardDetailEdCacheEntry{
 		key:      pk.detailEdKey,
 		body:     pk.detailEdBody,
@@ -2004,7 +2004,7 @@ func (a *App) parkCardPickerEditor() {
 		return e.key == entry.key
 	})
 	pk.detailEdCache = append(pk.detailEdCache, entry)
-	const maxCachedPickerEds = 6
+	const maxCachedPickerEds = defaultCardDetailMaxRecentCards
 	for len(pk.detailEdCache) > maxCachedPickerEds {
 		oldest := pk.detailEdCache[0]
 		if oldest.ed != nil {

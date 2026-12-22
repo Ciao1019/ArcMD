@@ -73,7 +73,10 @@ func cardSurfaceBorder(t *ui.Theme, selected bool) style.Color {
 // cards), faceted search & filters, and a slide-out detail panel.
 func (a *App) libraryCards() {
 	ui.OnCleanup(func() {
+		a.cardHoverSeq++
 		if a.cardThumbs != nil {
+			a.cardThumbs.NextHoverGen()
+			a.cardThumbs.NextHoverGen()
 			gen := a.cardThumbs.NextViewportGen()
 			a.cardThumbs.CancelStale(gen, true)
 		}
@@ -81,6 +84,7 @@ func (a *App) libraryCards() {
 			if holder != nil && holder.cardViewport != nil {
 				clear(holder.cardViewport.tiles)
 				clear(holder.cardViewport.stripTiles)
+				clear(holder.cardViewport.coverTiles)
 				for key, ent := range holder.imgCache {
 					if ent.thumbDropped != nil && ent.thumbDropped.Load() {
 						delete(holder.imgCache, key)
@@ -473,11 +477,10 @@ func (a *App) libraryCardDetail(t *ui.Theme, width float32, selected func() *car
 		type detailState struct {
 			space, id            string
 			editing, coverMoving bool
-			images               uint64
 		}
 		st := &a.cardUI
 		modelView(a, func() detailState {
-			return detailState{st.selectedSp, st.selectedID, st.detailEditing, st.detailCoverMoving, a.cardImageGen}
+			return detailState{st.selectedSp, st.selectedID, st.detailEditing, st.detailCoverMoving}
 		}, func() {
 			if card := selected(); card != nil {
 				a.libraryCardDetailContent(t, *card, width)
@@ -607,7 +610,7 @@ func (a *App) libraryCardsMasonry(t *ui.Theme, items []cards.Card, cols int, car
 func (a *App) libraryCardsMasonryVirtual(t *ui.Theme, items []cards.Card, cols int, cardW float32, viewportWindow func() (top, height float32)) {
 	layout := buildCardMasonryLayout(items, cols)
 
-	a.watchCardPrefetch(viewportWindow, layout.prefetchCandidates)
+	a.watchCardPrefetch(viewportWindow, layout.prefetchCandidates, layout.visibleCards)
 
 	ui.Row().Style(style.Gap(cardGridGap), style.Align(style.Start), style.Padding(2, 2, 16, 2)).Children(func() {
 		for ci := range layout.columns {
@@ -768,6 +771,7 @@ func (a *App) libraryCardTile(t *ui.Theme, c cards.Card, cardW float32, hasGap b
 	card.OnClick(func() {
 		a.selectLibraryCard(c)
 	})
+	a.attachCardHoverPrefetch(card, c)
 	a.attachCardContextMenu(card, c)
 }
 
@@ -819,7 +823,7 @@ func (a *App) libraryCardsAlbumVirtual(t *ui.Theme, items []cards.Card, cols int
 	ink := libraryInk(t)
 	layout := buildCardAlbumLayout(items, cols, i18n.T("未分类相册"))
 
-	a.watchCardPrefetch(viewportWindow, layout.prefetchCandidates)
+	a.watchCardPrefetch(viewportWindow, layout.prefetchCandidates, layout.visibleCards)
 
 	spanMemo := ui.NewMemo(func() cardIndexSpan {
 		top, h := viewportWindow()
@@ -875,6 +879,7 @@ func (a *App) libraryCardsAlbumVirtual(t *ui.Theme, items []cards.Card, cols int
 					tile.OnClick(func() {
 						a.selectLibraryCard(c)
 					})
+					a.attachCardHoverPrefetch(tile, c)
 					a.attachCardContextMenu(tile, c)
 				}
 				for pad := len(row.cards); pad < cols; pad++ {
@@ -992,8 +997,51 @@ func (a *App) cardBodyPreview(t *ui.Theme, c cards.Card, size, line float32, ink
 	editor.MarkdownPreview(doc, options, float32(maxLines)*size*line).Role(ui.RoleText).Label(label)
 }
 
-func (a *App) watchCardPrefetch(viewportWindow func() (float32, float32), candidates func(float32, float32) []cards.Card) {
+func (a *App) attachCardHoverPrefetch(el ui.Element, c cards.Card) {
+	if !el.Valid() || a.asyncPost() == nil {
+		return
+	}
+	ctx := ui.Current()
+	var mySeq uint64
+	ui.OnCleanup(func() {
+		if mySeq != 0 && a.cardHoverSeq == mySeq {
+			a.cardHoverSeq++
+			if a.cardThumbs != nil {
+				a.cardThumbs.NextHoverGen()
+			}
+		}
+	})
+	el.OnHover(func(in bool) {
+		if !in {
+			if mySeq != 0 && a.cardHoverSeq == mySeq {
+				a.cardHoverSeq++
+				if a.cardThumbs != nil {
+					a.cardThumbs.NextHoverGen()
+				}
+			}
+			return
+		}
+		a.cardHoverSeq++
+		seq := a.cardHoverSeq
+		mySeq = seq
+		ctx.After(80*time.Millisecond, func() {
+			if a.cardHoverSeq != seq {
+				return
+			}
+			mgr := a.cardThumbMgr()
+			hGen := mgr.NextHoverGen()
+			a.prefetchHoveredCard(c, hGen, cardDetailBucket(380, a.windowScale()))
+		})
+	})
+}
+
+func (a *App) watchCardPrefetch(viewportWindow func() (float32, float32), candidates func(float32, float32) []cards.Card, visible func(float32, float32) []cards.Card) {
 	if a.asyncPost() != nil {
+		ctx := ui.Current()
+		unmounted := false
+		ui.OnCleanup(func() {
+			unmounted = true
+		})
 		prefetchBucket := ui.NewMemo(func() [2]int {
 			top, h := viewportWindow()
 			return [2]int{int(top / 200), int((top + h) / 200)}
@@ -1006,6 +1054,18 @@ func (a *App) watchCardPrefetch(viewportWindow func() (float32, float32), candid
 			gen := mgr.NextViewportGen()
 			mgr.CancelStale(gen, false)
 			a.prefetchCardCovers(candidates(top, top+h), gen)
+			if visible != nil {
+				visCards := visible(top, top+h)
+				if len(visCards) > 0 {
+					detailSide := cardDetailBucket(380, a.windowScale())
+					ctx.After(120*time.Millisecond, func() {
+						if unmounted || mgr.CurrentViewportGen() != gen {
+							return
+						}
+						a.prefetchVisibleCardBodies(visCards, gen, detailSide)
+					})
+				}
+			}
 		})
 	}
 }

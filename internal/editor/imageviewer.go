@@ -166,6 +166,7 @@ type ImageViewer struct {
 	gallery         []ImageGalleryItem
 	galleryIndex    int
 	pending         *galleryRequest
+	pendingFullSrc  string
 	lightboxOpts    Options
 	refInfo         ImageRefInfo
 	pendingConfirm  *overwriteConfirmState
@@ -247,14 +248,47 @@ func (v *ImageViewer) OpenInCrop(item ImageGalleryItem, res ImageResource, opts 
 	v.enterCrop(true)
 }
 
-// InvalidateImage resumes a pending async gallery load when src finishes decoding.
-// Passing an empty src resumes whichever gallery item is currently pending.
+// InvalidateImage resumes a pending async gallery load or full-resolution
+// lightbox upgrade when src finishes decoding. Passing an empty src resumes
+// whichever gallery item or full upgrade is currently pending.
 func (v *ImageViewer) InvalidateImage(src string, cache map[string]ImageResource) {
-	if v == nil || !v.open || v.pending == nil {
+	if v == nil || !v.open {
+		return
+	}
+	if v.pendingFullSrc != "" && (src == "" || v.pendingFullSrc == src) {
+		v.upgradeFullVisual(v.pendingFullSrc)
+	}
+	if v.pending == nil {
 		return
 	}
 	if v.pending.index >= 0 && v.pending.index < len(v.gallery) && (src == "" || v.gallery[v.pending.index].Src == src) {
 		v.loadGalleryImage(*v.pending, cache)
+	}
+}
+
+func (v *ImageViewer) upgradeFullVisual(src string) {
+	if v == nil || !v.open || src == "" || src != v.src || v.lightboxOpts.LoadFullImage == nil {
+		return
+	}
+	res := v.lightboxOpts.LoadFullImage(src)
+	if res.HasVisual() && !res.Loading {
+		v.pendingFullSrc = ""
+		v.bitmap, v.bitmapDark = res.Bitmap, res.BitmapDark
+		if len(res.Frames) > 0 {
+			v.frames, v.delays, v.loopCount = res.Frames, res.Delays, res.LoopCount
+		}
+		if res.Width > 0 && res.Height > 0 {
+			v.width, v.height = res.Width, res.Height
+		}
+		if res.SVG != nil {
+			v.svg, v.svgDark = res.SVGFor(false), res.SVGFor(true)
+		}
+		return
+	}
+	if res.Loading {
+		v.pendingFullSrc = src
+	} else {
+		v.pendingFullSrc = ""
 	}
 }
 
@@ -464,7 +498,14 @@ func (v *ImageViewer) showImage(name, src string, res ImageResource) {
 	v.captionDraft = ""
 	v.pendingConfirm = nil
 	v.checking = nil
+	v.pendingFullSrc = ""
 	v.refreshRefInfo()
+	if v.lightboxOpts.LoadFullImage != nil && src != "" && v.bitmap != nil && v.svg == nil {
+		bw, bh := v.bitmap.Size()
+		if v.width > bw || v.height > bh {
+			v.upgradeFullVisual(src)
+		}
+	}
 }
 
 func (v *ImageViewer) canRevealSource() bool {
@@ -585,7 +626,10 @@ func (v *ImageViewer) reloadCurrentVisual(cache map[string]ImageResource, prefer
 		}
 	}
 	var res ImageResource
-	if v.lightboxOpts.LoadImage != nil && nextSrc != "" {
+	if v.lightboxOpts.LoadFullImage != nil && nextSrc != "" {
+		res = v.lightboxOpts.LoadFullImage(nextSrc)
+	}
+	if !res.HasVisual() && v.lightboxOpts.LoadImage != nil && nextSrc != "" {
 		res = v.lightboxOpts.LoadImage(nextSrc)
 	}
 	if !res.HasVisual() && cache != nil && nextSrc != "" {

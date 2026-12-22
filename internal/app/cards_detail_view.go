@@ -34,6 +34,8 @@ func (a *App) libraryCardDetailContent(t *ui.Theme, c cards.Card, width float32)
 	key := cardSelectionKey(c)
 	quickEditing := a.cardUI.detailEditing && a.cardUI.detailEditKey == key
 	coverMoving := a.cardUI.detailCoverMoving && a.cardUI.detailCoverKey == key
+	detailSide := cardDetailBucket(max(width-32, 340), a.windowScale())
+	a.syncVisibleDetailCards(c)
 
 	panel := ui.Column().Key("card-detail-inner").Style(style.Grow(1), style.MinHeight(0), style.Gap(10))
 
@@ -138,21 +140,23 @@ func (a *App) libraryCardDetailContent(t *ui.Theme, c cards.Card, width float32)
 		// Cover stage stays completely fixed in place across read-only and quick-edit modes.
 		coverShown := false
 		if c.CoverImage != "" {
-			res := a.mountedCardImage(c, c.CoverImage)
-			if res.Bitmap != nil || res.Loading {
+			coverProbe := a.probeCardImage(c, c.CoverImage, true)
+			if coverProbe.Bitmap != nil || coverProbe.Loading || coverProbe.Deferred || coverProbe.Width > 0 {
 				coverShown = true
 				contain := c.IsCoverContain() && !coverMoving
-				coverH := cardCoverDisplayHeight(res, max(180, width-32), 180, contain)
+				coverH := cardCoverDisplayHeight(coverProbe, max(180, width-32), 180, contain)
 				ui.Column().Key("card-detail-cover-wrap").Style(style.Gap(6), style.NoShrink(true)).Children(func() {
 					imgBox := ui.Box().Key("card-detail-cover").
 						Style(style.Height(coverH), style.AlignSelf(style.Stretch), style.Radius(10), style.Overflow(style.Clip), style.Background(ink.Alpha(0.05)))
+					res, drawCover := a.detailCover(c, c.CoverImage, detailSide, imgBox)
+					coverPage := pageStyle(t.Dark)
 					if quickEditing {
 						imgBox.Draw(func(p *ui.Painter, r ui.Rect) {
-							editor.PaintCardCover(p, res.Bitmap, r, 10, c.IsCoverContain(), c.CoverX, c.CoverY)
+							drawCover(p, r, t, coverPage, 10, c.IsCoverContain(), c.CoverX, c.CoverY)
 						})
 						return
 					}
-					a.cardCoverStage(imgBox, res.Bitmap, c, coverMoving, false, &a.cardUI.detailCoverX, &a.cardUI.detailCoverY, func(moving bool) {
+					a.cardCoverStageLive(imgBox, res.Bitmap, drawCover, t, coverPage, c, coverMoving, false, &a.cardUI.detailCoverX, &a.cardUI.detailCoverY, func(moving bool) {
 						a.cardUI.detailCoverMoving = moving
 						a.cardUI.detailCoverKey = key
 						a.modelChanged()
@@ -321,6 +325,8 @@ func (a *App) cardPickerDetailPanel(t *ui.Theme, c cards.Card, width float32) {
 	accInk := accentInk(t)
 	key := cardSelectionKey(c)
 	quickEditing := a.cardPicker.detailEditing && a.cardPicker.detailEditKey == key
+	detailSide := cardDetailBucket(max(width-32, 340), a.windowScale())
+	a.syncVisibleDetailCards(c)
 
 	panel := ui.Column().Key("card-picker-detail-panel").
 		Style(
@@ -407,10 +413,10 @@ func (a *App) cardPickerDetailPanel(t *ui.Theme, c cards.Card, width float32) {
 		})
 
 		coverShown := false
-		var coverRes editor.ImageResource
+		var coverProbe editor.ImageResource
 		if c.CoverImage != "" {
-			coverRes = a.mountedCardImage(c, c.CoverImage)
-			coverShown = coverRes.Bitmap != nil || coverRes.Loading
+			coverProbe = a.probeCardImage(c, c.CoverImage, true)
+			coverShown = coverProbe.Bitmap != nil || coverProbe.Loading || coverProbe.Deferred || coverProbe.Width > 0
 		}
 
 		// Unified scrollable interactive rich-text view: Header (title + cover) +
@@ -446,15 +452,17 @@ func (a *App) cardPickerDetailPanel(t *ui.Theme, c cards.Card, width float32) {
 						}
 					})
 					if coverShown {
-						coverH := cardCoverDisplayHeight(coverRes, max(180, width-32-uiscroll.Gutter), 160, c.IsCoverContain())
+						coverH := cardCoverDisplayHeight(coverProbe, max(180, width-32-uiscroll.Gutter), 160, c.IsCoverContain())
 						pickerCover := ui.Box().Key("card-picker-cover:"+key).
 							Style(style.Height(coverH), style.NoShrink(true), style.AlignSelf(style.Stretch), style.Radius(10), style.Overflow(style.Clip), style.Background(ink.Alpha(0.05)))
+						_, drawCover := a.detailCover(c, c.CoverImage, detailSide, pickerCover)
+						coverPage := pageStyle(t.Dark)
 						pickerCoverHover := hoverState(pickerCover)
 						pickerCover.Draw(func(p *ui.Painter, r ui.Rect) {
-							editor.PaintCardCover(p, coverRes.Bitmap, r, 10, c.IsCoverContain(), c.CoverX, c.CoverY)
+							drawCover(p, r, t, coverPage, 10, c.IsCoverContain(), c.CoverX, c.CoverY)
 						})
 						pickerCover.Children(func() {
-							if quickEditing || coverRes.Bitmap == nil {
+							if quickEditing {
 								return
 							}
 							hudLook := a.cardCoverHUDLook(t)
@@ -511,13 +519,18 @@ func (a *App) cardCoverStage(imgBox ui.Element, bitmap *ui.Bitmap, c cards.Card,
 	if bitmap == nil {
 		return
 	}
-	hudLook := a.cardCoverHUDLook(ui.Current().Theme())
+	a.cardCoverStageLive(imgBox, bitmap, nil, ui.Current().Theme(), pageStyle(ui.Current().Theme().Dark), c, coverMoving, embedded, x, y, setMoving)
+}
+
+func (a *App) cardCoverStageLive(imgBox ui.Element, initialBmp *ui.Bitmap, drawLive func(p *ui.Painter, r ui.Rect, t *ui.Theme, page editor.Page, radius float32, contain bool, fx, fy float64) *ui.Bitmap, t *ui.Theme, page editor.Page, c cards.Card, coverMoving, embedded bool, x, y *float64, setMoving func(bool)) {
+	lastBmp := initialBmp
+	hudLook := a.cardCoverHUDLook(t)
 	if coverMoving {
 		imgBox.Style(style.Cursor(style.CursorGrab), style.Pressed(style.Cursor(style.CursorGrabbing)), style.BorderWidth(1.5), style.BorderColor(hudLook.Accent.Alpha(0.85)))
 		attachCardCoverDrag(
 			imgBox,
 			nil,
-			func() *ui.Bitmap { return bitmap },
+			func() *ui.Bitmap { return lastBmp },
 			func() (float64, float64) { return *x, *y },
 			func(fx, fy float64) { *x, *y = fx, fy },
 			nil,
@@ -534,7 +547,13 @@ func (a *App) cardCoverStage(imgBox ui.Element, bitmap *ui.Bitmap, c cards.Card,
 			if embedded {
 				radius = 0
 			}
-			editor.PaintCardCover(p, bitmap, r, radius, c.IsCoverContain() && !coverMoving, fx, fy)
+			if drawLive != nil {
+				if bmp := drawLive(p, r, t, page, radius, c.IsCoverContain() && !coverMoving, fx, fy); bmp != nil {
+					lastBmp = bmp
+				}
+				return
+			}
+			editor.PaintCardCover(p, lastBmp, r, radius, c.IsCoverContain() && !coverMoving, fx, fy)
 		})
 	}
 	imgBox.Children(func() {
@@ -598,7 +617,8 @@ func (a *App) cardCoverStage(imgBox ui.Element, bitmap *ui.Bitmap, c cards.Card,
 }
 
 func (a *App) cardDetailOptions(c cards.Card, ed *editor.Editor, theme *ui.Theme, page editor.Page, width float32) editor.Options {
-	o := a.cardImageOptions(c, ed)
+	detailSide := cardDetailBucket(max(width, 340), a.windowScale())
+	o := a.cardImageOptionsSized(c, ed, detailSide)
 	o.Width = max(160, width)
 	o.Theme = theme
 	o.Page = page

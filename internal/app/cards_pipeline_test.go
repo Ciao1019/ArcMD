@@ -369,3 +369,81 @@ func BenchmarkCardMasonryLayout(b *testing.B) {
 		_ = layout.columns[0].visibleSpan(12000, 13000)
 	}
 }
+
+// A very large JPEG used to be expanded twice, with no persistent poster.
+func TestCardLargePhotoWarmsDiskWithoutPromotingPrefetch(t *testing.T) {
+	root := t.TempDir()
+	full := filepath.Join(root, "large.jpg")
+	f, err := os.Create(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = jpeg.Encode(f, image.NewGray(image.Rect(0, 0, 5200, 4000)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := cardThumbRequest{full: full, local: true, cardKey: "hover", priority: cardThumbPriHover, maxSide: cardDetailTier1024, modNano: st.ModTime().UnixNano(), size: st.Size()}
+	for i := range 2 {
+		m := newCardThumbManager(root)
+		m.TouchDetailCard("reader", nil)
+		if !m.Enqueue(req) {
+			t.Fatal("rejected hover request")
+		}
+		m.Flush()
+		res, exact, ok := m.LookupBest(full, req.maxSide, req.modNano, req.size)
+		if !ok || !exact || res.Bitmap == nil || res.Width != 5200 || res.Height != 4000 {
+			t.Fatal("bad large photo preview")
+		}
+		if w, _ := res.Bitmap.Size(); w != req.maxSide {
+			t.Fatalf("unexpected bitmap width %v", w)
+		}
+		// A cache hit on a speculative request must not promote it either.
+		if !m.Enqueue(req) {
+			t.Fatal("cache hit rejected")
+		}
+		m.Flush()
+		if len(m.recentCards) != 1 || m.recentCards[0].cardKey != "reader" {
+			t.Fatal("prefetch polluted recent history")
+		}
+		if i == 1 && m.stats.diskHits != 1 {
+			t.Fatal("large poster decoded again after restart")
+		}
+		m.Close()
+	}
+}
+
+func TestCardDetailCacheReadBeforeDelivery(t *testing.T) {
+	a, c := newCardImageFixture(t, "![cover](assets/repeated.png)")
+	ch := make(chan func(), 4)
+	a.search.async = true
+	a.runAsync = func(f func()) { ch <- f }
+	var key string
+	first := a.loadCardDetailImage(c, repeatedImageSrc, cardDetailTierMin, true, &key)
+	if !first.Loading {
+		t.Fatal("expected cold load")
+	}
+	holder := a.cardImgDocs[c.SpaceID]
+	pending := holder.imgCache[key].request
+	a.cardThumbMgr().Flush()
+	// Simulate a layout pass between the worker publishing a cache entry and
+	// the window processing its completion. The strip still needs its repaint.
+	hit := a.loadCardDetailImage(c, repeatedImageSrc, cardDetailTierMin, true, nil)
+	if hit.Bitmap == nil || hit.Loading || pending == nil || holder.imgCache[key].request != pending {
+		t.Fatal("shared cache read hid the pending repaint")
+	}
+	select {
+	case f := <-ch:
+		f()
+	default:
+		t.Fatal("missing completion")
+	}
+	if ent := holder.imgCache[key]; ent.loading || ent.resource.Bitmap != hit.Bitmap || ent.request != nil {
+		t.Fatal("detail image was not delivered")
+	}
+}

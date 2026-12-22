@@ -11,6 +11,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/cards"
 	"github.com/Ciao1019/ArcMD/internal/comments"
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -356,13 +357,30 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 				if a.cardThumbs != nil {
 					a.cardThumbs.InvalidateFile(full)
 				}
-				// Strip-only posters live outside the document bitmap cache.
+				// Strip-only posters and detail covers live outside the document bitmap cache.
 				if holder != nil && holder.cardViewport != nil {
 					for el, tile := range holder.cardViewport.stripTiles {
 						if tile.key == full {
 							el.Repaint()
 						}
 					}
+					for el, ckey := range holder.cardViewport.coverTiles {
+						if ckey == full {
+							el.Repaint()
+						}
+					}
+					invalidateDetailEd := func(ed *editor.Editor) {
+						if ed == nil || holder.cardViewport.editorURLs == nil {
+							return
+						}
+						for u, k := range holder.cardViewport.editorURLs[ed] {
+							if k == full {
+								ed.InvalidateImage(u)
+							}
+						}
+					}
+					invalidateDetailEd(a.cardUI.detailEd)
+					invalidateDetailEd(a.cardPicker.detailEd)
 				}
 				if holder != nil && holder.hasCachedImage(full) {
 					holder.clearImageCache(full)

@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"image"
 	"image/draw"
+	"image/jpeg"
 	"image/png"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,37 +25,93 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/imagecodec"
 	"github.com/egoist/mygo/ui"
+	xdraw "golang.org/x/image/draw"
 )
 
 const (
-	// Poster thumbnail target dimensions (longest edge in pixels).
-	cardThumbGridSide  = 512
+	// Poster and detail preview target dimensions (longest edge in pixels).
+	cardThumbTinySide  = 48
 	cardThumbStripSide = 160
+	cardThumbGridSide  = 512
+	cardDetailTierMin  = 768
+	cardDetailTier1024 = 1024
+	cardDetailTier1280 = 1280
+	cardDetailTierMax  = 1536
 
 	// Memory and disk cache bounds.
-	defaultCardThumbMemBudget     int64 = 24 << 20 // 24 MiB decoded poster thumbnails in RAM
-	defaultCardThumbMemMaxEntries       = 256
-	defaultCardThumbDiskBudget    int64 = 64 << 20 // 64 MiB atomic disposable disk cache
-	defaultCardThumbDiskMaxFiles        = 2048
+	defaultCardThumbMemBudget       int64 = 32 << 20 // 32 MiB grid/strip poster thumbnails
+	defaultCardThumbMemMaxEntries         = 384
+	defaultCardThumbTinyBudget      int64 = 4 << 20 // 4 MiB tiny blurred previews (32-64px)
+	defaultCardThumbTinyMaxEntries        = 512
+	defaultCardDetailMemBudget      int64 = 96 << 20  // 96 MiB shared bounded detail previews
+	defaultCardDetailMaxRecentCards       = 12        // recent-card LRU depth
+	defaultCardThumbDiskBudget      int64 = 256 << 20 // 256 MiB atomic disposable disk cache
+	defaultCardThumbDiskMaxFiles          = 4096
+
+	// Huge source threshold for serializing heavy decodes and preferring scaled decode.
+	cardThumbHugeFileBytes  int64 = 4 << 20
+	cardThumbHugePixels     int64 = 12_000_000
+	cardThumbMaxFullRGBAPix int64 = 20_000_000
 
 	cardThumbDiskMagic          = "ARCMCTH1"
 	cardThumbDiskVersion uint32 = 1
 	cardThumbDiskHeadLen        = 8 + 4 + 4 + 4 + 4 + 8 + 8 + sha256.Size + 4 // 76 bytes
 	cardThumbDiskMaxFile int64  = 8 << 20
 
-	cardThumbMaxQueuedTotal    = 64
-	cardThumbMaxQueuedPrefetch = 24
+	cardThumbMaxQueuedTotal    = 96
+	cardThumbMaxQueuedPrefetch = 32
 	cardThumbPruneInterval     = 32
 )
 
-var cardThumbAllBuckets = [...]int{cardThumbGridSide, cardThumbStripSide}
+var cardThumbAllBuckets = [...]int{
+	cardDetailTierMax,
+	cardDetailTier1280,
+	cardDetailTier1024,
+	cardDetailTierMin,
+	cardThumbGridSide,
+	cardThumbStripSide,
+	cardThumbTinySide,
+}
+
+// cardDetailBucket chooses a quantized display tier (~768-1536px) from the
+// viewport width and device pixel scale so detail previews stay sharp while
+// deduplicating keys across slight layout variations.
+func cardDetailBucket(viewportW, scale float32) int {
+	if viewportW <= 0 {
+		viewportW = 380
+	}
+	if scale <= 0 {
+		scale = 2
+	}
+	px := int(math.Ceil(float64(viewportW * scale)))
+	switch {
+	case px <= cardDetailTierMin:
+		return cardDetailTierMin
+	case px <= cardDetailTier1024:
+		return cardDetailTier1024
+	case px <= cardDetailTier1280:
+		return cardDetailTier1280
+	default:
+		return cardDetailTierMax
+	}
+}
+
+func isDetailTier(maxSide int) bool {
+	return maxSide >= cardDetailTierMin
+}
+
+func isTinyTier(maxSide int) bool {
+	return maxSide > 0 && maxSide <= 64
+}
 
 type cardThumbPriority uint8
 
 const (
-	cardThumbPriPrefetch cardThumbPriority = iota
-	cardThumbPriStrip
-	cardThumbPriVisible
+	cardThumbPriPrefetch cardThumbPriority = iota // offscreen overscan background prefetch
+	cardThumbPriViewport                          // visible grid cards idle body prefetch
+	cardThumbPriHover                             // hovered card body prefetch (~80ms)
+	cardThumbPriStrip                             // cover switcher strip
+	cardThumbPriVisible                           // current visible grid cover or active detail/picker image
 )
 
 type cardThumbKey struct {
@@ -75,12 +133,14 @@ type cardThumbMemEntry struct {
 type cardThumbJob struct {
 	key         cardThumbKey
 	full        string
+	cardKey     string
 	local       bool
 	modNano     int64
 	size        int64
 	fileGen     uint64
 	priority    cardThumbPriority
 	viewportGen uint64
+	hoverGen    uint64
 	seq         uint64
 	started     bool
 	cancelled   bool
@@ -100,12 +160,14 @@ func (j *cardThumbJob) cancel() {
 
 type cardThumbRequest struct {
 	full        string
+	cardKey     string
 	local       bool
 	maxSide     int
 	modNano     int64
 	size        int64
 	priority    cardThumbPriority
 	viewportGen uint64
+	hoverGen    uint64
 	isStale     func() bool
 	dropped     *atomic.Bool
 	onDone      func(editor.ImageResource)
@@ -113,16 +175,37 @@ type cardThumbRequest struct {
 
 type cardThumbStats struct {
 	memHits      uint64
+	detailHits   uint64
+	tinyHits     uint64
 	diskHits     uint64
 	decodes      uint64
 	coalesced    uint64
 	cancelled    uint64
 	staleDropped uint64
+	detailEvicts uint64
 }
 
-// cardThumbManager provides byte-limited in-memory poster thumbnails, a
-// bounded versioned disposable atomic disk cache under ConfigDir/cache, and a
-// bounded on-demand priority worker queue with duplicate coalescing and stale
+type cardDetailMemEntry struct {
+	canon   string
+	maxSide int
+	modNano int64
+	size    int64
+	fileGen uint64
+	bytes   int64
+	res     editor.ImageResource
+	prev    *cardDetailMemEntry
+	next    *cardDetailMemEntry
+}
+
+type cardDetailRecentCard struct {
+	cardKey string
+	images  map[string]struct{}
+}
+
+// cardThumbManager provides byte-limited in-memory poster thumbnails, tiny
+// blurred previews, shared recent-card LRU detail previews, a bounded
+// versioned disposable atomic disk cache under ConfigDir/cache, and a bounded
+// on-demand priority worker queue with duplicate coalescing and stale
 // cancellation.
 type cardThumbManager struct {
 	mu            sync.Mutex
@@ -130,6 +213,10 @@ type cardThumbManager struct {
 	diskDir       string
 	memBudget     int64
 	memMaxEntries int
+	tinyBudget    int64
+	tinyMax       int
+	detailBudget  int64
+	detailMaxCard int
 	diskBudget    int64
 	diskMaxFiles  int
 	maxWorkers    int
@@ -139,17 +226,35 @@ type cardThumbManager struct {
 	lruTail  *cardThumbMemEntry // least recently used
 	memBytes int64
 
+	tinyMem   map[string]*cardThumbMemEntry
+	tinyHead  *cardThumbMemEntry
+	tinyTail  *cardThumbMemEntry
+	tinyBytes int64
+
+	detailMem     map[string]*cardDetailMemEntry // keyed by canonPath (deduped across cards)
+	detailHead    *cardDetailMemEntry
+	detailTail    *cardDetailMemEntry
+	detailBytes   int64
+	recentCards   []cardDetailRecentCard // oldest at 0, MRU at end
+	visibleCards  map[string]struct{}
+	visibleImages map[string]struct{}
+
+	hugeDecodeSem chan struct{}
+
 	fileGen     map[string]uint64
 	diskWrites  int
 	viewportGen uint64
+	hoverGen    uint64
 	jobSeq      uint64
 
-	pending  []cardPrefetchSource
-	probing  bool
-	queue    []*cardThumbJob
-	inflight map[cardThumbKey]*cardThumbJob
-	workers  int
-	closed   bool
+	pending      []cardPrefetchSource
+	pendingBody  []cardPrefetchSource
+	pendingHover []cardPrefetchSource
+	probing      bool
+	queue        []*cardThumbJob
+	inflight     map[cardThumbKey]*cardThumbJob
+	workers      int
+	closed       bool
 
 	// Optional test hook invoked right before decoding on a worker.
 	beforeDecode func(full string, pri cardThumbPriority)
@@ -167,10 +272,19 @@ func newCardThumbManager(configDir string) *cardThumbManager {
 		diskWrites:    cardThumbPruneInterval - 1, // Also prune in short sessions.
 		memBudget:     defaultCardThumbMemBudget,
 		memMaxEntries: defaultCardThumbMemMaxEntries,
+		tinyBudget:    defaultCardThumbTinyBudget,
+		tinyMax:       defaultCardThumbTinyMaxEntries,
+		detailBudget:  defaultCardDetailMemBudget,
+		detailMaxCard: defaultCardDetailMaxRecentCards,
 		diskBudget:    defaultCardThumbDiskBudget,
 		diskMaxFiles:  defaultCardThumbDiskMaxFiles,
 		maxWorkers:    workers,
 		mem:           make(map[cardThumbKey]*cardThumbMemEntry),
+		tinyMem:       make(map[string]*cardThumbMemEntry),
+		detailMem:     make(map[string]*cardDetailMemEntry),
+		visibleCards:  make(map[string]struct{}),
+		visibleImages: make(map[string]struct{}),
+		hugeDecodeSem: make(chan struct{}, 1),
 		fileGen:       make(map[string]uint64),
 		inflight:      make(map[cardThumbKey]*cardThumbJob),
 	}
@@ -197,7 +311,8 @@ func (m *cardThumbManager) fileGenLocked(canon string) uint64 {
 }
 
 // Lookup returns a cached memory thumbnail if fresh for (modNano, size).
-// For strip requests, an already-resident grid thumbnail is reused directly.
+// For strip/grid requests, an already-resident higher tier (grid or detail)
+// is reused directly.
 func (m *cardThumbManager) Lookup(full string, maxSide int, modNano, size int64) (editor.ImageResource, bool) {
 	if m == nil || full == "" {
 		return editor.ImageResource{}, false
@@ -206,36 +321,459 @@ func (m *cardThumbManager) Lookup(full string, maxSide int, modNano, size int64)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	gen := m.fileGenLocked(canon)
+	if isDetailTier(maxSide) {
+		if ent := m.lookupDetailLocked(canon, maxSide, modNano, size, gen); ent != nil {
+			m.stats.detailHits++
+			res := ent.res
+			res.FromCache = true
+			res.IsPreview = false
+			return res, true
+		}
+		return editor.ImageResource{}, false
+	}
+	if isTinyTier(maxSide) {
+		if ent := m.lookupTinyLocked(canon, modNano, size, gen); ent != nil {
+			m.stats.tinyHits++
+			res := ent.res
+			res.FromCache = true
+			return res, true
+		}
+		return editor.ImageResource{}, false
+	}
 	if ent := m.lookupLocked(cardThumbKey{canon, maxSide}, modNano, size, gen); ent != nil {
 		m.stats.memHits++
-		return ent.res, true
+		res := ent.res
+		res.FromCache = true
+		return res, true
 	}
 	if maxSide < cardThumbGridSide {
 		if ent := m.lookupLocked(cardThumbKey{canon, cardThumbGridSide}, modNano, size, gen); ent != nil {
 			m.stats.memHits++
-			return ent.res, true
+			res := ent.res
+			res.FromCache = true
+			return res, true
 		}
 	}
+	// Strip and grid callers can also reuse a warm resident detail preview
+	// without triggering a redundant decode or leaving an empty strip slot.
+	if ent := m.lookupDetailAnyLocked(canon, modNano, size, gen); ent != nil && ent.res.HasVisual() {
+		m.stats.detailHits++
+		res := ent.res
+		res.FromCache = true
+		return res, true
+	}
 	return editor.ImageResource{}, false
+}
+
+// LookupBest returns the highest-resolution cached preview currently resident
+// in memory for full (detail >= wantSide -> lower detail -> 512 grid ->
+// 160 strip -> 48 tiny blurred). exact is true when the returned bitmap
+// already satisfies wantSide (or the source's natural size fits within it).
+func (m *cardThumbManager) LookupBest(full string, wantSide int, modNano, size int64) (res editor.ImageResource, exact bool, ok bool) {
+	if m == nil || full == "" {
+		return editor.ImageResource{}, false, false
+	}
+	canon := m.canonKey(full)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	gen := m.fileGenLocked(canon)
+
+	if ent := m.lookupDetailAnyLocked(canon, modNano, size, gen); ent != nil && ent.res.HasVisual() {
+		m.stats.detailHits++
+		r := ent.res
+		r.FromCache = true
+		r.Loading = false
+		natFits := r.Width > 0 && r.Height > 0 && max(r.Width, r.Height) <= ent.maxSide
+		isExact := ent.maxSide >= wantSide || natFits
+		r.IsPreview = !isExact
+		return r, isExact, true
+	}
+	for _, side := range []int{cardThumbGridSide, cardThumbStripSide} {
+		if ent := m.lookupLocked(cardThumbKey{canon, side}, modNano, size, gen); ent != nil && ent.res.HasVisual() {
+			m.stats.memHits++
+			r := ent.res
+			r.FromCache = true
+			r.Loading = false
+			natFits := r.Width > 0 && r.Height > 0 && max(r.Width, r.Height) <= side
+			isExact := side >= wantSide || natFits
+			r.IsPreview = !isExact
+			return r, isExact, true
+		}
+	}
+	if ent := m.lookupTinyLocked(canon, modNano, size, gen); ent != nil && ent.res.HasVisual() {
+		m.stats.tinyHits++
+		r := ent.res
+		r.FromCache = true
+		r.Loading = false
+		// A blurred tiny preview cannot replace even a small original.
+		isExact := cardThumbTinySide >= wantSide
+		r.IsPreview = !isExact
+		return r, isExact, true
+	}
+	return editor.ImageResource{}, false, false
 }
 
 // LookupFallback returns the highest-resolution poster thumbnail currently
 // resident in memory for full so full-quality views (detail, picker, lightbox)
 // can paint an immediate preview while decoding full resolution.
 func (m *cardThumbManager) LookupFallback(full string, modNano, size int64) (editor.ImageResource, bool) {
-	if m == nil || full == "" {
-		return editor.ImageResource{}, false
+	res, _, ok := m.LookupBest(full, cardDetailTierMax, modNano, size)
+	return res, ok
+}
+
+// TouchDetailCard promotes cardKey to MRU in the 12-card recent LRU, associates
+// its canonical image paths with the card (deduplicated across cards), promotes
+// resident detail entries, and evicts cards beyond the 12-card bound.
+func (m *cardThumbManager) TouchDetailCard(cardKey string, fullPaths []string) {
+	if m == nil || cardKey == "" {
+		return
 	}
-	canon := m.canonKey(full)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	gen := m.fileGenLocked(canon)
-	for _, side := range cardThumbAllBuckets {
-		if ent := m.lookupLocked(cardThumbKey{canon, side}, modNano, size, gen); ent != nil && ent.res.HasVisual() {
-			return ent.res, true
+	canons := make([]string, 0, len(fullPaths))
+	for _, full := range fullPaths {
+		if c := m.canonKey(full); c != "" {
+			canons = append(canons, c)
 		}
 	}
-	return editor.ImageResource{}, false
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.touchDetailCardLocked(cardKey, canons)
+	m.evictDetailLocked()
+}
+
+// SetVisibleDetailCards records the currently visible detail/picker cards and
+// their image files so budget eviction protects active views.
+func (m *cardThumbManager) SetVisibleDetailCards(cardKeys []string, fullPaths []string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	clear(m.visibleCards)
+	clear(m.visibleImages)
+	for _, ck := range cardKeys {
+		if ck != "" {
+			m.visibleCards[ck] = struct{}{}
+		}
+	}
+	for _, full := range fullPaths {
+		if c := m.canonKey(full); c != "" {
+			m.visibleImages[c] = struct{}{}
+		}
+	}
+	m.evictDetailLocked()
+}
+
+func (m *cardThumbManager) touchDetailCardLocked(cardKey string, canons []string) {
+	if cardKey == "" {
+		return
+	}
+	idx := -1
+	for i := range m.recentCards {
+		if m.recentCards[i].cardKey == cardKey {
+			idx = i
+			break
+		}
+	}
+	var rc cardDetailRecentCard
+	if idx >= 0 {
+		rc = m.recentCards[idx]
+		m.recentCards = slices.Delete(m.recentCards, idx, idx+1)
+	} else {
+		rc = cardDetailRecentCard{cardKey: cardKey, images: make(map[string]struct{}, len(canons))}
+	}
+	for _, c := range canons {
+		if c == "" {
+			continue
+		}
+		rc.images[c] = struct{}{}
+		if ent, ok := m.detailMem[c]; ok {
+			m.promoteDetailLocked(ent)
+		}
+	}
+
+	m.recentCards = append(m.recentCards, rc)
+}
+
+func (m *cardThumbManager) lookupDetailLocked(canon string, wantSide int, modNano, size int64, gen uint64) *cardDetailMemEntry {
+	ent := m.lookupDetailAnyLocked(canon, modNano, size, gen)
+	if ent == nil {
+		return nil
+	}
+	if ent.maxSide >= wantSide || (ent.res.Width > 0 && ent.res.Height > 0 && max(ent.res.Width, ent.res.Height) <= ent.maxSide) {
+		return ent
+	}
+	return nil
+}
+
+func (m *cardThumbManager) lookupDetailAnyLocked(canon string, modNano, size int64, gen uint64) *cardDetailMemEntry {
+	ent, ok := m.detailMem[canon]
+	if !ok {
+		return nil
+	}
+	if ent.modNano != modNano || ent.size != size || ent.fileGen != gen {
+		m.removeDetailLocked(ent)
+		return nil
+	}
+	m.promoteDetailLocked(ent)
+	return ent
+}
+
+func (m *cardThumbManager) putDetailLocked(canon, cardKey string, maxSide int, modNano, size int64, gen uint64, res editor.ImageResource) {
+	if prev, ok := m.detailMem[canon]; ok {
+		// Do not downgrade an already-fresh higher-resolution detail entry unless
+		// replacing stale metadata or invalidation generation.
+		if prev.modNano == modNano && prev.size == size && prev.fileGen == gen && prev.maxSide > maxSide && prev.res.HasVisual() {
+			m.promoteDetailLocked(prev)
+			if cardKey != "" {
+				m.touchDetailCardLocked(cardKey, []string{canon})
+			}
+			return
+		}
+		m.removeDetailLocked(prev)
+	}
+	b := bitmapBytes(res)
+	ent := &cardDetailMemEntry{
+		canon:   canon,
+		maxSide: maxSide,
+		modNano: modNano,
+		size:    size,
+		fileGen: gen,
+		bytes:   b,
+		res:     res,
+	}
+	m.detailMem[canon] = ent
+	m.detailBytes += b
+	m.pushFrontDetailLocked(ent)
+	if cardKey != "" {
+		m.touchDetailCardLocked(cardKey, []string{canon})
+	}
+	m.evictDetailLocked()
+}
+
+func (m *cardThumbManager) pushFrontDetailLocked(ent *cardDetailMemEntry) {
+	ent.prev = nil
+	ent.next = m.detailHead
+	if m.detailHead != nil {
+		m.detailHead.prev = ent
+	} else {
+		m.detailTail = ent
+	}
+	m.detailHead = ent
+}
+
+func (m *cardThumbManager) promoteDetailLocked(ent *cardDetailMemEntry) {
+	if m.detailHead == ent {
+		return
+	}
+	if ent.prev != nil {
+		ent.prev.next = ent.next
+	}
+	if ent.next != nil {
+		ent.next.prev = ent.prev
+	} else {
+		m.detailTail = ent.prev
+	}
+	m.pushFrontDetailLocked(ent)
+}
+
+func (m *cardThumbManager) removeDetailLocked(ent *cardDetailMemEntry) {
+	delete(m.detailMem, ent.canon)
+	m.detailBytes -= ent.bytes
+	if ent.prev != nil {
+		ent.prev.next = ent.next
+	} else {
+		m.detailHead = ent.next
+	}
+	if ent.next != nil {
+		ent.next.prev = ent.prev
+	} else {
+		m.detailTail = ent.prev
+	}
+	ent.prev, ent.next = nil, nil
+}
+
+func (m *cardThumbManager) isDetailReferencedLocked(canon string) bool {
+	if _, vis := m.visibleImages[canon]; vis {
+		return true
+	}
+	for _, rc := range m.recentCards {
+		if _, ok := rc.images[canon]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *cardThumbManager) evictDetailLocked() {
+	// 1. Enforce recent-card LRU depth (12 cards), protecting visible cards.
+	for len(m.recentCards) > m.detailMaxCard {
+		victim := -1
+		for i, rc := range m.recentCards {
+			if _, vis := m.visibleCards[rc.cardKey]; !vis {
+				victim = i
+				break
+			}
+		}
+		if victim < 0 {
+			break
+		}
+		dropped := m.recentCards[victim]
+		m.recentCards = slices.Delete(m.recentCards, victim, victim+1)
+		for canon := range dropped.images {
+			if !m.isDetailReferencedLocked(canon) {
+				if ent, ok := m.detailMem[canon]; ok {
+					m.removeDetailLocked(ent)
+					m.stats.detailEvicts++
+				}
+			}
+		}
+	}
+
+	// 2. Enforce total detail byte budget (96 MiB):
+	//    (a) First drop unreferenced non-visible entries (LRU tail first).
+	for m.detailBytes > m.detailBudget {
+		var victim *cardDetailMemEntry
+		for cur := m.detailTail; cur != nil; cur = cur.prev {
+			if _, vis := m.visibleImages[cur.canon]; vis {
+				continue
+			}
+			if !m.isDetailReferencedLocked(cur.canon) {
+				victim = cur
+				break
+			}
+		}
+		if victim == nil {
+			break
+		}
+		m.removeDetailLocked(victim)
+		m.stats.detailEvicts++
+	}
+
+	//    (b) Next evict oldest non-visible recent cards (degrading them to
+	//        grid/strip/tiny previews which stay warm in mem/tinyMem).
+	for m.detailBytes > m.detailBudget {
+		evictedAny := false
+		for i := 0; i < len(m.recentCards); i++ {
+			rc := m.recentCards[i]
+			if _, vis := m.visibleCards[rc.cardKey]; vis {
+				continue
+			}
+			var victim *cardDetailMemEntry
+			for cur := m.detailTail; cur != nil; cur = cur.prev {
+				if _, vis := m.visibleImages[cur.canon]; vis {
+					continue
+				}
+				if _, belongs := rc.images[cur.canon]; belongs {
+					victim = cur
+					break
+				}
+			}
+			if victim != nil {
+				m.removeDetailLocked(victim)
+				m.stats.detailEvicts++
+				evictedAny = true
+				break
+			}
+		}
+		if !evictedAny {
+			break
+		}
+	}
+
+	//    (c) Finally evict any remaining non-visible detail entry (LRU tail).
+	for m.detailBytes > m.detailBudget {
+		var victim *cardDetailMemEntry
+		for cur := m.detailTail; cur != nil; cur = cur.prev {
+			if _, vis := m.visibleImages[cur.canon]; !vis {
+				victim = cur
+				break
+			}
+		}
+		if victim == nil {
+			break
+		}
+		m.removeDetailLocked(victim)
+		m.stats.detailEvicts++
+	}
+}
+
+func (m *cardThumbManager) lookupTinyLocked(canon string, modNano, size int64, gen uint64) *cardThumbMemEntry {
+	ent, ok := m.tinyMem[canon]
+	if !ok {
+		return nil
+	}
+	if ent.modNano != modNano || ent.size != size || ent.fileGen != gen {
+		m.removeTinyLocked(ent)
+		return nil
+	}
+	m.promoteTinyLocked(ent)
+	return ent
+}
+
+func (m *cardThumbManager) putTinyLocked(canon string, modNano, size int64, gen uint64, res editor.ImageResource) {
+	if !res.HasVisual() {
+		return
+	}
+	if prev, ok := m.tinyMem[canon]; ok {
+		m.removeTinyLocked(prev)
+	}
+	b := bitmapBytes(res)
+	ent := &cardThumbMemEntry{
+		key:     cardThumbKey{canon, cardThumbTinySide},
+		modNano: modNano,
+		size:    size,
+		fileGen: gen,
+		bytes:   b,
+		res:     res,
+	}
+	m.tinyMem[canon] = ent
+	m.tinyBytes += b
+	m.pushFrontTinyLocked(ent)
+	for m.tinyTail != nil && (m.tinyBytes > m.tinyBudget || len(m.tinyMem) > m.tinyMax) {
+		m.removeTinyLocked(m.tinyTail)
+	}
+}
+
+func (m *cardThumbManager) pushFrontTinyLocked(ent *cardThumbMemEntry) {
+	ent.prev = nil
+	ent.next = m.tinyHead
+	if m.tinyHead != nil {
+		m.tinyHead.prev = ent
+	} else {
+		m.tinyTail = ent
+	}
+	m.tinyHead = ent
+}
+
+func (m *cardThumbManager) promoteTinyLocked(ent *cardThumbMemEntry) {
+	if m.tinyHead == ent {
+		return
+	}
+	if ent.prev != nil {
+		ent.prev.next = ent.next
+	}
+	if ent.next != nil {
+		ent.next.prev = ent.prev
+	} else {
+		m.tinyTail = ent.prev
+	}
+	m.pushFrontTinyLocked(ent)
+}
+
+func (m *cardThumbManager) removeTinyLocked(ent *cardThumbMemEntry) {
+	delete(m.tinyMem, ent.key.canonPath)
+	m.tinyBytes -= ent.bytes
+	if ent.prev != nil {
+		ent.prev.next = ent.next
+	} else {
+		m.tinyHead = ent.next
+	}
+	if ent.next != nil {
+		ent.next.prev = ent.prev
+	} else {
+		m.tinyTail = ent.prev
+	}
+	ent.prev, ent.next = nil, nil
 }
 
 func (m *cardThumbManager) lookupLocked(key cardThumbKey, modNano, size int64, gen uint64) *cardThumbMemEntry {
@@ -346,8 +884,45 @@ func (m *cardThumbManager) CurrentViewportGen() uint64 {
 	return gen
 }
 
-// CancelStale cancels queued prefetch jobs older than minViewportGen and any
-// queued jobs whose isStale predicate reports true.
+// NextHoverGen advances the hover prefetch epoch and cancels obsolete queued
+// hover prefetch jobs so moving across cards drops old hover work immediately.
+func (m *cardThumbManager) NextHoverGen() uint64 {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	m.hoverGen++
+	gen := m.hoverGen
+	kept := m.queue[:0]
+	for _, job := range m.queue {
+		if job.priority == cardThumbPriHover && job.hoverGen < gen {
+			job.cancel()
+			if cur, ok := m.inflight[job.key]; ok && cur == job {
+				delete(m.inflight, job.key)
+			}
+			m.stats.cancelled++
+			continue
+		}
+		kept = append(kept, job)
+	}
+	clear(m.queue[len(kept):])
+	m.queue = kept
+	m.mu.Unlock()
+	return gen
+}
+
+func (m *cardThumbManager) CurrentHoverGen() uint64 {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	gen := m.hoverGen
+	m.mu.Unlock()
+	return gen
+}
+
+// CancelStale cancels queued prefetch/viewport/hover jobs older than
+// minViewportGen and any queued jobs whose isStale predicate reports true.
 func (m *cardThumbManager) CancelStale(minViewportGen uint64, cancelAllQueued bool) {
 	if m == nil {
 		return
@@ -358,8 +933,8 @@ func (m *cardThumbManager) CancelStale(minViewportGen uint64, cancelAllQueued bo
 	}
 	kept := m.queue[:0]
 	for _, job := range m.queue {
-		drop := job.cancelled || cancelAllQueued ||
-			(job.priority == cardThumbPriPrefetch && job.viewportGen < minViewportGen) ||
+		bgStale := (job.priority == cardThumbPriPrefetch || job.priority == cardThumbPriViewport) && job.viewportGen < minViewportGen
+		drop := job.cancelled || cancelAllQueued || bgStale ||
 			(job.isStale != nil && job.isStale())
 		if drop {
 			job.cancel()
@@ -376,9 +951,30 @@ func (m *cardThumbManager) CancelStale(minViewportGen uint64, cancelAllQueued bo
 	m.mu.Unlock()
 }
 
-// InvalidateFile drops all cached thumbnails (memory and disk) for full,
-// cancels queued jobs, and advances full's generation so any in-flight decode
-// is dropped before committing stale data.
+// cancelUnusedDetail removes only queued work. A running decode can still
+// warm the cache, and its result cannot replace a newer request.
+func (m *cardThumbManager) cancelUnusedDetail(cardKey string, keep map[string]bool) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var removed []string
+	m.queue = slices.DeleteFunc(m.queue, func(job *cardThumbJob) bool {
+		if job.cardKey != cardKey || !isDetailTier(job.key.maxSide) || keep[job.full] {
+			return false
+		}
+		job.cancel()
+		if m.inflight[job.key] == job {
+			delete(m.inflight, job.key)
+		}
+		removed = append(removed, job.full)
+		m.stats.cancelled++
+		return true
+	})
+	return removed
+}
+
+// InvalidateFile drops all cached thumbnails (memory across all tiers and disk)
+// for full, cancels queued jobs, and advances full's generation so any
+// in-flight decode is dropped before committing stale data.
 func (m *cardThumbManager) InvalidateFile(full string) {
 	if m == nil || full == "" {
 		return
@@ -386,6 +982,12 @@ func (m *cardThumbManager) InvalidateFile(full string) {
 	canon := m.canonKey(full)
 	m.mu.Lock()
 	m.fileGen[canon]++
+	if ent, ok := m.detailMem[canon]; ok {
+		m.removeDetailLocked(ent)
+	}
+	if ent, ok := m.tinyMem[canon]; ok {
+		m.removeTinyLocked(ent)
+	}
 	for _, side := range cardThumbAllBuckets {
 		key := cardThumbKey{canon, side}
 		if ent, ok := m.mem[key]; ok {
@@ -439,6 +1041,25 @@ func (m *cardThumbManager) InvalidateSpace(spaceRoot string) {
 			}
 		}
 	}
+	for canon, ent := range m.detailMem {
+		if matches(canon) {
+			side := ent.maxSide
+			m.removeDetailLocked(ent)
+			m.fileGen[canon]++
+			if diskDir != "" {
+				diskToRemove = append(diskToRemove, cardThumbDiskPath(diskDir, canon, side))
+			}
+		}
+	}
+	for canon, ent := range m.tinyMem {
+		if matches(canon) {
+			m.removeTinyLocked(ent)
+			m.fileGen[canon]++
+			if diskDir != "" {
+				diskToRemove = append(diskToRemove, cardThumbDiskPath(diskDir, canon, cardThumbTinySide))
+			}
+		}
+	}
 	for key, job := range m.inflight {
 		if matches(key.canonPath) {
 			job.cancel()
@@ -454,6 +1075,7 @@ func (m *cardThumbManager) InvalidateSpace(spaceRoot string) {
 		for p := range m.fileGen {
 			m.fileGen[p]++
 		}
+		m.recentCards = nil
 	}
 	m.mu.Unlock()
 
@@ -486,6 +1108,9 @@ func (m *cardThumbManager) Close() {
 	}
 	m.mu.Lock()
 	m.closed = true
+	m.pending = nil
+	m.pendingBody = nil
+	m.pendingHover = nil
 	for _, job := range m.queue {
 		job.cancel()
 	}
@@ -509,13 +1134,20 @@ func (m *cardThumbManager) removeQueuedLocked(target *cardThumbJob) {
 	}
 }
 
-// DecodeSync decodes (or loads from memory/disk cache) a poster thumbnail
-// synchronously without spawning worker goroutines.
+// DecodeSync decodes (or loads from memory/disk cache) a poster or detail
+// preview synchronously without spawning worker goroutines.
 func (m *cardThumbManager) DecodeSync(full string, local bool, maxSide int, modNano, size int64) editor.ImageResource {
+	return m.DecodeSyncCard(full, "", local, maxSide, modNano, size)
+}
+
+func (m *cardThumbManager) DecodeSyncCard(full, cardKey string, local bool, maxSide int, modNano, size int64) editor.ImageResource {
 	if m == nil {
 		return decodeLocalImageThumbScaled(full, local, maxSide)
 	}
 	if res, ok := m.Lookup(full, maxSide, modNano, size); ok {
+		if cardKey != "" && isDetailTier(maxSide) {
+			m.TouchDetailCard(cardKey, []string{full})
+		}
 		return res
 	}
 	canon := m.canonKey(full)
@@ -524,56 +1156,79 @@ func (m *cardThumbManager) DecodeSync(full string, local bool, maxSide int, modN
 	diskDir := m.diskDir
 	m.mu.Unlock()
 
-	res, diskHit := m.loadOrDecodeThumb(canon, full, local, maxSide, modNano, size, gen, diskDir)
+	res, tinyRes, diskHit := m.loadOrDecodeThumb(canon, full, local, maxSide, modNano, size, gen, diskDir)
 	m.mu.Lock()
 	if diskHit {
 		m.stats.diskHits++
 	} else if res.HasVisual() {
 		m.stats.decodes++
 	}
-	if (res.HasVisual() || maxSide == cardThumbStripSide) && m.fileGenLocked(canon) == gen {
-		m.putMemLocked(cardThumbKey{canon, maxSide}, modNano, size, gen, res)
+	if m.fileGenLocked(canon) == gen {
+		if tinyRes.HasVisual() {
+			m.putTinyLocked(canon, modNano, size, gen, tinyRes)
+		}
+		m.storeDecodedLocked(cardThumbKey{canon, maxSide}, cardKey, modNano, size, gen, res)
 	}
 	m.mu.Unlock()
 	return res
 }
 
-// Enqueue schedules an asynchronous poster thumbnail decode with duplicate
-// coalescing, priority scheduling (Visible > Strip > Prefetch), and bounded
-// queueing. Returns true if a job was queued or coalesced.
+func (m *cardThumbManager) storeDecodedLocked(key cardThumbKey, cardKey string, modNano, size int64, gen uint64, res editor.ImageResource) {
+	switch {
+	case isDetailTier(key.maxSide):
+		if res.HasVisual() {
+			m.putDetailLocked(key.canonPath, cardKey, key.maxSide, modNano, size, gen, res)
+		}
+	case isTinyTier(key.maxSide):
+		if res.HasVisual() {
+			m.putTinyLocked(key.canonPath, modNano, size, gen, res)
+		}
+	default:
+		// Keep failed strip decodes in the bounded cache too. Otherwise the
+		// completion repaint schedules the same broken image indefinitely.
+		if res.HasVisual() || key.maxSide == cardThumbStripSide {
+			m.putMemLocked(key, modNano, size, gen, res)
+		}
+	}
+}
+
+// Enqueue schedules an asynchronous poster or detail preview decode with
+// duplicate coalescing, priority scheduling (Visible > Strip > Hover >
+// Viewport > Prefetch), and bounded queueing. Returns true if a job was
+// queued or coalesced.
 func (m *cardThumbManager) Enqueue(req cardThumbRequest) bool {
 	if m == nil || req.full == "" || req.maxSide <= 0 {
 		return false
+	}
+	// Background work may populate the image cache, but it must never
+	// promote a card ahead of one the user actually opened.
+	if req.priority <= cardThumbPriHover {
+		req.cardKey = ""
 	}
 	canon := m.canonKey(req.full)
 	key := cardThumbKey{canon, req.maxSide}
 
 	m.mu.Lock()
-	if m.closed || req.priority == cardThumbPriPrefetch && req.viewportGen < m.viewportGen {
+	if m.closed {
+		m.mu.Unlock()
+		return false
+	}
+	if (req.priority == cardThumbPriPrefetch || req.priority == cardThumbPriViewport) && req.viewportGen < m.viewportGen {
+		m.mu.Unlock()
+		return false
+	}
+	if req.priority == cardThumbPriHover && req.hoverGen < m.hoverGen {
 		m.mu.Unlock()
 		return false
 	}
 	gen := m.fileGenLocked(canon)
 	// Fast-path: check memory again under the same lock.
-	if ent := m.lookupLocked(key, req.modNano, req.size, gen); ent != nil {
-		m.stats.memHits++
-		res := ent.res
+	if res, hit := m.lookupForEnqueueLocked(key, req.cardKey, req.modNano, req.size, gen); hit {
 		m.mu.Unlock()
 		if req.onDone != nil {
 			req.onDone(res)
 		}
 		return true
-	}
-	if req.maxSide < cardThumbGridSide {
-		if ent := m.lookupLocked(cardThumbKey{canon, cardThumbGridSide}, req.modNano, req.size, gen); ent != nil {
-			m.stats.memHits++
-			res := ent.res
-			m.mu.Unlock()
-			if req.onDone != nil {
-				req.onDone(res)
-			}
-			return true
-		}
 	}
 
 	if existing, ok := m.inflight[key]; ok && !existing.cancelled {
@@ -583,6 +1238,12 @@ func (m *cardThumbManager) Enqueue(req cardThumbRequest) bool {
 			}
 			if req.viewportGen > existing.viewportGen {
 				existing.viewportGen = req.viewportGen
+			}
+			if req.hoverGen > existing.hoverGen {
+				existing.hoverGen = req.hoverGen
+			}
+			if existing.cardKey == "" && req.cardKey != "" {
+				existing.cardKey = req.cardKey
 			}
 			// One tile unmounting cannot cancel a decode shared with another
 			// tile. Individual callbacks check their own lifetime on delivery.
@@ -606,23 +1267,25 @@ func (m *cardThumbManager) Enqueue(req cardThumbRequest) bool {
 		delete(m.inflight, key)
 	}
 
-	// Enforce prefetch queue bound before adding another prefetch job.
-	if req.priority == cardThumbPriPrefetch {
+	// Enforce background prefetch queue bound so idle/hover work never starves
+	// foreground visible requests.
+	if req.priority <= cardThumbPriHover {
 		prefetchCount := 0
 		for _, qj := range m.queue {
-			if qj.priority == cardThumbPriPrefetch {
+			if qj.priority <= cardThumbPriHover {
 				prefetchCount++
 			}
 		}
 		for prefetchCount >= cardThumbMaxQueuedPrefetch {
-			if !m.dropLowestLocked(cardThumbPriPrefetch) {
-				break
+			if !m.dropLowestLocked(req.priority) {
+				m.mu.Unlock()
+				return false
 			}
 			prefetchCount--
 		}
 	}
 	for len(m.queue) >= cardThumbMaxQueuedTotal {
-		if !m.dropLowestLocked(cardThumbPriPrefetch) {
+		if !m.dropLowestLocked(cardThumbPriHover) {
 			// Visible jobs already own placeholders. Retry on the next paint.
 			m.mu.Unlock()
 			return false
@@ -633,12 +1296,14 @@ func (m *cardThumbManager) Enqueue(req cardThumbRequest) bool {
 	job := &cardThumbJob{
 		key:         key,
 		full:        req.full,
+		cardKey:     req.cardKey,
 		local:       req.local,
 		modNano:     req.modNano,
 		size:        req.size,
 		fileGen:     gen,
 		priority:    req.priority,
 		viewportGen: req.viewportGen,
+		hoverGen:    req.hoverGen,
 		seq:         m.jobSeq,
 		isStale:     req.isStale,
 	}
@@ -656,6 +1321,52 @@ func (m *cardThumbManager) Enqueue(req cardThumbRequest) bool {
 	}
 	m.mu.Unlock()
 	return true
+}
+
+func (m *cardThumbManager) lookupForEnqueueLocked(key cardThumbKey, cardKey string, modNano, size int64, gen uint64) (editor.ImageResource, bool) {
+	if isDetailTier(key.maxSide) {
+		if ent := m.lookupDetailLocked(key.canonPath, key.maxSide, modNano, size, gen); ent != nil {
+			m.stats.detailHits++
+			if cardKey != "" {
+				m.touchDetailCardLocked(cardKey, []string{key.canonPath})
+			}
+			res := ent.res
+			res.FromCache = true
+			res.IsPreview = false
+			return res, true
+		}
+		return editor.ImageResource{}, false
+	}
+	if isTinyTier(key.maxSide) {
+		if ent := m.lookupTinyLocked(key.canonPath, modNano, size, gen); ent != nil {
+			m.stats.tinyHits++
+			res := ent.res
+			res.FromCache = true
+			return res, true
+		}
+		return editor.ImageResource{}, false
+	}
+	if ent := m.lookupLocked(key, modNano, size, gen); ent != nil {
+		m.stats.memHits++
+		res := ent.res
+		res.FromCache = true
+		return res, true
+	}
+	if key.maxSide < cardThumbGridSide {
+		if ent := m.lookupLocked(cardThumbKey{key.canonPath, cardThumbGridSide}, modNano, size, gen); ent != nil {
+			m.stats.memHits++
+			res := ent.res
+			res.FromCache = true
+			return res, true
+		}
+	}
+	if ent := m.lookupDetailAnyLocked(key.canonPath, modNano, size, gen); ent != nil && ent.res.HasVisual() {
+		m.stats.detailHits++
+		res := ent.res
+		res.FromCache = true
+		return res, true
+	}
+	return editor.ImageResource{}, false
 }
 
 func (m *cardThumbManager) dropLowestLocked(maxPri cardThumbPriority) bool {
@@ -725,7 +1436,8 @@ func (m *cardThumbManager) runWorker() {
 		}
 		stale := job.cancelled ||
 			m.fileGenLocked(job.key.canonPath) != job.fileGen ||
-			(job.priority == cardThumbPriPrefetch && job.viewportGen < m.viewportGen) ||
+			((job.priority == cardThumbPriPrefetch || job.priority == cardThumbPriViewport) && job.viewportGen < m.viewportGen) ||
+			(job.priority == cardThumbPriHover && job.hoverGen < m.hoverGen) ||
 			(job.isStale != nil && job.isStale())
 		if stale {
 			job.cancel()
@@ -745,7 +1457,7 @@ func (m *cardThumbManager) runWorker() {
 			hook(job.full, pri)
 		}
 
-		res, diskHit := m.loadOrDecodeThumb(job.key.canonPath, job.full, job.local, job.key.maxSide, job.modNano, job.size, job.fileGen, diskDir)
+		res, tinyRes, diskHit := m.loadOrDecodeThumb(job.key.canonPath, job.full, job.local, job.key.maxSide, job.modNano, job.size, job.fileGen, diskDir)
 
 		m.mu.Lock()
 		curGen := m.fileGenLocked(job.key.canonPath)
@@ -766,11 +1478,11 @@ func (m *cardThumbManager) runWorker() {
 		if res.HasVisual() {
 			res.LoadedAt = time.Now()
 		}
-		// Keep failed strip decodes in the bounded cache too. Otherwise the
-		// completion repaint schedules the same broken image indefinitely.
-		if res.HasVisual() || job.key.maxSide == cardThumbStripSide {
-			m.putMemLocked(job.key, job.modNano, job.size, job.fileGen, res)
+		if tinyRes.HasVisual() {
+			m.putTinyLocked(job.key.canonPath, job.modNano, job.size, job.fileGen, tinyRes)
 		}
+		// Visits are recorded on request, not when slow decodes happen to finish.
+		m.storeDecodedLocked(job.key, "", job.modNano, job.size, job.fileGen, res)
 		waiters := job.waiters
 		job.waiters = nil
 		m.mu.Unlock()
@@ -783,13 +1495,13 @@ func (m *cardThumbManager) runWorker() {
 	}
 }
 
-func (m *cardThumbManager) loadOrDecodeThumb(canon, full string, local bool, maxSide int, modNano, size int64, gen uint64, diskDir string) (editor.ImageResource, bool) {
+func (m *cardThumbManager) loadOrDecodeThumb(canon, full string, local bool, maxSide int, modNano, size int64, gen uint64, diskDir string) (editor.ImageResource, editor.ImageResource, bool) {
 	if diskDir != "" {
 		if res, ok := readDiskCardThumb(diskDir, canon, full, local, maxSide, modNano, size); ok {
-			return res, true
+			return res, editor.ImageResource{}, true
 		}
 	}
-	res, payload, srcDigest := decodeCardThumbAndPayload(full, local, maxSide, diskDir != "")
+	res, tinyRes, payload, srcDigest := m.decodeCardThumbWithGuard(full, local, maxSide, size, diskDir != "")
 	if diskDir != "" && len(payload) > 0 && res.HasVisual() && res.SVG == nil {
 		// Verify file has not been invalidated while we were decoding before
 		// committing the thumbnail to disk.
@@ -802,7 +1514,18 @@ func (m *cardThumbManager) loadOrDecodeThumb(canon, full string, local bool, max
 			}
 		}
 	}
-	return res, false
+	return res, tinyRes, false
+}
+
+func (m *cardThumbManager) decodeCardThumbWithGuard(full string, local bool, maxSide int, size int64, wantPayload bool) (editor.ImageResource, editor.ImageResource, []byte, [sha256.Size]byte) {
+	// Serialize huge source decodes so concurrent 30-55MP photos never spike RAM
+	// or starve smaller foreground decodes.
+	huge := size > cardThumbHugeFileBytes
+	if huge && m != nil && m.hugeDecodeSem != nil {
+		m.hugeDecodeSem <- struct{}{}
+		defer func() { <-m.hugeDecodeSem }()
+	}
+	return decodeCardThumbAndPayload(full, local, maxSide, wantPayload, !huge && m != nil && m.hugeDecodeSem != nil, m.hugeDecodeSem)
 }
 
 func (m *cardThumbManager) maybePruneDisk() {
@@ -1023,24 +1746,24 @@ func pruneDiskCardThumbDir(diskDir string, budget int64, maxFiles int) {
 }
 
 func decodeLocalImageThumbScaled(full string, local bool, maxSide int) editor.ImageResource {
-	res, _, _ := decodeCardThumbAndPayload(full, local, maxSide, false)
+	res, _, _, _ := decodeCardThumbAndPayload(full, local, maxSide, false, false, nil)
 	return res
 }
 
-func decodeCardThumbAndPayload(full string, local bool, maxSide int, wantPayload bool) (editor.ImageResource, []byte, [sha256.Size]byte) {
+func decodeCardThumbAndPayload(full string, local bool, maxSide int, wantPayload, acquireHugeByPixels bool, hugeSem chan struct{}) (editor.ImageResource, editor.ImageResource, []byte, [sha256.Size]byte) {
 	var zero [sha256.Size]byte
 	data, problem, ok := readRegularImageFile(full, maxLocalImageBytes)
 	if !ok {
-		return editor.ImageResource{Problem: problem, Local: local}, nil, zero
+		return editor.ImageResource{Problem: problem, Local: local}, editor.ImageResource{}, nil, zero
 	}
 	digest := cardThumbBytesFingerprint(data)
 
 	if looksLikeSVG(data) {
 		if svg, err := ui.ParseSVG(data); err == nil {
 			adaptive := bytes.Contains(data, []byte("prefers-color-scheme")) || bytes.Contains(data, []byte("currentColor"))
-			return editor.RasterizeSVGResource(svg, local, adaptive), nil, digest
+			return editor.RasterizeSVGResource(svg, local, adaptive), editor.ImageResource{}, nil, digest
 		}
-		return editor.ImageResource{Problem: editor.ImageUnsupported, Local: local}, nil, digest
+		return editor.ImageResource{Problem: editor.ImageUnsupported, Local: local}, editor.ImageResource{}, nil, digest
 	}
 
 	origW, origH := 0, 0
@@ -1054,46 +1777,44 @@ func decodeCardThumbAndPayload(full string, local bool, maxSide int, wantPayload
 			}
 		}
 	}
-
-	// Fast path: memory-only or small already-sized upright still image.
-	smallEnough := origW > 0 && origH > 0 && origW <= maxSide && origH <= maxSide && len(data) <= 128<<10 && orient <= 1 && !isAnim
-	if !wantPayload || smallEnough {
-		bmp, err := editor.DecodeThumbnail(data, maxSide)
-		if err != nil {
-			return editor.ImageResource{Problem: editor.ImageUnsupported, Local: local}, nil, digest
-		}
-		if origW <= 0 || origH <= 0 {
-			origW, origH = bmp.Size()
-		}
-		var payload []byte
-		if wantPayload && smallEnough {
-			payload = data
-		}
-		return editor.ImageResource{Bitmap: bmp, Width: origW, Height: origH, Local: local}, payload, digest
+	origPixels := int64(origW) * int64(origH)
+	if acquireHugeByPixels && hugeSem != nil && origPixels > cardThumbHugePixels {
+		hugeSem <- struct{}{}
+		defer func() { <-hugeSem }()
 	}
 
-	// Scale once and reuse the pixels for both the live bitmap and disk poster.
-	if origW > 0 && origH > 0 && int64(origW)*int64(origH) > imagecodec.MaxAnimationCanvasPixels {
-		return editor.ImageResource{Problem: editor.ImageUnreadable, Local: local}, nil, digest
+	// A Bitmap does not expose its pixels. Decode once to an image so the
+	// display bitmap, tiny preview and disk poster can share a source. In
+	// particular DecodeBitmapScaled on JPEG would otherwise expand the source
+	// into full-size RGBA for each requested size.
+	smallEnough := origW > 0 && origH > 0 && origW <= maxSide && origH <= maxSide && len(data) <= 128<<10 && orient <= 1 && !isAnim
+	if origPixels > imagecodec.MaxAnimationCanvasPixels {
+		return editor.ImageResource{Problem: editor.ImageUnreadable, Local: local}, editor.ImageResource{}, nil, digest
 	}
 	img, _, decErr := imagecodec.Decode(bytes.NewReader(data))
 	if decErr != nil {
-		// Fallback to editor.DecodeThumbnail directly for any format handled
-		// only by MyGo's native decoder.
 		bmp, err := editor.DecodeThumbnail(data, maxSide)
 		if err != nil {
-			return editor.ImageResource{Problem: editor.ImageUnsupported, Local: local}, nil, digest
+			return editor.ImageResource{Problem: editor.ImageUnsupported, Local: local}, editor.ImageResource{}, nil, digest
 		}
 		if origW <= 0 || origH <= 0 {
 			origW, origH = bmp.Size()
 		}
-		return editor.ImageResource{Bitmap: bmp, Width: origW, Height: origH, Local: local}, nil, digest
+		return editor.ImageResource{Bitmap: bmp, Width: origW, Height: origH, Local: local}, editor.ImageResource{}, nil, digest
+	}
+	// Downsample large photos directly from the decoder's YCbCr planes.
+	// Apply EXIF transforms only to the reduced image.
+	if b := img.Bounds(); origPixels > cardThumbMaxFullRGBAPix && maxSide > 0 && max(b.Dx(), b.Dy()) > maxSide {
+		side := max(b.Dx(), b.Dy())
+		scaled := image.NewRGBA(image.Rect(0, 0, max(1, b.Dx()*maxSide/side), max(1, b.Dy()*maxSide/side)))
+		xdraw.ApproxBiLinear.Scale(scaled, scaled.Bounds(), img, b, xdraw.Src, nil)
+		img = scaled
 	}
 	img = applyEXIFOrientation(img, orient)
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w <= 0 || h <= 0 {
-		return editor.ImageResource{Problem: editor.ImageUnsupported, Local: local}, nil, digest
+		return editor.ImageResource{Problem: editor.ImageUnsupported, Local: local}, editor.ImageResource{}, nil, digest
 	}
 	if origW <= 0 || origH <= 0 {
 		origW, origH = w, h
@@ -1109,11 +1830,112 @@ func decodeCardThumbAndPayload(full string, local bool, maxSide int, wantPayload
 		dh = max(1, int(int64(h)*int64(maxSide)/int64(side)))
 		rgba = editor.ShrinkRGBA(rgba, dw, dh)
 	}
-	var pngBuf bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.BestSpeed}
-	if err := enc.Encode(&pngBuf, rgba); err != nil {
-		bmp := ui.NewBitmap(rgba)
-		return editor.ImageResource{Bitmap: bmp, Width: origW, Height: origH, Local: local}, nil, digest
+	var tinyRes editor.ImageResource
+	if isTinyTier(maxSide) {
+		rgba = boxBlurRGBA(rgba, 2)
+	} else {
+		tw, th := dw, dh
+		if side := max(dw, dh); side > cardThumbTinySide {
+			tw = max(1, int(int64(dw)*int64(cardThumbTinySide)/int64(side)))
+			th = max(1, int(int64(dh)*int64(cardThumbTinySide)/int64(side)))
+		}
+		tinyRGBA := boxBlurRGBA(editor.ShrinkRGBA(rgba, tw, th), 2)
+		tinyRes = editor.ImageResource{Bitmap: ui.NewBitmap(tinyRGBA), Width: origW, Height: origH, Local: local}
 	}
-	return editor.ImageResource{Bitmap: ui.NewBitmap(rgba), Width: origW, Height: origH, Local: local}, pngBuf.Bytes(), digest
+	if !wantPayload || smallEnough && !isTinyTier(maxSide) {
+		var payload []byte
+		if wantPayload {
+			payload = data
+		}
+		return editor.ImageResource{Bitmap: ui.NewBitmap(rgba), Width: origW, Height: origH, Local: local}, tinyRes, payload, digest
+	}
+	var payloadBuf bytes.Buffer
+	var encErr error
+	if isDetailTier(maxSide) && rgbaOpaque(rgba) {
+		encErr = jpeg.Encode(&payloadBuf, rgba, &jpeg.Options{Quality: 88})
+	} else {
+		enc := png.Encoder{CompressionLevel: png.BestSpeed}
+		encErr = enc.Encode(&payloadBuf, rgba)
+	}
+	if encErr != nil {
+		return editor.ImageResource{Bitmap: ui.NewBitmap(rgba), Width: origW, Height: origH, Local: local}, tinyRes, nil, digest
+	}
+	return editor.ImageResource{Bitmap: ui.NewBitmap(rgba), Width: origW, Height: origH, Local: local}, tinyRes, payloadBuf.Bytes(), digest
+}
+
+func rgbaOpaque(img *image.RGBA) bool {
+	if img == nil {
+		return false
+	}
+	pix := img.Pix
+	for i := 3; i < len(pix); i += 4 {
+		if pix[i] != 0xff {
+			return false
+		}
+	}
+	return true
+}
+
+// boxBlurRGBA applies a cheap 2-pass separable box blur on small preview
+// buffers (<= 64px) in pure Go so cold tiny previews look smooth and soft.
+func boxBlurRGBA(src *image.RGBA, radius int) *image.RGBA {
+	if src == nil || radius <= 0 {
+		return src
+	}
+	w, h := src.Bounds().Dx(), src.Bounds().Dy()
+	if w <= 2 || h <= 2 {
+		return src
+	}
+	tmp := image.NewRGBA(image.Rect(0, 0, w, h))
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	cur, nxt := src, tmp
+	for pass := 0; pass < 2; pass++ {
+		if pass == 1 {
+			cur, nxt = dst, tmp
+		}
+		// Horizontal pass: cur -> nxt.
+		for y := 0; y < h; y++ {
+			sRow := cur.Pix[y*cur.Stride:]
+			dRow := nxt.Pix[y*nxt.Stride:]
+			for x := 0; x < w; x++ {
+				var sr, sg, sb, sa, cnt int
+				x0, x1 := max(0, x-radius), min(w-1, x+radius)
+				for xx := x0; xx <= x1; xx++ {
+					off := xx * 4
+					sr += int(sRow[off])
+					sg += int(sRow[off+1])
+					sb += int(sRow[off+2])
+					sa += int(sRow[off+3])
+					cnt++
+				}
+				off := x * 4
+				dRow[off] = uint8(sr / cnt)
+				dRow[off+1] = uint8(sg / cnt)
+				dRow[off+2] = uint8(sb / cnt)
+				dRow[off+3] = uint8(sa / cnt)
+			}
+		}
+		// Vertical pass: nxt -> dst.
+		for y := 0; y < h; y++ {
+			dRow := dst.Pix[y*dst.Stride:]
+			y0, y1 := max(0, y-radius), min(h-1, y+radius)
+			cnt := y1 - y0 + 1
+			for x := 0; x < w; x++ {
+				var sr, sg, sb, sa int
+				off := x * 4
+				for yy := y0; yy <= y1; yy++ {
+					sRow := nxt.Pix[yy*nxt.Stride:]
+					sr += int(sRow[off])
+					sg += int(sRow[off+1])
+					sb += int(sRow[off+2])
+					sa += int(sRow[off+3])
+				}
+				dRow[off] = uint8(sr / cnt)
+				dRow[off+1] = uint8(sg / cnt)
+				dRow[off+2] = uint8(sb / cnt)
+				dRow[off+3] = uint8(sa / cnt)
+			}
+		}
+	}
+	return dst
 }

@@ -228,6 +228,9 @@ func (a *App) openCardCoverLightbox(c cards.Card, src string, origin ui.Rect) {
 	}
 	res := a.cardImageResource(c, src, true)
 	if !res.HasVisual() {
+		res = a.loadCardDetailImage(c, src, cardDetailTierMax, true, nil)
+	}
+	if !res.HasVisual() {
 		return
 	}
 	imgs := cards.AllImages(c.Body)
@@ -292,6 +295,10 @@ func (a *App) cardLightboxView() {
 // Keep the card snapshot that supplied this viewer. Only a successful save
 // can advance it. Looking up a newer index entry would hide external edits.
 func (a *App) cardImageOptions(c cards.Card, ed *editor.Editor) editor.Options {
+	return a.cardImageOptionsSized(c, ed, cardDetailBucket(380, a.windowScale()))
+}
+
+func (a *App) cardImageOptionsSized(c cards.Card, ed *editor.Editor, detailSide int) editor.Options {
 	var hidden *model.Block
 	var idx int
 	var draft *cardDraftAssets
@@ -380,6 +387,13 @@ func (a *App) cardImageOptions(c cards.Card, ed *editor.Editor) editor.Options {
 			}
 			if ed != nil {
 				a.trackCardEditorImageKey(c, ed, u, true)
+				return a.loadCardDetailImage(c, u, detailSide, true, nil)
+			}
+			return a.cardImageResource(c, u, true)
+		},
+		LoadFullImage: func(u string) editor.ImageResource {
+			if data := staged(u); data != nil {
+				return decodeImageBytes(data, true)
 			}
 			return a.cardImageResource(c, u, true)
 		},

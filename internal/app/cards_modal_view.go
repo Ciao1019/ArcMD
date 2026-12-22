@@ -473,6 +473,7 @@ func (a *App) cardPickerView() {
 										}
 										a.modelChanged()
 									})
+									a.attachCardHoverPrefetch(item, c)
 								}).RowHeight(69).Overscan(3)
 								list.Key("card-picker-results").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.PaddingEnd(uiscroll.Gutter))
 								uiscroll.AttachHost(list.Element, listWrap, uiscroll.Options{Vertical: true, Track: pk.listScroll.Track()})
@@ -485,13 +486,12 @@ func (a *App) cardPickerView() {
 							})
 							if wide {
 								type pickerDetailKey struct {
-									selected   int
-									editing    bool
-									editKey    string
-									generation uint64
+									selected int
+									editing  bool
+									editKey  string
 								}
 								modelView(a, func() pickerDetailKey {
-									return pickerDetailKey{pk.selected, pk.detailEditing, pk.detailEditKey, a.cardImageGen}
+									return pickerDetailKey{pk.selected, pk.detailEditing, pk.detailEditKey}
 								}, func() {
 									a.cardPickerDetailPanel(mt, items[min(pk.selected, len(items)-1)], 340)
 								})
