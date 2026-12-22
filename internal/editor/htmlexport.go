@@ -409,8 +409,23 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 				continue
 			case "table":
 				hasHeader := document.TableHasHeader(b)
+				hasHeaderCol := document.TableHasHeaderCol(b)
+				tableStyle := document.NormalizeTableStyle(b.TableStyle)
+				var tblAttrs []string
 				if b.TableWidth > 0 {
-					fmt.Fprintf(&out, `<table style="width:%.0fpx">`, b.TableWidth)
+					tblAttrs = append(tblAttrs, fmt.Sprintf(`style="width:%.0fpx"`, b.TableWidth))
+				}
+				if !hasHeader {
+					tblAttrs = append(tblAttrs, `data-header="false"`)
+				}
+				if hasHeaderCol {
+					tblAttrs = append(tblAttrs, `data-header-col="true"`)
+				}
+				if tableStyle != "" {
+					tblAttrs = append(tblAttrs, `data-style="`+tableStyle+`"`)
+				}
+				if len(tblAttrs) > 0 {
+					out.WriteString("<table " + strings.Join(tblAttrs, " ") + ">")
 				} else {
 					out.WriteString("<table>")
 				}
@@ -429,14 +444,20 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 					} else {
 						out.WriteString("<tr>")
 					}
-					for _, cell := range row.Children {
+					for j, cell := range row.Children {
 						if covered[cell] {
 							continue
 						}
 						tag := "td"
-						isHdr := hasHeader && i == 0
-						if isHdr {
+						scopeAttr := ""
+						isHdrRow := hasHeader && i == 0
+						isHdrCol := hasHeaderCol && j == 0
+						isHdr := isHdrRow || isHdrCol
+						if isHdrRow {
 							tag = "th"
+						} else if isHdrCol {
+							tag = "th"
+							scopeAttr = ` scope="row"`
 						}
 						cols, rows := document.Span(cell)
 						styleAttr := ""
@@ -444,7 +465,7 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 						if theme != nil {
 							cellAlign := cell.Align
 							if cellAlign == "" {
-								if isHdr && theme.Light.Page.TableHeaderAlign != "" {
+								if isHdrRow && theme.Light.Page.TableHeaderAlign != "" {
 									cellAlign = theme.Light.Page.TableHeaderAlign
 								} else if theme.Light.Page.TableAlign != "" {
 									cellAlign = theme.Light.Page.TableAlign
@@ -465,7 +486,7 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 						if len(styles) > 0 {
 							styleAttr = ` style="` + strings.Join(styles, ";") + `"`
 						}
-						fmt.Fprintf(&out, "<%s colspan=\"%d\" rowspan=\"%d\"%s>%s</%s>", tag, cols, rows, styleAttr, runs(cell.Runs), tag)
+						fmt.Fprintf(&out, "<%s%s colspan=\"%d\" rowspan=\"%d\"%s>%s</%s>", tag, scopeAttr, cols, rows, styleAttr, runs(cell.Runs), tag)
 					}
 					out.WriteString("</tr>")
 				}

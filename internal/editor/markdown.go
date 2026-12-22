@@ -4123,7 +4123,7 @@ func normCellVAlign(v string) string {
 }
 
 func isSimpleMarkdownTable(b *document.Block) bool {
-	if len(b.Widths) != 0 || b.TableWidth > 0 || b.NoHeader || len(b.Children) == 0 {
+	if len(b.Widths) != 0 || b.TableWidth > 0 || b.NoHeader || b.HeaderCol || b.TableStyle != "" || len(b.Children) == 0 {
 		return false
 	}
 	head := b.Children[0].Children
@@ -4177,12 +4177,20 @@ func exportPipeTable(b *document.Block) string {
 func exportRichHTMLTable(b *document.Block) string {
 	var out strings.Builder
 	hasHeader := document.TableHasHeader(b)
+	hasHeaderCol := document.TableHasHeaderCol(b)
+	tableStyle := document.NormalizeTableStyle(b.TableStyle)
 	var tblAttrs []string
 	if b.TableWidth > 0 {
 		tblAttrs = append(tblAttrs, fmt.Sprintf(`style="width:%.0fpx"`, b.TableWidth))
 	}
 	if !hasHeader {
 		tblAttrs = append(tblAttrs, `data-header="false"`)
+	}
+	if hasHeaderCol {
+		tblAttrs = append(tblAttrs, `data-header-col="true"`)
+	}
+	if tableStyle != "" {
+		tblAttrs = append(tblAttrs, `data-style="`+tableStyle+`"`)
 	}
 	if len(tblAttrs) > 0 {
 		out.WriteString("<table " + strings.Join(tblAttrs, " ") + ">\n")
@@ -4222,16 +4230,19 @@ func exportRichHTMLTable(b *document.Block) string {
 		} else {
 			out.WriteString("<tr>")
 		}
-		for _, cell := range row.Children {
+		for j, cell := range row.Children {
 			if covered[cell] {
 				continue
 			}
+			var attrs []string
+			var styles []string
 			tag := "td"
 			if hasHeader && i == 0 {
 				tag = "th"
+			} else if hasHeaderCol && j == 0 {
+				tag = "th"
+				attrs = append(attrs, `scope="row"`)
 			}
-			var attrs []string
-			var styles []string
 			cols, rows := document.Span(cell)
 			if cols > 1 {
 				attrs = append(attrs, fmt.Sprintf(`colspan="%d"`, cols))
@@ -5568,7 +5579,7 @@ func sameBlockSemantics(a, b *document.Block) bool {
 		a.Color != b.Color || a.Emoji != b.Emoji ||
 		a.Background != b.Background || a.ColSpan != b.ColSpan || a.RowSpan != b.RowSpan ||
 		a.ImageWidth != b.ImageWidth || a.ImageHeight != b.ImageHeight || a.NoteLabel != b.NoteLabel ||
-		a.TableWidth != b.TableWidth || a.NoHeader != b.NoHeader || a.RowHeight != b.RowHeight {
+		a.TableWidth != b.TableWidth || a.NoHeader != b.NoHeader || a.HeaderCol != b.HeaderCol || a.TableStyle != b.TableStyle || a.RowHeight != b.RowHeight {
 		return false
 	}
 	if a.Kind == "toggle" && a.Folded != b.Folded {
@@ -5706,6 +5717,12 @@ func blockSemanticHash(b *document.Block) uint64 {
 	} else {
 		h = fnvMixByte(h, 0)
 	}
+	if b.HeaderCol {
+		h = fnvMixByte(h, 1)
+	} else {
+		h = fnvMixByte(h, 0)
+	}
+	h = fnvMixString(h, b.TableStyle)
 	rowH := b.RowHeight
 	if rowH == 0 {
 		rowH = 0

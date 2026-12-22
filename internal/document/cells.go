@@ -516,7 +516,7 @@ func sliceTableRange(table *Block, r CellRange) *Block {
 	if c0 > c1 {
 		return nil
 	}
-	out := &Block{ID: NewID(), Kind: "table", NoHeader: table.NoHeader}
+	out := &Block{ID: NewID(), Kind: "table", NoHeader: table.NoHeader, HeaderCol: table.HeaderCol && c0 == 0, TableStyle: table.TableStyle}
 	if len(table.Widths) == cols {
 		out.Widths = append([]float32(nil), table.Widths[c0:c1+1]...)
 		if table.TableWidth > 0 {

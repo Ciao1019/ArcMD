@@ -732,11 +732,11 @@ func (e *Editor) paintTables(p *ui.Painter, bounds ui.Rect) {
 			if e.tableDanger {
 				fill = pg.DangerCell
 			}
-			p.Clip(offset(d.rect), 8, func() { p.Fill(offset(r), fill, 0) })
+			p.Clip(offset(d.rect), tableCornerRadius(d.tableStyle), func() { p.Fill(offset(r), fill, 0) })
 		}
 		if id, r, ok := e.cellRange(); ok && id == d.id {
 			cells := ui.Rect{X: d.cols[r.Col0], Y: d.rows[r.Row0], W: d.cols[r.Col1+1] - d.cols[r.Col0], H: d.rows[r.Row1+1] - d.rows[r.Row0]}
-			p.Clip(offset(d.rect), 8, func() {
+			p.Clip(offset(d.rect), tableCornerRadius(d.tableStyle), func() {
 				p.Fill(offset(cells), pg.CellSelected, 0)
 				if e.tableCellSel.ok && e.tableCellSel.id == d.id {
 					p.Border(offset(cells), pg.Marker, 1.5, 0)
@@ -968,7 +968,7 @@ func (e *Editor) SelectTableCell(tableID, cellID string) bool {
 	e.UnmarkText()
 	e.clearBlocks()
 	e.tableSel = tableSelection{}
-	e.cellFillOpen, e.cellAlignOpen, e.cellVAlignOpen = false, false, false
+	e.cellFillOpen, e.cellAlignOpen, e.cellVAlignOpen, e.tableStyleOpen = false, false, false, false
 	e.SetSelection(leaf.End, leaf.End)
 	e.tableCellSel = tableCellSelection{id: table.ID, cellID: cellID, ok: true}
 	e.reveal = true
@@ -1238,6 +1238,8 @@ type tableToolbarKey struct {
 	index           int
 	canSort         bool
 	hasHeader       bool
+	hasHeaderCol    bool
+	tableStyle      string
 	hasCustomWidths bool
 	hasCustomRowH   bool
 	merged          bool
@@ -1249,7 +1251,7 @@ type tableToolbarKey struct {
 }
 
 func (e *Editor) tableMenuOpen() bool {
-	return e.cellFillOpen || e.cellAlignOpen || e.cellVAlignOpen
+	return e.cellFillOpen || e.cellAlignOpen || e.cellVAlignOpen || e.tableStyleOpen
 }
 
 func (e *Editor) hasCompetingPopup() bool {
@@ -1323,6 +1325,8 @@ func (e *Editor) tableToolbarState() tableToolbarKey {
 			index:           sel.index,
 			canSort:         !sel.rows && e.Doc.CanSortTable(sel.id),
 			hasHeader:       document.TableHasHeader(table),
+			hasHeaderCol:    document.TableHasHeaderCol(table),
+			tableStyle:      document.NormalizeTableStyle(table.TableStyle),
 			hasCustomWidths: document.TableHasCustomSize(table),
 			hasCustomRowH:   tableHasCustomRowHeight(table),
 			style:           e.Engine.CellsStyle(sel.id, lines),
@@ -1417,7 +1421,7 @@ func (e *Editor) tableToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64
 	case tableToolbarMergedCaret:
 		e.mergedCellToolbar(surface, layoutUpdate, st)
 	default:
-		e.tableDanger, e.cellFillOpen, e.cellAlignOpen, e.cellVAlignOpen = false, false, false, false
+		e.tableDanger, e.cellFillOpen, e.cellAlignOpen, e.cellVAlignOpen, e.tableStyleOpen = false, false, false, false, false
 	}
 }
 
@@ -1428,8 +1432,8 @@ func (e *Editor) lineToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64]
 		before, after, remove = i18n.T("在上方插入行"), i18n.T("在下方插入行"), i18n.T("删除行")
 		beforeIcon, afterIcon = iconInsertAbove, iconInsertBelow
 	}
-	barW := float32(284)
-	if st.rows && st.index == 0 {
+	barW := float32(324)
+	if (st.rows && st.index == 0) || (!st.rows && st.index == 0) {
 		barW += 30
 	}
 	if st.canSort {
@@ -1495,6 +1499,18 @@ func (e *Editor) lineToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64]
 					e.Focus()
 				})
 			}
+			if !st.rows && st.index == 0 {
+				hdrColTip := i18n.T("设为标题列")
+				if st.hasHeaderCol {
+					hdrColTip = i18n.T("取消标题列")
+				}
+				markButton(e.page, "table:header-col", iconTableHeaderCol, hdrColTip, st.hasHeaderCol).OnClick(func() {
+					e.Engine.SetTableHeaderCol(st.tableID, !st.hasHeaderCol)
+					e.sync()
+					e.Focus()
+				})
+			}
+			e.tableStyleButton(surface, "table", st.tableID, st.tableStyle)
 			if st.canSort {
 				ui.Box().Style(style.Width(1), style.Height(20)).Style(style.Background(style.Palette.Border))
 				// A column sorts the rows below the header by it.
@@ -1640,6 +1656,203 @@ func (e *Editor) cellVAlignButtons(surface ui.Element, prefix, tableID string, r
 	b.Children(func() {
 		ui.Row().Style(style.Grow(1), style.Gap(2), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
 			ui.Icon(icon).Style(style.FontSize(16), style.TextColor(e.page.CodeText))
+			ui.Icon(iconChevron).Style(style.FontSize(11), style.TextColor(e.page.Placeholder))
+		})
+	})
+}
+
+type tableStyleItem struct {
+	icon  *ui.SVG
+	label string
+	value string
+}
+
+func tableStyleItems() []tableStyleItem {
+	return []tableStyleItem{
+		{iconTable, i18n.T("默认网格"), document.TableStyleDefault},
+		{iconTableStyleHorizontal, i18n.T("横线表"), document.TableStyleHorizontal},
+		{iconTableStyleThreeLine, i18n.T("三线表"), document.TableStyleThreeLine},
+		{iconTableStyleStriped, i18n.T("间隔条纹"), document.TableStyleStriped},
+	}
+}
+
+func tableStyleIcon(ts string) *ui.SVG {
+	switch document.NormalizeTableStyle(ts) {
+	case document.TableStyleHorizontal:
+		return iconTableStyleHorizontal
+	case document.TableStyleThreeLine:
+		return iconTableStyleThreeLine
+	case document.TableStyleStriped:
+		return iconTableStyleStriped
+	default:
+		return iconTable
+	}
+}
+
+type tableStyleColors struct {
+	line            style.Color
+	softLine        style.Color
+	horizHeaderRule style.Color
+	threeStrong     style.Color
+	threeMid        style.Color
+	stripe          style.Color
+}
+
+func tableCornerRadius(ts string) float32 {
+	switch document.NormalizeTableStyle(ts) {
+	case document.TableStyleHorizontal, document.TableStyleThreeLine:
+		return 0
+	default:
+		return 8
+	}
+}
+
+func tableStylePalette(pg Page, t *ui.Theme) tableStyleColors {
+	if t == nil {
+		t = ui.LightTheme()
+	}
+	line := pg.TableLine
+	stripe := pg.TableStripe
+	if stripe.A == 0 {
+		if t.Dark {
+			stripe = t.Background.Mix(t.Text, 0.030)
+		} else {
+			stripe = t.Background.Mix(t.Text, 0.028)
+		}
+	}
+	return tableStyleColors{
+		line:            line,
+		softLine:        t.Background.Mix(line, 0.72),
+		horizHeaderRule: line.Mix(t.Text, 0.16),
+		threeStrong:     t.Text.Mix(t.Background, 0.04),
+		threeMid:        t.Text.Mix(t.Background, 0.40),
+		stripe:          stripe,
+	}
+}
+
+func tableCellShowsHeaderFill(d decoration) bool {
+	if !d.header {
+		return false
+	}
+	switch d.tableStyle {
+	case document.TableStyleHorizontal, document.TableStyleThreeLine:
+		return false
+	default:
+		return true
+	}
+}
+
+func tableCellShowsStripeFill(d decoration, pg Page) bool {
+	if d.header || d.tone != "" {
+		return false
+	}
+	switch d.tableStyle {
+	case document.TableStyleStriped:
+		if d.hasHeaderRow {
+			return d.rowIdx >= 1 && d.rowIdx%2 == 0
+		}
+		return d.rowIdx%2 == 1
+	case document.TableStyleDefault:
+		return d.rowIdx >= 1 && d.rowIdx%2 == 1 && pg.TableStripe.A > 0
+	default:
+		return false
+	}
+}
+
+func tableCellRightRule(d decoration, pal tableStyleColors) (float32, style.Color, bool) {
+	if !d.right {
+		return 0, style.Color{}, false
+	}
+	switch d.tableStyle {
+	case document.TableStyleHorizontal, document.TableStyleThreeLine:
+		return 0, style.Color{}, false
+	case document.TableStyleStriped:
+		if d.hasHeaderCol && d.colIdx+d.colSpan == 1 {
+			return 1, pal.line, true
+		}
+		return 0, style.Color{}, false
+	default:
+		return 1, pal.line, true
+	}
+}
+
+func tableCellBelowRule(d decoration, pal tableStyleColors) (float32, style.Color, bool) {
+	if !d.below {
+		return 0, style.Color{}, false
+	}
+	isHeaderBottom := d.hasHeaderRow && d.rowIdx+d.rowSpan == 1
+	switch d.tableStyle {
+	case document.TableStyleHorizontal:
+		if isHeaderBottom {
+			return 1.5, pal.horizHeaderRule, true
+		}
+		return 1, pal.line, true
+	case document.TableStyleThreeLine:
+		if isHeaderBottom {
+			return 1, pal.threeMid, true
+		}
+		return 0, style.Color{}, false
+	case document.TableStyleStriped:
+		if isHeaderBottom {
+			return 1, pal.line, true
+		}
+		return 1, pal.softLine, true
+	default:
+		return 1, pal.line, true
+	}
+}
+
+func (e *Editor) paintTableOuterFrame(p *ui.Painter, r ui.Rect, d decoration, t *ui.Theme) {
+	pal := tableStylePalette(e.page, t)
+	switch d.tableStyle {
+	case document.TableStyleHorizontal:
+		sw, col := float32(1), pal.line
+		if d.hasHeaderRow && len(d.rows) <= 2 {
+			sw, col = 1.5, pal.horizHeaderRule
+		}
+		p.Line(r.X, r.Y+r.H, r.X+r.W, r.Y+r.H, sw, col)
+	case document.TableStyleThreeLine:
+		p.Line(r.X, r.Y+1, r.X+r.W, r.Y+1, 2, pal.threeStrong)
+		p.Line(r.X, r.Y+r.H-1, r.X+r.W, r.Y+r.H-1, 2, pal.threeStrong)
+	default:
+		p.Border(r, pal.line, 1, 8)
+	}
+}
+
+func (e *Editor) tableStyleButton(surface ui.Element, prefix, tableID, cur string) {
+	c := ui.Current()
+	cur = document.NormalizeTableStyle(cur)
+	was := e.tableStyleOpen
+	shown := ui.NewSignal(was)
+	parts := ui.MenuBase(shown)
+	b := parts.Trigger
+	b.Key(prefix+":style").Style(style.Width(34), style.Height(24), style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.Hover(style.Background(e.page.Hover))).Label(i18n.T("表格样式")).Tooltip(i18n.T("表格样式")).KeepFocus()
+	if was {
+		b.Style(style.Background(e.page.Hover))
+	}
+	opts := GlassPopoverMenuButtonOptions(c.Theme(), e.page, ui.PopoverMenuButtonOptions{Open: shown})
+	GlassPopupPage(parts, opts, func() Page { return e.page }, nil, nil, func(m *PopupMenu) {
+		for _, item := range tableStyleItems() {
+			GlassCheckMenuItem(m, item.icon, item.label, cur == item.value).OnClick(func() {
+				e.Engine.SetTableStyle(tableID, item.value)
+				e.sync()
+				e.Focus()
+			})
+		}
+	})
+	ui.Watch(shown.Get, func(on, prev bool) {
+		e.tableStyleOpen = on
+		if on && !prev {
+			DismissNativeIME()
+			e.cellFillOpen = false
+		}
+		if !on && prev && !e.focused {
+			surface.Focus(ui.FocusOptions{PreventScroll: true})
+		}
+	})
+	b.Children(func() {
+		ui.Row().Style(style.Grow(1), style.Gap(2), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+			ui.Icon(tableStyleIcon(cur)).Style(style.FontSize(16), style.TextColor(e.page.CodeText))
 			ui.Icon(iconChevron).Style(style.FontSize(11), style.TextColor(e.page.Placeholder))
 		})
 	})

@@ -1609,6 +1609,7 @@ func (h *htmlImporter) tableOf(n *html.Node, exactWhitespace bool) *document.Blo
 
 	occupied := map[[2]int]bool{}
 	placed := map[[2]int]*document.Block{}
+	thPositions := map[[2]int]bool{}
 	numRows := len(rawRows)
 	numCols := 0
 
@@ -1670,6 +1671,9 @@ func (h *htmlImporter) tableOf(n *html.Node, exactWhitespace bool) *document.Blo
 				cell.RowSpan = rowSpan
 			}
 			placed[[2]int{r, c}] = cell
+			if td.DataAtom == atom.Th {
+				thPositions[[2]int{r, c}] = true
+			}
 			for dr := 0; dr < rowSpan; dr++ {
 				for dc := 0; dc < colSpan; dc++ {
 					occupied[[2]int{r + dr, c + dc}] = true
@@ -1689,6 +1693,37 @@ func (h *htmlImporter) tableOf(n *html.Node, exactWhitespace bool) *document.Blo
 	}
 	if strings.EqualFold(strings.TrimSpace(attr(n, "data-header")), "false") {
 		table.NoHeader = true
+	}
+	hcAttr := strings.TrimSpace(attr(n, "data-header-col"))
+	if strings.EqualFold(hcAttr, "true") {
+		table.HeaderCol = true
+	} else if !strings.EqualFold(hcAttr, "false") && numCols >= 2 && numRows >= 2 {
+		startRow := 1
+		if table.NoHeader {
+			startRow = 0
+		}
+		seenCol0Th, allCol0Th, anyOtherTh := false, true, false
+		for pos := range placed {
+			r, c := pos[0], pos[1]
+			if r < startRow {
+				continue
+			}
+			if c == 0 {
+				if thPositions[pos] {
+					seenCol0Th = true
+				} else {
+					allCol0Th = false
+				}
+			} else if thPositions[pos] {
+				anyOtherTh = true
+			}
+		}
+		if seenCol0Th && allCol0Th && !anyOtherTh {
+			table.HeaderCol = true
+		}
+	}
+	if st := document.NormalizeTableStyle(attr(n, "data-style")); st != "" {
+		table.TableStyle = st
 	}
 	if exactWhitespace {
 		for r, rh := range rawRowHeights {
