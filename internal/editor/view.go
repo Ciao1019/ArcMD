@@ -1654,6 +1654,7 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					handled := e.input(ev, services.Clipboard().Text, services.WriteClipboard, o.OpenLink)
 					if !handled && ev.Kind == canvasinput.Scroll && e.scrollVirtualPage(ev) {
+						mount.scrollbars.NotifyScroll(ev.DX, ev.DY)
 						if o.OnVirtualWheel != nil {
 							o.OnVirtualWheel()
 						}
@@ -2074,7 +2075,7 @@ func View(e *Editor, o Options) ui.Element {
 				e.wordCornerBadge(badge.offset)
 			}
 		})
-		uiscroll.Attach(scroll, uiscroll.Options{
+		mount.scrollbars = uiscroll.Attach(scroll, uiscroll.Options{
 			Vertical:   true,
 			Horizontal: true,
 			Track:      e.Scroll.Track(),

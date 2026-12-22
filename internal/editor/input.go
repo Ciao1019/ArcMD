@@ -719,6 +719,7 @@ handleTableCellPassedThrough:
 		e.scrollGlide = scrollGlideState{}
 		e.outlineState.jump = outlineJump{}
 		e.Scroll.SetY(min(e.outlineState.scrollMax, max(0, e.Scroll.Y()+dy)))
+		e.notifyScrollbars(0, dy)
 		e.readOnlySpace = true
 		return true
 	}
@@ -897,6 +898,9 @@ handleTableCellPassedThrough:
 			}
 			if key == ui.KeyDown && mods == 0 && next == position && e.focusBlockAfterTable(position) {
 				return true
+			}
+			if page {
+				e.notifyScrollbars(0, float32(dir))
 			}
 			position = next
 			e.vertical = true
