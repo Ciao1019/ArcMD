@@ -25,7 +25,6 @@ const (
 	mermaidPadY     = float32(10)
 	mermaidHeaderH  = float32(34)
 	mermaidPreviewY = float32(14)
-	mermaidMaxH     = float32(520)
 
 	defaultMermaidFlowchart = "flowchart LR\n    A[开始] --> B{条件判断}\n    B -- 通过 --> C[执行]\n    B -. 拒绝 .-> D[结束]"
 	defaultMermaidSequence  = "sequenceDiagram\n    participant U as 客户端\n    participant S as 服务端\n    U->>+S: 请求数据\n    S-->>-U: 返回结果"
@@ -50,6 +49,9 @@ type mermaidViewer struct {
 	zoomAtTime time.Time
 	title      string
 	diag       mermaid.Diagram
+	pointer    ui.Point
+	hovering   bool
+	hover      flowHover
 }
 
 // watchMermaid keeps the live editor open while editing its source.
@@ -211,14 +213,9 @@ func (e *Editor) mermaidRow(r *row, textH, gap float32) (total float32, wellOff 
 			if diag.W*scale > availW {
 				scale = availW / diag.W
 			}
-			if !r.mermaidHidden {
-				maxH := mermaidMaxH * z
-				if diag.H*scale > maxH {
-					scale = min(scale, maxH/diag.H)
-				}
-			} else if e.printing && e.printPageH > 0 && e.printPageH < 1e6 {
-				// Fit a printed diagram onto a single A4 page, while interactive
-				// reading lets tall sequence diagrams flow naturally at full width.
+			if e.printing && e.printPageH > 0 && e.printPageH < 1e6 {
+				// Fit a printed diagram onto a single A4 page, while reading and
+				// editing let tall diagrams flow naturally at full width.
 				const mermaidPrintMaxH = float32(850)
 				if diag.H*scale > mermaidPrintMaxH {
 					scale = min(scale, mermaidPrintMaxH/diag.H)
@@ -241,6 +238,35 @@ func (e *Editor) mermaidRow(r *row, textH, gap float32) (total float32, wellOff 
 	wellH := mermaidHeaderH + mermaidPadY + textH + mermaidPadY + 6
 	r.mermaidPanel = (wellTop - mermaidMargin) + wellH + 10
 	return mermaidMargin + r.mermaidPanel + mermaidMargin + gap, wellTop
+}
+
+// mermaidSource is where the open source of a diagram was last laid out.
+type mermaidSource struct {
+	id          string
+	width, zoom float32
+	y           float32 // the first line, in the document
+	offset      float32 // the first line, below the top of its block
+}
+
+// holdMermaidSource keeps the open source still on screen while the preview
+// above it grows, shrinks or gives way to a syntax error as the user types.
+func (e *Editor) holdMermaidSource() {
+	was := e.mermaidSource
+	e.mermaidSource = mermaidSource{}
+	i, ok := e.rowIDs[e.mermaidEditing]
+	if !ok {
+		return
+	}
+	r := e.indexedRow(i)
+	now := mermaidSource{id: e.mermaidEditing, width: e.width, zoom: e.zoomFactor(), y: r.y, offset: r.y - r.rect.Y}
+	e.mermaidSource = now
+	dy := now.offset - was.offset
+	if was.id != now.id || was.width != now.width || was.zoom != now.zoom || abs32(dy) <= 0.01 || was.y > e.Scroll.Y()+e.viewport {
+		return
+	}
+	e.reanchorScroll(max(0, e.Scroll.Y()+dy))
+	// Nothing moved on screen, so the blocks below must not slide into place.
+	e.motion.ready = false
 }
 
 func mermaidLanguageButton(d decoration) ui.Rect {
@@ -469,12 +495,24 @@ func (e *Editor) paintMermaid(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme)
 	w := diag.W * scale
 	fx := x + (r.rect.W-w)/2
 	fy := y + r.mermaidTop
+	var focus flowFocus
+	if len(diag.Ops) > 0 && !e.printing {
+		node := 0
+		if left, top := r.rect.X+(r.rect.W-w)/2, r.rect.Y+r.mermaidTop; e.hovered(ui.Rect{X: left, Y: top, W: w, H: diag.H * scale}, 0) {
+			node = diag.FlowNodeAt((e.pointer.X-left)/scale, (e.pointer.Y-top)/scale)
+		}
+		var more bool
+		focus, more = e.flowHover.step(p.Now(), r.leaf.Block.ID, node, e.reduceMotion)
+		if more {
+			p.AnimationFrame()
+		}
+	}
 	if scale != 1 {
 		p.Transform(ui.Scaling(scale, scale).Around(fx, fy), func() {
-			e.paintMermaidDiagram(p, diag, fx, fy, t)
+			e.paintMermaidDiagram(p, diag, fx, fy, t, focus)
 		})
 	} else {
-		e.paintMermaidDiagram(p, diag, fx, fy, t)
+		e.paintMermaidDiagram(p, diag, fx, fy, t, focus)
 	}
 	return r.mermaidHidden
 }
@@ -486,8 +524,13 @@ func mermaidBlueCallout(pg Page) Callout {
 	return pg.Callouts["blue"]
 }
 
-func (e *Editor) paintMermaidDiagram(p *ui.Painter, diag mermaid.Diagram, ox, oy float32, t *ui.Theme) {
+// paintMermaidDiagram draws a diagram. focus only affects flowcharts.
+func (e *Editor) paintMermaidDiagram(p *ui.Painter, diag mermaid.Diagram, ox, oy float32, t *ui.Theme, focus flowFocus) {
 	pg := e.page
+	if len(diag.Ops) > 0 {
+		e.paintFlowchart(p, &diag, ox, oy, t, focus)
+		return
+	}
 	blue := mermaidBlueCallout(pg)
 	yellow := pg.Callouts["yellow"]
 
@@ -1046,6 +1089,16 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify 
 	})
 	handleCanvasInput.Keys(canvas)
 	handleCanvasInput.Gestures(canvas)
+	if len(v.diag.Ops) > 0 {
+		canvas.OnPointerMove(func(x, y float32) {
+			v.pointer, v.hovering = ui.Point{X: x, Y: y}, true
+			canvas.Repaint()
+		})
+		canvas.OnHover(func(in bool) {
+			v.hovering = in
+			canvas.Repaint()
+		})
+	}
 	canvas.Draw(func(p *ui.Painter, r ui.Rect) {
 		v.clampPan(w, h)
 		targetScale := v.scaleFor(w, h)
@@ -1083,12 +1136,23 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify 
 		pw, ph := v.diag.W*scale, v.diag.H*scale
 		ox := r.X + (w-pw)/2 + pan.X
 		oy := r.Y + (h-ph)/2 + pan.Y
-		if scale != 1 {
-			p.Transform(ui.Scaling(scale, scale).Around(ox, oy), func() {
-				e.paintMermaidDiagram(p, v.diag, ox, oy, t)
-			})
-		} else {
-			e.paintMermaidDiagram(p, v.diag, ox, oy, t)
+		node := 0
+		if v.hovering {
+			node = v.diag.FlowNodeAt((r.X+v.pointer.X-ox)/scale, (r.Y+v.pointer.Y-oy)/scale)
 		}
+		focus, more := v.hover.step(now, "", node, c.Preferences().ReduceMotion)
+		if more {
+			p.RepaintNext()
+		}
+		// Overflow clips the children of the canvas, not what it draws itself.
+		p.Clip(r, 0, func() {
+			if scale != 1 {
+				p.Transform(ui.Scaling(scale, scale).Around(ox, oy), func() {
+					e.paintMermaidDiagram(p, v.diag, ox, oy, t, focus)
+				})
+			} else {
+				e.paintMermaidDiagram(p, v.diag, ox, oy, t, focus)
+			}
+		})
 	})
 }

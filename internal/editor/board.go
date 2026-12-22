@@ -1202,7 +1202,7 @@ func (b *Board) paintElementText(p *ui.Painter, el *whiteboard.Element, wb White
 		labelSize := max(13, fs-2)
 		tw, th := b.boardTextLayout(text, labelSize, el.FontFamily, style.Start, 200, 400).Size()
 		tl := b.boardTextLayout(text, labelSize, el.FontFamily, style.Center, max(1, tw), 400)
-		cx, cy := eb.Center()
+		cx, cy := whiteboard.ConnectorLabelPoint(el)
 		halo := ui.Rect{X: cx - tw/2 - 5, Y: cy - th/2 - 2, W: tw + 10, H: th + 4}
 		p.Fill(halo, wb.Canvas.Alpha(0.9), 4)
 		tl.Draw(p, cx-tw/2, cy-th/2, fg)

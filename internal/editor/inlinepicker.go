@@ -37,6 +37,7 @@ type inlinePicker struct {
 	color           s.Color
 	fields          [5]*ui.Signal[string]
 	invalid         bool
+	edited          bool // Opening a picker must not pin a theme color to its displayed RGB.
 }
 
 func pickerRGB(h, sat, v float64) s.Color {
@@ -114,6 +115,7 @@ func (d *inlinePicker) edit(i int) {
 			c.A = byte((n*255 + 50) / 100)
 		}
 	}
+	d.edited = true
 	d.setRGB(c)
 	d.syncFields(i)
 }
@@ -127,7 +129,7 @@ func (d *inlinePicker) choice() ColorPreset {
 }
 
 func (p *inlineColorPanel) preview(base ColorPreset) ColorPreset {
-	if d := p.picker; d != nil {
+	if d := p.picker; d != nil && d.edited {
 		if d.bg {
 			base.Background = d.choice().Background
 		} else {
@@ -142,6 +144,7 @@ func (p *inlineColorPanel) finishPicker(accept bool) {
 	if d == nil || e.colors != p || accept && d.invalid {
 		return
 	}
+	accept = accept && d.edited
 	if accept && p.slot >= 0 {
 		p.drafts[p.slot] = p.preview(p.drafts[p.slot])
 	}
@@ -224,12 +227,15 @@ func (p *inlineColorPanel) moreColors(bg bool, current *string, mixed bool) func
 	return open
 }
 
-func (p *inlineColorPanel) pickerView(width, maxH float32) {
+func (p *inlineColorPanel) pickerView(layout *ui.Memo[inlineColorLayout]) {
 	d, pal := p.picker, p.palette
 	// The normal glass popover keeps the document focused. This panel also
 	// needs to give keyboard focus to its five text fields.
 	box := styleGlassSurface(ui.Column().Key(fmt.Sprintf("inline-picker-%t", d.bg)), pal)
-	box.Style(s.Width(min(width, pickerWidth)), s.Height(min(maxH, colorPanelHeight)), s.NoShrink(true), s.Padding(9), s.Gap(7), s.Overflow(s.Scroll), glassMenuTransition)
+	box.Style(s.Dynamic(func() s.Attr {
+		r := layout.Get()
+		return s.Of(s.Width(min(r.width, pickerWidth)), s.Height(min(r.maxH, colorPanelHeight)))
+	}), s.NoShrink(true), s.Padding(9), s.Gap(7), s.Overflow(s.Scroll), glassMenuTransition)
 	box.OnKey(func(ev ui.KeyEvent) bool {
 		if ev.Key == ui.KeyEscape {
 			p.finishPicker(false)
@@ -349,6 +355,7 @@ func (p *inlineColorPanel) colorTrack(kind int) {
 		}
 		c := pickerRGB(d.hue, d.sat, d.value)
 		c.A = d.color.A
+		d.edited = true
 		d.color = c
 		d.syncFields(-1)
 		d.changed.Set(d.changed.Peek() + 1)

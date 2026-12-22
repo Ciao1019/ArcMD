@@ -90,6 +90,9 @@ type PathOp struct {
 	StartMarker MarkerKind
 	EndMarker   MarkerKind
 	Role        Role
+	// From and To are the shapes a flowchart edge connects, as 1-based
+	// indices into Diagram.Shapes; 0 means unknown.
+	From, To int
 }
 
 // LabelOp describes a positioned multi-line or single-line text label.
@@ -104,6 +107,11 @@ type LabelOp struct {
 	Align int // 0 center, -1 left, 1 right
 	Role  Role
 	Pill  bool
+	// Ink is the color of a flowchart label; zero leaves it to the role.
+	Ink Ink
+	// Shape and Path are 1-based indices of the shape or edge a flowchart
+	// label belongs to; 0 means none.
+	Shape, Path int
 }
 
 // Diagram holds the measured size and drawing primitives of a parsed diagram.
@@ -114,6 +122,9 @@ type Diagram struct {
 	Shapes []ShapeOp
 	Paths  []PathOp
 	Labels []LabelOp
+	// Ops is a flowchart's finished drawing, in painting order and without its
+	// labels. It is empty for the other kinds.
+	Ops []DrawOp
 }
 
 // ParseAndLayout parses Mermaid source and computes vector coordinates using measure.

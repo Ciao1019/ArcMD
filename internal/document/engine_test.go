@@ -1613,3 +1613,33 @@ func TestInlineHexValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomInlineColorFileVersion(t *testing.T) {
+	d := New()
+	table := Table(2, 2)
+	d.Blocks = []*Block{table}
+	cell := table.Children[1].Children[1]
+	cell.Runs = []Run{{Text: "Text"}}
+	for _, style := range []Style{{Color: "#7A0D00"}, {Background: "#FFCC9978"}} {
+		cell.Runs[0].Style = style
+		for _, header := range []bool{false, true} {
+			table.HeaderCol = header
+			data, err := d.EncodeFile()
+			if err != nil || !strings.Contains(data, `"version": 19`) {
+				t.Fatalf("custom color should require v19: %v, %s", err, data)
+			}
+			got, err := Decode(data)
+			if err != nil || !SameDocument(got, d) {
+				t.Fatal("custom color round trip", err)
+			}
+			if _, err := Decode(strings.Replace(data, `"version": 19`, `"version": 18`, 1)); err == nil {
+				t.Fatal("v18 accepted a custom color")
+			}
+		}
+	}
+	cell.Runs[0].Style = Style{Color: "red"}
+	data, err := d.EncodeFile()
+	if err != nil || !strings.Contains(data, `"version": 18`) {
+		t.Fatal("v18 table unexpectedly requires v19", err, data)
+	}
+}

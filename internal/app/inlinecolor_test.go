@@ -279,3 +279,160 @@ func TestInlineColorNarrowDarkSnapshot(t *testing.T) {
 		t.Fatal("Escape did not return to the palette", tt.Texts())
 	}
 }
+
+func TestInlineColorEditMenuSnapshot(t *testing.T) {
+	for _, appearance := range []string{space.AppearanceLight, space.AppearanceDark} {
+		t.Run(appearance, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			dark := appearance == space.AppearanceDark
+			// Keep the system and the paper opposite to expose mixed menu themes.
+			a.state.ActiveSpace().SetTheme(space.Theme{Colors: []string{"#7394B5"}, Appearance: appearance, Intensity: .6})
+			tt.SetDark(!dark)
+			settle(tt)
+			ed := a.doc.ed
+			ed.Focus()
+			ed.SetSelection(0, 7)
+			tt.Frame()
+			ed.OpenInlineColors()
+			tt.Frame()
+			if err := tt.Click("自定义背景色"); err != nil {
+				t.Fatal(err)
+			}
+			settle(tt)
+			tt.SetClipboard("#7A0D00")
+			if err := tt.RightClick("HEX"); err != nil {
+				t.Fatal(err)
+			}
+			settle(tt)
+			if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+				savePNG(t, filepath.Join(dir, "inline-menu-"+appearance+".png"), tt)
+			}
+			r, ok := tt.Find("粘贴")
+			if !ok {
+				r, ok = tt.Find("Paste")
+			}
+			if !ok {
+				t.Fatal("missing Paste command")
+			}
+			bg := tt.Image().RGBAAt(int(r.X+r.W-8), int(r.Y+r.H/2))
+			if (bg.G < 128) != dark {
+				t.Fatalf("Paste menu background %v does not match %s paper", bg, appearance)
+			}
+		})
+	}
+}
+
+func TestInlineColorPickerInteraction(t *testing.T) {
+	for _, name := range []string{"blank", "paste", "unchanged", "preset", "resize"} {
+		t.Run(name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			tt.Frame()
+			ed := a.doc.ed
+			ed.Focus()
+			ed.SetSelection(0, 7)
+			tt.Frame()
+			before := ed.Version()
+			click := func(label string) {
+				t.Helper()
+				if err := tt.Click(label); err != nil {
+					t.Fatal(err)
+				}
+				tt.Frame()
+			}
+			click("文字颜色")
+			if name == "preset" {
+				click("编辑配色")
+			}
+			click("自定义字色")
+			settle(tt)
+			switch name {
+			case "blank":
+				tt.Type("#7A0D00")
+				tt.Frame()
+				r, ok := tt.Find("色相")
+				if !ok {
+					t.Fatal("missing hue slider")
+				}
+				// Try the preview chip, the gap above the track, and the label below the field.
+				hex, ok := tt.Find("HEX")
+				if !ok {
+					t.Fatal("missing HEX field")
+				}
+				for _, pt := range []ui.Point{
+					{X: r.X + r.W + 22, Y: r.Y + r.H},
+					{X: r.X + 12, Y: r.Y - 3},
+					{X: hex.X + hex.W/2, Y: hex.Y + hex.H + 7},
+				} {
+					tt.ClickAt(pt)
+					tt.Frame()
+					if !tt.HasText("HEX") || ed.Anchor != 0 || ed.Caret != 7 {
+						t.Fatalf("press at %v dismissed the picker or changed the selection", pt)
+					}
+				}
+			case "paste":
+				tt.SetClipboard("#7A0D00")
+				if err := tt.RightClick("HEX"); err != nil {
+					t.Fatal(err)
+				}
+				settle(tt)
+				if tt.HasText("粘贴") {
+					click("粘贴")
+				} else {
+					click("Paste")
+				}
+				settle(tt)
+				if !tt.HasText("HEX") {
+					t.Fatal("context menu dismissed the picker")
+				}
+			case "unchanged":
+				click("自定义字色")
+				if ed.Version() != before || ed.CurrentStyle().Color != "" || !tt.HasText("清除颜色") {
+					t.Fatal("untouched picker changed text or dismissed the palette", ed.CurrentStyle())
+				}
+				click("背景色：浅黄")
+				click("文字颜色")
+				click("自定义背景色")
+				click("应用颜色")
+				if ed.CurrentStyle().Background != "light-yellow" {
+					t.Fatal("named background was replaced", ed.CurrentStyle())
+				}
+				return
+			case "preset":
+				if b, ok := tt.AccessNamed("保存"); !ok || !b.Disabled {
+					t.Fatal("opening the picker made the preset dirty")
+				}
+				click("完成")
+				click("背景色：浅蓝")
+				click("保存")
+				preset := a.prefs.InlineColorPresets[1]
+				if preset.Color != nil || preset.Background == nil || *preset.Background != "light-blue" {
+					t.Fatal("unchanged text color was written", preset)
+				}
+				return
+			case "resize":
+				tt.Type("#7A0D00")
+				tt.Frame()
+				click("G")
+				tt.Key(ui.Cmd, ui.KeyA)
+				tt.Type("1")
+				tt.Frame()
+				for _, width := range []float32{1100, 480, 1200} {
+					tt.Resize(width, 690)
+					settle(tt)
+					if tt.HasText("清除颜色") != (width > 480) {
+						t.Fatalf("wrong palette visibility at %.0f", width)
+					}
+					if !tt.Focused("G") {
+						t.Fatalf("green channel lost focus at %.0f", width)
+					}
+				}
+				tt.Type("3")
+				tt.Frame()
+			}
+			click("应用颜色")
+			if st := ed.CurrentStyle(); st.Color != "#7A0D00" || ed.Anchor != 0 || ed.Caret != 7 {
+				t.Fatal("lost custom input or selection", st, ed.Anchor, ed.Caret)
+			}
+		})
+	}
+}

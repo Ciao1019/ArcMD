@@ -278,31 +278,26 @@ func (e *Editor) inlineColorButton(color string) {
 	})
 }
 
-// inlineColorMenu positions the color panel beside the selection.
-func (e *Editor) inlineColorMenu(surface ui.Element) {
-	p := e.colors
-	if p == nil {
-		return
-	}
-	if !e.colorTargetActive(p.target) {
-		e.colors = nil
-		return
-	}
-	c := ui.Current()
-	size := c.Size().Peek()
+type inlineColorLayout struct {
+	x, y, width, maxH float32
+	showMain, left    bool
+}
+
+const pickerGap = 7
+
+func (p *inlineColorPanel) layout(surface ui.Element, size ui.Size) inlineColorLayout {
+	e := p.editor
 	bounds := e.surfaceBounds(surface)
 	at := min(e.Anchor, e.Caret)
 	anchor, _, ok := e.BoundsForRange(ui.TextInputRange{Start: at, End: at})
 	if t := p.target; t.table != "" {
 		d, found := e.tableDecoration(t.table)
 		if !found || t.cells.Row0 >= len(d.rows) || t.cells.Col0 >= len(d.cols) {
-			e.colors = nil
-			return
+			return inlineColorLayout{}
 		}
 		anchor = ui.Rect{X: d.cols[t.cells.Col0], Y: d.rows[t.cells.Row0], H: 24}
 	} else if !ok {
-		e.colors = nil
-		return
+		return inlineColorLayout{}
 	}
 	anchor.X += bounds.X
 	anchor.Y += bounds.Y
@@ -312,31 +307,52 @@ func (e *Editor) inlineColorMenu(surface ui.Element) {
 	}
 	anchor.Y = max(8, min(anchor.Y, size.Height-anchor.H-8))
 	x, y, maxH := placeMenu(anchor, width, colorPanelHeight, 6, size.Width, size.Height)
-	const gap = 7
 	showMain, left := true, false
-	if p.picker != nil && x+width+gap+pickerWidth > size.Width-8 {
-		if x >= 8+pickerWidth+gap {
+	if p.picker != nil && x+width+pickerGap+pickerWidth > size.Width-8 {
+		if x >= 8+pickerWidth+pickerGap {
 			left = true
-			x -= pickerWidth + gap
+			x -= pickerWidth + pickerGap
 		} else {
 			showMain = false
 		}
 	}
+	return inlineColorLayout{x, y, width, maxH, showMain, left}
+}
+
+// Resize and reposition the panels without rebuilding the focused field.
+// Only the swatches disappear when the window becomes too narrow.
+func (p *inlineColorPanel) menu(surface ui.Element, layoutUpdate *ui.Signal[uint64]) {
+	c, e := ui.Current(), p.editor
+	size := c.Size()
+	layout := ui.NewMemo(func() inlineColorLayout {
+		layoutUpdate.Get()
+		return p.layout(surface, size.Get())
+	})
+	if layout.Peek().width <= 0 {
+		e.colors = nil
+		return
+	}
 	themedOverlay(func() {
 		p.palette = glassMenuColors(c.Theme(), e.page)
-		group := ui.Row().Key("inline-colors").Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Gap(gap), s.Align(s.Start))
+		group := ui.Row().Key("inline-colors").Style(s.Position(s.Absolute), s.Gap(pickerGap), s.Align(s.Start), s.Dynamic(func() s.Attr {
+			r := layout.Get()
+			return s.Of(s.Left(r.x), s.Top(r.y), s.Reverse(r.left))
+		}))
+		// Consume presses in gaps and on labels before they reach the document.
+		group.OnPointer(func(ui.PointerEvent) {})
 		group.OnPressOutside(func() {
-			if e.colors == p {
+			// The fields' editing menu is a separate overlay.
+			if e.colors == p && !c.PopoverMenuOpen() {
 				e.colors = nil
 				e.invalidate()
 			}
 		})
 		group.Children(func() {
-			if left {
-				p.pickerView(width, maxH)
-			}
-			if showMain {
-				panel, _ := e.glassPopover(ui.Column().Key("inline-color-panel").Style(s.Width(width), s.MaxHeight(maxH), s.Padding(8), s.Gap(5)))
+			ui.Show(func() bool { return layout.Get().showMain }, func() {
+				panel, _ := e.glassPopover(ui.Column().Key("inline-color-panel").Style(s.Padding(8), s.Gap(5), s.Dynamic(func() s.Attr {
+					r := layout.Get()
+					return s.Of(s.Width(r.width), s.MaxHeight(r.maxH))
+				})))
 				panel.Style(s.Overflow(s.Scroll), s.NoShrink(true)).Style(glassMenuTransition)
 				panel.Children(func() {
 					d := p.picker
@@ -354,9 +370,9 @@ func (e *Editor) inlineColorMenu(surface ui.Element) {
 						p.col = min(p.col, len(p.buttons[p.row])-1)
 					})
 				})
-			}
-			if !left && p.picker != nil {
-				p.pickerView(width, maxH)
+			})
+			if p.picker != nil {
+				p.pickerView(layout)
 			}
 		})
 	})

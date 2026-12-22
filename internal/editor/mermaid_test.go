@@ -26,16 +26,17 @@ func TestMermaidReadingAndEditing(t *testing.T) {
 	bounds, _ := tt.Find("文档")
 	nextY, rev := e.rows[2].rect.Y, e.Revision()
 	x, y := bounds.X+r.rect.X+r.rect.W/2, bounds.Y+r.rect.Y+r.mermaidTop+12
-	outsideX, edgeY := int(bounds.X+r.rect.X+8), int(y-13)
+	frameY := int(bounds.Y + r.rect.Y + 1)
+	paperX, paperY := int(x-r.mermaid.W*r.mermaidScale/2-1), int(y-13)
 	before := tt.Image()
 	tt.ClickAt(ui.Point{X: x, Y: y})
 	if r = e.rows[1]; !r.mermaidHidden || r.mermaidPanel != 0 || e.rows[2].rect.Y != nextY || e.Revision() != rev {
 		t.Fatal("first click should select the diagram without opening source or reflowing the page")
 	}
 	selected := tt.Image()
-	if selected.RGBAAt(int(x), edgeY) == before.RGBAAt(int(x), edgeY) ||
-		selected.RGBAAt(outsideX, edgeY) != before.RGBAAt(outsideX, edgeY) || len(e.BlockSelection()) != 0 {
-		t.Fatal("first click should highlight just the diagram")
+	if selected.RGBAAt(int(x), frameY) == before.RGBAAt(int(x), frameY) ||
+		selected.RGBAAt(paperX, paperY) != before.RGBAAt(paperX, paperY) || len(e.BlockSelection()) != 0 {
+		t.Fatal("first click should frame the diagram without tinting it")
 	}
 	tt.Advance(time.Second)
 	tt.ClickAt(ui.Point{X: x, Y: y})

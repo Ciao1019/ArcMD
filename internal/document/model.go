@@ -31,10 +31,10 @@ import (
 // blockquotes with structured children, version 14 hierarchical list
 // numbering, version 15 table cell vertical alignment, version 16 separate
 // text backgrounds from highlights, version 17 table header row toggle,
-// explicit table pixel widths, and row heights, and version 18 table header
-// column toggle and table visual styles. Older documents are read and migrated
-// in memory, and written back only when edited.
-const CurrentVersion = 18 // Version 18 adds table header column toggle and table visual styles.
+// explicit table pixel widths, and row heights, version 18 table header
+// column toggle and table visual styles, and version 19 custom inline colors.
+// Older documents are migrated in memory and written back only when edited.
+const CurrentVersion = 19
 
 // TableStyle values for Block.TableStyle on table blocks.
 const (
@@ -448,24 +448,31 @@ func (d *Document) linkFiles() {
 	walk(d.Blocks)
 }
 
-// unsupportedTextColors checks the same format boundary when loading an
-// older document and deciding whether an edit still fits its file format.
-func unsupportedTextColors(blocks []*Block, version int) bool {
+// textColorVersion returns the earliest format that preserves every inline
+// color, including those in nested blocks such as table cells.
+func textColorVersion(blocks []*Block) int {
+	version := 1
 	for _, b := range blocks {
 		if b == nil {
 			continue
 		}
 		for _, r := range b.Runs {
-			if version < 3 && (r.Style.Color != "" || r.Style.Highlight != "") ||
-				version < 16 && r.Style.Background != "" {
-				return true
+			st := r.Style
+			if strings.HasPrefix(st.Color, "#") || strings.HasPrefix(st.Background, "#") {
+				return 19
+			}
+			if st.Background != "" {
+				version = max(version, 16)
+			} else if st.Color != "" || st.Highlight != "" {
+				version = max(version, 3)
 			}
 		}
-		if unsupportedTextColors(b.Children, version) {
-			return true
+		version = max(version, textColorVersion(b.Children))
+		if version == 19 {
+			return version
 		}
 	}
-	return false
+	return version
 }
 
 // migrate brings a document of an older version to CurrentVersion. A
@@ -489,7 +496,7 @@ func (d *Document) migrate() error {
 	if d.Version < 2 && blockColor(d.Blocks) {
 		return errors.New("document: version 1 has no block colors")
 	}
-	if unsupportedTextColors(d.Blocks, d.Version) {
+	if d.Version < textColorVersion(d.Blocks) {
 		return fmt.Errorf("document: unsupported text color in version %d", d.Version)
 	}
 	var newer func([]*Block) bool
@@ -717,15 +724,14 @@ func (d *Document) encode(file bool) (string, error) {
 	if err := d.Validate(); err != nil {
 		return "", err
 	}
-	if file && !hasV18TableFields(d.Blocks) {
+	if file {
 		// Saves can run concurrently with editing. Only change the copy's header.
 		wire := *d
-		if hasV17TableFields(d.Blocks) {
+		wire.Version = max(15, textColorVersion(d.Blocks))
+		if wire.Version < 18 && hasV18TableFields(d.Blocks) {
+			wire.Version = 18
+		} else if wire.Version < 17 && hasV17TableFields(d.Blocks) {
 			wire.Version = 17
-		} else if unsupportedTextColors(d.Blocks, 15) {
-			wire.Version = 16
-		} else {
-			wire.Version = 15
 		}
 		d = &wire
 	}
