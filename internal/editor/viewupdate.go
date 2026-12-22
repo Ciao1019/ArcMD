@@ -3,6 +3,7 @@ package editor
 import (
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,6 +13,7 @@ type editorMount struct {
 	options      Options
 	applyOptions func()
 	surface      ui.Element
+	scrollbars   uiscroll.Handle
 	revision     *ui.Signal[uint64]
 	next         *ui.FrameLoop
 	glide        *ui.FrameLoop
@@ -103,6 +105,18 @@ func (e *Editor) startScrollLoop() {
 		if m.glide != nil {
 			m.glide.Start()
 		}
+	}
+}
+
+func (e *Editor) notifyScrollbars(dx, dy float32) {
+	if len(e.mounts) == 0 {
+		if m := e.mount; m != nil {
+			m.scrollbars.NotifyScroll(dx, dy)
+		}
+		return
+	}
+	for m := range e.mounts {
+		m.scrollbars.NotifyScroll(dx, dy)
 	}
 }
 
