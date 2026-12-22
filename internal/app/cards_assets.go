@@ -8,7 +8,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/cards"
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -252,10 +251,29 @@ func (a *App) cardBodyForDocument(c *cards.Card, target *document, copies *asset
 }
 
 type cardImageViewport struct {
-	frame       time.Time
-	visible     map[string]bool
+	tiles       map[ui.Element]cardGridImage
+	waiting     map[string]bool
 	mounted     map[string]int
 	trimPending bool
+}
+
+type cardGridImage struct {
+	key  string
+	clip ui.Rect
+}
+
+// Retained tiles can stay visible without painting on a selection change.
+// Use the tile's current bounds, not the set of draws in the last frame.
+func (v *cardImageViewport) visibleKeys() map[string]bool {
+	keep := make(map[string]bool, len(v.tiles))
+	for el, tile := range v.tiles {
+		if !el.Bounds().Intersect(tile.clip).Empty() {
+			keep[tile.key] = true
+		} else {
+			delete(v.tiles, el)
+		}
+	}
+	return keep
 }
 
 // A detail or modal may outlive many grid paint frames. Keep its images
@@ -285,7 +303,7 @@ func (a *App) mountedCardImage(c cards.Card, url string) editor.ImageResource {
 			v.trimPending = true
 			ctx.After(0, func() {
 				v.trimPending = false
-				holder.trimImages(v.visible)
+				holder.trimImages(v.visibleKeys())
 			})
 		}
 	})
@@ -294,10 +312,20 @@ func (a *App) mountedCardImage(c cards.Card, url string) editor.ImageResource {
 
 // Keep only the cache key in each tile. Painting an offscreen tile must
 // neither start a decode nor keep an evicted bitmap alive in a draw closure.
-func (a *App) gridCover(c cards.Card) func(*ui.Painter, ui.Rect) *ui.Bitmap {
+func (a *App) gridCover(c cards.Card, el ui.Element) func(*ui.Painter, ui.Rect) *ui.Bitmap {
 	var key string
+	var viewport *cardImageViewport
+	ui.OnCleanup(func() {
+		if viewport != nil {
+			delete(viewport.tiles, el)
+		}
+	})
 	return func(p *ui.Painter, r ui.Rect) *ui.Bitmap {
-		if p.Visible().Intersect(r).Empty() {
+		clip := p.Visible()
+		if clip.Intersect(r).Empty() {
+			if viewport != nil {
+				delete(viewport.tiles, el)
+			}
 			return nil
 		}
 		holder := a.cardImgDocs[c.SpaceID]
@@ -309,12 +337,8 @@ func (a *App) gridCover(c cards.Card) func(*ui.Painter, ui.Rect) *ui.Bitmap {
 			res = holder.imgCache[key].resource
 		}
 		if holder != nil && key != "" {
-			v := holder.cardViewport
-			if v.frame != a.now {
-				clear(v.visible)
-				v.frame = a.now
-			}
-			v.visible[key] = true
+			viewport = holder.cardViewport
+			viewport.tiles[el] = cardGridImage{key, clip}
 		}
 		return res.Bitmap
 	}
@@ -350,7 +374,19 @@ func (a *App) loadCardImage(c cards.Card, url string, allowRemote bool, cacheKey
 	holder, ok := a.cardImgDocs[sp.ID]
 	if !ok || holder.space != sp {
 		a.releaseNoteResource(holder)
-		holder = &document{cardViewport: &cardImageViewport{visible: map[string]bool{}}, space: sp, rel: rel, onImageChange: func() {
+		viewport := &cardImageViewport{tiles: make(map[ui.Element]cardGridImage), waiting: make(map[string]bool)}
+		holder = &document{cardViewport: viewport, space: sp, rel: rel, onImageChange: func(key string) {
+			for el, tile := range viewport.tiles {
+				if tile.key == key {
+					el.Repaint()
+				}
+			}
+			// A decode requested only by grid tiles is complete after their
+			// repaint. Don't remount the detail editor, filters or other tiles.
+			if !viewport.waiting[key] {
+				return
+			}
+			delete(viewport.waiting, key)
 			if a.cardLightbox.IsOpen() {
 				a.cardLightbox.InvalidateImage("", nil)
 			}
@@ -360,14 +396,12 @@ func (a *App) loadCardImage(c cards.Card, url string, allowRemote bool, cacheKey
 			if a.cardPicker.detailEd != nil && a.cardPicker.detailEd.ImageViewerOpen() {
 				a.cardPicker.detailEd.InvalidateImage("")
 			}
-			// Defer rebuilding the card grid while a lightbox is open so the
-			// blurred backdrop stays smooth, but NEVER drop the refresh: flush
-			// it as soon as the viewer closes so no card tile ever stalls blank.
+			// Keep the viewer mounted until its close callback flushes the detail.
 			if a.isImageViewerActive() {
 				a.cardImgDirty = true
 				return
 			}
-			a.cardGen++
+			a.cardImageGen++
 		}}
 		a.cardImgDocs[sp.ID] = holder
 	}
@@ -376,7 +410,11 @@ func (a *App) loadCardImage(c cards.Card, url string, allowRemote bool, cacheKey
 			*cacheKey = url
 		}
 		if allowRemote {
-			return a.remoteImageResource(holder, url)
+			res := a.remoteImageResource(holder, url)
+			if res.Loading {
+				holder.cardViewport.waiting[url] = true
+			}
+			return res
 		}
 		// Scrolling the library, searching or editing a draft should not send
 		// a request to a third-party image host. An open detail can fetch it.
@@ -395,7 +433,11 @@ func (a *App) loadCardImage(c cards.Card, url string, allowRemote bool, cacheKey
 	if cacheKey != nil {
 		*cacheKey = full
 	}
-	return holder.imageResourceFrom(full, full, a.asyncPost())
+	res := holder.imageResourceFrom(full, full, a.asyncPost())
+	if allowRemote && res.Loading {
+		holder.cardViewport.waiting[full] = true
+	}
+	return res
 }
 
 // flushPendingCardImages applies any card image refresh that was deferred while

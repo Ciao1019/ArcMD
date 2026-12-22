@@ -212,7 +212,7 @@ type document struct {
 	suspendWhenUnmounted bool
 	// Read-only card previews have no resident editor. Rebuild their retained
 	// views when an asynchronous image load finishes.
-	onImageChange func()
+	onImageChange func(string)
 	// closed is set once the document is no longer resident, cancelling any
 	// queued background image decodes and releasing cached bitmaps.
 	closed atomic.Bool
@@ -2039,7 +2039,10 @@ func (d *document) startAsyncDatabaseAutosave(post func(func())) {
 // imageDecodeSem bounds concurrent background image decodes so rapid navigation
 // across image-heavy documents cannot fan out hundreds of simultaneous decoders.
 var (
-	imageDecodeSem     = make(chan struct{}, 2)
+	imageDecodeSem = make(chan struct{}, 2)
+	// Let a visible group of card photos use up to two additional cores.
+	// Large files and animations stay on the shared two-decode budget.
+	cardDecodeExtra    = make(chan struct{}, min(2, max(0, runtime.GOMAXPROCS(0)/2-2)))
 	activeImageDecodes atomic.Int32
 )
 
@@ -2336,7 +2339,7 @@ func (d *document) invalidateImage(url string) {
 		return
 	}
 	if d.onImageChange != nil {
-		d.onImageChange()
+		d.onImageChange(url)
 	}
 	if d.ed != nil {
 		d.ed.InvalidateImage(url)
@@ -2444,13 +2447,9 @@ func (d *document) seedImageCache(key, full string, img image.Image) {
 // viewport trimmer. Evict on completion, including newly seeded edits.
 func (d *document) trimCardImages(key string) {
 	if d.cardViewport != nil {
-		keep := d.cardViewport.visible
-		pinned := keep[key]
+		keep := d.cardViewport.visibleKeys()
 		keep[key] = true
 		d.trimImages(keep)
-		if !pinned {
-			delete(keep, key)
-		}
 	}
 }
 
@@ -2518,19 +2517,31 @@ func (d *document) imageResourceFrom(full, url string, post func(func())) editor
 		lastUsed: d.imgClock,
 		resource: placeholder,
 	}
+	var extra chan struct{}
+	if d.cardViewport != nil && size <= 12<<20 && w > 0 && h > 0 && w <= (8<<20)/h {
+		switch strings.ToLower(filepath.Ext(full)) {
+		case ".jpg", ".jpeg", ".png":
+			extra = cardDecodeExtra
+		}
+	}
 	activeImageDecodes.Add(1)
 	go func() {
 		defer activeImageDecodes.Add(-1)
 		if d.closed.Load() {
 			return
 		}
-		imageDecodeSem <- struct{}{}
+		sem := imageDecodeSem
+		select {
+		case sem <- struct{}{}:
+		case extra <- struct{}{}:
+			sem = extra
+		}
 		if d.closed.Load() {
-			<-imageDecodeSem
+			<-sem
 			return
 		}
 		decoded := decodeLocalImageSync(full)
-		<-imageDecodeSem
+		<-sem
 		if d.closed.Load() {
 			return
 		}

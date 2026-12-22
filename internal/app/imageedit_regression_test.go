@@ -150,6 +150,89 @@ func TestImageRefsDetectNewDocumentBeforeWatcher(t *testing.T) {
 	}
 }
 
+func TestCardLibrarySwitchKeepsVisibleImages(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Resize(1800, 1000)
+	sp := a.state.ActiveSpace()
+	dir := filepath.Join(sp.Root, cards.DirName, "assets")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	ink := color.RGBA{R: 100, A: 255}
+	data := encodeSolidPNG(t, 1920, 1200, ink)
+	var items []cards.Card
+	for i := range 6 {
+		title := fmt.Sprintf("Switch %d", i)
+		src := fmt.Sprintf("assets/%d.png", i)
+		if err := os.WriteFile(filepath.Join(sp.Root, cards.DirName, src), data, 0644); err != nil {
+			t.Fatal(err)
+		}
+		c, _, err := cards.Save(sp.Root, cards.Card{SpaceID: sp.ID, Title: title, Kind: cards.KindImage, Cover: src, Body: "![image](" + src + ")"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SpaceID = sp.ID
+		items = append(items, c)
+	}
+	a.openCardInLibrary(items[0].ID, sp.ID)
+	a.search.async = true
+	ready := make(chan func(), 64)
+	a.runAsync = func(fn func()) { ready <- fn }
+	gen := a.cardGen
+	settle(tt)
+	h := a.cardImgDocs[sp.ID]
+	for i := range items {
+		select {
+		case finish := <-ready:
+			finish()
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing image", i)
+		}
+		tt.Frame()
+	}
+	settle(tt)
+	if gen != a.cardGen {
+		t.Fatal("image decode rebuilt the library")
+	}
+	checkPaint := func() {
+		t.Helper()
+		if h == nil || len(h.cardViewport.tiles) != len(items) {
+			t.Fatal("expected all six covers on screen")
+		}
+		frame := tt.Image()
+		for el, tile := range h.cardViewport.tiles {
+			r := el.Bounds()
+			got := frame.RGBAAt(int(r.X+r.W/2), int(r.Y+r.H/2))
+			if got != ink {
+				t.Fatalf("cover %s painted %v, want %v", tile.key, got, ink)
+			}
+		}
+	}
+	checkPaint()
+	for _, c := range items {
+		if err := tt.Click(c.Title); err != nil {
+			t.Fatal(err)
+		}
+		for range 4 {
+			tt.Frame()
+			for _, item := range items {
+				key := filepath.Join(sp.Root, cards.DirName, item.CoverImage)
+				if h.imgCache[key].resource.Bitmap == nil {
+					t.Fatalf("selecting %s lost %s, cache=%d visible=%d", c.Title, item.Title, len(h.imgCache), len(h.cardViewport.tiles))
+				}
+			}
+		}
+		if a.cardUI.selectedID != c.ID {
+			t.Fatal("card selection did not change", c.Title)
+		}
+		checkPaint()
+	}
+	a.cardUI.kind = cards.KindImage
+	a.modelChanged()
+	settle(tt)
+	checkPaint()
+}
+
 func TestCardDetailImagesStayLoadedAcrossRefresh(t *testing.T) {
 	const body = "![cover](assets/repeated.png)\n\n![a](assets/a.png)\n\n![b](assets/b.png)\n\n![c](assets/c.png)"
 	a, c := newCardImageFixture(t, body)
