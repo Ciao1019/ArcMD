@@ -386,6 +386,7 @@ func (m *MindMap) addChildNode(e *Editor, nodeID, mode string) bool {
 		return false
 	}
 	var newBlk *document.Block
+	promoteParagraph := false
 	if nodeID == "__map_root__" {
 		if mode == "todo" {
 			newBlk = &document.Block{ID: document.NewID(), Kind: "todo", Runs: []document.Run{{Text: ""}}}
@@ -399,6 +400,9 @@ func (m *MindMap) addChildNode(e *Editor, nodeID, mode string) bool {
 			indent := 0
 			if isList(parent.Kind) {
 				indent = parent.Indent + 1
+			} else if parent.Kind == "paragraph" {
+				promoteParagraph = true
+				indent = parent.Indent + 1
 			}
 			newBlk = &document.Block{ID: document.NewID(), Kind: "todo", Indent: indent, Runs: []document.Run{{Text: ""}}}
 		case parent.Kind == "heading":
@@ -409,6 +413,9 @@ func (m *MindMap) addChildNode(e *Editor, nodeID, mode string) bool {
 			}
 		case isList(parent.Kind):
 			newBlk = &document.Block{ID: document.NewID(), Kind: parent.Kind, Indent: parent.Indent + 1, Runs: []document.Run{{Text: ""}}}
+		case parent.Kind == "paragraph":
+			promoteParagraph = true
+			newBlk = &document.Block{ID: document.NewID(), Kind: "bullet", Indent: parent.Indent + 1, Runs: []document.Run{{Text: ""}}}
 		default:
 			newBlk = &document.Block{ID: document.NewID(), Kind: "bullet", Indent: parent.Indent, Runs: []document.Run{{Text: ""}}}
 		}
@@ -419,6 +426,9 @@ func (m *MindMap) addChildNode(e *Editor, nodeID, mode string) bool {
 	m.tree.SetFolded(nodeID, false)
 	e.Engine.Edit(func() {
 		blocks := e.Doc.Blocks
+		if promoteParagraph && start < len(blocks) && blocks[start].Kind == "paragraph" {
+			blocks[start].Kind = "bullet"
+		}
 		next := make([]*document.Block, 0, len(blocks)+1)
 		next = append(next, blocks[:end]...)
 		next = append(next, newBlk)
