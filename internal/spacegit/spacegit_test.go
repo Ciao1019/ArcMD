@@ -3,6 +3,7 @@ package spacegit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -401,5 +402,84 @@ func TestDiscardBranchOpsAndPathSecurity(t *testing.T) {
 
 	if got := ExpandHomePath("~/ssh_key"); strings.HasPrefix(got, "~/") {
 		t.Fatalf("expected ~ expanded, got %q", got)
+	}
+}
+
+func TestStatusAheadBehindAfterMergeCommit(t *testing.T) {
+	ctx := context.Background()
+
+	bareDir := t.TempDir()
+	if _, err := git.PlainInitWithOptions(bareDir, &git.PlainInitOptions{
+		InitOptions: git.InitOptions{DefaultBranch: plumbing.NewBranchReferenceName("main")},
+		Bare:        true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	cloneA := t.TempDir()
+	cloneB := t.TempDir()
+	writeTestFile(t, cloneA, "shared.md", "v0\n")
+	if err := Init(cloneA); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetRemote(cloneA, "origin", bareDir); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		writeTestFile(t, cloneA, "shared.md", fmt.Sprintf("v%d\n", i))
+		if _, err := CommitAll(cloneA, fmt.Sprintf("Base %d", i), "", "Alice", "a@e.com"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Push(ctx, cloneA, RemoteConfig{Name: "origin"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git.PlainClone(cloneB, false, &git.CloneOptions{URL: bareDir}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Diverge with non-conflicting changes on separate files.
+	writeTestFile(t, cloneA, "remote.md", "from remote\n")
+	if _, err := CommitAll(cloneA, "Remote change", "", "Alice", "a@e.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Push(ctx, cloneA, RemoteConfig{Name: "origin"}); err != nil {
+		t.Fatal(err)
+	}
+
+	writeTestFile(t, cloneB, "local.md", "from local\n")
+	if _, err := CommitAll(cloneB, "Local change", "", "Bob", "b@e.com"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pull auto-merges into a 2-parent merge commit [local, remote].
+	res, err := Pull(ctx, cloneB, RemoteConfig{Name: "origin"})
+	if err != nil || !res.AutoMerged {
+		t.Fatalf("expected AutoMerged pull, got res=%+v err=%v", res, err)
+	}
+
+	// Only {mergeCommit, localCommit} are ahead of origin/main; Behind must be 0.
+	snap, err := Status(cloneB)
+	if err != nil {
+		t.Fatalf("Status(cloneB): %v", err)
+	}
+	if snap.Ahead != 2 || snap.Behind != 0 {
+		t.Fatalf("after local merge commit: got Ahead=%d Behind=%d, want Ahead=2 Behind=0", snap.Ahead, snap.Behind)
+	}
+
+	// Symmetrically, once cloneB pushes its merge commit and cloneA fetches,
+	// cloneA must see Ahead=0, Behind=2 (not walking into the 6 shared base commits).
+	if _, err := Push(ctx, cloneB, RemoteConfig{Name: "origin"}); err != nil {
+		t.Fatalf("Push(cloneB): %v", err)
+	}
+	if err := Fetch(ctx, cloneA, RemoteConfig{Name: "origin"}); err != nil {
+		t.Fatalf("Fetch(cloneA): %v", err)
+	}
+	snapA, err := Status(cloneA)
+	if err != nil {
+		t.Fatalf("Status(cloneA): %v", err)
+	}
+	if snapA.Ahead != 0 || snapA.Behind != 2 {
+		t.Fatalf("after remote merge commit: got Ahead=%d Behind=%d, want Ahead=0 Behind=2", snapA.Ahead, snapA.Behind)
 	}
 }
