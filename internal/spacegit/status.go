@@ -1,6 +1,7 @@
 package spacegit
 
 import (
+	"container/heap"
 	"encoding/json"
 	"errors"
 	"os"
@@ -316,46 +317,126 @@ func classifyAndDiffWorking(root string, headTree *object.Tree, rel string, fs *
 	return fc
 }
 
+const (
+	aheadBehindLimit = 200
+	aheadBehindWalk  = 4096
+	abFlagLocal      = uint8(1 << 0)
+	abFlagRemote     = uint8(1 << 1)
+	abFlagCommon     = abFlagLocal | abFlagRemote
+)
+
+type commitMaxHeap []*object.Commit
+
+func (h commitMaxHeap) Len() int { return len(h) }
+func (h commitMaxHeap) Less(i, j int) bool {
+	ti, tj := h[i].Committer.When, h[j].Committer.When
+	if !ti.Equal(tj) {
+		return ti.After(tj)
+	}
+	return string(h[i].Hash[:]) > string(h[j].Hash[:])
+}
+func (h commitMaxHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
+func (h *commitMaxHeap) Push(x any)   { *h = append(*h, x.(*object.Commit)) }
+func (h *commitMaxHeap) Pop() any {
+	old := *h
+	n := len(old)
+	c := old[n-1]
+	old[n-1] = nil
+	*h = old[:n-1]
+	return c
+}
+
 func aheadBehind(repo *git.Repository, local, remote *object.Commit) (ahead, behind int) {
 	if local.Hash == remote.Hash {
 		return 0, 0
 	}
-	bases, err := local.MergeBase(remote)
-	if err != nil || len(bases) == 0 {
-		// Fallback to bounded ancestor counts.
-		return countAncestors(repo, local, remote.Hash, 200), countAncestors(repo, remote, local.Hash, 200)
+	flags := map[plumbing.Hash]uint8{
+		local.Hash:  abFlagLocal,
+		remote.Hash: abFlagRemote,
 	}
-	baseHash := bases[0].Hash
-	ahead = countAncestors(repo, local, baseHash, 200)
-	behind = countAncestors(repo, remote, baseHash, 200)
-	return ahead, behind
-}
+	commits := map[plumbing.Hash]*object.Commit{
+		local.Hash:  local,
+		remote.Hash: remote,
+	}
+	inHeap := map[plumbing.Hash]bool{
+		local.Hash:  true,
+		remote.Hash: true,
+	}
+	pq := &commitMaxHeap{local, remote}
+	heap.Init(pq)
 
-func countAncestors(repo *git.Repository, start *object.Commit, stop plumbing.Hash, limit int) int {
-	if start.Hash == stop {
-		return 0
-	}
-	visited := map[plumbing.Hash]bool{stop: true}
-	queue := []*object.Commit{start}
-	count := 0
-	for len(queue) > 0 && count < limit {
-		cur := queue[0]
-		queue = queue[1:]
-		if visited[cur.Hash] {
-			continue
+	hasNonCommon := func() bool {
+		for _, c := range *pq {
+			if flags[c.Hash] != abFlagCommon {
+				return true
+			}
 		}
-		visited[cur.Hash] = true
-		count++
-		for _, ph := range cur.ParentHashes {
-			if visited[ph] {
+		return false
+	}
+
+	markVisitedCommon := func(start plumbing.Hash) {
+		stack := []plumbing.Hash{start}
+		for len(stack) > 0 {
+			h := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			c, ok := commits[h]
+			if !ok {
 				continue
 			}
-			if pc, err := repo.CommitObject(ph); err == nil {
-				queue = append(queue, pc)
+			for _, ph := range c.ParentHashes {
+				if pf, seen := flags[ph]; seen && pf != abFlagCommon {
+					flags[ph] = abFlagCommon
+					stack = append(stack, ph)
+				}
 			}
 		}
 	}
-	return count
+
+	steps := 0
+	for pq.Len() > 0 && hasNonCommon() && steps < aheadBehindWalk {
+		cur := heap.Pop(pq).(*object.Commit)
+		delete(inHeap, cur.Hash)
+		steps++
+		f := flags[cur.Hash]
+		for _, ph := range cur.ParentHashes {
+			prev, seen := flags[ph]
+			next := prev | f
+			if seen && next == prev {
+				continue
+			}
+			flags[ph] = next
+			if next == abFlagCommon && seen {
+				markVisitedCommon(ph)
+			}
+			pc, ok := commits[ph]
+			if !ok {
+				var err error
+				pc, err = repo.CommitObject(ph)
+				if err != nil {
+					continue
+				}
+				commits[ph] = pc
+			}
+			if !inHeap[ph] {
+				heap.Push(pq, pc)
+				inHeap[ph] = true
+			}
+		}
+	}
+
+	for _, f := range flags {
+		switch f {
+		case abFlagLocal:
+			if ahead < aheadBehindLimit {
+				ahead++
+			}
+		case abFlagRemote:
+			if behind < aheadBehindLimit {
+				behind++
+			}
+		}
+	}
+	return ahead, behind
 }
 
 func extractConflictSnippets(baseText, localText, remoteText string, maxSnippets int) []ConflictSnippet {
