@@ -224,7 +224,9 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 	var treeNodes []*vault.Node
 	treeLoaded := false
 	cardsTouched, cardMarkdownTouched, cardFullReset := false, false, false
+	var touchedCardMarkdown []string
 	var touchedCardAssets []string
+	var touchedSpaceImages []string
 	var touchedCommentSidecars map[string]bool
 	for _, e := range events {
 		if e.Path == "." || within(e.Path, cards.DirName) || within(e.OldPath, cards.DirName) {
@@ -234,6 +236,12 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 				cardMarkdownTouched = true
 			} else if vault.IsMarkdown(e.Path) || vault.IsMarkdown(e.OldPath) {
 				cardMarkdownTouched = true
+				if within(e.Path, cards.DirName) && vault.IsMarkdown(e.Path) {
+					touchedCardMarkdown = append(touchedCardMarkdown, e.Path)
+				}
+				if e.OldPath != "" && within(e.OldPath, cards.DirName) && vault.IsMarkdown(e.OldPath) {
+					touchedCardMarkdown = append(touchedCardMarkdown, e.OldPath)
+				}
 			} else {
 				if within(e.Path, cards.DirName) {
 					touchedCardAssets = append(touchedCardAssets, e.Path)
@@ -241,6 +249,13 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 				if e.OldPath != "" && within(e.OldPath, cards.DirName) {
 					touchedCardAssets = append(touchedCardAssets, e.OldPath)
 				}
+			}
+		} else {
+			if isDisplayImageExt(e.Path) {
+				touchedSpaceImages = append(touchedSpaceImages, e.Path)
+			}
+			if e.OldPath != "" && isDisplayImageExt(e.OldPath) {
+				touchedSpaceImages = append(touchedSpaceImages, e.OldPath)
 			}
 		}
 		ep := filepath.ToSlash(e.Path)
@@ -308,38 +323,61 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 	if removedLocks {
 		a.saveState()
 	}
-	if cardsTouched && a.cardIndex != nil {
+	if cardsTouched || len(touchedSpaceImages) > 0 {
 		cachedAssetChanged := false
 		noteAssetChanged := false
 		if cardFullReset {
+			if a.cardThumbs != nil {
+				a.cardThumbs.InvalidateSpace(sp.Root)
+			}
 			a.releaseNoteResource(a.cardImgDocs[id])
 			delete(a.cardImgDocs, id)
 			cachedAssetChanged = true
 			noteAssetChanged = true
-		} else if len(touchedCardAssets) > 0 {
-			// Surgically clear ONLY the specific modified card asset(s) instead
-			// of destroying the entire space's decoded card image cache. Writing
+		} else {
+			// Surgically clear ONLY the specific modified asset(s) instead of
+			// destroying the entire space's decoded card image cache. Writing
 			// an unrelated sibling copy (e.g. annotated copy) leaves all card
 			// covers untouched and avoids re-decode storms or blank frames.
 			holder := a.cardImgDocs[id]
-			for _, rel := range touchedCardAssets {
+			invalidateAsset := func(rel string, underCards bool) {
 				full, err := vault.Resolve(sp.Root, rel)
 				if err != nil {
-					continue
+					return
 				}
-				// Embedded notes own separate resources. A fresh grid bitmap
-				// cannot establish that an embedded cover has been refreshed.
-				noteAssetChanged = true
+				if underCards {
+					// Embedded notes own separate resources. A fresh grid bitmap
+					// cannot establish that an embedded cover has been refreshed.
+					noteAssetChanged = true
+				}
 				if holder != nil && a.wroteRecently(full) && holder.isCachedImageFresh(full, full) {
-					continue
+					return
+				}
+				if a.cardThumbs != nil {
+					a.cardThumbs.InvalidateFile(full)
+				}
+				// Strip-only posters live outside the document bitmap cache.
+				if holder != nil && holder.cardViewport != nil {
+					for el, tile := range holder.cardViewport.stripTiles {
+						if tile.key == full {
+							el.Repaint()
+						}
+					}
 				}
 				if holder != nil && holder.hasCachedImage(full) {
 					holder.clearImageCache(full)
 					cachedAssetChanged = true
+					noteAssetChanged = true
 				}
 			}
+			for _, rel := range touchedCardAssets {
+				invalidateAsset(rel, true)
+			}
+			for _, rel := range touchedSpaceImages {
+				invalidateAsset(rel, false)
+			}
 		}
-		if noteAssetChanged {
+		if noteAssetChanged && a.cardIndex != nil {
 			for key, entry := range a.noteCache {
 				if res := entry.resource; res != nil && res.space == sp && cards.IsCardPath(res.rel) {
 					a.noteRevision++
@@ -352,9 +390,17 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 		// actual bytes before treating a watch event as our own echo.
 		if cardMarkdownTouched {
 			if len(events) != 1 || !a.indexedCardWrite(sp, events[0]) {
-				a.refreshCards()
+				if cardFullReset {
+					a.markCardIndexAllDirty()
+				} else {
+					a.markCardIndexPathsDirty(sp.ID, touchedCardMarkdown...)
+				}
+				if a.cardIndex != nil {
+					a.refreshCards()
+				}
 			}
-		} else if cachedAssetChanged {
+		}
+		if cachedAssetChanged && a.cardIndex != nil {
 			if a.isImageViewerActive() {
 				a.cardImgDirty = true
 			} else {

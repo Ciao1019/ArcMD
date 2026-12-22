@@ -132,6 +132,9 @@ func mutatedSiblingName(full, suffix string) string {
 func (a *App) invalidateReplacedImageCaches(d *document, full, src string, updated image.Image) {
 	a.markSelfWrite(full)
 	a.invalidateResolvedImages()
+	if a.cardThumbs != nil && full != "" {
+		a.cardThumbs.InvalidateFile(full)
+	}
 	// The same relative URL can name unrelated files in different folders.
 	// Match the resolved file, including aliases with different relative URLs.
 	for _, doc := range a.residentDocuments() {

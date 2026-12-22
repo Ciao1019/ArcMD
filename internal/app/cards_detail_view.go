@@ -173,14 +173,14 @@ func (a *App) libraryCardDetailContent(t *ui.Theme, c cards.Card, width float32)
 											idx := i
 											u := imgURL
 											active := c.CoverImage == u
-											ires := a.mountedCardImage(c, u)
 											th := ui.ButtonBase().Key(fmt.Sprintf("card-detail-cover-pick:%d", idx)).
 												Style(style.Width(42), style.Height(28), style.Radius(5), style.Overflow(style.Clip), style.Background(ink.Alpha(0.06)), style.BorderWidth(1.5), style.BorderColor(cardSurfaceBorder(t, active)), style.Cursor(style.CursorPointer), style.NoShrink(true)).
 												FocusRingOffset(-1.5).
 												Label(fmt.Sprintf(i18n.T("设为封面 %d"), idx+1))
+											thumb := a.cardStripCover(c, u, nil, th)
 											th.Draw(func(p *ui.Painter, r ui.Rect) {
-												if ires.Bitmap != nil {
-													p.Clip(r, 4, func() { p.Image(ires.Bitmap, r, ui.Cover) })
+												if bmp := thumb(p, r); bmp != nil {
+													p.Clip(r, 4, func() { p.Image(bmp, r, ui.Cover) })
 												}
 											})
 											th.OnClick(func() {
@@ -202,6 +202,7 @@ func (a *App) libraryCardDetailContent(t *ui.Theme, c cards.Card, width float32)
 		// so read-only viewing (with full selection/copy, formulas, lists, code)
 		// and inline quick editing occupy the exact same box with zero jitter.
 		ed := a.ensureCardDetailEditor(c, coverShown)
+		a.mountCardEditorKeep(c, ed)
 		edTheme := *t
 		edTheme.Background = style.Transparent
 		edTheme.Text = ink.Alpha(0.9)
@@ -415,6 +416,7 @@ func (a *App) cardPickerDetailPanel(t *ui.Theme, c cards.Card, width float32) {
 		// Unified scrollable interactive rich-text view: Header (title + cover) +
 		// selectable/editable Body + Metadata Footer scroll together seamlessly.
 		ed := a.ensureCardPickerEditor(c, coverShown)
+		a.mountCardEditorKeep(c, ed)
 		edTheme := *t
 		edTheme.Background = style.Transparent
 		edTheme.Text = ink.Alpha(0.92)

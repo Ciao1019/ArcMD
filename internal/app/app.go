@@ -111,6 +111,7 @@ type App struct {
 
 	// Knowledge cards index, modal/picker state, and virtual image holders (cards.go).
 	cardIndex       *cards.Index
+	cardIdx         cardIndexState
 	cardGen         uint64
 	cardImageGen    uint64
 	cardImgDirty    bool
@@ -119,6 +120,7 @@ type App struct {
 	cardPicker      cardPickerState
 	cardDeleteModal cardDeleteModalState
 	cardImgDocs     map[string]*document
+	cardThumbs      *cardThumbManager
 	cardLightbox    editor.ImageViewer
 
 	cfg                 Config
@@ -996,6 +998,9 @@ func (a *App) closeMain(w mainWindow, goos string) bool {
 	a.cancelLongImage()
 	a.cancelDOCX()
 	a.clearDBThumbCache("")
+	if a.cardThumbs != nil {
+		a.cardThumbs.Close()
+	}
 	a.stopAgentIPC()
 	a.closePlugins()
 	a.destroyTray()

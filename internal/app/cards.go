@@ -204,25 +204,213 @@ func (a *App) cardSpaceRefs() []cards.SpaceRef {
 	return refs
 }
 
-func (a *App) ensureCardIndex() *cards.Index {
+type cardIndexState struct {
+	busy  bool
+	again bool
+
+	writeSeq   uint64
+	indexedSeq uint64
+	forceKeys  map[string]bool
+	forceAll   bool
+}
+
+func (a *App) cardIndexCachePath() string {
+	if a.cfg.ConfigDir == "" {
+		return ""
+	}
+	return filepath.Join(a.cfg.ConfigDir, "cache", "cards-index.bin")
+}
+
+func (a *App) cardIndexPost() func(func()) {
+	if !a.search.async {
+		return nil
+	}
+	post := a.runAsync
+	if post == nil && a.win != nil {
+		post = a.win.Update
+	}
+	return post
+}
+
+func (a *App) markCardIndexPathsDirty(spaceID string, rels ...string) {
+	st := &a.cardIdx
+	st.writeSeq++
+	if st.forceKeys == nil {
+		st.forceKeys = make(map[string]bool)
+	}
+	for _, rel := range rels {
+		clean := strings.TrimPrefix(path.Clean(strings.ReplaceAll(strings.TrimSpace(rel), `\`, "/")), "/")
+		if clean == "" || clean == "." {
+			continue
+		}
+		st.forceKeys[spaceID+"\x00"+clean] = true
+	}
+}
+
+func (a *App) markCardIndexAllDirty() {
+	a.cardIdx.writeSeq++
+	a.cardIdx.forceAll = true
+}
+
+func (a *App) recordSavedCard(sp *space.Space, saved cards.Card, oldRel string) {
+	if sp == nil {
+		return
+	}
+	st := &a.cardIdx
+	st.writeSeq++
+	if st.forceKeys != nil {
+		delete(st.forceKeys, sp.ID+"\x00"+saved.RelPath)
+		if oldRel != "" {
+			delete(st.forceKeys, sp.ID+"\x00"+oldRel)
+		}
+	}
+	var mod time.Time
+	var size int64
+	if full, err := vault.Resolve(sp.Root, saved.RelPath); err == nil {
+		if info, stErr := os.Stat(full); stErr == nil {
+			mod = info.ModTime()
+			size = info.Size()
+		}
+	}
+	if mod.IsZero() {
+		mod = saved.Modified
+	}
 	if a.cardIndex == nil {
 		a.cardIndex = cards.NewIndex()
-		a.cardIndex.Refresh(a.cardSpaceRefs())
+	}
+	a.cardIndex = a.cardIndex.WithSaved(saved, oldRel, sp.Root, mod, size)
+	a.noteRevision++
+	if a.isImageViewerActive() {
+		a.cardImgDirty = true
+	} else {
+		a.cardGen++
+	}
+}
+
+func (a *App) recordDeletedCard(sp *space.Space, rel string) {
+	if sp == nil || rel == "" {
+		return
+	}
+	st := &a.cardIdx
+	st.writeSeq++
+	if st.forceKeys != nil {
+		delete(st.forceKeys, sp.ID+"\x00"+rel)
+	}
+	if a.cardIndex != nil {
+		a.cardIndex = a.cardIndex.WithoutRel(sp.ID, rel)
+	}
+	a.noteRevision++
+	a.cardGen++
+	a.pruneCardNoteCache()
+}
+
+func (a *App) ensureCardIndex() *cards.Index {
+	if a.cardIndex == nil {
+		a.refreshCards()
 	}
 	return a.cardIndex
 }
 
-// refreshCards rescans all spaces' card directories incrementally and wakes
-// any embedded card views or related-card sidebars.
+// refreshCards rescans all spaces' card directories incrementally without
+// mutating active snapshots and wakes any embedded card views or related-card
+// sidebars. In desktop async mode, disk scanning runs in the background while
+// stale snapshots from superseded writes/watcher events are discarded safely.
 func (a *App) refreshCards() {
-	if a.cardIndex == nil {
+	st := &a.cardIdx
+	if st.busy {
+		st.again = true
+		return
+	}
+	cold := a.cardIndex == nil
+	if cold {
 		a.cardIndex = cards.NewIndex()
 	}
-	a.cardIndex.Refresh(a.cardSpaceRefs())
-	a.cardGen++
-	a.noteRevision++
-	a.pruneCardNoteCache()
-	a.modelChanged()
+	prev := a.cardIndex
+	refs := a.cardSpaceRefs()
+	cachePath := a.cardIndexCachePath()
+	snapSeq := st.writeSeq
+	persist := snapSeq != st.indexedSeq
+	forceAll := st.forceAll
+	var forceKeys map[string]bool
+	if len(st.forceKeys) > 0 {
+		forceKeys = make(map[string]bool, len(st.forceKeys))
+		for k, v := range st.forceKeys {
+			forceKeys[k] = v
+		}
+	}
+	st.forceAll = false
+	st.forceKeys = nil
+	st.busy = true
+
+	done := func(ix *cards.Index, changed bool) {
+		st.busy = false
+		if st.writeSeq != snapSeq {
+			// A local save, delete, or watcher invalidation arrived while this
+			// background scan was running. Drop the stale snapshot and re-run
+			// against the newer index state.
+			if forceAll {
+				st.forceAll = true
+			}
+			if len(forceKeys) > 0 {
+				if st.forceKeys == nil {
+					st.forceKeys = make(map[string]bool, len(forceKeys))
+				}
+				for k, v := range forceKeys {
+					st.forceKeys[k] = v
+				}
+			}
+			st.again = false
+			a.refreshCards()
+			return
+		}
+		a.cardIndex = ix
+		st.indexedSeq = snapSeq
+
+		if changed {
+			a.cardGen++
+			a.noteRevision++
+			a.pruneCardNoteCache()
+			a.modelChanged()
+		}
+		if st.again {
+			st.again = false
+			a.refreshCards()
+		}
+	}
+
+	scan := func() (*cards.Index, bool) {
+		// Read the disposable cache on the same worker as the directory scan.
+		// Only publish a verified snapshot for the current set of spaces.
+		loaded := false
+		if cold && cachePath != "" && !forceAll {
+			if ix, err := cards.LoadCache(cachePath, refs); err == nil {
+				prev = ix
+				loaded = true
+			}
+		}
+		next, changed := cards.RefreshSnapshotForced(prev, refs, forceKeys, forceAll)
+		if cachePath != "" && (persist || changed || cold && !loaded) {
+			_ = cards.SaveCache(cachePath, next)
+		}
+		return next, changed || loaded
+	}
+	post := a.cardIndexPost()
+	if post == nil {
+		ix, changed := scan()
+		done(ix, changed)
+		if !changed {
+			a.cardGen++
+			a.noteRevision++
+			a.pruneCardNoteCache()
+			a.modelChanged()
+		}
+		return
+	}
+
+	go func() {
+		ix, changed := scan()
+		post(func() { done(ix, changed) })
+	}()
 }
 
 // A refresh can be the file watcher's echo of our own write. The section
@@ -654,6 +842,7 @@ func (a *App) saveCardModal() bool {
 	}
 
 	a.syncSavedCard(sp, saved, oldRel)
+	a.recordSavedCard(sp, saved, oldRel)
 
 	isNew := m.isNew
 	insertInto := m.insertInto
@@ -1412,6 +1601,7 @@ func cardSelectionKey(c cards.Card) string {
 func (a *App) clearCardDetailEditor() {
 	if a.cardUI.detailEd != nil {
 		key := a.cardUI.detailEdKey
+		a.clearCardEditorKeep(a.cardUI.detailEd, nil)
 		a.cardUI.detailEd.ClearImages()
 		a.cardUI.detailEd = nil
 		a.evictCardDetailEdCache(key)
@@ -1432,6 +1622,7 @@ func (a *App) evictCardDetailEdCache(key string) {
 	a.cardUI.detailEdCache = slices.DeleteFunc(a.cardUI.detailEdCache, func(e cardDetailEdCacheEntry) bool {
 		if e.key == key {
 			if e.ed != nil {
+				a.clearCardEditorKeep(e.ed, nil)
 				e.ed.ClearImages()
 			}
 			return true
@@ -1452,6 +1643,8 @@ func (a *App) parkCardDetailEditor() {
 		a.clearCardDetailEditor()
 		return
 	}
+	a.clearCardEditorKeep(st.detailEd, nil)
+	st.detailEd.ClearImages()
 	entry := cardDetailEdCacheEntry{
 		key:      st.detailEdKey,
 		body:     st.detailEdBody,
@@ -1469,6 +1662,7 @@ func (a *App) parkCardDetailEditor() {
 	for len(st.detailEdCache) > maxCachedDetailEds {
 		oldest := st.detailEdCache[0]
 		if oldest.ed != nil {
+			a.clearCardEditorKeep(oldest.ed, nil)
 			oldest.ed.ClearImages()
 		}
 		st.detailEdCache = st.detailEdCache[1:]
@@ -1657,6 +1851,7 @@ func (a *App) exitCardQuickEdit(save bool) bool {
 		return false
 	}
 	a.syncSavedCard(sp, saved, oldRel)
+	a.recordSavedCard(sp, saved, oldRel)
 	a.cardUI.detailEditing = false
 	a.cardUI.detailEditKey = ""
 	a.cardUI.selectedID = saved.ID
@@ -1709,12 +1904,14 @@ func (a *App) saveCardCoverSettings(c cards.Card, cover, coverFit string, coverX
 		return false
 	}
 	a.syncSavedCard(sp, saved, oldRel)
+	a.recordSavedCard(sp, saved, oldRel)
 	a.cardUI.detailCoverMoving = false
 	a.cardUI.detailCoverKey = ""
-	if oldRel == saved.RelPath && a.cardIndex != nil && a.cardIndex.UpdateSaved(saved) {
-		a.cardGen++
-		a.noteRevision++
+	if oldRel == saved.RelPath {
 		a.modelChanged()
+		if a.cardIndexPost() != nil {
+			a.refreshCards()
+		}
 	} else {
 		a.refreshCards()
 	}
@@ -1736,6 +1933,7 @@ func (a *App) clearCardPickerEditor() {
 	pk := &a.cardPicker
 	if pk.detailEd != nil {
 		key := pk.detailEdKey
+		a.clearCardEditorKeep(pk.detailEd, nil)
 		pk.detailEd.ClearImages()
 		pk.detailEd = nil
 		a.evictCardPickerEdCache(key)
@@ -1757,6 +1955,7 @@ func (a *App) evictCardPickerEdCache(key string) {
 	pk.detailEdCache = slices.DeleteFunc(pk.detailEdCache, func(e cardDetailEdCacheEntry) bool {
 		if e.key == key {
 			if e.ed != nil {
+				a.clearCardEditorKeep(e.ed, nil)
 				e.ed.ClearImages()
 			}
 			return true
@@ -1769,6 +1968,7 @@ func (a *App) releaseCardPickerEditors() {
 	a.clearCardPickerEditor()
 	for _, entry := range a.cardPicker.detailEdCache {
 		if entry.ed != nil {
+			a.clearCardEditorKeep(entry.ed, nil)
 			entry.ed.ClearImages()
 		}
 	}
@@ -1789,6 +1989,8 @@ func (a *App) parkCardPickerEditor() {
 		a.clearCardPickerEditor()
 		return
 	}
+	a.clearCardEditorKeep(pk.detailEd, nil)
+	pk.detailEd.ClearImages()
 	entry := cardDetailEdCacheEntry{
 		key:      pk.detailEdKey,
 		body:     pk.detailEdBody,
@@ -1806,6 +2008,7 @@ func (a *App) parkCardPickerEditor() {
 	for len(pk.detailEdCache) > maxCachedPickerEds {
 		oldest := pk.detailEdCache[0]
 		if oldest.ed != nil {
+			a.clearCardEditorKeep(oldest.ed, nil)
 			oldest.ed.ClearImages()
 		}
 		pk.detailEdCache = pk.detailEdCache[1:]
@@ -1969,6 +2172,7 @@ func (a *App) exitPickerCardQuickEdit(save bool) bool {
 		return false
 	}
 	a.syncSavedCard(sp, saved, oldRel)
+	a.recordSavedCard(sp, saved, oldRel)
 	pk.detailEditing = false
 	pk.detailEditKey = ""
 	a.clearCardPickerEditor()
@@ -2052,6 +2256,7 @@ func (a *App) insertCardIntoDoc(d *document, c cards.Card, asPlain bool) *editor
 			return nil
 		}
 		c = saved
+		a.recordSavedCard(d.space, saved, "")
 		a.refreshCards()
 	}
 	ed.InsertCardEmbed(cards.EmbedRef(c.RelPath))

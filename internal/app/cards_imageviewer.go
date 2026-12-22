@@ -112,13 +112,13 @@ func (a *App) replaceCurrentCardImageRef(card *cards.Card, target cardImageOccur
 	*card = saved
 	a.invalidateResolvedImages()
 	a.syncSavedCard(sp, saved, oldRel)
-	if oldRel == saved.RelPath && a.cardIndex != nil && a.cardIndex.UpdateSaved(saved) {
-		a.noteRevision++
-		if a.isImageViewerActive() {
-			a.cardImgDirty = true
-		} else {
-			a.cardGen++
+	a.recordSavedCard(sp, saved, oldRel)
+	if oldRel == saved.RelPath {
+		if !a.isImageViewerActive() {
 			a.modelChanged()
+		}
+		if a.cardIndexPost() != nil {
+			a.refreshCards()
 		}
 	} else {
 		a.refreshCards()
@@ -356,6 +356,20 @@ func (a *App) cardImageOptions(c cards.Card, ed *editor.Editor) editor.Options {
 		}
 		return cardImageOccurrenceIndex(mirror.Doc, hidden, idx, t.BlockID, t.InlineAt, t.Src)
 	}
+	var probeImage func(string) editor.ImageResource
+	var trimImages func(map[string]bool) []string
+	if ed != nil {
+		probeImage = func(u string) editor.ImageResource {
+			if data := staged(u); data != nil {
+				return decodeImageBytes(data, true)
+			}
+			a.trackCardEditorImageKey(c, ed, u, false)
+			return a.probeCardImage(c, u, true)
+		}
+		trimImages = func(keep map[string]bool) []string {
+			return a.trimCardEditorImages(c, ed, keep, func(u string) bool { return staged(u) != nil })
+		}
+	}
 	return editor.Options{
 		AllowImageEditInReadOnly: true,
 		OnImageViewerClose:       a.flushPendingCardImages,
@@ -364,8 +378,13 @@ func (a *App) cardImageOptions(c cards.Card, ed *editor.Editor) editor.Options {
 			if data := staged(u); data != nil {
 				return decodeImageBytes(data, true)
 			}
+			if ed != nil {
+				a.trackCardEditorImageKey(c, ed, u, true)
+			}
 			return a.cardImageResource(c, u, true)
 		},
+		ProbeImage:   probeImage,
+		TrimImages:   trimImages,
 		LoadRawImage: raw,
 		RevealImage: func(u string) {
 			if f := full(u); f != "" {

@@ -983,6 +983,8 @@ type cachedImage struct {
 	request        *byte
 	modNano        int64
 	size           int64
+	thumbDropped   *atomic.Bool
+	thumbSide      int // 0 = full display quality; >0 = poster thumbnail maxSide
 	loading        bool
 	pixelsReleased bool
 	lastUsed       uint64
@@ -2465,6 +2467,10 @@ func (d *document) imageResourceWith(url string, post func(func())) editor.Image
 // imageResourceFrom builds the resource of a picture whose file has been
 // resolved already.
 func (d *document) imageResourceFrom(full, url string, post func(func())) editor.ImageResource {
+	return d.imageResourceFromFallback(full, url, post, editor.ImageResource{})
+}
+
+func (d *document) imageResourceFromFallback(full, url string, post func(func()), fallback editor.ImageResource) editor.ImageResource {
 	if d == nil || d.closed.Load() {
 		return editor.ImageResource{}
 	}
@@ -2487,9 +2493,16 @@ func (d *document) imageResourceFrom(full, url string, post func(func())) editor
 		d.imgCache = make(map[string]cachedImage)
 	}
 	if c, ok := d.imgCache[url]; ok && c.full == full && c.modNano == modNano && c.size == size {
-		c.lastUsed = d.imgClock
-		d.imgCache[url] = c
-		return c.resource
+		if c.thumbSide == 0 {
+			c.lastUsed = d.imgClock
+			d.imgCache[url] = c
+			return c.resource
+		}
+		// Existing entry is only a poster thumbnail; keep its bitmap as a
+		// preview fallback while upgrading to full display quality.
+		if c.resource.HasVisual() && !fallback.HasVisual() {
+			fallback = c.resource
+		}
 	}
 
 	if post == nil {
@@ -2498,8 +2511,13 @@ func (d *document) imageResourceFrom(full, url string, post func(func())) editor
 		d.trimCardImages(url)
 		return res
 	}
-	w, h := d.probeLocalImageDims(full, modNano, size)
+	w, h := fallback.Width, fallback.Height
+	if w <= 0 || h <= 0 {
+		w, h = d.probeLocalImageDims(full, modNano, size)
+	}
 	placeholder := editor.ImageResource{
+		Bitmap:  fallback.Bitmap,
+		SVG:     fallback.SVG,
 		Width:   w,
 		Height:  h,
 		Loading: true,
@@ -2582,7 +2600,19 @@ func (d *document) probeImageFrom(full, url string) editor.ImageResource {
 	}
 	modNano, size := info.ModTime().UnixNano(), info.Size()
 	if c, ok := d.imgCache[url]; ok && c.full == full && c.modNano == modNano && c.size == size {
-		return c.resource
+		if c.thumbSide == 0 {
+			return c.resource
+		}
+		w, h := c.resource.Width, c.resource.Height
+		if w <= 0 || h <= 0 {
+			w, h = d.probeLocalImageDims(full, modNano, size)
+		}
+		return editor.ImageResource{
+			Width:    w,
+			Height:   h,
+			Deferred: true,
+			Local:    true,
+		}
 	}
 	w, h := d.probeLocalImageDims(full, modNano, size)
 	return editor.ImageResource{
