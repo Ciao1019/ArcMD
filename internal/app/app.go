@@ -194,6 +194,14 @@ type App struct {
 	// over the content while the pointer is at the window's edge.
 	sidebarHidden bool
 	sidebarResize sidebarResize
+	// navMorph coordinates the staggered flight transition between the left
+	// sidebar and the top tab bar (navmorph.go).
+	navMorph                    navMorphState
+	topTabScroll                uistate.ScrollPosition
+	topExpandedFolder           map[string]string
+	topTabs, sideRows           navAnchors
+	topFavScroll                uistate.ScrollPosition
+	topFavorites, sideFavorites navAnchors
 	// windowWidth is the last known window width, so layout can clamp the
 	// sidebar outside a view callback without calling ui.Current.
 	windowWidth float32

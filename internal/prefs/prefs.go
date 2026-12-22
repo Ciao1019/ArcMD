@@ -143,6 +143,10 @@ type Prefs struct {
 	// window's left edge while the sidebar is folded; the sidebar then opens
 	// only when explicitly toggled.
 	NoSidebarAutoPeek bool `json:"noSidebarAutoPeek,omitempty"`
+	// NoTopTabsOnFold disables switching to the top tab bar when the sidebar is
+	// folded; when true, folding uses the classic pure-fold + left-edge auto-peek
+	// behavior instead.
+	NoTopTabsOnFold bool `json:"noTopTabsOnFold,omitempty"`
 	// PreferPresetPaper uses the selected swatch's background even when
 	// style.json specifies a paper color. Other style fields still apply.
 	PreferPresetPaper bool `json:"preferPresetPaper,omitempty"`

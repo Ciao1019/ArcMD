@@ -282,12 +282,12 @@ func (a *App) sidebar(floating bool) {
 		}
 		top.Children(func() {
 			ui.Spacer()
-			label := i18n.T("收起侧边栏")
-			if floating {
-				label = i18n.T("固定侧边栏")
-			}
-			iconButton("toggle-sidebar", iconSidebar, label, a.withKey(label, "sidebar"), false).OnClick(func() {
-				a.toggleSidebar()
+			ui.Show(func() bool { a.watchModel(); return floating || !a.sharedNavToggle() }, func() {
+				label := i18n.T("收起侧边栏")
+				if floating {
+					label = i18n.T("固定侧边栏")
+				}
+				iconButton("toggle-sidebar", iconSidebar, label, a.withKey(label, "sidebar"), false).OnClick(a.toggleSidebar)
 			})
 		})
 		if sp == nil {
@@ -328,8 +328,7 @@ func (a *App) sidebar(floating bool) {
 						drop     favDrop
 						over     bool
 						renaming string
-						dark     bool
-						darkness int
+						hintDark bool
 					}
 					ui.DynamicOn(func() gridState {
 						a.watchModel()
@@ -338,8 +337,8 @@ func (a *App) sidebar(floating bool) {
 							doc:      a.doc,
 							over:     topFavOver.Get(),
 							renaming: a.renaming,
-							dark:     a.look.Dark,
-							darkness: int(a.look.darkness*100 + 0.5),
+							// Only the empty hint still chooses its colors at mount.
+							hintDark: len(a.state.Favorites) == 0 && a.look.Dark,
 						}
 						if a.favDrop != nil {
 							k.drop = *a.favDrop
@@ -442,6 +441,7 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 			restingPins := len(pins)
 			highlight := 0
 			if live {
+				a.sideRows.viewport = tree
 				if !a.modalBlocksSidebarKeys() {
 					over := ui.NewSignal(false)
 					tree.OnFileDragOver(func(in bool) { over.Set(in); a.fileDropTarget(in, fileDropSidebar, "", sp.Name); tree.Repaint() })
@@ -1264,6 +1264,7 @@ func (a *App) spaceColumnPersistent(sp *space.Space, live bool, pinHeight *ui.An
 			uiscroll.Attach(tree, uiscroll.Options{Vertical: true, Track: sess.tree.Track()})
 		})
 		if live {
+			a.sideRows.viewport = tree
 			if !a.modalBlocksSidebarKeys() {
 				over := ui.NewSignal(false)
 				tree.OnFileDragOver(func(in bool) { over.Set(in); a.fileDropTarget(in, fileDropSidebar, "", sp.Name); tree.Repaint() })
@@ -2094,8 +2095,6 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 		}
 		a.modelChanged()
 	})
-	// Hide MyGo's pointer copy immediately, independently of row transitions.
-	row.Style(ui.LiveOpacity(func() float32 { return b2f(!dragging.Get()) }))
 	gap := float32(9)
 	if n.Dir {
 		gap = 10
@@ -2238,20 +2237,26 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 			a.leavePreviewRow(place{sp.ID, n.Path})
 		}
 	})
-	if rowEls != nil {
-		row.Style(ui.LiveOpacity(func() float32 {
-			a.watchModel()
-			if dragging.Get() {
-				return 0
-			}
-			if a.inDraggedGroup(sp.ID, n.Path) {
-				return 0.45
-			}
-			return 1
-		}))
-	} else if a.inDraggedGroup(sp.ID, n.Path) {
-		row.Style(ui.LiveOpacity(0.45))
+	// A row has a single live opacity. Independent bindings for dragging
+	// and navigation would overwrite each other during a hand-off.
+	navOpacity := func() float32 {
+		a.watchModel()
+		if live {
+			return a.navMorph.rowOpacity(sp.ID, n.Path, depth)
+		}
+		return 1
 	}
+	navHidden := func() bool { return navOpacity() == 0 }
+	row.Style(ui.LiveOpacity(func() float32 {
+		if dragging.Get() {
+			return 0
+		}
+		alpha := navOpacity()
+		if a.inDraggedGroup(sp.ID, n.Path) {
+			return .45 * alpha
+		}
+		return alpha
+	})).IgnoreInput(navHidden).AccessHidden(navHidden)
 	// The fill starts after the indent, so the gutter by a folder's rows
 	// stays empty, as Arc's does; the row's own background and selected
 	// text override, which a chosen tree item would take, are cleared so
@@ -2269,6 +2274,9 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 			hovered()
 			row.Repaint()
 		})
+	}
+	if live && depth == 0 {
+		a.sideRows.register(place{sp.ID, n.Path}, row)
 	}
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
 		if rowEls != nil {
