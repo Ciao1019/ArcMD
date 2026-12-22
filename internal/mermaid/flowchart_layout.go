@@ -32,6 +32,10 @@ type flowLayout struct {
 	edges      []flowEdge
 	groups     []*flowSubgraph
 	text       *flowTextMeasurer
+	title      string // above the whole diagram
+	// markers is how much further than an arrowhead the ends of the edges
+	// reach. Edges run straight for that long before their first bend.
+	markers float32
 
 	items        []*flowLayoutItem // nodes first, then lanes
 	ranks        [][]int
@@ -468,7 +472,7 @@ func (l *flowLayout) place() {
 	l.loopW = make([]float32, len(l.nodes))
 	for _, e := range l.edges {
 		if sameFlowEndpoint(e.from, e.to) && !e.from.isSubgraph {
-			l.loopW[e.from.index] += flowLoopRoom(e, l.horizontal)
+			l.loopW[e.from.index] += l.loopRoom(e)
 		}
 	}
 	l.placeRanks()
@@ -522,6 +526,13 @@ func (l *flowLayout) place() {
 			_, it.h = l.nodeSize(it.node)
 		}
 		it.y = mid - it.h/2
+		// Tables beside each other share their upper edge.
+		if it.node != nil && it.node.table != nil && !l.horizontal {
+			it.y = l.rowTop[it.rank]
+			if l.mirrored {
+				it.y = l.rowBot[it.rank] - it.h
+			}
+		}
 	}
 	if len(l.groups) > 0 {
 		l.packGroups()
@@ -583,6 +594,7 @@ func (l *flowLayout) placeRanks() {
 	if l.horizontal {
 		base, channel = 48, 36
 	}
+	base, channel = base+2*l.markers, channel+2*l.markers
 	l.rowTop, l.rowBot = make([]float32, n), make([]float32, n)
 	pos := float32(0)
 	for r := range n {
@@ -593,7 +605,7 @@ func (l *flowLayout) placeRanks() {
 			}
 			// The bends of a labelled edge need room beside its label.
 			if labelRoom[r-1] > 0 {
-				open = max(open, labelRoom[r-1]+28)
+				open = max(open, labelRoom[r-1]+28+2*l.markers)
 			}
 			pos += l.after[r-1] + open + l.before[r] + l.extraRank[r-1]
 		}
@@ -645,10 +657,10 @@ func (l *flowLayout) siblings(a, b *flowLayoutItem) (ida, idb int) {
 // siblingGap is the space between two boxes with the same parent.
 func (l *flowLayout) siblingGap(a, b int) float32 {
 	isLane := func(id int) bool { return id < len(l.items) && l.items[id].node == nil }
-	gap := float32(28)
+	gap := 28 + l.markers
 	switch {
 	case isLane(a) || isLane(b):
-		gap = flowLane - 2
+		gap = flowLane - 2 + l.markers/4
 	case a >= len(l.items) || b >= len(l.items):
 		gap = 22
 	}

@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -30,6 +31,7 @@ const (
 	defaultMermaidSequence  = "sequenceDiagram\n    participant U as 客户端\n    participant S as 服务端\n    U->>+S: 请求数据\n    S-->>-U: 返回结果"
 	defaultMermaidState     = "stateDiagram-v2\n    [*] --> 待处理\n    待处理 --> 处理中: 开始\n    处理中 --> 已完成: 成功\n    处理中 --> 失败: 异常\n    已完成 --> [*]\n    失败 --> [*]"
 	defaultMermaidTimeline  = "timeline\n    title 项目迭代流程\n    v1.0 : 需求评审\n         : 原型设计\n    v1.1 : 核心开发\n         : 联调测试\n    v2.0 : 正式发布"
+	defaultMermaidER        = "erDiagram\n    USER ||--o{ ORDER : \"下单\"\n    ORDER ||--|{ ORDER_ITEM : \"包含\"\n    USER {\n        bigint id PK\n        string name\n        string email UK\n    }\n    ORDER {\n        bigint id PK\n        bigint user_id FK\n        date created_at\n    }\n    ORDER_ITEM {\n        bigint id PK\n        bigint order_id FK\n        int quantity\n    }"
 )
 
 type mermaidShape struct {
@@ -106,6 +108,9 @@ func (e *Editor) InsertMermaidState() { e.insertMermaidBlock(defaultMermaidState
 
 // InsertMermaidTimeline inserts a starter Mermaid timeline diagram at the caret.
 func (e *Editor) InsertMermaidTimeline() { e.insertMermaidBlock(defaultMermaidTimeline) }
+
+// InsertMermaidER inserts a starter Mermaid ER diagram at the caret.
+func (e *Editor) InsertMermaidER() { e.insertMermaidBlock(defaultMermaidER) }
 
 func (e *Editor) insertMermaidBlock(src string) {
 	if e.ReadOnly {
@@ -194,7 +199,12 @@ func (e *Editor) mermaidRow(r *row, textH, gap float32) (total float32, wellOff 
 	if src != "" {
 		shape := e.diagram(b.ID, src)
 		if shape.err != nil {
-			r.mermaidErr = i18n.T("图表语法有误：") + shape.err.Error()
+			if errors.Is(shape.err, mermaid.ErrUnsupportedDiagram) {
+				detail := strings.TrimPrefix(shape.err.Error(), mermaid.ErrUnsupportedDiagram.Error()+" ")
+				r.mermaidErr = i18n.T("暂不支持该图表类型：") + detail
+			} else {
+				r.mermaidErr = i18n.T("图表语法有误：") + shape.err.Error()
+			}
 			r.mermaidError = textlayout.ShapeText(r.mermaidErr, style.Of(style.Font("system-ui"), style.FontSize(12)), max(24, r.rect.W-2*mermaidPadX))
 			_, errorH := r.mermaidError.Size()
 			previewH = max(22, errorH)
@@ -322,6 +332,8 @@ func (e *Editor) openMermaidPreview(id string) bool {
 		title = i18n.T("状态图")
 	case "timeline":
 		title = i18n.T("时间线图")
+	case "er":
+		title = i18n.T("实体关系图")
 	}
 	e.mermaidViewer = mermaidViewer{
 		open:       true,
@@ -484,7 +496,7 @@ func (e *Editor) paintMermaid(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme)
 	}
 	if r.mermaid == nil {
 		if !e.printing {
-			hint := textlayout.ShapeText(i18n.T("输入 Mermaid 流程图、时序图、状态图或时间线图"), style.Of(style.Font("system-ui"), style.FontSize(14)), 0)
+			hint := textlayout.ShapeText(i18n.T("输入 Mermaid 流程图、时序图、状态图、时间线图或实体关系图"), style.Of(style.Font("system-ui"), style.FontSize(14)), 0)
 			hw, hh := hint.Size()
 			hint.Draw(p, x+(r.rect.W-hw)/2, y+r.mermaidTop+(36-hh)/2, e.page.Placeholder)
 		}

@@ -24,6 +24,7 @@ type flowNode struct {
 	rank     int
 	w, h     float32 // drawn size
 	flowNodeText
+	table *erTable // the contents of an entity, for ShapeEntity
 }
 
 type flowEndpoint struct {

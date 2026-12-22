@@ -46,6 +46,8 @@ func (e *Editor) insertItemAfter(prepare func(), item insertion) {
 			e.InsertMermaidState()
 		case "mermaid-timeline":
 			e.InsertMermaidTimeline()
+		case "mermaid-er":
+			e.InsertMermaidER()
 		case "whiteboard":
 			e.InsertWhiteboard()
 		case "toggle":
@@ -205,6 +207,9 @@ func (e *Editor) moreMenu() {
 			})
 			GlassMenuItem(sub, iconTimeline, i18n.T("时间线图")).OnClick(func() {
 				e.InsertMermaidTimeline()
+			})
+			GlassMenuItem(sub, iconER, i18n.T("实体关系图")).OnClick(func() {
+				e.InsertMermaidER()
 			})
 			GlassMenuItem(sub, iconBookmark, i18n.T("脚注")).OnClick(func() {
 				e.InsertFootnote()

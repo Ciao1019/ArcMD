@@ -36,6 +36,9 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 		return nil, err
 	}
 
+	// Flowcharts and ER diagrams come with edges routed around their nodes.
+	routed := len(diag.Ops) > 0
+
 	temp := whiteboard.NewScene()
 	palette := []string{"blue", "green", "orange", "purple"}
 	colorIdx := 0
@@ -118,7 +121,7 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 	}
 
 	var edgeLabels []mermaid.LabelOp
-	for _, lb := range diag.Labels {
+	for i, lb := range diag.Labels {
 		txt := strings.TrimSpace(lb.Text)
 		if txt == "" {
 			continue
@@ -136,7 +139,12 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 				continue
 			}
 			if host.Text != "" {
-				host.Text += "\n"
+				sep := "\n"
+				// The cells of a table row stay on one line.
+				if prev := diag.Labels[i-1]; prev.Shape == lb.Shape && lb.Y < prev.Y+prev.H && prev.Y < lb.Y+lb.H {
+					sep = "  "
+				}
+				host.Text += sep
 			}
 			host.Text += txt
 			host.FontSize = max(12, lb.Size)
@@ -188,11 +196,11 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 		switch m {
 		case mermaid.MarkerArrow:
 			return whiteboard.ArrowTriangle
-		case mermaid.MarkerOpenArrow:
+		case mermaid.MarkerOpenArrow, mermaid.MarkerEROneMany, mermaid.MarkerERZeroMany:
 			return whiteboard.ArrowOpen
-		case mermaid.MarkerCircle:
+		case mermaid.MarkerCircle, mermaid.MarkerERZeroOne:
 			return whiteboard.ArrowDot
-		case mermaid.MarkerCross:
+		case mermaid.MarkerCross, mermaid.MarkerEROne:
 			return whiteboard.ArrowBar
 		default:
 			return whiteboard.ArrowNone
@@ -201,7 +209,7 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 
 	bind := func(target *whiteboard.Element, at [2]float32) *whiteboard.Binding {
 		b := &whiteboard.Binding{ElementID: target.ID, Gap: 6}
-		if diag.Kind == "flowchart" {
+		if routed {
 			// Keep the end where it was routed to, instead of aiming at the center.
 			b.FixedPoint = &[2]float32{(at[0] - target.X) / target.W, (at[1] - target.Y) / target.H}
 		}
@@ -228,7 +236,7 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 		el.Points = pts
 		// A flowchart's edges run around its nodes in straight pieces, which a
 		// curve through the same points would cut across.
-		el.Smooth = path.Smooth && diag.Kind != "flowchart"
+		el.Smooth = path.Smooth && !routed
 		el.StartArrowhead = mapMarker(path.StartMarker)
 		el.EndArrowhead = mapMarker(path.EndMarker)
 		el.StrokeColor = "ink"
@@ -238,7 +246,7 @@ func ConvertMermaidToWhiteboard(src string, cx, cy float32) ([]*whiteboard.Eleme
 		case mermaid.EdgeThick:
 			el.StrokeWidth = 3.2
 		}
-		if diag.Kind == "flowchart" || diag.Kind == "state" {
+		if routed || diag.Kind == "state" {
 			startAbs := path.Points[0]
 			endAbs := path.Points[len(path.Points)-1]
 			if target := whiteboard.FindBindTarget(temp, el.ID, startAbs[0], startAbs[1], 18); target != nil {

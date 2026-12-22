@@ -680,6 +680,8 @@ func mermaidSVG(src string, theme HTMLTheme) (string, bool) {
 		alt = i18n.T("状态图")
 	case "timeline":
 		alt = i18n.T("时间线图")
+	case "er":
+		alt = i18n.T("实体关系图")
 	}
 	light := mermaid.ExportSVGWith(diagram, exportMermaidPalette(theme.Light), alt, renderMermaidSVGLabel)
 	dark := mermaid.ExportSVGWith(diagram, exportMermaidPalette(theme.Dark), alt, renderMermaidSVGLabel)
