@@ -150,6 +150,66 @@ func TestImageRefsDetectNewDocumentBeforeWatcher(t *testing.T) {
 	}
 }
 
+func TestCardDetailImagesStayLoadedAcrossRefresh(t *testing.T) {
+	const body = "![cover](assets/repeated.png)\n\n![a](assets/a.png)\n\n![b](assets/b.png)\n\n![c](assets/c.png)"
+	a, c := newCardImageFixture(t, body)
+	sp := a.state.ActiveSpace()
+	// Four individually small images together exceed the 32 MiB cache.
+	data := encodeSolidPNG(t, 1600, 1440, color.RGBA{A: 255})
+	urls := cards.AllImages(body)
+	for _, u := range urls {
+		if err := os.WriteFile(filepath.Join(sp.Root, cards.DirName, u), data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.search.async = true
+	ready := make(chan func(), 16)
+	a.runAsync = func(fn func()) { ready <- fn }
+	refresh := ui.NewSignal(0)
+	tt := ui.NewTester(func() {
+		ui.DynamicOn(refresh.Get, func(n int) {
+			if n >= 0 {
+				a.libraryCardDetailContent(ui.Current().Theme(), c, 380)
+			}
+		})
+	}, 380, 800)
+	tt.Frame()
+	initial, ok := tt.Find("设为封面 4")
+	if !ok {
+		t.Fatal("cover area missing during initial decode")
+	}
+	ed := a.cardUI.detailEd
+	for i := range urls {
+		select {
+		case finish := <-ready:
+			finish()
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing card image decode", i)
+		}
+		refresh.Set(i + 1)
+		tt.Advance(time.Millisecond)
+	}
+	h := a.cardImgDocs[c.SpaceID]
+	for _, u := range urls {
+		if h.imgCache[filepath.Join(sp.Root, cards.DirName, u)].resource.Bitmap == nil {
+			t.Fatalf("detail image %s evicted or decoding again", u)
+		}
+	}
+	if final, ok := tt.Find("设为封面 4"); !ok || final != initial || ed != a.cardUI.detailEd {
+		t.Fatal("cover shifted or body editor was replaced during decode")
+	}
+	refresh.Set(-1)
+	tt.Frame()
+	tt.Advance(time.Millisecond)
+	var total int64
+	for _, item := range h.imgCache {
+		total += bitmapBytes(item.resource)
+	}
+	if total > maxDocBitmapBytes {
+		t.Fatal("closed detail still holds over-budget images")
+	}
+}
+
 func TestCardImagesRespectBitmapBudget(t *testing.T) {
 	a, c := newCardImageFixture(t, "![cover](assets/repeated.png)")
 	sp := a.state.ActiveSpace()
