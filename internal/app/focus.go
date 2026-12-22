@@ -1,7 +1,6 @@
 package app
 
 import (
-	"image"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/bookdoc"
@@ -644,10 +643,6 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		ReplaceImage:       func(id, url string) { a.pickReplacementImage(d, id, url) },
 		ReplaceInlineImage: func(at int, url string) { a.pickReplacementInlineImage(d, at, url) },
 		RevealImage:        func(url string) { a.revealImage(d, url) },
-		CropImage:          func(id, url string, r image.Rectangle, overwrite bool) { a.cropImage(d, id, url, r, overwrite) },
-		TransformImage: func(id string, inlineAt int, url string, op editor.ImageTransform) {
-			a.transformImage(d, id, inlineAt, url, op)
-		},
 		ColorPreset: func(slot int) editor.ColorPreset {
 			return editor.ColorPreset(a.prefs.InlineColorPresets[slot+1])
 		},
@@ -664,7 +659,11 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 			}
 			a.savePrefs()
 		},
-		CanOverwriteImage:     func(url string) bool { _, _, ok := a.canSafelyMutateSpaceImage(d, url); return ok },
+		ImageRefStatus:        func(src string) editor.ImageRefInfo { return a.docImageCapabilities(d, src) },
+		CheckImageRefs:        func(t editor.ImageTarget, done func(editor.ImageRefInfo, error)) { a.checkDocImageRefs(d, t, done) },
+		EditImage:             func(req editor.ImageEdit) (editor.ImageEditResult, error) { return a.applyDocImageEdit(d, req) },
+		ImageDecodeFailed:     a.imageDecodeFailed,
+		OnImageViewerClose:    a.flushPendingCardImages,
 		CopyImage:             func(url string) { a.copyImageToClipboard(d, url) },
 		SaveImageAs:           func(url string) { a.saveImageAs(d, url) },
 		OpenImageExternal:     func(url string) { a.openImageExternal(d, url) },

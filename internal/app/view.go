@@ -253,6 +253,7 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.modalView(func() bool { return a.cardModal.open }, a.cardModalView)
 	a.modalView(func() bool { return a.cardPicker.open }, a.cardPickerView)
 	a.modalView(func() bool { return a.cardDeleteModal.open }, a.cardDeleteModalView)
+	a.modalView(func() bool { return a.cardLightbox.IsOpen() }, a.cardLightboxView)
 	a.modalView(func() bool { return a.newModal.open }, a.newModalView)
 	a.modalView(func() bool { return a.webClipModal.open }, a.webClipModalView)
 	a.updateToast()

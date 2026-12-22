@@ -143,7 +143,7 @@ type Editor struct {
 	imageKeep                                      map[string]bool // reusable scratch for TrimImages
 	loadImage                                      func(string) ImageResource
 	imageCaptionID                                 string
-	imageViewer                                    imageViewer
+	imageViewer                                    ImageViewer
 	width, height, viewport, padding, rightPadding float32
 	cacheRevision                                  uint64
 	resizePending                                  bool
@@ -440,15 +440,12 @@ type Editor struct {
 	copyPlainText    bool
 	decodePastedURLs bool
 	// goalEditing shows the box that takes a word goal of the writer's own.
-	goalEditing bool
-	goalText    string
-	// cropper is the crop dialog (crop.go); cropImage the host's cut.
-	cropper           imageCropper
-	cropImage         func(id, url string, r image.Rectangle, overwrite bool)
-	canOverwriteImage func(url string) bool
-	probeImage        func(string) ImageResource
-	loadRawImage      func(string) image.Image
-	ctxInlineImg      inlineImageContext
+	goalEditing  bool
+	goalText     string
+	viewerOpts   Options
+	probeImage   func(string) ImageResource
+	loadRawImage func(string) image.Image
+	ctxInlineImg inlineImageContext
 
 	motion                   motionState
 	dragStartX               float32
@@ -924,11 +921,18 @@ type Options struct {
 	ReplaceImage       func(id, url string)
 	ReplaceInlineImage func(at int, url string)
 	RevealImage        func(url string)
-	// CropImage, when set, lets a picture be cropped: the host keeps the
-	// part r, in the picture's pixels, either overwriting in place or as a new file.
-	CropImage         func(id, url string, r image.Rectangle, overwrite bool)
-	TransformImage    func(id string, inlineAt int, url string, op ImageTransform)
-	CanOverwriteImage func(url string) bool
+	// ImageRefStatus is a cheap capability query. CheckImageRefs revalidates
+	// shared references before an overwrite, returning on the window thread.
+	ImageRefStatus    func(url string) ImageRefInfo
+	CheckImageRefs    func(ImageTarget, func(ImageRefInfo, error))
+	EditImage         func(ImageEdit) (ImageEditResult, error)
+	ImageDecodeFailed func()
+	// AllowImageEditInReadOnly permits crop, rotate/flip, and overwrite inside
+	// ImageViewer even when the host Editor is in preview-only mode (such as the
+	// Knowledge Card detail preview panel, while locked documents keep it false).
+	AllowImageEditInReadOnly bool
+	// OnImageViewerClose, when set, is called when the editor's image viewer closes.
+	OnImageViewerClose func()
 	// Image context menu actions provided by the host.
 	CopyImage          func(url string)
 	SaveImageAs        func(url string)
@@ -1326,9 +1330,6 @@ func View(e *Editor, o Options) ui.Element {
 			o.ReplaceImage = nil
 			o.ReplaceInlineImage = nil
 			o.PickCover = nil
-			o.CropImage = nil
-			o.TransformImage = nil
-			o.CanOverwriteImage = nil
 			o.DownloadImageLocal = nil
 			o.UploadImageToHost = nil
 			o.CanTrashImage = nil
@@ -1336,8 +1337,7 @@ func View(e *Editor, o Options) ui.Element {
 		}
 		e.page = pageOf(o.Page, o.Theme)
 		e.attach = o.Attach
-		e.cropImage = o.CropImage
-		e.canOverwriteImage = o.CanOverwriteImage
+		e.viewerOpts = o
 		e.probeImage = o.ProbeImage
 		e.loadRawImage = o.LoadRawImage
 		e.dropFiles, e.pasteImage = o.DropFiles, o.PasteImage
@@ -1484,8 +1484,9 @@ func View(e *Editor, o Options) ui.Element {
 					}
 				})
 				content.OnHover(func(inside bool) {
-					prevHeaderShown := !e.ReadOnly && e.headerShown()
-					prevCoverHover := !e.ReadOnly && !e.header.moving && e.hovered(e.header.coverRect, 0)
+					headerActive := !e.ReadOnly || e.hasPictureCover()
+					prevHeaderShown := headerActive && e.headerShown()
+					prevCoverHover := headerActive && !e.header.moving && e.hovered(e.header.coverRect, 0)
 					prevHoverID := e.hoverID
 					e.pointerInside = inside
 					if !inside {
@@ -1496,8 +1497,8 @@ func View(e *Editor, o Options) ui.Element {
 							return
 						}
 					} else {
-						curHeaderShown := !e.ReadOnly && e.headerShown()
-						curCoverHover := !e.ReadOnly && !e.header.moving && e.hovered(e.header.coverRect, 0)
+						curHeaderShown := headerActive && e.headerShown()
+						curCoverHover := headerActive && !e.header.moving && e.hovered(e.header.coverRect, 0)
 						if prevHeaderShown != curHeaderShown || prevCoverHover != curCoverHover {
 							e.invalidate()
 							return
@@ -1535,9 +1536,10 @@ func View(e *Editor, o Options) ui.Element {
 				var lastCursor s.CursorShape
 				hasCursor := false
 				updatePointer := func(px, py float32) bool {
+					headerActive := !e.ReadOnly || e.hasPictureCover()
 					prevBookmark := e.hoveredBookmarkID()
-					prevHeaderShown := !e.ReadOnly && e.headerShown()
-					prevCoverHover := !e.ReadOnly && !e.header.moving && e.hovered(e.header.coverRect, 0)
+					prevHeaderShown := headerActive && e.headerShown()
+					prevCoverHover := headerActive && !e.header.moving && e.hovered(e.header.coverRect, 0)
 					inside := surface.Bounds().Contains(ui.Point{X: surface.Bounds().X + px, Y: surface.Bounds().Y + py})
 					e.pointer = ui.Point{X: px, Y: py}
 					e.pointerWindow = ui.Point{X: surface.Bounds().X + px, Y: surface.Bounds().Y + py}
@@ -1618,8 +1620,8 @@ func View(e *Editor, o Options) ui.Element {
 						surface.Style(s.Cursor(cursor))
 						hasCursor, lastCursor = true, cursor
 					}
-					curHeaderShown := !e.ReadOnly && e.headerShown()
-					curCoverHover := !e.ReadOnly && !e.header.moving && e.hovered(e.header.coverRect, 0)
+					curHeaderShown := headerActive && e.headerShown()
+					curCoverHover := headerActive && !e.header.moving && e.hovered(e.header.coverRect, 0)
 					return prevHeaderShown != curHeaderShown ||
 						prevCoverHover != curCoverHover ||
 						prevBadge != hoveredCommentBadge ||
@@ -1926,17 +1928,20 @@ func View(e *Editor, o Options) ui.Element {
 					}
 				})
 				type headerControls struct {
-					visible, coverHover, moving, editable, fm, movable bool
-					icon, cover                                        ui.Rect
-					left, right                                        float32
+					visible, coverHover, moving, editable, fm, movable, picCover, dark bool
+					accent                                                             s.Color
+					icon, cover                                                        ui.Rect
+					left, right                                                        float32
 				}
 				ui.DynamicOn(func() headerControls {
 					layoutUpdate.Get()
 					h := &e.header
-					return headerControls{e.headerShown(), !h.moving && (e.hovered(h.coverRect, 0) || h.coverOpen), h.moving, !e.ReadOnly, !e.hideFrontmatter && e.Doc.Frontmatter == "" && !h.fmEditing, h.coverMovable(), h.iconRect, h.coverRect, e.padding, e.rightPadding}
+					t := c.Theme()
+					picCover := e.Doc.Cover != "" && !strings.HasPrefix(e.Doc.Cover, "gradient:") && h.coverRes.HasVisual()
+					return headerControls{e.headerShown(), !h.moving && (e.hovered(h.coverRect, 0) || h.coverOpen), h.moving, !e.ReadOnly, !e.hideFrontmatter && e.Doc.Frontmatter == "" && !h.fmEditing, h.coverMovable(), picCover, t != nil && t.Dark, e.page.MenuAccent, h.iconRect, h.coverRect, e.padding, e.rightPadding}
 				}, func(v headerControls) {
-					if v.editable {
-						e.headerControls()
+					if v.editable || v.picCover {
+						e.headerControls(surface, o)
 					}
 				})
 				e.noteSectionControls(&o, layoutUpdate, sectionTick)
@@ -2090,7 +2095,6 @@ func View(e *Editor, o Options) ui.Element {
 	}{
 		{func() bool { return e.imageViewer.open }, e.imagePreview},
 		{func() bool { return e.mermaidViewer.open }, e.mermaidPreview},
-		{func() bool { return e.cropper.open }, e.cropView},
 		{func() bool { return e.listNumOpen }, func() { e.listNumPopover(surface) }},
 		{func() bool { return e.linkOpen }, func() { e.linkPopover(surface) }},
 	} {
@@ -2270,7 +2274,6 @@ func (e *Editor) HasZoomModal() bool {
 // embedded whiteboard/PDF/book modal) covers the window chrome.
 func (e *Editor) HasFullscreenModal() bool {
 	return e.imageViewer.open || e.mermaidViewer.open ||
-		(e.cropper.open && e.cropper.bitmap != nil) ||
 		e.boardModalID != "" || e.pdfModalID != "" || e.bookModalID != ""
 }
 

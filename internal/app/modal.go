@@ -89,12 +89,35 @@ func (a *App) hasActiveOverlay() bool {
 		a.dragGrab.active || a.dragSettle.active || a.moreMenuOpen || a.recording != ""
 }
 
+func (a *App) isImageViewerActive() bool {
+	if a.cardLightbox.IsOpen() {
+		return true
+	}
+	if a.doc != nil && a.doc.ed != nil && a.doc.ed.ImageViewerOpen() {
+		return true
+	}
+	if a.cardUI.detailEd != nil && a.cardUI.detailEd.ImageViewerOpen() {
+		return true
+	}
+	if a.cardPicker.detailEd != nil && a.cardPicker.detailEd.ImageViewerOpen() {
+		return true
+	}
+	if a.split != nil {
+		for _, pane := range a.split.panes {
+			if pane != nil && pane.doc != nil && pane.doc.ed != nil && pane.doc.ed.ImageViewerOpen() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (a *App) observeWindowInput(el ui.Element) {
 	el.ObserveInput(func(ev ui.InputEvent) {
 		if a.heapTrim.cancel != nil && a.mainCtx != nil {
 			a.heapTrim.lastInput = a.mainCtx.Now()
 		}
-		if a.isDirectEditorTypingEvent(ev) {
+		if a.isImageViewerActive() || a.isDirectEditorTypingEvent(ev) {
 			return
 		}
 		a.modelChanged()
