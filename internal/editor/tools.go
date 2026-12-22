@@ -266,6 +266,22 @@ func (e *Editor) moreMenu() {
 						e.sync()
 						e.Focus()
 					})
+					GlassCheckMenuItem(sub, iconTableHeaderCol, i18n.T("标题列"), document.TableHasHeaderCol(table)).OnClick(func() {
+						e.Engine.SetTableHeaderCol(table.ID, !table.HeaderCol)
+						e.sync()
+						e.Focus()
+					})
+					curStyle := document.NormalizeTableStyle(table.TableStyle)
+					GlassSubmenuItem(sub, tableStyleIcon(curStyle), i18n.T("表格样式"), func(stMenu *PopupMenu) {
+						for _, item := range tableStyleItems() {
+							stVal := item.value
+							GlassCheckMenuItem(stMenu, item.icon, item.label, curStyle == stVal).OnClick(func() {
+								e.Engine.SetTableStyle(table.ID, stVal)
+								e.sync()
+								e.Focus()
+							})
+						}
+					})
 					sub.Separator()
 					GlassSubmenuItem(sub, iconPaintBucket, i18n.T("单元格背景颜色"), func(fill *PopupMenu) {
 						for _, name := range append([]string{""}, document.TextHighlights...) {
