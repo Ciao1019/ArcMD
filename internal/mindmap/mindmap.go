@@ -1,5 +1,5 @@
 // Adapted from mygo-native-ui/ui/mindmap (MIT); see third_party/mygo-native-ui.
-// Package mindmap lays out a native two-sided map of a document outline.
+// Package mindmap lays out a native multi-structure map of a document outline.
 package mindmap
 
 import (
@@ -32,10 +32,18 @@ type cachedLabel struct {
 type State struct {
 	layoutRevision  uint64
 	layoutBothSides bool
+	layoutKind      LayoutKind
+	layoutShape     NodeShape
+	layoutSpacingX  float32
+	layoutSpacingY  float32
 	nodes           []node
 	nodeIndex       map[string]int
 	labelCache      map[string]cachedLabel
 	ox, oy          float32
+	spineX0         float32
+	spineX1         float32
+	spineY          float32
+	hasSpine        bool
 	revision        *ui.Signal[uint64]
 	Target          ui.Rect // selected node in unscaled map coordinates
 	closed          map[string]bool
@@ -50,12 +58,22 @@ type Options struct {
 	PanEnd         func()
 	Locate         bool
 	BothSides      bool
+	Layout         LayoutKind      // optional explicit structure layout; "" falls back to BothSides
+	NodeShape      NodeShape       // optional node corner/frame style: "", "rect", "pill"
+	Connector      ConnectorStyle  // optional connector routing: "", "curve", "ortho", "rounded"
+	SpacingX       float32         // horizontal spacing multiplier (default 1.0)
+	SpacingY       float32         // vertical spacing multiplier (default 1.0)
+	Monochrome     bool            // use single primary branch color instead of rainbow branches
+	LineWidth      float32         // branch connector stroke multiplier (default 1.0)
+	Highlights     map[string]bool // optional node IDs to highlight (e.g. search matches)
+	MapTheme       *Theme          // optional mind-map theme override
 	Zoom           float32
 	Selected       string
 	FocusID        string // optional node ID to focus once on this frame
 	Reveal         bool
 	Chosen         func(string)
-	Navigate       func(string) // arrow-key spatial navigation without stealing map focus
+	Navigate       func(string)                   // arrow-key spatial navigation without stealing map focus
+	OnNodeKey      func(string, ui.KeyEvent) bool // XMind-style per-node keyboard shortcuts (Tab/Enter/Delete/Alt+Arrows)
 	// Visible is the viewport in scaled diagram coordinates. The selected
 	// node still exists offscreen when it must be revealed.
 	Visible                ui.Rect
@@ -67,13 +85,18 @@ type Options struct {
 type node struct {
 	kids   []int
 	parent int
-	// w and h are the item's size, tall the height of the tree under it.
-	w, h, tall                 float32
+	// w and h are the item's size; tall is vertical subtree span, wide is horizontal subtree span.
+	w, h, tall, wide           float32
 	x, y                       float32
 	subX0, subY0, subX1, subY1 float32
+	spinePrevX, spineAnchorX   float32
+	timelineMain               bool
+	fishboneMain               bool
+	treeChild                  bool
 	descendants                int
 	leaves                     int
 	left                       bool
+	dir                        nodeDir
 	branch                     int
 	shown                      bool
 }
@@ -311,6 +334,10 @@ func (s *State) invalidate() {
 	}
 }
 
+func useUnderlineLeaf(shape NodeShape, item Item) bool {
+	return shape == ShapeDefault && item.Depth > 0 && !item.Panel
+}
+
 func (s *State) layout(rootItem Item, items []Item, o Options) {
 	c := ui.Current()
 	t := ui.Untrack(func() *ui.Theme { return c.Theme() })
@@ -320,8 +347,21 @@ func (s *State) layout(rootItem Item, items []Item, o Options) {
 	if s.labelCache == nil {
 		s.labelCache = make(map[string]cachedLabel, len(items)+1)
 	}
-	gapX, gapY, pad := t.Space(5.5), t.Space(.75), t.Space(2)
-	mainGapX, mainGapY := t.Space(8), t.Space(1.5)
+	sx, sy := o.EffectiveSpacing()
+	layoutKind := o.EffectiveLayout()
+	shape := o.NodeShape
+
+	gapX, gapY, pad := t.Space(5.5)*sx, t.Space(.75)*sy, t.Space(2)
+	mainGapX, mainGapY := t.Space(8)*sx, t.Space(1.5)*sy
+	if shape == ShapeRect || shape == ShapePill {
+		gapX = t.Space(6.8) * sx
+		mainGapX = t.Space(9.2) * sx
+		gapY = max(gapY, t.Space(1.35)*sy)
+	}
+	orgGapX := t.Space(3.2) * sx
+	orgGapY := t.Space(7.5) * sy
+	orgMainGapY := t.Space(9.0) * sy
+
 	title := rootItem.Text
 	padX, padY := t.Space(.75), t.Space(.5)
 	// The title is node n, after the items.
@@ -376,10 +416,21 @@ func (s *State) layout(rootItem Item, items []Item, o Options) {
 		px, py := padX, padY
 		if i == n {
 			px, py = t.Space(3.75), t.Space(2)
+			if shape == ShapePill {
+				px = t.Space(4.25)
+			}
 		} else if item.Image {
 			px, py = 0, 0
 		} else if items[i].Depth == 0 && !item.Panel {
 			px, py = t.Space(2.5), t.Space(1.25)
+			if shape == ShapePill {
+				px = t.Space(3.0)
+			}
+		} else if !item.Panel && (shape == ShapeRect || shape == ShapePill) {
+			px, py = t.Space(1.85), t.Space(.95)
+			if shape == ShapePill {
+				px = t.Space(2.35)
+			}
 		}
 		nodes[i].w, nodes[i].h = max(w, t.Space(4))+2*px, h+2*py
 	}
@@ -391,30 +442,35 @@ func (s *State) layout(rootItem Item, items []Item, o Options) {
 		}
 	}
 
-	// Compute height, descendant count, and leaf weight in one bottom-up pass.
+	// Compute vertical subtree height (tall), horizontal subtree width (wide),
+	// descendant count, and leaf weight in one bottom-up pass.
 	var measure func(i int)
 	measure = func(i int) {
 		nd := &nodes[i]
 		nd.tall = nd.h
+		nd.wide = nd.w
 		if i < n && items[i].CodeBlock {
 			nd.tall += 2 * t.Space(2)
 		}
 		closed := i < n && s.closed[items[i].ID]
-		var sum float32
+		var sumH, sumW float32
 		for k, j := range nd.kids {
 			measure(j)
 			nd.descendants += 1 + nodes[j].descendants
 			nd.leaves += nodes[j].leaves
 			if !closed {
 				if k > 0 {
-					sum += gapY
+					sumH += gapY
+					sumW += orgGapX
 				}
-				sum += nodes[j].tall
+				sumH += nodes[j].tall
+				sumW += nodes[j].wide
 			}
 		}
 		nd.leaves = max(1, nd.leaves)
 		if !closed {
-			nd.tall = max(nd.tall, sum)
+			nd.tall = max(nd.tall, sumH)
+			nd.wide = max(nd.wide, sumW)
 		}
 	}
 
@@ -425,24 +481,20 @@ func (s *State) layout(rootItem Item, items []Item, o Options) {
 		nodes[j].branch = k
 		total += nodes[j].leaves
 	}
-	var right, left []int
-	acc := 0
-	for k, j := range root.kids {
-		w := nodes[j].leaves
-		if !o.BothSides || (len(left) == 0 && (k == 0 || 2*acc+w <= total)) {
-			right = append(right, j)
-			acc += w
-		} else {
-			left = append(left, j)
-		}
-	}
 
-	// place puts node i with its middle at y, its side toward the title
-	// at x, and the tree under it beyond, accumulating subtree bounds.
-	var place func(i int, x, y float32, left bool, branch int)
-	place = func(i int, x, y float32, left bool, branch int) {
+	s.hasSpine = false
+	s.spineX0, s.spineX1, s.spineY = 0, 0, 0
+
+	// Horizontal subtree placement (used by MindMap, LogicRight, LogicLeft).
+	var placeHorizontal func(i int, x, y float32, left bool, branch int)
+	placeHorizontal = func(i int, x, y float32, left bool, branch int) {
 		nd := &nodes[i]
 		nd.left, nd.branch, nd.shown = left, branch, true
+		if left {
+			nd.dir = dirLeft
+		} else {
+			nd.dir = dirRight
+		}
 		nd.y = y - nd.h/2
 		nd.x = x
 		if left {
@@ -464,7 +516,7 @@ func (s *State) layout(rootItem Item, items []Item, o Options) {
 		if left {
 			next = x - nd.w - gapX
 		}
-		stackKids(nodes, nd.kids, next, y, gapY, left, branch, place)
+		stackKids(nodes, nd.kids, next, y, gapY, left, branch, placeHorizontal)
 		for _, j := range nd.kids {
 			kid := &nodes[j]
 			nd.subX0 = min(nd.subX0, kid.subX0)
@@ -473,12 +525,211 @@ func (s *State) layout(rootItem Item, items []Item, o Options) {
 			nd.subY1 = max(nd.subY1, kid.subY1)
 		}
 	}
+
+	// Vertical subtree placement (used by OrgDown, OrgUp, and Timeline milestones).
+	var placeVertical func(i int, cx, edgeY float32, up bool, branch int)
+	placeVertical = func(i int, cx, edgeY float32, up bool, branch int) {
+		nd := &nodes[i]
+		nd.branch, nd.shown = branch, true
+		nd.left = false
+		if up {
+			nd.dir = dirUp
+			nd.y = edgeY - nd.h
+		} else {
+			nd.dir = dirDown
+			nd.y = edgeY
+		}
+		nd.x = cx - nd.w/2
+		nd.subX0, nd.subY0 = nd.x-4, nd.y-4
+		nd.subX1, nd.subY1 = nd.x+nd.w+4, nd.y+nd.h+4
+		if len(nd.kids) > 0 {
+			if up {
+				nd.subY0 -= 24
+			} else {
+				nd.subY1 += 24
+			}
+		}
+		if s.closed[items[i].ID] {
+			return
+		}
+		nextEdgeY := nd.y + nd.h + orgGapY
+		if up {
+			nextEdgeY = nd.y - orgGapY
+		}
+		stackKidsHorizontal(nodes, nd.kids, cx, nextEdgeY, orgGapX, up, branch, placeVertical)
+		for _, j := range nd.kids {
+			kid := &nodes[j]
+			nd.subX0 = min(nd.subX0, kid.subX0)
+			nd.subY0 = min(nd.subY0, kid.subY0)
+			nd.subX1 = max(nd.subX1, kid.subX1)
+			nd.subY1 = max(nd.subY1, kid.subY1)
+		}
+	}
+
 	root.shown = true
-	root.x, root.y = -root.w/2, -root.h/2
-	root.subX0, root.subY0 = root.x-4, root.y-4
-	root.subX1, root.subY1 = root.x+root.w+4, root.y+root.h+4
-	stackKids(nodes, right, root.w/2+mainGapX, 0, mainGapY, false, -1, place)
-	stackKids(nodes, left, -root.w/2-mainGapX, 0, mainGapY, true, -1, place)
+	switch layoutKind {
+	case LayoutMindMap, LayoutLogicRight, LayoutLogicLeft:
+		var right, left []int
+		switch layoutKind {
+		case LayoutLogicRight:
+			right = root.kids
+		case LayoutLogicLeft:
+			left = root.kids
+		case LayoutMindMap:
+			acc := 0
+			for k, j := range root.kids {
+				w := nodes[j].leaves
+				if len(left) == 0 && (k == 0 || 2*acc+w <= total) {
+					right = append(right, j)
+					acc += w
+				} else {
+					left = append(left, j)
+				}
+			}
+		}
+		root.x, root.y = -root.w/2, -root.h/2
+		root.subX0, root.subY0 = root.x-4, root.y-4
+		root.subX1, root.subY1 = root.x+root.w+4, root.y+root.h+4
+		stackKids(nodes, right, root.w/2+mainGapX, 0, mainGapY, false, -1, placeHorizontal)
+		stackKids(nodes, left, -root.w/2-mainGapX, 0, mainGapY, true, -1, placeHorizontal)
+
+	case LayoutOrgDown:
+		root.dir = dirDown
+		root.x, root.y = -root.w/2, 0
+		root.subX0, root.subY0 = root.x-4, root.y-4
+		root.subX1, root.subY1 = root.x+root.w+4, root.y+root.h+4
+		stackKidsHorizontal(nodes, root.kids, 0, root.y+root.h+orgMainGapY, orgGapX, false, -1, placeVertical)
+
+	case LayoutOrgUp:
+		root.dir = dirUp
+		root.x, root.y = -root.w/2, 0
+		root.subX0, root.subY0 = root.x-4, root.y-4
+		root.subX1, root.subY1 = root.x+root.w+4, root.y+root.h+4
+		stackKidsHorizontal(nodes, root.kids, 0, root.y-orgMainGapY, orgGapX, true, -1, placeVertical)
+
+	case LayoutTimeline:
+		root.dir = dirRight
+		root.x, root.y = 0, -root.h/2
+		root.subX0, root.subY0 = root.x-4, root.y-4
+		root.subX1, root.subY1 = root.x+root.w+4, root.y+root.h+4
+		spineGapY := max(t.Space(6.5)*sy, root.h*0.55+t.Space(3.5)*sy)
+		minStep := max(t.Space(9)*sx, float32(44)*sx)
+		topRight := root.w + mainGapX*0.55
+		botRight := root.w + mainGapX*0.55
+		prevAnchor := root.w
+		s.spineX0 = root.x + root.w
+		s.spineY = 0
+		for k, j := range root.kids {
+			up := k%2 == 0
+			halfW := nodes[j].wide / 2
+			sideEdge := botRight
+			if up {
+				sideEdge = topRight
+			}
+			minAnchor := sideEdge + orgGapX + halfW
+			anchorX := max(prevAnchor+minStep, minAnchor)
+			nodes[j].timelineMain = true
+			nodes[j].spinePrevX = prevAnchor
+			nodes[j].spineAnchorX = anchorX
+			if up {
+				placeVertical(j, anchorX, -spineGapY, true, nodes[j].branch)
+				topRight = max(topRight, nodes[j].subX1)
+			} else {
+				placeVertical(j, anchorX, spineGapY, false, nodes[j].branch)
+				botRight = max(botRight, nodes[j].subX1)
+			}
+			prevAnchor = anchorX
+		}
+		if len(root.kids) > 0 {
+			s.hasSpine = true
+			s.spineX1 = prevAnchor
+		}
+
+	case LayoutFishbone:
+		root.dir = dirRight
+		root.x, root.y = 0, -root.h/2
+		root.subX0, root.subY0 = root.x-4, root.y-4
+		root.subX1, root.subY1 = root.x+root.w+4, root.y+root.h+4
+		spineGapY := max(t.Space(7)*sy, root.h*0.65+t.Space(4)*sy)
+		ribLean := max(t.Space(5)*sx, float32(22)*sx)
+		minStep := max(t.Space(10)*sx, float32(48)*sx)
+		topRight := root.w + mainGapX*0.6
+		botRight := root.w + mainGapX*0.6
+		prevAnchor := root.w
+		s.spineX0 = root.x + root.w
+		s.spineY = 0
+		for k, j := range root.kids {
+			up := k%2 == 0
+			sideEdge := botRight
+			if up {
+				sideEdge = topRight
+			}
+			anchorX := max(prevAnchor+minStep, sideEdge+mainGapX*0.65-ribLean)
+			tipX := anchorX + ribLean
+			subTall := nodes[j].tall
+			var cy float32
+			if up {
+				cy = -spineGapY - subTall/2
+			} else {
+				cy = spineGapY + subTall/2
+			}
+			nodes[j].fishboneMain = true
+			nodes[j].spinePrevX = prevAnchor
+			nodes[j].spineAnchorX = anchorX
+			placeHorizontal(j, tipX, cy, false, nodes[j].branch)
+			if up {
+				topRight = max(topRight, nodes[j].subX1)
+			} else {
+				botRight = max(botRight, nodes[j].subX1)
+			}
+			prevAnchor = anchorX
+		}
+		if len(root.kids) > 0 {
+			s.hasSpine = true
+			s.spineX1 = max(prevAnchor+ribLean*0.5, max(topRight, botRight)*0.35+prevAnchor*0.65)
+		}
+
+	case LayoutTree:
+		root.dir = dirRight
+		root.x, root.y = 0, 0
+		root.subX0, root.subY0 = root.x-4, root.y-4
+		root.subX1, root.subY1 = root.x+root.w+4, root.y+root.h+4
+		treeIndent := max(t.Space(7)*sx, float32(28)*sx)
+		treeGapY := max(t.Space(1.6)*sy, float32(8)*sy)
+		curY := root.y + root.h + max(t.Space(2.5)*sy, float32(12)*sy)
+		var placeTree func(i int, x float32, branch int)
+		placeTree = func(i int, x float32, branch int) {
+			nd := &nodes[i]
+			nd.shown = true
+			nd.dir = dirRight
+			nd.left = false
+			nd.branch = branch
+			nd.treeChild = true
+			nd.x = x
+			nd.y = curY
+			nd.subX0, nd.subY0 = nd.x-4, nd.y-4
+			nd.subX1, nd.subY1 = nd.x+nd.w+4, nd.y+nd.h+4
+			if len(nd.kids) > 0 {
+				nd.subX1 += 28
+			}
+			curY += nd.h + treeGapY
+			if s.closed[items[i].ID] {
+				return
+			}
+			for _, j := range nd.kids {
+				placeTree(j, x+treeIndent, branch)
+				kid := &nodes[j]
+				nd.subX0 = min(nd.subX0, kid.subX0)
+				nd.subY0 = min(nd.subY0, kid.subY0)
+				nd.subX1 = max(nd.subX1, kid.subX1)
+				nd.subY1 = max(nd.subY1, kid.subY1)
+			}
+		}
+		for _, j := range root.kids {
+			placeTree(j, root.x+treeIndent, nodes[j].branch)
+		}
+	}
+
 	for _, j := range root.kids {
 		kid := &nodes[j]
 		root.subX0 = min(root.subX0, kid.subX0)
@@ -504,6 +755,8 @@ func (s *State) layout(rootItem Item, items []Item, o Options) {
 	s.Width, s.Height = maxX-minX+2*pad, maxY-minY+2*pad
 	s.nodes, s.nodeIndex, s.ox, s.oy = nodes, nodeIndex, ox, oy
 	s.layoutRevision, s.layoutBothSides = o.LayoutRevision, o.BothSides
+	s.layoutKind, s.layoutShape = layoutKind, shape
+	s.layoutSpacingX, s.layoutSpacingY = sx, sy
 }
 
 func (s *State) hitTest(items []Item, x, y, slack float32) string {
@@ -537,7 +790,7 @@ func (s *State) hitTest(items []Item, x, y, slack float32) string {
 	return walk(n)
 }
 
-func navVerticalTarget(nodes []node, items []Item, i, dir int) string {
+func navSibling(nodes []node, items []Item, i, dir int) string {
 	n := len(items)
 	if i == n {
 		kids := nodes[n].kids
@@ -553,22 +806,34 @@ func navVerticalTarget(nodes []node, items []Item, i, dir int) string {
 	if nd.parent >= 0 && nd.parent < len(nodes) {
 		kids := nodes[nd.parent].kids
 		pos := -1
-		var sameSide []int
+		var sameDir []int
 		for _, k := range kids {
-			if nodes[k].shown && nodes[k].left == nd.left {
+			if nodes[k].shown && (nodes[k].dir == nd.dir || nodes[k].timelineMain && nd.timelineMain) {
 				if k == i {
-					pos = len(sameSide)
+					pos = len(sameDir)
 				}
-				sameSide = append(sameSide, k)
+				sameDir = append(sameDir, k)
 			}
 		}
 		if pos >= 0 {
 			next := pos + dir
-			if next >= 0 && next < len(sameSide) {
-				return items[sameSide[next]].ID
+			if next >= 0 && next < len(sameDir) {
+				return items[sameDir[next]].ID
 			}
 		}
 	}
+	return ""
+}
+
+func navVerticalTarget(nodes []node, items []Item, i, dir int) string {
+	if hit := navSibling(nodes, items, i, dir); hit != "" {
+		return hit
+	}
+	n := len(items)
+	if i == n {
+		return ""
+	}
+	nd := &nodes[i]
 	best := -1
 	var bestY float32
 	for k := 0; k < n; k++ {
@@ -584,6 +849,39 @@ func navVerticalTarget(nodes []node, items []Item, i, dir int) string {
 		} else if dir > 0 && ky > curY+1 {
 			if best < 0 || ky < bestY {
 				best, bestY = k, ky
+			}
+		}
+	}
+	if best >= 0 {
+		return items[best].ID
+	}
+	return ""
+}
+
+func navHorizontalTarget(nodes []node, items []Item, i, dir int) string {
+	if hit := navSibling(nodes, items, i, dir); hit != "" {
+		return hit
+	}
+	n := len(items)
+	if i == n {
+		return ""
+	}
+	nd := &nodes[i]
+	best := -1
+	var bestX float32
+	for k := 0; k < n; k++ {
+		if k == i || !nodes[k].shown || nodes[k].dir != nd.dir {
+			continue
+		}
+		kx := nodes[k].x + nodes[k].w/2
+		curX := nd.x + nd.w/2
+		if dir < 0 && kx < curX-1 {
+			if best < 0 || kx > bestX {
+				best, bestX = k, kx
+			}
+		} else if dir > 0 && kx > curX+1 {
+			if best < 0 || kx < bestX {
+				best, bestX = k, kx
 			}
 		}
 	}
@@ -612,12 +910,30 @@ func View(s *State, rootItem Item, items []Item, o Options) ui.Element {
 
 func buildMap(s *State, rootItem Item, items []Item, o Options) {
 	c := ui.Current()
-	if o.LayoutRevision == 0 || o.LayoutRevision != s.layoutRevision || s.layoutBothSides != o.BothSides || len(s.nodes) != len(items)+1 || (o.Reveal && s.hasClosedAncestor(items, o.Selected)) {
+	effLayout := o.EffectiveLayout()
+	effSX, effSY := o.EffectiveSpacing()
+	if o.LayoutRevision == 0 ||
+		o.LayoutRevision != s.layoutRevision ||
+		s.layoutBothSides != o.BothSides ||
+		s.layoutKind != effLayout ||
+		s.layoutShape != o.NodeShape ||
+		s.layoutSpacingX != effSX ||
+		s.layoutSpacingY != effSY ||
+		len(s.nodes) != len(items)+1 ||
+		(o.Reveal && s.hasClosedAncestor(items, o.Selected)) {
 		s.layout(rootItem, items, o)
 	}
 	t := ui.Untrack(func() *ui.Theme { return c.Theme() })
 	nodes, ox, oy := s.nodes, s.ox, s.oy
 	n, title := len(items), rootItem.Text
+	shape := o.NodeShape
+	connStyle := o.EffectiveConnector()
+	bgCol := effectiveBackground(t, o)
+	textCol := effectiveText(t, o)
+	surfaceCol := effectiveSurface(t, o)
+	borderCol := effectiveBorder(t, o)
+	rootFill, rootText := effectiveRootColors(t, o)
+
 	z := o.Zoom
 	if z <= 0 {
 		z = 1
@@ -644,7 +960,14 @@ func buildMap(s *State, rootItem Item, items []Item, o Options) {
 		})
 	}
 
+	cornerR := t.Space(2.25)
+	lwScale := o.EffectiveLineWidth()
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		if s.hasSpine && visible(s.spineX0, s.spineY-4, s.spineX1, s.spineY+4) {
+			spineCol := bgCol.Mix(branchInkFor(t, o, 0), .68)
+			spineCol.A = 255
+			p.Line(r.X+ox+s.spineX0, r.Y+oy+s.spineY, r.X+ox+s.spineX1, r.Y+oy+s.spineY, 2.0*lwScale, spineCol)
+		}
 		var drawBranch func(i int)
 		drawBranch = func(i int) {
 			nd := nodes[i]
@@ -659,55 +982,92 @@ func buildMap(s *State, rootItem Item, items []Item, o Options) {
 			lod := z < 0.32 && nd.h*z < 9 && !selected && i < n && item.Depth > 0 && !item.Image
 			if lod {
 				if visible(nd.x, nd.y, nd.x+nd.w, nd.y+nd.h) {
-					ink := branchInk(t, o.Colors, nd.branch).Alpha(.55)
+					ink := branchInkFor(t, o, nd.branch).Alpha(.55)
 					if item.CodeBlock {
-						ink = t.Text.Alpha(.28)
+						ink = textCol.Alpha(.28)
 					}
 					p.Fill(ui.Rect{X: r.X + ox + nd.x, Y: r.Y + oy + nd.y, W: nd.w, H: nd.h}, ink, min(nd.h/2, 4))
 				}
-			} else if i < n && item.Depth > 0 && !item.Panel && visible(nd.x, nd.y+nd.h, nd.x+nd.w, nd.y+nd.h) {
+			} else if i < n && useUnderlineLeaf(shape, item) && visible(nd.x, nd.y+nd.h, nd.x+nd.w, nd.y+nd.h) {
 				x, y := r.X+ox+nd.x, r.Y+oy+nd.y+nd.h
-				p.Line(x, y, x+nd.w, y, .85, branchInk(t, o.Colors, nd.branch).Alpha(.42))
+				p.Line(x, y, x+nd.w, y, .85, branchInkFor(t, o, nd.branch).Alpha(.42))
 			}
 			if i < n && s.closed[item.ID] {
 				return
 			}
 			for _, j := range nd.kids {
 				kid := nodes[j]
-				x0, x1 := nd.x+nd.w, kid.x
-				if kid.left {
-					x0, x1 = nd.x, kid.x+kid.w
+				col := bgCol.Mix(branchInkFor(t, o, kid.branch), .72)
+				col.A = 255
+				width := float32(1.75) * lwScale
+				if i < n {
+					width = 1.15 * lwScale
 				}
-				y0, y1 := nd.y+nd.h/2, kid.y+kid.h/2
-				if i < n && item.Depth > 0 && !item.Panel {
-					y0 = nd.y + nd.h
+				if kid.timelineMain {
+					targetY := kid.y
+					if kid.dir == dirUp {
+						targetY = kid.y + kid.h
+					}
+					if visible(kid.spinePrevX, s.spineY, kid.spineAnchorX, targetY) {
+						pts := timelineStemPolyline(r.X+ox+kid.spinePrevX, r.X+ox+kid.spineAnchorX, r.Y+oy+s.spineY, r.Y+oy+targetY, connStyle, cornerR)
+						p.StrokePolyline(pts, width, col)
+						dotR := float32(3.0)
+						p.Fill(ui.Rect{X: r.X + ox + kid.spineAnchorX - dotR, Y: r.Y + oy + s.spineY - dotR, W: dotR * 2, H: dotR * 2}, col, dotR)
+					}
+					drawBranch(j)
+					continue
 				}
-				if items[j].Depth > 0 && !items[j].Panel {
-					y1 = kid.y + kid.h
+				if kid.fishboneMain {
+					targetX := kid.x
+					targetY := kid.y + kid.h/2
+					if visible(kid.spineAnchorX, s.spineY, targetX, targetY) {
+						pts := fishboneRibPolyline(r.X+ox+kid.spineAnchorX, r.Y+oy+s.spineY, r.X+ox+targetX, r.Y+oy+targetY, connStyle, cornerR)
+						p.StrokePolyline(pts, width, col)
+						dotR := float32(3.0)
+						p.Fill(ui.Rect{X: r.X + ox + kid.spineAnchorX - dotR, Y: r.Y + oy + s.spineY - dotR, W: dotR * 2, H: dotR * 2}, col, dotR)
+					}
+					drawBranch(j)
+					continue
+				}
+				if kid.treeChild {
+					trunkX := nd.x + min(float32(14), nd.w*0.25)
+					x0, y0 := trunkX, nd.y+nd.h
+					x1, y1 := kid.x, kid.y+kid.h/2
+					if visible(x0, y0, x1, y1) {
+						pts := treeElbowPolyline(r.X+ox+x0, r.Y+oy+y0, r.X+ox+x1, r.Y+oy+y1, connStyle, cornerR)
+						p.StrokePolyline(pts, width, col)
+					}
+					drawBranch(j)
+					continue
+				}
+
+				vertical := kid.dir == dirDown || kid.dir == dirUp
+				var x0, y0, x1, y1 float32
+				if vertical {
+					x0 = nd.x + nd.w/2
+					x1 = kid.x + kid.w/2
+					if kid.dir == dirDown {
+						y0, y1 = nd.y+nd.h, kid.y
+					} else {
+						y0, y1 = nd.y, kid.y+kid.h
+					}
+				} else {
+					x0, x1 = nd.x+nd.w, kid.x
+					if kid.left {
+						x0, x1 = nd.x, kid.x+kid.w
+					}
+					y0, y1 = nd.y+nd.h/2, kid.y+kid.h/2
+					if i < n && useUnderlineLeaf(shape, item) {
+						y0 = nd.y + nd.h
+					}
+					if useUnderlineLeaf(shape, items[j]) {
+						y1 = kid.y + kid.h
+					}
 				}
 				if visible(x0, y0, x1, y1) {
 					px0, py0, px1, py1 := r.X+ox+x0, r.Y+oy+y0, r.X+ox+x1, r.Y+oy+y1
-					dx := (px1 - px0) * .58
-					var rise float32
-					if py0-py1 < 2 && py1-py0 < 2 {
-						rise = t.Space(.8)
-					}
-					// Opaque polylines use MyGo's GPU segment renderer while
-					// retaining the cubic shape and its color on the canvas.
-					var curve [17][2]float32
-					for k := range curve {
-						u := float32(k) / float32(len(curve)-1)
-						v := 1 - u
-						blend := u * u * (3 - 2*u)
-						curve[k] = [2]float32{px0 + (px1-px0)*blend + 3*u*v*(v-u)*dx, py0 + (py1-py0)*blend - 3*u*v*rise}
-					}
-					width := float32(1.75)
-					if i < n {
-						width = 1.15
-					}
-					col := t.Background.Mix(branchInk(t, o.Colors, kid.branch), .72)
-					col.A = 255
-					p.StrokePolyline(curve[:], width, col)
+					pts := connectorPolyline(px0, py0, px1, py1, vertical, connStyle, cornerR)
+					p.StrokePolyline(pts, width, col)
 				}
 				drawBranch(j)
 			}
@@ -775,37 +1135,50 @@ func buildMap(s *State, rootItem Item, items []Item, o Options) {
 						prev = ev.Window
 					})
 				}
-				color := style.Palette.Text
+				color := textCol
+				branchCol := branchInkFor(t, o, nd.branch)
+				nodeRadius := roundRadiusForShape(shape, nd.h, i == n, i < n && item.Depth == 0, item.Panel)
 				switch {
 				case i == n:
 					if item.Draw != nil {
-						el.Style(style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(branchInk(t, o.Colors, 0).Alpha(.55)), style.Radius(min(float32(12), nd.h/2)))
+						el.Style(style.Background(surfaceCol), style.BorderWidth(1), style.BorderColor(branchInkFor(t, o, 0).Alpha(.55)), style.Radius(min(float32(12), nodeRadius)))
 					} else {
-						el.Style(style.Background(t.Text.Mix(branchInk(t, o.Colors, 0), .50)), style.Radius(min(float32(18), nd.h/2)), style.Shadow(style.BoxShadow{Y: 2, Blur: 6, Color: branchInk(t, o.Colors, 0).Alpha(.18)}))
-						color = style.Palette.Background
+						el.Style(style.Background(rootFill), style.Radius(nodeRadius), style.Shadow(style.BoxShadow{Y: 2, Blur: 6, Color: branchInkFor(t, o, 0).Alpha(.18)}))
+						color = rootText
 					}
 				case item.Image:
-					el.Style(style.Background(style.Palette.Background.Alpha(0)))
+					el.Style(style.Background(bgCol.Alpha(0)))
 				case item.CodeBlock:
-					el.Style(style.Background(t.Background.Mix(t.Text, .045).Mix(branchInk(t, o.Colors, nd.branch), .025)), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(6))
+					el.Style(style.Background(bgCol.Mix(textCol, .045).Mix(branchCol, .025)), style.BorderWidth(1), style.BorderColor(borderCol), style.Radius(nodeRadius))
 				case item.Panel:
-					el.Style(style.Background(style.Palette.Background.Alpha(0)), style.Radius(6))
-					el.Style(style.Hover(style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(.75))))
+					el.Style(style.Background(bgCol.Alpha(0)), style.Radius(nodeRadius))
+					el.Style(style.Hover(style.BorderWidth(1), style.BorderColor(borderCol.Alpha(.75))))
 				case item.Depth == 0:
-					el.Style(style.Background(branchInk(t, o.Colors, nd.branch).Alpha(.09)), style.BorderWidth(1), style.BorderColor(branchInk(t, o.Colors, nd.branch).Alpha(.27)), style.Radius(t.Space(1.5)))
+					rad := t.Space(1.5)
+					if shape != ShapeDefault {
+						rad = nodeRadius
+					}
+					el.Style(style.Background(branchCol.Alpha(.10)), style.BorderWidth(1), style.BorderColor(branchCol.Alpha(.30)), style.Radius(rad))
+				case shape == ShapeRect || shape == ShapePill:
+					el.Style(style.Background(surfaceCol.Mix(branchCol, .05)), style.BorderWidth(1), style.BorderColor(branchCol.Alpha(.22)), style.Radius(nodeRadius))
+					el.Style(style.Hover(style.Background(surfaceCol.Mix(branchCol, .10))))
 				default:
-					el.Style(style.Background(style.Palette.Background.Alpha(0)), style.Radius(t.Space(1)))
+					el.Style(style.Background(bgCol.Alpha(0)), style.Radius(t.Space(1)))
 					el.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
+				}
+				if o.Highlights != nil && o.Highlights[item.ID] {
+					hlCol := style.RGB(0xF5, 0x9E, 0x0B)
+					el.Style(style.Background(hlCol.Alpha(.18)), style.BorderWidth(1.5), style.BorderColor(hlCol.Alpha(.85)))
 				}
 				if selected {
 					if item.CodeBlock {
-						el.Style(style.BorderWidth(1.25), style.BorderColor(branchInk(t, o.Colors, nd.branch).Alpha(.65)))
+						el.Style(style.BorderWidth(1.25), style.BorderColor(branchCol.Alpha(.65)))
 					} else if item.Panel && !item.Image {
-						el.Style(style.Background(branchInk(t, o.Colors, nd.branch).Alpha(.06)), style.BorderWidth(1.25), style.BorderColor(branchInk(t, o.Colors, nd.branch).Alpha(.50)))
+						el.Style(style.Background(branchCol.Alpha(.06)), style.BorderWidth(1.25), style.BorderColor(branchCol.Alpha(.50)))
 					} else if i < n {
-						el.Style(style.Background(branchInk(t, o.Colors, nd.branch).Alpha(.12)), style.BorderWidth(1), style.BorderColor(branchInk(t, o.Colors, nd.branch).Alpha(.40)))
+						el.Style(style.Background(branchCol.Alpha(.14)), style.BorderWidth(1.25), style.BorderColor(branchCol.Alpha(.52)))
 					} else {
-						el.Style(style.BorderWidth(1.25), style.BorderColor(branchInk(t, o.Colors, 0).Alpha(.65)))
+						el.Style(style.BorderWidth(1.5), style.BorderColor(branchInkFor(t, o, 0).Alpha(.75)))
 					}
 				}
 				if o.Chosen != nil {
@@ -824,60 +1197,15 @@ func buildMap(s *State, rootItem Item, items []Item, o Options) {
 						s.SetFolded(item.ID, !s.IsFolded(item.ID))
 					})
 				}
-				if o.Navigate != nil {
+				if o.Navigate != nil || o.OnNodeKey != nil {
 					el.OnKey(func(ev ui.KeyEvent) bool {
-						if ev.Mods != 0 {
+						if o.OnNodeKey != nil && o.OnNodeKey(item.ID, ev) {
+							return true
+						}
+						if o.Navigate == nil || ev.Mods != 0 {
 							return false
 						}
-						target := ""
-						switch ev.Key {
-						case ui.KeyUp:
-							target = navVerticalTarget(nodes, items, i, -1)
-						case ui.KeyDown:
-							target = navVerticalTarget(nodes, items, i, 1)
-						case ui.KeyRight:
-							if i == n {
-								for _, j := range nd.kids {
-									if !nodes[j].left {
-										target = items[j].ID
-										break
-									}
-								}
-							} else if !nd.left {
-								if len(nd.kids) > 0 {
-									if s.closed[item.ID] {
-										delete(s.closed, item.ID)
-										s.invalidate()
-									}
-									target = items[nd.kids[0]].ID
-								}
-							} else if nd.parent == n {
-								target = rootItem.ID
-							} else if nd.parent >= 0 {
-								target = items[nd.parent].ID
-							}
-						case ui.KeyLeft:
-							if i == n {
-								for _, j := range nd.kids {
-									if nodes[j].left {
-										target = items[j].ID
-										break
-									}
-								}
-							} else if nd.left {
-								if len(nd.kids) > 0 {
-									if s.closed[item.ID] {
-										delete(s.closed, item.ID)
-										s.invalidate()
-									}
-									target = items[nd.kids[0]].ID
-								}
-							} else if nd.parent == n {
-								target = rootItem.ID
-							} else if nd.parent >= 0 {
-								target = items[nd.parent].ID
-							}
-						}
+						target := s.navigateFrom(rootItem, items, i, ev.Key, effLayout)
 						if target != "" {
 							o.Navigate(target)
 							return true
@@ -904,7 +1232,7 @@ func buildMap(s *State, rootItem Item, items []Item, o Options) {
 					if s.closed[item.ID] {
 						count = nd.descendants
 					}
-					fold(s, item.ID, nd, ox, oy, item.Depth == 0 || item.Panel, count, o)
+					fold(s, item.ID, nd, ox, oy, !useUnderlineLeaf(shape, item), count, o)
 				}
 			}
 			if i < n && s.closed[item.ID] {
@@ -916,6 +1244,116 @@ func buildMap(s *State, rootItem Item, items []Item, o Options) {
 		}
 		buildBranch(n)
 	})
+}
+
+func (s *State) navigateFrom(rootItem Item, items []Item, i int, key ui.Key, layout LayoutKind) string {
+	nodes := s.nodes
+	n := len(items)
+	nd := &nodes[i]
+	unfoldAndFirst := func() string {
+		if len(nd.kids) == 0 {
+			return ""
+		}
+		if i < n && s.closed[items[i].ID] {
+			delete(s.closed, items[i].ID)
+			s.invalidate()
+		}
+		return items[nd.kids[0]].ID
+	}
+	parentID := func() string {
+		if nd.parent == n {
+			return rootItem.ID
+		}
+		if nd.parent >= 0 && nd.parent < n {
+			return items[nd.parent].ID
+		}
+		return ""
+	}
+
+	switch layout {
+	case LayoutOrgDown:
+		switch key {
+		case ui.KeyDown:
+			return unfoldAndFirst()
+		case ui.KeyUp:
+			return parentID()
+		case ui.KeyLeft:
+			return navHorizontalTarget(nodes, items, i, -1)
+		case ui.KeyRight:
+			return navHorizontalTarget(nodes, items, i, 1)
+		}
+	case LayoutOrgUp:
+		switch key {
+		case ui.KeyUp:
+			return unfoldAndFirst()
+		case ui.KeyDown:
+			return parentID()
+		case ui.KeyLeft:
+			return navHorizontalTarget(nodes, items, i, -1)
+		case ui.KeyRight:
+			return navHorizontalTarget(nodes, items, i, 1)
+		}
+	case LayoutTimeline:
+		if i == n {
+			if key == ui.KeyRight || key == ui.KeyDown || key == ui.KeyUp {
+				return unfoldAndFirst()
+			}
+			return ""
+		}
+		switch key {
+		case ui.KeyLeft:
+			if hit := navHorizontalTarget(nodes, items, i, -1); hit != "" {
+				return hit
+			}
+			if nd.timelineMain {
+				return rootItem.ID
+			}
+		case ui.KeyRight:
+			return navHorizontalTarget(nodes, items, i, 1)
+		case ui.KeyUp:
+			if nd.dir == dirUp {
+				return unfoldAndFirst()
+			}
+			return parentID()
+		case ui.KeyDown:
+			if nd.dir == dirDown {
+				return unfoldAndFirst()
+			}
+			return parentID()
+		}
+	default:
+		switch key {
+		case ui.KeyUp:
+			return navVerticalTarget(nodes, items, i, -1)
+		case ui.KeyDown:
+			return navVerticalTarget(nodes, items, i, 1)
+		case ui.KeyRight:
+			if i == n {
+				for _, j := range nd.kids {
+					if !nodes[j].left {
+						return items[j].ID
+					}
+				}
+			} else if !nd.left {
+				return unfoldAndFirst()
+			} else {
+				return parentID()
+			}
+		case ui.KeyLeft:
+			if i == n {
+				for _, j := range nd.kids {
+					if nodes[j].left {
+						return items[j].ID
+					}
+				}
+			} else if nd.left {
+				return unfoldAndFirst()
+			} else {
+				return parentID()
+			}
+		}
+	}
+	return ""
 }
 
 // stackKids places kids one under another, the middle of them all at y.
@@ -938,9 +1376,29 @@ func stackKids(nodes []node, kids []int, x, y, gapY float32, left bool, branch i
 	}
 }
 
+// stackKidsHorizontal places kids side by side, centered horizontally at cx.
+func stackKidsHorizontal(nodes []node, kids []int, cx, edgeY, gapX float32, up bool, branch int, place func(int, float32, float32, bool, int)) {
+	var total float32
+	for k, j := range kids {
+		if k > 0 {
+			total += gapX
+		}
+		total += nodes[j].wide
+	}
+	left := cx - total/2
+	for _, j := range kids {
+		b := branch
+		if b < 0 {
+			b = nodes[j].branch
+		}
+		place(j, left+nodes[j].wide/2, edgeY, up, b)
+		left += nodes[j].wide + gapX
+	}
+}
+
 // fold shows the dot at the outer end of item i that folds the count
 // items under it, with the count while they are folded.
-func fold(s *State, id string, nd node, ox, oy float32, branch bool, count int, o Options) {
+func fold(s *State, id string, nd node, ox, oy float32, centeredEdge bool, count int, o Options) {
 	c := ui.Current()
 	t := ui.Untrack(func() *ui.Theme { return c.Theme() })
 	closed := s.closed[id]
@@ -959,13 +1417,26 @@ func fold(s *State, id string, nd node, ox, oy float32, branch bool, count int, 
 	}
 	hitW := max(float32(18), pillW+4)
 	hitH := max(float32(18), pillH+4)
-	cx := ox + nd.x + nd.w + t.Space(.5) + pillW/2
-	if nd.left {
+	var cx, cy float32
+	switch nd.dir {
+	case dirDown:
+		cx = ox + nd.x + nd.w/2
+		cy = oy + nd.y + nd.h + t.Space(.5) + pillH/2
+	case dirUp:
+		cx = ox + nd.x + nd.w/2
+		cy = oy + nd.y - t.Space(.5) - pillH/2
+	case dirLeft:
 		cx = ox + nd.x - t.Space(.5) - pillW/2
-	}
-	cy := oy + nd.y + nd.h
-	if branch {
-		cy = oy + nd.y + nd.h/2
+		cy = oy + nd.y + nd.h
+		if centeredEdge {
+			cy = oy + nd.y + nd.h/2
+		}
+	default:
+		cx = ox + nd.x + nd.w + t.Space(.5) + pillW/2
+		cy = oy + nd.y + nd.h
+		if centeredEdge {
+			cy = oy + nd.y + nd.h/2
+		}
 	}
 	tip := o.FoldLabel
 	if closed {
@@ -976,7 +1447,8 @@ func fold(s *State, id string, nd node, ox, oy float32, branch bool, count int, 
 	b.OnClick(func() {
 		s.SetFolded(id, !s.IsFolded(id))
 	})
-	color := branchInk(t, o.Colors, nd.branch)
+	color := branchInkFor(t, o, nd.branch)
+	bg := effectiveBackground(t, o)
 	if !closed {
 		b.Draw(func(p *ui.Painter, r ui.Rect) {
 			d := dotD
@@ -984,14 +1456,14 @@ func fold(s *State, id string, nd node, ox, oy float32, branch bool, count int, 
 				d += 2
 			}
 			dot := ui.Rect{X: r.X + (r.W-d)/2, Y: r.Y + (r.H-d)/2, W: d, H: d}
-			p.Fill(dot, t.Background, d/2)
+			p.Fill(dot, bg, d/2)
 			p.Border(dot, color.Alpha(.75), 1.1, d/2)
 		})
 		return
 	}
 	b.Children(func() {
 		ui.Box().Style(style.Width(pillW), style.Height(pillH), style.Radius(pillH/2), style.Align(style.Center), style.Justify(style.Center), style.Background(color)).Children(func() {
-			ui.Text(fmt.Sprint(count)).Style(style.FontSize(max(9, t.FontSize-3.5)), style.FontWeight(style.Bold), style.TextColor(style.Palette.Background), style.NoWrap(true))
+			ui.Text(fmt.Sprint(count)).Style(style.FontSize(max(9, t.FontSize-3.5)), style.FontWeight(style.Bold), style.TextColor(bg), style.NoWrap(true))
 		})
 	})
 }

@@ -147,6 +147,8 @@ var (
 	iconMapCenter         = lucide(`<path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/>`)
 	iconMapOneSide        = lucide(`<rect x="2" y="9" width="5" height="6" rx="1.5"/><path d="M7 12h2c4 0 1-7 6-7h6M9 12c4 0 1 7 6 7h6"/>`)
 	iconMapBothSides      = lucide(`<rect x="9.5" y="9" width="5" height="6" rx="1.5"/><path d="M9.5 12C6 12 8 5 4 5H2m7.5 7C6 12 8 19 4 19H2m12.5-7C18 12 16 5 20 5h2m-7.5 7C18 12 16 19 20 19h2"/>`)
+	iconMapStructure      = lucide(`<rect x="2.5" y="9.5" width="5" height="5" rx="1"/><rect x="16.5" y="4" width="5" height="4" rx="1"/><rect x="16.5" y="10" width="5" height="4" rx="1"/><rect x="16.5" y="16" width="5" height="4" rx="1"/><path d="M7.5 12H12M12 6h4.5M12 12h4.5M12 18h4.5M12 6v12"/>`)
+	iconMoreHorizontal    = lucide(`<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>`)
 	iconMapCollapse       = lucide(`<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>`)
 	iconMapExpand         = lucide(`<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>`)
 	iconFit               = lucide(`<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>`)

@@ -64,6 +64,13 @@ type MindMap struct {
 	headingsOnly     bool
 	syncHeadingsOnly bool
 	actions          MapActions
+	studio           *MindMapStudio
+	studioPopover    studioPopoverKind
+	studioQuickOpen  bool
+	searchOpen       bool
+	searchQuery      string
+	searchMatches    []string
+	searchCursor     int
 	locatePending    bool
 	foldInitialized  bool
 	fitRequested     bool
@@ -100,6 +107,32 @@ func (m *MindMap) FocusRoot() string { return m.focusRoot }
 
 // HeadingsOnly reports whether the mind map currently hides non-heading blocks.
 func (m *MindMap) HeadingsOnly() bool { return m.headingsOnly }
+
+// SetHeadingsOnly toggles headings-only outline projection and refreshes the view.
+func (m *MindMap) SetHeadingsOnly(on bool) {
+	m.setHeadingsOnly(on)
+	m.refresh()
+}
+
+// ShowDepth expands the active mind map tree up to maxDepth levels (0 = all).
+func (m *MindMap) ShowDepth(maxDepth int) {
+	_, viewItems, _ := m.viewTree()
+	m.tree.ShowDepth(viewItems, maxDepth)
+	m.locatePending = true
+	m.refresh()
+}
+
+// SetZoom applies an explicit zoom factor clamped to [0.10, 3.0].
+func (m *MindMap) SetZoom(z float32) {
+	if z <= 0 {
+		return
+	}
+	m.autoFit = false
+	m.fitRequested = false
+	m.zoom = min(3.0, max(.10, z))
+	m.locatePending = true
+	m.refresh()
+}
 
 type cachedMapBlock struct {
 	stamp      runsStamp
@@ -1168,7 +1201,11 @@ func (m *MindMap) buildItem(b *document.Block, depth int, listNumber int, reuse 
 		if limit <= 0 {
 			limit = 35 * 14
 		}
-		body = &mapBody{limit: limit, w: limit, h: 32, fitScale: 1}
+		initW, initH := limit, float32(32)
+		if entry != nil && entry.body != nil && entry.body.w > 0 && entry.body.h > 0 {
+			initW, initH = entry.body.w, entry.body.h
+		}
+		body = &mapBody{limit: limit, w: initW, h: initH, fitScale: 1}
 		entry.body = body
 	}
 	body.source = b
@@ -1387,7 +1424,13 @@ func mapLayoutSwitch(both bool, choose func(bool)) {
 			if i == 1 {
 				name = i18n.T("双侧布局")
 			}
-			segment := parts.Segment().Style(mygostyle.Width(27), mygostyle.Height(20)).Style(mygostyle.Radius(5)).Label(name).Tooltip(name)
+			segment := parts.Segment().Style(
+				mygostyle.Width(28),
+				mygostyle.Height(22),
+				mygostyle.Radius(5),
+				mygostyle.Align(mygostyle.Center),
+				mygostyle.Justify(mygostyle.Center),
+			).Label(name).Tooltip(name)
 			ink := mygostyle.Palette.TextMuted
 			if i == selected {
 				fill := mygostyle.Palette.Background
@@ -1439,14 +1482,84 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 				} else {
 					ui.Spacer()
 				}
-				mapLayoutSwitch(bothSides, func(next bool) {
-					bothSides = next
-					if setBothSides != nil {
-						setBothSides(bothSides)
+				studioDock := m.studio != nil && m.studio.FloatingDock
+				if m.studio != nil {
+					accent := studioAccentColor(t, o.Page)
+					topStudioBtn := func(key string, icon *ui.SVG, label string, active bool, kind studioPopoverKind) {
+						b := ui.ButtonBase().Key(key).Style(
+							mygostyle.Width(26),
+							mygostyle.Height(26),
+							mygostyle.Radius(6),
+							mygostyle.Align(mygostyle.Center),
+							mygostyle.Justify(mygostyle.Center),
+							mygostyle.Cursor(mygostyle.CursorPointer),
+						).Label(label).Tooltip(label).KeepFocus()
+						icCol := t.Text.Alpha(.72)
+						if active {
+							if t.Dark {
+								b.Style(mygostyle.Background(accent.Alpha(.24)))
+							} else {
+								b.Style(mygostyle.Background(accent.Alpha(.12)))
+							}
+							icCol = accent
+						} else {
+							b.Style(mygostyle.Hover(mygostyle.Background(t.Text.Alpha(.06))))
+						}
+						b.Children(func() {
+							ui.Icon(icon).Style(mygostyle.FontSize(15), mygostyle.TextColor(icCol))
+						})
+						b.OnClick(func() {
+							if m.studioPopover == kind {
+								m.studioPopover = studioPopoverNone
+							} else {
+								m.studioPopover = kind
+							}
+							m.refresh()
+						})
 					}
-					m.locatePending = true
-					m.refresh()
-				})
+					if len(m.studio.Structures) > 0 {
+						topStudioBtn("map-top-structure", iconMapStructure, i18n.T("切换导图结构"), m.studioPopover == studioPopoverStructure, studioPopoverStructure)
+					}
+					if len(m.studio.Themes) > 0 || len(m.studio.Spacings) > 0 {
+						topStudioBtn("map-top-theme", iconPalette, i18n.T("切换主题配色"), m.studioPopover == studioPopoverTheme, studioPopoverTheme)
+					}
+					searchTopBtn := ui.ButtonBase().Key("map-top-search").Style(
+						mygostyle.Width(26),
+						mygostyle.Height(26),
+						mygostyle.Radius(6),
+						mygostyle.Align(mygostyle.Center),
+						mygostyle.Justify(mygostyle.Center),
+						mygostyle.Cursor(mygostyle.CursorPointer),
+					).Label(i18n.T("搜索导图节点")).Tooltip(i18n.T("搜索导图节点")).KeepFocus()
+					sic := t.Text.Alpha(.72)
+					if m.searchOpen {
+						if t.Dark {
+							searchTopBtn.Style(mygostyle.Background(accent.Alpha(.24)))
+						} else {
+							searchTopBtn.Style(mygostyle.Background(accent.Alpha(.12)))
+						}
+						sic = accent
+					} else {
+						searchTopBtn.Style(mygostyle.Hover(mygostyle.Background(t.Text.Alpha(.06))))
+					}
+					searchTopBtn.Children(func() {
+						ui.Icon(iconSearch).Style(mygostyle.FontSize(14), mygostyle.TextColor(sic))
+					})
+					searchTopBtn.OnClick(func() {
+						m.toggleSearch()
+						m.refresh()
+					})
+				}
+				if !studioDock {
+					mapLayoutSwitch(bothSides, func(next bool) {
+						bothSides = next
+						if setBothSides != nil {
+							setBothSides(bothSides)
+						}
+						m.locatePending = true
+						m.refresh()
+					})
+				}
 				if m.tree.HasFoldable() {
 					if m.tree.HasFolded() {
 						mapControlButton("map-fold", iconMapExpand, i18n.T("全部展开")).OnClick(func() {
@@ -1462,29 +1575,31 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 						})
 					}
 				}
-				mapControlButton("map-minus", iconMinusLine, i18n.T("缩小")).OnClick(func() {
-					m.zoomAt(m.viewW/2, m.viewH/2, 1/1.2)
-					m.refresh()
-				})
-				if width >= 270 {
-					pct := fmt.Sprintf("%d%%", int(math.Round(float64(m.zoom*100))))
-					zb := ui.ButtonBase().Key("map-zoom-reset").Style(mygostyle.Height(24), mygostyle.Padding(0, 5, 0, 5), mygostyle.Radius(5), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(i18n.T("重置缩放")).Tooltip(i18n.T("重置缩放 (100%)")).KeepFocus()
-					zb.Style(mygostyle.Hover(mygostyle.Background(t.Text.Alpha(.06))))
-					zb.Children(func() {
-						ui.Text(pct).Style(mygostyle.FontSize(11), mygostyle.FontWeight(500), mygostyle.TextColor(t.TextMuted), mygostyle.NoWrap(true))
+				if !studioDock {
+					mapControlButton("map-minus", iconMinusLine, i18n.T("缩小")).OnClick(func() {
+						m.zoomAt(m.viewW/2, m.viewH/2, 1/1.2)
+						m.refresh()
 					})
-					zb.OnClick(func() {
-						m.autoFit = false
-						m.fitRequested = false
-						m.zoom = 1
-						m.locatePending = true
+					if width >= 270 {
+						pct := fmt.Sprintf("%d%%", int(math.Round(float64(m.zoom*100))))
+						zb := ui.ButtonBase().Key("map-zoom-reset").Style(mygostyle.Height(24), mygostyle.Padding(0, 5, 0, 5), mygostyle.Radius(5), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(i18n.T("重置缩放")).Tooltip(i18n.T("重置缩放 (100%)")).KeepFocus()
+						zb.Style(mygostyle.Hover(mygostyle.Background(t.Text.Alpha(.06))))
+						zb.Children(func() {
+							ui.Text(pct).Style(mygostyle.FontSize(11), mygostyle.FontWeight(500), mygostyle.TextColor(t.TextMuted), mygostyle.NoWrap(true))
+						})
+						zb.OnClick(func() {
+							m.autoFit = false
+							m.fitRequested = false
+							m.zoom = 1
+							m.locatePending = true
+							m.refresh()
+						})
+					}
+					mapControlButton("map-plus", iconPlus, i18n.T("放大")).OnClick(func() {
+						m.zoomAt(m.viewW/2, m.viewH/2, 1.2)
 						m.refresh()
 					})
 				}
-				mapControlButton("map-plus", iconPlus, i18n.T("放大")).OnClick(func() {
-					m.zoomAt(m.viewW/2, m.viewH/2, 1.2)
-					m.refresh()
-				})
 				mapControlButton("map-fit", iconMapCenter, i18n.T("居中并适应画布")).OnClick(func() {
 					m.autoFit = true
 					m.fitRequested = true
@@ -1503,201 +1618,229 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 			})
 		})
 
-		canvasBg := t.Background.Mix(t.Text, .016)
-		if t.Dark {
-			canvasBg = t.Background.Mix(t.Text, .028)
-		}
-		sc := ui.Box().Key("map-viewport").Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.MinWidth(0), mygostyle.Background(canvasBg), mygostyle.Overflow(mygostyle.Clip), mygostyle.Cursor(mygostyle.CursorGrab)).Label(i18n.T("思维导图画布"))
-		canvasinput.Handler(m.gesture).Gestures(sc)
-		sc.OnShortcut(0, ui.KeyEscape, func() {
-			if m.focusRoot != "" {
-				m.setFocusRoot("")
-				m.refresh()
+		stage := ui.Box().Key("map-stage").Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.MinWidth(0), mygostyle.Overflow(mygostyle.Clip))
+		stage.Children(func() {
+			canvasBg := func() mygostyle.Color {
+				revision()
+				return mindmap.ResolveCanvasBackground(t, m.resolvedMindMapOptions(mindmap.Options{}, bothSides))
 			}
-		})
-		glassContextMenu(sc, t, e.page, func(menu *PopupMenu) {
-			_, items, _ := m.viewTree()
-			m.buildCanvasMenu(menu, items, bothSides, func(v bool) {
-				bothSides = v
-				if setBothSides != nil {
-					setBothSides(v)
+			sc := ui.Box().Key("map-viewport").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.MinHeight(0), mygostyle.MinWidth(0), mygostyle.Background(canvasBg), mygostyle.Overflow(mygostyle.Clip), mygostyle.Cursor(mygostyle.CursorGrab)).Label(i18n.T("思维导图画布"))
+			canvasinput.Handler(m.gesture).Gestures(sc)
+			sc.OnShortcut(0, ui.KeyEscape, func() {
+				if m.searchOpen {
+					m.closeSearch()
+					m.refresh()
+					return
 				}
-			})
-		})
-		var prev ui.Point
-		sc.Style(mygostyle.Pressed(mygostyle.Cursor(mygostyle.CursorGrabbing))).OnPointer(func(ev ui.PointerEvent) {
-			if ev.Button != 0 {
-				return
-			}
-			switch ev.Kind {
-			case ui.PointerPress:
-				if ev.Clicks == 2 {
-					m.CenterAndFit()
+				if m.CloseStudioPopover() {
+					m.refresh()
+					return
+				}
+				if m.focusRoot != "" {
+					m.setFocusRoot("")
 					m.refresh()
 				}
-			case ui.PointerMove:
-				m.pan(ev.Window.X-prev.X, ev.Window.Y-prev.Y)
-				sc.Repaint()
-			case ui.PointerRelease, ui.PointerCancel:
-				m.refresh()
-			}
-			prev = ev.Window
-		})
-		sc.Draw(func(p *ui.Painter, r ui.Rect) {
-			if m.zoom < 0.45 || r.W <= 0 || r.H <= 0 {
-				return
-			}
-			step := max(float32(16), 22*m.zoom)
-			dotColor := t.Text.Alpha(.055)
-			ox := float32(math.Mod(float64(m.panX), float64(step)))
-			if ox < 0 {
-				ox += step
-			}
-			oy := float32(math.Mod(float64(m.panY), float64(step)))
-			if oy < 0 {
-				oy += step
-			}
-			for y := r.Y + oy; y < r.Y+r.H; y += step {
-				for x := r.X + ox; x < r.X+r.W; x += step {
-					p.Fill(ui.Rect{X: x - .6, Y: y - .6, W: 1.2, H: 1.2}, dotColor, .6)
+			})
+			sc.OnShortcut(ui.Cmd|ui.Ctrl, ui.Key0, func() {
+				m.SetZoom(1)
+			})
+			glassContextMenu(sc, t, e.page, func(menu *PopupMenu) {
+				_, items, _ := m.viewTree()
+				m.buildCanvasMenu(menu, items, bothSides, func(v bool) {
+					bothSides = v
+					if setBothSides != nil {
+						setBothSides(v)
+					}
+				})
+			})
+			var prev ui.Point
+			sc.Style(mygostyle.Pressed(mygostyle.Cursor(mygostyle.CursorGrabbing))).OnPointer(func(ev ui.PointerEvent) {
+				if ev.Button != 0 {
+					return
 				}
-			}
-		})
-		sc.Children(func() {
-			viewportSize := sc.Size()
-			type mapLayoutKey struct {
-				revision uint64
-				size     ui.Size
-				caret    int
-				doc      uint64
-			}
-			ui.DynamicOn(func() mapLayoutKey { return mapLayoutKey{revision(), viewportSize.Get(), e.Caret, e.Revision()} }, func(key mapLayoutKey) {
-				v := ui.Rect{W: key.size.Width, H: key.size.Height}
-				m.viewW, m.viewH = v.W, v.H
-				// Like StackMind's max-width:35em, this is a wrapping ceiling, not a
-				// node width. Leave room in the dock for the root and branch connectors.
-				share := float32(.68)
-				if bothSides {
-					share = .50
+				switch ev.Kind {
+				case ui.PointerPress:
+					if m.CloseStudioPopover() {
+						m.refresh()
+					}
+					if ev.Clicks == 2 {
+						m.CenterAndFit()
+						m.refresh()
+					}
+				case ui.PointerMove:
+					m.pan(ev.Window.X-prev.X, ev.Window.Y-prev.Y)
+					sc.Repaint()
+				case ui.PointerRelease, ui.PointerCancel:
+					m.refresh()
 				}
-				m.wrapWidth = max(80, min(35*14, float32(math.Floor(float64((width-12)*share)))))
-				m.sync(e, o)
-				caretOwner := e.Engine.LeafAt(e.Caret).Owner
-				if mapped, ok := m.ownerMap[caretOwner]; ok {
-					caretOwner = mapped
+				prev = ev.Window
+			})
+			sc.Draw(func(p *ui.Painter, r ui.Rect) {
+				if m.zoom < 0.45 || r.W <= 0 || r.H <= 0 {
+					return
 				}
-				if caretOwner == "" {
-					caretOwner = m.title.ID
+				step := max(float32(16), 22*m.zoom)
+				dotColor := t.Text.Alpha(.055)
+				ox := float32(math.Mod(float64(m.panX), float64(step)))
+				if ox < 0 {
+					ox += step
 				}
-				reveal := caretOwner != m.caretOwner || e.Caret != m.caret
-				m.caretOwner, m.caret = caretOwner, e.Caret
-				if reveal || m.selected == "" {
-					m.selected = caretOwner
+				oy := float32(math.Mod(float64(m.panY), float64(step)))
+				if oy < 0 {
+					oy += step
 				}
-				id := m.selected
-				if !m.foldInitialized && len(m.items) > 0 {
-					m.foldInitialized = true
-					if len(m.items) > 80 {
-						m.collapseBranches(true)
+				for y := r.Y + oy; y < r.Y+r.H; y += step {
+					for x := r.X + ox; x < r.X+r.W; x += step {
+						p.Fill(ui.Rect{X: x - .6, Y: y - .6, W: 1.2, H: 1.2}, dotColor, .6)
 					}
 				}
-				locate := m.locatePending
-				m.locatePending = false
-				focusID := m.focusID
-				m.focusID = ""
+			})
+			sc.Children(func() {
+				viewportSize := sc.Size()
+				type mapLayoutKey struct {
+					revision uint64
+					size     ui.Size
+					caret    int
+					doc      uint64
+				}
+				ui.DynamicOn(func() mapLayoutKey { return mapLayoutKey{revision(), viewportSize.Get(), e.Caret, e.Revision()} }, func(key mapLayoutKey) {
+					v := ui.Rect{W: key.size.Width, H: key.size.Height}
+					m.viewW, m.viewH = v.W, v.H
+					// Like StackMind's max-width:35em, this is a wrapping ceiling, not a
+					// node width. Leave room in the dock for the root and branch connectors.
+					share := float32(.68)
+					if bothSides {
+						share = .50
+					}
+					m.wrapWidth = max(80, min(35*14, float32(math.Floor(float64((width-12)*share)))))
+					bodyOpts := m.bodyOptions(o)
+					m.sync(e, bodyOpts)
+					caretOwner := e.Engine.LeafAt(e.Caret).Owner
+					if mapped, ok := m.ownerMap[caretOwner]; ok {
+						caretOwner = mapped
+					}
+					if caretOwner == "" {
+						caretOwner = m.title.ID
+					}
+					reveal := caretOwner != m.caretOwner || e.Caret != m.caret
+					m.caretOwner, m.caret = caretOwner, e.Caret
+					if reveal || m.selected == "" {
+						m.selected = caretOwner
+					}
+					id := m.selected
+					if !m.foldInitialized && len(m.items) > 0 {
+						m.foldInitialized = true
+						if len(m.items) > 80 {
+							m.collapseBranches(true)
+						}
+					}
+					locate := m.locatePending
+					m.locatePending = false
+					focusID := m.focusID
+					m.focusID = ""
 
-				viewRoot, viewItems, crumbs := m.viewTree()
-				m.updateMotion()
-				preparedThisFrame := 0
-				moreToPrepare := false
-				tree := mindmap.View(&m.tree, viewRoot, viewItems, mindmap.Options{
-					LayoutRevision: m.layoutRevision, Colors: colors, MaxWidth: m.wrapWidth, Locate: locate, BothSides: bothSides, Zoom: m.zoom, Selected: id, FocusID: focusID, Reveal: reveal, Pan: m.pan, PanEnd: m.refresh,
-					Visible: ui.Rect{X: -m.panX, Y: -m.panY, W: v.W, H: v.H},
-					Prepare: func(i int) bool {
-						item := &viewItems[i]
-						body := m.bodies[item.ID]
-						if body == nil || !body.needsMeasure(o) {
-							return false
+					viewRoot, viewItems, crumbs := m.viewTree()
+					m.updateMotion()
+					preparedThisFrame := 0
+					moreToPrepare := false
+					treeOpts := m.resolvedMindMapOptions(mindmap.Options{
+						LayoutRevision: m.layoutRevision, Colors: colors, MaxWidth: m.wrapWidth, Locate: locate, BothSides: bothSides, Zoom: m.zoom, Selected: id, FocusID: focusID, Reveal: reveal, Pan: m.pan, PanEnd: m.refresh,
+						Visible: ui.Rect{X: -m.panX, Y: -m.panY, W: v.W, H: v.H},
+						Prepare: func(i int) bool {
+							item := &viewItems[i]
+							body := m.bodies[item.ID]
+							if body == nil || !body.needsMeasure(bodyOpts) {
+								return false
+							}
+							isSelected := item.ID == id
+							if m.zoom < 0.30 && !isSelected {
+								return false
+							}
+							if preparedThisFrame >= mapPrepareBudget && !isSelected {
+								moreToPrepare = true
+								return false
+							}
+							body.measure(bodyOpts)
+							item.Width, item.Height = body.w, body.h
+							if fullIdx, ok := m.itemIndex[item.ID]; ok && fullIdx >= 0 && fullIdx < len(m.items) {
+								m.items[fullIdx].Width, m.items[fullIdx].Height = body.w, body.h
+							}
+							preparedThisFrame++
+							return true
+						},
+						Chosen: func(id string) {
+							if id != "" {
+								m.selected = id
+								e.RevealBlock(id)
+								c.After(0, m.refresh)
+							}
+						},
+						Navigate: func(targetID string) {
+							if targetID == "" {
+								return
+							}
+							m.selected = targetID
+							m.focusID = targetID
+							m.locatePending = true
+							e.ScrollToBlock(targetID)
+							e.flashBlock(targetID)
+							c.After(0, m.refresh)
+						},
+						OnNodeKey: func(nodeID string, ev ui.KeyEvent) bool {
+							return m.handleXMindNodeKey(e, nodeID, ev)
+						},
+						NodeMenu: func(node ui.Element, nodeID string) {
+							glassContextMenu(node, t, e.page, func(menu *PopupMenu) {
+								m.buildNodeMenu(menu, e, nodeID, viewItems)
+							})
+						},
+						FoldLabel: i18n.T("折叠"), UnfoldLabel: i18n.T("展开"),
+					}, bothSides)
+					tree := mindmap.View(&m.tree, viewRoot, viewItems, treeOpts)
+					if moreToPrepare {
+						c.After(0, m.refresh)
+					}
+					if m.autoFit && v.W > 0 && v.H > 0 && m.tree.Width > 0 && m.tree.Height > 0 {
+						fit := min(1, min(v.W/m.tree.Width, v.H/m.tree.Height))
+						floor := float32(0.55)
+						if m.fitRequested {
+							floor = 0.20
 						}
-						isSelected := item.ID == id
-						if m.zoom < 0.30 && !isSelected {
-							return false
-						}
-						if preparedThisFrame >= mapPrepareBudget && !isSelected {
-							moreToPrepare = true
-							return false
-						}
-						body.measure(o)
-						item.Width, item.Height = body.w, body.h
-						if fullIdx, ok := m.itemIndex[item.ID]; ok && fullIdx >= 0 && fullIdx < len(m.items) {
-							m.items[fullIdx].Width, m.items[fullIdx].Height = body.w, body.h
-						}
-						preparedThisFrame++
-						return true
-					},
-					Chosen: func(id string) {
-						if id != "" {
-							m.selected = id
-							e.RevealBlock(id)
+						next := max(floor, fit)
+						if next != m.zoom {
+							m.zoom = next
 							c.After(0, m.refresh)
 						}
-					},
-					Navigate: func(targetID string) {
-						if targetID == "" {
-							return
+						m.panX = (v.W - m.tree.Width*next) / 2
+						m.panY = (v.H - m.tree.Height*next) / 2
+						if fit < floor {
+							m.locate(v)
 						}
-						m.selected = targetID
-						m.focusID = targetID
-						m.locatePending = true
-						e.ScrollToBlock(targetID)
-						e.flashBlock(targetID)
-						c.After(0, m.refresh)
-					},
-					NodeMenu: func(node ui.Element, nodeID string) {
-						glassContextMenu(node, t, e.page, func(menu *PopupMenu) {
-							m.buildNodeMenu(menu, e, nodeID, viewItems)
-						})
-					},
-					FoldLabel: i18n.T("折叠"), UnfoldLabel: i18n.T("展开"),
-				})
-				if moreToPrepare {
-					c.After(0, m.refresh)
-				}
-				if m.autoFit && v.W > 0 && v.H > 0 && m.tree.Width > 0 && m.tree.Height > 0 {
-					fit := min(1, min(v.W/m.tree.Width, v.H/m.tree.Height))
-					floor := float32(0.55)
-					if m.fitRequested {
-						floor = 0.20
-					}
-					next := max(floor, fit)
-					if next != m.zoom {
-						m.zoom = next
-						c.After(0, m.refresh)
-					}
-					m.panX = (v.W - m.tree.Width*next) / 2
-					m.panY = (v.H - m.tree.Height*next) / 2
-					if fit < floor {
+					} else if v.W > 0 && (reveal || locate) {
 						m.locate(v)
 					}
-				} else if v.W > 0 && (reveal || locate) {
-					m.locate(v)
-				}
-				offset := ui.NewSignal(ui.Point{X: m.panX, Y: m.panY})
-				m.offset = offset
-				ui.OnCleanup(func() {
-					if m.offset == offset {
-						m.offset = nil
+					offset := ui.NewSignal(ui.Point{X: m.panX, Y: m.panY})
+					m.offset = offset
+					ui.OnCleanup(func() {
+						if m.offset == offset {
+							m.offset = nil
+						}
+					})
+					tree.Style(mygostyle.Position(mygostyle.Absolute)).Style(mygostyle.Left(0)).Style(mygostyle.Top(0)).Style(mygostyle.Origin(0, 0), mygostyle.X(func() float32 { return offset.Get().X }), mygostyle.Y(func() float32 { return offset.Get().Y }))
+					if len(crumbs) > 0 {
+						m.focusBreadcrumbs(t, crumbs)
+					}
+					if len(m.items) == 0 && e.Blank() {
+						ui.Column().Key("map-empty-hint").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(16), mygostyle.Right(16), mygostyle.Bottom(24), mygostyle.Align(mygostyle.Center)).Children(func() {
+							ui.Text(i18n.T("输入标题、列表或段落，实时生成思维导图")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.TextAlign(mygostyle.Center))
+						})
 					}
 				})
-				tree.Style(mygostyle.Position(mygostyle.Absolute)).Style(mygostyle.Left(0)).Style(mygostyle.Top(0)).Style(mygostyle.Origin(0, 0), mygostyle.X(func() float32 { return offset.Get().X }), mygostyle.Y(func() float32 { return offset.Get().Y }))
-				if len(crumbs) > 0 {
-					m.focusBreadcrumbs(t, crumbs)
-				}
-				if len(m.items) == 0 && e.Blank() {
-					ui.Column().Key("map-empty-hint").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(16), mygostyle.Right(16), mygostyle.Bottom(24), mygostyle.Align(mygostyle.Center)).Children(func() {
-						ui.Text(i18n.T("输入标题、列表或段落，实时生成思维导图")).Style(mygostyle.FontSize(12), mygostyle.TextColor(t.TextMuted), mygostyle.TextAlign(mygostyle.Center))
-					})
-				}
+			})
+			ui.DynamicOn(func() uint64 { return revision() }, func(uint64) {
+				_, viewItems, _ := m.viewTree()
+				m.studioOverlay(t, o.Page, viewItems, m.viewH)
+				m.studioSearchOverlay(t, o.Page, e)
 			})
 		})
 	})

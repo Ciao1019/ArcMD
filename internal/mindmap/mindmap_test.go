@@ -115,6 +115,121 @@ func TestShowDepthFoldSubtreeAndExportSVG(t *testing.T) {
 	}
 }
 
+func TestAllStructuresGeometryAndSVG(t *testing.T) {
+	items := []Item{
+		{ID: "a", Text: "Alpha", Depth: 0},
+		{ID: "a1", Text: "Alpha-1", Depth: 1},
+		{ID: "b", Text: "Beta", Depth: 0},
+		{ID: "b1", Text: "Beta-1", Depth: 1},
+		{ID: "c", Text: "Gamma", Depth: 0},
+	}
+	root := Item{ID: "r", Text: "Root"}
+
+	findCenter := func(tt *ui.Tester, name string) ui.Point {
+		t.Helper()
+		r, ok := tt.Find(name)
+		if !ok {
+			t.Fatalf("missing node %q", name)
+		}
+		return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	}
+
+	layouts := []LayoutKind{LayoutMindMap, LayoutLogicRight, LayoutLogicLeft, LayoutOrgDown, LayoutOrgUp, LayoutTimeline, LayoutFishbone, LayoutTree}
+	shapes := []NodeShape{ShapeRect, ShapePill}
+	conns := []ConnectorStyle{ConnectorOrtho, ConnectorRounded, ConnectorCurve}
+
+	for _, layout := range layouts {
+		var s State
+		var svg string
+		tt := ui.NewTester(func() {
+			View(&s, root, items, Options{
+				Zoom:      1,
+				Layout:    layout,
+				NodeShape: ShapeRect,
+				Connector: ConnectorOrtho,
+				SpacingX:  1.1,
+				SpacingY:  1.1,
+				FoldLabel: "Fold", UnfoldLabel: "Unfold",
+			})
+			if svg == "" {
+				svg = ExportSVG(&s, root, items, Options{
+					Layout:    layout,
+					NodeShape: ShapePill,
+					Connector: ConnectorRounded,
+				})
+			}
+		}, 1400, 900)
+		tt.Frame()
+
+		rc := findCenter(tt, "Root")
+		ac := findCenter(tt, "Alpha")
+		bc := findCenter(tt, "Beta")
+		a1c := findCenter(tt, "Alpha-1")
+
+		switch layout {
+		case LayoutLogicRight:
+			if ac.X <= rc.X || bc.X <= rc.X || a1c.X <= ac.X {
+				t.Fatalf("logic-right positions invalid: root=%+v a=%+v b=%+v a1=%+v", rc, ac, bc, a1c)
+			}
+		case LayoutLogicLeft:
+			if ac.X >= rc.X || bc.X >= rc.X || a1c.X >= ac.X {
+				t.Fatalf("logic-left positions invalid: root=%+v a=%+v b=%+v a1=%+v", rc, ac, bc, a1c)
+			}
+		case LayoutOrgDown:
+			if ac.Y <= rc.Y || bc.Y <= rc.Y || a1c.Y <= ac.Y {
+				t.Fatalf("org-down positions invalid: root=%+v a=%+v b=%+v a1=%+v", rc, ac, bc, a1c)
+			}
+		case LayoutOrgUp:
+			if ac.Y >= rc.Y || bc.Y >= rc.Y || a1c.Y >= ac.Y {
+				t.Fatalf("org-up positions invalid: root=%+v a=%+v b=%+v a1=%+v", rc, ac, bc, a1c)
+			}
+		case LayoutTimeline:
+			if ac.X <= rc.X || bc.X <= ac.X || !(ac.Y < rc.Y && bc.Y > rc.Y) {
+				t.Fatalf("timeline alternating positions invalid: root=%+v a=%+v b=%+v", rc, ac, bc)
+			}
+			if !strings.Contains(svg, "<circle ") {
+				t.Fatalf("timeline SVG missing spine milestone dot")
+			}
+		}
+		if !strings.Contains(svg, "<svg ") || !strings.Contains(svg, "Alpha-1") {
+			t.Fatalf("%s SVG invalid", layout)
+		}
+	}
+
+	// Verify all 48 combinations produce valid SVG and thumbnail painting does not panic.
+	for _, layout := range layouts {
+		for _, shape := range shapes {
+			for _, conn := range conns {
+				var s State
+				var svg string
+				tt := ui.NewTester(func() {
+					ui.Box().Style(style.Width(72), style.Height(42)).Draw(func(p *ui.Painter, r ui.Rect) {
+						DrawStructureThumb(p, r, layout, shape, conn, style.RGB(0x33, 0x33, 0x33), style.RGB(0x99, 0x99, 0x99), style.RGB(0x55, 0x55, 0x55))
+					})
+					if svg == "" {
+						svg = ExportSVG(&s, root, items, Options{
+							Layout:    layout,
+							NodeShape: shape,
+							Connector: conn,
+							MapTheme: &Theme{
+								ID:           "custom",
+								Name:         "Custom",
+								HasCanvasBg:  true,
+								CanvasBg:     style.RGB(0xFA, 0xFA, 0xFF),
+								BranchColors: []style.Color{style.RGB(0x4F, 0x46, 0xE5)},
+							},
+						})
+					}
+				}, 200, 120)
+				tt.Frame()
+				if !strings.Contains(svg, "#fafaff") {
+					t.Fatalf("theme background missing in SVG for %s/%s/%s", layout, shape, conn)
+				}
+			}
+		}
+	}
+}
+
 func BenchmarkPanMap(b *testing.B) {
 	items := make([]Item, 600)
 	for i := range items {

@@ -411,3 +411,91 @@ func TestStagedUpdatePreservesOtherInstallations(t *testing.T) {
 		t.Fatal("a stale download reinstalled a removed plugin")
 	}
 }
+
+func TestMindMapContributionManifestValidation(t *testing.T) {
+	valid := `{
+		"id": "dev.arcmd.mindmap-studio",
+		"name": "思维导图工作室",
+		"version": "0.1.0",
+		"runtime": "wasm",
+		"main": "plugin.wasm",
+		"permissions": ["ui:mindmap", "document:read"],
+		"contributes": {
+			"mindmap": {
+				"floatingDock": true,
+				"quickActions": true,
+				"defaultLayout": "logic-right-rect-ortho",
+				"defaultTheme": "arc-space",
+				"defaultSpacing": "standard",
+				"structures": [
+					{
+						"id": "logic-right-rect-ortho",
+						"category": "logic",
+						"title": "向右逻辑图 · 矩形 · 折线",
+						"layout": "logic-right",
+						"nodeShape": "rect",
+						"connector": "ortho"
+					},
+					{
+						"id": "timeline-pill-curve",
+						"category": "timeline",
+						"title": "时间轴 · 胶囊 · 曲线",
+						"layout": "timeline",
+						"nodeShape": "pill",
+						"connector": "curve"
+					}
+				],
+				"themes": [
+					{
+						"id": "arc-space",
+						"name": "跟随空间",
+						"mode": "auto",
+						"matchSpace": true
+					},
+					{
+						"id": "feishu-iris",
+						"name": "飞书鸢尾",
+						"mode": "light",
+						"accent": "#4F46E5",
+						"branchColors": ["#4F46E5", "#0EA5E9", "#10B981"]
+					}
+				],
+				"spacings": [
+					{ "id": "compact", "label": "紧凑", "scaleX": 0.78, "scaleY": 0.75 },
+					{ "id": "standard", "label": "标准", "scaleX": 1.0, "scaleY": 1.0 }
+				]
+			}
+		}
+	}`
+	m, err := ParseManifest([]byte(valid))
+	if err != nil {
+		t.Fatalf("valid mindmap manifest rejected: %v", err)
+	}
+	if m.Contributes.MindMap == nil || len(m.Contributes.MindMap.Structures) != 2 || len(m.Contributes.MindMap.Themes) != 2 {
+		t.Fatalf("unexpected mindmap contribution: %+v", m.Contributes.MindMap)
+	}
+
+	// Missing ui:mindmap permission must fail.
+	noPerm := strings.Replace(valid, `"ui:mindmap", `, "", 1)
+	if _, err := ParseManifest([]byte(noPerm)); err == nil {
+		t.Fatal("expected error when ui:mindmap permission is missing")
+	}
+
+	// Invalid hex color must fail.
+	badColor := strings.Replace(valid, `"#4F46E5"`, `"not-a-color"`, 1)
+	if _, err := ParseManifest([]byte(badColor)); err == nil {
+		t.Fatal("expected error on invalid hex color")
+	}
+
+	// Invalid connector enum must fail.
+	badConn := strings.Replace(valid, `"ortho"`, `"zigzag"`, 1)
+	if _, err := ParseManifest([]byte(badConn)); err == nil {
+		t.Fatal("expected error on invalid connector")
+	}
+
+	// Unknown defaultLayout must fail.
+	badDefault := strings.Replace(valid, `"defaultLayout": "logic-right-rect-ortho"`, `"defaultLayout": "missing-id"`, 1)
+	if _, err := ParseManifest([]byte(badDefault)); err == nil {
+		t.Fatal("expected error on undeclared defaultLayout")
+	}
+}

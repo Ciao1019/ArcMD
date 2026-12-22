@@ -48,6 +48,7 @@ const (
 	PermNetwork       Permission = "network"        // reach the network
 	PermSecrets       Permission = "secrets"        // keep API keys or credentials in the local secret store
 	PermUIPanel       Permission = "ui:panel"       // show a panel of Markdown in the sidebar
+	PermMindMap       Permission = "ui:mindmap"     // extend the native Mind Map with structures, themes and floating studio controls
 )
 
 // Permissions lists every known permission with what to tell the user.
@@ -59,6 +60,7 @@ var Permissions = map[Permission]string{
 	PermNetwork:       "Connect to the internet",
 	PermSecrets:       "Store secrets, such as API keys, in the system keychain",
 	PermUIPanel:       "Show a panel in the sidebar",
+	PermMindMap:       "Extend the Mind Map with structures, themes, and floating controls",
 }
 
 // Manifest describes a plugin: arcmd-plugin.json.
@@ -86,10 +88,59 @@ type Manifest struct {
 
 // Contributes is what a plugin adds to ArcMD's interface.
 type Contributes struct {
-	Commands []Command      `json:"commands,omitempty"`
-	Menus    []MenuItem     `json:"menus,omitempty"`
-	Panels   []Panel        `json:"panels,omitempty"`
-	Settings []SettingField `json:"settings,omitempty"`
+	Commands []Command            `json:"commands,omitempty"`
+	Menus    []MenuItem           `json:"menus,omitempty"`
+	Panels   []Panel              `json:"panels,omitempty"`
+	Settings []SettingField       `json:"settings,omitempty"`
+	MindMap  *MindMapContribution `json:"mindmap,omitempty"`
+}
+
+// MindMapContribution declares native Mind Map Studio extensions contributed by
+// a plugin: floating Arc-styled controls, structure presets, themes, and spacing options.
+type MindMapContribution struct {
+	FloatingDock   bool                 `json:"floatingDock,omitempty"`
+	QuickActions   bool                 `json:"quickActions,omitempty"`
+	DefaultLayout  string               `json:"defaultLayout,omitempty"`
+	DefaultTheme   string               `json:"defaultTheme,omitempty"`
+	DefaultSpacing string               `json:"defaultSpacing,omitempty"`
+	Structures     []MindMapStructure   `json:"structures,omitempty"`
+	Themes         []MindMapThemeSpec   `json:"themes,omitempty"`
+	Spacings       []MindMapSpacingSpec `json:"spacings,omitempty"`
+}
+
+// MindMapStructure declares one selectable Mind Map layout structure variant.
+type MindMapStructure struct {
+	ID        string `json:"id"`
+	Category  string `json:"category"`  // "mindmap", "logic", "org", "timeline", "fishbone", "tree"
+	Title     string `json:"title"`     // display label
+	Layout    string `json:"layout"`    // "mindmap", "logic-right", "logic-left", "org-down", "org-up", "timeline", "fishbone", "tree"
+	NodeShape string `json:"nodeShape"` // "rect", "pill"
+	Connector string `json:"connector"` // "ortho", "rounded", "curve"
+}
+
+// MindMapThemeSpec declares a Mind Map color theme / palette preset.
+type MindMapThemeSpec struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Mode         string   `json:"mode,omitempty"` // "auto", "light", "dark"
+	MatchSpace   bool     `json:"matchSpace,omitempty"`
+	Background   string   `json:"background,omitempty"`
+	Surface      string   `json:"surface,omitempty"`
+	Border       string   `json:"border,omitempty"`
+	Text         string   `json:"text,omitempty"`
+	TextMuted    string   `json:"textMuted,omitempty"`
+	Accent       string   `json:"accent,omitempty"`
+	RootFill     string   `json:"rootFill,omitempty"`
+	RootText     string   `json:"rootText,omitempty"`
+	BranchColors []string `json:"branchColors,omitempty"`
+}
+
+// MindMapSpacingSpec declares a spacing density preset for the Mind Map canvas.
+type MindMapSpacingSpec struct {
+	ID     string  `json:"id"`
+	Label  string  `json:"label"`
+	ScaleX float64 `json:"scaleX,omitempty"`
+	ScaleY float64 `json:"scaleY,omitempty"`
 }
 
 const (
@@ -208,6 +259,7 @@ var (
 	versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
 	localID        = regexp.MustCompile(`^[a-z0-9][a-z0-9-_.]*$`)
 	settingID      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-_.]*$`)
+	hexColorRe     = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 )
 
 // ParseManifest decodes and validates a manifest.
@@ -312,6 +364,85 @@ func (m *Manifest) Validate() error {
 		}
 		if s.When != nil && strings.TrimSpace(s.When.Field) == "" {
 			bad("setting %q: when.field is missing", s.ID)
+		}
+	}
+	if mm := m.Contributes.MindMap; mm != nil {
+		if !slices.Contains(m.Permissions, PermMindMap) && !slices.Contains(m.Permissions, PermUIPanel) {
+			bad("mindmap contribution needs the %q or %q permission", PermMindMap, PermUIPanel)
+		}
+		for _, st := range mm.Structures {
+			if !localID.MatchString(st.ID) || seen["mm:s:"+st.ID] {
+				bad("mindmap structure id %q is invalid or repeated", st.ID)
+			}
+			seen["mm:s:"+st.ID] = true
+			switch st.Category {
+			case "mindmap", "logic", "org", "timeline", "fishbone", "tree":
+			default:
+				bad("mindmap structure %q: invalid category %q", st.ID, st.Category)
+			}
+			switch st.Layout {
+			case "mindmap", "logic-right", "logic-left", "org-down", "org-up", "timeline", "fishbone", "tree":
+			default:
+				bad("mindmap structure %q: invalid layout %q", st.ID, st.Layout)
+			}
+			switch st.NodeShape {
+			case "rect", "pill":
+			default:
+				bad("mindmap structure %q: invalid nodeShape %q", st.ID, st.NodeShape)
+			}
+			switch st.Connector {
+			case "ortho", "rounded", "curve":
+			default:
+				bad("mindmap structure %q: invalid connector %q", st.ID, st.Connector)
+			}
+		}
+		for _, th := range mm.Themes {
+			if !localID.MatchString(th.ID) || seen["mm:t:"+th.ID] {
+				bad("mindmap theme id %q is invalid or repeated", th.ID)
+			}
+			seen["mm:t:"+th.ID] = true
+			if strings.TrimSpace(th.Name) == "" {
+				bad("mindmap theme %q: name is missing", th.ID)
+			}
+			switch th.Mode {
+			case "", "auto", "light", "dark":
+			default:
+				bad("mindmap theme %q: invalid mode %q", th.ID, th.Mode)
+			}
+			for _, hex := range []string{th.Background, th.Surface, th.Border, th.Text, th.TextMuted, th.Accent, th.RootFill, th.RootText} {
+				if hex != "" && !hexColorRe.MatchString(hex) {
+					bad("mindmap theme %q: invalid hex color %q", th.ID, hex)
+				}
+			}
+			for _, hex := range th.BranchColors {
+				if !hexColorRe.MatchString(hex) {
+					bad("mindmap theme %q: invalid branch color %q", th.ID, hex)
+				}
+			}
+		}
+		for _, sp := range mm.Spacings {
+			if !localID.MatchString(sp.ID) || seen["mm:p:"+sp.ID] {
+				bad("mindmap spacing id %q is invalid or repeated", sp.ID)
+			}
+			seen["mm:p:"+sp.ID] = true
+			if strings.TrimSpace(sp.Label) == "" {
+				bad("mindmap spacing %q: label is missing", sp.ID)
+			}
+			if sp.ScaleX != 0 && (sp.ScaleX < 0.4 || sp.ScaleX > 2.5) {
+				bad("mindmap spacing %q: scaleX %v out of range [0.4, 2.5]", sp.ID, sp.ScaleX)
+			}
+			if sp.ScaleY != 0 && (sp.ScaleY < 0.4 || sp.ScaleY > 2.5) {
+				bad("mindmap spacing %q: scaleY %v out of range [0.4, 2.5]", sp.ID, sp.ScaleY)
+			}
+		}
+		if mm.DefaultLayout != "" && len(mm.Structures) > 0 && !seen["mm:s:"+mm.DefaultLayout] {
+			bad("mindmap defaultLayout %q is not declared in structures", mm.DefaultLayout)
+		}
+		if mm.DefaultTheme != "" && len(mm.Themes) > 0 && !seen["mm:t:"+mm.DefaultTheme] {
+			bad("mindmap defaultTheme %q is not declared in themes", mm.DefaultTheme)
+		}
+		if mm.DefaultSpacing != "" && len(mm.Spacings) > 0 && !seen["mm:p:"+mm.DefaultSpacing] {
+			bad("mindmap defaultSpacing %q is not declared in spacings", mm.DefaultSpacing)
 		}
 	}
 	if len(errs) > 0 {

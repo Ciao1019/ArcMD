@@ -70,6 +70,7 @@ root:
 | `contributes.menus` | Each entry references a declared `command` in the rich-text editor's Plugins submenu. Set `where` to `"editor"` for the whole editor or `"editor/selection"` for selected text. A command with `when: "selection"` always requires selected text. Optional `group` (`name@order`) controls sorting. ArcMD ignores unknown locations and warns on install or update. |
 | `contributes.panels` | Sidebar panels / sheets whose content the plugin returns as Markdown; need `ui:panel` |
 | `contributes.settings` | Declarative native settings rendered by ArcMD (`segmented`, `select`, `string`, `secret`, `bool`, `spaces`), with optional `group`, `presets` menu, and conditional `when: { "field": …, "equals": … }` |
+| `contributes.mindmap` | Declarative native Mind Map Studio extension (`floatingDock`, `quickActions`, `structures`, `themes`, `spacings`, default layout/theme/spacing); needs `ui:mindmap`. Commands may also return `data.mindmap` to live-update the open Mind Map view. |
 
 Note: any setting with `"type": "secret"` requires `"secrets"` in `permissions`. Secrets are stored separately via `prefs.Secrets` under `<config dir>/ArcMD/credentials/plugin-<pluginID>-<fieldID>` (`0600`), never inside `settings.json` or space folders.
 

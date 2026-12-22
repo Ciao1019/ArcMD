@@ -163,12 +163,19 @@ type Prefs struct {
 	OutlineClosed bool `json:"outlineClosed,omitempty"`
 	// Minimap shows a scaled overview of the document at the editor's right
 	// edge, with a viewport thumb for navigation.
-	Minimap            bool `json:"minimap,omitempty"`
-	HideBacklinks      bool `json:"hideBacklinks,omitempty"`
-	MindMapBothSides   bool `json:"mindMapBothSides,omitempty"`
-	MindMapOpen        bool `json:"mindMapOpen,omitempty"`
-	SourceSplit        bool `json:"sourceSplit,omitempty"`
-	SourceSplitSwapped bool `json:"sourceSplitSwapped,omitempty"`
+	Minimap              bool                          `json:"minimap,omitempty"`
+	HideBacklinks        bool                          `json:"hideBacklinks,omitempty"`
+	MindMapBothSides     bool                          `json:"mindMapBothSides,omitempty"`
+	MindMapOpen          bool                          `json:"mindMapOpen,omitempty"`
+	MindMapStructure     string                        `json:"mindMapStructure,omitempty"`
+	MindMapTheme         string                        `json:"mindMapTheme,omitempty"`
+	MindMapSpacing       string                        `json:"mindMapSpacing,omitempty"`
+	MindMapMonochrome    bool                          `json:"mindMapMonochrome,omitempty"`
+	MindMapLineWidth     string                        `json:"mindMapLineWidth,omitempty"`
+	MindMapRememberByDoc bool                          `json:"mindMapRememberByDoc,omitempty"`
+	MindMapDocLayouts    map[string]MindMapSavedLayout `json:"mindMapDocLayouts,omitempty"`
+	SourceSplit          bool                          `json:"sourceSplit,omitempty"`
+	SourceSplitSwapped   bool                          `json:"sourceSplitSwapped,omitempty"`
 	// Keys rebind commands, by their IDs, to shortcuts written as
 	// "Cmd+Shift+K"; a command left out keeps its default.
 	Keys map[string]string `json:"keys,omitempty"`
@@ -216,6 +223,17 @@ type Prefs struct {
 	// Windows: "" or "tray" hides to the system tray (when the tray icon is
 	// shown), while "quit" exits immediately.
 	CloseBehavior string `json:"closeBehavior,omitempty"`
+}
+
+// MindMapSavedLayout stores a per-document mind map appearance snapshot when
+// layout memory is enabled.
+type MindMapSavedLayout struct {
+	Structure    string `json:"structure,omitempty"`
+	Theme        string `json:"theme,omitempty"`
+	Spacing      string `json:"spacing,omitempty"`
+	Monochrome   bool   `json:"monochrome,omitempty"`
+	LineWidth    string `json:"lineWidth,omitempty"`
+	HeadingsOnly bool   `json:"headingsOnly,omitempty"`
 }
 
 // Close-window behaviors on platforms with a system tray.

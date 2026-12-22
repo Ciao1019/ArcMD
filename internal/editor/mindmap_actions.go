@@ -866,44 +866,51 @@ func (m *MindMap) exportSubtree(e *Editor, o Options, branchID string) (mindmap.
 // a standalone vector SVG string.
 func (m *MindMap) ExportSVG(e *Editor, o Options, colors []s.Color, bothSides bool, branchID string) (string, string) {
 	root, items, name := m.exportSubtree(e, o, branchID)
-	svg := mindmap.ExportSVG(&m.tree, root, items, mindmap.Options{
+	opts := m.resolvedMindMapOptions(mindmap.Options{
 		Colors:    colors,
 		MaxWidth:  m.wrapWidth,
 		BothSides: bothSides && branchID == "",
-	})
+	}, bothSides)
+	if branchID != "" && opts.Layout == mindmap.LayoutMindMap {
+		opts.Layout = mindmap.LayoutLogicRight
+		opts.BothSides = false
+	}
+	svg := mindmap.ExportSVG(&m.tree, root, items, opts)
 	return svg, name
 }
 
 // RenderExportView builds a standalone offscreen view for PNG export and
 // returns its natural dimensions (including padding).
 func (m *MindMap) RenderExportView(e *Editor, o Options, colors []s.Color, bothSides bool, branchID string) (width, height float32, name string) {
-	root, items, title := m.exportSubtree(e, o, branchID)
+	bodyOpts := m.bodyOptions(o)
+	root, items, title := m.exportSubtree(e, bodyOpts, branchID)
 	// Measure every rich node so offscreen export has final sizes on first pass.
 	for i := range items {
-		if body := m.bodies[items[i].ID]; body != nil && body.needsMeasure(o) {
-			body.measure(o)
+		if body := m.bodies[items[i].ID]; body != nil && body.needsMeasure(bodyOpts) {
+			body.measure(bodyOpts)
 			items[i].Width, items[i].Height = body.w, body.h
 		}
 	}
-	if body := m.bodies[root.ID]; body != nil && body.needsMeasure(o) {
-		body.measure(o)
+	if body := m.bodies[root.ID]; body != nil && body.needsMeasure(bodyOpts) {
+		body.measure(bodyOpts)
 		root.Width, root.Height = body.w, body.h
 	}
 	var st mindmap.State
 	pad := float32(28)
 	t := o.Theme
-	bg := t.Background.Mix(t.Text, .016)
-	if t.Dark {
-		bg = t.Background.Mix(t.Text, .028)
+	opts := m.resolvedMindMapOptions(mindmap.Options{
+		Colors:    colors,
+		MaxWidth:  m.wrapWidth,
+		BothSides: bothSides && branchID == "",
+		Zoom:      1,
+	}, bothSides)
+	if branchID != "" && opts.Layout == mindmap.LayoutMindMap {
+		opts.Layout = mindmap.LayoutLogicRight
+		opts.BothSides = false
 	}
-	useBoth := bothSides && branchID == ""
+	bg := mindmap.ResolveCanvasBackground(t, opts)
 	ui.Box().Key("map-export-root").Style(s.Background(bg), s.Padding(pad)).Children(func() {
-		mindmap.View(&st, root, items, mindmap.Options{
-			Colors:    colors,
-			MaxWidth:  m.wrapWidth,
-			BothSides: useBoth,
-			Zoom:      1,
-		})
+		mindmap.View(&st, root, items, opts)
 	})
 	return st.Width + 2*pad, st.Height + 2*pad, title
 }

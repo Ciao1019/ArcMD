@@ -365,6 +365,9 @@ func pluginIconSVG(name string) *ui.SVG {
 	if name == "image" {
 		return iconImage
 	}
+	if name == "mindmap" || name == "git-fork" || name == "network" {
+		return iconMindMap
+	}
 	if ic := lucideIcons[name]; ic != nil {
 		return ic
 	}
@@ -454,6 +457,8 @@ func pluginPermissionLabel(perm plugin.Permission) string {
 		return i18n.T("在本机凭据目录读写密码与密钥")
 	case plugin.PermUIPanel:
 		return i18n.T("在界面中显示扩展面板")
+	case plugin.PermMindMap:
+		return i18n.T("扩展思维导图的结构、配色与悬浮控制条")
 	default:
 		if desc, ok := plugin.Permissions[perm]; ok {
 			return i18n.T(desc)
@@ -1441,6 +1446,21 @@ func (a *App) savePluginSettings() bool {
 		a.pluginsUI.cachedConfigs = map[string]map[string]any{}
 	}
 	a.pluginsUI.cachedConfigs[p.Manifest.ID] = maps.Clone(ss.values)
+	if p.Manifest.Contributes.MindMap != nil {
+		mmApply := map[string]any{}
+		if v, ok := ss.values["defaultLayout"].(string); ok && v != "" {
+			mmApply["structure"] = v
+		}
+		if v, ok := ss.values["defaultTheme"].(string); ok && v != "" {
+			mmApply["theme"] = v
+		}
+		if v, ok := ss.values["defaultSpacing"].(string); ok && v != "" {
+			mmApply["spacing"] = v
+		}
+		if len(mmApply) > 0 {
+			a.applyPluginMindMapData(mmApply)
+		}
+	}
 	ss.spacesViewDirty = true
 	ss.spacesViewRevision++
 	return true
@@ -2277,6 +2297,11 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 			}
 			if showDiscovery && resp.Data != nil {
 				a.applyCloudDiscoveryResult(resp.Data)
+			}
+			if resp.Data != nil {
+				if mmData, ok := resp.Data["mindmap"].(map[string]any); ok && (slices.Contains(p.Manifest.Permissions, plugin.PermMindMap) || slices.Contains(p.Manifest.Permissions, plugin.PermUIPanel)) {
+					a.applyPluginMindMapData(mmData)
+				}
 			}
 			if resp.Status != "" {
 				st.status = resp.Status

@@ -118,12 +118,22 @@ func (a *App) documentMapPanes(d *document, measured func() float32, vertical bo
 	closeTip := a.withKey(i18n.T("关闭思维导图"), "mindmap")
 	setBoth := func(both bool) {
 		a.prefs.MindMapBothSides = both
+		a.syncStructureForBothSides(d, both)
 		a.savePrefs()
+		a.modelChanged()
+	}
+
+	syncStudio := func(dark bool) {
+		d.mindMap.SetStudio(a.mindMapStudioFor(d, dark))
 	}
 
 	if vertical {
 		opts := a.editorOptionsFor(width, false, d)
 		colors := mapBranchPalette(d, opts.Theme.Dark)
+		syncStudio(opts.Theme.Dark)
+		ui.Watch(func() string { a.watchModel(); return a.mindMapStudioStateKey(d, opts.Theme.Dark) }, func(_, _ string) {
+			syncStudio(opts.Theme.Dark)
+		})
 		d.mindMap.SetActions(a.mindMapActions(d, opts, colors, a.prefs.MindMapBothSides))
 		ws := ui.Column().Key("document-workspace").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Align(s.Stretch), s.Overflow(s.Clip))
 		fraction := ui.NewSignal(d.mapVFraction)
@@ -158,6 +168,10 @@ func (a *App) documentMapPanes(d *document, measured func() float32, vertical bo
 	side := ui.Untrack(sideWidth)
 	opts := a.editorOptionsFor(width-side, false, d)
 	colors := mapBranchPalette(d, opts.Theme.Dark)
+	syncStudio(opts.Theme.Dark)
+	ui.Watch(func() string { a.watchModel(); return a.mindMapStudioStateKey(d, opts.Theme.Dark) }, func(_, _ string) {
+		syncStudio(opts.Theme.Dark)
+	})
 	d.mindMap.SetActions(a.mindMapActions(d, opts, colors, a.prefs.MindMapBothSides))
 	ui.Row().Key("document-workspace").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Align(s.Stretch), s.Overflow(s.Clip)).Children(func() {
 		ui.Column().Key("document-body").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
