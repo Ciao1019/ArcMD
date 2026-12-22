@@ -382,6 +382,20 @@ func scanAttachmentRefs(sp *space.Space, live []liveImageRefs, excludeRel string
 	if sp == nil || sp.IsExternal() {
 		return result
 	}
+	// Match the viewer's absolute and relative paths without admitting
+	// attachments outside the space into the reference index.
+	root := canonicalPath(sp.Root)
+	refKey := func(rel, src string) string {
+		full, err := resolveDisplayImage(sp, rel, strings.TrimSpace(src))
+		if err != nil {
+			return ""
+		}
+		key := canonicalPath(full)
+		if !dirWithin(root, key) {
+			return ""
+		}
+		return key
+	}
 	var recording *parsedImageRefs
 	addRefLoc := func(docRel, raw string, loc imageRefOccurrence) {
 		u := strings.TrimSpace(raw)
@@ -397,8 +411,7 @@ func scanAttachmentRefs(sp *space.Space, live []liveImageRefs, excludeRel string
 		if recording != nil {
 			recording.refs = append(recording.refs, indexedImageRef{strings.Clone(raw), loc})
 		}
-		if full, err := resolveSpaceImage(sp, docRel, u); err == nil {
-			key := canonicalPath(full)
+		if key := refKey(docRel, u); key != "" {
 			counts[key]++
 			if details && docRel != "" {
 				rk := key + "\x00" + docRel
@@ -420,9 +433,7 @@ func scanAttachmentRefs(sp *space.Space, live []liveImageRefs, excludeRel string
 		isCard := cards.IsCardPath(rel)
 		coverTarget := ""
 		if isCard && strings.TrimSpace(doc.Cover) != "" {
-			if full, err := resolveSpaceImage(sp, rel, strings.TrimSpace(doc.Cover)); err == nil {
-				coverTarget = canonicalPath(full)
-			}
+			coverTarget = refKey(rel, doc.Cover)
 		}
 		leafStarts := map[string]int{}
 		if details {
@@ -495,7 +506,7 @@ func scanAttachmentRefs(sp *space.Space, live []liveImageRefs, excludeRel string
 						colTotal: colTot,
 					})
 					if coverTarget != "" && !coverSeenInBody {
-						if full, err := resolveSpaceImage(sp, rel, strings.TrimSpace(b.URL)); err == nil && canonicalPath(full) == coverTarget {
+						if refKey(rel, b.URL) == coverTarget {
 							coverSeenInBody = true
 						}
 					}
@@ -529,7 +540,7 @@ func scanAttachmentRefs(sp *space.Space, live []liveImageRefs, excludeRel string
 						})
 						imgSlot++
 						if coverTarget != "" && !coverSeenInBody {
-							if full, err := resolveSpaceImage(sp, rel, strings.TrimSpace(r.Image.URL)); err == nil && canonicalPath(full) == coverTarget {
+							if refKey(rel, r.Image.URL) == coverTarget {
 								coverSeenInBody = true
 							}
 						}

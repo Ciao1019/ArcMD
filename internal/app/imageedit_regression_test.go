@@ -91,6 +91,44 @@ func TestCardImageFailedCommitRollsBack(t *testing.T) {
 	}
 }
 
+func TestRotateSharedAbsoluteAndRelativeImage(t *testing.T) {
+	for _, entry := range []string{"A.md", "B.md"} {
+		t.Run(entry, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			full := filepath.Join(root(a), "one.png")
+			original := encodeSolidPNG(t, 32, 16, color.RGBA{A: 255})
+			if err := os.WriteFile(full, original, 0644); err != nil {
+				t.Fatal(err)
+			}
+			for rel, src := range map[string]string{"A.md": "one.png", "B.md": filepath.ToSlash(full)} {
+				if err := vault.Write(root(a), rel, "![one](<"+src+">)"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.open(entry)
+			focusDocument(a, tt)
+			settle(tt)
+			if err := tt.Click("查看图片：one.png"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Key(0, ui.KeyEnter)
+			settle(tt)
+			for _, label := range []string{"旋转与翻转", "顺时针旋转 90°"} {
+				if err := tt.Click(label); err != nil {
+					t.Fatalf("%v: %v", err, tt.Texts())
+				}
+				settle(tt)
+			}
+			if got, err := os.ReadFile(full); err != nil || !bytes.Equal(got, original) {
+				t.Errorf("image changed before confirmation: %v", err)
+			}
+			if !tt.HasText("该图片在当前空间中有 2 处引用") || !tt.HasText("A") || !tt.HasText("B") {
+				t.Fatalf("missing shared image confirmation: %v", tt.Texts())
+			}
+		})
+	}
+}
+
 func TestImageRefsDetectNewDocumentBeforeWatcher(t *testing.T) {
 	a, _ := newTestApp(t)
 	sp := a.state.ActiveSpace()
@@ -316,6 +354,25 @@ func TestCardGridSkipsOffscreenImages(t *testing.T) {
 	h := a.cardImgDocs[sp.ID]
 	if h == nil || len(h.imgCache) == 0 || len(h.imgCache) > 6 {
 		t.Fatal("grid decoded offscreen covers or skipped visible covers")
+	}
+}
+
+func TestEditSeparateCoverAfterInlineImage(t *testing.T) {
+	a, c := newCardImageFixture(t, "Text ![body](assets/repeated.png) end\n\n![cover](assets/repeated.png)")
+	opts := a.cardImageOptions(c, nil)
+	result, err := opts.EditImage(editor.ImageEdit{
+		ImageTarget: editor.ImageTarget{Src: repeatedImageSrc, IsCover: true, InlineAt: -1},
+		Mode:        editor.ImageOverwriteCurrent,
+		Annotated:   makeSolidRGBA(32, 16, color.RGBA{A: 255}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, ok := a.cardIndex.FindByRel(c.SpaceID, c.RelPath)
+	if !ok || result.Src == repeatedImageSrc || saved.Cover != result.Src ||
+		!strings.Contains(saved.Body, "![body]("+repeatedImageSrc+")") ||
+		!strings.Contains(saved.Body, "![cover]("+result.Src+")") {
+		t.Fatalf("unexpected cover edit: %q %q", saved.Cover, saved.Body)
 	}
 }
 

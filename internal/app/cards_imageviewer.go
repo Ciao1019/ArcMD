@@ -15,21 +15,32 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func cardCoverBlockIndex(doc *model.Document, src string) int {
+	if src != "" {
+		for i, b := range doc.Blocks {
+			if b != nil && b.Kind == "image" && b.URL == src {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 // Card block IDs are regenerated on Markdown import. Match the occurrence
 // within the body, ignoring the cover selector, across editor and disk.
-func cardEditorOccurrenceIndex(ed *editor.Editor, hidden *model.Block, idx int, blockID string, inlineAt int, targetURL string) int {
-	if ed == nil || ed.Doc == nil || targetURL == "" {
+func cardImageOccurrenceIndex(doc *model.Document, hidden *model.Block, idx int, blockID string, inlineAt int, targetURL string) int {
+	if doc == nil || targetURL == "" {
 		return -1
 	}
 	// A separately rendered cover is absent from the editor, but still
 	// participates in the on-disk ordering. Keep inline offsets in editor space.
 	before := -1
 	if hidden != nil && hidden.URL == targetURL && idx >= 0 {
-		prefix := model.Document{Blocks: ed.Doc.Blocks[:min(idx, len(ed.Doc.Blocks))]}
+		prefix := model.Document{Blocks: doc.Blocks[:min(idx, len(doc.Blocks))]}
 		before = len(prefix.Leaves())
 	}
 	ord := 0
-	for i, leaf := range ed.Doc.Leaves() {
+	for i, leaf := range doc.Leaves() {
 		if i == before {
 			ord++
 		}
@@ -59,6 +70,7 @@ func cardEditorOccurrenceIndex(ed *editor.Editor, hidden *model.Block, idx int, 
 type cardImageOccurrence struct {
 	ordinal       int
 	separateCover bool
+	isCover       bool
 }
 
 func (a *App) replaceCurrentCardImageRef(card *cards.Card, target cardImageOccurrence, expected, nextRel string) error {
@@ -69,7 +81,7 @@ func (a *App) replaceCurrentCardImageRef(card *cards.Card, target cardImageOccur
 		return errConflict
 	}
 	updated := c
-	if !target.separateCover && ord == 0 && (c.Cover == expected || c.CoverImage == expected) {
+	if (target.isCover || (!target.separateCover && ord == 0)) && (c.Cover == expected || c.CoverImage == expected) {
 		updated.Cover = nextRel
 	}
 	matched := false
@@ -334,9 +346,15 @@ func (a *App) cardImageOptions(c cards.Card, ed *editor.Editor) editor.Options {
 	mirror := ed
 	ordinal := func(t editor.ImageTarget) int {
 		if ed == nil {
+			if t.IsCover {
+				doc := editor.ImportMarkdown(c.Body)
+				if i := cardCoverBlockIndex(doc, t.Src); i >= 0 {
+					return cardImageOccurrenceIndex(doc, nil, -1, doc.Blocks[i].ID, -1, t.Src)
+				}
+			}
 			return 0
 		}
-		return cardEditorOccurrenceIndex(mirror, hidden, idx, t.BlockID, t.InlineAt, t.Src)
+		return cardImageOccurrenceIndex(mirror.Doc, hidden, idx, t.BlockID, t.InlineAt, t.Src)
 	}
 	return editor.Options{
 		AllowImageEditInReadOnly: true,
@@ -377,7 +395,8 @@ func (a *App) cardImageOptions(c cards.Card, ed *editor.Editor) editor.Options {
 			if ord < 0 && req.Mode != editor.ImageOverwriteCopy {
 				return editor.ImageEditResult{}, errConflict
 			}
-			next, err := a.saveCardImageEdit(&c, cardImageOccurrence{ordinal: ord, separateCover: hidden != nil}, req.Src, img, req.Mode, edit)
+			target := cardImageOccurrence{ordinal: ord, separateCover: hidden != nil, isCover: req.IsCover}
+			next, err := a.saveCardImageEdit(&c, target, req.Src, img, req.Mode, edit)
 			if err == nil && next != req.Src && ed != nil {
 				if mirror == ed {
 					mirror = editor.FromOwnedDocument(ed.Doc.Clone())

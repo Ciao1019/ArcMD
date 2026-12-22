@@ -1524,16 +1524,10 @@ func (a *App) ensureCardDetailEditor(c cards.Card, separateCover bool) *editor.E
 
 	doc := editor.ImportMarkdown(c.Body)
 	var coverBlk *model.Block
-	coverIdx := -1
-	if sepURL != "" {
-		for i, blk := range doc.Blocks {
-			if blk != nil && blk.Kind == "image" && blk.URL == sepURL {
-				coverBlk = blk.Clone()
-				coverIdx = i
-				doc.Blocks = slices.Delete(doc.Blocks, i, i+1)
-				break
-			}
-		}
+	coverIdx := cardCoverBlockIndex(doc, sepURL)
+	if coverIdx >= 0 {
+		coverBlk = doc.Blocks[coverIdx].Clone()
+		doc.Blocks = slices.Delete(doc.Blocks, coverIdx, coverIdx+1)
 	}
 	if len(doc.Blocks) == 0 {
 		doc.Blocks = []*model.Block{model.NewBlock("paragraph", "")}
@@ -1866,16 +1860,10 @@ func (a *App) ensureCardPickerEditor(c cards.Card, separateCover bool) *editor.E
 
 	doc := editor.ImportMarkdown(c.Body)
 	var coverBlk *model.Block
-	coverIdx := -1
-	if sepURL != "" {
-		for i, blk := range doc.Blocks {
-			if blk != nil && blk.Kind == "image" && blk.URL == sepURL {
-				coverBlk = blk.Clone()
-				coverIdx = i
-				doc.Blocks = slices.Delete(doc.Blocks, i, i+1)
-				break
-			}
-		}
+	coverIdx := cardCoverBlockIndex(doc, sepURL)
+	if coverIdx >= 0 {
+		coverBlk = doc.Blocks[coverIdx].Clone()
+		doc.Blocks = slices.Delete(doc.Blocks, coverIdx, coverIdx+1)
 	}
 	if len(doc.Blocks) == 0 {
 		doc.Blocks = []*model.Block{model.NewBlock("paragraph", "")}
