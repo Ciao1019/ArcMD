@@ -491,7 +491,7 @@ func (a *App) cardPickerView() {
 									generation uint64
 								}
 								modelView(a, func() pickerDetailKey {
-									return pickerDetailKey{pk.selected, pk.detailEditing, pk.detailEditKey, a.cardGen}
+									return pickerDetailKey{pk.selected, pk.detailEditing, pk.detailEditKey, a.cardImageGen}
 								}, func() {
 									a.cardPickerDetailPanel(mt, items[min(pk.selected, len(items)-1)], 340)
 								})

@@ -75,7 +75,7 @@ func (a *App) libraryCards() {
 	ui.OnCleanup(func() {
 		for _, holder := range a.cardImgDocs {
 			if holder != nil && holder.cardViewport != nil {
-				clear(holder.cardViewport.visible)
+				clear(holder.cardViewport.tiles)
 				holder.trimImages(nil)
 			}
 		}
@@ -447,10 +447,11 @@ func (a *App) libraryCardDetail(t *ui.Theme, width float32, selected func() *car
 		type detailState struct {
 			space, id            string
 			editing, coverMoving bool
+			images               uint64
 		}
 		st := &a.cardUI
 		modelView(a, func() detailState {
-			return detailState{st.selectedSp, st.selectedID, st.detailEditing, st.detailCoverMoving}
+			return detailState{st.selectedSp, st.selectedID, st.detailEditing, st.detailCoverMoving, a.cardImageGen}
 		}, func() {
 			if card := selected(); card != nil {
 				a.libraryCardDetailContent(t, *card, width)
@@ -619,8 +620,8 @@ func (a *App) libraryCardTile(t *ui.Theme, c cards.Card, cardW float32) {
 		// baselines line up horizontally across rows; flexible fill inside the
 		// standardized 186 DIP frame for pure image cards.
 		if c.CoverImage != "" {
-			cover := a.gridCover(c)
 			imgBox := ui.Box().Style(style.AlignSelf(style.Stretch), style.Background(ink.Alpha(0.05)), style.Overflow(style.Clip))
+			cover := a.gridCover(c, imgBox)
 			if c.Kind == cards.KindImage {
 				imgBox.Style(style.Grow(1), style.MinHeight(112))
 			} else {
@@ -787,12 +788,12 @@ func (a *App) libraryCardsAlbum(t *ui.Theme, items []cards.Card, cols int) {
 							isSel := func() bool {
 								return a.cardUI.detailOpen && a.cardUI.selectedID == c.ID && a.cardUI.selectedSp == c.SpaceID
 							}
-							cover := a.gridCover(c)
 							tile := ui.Box().Key("album-tile:"+c.ID).
 								Style(style.Grow(1), style.MinWidth(0), style.Height(cardTileHeightCompact), style.Radius(12), style.Overflow(style.Clip), style.Background(ink.Alpha(0.06)), style.BorderWidth(1.5), style.BorderColor(func() style.Color { a.watchModel(); return cardSurfaceBorder(t, isSel()) }), style.Cursor(style.CursorPointer), style.Justify(style.End), style.Padding(8, 10)).
 								Style(style.Hover(style.Y(-1.5)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Pose: true})).
 								FocusRingOffset(-1.5).
 								Focusable().Role(ui.RoleButton).Label(c.Title)
+							cover := a.gridCover(c, tile)
 							tile.Draw(func(p *ui.Painter, r ui.Rect) {
 								if bitmap := cover(p, r); bitmap != nil {
 									editor.PaintCardCover(p, bitmap, r, 0, c.IsCoverContain(), c.CoverX, c.CoverY)
