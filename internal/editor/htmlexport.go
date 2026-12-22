@@ -702,6 +702,10 @@ func exportMermaidPalette(style HTMLStyle) mermaid.Palette {
 	pg := pageOf(style.Page, t)
 	blue := mermaidBlueCallout(pg)
 	yellow := pg.Callouts["yellow"]
+	tones := make([]mermaid.TonePalette, len(pg.Diagram.Tones))
+	for i, tone := range pg.Diagram.Tones {
+		tones[i] = mermaid.TonePalette{Fill: cssColor(tone.Fill), Line: cssColor(tone.Line), Text: cssColor(tone.Ink)}
+	}
 	return mermaid.Palette{
 		Text:             cssColor(t.Text),
 		Caption:          cssColor(pg.Caption),
@@ -718,6 +722,10 @@ func exportMermaidPalette(style HTMLStyle) mermaid.Palette {
 		NoteBorder:       cssColor(yellow.Border),
 		ActivationFill:   cssColor(t.Accent.Alpha(0.18)),
 		ActivationBorder: cssColor(t.Accent.Alpha(0.68)),
+		Card:             cssColor(pg.Diagram.Card),
+		CardLine:         cssColor(pg.Diagram.CardLine),
+		Edge:             cssColor(pg.Diagram.Edge),
+		Tones:            tones,
 	}
 }
 

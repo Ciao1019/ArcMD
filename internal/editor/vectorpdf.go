@@ -789,6 +789,10 @@ func (e *Editor) exportVectorMermaid(
 	py := func(y float32) float64 { return float64(docY+y*scale-top+paperMargin) * sy }
 	lineScale := sc * float64(scale)
 
+	if len(diag.Ops) > 0 {
+		exportFlowchart(vp, &diag, px, py, lineScale, t, &pg)
+		diag.Shapes, diag.Paths = nil, nil
+	}
 	for _, s := range diag.Shapes {
 		if s.Role == mermaid.RoleSubgraph || s.Role == mermaid.RoleFragment {
 			exportMermaidShape(vp, s, px, py, sx*float64(scale), sy*float64(scale), lineScale, t, pg, blue, yellow)
@@ -807,6 +811,9 @@ func (e *Editor) exportVectorMermaid(
 		fg := t.Text
 		if lb.Role == mermaid.RoleSubgraph || lb.Role == mermaid.RoleFragment {
 			fg = pg.Caption
+		}
+		if lb.Ink.Kind != mermaid.InkNone {
+			fg = flowInk(lb.Ink, t, &pg)
 		}
 		if lb.Pill {
 			vp.FillRect(px(lb.X-4), py(lb.Y-1), float64((lb.W+8)*scale)*sx, float64((lb.H+2)*scale)*sy, 4*lineScale, pdfRGBA(t.Background.Alpha(0.92)))

@@ -264,6 +264,7 @@ type Editor struct {
 	outlineState                  outlineState
 	minimap                       minimapState
 	pointer                       ui.Point
+	flowHover                     flowHover
 	pointerInside                 bool
 	clickSeq                      uint64
 	clickPoint                    ui.Point
@@ -318,6 +319,7 @@ type Editor struct {
 	sourcePreview               sourcePreview
 	mathEditing, laidMath       string
 	mermaidEditing, laidMermaid string
+	mermaidSource               mermaidSource
 	boardEditing, laidBoard     string
 	boardHoverID                string
 	boardFocusPending           bool
@@ -1844,6 +1846,7 @@ func View(e *Editor, o Options) ui.Element {
 					e.watchMermaid()
 					e.watchInline()
 					e.layoutForView(opts)
+					e.holdMermaidSource()
 					if e.dragCardHeight > 0 {
 						// The first move may already be over a newly exposed row.
 						e.updateBlockDrag(e.dragX, e.Scroll.Y()+e.dragViewportY)
@@ -3484,6 +3487,11 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					if r.mathHidden && r.math != nil {
 						w, h := r.math.W*r.mathScale, (r.math.Ascent+r.math.Descent)*r.mathScale
 						p.Fill(ui.Rect{X: bounds.X + r.rect.X + dx + (r.rect.W-w)/2 - 3, Y: bounds.Y + r.rect.Y + dy + r.mathTop - 2, W: w + 6, H: h + 4}, t.Selection, 3)
+					} else if r.mermaidHidden && r.mermaid != nil && !textSelected {
+						// A frame, as around a selected picture: a fill would drown
+						// the diagram's own tints. It leaves room for the buttons.
+						mh := r.mermaid.H * r.mermaidScale
+						p.Border(ui.Rect{X: bounds.X + r.rect.X + dx - 3, Y: bounds.Y + r.rect.Y + dy, W: r.rect.W + 6, H: mh + 2*mermaidMargin}, t.Accent, 2, 10)
 					} else if r.mermaidHidden && r.mermaid != nil {
 						mw, mh := r.mermaid.W*r.mermaidScale, r.mermaid.H*r.mermaidScale
 						p.Fill(ui.Rect{X: bounds.X + r.rect.X + dx + (r.rect.W-mw)/2 - 3, Y: bounds.Y + r.rect.Y + dy + r.mermaidTop - 2, W: mw + 6, H: mh + 4}, t.Selection, 4)
