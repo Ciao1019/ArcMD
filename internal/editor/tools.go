@@ -765,8 +765,9 @@ func (e *Editor) watchSlash() {
 func (e *Editor) popups(surface ui.Element) {
 	c := ui.Current()
 	e.slashMenu(surface)
-	e.selectionBar(surface)
-	e.inlineColorMenu(surface)
+	if e.colors == nil || e.colors.picker == nil {
+		e.selectionBar(surface)
+	}
 	e.markBar(surface)
 	if e.colorOpen && e.colorID != "" {
 		bounds := e.surfaceBounds(surface)

@@ -4,6 +4,14 @@ package i18n
 // written in Taiwan, by their Simplified Chinese. A message missing
 // here shows in Simplified Chinese.
 var zhHant = map[string]string{
+	"更多颜色":    "更多顏色",
+	"自定义字色":   "自訂字色",
+	"自定义背景色":  "自訂背景色",
+	"色相":      "色相",
+	"不透明度":    "不透明度",
+	"饱和度与明度":  "飽和度與明度",
+	"应用颜色":    "套用",
+	"色值无效":    "色值無效",
 	"文字颜色":    "文字顏色",
 	"背景色":     "背景色",
 	"字色":      "字色",
