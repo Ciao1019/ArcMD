@@ -1005,7 +1005,7 @@ func (e *Editor) blockMenuHeight(b *document.Block) float32 {
 		h += 34
 	}
 	if b.Kind == "table" {
-		h += 34
+		h += 102
 		if document.TableHasCustomSize(b) {
 			h += 34
 		}
@@ -1036,6 +1036,9 @@ func blockSideMenuHeight(b *document.Block, sub string) float32 {
 	}
 	if sub == "listnum" {
 		return 114
+	}
+	if sub == "tablestyle" {
+		return 154
 	}
 	h := float32(80)
 	if b.Kind != "code" && b.Kind != "callout" && b.Kind != "rule" && b.Kind != "table" && b.Kind != "columns" {
@@ -1124,6 +1127,10 @@ func (e *Editor) blockMenu(surface ui.Element) {
 							hover(e.glassMenuRow("bm-table-header", iconTableHeader, mygostyle.Color{}, i18n.T("标题行"), "", glassRowOpts{checked: document.TableHasHeader(b)}, pal), "").OnClick(func() {
 								act(func() { e.Engine.SetTableHeader(id, b.NoHeader) })()
 							})
+							hover(e.glassMenuRow("bm-table-header-col", iconTableHeaderCol, mygostyle.Color{}, i18n.T("标题列"), "", glassRowOpts{checked: document.TableHasHeaderCol(b)}, pal), "").OnClick(func() {
+								act(func() { e.Engine.SetTableHeaderCol(id, !b.HeaderCol) })()
+							})
+							hover(e.glassMenuRow("bm-table-style", tableStyleIcon(b.TableStyle), mygostyle.Color{}, i18n.T("表格样式"), "›", glassRowOpts{subOpen: e.menuSub == "tablestyle"}, pal), "tablestyle")
 							if document.TableHasCustomSize(b) {
 								hover(e.glassMenuRow("bm-table-auto-widths", iconRotateCcw, mygostyle.Color{}, tableResetSizeLabel(b), "", glassRowOpts{}, pal), "").OnClick(func() {
 									act(func() { e.Engine.ResetTableSize(id) })()
@@ -1223,6 +1230,8 @@ func (e *Editor) blockMenu(surface ui.Element) {
 					if document.AllowsBlockBackground(b.Kind) {
 						rowOffset += 34
 					}
+				} else if e.menuSub == "tablestyle" {
+					rowOffset += 102
 				}
 				sideX := x + menuWidth + 4
 				if sideX+menuWidth > windowW-8 {
@@ -1273,6 +1282,14 @@ func (e *Editor) blockMenu(surface ui.Element) {
 								e.blockBgSwatches(b.Background, func(name string) {
 									act(func() { e.Engine.SetBlockBackground(id, name) })()
 								})
+							case "tablestyle":
+								curStyle := document.NormalizeTableStyle(b.TableStyle)
+								for _, item := range tableStyleItems() {
+									stVal := item.value
+									e.glassMenuRow("bm-ts-"+stVal, item.icon, mygostyle.Color{}, item.label, "", glassRowOpts{checked: curStyle == stVal}, pal).OnClick(func() {
+										act(func() { e.Engine.SetTableStyle(id, stVal) })()
+									})
+								}
 							case "listnum":
 								_, curNum, prevNum, adjacent := e.listNumInfo(id)
 								if prevNum > 0 && (!adjacent || b.Start > 0) {

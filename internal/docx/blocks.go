@@ -1049,6 +1049,15 @@ func (e *exporter) renderTableBlock(b *document.Block, availWidthDxa, baseIndent
 
 	bdrHex := hexRGB(e.pal.Border)
 	hdrHex := hexRGB(e.pal.TableHeader)
+	textHex := hexRGB(e.pal.Text)
+	midHex := hexRGB(e.pal.TextMuted)
+	stripeHex := "F8F8F9"
+	if e.pal.Dark {
+		stripeHex = "252629"
+	}
+	hasHeader := document.TableHasHeader(b)
+	hasHeaderCol := document.TableHasHeaderCol(b)
+	tableStyle := document.NormalizeTableStyle(b.TableStyle)
 
 	var buf bytes.Buffer
 	buf.WriteString(`<w:tbl><w:tblPr>`)
@@ -1057,18 +1066,48 @@ func (e *exporter) renderTableBlock(b *document.Block, availWidthDxa, baseIndent
 		fmt.Fprintf(&buf, `<w:tblInd w:w="%d" w:type="dxa"/>`, indDxa)
 	}
 	buf.WriteString(`<w:tblBorders>`)
-	for _, edge := range []string{"top", "left", "bottom", "right", "insideH", "insideV"} {
-		writeBorderEdge(&buf, edge, borderSpec{val: "single", sz: 4, space: 0, color: bdrHex})
+	noneBdr := borderSpec{val: "none", sz: 0, space: 0, color: "auto"}
+	thinBdr := borderSpec{val: "single", sz: 4, space: 0, color: bdrHex}
+	switch tableStyle {
+	case document.TableStyleHorizontal:
+		writeBorderEdge(&buf, "top", noneBdr)
+		writeBorderEdge(&buf, "left", noneBdr)
+		writeBorderEdge(&buf, "bottom", thinBdr)
+		writeBorderEdge(&buf, "right", noneBdr)
+		writeBorderEdge(&buf, "insideH", thinBdr)
+		writeBorderEdge(&buf, "insideV", noneBdr)
+	case document.TableStyleThreeLine:
+		strongBdr := borderSpec{val: "single", sz: 12, space: 0, color: textHex}
+		writeBorderEdge(&buf, "top", strongBdr)
+		writeBorderEdge(&buf, "left", noneBdr)
+		writeBorderEdge(&buf, "bottom", strongBdr)
+		writeBorderEdge(&buf, "right", noneBdr)
+		writeBorderEdge(&buf, "insideH", noneBdr)
+		writeBorderEdge(&buf, "insideV", noneBdr)
+	case document.TableStyleStriped:
+		writeBorderEdge(&buf, "top", thinBdr)
+		writeBorderEdge(&buf, "left", thinBdr)
+		writeBorderEdge(&buf, "bottom", thinBdr)
+		writeBorderEdge(&buf, "right", thinBdr)
+		writeBorderEdge(&buf, "insideH", thinBdr)
+		writeBorderEdge(&buf, "insideV", noneBdr)
+	default:
+		for _, edge := range []string{"top", "left", "bottom", "right", "insideH", "insideV"} {
+			writeBorderEdge(&buf, edge, thinBdr)
+		}
 	}
 	buf.WriteString(`</w:tblBorders>`)
 	buf.WriteString(`<w:tblLayout w:type="fixed"/>`)
 	buf.WriteString(`<w:tblCellMar><w:top w:w="100" w:type="dxa"/><w:left w:w="140" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/><w:right w:w="140" w:type="dxa"/></w:tblCellMar>`)
-	hasHeader := document.TableHasHeader(b)
 	firstRowFlag := "1"
 	if !hasHeader {
 		firstRowFlag = "0"
 	}
-	fmt.Fprintf(&buf, `<w:tblLook w:val="04A0" w:firstRow="%s" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>`, firstRowFlag)
+	firstColFlag := "0"
+	if hasHeaderCol {
+		firstColFlag = "1"
+	}
+	fmt.Fprintf(&buf, `<w:tblLook w:val="04A0" w:firstRow="%s" w:lastRow="0" w:firstColumn="%s" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>`, firstRowFlag, firstColFlag)
 	buf.WriteString(`</w:tblPr>`)
 
 	buf.WriteString(`<w:tblGrid>`)
@@ -1097,11 +1136,18 @@ func (e *exporter) renderTableBlock(b *document.Block, availWidthDxa, baseIndent
 				spanW += colWidths[c+dc]
 			}
 
+			isHdrCell := (hasHeader && pl.anchorRow == 0) || (hasHeaderCol && c == 0)
+			headerFillAllowed := tableStyle != document.TableStyleHorizontal && tableStyle != document.TableStyleThreeLine
 			shdHex := ""
 			if pl.cell != nil && pl.cell.Background != "" {
 				shdHex = e.blockFillHex(pl.cell.Background)
-			} else if hasHeader && pl.anchorRow == 0 {
+			} else if isHdrCell && headerFillAllowed {
 				shdHex = hdrHex
+			} else if tableStyle == document.TableStyleStriped && !isHdrCell {
+				isEvenData := (hasHeader && r >= 1 && r%2 == 0) || (!hasHeader && r%2 == 1)
+				if isEvenData {
+					shdHex = stripeHex
+				}
 			}
 
 			buf.WriteString(`<w:tc><w:tcPr>`)
@@ -1113,6 +1159,37 @@ func (e *exporter) renderTableBlock(b *document.Block, availWidthDxa, baseIndent
 				buf.WriteString(`<w:vMerge/>`)
 			} else if pl.rowSpan > 1 {
 				buf.WriteString(`<w:vMerge w:val="restart"/>`)
+			}
+			var cellBorders []struct {
+				edge string
+				spec borderSpec
+			}
+			if hasHeader && r == 0 && pl.rowSpan == 1 && numRows > 1 {
+				switch tableStyle {
+				case document.TableStyleHorizontal:
+					cellBorders = append(cellBorders, struct {
+						edge string
+						spec borderSpec
+					}{"bottom", borderSpec{val: "single", sz: 8, space: 0, color: midHex}})
+				case document.TableStyleThreeLine:
+					cellBorders = append(cellBorders, struct {
+						edge string
+						spec borderSpec
+					}{"bottom", borderSpec{val: "single", sz: 6, space: 0, color: midHex}})
+				}
+			}
+			if tableStyle == document.TableStyleStriped && hasHeaderCol && c == 0 && c+pl.colSpan < numCols {
+				cellBorders = append(cellBorders, struct {
+					edge string
+					spec borderSpec
+				}{"right", thinBdr})
+			}
+			if len(cellBorders) > 0 {
+				buf.WriteString(`<w:tcBorders>`)
+				for _, cb := range cellBorders {
+					writeBorderEdge(&buf, cb.edge, cb.spec)
+				}
+				buf.WriteString(`</w:tcBorders>`)
 			}
 			if shdHex != "" {
 				fmt.Fprintf(&buf, `<w:shd w:val="clear" w:color="auto" w:fill="%s"/>`, shdHex)
@@ -1143,7 +1220,7 @@ func (e *exporter) renderTableBlock(b *document.Block, availWidthDxa, baseIndent
 						rels:        rels,
 						inFootnote:  inFootnote,
 						maxWidthDIP: float32(max(240, spanW-280)) / dxaPerDIP,
-						defaultBold: hasHeader && r == 0,
+						defaultBold: isHdrCell,
 					})
 				}
 				p.WriteString(`</w:p>`)

@@ -79,7 +79,13 @@ var (
 	iconImage     = lucide(`<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>`)
 )
 
-var iconTableHeader = lucide(`<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/>`)
+var (
+	iconTableHeader          = lucide(`<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/>`)
+	iconTableHeaderCol       = lucide(`<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>`)
+	iconTableStyleHorizontal = lucide(`<path d="M3 6h18"/><path d="M3 12h18"/><path d="M3 18h18"/>`)
+	iconTableStyleThreeLine  = lucide(`<path d="M3 5h18" stroke-width="2.6"/><path d="M3 9.5h18" stroke-width="1.3"/><path d="M3 19h18" stroke-width="2.6"/>`)
+	iconTableStyleStriped    = lucide(`<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>`)
+)
 
 // Icons of the block menu.
 var (

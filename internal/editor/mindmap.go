@@ -247,6 +247,10 @@ func blockStamp(b *document.Block) (runsStamp, uint64) {
 	if b.NoHeader {
 		h = fnvMixByte(h, 1)
 	}
+	if b.HeaderCol {
+		h = fnvMixByte(h, 2)
+	}
+	h = fnvMixString(h, b.TableStyle)
 	h = fnvMixUint64(h, uint64(len(b.Children)))
 	if b.Kind == "table" {
 		for _, tr := range b.Children {

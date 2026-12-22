@@ -389,3 +389,98 @@ func TestTableV17HeaderWidthAndRowHeight(t *testing.T) {
 		t.Fatalf("reset table should encode back as v15: err=%v data=%s", err, backV15)
 	}
 }
+
+func TestTableV18HeaderColAndStyle(t *testing.T) {
+	tbl := Table(3, 3)
+	for r := 0; r < 3; r++ {
+		for c := 0; c < 3; c++ {
+			tbl.Children[r].Children[c].Runs = []Run{{Text: fmt.Sprintf("R%dC%d", r, c)}}
+		}
+	}
+	e := NewEngine(&Document{Format: "arcmd", Version: CurrentVersion, Blocks: []*Block{tbl}})
+	tbl = e.Doc.Blocks[0]
+
+	// 1. Plain table keeps v15 file compatibility.
+	if encoded, err := e.Doc.EncodeFile(); err != nil || !strings.Contains(encoded, `"version": 15`) {
+		t.Fatalf("plain table EncodeFile got err=%v data=%s", err, encoded)
+	}
+
+	// 2. Toggle HeaderCol on -> v18, TableIsHeaderCell marks row 0 and col 0, undoable.
+	e.SetTableHeaderCol(tbl.ID, true)
+	if !TableHasHeaderCol(tbl) || !TableIsHeaderCell(tbl, 0, 0) || !TableIsHeaderCell(tbl, 1, 0) || TableIsHeaderCell(tbl, 1, 1) {
+		t.Fatalf("TableHasHeaderCol/TableIsHeaderCell mismatch: headerCol=%v", tbl.HeaderCol)
+	}
+	fileData, err := e.Doc.EncodeFile()
+	if err != nil || !strings.Contains(fileData, `"version": 18`) {
+		t.Fatalf("v18 HeaderCol EncodeFile got err=%v data=%s", err, fileData)
+	}
+	decoded, err := Decode(fileData)
+	if err != nil || !SameDocument(e.Doc, decoded) {
+		t.Fatalf("v18 Decode round-trip failed: err=%v", err)
+	}
+	v17 := strings.Replace(fileData, `"version": 18`, `"version": 17`, 1)
+	if _, err := Decode(v17); err == nil {
+		t.Fatal("v17 JSON with v18 table fields must fail to decode")
+	}
+
+	// 3. TableStyle transitions, aliases, invalid input ignored, and undo/redo.
+	e.SetTableStyle(tbl.ID, "three-line")
+	if tbl.TableStyle != TableStyleThreeLine {
+		t.Fatalf("TableStyle = %q, want %q", tbl.TableStyle, TableStyleThreeLine)
+	}
+	e.SetTableStyle(tbl.ID, "unknown-style")
+	if tbl.TableStyle != TableStyleThreeLine {
+		t.Fatalf("invalid TableStyle should be ignored, got %q", tbl.TableStyle)
+	}
+	e.SetTableStyle(tbl.ID, "zebra")
+	if tbl.TableStyle != TableStyleStriped {
+		t.Fatalf("zebra alias should normalize to striped, got %q", tbl.TableStyle)
+	}
+	e.Undo()
+	tbl = e.Doc.Blocks[0]
+	if tbl.TableStyle != TableStyleThreeLine {
+		t.Fatalf("Undo TableStyle got %q, want %q", tbl.TableStyle, TableStyleThreeLine)
+	}
+	e.Redo()
+	tbl = e.Doc.Blocks[0]
+	if tbl.TableStyle != TableStyleStriped {
+		t.Fatalf("Redo TableStyle got %q, want %q", tbl.TableStyle, TableStyleStriped)
+	}
+
+	// 4. sliceTableRange preserves TableStyle always and HeaderCol only when col 0 is included.
+	fullSlice := sliceTableRange(tbl, CellRange{Row0: 0, Col0: 0, Row1: 2, Col1: 2})
+	if fullSlice == nil || !fullSlice.HeaderCol || fullSlice.TableStyle != TableStyleStriped {
+		t.Fatalf("full range extract lost HeaderCol/TableStyle: %+v", fullSlice)
+	}
+	subSlice := sliceTableRange(tbl, CellRange{Row0: 0, Col0: 1, Row1: 2, Col1: 2})
+	if subSlice == nil || subSlice.HeaderCol || subSlice.TableStyle != TableStyleStriped {
+		t.Fatalf("col 1..2 extract should drop HeaderCol and keep TableStyle: %+v", subSlice)
+	}
+
+	// 5. Validation rejects v18 fields on wrong block kind or invalid style name.
+	badCol := New()
+	badCol.Blocks[0].HeaderCol = true
+	if err := badCol.Validate(); err == nil {
+		t.Fatal("HeaderCol on paragraph must fail Validate")
+	}
+	badStyleKind := New()
+	badStyleKind.Blocks[0].TableStyle = TableStyleThreeLine
+	if err := badStyleKind.Validate(); err == nil {
+		t.Fatal("TableStyle on paragraph must fail Validate")
+	}
+	badStyleVal := &Document{Format: "arcmd", Version: CurrentVersion, Blocks: []*Block{Table(2, 2)}}
+	badStyleVal.Blocks[0].TableStyle = "neon-rainbow"
+	if err := badStyleVal.Validate(); err == nil {
+		t.Fatal("unknown TableStyle must fail Validate")
+	}
+
+	// 6. Clearing HeaderCol and TableStyle drops EncodeFile back to v15.
+	e.SetTableHeaderCol(tbl.ID, false)
+	e.SetTableStyle(tbl.ID, "default")
+	if tbl.HeaderCol || tbl.TableStyle != "" {
+		t.Fatalf("clearing v18 fields failed: headerCol=%v style=%q", tbl.HeaderCol, tbl.TableStyle)
+	}
+	if backV15, err := e.Doc.EncodeFile(); err != nil || !strings.Contains(backV15, `"version": 15`) {
+		t.Fatalf("cleared table should encode back as v15: err=%v data=%s", err, backV15)
+	}
+}

@@ -176,6 +176,7 @@ type Editor struct {
 	tableCellSel                  tableCellSelection
 	cellFillOpen, cellFillOpened  bool
 	cellAlignOpen, cellVAlignOpen bool
+	tableStyleOpen                bool
 	foldButtons                   []foldButton
 	revealKey                     [2]uint64
 	find                          finder
@@ -567,9 +568,14 @@ type row struct {
 // decoration is what the page draws behind its text: the fill of a code
 // block or callout, the bar of a quote, a table's cells.
 type decoration struct {
-	kind   string
-	rect   ui.Rect
-	header bool
+	kind         string
+	rect         ui.Rect
+	header       bool
+	headerRow    bool
+	headerCol    bool
+	hasHeaderRow bool
+	hasHeaderCol bool
+	tableStyle   string
 	// table is the whole table a cell belongs to, which clips its header's
 	// fill to the table's rounded corners; right and below draw the cell's
 	// inner rules, so neighbouring cells share one hairline.
@@ -3371,16 +3377,18 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				tb := d.table
 				tb.X += bounds.X
 				tb.Y += bounds.Y + e.ownerVisualDY(d.ownerID)
-				if d.header {
-					p.Clip(tb, 8, func() { p.Fill(r, e.page.TableHeader, 0) })
-				} else if d.rowIdx >= 1 && d.rowIdx%2 == 1 && d.tone == "" && e.page.TableStripe != (s.Color{}) && !e.isTableCellSelected(d, hasCellSel, cellSelTable, cellSelRange) {
-					p.Clip(tb, 8, func() { p.Fill(r, e.page.TableStripe, 0) })
+				rad := tableCornerRadius(d.tableStyle)
+				pal := tableStylePalette(e.page, t)
+				if tableCellShowsHeaderFill(d) {
+					p.Clip(tb, rad, func() { p.Fill(r, e.page.TableHeader, 0) })
+				} else if tableCellShowsStripeFill(d, e.page) && !e.isTableCellSelected(d, hasCellSel, cellSelTable, cellSelRange) {
+					p.Clip(tb, rad, func() { p.Fill(r, pal.stripe, 0) })
 				}
 				if fill, ok := e.page.CellFills[d.tone]; ok {
-					p.Clip(tb, 8, func() { p.Fill(r, fill, 0) })
+					p.Clip(tb, rad, func() { p.Fill(r, fill, 0) })
 				}
 			case "table":
-				p.Border(r, e.page.TableLine, 1, 8)
+				e.paintTableOuterFrame(p, r, d, t)
 			}
 		}
 		for i := range e.decorationSpace.between(top, bottom) {
@@ -3395,11 +3403,12 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			r := d.rect
 			r.X += bounds.X + ddx
 			r.Y += bounds.Y + ddy
-			if d.right {
-				p.Line(r.X+r.W, r.Y, r.X+r.W, r.Y+r.H, 1, e.page.TableLine)
+			pal := tableStylePalette(e.page, t)
+			if sw, col, ok := tableCellRightRule(d, pal); ok {
+				p.Line(r.X+r.W, r.Y, r.X+r.W, r.Y+r.H, sw, col)
 			}
-			if d.below {
-				p.Line(r.X, r.Y+r.H, r.X+r.W, r.Y+r.H, 1, e.page.TableLine)
+			if sw, col, ok := tableCellBelowRule(d, pal); ok {
+				p.Line(r.X, r.Y+r.H, r.X+r.W, r.Y+r.H, sw, col)
 			}
 		}
 	}

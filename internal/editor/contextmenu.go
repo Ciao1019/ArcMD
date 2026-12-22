@@ -1067,6 +1067,24 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 						e.sync()
 						e.Focus()
 					})
+					hdrColItem, _ := menuRowOpts(m.Item(), iconTableHeaderCol, i18n.T("标题列"), bodyMenuRowOpts{checked: document.TableHasHeaderCol(table)})
+					hdrColItem.OnClick(func() {
+						e.Engine.SetTableHeaderCol(tableID, !table.HeaderCol)
+						e.sync()
+						e.Focus()
+					})
+					curStyle := document.NormalizeTableStyle(table.TableStyle)
+					submenu(tableStyleIcon(curStyle), i18n.T("表格样式"), func(sm *ui.MenuParts) {
+						for _, item := range tableStyleItems() {
+							stRow, _ := menuRowOpts(sm.Item(), item.icon, item.label, bodyMenuRowOpts{checked: curStyle == item.value})
+							stVal := item.value
+							stRow.OnClick(func() {
+								e.Engine.SetTableStyle(tableID, stVal)
+								e.sync()
+								e.Focus()
+							})
+						}
+					})
 					if document.TableHasCustomSize(table) {
 						resetLabel := tableResetSizeLabel(table)
 						resetItem, _ := menuRow(m.Item(), iconRotateCcw, s.Color{}, resetLabel, "", false, false)

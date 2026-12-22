@@ -2091,3 +2091,37 @@ func (e *Engine) SetTableHeader(id string, header bool) {
 		table.NoHeader = !header
 	})
 }
+
+// SetTableHeaderCol toggles whether table id styles its first column as a header.
+func (e *Engine) SetTableHeaderCol(id string, headerCol bool) {
+	if e.ReadOnly {
+		return
+	}
+	e.Edit(func() {
+		table := e.table(id)
+		if table == nil {
+			return
+		}
+		table.HeaderCol = headerCol
+	})
+}
+
+// SetTableStyle sets table id's visual style ("" default grid, "horizontal",
+// "three-line", or "striped"). Invalid non-empty style names are ignored.
+func (e *Engine) SetTableStyle(id string, style string) {
+	if e.ReadOnly {
+		return
+	}
+	trimmed := strings.ToLower(strings.TrimSpace(style))
+	norm := NormalizeTableStyle(trimmed)
+	if trimmed != "" && trimmed != "default" && trimmed != "grid" && norm == TableStyleDefault {
+		return
+	}
+	e.Edit(func() {
+		table := e.table(id)
+		if table == nil {
+			return
+		}
+		table.TableStyle = norm
+	})
+}
