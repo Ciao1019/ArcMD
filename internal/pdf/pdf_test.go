@@ -306,3 +306,39 @@ func TestBodyLatinFontPrecedesBodyFont(t *testing.T) {
 		t.Fatal("FontBodyLatin hijacked non-Latin glyph 'Ж' away from FontBody")
 	}
 }
+
+func TestWindowsFontFilesKeepTheirStyle(t *testing.T) {
+	files := []struct {
+		name         string
+		bold, italic bool
+	}{
+		{"segoeui.ttf", false, false}, {"segoeuib.ttf", true, false}, {"segoeuii.ttf", false, true}, {"segoeuiz.ttf", true, true},
+		{"segoeuil.ttf", false, false}, {"segoeuisl.ttf", false, false},
+		{"msyh.ttc", false, false}, {"msyhbd.ttc", true, false}, {"msyhl.ttc", false, false},
+		{"Deng.ttf", false, false}, {"Dengb.ttf", true, false}, {"Dengl.ttf", false, false},
+		{"arial.ttf", false, false}, {"arialbd.ttf", true, false}, {"ariali.ttf", false, true}, {"arialbi.ttf", true, true},
+		{"times.ttf", false, false}, {"timesbd.ttf", true, false}, {"timesi.ttf", false, true}, {"timesbi.ttf", true, true},
+		{"georgiab.ttf", true, false}, {"consolab.ttf", true, false}, {"consolai.ttf", false, true}, {"consolaz.ttf", true, true},
+		// SimSun-ExtB is a regular face with more characters.
+		{"simsun.ttc", false, false}, {"simsunb.ttf", false, false},
+		{"Arial Bold.ttf", true, false}, {"Arial Bold Italic.ttf", true, true}, {"NotoSansCJK-Regular.ttc", false, false},
+	}
+	fm := &fontManager{}
+	for _, f := range files {
+		c, ok := classifyFontFile(f.name)
+		if !ok {
+			t.Fatalf("%s was not recognized", f.name)
+		}
+		if c.bold != f.bold || c.italic != f.italic {
+			t.Errorf("%s: bold %v italic %v, want %v %v", f.name, c.bold, c.italic, f.bold, f.italic)
+		}
+		fm.sysFaces = append(fm.sysFaces, &faceEntry{path: c.path, family: c.family, bold: c.bold, italic: c.italic, cjk: c.cjk, score: c.score})
+	}
+	for _, style := range []TextStyle{{}, {Bold: true}, {Family: FontSerif, Bold: true}, {Family: FontMono, Bold: true}, {Italic: true}, {Bold: true, Italic: true}} {
+		for _, r := range "A字" {
+			if fe := fm.candidatesForRune(style, r)[0]; fe.bold != style.Bold || fe.italic != style.Italic {
+				t.Errorf("%+v %c starts with %s", style, r, fe.path)
+			}
+		}
+	}
+}

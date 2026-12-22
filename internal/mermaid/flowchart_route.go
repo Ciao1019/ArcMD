@@ -168,16 +168,32 @@ func (r *flowRouter) buildGrid() {
 	for _, box := range r.solid {
 		add(&us, box.u0-flowClearance-2, 4)
 		add(&us, box.u1+flowClearance+2, 4)
+		if r.markers > 0 {
+			add(&us, box.u0-flowClearance-2-r.markers, 4)
+			add(&us, box.u1+flowClearance+2+r.markers, 4)
+		}
 	}
-	add(&us, lo-2*flowLane, 4)
-	add(&us, hi+2*flowLane, 4)
+	add(&us, lo-2*flowLane-r.markers, 4)
+	add(&us, hi+2*flowLane+r.markers, 4)
 
 	n := len(r.ranks)
 	for k := range n {
 		add(&vs, (r.rowTop[k]+r.rowBot[k])/2, 0.5)
 	}
+	// Tables are not centered in their rank. Each needs a line through it, or
+	// the search would step over it.
+	for i, n := range r.nodes {
+		if n.table != nil {
+			add(&vs, (r.nodeBox[i].v0+r.nodeBox[i].v1)/2, 4)
+		}
+	}
 	for k := range n - 1 {
 		add(&vs, (r.rowBot[k]+r.after[k]+r.rowTop[k+1]-r.before[k+1])/2, 4)
+		// Edges between tables fan out right below the upper one's markers,
+		// which leaves the longer piece above the lower one for a label.
+		if r.markers > 0 && !r.horizontal {
+			add(&vs, r.rowBot[k]+flowClearance+r.markers, 4)
+		}
 	}
 	for k := range n {
 		if r.after[k] > 0 && r.after[k] <= flowGroupPad {
@@ -187,8 +203,8 @@ func (r *flowRouter) buildGrid() {
 			add(&vs, r.rowTop[k]-r.before[k]-flowClearance, 4)
 		}
 	}
-	add(&vs, r.rowTop[0]-r.before[0]-flowLane, 4)
-	add(&vs, r.rowBot[n-1]+r.after[n-1]+flowLane, 4)
+	add(&vs, r.rowTop[0]-r.before[0]-flowLane-r.markers, 4)
+	add(&vs, r.rowBot[n-1]+r.after[n-1]+flowLane+r.markers, 4)
 	r.us, r.vs = us, vs
 
 	nu, nv := len(us), len(vs)
@@ -353,6 +369,11 @@ func (r *flowRouter) ports(ep flowEndpoint, out, down bool, own int32) []flowPor
 		case !down:
 			cost = 45
 		}
+		// Lines between tables read best from the bottom of one to the top of
+		// the next, even with a bend more.
+		if down && !side.alongV() {
+			cost += 3 * r.markers
+		}
 		dir := side
 		if !out {
 			dir = side.opposite()
@@ -393,13 +414,15 @@ func (r *flowRouter) ports(ep flowEndpoint, out, down bool, own int32) []flowPor
 				if gap < flowClearance-2 {
 					continue
 				}
-				if !r.blocked[cell] {
-					ports = append(ports, flowPort{int32(cell), dir, cost + gap + 0.3*abs32(lines[i]-mid) + r.titleCost(side, lines[i], edge, across[k])})
-				}
-				// Only the box's own clearance may lie between.
-				if gap >= flowClearance-2 {
+				// Only the box's own clearance and the marker may lie between.
+				if r.blocked[cell] {
 					break
 				}
+				if gap < flowClearance-2+r.markers {
+					continue
+				}
+				ports = append(ports, flowPort{int32(cell), dir, cost + gap + 0.3*abs32(lines[i]-mid) + r.titleCost(side, lines[i], edge, across[k])})
+				break
 			}
 		}
 	}
@@ -648,7 +671,7 @@ func (r *flowRouter) search(ei int) []int32 {
 			reach(p.cell*4+int32(p.dir), p.cost, -1)
 		}
 	}
-	best, bestCost := int32(-1), float32(math.MaxFloat32)
+	best, bestDir, bestCost := int32(-1), int32(0), float32(math.MaxFloat32)
 	for len(r.queue) > 0 {
 		q := r.queue.pop()
 		if q.total >= bestCost {
@@ -658,9 +681,17 @@ func (r *flowRouter) search(ei int) []int32 {
 			continue
 		}
 		if c, ok := goals[q.state]; ok && q.dist+c < bestCost {
-			best, bestCost = q.state, q.dist+c
+			best, bestDir, bestCost = q.state, q.state%4, q.dist+c
 		}
 		cell, dir := q.state/4, flowSide(q.state%4)
+		// The room for a marker also takes a bend right before it. A bend
+		// further away is a little better.
+		for last := sideUp; r.markers > 0 && last <= sideLeft; last++ {
+			c, ok := goals[cell*4+int32(last)]
+			if c += q.dist + bend + 10; ok && last != dir && last != dir.opposite() && c < bestCost {
+				best, bestDir, bestCost = q.state, int32(last), c
+			}
+		}
 		i, j := cell%nu, cell/nu
 		for next := sideUp; next <= sideLeft; next++ {
 			if next == dir.opposite() {
@@ -733,7 +764,7 @@ func (r *flowRouter) search(ei int) []int32 {
 	if best < 0 {
 		return nil
 	}
-	cells := []int32{best % 4}
+	cells := []int32{bestDir}
 	state := best
 	for {
 		cells = append(cells, state/4)

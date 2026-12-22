@@ -1208,6 +1208,7 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("插入时序图"), "", after(ed.InsertMermaidSequence))
 	cmd(i18n.T("插入状态图"), "", after(ed.InsertMermaidState))
 	cmd(i18n.T("插入时间线图"), "", after(ed.InsertMermaidTimeline))
+	cmd(i18n.T("插入实体关系图"), "", after(ed.InsertMermaidER))
 	cmd(i18n.T("插入手绘白板"), "", after(ed.InsertWhiteboard))
 	cmd(i18n.T("插入脚注"), "", after(ed.InsertFootnote))
 	cmd(i18n.T("上标"), "", after(func() { ed.SetScript("sup") }))

@@ -141,8 +141,12 @@ func (e *Editor) paintFlowchart(p *ui.Painter, diag *mermaid.Diagram, ox, oy flo
 func paintFlowchartOps(p *ui.Painter, diag *mermaid.Diagram, ox, oy float32, t *ui.Theme, pg *Page, focus flowFocus) {
 	paint := func(op *mermaid.DrawOp, recolor func(style.Color) style.Color) {
 		fill, stroke := recolor(flowInk(op.Fill, t, pg)), recolor(flowInk(op.Stroke, t, pg))
+		if op.Path > 0 && op.Fill.Kind == mermaid.InkPaper {
+			// A hollow marker shows the paper, whatever color its line takes.
+			fill = flowInk(op.Fill, t, pg)
+		}
 		width := op.Width
-		if focus.node > 0 && op.Shape == focus.node {
+		if focus.node > 0 && op.Shape == focus.node && width > 0 {
 			stroke = stroke.Mix(t.Accent, focus.amount)
 			width += 0.5 * focus.amount
 		}

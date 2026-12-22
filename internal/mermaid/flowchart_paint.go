@@ -121,6 +121,9 @@ func (d *Diagram) paintNode(s ShapeOp, look flowLook, index int) {
 	// Lines drawn over the filled figure.
 	var over []PathVerb
 	switch s.Kind {
+	case ShapeEntity:
+		d.paintTable(s, op)
+		return
 	case ShapeStadium:
 		op.Radius = min(w, h) / 2
 	case ShapeCircle:
@@ -276,6 +279,9 @@ func (d *Diagram) paintMarker(m MarkerKind, tip [2]float32, ux, uy, width float3
 		op.Verbs = polyVerbs(nil, [][2]float32{at(5-r, -r), at(5+r, r)})
 		op.Verbs = polyVerbs(op.Verbs, [][2]float32{at(5-r, r), at(5+r, -r)})
 		op.Stroke, op.Width = ink, width
+	case MarkerEROne, MarkerERZeroOne, MarkerEROneMany, MarkerERZeroMany:
+		d.paintCardinality(m, at, width, op)
+		return
 	default:
 		return
 	}

@@ -64,7 +64,7 @@ func (r *flowRouter) nudgeAxis(alongV bool) []flowCrowd {
 			}
 			touches[i] = append(touches[i], len(rules))
 			touches[j] = append(touches[j], len(rules))
-			rules = append(rules, rule{i, j, max(flowLane, a.half, b.half)})
+			rules = append(rules, rule{i, j, max(flowLane, a.half, b.half, r.markers)})
 		}
 	}
 	solve := func() {
@@ -292,7 +292,13 @@ func (r *flowRouter) boundTracks(tracks []flowTrack, alongV bool) {
 			for ni, box := range r.solid {
 				lo, hi, from, to := across(box)
 				if s.lo < to+flowFrameGap && from < s.hi+flowFrameGap && !isAttached(flowEndpoint{index: ni}) {
-					avoid(lo, hi, flowClearance)
+					clear := flowClearance
+					// The bend next to an end leaves room for the marker there.
+					if e := r.edges[s.edge]; s.index == 1 && e.from.index == ni && !e.from.isSubgraph ||
+						s.index == len(r.routes[s.edge].grid)-3 && e.to.index == ni && !e.to.isSubgraph {
+						clear += r.markers
+					}
+					avoid(lo, hi, clear)
 				}
 			}
 			for gi, g := range r.groups {
@@ -503,7 +509,9 @@ func (l *flowLayout) widen(crowded []flowCrowd, labels []int) bool {
 			for _, ii := range row {
 				it := l.items[ii]
 				switch {
-				case it.node == nil:
+				case it.node == nil && l.markers == 0:
+					// The markers of lines side by side need room of their own,
+					// so there the lanes count as well.
 				case it.crossPos < c.pos && (prev == nil || it.crossPos > prev.crossPos):
 					prev = it
 				case it.crossPos >= c.pos && (next == nil || it.crossPos < next.crossPos):

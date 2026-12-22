@@ -122,6 +122,8 @@ func qaMermaidKindLabel(kind string) string {
 		return i18n.T("状态图")
 	case "timeline":
 		return i18n.T("时间线图")
+	case "er":
+		return i18n.T("实体关系图")
 	default:
 		return i18n.T("流程图")
 	}
