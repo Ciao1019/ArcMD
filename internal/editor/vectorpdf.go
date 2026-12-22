@@ -1236,10 +1236,7 @@ func (e *Editor) exportVectorRowText(
 
 		// Pass 2: styled text runs, emoji sprites, underlines, strikethroughs.
 		for _, sg := range segs {
-			style := e.pdfTextStyleFor(font, sg.span)
-			if r.tableHeader && int(mygostyle.Resolve(sg.span.Style).FontWeight()) >= 500 {
-				style.Bold = true
-			}
+			style := e.pdfRowTextStyle(font, sg.span, r.tableHeader)
 			sz := mygostyle.Resolve(sg.span.Style).FontSize()
 			if sz <= 0 {
 				sz = font.Size
@@ -1456,6 +1453,14 @@ func (e *Editor) pdfTextStyleFor(base textlayout.Font, sp ui.Span) pdf.TextStyle
 		st.Family = pdf.FontBodyLatin
 	} else if e.pdfBodyFont && family == bodyFamily(e.fontFamily) {
 		st.Family = pdf.FontBody
+	}
+	return st
+}
+
+func (e *Editor) pdfRowTextStyle(base textlayout.Font, sp ui.Span, tableHeader bool) pdf.TextStyle {
+	st := e.pdfTextStyleFor(base, sp)
+	if tableHeader && int(mygostyle.Resolve(sp.Style).FontWeight()) >= 500 {
+		st.Bold = true
 	}
 	return st
 }

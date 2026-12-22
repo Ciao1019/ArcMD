@@ -524,22 +524,30 @@ func TestTableHeaderColAndStylesHTMLAndVectorPDFExport(t *testing.T) {
 		t.Fatal("three-line vector PDF must differ from default grid vector PDF")
 	}
 
-	// 3. Three-line table has no fills/vertical dividers, so toggling HeaderCol on a
-	// headerless three-line table must emit bold glyphs for col 0 (even when default
-	// tableHeaderWeight is 500). Using shared text "Arc" in both col 0 and col 1
-	// forces a second (bold) Type 3 CharProc glyph when col 0 is bolded.
-	plainThree := ImportMarkdown("<table data-header=\"false\" data-style=\"three-line\">\n<tbody>\n<tr><td>Arc</td><td>Arc</td></tr>\n<tr><td>Small</td><td>Small</td></tr>\n</tbody>\n</table>\n")
-	plainThreePDF := renderPDF(plainThree)
-
-	hcThree := plainThree.Clone()
-	hcThree.Blocks[0].HeaderCol = true
-	hcThreePDF := renderPDF(hcThree)
-	if bytes.Equal(plainThreePDF, hcThreePDF) {
-		t.Fatal("header-col on headerless three-line table must emit bold text in vector PDF")
+	// 3. Verify vector PDF text styling maps table header row & header column cells
+	// (default weight 500) to pdf.TextStyle{Bold: true} deterministically on all OSes,
+	// while keeping body cells and explicit TableHeaderWeight=400 non-bold.
+	hcEd := New("<table data-header=\"false\" data-header-col=\"true\" data-style=\"three-line\">\n<tbody>\n<tr><th scope=\"row\">Arc</th><td>Arc</td></tr>\n</tbody>\n</table>\n")
+	opts := Options{Width: 794, Theme: ui.LightTheme()}
+	hcEd.layout(opts)
+	tbl := hcEd.Doc.Blocks[0]
+	col0Row := hcEd.indexedRow(hcEd.rowIDs[tbl.Children[0].Children[0].ID])
+	col1Row := hcEd.indexedRow(hcEd.rowIDs[tbl.Children[0].Children[1].ID])
+	m0 := hcEd.blockMetrics(col0Row.leaf.Block, col0Row.rect.W, col0Row.tableHeader)
+	sp0 := hcEd.blockSpans(col0Row.leaf.Block, m0.font, col0Row.tableHeader, opts.Theme)
+	if !col0Row.tableHeader || !hcEd.pdfRowTextStyle(m0.font, sp0[0], col0Row.tableHeader).Bold {
+		t.Fatalf("header-col cell should map to Bold in vector PDF (tableHeader=%v)", col0Row.tableHeader)
 	}
-	plainGlyphs := bytes.Count(plainThreePDF, []byte(" 0 R"))
-	hcGlyphs := bytes.Count(hcThreePDF, []byte(" 0 R"))
-	if hcGlyphs <= plainGlyphs {
-		t.Fatalf("expected extra bold Type 3 glyph objects for header-col three-line table: plain=%d hc=%d", plainGlyphs, hcGlyphs)
+	m1 := hcEd.blockMetrics(col1Row.leaf.Block, col1Row.rect.W, col1Row.tableHeader)
+	sp1 := hcEd.blockSpans(col1Row.leaf.Block, m1.font, col1Row.tableHeader, opts.Theme)
+	if col1Row.tableHeader || hcEd.pdfRowTextStyle(m1.font, sp1[0], col1Row.tableHeader).Bold {
+		t.Fatalf("body cell should remain non-bold in vector PDF (tableHeader=%v)", col1Row.tableHeader)
+	}
+
+	optsReg := Options{Width: 794, Theme: ui.LightTheme(), Page: Page{TableHeaderWeight: 400}}
+	hcEd.layout(optsReg)
+	sp0Reg := hcEd.blockSpans(col0Row.leaf.Block, m0.font, true, optsReg.Theme)
+	if hcEd.pdfRowTextStyle(m0.font, sp0Reg[0], true).Bold {
+		t.Fatal("explicit TableHeaderWeight=400 must remain non-bold in vector PDF")
 	}
 }
