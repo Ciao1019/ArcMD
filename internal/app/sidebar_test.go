@@ -335,6 +335,74 @@ func TestSpaceKeepsCollapsedFolders(t *testing.T) {
 	}
 }
 
+func TestSidebarCollapseAllFolders(t *testing.T) {
+	a, tt := newTestApp(t)
+	sp := a.state.ActiveSpace()
+	other := a.state.Add("Work", t.TempDir())
+	other.SetExpanded("Journal", true)
+	const note = "Projects/Plans/Trip.md"
+	if err := vault.Write(sp.Root, note, "# Trip\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.togglePin(sp, "Journal")
+	a.open(note)
+	settle(tt)
+	focusDocument(a, tt)
+	doc := a.doc
+	if !hasSidebarRow(a, "Projects/Plans") || !hasSidebarRow(a, "Journal/Ideas.md") {
+		t.Fatal("expected both ordinary and pinned folders to be expanded")
+	}
+	if err := tt.Click("收起所有文件夹"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if len(sp.Expanded) != 0 || hasSidebarRow(a, "Projects/Plans") || hasSidebarRow(a, "Journal/Ideas.md") {
+		t.Fatalf("expanded after collapse: %v, rows: %q", sp.Expanded, tt.Texts())
+	}
+	if sp.PinsCollapsed || sectionOf(a, "Journal") != "pinned" || !other.IsExpanded("Journal") {
+		t.Fatal("collapsing folders changed the pinned section or another space")
+	}
+	if a.doc != doc || !hasSidebarRow(a, note) || !tt.Focused("文档") {
+		t.Fatal("the current document should stay open, visible and focused")
+	}
+	saved, err := a.store.Load()
+	if err != nil || len(saved.Get(sp.ID).Expanded) != 0 || !saved.Get(other.ID).IsExpanded("Journal") {
+		t.Fatalf("folder states were not saved per space: %v", err)
+	}
+	if _, ok := tt.Find("收起所有文件夹"); ok {
+		t.Fatal("collapse button still shown with no expanded folders")
+	}
+}
+
+func TestSidebarCollapseAllFoldersKeyboard(t *testing.T) {
+	a, tt := newTestApp(t)
+	sp := a.state.ActiveSpace()
+	a.newDatabaseNamed("", "Tasks")
+	settle(tt)
+	if err := tt.Focus("收起所有文件夹"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnter)
+	settle(tt)
+	if sp.IsExpanded("Journal") || !sp.IsExpanded("Tasks.db.md") {
+		t.Fatalf("only folders should collapse: %v", sp.Expanded)
+	}
+	if _, ok := tt.Find("收起所有文件夹"); ok {
+		t.Fatal("an expanded database view list is not a folder")
+	}
+	if err := tt.Click("Journal"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Type("收起所有文件夹")
+	tt.Key(0, ui.KeyEnter)
+	if sp.IsExpanded("Journal") || !sp.IsExpanded("Tasks.db.md") {
+		t.Fatalf("command bar did not collapse just the folders: %v", sp.Expanded)
+	}
+}
+
 func TestSpaceSwitchStopsOnSaveFailure(t *testing.T) {
 	a, tt := newTestApp(t)
 	first := a.state.ActiveSpace()

@@ -707,6 +707,7 @@ var en = map[string]string{
 	"收藏，在每个空间都看得到":        "Favorites show in every space",
 	"收起/展开侧边栏":            "Hide/Show Sidebar",
 	"收起侧边栏":               "Hide Sidebar",
+	"收起所有文件夹":             "Collapse All Folders",
 	"收起目录":                "Hide Outline",
 	"改为":                  "Change to ",
 	"放回原处":                "Put Back",

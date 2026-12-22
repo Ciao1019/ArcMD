@@ -310,7 +310,11 @@ func (a *App) externalFolderSidebar(sp *space.Space, dir string) {
 						return
 					}
 					if item.folder {
-						f.expanded[item.rel] = !f.expanded[item.rel]
+						if f.expanded[item.rel] {
+							delete(f.expanded, item.rel)
+						} else {
+							f.expanded[item.rel] = true
+						}
 						f.updateVisible()
 						a.modelChanged()
 						return
