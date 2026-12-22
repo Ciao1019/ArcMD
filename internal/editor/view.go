@@ -86,6 +86,9 @@ type databaseResourceState struct {
 }
 
 type Editor struct {
+	web                         webLinks
+	webPill                     glassMenuPillState
+	loadLink                    LinkLoader
 	markerLayouts               map[markerLayoutKey]*textlayout.TextLayout
 	resourceGeneration          uint64
 	mapUpdates                  map[*ui.FrameLoop]struct{}
@@ -496,6 +499,7 @@ type Editor struct {
 }
 
 type row struct {
+	webCard        *webCardLayout
 	noteSection    *noteSectionCache
 	noteSectionKey string
 	leafRevision   uint64
@@ -510,8 +514,6 @@ type row struct {
 	size        float32
 	tableHeader bool
 	quoteItem   *document.Block
-	// emptyColumn uses its outline as the hint, keeping the writing area clear.
-	emptyColumn bool
 	// Math geometry is relative to rect, so moving preceding paragraphs
 	// also moves the formula and its preview without reshaping them.
 	math       *tex.Box
@@ -530,36 +532,36 @@ type row struct {
 	mermaidErr    string
 	mermaidError  *textlayout.TextLayout
 
-	boardScene   *whiteboard.Scene
-	boardRect    ui.Rect
-	boardEditing bool
-	boardEmbed   bool
-	boardErr     string
-	boardError   *textlayout.TextLayout
+	boardScene *whiteboard.Scene
+	boardRect  ui.Rect
+	boardErr   string
+	boardError *textlayout.TextLayout
 
 	pdfDoc       *pdfdoc.Document
 	pdfRect      ui.Rect
-	pdfBrowsing  bool
-	pdfEmbed     bool
 	pdfErr       string
 	pdfError     *textlayout.TextLayout
-	dbEmbed      bool
 	dbRect       ui.Rect
 	dbPrintTitle string
 	dbPrintRows  [][]string
 
-	bookDoc      *bookdoc.Document
-	bookRect     ui.Rect
-	bookBrowsing bool
-	bookEmbed    bool
-	bookErr      string
-	bookError    *textlayout.TextLayout
+	bookDoc   *bookdoc.Document
+	bookRect  ui.Rect
+	bookErr   string
+	bookError *textlayout.TextLayout
 
-	codeContentH   float32
-	codeViewH      float32
-	codeCompact    bool
-	codeExpandable bool
-	codeFolded     bool
+	codeContentH float32
+	codeViewH    float32
+	// Pack the flags together so the extra card pointer doesn't increase
+	// the memory needed for every row of a large document.
+	boardEditing, boardEmbed bool
+	pdfBrowsing, pdfEmbed    bool
+	bookBrowsing, bookEmbed  bool
+	dbEmbed                  bool
+	emptyColumn              bool // Its outline is the hint, keeping the writing area clear.
+	codeCompact              bool
+	codeExpandable           bool
+	codeFolded               bool
 
 	yApplied float64
 }
@@ -882,6 +884,11 @@ const (
 )
 
 type Options struct {
+	LoadLink LinkLoader
+	// ShowWebLinkDialog mounts the host form for editing an existing web link.
+	ShowWebLinkDialog func(WebLinkDialog)
+	// CachedLinkIcon only reads local pixels, never the network.
+	CachedLinkIcon func(string) *ui.Bitmap
 	// OnDocumentChange wakes the host after a content or selection change.
 	OnDocumentChange func()
 	// Resizing keeps offscreen shaping cached during an interactive resize.
@@ -1357,6 +1364,7 @@ func View(e *Editor, o Options) ui.Element {
 		if !e.openReveal.checked {
 			e.openReveal = openReveal{checked: true, pending: o.DrawAnnotations && hasAnnotations(e.Doc.Blocks)}
 		}
+		e.loadLink = o.LoadLink
 		e.openWiki, e.openTag, e.openLink = o.OpenWiki, o.OpenTag, o.OpenLink
 		e.canRevealLink, e.revealLink = o.CanRevealLink, o.RevealLink
 		e.directLinks, e.disableFind, e.hideReadOnlyNotice, e.hideFrontmatter, e.hideHeader, e.compactMargins = o.DirectLinks, o.DisableFind, o.HideReadOnlyNotice, o.HideFrontmatter, o.HideHeader, o.CompactMargins
@@ -1501,7 +1509,7 @@ func View(e *Editor, o Options) ui.Element {
 					if !inside {
 						e.hoverID = ""
 						e.boardHoverID = ""
-						if prevHeaderShown || prevCoverHover || (e.bookmarks.toggle != nil && prevHoverID != "") || e.wikiHover.open || e.wikiHover.name != "" {
+						if e.web.hover.target.id != "" || prevHeaderShown || prevCoverHover || (e.bookmarks.toggle != nil && prevHoverID != "") || e.wikiHover.open || e.wikiHover.name != "" {
 							e.invalidate()
 							return
 						}
@@ -1562,14 +1570,19 @@ func View(e *Editor, o Options) ui.Element {
 							e.hoverID = e.indexedHandle(i).id
 						}
 					}
-					hoveredDirectLink := false
-					if inside {
+					var web webTarget
+					var anchor ui.Rect
+					if inside && !e.dragging && !e.dragActive && !e.printing {
+						web, anchor = e.webAt(px, py)
+					}
+					hoveredLink := web.id != ""
+					if inside && !hoveredLink {
 						if e.ReadOnly && e.directLinks {
 							if span, ok := e.linkAtPoint(px, py, false); ok && safeLinkURL(span.url) {
-								hoveredDirectLink = true
+								hoveredLink = true
 							}
 						} else if obj, _, ok := e.inlineImageAtPoint(px, py); ok && safeLinkURL(obj.imageLink) {
-							hoveredDirectLink = true
+							hoveredLink = true
 						}
 					}
 					_, hoveredEndParagraph := e.hoveredEndParagraph()
@@ -1610,7 +1623,7 @@ func View(e *Editor, o Options) ui.Element {
 						cursor = s.CursorDefault
 					case hasCommentBadge:
 						cursor = s.CursorPointer
-					case hoveredDirectLink || hoveredToggle:
+					case hoveredLink || hoveredToggle:
 						cursor = s.CursorPointer
 					case !e.ReadOnly && e.hoveredNumberedMarker() != nil:
 						cursor = s.CursorPointer
@@ -1631,7 +1644,7 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					curHeaderShown := headerActive && e.headerShown()
 					curCoverHover := headerActive && !e.header.moving && e.hovered(e.header.coverRect, 0)
-					return prevHeaderShown != curHeaderShown ||
+					return e.updateWebHover(web, anchor) || prevHeaderShown != curHeaderShown ||
 						prevCoverHover != curCoverHover ||
 						prevBadge != hoveredCommentBadge ||
 						prevCommentHover != hoveredCommentID ||
@@ -1748,7 +1761,7 @@ func View(e *Editor, o Options) ui.Element {
 						surface.Repaint()
 					}
 					_, _, hasCellRange := e.cellRange()
-					hasOpenOverlay := e.slashOpen || e.colorOpen || e.menuOpen || e.wiki.open || e.complete.open ||
+					hasOpenOverlay := e.web.hover.target.id != "" || e.slashOpen || e.colorOpen || e.menuOpen || e.wiki.open || e.complete.open ||
 						e.dbPickerOpen || e.markPop.open || e.selMenuOpen() || e.cellFillOpen || e.annotatePanel ||
 						e.wikiHover.open || e.wikiHover.name != "" || e.tableSel.ok || hasCellRange
 					pureScroll := hasPrev &&
@@ -1917,6 +1930,7 @@ func View(e *Editor, o Options) ui.Element {
 					surface.Repaint()
 					lastBookmarkBucket = int(in.scrollY / 400)
 					e.watchWikiPreview(o.PreviewWiki)
+					e.watchWebLink()
 					if len(e.noteSectionRows) > 0 {
 						e.updateMotion(c.Now(), o)
 						if e.motion.moving {
@@ -2226,6 +2240,7 @@ func View(e *Editor, o Options) ui.Element {
 		layoutUpdate.Get()
 		return e.wikiPreviewPanel(surface)
 	}, e.wikiPreview)
+	ui.DynamicOn(func() linkPanel { layoutUpdate.Get(); return e.webPanel(surface) }, e.drawWebPanel)
 	ui.DynamicOn(func() string { layoutUpdate.Get(); return e.boardModalID }, func(string) { e.boardModalView(o) })
 	ui.DynamicOn(func() string { layoutUpdate.Get(); return e.pdfModalID }, func(string) { e.pdfModalView(o) })
 	ui.DynamicOn(func() string { layoutUpdate.Get(); return e.bookModalID }, func(string) { e.bookModalView(o) })
@@ -2300,16 +2315,14 @@ func (e *Editor) zoomFactor() float32 {
 // own zoom controls (image lightbox, Mermaid viewer, or interactive embedded
 // PDF/book/whiteboard) is open.
 func (e *Editor) HasZoomModal() bool {
-	return e.imageViewer.open || e.mermaidViewer.open ||
-		e.boardModalID != "" || e.pdfModalID != "" || e.bookModalID != "" ||
-		e.boardEditing != "" || e.pdfBrowsing != ""
+	return e.HasFullscreenModal() || e.boardEditing != "" || e.pdfBrowsing != ""
 }
 
 // HasFullscreenModal reports whether an editor-owned full-window modal or
-// lightbox (image viewer, image cropper, Mermaid preview, or fullscreen
+// lightbox (web link editor, image viewer, image cropper, Mermaid preview, or fullscreen
 // embedded whiteboard/PDF/book modal) covers the window chrome.
 func (e *Editor) HasFullscreenModal() bool {
-	return e.imageViewer.open || e.mermaidViewer.open ||
+	return e.webLinkDialogOpen() || e.imageViewer.open || e.mermaidViewer.open ||
 		e.boardModalID != "" || e.pdfModalID != "" || e.bookModalID != ""
 }
 
@@ -2939,7 +2952,10 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		cached, ok := e.cache[b.ID]
 		sameShape := ok && cached.key == key && slices.Equal(cached.runs, b.Runs)
 		active := virtualize && (b.ID == caretID || b.ID == anchorID || b.ID == revealID || b.ID == e.dragID || b.ID == e.mathEditing || b.ID == e.mermaidEditing || strings.HasPrefix(e.inlineEditing, b.ID+":"))
-		deferShape := virtualize && !active && leaf.Owner == b.ID && canDeferKind(b.Kind) && !(b.Kind == "code" && e.codeMaxHeight > 0) && !isDatabaseBlock(b)
+		q := e.web.pending
+		loading := q != nil && q.view == viewCard && q.target.id == b.ID && q.target.from == 0 && q.target.to == leaf.End-leaf.Start
+		webCard := !e.printing && (loading || isWebCard(b))
+		deferShape := !webCard && virtualize && !active && leaf.Owner == b.ID && canDeferKind(b.Kind) && !(b.Kind == "code" && e.codeMaxHeight > 0) && !isDatabaseBlock(b)
 
 		var laid *textLayout
 		var h float32
@@ -3042,6 +3058,18 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 			e.hasLayoutImages = true
 		}
 		total := e.applyCodeCompact(&row, top, bottom, gap, h)
+		if webCard {
+			row.webCard = &webCardLayout{loading: loading}
+			if !loading {
+				st := b.Runs[0].Style
+				row.webCard.compact = st.Web.Display().Summary == "" && e.web.cache[st.Link].Bitmap == nil && b.Text() == linkHost(st.Link)
+				if o.CachedLinkIcon != nil {
+					row.webCard.icon = o.CachedLinkIcon(st.Link)
+				}
+			}
+			total = row.webCard.height(e.zoomFactor()) + gap
+			row.rect.H = total
+		}
 		if isNoteSectionEmbed(b) {
 			total = e.layoutNoteSection(&row, o, gap)
 			// Collapse only this occurrence. Shared section caches and the
@@ -3198,6 +3226,9 @@ func (e *Editor) BoundsForRange(r ui.TextInputRange) (ui.Rect, ui.TextInputRange
 	}
 	row := e.ensureRow(idx)
 	local := max(0, min(r.Start-row.leaf.Start, row.leaf.End-row.leaf.Start))
+	if row.webCard != nil {
+		return row.webCardBounds(e.zoomFactor()), ui.TextInputRange{Start: row.leaf.Start, End: row.leaf.End}, true
+	}
 	if row.picture != nil && !e.captionVisible(row.leaf.Block) {
 		rect := row.picture.bounds
 		rect.H = min(26, rect.H)
@@ -3492,6 +3523,10 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				continue
 			}
 			dx, dy := e.visualOffset(r)
+			if r.webCard != nil {
+				e.paintWebCard(p, bounds, r, t, dx, dy)
+				continue
+			}
 			if r.picture != nil {
 				e.paintImage(p, bounds, r, t)
 				if !e.captionVisible(r.leaf.Block) {
@@ -4743,6 +4778,7 @@ func (e *Editor) blur() {
 	e.clearBlockDrag()
 	e.pressedCodeID = ""
 	e.pendingLink = linkSpan{}
+	e.web.pressedCard = webTarget{}
 	e.pendingToggleID = ""
 	e.inlineEditing = ""
 	e.inlineMath = inlineMathEdit{}

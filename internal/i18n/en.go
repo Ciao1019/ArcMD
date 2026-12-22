@@ -2,6 +2,17 @@ package i18n
 
 // en translates the interface's messages into English, by their Chinese.
 var en = map[string]string{
+	"未获取到网页标题，可编辑链接文字": "No page title found. You can edit the link text.",
+	"复制链接地址":        "Copy link address",
+	"已复制链接地址":       "Link address copied",
+	"切换链接视图":        "Change link view",
+	"显示为":           "Display as",
+	"链接视图":          "Link view",
+	"标题视图":          "Title view",
+	"卡片视图":          "Card view",
+	"请先统一链接文字的格式":   "Use one text style for the entire link first",
+	"请在普通段落中使用卡片视图": "Card view is available in plain paragraphs",
+
 	"更多颜色":    "More colors",
 	"自定义字色":   "Text color",
 	"自定义背景色":  "Background color",

@@ -623,28 +623,27 @@ func TestClickingAfterLinkPlacesCaretWithoutOpeningPopover(t *testing.T) {
 	tt.Frame()
 	tt.Release(ui.Point{X: midX + 30, Y: cy})
 	tt.Frame()
-	if e.linkOpen || e.Anchor == e.Caret {
+	if opened != "" || e.linkOpen || e.Anchor == e.Caret {
 		t.Fatalf("dragging across link should select text without popover: linkOpen=%v sel=(%d,%d)", e.linkOpen, e.Anchor, e.Caret)
 	}
 
-	// Single-clicking directly inside the link glyphs opens the link popover; Cmd-clicking opens URL.
+	// Both a plain click and a Cmd-click follow the web address.
 	tt.Press(ui.Point{X: midX, Y: cy}, ui.Cmd)
 	tt.Release(ui.Point{X: midX, Y: cy})
 	tt.Frame()
 	if opened != url {
 		t.Fatalf("Cmd-clicking link glyphs got %q, want %q", opened, url)
 	}
+	opened = ""
 	tt.Advance(time.Second)
 	tt.ClickAt(ui.Point{X: midX, Y: cy})
 	tt.Frame()
-	if !e.linkOpen || !tt.HasText("编辑链接") {
-		t.Fatal("clicking directly inside link glyphs did not open link popover")
+	if e.linkOpen || opened != url {
+		t.Fatalf("plain click opened %q, editor open=%v", opened, e.linkOpen)
 	}
 }
 
-// "Open link" in the link popover closes it: where the link leads must not
-// stay covered by the popover.
-func TestLinkPopoverOpenLinkClosesPopover(t *testing.T) {
+func TestLinkPopoverPencilEditsWithoutOpening(t *testing.T) {
 	url := "https://github.com/Ciao1019/ArcMD/issues/20"
 	e := New("- [" + url + "](" + url + ")")
 	var opened string
@@ -666,25 +665,25 @@ func TestLinkPopoverOpenLinkClosesPopover(t *testing.T) {
 	linkRect := rects[0]
 	x := b.X + r.x + linkRect.X + linkRect.W/2
 	y := b.Y + r.y + linkRect.Y + linkRect.H/2
+	tt.MoveTo(ui.Point{X: x, Y: y})
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("编辑链接"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !e.linkOpen || !tt.HasText("编辑链接") || opened != "" {
+		t.Fatal("the pencil should edit without navigating")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if opened != "" || e.linkOpen || e.CanUndo() {
+		t.Fatal("dismissing the editor should leave the link intact")
+	}
 	tt.ClickAt(ui.Point{X: x, Y: y})
 	tt.Frame()
-	if !e.linkOpen || !tt.HasText("编辑链接") {
-		t.Fatal("clicking the link did not open the link popover")
-	}
-	if err := tt.Click("打开链接"); err != nil {
-		t.Fatalf("click 打开链接: %v", err)
-	}
-	tt.Frame()
-	if opened != url {
-		t.Fatalf("打开链接 opened %q, want %q", opened, url)
-	}
-	if e.linkOpen {
-		t.Fatal("the popover stayed open after opening the link")
-	}
-	tt.Advance(time.Second)
-	tt.Frame()
-	if tt.HasText("编辑链接") {
-		t.Fatalf("the popover still shows after opening the link: %q", tt.Texts())
+	if opened != url || e.linkOpen {
+		t.Fatal("clicking the original link should navigate", opened)
 	}
 }
 
@@ -842,7 +841,12 @@ func TestLinkPopoverHidesRevealForWebLink(t *testing.T) {
 		})
 	}, 820, 600)
 	tt.Frame()
-	openFirstLinkPopover(t, e, tt)
+	e.SetSelection(1, 1)
+	e.EditLink()
+	tt.Frame()
+	if !e.linkOpen || !tt.HasText("编辑链接") {
+		t.Fatal("missing web link editor")
+	}
 	if tt.HasText("在文件夹中显示") {
 		t.Fatalf("web link popover shows reveal: %q", tt.Texts())
 	}

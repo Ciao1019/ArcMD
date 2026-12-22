@@ -380,6 +380,7 @@ func styleAtRange(runs []Run, start, a, z int) Style {
 				atLinkEnd := at == position && (i+1 >= len(runs) || runs[i+1].Style.Link != s.Link)
 				if !run.Image.IsZero() || atLinkStart || atLinkEnd {
 					s.Link = ""
+					s.Web = WebLink{}
 				}
 			}
 			return s
@@ -403,6 +404,9 @@ func intersectStyle(a, b Style) Style {
 	}
 	if a.Link == b.Link {
 		out.Link = a.Link
+		if a.Web == b.Web {
+			out.Web = a.Web
+		}
 	}
 	if a.Color == b.Color {
 		out.Color = a.Color
@@ -644,6 +648,7 @@ func exitCapsuleStyle(s Style) Style {
 	s.Code = false
 	s.Script = ""
 	s.Link = ""
+	s.Web = WebLink{}
 	return s
 }
 
@@ -1390,7 +1395,12 @@ func (e *Engine) SetAnnotation(variant, color string) {
 }
 
 func (e *Engine) SetLink(url string) {
-	e.applyFormat(func(s *Style) { s.Link = url })
+	e.applyFormat(func(s *Style) {
+		if s.Link != url {
+			s.Web = WebLink{}
+		}
+		s.Link = url
+	})
 }
 
 func clearInlineStyle(s *Style) {
