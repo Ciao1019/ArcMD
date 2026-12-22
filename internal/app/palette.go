@@ -342,6 +342,9 @@ func (a *App) actions() []action {
 		}
 	}
 	cmd(i18n.T("切换侧边栏"), a.keyLabel("sidebar"), a.toggleSidebar)
+	if a.hasExpandedFolders() {
+		cmd(i18n.T("收起所有文件夹"), "", a.collapseAllFolders)
+	}
 	if a.prefs != nil && a.prefs.SidebarWidth != 0 {
 		cmd(i18n.T("侧边栏：恢复默认宽度"), "", a.resetSidebarWidth)
 	}

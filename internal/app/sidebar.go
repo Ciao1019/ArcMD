@@ -1705,6 +1705,40 @@ func monogram(title string) string {
 	return "·"
 }
 
+// Space.Expanded also holds database view lists. Check the node so that
+// even a folder named like a database folds without closing any views.
+func (a *App) folderExpansion(rel string) bool {
+	n := vault.Find(a.tree, rel)
+	return n != nil && n.Dir
+}
+
+func (a *App) hasExpandedFolders() bool {
+	sp := a.state.ActiveSpace()
+	if f := a.visibleExternalFolder(sp); f != nil {
+		return len(f.expanded) > 0
+	}
+	return sp != nil && slices.ContainsFunc(sp.Expanded, a.folderExpansion)
+}
+
+// Collapse the whole tree in one update, including children of closed
+// folders and rows outside the scroll viewport.
+func (a *App) collapseAllFolders() {
+	if !a.hasExpandedFolders() {
+		return
+	}
+	a.dismissPreview()
+	a.clearPicks("")
+	sp := a.state.ActiveSpace()
+	if f := a.visibleExternalFolder(sp); f != nil {
+		clear(f.expanded)
+		f.updateVisible()
+		a.modelChanged()
+		return
+	}
+	sp.Expanded = slices.DeleteFunc(sp.Expanded, a.folderExpansion)
+	a.saveState()
+}
+
 // spaceHeader is the space's header as Cra measures Arc's: 36 DIPs with
 // 12 DIP corners, the icon in a 26 DIP box 5 in, the name 36 in at 13
 // semibold in the secondary ink. Under the pointer it fills, a chevron
@@ -1786,6 +1820,26 @@ func (a *App) spaceHeader(sp *space.Space, live bool) {
 		}
 		var more ui.Element
 		if live {
+			ui.Show(func() bool {
+				a.watchModel()
+				return a.hasExpandedFolders()
+			}, func() {
+				label := i18n.T("收起所有文件夹")
+				btn := ui.ButtonBase().Key("collapse-folders").Label(label).Tooltip(label).
+					Style(style.Width(24), style.Height(24), style.Radius(8), style.Cursor(style.CursorPointer)).
+					KeepFocus().OnClick(a.collapseAllFolders)
+				over := hoverState(btn)
+				btn.Style(style.Background(func() style.Color {
+					if !over.Get() {
+						return style.Transparent
+					}
+					a.watchModel()
+					return hoverFill(a.columnTheme(c, sp))
+				}))
+				btn.Children(func() {
+					ui.Icon(iconChevronsDownUp).Style(style.FontSize(16), style.TextColor(style.Palette.Text.Alpha(.72)))
+				})
+			})
 			more = a.iconMenuButton("space-more", iconEllipsis, i18n.T("空间菜单"), i18n.T("空间菜单"), false, func(m *editor.PopupMenu) { a.listMenu(m, sp) })
 		} else {
 			more = iconButton("space-more", iconEllipsis, i18n.T("空间菜单"), i18n.T("空间菜单"), false)

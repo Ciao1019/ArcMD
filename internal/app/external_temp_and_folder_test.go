@@ -306,6 +306,14 @@ func TestExternalSiblingFolderSupportedDocsTempBrowseAndSwitch(t *testing.T) {
 		t.Fatalf("did not restore expanded folder tree: %q", tt.Texts())
 	}
 
+	if err := tt.Click("收起所有文件夹"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if _, visible := tt.Find("Guide"); visible || !tt.HasText("docs") || a.doc == nil || a.doc.rel != "Guide.md" {
+		t.Fatalf("collapsing the temporary folder should keep the document open: %q", tt.Texts())
+	}
+
 	// 5. Clicking "作为空间打开" opens the new-space draft pointing at dir.
 	if err := tt.Click("作为空间打开"); err != nil {
 		t.Fatalf("click open as space: %v", err)
