@@ -376,13 +376,15 @@ type type3GlyphKey struct {
 	gid   sfnt.GlyphIndex
 	r     rune
 	tight bool
+	pad   uint8 // additional advance in multiples of glyphPadStep
 }
 
 type type3Glyph struct {
+	key     type3GlyphKey
 	code    byte
 	unicode string
 	width   float64
-	stream  []byte
+	stream  []byte // bounding box, d1 and outline, shared across advances
 }
 
 type type3Subset struct {
@@ -620,7 +622,7 @@ func (fm *fontManager) resolveRuneVariant(r, glyph rune, style TextStyle, tight 
 				}
 			}
 		}
-		stream, minX, maxX, hasInk := buildCharProc(wx, shiftX, segs)
+		stream, minX, maxX, hasInk := buildCharProc(shiftX, segs)
 		ref := fm.appendGlyph(key, string(r), wx, minX, maxX, hasInk, fe.italic, stream, allocID)
 		return ref, true
 	}
@@ -630,7 +632,7 @@ func (fm *fontManager) resolveRuneVariant(r, glyph rune, style TextStyle, tight 
 		if ref, ok := fm.glyphMap[fallbackKey]; ok {
 			return ref, true
 		}
-		ref := fm.appendGlyph(fallbackKey, string(r), 1000.0, 0, 0, false, false, []byte("1000.0 0 0 0 0 0 d1\n"), allocID)
+		ref := fm.appendGlyph(fallbackKey, string(r), 1000.0, 0, 0, false, false, []byte("0 0 0 0 d1\n"), allocID)
 		return ref, true
 	}
 	return glyphRef{}, false
@@ -653,6 +655,7 @@ func (fm *fontManager) appendGlyph(key type3GlyphKey, uni string, width, minX, m
 	}
 	sub.lastChar = int(code)
 	sub.glyphs = append(sub.glyphs, type3Glyph{
+		key:     key,
 		code:    code,
 		unicode: uni,
 		width:   width,
@@ -669,6 +672,24 @@ func (fm *fontManager) appendGlyph(key type3GlyphKey, uni string, width, minX, m
 	}
 	fm.glyphMap[key] = ref
 	return ref
+}
+
+// Quantize extra advance in ems so small differences in kerning and font
+// size share a glyph. The text operator supplies the remaining spacing.
+const glyphPadStep = 1.0 / 16
+
+func (fm *fontManager) paddedGlyph(g type3Glyph, pad uint8, allocID func() int) glyphRef {
+	key := g.key
+	key.pad = pad
+	if cached, ok := fm.glyphMap[key]; ok {
+		return cached
+	}
+	ref := fm.glyphMap[g.key]
+	if !ref.hasInk {
+		return ref
+	}
+	wx := g.width + float64(pad)*glyphPadStep*1000
+	return fm.appendGlyph(key, g.unicode, wx, ref.minX, ref.maxX, ref.hasInk, ref.italic, g.stream, allocID)
 }
 
 func (fm *fontManager) base14For(style TextStyle, allocID func() int) (alias, pdfName string, objID int) {
@@ -754,7 +775,7 @@ func segmentsXBounds(segs sfnt.Segments) (llx, urx float64, hasInk bool) {
 	return llx, urx, hasInk && urx > llx
 }
 
-func buildCharProc(wx, shiftX float64, segs sfnt.Segments) ([]byte, float64, float64, bool) {
+func buildCharProc(shiftX float64, segs sfnt.Segments) ([]byte, float64, float64, bool) {
 	var body bytes.Buffer
 	var llx, lly, urx, ury float64
 	hasPts := false
@@ -835,7 +856,7 @@ func buildCharProc(wx, shiftX float64, segs sfnt.Segments) ([]byte, float64, flo
 	}
 
 	var out bytes.Buffer
-	fmt.Fprintf(&out, "%.1f 0 %.1f %.1f %.1f %.1f d1\n", wx, llx, lly, urx, ury)
+	fmt.Fprintf(&out, "%.1f %.1f %.1f %.1f d1\n", llx, lly, urx, ury)
 	out.Write(body.Bytes())
 	return out.Bytes(), llx / 1000.0, urx / 1000.0, hasPts && urx > llx
 }
@@ -869,7 +890,8 @@ func (w *Writer) writeFontObjects() {
 		for i, g := range sub.glyphs {
 			pid := w.allocID()
 			procIDs[i] = pid
-			comp := flateCompress(g.stream)
+			// Keep the d1 advance identical to the entry in /Widths.
+			comp := flateCompress(fmt.Appendf(nil, "%.1f 0 %s", g.width, g.stream))
 			w.object(pid, fmt.Sprintf("<< /Filter /FlateDecode /Length %d >>", len(comp)), comp)
 		}
 

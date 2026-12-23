@@ -273,13 +273,13 @@ func (vp *VectorPage) DrawText(text string, x, baselineY, targetW, size float64,
 // When a glyph from the PDF font is wider than its layout slot (for example,
 // full-width CJK punctuation compressed by the native shaper), empty
 // sidebearings are trimmed first so the ink fits without overlap or distortion;
-// horizontal scaling is applied only if the ink still exceeds the slot.
+// small advance differences are fitted uniformly to keep text runs together.
 func (vp *VectorPage) DrawPositionedText(runs []TextRun, baselineY, size float64, style TextStyle, c [4]uint8) {
 	if len(runs) == 0 || size <= 0 || c[3] == 0 {
 		return
 	}
 	type placedPiece struct {
-		isType3 bool
+		subset  *type3Subset
 		alias   string
 		objID   int
 		code    byte
@@ -316,7 +316,12 @@ func (vp *VectorPage) DrawPositionedText(runs []TextRun, baselineY, size float64
 				drawX := run.X
 				tz := 100.0
 				glyphW := ref.width * size
-				if run.W > 0.1 && glyphW > run.W+0.05 && ref.hasInk {
+				// A sub-percent difference between shaper and PDF advances is
+				// common in full-width text. Fit it uniformly so adjacent glyphs
+				// (especially synthetic italics) can stay in a single Tj string.
+				if run.W > 0.1 && glyphW > run.W && glyphW-run.W <= 0.01*glyphW {
+					tz = 100 * run.W / glyphW
+				} else if run.W > 0.1 && glyphW > run.W+0.05 && ref.hasInk {
 					lsb := max(0.0, ref.minX*size)
 					rsb := max(0.0, glyphW-ref.maxX*size)
 					minPad := 0.03 * size
@@ -359,7 +364,7 @@ func (vp *VectorPage) DrawPositionedText(runs []TextRun, baselineY, size float64
 					}
 				}
 				pieces = append(pieces, placedPiece{
-					isType3: true,
+					subset:  useRef.subset,
 					alias:   useRef.subset.alias,
 					objID:   useRef.subset.objID,
 					code:    useRef.code,
@@ -406,7 +411,7 @@ func (vp *VectorPage) DrawPositionedText(runs []TextRun, baselineY, size float64
 			if ref, ok := vp.writer.fm.resolveRune(r, r, style, vp.writer.allocID); ok {
 				w := ref.width * size
 				pieces = append(pieces, placedPiece{
-					isType3: true,
+					subset:  ref.subset,
 					alias:   ref.subset.alias,
 					objID:   ref.subset.objID,
 					code:    ref.code,
@@ -464,6 +469,27 @@ func (vp *VectorPage) DrawPositionedText(runs []TextRun, baselineY, size float64
 		return d >= -tol && d <= tol
 	}
 
+	// PDFKit can infer a word break from the gap between a glyph's declared
+	// advance and the next origin, even when Tc accounts for it. Move the
+	// coarse part of that gap into the Type 3 width and subtract it from Tc.
+	// This preserves both the outline and every glyph's position.
+	for i := 0; i+1 < len(pieces); i++ {
+		p, next := &pieces[i], pieces[i+1]
+		if p.subset == nil || !near(p.y, next.y, 0.05) {
+			continue
+		}
+		g := p.subset.glyphs[p.code-1]
+		advance := g.width / 1000
+		extra := (next.x-p.x)/(size*p.tz/100) - advance
+		if extra < glyphPadStep || extra > 0.8 {
+			continue
+		}
+		ref := vp.writer.fm.paddedGlyph(g, uint8(extra/glyphPadStep), vp.writer.allocID)
+		p.tc -= (ref.width - advance) * size
+		p.subset, p.code = ref.subset, ref.code
+		p.alias, p.objID = ref.subset.alias, ref.subset.objID
+	}
+
 	for i := 0; i < len(pieces); {
 		p0 := pieces[i]
 		if !hasPen || p0.oblique != curOblique || !near(p0.x, penX, 0.05) || !near(p0.y, penY, 0.05) {
@@ -490,7 +516,7 @@ func (vp *VectorPage) DrawPositionedText(runs []TextRun, baselineY, size float64
 		j := i + 1
 		expectX := p0.x + p0.advW
 		for j < len(pieces) &&
-			pieces[j].isType3 == p0.isType3 &&
+			pieces[j].subset == p0.subset &&
 			pieces[j].alias == p0.alias &&
 			pieces[j].oblique == p0.oblique &&
 			near(pieces[j].tz, p0.tz, 0.01) &&
@@ -500,13 +526,13 @@ func (vp *VectorPage) DrawPositionedText(runs []TextRun, baselineY, size float64
 			// Split consecutive identical narrow Type 3 glyphs (such as "ll" in
 			// Hiragino Sans GB) into separate Tj calls so macOS PDFKit does not
 			// collapse the second glyph as a fake-bold overstrike duplicate.
-			if p0.isType3 && pieces[j].code == pieces[j-1].code && pieces[j-1].advW < 0.35*size {
+			if p0.subset != nil && pieces[j].code == pieces[j-1].code && pieces[j-1].advW < 0.35*size {
 				break
 			}
 			expectX += pieces[j].advW
 			j++
 		}
-		if p0.isType3 {
+		if p0.subset != nil {
 			vp.stream.WriteByte('<')
 			for k := i; k < j; k++ {
 				fmt.Fprintf(&vp.stream, "%02X", pieces[k].code)

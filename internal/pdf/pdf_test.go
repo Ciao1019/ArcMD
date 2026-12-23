@@ -546,3 +546,44 @@ func TestClassifyCollectionSubface(t *testing.T) {
 		}
 	}
 }
+
+func TestPositionedTextReusesPaddedGlyphs(t *testing.T) {
+	var out bytes.Buffer
+	w := NewWriter(&out, "Positioned advances")
+	w.fm.sysFaces = nil
+	w.RegisterFontData(FontSans, false, false, goregular.TTF)
+	style := TextStyle{Family: FontSans}
+	hyphen, ok := w.fm.resolveRune('-', '-', style, w.allocID)
+	if !ok {
+		t.Fatal("missing hyphen")
+	}
+	p := w.NewVectorPage(A4Width, A4Height)
+	const size = 16.0
+	for _, gap := range []float64{2.25, 2.5} {
+		width := hyphen.width*size + gap
+		p.DrawPositionedText([]TextRun{
+			{Text: "-", X: 40, W: width},
+			{Text: "S", X: 40 + width, W: size},
+		}, 100, size, style, [4]uint8{0, 0, 0, 255})
+	}
+	glyphs := hyphen.subset.glyphs
+	if len(glyphs) != 3 {
+		t.Fatalf("want two outlines and a shared padded hyphen, got %d glyphs", len(glyphs))
+	}
+	original, padded := glyphs[0], glyphs[2]
+	if padded.unicode != "-" || !bytes.Equal(original.stream, padded.stream) || padded.width-original.width != 125 {
+		t.Fatal("padding should change only the advance by 1/8 em")
+	}
+	stream := p.stream.String()
+	for _, tc := range []string{"0.250 Tc", "0.500 Tc"} {
+		if !strings.Contains(stream, tc) {
+			t.Errorf("missing residual spacing %q:\n%s", tc, stream)
+		}
+	}
+	if err := w.FinishVectorPage(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

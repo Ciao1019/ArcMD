@@ -346,6 +346,31 @@ func TestIssue483CJKPunctuationPDFNoOverlapAndExactText(t *testing.T) {
 	}
 }
 
+// Keep each sample in its own PDF. PDFKit's word boundary inference depends
+// on the glyphs present in the font subset, so a longer page can mask gaps.
+func TestPDFShortRunsPreserveWordBoundaries(t *testing.T) {
+	for _, md := range []string{
+		"**Arc-Small** 84.2% **Arc-Large** 95.1%",
+		"Illinois will fill 1,234.56 units.",
+		"【**批量推进**】【**一键办结**】 *中文斜体*",
+	} {
+		t.Run(md, func(t *testing.T) {
+			data := exportSinglePageVectorPDFForTest(t, md+"\n", nil)
+			want := strings.ReplaceAll(md, "*", "")
+			for _, open := range []func([]byte) (*pdfdoc.Document, error){pdfdoc.OpenBytes, pdfdoc.OpenBytesPureGo} {
+				doc, err := open(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer doc.Close()
+				if got := doc.PageText(0); !strings.Contains(got, want) {
+					t.Errorf("extracted %q, want %q", got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestPDFCJKBoldObliqueAndRepeatedNarrowLatinCopy(t *testing.T) {
 	md := strings.Join([]string{
 		"# PDF Export Title 标题",
