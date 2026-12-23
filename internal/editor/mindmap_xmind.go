@@ -238,28 +238,27 @@ func (m *MindMap) stepSearchMatch(e *Editor, viewItems []mindmap.Item, delta int
 }
 
 // searchOverlay draws the floating node search bar at the top right of the
-// mind-map canvas, matching ArcMD's native find bar styling and theme tokens.
+// mind-map canvas, matching the document find box (find.go) in geometry,
+// typography, icons and theme tokens.
 func (m *MindMap) searchOverlay(e *Editor, o Options, paneW float32, revision func() uint64) {
 	if !m.searchOpen {
 		return
 	}
-	t := o.Theme
-	pg := pageOf(o.Page, t)
-	barW := min(float32(316), max(float32(200), paneW-20))
+	pg := pageOf(o.Page, o.Theme)
+	barW := min(float32(340), max(float32(200), paneW-24))
 	bar := ui.Row().Key("map-find-bar").Style(
 		mygostyle.Position(mygostyle.Absolute),
-		mygostyle.Right(10),
-		mygostyle.Top(10),
+		mygostyle.Right(12),
+		mygostyle.Top(12),
 		mygostyle.Width(barW),
-		mygostyle.Height(36),
-		mygostyle.Padding(0, 8, 0, 10),
-		mygostyle.Gap(4),
-		mygostyle.Radius(10),
+		mygostyle.Padding(8),
+		mygostyle.Gap(6),
+		mygostyle.Radius(8),
 		mygostyle.Align(mygostyle.Center),
 		mygostyle.Background(pg.Popover),
 		mygostyle.BorderWidth(1),
-		mygostyle.BorderColor(pg.TableLine),
-		mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 6, Blur: 20, Spread: 0, Color: pg.MathShadow}),
+		mygostyle.BorderColor(mygostyle.Palette.Border),
+		mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: mygostyle.Palette.Text.Alpha(.12)}),
 	).Style(mygostyle.Of(
 		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true, Opacity: true, Pose: true}),
 		mygostyle.Enter(mygostyle.Opacity(0), mygostyle.Scale(0.98), mygostyle.Y(-3)),
@@ -268,23 +267,21 @@ func (m *MindMap) searchOverlay(e *Editor, o Options, paneW float32, revision fu
 	navBtn := func(key, label string, icon *ui.SVG, disabled bool, onClick func()) {
 		b := ui.ButtonBase().Key(key).Style(
 			mygostyle.Width(24), mygostyle.Height(24),
-			mygostyle.Radius(5),
+			mygostyle.Radius(4),
 			mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center),
 			mygostyle.Cursor(mygostyle.CursorPointer),
 			mygostyle.NoShrink(true),
 		).Label(label).Tooltip(label).Disabled(disabled).KeepFocus()
 		b.Style(mygostyle.Disabled(mygostyle.Opacity(.35)), mygostyle.Hover(mygostyle.Background(pg.Hover)))
 		b.Children(func() {
-			ui.Icon(icon).Style(mygostyle.FontSize(14), mygostyle.TextColor(pg.CodeText))
+			ui.Icon(icon).Style(mygostyle.FontSize(16), mygostyle.TextColor(pg.CodeText))
 		})
 		b.OnClick(onClick)
 	}
 
 	bar.Children(func() {
-		ui.Icon(iconSearch).Style(mygostyle.FontSize(14), mygostyle.TextColor(t.TextMuted), mygostyle.NoShrink(true))
-
-		in := glassTextInput(&m.searchQuery).Placeholder(i18n.T("查找节点…"))
-		in.Key("map-find-input").Label(i18n.T("查找节点")).Style(mygostyle.FontSize(13), mygostyle.Padding(4, 4), mygostyle.Grow(1), mygostyle.MinWidth(0))
+		in := e.textInput(&m.searchQuery).Placeholder(i18n.T("查找节点…"))
+		in.Key("map-find-input").Label(i18n.T("查找节点")).Style(mygostyle.FontSize(14), mygostyle.Padding(5, 8), mygostyle.Grow(1), mygostyle.MinWidth(0))
 		ui.Effect(func() {
 			revision()
 			if m.searchFocus {
@@ -323,7 +320,7 @@ func (m *MindMap) searchOverlay(e *Editor, o Options, paneW float32, revision fu
 				if len(m.searchMatches) > 0 {
 					status = fmt.Sprintf("%d/%d", m.searchIndex+1, len(m.searchMatches))
 				}
-				ui.Text(status).Style(mygostyle.FontSize(11.5), mygostyle.TextColor(pg.Caption), mygostyle.NoWrap(true), mygostyle.NoShrink(true))
+				ui.Text(status).Style(mygostyle.FontSize(12), mygostyle.TextColor(pg.Caption), mygostyle.NoWrap(true), mygostyle.NoShrink(true))
 			}
 
 			hasMatches := len(m.searchMatches) > 0
