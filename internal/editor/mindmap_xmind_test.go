@@ -728,3 +728,187 @@ func TestMapTabAfterSearchAddsChild(t *testing.T) {
 		}
 	}
 }
+
+// Closing node search returns keyboard ownership (keyNode) to the matched node
+// so Tab adds a child immediately, and reopening search selects the old query
+// so typing replaces it cleanly.
+func TestMapCloseSearchRestoresTabAndReopenSelectsQuery(t *testing.T) {
+	ed, m, tt := mountMap(t, xmindSample)
+	if err := tt.Click("查找节点"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("网关压测")
+	tt.Frame()
+	if len(m.searchMatches) != 1 {
+		t.Fatalf("search matched %d nodes, want 1", len(m.searchMatches))
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	if m.searchOpen {
+		t.Fatal("Esc did not close node search")
+	}
+	if !tt.Focused("网关压测") {
+		t.Fatal("closing node search did not focus the matched node")
+	}
+	before := len(ed.Doc.Blocks)
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if len(ed.Doc.Blocks) != before+1 {
+		t.Fatalf("Tab after closing search: %d blocks, want %d", len(ed.Doc.Blocks), before+1)
+	}
+
+	// Reopening search with Cmd+F selects the existing query so typing replaces it.
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	tt.Type("灰度发布")
+	tt.Frame()
+	if m.searchQuery != "灰度发布" {
+		t.Fatalf("reopening search and typing left query %q, want %q", m.searchQuery, "灰度发布")
+	}
+}
+
+// Read-only documents and an open search input with no text-undo history must
+// not undo or redo document edits via the map pane's Cmd+Z shortcut.
+func TestMapUndoRedoRespectsReadOnlyAndEmptySearch(t *testing.T) {
+	ed, m, tt := mountMap(t, xmindSample)
+	if err := tt.Click("灰度发布"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyDelete)
+	tt.Frame()
+	if strings.Contains(ExportMarkdown(ed.Doc), "灰度发布") {
+		t.Fatal("Delete did not remove the branch")
+	}
+
+	// ReadOnly blocks both Undo and Redo from the map pane.
+	ed.ReadOnly = true
+	rev := ed.Revision()
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Frame()
+	if ed.Revision() != rev || strings.Contains(ExportMarkdown(ed.Doc), "灰度发布") {
+		t.Fatal("Cmd+Z undid a read-only document from the map")
+	}
+	ed.ReadOnly = false
+
+	// Opening search clears node focus; Cmd+Z in an empty search box must not
+	// fall through to undo the document.
+	m.OpenSearch()
+	tt.Frame()
+	tt.Frame()
+	rev = ed.Revision()
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Frame()
+	if ed.Revision() != rev {
+		t.Fatal("Cmd+Z in an empty node search input undid a document edit")
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+	tt.Frame()
+	if ed.Revision() != rev {
+		t.Fatal("Shift+Cmd+Z in an empty node search input redid a document edit")
+	}
+}
+
+// Deleting the only child flips the toolbar fold button off and schedules a
+// second frame refresh; focus must survive that refresh so Cmd+Z works right away.
+func TestMapDeleteLastChildKeepsFocusForUndo(t *testing.T) {
+	ed, m, tt := mountMap(t, "# 根\n\n## 分支\n- 唯一子节点")
+	if err := tt.Click("唯一子节点"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyDelete)
+	tt.Frame()
+	tt.Frame()
+	if strings.Contains(ExportMarkdown(ed.Doc), "唯一子节点") {
+		t.Fatal("Delete did not remove the only child")
+	}
+	if m.focusedNode == "" {
+		t.Fatal("deleting the last child dropped map focus after the fold-button refresh")
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Frame()
+	if !strings.Contains(ExportMarkdown(ed.Doc), "唯一子节点") {
+		t.Fatal("Cmd+Z right after deleting the last child did not restore it")
+	}
+}
+
+// While focused on a branch, Alt+Up/Down on the focused root must not silently
+// reorder unseen siblings outside the focused view; children inside still move.
+func TestMapAltArrowOnFocusedBranchRootDoesNotReorderHiddenSiblings(t *testing.T) {
+	ed, m, tt := mountMap(t, xmindSample)
+	root := blockWithText(t, ed, "设计阶段")
+	m.setFocusRoot(root)
+	m.refresh()
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click("设计阶段"); err != nil {
+		t.Fatal(err)
+	}
+	before := ExportMarkdown(ed.Doc)
+	tt.Key(ui.Alt, ui.KeyDown)
+	tt.Frame()
+	tt.Key(ui.Alt, ui.KeyUp)
+	tt.Frame()
+	if got := ExportMarkdown(ed.Doc); got != before {
+		t.Fatalf("Alt+arrow on focused branch root reordered hidden siblings:\n%s", got)
+	}
+
+	// Siblings inside a focused branch can still be reordered.
+	dev := blockWithText(t, ed, "开发阶段")
+	m.setFocusRoot(dev)
+	m.refresh()
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click("网关压测"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Alt, ui.KeyDown)
+	tt.Frame()
+	md := ExportMarkdown(ed.Doc)
+	if strings.Index(md, "灰度发布") > strings.Index(md, "网关压测") {
+		t.Fatalf("Alt+Down on a child inside the focused branch did not swap siblings:\n%s", md)
+	}
+}
+
+// The node search bar width follows the live pane size when the divider shrinks
+// the dock, even though MindMap.View's initial width argument stays unchanged.
+func TestMapSearchBarFollowsNarrowPaneWidth(t *testing.T) {
+	ed := New(xmindSample)
+	m := &MindMap{}
+	opts := Options{Theme: ui.LightTheme()}
+	paneW := ui.NewSignal(float32(900))
+	tt := ui.NewTester(func() {
+		opts.Theme = ui.Current().Theme()
+		ui.Box().Style(
+			mygostyle.Width(func() mygostyle.Length { return mygostyle.Px(paneW.Get()) }),
+			mygostyle.Height(mygostyle.Fill),
+		).Children(func() {
+			m.View(ed, opts, 900, nil, false, func(bool) {}, "", nil)
+		})
+	}, 900, 700)
+	for range 4 {
+		tt.Frame()
+	}
+	m.OpenSearch()
+	tt.Frame()
+	tt.Frame()
+
+	paneW.Set(240)
+	tt.Frame()
+	tt.Frame()
+
+	inputRect, ok := tt.Find("查找节点")
+	if !ok {
+		t.Fatal("search input not found after shrinking pane")
+	}
+	closeRect, ok := tt.Find("关闭 (Esc)")
+	if !ok {
+		t.Fatal("search close button not found after shrinking pane")
+	}
+	if inputRect.X < 12 {
+		t.Fatalf("search bar overflowed left edge in 240px pane: input.X = %.1f", inputRect.X)
+	}
+	if closeRect.X+closeRect.W > 240-12+0.5 {
+		t.Fatalf("search bar overflowed right edge in 240px pane: close right = %.1f", closeRect.X+closeRect.W)
+	}
+}

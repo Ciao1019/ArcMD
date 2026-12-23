@@ -2,6 +2,7 @@ package editor
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -80,7 +81,7 @@ func (m *MindMap) handleNodeKey(e *Editor, nodeID string, ev ui.KeyEvent) bool {
 			m.refresh()
 			return true
 		}
-	case ev.Mods == ui.Alt && (ev.Key == ui.KeyUp || ev.Key == ui.KeyDown) && canEdit && !isRoot:
+	case ev.Mods == ui.Alt && (ev.Key == ui.KeyUp || ev.Key == ui.KeyDown) && canEdit && !isViewRoot:
 		dir := -1
 		if ev.Key == ui.KeyDown {
 			dir = 1
@@ -249,17 +250,15 @@ func (m *MindMap) stepSearchMatch(e *Editor, viewItems []mindmap.Item, delta int
 // searchOverlay draws the floating node search bar at the top right of the
 // mind-map canvas, matching the document find box (find.go) in geometry,
 // typography, icons and theme tokens.
-func (m *MindMap) searchOverlay(e *Editor, o Options, paneW float32, revision func() uint64) {
+func (m *MindMap) searchOverlay(e *Editor, o Options, paneWidth func() float32, revision func() uint64) {
 	if !m.searchOpen {
 		return
 	}
 	pg := pageOf(o.Page, o.Theme)
-	barW := min(float32(340), max(float32(200), paneW-24))
 	bar := ui.Row().Key("map-find-bar").Style(
 		mygostyle.Position(mygostyle.Absolute),
 		mygostyle.Right(12),
 		mygostyle.Top(12),
-		mygostyle.Width(barW),
 		mygostyle.Padding(8),
 		mygostyle.Gap(6),
 		mygostyle.Radius(8),
@@ -268,7 +267,9 @@ func (m *MindMap) searchOverlay(e *Editor, o Options, paneW float32, revision fu
 		mygostyle.BorderWidth(1),
 		mygostyle.BorderColor(mygostyle.Palette.Border),
 		mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: mygostyle.Palette.Text.Alpha(.12)}),
-	).Style(mygostyle.Of(
+	).Style(mygostyle.Dynamic(func() mygostyle.Attr {
+		return mygostyle.Width(min(float32(340), max(0, paneWidth()-24)))
+	})).Style(mygostyle.Of(
 		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true, Opacity: true, Pose: true}),
 		mygostyle.Enter(mygostyle.Opacity(0), mygostyle.Scale(0.98), mygostyle.Y(-3)),
 	))
@@ -296,6 +297,9 @@ func (m *MindMap) searchOverlay(e *Editor, o Options, paneW float32, revision fu
 			if m.searchFocus {
 				m.searchFocus = false
 				in.Focus()
+				if m.searchQuery != "" {
+					in.SetTextSelection(0, math.MaxInt)
+				}
 			}
 		})
 		in.OnChange(func() {
@@ -323,15 +327,19 @@ func (m *MindMap) searchOverlay(e *Editor, o Options, paneW float32, revision fu
 			return false
 		})
 
-		ui.DynamicOn(revision, func(uint64) {
-			if strings.TrimSpace(m.searchQuery) != "" {
-				status := i18n.T("无结果")
-				if len(m.searchMatches) > 0 {
-					status = fmt.Sprintf("%d/%d", m.searchIndex+1, len(m.searchMatches))
-				}
-				ui.Text(status).Style(mygostyle.FontSize(12), mygostyle.TextColor(pg.Caption), mygostyle.NoWrap(true), mygostyle.NoShrink(true))
+		count := func() string {
+			revision()
+			if strings.TrimSpace(m.searchQuery) == "" {
+				return ""
 			}
+			if len(m.searchMatches) == 0 {
+				return i18n.T("无结果")
+			}
+			return fmt.Sprintf("%d/%d", m.searchIndex+1, len(m.searchMatches))
+		}
+		ui.Text(count).Style(mygostyle.FontSize(12), mygostyle.TextColor(pg.Caption), mygostyle.NoWrap(true), mygostyle.NoShrink(true), mygostyle.MinWidth(44))
 
+		ui.DynamicOn(revision, func(uint64) {
 			hasMatches := len(m.searchMatches) > 0
 			navBtn("map-find-prev", i18n.T("上一个匹配 (⇧Enter)"), iconArrowUp, !hasMatches, func() {
 				_, viewItems, _ := m.viewTree()

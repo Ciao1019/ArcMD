@@ -1523,9 +1523,15 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 	// editor's, so its undo history must answer here too. The search field
 	// inside the pane takes these keys for its own text first.
 	pane.OnShortcut(ui.Cmd, ui.KeyZ, func() {
+		if e == nil || e.ReadOnly || (m.searchOpen && m.focusedNode == "") {
+			return
+		}
 		m.runHistory(e.Undo)
 	})
 	pane.OnShortcut(ui.Cmd|ui.Shift, ui.KeyZ, func() {
+		if e == nil || e.ReadOnly || (m.searchOpen && m.focusedNode == "") {
+			return
+		}
 		m.runHistory(e.Redo)
 	})
 	pane.OnShortcut(ui.Cmd, ui.KeyEqual, func() {
@@ -1650,6 +1656,7 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 			canvasBg = t.Background.Mix(t.Text, .028)
 		}
 		stage := ui.Box().Key("map-stage").Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.MinWidth(0), mygostyle.Overflow(mygostyle.Clip))
+		stageSize := stage.Size()
 		stage.Children(func() {
 			sc := ui.Box().Key("map-viewport").Style(mygostyle.Width(mygostyle.Percent(100)), mygostyle.Height(mygostyle.Percent(100)), mygostyle.MinHeight(0), mygostyle.MinWidth(0), mygostyle.Background(canvasBg), mygostyle.Overflow(mygostyle.Clip), mygostyle.Cursor(mygostyle.CursorGrab)).Label(i18n.T("思维导图画布"))
 			canvasinput.Handler(m.gesture).Gestures(sc)
@@ -1783,6 +1790,10 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 					refreshNext := func() {
 						if !refreshing {
 							refreshing = true
+							// This layout may be replaced before the node takes the focus.
+							if focusID != "" && m.focusID == "" {
+								m.focusID = focusID
+							}
 							c.After(0, m.refresh)
 						}
 					}
@@ -1873,9 +1884,6 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 						next := max(floor, fit)
 						if next != m.zoom {
 							m.zoom = next
-							if focusID != "" && m.focusID == "" {
-								m.focusID = focusID
-							}
 							refreshNext()
 						}
 						m.panX = (v.W - m.tree.Width*next) / 2
@@ -1911,7 +1919,7 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 			})
 			ui.DynamicOn(func() bool { revision(); return m.searchOpen }, func(open bool) {
 				if open {
-					m.searchOverlay(e, o, width, revision)
+					m.searchOverlay(e, o, func() float32 { return stageSize.Get().Width }, revision)
 				}
 			})
 		})
