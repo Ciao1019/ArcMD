@@ -247,6 +247,32 @@ func (m *MindMap) stepSearchMatch(e *Editor, viewItems []mindmap.Item, delta int
 	m.refresh()
 }
 
+// The find bar's place over the map, from the pane's top right corner.
+const (
+	mapFindInset  = float32(12)
+	mapFindHeight = float32(46)
+)
+
+func mapFindWidth(paneW float32) float32 {
+	return min(340, max(0, paneW-2*mapFindInset))
+}
+
+// clearFindBar moves the map down when the find bar covers the node to show.
+func (m *MindMap) clearFindBar(v ui.Rect) {
+	r := m.tree.Target
+	if !m.searchOpen || r.W <= 0 && r.H <= 0 {
+		return
+	}
+	const below = mapFindInset + mapFindHeight + 8
+	x, y := m.panX+r.X*m.zoom, m.panY+r.Y*m.zoom
+	if y >= below || x+r.W*m.zoom <= v.W-mapFindInset-mapFindWidth(v.W) {
+		return
+	}
+	m.panY += below - y
+	// Fitting the map again would put the node back behind the bar.
+	m.autoFit, m.fitRequested = false, false
+}
+
 // searchOverlay draws the floating node search bar at the top right of the
 // mind-map canvas, matching the document find box (find.go) in geometry,
 // typography, icons and theme tokens.
@@ -257,8 +283,9 @@ func (m *MindMap) searchOverlay(e *Editor, o Options, paneWidth func() float32, 
 	pg := pageOf(o.Page, o.Theme)
 	bar := ui.Row().Key("map-find-bar").Style(
 		mygostyle.Position(mygostyle.Absolute),
-		mygostyle.Right(12),
-		mygostyle.Top(12),
+		mygostyle.Right(mapFindInset),
+		mygostyle.Top(mapFindInset),
+		mygostyle.Height(mapFindHeight),
 		mygostyle.Padding(8),
 		mygostyle.Gap(6),
 		mygostyle.Radius(8),
@@ -268,7 +295,7 @@ func (m *MindMap) searchOverlay(e *Editor, o Options, paneWidth func() float32, 
 		mygostyle.BorderColor(mygostyle.Palette.Border),
 		mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: mygostyle.Palette.Text.Alpha(.12)}),
 	).Style(mygostyle.Dynamic(func() mygostyle.Attr {
-		return mygostyle.Width(min(float32(340), max(0, paneWidth()-24)))
+		return mygostyle.Width(mapFindWidth(paneWidth()))
 	})).Style(mygostyle.Of(
 		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true, Opacity: true, Pose: true}),
 		mygostyle.Enter(mygostyle.Opacity(0), mygostyle.Scale(0.98), mygostyle.Y(-3)),

@@ -1557,7 +1557,21 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 		}
 	})
 	pane.Children(func() {
-		controls := ui.Row().Key("map-controls").Style(mygostyle.Height(36), mygostyle.Padding(0, 8, 0, 12), mygostyle.Gap(2), mygostyle.Align(mygostyle.Center))
+		controls := ui.Row().Key("map-controls").Style(mygostyle.Height(36), mygostyle.Padding(0, 8, 0, 12), mygostyle.Align(mygostyle.Center))
+		controlsSize := controls.Size()
+		// The divider changes the width without building the pane again.
+		room := func() float32 {
+			if w := controlsSize.Get().Width; w > 0 {
+				return w
+			}
+			return width
+		}
+		controls.Style(mygostyle.Dynamic(func() mygostyle.Attr {
+			if room() < 250 {
+				return mygostyle.Gap(0)
+			}
+			return mygostyle.Gap(2)
+		}))
 		controls.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			p.Line(r.X, r.Y+r.H-0.5, r.X+r.W, r.Y+r.H-0.5, 1, t.Border.Alpha(.45))
 		})
@@ -1565,13 +1579,14 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 			// A click counts only if the button it pressed is still there when it
 			// is let go, so the buttons are made again when one of them changes
 			// and not each time the map is.
-			type controlsKey struct{ bothSides, foldable, folded, searching bool }
+			type controlsKey struct{ bothSides, foldable, folded, searching, titled, percent bool }
 			ui.DynamicOn(func() controlsKey {
 				revision()
 				m.tree.Revision()
-				return controlsKey{bothSides, m.tree.HasFoldable(), m.tree.HasFolded(), m.searchOpen}
+				w := room()
+				return controlsKey{bothSides, m.tree.HasFoldable(), m.tree.HasFolded(), m.searchOpen, w >= 320, w >= 300}
 			}, func(key controlsKey) {
-				if width >= 320 {
+				if key.titled {
 					ui.Text(i18n.T("思维导图")).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true), mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(t.TextMuted))
 				} else {
 					ui.Spacer()
@@ -1603,7 +1618,7 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 					m.zoomAt(m.viewW/2, m.viewH/2, 1/1.2)
 					m.refresh()
 				})
-				if width >= 270 {
+				if key.percent {
 					zb := ui.ButtonBase().Key("map-zoom-reset").Style(mygostyle.Height(24), mygostyle.Padding(0, 5, 0, 5), mygostyle.Radius(5), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(i18n.T("重置缩放")).Tooltip(i18n.T("重置缩放 (100%)")).KeepFocus()
 					zb.Style(mygostyle.Hover(mygostyle.Background(t.Text.Alpha(.06))))
 					zb.Children(func() {
@@ -1783,6 +1798,10 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 
 					viewRoot, viewItems, crumbs := m.viewTree()
 					m.refreshSearchMatches(e, viewRoot, viewItems)
+					if m.searchFocus && slices.Contains(m.searchMatches, id) {
+						// The bar opens with this match lit, so it has to be in sight.
+						locate = true
+					}
 					pg := pageOf(o.Page, o.Theme)
 					m.updateMotion()
 					preparedThisFrame := 0
@@ -1895,6 +1914,9 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 						m.locate(v)
 					} else if v.W > 0 && resized {
 						m.keepInView()
+					}
+					if v.W > 0 && (reveal || locate) {
+						m.clearFindBar(v)
 					}
 					mo.Zoom = m.zoom
 					tree := mindmap.View(&m.tree, viewRoot, viewItems, mo)

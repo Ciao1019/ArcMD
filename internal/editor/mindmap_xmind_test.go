@@ -912,3 +912,82 @@ func TestMapSearchBarFollowsNarrowPaneWidth(t *testing.T) {
 		t.Fatalf("search bar overflowed right edge in 240px pane: close right = %.1f", closeRect.X+closeRect.W)
 	}
 }
+
+// The find bar floats over the map, so the node it leads to must not end up
+// behind it, neither right after the jump nor once the map has settled.
+func TestMapFindBarLeavesMatchInSight(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("# Root\n")
+	for i := 1; i <= 6; i++ {
+		fmt.Fprintf(&b, "\n## Branch %d\n\n", i)
+		for j := 1; j <= 5; j++ {
+			fmt.Fprintf(&b, "- Item %d-%d\n", i, j)
+		}
+	}
+	_, m, tt := mapTester(b.String(), false, 500, 740)
+	settle(tt)
+	uncovered := func(when, name string) {
+		t.Helper()
+		// The bar is 340 wide and 12 from the pane's edge, its button centered.
+		button, node := mapNode(t, tt, "关闭 (Esc)"), mapNode(t, tt, name)
+		bottom := button.Y + button.H + 11
+		if node.X+node.W > 500-12-340 && node.Y < bottom {
+			t.Errorf("%s: %s at %+v is behind the find bar, which ends at %.1f", when, name, node, bottom)
+		}
+	}
+	if first := mapNode(t, tt, "Item 1-1"); first.Y > 80 {
+		t.Fatalf("the first item is at %+v, not where the find bar opens", first)
+	}
+
+	m.OpenSearch()
+	settle(tt)
+	tt.Type("Item")
+	settle(tt)
+	uncovered("typing", "Item 1-1")
+	for i := 2; i <= 5; i++ {
+		tt.Key(0, ui.KeyEnter)
+		settle(tt)
+		uncovered("Enter", fmt.Sprintf("Item 1-%d", i))
+	}
+
+	// The bar also opens over a map that was fitted to the pane again.
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	if err := tt.Click("Item 1-1"); err != nil {
+		t.Fatal(err)
+	}
+	m.CenterAndFit()
+	m.refresh()
+	settle(tt)
+	m.OpenSearch()
+	settle(tt)
+	uncovered("opening the bar again", "Item 1-1")
+}
+
+// The buttons above the map stay inside the pane at every width the divider
+// allows, and the ones left out come back when there is room again.
+func TestMapControlsFitNarrowPane(t *testing.T) {
+	ed, m := New(xmindSample), &MindMap{}
+	paneW := ui.NewSignal(float32(600))
+	tt := ui.NewTester(func() {
+		ui.Box().Style(
+			mygostyle.Width(func() mygostyle.Length { return mygostyle.Px(paneW.Get()) }),
+			mygostyle.Height(mygostyle.Fill),
+		).Children(func() {
+			m.View(ed, Options{Theme: ui.Current().Theme()}, 600, nil, false, func(bool) {}, "", func() {})
+		})
+	}, 900, 700)
+	for _, w := range []float32{600, 330, 310, 295, 273, 256, 233, 600} {
+		paneW.Set(w)
+		settle(tt)
+		for _, name := range []string{"单侧布局", "折叠分支", "缩小", "放大", "居中并适应画布", "查找节点", "关闭思维导图"} {
+			r := mapNode(t, tt, name)
+			if r.X < 0 || r.X+r.W > w-3 || r.W < 26 {
+				t.Errorf("pane %.0f wide: %s at %+v does not fit", w, name, r)
+			}
+		}
+		if _, ok := tt.Find("重置缩放"); !ok && w >= 310 {
+			t.Errorf("pane %.0f wide: the zoom level is missing", w)
+		}
+	}
+}
