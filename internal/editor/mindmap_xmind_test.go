@@ -562,3 +562,63 @@ func TestMapSearchButtonFollowsSearchBar(t *testing.T) {
 		t.Error("the button still looks pressed after the search bar closed")
 	}
 }
+
+// settle runs the map's animations to their end.
+func settle(tt *ui.Tester) {
+	for range 60 {
+		tt.Advance(16 * time.Millisecond)
+	}
+}
+
+// Undoing a move leaves the focus and the highlight on the moved branch. The
+// caret is still where the last click put it, and the focus must not stay
+// behind at the branch's old place: Delete would remove a neighbor.
+func TestMapUndoMoveStaysOnBranch(t *testing.T) {
+	for _, c := range []struct {
+		picked string
+		ups    int
+		dir    ui.Key
+	}{{"丙", 1, ui.KeyUp}, {"乙", 2, ui.KeyDown}} {
+		ed, m, tt := mountMap(t, "# 根\n\n## 甲\n\n- 一\n\n## 乙\n\n- 二\n\n## 丙\n\n- 三\n\n## 丁\n\n- 四")
+		settle(tt)
+		if err := tt.Click("丁"); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
+		for range c.ups {
+			tt.Key(0, ui.KeyUp)
+			settle(tt)
+		}
+		id := blockWithText(t, ed, c.picked)
+		if m.focusedNode != id {
+			t.Fatalf("%s does not have the focus", c.picked)
+		}
+		before := ExportMarkdown(ed.Doc)
+		tt.Key(ui.Alt, c.dir)
+		settle(tt)
+		moved := ExportMarkdown(ed.Doc)
+		for _, step := range []struct {
+			name string
+			mods ui.Modifiers
+			want string
+		}{{"undo", ui.Cmd, before}, {"redo", ui.Cmd | ui.Shift, moved}, {"second undo", ui.Cmd, before}} {
+			tt.Key(step.mods, ui.KeyZ)
+			settle(tt)
+			if got := ExportMarkdown(ed.Doc); got != step.want {
+				t.Fatalf("%s of moving %s gave\n%s", step.name, c.picked, got)
+			}
+			if m.focusedNode != id || m.selected != id {
+				t.Errorf("%s of moving %s: focus on %s, highlight on %s", step.name, c.picked, ed.blockByID(m.focusedNode).Text(), ed.blockByID(m.selected).Text())
+			}
+		}
+		tt.Key(0, ui.KeyBackspace)
+		settle(tt)
+		got := ExportMarkdown(ed.Doc)
+		for _, name := range []string{"甲", "乙", "丙", "丁"} {
+			if strings.Contains(got, "## "+name) == (name == c.picked) {
+				t.Errorf("Delete on %s left\n%s", c.picked, got)
+				break
+			}
+		}
+	}
+}

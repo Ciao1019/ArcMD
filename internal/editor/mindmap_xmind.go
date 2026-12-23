@@ -107,10 +107,12 @@ func (m *MindMap) runHistory(step func()) {
 	m.refresh()
 }
 
-// refocusAfterHistory moves the focus to the caret's node when undo or redo
-// removed the focused one, so the next Cmd+Z still reaches the map. It runs
-// after sync, once the nodes that are left are known, and reports whether the
-// newly focused node has to be revealed.
+// refocusAfterHistory keeps the focus on the node that had it before undo or
+// redo. Left alone it would stay at the node's old place among its siblings,
+// and Delete would remove whichever branch is there now. If the node is gone,
+// the caret's node gets the focus, so the next Cmd+Z still reaches the map. It
+// runs after sync, once the nodes that are left are known, and reports whether
+// the focused node has to be revealed.
 func (m *MindMap) refocusAfterHistory(caretOwner string) bool {
 	from := m.historyFrom
 	m.historyFrom = ""
@@ -121,10 +123,10 @@ func (m *MindMap) refocusAfterHistory(caretOwner string) bool {
 	shown := func(id string) bool {
 		return id == root.ID || slices.ContainsFunc(items, func(it mindmap.Item) bool { return it.ID == id })
 	}
-	if shown(from) {
-		return false
+	next := from
+	if !shown(next) {
+		next = caretOwner
 	}
-	next := caretOwner
 	if !shown(next) {
 		next = root.ID
 	}
