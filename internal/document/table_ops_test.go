@@ -177,6 +177,34 @@ func TestCopyAndPasteMultipleTableCellsPreservesStructureAndFormatting(t *testin
 	}
 }
 
+func TestPasteOverCellRectangleAnchorsAtItsTopLeft(t *testing.T) {
+	// Both diagonals of the B:C rectangle, each dragged in both directions.
+	for _, drag := range [][4]int{{0, 1, 1, 2}, {1, 2, 0, 1}, {0, 2, 1, 1}, {1, 1, 0, 2}} {
+		tbl := Table(2, 4)
+		for r, row := range tbl.Children {
+			for c, cell := range row.Children {
+				cell.Runs = []Run{{Text: fmt.Sprintf("%c%d", 'A'+c, r+1)}}
+			}
+		}
+		e := NewEngine(&Document{Format: "arcmd", Version: CurrentVersion, Blocks: []*Block{tbl}})
+		tbl = e.Doc.Blocks[0]
+		before := e.Doc.PlainText()
+		from, _ := e.LeafByID(tbl.Children[drag[0]].Children[drag[1]].ID)
+		to, _ := e.LeafByID(tbl.Children[drag[2]].Children[drag[3]].ID)
+		if from.Start < to.Start {
+			e.Anchor, e.Caret = from.Start, to.End
+		} else {
+			e.Anchor, e.Caret = from.End, to.Start
+		}
+
+		e.Paste(e.Fragment())
+
+		if got := e.Doc.PlainText(); got != before {
+			t.Errorf("drag %v: pasting a selection over itself gave %q, want %q", drag, got, before)
+		}
+	}
+}
+
 func TestFragmentFromCellWithVAlignClearsVAlign(t *testing.T) {
 	tbl := Table(2, 2)
 	tbl.Children[0].Children[0].Runs = []Run{{Text: "MiddleCell"}}
