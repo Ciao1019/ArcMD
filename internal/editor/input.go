@@ -400,6 +400,15 @@ func (e *Editor) CopyPlainText() {
 }
 
 func (e *Editor) command(command string, read func() string, write func(string)) bool {
+	if e.tableSel.ok {
+		switch command {
+		case "copy", "copyPlain", "cut", "paste", "pasteAndMatchStyle":
+			// Clipboard commands have no row or column representation yet.
+			return true
+		case "undo", "redo":
+			e.tableSel = tableSelection{}
+		}
+	}
 	// Copy leaves the page where the reader scrolled, even when the
 	// selected text is now offscreen.
 	if command == "copy" {
@@ -580,14 +589,11 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		return true
 	}
 	if e.tableSel.ok && !isTableLineCommand(cmd) {
-		// A selected row or column takes Backspace, Delete, line moves, and
-		// inline formatting commands; standard Cmd edit commands fall through
-		// to editor command dispatch, while other Cmd/Ctrl/Alt shortcuts pass
-		// through to the window without dropping the selection.
+		// Keep the handles active through clipboard dispatch. The same
+		// commands can also arrive directly from a menu.
 		if mods&ui.Cmd != 0 {
 			switch key {
-			case ui.KeyZ, ui.KeyC, ui.KeyX, ui.KeyV:
-				e.tableSel = tableSelection{}
+			case ui.KeyC, ui.KeyX, ui.KeyV, ui.KeyZ:
 				goto handleTableSelPassedThrough
 			}
 		}
@@ -596,16 +602,26 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 			if !validNavMods(mods) {
 				return false
 			}
-			e.deleteTableLine()
+			if !e.ReadOnly {
+				e.deleteTableLine()
+			}
 			return true
 		case ui.KeyEscape:
-			e.tableSel = tableSelection{}
+			e.enterSelectedLine(false)
 			return true
 		}
 		if mods&(ui.Cmd|ui.Ctrl|ui.Alt) != 0 {
 			return false
 		}
-		e.tableSel = tableSelection{}
+		switch key {
+		case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyHome, ui.KeyEnd, ui.KeyPageUp, ui.KeyPageDown, ui.KeyTab:
+			backward := key == ui.KeyLeft || key == ui.KeyUp || key == ui.KeyHome || key == ui.KeyPageUp || key == ui.KeyTab && mods&ui.Shift != 0
+			e.enterSelectedLine(backward)
+			return true
+		default:
+			// A printable key can be followed by a separate text event.
+			return true
+		}
 	}
 handleTableSelPassedThrough:
 	if e.tableCellSel.ok && !isTableLineCommand(cmd) {

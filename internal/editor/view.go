@@ -1203,6 +1203,9 @@ func (e *Editor) revealFoldedCodeForEdit(r *ui.TextInputRange) {
 }
 
 func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
+	if e.tableSel.ok {
+		return
+	}
 	defer e.invalidate()
 	if e.ReadOnly {
 		if e.readOnlySpace && text == " " && r == nil {
@@ -1261,6 +1264,9 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 	}
 }
 func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.TextInputRange) {
+	if e.tableSel.ok {
+		return
+	}
 	defer e.invalidate()
 	if e.ReadOnly {
 		e.readOnlySpace = false

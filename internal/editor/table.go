@@ -994,9 +994,77 @@ func (e *Editor) pressTableLine(id string, rows bool, index int, mods ui.Modifie
 	e.tableSel = sel
 }
 
+// enterSelectedLine consumes the first navigation key. The previous
+// caret is retained for structural edits only and may be outside the table.
+func (e *Editor) enterSelectedLine(backward bool) {
+	d, ok := e.selectedLine()
+	sel := e.tableSel
+	e.tableSel = tableSelection{}
+	if !ok || len(d.rows) < 2 || len(d.cols) < 2 {
+		e.blur()
+		return
+	}
+	row, col := e.tableLineEntry(d, sel, backward)
+	cell := tableCellAnchorBlock(e.Engine.BlockByID(sel.id), row, col)
+	if cell == nil {
+		e.blur()
+		return
+	}
+	leaf, ok := e.Engine.LeafByID(cell.ID)
+	if !ok {
+		e.blur()
+		return
+	}
+	at := leaf.Start
+	if backward {
+		at = leaf.End
+	}
+	e.SetSelection(at, at)
+	e.vertical = false
+	e.reveal = true
+}
+
+// tableLineEntry chooses an edge of the active line. For columns prefer
+// fully visible body rows so keyboard navigation stays in the viewport.
+func (e *Editor) tableLineEntry(d decoration, line tableSelection, backward bool) (int, int) {
+	row, col := line.index, 0
+	if line.rows {
+		if backward {
+			col = len(d.cols) - 2
+		}
+	} else {
+		col = line.index
+		start, end := e.tableBodyTop(d), e.Scroll.Y()+e.viewport
+		if d.hasHeaderRow && len(d.rows) > 2 {
+			start = max(start, d.rows[1])
+		}
+		first, atEdge := slices.BinarySearch(d.rows, start)
+		last, exact := slices.BinarySearch(d.rows, end)
+		if !exact {
+			last--
+		}
+		// Row edges are exclusive at the bottom. If the only visible
+		// cell is taller than the window, use the intersecting row.
+		row = first
+		if first >= last {
+			if !atEdge {
+				row = max(0, first-1)
+			}
+		} else if backward {
+			row = last - 1
+		}
+		row = min(row, len(d.rows)-2)
+	}
+	return row, col
+}
+
 // SelectTableLine selects row (rows) or column index of table id, as a
 // press on its bar does.
 func (e *Editor) SelectTableLine(id string, rows bool, index int) {
+	// Keep the caret for structural edits, but retire the previous selection.
+	e.UnmarkText()
+	e.clearBlocks()
+	e.SetSelection(e.Caret, e.Caret)
 	e.clearTableCellSel()
 	e.tableSel = tableSelection{id: id, rows: rows, index: index, ok: true}
 }
@@ -1175,7 +1243,9 @@ func (e *Editor) deleteTableLine() {
 	e.tableSel, e.tableDanger = tableSelection{}, false
 	e.Engine.TableDeleteLines(sel.id, sel.rows, sel.indices())
 	e.sync()
-	e.RequestFocus, e.reveal = true, true
+	e.RequestFocus = true
+	// A surviving batch target can be far outside the viewport.
+	e.reveal = sel.multi == nil || e.Engine.BlockByID(sel.id) == nil
 }
 
 // cellRange is the rectangle of cells currently selected: either an explicit
