@@ -2245,9 +2245,9 @@ func formulaDateBetween(args []fVal, loc *time.Location) (fVal, error) {
 	unit := strings.ToLower(strings.TrimSpace(args[2].asString()))
 	switch unit {
 	case "years", "year":
-		return fNumVal(float64(t1.Year() - t2.Year())), nil
+		return fNumVal(float64(wholeMonthsBetween(t1, t2) / 12)), nil
 	case "months", "month":
-		return fNumVal(float64((t1.Year()-t2.Year())*12 + int(t1.Month()-t2.Month()))), nil
+		return fNumVal(float64(wholeMonthsBetween(t1, t2))), nil
 	case "weeks", "week":
 		return fNumVal(math.Trunc(diff.Hours() / (24 * 7))), nil
 	case "days", "day":
@@ -2261,6 +2261,43 @@ func formulaDateBetween(args []fVal, loc *time.Location) (fVal, error) {
 	default:
 		return fNumVal(math.Trunc(diff.Hours() / 24)), nil
 	}
+}
+
+// wholeMonthsBetween returns how many complete calendar months have elapsed
+// between a and b, truncated toward zero. The result is positive when a is later
+// than b and negative when a is earlier. A month only counts once the later time
+// has reached the earlier one's day of month and time of day, so Jan 31 to Feb 28
+// is 0 months and Jan 31 to Mar 1 is 1. Calendar fields are read in each time's
+// own location.
+func wholeMonthsBetween(a, b time.Time) int {
+	sign := 1
+	if a.Before(b) {
+		a, b = b, a
+		sign = -1
+	}
+	months := (a.Year()-b.Year())*12 + int(a.Month()) - int(b.Month())
+	if dayClockBefore(a, b) {
+		months--
+	}
+	if months < 0 {
+		months = 0
+	}
+	return sign * months
+}
+
+// dayClockBefore reports whether a's day of month and time of day come before b's.
+func dayClockBefore(a, b time.Time) bool {
+	if a.Day() != b.Day() {
+		return a.Day() < b.Day()
+	}
+	return clockOfDay(a) < clockOfDay(b)
+}
+
+func clockOfDay(t time.Time) time.Duration {
+	return time.Duration(t.Hour())*time.Hour +
+		time.Duration(t.Minute())*time.Minute +
+		time.Duration(t.Second())*time.Second +
+		time.Duration(t.Nanosecond())
 }
 
 func translateDateFormatTokens(fmtStr string) string {
