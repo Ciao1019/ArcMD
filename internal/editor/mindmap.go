@@ -1511,9 +1511,15 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 	// editor's, so its undo history must answer here too. The search field
 	// inside the pane takes these keys for its own text first.
 	pane.OnShortcut(ui.Cmd, ui.KeyZ, func() {
+		if e == nil || e.ReadOnly || (m.searchOpen && m.focusedNode == "") {
+			return
+		}
 		m.runHistory(e.Undo)
 	})
 	pane.OnShortcut(ui.Cmd|ui.Shift, ui.KeyZ, func() {
+		if e == nil || e.ReadOnly || (m.searchOpen && m.focusedNode == "") {
+			return
+		}
 		m.runHistory(e.Redo)
 	})
 	pane.OnShortcut(ui.Cmd, ui.KeyEqual, func() {
@@ -1631,6 +1637,7 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 			canvasBg = t.Background.Mix(t.Text, .028)
 		}
 		stage := ui.Box().Key("map-stage").Style(mygostyle.Grow(1), mygostyle.MinHeight(0), mygostyle.MinWidth(0), mygostyle.Overflow(mygostyle.Clip))
+		stageSize := stage.Size()
 		stage.Children(func() {
 			sc := ui.Box().Key("map-viewport").Style(mygostyle.Width(mygostyle.Percent(100)), mygostyle.Height(mygostyle.Percent(100)), mygostyle.MinHeight(0), mygostyle.MinWidth(0), mygostyle.Background(canvasBg), mygostyle.Overflow(mygostyle.Clip), mygostyle.Cursor(mygostyle.CursorGrab)).Label(i18n.T("思维导图画布"))
 			canvasinput.Handler(m.gesture).Gestures(sc)
@@ -1810,6 +1817,9 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 						FoldLabel:            i18n.T("折叠"), UnfoldLabel: i18n.T("展开"),
 					})
 					if moreToPrepare || m.foldShown != m.foldState() {
+						if focusID != "" && m.focusID == "" {
+							m.focusID = focusID
+						}
 						c.After(0, m.refresh)
 					}
 					if m.autoFit && v.W > 0 && v.H > 0 && m.tree.Width > 0 && m.tree.Height > 0 {
@@ -1854,7 +1864,7 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 			})
 			ui.DynamicOn(func() bool { revision(); return m.searchOpen }, func(open bool) {
 				if open {
-					m.searchOverlay(e, o, width, revision)
+					m.searchOverlay(e, o, func() float32 { return stageSize.Get().Width }, revision)
 				}
 			})
 		})
