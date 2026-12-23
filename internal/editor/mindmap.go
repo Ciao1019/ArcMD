@@ -1748,12 +1748,20 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 						// Writing goes on here, so this is now the node to keep in place.
 						m.tree.Hold(id)
 					}
-					// Where this node is and whether it is in view depends on its size,
-					// so an estimate will not do.
-					if body, i := m.bodies[id], m.itemIndex[id]; body != nil && i >= 0 && i < len(m.items) && body.needsMeasure(o) {
-						body.measure(o)
-						m.items[i].Width, m.items[i].Height = body.w, body.h
-						m.layoutRevision++
+					// Where this node is and whether it is in view depends on its size
+					// and on those of the nodes it hangs from, so estimates will not do.
+					if i, ok := m.itemIndex[id]; ok && i >= 0 && i < len(m.items) {
+						for depth := m.items[i].Depth + 1; i >= 0 && depth > 0; i-- {
+							if m.items[i].Depth >= depth {
+								continue
+							}
+							depth = m.items[i].Depth
+							if body := m.bodies[m.items[i].ID]; body != nil && body.needsMeasure(o) {
+								body.measure(o)
+								m.items[i].Width, m.items[i].Height = body.w, body.h
+								m.layoutRevision++
+							}
+						}
 					}
 					if !m.foldInitialized && len(m.items) > 0 {
 						m.foldInitialized = true

@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -479,6 +480,61 @@ func TestMapAddChildTaskIsValid(t *testing.T) {
 		}
 		if kind := ed.Engine.LeafAt(ed.Caret).Block.Kind; kind != "task" {
 			t.Fatalf("%s: added a %q block, want a task", node, kind)
+		}
+	}
+}
+
+// A match in a folded branch opens it as its dot does: the branch stays where
+// it is on the screen if the match has room there.
+func TestMapSearchOpensBranchInPlace(t *testing.T) {
+	for _, bothSides := range []bool{false, true} {
+		for _, name := range []string{"Branch 1", "Branch 4"} {
+			_, m, tt := mapTester(branchedMap(), bothSides, 1100, 720, name)
+			m.pan(-20, 30)
+			tt.Advance(time.Second)
+			was := mapNode(t, tt, name)
+			left := was.X < mapNode(t, tt, "Root").X
+			m.OpenSearch()
+			tt.Frame()
+			twig := "Twig " + strings.TrimPrefix(name, "Branch ") + "-2"
+			tt.Type(twig)
+			tt.Advance(time.Second)
+			mapNode(t, tt, twig)
+			if now := mapNode(t, tt, name); !sameSpot(was, now, left) {
+				t.Errorf("both sides %v: %s moved from %v to %v as search opened it", bothSides, name, was, now)
+			}
+		}
+	}
+}
+
+// What a search finds is in view, also in a branch that was never open, whose
+// nodes have only estimated sizes.
+func TestMapSearchShowsMatchInUnmeasuredBranch(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("# 项目计划\n")
+	for i := 1; i <= 60; i++ {
+		fmt.Fprintf(&b, "\n## 阶段 %d\n\n- 模块 %d\n  - 子项 %d\n    - 目标%d号\n  - 其他 %d\n- 说明 %d\n", i, i, i, i, i, i)
+	}
+	for _, bothSides := range []bool{false, true} {
+		for _, match := range []string{"目标1号", "目标30号", "目标60号"} {
+			ed, m, tt := mapTester(b.String(), bothSides, 640, 700)
+			m.CollapseBranches()
+			m.refresh()
+			tt.Advance(time.Second)
+			m.OpenSearch()
+			tt.Frame()
+			// In one go, as an input method commits it.
+			m.searchQuery = match
+			root, items, _ := m.viewTree()
+			m.refreshSearchMatches(ed, root, items)
+			m.jumpToSearchMatch(ed, items)
+			m.refresh()
+			tt.Advance(time.Second)
+			r := m.tree.Target
+			x, y := m.panX+r.X*m.zoom, m.panY+r.Y*m.zoom
+			if x < 0 || y < 0 || x+r.W*m.zoom > m.viewW || y+r.H*m.zoom > m.viewH {
+				t.Errorf("both sides %v: %s is at %v, %v, outside the view of %v by %v", bothSides, match, x, y, m.viewW, m.viewH)
+			}
 		}
 	}
 }
