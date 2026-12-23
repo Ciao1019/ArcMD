@@ -1969,8 +1969,21 @@ func (e *Engine) TableDelete(id string, rows bool, at int) {
 			return
 		}
 		if count == 1 {
-			e.removeTop(index, true)
+			e.removeLeaf(Leaf{Block: table}, true)
 			return
+		}
+		// A handle can target a different line. Track the original cell by
+		// ID because deleting an earlier line changes its coordinates.
+		prev := e.LeafAt(e.Caret)
+		original, offset := prev.Block.ID, e.Caret-prev.Start
+		owner, row, col, _ := e.Doc.CellAt(original)
+		if owner != table {
+			row, col = 0, 0
+		}
+		if rows {
+			row = min(at, count-2)
+		} else {
+			col = min(at, count-2)
 		}
 		shiftSpans(table, rows, at, -1)
 		if rows {
@@ -1991,7 +2004,19 @@ func (e *Engine) TableDelete(id string, rows bool, at int) {
 				}
 			}
 		}
-		e.FocusBlock(table.ID)
+		if owner == table {
+			if leaf, ok := e.LeafByID(original); ok {
+				pos := min(leaf.Start+offset, leaf.End)
+				e.SetSelection(pos, pos)
+				return
+			}
+		}
+		// Resolve merged cells after their anchors have shifted.
+		if cell := tableCellAnchor(table, row, col); cell != nil {
+			if leaf, ok := e.LeafByID(cell.ID); ok {
+				e.SetSelection(leaf.End, leaf.End)
+			}
+		}
 	})
 }
 
