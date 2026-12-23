@@ -482,3 +482,27 @@ func TestMapAddChildTaskIsValid(t *testing.T) {
 		}
 	}
 }
+
+// The search button is lit while the search bar is open.
+func TestMapSearchButtonFollowsSearchBar(t *testing.T) {
+	_, _, tt := mountMap(t, xmindSample)
+	r, ok := tt.Find("查找节点")
+	if !ok {
+		t.Fatal("no search button")
+	}
+	fill := func() any {
+		tt.MoveTo(ui.Point{X: 5, Y: 400})
+		tt.Advance(time.Second)
+		return tt.Image().At(int(r.X+r.W/2), int(r.Y+3))
+	}
+	off := fill()
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.ClickAt(r.Center())
+	if fill() == off {
+		t.Error("the button does not show that the search bar is open")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if fill() != off {
+		t.Error("the button still looks pressed after the search bar closed")
+	}
+}

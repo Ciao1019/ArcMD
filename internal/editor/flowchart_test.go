@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/mermaid"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo/ui"
 )
@@ -246,5 +247,52 @@ func TestMermaidSourceStaysPutWhileTheDiagramChanges(t *testing.T) {
 				t.Fatalf("%s: typing %q should have changed the diagram's height", tc.name, s)
 			}
 		}
+	}
+}
+
+// TestDiagramHoverKeepsMarkersHollow checks the pixels of an emphasized table:
+// the ring of a cardinality symbol still shows the paper, and the rule under
+// the header stays inside the card.
+func TestDiagramHoverKeepsMarkersHollow(t *testing.T) {
+	e, tt := newTester("```mermaid\nerDiagram\n  USER ||--o{ ORDER : has\n  USER {\n    int id PK\n  }\n  ORDER {\n    int id PK\n  }\n```\n\nAfter")
+	tt.SetScale(4)
+	tt.Frame()
+	r := e.rows[0]
+	d := r.mermaid
+	b, _ := tt.Find("文档")
+	left, top := b.X+r.rect.X+(r.rect.W-d.W*r.mermaidScale)/2, b.Y+r.rect.Y+r.mermaidTop
+	at := func(x, y float32) ui.Point { return ui.Point{X: left + x*r.mermaidScale, Y: top + y*r.mermaidScale} }
+	pixel := func(p ui.Point) [3]uint32 {
+		cr, cg, cb, _ := tt.Image().At(int(p.X*4), int(p.Y*4)).RGBA()
+		return [3]uint32{cr >> 8, cg >> 8, cb >> 8}
+	}
+
+	var ring ui.Point
+	for _, op := range d.Ops {
+		if op.Path > 0 && op.Verbs == nil && op.Fill.Kind == mermaid.InkPaper {
+			ring = at(op.X+op.W/2, op.Y+op.H/2)
+		}
+	}
+	if ring == (ui.Point{}) {
+		t.Fatal("the relation should end in a ring")
+	}
+	table := d.Shapes[0]
+	beside := at(table.X-0.5, table.Y+table.DividerY)
+	paper, outside := pixel(ring), pixel(beside)
+
+	tt.MoveTo(at(table.X+table.W/2, table.Y+table.H/2))
+	for range 8 {
+		tt.Frame()
+		tt.Advance(40 * time.Millisecond)
+	}
+	tt.Frame()
+	if e.flowHover.node != 1 || e.flowHover.linear != 1 {
+		t.Fatalf("the table should be emphasized: %+v", e.flowHover)
+	}
+	if got := pixel(ring); got != paper {
+		t.Errorf("the ring turned from %v to %v", paper, got)
+	}
+	if got := pixel(beside); got != outside {
+		t.Errorf("the header rule reaches past the card: %v became %v", outside, got)
 	}
 }

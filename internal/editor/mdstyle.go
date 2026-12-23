@@ -65,6 +65,14 @@ var (
 	}
 )
 
+// inlineCSS only emits validated literals or known palette entries.
+func inlineCSS(value string, palette map[string]string) string {
+	if _, ok := document.ParseInlineHex(value); ok {
+		return value
+	}
+	return palette[value]
+}
+
 func validStyleName(name string, allowed []string) bool {
 	for _, item := range allowed {
 		if item == name {
@@ -86,11 +94,11 @@ func spanTagAndAttrs(s document.Style) (tag, attrs string) {
 	}
 	var css []string
 	var data []string
-	if hex := textColorHex[s.Color]; hex != "" {
+	if hex := inlineCSS(s.Color, textColorHex); hex != "" {
 		css = append(css, "color:"+hex)
 		data = append(data, `data-color="`+s.Color+`"`)
 	}
-	if hex := highlightHex[s.Background]; hex != "" {
+	if hex := inlineCSS(s.Background, highlightHex); hex != "" {
 		data = append(data, `data-text-bg="`+s.Background+`"`)
 		if s.Highlight == "" {
 			css = append(css, "background-color:"+hex)
@@ -314,10 +322,10 @@ func applyNodeRichStyle(n *xhtml.Node, style document.Style, allowLightGray bool
 			style.Color = c
 		}
 	}
-	if c := attr(n, "data-color"); validStyleName(c, document.TextColors) {
+	if c := attr(n, "data-color"); document.ValidInlineColor(c, document.TextColors) {
 		style.Color = c
 	}
-	if bg := attr(n, "data-text-bg"); validStyleName(bg, document.TextHighlights) {
+	if bg := attr(n, "data-text-bg"); document.ValidInlineColor(bg, document.TextHighlights) {
 		style.Background = bg
 	}
 	if h := attr(n, "data-highlight"); validStyleName(h, document.TextHighlights) {

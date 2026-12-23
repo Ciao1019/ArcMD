@@ -61,12 +61,10 @@ type MindMap struct {
 	selected         string
 	focusID          string
 	focusRoot        string
-	treeLoop         *ui.FrameLoop // the mounted view's update loop, woken by tree changes
-	foldShown        mapFoldState  // what the toolbar's fold button was built for
-	keyNode          string        // node picked with a click or arrow key; it takes Tab until it loses the focus
-	focusedNode      string        // node with the keyboard focus, or empty
-	historyFrom      string        // node that had the focus when the map ran undo or redo, until the next layout
-	newNode          string        // block the map just added, shown while still empty until the caret leaves it
+	keyNode          string // node picked with a click or arrow key; it takes Tab until it loses the focus
+	focusedNode      string // node with the keyboard focus, or empty
+	historyFrom      string // node that had the focus when the map ran undo or redo, until the next layout
+	newNode          string // block the map just added, shown while still empty until the caret leaves it
 	syncNewNode      string
 	headingsOnly     bool
 	syncHeadingsOnly bool
@@ -76,6 +74,7 @@ type MindMap struct {
 	fitRequested     bool
 	tree             mindmap.State
 	panX, panY       float32
+	paper            ui.Point // origin of the dotted paper in unscaled map coordinates
 	viewW, viewH     float32
 	zoom             float32
 	autoFit          bool
@@ -180,14 +179,6 @@ func (m *MindMap) HasFolded() bool {
 	return m.tree.HasFolded()
 }
 
-// mapFoldState is what decides the toolbar's fold button.
-type mapFoldState struct{ foldable, folded bool }
-
-func (m *MindMap) foldState() mapFoldState {
-	foldable := m.tree.HasFoldable()
-	return mapFoldState{foldable, foldable && m.tree.HasFolded()}
-}
-
 // HasFoldable reports whether the map has any branch that can be folded.
 func (m *MindMap) HasFoldable() bool {
 	return m.tree.HasFoldable()
@@ -195,6 +186,7 @@ func (m *MindMap) HasFoldable() bool {
 
 // CenterAndFit centers and fits the map into its viewport.
 func (m *MindMap) CenterAndFit() {
+	m.tree.Release()
 	m.autoFit = true
 	m.fitRequested = true
 	m.locatePending = true
@@ -1327,12 +1319,37 @@ func mapTableWidth(b *document.Block, limit float32) float32 {
 	return max(80, target)
 }
 
+// inView returns what the pane shows, in scaled diagram coordinates.
+func (m *MindMap) inView() ui.Rect {
+	return ui.Rect{X: -m.panX, Y: -m.panY, W: m.viewW, H: m.viewH}
+}
+
+// keepInView moves the map back by the least that leaves a part of it in view.
+func (m *MindMap) keepInView() {
+	d := m.tree.Reach(m.inView(), m.zoom)
+	m.panX += d.X
+	m.panY += d.Y
+}
+
 func (m *MindMap) pan(dx, dy float32) {
 	m.gestureChanged = true
 	m.autoFit = false
 	m.fitRequested = false
-	m.panX += dx
-	m.panY += dy
+	d := m.tree.Pan(m.inView(), m.zoom, dx, dy)
+	m.panX += d.X
+	m.panY += d.Y
+	if m.offset != nil {
+		m.offset.Set(ui.Point{X: m.panX, Y: m.panY})
+	}
+}
+
+// keepHeld moves the map back after a layout moved the held node, which so stays
+// where it is on the screen, as does the paper under it.
+func (m *MindMap) keepHeld(dx, dy float32) {
+	m.panX -= dx * m.zoom
+	m.panY -= dy * m.zoom
+	m.paper.X += dx
+	m.paper.Y += dy
 	if m.offset != nil {
 		m.offset.Set(ui.Point{X: m.panX, Y: m.panY})
 	}
@@ -1344,9 +1361,15 @@ func (m *MindMap) zoomAt(x, y, factor float32) {
 	}
 	next := min(3.0, max(.10, m.zoom*factor))
 	ratio := next / m.zoom
+	// What is under the pointer stays there. Beside the map that is the nearest
+	// point of its edge, or zooming in would push the map away.
+	x = min(max(x, m.panX), m.panX+m.tree.Width*m.zoom)
+	y = min(max(y, m.panY), m.panY+m.tree.Height*m.zoom)
 	m.panX = x - (x-m.panX)*ratio
 	m.panY = y - (y-m.panY)*ratio
 	m.zoom = next
+	// Around an empty spot the map can still go out of view.
+	m.keepInView()
 	m.gestureChanged = true
 	m.autoFit = false
 	m.fitRequested = false
@@ -1462,12 +1485,9 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 		}
 	})
 	// A document map can remain visible without a mounted writing surface.
-	// It refreshes only on a change, not every frame. The toolbar is built
-	// before the first layout, when no branch can fold yet, and a node's own
-	// fold toggle changes the tree without touching the document, so the
-	// fold button it shows is checked against the tree as well.
+	// It refreshes only on a change, not every frame.
 	loop := ui.OnFrame(func(ui.Frame) bool {
-		if m.doc != e.Doc || m.revision != e.Revision() || m.caret != e.Caret || m.resourceGen != e.resourceGeneration || m.foldShown != m.foldState() {
+		if m.doc != e.Doc || m.revision != e.Revision() || m.caret != e.Caret || m.resourceGen != e.resourceGeneration {
 			m.refresh()
 		}
 		return false
@@ -1476,15 +1496,7 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 		e.mapUpdates = make(map[*ui.FrameLoop]struct{})
 	}
 	e.mapUpdates[loop] = struct{}{}
-	m.treeLoop = loop
-	m.tree.OnInvalidate(loop.Start)
-	ui.OnCleanup(func() {
-		delete(e.mapUpdates, loop)
-		if m.treeLoop == loop {
-			m.treeLoop = nil
-			m.tree.OnInvalidate(nil)
-		}
-	})
+	ui.OnCleanup(func() { delete(e.mapUpdates, loop) })
 	revision := rev.Get
 	if m.zoom == 0 {
 		m.zoom = 1
@@ -1544,7 +1556,15 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 			p.Line(r.X, r.Y+r.H-0.5, r.X+r.W, r.Y+r.H-0.5, 1, t.Border.Alpha(.45))
 		})
 		controls.Children(func() {
-			ui.DynamicOn(revision, func(uint64) {
+			// A click counts only if the button it pressed is still there when it
+			// is let go, so the buttons are made again when one of them changes
+			// and not each time the map is.
+			type controlsKey struct{ bothSides, foldable, folded, searching bool }
+			ui.DynamicOn(func() controlsKey {
+				revision()
+				m.tree.Revision()
+				return controlsKey{bothSides, m.tree.HasFoldable(), m.tree.HasFolded(), m.searchOpen}
+			}, func(key controlsKey) {
 				if width >= 320 {
 					ui.Text(i18n.T("思维导图")).Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true), mygostyle.FontSize(12), mygostyle.FontWeight(500), mygostyle.TextColor(t.TextMuted))
 				} else {
@@ -1558,9 +1578,8 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 					m.locatePending = true
 					m.refresh()
 				})
-				m.foldShown = m.foldState()
-				if m.tree.HasFoldable() {
-					if m.tree.HasFolded() {
+				if key.foldable {
+					if key.folded {
 						mapControlButton("map-fold", iconMapExpand, i18n.T("全部展开")).OnClick(func() {
 							m.UnfoldAll()
 							m.locatePending = true
@@ -1579,11 +1598,13 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 					m.refresh()
 				})
 				if width >= 270 {
-					pct := fmt.Sprintf("%d%%", int(math.Round(float64(m.zoom*100))))
 					zb := ui.ButtonBase().Key("map-zoom-reset").Style(mygostyle.Height(24), mygostyle.Padding(0, 5, 0, 5), mygostyle.Radius(5), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(i18n.T("重置缩放")).Tooltip(i18n.T("重置缩放 (100%)")).KeepFocus()
 					zb.Style(mygostyle.Hover(mygostyle.Background(t.Text.Alpha(.06))))
 					zb.Children(func() {
-						ui.Text(pct).Style(mygostyle.FontSize(11), mygostyle.FontWeight(500), mygostyle.TextColor(t.TextMuted), mygostyle.NoWrap(true))
+						ui.Text(func() string {
+							revision()
+							return fmt.Sprintf("%d%%", int(math.Round(float64(m.zoom*100))))
+						}).Style(mygostyle.FontSize(11), mygostyle.FontWeight(500), mygostyle.TextColor(t.TextMuted), mygostyle.NoWrap(true))
 					})
 					zb.OnClick(func() {
 						m.autoFit = false
@@ -1598,13 +1619,11 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 					m.refresh()
 				})
 				mapControlButton("map-fit", iconMapCenter, i18n.T("居中并适应画布")).OnClick(func() {
-					m.autoFit = true
-					m.fitRequested = true
-					m.locatePending = true
+					m.CenterAndFit()
 					m.refresh()
 				})
 				searchBtn := mapControlButton("map-search", iconSearch, i18n.T("查找节点 (⌘F)")).Label(i18n.T("查找节点"))
-				if m.searchOpen {
+				if key.searching {
 					searchBtn.Style(mygostyle.Background(t.Text.Alpha(.08)))
 				}
 				searchBtn.OnClick(func() {
@@ -1668,11 +1687,11 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 				}
 				step := max(float32(16), 22*m.zoom)
 				dotColor := t.Text.Alpha(.055)
-				ox := float32(math.Mod(float64(m.panX), float64(step)))
+				ox := float32(math.Mod(float64(m.panX+m.paper.X*m.zoom), float64(step)))
 				if ox < 0 {
 					ox += step
 				}
-				oy := float32(math.Mod(float64(m.panY), float64(step)))
+				oy := float32(math.Mod(float64(m.panY+m.paper.Y*m.zoom), float64(step)))
 				if oy < 0 {
 					oy += step
 				}
@@ -1692,6 +1711,10 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 				}
 				ui.DynamicOn(func() mapLayoutKey { return mapLayoutKey{revision(), viewportSize.Get(), e.Caret, e.Revision()} }, func(key mapLayoutKey) {
 					v := ui.Rect{W: key.size.Width, H: key.size.Height}
+					resized := v.W != m.viewW || v.H != m.viewH
+					if resized {
+						m.tree.Release()
+					}
 					m.viewW, m.viewH = v.W, v.H
 					// Like StackMind's max-width:35em, this is a wrapping ceiling, not a
 					// node width. Leave room in the dock for the root and branch connectors.
@@ -1721,6 +1744,17 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 						reveal = true
 					}
 					id := m.selected
+					if reveal && m.tree.Held() {
+						// Writing goes on here, so this is now the node to keep in place.
+						m.tree.Hold(id)
+					}
+					// Where this node is and whether it is in view depends on its size,
+					// so an estimate will not do.
+					if body, i := m.bodies[id], m.itemIndex[id]; body != nil && i >= 0 && i < len(m.items) && body.needsMeasure(o) {
+						body.measure(o)
+						m.items[i].Width, m.items[i].Height = body.w, body.h
+						m.layoutRevision++
+					}
 					if !m.foldInitialized && len(m.items) > 0 {
 						m.foldInitialized = true
 						if len(m.items) > 80 {
@@ -1737,10 +1771,16 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 					pg := pageOf(o.Page, o.Theme)
 					m.updateMotion()
 					preparedThisFrame := 0
-					moreToPrepare := false
-					tree := mindmap.View(&m.tree, viewRoot, viewItems, mindmap.Options{
+					refreshing := false
+					refreshNext := func() {
+						if !refreshing {
+							refreshing = true
+							c.After(0, m.refresh)
+						}
+					}
+					mo := mindmap.Options{
 						LayoutRevision: m.layoutRevision, Colors: colors, MaxWidth: m.wrapWidth, Locate: locate, BothSides: bothSides, Zoom: m.zoom, Selected: id, FocusID: focusID, Reveal: reveal, Pan: m.pan, PanEnd: m.refresh,
-						Visible: ui.Rect{X: -m.panX, Y: -m.panY, W: v.W, H: v.H},
+						Moved: m.keepHeld, Viewport: m.inView,
 						Prepare: func(i int) bool {
 							item := &viewItems[i]
 							body := m.bodies[item.ID]
@@ -1752,7 +1792,7 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 								return false
 							}
 							if preparedThisFrame >= mapPrepareBudget && !isSelected {
-								moreToPrepare = true
+								refreshNext()
 								return false
 							}
 							body.measure(o)
@@ -1760,7 +1800,12 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 							if fullIdx, ok := m.itemIndex[item.ID]; ok && fullIdx >= 0 && fullIdx < len(m.items) {
 								m.items[fullIdx].Width, m.items[fullIdx].Height = body.w, body.h
 							}
+							m.layoutRevision++
 							preparedThisFrame++
+							if m.autoFit {
+								// Fit the map again, now that this size is known.
+								refreshNext()
+							}
 							return true
 						},
 						Chosen: func(id string) {
@@ -1808,11 +1853,10 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 						HighlightFill:        pg.FindMatch,
 						HighlightCurrentFill: pg.FindCurrent,
 						FoldLabel:            i18n.T("折叠"), UnfoldLabel: i18n.T("展开"),
-					})
-					if moreToPrepare || m.foldShown != m.foldState() {
-						c.After(0, m.refresh)
 					}
-					if m.autoFit && v.W > 0 && v.H > 0 && m.tree.Width > 0 && m.tree.Height > 0 {
+					// Only nodes in view are built, so the view is chosen first.
+					m.tree.Arrange(viewRoot, viewItems, mo)
+					if m.autoFit && !m.tree.Held() && v.W > 0 && v.H > 0 && m.tree.Width > 0 && m.tree.Height > 0 {
 						fit := min(1, min(v.W/m.tree.Width, v.H/m.tree.Height))
 						floor := float32(0.55)
 						if m.fitRequested {
@@ -1824,7 +1868,7 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 							if focusID != "" && m.focusID == "" {
 								m.focusID = focusID
 							}
-							c.After(0, m.refresh)
+							refreshNext()
 						}
 						m.panX = (v.W - m.tree.Width*next) / 2
 						m.panY = (v.H - m.tree.Height*next) / 2
@@ -1833,8 +1877,13 @@ func (m *MindMap) View(e *Editor, o Options, width float32, colors []mygostyle.C
 						}
 					} else if v.W > 0 && (reveal || locate) {
 						m.locate(v)
+					} else if v.W > 0 && resized {
+						m.keepInView()
 					}
-					offset := ui.NewSignal(ui.Point{X: m.panX, Y: m.panY})
+					mo.Zoom = m.zoom
+					tree := mindmap.View(&m.tree, viewRoot, viewItems, mo)
+					// keepHeld writes it as the tree is laid out, while the view is built.
+					offset := ui.NewSignal(ui.Point{X: m.panX, Y: m.panY}).OwnedWrite()
 					m.offset = offset
 					ui.OnCleanup(func() {
 						if m.offset == offset {

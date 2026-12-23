@@ -831,7 +831,7 @@ func (h *htmlImporter) walk(n *html.Node, style document.Style) {
 		}
 	} else {
 		props := mergedNodeCSSProps(n, h.classes)
-		style = applyCSSPropsStyle(props, attr(n, "data-mark") != "", !validStyleName(attr(n, "data-text-bg"), document.TextHighlights), style)
+		style = applyCSSPropsStyle(props, attr(n, "data-mark") != "", !document.ValidInlineColor(attr(n, "data-text-bg"), document.TextHighlights), style)
 		if n.DataAtom == atom.Font {
 			if col := attr(n, "color"); col != "" {
 				if c := matchTextColorCSS(col, false); c != "" {

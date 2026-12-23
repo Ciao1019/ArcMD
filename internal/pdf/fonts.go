@@ -181,6 +181,9 @@ func classifyFontFile(p string) (fontCandidate, bool) {
 
 	bold := strings.Contains(base, "bold") || strings.Contains(base, "semibold") || strings.Contains(base, "medium") || strings.Contains(base, "heavy") || strings.Contains(base, "-bd")
 	italic := strings.Contains(base, "italic") || strings.Contains(base, "oblique") || strings.Contains(base, "-it")
+	if b, i, ok := windowsFontStyle(base); ok {
+		bold, italic = b, i
+	}
 
 	score := 0
 	family := FontSans
@@ -224,6 +227,29 @@ func classifyFontFile(p string) (fontCandidate, bool) {
 		score += 4
 	}
 	return fontCandidate{path: p, family: family, bold: bold, italic: italic, cjk: cjk, score: score}, true
+}
+
+// windowsFontStyle reads the style of a font that comes with Windows from its
+// file name, which marks it with a letter or two after the family: segoeuib.ttf,
+// msyhbd.ttc, arialbi.ttf. Only known families count, because the same letters
+// mean other things elsewhere: simsunb.ttf is SimSun-ExtB, a regular face.
+func windowsFontStyle(base string) (bold, italic, ok bool) {
+	name := strings.TrimSuffix(base, filepath.Ext(base))
+	for _, family := range []string{"segoeui", "msyh", "deng", "arial", "times", "georgia", "consola"} {
+		mark, found := strings.CutPrefix(name, family)
+		if !found {
+			continue
+		}
+		switch mark {
+		case "b", "bd":
+			return true, false, true
+		case "i":
+			return false, true, true
+		case "z", "bi":
+			return true, true, true
+		}
+	}
+	return false, false, false
 }
 
 type type3GlyphKey struct {

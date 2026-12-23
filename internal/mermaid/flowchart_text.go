@@ -75,6 +75,10 @@ func (m *flowTextMeasurer) size(text string, size float32, bold bool) (w, h floa
 
 // fitNode wraps n's label to maxW and sizes its shape around it.
 func (m *flowTextMeasurer) fitNode(n *flowNode, maxW float32) {
+	if n.table != nil {
+		m.fitTable(n, maxW)
+		return
+	}
 	n.flowNodeText = flowNodeText{}
 	lines := splitLinesOutsideMath(n.label)
 	title := n.label

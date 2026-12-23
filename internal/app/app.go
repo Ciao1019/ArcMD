@@ -239,7 +239,9 @@ type App struct {
 	home     spaceHomeState
 	// qa is the panel of questions about the space (qa.go).
 	qa qaState
-	// rightPanelShown is the animated width of whichever right-side dock (QA or comments) is visible.
+	// gitPanel is the built-in Git right drawer (gitpanel.go, gitrail.go, gitanim.go).
+	gitPanel gitPanelState
+	// rightPanelShown is the animated width of whichever right-side dock (QA, comments, or Git) is visible.
 	rightPanelShown float32
 	lastRightPanel  uint8
 	// pager is the strip of spaces the sidebar pages along (spaceswitch.go),
@@ -546,6 +548,9 @@ func New(cfg Config) (*App, error) {
 	a.initPlugins()
 	a.reloadPlugins()
 	a.syncTree()
+	if !cfg.Phone {
+		a.syncGitSpace()
+	}
 	a.loadReadingPositions()
 	skipRestore := false
 	if guard := a.startupGuardPath(); guard != "" {
@@ -2283,6 +2288,7 @@ func (a *App) switchSpaceOnly(id string) bool {
 	a.renaming = ""
 	a.openAfterRename = ""
 	a.syncTree()
+	a.syncGitSpace()
 	a.ensureSplitRestored(next)
 	a.pager.swipe = 0
 	a.pagerSettle(a.spaceIndex(id), from)

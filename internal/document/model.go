@@ -31,10 +31,10 @@ import (
 // blockquotes with structured children, version 14 hierarchical list
 // numbering, version 15 table cell vertical alignment, version 16 separate
 // text backgrounds from highlights, version 17 table header row toggle,
-// explicit table pixel widths, and row heights, and version 18 table header
-// column toggle and table visual styles. Older documents are read and migrated
-// in memory, and written back only when edited.
-const CurrentVersion = 18 // Version 18 adds table header column toggle and table visual styles.
+// explicit table pixel widths, and row heights, version 18 table header
+// column toggle and table visual styles, and version 19 custom inline colors.
+// Older documents are migrated in memory and written back only when edited.
+const CurrentVersion = 19
 
 // TableStyle values for Block.TableStyle on table blocks.
 const (
@@ -150,8 +150,8 @@ type Style struct {
 	Code      bool   `json:"code,omitempty"`
 	Kbd       bool   `json:"kbd,omitempty"` // Keyboard key mark (version 9).
 	Link      string `json:"link,omitempty"`
-	// Color and Highlight name a text color and a highlight, one of
-	// TextColors and TextHighlights (version 3).
+	// Color and Background accept palette names or CSS hex literals.
+	// Highlight remains a separate, palette-only layer.
 	Color      string `json:"color,omitempty"`
 	Highlight  string `json:"highlight,omitempty"`
 	Background string `json:"background,omitempty"` // Text background beneath the highlight.
@@ -448,24 +448,31 @@ func (d *Document) linkFiles() {
 	walk(d.Blocks)
 }
 
-// unsupportedTextColors checks the same format boundary when loading an
-// older document and deciding whether an edit still fits its file format.
-func unsupportedTextColors(blocks []*Block, version int) bool {
+// textColorVersion returns the earliest format that preserves every inline
+// color, including those in nested blocks such as table cells.
+func textColorVersion(blocks []*Block) int {
+	version := 1
 	for _, b := range blocks {
 		if b == nil {
 			continue
 		}
 		for _, r := range b.Runs {
-			if version < 3 && (r.Style.Color != "" || r.Style.Highlight != "") ||
-				version < 16 && r.Style.Background != "" {
-				return true
+			st := r.Style
+			if strings.HasPrefix(st.Color, "#") || strings.HasPrefix(st.Background, "#") {
+				return 19
+			}
+			if st.Background != "" {
+				version = max(version, 16)
+			} else if st.Color != "" || st.Highlight != "" {
+				version = max(version, 3)
 			}
 		}
-		if unsupportedTextColors(b.Children, version) {
-			return true
+		version = max(version, textColorVersion(b.Children))
+		if version == 19 {
+			return version
 		}
 	}
-	return false
+	return version
 }
 
 // migrate brings a document of an older version to CurrentVersion. A
@@ -489,7 +496,7 @@ func (d *Document) migrate() error {
 	if d.Version < 2 && blockColor(d.Blocks) {
 		return errors.New("document: version 1 has no block colors")
 	}
-	if unsupportedTextColors(d.Blocks, d.Version) {
+	if d.Version < textColorVersion(d.Blocks) {
 		return fmt.Errorf("document: unsupported text color in version %d", d.Version)
 	}
 	var newer func([]*Block) bool
@@ -717,15 +724,14 @@ func (d *Document) encode(file bool) (string, error) {
 	if err := d.Validate(); err != nil {
 		return "", err
 	}
-	if file && !hasV18TableFields(d.Blocks) {
+	if file {
 		// Saves can run concurrently with editing. Only change the copy's header.
 		wire := *d
-		if hasV17TableFields(d.Blocks) {
+		wire.Version = max(15, textColorVersion(d.Blocks))
+		if wire.Version < 18 && hasV18TableFields(d.Blocks) {
+			wire.Version = 18
+		} else if wire.Version < 17 && hasV17TableFields(d.Blocks) {
 			wire.Version = 17
-		} else if unsupportedTextColors(d.Blocks, 15) {
-			wire.Version = 16
-		} else {
-			wire.Version = 15
 		}
 		d = &wire
 	}
@@ -1156,8 +1162,8 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 			if r.Style.Script != "" && r.Style.Script != "sup" && r.Style.Script != "sub" {
 				return errors.New("document: invalid script")
 			}
-			if r.Style.Color != "" && !oneOf(r.Style.Color, TextColors) || r.Style.Highlight != "" && !oneOf(r.Style.Highlight, TextHighlights) ||
-				r.Style.Background != "" && !oneOf(r.Style.Background, TextHighlights) {
+			if r.Style.Color != "" && !ValidInlineColor(r.Style.Color, TextColors) || r.Style.Highlight != "" && !oneOf(r.Style.Highlight, TextHighlights) ||
+				r.Style.Background != "" && !ValidInlineColor(r.Style.Background, TextHighlights) {
 				return errors.New("document: invalid text color")
 			}
 			if r.Style.Annotation != "" && !oneOf(r.Style.Annotation, Annotations) ||
@@ -1950,4 +1956,22 @@ func SplitCommentsByNewline(text string, comments []InlineComment) [][]InlineCom
 		out[idx] = append(out[idx], InlineComment{Offset: off, Text: c.Text})
 	}
 	return out
+}
+
+// ParseInlineHex accepts only literal #RRGGBB and #RRGGBBAA colors.
+// The same values can safely appear in HTML attributes and CSS declarations.
+func ParseInlineHex(value string) ([4]byte, bool) {
+	var rgba [4]byte
+	if (len(value) != 7 && len(value) != 9) || value[0] != '#' {
+		return rgba, false
+	}
+	rgba[3] = 255
+	_, err := hex.Decode(rgba[:], []byte(value[1:]))
+	return rgba, err == nil
+}
+
+// ValidInlineColor checks a nonempty foreground or background value.
+func ValidInlineColor(value string, palette []string) bool {
+	_, ok := ParseInlineHex(value)
+	return ok || oneOf(value, palette)
 }

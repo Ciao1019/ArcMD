@@ -11,10 +11,10 @@ const (
 	flowLoopHalf  float32 = 9
 )
 
-func flowLoopRoom(e flowEdge, horizontal bool) float32 {
-	room := flowLoopReach + 6
+func (l *flowLayout) loopRoom(e flowEdge) float32 {
+	room := flowLoopReach + l.markers + 6
 	if e.label != "" {
-		if horizontal {
+		if l.horizontal {
 			room += e.labelH
 		} else {
 			room += e.labelW + 4
@@ -103,9 +103,13 @@ func (l *flowLayout) draw(r *flowRouter) (Diagram, []int) {
 		if sameFlowEndpoint(e.from, e.to) {
 			box := r.endpointBox(e.from)
 			mid := (box.v0 + box.v1) / 2
-			out := box.u1 + loops[e.from] + flowLoopReach
-			loops[e.from] += flowLoopRoom(e, l.horizontal)
-			half := min(flowLoopHalf, (box.v1-box.v0)/2-2)
+			out := box.u1 + loops[e.from] + flowLoopReach + l.markers
+			half := flowLoopHalf + l.markers/3
+			if l.markers > 0 && loops[e.from] > 0 {
+				half += l.markers // around the loop before, clear of its markers
+			}
+			half = min(half, (box.v1-box.v0)/2-2)
+			loops[e.from] += l.loopRoom(e)
 			pts = [][2]float32{{box.u1, mid - half}, {out, mid - half}, {out, mid + half}, {box.u1, mid + half}}
 		} else {
 			pts = compactPolyline(r.routes[ei].pts)
@@ -127,6 +131,7 @@ func (l *flowLayout) draw(r *flowRouter) (Diagram, []int) {
 	blocked := l.placeEdgeLabels(&d, r, paths)
 	gaps := flowEdgeGaps(&d, bundles)
 	normalizeDiagramBounds(&d, flowOuterPad)
+	l.drawTitle(&d)
 	d.paint(looks, gaps, bundles)
 	return d, blocked
 }
@@ -217,8 +222,16 @@ func (l *flowLayout) drawNodes(d *Diagram, r *flowRouter, groupTone []uint8) ([]
 		case n.shape == ShapeStadium && !out[i]:
 			looks[i] = flowLook{tone: toneGreen, tinted: true}
 		}
+		if n.table != nil {
+			s.DividerY = n.table.headerH
+			looks[i].tone = n.table.tone
+		}
 		d.Shapes = append(d.Shapes, s)
 		shapes[i] = len(d.Shapes)
+		if n.table != nil {
+			n.drawTable(d, x, y)
+			continue
+		}
 
 		tw, th := n.size()
 		ty := y + (h-th)/2
@@ -352,8 +365,11 @@ func (l *flowLayout) placeEdgeLabels(d *Diagram, r *flowRouter, paths []int) []i
 			}
 			// Leave the corners and the arrowhead visible.
 			from, to := size/2+10, n-size/2-10
+			if i == 0 {
+				from += l.markers
+			}
 			if i+2 == len(pts) {
-				to -= 6
+				to -= 6 + l.markers
 			}
 			if from > to {
 				base += 150 + (from-to)*2

@@ -1080,6 +1080,7 @@ type Options struct {
 	HideHeader         bool
 	CompactMargins     bool
 	ShowWordBadge      bool
+	BottomRightAddon   func()
 	// Database Linked View embed integration callbacks.
 	LoadDatabase     func(target string) (*database.Store, dbview.Options, uint64, error)
 	OpenDatabase     func(target, viewID string, split bool)
@@ -1444,7 +1445,7 @@ func View(e *Editor, o Options) ui.Element {
 					e.focused = focused
 					if focused {
 						e.lastInput = c.Now()
-					} else {
+					} else if e.colors != nil && e.colors.picker == nil {
 						e.colors = nil
 					}
 					e.invalidate()
@@ -1654,6 +1655,7 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					handled := e.input(ev, services.Clipboard().Text, services.WriteClipboard, o.OpenLink)
 					if !handled && ev.Kind == canvasinput.Scroll && e.scrollVirtualPage(ev) {
+						mount.scrollbars.NotifyScroll(ev.DX, ev.DY)
 						if o.OnVirtualWheel != nil {
 							o.OnVirtualWheel()
 						}
@@ -2071,10 +2073,10 @@ func View(e *Editor, o Options) ui.Element {
 			return countBadge{true, rightReserve + minimapRoom, e.wordCount(), e.Doc.Goal, selStart, selEnd, selRev}
 		}, func(badge countBadge) {
 			if badge.enabled {
-				e.wordCornerBadge(badge.offset)
+				e.wordCornerBadge(badge.offset, o.BottomRightAddon)
 			}
 		})
-		uiscroll.Attach(scroll, uiscroll.Options{
+		mount.scrollbars = uiscroll.Attach(scroll, uiscroll.Options{
 			Vertical:   true,
 			Horizontal: true,
 			Track:      e.Scroll.Track(),
@@ -2186,6 +2188,31 @@ func View(e *Editor, o Options) ui.Element {
 		e.completeMenu(surface)
 		e.calcPopover(surface)
 		e.databasePickerControl(surface, o)
+	})
+	// Preserve input focus and pointer capture while a custom color is edited.
+	type colorMenuState struct {
+		panel  *inlineColorPanel
+		picker *inlinePicker
+		rev    uint64
+	}
+	ui.DynamicOn(func() colorMenuState {
+		rev := layoutUpdate.Get()
+		p := e.colors
+		if p == nil {
+			return colorMenuState{}
+		}
+		if !e.colorTargetActive(p.target) {
+			e.colors = nil
+			return colorMenuState{}
+		}
+		if p.picker != nil {
+			rev = 0
+		}
+		return colorMenuState{p, p.picker, rev}
+	}, func(st colorMenuState) {
+		if st.panel != nil {
+			st.panel.menu(surface, layoutUpdate)
+		}
 	})
 	ui.DynamicOn(func() tableToolbarKey {
 		layoutUpdate.Get()

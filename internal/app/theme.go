@@ -3118,3 +3118,177 @@ func commentColors(dark bool, look spaceLook) commentPalette {
 		btnCancelBg:    black.Alpha(0.18),
 	}
 }
+
+// gitPanelPalette defines the color tokens for the built-in Git right drawer
+// (Checkpoints timeline, Activity stream, diff squares, conflict preview, and
+// the commit/merge animation waves).
+type gitPanelPalette struct {
+	cardBg, cardBorder        style.Color
+	rowHover                  style.Color
+	chipBg, chipBorder        style.Color
+	noteBg, noteBorder        style.Color
+	rewindBg, rewindBorder    style.Color
+	rewindInk                 style.Color
+	composerBg                style.Color
+	composerBorder            style.Color
+	composerFocusRim          style.Color
+	pillBg, pillBorder        style.Color
+	segTrack, segTrackBorder  style.Color
+	segActiveBg, segActiveRim style.Color
+	segShadow                 style.Color
+	text, muted, subtle, line style.Color
+
+	railActive      style.Color
+	railActiveHalo  style.Color
+	railInactive    style.Color
+	railBranches    [4]style.Color
+	accent          style.Color
+	onAccent        style.Color
+	sendMutedBg     style.Color
+	sendMutedInk    style.Color
+	addInk, delInk  style.Color
+	sqAdd, sqDel    style.Color
+	sqEmpty         style.Color
+	conflict        style.Color
+	conflictBg      style.Color
+	conflictBorder  style.Color
+	ready           style.Color
+	readyBg         style.Color
+	readyBorder     style.Color
+	merged          style.Color
+	mergedBg        style.Color
+	mergedBorder    style.Color
+	progressBar     style.Color
+	popoverBg       style.Color
+	popoverBorder   style.Color
+	popoverShadow   style.Color
+	branchBadgeBg   style.Color
+	branchBadgeInk  style.Color
+	branchBadgeSide style.Color
+}
+
+func gitPanelColors(dark bool, look spaceLook) gitPanelPalette {
+	acc := accentFill(look)
+	if dark {
+		return gitPanelPalette{
+			cardBg:           style.Hex("#18191C"),
+			cardBorder:       white.Alpha(0.08),
+			rowHover:         white.Alpha(0.065),
+			chipBg:           white.Alpha(0.065),
+			chipBorder:       white.Alpha(0.09),
+			noteBg:           style.Hex("#141518"),
+			noteBorder:       white.Alpha(0.085),
+			rewindBg:         style.Hex("#26272B"),
+			rewindBorder:     white.Alpha(0.14),
+			rewindInk:        style.Hex("#F3F4F6"),
+			composerBg:       style.Hex("#1C1D20"),
+			composerBorder:   white.Alpha(0.10),
+			composerFocusRim: acc.Alpha(0.65),
+			pillBg:           style.Hex("#232428"),
+			pillBorder:       white.Alpha(0.11),
+			segTrack:         white.Alpha(0.05),
+			segTrackBorder:   white.Alpha(0.08),
+			segActiveBg:      white.Alpha(0.14),
+			segActiveRim:     white.Alpha(0.16),
+			segShadow:        black.Alpha(0.24),
+			text:             style.Hex("#ECEEF2"),
+			muted:            style.Hex("#8B909B"),
+			subtle:           style.Hex("#B3B8C2"),
+			line:             white.Alpha(0.075),
+			railActive:       style.Hex("#3B82F6"),
+			railActiveHalo:   style.Hex("#3B82F6").Alpha(0.28),
+			railInactive:     style.Hex("#4B505A"),
+			railBranches: [4]style.Color{
+				style.Hex("#3B82F6"),
+				style.Hex("#14B8A6"),
+				style.Hex("#8B5CF6"),
+				style.Hex("#F59E0B"),
+			},
+			accent:          style.Hex("#3B82F6"),
+			onAccent:        white,
+			sendMutedBg:     white.Alpha(0.10),
+			sendMutedInk:    white.Alpha(0.38),
+			addInk:          style.Hex("#4ADE80"),
+			delInk:          style.Hex("#F87171"),
+			sqAdd:           style.Hex("#22C55E"),
+			sqDel:           style.Hex("#EF4444"),
+			sqEmpty:         white.Alpha(0.16),
+			conflict:        style.Hex("#F59E0B"),
+			conflictBg:      style.Hex("#F59E0B").Alpha(0.14),
+			conflictBorder:  style.Hex("#F59E0B").Alpha(0.34),
+			ready:           style.Hex("#22C55E"),
+			readyBg:         style.Hex("#22C55E").Alpha(0.14),
+			readyBorder:     style.Hex("#22C55E").Alpha(0.32),
+			merged:          style.Hex("#A855F7"),
+			mergedBg:        style.Hex("#A855F7").Alpha(0.16),
+			mergedBorder:    style.Hex("#A855F7").Alpha(0.36),
+			progressBar:     style.Hex("#22C55E"),
+			popoverBg:       style.Hex("#202126"),
+			popoverBorder:   white.Alpha(0.12),
+			popoverShadow:   black.Alpha(0.45),
+			branchBadgeBg:   style.Hex("#3B82F6").Alpha(0.18),
+			branchBadgeInk:  style.Hex("#93C5FD"),
+			branchBadgeSide: white.Alpha(0.08),
+		}
+	}
+	return gitPanelPalette{
+		cardBg:           white.Alpha(0.95),
+		cardBorder:       black.Alpha(0.08),
+		rowHover:         black.Alpha(0.045),
+		chipBg:           style.Hex("#F4F5F7"),
+		chipBorder:       black.Alpha(0.08),
+		noteBg:           style.Hex("#F8F9FB"),
+		noteBorder:       black.Alpha(0.08),
+		rewindBg:         white,
+		rewindBorder:     black.Alpha(0.12),
+		rewindInk:        style.Hex("#18181B"),
+		composerBg:       white,
+		composerBorder:   black.Alpha(0.10),
+		composerFocusRim: acc.Alpha(0.60),
+		pillBg:           white,
+		pillBorder:       black.Alpha(0.10),
+		segTrack:         black.Alpha(0.045),
+		segTrackBorder:   black.Alpha(0.06),
+		segActiveBg:      white,
+		segActiveRim:     black.Alpha(0.07),
+		segShadow:        style.RGBA(15, 23, 42, 0.08),
+		text:             style.Hex("#18181B"),
+		muted:            style.Hex("#71717A"),
+		subtle:           style.Hex("#52525B"),
+		line:             black.Alpha(0.065),
+		railActive:       style.Hex("#2563EB"),
+		railActiveHalo:   style.Hex("#2563EB").Alpha(0.20),
+		railInactive:     style.Hex("#CBD5E1"),
+		railBranches: [4]style.Color{
+			style.Hex("#2563EB"),
+			style.Hex("#0D9488"),
+			style.Hex("#7C3AED"),
+			style.Hex("#D97706"),
+		},
+		accent:          style.Hex("#2563EB"),
+		onAccent:        white,
+		sendMutedBg:     black.Alpha(0.08),
+		sendMutedInk:    black.Alpha(0.35),
+		addInk:          style.Hex("#15803D"),
+		delInk:          style.Hex("#DC2626"),
+		sqAdd:           style.Hex("#16A34A"),
+		sqDel:           style.Hex("#DC2626"),
+		sqEmpty:         black.Alpha(0.13),
+		conflict:        style.Hex("#D97706"),
+		conflictBg:      style.Hex("#D97706").Alpha(0.12),
+		conflictBorder:  style.Hex("#D97706").Alpha(0.30),
+		ready:           style.Hex("#16A34A"),
+		readyBg:         style.Hex("#16A34A").Alpha(0.11),
+		readyBorder:     style.Hex("#16A34A").Alpha(0.28),
+		merged:          style.Hex("#9333EA"),
+		mergedBg:        style.Hex("#9333EA").Alpha(0.12),
+		mergedBorder:    style.Hex("#9333EA").Alpha(0.28),
+		progressBar:     style.Hex("#16A34A"),
+		popoverBg:       white,
+		popoverBorder:   black.Alpha(0.10),
+		popoverShadow:   style.RGBA(15, 23, 42, 0.16),
+		branchBadgeBg:   style.Hex("#2563EB").Alpha(0.11),
+		branchBadgeInk:  style.Hex("#1D4ED8"),
+		branchBadgeSide: black.Alpha(0.06),
+	}
+}
