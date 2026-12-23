@@ -24,9 +24,7 @@ func (m *MindMap) setFocusRoot(id string) {
 	}
 	m.focusRoot = id
 	m.layoutRevision++
-	m.autoFit = true
-	m.fitRequested = true
-	m.locatePending = true
+	m.CenterAndFit()
 }
 
 func (m *MindMap) setHeadingsOnly(on bool) {
@@ -35,9 +33,7 @@ func (m *MindMap) setHeadingsOnly(on bool) {
 	}
 	m.headingsOnly = on
 	m.layoutRevision++
-	m.autoFit = true
-	m.fitRequested = true
-	m.locatePending = true
+	m.CenterAndFit()
 }
 
 // viewTree returns the active root, flattened items and breadcrumb trail for
@@ -618,13 +614,11 @@ func (m *MindMap) buildNodeMenu(menu *PopupMenu, e *Editor, nodeID string, viewI
 		if m.tree.IsFolded(nodeID) {
 			GlassMenuItem(menu, iconChevron, i18n.T("展开子分支")).OnClick(func() {
 				m.tree.SetFolded(nodeID, false)
-				m.locatePending = true
 				m.refresh()
 			})
 		} else {
 			GlassMenuItem(menu, iconChevronUp, i18n.T("折叠子分支")).OnClick(func() {
 				m.tree.SetFolded(nodeID, true)
-				m.locatePending = true
 				m.refresh()
 			})
 		}
@@ -633,13 +627,11 @@ func (m *MindMap) buildNodeMenu(menu *PopupMenu, e *Editor, nodeID string, viewI
 		if m.tree.HasFoldedDescendant(viewItems, nodeID) {
 			GlassMenuItem(menu, iconMapExpand, i18n.T("展开所有子分支")).OnClick(func() {
 				m.tree.FoldSubtree(viewItems, nodeID, false)
-				m.locatePending = true
 				m.refresh()
 			})
 		} else {
 			GlassMenuItem(menu, iconMapCollapse, i18n.T("折叠所有子分支")).OnClick(func() {
 				m.tree.FoldSubtree(viewItems, nodeID, true)
-				m.locatePending = true
 				m.refresh()
 			})
 		}
