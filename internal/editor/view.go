@@ -4019,7 +4019,7 @@ func (e *Editor) hoveredToggleSummary(x, y float32) bool {
 }
 
 // hoverControl runs the hover control under a press, if any.
-func (e *Editor) hoverControl(x, y float32, clicks int) bool {
+func (e *Editor) hoverControl(x, y float32, clicks int, mods ui.Modifiers) bool {
 	in := func(r ui.Rect) bool { return x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H }
 	if e.clickFoldControl(x, y) {
 		return true
@@ -4047,7 +4047,7 @@ func (e *Editor) hoverControl(x, y float32, clicks int) bool {
 			return true
 		case d.kind == "pdf-embed" && d.id != "" && e.pdfControl(d, x, y):
 			return true
-		case d.kind == "table" && e.tableControl(d, x, y):
+		case d.kind == "table" && e.tableControl(d, x, y, mods):
 			return true
 		}
 	}
@@ -4084,12 +4084,10 @@ func (e *Editor) isTableCellSelected(d decoration, hasCellSel bool, rangeTableID
 	}
 	rSpan, cSpan := max(1, d.rowSpan), max(1, d.colSpan)
 	if e.tableSel.ok && e.tableSel.id == d.ownerID {
-		if e.tableSel.rows && e.tableSel.index >= d.rowIdx && e.tableSel.index < d.rowIdx+rSpan {
-			return true
+		if e.tableSel.rows {
+			return e.tableSel.intersects(d.rowIdx, rSpan)
 		}
-		if !e.tableSel.rows && e.tableSel.index >= d.colIdx && e.tableSel.index < d.colIdx+cSpan {
-			return true
-		}
+		return e.tableSel.intersects(d.colIdx, cSpan)
 	}
 	if hasCellSel && rangeTableID == d.ownerID {
 		if d.rowIdx <= cr.Row1 && d.rowIdx+rSpan > cr.Row0 && d.colIdx <= cr.Col1 && d.colIdx+cSpan > cr.Col0 {
@@ -4452,7 +4450,7 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 	if ev.Kind == canvasinput.PointerDown && ev.Button == 0 {
 		e.commitFrontmatterEdit()
 		e.closeHeader()
-		if e.hoverControl(ev.X, ev.Y, ev.Clicks) {
+		if e.hoverControl(ev.X, ev.Y, ev.Clicks, ev.Mods) {
 			return true
 		}
 		if hit := e.resizerAt(ev.X, ev.Y); hit != nil {

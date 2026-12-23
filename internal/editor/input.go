@@ -348,7 +348,8 @@ func (e *Editor) Wrap(marker string) {
 				r = document.CellRange{Row0: sel.index, Col0: 0, Row1: sel.index, Col1: len(d.cols) - 2}
 			}
 			e.UnmarkText()
-			e.Engine.ToggleCells(sel.id, r, mark)
+			e.Engine.ToggleCells(sel.id, sel.formatTarget(r), mark)
+			e.reveal = false
 			e.sync()
 			return
 		}
@@ -375,7 +376,7 @@ func (e *Editor) ClearFormatting() {
 		if sel.rows {
 			r = document.CellRange{Row0: sel.index, Col0: 0, Row1: sel.index, Col1: len(d.cols) - 2}
 		}
-		e.Engine.ClearCellsFormatting(sel.id, r)
+		e.Engine.ClearCellsFormatting(sel.id, sel.formatTarget(r))
 	} else {
 		e.Engine.ClearFormatting()
 	}
@@ -383,7 +384,7 @@ func (e *Editor) ClearFormatting() {
 	e.markPop.open = false
 	e.drawIn = annotationReveal{}
 	e.sync()
-	e.reveal = true
+	e.reveal = !e.tableSel.ok
 	e.Focus()
 }
 
@@ -574,6 +575,10 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		return false
 	}
 	cmd := e.boundCommand(mods, key)
+	// Single-line commands must not silently act on just the last handle.
+	if e.tableSel.multi != nil && (cmd == "move-line-up" || cmd == "move-line-down") {
+		return true
+	}
 	if e.tableSel.ok && !isTableLineCommand(cmd) {
 		// A selected row or column takes Backspace, Delete, line moves, and
 		// inline formatting commands; standard Cmd edit commands fall through
@@ -760,11 +765,11 @@ handleTableCellPassedThrough:
 		return true
 	case "highlight":
 		e.Wrap("==")
-		e.reveal = true
+		e.reveal = !e.tableSel.ok
 		return true
 	case "code":
 		e.Wrap("`")
-		e.reveal = true
+		e.reveal = !e.tableSel.ok
 		return true
 	case "clear-format":
 		e.ClearFormatting()
