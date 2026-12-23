@@ -21,8 +21,9 @@ import (
 const (
 	// tableBar is the thickness of the bars; tableBarGap parts them from
 	// the grid.
-	tableBar    = 10
-	tableBarGap = 4
+	tableBar         = 10
+	tableBarGap      = 4
+	tableStickyInset = tableBar + tableBarGap + 4
 )
 
 // tableSelection is a selected row or column of a table.
@@ -100,6 +101,80 @@ func (e *Editor) barsShown(d decoration) bool {
 	return e.hovered(ui.Rect{X: d.rect.X - 24, Y: d.rect.Y - 24, W: d.rect.W + 24, H: d.rect.H + 24}, 0)
 }
 
+// stickyTableTop returns the displayed first-row Y and pinned height in
+// document coordinates. The table bottom pushes the header out of view.
+func (e *Editor) stickyTableTop(d decoration) (float32, float32) {
+	top := d.rect.Y
+	if e.printing || e.viewport <= 0 || len(d.rows) < 3 || e.dragID != "" {
+		return top, 0
+	}
+	h := float32(0)
+	if d.hasHeaderRow {
+		h = d.rows[1] - d.rows[0]
+		// A tall header must not prevent access to the body.
+		if h > e.viewport/2 {
+			h = 0
+		}
+	}
+	inset := float32(0)
+	if !e.ReadOnly && (h > 0 || e.barsShown(d)) {
+		inset = tableStickyInset
+	}
+	if h == 0 && inset == 0 {
+		return top, 0
+	}
+	y := min(e.Scroll.Y()+inset, top+d.rect.H-h)
+	if y <= top || y+h <= e.Scroll.Y() {
+		return top, 0
+	}
+	return y, h
+}
+
+func (e *Editor) behindTableHeader(d decoration, y float32) bool {
+	top, h := e.stickyTableTop(d)
+	return top > d.rect.Y && y >= e.Scroll.Y() && y < top+h
+}
+
+// Keep a body caret clear of the pinned row when scrolling it into view.
+func (e *Editor) caretTopMargin() float32 {
+	const margin = 20
+	cr := e.rowAt(e.Caret)
+	if cr == nil || cr.leaf.Block.Kind != "cell" {
+		return margin
+	}
+	d, ok := e.tableDecoration(cr.leaf.Owner)
+	if !ok || cr.rect.Y <= d.rect.Y {
+		return margin
+	}
+	if top, h := e.stickyTableTop(d); top > d.rect.Y {
+		return max(margin, top+h-e.Scroll.Y()+4)
+	}
+	return margin
+}
+
+// headerPoint maps the pinned copy back to the original editable cells.
+func (e *Editor) headerPoint(x, y float32) float32 {
+	if y > e.Scroll.Y()+e.viewport/2+tableStickyInset {
+		return y
+	}
+	for i := range e.decorationSpace.between(y-1, y+1) {
+		d := e.indexedDecoration(i)
+		if d.kind != "table" || x < d.rect.X || x > d.rect.X+d.rect.W {
+			continue
+		}
+		top, h := e.stickyTableTop(*d)
+		if h > 0 && y >= top && y < top+h {
+			return d.rect.Y + (y - top)
+		}
+	}
+	return y
+}
+
+func (e *Editor) columnControls(d decoration) decoration {
+	d.rect.Y, _ = e.stickyTableTop(d)
+	return d
+}
+
 // hoveredPin is the boundary pin under the pointer, if any.
 func (e *Editor) hoveredPin(d decoration) (cols bool, k int, ok bool) {
 	p := e.pointer
@@ -107,10 +182,14 @@ func (e *Editor) hoveredPin(d decoration) (cols bool, k int, ok bool) {
 		return false, 0, false
 	}
 	near := func(r ui.Rect) bool { return p.X >= r.X && p.X <= r.X+r.W && p.Y >= r.Y && p.Y <= r.Y+r.H }
+	controls := e.columnControls(d)
 	for k := range d.cols {
-		if near(pin(d, true, k)) {
+		if near(pin(controls, true, k)) {
 			return true, k, true
 		}
+	}
+	if e.behindTableHeader(d, p.Y) {
+		return false, 0, false
 	}
 	for k := range d.rows {
 		if near(pin(d, false, k)) {
@@ -702,9 +781,17 @@ func (e *Editor) focusBlockAfterTable(position int) bool {
 // paintTables draws the bars, pins, dashed seam previews, row/column drag slots,
 // and live column-width resize feedback.
 func (e *Editor) paintTables(p *ui.Painter, bounds ui.Rect) {
+	e.paintTableOverlay(p, bounds, "")
+}
+
+// The pinned copy shares the original table's selection and handle painting.
+func (e *Editor) paintTableOverlay(p *ui.Painter, bounds ui.Rect, only string) {
 	pg := e.page
 	for i := range e.visibleDecorations(24) {
 		d := *e.indexedDecoration(i)
+		if only != "" && d.id != only {
+			continue
+		}
 		// Include the bars and insertion pins above and beside the table.
 		if d.kind != "table" || d.rect.Y+d.rect.H+24 < e.Scroll.Y() || d.rect.Y-24 > e.Scroll.Y()+e.viewport || len(d.cols) < 2 || !e.barsShown(d) {
 			continue
@@ -790,7 +877,7 @@ func (e *Editor) paintTables(p *ui.Painter, bounds ui.Rect) {
 		if e.resizing != nil && e.resizing.id == d.id {
 			e.paintColumnResizePreview(p, bounds, d, ownerDY)
 		}
-		if cols, k, ok := e.hoveredPin(d); ok {
+		if cols, k, ok := e.hoveredPin(d); ok && only == "" {
 			r := offset(pin(d, cols, k))
 			if cols {
 				slot := ui.Rect{X: r.X + 4, Y: bounds.Y + d.rect.Y + ownerDY, W: 8, H: d.rect.H}
@@ -897,6 +984,13 @@ func (e *Editor) tableControl(d decoration, x, y float32) bool {
 	if len(d.cols) < 2 || !e.barsShown(d) {
 		return false
 	}
+	if e.behindTableHeader(d, y) {
+		top, _ := e.stickyTableTop(d)
+		if y >= top {
+			return x >= d.rect.X-tableStickyInset && x < d.rect.X
+		}
+		y -= top - d.rect.Y
+	}
 	in := func(r ui.Rect) bool { return x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H }
 	insert := func(cols bool, k int) {
 		e.tableSel = tableSelection{}
@@ -993,6 +1087,7 @@ func (e *Editor) selectedTableCell() (string, document.CellRange, *document.Bloc
 // tableCellEdgeAt reports whether (x, y) lies in a table cell's inner left
 // selection margin, clear of the column border resizer and row height border.
 func (e *Editor) tableCellEdgeAt(x, y float32) (tableID, cellID string, ok bool) {
+	y = e.headerPoint(x, y)
 	if e.ReadOnly || e.dragging || e.dragID != "" || e.resizing != nil || e.tableDrag.holding || e.tableColDrag.holding {
 		return "", "", false
 	}
@@ -1456,6 +1551,9 @@ func (e *Editor) lineToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64]
 		idx := min(max(0, st.index), max(0, len(d.cols)-2))
 		above := d.rect.Y - tableBarGap - tableBar - 46
 		below := d.rect.Y + d.rect.H + 6
+		if top, h := e.stickyTableTop(d); top > d.rect.Y {
+			below = top + h + 6
+		}
 		return e.clampTableToolbarRect(surface, d.cols[idx], above, below, barW)
 	}
 	posX := func() float32 { x, _ := barPos(); return x }
