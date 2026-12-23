@@ -346,7 +346,7 @@ func (e *Editor) Wrap(marker string) {
 	}
 	marks := map[string]string{"**": "bold", "*": "italic", "~~": "strike", "`": "code", "_": "underline", "==": "highlight", "<kbd>": "kbd"}
 	if mark, ok := marks[marker]; ok {
-		if id, r, ok := e.cellRange(); ok {
+		if id, r, ok := e.formattingCellRange(); ok {
 			e.UnmarkText()
 			e.Engine.ToggleCells(id, r, mark)
 			e.sync()
@@ -378,7 +378,7 @@ func (e *Editor) ClearFormatting() {
 	e.UnmarkText()
 	if len(e.blocks.ids) > 0 {
 		e.Engine.ClearBlocksFormatting(e.BlockSelection())
-	} else if id, r, ok := e.cellRange(); ok {
+	} else if id, r, ok := e.formattingCellRange(); ok {
 		e.Engine.ClearCellsFormatting(id, r)
 	} else if d, ok := e.selectedLine(); ok {
 		sel := e.tableSel
@@ -415,6 +415,19 @@ func (e *Editor) command(command string, read func() string, write func(string))
 			return true
 		}
 		e.tableHint = tableSelection{}
+	}
+	// A focus border preserves an insertion point, not a cell selection.
+	// Pasting resumes text editing. Empty copy and cut leave focus intact.
+	if e.tableCellSel.focusOnly {
+		switch command {
+		case "copy", "copyPlain", "cut":
+			if e.Anchor == e.Caret {
+				return true
+			}
+			e.clearTableCellSel()
+		case "paste", "pasteAndMatchStyle":
+			e.clearTableCellSel()
+		}
 	}
 	// Copy leaves the page where the reader scrolled, even when the
 	// selected text is now offscreen.

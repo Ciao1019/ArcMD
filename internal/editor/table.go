@@ -961,6 +961,40 @@ func (e *Editor) tableControl(d decoration, x, y float32) bool {
 	return false
 }
 
+// tableLineEntry chooses an edge of the active line. For columns prefer
+// fully visible body rows so keyboard navigation stays in the viewport.
+func (e *Editor) tableLineEntry(d decoration, line tableSelection, backward bool) (int, int) {
+	row, col := line.index, 0
+	if line.rows {
+		if backward {
+			col = len(d.cols) - 2
+		}
+	} else {
+		col = line.index
+		start, end := e.tableBodyTop(d), e.Scroll.Y()+e.viewport
+		if d.hasHeaderRow && len(d.rows) > 2 {
+			start = max(start, d.rows[1])
+		}
+		first, atEdge := slices.BinarySearch(d.rows, start)
+		last, exact := slices.BinarySearch(d.rows, end)
+		if !exact {
+			last--
+		}
+		// Row edges are exclusive at the bottom. If the only visible
+		// cell is taller than the window, use the intersecting row.
+		row = first
+		if first >= last {
+			if !atEdge {
+				row = max(0, first-1)
+			}
+		} else if backward {
+			row = last - 1
+		}
+		row = min(row, len(d.rows)-2)
+	}
+	return row, col
+}
+
 // SelectTableLine selects row (rows) or column index of table id, as a
 // press on its bar does.
 func (e *Editor) SelectTableLine(id string, rows bool, index int) {
@@ -1152,34 +1186,7 @@ func (e *Editor) enterTableHint(backward bool) bool {
 	if !ok || table == nil || len(d.rows) < 2 || len(d.cols) < 2 {
 		return false
 	}
-	row, col := hint.index, 0
-	if hint.rows {
-		if backward {
-			col = len(d.cols) - 2
-		}
-	} else {
-		col = hint.index
-		start, end := e.tableBodyTop(d), e.Scroll.Y()+e.viewport
-		if d.hasHeaderRow && len(d.rows) > 2 {
-			start = max(start, d.rows[1])
-		}
-		first, atEdge := slices.BinarySearch(d.rows, start)
-		last, exact := slices.BinarySearch(d.rows, end)
-		if !exact {
-			last--
-		}
-		// Row edges are exclusive at the bottom. If the only visible
-		// cell is taller than the window, use the intersecting row.
-		row = first
-		if first >= last {
-			if !atEdge {
-				row = max(0, first-1)
-			}
-		} else if backward {
-			row = last - 1
-		}
-		row = min(row, len(d.rows)-2)
-	}
+	row, col := e.tableLineEntry(d, hint, backward)
 	target := tableCellAnchorBlock(table, row, col)
 	if target == nil || !e.selectTableCell(hint.id, target.ID, true) {
 		return false
@@ -1307,6 +1314,14 @@ func (e *Editor) restoreTableDeleteFocus(before *document.Document, original str
 		sel.multi = &tableLineSet{indices: removed}
 	}
 	e.focusAfterTableDelete(sel, original, visible)
+}
+
+// A focus border is drawn like a selection but formats only future input.
+func (e *Editor) formattingCellRange() (string, document.CellRange, bool) {
+	if e.tableCellSel.focusOnly {
+		return "", document.CellRange{}, false
+	}
+	return e.cellRange()
 }
 
 // cellRange is the rectangle of cells currently selected: either an explicit
