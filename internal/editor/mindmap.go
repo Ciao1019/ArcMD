@@ -61,7 +61,7 @@ type MindMap struct {
 	selected         string
 	focusID          string
 	focusRoot        string
-	keyNode          string // node picked with a click or arrow key; it takes Tab until it loses the focus
+	keyNode          string // node picked with a click, an arrow key or a search; it takes Tab until it loses the focus
 	focusedNode      string // node with the keyboard focus, or empty
 	historyFrom      string // node that had the focus when the map ran undo or redo, until the next layout
 	newNode          string // block the map just added, shown while still empty until the caret leaves it

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -618,6 +619,111 @@ func TestMapUndoMoveStaysOnBranch(t *testing.T) {
 			if strings.Contains(got, "## "+name) == (name == c.picked) {
 				t.Errorf("Delete on %s left\n%s", c.picked, got)
 				break
+			}
+		}
+	}
+}
+
+// F2 goes on writing where the node's text ends.
+func TestMapF2EditsAtEnd(t *testing.T) {
+	for _, c := range []struct{ md, node, want string }{
+		{"- 回归测试\n- 上线检查", "回归测试", "- 回归测试9\n- 上线检查"},
+		{"## 验收\n\n- 上线检查", "验收", "## 验收9"},
+		{"> 第一段\n>\n> 第二段", "第一段", "> 第一段9"},
+	} {
+		ed := New("# 根\n\n" + c.md)
+		m := &MindMap{}
+		opts := Options{Theme: ui.LightTheme()}
+		tt := ui.NewTester(func() {
+			opts.Theme = ui.Current().Theme()
+			ui.Row().Children(func() {
+				ui.Column().Style(mygostyle.Width(500), mygostyle.Height(700)).Children(func() { View(ed, opts) })
+				ui.Column().Style(mygostyle.Width(600), mygostyle.Height(700)).Children(func() {
+					m.View(ed, opts, 600, nil, false, func(bool) {}, "", nil)
+				})
+			})
+		}, 1100, 700)
+		settle(tt)
+		id := blockWithText(t, ed, c.node)
+		m.selected, m.focusID, m.keyNode = id, id, id
+		m.refresh()
+		settle(tt)
+		tt.Key(0, ui.KeyF2)
+		settle(tt)
+		tt.Type("9")
+		settle(tt)
+		if got := ExportMarkdown(ed.Doc); !strings.Contains(got, c.want) {
+			t.Errorf("F2 on %s, then typing 9, gave\n%s", c.node, got)
+		}
+	}
+}
+
+// The search bar counts from the node that is lit, also when it opens again
+// with the last query.
+func TestMapSearchGoesOnFromSelectedMatch(t *testing.T) {
+	ed, m, tt := mountMap(t, "# 根\n\n- 目标1\n- 目标2\n- 其他\n- 目标3\n- 目标4")
+	settle(tt)
+	at := func(when, text string, index int) {
+		t.Helper()
+		settle(tt)
+		if got := ed.blockByID(m.selected).Text(); got != text || m.searchIndex != index {
+			t.Errorf("%s: on %s, counted as %d; want %s, %d", when, got, m.searchIndex+1, text, index+1)
+		}
+	}
+	click := func(text string) {
+		t.Helper()
+		if err := tt.Click(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click("其他")
+	settle(tt)
+	tt.Key(ui.Cmd, ui.KeyF)
+	settle(tt)
+	tt.Type("目标")
+	at("typing", "目标1", 0)
+	tt.Key(0, ui.KeyEnter)
+	tt.Key(0, ui.KeyEnter)
+	at("two steps", "目标3", 2)
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	tt.Key(ui.Cmd, ui.KeyF)
+	at("opened again", "目标3", 2)
+	tt.Key(0, ui.KeyEnter)
+	at("next", "目标4", 3)
+	click("目标2")
+	at("picked another match", "目标2", 1)
+	click("其他")
+	settle(tt)
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	tt.Key(ui.Cmd, ui.KeyF)
+	settle(tt)
+	tt.Key(0, ui.KeyEnter)
+	at("first step from another node", "目标1", 0)
+}
+
+// Closing the search leaves the found node picked, so Tab adds a child to it.
+func TestMapTabAfterSearchAddsChild(t *testing.T) {
+	ed, _, tt := mountMap(t, xmindSample)
+	settle(tt)
+	if err := tt.Click("架构拆分"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	tt.Key(ui.Cmd, ui.KeyF)
+	settle(tt)
+	tt.Type("压测")
+	settle(tt)
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	tt.Key(0, ui.KeyTab)
+	settle(tt)
+	blocks := ed.Doc.Blocks
+	for i, b := range blocks {
+		if b.Text() == "网关压测" {
+			if i+1 == len(blocks) || blocks[i+1].Text() != "" || blocks[i+1].Indent != b.Indent+1 {
+				t.Errorf("Tab on the found node gave\n%s", ExportMarkdown(ed.Doc))
 			}
 		}
 	}

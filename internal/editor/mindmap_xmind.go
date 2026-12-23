@@ -34,8 +34,8 @@ func (m *MindMap) handleNodeKey(e *Editor, nodeID string, ev ui.KeyEvent) bool {
 	switch {
 	case ev.Mods == 0 && ev.Key == ui.KeyTab && canEdit:
 		// Nodes are focusable buttons, so Tab also walks the focus through
-		// them. Only a node picked with a click or the arrow keys takes Tab;
-		// one merely reached with Tab passes it on.
+		// them. Only a node picked with a click, the arrow keys or a search
+		// takes Tab; one merely reached with Tab passes it on.
 		if nodeID != m.keyNode {
 			return false
 		}
@@ -93,6 +93,9 @@ func (m *MindMap) handleNodeKey(e *Editor, nodeID string, ev ui.KeyEvent) bool {
 		}
 	case ev.Mods == 0 && ev.Key == ui.KeyF2 && e != nil && nodeID != "__map_root__":
 		e.RevealBlock(nodeID)
+		end := e.Engine.LeafAt(e.Caret).End
+		e.Engine.SetSelection(end, end)
+		e.sync()
 		m.refresh()
 		return true
 	}
@@ -152,6 +155,7 @@ func (m *MindMap) CloseSearch() {
 	m.searchIndex = 0
 	if m.selected != "" {
 		m.focusID = m.selected
+		m.keyNode = m.selected
 	}
 	m.refresh()
 }
@@ -173,7 +177,10 @@ func (m *MindMap) refreshSearchMatches(e *Editor, viewRoot mindmap.Item, viewIte
 		}
 	}
 	m.searchMatches = matches
-	if len(matches) == 0 {
+	if i := slices.Index(matches, m.selected); i >= 0 {
+		// Count from the lit node, also after a click or when the bar opens again.
+		m.searchIndex = i
+	} else if len(matches) == 0 {
 		m.searchIndex = 0
 	} else if m.searchIndex >= len(matches) {
 		m.searchIndex = 0
@@ -231,9 +238,9 @@ func (m *MindMap) stepSearchMatch(e *Editor, viewItems []mindmap.Item, delta int
 	if len(m.searchMatches) == 0 {
 		return
 	}
-	m.searchIndex = (m.searchIndex + delta) % len(m.searchMatches)
-	if m.searchIndex < 0 {
-		m.searchIndex += len(m.searchMatches)
+	// From a node that is no match, the first step shows the counted one.
+	if m.searchMatches[m.searchIndex] == m.selected {
+		m.searchIndex = (m.searchIndex + delta + len(m.searchMatches)) % len(m.searchMatches)
 	}
 	m.jumpToSearchMatch(e, viewItems)
 	m.refresh()
@@ -293,8 +300,8 @@ func (m *MindMap) searchOverlay(e *Editor, o Options, paneW float32, revision fu
 		})
 		in.OnChange(func() {
 			viewRoot, viewItems, _ := m.viewTree()
-			m.searchIndex = 0
 			m.refreshSearchMatches(e, viewRoot, viewItems)
+			m.searchIndex = 0
 			m.jumpToSearchMatch(e, viewItems)
 			m.refresh()
 		})
