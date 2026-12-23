@@ -253,11 +253,281 @@ func (vp *VectorPage) DrawCircle(cx, cy, r float64, fill, stroke [4]uint8, lineW
 	vp.DrawPath(segs, fill, stroke, lineWidth, false)
 }
 
+// TextRun describes one positioned text cluster in top-down PDF points.
+type TextRun struct {
+	Text      string
+	X         float64 // left edge of the cluster's layout slot
+	W         float64 // available slot width in PDF points
+	BaselineY float64 // top-down baseline Y; <= 0 falls back to default baselineY
+}
+
 // DrawText draws vector outlined glyphs (with /ToUnicode support) positioned
 // from (x, baselineY). A positive targetW fits math runs to their measured
-// advance. Prose uses mild horizontal scaling for small font differences.
+// advance. Prose uses horizontal scaling to stay within targetW without
+// stretching narrow text across wider containers.
 func (vp *VectorPage) DrawText(text string, x, baselineY, targetW, size float64, style TextStyle, c [4]uint8) {
 	vp.drawText(text, 0, x, baselineY, targetW, size, style, c)
+}
+
+// DrawPositionedText draws shaped text clusters at their laid-out positions.
+// When a glyph from the PDF font is wider than its layout slot (for example,
+// full-width CJK punctuation compressed by the native shaper), empty
+// sidebearings are trimmed first so the ink fits without overlap or distortion;
+// horizontal scaling is applied only if the ink still exceeds the slot.
+func (vp *VectorPage) DrawPositionedText(runs []TextRun, baselineY, size float64, style TextStyle, c [4]uint8) {
+	if len(runs) == 0 || size <= 0 || c[3] == 0 {
+		return
+	}
+	type placedPiece struct {
+		isType3 bool
+		alias   string
+		objID   int
+		code    byte
+		ascii   byte
+		x, y    float64
+		advW    float64 // effective advance in PDF points after Tz
+		tz      float64
+		tc      float64 // extra character spacing (PDF Tc) to bridge CoreText inter-glyph padding
+		oblique bool    // synthetic oblique shear when italic was requested on an upright face
+	}
+	isMath := style.Family == FontMath || style.Family == FontMathItalic || style.Family == FontMathAMS
+	wantOblique := style.Italic && !isMath
+	pieces := make([]placedPiece, 0, len(runs))
+	var rs []rune
+	for _, run := range runs {
+		rs = rs[:0]
+		for _, r := range run.Text {
+			if r == '\u200b' || r == '\ufeff' || r == '\r' || r == '\n' {
+				continue
+			}
+			rs = append(rs, r)
+		}
+		if len(rs) == 0 {
+			continue
+		}
+		by := run.BaselineY
+		if by <= 0 {
+			by = baselineY
+		}
+		if len(rs) == 1 {
+			r := rs[0]
+			if ref, ok := vp.writer.fm.resolveRune(r, r, style, vp.writer.allocID); ok {
+				useRef := ref
+				drawX := run.X
+				tz := 100.0
+				glyphW := ref.width * size
+				if run.W > 0.1 && glyphW > run.W+0.05 && ref.hasInk {
+					lsb := max(0.0, ref.minX*size)
+					rsb := max(0.0, glyphW-ref.maxX*size)
+					minPad := 0.03 * size
+					keepL := min(lsb, minPad)
+					keepR := min(rsb, minPad)
+					availL := lsb - keepL
+					availR := rsb - keepR
+					avail := availL + availR
+					if avail > 0.15*glyphW {
+						if cref, cok := vp.writer.fm.resolveCompactRune(r, r, style, vp.writer.allocID); cok {
+							useRef = cref
+						}
+						cw := useRef.width * size
+						if cw <= run.W+0.05 {
+							drawX = run.X + (run.W-cw)*(availL/avail)
+						} else {
+							drawX = run.X
+							tz = max(35.0, 100.0*(run.W/cw))
+						}
+					} else {
+						excess := glyphW - run.W
+						trim := min(excess, avail)
+						if avail > 0 && trim > 0 {
+							drawX = run.X - trim*(availL/avail)
+						}
+						if remW := glyphW - trim; remW > run.W+0.05 {
+							tz = max(35.0, 100.0*(run.W/remW))
+						}
+					}
+				}
+				advW := useRef.width * size * (tz / 100.0)
+				tc := 0.0
+				if run.W > advW+0.15 && r != ' ' && r != '\t' && r != '\u00a0' {
+					tc = (run.W - (drawX - run.X) - advW) / (tz / 100.0)
+					if tc < 0.15 {
+						tc = 0
+					} else {
+						tc = min(tc, 0.8*size)
+						advW += tc * (tz / 100.0)
+					}
+				}
+				pieces = append(pieces, placedPiece{
+					isType3: true,
+					alias:   useRef.subset.alias,
+					objID:   useRef.subset.objID,
+					code:    useRef.code,
+					x:       drawX,
+					y:       by,
+					advW:    advW,
+					tz:      tz,
+					tc:      tc,
+					oblique: wantOblique && !useRef.italic,
+				})
+				continue
+			}
+			if r >= 0x20 && r <= 0x7e {
+				alias, _, objID := vp.writer.fm.base14For(style, vp.writer.allocID)
+				w := 0.55 * size
+				tz := 100.0
+				if run.W > 0.1 && w > run.W+0.05 {
+					tz = max(35.0, 100.0*(run.W/w))
+				}
+				advW := w * (tz / 100.0)
+				tc := 0.0
+				if run.W > advW+0.15 && r != ' ' {
+					tc = min((run.W-advW)/(tz/100.0), 0.8*size)
+					advW += tc * (tz / 100.0)
+				}
+				pieces = append(pieces, placedPiece{
+					alias: alias,
+					objID: objID,
+					ascii: byte(r),
+					x:     run.X,
+					y:     by,
+					advW:  advW,
+					tz:    tz,
+					tc:    tc,
+				})
+			}
+			continue
+		}
+
+		// Multi-rune cluster (e.g. combining sequence or ligature).
+		startIdx := len(pieces)
+		totalW := 0.0
+		for _, r := range rs {
+			if ref, ok := vp.writer.fm.resolveRune(r, r, style, vp.writer.allocID); ok {
+				w := ref.width * size
+				pieces = append(pieces, placedPiece{
+					isType3: true,
+					alias:   ref.subset.alias,
+					objID:   ref.subset.objID,
+					code:    ref.code,
+					y:       by,
+					advW:    w,
+					tz:      100.0,
+					oblique: wantOblique && !ref.italic,
+				})
+				totalW += w
+				continue
+			}
+			if r >= 0x20 && r <= 0x7e {
+				alias, _, objID := vp.writer.fm.base14For(style, vp.writer.allocID)
+				w := 0.55 * size
+				pieces = append(pieces, placedPiece{
+					alias: alias,
+					objID: objID,
+					ascii: byte(r),
+					y:     by,
+					advW:  w,
+					tz:    100.0,
+				})
+				totalW += w
+			}
+		}
+		tz := 100.0
+		if run.W > 0.1 && totalW > run.W+0.05 {
+			tz = max(35.0, 100.0*(run.W/totalW))
+		}
+		cx := run.X
+		for k := startIdx; k < len(pieces); k++ {
+			pieces[k].x = cx
+			pieces[k].tz = tz
+			pieces[k].advW *= tz / 100.0
+			cx += pieces[k].advW
+		}
+	}
+	if len(pieces) == 0 {
+		return
+	}
+
+	vp.Save()
+	vp.setFillRGB(c)
+	vp.stream.WriteString("BT\n")
+
+	var (
+		hasPen, hasTz bool
+		penX, penY    float64
+		curTz, curTc  float64
+		curOblique    bool
+		curAlias      string
+	)
+	near := func(a, b, tol float64) bool {
+		d := a - b
+		return d >= -tol && d <= tol
+	}
+
+	for i := 0; i < len(pieces); {
+		p0 := pieces[i]
+		if !hasPen || p0.oblique != curOblique || !near(p0.x, penX, 0.05) || !near(p0.y, penY, 0.05) {
+			if p0.oblique {
+				fmt.Fprintf(&vp.stream, "1 0 0.2126 1 %.3f %.3f Tm\n", p0.x, vp.py(p0.y))
+			} else {
+				fmt.Fprintf(&vp.stream, "1 0 0 1 %.3f %.3f Tm\n", p0.x, vp.py(p0.y))
+			}
+			penX, penY, hasPen, curOblique = p0.x, p0.y, true, p0.oblique
+		}
+		if !hasTz || !near(p0.tz, curTz, 0.01) {
+			fmt.Fprintf(&vp.stream, "%.2f Tz\n", p0.tz)
+			curTz, hasTz = p0.tz, true
+		}
+		if !near(p0.tc, curTc, 0.01) {
+			fmt.Fprintf(&vp.stream, "%.3f Tc\n", p0.tc)
+			curTc = p0.tc
+		}
+		if p0.alias != curAlias {
+			vp.fonts[p0.alias] = p0.objID
+			fmt.Fprintf(&vp.stream, "%s %.3f Tf ", p0.alias, size)
+			curAlias = p0.alias
+		}
+		j := i + 1
+		expectX := p0.x + p0.advW
+		for j < len(pieces) &&
+			pieces[j].isType3 == p0.isType3 &&
+			pieces[j].alias == p0.alias &&
+			pieces[j].oblique == p0.oblique &&
+			near(pieces[j].tz, p0.tz, 0.01) &&
+			near(pieces[j].tc, p0.tc, 0.01) &&
+			near(pieces[j].y, p0.y, 0.05) &&
+			near(pieces[j].x, expectX, 0.05) {
+			// Split consecutive identical narrow Type 3 glyphs (such as "ll" in
+			// Hiragino Sans GB) into separate Tj calls so macOS PDFKit does not
+			// collapse the second glyph as a fake-bold overstrike duplicate.
+			if p0.isType3 && pieces[j].code == pieces[j-1].code && pieces[j-1].advW < 0.35*size {
+				break
+			}
+			expectX += pieces[j].advW
+			j++
+		}
+		if p0.isType3 {
+			vp.stream.WriteByte('<')
+			for k := i; k < j; k++ {
+				fmt.Fprintf(&vp.stream, "%02X", pieces[k].code)
+			}
+			vp.stream.WriteString("> Tj\n")
+		} else {
+			vp.stream.WriteByte('(')
+			for k := i; k < j; k++ {
+				b := pieces[k].ascii
+				if b == '\\' || b == '(' || b == ')' {
+					vp.stream.WriteByte('\\')
+				}
+				vp.stream.WriteByte(b)
+			}
+			vp.stream.WriteString(") Tj\n")
+		}
+		penX = expectX
+		i = j
+	}
+	vp.stream.WriteString("ET\n")
+	vp.Restore()
 }
 
 // DrawMappedGlyph draws a glyph but maps it to a different rune for extraction.
@@ -276,7 +546,10 @@ func (vp *VectorPage) drawText(text string, glyph rune, x, baselineY, targetW, s
 		code    byte
 		ascii   byte
 		w       float64
+		oblique bool
 	}
+	isMath := style.Family == FontMath || style.Family == FontMathItalic || style.Family == FontMathAMS
+	wantOblique := style.Italic && !isMath
 	var parts []piece
 	totalW := 0.0
 	for _, r := range text {
@@ -294,6 +567,7 @@ func (vp *VectorPage) drawText(text string, glyph rune, x, baselineY, targetW, s
 				objID:   ref.subset.objID,
 				code:    ref.code,
 				w:       ref.width * size,
+				oblique: wantOblique && !ref.italic,
 			})
 			totalW += ref.width * size
 			continue
@@ -317,41 +591,64 @@ func (vp *VectorPage) drawText(text string, glyph rune, x, baselineY, targetW, s
 	tz := 100.0
 	if targetW > 0 && totalW > 0.1 {
 		ratio := targetW / totalW
-		isMath := style.Family == FontMath || style.Family == FontMathItalic || style.Family == FontMathAMS
 		if isMath {
 			if ratio >= 0.5 && ratio <= 2.0 {
 				tz = 100.0 * ratio
 			}
-		} else if ratio >= 0.72 && ratio <= 1.08 {
+		} else if ratio >= 0.35 && ratio <= 1.08 {
 			tz = 100.0 * ratio
 		}
 	}
 
 	vp.Save()
 	vp.setFillRGB(c)
-	fmt.Fprintf(&vp.stream, "BT 1 0 0 1 %.3f %.3f Tm %.2f Tz\n", x, vp.py(baselineY), tz)
+	penX := x
+	scale := tz / 100.0
+	curOblique := parts[0].oblique
+	if curOblique {
+		fmt.Fprintf(&vp.stream, "BT 1 0 0.2126 1 %.3f %.3f Tm %.2f Tz\n", penX, vp.py(baselineY), tz)
+	} else {
+		fmt.Fprintf(&vp.stream, "BT 1 0 0 1 %.3f %.3f Tm %.2f Tz\n", penX, vp.py(baselineY), tz)
+	}
 
 	// Coalesce consecutive bytes targeting the same font subset/Base-14 dictionary.
+	curAlias := ""
 	for i := 0; i < len(parts); {
 		p0 := parts[i]
-		vp.fonts[p0.alias] = p0.objID
-		fmt.Fprintf(&vp.stream, "%s %.3f Tf ", p0.alias, size)
+		if p0.oblique != curOblique {
+			if p0.oblique {
+				fmt.Fprintf(&vp.stream, "1 0 0.2126 1 %.3f %.3f Tm\n", penX, vp.py(baselineY))
+			} else {
+				fmt.Fprintf(&vp.stream, "1 0 0 1 %.3f %.3f Tm\n", penX, vp.py(baselineY))
+			}
+			curOblique = p0.oblique
+		}
+		if p0.alias != curAlias {
+			vp.fonts[p0.alias] = p0.objID
+			fmt.Fprintf(&vp.stream, "%s %.3f Tf ", p0.alias, size)
+			curAlias = p0.alias
+		}
 		j := i
 		if p0.isType3 {
 			vp.stream.WriteByte('<')
-			for j < len(parts) && parts[j].isType3 && parts[j].alias == p0.alias {
+			for j < len(parts) && parts[j].isType3 && parts[j].alias == p0.alias && parts[j].oblique == p0.oblique {
+				if j > i && parts[j].code == parts[j-1].code && parts[j-1].w*scale < 0.35*size {
+					break
+				}
 				fmt.Fprintf(&vp.stream, "%02X", parts[j].code)
+				penX += parts[j].w * scale
 				j++
 			}
 			vp.stream.WriteString("> Tj\n")
 		} else {
 			vp.stream.WriteByte('(')
-			for j < len(parts) && !parts[j].isType3 && parts[j].alias == p0.alias {
+			for j < len(parts) && !parts[j].isType3 && parts[j].alias == p0.alias && parts[j].oblique == p0.oblique {
 				b := parts[j].ascii
 				if b == '\\' || b == '(' || b == ')' {
 					vp.stream.WriteByte('\\')
 				}
 				vp.stream.WriteByte(b)
+				penX += parts[j].w * scale
 				j++
 			}
 			vp.stream.WriteString(") Tj\n")
