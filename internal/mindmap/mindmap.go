@@ -803,6 +803,7 @@ func buildMap(s *State, rootItem Item, items []Item, o Options) {
 	}
 
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		var curve [][2]float32
 		var drawBranch func(i int)
 		drawBranch = func(i int) {
 			nd := nodes[i]
@@ -856,20 +857,15 @@ func buildMap(s *State, rootItem Item, items []Item, o Options) {
 					}
 					// Opaque polylines use MyGo's GPU segment renderer while
 					// retaining the cubic shape and its color on the canvas.
-					var curve [17][2]float32
-					for k := range curve {
-						u := float32(k) / float32(len(curve)-1)
-						v := 1 - u
-						blend := u * u * (3 - 2*u)
-						curve[k] = [2]float32{px0 + (px1-px0)*blend + 3*u*v*(v-u)*dx, py0 + (py1-py0)*blend - 3*u*v*rise}
-					}
+					from, to := [2]float32{px0, py0}, [2]float32{px1, py1}
+					curve = appendCurve(append(curve[:0], from), from, [2]float32{px0 + dx, py0 - rise}, [2]float32{px1 - dx, py1 - rise}, to, .1/(p.Scale()*z), 8)
 					width := float32(1.75)
 					if i < n {
 						width = 1.15
 					}
 					col := t.Background.Mix(branchInk(t, o.Colors, kid.branch), .72)
 					col.A = 255
-					p.StrokePolyline(curve[:], width, col)
+					p.StrokePolyline(curve, width, col)
 				}
 				drawBranch(j)
 			}
@@ -1072,6 +1068,24 @@ func buildMap(s *State, rootItem Item, items []Item, o Options) {
 		}
 		buildBranch(n)
 	})
+}
+
+// appendCurve adds the points after a of straight pieces that stay within tol of the
+// curve from a to d with controls b and c. It halves the curve where it bends, at
+// most depth times over, so that a long line takes few more pieces than a short one.
+func appendCurve(points [][2]float32, a, b, c, d [2]float32, tol float32, depth int) [][2]float32 {
+	dx, dy := d[0]-a[0], d[1]-a[1]
+	off := max(float32(math.Abs(float64((b[0]-a[0])*dy-(b[1]-a[1])*dx))), float32(math.Abs(float64((c[0]-a[0])*dy-(c[1]-a[1])*dx))))
+	// A curve gets no further from its chord than 3/4 of the way to its controls.
+	if depth == 0 || .75*off <= tol*float32(math.Hypot(float64(dx), float64(dy))) {
+		return append(points, d)
+	}
+	mid := func(p, q [2]float32) [2]float32 { return [2]float32{(p[0] + q[0]) / 2, (p[1] + q[1]) / 2} }
+	ab, bc, cd := mid(a, b), mid(b, c), mid(c, d)
+	abc, bcd := mid(ab, bc), mid(bc, cd)
+	m := mid(abc, bcd)
+	points = appendCurve(points, a, ab, abc, m, tol, depth-1)
+	return appendCurve(points, m, bcd, cd, d, tol, depth-1)
 }
 
 // stackKids places kids one under another, the middle of them all at y.

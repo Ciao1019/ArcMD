@@ -255,6 +255,53 @@ func TestLeafLinesAreEven(t *testing.T) {
 	}
 }
 
+// However large the map is drawn, the lines to its nodes are curves, without corners
+// between straight pieces: both edges of a line are where those of its curve are, to
+// about a pixel of the display.
+func TestConnectorsAreSmooth(t *testing.T) {
+	var items []Item
+	for i := range 6 {
+		items = append(items, Item{ID: fmt.Sprint("b", i), Text: fmt.Sprintf("Branch %d", i)})
+		for j := range 5 {
+			items = append(items, Item{ID: fmt.Sprint("l", i, "-", j), Text: "Leaf", Depth: 1})
+		}
+	}
+	for _, zoom := range []float64{.5, 1, 3} {
+		var s State
+		tt := ui.NewTester(func() {
+			View(&s, Item{ID: "r", Text: "Root"}, items, Options{Zoom: float32(zoom)})
+		}, float32(400*zoom), float32(800*zoom))
+		tt.SetScale(2)
+		tt.Frame()
+		img := tt.Image()
+		root, ok := tt.Find("Root")
+		if !ok {
+			t.Fatal("the root is not on the map")
+		}
+		for i := range 6 {
+			name := fmt.Sprintf("Branch %d", i)
+			kid, ok := tt.Find(name)
+			if !ok {
+				t.Fatalf("%s is not on the map", name)
+			}
+			x0, y0 := float64(root.X+root.W)*2, float64(root.Y+root.H/2)*2
+			w, h := float64(kid.X)*2-x0, float64(kid.Y+kid.H/2)*2-y0
+			inside := max(0, 1.75*zoom-1.25)
+			// The first half of the line is among the others.
+			for u := .6; u < .99; u += .002 {
+				v := 1 - u
+				x, y := x0+w*(3*v*v*u*.58+3*v*u*u*.42+u*u*u), y0+h*(3*v*u*u+u*u*u)
+				dx, dy := w*(3*v*v*.58-6*v*u*.16+3*u*u*.58), h*6*v*u
+				nx, ny := -dy/math.Hypot(dx, dy)*inside, dx/math.Hypot(dx, dy)*inside
+				if paper := img.RGBAAt(1, 1); img.RGBAAt(int(x+nx), int(y+ny)) == paper || img.RGBAAt(int(x-nx), int(y-ny)) == paper {
+					t.Errorf("at a zoom of %v the line to %s is off its curve at %.3f", zoom, name, u)
+					break
+				}
+			}
+		}
+	}
+}
+
 func BenchmarkPanMap(b *testing.B) {
 	items := make([]Item, 600)
 	for i := range items {
