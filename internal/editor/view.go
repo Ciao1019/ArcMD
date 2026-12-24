@@ -173,6 +173,7 @@ type Editor struct {
 	menuScroll                                     scrollPosition
 
 	tableSel                      tableSelection
+	tableHint                     tableSelection // Passive line marker, never an edit selection.
 	tableCellSel                  tableCellSelection
 	cellFillOpen, cellFillOpened  bool
 	cellAlignOpen, cellVAlignOpen bool
@@ -1203,6 +1204,10 @@ func (e *Editor) revealFoldedCodeForEdit(r *ui.TextInputRange) {
 }
 
 func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
+	if e.passiveTableHint() {
+		return
+	}
+	e.tableHint = tableSelection{}
 	defer e.invalidate()
 	if e.ReadOnly {
 		if e.readOnlySpace && text == " " && r == nil {
@@ -1261,6 +1266,10 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 	}
 }
 func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.TextInputRange) {
+	if e.passiveTableHint() {
+		return
+	}
+	e.tableHint = tableSelection{}
 	defer e.invalidate()
 	if e.ReadOnly {
 		e.readOnlySpace = false
@@ -1439,6 +1448,12 @@ func View(e *Editor, o Options) ui.Element {
 			content.Children(func() {
 				surface = ui.Box().Key("writing-surface").Style(s.NoShrink(true)).TextInputClient(e).Role(ui.RoleTextField).Label(i18n.T("文档")).FocusRing(false)
 				mount.surface = surface
+				surface.OnPressOutside(func() {
+					if e.tableHint.ok {
+						e.tableHint = tableSelection{}
+						e.invalidate()
+					}
+				})
 				accessTextValue(surface.Access, e.accessText)
 				sink := ui.Box().Key("blur-sink").Style(s.Position(s.Absolute), s.Width(0), s.Height(0), s.Opacity(0)).PassThrough(true).AccessHidden(true).FocusRing(false)
 				surface.OnFocus(func(focused bool) {
@@ -3863,7 +3878,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	inlineCaretDoc, hasInlineCaret := e.paintInlineMathPopover(p, bounds, t)
 	caretMoving := false
 	caretBlock := e.Engine.LeafAt(e.Caret).Block
-	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && !e.tableCellSel.ok && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.sourcePreview.id != caretBlock.ID {
+	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && !e.tableSel.ok && !e.tableCellSel.ok && !e.tableHint.ok && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.sourcePreview.id != caretBlock.ID {
 		var targetDoc ui.Rect
 		hasTarget := false
 		if hasInlineCaret {
@@ -4806,6 +4821,7 @@ func (e *Editor) inInlineMathPopover(x, y float32) bool {
 // blur exits active editing on the writing surface, hiding the caret and
 // dismissing transient block, formula, and menu states.
 func (e *Editor) blur() {
+	e.tableHint = tableSelection{}
 	e.UnmarkText()
 	if p, ok := e.pendingImagePair(); ok {
 		e.compileTypedImage(p.end + 1)

@@ -598,7 +598,7 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 		}
 		t := c.Theme()
 		pal := glassMenuColors(t, e.page)
-		hasSelection := e.Anchor != e.Caret || len(e.blocks.ids) > 0 || e.tableCellSel.ok
+		hasSelection := e.Anchor != e.Caret || len(e.blocks.ids) > 0 || (e.tableCellSel.ok && !e.tableCellSel.focusOnly)
 		noContent := e.Len() == 0 && len(e.blocks.ids) == 0
 
 		// Resolve block background target: multi-block selection or caret block.
