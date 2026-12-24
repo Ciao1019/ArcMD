@@ -324,15 +324,23 @@ func dateCellPopover(
 		})
 
 		date := ui.NewSignal(st.EditDateCursor)
-		cal := ui.Calendar(date).Key("date-cal").OnChange(func() { st.EditDateCursor = date.Peek() })
-		cal.OnChange(func() {
-			chosen := st.EditDateCursor.Format("2006-01-02")
+		selectDay := func(day time.Time) {
+			target := &st.EditDateStart
 			if st.EditDateHasEnd && st.EditDateEditingEnd {
-				st.EditDateEnd = chosen
-			} else {
-				st.EditDateStart = chosen
+				target = &st.EditDateEnd
 			}
+			// Re-selecting a populated day must preserve any time component.
+			if st.EditDateCursor.Equal(day) && *target != "" {
+				return
+			}
+			st.EditDateCursor = day
+			*target = day.Format(time.DateOnly)
 			commitDate()
+		}
+		// An empty cell already highlights today. OnChoose also fires for that
+		// day, while OnChange covers keyboard navigation. A click can fire both.
+		ui.Calendar(date).OnChoose(selectDay).Key("date-cal").OnChange(func() {
+			selectDay(date.Peek())
 		})
 
 		ui.Row().Style(style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
