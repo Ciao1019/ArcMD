@@ -52,6 +52,7 @@ func (e *Editor) isLinkedInlineImagePoint(x, y float32) bool {
 }
 
 func (e *Editor) inlineImageAtPoint(x, y float32) (inlineObject, row, bool) {
+	y = e.headerPoint(x, y)
 	var candidates []int
 	for i := range e.rowSpace.between(y-2, y+2) {
 		candidates = append(candidates, i)
@@ -85,6 +86,7 @@ func (e *Editor) pointInTextRangePad(x, y float32, start, end int, padX float32)
 	if start >= end {
 		return false
 	}
+	y = e.headerPoint(x, y)
 	r := e.rowAt(start)
 	if r == nil || r.leaf.Block == nil || r.layout == nil || start < r.leaf.Start || end > r.leaf.End {
 		return false
@@ -210,11 +212,11 @@ func (e *Editor) applyLink(remove bool) {
 	r := e.linkRange
 	label := e.linkText
 	address := strings.TrimSpace(e.linkURL)
-	if !e.linkImage && !e.linkHasInlineImage && label == "" {
-		label = address
-	}
 	if !remove && !safeHTMLURL(address) {
 		return
+	}
+	if !remove && !e.linkImage && !e.linkHasInlineImage && (label == "" || label == address) {
+		label = e.defaultLinkLabel(address)
 	}
 	e.Engine.Edit(func() {
 		// Keep the presentation when editing a card. A new address invalidates
@@ -266,16 +268,32 @@ func (e *Editor) applyLink(remove bool) {
 // WebLinkDialog gives the host a draft. The editor retains ownership of
 // the range and checks the document revision before committing any change.
 type WebLinkDialog struct {
-	Open      *bool
-	Text, URL string
-	ValidURL  func(string) bool
-	Submit    func(text, address string)
-	Dismiss   func()
+	Open             *bool
+	Text, URL        string
+	LabelPlaceholder func(address string) string
+	ValidURL         func(string) bool
+	Submit           func(text, address string)
+	Dismiss          func()
 }
 
 func (e *Editor) webLinkDialogOpen() bool {
 	return e.linkOpen && !e.linkImage && !e.linkHasInlineImage && e.mount != nil &&
 		e.mount.options.ShowWebLinkDialog != nil && webURL(e.linkURL)
+}
+
+func (e *Editor) defaultLinkLabel(address string) string {
+	if e.decodePastedURLs {
+		return pastedURLLabel(address)
+	}
+	return address
+}
+
+func (e *Editor) linkLabelPlaceholder(address string) string {
+	address = strings.TrimSpace(address)
+	if decoded := e.defaultLinkLabel(address); decoded != address {
+		return decoded
+	}
+	return i18n.T("链接文字")
 }
 
 func (e *Editor) linkPopover(surface ui.Element) {
@@ -296,7 +314,8 @@ func (e *Editor) linkPopover(surface ui.Element) {
 		originalCaret := e.Caret
 		e.mount.options.ShowWebLinkDialog(WebLinkDialog{
 			Open: &e.linkOpen, Text: e.linkText, URL: e.linkURL,
-			ValidURL: safeHTMLURL, Dismiss: dismiss,
+			LabelPlaceholder: e.linkLabelPlaceholder,
+			ValidURL:         safeHTMLURL, Dismiss: dismiss,
 			Submit: func(text, address string) {
 				address = strings.TrimSpace(address)
 				if !e.linkOpen || !safeHTMLURL(address) {
@@ -361,16 +380,21 @@ func (e *Editor) linkPopover(surface ui.Element) {
 					e.invalidate()
 				}
 			}
+			url := ui.NewSignal(e.linkURL)
 			if !e.linkHasInlineImage {
 				labelTitle := i18n.T("链接文字")
 				if e.linkImage {
 					labelTitle = i18n.T("图片说明")
 				}
-				label := e.textInput(&e.linkText).Placeholder(labelTitle)
+				label := e.textInput(&e.linkText).Placeholder(func() string {
+					if e.linkImage {
+						return labelTitle
+					}
+					return e.linkLabelPlaceholder(url.Get())
+				})
 				label.Label(labelTitle)
 				label.OnSubmit(apply)
 			}
-			url := ui.NewSignal(e.linkURL)
 			address := uimenu.BoundTextInput(url).Placeholder("https://")
 			address.Label(i18n.T("链接地址"))
 			address.OnChange(func() { e.linkURL = url.Peek() })
@@ -531,6 +555,7 @@ func (e *Editor) wikiPreview(state wikiPreviewPanel) {
 func (e *Editor) inlineClick(x, y float32) bool {
 	// A footnote's return target stays 26 DIP high even with small fonts;
 	// include its overhang before applying the original exact hit tests.
+	y = e.headerPoint(x, y)
 	var candidates []int
 	for i := range e.rowSpace.between(y-26, y+26) {
 		candidates = append(candidates, i)

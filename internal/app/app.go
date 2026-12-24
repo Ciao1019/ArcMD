@@ -2271,6 +2271,7 @@ func (a *App) switchSpaceOnly(id string) bool {
 		a.clearPicks("")
 	}
 	a.finishSpaceEdit()
+	a.clearPreview()
 	a.closeWhatsNew()
 	a.home.closeOverlays()
 	a.home.justCaptured = ""

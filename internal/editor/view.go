@@ -176,6 +176,7 @@ type Editor struct {
 	menuScroll                                     scrollPosition
 
 	tableSel                      tableSelection
+	tableHint                     tableSelection // Passive line marker, never an edit selection.
 	tableCellSel                  tableCellSelection
 	cellFillOpen, cellFillOpened  bool
 	cellAlignOpen, cellVAlignOpen bool
@@ -1210,6 +1211,10 @@ func (e *Editor) revealFoldedCodeForEdit(r *ui.TextInputRange) {
 }
 
 func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
+	if e.passiveTableHint() {
+		return
+	}
+	e.tableHint = tableSelection{}
 	defer e.invalidate()
 	if e.ReadOnly {
 		if e.readOnlySpace && text == " " && r == nil {
@@ -1268,6 +1273,10 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 	}
 }
 func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.TextInputRange) {
+	if e.passiveTableHint() {
+		return
+	}
+	e.tableHint = tableSelection{}
 	defer e.invalidate()
 	if e.ReadOnly {
 		e.readOnlySpace = false
@@ -1447,6 +1456,12 @@ func View(e *Editor, o Options) ui.Element {
 			content.Children(func() {
 				surface = ui.Box().Key("writing-surface").Style(s.NoShrink(true)).TextInputClient(e).Role(ui.RoleTextField).Label(i18n.T("文档")).FocusRing(false)
 				mount.surface = surface
+				surface.OnPressOutside(func() {
+					if e.tableHint.ok {
+						e.tableHint = tableSelection{}
+						e.invalidate()
+					}
+				})
 				accessTextValue(surface.Access, e.accessText)
 				sink := ui.Box().Key("blur-sink").Style(s.Position(s.Absolute), s.Width(0), s.Height(0), s.Opacity(0)).PassThrough(true).AccessHidden(true).FocusRing(false)
 				surface.OnFocus(func(focused bool) {
@@ -1906,8 +1921,9 @@ func View(e *Editor, o Options) ui.Element {
 					if e.reveal && e.viewport > 0 {
 						r, _, ok := e.BoundsForRange(ui.TextInputRange{Start: e.Caret, End: e.Caret})
 						if ok {
-							if r.Y < e.Scroll.Y()+20 {
-								e.glideScrollTo(max(0, r.Y-20), 0.042)
+							margin := e.caretTopMargin()
+							if r.Y < e.Scroll.Y()+margin {
+								e.glideScrollTo(max(0, r.Y-margin), 0.042)
 							} else if r.Y+r.H > e.Scroll.Y()+e.viewport-32 {
 								e.glideScrollTo(max(0, r.Y+r.H-e.viewport+32), 0.042)
 							}
@@ -3263,6 +3279,13 @@ func (e *Editor) BoundsForRange(r ui.TextInputRange) (ui.Rect, ui.TextInputRange
 	rect := row.layout.Caret(local)
 	rect.X += row.x
 	rect.Y += row.y
+	if row.tableHeader {
+		if d, ok := e.tableDecoration(row.leaf.Owner); ok && row.rect.Y == d.rect.Y {
+			if top, h := e.stickyTableTop(d); h > 0 {
+				rect.Y += top - d.rect.Y
+			}
+		}
+	}
 	rect.H = max(20, rect.H)
 	if _, _, availW, _, scrollX, noWrap := e.codeScrollFor(*row); noWrap {
 		rect.X = min(max(row.x, rect.X-scrollX), row.x+availW)
@@ -3276,6 +3299,7 @@ func (e *Editor) IndexForPoint(point ui.Point) (int, bool) {
 	if len(e.rows) == 0 {
 		return 0, false
 	}
+	point.Y = e.headerPoint(point.X, point.Y)
 	best := e.ensureRow(e.rowSpace.nearest(point))
 	if (best.picture != nil && !e.captionVisible(best.leaf.Block)) || best.mermaidHidden || isWhiteboardBlock(best.leaf.Block) || best.boardEmbed || best.dbEmbed || best.codeFolded {
 		return best.leaf.Start, true
@@ -3356,10 +3380,16 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 		decSlack = 160
 	}
 	cellSelTable, cellSelRange, hasCellSel := e.cellRange()
-	paintDecorationPass := func(draggedOnly bool) {
+	paintDecorationPass := func(bounds ui.Rect, draggedOnly bool, header *decoration) {
 		top, bottom := e.dragPaintWindow(plan, draggedOnly, decSlack)
+		if header != nil {
+			top, bottom = header.rows[0], header.rows[1]
+		}
 		for i := range e.decorationSpace.between(top, bottom) {
 			d := *e.indexedDecoration(i)
+			if header != nil && (d.ownerID != header.id || !(d.headerRow || d.kind == "table")) {
+				continue
+			}
 			if d.rect.Y+d.rect.H < top || d.rect.Y > bottom {
 				continue
 			}
@@ -3465,6 +3495,9 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 		}
 		for i := range e.decorationSpace.between(top, bottom) {
 			d := *e.indexedDecoration(i)
+			if header != nil && (d.ownerID != header.id || !(d.headerRow || d.kind == "table")) {
+				continue
+			}
 			if d.kind != "cell" || d.rect.Y+d.rect.H < top || d.rect.Y > bottom {
 				continue
 			}
@@ -3484,7 +3517,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			}
 		}
 	}
-	paintDecorationPass(false)
+	paintDecorationPass(bounds, false, nil)
 	rowSlack := float32(40)
 	if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
 		rowSlack = 200
@@ -3514,10 +3547,16 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 		e.paintFlash(p, bounds)
 	}
 	selection := e.Selection().Range
-	paintRowPass := func(draggedOnly bool) {
+	paintRowPass := func(bounds ui.Rect, draggedOnly bool, header *decoration) {
 		top, bottom := e.dragPaintWindow(plan, draggedOnly, rowSlack)
+		if header != nil {
+			top, bottom = header.rows[0], header.rows[1]
+		}
 		for i := range e.rowSpace.between(top, bottom) {
 			r := *e.indexedRow(i)
+			if header != nil && (r.leaf.Owner != header.id || r.rect.Y != top) {
+				continue
+			}
 			if r.rect.Y+r.rect.H < top || r.rect.Y > bottom {
 				continue
 			}
@@ -3544,7 +3583,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			e.paintMarker(p, bounds, r, t)
 			paintRowBody := func(scrollX, scrollY float32) {
 				shiftedBounds := ui.Rect{X: bounds.X + dx - scrollX, Y: bounds.Y + dy - scrollY, W: bounds.W, H: bounds.H}
-				if (draggedOnly || e.isTableLiftedRow(r)) && e.rowShowsInlineText(r) {
+				if (header != nil || draggedOnly || e.isTableLiftedRow(r)) && e.rowShowsInlineText(r) {
 					e.paintRowInlineBackgrounds(p, shiftedBounds, r)
 				}
 				if r.leaf.Block.Kind == "math" && !r.mathHidden {
@@ -3674,7 +3713,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			}
 		}
 	}
-	paintRowPass(false)
+	paintRowPass(bounds, false, nil)
 	if !e.printing {
 		e.paintCodeCardOverlays(p, bounds, t, plan, false)
 		e.paintCommentBadges(p, bounds)
@@ -3691,14 +3730,54 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 		if e.dragCard != nil && plan.first == plan.last {
 			e.paintDraggedCard(p, card, t)
 		} else {
-			paintDecorationPass(true)
-			paintRowPass(true)
+			paintDecorationPass(bounds, true, nil)
+			paintRowPass(bounds, true, nil)
 			e.paintCodeCardOverlays(p, bounds, t, plan, true)
 		}
 	}
 	e.paintDim(p, bounds, t)
 	if e.printing {
 		return
+	}
+	// Repaint only the first row through the ordinary rich text and table
+	// passes. The underlying document layout and scroll extent stay intact.
+	for i := range e.decorationSpace.between(e.Scroll.Y(), e.Scroll.Y()+tableStickyInset) {
+		d := *e.indexedDecoration(i)
+		if d.kind != "table" {
+			continue
+		}
+		top, h := e.stickyTableTop(d)
+		if top <= d.rect.Y {
+			continue
+		}
+		pinned := bounds
+		pinned.Y += top - d.rect.Y
+
+		cover := ui.Rect{X: bounds.X + d.rect.X, Y: bounds.Y + e.Scroll.Y(), W: d.rect.W, H: top + h - e.Scroll.Y()}
+		p.Fill(cover, t.Background, 0)
+		if !e.ReadOnly && e.barsShown(d) {
+			p.Fill(ui.Rect{X: cover.X - tableStickyInset, Y: cover.Y, W: tableStickyInset, H: cover.H}, t.Background, 0)
+		}
+		if h > 0 {
+			clip := ui.Rect{X: cover.X, Y: bounds.Y + top, W: cover.W, H: h}
+			p.Clip(clip, 0, func() {
+				paintDecorationPass(pinned, false, &d)
+				if e.barsShown(d) {
+					e.paintTableOverlay(p, pinned, d.id)
+				}
+				paintRowPass(pinned, false, &d)
+			})
+		}
+		if !e.ReadOnly && e.barsShown(d) {
+			controls := e.columnControls(d)
+			bars := ui.Rect{X: cover.X, Y: cover.Y, W: cover.W, H: top - e.Scroll.Y()}
+			p.Clip(bars, 0, func() { e.paintTableOverlay(p, pinned, d.id) })
+			if cols, k, ok := e.hoveredPin(d); ok && cols {
+				r := offset(pin(controls, true, k))
+				p.Fill(r, e.page.Marker, 8)
+				p.Icon(iconPlus, ui.Rect{X: r.X + 3, Y: r.Y + 3, W: 10, H: 10}, e.page.OnMarker)
+			}
+		}
 	}
 	e.paintActivePair(p, bounds, t)
 	e.paintReadOnlyNotice(p, bounds, t)
@@ -3834,7 +3913,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	inlineCaretDoc, hasInlineCaret := e.paintInlineMathPopover(p, bounds, t)
 	caretMoving := false
 	caretBlock := e.Engine.LeafAt(e.Caret).Block
-	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && !e.tableCellSel.ok && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.sourcePreview.id != caretBlock.ID {
+	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && !e.tableSel.ok && !e.tableCellSel.ok && !e.tableHint.ok && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.sourcePreview.id != caretBlock.ID {
 		var targetDoc ui.Rect
 		hasTarget := false
 		if hasInlineCaret {
@@ -3847,6 +3926,11 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			}
 			r.W = 1.75
 			targetDoc, hasTarget = r, true
+			if cr := e.rowAt(selection.Start); cr != nil && cr.leaf.Block.Kind == "cell" {
+				if d, ok := e.tableDecoration(cr.leaf.Owner); ok && cr.rect.Y > d.rect.Y && e.behindTableHeader(d, r.Y) {
+					hasTarget = false
+				}
+			}
 		}
 		if hasTarget {
 			cur, moving := e.stepCaretGlide(p.Now(), targetDoc)
@@ -4772,6 +4856,7 @@ func (e *Editor) inInlineMathPopover(x, y float32) bool {
 // blur exits active editing on the writing surface, hiding the caret and
 // dismissing transient block, formula, and menu states.
 func (e *Editor) blur() {
+	e.tableHint = tableSelection{}
 	e.UnmarkText()
 	if p, ok := e.pendingImagePair(); ok {
 		e.compileTypedImage(p.end + 1)

@@ -21,20 +21,27 @@ import (
 const (
 	// tableBar is the thickness of the bars; tableBarGap parts them from
 	// the grid.
-	tableBar    = 10
-	tableBarGap = 4
+	tableBar         = 10
+	tableBarGap      = 4
+	tableStickyInset = tableBar + tableBarGap + 4
 )
 
 // tableSelection is a selected row or column of a table.
 type tableSelection struct {
+	multi *tableLineSet
+
 	id    string
 	rows  bool
 	index int
 	ok    bool
+
+	withoutCaret bool
 }
 
 // tableCellSelection is an explicitly selected single table cell (ordinary or merged).
 type tableCellSelection struct {
+	focusOnly bool
+
 	id     string
 	cellID string
 	ok     bool
@@ -88,6 +95,9 @@ func (e *Editor) barsShown(d decoration) bool {
 	if e.resizing != nil && e.resizing.id == d.id {
 		return true
 	}
+	if e.tableHint.ok && e.tableHint.id == d.id {
+		return true
+	}
 	if e.tableSel.ok && e.tableSel.id == d.id {
 		return true
 	}
@@ -100,6 +110,80 @@ func (e *Editor) barsShown(d decoration) bool {
 	return e.hovered(ui.Rect{X: d.rect.X - 24, Y: d.rect.Y - 24, W: d.rect.W + 24, H: d.rect.H + 24}, 0)
 }
 
+// stickyTableTop returns the displayed first-row Y and pinned height in
+// document coordinates. The table bottom pushes the header out of view.
+func (e *Editor) stickyTableTop(d decoration) (float32, float32) {
+	top := d.rect.Y
+	if e.printing || e.viewport <= 0 || len(d.rows) < 3 || e.dragID != "" {
+		return top, 0
+	}
+	h := float32(0)
+	if d.hasHeaderRow {
+		h = d.rows[1] - d.rows[0]
+		// A tall header must not prevent access to the body.
+		if h > e.viewport/2 {
+			h = 0
+		}
+	}
+	inset := float32(0)
+	if !e.ReadOnly && (h > 0 || e.barsShown(d)) {
+		inset = tableStickyInset
+	}
+	if h == 0 && inset == 0 {
+		return top, 0
+	}
+	y := min(e.Scroll.Y()+inset, top+d.rect.H-h)
+	if y <= top || y+h <= e.Scroll.Y() {
+		return top, 0
+	}
+	return y, h
+}
+
+func (e *Editor) behindTableHeader(d decoration, y float32) bool {
+	top, h := e.stickyTableTop(d)
+	return top > d.rect.Y && y >= e.Scroll.Y() && y < top+h
+}
+
+// Keep a body caret clear of the pinned row when scrolling it into view.
+func (e *Editor) caretTopMargin() float32 {
+	const margin = 20
+	cr := e.rowAt(e.Caret)
+	if cr == nil || cr.leaf.Block.Kind != "cell" {
+		return margin
+	}
+	d, ok := e.tableDecoration(cr.leaf.Owner)
+	if !ok || cr.rect.Y <= d.rect.Y {
+		return margin
+	}
+	if top, h := e.stickyTableTop(d); top > d.rect.Y {
+		return max(margin, top+h-e.Scroll.Y()+4)
+	}
+	return margin
+}
+
+// headerPoint maps the pinned copy back to the original editable cells.
+func (e *Editor) headerPoint(x, y float32) float32 {
+	if y > e.Scroll.Y()+e.viewport/2+tableStickyInset {
+		return y
+	}
+	for i := range e.decorationSpace.between(y-1, y+1) {
+		d := e.indexedDecoration(i)
+		if d.kind != "table" || x < d.rect.X || x > d.rect.X+d.rect.W {
+			continue
+		}
+		top, h := e.stickyTableTop(*d)
+		if h > 0 && y >= top && y < top+h {
+			return d.rect.Y + (y - top)
+		}
+	}
+	return y
+}
+
+func (e *Editor) columnControls(d decoration) decoration {
+	d.rect.Y, _ = e.stickyTableTop(d)
+	return d
+}
+
 // hoveredPin is the boundary pin under the pointer, if any.
 func (e *Editor) hoveredPin(d decoration) (cols bool, k int, ok bool) {
 	p := e.pointer
@@ -107,10 +191,14 @@ func (e *Editor) hoveredPin(d decoration) (cols bool, k int, ok bool) {
 		return false, 0, false
 	}
 	near := func(r ui.Rect) bool { return p.X >= r.X && p.X <= r.X+r.W && p.Y >= r.Y && p.Y <= r.Y+r.H }
+	controls := e.columnControls(d)
 	for k := range d.cols {
-		if near(pin(d, true, k)) {
+		if near(pin(controls, true, k)) {
 			return true, k, true
 		}
+	}
+	if e.behindTableHeader(d, p.Y) {
+		return false, 0, false
 	}
 	for k := range d.rows {
 		if near(pin(d, false, k)) {
@@ -702,9 +790,17 @@ func (e *Editor) focusBlockAfterTable(position int) bool {
 // paintTables draws the bars, pins, dashed seam previews, row/column drag slots,
 // and live column-width resize feedback.
 func (e *Editor) paintTables(p *ui.Painter, bounds ui.Rect) {
+	e.paintTableOverlay(p, bounds, "")
+}
+
+// The pinned copy shares the original table's selection and handle painting.
+func (e *Editor) paintTableOverlay(p *ui.Painter, bounds ui.Rect, only string) {
 	pg := e.page
 	for i := range e.visibleDecorations(24) {
 		d := *e.indexedDecoration(i)
+		if only != "" && d.id != only {
+			continue
+		}
 		// Include the bars and insertion pins above and beside the table.
 		if d.kind != "table" || d.rect.Y+d.rect.H+24 < e.Scroll.Y() || d.rect.Y-24 > e.Scroll.Y()+e.viewport || len(d.cols) < 2 || !e.barsShown(d) {
 			continue
@@ -737,7 +833,9 @@ func (e *Editor) paintTables(p *ui.Painter, bounds ui.Rect) {
 		if id, r, ok := e.cellRange(); ok && id == d.id {
 			cells := ui.Rect{X: d.cols[r.Col0], Y: d.rows[r.Row0], W: d.cols[r.Col1+1] - d.cols[r.Col0], H: d.rows[r.Row1+1] - d.rows[r.Row0]}
 			p.Clip(offset(d.rect), tableCornerRadius(d.tableStyle), func() {
-				p.Fill(offset(cells), pg.CellSelected, 0)
+				if !e.tableCellSel.focusOnly {
+					p.Fill(offset(cells), pg.CellSelected, 0)
+				}
 				if e.tableCellSel.ok && e.tableCellSel.id == d.id {
 					p.Border(offset(cells), pg.Marker, 1.5, 0)
 				}
@@ -751,7 +849,7 @@ func (e *Editor) paintTables(p *ui.Painter, bounds ui.Rect) {
 			}
 			vis := offset(cb)
 			vis.X += cx
-			e.paintBar(p, vis, cb, selected(false, i) || e.tableColDrag.active && e.tableColDrag.id == d.id && e.tableColDrag.from == i)
+			e.paintBar(p, vis, cb, selected(false, i) || e.tableColDrag.active && e.tableColDrag.id == d.id && e.tableColDrag.from == i, e.tableHint.matches(d.id, false, i))
 		}
 		for i := 0; i < len(d.rows)-1; i++ {
 			rb := rowBar(d, i)
@@ -761,7 +859,7 @@ func (e *Editor) paintTables(p *ui.Painter, bounds ui.Rect) {
 			}
 			vis := offset(rb)
 			vis.Y += ry
-			e.paintBar(p, vis, rb, selected(true, i) || e.tableDrag.active && e.tableDrag.id == d.id && e.tableDrag.from == i)
+			e.paintBar(p, vis, rb, selected(true, i) || e.tableDrag.active && e.tableDrag.id == d.id && e.tableDrag.from == i, e.tableHint.matches(d.id, true, i))
 		}
 		if e.tableColDrag.active && e.tableColDrag.id == d.id && e.tableColDrag.from < len(d.cols)-1 {
 			dragW := d.cols[e.tableColDrag.from+1] - d.cols[e.tableColDrag.from]
@@ -790,7 +888,7 @@ func (e *Editor) paintTables(p *ui.Painter, bounds ui.Rect) {
 		if e.resizing != nil && e.resizing.id == d.id {
 			e.paintColumnResizePreview(p, bounds, d, ownerDY)
 		}
-		if cols, k, ok := e.hoveredPin(d); ok {
+		if cols, k, ok := e.hoveredPin(d); ok && only == "" {
 			r := offset(pin(d, cols, k))
 			if cols {
 				slot := ui.Rect{X: r.X + 4, Y: bounds.Y + d.rect.Y + ownerDY, W: 8, H: d.rect.H}
@@ -873,7 +971,7 @@ func (e *Editor) paintColumnResizePreview(p *ui.Painter, bounds ui.Rect, d decor
 }
 
 // paintBar draws one bar segment at r (local is its page rectangle).
-func (e *Editor) paintBar(p *ui.Painter, r, local ui.Rect, selected bool) {
+func (e *Editor) paintBar(p *ui.Painter, r, local ui.Rect, selected, hint bool) {
 	pg := e.page
 	fill := pg.BarFill
 	switch {
@@ -890,12 +988,30 @@ func (e *Editor) paintBar(p *ui.Painter, r, local ui.Rect, selected bool) {
 		r.Y, r.H = r.Y+1, r.H-2
 	}
 	p.Fill(r, fill, 3)
+	// A short inset stroke marks the last deletion. The full bar fill
+	// remains reserved for an actual selection.
+	if hint && !selected {
+		w, h := min(18, r.W-4), float32(3)
+		if r.H > r.W {
+			w, h = 3, min(18, r.H-4)
+		}
+		if w > 0 && h > 0 {
+			p.Fill(ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + (r.H-h)/2, W: w, H: h}, pg.Marker, 1.5)
+		}
+	}
 }
 
 // tableControl runs a press on table d's pins or bars.
 func (e *Editor) tableControl(d decoration, x, y float32) bool {
 	if len(d.cols) < 2 || !e.barsShown(d) {
 		return false
+	}
+	if e.behindTableHeader(d, y) {
+		top, _ := e.stickyTableTop(d)
+		if y >= top {
+			return x >= d.rect.X-tableStickyInset && x < d.rect.X
+		}
+		y -= top - d.rect.Y
 	}
 	in := func(r ui.Rect) bool { return x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H }
 	insert := func(cols bool, k int) {
@@ -939,11 +1055,47 @@ func (e *Editor) tableControl(d decoration, x, y float32) bool {
 	return false
 }
 
+// tableLineEntry chooses an edge of the active line. For columns prefer
+// fully visible body rows so keyboard navigation stays in the viewport.
+func (e *Editor) tableLineEntry(d decoration, line tableSelection, backward bool) (int, int) {
+	row, col := line.index, 0
+	if line.rows {
+		if backward {
+			col = len(d.cols) - 2
+		}
+	} else {
+		col = line.index
+		start, end := e.tableBodyTop(d), e.Scroll.Y()+e.viewport
+		if d.hasHeaderRow && len(d.rows) > 2 {
+			start = max(start, d.rows[1])
+		}
+		first, atEdge := slices.BinarySearch(d.rows, start)
+		last, exact := slices.BinarySearch(d.rows, end)
+		if !exact {
+			last--
+		}
+		// Row edges are exclusive at the bottom. If the only visible
+		// cell is taller than the window, use the intersecting row.
+		row = first
+		if first >= last {
+			if !atEdge {
+				row = max(0, first-1)
+			}
+		} else if backward {
+			row = last - 1
+		}
+		row = min(row, len(d.rows)-2)
+	}
+	return row, col
+}
+
 // SelectTableLine selects row (rows) or column index of table id, as a
 // press on its bar does.
 func (e *Editor) SelectTableLine(id string, rows bool, index int) {
+	withoutCaret := e.tableHint.ok && !e.tableCellSel.focusOnly || e.tableSel.withoutCaret
 	e.clearTableCellSel()
-	e.tableSel = tableSelection{id: id, rows: rows, index: index, ok: true}
+	e.tableSel = tableSelection{id: id, rows: rows, index: index, ok: true, withoutCaret: withoutCaret}
+	e.tableHint = tableSelection{}
 }
 
 // clearTableCellSel dismisses any explicit single-cell selection.
@@ -954,6 +1106,10 @@ func (e *Editor) clearTableCellSel() {
 // SelectTableCell selects a single table cell (ordinary or merged) so the user
 // can inspect and apply cell-level formatting even on empty cells.
 func (e *Editor) SelectTableCell(tableID, cellID string) bool {
+	return e.selectTableCell(tableID, cellID, false)
+}
+
+func (e *Editor) selectTableCell(tableID, cellID string, focusOnly bool) bool {
 	if e.ReadOnly || cellID == "" {
 		return false
 	}
@@ -970,7 +1126,8 @@ func (e *Editor) SelectTableCell(tableID, cellID string) bool {
 	e.tableSel = tableSelection{}
 	e.cellFillOpen, e.cellAlignOpen, e.cellVAlignOpen, e.tableStyleOpen = false, false, false, false
 	e.SetSelection(leaf.End, leaf.End)
-	e.tableCellSel = tableCellSelection{id: table.ID, cellID: cellID, ok: true}
+	e.tableHint = tableSelection{}
+	e.tableCellSel = tableCellSelection{id: table.ID, cellID: cellID, ok: true, focusOnly: focusOnly}
 	e.reveal = true
 	return true
 }
@@ -993,6 +1150,7 @@ func (e *Editor) selectedTableCell() (string, document.CellRange, *document.Bloc
 // tableCellEdgeAt reports whether (x, y) lies in a table cell's inner left
 // selection margin, clear of the column border resizer and row height border.
 func (e *Editor) tableCellEdgeAt(x, y float32) (tableID, cellID string, ok bool) {
+	y = e.headerPoint(x, y)
 	if e.ReadOnly || e.dragging || e.dragID != "" || e.resizing != nil || e.tableDrag.holding || e.tableColDrag.holding {
 		return "", "", false
 	}
@@ -1040,7 +1198,7 @@ func (e *Editor) moveSelectedTableCell(dr, dc int) bool {
 	if target == nil {
 		return true
 	}
-	return e.SelectTableCell(table.ID, target.ID)
+	return e.selectTableCell(table.ID, target.ID, e.tableCellSel.focusOnly)
 }
 
 // stepSelectedTableCell moves an active single-cell selection to the next or
@@ -1075,7 +1233,7 @@ func (e *Editor) stepSelectedTableCell(delta int) bool {
 	if next < 0 || next >= len(cells) {
 		return true
 	}
-	return e.SelectTableCell(table.ID, cells[next].ID)
+	return e.selectTableCell(table.ID, cells[next].ID, e.tableCellSel.focusOnly)
 }
 
 func tableCellAnchorBlock(table *document.Block, row, col int) *document.Block {
@@ -1114,13 +1272,151 @@ func (e *Editor) clearSelectedTableCellText() bool {
 	return true
 }
 
-// deleteTableLine deletes the selected row or column.
+// enterTableHint turns a passive marker into keyboard focus only on
+// explicit navigation. Prefer whole body rows clear of the pinned header.
+func (e *Editor) enterTableHint(backward bool) bool {
+	hint := e.tableHint
+	d, ok := e.tableDecoration(hint.id)
+	table := e.Engine.BlockByID(hint.id)
+	if !ok || table == nil || len(d.rows) < 2 || len(d.cols) < 2 {
+		return false
+	}
+	row, col := e.tableLineEntry(d, hint, backward)
+	target := tableCellAnchorBlock(table, row, col)
+	if target == nil || !e.selectTableCell(hint.id, target.ID, true) {
+		return false
+	}
+	if d.rows[row] >= e.Scroll.Y() && d.rows[row+1] <= e.Scroll.Y()+e.viewport {
+		e.reveal = false
+	}
+	return true
+}
+
+// A pinned header is visible, but the body text scrolled behind it is not.
+func (e *Editor) visibleTableCaret(id string) bool {
+	leaf := e.Engine.LeafAt(e.Caret)
+	if leaf.Owner != id || leaf.Block.Kind != "cell" || e.viewport <= 0 {
+		return false
+	}
+	d, ok := e.tableDecoration(id)
+	if !ok {
+		return false
+	}
+	top := e.Scroll.Y()
+
+	if _, row, _, ok := e.Engine.CellAt(leaf.Block.ID); ok && row > 0 {
+		top = e.tableBodyTop(d)
+	}
+	r, _, ok := e.BoundsForRange(ui.TextInputRange{Start: e.Caret, End: e.Caret})
+	return ok && r.Y+r.H > top && r.Y < e.Scroll.Y()+e.viewport
+}
+
+// A marker has no editing target until the retained cell scrolls back into view.
+func (e *Editor) passiveTableHint() bool {
+	return e.tableHint.ok && (!e.tableCellSel.focusOnly || !e.visibleTableCaret(e.tableHint.id))
+}
+
+func (e *Editor) tableDeleteOrigin(id string) (string, bool) {
+	leaf := e.Engine.LeafAt(e.Caret)
+	if e.tableSel.withoutCaret || (e.tableHint.ok && !e.tableCellSel.focusOnly) || leaf.Owner != id || leaf.Block.Kind != "cell" {
+		return "", false
+	}
+	return leaf.Block.ID, e.visibleTableCaret(id)
+}
+
 func (e *Editor) deleteTableLine() {
 	sel := e.tableSel
+	original, visible := e.tableDeleteOrigin(sel.id)
 	e.tableSel, e.tableDanger = tableSelection{}, false
 	e.Engine.TableDelete(sel.id, sel.rows, sel.index)
 	e.sync()
-	e.RequestFocus, e.reveal = true, true
+	e.RequestFocus = true
+	e.focusAfterTableDelete(sel, original, visible)
+}
+
+// Mark the deletion independently of the editing position. Only transfer
+// focus to a replacement cell if the deleted cell was visible.
+func (e *Editor) focusAfterTableDelete(sel tableSelection, original string, visible bool) {
+	e.tableHint = tableSelection{}
+	e.clearTableCellSel()
+	table := e.Engine.BlockByID(sel.id)
+	if table == nil || len(table.Children) == 0 {
+		e.reveal = true // The entire table was removed.
+		return
+	}
+	e.reveal = false
+	leaf := e.Engine.LeafAt(e.Caret)
+	if visible || leaf.Block.ID == original {
+		e.tableCellSel = tableCellSelection{id: sel.id, cellID: leaf.Block.ID, ok: true, focusOnly: true}
+	}
+	count := len(table.Children)
+	if !sel.rows {
+		count = len(table.Children[0].Children)
+	}
+	// Consecutive deletions leave one gap. Separate gaps each get a marker.
+	gaps := slices.Clone(sel.indices())
+	for i, idx := range gaps {
+		gaps[i] = min(idx-i, count-1)
+	}
+	gaps = slices.Compact(gaps)
+	e.tableHint = tableSelection{id: sel.id, rows: sel.rows, index: gaps[0], ok: true}
+	if len(gaps) > 1 {
+		e.tableHint.multi = &tableLineSet{indices: gaps}
+	}
+}
+
+// Recover the deleted lines from the surviving row or column IDs on
+// redo. A merged cell's anchor can be on a different line.
+func (e *Editor) restoreTableDeleteFocus(before *document.Document, original string, visible bool) {
+	e.tableHint = tableSelection{}
+	if e.tableCellSel.focusOnly {
+		e.clearTableCellSel()
+	}
+	leaf := e.Engine.LeafAt(e.Caret)
+	if leaf.Block.Kind != "cell" || e.Anchor != e.Caret {
+		return
+	}
+	old, _, _, ok := before.CellAt(leaf.Block.ID)
+	if !ok || old.ID != leaf.Owner {
+		return
+	}
+	table := e.Engine.BlockByID(leaf.Owner)
+	if table == nil || len(table.Children) == 0 {
+		return
+	}
+	prev, next := old.Children, table.Children
+	rows := len(prev) > len(next)
+	if !rows {
+		prev, next = prev[0].Children, next[0].Children
+	}
+	if len(prev) <= len(next) {
+		return
+	}
+	var removed []int
+	j := 0
+	for i, line := range prev {
+		if j < len(next) && line.ID == next[j].ID {
+			j++
+			continue
+		}
+		removed = append(removed, i)
+	}
+	if j != len(next) {
+		return
+	}
+	sel := tableSelection{id: table.ID, rows: rows, index: removed[0], ok: true}
+	if len(removed) > 1 {
+		sel.multi = &tableLineSet{indices: removed}
+	}
+	e.focusAfterTableDelete(sel, original, visible)
+}
+
+// A focus border is drawn like a selection but formats only future input.
+func (e *Editor) formattingCellRange() (string, document.CellRange, bool) {
+	if e.tableCellSel.focusOnly {
+		return "", document.CellRange{}, false
+	}
+	return e.cellRange()
 }
 
 // cellRange is the rectangle of cells currently selected: either an explicit
@@ -1270,7 +1566,7 @@ func (e *Editor) cellAlignPair(table *document.Block, r document.CellRange) (ali
 }
 
 func (e *Editor) tableToolbarState() tableToolbarKey {
-	if e.ReadOnly || e.colors != nil {
+	if e.ReadOnly || e.colors != nil || e.tableCellSel.focusOnly || e.tableHint.ok {
 		return tableToolbarKey{}
 	}
 	activeFocus := e.focused || e.tableMenuOpen()
@@ -1456,6 +1752,9 @@ func (e *Editor) lineToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64]
 		idx := min(max(0, st.index), max(0, len(d.cols)-2))
 		above := d.rect.Y - tableBarGap - tableBar - 46
 		below := d.rect.Y + d.rect.H + 6
+		if top, h := e.stickyTableTop(d); top > d.rect.Y {
+			below = top + h + 6
+		}
 		return e.clampTableToolbarRect(surface, d.cols[idx], above, below, barW)
 	}
 	posX := func() float32 { x, _ := barPos(); return x }

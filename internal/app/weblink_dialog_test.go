@@ -123,6 +123,52 @@ func TestWebLinkDialog(t *testing.T) {
 	}
 }
 
+func TestWebLinkDialogDecodePastedURLs(t *testing.T) {
+	const raw = "https://example.org/%E4%B8%AD%E6%96%87%2F"
+	const decoded = "https://example.org/中文%2F"
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		want    string
+	}{
+		{"enabled", true, decoded},
+		{"disabled", false, raw},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			a.prefs.DecodePastedURLs = tc.enabled
+			writePage(t, a, "Web.md", "[Example](https://example.org/)")
+			a.open("Web.md")
+			settle(tt)
+			ed := a.doc.ed
+			ed.SetSelection(1, 1)
+			ed.OpenLinkPopover()
+			settle(tt)
+			if err := tt.Click("链接文字"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Key(0, ui.KeyBackspace)
+			if err := tt.Click("链接地址"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.SetClipboard(raw)
+			tt.Key(ui.Cmd, ui.KeyV)
+			settle(tt)
+			field, ok := tt.AccessNamed("链接文字")
+			if !ok || field.Value != "" || (field.Placeholder == decoded) != tc.enabled {
+				t.Fatalf("unexpected label preview: %+v", field)
+			}
+			tt.Key(0, ui.KeyEnter)
+			settle(tt)
+			if ed.Text() != tc.want || ed.Doc.Blocks[0].Runs[0].Style.Link != raw {
+				t.Fatalf("wrong label or destination: %s", editor.ExportMarkdown(ed.Doc))
+			}
+		})
+	}
+}
+
 // Editing from the hover toolbar must not leave a formatting selection.
 func TestWebLinkDialogCaret(t *testing.T) {
 	const dest = "https://www.bilibili.com/"

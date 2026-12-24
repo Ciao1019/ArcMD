@@ -445,6 +445,56 @@ func TestReadOnlyBlocksAllInputsAndReadingReflow(t *testing.T) {
 	}
 }
 
+func TestLinkPopoverDecodePastedURLs(t *testing.T) {
+	const address = "https://example.org/%E4%B8%AD%E6%96%87%2F?q=%E6%97%A5"
+	const decoded = "https://example.org/中文%2F?q=日"
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		text    string
+		want    string
+	}{
+		{"disabled", false, "", address},
+		{"empty label", true, "", decoded},
+		{"URL as label", true, address, decoded},
+		{"custom label", true, "阅读原文", "阅读原文"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, tt := newTester("")
+			focus(e, tt)
+			changeOptions(e, func(o *Options) { o.DecodePastedURLs = tc.enabled })
+			e.OpenLinkPopover()
+			tt.Frame()
+			tt.SetClipboard(address)
+			tt.Key(ui.Cmd, ui.KeyV)
+			if e.linkURL != address {
+				t.Fatalf("pasted address = %q", e.linkURL)
+			}
+			field, ok := tt.AccessNamed("链接文字")
+			if !ok || field.Value != "" || (field.Placeholder == decoded) != tc.enabled {
+				t.Fatalf("unexpected label preview: %+v", field)
+			}
+			if tc.text != "" {
+				if err := tt.Click("链接文字"); err != nil {
+					t.Fatal(err)
+				}
+				tt.Type(tc.text)
+			}
+			if err := tt.Click("应用链接"); err != nil {
+				t.Fatal(err)
+			}
+			if e.Text() != tc.want || e.linkAt(1) != address {
+				t.Fatalf("applied link = %q -> %q", e.Text(), e.linkAt(1))
+			}
+			e.SetSelection(1, 1)
+			e.EditLink()
+			if e.linkText != tc.want || e.linkURL != address {
+				t.Fatalf("reopened link = %q -> %q", e.linkText, e.linkURL)
+			}
+		})
+	}
+}
+
 func TestLinkPopoverEditsWholeStyledLink(t *testing.T) {
 	e, tt := newTester("Visit [**our** site](https://example.com) today.")
 	focus(e, tt)

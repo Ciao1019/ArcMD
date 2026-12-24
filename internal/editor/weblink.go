@@ -232,10 +232,7 @@ func (e *Editor) applyWebLink(w webTarget, v linkView, m LinkMetadata) {
 	var display document.LinkDisplay
 	switch v {
 	case viewURL:
-		label = w.url
-		if e.decodePastedURLs {
-			label = pastedURLLabel(label)
-		}
+		label = e.defaultLinkLabel(w.url)
 		if w.text != label && w.text != m.Title && !w.domainOnlyCard() {
 			display.Label = w.text
 		}

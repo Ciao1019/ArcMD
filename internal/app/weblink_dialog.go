@@ -25,19 +25,22 @@ func (a *App) webLinkDialog(d editor.WebLinkDialog) {
 			// column itself would prevent moving focus between the inputs.
 			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill)).KeepFocus().OnClick(func() {})
 			row := s.Of(s.Gap(10), s.Align(s.Center))
-			field := func(label, name, placeholder string, value *string) *ui.TextInputElement {
+			field := func(label, name string, value *string) *ui.TextInputElement {
 				ui.Text(label).Style(s.Width(30), s.FontSize(13), s.TextColor(t.TextMuted))
-				in := a.textInput(value).Placeholder(placeholder)
+				in := a.textInput(value)
 				in.Label(name)
 				in.Style(s.Width(0), s.MinWidth(0), s.Grow(1))
 				in.OnSubmit(submit)
 				return in
 			}
 			ui.Row().Style(row).Children(func() {
-				field(i18n.T("文本"), i18n.T("链接文字"), i18n.T("链接文字"), &d.Text)
+				field(i18n.T("文本"), i18n.T("链接文字"), &d.Text).Placeholder(func() string {
+					a.watchModel()
+					return d.LabelPlaceholder(d.URL)
+				})
 			})
 			ui.Row().Style(row).Children(func() {
-				field(i18n.T("链接"), i18n.T("链接地址"), "https://", &d.URL).AutoFocus()
+				field(i18n.T("链接"), i18n.T("链接地址"), &d.URL).Placeholder("https://").AutoFocus()
 				a.button("web-link-ok", i18n.T("确定"), sbtnPrimary, false).Disabled(func() bool { return !valid() }).OnClick(submit)
 			})
 			ui.Show(func() bool { return !valid() }, func() {

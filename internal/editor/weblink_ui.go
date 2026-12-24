@@ -41,7 +41,11 @@ func (e *Editor) webAt(x, y float32) (webTarget, ui.Rect) {
 	if h.target.id != "" && h.rev == e.Revision() && h.scroll == e.Scroll.Y() && h.anchor.Contains(pt) {
 		return h.target, h.anchor
 	}
-	for i := range e.rowSpace.between(y-1, y+1) {
+	// Hit-test the original header cells, but anchor the toolbar to their
+	// visible copy so links in the scrolled body cannot take the hover.
+	pt.Y = e.headerPoint(x, y)
+	offsetY := y - pt.Y
+	for i := range e.rowSpace.between(pt.Y-1, pt.Y+1) {
 		r := e.indexedRow(i)
 		if r.layout == nil || !r.rect.Contains(pt) {
 			continue
@@ -59,6 +63,7 @@ func (e *Editor) webAt(x, y float32) (webTarget, ui.Rect) {
 				box.X += r.x
 				box.Y += r.y
 				if box.Contains(pt) {
+					box.Y += offsetY
 					return webTargetAt(l, span), box
 				}
 			}
@@ -139,10 +144,7 @@ func (e *Editor) watchWebLink() {
 // selection, so typing continues exactly where the paste ended.
 func (e *Editor) pasteWebURL(raw string, st document.Style) {
 	e.UnmarkText()
-	label := raw
-	if e.decodePastedURLs {
-		label = pastedURLLabel(raw)
-	}
+	label := e.defaultLinkLabel(raw)
 	st.Link = raw
 	st.Web = document.WebLink{}
 	d := document.New()
