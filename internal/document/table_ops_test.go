@@ -2,6 +2,7 @@ package document
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -482,5 +483,155 @@ func TestTableV18HeaderColAndStyle(t *testing.T) {
 	}
 	if backV15, err := e.Doc.EncodeFile(); err != nil || !strings.Contains(backV15, `"version": 15`) {
 		t.Fatalf("cleared table should encode back as v15: err=%v data=%s", err, backV15)
+	}
+}
+
+func TestReplaceCrossRowTableCellRangeKeepsUnselectedCells(t *testing.T) {
+	newSample := func() (*Engine, *Block) {
+		tbl := Table(3, 4)
+		vals := [][]string{
+			{"编号", "B 列", "C 列", "D 列"},
+			{"061", "B061", "C061", "D061"},
+			{"062", "B062", "C062", "D062"},
+		}
+		for r, row := range vals {
+			for c, text := range row {
+				tbl.Children[r].Children[c].Runs = []Run{{Text: text}}
+			}
+		}
+		e := NewEngine(&Document{Format: "arcmd", Version: CurrentVersion, Blocks: []*Block{tbl}})
+		return e, e.Doc.Blocks[0]
+	}
+
+	cellTexts := func(tbl *Block) [][]string {
+		out := make([][]string, len(tbl.Children))
+		for r, row := range tbl.Children {
+			out[r] = make([]string, len(row.Children))
+			for c, cell := range row.Children {
+				out[r][c] = cell.Text()
+			}
+		}
+		return out
+	}
+
+	// 1. Delete / Cut across first column (061 -> 062) leaves B/C/D untouched and undo restores.
+	for _, tc := range []struct {
+		name string
+		r0   int
+		c0   int
+		r1   int
+		c1   int
+		text string
+		want [][]string
+	}{
+		{
+			name: "forward single column delete",
+			r0:   1, c0: 0, r1: 2, c1: 0, text: "",
+			want: [][]string{
+				{"编号", "B 列", "C 列", "D 列"},
+				{"", "B061", "C061", "D061"},
+				{"", "B062", "C062", "D062"},
+			},
+		},
+		{
+			name: "reverse single column type",
+			r0:   2, c0: 0, r1: 1, c1: 0, text: "X",
+			want: [][]string{
+				{"编号", "B 列", "C 列", "D 列"},
+				{"X", "B061", "C061", "D061"},
+				{"", "B062", "C062", "D062"},
+			},
+		},
+		{
+			name: "reverse diagonal 2x2 rect delete",
+			r0:   1, c0: 2, r1: 2, c1: 1, text: "",
+			want: [][]string{
+				{"编号", "B 列", "C 列", "D 列"},
+				{"061", "", "", "D061"},
+				{"062", "", "", "D062"},
+			},
+		},
+		{
+			name: "reverse diagonal 2x2 rect type anchors top-left",
+			r0:   2, c0: 1, r1: 1, c1: 2, text: "NEW",
+			want: [][]string{
+				{"编号", "B 列", "C 列", "D 列"},
+				{"061", "NEW", "", "D061"},
+				{"062", "", "", "D062"},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, tbl := newSample()
+			before := cellTexts(tbl)
+			from, _ := e.LeafByID(tbl.Children[tc.r0].Children[tc.c0].ID)
+			to, _ := e.LeafByID(tbl.Children[tc.r1].Children[tc.c1].ID)
+			start, end := from.Start, to.End
+			if from.Start > to.Start {
+				start, end = from.End, to.Start
+			}
+			e.SetSelection(start, end)
+			e.Replace(e.Anchor, e.Caret, tc.text)
+
+			got := cellTexts(e.Doc.Blocks[0])
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			if err := e.Doc.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			topLeftLeaf, _ := e.LeafByID(e.Doc.Blocks[0].Children[min(tc.r0, tc.r1)].Children[min(tc.c0, tc.c1)].ID)
+			if e.Caret != topLeftLeaf.Start+Len(tc.text) {
+				t.Fatalf("caret = %d, want %d", e.Caret, topLeftLeaf.Start+Len(tc.text))
+			}
+
+			e.Undo()
+			if restored := cellTexts(e.Doc.Blocks[0]); !reflect.DeepEqual(restored, before) {
+				t.Fatalf("undo got %q, want %q", restored, before)
+			}
+		})
+	}
+
+	// 2. Merged cell crossing the rectangle edge expands the cleared area without clearing outside cells.
+	e, tbl := newSample()
+	e.MergeCells(tbl.ID, CellRange{Row0: 1, Col0: 1, Row1: 2, Col1: 2})
+	tbl = e.Doc.Blocks[0]
+	from, _ := e.LeafByID(tbl.Children[1].Children[0].ID)
+	to, _ := e.LeafByID(tbl.Children[2].Children[1].ID) // covered by (1,1), falls back below
+	if to.Block == nil || to.Block.ID != tbl.Children[2].Children[1].ID {
+		// Select from (1,0) to (1,1) anchor spanning rows 1..2 cols 1..2.
+		to, _ = e.LeafByID(tbl.Children[1].Children[1].ID)
+	}
+	e.SetSelection(from.Start, to.End)
+	e.Replace(e.Anchor, e.Caret, "")
+	wantMerged := [][]string{
+		{"编号", "B 列", "C 列", "D 列"},
+		{"", "", "", "D061"},
+		{"", "", "", "D062"},
+	}
+	if got := cellTexts(e.Doc.Blocks[0]); !reflect.DeepEqual(got, wantMerged) {
+		t.Fatalf("merged range delete got %q, want %q", got, wantMerged)
+	}
+
+	// 3. Pasting a styled single paragraph onto a reverse-diagonal rectangle puts styling in top-left.
+	e, tbl = newSample()
+	from, _ = e.LeafByID(tbl.Children[1].Children[2].ID)
+	to, _ = e.LeafByID(tbl.Children[2].Children[1].ID)
+	e.SetSelection(from.Start, to.End)
+	frag := New()
+	frag.Blocks[0].Runs = []Run{{Text: "Hi", Style: Style{Bold: true}}}
+	e.Paste(frag)
+	tbl = e.Doc.Blocks[0]
+	wantPaste := [][]string{
+		{"编号", "B 列", "C 列", "D 列"},
+		{"061", "Hi", "", "D061"},
+		{"062", "", "", "D062"},
+	}
+	if got := cellTexts(tbl); !reflect.DeepEqual(got, wantPaste) {
+		t.Fatalf("paste got %q, want %q", got, wantPaste)
+	}
+	topLeft := tbl.Children[1].Children[1]
+	if len(topLeft.Runs) != 1 || !topLeft.Runs[0].Style.Bold {
+		t.Fatalf("expected bold pasted run in top-left cell, got %+v", topLeft.Runs)
 	}
 }

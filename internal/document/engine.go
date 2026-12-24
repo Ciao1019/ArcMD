@@ -1168,13 +1168,15 @@ func (e *Engine) Paste(fragment *Document) {
 			}
 			replaceWhole := leaf.Block.Kind == "paragraph" && a == leaf.Start && z == leaf.End
 			e.replace(a, z, insert.Text())
+			insertLen := Len(insert.Text())
+			insertAt := max(0, e.Caret-insertLen)
 			for _, target := range e.Doc.Leaves() {
-				start, end := max(a, target.Start), min(a+Len(insert.Text()), target.End)
+				start, end := max(insertAt, target.Start), min(insertAt+insertLen, target.End)
 				if end <= start {
 					continue
 				}
 				runs := target.Block.Runs
-				middle := SliceRuns(insert.Runs, start-a, end-a)
+				middle := SliceRuns(insert.Runs, start-insertAt, end-insertAt)
 				target.Block.Runs = Compact(append(append(SliceRuns(runs, 0, start-target.Start), middle...), SliceRuns(runs, end-target.Start, target.End-target.Start)...))
 				if replaceWhole && insert.Align != "" && target.Block.Kind == "paragraph" {
 					target.Block.Align = insert.Align
@@ -1183,7 +1185,7 @@ func (e *Engine) Paste(fragment *Document) {
 					target.Block.Background = insert.Background
 				}
 				if len(insert.Comments) > 0 {
-					midC := SliceComments(insert.Comments, start-a, end-a)
+					midC := SliceComments(insert.Comments, start-insertAt, end-insertAt)
 					if len(midC) > 0 {
 						target.Block.Comments = insertCommentsAt(target.Block.Comments, start-target.Start, midC)
 					}
