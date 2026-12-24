@@ -118,6 +118,7 @@ func (f *externalFolderView) updateVisible() {
 }
 
 func (a *App) showExternalFolder(dir string) {
+	a.clearPreview()
 	ctx, cancel := context.WithCancel(context.Background())
 	folder := &externalFolderView{dir: dir, loading: true, cancel: cancel, expanded: make(map[string]bool)}
 	if previous := a.externalFolder; previous != nil {
@@ -198,6 +199,7 @@ func (a *App) externalFolderSwitchLabel(sp *space.Space) string {
 
 func (a *App) toggleExternalFolder(sp *space.Space) {
 	if f := a.externalFolderFor(sp); f != nil {
+		a.clearPreview()
 		f.inCollection = !f.inCollection
 		a.modelChanged()
 	}
