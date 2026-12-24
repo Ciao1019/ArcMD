@@ -8,6 +8,7 @@ import (
 
 	docmodel "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -121,6 +122,26 @@ func TestWebLinkDialog(t *testing.T) {
 	if editor.ExportMarkdown(ed.Doc) != before {
 		t.Fatal("undo", editor.ExportMarkdown(ed.Doc))
 	}
+
+	// Verify English labels ("Text" / "URL") stay on one line and align cleanly.
+	prevLang := i18n.Language()
+	t.Cleanup(func() { i18n.SetLanguage(prevLang) })
+	i18n.SetLanguage("en")
+	a.modelChanged()
+	settle(tt)
+	ed.SetSelection(1, 1)
+	ed.EditLink()
+	settle(tt)
+	textLbl, addrLbl := find("Text"), find("URL")
+	textIn, addrIn := find("Link text"), find("Link address")
+	if textLbl.H > 22 || addrLbl.H > 22 || textLbl.X+textLbl.W > textIn.X || addrLbl.X+addrLbl.W > addrIn.X {
+		t.Fatalf("English dialog labels wrapped or overlapped: text=%v->%v url=%v->%v", textLbl, textIn, addrLbl, addrIn)
+	}
+	if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+		savePNG(t, filepath.Join(dir, "link-dialog-en.png"), tt)
+	}
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
 }
 
 func TestWebLinkDialogDecodePastedURLs(t *testing.T) {

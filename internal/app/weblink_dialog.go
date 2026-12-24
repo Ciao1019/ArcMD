@@ -26,7 +26,7 @@ func (a *App) webLinkDialog(d editor.WebLinkDialog) {
 			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill)).KeepFocus().OnClick(func() {})
 			row := s.Of(s.Gap(10), s.Align(s.Center))
 			field := func(label, name string, value *string) *ui.TextInputElement {
-				ui.Text(label).Style(s.Width(30), s.FontSize(13), s.TextColor(t.TextMuted))
+				ui.Text(label).Style(s.Width(36), s.FontSize(13), s.TextColor(t.TextMuted), s.NoWrap(true))
 				in := a.textInput(value)
 				in.Label(name)
 				in.Style(s.Width(0), s.MinWidth(0), s.Grow(1))

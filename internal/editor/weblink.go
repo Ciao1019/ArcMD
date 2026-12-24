@@ -214,13 +214,34 @@ func (e *Editor) switchWebLink(w webTarget, v linkView, load LinkLoader) {
 			return
 		}
 		if m.Title != "" || m.Bitmap != nil {
-			if e.web.cache == nil || len(e.web.cache) >= 12 {
+			if len(e.web.cache) >= 12 {
+				for _, old := range e.web.cache {
+					if old.Bitmap != nil && old.Bitmap != m.Bitmap {
+						old.Bitmap.ReleasePixels()
+					}
+				}
+				e.web.cache = nil
+			}
+			if e.web.cache == nil {
 				e.web.cache = make(map[string]LinkMetadata)
+			}
+			if prev := e.web.cache[w.url]; prev.Bitmap != nil && prev.Bitmap != m.Bitmap {
+				prev.Bitmap.ReleasePixels()
 			}
 			e.web.cache[w.url] = m
 		}
 		e.applyWebLink(w, v, m)
 	})
+}
+
+func (e *Editor) clearWebLinkCache() {
+	for _, m := range e.web.cache {
+		if m.Bitmap != nil {
+			m.Bitmap.ReleasePixels()
+		}
+	}
+	clear(e.web.cache)
+	e.web.cache = nil
 }
 
 func (e *Editor) applyWebLink(w webTarget, v linkView, m LinkMetadata) {

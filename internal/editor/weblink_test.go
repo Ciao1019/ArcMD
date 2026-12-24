@@ -191,6 +191,27 @@ func TestWebLinkKeyAndStaleLoad(t *testing.T) {
 	if e.Caret != document.Len(e.Text()) {
 		t.Fatal(e.Caret)
 	}
+
+	// Pressing Enter immediately after pasting a URL dismisses the paste menu
+	// and inserts a newline instead of swallowing the first Enter.
+	e2, tt2 := newTester("")
+	focus(e2, tt2)
+	tt2.SetClipboard(webTestURL)
+	tt2.Key(ui.Cmd, ui.KeyV)
+	tt2.Frame()
+	if !tt2.HasText("显示为") {
+		t.Fatal("missing paste menu")
+	}
+	tt2.Key(0, ui.KeyEnter)
+	tt2.Frame()
+	if tt2.HasText("显示为") || len(e2.Doc.Blocks) != 2 || e2.Doc.Blocks[0].Text() != webTestURL || e2.Doc.Blocks[1].Text() != "" {
+		t.Fatalf("paste+Enter should dismiss menu and split line: blocks=%d text=%q hover=%+v", len(e2.Doc.Blocks), e2.Text(), e2.web.hover)
+	}
+	e2.web.cache = map[string]LinkMetadata{webTestURL: {Title: "cached"}}
+	e2.ClearImages()
+	if len(e2.web.cache) != 0 {
+		t.Fatal("ClearImages did not clear web link cache")
+	}
 }
 
 func TestWebLinkLongPasteAndEscape(t *testing.T) {
