@@ -321,3 +321,56 @@ func TestTabAfterIMECommitOrCancel(t *testing.T) {
 		})
 	}
 }
+
+func TestTableTabArrowCaret(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		from int
+		mods ui.Modifiers
+		key  ui.Key
+	}{
+		{"forward-left", 3, 0, ui.KeyLeft},
+		{"forward-right", 3, 0, ui.KeyRight},
+		{"backward-left", 5, ui.Shift, ui.KeyLeft},
+		{"backward-right", 5, ui.Shift, ui.KeyRight},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, tt := newTester("| 姓名 | 城市 | 职业 |\n|---|---|---|\n| 张三 | 杭州 | 作者 |")
+			focus(e, tt)
+			cells := e.Doc.Leaves()
+			from, city := cells[tc.from], cells[4]
+			e.SetSelection(from.End, from.End)
+			tt.Frame()
+			tt.Advance(300 * time.Millisecond)
+			tt.Key(tc.mods, ui.KeyTab)
+			if e.SelectedText() != "杭州" {
+				t.Fatal("expected city selection")
+			}
+			tt.Key(0, tc.key)
+			tt.Frame()
+			want := city.Start
+			if tc.key == ui.KeyRight {
+				want = city.End
+			}
+			g := e.motion.caret
+			if e.Anchor != want || e.Caret != want || !g.ok || g.gliding || g.current != g.target {
+				t.Fatalf("selection %d..%d want %d, first frame %v target %v", e.Anchor, e.Caret, want, g.current, g.target)
+			}
+		})
+	}
+}
+
+func TestManualCellSelectionKeepsCaretGlide(t *testing.T) {
+	e, tt := newTester(tabNavigationDoc)
+	focus(e, tt)
+	cell := e.Doc.Leaves()[3]
+	e.SetSelection(cell.Start, cell.Start)
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	tt.Key(ui.Shift, ui.KeyRight)
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if e.Caret != cell.Start+1 || !e.motion.caret.gliding {
+		t.Fatal("manual selection lost normal caret glide")
+	}
+}

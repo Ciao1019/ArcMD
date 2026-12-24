@@ -957,6 +957,10 @@ handleTableCellPassedThrough:
 		}
 		switch {
 		case !shift && selection.Start != selection.End:
+			// Do not glide from the previous cell when collapsing a Tab selection.
+			if mods == 0 && selection == e.cellTabSelection {
+				e.motion.caret = caretGlide{}
+			}
 			position = selection.Start
 			if direction > 0 {
 				position = selection.End
