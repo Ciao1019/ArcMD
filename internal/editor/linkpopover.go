@@ -223,11 +223,11 @@ func (e *Editor) applyLink(remove bool) {
 	r := e.linkRange
 	label := e.linkText
 	address := strings.TrimSpace(e.linkURL)
-	if !e.linkImage && !e.linkHasInlineImage && label == "" {
-		label = address
-	}
 	if !remove && !safeHTMLURL(address) {
 		return
+	}
+	if !remove && !e.linkImage && !e.linkHasInlineImage && (label == "" || label == address) {
+		label = e.defaultLinkLabel(address)
 	}
 	e.Engine.Edit(func() {
 		if e.linkImage {
@@ -251,6 +251,13 @@ func (e *Editor) applyLink(remove bool) {
 	e.sync()
 	e.linkOpen = false
 	e.Focus()
+}
+
+func (e *Editor) defaultLinkLabel(address string) string {
+	if e.decodePastedURLs {
+		return pastedURLLabel(address)
+	}
+	return address
 }
 
 func (e *Editor) linkPopover(surface ui.Element) {
@@ -296,16 +303,24 @@ func (e *Editor) linkPopover(surface ui.Element) {
 					e.invalidate()
 				}
 			}
+			url := ui.NewSignal(e.linkURL)
 			if !e.linkHasInlineImage {
 				labelTitle := i18n.T("链接文字")
 				if e.linkImage {
 					labelTitle = i18n.T("图片说明")
 				}
-				label := e.textInput(&e.linkText).Placeholder(labelTitle)
+				label := e.textInput(&e.linkText).Placeholder(func() string {
+					if !e.linkImage {
+						address := strings.TrimSpace(url.Get())
+						if decoded := e.defaultLinkLabel(address); decoded != address {
+							return decoded
+						}
+					}
+					return labelTitle
+				})
 				label.Label(labelTitle)
 				label.OnSubmit(apply)
 			}
-			url := ui.NewSignal(e.linkURL)
 			address := uimenu.BoundTextInput(url).Placeholder("https://")
 			address.Label(i18n.T("链接地址"))
 			address.OnChange(func() { e.linkURL = url.Peek() })
