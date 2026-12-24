@@ -2291,6 +2291,12 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 			a.leavePreviewRow(place{sp.ID, n.Path})
 		}
 	})
+	ui.OnCleanup(func() {
+		if wasHovered {
+			wasHovered = false
+			a.leavePreviewRow(place{sp.ID, n.Path})
+		}
+	})
 	// A row has a single live opacity. Independent bindings for dragging
 	// and navigation would overwrite each other during a hand-off.
 	navOpacity := func() float32 {
