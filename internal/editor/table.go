@@ -491,7 +491,7 @@ func (e *Editor) tableDragPointer(ev canvasinput.Event) bool {
 			e.tableColDrag.x = ev.X
 			if !e.tableColDrag.active && abs32(ev.X-e.tableColDrag.startX) > 4 {
 				e.tableColDrag.active = true
-				e.tableSel = tableSelection{}
+				e.leaveLineForTableGesture()
 			}
 			if e.tableColDrag.active {
 				if d, ok := e.tableDecoration(e.tableColDrag.id); ok && len(d.cols) >= 3 {
@@ -546,7 +546,7 @@ func (e *Editor) tableDragPointer(ev canvasinput.Event) bool {
 		e.tableDrag.y = ev.Y
 		if !e.tableDrag.active && abs32(ev.Y-e.tableDrag.startY) > 4 {
 			e.tableDrag.active = true
-			e.tableSel = tableSelection{}
+			e.leaveLineForTableGesture()
 		}
 		if e.tableDrag.active {
 			if d, ok := e.tableDecoration(e.tableDrag.id); ok && len(d.rows) >= 3 {
@@ -1091,7 +1091,7 @@ func (e *Editor) pressTableLine(id string, rows bool, index int, mods ui.Modifie
 		if found {
 			lines = slices.Delete(lines, at, at+1)
 			if len(lines) == 0 {
-				e.tableSel = tableSelection{}
+				e.enterSelectedLine(false)
 				return
 			}
 			index = lines[min(at, len(lines)-1)]
@@ -1106,6 +1106,15 @@ func (e *Editor) pressTableLine(id string, rows bool, index int, mods ui.Modifie
 		sel.multi = &tableLineSet{anchor: anchor, indices: lines}
 	}
 	e.tableSel = sel
+}
+
+// A resize or drag can end without a document edit to place the caret.
+// Leave it in the active line without scrolling under the pointer.
+func (e *Editor) leaveLineForTableGesture() {
+	if e.tableSel.ok {
+		e.enterSelectedLine(false)
+		e.reveal = false
+	}
 }
 
 // enterSelectedLine consumes the first navigation key. The previous
@@ -2063,7 +2072,8 @@ func (e *Editor) lineToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64]
 					resetTip = i18n.T("恢复自动宽高")
 				}
 				markButton(e.page, "table:auto-widths", iconRotateCcw, resetTip, false).OnClick(func() {
-					e.tableSel, e.tableDanger = tableSelection{}, false
+					e.leaveLineForTableGesture()
+					e.tableDanger = false
 					e.Engine.ResetTableSize(st.tableID)
 					e.sync()
 					e.Focus()

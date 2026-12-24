@@ -4548,7 +4548,7 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 		if hit := e.resizerAt(ev.X, ev.Y); hit != nil {
 			e.colorOpen = false
 			e.closeLangPicker()
-			e.tableSel = tableSelection{}
+			e.leaveLineForTableGesture()
 			e.clearTableCellSel()
 			resize := *hit
 			if ev.Clicks >= 2 {

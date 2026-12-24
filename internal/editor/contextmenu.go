@@ -1289,8 +1289,7 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			if len(e.blocks.ids) > 0 {
 				e.SelectAllBlocks()
 			} else {
-				e.SetSelection(0, e.Len())
-				e.vertical = false
+				e.selectDocumentText()
 			}
 			e.Focus()
 		})

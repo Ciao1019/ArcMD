@@ -417,6 +417,9 @@ func (e *Editor) command(command string, read func() string, write func(string))
 			// Clipboard commands have no row or column representation yet.
 			return true
 		case "undo", "redo":
+			if e.ReadOnly || (command == "undo" && !e.Engine.CanUndo()) || (command == "redo" && !e.Engine.CanRedo()) {
+				return true
+			}
 			e.tableSel = tableSelection{}
 		}
 	}
@@ -511,8 +514,13 @@ func (e *Editor) command(command string, read func() string, write func(string))
 			e.SelectAllBlocks()
 			return true
 		}
-		e.selectAll()
-		e.vertical = false
+		if e.tableSel.ok {
+			// A handle selection has no active text leaf to expand.
+			e.selectDocumentText()
+		} else {
+			e.selectAll()
+			e.vertical = false
+		}
 		return true
 	}
 	e.reveal, e.vertical = true, false
@@ -653,7 +661,7 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		// commands can also arrive directly from a menu.
 		if mods&ui.Cmd != 0 {
 			switch key {
-			case ui.KeyC, ui.KeyX, ui.KeyV, ui.KeyZ:
+			case ui.KeyA, ui.KeyC, ui.KeyX, ui.KeyV, ui.KeyZ:
 				goto handleTableSelPassedThrough
 			}
 		}
@@ -1209,6 +1217,14 @@ func blockContainsID(b *document.Block, id string) bool {
 		}
 	}
 	return false
+}
+
+func (e *Editor) selectDocumentText() {
+	e.tableSel = tableSelection{}
+	e.tableHint = tableSelection{}
+	e.clearTableCellSel()
+	e.SetSelection(0, e.Len())
+	e.vertical = false
 }
 
 // selectAll widens the selection step by step: inline math formula, current
