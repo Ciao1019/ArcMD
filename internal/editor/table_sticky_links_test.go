@@ -154,7 +154,9 @@ func TestStickyObjects(t *testing.T) {
 }
 
 func TestStickyScrollWithLinkEditor(t *testing.T) {
-	e, tt := newTester("| [LinkExample](https://example.org) | B |\n|---|---|\n" + strings.Repeat("| a | b |\n", 100))
+	e, tt := newTester("| [LinkExample](https://example.org) | B |\n|---|---|\n" + strings.Repeat("| [Other](https://other.org) | b |\n", 100))
+	var opened string
+	changeOptions(e, func(o *Options) { o.OpenLink = func(url string) { opened = url } })
 	focus(e, tt)
 	tab := e.Doc.Blocks[0]
 	d, _ := e.tableDecoration(tab.ID)
@@ -162,10 +164,22 @@ func TestStickyScrollWithLinkEditor(t *testing.T) {
 	tt.Frame()
 	top, h := e.stickyTableTop(d)
 	b, _ := tt.Find("文档")
-	tt.ClickAt(ui.Point{X: b.X + d.cols[0] + 35, Y: b.Y + top + h/2})
+	p := ui.Point{X: b.X + d.cols[0] + 35, Y: b.Y + top + h/2}
+	before := e.Scroll.Y()
+	tt.ClickAt(p)
+	tt.Frame()
+	if opened != "https://example.org" || e.linkOpen || e.Scroll.Y() != before {
+		t.Fatalf("pinned link opened %q, editing=%v, scroll=%v", opened, e.linkOpen, e.Scroll.Y())
+	}
+	tt.MoveTo(p)
+	tt.Advance(450 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("编辑链接"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Advance(time.Second)
-	if !e.linkOpen {
-		t.Fatal("link editor missing")
+	if !e.linkOpen || e.linkURL != "https://example.org" || e.Scroll.Y() != before {
+		t.Fatalf("wrong pinned link editor: open=%v URL=%q scroll=%v", e.linkOpen, e.linkURL, e.Scroll.Y())
 	}
 	y := d.rows[60] - 300
 	e.Scroll.SetY(y)

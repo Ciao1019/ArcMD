@@ -139,6 +139,12 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 		}
 		return true
 	}
+	if ev.Kind == canvasinput.PointerDown && e.web.hover.target.id != "" {
+		e.dismissWebHover()
+	}
+	if e.webCardPointer(ev, open) {
+		return true
+	}
 	if e.blockPointer(ev) {
 		return true
 	}
@@ -221,8 +227,8 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 		if e.clickNumberedMarker(ev.X, ev.Y) {
 			return true
 		}
-		if (!e.ReadOnly || e.directLinks || e.isLinkedInlineImagePoint(ev.X, ev.Y)) && ev.Mods == 0 && ev.Clicks < 2 {
-			if span, ok := e.linkAtPoint(ev.X, ev.Y, !e.directLinks); ok {
+		if ev.Mods == 0 && ev.Clicks < 2 {
+			if span, ok := e.linkAtPoint(ev.X, ev.Y, !e.directLinks); ok && (!e.ReadOnly || e.directLinks || webURL(span.url) || e.isLinkedInlineImagePoint(ev.X, ev.Y)) {
 				e.pendingLink = span
 				e.pendingLinkDown = ui.Point{X: ev.X, Y: ev.Y}
 			}
@@ -308,8 +314,14 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 			e.pendingLink = linkSpan{}
 			if e.Anchor == e.Caret {
 				if hit, ok := e.linkAtPoint(ev.X, ev.Y, !e.directLinks); ok && hit == span {
-					if e.ReadOnly && (e.directLinks || e.isLinkedInlineImagePoint(ev.X, ev.Y)) && open != nil && safeLinkURL(span.url) {
-						open(strings.TrimSpace(span.url))
+					// Only plain web links use direct navigation in the editor.
+					// Image links and local attachments keep their own actions.
+					web := webTargetAt(e.Engine.LeafAt(span.start), span)
+					direct := web.id != "" || e.ReadOnly && (e.directLinks || e.isLinkedInlineImagePoint(ev.X, ev.Y))
+					if direct {
+						if open != nil && safeLinkURL(span.url) {
+							open(strings.TrimSpace(span.url))
+						}
 					} else if !e.ReadOnly {
 						e.openLinkSpan(span)
 					}
@@ -605,6 +617,9 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		if r.Mods == mods && r.Key == key {
 			return false
 		}
+	}
+	if e.webLinkKey(ev) {
+		return true
 	}
 	if e.tableHint.ok && !e.passiveTableHint() && (key != ui.KeyZ || mods&ui.Cmd == 0) {
 		e.tableHint = tableSelection{}
@@ -1376,6 +1391,7 @@ func exitCapsuleMarks(cur, nextAfter document.Style) (document.Style, bool) {
 	}
 	if cur.Link != "" && nextAfter.Link != cur.Link {
 		cur.Link = ""
+		cur.Web = document.WebLink{}
 		changed = true
 	}
 	return cur, changed

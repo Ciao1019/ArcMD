@@ -110,8 +110,11 @@ func TestStickyHeaderInlineHits(t *testing.T) {
 		b, _ := tt.Find("文档")
 		p := ui.Point{X: b.X + d.cols[0] + 35, Y: b.Y + y}
 		tt.MoveTo(p)
+		tt.Advance(450 * time.Millisecond)
 		tt.Frame()
-		tt.ClickAt(p)
+		if err := tt.Click("编辑链接"); err != nil {
+			t.Fatal(err)
+		}
 		tt.Advance(time.Second)
 		t.Logf("pinned=%v open=%v url=%q scroll=%v -> %v", pinned, e.linkOpen, e.linkURL, scroll, e.Scroll.Y())
 		if !e.linkOpen || e.linkURL != "https://example.org" || e.Engine.LeafAt(e.Caret).Block.ID != table.Children[0].Children[0].ID || e.Scroll.Y() != scroll {

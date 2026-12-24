@@ -130,7 +130,7 @@ func (e *Editor) linkAtPoint(x, y float32, strictInterior bool) (linkSpan, bool)
 		if !e.pointInTextRange(x, y, s.start, s.end) {
 			continue
 		}
-		if strictInterior && s.end-s.start >= 2 && (at <= s.start || at >= s.end) {
+		if strictInterior && s.end-s.start >= 2 && (at <= s.start || at >= s.end) && !webURL(s.url) {
 			continue
 		}
 		return s, true
@@ -159,26 +159,7 @@ func (e *Editor) openLinkSpan(span linkSpan) {
 	}
 	e.UnmarkText()
 	e.sync()
-	r := ui.TextInputRange{Start: span.start, End: span.end}
-	e.linkRange = r
-	e.SetSelection(r.Start, r.End)
-	if img, at, ok := e.singleInlineImageInRange(r); ok {
-		e.linkImage, e.linkImageAt = true, at
-		e.linkHasInlineImage = false
-		e.linkText = img.Alt
-	} else {
-		e.linkImage, e.linkImageAt = false, 0
-		orig := e.slice(r.Start, r.End)
-		e.linkHasInlineImage = strings.Contains(orig, document.InlineImagePlaceholder)
-		if e.linkHasInlineImage {
-			e.linkText = ""
-		} else {
-			e.linkText = orig
-		}
-	}
-	e.linkURL = span.url
-	e.linkOpen, e.linkOpened = true, false
-	e.linkRevision = e.Revision()
+	e.beginLinkEdit(ui.TextInputRange{Start: span.start, End: span.end}, span.url)
 }
 
 func (e *Editor) EditLink() {
@@ -194,8 +175,11 @@ func (e *Editor) EditLink() {
 			return
 		}
 	}
+	e.beginLinkEdit(r, e.CurrentStyle().Link)
+}
+
+func (e *Editor) beginLinkEdit(r ui.TextInputRange, address string) {
 	e.linkRange = r
-	e.SetSelection(r.Start, r.End)
 	if img, at, ok := e.singleInlineImageInRange(r); ok {
 		e.linkImage, e.linkImageAt = true, at
 		e.linkHasInlineImage = false
@@ -210,9 +194,14 @@ func (e *Editor) EditLink() {
 			e.linkText = orig
 		}
 	}
-	e.linkURL = e.CurrentStyle().Link
+	e.linkURL = address
 	e.linkOpen, e.linkOpened = true, false
 	e.linkRevision = e.Revision()
+	// A web dialog edits a draft. Leave the original selection intact for
+	// cancellation and for the undo snapshot taken when the user submits.
+	if !e.webLinkDialogOpen() {
+		e.SetSelection(r.Start, r.End)
+	}
 }
 
 func (e *Editor) applyLink(remove bool) {
@@ -230,6 +219,29 @@ func (e *Editor) applyLink(remove bool) {
 		label = e.defaultLinkLabel(address)
 	}
 	e.Engine.Edit(func() {
+		// Keep the presentation when editing a card. A new address invalidates
+		// the old site's description and its cached thumbnail association.
+		if leaf := e.Engine.LeafAt(r.Start); !remove && isWebCard(leaf.Block) && webURL(address) && r.Start == leaf.Start && r.End == leaf.End {
+			st := leaf.Block.Runs[0].Style
+			if st.Link != address {
+				st.Link = address
+				st.Web = document.LinkDisplay{Card: true}.WebLink()
+			}
+			fragment := document.New()
+			if label == leaf.Block.Text() {
+				runs := document.SliceRuns(leaf.Block.Runs, 0, leaf.End-leaf.Start)
+				for i := range runs {
+					runs[i].Style.Link = address
+					runs[i].Style.Web = st.Web
+				}
+				fragment.Blocks[0].Runs = runs
+			} else {
+				fragment.Blocks[0].Runs = []document.Run{{Text: label, Style: st}}
+			}
+			e.SetSelection(r.Start, r.End)
+			e.Engine.Paste(fragment)
+			return
+		}
 		if e.linkImage {
 			if !remove {
 				e.Engine.SetInlineImageAlt(e.linkImageAt, label)
@@ -253,6 +265,22 @@ func (e *Editor) applyLink(remove bool) {
 	e.Focus()
 }
 
+// WebLinkDialog gives the host a draft. The editor retains ownership of
+// the range and checks the document revision before committing any change.
+type WebLinkDialog struct {
+	Open             *bool
+	Text, URL        string
+	LabelPlaceholder func(address string) string
+	ValidURL         func(string) bool
+	Submit           func(text, address string)
+	Dismiss          func()
+}
+
+func (e *Editor) webLinkDialogOpen() bool {
+	return e.linkOpen && !e.linkImage && !e.linkHasInlineImage && e.mount != nil &&
+		e.mount.options.ShowWebLinkDialog != nil && webURL(e.linkURL)
+}
+
 func (e *Editor) defaultLinkLabel(address string) string {
 	if e.decodePastedURLs {
 		return pastedURLLabel(address)
@@ -260,17 +288,66 @@ func (e *Editor) defaultLinkLabel(address string) string {
 	return address
 }
 
+func (e *Editor) linkLabelPlaceholder(address string) string {
+	address = strings.TrimSpace(address)
+	if decoded := e.defaultLinkLabel(address); decoded != address {
+		return decoded
+	}
+	return i18n.T("链接文字")
+}
+
 func (e *Editor) linkPopover(surface ui.Element) {
 	c := ui.Current()
 	if !e.linkOpen {
 		return
 	}
-	ui.Shortcut(0, ui.KeyEscape, func() { e.linkOpen = false; e.Focus(); e.invalidate() })
-	if e.Revision() != e.linkRevision {
+	dismiss := func() {
 		e.linkOpen = false
 		e.Focus()
+		e.invalidate()
+	}
+	if e.Revision() != e.linkRevision {
+		dismiss()
 		return
 	}
+	if e.webLinkDialogOpen() {
+		originalCaret := e.Caret
+		e.mount.options.ShowWebLinkDialog(WebLinkDialog{
+			Open: &e.linkOpen, Text: e.linkText, URL: e.linkURL,
+			LabelPlaceholder: e.linkLabelPlaceholder,
+			ValidURL:         safeHTMLURL, Dismiss: dismiss,
+			Submit: func(text, address string) {
+				address = strings.TrimSpace(address)
+				if !e.linkOpen || !safeHTMLURL(address) {
+					return
+				}
+				if e.ReadOnly || e.Revision() != e.linkRevision {
+					dismiss()
+					return
+				}
+				textChanged := text != e.linkText
+				if !textChanged && address == e.linkURL {
+					if e.Anchor != e.Caret {
+						e.SetSelection(originalCaret, originalCaret)
+					}
+					dismiss()
+					return
+				}
+				e.linkText, e.linkURL = text, address
+				e.applyLink(false)
+				// SetLink selects the formatted range. Only a label edit
+				// should move the insertion point to the end of that range.
+				pos := originalCaret
+				if textChanged {
+					pos = e.Caret
+				}
+				e.SetSelection(pos, pos)
+				e.invalidate()
+			},
+		})
+		return
+	}
+	ui.Shortcut(0, ui.KeyEscape, dismiss)
 	r, _, ok := e.BoundsForRange(e.linkRange)
 	if !ok {
 		e.linkOpen = false
@@ -310,13 +387,10 @@ func (e *Editor) linkPopover(surface ui.Element) {
 					labelTitle = i18n.T("图片说明")
 				}
 				label := e.textInput(&e.linkText).Placeholder(func() string {
-					if !e.linkImage {
-						address := strings.TrimSpace(url.Get())
-						if decoded := e.defaultLinkLabel(address); decoded != address {
-							return decoded
-						}
+					if e.linkImage {
+						return labelTitle
 					}
-					return labelTitle
+					return e.linkLabelPlaceholder(url.Get())
 				})
 				label.Label(labelTitle)
 				label.OnSubmit(apply)

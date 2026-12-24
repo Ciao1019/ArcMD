@@ -434,6 +434,7 @@ type App struct {
 	webClipSess        *mygo.Session
 	webClipFetch       func(context.Context, string) (clipper.WebClipPage, error)
 	webClipImageClient *http.Client
+	webLinkClient      *http.Client
 	openWebClipLogin   func(string)
 	dbThumbCache       map[string]cachedImage
 	dbThumbOrder       []string
