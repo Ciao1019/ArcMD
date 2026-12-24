@@ -312,7 +312,6 @@ func (e *Engine) replaceAcross(a, z int, text string, style Style) {
 
 func (e *Engine) replaceCellRange(table *Block, cr CellRange, text string, style Style) {
 	covered := CoveredCells(table)
-	selected := map[*Block]bool{}
 	var target *Block
 	for ri := max(0, cr.Row0); ri <= min(cr.Row1, len(table.Children)-1); ri++ {
 		row := table.Children[ri]
@@ -321,7 +320,8 @@ func (e *Engine) replaceCellRange(table *Block, cr CellRange, text string, style
 			if covered[cell] {
 				continue
 			}
-			selected[cell] = true
+			cell.Runs = nil
+			cell.Comments = nil
 			if target == nil {
 				target = cell
 			}
@@ -329,13 +329,6 @@ func (e *Engine) replaceCellRange(table *Block, cr CellRange, text string, style
 	}
 	if target == nil {
 		return
-	}
-	for _, leaf := range e.Doc.Leaves() {
-		if !selected[leaf.Block] {
-			continue
-		}
-		leaf.Block.Runs = nil
-		leaf.Block.Comments = nil
 	}
 	if text != "" {
 		target.Runs = Compact([]Run{{Text: text, Style: style}})
