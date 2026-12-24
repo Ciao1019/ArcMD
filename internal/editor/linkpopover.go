@@ -52,6 +52,7 @@ func (e *Editor) isLinkedInlineImagePoint(x, y float32) bool {
 }
 
 func (e *Editor) inlineImageAtPoint(x, y float32) (inlineObject, row, bool) {
+	y = e.headerPoint(x, y)
 	var candidates []int
 	for i := range e.rowSpace.between(y-2, y+2) {
 		candidates = append(candidates, i)
@@ -85,6 +86,7 @@ func (e *Editor) pointInTextRangePad(x, y float32, start, end int, padX float32)
 	if start >= end {
 		return false
 	}
+	y = e.headerPoint(x, y)
 	r := e.rowAt(start)
 	if r == nil || r.leaf.Block == nil || r.layout == nil || start < r.leaf.Start || end > r.leaf.End {
 		return false
@@ -464,6 +466,7 @@ func (e *Editor) wikiPreview(state wikiPreviewPanel) {
 func (e *Editor) inlineClick(x, y float32) bool {
 	// A footnote's return target stays 26 DIP high even with small fonts;
 	// include its overhang before applying the original exact hit tests.
+	y = e.headerPoint(x, y)
 	var candidates []int
 	for i := range e.rowSpace.between(y-26, y+26) {
 		candidates = append(candidates, i)

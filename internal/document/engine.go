@@ -220,6 +220,20 @@ func dropStrayColors(blocks []*Block) {
 	}
 }
 
+// CaretCallout returns the alert whose icon controls the caret's paragraph.
+func (e *Engine) CaretCallout() *Block {
+	leaf := e.LeafAt(e.Caret)
+	if leaf.Block.Kind == "callout" {
+		return leaf.Block
+	}
+	if leaf.Owner != leaf.Block.ID {
+		if b := enclosingQuote(e.BlockByID(leaf.Owner), leaf.Parent); b != nil && b.Kind == "callout" {
+			return b
+		}
+	}
+	return nil
+}
+
 // SetColor colors the callout id, or the callout holding the caret when id
 // is empty; it does nothing to other blocks or with an unknown color.
 func (e *Engine) SetColor(id, color string) {
@@ -227,7 +241,11 @@ func (e *Engine) SetColor(id, color string) {
 		return
 	}
 	if id == "" {
-		id = e.LeafAt(e.Caret).Block.ID
+		b := e.CaretCallout()
+		if b == nil {
+			return
+		}
+		id = b.ID
 	}
 	e.Edit(func() {
 		if parent, index := e.find(id); parent != nil && (*parent)[index].Kind == "callout" {
@@ -991,7 +1009,7 @@ func (e *Engine) Enter(soft bool) {
 }
 
 func enclosingQuote(owner *Block, children *[]*Block) *Block {
-	if owner.Kind == "blockquote" && &owner.Children == children {
+	if owner.IsQuoteContainer() && &owner.Children == children {
 		return owner
 	}
 	for _, child := range owner.Children {
@@ -1175,7 +1193,18 @@ func (e *Engine) Paste(fragment *Document) {
 		}
 		if leaf.Block.Kind == "cell" {
 			if len(fragment.Blocks) == 1 && fragment.Blocks[0].Kind == "table" {
-				if e.pasteTableIntoCell(leaf.Block.ID, fragment.Blocks[0]) {
+				dst := leaf.Block.ID
+				// The first leaf of a cell rectangle is its top-right cell when it was
+				// dragged along the other diagonal, so anchor at the top-left instead.
+				if endLeaf := e.LeafAt(z); endLeaf.Block != leaf.Block {
+					if table, r0, c0, ok := e.Doc.CellAt(dst); ok {
+						if other, r1, c1, ok := e.Doc.CellAt(endLeaf.Block.ID); ok && other == table {
+							cr := Expand(table, CellRange{Row0: min(r0, r1), Col0: min(c0, c1), Row1: max(r0, r1), Col1: max(c0, c1)})
+							dst = table.Children[cr.Row0].Children[cr.Col0].ID
+						}
+					}
+				}
+				if e.pasteTableIntoCell(dst, fragment.Blocks[0]) {
 					return
 				}
 			}
@@ -1273,6 +1302,10 @@ func (e *Engine) setBlockKind(b *Block, kind string, level int) {
 func (e *Engine) SetKind(kind string, level int) {
 	e.Edit(func() {
 		a, z := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
+		if groupsParagraphs(kind) {
+			e.groupParagraphs(e.paragraphRange(a, z), kind)
+			return
+		}
 		for _, leaf := range e.Doc.Leaves() {
 			if leaf.End < a || leaf.Start > z || leaf.Block.Kind == "cell" {
 				continue
@@ -1969,8 +2002,21 @@ func (e *Engine) TableDelete(id string, rows bool, at int) {
 			return
 		}
 		if count == 1 {
-			e.removeTop(index, true)
+			e.removeLeaf(Leaf{Block: table}, true)
 			return
+		}
+		// A handle can target a different line. Track the original cell by
+		// ID because deleting an earlier line changes its coordinates.
+		prev := e.LeafAt(e.Caret)
+		original, offset := prev.Block.ID, e.Caret-prev.Start
+		owner, row, col, _ := e.Doc.CellAt(original)
+		if owner != table {
+			row, col = 0, 0
+		}
+		if rows {
+			row = min(at, count-2)
+		} else {
+			col = min(at, count-2)
 		}
 		shiftSpans(table, rows, at, -1)
 		if rows {
@@ -1991,7 +2037,19 @@ func (e *Engine) TableDelete(id string, rows bool, at int) {
 				}
 			}
 		}
-		e.FocusBlock(table.ID)
+		if owner == table {
+			if leaf, ok := e.LeafByID(original); ok {
+				pos := min(leaf.Start+offset, leaf.End)
+				e.SetSelection(pos, pos)
+				return
+			}
+		}
+		// Resolve merged cells after their anchors have shifted.
+		if cell := tableCellAnchor(table, row, col); cell != nil {
+			if leaf, ok := e.LeafByID(cell.ID); ok {
+				e.SetSelection(leaf.End, leaf.End)
+			}
+		}
 	})
 }
 

@@ -66,6 +66,7 @@ func (e *Editor) handleZoomInput(ev canvasinput.Event) bool {
 }
 
 func (e *Editor) handleContextMenuPress(x, y float32) {
+	e.tableHint = tableSelection{}
 	e.pointer = ui.Point{X: x, Y: y}
 	if _, composing := e.MarkedRange(); composing {
 		DismissNativeIME()
@@ -98,6 +99,16 @@ func (e *Editor) handleContextMenuPress(x, y float32) {
 
 func (e *Editor) input(ev canvasinput.Event, read func() string, write func(string), open func(string)) bool {
 	e.lastInput = ev.Time
+	if ev.Kind == canvasinput.PointerDown && e.tableHint.ok {
+		// A handle press needs to know if it followed a passive marker.
+		passive := !e.tableCellSel.focusOnly
+		defer func() {
+			if e.tableSel.ok && passive {
+				e.tableSel.withoutCaret = true
+			}
+			e.tableHint = tableSelection{}
+		}()
+	}
 	if e.handleZoomInput(ev) || e.scrollInlineMathSource(ev) {
 		return true
 	}
@@ -335,7 +346,7 @@ func (e *Editor) Wrap(marker string) {
 	}
 	marks := map[string]string{"**": "bold", "*": "italic", "~~": "strike", "`": "code", "_": "underline", "==": "highlight", "<kbd>": "kbd"}
 	if mark, ok := marks[marker]; ok {
-		if id, r, ok := e.cellRange(); ok {
+		if id, r, ok := e.formattingCellRange(); ok {
 			e.UnmarkText()
 			e.Engine.ToggleCells(id, r, mark)
 			e.sync()
@@ -368,7 +379,7 @@ func (e *Editor) ClearFormatting() {
 	e.UnmarkText()
 	if len(e.blocks.ids) > 0 {
 		e.Engine.ClearBlocksFormatting(e.BlockSelection())
-	} else if id, r, ok := e.cellRange(); ok {
+	} else if id, r, ok := e.formattingCellRange(); ok {
 		e.Engine.ClearCellsFormatting(id, r)
 	} else if d, ok := e.selectedLine(); ok {
 		sel := e.tableSel
@@ -407,6 +418,25 @@ func (e *Editor) command(command string, read func() string, write func(string))
 			return true
 		case "undo", "redo":
 			e.tableSel = tableSelection{}
+		}
+	}
+	if e.tableHint.ok && command != "undo" && command != "redo" {
+		if command != "selectAll" && e.passiveTableHint() {
+			return true
+		}
+		e.tableHint = tableSelection{}
+	}
+	// A focus border preserves an insertion point, not a cell selection.
+	// Pasting resumes text editing. Empty copy and cut leave focus intact.
+	if e.tableCellSel.focusOnly {
+		switch command {
+		case "copy", "copyPlain", "cut":
+			if e.Anchor == e.Caret {
+				return true
+			}
+			e.clearTableCellSel()
+		case "paste", "pasteAndMatchStyle":
+			e.clearTableCellSel()
 		}
 	}
 	// Copy leaves the page where the reader scrolled, even when the
@@ -531,6 +561,10 @@ func (e *Editor) command(command string, read func() string, write func(string))
 	case "clearFormatting":
 		e.ClearFormatting()
 	case "delete":
+		if e.tableCellSel.focusOnly {
+			e.reveal = false
+			return true
+		}
 		e.delete(-1, false, false)
 	default:
 		return false
@@ -563,6 +597,32 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		if r.Mods == mods && r.Key == key {
 			return false
 		}
+	}
+	if e.tableHint.ok && !e.passiveTableHint() && (key != ui.KeyZ || mods&ui.Cmd == 0) {
+		e.tableHint = tableSelection{}
+	}
+	if e.tableHint.ok && mods&^ui.Shift == 0 {
+		switch key {
+		case ui.KeyEscape:
+			e.blur()
+			return true
+		case ui.KeyTab, ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyEnter, ui.KeyF2:
+			backward := key == ui.KeyLeft || key == ui.KeyUp || (key == ui.KeyTab && mods == ui.Shift)
+			if !e.enterTableHint(backward) {
+				e.blur()
+				return false
+			}
+			if key != ui.KeyEnter && key != ui.KeyF2 {
+				return true
+			}
+			// Enter and F2 use the normal focused-cell editing path below.
+		case ui.KeyDelete, ui.KeyBackspace:
+			return true
+		default:
+			return false
+		}
+	} else if e.tableHint.ok && key != ui.KeyZ && key != ui.KeyA {
+		return false
 	}
 	if e.inlineColorKey(mods, key) || e.slashKeys(ev) || e.wikiKeys(ev) || e.completeKeys(ev) || e.calcKeys(ev) {
 		return true
@@ -641,14 +701,20 @@ handleTableSelPassedThrough:
 		}
 		switch key {
 		case ui.KeyEscape:
+			if e.tableCellSel.focusOnly {
+				e.blur()
+				return true
+			}
 			e.clearTableCellSel()
 			e.SelectCaretBlock()
 			return true
 		case ui.KeyEnter, ui.KeyF2:
 			if _, _, cell, ok := e.selectedTableCell(); ok && cell != nil {
 				if leaf, ok := e.Engine.LeafByID(cell.ID); ok {
+					if !e.tableCellSel.focusOnly {
+						e.SetSelection(leaf.End, leaf.End)
+					}
 					e.clearTableCellSel()
-					e.SetSelection(leaf.End, leaf.End)
 					e.reveal = true
 					return true
 				}
@@ -658,6 +724,10 @@ handleTableSelPassedThrough:
 		case ui.KeyBackspace, ui.KeyDelete:
 			if !validNavMods(mods) {
 				return false
+			}
+			// A repeated delete must not erase the newly focused neighbor.
+			if e.tableCellSel.focusOnly {
+				return true
 			}
 			return e.clearSelectedTableCellText()
 		case ui.KeyLeft:

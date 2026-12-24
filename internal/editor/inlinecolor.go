@@ -97,7 +97,7 @@ func (e *Editor) inlineColorSelection() *inlineColorPanel {
 		return true
 	}
 
-	if id, r, ok := e.cellRange(); ok {
+	if id, r, ok := e.formattingCellRange(); ok {
 		t.table, t.cells = id, r
 	} else if sel := e.tableSel; sel.ok {
 		d, ok := e.selectedLine()
