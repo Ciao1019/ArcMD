@@ -1196,10 +1196,12 @@ func (e *Engine) Paste(fragment *Document) {
 				dst := leaf.Block.ID
 				// The first leaf of a cell rectangle is its top-right cell when it was
 				// dragged along the other diagonal, so anchor at the top-left instead.
-				if table, r0, c0, ok := e.Doc.CellAt(dst); ok {
-					if other, r1, c1, ok := e.Doc.CellAt(e.LeafAt(z).Block.ID); ok && other == table {
-						cr := Expand(table, CellRange{Row0: min(r0, r1), Col0: min(c0, c1), Row1: max(r0, r1), Col1: max(c0, c1)})
-						dst = table.Children[cr.Row0].Children[cr.Col0].ID
+				if endLeaf := e.LeafAt(z); endLeaf.Block != leaf.Block {
+					if table, r0, c0, ok := e.Doc.CellAt(dst); ok {
+						if other, r1, c1, ok := e.Doc.CellAt(endLeaf.Block.ID); ok && other == table {
+							cr := Expand(table, CellRange{Row0: min(r0, r1), Col0: min(c0, c1), Row1: max(r0, r1), Col1: max(c0, c1)})
+							dst = table.Children[cr.Row0].Children[cr.Col0].ID
+						}
 					}
 				}
 				if e.pasteTableIntoCell(dst, fragment.Blocks[0]) {

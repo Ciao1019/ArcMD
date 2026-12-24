@@ -205,6 +205,42 @@ func TestPasteOverCellRectangleAnchorsAtItsTopLeft(t *testing.T) {
 	}
 }
 
+func TestPasteOverCellRectangleExpandsAcrossMergedCells(t *testing.T) {
+	// Dragging along the anti-diagonal between C1 (0,2) and B2 (1,1) touches the
+	// merged A1:B1 span at (0,0), so Expand must shift the anchor left to (0,0).
+	for _, drag := range [][4]int{{0, 2, 1, 1}, {1, 1, 0, 2}} {
+		tbl := Table(2, 4)
+		for r, row := range tbl.Children {
+			for c, cell := range row.Children {
+				cell.Runs = []Run{{Text: fmt.Sprintf("%c%d", 'A'+c, r+1)}}
+			}
+		}
+		e := NewEngine(&Document{Format: "arcmd", Version: CurrentVersion, Blocks: []*Block{tbl}})
+		e.MergeCells(tbl.ID, CellRange{Row0: 0, Col0: 0, Row1: 0, Col1: 1})
+		tbl = e.Doc.Blocks[0]
+		before := e.Doc.PlainText()
+		from, _ := e.LeafByID(tbl.Children[drag[0]].Children[drag[1]].ID)
+		to, _ := e.LeafByID(tbl.Children[drag[2]].Children[drag[3]].ID)
+		if from.Start < to.Start {
+			e.Anchor, e.Caret = from.Start, to.End
+		} else {
+			e.Anchor, e.Caret = from.End, to.Start
+		}
+
+		e.Paste(e.Fragment())
+
+		if got := e.Doc.PlainText(); got != before {
+			t.Errorf("drag %v: pasting over merged rectangle gave %q, want %q", drag, got, before)
+		}
+		if got := tbl.Children[0].Children[0].ColSpan; got != 2 {
+			t.Errorf("drag %v: merged ColSpan = %d, want 2", drag, got)
+		}
+		if got := tbl.Children[0].Children[3].Text(); got != "D1" {
+			t.Errorf("drag %v: untouched cell (0,3) = %q, want D1", drag, got)
+		}
+	}
+}
+
 func TestFragmentFromCellWithVAlignClearsVAlign(t *testing.T) {
 	tbl := Table(2, 2)
 	tbl.Children[0].Children[0].Runs = []Run{{Text: "MiddleCell"}}
