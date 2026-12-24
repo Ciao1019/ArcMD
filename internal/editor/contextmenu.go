@@ -559,6 +559,10 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 		e.ctxMenuOpen = v
 		if !v {
 			e.ctxInlineImg = inlineImageContext{}
+			if e.tableSel.ok {
+				// A dismissed menu must leave Escape and Delete with the handles.
+				e.Focus()
+			}
 		}
 		e.invalidate()
 	})
@@ -1039,12 +1043,12 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			e.Focus()
 		})
 		if !e.ReadOnly {
-			paste, _ := menuRow(m.Item(), iconClipboard, s.Color{}, i18n.T("粘贴"), (Combo{Mods: ui.Cmd, Key: ui.KeyV}).Label(), false, false)
+			paste, _ := menuRow(m.Item(), iconClipboard, s.Color{}, i18n.T("粘贴"), (Combo{Mods: ui.Cmd, Key: ui.KeyV}).Label(), e.tableSel.ok, false)
 			paste.OnClick(func() {
 				e.command("paste", read, write)
 				e.Focus()
 			})
-			pastePlain, _ := menuRow(m.Item(), iconClipboardType, s.Color{}, i18n.T("粘贴为纯文本"), (Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyV}).Label(), false, false)
+			pastePlain, _ := menuRow(m.Item(), iconClipboardType, s.Color{}, i18n.T("粘贴为纯文本"), (Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyV}).Label(), e.tableSel.ok, false)
 			pastePlain.OnClick(func() {
 				e.command("pasteAndMatchStyle", read, write)
 				e.Focus()
@@ -1285,8 +1289,7 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			if len(e.blocks.ids) > 0 {
 				e.SelectAllBlocks()
 			} else {
-				e.SetSelection(0, e.Len())
-				e.vertical = false
+				e.selectDocumentText()
 			}
 			e.Focus()
 		})

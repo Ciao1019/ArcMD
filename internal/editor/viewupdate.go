@@ -183,6 +183,12 @@ func (e *Editor) Command(name string, run bool) bool {
 	if e.services == nil {
 		return false
 	}
+	if e.tableSel.ok {
+		switch name {
+		case "cut", "copy", "copyPlain", "delete", "paste", "pasteAndMatchStyle":
+			return false
+		}
+	}
 	selected := e.Anchor != e.Caret || len(e.blocks.ids) > 0
 	if !selected {
 		selected = isAtomicVisualBlock(e.Engine.LeafAt(e.Caret).Block)

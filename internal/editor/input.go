@@ -359,7 +359,8 @@ func (e *Editor) Wrap(marker string) {
 				r = document.CellRange{Row0: sel.index, Col0: 0, Row1: sel.index, Col1: len(d.cols) - 2}
 			}
 			e.UnmarkText()
-			e.Engine.ToggleCells(sel.id, r, mark)
+			e.Engine.ToggleCells(sel.id, sel.formatTarget(r), mark)
+			e.reveal = false
 			e.sync()
 			return
 		}
@@ -386,7 +387,7 @@ func (e *Editor) ClearFormatting() {
 		if sel.rows {
 			r = document.CellRange{Row0: sel.index, Col0: 0, Row1: sel.index, Col1: len(d.cols) - 2}
 		}
-		e.Engine.ClearCellsFormatting(sel.id, r)
+		e.Engine.ClearCellsFormatting(sel.id, sel.formatTarget(r))
 	} else {
 		e.Engine.ClearFormatting()
 	}
@@ -394,7 +395,7 @@ func (e *Editor) ClearFormatting() {
 	e.markPop.open = false
 	e.drawIn = annotationReveal{}
 	e.sync()
-	e.reveal = true
+	e.reveal = !e.tableSel.ok
 	e.Focus()
 }
 
@@ -410,6 +411,18 @@ func (e *Editor) CopyPlainText() {
 }
 
 func (e *Editor) command(command string, read func() string, write func(string)) bool {
+	if e.tableSel.ok {
+		switch command {
+		case "copy", "copyPlain", "cut", "paste", "pasteAndMatchStyle":
+			// Clipboard commands have no row or column representation yet.
+			return true
+		case "undo", "redo":
+			if e.ReadOnly || (command == "undo" && !e.Engine.CanUndo()) || (command == "redo" && !e.Engine.CanRedo()) {
+				return true
+			}
+			e.tableSel = tableSelection{}
+		}
+	}
 	if e.tableHint.ok && command != "undo" && command != "redo" {
 		if command != "selectAll" && e.passiveTableHint() {
 			return true
@@ -501,8 +514,13 @@ func (e *Editor) command(command string, read func() string, write func(string))
 			e.SelectAllBlocks()
 			return true
 		}
-		e.selectAll()
-		e.vertical = false
+		if e.tableSel.ok {
+			// A handle selection has no active text leaf to expand.
+			e.selectDocumentText()
+		} else {
+			e.selectAll()
+			e.vertical = false
+		}
 		return true
 	}
 	e.reveal, e.vertical = true, false
@@ -634,15 +652,16 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 		return false
 	}
 	cmd := e.boundCommand(mods, key)
+	// Single-line commands must not silently act on just the last handle.
+	if e.tableSel.multi != nil && (cmd == "move-line-up" || cmd == "move-line-down") {
+		return true
+	}
 	if e.tableSel.ok && !isTableLineCommand(cmd) {
-		// A selected row or column takes Backspace, Delete, line moves, and
-		// inline formatting commands; standard Cmd edit commands fall through
-		// to editor command dispatch, while other Cmd/Ctrl/Alt shortcuts pass
-		// through to the window without dropping the selection.
+		// Keep the handles active through clipboard dispatch. The same
+		// commands can also arrive directly from a menu.
 		if mods&ui.Cmd != 0 {
 			switch key {
-			case ui.KeyZ, ui.KeyC, ui.KeyX, ui.KeyV:
-				e.tableSel = tableSelection{}
+			case ui.KeyA, ui.KeyC, ui.KeyX, ui.KeyV, ui.KeyZ:
 				goto handleTableSelPassedThrough
 			}
 		}
@@ -651,16 +670,26 @@ func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string
 			if !validNavMods(mods) {
 				return false
 			}
-			e.deleteTableLine()
+			if !e.ReadOnly {
+				e.deleteTableLine()
+			}
 			return true
 		case ui.KeyEscape:
-			e.tableSel = tableSelection{}
+			e.enterSelectedLine(false)
 			return true
 		}
 		if mods&(ui.Cmd|ui.Ctrl|ui.Alt) != 0 {
 			return false
 		}
-		e.tableSel = tableSelection{}
+		switch key {
+		case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyHome, ui.KeyEnd, ui.KeyPageUp, ui.KeyPageDown, ui.KeyTab:
+			backward := key == ui.KeyLeft || key == ui.KeyUp || key == ui.KeyHome || key == ui.KeyPageUp || key == ui.KeyTab && mods&ui.Shift != 0
+			e.enterSelectedLine(backward)
+			return true
+		default:
+			// A printable key can be followed by a separate text event.
+			return true
+		}
 	}
 handleTableSelPassedThrough:
 	if e.tableCellSel.ok && !isTableLineCommand(cmd) {
@@ -830,11 +859,11 @@ handleTableCellPassedThrough:
 		return true
 	case "highlight":
 		e.Wrap("==")
-		e.reveal = true
+		e.reveal = !e.tableSel.ok
 		return true
 	case "code":
 		e.Wrap("`")
-		e.reveal = true
+		e.reveal = !e.tableSel.ok
 		return true
 	case "clear-format":
 		e.ClearFormatting()
@@ -1188,6 +1217,14 @@ func blockContainsID(b *document.Block, id string) bool {
 		}
 	}
 	return false
+}
+
+func (e *Editor) selectDocumentText() {
+	e.tableSel = tableSelection{}
+	e.tableHint = tableSelection{}
+	e.clearTableCellSel()
+	e.SetSelection(0, e.Len())
+	e.vertical = false
 }
 
 // selectAll widens the selection step by step: inline math formula, current
