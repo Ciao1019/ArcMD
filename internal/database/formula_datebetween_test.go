@@ -74,3 +74,47 @@ func TestFormulaDateBetweenAgeColumn(t *testing.T) {
 		}
 	}
 }
+
+func TestFormulaDateBetweenMixedTimezones(t *testing.T) {
+	jst := time.FixedZone("Asia/Tokyo", 9*3600)
+	now := time.Date(2025, 1, 1, 1, 0, 0, 0, jst) // 2024-12-31T16:00:00Z
+
+	st := &Store{
+		db: &Database{
+			Properties: []Property{
+				{ID: "created", Name: "Created", Type: PropCreatedTime},
+			},
+		},
+	}
+	rec := &Record{
+		CreatedAt: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), // 2024-01-01T09:00:00+09:00
+	}
+
+	cases := []struct {
+		name string
+		expr string
+		want float64
+	}{
+		// Local now() vs UTC PropCreatedTime: 8 hours short of 1 year in every timezone.
+		{"created_time years before anniversary", `dateBetween(now(), prop("Created"), "years")`, 0},
+		{"created_time months before anniversary", `dateBetween(now(), prop("Created"), "months")`, 11},
+		{"created_time reversed symmetry", `dateBetween(prop("Created"), now(), "months")`, -11},
+
+		// Mixed RFC3339 offsets: 30d 16h elapsed (short of 1 month in both +09:00 and UTC).
+		{"mixed offsets under one month", `dateBetween("2025-02-01T01:00:00+09:00", "2025-01-01T00:00:00Z", "months")`, 0},
+		{"mixed offsets reversed", `dateBetween("2025-01-01T00:00:00Z", "2025-02-01T01:00:00+09:00", "months")`, 0},
+		{"mixed offsets exact one month", `dateBetween("2025-02-01T09:00:00+09:00", "2025-01-01T00:00:00Z", "months")`, 1},
+		{"same instant different offsets", `dateBetween("2025-01-01T09:00:00+09:00", "2025-01-01T00:00:00Z", "months")`, 0},
+
+		// Matching RFC3339 offsets stay on their shared clock.
+		{"matching offsets one month", `dateBetween("2025-02-01T01:00:00+09:00", "2025-01-01T01:00:00+09:00", "months")`, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := EvaluateFormula(st, rec, tc.expr, now)
+			if v.Kind != ValNumber || v.Number != tc.want {
+				t.Fatalf("%s => %+v, want number %v", tc.expr, v, tc.want)
+			}
+		})
+	}
+}
