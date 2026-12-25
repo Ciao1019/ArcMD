@@ -169,6 +169,9 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 		e.clickSeq++
 		e.clickPoint = ui.Point{X: ev.X, Y: ev.Y}
 	}
+	// Shift extends from a text anchor only when the previous selection was
+	// text. A handle or deletion marker may retain a caret outside the table.
+	fromLine := e.tableSel.ok || e.tableHint.ok
 	if e.structuralPointer(ev) {
 		return true
 	}
@@ -256,7 +259,13 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 				e.openMarkPopover(at)
 			}
 		}
+		if fromLine {
+			ev.Mods &^= ui.Shift
+		}
 		e.startTextSelection(ev, at)
+		if ev.Mods == 0 && ev.Clicks < 2 {
+			e.clickEscape(at, ev.X, ev.Y)
+		}
 		if ev.Clicks == 2 {
 			if r := e.rowAt(at); r != nil && isPDFEmbed(r.leaf.Block) && !r.pdfBrowsing && r.pdfError == nil {
 				e.openPDFModal(r.leaf.Block.ID)
@@ -434,20 +443,24 @@ func (e *Editor) CopyPlainText() {
 }
 
 func (e *Editor) command(command string, read func() string, write func(string)) bool {
+	if (e.tableSel.ok || e.tableHint.ok) && (command == "undo" || command == "redo") {
+		if e.ReadOnly || (command == "undo" && !e.Engine.CanUndo()) || (command == "redo" && !e.Engine.CanRedo()) {
+			return true
+		}
+		e.tableSel = tableSelection{}
+	}
 	if e.tableSel.ok {
 		switch command {
 		case "copy", "copyPlain", "cut", "paste", "pasteAndMatchStyle":
 			// Clipboard commands have no row or column representation yet.
 			return true
-		case "undo", "redo":
-			if e.ReadOnly || (command == "undo" && !e.Engine.CanUndo()) || (command == "redo" && !e.Engine.CanRedo()) {
-				return true
-			}
-			e.tableSel = tableSelection{}
 		}
 	}
 	if e.tableHint.ok && command != "undo" && command != "redo" {
-		if command != "selectAll" && e.passiveTableHint() {
+		if e.passiveTableHint() {
+			if command == "selectAll" {
+				e.selectDocumentText()
+			}
 			return true
 		}
 		e.tableHint = tableSelection{}
@@ -958,6 +971,9 @@ handleTableCellPassedThrough:
 			direction = 1
 		}
 		selection := e.Selection().Range
+		if mods == 0 && e.stepEscape(direction) {
+			return true
+		}
 		if mods == 0 && direction > 0 && e.exitFilledInline() {
 			return true
 		}
@@ -1074,7 +1090,31 @@ handleTableCellPassedThrough:
 			e.compileTypedImage(p.end + 1)
 		}
 		e.refused = e.refused || e.ReadOnly
+		if e.insideEscape() {
+			l := e.LeafAt(e.Caret)
+			pos := document.ByteOffset(l.Block.Text(), e.Caret-l.Start)
+			br := "\n"
+			if shift || l.Block.Kind == "cell" {
+				br = "\u2028"
+			}
+			e.Engine.Edit(func() {
+				removeEscape(l.Block, pos)
+				e.Engine.ReplaceLiteral(e.Caret, e.Caret, `\`+br)
+			})
+			e.sync()
+			e.reveal, e.vertical = true, false
+			return true
+		}
 		if !shift && mods == 0 && !e.ReadOnly {
+			if e.canRetryEscape() {
+				l := e.LeafAt(e.Caret)
+				e.retryEscape(l, true)
+				if l.Block.Kind == "cell" {
+					e.cellEnter()
+				}
+				e.reveal, e.vertical = true, false
+				return true
+			}
 			if e.consumeMathFenceEnter() || e.exitInlineMath() || e.cellEnter() {
 				e.vertical = false
 				return true
@@ -1129,6 +1169,17 @@ func (e *Editor) delete(direction int, word, line bool) {
 		return
 	}
 	e.sourcePreview = sourcePreview{}
+	if !word && !line && e.escapeAt(e.Caret) {
+		if (direction < 0) == e.insideEscape() {
+			e.editEscape("", false)
+			return
+		}
+		if direction > 0 {
+			e.editEscape("", true)
+			e.startEscape(e.LeafAt(e.Caret))
+			return
+		}
+	}
 	if direction < 0 && !word && !line && (e.rollbackSmartInput() || e.deletePair()) {
 		return
 	}
