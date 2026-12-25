@@ -1617,6 +1617,12 @@ func (d *Document) PlainText() string {
 // code/kbd runs so callers can exclude code from tag/link matching while still
 // keeping full-text search over the entire document.
 func (d *Document) PlainTextAndCodeSpans() (string, [][2]int) {
+	return d.PlainTextWithLinks(nil)
+}
+
+// PlainTextWithLinks also reports the byte range and destination of each
+// linked label. Adjacent formatting runs may belong to the same link.
+func (d *Document) PlainTextWithLinks(visit func(start, end int, href string)) (string, [][2]int) {
 	if d == nil {
 		return "", nil
 	}
@@ -1659,12 +1665,26 @@ func (d *Document) PlainTextAndCodeSpans() (string, [][2]int) {
 				addSpan(blockStart, out.Len())
 				continue
 			}
+			linkStart, href := out.Len(), ""
 			for _, run := range block.Runs {
+				dest := run.Style.Link
+				if run.Style.Code || run.Style.Kbd {
+					dest = ""
+				}
+				if visit != nil && dest != href {
+					if href != "" {
+						visit(linkStart, out.Len(), href)
+					}
+					linkStart, href = out.Len(), dest
+				}
 				runStart := out.Len()
 				out.WriteString(run.Text)
 				if run.Style.Code || run.Style.Kbd {
 					addSpan(runStart, out.Len())
 				}
+			}
+			if href != "" {
+				visit(linkStart, out.Len(), href)
 			}
 		}
 	}

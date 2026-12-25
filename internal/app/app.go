@@ -2151,6 +2151,7 @@ func (a *App) movedImpl(sp *space.Space, from, to string, refreshTree, relinkSec
 		}
 	}
 	a.state.Renamed(sp.ID, from, to)
+	delete(a.pageTrees, sp.ID)
 	a.invalidateResolvedImages()
 	a.invalidateConflictsCache()
 	if a.dragGrab.active && a.dragGrab.space == sp.ID && a.dragGrab.rel == from {
@@ -2170,6 +2171,9 @@ func (a *App) movedImpl(sp *space.Space, from, to string, refreshTree, relinkSec
 		a.renameTreeInPlace(sp, from, to)
 	}
 	a.relinkWhiteboardEmbed(sp, from, to)
+	if !vault.IsDocument(from) {
+		a.relinkDoc(sp, from, to, nil)
+	}
 	if relinkSections {
 		a.relinkNoteSectionFiles(noteSectionMove{sp, sp, from, to}, false)
 	}
