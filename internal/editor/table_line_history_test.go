@@ -264,3 +264,104 @@ func TestTableLineRedoAfterClickAway(t *testing.T) {
 		t.Fatal("redo left focus outside the table")
 	}
 }
+
+func TestTableLineHistoryComposition(t *testing.T) {
+	for _, name := range []string{"row", "column", "boldRows", "boldColumns", "undoTwice", "commit", "redo"} {
+		t.Run(name, func(t *testing.T) {
+			e, tt := newTester("outside\n\n| A | B | C |\n|---|---|---|\n| a | b | c |\n| d | e | f |\n| g | h | i |")
+			focus(e, tt)
+			id := e.Doc.Blocks[1].ID
+			before := e.Doc.Clone()
+			rows := name != "column" && name != "boldColumns"
+			clickInputLine(t, e, tt, id, rows, 1, 0)
+			if name == "boldRows" || name == "boldColumns" {
+				clickInputLine(t, e, tt, id, rows, 2, ui.Cmd)
+				tt.Key(ui.Cmd, ui.KeyB)
+			} else {
+				tt.Key(0, ui.KeyBackspace)
+			}
+			tt.Frame()
+			edited := e.Doc.Clone()
+			if document.SameDocument(before, edited) || e.Engine.HistoryTableLine(false) == nil {
+				t.Fatal("missing table edit")
+			}
+			if name == "redo" {
+				e.Command("undo", true)
+				tt.Frame()
+				if !document.SameDocument(before, e.Doc) || e.Engine.HistoryTableLine(true) == nil {
+					t.Fatal("missing table redo")
+				}
+			}
+			b, _ := tt.Find("文档")
+			r, _, ok := e.BoundsForRange(ui.TextInputRange{Start: 3, End: 3})
+			if !ok {
+				t.Fatal("missing paragraph caret")
+			}
+			tt.ClickAt(ui.Point{X: b.X + r.X + 1, Y: b.Y + r.Y + r.H/2})
+			tt.Frame()
+			tt.Compose("pin", 3)
+			if !e.Composing() || e.Doc.Blocks[0].Text() != "outpinside" || e.tableHint.ok {
+				t.Fatal("composition did not start in paragraph")
+			}
+			want := "outXside"
+			switch name {
+			case "redo":
+				// Redo commits marked text, invalidating the pending table redo.
+				e.Command("redo", true)
+				want = "outpinXside"
+				if len(e.Doc.Blocks[1].Children) != 4 {
+					t.Fatal("redo reapplied deletion")
+				}
+			default:
+				if name == "commit" {
+					tt.Type("拼")
+					if e.Composing() || e.Doc.Blocks[0].Text() != "out拼side" {
+						t.Fatal("candidate not committed")
+					}
+				}
+				e.Command("undo", true)
+				if !document.SameDocument(edited, e.Doc) || e.Engine.HistoryTableLine(false) == nil {
+					t.Fatal("undo consumed table edit")
+				}
+			}
+			tt.Frame()
+			if e.Composing() || e.tableHint.ok || e.tableSel.ok || e.tableCellSel.ok {
+				t.Fatalf("unexpected table focus after composition: %+v", e.tableHint)
+			}
+			if name == "undoTwice" {
+				e.Command("undo", true)
+				tt.Frame()
+				if !document.SameDocument(before, e.Doc) || !e.tableHint.matches(id, true, 1) {
+					t.Fatal("second undo did not restore row and marker")
+				}
+				return
+			}
+			tt.Type("X")
+			if got := e.Doc.Blocks[0].Text(); got != want {
+				t.Fatalf("paragraph = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestTableLineUndoVisibleCaret(t *testing.T) {
+	e, tt := newTester("| A | B |\n|---|---|\n| a | keep059 |\n| b | c |\n| d | e |")
+	focus(e, tt)
+	table := e.Doc.Blocks[0]
+	e.Engine.FocusBlock(table.Children[1].Children[1].ID)
+	e.SetSelection(e.Caret+3, e.Caret+3)
+	tt.Frame()
+	clickInputLine(t, e, tt, table.ID, true, 2, 0)
+	clickInputLine(t, e, tt, table.ID, true, 3, ui.Shift)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	if len(e.Doc.Blocks[0].Children) != 2 {
+		t.Fatal("expected both rows deleted")
+	}
+	e.Command("undo", true)
+	tt.Frame()
+	tt.Key(0, ui.KeyBackspace)
+	if rows := e.Doc.Blocks[0].Children; len(rows) != 4 || rows[1].Children[1].Text() != "kep059" {
+		t.Fatal("undo did not restore the visible editing position")
+	}
+}

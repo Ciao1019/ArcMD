@@ -82,7 +82,11 @@ func (e *Editor) Undo() {
 	rev, s := e.Revision(), e.escapes
 	// OnChange compacts the live offsets in place.
 	s.offsets = slices.Clone(s.offsets)
-	line := e.Engine.HistoryTableLine(false)
+	// Canceling IME preedit changes the revision without consuming an undo entry.
+	var line *document.TableLineFocus
+	if !e.Composing() {
+		line = e.Engine.HistoryTableLine(false)
+	}
 	e.Buffer.Undo()
 	if e.tableHint.ok && rev != e.Revision() {
 		e.tableHint = tableSelection{}
