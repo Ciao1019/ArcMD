@@ -79,6 +79,10 @@ func (s *liveEscapes) contains(id string, a, z int) bool {
 // the same caret. Restore that pending state only when undoing a tracked
 // escape, never for pasted text or an arbitrary selection replacement.
 func (e *Editor) Undo() {
+	if e.Composing() {
+		e.cancelPreedit()
+		return
+	}
 	rev, s := e.Revision(), e.escapes
 	// OnChange compacts the live offsets in place.
 	s.offsets = slices.Clone(s.offsets)
