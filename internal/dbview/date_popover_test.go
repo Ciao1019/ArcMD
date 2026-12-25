@@ -208,3 +208,91 @@ func TestTableDateChooseFormerEndAfterDisablingRange(t *testing.T) {
 		t.Fatalf("choosing former end saved %+v, changes %v", got, *changed)
 	}
 }
+
+func TestTableDateConfirmTypedDraft(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		key    ui.Key
+		want   string
+		writes int
+	}{
+		{"clickAfterRefocus", 0, "2026-11-26", 1},
+		{"enter", ui.KeyEnter, "2026-11-26", 1},
+		{"space", ui.KeySpace, "2026-11-26", 1},
+		{"cancel", ui.KeyEscape, "2026-11-23", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := buildTestStore(t)
+			id := st.RecordByPath("产品路线图/plan.md").ID
+			state, tt, changed, _, _ := makeTester(t, st)
+			openDatePopoverForNavigation(t, tt)
+			if err := tt.Click("开始日期"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Type("2026-11-26")
+			tt.Frame()
+			tt.Key(0, ui.KeyTab)
+			tt.Frame()
+			if tc.key == 0 {
+				tt.Key(ui.Shift, ui.KeyTab)
+				tt.Frame()
+			}
+			if len(*changed) != 0 || st.Record(id).Props["prop_date"].Date.Start != "2026-11-23" {
+				t.Fatal("typing or changing focus committed the draft")
+			}
+			if tc.key == 0 {
+				// The first click saves the draft. Repeating it must be a no-op.
+				for i := 0; i < 2; i++ {
+					if err := tt.Click("2026年11月26日"); err != nil {
+						t.Fatal(err)
+					}
+					tt.Frame()
+					if len(*changed) != 1 {
+						t.Fatalf("click %d: changes %v", i+1, *changed)
+					}
+				}
+			} else {
+				tt.Key(0, tc.key)
+				tt.Frame()
+				tt.Frame()
+			}
+			if got := st.Record(id).Props["prop_date"].Date.Start; got != tc.want || len(*changed) != tc.writes {
+				t.Fatalf("saved %q, changes %v", got, *changed)
+			}
+			if state.EditPopoverOpen.Peek() != (tc.key == 0) {
+				t.Fatal("only a mouse choice should keep the popover open")
+			}
+		})
+	}
+}
+
+func TestTableDateConfirmTypedRangeEnd(t *testing.T) {
+	st := buildTestStore(t)
+	id := st.RecordByPath("产品路线图/plan.md").ID
+	initial := database.DateRangeValue("2026-11-23T09:00", "2026-11-26T11:30", true)
+	if _, err := st.SetCell(id, "prop_date", initial); err != nil {
+		t.Fatal(err)
+	}
+	_, tt, changed, _, _ := makeTester(t, st)
+	openDatePopoverForNavigation(t, tt)
+	if err := tt.Click("开始日期"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyTab)
+	tt.Key(ui.Cmd, ui.KeyA)
+	want := initial.Date
+	want.End = "2026-12-02T14:30"
+	tt.Type(want.End)
+	tt.Frame()
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if len(*changed) != 0 || st.Record(id).Props["prop_date"].Date != initial.Date {
+		t.Fatal("previewing the typed end date changed the stored range")
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if got := st.Record(id).Props["prop_date"].Date; got != want || len(*changed) != 1 {
+		t.Fatalf("saved %+v, want %+v, changes %v", got, want, *changed)
+	}
+}

@@ -310,6 +310,8 @@ func dateCellPopover(
 				syncCalendar(*value, end)
 			}
 		})
+		// Tab can move straight to the calendar without submitting the field.
+		input.OnChange(func() { syncCalendar(*value, end) })
 		input.OnSubmit(func() {
 			syncCalendar(*value, end)
 			commitDate()
@@ -348,10 +350,16 @@ func dateCellPopover(
 			if st.EditDateHasEnd && st.EditDateEditingEnd {
 				target = &st.EditDateEnd
 			}
-			// Re-selecting a populated day must preserve any time component.
-			if !st.EditDateCursor.Equal(day) || *target == "" {
-				st.EditDateCursor = day
+			// Keep a typed time when confirming the same calendar day.
+			st.EditDateCursor = day
+			typed, _, ok := database.ParseDateString(*target, now.Location())
+			if !ok || typed.Format(time.DateOnly) != day.Format(time.DateOnly) {
 				*target = day.Format(time.DateOnly)
+			}
+			// The calendar follows unsaved input. Only the stored range can
+			// tell us whether this choice has already been committed.
+			saved := rec.ValueFor(prop).Date
+			if strings.TrimSpace(st.EditDateStart) != saved.Start || strings.TrimSpace(st.EditDateEnd) != saved.End {
 				if !commitDate() {
 					return
 				}
