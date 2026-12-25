@@ -252,6 +252,9 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 			ev.Mods &^= ui.Shift
 		}
 		e.startTextSelection(ev, at)
+		if ev.Mods == 0 && ev.Clicks < 2 {
+			e.clickEscape(at, ev.X, ev.Y)
+		}
 		if ev.Clicks == 2 {
 			if r := e.rowAt(at); r != nil && isPDFEmbed(r.leaf.Block) && !r.pdfBrowsing && r.pdfError == nil {
 				e.openPDFModal(r.leaf.Block.ID)
@@ -957,6 +960,9 @@ handleTableCellPassedThrough:
 			direction = 1
 		}
 		selection := e.Selection().Range
+		if mods == 0 && e.stepEscape(direction) {
+			return true
+		}
 		if mods == 0 && direction > 0 && e.exitFilledInline() {
 			return true
 		}
@@ -1073,6 +1079,21 @@ handleTableCellPassedThrough:
 			e.compileTypedImage(p.end + 1)
 		}
 		e.refused = e.refused || e.ReadOnly
+		if e.insideEscape() {
+			l := e.LeafAt(e.Caret)
+			pos := document.ByteOffset(l.Block.Text(), e.Caret-l.Start)
+			br := "\n"
+			if shift || l.Block.Kind == "cell" {
+				br = "\u2028"
+			}
+			e.Engine.Edit(func() {
+				removeEscape(l.Block, pos)
+				e.Engine.ReplaceLiteral(e.Caret, e.Caret, `\`+br)
+			})
+			e.sync()
+			e.reveal, e.vertical = true, false
+			return true
+		}
 		if !shift && mods == 0 && !e.ReadOnly {
 			if e.canRetryEscape() {
 				l := e.LeafAt(e.Caret)
@@ -1088,11 +1109,7 @@ handleTableCellPassedThrough:
 				return true
 			}
 		}
-		if len(e.escapes.offsets) != 0 && e.escapes.blockID == e.LeafAt(e.Caret).Block.ID {
-			e.Engine.EnterWithEscapes(shift, e.escapes.offsets)
-		} else {
-			e.Engine.Enter(shift)
-		}
+		e.Engine.Enter(shift)
 		e.sync()
 		e.reveal, e.vertical = true, false
 		return true
@@ -1141,6 +1158,17 @@ func (e *Editor) delete(direction int, word, line bool) {
 		return
 	}
 	e.sourcePreview = sourcePreview{}
+	if !word && !line && e.escapeAt(e.Caret) {
+		if (direction < 0) == e.insideEscape() {
+			e.editEscape("", false)
+			return
+		}
+		if direction > 0 {
+			e.editEscape("", true)
+			e.startEscape(e.LeafAt(e.Caret))
+			return
+		}
+	}
 	if direction < 0 && !word && !line && (e.rollbackSmartInput() || e.deletePair()) {
 		return
 	}

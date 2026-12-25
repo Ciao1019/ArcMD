@@ -58,7 +58,7 @@ func (e *Editor) inUnclosedInlineCode(l document.Leaf, pos int) bool {
 				i++
 			}
 		case '`':
-			if e.escapes.contains(l.Block.ID, i, i+1) {
+			if hasEscape(l.Block, i, i+1) {
 				i++
 				continue
 			}

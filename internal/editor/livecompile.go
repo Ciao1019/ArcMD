@@ -77,12 +77,12 @@ func (e *Editor) trySmartInput(r *ui.TextInputRange, text string) bool {
 
 	switch text {
 	case "-":
-		if e.escapes.contains(l.Block.ID, bytePos-1, bytePos) {
+		if hasEscape(l.Block, bytePos-1, bytePos) {
 			return false
 		}
 		return e.trySmartDash(l, lineBefore)
 	case ".":
-		if e.escapes.contains(l.Block.ID, bytePos-2, bytePos) {
+		if hasEscape(l.Block, bytePos-2, bytePos) {
 			return false
 		}
 		return e.trySmartEllipsis(l, lineBefore)
@@ -297,11 +297,11 @@ func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByt
 	prefix := line[:len(line)-n+1]
 	// Skip escaped candidates while scanning, so *a\*b* still finds the
 	// outer pair. The just-typed delimiter may itself extend an escape.
-	if e.escapes.contains(l.Block.ID, caretByte-n+1, caretByte) {
+	if hasEscape(l.Block, caretByte-n+1, caretByte) {
 		return false
 	}
 	openIdx := findInlineOpener(prefix, delim, func(i, end int) bool {
-		return e.escapes.contains(l.Block.ID, lineStartByte+i, lineStartByte+end)
+		return hasEscape(l.Block, lineStartByte+i, lineStartByte+end)
 	})
 	forward := openIdx < 0
 	var openStartByte, innerStartByte, innerEndByte, closeEndByte int
@@ -317,7 +317,7 @@ func (e *Editor) tryLiveInlineMarkdown(l document.Leaf, raw string, lineStartByt
 		}
 		closeOff := findInlineCloser(after, delim, func(i int) bool {
 			at := caretByte - len(committed) + i
-			return e.escapes.contains(l.Block.ID, at, at+n)
+			return hasEscape(l.Block, at, at+n)
 		})
 		if closeOff <= 0 {
 			return false
