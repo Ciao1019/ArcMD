@@ -209,6 +209,9 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 					}
 				}
 				b.Runs, b.Comments = importResolvedInlines(in, raw, inSrc, document.Style{}, "\u2028")
+				if !forSearch && strings.Contains(raw, `\`) {
+					b.MarkdownEscapes = importEscapeOffsets(raw, b.Text())
+				}
 				// ATX content omits trailing whitespace and optional closing hashes.
 				// Keep the full source span, and restore only editable whitespace.
 				if node.Kind == parser.Heading && parseText[node.Start] == '#' && parsed.LineCount(index) == 1 {

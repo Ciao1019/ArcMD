@@ -234,6 +234,7 @@ type Editor struct {
 	pendingToggleDown             ui.Point
 	inlineEditing, laidInline     string
 	laidEscape                    bool
+	laidEscapeLine                escapeLine
 	notes                         map[string]noteTarget
 	noteReturn                    int
 	noteHasReturn                 bool
@@ -851,6 +852,7 @@ const (
 // each resize frame. Runs are copied only when the shape actually changes.
 type shapeStyle struct {
 	escapeHint                             int
+	escapeLine                             escapeLine
 	font                                   textlayout.Font
 	latinFontFamily                        string
 	align, kind, language, revealed, notes string
@@ -1250,7 +1252,9 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 	e.continueInlineFill(r, text == "")
 	typedEscape := text == "\\" && e.caretCommit(r)
 	typedCloser := strings.HasSuffix(text, ")") && e.caretCommit(r)
-	if !e.skipNoteSectionCloser(r, text) && !e.pairInput(r, text) {
+	if e.insideEscape() && e.caretCommit(r) && !strings.ContainsAny(text, "\r\n") {
+		e.editEscape(text, text != "")
+	} else if !e.skipNoteSectionCloser(r, text) && !e.pairInput(r, text) {
 		e.Buffer.ReplaceText(r, text)
 	}
 	if strings.HasSuffix(text, ")") {
@@ -1313,7 +1317,21 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		}
 		e.shiftPairs(target, document.Len(text))
 	}
+	// An IME starting between a slash and its control moves the slash
+	// into the preview. Keep it outside the marked range so cancellation
+	// restores the pair and subsequent updates replace only the preedit.
+	inside := text != "" && e.insideEscape() && e.caretCommit(r)
+	if inside {
+		text = `\` + text
+		selected.Start++
+		selected.End++
+	}
 	e.Buffer.SetMarkedText(r, text, selected)
+	if inside && e.mark != nil {
+		e.mark.Start++
+		l := e.LeafAt(e.mark.End)
+		removeEscape(l.Block, document.ByteOffset(l.Block.Text(), e.mark.End-l.Start))
+	}
 	if trackPairs && (e.Composing() || cancelAtCaret) {
 		e.pairRevision = e.Revision()
 	}
@@ -2429,6 +2447,11 @@ func (e *Editor) layout(o Options) {
 		headerSlotH = e.headerSlotH
 	}
 	same := !finishResize && !refreshResize && !embedStale && e.ready && e.width == o.Width && e.cacheTheme == *o.Theme && pageSame && e.laidFM == fmKey && e.laidHeaderSlotH == headerSlotH && e.laidMath == e.mathEditing && e.laidMermaid == e.mermaidEditing && e.laidBoard == e.boardEditing && e.laidModalBoard == e.boardModalID && e.laidPDF == e.pdfBrowsing && e.laidModalPDF == e.pdfModalID && e.laidBook == e.bookBrowsing && e.laidModalBook == e.bookModalID && e.laidFindKey == findKey && e.laidInline == e.inlineEditing
+	line := e.activeEscapeLine()
+	if line != e.laidEscapeLine {
+		same = false
+		e.laidEscapeLine = line
+	}
 	if same && e.cacheRevision == e.Revision() && e.laidEscape == e.showingEscape() {
 		return
 	}
@@ -3278,6 +3301,9 @@ func (e *Editor) BoundsForRange(r ui.TextInputRange) (ui.Rect, ui.TextInputRange
 		return rect, ui.TextInputRange{Start: row.leaf.Start + local, End: row.leaf.Start + local}, true
 	}
 	rect := row.layout.Caret(local)
+	if e.insideEscape() && row.leaf.Start+local == e.Caret && len(row.layout.slashes) > 0 {
+		rect = row.layout.TextLayout.Caret(row.layout.visual(local, false) + 1)
+	}
 	rect.X += row.x
 	rect.Y += row.y
 	if row.tableHeader {
@@ -3653,7 +3679,6 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				e.paintInline(p, bounds, r, t)
 				e.paintAnnotations(p, shiftedBounds, r, false)
 				if !e.printing {
-					e.paintEscapeHint(p, r, bounds.X+r.x+dx-scrollX, bounds.Y+r.y+dy-scrollY)
 					e.paintFoldedHeadingEllipsis(p, bounds, r, dx-scrollX, dy-scrollY, t)
 					e.paintHint(p, bounds, r, t)
 				}
@@ -4855,6 +4880,7 @@ func (e *Editor) inInlineMathPopover(x, y float32) bool {
 // blur exits active editing on the writing surface, hiding the caret and
 // dismissing transient block, formula, and menu states.
 func (e *Editor) blur() {
+	e.escapes.inner = 0
 	e.tableHint = tableSelection{}
 	e.UnmarkText()
 	if p, ok := e.pendingImagePair(); ok {

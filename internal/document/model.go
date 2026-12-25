@@ -247,6 +247,10 @@ type InlineComment struct {
 }
 
 type Block struct {
+	// MarkdownEscapes records byte offsets of literal punctuation for live editing.
+	// The punctuation itself is already in Runs. This is not a formatting mark.
+	MarkdownEscapes []int `json:"-"`
+
 	MapList     *ListPlacement  `json:"-"`
 	RawSpacer   bool            `json:"-"`                     // Transient import provenance for standalone HTML spacers (e.g. <br>).
 	ImageWidth  float32         `json:"imageWidth,omitempty"`  // Preferred DIP width; zero is natural.
@@ -384,6 +388,7 @@ func (b *Block) Text() string {
 
 func (b *Block) Clone() *Block {
 	out := *b
+	out.MarkdownEscapes = slices.Clone(b.MarkdownEscapes)
 	out.Runs = append([]Run(nil), b.Runs...)
 	out.Comments = append([]InlineComment(nil), b.Comments...)
 	out.Widths = append([]float32(nil), b.Widths...)
