@@ -11,6 +11,17 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+var dismissCanceledIME = DismissNativeIME
+
+// Only editor-initiated cancellation needs to notify the input method.
+// Clear our marked range first: AppKit can call back synchronously.
+func (e *Editor) cancelPreedit() {
+	e.cancelComposition()
+	if e.focused {
+		dismissCanceledIME()
+	}
+}
+
 func (e *Editor) handleZoomInput(ev canvasinput.Event) bool {
 	if e.onZoom == nil || e.printing || e.HasZoomModal() {
 		return false
@@ -851,8 +862,8 @@ handleTableCellPassedThrough:
 		return true
 	}
 	if _, composing := e.MarkedRange(); composing {
-		if key == ui.KeyEscape {
-			e.cancelComposition()
+		if key == ui.KeyEscape || (mods == ui.Cmd && key == ui.KeyZ && !e.ReadOnly) {
+			e.cancelPreedit()
 			return true
 		}
 		return false

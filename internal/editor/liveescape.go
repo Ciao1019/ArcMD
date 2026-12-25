@@ -57,14 +57,14 @@ func removeEscape(b *document.Block, at int) {
 // the same caret. Restore that pending state only when undoing a tracked
 // escape, never for pasted text or an arbitrary selection replacement.
 func (e *Editor) Undo() {
+	if e.Composing() {
+		e.cancelPreedit()
+		return
+	}
 	rev := e.Revision()
 	old := e.LeafAt(e.Caret)
 	offsets := old.Block.MarkdownEscapes
-	// Canceling IME preedit changes the revision without consuming an undo entry.
-	var line *document.TableLineFocus
-	if !e.Composing() {
-		line = e.Engine.HistoryTableLine(false)
-	}
+	line := e.Engine.HistoryTableLine(false)
 	e.Buffer.Undo()
 	if e.tableHint.ok && rev != e.Revision() {
 		e.tableHint = tableSelection{}
