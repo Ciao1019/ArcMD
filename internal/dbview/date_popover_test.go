@@ -126,3 +126,85 @@ func TestTableDateBrowseRangeEnd(t *testing.T) {
 		t.Fatalf("expected only the range end to advance by one day, got %+v, changes %v", got, *changed)
 	}
 }
+
+func TestTableEmptyDateClickToday(t *testing.T) {
+	st := buildTestStore(t)
+	id := st.RecordByPath("产品路线图/plan.md").ID
+	if _, err := st.SetCell(id, "prop_date", database.EmptyValue()); err != nil {
+		t.Fatal(err)
+	}
+	state, tt, changed, _, _ := makeTester(t, st)
+	openDatePopoverForNavigation(t, tt)
+	if !state.EditPopoverOpen.Peek() || state.EditDateStart != "" {
+		t.Fatal("expected empty date popover")
+	}
+	// makeTester fixes today at November 23. Select it directly, then
+	// exercise the previous workaround of going back a day and returning.
+	for i, day := range []string{"23", "22", "23"} {
+		if err := tt.Click("2026年11月" + day + "日"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if got := st.Record(id).Props["prop_date"].Date.Start; got != "2026-11-"+day {
+			t.Fatalf("clicking day %s saved %q", day, got)
+		}
+		if len(*changed) != i+1 {
+			t.Fatalf("expected one change per click, got %v", *changed)
+		}
+	}
+	if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+		tt.Advance(250 * time.Millisecond)
+		saveDBViewSnapshot(t, filepath.Join(dir, "table-date-today.png"), tt)
+	}
+}
+
+func TestTableReselectDatePreservesTimeRange(t *testing.T) {
+	st := buildTestStore(t)
+	id := st.RecordByPath("产品路线图/plan.md").ID
+	want := database.DateRangeValue("2026-11-23T09:00", "2026-11-23T11:30", true)
+	if _, err := st.SetCell(id, "prop_date", want); err != nil {
+		t.Fatal(err)
+	}
+	_, tt, changed, _, _ := makeTester(t, st)
+	openDatePopoverForNavigation(t, tt)
+	if err := tt.Click("2026年11月23日"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := st.Record(id).Props["prop_date"].Date; got != want.Date || len(*changed) != 0 {
+		t.Fatalf("reselecting the same day changed the range to %+v, notifications %v", got, *changed)
+	}
+}
+
+func TestTableDateChooseFormerEndAfterDisablingRange(t *testing.T) {
+	st := buildTestStore(t)
+	id := st.RecordByPath("产品路线图/plan.md").ID
+	initial := database.DateRangeValue("2026-11-23", "2026-11-26", false)
+	if _, err := st.SetCell(id, "prop_date", initial); err != nil {
+		t.Fatal(err)
+	}
+	state, tt, changed, _, _ := makeTester(t, st)
+	openDatePopoverForNavigation(t, tt)
+	if err := tt.Click("开始日期"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if !state.EditDateEditingEnd {
+		t.Fatal("expected Tab to focus the end date")
+	}
+	clickRole(t, tt, ui.RoleSwitch, "结束日期")
+	if state.EditDateEditingEnd || state.EditDateCursor.Format(time.DateOnly) != initial.Date.Start {
+		t.Error("disabling the range should return the calendar to the start date")
+	}
+	if got := st.Record(id).Props["prop_date"].Date; got.Start != initial.Date.Start || got.End != "" || len(*changed) != 1 {
+		t.Fatalf("disabling range saved %+v, changes %v", got, *changed)
+	}
+	if err := tt.Click("2026年11月26日"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := st.Record(id).Props["prop_date"].Date; got.Start != initial.Date.End || got.End != "" || len(*changed) != 2 {
+		t.Fatalf("choosing former end saved %+v, changes %v", got, *changed)
+	}
+}

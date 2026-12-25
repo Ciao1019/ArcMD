@@ -297,21 +297,21 @@ func dateCellPopover(
 
 	date := ui.NewSignal(st.EditDateCursor)
 	// Start navigation from the active endpoint, including after manual entry.
-	bindDateField := func(input *ui.TextInputElement, value *string, end bool) {
-		syncCalendar := func() {
-			st.EditDateEditingEnd = end
-			if day, _, ok := database.ParseDateString(*value, now.Location()); ok {
-				st.EditDateCursor = day
-				date.Set(day)
-			}
+	syncCalendar := func(value string, end bool) {
+		st.EditDateEditingEnd = end
+		if day, _, ok := database.ParseDateString(value, now.Location()); ok {
+			st.EditDateCursor = day
+			date.Set(day)
 		}
+	}
+	bindDateField := func(input *ui.TextInputElement, value *string, end bool) {
 		input.OnFocus(func(focused bool) {
 			if focused {
-				syncCalendar()
+				syncCalendar(*value, end)
 			}
 		})
 		input.OnSubmit(func() {
-			syncCalendar()
+			syncCalendar(*value, end)
 			commitDate()
 		})
 	}
@@ -368,6 +368,7 @@ func dateCellPopover(
 			sw.OnChange(func() {
 				if !st.EditDateHasEnd {
 					st.EditDateEnd = ""
+					syncCalendar(st.EditDateStart, false)
 				} else if st.EditDateEnd == "" {
 					st.EditDateEnd = st.EditDateStart
 				}
