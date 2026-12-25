@@ -45,6 +45,49 @@ func TestOpenCodeSessionOnlyForOpenCode(t *testing.T) {
 	}
 }
 
+func TestOpenCodeBaseFollowsProtocol(t *testing.T) {
+	for _, tc := range []struct {
+		base, protocol, want string
+	}{
+		{"https://opencode.ai/inference/go", "", "https://opencode.ai/inference/go/openai/v1"},
+		{"https://opencode.ai/inference/go/", ProtocolAnthropic, "https://opencode.ai/inference/go/anthropic/v1"},
+		{"https://opencode.ai/inference/go/openai/v1", ProtocolChat, "https://opencode.ai/inference/go/openai/v1"},
+		{"https://opencode.ai/inference/go/openai/v1", ProtocolResponses, "https://opencode.ai/inference/go/openai/v1"},
+		{"https://opencode.ai/inference/go/openai/v1", ProtocolAnthropic, "https://opencode.ai/inference/go/anthropic/v1"},
+		{"https://opencode.ai/inference/go/anthropic/v1", "", "https://opencode.ai/inference/go/anthropic/v1"},
+		{"https://opencode.ai/inference/go/anthropic/v1", ProtocolChat, "https://opencode.ai/inference/go/openai/v1"},
+		{"https://opencode.ai/zen/go", ProtocolChat, "https://opencode.ai/zen/go/v1"},
+		{"https://opencode.ai/zen/go/v1", ProtocolAnthropic, "https://opencode.ai/zen/go/v1"},
+		{"https://proxy.example.com/custom/v1", "", "https://proxy.example.com/custom/v1"},
+	} {
+		s := Settings{BaseURL: tc.base, Protocol: tc.protocol}
+		var got string
+		switch p := s.Provider().(type) {
+		case *ChatCompletions:
+			got = p.BaseURL
+		case *Responses:
+			got = p.BaseURL
+		case *Anthropic:
+			got = p.BaseURL
+		}
+		if got != tc.want {
+			t.Errorf("%s %s: base %q, want %q", tc.base, tc.protocol, got, tc.want)
+		}
+	}
+	for _, tc := range []struct{ base, want string }{
+		{"https://opencode.ai/inference/go/anthropic/v1", ProtocolAnthropic},
+		{"https://opencode.ai/inference/go/anthropic", ProtocolAnthropic},
+		{"https://opencode.ai/inference/go/openai/v1", ProtocolChat},
+	} {
+		if got := (Settings{BaseURL: tc.base}).EffectiveProtocol(); got != tc.want {
+			t.Errorf("EffectiveProtocol(%q) = %q, want %q", tc.base, got, tc.want)
+		}
+	}
+	if p := PresetOf("opencode-go"); p.Name != "OpenCode Go" || p.BaseURL != "https://opencode.ai/inference/go/openai/v1" {
+		t.Fatalf("unexpected OpenCode Go preset: %+v", p)
+	}
+}
+
 func TestRequestsSendSessionAndUserAgent(t *testing.T) {
 	type seen struct{ session, agent string }
 	var got []seen
@@ -75,7 +118,7 @@ func TestRequestsSendSessionAndUserAgent(t *testing.T) {
 	if _, err := plain.Complete(context.Background(), req, func(Delta) {}); err != nil {
 		t.Fatal(err)
 	}
-	want := []seen{{"ses_one", UserAgent}, {"ses_one", UserAgent}, {"", UserAgent}, {"", UserAgent}}
+	want := []seen{{"ses_one", UserAgent}, {"ses_one", UserAgent}, {"ses_one", UserAgent}, {"", UserAgent}}
 	if len(got) != len(want) {
 		t.Fatalf("requests %+v", got)
 	}

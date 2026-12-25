@@ -27,6 +27,7 @@ var Presets = []Preset{
 	{ID: "openai", Name: "OpenAI", BaseURL: "https://api.openai.com/v1"},
 	{ID: "deepseek", Name: "DeepSeek", BaseURL: "https://api.deepseek.com", Example: "deepseek-v4-pro"},
 	{ID: "openrouter", Name: "OpenRouter", BaseURL: "https://openrouter.ai/api/v1"},
+	{ID: "opencode-go", Name: "OpenCode Go", BaseURL: "https://opencode.ai/inference/go/openai/v1"},
 	{ID: "ollama", Name: "Ollama", BaseURL: "http://localhost:11434/v1", Local: true},
 	{ID: "anthropic", Name: "Anthropic", BaseURL: "https://api.anthropic.com/v1", Example: "claude-opus-5-5"},
 	{ID: Custom, Name: "自定义"},
@@ -148,11 +149,46 @@ func (s Settings) EffectiveProtocol() string {
 		if isAnthropicHost(u) {
 			return ProtocolAnthropic
 		}
+		if isOpenCode(u) {
+			p := strings.TrimRight(u.Path, "/")
+			if strings.HasSuffix(p, "/anthropic") || strings.Contains(p, "/anthropic/") {
+				return ProtocolAnthropic
+			}
+		}
 		if responsesReasoner(s.Model) && (strings.EqualFold(u.Hostname(), "api.openai.com") || strings.EqualFold(u.Hostname(), "openrouter.ai")) {
 			return ProtocolResponses
 		}
 	}
 	return ProtocolChat
+}
+
+// openCodeBase returns the API root OpenCode Go serves for protocol. OpenCode
+// exposes its OpenAI and Anthropic APIs on separate paths under the same
+// gateway, and the other protocol's path answers 404 with no message. The
+// documented base without an API path is completed here as well.
+func openCodeBase(raw, protocol string) string {
+	trimmed := strings.TrimSpace(raw)
+	u, err := url.Parse(trimmed)
+	if err != nil || !isOpenCode(u) {
+		return trimmed
+	}
+	p := strings.TrimRight(u.Path, "/")
+	isPath := func(prefix string) bool {
+		return p == prefix || strings.HasPrefix(p, prefix+"/")
+	}
+	switch {
+	case p == "/inference/go" || p == "/inference/go/v1" || isPath("/inference/go/openai") || isPath("/inference/go/anthropic"):
+		suffix := "/openai/v1"
+		if protocol == ProtocolAnthropic {
+			suffix = "/anthropic/v1"
+		}
+		u.Path = "/inference/go" + suffix
+		return u.String()
+	case p == "/zen/go" || p == "/zen/go/v1":
+		u.Path = "/zen/go/v1"
+		return u.String()
+	}
+	return trimmed
 }
 
 type ModelService interface {
@@ -161,7 +197,8 @@ type ModelService interface {
 }
 
 func (s Settings) Provider() ModelService {
-	baseURL := strings.TrimSpace(s.BaseURL)
+	protocol := s.EffectiveProtocol()
+	baseURL := openCodeBase(s.BaseURL, protocol)
 	model := strings.TrimSpace(s.Model)
 	key := strings.TrimSpace(s.APIKey)
 	u, _ := url.Parse(baseURL)
@@ -172,7 +209,6 @@ func (s Settings) Provider() ModelService {
 			session = NewSessionID()
 		}
 	}
-	protocol := s.EffectiveProtocol()
 	if protocol == ProtocolAnthropic {
 		return &Anthropic{BaseURL: baseURL, Model: model, APIKey: key, Session: session}
 	}

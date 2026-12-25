@@ -611,6 +611,9 @@ func (c *ChatCompletions) Models(ctx context.Context) ([]string, error) {
 	if c.APIKey != "" {
 		hr.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
+	if c.Session != "" {
+		hr.Header.Set("x-opencode-session", c.Session)
+	}
 	client := c.Client
 	if client == nil {
 		client = http.DefaultClient
