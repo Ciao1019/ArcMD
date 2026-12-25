@@ -999,6 +999,10 @@ handleTableCellPassedThrough:
 		}
 		switch {
 		case !shift && selection.Start != selection.End:
+			// Do not glide from the previous cell when collapsing a Tab selection.
+			if mods == 0 && selection == e.cellTabSelection {
+				e.motion.caret = caretGlide{}
+			}
 			position = selection.Start
 			if direction > 0 {
 				position = selection.End
@@ -1125,19 +1129,16 @@ handleTableCellPassedThrough:
 		e.reveal, e.vertical = true, false
 		return true
 	case ui.KeyTab:
-		if !shift && mods == 0 && e.Anchor == e.Caret && !e.ReadOnly {
+		if mods & ^ui.Shift != 0 {
+			return false
+		}
+		if !shift && e.Anchor == e.Caret && !e.ReadOnly {
 			if e.exitInlineMath() || e.exitFilledInline() || e.tabOutPair() || e.exitDisplayMath() || e.tabFromMermaidPreview() {
 				e.vertical = false
 				return true
 			}
 		}
-		if e.cellTab(shift) {
-			return true
-		}
-		if mods&ui.Ctrl != 0 || mods&ui.Alt != 0 {
-			return false
-		}
-		if mods & ^ui.Shift == 0 && e.columnTab(shift) {
+		if e.cellTab(shift) || e.columnTab(shift) {
 			return true
 		}
 		if e.ReadOnly {

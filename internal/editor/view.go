@@ -171,6 +171,7 @@ type Editor struct {
 	menuOpen                                       bool
 	ctxMenuOpen                                    bool
 	selTurnOpen, selAlignOpen                      bool
+	cellTabSelection                               ui.TextInputRange // Keep the format bar out of the way during table navigation.
 	menuID                                         string
 	menuSub                                        string
 	menuScroll                                     scrollPosition
@@ -1134,6 +1135,9 @@ func newEditorWithBuffer(buf *Buffer) *Editor {
 		wiki: wikiState{dismissed: -1}, complete: completion{dismissed: -1}}
 	buf.CaptureTableLine = e.captureTableLine
 	buf.OnChange = func() {
+		if e.Anchor != e.cellTabSelection.Start || e.Caret != e.cellTabSelection.End {
+			e.cellTabSelection = ui.TextInputRange{}
+		}
 		e.trackLiveEscapes()
 		e.RefreshResources()
 		if m := e.mount; m != nil && m.options.OnDocumentChange != nil {
