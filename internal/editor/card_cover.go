@@ -166,3 +166,90 @@ func PaintCardCover(p *ui.Painter, bmp *ui.Bitmap, r ui.Rect, radius float32, co
 		p.Image(bmp, CardCoverRect(bmp, r, fx, fy), ui.Cover)
 	})
 }
+
+// PaintCardCoverAlpha draws a card cover bitmap with multiplied alpha.
+func PaintCardCoverAlpha(p *ui.Painter, bmp *ui.Bitmap, r ui.Rect, radius float32, contain bool, fx, fy float64, alpha float32) {
+	if bmp == nil || r.Empty() || alpha <= 0 {
+		return
+	}
+	if alpha >= 0.999 {
+		PaintCardCover(p, bmp, r, radius, contain, fx, fy)
+		return
+	}
+	bw, bh := bmp.Size()
+	if bw <= 0 || bh <= 0 {
+		return
+	}
+	src := ui.Rect{W: float32(bw), H: float32(bh)}
+	opts := ui.ImageOptions{Tint: style.RGBA(255, 255, 255, alpha)}
+	p.Clip(r, radius, func() {
+		if contain {
+			p.ImageRegion(bmp, src, containRect(bw, bh, r), opts)
+			return
+		}
+		p.ImageRegion(bmp, src, CardCoverRect(bmp, r, fx, fy), opts)
+	})
+}
+
+func containRect(bw, bh int, dst ui.Rect) ui.Rect {
+	if bw <= 0 || bh <= 0 || dst.Empty() {
+		return dst
+	}
+	sc := min(dst.W/float32(bw), dst.H/float32(bh))
+	w, h := float32(bw)*sc, float32(bh)*sc
+	return ui.Rect{X: dst.X + (dst.W-w)/2, Y: dst.Y + (dst.H-h)/2, W: w, H: h}
+}
+
+func paintBitmapContainAlpha(p *ui.Painter, bmp *ui.Bitmap, dst ui.Rect, alpha float32) {
+	if bmp == nil || dst.Empty() || alpha <= 0 {
+		return
+	}
+	if alpha >= 0.999 {
+		p.Image(bmp, dst, ui.Contain)
+		return
+	}
+	bw, bh := bmp.Size()
+	if bw <= 0 || bh <= 0 {
+		return
+	}
+	p.ImageRegion(bmp, ui.Rect{W: float32(bw), H: float32(bh)}, containRect(bw, bh, dst), ui.ImageOptions{
+		Tint: style.RGBA(255, 255, 255, alpha),
+	})
+}
+
+// PaintFrostedImagePlaceholder paints a theme-tinted frosted placeholder while
+// an image decodes without flashing harsh grey or white boxes.
+func PaintFrostedImagePlaceholder(p *ui.Painter, r ui.Rect, t *ui.Theme, page Page, radius float32, showIcon bool) {
+	if r.Empty() {
+		return
+	}
+	base, rim := page.CodeFill, page.CodeBorder
+	var tint style.Color
+	if t != nil {
+		base = t.Text.Alpha(0.035)
+		rim = t.Text.Alpha(0.075)
+		tint = t.Accent.Alpha(0.065)
+		if t.Dark {
+			base = t.Text.Alpha(0.055)
+			rim = t.Text.Alpha(0.10)
+			tint = t.Accent.Alpha(0.085)
+		}
+	}
+	p.Fill(r, base, radius)
+	if tint.A > 0 {
+		p.Fill(r, tint, radius)
+	}
+	if radius > 0 {
+		p.Border(r, rim, 1, radius)
+	}
+	if showIcon {
+		ic := min(float32(20), min(r.W, r.H)/2)
+		if ic >= 12 {
+			ink := page.Placeholder
+			if ink.A == 0 && t != nil {
+				ink = t.TextMuted.Alpha(0.5)
+			}
+			p.Icon(iconImage, ui.Rect{X: r.X + (r.W-ic)/2, Y: r.Y + (r.H-ic)/2, W: ic, H: ic}, ink)
+		}
+	}
+}

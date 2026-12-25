@@ -212,7 +212,7 @@ type document struct {
 	suspendWhenUnmounted bool
 	// Read-only card previews have no resident editor. Rebuild their retained
 	// views when an asynchronous image load finishes.
-	onImageChange func()
+	onImageChange func(string)
 	// closed is set once the document is no longer resident, cancelling any
 	// queued background image decodes and releasing cached bitmaps.
 	closed atomic.Bool
@@ -986,6 +986,8 @@ type cachedImage struct {
 	request        *byte
 	modNano        int64
 	size           int64
+	thumbDropped   *atomic.Bool
+	thumbSide      int // 0 = full display quality; >0 = poster thumbnail maxSide
 	loading        bool
 	pixelsReleased bool
 	lastUsed       uint64
@@ -2039,7 +2041,10 @@ func (d *document) startAsyncDatabaseAutosave(post func(func())) {
 // imageDecodeSem bounds concurrent background image decodes so rapid navigation
 // across image-heavy documents cannot fan out hundreds of simultaneous decoders.
 var (
-	imageDecodeSem     = make(chan struct{}, 2)
+	imageDecodeSem = make(chan struct{}, 2)
+	// Let a visible group of card photos use up to two additional cores.
+	// Large files and animations stay on the shared two-decode budget.
+	cardDecodeExtra    = make(chan struct{}, min(2, max(0, runtime.GOMAXPROCS(0)/2-2)))
 	activeImageDecodes atomic.Int32
 )
 
@@ -2158,7 +2163,7 @@ func (d *document) trimImages(keep map[string]bool) []string {
 	for u, c := range d.imgCache {
 		// The preloaded viewport may exceed the budget. Evicting any of
 		// those pictures would immediately schedule another decode.
-		if c.loading || keep[u] {
+		if c.loading || keep[u] || (d.cardViewport != nil && d.cardViewport.mounted[u] > 0) {
 			continue
 		}
 		cands = append(cands, cand{url: u, lastUsed: c.lastUsed})
@@ -2336,7 +2341,7 @@ func (d *document) invalidateImage(url string) {
 		return
 	}
 	if d.onImageChange != nil {
-		d.onImageChange()
+		d.onImageChange(url)
 	}
 	if d.ed != nil {
 		d.ed.InvalidateImage(url)
@@ -2444,13 +2449,9 @@ func (d *document) seedImageCache(key, full string, img image.Image) {
 // viewport trimmer. Evict on completion, including newly seeded edits.
 func (d *document) trimCardImages(key string) {
 	if d.cardViewport != nil {
-		keep := d.cardViewport.visible
-		pinned := keep[key]
+		keep := d.cardViewport.visibleKeys()
 		keep[key] = true
 		d.trimImages(keep)
-		if !pinned {
-			delete(keep, key)
-		}
 	}
 }
 
@@ -2469,6 +2470,10 @@ func (d *document) imageResourceWith(url string, post func(func())) editor.Image
 // imageResourceFrom builds the resource of a picture whose file has been
 // resolved already.
 func (d *document) imageResourceFrom(full, url string, post func(func())) editor.ImageResource {
+	return d.imageResourceFromFallback(full, url, post, editor.ImageResource{})
+}
+
+func (d *document) imageResourceFromFallback(full, url string, post func(func()), fallback editor.ImageResource) editor.ImageResource {
 	if d == nil || d.closed.Load() {
 		return editor.ImageResource{}
 	}
@@ -2491,9 +2496,16 @@ func (d *document) imageResourceFrom(full, url string, post func(func())) editor
 		d.imgCache = make(map[string]cachedImage)
 	}
 	if c, ok := d.imgCache[url]; ok && c.full == full && c.modNano == modNano && c.size == size {
-		c.lastUsed = d.imgClock
-		d.imgCache[url] = c
-		return c.resource
+		if c.thumbSide == 0 {
+			c.lastUsed = d.imgClock
+			d.imgCache[url] = c
+			return c.resource
+		}
+		// Existing entry is only a poster thumbnail; keep its bitmap as a
+		// preview fallback while upgrading to full display quality.
+		if c.resource.HasVisual() && !fallback.HasVisual() {
+			fallback = c.resource
+		}
 	}
 
 	if post == nil {
@@ -2502,8 +2514,13 @@ func (d *document) imageResourceFrom(full, url string, post func(func())) editor
 		d.trimCardImages(url)
 		return res
 	}
-	w, h := d.probeLocalImageDims(full, modNano, size)
+	w, h := fallback.Width, fallback.Height
+	if w <= 0 || h <= 0 {
+		w, h = d.probeLocalImageDims(full, modNano, size)
+	}
 	placeholder := editor.ImageResource{
+		Bitmap:  fallback.Bitmap,
+		SVG:     fallback.SVG,
 		Width:   w,
 		Height:  h,
 		Loading: true,
@@ -2518,19 +2535,31 @@ func (d *document) imageResourceFrom(full, url string, post func(func())) editor
 		lastUsed: d.imgClock,
 		resource: placeholder,
 	}
+	var extra chan struct{}
+	if d.cardViewport != nil && size <= 12<<20 && w > 0 && h > 0 && w <= (8<<20)/h {
+		switch strings.ToLower(filepath.Ext(full)) {
+		case ".jpg", ".jpeg", ".png":
+			extra = cardDecodeExtra
+		}
+	}
 	activeImageDecodes.Add(1)
 	go func() {
 		defer activeImageDecodes.Add(-1)
 		if d.closed.Load() {
 			return
 		}
-		imageDecodeSem <- struct{}{}
+		sem := imageDecodeSem
+		select {
+		case sem <- struct{}{}:
+		case extra <- struct{}{}:
+			sem = extra
+		}
 		if d.closed.Load() {
-			<-imageDecodeSem
+			<-sem
 			return
 		}
 		decoded := decodeLocalImageSync(full)
-		<-imageDecodeSem
+		<-sem
 		if d.closed.Load() {
 			return
 		}
@@ -2574,7 +2603,19 @@ func (d *document) probeImageFrom(full, url string) editor.ImageResource {
 	}
 	modNano, size := info.ModTime().UnixNano(), info.Size()
 	if c, ok := d.imgCache[url]; ok && c.full == full && c.modNano == modNano && c.size == size {
-		return c.resource
+		if c.thumbSide == 0 {
+			return c.resource
+		}
+		w, h := c.resource.Width, c.resource.Height
+		if w <= 0 || h <= 0 {
+			w, h = d.probeLocalImageDims(full, modNano, size)
+		}
+		return editor.ImageResource{
+			Width:    w,
+			Height:   h,
+			Deferred: true,
+			Local:    true,
+		}
 	}
 	w, h := d.probeLocalImageDims(full, modNano, size)
 	return editor.ImageResource{

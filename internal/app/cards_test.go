@@ -858,10 +858,13 @@ func TestCardMultiImageCoverPickerAndPositionPersistence(t *testing.T) {
 	// Verify full-fit cover height auto-fits wide images and never exceeds maxH for tall images.
 	wideBmp := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 400, 100)))
 	tallBmp := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 100, 400)))
-	if h := cardCoverDisplayHeight(wideBmp, 300, 188, true); h != 75 {
+	if h := cardCoverDisplayHeight(editor.ImageResource{Loading: true, Width: 400, Height: 100}, 300, 188, true); h != 75 {
+		t.Fatalf("loading cover height = %v, want 75", h)
+	}
+	if h := cardCoverDisplayHeight(editor.ImageResource{Bitmap: wideBmp}, 300, 188, true); h != 75 {
 		t.Fatalf("wide full-fit height = %v, want 75", h)
 	}
-	if h := cardCoverDisplayHeight(tallBmp, 300, 188, true); h != 188 {
+	if h := cardCoverDisplayHeight(editor.ImageResource{Bitmap: tallBmp}, 300, 188, true); h != 188 {
 		t.Fatalf("tall full-fit height = %v, want capped 188", h)
 	}
 }

@@ -234,6 +234,7 @@ func (a *App) trashCard(c cards.Card) (trashbin.Item, bool) {
 		a.cardUI.selectedID, a.cardUI.selectedSp = "", ""
 		a.cardUI.detailOpen = false
 	}
+	a.recordDeletedCard(sp, c.RelPath)
 	a.refreshCards()
 	return item, true
 }

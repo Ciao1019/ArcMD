@@ -112,13 +112,13 @@ func (a *App) replaceCurrentCardImageRef(card *cards.Card, target cardImageOccur
 	*card = saved
 	a.invalidateResolvedImages()
 	a.syncSavedCard(sp, saved, oldRel)
-	if oldRel == saved.RelPath && a.cardIndex != nil && a.cardIndex.UpdateSaved(saved) {
-		a.noteRevision++
-		if a.isImageViewerActive() {
-			a.cardImgDirty = true
-		} else {
-			a.cardGen++
+	a.recordSavedCard(sp, saved, oldRel)
+	if oldRel == saved.RelPath {
+		if !a.isImageViewerActive() {
 			a.modelChanged()
+		}
+		if a.cardIndexPost() != nil {
+			a.refreshCards()
 		}
 	} else {
 		a.refreshCards()
@@ -228,6 +228,9 @@ func (a *App) openCardCoverLightbox(c cards.Card, src string, origin ui.Rect) {
 	}
 	res := a.cardImageResource(c, src, true)
 	if !res.HasVisual() {
+		res = a.loadCardDetailImage(c, src, cardDetailTierMax, true, nil)
+	}
+	if !res.HasVisual() {
 		return
 	}
 	imgs := cards.AllImages(c.Body)
@@ -292,6 +295,10 @@ func (a *App) cardLightboxView() {
 // Keep the card snapshot that supplied this viewer. Only a successful save
 // can advance it. Looking up a newer index entry would hide external edits.
 func (a *App) cardImageOptions(c cards.Card, ed *editor.Editor) editor.Options {
+	return a.cardImageOptionsSized(c, ed, cardDetailBucket(380, a.windowScale()))
+}
+
+func (a *App) cardImageOptionsSized(c cards.Card, ed *editor.Editor, detailSide int) editor.Options {
 	var hidden *model.Block
 	var idx int
 	var draft *cardDraftAssets
@@ -356,6 +363,20 @@ func (a *App) cardImageOptions(c cards.Card, ed *editor.Editor) editor.Options {
 		}
 		return cardImageOccurrenceIndex(mirror.Doc, hidden, idx, t.BlockID, t.InlineAt, t.Src)
 	}
+	var probeImage func(string) editor.ImageResource
+	var trimImages func(map[string]bool) []string
+	if ed != nil {
+		probeImage = func(u string) editor.ImageResource {
+			if data := staged(u); data != nil {
+				return decodeImageBytes(data, true)
+			}
+			a.trackCardEditorImageKey(c, ed, u, false)
+			return a.probeCardImage(c, u, true)
+		}
+		trimImages = func(keep map[string]bool) []string {
+			return a.trimCardEditorImages(c, ed, keep, func(u string) bool { return staged(u) != nil })
+		}
+	}
 	return editor.Options{
 		AllowImageEditInReadOnly: true,
 		OnImageViewerClose:       a.flushPendingCardImages,
@@ -364,8 +385,20 @@ func (a *App) cardImageOptions(c cards.Card, ed *editor.Editor) editor.Options {
 			if data := staged(u); data != nil {
 				return decodeImageBytes(data, true)
 			}
+			if ed != nil {
+				a.trackCardEditorImageKey(c, ed, u, true)
+				return a.loadCardDetailImage(c, u, detailSide, true, nil)
+			}
 			return a.cardImageResource(c, u, true)
 		},
+		LoadFullImage: func(u string) editor.ImageResource {
+			if data := staged(u); data != nil {
+				return decodeImageBytes(data, true)
+			}
+			return a.cardImageResource(c, u, true)
+		},
+		ProbeImage:   probeImage,
+		TrimImages:   trimImages,
 		LoadRawImage: raw,
 		RevealImage: func(u string) {
 			if f := full(u); f != "" {

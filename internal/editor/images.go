@@ -109,16 +109,22 @@ func snapSVGRect(r ui.Rect) ui.Rect {
 // could not be loaded. Local means the host can reveal its file or the nearest
 // existing folder.
 type ImageResource struct {
-	Bitmap        *ui.Bitmap
-	BitmapDark    *ui.Bitmap
-	SVG           *ui.SVG
-	SVGDark       *ui.SVG
-	Width, Height int
-	Loading       bool
-	Deferred      bool
-	LoadedAt      time.Time
-	Problem       ImageProblem
-	Local         bool
+	Bitmap            *ui.Bitmap
+	BitmapDark        *ui.Bitmap
+	Preview           *ui.Bitmap
+	SVG               *ui.SVG
+	SVGDark           *ui.SVG
+	Width, Height     int
+	Loading           bool
+	Deferred          bool
+	IsPreview         bool
+	FromCache         bool
+	LoadedAt          time.Time
+	TransitionFrom    *ui.Bitmap
+	TransitionAt      time.Time
+	TransitionPending bool
+	Problem           ImageProblem
+	Local             bool
 	// Frames and Delays animate a GIF or WebP. Bitmap is its first frame, which
 	// prints, and shows when the system reduces motion.
 	Frames    []*ui.Bitmap
@@ -201,6 +207,9 @@ func runsReferenceImage(runs []document.Run, src string) bool {
 // background decode just finished) so the next frame picks up the new resource.
 func (e *Editor) InvalidateImage(src string) {
 	if e.images != nil {
+		if prev, ok := e.images[src]; ok && e.progressiveImages() {
+			e.recordImageTransitionPrev(src, prev)
+		}
 		delete(e.images, src)
 	}
 	if src == "" || src == e.Doc.Cover {
@@ -211,6 +220,132 @@ func (e *Editor) InvalidateImage(src string) {
 	e.invalidateImageLayouts(src)
 	e.ready = false
 	e.invalidate()
+}
+
+// Opt in only for hosts with separate preview and full-resolution loaders.
+// Ordinary document images retain their existing loading and fade behavior.
+func (e *Editor) progressiveImages() bool {
+	return e.mount != nil && e.mount.options.LoadFullImage != nil
+}
+
+func (e *Editor) recordImageTransitionPrev(src string, prev ImageResource) {
+	if src == "" {
+		return
+	}
+	prevBmp := prev.Bitmap
+	if prevBmp == nil {
+		prevBmp = prev.Preview
+	}
+	if prevBmp != nil && (prev.Loading || prev.IsPreview) {
+		if e.imageFadeFrom == nil {
+			e.imageFadeFrom = make(map[string]*ui.Bitmap)
+		}
+		e.imageFadeFrom[src] = prevBmp
+		delete(e.imageWasCold, src)
+		return
+	}
+	if prev.Loading && prevBmp == nil {
+		if e.imageWasCold == nil {
+			e.imageWasCold = make(map[string]bool)
+		}
+		e.imageWasCold[src] = true
+	}
+}
+
+// UpdateImage swaps a single image's cached resource in-place without
+// remounting the editor or resetting scroll/selection, capturing any previous
+// preview bitmap for a smooth preview-to-sharp crossfade.
+func (e *Editor) UpdateImage(src string, next ImageResource) bool {
+	if e == nil || src == "" {
+		return false
+	}
+	next = normalizeSVGResource(next)
+	prev, hadPrev := e.images[src]
+	if hadPrev {
+		e.recordImageTransitionPrev(src, prev)
+	}
+	next = e.attachImageTransition(src, next)
+	if e.images == nil {
+		e.images = make(map[string]ImageResource)
+	}
+	e.images[src] = next
+
+	needRelayout := false
+	matched := false
+	for i := range e.rows {
+		r := &e.rows[i]
+		if f := r.picture; f != nil && r.leaf.Block != nil && r.leaf.Block.URL == src {
+			matched = true
+			oldW, oldH := f.resource.IntrinsicSize()
+			newW, newH := next.IntrinsicSize()
+			oldErr := !f.resource.HasVisual() && !f.resource.Loading && !f.resource.Deferred
+			newErr := !next.HasVisual() && !next.Loading && !next.Deferred
+			oldReady := f.resource.HasVisual() && !f.resource.Loading
+			newReady := next.HasVisual() && !next.Loading
+			f.resource = next
+			if oldW != newW || oldH != newH || oldErr != newErr || oldReady != newReady {
+				needRelayout = true
+			}
+		}
+		if l := r.layout; l != nil && l.hasImages {
+			for j := range l.objects {
+				obj := &l.objects[j]
+				if obj.hasImage && obj.image.URL == src {
+					matched = true
+					oldW, oldH := obj.imageRes.IntrinsicSize()
+					newW, newH := next.IntrinsicSize()
+					obj.imageRes = next
+					if oldW != newW || oldH != newH {
+						e.invalidateImageLayouts(src)
+						needRelayout = true
+					}
+				}
+			}
+		}
+	}
+	if src == e.Doc.Cover {
+		matched = true
+		e.header.coverImage = next.Bitmap
+		e.header.coverRes = next
+	}
+	e.imageViewer.InvalidateImage(src, e.images)
+	if needRelayout {
+		e.ready = false
+	}
+	if matched || hadPrev {
+		e.invalidate()
+		return true
+	}
+	return false
+}
+
+func (e *Editor) attachImageTransition(src string, res ImageResource) ImageResource {
+	if src == "" {
+		return res
+	}
+	if res.FromCache || e.reduceMotion {
+		delete(e.imageFadeFrom, src)
+		delete(e.imageWasCold, src)
+		res.TransitionFrom = nil
+		res.TransitionAt = time.Time{}
+		res.TransitionPending = false
+		return res
+	}
+	if res.Bitmap != nil {
+		if prevBmp, ok := e.imageFadeFrom[src]; ok && prevBmp != nil && prevBmp != res.Bitmap {
+			res.TransitionFrom = prevBmp
+			res.TransitionAt = time.Time{}
+			res.TransitionPending = true
+		} else if e.imageWasCold[src] {
+			res.TransitionAt = time.Time{}
+			res.TransitionPending = true
+		}
+	}
+	if !res.Loading && !res.IsPreview {
+		delete(e.imageFadeFrom, src)
+		delete(e.imageWasCold, src)
+	}
+	return res
 }
 
 func (e *Editor) invalidateImageLayouts(src string) {
@@ -264,6 +399,12 @@ func (e *Editor) EvictBitmaps() {
 	if len(e.images) > 0 {
 		clear(e.images)
 	}
+	if len(e.imageFadeFrom) > 0 {
+		clear(e.imageFadeFrom)
+	}
+	if len(e.imageWasCold) > 0 {
+		clear(e.imageWasCold)
+	}
 	for id, cached := range e.cache {
 		if runsReferenceImage(cached.runs, "") {
 			delete(e.cache, id)
@@ -296,6 +437,14 @@ func (e *Editor) ClearImages() {
 	if e.images != nil {
 		clear(e.images)
 		e.images = nil
+	}
+	if e.imageFadeFrom != nil {
+		clear(e.imageFadeFrom)
+		e.imageFadeFrom = nil
+	}
+	if e.imageWasCold != nil {
+		clear(e.imageWasCold)
+		e.imageWasCold = nil
 	}
 	for id, cached := range e.cache {
 		if runsReferenceImage(cached.runs, "") {
@@ -648,12 +797,13 @@ func normalizeSVGResource(resource ImageResource) ImageResource {
 }
 
 func (e *Editor) imageResource(src string, o Options) ImageResource {
-	if resource, ok := e.images[src]; ok && !resource.Loading && !resource.Deferred {
+	if resource, ok := e.images[src]; ok && !resource.Loading && !resource.Deferred && !resource.IsPreview {
 		return resource
 	}
 	resource := ImageResource{}
 	if o.LoadImage != nil {
 		resource = normalizeSVGResource(o.LoadImage(src))
+		resource = e.attachImageTransition(src, resource)
 		if e.images == nil {
 			e.images = make(map[string]ImageResource)
 		}
@@ -1014,14 +1164,57 @@ func (e *Editor) paintImage(p *ui.Painter, bounds ui.Rect, row row, t *ui.Theme)
 				if isSVG {
 					imgRect = snapSVGRect(imgRect)
 				}
-				p.Image(src, imgRect, ui.Contain)
-				if !e.printing && !e.reduceMotion && !f.resource.LoadedAt.IsZero() {
-					const fadeDur = 120 * time.Millisecond
-					if elapsed := p.Now().Sub(f.resource.LoadedAt); elapsed >= 0 && elapsed < fadeDur {
-						u := float32(elapsed) / float32(fadeDur)
-						veil := (1 - u) * (1 - u)
-						p.Fill(r, t.Background.Alpha(veil), 0)
-						p.AnimationFrame()
+				if !e.progressiveImages() {
+					p.Image(src, imgRect, ui.Contain)
+					if !e.printing && !e.reduceMotion && !f.resource.LoadedAt.IsZero() {
+						const fadeDur = 120 * time.Millisecond
+						if elapsed := p.Now().Sub(f.resource.LoadedAt); elapsed >= 0 && elapsed < fadeDur {
+							u := float32(elapsed) / float32(fadeDur)
+							veil := (1 - u) * (1 - u)
+							p.Fill(r, t.Background.Alpha(veil), 0)
+							p.AnimationFrame()
+						}
+					}
+				} else {
+					const crossfadeDur = 150 * time.Millisecond
+					painted := false
+					if !e.printing && !e.reduceMotion && !f.resource.FromCache && !isSVG {
+						if bmp, ok := src.(*ui.Bitmap); ok && bmp != nil {
+							if f.resource.TransitionPending {
+								f.resource.TransitionAt = p.Now()
+								f.resource.TransitionPending = false
+								if stored, ok := e.images[row.leaf.Block.URL]; ok {
+									stored.TransitionAt = f.resource.TransitionAt
+									stored.TransitionPending = false
+									e.images[row.leaf.Block.URL] = stored
+								}
+							}
+							ts := f.resource.TransitionAt
+							if !ts.IsZero() {
+								elapsed := p.Now().Sub(ts)
+								if elapsed >= 0 && elapsed < crossfadeDur {
+									u := float32(elapsed) / float32(crossfadeDur)
+									alpha := 1 - (1-u)*(1-u)
+									if f.resource.TransitionFrom != nil {
+										p.Image(f.resource.TransitionFrom, imgRect, ui.Contain)
+									} else {
+										PaintFrostedImagePlaceholder(p, r, t, e.page, 0, false)
+									}
+									paintBitmapContainAlpha(p, bmp, imgRect, alpha)
+									p.AnimationFrame()
+									painted = true
+								} else if f.resource.TransitionFrom != nil {
+									f.resource.TransitionFrom = nil
+									if stored, ok := e.images[row.leaf.Block.URL]; ok {
+										stored.TransitionFrom = nil
+										e.images[row.leaf.Block.URL] = stored
+									}
+								}
+							}
+						}
+					}
+					if !painted {
+						p.Image(src, imgRect, ui.Contain)
 					}
 				}
 				if compact && scrollY < contentH-viewH-1 {
@@ -1048,11 +1241,21 @@ func (e *Editor) paintImage(p *ui.Painter, bounds ui.Rect, row row, t *ui.Theme)
 				txt.Draw(p, pill.X+10, pill.Y+(pill.H-th)/2, e.page.OnScrim)
 			}
 		} else if f.resource.Loading || f.resource.Deferred {
-			p.Fill(r, e.page.CodeFill, 8)
-			p.Border(r, e.page.CodeBorder, 1, 8)
-			ic := min(float32(20), min(r.W, r.H)/2)
-			if ic >= 12 {
-				p.Icon(iconImage, ui.Rect{X: r.X + (r.W-ic)/2, Y: r.Y + (r.H-ic)/2, W: ic, H: ic}, e.page.Placeholder)
+			if !e.progressiveImages() {
+				p.Fill(r, e.page.CodeFill, 8)
+				p.Border(r, e.page.CodeBorder, 1, 8)
+				ic := min(float32(20), min(r.W, r.H)/2)
+				if ic >= 12 {
+					p.Icon(iconImage, ui.Rect{X: r.X + (r.W-ic)/2, Y: r.Y + (r.H-ic)/2, W: ic, H: ic}, e.page.Placeholder)
+				}
+			} else if f.resource.Preview != nil {
+				p.Clip(r, 8, func() {
+					PaintFrostedImagePlaceholder(p, r, t, e.page, 0, false)
+					p.Image(f.resource.Preview, r, ui.Contain)
+				})
+				p.Border(r, t.Accent.Alpha(0.14), 1, 8)
+			} else {
+				PaintFrostedImagePlaceholder(p, r, t, e.page, 8, true)
 			}
 		} else {
 			p.StrokeDashed(r, e.page.Caption, 8, 1)
@@ -1191,7 +1394,7 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 			for i := range e.visibleRows(overscan) {
 				row := e.indexedRow(i)
 				f := row.picture
-				if f == nil || f.resource.Loading || f.resource.Deferred {
+				if f == nil || ((!e.progressiveImages() || !f.resource.HasVisual()) && (f.resource.Loading || f.resource.Deferred)) {
 					continue
 				}
 				id := row.leaf.Block.ID

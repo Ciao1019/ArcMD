@@ -73,10 +73,24 @@ func cardSurfaceBorder(t *ui.Theme, selected bool) style.Color {
 // cards), faceted search & filters, and a slide-out detail panel.
 func (a *App) libraryCards() {
 	ui.OnCleanup(func() {
+		a.cardHoverSeq++
+		if a.cardThumbs != nil {
+			a.cardThumbs.NextHoverGen()
+			a.cardThumbs.NextHoverGen()
+			gen := a.cardThumbs.NextViewportGen()
+			a.cardThumbs.CancelStale(gen, true)
+		}
 		for _, holder := range a.cardImgDocs {
 			if holder != nil && holder.cardViewport != nil {
-				clear(holder.cardViewport.visible)
-				holder.trimImages(nil)
+				clear(holder.cardViewport.tiles)
+				clear(holder.cardViewport.stripTiles)
+				clear(holder.cardViewport.coverTiles)
+				for key, ent := range holder.imgCache {
+					if ent.thumbDropped != nil && ent.thumbDropped.Load() {
+						delete(holder.imgCache, key)
+					}
+				}
+				holder.trimImages(holder.cardViewport.visibleKeys())
 			}
 		}
 	})
@@ -421,19 +435,35 @@ func (a *App) libraryCardResults(t *ui.Theme, activeSpaceID string) {
 			cols := max(1, min(4, int((totalW+12)/224)))
 			cardW := max(180, (totalW-uiscroll.Gutter-4-float32(cols-1)*12)/float32(cols))
 
-			uiscroll.Wrap(
-				"lib-card-scroll",
-				uiscroll.Options{Vertical: true, Track: a.cardUI.scroll.Track()},
-				[]style.Attr{style.Grow(1), style.MinHeight(0), style.MinWidth(0)},
-				[]style.Attr{style.Padding(2, 2, 2, 2)},
-				func() {
-					if a.cardUI.kind == cards.KindImage {
-						a.libraryCardsAlbum(t, filtered, max(2, cols))
-					} else {
-						a.libraryCardsMasonry(t, filtered, cols, cardW)
+			scrollTrack := a.cardUI.scroll.Track()
+
+			ui.Column().Key("lib-card-scroll:wrap").Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0)).Children(func() {
+				sv := ui.ScrollView().Key("lib-card-scroll").Style(
+					style.Grow(1), style.MinHeight(0), style.MinWidth(0),
+					style.Overflow(style.Scroll),
+					style.Padding(2, uiscroll.Gutter+2, 2, 2),
+				)
+				scrollSize := sv.Size()
+				viewportWindow := func() (top, height float32) {
+					top = scrollTrack.Y()
+					height = scrollSize.Get().Height
+					if height <= 0 {
+						height = c.Size().Get().Height
 					}
-				},
-			)
+					if height <= 0 {
+						height = 800
+					}
+					return top, height
+				}
+				sv.Children(func() {
+					if a.cardUI.kind == cards.KindImage {
+						a.libraryCardsAlbumVirtual(t, filtered, max(2, cols), viewportWindow)
+					} else {
+						a.libraryCardsMasonryVirtual(t, filtered, cols, cardW, viewportWindow)
+					}
+				})
+				uiscroll.Attach(sv, uiscroll.Options{Vertical: true, Track: scrollTrack, NoGutter: true})
+			})
 
 			if showDetail {
 				a.libraryCardDetail(t, detailWidth, selected)
@@ -562,34 +592,56 @@ func cardTileTagsRow(tags []string, ink style.Color) {
 // libraryCardsMasonry lays out cards into N equal-width columns using each
 // card's exact modular height (186 DIP compact / 285 DIP media, 12 DIP gap) so
 // same-type cards align identically and mixed-type columns synchronize on a
-// 582 DIP 3:2 grid rhythm.
+// 582 DIP 3:2 grid rhythm. Each column virtualizes offscreen tiles while
+// preserving exact total column height and scroll position.
 func (a *App) libraryCardsMasonry(t *ui.Theme, items []cards.Card, cols int, cardW float32) {
-	buckets := make([][]cards.Card, cols)
-	heights := make([]float32, cols)
-	for _, c := range items {
-		best := 0
-		for i := 1; i < cols; i++ {
-			if heights[i] < heights[best] {
-				best = i
-			}
+	c := ui.Current()
+	scrollTrack := a.cardUI.scroll.Track()
+	a.libraryCardsMasonryVirtual(t, items, cols, cardW, func() (top, height float32) {
+		top = scrollTrack.Y()
+		height = c.Size().Get().Height
+		if height <= 0 {
+			height = 800
 		}
-		buckets[best] = append(buckets[best], c)
-		heights[best] += cardTileHeight(c) + cardGridGap
-	}
+		return top, height
+	})
+}
+
+func (a *App) libraryCardsMasonryVirtual(t *ui.Theme, items []cards.Card, cols int, cardW float32, viewportWindow func() (top, height float32)) {
+	layout := buildCardMasonryLayout(items, cols)
+
+	a.watchCardPrefetch(viewportWindow, layout.prefetchCandidates, layout.visibleCards)
 
 	ui.Row().Style(style.Gap(cardGridGap), style.Align(style.Start), style.Padding(2, 2, 16, 2)).Children(func() {
-		for ci := 0; ci < cols; ci++ {
-			colItems := buckets[ci]
-			ui.Column().Key(fmt.Sprintf("card-col:%d", ci)).Style(style.Grow(1), style.MinWidth(0), style.Gap(cardGridGap)).Children(func() {
-				ui.For(func() []cards.Card { return colItems }, func(c cards.Card) string { return c.SpaceID + ":" + c.ID }, func(c cards.Card) {
-					a.libraryCardTile(t, c, cardW)
+		for ci := range layout.columns {
+			col := layout.columns[ci]
+			spanMemo := ui.NewMemo(func() cardIndexSpan {
+				top, h := viewportWindow()
+				return col.visibleSpan(max(0, top-cardVirtualOverscan), top+h+cardVirtualOverscan)
+			})
+			ui.Column().Key(fmt.Sprintf("card-col:%d", ci)).Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				ui.Box().Key("col-top").Style(style.Height(func() float32 {
+					topH, _ := col.spacers(spanMemo.Get())
+					return topH
+				}), style.NoShrink(true))
+				ui.For(func() []cardMasonryItem {
+					span := spanMemo.Get()
+					return col.items[span.start:span.end]
+				}, func(it cardMasonryItem) string {
+					return it.card.SpaceID + ":" + it.card.ID
+				}, func(it cardMasonryItem) {
+					a.libraryCardTile(t, *it.card, cardW, it.hasGap)
 				})
+				ui.Box().Key("col-bot").Style(style.Height(func() float32 {
+					_, botH := col.spacers(spanMemo.Get())
+					return botH
+				}), style.NoShrink(true))
 			})
 		}
 	})
 }
 
-func (a *App) libraryCardTile(t *ui.Theme, c cards.Card, cardW float32) {
+func (a *App) libraryCardTile(t *ui.Theme, c cards.Card, cardW float32, hasGap bool) {
 	ink := libraryInk(t)
 	accInk := accentInk(t)
 	isSel := func() bool {
@@ -597,10 +649,16 @@ func (a *App) libraryCardTile(t *ui.Theme, c cards.Card, cardW float32) {
 	}
 	contain := c.IsCoverContain()
 	tileH := cardTileHeight(c)
+	marginBot := float32(0)
+	if hasGap {
+		marginBot = cardGridGap
+	}
 
 	card := ui.Column().Key("card-tile:"+c.ID).
 		Style(
 			style.Height(tileH),
+			style.MarginBottom(marginBot),
+			style.NoShrink(true),
 			style.Radius(12),
 			style.Background(func() style.Color { a.watchModel(); return cardSurfaceFill(t, isSel()) }),
 			style.BorderWidth(1),
@@ -619,8 +677,8 @@ func (a *App) libraryCardTile(t *ui.Theme, c cards.Card, cardW float32) {
 		// baselines line up horizontally across rows; flexible fill inside the
 		// standardized 186 DIP frame for pure image cards.
 		if c.CoverImage != "" {
-			cover := a.gridCover(c)
 			imgBox := ui.Box().Style(style.AlignSelf(style.Stretch), style.Background(ink.Alpha(0.05)), style.Overflow(style.Clip))
+			cover := a.gridCover(c, imgBox)
 			if c.Kind == cards.KindImage {
 				imgBox.Style(style.Grow(1), style.MinHeight(112))
 			} else {
@@ -713,6 +771,7 @@ func (a *App) libraryCardTile(t *ui.Theme, c cards.Card, cardW float32) {
 	card.OnClick(func() {
 		a.selectLibraryCard(c)
 	})
+	a.attachCardHoverPrefetch(card, c)
 	a.attachCardContextMenu(card, c)
 }
 
@@ -745,81 +804,93 @@ func (a *App) attachCardContextMenu(el ui.Element, c cards.Card) {
 	})
 }
 
-// libraryCardsAlbum renders image cards as a tight photo album grouped by tag.
+// libraryCardsAlbum renders image cards as a tight photo album grouped by tag,
+// virtualizing headers and tile rows across a single exact-height track.
 func (a *App) libraryCardsAlbum(t *ui.Theme, items []cards.Card, cols int) {
-	ink := libraryInk(t)
-	type albumGroup struct {
-		name  string
-		cards []cards.Card
-	}
-	byName := map[string]int{}
-	var groups []albumGroup
-	for _, c := range items {
-		album := i18n.T("未分类相册")
-		if len(c.Tags) > 0 {
-			album = c.Tags[0]
+	c := ui.Current()
+	scrollTrack := a.cardUI.scroll.Track()
+	a.libraryCardsAlbumVirtual(t, items, cols, func() (top, height float32) {
+		top = scrollTrack.Y()
+		height = c.Size().Get().Height
+		if height <= 0 {
+			height = 800
 		}
-		idx, ok := byName[album]
-		if !ok {
-			idx = len(groups)
-			byName[album] = idx
-			groups = append(groups, albumGroup{name: album})
-		}
-		groups[idx].cards = append(groups[idx].cards, c)
-	}
+		return top, height
+	})
+}
 
-	ui.Column().Style(style.Gap(18), style.Padding(2, 2, 16, 2)).Children(func() {
-		for _, g := range groups {
-			g := g
-			ui.Column().Key("album:" + g.name).Style(style.Gap(10)).Children(func() {
-				ui.Row().Style(style.Align(style.Center), style.Gap(6)).Children(func() {
+func (a *App) libraryCardsAlbumVirtual(t *ui.Theme, items []cards.Card, cols int, viewportWindow func() (top, height float32)) {
+	ink := libraryInk(t)
+	layout := buildCardAlbumLayout(items, cols, i18n.T("未分类相册"))
+
+	a.watchCardPrefetch(viewportWindow, layout.prefetchCandidates, layout.visibleCards)
+
+	spanMemo := ui.NewMemo(func() cardIndexSpan {
+		top, h := viewportWindow()
+		return layout.visibleSpan(max(0, top-cardVirtualOverscan), top+h+cardVirtualOverscan)
+	})
+
+	ui.Column().Style(style.Padding(2, 2, 16, 2)).Children(func() {
+		ui.Box().Key("album-top").Style(style.Height(func() float32 {
+			topH, _ := layout.spacers(spanMemo.Get())
+			return topH
+		}), style.NoShrink(true))
+		ui.For(func() []cardAlbumRow {
+			span := spanMemo.Get()
+			return layout.rows[span.start:span.end]
+		}, func(row cardAlbumRow) string {
+			return row.key
+		}, func(row cardAlbumRow) {
+			if row.isHeader {
+				ui.Row().Key(row.key).Style(style.Height(cardAlbumHeaderHeight), style.MarginBottom(row.gapAfter), style.Align(style.Center), style.Gap(6), style.NoShrink(true)).Children(func() {
 					ui.Icon(iconImage).Style(style.FontSize(14), style.TextColor(ink.Alpha(0.6)))
-					ui.Text(g.name).Style(style.FontSize(13.5), style.FontWeight(style.Semibold), style.TextColor(ink.Alpha(0.85)))
-					ui.Text(fmt.Sprintf("· %d", len(g.cards))).Style(style.FontSize(12), style.TextColor(ink.Alpha(0.5)))
+					ui.Text(row.groupName).Style(style.FontSize(13.5), style.FontWeight(style.Semibold), style.TextColor(ink.Alpha(0.85)))
+					ui.Text(fmt.Sprintf("· %d", row.count)).Style(style.FontSize(12), style.TextColor(ink.Alpha(0.5)))
 				})
-				// Chunk into rows of `cols`.
-				for i := 0; i < len(g.cards); i += cols {
-					end := min(len(g.cards), i+cols)
-					rowCards := g.cards[i:end]
-					ui.Row().Style(style.Gap(10)).Children(func() {
-						for _, c := range rowCards {
-							c := c
-							isSel := func() bool {
-								return a.cardUI.detailOpen && a.cardUI.selectedID == c.ID && a.cardUI.selectedSp == c.SpaceID
-							}
-							cover := a.gridCover(c)
-							tile := ui.Box().Key("album-tile:"+c.ID).
-								Style(style.Grow(1), style.MinWidth(0), style.Height(cardTileHeightCompact), style.Radius(12), style.Overflow(style.Clip), style.Background(ink.Alpha(0.06)), style.BorderWidth(1.5), style.BorderColor(func() style.Color { a.watchModel(); return cardSurfaceBorder(t, isSel()) }), style.Cursor(style.CursorPointer), style.Justify(style.End), style.Padding(8, 10)).
-								Style(style.Hover(style.Y(-1.5)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Pose: true})).
-								FocusRingOffset(-1.5).
-								Focusable().Role(ui.RoleButton).Label(c.Title)
-							tile.Draw(func(p *ui.Painter, r ui.Rect) {
-								if bitmap := cover(p, r); bitmap != nil {
-									editor.PaintCardCover(p, bitmap, r, 0, c.IsCoverContain(), c.CoverX, c.CoverY)
-								}
-								p.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - 42, W: r.W, H: 42}, ui.LinearGradient{
-									Angle: 180,
-									Stops: []ui.GradientStop{{Color: black.Alpha(0), At: 0}, {Color: black.Alpha(0.62), At: 1}},
-								}, 0)
-							})
-							tile.Children(func() {
-								if extraImgs := c.ImageCount - 1; extraImgs > 0 {
-									cardExtraImagesBadge(extraImgs)
-								}
-								ui.Text(c.Title).Style(style.FontSize(12.5), style.FontWeight(style.Medium), style.TextColor(white), style.SingleLine(true))
-							})
-							tile.OnClick(func() {
-								a.selectLibraryCard(c)
-							})
-							a.attachCardContextMenu(tile, c)
+				return
+			}
+			ui.Row().Key(row.key).Style(style.Height(cardTileHeightCompact), style.MarginBottom(row.gapAfter), style.Gap(10), style.NoShrink(true)).Children(func() {
+				for _, item := range row.cards {
+					c := *item
+					isSel := func() bool {
+						return a.cardUI.detailOpen && a.cardUI.selectedID == c.ID && a.cardUI.selectedSp == c.SpaceID
+					}
+					tile := ui.Box().Key("album-tile:"+c.ID).
+						Style(style.Grow(1), style.MinWidth(0), style.Height(cardTileHeightCompact), style.Radius(12), style.Overflow(style.Clip), style.Background(ink.Alpha(0.06)), style.BorderWidth(1.5), style.BorderColor(func() style.Color { a.watchModel(); return cardSurfaceBorder(t, isSel()) }), style.Cursor(style.CursorPointer), style.Justify(style.End), style.Padding(8, 10)).
+						Style(style.Hover(style.Y(-1.5)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Pose: true})).
+						FocusRingOffset(-1.5).
+						Focusable().Role(ui.RoleButton).Label(c.Title)
+					cover := a.gridCover(c, tile)
+					tile.Draw(func(p *ui.Painter, r ui.Rect) {
+						if bitmap := cover(p, r); bitmap != nil {
+							editor.PaintCardCover(p, bitmap, r, 0, c.IsCoverContain(), c.CoverX, c.CoverY)
 						}
-						for pad := len(rowCards); pad < cols; pad++ {
-							ui.Box().Style(style.Grow(1), style.MinWidth(0))
-						}
+						p.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - 42, W: r.W, H: 42}, ui.LinearGradient{
+							Angle: 180,
+							Stops: []ui.GradientStop{{Color: black.Alpha(0), At: 0}, {Color: black.Alpha(0.62), At: 1}},
+						}, 0)
 					})
+					tile.Children(func() {
+						if extraImgs := c.ImageCount - 1; extraImgs > 0 {
+							cardExtraImagesBadge(extraImgs)
+						}
+						ui.Text(c.Title).Style(style.FontSize(12.5), style.FontWeight(style.Medium), style.TextColor(white), style.SingleLine(true))
+					})
+					tile.OnClick(func() {
+						a.selectLibraryCard(c)
+					})
+					a.attachCardHoverPrefetch(tile, c)
+					a.attachCardContextMenu(tile, c)
+				}
+				for pad := len(row.cards); pad < cols; pad++ {
+					ui.Box().Style(style.Grow(1), style.MinWidth(0))
 				}
 			})
-		}
+		})
+		ui.Box().Key("album-bot").Style(style.Height(func() float32 {
+			_, botH := layout.spacers(spanMemo.Get())
+			return botH
+		}), style.NoShrink(true))
 	})
 }
 
@@ -924,4 +995,77 @@ func (a *App) cardBodyPreview(t *ui.Theme, c cards.Card, size, line float32, ink
 			return a.cardImageResource(c, url, maxLines == 0)
 		}}
 	editor.MarkdownPreview(doc, options, float32(maxLines)*size*line).Role(ui.RoleText).Label(label)
+}
+
+func (a *App) attachCardHoverPrefetch(el ui.Element, c cards.Card) {
+	if !el.Valid() || a.asyncPost() == nil {
+		return
+	}
+	ctx := ui.Current()
+	var mySeq uint64
+	ui.OnCleanup(func() {
+		if mySeq != 0 && a.cardHoverSeq == mySeq {
+			a.cardHoverSeq++
+			if a.cardThumbs != nil {
+				a.cardThumbs.NextHoverGen()
+			}
+		}
+	})
+	el.OnHover(func(in bool) {
+		if !in {
+			if mySeq != 0 && a.cardHoverSeq == mySeq {
+				a.cardHoverSeq++
+				if a.cardThumbs != nil {
+					a.cardThumbs.NextHoverGen()
+				}
+			}
+			return
+		}
+		a.cardHoverSeq++
+		seq := a.cardHoverSeq
+		mySeq = seq
+		ctx.After(80*time.Millisecond, func() {
+			if a.cardHoverSeq != seq {
+				return
+			}
+			mgr := a.cardThumbMgr()
+			hGen := mgr.NextHoverGen()
+			a.prefetchHoveredCard(c, hGen, cardDetailBucket(380, a.windowScale()))
+		})
+	})
+}
+
+func (a *App) watchCardPrefetch(viewportWindow func() (float32, float32), candidates func(float32, float32) []cards.Card, visible func(float32, float32) []cards.Card) {
+	if a.asyncPost() != nil {
+		ctx := ui.Current()
+		unmounted := false
+		ui.OnCleanup(func() {
+			unmounted = true
+		})
+		prefetchBucket := ui.NewMemo(func() [2]int {
+			top, h := viewportWindow()
+			return [2]int{int(top / 200), int((top + h) / 200)}
+		})
+		ui.Effect(func() {
+			_ = prefetchBucket.Get()
+			w := ui.Untrack(func() [2]float32 { top, h := viewportWindow(); return [2]float32{top, h} })
+			top, h := w[0], w[1]
+			mgr := a.cardThumbMgr()
+			gen := mgr.NextViewportGen()
+			mgr.CancelStale(gen, false)
+			a.prefetchCardCovers(candidates(top, top+h), gen)
+			if visible != nil {
+				visCards := visible(top, top+h)
+				if len(visCards) > 0 {
+					detailSide := cardDetailBucket(380, a.windowScale())
+					ctx.After(120*time.Millisecond, func() {
+						if unmounted || mgr.CurrentViewportGen() != gen {
+							return
+						}
+						a.prefetchVisibleCardBodies(visCards, gen, detailSide)
+					})
+				}
+			}
+		})
+	}
 }

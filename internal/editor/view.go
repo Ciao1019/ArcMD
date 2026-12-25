@@ -143,6 +143,8 @@ type Editor struct {
 	cacheClock                                     uint64
 	heightHints                                    map[string]heightHint
 	images                                         map[string]ImageResource
+	imageFadeFrom                                  map[string]*ui.Bitmap
+	imageWasCold                                   map[string]bool
 	imageKeep                                      map[string]bool // reusable scratch for TrimImages
 	loadImage                                      func(string) ImageResource
 	imageCaptionID                                 string
@@ -928,6 +930,7 @@ type Options struct {
 	Width                                      float32
 	Theme                                      *ui.Theme
 	LoadImage                                  func(string) ImageResource
+	LoadFullImage                              func(string) ImageResource
 	ProbeImage                                 func(string) ImageResource
 	TrimImages                                 func(keep map[string]bool) []string
 	LoadRawImage                               func(string) image.Image

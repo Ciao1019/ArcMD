@@ -226,7 +226,7 @@ func (a *App) cardModalImageResource(prev cards.Card, url string) editor.ImageRe
 			return decodeImageBytes(data, true)
 		}
 	}
-	return a.cardImageResource(prev, url, true)
+	return a.mountedCardImage(prev, url)
 }
 
 // cardModalLeftStage keeps the title input anchored at the top across both
@@ -354,7 +354,7 @@ func (a *App) cardModalContentEditor(mt *ui.Theme) {
 			body, cover, spaceID string
 			generation           uint64
 		}
-		modelView(a, func() imgStripKey { return imgStripKey{m.body, m.cover, m.spaceID, a.cardGen} }, func() {
+		modelView(a, func() imgStripKey { return imgStripKey{m.body, m.cover, m.spaceID, a.cardGen + a.cardImageGen} }, func() {
 			imgs := cards.AllImages(m.body)
 			if len(imgs) == 0 {
 				return
@@ -373,14 +373,14 @@ func (a *App) cardModalContentEditor(mt *ui.Theme) {
 								idx := i
 								u := imgURL
 								active := prev.CoverImage == u
-								res := a.cardModalImageResource(prev, u)
 								th := ui.ButtonBase().Key(fmt.Sprintf("card-modal-cover-pick:%d", idx)).
 									Style(style.Width(46), style.Height(30), style.Radius(5), style.Overflow(style.Clip), style.Background(ink.Alpha(0.08)), style.BorderWidth(1.5), style.BorderColor(cardSurfaceBorder(mt, active)), style.Cursor(style.CursorPointer), style.NoShrink(true)).
 									FocusRingOffset(-1.5).
 									Label(fmt.Sprintf(i18n.T("设为封面 %d"), idx+1)).Tooltip(fmt.Sprintf(i18n.T("设为封面（第 %d 张）"), idx+1))
+								strip := a.cardStripCover(prev, u, m.assets, th)
 								th.Draw(func(p *ui.Painter, r ui.Rect) {
-									if res.Bitmap != nil {
-										p.Clip(r, 4, func() { p.Image(res.Bitmap, r, ui.Cover) })
+									if bmp := strip(p, r); bmp != nil {
+										p.Clip(r, 4, func() { p.Image(bmp, r, ui.Cover) })
 									}
 									if active {
 										p.Fill(ui.Rect{X: r.X + r.W - 13, Y: r.Y + 2, W: 11, H: 11}, mt.Accent, 5.5)
@@ -472,7 +472,7 @@ func (a *App) cardModalPreviewStage(mt *ui.Theme) {
 					}
 					modelView(a, func() coverSlotKey {
 						prev := a.cardModalPreview()
-						return coverSlotKey{prev.CoverImage, m.spaceID, m.coverFull, prev.Kind == cards.KindImage, prev.ImageCount, a.cardGen}
+						return coverSlotKey{prev.CoverImage, m.spaceID, m.coverFull, prev.Kind == cards.KindImage, prev.ImageCount, a.cardGen + a.cardImageGen}
 					}, func() {
 						prev := a.cardModalPreview()
 						if prev.CoverImage == "" {
@@ -623,7 +623,7 @@ func (a *App) cardModalPreviewStage(mt *ui.Theme) {
 								ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
 									modelView(a, func() bodySlotKey {
 										p := a.cardModalPreview()
-										return bodySlotKey{m.body, p.CoverImage, p.CoverImage == "" && p.Kind == cards.KindMixed, a.cardGen}
+										return bodySlotKey{m.body, p.CoverImage, p.CoverImage == "" && p.Kind == cards.KindMixed, a.cardGen + a.cardImageGen}
 									}, func() {
 										p := a.cardModalPreview()
 										coverShown := p.CoverImage != ""
@@ -695,7 +695,7 @@ func (a *App) cardModalPreviewStage(mt *ui.Theme) {
 				}
 				modelView(a, func() coverPickerKey {
 					prev := a.cardModalPreview()
-					return coverPickerKey{strings.Join(cards.AllImages(m.body), "\x00"), prev.CoverImage, m.spaceID, m.coverFull, a.cardGen}
+					return coverPickerKey{strings.Join(cards.AllImages(m.body), "\x00"), prev.CoverImage, m.spaceID, m.coverFull, a.cardGen + a.cardImageGen}
 				}, func() {
 					prev := a.cardModalPreview()
 					imgs := cards.AllImages(m.body)
@@ -717,15 +717,15 @@ func (a *App) cardModalPreviewStage(mt *ui.Theme) {
 											idx := i
 											u := imgURL
 											active := prev.CoverImage == u
-											res := a.cardModalImageResource(prev, u)
 											thumb := ui.ButtonBase().Key(fmt.Sprintf("card-modal-cover-pick:%d", idx)).
 												Style(style.Width(50), style.Height(34), style.Radius(6), style.Overflow(style.Clip), style.Background(ink.Alpha(0.08)), style.BorderWidth(1.5), style.BorderColor(cardSurfaceBorder(mt, active)), style.Cursor(style.CursorPointer), style.NoShrink(true)).
 												FocusRingOffset(-1.5).
 												Label(fmt.Sprintf(i18n.T("设为封面 %d"), idx+1)).Tooltip(fmt.Sprintf(i18n.T("设为封面（第 %d 张）"), idx+1))
+											strip := a.cardStripCover(prev, u, m.assets, thumb)
 											thumb.Draw(func(p *ui.Painter, r ui.Rect) {
-												if res.Bitmap != nil {
+												if bmp := strip(p, r); bmp != nil {
 													p.Clip(r, 5, func() {
-														p.Image(res.Bitmap, r, ui.Cover)
+														p.Image(bmp, r, ui.Cover)
 													})
 												}
 												if active {

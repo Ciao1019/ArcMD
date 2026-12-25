@@ -22,6 +22,12 @@ const (
 	animationMaxPixels = 32 << 20 // 32M pixels (~128 MiB RGBA upper bound across kept frames)
 )
 
+// ShrinkRGBA bilinearly downscales src to dw×dh (or copies src when already
+// smaller), preserving crisp UI and text edges for thumbnail and animation caches.
+func ShrinkRGBA(src *image.RGBA, dw, dh int) *image.RGBA {
+	return shrinkRGBA(src, dw, dh)
+}
+
 func shrinkRGBA(src *image.RGBA, dw, dh int) *image.RGBA {
 	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
 	if dw >= sw && dh >= sh {
