@@ -1074,12 +1074,25 @@ handleTableCellPassedThrough:
 		}
 		e.refused = e.refused || e.ReadOnly
 		if !shift && mods == 0 && !e.ReadOnly {
+			if e.canRetryEscape() {
+				l := e.LeafAt(e.Caret)
+				e.retryEscape(l, true)
+				if l.Block.Kind == "cell" {
+					e.cellEnter()
+				}
+				e.reveal, e.vertical = true, false
+				return true
+			}
 			if e.consumeMathFenceEnter() || e.exitInlineMath() || e.cellEnter() {
 				e.vertical = false
 				return true
 			}
 		}
-		e.Engine.Enter(shift)
+		if len(e.escapes.offsets) != 0 && e.escapes.blockID == e.LeafAt(e.Caret).Block.ID {
+			e.Engine.EnterWithEscapes(shift, e.escapes.offsets)
+		} else {
+			e.Engine.Enter(shift)
+		}
 		e.sync()
 		e.reveal, e.vertical = true, false
 		return true

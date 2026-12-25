@@ -15,6 +15,7 @@ import (
 // smartRollback remembers the most recent automatic typography or inline
 // Markdown compilation so an immediate Backspace restores the literal text.
 type smartRollback struct {
+	escape       bool
 	rev          uint64
 	blockID      string
 	start        int
@@ -544,7 +545,9 @@ func (e *Editor) rollbackSmartInput() bool {
 	e.smartBack = smartRollback{}
 	rep := ui.TextInputRange{Start: sb.start, End: sb.end}
 	e.shiftPairs(rep, document.Len(sb.literal))
-	if sb.clearMark != "" {
+	if sb.escape {
+		e.restoreEscape(sb.start)
+	} else if sb.clearMark != "" {
 		runs := l.Block.Runs
 		a, z := sb.start-l.Start, sb.end-l.Start
 		total := l.End - l.Start

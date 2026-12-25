@@ -925,12 +925,18 @@ func (e *Engine) autoformat(inserted string) {
 }
 
 func (e *Engine) Enter(soft bool) {
+	e.EnterWithEscapes(soft, nil)
+}
+
+// EnterWithEscapes keeps typed literal punctuation out of Markdown block
+// shortcuts. Offsets are UTF-8 byte positions in the current leaf.
+func (e *Engine) EnterWithEscapes(soft bool, escaped []int) {
 	if soft {
 		e.Replace(min(e.Anchor, e.Caret), max(e.Anchor, e.Caret), "\u2028")
 		return
 	}
 	leaf := e.LeafAt(e.Caret)
-	if e.enterMath(leaf) || e.enterCodeFence(leaf) || e.enterMermaidExit(leaf) || e.enterRawExit(leaf) || e.enterPipeTable(leaf) {
+	if e.enterMath(leaf) || e.enterCodeFence(leaf, escaped) || e.enterMermaidExit(leaf) || e.enterRawExit(leaf) || e.enterPipeTable(leaf, escaped) {
 		return
 	}
 	if e.Anchor == e.Caret && leaf.Block.Kind == "paragraph" && leaf.Start == leaf.End && leaf.Owner != leaf.Block.ID && leaf.Index+1 == len(*leaf.Parent) {

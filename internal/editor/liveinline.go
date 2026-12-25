@@ -189,7 +189,7 @@ func (e *Editor) canConvertInline(l document.Leaf, raw string, start, end int, l
 	}
 	line := before[strings.LastIndexByte(before, '\n')+1:]
 	a, z := document.Len(before), document.Len(raw[:end])
-	if inURLToken(line) || e.inOpenHTMLTag(l.Start+a, l.Start) || inUnclosedInlineCode(l, l.Start+a) ||
+	if inURLToken(line) || e.inOpenHTMLTag(l.Start+a, l.Start) || e.inUnclosedInlineCode(l, l.Start+a) ||
 		e.inImageDestination(l.Start+a, l.Start+z) {
 		return false
 	}

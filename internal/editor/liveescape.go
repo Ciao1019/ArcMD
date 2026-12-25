@@ -11,7 +11,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const liveEscapeControls = "*_~=#-+.>$"
+// Only consume controls with a literal editing path. In particular, TeX
+// delimiters, link brackets and image openers have their own input rules.
+const liveEscapeControls = "*_~=#-+.>$\\`|^"
 
 // The document stores the visible punctuation. Keep its provenance only in
 // the active leaf so that typing the other delimiter later (or a space after
@@ -20,12 +22,16 @@ type liveEscapes struct {
 	blockID string
 	rev     uint64
 	offsets []int // UTF-8 byte offsets in the leaf, like the inline scanner.
+	retry   int   // Caret immediately after a Backspace-restored escape.
 	pending int   // Document UTF-16 caret after a just-typed backslash.
 	version uint64
 }
 
 func (e *Editor) trackLiveEscapes() {
 	s := &e.escapes
+	if s.retry != 0 && (e.Anchor != s.retry || e.Caret != s.retry || s.rev != e.Revision()) {
+		s.retry = 0
+	}
 	if s.blockID == "" || s.rev == e.Revision() {
 		return
 	}
@@ -176,8 +182,11 @@ func inPendingTeX(line string) bool {
 }
 
 func (e *Editor) startEscape(l document.Leaf) {
+	if e.justEscapedBackslash(e.Caret) {
+		return
+	}
 	if literalBlock(l.Block.Kind) || e.inInlineMathAt(e.Caret) || e.inImageDestination(e.Caret, e.Caret) ||
-		inUnclosedInlineCode(l, e.Caret) || e.inOpenHTMLTag(e.Caret, l.Start) {
+		e.inUnclosedInlineCode(l, e.Caret) || e.inOpenHTMLTag(e.Caret, l.Start) {
 		return
 	}
 	before := e.slice(l.Start, e.Caret)
@@ -186,7 +195,10 @@ func (e *Editor) startEscape(l document.Leaf) {
 		line = line[i+len("\u2028"):]
 	}
 	word := line[strings.LastIndexAny(line, " \t\"'")+1:]
-	if strings.HasSuffix(line, `\\`) || strings.HasPrefix(word, `\\`) || isWindowsDrivePath(word) || inURLToken(line) {
+	// A preceding literal slash must not suppress the next escape.
+	afterLiteral := e.escapes.contains(l.Block.ID, len(before)-2, len(before)-1)
+	unc := !afterLiteral && (strings.HasSuffix(line, `\\`) || strings.HasPrefix(word, `\\`))
+	if isWindowsDrivePath(word) || inURLToken(line) || unc {
 		return
 	}
 
@@ -212,12 +224,47 @@ func (e *Editor) startEscape(l document.Leaf) {
 	s.rev, s.version, s.pending = e.Revision(), e.Version(), e.Caret
 }
 
-// Consume only directly typed Markdown controls. Brackets, backticks, pipes,
-// embed openers and backslash pairs have their own literal input rules.
+func (e *Editor) justEscapedBackslash(at int) bool {
+	sb := &e.smartBack
+	return sb.escape && sb.literal == `\\` && sb.rev == e.Revision() && sb.caret == at
+}
+
+// A doubled slash at the start of a word can also introduce a UNC path.
+// Restore its second slash when a server name or device prefix follows.
+func (e *Editor) continueUNC(l document.Leaf, target ui.TextInputRange, text string) bool {
+	if !e.justEscapedBackslash(target.Start) || e.mark != nil || target.Start <= l.Start {
+		return false
+	}
+	first, _ := utf8.DecodeRuneInString(text)
+	if !unicode.IsLetter(first) && !unicode.IsDigit(first) && first != '?' && first != '.' {
+		return false
+	}
+	prefix := e.slice(l.Start, target.Start-1)
+	prev, _ := utf8.DecodeLastRuneInString(prefix)
+	if prefix != "" && !unicode.IsSpace(prev) && prev != '"' && prev != '\'' {
+		return false
+	}
+	e.smartBack = smartRollback{}
+	s := &e.escapes
+	s.offsets = slices.DeleteFunc(s.offsets, func(at int) bool { return at == len(prefix) })
+	e.shiftPairs(target, 1+document.Len(text))
+	e.Buffer.ReplaceText(nil, `\`+text)
+	e.pairRevision = e.Revision()
+	return true
+}
+
+// Consume only directly typed Markdown controls.
 func (e *Editor) tryEscape(l document.Leaf, target ui.TextInputRange, text string) bool {
 	s := &e.escapes
 	if s.blockID != l.Block.ID {
 		return false
+	}
+	if text == " " && e.canRetryEscape() {
+		e.retryEscape(l, false)
+		return true
+	}
+	if e.continueUNC(l, target, text) {
+		return true
 	}
 	// Only a short prefix can trigger block autoformatting on space.
 	if text == " " && target.Start-l.Start <= 10 && len(s.offsets) > 0 && e.mark == nil &&
@@ -259,8 +306,56 @@ func (e *Editor) tryEscape(l document.Leaf, target ui.TextInputRange, text strin
 	s.offsets = append(s.offsets, pos)
 	e.pairRevision = e.Revision()
 	e.smartBack = smartRollback{rev: e.Revision(), blockID: l.Block.ID, start: at, end: at + 1,
-		caret: at + 1, restoreCaret: at + 2, literal: `\` + text, literalStyle: st}
+		escape: true, caret: at + 1, restoreCaret: at + 2, literal: `\` + text, literalStyle: st}
 	return true
+}
+
+// Backspace inserts the original slash before the punctuation, retaining
+// its style (including NoMath). Only this exact edit can be retried.
+func (e *Editor) restoreEscape(at int) {
+	e.Engine.ReplaceLiteral(at, at, `\`)
+	e.SetSelection(at+2, at+2)
+	e.sync()
+	e.escapes.retry = e.Caret
+}
+
+func (e *Editor) canRetryEscape() bool {
+	s := &e.escapes
+	return s.retry != 0 && s.retry == e.Caret && e.Anchor == e.Caret && e.mark == nil && s.rev == e.Revision()
+}
+
+// Commit the punctuation and the user's separator in one undo step.
+func (e *Editor) retryEscape(l document.Leaf, enter bool) {
+	at := e.Caret - 2
+	off := at - l.Start
+	pos := document.ByteOffset(l.Block.Text(), off)
+	s := &e.escapes
+	s.retry = 0
+	if enter && l.Block.Kind != "cell" {
+		e.Engine.Edit(func() {
+			e.Engine.ReplaceLiteral(at, at+1, "")
+			e.SetSelection(at+1, at+1)
+			e.Engine.EnterWithEscapes(false, append(s.offsets, pos))
+		})
+	} else {
+		next := document.SliceRuns(l.Block.Runs, 0, off)
+		next = append(next, document.SliceRuns(l.Block.Runs, off+1, off+2)...)
+		st := e.CurrentStyle()
+		st.NoMath = false
+		end := at + 1
+		if !enter {
+			next = append(next, document.Run{Text: " ", Style: st})
+			end++
+		}
+		next = append(next, document.SliceRuns(l.Block.Runs, off+2, l.End-l.Start)...)
+		e.Engine.ReplaceBlockRuns(l.Block.ID, next, end, end, st, true)
+		if !s.contains(l.Block.ID, pos, pos+1) {
+			s.offsets = append(s.offsets, pos)
+		}
+	}
+	e.sync()
+	e.smartBack = smartRollback{}
+	e.pairRevision = e.Revision()
 }
 
 // Tint the pending character only in the view. No formatting or synthetic
