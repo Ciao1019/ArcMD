@@ -24,9 +24,9 @@ func TestPageZoomWheelSetting(t *testing.T) {
 	a.open("Scroll.md")
 	settle(tt)
 	at := ui.Point{X: 800, Y: 360}
-	label := "按住 Ctrl 滚动时缩放页面"
+	label := "按住 Ctrl 滚动缩放"
 	if ui.Cmd == ui.Super {
-		label = "按住 ⌘ 滚动时缩放页面"
+		label = "按住 ⌘ 滚动缩放"
 	}
 	click := func(label string) {
 		t.Helper()

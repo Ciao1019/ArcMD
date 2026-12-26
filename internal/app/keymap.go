@@ -565,11 +565,10 @@ func (a *App) shortcutRows(pal settingsLook) {
 	if ui.Cmd == ui.Super {
 		mod = "⌘"
 	}
-	wheelLabel := fmt.Sprintf(i18n.T("按住 %s 滚动时缩放页面"), mod)
-	wheelNote := i18n.T("关闭后，鼠标滚轮和触控板可正常滚动页面，双指捏合仍可缩放。")
+	wheelLabel := fmt.Sprintf(i18n.T("按住 %s 滚动缩放"), mod)
 	renderWheelZoom := func() {
 		enabled := !a.prefs.DisableWheelZoom
-		settingsToggleRow(pal, "wheel-zoom", wheelLabel, wheelNote, &enabled, func() {
+		settingsToggleRow(pal, "wheel-zoom", wheelLabel, "", &enabled, func() {
 			a.prefs.DisableWheelZoom = !enabled
 			a.savePrefs()
 		})
@@ -647,7 +646,8 @@ func (a *App) shortcutRows(pal settingsLook) {
 				renderBindingRow(b)
 			}
 		}
-		if matchShortcut(q, wheelLabel, "滚轮 触控板 页面缩放", wheelNote) {
+		const wheelKeywords = "滚轮 触控板 页面缩放"
+		if matchShortcut(q, wheelLabel, wheelKeywords, i18n.T(wheelKeywords)) {
 			if totalMatched > 0 {
 				settingsDivider(pal)
 			}
