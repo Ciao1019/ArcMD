@@ -48,7 +48,14 @@ func (e *Editor) RefreshResources() {
 }
 
 // Focus requests the native keyboard for this editor when its surface is mounted.
-func (e *Editor) Focus() { e.RequestFocus = true; e.updateAfter(0) }
+func (e *Editor) Focus() {
+	if !e.ReadOnly {
+		e.touch.imeAllowed = true
+		e.touch.suppressIME = false
+	}
+	e.RequestFocus = true
+	e.updateAfter(0)
+}
 
 func (e *Editor) bindView() *editorMount {
 	m := &editorMount{revision: ui.NewSignal(uint64(0))}

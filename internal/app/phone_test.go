@@ -1022,3 +1022,175 @@ func TestPhoneCompactToTallSheetSwitchAndCleanup(t *testing.T) {
 		t.Fatal("expected spaceForm to be canceled when tall icon sheet closes")
 	}
 }
+
+func TestPhoneEditorTouchScrollNoIMESelectionAndEdgeBack(t *testing.T) {
+	a, tt := phoneTest(t, 390, 820)
+	var b strings.Builder
+	b.WriteString("# 长文档浏览测试\n\n")
+	for i := 1; i <= 18; i++ {
+		b.WriteString("这是一段用于测试 Android 手型滑动浏览与输入法控制的普通正文内容，确保下滑不会误触发选择复制或弹出软键盘。Alpha Beta Gamma Delta.\n\n")
+	}
+	b.WriteString("- [ ] 待办事项检查项\n\n")
+	b.WriteString("```go\npackage main\n\nfunc main() {\n\tprintln(\"hello world from a very wide line that might scroll horizontally on phone\")\n}\n```\n\n")
+	b.WriteString("| 列一 | 列二 |\n| --- | --- |\n| 单元格一 | 单元格二 |\n\n")
+	for i := 1; i <= 14; i++ {
+		b.WriteString("尾部补充段落内容，保证文档拥有充足的垂直滚动空间，方便验证惯性滑动、只读浏览和长按复制。\n\n")
+	}
+	if err := vault.Write(root(a), "长文档浏览.md", b.String()); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+
+	// 1. Open an existing long document via phone UI (starts unfocused, browse mode).
+	phoneTap(t, tt, "长文档浏览")
+	d := a.doc
+	if d == nil || d.ed == nil {
+		t.Fatal("expected opened document editor")
+	}
+	if active, _ := tt.TextInputActive(); active {
+		t.Fatal("opening an existing doc on phone must not activate IME")
+	}
+	if d.ed.Scroll.Y() != 0 {
+		t.Fatalf("expected initial scroll Y=0, got %v", d.ed.Scroll.Y())
+	}
+
+	dragVertical := func(x, fromY, toY float32, steps int, stepDT time.Duration) {
+		tt.FingerDown(ui.Point{X: x, Y: fromY})
+		for i := 1; i <= steps; i++ {
+			f := float32(i) / float32(steps)
+			tt.FingerMove(ui.Point{X: x, Y: fromY + (toY-fromY)*f})
+			tt.Advance(stepDT)
+		}
+		tt.FingerUp(ui.Point{X: x, Y: toY})
+		tt.Frame()
+	}
+
+	// 2. Fast vertical finger drag scrolls and coasts with fling inertia,
+	// without selecting text or summoning the soft keyboard.
+	dragVertical(200, 620, 220, 8, 12*time.Millisecond)
+	yAtLift := d.ed.Scroll.Y()
+	if yAtLift <= 0 {
+		t.Fatalf("expected vertical finger drag to scroll down, got Y=%v", yAtLift)
+	}
+	if d.ed.Anchor != d.ed.Caret {
+		t.Fatalf("vertical drag created selection: Anchor=%d Caret=%d", d.ed.Anchor, d.ed.Caret)
+	}
+	if active, _ := tt.TextInputActive(); active {
+		t.Fatal("vertical drag must not activate IME")
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	yAfterFling := d.ed.Scroll.Y()
+	if yAfterFling <= yAtLift {
+		t.Fatalf("expected fling inertia after lift: lift=%v after=%v", yAtLift, yAfterFling)
+	}
+	if d.ed.Anchor != d.ed.Caret {
+		t.Fatalf("fling created selection: Anchor=%d Caret=%d", d.ed.Anchor, d.ed.Caret)
+	}
+	if active, _ := tt.TextInputActive(); active {
+		t.Fatal("fling must not activate IME")
+	}
+
+	// 3. Tapping during active fling stops the fling without summoning IME;
+	// a clean tap once at rest places caret and summons IME.
+	// Vertical drag while composing + IME insets scrolls without losing composition/selection/IME.
+	tapPt := ui.Point{X: 160, Y: 220}
+	tt.FingerDown(tapPt)
+	tt.FingerUp(tapPt)
+	tt.Frame()
+	if active, _ := tt.TextInputActive(); active {
+		t.Fatal("tap to stop active fling must not activate IME")
+	}
+	yStopped := d.ed.Scroll.Y()
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if d.ed.Scroll.Y() != yStopped {
+		t.Fatalf("expected fling to stop after tap: stopped=%v after=%v", yStopped, d.ed.Scroll.Y())
+	}
+	tt.FingerDown(tapPt)
+	tt.FingerUp(tapPt)
+	tt.Frame()
+	if active, _ := tt.TextInputActive(); !active {
+		t.Fatal("clean tap on editable text should activate IME")
+	}
+	tt.Compose("zhong", 5)
+	tt.SetInsets(30, 0, 280, 0)
+	tt.Frame()
+	if !d.ed.Composing() {
+		t.Fatal("expected active IME composition after insets")
+	}
+	selAnchor, selCaret := d.ed.Anchor, d.ed.Caret
+	scrollBefore := d.ed.Scroll.Y()
+	dragVertical(200, 380, 180, 6, 16*time.Millisecond)
+	tt.Advance(100 * time.Millisecond)
+	tt.Frame()
+	if d.ed.Scroll.Y() <= scrollBefore {
+		t.Fatalf("expected scroll while composing: before=%v after=%v", scrollBefore, d.ed.Scroll.Y())
+	}
+	if !d.ed.Composing() {
+		t.Fatal("vertical scroll dropped active IME composition")
+	}
+	if d.ed.Anchor != selAnchor || d.ed.Caret != selCaret {
+		t.Fatalf("vertical scroll altered selection while composing: got (%d,%d), want (%d,%d)", d.ed.Anchor, d.ed.Caret, selAnchor, selCaret)
+	}
+	if active, _ := tt.TextInputActive(); !active {
+		t.Fatal("vertical scroll dismissed active IME while editing")
+	}
+
+	// Reset insets before testing read-only lock & long-press copy.
+	tt.SetInsets(0, 0, 0, 0)
+	tt.Frame()
+
+	// 4. Locking document to ReadOnly dismisses IME; drag scrolls without selection/IME;
+	// 500ms long-press selects a word without summoning IME and offers Copy.
+	phoneTap(t, tt, "锁定文档（只读）")
+	if !d.ed.ReadOnly {
+		t.Fatal("expected document to be locked ReadOnly")
+	}
+	if active, _ := tt.TextInputActive(); active {
+		t.Fatal("locking document ReadOnly must dismiss IME")
+	}
+	roScrollBefore := d.ed.Scroll.Y()
+	dragVertical(200, 600, 260, 6, 16*time.Millisecond)
+	tt.Advance(3 * time.Second)
+	tt.Frame()
+	if d.ed.Scroll.Y() <= roScrollBefore {
+		t.Fatalf("expected vertical scroll in ReadOnly: before=%v after=%v", roScrollBefore, d.ed.Scroll.Y())
+	}
+	if d.ed.Anchor != d.ed.Caret {
+		t.Fatalf("ReadOnly vertical drag created selection: Anchor=%d Caret=%d", d.ed.Anchor, d.ed.Caret)
+	}
+	if active, _ := tt.TextInputActive(); active {
+		t.Fatal("ReadOnly vertical drag must not activate IME")
+	}
+
+	// Long-press on body text in ReadOnly selects a word without summoning IME.
+	holdPt := ui.Point{X: 160, Y: 220}
+	tt.FingerDown(holdPt)
+	tt.Advance(600 * time.Millisecond)
+	tt.FingerUp(holdPt)
+	tt.Advance(100 * time.Millisecond)
+	tt.Frame()
+	if d.ed.Anchor == d.ed.Caret {
+		t.Fatalf("500ms long-press in ReadOnly did not select a word (Anchor=Caret=%d)", d.ed.Caret)
+	}
+	if active, _ := tt.TextInputActive(); active {
+		t.Fatal("long-press selection in ReadOnly must not activate IME")
+	}
+	if _, ok := tt.Find("复制"); !ok {
+		t.Fatalf("expected Copy action in phone selection bar after long-press, got texts=%v", tt.Texts())
+	}
+
+	// 5. Left-edge rightward swipe still dismisses the document back to home.
+	tt.FingerDown(ui.Point{X: 12, Y: 320})
+	for i := 1; i <= 6; i++ {
+		tt.FingerMove(ui.Point{X: 12 + float32(i)*40, Y: 320})
+		tt.Advance(16 * time.Millisecond)
+	}
+	tt.FingerUp(ui.Point{X: 252, Y: 320})
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("空间菜单") {
+		t.Fatalf("left-edge swipe did not return home: %v", tt.Texts())
+	}
+}

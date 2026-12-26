@@ -28,6 +28,7 @@ func (e *Editor) handleZoomInput(ev canvasinput.Event) bool {
 	}
 
 	if ev.Kind == canvasinput.Zoom {
+		e.touch.resetGesture()
 		if ev.Scale > 0 && !math.IsNaN(float64(ev.Scale)) && !math.IsInf(float64(ev.Scale), 0) {
 			next := clampPageZoom(e.zoomFactor() * ev.Scale)
 			if next != e.zoomFactor() {
@@ -124,6 +125,13 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 		return true
 	}
 	e.sync()
+	if e.handleTouchInput(ev, read, write, open) {
+		return true
+	}
+	if ev.Kind == canvasinput.PointerDown && ev.Button == 0 && !e.isTouchInput(ev) {
+		e.touch.suppressIME = false
+		e.touch.imeAllowed = !e.ReadOnly
+	}
 	if ev.Button == 0 {
 		switch ev.Kind {
 		case canvasinput.PointerDown:
@@ -140,6 +148,9 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 		e.markPop = markPopover{}
 		at := e.inlineMathSourceIndex(ev.X)
 		e.startTextSelection(ev, at)
+		if e.touch.replaying && ev.Clicks == 1 && !e.ReadOnly {
+			e.touch.tapWantsIME = true
+		}
 		e.selectionDrag.inlineMath = true
 		start, end := e.inlinePopStart, e.inlinePopStart+e.inlinePopLen
 		switch {
@@ -263,6 +274,9 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 			ev.Mods &^= ui.Shift
 		}
 		e.startTextSelection(ev, at)
+		if e.touch.replaying && ev.Clicks == 1 && !e.ReadOnly {
+			e.touch.tapWantsIME = true
+		}
 		if ev.Mods == 0 && ev.Clicks < 2 {
 			e.clickEscape(at, ev.X, ev.Y)
 		}
@@ -318,6 +332,12 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 			return false
 		}
 		e.dragging = false
+		if ev.Canceled {
+			e.selectionDrag.startCellID, e.selectionDrag.crossedCell = "", false
+			e.pendingLink = linkSpan{}
+			e.pendingToggleID = ""
+			return true
+		}
 		if !e.ReadOnly && e.selectionDrag.crossedCell && e.selectionDrag.startCellID != "" {
 			if leaf := e.Engine.LeafAt(e.Caret); leaf.Block != nil && leaf.Block.ID == e.selectionDrag.startCellID {
 				if table, _, _, ok := e.Engine.CellAt(leaf.Block.ID); ok {
@@ -339,10 +359,12 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 					web := webTargetAt(e.Engine.LeafAt(span.start), span)
 					direct := web.id != "" || e.ReadOnly && (e.directLinks || e.isLinkedInlineImagePoint(ev.X, ev.Y))
 					if direct {
+						e.touch.tapWantsIME = false
 						if open != nil && safeLinkURL(span.url) {
 							open(strings.TrimSpace(span.url))
 						}
 					} else if !e.ReadOnly {
+						e.touch.tapWantsIME = false
 						e.openLinkSpan(span)
 					}
 				}
@@ -357,6 +379,7 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 		}
 		if e.Anchor == e.Caret && e.onCommentClick != nil {
 			if id, anchor := e.commentAtPoint(ev.X, ev.Y); id != "" {
+				e.touch.tapWantsIME = false
 				e.onCommentClick(id, anchor)
 			}
 		}

@@ -151,6 +151,7 @@ func (e *Editor) reanchorScroll(nextY float32) {
 		e.Scroll.SetY(nextY)
 		if e.scrollGlide.active {
 			e.scrollGlide.to = max(0, e.scrollGlide.to+dy)
+			e.scrollGlide.lastY = max(0, e.scrollGlide.lastY+dy)
 			e.scrollGlide.pending = nextY
 		}
 	}

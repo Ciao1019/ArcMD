@@ -73,6 +73,7 @@ func (p *phoneUI) page(d *document) {
 						width = ui.Current().Size().Peek().Width - 14
 					}
 					opts := p.editorOptionsFor(width, false, d)
+					opts.Phone = true
 					opts.CompactMargins, opts.ShowWordBadge = true, false
 					opts.Outline, opts.Minimap, opts.SetOutline = false, false, nil
 					opts.Footer, opts.OnAskAssistant, opts.OnCustomizeToolbar = nil, nil, nil

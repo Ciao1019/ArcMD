@@ -1243,13 +1243,28 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 					e.hoverID = row.leaf.Owner
 				}
 			})
+			status.OnPointer(func(ev ui.PointerEvent) {
+				if e.isTouchPointer(ev.Pointer) {
+					e.handleImageTouchPointer(id, ev)
+					return
+				}
+				if ev.Kind == ui.PointerPress {
+					e.touch.suppressImageClick = false
+				}
+			})
 			status.OnClick(func() {
+				if e.touch.suppressImageClick {
+					e.touch.suppressImageClick = false
+					return
+				}
 				e.clearBlocks()
 				if e.imageCaptionID != "" {
 					e.imageCaptionID, e.ready = "", false
 				}
 				e.FocusBlock(id)
-				e.Focus()
+				if !e.phone {
+					e.Focus()
+				}
 			})
 			glassContextMenu(status, c.Theme(), e.page, func(m *PopupMenu) {
 				isRemote := !f.resource.Local && isRemoteHTTPImageURL(src)
@@ -1327,6 +1342,10 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 			}
 		})
 		picture.OnClick(func() {
+			if e.touch.suppressImageClick {
+				e.touch.suppressImageClick = false
+				return
+			}
 			if e.imgDrag.wasActive {
 				e.imgDrag.wasActive = false
 				return
@@ -1343,6 +1362,9 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 			if ev.Kind == canvasinput.PointerDown && ev.Button == 0 && ev.Clicks == 2 {
 				open()
 				return true
+			}
+			if e.isTouchInput(ev) && (ev.Kind == canvasinput.PointerDown || ev.Kind == canvasinput.PointerMove || ev.Kind == canvasinput.PointerUp) {
+				return false
 			}
 			if e.handleImageBoxInput(id, r, ev) {
 				e.invalidate()
@@ -1393,6 +1415,13 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 		handleCanvasInput.Gestures(picture)
 		handleCanvasInput.PointerEvents(picture)
 		picture.OnPointer(func(ev ui.PointerEvent) {
+			if e.isTouchPointer(ev.Pointer) {
+				e.handleImageTouchPointer(id, ev)
+				return
+			}
+			if ev.Kind == ui.PointerPress {
+				e.touch.suppressImageClick = false
+			}
 			if e.ReadOnly {
 				return
 			}
