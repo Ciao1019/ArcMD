@@ -13,6 +13,8 @@ import (
 func (e *Editor) SetReadOnly(on bool) {
 	if on {
 		e.cancelComposition()
+		e.touch.imeAllowed = false
+		e.touch.resetGesture()
 	}
 	e.ReadOnly = on
 	e.readOnlySpace = false

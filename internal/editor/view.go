@@ -270,6 +270,8 @@ type Editor struct {
 	hideFrontmatter               bool
 	hideHeader                    bool
 	compactMargins                bool
+	phone                         bool
+	touch                         touchState
 	cardDigest                    bool
 	cardExpanded                  bool
 	laidFM                        frontmatterLayoutKey
@@ -1114,8 +1116,10 @@ type Options struct {
 	HideFrontmatter    bool
 	HideHeader         bool
 	CompactMargins     bool
-	ShowWordBadge      bool
-	BottomRightAddon   func()
+	// Phone enables touch-first scrolling, IME gating, and compact selection controls.
+	Phone            bool
+	ShowWordBadge    bool
+	BottomRightAddon func()
 	// Database Linked View embed integration callbacks.
 	LoadDatabase     func(target string) (*database.Store, dbview.Options, uint64, error)
 	OpenDatabase     func(target, viewID string, split bool)
@@ -1429,7 +1433,7 @@ func View(e *Editor, o Options) ui.Element {
 		e.loadLink = o.LoadLink
 		e.openWiki, e.openTag, e.openLink = o.OpenWiki, o.OpenTag, o.OpenLink
 		e.canRevealLink, e.revealLink = o.CanRevealLink, o.RevealLink
-		e.directLinks, e.disableFind, e.hideReadOnlyNotice, e.hideFrontmatter, e.hideHeader, e.compactMargins = o.DirectLinks, o.DisableFind, o.HideReadOnlyNotice, o.HideFrontmatter, o.HideHeader, o.CompactMargins
+		e.directLinks, e.disableFind, e.hideReadOnlyNotice, e.hideFrontmatter, e.hideHeader, e.compactMargins, e.phone = o.DirectLinks, o.DisableFind, o.HideReadOnlyNotice, o.HideFrontmatter, o.HideHeader, o.CompactMargins, o.Phone
 		e.readOnlyNotice = o.ReadOnlyNotice
 		e.loadWhiteboard = o.LoadWhiteboard
 		e.createWhiteboard = o.CreateWhiteboard
@@ -1507,8 +1511,11 @@ func View(e *Editor, o Options) ui.Element {
 		scroll.Children(func() {
 			content := ui.Box().Key("page-content").Style(s.NoShrink(true))
 			content.Children(func() {
-				surface = ui.Box().Key("writing-surface").Style(s.NoShrink(true)).TextInputClient(e).Role(ui.RoleTextField).Label(i18n.T("文档")).FocusRing(false)
+				surface = ui.Box().Key("writing-surface").Style(s.NoShrink(true)).TextInputClient(editorTextInput{e}).Role(ui.RoleTextField).Label(i18n.T("文档")).FocusRing(false)
 				mount.surface = surface
+				if o.Phone {
+					surface.OnLongPress(func() { e.handleTouchLongPress() })
+				}
 				surface.OnPressOutside(func() {
 					if e.tableHint.ok {
 						e.tableHint = tableSelection{}
@@ -1521,8 +1528,11 @@ func View(e *Editor, o Options) ui.Element {
 					e.focused = focused
 					if focused {
 						e.lastInput = c.Now()
-					} else if e.colors != nil && e.colors.picker == nil {
-						e.colors = nil
+					} else {
+						e.touch.imeAllowed = false
+						if e.colors != nil && e.colors.picker == nil {
+							e.colors = nil
+						}
 					}
 					e.invalidate()
 				})
@@ -1543,6 +1553,9 @@ func View(e *Editor, o Options) ui.Element {
 						} else if e.bookBrowsing != "" {
 							e.bookFocusPending = true
 						} else {
+							if !e.ReadOnly && (!e.phone || e.Anchor == e.Caret) {
+								e.touch.imeAllowed = true
+							}
 							surface.Focus(ui.FocusOptions{PreventScroll: true})
 							e.lastInput = c.Now()
 						}
@@ -1724,7 +1737,9 @@ func View(e *Editor, o Options) ui.Element {
 				handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
 					needTreeUpdate := false
 					if ev.Kind == canvasinput.PointerMove || ev.Kind == canvasinput.PointerDown || ev.Kind == canvasinput.PointerUp {
-						needTreeUpdate = updatePointer(ev.X, ev.Y)
+						if !e.touch.scrolling() {
+							needTreeUpdate = updatePointer(ev.X, ev.Y)
+						}
 					}
 					if e.dragging {
 						switch ev.Kind {
@@ -1747,6 +1762,12 @@ func View(e *Editor, o Options) ui.Element {
 						// embedded file and rebuilding the view for each pointer sample.
 						motionFrames.Start()
 						surface.Repaint()
+					} else if handled && (ev.Kind == canvasinput.PointerMove || ev.Kind == canvasinput.PointerDown) && e.touch.active() && e.touch.phase != touchHandleDrag {
+						// Touch scrolling moves scroll offsets without mutating layout;
+						// avoid bumping mount.revision so the pureScroll fast path runs.
+						if e.touch.phase == touchScrollCodeX || e.touch.lastInnerOnly {
+							surface.Repaint()
+						}
 					} else if handled {
 						e.invalidate()
 					} else if ev.Kind == canvasinput.PointerMove {
@@ -2271,6 +2292,35 @@ func View(e *Editor, o Options) ui.Element {
 		e.completeMenu(surface)
 		e.calcPopover(surface)
 		e.databasePickerControl(surface, o)
+	})
+	type phoneSelBarState struct {
+		visible  bool
+		readOnly bool
+		start    int
+		end      int
+		rev      uint64
+		bounds   ui.Rect
+		window   ui.Size
+	}
+	ui.DynamicOn(func() phoneSelBarState {
+		rev := layoutUpdate.Get()
+		if !e.phoneSelectionBarVisible() {
+			return phoneSelBarState{}
+		}
+		sel := e.Selection().Range
+		return phoneSelBarState{
+			visible:  true,
+			readOnly: e.ReadOnly,
+			start:    sel.Start,
+			end:      sel.End,
+			rev:      rev,
+			bounds:   e.surfaceBounds(surface),
+			window:   c.Size().Get(),
+		}
+	}, func(st phoneSelBarState) {
+		if st.visible {
+			e.phoneSelectionBar(surface)
+		}
 	})
 	// Preserve input focus and pointer capture while a custom color is edited.
 	type colorMenuState struct {
@@ -4005,7 +4055,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	inlineCaretDoc, hasInlineCaret := e.paintInlineMathPopover(p, bounds, t)
 	caretMoving := false
 	caretBlock := e.Engine.LeafAt(e.Caret).Block
-	if !e.ReadOnly && e.focused && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && !e.tableSel.ok && !e.tableCellSel.ok && !e.tableHint.ok && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.sourcePreview.id != caretBlock.ID {
+	if !e.ReadOnly && e.focused && (!e.phone || e.touch.imeAllowed) && !e.blocks.marqueeArm && len(e.blocks.ids) == 0 && !e.tableSel.ok && !e.tableCellSel.ok && !e.tableHint.ok && selection.Start == selection.End && (caretBlock.Kind != "image" || e.captionVisible(caretBlock)) && !isAtomicVisualBlock(caretBlock) && !e.isCodeFolded(caretBlock) && e.sourcePreview.id != caretBlock.ID {
 		var targetDoc ui.Rect
 		hasTarget := false
 		if hasInlineCaret {
@@ -4037,6 +4087,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			}
 		}
 	}
+	e.paintTouchSelectionHandles(p, bounds, t)
 	if e.motion.moving || caretMoving {
 		p.AnimationFrame()
 	}
@@ -4998,6 +5049,9 @@ func (e *Editor) blur() {
 	}
 	e.focused = false
 	e.RequestFocus = false
+	e.touch.imeAllowed = false
+	e.touch.suppressImageClick = false
+	e.touch.resetGesture()
 	e.blurStage = blurHold
 }
 
