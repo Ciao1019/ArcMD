@@ -193,3 +193,92 @@ func TestEscapeLineRoundTrip(t *testing.T) {
 	e.invalidate()
 	checkEscapeLine(t, e, tt, 0)
 }
+
+func TestEscapeLineReinsertSlash(t *testing.T) {
+	e, tt := newTester("")
+	focus(e, tt)
+	typeKeys(tt, `\#`)
+	tt.Key(0, ui.KeyLeft)
+	tt.Key(0, ui.KeyBackspace)
+	checkEscapeLine(t, e, tt, 0)
+	tt.Type(`\`)
+	checkEscapeLine(t, e, tt, 1)
+	if !e.insideEscape() || e.showingEscape() {
+		t.Fatal("expected the caret between the restored slash and the hash")
+	}
+	checkBackslashExport(t, e.Committed(), "\\#\n")
+	tt.Key(ui.Cmd, ui.KeyZ)
+	checkEscapeLine(t, e, tt, 0)
+	e.Redo()
+	checkEscapeLine(t, e, tt, 1)
+	tt.Key(0, ui.KeyEnd)
+	typeKeys(tt, " title")
+	checkBackslashExport(t, e.Committed(), "\\# title\n")
+}
+
+func TestEscapeLinePaste(t *testing.T) {
+	e, tt := newTester("")
+	focus(e, tt)
+	tt.SetClipboard(`\#`)
+	tt.Key(ui.Cmd, ui.KeyV)
+	checkEscapeLine(t, e, tt, 1)
+	checkBackslashExport(t, e.Committed(), "\\#\n")
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if e.Text() != "" {
+		t.Fatal("paste was not a single undo step")
+	}
+	e.Redo()
+	checkEscapeLine(t, e, tt, 1)
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyV)
+	if e.Text() != `\#` {
+		t.Fatal("paste as plain text consumed a literal slash")
+	}
+}
+
+func TestEscapeLinePasteInPath(t *testing.T) {
+	e, tt := newTester("")
+	focus(e, tt)
+	tt.Type(`C:\Users`)
+	tt.SetClipboard(`\#`)
+	tt.Key(ui.Cmd, ui.KeyV)
+	checkEscapeLine(t, e, tt, 0)
+	if e.Text() != `C:\Users\#` {
+		t.Fatalf("changed a path to %q", e.Text())
+	}
+}
+
+func TestEscapeLinePasteInsideFormatting(t *testing.T) {
+	e, tt := newTester("**😀B**")
+	focus(e, tt)
+	e.SetSelection(2, 2)
+	tt.SetClipboard(`\*`)
+	tt.Key(ui.Cmd, ui.KeyV)
+	b := e.Doc.Blocks[0]
+	if b.Text() != "😀*B" || len(b.Runs) != 1 || !b.Runs[0].Style.Bold {
+		t.Fatalf("paste split formatting: %+v", b.Runs)
+	}
+	if len(b.MarkdownEscapes) != 1 || b.MarkdownEscapes[0] != len("😀") {
+		t.Fatalf("misplaced escape: %v", b.MarkdownEscapes)
+	}
+}
+
+func TestEscapeLinePasteOverSameCharacter(t *testing.T) {
+	e, tt := newTester("")
+	focus(e, tt)
+	tt.Type("#")
+	e.SetSelection(0, 1)
+	tt.SetClipboard(`\#`)
+	tt.Key(ui.Cmd, ui.KeyV)
+	checkEscapeLine(t, e, tt, 1)
+	if e.Anchor != 1 || e.Caret != 1 {
+		t.Fatalf("expected the caret after the hash, got %d..%d", e.Anchor, e.Caret)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if e.Text() != "#" || len(e.Doc.Blocks[0].MarkdownEscapes) != 0 {
+		t.Fatalf("undo should restore the unescaped hash, got %q", e.Text())
+	}
+	e.Redo()
+	checkEscapeLine(t, e, tt, 1)
+	checkBackslashExport(t, e.Committed(), "\\#\n")
+}
