@@ -1530,7 +1530,6 @@ func View(e *Editor, o Options) ui.Element {
 						e.lastInput = c.Now()
 					} else {
 						e.touch.imeAllowed = false
-						e.touch.suppressIME = false
 						if e.colors != nil && e.colors.picker == nil {
 							e.colors = nil
 						}
@@ -1554,9 +1553,8 @@ func View(e *Editor, o Options) ui.Element {
 						} else if e.bookBrowsing != "" {
 							e.bookFocusPending = true
 						} else {
-							if !e.ReadOnly {
+							if !e.ReadOnly && (!e.phone || e.Anchor == e.Caret) {
 								e.touch.imeAllowed = true
-								e.touch.suppressIME = false
 							}
 							surface.Focus(ui.FocusOptions{PreventScroll: true})
 							e.lastInput = c.Now()
@@ -5052,7 +5050,7 @@ func (e *Editor) blur() {
 	e.focused = false
 	e.RequestFocus = false
 	e.touch.imeAllowed = false
-	e.touch.suppressIME = false
+	e.touch.suppressImageClick = false
 	e.touch.resetGesture()
 	e.blurStage = blurHold
 }

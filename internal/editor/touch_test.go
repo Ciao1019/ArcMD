@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/egoist/mygo/ui"
 )
@@ -129,6 +130,13 @@ func assertIMEActive(t *testing.T, tt *ui.Tester, msg string) {
 	}
 }
 
+func assertNoNativeEditMenu(t *testing.T, tt *ui.Tester, msg string) {
+	t.Helper()
+	if items, _ := tt.EditMenu(); len(items) != 0 {
+		t.Fatalf("%s: expected no mygo native EditMenu/ActionMode, got %v", msg, items)
+	}
+}
+
 func TestTouchDragScrollsWithoutSelectionOrIME(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -151,7 +159,9 @@ func TestTouchDragScrollsWithoutSelectionOrIME(t *testing.T) {
 				phone:    tc.phone,
 				readOnly: tc.readOnly,
 			})
-			assertNoIME(t, tt, "initial browse state")
+			if tc.phone {
+				assertNoIME(t, tt, "initial browse state")
+			}
 			start := ui.Point{X: tc.width / 2, Y: tc.height * 0.72}
 			end := ui.Point{X: tc.width / 2, Y: tc.height * 0.25}
 			if tc.useFing {
@@ -165,7 +175,13 @@ func TestTouchDragScrollsWithoutSelectionOrIME(t *testing.T) {
 			if e.Anchor != e.Caret {
 				t.Fatalf("touch drag created selection: Anchor=%d Caret=%d", e.Anchor, e.Caret)
 			}
-			assertNoIME(t, tt, "after touch drag")
+			if tc.phone {
+				assertNoIME(t, tt, "after touch drag")
+				assertNoNativeEditMenu(t, tt, "after touch drag")
+			} else {
+				// On desktop (!Phone), editorTextInput.ReadOnly() must never lock out physical keyboard typing.
+				assertIMEActive(t, tt, "after desktop touch drag")
+			}
 		})
 	}
 }
@@ -592,7 +608,7 @@ func TestTouchCancelAbortsPendingAndDragCleanly(t *testing.T) {
 		if e.touch.active() || e.Caret != 0 || e.Anchor != 0 {
 			t.Fatalf("pending CancelPress leaked state: active=%v sel=%d:%d", e.touch.active(), e.Anchor, e.Caret)
 		}
-		assertNoIME(t, tt, "after pending CancelPress")
+		assertIMEActive(t, tt, "desktop CancelPress keeps keyboard active")
 		// Active drag cancel.
 		tt.Press(ui.Point{X: 450, Y: 550}, 0)
 		for i := 1; i <= 5; i++ {
@@ -606,7 +622,156 @@ func TestTouchCancelAbortsPendingAndDragCleanly(t *testing.T) {
 			t.Fatalf("active CancelPress leaked state: active=%v glide=%v y=%v/%v sel=%d:%d",
 				e.touch.active(), e.scrollGlide.active, e.Scroll.Y(), yAtCancel, e.Anchor, e.Caret)
 		}
-		assertNoIME(t, tt, "after active CancelPress")
+		assertIMEActive(t, tt, "desktop active CancelPress keeps keyboard active")
+	})
+
+	t.Run("android-cancel-sentinel-all-modes", func(t *testing.T) {
+		sentinel := ui.Point{X: -1e6, Y: -1e6}
+		sendSentinelCancel := func(e *Editor, pt ui.Point, evTime float64) {
+			move := canvasinput.Event{
+				Kind:      canvasinput.PointerMove,
+				Button:    0,
+				X:         sentinel.X,
+				Y:         sentinel.Y,
+				Window:    sentinel,
+				HasWindow: true,
+				Pointer:   ui.PointerTouch,
+				EventTime: evTime,
+			}
+			cancel := canvasinput.Event{
+				Kind:      canvasinput.PointerUp,
+				Button:    0,
+				X:         sentinel.X,
+				Y:         sentinel.Y,
+				Window:    sentinel,
+				HasWindow: true,
+				Canceled:  true,
+				Pointer:   ui.PointerTouch,
+				EventTime: evTime,
+			}
+			_ = pt
+			e.handleTouchInput(move, nil, nil, nil)
+			e.handleTouchInput(cancel, nil, nil, nil)
+		}
+
+		// 1. Document vertical scroll.
+		e, tt := newTouchTester(longScrollMarkdown(), touchTestOpts{phone: true})
+		tt.FingerDown(ui.Point{X: 195, Y: 600})
+		tt.Advance(16 * time.Millisecond)
+		tt.FingerMove(ui.Point{X: 195, Y: 500})
+		tt.Advance(16 * time.Millisecond)
+		tt.FingerMove(ui.Point{X: 195, Y: 440})
+		yBefore := e.Scroll.Y()
+		if yBefore <= 50 {
+			t.Fatalf("expected doc scroll before sentinel cancel, got %v", yBefore)
+		}
+		sendSentinelCancel(e, ui.Point{X: 195, Y: 440}, 0)
+		tt.Advance(300 * time.Millisecond)
+		if e.Scroll.Y() != yBefore || e.scrollGlide.active || e.touch.active() {
+			t.Fatalf("doc scroll sentinel cancel corrupted state: y=%v (want %v) glide=%v active=%v",
+				e.Scroll.Y(), yBefore, e.scrollGlide.active, e.touch.active())
+		}
+
+		// 2. Wide code horizontal scroll.
+		longLine := "const message = \"" + strings.Repeat("sentinel-code-scroll-", 12) + "\""
+		e, tt = newTouchTester("```js\n"+longLine+"\n```\n\n"+longScrollMarkdown(), touchTestOpts{phone: true})
+		codeID := e.Doc.Blocks[0].ID
+		e.ToggleCodeWrap(codeID)
+		tt.Frame()
+		b, _ := tt.Find("文档")
+		r := *e.indexedRow(e.rowIDs[codeID])
+		_, clip, _, _, _, _ := e.codeScrollFor(r)
+		cy := b.Y + clip.Y + clip.H/2
+		tt.FingerDown(ui.Point{X: b.X + clip.X + clip.W - 24, Y: cy})
+		tt.Advance(16 * time.Millisecond)
+		tt.FingerMove(ui.Point{X: b.X + clip.X + 40, Y: cy})
+		codeXBefore := e.codeScrollX[codeID]
+		if codeXBefore <= 20 {
+			t.Fatalf("expected codeScrollX before sentinel cancel, got %v", codeXBefore)
+		}
+		sendSentinelCancel(e, ui.Point{X: b.X + clip.X + 40, Y: cy}, 0)
+		tt.Frame()
+		if e.codeScrollX[codeID] != codeXBefore || e.Scroll.Y() != 0 {
+			t.Fatalf("code X sentinel cancel corrupted state: codeX=%v (want %v) docY=%v",
+				e.codeScrollX[codeID], codeXBefore, e.Scroll.Y())
+		}
+
+		// 3. Compact code vertical scroll.
+		var lines []string
+		for i := 1; i <= 24; i++ {
+			lines = append(lines, fmt.Sprintf("fmt.Println(\"compact %02d\")", i))
+		}
+		e, tt = newTouchTester("```go\n"+strings.Join(lines, "\n")+"\n```\n\n"+longScrollMarkdown(), touchTestOpts{phone: true, codeMaxH: 140})
+		codeID = e.Doc.Blocks[0].ID
+		b, _ = tt.Find("文档")
+		r = *e.indexedRow(e.rowIDs[codeID])
+		cx := b.X + r.rect.X + r.rect.W/2
+		cyStart := b.Y + r.y + r.codeViewH - 16
+		tt.FingerDown(ui.Point{X: cx, Y: cyStart})
+		tt.Advance(16 * time.Millisecond)
+		tt.FingerMove(ui.Point{X: cx, Y: cyStart - 60})
+		codeYBefore := e.codeScrollY[codeID]
+		docYBefore := e.Scroll.Y()
+		if codeYBefore <= 10 {
+			t.Fatalf("expected compact codeScrollY before sentinel cancel, got %v", codeYBefore)
+		}
+		sendSentinelCancel(e, ui.Point{X: cx, Y: cyStart - 60}, 0)
+		tt.Frame()
+		if e.codeScrollY[codeID] != codeYBefore || e.Scroll.Y() != docYBefore {
+			t.Fatalf("compact code sentinel cancel corrupted state: codeY=%v (want %v) docY=%v (want %v)",
+				e.codeScrollY[codeID], codeYBefore, e.Scroll.Y(), docYBefore)
+		}
+
+		// 4. Image touch scroll (both (-1e6, -1e6) sentinel and (0, 0) cancel).
+		bmp := makeTallGradientBitmap(400, 300)
+		e, tt = newTouchTester("![sample](sample.png)\n\n"+longScrollMarkdown(), touchTestOpts{
+			phone: true,
+			loadImage: func(string) ImageResource {
+				return ImageResource{Bitmap: bmp, Width: 400, Height: 300, Local: true}
+			},
+		})
+		imgID := e.Doc.Blocks[0].ID
+		pic, ok := tt.Find("查看图片：sample.png")
+		if !ok {
+			t.Fatal("missing image overlay")
+		}
+		icx := pic.X + pic.W/2
+		e.handleImageTouchPointer(imgID, ui.PointerEvent{Kind: ui.PointerPress, Button: 0, Clicks: 1, Pointer: ui.PointerTouch, Window: ui.Point{X: icx, Y: pic.Y + 140}, Time: 10})
+		e.handleImageTouchPointer(imgID, ui.PointerEvent{Kind: ui.PointerMove, Button: 0, Pointer: ui.PointerTouch, Window: ui.Point{X: icx, Y: pic.Y + 60}, Time: 26})
+		imgDocY := e.Scroll.Y()
+		if imgDocY <= 20 {
+			t.Fatalf("expected image scroll before sentinel cancel, got %v", imgDocY)
+		}
+		e.handleImageTouchPointer(imgID, ui.PointerEvent{Kind: ui.PointerMove, Button: 0, Pointer: ui.PointerTouch, Window: sentinel, Time: 30})
+		e.handleImageTouchPointer(imgID, ui.PointerEvent{Kind: ui.PointerCancel, Button: 0, Pointer: ui.PointerTouch, Window: sentinel, Time: 30})
+		if e.Scroll.Y() != imgDocY || e.touch.active() {
+			t.Fatalf("image sentinel cancel corrupted state: y=%v (want %v) active=%v", e.Scroll.Y(), imgDocY, e.touch.active())
+		}
+
+		// 5. Teardrop handle drag.
+		md := "First alpha beta gamma delta paragraph with enough words to wrap across multiple lines.\n\n" + longScrollMarkdown()
+		e, tt = newTouchTester(md, touchTestOpts{phone: true})
+		pt := docPointFor(t, e, tt, 8)
+		tt.FingerDown(pt)
+		tt.Advance(600 * time.Millisecond)
+		tt.FingerUp(pt)
+		tt.Frame()
+		b, _ = tt.Find("文档")
+		_, endR, ok := e.touchHandleRects()
+		if !ok {
+			t.Fatal("expected handle rects")
+		}
+		handlePt := ui.Point{X: b.X + endR.X + touchHandleRadius, Y: b.Y + endR.Y + endR.H + touchHandleRadius}
+		tt.FingerDown(handlePt)
+		tt.FingerMove(ui.Point{X: handlePt.X + 20, Y: handlePt.Y + 40})
+		selBefore := e.Selection().Range
+		ySelBefore := e.Scroll.Y()
+		sendSentinelCancel(e, ui.Point{X: handlePt.X + 20, Y: handlePt.Y + 40}, 0)
+		tt.Frame()
+		if e.Selection().Range != selBefore || e.Scroll.Y() != ySelBefore || e.touch.active() {
+			t.Fatalf("handle drag sentinel cancel corrupted state: sel=%+v (want %+v) y=%v (want %v)",
+				e.Selection().Range, selBefore, e.Scroll.Y(), ySelBefore)
+		}
 	})
 }
 
@@ -700,7 +865,7 @@ func TestTouchExplicitSelectionLongPressDoubleTapAndHandles(t *testing.T) {
 		assertNoIME(t, tt, "after ReadOnly long-press")
 	})
 
-	t.Run("double-tap-and-double-tap-drag", func(t *testing.T) {
+	t.Run("double-tap-word-and-handle-drag", func(t *testing.T) {
 		e, tt := newTouchTester(md, touchTestOpts{phone: true})
 		tt.UsePointer(ui.PointerTouch, 0)
 		defer tt.UsePointer(ui.PointerMouse, 0)
@@ -710,25 +875,140 @@ func TestTouchExplicitSelectionLongPressDoubleTapAndHandles(t *testing.T) {
 		tt.Frame()
 		doubleSel := e.Selection().Range
 		if doubleSel.Start == doubleSel.End {
-			t.Fatal("expected double-tap to select word")
+			t.Fatal("expected clean double-tap to select word")
 		}
 		assertNoIME(t, tt, "after double-tap")
+		assertNoNativeEditMenu(t, tt, "after double-tap")
 		if _, ok := tt.Find("复制"); !ok {
 			t.Fatal("expected phoneSelectionBar after double-tap")
 		}
 
-		// Double-tap-and-drag extends selection without summoning IME.
-		tt.Advance(time.Second)
-		tt.PressButton(pt, 0, 2)
-		dragTo := ui.Point{X: pt.X + 80, Y: pt.Y + 80}
-		tt.MoveTo(dragTo)
-		tt.Release(dragTo)
-		tt.Frame()
+		// Extend selection via teardrop handle drag (Bug 1 routes Clicks>=2 presses through touchPending).
+		b, _ := tt.Find("文档")
+		_, endR, ok := e.touchHandleRects()
+		if !ok {
+			t.Fatal("expected touch handles after clean double-tap")
+		}
+		handlePt := ui.Point{
+			X: b.X + endR.X + touchHandleRadius,
+			Y: b.Y + endR.Y + endR.H + touchHandleRadius,
+		}
+		dragTo := ui.Point{X: handlePt.X + 40, Y: handlePt.Y + 80}
+		fingerDrag(tt, handlePt, dragTo, 6, 16*time.Millisecond)
 		dragSel := e.Selection().Range
 		if dragSel.End <= doubleSel.End+5 {
-			t.Fatalf("expected double-tap-and-drag to extend selection: double=%+v drag=%+v", doubleSel, dragSel)
+			t.Fatalf("expected handle drag after double-tap to extend selection: double=%+v drag=%+v", doubleSel, dragSel)
 		}
-		assertNoIME(t, tt, "after double-tap-and-drag")
+		assertNoIME(t, tt, "after handle drag")
+		assertNoNativeEditMenu(t, tt, "after handle drag")
+	})
+
+	t.Run("rapid-consecutive-swipes-clicks-2-and-3-scroll", func(t *testing.T) {
+		e, tt := newTouchTester(md, touchTestOpts{phone: true})
+		tt.UsePointer(ui.PointerTouch, 0)
+		defer tt.UsePointer(ui.PointerMouse, 0)
+		for _, clicks := range []int{2, 3} {
+			yBefore := e.Scroll.Y()
+			from := ui.Point{X: 195, Y: 620}
+			to := ui.Point{X: 195, Y: 380}
+			tt.PressButton(from, 0, clicks)
+			for i := 1; i <= 6; i++ {
+				tt.Advance(16 * time.Millisecond)
+				tt.MoveTo(ui.Point{X: 195, Y: 620 - float32(i)*40})
+			}
+			tt.Release(to)
+			tt.Frame()
+			if e.Scroll.Y() <= yBefore+100 {
+				t.Fatalf("rapid swipe with Clicks=%d did not scroll: before=%v after=%v", clicks, yBefore, e.Scroll.Y())
+			}
+			if e.Anchor != e.Caret {
+				t.Fatalf("rapid swipe with Clicks=%d selected text: %d:%d", clicks, e.Anchor, e.Caret)
+			}
+			assertNoIME(t, tt, fmt.Sprintf("after rapid swipe Clicks=%d", clicks))
+			assertNoNativeEditMenu(t, tt, fmt.Sprintf("after rapid swipe Clicks=%d", clicks))
+		}
+	})
+
+	t.Run("edit-mode-long-press-and-double-tap-handles-single-menu", func(t *testing.T) {
+		e, tt := newTouchTester(md, touchTestOpts{phone: true})
+		pt := docPointFor(t, e, tt, 8)
+		// Enter edit mode via clean single tap.
+		tt.FingerDown(pt)
+		tt.FingerUp(pt)
+		tt.Frame()
+		assertIMEActive(t, tt, "after single tap edit mode")
+		assertNoNativeEditMenu(t, tt, "after single tap")
+
+		// Second tap at same caret must NOT trigger native ActionMode.
+		tt.Advance(time.Second)
+		tt.FingerDown(pt)
+		tt.FingerUp(pt)
+		tt.Frame()
+		assertNoNativeEditMenu(t, tt, "after second tap at same caret")
+
+		// 600ms long-press in edit mode selects word, drops IME, shows handles + phoneSelectionBar ONLY.
+		tt.Advance(time.Second)
+		tt.FingerDown(pt)
+		tt.Advance(600 * time.Millisecond)
+		tt.FingerUp(pt)
+		tt.Frame()
+		if e.Anchor == e.Caret {
+			t.Fatal("expected edit-mode long-press to select a word")
+		}
+		assertNoIME(t, tt, "after edit-mode long-press")
+		assertNoNativeEditMenu(t, tt, "after edit-mode long-press")
+		if _, ok := tt.Find("复制"); !ok {
+			t.Fatal("expected phoneSelectionBar 复制 after edit-mode long-press")
+		}
+
+		// Calling e.Focus() while Anchor != Caret (e.g. formatting bar click) keeps handles & IME off.
+		e.Focus()
+		tt.Frame()
+		assertNoIME(t, tt, "after e.Focus() with active range selection")
+		assertNoNativeEditMenu(t, tt, "after e.Focus() with active range selection")
+
+		// Drag end teardrop handle: extends selection across lines without scrolling document.
+		b, _ := tt.Find("文档")
+		scrollBefore := e.Scroll.Y()
+		selBefore := e.Selection().Range
+		_, endR, ok := e.touchHandleRects()
+		if !ok {
+			t.Fatal("expected ArcMD teardrop handles after edit-mode long-press")
+		}
+		handlePt := ui.Point{
+			X: b.X + endR.X + touchHandleRadius,
+			Y: b.Y + endR.Y + endR.H + touchHandleRadius,
+		}
+		fingerDrag(tt, handlePt, ui.Point{X: handlePt.X + 30, Y: handlePt.Y + 80}, 6, 16*time.Millisecond)
+		if e.Selection().Range.End <= selBefore.End+10 {
+			t.Fatalf("expected edit-mode handle drag to extend selection: before=%+v after=%+v", selBefore, e.Selection().Range)
+		}
+		if e.Scroll.Y() != scrollBefore {
+			t.Fatalf("edit-mode handle drag scrolled page: before=%v after=%v", scrollBefore, e.Scroll.Y())
+		}
+		assertNoIME(t, tt, "after edit-mode handle drag")
+		assertNoNativeEditMenu(t, tt, "after edit-mode handle drag")
+
+		// Re-enter edit mode via tap, then clean double-tap: same single-menu + handles contract.
+		tt.Advance(time.Second)
+		tt.FingerDown(pt)
+		tt.FingerUp(pt)
+		tt.Frame()
+		assertIMEActive(t, tt, "re-enter edit mode")
+		tt.UsePointer(ui.PointerTouch, 0)
+		defer tt.UsePointer(ui.PointerMouse, 0)
+		tt.Advance(time.Second)
+		tt.PressButton(pt, 0, 2)
+		tt.Release(pt)
+		tt.Frame()
+		if e.Anchor == e.Caret {
+			t.Fatal("expected edit-mode clean double-tap to select word")
+		}
+		assertNoIME(t, tt, "after edit-mode double-tap")
+		assertNoNativeEditMenu(t, tt, "after edit-mode double-tap")
+		if _, _, ok := e.touchHandleRects(); !ok {
+			t.Fatal("expected ArcMD teardrop handles after edit-mode double-tap")
+		}
 	})
 }
 
@@ -840,7 +1120,54 @@ func TestTouchVerticalSwipeOverImageScrollsDocument(t *testing.T) {
 	}
 	assertNoIME(t, tt, "after vertical swipe over image")
 
-	// Scroll back to top and verify double-tap on the image still opens the lightbox.
+	// Rapid Clicks==2 vertical swipe starting on the image still scrolls and does not open lightbox.
+	e.Scroll.SetY(0)
+	tt.Frame()
+	pic, ok = tt.Find("查看图片：sample.png")
+	if !ok {
+		t.Fatal("missing image picture overlay after scrolling back")
+	}
+	tt.UsePointer(ui.PointerTouch, 0)
+	icx := pic.X + pic.W/2
+	tt.PressButton(ui.Point{X: icx, Y: pic.Y + pic.H*0.8}, 0, 2)
+	for i := 1; i <= 6; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.MoveTo(ui.Point{X: icx, Y: pic.Y + pic.H*0.8 - float32(i)*40})
+	}
+	tt.Release(ui.Point{X: icx, Y: pic.Y + pic.H*0.8 - 240})
+	tt.Frame()
+	tt.UsePointer(ui.PointerMouse, 0)
+	if e.Scroll.Y() <= 80 {
+		t.Fatalf("expected rapid Clicks==2 swipe over image to scroll, got %v", e.Scroll.Y())
+	}
+	if e.ImageViewerOpen() {
+		t.Fatal("rapid Clicks==2 swipe over image opened lightbox")
+	}
+
+	// Dragging off the image and lifting outside must NOT swallow subsequent keyboard Enter/Space activation.
+	e.Scroll.SetY(0)
+	tt.Frame()
+	pic, ok = tt.Find("查看图片：sample.png")
+	if !ok {
+		t.Fatal("missing image picture overlay for drag-out test")
+	}
+	tt.FingerDown(ui.Point{X: pic.X + pic.W/2, Y: pic.Y + pic.H*0.5})
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerMove(ui.Point{X: pic.X + pic.W/2, Y: pic.Y - 80})
+	tt.FingerUp(ui.Point{X: pic.X + pic.W/2, Y: pic.Y - 120})
+	tt.Frame()
+	e.Scroll.SetY(0)
+	tt.Frame()
+	tt.Focus("查看图片：sample.png")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if !e.ImageViewerOpen() {
+		t.Fatal("drag-out lift swallowed subsequent keyboard Enter activation on image")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// Scroll back to top and verify clean double-tap on the image still opens the lightbox.
 	e.Scroll.SetY(0)
 	tt.Frame()
 	pic, ok = tt.Find("查看图片：sample.png")
@@ -972,28 +1299,22 @@ func TestDesktopMouseRegressionWithTouchSupport(t *testing.T) {
 	})
 
 	t.Run("touch-scroll-does-not-lock-out-keyboard", func(t *testing.T) {
+		// No prior mouse click: direct PointerTouch scroll on desktop must never lock out physical keyboard.
 		e, tt := newTouchTester(longScrollMarkdown(), touchTestOpts{
 			phone:  false,
 			width:  900,
 			height: 650,
 		})
-		tt.UsePointer(ui.PointerMouse, 0)
-		pt := docPointFor(t, e, tt, 0)
-		tt.ClickAt(pt)
-		tt.Frame()
-		if !e.Focused() || e.Caret != 0 {
-			t.Fatalf("expected desktop mouse click to focus at 0, got focused=%v caret=%d", e.Focused(), e.Caret)
-		}
-		// Touch-scroll with PointerTouch while editing on desktop, without re-clicking with mouse.
 		pointerTouchDrag(tt, ui.Point{X: 450, Y: 520}, ui.Point{X: 450, Y: 220}, 8, 20*time.Millisecond)
 		if e.Scroll.Y() <= 100 {
 			t.Fatalf("expected desktop PointerTouch drag to scroll, got %v", e.Scroll.Y())
 		}
-		// Physical keyboard typing must still work immediately after touch scroll.
-		tt.Type("ok")
+		assertIMEActive(t, tt, "desktop after direct PointerTouch scroll")
+		// Physical keyboard typing must work immediately without re-clicking with mouse.
+		tt.Type("hello")
 		tt.Frame()
-		if !strings.HasPrefix(e.Text(), "ok") {
-			t.Fatalf("desktop keyboard locked out after PointerTouch scroll: text starts with %q", e.Text()[:min(20, len(e.Text()))])
+		if !strings.Contains(e.Text(), "hello") {
+			t.Fatalf("desktop keyboard locked out after direct PointerTouch scroll: text starts with %q", e.Text()[:min(40, len(e.Text()))])
 		}
 		// Locking to ReadOnly after PointerTouch scroll must still show the desktop refused toast.
 		before := e.Text()
@@ -1004,5 +1325,46 @@ func TestDesktopMouseRegressionWithTouchSupport(t *testing.T) {
 		if e.Text() != before || e.refusedAt.IsZero() {
 			t.Fatalf("expected ReadOnly typing toast after PointerTouch scroll: changed=%v refusedAt=%v", e.Text() != before, e.refusedAt)
 		}
+	})
+
+	t.Run("phone-hardware-key-wakes-ime-only-when-editable", func(t *testing.T) {
+		e, tt := newTouchTester(longScrollMarkdown(), touchTestOpts{phone: true})
+		fingerDrag(tt, ui.Point{X: 195, Y: 620}, ui.Point{X: 195, Y: 320}, 8, 20*time.Millisecond)
+		assertNoIME(t, tt, "after phone touch scroll")
+
+		// KeyEscape / KeyBack and Ctrl/Cmd/Alt shortcuts must NOT wake IME or drop handles.
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		assertNoIME(t, tt, "after KeyEscape on phone")
+		e.key(canvasinput.Event{Kind: canvasinput.KeyDown, Key: ui.KeyBack}, nil, nil)
+		tt.Frame()
+		assertNoIME(t, tt, "after KeyBack on phone")
+		tt.Key(ui.Ctrl, ui.KeyC)
+		tt.Frame()
+		assertNoIME(t, tt, "after Ctrl+C on phone")
+		tt.Key(ui.Cmd, ui.KeyA)
+		tt.Frame()
+		assertNoIME(t, tt, "after Cmd+A on phone")
+		tt.Key(ui.Ctrl, ui.KeyS)
+		tt.Frame()
+		assertNoIME(t, tt, "after Ctrl+S on phone")
+
+		// Printable / editing keys wake IME on editable phone docs.
+		for _, k := range []ui.Key{ui.KeyA, ui.KeyEnter, ui.KeyBackspace} {
+			e.touch.imeAllowed = false
+			e.invalidate()
+			tt.Frame()
+			assertNoIME(t, tt, "reset before hardware key")
+			tt.Key(0, k)
+			tt.Frame()
+			assertIMEActive(t, tt, fmt.Sprintf("after hardware key %v", k))
+		}
+
+		// ReadOnly phone docs must NEVER wake IME on hardware keys.
+		e.SetReadOnly(true)
+		tt.Frame()
+		tt.Key(0, ui.KeyA)
+		tt.Frame()
+		assertNoIME(t, tt, "after hardware key on ReadOnly phone doc")
 	})
 }

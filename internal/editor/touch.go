@@ -2,6 +2,7 @@ package editor
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"time"
 
@@ -12,8 +13,8 @@ import (
 )
 
 // editorTextInput adapts Editor to ui.TextInputClient and ui.TextInputOptions so
-// touch browsing and read-only phone views can suppress the Android soft keyboard
-// without blocking desktop read-only typing notices.
+// phone browsing, explicit range selection, and read-only views can suppress the
+// Android soft keyboard and native ActionMode without affecting desktop behavior.
 type editorTextInput struct{ *Editor }
 
 var (
@@ -26,11 +27,18 @@ func (t editorTextInput) NoInputMethod() bool { return false }
 
 func (t editorTextInput) ReadOnly() bool { return t.Editor.suppressSoftKeyboard() }
 
-func (e *Editor) suppressSoftKeyboard() bool {
-	if e.phone || e.touch.active() || e.touch.suppressIME {
-		return e.ReadOnly || !e.touch.imeAllowed
+// Command hides edit-menu queries on phone so mygo never displays a second
+// native ActionMode alongside ArcMD's phoneSelectionBar, while keeping direct
+// e.Command(name, true) execution and desktop Edit menus intact.
+func (t editorTextInput) Command(name string, run bool) bool {
+	if t.phone && !run {
+		return false
 	}
-	return false
+	return t.Editor.Command(name, run)
+}
+
+func (e *Editor) suppressSoftKeyboard() bool {
+	return e.phone && (e.ReadOnly || !e.touch.imeAllowed)
 }
 
 type touchPhase uint8
@@ -56,31 +64,27 @@ type touchVelSample struct {
 	y    float32
 }
 
-// touchMoveUndo records the single pre-move scroll/selection snapshot so a
-// synthetic (0, 0) PointerMove emitted by mygo right before PointerCancel
-// (mygo/ui/touch.go:732-743, ui/input.go:1100-1106) can be rolled back cleanly.
+// touchMoveUndo snapshots state before each touch move so synthetic (0, 0) or
+// off-screen sentinel moves emitted by mygo immediately before PointerCancel
+// (internal/mobile/surface.go:500, ui/touch.go:732-743) can be rolled back.
 type touchMoveUndo struct {
-	valid    bool
-	win      ui.Point
-	docY     float32
-	codeID   string
-	codeX    float32
-	codeY    float32
-	hasCodeX bool
-	hasCodeY bool
-	imageID  string
-	imageY   float32
-	hasImgY  bool
-	anchor   int
-	caret    int
-	hasSel   bool
+	valid   bool
+	win     ui.Point
+	docY    float32
+	codeID  string
+	codeX   float32
+	codeY   float32
+	imageID string
+	imageY  float32
+	anchor  int
+	caret   int
+	hasSel  bool
 }
 
 type touchState struct {
 	phase              touchPhase
 	replaying          bool
 	imeAllowed         bool
-	suppressIME        bool
 	tapWantsIME        bool
 	stoppedFling       bool
 	suppressImageClick bool
@@ -91,6 +95,7 @@ type touchState struct {
 	codeID             string
 	codeStartX         float32
 	downEv             canvasinput.Event
+	downClicks         int
 	downWin            ui.Point
 	lastWin            ui.Point
 	lockWin            ui.Point
@@ -120,6 +125,7 @@ func (st *touchState) resetGesture() {
 	st.codeID = ""
 	st.codeStartX = 0
 	st.downEv = canvasinput.Event{}
+	st.downClicks = 0
 	st.downWin = ui.Point{}
 	st.lastWin = ui.Point{}
 	st.lockWin = ui.Point{}
@@ -128,6 +134,21 @@ func (st *touchState) resetGesture() {
 	st.velCount = 0
 	st.velMono = false
 	st.undo = touchMoveUndo{}
+}
+
+func isCancelSentinel(p ui.Point) bool {
+	return abs32(p.X) >= 1e5 || abs32(p.Y) >= 1e5 ||
+		math.IsNaN(float64(p.X)) || math.IsNaN(float64(p.Y))
+}
+
+func slopAnchor(down, delta float32) float32 {
+	if abs32(delta) <= touchSlopDIP {
+		return down + delta
+	}
+	if delta > 0 {
+		return down + touchSlopDIP
+	}
+	return down - touchSlopDIP
 }
 
 func (st *touchState) recordVel(y float32, evTimeMs float64, fallback time.Time) {
@@ -182,27 +203,22 @@ func (st *touchState) velocityY(nowMs float64, fallback time.Time) float32 {
 		return 0
 	}
 	const horizon = 0.10
-	prevSample := newest
+	prev := newest
 	oldest := newest
 	for i := 1; i < st.velCount; i++ {
 		idx := (newestIdx - i + len(st.velRing)) % len(st.velRing)
 		sample := st.velRing[idx]
-		if newest.tSec-sample.tSec > horizon || prevSample.tSec-sample.tSec > cutoff {
+		if newest.tSec-sample.tSec > horizon || prev.tSec-sample.tSec > cutoff {
 			break
 		}
 		oldest = sample
-		prevSample = sample
+		prev = sample
 	}
 	dt := newest.tSec - oldest.tSec
 	if dt < 0.001 {
 		return 0
 	}
-	vel := -(newest.y - oldest.y) / float32(dt)
-	if vel > 6000 {
-		vel = 6000
-	} else if vel < -6000 {
-		vel = -6000
-	}
+	vel := max(float32(-6000), min(float32(6000), -(newest.y-oldest.y)/float32(dt)))
 	if abs32(vel) < 80 {
 		return 0
 	}
@@ -240,23 +256,11 @@ func (e *Editor) captureTouchMoveUndo(win ui.Point, captureSel bool) {
 		hasSel:  captureSel,
 	}
 	if u.codeID != "" {
-		if x, ok := e.codeScrollX[u.codeID]; ok {
-			u.codeX, u.hasCodeX = x, true
-		} else {
-			u.hasCodeX = true
-		}
-		if y, ok := e.codeScrollY[u.codeID]; ok {
-			u.codeY, u.hasCodeY = y, true
-		} else {
-			u.hasCodeY = true
-		}
+		u.codeX = e.codeScrollX[u.codeID]
+		u.codeY = e.codeScrollY[u.codeID]
 	}
 	if u.imageID != "" {
-		if y, ok := e.imageScrollY[u.imageID]; ok {
-			u.imageY, u.hasImgY = y, true
-		} else {
-			u.hasImgY = true
-		}
+		u.imageY = e.imageScrollY[u.imageID]
 	}
 	e.touch.undo = u
 }
@@ -269,17 +273,100 @@ func (e *Editor) rollbackSyntheticCancelMove(win ui.Point) {
 	if e.Scroll.Y() != u.docY {
 		e.Scroll.SetY(u.docY)
 	}
-	if u.hasCodeX && u.codeID != "" && e.codeScrollX != nil {
-		e.codeScrollX[u.codeID] = u.codeX
+	if u.codeID != "" {
+		if e.codeScrollX != nil {
+			e.codeScrollX[u.codeID] = u.codeX
+		}
+		if e.codeScrollY != nil {
+			e.codeScrollY[u.codeID] = u.codeY
+		}
 	}
-	if u.hasCodeY && u.codeID != "" && e.codeScrollY != nil {
-		e.codeScrollY[u.codeID] = u.codeY
-	}
-	if u.hasImgY && u.imageID != "" && e.imageScrollY != nil {
+	if u.imageID != "" && e.imageScrollY != nil {
 		e.imageScrollY[u.imageID] = u.imageY
 	}
 	if u.hasSel && (e.Anchor != u.anchor || e.Caret != u.caret) {
 		e.SetSelection(u.anchor, u.caret)
+	}
+}
+
+func (e *Editor) beginTouchPending(win ui.Point, evTimeMs float64, fallback time.Time, clicks int, codeID, imageID string, stopped bool) {
+	e.touch.resetGesture()
+	e.touch.phase = touchPending
+	e.touch.stoppedFling = stopped
+	e.touch.fromImage = imageID != ""
+	e.touch.imageID = imageID
+	e.touch.codeID = codeID
+	e.touch.downClicks = clicks
+	e.touch.downWin = win
+	e.touch.lastWin = win
+	e.touch.lockWin = win
+	e.touch.hadSelPill = e.phoneSelectionBarVisible()
+	e.touch.recordVel(win.Y, evTimeMs, fallback)
+}
+
+func (e *Editor) crossTouchSlop(win ui.Point, evTimeMs float64, fallback time.Time, allowCodeX bool) bool {
+	dx, dy := win.X-e.touch.downWin.X, win.Y-e.touch.downWin.Y
+	if dx*dx+dy*dy < touchSlopDIP*touchSlopDIP {
+		e.touch.lastWin = win
+		e.touch.recordVel(win.Y, evTimeMs, fallback)
+		return false
+	}
+	e.touch.recordVel(win.Y, evTimeMs, fallback)
+	if allowCodeX && abs32(dx) > abs32(dy)*1.2 && e.touch.codeID != "" {
+		if idx, ok := e.rowIDs[e.touch.codeID]; ok {
+			_, _, availW, contentW, scrollX, noWrap := e.codeScrollFor(*e.indexedRow(idx))
+			if noWrap && contentW > availW+1 {
+				lockX := slopAnchor(e.touch.downWin.X, dx)
+				e.touch.lockWin = ui.Point{X: lockX, Y: win.Y}
+				e.touch.lastWin = win
+				e.touch.phase = touchScrollCodeX
+				e.touch.codeStartX = scrollX
+				e.setCodeScrollX(e.touch.codeID, scrollX-(win.X-lockX), contentW-availW)
+				if e.touch.hadSelPill {
+					e.invalidate()
+				}
+				return true
+			}
+		}
+	}
+	anchorY := slopAnchor(e.touch.downWin.Y, dy)
+	e.touch.lockWin = ui.Point{X: win.X, Y: anchorY}
+	e.touch.lastWin = win
+	e.touch.phase = touchScrollDocY
+	if e.touch.fromImage {
+		e.touch.suppressImageClick = true
+	}
+	if stepY := -(win.Y - anchorY); stepY != 0 {
+		e.applyTouchVerticalScroll(stepY)
+	}
+	if e.touch.hadSelPill {
+		e.invalidate()
+	}
+	return true
+}
+
+func (e *Editor) finishTouchDocScroll(win ui.Point, evTimeMs float64, fallback time.Time, hadSelPill bool) {
+	if !isCancelSentinel(win) {
+		if stepY := -(win.Y - e.touch.lastWin.Y); stepY != 0 {
+			e.applyTouchVerticalScroll(stepY)
+			e.touch.recordVel(win.Y, evTimeMs, fallback)
+		}
+	}
+	innerOnly := e.touch.lastInnerOnly
+	velY := e.touch.velocityY(evTimeMs, fallback)
+	e.touch.resetGesture()
+	if !innerOnly && velY != 0 {
+		e.startTouchFling(velY)
+	}
+	if hadSelPill && !e.scrollGlide.active {
+		e.invalidate()
+	}
+}
+
+func (e *Editor) enterTouchSelectionMode() {
+	if e.phone && e.Anchor != e.Caret {
+		e.UnmarkText()
+		e.touch.imeAllowed = false
 	}
 }
 
@@ -291,9 +378,6 @@ func (e *Editor) handleTouchInput(ev canvasinput.Event, read func() string, writ
 	case canvasinput.PointerDown:
 		if ev.Button != 0 || !e.isTouchInput(ev) {
 			return false
-		}
-		if !e.phone {
-			e.touch.suppressIME = true
 		}
 		e.touch.lastDownDoc = ui.Point{X: ev.X, Y: ev.Y}
 		e.outlineState.jump = outlineJump{}
@@ -315,21 +399,10 @@ func (e *Editor) handleTouchInput(ev canvasinput.Event, read func() string, writ
 				return true
 			}
 		}
-		if !stopped && ev.Clicks >= 2 {
-			e.touch.resetGesture()
-			return false
-		}
-		win := e.touchWindowPoint(ev)
-		e.touch.resetGesture()
-		e.touch.phase = touchPending
-		e.touch.stoppedFling = stopped
+		// Route all primary touch presses (including Clicks >= 2) through touchPending
+		// so rapid consecutive swipes always scroll instead of selecting text.
+		e.beginTouchPending(e.touchWindowPoint(ev), ev.EventTime, ev.Time, ev.Clicks, e.codeCardAt(ev.X, ev.Y), "", stopped)
 		e.touch.downEv = ev
-		e.touch.downWin = win
-		e.touch.lastWin = win
-		e.touch.lockWin = win
-		e.touch.codeID = e.codeCardAt(ev.X, ev.Y)
-		e.touch.hadSelPill = e.phoneSelectionBarVisible()
-		e.touch.recordVel(win.Y, ev.EventTime, ev.Time)
 		return true
 
 	case canvasinput.PointerMove:
@@ -337,65 +410,18 @@ func (e *Editor) handleTouchInput(ev canvasinput.Event, read func() string, writ
 			return false
 		}
 		if ev.Button < 0 {
-			// Ignore unpressed hover moves while a touch gesture is active.
 			return true
 		}
 		win := e.touchWindowPoint(ev)
+		if isCancelSentinel(win) {
+			return true
+		}
 		e.captureTouchMoveUndo(win, e.touch.phase == touchHandleDrag)
 		switch e.touch.phase {
 		case touchHandleDrag:
 			e.updateTouchHandleDrag(ev.X, ev.Y)
-			return true
 		case touchPending:
-			dx, dy := win.X-e.touch.downWin.X, win.Y-e.touch.downWin.Y
-			if dx*dx+dy*dy < touchSlopDIP*touchSlopDIP {
-				e.touch.lastWin = win
-				e.touch.recordVel(win.Y, ev.EventTime, ev.Time)
-				return true
-			}
-			e.touch.recordVel(win.Y, ev.EventTime, ev.Time)
-			if abs32(dx) > abs32(dy)*1.2 && e.touch.codeID != "" {
-				if idx, ok := e.rowIDs[e.touch.codeID]; ok {
-					_, _, availW, contentW, scrollX, noWrap := e.codeScrollFor(*e.indexedRow(idx))
-					if noWrap && contentW > availW+1 {
-						lockX := win.X
-						if abs32(dx) > touchSlopDIP {
-							if dx > 0 {
-								lockX = e.touch.downWin.X + touchSlopDIP
-							} else {
-								lockX = e.touch.downWin.X - touchSlopDIP
-							}
-						}
-						e.touch.lockWin = ui.Point{X: lockX, Y: win.Y}
-						e.touch.lastWin = win
-						e.touch.phase = touchScrollCodeX
-						e.touch.codeStartX = scrollX
-						e.setCodeScrollX(e.touch.codeID, scrollX-(win.X-lockX), contentW-availW)
-						if e.touch.hadSelPill {
-							e.invalidate()
-						}
-						return true
-					}
-				}
-			}
-			anchorY := win.Y
-			if abs32(dy) > touchSlopDIP {
-				if dy > 0 {
-					anchorY = e.touch.downWin.Y + touchSlopDIP
-				} else {
-					anchorY = e.touch.downWin.Y - touchSlopDIP
-				}
-			}
-			e.touch.lockWin = ui.Point{X: win.X, Y: anchorY}
-			e.touch.lastWin = win
-			e.touch.phase = touchScrollDocY
-			if stepY := -(win.Y - anchorY); stepY != 0 {
-				e.applyTouchVerticalScroll(stepY)
-			}
-			if e.touch.hadSelPill {
-				e.invalidate()
-			}
-			return true
+			e.crossTouchSlop(win, ev.EventTime, ev.Time, true)
 		case touchScrollCodeX:
 			e.touch.lastWin = win
 			if idx, ok := e.rowIDs[e.touch.codeID]; ok {
@@ -404,14 +430,13 @@ func (e *Editor) handleTouchInput(ev canvasinput.Event, read func() string, writ
 					e.setCodeScrollX(e.touch.codeID, e.touch.codeStartX-(win.X-e.touch.lockWin.X), contentW-availW)
 				}
 			}
-			return true
 		case touchScrollDocY:
 			stepY := -(win.Y - e.touch.lastWin.Y)
 			e.touch.lastWin = win
 			e.touch.recordVel(win.Y, ev.EventTime, ev.Time)
 			e.applyTouchVerticalScroll(stepY)
-			return true
 		}
+		return true
 
 	case canvasinput.PointerUp:
 		if !e.touch.active() {
@@ -434,29 +459,13 @@ func (e *Editor) handleTouchInput(ev canvasinput.Event, read func() string, writ
 		case touchHandleDrag:
 			e.touch.resetGesture()
 			e.invalidate()
-			return true
 		case touchScrollCodeX:
 			e.touch.resetGesture()
 			if hadSelPill {
 				e.invalidate()
 			}
-			return true
 		case touchScrollDocY:
-			win := e.touchWindowPoint(ev)
-			if stepY := -(win.Y - e.touch.lastWin.Y); stepY != 0 {
-				e.applyTouchVerticalScroll(stepY)
-				e.touch.recordVel(win.Y, ev.EventTime, ev.Time)
-			}
-			innerOnly := e.touch.lastInnerOnly
-			velY := e.touch.velocityY(ev.EventTime, ev.Time)
-			e.touch.resetGesture()
-			if !innerOnly && velY != 0 {
-				e.startTouchFling(velY)
-			}
-			if hadSelPill && !e.scrollGlide.active {
-				e.invalidate()
-			}
-			return true
+			e.finishTouchDocScroll(e.touchWindowPoint(ev), ev.EventTime, ev.Time, hadSelPill)
 		case touchPending:
 			e.touch.resetGesture()
 			if stoppedFling {
@@ -485,19 +494,21 @@ func (e *Editor) handleTouchInput(ev canvasinput.Event, read func() string, writ
 			downEv.Time = ev.Time
 			e.input(downEv, read, write, open)
 			e.input(upEv, read, write, open)
-			if e.touch.tapWantsIME && !e.ReadOnly {
+			if downEv.Clicks >= 2 {
+				e.enterTouchSelectionMode()
+			} else if e.touch.tapWantsIME && !e.ReadOnly {
 				e.touch.imeAllowed = true
-				e.touch.suppressIME = false
 			}
-			return true
 		}
+		return true
 	}
 	return false
 }
 
 // handleImageTouchPointer routes touch gestures originating on an image overlay
-// into the editor's unified vertical scroll and fling state machine.
-func (e *Editor) handleImageTouchPointer(id string, ev ui.PointerEvent) {
+// into the shared vertical scroll/fling state machine. It reports true when a
+// clean multi-tap release should open the image lightbox.
+func (e *Editor) handleImageTouchPointer(id string, ev ui.PointerEvent) (openLightbox bool) {
 	now := time.Time{}
 	if e.services != nil {
 		now = e.services.Now()
@@ -505,61 +516,20 @@ func (e *Editor) handleImageTouchPointer(id string, ev ui.PointerEvent) {
 	switch ev.Kind {
 	case ui.PointerPress:
 		if ev.Button != 0 {
-			return
-		}
-		if ev.Clicks >= 2 {
-			e.touch.resetGesture()
-			e.touch.suppressImageClick = false
-			return
-		}
-		if !e.phone {
-			e.touch.suppressIME = true
+			return false
 		}
 		e.outlineState.jump = outlineJump{}
 		stopped := e.stopTouchFling()
-		e.touch.resetGesture()
-		e.touch.phase = touchPending
-		e.touch.fromImage = true
-		e.touch.imageID = id
-		e.touch.stoppedFling = stopped
+		e.beginTouchPending(ev.Window, ev.Time, now, ev.Clicks, "", id, stopped)
 		e.touch.suppressImageClick = stopped
-		e.touch.downWin = ev.Window
-		e.touch.lastWin = ev.Window
-		e.touch.lockWin = ev.Window
-		e.touch.hadSelPill = e.phoneSelectionBarVisible()
-		e.touch.recordVel(ev.Window.Y, ev.Time, now)
 	case ui.PointerMove:
-		if !e.touch.active() || !e.touch.fromImage {
-			return
+		if !e.touch.active() || !e.touch.fromImage || isCancelSentinel(ev.Window) {
+			return false
 		}
 		e.captureTouchMoveUndo(ev.Window, false)
 		switch e.touch.phase {
 		case touchPending:
-			dx, dy := ev.Window.X-e.touch.downWin.X, ev.Window.Y-e.touch.downWin.Y
-			if dx*dx+dy*dy < touchSlopDIP*touchSlopDIP {
-				e.touch.lastWin = ev.Window
-				e.touch.recordVel(ev.Window.Y, ev.Time, now)
-				return
-			}
-			anchorY := ev.Window.Y
-			if abs32(dy) > touchSlopDIP {
-				if dy > 0 {
-					anchorY = e.touch.downWin.Y + touchSlopDIP
-				} else {
-					anchorY = e.touch.downWin.Y - touchSlopDIP
-				}
-			}
-			e.touch.phase = touchScrollDocY
-			e.touch.suppressImageClick = true
-			e.touch.lockWin = ui.Point{X: ev.Window.X, Y: anchorY}
-			e.touch.lastWin = ev.Window
-			e.touch.recordVel(ev.Window.Y, ev.Time, now)
-			if stepY := -(ev.Window.Y - anchorY); stepY != 0 {
-				e.applyTouchVerticalScroll(stepY)
-			}
-			if e.touch.hadSelPill {
-				e.invalidate()
-			}
+			e.crossTouchSlop(ev.Window, ev.Time, now, false)
 		case touchScrollDocY:
 			stepY := -(ev.Window.Y - e.touch.lastWin.Y)
 			e.touch.lastWin = ev.Window
@@ -568,10 +538,12 @@ func (e *Editor) handleImageTouchPointer(id string, ev ui.PointerEvent) {
 		}
 	case ui.PointerRelease, ui.PointerCancel:
 		if !e.touch.active() || !e.touch.fromImage {
-			return
+			return false
 		}
 		phase := e.touch.phase
 		hadSelPill := e.touch.hadSelPill
+		stoppedFling := e.touch.stoppedFling
+		downClicks := e.touch.downClicks
 		if ev.Kind == ui.PointerCancel {
 			e.rollbackSyntheticCancelMove(ev.Window)
 			e.touch.suppressImageClick = false
@@ -579,29 +551,22 @@ func (e *Editor) handleImageTouchPointer(id string, ev ui.PointerEvent) {
 			if hadSelPill {
 				e.invalidate()
 			}
-			return
+			return false
 		}
 		if phase == touchScrollDocY {
-			if stepY := -(ev.Window.Y - e.touch.lastWin.Y); stepY != 0 {
-				e.applyTouchVerticalScroll(stepY)
-				e.touch.recordVel(ev.Window.Y, ev.Time, now)
-			}
-			innerOnly := e.touch.lastInnerOnly
-			velY := e.touch.velocityY(ev.Time, now)
-			e.touch.resetGesture()
-			if !innerOnly && velY != 0 {
-				e.startTouchFling(velY)
-			}
-			if hadSelPill && !e.scrollGlide.active {
-				e.invalidate()
-			}
-			return
+			e.finishTouchDocScroll(ev.Window, ev.Time, now, hadSelPill)
+			return false
 		}
 		e.touch.resetGesture()
 		if hadSelPill {
 			e.invalidate()
 		}
+		if !stoppedFling && downClicks >= 2 {
+			e.touch.suppressImageClick = true
+			return true
+		}
 	}
+	return false
 }
 
 func (e *Editor) applyTouchVerticalScroll(stepY float32) {
@@ -616,8 +581,7 @@ func (e *Editor) applyTouchVerticalScroll(stepY float32) {
 			if compact {
 				maxInner := max(0, contentH-viewH)
 				nextInner := min(max(0, scrollY+rem), maxInner)
-				consumed := nextInner - scrollY
-				if consumed != 0 {
+				if consumed := nextInner - scrollY; consumed != 0 {
 					setScrollY(&e.codeScrollY, e.touch.codeID, nextInner, maxInner)
 					rem -= consumed
 					innerScrolled = true
@@ -630,8 +594,7 @@ func (e *Editor) applyTouchVerticalScroll(stepY float32) {
 			if compact {
 				maxInner := max(0, contentH-viewH)
 				nextInner := min(max(0, scrollY+rem), maxInner)
-				consumed := nextInner - scrollY
-				if consumed != 0 {
+				if consumed := nextInner - scrollY; consumed != 0 {
 					setScrollY(&e.imageScrollY, e.touch.imageID, nextInner, maxInner)
 					rem -= consumed
 					innerScrolled = true
@@ -689,6 +652,7 @@ func (e *Editor) handleTouchLongPress() {
 	if e.Anchor == e.Caret && at < e.Len() {
 		e.selectWord(at + 1)
 	}
+	e.enterTouchSelectionMode()
 	e.invalidate()
 }
 
@@ -721,23 +685,18 @@ func (e *Editor) touchHandleAt(x, y float32) (endHandle bool, ok bool) {
 	reachSq := touchHandleReach * touchHandleReach
 	endBaseY := endR.Y + endR.H
 	startBaseY := startR.Y + startR.H
-	endHit := y >= endBaseY-2
-	startHit := y >= startBaseY-2
 	endDist := reachSq + 1
-	if endHit {
+	if y >= endBaseY-2 {
 		endDist = distSq(endR.X+touchHandleRadius, endBaseY+touchHandleRadius+2)
 	}
 	startDist := reachSq + 1
-	if startHit {
+	if y >= startBaseY-2 {
 		startDist = distSq(startR.X-touchHandleRadius, startBaseY+touchHandleRadius+2)
 	}
 	if endDist > reachSq && startDist > reachSq {
 		return false, false
 	}
-	if endDist <= startDist {
-		return true, true
-	}
-	return false, true
+	return endDist <= startDist, true
 }
 
 func (e *Editor) updateTouchHandleDrag(x, y float32) {

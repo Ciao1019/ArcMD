@@ -1194,3 +1194,140 @@ func TestPhoneEditorTouchScrollNoIMESelectionAndEdgeBack(t *testing.T) {
 		t.Fatalf("left-edge swipe did not return home: %v", tt.Texts())
 	}
 }
+
+func TestPhoneEditorOnePlusPad2Regressions(t *testing.T) {
+	a, tt := phoneTest(t, 390, 820)
+	var b strings.Builder
+	b.WriteString("# 平板回归测试\n\n")
+	for i := 1; i <= 24; i++ {
+		b.WriteString("Alpha Beta Gamma Delta Epsilon Zeta Eta Theta Iota Kappa Lambda Mu Nu Xi Omicron.\n\n")
+	}
+	if err := vault.Write(root(a), "平板回归.md", b.String()); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+
+	phoneTap(t, tt, "平板回归")
+	d := a.doc
+	if d == nil || d.ed == nil {
+		t.Fatal("expected opened document editor")
+	}
+
+	// 1. Rapid second swipe (within double-click window so Clicks >= 2) must
+	// scroll without selecting text or summoning IME.
+	swipe := func(x, fromY, toY float32) {
+		tt.FingerDown(ui.Point{X: x, Y: fromY})
+		for i := 1; i <= 5; i++ {
+			f := float32(i) / 5
+			tt.FingerMove(ui.Point{X: x, Y: fromY + (toY-fromY)*f})
+			tt.Advance(10 * time.Millisecond)
+		}
+		tt.FingerUp(ui.Point{X: x, Y: toY})
+	}
+	swipe(200, 560, 320)
+	yAfterFirst := d.ed.Scroll.Y()
+	// Start second swipe immediately at the same area (< 300ms) so Clicks >= 2.
+	tt.Advance(20 * time.Millisecond)
+	tt.FingerDown(ui.Point{X: 200, Y: 325})
+	tt.FingerMove(ui.Point{X: 200, Y: 280})
+	tt.FingerMove(ui.Point{X: 200, Y: 200})
+	tt.Advance(16 * time.Millisecond)
+	tt.FingerUp(ui.Point{X: 200, Y: 200})
+	tt.Frame()
+	if d.ed.Scroll.Y() <= yAfterFirst {
+		t.Fatalf("rapid second swipe did not scroll: first=%v second=%v", yAfterFirst, d.ed.Scroll.Y())
+	}
+	if d.ed.Anchor != d.ed.Caret {
+		t.Fatalf("rapid second swipe accidentally selected text: Anchor=%d Caret=%d", d.ed.Anchor, d.ed.Caret)
+	}
+	if active, _ := tt.TextInputActive(); active {
+		t.Fatal("rapid second swipe must not activate IME")
+	}
+	// Let any fling settle before tapping into edit mode.
+	tt.Advance(4 * time.Second)
+	tt.Frame()
+
+	// 2. Clean tap enters edit mode (IME active), then 600ms long-press selects
+	// a word, hides IME, keeps native EditMenu empty (only phoneSelectionBar Copy),
+	// and dragging the end teardrop handle extends selection rather than scrolling.
+	tapPt := ui.Point{X: 140, Y: 260}
+	tt.FingerDown(tapPt)
+	tt.FingerUp(tapPt)
+	tt.Frame()
+	if active, _ := tt.TextInputActive(); !active {
+		t.Fatal("clean tap on editable text should activate IME")
+	}
+	if items, _ := tt.EditMenu(); len(items) != 0 {
+		t.Fatalf("expected no native EditMenu on single tap, got %v", items)
+	}
+	// Second tap on same caret must also not pop native EditMenu.
+	tt.FingerDown(tapPt)
+	tt.FingerUp(tapPt)
+	tt.Frame()
+	if items, _ := tt.EditMenu(); len(items) != 0 {
+		t.Fatalf("expected no native EditMenu on second tap, got %v", items)
+	}
+
+	tt.FingerDown(tapPt)
+	tt.Advance(600 * time.Millisecond)
+	tt.FingerUp(tapPt)
+	tt.Advance(100 * time.Millisecond)
+	tt.Frame()
+	if d.ed.Anchor == d.ed.Caret {
+		t.Fatalf("edit-mode long-press did not select a word (Anchor=Caret=%d)", d.ed.Caret)
+	}
+	if active, _ := tt.TextInputActive(); active {
+		t.Fatal("edit-mode long-press selection must deactivate IME so ArcMD handles own selection")
+	}
+	if items, _ := tt.EditMenu(); len(items) != 0 {
+		t.Fatalf("expected empty native EditMenu alongside phoneSelectionBar, got %v", items)
+	}
+	if _, ok := tt.Find("复制"); !ok {
+		t.Fatalf("expected Copy in phoneSelectionBar after edit-mode long-press, got %v", tt.Texts())
+	}
+
+	// Drag the end teardrop handle to extend selection rather than scrolling.
+	surfaceRect, ok := tt.Find("文档")
+	if !ok {
+		t.Fatal("missing editor surface")
+	}
+	sel := d.ed.Selection().Range
+	endR, _, ok := d.ed.BoundsForRange(ui.TextInputRange{Start: sel.End, End: sel.End})
+	if !ok {
+		t.Fatal("missing selection end bounds")
+	}
+	handleStart := ui.Point{X: surfaceRect.X + endR.X + 9, Y: surfaceRect.Y + endR.Y + endR.H + 11}
+	handleEnd := ui.Point{X: surfaceRect.X + endR.X + 80, Y: handleStart.Y + 42}
+	scrollBeforeDrag := d.ed.Scroll.Y()
+	initialEnd := max(d.ed.Anchor, d.ed.Caret)
+	tt.FingerDown(handleStart)
+	tt.FingerMove(ui.Point{X: handleStart.X + 40, Y: handleStart.Y + 20})
+	tt.FingerMove(handleEnd)
+	tt.FingerUp(handleEnd)
+	tt.Frame()
+	if d.ed.Scroll.Y() != scrollBeforeDrag {
+		t.Fatalf("dragging teardrop handle scrolled page: before=%v after=%v", scrollBeforeDrag, d.ed.Scroll.Y())
+	}
+	if max(d.ed.Anchor, d.ed.Caret) <= initialEnd {
+		t.Fatalf("dragging end teardrop handle did not extend selection: beforeEnd=%d after=(%d,%d)", initialEnd, d.ed.Anchor, d.ed.Caret)
+	}
+	if items, _ := tt.EditMenu(); len(items) != 0 {
+		t.Fatalf("expected empty native EditMenu after handle drag, got %v", items)
+	}
+
+	// 3. Hardware keyboard editing key after touch scroll on editable phone doc
+	// wakes TextInputActive() == true.
+	phoneTap(t, tt, "返回")
+	phoneTap(t, tt, "平板回归")
+	swipe(200, 560, 320)
+	tt.Advance(3 * time.Second)
+	tt.Frame()
+	if active, _ := tt.TextInputActive(); active {
+		t.Fatal("expected IME suppressed after touch scroll in browse mode")
+	}
+	tt.Key(0, ui.KeyA)
+	tt.Frame()
+	if active, _ := tt.TextInputActive(); !active {
+		t.Fatal("hardware keyboard editing key should wake TextInputActive on editable phone doc")
+	}
+}

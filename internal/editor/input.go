@@ -129,7 +129,6 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 		return true
 	}
 	if ev.Kind == canvasinput.PointerDown && ev.Button == 0 && !e.isTouchInput(ev) {
-		e.touch.suppressIME = false
 		e.touch.imeAllowed = !e.ReadOnly
 	}
 	if ev.Button == 0 {
@@ -660,6 +659,11 @@ func validNavMods(mods ui.Modifiers) bool {
 func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string)) bool {
 	mods, key := ev.Mods, ev.Key
 	e.readOnlySpace = false
+	e.touch.suppressImageClick = false
+	if e.phone && !e.ReadOnly && !e.touch.imeAllowed && mods&(ui.Cmd|ui.Ctrl|ui.Alt) == 0 && key != ui.KeyUnknown && key != ui.KeyEscape && key != ui.KeyBack {
+		e.touch.imeAllowed = true
+		e.invalidate()
+	}
 	for _, r := range e.reserved {
 		if r.Mods == mods && r.Key == key {
 			return false

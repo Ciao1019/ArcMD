@@ -1252,6 +1252,8 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 					e.touch.suppressImageClick = false
 				}
 			})
+			status.OnShortcut(0, ui.KeyEnter, func() { e.touch.suppressImageClick = false })
+			status.OnShortcut(0, ui.KeySpace, func() { e.touch.suppressImageClick = false })
 			status.OnClick(func() {
 				if e.touch.suppressImageClick {
 					e.touch.suppressImageClick = false
@@ -1356,15 +1358,22 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 			}
 		})
 
-		open := func() { e.openImageLightbox(id, f.name, f.resource, picture.Bounds(), src, o); e.invalidate() }
+		open := func() {
+			e.touch.suppressImageClick = false
+			e.openImageLightbox(id, f.name, f.resource, picture.Bounds(), src, o)
+			e.invalidate()
+		}
 		picture.OnShortcut(0, ui.KeyEnter, open).OnShortcut(0, ui.KeySpace, open)
 		handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
-			if ev.Kind == canvasinput.PointerDown && ev.Button == 0 && ev.Clicks == 2 {
-				open()
-				return true
+			if ev.Kind == canvasinput.KeyDown {
+				e.touch.suppressImageClick = false
 			}
 			if e.isTouchInput(ev) && (ev.Kind == canvasinput.PointerDown || ev.Kind == canvasinput.PointerMove || ev.Kind == canvasinput.PointerUp) {
 				return false
+			}
+			if ev.Kind == canvasinput.PointerDown && ev.Button == 0 && ev.Clicks == 2 {
+				open()
+				return true
 			}
 			if e.handleImageBoxInput(id, r, ev) {
 				e.invalidate()
@@ -1416,7 +1425,10 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 		handleCanvasInput.PointerEvents(picture)
 		picture.OnPointer(func(ev ui.PointerEvent) {
 			if e.isTouchPointer(ev.Pointer) {
-				e.handleImageTouchPointer(id, ev)
+				if e.handleImageTouchPointer(id, ev) {
+					open()
+					e.touch.suppressImageClick = true
+				}
 				return
 			}
 			if ev.Kind == ui.PointerPress {
