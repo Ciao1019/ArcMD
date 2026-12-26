@@ -302,6 +302,22 @@ func TestIssue94InlineAndHTMLImageImportExport(t *testing.T) {
 	})
 }
 
+func TestCenteredReadmeLogoImport(t *testing.T) {
+	const src = `<div align="center">
+
+<img src="docs/images/readme/logo-horizontal.png" width="400" alt="ArcMD logo">
+
+</div>
+`
+	doc := ImportMarkdown(src)
+	if len(doc.Blocks) != 1 || doc.Blocks[0].Kind != "image" || doc.Blocks[0].Align != "center" || doc.Blocks[0].ImageWidth != 400 {
+		t.Fatalf("expected a centered 400px logo, got %+v", doc.Blocks)
+	}
+	if got := ExportMarkdown(doc); got != src {
+		t.Fatalf("logo round trip changed the source: %q", got)
+	}
+}
+
 func TestRepositoryReadmeImportsWithoutRawHTMLBadges(t *testing.T) {
 	for _, name := range []string{"README.md", "README.en.md"} {
 		path := filepath.Join("..", "..", name)
@@ -319,8 +335,8 @@ func TestRepositoryReadmeImportsWithoutRawHTMLBadges(t *testing.T) {
 				t.Errorf("%s block %d stayed raw: %q", name, i, b.Text())
 			}
 		}
-		if len(doc.Blocks) == 0 || doc.Blocks[0].Kind != "image" || doc.Blocks[0].Align != "center" || doc.Blocks[0].ImageWidth != 400 {
-			t.Fatalf("%s first block should be centered logo image, got %+v", name, doc.Blocks[0])
+		if len(doc.Blocks) == 0 || doc.Blocks[0].Kind != "image" || doc.Blocks[0].Align != "center" || doc.Blocks[0].ImageWidth != 840 {
+			t.Fatalf("%s first block should be centered 840px intro image, got %+v", name, doc.Blocks[0])
 		}
 		inlineImages := 0
 		linkedInlineImages := 0
