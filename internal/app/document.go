@@ -670,9 +670,6 @@ func (d *document) refreshSourceFromModel() {
 	if !d.source || d.ed == nil {
 		return
 	}
-	if d.sourceSplit {
-		d.releaseSourcePreview()
-	}
 	d.preview = editor.ExportMarkdownWithLineEnding(d.ed.Committed(), editor.LineEndingLF)
 	d.sourceInit = true
 	d.sourceSynced = d.preview
@@ -689,6 +686,14 @@ func (d *document) refreshSourceFromModel() {
 		d.sourceSavedText = d.preview
 		d.sourceSavedKnown = true
 		d.sourceBaselineStale = false
+	}
+	// The pane beside the source is built once for its editor, which therefore
+	// stays and takes the new text.
+	if d.sourcePreviewEd != nil {
+		if d.sourcePreviewEd.Composing() {
+			d.sourcePreviewEd.UnmarkText()
+		}
+		d.flushPendingCodeToPreview()
 	}
 }
 
