@@ -111,6 +111,7 @@ type App struct {
 
 	// Knowledge cards index, modal/picker state, and virtual image holders (cards.go).
 	cardIndex       *cards.Index
+	cardIdx         cardIndexState
 	cardGen         uint64
 	cardImgDirty    bool
 	cardUI          cardLibraryState
