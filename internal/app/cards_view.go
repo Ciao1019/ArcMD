@@ -563,34 +563,24 @@ func cardTileTagsRow(tags []string, ink style.Color) {
 // libraryCardsMasonry lays out cards into N equal-width columns using each
 // card's exact modular height (186 DIP compact / 285 DIP media, 12 DIP gap) so
 // same-type cards align identically and mixed-type columns synchronize on a
-// 582 DIP 3:2 grid rhythm.
+// 582 DIP 3:2 grid rhythm. Each column virtualizes offscreen tiles while
+// preserving exact total column height and scroll position.
 func (a *App) libraryCardsMasonry(t *ui.Theme, items []cards.Card, cols int, cardW float32) {
-	buckets := make([][]cards.Card, cols)
-	heights := make([]float32, cols)
-	for _, c := range items {
-		best := 0
-		for i := 1; i < cols; i++ {
-			if heights[i] < heights[best] {
-				best = i
-			}
-		}
-		buckets[best] = append(buckets[best], c)
-		heights[best] += cardTileHeight(c) + cardGridGap
-	}
-
+	columns := buildCardMasonryLayout(items, cols)
 	ui.Row().Style(style.Gap(cardGridGap), style.Align(style.Start), style.Padding(2, 2, 16, 2)).Children(func() {
-		for ci := 0; ci < cols; ci++ {
-			colItems := buckets[ci]
-			ui.Column().Key(fmt.Sprintf("card-col:%d", ci)).Style(style.Grow(1), style.MinWidth(0), style.Gap(cardGridGap)).Children(func() {
-				ui.For(func() []cards.Card { return colItems }, func(c cards.Card) string { return c.SpaceID + ":" + c.ID }, func(c cards.Card) {
-					a.libraryCardTile(t, c, cardW)
+		for i, col := range columns {
+			ui.Column().Key(fmt.Sprintf("card-col:%d", i)).Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				drawCardTrack(a, col, func(it cardMasonryItem) string {
+					return cardSelectionKey(*it.card)
+				}, func(it cardMasonryItem) {
+					a.libraryCardTile(t, *it.card, cardW, it.gap)
 				})
 			})
 		}
 	})
 }
 
-func (a *App) libraryCardTile(t *ui.Theme, c cards.Card, cardW float32) {
+func (a *App) libraryCardTile(t *ui.Theme, c cards.Card, cardW, marginBot float32) {
 	ink := libraryInk(t)
 	accInk := accentInk(t)
 	isSel := func() bool {
@@ -602,6 +592,8 @@ func (a *App) libraryCardTile(t *ui.Theme, c cards.Card, cardW float32) {
 	card := ui.Column().Key("card-tile:"+c.ID).
 		Style(
 			style.Height(tileH),
+			style.MarginBottom(marginBot),
+			style.NoShrink(true),
 			style.Radius(12),
 			style.Background(func() style.Color { a.watchModel(); return cardSurfaceFill(t, isSel()) }),
 			style.BorderWidth(1),
@@ -746,81 +738,60 @@ func (a *App) attachCardContextMenu(el ui.Element, c cards.Card) {
 	})
 }
 
-// libraryCardsAlbum renders image cards as a tight photo album grouped by tag.
+// libraryCardsAlbum renders image cards as a tight photo album grouped by tag,
+// virtualizing headers and tile rows across a single exact-height track.
 func (a *App) libraryCardsAlbum(t *ui.Theme, items []cards.Card, cols int) {
 	ink := libraryInk(t)
-	type albumGroup struct {
-		name  string
-		cards []cards.Card
-	}
-	byName := map[string]int{}
-	var groups []albumGroup
-	for _, c := range items {
-		album := i18n.T("未分类相册")
-		if len(c.Tags) > 0 {
-			album = c.Tags[0]
-		}
-		idx, ok := byName[album]
-		if !ok {
-			idx = len(groups)
-			byName[album] = idx
-			groups = append(groups, albumGroup{name: album})
-		}
-		groups[idx].cards = append(groups[idx].cards, c)
-	}
-
-	ui.Column().Style(style.Gap(18), style.Padding(2, 2, 16, 2)).Children(func() {
-		for _, g := range groups {
-			g := g
-			ui.Column().Key("album:" + g.name).Style(style.Gap(10)).Children(func() {
-				ui.Row().Style(style.Align(style.Center), style.Gap(6)).Children(func() {
+	layout := buildCardAlbumLayout(items, cols, i18n.T("未分类相册"))
+	ui.Column().Style(style.Padding(2, 2, 16, 2)).Children(func() {
+		drawCardTrack(a, layout, func(row cardAlbumRow) string {
+			return row.key
+		}, func(row cardAlbumRow) {
+			if row.isHeader {
+				ui.Row().Key(row.key).Style(style.Height(cardAlbumHeaderHeight), style.MarginBottom(row.gapAfter), style.Align(style.Center), style.Gap(6), style.NoShrink(true)).Children(func() {
 					ui.Icon(iconImage).Style(style.FontSize(14), style.TextColor(ink.Alpha(0.6)))
-					ui.Text(g.name).Style(style.FontSize(13.5), style.FontWeight(style.Semibold), style.TextColor(ink.Alpha(0.85)))
-					ui.Text(fmt.Sprintf("· %d", len(g.cards))).Style(style.FontSize(12), style.TextColor(ink.Alpha(0.5)))
+					ui.Text(row.groupName).Style(style.FontSize(13.5), style.FontWeight(style.Semibold), style.TextColor(ink.Alpha(0.85)))
+					ui.Text(fmt.Sprintf("· %d", row.count)).Style(style.FontSize(12), style.TextColor(ink.Alpha(0.5)))
 				})
-				// Chunk into rows of `cols`.
-				for i := 0; i < len(g.cards); i += cols {
-					end := min(len(g.cards), i+cols)
-					rowCards := g.cards[i:end]
-					ui.Row().Style(style.Gap(10)).Children(func() {
-						for _, c := range rowCards {
-							c := c
-							isSel := func() bool {
-								return a.cardUI.detailOpen && a.cardUI.selectedID == c.ID && a.cardUI.selectedSp == c.SpaceID
-							}
-							tile := ui.Box().Key("album-tile:"+c.ID).
-								Style(style.Grow(1), style.MinWidth(0), style.Height(cardTileHeightCompact), style.Radius(12), style.Overflow(style.Clip), style.Background(ink.Alpha(0.06)), style.BorderWidth(1.5), style.BorderColor(func() style.Color { a.watchModel(); return cardSurfaceBorder(t, isSel()) }), style.Cursor(style.CursorPointer), style.Justify(style.End), style.Padding(8, 10)).
-								Style(style.Hover(style.Y(-1.5)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Pose: true})).
-								FocusRingOffset(-1.5).
-								Focusable().Role(ui.RoleButton).Label(c.Title)
-							cover := a.gridCover(c, tile)
-							tile.Draw(func(p *ui.Painter, r ui.Rect) {
-								if bitmap := cover(p, r); bitmap != nil {
-									editor.PaintCardCover(p, bitmap, r, 0, c.IsCoverContain(), c.CoverX, c.CoverY)
-								}
-								p.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - 42, W: r.W, H: 42}, ui.LinearGradient{
-									Angle: 180,
-									Stops: []ui.GradientStop{{Color: black.Alpha(0), At: 0}, {Color: black.Alpha(0.62), At: 1}},
-								}, 0)
-							})
-							tile.Children(func() {
-								if extraImgs := c.ImageCount - 1; extraImgs > 0 {
-									cardExtraImagesBadge(extraImgs)
-								}
-								ui.Text(c.Title).Style(style.FontSize(12.5), style.FontWeight(style.Medium), style.TextColor(white), style.SingleLine(true))
-							})
-							tile.OnClick(func() {
-								a.selectLibraryCard(c)
-							})
-							a.attachCardContextMenu(tile, c)
+				return
+			}
+			ui.Row().Key(row.key).Style(style.Height(cardTileHeightCompact), style.MarginBottom(row.gapAfter), style.Gap(10), style.NoShrink(true)).Children(func() {
+				for _, item := range row.cards {
+					c := *item
+					isSel := func() bool {
+						return a.cardUI.detailOpen && a.cardUI.selectedID == c.ID && a.cardUI.selectedSp == c.SpaceID
+					}
+					tile := ui.Box().Key("album-tile:"+c.ID).
+						Style(style.Grow(1), style.MinWidth(0), style.Height(cardTileHeightCompact), style.Radius(12), style.Overflow(style.Clip), style.Background(ink.Alpha(0.06)), style.BorderWidth(1.5), style.BorderColor(func() style.Color { a.watchModel(); return cardSurfaceBorder(t, isSel()) }), style.Cursor(style.CursorPointer), style.Justify(style.End), style.Padding(8, 10)).
+						Style(style.Hover(style.Y(-1.5)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Pose: true})).
+						FocusRingOffset(-1.5).
+						Focusable().Role(ui.RoleButton).Label(c.Title)
+					cover := a.gridCover(c, tile)
+					tile.Draw(func(p *ui.Painter, r ui.Rect) {
+						if bitmap := cover(p, r); bitmap != nil {
+							editor.PaintCardCover(p, bitmap, r, 0, c.IsCoverContain(), c.CoverX, c.CoverY)
 						}
-						for pad := len(rowCards); pad < cols; pad++ {
-							ui.Box().Style(style.Grow(1), style.MinWidth(0))
-						}
+						p.FillGradient(ui.Rect{X: r.X, Y: r.Y + r.H - 42, W: r.W, H: 42}, ui.LinearGradient{
+							Angle: 180,
+							Stops: []ui.GradientStop{{Color: black.Alpha(0), At: 0}, {Color: black.Alpha(0.62), At: 1}},
+						}, 0)
 					})
+					tile.Children(func() {
+						if extraImgs := c.ImageCount - 1; extraImgs > 0 {
+							cardExtraImagesBadge(extraImgs)
+						}
+						ui.Text(c.Title).Style(style.FontSize(12.5), style.FontWeight(style.Medium), style.TextColor(white), style.SingleLine(true))
+					})
+					tile.OnClick(func() {
+						a.selectLibraryCard(c)
+					})
+					a.attachCardContextMenu(tile, c)
+				}
+				for pad := len(row.cards); pad < cols; pad++ {
+					ui.Box().Style(style.Grow(1), style.MinWidth(0))
 				}
 			})
-		}
+		})
 	})
 }
 
