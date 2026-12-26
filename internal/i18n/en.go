@@ -1046,6 +1046,8 @@ var en = map[string]string{
 	"距离目标还差 %d 字":  "%d words to go",
 	"跟随系统":         "System",
 	"跳到 ":          "Jump to ",
+	"展开子标题：":       "Expand subheadings: ",
+	"折叠子标题：":       "Collapse subheadings: ",
 	"跳到书签 ":        "Jump to bookmark ",
 	"跳转脚注 / 返回正文":  "Go to Footnote / Back to Text",
 	"跳过":           "Skip",
