@@ -53,6 +53,12 @@ type HTMLWebView interface {
 	Destroy()
 }
 
+// BookZoom keeps both zoom settings in sync for an already mounted chapter.
+type BookZoom struct {
+	Scale            float32
+	DisableWheelZoom bool
+}
+
 // BookOptions configures BookView rendering and host callbacks.
 type BookOptions struct {
 	Theme           *ui.Theme
@@ -66,8 +72,7 @@ type BookOptions struct {
 	LatinFontFamily string
 	Column          float32
 	FullWidth       bool
-	Zoom            float32
-	ZoomFunc        func() float32
+	ZoomFunc        func() BookZoom
 	OnZoom          func(float32)
 
 	PinnedChapter int // 1-based pinned chapter for EPUB embeds when > 0
@@ -1087,14 +1092,12 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 						}
 					}
 
-					zoom := opts.Zoom
-					if opts.ZoomFunc != nil {
-						zoom = ui.Untrack(opts.ZoomFunc)
-					}
+					var zoom BookZoom
 					onZoom := opts.OnZoom
 					if opts.Compact || v.ShowSource {
-						zoom = 0
 						onZoom = nil
+					} else if opts.ZoomFunc != nil {
+						zoom = ui.Untrack(opts.ZoomFunc)
 					}
 					var reserved []Combo
 					if !v.FindOpen && !v.ShowSource {
@@ -1144,7 +1147,8 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 						LatinFontFamily:    opts.LatinFontFamily,
 						Column:             col,
 						FullWidth:          fullW,
-						Zoom:               zoom,
+						Zoom:               zoom.Scale,
+						DisableWheelZoom:   zoom.DisableWheelZoom,
 						OnZoom:             onZoom,
 						CompactMargins:     opts.Compact,
 						Outline:            false,
@@ -1175,10 +1179,11 @@ func BookView(v *BookViewer, opts BookOptions) ui.Element {
 					}
 					View(ed, edOpts).Key(edKey)
 					if opts.ZoomFunc != nil && !opts.Compact && !v.ShowSource {
-						ui.Watch(opts.ZoomFunc, func(next, prev float32) {
+						ui.Watch(opts.ZoomFunc, func(next, prev BookZoom) {
 							if next != prev {
 								updated := edOpts
-								updated.Zoom = next
+								updated.Zoom = next.Scale
+								updated.DisableWheelZoom = next.DisableWheelZoom
 								ed.SetOptions(updated)
 							}
 						})
