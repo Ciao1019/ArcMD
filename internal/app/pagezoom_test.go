@@ -45,8 +45,10 @@ func TestPageZoomWheelSetting(t *testing.T) {
 
 	a.openSettings(tabShortcuts)
 	settle(tt)
-	if !tt.HasText(label) {
-		t.Fatalf("missing %q in grouped shortcuts", label)
+	comments, hasComments := tt.Find("更改快捷键：批注栏")
+	wheel, hasWheel := tt.Find(label)
+	if !hasComments || !hasWheel || wheel.Y <= comments.Y {
+		t.Fatalf("expected %q below the comments shortcut, got %v and %v", label, wheel, comments)
 	}
 	click("搜索快捷键")
 	tt.Type("滚轮")

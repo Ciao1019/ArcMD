@@ -623,7 +623,7 @@ func (a *App) shortcutRows(pal settingsLook) {
 					settingsDivider(pal)
 				}
 				renderBindingRow(b)
-				if b.id == "zoom-reset" {
+				if b.id == "comments" {
 					settingsDivider(pal)
 					renderWheelZoom()
 				}
