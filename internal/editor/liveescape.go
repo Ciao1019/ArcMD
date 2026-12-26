@@ -21,6 +21,7 @@ type liveEscapes struct {
 	blockID string
 	rev     uint64
 	inner   int // One-based caret position immediately after a revealed slash.
+	removed int // One-based position of a slash removed independently of its control.
 	retry   int
 	pending int
 	version uint64
@@ -29,6 +30,7 @@ type liveEscapes struct {
 func (e *Editor) trackLiveEscapes() {
 	s := &e.escapes
 	s.inner = 0
+	s.removed = 0
 	s.retry = 0
 	if s.version != e.Version() {
 		s.pending = 0
@@ -144,14 +146,26 @@ func inPendingTeX(line string) bool {
 }
 
 func (e *Editor) startEscape(l document.Leaf) {
-	if e.justEscapedBackslash(e.Caret) {
+	if e.insideEscape() || e.justEscapedBackslash(e.Caret) {
 		return
 	}
-	if literalBlock(l.Block.Kind) || e.inInlineMathAt(e.Caret) || e.inImageDestination(e.Caret, e.Caret) ||
-		e.inUnclosedInlineCode(l, e.Caret) || e.inOpenHTMLTag(e.Caret, l.Start) {
+	if !e.canStartEscape(l, e.Caret, e.slice(l.Start, e.Caret)) {
 		return
 	}
-	before := e.slice(l.Start, e.Caret)
+	s := &e.escapes
+	if s.blockID != l.Block.ID {
+		*s = liveEscapes{blockID: l.Block.ID}
+	}
+	s.rev, s.version, s.pending = e.Revision(), e.Version(), e.Caret
+}
+
+// Before includes the opening slash, even for a paste that has not
+// reached the document yet.
+func (e *Editor) canStartEscape(l document.Leaf, at int, before string) bool {
+	if literalBlock(l.Block.Kind) || e.inInlineMathAt(at) || e.inImageDestination(at, at) ||
+		e.inUnclosedInlineCode(l, at) || e.inOpenHTMLTag(at, l.Start) {
+		return false
+	}
 	line := before[strings.LastIndexByte(before, '\n')+1:]
 	if i := strings.LastIndex(line, "\u2028"); i >= 0 {
 		line = line[i+len("\u2028"):]
@@ -161,7 +175,7 @@ func (e *Editor) startEscape(l document.Leaf) {
 	afterLiteral := hasEscape(l.Block, len(before)-2, len(before)-1)
 	unc := !afterLiteral && (strings.HasSuffix(line, `\\`) || strings.HasPrefix(word, `\\`))
 	if isWindowsDrivePath(word) || inURLToken(line) || unc {
-		return
+		return false
 	}
 
 	// Only the prose since the last protected run can open a formula.
@@ -176,14 +190,7 @@ func (e *Editor) startEscape(l document.Leaf) {
 			line = before[offset:]
 		}
 	}
-	if inPendingTeX(line) {
-		return
-	}
-	s := &e.escapes
-	if s.blockID != l.Block.ID {
-		*s = liveEscapes{blockID: l.Block.ID}
-	}
-	s.rev, s.version, s.pending = e.Revision(), e.Version(), e.Caret
+	return !inPendingTeX(line)
 }
 
 func (e *Editor) justEscapedBackslash(at int) bool {
@@ -218,6 +225,11 @@ func (e *Editor) continueUNC(l document.Leaf, target ui.TextInputRange, text str
 func (e *Editor) tryEscape(l document.Leaf, target ui.TextInputRange, text string) bool {
 	s := &e.escapes
 
+	if text == `\` && e.mark == nil && s.removed == e.Caret+1 && s.rev == e.Revision() {
+		e.markExistingEscape(l, e.Caret, e.Caret)
+		e.escapes.inner = e.Caret + 1
+		return true
+	}
 	if text == " " && e.canRetryEscape() {
 		e.retryEscape(l, false)
 		return true
@@ -512,6 +524,61 @@ func (e *Editor) editEscape(text string, keepSlash bool) {
 	e.pairRevision = e.Revision()
 	e.sync()
 	e.smartBack = smartRollback{}
+	if !keepSlash && text == "" {
+		e.escapes.removed = e.Caret + 1
+	}
+}
+
+// Record the marker itself in undo history, even when the visible
+// punctuation and its formatting stay the same.
+func (e *Editor) markExistingEscape(l document.Leaf, at, caret int) {
+	off := at - l.Start
+	text := l.Block.Text()
+	pos := document.ByteOffset(text, off)
+	offsets := slices.Clone(l.Block.MarkdownEscapes)
+	if i, found := slices.BinarySearch(offsets, pos); !found {
+		offsets = slices.Insert(offsets, i, pos)
+	}
+	runs := l.Block.Runs
+	if text[pos] == '$' {
+		dollar := document.SliceRuns(runs, off, off+1)
+		dollar[0].Style.NoMath = true
+		next := append(document.SliceRuns(runs, 0, off), dollar...)
+		runs = append(next, document.SliceRuns(runs, off+1, l.End-l.Start)...)
+	}
+	e.Engine.ReplaceEscapedRuns(l.Block.ID, runs, offsets, caret, e.CurrentStyle())
+	e.pairRevision = e.Revision()
+	e.sync()
+}
+
+// A standalone Markdown escape has no rich runs. Preserve the surrounding
+// style and attach the imported marker at its new byte offset in the leaf.
+func (e *Editor) pasteEscape(text string, doc *document.Document, st document.Style) bool {
+	if len(text) != 2 || text[0] != '\\' || runDisallowsInlineToken(st) ||
+		len(doc.Blocks) != 1 || len(doc.Blocks[0].MarkdownEscapes) != 1 || len(doc.Blocks[0].Runs) != 1 {
+		return false
+	}
+	at := min(e.Anchor, e.Caret)
+	l := e.LeafAt(at)
+	if !e.canStartEscape(l, at, e.slice(l.Start, at)+`\`) {
+		return false
+	}
+	run := &doc.Blocks[0].Runs[0]
+	st.NoMath = run.Style.NoMath
+	run.Style = st
+	// A rich paste of identical runs would not create an undo entry.
+	end := max(e.Anchor, e.Caret)
+	if e.mark == nil && end == at+1 && end <= l.End &&
+		slices.Equal(document.SliceRuns(l.Block.Runs, at-l.Start, end-l.Start), doc.Blocks[0].Runs) {
+		e.markExistingEscape(l, at, end)
+		return true
+	}
+	e.UnmarkText()
+	e.Engine.Paste(doc)
+	l = e.LeafAt(e.Caret)
+	addEscape(l.Block, document.ByteOffset(l.Block.Text(), e.Caret-l.Start-1))
+	e.sync()
+	return true
 }
 
 // Recover only escapes whose source and parsed literal text agree. In
