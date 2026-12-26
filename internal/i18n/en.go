@@ -2507,6 +2507,8 @@ var en = map[string]string{
 	"放大页面":                                     "Zoom In",
 	"缩小页面":                                     "Zoom Out",
 	"重置页面缩放":                                   "Reset Page Zoom",
+	"按住 %s 滚动缩放":                               "Hold %s and scroll to zoom",
+	"滚轮 触控板 页面缩放":                              "mouse wheel trackpad page zoom",
 	"重置为 100%":                                 "Reset to 100%",
 	"侧边栏行高":                                    "Sidebar row height",
 	"紧凑":                                       "Compact",

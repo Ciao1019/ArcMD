@@ -827,10 +827,12 @@ func (a *App) whatsNewDocumentView(cardWidth float32) {
 	}
 	u.whatsNewEd.ReadOnly = true
 	opts := editor.Options{
-		FontSize:        a.prefs.ReadingSize(),
-		LineHeight:      a.prefs.ReadingLine(),
-		Zoom:            a.pageZoom(),
-		OnZoom:          a.setPageZoom,
+		FontSize:         a.prefs.ReadingSize(),
+		LineHeight:       a.prefs.ReadingLine(),
+		Zoom:             a.pageZoom(),
+		DisableWheelZoom: a.prefs.DisableWheelZoom,
+		OnZoom:           a.setPageZoom,
+
 		FontFamily:      a.prefs.BodyBaseFamily(),
 		LatinFontFamily: a.prefs.BodyLatinFamily(),
 		CodeFontFamily:  a.prefs.CodeFamily(),
@@ -877,6 +879,7 @@ func (a *App) whatsNewDocumentView(cardWidth float32) {
 				updated.FontSize = a.prefs.ReadingSize()
 				updated.LineHeight = a.prefs.ReadingLine()
 				updated.Zoom = a.pageZoom()
+				updated.DisableWheelZoom = a.prefs.DisableWheelZoom
 				updated.FontFamily = a.prefs.BodyBaseFamily()
 				updated.LatinFontFamily = a.prefs.BodyLatinFamily()
 				updated.CodeFontFamily = a.prefs.CodeFamily()

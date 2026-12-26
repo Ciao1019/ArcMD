@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"runtime"
 	"strings"
 
@@ -369,6 +370,7 @@ func (a *App) resetKeys(id string) {
 	}
 	if id == "" {
 		a.prefs.Keys = nil
+		a.prefs.DisableWheelZoom = false
 	} else {
 		delete(a.prefs.Keys, id)
 	}
@@ -559,6 +561,18 @@ func (a *App) settingsShortcuts(pal settingsLook) {
 }
 
 func (a *App) shortcutRows(pal settingsLook) {
+	mod := "Ctrl"
+	if ui.Cmd == ui.Super {
+		mod = "⌘"
+	}
+	wheelLabel := fmt.Sprintf(i18n.T("按住 %s 滚动缩放"), mod)
+	renderWheelZoom := func() {
+		enabled := !a.prefs.DisableWheelZoom
+		settingsToggleRow(pal, "wheel-zoom", wheelLabel, "", &enabled, func() {
+			a.prefs.DisableWheelZoom = !enabled
+			a.savePrefs()
+		})
+	}
 	renderBindingRow := func(b binding) {
 		id := b.id
 		row := ui.Row().Key("key-row:"+id).Style(style.Height(42), style.Gap(8), style.Align(style.Center))
@@ -609,6 +623,10 @@ func (a *App) shortcutRows(pal settingsLook) {
 					settingsDivider(pal)
 				}
 				renderBindingRow(b)
+				if b.id == "comments" {
+					settingsDivider(pal)
+					renderWheelZoom()
+				}
 			}
 		}
 	} else {
@@ -627,6 +645,14 @@ func (a *App) shortcutRows(pal settingsLook) {
 				}
 				renderBindingRow(b)
 			}
+		}
+		const wheelKeywords = "滚轮 触控板 页面缩放"
+		if matchShortcut(q, wheelLabel, wheelKeywords, i18n.T(wheelKeywords)) {
+			if totalMatched > 0 {
+				settingsDivider(pal)
+			}
+			renderWheelZoom()
+			totalMatched++
 		}
 	}
 

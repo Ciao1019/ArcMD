@@ -36,7 +36,7 @@ func (e *Editor) handleZoomInput(ev canvasinput.Event) bool {
 		}
 		return true
 	}
-	if ev.Kind == canvasinput.Scroll && ev.Mods&(ui.Cmd|ui.Ctrl) != 0 {
+	if ev.Kind == canvasinput.Scroll && !e.disableWheelZoom && ev.Mods&(ui.Cmd|ui.Ctrl) != 0 {
 		delta := -ev.DY
 		if delta == 0 {
 			delta = ev.DX
