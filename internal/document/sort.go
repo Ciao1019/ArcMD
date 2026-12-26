@@ -61,12 +61,25 @@ func (e *Engine) SortTable(id string, col int, descending bool) {
 
 // naturalLess also recognizes formatted numbers occupying a whole table cell.
 func naturalLess(a, b string) bool {
-	if x, err := strconv.ParseFloat(strings.ReplaceAll(a, ",", ""), 64); err == nil {
-		if y, err := strconv.ParseFloat(strings.ReplaceAll(b, ",", ""), 64); err == nil {
+	if x, err := parseCellNumber(a); err == nil {
+		if y, err := parseCellNumber(b); err == nil {
 			return x < y
 		}
 	}
 	return CompareNaturalText(a, b) < 0
+}
+
+// parseCellNumber reads commas as thousands separators ("1,000"), except for a
+// single comma that cannot be one: "1,5" and "0,125" have a decimal comma.
+func parseCellNumber(s string) (float64, error) {
+	whole, fraction, found := strings.Cut(s, ",")
+	digits := strings.TrimLeft(whole, "+-")
+	grouped := len(fraction) >= 3 && (len(fraction) == 3 || !isDigit(fraction[3])) &&
+		len(digits) >= 1 && len(digits) <= 3 && digits[0] != '0'
+	if found && !grouped && !strings.ContainsAny(fraction, ",.") {
+		return strconv.ParseFloat(whole+"."+fraction, 64)
+	}
+	return strconv.ParseFloat(strings.ReplaceAll(s, ",", ""), 64)
 }
 
 // CompareNaturalText compares text case-insensitively, treating each run of

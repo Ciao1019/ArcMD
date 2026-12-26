@@ -37,6 +37,32 @@ func TestSortTable(t *testing.T) {
 	}
 }
 
+func TestSortTableCommas(t *testing.T) {
+	for _, tc := range []struct{ name, cells, want string }{
+		{"decimal comma", "12|1,5|3,25|-0,5|0,125", "-0,5|0,125|1,5|3,25|12"},
+		{"long decimal comma", "3,14159|3,2|1,23456", "1,23456|3,14159|3,2"},
+		{"thousands", "1,000|12|1,234,567|1,000.5|999.5", "12|999.5|1,000|1,000.5|1,234,567"},
+		{"decimal point", "12|1.5|3.25", "1.5|3.25|12"},
+	} {
+		rows := [][]string{{"n"}}
+		for _, cell := range strings.Split(tc.cells, "|") {
+			rows = append(rows, []string{cell})
+		}
+		table := DelimitedTable(rows)
+		d := New()
+		d.Blocks = []*Block{table}
+		e := NewEngine(d)
+		e.SortTable(table.ID, 0, false)
+		var got []string
+		for _, r := range e.Doc.Blocks[0].Children[1:] {
+			got = append(got, r.Children[0].Text())
+		}
+		if strings.Join(got, "|") != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.name, strings.Join(got, "|"), tc.want)
+		}
+	}
+}
+
 func TestCompareNaturalText(t *testing.T) {
 	for _, tc := range []struct {
 		a, b string
