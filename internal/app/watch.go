@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -597,10 +598,10 @@ func (a *App) conflictBarFor(d *document) {
 		return
 	}
 
-	msg := "「" + d.title() + i18n.T("」已在其他地方修改，这里还有未保存的修改。")
+	msg := fmt.Sprintf(i18n.T("「%s」已在其他地方修改，这里还有未保存的修改。"), d.title())
 	mine, theirs := i18n.T("保留我的修改"), i18n.T("使用磁盘上的版本")
 	if d.missing {
-		msg = "「" + d.title() + i18n.T("」的文件已被移动或删除，这里还有未保存的修改。")
+		msg = fmt.Sprintf(i18n.T("「%s」的文件已被移动或删除，这里还有未保存的修改。"), d.title())
 		mine, theirs = i18n.T("重新保存到原位置"), i18n.T("放弃修改并关闭")
 	}
 	ui.Row().Key("conflict").Style(s.Padding(10, 16), s.Gap(10), s.Align(s.Center), s.Background(s.Palette.Warning.Alpha(0.14))).Role(ui.RoleStatus).Children(func() {
