@@ -680,13 +680,16 @@ func TestSyncOfAFolderBehindALink(t *testing.T) {
 // Windows takes aux for a device. Another computer may have a folder of that
 // name, and the sync goes on with it.
 func TestSyncOfAFolderWithTheNameOfADevice(t *testing.T) {
+	if err := os.Mkdir(filepath.Join(t.TempDir(), "aux"), 0o755); err != nil {
+		t.Skipf("no such folder here: %v", err) // before Windows 11
+	}
 	d := newMirrorDemo(t)
 	root, _ := d.synced()
 	d.cloud["aux/x.md"] = "# x\n"
 	d.sync()
 	d.must(d.failed)
 	if _, err := os.Stat(filepath.Join(root, "aux", "x.md")); err != nil {
-		t.Skipf("no such folder here: %v", err)
+		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(root, "计划.md"), "# 计划\n\n第二版。\n")
 	d.sync()
