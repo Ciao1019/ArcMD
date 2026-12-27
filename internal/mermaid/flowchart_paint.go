@@ -30,7 +30,7 @@ type Ink struct {
 }
 
 // FlowTones is how many tones a palette has to offer.
-const FlowTones = 6
+const FlowTones = 9
 
 // PathVerb is a step of an outline: M and L take one point, C three.
 type PathVerb struct {

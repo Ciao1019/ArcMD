@@ -10,7 +10,8 @@ import (
 )
 
 // DiagramStyle colors Mermaid flowcharts: neutral cards and edges, and one tone
-// for each top-level subgraph in turn.
+// for each top-level subgraph in turn. Cards outside subgraphs take the tones
+// that are left, one for each branch.
 type DiagramStyle struct {
 	Card, CardLine, CardShadow style.Color
 	Edge                       style.Color
@@ -31,7 +32,10 @@ func (d *DiagramStyle) fillDefaults(p *Page, t *ui.Theme) {
 	set(&d.CardLine, p.MathBorder)
 	set(&d.CardShadow, p.MathShadow.Alpha(.5))
 	set(&d.Edge, p.Caption.Mix(t.Background, .25))
-	hues := [mermaid.FlowTones]style.Color{t.Accent, p.Callouts["purple"].Icon, t.Success, t.Warning, p.Callouts["green"].Icon, t.TextMuted}
+	hues := [mermaid.FlowTones]style.Color{
+		t.Accent, p.Callouts["purple"].Icon, t.Success, t.Warning, p.Callouts["green"].Icon, t.TextMuted,
+		p.Callouts["purple"].Icon.Mix(t.Danger, .5), t.Warning.Mix(t.Success, .3), t.Danger,
+	}
 	for i := range d.Tones {
 		set(&d.Tones[i].Fill, t.Background.Mix(hues[i], .07))
 		set(&d.Tones[i].Line, t.Background.Mix(hues[i], .35))

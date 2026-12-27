@@ -1226,7 +1226,8 @@ func pageStyle(dark bool) editor.Page {
 			"yellow": {Fill: style.Hex("#FFF5EB"), Border: style.Hex("#FED4A4"), Icon: style.Hex("#DE7802")},
 			"red":    {Fill: style.Hex("#FEF1F1"), Border: style.Hex("#FBBFBC"), Icon: style.Hex("#D83931")},
 		},
-		// A flowchart gives its subgraphs these tones in turn.
+		// A flowchart gives its subgraphs the first six of these tones in turn,
+		// and the branches of its other cards the ones that are left.
 		Diagram: editor.DiagramStyle{
 			Card:       style.Hex("#FFFFFF"),
 			CardLine:   style.Hex("#DADDE2"),
@@ -1239,6 +1240,9 @@ func pageStyle(dark bool) editor.Page {
 				{Fill: style.Hex("#FFF5EB"), Line: style.Hex("#FED4A4"), Ink: style.Hex("#B26206")},
 				{Fill: style.Hex("#EAF8F7"), Line: style.Hex("#A9E3DD"), Ink: style.Hex("#0F7A70")},
 				{Fill: style.Hex("#F5F6F7"), Line: style.Hex("#DEE0E3"), Ink: style.Hex("#646A73")},
+				{Fill: style.Hex("#FDF0F8"), Line: style.Hex("#F3B8DA"), Ink: style.Hex("#B02A7C")},
+				{Fill: style.Hex("#FCF8E0"), Line: style.Hex("#EBD987"), Ink: style.Hex("#856700")},
+				{Fill: style.Hex("#FEF1F1"), Line: style.Hex("#FBBFBC"), Ink: style.Hex("#C02A22")},
 			},
 		},
 		Whiteboard: editor.WhiteboardStyle{
@@ -1425,6 +1429,9 @@ func darkPageStyle() editor.Page {
 				{Fill: style.Hex("#352B22"), Line: style.Hex("#5E4830"), Ink: style.Hex("#F2B26B")},
 				{Fill: style.Hex("#20302F"), Line: style.Hex("#33524F"), Ink: style.Hex("#76D0C6")},
 				{Fill: style.Hex("#27282C"), Line: style.Hex("#3A3C42"), Ink: style.Hex("#A2A5AB")},
+				{Fill: style.Hex("#362636"), Line: style.Hex("#623E5B"), Ink: style.Hex("#F09ACB")},
+				{Fill: style.Hex("#333021"), Line: style.Hex("#5B532E"), Ink: style.Hex("#E3CB6B")},
+				{Fill: style.Hex("#382628"), Line: style.Hex("#663A3C"), Ink: style.Hex("#FF9490")},
 			},
 		},
 		Whiteboard: editor.WhiteboardStyle{
