@@ -36,6 +36,7 @@ func (e *Editor) layoutForView(o Options) {
 	}
 	batch := e.resizeBatch
 	e.layout(o)
+	e.awaitBoards()
 	e.resizeBatch, e.resizeRemaining = false, 0
 	// Reflow above the reading anchor changes its absolute scroll offset.
 	// Refresh the viewport at that new offset before painting, without doing
@@ -151,6 +152,7 @@ func (e *Editor) reanchorScroll(nextY float32) {
 		e.Scroll.SetY(nextY)
 		if e.scrollGlide.active {
 			e.scrollGlide.to = max(0, e.scrollGlide.to+dy)
+			e.scrollGlide.lastY = max(0, e.scrollGlide.lastY+dy)
 			e.scrollGlide.pending = nextY
 		}
 	}

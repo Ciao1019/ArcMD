@@ -239,23 +239,39 @@ func InferPropertyType(header string, values []string, isFirst bool) Property {
 		return prop
 	}
 
-	hasCommaTag := false
+	hasComma := false
+	hasMultiline := false
 	for _, s := range nonEmpty {
 		if strings.Contains(s, ",") {
-			hasCommaTag = true
-			break
+			hasComma = true
+		}
+		if strings.ContainsAny(s, "\r\n") {
+			hasMultiline = true
 		}
 	}
 	isStatusHeader := containsAnyWord(lowHeader, "status", "状态", "stage", "阶段", "state", "进度")
-	isTagHeader := containsAnyWord(lowHeader, "tag", "tags", "标签", "multi", "category", "分类", "label")
+	isTagHeader := !isStatusHeader && containsAnyWord(lowHeader, "tag", "tags", "标签", "multi", "category", "分类", "label")
+	isTextHeader := containsAnyWord(lowHeader,
+		"note", "notes", "remark", "remarks", "comment", "comments",
+		"desc", "description", "detail", "details", "summary", "memo", "body", "content", "text",
+		"备注", "说明", "描述", "详情", "摘要", "评论", "内容", "正文", "笔记",
+	)
 
-	if hasCommaTag || isTagHeader {
+	if isTagHeader && !isTextHeader && !hasMultiline {
 		seen := map[string]bool{}
 		var opts []SelectOption
+		tooLong := false
 		for _, s := range nonEmpty {
 			for _, part := range strings.Split(s, ",") {
 				tok := strings.TrimSpace(part)
-				if tok == "" || seen[strings.ToLower(tok)] || len([]rune(tok)) > 48 {
+				if tok == "" {
+					continue
+				}
+				if len([]rune(tok)) > 48 {
+					tooLong = true
+					break
+				}
+				if seen[strings.ToLower(tok)] {
 					continue
 				}
 				seen[strings.ToLower(tok)] = true
@@ -265,9 +281,12 @@ func InferPropertyType(header string, values []string, isFirst bool) Property {
 					Color: OptionColors[1+(len(opts)%(len(OptionColors)-1))],
 				})
 			}
+			if tooLong {
+				break
+			}
 		}
-		if len(opts) > 0 && len(opts) <= 24 {
-			if hasCommaTag || strings.Contains(lowHeader, "tag") || strings.Contains(lowHeader, "标签") || strings.Contains(lowHeader, "multi") {
+		if !tooLong && len(opts) > 0 && len(opts) <= 24 {
+			if hasComma || strings.Contains(lowHeader, "tag") || strings.Contains(lowHeader, "标签") || strings.Contains(lowHeader, "multi") {
 				prop.Type = PropMultiSelect
 				prop.Width = 170
 			} else {
@@ -280,7 +299,7 @@ func InferPropertyType(header string, values []string, isFirst bool) Property {
 	}
 
 	distinct := uniqueOrderedTokens(nonEmpty)
-	if len(distinct) > 0 && (isStatusHeader || (len(distinct) <= 12 && (len(nonEmpty) >= 2 && (len(distinct)*2 <= len(nonEmpty) || len(distinct) <= 6)))) {
+	if len(distinct) > 0 && (isStatusHeader || (!isTextHeader && !hasMultiline && !hasComma && len(distinct) <= 12 && len(nonEmpty) >= 2 && len(distinct)*2 <= len(nonEmpty))) {
 		maxLen := 0
 		for _, tok := range distinct {
 			if n := len([]rune(tok)); n > maxLen {
@@ -392,6 +411,7 @@ func ImportCSVIntoStore(s *Store, r io.Reader) (CSVImportResult, error) {
 	}
 	res.AddedProperties = added
 
+	defer s.holdRelationSyncs()() // one write for all rows
 	for _, row := range rows {
 		title := ""
 		cellProps := make(map[string]Value, len(props))
@@ -786,7 +806,7 @@ func buildInferredDatabaseFromCSV(title string, headers []string, rows [][]strin
 			}
 		}
 		p := InferPropertyType(h, vals, i == 0)
-		baseKey := uniqueSchemaPropKey(&Database{Properties: props}, p.Name)
+		baseKey := UniquePropertyKey(&Database{Properties: props}, p.Name)
 		if p.Type == PropTitle {
 			baseKey = "title"
 		}
@@ -876,16 +896,6 @@ func alignCSVColumnsToStore(s *Store, headers []string, rows [][]string) ([]Prop
 	colMap := make([]int, len(headers))
 	added := 0
 
-	findProp := func(name string) int {
-		low := strings.ToLower(strings.TrimSpace(name))
-		for i, p := range s.Database().Properties {
-			if strings.ToLower(p.Name) == low || strings.ToLower(p.Key) == low {
-				return i
-			}
-		}
-		return -1
-	}
-
 	for i, h := range headers {
 		trimmed := strings.TrimSpace(h)
 		if trimmed == "" {
@@ -905,7 +915,7 @@ func alignCSVColumnsToStore(s *Store, headers []string, rows [][]string) ([]Prop
 				continue
 			}
 		}
-		if idx := findProp(trimmed); idx >= 0 {
+		if _, idx := s.Database().propertyNamed(trimmed); idx >= 0 {
 			colMap[i] = idx
 			continue
 		}
@@ -916,7 +926,7 @@ func alignCSVColumnsToStore(s *Store, headers []string, rows [][]string) ([]Prop
 			}
 		}
 		inferred := InferPropertyType(trimmed, vals, false)
-		inferred.Key = uniqueSchemaPropKey(s.Database(), trimmed)
+		inferred.Key = UniquePropertyKey(s.Database(), trimmed)
 		if err := s.AddProperty(inferred); err != nil {
 			colMap[i] = -1
 			continue

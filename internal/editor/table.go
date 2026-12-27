@@ -848,6 +848,10 @@ func (e *Editor) paintTableOverlay(p *ui.Painter, bounds ui.Rect, only string) {
 				}
 			})
 		}
+		if e.ReadOnly {
+			// Only the selection shows: the bars and pins below change the table.
+			continue
+		}
 		for i := 0; i < len(d.cols)-1; i++ {
 			cb := columnBar(d, i)
 			cx := e.tableColVisualDX(d.id, i)
@@ -1855,7 +1859,7 @@ func (e *Editor) tableToolbar(surface ui.Element, layoutUpdate *ui.Signal[uint64
 }
 
 func (e *Editor) tableDeleteButton(remove string) {
-	del := ui.ButtonBase().Key("table:delete").Style(style.Width(24), style.Height(24)).Style(style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Label(remove).Tooltip(remove + " (⌫)").KeepFocus()
+	del := ui.ButtonBase().Key("table:delete").Style(style.Width(24), style.Height(24)).Style(style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Label(remove).Tooltip(remove + i18n.Keys(" (⌫)")).KeepFocus()
 	del.OnHover(func(in bool) {
 		e.tableDanger = in
 		e.repaintSurfaces()

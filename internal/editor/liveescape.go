@@ -57,9 +57,16 @@ func removeEscape(b *document.Block, at int) {
 // the same caret. Restore that pending state only when undoing a tracked
 // escape, never for pasted text or an arbitrary selection replacement.
 func (e *Editor) Undo() {
+	if e.clearCaretMenu() {
+		e.invalidate()
+	}
 	if e.Composing() {
+		untouched := e.markUntouched
 		e.cancelPreedit()
-		return
+		if !untouched {
+			return
+		}
+		e.invalidate()
 	}
 	rev := e.Revision()
 	old := e.LeafAt(e.Caret)
@@ -86,6 +93,9 @@ func (e *Editor) Undo() {
 }
 
 func (e *Editor) Redo() {
+	if e.clearCaretMenu() {
+		e.invalidate()
+	}
 	before := e.Doc
 	owner := e.Engine.LeafAt(e.Caret).Owner
 	original, visible := e.tableDeleteOrigin(owner)

@@ -736,7 +736,7 @@ func TestExternalCleanMissingMarksDirtyDocAndSkipsInFlightSave(t *testing.T) {
 	}
 	tt.Frame()
 	if !tt.HasText("重新保存到原位置") {
-		t.Fatalf("expected conflictBar recovery action after skipped clean: %v", tt.Texts())
+		t.Fatalf("expected the strip's recovery action after skipped clean: %v", tt.Texts())
 	}
 
 	// Restoring the missing external doc via keepMine should also refresh an open Library card.

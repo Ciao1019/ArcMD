@@ -2251,6 +2251,11 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 		st.busyCmd = ""
 		st.busyLabel = ""
 		defer a.runQueuedPluginSync(p.Manifest.ID, st)
+		for _, d := range a.residentDocuments() {
+			if d.missing { // unless the file could not be moved to the trash
+				a.withDocument(d, a.checkDisk)
+			}
+		}
 		showDiscovery := p.Manifest.ID == cloudSyncPluginID && cmdID == "test-connection" && a.cloudDiscoveryCurrent(discoveryGen)
 		if err != nil {
 			st.err = err.Error()
@@ -3648,7 +3653,8 @@ func inspectLocalSpaceFiles(root string) (fileCount int, starterRel string, err 
 			return fileCount, "", readErr
 		}
 		text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-		if text == starter || text == starterEnglish {
+		// ArcMD for another system names other keys, and so did earlier versions.
+		if slices.Contains([]string{starter, starterEnglish, i18n.PCKeys(starter), i18n.PCKeys(starterEnglish)}, text) {
 			starterRel = singleRel
 		}
 	}

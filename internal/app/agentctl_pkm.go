@@ -1838,8 +1838,10 @@ func resolveHistoryVersion(versions []history.Version, spec string) (history.Ver
 		}
 		return history.Version{}, 0, fmt.Errorf("version index %d out of range (1..%d)", idx, len(versions))
 	}
+	// A version that came to stay since it was listed has a ~ in its name now.
+	bare := func(file string) string { return strings.Replace(file, "~", "", 1) }
 	for i, v := range versions {
-		if v.File == s || strings.TrimSuffix(v.File, vault.FileExt(v.File)) == s {
+		if bare(v.File) == bare(s) || strings.TrimSuffix(v.File, vault.FileExt(v.File)) == s {
 			return v, i + 1, nil
 		}
 	}
@@ -2193,12 +2195,17 @@ func (a *App) ctlHistoryRestore(raw []byte) (any, error) {
 		return nil, err
 	}
 
-	// Snapshot current state before restoring so no data is ever lost.
-	if cur, cErr := a.readCurrentTextForHistory(sp, rel); cErr == nil && cur != "" {
-		_ = history.Record(histRoot, rel, cur, time.Now().Add(-time.Second), true)
+	if err := a.documentForControl(sp, rel).refusesControl(); err != nil {
+		return nil, err
 	}
 
 	k := docKind(rel)
+	// Snapshot current state before restoring so no data is ever lost.
+	// commitMarkdownForControl does that for a page.
+	if cur, cErr := a.readCurrentTextForHistory(sp, rel); k != "markdown" && cErr == nil && cur != "" {
+		_ = history.Retain(histRoot, rel, cur, time.Now())
+	}
+
 	switch k {
 	case "markdown":
 		restoredText, dErr := decodeHistoryText(ver.File, rawTarget)
@@ -2215,7 +2222,7 @@ func (a *App) ctlHistoryRestore(raw []byte) (any, error) {
 		}
 		if res := a.residentDocument(sp.ID, rel); res != nil && res.isWhiteboard() && res.loadErr == nil {
 			res.board.ReplaceScene(scene.Clone(), true)
-			if err := res.write(true); err != nil {
+			if err := res.saveForControl(); err != nil {
 				return nil, err
 			}
 		} else {
@@ -2232,11 +2239,7 @@ func (a *App) ctlHistoryRestore(raw []byte) (any, error) {
 			return nil, err
 		}
 		if res := a.residentDocument(sp.ID, rel); res != nil && res.isDatabase() && res.loadErr == nil {
-			reloaded := openDatabaseDocument(sp, rel, rawTarget)
-			if reloaded.loadErr == nil {
-				res.dbView = reloaded.dbView
-				res.diskText = rawTarget
-			}
+			a.withDocument(res, func() { a.replaceDoc(rawTarget) })
 		}
 		a.noteExternalWrite(sp, rel)
 	default:
@@ -2417,7 +2420,7 @@ func (a *App) buildMarkdownPDFBytes(d *document) ([]byte, int, error) {
 	if d == nil || d.ed == nil {
 		return nil, 0, errors.New("markdown document unavailable for PDF export")
 	}
-	d.ed.UnmarkText()
+	d.ed.LeavePreedit()
 	d.ed.FlushNoteSection()
 	doc := a.documentForExport(d)
 	if doc == nil {
@@ -2447,23 +2450,27 @@ func (a *App) buildMarkdownPDFBytes(d *document) ([]byte, int, error) {
 	ed := editor.FromDocument(doc)
 	latinFamily := a.prefs.BodyLatinFamily()
 	opts := editor.Options{
-		Width:            paperWidth,
-		Theme:            documentTheme(false),
-		Page:             pageStyle(false),
-		FontSize:         a.prefs.ReadingSize(),
-		LineHeight:       a.prefs.ReadingLine(),
-		FontFamily:       a.prefs.BodyBaseFamily(),
-		LatinFontFamily:  latinFamily,
-		CodeFontFamily:   a.prefs.CodeFamily(),
-		PDFBodyFont:      a.prefs.FontFamily != "",
-		PDFBodyLatinFont: latinFamily != "",
-		PDFCodeFont:      a.prefs.CodeFontFamily != "",
-		LoadImage:        func(url string) editor.ImageResource { return a.pdfImageResource(d, url) },
-		LoadRawImage:     func(url string) image.Image { return a.pdfRawImage(d, url) },
-		LoadNoteSection:  func(ref string) (editor.NoteSection, error) { return a.loadNoteSectionForPDF(d, ref) },
-		LoadWhiteboard:   func(url string) (*whiteboard.Scene, uint64, error) { return a.loadWhiteboardFor(d, url) },
-		LoadPDF:          func(url string) (*pdfdoc.Document, uint64, error) { return a.loadPDFFor(d, url) },
-		LoadBook:         func(url string) (*bookdoc.Document, uint64, error) { return a.loadBookFor(d, url) },
+		Width:             paperWidth,
+		Theme:             documentTheme(false),
+		Page:              pageStyle(false),
+		FontSize:          a.prefs.ReadingSize(),
+		LineHeight:        a.prefs.ReadingLine(),
+		FontFamily:        a.prefs.BodyBaseFamily(),
+		LatinFontFamily:   latinFamily,
+		LatinXHeightRatio: a.latinXHeightRatio(),
+		CodeFontFamily:    a.prefs.CodeFamily(),
+		PDFBodyFont:       a.prefs.FontFamily != "",
+		PDFBodyLatinFont:  latinFamily != "",
+		PDFCodeFont:       a.prefs.CodeFontFamily != "",
+		NoVisualAutoSpace: !a.prefs.VisualAutoSpace(),
+		NoSmartWrap:       !a.prefs.SmartWrap(),
+		ParagraphIndent:   a.prefs.ParagraphIndent,
+		LoadImage:         func(url string) editor.ImageResource { return a.pdfImageResource(d, url) },
+		LoadRawImage:      func(url string) image.Image { return a.pdfRawImage(d, url) },
+		LoadNoteSection:   func(ref string) (editor.NoteSection, error) { return a.loadNoteSectionForPDF(d, ref) },
+		LoadWhiteboard:    func(url string) (*whiteboard.Scene, uint64, error) { return a.loadWhiteboardFor(d, url) },
+		LoadPDF:           func(url string) (*pdfdoc.Document, uint64, error) { return a.loadPDFFor(d, url) },
+		LoadBook:          func(url string) (*bookdoc.Document, uint64, error) { return a.loadBookFor(d, url) },
 		LoadDatabase: func(target string) (*database.Store, dbview.Options, uint64, error) {
 			return a.loadDatabaseFor(d, target)
 		},
@@ -2544,7 +2551,7 @@ func (a *App) buildMDZArchiveForControl(d *document) ([]byte, int, error) {
 	if d == nil || d.ed == nil {
 		return nil, 0, errors.New("markdown document unavailable for MDZ export")
 	}
-	d.ed.UnmarkText()
+	d.ed.LeavePreedit()
 	root, nameOnDisk, err := fileLocation(d.space, d.rel)
 	if err != nil {
 		return nil, 0, err

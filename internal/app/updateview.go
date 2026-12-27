@@ -827,41 +827,43 @@ func (a *App) whatsNewDocumentView(cardWidth float32) {
 	}
 	u.whatsNewEd.ReadOnly = true
 	opts := editor.Options{
-		FontSize:         a.prefs.ReadingSize(),
-		LineHeight:       a.prefs.ReadingLine(),
-		Zoom:             a.pageZoom(),
-		DisableWheelZoom: a.prefs.DisableWheelZoom,
-		OnZoom:           a.setPageZoom,
-
-		FontFamily:      a.prefs.BodyBaseFamily(),
-		LatinFontFamily: a.prefs.BodyLatinFamily(),
-		CodeFontFamily:  a.prefs.CodeFamily(),
-		FontRevision:    a.fonts.revision,
-		DocTitle:        a.whatsNewTitle(),
-		HideFrontmatter: true,
-		Column:          a.prefs.Column(),
-		FullWidth:       a.prefs.FullWidth(),
-		CopyPlainText:   a.prefs.CopyPlainText,
-		CodeNoWrap:      a.prefs.CodeNoWrap,
-		CodeMaxHeight:   a.prefs.CodeMaxHeight,
-		ImageMaxHeight:  a.prefs.ImageMaxHeight,
-		Resizing:        a.qa.resizing || a.dockSliding || a.sidebarResize.dragging,
-		Width:           cardWidth,
-		Theme:           c.Theme(),
-		Page:            a.pageStyle(a.paperDark),
-		OpenLink:        a.openUpdatePage,
-		DirectLinks:     true,
-		ReadOnlyNotice:  i18n.T("内置更新日志仅支持阅读，无法编辑"),
-		DrawAnnotations: a.prefs.DrawAnnotations,
-		Bindings:        a.editorBindings(),
-		Outline:         !a.prefs.OutlineClosed,
-		SetOutline:      a.setOutline,
-		OutlineWidth:    a.prefs.EffectiveOutlineWidth(),
-		SetOutlineWidth: a.setOutlineWidth,
-		OutlineDensity:  a.prefs.OutlineDensity,
-		OutlineRight:    a.prefs.OutlineOnRight(),
-		Minimap:         a.prefs.Minimap,
-		Reserved:        a.reservedKeys(),
+		FontSize:          a.prefs.ReadingSize(),
+		LineHeight:        a.prefs.ReadingLine(),
+		Zoom:              a.pageZoom(),
+		DisableWheelZoom:  a.prefs.DisableWheelZoom,
+		OnZoom:            a.setPageZoom,
+		FontFamily:        a.prefs.BodyBaseFamily(),
+		LatinFontFamily:   a.prefs.BodyLatinFamily(),
+		LatinXHeightRatio: a.latinXHeightRatio(),
+		CodeFontFamily:    a.prefs.CodeFamily(),
+		FontRevision:      a.fonts.revision,
+		DocTitle:          a.whatsNewTitle(),
+		HideFrontmatter:   true,
+		Column:            a.prefs.Column(),
+		FullWidth:         a.prefs.FullWidth(),
+		NoVisualAutoSpace: !a.prefs.VisualAutoSpace(),
+		NoSmartWrap:       !a.prefs.SmartWrap(),
+		CopyPlainText:     a.prefs.CopyPlainText,
+		CodeNoWrap:        a.prefs.CodeNoWrap,
+		CodeMaxHeight:     a.prefs.CodeMaxHeight,
+		ImageMaxHeight:    a.prefs.ImageMaxHeight,
+		Resizing:          a.qa.resizing || a.dockSliding || a.sidebarResize.dragging,
+		Width:             cardWidth,
+		Theme:             c.Theme(),
+		Page:              a.pageStyle(a.paperDark),
+		OpenLink:          a.openUpdatePage,
+		DirectLinks:       true,
+		ReadOnlyNotice:    i18n.T("内置更新日志仅支持阅读，无法编辑"),
+		DrawAnnotations:   a.prefs.DrawAnnotations,
+		Bindings:          a.editorBindings(),
+		Outline:           !a.prefs.OutlineClosed,
+		SetOutline:        a.setOutline,
+		OutlineWidth:      a.prefs.EffectiveOutlineWidth(),
+		SetOutlineWidth:   a.setOutlineWidth,
+		OutlineDensity:    a.prefs.OutlineDensity,
+		OutlineRight:      a.prefs.OutlineOnRight(),
+		Minimap:           a.prefs.Minimap,
+		Reserved:          a.reservedKeys(),
 	}
 	ui.Column().Key("page").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 		editor.View(u.whatsNewEd, opts)
@@ -891,7 +893,7 @@ func (a *App) whatsNewDocumentView(cardWidth float32) {
 				updated.CodeMaxHeight = a.prefs.CodeMaxHeight
 				updated.ImageMaxHeight = a.prefs.ImageMaxHeight
 				updated.Resizing = next.resizing
-				updated.Theme = c.Theme()
+				updated.Theme = a.documentTheme(a.paperDark)
 				updated.Page = a.pageStyle(a.paperDark)
 				updated.DrawAnnotations = a.prefs.DrawAnnotations
 				updated.Bindings = a.editorBindings()
@@ -925,7 +927,7 @@ func (a *App) whatsNewCorner() {
 			a.pageZoomButton(nil)
 		}
 		a.pageWidthButton(nil)
-		find := iconButton("whats-new-find", iconSearch, i18n.T("在文档中查找"), i18n.T("在文档中查找")+"  ⌘F", false)
+		find := iconButton("whats-new-find", iconSearch, i18n.T("在文档中查找"), i18n.T("在文档中查找")+i18n.Keys("  ⌘F"), false)
 		if _, open := u.whatsNewEd.FindQuery(); open {
 			find.Style(style.Background(glass(t)))
 		}

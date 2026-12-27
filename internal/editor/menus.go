@@ -305,8 +305,10 @@ func (e *Editor) tint(name string) mygostyle.Color {
 
 var popoverTransition = mygostyle.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Opacity: true, Pose: true}), mygostyle.Enter(mygostyle.Opacity(0.9)))
 
-func slidingPill(match any, fill mygostyle.Color, radius float32) {
-	ui.Box().Key("active-pill").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Radius(radius), mygostyle.Background(fill), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 95 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Match: match})).PassThrough(true)
+// slidingPill is the fill behind the active row: matched across rows, it
+// flies to whichever row is active over anim.
+func slidingPill(match any, fill mygostyle.Color, radius float32, anim ui.Animation) {
+	ui.Box().Key("active-pill").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Radius(radius), mygostyle.Background(fill), ui.Animate(&ui.Transition{Animation: anim, Position: true, Size: true, Colors: true, Shadow: true, Match: match})).PassThrough(true)
 
 }
 
@@ -1047,7 +1049,11 @@ func blockSideMenuHeight(b *document.Block, sub string) float32 {
 	}
 	h := float32(80)
 	if b.Kind != "code" && b.Kind != "callout" && b.Kind != "rule" && b.Kind != "table" && b.Kind != "columns" {
-		h += 111
+		if b.Kind == "image" {
+			h += 111
+		} else {
+			h += 143
+		}
 	}
 	return h
 }
@@ -1260,9 +1266,17 @@ func (e *Editor) blockMenu(surface ui.Element) {
 								if b.Kind != "code" && b.Kind != "callout" && b.Kind != "rule" && b.Kind != "table" && b.Kind != "columns" {
 									isCompactCard := e.compactCardEmbedAt(b)
 									pairedCard := isCompactCard && e.isCompactCardInPair(id)
-									for _, a := range []struct{ key, label, value string }{{"al-l", i18n.T("左对齐"), "left"}, {"al-c", i18n.T("居中对齐"), "center"}, {"al-r", i18n.T("右对齐"), "right"}} {
+									alignItems := []struct{ key, label, value string }{
+										{"al-l", i18n.T("左对齐"), "left"},
+										{"al-c", i18n.T("居中对齐"), "center"},
+										{"al-r", i18n.T("右对齐"), "right"},
+									}
+									if b.Kind != "image" {
+										alignItems = append(alignItems, struct{ key, label, value string }{"al-j", i18n.T("两端对齐"), "justify"})
+									}
+									for _, a := range alignItems {
 										on := !pairedCard && (b.Align == a.value || a.value == "left" && b.Align == "")
-										icon := map[string]*ui.SVG{"left": iconAlignLeft, "center": iconAlignCenter, "right": iconAlignRight}[a.value]
+										icon := map[string]*ui.SVG{"left": iconAlignLeft, "center": iconAlignCenter, "right": iconAlignRight, "justify": iconAlignJustify}[a.value]
 										e.glassMenuRow(a.key, icon, mygostyle.Color{}, a.label, "", glassRowOpts{checked: on}, pal).OnClick(func() {
 											if isCompactCard {
 												act(func() { e.SetCardEmbedAlign(id, a.value) })()
@@ -1368,7 +1382,8 @@ func (e *Editor) selectionBar(surface ui.Element) {
 	canFormat := e.canInlineFormat()
 	canComment := e.onCommentSelection != nil && e.CanCommentSelection()
 	// TeX source has no rich-text marks, and the bar can cover its popover.
-	if (!e.focused && !menuWasOpen) || sel.Start == sel.End || sel == e.cellTabSelection || e.dragging || e.inlineEditing != "" || e.slashOpen || e.mark != nil || e.menuOpen || e.linkOpen || e.ctxMenuOpen || (!canFormat && !canComment) {
+	// Phone uses compact phoneSelectionBar instead of the 486px desktop bar.
+	if e.phone || (!e.focused && !menuWasOpen) || sel.Start == sel.End || sel == e.cellTabSelection || e.dragging || e.inlineEditing != "" || e.slashOpen || e.mark != nil || e.menuOpen || e.linkOpen || e.ctxMenuOpen || (!canFormat && !canComment) {
 		e.selTurnOpen, e.selAlignOpen = false, false
 		e.annotatePanel = false
 		return
@@ -1475,12 +1490,20 @@ func (e *Editor) selectionBar(surface ui.Element) {
 				}
 			})
 			sep()
-			align := map[string]*ui.SVG{"center": iconAlignCenter, "right": iconAlignRight}[leaf.Block.Align]
+			align := map[string]*ui.SVG{"center": iconAlignCenter, "right": iconAlignRight, "justify": iconAlignJustify}[leaf.Block.Align]
 			if align == nil {
 				align = iconAlignLeft
 			}
 			drop("float:align", i18n.T("对齐方式"), align, &e.selAlignOpen, func(m *PopupMenu) {
-				for _, a := range []struct{ name, value string }{{i18n.T("左对齐"), "left"}, {i18n.T("居中对齐"), "center"}, {i18n.T("右对齐"), "right"}} {
+				alignOpts := []struct{ name, value string }{
+					{i18n.T("左对齐"), "left"},
+					{i18n.T("居中对齐"), "center"},
+					{i18n.T("右对齐"), "right"},
+				}
+				if leaf.Block.Kind != "cell" && leaf.Block.Kind != "image" {
+					alignOpts = append(alignOpts, struct{ name, value string }{i18n.T("两端对齐"), "justify"})
+				}
+				for _, a := range alignOpts {
 					GlassChoiceItem(m, a.name, leaf.Block.Align == a.value || a.value == "left" && leaf.Block.Align == "").OnClick(func() {
 						e.Engine.Align(a.value)
 						e.Focus()

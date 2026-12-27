@@ -509,11 +509,26 @@ func (a *App) appendCommands(out []action) []action {
 			cmd(i18n.T("重置小海狸位置"), "", a.resetPetPosition)
 		}
 	}
-	space := i18n.T("开启中英文自动加空格")
-	if a.prefs.AutoSpace {
-		space = i18n.T("关闭中英文自动加空格")
+	curSpaceMode := a.prefs.EffectiveAutoSpaceMode()
+	if curSpaceMode != prefs.AutoSpaceVisual {
+		cmd(i18n.T("中英文留白：视觉留白"), "", func() { a.prefs.SetAutoSpaceMode(prefs.AutoSpaceVisual); a.savePrefs() })
 	}
-	cmd(space, "", func() { a.prefs.AutoSpace = !a.prefs.AutoSpace; a.savePrefs() })
+	if curSpaceMode != prefs.AutoSpaceInsert {
+		cmd(i18n.T("中英文留白：写入空格"), "", func() { a.prefs.SetAutoSpaceMode(prefs.AutoSpaceInsert); a.savePrefs() })
+	}
+	if curSpaceMode != prefs.AutoSpaceOff {
+		cmd(i18n.T("关闭中英文自动留白"), "", func() { a.prefs.SetAutoSpaceMode(prefs.AutoSpaceOff); a.savePrefs() })
+	}
+	smartWrapCmd := i18n.T("开启智能断行优化")
+	if a.prefs.SmartWrap() {
+		smartWrapCmd = i18n.T("关闭智能断行优化")
+	}
+	cmd(smartWrapCmd, "", func() { a.prefs.NoSmartWrap = !a.prefs.NoSmartWrap; a.savePrefs() })
+	indentCmd := i18n.T("开启正文首行缩进")
+	if a.prefs.ParagraphIndent {
+		indentCmd = i18n.T("关闭正文首行缩进")
+	}
+	cmd(indentCmd, "", func() { a.prefs.ParagraphIndent = !a.prefs.ParagraphIndent; a.savePrefs() })
 	copyPlain := i18n.T("开启默认复制去除 Markdown 格式")
 	if a.prefs.CopyPlainText {
 		copyPlain = i18n.T("关闭默认复制去除 Markdown 格式")
@@ -603,7 +618,7 @@ func (a *App) appendCommands(out []action) []action {
 	if a.doc != nil && a.doc.supportsComments() {
 		cmd(i18n.T("显示/隐藏批注栏"), a.keyLabel("comments"), a.toggleCommentsPanel)
 		if a.canStartComment(a.doc) && a.doc.ed.CanCommentSelection() {
-			cmd(i18n.T("为选中文本添加批注"), "Cmd+Alt+C", func() {
+			cmd(i18n.T("为选中文本添加批注"), combo(ui.Cmd|ui.Alt, ui.KeyC).Label(), func() {
 				a.doc.ed.TriggerCommentSelection()
 			})
 		}
@@ -665,10 +680,10 @@ func (a *App) appendCommands(out []action) []action {
 	cmd(auto, "", a.toggleAutoUpdate)
 	cmd(i18n.T("刷新文档列表"), "", a.refreshTree)
 	if a.canGo(-1) {
-		cmd(i18n.T("后退"), "⌘[", func() { a.goHistory(-1) })
+		cmd(i18n.T("后退"), i18n.Keys("⌘["), func() { a.goHistory(-1) })
 	}
 	if a.canGo(1) {
-		cmd(i18n.T("前进"), "⌘]", func() { a.goHistory(1) })
+		cmd(i18n.T("前进"), i18n.Keys("⌘]"), func() { a.goHistory(1) })
 	}
 	if a.doc != nil {
 		rel := a.doc.rel
@@ -709,7 +724,7 @@ func (a *App) appendCommands(out []action) []action {
 				cmd(i18n.T("三栏合并当前冲突…"), "", func() { a.openMergeForDiskConflict(a.doc) })
 			}
 			cmd(i18n.T("保留我的修改"), "", a.keepMine)
-			danger(i18n.T("使用磁盘上的版本（放弃我的修改）"), "⌘R", a.useDisk)
+			danger(i18n.T("使用磁盘上的版本（放弃我的修改）"), i18n.Keys("⌘R"), a.useDisk)
 		case a.doc.missing:
 			cmd(i18n.T("重新保存到原位置"), "", a.keepMine)
 			danger(i18n.T("放弃修改并关闭"), "", a.useDisk)
@@ -720,7 +735,7 @@ func (a *App) appendCommands(out []action) []action {
 		}
 		if a.doc.isPDF() {
 			cmd(i18n.T("在 PDF 中查找…"), a.keyLabel("find"), func() { a.doc.pdf.OpenFind() })
-			cmd(i18n.T("PDF：适应宽度"), "⌘0", func() {
+			cmd(i18n.T("PDF：适应宽度"), i18n.Keys("⌘0"), func() {
 				a.doc.pdf.FitMode = editor.PDFFitWidth
 				a.doc.pdf.Zoom = 1.0
 			})
@@ -786,8 +801,8 @@ func (a *App) appendCommands(out []action) []action {
 			cmd(i18n.T("导出 SVG 文件"), "", func() { a.exportWhiteboardSVG(wbDoc) })
 			cmd(i18n.T("适应画布"), "", func() { a.doc.board.FitToContent(ui.Rect{}) })
 			if !a.doc.boardReadOnly {
-				cmd(i18n.T("撤销"), "⌘Z", func() { a.doc.board.Undo() })
-				cmd(i18n.T("重做"), "⇧⌘Z", func() { a.doc.board.Redo() })
+				cmd(i18n.T("撤销"), i18n.Keys("⌘Z"), func() { a.doc.board.Undo() })
+				cmd(i18n.T("重做"), i18n.Keys("⇧⌘Z"), func() { a.doc.board.Redo() })
 			}
 		} else if a.doc.isDatabase() {
 			dbDoc := a.doc
@@ -796,17 +811,17 @@ func (a *App) appendCommands(out []action) []action {
 				cmd(i18n.T("向当前数据库导入 CSV…"), "", func() { a.pickAndImportCSV(dbDoc) })
 				cmd(i18n.T("新建记录"), "", func() {
 					if rec, err := dbDoc.dbView.Store.CreateRecord(i18n.T("无标题"), nil, ""); err == nil && rec != nil {
-						dbDoc.dbDirtySnapshot = true
-						a.refreshTree()
-						a.refreshSearch()
+						a.databaseOptionsFor(dbDoc).OnAfterCreate(rec)
 					}
 				})
-				cmd(i18n.T("撤销"), "⌘Z", func() {
+				cmd(i18n.T("撤销"), i18n.Keys("⌘Z"), func() {
 					if paths, ok := dbDoc.dbView.Store.Undo(); ok {
 						a.syncDatabaseEditsToDocs(sp, dbDoc, dbDoc.dbView.Store, paths)
+					} else if msg := dbDoc.dbView.Store.UndoBlockedMessage(); msg != "" {
+						a.notify("%s", msg)
 					}
 				})
-				cmd(i18n.T("重做"), "⇧⌘Z", func() {
+				cmd(i18n.T("重做"), i18n.Keys("⇧⌘Z"), func() {
 					if paths, ok := dbDoc.dbView.Store.Redo(); ok {
 						a.syncDatabaseEditsToDocs(sp, dbDoc, dbDoc.dbView.Store, paths)
 					}
@@ -1234,7 +1249,7 @@ func (a *App) paletteView() {
 					empty := i18n.T("没有匹配的结果")
 					switch {
 					case p.bookmarks && len(a.state.Bookmarks) == 0:
-						empty = i18n.T("还没有书签 · 按 ") + a.firstKey("bookmark") + i18n.T(" 标记当前段落")
+						empty = i18n.T("还没有书签 · 按 ") + a.bookmarkKey() + i18n.T(" 标记当前段落")
 					case p.bookmarks:
 						empty = i18n.T("没有匹配的书签")
 					}
@@ -1283,7 +1298,7 @@ func (a *App) paletteView() {
 									return
 								}
 								if act.hint != "" {
-									ui.Text(act.hint).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+									ui.Text(act.hint).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0), style.MaxWidth(style.Percent(60)))
 								}
 								return
 							}
@@ -1293,7 +1308,7 @@ func (a *App) paletteView() {
 								ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 									ui.Text(act.title).Style(style.Grow(1), style.SingleLine(true), style.MinWidth(0))
 									if act.hint != "" {
-										ui.Text(act.hint).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+										ui.Text(act.hint).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0), style.MaxWidth(style.Percent(60)))
 									}
 								})
 								s, m := act.snippet, act.match
@@ -1400,8 +1415,8 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("全部展开"), "", after(ed.UnfoldAll))
 	cmd(i18n.T("合并选中的单元格"), "", after(ed.MergeSelectedCells))
 	cmd(i18n.T("拆分单元格"), "", after(ed.SplitCaretCell))
-	cmd(i18n.T("撤销"), "⌘Z", after(ed.Undo))
-	cmd(i18n.T("重做"), "⇧⌘Z", after(ed.Redo))
+	cmd(i18n.T("撤销"), i18n.Keys("⌘Z"), after(ed.Undo))
+	cmd(i18n.T("重做"), i18n.Keys("⇧⌘Z"), after(ed.Redo))
 	cmd(i18n.T("加粗"), a.keyLabel("bold"), after(func() { ed.Wrap("**") }))
 	cmd(i18n.T("斜体"), a.keyLabel("italic"), after(func() { ed.Wrap("*") }))
 	cmd(i18n.T("删除线"), a.keyLabel("strike"), after(func() { ed.Wrap("~~") }))

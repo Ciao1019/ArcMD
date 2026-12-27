@@ -397,7 +397,6 @@ func (a *App) toggleDim() {
 // top to drag the window by and to leave.
 func (a *App) focusView() {
 	c := ui.Current()
-	t := c.Theme()
 	ui.Column().Key("focus").Style(s.Grow(1), s.MinWidth(0), s.Padding(0, 8, 8, 8)).Children(func() {
 		top := ui.Row().Key("focus-bar").Style(
 			s.Height(func() float32 { return max(c.TitleBar().Get().Height, 36) }),
@@ -462,7 +461,7 @@ func (a *App) focusView() {
 				})
 			})
 		})
-		card := ui.Themed(func() *ui.Theme { a.watchModel(); return a.documentTheme(a.paperDark) }).Key("card").Style(s.Grow(1), s.MinHeight(0), s.Radius(10), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: cardShadow(t)}), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.35)), s.Overflow(s.Clip))
+		card := ui.Themed(func() *ui.Theme { a.watchModel(); return a.documentTheme(a.paperDark) }).Key("card").Style(s.Grow(1), s.MinHeight(0), s.Radius(10), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: cardShadowTone}), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.35)), s.Overflow(s.Clip))
 		card.Children(func() {
 			ui.DynamicOn(func() documentPresentation { return a.pagePresentation(a.doc) }, func(documentPresentation) {
 				if a.updates.whatsNewOpen {
@@ -522,6 +521,7 @@ func b2f(b bool) float32 {
 // editor's configuration without unmounting its native input client.
 func (a *App) documentEditor(d *document, width float32, focus bool) {
 	editor.View(d.ed, a.editorOptionsFor(width, focus, d))
+	a.watchStores(d, d.editors)
 	if pos := d.sourceReturn; pos != nil && pos.anchor.BlockID == "" {
 		// Pending reveals take effect during the first rich layout.
 		ui.Current().After(0, func() {
@@ -566,7 +566,7 @@ func (a *App) documentEditor(d *document, width float32, focus bool) {
 			commentPopOpen:   d.commentsPopoverOpen,
 			commentComposing: d.commentsComposing,
 			canComment:       a.canStartComment(d),
-			dark:             ui.Current().Theme().Dark,
+			dark:             a.paperDarkForDoc(d),
 			readOnly:         d.ed.ReadOnly,
 			resizing:         a.dockSliding || a.qa.resizing || a.splitResizing || a.sidebarResize.dragging,
 		}
@@ -628,13 +628,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		uploadToHost = func(id string, inlineAt int, url string) { a.uploadSingleImageToHost(d, id, inlineAt, url) }
 	}
 
-	dark := a.paperDark
-	if a.inWindow(d) {
-		if c := ui.Current(); c != nil {
-			dark = c.Theme().Dark
-		}
-	}
-
+	dark := a.paperDarkForDoc(d)
 	opts := editor.Options{
 		OnDocumentChange:   func() { a.onEditorDocumentChange(d) },
 		BookmarkGeneration: a.bookmarkGen,
@@ -646,6 +640,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		OnActivity:         a.petOnActivity,
 		FontFamily:         a.prefs.BodyBaseFamily(),
 		LatinFontFamily:    a.prefs.BodyLatinFamily(),
+		LatinXHeightRatio:  a.latinXHeightRatio(),
 		CodeFontFamily:     a.prefs.CodeFamily(),
 		FontRevision:       a.fonts.revision,
 		DocTitle:           docTitle,
@@ -655,7 +650,10 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		Column:             a.prefs.Column(),
 		FullWidth:          a.prefs.FullWidth(),
 		NoAutoPair:         a.prefs.NoAutoPair,
-		AutoSpace:          a.prefs.AutoSpace,
+		AutoSpace:          a.prefs.InsertsAutoSpace(),
+		NoVisualAutoSpace:  !a.prefs.VisualAutoSpace(),
+		NoSmartWrap:        !a.prefs.SmartWrap(),
+		ParagraphIndent:    a.prefs.ParagraphIndent,
 		CopyPlainText:      a.prefs.CopyPlainText,
 		DecodePastedURLs:   a.prefs.DecodePastedURLs,
 		CodeNoWrap:         a.prefs.CodeNoWrap,
@@ -746,8 +744,9 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		Minimap:               a.prefs.Minimap,
 		Bookmarks:             a.marksOf(d),
 		LoadWhiteboard:        func(url string) (*whiteboard.Scene, uint64, error) { return a.loadWhiteboardFor(d, url) },
+		WhiteboardLocked:      func(url string) bool { return a.whiteboardLockedFor(d, url) },
 		CreateWhiteboard:      func(scene *whiteboard.Scene) (string, error) { return a.createWhiteboardAssetFor(d, scene) },
-		SaveWhiteboard:        func(url string, scene *whiteboard.Scene) uint64 { return a.saveWhiteboardFor(d, url, scene) },
+		SaveWhiteboard:        func(url string, s *whiteboard.Scene, base uint64) uint64 { return a.saveWhiteboardFor(d, url, s, base) },
 		OpenWhiteboard:        func(url string, split bool) { a.openWhiteboardFrom(d, url, split) },
 		SaveBlockAsWhiteboard: func(blockID string, scene *whiteboard.Scene) { a.saveBlockAsWhiteboard(d, blockID, scene) },
 		BoardWikiSuggest:      func(q string) []string { return a.boardWikiNames(d, q) },
@@ -769,6 +768,9 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		AttachHTML:  func() { run(a.pickHTMLFiles) },
 		AttachEPUB:  func() { run(a.pickEPUBFiles) },
 		LoadDatabase: func(target string) (*database.Store, dbview.Options, uint64, error) {
+			if d.ed.ReadOnly {
+				return a.loadShownDatabase(d, target)
+			}
 			return a.loadDatabaseFor(d, target)
 		},
 		OpenDatabase: func(target, viewID string, split bool) { a.openDatabaseFrom(d, target, viewID, split) },

@@ -48,7 +48,15 @@ func (e *Editor) RefreshResources() {
 }
 
 // Focus requests the native keyboard for this editor when its surface is mounted.
-func (e *Editor) Focus() { e.RequestFocus = true; e.updateAfter(0) }
+func (e *Editor) Focus() {
+	e.clearCaretMenu()
+	e.clearCaretMenuSuppress()
+	if !e.ReadOnly && (!e.phone || e.Anchor == e.Caret) {
+		e.touch.imeAllowed = true
+	}
+	e.RequestFocus = true
+	e.updateAfter(0)
+}
 
 func (e *Editor) bindView() *editorMount {
 	m := &editorMount{revision: ui.NewSignal(uint64(0))}
@@ -76,6 +84,7 @@ func (e *Editor) bindView() *editorMount {
 			}
 		}
 		if e.mount == nil {
+			e.clearCaretMenuSuppress()
 			e.web.hover = linkHover{}
 			e.cancelWebRequest()
 		}
@@ -177,7 +186,12 @@ func (e *Editor) updateAfter(d time.Duration) {
 
 // SetTextSelection implements the optional native selection protocol in UTF-16.
 func (e *Editor) SetTextSelection(r ui.TextInputRange) {
+	prevA, prevC := e.Anchor, e.Caret
 	e.SetSelection(r.Start, r.End)
+	if e.Anchor != prevA || e.Caret != prevC {
+		e.clearCaretMenu()
+		e.clearCaretMenuSuppress()
+	}
 	e.reveal, e.vertical = true, false
 	e.invalidate()
 }
@@ -204,7 +218,7 @@ func (e *Editor) Command(name string, run bool) bool {
 	case "cut", "delete":
 		enabled = selected && !e.ReadOnly
 	case "undo":
-		enabled = !e.ReadOnly && (e.Composing() || e.Engine.CanUndo())
+		enabled = !e.ReadOnly && ((e.Composing() && !e.markUntouched) || e.Engine.CanUndo())
 	case "redo":
 		enabled = !e.ReadOnly && e.Engine.CanRedo()
 	case "selectAll":
@@ -216,6 +230,9 @@ func (e *Editor) Command(name string, run bool) bool {
 	}
 	if !enabled || !run {
 		return enabled
+	}
+	if name != "undo" { // which takes back what is composed
+		e.LeavePreedit()
 	}
 	done := e.command(name, e.services.Clipboard().Text, e.services.WriteClipboard)
 	if done {
