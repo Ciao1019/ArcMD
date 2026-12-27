@@ -1700,6 +1700,9 @@ func (e *Editor) materializeRows(targets []int, theme *ui.Theme) int {
 		e.syncMotionAfterShift(b.ID, origY+origH, dy)
 	}
 	e.restoreResizeAnchor(anchor)
+	if shaped > 0 {
+		e.rowsLaid++
+	}
 	return shaped
 }
 

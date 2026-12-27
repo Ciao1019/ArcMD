@@ -346,12 +346,14 @@ type Editor struct {
 
 	boards                   map[string]*Board
 	boardSynced              map[string]string
-	boardEmbedRev            map[string]uint64
+	boardSyncs               map[string]boardSync
+	rowsLaid                 uint64 // grows as deferred rows are laid out, which may move the embeds below
 	boardScenes              map[string]boardSceneCache
 	embedBoards              map[string]embedBoardCache
 	loadWhiteboard           func(string) (*whiteboard.Scene, uint64, error)
 	createWhiteboard         func(*whiteboard.Scene) (string, error)
-	saveWhiteboard           func(string, *whiteboard.Scene) uint64
+	saveWhiteboard           func(string, *whiteboard.Scene, uint64) uint64
+	whiteboardLocked         func(string) bool
 	openWhiteboard           func(string, bool)
 	saveBlockAsWhiteboard    func(string, *whiteboard.Scene)
 	boardWikiSuggest         func(string) []string
@@ -1074,10 +1076,13 @@ type Options struct {
 	// Reserved are keys the host handles, which the page does not take
 	// even where it would, as ⌃⌘↑ would move the caret.
 	Reserved []Combo
-	// Whiteboard integration callbacks.
+	// Whiteboard integration callbacks. SaveWhiteboard gets the revision of the
+	// board that scene was drawn on, and returns the new one, or 0 if scene is
+	// not saved, which the user is told.
 	LoadWhiteboard        func(url string) (*whiteboard.Scene, uint64, error)
+	WhiteboardLocked      func(url string) bool // whether it is locked, which the user is told
 	CreateWhiteboard      func(scene *whiteboard.Scene) (url string, err error)
-	SaveWhiteboard        func(url string, scene *whiteboard.Scene) uint64
+	SaveWhiteboard        func(url string, scene *whiteboard.Scene, base uint64) uint64
 	OpenWhiteboard        func(url string, split bool)
 	SaveBlockAsWhiteboard func(blockID string, scene *whiteboard.Scene)
 	BoardWikiSuggest      func(query string) []string
@@ -1451,6 +1456,7 @@ func View(e *Editor, o Options) ui.Element {
 		e.directLinks, e.disableFind, e.hideReadOnlyNotice, e.hideFrontmatter, e.hideHeader, e.compactMargins, e.phone = o.DirectLinks, o.DisableFind, o.HideReadOnlyNotice, o.HideFrontmatter, o.HideHeader, o.CompactMargins, o.Phone
 		e.readOnlyNotice = o.ReadOnlyNotice
 		e.loadWhiteboard = o.LoadWhiteboard
+		e.whiteboardLocked = o.WhiteboardLocked
 		e.createWhiteboard = o.CreateWhiteboard
 		e.saveWhiteboard = o.SaveWhiteboard
 		e.openWhiteboard = o.OpenWhiteboard
@@ -1836,6 +1842,7 @@ func View(e *Editor, o Options) ui.Element {
 				hasPrev := false
 				bookmarkScroll := ui.NewSignal(uint64(0))
 				lastBookmarkBucket := 0
+				lastRowsLaid := uint64(0)
 				type layoutTrigger struct {
 					rev                    uint64
 					reduceMotion           bool
@@ -1891,6 +1898,9 @@ func View(e *Editor, o Options) ui.Element {
 						!hasOpenOverlay
 					hasPrev = true
 					if pureScroll {
+						if e.hasDBEmbeds || e.hasMediaEmbeds {
+							e.materializeViewport(o) // which changes the height below
+						}
 						if e.shouldVirtualize() && o.Theme != nil {
 							e.ensureVisibleShaped(40, o.Theme)
 							e.trimShapeCache(e.virtualWindow())
@@ -1903,8 +1913,9 @@ func View(e *Editor, o Options) ui.Element {
 								surface.Style(s.Width(o.Width), s.Height(targetH))
 							}
 						}
-						if e.hasDBEmbeds || e.hasMediaEmbeds {
-							e.materializeViewport(o)
+						if e.rowsLaid != lastRowsLaid {
+							lastRowsLaid = e.rowsLaid
+							layoutUpdate.Set(layoutUpdate.Peek() + 1)
 						}
 						if e.syncViewportImages(o) {
 							surface.Repaint()
@@ -2042,7 +2053,7 @@ func View(e *Editor, o Options) ui.Element {
 					lastBookmarkBucket = int(in.scrollY / 400)
 					e.watchWikiPreview(o.PreviewWiki)
 					e.watchWebLink()
-					if len(e.noteSectionRows) > 0 {
+					if len(e.noteSectionRows) > 0 || e.hasDBEmbeds {
 						e.updateMotion(c.Now(), o)
 						if e.motion.moving {
 							motionFrames.Start()
@@ -2081,7 +2092,7 @@ func View(e *Editor, o Options) ui.Element {
 					}
 				})
 				e.noteSectionControls(&o, layoutUpdate, sectionTick)
-				e.mountDatabaseControls(&o, layoutUpdate, gripItems)
+				e.mountDatabaseControls(&o, layoutUpdate, sectionTick, gripItems)
 				e.bookmarkMarks(layoutUpdate, bookmarkScroll, sectionTick)
 				if o.Header != nil {
 					hdr := ui.Column().Key("page-header-slot").Style(s.Position(s.Absolute),
@@ -2128,7 +2139,7 @@ func View(e *Editor, o Options) ui.Element {
 					return metadataState{h.fmRect, h.fmBarH, e.zoomFactor(), h.fmEditing, h.fmCollapsed, e.ReadOnly, e.hideFrontmatter, e.Doc.Frontmatter, !h.fmCopiedAt.IsZero() && c.Now().Sub(h.fmCopiedAt) < 1500*time.Millisecond}
 				}, func(metadataState) { e.frontmatterControls() })
 				e.imageControls(surface, &o)
-				e.mountEmbeddedControls(o, mount)
+				e.mountEmbeddedControls(o, mount, layoutUpdate)
 				e.mountEmbedGrips(gripItems)
 				e.mountTouchHandleTargets(surface, layoutUpdate, handleCanvasInput)
 			})
@@ -2170,11 +2181,12 @@ func View(e *Editor, o Options) ui.Element {
 					metrics            outlineMetrics
 					count              int
 					dragging, renaming string
+					readOnly           bool
 				}
 				ui.DynamicOn(func() entries {
 					layoutUpdate.Get()
 					s := &e.outlineState
-					return entries{s.version, mount.options.BookmarkGeneration, s.metrics, len(e.outline), s.dragging, e.bookmarks.renaming}
+					return entries{s.version, mount.options.BookmarkGeneration, s.metrics, len(e.outline), s.dragging, e.bookmarks.renaming, e.ReadOnly}
 				}, func(entries) { e.outlineRows() })
 			})
 		})
@@ -2539,15 +2551,8 @@ func (e *Editor) layout(o Options) {
 	}
 	// A forced layout already reloads each section. Probing the same
 	// files first doubles the I/O on every card size change.
-	embedStale := e.ready && e.noteSectionsStale()
-	if e.loadWhiteboard != nil && len(e.embedBoards) > 0 {
-		for url, cached := range e.embedBoards {
-			if _, rev, err := e.loadWhiteboard(url); err == nil && rev != cached.rev {
-				embedStale = true
-				break
-			}
-		}
-	}
+	embedStale := e.ready && e.noteSectionsStale() || e.boardsStale()
+	e.followBoards()
 	if !embedStale && e.loadPDF != nil && len(e.embedPDFs) > 0 {
 		for url, cached := range e.embedPDFs {
 			if _, rev, err := e.loadPDF(url); err == nil && rev != cached.rev {
@@ -2673,6 +2678,7 @@ func (e *Editor) layout(o Options) {
 	clear(e.decorations)
 	clear(e.handles)
 	clear(e.resizers)
+	clear(e.embedBoards)
 	e.rows = e.rows[:0]
 	e.decorations = e.decorations[:0]
 	e.handles = e.handles[:0]
@@ -3354,30 +3360,37 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 	return blockLayout
 }
 
+// moveY moves everything the row has a place on the page for by dy.
+func (r *row) moveY(dy float32) {
+	r.rect.Y += dy
+	r.y += dy
+	if f := r.picture; f != nil {
+		f.bounds.Y += dy
+		for k := range f.actions {
+			f.actions[k].bounds.Y += dy
+		}
+	}
+	if r.boardRect.W > 0 {
+		r.boardRect.Y += dy
+	}
+	if r.pdfRect.W > 0 {
+		r.pdfRect.Y += dy
+	}
+	if r.dbRect.W > 0 {
+		r.dbRect.Y += dy
+	}
+	if r.bookRect.W > 0 {
+		r.bookRect.Y += dy
+	}
+}
+
 // indexedRow resolves absolute text offsets only when a row is used. Geometry
 // and shaping stay cached, so text edits need not rewrite every later row.
 func (e *Editor) indexedRow(i int) *row {
 	r := &e.rows[i]
 	if e.hasLazyY {
 		if off := e.rowYOff.query64(i); off != r.yApplied {
-			dy := float32(off - r.yApplied)
-			r.rect.Y += dy
-			r.y += dy
-			if f := r.picture; f != nil {
-				f.bounds.Y += dy
-				for k := range f.actions {
-					f.actions[k].bounds.Y += dy
-				}
-			}
-			if r.boardRect.W > 0 {
-				r.boardRect.Y += dy
-			}
-			if r.pdfRect.W > 0 {
-				r.pdfRect.Y += dy
-			}
-			if r.dbRect.W > 0 {
-				r.dbRect.Y += dy
-			}
+			r.moveY(float32(off - r.yApplied))
 			r.yApplied = off
 		}
 	}
@@ -3508,6 +3521,13 @@ func (e *Editor) decorationOffset(d decoration) (dx, dy float32) {
 		}
 	}
 	return dx, dy
+}
+
+// KeepSlotHeights takes the heights of the Header and Footer slots from the
+// editor that showed the document before. Without them the page is too short
+// until its slots are measured, and one scrolled to its end moves up.
+func (e *Editor) KeepSlotHeights(before *Editor) {
+	e.headerSlotH, e.footerH = before.headerSlotH, before.footerH
 }
 
 func (e *Editor) scrollContentHeight(hasFooter bool) float32 {
