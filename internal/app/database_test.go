@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -2570,5 +2571,45 @@ func TestDatabaseSidePeekTypingKeepsLeftViewPixelStable(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("2 条记录") {
 		t.Fatalf("expected top-right badge to update to '2 条记录', texts=%v", tt.Texts())
+	}
+}
+
+// TestNewRecordOfALongTableTakesItsName makes a record from the top of a table
+// longer than the page. A little longer matters: the rows may all fit the
+// height the list is first measured with.
+func TestNewRecordOfALongTableTakesItsName(t *testing.T) {
+	for _, n := range []int{10, 14, 16, 18, 20, 40} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			a, tt := newTestApp(t)
+			tt.Frame()
+			_, rel := seedAppDatabase(t, a, "长表")
+			sp := a.state.ActiveSpace()
+			for i := range n {
+				if err := vault.Write(sp.Root, fmt.Sprintf("长表/r%02d.md", i), fmt.Sprintf("# 记录 %02d\n", i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.refreshTree()
+			a.open(rel)
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			if err := tt.Click("+ 新建"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Frame()
+			tt.Type("新的一条")
+			tt.Key(0, ui.KeyEnter)
+			tt.Frame()
+			records := a.doc.dbView.Store.Records()
+			if len(records) != n+1 {
+				t.Fatalf("%d records became %d", n, len(records))
+			}
+			if !slices.ContainsFunc(records, func(r *database.Record) bool { return r.Title == "新的一条" }) {
+				t.Fatal("the typed name is lost")
+			}
+		})
 	}
 }
