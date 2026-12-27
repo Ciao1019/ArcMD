@@ -188,7 +188,7 @@ func (p *phoneUI) screenShell(key string, modal bool, body func()) {
 
 func (a *App) phoneView() {
 	c := ui.Current()
-	a.services, a.mainCtx = c, c
+	a.services, a.mainCtx, a.onPhone = c, c, true
 	a.bindWindowModel(c, true)
 	a.now, a.reduceMotion = c.Now(), ui.Untrack(c.Preferences).ReduceMotion
 	a.syncOpen()
@@ -275,7 +275,7 @@ func (a *App) phoneView() {
 			})
 			p.sheets()
 			a.pluginDialogs()
-			a.modalView(func() bool { return a.unsaved.open }, a.unsavedPromptView)
+			a.unsavedModal(func() bool { return true })
 		})
 	})
 	a.clearStartupGuard()

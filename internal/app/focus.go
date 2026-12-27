@@ -521,6 +521,7 @@ func b2f(b bool) float32 {
 // editor's configuration without unmounting its native input client.
 func (a *App) documentEditor(d *document, width float32, focus bool) {
 	editor.View(d.ed, a.editorOptionsFor(width, focus, d))
+	a.watchStores(d, d.editors)
 	if pos := d.sourceReturn; pos != nil && pos.anchor.BlockID == "" {
 		// Pending reveals take effect during the first rich layout.
 		ui.Current().After(0, func() {
@@ -742,8 +743,9 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		Minimap:               a.prefs.Minimap,
 		Bookmarks:             a.marksOf(d),
 		LoadWhiteboard:        func(url string) (*whiteboard.Scene, uint64, error) { return a.loadWhiteboardFor(d, url) },
+		WhiteboardLocked:      func(url string) bool { return a.whiteboardLockedFor(d, url) },
 		CreateWhiteboard:      func(scene *whiteboard.Scene) (string, error) { return a.createWhiteboardAssetFor(d, scene) },
-		SaveWhiteboard:        func(url string, scene *whiteboard.Scene) uint64 { return a.saveWhiteboardFor(d, url, scene) },
+		SaveWhiteboard:        func(url string, s *whiteboard.Scene, base uint64) uint64 { return a.saveWhiteboardFor(d, url, s, base) },
 		OpenWhiteboard:        func(url string, split bool) { a.openWhiteboardFrom(d, url, split) },
 		SaveBlockAsWhiteboard: func(blockID string, scene *whiteboard.Scene) { a.saveBlockAsWhiteboard(d, blockID, scene) },
 		BoardWikiSuggest:      func(q string) []string { return a.boardWikiNames(d, q) },
@@ -765,6 +767,9 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		AttachHTML:  func() { run(a.pickHTMLFiles) },
 		AttachEPUB:  func() { run(a.pickEPUBFiles) },
 		LoadDatabase: func(target string) (*database.Store, dbview.Options, uint64, error) {
+			if d.ed.ReadOnly {
+				return a.loadShownDatabase(d, target)
+			}
 			return a.loadDatabaseFor(d, target)
 		},
 		OpenDatabase: func(target, viewID string, split bool) { a.openDatabaseFrom(d, target, viewID, split) },

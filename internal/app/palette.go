@@ -811,14 +811,14 @@ func (a *App) appendCommands(out []action) []action {
 				cmd(i18n.T("向当前数据库导入 CSV…"), "", func() { a.pickAndImportCSV(dbDoc) })
 				cmd(i18n.T("新建记录"), "", func() {
 					if rec, err := dbDoc.dbView.Store.CreateRecord(i18n.T("无标题"), nil, ""); err == nil && rec != nil {
-						dbDoc.dbDirtySnapshot = true
-						a.refreshTree()
-						a.refreshSearch()
+						a.databaseOptionsFor(dbDoc).OnAfterCreate(rec)
 					}
 				})
 				cmd(i18n.T("撤销"), i18n.Keys("⌘Z"), func() {
 					if paths, ok := dbDoc.dbView.Store.Undo(); ok {
 						a.syncDatabaseEditsToDocs(sp, dbDoc, dbDoc.dbView.Store, paths)
+					} else if msg := dbDoc.dbView.Store.UndoBlockedMessage(); msg != "" {
+						a.notify("%s", msg)
 					}
 				})
 				cmd(i18n.T("重做"), i18n.Keys("⇧⌘Z"), func() {

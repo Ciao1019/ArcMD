@@ -64,6 +64,7 @@ type document struct {
 	dbBaseline       [32]byte
 	dbSavedRev       uint64
 	dbDirtySnapshot  bool
+	forPages         bool // open only since keepUnwritten
 	pdf              *editor.PDFViewer
 	pdfModNano       int64
 	pdfSize          int64
@@ -81,6 +82,7 @@ type document struct {
 	editInputVer     uint64
 	editInputRev     uint64
 	saveErr          error
+	hasTurn          bool // see inOneTurn
 	failedVersion    uint64
 	baseline         [32]byte
 	baselineSkeleton [32]byte
@@ -136,9 +138,11 @@ type document struct {
 	commentsErr                error
 	sourceSavedKnown           bool
 	sourceBaselineStale        bool
+	sourceRefreshed            bool // preview has what changed the rich model
 	sourceVersion              uint64
 	sourceComposing            bool
 	sourceFocusPending         bool
+	sourceFocused              bool
 	sourceCaret                int
 	sourceSelStart             int
 	sourceSelEnd               int
@@ -193,12 +197,18 @@ type document struct {
 	conflict bool
 	diskNow  string
 	missing  bool
+	// unkept is why no copy of a side of the conflict with unkeptOf in the file
+	// could be kept (notKept).
+	unkept, unkeptOf string
 	// historyStarted is set once the version the file had before this
 	// session is kept; historyOff turns versions off (versions.go).
 	// historyRoot overrides space.Root when ExternalHistory is enabled.
 	historyStarted bool
 	historyOff     bool
 	historyRoot    string
+	// drawn has the revision that each board file got when the user last drew on
+	// it in this document.
+	drawn map[string]uint64
 	// Background autosave state: only touched on the main thread except the
 	// buffered saveDone channel written once by the background worker.
 	saving    bool
@@ -213,6 +223,7 @@ type document struct {
 	// Read-only card previews have no resident editor. Rebuild their retained
 	// views when an asynchronous image load finishes.
 	onImageChange func(string)
+	stores        ownStores
 	// closed is set once the document is no longer resident, cancelling any
 	// queued background image decodes and releasing cached bitmaps.
 	closed atomic.Bool
@@ -305,9 +316,26 @@ func (a *App) setDocumentReadOnly(d *document, on bool) {
 		if on {
 			d.sourceFind.replace = false
 		}
+		d.stores = nil
 	}
 	d.space.SetReadOnly(d.rel, on)
 	a.saveState()
+}
+
+// locked reports whether the user has locked d.
+func (d *document) locked() bool {
+	if d.isWhiteboard() {
+		return d.boardReadOnly
+	}
+	return !d.isPDF() && !d.isBook() && !d.isMDZ() && d.ed != nil && d.ed.ReadOnly
+}
+
+// editors are those that show d.
+func (d *document) editors() []*editor.Editor {
+	if d.sourcePreviewEd != nil {
+		return []*editor.Editor{d.ed, d.sourcePreviewEd}
+	}
+	return []*editor.Editor{d.ed}
 }
 
 func (d *document) historyBase() string {
@@ -390,6 +418,34 @@ func (d *document) supportsThreeWayMerge() bool {
 	return d != nil && !d.isWhiteboard() && !d.isDatabase() && !d.isPDF() && !d.isBook() && !d.isMDZ()
 }
 func (d *document) title() string { return vault.Title(d.rel) }
+
+// fileText is the document as its file would hold it.
+func (d *document) fileText() (string, error) {
+	d.ed.FlushNoteSection()
+	if d.sourcePreviewEd != nil {
+		d.sourcePreviewEd.FlushNoteSection()
+	}
+	switch {
+	case d.isMDZ():
+		snap, _, err := d.captureMDZSaveSnapshot()
+		if err != nil {
+			return "", err
+		}
+		snap.baseArchive = d.mdz.archive // unset without changes
+		data, _, _, err := snap.build()
+		return string(data), err
+	case d.isWhiteboard():
+		return encodeWhiteboardFile(d.rel, d.board.SceneSnapshot())
+	case d.isDatabase():
+		return d.dbView.Store.EncodeMarkdown(time.Now())
+	case !d.isArcmd():
+		return d.text(), nil
+	case d.source && d.sourceInit:
+		return editor.ImportMarkdown(d.text()).EncodeFile()
+	}
+	return d.ed.Committed().EncodeFile()
+}
+
 func (d *document) text() string {
 	if d.isPDF() || d.isBook() || d.isMDZ() {
 		return ""
@@ -639,29 +695,37 @@ func (d *document) syncSourceToModel() bool {
 			importSrc = editor.NormalizeLineEndings(d.preview, d.targetLineEnding())
 		}
 		nextDoc := editor.ImportMarkdown(importSrc)
+		keepIDs(nextDoc.Blocks, d.ed.Engine.Doc.Blocks)
 		d.ed.Engine.ReplaceDocument(nextDoc)
 		d.ed.ReadOnly = wasRO
 		d.sourceSynced = d.preview
 	}
 	if changed || d.sourceBaselineStale {
-		if matchesSaved {
-			committed := d.ed.Committed()
-			d.baseline, _ = committed.Digest()
-			d.rememberBaseline(committed)
-		} else {
-			if d.sourceBaselineStale {
-				d.baselinePending = false
-				d.ed.Engine.OnBeforeChange = nil
-				d.ed.Engine.OnBeforeLeafChange = nil
-				d.baseline = [32]byte{}
-			}
-			d.dirtyKnown = false
-			d.textDirtyKnown = false
-			d.skeletonDirty = false
-		}
-		d.sourceBaselineStale = false
+		d.settleBaseline(matchesSaved)
 	}
 	return changed
+}
+
+// settleBaseline is for the rich model once it has the source shown, and saved
+// tells whether that is what the file has. The model does not know: it lags
+// behind what is written and saved as source.
+func (d *document) settleBaseline(saved bool) {
+	if saved {
+		committed := d.ed.Committed()
+		d.baseline, _ = committed.Digest()
+		d.rememberBaseline(committed)
+	} else {
+		if d.sourceBaselineStale {
+			d.baselinePending = false
+			d.ed.Engine.OnBeforeChange = nil
+			d.ed.Engine.OnBeforeLeafChange = nil
+			d.baseline = [32]byte{}
+		}
+		d.dirtyKnown = false
+		d.textDirtyKnown = false
+		d.skeletonDirty = false
+	}
+	d.sourceBaselineStale = false
 }
 
 // refreshSourceFromModel updates the source editor buffer after an operation
@@ -682,10 +746,13 @@ func (d *document) refreshSourceFromModel() {
 	d.sourceSyncAnchors = nil
 	d.sourceVersion++
 	d.sourcePlainKnown = false
+	d.sourceRefreshed = true
+	if d.sourceBaselineStale {
+		d.settleBaseline(d.sourceSavedKnown && d.preview == d.sourceSavedText)
+	}
 	if !d.modelDirty() {
 		d.sourceSavedText = d.preview
 		d.sourceSavedKnown = true
-		d.sourceBaselineStale = false
 	}
 	// The pane beside the source is built once for its editor, which therefore
 	// stays and takes the new text.
@@ -1296,14 +1363,23 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 			d.historyStarted = true
 		}
 		d.conflict, d.missing, d.diskNow = false, false, ""
-		if d.ed.Committed() == res.committed && d.ed.Version() == res.version && d.ed.Revision() == res.revision {
+		saved := d.ed.Committed() == res.committed && d.ed.Version() == res.version && d.ed.Revision() == res.revision
+		if saved {
 			d.applyBaselineState(d.baselineRuns, d.baselineSkeleton)
 		} else {
 			d.dirtyKnown = false
 			d.textDirtyKnown = false
 			d.skeletonDirty = false
 		}
-		if d.source && d.sourceInit && !d.sourceHasPendingEdits() {
+		switch {
+		case !d.source || !d.sourceInit:
+		case !saved || d.sourceHasPendingEdits():
+			// The source has more than was saved: what was typed meanwhile.
+			if !res.arcmd {
+				d.sourceSavedText = editor.NormalizeLineEndings(res.text, editor.LineEndingLF)
+				d.sourceSavedKnown = true
+			}
+		default:
 			if !res.arcmd {
 				d.preview = editor.NormalizeLineEndings(res.text, editor.LineEndingLF)
 			} else {
@@ -1323,6 +1399,23 @@ func (d *document) applyAsyncSave(res asyncSaveResult) {
 }
 
 func (d *document) save() error { return d.write(false) }
+
+// inOneTurn has everything do does with the file of d in one turn
+// (fsutil.Exclusive), with a write of d.
+func (d *document) inOneTurn(do func()) {
+	d.waitAsyncSave() // which waits for a turn itself
+	defer fsutil.Exclusive()()
+	d.hasTurn = true
+	defer func() { d.hasTurn = false }()
+	do()
+}
+
+func (d *document) exclusive() (done func()) {
+	if d.hasTurn {
+		return func() {}
+	}
+	return fsutil.Exclusive()
+}
 
 // write saves the document. Unless force is set, it refuses to overwrite a
 // file that changed since ArcMD last read or wrote it, or to bring back one
@@ -1393,6 +1486,7 @@ func (d *document) write(force bool) error {
 			return d.flushPendingCommentsIfClean()
 		}
 	}
+	defer d.exclusive()()
 	if !force {
 		disk, err := readFile(d.space, d.rel)
 		switch {
@@ -1428,8 +1522,7 @@ func (d *document) write(force bool) error {
 		err = writeFile(d.space, d.rel, text)
 	}
 	if err != nil {
-		d.saveErr = err
-		return err
+		return d.notSaved(err, force)
 	}
 	before := d.diskText
 	if !arcmd {
@@ -1466,11 +1559,23 @@ func (d *document) write(force bool) error {
 	return nil
 }
 
+// notSaved takes in why the file of d could not be written. One on its way to
+// the trash is as good as gone.
+func (d *document) notSaved(err error, force bool) error {
+	if !force && isMissingDocFile(d.space, d.rel, err) {
+		d.missing = true
+		return errMissing
+	}
+	d.saveErr = err
+	return err
+}
+
 func (d *document) writeSource(force bool) error {
 	if !force && !d.sourceDirty() {
 		d.saveErr = nil
 		return d.flushPendingCommentsIfClean()
 	}
+	defer d.exclusive()()
 	if !force {
 		disk, err := readFile(d.space, d.rel)
 		switch {
@@ -1501,8 +1606,7 @@ func (d *document) writeSource(force bool) error {
 		err = writeFile(d.space, d.rel, text)
 	}
 	if err != nil {
-		d.saveErr = err
-		return err
+		return d.notSaved(err, force)
 	}
 	before := d.diskText
 	d.diskText, d.saveErr = text, nil
@@ -1538,6 +1642,7 @@ func (d *document) writeWhiteboard(force bool) error {
 		d.saveErr = nil
 		return nil
 	}
+	defer d.exclusive()()
 	if !force {
 		disk, err := readFile(d.space, d.rel)
 		switch {
@@ -1557,8 +1662,7 @@ func (d *document) writeWhiteboard(force bool) error {
 		err = writeFile(d.space, d.rel, text)
 	}
 	if err != nil {
-		d.saveErr = err
-		return err
+		return d.notSaved(err, force)
 	}
 	before := d.diskText
 	d.diskText, d.boardBaseline, d.saveErr = text, baseline, nil
@@ -1593,12 +1697,8 @@ func (d *document) viewKey() string {
 	return fmt.Sprintf("editor:%p", d.ed)
 }
 
-func (d *document) autosaveWith(post func(func()), wake func(time.Duration)) {
-	c := ui.Current()
-	if d.isPDF() || d.isBook() {
-		return
-	}
-	d.pollAsyncSave()
+// noteEdits keeps when d was edited last.
+func (d *document) noteEdits() {
 	d.flushSourcePreviewEdits(false)
 	d.noteSourceText()
 	ver := d.ed.Version() + d.sourceVersion
@@ -1612,12 +1712,21 @@ func (d *document) autosaveWith(post func(func()), wake func(time.Duration)) {
 		ver = d.mdzVersion()
 	}
 	if ver != d.version {
-		edited := c.Now()
+		edited := ui.Current().Now()
 		if d.editInputVer == ver && !d.editInputAt.IsZero() && !d.editInputAt.After(edited) {
 			edited = d.editInputAt
 		}
 		d.version, d.edited = ver, edited
 	}
+}
+
+func (d *document) autosaveWith(post func(func()), wake func(time.Duration)) {
+	c := ui.Current()
+	if d.isPDF() || d.isBook() {
+		return
+	}
+	d.pollAsyncSave()
+	d.noteEdits()
 	if d.saving || d.conflict || d.missing || d.sourceModeComposing() || d.mdzComposing() || d.saveErr != nil && d.version == d.failedVersion {
 		return
 	}
@@ -1744,6 +1853,7 @@ func (d *document) startAsyncAutosave(post func(func())) {
 			post(func() { d.pollAsyncSave() })
 			return
 		}
+		done := fsutil.Exclusive()
 		disk, err := readFile(&spClone, rel)
 		switch {
 		case isMissingDocFile(&spClone, rel, err):
@@ -1761,19 +1871,20 @@ func (d *document) startAsyncAutosave(post func(func())) {
 				}
 			}
 			if wErr := writeFile(&spClone, rel, outText); wErr != nil {
-				res.err = wErr
+				res.missing, res.err = isMissingDocFile(&spClone, rel, wErr), wErr
 			} else {
 				res.baselineRuns = computeBaselineRuns(snapshot, nil, nil)
 				res.baselineSkeleton = snapshot.SkeletonDigest()
 				if !historyOff {
 					if needInitialHistory {
-						_ = history.Record(histRoot, rel, expectedDisk, initialAt, true)
+						_ = history.Begin(histRoot, rel, expectedDisk, initialAt, time.Now())
 					}
 					_ = history.Record(histRoot, rel, outText, time.Now(), false)
 					res.historyRecorded = true
 				}
 			}
 		}
+		done()
 		ch <- res
 		post(func() { d.pollAsyncSave() })
 	}()
@@ -1846,6 +1957,7 @@ func (d *document) startAsyncSourceAutosave(post func(func())) {
 			post(func() { d.pollAsyncSave() })
 			return
 		}
+		done := fsutil.Exclusive()
 		disk, err := readFile(&spClone, rel)
 		switch {
 		case isMissingDocFile(&spClone, rel, err):
@@ -1863,15 +1975,16 @@ func (d *document) startAsyncSourceAutosave(post func(func())) {
 				}
 			}
 			if wErr := writeFile(&spClone, rel, outText); wErr != nil {
-				res.err = wErr
+				res.missing, res.err = isMissingDocFile(&spClone, rel, wErr), wErr
 			} else if !historyOff {
 				if needInitialHistory {
-					_ = history.Record(histRoot, rel, expectedDisk, initialAt, true)
+					_ = history.Begin(histRoot, rel, expectedDisk, initialAt, time.Now())
 				}
 				_ = history.Record(histRoot, rel, outText, time.Now(), false)
 				res.historyRecorded = true
 			}
 		}
+		done()
 		ch <- res
 		post(func() { d.pollAsyncSave() })
 	}()
@@ -1927,6 +2040,7 @@ func (d *document) startAsyncWhiteboardAutosave(post func(func())) {
 			post(func() { d.pollAsyncSave() })
 			return
 		}
+		done := fsutil.Exclusive()
 		disk, err := readFile(&spClone, rel)
 		switch {
 		case isMissingDocFile(&spClone, rel, err):
@@ -1944,15 +2058,16 @@ func (d *document) startAsyncWhiteboardAutosave(post func(func())) {
 				}
 			}
 			if wErr := writeFile(&spClone, rel, outText); wErr != nil {
-				res.err = wErr
+				res.missing, res.err = isMissingDocFile(&spClone, rel, wErr), wErr
 			} else if !historyOff {
 				if needInitialHistory {
-					_ = history.Record(histRoot, rel, expectedDisk, initialAt, true)
+					_ = history.Begin(histRoot, rel, expectedDisk, initialAt, time.Now())
 				}
 				_ = history.Record(histRoot, rel, outText, time.Now(), false)
 				res.historyRecorded = true
 			}
 		}
+		done()
 		ch <- res
 		post(func() { d.pollAsyncSave() })
 	}()
@@ -2010,6 +2125,7 @@ func (d *document) startAsyncDatabaseAutosave(post func(func())) {
 			post(func() { d.pollAsyncSave() })
 			return
 		}
+		done := fsutil.Exclusive()
 		disk, err := readFile(&spClone, rel)
 		switch {
 		case isMissingDocFile(&spClone, rel, err):
@@ -2027,15 +2143,16 @@ func (d *document) startAsyncDatabaseAutosave(post func(func())) {
 				}
 			}
 			if wErr := writeFile(&spClone, rel, outText); wErr != nil {
-				res.err = wErr
+				res.missing, res.err = isMissingDocFile(&spClone, rel, wErr), wErr
 			} else if !historyOff {
 				if needInitialHistory {
-					_ = history.Record(histRoot, rel, expectedDisk, initialAt, true)
+					_ = history.Begin(histRoot, rel, expectedDisk, initialAt, time.Now())
 				}
 				_ = history.Record(histRoot, rel, outText, time.Now(), false)
 				res.historyRecorded = true
 			}
 		}
+		done()
 		ch <- res
 		post(func() { d.pollAsyncSave() })
 	}()
@@ -3080,6 +3197,30 @@ func localImageFile(root, rel, url string) (string, error) {
 	return filepath.Join(filepath.Dir(file), filepath.FromSlash(norm)), nil
 }
 
+// bareNameCandidates lists where the file may be that the document at docRel
+// names by no more than name, ahead of everywhere else.
+func bareNameCandidates(sp *space.Space, docRel, name string) []string {
+	docDir := path.Dir(filepath.ToSlash(docRel))
+	aname := attachmentAssetsName(sp)
+	cands := []string{
+		path.Join(docDir, vault.DocAssetsDirName(docRel), name),
+	}
+	if subRel := vault.DocSubdirAssetsRel(docRel, aname); subRel != "" {
+		cands = append(cands, path.Join(subRel, name))
+	}
+	cands = append(cands,
+		path.Join(docDir, aname, name),
+		path.Join(aname, name),
+	)
+	if aname != "assets" {
+		cands = append(cands,
+			path.Join(docDir, "assets", name),
+			path.Join("assets", name),
+		)
+	}
+	return cands
+}
+
 func lookupSpaceFallbackImage(sp *space.Space, root, docRel, url, decoded string) (string, bool) {
 	if hasParentSegment(decoded) {
 		if matches := attachmentMatches(sp, root, docRel, url); len(matches) > 0 {
@@ -3100,25 +3241,7 @@ func lookupSpaceFallbackImage(sp *space.Space, root, docRel, url, decoded string
 		}
 	}
 	if !strings.Contains(decoded, "/") {
-		docDir := path.Dir(filepath.ToSlash(docRel))
-		aname := attachmentAssetsName(sp)
-		cands := []string{
-			path.Join(docDir, vault.DocAssetsDirName(docRel), decoded),
-		}
-		if subRel := vault.DocSubdirAssetsRel(docRel, aname); subRel != "" {
-			cands = append(cands, path.Join(subRel, decoded))
-		}
-		cands = append(cands,
-			path.Join(docDir, aname, decoded),
-			path.Join(aname, decoded),
-		)
-		if aname != "assets" {
-			cands = append(cands,
-				path.Join(docDir, "assets", decoded),
-				path.Join("assets", decoded),
-			)
-		}
-		for _, candRel := range cands {
+		for _, candRel := range bareNameCandidates(sp, docRel, decoded) {
 			if cand, rErr := vault.Resolve(root, candRel); rErr == nil {
 				if info, stErr := os.Stat(cand); stErr == nil && !info.IsDir() {
 					return cand, true

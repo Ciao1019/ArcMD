@@ -297,7 +297,7 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.modalView(func() bool { return a.gitChanges.open }, a.gitChangesView)
 	a.modalView(func() bool { return a.gitPanel.remote.open }, a.gitRemoteModalView)
 	a.modalView(func() bool { return a.mergeUI.open }, a.mergeView)
-	a.modalView(func() bool { return a.unsaved.open }, a.unsavedPromptView)
+	a.unsavedModal(func() bool { return true })
 	a.modalView(func() bool { return a.qa.historyDeleteID != "" }, a.qaHistoryDeleteModal)
 	a.modalView(func() bool { return a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek }, a.databasePeekModal)
 	a.modalView(func() bool { return a.tour.open }, a.tourView)
@@ -437,6 +437,7 @@ func (a *App) maintainWindow(c *ui.Context) {
 		a.saveState()
 	}
 	a.maintainDocuments(c)
+	a.giveRecordNames()
 	a.pluginSyncTick()
 	a.pluginUpdateTick()
 	a.styleConfigTick()
@@ -1331,7 +1332,8 @@ func (a *App) followLink(url string) {
 				}
 			} else if rel, _, ok := a.doc.resolveLink(url); ok {
 				if full, err := resolveFile(a.doc.space, rel); err == nil && regularLinkTarget(full) {
-					a.openIn(a.doc.space, rel, atHeading(fragment))
+					// By the name the sidebar has it under, or the file gets a second editor.
+					a.openIn(a.doc.space, vault.Spelling(a.doc.space.Root, rel), atHeading(fragment))
 					return
 				}
 			}
