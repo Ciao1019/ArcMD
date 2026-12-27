@@ -3648,7 +3648,8 @@ func inspectLocalSpaceFiles(root string) (fileCount int, starterRel string, err 
 			return fileCount, "", readErr
 		}
 		text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-		if text == starter || text == starterEnglish {
+		// ArcMD for another system names other keys, and so did earlier versions.
+		if slices.Contains([]string{starter, starterEnglish, i18n.PCKeys(starter), i18n.PCKeys(starterEnglish)}, text) {
 			starterRel = singleRel
 		}
 	}

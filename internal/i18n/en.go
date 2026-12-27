@@ -3189,6 +3189,8 @@ var en = map[string]string{
 	"确认将远端「%s」关联到「%s」？":                 "Link remote \"%s\" to \"%s\"?",
 	"本机空间当前仅含未修改的初始引导页「%s」，可先移除后再拉取，避免与云端撞车。":       "This local space only contains the unmodified starter page \"%s\". Remove it before pulling to avoid a conflict.",
 	"本机空间已有 %d 个文件，关联后将双向合并同步；同名且内容不同的文件会进入三栏冲突合并。": "This local space has %d file(s). Linking will merge both sides; differing files with the same name will open in 3-way merge.",
+	"快捷键需要包含 Ctrl 或 Alt（功能键除外）。":                    "A shortcut needs Ctrl or Alt (except function keys).",
+	"将标题 1–6 设为 Ctrl+1–Ctrl+6（这几个键不再切换空间）":          "Bind Headings 1–6 to Ctrl+1–Ctrl+6 (these no longer switch spaces)",
 	"保留并合并":     "Keep & Merge",
 	"移除引导页并拉取":  "Remove Starter & Pull",
 	"确认关联并同步":   "Confirm Link & Sync",
