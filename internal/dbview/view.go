@@ -540,7 +540,7 @@ func renderViewToolbar(st *State, trackRev func(), opts Options, pal Palette) {
 									}
 								})
 								isPrimary := db.IsPrimaryView(vc.ID)
-								uimenu.Context(tab, func(m *ui.Menu) {
+								dbContextMenu(tab, func(m *dbMenu) {
 									if !opts.ReadOnly {
 										dbMenuItem(m, iconViewForm, i18n.T("重命名视图…")).OnClick(func() {
 											st.RenameViewID.Set(vc.ID)
@@ -552,7 +552,7 @@ func renderViewToolbar(st *State, trackRev func(), opts Options, pal Palette) {
 												opts.OnChanged(nil)
 											}
 										})
-										dbSubmenuItem(m, iconPanelRight, i18n.T("默认打开方式"), func(sub *ui.Menu) {
+										dbSubmenuItem(m, iconPanelRight, i18n.T("默认打开方式"), func(sub *dbMenu) {
 											curMode := vc.OpenMode
 											if curMode == "" {
 												curMode = OpenSidePeek
@@ -851,7 +851,7 @@ func renderBulkActionBar(st *State, db *database.Database, res *database.QueryRe
 			if (p.Type == database.PropStatus || p.Type == database.PropSelect) && len(p.Options) > 0 {
 				prop := p
 				btn := ui.Button(i18n.T("设置")+prop.Name).Key("bulk-set-"+prop.ID).Style(s.Height(24), s.Padding(0, 8))
-				btn.PopoverMenuButton(func(m *ui.Menu) {
+				dbMenuButton(btn, func(m *dbMenu) {
 					for _, opt := range prop.Options {
 						optName := opt.Name
 						m.Item(optName).OnClick(func() {
@@ -868,7 +868,7 @@ func renderBulkActionBar(st *State, db *database.Database, res *database.QueryRe
 							}
 						})
 					}
-				}, dbGlassMenuBtnOptions())
+				})
 				break
 			}
 		}
