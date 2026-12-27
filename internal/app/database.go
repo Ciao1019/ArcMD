@@ -1832,10 +1832,16 @@ func (a *App) databasePeekContent(dbDoc *document, width float32) {
 		edOpts.HideFrontmatter = true
 		edOpts.ShowWordBadge = false
 		edOpts.Column = max(float32(220), width-36)
-		a.documentConflictBars(pd)
+		a.documentStrip(func() *document { return pd })
 		ui.Column().Key("peek-body").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
-			editor.View(pd.ed, edOpts)
-			a.watchStores(pd, pd.editors)
+			ui.DynamicOn(func() pageCover { a.watchModel(); return a.coverFor(pd) }, func(cover pageCover) {
+				if cover != nil {
+					cover.view(width)
+					return
+				}
+				editor.View(pd.ed, edOpts)
+				a.watchStores(pd, pd.editors)
+			})
 		})
 		return
 	}
@@ -2003,6 +2009,26 @@ func (a *App) owningDatabaseFor(d *document) (*database.Store, string, *document
 
 	a.pageDBCache[key] = &pageDBEntry{}
 	return nil, "", nil
+}
+
+// propertyName is what the database that has the record rel calls the property
+// key of its YAML, and key for any other document or property.
+func (a *App) propertyName(sp *space.Space, rel, key string) string {
+	if sp == nil {
+		return key
+	}
+	store, _, _ := a.owningDatabaseFor(a.residentDocument(sp.ID, rel))
+	if store == nil {
+		return key
+	}
+	if db := store.SchemaSnapshot(); db != nil {
+		for _, p := range db.Properties {
+			if p.Key == key && p.Name != "" {
+				return p.Name
+			}
+		}
+	}
+	return key
 }
 
 func (a *App) pagePropertiesHeader(d *document) {

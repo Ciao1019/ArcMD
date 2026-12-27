@@ -15,7 +15,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
-	"github.com/Ciao1019/ArcMD/internal/spacegit"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/uistate"
@@ -615,7 +614,7 @@ func (a *App) appendCommands(out []action) []action {
 	if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
 		cmd(i18n.T("重试恢复评论"), "", a.retryPendingCommentRestores)
 	}
-	if a.doc != nil && a.doc.supportsComments() {
+	if a.doc != nil && a.doc.supportsComments() && a.coverFor(a.doc) == nil {
 		cmd(i18n.T("显示/隐藏批注栏"), a.keyLabel("comments"), a.toggleCommentsPanel)
 		if a.canStartComment(a.doc) && a.doc.ed.CanCommentSelection() {
 			cmd(i18n.T("为选中文本添加批注"), combo(ui.Cmd|ui.Alt, ui.KeyC).Label(), func() {
@@ -638,32 +637,26 @@ func (a *App) appendCommands(out []action) []action {
 		cmd(i18n.T("上一个空间"), a.keyLabel("prev-space"), func() { a.stepSpace(-1) })
 	}
 	cmd(i18n.T("插件…"), "", a.openPlugins)
-	cmd(i18n.T("同步变更与冲突…"), "", a.openGitChanges)
-	cmd(i18n.T("Git 版本控制"), a.keyLabel("git"), a.toggleGitPanel)
-	if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
-		isRepo := a.gitPanel.snap.IsRepo && a.gitPanel.spaceID == sp.ID
-		if a.gitPanel.spaceID != sp.ID && sp.Root != "" {
-			isRepo = spacegit.IsRepo(sp.Root)
+	cmdKey(i18n.T("查看变更和冲突"), "", "sync cloud changes conflicts 云端 同步 变更 冲突", a.openCloudPanel)
+	if a.gitSpace() != nil {
+		open := i18n.T("Git：打开版本控制")
+		if a.sideShows() == sideGit {
+			open = i18n.T("Git：收起版本控制")
 		}
-		if isRepo {
-			cmd(i18n.T("Git：提交变更"), "", func() {
-				a.openGitPanel()
-			})
-			cmd(i18n.T("Git：拉取 (Pull)"), "", func() {
-				a.openGitPanel()
-				a.gitPull()
-			})
-			cmd(i18n.T("Git：推送 (Push)"), "", func() {
-				a.openGitPanel()
-				a.gitPush()
-			})
-		} else {
-			cmd(i18n.T("Git：初始化仓库"), "", func() {
-				a.openGitPanel()
-				a.gitInitRepo()
-			})
+		cmdKey(open, a.keyLabel("git"), "git branch history 分支 历史", a.toggleGitPanel)
+		if a.gitPanel.snap.IsRepo {
+			cmd(i18n.T("Git：提交改动…"), "", a.gitWriteMessage)
+			cmd(i18n.T("Git：拉取"), "", func() { a.gitCommand(a.gitPull) })
+			cmd(i18n.T("Git：推送"), "", func() { a.gitCommand(a.gitPush) })
+		} else if a.gitPanel.loadErr == "" {
+			cmd(i18n.T("Git：在这个空间开启 Git"), "", func() { a.gitCommand(a.gitInitRepo) })
 		}
 	}
+	place := i18n.T("面板：移到下边")
+	if a.sideBelow() {
+		place = i18n.T("面板：移到右边")
+	}
+	cmdKey(place, a.keyLabel("panel-place"), "git sync position 同步 变更 位置", a.switchSidePlace)
 	cmd(i18n.T("设置…"), a.keyLabel("settings"), func() { a.openSettings(tabGeneral) })
 	cmd(i18n.T("键盘快捷键"), "", func() { a.openSettings(tabShortcuts) })
 	cmd(i18n.T("关于 ArcMD"), "", func() { a.openSettings(tabAbout) })
@@ -684,6 +677,10 @@ func (a *App) appendCommands(out []action) []action {
 	}
 	if a.canGo(1) {
 		cmd(i18n.T("前进"), i18n.Keys("⌘]"), func() { a.goHistory(1) })
+	}
+	cover := a.coverFor(a.doc)
+	if cover != nil {
+		cover.commands(cmd)
 	}
 	if a.doc != nil {
 		rel := a.doc.rel
@@ -719,9 +716,10 @@ func (a *App) appendCommands(out []action) []action {
 			cmd(i18n.T("关闭并保持置顶"), "", func() { a.closeOpen(sp, rel) })
 		}
 		switch {
+		case cover != nil:
 		case a.doc.conflict:
 			if a.doc.supportsThreeWayMerge() {
-				cmd(i18n.T("三栏合并当前冲突…"), "", func() { a.openMergeForDiskConflict(a.doc) })
+				cmd(i18n.T("逐处选择文件和这里的修改"), "", func() { a.settleOn(a.doc) })
 			}
 			cmd(i18n.T("保留我的修改"), "", a.keepMine)
 			danger(i18n.T("使用磁盘上的版本（放弃我的修改）"), i18n.Keys("⌘R"), a.useDisk)
@@ -729,11 +727,17 @@ func (a *App) appendCommands(out []action) []action {
 			cmd(i18n.T("重新保存到原位置"), "", a.keepMine)
 			danger(i18n.T("放弃修改并关闭"), "", a.useDisk)
 		default:
-			if cf, ok := a.findConflictForDoc(a.doc); ok {
-				cmd(i18n.T("三栏合并当前冲突…"), "", func() { a.openMergeForConflict(cf) })
+			if c, ok := a.conflictOf(a.doc); ok {
+				label := i18n.T("解决这篇文档的冲突")
+				if a.conflictLocked(c) {
+					label = i18n.T("解锁并解决这篇文档的冲突")
+				}
+				cmd(label, "", func() { a.unlockAndSettle(a.doc) })
 			}
 		}
-		if a.doc.isPDF() {
+		if cover != nil {
+			// The page shows something else than the document.
+		} else if a.doc.isPDF() {
 			cmd(i18n.T("在 PDF 中查找…"), a.keyLabel("find"), func() { a.doc.pdf.OpenFind() })
 			cmd(i18n.T("PDF：适应宽度"), i18n.Keys("⌘0"), func() {
 				a.doc.pdf.FitMode = editor.PDFFitWidth
@@ -892,7 +896,9 @@ func (a *App) appendCommands(out []action) []action {
 				cmd(i18n.T("重置页面缩放"), a.keyLabel("zoom-reset"), a.resetPageZoom)
 			}
 		}
-		if a.doc.loadErr == nil && !a.doc.source && !a.doc.isWhiteboard() && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() {
+		if cover != nil {
+			// Its editor is not there to be written in.
+		} else if a.doc.loadErr == nil && !a.doc.source && !a.doc.isWhiteboard() && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() {
 			a.editorActions(cmd)
 		} else if a.doc.loadErr == nil && a.doc.isMDZ() && a.doc.mdz != nil && a.doc.mdz.hasActivePage() {
 			doc := a.doc
@@ -933,7 +939,7 @@ func (a *App) appendCommands(out []action) []action {
 					continue
 				}
 			case "selection":
-				if !pluginRichDoc(a.doc) || a.doc.ed.Composing() {
+				if !a.pluginRichDoc(a.doc) || a.doc.ed.Composing() {
 					continue
 				}
 				s, e := a.doc.ed.Positions()
@@ -1445,13 +1451,13 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("下划线"), a.keyLabel("underline"), after(func() { ed.Wrap("_") }))
 	cmd(i18n.T("高亮"), a.keyLabel("highlight"), after(func() { ed.Wrap("==") }))
 	cmd(i18n.T("文字颜色"), a.keyLabel("inline-color"), func() {
-		if a.doc == d && d.toolbarRichEditor() == ed {
+		if a.doc == d && a.toolbarRichEditor(d) == ed {
 			ed.OpenInlineColors()
 		}
 	})
 	for i := range 4 {
 		cmd(fmt.Sprintf(i18n.T("常用配色 %d"), i+1), a.keyLabel(fmt.Sprintf("inline-color-%d", i+1)), func() {
-			if a.doc == d && d.toolbarRichEditor() == ed {
+			if a.doc == d && a.toolbarRichEditor(d) == ed {
 				ed.ApplyColorPreset(i)
 			}
 		})

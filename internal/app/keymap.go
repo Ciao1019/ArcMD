@@ -79,7 +79,10 @@ var bindings = []binding{
 	{id: "prev-bookmark", label: "上一个书签", defaults: []editor.Combo{combo(ctrlCmd(), ui.KeyUp)}},
 	{id: "next-bookmark", label: "下一个书签", defaults: []editor.Combo{combo(ctrlCmd(), ui.KeyDown)}},
 	{id: "ask", label: "问答", defaults: []editor.Combo{combo(ui.Cmd, ui.KeyJ)}},
-	{id: "git", label: "Git 版本控制", defaults: []editor.Combo{combo(ui.Cmd|ui.Shift, ui.KeyG)}},
+	{id: "git", label: "版本控制", defaults: []editor.Combo{combo(ui.Cmd|ui.Shift, ui.KeyG)}},
+	{id: "panel-place", label: "面板：切换位置"},
+	{id: "change-prev", label: "上一处改动", defaults: []editor.Combo{combo(ui.Shift, ui.KeyF7)}},
+	{id: "change-next", label: "下一处改动", defaults: []editor.Combo{combo(0, ui.KeyF7)}},
 	{id: "comments", label: "批注栏"},
 	{id: "history", label: "版本历史", defaults: []editor.Combo{combo(ui.Cmd|ui.Alt, ui.KeyY)}},
 	{id: "export-pdf", label: "导出 PDF", defaults: []editor.Combo{combo(ui.Cmd|ui.Shift, ui.KeyE)}},
@@ -177,7 +180,7 @@ func (a *App) combos(id string) []editor.Combo {
 	b, _ := bindingOf(id)
 	// An older preferences file may already assign a newly introduced
 	// shortcut to a different command. Leave that explicit choice in charge.
-	if (id == "inline-color" || id == "reveal" || id == "all-commands") && a.prefs != nil && len(b.defaults) > 0 {
+	if (id == "inline-color" || id == "reveal" || id == "change-prev" || id == "change-next" || id == "all-commands") && a.prefs != nil && len(b.defaults) > 0 {
 		for _, raw := range a.prefs.Keys {
 			if c, ok := editor.ParseCombo(raw); ok && c == b.defaults[0] {
 				return nil

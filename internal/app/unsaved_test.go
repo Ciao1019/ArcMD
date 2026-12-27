@@ -892,7 +892,7 @@ func TestDraftBehindAFailedSave(t *testing.T) {
 	if a.doc.rel != "Journal/Ideas.md" || !a.doc.conflict {
 		t.Fatalf("%s shows: %q", a.doc.rel, tt.Texts())
 	}
-	if err := tt.Click("使用磁盘上的版本"); err != nil {
+	if err := tt.Click("用磁盘上的版本"); err != nil {
 		t.Fatal(err)
 	}
 	a.open("Other.md")

@@ -182,6 +182,28 @@ func (l *TextLayout) Lines() []TextLine {
 	return out
 }
 
+// TextBetween returns the text of the lines that show between two heights.
+func (l *TextLayout) TextBetween(top, bottom float32) ui.TextInputRange {
+	lines := native(l).Lines
+	first := sort.Search(len(lines), func(i int) bool { return lines[i].Y+lines[i].Height > top })
+	end := sort.Search(len(lines), func(i int) bool { return lines[i].Y >= bottom })
+	if first >= end {
+		return ui.TextInputRange{}
+	}
+	return ui.TextInputRange{Start: l.utf16Index(lines[first].Start), End: l.utf16Index(lines[end-1].End)}
+}
+
+// LineOf returns the bounds of the line that the text at offset is on.
+func (l *TextLayout) LineOf(offset int) ui.Rect {
+	lines := native(l).Lines
+	if len(lines) == 0 {
+		return ui.Rect{}
+	}
+	at := l.runeOffset(offset)
+	line := lines[max(0, sort.Search(len(lines), func(i int) bool { return lines[i].Start > at })-1)]
+	return ui.Rect{X: line.X, Y: line.Y, W: line.Width, H: line.Height}
+}
+
 func (l *TextLayout) Caret(offset int) ui.Rect {
 	x, y, h := l.geometry.Caret(l.runeIndex(offset, false))
 	return ui.Rect{X: x, Y: y, W: 1, H: h}
@@ -635,6 +657,129 @@ func (l *TextLayout) DrawForeground(p *ui.Painter, x, y float32, ink style.Color
 		return
 	}
 	p.TextSpans(native(l), l.spans, x, y, ink)
+}
+
+// DrawForegroundTinted paints l's foreground glyphs like DrawForeground while
+// recoloring the UTF-16 ranges (in l's coordinate space) to tint without
+// reshaping the layout.
+func (l *TextLayout) DrawForegroundTinted(p *ui.Painter, x, y float32, ink, tint style.Color, ranges []ui.TextInputRange) {
+	if l == nil {
+		return
+	}
+	if len(ranges) == 0 || l.length == 0 {
+		l.DrawForeground(p, x, y, ink)
+		return
+	}
+	type runeRange struct{ start, end int }
+	merged := make([]runeRange, 0, len(ranges))
+	for _, r := range ranges {
+		a, z := min(r.Start, r.End), max(r.Start, r.End)
+		r0 := l.runeIndex(a, false)
+		r1 := l.runeIndex(z, true)
+		if r0 < r1 {
+			merged = append(merged, runeRange{r0, r1})
+		}
+	}
+	if len(merged) == 0 {
+		l.DrawForeground(p, x, y, ink)
+		return
+	}
+	sort.Slice(merged, func(i, j int) bool {
+		if merged[i].start != merged[j].start {
+			return merged[i].start < merged[j].start
+		}
+		return merged[i].end < merged[j].end
+	})
+	compacted := merged[:0]
+	for _, rr := range merged {
+		if n := len(compacted); n > 0 && rr.start <= compacted[n-1].end {
+			compacted[n-1].end = max(compacted[n-1].end, rr.end)
+		} else {
+			compacted = append(compacted, rr)
+		}
+	}
+	if len(compacted) == 1 && compacted[0].start == 0 && compacted[0].end >= l.length {
+		if l.plain {
+			p.Text(native(l), x, y, tint)
+			return
+		}
+		l.initBackgrounds()
+		base := l.spans
+		if l.bgReady {
+			base = l.fgSpans
+		}
+		tinted := make([]ui.Span, len(base))
+		for i, sp := range base {
+			sp.Style = style.Of(sp.Style, style.TextColor(tint), style.DecorationColor(tint))
+			tinted[i] = sp
+		}
+		p.TextSpans(native(l), tinted, x, y, tint)
+		return
+	}
+	l.initBackgrounds()
+	base := l.spans
+	if l.bgReady {
+		base = l.fgSpans
+	}
+	if len(base) == 0 {
+		base = []ui.Span{{Text: string(native(l).Runes)}}
+	}
+	out := make([]ui.Span, 0, len(base)+len(compacted)*2)
+	pos := 0
+	ri := 0
+	for _, sp := range base {
+		rc := utf8.RuneCountInString(sp.Text)
+		if rc == 0 {
+			out = append(out, sp)
+			continue
+		}
+		end := pos + rc
+		for ri < len(compacted) && compacted[ri].end <= pos {
+			ri++
+		}
+		if ri >= len(compacted) || compacted[ri].start >= end {
+			out = append(out, sp)
+			pos = end
+			continue
+		}
+		cur := pos
+		bytePos := 0
+		advanceBytes := func(targetRune int) int {
+			for cur < targetRune && bytePos < len(sp.Text) {
+				_, sz := utf8.DecodeRuneInString(sp.Text[bytePos:])
+				bytePos += sz
+				cur++
+			}
+			return bytePos
+		}
+		for cur < end {
+			for ri < len(compacted) && compacted[ri].end <= cur {
+				ri++
+			}
+			if ri >= len(compacted) || compacted[ri].start >= end {
+				piece := sp
+				piece.Text = sp.Text[bytePos:]
+				out = append(out, piece)
+				break
+			}
+			if cur < compacted[ri].start {
+				b0 := bytePos
+				b1 := advanceBytes(min(end, compacted[ri].start))
+				piece := sp
+				piece.Text = sp.Text[b0:b1]
+				out = append(out, piece)
+				continue
+			}
+			b0 := bytePos
+			b1 := advanceBytes(min(end, compacted[ri].end))
+			piece := sp
+			piece.Text = sp.Text[b0:b1]
+			piece.Style = style.Of(piece.Style, style.TextColor(tint), style.DecorationColor(tint))
+			out = append(out, piece)
+		}
+		pos = end
+	}
+	p.TextSpans(native(l), out, x, y, ink)
 }
 
 func (l *TextLayout) Draw(p *ui.Painter, x, y float32, ink style.Color) {

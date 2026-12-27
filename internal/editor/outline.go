@@ -186,12 +186,15 @@ type outlineSlideState struct {
 	start    time.Time
 }
 
-// outlineJump scrolls the page to a heading picked in the outline.
+// outlineJump scrolls the page to a heading picked in the outline, or to a place.
 type outlineJump struct {
 	id             string
+	place          Place
 	from, to, last float32
 	start          time.Time
 }
+
+func (j outlineJump) active() bool { return j.id != "" || !j.place.empty() }
 
 // hasHeadings reports whether the outline has more than the page title to
 // list.
@@ -210,8 +213,8 @@ func (e *Editor) hasHeadings() bool {
 		}
 	}
 	has := false
-	for i, b := range e.Doc.Blocks {
-		if b.Kind == "heading" && b.VisibleText() != "" && !(i == 0 && b.Level <= 1) {
+	for _, b := range e.Doc.Blocks {
+		if b.Kind == "heading" && b.VisibleText() != "" && !(b.Level <= 1 && e.isFirstBlock(b)) {
 			has = true
 			break
 		}
@@ -363,21 +366,25 @@ func (e *Editor) jumpTo(id string, y float32) {
 func (e *Editor) stepJump() {
 	c := ui.Current()
 	j := &e.outlineState.jump
-	if j.id == "" {
+	if !j.active() {
 		return
 	}
 	if d := e.Scroll.Y() - j.last; d > 1 || d < -1 {
-		j.id = ""
+		*j = outlineJump{}
 		return
 	}
-	if hi, ok := e.handleIDs[j.id]; ok {
+	if !j.place.empty() {
+		if to, ok := e.PlaceScroll(j.place); ok {
+			j.to = to
+		}
+	} else if hi, ok := e.handleIDs[j.id]; ok {
 		h := *e.indexedHandle(hi)
 		j.to = min(max(0, h.top-24), e.outlineState.scrollMax)
 	}
 	t := float32(c.Now().Sub(j.start)) / float32(jumpDuration)
 	if t >= 1 {
 		e.Scroll.SetY(j.to)
-		j.id = ""
+		*j = outlineJump{}
 		return
 	}
 	t = 1 - (1-t)*(1-t)*(1-t)
@@ -1015,6 +1022,30 @@ func (e *Editor) outlineRows() {
 	})
 }
 
+// outlineBlock is heading b as the outline has it: without the words that were
+// taken out, on a page with both versions.
+func (e *Editor) outlineBlock(b *document.Block) *document.Block {
+	var runs []document.Run
+	at := 0
+	spans := e.changeSpansForBlock(b.ID)
+	for i, sp := range spans {
+		if sp.Kind != ChangeRemoved {
+			continue
+		}
+		runs = append(runs, document.SliceRuns(b.Runs, at, sp.Start)...)
+		at = sp.End
+		if i+1 < len(spans) && spans[i+1].Kind == ChangeAdded && spans[i+1].Start == at+1 {
+			at++ // mergeRuns keeps two formulas apart by a space
+		}
+	}
+	if at == 0 {
+		return b
+	}
+	out := *b
+	out.Runs = append(runs, document.SliceRuns(b.Runs, at, document.Len(b.Text()))...)
+	return &out
+}
+
 func (e *Editor) outlineMathRow(item outlineItem, weight int) *outlineMathLayout {
 	if !strings.ContainsRune(item.text, '$') {
 		return nil
@@ -1023,6 +1054,7 @@ func (e *Editor) outlineMathRow(item outlineItem, weight int) *outlineMathLayout
 	leaf, hasLeaf := e.Engine.LeafByID(item.id)
 	rawText := item.text
 	if hasLeaf {
+		leaf.Block = e.outlineBlock(leaf.Block)
 		rawText = leaf.Block.Text()
 	}
 	var all []inlineToken

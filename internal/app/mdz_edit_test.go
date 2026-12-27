@@ -426,7 +426,7 @@ func TestMDZInPlaceEditImagesIntoArchiveAssets(t *testing.T) {
 // An .mdz has no versions, so the side of a conflict that goes can be brought
 // back from what was deleted recently.
 func TestTheSideOfAnMDZConflictThatGoes(t *testing.T) {
-	for _, press := range []string{"使用磁盘上的版本", "保留我的修改"} {
+	for _, press := range []string{"用磁盘上的版本", "保留我的修改"} {
 		for _, external := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s external=%v", press, external), func(t *testing.T) {
 				a, tt := newTestApp(t)
@@ -478,7 +478,7 @@ func TestTheSideOfAnMDZConflictThatGoes(t *testing.T) {
 					t.Fatalf("the conflict stays: %q", tt.Texts())
 				}
 				in, out := "What I wrote", "Written elsewhere"
-				if press == "使用磁盘上的版本" {
+				if press == "用磁盘上的版本" {
 					in, out = out, in
 				}
 				if got := string(readZIPRawMap(t, full)["index.md"]); !strings.Contains(got, in) {
@@ -507,12 +507,166 @@ func TestTheSideOfAnMDZConflictThatGoes(t *testing.T) {
 				if a.doc.rel == d.rel || !strings.Contains(string(copy["index.md"]), out) {
 					t.Fatalf("%s has %q", a.doc.rel, copy["index.md"])
 				}
-				if press == "使用磁盘上的版本" && sha256OfBytes(copy["extensions/custom-state.bin"]) != sha256OfBytes(orig["extensions/custom-state.bin"]) {
+				if press == "用磁盘上的版本" && sha256OfBytes(copy["extensions/custom-state.bin"]) != sha256OfBytes(orig["extensions/custom-state.bin"]) {
 					t.Fatal("the copy is not whole")
 				}
 			})
 		}
 	}
+}
+
+func TestMDZInPlaceEditExternalConflictAndMissing(t *testing.T) {
+	t.Run("external_modify_use_disk_version", func(t *testing.T) {
+		a, tt := newTestApp(t)
+		sp := a.state.ActiveSpace()
+		raw, _ := buildRichEditableTestMDZ(t)
+		mdzFull := filepath.Join(sp.Root, "Conflict.mdz")
+		if err := os.WriteFile(mdzFull, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		a.refreshTree()
+		a.open("Conflict.mdz")
+		settle(tt)
+
+		a.setDocumentReadOnly(a.doc, false)
+		ed := a.doc.mdz.activeEditor()
+		ed.Engine.Edit(func() {
+			ed.Doc.Blocks[1].Runs = []model.Run{{Text: "Local unsaved edit"}}
+		})
+		a.modelChanged()
+
+		// Simulate another program modifying Conflict.mdz on disk.
+		extArc, err := mdz.Open(mdzFull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		extBytes, err := extArc.BuildModified(mdz.ModifyOptions{
+			WriteFiles: []mdz.File{{Path: "index.md", Data: []byte("# Portable Spec\n\nExternal disk version.\n")}},
+		})
+		_ = extArc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(mdzFull, extBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// Saving detects conflict and displays existing conflict bar (without text 3-way merge).
+		if err := a.doc.save(); !errors.Is(err, errConflict) {
+			t.Fatalf("expected errConflict, got %v", err)
+		}
+		a.modelChanged()
+		settle(tt)
+		if !a.doc.conflict || !tt.HasText("用磁盘上的版本") || !tt.HasText("保留我的修改") {
+			t.Fatalf("expected conflict bar for externally modified .mdz")
+		}
+		if tt.HasText("逐处选择") {
+			t.Fatalf("conflict bar must not expose text three-way merge for binary .mdz archives")
+		}
+		for _, act := range a.actions() {
+			if strings.Contains(act.title, "逐处选择") {
+				t.Fatalf("command palette must not expose three-way merge for .mdz conflict, got %q", act.title)
+			}
+		}
+		a.settleOn(a.doc)
+		if len(a.merges) != 0 {
+			t.Fatalf("a .mdz archive must not be merged as text")
+		}
+		// The changes panel tells of it, and leaves the choice to the strip.
+		waits := a.cloudConflicts()
+		if len(waits) != 1 || waits[0].rel != a.doc.rel || !waits[0].whole {
+			t.Fatalf("the changes panel lists %+v for a binary .mdz disk conflict", waits)
+		}
+		if card := a.cloudConflictCards()[waits[0].id()]; card.says != "文件在别处改过" {
+			t.Fatalf("the card of a binary .mdz disk conflict says %q", card.says)
+		}
+		a.cloudResolve(waits[0].id())
+		if len(a.merges) != 0 {
+			t.Fatalf("a .mdz archive must not be merged as text from the changes panel")
+		}
+
+		// Choose "使用磁盘上的版本".
+		a.useDisk()
+		settle(tt)
+		if a.doc.conflict || a.doc.dirty() {
+			t.Fatalf("expected conflict cleared after useDisk")
+		}
+		if !strings.Contains(a.doc.mdz.activeEditor().Text(), "External disk version.") {
+			t.Fatalf("expected external disk version loaded, got %q", a.doc.mdz.activeEditor().Text())
+		}
+	})
+
+	t.Run("external_modify_and_delete_keep_mine", func(t *testing.T) {
+		a, tt := newTestApp(t)
+		sp := a.state.ActiveSpace()
+		raw, orig := buildRichEditableTestMDZ(t)
+		mdzFull := filepath.Join(sp.Root, "KeepMine.mdz")
+		if err := os.WriteFile(mdzFull, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		a.refreshTree()
+		a.open("KeepMine.mdz")
+		settle(tt)
+
+		a.setDocumentReadOnly(a.doc, false)
+		ed := a.doc.mdz.activeEditor()
+		ed.Engine.Edit(func() {
+			ed.Doc.Blocks[1].Runs = []model.Run{{Text: "My local winning edit"}}
+		})
+
+		// Replace disk file externally with completely different archive.
+		otherZIP, err := mdz.Build(mdz.WriteOptions{
+			Manifest: mdz.Manifest{Title: "Other", EntryPoint: "index.md"},
+			Files:    []mdz.File{{Path: "index.md", Data: []byte("# Overwritten Externally\n")}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(mdzFull, otherZIP, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.doc.save(); !errors.Is(err, errConflict) {
+			t.Fatalf("expected errConflict, got %v", err)
+		}
+
+		// Choose "保留我的修改": must rebuild cleanly from base snapshot + local edits,
+		// preserving original AGENTS.md and extensions/custom-state.bin!
+		a.keepMine()
+		settle(tt)
+		if a.doc.conflict || a.doc.dirty() || a.doc.saveErr != nil {
+			t.Fatalf("keepMine after conflict failed: conflict=%v dirty=%v err=%v", a.doc.conflict, a.doc.dirty(), a.doc.saveErr)
+		}
+		got := readZIPRawMap(t, mdzFull)
+		if !strings.Contains(string(got["index.md"]), "My local winning edit") {
+			t.Fatalf("keepMine lost local edit: %q", string(got["index.md"]))
+		}
+		if sha256OfBytes(got["AGENTS.md"]) != sha256OfBytes(orig["AGENTS.md"]) ||
+			sha256OfBytes(got["extensions/custom-state.bin"]) != sha256OfBytes(orig["extensions/custom-state.bin"]) {
+			t.Fatalf("keepMine failed to preserve original untouched archive entries from snapshot")
+		}
+
+		// Now externally delete the file while editing and verify keepMine restores it intact.
+		ed = a.doc.mdz.activeEditor()
+		ed.Engine.Edit(func() {
+			ed.Doc.Blocks[1].Runs = []model.Run{{Text: "Restored after delete"}}
+		})
+		if err := os.Remove(mdzFull); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.doc.save(); !errors.Is(err, errMissing) || !a.doc.missing {
+			t.Fatalf("expected errMissing after external delete, got %v (missing=%v)", err, a.doc.missing)
+		}
+		a.keepMine()
+		settle(tt)
+		if a.doc.missing || a.doc.dirty() || a.doc.saveErr != nil {
+			t.Fatalf("keepMine after delete failed: missing=%v dirty=%v err=%v", a.doc.missing, a.doc.dirty(), a.doc.saveErr)
+		}
+		gotAfterDel := readZIPRawMap(t, mdzFull)
+		if !strings.Contains(string(gotAfterDel["index.md"]), "Restored after delete") ||
+			sha256OfBytes(gotAfterDel["AGENTS.md"]) != sha256OfBytes(orig["AGENTS.md"]) {
+			t.Fatalf("keepMine after delete did not restore complete archive")
+		}
+	})
 }
 
 func TestMDZInPlaceEditSymlinkNoticeNoManifestAndLeavePrompt(t *testing.T) {
@@ -790,152 +944,4 @@ func TestMDZSaveStagedInlineImage(t *testing.T) {
 	if !bytes.Contains(got["guide/setup.md"], []byte(url)) || !bytes.Equal(got[name], data) {
 		t.Fatalf("inline image %s not saved with its page: %q", name, got["guide/setup.md"])
 	}
-}
-
-func TestMDZInPlaceEditExternalConflictAndMissing(t *testing.T) {
-	t.Run("external_modify_use_disk_version", func(t *testing.T) {
-		a, tt := newTestApp(t)
-		sp := a.state.ActiveSpace()
-		raw, _ := buildRichEditableTestMDZ(t)
-		mdzFull := filepath.Join(sp.Root, "Conflict.mdz")
-		if err := os.WriteFile(mdzFull, raw, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		a.refreshTree()
-		a.open("Conflict.mdz")
-		settle(tt)
-
-		a.setDocumentReadOnly(a.doc, false)
-		ed := a.doc.mdz.activeEditor()
-		ed.Engine.Edit(func() {
-			ed.Doc.Blocks[1].Runs = []model.Run{{Text: "Local unsaved edit"}}
-		})
-		a.modelChanged()
-
-		// Simulate another program modifying Conflict.mdz on disk.
-		extArc, err := mdz.Open(mdzFull)
-		if err != nil {
-			t.Fatal(err)
-		}
-		extBytes, err := extArc.BuildModified(mdz.ModifyOptions{
-			WriteFiles: []mdz.File{{Path: "index.md", Data: []byte("# Portable Spec\n\nExternal disk version.\n")}},
-		})
-		_ = extArc.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(mdzFull, extBytes, 0o644); err != nil {
-			t.Fatal(err)
-		}
-
-		// Saving detects conflict and displays existing conflict bar (without text 3-way merge).
-		if err := a.doc.save(); !errors.Is(err, errConflict) {
-			t.Fatalf("expected errConflict, got %v", err)
-		}
-		a.modelChanged()
-		settle(tt)
-		if !a.doc.conflict || !tt.HasText("使用磁盘上的版本") || !tt.HasText("保留我的修改") {
-			t.Fatalf("expected conflict bar for externally modified .mdz")
-		}
-		if tt.HasText("三栏合并…") {
-			t.Fatalf("conflict bar must not expose text three-way merge for binary .mdz archives")
-		}
-		for _, act := range a.actions() {
-			if strings.Contains(act.title, "三栏合并") {
-				t.Fatalf("command palette must not expose three-way merge for .mdz conflict, got %q", act.title)
-			}
-		}
-		a.openMergeForDiskConflict(a.doc)
-		if a.mergeUI.open {
-			t.Fatalf("openMergeForDiskConflict must ignore .mdz archives")
-		}
-		a.refreshGitChanges()
-		for _, item := range a.gitChanges.items {
-			if strings.HasPrefix(item.Key, "disk-conflict:") && item.Path == a.doc.rel {
-				t.Fatalf("git changes must not list a binary .mdz disk conflict as text diff: %+v", item)
-			}
-		}
-
-		// Choose "使用磁盘上的版本".
-		a.useDisk()
-		settle(tt)
-		if a.doc.conflict || a.doc.dirty() {
-			t.Fatalf("expected conflict cleared after useDisk")
-		}
-		if !strings.Contains(a.doc.mdz.activeEditor().Text(), "External disk version.") {
-			t.Fatalf("expected external disk version loaded, got %q", a.doc.mdz.activeEditor().Text())
-		}
-	})
-
-	t.Run("external_modify_and_delete_keep_mine", func(t *testing.T) {
-		a, tt := newTestApp(t)
-		sp := a.state.ActiveSpace()
-		raw, orig := buildRichEditableTestMDZ(t)
-		mdzFull := filepath.Join(sp.Root, "KeepMine.mdz")
-		if err := os.WriteFile(mdzFull, raw, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		a.refreshTree()
-		a.open("KeepMine.mdz")
-		settle(tt)
-
-		a.setDocumentReadOnly(a.doc, false)
-		ed := a.doc.mdz.activeEditor()
-		ed.Engine.Edit(func() {
-			ed.Doc.Blocks[1].Runs = []model.Run{{Text: "My local winning edit"}}
-		})
-
-		// Replace disk file externally with completely different archive.
-		otherZIP, err := mdz.Build(mdz.WriteOptions{
-			Manifest: mdz.Manifest{Title: "Other", EntryPoint: "index.md"},
-			Files:    []mdz.File{{Path: "index.md", Data: []byte("# Overwritten Externally\n")}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(mdzFull, otherZIP, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := a.doc.save(); !errors.Is(err, errConflict) {
-			t.Fatalf("expected errConflict, got %v", err)
-		}
-
-		// Choose "保留我的修改": must rebuild cleanly from base snapshot + local edits,
-		// preserving original AGENTS.md and extensions/custom-state.bin!
-		a.keepMine()
-		settle(tt)
-		if a.doc.conflict || a.doc.dirty() || a.doc.saveErr != nil {
-			t.Fatalf("keepMine after conflict failed: conflict=%v dirty=%v err=%v", a.doc.conflict, a.doc.dirty(), a.doc.saveErr)
-		}
-		got := readZIPRawMap(t, mdzFull)
-		if !strings.Contains(string(got["index.md"]), "My local winning edit") {
-			t.Fatalf("keepMine lost local edit: %q", string(got["index.md"]))
-		}
-		if sha256OfBytes(got["AGENTS.md"]) != sha256OfBytes(orig["AGENTS.md"]) ||
-			sha256OfBytes(got["extensions/custom-state.bin"]) != sha256OfBytes(orig["extensions/custom-state.bin"]) {
-			t.Fatalf("keepMine failed to preserve original untouched archive entries from snapshot")
-		}
-
-		// Now externally delete the file while editing and verify keepMine restores it intact.
-		ed = a.doc.mdz.activeEditor()
-		ed.Engine.Edit(func() {
-			ed.Doc.Blocks[1].Runs = []model.Run{{Text: "Restored after delete"}}
-		})
-		if err := os.Remove(mdzFull); err != nil {
-			t.Fatal(err)
-		}
-		if err := a.doc.save(); !errors.Is(err, errMissing) || !a.doc.missing {
-			t.Fatalf("expected errMissing after external delete, got %v (missing=%v)", err, a.doc.missing)
-		}
-		a.keepMine()
-		settle(tt)
-		if a.doc.missing || a.doc.dirty() || a.doc.saveErr != nil {
-			t.Fatalf("keepMine after delete failed: missing=%v dirty=%v err=%v", a.doc.missing, a.doc.dirty(), a.doc.saveErr)
-		}
-		gotAfterDel := readZIPRawMap(t, mdzFull)
-		if !strings.Contains(string(gotAfterDel["index.md"]), "Restored after delete") ||
-			sha256OfBytes(gotAfterDel["AGENTS.md"]) != sha256OfBytes(orig["AGENTS.md"]) {
-			t.Fatalf("keepMine after delete did not restore complete archive")
-		}
-	})
 }

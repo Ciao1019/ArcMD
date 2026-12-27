@@ -246,11 +246,24 @@ type App struct {
 	home     spaceHomeState
 	// qa is the panel of questions about the space (qa.go).
 	qa qaState
-	// gitPanel is the built-in Git right drawer (gitpanel.go, gitrail.go, gitanim.go).
+	// gitPanel is version control (gitpanel.go, gitview.go), and side the
+	// place of its panel right of the document or below it (sidedock.go).
 	gitPanel gitPanelState
-	// rightPanelShown is the animated width of whichever right-side dock (QA, comments, or Git) is visible.
-	rightPanelShown float32
-	lastRightPanel  uint8
+
+	merges      []*docMerge // what two sides changed and the user settles (docmerge.go)
+	keptMerges  []keptMerge // what they decided in an earlier run and did not come back to (docmergekeep.go)
+	keptRead    bool        // keptMerges was read
+	mergeNote   *mergeNote
+	homeReview  *docReview // shows in the place of the space's home
+	reviewAsked int        // grows as a review is asked for, and as the user goes elsewhere
+	reviewReads int        // how often versions were read for a review
+	reviewsOld  int        // the last of these readings that began before something changed
+	side        sideDock
+	// rightPanelShown is the animated width of what is right of the document:
+	// the assistant, the comments or the side panel. lowerPanelShown is the
+	// height of what is below it.
+	rightPanelShown, lowerPanelShown float32
+	lastRightPanel                   uint8
 	// pager is the strip of spaces the sidebar pages along (spaceswitch.go),
 	// and pageTrees the folders of the spaces it shows beside the active
 	// one; now and reduceMotion are this frame's clock and the system's
@@ -381,8 +394,7 @@ type App struct {
 	// versions is the history window (versions.go); bin keeps what was
 	// deleted recently, which the library lists (trash.go).
 	versions     versionsState
-	gitChanges   gitChangesState
-	mergeUI      threeWayMergeState
+	cloud        cloudPanelState
 	cleanupModal attachmentCleanupModal
 	bin          trashbin.Bin
 	// printFile, when set, takes the PDF to print in place of the system's
@@ -461,8 +473,8 @@ type App struct {
 
 	conflictsCache []persistedConflict
 	conflictsValid bool
+	settledUntold  []persistedConflict // merged while a sync ran, which does not know it
 	docConflictGen uint64
-	onPhone        bool // the phone asks about a conflict itself (phoneUI.conflict)
 	docConflict    docConflictSyncCache
 
 	agentIPC           *agentIPCServer
@@ -910,6 +922,7 @@ func (a *App) Run() error {
 		// finds text at once.
 		a.search.async = true
 		a.refreshSearch()
+		a.findCloudCopies()
 		_ = a.startAgentIPC()
 		a.win.OnClose(func(event *mygo.CloseEvent) {
 			if !a.closeMain(a.win, runtime.GOOS) {
@@ -1030,12 +1043,24 @@ func (a *App) closeMain(w mainWindow, goos string) bool {
 		a.saveState()
 	}
 	a.flushReadingPositions()
+	a.recordMerges()
+	// This comes after everything is saved: when the user logs out, the window
+	// closes whatever the answer is.
+	if a.waitForGit(again) {
+		a.notify("Git 还在改写文件，做完以后会自动关闭。")
+		if w != nil {
+			a.showMain(w)
+		}
+		return false
+	}
 	a.cancelPDF()
 	a.cancelLongImage()
 	a.cancelDOCX()
 	a.clearDBThumbCache("")
 	a.stopAgentIPC()
 	a.closePlugins()
+	a.pluginRunState(cloudSyncPluginID).busy = false // that cuts off a sync
+	a.tellSettled()
 	a.destroyTray()
 	return true
 }
@@ -1277,9 +1302,6 @@ func (a *App) retireClosedDocuments(candidates ...*document) {
 	if a.versions.open && a.versions.for_ != nil {
 		resident[a.versions.for_] = true
 	}
-	if a.mergeUI.open && a.mergeUI.diskConflictDoc != nil {
-		resident[a.mergeUI.diskConflictDoc] = true
-	}
 	for _, d := range candidates {
 		if d != nil && !resident[d] {
 			a.destroyHTMLWebViewsForDoc(d)
@@ -1436,15 +1458,7 @@ func (a *App) syncTree() {
 	a.treeFor = sp.ID
 	a.tree, a.treeErr = readTree(sp)
 	if a.treeErr == nil {
-		// Pins of what is gone go with it.
-		kept := pinnedNodes(sp, a.tree)
-		if len(kept) != len(sp.Pins) {
-			sp.Pins = sp.Pins[:0]
-			for _, n := range kept {
-				sp.Pins = append(sp.Pins, n.Path)
-			}
-			a.saveState()
-		}
+		a.dropMissingPins(sp, a.tree)
 	}
 	a.docs = a.docs[:0]
 	var walk func([]*vault.Node)
@@ -1512,6 +1526,9 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 	}
 	a.showDraft(sp, rel)
 	then := func(d *document) {
+		a.reviewAsked++
+		d.review, a.homeReview = nil, nil // opened again, it is there to be written
+		a.closeVisitors(d)
 		if len(shown) > 0 {
 			shown[0](d)
 		}
@@ -1566,9 +1583,11 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 		if a.noteMissingExternal(sp, rel, err) {
 			return false
 		}
-		if gone := spaceAway(sp); gone != nil {
-			if !restoring {
+		if errors.Is(err, os.ErrNotExist) && a.awayFiles(sp, rel)[rel] {
+			if gone := spaceAway(sp); gone != nil && !restoring {
 				a.notify("读取空间文件夹失败。%v", gone)
+			} else if !restoring {
+				a.notify("「%s」不在现在这个版本里。", docName(vault.Title(rel)))
 			}
 		} else if errors.Is(err, os.ErrNotExist) {
 			a.forgetCopied(sp.ID, rel)
@@ -1858,6 +1877,7 @@ func (a *App) toggleSource() {
 	if a.doc == nil {
 		return
 	}
+	a.leaveCover(a.doc)
 	a.doc.toggleMode()
 	a.modelChanged()
 }
@@ -1944,7 +1964,7 @@ func (a *App) followTitle() {
 	if d == nil || d.isWhiteboard() || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() || d.space.IsExternal() || d.loadErr != nil || d.conflict || d.missing || !vault.IsDocument(d.rel) || d.hasUnsavedChanges() {
 		return
 	}
-	if d.sourceModeComposing() {
+	if d.sourceModeComposing() || a.gitWrites(d.space) {
 		return
 	}
 	if _, composing := d.ed.MarkedRange(); composing {
@@ -1964,6 +1984,9 @@ func (a *App) followTitle() {
 	}
 	if title == "" || title == name || title == d.namedFor && name == d.named {
 		return // nothing to do, or done for this title already
+	}
+	if _, waits := a.conflictOf(d); waits {
+		return // the conflict is about the file with this name
 	}
 	sp := d.space
 	untitled := isUntitled(name)
@@ -2368,6 +2391,7 @@ func (a *App) switchSpaceOnly(id string) bool {
 	if a.carrying == nil && a.carried == nil {
 		a.clearPicks("")
 	}
+	a.reviewAsked++
 	a.finishSpaceEdit()
 	a.clearPreview()
 	a.closeWhatsNew()
@@ -2389,6 +2413,7 @@ func (a *App) switchSpaceOnly(id string) bool {
 	a.openAfterRename = ""
 	a.syncTree()
 	a.syncGitSpace()
+	a.onCloudSpace()
 	a.ensureSplitRestored(next)
 	a.pager.swipe = 0
 	a.pagerSettle(a.spaceIndex(id), from)
@@ -2679,6 +2704,7 @@ func (a *App) reloadPlugins() {
 	}
 	a.syncPluginInstances()
 	a.invalidateConflictsCache()
+	a.onCloudSpace()
 }
 
 // defaultSpacesDir returns the parent folder where newly created spaces go by
@@ -2787,6 +2813,7 @@ func (a *App) applyLanguage() {
 	if tag == "" {
 		tag = a.systemLanguage
 	}
+	was := i18n.Language()
 	i18n.SetLanguage(tag)
 	templates.English = i18n.English()
 	templates.Traditional = i18n.Traditional()
@@ -2794,6 +2821,12 @@ func (a *App) applyLanguage() {
 		if sp := a.state.Get(space.ExternalID); sp != nil {
 			sp.Name = i18n.T("外部空间")
 		}
+		if i18n.Language() != was {
+			a.translateReviews()
+		}
+	}
+	if p := &a.gitPanel; p.commits != nil && p.commits.filled {
+		a.gitRows(gitCue{quiet: true})
 	}
 	locale := mygoLocaleTag(a.prefs.Language, a.systemLanguages, i18n.Language())
 	if a.setLocale != nil {

@@ -1538,13 +1538,3 @@ func TestFileBackedCreateAndDeleteRecordBlockUndo(t *testing.T) {
 		t.Fatalf("consecutive delete barriers did not coalesce: len %d -> %d", lenBefore, got)
 	}
 }
-
-// encoded is db as its file has it.
-func encoded(t *testing.T, db *Database) string {
-	t.Helper()
-	text, err := EncodeDatabaseMarkdown(db, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return text
-}

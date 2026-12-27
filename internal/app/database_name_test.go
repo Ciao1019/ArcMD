@@ -231,6 +231,24 @@ func TestTitleInThePageOfANewRecord(t *testing.T) {
 	}
 }
 
+// Two devices that each make a record and name it have two records once they
+// come together, though both files began with the same name.
+func TestTwoDevicesEachMakeARecord(t *testing.T) {
+	add := func(title string) func(root string) {
+		return func(root string) {
+			t.Helper()
+			a, tt := newTestApp(t)
+			a.state.ActiveSpace().Root = root
+			a.refreshTree()
+			openAt(t, a, tt, docDemoTasks)
+			rec := create(t, a, tt, "未命名记录", map[string]database.Value{"prop_status": database.TextValue("未开始")})
+			retitle(t, a, tt, rec.ID, title)
+		}
+	}
+	d := newDatabaseDemo(t, add("订会议室"), add("写周报"))
+	d.settledTasks("回归测试 未开始，灰度名单 未开始，官网文案 未开始，订会议室 未开始，写周报 未开始")
+}
+
 // Other records keep their names, and looking at one names no file.
 func TestRecordsThatKeepTheirFile(t *testing.T) {
 	a, tt := twoWaySpace(t, nil, map[string]string{

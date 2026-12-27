@@ -218,7 +218,7 @@ func TestTheRecordPanelShowsAConflict(t *testing.T) {
 			kept          bool
 		}{
 			"changed": {conflictText, "保留我的修改", true},
-			"dropped": {conflictText, "使用磁盘上的版本", false},
+			"dropped": {conflictText, "用磁盘上的版本", false},
 			"deleted": {"文件已被移动或删除", "重新保存到原位置", true},
 		} {
 			for how, leave := range map[string]func(a *App, tt *ui.Tester) error{
@@ -267,6 +267,23 @@ func TestTheRecordPanelShowsAConflict(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// The two sides of a conflict show in the panel, too, to choose from.
+func TestSettlingAConflictInTheRecordPanel(t *testing.T) {
+	a, tt := newTestApp(t)
+	d := peekWithText(t, a, tt, dbview.OpenSidePeek)
+	writeSpaceFiles(t, a.state.ActiveSpace(), map[string]string{"Tasks/first.md": "# First\n\nWritten elsewhere.\n"})
+	saveSettle(tt)
+	for _, button := range []string{"逐处选择", "采用这里的修改", "完成合并"} {
+		if err := tt.Click(button); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
+	}
+	if !hasPanelText(t, a) || a.dbPeek.doc != d || d.conflict || tt.HasText("完成合并") {
+		t.Fatalf("saved: %v, panel: %v, conflict: %v", hasPanelText(t, a), a.dbPeek.open, d.conflict)
 	}
 }
 

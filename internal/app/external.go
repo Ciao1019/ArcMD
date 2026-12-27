@@ -260,6 +260,7 @@ func (a *App) cleanupHiddenExternalSpace(sp *space.Space, restorePrevious bool) 
 	a.forgetCopiedSpace(sp.ID)
 	delete(a.sessions, sp.ID)
 	delete(a.pageTrees, sp.ID)
+	delete(a.cloud.spaces, sp.ID)
 	a.saveState()
 	a.refreshTree()
 	a.refreshSearch()
@@ -314,12 +315,6 @@ func (a *App) clearAndHideExternal() {
 		panelDocs = append(panelDocs, a.versions.for_)
 		a.versions = versionsState{}
 	}
-	if a.mergeUI.open && (a.mergeUI.spaceID == sp.ID || (a.mergeUI.diskConflictDoc != nil && a.mergeUI.diskConflictDoc.space == sp)) {
-		if a.mergeUI.diskConflictDoc != nil && a.mergeUI.diskConflictDoc.space == sp {
-			panelDocs = append(panelDocs, a.mergeUI.diskConflictDoc)
-		}
-		a.mergeUI = threeWayMergeState{}
-	}
 	a.retireClosedDocuments(panelDocs...)
 	for _, d := range a.residentDocuments() {
 		if d.space == sp {
@@ -342,6 +337,7 @@ func (a *App) clearAndHideExternal() {
 	if a.state.HideExternal() != nil {
 		return
 	}
+	a.dropMerges()
 	a.cleanupHiddenExternalSpace(sp, false)
 	a.notify("已清空并隐藏外部空间，文件保留在原位置。")
 }

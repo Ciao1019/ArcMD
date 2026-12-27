@@ -62,7 +62,7 @@ func writeElsewhere(t *testing.T, a *App, rel, markdown string) {
 func written(rel string) mygo.FileEvent { return mygo.FileEvent{Op: mygo.FileWrite, Path: rel} }
 
 // conflictText is the strip's, not the toast's, which HasText would match too.
-const conflictText = "这里还有未保存的修改"
+const conflictText = "这里还有没保存的修改"
 
 func TestReloadPreservesReadingLock(t *testing.T) {
 	a, tt, w := watchApp(t)
@@ -137,7 +137,7 @@ func TestWatchGuardsUnsavedEdits(t *testing.T) {
 				t.Errorf("mine not kept: dirty %v", a.doc.dirty())
 			}
 		} else {
-			if err := tt.Click("使用磁盘上的版本"); err != nil {
+			if err := tt.Click("用磁盘上的版本"); err != nil {
 				t.Fatal(err)
 			}
 			if text := a.doc.text(); !strings.Contains(text, "Theirs") || strings.Contains(text, "Mine") || a.doc.dirty() {
@@ -426,7 +426,7 @@ func TestKeptSideOfAnExternalDocument(t *testing.T) {
 	}
 	w.changed[full]([]mygo.FileEvent{written("Notes.md")})
 	settle(tt)
-	if err := tt.Click("使用磁盘上的版本"); err != nil {
+	if err := tt.Click("用磁盘上的版本"); err != nil {
 		t.Fatal(err)
 	}
 	settle(tt)

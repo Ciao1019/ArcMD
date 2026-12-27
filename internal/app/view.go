@@ -112,6 +112,20 @@ func (a *App) View() {
 		}
 		a.maintainWindow(c)
 	})
+	// Not only the user leaves a space: it may be removed, or another program
+	// may ask for a document of another one.
+	ui.Watch(func() string { a.watchModel(); return a.state.Active }, func(string, string) {
+		id := ""
+		if sp := a.gitSpace(); sp != nil {
+			id = sp.ID
+		}
+		if a.gitPanel.commits != nil && a.gitPanel.spaceID != id {
+			a.syncGitSpace()
+		}
+		if a.cloud.space != a.state.Active {
+			a.onCloudSpace()
+		}
+	})
 	ui.DynamicOn(func() string {
 		c.Locale()
 		a.watchModel()
@@ -294,9 +308,7 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.imageExportView()
 	a.docxExportView()
 	a.pluginDialogs()
-	a.modalView(func() bool { return a.gitChanges.open }, a.gitChangesView)
 	a.modalView(func() bool { return a.gitPanel.remote.open }, a.gitRemoteModalView)
-	a.modalView(func() bool { return a.mergeUI.open }, a.mergeView)
 	a.unsavedModal(func() bool { return true })
 	a.modalView(func() bool { return a.qa.historyDeleteID != "" }, a.qaHistoryDeleteModal)
 	a.modalView(func() bool { return a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek }, a.databasePeekModal)
@@ -459,6 +471,9 @@ func (a *App) maintainDocuments(c *ui.Context) {
 			} else {
 				d.pollAsyncSave()
 			}
+			if d.conflict || !a.autosaveEnabled() {
+				a.cloudFollows(d, c.Now())
+			}
 			a.syncSavedSearch(d)
 			a.followTitle()
 			a.syncExcerpts(a.doc)
@@ -482,6 +497,7 @@ func (a *App) maintainDocuments(c *ui.Context) {
 			if d.space != nil {
 				a.onDocumentSaved(d.space.ID)
 				a.onGitSpaceChanged(d.space.ID)
+				a.onCloudFilesChanged(d.space.ID)
 				if !d.isDatabase() {
 					a.refreshOpenDatabases(d.space.ID)
 				}
@@ -521,8 +537,12 @@ func (a *App) shortcuts() {
 				}
 			} else if len(a.picks) > 0 {
 				a.clearPicks("")
+			} else {
+				a.escapeCover(a.doc)
 			}
 		})
+		a.commandShortcut("change-prev", func() { a.stepPlace(a.doc, -1) })
+		a.commandShortcut("change-next", func() { a.stepPlace(a.doc, 1) })
 		a.commandShortcut("palette", a.openPalette)
 		a.commandShortcut("all-commands", func() {
 			a.openPaletteWithQuery(commandPrefix)
@@ -589,6 +609,7 @@ func (a *App) shortcuts() {
 		a.commandShortcut("history", func() { a.openVersions() })
 		a.commandShortcut("ask", func() { a.toggleQA() })
 		a.commandShortcut("git", func() { a.toggleGitPanel() })
+		a.commandShortcut("panel-place", a.switchSidePlace)
 		a.commandShortcut("export-pdf", func() { a.exportPDF() })
 		a.commandShortcut("reveal", a.revealCurrent)
 		ui.Shortcut(0, ui.KeyBack, func() {
@@ -737,10 +758,7 @@ func (a *App) mainWithDock(dock func() float32) {
 		return a.qaTargetWidth(c.Size().Get().Width, dock())
 	}
 	panel := func() float32 { return target() * progress.Get() }
-	ui.Watch(panel, func(w, _ float32) {
-		a.qa.shown = w
-		a.rightPanelShown = w
-	})
+	ui.Watch(panel, func(w, _ float32) { a.qa.shown = w })
 	ui.Watch(func() bool { a.watchModel(); return a.qa.dragging || !progress.Settled() }, func(resizing, _ bool) { a.qa.resizing = resizing })
 	left := func() float32 {
 		a.watchModel()
@@ -758,14 +776,27 @@ func (a *App) mainWithDock(dock func() float32) {
 		}
 		return 8
 	}
+	side := a.newSideFrame(right, left, func() float32 { return c.Size().Get().Width - dock() - panel() })
+	// beside is the room the side panel takes right of the document.
+	beside := func() float32 { r, _ := side.margins(); return max(0, r-right()) }
+	ui.Watch(func() ui.Size {
+		_, bottom := side.margins()
+		return ui.Size{Width: panel() + beside(), Height: bottom - sideMargin}
+	}, func(taken, _ ui.Size) {
+		a.rightPanelShown, a.lowerPanelShown = taken.Width, taken.Height
+		if a.pet.follow != nil {
+			a.pet.follow()
+		}
+	})
 	main.Children(func() {
-		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(0, 0, 8, 0), style.PaddingStart(left), style.PaddingEnd(right)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.PaddingStart(left), style.PaddingEnd(func() float32 { return right() + beside() }),
+			style.PaddingBottom(func() float32 { _, bottom := side.margins(); return bottom })).Children(func() {
 			ui.DynamicOn(func() bool { a.watchModel(); return a.splitViewActive() }, func(split bool) {
 				if split {
 					a.splitView()
 					return
 				}
-				cardWidth := func() float32 { return c.Size().Get().Width - dock() - left() - right() - 2 - panel() }
+				cardWidth := func() float32 { return c.Size().Get().Width - dock() - left() - right() - 2 - panel() - beside() }
 				// Unmount the strip in the same frame that hands back the
 				// final row. Waiting for the next model revision flashes it.
 				showTabs := ui.NewMemo(func() bool {
@@ -778,12 +809,13 @@ func (a *App) mainWithDock(dock func() float32) {
 					if a.doc != nil {
 						rel = a.doc.rel
 					}
-					pw := panel()
+					pw := panel() + beside()
 					// A tab strip owns its scroll position and measured tabs.
 					// Neither the dock slide nor a pager tint changes its content.
 					if showTabs.Get() {
 						st := toolbarState{topTabs: true, doc: a.doc, rel: rel, news: a.updates.whatsNewOpen, qa: a.qa.open,
-							gitOpen: a.gitPanel.open, gitDirty: len(a.gitPanel.snap.Changes), gitConflicts: a.gitPanelConflictCount(),
+							git:   a.gitPanel.snap.IsRepo || a.gitPanel.open,
+							cloud: a.cloudInToolbar(),
 							panel: int(pw + .5), caption: a.captionWidth(), bar: c.TitleBar().Get(),
 							dark:       a.paperLook.Dark,
 							topTreeRev: a.sidebarRevision}
@@ -802,7 +834,6 @@ func (a *App) mainWithDock(dock func() float32) {
 					return toolbarState{
 						rel: rel, presentation: a.pagePresentation(a.doc), doc: a.doc, library: a.library.open,
 						folded: a.folded(), news: a.updates.whatsNewOpen, zoom: a.pageZoom(), qa: a.qa.open,
-						gitOpen: a.gitPanel.open, gitDirty: len(a.gitPanel.snap.Changes), gitConflicts: a.gitPanelConflictCount(),
 						commentsOpen: commentsOpen, commentsCount: commentsCount,
 						width: int(cw), panel: int(pw + 0.5), caption: a.captionWidth(), bar: c.TitleBar().Get(),
 						dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5), shade: a.shade,
@@ -845,11 +876,11 @@ func (a *App) mainWithDock(dock func() float32) {
 				a.splitDropTarget(card)
 				a.tourMark("bookmarks", card)
 				card.Children(func() {
+					a.documentStrip(func() *document { return a.doc })
 					ui.DynamicOn(func() documentPresentation { return a.pagePresentation(a.doc) }, func(state documentPresentation) { a.documentContent(state.doc, ui.Untrack(cardWidth)) })
-					a.gitDeskSummonButton()
 				})
 			})
-			a.gitBottomDock()
+			a.sidePanel(side)
 		})
 		type rightDockState struct {
 			kind   uint8
@@ -895,6 +926,7 @@ type documentPresentation struct {
 	draftRoot                            string
 	draftCardOpen                        bool
 	doc                                  *document
+	cover                                pageCover
 	space                                *space.Space
 	key                                  string
 	mapView                              *editor.MindMap
@@ -912,6 +944,7 @@ func (a *App) pagePresentation(d *document) documentPresentation {
 		m.draftRoot = a.spaceForm.root
 		m.draftCardOpen = a.spaceForm.cardOpen
 	}
+	m.cover = a.coverFor(d)
 	if d != nil {
 		m.key = d.viewKey()
 		if d.mdz != nil {
@@ -933,9 +966,7 @@ type toolbarState struct {
 	library, folded, news bool
 	zoom                  float32
 	qa                    bool
-	gitOpen               bool
-	gitDirty              int
-	gitConflicts          int
+	git, cloud            bool
 	commentsOpen          bool
 	commentsCount         int
 	width, panel          int
@@ -957,6 +988,10 @@ func (a *App) documentContent(d *document, cardWidth float32) {
 	}
 	if a.updates.whatsNewOpen {
 		a.whatsNewDocumentView(cardWidth)
+		return
+	}
+	if cover := a.coverFor(d); cover != nil {
+		cover.view(cardWidth)
 		return
 	}
 	if d == nil {
@@ -1024,7 +1059,6 @@ func (a *App) documentContent(d *document, cardWidth float32) {
 		})
 	}
 	page.Children(func() {
-		a.documentConflictBars(d)
 		if d.isWhiteboard() {
 			editor.BoardView(d.board, a.boardOptionsFor(d)).Key(d.viewKey())
 		} else if d.isPDF() {
@@ -1084,7 +1118,7 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 		})
 		if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
 			homeBtn := iconButtonWithTheme(t, "space-home", iconHome, i18n.T("空间书桌"), a.withKey(i18n.T("空间书桌"), "space-home"), false)
-			if !a.updates.whatsNewOpen && a.doc == nil && a.split == nil && !(a.spaceForm.open && a.spaceForm.id == "") {
+			if !a.updates.whatsNewOpen && a.doc == nil && a.split == nil && !(a.spaceForm.open && a.spaceForm.id == "") && a.coverFor(nil) == nil {
 				homeBtn.Style(style.Background(glass(t)))
 			}
 			homeBtn.OnClick(func() {
@@ -1116,7 +1150,7 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 			a.whatsNewCorner()
 		} else {
 			a.documentCornerWidth(a.doc, cardWidth)
-			modelView(a, a.cloudStatus, a.gitToolbarButton)
+			a.cloudToolbarButton(t)
 			a.gitPanelToolbarButton(t)
 			if a.doc != nil && a.doc.supportsComments() {
 				openCount, _ := a.commentCounts(a.doc)
@@ -1183,6 +1217,10 @@ func (a *App) address(reserveDrag bool) {
 			ui.Text("v"+ver+" "+i18n.T("更新日志")+".md").Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			return
 		}
+		if c := a.coverFor(a.doc); c != nil && !c.own() {
+			a.addressOf(c.file())
+			return
+		}
 		if a.doc == nil {
 			if sp := a.state.ActiveSpace(); sp != nil {
 				spaceGlyph(sp.Icon, sp.Symbol, sp.Name, 14, style.Palette.Accent)
@@ -1194,19 +1232,8 @@ func (a *App) address(reserveDrag bool) {
 			}
 			return
 		}
-		fileIcon(a.doc.rel, a.iconTitle(a.doc.space.ID, a.doc.rel), 16)
-		sp := a.doc.space
-		parts := []string{sp.Name}
-		if dir := path.Dir(a.doc.rel); dir != "." {
-			parts = append(parts, strings.Split(dir, "/")...)
-		}
-		ui.Text(strings.Join(parts, " / ")+" /").Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-		tip := a.doc.rel
-		if sp.IsExternal() {
-			tip = sp.ExternalFiles[a.doc.rel]
-		}
-		ui.Text(path.Base(a.doc.rel)).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Tooltip(tip)
 		d := a.doc
+		a.addressOf(d.space, d.rel)
 		ui.DynamicOn(func() string {
 			a.watchModel()
 			if d.saveErr != nil {
@@ -1231,6 +1258,22 @@ func (a *App) address(reserveDrag bool) {
 	f.OnClick(func() {
 		a.openPalette()
 	})
+}
+
+// addressOf shows where the file rel of sp is.
+func (a *App) addressOf(sp *space.Space, rel string) {
+	fileIcon(rel, a.iconTitle(sp.ID, rel), 16)
+	parts := []string{sp.Name}
+	if dir := path.Dir(rel); dir != "." {
+		parts = append(parts, strings.Split(dir, "/")...)
+	}
+	// The name of the file is cut once there is no room for the folders.
+	ui.Text(strings.Join(parts, " / ")+" /").Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1000), style.MinWidth(0))
+	tip := rel
+	if sp.IsExternal() {
+		tip = sp.ExternalFiles[rel]
+	}
+	ui.Text(path.Base(rel)).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Tooltip(tip)
 }
 
 func (a *App) temporaryExternalControls(t *ui.Theme, sp *space.Space, rel string) {

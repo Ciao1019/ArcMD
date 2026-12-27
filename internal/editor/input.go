@@ -1199,6 +1199,11 @@ handleTableCellPassedThrough:
 		if mods & ^ui.Shift != 0 {
 			return false
 		}
+		// A page that only shows something has nothing to indent: the key goes
+		// on to its buttons and what is around it.
+		if e.ReadOnly && (len(e.laidSlots) > 0 || e.hideReadOnlyNotice) {
+			return false
+		}
 		if !shift && e.Anchor == e.Caret && !e.ReadOnly {
 			if e.exitInlineMath() || e.exitFilledInline() || e.tabOutPair() || e.exitDisplayMath() || e.tabFromMermaidPreview() {
 				e.vertical = false

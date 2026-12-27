@@ -463,11 +463,16 @@ func (a *App) focusView() {
 		})
 		card := ui.Themed(func() *ui.Theme { a.watchModel(); return a.documentTheme(a.paperDark) }).Key("card").Style(s.Grow(1), s.MinHeight(0), s.Radius(10), s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: cardShadowTone}), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0.35)), s.Overflow(s.Clip))
 		card.Children(func() {
+			a.documentStrip(func() *document { return a.doc })
 			ui.DynamicOn(func() documentPresentation { return a.pagePresentation(a.doc) }, func(documentPresentation) {
 				if a.updates.whatsNewOpen {
 
 					w := c.Size().Peek().Width
 					a.whatsNewDocumentView(w - 18)
+					return
+				}
+				if cover := a.coverFor(a.doc); cover != nil {
+					cover.view(c.Size().Peek().Width - 18)
 					return
 				}
 				if a.doc == nil || a.doc.loadErr != nil {
@@ -488,7 +493,6 @@ func (a *App) focusView() {
 
 				w := c.Size().Peek().Width
 				ui.Column().Key("page").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
-					a.documentConflictBars(a.doc)
 					if a.doc.isWhiteboard() {
 						editor.BoardView(a.doc.board, a.boardOptionsFor(a.doc)).Key(a.doc.viewKey())
 					} else if a.doc.isPDF() {
@@ -568,7 +572,7 @@ func (a *App) documentEditor(d *document, width float32, focus bool) {
 			canComment:       a.canStartComment(d),
 			dark:             a.paperDarkForDoc(d),
 			readOnly:         d.ed.ReadOnly,
-			resizing:         a.dockSliding || a.qa.resizing || a.splitResizing || a.sidebarResize.dragging,
+			resizing:         a.dockSliding || a.qa.resizing || a.side.resizing || a.splitResizing || a.sidebarResize.dragging,
 		}
 	}, func(next, prev editorConfig) {
 		if next != prev {
@@ -645,7 +649,6 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		DocTitle:           docTitle,
 		HideFrontmatter:    hasDB,
 		ShowWordBadge:      true,
-		BottomRightAddon:   a.gitEditorCornerAddonFor(d),
 		Column:             a.prefs.Column(),
 		FullWidth:          a.prefs.FullWidth(),
 		NoAutoPair:         a.prefs.NoAutoPair,
@@ -660,7 +663,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		CodeMaxHeight:      a.prefs.CodeMaxHeight,
 		ImageMaxHeight:     a.prefs.ImageMaxHeight,
 		EmojiSuggest:       suggestEmoji,
-		Resizing:           a.splitResizing || a.qa.resizing || a.dockSliding || a.sidebarResize.dragging || a.gitPanel.dragging,
+		Resizing:           a.splitResizing || a.qa.resizing || a.dockSliding || a.sidebarResize.dragging || a.side.resizing,
 		Width:              width,
 		Theme:              a.documentTheme(dark),
 		Page:               a.pageStyleFor(d, dark),
@@ -669,7 +672,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		PluginMenuItems: func(hasSelection bool) []editor.PluginMenuItem {
 			// Source previews and inline records share these options, but cannot
 			// supply a matching rich-text selection or accept range edits.
-			if !pluginRichDoc(d) || d.ed.Composing() {
+			if !a.pluginRichDoc(d) || d.ed.Composing() {
 				return nil
 			}
 			return a.editorPluginMenuItems(hasSelection, run)

@@ -65,11 +65,14 @@ func (a *App) giveRecordNames() {
 			delete(a.recordNames, p)
 			continue
 		}
-		if a.renaming == p.rel && a.renameSpace == p.space {
+		if a.gitWrites(sp) || a.renaming == p.rel && a.renameSpace == p.space {
 			continue
 		}
 		if a.residentDocument(p.space, p.rel) != nil {
 			delete(a.recordNames, p) // followTitle does it once the page is saved
+			continue
+		}
+		if _, waits := a.conflictOf(&document{space: sp, rel: p.rel}); waits {
 			continue
 		}
 		delete(a.recordNames, p)

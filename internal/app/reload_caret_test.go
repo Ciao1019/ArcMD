@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -178,6 +179,34 @@ func TestTypingGoesOnInTheSourceAfterADialogOverAReload(t *testing.T) {
 	settle(tt)
 	if got, want := mustRead(t, root(a), "读书会.md"), strings.Replace(readingClubLater, "这个月读", "这个月读XYZ", 1); got != want {
 		t.Errorf("the file is\n%s\nwant\n%s", got, want)
+	}
+}
+
+// The button that syncs leaves the caret in the document.
+func TestTypingGoesOnAfterTheSyncButton(t *testing.T) {
+	const line = "桌面端完成了两轮回归测试，剩下 12 个问题。周四前把安装包发给内测用户，收集启动速度和同步稳定性的反馈。"
+	for _, changed := range []bool{false, true} {
+		t.Run(fmt.Sprint(changed), func(t *testing.T) {
+			d := newCloudDemo(t)
+			a := d.a
+			a.open(gitDemoMinutes)
+			a.openCloudPanel()
+			settle(d.tt)
+			caretBehind(t, a, line)
+			settle(d.tt)
+			want := strings.Replace(d.read(gitDemoMinutes), line, line+"接着写", 1)
+			if changed {
+				d.cloudGets(a.state.ActiveSpace(), gitDemoMinutes, "先看这里。\n\n"+d.read(gitDemoMinutes))
+				want = "先看这里。\n\n" + want
+			}
+			d.tap("立即同步")
+			settle(d.tt)
+			d.tt.Type("接着写")
+			settle(d.tt)
+			if got := d.read(gitDemoMinutes); got != want {
+				t.Errorf("the file is\n%s\nwant\n%s", got, want)
+			}
+		})
 	}
 }
 

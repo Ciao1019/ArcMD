@@ -152,6 +152,12 @@ func findSourceMatches(text, query string) [][2]int {
 
 // openDocumentFind sends menu commands to the note's visible editing mode.
 func (a *App) openDocumentFind(d *document, replace bool) {
+	if c := a.coverFor(d); c != nil {
+		if ed := c.pageEditor(); ed != nil {
+			ed.OpenFind(false)
+		}
+		return
+	}
 	if d.source {
 		a.openSourceFind(d, replace)
 		a.modelChanged()
@@ -270,7 +276,6 @@ func (a *App) sourceView(d *document, cardWidth float32) ui.Element {
 		return cardWidth
 	}
 	box.Children(func() {
-		a.documentConflictBars(d)
 		ui.DynamicOn(func() [4]bool {
 			a.watchModel()
 			return [4]bool{d.sourceSplit, d.sourceFind.open, d.ed.ReadOnly, width() < 680}
