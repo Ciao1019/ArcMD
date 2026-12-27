@@ -99,11 +99,7 @@ func View(st *State, opts Options) {
 		}
 		switch {
 		case k.Mods == ui.Cmd && k.Key == ui.KeyZ:
-			if !opts.ReadOnly {
-				if paths, ok := st.Store.Undo(); ok && opts.OnChanged != nil {
-					opts.OnChanged(paths)
-				}
-			}
+			performUndo(st, opts)
 		case k.Mods == ui.Cmd|ui.Shift && k.Key == ui.KeyZ:
 			if !opts.ReadOnly {
 				if paths, ok := st.Store.Redo(); ok && opts.OnChanged != nil {
@@ -637,9 +633,7 @@ func renderViewToolbar(st *State, trackRev func(), opts Options, pal Palette) {
 				ui.DynamicOn(tbRev, func(toolbarRevKey) {
 					undoBtn := compactIcon(toolbarIconBtn("undo", iconUndo, i18n.T("撤销"), !st.Store.History().CanUndo(), false, pal))
 					undoBtn.OnClick(func() {
-						if paths, ok := st.Store.Undo(); ok && opts.OnChanged != nil {
-							opts.OnChanged(paths)
-						}
+						performUndo(st, opts)
 					})
 					redoBtn := compactIcon(toolbarIconBtn("redo", iconRedo, i18n.T("重做"), !st.Store.History().CanRedo(), false, pal))
 					redoBtn.OnClick(func() {
@@ -876,12 +870,11 @@ func renderBulkActionBar(st *State, db *database.Database, res *database.QueryRe
 		ui.Spacer()
 
 		ui.Button(i18n.T("移到废纸篓")).Key("bulk-trash").Style(s.Height(24), s.Padding(0, 10), s.TextColor(pal.Danger)).OnClick(func() {
-			var trashPaths []string
+			ids := make([]string, 0, len(selected))
 			for _, r := range selected {
-				if bp, err := st.Store.DeleteRecord(r.ID); err == nil && bp != "" {
-					trashPaths = append(trashPaths, bp)
-				}
+				ids = append(ids, r.ID)
 			}
+			trashPaths := st.Store.DeleteRecords(ids)
 			st.ClearSelection()
 			if len(trashPaths) > 0 && opts.OnTrashRecords != nil {
 				opts.OnTrashRecords(trashPaths)
@@ -1025,6 +1018,21 @@ func createRecordWithInitial(st *State, db *database.Database, initial map[strin
 	if tp := db.TitleProperty(); tp != nil {
 		st.StartEditCell(rec.ID, tp.ID, rec.Title)
 		st.EditSelectAll = true
+	}
+}
+
+func performUndo(st *State, opts Options) {
+	if st == nil || st.Store == nil || opts.ReadOnly {
+		return
+	}
+	if paths, ok := st.Store.Undo(); ok {
+		if opts.OnChanged != nil {
+			opts.OnChanged(paths)
+		}
+		return
+	}
+	if msg := st.Store.UndoBlockedMessage(); msg != "" && opts.OnNotify != nil {
+		opts.OnNotify(msg)
 	}
 }
 

@@ -243,12 +243,14 @@ func cellViewStyled(
 			return
 		}
 
-		readOnlyProp := opts.ReadOnly ||
-			prop.Type == database.PropCreatedTime ||
+		computed := prop.Type == database.PropCreatedTime ||
 			prop.Type == database.PropEditedTime ||
 			prop.Type == database.PropUniqueID ||
 			prop.Type == database.PropRollup ||
 			prop.Type == database.PropFormula
+		readOnlyProp := opts.ReadOnly || computed
+		// A locked record looks like one to read. It says why on a click.
+		tells := opts.ReadOnly && !computed && st.Store != nil && st.Store.RecordReadOnly(rec.ID)
 
 		if !readOnlyProp && prop.Type != database.PropCheckbox {
 			box.Style(s.Cursor(s.CursorPointer))
@@ -263,8 +265,13 @@ func cellViewStyled(
 					cb = renderBeuiCheckbox("chk", &checked, false, 18, 5, readOnlyProp, prop.Name, *be)
 				} else {
 					checkboxValue := ui.NewSignal(checked)
-					cb = ui.CheckboxBase(checkboxValue).OnChange(func() { checked = checkboxValue.Peek() }).Key("chk").Style(s.Width(18), s.Height(18)).Style(s.Radius(4), s.Align(s.Center), s.Justify(s.Center)).
-						Disabled(readOnlyProp).Label(prop.Name)
+					cb = ui.CheckboxBase(checkboxValue).OnChange(func() {
+						if tells {
+							checkboxValue.Set(checked)
+						}
+						checked = checkboxValue.Peek()
+					}).Key("chk").Style(s.Width(18), s.Height(18)).Style(s.Radius(4), s.Align(s.Center), s.Justify(s.Center)).
+						Disabled(readOnlyProp && !tells).Label(prop.Name)
 					if !readOnlyProp {
 						cb.Style(s.Cursor(s.CursorPointer))
 					}
@@ -283,6 +290,8 @@ func cellViewStyled(
 					}
 					if !readOnlyProp {
 						st.setCellAndNotify(rec.ID, prop.ID, database.BoolValue(checked), opts)
+					} else {
+						st.refuseEdit(rec.ID)
 					}
 					if onReturnFocus != nil {
 						onReturnFocus()
@@ -415,12 +424,16 @@ func cellViewStyled(
 					} else if !val.IsEmpty() {
 						initial = val.PlainString()
 					}
-					st.StartEditCell(rec.ID, prop.ID, initial)
-					return
+					if st.StartEditCell(rec.ID, prop.ID, initial) {
+						return
+					}
 				} else if isPopoverProp(prop.Type) {
-					st.OpenCellPopover(rec, prop, opts.Now)
-					return
+					if st.OpenCellPopover(rec, prop, opts.Now) {
+						return
+					}
 				}
+			} else if tells && prop.Type != database.PropCheckbox {
+				st.refuseEdit(rec.ID)
 			}
 			if onReturnFocus != nil {
 				onReturnFocus()
@@ -521,6 +534,12 @@ func relationDisplayLabels(st *State, prop database.Property, refs []string) []s
 					label = matched.Title
 				}
 				out[i] = label
+				continue
+			}
+		}
+		if st != nil && st.Store != nil {
+			if title := st.Store.LinkTitle(prop, ref); title != "" {
+				out[i] = title
 				continue
 			}
 		}

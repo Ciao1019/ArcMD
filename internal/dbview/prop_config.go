@@ -149,7 +149,7 @@ func renderRelationConfigSection(
 	ui.Column().Style(style.Gap(6), style.Padding(6), style.Radius(7), style.Background(pal.Surface)).Children(func() {
 		ui.Row().Style(style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
 			ui.Text(i18n.T("双向关联")).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(pal.Text))
-			if cfg.SyncedPropID != "" {
+			if st.Store.GoesBothWays(prop, dbs) {
 				bg, fg := TagColors(pal.Dark, "green")
 				ui.Box().Style(style.Padding(2, 7), style.Radius(5), style.Background(bg)).Children(func() {
 					ui.Text(i18n.T("已同步")).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(fg))
@@ -160,12 +160,16 @@ func renderRelationConfigSection(
 			Placeholder(i18n.T("对端属性名称…")).Label(i18n.T("对端属性名称")).
 			Style(style.Height(30), style.Padding(4, 8), style.Radius(6), style.Background(pal.Paper), style.BorderWidth(1), style.BorderColor(pal.Border), style.TextColor(pal.Text))
 		ui.PrimaryButton(i18n.T("启用双向关联")).Key("cfg-rel-sync").Style(style.Height(28), style.Padding(0, 12)).OnClick(func() {
-			if _, err := st.Store.SetupTwoWayRelation(prop.ID, cfg.TargetDB, st.EditRelationBackName); err != nil {
-				if opts.OnNotify != nil {
-					opts.OnNotify(err.Error())
+			_, err := st.Store.SetupTwoWayRelation(prop.ID, cfg.TargetDB, st.EditRelationBackName)
+			if err == nil {
+				var linked []string
+				linked, err = st.Store.FillSyncedRelation(prop.ID)
+				if opts.OnChanged != nil {
+					opts.OnChanged(linked)
 				}
-			} else if opts.OnChanged != nil {
-				opts.OnChanged(nil)
+			}
+			if err != nil && opts.OnNotify != nil {
+				opts.OnNotify(err.Error())
 			}
 		})
 	})
