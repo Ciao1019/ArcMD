@@ -2,8 +2,9 @@ package app
 
 import (
 	"os"
-	"syscall"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 // While a sync or a virus scanner has the file of a board, nobody else can read
@@ -12,21 +13,25 @@ import (
 func TestEmbeddedBoardLockedForAMoment(t *testing.T) {
 	b := embedBoard(t, boardFile, boardFile, boardWith(t, "one", "two"))
 	b.a.wbCache = nil
-	name, err := syscall.UTF16PtrFromString(b.full)
+	// Opening the file without sharing it does not keep others from reading it
+	// on every machine, a lock on what is in it does.
+	f, err := os.OpenFile(b.full, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := syscall.CreateFile(name, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil {
+	defer f.Close()
+	if err := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1<<30, 0, &windows.Overlapped{}); err != nil {
 		t.Fatal(err)
 	}
-	_, lock := os.ReadFile(b.full)
-	_, _, before := b.a.loadWhiteboardFor(b.a.doc, boardFile)
+	if _, err := os.ReadFile(b.full); err == nil {
+		t.Fatal("setup: the file can be read")
+	}
 	opened := b.open()
-	_, after := os.ReadFile(b.full)
-	closed := syscall.CloseHandle(h)
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if opened {
-		t.Errorf("a board that cannot be read opens: reading the file gives %v and then %v, loading the board %v, unlocking %v", lock, after, before, closed)
+		t.Error("a board that cannot be read opens")
 	}
 	settle(b.tt)
 	if !b.open() {
