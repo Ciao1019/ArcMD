@@ -212,7 +212,7 @@ type document struct {
 	suspendWhenUnmounted bool
 	// Read-only card previews have no resident editor. Rebuild their retained
 	// views when an asynchronous image load finishes.
-	onImageChange func()
+	onImageChange func(string)
 	// closed is set once the document is no longer resident, cancelling any
 	// queued background image decodes and releasing cached bitmaps.
 	closed atomic.Bool
@@ -2158,7 +2158,7 @@ func (d *document) trimImages(keep map[string]bool) []string {
 	for u, c := range d.imgCache {
 		// The preloaded viewport may exceed the budget. Evicting any of
 		// those pictures would immediately schedule another decode.
-		if c.loading || keep[u] {
+		if c.loading || keep[u] || (d.cardViewport != nil && d.cardViewport.mounted[u] > 0) {
 			continue
 		}
 		cands = append(cands, cand{url: u, lastUsed: c.lastUsed})
@@ -2336,7 +2336,7 @@ func (d *document) invalidateImage(url string) {
 		return
 	}
 	if d.onImageChange != nil {
-		d.onImageChange()
+		d.onImageChange(url)
 	}
 	if d.ed != nil {
 		d.ed.InvalidateImage(url)
@@ -2444,13 +2444,9 @@ func (d *document) seedImageCache(key, full string, img image.Image) {
 // viewport trimmer. Evict on completion, including newly seeded edits.
 func (d *document) trimCardImages(key string) {
 	if d.cardViewport != nil {
-		keep := d.cardViewport.visible
-		pinned := keep[key]
+		keep := d.cardViewport.visibleKeys()
 		keep[key] = true
 		d.trimImages(keep)
-		if !pinned {
-			delete(keep, key)
-		}
 	}
 }
 

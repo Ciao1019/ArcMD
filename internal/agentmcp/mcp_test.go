@@ -19,6 +19,7 @@ func TestFormatGuideTopics(t *testing.T) {
 		"data-mark=",
 		"data-highlight=",
 		"arcmd-columns",
+		"A callout can hold paragraphs, headings and lists",
 		"<colgroup>",
 		".excalidraw.svg",
 		"arcmd-db:view",

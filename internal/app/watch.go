@@ -308,6 +308,21 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 	if removedLocks {
 		a.saveState()
 	}
+	// Remember invalidations even before the first load. A warm disk cache
+	// cannot distinguish external edits that preserve size and timestamp.
+	if cardMarkdownTouched && (a.cardIndex == nil || len(events) != 1 || !a.indexedCardWrite(sp, events[0])) {
+		if cardFullReset {
+			a.cardIdx.invalidateAll()
+		} else {
+			for _, e := range events {
+				a.cardIdx.invalidatePath(id, e.Path)
+				a.cardIdx.invalidatePath(id, e.OldPath)
+			}
+		}
+		if a.cardIndex != nil {
+			a.refreshCards()
+		}
+	}
 	if cardsTouched && a.cardIndex != nil {
 		cachedAssetChanged := false
 		noteAssetChanged := false
@@ -348,13 +363,7 @@ func (a *App) filesChanged(id string, events []mygo.FileEvent) {
 				}
 			}
 		}
-		// An in-place cover save already updated the index. Verify the
-		// actual bytes before treating a watch event as our own echo.
-		if cardMarkdownTouched {
-			if len(events) != 1 || !a.indexedCardWrite(sp, events[0]) {
-				a.refreshCards()
-			}
-		} else if cachedAssetChanged {
+		if cachedAssetChanged {
 			if a.isImageViewerActive() {
 				a.cardImgDirty = true
 			} else {
