@@ -2182,11 +2182,12 @@ func View(e *Editor, o Options) ui.Element {
 					count              int
 					dragging, renaming string
 					readOnly           bool
+					theme              *ui.Theme
 				}
 				ui.DynamicOn(func() entries {
 					layoutUpdate.Get()
 					s := &e.outlineState
-					return entries{s.version, mount.options.BookmarkGeneration, s.metrics, len(e.outline), s.dragging, e.bookmarks.renaming, e.ReadOnly}
+					return entries{s.version, mount.options.BookmarkGeneration, s.metrics, len(e.outline), s.dragging, e.bookmarks.renaming, e.ReadOnly, mount.options.Theme}
 				}, func(entries) { e.outlineRows() })
 			})
 		})

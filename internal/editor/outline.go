@@ -819,12 +819,12 @@ func (e *Editor) outlineRows() {
 
 	// A negative TooltipWarm under Themed: a heading's tip waits the
 	// whole delay on its own instead of chaining off the previous
-	// heading's tip as the pointer travels down the outline.
-	ui.Themed(func() *ui.Theme {
-		th := *c.Theme()
-		th.TooltipWarm = -1
-		return &th
-	}).Style(style.Background(style.Transparent)).Children(func() {
+	// heading's tip as the pointer travels down the outline. A function
+	// that reads c.Theme() here would get the window's theme once that
+	// changes, not the page's; the rows are built anew with another one.
+	th := *t
+	th.TooltipWarm = -1
+	ui.Themed(&th).Style(style.Background(style.Transparent)).Children(func() {
 		ui.DynamicOn(rowRange, func(span outlineRange) {
 			from, to := span.from, span.to
 			visible := e.outlineVisibleCached()
