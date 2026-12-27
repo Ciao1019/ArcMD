@@ -1401,7 +1401,7 @@ func parseATXHeading(trimmed string) (level int, title string, ok bool) {
 func (a *App) commitMarkdownForControl(sp *space.Space, rel, nextText string) error {
 	if res := a.residentDocument(sp.ID, rel); res != nil && res.loadErr == nil && !res.isWhiteboard() && !res.isDatabase() && !res.isPDF() && !res.isBook() && !res.isMDZ() {
 		res.waitAsyncSave()
-		res.ed.UnmarkText()
+		res.ed.LeavePreedit()
 		wasRO := res.ed.ReadOnly
 		res.ed.ReadOnly = false
 		res.ed.Engine.ReplaceDocument(editor.ImportMarkdown(nextText))

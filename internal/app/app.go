@@ -1164,7 +1164,7 @@ func (a *App) flushCurrent() bool {
 	if a.doc.isMDZ() {
 		a.doc.mdz.unmarkAll()
 	} else {
-		a.doc.ed.UnmarkText()
+		a.doc.ed.LeavePreedit()
 	}
 	if err := a.doc.save(); err != nil {
 		if errors.Is(err, errConflict) || errors.Is(err, errMissing) {
@@ -2646,7 +2646,7 @@ func (a *App) exportMarkdown() {
 	if a.doc == nil || a.doc.loadErr != nil || a.doc.isWhiteboard() || a.doc.isPDF() || a.doc.isBook() || a.doc.isMDZ() || a.doc.isDatabase() {
 		return
 	}
-	a.doc.ed.UnmarkText()
+	a.doc.ed.LeavePreedit()
 	a.doc.ed.FlushNoteSection()
 	if a.doc.sourcePreviewEd != nil {
 		a.doc.sourcePreviewEd.UnmarkText()
