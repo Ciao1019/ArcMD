@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"syscall"
 	"testing"
 )
@@ -19,10 +20,13 @@ func TestEmbeddedBoardLockedForAMoment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, lock := os.ReadFile(b.full)
+	_, _, before := b.a.loadWhiteboardFor(b.a.doc, boardFile)
 	opened := b.open()
-	syscall.CloseHandle(h)
+	_, after := os.ReadFile(b.full)
+	closed := syscall.CloseHandle(h)
 	if opened {
-		t.Error("a board that cannot be read opens")
+		t.Errorf("a board that cannot be read opens: reading the file gives %v and then %v, loading the board %v, unlocking %v", lock, after, before, closed)
 	}
 	settle(b.tt)
 	if !b.open() {
