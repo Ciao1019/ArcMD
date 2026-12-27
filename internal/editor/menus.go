@@ -305,8 +305,10 @@ func (e *Editor) tint(name string) mygostyle.Color {
 
 var popoverTransition = mygostyle.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Opacity: true, Pose: true}), mygostyle.Enter(mygostyle.Opacity(0.9)))
 
-func slidingPill(match any, fill mygostyle.Color, radius float32) {
-	ui.Box().Key("active-pill").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Radius(radius), mygostyle.Background(fill), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 95 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Match: match})).PassThrough(true)
+// slidingPill is the fill behind the active row: matched across rows, it
+// flies to whichever row is active over anim.
+func slidingPill(match any, fill mygostyle.Color, radius float32, anim ui.Animation) {
+	ui.Box().Key("active-pill").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Radius(radius), mygostyle.Background(fill), ui.Animate(&ui.Transition{Animation: anim, Position: true, Size: true, Colors: true, Shadow: true, Match: match})).PassThrough(true)
 
 }
 
