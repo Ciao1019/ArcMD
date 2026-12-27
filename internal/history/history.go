@@ -175,9 +175,10 @@ func Read(root, rel string, v Version) (string, error) {
 
 // Record takes a version of the document at rel holding content, at now.
 // A content the last version already holds is not taken again; one within
-// Gap of the last version replaces it, unless keep is set, as for the
-// version a document had before this session first changed it. The oldest
-// versions beyond Keep go.
+// Gap of the last version replaces it. With keep it stays instead: content is
+// about to be replaced, as by an older version. If the last version holds it
+// already, that one stays when what follows would take its place. Versions
+// beyond Keep go, see thin.
 func Record(root, rel, content string, now time.Time, keep bool) error {
 	dir, err := folder(root, rel)
 	if err != nil {
@@ -190,7 +191,16 @@ func Record(root, rel, content string, now time.Time, keep bool) error {
 	if len(versions) > 0 {
 		last := versions[0]
 		if old, err := Read(root, rel, last); err == nil && old == content {
+			if keep && !last.Kept && now.Sub(last.Time) < Gap {
+				base, _ := snapshotStem(last.File)
+				return os.Rename(filepath.Join(dir, last.File), filepath.Join(dir, base+"~"+strings.TrimPrefix(last.File, base)))
+			}
 			return nil
+		}
+		if keep && now.Sub(last.Time) < time.Millisecond {
+			// The file came to hold content after the last version, even if
+			// what wrote it gave it an earlier time.
+			now = last.Time.Add(time.Millisecond)
 		}
 		if !keep && !last.Kept && now.Sub(last.Time) < Gap && !last.Time.After(now) {
 			if err := os.Remove(filepath.Join(dir, last.File)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -234,21 +244,72 @@ func Record(root, rel, content string, now time.Time, keep bool) error {
 	if err := fsutil.WriteFileAtomic(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 		return err
 	}
-	unkeptAllowed := Keep
-	if !keep {
-		unkeptAllowed = Keep - 1
+	if len(versions) < Keep {
+		return nil
 	}
-	unkeptSeen := 0
-	for _, v := range versions {
-		if v.Kept || v.Label != "" {
-			continue
+	return thin(root, rel, dir)
+}
+
+// thin removes the oldest versions beyond Keep. Milestones do not count, nor do
+// those that stay: a document may have hundreds, as when another program or
+// device changes it between the sessions, which are not to go all at once. But
+// what is replaced again and again, as an agent does, leaves one each time. So
+// those that stay and are within Gap of both their neighbours have a limit of
+// Keep of their own. Of these the newest half is left alone, and of the others
+// the one goes whose neighbours are the closest to each other.
+func thin(root, rel, dir string) error {
+	versions, err := List(root, rel)
+	if err != nil {
+		return err
+	}
+	for {
+		count, crowded := 0, 0
+		oldest, closest, least := 0, 0, 2*Gap
+		for i, v := range versions {
+			switch {
+			case v.Label != "":
+			case !v.Kept:
+				count, oldest = count+1, i
+			case i == 0 || i == len(versions)-1:
+			case versions[i-1].Time.Sub(v.Time) < Gap && v.Time.Sub(versions[i+1].Time) < Gap:
+				crowded++
+				if span := versions[i-1].Time.Sub(versions[i+1].Time); crowded > Keep/2 && span <= least {
+					closest, least = i, span
+				}
+			}
 		}
-		unkeptSeen++
-		if unkeptSeen > unkeptAllowed {
-			_ = os.Remove(filepath.Join(dir, v.File))
+		goes := oldest
+		if count <= Keep {
+			if crowded <= Keep {
+				return nil
+			}
+			goes = closest
+		}
+		_ = os.Remove(filepath.Join(dir, versions[goes].File))
+		versions = slices.Delete(versions, goes, goes+1)
+	}
+}
+
+// Begin keeps content, which a document has held since at, when the first change
+// of a session is about to replace it at now.
+func Begin(root, rel, content string, at, now time.Time) error {
+	versions, err := List(root, rel)
+	if err != nil {
+		return err
+	}
+	if len(versions) > 0 {
+		if last, err := Read(root, rel, versions[0]); err == nil && last == content {
+			at = now
 		}
 	}
-	return nil
+	return Record(root, rel, content, at, true)
+}
+
+// Retain records content, which is about to be replaced, as a version that
+// stays. When the last version holds it already, that one is there still when
+// another follows within Gap.
+func Retain(root, rel, content string, now time.Time) error {
+	return Record(root, rel, content, now, true)
 }
 
 // SetLabel names an existing version as a milestone (or clears its label when
@@ -343,7 +404,8 @@ func SaveMilestone(root, rel, content, label string, now time.Time) (Version, er
 }
 
 // Move takes the versions of the file or folder at from along to to, as
-// the document moves or is renamed.
+// the document moves or is renamed. Those of a document that had the name to
+// before stay with it, beside them.
 func Move(root, from, to string) error {
 	src, err := folder(root, from)
 	if err != nil {
@@ -353,11 +415,18 @@ func Move(root, from, to string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
+	was, err := os.Stat(src)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if _, err := os.Stat(dst); err == nil {
-		return nil // the name's history stays with the name
+	if is, statErr := os.Stat(dst); statErr == nil {
+		if err != nil || os.SameFile(was, is) {
+			return err // only the case of the name is another
+		}
+		if err := CopyTo(root, from, root, to, nil); err != nil {
+			return err
+		}
+		return Forget(root, from)
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
