@@ -145,10 +145,9 @@ func (a *App) bookOptionsFor(d *document) editor.BookOptions {
 		LatinFontFamily: a.prefs.BodyLatinFamily(),
 		Column:          a.prefs.Column(),
 		FullWidth:       a.prefs.FullWidth(),
-		Zoom:            a.pageZoomFor(d),
-		ZoomFunc: func() float32 {
+		ZoomFunc: func() editor.BookZoom {
 			a.watchModel()
-			return a.pageZoomFor(d)
+			return editor.BookZoom{Scale: a.pageZoomFor(d), DisableWheelZoom: a.prefs.DisableWheelZoom}
 		},
 		OnZoom:         func(z float32) { a.setPageZoomFor(d, z) },
 		RevealFile:     revealFn,

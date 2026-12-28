@@ -1033,6 +1033,10 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 			spans = append(spans, e.wikiSpans(span, run, b.Kind, font.Size, theme)...)
 			continue
 		}
+		if style.Bold && !style.Kbd && !style.Code && b.Kind != "math" && b.Kind != "raw" {
+			spans = e.appendBoldSpan(spans, span, font, theme.Text)
+			continue
+		}
 		spans = append(spans, span)
 	}
 	if end := e.escapeHint(b); end > 0 {

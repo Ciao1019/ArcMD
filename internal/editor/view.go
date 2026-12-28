@@ -254,12 +254,14 @@ type Editor struct {
 	readingSize, readingLine      float32
 	pageZoom                      float32
 	onZoom                        func(float32)
+	disableWheelZoom              bool
 	onActivity                    func(InputActivity)
 	zoomWheelAccum                float32
 	fontFamily                    string
 	latinFontFamily               string
 	codeFontFamily                string
 	fontRevision                  uint64
+	boldFaces                     map[boldProbe]bool
 	pdfBodyFont, pdfBodyLatinFont bool
 	pdfCodeFont                   bool
 	openLink                      func(string)
@@ -944,8 +946,9 @@ type Options struct {
 	FontSize, LineHeight float32
 	// Zoom scales the entire document page proportionally (0.50–2.00; 0 means 1.0).
 	// OnZoom, when set, receives updated zoom values from ⌘/Ctrl+wheel and trackpad pinch.
-	Zoom   float32
-	OnZoom func(float32)
+	Zoom             float32
+	OnZoom           func(float32)
+	DisableWheelZoom bool
 	// OnVirtualWheel runs when a virtual page consumes a mouse wheel event
 	// before it can reach an enclosing scroll handler.
 	OnVirtualWheel func()
@@ -1474,6 +1477,10 @@ func View(e *Editor, o Options) ui.Element {
 		e.typewriter, e.dim, e.bindings = o.Typewriter, o.Dim, o.Bindings
 		e.onCustomizeToolbar = o.OnCustomizeToolbar
 		e.onZoom = o.OnZoom
+		e.disableWheelZoom = o.DisableWheelZoom
+		if e.disableWheelZoom {
+			e.zoomWheelAccum = 0
+		}
 		e.onActivity = o.OnActivity
 		if !e.openReveal.checked {
 			e.openReveal = openReveal{checked: true, pending: o.DrawAnnotations && hasAnnotations(e.Doc.Blocks)}
@@ -2541,6 +2548,9 @@ func (e *Editor) layout(o Options) {
 	e.latinFontFamily = o.LatinFontFamily
 	e.latinXHeightRatio = o.LatinXHeightRatio
 	e.codeFontFamily = o.CodeFontFamily
+	if e.fontRevision != o.FontRevision {
+		e.boldFaces = nil
+	}
 	e.fontRevision = o.FontRevision
 	e.noVisualAutoSpace, e.noSmartWrap, e.paragraphIndent = o.NoVisualAutoSpace, o.NoSmartWrap, o.ParagraphIndent
 	e.compactMargins, e.hideHeader = o.CompactMargins, o.HideHeader

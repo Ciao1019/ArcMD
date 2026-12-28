@@ -124,6 +124,7 @@ func (a *App) coverOptions(c pageCover, d, over *document, width float32, dark b
 	o.Width = width
 	o.Zoom = a.pageZoomFor(over)
 	o.OnZoom = func(z float32) { a.setPageZoomFor(over, z) }
+	o.DisableWheelZoom = a.prefs.DisableWheelZoom
 	o.Page = a.pageStyleFor(over, dark)
 	o.Resizing = a.pageResizing()
 	o.Column, o.FullWidth = a.prefs.Column(), a.prefs.FullWidth()

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/csv"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -390,6 +391,162 @@ func TestCSVInferencePreservesCommaProseAndDetectsTagColumns(t *testing.T) {
 		}
 		if p := database.InferPropertyType("句子", []string{"甲", "乙", "丙"}, false); p.Type != database.PropText {
 			t.Fatalf("all-unique 3-row column inferred as %q, want PropText", p.Type)
+		}
+	})
+}
+
+func TestCSVImportReadsDecimalCommas(t *testing.T) {
+	create := func(t *testing.T, root, input string) *database.Store {
+		t.Helper()
+		rel, _, err := database.ImportCSVAsNewDatabase(root, "", "Items", strings.NewReader(input))
+		if err != nil {
+			t.Fatalf("ImportCSVAsNewDatabase: %v", err)
+		}
+		store, err := database.Open(root, rel, nil)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		return store
+	}
+	importInto := func(existing string) func(*testing.T, string, string) *database.Store {
+		return func(t *testing.T, root, input string) *database.Store {
+			t.Helper()
+			store := create(t, root, existing)
+			if _, err := database.ImportCSVIntoStore(store, strings.NewReader(input)); err != nil {
+				t.Fatalf("ImportCSVIntoStore: %v", err)
+			}
+			return store
+		}
+	}
+	importNotion := func(t *testing.T, root, input string) *database.Store {
+		t.Helper()
+		src := t.TempDir()
+		if err := os.WriteFile(filepath.Join(src, "Items.csv"), []byte(input), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := database.ImportNotionDir(root, "", src)
+		if err != nil || len(res.Databases) != 1 {
+			t.Fatalf("ImportNotionDir: %+v, %v", res, err)
+		}
+		store, err := database.Open(root, res.Databases[0], nil)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		return store
+	}
+
+	// weights imports cells as the column Weight. It returns the property and
+	// the imported values in the order of cells.
+	weights := func(t *testing.T, run func(*testing.T, string, string) *database.Store, cells []string) (database.Property, []database.Value) {
+		t.Helper()
+		var input bytes.Buffer
+		w := csv.NewWriter(&input)
+		_ = w.Write([]string{"Name", "Weight"})
+		for i, cell := range cells {
+			_ = w.Write([]string{fmt.Sprintf("Row %d", i), cell})
+		}
+		w.Flush()
+		store := run(t, t.TempDir(), input.String())
+
+		var prop database.Property
+		for _, p := range store.Database().Properties {
+			if p.Name == "Weight" {
+				prop = p
+			}
+		}
+		values := make([]database.Value, len(cells))
+		found := 0
+		for _, rec := range store.Records() {
+			var i int
+			if _, err := fmt.Sscanf(rec.Title, "Row %d", &i); err == nil {
+				values[i] = rec.ValueFor(prop)
+				found++
+			}
+		}
+		if found != len(cells) {
+			t.Fatalf("found %d imported records, want %d", found, len(cells))
+		}
+		return prop, values
+	}
+
+	paths := []struct {
+		name string
+		run  func(*testing.T, string, string) *database.Store
+	}{
+		{"new database", create},
+		{"existing number column", importInto("Name,Weight\nOld,7\n")},
+		{"column added to a database", importInto("Name\nOld\n")},
+		{"Notion export", importNotion},
+	}
+	for _, tc := range []struct {
+		name   string
+		cells  []string
+		want   []float64
+		format string
+	}{
+		// One comma that cannot separate thousands decides for the column.
+		{"decimal commas", []string{"1,5", "12,25", "0,125"}, []float64{1.5, 12.25, 0.125}, "number"},
+		{"three decimals after 1,5", []string{"1,5", "1,234", "-12,500", "7"}, []float64{1.5, 1.234, -12.5, 7}, "number"},
+		{"three decimals before 0,125", []string{"1,234", "0,125"}, []float64{1.234, 0.125}, "number"},
+		{"four digits before the comma", []string{"1234,567", "1,234"}, []float64{1234.567, 1.234}, "number"},
+		{"many decimals", []string{"3,14159", ",5", "1,5E+03"}, []float64{3.14159, 0.5, 1500}, "number"},
+		{"units", []string{"€1,50", "€ 1,234"}, []float64{1.5, 1.234}, "euro"},
+		{"percent", []string{"12,5%", "3,125\u00a0%"}, []float64{0.125, 0.03125}, "percent"},
+		// Commas that can only separate thousands do so in any column.
+		{"mixed", []string{"1,5", "1,234,567", "1,000.50", "2.5"}, []float64{1.5, 1234567, 1000.5, 2.5}, "number_with_commas"},
+
+		// Points can separate thousands once a decimal comma follows them.
+		{"thousands points", []string{"1.234,56", "1.234", "1.234.567,8", "0,5", "2.5"}, []float64{1234.56, 1234, 1234567.8, 0.5, 2.5}, "number_with_commas"},
+		{"decimal comma and point", []string{"1,5", "1.234"}, []float64{1.5, 1.234}, "number"},
+
+		// Without a decimal comma nothing changes.
+		{"only 1,234", []string{"1,234", "12,500", "-999,999"}, []float64{1234, 12500, -999999}, "number_with_commas"},
+		{"thousands", []string{"1,234", "1,234,567", "1,000.50", "1.234", "5"}, []float64{1234, 1234567, 1000.5, 1.234, 5}, "number_with_commas"},
+		{"lakhs", []string{"1,23,456", "1,234"}, []float64{123456, 1234}, "number_with_commas"},
+		{"dollars", []string{"$1,200", "$0.5"}, []float64{1200, 0.5}, "dollar"},
+		{"plain percent", []string{"12%", "1,234%"}, []float64{0.12, 12.34}, "percent"},
+	} {
+		for _, path := range paths {
+			t.Run(tc.name+"/"+path.name, func(t *testing.T) {
+				prop, values := weights(t, path.run, tc.cells)
+				if prop.Type != database.PropNumber || prop.Number == nil {
+					t.Fatalf("Weight inferred as %+v, want a number", prop)
+				}
+				if path.name != "existing number column" && prop.Number.Format != tc.format {
+					t.Errorf("format = %q, want %q", prop.Number.Format, tc.format)
+				}
+				for i, v := range values {
+					if v.Kind != database.ValNumber || v.Number != tc.want[i] {
+						t.Errorf("%q imported as %+v, want %v", tc.cells[i], v, tc.want[i])
+					}
+				}
+			})
+		}
+	}
+
+	t.Run("cells that are no numbers", func(t *testing.T) {
+		_, values := weights(t, importInto("Name,Weight\nOld,7\n"), []string{"n/a", "1,234", "1,5"})
+		if !values[0].IsEmpty() || values[1].Number != 1.234 || values[2].Number != 1.5 {
+			t.Fatalf("imported %+v, want an empty value, 1.234 and 1.5", values)
+		}
+	})
+	t.Run("text keeps its commas", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			run   func(*testing.T, string, string) *database.Store
+			cells []string
+		}{
+			"new column":           {create, []string{"1,5", "1.234,56", "2,5 or 3"}},
+			"existing text column": {importInto("Name,Weight\nOld,about 7\n"), []string{"1,5", "1.234,56", "1,234"}},
+		} {
+			prop, values := weights(t, tc.run, tc.cells)
+			if prop.Type != database.PropText {
+				t.Fatalf("%s: Weight inferred as %q, want text", name, prop.Type)
+			}
+			for i, v := range values {
+				if v.Text != tc.cells[i] {
+					t.Errorf("%s: %q imported as %q", name, tc.cells[i], v.Text)
+				}
+			}
 		}
 	})
 }

@@ -301,7 +301,10 @@ func (a *App) settingsView() {
 											Tooltip(tip).OnClick(func() {
 											a.applyTyporaHeadings()
 										})
-										ui.DynamicOn(func() bool { a.watchModel(); return a.prefs == nil || len(a.prefs.Keys) == 0 }, func(dis bool) {
+										ui.DynamicOn(func() bool {
+											a.watchModel()
+											return a.prefs == nil || (len(a.prefs.Keys) == 0 && !a.prefs.DisableWheelZoom)
+										}, func(dis bool) {
 											settingsBtn(pal, "keys-reset-all", i18n.T("全部恢复默认"), sbtnSecondary, dis).OnClick(func() {
 												a.resetKeys("")
 												a.recording = ""
