@@ -260,6 +260,7 @@ type Editor struct {
 	latinFontFamily               string
 	codeFontFamily                string
 	fontRevision                  uint64
+	boldFaces                     map[boldProbe]bool
 	pdfBodyFont, pdfBodyLatinFont bool
 	pdfCodeFont                   bool
 	openLink                      func(string)
@@ -2541,6 +2542,9 @@ func (e *Editor) layout(o Options) {
 	e.latinFontFamily = o.LatinFontFamily
 	e.latinXHeightRatio = o.LatinXHeightRatio
 	e.codeFontFamily = o.CodeFontFamily
+	if e.fontRevision != o.FontRevision {
+		e.boldFaces = nil
+	}
 	e.fontRevision = o.FontRevision
 	e.noVisualAutoSpace, e.noSmartWrap, e.paragraphIndent = o.NoVisualAutoSpace, o.NoSmartWrap, o.ParagraphIndent
 	e.compactMargins, e.hideHeader = o.CompactMargins, o.HideHeader
