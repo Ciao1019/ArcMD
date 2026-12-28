@@ -50,8 +50,15 @@ func (r *ignoreRules) Match(path []string, isDir bool) gitignore.MatchResult {
 
 // ignored reports whether Git ignores rel. In an ignored folder it does not
 // look for exceptions.
+//
+// A list that Init wrote into the folder of a space, while each had its own
+// repository, says nothing new in the one for all of them. It counts as ignored
+// there, or changing over and back would leave a change that nobody made.
 func (r *ignoreRules) ignored(rel string, isDir bool) bool {
 	in := path.Dir(rel)
+	if in != "." && !isDir && path.Base(rel) == ".gitignore" && isDefaultList(r.read(rel)) && len(missingDefaults(r.read(".gitignore"))) == 0 {
+		return true
+	}
 	if in != "." {
 		ignored, known := r.folders[in]
 		if !known {

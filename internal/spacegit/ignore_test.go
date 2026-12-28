@@ -150,3 +150,47 @@ func TestOwnerFilesOfOfficeAreNoChanges(t *testing.T) {
 		}
 	}
 }
+
+// Where each space had a repository of its own, Init left a list in its folder.
+// The one for all of them does not take that for a change, unless somebody wrote
+// something into it or it is needed.
+func TestListsOfFormerRepositoriesAreNoChange(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		list, root string
+		shows      bool
+	}{
+		"as Init wrote it":     {".arcmd/\n.DS_Store\n", "", false},
+		"with other line ends": {".arcmd/\r\n.DS_Store\r\n", "", false},
+		"with a rule":          {".arcmd/\n.DS_Store\n*.log\n", "", true},
+		"needed":               {".arcmd/\n.DS_Store\n", "*.log\n", true},
+	} {
+		root := t.TempDir()
+		writeTestFile(t, root, "work/a.md", "a\n")
+		must(t, Init(root))
+		if test.root != "" {
+			commitFile(t, root, ".gitignore", test.root, "Other rules")
+		}
+		writeTestFile(t, root, "work/.gitignore", test.list)
+		st, err := Status(root)
+		must(t, err)
+		if shows := len(st.Changes) > 0; shows != test.shows {
+			t.Errorf("%s: shows %v", name, st.Changes)
+		}
+		commitFile(t, root, "work/a.md", "b\n", "Edit")
+		if st, err = Status(root); err != nil || len(st.Changes) != 0 {
+			t.Errorf("%s: after a commit it shows %v, %v", name, st.Changes, err)
+		}
+	}
+	// One that has been committed goes on as any file.
+	root := t.TempDir()
+	writeTestFile(t, root, "work/a.md", "a\n")
+	must(t, Init(root))
+	commitFile(t, root, "work/.gitignore", "*.log\n", "Rules")
+	writeTestFile(t, root, "work/.gitignore", ".arcmd/\n.DS_Store\n")
+	st, err := Status(root)
+	must(t, err)
+	if len(st.Changes) != 1 {
+		t.Fatalf("the list of the space was changed, but it shows %v", st.Changes)
+	}
+}

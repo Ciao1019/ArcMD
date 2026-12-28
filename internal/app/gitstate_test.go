@@ -2484,7 +2484,7 @@ func TestGitReadsWhatChangedAtTheEnd(t *testing.T) {
 func TestGitPanelOfASpaceWithAnotherFolder(t *testing.T) {
 	for way, away := range map[gitOwner][]string{
 		gitEach:   {"「Personal」还没有开启 Git", "开启 Git", "每个空间一个仓库"},
-		gitShared: {"「Personal」还没有开启 Git", "开启 Git", "「Personal」不在主目录里，用自己的仓库"},
+		gitShared: {"「Personal」还没有开启 Git", "开启 Git", "「Personal」不在主目录里，开启后用自己的仓库"},
 	} {
 		gitFor(t, way)
 		d := newGitDemo(t)

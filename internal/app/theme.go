@@ -1745,8 +1745,10 @@ func paintSpaceModal(p *ui.Painter, r ui.Rect, radius float32, t *ui.Theme, l sp
 	}
 	p.FillGradient(r, ui.LinearGradient{Angle: 168, Stops: stops}, radius)
 	p.FillGradient(r, pluginGlassSheen(t), radius)
-	paintGrain(p, r, radius, max(l.Noise, 0.18), l.darkness)
+	paintGrain(p, r, radius, spaceModalGrain(l), l.darkness)
 }
+
+func spaceModalGrain(l spaceLook) float64 { return max(l.Noise, 0.18) }
 
 // spaceModalStops are the colors down the panel of a dialog, none where the
 // space has no color.
@@ -3220,13 +3222,18 @@ func gitColors(dark bool) gitPalette {
 // has a contrast of 4.5:1 there too.
 func gitDialogColors(t *ui.Theme, l spaceLook) gitPalette {
 	pal := gitColors(t.Dark)
-	behind, ink := style.Hex("#B4B4B4"), black // the dimmed window shows through
+	// The dimmed window shows through, and the sheen and the grain lie on top.
+	noise := float32(spaceModalGrain(l))
+	behind, ink, specks := style.Hex("#B4B4B4"), black, black.Alpha(noise*0.045)
 	if t.Dark {
-		behind, ink = black, white
+		behind, ink, specks = style.Hex("#303030"), white, white.Alpha(noise*0.05)
 	}
 	panels := []style.Color{t.Background}
 	for _, stop := range spaceModalStops(t, l) {
-		panels = append(panels, stop.Color.Over(behind))
+		for _, shine := range pluginGlassSheen(t).Stops {
+			panel := specks.Over(shine.Color.Over(stop.Color.Over(behind)))
+			panels = append(panels, panel, pal.track.Over(panel))
+		}
 	}
 	for _, c := range []*style.Color{&pal.dim, &pal.link, &pal.err, &pal.ok, &pal.warn} {
 		reads := func() bool {

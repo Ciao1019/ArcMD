@@ -202,6 +202,13 @@ func (v *gitView) branchButton() {
 	a, p := v.a, v.p
 	open := ui.NewSignal(false)
 	t := ui.Untrack(v.c.Theme)
+	whole := func() string { // where there is no room for either
+		a.watchModel()
+		if !v.fits.Get().noOwner || p.snap.Detached {
+			return ""
+		}
+		return p.snap.Branch + " · " + a.gitNameOf(a.gitRoot())
+	}
 	b := a.menuButton(v.branchMenu, ui.PopoverMenuButtonOptions{Open: open, Placement: ui.Placement{Align: s.Start, Offset: 6}})
 	b.Key("git-branch").Style(
 		s.Height(24), s.Padding(0, 7, 0, 9), s.MarginStart(3), s.Radius(7), s.Gap(4), s.Align(s.Center), s.FontSize(12.5), s.MinWidth(func() float32 {
@@ -220,7 +227,7 @@ func (v *gitView) branchButton() {
 			return i18n.T("现在不在任何分支上")
 		}
 		return fmt.Sprintf(i18n.T("当前分支：%s"), p.snap.Branch)
-	})
+	}).Tooltip(whole)
 	b.Children(func() {
 		v.swaps(func() string {
 			a.watchModel()
@@ -228,7 +235,7 @@ func (v *gitView) branchButton() {
 				return i18n.T("不在分支上")
 			}
 			return p.snap.Branch
-		}, 0, 140, 4, s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.MaxWidth(180))
+		}, whole, 0, 140, 4, s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.MaxWidth(180))
 		ui.Icon(iconChevronDown).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 	})
 	p.branchBtn = b
@@ -589,7 +596,7 @@ func (v *gitView) row(list *gitList, key string, indent func() float32) {
 	})
 }
 
-// gitByKey shows the focus an arrow key moved, also after a click.
+// gitByKey shows the focus a key moved, also after a click.
 var gitByKey = ui.FocusOptions{FocusVisible: true}
 
 // steps has the arrow keys go through the rows.
@@ -769,7 +776,7 @@ func (v *gitView) commitRow(list *gitList, key string, r func() *gitRow, indent 
 							return x.tag
 						}
 						return " "
-					}, 0, 110, 0, s.SingleLine(true), s.MaxWidth(102))
+					}, nil, 0, 110, 0, s.SingleLine(true), s.MaxWidth(102))
 				})
 			})
 			ui.Show(func() bool { return r().kind == gitMergeRow }, func() {
@@ -825,6 +832,15 @@ func (v *gitView) commitRow(list *gitList, key string, r func() *gitRow, indent 
 	})
 }
 
+// rowWidth is the width of the timeline.
+func (v *gitView) rowWidth() float32 {
+	if v.below() {
+		first, _ := sideColumns(v.f.width())
+		return first
+	}
+	return v.f.geometry().w
+}
+
 // meta is what a version tells at its right: whether the remote has it, how
 // many files it has, and when it was made.
 func (v *gitView) meta(r func() *gitRow, hides *ui.Memo[bool], dimmed func() float32) {
@@ -857,10 +873,11 @@ func (v *gitView) meta(r func() *gitRow, hides *ui.Memo[bool], dimmed func() flo
 				}))
 		})
 		// The arrows stay in line where nothing is counted. Where a branch
-		// goes on there is no arrow, and its name needs the room.
+		// goes on there is no arrow, and its name needs the room, as the title
+		// does beside the name of a branch in a narrow panel.
 		starts := func() bool {
-			k := r().kind
-			return k == gitStartRow || k == gitMergeRow && v.below() && v.sideView.slim()
+			x := r()
+			return x.kind == gitStartRow || x.kind == gitMergeRow && v.below() && v.sideView.slim() || x.tag != "" && v.rowWidth() < 400
 		}
 		ui.Show(starts, func() {}, func() {
 			ui.Row().Style(s.MinWidth(34), s.PaddingEnd(8), s.Gap(5), s.Align(s.Center)).Children(func() {
@@ -1923,7 +1940,7 @@ func (a *App) gitQuestionPopup(l *sideLayout) {
 			panel.Children(func() {
 				ui.Themed(t).Style(s.Background(s.Transparent), s.Direction(s.Vertical), s.FontSize(13), s.TextColor(pal.ink)).Children(func() {
 					ui.Text(q.title).Style(s.FontWeight(600), s.FixedLineHeight(19))
-					ui.Text(q.text).Style(s.FontSize(12.5), s.FixedLineHeight(19), s.TextColor(pal.ink.Alpha(.72)), s.Margin(5, 3, 12, 0))
+					ui.Text(q.text).Style(s.FontSize(12.5), s.FixedLineHeight(19), s.TextColor(pal.ink.Alpha(.72)), s.Margin(5, 3, 12, 0), s.Balance(true))
 					ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 						no := a.button("git-ask-no", i18n.T("取消"), sbtnSecondary, false).OnClick(func() { open.Set(false) })
 						variant := sbtnPrimary
@@ -1953,9 +1970,9 @@ func (a *App) gitQuestionPopup(l *sideLayout) {
 								return false
 							}
 							if yes.Focused() {
-								no.Focus()
+								no.Focus(gitByKey)
 							} else {
-								yes.Focus()
+								yes.Focus(gitByKey)
 							}
 							return true
 						})

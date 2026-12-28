@@ -3799,7 +3799,7 @@ var en = map[string]string{
 	"「%s」开启了 Git":                      "Git is on for “%s”",
 	"主目录里的空间都开启了 Git":                  "Git is on for the spaces in the main folder",
 	"升级前的版本也找回来了":                      "The versions from before the update are back too",
-	"「%s」不在主目录里，用自己的仓库":                "“%s” is outside the main folder and has its own repository",
+	"「%s」不在主目录里，开启后用自己的仓库":             "“%s” is outside the main folder and gets its own repository",
 	"「%s」不在主目录里，用自己的仓库。":               "“%s” is outside the main folder and has its own repository.",
 	"移进主目录…":                           "Move into Main Folder…",
 	"正在移动…":                            "Moving…",

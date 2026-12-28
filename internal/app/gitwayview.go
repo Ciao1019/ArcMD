@@ -132,7 +132,11 @@ func (v *gitView) startCard() {
 		sp := a.state.ActiveSpace()
 		k := kind{first: !p.chosen, low: v.below(), outside: a.gitOutside(sp)}
 		k.narrow = k.low && v.f.width() < 600
-		if !k.first {
+		if k.first {
+			// The choice changes whether that matters, but must not make all of
+			// this anew: the focus is in it.
+			k.outside = sp != nil && a.gitFolderOf(sp) == ""
+		} else {
 			k.way = p.way
 		}
 		if root := a.gitRoot(); !k.first && !a.gitShares(root) {
@@ -175,11 +179,8 @@ func (v *gitView) startCard() {
 		later := func() {
 			small := s.Of(s.FontSize(12), s.TextAlign(s.Center), s.Pretty(true))
 			top := s.MarginTop(v.either(26, 8))
-			switch {
-			case k.first:
-				ui.Text(i18n.T("以后可以在「⋯」菜单和设置里更改")).Style(small, top)
-			case k.outside:
-				ui.Text(fmt.Sprintf(i18n.T("「%s」不在主目录里，用自己的仓库"), k.name)).Style(small, top)
+			outside := func(name string) {
+				ui.Text(fmt.Sprintf(i18n.T("「%s」不在主目录里，开启后用自己的仓库"), name)).Style(small)
 				ui.DynamicOn(func() bool { a.watchModel(); return p.moving != "" }, func(moving bool) {
 					if moving {
 						ui.Text(i18n.T("正在移动…")).Style(small, s.MarginTop(2))
@@ -188,6 +189,30 @@ func (v *gitView) startCard() {
 					link := ui.Link(i18n.T("移进主目录…"), "").Key("git-move-in").Style(small, s.TextColor(pal.link), s.MarginTop(2))
 					link.OnClick(func() { a.gitAskMoveIn(link) })
 				})
+			}
+			switch {
+			case k.first:
+				box := ui.Column().Style(s.Align(s.Center), top)
+				if k.outside {
+					box.Style(s.MinHeight(40)) // the cards stay where they are
+				}
+				box.Children(func() {
+					ui.DynamicOn(func() string {
+						a.watchModel()
+						if sp := a.state.ActiveSpace(); a.gitOutside(sp) {
+							return sp.Name
+						}
+						return ""
+					}, func(name string) {
+						if name != "" {
+							outside(name)
+							return
+						}
+						ui.Text(i18n.T("以后可以在「⋯」菜单和设置里更改")).Style(small)
+					})
+				})
+			case k.outside:
+				ui.Column().Style(s.Align(s.Center), top).Children(func() { outside(k.name) })
 			default:
 				ui.Row().Style(s.Gap(8), s.FontSize(12), top).Children(func() {
 					ui.Text(i18n.T(gitWayNames[k.way]))

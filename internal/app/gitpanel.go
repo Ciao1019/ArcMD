@@ -2229,7 +2229,10 @@ func (a *App) gitCurrentBranch() string {
 }
 
 // gitSwitchBranch goes to the newest version of another branch.
-func (a *App) gitSwitchBranch(name string) {
+func (a *App) gitSwitchBranch(name string) { a.gitSwitchBranchAnd(name, func() {}) }
+
+// gitSwitchBranchAnd runs then after that, unless it fails.
+func (a *App) gitSwitchBranchAnd(name string, then func()) {
 	p := &a.gitPanel
 	if !a.gitReady() || name == p.snap.Branch || p.snap.PendingMerge != nil || !a.flushGitSpaces() {
 		return
@@ -2237,7 +2240,7 @@ func (a *App) gitSwitchBranch(name string) {
 	a.closeGitToast()
 	ask := func(n int) {
 		a.gitAskCommit(n, i18n.T("切换分支会更新文件夹里的文档，要先把现在的内容提交下来。"),
-			i18n.T("提交并切换"), p.branchBtn, func() { a.gitSwitchBranch(name) })
+			i18n.T("提交并切换"), p.branchBtn, func() { a.gitSwitchBranchAnd(name, then) })
 	}
 	if n := len(p.snap.Changes); n > 0 {
 		ask(n)
@@ -2294,6 +2297,7 @@ func (a *App) gitSwitchBranch(name string) {
 				a.gitToast(fmt.Sprintf(i18n.T("已切换到 %s"), name), fmt.Sprintf(i18n.T("刚才的提交不在任何分支上，已经放进新分支 %s"), r.kept), "", nil)
 			}
 			a.gitLater(420, a.gitRevealHead)
+			then()
 		}, failed)
 	}
 	a.gitTab(false)

@@ -482,7 +482,7 @@ func (a *App) missingFolderCard(sp *space.Space) {
 		ui.Row().Style(style.Gap(6), style.Padding(2, 0, 0, 0)).Children(func() {
 			if branch != "" {
 				if a.gitRoot() == a.gitMain() {
-					a.button("tree-branch", i18n.T("切换到这个分支"), sbtnPrimary, false).OnClick(func() { a.gitGoToBranch(branch) })
+					a.button("tree-branch", i18n.T("切换到这个分支"), sbtnPrimary, false).OnClick(func() { a.gitGoToBranch(branch, sp.ID) })
 				}
 				return
 			}

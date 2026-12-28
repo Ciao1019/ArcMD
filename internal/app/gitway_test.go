@@ -871,11 +871,11 @@ func TestGitVersionBeforeASpace(t *testing.T) {
 	calm()
 	d.press("切换到这个分支")
 	d.settle()
-	if b := d.a.gitPanel.snap.Branch; b != "main" {
-		t.Fatalf("it is at %q", b)
+	settleGit(d.tt)
+	if b := d.a.gitPanel.snap.Branch; b != "main" || d.a.state.ActiveSpace() != sp {
+		t.Fatalf("it is at %q in %q", b, d.a.state.ActiveSpace().Name)
 	}
 	calm()
-	d.press("切换到 菜谱")
 	d.has("汤")
 	d.lacks("现在的版本里没有这个空间")
 

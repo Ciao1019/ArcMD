@@ -402,6 +402,26 @@ func firstCommit(root string) error {
 	return nil
 }
 
+func unixLines(list []byte) string { return strings.ReplaceAll(string(list), "\r\n", "\n") }
+
+func missingDefaults(list []byte) (missing []string) {
+	have := map[string]bool{}
+	for l := range strings.SplitSeq(unixLines(list), "\n") {
+		have[strings.TrimSpace(l)] = true
+	}
+	for _, entry := range defaultGitignoreEntries {
+		if !have[entry] {
+			missing = append(missing, entry)
+		}
+	}
+	return missing
+}
+
+// isDefaultList reports whether nobody has changed what EnsureGitignore wrote.
+func isDefaultList(list []byte) bool {
+	return unixLines(list) == strings.Join(defaultGitignoreEntries, "\n")+"\n"
+}
+
 // EnsureGitignore appends missing default ignore entries without overwriting user rules.
 func EnsureGitignore(root string) error {
 	p := filepath.Join(root, ".gitignore")
@@ -409,21 +429,11 @@ func EnsureGitignore(root string) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	text := strings.ReplaceAll(string(existing), "\r\n", "\n")
-	lines := strings.Split(text, "\n")
-	have := make(map[string]bool, len(lines))
-	for _, l := range lines {
-		have[strings.TrimSpace(l)] = true
-	}
-	var missing []string
-	for _, entry := range defaultGitignoreEntries {
-		if !have[entry] {
-			missing = append(missing, entry)
-		}
-	}
+	missing := missingDefaults(existing)
 	if len(missing) == 0 {
 		return nil
 	}
+	text := unixLines(existing)
 	var sb strings.Builder
 	sb.WriteString(text)
 	if len(text) > 0 && !strings.HasSuffix(text, "\n") {

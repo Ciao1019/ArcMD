@@ -211,11 +211,15 @@ func (a *App) inSpaceColor(build func()) {
 	modelView(a, func() shade { return a.paperShade }, build)
 }
 
-// swaps shows a text that comes in anew whenever it changes.
-func (v *sideView) swaps(text func() string, delay, ms, y float32, attrs ...s.Attr) {
+// swaps shows a text that comes in anew whenever it changes. While tip says
+// something, that shows under the pointer, and not only a text that is cut.
+func (v *sideView) swaps(text, tip func() string, delay, ms, y float32, attrs ...s.Attr) {
 	first := true
 	ui.DynamicOn(text, func(t string) {
 		el := ui.Text(t).Style(attrs...).TooltipTruncated()
+		if tip != nil {
+			el.Tooltip(tip)
+		}
 		if !first {
 			el.Style(v.fx.comes(delay, ms, y, 4))
 		}
@@ -625,7 +629,7 @@ func (v *sideView) conflictCard(key, rel string, note func() string, get func() 
 						ui.Text(note).Style(s.FontSize(12), s.FixedLineHeight(18), s.SingleLine(true), s.TextColor(pal.dim), s.MinWidth(0), s.Shrink(1e5))
 					}
 				})
-				v.swaps(func() string { return get().says }, 0, 130, 4, s.FontSize(12), s.FixedLineHeight(17), s.SingleLine(true), s.TextColor(func() s.Color {
+				v.swaps(func() string { return get().says }, nil, 0, 130, 4, s.FontSize(12), s.FixedLineHeight(17), s.SingleLine(true), s.TextColor(func() s.Color {
 					if settled() {
 						return pal.ok
 					}

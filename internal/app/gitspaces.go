@@ -451,11 +451,17 @@ func (a *App) gitBranchOf(sp *space.Space) string {
 	return spacegit.BranchWith(root, folder)
 }
 
-// gitGoToBranch opens the panel and has the shared repository show a branch.
-func (a *App) gitGoToBranch(name string) {
+// gitGoToBranch opens the panel, has the shared repository show the branch with
+// a space, and opens that space.
+func (a *App) gitGoToBranch(name, id string) {
+	from := a.state.Active
 	a.gitCommand(func() {
 		if a.gitRoot() == a.gitMain() {
-			a.gitSwitchBranch(name)
+			a.gitSwitchBranchAnd(name, func() {
+				if a.state.Active == from {
+					a.switchSpace(id)
+				}
+			})
 		}
 	})
 }

@@ -330,7 +330,7 @@ func (a *App) canEnter(sp *space.Space) bool {
 			action = i18n.T("切换到这个分支")
 		}
 		a.gitToast(fmt.Sprintf(i18n.T("现在的版本里没有「%s」"), sp.Name), fmt.Sprintf(i18n.T("分支「%s」里有它。"), branch),
-			action, func() { a.gitGoToBranch(branch) })
+			action, func() { a.gitGoToBranch(branch, sp.ID) })
 	}
 	return false
 }
