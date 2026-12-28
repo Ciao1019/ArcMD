@@ -755,7 +755,12 @@ func (a *App) mainWithDock(dock func() float32) {
 	}
 	panel := func() float32 { return target() * progress.Get() }
 	ui.Watch(panel, func(w, _ float32) { a.qa.shown = w })
-	ui.Watch(func() bool { a.watchModel(); return a.qa.dragging || !progress.Settled() }, func(resizing, _ bool) { a.qa.resizing = resizing })
+	ui.Watch(func() bool { a.watchModel(); return a.qa.dragging || !progress.Settled() }, func(resizing, _ bool) {
+		if a.qa.resizing != resizing {
+			a.qa.resizing = resizing
+			a.modelChanged()
+		}
+	})
 	left := func() float32 {
 		a.watchModel()
 		if a.navMorph.active() {

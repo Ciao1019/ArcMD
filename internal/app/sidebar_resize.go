@@ -199,6 +199,7 @@ func (a *App) sidebarResizeHandle(dock func() float32) {
 				return
 			}
 			a.setSidebarWidth(live)
+			a.modelChanged()
 		}
 	})
 	nudge := func(delta float32) {

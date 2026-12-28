@@ -3248,7 +3248,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 				_, oldHeight := cached.layout.Size()
 				offscreen := y+top+oldHeight+bottom < winTop || y > winBottom
 				if offscreen {
-					if o.Resizing {
+					if o.Resizing && !e.resizeBatch {
 						e.resizePending = true
 						laid = cached.layout
 					} else {

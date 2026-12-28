@@ -23,7 +23,8 @@ type windowResize struct {
 }
 
 func (e *Editor) layoutForView(o Options) {
-	if e.windowResize.pending && e.resizePending && !o.Resizing {
+	completing := e.windowResize.pending && e.resizePending && !o.Resizing
+	if completing {
 		o.Resizing = true
 		now := e.services.Now()
 		// Layout, viewport and scroll measurements may all be published
@@ -34,7 +35,6 @@ func (e *Editor) layoutForView(o Options) {
 			e.resizeRemaining = resizeBatchShapes
 		}
 	}
-	batch := e.resizeBatch
 	e.layout(o)
 	e.awaitBoards()
 	e.resizeBatch, e.resizeRemaining = false, 0
@@ -47,7 +47,7 @@ func (e *Editor) layoutForView(o Options) {
 	e.materializeViewport(o)
 	if !e.resizePending {
 		e.windowResize.pending = false
-	} else if batch {
+	} else if completing {
 		e.updateAfter(8 * time.Millisecond)
 	}
 }
