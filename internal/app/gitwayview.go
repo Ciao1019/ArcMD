@@ -22,22 +22,32 @@ func (v *gitView) owner() {
 	a := v.a
 	type whose struct {
 		name, icon, symbol string
-		all                bool
+		all, short         bool
 	}
 	ui.DynamicOn(func() whose {
 		a.watchModel()
-		w := whose{name: a.gitNameOf(a.gitRoot()), all: a.gitShares(a.gitRoot())}
+		w := whose{name: a.gitNameOf(a.gitRoot()), all: a.gitShares(a.gitRoot()), short: v.fits.Get().shortOwner}
+		if v.fits.Get().noOwner {
+			return whose{}
+		}
 		if sp := a.state.ActiveSpace(); !w.all && sp != nil {
 			w.icon, w.symbol = sp.Icon, sp.Symbol
 		}
 		return w
 	}, func(w whose) {
+		if w.name == "" {
+			return
+		}
 		tip := i18n.T("这个仓库里只有这个空间")
 		if w.all {
 			tip = i18n.T("这个仓库里是主目录里的所有空间")
 		}
+		shown := w.name
+		if w.short {
+			shown = i18n.T("全部")
+		}
 		ui.Row().Key("git-owner").Role(ui.RoleImage).Label(w.name+" · "+tip).Tooltip(tip).Style(
-			s.Height(24), s.Padding(0, 4, 0, 5), s.Gap(5), s.Align(s.Center), s.MinWidth(22), s.Shrink(2), s.MaxWidth(190),
+			s.Height(24), s.Padding(0, 4, 0, 5), s.Gap(5), s.Align(s.Center), s.MinWidth(min(gitOwnerMin, gitOwnerWidth(shown))), s.Shrink(200), s.MaxWidth(gitOwnerMax),
 			s.FontSize(12.5), s.TextColor(s.Palette.TextMuted)).Children(func() {
 			ink := ui.Untrack(v.c.Theme).TextMuted
 			glyph := func() ui.Element { return spaceGlyph(w.icon, w.symbol, w.name, 13, ink) }
@@ -45,10 +55,18 @@ func (v *gitView) owner() {
 				glyph = func() ui.Element { return ui.Icon(iconLayers).Style(s.FontSize(13)) }
 			}
 			glyph().Style(s.NoShrink(true))
-			ui.Text(w.name).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+			ui.Text(shown).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 		})
 	})
 }
+
+const (
+	gitOwnerMin = float32(54)
+	gitOwnerMax = float32(190)
+)
+
+// gitOwnerWidth is the room that owner takes to name whose the repository is.
+func gitOwnerWidth(name string) float32 { return min(gitOwnerMax, 27+textWidth(name, 12.5, 400)) }
 
 // wayMenu changes whose repositories the spaces have.
 func (v *gitView) wayMenu(m *editor.PopupMenu) {
@@ -82,10 +100,10 @@ func (v *gitView) outsideNote() {
 		if name == "" {
 			return
 		}
-		ui.Row().Key("git-outside").Style(s.Align(s.Center), s.Gap(10), s.Padding(9, 10, 9, 15), s.Radius(12), s.Background(pal.card), s.TextColor(pal.ink),
+		ui.Row().Key("git-outside").Style(s.Align(s.Center), s.Wrap(true), s.Justify(s.End), s.Gap(10), s.Padding(9, 10, 9, 15), s.Radius(12), s.Background(pal.card), s.TextColor(pal.ink),
 			s.FontSize(12.5), s.FixedLineHeight(18), s.Shadow(s.BoxShadow{Spread: 1, Color: pal.rim}, s.BoxShadow{Y: 1, Blur: 3, Color: pal.shadow})).Children(func() {
 			ui.Icon(iconFolderInput).Style(s.FontSize(16), s.TextColor(pal.dim), s.NoShrink(true))
-			ui.Text(fmt.Sprintf(i18n.T("「%s」不在主目录里，用自己的仓库。"), name)).Style(s.Grow(1), s.MinWidth(0), s.Pretty(true))
+			ui.Text(fmt.Sprintf(i18n.T("「%s」不在主目录里，用自己的仓库。"), name)).Style(s.Grow(1), s.Basis(150), s.MinWidth(0), s.Pretty(true))
 			ui.DynamicOn(func() bool { a.watchModel(); return p.moving != "" }, func(moving bool) {
 				label := i18n.T("移进主目录…")
 				if moving {
@@ -113,7 +131,7 @@ func (v *gitView) startCard() {
 		a.watchModel()
 		sp := a.state.ActiveSpace()
 		k := kind{first: !p.chosen, low: v.below(), outside: a.gitOutside(sp)}
-		k.narrow = k.low && v.slim()
+		k.narrow = k.low && v.f.width() < 600
 		if !k.first {
 			k.way = p.way
 		}
@@ -130,7 +148,7 @@ func (v *gitView) startCard() {
 				title = fmt.Sprintf(i18n.T("「%s」还没有开启 Git"), k.name)
 			}
 			ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(pal.ink), s.MarginTop(8), s.TextAlign(s.Center), s.Pretty(true))
-			ui.Text(i18n.T("开启后，每次提交都会留下一个版本，\n随时可以回去，也可以推送到远端。")).Style(s.TextAlign(s.Center), s.Pretty(true), s.MarginTop(v.either(6, 4)))
+			ui.Text(i18n.T("开启后，每次提交都会留下一个版本，\n随时可以回去，也可以推送到远端。")).Style(s.TextAlign(s.Center), s.Pretty(true), s.MaxWidth(320), s.MarginTop(v.either(6, 4)))
 		}
 		start := func(top float32) {
 			ui.DynamicOn(func() bool { a.watchModel(); return p.busy == gitStarting }, func(starting bool) {
@@ -162,6 +180,14 @@ func (v *gitView) startCard() {
 				ui.Text(i18n.T("以后可以在「⋯」菜单和设置里更改")).Style(small, top)
 			case k.outside:
 				ui.Text(fmt.Sprintf(i18n.T("「%s」不在主目录里，用自己的仓库"), k.name)).Style(small, top)
+				ui.DynamicOn(func() bool { a.watchModel(); return p.moving != "" }, func(moving bool) {
+					if moving {
+						ui.Text(i18n.T("正在移动…")).Style(small, s.MarginTop(2))
+						return
+					}
+					link := ui.Link(i18n.T("移进主目录…"), "").Key("git-move-in").Style(small, s.TextColor(pal.link), s.MarginTop(2))
+					link.OnClick(func() { a.gitAskMoveIn(link) })
+				})
 			default:
 				ui.Row().Style(s.Gap(8), s.FontSize(12), top).Children(func() {
 					ui.Text(i18n.T(gitWayNames[k.way]))
@@ -177,12 +203,14 @@ func (v *gitView) startCard() {
 		}
 		// With little height it scrolls.
 		scroll := ui.ScrollView().Key("git-start").Style(s.Grow(1), s.MinHeight(0), v.f.settles())
-		size := scroll.Size()
+		size, at := scroll.Size(), ui.NewScrollState()
+		scroll.TrackScroll(at)
+		fadesEdge(scroll, 0, func() float32 { return at.MaxY() - at.Y() })
 		scroll.Children(func() {
 			box := ui.Column().Style(s.MinHeight(func() float32 { return size.Get().Height }), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 				s.FontSize(12.5), s.FixedLineHeight(19), s.TextColor(pal.dim))
 			if side {
-				box.Style(s.Direction(s.Horizontal), s.Gap(44), s.Padding(10, 24)).Children(func() {
+				box.Style(s.Direction(s.Horizontal), s.Gap(func() float32 { return 24 + 20*b2f(!v.slim()) }), s.Padding(10, 16)).Children(func() {
 					ui.Column().Style(s.Align(s.Center), s.MaxWidth(280)).Children(func() { say(); start(14) })
 					ui.Column().Style(s.Width(370), s.Shrink(1), s.MinWidth(0), s.Align(s.Center)).Children(func() { v.wayPicks(); later() })
 				})
@@ -303,7 +331,7 @@ func (a *App) gitSwitchView() {
 		return
 	}
 	a.spaceModalWithDismiss("git-switch", &c.open, a.closeGitSwitch, func(t *ui.Theme) {
-		pal := gitColors(t.Dark)
+		pal := gitDialogColors(t, a.look)
 		ui.DynamicOn(func() string { a.watchModel(); return c.stop }, func(stop string) {
 			if stop != "" {
 				a.gitStoppedView(pal, stop)
@@ -399,9 +427,6 @@ func (a *App) gitChangeView(pal gitPalette) {
 						rest = append(rest, r)
 					}
 				}
-				for _, sp := range c.outside {
-					outside = append(outside, row{space: sp, text: func() string { return i18n.T("不在主目录里，仍然用自己的仓库") }})
-				}
 			} else {
 				for i := range c.spaces {
 					use = append(use, each(i))
@@ -410,6 +435,13 @@ func (a *App) gitChangeView(pal gitPalette) {
 					shared.off = true
 					rest = append(rest, shared)
 				}
+			}
+			for _, h := range c.outside {
+				text := "不在主目录里，仍然用自己的仓库"
+				if !h.is {
+					text = "不在主目录里，还没有开启 Git"
+				}
+				outside = append(outside, row{space: h.space, text: func() string { return i18n.T(text) }})
 			}
 			for _, g := range []struct {
 				label string
@@ -511,7 +543,7 @@ func (a *App) settingsGitWay(pal settingsLook) {
 		}
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2.5)).Children(func() {
 			ui.Text(i18n.T("Git 仓库")).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(pal.text))
-			ui.Text(note).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(pal.muted))
+			ui.Text(note).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(pal.muted), s.Pretty(true))
 		})
 		at := int(way)
 		settingsSegmented(pal, "git-way", i18n.T("Git 仓库"), &at, i18n.T("每个空间一个"), i18n.T("所有空间共用")).OnChange(func() {

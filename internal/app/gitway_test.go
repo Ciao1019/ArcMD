@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -399,7 +400,9 @@ func TestGitStaysWhileAMergeWaits(t *testing.T) {
 	d.stays(gitEach)
 
 	// Also where the user does not see it.
-	d.visit(d.work)
+	d.a.switchSpace(d.work.ID)
+	d.settle()
+	settleGit(d.tt)
 	d.ask(gitShared)
 	d.press("去处理")
 	d.settle()
@@ -409,6 +412,45 @@ func TestGitStaysWhileAMergeWaits(t *testing.T) {
 	}
 	if m := d.merge(); m.source != mergeGit || m.rel != gitDemoMinutes {
 		t.Fatalf("it is about %q", m.rel)
+	}
+	d.has("还有 1 处需要你决定")
+}
+
+// Another space's repository is still being read as the user gets there.
+func TestGitWayLeadsToWhatAnotherSpaceHasOpen(t *testing.T) {
+	for _, first := range []string{gitDemoMinutes, gitDemoPicture} {
+		t.Run(first, func(t *testing.T) {
+			d := newGitWays(t, gitEach)
+			d.conflict()
+			at := filepath.Join(d.home.Root, ".git", "arcmd-merge.json")
+			raw, err := os.ReadFile(at)
+			d.must(err)
+			var pending spacegit.PendingMerge
+			d.must(json.Unmarshal(raw, &pending))
+			if len(pending.Conflicts) != 2 {
+				t.Fatalf("%d conflicts", len(pending.Conflicts))
+			}
+			if pending.Conflicts[0].Path != first {
+				slices.Reverse(pending.Conflicts)
+			}
+			raw, err = json.Marshal(pending)
+			d.must(err)
+			d.must(os.WriteFile(at, raw, 0o600))
+
+			d.a.switchSpace(d.work.ID)
+			d.settle()
+			settleGit(d.tt)
+			d.ask(gitShared)
+			release := d.held()
+			d.press("去处理")
+			release()
+			d.settle()
+			d.stays(gitEach)
+			if m := d.merge(); m.source != mergeGit || m.rel != first {
+				t.Fatalf("it is about %q", m.rel)
+			}
+			d.has("采用")
+		})
 	}
 }
 
@@ -779,6 +821,157 @@ func TestGitWayInTheMenuTheCommandsAndTheSettings(t *testing.T) {
 	d.settle()
 	d.press("Git：把「读书笔记」移进主目录…")
 	asked("the command", "把「读书笔记」移进主目录？")
+}
+
+// A space came after the version that the user goes back to.
+func TestGitVersionBeforeASpace(t *testing.T) {
+	d := newGitWays(t, gitShared)
+	d.show()
+	old := d.a.gitPanel.snap.HeadHash
+	recipes := filepath.Join(d.a.gitMain(), "菜谱")
+	d.must(os.MkdirAll(recipes, 0o755))
+	d.must(os.WriteFile(filepath.Join(recipes, "汤.md"), []byte("# 汤\n"), 0o644))
+	sp := d.a.state.Add("菜谱", recipes)
+	d.a.saveState()
+	d.settle()
+	settleGit(d.tt)
+	d.a.gitSubmitCommit()
+	d.settle()
+	d.a.switchSpace(sp.ID)
+	d.settle()
+	settleGit(d.tt)
+	if n := len(d.a.gitPanel.snap.Changes); n != 0 || d.a.state.ActiveSpace() != sp {
+		t.Fatalf("%d changes in %q", n, d.a.state.ActiveSpace().Name)
+	}
+	calm := func() {
+		t.Helper()
+		d.a.saveState()
+		d.a.refreshGitPanel()
+		d.settle()
+		if n := d.a.gitPanel.snap.Changes; len(n) != 0 {
+			t.Fatalf("nobody changed %v", n)
+		}
+	}
+
+	d.a.gitRewindNow(spacegit.CommitNode{Hash: old, When: d.now}, ui.Element{})
+	d.settle()
+	settleGit(d.tt)
+	d.has("现在的版本里没有这个空间", "分支「main」里有它。", "切换到这个分支")
+	d.lacks("无法访问空间文件夹", "重新定位…")
+	calm()
+
+	d.a.switchSpace(d.home.ID)
+	d.settle()
+	d.lacks("现在的版本里没有这个空间")
+	d.press("切换到 菜谱")
+	if d.a.state.ActiveSpace() != d.home {
+		t.Fatal("there is nothing to see in it")
+	}
+	d.has("现在的版本里没有「菜谱」", "分支「main」里有它。")
+	calm()
+	d.press("切换到这个分支")
+	d.settle()
+	if b := d.a.gitPanel.snap.Branch; b != "main" {
+		t.Fatalf("it is at %q", b)
+	}
+	calm()
+	d.press("切换到 菜谱")
+	d.has("汤")
+	d.lacks("现在的版本里没有这个空间")
+
+	// The version has the space, but its folder is gone.
+	d.a.switchSpace(d.home.ID)
+	d.settle()
+	d.must(os.RemoveAll(recipes))
+	d.press("切换到 菜谱")
+	d.lacks("现在的版本里没有「菜谱」")
+	if !strings.Contains(strings.Join(d.tt.Texts(), "\n"), "无法打开空间「菜谱」，找不到它的文件夹：") {
+		t.Fatalf("it does not say so: %q", d.tt.Texts())
+	}
+}
+
+// The list of the spaces has an ID and a color for each. A computer that knows a
+// space by others leaves them, or the list would change back and forth.
+func TestGitListOfSpacesStaysAsItCame(t *testing.T) {
+	d := newGitWays(t, gitShared)
+	main := d.a.gitMain()
+	for name, entry := range map[string]string{
+		"another computer's": `{"id":"theirs","name":"Work","color":"#112233"}`,
+		"none":               `{"name":"Work"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			d.must(os.WriteFile(filepath.Join(main, spacegit.SpacesManifestFile), []byte(`{"version":1,"spaces":{"Work":`+entry+`}}`), 0o644))
+			was, _, err := spacegit.ReadSpacesManifest(main)
+			d.must(err)
+			d.a.applyGitSpacesManifest(main)
+			_, err = d.a.writeGitSpacesManifest()
+			d.must(err)
+			now, _, err := spacegit.ReadSpacesManifest(main)
+			d.must(err)
+			if was, now := was.Spaces["Work"], now.Spaces["Work"]; was.ID != now.ID || was.Color != now.Color {
+				t.Fatalf("%q %q became %q %q", was.ID, was.Color, now.ID, now.Color)
+			}
+			if d.work.ID == "theirs" {
+				t.Fatal("the space goes by its own ID here")
+			}
+		})
+	}
+	d.work.SetTheme(space.Theme{Colors: []string{"#445566"}})
+	_, err := d.a.writeGitSpacesManifest()
+	d.must(err)
+	now, _, err := spacegit.ReadSpacesManifest(main)
+	d.must(err)
+	if e := now.Spaces["Work"]; e.Color != d.work.Color || e.Color == "" {
+		t.Fatalf("the user chose %q, and it says %q", d.work.Color, e.Color)
+	}
+}
+
+// The keys stay with a question until it is answered.
+func TestGitQuestionKeepsTheKeys(t *testing.T) {
+	d := newGitWays(t, gitShared)
+	d.visit(d.books)
+	d.show()
+	for name, test := range map[string]struct {
+		ask     func()
+		no, yes string
+		danger  bool
+	}{
+		"moving": {func() { d.click("移进主目录…") }, "取消", "移动", false},
+		"danger": {func() {
+			d.a.gitAsk(gitQuestion{title: "放弃？", action: "放弃", danger: true, run: func() {}}, ui.Element{})
+		}, "取消", "放弃", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			at := func(want string) {
+				t.Helper()
+				if !d.tt.Focused(want) {
+					t.Fatalf("the focus is not at %q", want)
+				}
+			}
+			first, second := test.yes, test.no
+			if test.danger {
+				first, second = second, first
+			}
+			for _, mods := range []ui.Modifiers{0, ui.Shift} {
+				test.ask()
+				d.settle()
+				for range 2 {
+					at(first)
+					d.tt.Key(mods, ui.KeyTab)
+					d.settle()
+					at(second)
+					d.tt.Key(mods, ui.KeyTab)
+					d.settle()
+				}
+				d.tt.Key(0, ui.KeyEscape)
+				d.settle()
+				d.lacks(test.yes)
+				if d.a.gitPanel.question != nil {
+					t.Fatal("it still asks")
+				}
+			}
+		})
+	}
 }
 
 // The user moves the folder of a space with its repository, and tells ArcMD.

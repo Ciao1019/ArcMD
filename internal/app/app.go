@@ -1486,7 +1486,7 @@ func (a *App) open(rel string) { a.openIn(a.state.ActiveSpace(), rel) }
 // openFavorite shows a favorite where it is, without leaving the active
 // space, as Arc opens a favorite in any space.
 func (a *App) openFavorite(f space.Favorite) {
-	if sp := a.state.Get(f.Space); sp != nil && a.canEnter(sp.Root) {
+	if sp := a.state.Get(f.Space); sp != nil && a.canEnter(sp) {
 		a.clearPicks("")
 		a.openIn(sp, f.Path)
 	}
@@ -2385,7 +2385,7 @@ func (a *App) switchSpaceOnly(id string) bool {
 		return false
 	}
 	next := a.state.Get(id)
-	if next == nil || !a.canEnter(next.Root) {
+	if next == nil || !a.canEnter(next) {
 		return false
 	}
 	a.finishEdits()

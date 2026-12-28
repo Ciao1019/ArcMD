@@ -137,7 +137,8 @@ func (v *cloudView) lay(w, h float32) (at [sideParts]ui.Rect) {
 
 func (v *cloudView) titleRow() {
 	a := v.a
-	v.title("cloud-title", iconCloud, i18n.T("收起面板"), a.closeCloudPanel, func(func() float32) {
+	v.title("cloud-title", i18n.T("收起面板"), a.closeCloudPanel, func(room func() float32) {
+		v.titleIcon(iconCloud, func() bool { return room() >= 240 })
 		ui.Text(i18n.T("变更")).Style(s.FontWeight(600), s.NoWrap(true), s.NoShrink(true)).IgnoreInput(true)
 		ui.Text(a.nameOf(v.space)).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).IgnoreInput(true)
 		ui.Spacer()

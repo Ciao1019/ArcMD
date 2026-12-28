@@ -549,22 +549,7 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 					}
 
 					if err != nil {
-						card := ui.Column().Key("tree-offline").Style(style.Margin(4, 2), style.Padding(10, 10), style.Gap(6), style.Radius(10), style.Background(style.Palette.Danger.Alpha(0.1)), style.BorderWidth(1), style.BorderColor(style.Palette.Danger.Alpha(0.28)))
-						card.Children(func() {
-							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-								ui.Icon(iconAlert).Style(style.FontSize(13), style.TextColor(style.Palette.Danger), style.NoShrink(true))
-								ui.Text(i18n.T("无法访问空间文件夹")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.MinWidth(0))
-							})
-							ui.Text(shortPath(sp.Root)).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(sp.Root)
-							ui.Row().Style(style.Gap(6), style.Padding(2, 0, 0, 0)).Children(func() {
-								a.button("tree-retry", i18n.T("重试"), sbtnSecondary, false).OnClick(func() {
-									a.refreshSpaceFolder(sp, true)
-								})
-								a.button("tree-relocate", i18n.T("重新定位…"), sbtnPrimary, false).OnClick(func() {
-									a.relocateSpaceFolder(sp)
-								})
-							})
-						})
+						a.missingFolderCard(sp)
 						if virt != nil {
 							virt.curY += 108
 						}
@@ -1327,22 +1312,7 @@ func (a *App) spaceColumnPersistent(sp *space.Space, live bool, pinHeight *ui.An
 				if snap.Peek().err == nil {
 					return
 				}
-				card := ui.Column().Key("tree-offline").Style(style.Margin(4, 2), style.Padding(10, 10), style.Gap(6), style.Radius(10), style.Background(style.Palette.Danger.Alpha(0.1)), style.BorderWidth(1), style.BorderColor(style.Palette.Danger.Alpha(0.28)))
-				card.Children(func() {
-					ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-						ui.Icon(iconAlert).Style(style.FontSize(13), style.TextColor(style.Palette.Danger), style.NoShrink(true))
-						ui.Text(i18n.T("无法访问空间文件夹")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.MinWidth(0))
-					})
-					ui.Text(shortPath(sp.Root)).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(sp.Root)
-					ui.Row().Style(style.Gap(6), style.Padding(2, 0, 0, 0)).Children(func() {
-						a.button("tree-retry", i18n.T("重试"), sbtnSecondary, false).OnClick(func() {
-							a.refreshSpaceFolder(sp, true)
-						})
-						a.button("tree-relocate", i18n.T("重新定位…"), sbtnPrimary, false).OnClick(func() {
-							a.relocateSpaceFolder(sp)
-						})
-					})
-				})
+				a.missingFolderCard(sp)
 			})
 			ui.Box().Style(style.Height(3))
 			pinClip := ui.Column().Style(style.Height(func() style.Length {

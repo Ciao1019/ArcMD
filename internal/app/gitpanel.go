@@ -53,6 +53,7 @@ const (
 	gitCheckGap  = 5 * time.Minute
 	gitToastTime = 6500 * time.Millisecond
 	gitToastID   = "git"
+	gitWayToast  = "git-way" // offers to have the other kind of repositories again
 	// gitFewFiles is how many changed files show before the others are asked
 	// for.
 	gitFewFiles = 4
@@ -518,7 +519,8 @@ func (a *App) gitCommand(do func()) {
 	}
 	p.after = do
 	a.openGitPanel()
-	if p.after != nil && (p.commits.filled || !p.snap.IsRepo) {
+	// Right after another space came, its repository is still being read.
+	if p.after != nil && (p.commits.filled || !p.snap.IsRepo && p.reading == 0) {
 		p.after = nil
 		do()
 	}
@@ -950,10 +952,12 @@ func (a *App) gitToast(title, sub, action string, run func()) {
 	a.modelChanged()
 }
 
-func (a *App) closeGitToast() {
-	a.undos = slices.DeleteFunc(a.undos, func(t ui.Toast) bool { return t.ID == gitToastID })
+func (a *App) closeGitToast() { a.closeToast(gitToastID) }
+
+func (a *App) closeToast(id string) {
+	a.undos = slices.DeleteFunc(a.undos, func(t ui.Toast) bool { return t.ID == id })
 	if a.mainCtx != nil {
-		a.mainCtx.CloseToast(gitToastID)
+		a.mainCtx.CloseToast(id)
 	}
 }
 

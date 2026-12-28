@@ -403,7 +403,7 @@ func (a *App) gitRemoteModalView() {
 	}
 	const width = 412 - 2*20
 	a.spaceModalWithDismiss("git-remote-modal", &rm.open, a.closeGitRemoteModal, func(t *ui.Theme) {
-		pal, look := gitColors(t.Dark), settingsColors(t, a.look)
+		pal, look := gitDialogColors(t, a.look), settingsColors(t, a.look)
 		// The dialog has the color of the space, not that of the settings.
 		look.segTrackBg, look.segTrackRim, look.segThumbBg, look.muted = pal.track, pal.line, pal.thumb, pal.dim
 		fx := newGitFX(a, func(time.Time) {})
@@ -521,7 +521,7 @@ func (a *App) gitRemoteModalView() {
 						default:
 							ui.Icon(icon).Style(s.FontSize(14), s.NoShrink(true))
 						}
-						ui.Text(text).Style(s.FixedLineHeight(18), s.Shrink(1), s.MinWidth(0), s.Pretty(true))
+						ui.Text(text).Style(s.FixedLineHeight(18), s.Shrink(1), s.MinWidth(0), s.Balance(true))
 					})
 					if r.share {
 						ui.Link(i18n.T("改用共用仓库…"), "").Key("git-rem-share").OnClick(a.gitShareInstead).Style(s.FontSize(12.5), s.TextColor(pal.link), s.Margin(4, 0, 0, 21), s.AlignSelf(s.Start))

@@ -782,7 +782,7 @@ func (a *App) openAnywhere(id, rel string, shown ...func(*document)) bool {
 		if sp != a.state.ActiveSpace() {
 			return false
 		}
-	} else if sp != a.state.ActiveSpace() && !a.canEnter(sp.Root) {
+	} else if sp != a.state.ActiveSpace() && !a.canEnter(sp) {
 		return false
 	}
 	a.openIn(sp, rel, shown...)

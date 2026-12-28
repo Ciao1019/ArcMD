@@ -814,8 +814,16 @@ func (a *App) mainWithDock(dock func() float32) {
 					pw := panel() + beside()
 					// A tab strip owns its scroll position and measured tabs.
 					// Neither the dock slide nor a pager tint changes its content.
+					home := ""
+					sp := a.state.ActiveSpace()
+					if a.doc != nil {
+						sp = a.doc.space
+					}
+					if sp != nil {
+						home = sp.Name + "\x00" + sp.Icon + "\x00" + sp.Symbol
+					}
 					if showTabs.Get() {
-						st := toolbarState{topTabs: true, doc: a.doc, rel: rel, news: a.updates.whatsNewOpen, qa: a.qa.open,
+						st := toolbarState{topTabs: true, home: home, doc: a.doc, rel: rel, news: a.updates.whatsNewOpen, qa: a.qa.open,
 							presentation: documentPresentation{newsVersion: a.updates.whatsNewVersion, newsFrom: a.updates.whatsNewFrom},
 							git:          a.gitPanel.snap.IsRepo || a.gitPanel.open,
 							cloud:        a.cloudInToolbar(),
@@ -835,7 +843,7 @@ func (a *App) mainWithDock(dock func() float32) {
 						commentsCount, _ = a.commentCounts(a.doc)
 					}
 					return toolbarState{
-						rel: rel, presentation: a.pagePresentation(a.doc), doc: a.doc, library: a.library.open,
+						rel: rel, home: home, presentation: a.pagePresentation(a.doc), doc: a.doc, library: a.library.open,
 						folded: a.folded(), news: a.updates.whatsNewOpen, zoom: a.pageZoom(), qa: a.qa.open,
 						commentsOpen: commentsOpen, commentsCount: commentsCount,
 						width: int(cw), panel: int(pw + 0.5), caption: a.captionWidth(), bar: c.TitleBar().Get(),
@@ -981,6 +989,7 @@ type toolbarState struct {
 	topTabs               bool
 	topTreeRev            uint64
 	activeSpace           string
+	home                  string // of the document, as the address names it
 }
 
 func (a *App) documentContent(d *document, cardWidth float32) {

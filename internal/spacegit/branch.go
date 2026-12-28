@@ -7,9 +7,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
 // ErrDirtyWorktree is returned by Pull, RewindToCommit and SwitchBranch when a
@@ -278,6 +280,42 @@ func ListBranches(root string) ([]BranchInfo, error) {
 		}
 	}
 	return listBranchesFromRepo(repo, current, detached)
+}
+
+// BranchWith returns the branch with the newest version that has a folder at the
+// path rel, or "" where none has or the open version has it itself. It only
+// reads, so it does not wait for an operation.
+func BranchWith(root, rel string) string {
+	repo, err := openRepo(root)
+	if err != nil {
+		return ""
+	}
+	has := func(c *object.Commit) bool {
+		tree, err := c.Tree()
+		if err == nil {
+			_, err = tree.Tree(rel)
+		}
+		return err == nil
+	}
+	head, err := repo.Head()
+	if err != nil {
+		return ""
+	}
+	if c, err := repo.CommitObject(head.Hash()); err != nil || has(c) {
+		return ""
+	}
+	branches, err := repo.Branches()
+	if err != nil {
+		return ""
+	}
+	best, when := "", time.Time{}
+	_ = branches.ForEach(func(ref *plumbing.Reference) error {
+		if c, err := repo.CommitObject(ref.Hash()); err == nil && (best == "" || c.Committer.When.After(when)) && has(c) {
+			best, when = ref.Name().Short(), c.Committer.When
+		}
+		return nil
+	})
+	return best
 }
 
 func listBranchesFromRepo(repo *git.Repository, current string, detached bool) ([]BranchInfo, error) {

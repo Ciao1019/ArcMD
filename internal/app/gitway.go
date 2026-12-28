@@ -111,9 +111,9 @@ type gitSwitch struct {
 	goTo func() // leads to what has to be decided first
 
 	shared  gitHeld
-	spaces  []gitHeld      // those in the main folder
-	outside []*space.Space // they have their own either way
-	changes int            // what is in no commit yet, for a shared one that is new
+	spaces  []gitHeld // those in the main folder
+	outside []gitHeld // theirs stays as it is either way
+	changes int       // what is in no commit yet, for a shared one that is new
 	join    *gitRemoteModalState
 	working bool
 	failed  string
@@ -137,6 +137,7 @@ func (a *App) askGitWay(to gitOwner, join *gitRemoteModalState) {
 	if to == p.way || p.change.working {
 		return
 	}
+	a.closeToast(gitWayToast) // what it offers is asked here
 	p.change = gitSwitch{open: true, to: to, join: join, asked: p.change.asked + 1}
 	c := &p.change
 	defer a.modelChanged()
@@ -149,7 +150,7 @@ func (a *App) askGitWay(to gitOwner, join *gitRemoteModalState) {
 		switch {
 		case sp.IsExternal() || sp.TemporarySpace || strings.TrimSpace(sp.Root) == "":
 		case a.gitFolderOf(sp) == "":
-			c.outside = append(c.outside, sp)
+			c.outside = append(c.outside, gitHeld{space: sp, is: spacegit.IsRepo(sp.Root)})
 		default:
 			h := gitHeld{space: sp, root: filepath.Clean(sp.Root)}
 			if h.is = spacegit.IsRepo(h.root); !h.is && to == gitEach {
@@ -324,7 +325,7 @@ func (a *App) setGitWay(way gitOwner) {
 		title = i18n.T("现在所有空间共用一个仓库")
 	}
 	// What else happens with it does not take this one away.
-	a.undos = append(a.undos, ui.Toast{ID: "git-way", Title: title, Timeout: gitToastTime, Action: i18n.T("换回去"), OnAction: func() {
+	a.undos = append(a.undos, ui.Toast{ID: gitWayToast, Title: title, Timeout: gitToastTime, Action: i18n.T("换回去"), OnAction: func() {
 		if why, _ := a.gitStaysFor(); why != "" {
 			a.askGitWay(was, nil) // it tells that
 			return

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -408,12 +409,55 @@ func (a *App) buildGitSpacesManifest() spacegit.SpacesManifest {
 		Version: spacegit.SpacesManifestVersion,
 		Spaces:  map[string]spacegit.SpaceManifestEntry{},
 	}
+	listed, _, _ := spacegit.ReadSpacesManifest(a.gitMain())
 	for _, sp := range a.gitSpacesIn(a.gitMain()) {
-		if _, folder := a.gitPlaceOf(sp); folder != "" {
-			m.Spaces[folder] = spaceToManifestEntry(sp)
+		_, folder := a.gitPlaceOf(sp)
+		if folder == "" {
+			continue
 		}
+		was, known := listed.Spaces[folder]
+		if _, err := os.Stat(sp.Root); os.IsNotExist(err) {
+			// The open version is from before the space, or the folder is empty,
+			// which Git does not keep.
+			if known {
+				m.Spaces[folder] = was
+			}
+			continue
+		}
+		e := spaceToManifestEntry(sp)
+		if known {
+			// Each computer has an ID and a color of its own for a space until it
+			// takes them over. The first to write them down is enough.
+			e.ID = was.ID
+			if was.Color == "" && reflect.DeepEqual(e.Theme, was.Theme) {
+				e.Color = ""
+			}
+		}
+		m.Spaces[folder] = e
 	}
 	return m
+}
+
+// gitBranchOf returns a branch that has the folder of sp, when only the open
+// version of the shared repository lacks it.
+func (a *App) gitBranchOf(sp *space.Space) string {
+	root, folder := a.gitPlaceOf(sp)
+	if folder == "" || !a.gitShares(root) {
+		return ""
+	}
+	if _, err := os.Stat(sp.Root); !os.IsNotExist(err) {
+		return ""
+	}
+	return spacegit.BranchWith(root, folder)
+}
+
+// gitGoToBranch opens the panel and has the shared repository show a branch.
+func (a *App) gitGoToBranch(name string) {
+	a.gitCommand(func() {
+		if a.gitRoot() == a.gitMain() {
+			a.gitSwitchBranch(name)
+		}
+	})
 }
 
 // writeGitSpacesManifest writes the list of the spaces in the shared repository.

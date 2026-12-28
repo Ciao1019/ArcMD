@@ -580,3 +580,32 @@ func TestDiscardBranchOpsAndPathSecurity(t *testing.T) {
 		t.Fatalf("expected ~ expanded, got %q", got)
 	}
 }
+
+func TestBranchWith(t *testing.T) {
+	dir := t.TempDir()
+	if BranchWith(dir, "Food") != "" {
+		t.Fatal("there is no repository")
+	}
+	if err := Init(dir); err != nil {
+		t.Fatal(err)
+	}
+	if BranchWith(dir, "Food") != "" {
+		t.Fatal("there is no version")
+	}
+	first := commitFile(t, dir, "a.md", "a\n", "one")
+	commitFile(t, dir, "Food/soup.md", "soup\n", "two")
+	if got := BranchWith(dir, "Food"); got != "" {
+		t.Fatalf("the open version has it, not only %q", got)
+	}
+	if _, _, err := RewindToCommit(dir, first); err != nil {
+		t.Fatal(err)
+	}
+	if got := BranchWith(dir, "Food"); got != "main" {
+		t.Fatalf("got %q", got)
+	}
+	for _, rel := range []string{"Foo", "food/soup.md", "Food/soup.md"} {
+		if got := BranchWith(dir, rel); got != "" {
+			t.Fatalf("no version has the folder %s, not even %q", rel, got)
+		}
+	}
+}
