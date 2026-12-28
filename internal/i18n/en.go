@@ -2,6 +2,8 @@ package i18n
 
 // en translates the interface's messages into English, by their Chinese.
 var en = map[string]string{
+	"随机表情": "Random emoji",
+	"最近使用": "Recent",
 	"未获取到网页标题，可编辑链接文字": "No page title found. You can edit the link text.",
 	"复制链接地址":        "Copy link address",
 	"已复制链接地址":       "Link address copied",

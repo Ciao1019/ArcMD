@@ -4,6 +4,8 @@ package i18n
 // written in Taiwan, by their Simplified Chinese. A message missing
 // here shows in Simplified Chinese.
 var zhHant = map[string]string{
+	"随机表情": "隨機表情",
+	"最近使用": "最近使用",
 	"未获取到网页标题，可编辑链接文字": "無法取得網頁標題，可編輯連結文字",
 	"复制链接地址":        "複製連結網址",
 	"已复制链接地址":       "已複製連結網址",
