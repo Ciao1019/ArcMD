@@ -294,6 +294,7 @@ type Editor struct {
 	copiedAt                      time.Time
 	page                          Page
 	laidPage                      layoutPageKey
+	colorPicker                   emojiPickerState
 	colorOpen                     bool
 	colorID                       string
 	langOpen                      bool
@@ -1032,6 +1033,8 @@ type Options struct {
 	// WikiHeadingSuggest lists the headings of target, by what is typed
 	// after its "#", to complete an embed being typed.
 	WikiHeadingSuggest func(target, typed string) []WikiItem
+	RecentEmoji        func() []string
+	SaveRecentEmoji    func([]string)
 	// EmojiSuggest lists the emoji whose shortcodes match what is typed
 	// after a colon, the best first.
 	EmojiSuggest func(typed string) []EmojiItem
@@ -3737,8 +3740,15 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					}
 				}
 			case "callout":
+				// Only paint the draft on screen. The saved document, exports
+				// and undo history see a single edit when the user confirms.
+				preview := !e.printing && e.colorOpen && d.id == e.colorID
+				if preview {
+					d.tone = e.colorPicker.tone.Peek()
+					d.label = e.colorPicker.glyph.Peek()
+				}
 				look := e.page.Callouts[d.tone]
-				if !e.printing && !e.reduceMotion && e.motion.callouts != nil {
+				if !preview && !e.printing && !e.reduceMotion && e.motion.callouts != nil {
 					if cm, ok := e.motion.callouts[d.id]; ok {
 						look = Callout{Fill: cm.fill, Border: cm.border, Icon: cm.icon}
 					}
@@ -4462,6 +4472,7 @@ func (e *Editor) hoverControl(x, y float32, clicks int, mods ui.Modifiers) bool 
 		d := *e.indexedDecoration(i)
 		switch {
 		case d.kind == "callout" && d.id != "" && in(e.calloutIconBox(d)):
+			e.colorPicker = newEmojiPickerState(d.tone, d.label)
 			e.colorOpen = !(e.colorOpen && e.colorID == d.id)
 			e.colorID, e.colorAt = d.id, e.calloutIconBox(d)
 			return true

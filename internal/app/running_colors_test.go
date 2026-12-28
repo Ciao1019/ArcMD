@@ -172,6 +172,20 @@ type colorScene struct {
 }
 
 var colorScenes = []colorScene{
+	{name: "callout picker", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		const path = "Picker.md"
+		if err := vault.Write(a.state.ActiveSpace().Root, path, "# Picker\n\n> [!TIP]\n> Pick an icon.\n"); err != nil {
+			t.Fatal(err)
+		}
+		a.open(path)
+		settle(tt)
+		ed := a.doc.ed
+		ed.OpenColorPicker(ed.Doc.Blocks[1].ID)
+		settle(tt)
+		if _, ok := tt.Find("搜索表情"); !ok {
+			t.Fatal("missing callout picker")
+		}
+	}},
 	{name: "image source", open: func(t *testing.T, a *App, tt *ui.Tester) {
 		if err := vault.Write(a.state.ActiveSpace().Root, "Photo.md", "# Photo\n\n![[missing.png]]\n"); err != nil {
 			t.Fatal(err)
@@ -244,7 +258,7 @@ func TestRunningWindowTakesNewColors(t *testing.T) {
 		{"to another color", followsDesktop, greenFollows, false, false},
 	}
 	// These show nearly all there is; the others turn dark only.
-	every := []string{"document", "database", "split", "assistant", "comments", "home", "cards"}
+	every := []string{"callout picker", "document", "database", "split", "assistant", "comments", "home", "cards"}
 	for _, sc := range colorScenes {
 		for _, ch := range changes {
 			if sc.menu || ch.name != "to dark" && !slices.Contains(every, sc.name) {

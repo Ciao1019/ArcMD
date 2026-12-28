@@ -439,85 +439,34 @@ func (e *Editor) calloutDotColor(tone string) mygostyle.Color {
 	return e.page.Marker
 }
 
-// calloutEmoji are the icons a callout can take.
-var calloutEmoji = []string{"💡", "👍", "🌟", "🎉", "📌", "📚", "✏️", "✍️", "❤️", "📍", "🥖", "⚽", "🎹", "🎼", "⛱️", "🎨", "🥇", "🏆", "🎁", "🌅",
-	"🏕️", "🏖️", "🏝️", "🚅", "🥛", "🌰", "🍰", "🍞", "🦄", "🐵"}
-
-// emojiGrid lets a callout take an emoji as its icon, or go back to its
-// color's icon; done runs after a pick.
-func (e *Editor) emojiGrid(id string, done func()) {
-	c := ui.Current()
-	b := e.blockByID(id)
-	if b == nil {
-		return
-	}
-	pick := func(emoji string) {
-		e.Engine.SetEmoji(id, emoji)
-		e.Focus()
-		done()
-	}
-	items := append([]string{""}, calloutEmoji...)
-	ui.Column().Style(mygostyle.Gap(2)).Children(func() {
-		for row := 0; row < len(items); row += 8 {
-			ui.Row().Key(row).Style(mygostyle.Justify(mygostyle.SpaceBetween)).Children(func() {
-				for _, emoji := range items[row:min(row+8, len(items))] {
-					label := i18n.T("使用颜色图标")
-					if emoji != "" {
-						label = i18n.T("图标：") + emoji
-					}
-					cell := ui.ButtonBase().Key("emoji:"+emoji).Style(mygostyle.Width(26), mygostyle.Height(26)).Style(mygostyle.Radius(4), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(label).KeepFocus()
-					if b.Emoji == emoji {
-						cell.Style(mygostyle.Background(e.page.TurnActive))
-					} else {
-						cell.Style(mygostyle.Hover(mygostyle.Background(e.page.Hover)))
-					}
-					cell.Children(func() {
-						if emoji == "" {
-							ui.Icon(calloutIcon(b.Color)).Style(mygostyle.FontSize(16), mygostyle.TextColor(e.calloutHue(b.Color, c.Theme())))
-						} else {
-							ui.Text(emoji).Style(mygostyle.FontSize(17))
-						}
-					})
-					cell.OnClick(func() {
-						pick(emoji)
-					})
-				}
-				for i := len(items); i < row+8; i++ {
-					ui.Box().Key(i).Style(mygostyle.Width(26), mygostyle.Height(26))
-				}
-			})
-		}
-	})
-}
-
 // colorSwatches lets a callout's color be picked: a round swatch per tone,
 // named for assistive technology and tooltips; done runs after a pick.
 func (e *Editor) colorSwatches(id string, done func()) {
-	c := ui.Current()
-	t := c.Theme()
 	b := e.blockByID(id)
 	if b == nil {
 		return
 	}
+	e.calloutSwatches(func() string { return b.Color }, func(tone string) {
+		e.Engine.SetColor(id, tone)
+		e.Focus()
+		done()
+	})
+}
+
+func (e *Editor) calloutSwatches(current func() string, pick func(string)) {
+	t := ui.Current().Theme()
 	ui.Row().Style(mygostyle.Gap(6)).Children(func() {
 		for _, tone := range document.CalloutColors {
 			hue := e.calloutHue(tone, t)
 			name := CalloutName(tone)
 			s := ui.ButtonBase().Key("swatch:"+tone).Style(mygostyle.Width(28), mygostyle.Height(28)).Style(mygostyle.Radius(14), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Background(hue.Alpha(.14)), mygostyle.BorderWidth(1), mygostyle.BorderColor(hue.Alpha(.4))).Label(i18n.T("高亮块颜色：") + name).Tooltip(name).
 				KeepFocus()
-			if b.Color == tone {
-				s.Style(mygostyle.BorderWidth(2), mygostyle.BorderColor(hue))
-			} else {
-				s.Style(mygostyle.Hover(mygostyle.Background(hue.Alpha(.24))))
-			}
+			s.Style(mygostyle.When(func() bool { return current() == tone }, mygostyle.BorderWidth(2), mygostyle.BorderColor(hue)),
+				mygostyle.When(func() bool { return current() != tone }, mygostyle.Hover(mygostyle.Background(hue.Alpha(.24)))))
 			s.Children(func() {
 				ui.Icon(calloutIcon(tone)).Style(mygostyle.FontSize(14), mygostyle.TextColor(hue))
 			})
-			s.OnClick(func() {
-				e.Engine.SetColor(id, tone)
-				e.Focus()
-				done()
-			})
+			s.OnClick(func() { pick(tone) })
 		}
 	})
 }
@@ -591,6 +540,7 @@ func (e *Editor) OpenBlockMenu(id, sub string) {
 func (e *Editor) OpenColorPicker(id string) {
 	for _, d := range e.decorations {
 		if d.kind == "callout" && d.id == id {
+			e.colorPicker = newEmojiPickerState(d.tone, d.label)
 			e.colorOpen, e.colorID, e.colorAt = true, id, calloutIconRect(d)
 		}
 	}
@@ -825,20 +775,7 @@ func (e *Editor) popups(surface ui.Element) {
 			W: e.colorAt.W,
 			H: e.colorAt.H,
 		}
-		x, y, maxH := placeMenu(anchor, 230, 220, 6, windowW, windowH)
-		themedOverlay(func() {
-			panel := ui.Column().Key("callout-colors").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(x), mygostyle.Top(y), mygostyle.Width(230))
-			e.popover(panel).Children(func() {
-				ui.ScrollView().Key("callout-colors-scroll").Style(mygostyle.MaxHeight(max(72, maxH-2))).Children(func() {
-					ui.Column().Style(mygostyle.Padding(10), mygostyle.Gap(6)).Children(func() {
-						ui.Text(i18n.T("高亮块颜色")).Style(mygostyle.FontSize(12), mygostyle.TextColor(mygostyle.Palette.Text))
-						e.colorSwatches(e.colorID, func() { e.colorOpen = false })
-						ui.Text(i18n.T("图标")).Style(mygostyle.FontSize(12), mygostyle.TextColor(mygostyle.Palette.Text), mygostyle.Margin(6, 0, 0, 0))
-						e.emojiGrid(e.colorID, func() { e.colorOpen = false })
-					})
-				})
-			})
-		})
+		e.calloutPicker(anchor, windowW, windowH)
 	}
 }
 

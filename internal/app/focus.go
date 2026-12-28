@@ -664,6 +664,8 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		CodeMaxHeight:      a.prefs.CodeMaxHeight,
 		ImageMaxHeight:     a.prefs.ImageMaxHeight,
 		EmojiSuggest:       suggestEmoji,
+		RecentEmoji:        func() []string { return a.prefs.RecentEmoji },
+		SaveRecentEmoji:    func(items []string) { a.prefs.RecentEmoji = items; a.savePrefs() },
 		Resizing:           a.splitResizing || a.qa.resizing || a.dockSliding || a.sidebarResize.dragging || a.side.resizing,
 		Width:              width,
 		Theme:              a.documentTheme(dark),

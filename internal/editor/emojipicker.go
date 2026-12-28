@@ -97,6 +97,96 @@ func emojiSections(recent []string, cols int) ([]emojiRow, []int) {
 	return rows, starts
 }
 
+func (e *Editor) calloutPicker(anchor ui.Rect, windowW, windowH float32) {
+	id := e.colorID
+	b := e.blockByID(id)
+	if b == nil {
+		return
+	}
+	w := min(float32(352), windowW-20)
+	x, y, h := placeMenu(anchor, w, 387, 6, windowW, windowH)
+	h = min(h, 387)
+	if h < 240 {
+		h = min(240, windowH-16)
+		y = max(8, min(y, windowH-h-8))
+	}
+	state := e.colorPicker
+	opts := e.mount.options
+	var recent []string
+	if opts.RecentEmoji != nil {
+		recent = opts.RecentEmoji()
+	}
+	// An outside press can open another picker before this one closes.
+	// Finish the captured session without stealing the new target's focus.
+	finish := func(commit, focus bool) {
+		if e.colorPicker.glyph == state.glyph {
+			e.colorOpen = false
+			e.colorPicker = emojiPickerState{}
+		}
+		tone, glyph := state.tone.Peek(), state.glyph.Peek()
+		if block := e.blockByID(id); commit && !e.ReadOnly && block != nil && block.Kind == "callout" && (block.Color != tone || block.Emoji != glyph) {
+			remember := glyph != "" && block.Emoji != glyph
+			e.Engine.Edit(func() {
+				e.Engine.SetColor(id, tone)
+				e.Engine.SetEmoji(id, glyph)
+			})
+			// The preview already showed the final color.
+			delete(e.motion.callouts, id)
+			if remember && opts.SaveRecentEmoji != nil {
+				items := []string{glyph}
+				for _, v := range recent {
+					if v != glyph && len(items) < 10 {
+						items = append(items, v)
+					}
+				}
+				opts.SaveRecentEmoji(items)
+			}
+		}
+		if focus {
+			e.Focus()
+		}
+		e.invalidate()
+	}
+	pick := func(glyph string) {
+		state.glyph.Set(glyph)
+		state.selected.Set(-1)
+		e.repaintSurfaces()
+	}
+	themedOverlay(func() {
+		t := ui.Current().Theme()
+		pal := glassMenuColors(t, e.page)
+		panel := ui.Column().Key("callout-colors").Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(w), s.Height(h))
+		// In a dense picker every target should wait for its own hover.
+		theme := *t
+		theme.TooltipWarm = -1
+		StyleGlassMenuPanel(panel, t, e.page).Style(s.Overflow(s.Clip)).Children(func() {
+			ui.Themed(&theme).Style(s.Grow(1), s.MinHeight(0), s.Padding(4), s.Gap(6), s.Background(s.Transparent)).Children(func() {
+				ui.Row().Style(s.Height(22), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+					ui.Text(i18n.T("高亮块颜色")).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(pal.muted))
+					ui.Show(func() bool { return state.glyph.Get() != "" }, func() {
+						ui.ButtonBase().Label(i18n.T("恢复默认图标")).Tooltip(i18n.T("恢复当前颜色的默认图标")).KeepFocus().
+							Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Height(22), s.Padding(0, 4), s.Radius(GlassMenuRowRadius), s.Hover(s.Background(pal.highlight)), s.Cursor(s.CursorPointer)).
+							OnClick(func() { pick("") }).Children(func() {
+							ui.Icon(iconRotateCcw).Style(s.FontSize(12), s.TextColor(pal.muted))
+							ui.Text(i18n.T("默认图标")).Style(s.FontSize(12), s.TextColor(pal.muted))
+						})
+					})
+				})
+				e.calloutSwatches(state.tone.Get, func(tone string) {
+					state.tone.Set(tone)
+					state.selected.Set(-1)
+					e.repaintSurfaces()
+				})
+				state.view(pal, recent, min(10, max(1, int((w-24)/32))), pick, func(ok bool) { finish(ok, true) })
+			})
+		})
+		// Give gaps a pointer target so they cannot hover or activate the
+		// document below. A press there should leave search focused.
+		panel.OnPointerMove(func(float32, float32) {}).KeepFocus()
+		panel.OnPressOutside(func() { finish(true, false) })
+	})
+}
+
 // view keeps editor commands separate from browsing and searching.
 func (state emojiPickerState) view(pal glassMenuPalette, recent []string, cols int, pick func(string), finish func(bool)) {
 	sections, starts := emojiSections(recent, cols)

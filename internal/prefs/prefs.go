@@ -101,6 +101,7 @@ var AutoSpaceModes = []string{AutoSpaceVisual, AutoSpaceInsert, AutoSpaceOff}
 
 // Prefs are the preferences.
 type Prefs struct {
+	RecentEmoji         []string            `json:"recentEmoji,omitempty"`
 	Version             int                 `json:"version"`
 	FontSize            float32             `json:"fontSize,omitempty"`
 	AssistantFontSize   float32             `json:"assistantFontSize,omitempty"`
