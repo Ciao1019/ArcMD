@@ -282,3 +282,70 @@ func TestEscapeLinePasteOverSameCharacter(t *testing.T) {
 	checkEscapeLine(t, e, tt, 1)
 	checkBackslashExport(t, e.Committed(), "\\#\n")
 }
+
+func TestEscapeLinePasteMarkers(t *testing.T) {
+	for _, tc := range []struct{ input, visible, saved string }{
+		{"\\#\n", "#", "\\#\n"},
+		{"\\# Title", "# Title", "\\# Title\n"},
+		{"\\- item", "- item", "\\- item\n"},
+		{"12\\. 中文😀", "12. 中文😀", "12\\. 中文😀\n"},
+		{"1\\. item", "1. item", "1\\. item\n"},
+		{"\\> quote\r\n", "> quote", "\\> quote\n"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			e, tt := newTester("")
+			focus(e, tt)
+			tt.SetClipboard(tc.input)
+			tt.Key(ui.Cmd, ui.KeyV)
+			if got := e.Text(); got != tc.visible {
+				t.Fatalf("got %q, want %q", got, tc.visible)
+			}
+			checkBackslashExport(t, e.Committed(), tc.saved)
+			tt.Key(ui.Cmd, ui.KeyZ)
+			if e.Text() != "" {
+				t.Fatal("paste did not undo in one step")
+			}
+			e.Redo()
+			checkBackslashExport(t, e.Committed(), tc.saved)
+		})
+	}
+}
+
+func TestEscapeLinePasteLiteral(t *testing.T) {
+	for _, text := range []string{"a\\.b\\*c", "C:\\_work\\-x", "foo \\# bar", "1.2\\.3", "\\-not a list", "\\#fragment"} {
+		e, tt := newTester("")
+		focus(e, tt)
+		tt.SetClipboard(text)
+		tt.Key(ui.Cmd, ui.KeyV)
+		if got := e.Text(); got != text {
+			t.Errorf("pasted %q as %q", text, got)
+		}
+	}
+}
+
+func TestEscapeLinePasteUNC(t *testing.T) {
+	e, tt := newTester("")
+	focus(e, tt)
+	tt.SetClipboard("\\\\")
+	tt.Key(ui.Cmd, ui.KeyV)
+	typeKeys(tt, "server")
+	if got := e.Text(); got != "\\\\server" {
+		t.Fatalf("UNC path became %q", got)
+	}
+}
+
+func TestEscapeLinePasteOverNumberedText(t *testing.T) {
+	e, tt := newTester("😀12. item")
+	focus(e, tt)
+	e.SetSelection(2, 10)
+	tt.SetClipboard("12\\. item")
+	tt.Key(ui.Cmd, ui.KeyV)
+	b := e.Doc.Blocks[0]
+	if b.Text() != "😀12. item" || len(b.MarkdownEscapes) != 1 || b.MarkdownEscapes[0] != len("😀12") {
+		t.Fatalf("text %q, escapes %v", b.Text(), b.MarkdownEscapes)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if e.Text() != "😀12. item" || len(e.Doc.Blocks[0].MarkdownEscapes) != 0 {
+		t.Fatal("undo did not restore literal text")
+	}
+}

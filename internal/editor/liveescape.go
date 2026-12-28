@@ -551,11 +551,36 @@ func (e *Editor) markExistingEscape(l document.Leaf, at, caret int) {
 	e.sync()
 }
 
-// A standalone Markdown escape has no rich runs. Preserve the surrounding
-// style and attach the imported marker at its new byte offset in the leaf.
+// Accept a single escaped control or a line whose opening Markdown marker
+// is escaped. Keep inline backslashes and UNC prefixes literal.
+func pastedEscape(text, visible string, pos int) bool {
+	text = strings.TrimSuffix(strings.TrimSuffix(text, "\n"), "\r")
+	prefix, rest, found := strings.Cut(text, `\`)
+	if !found || len(prefix) != pos || rest == "" || rest[0] == '\\' ||
+		!strings.HasPrefix(visible, prefix) || visible[pos:] != rest {
+		return false
+	}
+	if len(visible) == 1 {
+		return true
+	}
+	if pos == 0 && (visible[0] == '>' || stripHeadingPrefix(visible) != visible) {
+		return true
+	}
+	_, _, ok := consumeListItemMarker(visible, 0, 0)
+	return ok && pos == strings.IndexAny(visible, "-*+.")
+}
+
 func (e *Editor) pasteEscape(text string, doc *document.Document, st document.Style) bool {
-	if len(text) != 2 || text[0] != '\\' || runDisallowsInlineToken(st) ||
-		len(doc.Blocks) != 1 || len(doc.Blocks[0].MarkdownEscapes) != 1 || len(doc.Blocks[0].Runs) != 1 {
+	if runDisallowsInlineToken(st) || len(doc.Blocks) != 1 {
+		return false
+	}
+	b := doc.Blocks[0]
+	if b.Kind != "paragraph" || len(b.MarkdownEscapes) != 1 || len(b.Runs) != 1 {
+		return false
+	}
+	pos := b.MarkdownEscapes[0]
+	run := &b.Runs[0]
+	if !pastedEscape(text, run.Text, pos) {
 		return false
 	}
 	at := min(e.Anchor, e.Caret)
@@ -563,20 +588,21 @@ func (e *Editor) pasteEscape(text string, doc *document.Document, st document.St
 	if !e.canStartEscape(l, at, e.slice(l.Start, at)+`\`) {
 		return false
 	}
-	run := &doc.Blocks[0].Runs[0]
 	st.NoMath = run.Style.NoMath
 	run.Style = st
 	// A rich paste of identical runs would not create an undo entry.
 	end := max(e.Anchor, e.Caret)
-	if e.mark == nil && end == at+1 && end <= l.End &&
+	size := document.Len(run.Text)
+	// Only ASCII digits can precede the marker, so pos is also its UTF-16 offset.
+	if e.mark == nil && end == at+size && end <= l.End &&
 		slices.Equal(document.SliceRuns(l.Block.Runs, at-l.Start, end-l.Start), doc.Blocks[0].Runs) {
-		e.markExistingEscape(l, at, end)
+		e.markExistingEscape(l, at+pos, end)
 		return true
 	}
 	e.UnmarkText()
 	e.Engine.Paste(doc)
 	l = e.LeafAt(e.Caret)
-	addEscape(l.Block, document.ByteOffset(l.Block.Text(), e.Caret-l.Start-1))
+	addEscape(l.Block, document.ByteOffset(l.Block.Text(), e.Caret-l.Start-size)+pos)
 	e.sync()
 	return true
 }

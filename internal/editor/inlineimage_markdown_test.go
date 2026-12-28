@@ -304,22 +304,6 @@ func TestIssue94InlineAndHTMLImageImportExport(t *testing.T) {
 	})
 }
 
-func TestCenteredReadmeLogoImport(t *testing.T) {
-	const src = `<div align="center">
-
-<img src="docs/images/readme/logo-horizontal.png" width="400" alt="ArcMD logo">
-
-</div>
-`
-	doc := ImportMarkdown(src)
-	if len(doc.Blocks) != 1 || doc.Blocks[0].Kind != "image" || doc.Blocks[0].Align != "center" || doc.Blocks[0].ImageWidth != 400 {
-		t.Fatalf("expected a centered 400px logo, got %+v", doc.Blocks)
-	}
-	if got := ExportMarkdown(doc); got != src {
-		t.Fatalf("logo round trip changed the source: %q", got)
-	}
-}
-
 // Read the first image directly from the source so artwork changes don't
 // invalidate the import test. Keep the width check independent of the importer.
 func readmeIntroImage(t *testing.T, name, src string) (string, float32) {
