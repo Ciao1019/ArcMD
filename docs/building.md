@@ -62,9 +62,12 @@ go run ./tools/ci build linux/amd64
 
 The script takes the portable archive from `dist/release/`, reuses MyGo's
 desktop entry, icon, MIME types and resources, and writes
-`arcmd-<version>-linux-<arch>.AppImage` alongside it. It checks the version,
-architecture and CLI link using `--appimage-extract-and-run` before adding
-the AppImage to the target's SHA-256 manifest.
+`arcmd-<version>-linux-<arch>.AppImage` and its `.AppImage.zsync` update file
+alongside it. The desktop entry records the AppImage identity and version at
+build time, and the image embeds a `gh-releases-zsync` update string matching
+the zsync asset. It checks the version, architecture and CLI link using
+`--appimage-extract-and-run` before adding both AppImage files to the target's
+SHA-256 manifest.
 
 The script verifies pinned releases of [appimagetool](https://github.com/AppImage/appimagetool/releases/tag/1.9.1)
 and the [Type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108).
