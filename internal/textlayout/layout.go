@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -99,8 +100,80 @@ func ShapeRichText(spans []ui.Span, font style.Attr, width float32) *TextLayout 
 	return ShapeRichTextWith(spans, font, ui.TextShape{Width: width})
 }
 
+// MyGo can mistake a whole line of Han text and formulas for one word.
+// Leave explicit line breaks to its per-paragraph wrapper.
+func checkPrettyTail(spans []ui.Span) bool {
+	candidate := false
+	for _, span := range spans {
+		for _, r := range span.Text {
+			switch r {
+			case '\r', '\n', '\u2028', '\u2029':
+				return false
+			case '\ufffc':
+				candidate = true
+			default:
+				if !candidate && r >= utf8.RuneSelf && unicode.Is(unicode.Han, r) {
+					candidate = true
+				}
+			}
+		}
+	}
+	return candidate
+}
+
+func wrapSpace(r rune) bool { return r != '\u00a0' && unicode.IsSpace(r) }
+
+// Only spaces between words can move the break earlier.
+func hasEarlierBreak(line []rune) bool {
+	for len(line) > 0 && wrapSpace(line[len(line)-1]) {
+		line = line[:len(line)-1]
+	}
+	for i := 1; i < len(line); i++ {
+		if wrapSpace(line[i]) && !wrapSpace(line[i-1]) {
+			return true
+		}
+	}
+	return false
+}
+
+// Count Han characters and objects separately, but not trailing punctuation.
+func orphanTail(line []rune) bool {
+	units, inWord, visible := 0, false, false
+	for _, r := range line {
+		if wrapSpace(r) {
+			inWord = false
+			continue
+		}
+		visible = true
+		switch {
+		case r == '\ufffc' || unicode.Is(unicode.Han, r):
+			units++
+			inWord = false
+		case !inWord && (unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsSymbol(r)):
+			units++
+			inWord = true
+		}
+		if units > 1 {
+			return false
+		}
+	}
+	return visible
+}
+
 func ShapeRichTextWith(spans []ui.Span, font style.Attr, shape ui.TextShape) *TextLayout {
+	checkTail := shape.Pretty && !shape.Balance && shape.Width > 0 && checkPrettyTail(spans)
+	if checkTail {
+		shape.Pretty = false
+	}
 	geometry := ui.ShapeRichTextWith(spans, font, shape)
+	if checkTail && len(geometry.Lines) > 1 {
+		last := geometry.Lines[len(geometry.Lines)-1]
+		prev := geometry.Lines[len(geometry.Lines)-2]
+		if orphanTail(geometry.Runes[last.Start:last.End]) && hasEarlierBreak(geometry.Runes[prev.Start:prev.End]) {
+			shape.Pretty = true
+			geometry = ui.ShapeRichTextWith(spans, font, shape)
+		}
+	}
 	plain := true
 	for _, sp := range spans {
 		if sp.Style != (style.Attr{}) || sp.ObjectWidth > 0 {

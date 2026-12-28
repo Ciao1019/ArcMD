@@ -296,7 +296,7 @@ func (e *Editor) jumpToPlace(p Place) {
 		setScrollY(&e.codeScrollY, stop.code, stop.inner, all-view)
 	}
 	c, to := ui.Current(), stop.scroll
-	e.scrollGlide.active = false
+	e.stopScrollGlide()
 	if c.Preferences().ReduceMotion {
 		e.Scroll.SetY(to)
 		return

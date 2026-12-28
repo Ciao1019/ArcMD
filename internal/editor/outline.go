@@ -352,7 +352,7 @@ func (e *Editor) ToggleOutline() {
 // jumpTo scrolls the page to y, easing out.
 func (e *Editor) jumpTo(id string, y float32) {
 	c := ui.Current()
-	e.scrollGlide.active = false
+	e.stopScrollGlide()
 	to := min(max(0, y-24), e.outlineState.scrollMax)
 	if c.Preferences().ReduceMotion {
 		e.Scroll.SetY(to)

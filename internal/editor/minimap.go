@@ -280,7 +280,7 @@ func (e *Editor) scrollFromMinimap(y float32, track ui.Rect, thumbH float32) {
 	target := min(max(minimapScrollFor(y, track.Y, track.H, thumbH, grab, maxScroll), 0), maxScroll)
 	// Taking the pointer cancels an outline jump or a glide even when the
 	// target happens to be where the page already is.
-	e.scrollGlide.active = false
+	e.stopScrollGlide()
 	e.outlineState.jump = outlineJump{}
 	if target == e.Scroll.Y() {
 		return
@@ -333,7 +333,7 @@ func (e *Editor) minimapView(pane ui.Element, theme *ui.Theme, rightInset float3
 		if next == e.Scroll.Y() {
 			return false
 		}
-		e.scrollGlide.active = false
+		e.stopScrollGlide()
 		e.outlineState.jump.id = ""
 		e.reveal = false
 		e.Scroll.SetY(next)

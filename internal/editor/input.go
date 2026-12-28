@@ -914,7 +914,7 @@ handleTableCellPassedThrough:
 		if mods == ui.Shift {
 			dy = -dy
 		}
-		e.scrollGlide = scrollGlideState{}
+		e.stopScrollGlide()
 		e.outlineState.jump = outlineJump{}
 		e.Scroll.SetY(min(e.outlineState.scrollMax, max(0, e.Scroll.Y()+dy)))
 		e.notifyScrollbars(0, dy)

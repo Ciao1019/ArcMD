@@ -17,6 +17,7 @@ type editorMount struct {
 	revision     *ui.Signal[uint64]
 	next         *ui.FrameLoop
 	glide        *ui.FrameLoop
+	cancelWarm   func()
 	due          time.Time
 	cancel       func()
 }
@@ -58,11 +59,30 @@ func (e *Editor) Focus() {
 	e.updateAfter(0)
 }
 
+func (m *editorMount) cancelWheelWarmup() {
+	if m != nil && m.cancelWarm != nil {
+		m.cancelWarm()
+		m.cancelWarm = nil
+	}
+}
+
 func (e *Editor) bindView() *editorMount {
 	m := &editorMount{revision: ui.NewSignal(uint64(0))}
 	m.next = ui.OnFrame(func(ui.Frame) bool { m.revision.Set(m.revision.Peek() + 1); return false })
 	m.next.Stop()
-	m.glide = ui.OnFrame(func(ui.Frame) bool { return e.stepScrollAnimations() })
+	m.glide = ui.OnFrame(func(ui.Frame) bool {
+		more := e.stepScrollAnimations()
+		if e.mount == m && e.scrollGlide.active && e.scrollGlide.wheel && !e.resizePending && m.cancelWarm == nil && e.shouldVirtualize() {
+			// Shape on the window thread after this frame.
+			m.cancelWarm = ui.Current().After(0, func() {
+				m.cancelWarm = nil
+				if e.mount == m && e.scrollGlide.wheel && e.scrollGlide.active {
+					e.warmWheelParagraphs()
+				}
+			})
+		}
+		return more
+	})
 	if !e.scrollGlide.active && !e.outlineState.jump.active() {
 		m.glide.Stop()
 	}
@@ -70,11 +90,13 @@ func (e *Editor) bindView() *editorMount {
 		e.mounts = make(map[*editorMount]bool)
 	}
 	e.mounts[m] = true
+	e.mount.cancelWheelWarmup()
 	e.mount = m
 	ui.OnCleanup(func() {
 		if m.cancel != nil {
 			m.cancel()
 		}
+		m.cancelWheelWarmup()
 		delete(e.mounts, m)
 		if e.mount == m {
 			e.mount = nil

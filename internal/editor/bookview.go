@@ -323,7 +323,7 @@ func (v *BookViewer) RestorePosition(ch int, scrollY float32) {
 	v.hasPendingScroll = scrollY > 0
 	if ent := v.chapterCache[ch]; ent != nil && ent.ed != nil {
 		ent.ed.Scroll.SetY(scrollY)
-		ent.ed.scrollGlide = scrollGlideState{}
+		ent.ed.stopScrollGlide()
 		ent.ed.outlineState.jump = outlineJump{}
 	}
 	v.changed()
@@ -349,7 +349,7 @@ func (v *BookViewer) GoToChapter(ch int, instant bool) {
 	}
 	if ent := v.chapterCache[ch]; ent != nil && ent.ed != nil {
 		ent.ed.Scroll.SetY(0)
-		ent.ed.scrollGlide = scrollGlideState{}
+		ent.ed.stopScrollGlide()
 	}
 	v.changed()
 }
@@ -375,7 +375,7 @@ func (v *BookViewer) GoToChapterAnchor(ch int, anchor string, instant bool) {
 	if anchor == "" {
 		if ent := v.chapterCache[ch]; ent != nil && ent.ed != nil {
 			ent.ed.Scroll.SetY(0)
-			ent.ed.scrollGlide = scrollGlideState{}
+			ent.ed.stopScrollGlide()
 		}
 	}
 	v.changed()
@@ -401,7 +401,7 @@ func (v *BookViewer) GoToTOCItem(it flatBookTOC) {
 	if it.anchor == "" && it.headingIndex < 0 {
 		if ent := v.chapterCache[ch]; ent != nil && ent.ed != nil {
 			ent.ed.Scroll.SetY(0)
-			ent.ed.scrollGlide = scrollGlideState{}
+			ent.ed.stopScrollGlide()
 		}
 	}
 	v.changed()
@@ -436,7 +436,7 @@ func (v *BookViewer) scrollChapter(delta float32) {
 	if ed == nil {
 		return
 	}
-	ed.scrollGlide = scrollGlideState{}
+	ed.stopScrollGlide()
 	ed.outlineState.jump = outlineJump{}
 	ed.Scroll.SetY(min(ed.outlineState.scrollMax, max(0, ed.Scroll.Y()+delta)))
 	ed.notifyScrollbars(0, delta)
@@ -811,7 +811,7 @@ func (v *BookViewer) applyPendingNavigation(ent *bookChapterEntry, layoutReady b
 	}
 	if v.hasPendingScroll {
 		ent.ed.Scroll.SetY(max(0, v.pendingScrollY))
-		ent.ed.scrollGlide = scrollGlideState{}
+		ent.ed.stopScrollGlide()
 		ent.ed.outlineState.jump = outlineJump{}
 		if layoutReady {
 			v.pendingScrollY = 0

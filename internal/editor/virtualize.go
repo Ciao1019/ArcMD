@@ -1449,6 +1449,44 @@ func (e *Editor) ensureVisibleShaped(slack float32, theme *ui.Theme) {
 	}
 }
 
+// Warm only the cache; visible layout owns heights and scroll anchors.
+func (e *Editor) warmWheelParagraphs() {
+	if !e.ready || e.resizePending || e.cacheRevision != e.Revision() || e.viewport <= 0 || e.cache == nil {
+		return
+	}
+	const ahead = 400
+	y := e.Scroll.Y()
+	up := e.scrollGlide.to < y
+	top := y + e.viewport
+	if up {
+		top = y - ahead
+	}
+	started := time.Now()
+	targets := e.collectUnshapedRows(top, top+ahead, false)
+	if up {
+		slices.Reverse(targets)
+	}
+	// Check the budget between shapes; each is indivisible.
+	warmed := 0
+	for _, idx := range targets {
+		if len(e.cache) >= maxCachedShapes+cacheTrimHysteresis || warmed >= 3 || (warmed > 0 && time.Since(started) >= 750*time.Microsecond) {
+			break
+		}
+		r := e.indexedRow(idx)
+		b := r.leaf.Block
+		if b == nil || b.Kind != "paragraph" || r.leaf.End-r.leaf.Start > 1024 {
+			continue
+		}
+		if _, ok := e.cache[b.ID]; ok || slices.ContainsFunc(b.Runs, document.Run.IsImage) {
+			continue
+		}
+		m := e.blockMetrics(b, r.rect.W, r.tableHeader)
+		key := e.blockShapeKey(b, m.font, r.tableHeader)
+		e.cache[b.ID] = e.shapeBlock(b, key, m.shapeWidth, &e.cacheTheme)
+		warmed++
+	}
+}
+
 func (e *Editor) collectUnshapedRows(top, bottom float32, includeActive bool) []int {
 	var targets []int
 	for i := range e.rowSpace.between(top, bottom) {

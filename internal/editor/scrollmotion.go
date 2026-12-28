@@ -28,6 +28,11 @@ const (
 	touchFlingStopVel = float32(20)
 )
 
+func (e *Editor) stopScrollGlide() {
+	e.scrollGlide = scrollGlideState{}
+	e.mount.cancelWheelWarmup()
+}
+
 // Native wheel glides stop whenever shaping reanchors a virtual page. Use
 // the editor's reflow-aware glide for vertical mouse notches on these pages.
 // A precise trackpad already supplies its own motion and momentum.
@@ -35,7 +40,7 @@ func (e *Editor) scrollVirtualPage(ev canvasinput.Event) bool {
 	s := &e.scrollGlide
 	if ev.Precise {
 		if s.wheel {
-			s.active, s.wheel = false, false
+			e.stopScrollGlide()
 		}
 		return false
 	}
@@ -54,12 +59,11 @@ func (e *Editor) scrollVirtualPage(ev canvasinput.Event) bool {
 	target := min(max(0, base+ev.DY), e.Scroll.MaxY())
 	if target == y {
 		if s.wheel {
-			s.active, s.wheel = false, false
+			e.stopScrollGlide()
 		}
 		return false
 	}
-	e.glideScrollTo(target, .045)
-	s.wheel = s.active
+	e.setScrollGlide(target, .045, true)
 	return true
 }
 
@@ -67,18 +71,25 @@ func (e *Editor) scrollVirtualPage(ev canvasinput.Event) bool {
 // constant tau (in seconds). Any manual wheel/trackpad scroll or drag-edge
 // selection scroll cancels the glide immediately on the next frame.
 func (e *Editor) glideScrollTo(wantY float32, tau float64) {
+	e.setScrollGlide(wantY, tau, false)
+}
+
+func (e *Editor) setScrollGlide(wantY float32, tau float64, wheel bool) {
 	c := ui.Current()
 	wantY = max(0, wantY)
 	e.outlineState.jump = outlineJump{}
 	s := &e.scrollGlide
-	s.wheel = false
-	s.fling = false
-	s.vel = 0
 	if c.Preferences().ReduceMotion || math.Abs(float64(wantY-e.Scroll.Y())) < 0.75 {
 		e.Scroll.SetY(wantY)
-		s.active = false
+		e.stopScrollGlide()
 		return
 	}
+	if !wheel {
+		e.mount.cancelWheelWarmup()
+	}
+	s.wheel = wheel
+	s.fling = false
+	s.vel = 0
 	if !s.active {
 		// Take an immediate responsive step on the trigger frame so keyboard
 		// navigation feels zero-latency while easing the remaining distance.
@@ -99,21 +110,19 @@ func (e *Editor) glideScrollTo(wantY float32, tau float64) {
 func (e *Editor) startTouchFling(velY float32) {
 	c := ui.Current()
 	e.outlineState.jump = outlineJump{}
-	s := &e.scrollGlide
+	e.stopScrollGlide()
 	maxY := e.Scroll.MaxY()
 	if maxY <= 0 && e.outlineState.scrollMax > 0 {
 		maxY = e.outlineState.scrollMax
 	}
 	if c.Preferences().ReduceMotion || abs32(velY) < 80 || maxY <= 0 {
-		*s = scrollGlideState{}
 		return
 	}
 	curY := e.Scroll.Y()
 	if (velY < 0 && curY <= 0) || (velY > 0 && curY >= maxY) {
-		*s = scrollGlideState{}
 		return
 	}
-	*s = scrollGlideState{
+	e.scrollGlide = scrollGlideState{
 		active:  true,
 		fling:   true,
 		to:      curY,
@@ -132,7 +141,7 @@ func (e *Editor) stopTouchFling() bool {
 	if !s.active || !s.fling {
 		return false
 	}
-	*s = scrollGlideState{}
+	e.stopScrollGlide()
 	return true
 }
 
@@ -147,7 +156,7 @@ func (e *Editor) stepScrollGlide() {
 		if !wasFling {
 			e.Scroll.SetY(max(0, s.to))
 		}
-		s.active, s.fling, s.vel = false, false, 0
+		e.stopScrollGlide()
 		if wasFling && e.phone && e.Anchor != e.Caret {
 			e.invalidate()
 		}
@@ -156,7 +165,7 @@ func (e *Editor) stepScrollGlide() {
 	curY := e.Scroll.Y()
 	if e.dragging || (math.Abs(float64(curY-s.lastY)) > 0.75 && math.Abs(float64(curY-s.pending)) > 0.75) {
 		wasFling := s.fling
-		s.active, s.fling, s.vel = false, false, 0
+		e.stopScrollGlide()
 		if wasFling && e.phone && e.Anchor != e.Caret {
 			e.invalidate()
 		}
@@ -195,7 +204,7 @@ func (e *Editor) stepScrollGlide() {
 		}
 		hitEdge := (dy < 0 && next <= 0) || (dy > 0 && next >= maxY)
 		if abs32(nextVel) < touchFlingStopVel || hitEdge {
-			s.active, s.fling, s.vel = false, false, 0
+			e.stopScrollGlide()
 			if e.phone && e.Anchor != e.Caret {
 				e.invalidate()
 			}
@@ -220,9 +229,7 @@ func (e *Editor) stepScrollGlide() {
 	s.pending = next
 	if math.Abs(float64(s.to-next)) < 0.5 {
 		e.Scroll.SetY(s.to)
-		s.pending = s.to
-		s.lastY = curY
-		s.active = false
+		e.stopScrollGlide()
 		return
 	}
 	s.lastY = curY
