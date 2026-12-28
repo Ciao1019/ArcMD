@@ -1351,3 +1351,33 @@ func TestChangesPageTakesTheTypographySettings(t *testing.T) {
 		t.Fatalf("the settings did not reach the page: %v %v %v", o.NoVisualAutoSpace, o.NoSmartWrap, o.ParagraphIndent)
 	}
 }
+
+// Scrolling with ⌘ held zooms these pages unless the setting says otherwise.
+func TestPagesOverTheDocumentFollowTheScrollZoomSetting(t *testing.T) {
+	scrolls := func(t *testing.T, d *gitDemo, ed *editor.Editor) {
+		t.Helper()
+		d.a.prefs.DisableWheelZoom = true
+		d.a.savePrefs()
+		d.settle()
+		ed.Scroll.SetY(0) // the pointer is over the text there, not over a conflict
+		d.settle()
+		d.tt.Wheel(ui.Point{X: 560, Y: 260}, 0, 60, true, ui.Cmd)
+		d.settle()
+		if d.a.pageZoom() != 1 || ed.Scroll.Y() <= 0 {
+			t.Fatalf("zoom = %v, scroll = %v", d.a.pageZoom(), ed.Scroll.Y())
+		}
+	}
+	t.Run("changes", func(t *testing.T) {
+		d := newDocDemo(t)
+		d.tt.Resize(1360, 420)
+		d.a.gitReview(gitDemoMinutes, "")
+		d.settle()
+		scrolls(t, d, d.review().ed)
+	})
+	t.Run("conflict", func(t *testing.T) {
+		d := newMergeDemo(t, gitDemoMinutes)
+		d.tt.Resize(1360, 420)
+		d.tap("解决冲突")
+		scrolls(t, d, d.merge().ed)
+	})
+}
