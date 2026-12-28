@@ -335,6 +335,7 @@ func (a *App) onWindowFocus() {
 		a.home.indexDirty = true
 		a.refreshSearch()
 	}
+	a.onGitSpaceChanged(sp.ID) // another program may have committed
 	if a.settingsOpen && a.settingsTab == tabSpaces {
 		a.refreshSettingsSpacesCache()
 	}
@@ -379,6 +380,7 @@ func (a *App) applySpaceFolderRelocation(spaceID, dir string) bool {
 		return false
 	}
 	if pathsReferToSameDir(sp.Root, clean) {
+		a.folderChosenAgain(sp)
 		a.refreshSpaceFolder(sp, true)
 		return true
 	}
@@ -399,6 +401,7 @@ func (a *App) applySpaceFolderRelocation(spaceID, dir string) bool {
 	for _, d := range spaceDocs {
 		a.replaceReferences(d, nil)
 	}
+	a.beforeFolderChange(sp)
 	sp.Root = clean
 	if !sp.ExternalHistory && !a.isManagedSpaceRoot(clean) {
 		if _, statErr := os.Stat(filepath.Join(clean, filepath.FromSlash(history.Dir))); errors.Is(statErr, os.ErrNotExist) {
@@ -415,6 +418,8 @@ func (a *App) applySpaceFolderRelocation(spaceID, dir string) bool {
 	}
 	a.saveState()
 	a.syncWatches()
+	a.onGitSpaceChanged(sp.ID)
+	a.onCloudFilesChanged(sp.ID)
 	if a.state.ActiveSpace() == sp {
 		a.refreshTree()
 		if a.treeErr == nil && sp.LastOpen != "" {

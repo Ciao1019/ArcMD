@@ -51,6 +51,7 @@ type document struct {
 	prefs            *prefs.Prefs
 	lineEnding       editor.LineEnding
 	source           bool
+	review           *docReview // shows in the place of the page
 	ed               *editor.Editor
 	mindMap          *editor.MindMap
 	mapInitialized   bool
@@ -78,6 +79,7 @@ type document struct {
 	mdzHashKnown     bool
 	version          uint64
 	edited           time.Time
+	typed            bool // since the panels were told of it
 	editInputAt      time.Time
 	editInputVer     uint64
 	editInputRev     uint64
@@ -193,7 +195,7 @@ type document struct {
 	modeAt                     time.Time
 	// conflict is set when the file changed elsewhere while the document
 	// has unsaved edits, diskNow holding what the file says; missing when
-	// the file went. Saving waits for the user either way (conflictBar).
+	// the file went. Saving waits for the user either way (offerStrip).
 	conflict bool
 	diskNow  string
 	missing  bool
@@ -415,7 +417,7 @@ func (d *document) cachedSourceCaretLine() int {
 
 func (d *document) isArcmd() bool { return strings.EqualFold(path.Ext(d.rel), ".arcmd") }
 func (d *document) supportsThreeWayMerge() bool {
-	return d != nil && !d.isWhiteboard() && !d.isDatabase() && !d.isPDF() && !d.isBook() && !d.isMDZ()
+	return d != nil && !d.isWhiteboard() && !d.isDatabase() && !d.isPDF() && !d.isBook() && !d.isMDZ() && !(d.conflict && unread(d.rel, d.diskNow))
 }
 func (d *document) title() string { return vault.Title(d.rel) }
 
@@ -491,8 +493,8 @@ func (a *App) handleEditorAskAssistant(action, selection string) {
 	}
 }
 
-func (d *document) toolbarRichEditor() *editor.Editor {
-	if d == nil {
+func (a *App) toolbarRichEditor(d *document) *editor.Editor {
+	if d == nil || a.coverFor(d) != nil {
 		return nil
 	}
 	if !d.source {
@@ -1716,7 +1718,7 @@ func (d *document) noteEdits() {
 		if d.editInputVer == ver && !d.editInputAt.IsZero() && !d.editInputAt.After(edited) {
 			edited = d.editInputAt
 		}
-		d.version, d.edited = ver, edited
+		d.version, d.edited, d.typed = ver, edited, true
 	}
 }
 

@@ -1163,12 +1163,3 @@ func ago(t, now time.Time) string {
 	}
 	return fmt.Sprintf(i18n.T(" %d 年前"), int(d.Hours()/24/365))
 }
-
-// inBackground runs work outside of the window's thread, and done on it.
-func (a *App) inBackground(work func() (done func())) {
-	if a.win == nil {
-		work()()
-		return
-	}
-	go func() { a.win.Update(work()) }()
-}

@@ -82,6 +82,10 @@ var insertions = []insertion{
 	{name: "状态图", kind: "mermaid-state", search: "mermaid state statediagram diagram zhuangtaitu ztt", icon: iconState, tint: "teal", category: "diagrams"},
 	{name: "时间线图", kind: "mermaid-timeline", search: "mermaid timeline diagram shijianxian sjx shijianxiantu sjxt", icon: iconTimeline, tint: "teal", category: "diagrams"},
 	{name: "实体关系图", kind: "mermaid-er", search: "mermaid er erdiagram entity relation diagram shitiguanxitu stgxt er图", icon: iconER, tint: "teal", category: "diagrams"},
+	{name: "桑基图", kind: "mermaid-sankey", search: "mermaid sankey flow diagram sangjitu sjt", icon: iconSankey, tint: "teal", category: "diagrams"},
+	{name: "饼图", kind: "mermaid-pie", search: "mermaid pie chart diagram bingtu bt", icon: iconPieChart, tint: "teal", category: "diagrams"},
+	{name: "四象限图", kind: "mermaid-quadrant", search: "mermaid quadrant quadrantchart matrix diagram sixiangxiantu sxxt", icon: iconQuadrant, tint: "teal", category: "diagrams"},
+	{name: "柱状折线图", kind: "mermaid-xychart", search: "mermaid xy xychart bar line chart diagram 柱状图 折线图 zhuzhuangtu zhexiantu zhuzhuangzhexiantu zzt zxt", icon: iconXYChart, tint: "teal", category: "diagrams"},
 	{name: "手绘白板", kind: "whiteboard", search: "whiteboard excalidraw sketch canvas draw baiban bb shouhui sh", icon: iconWhiteboard, tint: "indigo", md: "```excalidraw", category: "diagrams"},
 	{name: "关联数据库视图", kind: "db-link", search: "database linked view db guanlianshitu glst shujuku sjk", icon: iconDatabase, tint: "blue", md: "<!-- arcmd-db:view -->", category: "database"},
 	{name: "内嵌数据库", kind: "db-new", search: "database embed inline db neiqianshujuku nqsjk", icon: iconDatabase, tint: "teal", category: "database"},
@@ -129,6 +133,10 @@ var (
 			{kind: "mermaid-state"},
 			{kind: "mermaid-timeline"},
 			{kind: "mermaid-er"},
+			{kind: "mermaid-sankey"},
+			{kind: "mermaid-pie"},
+			{kind: "mermaid-quadrant"},
+			{kind: "mermaid-xychart"},
 			{kind: "whiteboard"},
 		},
 		"database": {
@@ -979,7 +987,7 @@ func turnItems(b *document.Block) []insertion {
 	}
 	for _, it := range insertions {
 		switch {
-		case it.kind == "rule" || it.kind == "table" || it.kind == "columns" || it.kind == "image" || it.kind == "pdf" || it.kind == "mermaid-flow" || it.kind == "mermaid-seq" || it.kind == "mermaid-state" || it.kind == "mermaid-timeline" || it.kind == "mermaid-er" || it.kind == "whiteboard" || it.kind == "db-link" || it.kind == "db-new":
+		case it.kind == "rule" || it.kind == "table" || it.kind == "columns" || it.kind == "image" || it.kind == "pdf" || strings.HasPrefix(it.kind, "mermaid-") || it.kind == "whiteboard" || it.kind == "db-link" || it.kind == "db-new":
 		case b.Kind == "code" && it.kind == "callout":
 		case b.Kind == "callout" && (it.kind == "code" || it.kind == "quote"):
 		default:

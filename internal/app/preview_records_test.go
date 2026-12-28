@@ -118,6 +118,24 @@ func TestPreviewCountsTheRecordsOfAClosedDatabase(t *testing.T) {
 	d.want("0 条记录")
 }
 
+// Nothing is said about the records while they are read in the background.
+func TestPreviewSaysNoCountWhileItReads(t *testing.T) {
+	d := newRecordsDemo(t)
+	var held heldWork
+	d.a.gitPanel.background = held.add
+	d.rest(docDemoTasks)
+	if len(held.jobs) != 1 {
+		t.Fatalf("%d reads in the background", len(held.jobs))
+	}
+	d.want("", "任务", "1 个视图")
+	if slices.Contains(d.tt.Texts(), "回归测试") {
+		t.Fatal("a record shows before the records are read")
+	}
+	held.jobs[0]()()
+	d.tt.Frame()
+	d.want("3 条记录", "回归测试", "灰度名单", "官网文案")
+}
+
 // Records are files of their own: the one of the database does not change with
 // them, and the next preview knows of them all the same.
 func TestPreviewCountsRecordsAgain(t *testing.T) {
@@ -156,20 +174,45 @@ func TestPreviewCountsRecordsAgain(t *testing.T) {
 	}
 }
 
-const docDemoTasks = "任务.db.md"
-
-// writeTasks makes a database with three records in the space at root.
-func writeTasks(t *testing.T, root string) {
-	t.Helper()
-	store := database.NewStore(root, docDemoTasks, database.NewDefault("任务", database.SourceConfig{Type: database.SourceFolder}))
-	for _, name := range []string{"回归测试", "灰度名单", "官网文案"} {
-		if _, err := store.CreateRecord(name, map[string]database.Value{"prop_status": database.TextValue("未开始")}, ""); err != nil {
-			t.Fatal(err)
+// What was read for a preview that is closed, or that shows another file by
+// now, changes nothing.
+func TestPreviewDropsRecordsThatComeTooLate(t *testing.T) {
+	d := newRecordsDemo(t)
+	var held heldWork
+	d.a.gitPanel.background = held.add
+	late := func(what string, job func() func()) {
+		t.Helper()
+		before, texts := d.a.modelRevision.Get(), d.tt.Texts()
+		job()()
+		if d.a.modelRevision.Get() != before {
+			t.Fatalf("%s: the window is drawn again", what)
+		}
+		d.tt.Frame()
+		if got := d.tt.Texts(); !slices.Equal(got, texts) {
+			t.Fatalf("%s: got %q, had %q", what, got, texts)
 		}
 	}
-	text, err := store.EncodeMarkdown(time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeGitTestDoc(t, root, docDemoTasks, text)
+	d.rest(docDemoTasks)
+	d.leave()
+	late("closed", held.jobs[0])
+
+	d.rest(docDemoTasks)
+	d.leave()
+	d.rest(otherTasks)
+	late("another file", held.jobs[1])
+	d.want("")
+	held.jobs[2]()()
+	d.tt.Frame()
+	d.want("1 条记录", "显示器")
+	d.leave()
+
+	// Of two previews of a file the last one counts.
+	d.rest(docDemoTasks)
+	d.leave()
+	d.rest(docDemoTasks)
+	late("an earlier preview", held.jobs[3])
+	d.want("")
+	held.jobs[4]()()
+	d.tt.Frame()
+	d.want("3 条记录")
 }

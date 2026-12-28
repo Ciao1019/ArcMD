@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	arcmd "github.com/Ciao1019/ArcMD"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
@@ -69,14 +70,14 @@ var bannerEnter = ui.Animation{Duration: 350 * time.Millisecond, Ease: ui.CubicB
 // updateBanner is the banner above the spaces at the foot of the sidebar.
 func (a *App) updateBanner() {
 	type content struct {
-		ready, found, updated string
-		dismissed             bool
-		dark                  bool
+		ready, found, updated, updatedFrom string
+		dismissed                          bool
+		dark                               bool
 	}
 	ui.DynamicOn(func() content {
 		a.watchModel()
 		u := &a.updates
-		return content{u.ready, u.found, u.updatedTo, u.dismissed, a.look.Dark}
+		return content{u.ready, u.found, u.updatedTo, u.updatedFrom, u.dismissed, a.look.Dark}
 	}, func(content) { a.updateBannerContent() })
 }
 func (a *App) updateBannerContent() {
@@ -199,13 +200,14 @@ func (a *App) updatedCard(bl bannerLook, entering bool) {
 			return
 		})
 		version := u.updatedTo
+		fromVersion := u.updatedFrom
 		for i, row := range []struct {
 			key, label string
 			icon       *ui.SVG
 			role       ui.AccessRole
 			act        func()
 		}{
-			{"whats-new", i18n.T("新功能"), iconHeart, ui.RoleButton, func() { a.openWhatsNew(version) }},
+			{"whats-new", i18n.T("新功能"), iconHeart, ui.RoleButton, func() { a.openWhatsNewRange(fromVersion, version) }},
 			{"star", i18n.T("在 GitHub 上点星"), iconStar, ui.RoleLink, func() { a.openUpdatePage(update.Repository) }},
 			{"community", i18n.T("进入交流群"), iconUsers, ui.RoleButton, a.openCommunityGroup},
 			{"sponsor", i18n.T("请作者喝杯咖啡"), iconCoffee, ui.RoleButton, a.openSponsor},
@@ -847,7 +849,7 @@ func (a *App) whatsNewDocumentView(cardWidth float32) {
 		CodeNoWrap:        a.prefs.CodeNoWrap,
 		CodeMaxHeight:     a.prefs.CodeMaxHeight,
 		ImageMaxHeight:    a.prefs.ImageMaxHeight,
-		Resizing:          a.qa.resizing || a.dockSliding || a.sidebarResize.dragging,
+		Resizing:          a.qa.resizing || a.side.resizing || a.dockSliding || a.sidebarResize.dragging,
 		Width:             cardWidth,
 		Theme:             c.Theme(),
 		Page:              a.pageStyle(a.paperDark),
@@ -874,7 +876,7 @@ func (a *App) whatsNewDocumentView(cardWidth float32) {
 		}
 		ui.Watch(func() whatsNewConfig {
 			a.watchModel()
-			return whatsNewConfig{accentFill(a.look), a.optionsRevision, a.dockSliding || a.qa.resizing || a.splitResizing || a.sidebarResize.dragging}
+			return whatsNewConfig{accentFill(a.look), a.optionsRevision, a.dockSliding || a.qa.resizing || a.side.resizing || a.splitResizing || a.sidebarResize.dragging}
 		}, func(next, prev whatsNewConfig) {
 			if next != prev {
 				updated := opts
@@ -911,7 +913,7 @@ func (a *App) whatsNewDocumentView(cardWidth float32) {
 
 // whatsNewCorner draws the top-right toolbar controls while viewing the built-in
 // read-only release notes document.
-func (a *App) whatsNewCorner() {
+func (a *App) whatsNewCorner(cardWidth float32) {
 	c := ui.Current()
 	u := &a.updates
 	if !u.whatsNewOpen || u.whatsNewEd == nil {
@@ -922,6 +924,12 @@ func (a *App) whatsNewCorner() {
 	if ver == "" {
 		ver = Version
 	}
+	from := u.whatsNewFrom
+	pillLabel := "v" + ver
+	if from != "" {
+		pillLabel = "v" + from + " → v" + ver
+	}
+	compact := cardWidth > 0 && cardWidth < 480
 	ui.Row().Key("whats-new-corner").Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 		if a.pageZoom() != prefs.DefaultPageZoom {
 			a.pageZoomButton(nil)
@@ -934,11 +942,50 @@ func (a *App) whatsNewCorner() {
 		find.OnClick(func() {
 			u.whatsNewEd.OpenFind(false)
 		})
-		ui.Row().Key("whats-new-ro-badge").Style(style.Height(22), style.Padding(0, 7, 0, 7), style.Radius(6), style.Background(style.Palette.Text.Alpha(0.08)), style.Align(style.Center)).Children(func() {
-			ui.Text(i18n.T("只读")).Style(style.FontSize(10.5), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
+		if cardWidth == 0 || cardWidth >= 520 {
+			ui.Row().Key("whats-new-ro-badge").Style(style.Height(22), style.Padding(0, 7, 0, 7), style.Radius(6), style.Background(style.Palette.Text.Alpha(0.08)), style.Align(style.Center)).Children(func() {
+				ui.Text(i18n.T("只读")).Style(style.FontSize(10.5), style.FontWeight(600), style.TextColor(style.Palette.TextMuted), style.NoWrap(true))
+			})
+		}
+		verBtn := a.menuButton(func(m *editor.PopupMenu) {
+			if u.updatedFrom != "" && len(update.ReleaseNotesRange(arcmd.Changelog, u.updatedFrom, Version)) > 1 {
+				label := fmt.Sprintf(i18n.T("本次更新 (v%s → v%s)"), u.updatedFrom, Version)
+				checked := u.whatsNewFrom == u.updatedFrom && u.whatsNewVersion == Version
+				menuChoiceItem(m, label, checked).OnClick(func() {
+					a.openWhatsNewRange(u.updatedFrom, Version)
+				})
+				m.Separator()
+			}
+			for _, rv := range changelogVersions() {
+				checked := u.whatsNewFrom == "" && u.whatsNewVersion == rv
+				it := menuChoiceItem(m, "v"+rv, checked)
+				if rv == Version {
+					it.Trailing(i18n.T("当前"))
+				}
+				it.OnClick(func() {
+					a.openWhatsNew(rv)
+				})
+			}
+		}, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: style.End, Offset: 4}})
+		verBtn.Key("whats-new-version").Style(style.Height(28), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
+			Label(i18n.T("切换更新日志版本")).Tooltip(i18n.T("切换更新日志版本"))
+		verBtn.Style(style.Hover(style.Background(hoverFill(t))))
+		if a.split == nil {
+			verBtn.Style(style.Background(glass(t)))
+		} else {
+			verBtn.Style(style.Background(style.Palette.Accent.Alpha(.14)))
+		}
+		verBtn.Children(func() {
+			ui.Text(pillLabel).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(style.Palette.Text), style.NoWrap(true))
+			ui.Icon(iconChevronDown).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 		})
-		ghBtn := ui.ButtonBase().Key("whats-new-github").Style(style.Height(28), style.Padding(0, 10, 0, 10), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Role(ui.RoleLink).Label(i18n.T("在 GitHub 查看")).
+		ghBtn := ui.ButtonBase().Key("whats-new-github").Style(style.Height(28), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Role(ui.RoleLink).Label(i18n.T("在 GitHub 查看")).
 			Tooltip(i18n.T("在 GitHub 查看"))
+		if compact {
+			ghBtn.Style(style.Width(28))
+		} else {
+			ghBtn.Style(style.Padding(0, 10, 0, 10))
+		}
 		ghBtn.Style(style.Hover(style.Background(hoverFill(t))))
 		if a.split == nil {
 			ghBtn.Style(style.Background(glass(t)))
@@ -946,6 +993,10 @@ func (a *App) whatsNewCorner() {
 			ghBtn.Style(style.Background(style.Palette.Accent.Alpha(.14)))
 		}
 		ghBtn.Children(func() {
+			if compact {
+				ui.Icon(iconExternalLink).Style(style.FontSize(12.5), style.TextColor(style.Palette.Text))
+				return
+			}
 			ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
 				ui.Icon(iconExternalLink).Style(style.FontSize(12.5), style.TextColor(style.Palette.Text))
 				ui.Text(i18n.T("在 GitHub 查看")).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(style.Palette.Text), style.NoWrap(true))

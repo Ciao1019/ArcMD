@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -716,6 +717,44 @@ func TestPhoneLibrary(t *testing.T) {
 	}
 }
 
+// TestPhoneTellsHowASyncEnds checks the phone, which has no panel for the
+// changes: nothing leads there, and a sync that fails is told of.
+func TestPhoneTellsHowASyncEnds(t *testing.T) {
+	a, tt := phoneTest(t, 390, 820)
+	a.pluginsUI.sync = true
+	installCloudSyncViaUI(t, a, tt)
+	a.pluginsUI.settings.open = false
+	a.modelChanged()
+	settle(tt)
+	if _, ok := tt.AccessNamed("查看变更和冲突"); ok {
+		t.Fatal("the plugin offers a panel the phone does not have")
+	}
+	a.clearLibraryState()
+	a.openCloudPanel()
+	settle(tt)
+	if a.cloud.open {
+		t.Fatal("the panel opened")
+	}
+	sync := func(answer *plugin.Response) {
+		a.pluginsUI.instances[cloudSyncPluginID] = pullCommand(func(plugin.Request) *plugin.Response { return answer })
+		a.runPluginCommand(a.cloudPlugin(), "sync-now", nil, false)
+		tt.Frame()
+		tt.Advance(300 * time.Millisecond)
+		tt.Frame()
+	}
+	sync(&plugin.Response{Toast: "云端同步部分失败：云端拒绝写入。", Status: "同步失败：云端拒绝写入。"})
+	if !tt.HasText("云端同步部分失败：云端拒绝写入。") {
+		t.Fatalf("nothing tells that the sync failed: %q", tt.Texts())
+	}
+	// It cannot settle conflicts either, so it does not offer to.
+	sp := a.state.ActiveSpace()
+	a.savePersistedConflicts([]persistedConflict{{SpaceID: sp.ID, SpaceName: sp.Name, Path: "计划.md", RemoteText: "# 计划\n"}})
+	sync(&plugin.Response{Toast: "云端同步完成：上传 0，待合并冲突 1"})
+	if _, ok := tt.AccessNamed("查看"); ok || !tt.HasText("云端同步完成：上传 0，待合并冲突 1") {
+		t.Fatalf("got %q", tt.Texts())
+	}
+}
+
 func TestPhonePluginInstallScroll(t *testing.T) {
 	a, tt := phoneTest(t, 360, 760)
 	openCloudSyncInstallConfirm(t, a, tt)
@@ -1020,6 +1059,110 @@ func TestPhoneCompactToTallSheetSwitchAndCleanup(t *testing.T) {
 	tt.Frame()
 	if a.spaceForm.open {
 		t.Fatal("expected spaceForm to be canceled when tall icon sheet closes")
+	}
+}
+
+// Whatever the page is, the user can say which version stays.
+func TestPhoneConflictOfEveryKind(t *testing.T) {
+	for _, kind := range []string{"新建白板", "新建数据库", "源码", "文档"} {
+		for _, press := range []string{"保留我的修改", "使用磁盘上的版本"} {
+			t.Run(kind+" "+press, func(t *testing.T) {
+				a, tt := phoneTest(t, 390, 820)
+				if kind == "源码" || kind == "文档" {
+					phoneTap(t, tt, "新建文档")
+					tt.Type("芦苇")
+					tt.Frame()
+				} else {
+					phoneTap(t, tt, "空间菜单")
+					phoneTap(t, tt, kind)
+				}
+				if kind == "源码" {
+					phoneTap(t, tt, "文档操作")
+					phoneTap(t, tt, "源码")
+				}
+				if !a.savePhoneSession() {
+					t.Fatal("setup: not saved")
+				}
+				d := a.doc
+				full := filepath.Join(d.space.Root, filepath.FromSlash(d.rel))
+				was, err := os.ReadFile(full)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a.prefs.NoAutosave = true
+				switch {
+				case d.isWhiteboard():
+					d.board.InsertDocCardAt(40, 40, "卡片", "还没保存")
+				case d.isDatabase():
+					if err := d.dbView.Store.SetTitle("还没保存"); err != nil {
+						t.Fatal(err)
+					}
+				default:
+					caretAtEnd(a, tt)
+					tt.Type("还没保存")
+				}
+				tt.Frame()
+				theirs := string(was) + "\n"
+				if err := os.WriteFile(full, []byte(theirs), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				later := time.Now().Add(time.Hour)
+				if err := os.Chtimes(full, later, later); err != nil {
+					t.Fatal(err)
+				}
+				a.checkDisk()
+				settle(tt)
+				if !d.conflict {
+					t.Fatal("setup: no conflict")
+				}
+				if b, ok := tt.AccessNamed(press); !ok || !tt.HasText("文件已在其他地方修改") || b.Bounds.W < 300 || b.Bounds.H < 44 || b.Bounds.Y+b.Bounds.H > 260 {
+					t.Fatalf("nothing asks which version stays: %+v %q", b.Bounds, tt.Texts())
+				}
+				if tt.HasText("文件在别处改过，这里还有没保存的修改") {
+					t.Fatal("the strip of a wide window shows, too")
+				}
+				if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" && press == "保留我的修改" {
+					savePNG(t, filepath.Join(dir, "phone-conflict-"+kind+".png"), tt)
+				}
+				phoneTap(t, tt, press)
+				settle(tt)
+				if a.doc.conflict || tt.HasText("文件已在其他地方修改") {
+					t.Fatal("the question stays")
+				}
+				// The file has the name of its title, which may be another now.
+				b, err := os.ReadFile(filepath.Join(d.space.Root, filepath.FromSlash(a.doc.rel)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if kept := string(b) != theirs && strings.Contains(string(b), "还没保存"); kept != (press == "保留我的修改") {
+					t.Fatalf("got %.200q", b)
+				}
+
+				// The phone shows no versions, but what was deleted recently.
+				items, err := a.bin.List(time.Now())
+				if err != nil || len(items) != 1 {
+					t.Fatalf("kept %v, %v", items, err)
+				}
+				other, err := os.ReadFile(filepath.Join(a.bin.Dir, items[0].ID, "item"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if mine := string(other) != theirs && strings.Contains(string(other), "还没保存"); mine != (press != "保留我的修改") {
+					t.Fatalf("the copy is %.200q", other)
+				}
+				if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" && kind == "文档" {
+					savePNG(t, filepath.Join(dir, "phone-conflict-kept-"+press+".png"), tt)
+				}
+				if !tt.HasText("已经放进「最近删除」") {
+					t.Fatalf("nothing tells of the copy: %q", tt.Texts())
+				}
+				phoneTap(t, tt, "查看")
+				settle(tt)
+				if !a.library.open || a.library.page != libTrash || !tt.HasText("恢复") {
+					t.Fatalf("the copy does not show: %q", tt.Texts())
+				}
+			})
+		}
 	}
 }
 
@@ -1725,109 +1868,5 @@ func TestPhoneEditorPhase8EditModePasteAndEdges(t *testing.T) {
 	selStartR, _, ok := d.ed.BoundsForRange(ui.TextInputRange{Start: min(d.ed.Anchor, d.ed.Caret), End: min(d.ed.Anchor, d.ed.Caret)})
 	if !ok || selStartR.Y <= c1.Y+1 {
 		t.Fatalf("expected selection on line 2 below c1.Y=%v, got selStartR=%+v", c1.Y, selStartR)
-	}
-}
-
-// Whatever the page is, the user can say which version stays.
-func TestPhoneConflictOfEveryKind(t *testing.T) {
-	for _, kind := range []string{"新建白板", "新建数据库", "源码", "文档"} {
-		for _, press := range []string{"保留我的修改", "使用磁盘上的版本"} {
-			t.Run(kind+" "+press, func(t *testing.T) {
-				a, tt := phoneTest(t, 390, 820)
-				if kind == "源码" || kind == "文档" {
-					phoneTap(t, tt, "新建文档")
-					tt.Type("芦苇")
-					tt.Frame()
-				} else {
-					phoneTap(t, tt, "空间菜单")
-					phoneTap(t, tt, kind)
-				}
-				if kind == "源码" {
-					phoneTap(t, tt, "文档操作")
-					phoneTap(t, tt, "源码")
-				}
-				if !a.savePhoneSession() {
-					t.Fatal("setup: not saved")
-				}
-				d := a.doc
-				full := filepath.Join(d.space.Root, filepath.FromSlash(d.rel))
-				was, err := os.ReadFile(full)
-				if err != nil {
-					t.Fatal(err)
-				}
-				a.prefs.NoAutosave = true
-				switch {
-				case d.isWhiteboard():
-					d.board.InsertDocCardAt(40, 40, "卡片", "还没保存")
-				case d.isDatabase():
-					if err := d.dbView.Store.SetTitle("还没保存"); err != nil {
-						t.Fatal(err)
-					}
-				default:
-					caretAtEnd(a, tt)
-					tt.Type("还没保存")
-				}
-				tt.Frame()
-				theirs := string(was) + "\n"
-				if err := os.WriteFile(full, []byte(theirs), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				later := time.Now().Add(time.Hour)
-				if err := os.Chtimes(full, later, later); err != nil {
-					t.Fatal(err)
-				}
-				a.checkDisk()
-				settle(tt)
-				if !d.conflict {
-					t.Fatal("setup: no conflict")
-				}
-				if b, ok := tt.AccessNamed(press); !ok || !tt.HasText("文件已在其他地方修改") || b.Bounds.W < 300 || b.Bounds.H < 44 || b.Bounds.Y+b.Bounds.H > 260 {
-					t.Fatalf("nothing asks which version stays: %+v %q", b.Bounds, tt.Texts())
-				}
-				if tt.HasText(conflictText) {
-					t.Fatal("the strip of a wide window shows, too")
-				}
-				if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" && press == "保留我的修改" {
-					savePNG(t, filepath.Join(dir, "phone-conflict-"+kind+".png"), tt)
-				}
-				phoneTap(t, tt, press)
-				settle(tt)
-				if a.doc.conflict || tt.HasText("文件已在其他地方修改") {
-					t.Fatal("the question stays")
-				}
-				// The file has the name of its title, which may be another now.
-				b, err := os.ReadFile(filepath.Join(d.space.Root, filepath.FromSlash(a.doc.rel)))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if kept := string(b) != theirs && strings.Contains(string(b), "还没保存"); kept != (press == "保留我的修改") {
-					t.Fatalf("got %.200q", b)
-				}
-
-				// The phone shows no versions, but what was deleted recently.
-				items, err := a.bin.List(time.Now())
-				if err != nil || len(items) != 1 {
-					t.Fatalf("kept %v, %v", items, err)
-				}
-				other, err := os.ReadFile(filepath.Join(a.bin.Dir, items[0].ID, "item"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if mine := string(other) != theirs && strings.Contains(string(other), "还没保存"); mine != (press != "保留我的修改") {
-					t.Fatalf("the copy is %.200q", other)
-				}
-				if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" && kind == "文档" {
-					savePNG(t, filepath.Join(dir, "phone-conflict-kept-"+press+".png"), tt)
-				}
-				if !tt.HasText("已经放进「最近删除」") {
-					t.Fatalf("nothing tells of the copy: %q", tt.Texts())
-				}
-				phoneTap(t, tt, "查看")
-				settle(tt)
-				if !a.library.open || a.library.page != libTrash || !tt.HasText("恢复") {
-					t.Fatalf("the copy does not show: %q", tt.Texts())
-				}
-			})
-		}
 	}
 }

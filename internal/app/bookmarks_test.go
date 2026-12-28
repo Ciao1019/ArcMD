@@ -427,7 +427,7 @@ func TestSavedAfterParagraphsMove(t *testing.T) {
 		was  = "P0\n\nP1\n\nP2\n\nP3\n\nP4\n"
 		next = "P0\n\nN1\n\nN2\n\nP3\n\nP1\n\nN3\n\nN4\n\nP4\n"
 	)
-	for _, way := range []string{"source", "version", "program"} {
+	for _, way := range []string{"source", "version", "program", "merge"} {
 		t.Run(way, func(t *testing.T) {
 			a, tt := newTestApp(t)
 			sp := a.state.ActiveSpace()
@@ -451,6 +451,10 @@ func TestSavedAfterParagraphsMove(t *testing.T) {
 				a.restoreVersion()
 			case "program":
 				if err := a.commitMarkdownForControl(sp, "Move.md", next); err != nil {
+					t.Error(err)
+				}
+			case "merge":
+				if err := a.doc.saveMerged(next); err != nil {
 					t.Error(err)
 				}
 			}

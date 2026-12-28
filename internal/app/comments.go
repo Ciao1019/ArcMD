@@ -848,6 +848,7 @@ func (a *App) toggleCommentsPanel() {
 	if d == nil || !d.supportsComments() {
 		return
 	}
+	a.leaveCover(d)
 	if a.focus || a.library.open {
 		a.focus = false
 		a.clearLibraryState()
