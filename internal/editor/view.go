@@ -5318,6 +5318,40 @@ func (e *Editor) ToggleFoldAtCaret() {
 	e.toggleFold(leaf.Block.ID)
 }
 
+// FoldAllCodeBlocks folds every code block that is still open, and unfolds them
+// all when every one is already folded, so one command does both. A diagram or
+// a whiteboard is left alone: those manage their own view. The fold is the
+// block's own saved state, so it is still folded when the file is opened again.
+func (e *Editor) FoldAllCodeBlocks() {
+	var codes []*document.Block
+	var walk func([]*document.Block)
+	walk = func(blocks []*document.Block) {
+		for _, b := range blocks {
+			if isNormalCodeBlock(b) {
+				codes = append(codes, b)
+			}
+			walk(b.Children)
+		}
+	}
+	walk(e.Doc.Blocks)
+	if len(codes) == 0 {
+		return
+	}
+	allFolded := true
+	for _, b := range codes {
+		if !b.Folded {
+			allFolded = false
+			break
+		}
+	}
+	for _, b := range codes {
+		if b.Folded != allFolded {
+			continue
+		}
+		e.ToggleCodeFold(b.ID)
+	}
+}
+
 // UnfoldAll opens every folded heading, list item, toggle and code block.
 func (e *Editor) UnfoldAll() {
 	changed := false
