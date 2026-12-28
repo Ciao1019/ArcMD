@@ -60,6 +60,10 @@ func TestImageSourceEditAndUndo(t *testing.T) {
 		t.Fatalf("selection %q", tt.Clipboard())
 	}
 	tt.Type("assets/新图.png")
+	clickImageControl(t, tt, "复制链接")
+	if got := tt.Clipboard(); got != "assets/新图.png" {
+		t.Fatalf("copied Obsidian path %q", got)
+	}
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
 	if got := e.rows[0].picture.name; got != "新图.png" || !tt.Focused("图片源码") {
@@ -131,7 +135,7 @@ func TestImageSourceRepairAndCancel(t *testing.T) {
 	if abs32(e.rows[0].picture.bounds.W-160) > .001 {
 		t.Fatal("preview width", e.rows[0].picture.bounds)
 	}
-	clickImageControl(t, tt, "应用图片源码")
+	clickImageControl(t, tt, "确定")
 	got := ExportMarkdown(e.Doc)
 	if got != "![[ok.png|新说明|160]]\n\n正文\n" {
 		t.Fatalf("%q", got)
@@ -188,6 +192,32 @@ func TestImageSourceOccurrenceAndSyntax(t *testing.T) {
 	}
 }
 
+func TestImageSourceCopyLinkAndCancel(t *testing.T) {
+	const original = "https://example.org/photo.png?size=720&v=2"
+	const md = "![说明](" + original + " \"标题\")\n"
+	e, tt := imageTester(md, 740, testZoomImage(360, 200), nil, nil)
+	defer tt.Close()
+	hoverSourceImage(t, tt, "photo.png")
+	clickImageControl(t, tt, "编辑图片源码")
+	clickImageControl(t, tt, "复制链接")
+	if got := tt.Clipboard(); got != original {
+		t.Fatalf("copied %q, want URL only", got)
+	}
+	const edited = "https://example.org/another.png?size=480&v=3"
+	tt.Type(edited)
+	// Copy before the debounced preview has loaded.
+	clickImageControl(t, tt, "复制链接")
+	if got := tt.Clipboard(); got != edited || !tt.Focused("图片源码") {
+		t.Fatalf("copy current draft: %q", got)
+	}
+	clickImageControl(t, tt, "取消")
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	if e.imageSource != nil || e.CanUndo() || ExportMarkdown(e.Doc) != md {
+		t.Fatal("cancel changed the original image")
+	}
+}
+
 func TestImageSourceNoChangesAndClickOutside(t *testing.T) {
 	const md = "![图](old.png)\n\nAfter\n"
 	e, tt := imageTester(md, 740, testZoomImage(360, 200), nil, nil)
@@ -202,8 +232,8 @@ func TestImageSourceNoChangesAndClickOutside(t *testing.T) {
 	hoverSourceImage(t, tt, "old.png")
 	clickImageControl(t, tt, "编辑图片源码")
 	tt.Type("new.png")
-	clickImageControl(t, tt, "复制 Markdown")
-	if tt.Clipboard() != "![图](new.png)" || !tt.Focused("图片源码") {
+	clickImageControl(t, tt, "复制链接")
+	if tt.Clipboard() != "new.png" || !tt.Focused("图片源码") {
 		t.Fatal("copy stole focus or changed draft", tt.Clipboard())
 	}
 	tt.ClickAt(ui.Point{X: 20, Y: 30})

@@ -992,7 +992,7 @@ var en = map[string]string{
 	"图片说明":       "Image alt text",
 	"编辑图片源码":     "Edit Image Source",
 	"图片源码":       "Image Source",
-	"应用图片源码":     "Apply Image Source",
+	"复制链接":       "Copy Link",
 	"请输入有效的图片引用": "Enter a valid image reference",
 	"编辑图片说明…":    "Edit Caption…",
 	"编辑并保存后，ArcMD 会自动保留版本（每 10 分钟至多一个，最多 100 个），保存在空间文件夹的 .arcmd/history 里。": "Once you edit and save, ArcMD keeps versions by itself (at most one per 10 minutes, 100 in all) in the space folder's .arcmd/history.",

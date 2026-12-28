@@ -211,7 +211,9 @@ func (e *Editor) imageSourceControls() {
 			return ui.Rect{}
 		}
 		value := ui.NewSignal(d.initial)
-		valid := ui.NewSignal(true)
+		// Copy follows the input immediately, even while the preview is pending.
+		current := ui.NewSignal(d.preview)
+		invalidSource := func() bool { return current.Get() == nil }
 		apply := func() { e.applyImageSource(d, value.Peek()) }
 		cancel := func() { e.closeImageSource(d, true) }
 		bar := ui.Row().Key("image-source:"+d.id).Style(style.Position(style.Absolute),
@@ -242,9 +244,9 @@ func (e *Editor) imageSourceControls() {
 				}
 				raw := value.Peek()
 				next := parseImageSource(raw)
+				current.Set(next)
 				if invalid := next == nil; invalid != d.invalid {
 					d.invalid = invalid
-					valid.Set(!invalid)
 					e.relayoutImageSource()
 				}
 				if next == nil {
@@ -265,10 +267,14 @@ func (e *Editor) imageSourceControls() {
 			button := func(key string, icon *ui.SVG, label string, click func()) ui.Element {
 				return toolButton("image-source-"+key, icon, label, false).Style(style.Width(26), style.Height(26)).OnClick(click)
 			}
-			button("copy", iconCopy, i18n.T("复制 Markdown"), func() { c.WriteClipboard(value.Peek()) }).Hidden(func() bool { return bounds().W < 200 })
+			button("copy", iconCopy, i18n.T("复制链接"), func() {
+				if b := current.Peek(); b != nil {
+					c.WriteClipboard(b.URL)
+				}
+			}).Disabled(invalidSource).Hidden(func() bool { return bounds().W < 200 })
 			button("cancel", iconClose, i18n.T("取消"), cancel).Hidden(func() bool { return bounds().W < 138 })
-			button("apply", iconCheck, i18n.T("应用图片源码"), apply).Disabled(func() bool { return !valid.Get() })
-			ui.Text(i18n.T("请输入有效的图片引用")).Style(style.Position(style.Absolute), style.Top(38), style.Left(0), style.MaxLines(1), style.FontSize(12), style.TextColor(style.Palette.Danger), style.Background(style.Palette.Background)).Hidden(func() bool { return valid.Get() })
+			button("apply", iconCheck, i18n.T("确定"), apply).Disabled(invalidSource)
+			ui.Text(i18n.T("请输入有效的图片引用")).Style(style.Position(style.Absolute), style.Top(38), style.Left(0), style.MaxLines(1), style.FontSize(12), style.TextColor(style.Palette.Danger), style.Background(style.Palette.Background)).Hidden(func() bool { return !invalidSource() })
 		})
 	})
 }
