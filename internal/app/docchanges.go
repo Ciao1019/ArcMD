@@ -36,6 +36,7 @@ type docReview struct {
 	space   *space.Space
 	rel     string
 	repoRel string
+	repo    string              // the root of the repository
 	cloud   bool                // it is about what the cloud sync takes, and not about commits
 	home    *space.Space        // the current one while it shows
 	hash    string              // the commit; "" compares the last one with the file as it is
@@ -388,7 +389,7 @@ func (a *App) gitReview(rel, hash string) {
 		sp = &space.Space{ID: gitGlobalKey, Name: "ArcMD", Root: root}
 		docRel = repoRel
 	}
-	r := &docReview{a: a, space: sp, rel: docRel, repoRel: repoRel, hash: hash, open: map[string]bool{}}
+	r := &docReview{a: a, space: sp, rel: docRel, repoRel: repoRel, repo: root, hash: hash, open: map[string]bool{}}
 	if n := a.gitPanel.node(hash); n != nil {
 		r.node = *n
 		r.by = n.Author + " · " + gitWhen(n.When, a.gitNow())
@@ -481,7 +482,7 @@ func (r *docReview) read(done func(v *fileVersions, nth int)) {
 		cp := *r.space
 		spCopy = &cp
 	}
-	repoRoot, repoRel, hash := r.a.gitRoot(), r.repoRel, r.hash
+	repoRoot, repoRel, hash := r.repo, r.repoRel, r.hash
 	if repoRel == "" && r.space != nil && r.space.ID != gitGlobalKey {
 		repoRel, _ = r.a.gitRepoRel(r.space, rel)
 	}
@@ -590,7 +591,7 @@ func (a *App) pageShows(space, rel string) bool {
 // since the last commit, or in the commit hash.
 func (a *App) reviewing(rel, hash string) bool {
 	r := a.reviewFor(a.doc)
-	if r == nil || r.cloud || r.hash != hash {
+	if r == nil || r.cloud || r.hash != hash || r.repo != a.gitRoot() {
 		return false
 	}
 	return r.repoRel == a.gitNormalizeRepoRel(rel)
@@ -666,7 +667,7 @@ func (r *docReview) commit() spacegit.CommitNode {
 // canRewind reports whether the space can go back to the commit of r.
 func (r *docReview) canRewind() bool {
 	p, n := &r.a.gitPanel, r.commit()
-	if !n.Reachable || n.Hash == p.snap.HeadHash || p.snap.PendingMerge != nil || r.a.gitRoot() == "" {
+	if !n.Reachable || n.Hash == p.snap.HeadHash || p.snap.PendingMerge != nil || r.repo != r.a.gitRoot() {
 		return false
 	}
 	return r.space != nil && (r.space.ID == gitGlobalKey || r.a.gitManagedSpace(r.space))
@@ -790,10 +791,11 @@ func (r *docReview) commands(cmd func(title, hint string, run func())) {
 	cmd(leave, "Esc", r.leave)
 }
 
-// closeAllGitReviews closes all open Git commit/working-tree diff reviews.
-func (a *App) closeAllGitReviews() {
+// closeGitReviews has every page about the commits of the repository at root, or
+// of any for "", show its document again.
+func (a *App) closeGitReviews(root string) {
 	for _, d := range append(a.residentDocuments(), nil) {
-		if r := a.reviewFor(d); r != nil && !r.cloud {
+		if r := a.reviewFor(d); r != nil && !r.cloud && (root == "" || r.repo == root) {
 			r.leave()
 		}
 	}
@@ -888,7 +890,7 @@ func (r *docReview) picture(url string, probe bool) editor.ImageResource {
 	if res, ok := r.pictures[key]; ok {
 		return res
 	}
-	repoRoot, sp, v, post := r.a.gitRoot(), *r.space, r.fileVersions, r.a.asyncPost()
+	repoRoot, sp, v, post := r.repo, *r.space, r.fileVersions, r.a.asyncPost()
 	if post == nil {
 		v.pictures[key] = v.readPicture(repoRoot, sp, r.rel, url, old)
 		return v.pictures[key]
@@ -916,7 +918,7 @@ func (r *docReview) board(url string) (*whiteboard.Scene, uint64, error) {
 	key := versionPicture{url, old}
 	b, ok := r.boards[key]
 	if !ok {
-		repoRoot, sp, v, post := r.a.gitRoot(), *r.space, r.fileVersions, r.a.asyncPost()
+		repoRoot, sp, v, post := r.repo, *r.space, r.fileVersions, r.a.asyncPost()
 		if post == nil {
 			b = v.readBoard(repoRoot, sp, r.rel, url, old)
 		} else {
@@ -948,12 +950,12 @@ func (a *App) reviews() []*docReview {
 // file without changes shows as itself.
 func (a *App) refreshReviews(cloud bool) {
 	a.reviewsOld = a.reviewReads
-	same := spacegit.SameFile
+	root, same := a.gitRoot(), spacegit.SameFile
 	if cloud {
 		same = bytes.Equal // the sync takes other line endings too
 	}
 	for _, r := range a.reviews() {
-		if r.cloud != cloud || !cloud && r.hash != "" {
+		if r.cloud != cloud || !cloud && (r.hash != "" || r.repo != root) {
 			continue
 		}
 		if r.mine && (!r.own() || r.over.shownReview() == nil) {
@@ -986,7 +988,7 @@ func (a *App) refreshReviews(cloud bool) {
 
 // replace shows v where r showed what the file was a moment ago.
 func (r *docReview) replace(v *fileVersions, nth int) {
-	next := &docReview{a: r.a, space: r.space, rel: r.rel, repoRel: r.repoRel, cloud: r.cloud, open: r.open, fileVersions: v, seen: true, nth: nth}
+	next := &docReview{a: r.a, space: r.space, rel: r.rel, repoRel: r.repoRel, repo: r.repo, cloud: r.cloud, open: r.open, fileVersions: v, seen: true, nth: nth}
 	r.next = next
 	next.show(r.over, false)
 	if next.since = (time.Time{}); v.cmp != nil && !maps.Equal(v.unfolded, r.open) {

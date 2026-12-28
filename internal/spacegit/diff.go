@@ -87,3 +87,33 @@ func (v *Versions) New(rel string) ([]byte, bool, error) {
 	}
 	return f.data, f.info != nil, nil
 }
+
+// FilesBetween returns the paths of the files that are not the same in two
+// commits.
+func FilesBetween(root, from, to string) ([]string, error) {
+	repo, err := openRepo(root)
+	if err != nil {
+		return nil, err
+	}
+	var trees [2]*object.Tree
+	for i, hash := range []string{from, to} {
+		c, err := repo.CommitObject(plumbing.NewHash(hash))
+		if err != nil {
+			return nil, err
+		}
+		if trees[i], err = c.Tree(); err != nil {
+			return nil, err
+		}
+	}
+	changes, err := object.DiffTree(trees[0], trees[1])
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(changes))
+	for i, c := range changes {
+		if paths[i] = c.To.Name; paths[i] == "" {
+			paths[i] = c.From.Name
+		}
+	}
+	return paths, nil
+}

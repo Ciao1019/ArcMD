@@ -18,6 +18,7 @@ import (
 func TestGlobalGitMultiSpaceInitPushAndNewDevicePullRestoresSpaces(t *testing.T) {
 	// Device A has 3 Spaces with custom names, icons, symbols, themes, pins, and documents.
 	a1, tt1 := newTestApp(t)
+	shareGit(a1)
 	personal := a1.state.ActiveSpace()
 	personal.Name = "个人灵感"
 	personal.Icon = "🌿"
@@ -74,6 +75,7 @@ func TestGlobalGitMultiSpaceInitPushAndNewDevicePullRestoresSpaces(t *testing.T)
 
 	// Device B starts fresh with only default Personal space, initializes Git, sets remote, and pulls.
 	a2, tt2 := newTestApp(t)
+	shareGit(a2)
 	// Remove default welcome files so Device B has a clean slate before pulling, or commit & pull-merge.
 	_ = os.RemoveAll(filepath.Join(a2.gitRoot(), "Personal"))
 	if err := os.MkdirAll(filepath.Join(a2.gitRoot(), "Personal"), 0o755); err != nil {
@@ -125,6 +127,7 @@ func TestGlobalGitMultiSpaceInitPushAndNewDevicePullRestoresSpaces(t *testing.T)
 func TestGlobalGitCrossSpaceDiffReviewAndConflictMerge(t *testing.T) {
 	ctx := context.Background()
 	a, tt := newTestApp(t)
+	shareGit(a)
 	workDir := filepath.Join(a.gitRoot(), "Work")
 	writeGitTestDoc(t, workDir, "Plan.md", "# 计划\n\n第一版计划。\n")
 	work := a.state.Add("工作", workDir)
@@ -206,78 +209,9 @@ func TestGlobalGitCrossSpaceDiffReviewAndConflictMerge(t *testing.T) {
 	}
 }
 
-func TestGlobalGitLegacyPerSpaceBackupAndExternalMoveIn(t *testing.T) {
-	a, tt := newTestApp(t)
-	personal := a.state.ActiveSpace()
-	writeGitTestDoc(t, personal.Root, "LegacyNote.md", "# 旧空间笔记\n")
-
-	// Simulate v1.0.0 per-space .git inside Personal, with remote URL, author, and HTTPS token.
-	if err := spacegit.Init(personal.Root); err != nil {
-		t.Fatal(err)
-	}
-	if err := spacegit.SetRemote(personal.Root, "origin", "https://example.com/legacy/notes.git"); err != nil {
-		t.Fatal(err)
-	}
-	if err := spacegit.SetAuthor(personal.Root, "林夏", "lin@example.com"); err != nil {
-		t.Fatal(err)
-	}
-	_ = a.gitSecrets().Set(gitSecretKey(personal.ID, "auth"), []byte("https"))
-	_ = a.gitSecrets().Set(gitSecretKey(personal.ID, "user"), []byte("linxia"))
-	_ = a.gitSecrets().Set(gitSecretKey(personal.ID, "token"), []byte("legacy-pat"))
-
-	// Also add an external-path Space outside defaultSpacesDir.
-	outsideDir := filepath.Join(t.TempDir(), "OutsideNotes")
-	writeGitTestDoc(t, outsideDir, "Outside.md", "# 外部目录空间笔记\n")
-	outside := a.state.Add("桌面空间", outsideDir)
-	a.saveState()
-
-	tt.Resize(1280, 860)
-	a.openGitPanel()
-	settleGit(tt)
-
-	// Move external-folder Space into defaultSpacesDir with one click.
-	if len(a.gitOutsideSpaces()) != 1 {
-		t.Fatalf("expected 1 outside space, got %d", len(a.gitOutsideSpaces()))
-	}
-	if err := tt.Click("迁入主目录"); err != nil {
-		t.Fatal(err)
-	}
-	settleGit(tt)
-	if len(a.gitOutsideSpaces()) != 0 || !a.gitManagedSpace(outside) {
-		t.Fatalf("expected outside space moved into gitRoot, root=%q gitRoot=%q", outside.Root, a.gitRoot())
-	}
-
-	// Enable global Git: should back up Personal/.git to ConfigDir/git-backups/, migrate credentials, and track both Spaces.
-	if err := tt.Click("开启 Git"); err != nil {
-		t.Fatal(err)
-	}
-	settleGit(tt)
-	if _, err := os.Lstat(filepath.Join(personal.Root, ".git")); !os.IsNotExist(err) {
-		t.Fatalf("expected nested Personal/.git moved out, err=%v", err)
-	}
-	backups, _ := os.ReadDir(filepath.Join(a.cfg.ConfigDir, "git-backups"))
-	if len(backups) != 1 {
-		t.Fatalf("expected 1 backup in ConfigDir/git-backups, got %v", backups)
-	}
-	cfg := a.loadGitRemoteConfig()
-	if cfg.URL != "https://example.com/legacy/notes.git" || cfg.AuthType != spacegit.AuthHTTPSToken || cfg.Token != "legacy-pat" {
-		t.Fatalf("expected legacy remote credentials migrated to global, got %+v", cfg)
-	}
-	if name, mail := spacegit.OwnAuthor(a.gitRoot()); name != "林夏" || mail != "lin@example.com" {
-		t.Fatalf("expected legacy author migrated, got %q %q", name, mail)
-	}
-
-	// Modify LegacyNote.md and Outside.md to verify both are tracked (not skipped as submodule).
-	writeGitTestDoc(t, personal.Root, "LegacyNote.md", "# 旧空间笔记\n新的修改\n")
-	writeGitTestDoc(t, outside.Root, "Outside.md", "# 外部目录空间笔记\n新的修改\n")
-	snap, err := spacegit.Status(a.gitRoot())
-	if err != nil || len(snap.Changes) != 2 {
-		t.Fatalf("expected both LegacyNote.md and Outside.md tracked as modified, got %+v err=%v", snap.Changes, err)
-	}
-}
-
 func TestGlobalGitReviewSpacesManifestOnOrderChangeDoesNotCrash(t *testing.T) {
 	a, tt := newTestApp(t)
+	shareGit(a)
 	personal := a.state.ActiveSpace()
 	writeGitTestDoc(t, personal.Root, "A.md", "# A\n")
 	writeGitTestDoc(t, personal.Root, "B.md", "# B\n")

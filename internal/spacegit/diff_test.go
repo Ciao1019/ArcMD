@@ -3,6 +3,7 @@ package spacegit
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -54,5 +55,32 @@ func TestVersionsOfAFile(t *testing.T) {
 	}
 	if _, err := OpenVersions(dir, "0123456789012345678901234567890123456789"); err == nil {
 		t.Fatal("want an error for a commit that is not there")
+	}
+}
+
+func TestFilesThatTwoVersionsDoNotShare(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	must(t, Init(dir))
+	for _, rel := range []string{"same.md", "a/changed.md", "gone.md"} {
+		writeTestFile(t, dir, rel, "one\n")
+	}
+	first, err := CommitAll(dir, "first", "", "Alice", "a@e.com")
+	must(t, err)
+	writeTestFile(t, dir, "a/changed.md", "two\n")
+	writeTestFile(t, dir, "b/new.md", "new\n")
+	must(t, os.Remove(filepath.Join(dir, "gone.md")))
+	second, err := CommitAll(dir, "second", "", "Alice", "a@e.com")
+	must(t, err)
+
+	for _, pair := range [][2]string{{first.Hash, second.Hash}, {second.Hash, first.Hash}} {
+		files, err := FilesBetween(dir, pair[0], pair[1])
+		must(t, err)
+		if slices.Sort(files); !slices.Equal(files, []string{"a/changed.md", "b/new.md", "gone.md"}) {
+			t.Fatalf("got %q", files)
+		}
+	}
+	if files, err := FilesBetween(dir, second.Hash, second.Hash); err != nil || len(files) != 0 {
+		t.Fatalf("got %q: %v", files, err)
 	}
 }

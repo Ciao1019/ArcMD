@@ -571,6 +571,7 @@ func New(cfg Config) (*App, error) {
 	a.state = st
 	a.configureCommentTrash()
 	a.migrateLegacySpaces()
+	a.findGitWay()
 	if p := a.searchCachePath(); p != "" {
 		if ix, err := search.LoadCache(p); err == nil {
 			a.search.index = ix

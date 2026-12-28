@@ -12,7 +12,6 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
-	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/spacegit"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -21,6 +20,7 @@ import (
 type gitRemoteModalState struct {
 	open        bool
 	repoRoot    string
+	key         string // what the login is kept under
 	remoteName  string
 	url         string
 	authType    spacegit.AuthType
@@ -36,13 +36,15 @@ type gitRemoteModalState struct {
 	cancelTest  context.CancelFunc
 	tests       uint64 // numbers them and the saves, so that an old answer is not taken for a new one
 	saving      bool
+	misfit      bool   // it cannot be saved: the remote is for the other kind of repository
+	was         string // the address that is known to fit
 
 	// The name and email the repository itself has, and those it has without
 	// them.
 	ownAuthor, userAuthor [2]string
 }
 
-// gitSaved is the last save of a space's settings. Saves wait for what is under
+// gitSaved is the last save of a repository's settings. Saves wait for what is under
 // way in the repository, and a later one may be let in first.
 type gitSaved struct {
 	mu sync.Mutex
@@ -61,13 +63,14 @@ func (a *App) gitSecrets() prefs.Secrets {
 	return prefs.Secrets{Dir: filepath.Join(a.cfg.ConfigDir, "credentials")}
 }
 
-func gitSecretKey(spaceID, kind string) string {
+// gitSecretKey is the file of one part of a login (see gitKeyOf).
+func gitSecretKey(key, kind string) string {
 	clean := strings.Map(func(r rune) rune {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
 			return r
 		}
 		return '_'
-	}, spaceID)
+	}, key)
 	return "git-" + clean + "-" + kind
 }
 
@@ -118,25 +121,8 @@ func (a *App) loadGitSecretsByKey(keyID string, cfg *spacegit.RemoteConfig) {
 	}
 }
 
-func (a *App) loadLegacySpaceGitRemoteConfig(sp *space.Space) spacegit.RemoteConfig {
-	cfg := spacegit.RemoteConfig{Name: "origin"}
-	if sp == nil {
-		return cfg
-	}
-	if sp.Root != "" {
-		if name, url, err := spacegit.GetRemote(sp.Root); err == nil {
-			if name != "" {
-				cfg.Name = name
-			}
-			cfg.URL = url
-		}
-	}
-	a.loadGitSecretsByKey(sp.ID, &cfg)
-	return cfg
-}
-
 func (a *App) loadGitRemoteConfigForRoot(root string) spacegit.RemoteConfig {
-	cfg := spacegit.RemoteConfig{Name: "origin"}
+	cfg := spacegit.RemoteConfig{Name: "origin", Spaces: a.gitShares(root)}
 	if root != "" {
 		if name, url, err := spacegit.GetRemote(root); err == nil {
 			if name != "" {
@@ -145,18 +131,20 @@ func (a *App) loadGitRemoteConfigForRoot(root string) spacegit.RemoteConfig {
 			cfg.URL = url
 		}
 	}
-	a.loadGitSecretsByKey(gitGlobalKey, &cfg)
+	if key := a.gitKeyOf(root); key != "" {
+		a.loadGitSecretsByKey(key, &cfg)
+	}
 	return cfg
 }
 
-func (a *App) loadGitRemoteConfig(_ ...*space.Space) spacegit.RemoteConfig {
+func (a *App) loadGitRemoteConfig() spacegit.RemoteConfig {
 	return a.loadGitRemoteConfigForRoot(a.gitRoot())
 }
 
-// gitPlannedRemote is the address saved before the global repository is
-// initialized.
-func (a *App) gitPlannedRemote(_ ...*space.Space) string {
-	raw, err := a.gitSecrets().Get(gitSecretKey(gitGlobalKey, "remote-url"))
+// gitPlannedRemote is the address saved before Git is on for the repository at
+// root.
+func (a *App) gitPlannedRemote(root string) string {
+	raw, err := a.gitSecrets().Get(gitSecretKey(a.gitKeyOf(root), "remote-url"))
 	if err != nil {
 		return ""
 	}
@@ -165,10 +153,10 @@ func (a *App) gitPlannedRemote(_ ...*space.Space) string {
 
 // saveGitRemoteConfig keeps what rm holds, unless a later save was let in first.
 func (a *App) saveGitRemoteConfig(root string, rm *gitRemoteModalState) error {
-	if root == "" {
+	if root == "" || rm.key == "" {
 		return nil
 	}
-	v, _ := a.gitPanel.saves.LoadOrStore(gitGlobalKey, &gitSaved{})
+	v, _ := a.gitPanel.saves.LoadOrStore(rm.key, &gitSaved{})
 	last := v.(*gitSaved)
 	last.mu.Lock()
 	defer last.mu.Unlock()
@@ -211,7 +199,7 @@ func (a *App) saveGitRemoteConfig(root string, rm *gitRemoteModalState) error {
 		{"remote-url", strings.TrimSpace(rm.url)}, {"auth", authStr}, {"user", user},
 		{"token", token}, {"ssh-path", sshPath}, {"ssh-pass", sshPass},
 	} {
-		if err := putGitSecret(sec, gitSecretKey(gitGlobalKey, it[0]), it[1]); err != nil {
+		if err := putGitSecret(sec, gitSecretKey(rm.key, it[0]), it[1]); err != nil {
 			return err
 		}
 	}
@@ -247,6 +235,7 @@ func (a *App) openGitRemoteModal() {
 	a.gitPanel.remote = gitRemoteModalState{
 		open:        true,
 		repoRoot:    root,
+		key:         a.gitKeyOf(root),
 		remoteName:  cfg.Name,
 		url:         cfg.URL,
 		authType:    cfg.AuthType,
@@ -259,6 +248,11 @@ func (a *App) openGitRemoteModal() {
 		ownAuthor:   own,
 		userAuthor:  user,
 		tests:       a.gitPanel.remote.tests,
+	}
+	if f, rm := a.gitPanel.failed, &a.gitPanel.remote; f != nil && f.misfit {
+		rm.misfit, rm.testMsg = true, f.why
+	} else {
+		rm.was = strings.TrimSpace(cfg.URL)
 	}
 	a.modelChanged()
 }
@@ -273,8 +267,37 @@ func (a *App) closeGitRemoteModal() {
 func (rm *gitRemoteModalState) config() spacegit.RemoteConfig {
 	return spacegit.RemoteConfig{
 		Name: rm.remoteName, URL: strings.TrimSpace(rm.url), AuthType: rm.authType, Username: strings.TrimSpace(rm.username),
-		Token: rm.token, SSHKeyPath: strings.TrimSpace(rm.sshKeyPath), SSHPassphrase: rm.sshPass,
+		Token: rm.token, SSHKeyPath: strings.TrimSpace(rm.sshKeyPath), SSHPassphrase: rm.sshPass, Spaces: rm.key == gitGlobalKey,
 	}
+}
+
+// gitTryRemote asks the remote for its branches, and for what it holds unless it
+// is known to fit.
+func gitTryRemote(ctx context.Context, cfg spacegit.RemoteConfig, fits bool) error {
+	if fits {
+		return spacegit.TestRemote(ctx, cfg)
+	}
+	holds, err := spacegit.RemoteHolds(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	return spacegit.Misfit(cfg.Spaces, holds)
+}
+
+// gitCanShare reports whether the space of the dialog can go into the shared
+// repository instead.
+func (a *App) gitCanShare() bool {
+	sp := a.state.ActiveSpace()
+	root, _ := a.gitPlaceOf(sp)
+	return a.gitPanel.way == gitEach && root != "" && root == a.gitPanel.remote.repoRoot && a.gitFolderOf(sp) != ""
+}
+
+// gitShareInstead offers the shared repository, with the remote in the dialog.
+func (a *App) gitShareInstead() {
+	with := a.gitPanel.remote
+	with.cancelTest = nil
+	a.closeGitRemoteModal()
+	a.askGitWay(gitShared, &with)
 }
 
 // testGitRemote asks the remote in the dialog for its branches. It saves
@@ -287,12 +310,12 @@ func (a *App) testGitRemote() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), gitNetworkTimeout)
 	rm.tests++
-	n := rm.tests
-	rm.testing, rm.cancelTest, rm.testMsg = true, cancel, ""
+	n, fits := rm.tests, cfg.URL == rm.was
+	rm.testing, rm.cancelTest, rm.testMsg, rm.misfit = true, cancel, "", false
 	a.modelChanged()
 	a.inBackground(func() func() {
 		defer cancel()
-		err := spacegit.TestRemote(ctx, cfg)
+		err := gitTryRemote(ctx, cfg, fits)
 		return func() {
 			if !rm.open || !rm.testing || rm.tests != n {
 				return
@@ -300,7 +323,7 @@ func (a *App) testGitRemote() {
 			rm.testing, rm.cancelTest = false, nil
 			rm.testOK, rm.testMsg = true, i18n.T("连接成功")
 			if err != nil {
-				rm.testOK = false
+				rm.testOK, rm.misfit = false, gitMisfit(err)
 				rm.testMsg, _ = gitReason(err, cfg)
 			}
 			a.modelChanged()
@@ -314,16 +337,27 @@ func (a *App) submitGitRemote() {
 	p := &a.gitPanel
 	rm := &p.remote
 	root := cmp.Or(rm.repoRoot, a.gitRoot())
-	if root == "" || rm.saving {
+	if root == "" || rm.saving || rm.misfit {
 		return
 	}
 	rm.stopTest()
 	rm.tests++
 	rm.saving, rm.testMsg = true, ""
-	with := *rm
+	with, cfg := *rm, rm.config()
 	a.modelChanged()
 	a.inBackground(func() func() {
-		err := a.saveGitRemoteConfig(root, &with)
+		var err error
+		if cfg.URL != "" && cfg.URL != with.was {
+			// Without the network it is saved all the same. Pulling looks again.
+			ctx, late := context.WithTimeout(context.Background(), gitLookTimeout)
+			if tried := gitTryRemote(ctx, cfg, false); gitMisfit(tried) {
+				err = tried
+			}
+			late()
+		}
+		if err == nil {
+			err = a.saveGitRemoteConfig(root, &with)
+		}
 		return func() {
 			defer a.modelChanged()
 			here := rm.open && rm.saving && rm.tests == with.tests
@@ -331,8 +365,16 @@ func (a *App) submitGitRemote() {
 				rm.saving = false
 			}
 			switch {
+			case gitMisfit(err) && here:
+				rm.testOK, rm.misfit = false, true
+				rm.testMsg, _ = gitReason(err, cfg)
+				return
 			case err != nil && here:
 				rm.testOK, rm.testMsg = false, gitWhy(err)
+				return
+			case gitMisfit(err):
+				why, _ := gitReason(err, cfg)
+				a.notify("远端设置没有保存。%v", why)
 				return
 			case err != nil:
 				a.notify("远端设置没有保存。%v", gitWhy(err))
@@ -340,6 +382,7 @@ func (a *App) submitGitRemote() {
 			case here:
 				a.closeGitRemoteModal()
 			}
+			a.storeGitWay() // it is of use with this one only
 			delete(p.checked, root)
 			if a.gitRoot() != root {
 				return
@@ -367,7 +410,7 @@ func (a *App) gitRemoteModalView() {
 		edited := func() {
 			// What the last test told is about another remote now.
 			rm.stopTest()
-			rm.testMsg = ""
+			rm.testMsg, rm.misfit = "", false
 		}
 		input := func(key, label string, value *string) *ui.TextInputElement {
 			var in *ui.TextInputElement
@@ -399,7 +442,8 @@ func (a *App) gitRemoteModalView() {
 		}
 		ui.Column().Style(s.Width(width)).Children(func() {
 			ui.Row().Style(s.Height(30), s.Align(s.Center), s.MarginBottom(8)).Children(func() {
-				ui.Text(i18n.T("远端设置")).Style(s.FontSize(15), s.FontWeight(600))
+				ui.Text(i18n.T("远端设置")).Style(s.FontSize(15), s.FontWeight(600), s.NoShrink(true))
+				ui.Text(a.gitNameOf(rm.repoRoot)).Style(s.FontSize(13), s.TextColor(pal.dim), s.Margin(2, 8, 0, 9), s.Shrink(1), s.MinWidth(0), s.SingleLine(true))
 				ui.Spacer()
 				iconButton("git-remote-close", iconX, i18n.T("关闭"), "", false).Style(s.MarginEnd(-6)).OnClick(a.closeGitRemoteModal)
 			})
@@ -449,11 +493,14 @@ func (a *App) gitRemoteModalView() {
 				})
 			}
 			type result struct {
-				saving, testing, ok bool
-				text                string
+				saving, testing, ok, share bool
+				text                       string
 			}
-			ui.Row().Style(s.MinHeight(20), s.MarginBottom(10), s.Align(s.Center)).Children(func() {
-				ui.DynamicOn(func() result { a.watchModel(); return result{rm.saving, rm.testing, rm.testOK, rm.testMsg} }, func(r result) {
+			ui.Column().Style(s.MinHeight(20), s.MarginBottom(10), s.Justify(s.Center)).Children(func() {
+				ui.DynamicOn(func() result {
+					a.watchModel()
+					return result{rm.saving, rm.testing, rm.testOK, rm.misfit && a.gitCanShare(), rm.testMsg}
+				}, func(r result) {
 					icon, ink, text := iconAlert, pal.err, r.text
 					switch {
 					case r.saving:
@@ -476,6 +523,9 @@ func (a *App) gitRemoteModalView() {
 						}
 						ui.Text(text).Style(s.FixedLineHeight(18), s.Shrink(1), s.MinWidth(0), s.Pretty(true))
 					})
+					if r.share {
+						ui.Link(i18n.T("改用共用仓库…"), "").Key("git-rem-share").OnClick(a.gitShareInstead).Style(s.FontSize(12.5), s.TextColor(pal.link), s.Margin(4, 0, 0, 21), s.AlignSelf(s.Start))
+					}
 				})
 			})
 			ui.Row().Style(s.Gap(8)).Children(func() {
@@ -484,8 +534,8 @@ func (a *App) gitRemoteModalView() {
 				})
 				ui.Spacer()
 				a.button("git-rem-cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(a.closeGitRemoteModal)
-				ui.DynamicOn(func() bool { a.watchModel(); return rm.saving }, func(saving bool) {
-					a.button("git-rem-save", i18n.T("保存"), sbtnPrimary, saving).OnClick(a.submitGitRemote)
+				ui.DynamicOn(func() bool { a.watchModel(); return rm.saving || rm.misfit }, func(off bool) {
+					a.button("git-rem-save", i18n.T("保存"), sbtnPrimary, off).OnClick(a.submitGitRemote)
 				})
 			})
 		})

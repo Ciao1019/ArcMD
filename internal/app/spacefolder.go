@@ -403,6 +403,7 @@ func (a *App) applySpaceFolderRelocation(spaceID, dir string) bool {
 	}
 	a.beforeFolderChange(sp)
 	sp.Root = clean
+	a.mergesMove(sp)
 	if !sp.ExternalHistory && !a.isManagedSpaceRoot(clean) {
 		if _, statErr := os.Stat(filepath.Join(clean, filepath.FromSlash(history.Dir))); errors.Is(statErr, os.ErrNotExist) {
 			sp.ExternalHistory = true

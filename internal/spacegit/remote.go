@@ -76,6 +76,9 @@ type RemoteConfig struct {
 	// MergeTitle is the title of the commit when Pull merges, with a %s for
 	// the branch of the remote. Without it Pull writes one in English.
 	MergeTitle string
+	// Spaces says that the repository is the one of all spaces. Pull does not
+	// take in a remote that is for the other kind (see Misfit).
+	Spaces bool
 }
 
 // PushResult summarizes a Push operation.
@@ -462,7 +465,7 @@ func takeIn(root string, repo *git.Repository, wt *git.Worktree, cfg RemoteConfi
 	}
 	head, err := repo.Head()
 	if errors.Is(err, plumbing.ErrReferenceNotFound) {
-		return takeOver(root, repo, wt, remote, branch)
+		return takeOver(root, repo, wt, cfg, branch)
 	}
 	if err != nil {
 		return PullResult{}, err
@@ -494,6 +497,9 @@ func takeIn(root string, repo *git.Repository, wt *git.Worktree, cfg RemoteConfi
 		if cut, err := repo.Storer.Shallow(); err != nil || len(cut) > 0 {
 			return PullResult{}, cmp.Or(err, ErrShallow)
 		}
+		if err := cfg.misfit(local, theirs); err != nil {
+			return PullResult{}, err
+		}
 	}
 	base, err := commonFiles(repo, bases)
 	if err != nil {
@@ -508,7 +514,8 @@ func takeIn(root string, repo *git.Repository, wt *git.Worktree, cfg RemoteConfi
 }
 
 // takeOver gives a repository without a commit the branch of the remote.
-func takeOver(root string, repo *git.Repository, wt *git.Worktree, remote, branch string) (PullResult, error) {
+func takeOver(root string, repo *git.Repository, wt *git.Worktree, cfg RemoteConfig, branch string) (PullResult, error) {
+	remote := remoteOr(cfg.Name)
 	have := remoteBranches(repo, remote)
 	if len(have) == 0 {
 		return PullResult{AlreadyUpToDate: true, NoBranch: true}, nil
@@ -526,6 +533,13 @@ func takeOver(root string, repo *git.Repository, wt *git.Worktree, remote, branc
 		return PullResult{AlreadyUpToDate: true, NoBranch: true, Others: have}, nil // it is here, with commits of its own
 	}
 	ref, err := repo.Reference(plumbing.NewRemoteReferenceName(remote, branch), true)
+	if err != nil {
+		return PullResult{}, err
+	}
+	theirs, err := repo.CommitObject(ref.Hash())
+	if err == nil {
+		err = cfg.misfit(nil, theirs)
+	}
 	if err != nil {
 		return PullResult{}, err
 	}

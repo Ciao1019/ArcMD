@@ -63,6 +63,14 @@ const (
 // is on the right by default.
 const PanelBottom = "bottom"
 
+// GitEach and GitShared in Prefs.GitRepository are which Git repositories keep
+// the versions of the spaces: each space has its own, or the ones in the folder
+// for new spaces share one.
+const (
+	GitEach   = "each"
+	GitShared = "shared"
+)
+
 // File sidebar width bounds and default in DIPs; 0 in prefs.json means
 // DefaultSidebarWidth, the Zen-aligned 230.
 const (
@@ -169,6 +177,8 @@ type Prefs struct {
 	PanelPlace     string  `json:"panelPlace,omitempty"`
 	GitPanelHeight float32 `json:"gitPanelHeight,omitempty"`
 	GitPanelWidth  float32 `json:"gitPanelWidth,omitempty"`
+	// GitRepository is GitEach or GitShared, empty while nobody chose one.
+	GitRepository string `json:"gitRepository,omitempty"`
 	// SidebarWidth is the docked file sidebar's width. 0 keeps the default 230.
 	SidebarWidth float32 `json:"sidebarWidth,omitempty"`
 	// SidebarClosed folds the file sidebar away across launches; false keeps

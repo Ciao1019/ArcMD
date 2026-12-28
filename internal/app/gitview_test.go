@@ -124,6 +124,7 @@ func TestGitPanelShowsTheSpace(t *testing.T) {
 }
 
 func TestGitEnableWithRemoteFirst(t *testing.T) {
+	gitFor(t, gitEach)
 	d := newGitSpace(t)
 	d.write("笔记.md", "# 笔记\n")
 	d.bare = t.TempDir()
@@ -134,7 +135,7 @@ func TestGitEnableWithRemoteFirst(t *testing.T) {
 	d.a.refreshTree()
 	d.a.openGitPanel()
 	d.settle()
-	d.has("还没有开启 Git", "开启 Git", ".arcmd 和系统临时文件会自动忽略")
+	d.has("还没有开启 Git", "开启 Git", "以后可以在「⋯」菜单和设置里更改")
 	d.lacks("检查点", "改动", "main")
 
 	d.click("先设置远端…")
@@ -1179,6 +1180,7 @@ func TestGitWithoutRemote(t *testing.T) {
 }
 
 func TestGitRemoteSettings(t *testing.T) {
+	gitFor(t, gitEach) // gitway_test.go is about the other one's remote
 	d := newGitDemo(t)
 	d.must(spacegit.SetRemote(d.root, "origin", ""))
 	d.show()
@@ -1216,7 +1218,7 @@ func TestGitRemoteSettings(t *testing.T) {
 	if name, mail := spacegit.Author(d.root); name != "林夏夏" || mail != "xia@example.com" {
 		t.Fatalf("expected the author saved, got %q %q", name, mail)
 	}
-	if cfg := d.a.loadGitRemoteConfig(d.a.state.ActiveSpace()); cfg.Token != "secret-token" || cfg.AuthType != spacegit.AuthHTTPSToken {
+	if cfg := d.a.loadGitRemoteConfig(); cfg.Token != "secret-token" || cfg.AuthType != spacegit.AuthHTTPSToken {
 		t.Fatalf("expected the token kept, got %+v", cfg.AuthType)
 	}
 	// The secret is in its own file and nowhere else.
@@ -1392,9 +1394,8 @@ func TestGitMoreMenuAndCommands(t *testing.T) {
 		t.Fatal("expected the panel open with the caret in the message")
 	}
 
-	// An uninitialized Spaces folder offers to enable Git.
+	// A space without a repository offers to enable Git.
 	other := t.TempDir()
-	d.a.setDefaultSpacesDir(other)
 	writeGitTestDoc(t, filepath.Join(other, "别的空间"), "b.md", "# B\n")
 	d.a.switchSpace(d.a.state.Add("别的空间", filepath.Join(other, "别的空间")).ID)
 	settleGit(d.tt)
@@ -1408,8 +1409,7 @@ func TestGitPanelTakesTheColorOfTheSpace(t *testing.T) {
 	d := newGitDemo(t)
 	d.changes(1)
 	work := d.a.state.ActiveSpace()
-	books := d.a.state.Add("读书笔记", filepath.Join(d.root, "读书笔记"))
-	d.must(os.MkdirAll(books.Root, 0o755))
+	books := d.another("读书笔记")
 	theme := space.NewTheme(0)
 	theme.Colors = []string{"#E0A86B"}
 	books.SetTheme(theme)

@@ -21,8 +21,8 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/vault"
 )
 
-// gitGlobalKey is the single credential and state key for the global Spaces
-// Git repository.
+// gitGlobalKey stands for the shared repository where the ID of a space stands
+// for its own.
 const gitGlobalKey = "global"
 
 // canonicalPathAny resolves symlinks on p or its nearest existing ancestor so
@@ -53,9 +53,8 @@ func canonicalPathAny(p string) string {
 	}
 }
 
-// gitRoot returns the single global Git working tree directory that holds all
-// managed Spaces (default ~/.arcmd/spaces, or prefs.SpacesDir when customized).
-func (a *App) gitRoot() string {
+// gitMain returns the folder new spaces go into, where the shared repository is.
+func (a *App) gitMain() string {
 	if a == nil {
 		return ""
 	}
@@ -66,145 +65,187 @@ func (a *App) gitRoot() string {
 	return filepath.Clean(dir)
 }
 
-// gitSpacePrefix returns sp's slash-separated folder path relative to
-// a.gitRoot() when sp is a non-external Space located inside gitRoot.
-func (a *App) gitSpacePrefix(sp *space.Space) (string, bool) {
-	if a == nil || sp == nil || sp.IsExternal() || sp.TemporarySpace {
-		return "", false
-	}
-	root := a.gitRoot()
-	if root == "" || strings.TrimSpace(sp.Root) == "" {
-		return "", false
-	}
-	base := canonicalPathAny(root)
-	target := canonicalPathAny(sp.Root)
-	if (runtime.GOOS == "darwin" || runtime.GOOS == "windows") && strings.EqualFold(base, target) {
-		return "", false
-	}
-	rel, err := filepath.Rel(base, target)
-	if err != nil || rel == "" || rel == "." || rel == ".." ||
-		strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", false
-	}
-	slash := strings.Trim(filepath.ToSlash(rel), "/")
-	if slash == "" || slash == "." {
-		return "", false
-	}
-	return slash, true
+// gitShares reports whether root is the shared repository. It has a list of its
+// spaces.
+func (a *App) gitShares(root string) bool {
+	return root != "" && a.gitPanel.way == gitShared && root == a.gitMain()
 }
 
-// gitManagedSpace reports whether sp lives inside the global Git root.
+// gitPlaceOf returns the root of the repository that the files of sp belong to,
+// whether there is one yet or not, and the folder of sp in it. The folder is ""
+// where it is the root itself. A space without a folder has no root.
+func (a *App) gitPlaceOf(sp *space.Space) (root, folder string) {
+	if a == nil || sp == nil || sp.IsExternal() || sp.TemporarySpace || strings.TrimSpace(sp.Root) == "" {
+		return "", ""
+	}
+	own := filepath.Clean(sp.Root)
+	main := a.gitMain()
+	if a.gitPanel.way != gitShared || main == "" {
+		return own, ""
+	}
+	switch folder = a.gitFolderOf(sp); folder {
+	case "":
+		return own, ""
+	case ".":
+		return main, ""
+	}
+	return main, folder
+}
+
+// gitFolderOf is folderIn for sp in the main folder.
+func (a *App) gitFolderOf(sp *space.Space) string {
+	// This is asked all the time, and following links takes a while.
+	key := [2]string{a.gitMain(), filepath.Clean(sp.Root)}
+	folder, known := a.gitPanel.folders[key]
+	if !known {
+		folder = folderIn(key[0], key[1])
+		if a.gitPanel.folders == nil {
+			a.gitPanel.folders = map[[2]string]string{}
+		}
+		a.gitPanel.folders[key] = folder
+	}
+	return folder
+}
+
+// folderIn returns the path of dir in base with slashes, "." when they are the
+// same folder and "" when it is not in it.
+func folderIn(base, dir string) string {
+	base, dir = canonicalPathAny(base), canonicalPathAny(dir)
+	if (runtime.GOOS == "darwin" || runtime.GOOS == "windows") && strings.EqualFold(base, dir) {
+		return "."
+	}
+	rel, err := filepath.Rel(base, dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return ""
+	}
+	return strings.Trim(filepath.ToSlash(rel), "/")
+}
+
+// gitRoot returns the root of the repository that the panel shows: the one of
+// the current space.
+func (a *App) gitRoot() string {
+	if a == nil || a.state == nil {
+		return ""
+	}
+	if root, _ := a.gitPlaceOf(a.state.ActiveSpace()); root != "" {
+		return root
+	}
+	if a.gitPanel.way == gitShared { // the space has files from many folders
+		return a.gitMain()
+	}
+	return ""
+}
+
+// gitSpacePrefix returns the folder of sp in the repository that the panel
+// shows, and whether it is in there.
+func (a *App) gitSpacePrefix(sp *space.Space) (string, bool) {
+	root, folder := a.gitPlaceOf(sp)
+	return folder, root != "" && root == a.gitRoot()
+}
+
+// gitManagedSpace reports whether sp is in the repository that the panel shows.
 func (a *App) gitManagedSpace(sp *space.Space) bool {
 	_, ok := a.gitSpacePrefix(sp)
 	return ok
 }
 
-// gitSpaces returns all non-external Spaces located inside a.gitRoot().
-func (a *App) gitSpaces() []*space.Space {
-	if a == nil || a.state == nil {
+// gitSpacesIn returns the spaces whose files belong to the repository at root.
+func (a *App) gitSpacesIn(root string) []*space.Space {
+	if a == nil || a.state == nil || root == "" {
 		return nil
 	}
 	var out []*space.Space
 	for _, sp := range a.state.Spaces {
-		if a.gitManagedSpace(sp) {
+		if at, _ := a.gitPlaceOf(sp); at == root {
 			out = append(out, sp)
 		}
 	}
 	return out
 }
 
-// gitOutsideSpaces returns non-external Spaces whose Root is outside
-// a.gitRoot() and does not contain a.gitRoot().
-func (a *App) gitOutsideSpaces() []*space.Space {
-	if a == nil || a.state == nil {
-		return nil
-	}
-	root := a.gitRoot()
-	if root == "" {
-		return nil
-	}
-	var out []*space.Space
-	for _, sp := range a.state.Spaces {
-		if sp == nil || sp.IsExternal() || sp.TemporarySpace || strings.TrimSpace(sp.Root) == "" {
-			continue
-		}
-		if a.gitManagedSpace(sp) || pathsReferToSameDir(sp.Root, root) || isStrictSubpath(sp.Root, root) {
-			continue
-		}
-		out = append(out, sp)
-	}
-	return out
+// gitSpaces returns the spaces in the repository that the panel shows.
+func (a *App) gitSpaces() []*space.Space { return a.gitSpacesIn(a.gitRoot()) }
+
+// gitOutside reports whether sp has a repository of its own although the spaces
+// share one, because its folder is somewhere else.
+func (a *App) gitOutside(sp *space.Space) bool {
+	root, _ := a.gitPlaceOf(sp)
+	return root != "" && a.gitPanel.way == gitShared && root != a.gitMain()
 }
 
-// gitLegacySpaces returns managed Spaces under a.gitRoot() that still contain
-// their own nested .git directory or gitfile from the single-Space Git layout.
-func (a *App) gitLegacySpaces() []*space.Space {
-	var out []*space.Space
-	for _, sp := range a.gitSpaces() {
-		if _, err := os.Lstat(filepath.Join(sp.Root, ".git")); err == nil {
-			out = append(out, sp)
-		}
+// gitPath joins a path in the folder of a space to that folder.
+func gitPath(folder, rel string) string {
+	if folder == "" {
+		return rel
 	}
-	return out
+	return folder + "/" + rel
 }
 
-// gitRepoRel converts a Space-relative document path (sp, docRel) into a
-// repository-relative slash path (<spaceFolder>/<docRel>).
+// gitPathIn is the way back.
+func gitPathIn(folder, rel string) (string, bool) {
+	if folder == "" {
+		return rel, true
+	}
+	return strings.CutPrefix(rel, folder+"/")
+}
+
+// gitRepoRel converts a path in sp into one in the repository that the panel
+// shows.
 func (a *App) gitRepoRel(sp *space.Space, docRel string) (string, bool) {
-	prefix, ok := a.gitSpacePrefix(sp)
+	folder, ok := a.gitSpacePrefix(sp)
 	if !ok {
 		return "", false
 	}
 	clean := strings.TrimPrefix(path.Clean(filepath.ToSlash(docRel)), "./")
 	clean = strings.TrimPrefix(clean, "/")
 	if clean == "" || clean == "." {
-		return prefix, true
+		return folder, folder != ""
 	}
 	if clean == ".." || strings.HasPrefix(clean, "../") {
 		return "", false
 	}
-	return prefix + "/" + clean, true
+	return gitPath(folder, clean), true
 }
 
-// gitResolveRepoPath resolves a repository-relative slash path back into its
-// owning Space and Space-relative document path. Root-level repository files
-// such as .gitignore or .arcmd-spaces.json return (nil, cleanRel, false).
+// gitResolveRepoPath is the way back: the space a path in the repository is in,
+// and the path there. Files beside the spaces, such as .gitignore and the list of
+// the spaces, are in none.
 func (a *App) gitResolveRepoPath(repoRel string) (*space.Space, string, bool) {
+	return a.gitResolveIn(a.gitRoot(), repoRel)
+}
+
+func (a *App) gitResolveIn(root, repoRel string) (*space.Space, string, bool) {
 	clean := strings.TrimPrefix(path.Clean(filepath.ToSlash(repoRel)), "./")
 	clean = strings.TrimPrefix(clean, "/")
 	if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
 		return nil, clean, false
 	}
-	if a == nil || a.state == nil {
+	if clean == spacegit.SpacesManifestFile && a.gitShares(root) {
 		return nil, clean, false
 	}
-	var best *space.Space
-	var bestPrefix string
-	for _, sp := range a.state.Spaces {
-		prefix, ok := a.gitSpacePrefix(sp)
-		if !ok {
-			continue
-		}
-		if strings.HasPrefix(clean, prefix+"/") && len(prefix) > len(bestPrefix) {
-			best, bestPrefix = sp, prefix
-		}
-	}
-	if best == nil && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
-		lower := strings.ToLower(clean)
-		for _, sp := range a.state.Spaces {
-			prefix, ok := a.gitSpacePrefix(sp)
-			if !ok {
-				continue
-			}
-			if strings.HasPrefix(lower, strings.ToLower(prefix)+"/") && len(prefix) > len(bestPrefix) {
-				best, bestPrefix = sp, prefix
+	// A folder may be spelled in another case where the system does not mind.
+	fold := func(s string) string { return s }
+	for range 2 {
+		var best *space.Space
+		var at, in string
+		for _, sp := range a.gitSpacesIn(root) {
+			_, folder := a.gitPlaceOf(sp)
+			if _, ok := gitPathIn(fold(folder), fold(clean)); ok && (best == nil || len(folder) > len(at)) {
+				best, at, in = sp, folder, clean
+				if folder != "" {
+					in = clean[len(folder)+1:]
+				}
 			}
 		}
+		if best != nil {
+			return best, in, true
+		}
+		if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+			break
+		}
+		fold = strings.ToLower
 	}
-	if best == nil {
-		return nil, clean, false
-	}
-	return best, clean[len(bestPrefix)+1:], true
+	return nil, clean, false
 }
 
 // gitNormalizeRepoRel resolves rel as a repository-relative slash path, falling
@@ -257,11 +298,11 @@ func (a *App) gitOpenRepoFile(repoRel string) {
 	}
 }
 
-// gitDisplayRel replaces the leading Space folder in repoRel with the Space's
-// human-readable Name for display in file subtitles.
+// gitDisplayRel names the space instead of its folder where the repository holds
+// several.
 func (a *App) gitDisplayRel(repoRel string) string {
 	sp, docRel, ok := a.gitResolveRepoPath(repoRel)
-	if !ok || sp == nil || strings.TrimSpace(sp.Name) == "" {
+	if !ok || docRel == repoRel || strings.TrimSpace(sp.Name) == "" {
 		return repoRel
 	}
 	return sp.Name + "/" + docRel
@@ -367,19 +408,19 @@ func (a *App) buildGitSpacesManifest() spacegit.SpacesManifest {
 		Version: spacegit.SpacesManifestVersion,
 		Spaces:  map[string]spacegit.SpaceManifestEntry{},
 	}
-	for _, sp := range a.gitSpaces() {
-		if prefix, ok := a.gitSpacePrefix(sp); ok {
-			m.Spaces[prefix] = spaceToManifestEntry(sp)
+	for _, sp := range a.gitSpacesIn(a.gitMain()) {
+		if _, folder := a.gitPlaceOf(sp); folder != "" {
+			m.Spaces[folder] = spaceToManifestEntry(sp)
 		}
 	}
 	return m
 }
 
-// writeGitSpacesManifest writes gitRoot/.arcmd-spaces.json unconditionally.
+// writeGitSpacesManifest writes the list of the spaces in the shared repository.
 func (a *App) writeGitSpacesManifest() (bool, error) {
-	root := a.gitRoot()
-	if root == "" {
-		return false, errors.New("empty git root")
+	root := a.gitMain()
+	if !a.gitShares(root) {
+		return false, errors.New("no shared repository")
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return false, err
@@ -387,37 +428,31 @@ func (a *App) writeGitSpacesManifest() (bool, error) {
 	return spacegit.WriteSpacesManifest(root, a.buildGitSpacesManifest())
 }
 
-// syncGitSpacesManifestOnSave refreshes .arcmd-spaces.json when it is already
-// tracked on disk and no Git operation or pending merge is in progress.
+// syncGitSpacesManifestOnSave keeps that list up to date once there is one, but
+// not during an operation or a merge.
 func (a *App) syncGitSpacesManifestOnSave() {
-	if a == nil || a.gitApplyingManifest {
+	if a == nil || a.gitApplyingManifest || a.gitPanel.way != gitShared {
 		return
 	}
-	root := a.gitRoot()
-	if root == "" {
+	root := a.gitMain()
+	if root == "" || a.gitPanel.running[root] > 0 {
 		return
 	}
-	p := &a.gitPanel
-	if p.busy != gitIdle && p.busy != gitReading {
+	if _, err := os.Stat(filepath.Join(root, spacegit.SpacesManifestFile)); err != nil {
 		return
 	}
-	manifestPath := filepath.Join(root, spacegit.SpacesManifestFile)
-	if _, err := os.Stat(manifestPath); err != nil {
+	if !spacegit.IsRepo(root) || !spacegit.MergeSince(root).IsZero() {
 		return
 	}
-	if !spacegit.IsRepo(root) || p.snap.PendingMerge != nil || !spacegit.MergeSince(root).IsZero() {
-		return
-	}
-	if changed, err := a.writeGitSpacesManifest(); err == nil && changed {
+	if changed, err := a.writeGitSpacesManifest(); err == nil && changed && root == a.gitRoot() {
 		a.onGitSpaceChanged("")
 	}
 }
 
-// applyGitSpacesManifest imports Space metadata and newly pulled Space folders
-// from gitRoot/.arcmd-spaces.json into a.state and spaces.json.
-func (a *App) applyGitSpacesManifest() bool {
-	root := a.gitRoot()
-	if a == nil || a.state == nil || root == "" {
+// applyGitSpacesManifest takes over what the list in the shared repository at
+// root says about the spaces, and adds those that came with it.
+func (a *App) applyGitSpacesManifest(root string) bool {
+	if a == nil || a.state == nil || !a.gitShares(root) {
 		return false
 	}
 	m, ok, err := spacegit.ReadSpacesManifest(root)
@@ -467,131 +502,6 @@ func (a *App) applyGitSpacesManifest() bool {
 	a.syncWatches()
 	a.sidebarChanged()
 	return true
-}
-
-// migrateLegacyGitRemoteIfUnset copies remote URL, credentials, and author from
-// a legacy single-Space repository when global Git has no remote configured yet.
-func (a *App) migrateLegacyGitRemoteIfUnset() (migratedCfg *spacegit.RemoteConfig, author [2]string) {
-	if a == nil || a.state == nil {
-		return nil, [2]string{}
-	}
-	globalCfg := a.loadGitRemoteConfig()
-	hasGlobal := strings.TrimSpace(globalCfg.URL) != "" || globalCfg.AuthType != spacegit.AuthNone
-	if p := &a.gitPanel; strings.TrimSpace(p.planned) != "" {
-		hasGlobal = true
-	}
-	if hasGlobal {
-		return nil, [2]string{}
-	}
-
-	type candidate struct {
-		sp     *space.Space
-		cfg    spacegit.RemoteConfig
-		author [2]string
-	}
-	var found []candidate
-	for _, sp := range a.state.Spaces {
-		if sp == nil || sp.IsExternal() || sp.TemporarySpace {
-			continue
-		}
-		cfg := a.loadLegacySpaceGitRemoteConfig(sp)
-		var own [2]string
-		if spacegit.IsRepo(sp.Root) {
-			own[0], own[1] = spacegit.OwnAuthor(sp.Root)
-		}
-		if strings.TrimSpace(cfg.URL) != "" || cfg.AuthType != spacegit.AuthNone || own[0] != "" || own[1] != "" {
-			found = append(found, candidate{sp: sp, cfg: cfg, author: own})
-		}
-	}
-	if len(found) == 0 {
-		return nil, [2]string{}
-	}
-	// Adopt author from the first legacy space that set one.
-	for _, c := range found {
-		if c.author[0] != "" || c.author[1] != "" {
-			author = c.author
-			break
-		}
-	}
-	// Adopt remote credentials if exactly one distinct non-empty remote URL was configured.
-	var picked *candidate
-	for i := range found {
-		u := strings.TrimSpace(found[i].cfg.URL)
-		if u == "" {
-			continue
-		}
-		if picked == nil {
-			picked = &found[i]
-		} else if strings.TrimSpace(picked.cfg.URL) != u {
-			return nil, author
-		}
-	}
-	if picked == nil {
-		return nil, author
-	}
-	for _, kv := range [][2]string{
-		{"remote-url", strings.TrimSpace(picked.cfg.URL)},
-		{"auth", gitAuthSecretString(picked.cfg.AuthType)},
-		{"user", picked.cfg.Username},
-		{"token", picked.cfg.Token},
-		{"ssh-path", picked.cfg.SSHKeyPath},
-		{"ssh-pass", picked.cfg.SSHPassphrase},
-	} {
-		_ = putGitSecret(a.gitSecrets(), gitSecretKey(gitGlobalKey, kv[0]), kv[1])
-	}
-	cfg := picked.cfg
-	return &cfg, author
-}
-
-// archiveLegacySpaceGit moves any nested <Space>/.git under a.gitRoot() into
-// <ConfigDir>/git-backups/<folder>-<timestamp>.git so standard Git tracks all
-// documents inside those Space folders while preserving old history safely.
-func (a *App) archiveLegacySpaceGit() ([]string, error) {
-	legacy := a.gitLegacySpaces()
-	if len(legacy) == 0 {
-		return nil, nil
-	}
-	cfg, author := a.migrateLegacyGitRemoteIfUnset()
-	root := a.gitRoot()
-	backupBase := filepath.Join(a.cfg.ConfigDir, "git-backups")
-	if err := os.MkdirAll(backupBase, 0o700); err != nil {
-		return nil, err
-	}
-	stamp := a.gitNow().Format("20060102-150405")
-	var archived []string
-	for _, sp := range legacy {
-		src := filepath.Join(sp.Root, ".git")
-		if _, err := os.Lstat(src); err != nil {
-			continue
-		}
-		prefix, _ := a.gitSpacePrefix(sp)
-		safeName := strings.NewReplacer("/", "_", `\`, "_", ":", "_").Replace(cmp.Or(prefix, sp.ID))
-		dst := uniquePath(backupBase, fmt.Sprintf("%s-%s.git", safeName, stamp))
-		if err := movePathAcrossVolumes(src, dst); err != nil {
-			return archived, err
-		}
-		archived = append(archived, dst)
-	}
-	if root != "" && spacegit.IsRepo(root) {
-		if cfg != nil && strings.TrimSpace(cfg.URL) != "" {
-			if _, curURL, err := spacegit.GetRemote(root); err == nil && strings.TrimSpace(curURL) == "" {
-				_ = spacegit.SetRemote(root, cmp.Or(cfg.Name, "origin"), cfg.URL)
-			}
-		}
-		if author[0] != "" || author[1] != "" {
-			if curName, curMail := spacegit.OwnAuthor(root); curName == "" && curMail == "" {
-				_ = spacegit.SetAuthor(root, author[0], author[1])
-			}
-		}
-	} else {
-		if cfg != nil && strings.TrimSpace(cfg.URL) != "" {
-			a.gitPanel.planned = strings.TrimSpace(cfg.URL)
-		}
-		if author[0] != "" || author[1] != "" {
-			a.gitPanel.plannedAuthor = author
-		}
-	}
-	return archived, nil
 }
 
 func uniquePath(dir, name string) string {
@@ -676,102 +586,8 @@ func copyDirRecursive(src, dst string) error {
 	})
 }
 
-// gitArchiveLegacyAction archives nested <Space>/.git folders when global Git
-// is already active and refreshes the panel.
-func (a *App) gitArchiveLegacyAction() {
-	p := &a.gitPanel
-	if p.busy != gitIdle && p.busy != gitReading {
-		return
-	}
-	archived, err := a.archiveLegacySpaceGit()
-	if err != nil {
-		a.notify("归档旧版 Git 记录失败。%v", gitWhy(err))
-		return
-	}
-	if len(archived) > 0 {
-		if spacegit.IsRepo(a.gitRoot()) {
-			_, _ = a.writeGitSpacesManifest()
-		}
-		a.notify("已将旧版单空间 .git 备份到配置目录，并纳入全局版本控制。")
-		a.refreshGitPanel()
-	}
-}
-
-// moveOutsideSpacesIntoGitRoot moves all non-external Spaces located outside
-// a.gitRoot() into subfolders of a.gitRoot() so global Git tracks them.
-func (a *App) moveOutsideSpacesIntoGitRoot() {
-	p := &a.gitPanel
-	if p.busy != gitIdle && p.busy != gitReading {
-		return
-	}
-	outside := a.gitOutsideSpaces()
-	if len(outside) == 0 {
-		return
-	}
-	root := a.gitRoot()
-	if root == "" {
-		return
-	}
-	if !a.flush() {
-		return
-	}
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		a.notify("迁入主空间目录失败。%v", err)
-		return
-	}
-	moved := 0
-	for _, sp := range outside {
-		baseName := strings.TrimSpace(filepath.Base(sp.Root))
-		if baseName == "" || baseName == "." || baseName == string(filepath.Separator) || strings.HasPrefix(baseName, ".") {
-			baseName = filepath.Base(a.defaultRoot(sp.Name))
-		}
-		target := uniquePath(root, baseName)
-		a.releasePDFHandles(sp, "")
-		a.beforeFolderChange(sp)
-		if st, err := os.Stat(sp.Root); err == nil && st.IsDir() {
-			if err := movePathAcrossVolumes(sp.Root, target); err != nil {
-				a.notify("迁入空间「%s」失败。%v", sp.Name, err)
-				continue
-			}
-		} else if err := os.MkdirAll(target, 0o755); err != nil {
-			a.notify("迁入空间「%s」失败。%v", sp.Name, err)
-			continue
-		}
-		sp.Root = target
-		hr := a.historyRoot(sp)
-		for _, d := range a.residentDocuments() {
-			if d.space == sp {
-				d.historyRoot = hr
-			}
-		}
-		delete(a.pageTrees, sp.ID)
-		a.invalidatePageDBCache(sp.ID)
-		moved++
-	}
-	if moved == 0 {
-		return
-	}
-	if len(a.gitLegacySpaces()) > 0 {
-		_, _ = a.archiveLegacySpaceGit()
-	}
-	a.invalidateConflictsCache()
-	a.invalidateResolvedImages()
-	a.home.indexDirty = true
-	a.saveState()
-	if spacegit.IsRepo(root) {
-		_, _ = a.writeGitSpacesManifest()
-	}
-	a.syncWatches()
-	a.refreshTree()
-	a.refreshSearch()
-	if a.settingsOpen && a.settingsTab == tabSpaces {
-		a.refreshSettingsSpacesCache()
-	}
-	a.refreshGitPanel()
-	a.notify("已迁入主空间目录。")
-}
-
-// flushGitSpaces saves all dirty open documents across Spaces inside gitRoot.
+// flushGitSpaces saves what is typed in documents of the repository that the
+// panel shows.
 func (a *App) flushGitSpaces() bool {
 	for _, d := range a.residentDocuments() {
 		if a.gitManagedSpace(d.space) && d.hasUnsavedChanges() {
@@ -786,8 +602,7 @@ func (a *App) flushGitSpaces() bool {
 	return true
 }
 
-// gitLockedRepoPaths collects read-only locked paths across all managed Spaces
-// as repository-relative slash paths (<spaceFolder>/<docRel>).
+// gitLockedRepoPaths returns the locked documents in that repository.
 func (a *App) gitLockedRepoPaths() map[string]bool {
 	var out map[string]bool
 	for _, sp := range a.gitSpaces() {
@@ -808,50 +623,44 @@ func (a *App) gitLockedRepoPaths() map[string]bool {
 	return out
 }
 
-// reloadOpenDocsForGitSpaces reloads open documents and follows case renames
-// across every managed Space under gitRoot.
-func (a *App) reloadOpenDocsForGitSpaces() {
-	for _, sp := range a.gitSpaces() {
+// reloadOpenDocsForGitSpaces has the open documents of the repository at root
+// follow what it did to their files.
+func (a *App) reloadOpenDocsForGitSpaces(root string) {
+	for _, sp := range a.gitSpacesIn(root) {
 		a.followNames(sp)
 		a.reloadOpenDocsForSpace(sp)
 	}
 }
 
-// gitKeepsGlobal records pre-overwrite backups into a.bin (最近删除) across all
-// managed Spaces, resolving repository-relative paths to their owning Space.
+// gitKeepsGlobal returns what copies a file of the repository that the panel
+// shows to 最近删除 before Git replaces it, and the files it copied.
 func (a *App) gitKeepsGlobal() (kept map[string]bool, keep func(repoRel string) error) {
-	bin := a.bin
-	type spaceSnap struct {
-		id, name, root string
-		prefix         string
-	}
-	var snaps []spaceSnap
+	type place struct{ id, name, root, folder string }
+	var places []place
 	for _, sp := range a.gitSpaces() {
-		if prefix, ok := a.gitSpacePrefix(sp); ok {
-			snaps = append(snaps, spaceSnap{id: sp.ID, name: sp.Name, root: sp.Root, prefix: prefix})
-		}
+		_, folder := a.gitPlaceOf(sp)
+		places = append(places, place{sp.ID, sp.Name, sp.Root, folder})
 	}
-	now := time.Now()
+	bin, shared, now := a.bin, a.gitShares(a.gitRoot()), time.Now()
 	kept = map[string]bool{}
 	return kept, func(repoRel string) error {
-		clean := strings.TrimPrefix(path.Clean(filepath.ToSlash(repoRel)), "./")
-		clean = strings.TrimPrefix(clean, "/")
-		var best *spaceSnap
-		for i := range snaps {
-			if strings.HasPrefix(clean, snaps[i].prefix+"/") && (best == nil || len(snaps[i].prefix) > len(best.prefix)) {
-				best = &snaps[i]
+		if shared && repoRel == spacegit.SpacesManifestFile {
+			return nil // ArcMD writes it anew
+		}
+		var in *place
+		for i, p := range places {
+			if _, ok := gitPathIn(p.folder, repoRel); ok && (in == nil || len(p.folder) > len(in.folder)) {
+				in = &places[i]
 			}
 		}
-		if best == nil {
-			// Root-level file outside any Space (e.g. .gitignore / .arcmd-spaces.json):
-			// allow Git checkout/discard without failing trashbin vault resolution.
-			return nil
+		if in == nil {
+			return nil // it is in no space, as .gitignore is
 		}
-		docRel := clean[len(best.prefix)+1:]
-		entry, err := bin.AddFile(best.id, best.name, best.root, docRel, now)
-		if err == nil && entry.ID != "" {
-			kept[clean] = true
+		docRel, _ := gitPathIn(in.folder, repoRel)
+		if _, err := bin.AddFile(in.id, in.name, in.root, docRel, now); err != nil {
+			return &gitKeepError{repoRel, err}
 		}
-		return err
+		kept[repoRel] = true
+		return nil
 	}
 }

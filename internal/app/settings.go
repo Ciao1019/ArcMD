@@ -706,13 +706,14 @@ func (a *App) setDefaultSpacesDir(dir string) {
 		return
 	}
 	dir = strings.TrimSpace(dir)
+	was := a.gitMain()
 	if dir == "" {
-		if a.prefs.SpacesDir == "" {
+		if a.prefs.SpacesDir == "" || !a.gitLetsMainGo() {
 			return
 		}
 		a.prefs.SpacesDir = ""
 		a.savePrefs()
-		a.syncGitSpace()
+		a.gitMainMoved(was)
 		return
 	}
 	clean, err := filepath.Abs(dir)
@@ -725,16 +726,19 @@ func (a *App) setDefaultSpacesDir(dir string) {
 		return
 	}
 	if defClean, err := filepath.Abs(a.cfg.DocumentsDir); err == nil && clean == defClean {
-		if a.prefs.SpacesDir != "" {
+		if a.prefs.SpacesDir != "" && a.gitLetsMainGo() {
 			a.prefs.SpacesDir = ""
 			a.savePrefs()
-			a.syncGitSpace()
+			a.gitMainMoved(was)
 		}
+		return
+	}
+	if !a.gitLetsMainGo() {
 		return
 	}
 	a.prefs.SpacesDir = clean
 	a.savePrefs()
-	a.syncGitSpace()
+	a.gitMainMoved(was)
 }
 
 func (a *App) chooseDefaultSpacesDir() {
@@ -1336,11 +1340,13 @@ func (a *App) settingsSpacesKey() string {
 		fmt.Fprintf(&b, "%s|%s|%s|%s|%s|%v|%v|%v;", sp.ID, sp.Name, sp.Root, sp.Icon, sp.Symbol, isActive, sp.ExternalHistory, offline)
 	}
 	fmt.Fprintf(&b, "|%v|%d|%v|%v", a.look.systemDark, a.regularSpaceCount(), a.prefs.ExternalRemember, a.prefs.ExternalSiblingFolder)
+	fmt.Fprintf(&b, "|%d|%v", a.gitPanel.way, a.gitPanel.change.open)
 	return b.String()
 }
 
 func (a *App) settingsSpaces(pal settingsLook) {
-	settingsLead(pal, i18n.T("从 ArcMD 移除空间只删除记录，不会删除文件夹。"))
+	a.settingsGitWay(pal)
+	settingsSection(pal, i18n.T("空间列表"), i18n.T("从 ArcMD 移除空间只删除记录，不会删除文件夹。"))
 	active := a.state.ActiveSpace()
 	for i, s := range a.state.Spaces {
 		sp := s

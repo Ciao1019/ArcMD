@@ -3147,8 +3147,11 @@ type gitPalette struct {
 	rail, current, left  style.Color
 	tint, link           style.Color
 	people               [6]style.Color
+	homes                [3]style.Color // of the spaces in a small picture
 	shadow, flyingShadow style.Color
 }
+
+var gitHomes = [3]style.Color{style.Hex("#7FB8CF"), style.Hex("#D9BE9A"), style.Hex("#A9C9A4")}
 
 func gitColors(dark bool) gitPalette {
 	if dark {
@@ -3173,6 +3176,7 @@ func gitColors(dark bool) gitPalette {
 				style.Hex("#336DF4"), style.Hex("#8A5CF5"), style.Hex("#E0487A"),
 				style.Hex("#0EA5A0"), style.Hex("#E07A1F"), style.Hex("#3FA34D"),
 			},
+			homes:  gitHomes,
 			shadow: black.Alpha(0.07), flyingShadow: black.Alpha(0.28),
 		}
 	}
@@ -3197,6 +3201,7 @@ func gitColors(dark bool) gitPalette {
 			style.Hex("#336DF4"), style.Hex("#8A5CF5"), style.Hex("#E0487A"),
 			style.Hex("#0D9488"), style.Hex("#D9730D"), style.Hex("#2F9E44"),
 		},
+		homes:  gitHomes,
 		shadow: black.Alpha(0.07), flyingShadow: black.Alpha(0.28),
 	}
 }

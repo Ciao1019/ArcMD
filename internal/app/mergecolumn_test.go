@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -33,7 +32,7 @@ func columnDemo(t *testing.T, source database.SourceType, mine, theirs func(*dat
 	d.push()
 	other := t.TempDir()
 	d.must(cloneInto(d.bare, other))
-	editTasks(t, filepath.Join(other, "Personal"), theirs)
+	editTasks(t, gitSpaceIn(d.a, other), theirs)
 	gitCommitAt(t, other, "改任务表", "", "周远", d.now)
 	d.must(pushFrom(other))
 	editTasks(t, d.spaceDir(), mine)

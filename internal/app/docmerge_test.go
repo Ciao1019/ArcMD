@@ -801,7 +801,7 @@ func newDatabaseDemo(t *testing.T, mine, theirs func(root string)) *gitDemo {
 	d.push()
 	other := t.TempDir()
 	d.must(cloneInto(d.bare, other))
-	theirs(filepath.Join(other, "Personal"))
+	theirs(gitSpaceIn(d.a, other))
 	gitCommitAt(t, other, "改任务表", "", "周远", d.now)
 	d.must(pushFrom(other))
 	mine(d.spaceDir())

@@ -25,12 +25,15 @@ import (
 // gitDemo is a space with a history as the design of the panel shows it: a
 // branch left behind, commits that are not pushed, and changes. The time of
 // day is fixed, and the remote is an empty repository on this machine.
+//
+// The space has a repository of its own, as is usual, or is a folder in the one
+// all spaces share. The tests hold for both.
 type gitDemo struct {
 	t         *testing.T
 	a         *App
 	tt        *ui.Tester
-	root      string // global Git repository root (a.gitRoot())
-	spaceRoot string // Personal Space root (root(a))
+	root      string // of the repository
+	spaceRoot string // where the files of the space are
 	home      string // of a user who has set nothing for Git
 	bare      string
 	now       time.Time
@@ -45,6 +48,29 @@ const (
 	gitDemoPicture = "首页截图.png"
 	gitDemoURL     = "https://example.com/linxia/notes.git"
 )
+
+// gitTestShared has the spaces of the tests share one repository.
+var gitTestShared = os.Getenv("ARCMD_TEST_GIT") == "shared"
+
+// gitFor has the rest of the test use one of both kinds.
+func gitFor(t *testing.T, way gitOwner) {
+	was := gitTestShared
+	gitTestShared = way == gitShared
+	t.Cleanup(func() { gitTestShared = was })
+}
+
+// shareGit is what the user does who chooses that.
+func shareGit(a *App) {
+	a.gitPanel.way, a.gitPanel.chosen = gitShared, true
+	a.storeGitWay()
+}
+
+// gitSpaceIn returns where the files of the current space are in dir, a clone of
+// its repository.
+func gitSpaceIn(a *App, dir string) string {
+	_, folder := a.gitPlaceOf(a.state.ActiveSpace())
+	return filepath.Join(dir, filepath.FromSlash(folder))
+}
 
 func writeGitTestDoc(t *testing.T, dir, rel, content string) {
 	t.Helper()
@@ -129,6 +155,8 @@ var gitDemoFiles = map[string][2]map[string][]byte{}
 func (d *gitDemo) start(name string, build func()) {
 	d.t.Helper()
 	d.bare = d.t.TempDir()
+	name = fmt.Sprint(name, " ", d.root != d.spaceRoot)
+	defer d.a.findGitWay()
 	made, ok := gitDemoFiles[name]
 	if !ok {
 		build()

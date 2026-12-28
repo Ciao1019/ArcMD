@@ -236,7 +236,7 @@ func TestGitPanelRemoteConflictAndThreeWayMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := gitRemotePair(t, repoDir)
-	writeGitTestDoc(t, other, "Personal/shared.md", "REMOTE-CHANGE\nbeta\ngamma\n")
+	writeGitTestDoc(t, gitSpaceIn(a, other), "shared.md", "REMOTE-CHANGE\nbeta\ngamma\n")
 	if _, err := spacegit.CommitAll(other, "Remote edits line 1", "", "Lena", "lena@example.com"); err != nil {
 		t.Fatal(err)
 	}
@@ -307,6 +307,45 @@ func TestGitPanelRemoteConflictAndThreeWayMerge(t *testing.T) {
 }
 
 func TestGitPanelClosedSummaryAndSpaceSwitch(t *testing.T) {
+	// A space without Git takes all of that away.
+	t.Run("each", func(t *testing.T) {
+		gitFor(t, gitEach)
+		a, tt := closedSummary(t)
+		dirB := t.TempDir()
+		writeGitTestDoc(t, dirB, "b.md", "# B\n")
+		a.switchSpace(a.state.Add("Work", dirB).ID)
+		tt.Frame()
+		if a.gitPanel.snap.IsRepo || a.gitPanel.snap.Branch != "" || len(a.gitPanel.snap.Changes) != 0 {
+			t.Fatalf("expected Space A git state cleared after switching to non-repo Space B, got %+v", a.gitPanel.snap)
+		}
+		if got := a.gitBadge(); got != (gitBadge{}) {
+			t.Fatalf("expected no badge in Space B, got %+v", got)
+		}
+	})
+	// With one repository for all, it is about the other space too.
+	t.Run("shared", func(t *testing.T) {
+		gitFor(t, gitShared)
+		a, tt := closedSummary(t)
+		dirB := filepath.Join(a.gitMain(), "Work")
+		writeGitTestDoc(t, dirB, "b.md", "# B\n")
+		spB := a.state.Add("Work", dirB)
+		a.switchSpace(spB.ID)
+		a.onGitSpaceChanged(spB.ID)
+		tt.Advance(220 * time.Millisecond)
+		tt.Frame()
+		if !a.gitPanel.snap.IsRepo || a.gitPanel.snap.Branch != "feature-a" || len(a.gitPanel.snap.Changes) != 2 {
+			t.Fatalf("expected the state of both spaces (2 changes), got %+v", a.gitPanel.snap)
+		}
+		if got := a.gitBadge(); got != (gitBadge{gitBadgeChanges, 2}) {
+			t.Fatalf("expected both changes counted in Space B, got %+v", got)
+		}
+	})
+}
+
+// closedSummary is a space with a change the toolbar tells of while the panel is
+// closed.
+func closedSummary(t *testing.T) (*App, *ui.Tester) {
+	t.Helper()
 	a, tt := newTestApp(t)
 	repoDir, dirA := a.gitRoot(), root(a)
 	writeGitTestDoc(t, dirA, "a.md", "# A\n")
@@ -334,21 +373,7 @@ func TestGitPanelClosedSummaryAndSpaceSwitch(t *testing.T) {
 	if got := a.gitBadge(); got != (gitBadge{gitBadgeChanges, 1}) || !tt.HasText("1") {
 		t.Fatalf("expected the toolbar's button to count the change, got %+v, texts=%v", got, tt.Texts())
 	}
-
-	// Switching to another Space keeps the global Git summary and badge intact.
-	dirB := filepath.Join(repoDir, "Work")
-	writeGitTestDoc(t, dirB, "b.md", "# B\n")
-	spB := a.state.Add("Work", dirB)
-	a.switchSpace(spB.ID)
-	a.onGitSpaceChanged(spB.ID)
-	tt.Advance(220 * time.Millisecond)
-	tt.Frame()
-	if !a.gitPanel.snap.IsRepo || a.gitPanel.snap.Branch != "feature-a" || len(a.gitPanel.snap.Changes) != 2 {
-		t.Fatalf("expected global Git state across both spaces (2 changes), got %+v", a.gitPanel.snap)
-	}
-	if got := a.gitBadge(); got != (gitBadge{gitBadgeChanges, 2}) {
-		t.Fatalf("expected global badge=2 in Space B, got %+v", got)
-	}
+	return a, tt
 }
 
 func TestGitPanelComposerFocusStableAndRemotePrompt(t *testing.T) {
@@ -411,10 +436,10 @@ func TestGitPanelMultiConflictSequenceAbortAndBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := gitRemotePair(t, repoDir)
-	writeGitTestDoc(t, other, "Personal/first.md", "REMOTE-1\n")
-	writeGitTestDoc(t, other, "Personal/second.md", "REMOTE-2\n")
-	writeGitTestDoc(t, other, "Personal/img.png", binRem)
-	writeGitTestDoc(t, other, "Personal/extra.md", "remote extra\n")
+	writeGitTestDoc(t, gitSpaceIn(a, other), "first.md", "REMOTE-1\n")
+	writeGitTestDoc(t, gitSpaceIn(a, other), "second.md", "REMOTE-2\n")
+	writeGitTestDoc(t, gitSpaceIn(a, other), "img.png", binRem)
+	writeGitTestDoc(t, gitSpaceIn(a, other), "extra.md", "remote extra\n")
 	if _, err := spacegit.CommitAll(other, "Remote multi", "", "Lena", "l@e.com"); err != nil {
 		t.Fatal(err)
 	}

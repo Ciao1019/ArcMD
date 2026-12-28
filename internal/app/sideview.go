@@ -307,7 +307,7 @@ func (v *sideView) title(key string, icon *ui.SVG, closeTip string, close func()
 		row := ui.Row().Key(key).Style(
 			s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.PaddingStart(6), s.PaddingEnd(func() float32 { return max(1, caption()) }),
 			s.Gap(func() float32 {
-				if room() < 240 {
+				if room() < 300 {
 					return 3
 				}
 				return 7
@@ -486,7 +486,7 @@ func (v *sideView) fileRow(f sideFile) ui.Element {
 				return ""
 			}
 			return f.note()
-		}).Style(s.SingleLine(true), s.Shrink(100), s.MinWidth(0), s.FontSize(12), s.TextColor(pal.dim))
+		}).Style(s.SingleLine(true), s.Shrink(1e5), s.MinWidth(0), s.FontSize(12), s.TextColor(pal.dim))
 		ui.Box().Style(s.Grow(1))
 		ui.DynamicOn(f.change, func(ch sideChange) {
 			ui.Row().Style(s.Gap(7), s.FontSize(12.5), s.NoShrink(true), s.Align(s.Center)).Children(func() {
@@ -618,7 +618,7 @@ func (v *sideView) conflictCard(key, rel string, note func() string, get func() 
 				ui.Row().Style(s.Gap(7), s.MinWidth(0)).Children(func() {
 					ui.Text(gitFileName(rel)).Style(s.FontWeight(600), s.FixedLineHeight(18), s.SingleLine(true), s.MinWidth(0), s.Shrink(1)).TooltipTruncated()
 					if note != nil {
-						ui.Text(note).Style(s.FontSize(12), s.FixedLineHeight(18), s.SingleLine(true), s.TextColor(pal.dim), s.MinWidth(0), s.Shrink(100))
+						ui.Text(note).Style(s.FontSize(12), s.FixedLineHeight(18), s.SingleLine(true), s.TextColor(pal.dim), s.MinWidth(0), s.Shrink(1e5))
 					}
 				})
 				v.swaps(func() string { return get().says }, 0, 130, 4, s.FontSize(12), s.FixedLineHeight(17), s.SingleLine(true), s.TextColor(func() s.Color {

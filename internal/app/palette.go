@@ -652,6 +652,15 @@ func (a *App) appendCommands(out []action) []action {
 			cmd(i18n.T("Git：开启 Git"), "", func() { a.gitCommand(a.gitInitRepo) })
 		}
 	}
+	if to := gitShared; a.gitPanel.way == gitShared {
+		to = gitEach
+		cmdKey(i18n.T("Git：改为每个空间一个仓库…"), "", "git repository space 仓库 切换", func() { a.askGitWay(to, nil) })
+		if sp := a.state.ActiveSpace(); a.gitOutside(sp) {
+			cmdKey(fmt.Sprintf(i18n.T("Git：把「%s」移进主目录…"), sp.Name), "", "git move space 移动 空间", func() { a.gitCommand(func() { a.gitAskMoveIn(ui.Element{}) }) })
+		}
+	} else {
+		cmdKey(i18n.T("Git：改为所有空间共用一个仓库…"), "", "git repository space 仓库 切换", func() { a.askGitWay(to, nil) })
+	}
 	place := i18n.T("面板：移到下边")
 	if a.sideBelow() {
 		place = i18n.T("面板：移到右边")

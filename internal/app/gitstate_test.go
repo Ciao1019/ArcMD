@@ -38,30 +38,28 @@ func (d *gitDemo) held() (release func()) {
 	}
 }
 
-// another adds a second managed space inside the global Git root with one new
-// document in it.
+// another adds a space with a new document. Its own repository has another one.
 func (d *gitDemo) another(name string) *space.Space {
 	d.t.Helper()
-	dir := filepath.Join(d.root, name)
-	d.must(os.MkdirAll(dir, 0o755))
-	sp := d.a.state.Add(name, dir)
-	writeGitTestDoc(d.t, sp.Root, name+" 的草稿.md", gitLines("草稿", 3))
-	return sp
+	return d.newSpace(name, filepath.Join(filepath.Dir(d.spaceDir()), name), d.root == d.spaceDir())
 }
 
-// otherRoot switches defaultSpacesDir to a separate temporary Git root so tests
-// can exercise background operations completing after leaving a repository root.
-func (d *gitDemo) otherRoot(name string) (string, []string) {
+// elsewhere goes to a space that is not in the main folder, so that its
+// repository is another one in any case.
+func (d *gitDemo) elsewhere(name string) (dir string, told []string) {
 	d.t.Helper()
-	dir := d.t.TempDir()
-	spDir := filepath.Join(dir, name)
-	writeGitTestDoc(d.t, spDir, name+" 的文档.md", gitLines(name, 4))
-	d.must(spacegit.Init(dir))
-	writeGitTestDoc(d.t, spDir, name+" 的草稿.md", gitLines("草稿", 3))
-	sp := d.a.state.Add(name, spDir)
-	d.a.setDefaultSpacesDir(dir)
-	told := d.visit(sp)
-	return dir, told
+	dir = filepath.Join(d.t.TempDir(), name)
+	return dir, d.visit(d.newSpace(name, dir, true))
+}
+
+func (d *gitDemo) newSpace(name, dir string, own bool) *space.Space {
+	d.t.Helper()
+	if own {
+		writeGitTestDoc(d.t, dir, name+" 的文档.md", gitLines(name, 4))
+		d.must(spacegit.Init(dir))
+	}
+	writeGitTestDoc(d.t, dir, name+" 的草稿.md", gitLines("草稿", 3))
+	return d.a.state.Add(name, dir)
 }
 
 // soon waits up to a second for a text that shows for a while only.
@@ -114,9 +112,36 @@ func (d *gitDemo) titles() []string {
 	return titles
 }
 
-// Switching between Spaces keeps the global Git panel, its uncommitted changes
-// across all Spaces, and its commit composer unified.
+// Not only the user goes to another space. Whatever did, the panel shows and
+// changes the one that is open.
 func TestGitPanelFollowsTheSpace(t *testing.T) {
+	gitFor(t, gitEach)
+	d := newGitDemo(t)
+	d.changes(3)
+	d.show()
+	first := d.a.state.ActiveSpace()
+	d.a.gitToast("已经做完", "", "撤销", func() {})
+	work := d.another("工作")
+	d.visit(work)
+	d.has("工作 的草稿")
+	d.lacks("整理上线安排", "发布清单", "已经做完")
+	d.fill("提交说明", "写了草稿")
+	d.press("提交")
+	if tl, err := spacegit.BuildTimeline(work.Root, 5); err != nil || tl.Nodes[len(tl.Nodes)-1].Title != "写了草稿" {
+		t.Fatalf("expected the commit in the space that is open, got %+v %v", tl.Nodes, err)
+	}
+	if snap, err := spacegit.Status(first.Root); err != nil || len(snap.Changes) != 3 {
+		t.Fatalf("expected the changes of the other space left alone, got %+v %v", snap.Changes, err)
+	}
+	d.a.removeSpace(work.ID)
+	d.settle()
+	settleGit(d.tt)
+	d.has("整理上线安排", "发布清单")
+}
+
+// Spaces that share a repository have one panel, with the changes in all of them.
+func TestGitPanelOfSpacesThatShare(t *testing.T) {
+	gitFor(t, gitShared)
 	d := newGitDemo(t)
 	d.changes(3)
 	d.show()
@@ -128,15 +153,15 @@ func TestGitPanelFollowsTheSpace(t *testing.T) {
 	d.fill("提交说明", "写了草稿")
 	d.press("提交")
 	if tl, err := spacegit.BuildTimeline(d.root, 5); err != nil || tl.Nodes[len(tl.Nodes)-1].Title != "写了草稿" {
-		t.Fatalf("expected the commit in the global repository, got %+v %v", tl.Nodes, err)
+		t.Fatalf("expected the commit in the shared repository, got %+v %v", tl.Nodes, err)
 	}
 	if snap, err := spacegit.Status(d.root); err != nil || len(snap.Changes) != 0 {
 		t.Fatalf("expected changes across all spaces committed together, got %+v %v", snap.Changes, err)
 	}
 }
 
-// A push or a pull goes on when the repository root changes, and shows again
-// when coming back.
+// A push or a pull goes on when the user goes to a space with another repository,
+// and shows again when they come back.
 func TestGitGoesOnInAnotherSpace(t *testing.T) {
 	leave := func(t *testing.T, run func(d *gitDemo)) (d *gitDemo, firstRoot string, first *space.Space, end func()) {
 		d = newGitDemo(t)
@@ -146,7 +171,7 @@ func TestGitGoesOnInAnotherSpace(t *testing.T) {
 		d.a.gitPanel.background = func(w func() func()) { held = w }
 		run(d)
 		d.a.gitPanel.background = nil
-		d.otherRoot("工作")
+		d.elsewhere("工作")
 		d.has("工作 的草稿")
 		d.lacks("正在推送", "正在拉取")
 		return d, firstRoot, first, func() {
@@ -154,49 +179,44 @@ func TestGitGoesOnInAnotherSpace(t *testing.T) {
 			settleGit(d.tt)
 		}
 	}
-	backTo := func(d *gitDemo, firstRoot string, first *space.Space) {
-		d.a.setDefaultSpacesDir(firstRoot)
-		d.visit(first)
-	}
 	pull := func(d *gitDemo) { d.theirs(); d.a.gitPull() }
 	refused := func(d *gitDemo) { d.theirs(); d.a.gitPush() }
 
 	t.Run("pushes", func(t *testing.T) {
 		d, firstRoot, first, end := leave(t, func(d *gitDemo) { d.a.gitPush() })
-		otherDir := d.a.gitRoot()
-		backTo(d, firstRoot, first)
+		other := d.a.state.ActiveSpace()
+		d.visit(first)
 		d.has("正在推送", "取消")
-		d.a.setDefaultSpacesDir(otherDir)
-		d.settle()
+		d.visit(other)
 		end()
 		if head, err := spacegit.Status(firstRoot); err != nil || d.remoteHead("main") != head.HeadHash {
 			t.Fatalf("not pushed: %v", err)
 		}
-		backTo(d, firstRoot, first)
+		d.visit(first)
 		d.lacks("正在推送", "推送失败")
 	})
 	t.Run("pulls", func(t *testing.T) {
-		d, firstRoot, first, end := leave(t, pull)
+		d, _, first, end := leave(t, pull)
 		end()
-		backTo(d, firstRoot, first)
+		d.visit(first)
 		d.has("调整灰度时间")
 	})
 	t.Run("stops", func(t *testing.T) {
-		d, firstRoot, first, end := leave(t, pull)
-		backTo(d, firstRoot, first)
+		d, _, first, end := leave(t, pull)
+		d.visit(first)
 		d.press("取消")
 		d.has("正在取消…")
 		end()
 		d.lacks("正在取消…", "调整灰度时间", "拉取失败")
 	})
 	t.Run("stops with the app", func(t *testing.T) {
-		d, firstRoot, first, end := leave(t, pull)
+		d, _, first, end := leave(t, pull)
 		closed := false
 		if !d.a.waitForGit(func() { closed = true }) {
 			t.Fatal("expected to wait")
 		}
 		end()
-		backTo(d, firstRoot, first)
+		d.visit(first)
 		d.lacks("调整灰度时间")
 		if !closed {
 			t.Fatal("still waiting")
@@ -208,8 +228,8 @@ func TestGitGoesOnInAnotherSpace(t *testing.T) {
 		d.has("推送失败。远端有这台电脑还没有的提交，先拉取，再推送。")
 	})
 	t.Run("fails after the return", func(t *testing.T) {
-		d, firstRoot, first, end := leave(t, refused)
-		backTo(d, firstRoot, first)
+		d, _, first, end := leave(t, refused)
+		d.visit(first)
 		end()
 		d.has("推送失败", "远端有这台电脑还没有的提交，先拉取，再推送。")
 		if !d.offers("拉取") || d.offers("重试") {
@@ -217,20 +237,20 @@ func TestGitGoesOnInAnotherSpace(t *testing.T) {
 		}
 	})
 	t.Run("does not overwrite", func(t *testing.T) {
-		d, firstRoot, first, end := leave(t, pull)
-		otherDir := d.a.gitRoot()
+		d, _, first, end := leave(t, pull)
+		other := d.a.state.ActiveSpace()
 		d.write("Welcome.md", "刚刚写的\n")
 		end()
 		d.has("拉取失败。拉取会更新文件夹里的文档，要先把现在的内容提交下来。")
 		if d.read("Welcome.md") != "刚刚写的\n" {
 			t.Fatal("overwritten")
 		}
-		backTo(d, firstRoot, first)
+		d.visit(first)
 		end = d.held()
 		d.a.gitPanel.snap.Changes = nil // it does not know them yet
 		d.a.gitPull()
-		d.a.setDefaultSpacesDir(otherDir)
-		backTo(d, firstRoot, first)
+		d.visit(other)
+		d.visit(first)
 		end()
 		d.has("拉取失败", "拉取会更新文件夹里的文档，要先把现在的内容提交下来。")
 		d.lacks("打开远端设置")
@@ -273,16 +293,11 @@ func TestGitTellsHowItEndedElsewhere(t *testing.T) {
 		d.a.gitResolve(gitDemoPicture)
 		settleMerge(d.tt)
 	}
-	var emptyRoot string
 	for want, test := range map[string]struct{ before, run, after func(d *gitDemo) }{
-		"开启 Git 失败。": {func(d *gitDemo) {
-			emptyRoot = t.TempDir()
-			d.a.setDefaultSpacesDir(emptyRoot)
-			d.visit(d.a.state.Add("空的", filepath.Join(emptyRoot, "空的")))
-		},
+		"开启 Git 失败。": {func(d *gitDemo) { d.visit(d.a.state.Add("空的", t.TempDir())) },
 			func(d *gitDemo) { d.a.gitInitRepo() },
 			func(d *gitDemo) {
-				d.must(os.Mkdir(filepath.Join(emptyRoot, ".gitignore"), 0o755))
+				d.must(os.Mkdir(filepath.Join(d.a.state.Spaces[len(d.a.state.Spaces)-2].Root, ".gitignore"), 0o755))
 			}},
 		"新建分支失败。": {nothing,
 			func(d *gitDemo) { d.a.gitPanel.branchName = "想法"; d.a.gitCreateBranch() },
@@ -325,7 +340,7 @@ func TestGitTellsHowItEndedElsewhere(t *testing.T) {
 			settleGit(d.tt)
 			release := d.held()
 			test.run(d)
-			d.otherRoot("工作")
+			d.elsewhere("工作")
 			d.lacks(want)
 			test.after(d)
 			release()
@@ -362,20 +377,19 @@ func TestGitCommitIsPushedFromAnotherSpace(t *testing.T) {
 					if when != "after it" {
 						d.a.gitReload()
 					}
-					_, told = d.otherRoot("工作")
+					_, told = d.elsewhere("工作")
 				} else {
 					release := d.held()
 					d.a.gitSubmitCommit()
-					_, _ = d.otherRoot("工作")
+					_, _ = d.elsewhere("工作")
 					if when == "and back" {
-						d.a.setDefaultSpacesDir(firstRoot)
 						d.visit(first)
 					}
 					release()
 					told = d.tt.Texts()
 				}
 				const why = "远端有这台电脑还没有的提交，先拉取，再推送。"
-				if slices.Contains(told, "推送失败。"+why) != (refused && when != "and back") {
+				if slices.Contains(told, "「"+d.a.gitNameOf(d.root)+"」推送失败。"+why) != (refused && when != "and back") {
 					t.Fatalf("told %v", told)
 				}
 				snap, err := spacegit.Status(firstRoot)
@@ -383,7 +397,6 @@ func TestGitCommitIsPushedFromAnotherSpace(t *testing.T) {
 				if len(snap.Changes) != 0 || (d.remoteHead("main") == snap.HeadHash) == refused {
 					t.Fatalf("%d changes left, the remote is at %s, we are at %s", len(snap.Changes), d.remoteHead("main"), snap.HeadHash)
 				}
-				d.a.setDefaultSpacesDir(firstRoot)
 				d.visit(first)
 				if when == "and back" && refused {
 					d.has("推送失败", why)
@@ -407,13 +420,12 @@ func TestGitCommitIsPushedAfterTheReturn(t *testing.T) {
 	d := newGitDemo(t)
 	d.changes(3)
 	d.show()
-	firstRoot, first := d.root, d.a.state.ActiveSpace()
+	first := d.a.state.ActiveSpace()
 	d.a.gitPanel.pushAfter = true
 	var works []func() func()
 	d.a.gitPanel.background = func(w func() func()) { works = append(works, w) }
 	d.a.gitSubmitCommit()
-	d.otherRoot("工作")
-	d.a.setDefaultSpacesDir(firstRoot)
+	d.elsewhere("工作")
 	d.visit(first)
 	for range len(works) { // the commit, and what the panel reads since
 		works[0]()()
@@ -441,7 +453,7 @@ func TestGitTellsOfAFailureWhenTheSpaceIsLeftAtOnce(t *testing.T) {
 		run(d.a)
 		d.tt.Frame()
 		d.lacks(what + "失败")
-		if _, told := d.otherRoot("工作"); !slices.Contains(told, what+"失败。没有找到这个仓库，请检查地址有没有写错。") {
+		if _, told := d.elsewhere("工作"); !slices.Contains(told, "「"+d.a.gitNameOf(d.root)+"」"+what+"失败。没有找到这个仓库，请检查地址有没有写错。") {
 			t.Errorf("told %v", told)
 		}
 	}
@@ -614,12 +626,26 @@ func TestGitStartWithLargeFiles(t *testing.T) {
 }
 
 func TestGitExternalSpace(t *testing.T) {
-	d := newGitDemo(t)
-	d.show()
-	d.visit(d.a.state.EnsureExternal("外部空间", t.TempDir()))
-	// Viewing the external space still keeps the global Spaces repository panel accessible.
-	d.has("整理上线安排")
-	d.lacks("这个空间不能开启 Git")
+	t.Run("each", func(t *testing.T) {
+		gitFor(t, gitEach)
+		d := newGitDemo(t)
+		d.show()
+		d.visit(d.a.state.EnsureExternal("外部空间", t.TempDir()))
+		d.has("这个空间不能开启 Git")
+		d.lacks("先设置远端…", "整理上线安排")
+		if d.offers("开启 Git") {
+			t.Fatal("offers what it says is not possible")
+		}
+	})
+	// It has no repository, and the one of the others can still be used.
+	t.Run("shared", func(t *testing.T) {
+		gitFor(t, gitShared)
+		d := newGitDemo(t)
+		d.show()
+		d.visit(d.a.state.EnsureExternal("外部空间", t.TempDir()))
+		d.has("整理上线安排", "所有空间")
+		d.lacks("这个空间不能开启 Git")
+	})
 }
 
 // A repository that is made anew has nothing of the one before.
@@ -1488,8 +1514,8 @@ func TestGitOpenDocumentsGoByTheirNewNames(t *testing.T) {
 	_, err := git.PlainClone(dir, false, &git.CloneOptions{URL: d.bare})
 	d.must(err)
 	for from, to := range map[string]string{"Welcome.md": "welcome.md", "Journal": "journal"} {
-		d.must(os.Rename(filepath.Join(dir, "Personal", from), filepath.Join(dir, "Personal", "between")))
-		d.must(os.Rename(filepath.Join(dir, "Personal", "between"), filepath.Join(dir, "Personal", to)))
+		d.must(os.Rename(filepath.Join(gitSpaceIn(d.a, dir), from), filepath.Join(gitSpaceIn(d.a, dir), "between")))
+		d.must(os.Rename(filepath.Join(gitSpaceIn(d.a, dir), "between"), filepath.Join(gitSpaceIn(d.a, dir), to)))
 	}
 	_, err = spacegit.CommitAll(dir, "改了名字的大小写", "", "", "")
 	d.must(err)
@@ -1869,7 +1895,9 @@ func TestGitDiscardOfANewFileIsShown(t *testing.T) {
 			var other *space.Space
 			if away {
 				other = d.another("别的")
-				d.commit("新建别的空间", "", "林夏", d.now)
+				if gitTestShared {
+					d.commit("新建别的空间", "", "林夏", d.now)
+				}
 			}
 			d.changes(2)
 			d.write("稿子.md", "# 稿子\n\n![图](稿子.assets/图.png)\n")
@@ -1927,12 +1955,13 @@ func TestGitUndoOfADiscardEnds(t *testing.T) {
 }
 
 func TestGitRemoteSettingsGoToTheirSpace(t *testing.T) {
+	gitFor(t, gitEach) // gitway_test.go is about the other one's remote
 	d := newGitDemo(t)
 	d.show()
 	firstRoot := d.root
 	d.a.openGitRemoteModal()
 	d.settle()
-	otherDir, _ := d.otherRoot("工作")
+	otherDir, _ := d.elsewhere("工作")
 	d.a.gitPanel.remote.url = d.bare
 	d.a.submitGitRemote()
 	d.settle()
@@ -2015,7 +2044,7 @@ func TestGitRemoteSettingsSavedTwice(t *testing.T) {
 		work()()
 	}
 	d.settle()
-	if cfg := d.a.loadGitRemoteConfig(d.a.state.ActiveSpace()); cfg.URL != "https://example.com/second.git" || cfg.Token != "second" {
+	if cfg := d.a.loadGitRemoteConfig(); cfg.URL != "https://example.com/second.git" || cfg.Token != "second" {
 		t.Fatalf("it has the address %q and the token of the %s", cfg.URL, cfg.Token)
 	}
 }
@@ -2033,6 +2062,7 @@ func (d *gitDemo) gitSignIn(id string) (kinds []string) {
 
 // A token or a passphrase that is no longer used does not stay on the disk.
 func TestGitRemoteKeepsOnlyTheSignInInUse(t *testing.T) {
+	gitFor(t, gitEach) // gitway_test.go is about the other one's remote
 	d := newGitDemo(t)
 	d.show()
 	d.a.openGitRemoteModal()
@@ -2041,7 +2071,7 @@ func TestGitRemoteKeepsOnlyTheSignInInUse(t *testing.T) {
 	d.a.gitPanel.remote.url = d.bare
 	d.a.gitPanel.remote.username, d.a.gitPanel.remote.token = "linxia", "secret-token"
 	d.press("保存")
-	if got := d.gitSignIn(gitGlobalKey); !slices.Equal(got, []string{"auth", "remote-url", "token", "user"}) {
+	if got := d.gitSignIn(d.a.gitKeyOf(d.root)); !slices.Equal(got, []string{"auth", "remote-url", "token", "user"}) {
 		t.Fatalf("with a token it keeps %q", got)
 	}
 	d.a.openGitRemoteModal()
@@ -2049,32 +2079,32 @@ func TestGitRemoteKeepsOnlyTheSignInInUse(t *testing.T) {
 	d.press("SSH 密钥")
 	d.a.gitPanel.remote.sshKeyPath, d.a.gitPanel.remote.sshPass = "id_test", "secret-pass"
 	d.press("保存")
-	if got := d.gitSignIn(gitGlobalKey); !slices.Equal(got, []string{"auth", "remote-url", "ssh-pass", "ssh-path"}) {
+	if got := d.gitSignIn(d.a.gitKeyOf(d.root)); !slices.Equal(got, []string{"auth", "remote-url", "ssh-pass", "ssh-path"}) {
 		t.Fatalf("with a key it keeps %q", got)
 	}
 	d.a.openGitRemoteModal()
 	d.settle()
 	d.press("不用登录")
 	d.press("保存")
-	if got := d.gitSignIn(gitGlobalKey); !slices.Equal(got, []string{"auth", "remote-url"}) {
+	if got := d.gitSignIn(d.a.gitKeyOf(d.root)); !slices.Equal(got, []string{"auth", "remote-url"}) {
 		t.Fatalf("without signing in it keeps %q", got)
 	}
 }
 
-// Legacy per-space sign-in secrets are still cleaned up when a space is
-// removed, while the global repository sign-in stays intact.
+// What a space needs to sign in goes with it, and that of the others stays.
 func TestGitRemovedSpaceForgetsTheSignIn(t *testing.T) {
+	gitFor(t, gitEach) // gitway_test.go is about the other one's remote
 	d := newGitDemo(t)
 	d.show()
 	d.a.gitPanel.remote = gitRemoteModalState{
-		open: true, repoRoot: d.root, url: d.bare, authType: spacegit.AuthHTTPSToken, username: "linxia", token: "secret-token",
+		open: true, repoRoot: d.root, key: d.a.gitKeyOf(d.root), url: d.bare, authType: spacegit.AuthHTTPSToken, username: "linxia", token: "secret-token",
 		tests: d.a.gitPanel.remote.tests,
 	}
 	d.a.submitGitRemote()
 
 	ctl, menu := d.another("一"), d.another("二")
 	for _, sp := range []*space.Space{ctl, menu} {
-		d.must(d.a.gitSecrets().Set(gitSecretKey(sp.ID, "token"), []byte("legacy-token")))
+		d.must(d.a.gitSecrets().Set(gitSecretKey(sp.ID, "token"), []byte("its-token")))
 		if len(d.gitSignIn(sp.ID)) == 0 {
 			t.Fatal("nothing was saved")
 		}
@@ -2089,8 +2119,8 @@ func TestGitRemovedSpaceForgetsTheSignIn(t *testing.T) {
 			t.Errorf("%s is gone, %q are not", sp.Name, got)
 		}
 	}
-	if got := d.gitSignIn(gitGlobalKey); !slices.Contains(got, "token") {
-		t.Errorf("global repository sign-in lost token: %q", got)
+	if got := d.gitSignIn(d.a.gitKeyOf(d.root)); !slices.Contains(got, "token") {
+		t.Errorf("the other repository lost its token: %q", got)
 	}
 }
 
@@ -2450,21 +2480,27 @@ func TestGitReadsWhatChangedAtTheEnd(t *testing.T) {
 	}
 }
 
-// When a space's folder is relocated outside the main Spaces directory, the
-// global Git panel stays open and offers to move it back into the main folder.
+// The panel of a space is that of the folder it has now.
 func TestGitPanelOfASpaceWithAnotherFolder(t *testing.T) {
-	d := newGitDemo(t)
-	d.show()
-	id, origSpaceRoot := d.a.state.ActiveSpace().ID, d.spaceRoot
-	if !d.a.applySpaceFolderRelocation(id, t.TempDir()) {
-		t.Fatalf("setup: %q", d.a.notices)
+	for way, away := range map[gitOwner][]string{
+		gitEach:   {"「Personal」还没有开启 Git", "开启 Git", "每个空间一个仓库"},
+		gitShared: {"「Personal」还没有开启 Git", "开启 Git", "「Personal」不在主目录里，用自己的仓库"},
+	} {
+		gitFor(t, way)
+		d := newGitDemo(t)
+		d.show()
+		id, home := d.a.state.ActiveSpace().ID, d.spaceRoot
+		if !d.a.applySpaceFolderRelocation(id, t.TempDir()) {
+			t.Fatalf("setup: %q", d.a.notices)
+		}
+		d.settle()
+		d.has(away...)
+		d.lacks("检查点")
+		if !d.a.applySpaceFolderRelocation(id, home) {
+			t.Fatalf("setup: %q", d.a.notices)
+		}
+		d.settle()
+		d.has("检查点", "推送")
+		d.lacks(away[:2]...)
 	}
-	d.settle()
-	d.has("检查点", "不在主目录内，未纳入 Git", "迁入主目录")
-	if !d.a.applySpaceFolderRelocation(id, origSpaceRoot) {
-		t.Fatalf("setup: %q", d.a.notices)
-	}
-	d.settle()
-	d.has("检查点", "推送")
-	d.lacks("不在主目录内，未纳入 Git")
 }

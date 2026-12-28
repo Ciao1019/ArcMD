@@ -87,6 +87,7 @@ func (a *App) keepMerges() error {
 func (a *App) dropKeptMerges() {
 	a.keptMerges = slices.DeleteFunc(a.keptMerges, func(k keptMerge) bool {
 		m := &docMerge{a: a, source: k.Source, space: a.state.Get(k.Space), rel: k.Rel}
+		m.repo, _ = a.gitPlaceOf(m.space)
 		m.cloud.ConflictCopyPath = k.Copy
 		return m.space == nil || m.known() && !m.waits()
 	})

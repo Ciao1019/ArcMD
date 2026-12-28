@@ -22,11 +22,8 @@ import (
 // gitWrites reports whether an operation of the panel runs that may change
 // files of sp. A push does not.
 func (a *App) gitWrites(sp *space.Space) bool {
-	if !a.gitManagedSpace(sp) {
-		return false
-	}
 	p := &a.gitPanel
-	root := a.gitRoot()
+	root, _ := a.gitPlaceOf(sp)
 	busy := p.busy
 	if p.repoRoot != root {
 		busy = p.away[root].busy
@@ -45,30 +42,22 @@ func spaceAway(sp *space.Space) error {
 // another version of it. During an operation of the panel that is not known
 // yet, nor is it while the whole folder is away, and all of them count.
 func (a *App) awayFiles(sp *space.Space, rels ...string) map[string]bool {
-	if sp == nil || sp.IsExternal() || len(rels) == 0 || !a.gitManagedSpace(sp) {
+	root, folder := a.gitPlaceOf(sp)
+	if root == "" || len(rels) == 0 {
 		return nil
 	}
 	if !a.gitWrites(sp) && spaceAway(sp) == nil {
-		root := a.gitRoot()
-		repoRels := make([]string, 0, len(rels))
-		back := make(map[string]string, len(rels))
+		var there []string
 		for _, rel := range rels {
-			if repoRel, ok := a.gitRepoRel(sp, rel); ok {
-				repoRels = append(repoRels, repoRel)
-				back[repoRel] = rel
+			there = append(there, gitPath(folder, rel))
+		}
+		away := map[string]bool{}
+		for at := range spacegit.Elsewhere(root, there) {
+			if rel, ok := gitPathIn(folder, at); ok {
+				away[rel] = true
 			}
 		}
-		found := spacegit.Elsewhere(root, repoRels)
-		if len(found) == 0 {
-			return nil
-		}
-		out := make(map[string]bool, len(found))
-		for repoRel := range found {
-			if rel, ok := back[repoRel]; ok {
-				out[rel] = true
-			}
-		}
-		return out
+		return away
 	}
 	all := make(map[string]bool, len(rels))
 	for _, rel := range rels {
@@ -108,7 +97,7 @@ func (a *App) notRenamed(sp *space.Space, events []mygo.FileEvent) []mygo.FileEv
 // document does so itself (closeMissing).
 func (a *App) forgetMissing(sp *space.Space, rels []string) {
 	p := &a.gitPanel
-	if a.gitManagedSpace(sp) && p.running[a.gitRoot()] > 0 {
+	if root, _ := a.gitPlaceOf(sp); p.running[root] > 0 {
 		p.missed[sp.ID] = append(p.missed[sp.ID], rels...)
 		return
 	}
@@ -179,17 +168,11 @@ func (a *App) dropMissingPins(sp *space.Space, tree []*vault.Node) {
 	}
 	away := a.awayFiles(sp, missing...)
 	if len(away) == len(missing) {
-		if p.running[a.gitRoot()] == 0 && p.awayPins != nil {
+		if root, _ := a.gitPlaceOf(sp); p.running[root] == 0 && p.awayPins != nil {
 			p.awayPins[sp.ID] = asked
 		}
 		return
 	}
 	sp.Pins = slices.DeleteFunc(sp.Pins, func(rel string) bool { return slices.Contains(missing, rel) && !away[rel] })
 	a.saveState()
-}
-
-func (a *App) forgetGoneAllGitSpaces() {
-	for _, sp := range a.gitSpaces() {
-		a.forgetGone(sp)
-	}
 }

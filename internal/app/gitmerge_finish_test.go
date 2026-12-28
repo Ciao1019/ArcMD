@@ -117,7 +117,7 @@ func gitMerge(t *testing.T) waitingMerge {
 	must(err)
 	_, err = git.PlainClone(other, false, &git.CloneOptions{URL: bare})
 	must(err)
-	writeGitTestDoc(t, other, "Personal/Welcome.md", mergeRemote)
+	writeGitTestDoc(t, gitSpaceIn(a, other), "Welcome.md", mergeRemote)
 	_, err = spacegit.CommitAll(other, "Remote edit", "", "Lena", "lena@example.com")
 	must(err)
 	_, err = spacegit.Push(context.Background(), other, origin)
@@ -130,6 +130,7 @@ func gitMerge(t *testing.T) waitingMerge {
 	a.openGitPanel()
 	a.gitPull()
 	settleGit(tt)
+	_, folder := a.gitPlaceOf(a.state.ActiveSpace())
 	return waitingMerge{a, tt, a.gitPanelConflictCount, func() string {
 		repo, err := git.PlainOpen(repoDir)
 		must(err)
@@ -137,7 +138,7 @@ func gitMerge(t *testing.T) waitingMerge {
 		must(err)
 		commit, err := repo.CommitObject(head.Hash())
 		must(err)
-		file, err := commit.File("Personal/Welcome.md")
+		file, err := commit.File(gitPath(folder, "Welcome.md"))
 		must(err)
 		text, err := file.Contents()
 		must(err)
@@ -614,9 +615,17 @@ func failWrites(t *testing.T, a *App) (restore func()) {
 		t.Fatal(err)
 	}
 	dir := sp.Root
-	sp.Root = filepath.Join(blocker, "space")
-	return func() {
+	goes := func(dir string) {
 		sp.Root = dir
+		// The repository is the same one nevertheless.
+		a.gitPanel.repoRoot, _ = a.gitPlaceOf(sp)
+		for _, m := range a.merges {
+			m.repo = a.gitPanel.repoRoot
+		}
+	}
+	goes(filepath.Join(blocker, "space"))
+	return func() {
+		goes(dir)
 		a.invalidateConflictsCache()
 	}
 }

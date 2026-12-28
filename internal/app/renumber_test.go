@@ -197,7 +197,10 @@ func TestSyncThatBreaksOffNumbersRecordsApart(t *testing.T) {
 func (d *gitDemo) numbered() (other string, add func(root, title, who string, at time.Time)) {
 	d.t.Helper()
 	const file = "Tasks.db.md"
-	_, _ = d.a.writeGitSpacesManifest()
+	if gitTestShared {
+		_, err := d.a.writeGitSpacesManifest()
+		d.must(err)
+	}
 	store := database.NewStore(d.spaceRoot, file, database.NewDefault("Tasks", database.SourceConfig{Type: database.SourceFolder}))
 	d.must(store.AddProperty(database.Property{ID: "no", Key: "no", Name: "No", Type: database.PropUniqueID, UniqueID: &database.UniqueIDConfig{Prefix: "T", Next: 1}}))
 	text, err := store.EncodeMarkdown(d.now)
@@ -209,7 +212,7 @@ func (d *gitDemo) numbered() (other string, add func(root, title, who string, at
 	d.must(cloneInto(d.bare, other))
 	return other, func(repoDir, title, who string, at time.Time) {
 		d.t.Helper()
-		spDir := filepath.Join(repoDir, "Personal")
+		spDir := gitSpaceIn(d.a, repoDir)
 		st, err := database.Open(spDir, file, nil)
 		d.must(err)
 		_, err = st.CreateRecord(title, nil, "Text of "+title)
@@ -263,7 +266,7 @@ func TestGitMergeNumbersRecordsApartAfterAConflict(t *testing.T) {
 			d := newGitDemo(t)
 			other, add := d.numbered()
 			change := func(repoDir, who, to string, at time.Time) {
-				spDir := filepath.Join(repoDir, "Personal")
+				spDir := gitSpaceIn(d.a, repoDir)
 				text, err := vault.Read(spDir, "Tasks/Alpha.md")
 				d.must(err)
 				writeGitTestDoc(t, spDir, "Tasks/Alpha.md", strings.Replace(text, "Text of Alpha", to, 1))

@@ -197,7 +197,8 @@ type docMerge struct {
 	source  mergeSource
 	space   *space.Space
 	rel     string
-	repoRel string
+	repoRel string // where rel is in the repository
+	repo    string // the root of it
 	cloud   persistedConflict
 	doc     place // the document, which may have been moved since
 	onto    place // the document whose page it takes, none for the space's home
@@ -235,7 +236,11 @@ type docMerge struct {
 // folds away.
 func (a *App) mergeAt(c conflict) *docMerge {
 	for _, m := range a.merges {
-		if !m.ended && m.source == c.source && m.space == c.space && m.rel == c.rel && m.cloud.ConflictCopyPath == c.cloud.ConflictCopyPath {
+		same := m.space == c.space && m.rel == c.rel
+		if c.source == mergeGit {
+			same = m.repo == a.gitRoot() && m.gitPath() == c.repoRel
+		}
+		if !m.ended && m.source == c.source && same && m.cloud.ConflictCopyPath == c.cloud.ConflictCopyPath {
 			return m
 		}
 	}
@@ -260,7 +265,7 @@ func (a *App) openMerge(d *document) *docMerge {
 	onto := placeOfDoc(d)
 	for _, m := range a.merges {
 		switch {
-		case !m.open || m.onto != onto:
+		case !m.open || m.onto != onto || m.source == mergeGit && m.repo != a.gitRoot():
 		case d == nil:
 			if m.space == a.state.ActiveSpace() || m.space != nil && m.space.ID == gitGlobalKey {
 				return m
@@ -283,7 +288,7 @@ func placeOfDoc(d *document) place {
 // known reports whether the app knows what is left to decide about the file.
 // What a pull left is known once the repository was read.
 func (m *docMerge) known() bool {
-	return m.source != mergeGit || m.a.gitPanel.snap.IsRepo
+	return m.source != mergeGit || m.repo == m.a.gitRoot() && m.a.gitPanel.snap.IsRepo
 }
 
 // dropMerges forgets the merges that have nothing left to decide.
@@ -357,8 +362,8 @@ func (a *App) followMerges(fromID, from, toID, to string) {
 		case m.source == mergeDisk, m.space == sp && vault.Spelling(sp.Root, m.rel) == m.doc.rel:
 			m.space, m.rel = sp, m.doc.rel
 			if m.source == mergeGit {
-				if repoRel, ok := a.gitRepoRel(m.space, m.rel); ok {
-					m.repoRel = repoRel
+				if root, folder := a.gitPlaceOf(sp); root == m.repo {
+					m.repoRel = gitPath(folder, m.rel)
 				}
 			}
 			if m.files != nil {
@@ -474,13 +479,24 @@ func (m *docMerge) covered() *editor.Editor {
 	return nil
 }
 
+// mergesMove has the merges of a pull go to the repository that sp belongs to
+// after its folder changed. They wait on there if it is the same one.
+func (a *App) mergesMove(sp *space.Space) {
+	for _, m := range a.merges {
+		if m.source == mergeGit && m.space == sp {
+			root, folder := a.gitPlaceOf(sp)
+			m.repo, m.repoRel = root, gitPath(folder, m.rel)
+		}
+	}
+}
+
 // waits reports whether there still is something to decide.
 func (m *docMerge) waits() bool {
 	a := m.a
 	switch m.source {
 	case mergeGit:
 		_, ok := a.gitConflictAt(m.gitPath())
-		return ok
+		return ok && m.repo == a.gitRoot()
 	case mergeDisk:
 		// It is another one when both sides began with another text.
 		d := a.residentDocument(m.space.ID, m.rel)
@@ -576,6 +592,9 @@ func (a *App) settle(c conflict, d *document, came bool) {
 		a.merges = append(a.merges, m)
 	} else if c.repoRel != "" {
 		m.repoRel = c.repoRel
+	}
+	if c.source == mergeGit {
+		m.repo = a.gitRoot()
 	}
 	m.cloud, m.failed, m.onto, m.came = c.cloud, "", placeOfDoc(d), came
 	m.changed = m.by()
@@ -1885,7 +1904,7 @@ func (w *mergeWhole) text(m *docMerge) string {
 // user has gone elsewhere since.
 func (m *docMerge) readWhole(done func()) {
 	a, cloud, asked := m.a, m.cloud, m.a.reviewAsked
-	root, gitRoot, rel, copy, hash := m.space.Root, a.gitRoot(), m.rel, cloud.ConflictCopyPath, ""
+	root, repo, rel, copy, hash := m.space.Root, m.repo, m.rel, cloud.ConflictCopyPath, ""
 	if m.source == mergeGit {
 		pm := a.gitPanel.snap.PendingMerge
 		if pm == nil {
@@ -1914,7 +1933,7 @@ func (m *docMerge) readWhole(done func()) {
 		case err != nil:
 		case hash != "":
 			var v *spacegit.Versions
-			if v, err = spacegit.OpenVersions(gitRoot, hash); err == nil {
+			if v, err = spacegit.OpenVersions(repo, hash); err == nil {
 				w.sides[1].data, w.sides[1].exists, err = v.New(theirs)
 			}
 		case copy != "":
