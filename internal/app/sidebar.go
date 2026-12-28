@@ -2907,8 +2907,9 @@ func (a *App) spaceEditMenu(m *editor.PopupMenu, sp *space.Space) {
 }
 
 // spaceBar is the foot of the sidebar, as Arc's: the library at the left,
-// the spaces spread evenly across the middle (scrolling when they do not
-// fit), the chosen one bright and the others faint, and + at the right.
+// the spaces spread evenly across the middle (closer together when there are
+// many, and scrolling when they still do not fit), the chosen one bright and
+// the others faint, and + at the right.
 func (a *App) spaceBar() {
 	a.spaceBarContents()
 }
@@ -2958,9 +2959,44 @@ func (a *App) spaceBarContents() {
 		list := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.Height(36)).Key("space-list").
 			FocusGroup(ui.Horizontal).TrackScroll(a.spaceScroll.Track()).Scrollbars(false)
 		size := list.Size()
+		// How many icons the row has, with the draft of a new space.
+		count := func() int {
+			a.watchModel()
+			if isDraft() {
+				return len(a.state.Spaces) + 1
+			}
+			return len(a.state.Spaces)
+		}
+		slot := func() float32 { w, _ := spaceSlots(count(), size.Get().Width); return w }
+		gap := func() float32 { _, g := spaceSlots(count(), size.Get().Width); return g }
+		// reveal scrolls the row as little as shows the icon at i clear of
+		// the faded ends.
+		reveal := func(i int) {
+			step, w := slot()+gap(), size.Peek().Width
+			x, end := float32(i)*step, max(0, float32(count())*step-gap()-w)
+			at := min(max(a.spaceScroll.X(), x+slot()+spaceRowFade-w), x-spaceRowFade)
+			a.spaceScroll.ScrollTo(min(max(at, 0), end), 0)
+		}
+		type chosen struct {
+			i, n int
+			w    float32
+		}
+		ui.Watch(func() chosen {
+			n := count()
+			i := a.spaceIndex(a.state.Active)
+			if isDraft() {
+				i = n - 1
+			}
+			return chosen{i, n, size.Get().Width}
+		}, func(v, _ chosen) {
+			if v.i >= 0 && v.w > 0 {
+				reveal(v.i)
+			}
+		})
+		fadeSides(list, spaceRowFade, a.spaceScroll.Track())
 		list.Children(func() {
 			// As wide as the bar at least, so a few spaces spread across it.
-			ui.Row().Key("space-row").Style(style.MinWidth(func() float32 { return size.Get().Width }), style.Height(36), style.Gap(2), style.Justify(style.SpaceEvenly), style.Align(style.Center)).Children(func() {
+			ui.Row().Key("space-row").Style(style.MinWidth(func() float32 { return size.Get().Width }), style.Height(36), style.Gap(gap), style.Justify(style.SpaceEvenly), style.Align(style.Center)).Children(func() {
 				ui.For(func() []*space.Space {
 					a.watchModel()
 					return slices.Clone(a.state.Spaces)
@@ -2969,7 +3005,7 @@ func (a *App) spaceBarContents() {
 						a.watchModel()
 						return !isDraft() && a.state.Active == s.ID
 					}
-					b := ui.Box().Key("space-"+s.ID).Style(style.Width(30), style.Height(30)).Style(style.NoShrink(true), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
+					b := ui.Box().Key("space-"+s.ID).Style(style.Width(slot), style.Height(30)).Style(style.NoShrink(true), style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
 						Focusable().FocusRingOffset(-2).Role(ui.RoleButton)
 					type spaceBtnMeta struct {
 						name           string
@@ -2998,16 +3034,13 @@ func (a *App) spaceBarContents() {
 					applyMeta(meta())
 					ui.Watch(meta, func(m, prev spaceBtnMeta) {
 						applyMeta(m)
-						if m.on && !prev.on {
-							if list.FocusWithin() {
-								b.Focus()
-							}
-							b.ScrollIntoView(ui.ScrollIntoViewOptions{})
+						if m.on && !prev.on && list.FocusWithin() {
+							b.Focus()
 						}
 					})
-					ui.Effect(func() {
-						if b.FocusVisible() {
-							b.ScrollIntoView(ui.ScrollIntoViewOptions{})
+					ui.Watch(b.FocusVisible, func(on, _ bool) {
+						if on {
+							reveal(a.spaceIndex(s.ID))
 						}
 					})
 					targeted := a.spaceIconDrag(b, s, isActive)
@@ -3083,8 +3116,7 @@ func (a *App) spaceBarContents() {
 				})
 				ui.Show(isDraft, func() {
 					// The draft takes its place at the end, chosen.
-					d := ui.Box().Key("space-draft").Style(style.Width(30), style.Height(30)).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Label(i18n.T("新空间"))
-					d.ScrollIntoView(ui.ScrollIntoViewOptions{})
+					d := ui.Box().Key("space-draft").Style(style.Width(slot), style.Height(30)).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Label(i18n.T("新空间"))
 					d.Children(func() {
 						type draftGlyphKey struct {
 							icon, symbol, name string
@@ -3133,6 +3165,46 @@ func (a *App) spaceBarContents() {
 		addSpace.OnClick(func() {
 			a.newSpaceForm()
 		})
+	})
+}
+
+// spaceRowFade is how wide the ends of the row of spaces fade where more of
+// it is hidden.
+const spaceRowFade = 16
+
+// spaceSlots is how the icons of n spaces share a row w wide: how wide each
+// is, and the least room between two. They move closer together before the
+// row has to scroll, so that a few too many are not cut at its end.
+func spaceSlots(n int, w float32) (slot, gap float32) {
+	const full, least, room = 30, 24, 2
+	if w <= 0 || float32(n)*(full+room)-room <= w {
+		return full, room
+	}
+	return min(full, max(least, w/float32(n))), 0
+}
+
+// fadeSides fades the start and the end of a list that scrolls sideways where
+// more of it is hidden, over no more than what is hidden there.
+func fadeSides(list ui.Element, width float32, at *ui.ScrollState) {
+	size, set := list.Size(), [3]float32{}
+	ui.Effect(func() {
+		w := size.Get().Width
+		next := [3]float32{w, min(width, at.X()), min(width, at.MaxX()-at.X())}
+		if w <= 2*width || next[1] < 1 && next[2] < 1 {
+			next = [3]float32{}
+		}
+		if next == set {
+			return
+		}
+		set = next
+		if w = set[0]; w == 0 {
+			list.Mask()
+			return
+		}
+		black := style.RGB(0, 0, 0)
+		list.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+			{Color: black.Alpha(0)}, {Color: black, At: set[1] / w}, {Color: black, At: 1 - set[2]/w}, {Color: black.Alpha(0), At: 1},
+		}}})
 	})
 }
 
