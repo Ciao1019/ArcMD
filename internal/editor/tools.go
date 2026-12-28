@@ -48,6 +48,14 @@ func (e *Editor) insertItemAfter(prepare func(), item insertion) {
 			e.InsertMermaidTimeline()
 		case "mermaid-er":
 			e.InsertMermaidER()
+		case "mermaid-sankey":
+			e.InsertMermaidSankey()
+		case "mermaid-pie":
+			e.InsertMermaidPie()
+		case "mermaid-quadrant":
+			e.InsertMermaidQuadrant()
+		case "mermaid-xychart":
+			e.InsertMermaidXYChart()
 		case "whiteboard":
 			e.InsertWhiteboard()
 		case "toggle":
@@ -235,6 +243,18 @@ func (e *Editor) moreMenu() {
 			})
 			GlassMenuItem(sub, iconER, i18n.T("实体关系图")).OnClick(func() {
 				e.InsertMermaidER()
+			})
+			GlassMenuItem(sub, iconSankey, i18n.T("桑基图")).OnClick(func() {
+				e.InsertMermaidSankey()
+			})
+			GlassMenuItem(sub, iconPieChart, i18n.T("饼图")).OnClick(func() {
+				e.InsertMermaidPie()
+			})
+			GlassMenuItem(sub, iconQuadrant, i18n.T("四象限图")).OnClick(func() {
+				e.InsertMermaidQuadrant()
+			})
+			GlassMenuItem(sub, iconXYChart, i18n.T("柱状折线图")).OnClick(func() {
+				e.InsertMermaidXYChart()
 			})
 			GlassMenuItem(sub, iconBookmark, i18n.T("脚注")).OnClick(func() {
 				e.InsertFootnote()
