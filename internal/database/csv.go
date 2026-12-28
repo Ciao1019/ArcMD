@@ -112,6 +112,9 @@ var (
 	notionRelSuffixRe    = regexp.MustCompile(`\s*\(https?://(?:www\.)?notion\.so/[^\s)]*\)\s*$`)
 	notionUUIDSuffixRe   = regexp.MustCompile(`(?i)\s+[0-9a-f]{32}$`)
 	mdLocalLinkRe        = regexp.MustCompile(`(!?\[[^\]]*\])\(([^()\r\n]+)\)|(!\[\[)([^\]\r\n]+)(\]\])`)
+	decimalCommaRe       = regexp.MustCompile(`^[+-]?(\d*|[1-9]\d{0,2}(\.\d{3})+),\d+([eE][+-]?\d+)?$`) // 1,5 or 1.234,56, and 1,234 as well
+	thousandsCommaRe     = regexp.MustCompile(`^[+-]?[1-9]\d{0,2},\d{3}$`)                              // 1,234
+	thousandsPointRe     = regexp.MustCompile(`^[+-]?[1-9]\d{0,2}(\.\d{3})+$`)                          // 1.234 or 1.234.567
 	importDateLayouts    = []string{"2006-01-02", "2006/01/02", "Jan 2, 2006", "January 2, 2006", "2006年1月2日", "2006-1-2"}
 	importDateTimeLayout = []string{
 		time.RFC3339Nano,
@@ -178,12 +181,13 @@ func InferPropertyType(header string, values []string, isFirst bool) Property {
 	currency := ""
 	hasPercent := false
 	hasCommas := false
+	numbers := withDecimalPoints(nonEmpty)
 
-	for _, s := range nonEmpty {
+	for i, s := range nonEmpty {
 		if _, ok := parseImportBool(s); !ok {
 			allBool = false
 		}
-		if _, fmtKind, usedComma, ok := parseImportNumber(s); !ok {
+		if _, fmtKind, usedComma, ok := parseImportNumber(numbers[i]); !ok {
 			allNum = false
 		} else {
 			if fmtKind == "percent" {
@@ -410,6 +414,7 @@ func ImportCSVIntoStore(s *Store, r io.Reader) (CSVImportResult, error) {
 		return res, err
 	}
 	res.AddedProperties = added
+	convertDecimalCommas(rows, props, colMap)
 
 	defer s.holdRelationSyncs()() // one write for all rows
 	for _, row := range rows {
@@ -470,7 +475,8 @@ func ImportCSVAsNewDatabase(spaceRoot, targetDir, title string, r io.Reader) (st
 		title = "导入数据库"
 	}
 
-	db, _ := buildInferredDatabaseFromCSV(title, headers, rows)
+	db, colMap := buildInferredDatabaseFromCSV(title, headers, rows)
+	convertDecimalCommas(rows, db.Properties, colMap)
 	placeholder, err := EncodeDatabaseMarkdownRelative(targetDir, db, nil)
 	if err != nil {
 		return "", res, err
@@ -580,7 +586,8 @@ func ImportNotionDir(spaceRoot, targetDir, srcDir string) (NotionImportResult, e
 			rowIndex = indexNotionMarkdownFiles(rowDir, claimedMDs)
 		}
 
-		db, _ := buildInferredDatabaseFromCSV(cleanTitle, headers, rows)
+		db, colMap := buildInferredDatabaseFromCSV(cleanTitle, headers, rows)
+		convertDecimalCommas(rows, db.Properties, colMap)
 		placeholder, encErr := EncodeDatabaseMarkdownRelative(targetDir, db, nil)
 		if encErr != nil {
 			continue
@@ -967,6 +974,61 @@ func parseImportBool(s string) (bool, bool) {
 		return false, true
 	}
 	return false, false
+}
+
+// convertDecimalCommas turns the decimal commas in the number columns of rows
+// into points, because parseImportNumber drops every comma. Other columns keep
+// their text.
+func convertDecimalCommas(rows [][]string, props []Property, colMap []int) {
+	for col, at := range colMap {
+		if at < 0 || props[at].Type != PropNumber {
+			continue
+		}
+		var cells []string
+		for _, row := range rows {
+			if col < len(row) {
+				cells = append(cells, row[col])
+			}
+		}
+		cells = withDecimalPoints(cells)
+		for _, row := range rows {
+			if col < len(row) {
+				row[col], cells = cells[0], cells[1:]
+			}
+		}
+	}
+}
+
+// withDecimalPoints returns the cells of a CSV column with its decimal commas
+// turned into points: "1,5" becomes "1.5" and "1.234,56" becomes "1,234.56".
+//
+// "1,234" can mean either, so the whole column decides: if one of its commas
+// cannot separate thousands, as in "1,5", "0,125" or "1234,567", a single comma
+// is a decimal one everywhere in the column. Numbers like "1,234,567" and
+// "1,000.50" can only be read one way and stay as they are. "1.234" counts as
+// thousands only beside a number such as "1.234,56".
+func withDecimalPoints(cells []string) []string {
+	numbers := make([]string, len(cells)) // the cells without currency and percent signs
+	decimalCommas, thousandsPoints := false, false
+	for i, cell := range cells {
+		n := strings.TrimFunc(cell, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("$¥€£%", r) })
+		numbers[i] = n
+		if decimalCommaRe.MatchString(n) && !thousandsCommaRe.MatchString(n) {
+			decimalCommas = true
+			thousandsPoints = thousandsPoints || strings.Contains(n, ".")
+		}
+	}
+	if !decimalCommas {
+		return cells
+	}
+	swap := strings.NewReplacer(",", ".", ".", ",")
+	out := slices.Clone(cells)
+	for i, n := range numbers {
+		if decimalCommaRe.MatchString(n) || thousandsPoints && thousandsPointRe.MatchString(n) {
+			out[i] = swap.Replace(cells[i])
+		}
+	}
+	return out
 }
 
 func parseImportNumber(s string) (val float64, fmtKind string, usedComma bool, ok bool) {
