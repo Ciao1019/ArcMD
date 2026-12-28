@@ -16,14 +16,31 @@ func clickImageControl(t *testing.T, tt *ui.Tester, name string) {
 	tt.Frame()
 }
 
-func hoverSourceImage(t *testing.T, tt *ui.Tester, name string) {
+func hoverSourceImage(t *testing.T, tt *ui.Tester, name string) ui.Point {
 	t.Helper()
 	r, ok := tt.Find("查看图片：" + name)
 	if !ok {
 		t.Fatalf("no image %s", name)
 	}
-	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	center := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	tt.MoveTo(center)
 	tt.Frame()
+	return center
+}
+
+func copyImagePathFromMenu(t *testing.T, tt *ui.Tester, center ui.Point, label, want string) {
+	t.Helper()
+	if _, visible := tt.Find(label); visible || tt.HasText(want) {
+		t.Fatal("hover exposed an address over the image", tt.Texts())
+	}
+	tt.RightClickAt(center)
+	if err := choosePopoverItem(tt, "复制更多", label); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := tt.Clipboard(); got != want {
+		t.Fatalf("copied %q, want %q", got, want)
+	}
 }
 
 func TestImageSourceEditAndUndo(t *testing.T) {
@@ -31,11 +48,9 @@ func TestImageSourceEditAndUndo(t *testing.T) {
 	e, tt := imageTester(md, 800, testZoomImage(480, 240), nil, nil)
 	defer tt.Close()
 	id := e.Doc.Blocks[0].ID
+	center := hoverSourceImage(t, tt, "雪🌙.png")
+	copyImagePathFromMenu(t, tt, center, "复制相对路径", "assets/雪🌙.png")
 	hoverSourceImage(t, tt, "雪🌙.png")
-	clickImageControl(t, tt, "复制相对路径")
-	if tt.Clipboard() != "assets/雪🌙.png" {
-		t.Fatal(tt.Clipboard())
-	}
 	clickImageControl(t, tt, "编辑图片源码")
 	if !tt.Focused("图片源码") {
 		t.Fatalf("no focus: %+v %v", e.imageSource, tt.Texts())
@@ -137,14 +152,11 @@ func TestImageSourceReadonlyAndStale(t *testing.T) {
 	e.SetReadOnly(true)
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	hoverSourceImage(t, tt, "a-picture.png")
+	center := hoverSourceImage(t, tt, "a-picture.png")
 	if _, ok := tt.Find("编辑图片源码"); ok || e.imageSource != nil || e.CanUndo() {
 		t.Fatal("readonly draft")
 	}
-	clickImageControl(t, tt, "复制图片链接")
-	if tt.Clipboard() != url {
-		t.Fatalf("copy URL %q", tt.Clipboard())
-	}
+	copyImagePathFromMenu(t, tt, center, "复制图片链接", url)
 	e.SetReadOnly(false)
 	tt.Frame()
 	hoverSourceImage(t, tt, "a-picture.png")

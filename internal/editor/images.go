@@ -1349,22 +1349,8 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 			return
 		}
 		r := f.bounds
-		tooltip := row.leaf.Block.Text()
-		// Small images keep the same commands in the context menu. Show the
-		// full address on hover when there is no room for the path pill.
-		pathY := r.Y + r.H - 36
-		if f.expandable {
-			pathY -= 34
-		}
-		showPath := r.W >= 72 && pathY >= r.Y+42
-		if !showPath {
-			if tooltip != "" {
-				tooltip += "\n"
-			}
-			tooltip += src
-		}
 		picture := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Cursor(style.CursorPointer)).Style(style.Width(r.W), style.Height(r.H)).
-			Focusable().Role(ui.RoleButton).Label(i18n.T("查看图片：") + f.name).Tooltip(tooltip)
+			Focusable().Role(ui.RoleButton).Label(i18n.T("查看图片：") + f.name).Tooltip(row.leaf.Block.Text())
 		ui.OnCleanup(func() {
 			if (e.imgDrag.holding || e.imgDrag.active) && e.imgDrag.id == id {
 				e.cancelImageDrag()
@@ -1884,9 +1870,6 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 						open()
 					})
 				})
-			}
-			if showPath {
-				showOnHover(imagePathButton(key, src, r.X+8, pathY, r.W-16, hudLook))
 			}
 			if f.expandable && r.W >= 100 && r.H >= 72 {
 				toggleLabel := i18n.T("展开完整图片")
