@@ -301,6 +301,10 @@ func (a *App) documentCorner(d *document) {
 }
 
 func (a *App) documentCornerWidth(d *document, cardWidth float32) {
+	a.documentCornerLive(d, func() float32 { return cardWidth })
+}
+
+func (a *App) documentCornerLive(d *document, cardWidth func() float32) {
 	if d == nil {
 		return
 	}
@@ -311,7 +315,7 @@ func (a *App) documentCornerWidth(d *document, cardWidth float32) {
 	}
 	ui.DynamicOn(func() controls { a.watchModel(); return controls{a.optionsRevision, d.source, a.coverFor(d)} }, func(controls) { a.documentCornerContents(d, cardWidth) })
 }
-func (a *App) documentCornerContents(d *document, cardWidth float32) {
+func (a *App) documentCornerContents(d *document, cardWidth func() float32) {
 	if a.coverFor(d) != nil {
 		a.coveredCorner(d, cardWidth)
 		return
@@ -346,7 +350,7 @@ func (a *App) documentCornerContents(d *document, cardWidth float32) {
 	a.contextMenu(row, a.customToolbarContextMenu)
 	row.Children(func() {
 		if d.source {
-			a.customToolbarCorner(d, cardWidth)
+			a.customToolbarCornerLive(d, cardWidth)
 			return
 		}
 		if a.showPageZoomButton(d) {
@@ -355,7 +359,7 @@ func (a *App) documentCornerContents(d *document, cardWidth float32) {
 		if a.inWindow(d) {
 			a.pageWidthButton(d)
 		}
-		a.customToolbarCorner(d, cardWidth)
+		a.customToolbarCornerLive(d, cardWidth)
 		modelView(a, func() bool { return d.ed.ReadOnly }, func() { d.ed.Corner(setReadOnly) })
 	})
 }

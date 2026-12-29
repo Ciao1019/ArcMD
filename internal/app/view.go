@@ -799,6 +799,7 @@ func (a *App) mainWithDock(dock func() float32) {
 					return
 				}
 				cardWidth := func() float32 { return c.Size().Get().Width - dock() - left() - right() - 2 - panel() - beside() }
+				panelWidth := func() float32 { return panel() + beside() }
 				// Unmount the strip in the same frame that hands back the
 				// final row. Waiting for the next model revision flashes it.
 				showTabs := ui.NewMemo(func() bool {
@@ -811,7 +812,6 @@ func (a *App) mainWithDock(dock func() float32) {
 					if a.doc != nil {
 						rel = a.doc.rel
 					}
-					pw := panel() + beside()
 					// A tab strip owns its scroll position and measured tabs.
 					// Neither the dock slide nor a pager tint changes its content.
 					home := ""
@@ -827,35 +827,34 @@ func (a *App) mainWithDock(dock func() float32) {
 							presentation: documentPresentation{newsVersion: a.updates.whatsNewVersion, newsFrom: a.updates.whatsNewFrom},
 							git:          a.gitPanel.snap.IsRepo || a.gitLoading() || a.gitPanel.open,
 							cloud:        a.cloudInToolbar(),
-							panel:        int(pw + .5), caption: a.captionWidth(), bar: c.TitleBar().Get(),
-							dark:       a.paperLook.Dark,
-							topTreeRev: a.sidebarRevision}
+							bar:          c.TitleBar().Get(),
+							dark:         a.paperLook.Dark,
+							topTreeRev:   a.sidebarRevision}
 						if sp := a.state.ActiveSpace(); sp != nil {
 							st.activeSpace = sp.ID
 						}
 						return st
 					}
-					cw := cardWidth()
 					commentsOpen := false
 					commentsCount := 0
 					if a.doc != nil && a.doc.supportsComments() {
 						commentsOpen = a.doc.commentsOpen
 						commentsCount, _ = a.commentCounts(a.doc)
 					}
+					compact := a.library.open && a.captionWidth() > 0 && panelWidth() < 0.5 && cardWidth() < 400
 					return toolbarState{
 						rel: rel, home: home, presentation: a.pagePresentation(a.doc), doc: a.doc, library: a.library.open,
 						folded: a.folded(), news: a.updates.whatsNewOpen, zoom: a.pageZoom(), qa: a.qa.open,
 						commentsOpen: commentsOpen, commentsCount: commentsCount,
-						width: int(cw), panel: int(pw + 0.5), caption: a.captionWidth(), bar: c.TitleBar().Get(),
+						compact: compact, bar: c.TitleBar().Get(),
 						dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5), shade: a.shade,
 					}
 				}, func(state toolbarState) {
-					caption := max(0, state.caption-float32(state.panel))
 					if state.topTabs {
-						a.topTabBar(caption, cardWidth, state.bar)
+						a.topTabBar(panelWidth, cardWidth, state.bar)
 						return
 					}
-					a.toolbar(state.library && state.panel == 0 && caption > 0 && state.width < 400, caption, float32(state.width), state.bar)
+					a.toolbar(state.compact, panelWidth, cardWidth, state.bar)
 				})
 				card := ui.Themed(func() *ui.Theme { a.watchModel(); return a.documentTheme(a.paperDark) }).Key("card").Style(style.Grow(1), style.MinHeight(0), style.Radius(10), style.Overflow(style.Clip))
 				// Space Desk sits over the static window gradient, so skipping
@@ -980,8 +979,7 @@ type toolbarState struct {
 	git, cloud            bool
 	commentsOpen          bool
 	commentsCount         int
-	width, panel          int
-	caption               float32
+	compact               bool
 	bar                   ui.TitleBar
 	dark                  bool
 	darkness              int
@@ -1090,25 +1088,32 @@ func (a *App) documentContent(d *document, cardWidth float32) {
 // toolbar is the row above the card: the history's arrows, the address
 // of the document, as Arc's, the editor's word count and format menu,
 // and the more menu. It drags the window.
-func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar) {
+func (a *App) toolbar(compact bool, panelWidth, cardWidth func() float32, bar ui.TitleBar) {
 	c := ui.Current()
 	t := spaceTheme(a.baseTheme(c), a.look)
 	// The sidebar reserves the left controls; Windows and Linux can keep
 	// their window buttons on the right, over this toolbar instead.
-	right := bar.Right
-	if a.rightPanelShown > 0.5 {
-		right = 0 // the right dock panel's header holds the window buttons' room
+	rightPad := func() float32 {
+		a.watchModel()
+		pw := panelWidth()
+		r := bar.Right
+		if pw > 0.5 {
+			r = 0 // the right dock panel's header holds the window buttons' room
+		}
+		return r + max(0, a.captionWidth()-pw)
 	}
-	right += caption
-	toolbar := ui.Row().Key("toolbar").Style(style.Height(max(bar.Height, 46)), style.Padding(0, right, 0, 0), style.Gap(2), style.Align(style.Center)).DragWindow()
+	overflow := func() style.OverflowMode {
+		// A narrow document's controls must not paint or receive clicks over
+		// the right dock panel while it takes room beside the document.
+		if panelWidth() > 0.5 {
+			return style.Clip
+		}
+		return style.Visible
+	}
+	toolbar := ui.Row().Key("toolbar").Style(style.Height(max(bar.Height, 46)), style.PaddingEnd(rightPad), style.Gap(2), style.Align(style.Center), style.Overflow(overflow)).DragWindow()
 	customMenu := !a.updates.whatsNewOpen && a.doc != nil && a.doc.loadErr == nil && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() && !a.doc.isWhiteboard()
 	if customMenu {
 		a.contextMenu(toolbar, a.customToolbarContextMenu)
-	}
-	if a.rightPanelShown > 0.5 {
-		// A narrow document's controls must not paint or receive clicks over
-		// the right dock panel while it takes room beside the document.
-		toolbar.Style(style.Overflow(style.Clip))
 	}
 	toolbar.Children(func() {
 		if compact {
@@ -1142,16 +1147,20 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 		// remaining toolbar strip stays an unobstructed native DragWindow area.
 		// When the toolbar has enough net width, cap long paths at 80% of the
 		// slot so even very long filenames leave an easy-to-grab drag strip.
-		usable := cardWidth - right
-		if a.folded() && !a.navMorph.active() {
-			usable -= bar.Left + 4
+		reserveDrag := func() bool {
+			a.watchModel()
+			usable := cardWidth() - rightPad()
+			if a.folded() && !a.navMorph.active() {
+				usable -= bar.Left + 4
+			}
+			return usable >= 520
 		}
 		slot := ui.Row().Key("address-slot").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Align(style.Center), style.Height(style.Fill))
 		if customMenu {
 			a.contextMenu(slot, a.customToolbarContextMenu)
 		}
 		slot.Children(func() {
-			a.address(usable >= 520)
+			a.address(reserveDrag)
 			if !a.updates.whatsNewOpen && a.doc != nil && a.doc.space.IsTemporaryExternal(a.doc.rel) {
 				ui.Box().Style(style.Width(6), style.NoShrink(true))
 				a.temporaryExternalControls(t, a.doc.space, a.doc.rel)
@@ -1161,7 +1170,7 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 		if a.updates.whatsNewOpen {
 			a.whatsNewCorner(cardWidth)
 		} else {
-			a.documentCornerWidth(a.doc, cardWidth)
+			a.documentCornerLive(a.doc, cardWidth)
 			a.cloudToolbarButton(t)
 			a.gitPanelToolbarButton(t)
 			if a.doc != nil && a.doc.supportsComments() {
@@ -1205,13 +1214,15 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 // address shows where the document is as a compact clickable title pill: the
 // space, its folders and its name; a click opens the command bar, while the
 // empty strip to its right remains part of the toolbar's DragWindow region.
-func (a *App) address(reserveDrag bool) {
+func (a *App) address(reserveDrag func() bool) {
 	c := ui.Current()
 	t := spaceTheme(a.baseTheme(c), a.look)
-	f := ui.Row().Key("address").Style(style.Shrink(1), style.MinWidth(0), style.Height(30), style.Radius(8), style.Padding(0, 8, 0, 8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("文档路径"))
-	if reserveDrag {
-		f.Style(style.MaxWidth(style.Percent(80)))
-	}
+	f := ui.Row().Key("address").Style(style.Shrink(1), style.MinWidth(0), style.Height(30), style.Radius(8), style.Padding(0, 8, 0, 8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer), style.MaxWidth(func() style.Length {
+		if reserveDrag() {
+			return style.Percent(80)
+		}
+		return style.Auto
+	})).Focusable().Role(ui.RoleButton).Label(i18n.T("文档路径"))
 	f.Style(style.Hover(style.Background(hoverFill(t))))
 	f.Children(func() {
 		if a.spaceForm.open && a.spaceForm.id == "" {

@@ -74,16 +74,16 @@ func (a *App) navSidebarToggle() {
 	})
 }
 
-func (a *App) topTabBar(caption float32, cardWidth func() float32, bar ui.TitleBar) {
+func (a *App) topTabBar(panelWidth, cardWidth func() float32, bar ui.TitleBar) {
 	ui.Column().Key("nav-tools").Style(s.Height(max(bar.Height, 46)), s.NoShrink(true)).Children(func() {
-		a.topTabStrip(caption, cardWidth, bar)
+		a.topTabStrip(panelWidth, cardWidth, bar)
 		// Keep the strip laid out while the document tools fade, so even
 		// the first reverse flight has a measured destination.
 		ui.Show(func() bool { a.watchModel(); return a.navMorph.toolbarMix() > .5 }, func() {
 			ui.Column().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0),
 				ui.LiveOpacity(func() float32 { return smooth(seg(a.navMorph.toolbarMix(), .5, 1)) }),
 			).Children(func() {
-				a.toolbar(false, caption, ui.Untrack(cardWidth), bar)
+				a.toolbar(false, panelWidth, cardWidth, bar)
 			})
 		})
 	})
@@ -133,30 +133,37 @@ func (a *App) trackTopStrip(view ui.Element, state *ui.ScrollState) {
 }
 
 // The strip shares the title row with the fixed sidebar toggle.
-func (a *App) topTabStrip(caption float32, cardWidth func() float32, bar ui.TitleBar) {
+func (a *App) topTabStrip(panelWidth, cardWidth func() float32, bar ui.TitleBar) {
 	c := ui.Current()
 	sp := a.state.ActiveSpace()
 
-	right := bar.Right
-	if a.rightPanelShown > 0.5 {
-		right = 0
+	rightPad := func() float32 {
+		a.watchModel()
+		pw := panelWidth()
+		r := bar.Right
+		if pw > 0.5 {
+			r = 0
+		}
+		return r + max(0, a.captionWidth()-pw)
 	}
-	right += caption
+	overflow := func() s.OverflowMode {
+		if panelWidth() > 0.5 {
+			return s.Clip
+		}
+		return s.Visible
+	}
 
 	row := ui.Row().Key("top-tab-bar").Style(
 		s.Height(max(bar.Height, 46)),
-		s.Padding(0, right, 0, 0),
+		s.PaddingEnd(rightPad),
 		s.Gap(4),
 		s.Align(s.Center),
+		s.Overflow(overflow),
 		ui.LiveOpacity(func() float32 {
 			a.watchModel()
 			return 1 - smooth(seg(a.navMorph.toolbarMix(), 0, .5))
 		}),
 	).DragWindow().IgnoreInput(func() bool { a.watchModel(); return a.navMorph.toolbarMix() > 0 })
-
-	if a.rightPanelShown > 0.5 {
-		row.Style(s.Overflow(s.Clip))
-	}
 
 	row.Children(func() {
 		start := func() float32 {
