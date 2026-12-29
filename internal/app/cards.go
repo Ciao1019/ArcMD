@@ -913,6 +913,9 @@ func cardSelectionLocator(doc *model.Document, blockID string) string {
 			if blk == nil || blk.Kind == "heading" {
 				break
 			}
+			if target.OutsideToggle(blk.Indent) {
+				break
+			}
 			if blk.Indent < target.Indent && foldable[blk.ID] {
 				if lbl := cardFoldableBlockLabel(blk); lbl != "" {
 					return "block=" + lbl

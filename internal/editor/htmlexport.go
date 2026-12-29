@@ -334,9 +334,12 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 				continue
 			case "toggle":
 				var inner []*document.Block
-				for i+1 < len(bs) && bs[i+1].Indent > b.Indent {
+				for i+1 < len(bs) && bs[i+1].Indent > b.Indent && !bs[i+1].OutsideToggle(b.Indent) {
 					c := *bs[i+1]
 					c.Indent -= b.Indent + 1
+					if c.ToggleBreak > 0 {
+						c.ToggleBreak = max(0, c.ToggleBreak-(b.Indent+1))
+					}
 					inner = append(inner, &c)
 					i++
 				}

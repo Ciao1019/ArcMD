@@ -1179,7 +1179,7 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 			return errors.New("document: missing or duplicate block ID")
 		}
 		ids[b.ID] = struct{}{}
-		if b.Level < 0 || b.Level > 6 || b.Indent < 0 || b.Indent > 12 || b.ToggleBreak < 0 || b.ToggleBreak > 13 {
+		if b.Level < 0 || b.Level > 6 || b.Indent < 0 || b.Indent > 12 || b.ToggleBreak < 0 || b.ToggleBreak > 12 {
 			return errors.New("document: invalid block attributes")
 		}
 		if b.Start < 0 || b.Start > 999999 || (b.Start != 0 && b.Kind != "numbered") {

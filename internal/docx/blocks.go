@@ -131,9 +131,12 @@ func (e *exporter) renderBlocks(bw *blockWriter, bs []*document.Block, availWidt
 
 		case "toggle":
 			var inner []*document.Block
-			for i+1 < len(bs) && bs[i+1] != nil && bs[i+1].Kind != "heading" && bs[i+1].Indent > b.Indent {
+			for i+1 < len(bs) && bs[i+1] != nil && bs[i+1].Kind != "heading" && bs[i+1].Indent > b.Indent && !bs[i+1].OutsideToggle(b.Indent) {
 				clone := *bs[i+1]
 				clone.Indent -= b.Indent + 1
+				if clone.ToggleBreak > 0 {
+					clone.ToggleBreak = max(0, clone.ToggleBreak-(b.Indent+1))
+				}
 				inner = append(inner, &clone)
 				i++
 			}

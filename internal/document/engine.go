@@ -625,6 +625,7 @@ func (e *Engine) replace(a, z int, text string) {
 					block.Folded = false
 					if first.Block.Kind == "toggle" {
 						block.Indent = min(12, first.Block.Indent+1)
+						block.ToggleBreak = 0
 					}
 					if first.Block.Kind == "heading" || !runsHasText(lineRuns) {
 						block.Background = ""
@@ -1581,6 +1582,9 @@ func (e *Engine) Insert(block *Block) {
 			if owner.Indent > 0 && block.Indent == 0 {
 				block.Indent = owner.Indent
 			}
+			if owner.ToggleBreak > 0 && block.ToggleBreak == 0 {
+				block.ToggleBreak = owner.ToggleBreak
+			}
 			(*parent)[index] = block
 		} else if owner.Kind == "toggle" {
 			if e.IsFolded(owner) {
@@ -1675,6 +1679,7 @@ func (e *Engine) MoveBlock(id string, to int) {
 		}
 		to = max(0, min(to, len(*parent)-1))
 		b := (*parent)[index]
+		b.ToggleBreak = 0
 		*parent = append((*parent)[:index], (*parent)[index+1:]...)
 		*parent = append(append(append([]*Block(nil), (*parent)[:to]...), b), (*parent)[to:]...)
 		e.FocusBlock(id)
@@ -1796,6 +1801,9 @@ func (e *Engine) Indent(delta int) {
 			b := e.LeafAt(a).Block
 			if b.Kind != "cell" {
 				b.Indent = max(0, min(12, b.Indent+delta))
+				if delta < 0 && b.ToggleBreak > 0 && b.Indent <= b.ToggleBreak-1 {
+					b.ToggleBreak = 0
+				}
 			}
 			return
 		}
@@ -1812,6 +1820,9 @@ func (e *Engine) Indent(delta int) {
 			}
 			seen[leaf.Block.ID] = true
 			leaf.Block.Indent = max(0, min(12, leaf.Block.Indent+delta))
+			if delta < 0 && leaf.Block.ToggleBreak > 0 && leaf.Block.Indent <= leaf.Block.ToggleBreak-1 {
+				leaf.Block.ToggleBreak = 0
+			}
 		}
 	})
 }

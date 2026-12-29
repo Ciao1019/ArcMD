@@ -45,14 +45,14 @@ func foldReach(blocks []*Block, i int) int {
 	for _, next := range blocks[i+1:] {
 		switch {
 		case b.Kind == "heading":
-			if b.Indent > 0 && next.Indent < b.Indent {
+			if b.Indent > 0 && (next.Indent < b.Indent || next.OutsideToggle(b.Indent-1)) {
 				return n
 			}
 			if next.Kind == "heading" && next.Level <= b.Level {
 				return n
 			}
 		case isListKind(b.Kind):
-			if next.Kind == "heading" || next.Indent <= b.Indent {
+			if next.Kind == "heading" || next.Indent <= b.Indent || next.OutsideToggle(b.Indent-1) {
 				return n
 			}
 		case b.Kind == "toggle":
@@ -97,7 +97,7 @@ func (d *Document) CanFold(id string) bool {
 			case b.Kind == "heading" || b.Kind == "toggle" || isFoldableCode(b):
 				return true
 			case isListKind(b.Kind):
-				return b.Folded || i+1 < len(list) && list[i+1].Kind != "heading" && list[i+1].Indent > b.Indent
+				return b.Folded || i+1 < len(list) && list[i+1].Kind != "heading" && list[i+1].Indent > b.Indent && !list[i+1].OutsideToggle(b.Indent-1)
 			}
 			return false
 		}
@@ -111,7 +111,7 @@ func (d *Document) FoldableBlocks() map[string]bool {
 	out := make(map[string]bool)
 	for _, list := range siblingLists(d) {
 		for i, b := range list {
-			if b.Kind == "heading" || b.Kind == "toggle" || isFoldableCode(b) || isListKind(b.Kind) && (b.Folded || i+1 < len(list) && list[i+1].Kind != "heading" && list[i+1].Indent > b.Indent) {
+			if b.Kind == "heading" || b.Kind == "toggle" || isFoldableCode(b) || isListKind(b.Kind) && (b.Folded || i+1 < len(list) && list[i+1].Kind != "heading" && list[i+1].Indent > b.Indent && !list[i+1].OutsideToggle(b.Indent-1)) {
 				out[b.ID] = true
 			}
 		}

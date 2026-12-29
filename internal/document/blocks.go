@@ -96,7 +96,9 @@ func (e *Engine) MoveBlocks(ids []string, to int) {
 		var group []*Block
 		for _, i := range set {
 			moving[i] = true
-			group = append(group, e.Doc.Blocks[i])
+			b := e.Doc.Blocks[i]
+			b.ToggleBreak = 0
+			group = append(group, b)
 		}
 		to = max(0, min(to, len(e.Doc.Blocks)))
 		var rest []*Block
@@ -190,6 +192,9 @@ func (e *Engine) IndentBlocks(ids []string, delta int) {
 		for _, i := range set {
 			b := e.Doc.Blocks[i]
 			b.Indent = max(0, min(12, b.Indent+delta))
+			if delta < 0 && b.ToggleBreak > 0 && b.Indent <= b.ToggleBreak-1 {
+				b.ToggleBreak = 0
+			}
 		}
 	})
 }

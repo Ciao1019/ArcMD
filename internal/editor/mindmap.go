@@ -944,15 +944,23 @@ func (b *mapBody) paint(p *ui.Painter, r ui.Rect, z float32, showBadge bool, t *
 // the map. A block the map leaves out is visited with shown false. sync and
 // the branch moves share it, so a move can check that it keeps every level.
 func walkMapBlocks(blocks []*document.Block, start int, headingsOnly bool, hints map[string]document.ListPlacement, newNode string, visit func(b *document.Block, depth, listNum int, shown bool)) {
-	var headings, lists, counters []int
+	type mapOwner struct {
+		level  int
+		toggle bool
+	}
+	var headings, counters []int
+	var lists []mapOwner
 	for i := start; i < len(blocks); i++ {
 		b := blocks[i]
+		for len(lists) > 0 && lists[len(lists)-1].toggle && b.OutsideToggle(lists[len(lists)-1].level) {
+			lists = lists[:len(lists)-1]
+		}
 		var listNum int
 		counters, listNum = document.AdvanceListCounters(b, counters)
 		// A formula or quote can occupy the entire body of a list item.
 		// Its marker still owns the indented content in the map.
 		skip := skipsMapBlock(b, newNode)
-		if skip && isList(b.Kind) && i+1 < len(blocks) && blocks[i+1].Indent > b.Indent {
+		if skip && isList(b.Kind) && i+1 < len(blocks) && blocks[i+1].Indent > b.Indent && !blocks[i+1].OutsideToggle(b.Indent) {
 			skip = false
 		}
 		if skip || (headingsOnly && b.Kind != "heading") {
@@ -978,13 +986,13 @@ func walkMapBlocks(blocks []*document.Block, start int, headingsOnly bool, hints
 			level, listItem, body = placement.Depth, placement.Item, !placement.Item
 		}
 		if listItem {
-			for len(lists) > 0 && lists[len(lists)-1] >= level {
+			for len(lists) > 0 && lists[len(lists)-1].level >= level {
 				lists = lists[:len(lists)-1]
 			}
 			depth += len(lists)
-			lists = append(lists, level)
+			lists = append(lists, mapOwner{level: level, toggle: b.Kind == "toggle"})
 		} else if body || (b.Kind != "heading" && b.Indent > 0) {
-			for len(lists) > 0 && (lists[len(lists)-1] > level || (!body && lists[len(lists)-1] == level)) {
+			for len(lists) > 0 && (lists[len(lists)-1].level > level || (!body && lists[len(lists)-1].level == level)) {
 				lists = lists[:len(lists)-1]
 			}
 			depth += len(lists)

@@ -78,4 +78,98 @@ func TestIssue582NestedToggleBoundaryKeepsOuterContent(t *testing.T) {
 	if hidden[outside.ID] != "" {
 		t.Fatalf("folded outer toggle hid the block outside it")
 	}
+
+	doc.ImportSource = ""
+	out := ExportMarkdown(doc)
+	innerClose := strings.Index(out, "</details>")
+	insidePos := strings.Index(out, "outside inner inside outer")
+	outerClose := strings.LastIndex(out, "</details>")
+	outsidePos := strings.Index(out, "outside outer")
+	if innerClose < 0 || insidePos < 0 || outerClose < 0 || outsidePos < 0 || !(innerClose < insidePos && insidePos < outerClose && outerClose < outsidePos) {
+		t.Fatalf("nested toggle export moved content across a boundary:\n%s", out)
+	}
+	html := ExportHTML(doc)
+	if hInner := strings.Index(html, "</details>"); hInner < 0 || strings.Index(html, "outside inner inside outer") < hInner {
+		t.Fatalf("HTML export swallowed content past inner </details>:\n%s", html)
+	}
+}
+
+func TestIssue582DivWrapperAfterDetailsStaysOutsideToggle(t *testing.T) {
+	md := "<details open>\n<summary>toggle</summary>\n\ninside\n\n</details>\n\n<div data-indent=\"1\">\n\n- item one\n- item two\n\n</div>\n"
+	doc := ImportMarkdown(md)
+	var toggle, item *document.Block
+	for _, b := range doc.Blocks {
+		if b.Kind == "toggle" {
+			toggle = b
+		}
+		if strings.Contains(b.Text(), "item one") {
+			item = b
+		}
+	}
+	if toggle == nil || item == nil {
+		t.Fatalf("expected toggle and wrapped list item, got %#v", doc.Blocks)
+	}
+	if item.Indent != 1 || item.ToggleBreak != 1 {
+		t.Fatalf("wrapped item Indent=%d ToggleBreak=%d", item.Indent, item.ToggleBreak)
+	}
+	e := document.NewEngine(doc)
+	e.ToggleFold(toggle.ID)
+	if e.HiddenBlocks()[item.ID] != "" {
+		t.Fatal("folded toggle hid the wrapped list item after </details>")
+	}
+	doc.ImportSource = ""
+	out := ExportMarkdown(doc)
+	if closeAt, itemAt := strings.Index(out, "</details>"), strings.Index(out, "item one"); closeAt < 0 || itemAt < closeAt {
+		t.Fatalf("wrapped item exported inside toggle:\n%s", out)
+	}
+}
+
+func TestIssue582MapIndentedBlockAfterClosedToggle(t *testing.T) {
+	doc := ImportMarkdown("<details open>\n<summary>折叠标题</summary>\n\n折叠内容\n\n</details>\n\n<div data-indent=\"1\">\n\n- 后项\n\n</div>\n")
+	depths := map[string]int{}
+	walkMapBlocks(doc.Blocks, 0, false, nil, "", func(b *document.Block, depth, listNum int, shown bool) {
+		if !shown {
+			return
+		}
+		if text := b.Text(); text == "折叠标题" || text == "折叠内容" || text == "后项" {
+			depths[text] = depth
+		}
+	})
+	if len(depths) != 3 || depths["折叠标题"] != 0 || depths["折叠内容"] != 1 || depths["后项"] != 0 {
+		t.Fatalf("map depths after closed toggle = %#v, want title 0, content 1, item 0", depths)
+	}
+}
+
+func TestIssue582MultipleStandaloneBlocksKeepBoundary(t *testing.T) {
+	md := "<details open>\n<summary>toggle</summary>\n\ninside\n\n</details>\n\n<p style=\"margin-left:24px\" data-indent=\"1\">first</p>\n\n<p style=\"margin-left:24px\" data-indent=\"1\">second</p>\n"
+	doc := ImportMarkdown(md)
+	var toggle, first, second *document.Block
+	for _, b := range doc.Blocks {
+		if b.Kind == "toggle" {
+			toggle = b
+		}
+		if strings.Contains(b.Text(), "first") {
+			first = b
+		}
+		if strings.Contains(b.Text(), "second") {
+			second = b
+		}
+	}
+	if toggle == nil || first == nil || second == nil {
+		t.Fatalf("missing blocks: %#v", doc.Blocks)
+	}
+	if first.ToggleBreak != 1 || second.ToggleBreak != 1 {
+		t.Fatalf("standalone boundaries first=%d second=%d", first.ToggleBreak, second.ToggleBreak)
+	}
+	e := document.NewEngine(doc)
+	e.DeleteBlock(first.ID)
+	e.ToggleFold(toggle.ID)
+	if e.HiddenBlocks()[second.ID] != "" {
+		t.Fatal("deleting the first standalone block let the toggle absorb the second")
+	}
+	doc.ImportSource = ""
+	out := ExportMarkdown(doc)
+	if closeAt, secondAt := strings.Index(out, "</details>"), strings.Index(out, "second"); closeAt < 0 || secondAt < closeAt {
+		t.Fatalf("second standalone block exported inside toggle:\n%s", out)
+	}
 }

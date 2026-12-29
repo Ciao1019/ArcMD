@@ -4109,6 +4109,9 @@ func renderSingleMarkdownItem(blocks []*document.Block, i int, numberedSeq, list
 		for i+consumed < len(blocks) && blocks[i+consumed].Indent > b.Indent && !blocks[i+consumed].OutsideToggle(b.Indent) {
 			inner := *blocks[i+consumed]
 			inner.Indent -= b.Indent + 1
+			if inner.ToggleBreak > 0 {
+				inner.ToggleBreak = max(0, inner.ToggleBreak-(b.Indent+1))
+			}
 			body = append(body, &inner)
 			consumed++
 		}
@@ -5428,6 +5431,7 @@ func importAlignedWrappers(blocks []*document.Block, spanStart, spanEnd map[*doc
 						}
 					}
 					if valid {
+						wrapperBreak := b.ToggleBreak
 						for _, child := range inner {
 							if wrapped != nil {
 								wrapped[child] = true
@@ -5440,6 +5444,9 @@ func importAlignedWrappers(blocks []*document.Block, spanStart, spanEnd map[*doc
 							}
 							if wrapIndent > 0 && child.Kind != "table" && child.Kind != "columns" && child.Kind != "raw" {
 								child.Indent = min(12, child.Indent+wrapIndent)
+							}
+							if wrapperBreak > 0 && child.ToggleBreak == 0 && child.Indent > wrapperBreak-1 {
+								child.ToggleBreak = wrapperBreak
 							}
 						}
 						if spanStart != nil {
@@ -5800,9 +5807,9 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 	var out []*document.Block
 	var open []openToggle
 	breakIndent := -1
-	maybeInsertToggleBlanks := func(top *openToggle, nextStart int, depth int) {
+	maybeInsertToggleBlanks := func(top *openToggle, nextStart int, depth int) bool {
 		if spanStart == nil || top.inWrapper > 0 || top.lastChildEnd < 0 || nextStart < top.lastChildEnd || nextStart > len(text) {
-			return
+			return false
 		}
 		gap := text[top.lastChildEnd:nextStart]
 		if nl, ok := countWhitespaceNewlines(gap); ok && nl >= 3 {
@@ -5819,7 +5826,9 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 					blockSpans[p] = [2]int{blankOffs[bi], blankOffs[bi]}
 				}
 			}
+			return true
 		}
+		return false
 	}
 	for _, b := range blocks {
 		if b.Kind == "raw" {
@@ -5860,14 +5869,19 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 				}
 			}
 			if detailsClose.MatchString(b.Text()) && len(open) > 0 {
+				insertedBlanks := false
 				if spanStart != nil {
 					if s, ok := spanStart[b]; ok && s >= 0 {
-						maybeInsertToggleBlanks(&open[len(open)-1], s, len(open))
+						insertedBlanks = maybeInsertToggleBlanks(&open[len(open)-1], s, len(open))
 					}
 				}
 				top := open[len(open)-1]
 				open = open[:len(open)-1]
-				breakIndent = top.block.Indent
+				if len(open) > 0 && insertedBlanks {
+					breakIndent = -1
+				} else {
+					breakIndent = top.block.Indent
+				}
 				if spanEnd != nil {
 					spanEnd[top.block] = spanEnd[b]
 					if len(open) > 0 {
@@ -5902,9 +5916,20 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 		}
 		if breakIndent >= 0 {
 			if b.Indent > breakIndent {
-				b.ToggleBreak = breakIndent + 1
+				if b.ToggleBreak == 0 {
+					b.ToggleBreak = breakIndent + 1
+				}
+			} else if b.Kind == "raw" {
+				if _, _, _, _, isWrapper := parseAlignedWrapperOpen(b.Text()); isWrapper {
+					if b.ToggleBreak == 0 {
+						b.ToggleBreak = breakIndent + 1
+					}
+				} else {
+					breakIndent = -1
+				}
+			} else {
+				breakIndent = -1
 			}
-			breakIndent = -1
 		}
 		out = append(out, b)
 	}

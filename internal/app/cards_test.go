@@ -2083,6 +2083,22 @@ func TestCardModalSourceHashHeadingAnchorAndJump(t *testing.T) {
 	}
 }
 
+func TestCardSelectionLocatorStopsAtToggleBoundary(t *testing.T) {
+	doc := editor.ImportMarkdown("<details>\n<summary>折叠配置</summary>\n\n内部段落\n\n</details>\n\n<p style=\"margin-left:24px\" data-indent=\"1\">外部缩进段落</p>")
+	var target *model.Block
+	for _, b := range doc.Blocks {
+		if b != nil && b.Text() == "外部缩进段落" {
+			target = b
+		}
+	}
+	if target == nil {
+		t.Fatal("missing outside block")
+	}
+	if got := cardSelectionLocator(doc, target.ID); got != "block=外部缩进段落" {
+		t.Fatalf("cardSelectionLocator across toggle boundary = %q, want outside block excerpt", got)
+	}
+}
+
 func TestCardSmartLocatorsSelectionHeadingAndFoldableBlockPageChapter(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Resize(1240, 820)
