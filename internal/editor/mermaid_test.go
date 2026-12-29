@@ -550,6 +550,9 @@ func TestMermaidDataChartsInsertRenderPDFAndPNG(t *testing.T) {
 		{"pie", "饼图", (*Editor).InsertMermaidPie},
 		{"quadrant", "四象限图", (*Editor).InsertMermaidQuadrant},
 		{"xychart", "柱状折线图", (*Editor).InsertMermaidXYChart},
+		{"gitgraph", "Git 分支图", (*Editor).InsertMermaidGitGraph},
+		{"mindmap", "思维导图", (*Editor).InsertMermaidMindmap},
+		{"gantt", "甘特图", (*Editor).InsertMermaidGantt},
 	}
 
 	for _, tc := range cases {
@@ -653,6 +656,28 @@ func TestMermaidSankeyTitleDoesNotFadeOnHover(t *testing.T) {
 	}
 }
 
+func TestMermaidGitGraphHoverKeepsBranchPillsAndTitle(t *testing.T) {
+	src := "---\ntitle: 发布流\n---\ngitGraph\n  commit id: \"c1\"\n  branch dev\n  commit id: \"c2\"\n  checkout main\n  merge dev\n"
+	diag, err := mermaid.ParseAndLayout(src, nil)
+	if err != nil {
+		t.Fatalf("ParseAndLayout gitGraph failed: %v", err)
+	}
+	theme := ui.LightTheme()
+	pg := Page{}
+	focus := flowFocus{node: 1, amount: 1}
+	near := flowNeighbours(&diag, 1)
+	for i := range diag.Labels {
+		lb := &diag.Labels[i]
+		if lb.Text == "发布流" || lb.Text == "main" || lb.Text == "dev" {
+			base := flowInk(lb.Ink, theme, &pg)
+			got := flowLabelInk(&diag, lb, theme, &pg, focus, near)
+			if got != base {
+				t.Fatalf("label %q dimmed during gitGraph hover: got %v, want %v", lb.Text, got, base)
+			}
+		}
+	}
+}
+
 func TestMermaidSlashMenuSearchKeywords(t *testing.T) {
 	e, _ := newTester("")
 	for _, tc := range []struct {
@@ -668,6 +693,14 @@ func TestMermaidSlashMenuSearchKeywords(t *testing.T) {
 		{"桑基图", "mermaid-sankey"},
 		{"饼图", "mermaid-pie"},
 		{"四象限图", "mermaid-quadrant"},
+		{"git分支", "mermaid-gitgraph"},
+		{"gitgraph", "mermaid-gitgraph"},
+		{"思维导图", "mermaid-mindmap"},
+		{"脑图", "mermaid-mindmap"},
+		{"mindmap", "mermaid-mindmap"},
+		{"甘特图", "mermaid-gantt"},
+		{"排期图", "mermaid-gantt"},
+		{"gantt", "mermaid-gantt"},
 	} {
 		e.slashQuery = tc.query
 		entries := e.slashEntries()

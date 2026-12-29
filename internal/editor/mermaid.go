@@ -36,6 +36,9 @@ const (
 	defaultMermaidPie       = "pie showData\n    title 时间分配\n    \"核心开发\" : 45\n    \"方案设计\" : 25\n    \"测试验证\" : 20\n    \"沟通评审\" : 10"
 	defaultMermaidQuadrant  = "quadrantChart\n    title 需求优先级矩阵\n    x-axis 实现成本低 --> 实现成本高\n    y-axis 影响小 --> 影响大\n    quadrant-1 重点规划\n    quadrant-2 优先推进\n    quadrant-3 按需安排\n    quadrant-4 暂缓处理\n    性能优化: [0.25, 0.82]\n    图表扩展: [0.35, 0.72]\n    架构升级: [0.78, 0.85]\n    边角样式: [0.22, 0.28]"
 	defaultMermaidXYChart   = "xychart-beta\n    title \"上半年增长趋势\"\n    x-axis [1月, 2月, 3月, 4月, 5月, 6月]\n    y-axis \"数量\" 0 --> 120\n    bar \"新增\" [42, 58, 65, 84, 96, 112]\n    line \"活跃\" [35, 48, 62, 74, 88, 106]"
+	defaultMermaidGitGraph  = "gitGraph\n    commit id: \"init\" tag: \"v1.0\"\n    branch develop\n    checkout develop\n    commit id: \"feat-api\"\n    commit id: \"feat-ui\" type: HIGHLIGHT\n    checkout main\n    merge develop tag: \"v1.1\""
+	defaultMermaidMindmap   = "mindmap\n  root((核心主题))\n    目标规划\n      短期里程碑\n      长期愿景\n    方案设计\n      架构拆分\n      交互细节\n    研发落地\n      核心实现\n      测试验收\n    复盘总结\n      指标追踪\n      后续迭代"
+	defaultMermaidGantt     = "gantt\n    title 项目迭代排期\n    dateFormat YYYY-MM-DD\n    excludes weekends\n    section 方案设计\n    需求评审与原型 :done, des1, 2026-04-01, 2d\n    技术方案确认   :done, des2, after des1, 1d\n    section 核心开发\n    主体功能实现   :active, dev1, after des2, 3d\n    关键路径联调   :crit, dev2, after dev1, 2d\n    section 测试发布\n    回归测试       :qa1, after dev2, 2d\n    正式发布       :milestone, m1, after qa1, 0d"
 )
 
 type mermaidShape struct {
@@ -127,6 +130,15 @@ func (e *Editor) InsertMermaidQuadrant() { e.insertMermaidBlock(defaultMermaidQu
 
 // InsertMermaidXYChart inserts a starter Mermaid XY chart at the caret.
 func (e *Editor) InsertMermaidXYChart() { e.insertMermaidBlock(defaultMermaidXYChart) }
+
+// InsertMermaidGitGraph inserts a starter Mermaid Git branch graph at the caret.
+func (e *Editor) InsertMermaidGitGraph() { e.insertMermaidBlock(defaultMermaidGitGraph) }
+
+// InsertMermaidMindmap inserts a starter Mermaid mindmap at the caret.
+func (e *Editor) InsertMermaidMindmap() { e.insertMermaidBlock(defaultMermaidMindmap) }
+
+// InsertMermaidGantt inserts a starter Mermaid Gantt chart at the caret.
+func (e *Editor) InsertMermaidGantt() { e.insertMermaidBlock(defaultMermaidGantt) }
 
 func (e *Editor) insertMermaidBlock(src string) {
 	if e.ReadOnly {
@@ -358,6 +370,12 @@ func (e *Editor) openMermaidPreview(id string) bool {
 		title = i18n.T("四象限图")
 	case "xychart":
 		title = i18n.T("柱状折线图")
+	case "gitgraph":
+		title = i18n.T("Git 分支图")
+	case "mindmap":
+		title = i18n.T("思维导图")
+	case "gantt":
+		title = i18n.T("甘特图")
 	}
 	e.mermaidViewer = mermaidViewer{
 		open:       true,

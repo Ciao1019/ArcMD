@@ -132,6 +132,12 @@ func qaMermaidKindLabel(kind string) string {
 		return i18n.T("四象限图")
 	case "xychart":
 		return i18n.T("柱状折线图")
+	case "gitgraph":
+		return i18n.T("Git 分支图")
+	case "mindmap":
+		return i18n.T("思维导图")
+	case "gantt":
+		return i18n.T("甘特图")
 	default:
 		return i18n.T("流程图")
 	}

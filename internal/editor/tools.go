@@ -56,6 +56,12 @@ func (e *Editor) insertItemAfter(prepare func(), item insertion) {
 			e.InsertMermaidQuadrant()
 		case "mermaid-xychart":
 			e.InsertMermaidXYChart()
+		case "mermaid-gitgraph":
+			e.InsertMermaidGitGraph()
+		case "mermaid-mindmap":
+			e.InsertMermaidMindmap()
+		case "mermaid-gantt":
+			e.InsertMermaidGantt()
 		case "whiteboard":
 			e.InsertWhiteboard()
 		case "toggle":
@@ -255,6 +261,15 @@ func (e *Editor) moreMenu() {
 			})
 			GlassMenuItem(sub, iconXYChart, i18n.T("柱状折线图")).OnClick(func() {
 				e.InsertMermaidXYChart()
+			})
+			GlassMenuItem(sub, iconGitGraph, i18n.T("Git 分支图")).OnClick(func() {
+				e.InsertMermaidGitGraph()
+			})
+			GlassMenuItem(sub, iconMapBothSides, i18n.T("思维导图")).OnClick(func() {
+				e.InsertMermaidMindmap()
+			})
+			GlassMenuItem(sub, iconGantt, i18n.T("甘特图")).OnClick(func() {
+				e.InsertMermaidGantt()
 			})
 			GlassMenuItem(sub, iconBookmark, i18n.T("脚注")).OnClick(func() {
 				e.InsertFootnote()
