@@ -333,18 +333,11 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 				out.WriteString("<pre><code" + classAttr + ">" + code + "</code></pre>")
 				continue
 			case "toggle":
-				var inner []*document.Block
-				for i+1 < len(bs) && bs[i+1].Indent > b.Indent {
-					c := *bs[i+1]
-					c.Indent -= b.Indent + 1
-					inner = append(inner, &c)
-					i++
-				}
 				open := ""
 				if !b.Folded {
 					open = " open"
 				}
-				out.WriteString("<details" + open + "><summary" + blockBgAttrString(b.Background, theme) + ">" + body + "</summary>" + blocks(inner) + "</details>")
+				out.WriteString("<details" + open + "><summary" + blockBgAttrString(b.Background, theme) + ">" + body + "</summary>" + blocks(b.Children) + "</details>")
 				continue
 			case "raw":
 				if spec, snapMD, ok := ParseDatabaseEmbed(b.Text()); ok {

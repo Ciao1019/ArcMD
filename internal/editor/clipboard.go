@@ -192,6 +192,13 @@ func collectPlainTextBlocks(blocks []*document.Block, out *[]plainTextItem) {
 			if alt := strings.ReplaceAll(b.Text(), "\u2028", "\n"); alt != "" {
 				*out = append(*out, plainTextItem{text: alt})
 			}
+		case "toggle":
+			*out = append(*out, plainTextItem{
+				text: runsPlainText(b.Runs),
+			})
+			if len(b.Children) > 0 {
+				collectPlainTextBlocks(b.Children, out)
+			}
 		default:
 			isList := b.Kind == "bullet" || b.Kind == "numbered" || b.Kind == "task"
 			*out = append(*out, plainTextItem{

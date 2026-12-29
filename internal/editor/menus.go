@@ -1081,10 +1081,10 @@ func (e *Editor) blockMenu(surface ui.Element) {
 	}
 	b := e.blockByID(e.menuID)
 	var handle *blockHandle
-	for i := range e.handles {
-		if e.handles[i].id == e.menuID {
-			handle = &e.handles[i]
-		}
+	if hi, ok := e.handleIDs[e.menuID]; ok {
+		handle = e.indexedHandle(hi)
+	} else if ci, ok := e.childHandleIDs[e.menuID]; ok {
+		handle = e.indexedChildHandle(ci)
 	}
 	if b == nil || handle == nil {
 		e.menuOpen = false
@@ -1100,9 +1100,13 @@ func (e *Editor) blockMenu(surface ui.Element) {
 	act := func(run func()) func() { return func() { run(); done() } }
 
 	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
+	visualOwner := handle.id
+	if handle.ownerID != "" {
+		visualOwner = handle.ownerID
+	}
 	anchor := ui.Rect{
 		X: bounds.X + handle.rect.X,
-		Y: bounds.Y + handle.rect.Y + e.ownerVisualDY(handle.id),
+		Y: bounds.Y + handle.rect.Y + e.ownerVisualDY(visualOwner),
 		W: handle.rect.W,
 		H: handle.rect.H,
 	}
@@ -1363,9 +1367,13 @@ func (e *Editor) blockMenu(surface ui.Element) {
 // copyBlockContent puts block id on the clipboard with ArcMD's structured
 // fragment without changing the user's selection.
 func (e *Editor) copyBlockContent(id string) {
+	b := e.blockByID(id)
+	if b == nil {
+		return
+	}
 	start, end := -1, -1
 	for _, leaf := range e.Doc.Leaves() {
-		if leaf.Block.ID == id || leaf.Owner == id {
+		if leaf.Block.ID == id || leaf.Owner == id || blockContainsID(b, leaf.Block.ID) {
 			if start < 0 {
 				start = leaf.Start
 			}

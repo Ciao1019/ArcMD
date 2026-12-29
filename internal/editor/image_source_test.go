@@ -582,8 +582,8 @@ func TestImageSourceInToggleAndIndentedBlock(t *testing.T) {
 		const md = "<details open>\n<summary>详情</summary>\n\n![[a.png|示意图|320]]\n\n</details>\n"
 		e, tt := imageTester(md, 760, testZoomImage(400, 220), nil, nil)
 		defer tt.Close()
-		img := e.Doc.Blocks[1]
-		if img.Kind != "image" || img.Indent != 1 {
+		img := e.Doc.Blocks[0].Children[0]
+		if img.Kind != "image" || img.Indent != 0 {
 			t.Fatalf("unexpected toggle image block: %+v", img)
 		}
 		beforeX := e.indexedRow(e.rowIDs[img.ID]).picture.bounds.X
@@ -594,13 +594,13 @@ func TestImageSourceInToggleAndIndentedBlock(t *testing.T) {
 			t.Fatalf("toggle image initial = %+v, want ![[a.png|示意图|320]]", e.imageSource)
 		}
 
-		// Replace with plain markdown image: preview must keep indent instead of jumping left and snapping back on Enter.
+		// Replace with plain markdown image: preview must keep toggle child alignment instead of jumping left and snapping back on Enter.
 		tt.Key(ui.Cmd, ui.KeyA)
 		tt.Type("![](new.png)")
 		tt.Advance(220 * time.Millisecond)
 		tt.Frame()
-		if e.imageSource == nil || e.imageSource.preview == nil || e.imageSource.preview.Indent != 1 {
-			t.Fatalf("toggle image preview lost indent: %+v", e.imageSource)
+		if e.imageSource == nil || e.imageSource.preview == nil || e.imageSource.preview.Indent != 0 {
+			t.Fatalf("toggle image preview unexpected indent: %+v", e.imageSource)
 		}
 		previewX := e.indexedRow(e.rowIDs[img.ID]).picture.bounds.X
 		if abs32(previewX-beforeX) > 0.5 {
@@ -610,7 +610,7 @@ func TestImageSourceInToggleAndIndentedBlock(t *testing.T) {
 		tt.Key(0, ui.KeyEnter)
 		tt.Frame()
 		afterX := e.indexedRow(e.rowIDs[img.ID]).picture.bounds.X
-		if img.Indent != 1 || img.URL != "new.png" || abs32(afterX-previewX) > 0.5 {
+		if img.Indent != 0 || img.URL != "new.png" || abs32(afterX-previewX) > 0.5 {
 			t.Fatalf("toggle image commit mismatch: block=%+v previewX=%.1f afterX=%.1f", img, previewX, afterX)
 		}
 		if got := ExportMarkdown(e.Doc); !strings.Contains(got, "<details open>") || !strings.Contains(got, "![](new.png)") {
@@ -619,7 +619,7 @@ func TestImageSourceInToggleAndIndentedBlock(t *testing.T) {
 
 		// Replacing only the URL in Obsidian syntax preserves the original Obsidian markup inside <details>.
 		e2 := New(md)
-		b2 := e2.Doc.Blocks[1]
+		b2 := e2.Doc.Blocks[0].Children[0]
 		e2.editImageSource(b2.ID)
 		e2.applyImageSource(e2.imageSource, "![[b.png|示意图|320]]")
 		want := strings.Replace(md, "a.png", "b.png", 1)
@@ -633,7 +633,7 @@ func TestImageSourceInToggleAndIndentedBlock(t *testing.T) {
 			`<p style="margin-left:24px" data-indent="1"><img src="a.png" alt="缩进图"></p>` + "\n"
 		e, tt := imageTester(md, 760, testZoomImage(400, 220), nil, nil)
 		defer tt.Close()
-		img := e.Doc.Blocks[2]
+		img := e.Doc.Blocks[1]
 		if img.Kind != "image" || img.Indent != 1 {
 			t.Fatalf("expected standalone indented image after details, got %+v", img)
 		}
@@ -669,7 +669,7 @@ func TestImageSourceInToggleAndIndentedBlock(t *testing.T) {
 
 		// Case 1: editing the image inside <details> to canonical HTML must not pull the following standalone indented image into <details>.
 		e1 := New(md)
-		inside := e1.Doc.Blocks[1]
+		inside := e1.Doc.Blocks[0].Children[0]
 		e1.editImageSource(inside.ID)
 		e1.applyImageSource(e1.imageSource, `<img src="orange.png" alt="更新图" width="260">`)
 		got1 := ExportMarkdown(e1.Doc)
@@ -681,7 +681,7 @@ func TestImageSourceInToggleAndIndentedBlock(t *testing.T) {
 
 		// Case 2: replacing only the URL in the standalone indented image's default canonical <p ...> keeps it outside </details>.
 		e2 := New(md)
-		outer := e2.Doc.Blocks[2]
+		outer := e2.Doc.Blocks[1]
 		e2.editImageSource(outer.ID)
 		e2.applyImageSource(e2.imageSource, strings.Replace(e2.imageSource.initial, "a.png", "green.png", 1))
 		got2 := ExportMarkdown(e2.Doc)
@@ -737,5 +737,102 @@ func TestImageSourceNarrowColumnErrorNoOverflow(t *testing.T) {
 	colRect := e.indexedRow(e.rowIDs[mid.ID]).rect
 	if errRect.W > colRect.W+0.5 || errRect.X+errRect.W > colRect.X+colRect.W+0.5 {
 		t.Fatalf("narrow column error hint overflowed column: err=%+v col=%+v", errRect, colRect)
+	}
+}
+
+func TestImageSourceRightClickOtherImageOpensContextMenu(t *testing.T) {
+	const md = "![图A](assets/top.png)\n\n![图B](assets/bottom.png)\n\n![缺失](assets/broken.png)\n"
+	good := testZoomImage(240, 100)
+	e := New(md)
+	var replaced []string
+	tt := ui.NewTester(func() {
+		View(e, Options{
+			Width:  720,
+			Column: 600,
+			Theme:  ui.Current().Theme(),
+			LoadImage: func(u string) ImageResource {
+				if u == "assets/broken.png" {
+					return ImageResource{Problem: ImageMissing, Local: true}
+				}
+				return good
+			},
+			ReplaceImage: func(id, u string) { replaced = append(replaced, id+":"+u) },
+		})
+	}, 720, 820)
+	defer tt.Close()
+	tt.Frame()
+
+	// 1. Open image A's source bar (pushes image B down by 44px), then right-click image B.
+	hoverSourceImage(t, tt, "top.png")
+	clickImageControl(t, tt, "编辑图片源码")
+	if e.imageSource == nil || e.imageSource.id != e.Doc.Blocks[0].ID {
+		t.Fatalf("expected source bar on top image, got %+v", e.imageSource)
+	}
+	bottomRect, ok := tt.Find("查看图片：bottom.png")
+	if !ok {
+		t.Fatal("missing bottom image control")
+	}
+	tt.RightClickAt(ui.Point{X: bottomRect.X + bottomRect.W/2, Y: bottomRect.Y + bottomRect.H/2})
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+	if e.imageSource != nil {
+		t.Fatalf("expected top image source bar to close, got %+v", e.imageSource)
+	}
+	if !tt.HasText("大小与对齐") || !tt.HasText("删除") {
+		t.Fatalf("expected bottom image context menu to stay open after source bar closed; texts=%v", tt.Texts())
+	}
+	// Clicking an item in the opened menu should act on image B (e.g. open B's source bar).
+	if err := choosePopoverItem(tt, "编辑图片源码"); err != nil {
+		t.Fatalf("click 编辑图片源码 from bottom menu: %v", err)
+	}
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+	if e.imageSource == nil || e.imageSource.id != e.Doc.Blocks[1].ID {
+		t.Fatalf("expected source bar on bottom image, got %+v", e.imageSource)
+	}
+
+	// 2. While image B's source bar is open, right-click image A above it.
+	topRect, ok := tt.Find("查看图片：top.png")
+	if !ok {
+		t.Fatal("missing top image control")
+	}
+	tt.RightClickAt(ui.Point{X: topRect.X + topRect.W/2, Y: topRect.Y + topRect.H/2})
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+	if e.imageSource != nil {
+		t.Fatalf("expected bottom image source bar to close, got %+v", e.imageSource)
+	}
+	if !tt.HasText("大小与对齐") || !tt.HasText("删除") {
+		t.Fatalf("expected top image context menu to stay open; texts=%v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+
+	// 3. While image A's source bar is open, right-click the broken image card below.
+	hoverSourceImage(t, tt, "top.png")
+	clickImageControl(t, tt, "编辑图片源码")
+	if e.imageSource == nil || e.imageSource.id != e.Doc.Blocks[0].ID {
+		t.Fatalf("expected source bar on top image, got %+v", e.imageSource)
+	}
+	brokenRect, ok := tt.Find("无法显示图片：broken.png。缺失。这个路径下没有文件。")
+	if !ok {
+		t.Fatalf("missing broken image status control; texts=%v", tt.Texts())
+	}
+	tt.RightClickAt(ui.Point{X: brokenRect.X + brokenRect.W/2, Y: brokenRect.Y + brokenRect.H/2})
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+	if e.imageSource != nil {
+		t.Fatalf("expected top image source bar to close on broken card right-click, got %+v", e.imageSource)
+	}
+	if !tt.HasText("重新选择图片…") || !tt.HasText("删除") {
+		t.Fatalf("expected broken image context menu to stay open; texts=%v", tt.Texts())
+	}
+	if err := tt.Click("重新选择图片…"); err != nil {
+		t.Fatalf("click 重新选择图片… from broken card menu: %v", err)
+	}
+	tt.Frame()
+	if len(replaced) != 1 || replaced[0] != e.Doc.Blocks[2].ID+":assets/broken.png" {
+		t.Fatalf("expected replace on broken image, got %v", replaced)
 	}
 }

@@ -18,6 +18,9 @@ func isVerbatim(b *Block) bool { return b.Kind == "code" || b.Kind == "raw" || b
 // Empty reports whether a block holds nothing: no text, no rule and no
 // attachment anywhere inside it.
 func Empty(b *Block) bool {
+	if b.Kind == "toggle" && b.Text() != "" {
+		return false
+	}
 	if len(b.Children) == 0 {
 		return !isRule(b) && !isMedia(b) && b.Text() == ""
 	}
@@ -77,6 +80,19 @@ func (e *Engine) removeLeaf(leaf Leaf, backward bool) {
 		return
 	}
 	*parent = append((*parent)[:index], (*parent)[index+1:]...)
+	if tg := enclosingToggle(e.Doc.Blocks, parent); tg != nil {
+		if len(*parent) == 0 || (backward && index == 0) {
+			e.InvalidateIndex()
+			if tgLeaf, ok := e.LeafByID(tg.ID); ok {
+				pos := tgLeaf.Start
+				if backward {
+					pos = tgLeaf.End
+				}
+				e.SetSelection(pos, pos)
+			}
+			return
+		}
+	}
 	if len(*parent) == 0 {
 		*parent = []*Block{NewBlock("paragraph", "")}
 	}
@@ -148,7 +164,7 @@ func (e *Engine) Join(backward bool) bool {
 	handled := true
 	e.Edit(func() {
 		switch {
-		case len(owner.Children) > 0 && Empty(owner):
+		case len(owner.Children) > 0 && owner.Kind != "toggle" && Empty(owner):
 			// An emptied table or column layout goes as a whole.
 			e.removeTop(e.topIndex(owner.ID), backward)
 		case isRule(here.Block) || isMedia(here.Block) && here.Block.Text() == "":
@@ -163,6 +179,10 @@ func (e *Engine) Join(backward bool) bool {
 				e.Anchor, e.Caret = here.Start, here.Start
 				return
 			}
+			if b.Kind == "toggle" {
+				b.Folded = false
+				e.unwrapToggleChildren(b)
+			}
 			b.Kind, b.Level, b.Start, b.Checked, b.Language, b.Color, b.URL = "paragraph", 0, 0, false, "", "", ""
 			e.Anchor, e.Caret = here.Start, here.Start
 		case there == nil:
@@ -170,7 +190,7 @@ func (e *Engine) Join(backward bool) bool {
 		case there.Parent != here.Parent || here.Block.Kind == "cell" || isMedia(here.Block) || isVerbatim(here.Block):
 			// Different structures never merge. An empty paragraph beside a
 			// structure is removed; otherwise the caret steps over the edge.
-			if here.Block.Kind == "paragraph" && here.Block.Text() == "" && e.topIndex(here.Block.ID) >= 0 {
+			if here.Block.Kind == "paragraph" && here.Block.Text() == "" && (e.topIndex(here.Block.ID) >= 0 || enclosingToggle(e.Doc.Blocks, here.Parent) != nil) {
 				e.removeLeaf(here, backward)
 				return
 			}

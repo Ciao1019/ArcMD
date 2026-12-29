@@ -1578,7 +1578,7 @@ func (e *Editor) materializeTable(rowIndex int, owner string, o Options) bool {
 	}
 	rows, decorations, resizers := e.rows, e.decorations, e.resizers
 	e.rows, e.decorations, e.resizers = nil, nil, nil
-	layout := e.blockLayouter(o, func(id string) document.Leaf { return leaves[id] }, nil, true)
+	layout := e.blockLayouter(o, func(id string) document.Leaf { return leaves[id] }, nil, nil, true)
 	start := oldTable.rect.Y - 22
 	height := layout(table, oldTable.rect.X, start, oldTable.rect.W)
 	updated, decorated, handles := e.rows, e.decorations, e.resizers

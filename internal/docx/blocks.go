@@ -130,18 +130,11 @@ func (e *exporter) renderBlocks(bw *blockWriter, bs []*document.Block, availWidt
 			bw.writeTable(table)
 
 		case "toggle":
-			var inner []*document.Block
-			for i+1 < len(bs) && bs[i+1] != nil && bs[i+1].Kind != "heading" && bs[i+1].Indent > b.Indent {
-				clone := *bs[i+1]
-				clone.Indent -= b.Indent + 1
-				inner = append(inner, &clone)
-				i++
-			}
 			bw.writeParagraph(e.renderToggleSummary(b, availWidthDxa, baseIndentDxa, rels, inFootnote))
 			childIndentDxa := baseIndentDxa + (b.Indent+1)*360
 			childAvailDxa := max(1440, availWidthDxa-(b.Indent+1)*360)
-			if len(inner) > 0 {
-				if err := e.renderBlocks(bw, inner, childAvailDxa, childIndentDxa, rels, inFootnote); err != nil {
+			if len(b.Children) > 0 {
+				if err := e.renderBlocks(bw, b.Children, childAvailDxa, childIndentDxa, rels, inFootnote); err != nil {
 					return err
 				}
 			}

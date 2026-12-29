@@ -32,19 +32,52 @@ func blockInImageRow(doc *document.Document, id string) bool {
 	if doc == nil {
 		return false
 	}
-	for _, top := range doc.Blocks {
-		if !document.IsImageRow(top) {
+	var walk func([]*document.Block) bool
+	walk = func(blocks []*document.Block) bool {
+		for _, top := range blocks {
+			if top == nil {
+				continue
+			}
+			if top.Kind == "toggle" && walk(top.Children) {
+				return true
+			}
+			if !document.IsImageRow(top) {
+				continue
+			}
+			for _, col := range top.Children {
+				for _, child := range col.Children {
+					if child != nil && child.ID == id {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	return walk(doc.Blocks)
+}
+
+func findImageInChildren(docChildren, srcChildren []*document.Block, id string) ([]*document.Block, int) {
+	for i, child := range docChildren {
+		if child == nil || i >= len(srcChildren) || srcChildren[i] == nil {
 			continue
 		}
-		for _, col := range top.Children {
-			for _, child := range col.Children {
-				if child != nil && child.ID == id {
-					return true
+		if child.ID == id {
+			return srcChildren, i
+		}
+		if child.Kind == "toggle" {
+			if sibs, idx := findImageInChildren(child.Children, srcChildren[i].Children, id); idx >= 0 {
+				return sibs, idx
+			}
+		} else if child.Kind == "columns" {
+			if colIdx, childIdx, ok := findColumnChildPath(child, id); ok {
+				if colIdx < len(srcChildren[i].Children) && childIdx < len(srcChildren[i].Children[colIdx].Children) {
+					return srcChildren[i].Children[colIdx].Children, childIdx
 				}
 			}
 		}
 	}
-	return false
+	return nil, -1
 }
 
 func findImageInSourceMap(doc *document.Document, m *MarkdownSourceMap, id string) ([]*document.Block, int) {
@@ -58,6 +91,13 @@ func findImageInSourceMap(doc *document.Document, m *MarkdownSourceMap, id strin
 				return m.doc.Blocks, idx
 			}
 			return nil, -1
+		}
+		if block.Kind == "toggle" {
+			if idx := aligned[i]; idx >= 0 {
+				if sibs, ci := findImageInChildren(block.Children, m.doc.Blocks[idx].Children, id); ci >= 0 {
+					return sibs, ci
+				}
+			}
 		}
 		if block.Kind == "columns" {
 			if colIdx, childIdx, ok := findColumnChildPath(block, id); ok {

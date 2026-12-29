@@ -129,15 +129,19 @@ func TestMarkdownSourceOffsetNonCanonicalAndBrokenMarkdown(t *testing.T) {
 	doc := ImportMarkdown(md)
 	sm := BuildMarkdownSourceMap(md)
 
-	findBlock := func(sub string) *document.Block {
+	findLeaf := func(sub string) document.Leaf {
 		t.Helper()
-		for _, b := range doc.Blocks {
-			if strings.Contains(b.Text(), sub) {
-				return b
+		for _, leaf := range doc.Leaves() {
+			if strings.Contains(leaf.Block.Text(), sub) {
+				return leaf
 			}
 		}
 		t.Fatalf("block containing %q not found", sub)
-		return nil
+		return document.Leaf{}
+	}
+	findBlock := func(sub string) *document.Block {
+		t.Helper()
+		return findLeaf(sub).Block
 	}
 
 	// Block 0 after YAML frontmatter must land on L5, not L1.
@@ -162,16 +166,16 @@ func TestMarkdownSourceOffsetNonCanonicalAndBrokenMarkdown(t *testing.T) {
 		{"Toggle child target", 42},
 	}
 	for _, tc := range cases {
-		blk := findBlock(tc.needle)
-		off := sm.SourceOffset(doc, SourceAnchor{BlockID: blk.ID, LeafID: blk.ID, FromCaret: true})
+		leaf := findLeaf(tc.needle)
+		off := sm.SourceOffset(doc, SourceAnchor{BlockID: leaf.Owner, LeafID: leaf.Block.ID, FromCaret: true})
 		line, _ := lineColAtRuneOffset(md, off)
 		if line != tc.wantLine {
 			t.Errorf("%q -> line %d (off=%d), want %d", tc.needle, line, off, tc.wantLine)
 		}
-		// Reverse mapping must return the exact same block.
-		backID, beforeFirst := sm.BlockAtRuneOffset(doc, off)
-		if beforeFirst || backID != blk.ID {
-			t.Errorf("BlockAtRuneOffset(%q off=%d) = (%q, %v), want (%q, false)", tc.needle, off, backID, beforeFirst, blk.ID)
+		// Reverse mapping must return the exact same owning block and leaf.
+		backAnchor, beforeFirst, _ := sm.AnchorAtRuneOffset(doc, off)
+		if beforeFirst || backAnchor.BlockID != leaf.Owner || (backAnchor.LeafID != "" && backAnchor.LeafID != leaf.Block.ID) {
+			t.Errorf("AnchorAtRuneOffset(%q off=%d) = (%+v, %v), want owner=%q leaf=%q", tc.needle, off, backAnchor, beforeFirst, leaf.Owner, leaf.Block.ID)
 		}
 	}
 
