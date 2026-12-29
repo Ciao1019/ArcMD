@@ -176,6 +176,11 @@ type gitPanelState struct {
 	// version of it only.
 	awayPins map[string]string
 
+	// autoRunning says a scheduled auto-commit is writing repositories in the
+	// background, and autoNext is when the next one is due.
+	autoRunning bool
+	autoNext    time.Time
+
 	// reads numbers what is read from the repository. reading is the one on
 	// its way, 0 without one, and again says to read once more after it, whole
 	// that this is for the timelines too. stale is when files changed during
@@ -687,7 +692,7 @@ func (a *App) gitCheckRemote() {
 func (a *App) gitReady() bool {
 	p := &a.gitPanel
 	root := a.gitRoot()
-	return root != "" && root == p.repoRoot && p.snap.IsRepo && (p.busy == gitIdle || p.busy == gitReading) && p.rested == nil
+	return root != "" && root == p.repoRoot && p.snap.IsRepo && !p.autoRunning && (p.busy == gitIdle || p.busy == gitReading) && p.rested == nil
 }
 
 // gitRun changes the repository in the background. The panel is busy with
@@ -760,7 +765,7 @@ func (a *App) gitBack(root string) {
 func (a *App) gitRest() {
 	a.modelChanged()
 	p := &a.gitPanel
-	if then := p.rested; then != nil && len(p.running) == 0 {
+	if then := p.rested; then != nil && len(p.running) == 0 && !p.autoRunning {
 		p.rested = nil
 		then()
 	}
@@ -833,7 +838,7 @@ func (a *App) gitEnded(root string) {
 // and is left alone when the network keeps it.
 func (a *App) waitForGit(then func()) bool {
 	p := &a.gitPanel
-	if len(p.running) == 0 {
+	if len(p.running) == 0 && !p.autoRunning {
 		return false
 	}
 	a.cancelGitOp()
@@ -862,6 +867,9 @@ func (a *App) waitForGit(then func()) bool {
 // contrast to one that waits for the network.
 func (a *App) gitWritesFiles() bool {
 	p := &a.gitPanel
+	if p.autoRunning {
+		return true
+	}
 	for root := range p.running {
 		busy := p.busy
 		if p.repoRoot != root {

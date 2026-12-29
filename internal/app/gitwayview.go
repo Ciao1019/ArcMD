@@ -6,6 +6,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -577,4 +578,29 @@ func (a *App) settingsGitWay(pal settingsLook) {
 			}
 		})
 	})
+	settingsDivider(pal)
+	auto := a.prefs.GitAutoCommit
+	settingsToggleRow(pal, "git-auto-commit", i18n.T("自动提交本地改动"), i18n.T("每隔一段时间把有改动的 Git 仓库自动提交一次，不会推送。"), &auto, func() {
+		a.prefs.GitAutoCommit = auto
+		a.gitAutoCommitChanged()
+	})
+	if a.prefs.GitAutoCommit {
+		settingsDivider(pal)
+		minutes := a.prefs.EffectiveGitAutoCommitInterval()
+		ui.Row().Key("git-auto-commit-interval-row").Style(s.Padding(14, 0), s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2.5)).Children(func() {
+				ui.Text(i18n.T("自动提交间隔")).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(pal.text))
+				ui.Text(i18n.T("自动提交只在本机进行，不会推送。")).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(pal.muted), s.Pretty(true))
+			})
+			a.settingsMenuBtn(pal, "git-auto-commit-interval", fmt.Sprintf(i18n.T("每 %d 分钟"), minutes), func(m *editor.PopupMenu) {
+				for _, n := range prefs.GitAutoCommitIntervals {
+					n := n
+					menuChoiceItem(m, fmt.Sprintf(i18n.T("每 %d 分钟"), n), n == minutes).OnClick(func() {
+						a.prefs.GitAutoCommitInterval = n
+						a.gitAutoCommitChanged()
+					})
+				}
+			})
+		})
+	}
 }

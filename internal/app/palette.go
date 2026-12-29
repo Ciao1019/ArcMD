@@ -652,6 +652,7 @@ func (a *App) appendCommands(out []action) []action {
 			cmd(i18n.T("Git：开启 Git"), "", func() { a.gitCommand(a.gitInitRepo) })
 		}
 	}
+	cmdKey(i18n.T("Git：自动提交设置…"), "", "git auto commit 自动提交 定时 间隔", func() { a.openSettings(tabSpaces) })
 	if to := gitShared; a.gitPanel.way == gitShared {
 		to = gitEach
 		cmdKey(i18n.T("Git：改为每个空间一个仓库…"), "", "git repository space 仓库 切换", func() { a.askGitWay(to, nil) })

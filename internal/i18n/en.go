@@ -3783,6 +3783,13 @@ var en = map[string]string{
 	"文档不受影响，仍然可以打开和编辑。":                      "Your documents are not affected. You can still open and edit them.",
 
 	// One repository per space, or one for all of them
+	"自动提交":     "Auto commit",
+	"自动提交本地改动": "Auto-commit local changes",
+	"每隔一段时间把有改动的 Git 仓库自动提交一次，不会推送。": "Periodically commit changes in Git repositories; does not push automatically.",
+	"自动提交间隔": "Auto-commit interval",
+	"自动提交只在本机进行，不会推送。": "Auto-commit stays on this computer and never pushes.",
+	"每 %d 分钟":            "Every %d minutes",
+	"Git：自动提交设置…":        "Git: Auto-commit Settings…",
 	"Git 仓库":             "Git Repository",
 	"Git：把「%s」移进主目录…":    "Git: Move “%s” into the Main Folder…",
 	"Git：改为所有空间共用一个仓库…":  "Git: Use One Repository for All Spaces…",

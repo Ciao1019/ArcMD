@@ -1343,7 +1343,7 @@ func (a *App) settingsSpacesKey() string {
 		fmt.Fprintf(&b, "%s|%s|%s|%s|%s|%v|%v|%v;", sp.ID, sp.Name, sp.Root, sp.Icon, sp.Symbol, isActive, sp.ExternalHistory, offline)
 	}
 	fmt.Fprintf(&b, "|%v|%d|%v|%v", a.look.systemDark, a.regularSpaceCount(), a.prefs.ExternalRemember, a.prefs.ExternalSiblingFolder)
-	fmt.Fprintf(&b, "|%d|%v", a.gitPanel.way, a.gitPanel.change.open)
+	fmt.Fprintf(&b, "|%d|%v|%v|%d", a.gitPanel.way, a.gitPanel.change.open, a.prefs.GitAutoCommit, a.prefs.EffectiveGitAutoCommitInterval())
 	return b.String()
 }
 

@@ -452,6 +452,7 @@ func (a *App) maintainWindow(c *ui.Context) {
 	a.styleConfigTick()
 	a.showNotices(c)
 	a.updateTick()
+	a.gitAutoCommitTick()
 	a.updateToastTick()
 }
 

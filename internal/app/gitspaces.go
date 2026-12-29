@@ -639,8 +639,19 @@ func copyDirRecursive(src, dst string) error {
 // flushGitSpaces saves what is typed in documents of the repository that the
 // panel shows.
 func (a *App) flushGitSpaces() bool {
+	return a.flushGitRoot(a.gitRoot())
+}
+
+// flushGitRoot saves what is typed in documents of the repository at root.
+func (a *App) flushGitRoot(root string) bool {
+	if root == "" {
+		return true
+	}
 	for _, d := range a.residentDocuments() {
-		if a.gitManagedSpace(d.space) && d.hasUnsavedChanges() {
+		if at, _ := a.gitPlaceOf(d.space); at != root {
+			continue
+		}
+		if d.hasUnsavedChanges() {
 			ok := false
 			a.withDocument(d, func() { ok = a.flushCurrent() })
 			if !ok {

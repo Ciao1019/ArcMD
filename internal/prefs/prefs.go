@@ -71,6 +71,14 @@ const (
 	GitShared = "shared"
 )
 
+// GitAutoCommitIntervals are the selectable intervals, in minutes, for
+// scheduled auto-commits of built-in Git repositories.
+var GitAutoCommitIntervals = []int{5, 15, 30, 60}
+
+// DefaultGitAutoCommitInterval is the interval used when auto-commit is on
+// and no valid interval was saved.
+const DefaultGitAutoCommitInterval = 15
+
 // File sidebar width bounds and default in DIPs; 0 in prefs.json means
 // DefaultSidebarWidth, the Zen-aligned 230.
 const (
@@ -181,6 +189,10 @@ type Prefs struct {
 	GitPanelWidth  float32 `json:"gitPanelWidth,omitempty"`
 	// GitRepository is GitEach or GitShared, empty while nobody chose one.
 	GitRepository string `json:"gitRepository,omitempty"`
+	// GitAutoCommit commits local changes in managed Git repositories on a
+	// schedule; GitAutoCommitInterval is the interval in minutes.
+	GitAutoCommit         bool `json:"gitAutoCommit,omitempty"`
+	GitAutoCommitInterval int  `json:"gitAutoCommitInterval,omitempty"`
 	// SidebarWidth is the docked file sidebar's width. 0 keeps the default 230.
 	SidebarWidth float32 `json:"sidebarWidth,omitempty"`
 	// SidebarClosed folds the file sidebar away across launches; false keeps
@@ -787,6 +799,26 @@ func (p *Prefs) EffectiveGitPanelHeight() float32 {
 	return NormalizeGitPanelHeight(p.GitPanelHeight)
 }
 
+// NormalizeGitAutoCommitInterval clamps an interval to [1, 1440] minutes,
+// returning DefaultGitAutoCommitInterval for invalid or non-positive values.
+func NormalizeGitAutoCommitInterval(minutes int) int {
+	if minutes <= 0 {
+		return DefaultGitAutoCommitInterval
+	}
+	if minutes > 1440 {
+		return 1440
+	}
+	return minutes
+}
+
+// EffectiveGitAutoCommitInterval returns the auto-commit interval in minutes.
+func (p *Prefs) EffectiveGitAutoCommitInterval() int {
+	if p == nil {
+		return DefaultGitAutoCommitInterval
+	}
+	return NormalizeGitAutoCommitInterval(p.GitAutoCommitInterval)
+}
+
 // NormalizeGitPanelWidth clamps width to [MinGitPanelWidth, MaxGitPanelWidth]
 // rounded to whole DIPs, returning DefaultGitPanelWidth for invalid or non-positive values.
 func NormalizeGitPanelWidth(w float32) float32 {
@@ -915,6 +947,14 @@ func (p *Prefs) normalize() {
 			p.GitPanelWidth = 0
 		} else {
 			p.GitPanelWidth = w
+		}
+	}
+	if p.GitAutoCommitInterval != 0 {
+		n := NormalizeGitAutoCommitInterval(p.GitAutoCommitInterval)
+		if n == DefaultGitAutoCommitInterval {
+			p.GitAutoCommitInterval = 0
+		} else {
+			p.GitAutoCommitInterval = n
 		}
 	}
 	if p.PanelPlace != PanelBottom {
