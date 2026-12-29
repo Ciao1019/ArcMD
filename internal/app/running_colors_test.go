@@ -173,6 +173,7 @@ type colorScene struct {
 }
 
 var colorScenes = []colorScene{
+	{name: "code fence completion", open: openCodeFenceCompletion},
 	{name: "callout picker", open: func(t *testing.T, a *App, tt *ui.Tester) {
 		const path = "Picker.md"
 		if err := vault.Write(a.state.ActiveSpace().Root, path, "# Picker\n\n> [!TIP]\n> Pick an icon.\n"); err != nil {
