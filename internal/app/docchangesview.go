@@ -424,7 +424,10 @@ const pairGap = float32(14)
 // sideBySide has the old one at the left, named, and the new one at the right.
 func (r *docReview) sideBySide(before, after func()) {
 	was, now := i18n.T([...]string{sinceCommit: "上次提交时", sinceSync: "上次同步时", sinceVersion: "旧版本"}[r.base]), i18n.T("现在")
-	if r.hash != "" {
+	switch {
+	case r.aside:
+		now = i18n.T("没提交的改动")
+	case r.hash != "":
 		was, now = i18n.T("提交之前"), i18n.T("提交之后")
 	}
 	cell := func(label string, ink s.Color, show func()) {

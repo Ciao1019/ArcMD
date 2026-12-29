@@ -485,6 +485,44 @@ func TestGivenUpPullTakesBackAWholeFileChoice(t *testing.T) {
 	nothingWaits(t, b)
 }
 
+// While the changes are merged the branch is still at the old version. What it is
+// about to lead to counts as the current one already.
+func TestTimelineWhileChangesAreMerged(t *testing.T) {
+	t.Parallel()
+	a, b := sharedPair(t)
+	commitFile(t, a, "doc.md", "one\nremote\nthree\nfour\nfive\n", "Remote")
+	push(t, a)
+	writeTestFile(t, b, "doc.md", "one\nmine\nthree\nfour\nfive\n")
+	old := headOf(t, b)
+	if res := pull(t, b); len(res.Conflicts) != 1 {
+		t.Fatalf("pull: %+v", res)
+	}
+	tl := timeline(t, b, 10)
+	if tl.Behind != 1 || tl.Ahead != 0 {
+		t.Errorf("%d ahead, %d behind", tl.Ahead, tl.Behind)
+	}
+	heads := 0
+	for _, n := range tl.Nodes {
+		if !n.IsHead {
+			if n.Hash == old && slices.Contains(n.Branches, "main") {
+				t.Errorf("the old version still has the branch: %+v", n)
+			}
+			continue
+		}
+		if heads++; n.Hash != headOf(t, a) || !n.Reachable || !n.Incoming || n.Unpushed || !slices.Contains(n.Branches, "main") {
+			t.Errorf("the current version is %+v", n)
+		}
+	}
+	if heads != 1 {
+		t.Errorf("%d current versions", heads)
+	}
+	v, err := OpenVersions(b, "")
+	must(t, err)
+	if got, _, err := v.Old("doc.md"); err != nil || !strings.Contains(string(got), "remote") {
+		t.Errorf("the changes are compared with %q, %v", got, err)
+	}
+}
+
 // A file that Git ignores here and the remote has stops the pull, and all is as
 // it was.
 func TestPullStopsAtAnIgnoredFile(t *testing.T) {
@@ -567,9 +605,6 @@ func TestPullThatAnotherProgramMeddlesWith(t *testing.T) {
 			writeTestFile(t, b, "doc.md", "one\nmine\nthree\nfour\nfive\n")
 			at := headOf(t, b)
 			must(t, AbortMerge(b, noKeep(t)))
-			if c.name == "reset" { // it took this back as well, which is not of the merge
-				before["plan.md"] = "one\ntwo\nthree\nfour\nfive\n"
-			}
 			same(t, "given up", readAll(t, b), before)
 			if headOf(t, b) != at {
 				t.Error("the branch has moved")

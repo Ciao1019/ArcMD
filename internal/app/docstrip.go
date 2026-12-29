@@ -105,6 +105,7 @@ const (
 	stripDoPrev   = "prev"
 	stripDoNext   = "next"
 	stripDoRewind = "rewind"
+	stripDoAside  = "aside"
 )
 
 // docStripFor is the strip over the page of d.
@@ -121,7 +122,10 @@ func (a *App) docStripFor(d *document) docStrip {
 	if st := a.nextStrip(placeOfDoc(d)); d == nil || st.shown() && !d.conflict {
 		return st
 	}
-	return a.offerStrip(d)
+	if st := a.offerStrip(d); st.shown() {
+		return st
+	}
+	return a.asideStrip(d)
 }
 
 // pageHidden reports whether the main card shows something else than a
@@ -142,6 +146,8 @@ func (a *App) docStripDo(d *document, do string, from ui.Element) {
 		a.onPage(d, a.useDisk)
 	case stripDoMine:
 		a.onPage(d, a.keepMine)
+	case stripDoAside:
+		a.onPage(d, func() { a.reviewAside(d) })
 	case stripDoNextFile:
 		if n := a.mergeNote; n != nil {
 			a.settleNext(n.source)

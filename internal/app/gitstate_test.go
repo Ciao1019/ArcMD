@@ -238,13 +238,23 @@ func TestGitGoesOnInAnotherSpace(t *testing.T) {
 	})
 	t.Run("does not overwrite", func(t *testing.T) {
 		d, _, first, end := leave(t, pull)
-		other := d.a.state.ActiveSpace()
 		d.write("Welcome.md", "刚刚写的\n")
 		end()
-		d.has("拉取失败。拉取会更新文件夹里的文档，要先把现在的内容提交下来。")
-		if d.read("Welcome.md") != "刚刚写的\n" {
-			t.Fatal("overwritten")
+		d.visit(first)
+		d.has("需要你决定", "没提交的改动") // the commits of both sides conflict
+		if !d.a.gitAside(d.repoRel("Welcome.md")) {
+			t.Fatalf("not put aside: %+v", d.a.gitWorkChanges())
 		}
+		d.press("放弃合并")
+		if got := d.read("Welcome.md"); got != "刚刚写的\n" {
+			t.Fatalf("overwritten: %q", got)
+		}
+	})
+	t.Run("wants a commit first", func(t *testing.T) {
+		d, _, first, end := leave(t, func(d *gitDemo) { d.unborn(); d.a.gitPull() })
+		other := d.a.state.ActiveSpace()
+		end()
+		d.has("拉取失败。拉取会更新文件夹里的文档，要先把现在的内容提交下来。")
 		d.visit(first)
 		end = d.held()
 		d.a.gitPanel.snap.Changes = nil // it does not know them yet
@@ -674,7 +684,7 @@ func TestGitQuestionOpensThePanel(t *testing.T) {
 			d.show()
 			hide(d)
 			d.settle()
-			d.a.gitPull()
+			d.askToCommit()
 			d.settle()
 			d.has("先提交现在的 3 个改动？")
 			if !d.tt.Focused("提交并拉取") {
@@ -717,14 +727,14 @@ func TestGitDoubleClicks(t *testing.T) {
 			t.Fatal("the second click opened what lay below the button")
 		}
 	})
-	t.Run("question", func(t *testing.T) {
+	t.Run("pull", func(t *testing.T) {
 		d := newGitDemo(t)
 		d.changes(2)
 		d.push()
 		d.theirs()
 		d.show()
 		twice(d, "拉取")
-		d.has("先提交现在的 2 个改动？")
+		d.has("需要你决定", "其他改动")
 	})
 }
 
@@ -2304,7 +2314,7 @@ func TestGitQuestionGoesWithThePanel(t *testing.T) {
 	d.tt.Advance(time.Minute)
 	d.tt.Frame()
 	rest := d.tt.Timers()
-	d.a.gitPull()
+	d.askToCommit()
 	d.tt.Frame()
 	d.tt.Frame()
 	if d.a.gitPanel.question == nil {
@@ -2328,7 +2338,7 @@ func TestGitQuestionMeetsAnotherTheme(t *testing.T) {
 		d.show()
 		d.a.closeGitPanel()
 		d.settle()
-		d.a.gitPull()
+		d.askToCommit()
 		d.tt.Frame()
 		d.tt.Frame()
 		if d.tt.HasText("先提交现在的 3 个改动？") {

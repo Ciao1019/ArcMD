@@ -10,7 +10,6 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
-	"github.com/Ciao1019/ArcMD/internal/merge"
 	"github.com/Ciao1019/ArcMD/internal/spacegit"
 	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	s "github.com/egoist/mygo/style"
@@ -1296,17 +1295,7 @@ func (v *gitView) gitFile(rel string, merged, later bool) {
 	}
 	f := sideFile{
 		key: "git-file-" + rel, rel: rel,
-		change: func() sideChange {
-			ch := change()
-			out := sideChange{known: ch.Path != "", added: ch.Added, removed: ch.Removed}
-			switch ch.Status {
-			case spacegit.StatusAdded, spacegit.StatusUntracked:
-				out.status = merge.StatusAdded
-			case spacegit.StatusDeleted:
-				out.status = merge.StatusDeleted
-			}
-			return out
-		},
+		change: func() sideChange { return gitSideChange(change()) },
 		note: func() string {
 			if merged {
 				a.watchModel()
@@ -1314,6 +1303,12 @@ func (v *gitView) gitFile(rel string, merged, later bool) {
 			}
 			change()
 			return a.gitFileFolder(rel, gitEdited(edited, a.gitNow()))
+		},
+		mark: func() string {
+			if merged {
+				return ""
+			}
+			return gitJoinedMark(change())
 		},
 		shown: func() bool { a.watchModel(); return a.reviewing(rel, "") },
 		open:  func() { a.gitReview(rel, "") },
@@ -1624,17 +1619,9 @@ func (v *gitView) conflicts(comes func(int) s.Attr) {
 					}, func() { a.gitResolve(rel) })
 				})
 			})
-			merged := func() []string {
-				a.watchModel()
-				pm := p.snap.PendingMerge
-				if pm == nil {
-					return nil
-				}
-				return slices.DeleteFunc(slices.Clone(pm.WrittenPaths), func(rel string) bool {
-					return slices.ContainsFunc(pm.Conflicts, func(c spacegit.MergeConflict) bool { return c.Path == rel }) || slices.Contains(pm.Resolved, rel)
-				})
-			}
 			const few = 12
+			v.workFiles(few, comes(2))
+			merged := func() []string { a.watchModel(); return a.gitMergedFiles() }
 			all := func() bool { a.watchModel(); return p.allMerged }
 			ui.Show(func() bool { return len(merged()) > 0 }, func() {
 				v.subhead(i18n.T("已自动合并"), func() string { return fmt.Sprint(len(merged())) }, nil, comes(2))
@@ -1676,6 +1663,13 @@ func (a *App) gitChangedBy(rel string, remote bool) mergeBy {
 	}
 	if remote {
 		return mergeBy{who: pm.RemoteAuthor}
+	}
+	if pm.Uncommitted {
+		by := mergeBy{who: i18n.T("没有提交")}
+		if !slices.Contains(pm.WrittenPaths, rel) { // else the time is that of the merge
+			by.when = p.edited[rel]
+		}
+		return by
 	}
 	for _, n := range slices.Backward(p.timeline.Nodes) {
 		if n.Reachable && slices.ContainsFunc(n.Files, func(ch spacegit.FileChange) bool { return ch.Path == rel }) {
@@ -1721,19 +1715,8 @@ func (a *App) gitFootState() gitFoot {
 		return f
 	}
 	switch {
-	case p.snap.PendingMerge != nil && len(p.snap.PendingMerge.Conflicts) > 0:
-		return gitFoot{icon: iconGitMerge, title: i18n.T("正在合并远端的提交"), sub: i18n.T("都决定好以后自动提交"), button: i18n.T("放弃合并"), do: gitDoAbort}
-	case p.snap.PendingMerge != nil && p.failed != nil && p.failed.kind == gitCommitting:
-		f := gitFoot{icon: iconAlert, tone: gitFootFailed, title: i18n.T("合并还没有提交"), sub: i18n.T("决定都还在，没有丢"),
-			button: i18n.T("重试"), do: gitDoFinish, reason: p.failed.why}
-		if p.failed.final {
-			f.sub, f.button, f.do = i18n.T("现在的内容会先存进「最近删除」"), i18n.T("放弃合并"), gitDoAbort
-		}
-		return f
-	case p.snap.PendingMerge != nil && p.busy == gitCommitting:
-		return gitFoot{icon: iconLoader, tone: gitFootBusy, title: i18n.T("正在提交合并…"), sub: i18n.T("都决定好了")}
 	case p.snap.PendingMerge != nil:
-		return gitFoot{icon: iconGitMerge, title: i18n.T("冲突都解决了"), sub: i18n.T("提交以后合并就完成了"), button: gitCommitWord(), do: gitDoFinish}
+		return a.gitMergeFoot()
 	case p.busy == gitPushing || p.busy == gitPulling:
 		f := gitFoot{icon: iconLoader, tone: gitFootBusy, title: i18n.T("正在拉取远端的提交…"), sub: origin}
 		switch {

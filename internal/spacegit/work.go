@@ -486,8 +486,9 @@ func commitUnder(root string, repo *git.Repository, wt *git.Worktree, pm *Pendin
 }
 
 // takeBack is AbortMerge for a pull that found changes which were not committed.
-// It is only about documents that the merge has changed or asked about, and the
-// others keep what was written into them since.
+// It is only about documents that the merge has changed or asked about, and
+// about those that another program has reset. The others keep what was written
+// into them since.
 func takeBack(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMerge, keep func(rel string) error) error {
 	var versions [3]map[string]object.TreeEntry
 	for i, hash := range []string{pm.Work, pm.LocalHash, pm.RemoteHash} {
@@ -508,6 +509,18 @@ func takeBack(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 	}
 	for _, cf := range pm.Conflicts {
 		about[filepath.ToSlash(cf.Path)] = true
+	}
+	if pm.Undone { // by another program, and maybe more than the merge had written
+		for rel, entry := range before {
+			if entry != committed[rel] && isCommitted(root, rel, committed[rel].Hash) {
+				about[rel] = true
+			}
+		}
+		for rel := range committed {
+			if _, ok := before[rel]; !ok && isCommitted(root, rel, committed[rel].Hash) {
+				about[rel] = true
+			}
+		}
 	}
 	// Copies are for what can be found nowhere else.
 	known := map[string][]plumbing.Hash{}
@@ -565,6 +578,19 @@ func takeBack(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 		undo()
 	}
 	return err
+}
+
+// isCommitted reports whether the file rel is as the last commit has it, in which
+// a zero hash stands for no such file.
+func isCommitted(root, rel string, committed plumbing.Hash) bool {
+	f, err := readDisk(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		return false
+	}
+	if committed.IsZero() {
+		return f.info == nil
+	}
+	return f.info != nil && f.holds(committed)
 }
 
 // heldOf returns which of these versions the file rel holds, or zero.

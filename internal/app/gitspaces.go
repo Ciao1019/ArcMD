@@ -682,31 +682,41 @@ func (a *App) reloadOpenDocsForGitSpaces(root string) {
 	}
 }
 
+// gitSpaceAt is a space of the repository that the panel shows. versions is where
+// the versions of its documents are.
+type gitSpaceAt struct{ id, name, root, folder, versions string }
+
+// gitPlaces returns what finds the space that a file of the repository is in,
+// and its path there. That can run in the background.
+func (a *App) gitPlaces() func(repoRel string) (at gitSpaceAt, docRel string, ok bool) {
+	var places []gitSpaceAt
+	for _, sp := range a.gitSpaces() {
+		_, folder := a.gitPlaceOf(sp)
+		places = append(places, gitSpaceAt{sp.ID, sp.Name, sp.Root, folder, a.historyRoot(sp)})
+	}
+	return func(repoRel string) (at gitSpaceAt, docRel string, ok bool) {
+		for _, p := range places {
+			if rel, in := gitPathIn(p.folder, repoRel); in && (!ok || len(p.folder) > len(at.folder)) {
+				at, docRel, ok = p, rel, true
+			}
+		}
+		return at, docRel, ok
+	}
+}
+
 // gitKeepsGlobal returns what copies a file of the repository that the panel
 // shows to 最近删除 before Git replaces it, and the files it copied.
 func (a *App) gitKeepsGlobal() (kept map[string]bool, keep func(repoRel string) error) {
-	type place struct{ id, name, root, folder string }
-	var places []place
-	for _, sp := range a.gitSpaces() {
-		_, folder := a.gitPlaceOf(sp)
-		places = append(places, place{sp.ID, sp.Name, sp.Root, folder})
-	}
-	bin, shared, now := a.bin, a.gitShares(a.gitRoot()), time.Now()
+	bin, shared, now, find := a.bin, a.gitShares(a.gitRoot()), time.Now(), a.gitPlaces()
 	kept = map[string]bool{}
 	return kept, func(repoRel string) error {
 		if shared && repoRel == spacegit.SpacesManifestFile {
 			return nil // ArcMD writes it anew
 		}
-		var in *place
-		for i, p := range places {
-			if _, ok := gitPathIn(p.folder, repoRel); ok && (in == nil || len(p.folder) > len(in.folder)) {
-				in = &places[i]
-			}
-		}
-		if in == nil {
+		in, docRel, ok := find(repoRel)
+		if !ok {
 			return nil // it is in no space, as .gitignore is
 		}
-		docRel, _ := gitPathIn(in.folder, repoRel)
 		if _, err := bin.AddFile(in.id, in.name, in.root, docRel, now); err != nil {
 			return &gitKeepError{repoRel, err}
 		}

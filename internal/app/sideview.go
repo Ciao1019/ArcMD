@@ -455,6 +455,7 @@ type sideFile struct {
 	key, rel string
 	change   func() sideChange
 	note     func() string // its folder and when it was written
+	mark     func() string // what else there is to know about it, if anything
 	shown    func() bool   // the page shows what changed in it
 	open     func()
 	menu     func(m *editor.PopupMenu, row ui.Element, gone bool) // nil has none
@@ -462,10 +463,23 @@ type sideFile struct {
 	enter    s.Attr
 }
 
+func (f sideFile) marked() string {
+	if f.mark == nil {
+		return ""
+	}
+	return f.mark()
+}
+
 func (v *sideView) fileRow(f sideFile) ui.Element {
 	a, pal := v.a, v.pal
 	gone := func() bool { return f.change().status == merge.StatusDeleted }
-	row := ui.ButtonBase().Key(f.key).Group().FocusRing(false).Label(gitFileName(f.rel)).Tooltip(f.rel).Description(func() string { return f.change().String() })
+	row := ui.ButtonBase().Key(f.key).Group().FocusRing(false).Label(gitFileName(f.rel)).Tooltip(f.rel).Description(func() string {
+		says := f.change().String()
+		if mark := f.marked(); mark != "" {
+			says = strings.TrimPrefix(says+i18n.T("，")+mark, i18n.T("，"))
+		}
+		return says
+	})
 	row.Style(
 		s.Height(func() float32 {
 			if f.low != nil && f.low() {
@@ -488,13 +502,22 @@ func (v *sideView) fileRow(f sideFile) ui.Element {
 		v.marked(row, 1, func() bool { return menu.Get() || f.shown() })
 		v.fileIcon(f.rel, 15)
 		ui.Text(gitFileName(f.rel)).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0), s.When(f.shown, s.FontWeight(600)), s.When(gone, s.TextColor(pal.dim), s.Strikethrough(true)))
-		ui.Text(func() string {
+		note := func() string {
 			v.minute.Get()
 			if a.side.tight && !a.sideBelow() {
 				return ""
 			}
 			return f.note()
-		}).Style(s.SingleLine(true), s.Shrink(1e5), s.MinWidth(0), s.FontSize(12), s.TextColor(pal.dim))
+		}
+		ui.Text(note).Style(s.SingleLine(true), s.Shrink(1e5), s.MinWidth(0), s.FontSize(12), s.TextColor(pal.dim))
+		ui.Show(func() bool { return f.marked() != "" }, func() {
+			ui.Text(func() string {
+				if note() == "" {
+					return f.marked()
+				}
+				return "· " + f.marked()
+			}).Style(s.NoWrap(true), s.NoShrink(true), s.FontSize(12), s.TextColor(pal.link), s.MarginStart(-4))
+		})
 		ui.Box().Style(s.Grow(1))
 		ui.DynamicOn(f.change, func(ch sideChange) {
 			ui.Row().Style(s.Gap(7), s.FontSize(12.5), s.NoShrink(true), s.Align(s.Center)).Children(func() {
