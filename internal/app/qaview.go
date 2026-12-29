@@ -361,6 +361,8 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 					}, func(timeline) { a.qaSteps(spaceID, r.turn) })
 				case qaApprovalRow:
 					ui.DynamicOn(func() uint64 { a.watchModel(); return r.turn.actionVer }, func(uint64) { a.qaApproval(r.turn) })
+				case qaQuestionPromptRow:
+					ui.DynamicOn(func() uint64 { a.watchModel(); return r.turn.actionVer }, func(uint64) { a.qaQuestionPrompt(r.turn) })
 				case qaAnswerRow:
 					type content struct {
 						raw      string

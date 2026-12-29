@@ -936,6 +936,7 @@ func (a *App) Run() error {
 	err := mygo.App.Run()
 	a.clearStartupGuard()
 	a.stopAgentIPC()
+	a.closeACPSessions()
 	a.destroyTray()
 	return err
 }
@@ -1060,6 +1061,7 @@ func (a *App) closeMain(w mainWindow, goos string) bool {
 	a.cancelDOCX()
 	a.clearDBThumbCache("")
 	a.stopAgentIPC()
+	a.resetACP()
 	a.closePlugins()
 	a.pluginRunState(cloudSyncPluginID).busy = false // that cuts off a sync
 	a.tellSettled()

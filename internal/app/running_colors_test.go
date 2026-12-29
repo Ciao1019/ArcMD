@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/acp"
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -221,6 +222,46 @@ var colorScenes = []colorScene{
 	{name: "trash", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openLibrary(libTrash) }},
 	{name: "update log", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openWhatsNew(Version) }},
 	{name: "settings", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openSettings("appearance") }},
+	{name: "settings acp", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		a.prefs.AI.Backend = prefs.AIBackendACP
+		a.prefs.AI.ACPPreset = acp.PresetCodex
+		st := a.acpState()
+		st.detectedChecked = true
+		st.detected = map[string]acp.PresetStatus{
+			acp.PresetCodex: {PresetID: acp.PresetCodex, NativeBin: "/usr/local/bin/codex-acp", Ready: true},
+		}
+		a.openSettings(tabAI)
+	}},
+	{name: "assistant question", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		a.open("Plans/one.md")
+		settle(tt)
+		s := a.qaSession(a.state.ActiveSpace().ID)
+		s.turns = []*qaTurn{{
+			question: "Summarize the release plan",
+			running:  true,
+			pendingQuestion: &qaPendingQuestion{
+				parsed: &acp.ParsedQuestion{
+					Source: "claude",
+					Kind:   "elicitation",
+					Questions: []acp.QuestionItem{{
+						Header:            "Target Section",
+						Question:          "Which section should I summarize?",
+						AllowCustomAnswer: true,
+						Options: []acp.QuestionOption{
+							{Label: "Overview", Description: "High-level goals and timeline"},
+							{Label: "Risks", Description: "Open blockers and mitigations"},
+						},
+					}},
+				},
+				selected: [][]string{{"Overview"}},
+				custom:   []string{""},
+			},
+		}}
+		for _, a.qa.open = range []bool{true, false, true} {
+			a.modelChanged()
+			settle(tt)
+		}
+	}},
 	{name: "new space", auto: true, open: func(t *testing.T, a *App, tt *ui.Tester) { a.newSpaceForm() }},
 	{name: "icon picker", open: func(t *testing.T, a *App, tt *ui.Tester) {
 		a.editSpaceProperty(a.state.ActiveSpace(), "icon")
