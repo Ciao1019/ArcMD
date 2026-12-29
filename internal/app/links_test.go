@@ -547,3 +547,66 @@ func TestLinksThatCannotNameAHashStay(t *testing.T) {
 		t.Errorf("the link opens %s", a.doc.rel)
 	}
 }
+
+// While two documents share a title, [[Trip]] may have been written for
+// either. Renaming one of them leaves it alone, and links that say which one
+// they mean follow.
+func TestRenameLeavesLinksOfANamesake(t *testing.T) {
+	a, tt := newTestApp(t)
+	writePage(t, a, "Trip.md", "# Trip\n")
+	writePage(t, a, "Host.md", "# Host\n\n[[Trip]] [[Trip#Details|Shown]]\n")
+	writePage(t, a, "Index.md", "# Index\n\n[[Journal/Trip]]\n")
+	settle(tt)
+	a.newDoc("Journal")
+	tt.Frame()
+	for _, text := range []string{"Trip", " Draft"} {
+		tt.Type(text)
+		saveSettle(tt)
+	}
+	if a.doc.rel != "Journal/Trip Draft.md" {
+		t.Fatalf("renamed to %s", a.doc.rel)
+	}
+	inFile(t, a, "Host.md", "[[Trip]] [[Trip#Details|Shown]]")
+	inFile(t, a, "Index.md", "[[Journal/Trip Draft]]")
+
+	// Without a namesake the links follow.
+	renameTo(a, tt, "Trip.md", "Voyage")
+	inFile(t, a, "Host.md", "[[Voyage]] [[Voyage#Details|Shown]]")
+}
+
+// A document in a third space can take over a link between two others.
+func TestRenameLeavesLinksOfANamesakeInAnotherSpace(t *testing.T) {
+	a, tt := newTestApp(t)
+	host := a.state.Add("Host", t.TempDir())
+	other := a.state.Add("Other", t.TempDir())
+	if err := vault.Write(host.Root, "Host.md", "[[Trip]] [[Plan]]\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(other.Root, "Trip.md", "# Trip"); err != nil {
+		t.Fatal(err)
+	}
+	writePage(t, a, "Trip.md", "# Trip\n")
+	writePage(t, a, "Plan.md", "# Plan\n")
+	settle(tt)
+	renameTo(a, tt, "Trip.md", "Trip Draft")
+	renameTo(a, tt, "Plan.md", "Plan Draft")
+	if got, err := vault.Read(host.Root, "Host.md"); err != nil || got != "[[Trip]] [[Plan Draft]]\n" {
+		t.Errorf("links from another space: %q (%v)", got, err)
+	}
+}
+
+// Taking a name that is in use keeps the links to both documents apart,
+// whichever of the two comes first.
+func TestRenameThroughANamesake(t *testing.T) {
+	for _, dir := range []string{"A", "Z"} {
+		a, tt := newTestApp(t)
+		writePage(t, a, dir+"/Draft.md", "# Draft\n")
+		writePage(t, a, "M/Trip.md", "# Trip\n")
+		writePage(t, a, "Host.md", "# Host\n\n[[Draft#Details|Shown]] [[Trip]]\n")
+		settle(tt)
+		renameTo(a, tt, dir+"/Draft.md", "Trip")
+		inFile(t, a, "Host.md", "[["+dir+"/Trip#Details|Shown]] [[Trip]]")
+		renameTo(a, tt, dir+"/Trip.md", "Final")
+		inFile(t, a, "Host.md", "[["+dir+"/Final#Details|Shown]] [[Trip]]")
+	}
+}

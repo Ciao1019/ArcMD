@@ -605,6 +605,10 @@ func (a *App) relinkDoc(sp *space.Space, fromRel, toRel string, titleAllowed map
 			if bare && (!titleAllowed[file.space] || wiki.Same(old.Title, dest.Title)) {
 				continue
 			}
+			// A title that two documents share may have been written for either.
+			if bare && namesake(before, old, file.space) {
+				continue
+			}
 			// Keep relative paths intact when both endpoints moved together.
 			resolves := func(t string) bool {
 				p, ok := after.Resolve(file.space, file.rel, t)
@@ -628,7 +632,9 @@ func (a *App) relinkDoc(sp *space.Space, fromRel, toRel string, titleAllowed map
 					next = target[:len(target)-len(path.Base(target))] + path.Base(next)
 				}
 			}
-			if !resolves(next) {
+			// A bare name that others share could not be told from their links by
+			// the next rename.
+			if !resolves(next) || bare && namesake(after, dest, file.space) {
 				next = dest.Reference(after.Candidates(dest.Title), file.space, file.rel)
 			}
 			switch {
@@ -653,6 +659,14 @@ func (a *App) relinkDoc(sp *space.Space, fromRel, toRel string, titleAllowed map
 		}
 		return moved.links(source, file.rel, links), moved.images(source, file.rel, images)
 	}, vault.Title(toRel))
+}
+
+// namesake reports whether a document of pages other than p could be meant by
+// p's title in a document of the space id, where its own documents go first.
+func namesake(pages wiki.Catalog, p wiki.Page, id string) bool {
+	return slices.ContainsFunc(pages.Candidates(p.Title), func(q wiki.Page) bool {
+		return q != p && wiki.Same(q.Title, p.Title) && (q.Space == id) == (p.Space == id)
+	})
 }
 
 // ordinaryLink is what [[name]] is to be when no [[link]] can hold the name
