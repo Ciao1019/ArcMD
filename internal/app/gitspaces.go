@@ -710,6 +710,8 @@ func (a *App) gitLockedRepoPaths() map[string]bool {
 // reloadOpenDocsForGitSpaces has the open documents of the repository at root
 // follow what it did to their files.
 func (a *App) reloadOpenDocsForGitSpaces(root string) {
+	a.gitPanel.follows = root
+	defer func() { a.gitPanel.follows = "" }()
 	for _, sp := range a.gitSpacesIn(root) {
 		a.followNames(sp)
 		a.reloadOpenDocsForSpace(sp)

@@ -176,6 +176,8 @@ type gitPanelState struct {
 	// awayPins are the pins of each space that are known to be in another
 	// version of it only.
 	awayPins map[string]string
+	// follows is the repository whose documents follow what just changed it.
+	follows string
 
 	// reads numbers what is read from the repository. reading is the one on
 	// its way, 0 without one, and again says to read once more after it, whole

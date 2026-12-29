@@ -311,8 +311,13 @@ func TestGitPullIsGivenUpWithItsSpace(t *testing.T) {
 		during func(d *gitDemo, sp *space.Space)
 		stays  bool
 	}{
-		"gone":    {},
-		"visited": {during: func(d *gitDemo, sp *space.Space) { d.visit(sp) }},
+		"gone": {},
+		"visited": {during: func(d *gitDemo, sp *space.Space) {
+			d.visit(sp)
+			d.a.openIn(sp, "汤.md")
+			d.settle()
+			d.has("汤")
+		}},
 		"a document in it": {during: func(d *gitDemo, sp *space.Space) {
 			d.must(os.WriteFile(filepath.Join(sp.Root, "面.md"), []byte("# 面\n"), 0o644))
 		}, stays: true},
@@ -348,9 +353,23 @@ func TestGitPullIsGivenUpWithItsSpace(t *testing.T) {
 				test.during(d, sp)
 				settleGit(d.tt)
 			}
+			shown := d.a.doc
 			d.press("放弃合并")
+			var told []string
+			for range 6 {
+				d.tt.Frame()
+				told = append(told, d.tt.Texts()...)
+			}
 			settleGit(d.tt)
 			d.has("已放弃合并")
+			for _, text := range told {
+				if strings.HasPrefix(text, "读取空间文件夹失败") {
+					t.Fatalf("it says %q", text)
+				}
+			}
+			if name == "visited" && !slices.Contains(told, "「"+shown.title()+"」不在现在这个版本里。") {
+				t.Fatalf("it does not say where the document is: %q", told)
+			}
 			if stays := d.a.state.Get(sp.ID) != nil; stays != test.stays {
 				t.Fatalf("the space stays: %v", stays)
 			}

@@ -546,7 +546,7 @@ func (a *App) closeMissing() {
 	if a.awayFiles(d.space, d.rel)[d.rel] {
 		seen := slices.Contains(a.visibleDocuments(), d) || a.inWindow(d)
 		a.replaceReferences(d, nil)
-		if err := spaceAway(d.space); err != nil {
+		if err := spaceAway(d.space); err != nil && !a.gitTook(d.space) {
 			a.notify("读取空间文件夹失败。%v", err)
 		} else if seen {
 			a.notify("「%s」不在现在这个版本里。", d.title())
