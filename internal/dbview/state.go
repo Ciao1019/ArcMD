@@ -31,12 +31,18 @@ type Options struct {
 	OnRenameTitle        func(newTitle string) error
 	OnOpenRecord         func(rec *database.Record, mode string)
 	OnOpenRelationTarget func(targetDB, ref string)
-	ListSpaceDBs         func() []database.SpaceDBInfo
-	OnTrashRecords       func(backingPaths []string)
-	OnOpenURL            func(rawURL string)
-	OnNotify             func(msg string)
-	OnAfterCreate        func(rec *database.Record)
-	OnPropsToggle        func(collapsed bool)
+	// DefaultOpenMode returns the app-wide mode used when clicking a record;
+	// nil or an unrecognized value falls back to the view's OpenMode.
+	DefaultOpenMode func() string
+	// OnDefaultOpenMode changes the app-wide mode; nil falls back to saving
+	// the view's OpenMode.
+	OnDefaultOpenMode func(mode string)
+	ListSpaceDBs      func() []database.SpaceDBInfo
+	OnTrashRecords    func(backingPaths []string)
+	OnOpenURL         func(rawURL string)
+	OnNotify          func(msg string)
+	OnAfterCreate     func(rec *database.Record)
+	OnPropsToggle     func(collapsed bool)
 }
 
 func (o Options) currentNow() time.Time {

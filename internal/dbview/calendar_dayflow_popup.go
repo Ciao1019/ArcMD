@@ -50,7 +50,6 @@ func maybeRenderCalendarDetailPopover(
 	dateProp database.Property,
 	ev calEvent,
 	anchorKey string,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -85,7 +84,7 @@ func maybeRenderCalendarDetailPopover(
 		}
 		return anchorKey == chosen
 	}, func() {
-		renderCalendarEventDetailPopover(anchor, st, db, dateProp, ev, openMode, opts, pal, df, loc)
+		renderCalendarEventDetailPopover(anchor, st, db, dateProp, ev, opts, pal, df, loc)
 	})
 }
 
@@ -95,7 +94,6 @@ func renderCalendarEventDetailPopover(
 	db *database.Database,
 	dateProp database.Property,
 	ev calEvent,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -338,7 +336,7 @@ func renderCalendarEventDetailPopover(
 					st.CalendarDetailOpen.Set(false)
 					st.CalendarDetailPickerOpen.Set(false)
 					if opts.OnOpenRecord != nil {
-						opts.OnOpenRecord(ev.rec, openMode)
+						opts.OnOpenRecord(ev.rec, activeRecordOpenMode(st, opts))
 					}
 				})
 

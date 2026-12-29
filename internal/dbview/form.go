@@ -281,7 +281,7 @@ func renderFormFillCard(
 				if opts.OnOpenRecord != nil && st.FormLastRecordID != "" {
 					if rec := st.Store.Record(st.FormLastRecordID); rec != nil {
 						ui.Button(i18n.T("查看记录")).Key("form-view-rec").Style(style.Height(24), style.Padding(0, 8)).OnClick(func() {
-							opts.OnOpenRecord(rec, resolveCardOpenMode(view))
+							opts.OnOpenRecord(rec, recordOpenMode(view, opts))
 						})
 					}
 				}

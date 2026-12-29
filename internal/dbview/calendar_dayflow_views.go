@@ -455,7 +455,6 @@ func renderWeekTimeGridView(
 	now, cursor, today time.Time,
 	ccfg database.CalendarViewConfig,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -471,7 +470,7 @@ func renderWeekTimeGridView(
 		return
 	}
 	days := weekRows[0]
-	renderDayOrWeekTimeGrid(st, view, db, dateProp, visibleEvents, days, false, now, today, readOnlyDate, openMode, opts, pal, df, loc)
+	renderDayOrWeekTimeGrid(st, view, db, dateProp, visibleEvents, days, false, now, today, readOnlyDate, opts, pal, df, loc)
 }
 
 func renderDayTimeGridView(
@@ -485,7 +484,6 @@ func renderDayTimeGridView(
 	now, cursor, today time.Time,
 	ccfg database.CalendarViewConfig,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -497,7 +495,7 @@ func renderDayTimeGridView(
 	splitRow.Children(func() {
 		dayLeft := ui.Column().Key("cal-day-main").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
 		dayLeft.Children(func() {
-			renderDayOrWeekTimeGrid(st, view, db, dateProp, visibleEvents, days, true, now, today, readOnlyDate, openMode, opts, pal, df, loc)
+			renderDayOrWeekTimeGrid(st, view, db, dateProp, visibleEvents, days, true, now, today, readOnlyDate, opts, pal, df, loc)
 		})
 
 		// DayView right-hand companion panel (Mini Calendar + Day Event List) per DayFlow DayView.png.
@@ -506,7 +504,7 @@ func renderDayTimeGridView(
 				w := st.rememberWidth("cal-day-split:"+view.ID, splitRow.Size().Get().Width)
 				return w == 0 || w >= 718
 			}, func() {
-				renderDayRightPanel(st, db, dateProp, visibleEvents, eventsByDay, cursor, today, ccfg, openMode, opts, pal, df, loc)
+				renderDayRightPanel(st, db, dateProp, visibleEvents, eventsByDay, cursor, today, ccfg, opts, pal, df, loc)
 			})
 		}
 	})
@@ -520,7 +518,6 @@ func renderDayRightPanel(
 	eventsByDay map[string][]calEvent,
 	cursor, today time.Time,
 	ccfg database.CalendarViewConfig,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -614,10 +611,10 @@ func renderDayRightPanel(
 						}, func() {
 							st.CalendarDetailOpen.Set(false)
 							if opts.OnOpenRecord != nil {
-								opts.OnOpenRecord(item.rec, openMode)
+								opts.OnOpenRecord(item.rec, activeRecordOpenMode(st, opts))
 							}
 						})
-						maybeRenderCalendarDetailPopover(card, st, db, dateProp, item, ak, openMode, opts, pal, df, loc)
+						maybeRenderCalendarDetailPopover(card, st, db, dateProp, item, ak, opts, pal, df, loc)
 					}
 				})
 			})
@@ -635,7 +632,6 @@ func renderDayOrWeekTimeGrid(
 	isDayMode bool,
 	now, today time.Time,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -771,7 +767,7 @@ func renderDayOrWeekTimeGrid(
 								w = 18
 							}
 							ak := "allday:" + seg.ev.rec.ID
-							renderSpanningEventBar(st, db, dateProp, seg.ev, ak, x, y, w, 20, dayW, seg.contLeft, seg.contRight, readOnlyDate, openMode, opts, pal, df, loc)
+							renderSpanningEventBar(st, db, dateProp, seg.ev, ak, x, y, w, 20, dayW, seg.contLeft, seg.contRight, readOnlyDate, opts, pal, df, loc)
 						}
 					}
 				})
@@ -919,7 +915,7 @@ func renderDayOrWeekTimeGrid(
 							laidOut := layoutOverlappingTimedEvents(timedByDay[ci])
 							colLeft := float32(ci) * (dayW + 1)
 							for _, slot := range laidOut {
-								renderTimedEventBlock(st, db, dateProp, slot, colLeft, dayW, numCols, dKey, readOnlyDate, openMode, opts, pal, df, loc)
+								renderTimedEventBlock(st, db, dateProp, slot, colLeft, dayW, numCols, dKey, readOnlyDate, opts, pal, df, loc)
 							}
 						}
 
@@ -949,7 +945,6 @@ func renderTimedEventBlock(
 	numDays int,
 	dayKey string,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -1112,10 +1107,10 @@ func renderTimedEventBlock(
 		}
 		st.CalendarDetailOpen.Set(false)
 		if opts.OnOpenRecord != nil {
-			opts.OnOpenRecord(ev.rec, openMode)
+			opts.OnOpenRecord(ev.rec, activeRecordOpenMode(st, opts))
 		}
 	})
-	maybeRenderCalendarDetailPopover(blk, st, db, dateProp, ev, anchorKey, openMode, opts, pal, df, loc)
+	maybeRenderCalendarDetailPopover(blk, st, db, dateProp, ev, anchorKey, opts, pal, df, loc)
 }
 
 func colWFloat(w float32) float32 {
@@ -1135,7 +1130,6 @@ func renderYearView(
 	cursor, today time.Time,
 	ccfg database.CalendarViewConfig,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -1146,10 +1140,10 @@ func renderYearView(
 		yMode = "fixed-week"
 	}
 	if yMode == "year-canvas" {
-		renderYearCanvasView(st, view, db, dateProp, visibleEvents, cursor, today, readOnlyDate, openMode, opts, pal, df, loc)
+		renderYearCanvasView(st, view, db, dateProp, visibleEvents, cursor, today, readOnlyDate, opts, pal, df, loc)
 		return
 	}
-	renderYearFixedWeekView(st, view, db, dateProp, visibleEvents, cursor, today, ccfg, readOnlyDate, openMode, opts, pal, df, loc)
+	renderYearFixedWeekView(st, view, db, dateProp, visibleEvents, cursor, today, ccfg, readOnlyDate, opts, pal, df, loc)
 }
 
 func renderYearFixedWeekView(
@@ -1161,7 +1155,6 @@ func renderYearFixedWeekView(
 	cursor, today time.Time,
 	ccfg database.CalendarViewConfig,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -1319,7 +1312,7 @@ func renderYearFixedWeekView(
 										x := float32(seg.c0)*colW + 1
 										w := max(colW-2, float32(seg.c1-seg.c0+1)*colW-2)
 										ak := fmt.Sprintf("yfw:%d:%d:%s", year, int(m), seg.ev.rec.ID)
-										renderYearEventPill(st, view, db, dateProp, seg.ev, ak, x, y, w, 16, seg.cLeft, seg.cRight, openMode, opts, pal, df, loc)
+										renderYearEventPill(st, view, db, dateProp, seg.ev, ak, x, y, w, 16, seg.cLeft, seg.cRight, opts, pal, df, loc)
 									}
 								}
 							})
@@ -1339,7 +1332,6 @@ func renderYearCanvasView(
 	visibleEvents []calEvent,
 	cursor, today time.Time,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -1427,7 +1419,7 @@ func renderYearCanvasView(
 								x := float32(seg.colStart)*colW + 2
 								w := max(float32(14), float32(seg.colEnd-seg.colStart+1)*colW-4)
 								ak := fmt.Sprintf("ycnv:%d:%s", rowStart, seg.ev.rec.ID)
-								renderYearEventPill(st, view, db, dateProp, seg.ev, ak, x, y, w, 16, seg.contLeft, seg.contRight, openMode, opts, pal, df, loc)
+								renderYearEventPill(st, view, db, dateProp, seg.ev, ak, x, y, w, 16, seg.contLeft, seg.contRight, opts, pal, df, loc)
 							}
 						}
 					})
@@ -1446,7 +1438,6 @@ func renderYearEventPill(
 	anchorKey string,
 	x, y, w, h float32,
 	contLeft, contRight bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -1490,10 +1481,10 @@ func renderYearEventPill(
 	}, func() {
 		st.CalendarDetailOpen.Set(false)
 		if opts.OnOpenRecord != nil {
-			opts.OnOpenRecord(ev.rec, openMode)
+			opts.OnOpenRecord(ev.rec, activeRecordOpenMode(st, opts))
 		}
 	})
-	maybeRenderCalendarDetailPopover(pill, st, db, dateProp, ev, anchorKey, openMode, opts, pal, df, loc)
+	maybeRenderCalendarDetailPopover(pill, st, db, dateProp, ev, anchorKey, opts, pal, df, loc)
 }
 
 // Agenda View modeled after DayFlow AgendaView.tsx.
@@ -1506,7 +1497,6 @@ func renderAgendaView(
 	cursor, today time.Time,
 	ccfg database.CalendarViewConfig,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -1603,10 +1593,10 @@ func renderAgendaView(
 								}, func() {
 									st.CalendarDetailOpen.Set(false)
 									if opts.OnOpenRecord != nil {
-										opts.OnOpenRecord(item.rec, openMode)
+										opts.OnOpenRecord(item.rec, activeRecordOpenMode(st, opts))
 									}
 								})
-								maybeRenderCalendarDetailPopover(chip, st, db, dateProp, item, ak, openMode, opts, pal, df, loc)
+								maybeRenderCalendarDetailPopover(chip, st, db, dateProp, item, ak, opts, pal, df, loc)
 							}
 						})
 					}
@@ -1638,10 +1628,10 @@ func renderAgendaView(
 						}, func() {
 							st.CalendarDetailOpen.Set(false)
 							if opts.OnOpenRecord != nil {
-								opts.OnOpenRecord(item.rec, openMode)
+								opts.OnOpenRecord(item.rec, activeRecordOpenMode(st, opts))
 							}
 						})
-						maybeRenderCalendarDetailPopover(row, st, db, dateProp, item, ak, openMode, opts, pal, df, loc)
+						maybeRenderCalendarDetailPopover(row, st, db, dateProp, item, ak, opts, pal, df, loc)
 					}
 				})
 			}

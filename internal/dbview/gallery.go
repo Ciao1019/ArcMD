@@ -257,7 +257,7 @@ func renderGalleryCard(
 			return
 		}
 		if opts.OnOpenRecord != nil {
-			opts.OnOpenRecord(rec, resolveCardOpenMode(*view))
+			opts.OnOpenRecord(rec, recordOpenMode(*view, opts))
 		}
 	})
 }

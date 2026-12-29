@@ -129,7 +129,6 @@ func timelineView(
 
 	items := buildTableItems(view, res)
 	readOnlyDate := opts.ReadOnly || startProp.Type != database.PropDate
-	openMode := resolveCardOpenMode(view)
 
 	tlRoot := ui.Column().Key("tl-root").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0))
 	tlRoot.Children(func() {
@@ -216,7 +215,7 @@ func timelineView(
 					case itemRecord:
 						renderTimelineRecordRow(st, &view, db, res, it.record, startProp, endProp, colorProp,
 							originDay, totalDays, today, todayX, spec, leftWFn, canvasW, contentWFn, st.TimelineScrollX.X, viewportWFn,
-							tcfg.ShowTable, readOnlyDate, openMode, opts, pal, loc)
+							tcfg.ShowTable, readOnlyDate, opts, pal, loc)
 					}
 				}).Style(style.Grow(1), style.MinHeight(0)).MoveAnimation(dbSpringList)
 				st.TimelineRowScroll.Key("tl-rows").TrackScroll(st.TimelineRowScrollPosition)
@@ -533,7 +532,6 @@ func renderTimelineRecordRow(
 	canvasW float32,
 	contentW, scrollX, viewportW func() float32,
 	showTable, readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	loc *time.Location,
@@ -701,7 +699,7 @@ func renderTimelineRecordRow(
 					})
 					body.OnClick(func() {
 						if !wasMoved && opts.OnOpenRecord != nil {
-							opts.OnOpenRecord(rec, openMode)
+							opts.OnOpenRecord(rec, activeRecordOpenMode(st, opts))
 						}
 					})
 
@@ -761,7 +759,7 @@ func renderTimelineRecordRow(
 					return
 				}
 				if opts.OnOpenRecord != nil {
-					opts.OnOpenRecord(rec, openMode)
+					opts.OnOpenRecord(rec, activeRecordOpenMode(st, opts))
 				}
 			})
 		}

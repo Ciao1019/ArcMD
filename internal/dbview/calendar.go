@@ -203,7 +203,6 @@ func calendarView(
 		df := dfCalendarPalette(pal)
 		df.catProp = catProp
 		readOnlyDate := opts.ReadOnly || dateProp.Type != database.PropDate
-		openMode := resolveCardOpenMode(view)
 		showSidebar := ccfg.ShowSidebar != nil && *ccfg.ShowSidebar && !opts.Embedded
 
 		// If the calendar has a writable date property and every record is unscheduled,
@@ -225,19 +224,19 @@ func calendarView(
 				ui.Row().Key("cal-body").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
 					switch ccfg.Mode {
 					case "day":
-						renderDayTimeGridView(st, &view, db, res, dateProp, visibleEvents, eventsByDay, now.In(loc), cursor, today, ccfg, readOnlyDate, openMode, opts, pal, df, loc)
+						renderDayTimeGridView(st, &view, db, res, dateProp, visibleEvents, eventsByDay, now.In(loc), cursor, today, ccfg, readOnlyDate, opts, pal, df, loc)
 					case "week":
-						renderWeekTimeGridView(st, &view, db, res, dateProp, visibleEvents, now.In(loc), cursor, today, ccfg, readOnlyDate, openMode, opts, pal, df, loc)
+						renderWeekTimeGridView(st, &view, db, res, dateProp, visibleEvents, now.In(loc), cursor, today, ccfg, readOnlyDate, opts, pal, df, loc)
 					case "year":
-						renderYearView(st, &view, db, dateProp, visibleEvents, cursor, today, ccfg, readOnlyDate, openMode, opts, pal, df, loc)
+						renderYearView(st, &view, db, dateProp, visibleEvents, cursor, today, ccfg, readOnlyDate, opts, pal, df, loc)
 					case "agenda":
-						renderAgendaView(st, &view, db, dateProp, visibleEvents, cursor, today, ccfg, readOnlyDate, openMode, opts, pal, df, loc)
+						renderAgendaView(st, &view, db, dateProp, visibleEvents, cursor, today, ccfg, readOnlyDate, opts, pal, df, loc)
 					default:
-						renderMonthView(st, &view, db, dateProp, visibleEvents, eventsByDay, cursor, today, ccfg, readOnlyDate, openMode, opts, pal, df, loc)
+						renderMonthView(st, &view, db, dateProp, visibleEvents, eventsByDay, cursor, today, ccfg, readOnlyDate, opts, pal, df, loc)
 					}
 
 					if cr.drawer {
-						renderCalendarUnscheduledDrawer(st, db, dateProp, catProp, unscheduled, today, readOnlyDate, openMode, opts, pal, loc)
+						renderCalendarUnscheduledDrawer(st, db, dateProp, catProp, unscheduled, today, readOnlyDate, opts, pal, loc)
 					}
 				})
 			})
@@ -873,7 +872,6 @@ func renderMonthView(
 	cursor, today time.Time,
 	ccfg database.CalendarViewConfig,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -902,7 +900,7 @@ func renderMonthView(
 
 				ui.Column().Key("cal-weeks").Children(func() {
 					for wi, wDays := range weekRows {
-						renderMonthWeekRow(st, view, db, dateProp, wDays, visibleEvents, eventsByDay, today, cursor, gridW, readOnlyDate, openMode, opts, pal, df, loc)
+						renderMonthWeekRow(st, view, db, dateProp, wDays, visibleEvents, eventsByDay, today, cursor, gridW, readOnlyDate, opts, pal, df, loc)
 						if wi+1 < len(weekRows) {
 							ui.Box().Style(style.Height(1), style.Background(df.gridLine))
 						}
@@ -924,7 +922,6 @@ func renderMonthWeekRow(
 	today, cursor time.Time,
 	gridW float32,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -986,7 +983,7 @@ func renderMonthWeekRow(
 						singleDayEvs = append(singleDayEvs, ev)
 					}
 				}
-				renderMonthDayCell(st, view, db, dateProp, day, singleDayEvs, dayEvs, today, cursor, spanAreaH, len(lanes), readOnlyDate, openMode, opts, pal, df, loc)
+				renderMonthDayCell(st, view, db, dateProp, day, singleDayEvs, dayEvs, today, cursor, spanAreaH, len(lanes), readOnlyDate, opts, pal, df, loc)
 			}
 		})
 
@@ -1000,7 +997,7 @@ func renderMonthWeekRow(
 					w = 18
 				}
 				anchorKey := fmt.Sprintf("mspan:%s:%s", weekKey, seg.ev.rec.ID)
-				renderSpanningEventBar(st, db, dateProp, seg.ev, anchorKey, x, y, w, spanRowH, dayW, seg.contLeft, seg.contRight, readOnlyDate, openMode, opts, pal, df, loc)
+				renderSpanningEventBar(st, db, dateProp, seg.ev, anchorKey, x, y, w, spanRowH, dayW, seg.contLeft, seg.contRight, readOnlyDate, opts, pal, df, loc)
 			}
 		}
 	})
@@ -1018,7 +1015,6 @@ func renderMonthDayCell(
 	spanAreaH float32,
 	spanLanes int,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -1113,7 +1109,7 @@ func renderMonthDayCell(
 
 		for _, ev := range sortedSingle[:limit] {
 			anchorKey := "month:" + dayKey + ":" + ev.rec.ID
-			renderCalendarEventChip(st, view, db, dateProp, ev, day, anchorKey, true, readOnlyDate, openMode, opts, pal, df, loc)
+			renderCalendarEventChip(st, view, db, dateProp, ev, day, anchorKey, true, readOnlyDate, opts, pal, df, loc)
 		}
 
 		if overflow > 0 {
@@ -1135,7 +1131,7 @@ func renderMonthDayCell(
 							ui.Column().Style(style.Gap(4)).Children(func() {
 								for _, ev := range allDayEvents {
 									ak := "ov:" + dayKey + ":" + ev.rec.ID
-									renderCalendarEventChip(st, view, db, dateProp, ev, day, ak, false, readOnlyDate, openMode, opts, pal, df, loc)
+									renderCalendarEventChip(st, view, db, dateProp, ev, day, ak, false, readOnlyDate, opts, pal, df, loc)
 								}
 							})
 						})
@@ -1163,7 +1159,6 @@ func renderSpanningEventBar(
 	x, y, w, h, dayW float32,
 	contLeft, contRight bool,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -1306,10 +1301,10 @@ func renderSpanningEventBar(
 		}
 		st.CalendarDetailOpen.Set(false)
 		if opts.OnOpenRecord != nil {
-			opts.OnOpenRecord(ev.rec, openMode)
+			opts.OnOpenRecord(ev.rec, activeRecordOpenMode(st, opts))
 		}
 	})
-	maybeRenderCalendarDetailPopover(bar, st, db, dateProp, ev, anchorKey, openMode, opts, pal, df, loc)
+	maybeRenderCalendarDetailPopover(bar, st, db, dateProp, ev, anchorKey, opts, pal, df, loc)
 }
 
 func renderCalendarEventTitleInput(
@@ -1337,7 +1332,6 @@ func renderCalendarEventChip(
 	anchorKey string,
 	compact bool,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	df dfCalChrome,
@@ -1441,10 +1435,10 @@ func renderCalendarEventChip(
 		}
 		st.CalendarDetailOpen.Set(false)
 		if opts.OnOpenRecord != nil {
-			opts.OnOpenRecord(rec, openMode)
+			opts.OnOpenRecord(rec, activeRecordOpenMode(st, opts))
 		}
 	})
-	maybeRenderCalendarDetailPopover(chip, st, db, dateProp, ev, anchorKey, openMode, opts, pal, df, loc)
+	maybeRenderCalendarDetailPopover(chip, st, db, dateProp, ev, anchorKey, opts, pal, df, loc)
 	_ = view
 }
 
@@ -1456,7 +1450,6 @@ func renderCalendarUnscheduledDrawer(
 	unscheduled []*database.Record,
 	today time.Time,
 	readOnlyDate bool,
-	openMode string,
 	opts Options,
 	pal Palette,
 	loc *time.Location,
@@ -1547,7 +1540,7 @@ func renderCalendarUnscheduledDrawer(
 							return
 						}
 						if opts.OnOpenRecord != nil {
-							opts.OnOpenRecord(rec, openMode)
+							opts.OnOpenRecord(rec, activeRecordOpenMode(st, opts))
 						}
 					})
 				}

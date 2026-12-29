@@ -18,6 +18,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/trashbin"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
@@ -984,6 +985,51 @@ func (a *App) restoreDatabaseTrashedItems(sp *space.Space, dbDoc *document, item
 	a.modelChanged()
 }
 
+// dbRecordOpenMode is the global mode used when clicking a database record.
+func (a *App) dbRecordOpenMode() string {
+	if a.prefs == nil {
+		return dbview.OpenSidePeek
+	}
+	switch a.prefs.EffectiveDBRecordOpenMode() {
+	case prefs.DBRecordOpenCenter:
+		return dbview.OpenCenterPeek
+	case prefs.DBRecordOpenFull:
+		return dbview.OpenFullPage
+	default:
+		return dbview.OpenSidePeek
+	}
+}
+
+func dbRecordOpenModeLabel(mode string) string {
+	switch mode {
+	case dbview.OpenCenterPeek:
+		return i18n.T("居中弹窗")
+	case dbview.OpenFullPage:
+		return i18n.T("整页打开")
+	default:
+		return i18n.T("侧边预览")
+	}
+}
+
+// setDBRecordOpenMode stores the mode click-opening records should use.
+func (a *App) setDBRecordOpenMode(mode string) {
+	if a.prefs == nil {
+		return
+	}
+	want := prefs.DBRecordOpenSide
+	switch mode {
+	case dbview.OpenCenterPeek:
+		want = prefs.DBRecordOpenCenter
+	case dbview.OpenFullPage:
+		want = prefs.DBRecordOpenFull
+	}
+	if a.prefs.EffectiveDBRecordOpenMode() == want {
+		return
+	}
+	a.prefs.DBRecordOpenMode = want
+	a.savePrefs()
+}
+
 func (a *App) databaseOptionsFor(d *document) dbview.Options {
 	if d == nil || !d.isDatabase() {
 		return dbview.Options{}
@@ -1037,6 +1083,8 @@ func (a *App) databaseOptionsForStore(sp *space.Space, store *database.Store, db
 		OnOpenRecord: func(rec *database.Record, mode string) {
 			a.openRecordPeek(dbDoc, store, sp, rec, mode)
 		},
+		DefaultOpenMode:   a.dbRecordOpenMode,
+		OnDefaultOpenMode: a.setDBRecordOpenMode,
 		OnOpenRelationTarget: func(targetDB, ref string) {
 			if sp == nil {
 				return
@@ -1045,7 +1093,7 @@ func (a *App) databaseOptionsForStore(sp *space.Space, store *database.Store, db
 			if rerr == nil {
 				if tr := database.MatchRelationRecord(tRecs, ref); tr != nil {
 					if targetDB == "" || (dbDoc != nil && filepath.ToSlash(targetDB) == filepath.ToSlash(dbDoc.rel)) {
-						a.openRecordPeek(dbDoc, store, sp, tr, dbview.OpenSidePeek)
+						a.openRecordPeek(dbDoc, store, sp, tr, a.dbRecordOpenMode())
 						return
 					}
 					if tr.Path != "" {
@@ -1269,6 +1317,10 @@ func (a *App) openRecordPeek(dbDoc *document, store *database.Store, sp *space.S
 		return
 	}
 	if mode == "" {
+		mode = a.dbRecordOpenMode()
+	}
+	// Inline records have no page to become; keep the panel instead of doing nothing.
+	if mode == dbview.OpenFullPage && rec.Path == "" {
 		mode = dbview.OpenSidePeek
 	}
 	asPage := rec.Path != "" && (dbDoc == nil || mode == dbview.OpenFullPage)
@@ -1711,6 +1763,36 @@ func (a *App) databasePeekContent(dbDoc *document, width float32) {
 				a.openRecordPeek(dbDoc, store, dbDoc.space, rec, dbview.OpenFullPage)
 			})
 		}
+		ui.DynamicOn(func() bool {
+			a.watchModel()
+			return a.dbRecordOpenMode() == a.dbPeek.mode
+		}, func(isDefault bool) {
+			tip := i18n.T("点击记录时默认按当前方式打开")
+			if isDefault {
+				tip = i18n.T("已是默认打开方式")
+			}
+			btn := ui.Box().Key("peek-default").Style(style.Width(26), style.Height(26), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("设为默认打开方式")).Tooltip(tip).AccessSelected(isDefault)
+			if isDefault {
+				btn.Style(style.Background(style.Palette.Accent.Alpha(0.16)))
+			} else {
+				btn.Style(style.Hover(style.Background(hoverTone)))
+			}
+			btn.Children(func() {
+				ink := style.Palette.Text.Alpha(0.55)
+				if isDefault {
+					ink = style.Palette.Accent
+				}
+				ui.Icon(iconPin).Style(style.FontSize(14), style.TextColor(ink))
+			})
+			btn.OnClick(func() {
+				if isDefault {
+					return
+				}
+				mode := a.dbPeek.mode
+				a.setDBRecordOpenMode(mode)
+				a.notify("已将「%s」设为默认打开方式", dbRecordOpenModeLabel(mode))
+			})
+		})
 		iconButton("peek-close", iconX, i18n.T("关闭预览"), i18n.T("关闭预览"), false).Style(style.Width(26), style.Height(26)).OnClick(a.leaveRecordPeek)
 	})
 

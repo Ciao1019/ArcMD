@@ -212,7 +212,7 @@ func templatesPopover(
 												opts.OnChanged(affected)
 											}
 											if opts.OnOpenRecord != nil {
-												opts.OnOpenRecord(rec, resolveCardOpenMode(view))
+												opts.OnOpenRecord(rec, recordOpenMode(view, opts))
 											}
 										}
 									}

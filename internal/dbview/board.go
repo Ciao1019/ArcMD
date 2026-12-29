@@ -609,7 +609,7 @@ func renderBoardCard(
 		if opts.OnOpenRecord != nil {
 			st.BoardFocusedCardID = rec.ID
 			st.boardFocusSig.Set(rec.ID)
-			opts.OnOpenRecord(rec, resolveCardOpenMode(*view))
+			opts.OnOpenRecord(rec, recordOpenMode(*view, opts))
 		}
 	})
 }

@@ -1046,11 +1046,6 @@ func renderRecordRow(
 		})
 	}
 
-	openMode := view.OpenMode
-	if openMode == "" {
-		openMode = OpenSidePeek
-	}
-
 	buildRowMenu := func(m *dbMenu) {
 		if !opts.ReadOnly {
 			dbMenuItem(m, iconPlus, i18n.T("在上方插入行")).OnClick(func() {
@@ -1203,7 +1198,7 @@ func renderRecordRow(
 								ui.Text(i18n.T("打开")).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(pal.Text), s.SingleLine(true))
 							})
 							openBtn.OnClick(func() {
-								opts.OnOpenRecord(rec, openMode)
+								opts.OnOpenRecord(rec, activeRecordOpenMode(st, opts))
 							})
 						})
 					}

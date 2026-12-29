@@ -551,7 +551,7 @@ func relationCellPopover(
 		}
 		if targetDB == "" && opts.OnOpenRecord != nil {
 			if tr := database.MatchRelationRecord(st.Store.Records(), ref); tr != nil {
-				opts.OnOpenRecord(tr, OpenSidePeek)
+				opts.OnOpenRecord(tr, recordOpenMode(database.ViewConfig{}, opts))
 			}
 		}
 	}

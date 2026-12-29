@@ -38,6 +38,42 @@ func resolveCardOpenMode(view database.ViewConfig) string {
 	return view.OpenMode
 }
 
+// recordOpenMode is the mode a normal click on a record uses: the app-wide
+// default when set, otherwise the view's saved mode.
+func recordOpenMode(view database.ViewConfig, opts Options) string {
+	if opts.DefaultOpenMode != nil {
+		switch mode := opts.DefaultOpenMode(); mode {
+		case OpenSidePeek, OpenCenterPeek, OpenFullPage:
+			return mode
+		}
+	}
+	return resolveCardOpenMode(view)
+}
+
+// activeRecordOpenMode resolves the current mode at click time, so a preference
+// changed after the row was built still applies to the next click.
+func activeRecordOpenMode(st *State, opts Options) string {
+	view := database.ViewConfig{}
+	if st != nil {
+		if active := st.ActiveView(); active != nil {
+			view = *active
+		}
+	}
+	return recordOpenMode(view, opts)
+}
+
+// setDefaultRecordOpenMode updates the global default through the host, or
+// saves it on this view when the host has no global preference.
+func setDefaultRecordOpenMode(view database.ViewConfig, mode string, st *State, opts Options) {
+	if opts.OnDefaultOpenMode != nil {
+		opts.OnDefaultOpenMode(mode)
+		return
+	}
+	vc := view.Clone()
+	vc.OpenMode = mode
+	saveViewAndNotify(st, vc, opts)
+}
+
 func recordCopyTitle(st *State, rec *database.Record) string {
 	if rec == nil {
 		return ""

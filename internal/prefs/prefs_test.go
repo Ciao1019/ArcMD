@@ -887,6 +887,32 @@ func TestAISendShortcutPrefs(t *testing.T) {
 	}
 }
 
+func TestDBRecordOpenModePrefsDefaultAndRoundTrip(t *testing.T) {
+	store := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	p, err := store.Load()
+	if err != nil || p.EffectiveDBRecordOpenMode() != DBRecordOpenSide {
+		t.Fatalf("default open mode = %q, %v", p.EffectiveDBRecordOpenMode(), err)
+	}
+	for _, want := range []string{DBRecordOpenCenter, DBRecordOpenFull} {
+		p.DBRecordOpenMode = want
+		if err := store.Save(p); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.Load()
+		if err != nil || got.EffectiveDBRecordOpenMode() != want {
+			t.Fatalf("open mode %q did not round-trip: %q, %v", want, got.EffectiveDBRecordOpenMode(), err)
+		}
+	}
+	p.DBRecordOpenMode = "future-mode"
+	if err := store.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Load()
+	if err != nil || got.DBRecordOpenMode != "" || got.EffectiveDBRecordOpenMode() != DBRecordOpenSide {
+		t.Fatalf("unknown open mode was not normalized: %q / %q, %v", got.DBRecordOpenMode, got.EffectiveDBRecordOpenMode(), err)
+	}
+}
+
 func TestAISendShortcutLoadUnknownValue(t *testing.T) {
 	store := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
 	const raw = `{"version":1,"ai":{"model":"local","sendShortcut":"future-mode","writePolicy":"ask"}}`

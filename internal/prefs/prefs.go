@@ -266,6 +266,28 @@ type Prefs struct {
 	// Windows: "" or "tray" hides to the system tray (when the tray icon is
 	// shown), while "quit" exits immediately.
 	CloseBehavior string `json:"closeBehavior,omitempty"`
+	// DBRecordOpenMode is how clicking a database record opens its preview:
+	// "side" (default), "center" or "full".
+	DBRecordOpenMode string `json:"dbRecordOpenMode,omitempty"`
+}
+
+// Database record open modes stored in Prefs.DBRecordOpenMode.
+const (
+	DBRecordOpenSide   = "side"
+	DBRecordOpenCenter = "center"
+	DBRecordOpenFull   = "full"
+)
+
+// EffectiveDBRecordOpenMode returns the mode used when clicking a database
+// record, defaulting to side preview for unset or unrecognized values.
+func (p *Prefs) EffectiveDBRecordOpenMode() string {
+	if p != nil {
+		switch p.DBRecordOpenMode {
+		case DBRecordOpenCenter, DBRecordOpenFull:
+			return p.DBRecordOpenMode
+		}
+	}
+	return DBRecordOpenSide
 }
 
 // Close-window behaviors on platforms with a system tray.
@@ -862,6 +884,9 @@ func (p *Prefs) normalize() {
 	}
 	if p.CloseBehavior != CloseBehaviorTray && p.CloseBehavior != CloseBehaviorQuit {
 		p.CloseBehavior = ""
+	}
+	if p.DBRecordOpenMode != DBRecordOpenCenter && p.DBRecordOpenMode != DBRecordOpenFull {
+		p.DBRecordOpenMode = ""
 	}
 	if _, ok := fontFamilies[p.Font]; !ok {
 		p.Font = ""

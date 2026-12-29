@@ -549,10 +549,7 @@ func renderViewToolbar(st *State, trackRev func(), opts Options, pal Palette) {
 											}
 										})
 										dbSubmenuItem(m, iconPanelRight, i18n.T("默认打开方式"), func(sub *dbMenu) {
-											curMode := vc.OpenMode
-											if curMode == "" {
-												curMode = OpenSidePeek
-											}
+											curMode := recordOpenMode(vc, opts)
 											for _, om := range []struct {
 												id, label string
 												icon      *ui.SVG
@@ -563,9 +560,7 @@ func renderViewToolbar(st *State, trackRev func(), opts Options, pal Palette) {
 											} {
 												mode := om
 												dbMenuItem(sub, mode.icon, mode.label).Checked(curMode == mode.id).OnClick(func() {
-													updated := vc.Clone()
-													updated.OpenMode = mode.id
-													saveViewAndNotify(st, updated, opts)
+													setDefaultRecordOpenMode(vc, mode.id, st, opts)
 												})
 											}
 										})

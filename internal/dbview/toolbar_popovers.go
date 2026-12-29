@@ -1302,10 +1302,7 @@ func layoutPopover(
 			ui.Text(i18n.T("视图布局")).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(pal.Text))
 
 			// Default record peek open mode.
-			curOpen := view.OpenMode
-			if curOpen == "" {
-				curOpen = OpenSidePeek
-			}
+			curOpen := recordOpenMode(view, opts)
 			openModes := []struct{ id, label string }{
 				{OpenSidePeek, i18n.T("侧边预览")},
 				{OpenCenterPeek, i18n.T("居中弹窗")},
@@ -1325,9 +1322,7 @@ func layoutPopover(
 					for _, om := range openModes {
 						mode := om
 						m.Item(mode.label).Checked(curOpen == mode.id).OnClick(func() {
-							vc := view.Clone()
-							vc.OpenMode = mode.id
-							saveViewAndNotify(st, vc, opts)
+							setDefaultRecordOpenMode(view, mode.id, st, opts)
 						})
 					}
 				})
