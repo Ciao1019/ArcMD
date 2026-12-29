@@ -296,7 +296,7 @@ type Editor struct {
 	copiedAt                      time.Time
 	page                          Page
 	laidPage                      layoutPageKey
-	colorPicker                   emojiPickerState
+	colorPicker                   calloutPickerState
 	colorOpen                     bool
 	colorID                       string
 	langOpen                      bool
@@ -2357,26 +2357,36 @@ func View(e *Editor, o Options) ui.Element {
 		}
 	})
 	type headerPopup struct {
-		icon, cover        string
+		icon               *emojiPickerState
+		anchor             ui.Rect
+		window             ui.Size
+		cover              string
 		pos                ui.Rect
 		coverHeight, right float32
+		theme              *ui.Theme
 	}
 	ui.DynamicOn(func() headerPopup {
 		layoutUpdate.Get()
-		if e.ReadOnly || !(e.header.iconOpen || e.header.coverOpen) {
+		h := &e.header
+		if e.ReadOnly || e.printing {
 			return headerPopup{}
 		}
-		state := headerPopup{pos: surface.Bounds(), coverHeight: e.header.coverRect.H, right: e.rightPadding}
-		if e.header.iconOpen {
-			state.icon = e.Doc.Icon
+		if h.icon != nil {
+			bounds := e.surfaceBounds(surface)
+			r := h.iconRect
+			r.X += bounds.X
+			r.Y += bounds.Y
+			return headerPopup{icon: h.icon, anchor: r, window: c.Size().Get(), theme: o.Theme}
 		}
-		if e.header.coverOpen {
-			state.cover = e.Doc.Cover
+		if h.coverOpen {
+			return headerPopup{cover: e.Doc.Cover, pos: surface.Bounds(), coverHeight: h.coverRect.H, right: e.rightPadding}
 		}
-		return state
+		return headerPopup{}
 	}, func(state headerPopup) {
-		if state.icon != "" || state.cover != "" {
-			e.headerPopups(surface)
+		if state.icon != nil {
+			e.pageIconPicker(state.anchor, state.window)
+		} else if state.cover != "" {
+			e.coverPopup(state.pos)
 		}
 	})
 	type blockMenuState struct {
@@ -2824,7 +2834,16 @@ func (e *Editor) layout(o Options) {
 		return document.Leaf{}
 	}
 	blockLayout := e.blockLayouter(o, leafOf, hidden, foldable, false)
+	oldTop, hadIcon := e.header.titleTop, e.header.iconRect.H > 0
 	y := e.layoutHeader(o)
+	// Adding or removing an offscreen page icon shifts every block by
+	// the same amount. Keep the text still, including during the first frame.
+	iconChanged := hadIcon != (e.header.iconRect.H > 0)
+	if iconChanged && oldTop > 0 && e.Scroll.Y() >= oldTop && anchor.id == "" &&
+		!e.printing && !e.hideHeader && !e.noteSectionChild {
+		e.reanchorScroll(e.Scroll.Y() + (y - oldTop))
+		e.motion.ready = false
+	}
 	anchorPlaced := false
 	e.outline = e.outline[:0]
 	e.foldButtons = e.foldButtons[:0]
@@ -4738,7 +4757,7 @@ func (e *Editor) hoverControl(x, y float32, clicks int, mods ui.Modifiers) bool 
 				e.colorOpen = false
 				return true
 			}
-			e.colorPicker = newEmojiPickerState(d.tone, d.label)
+			e.colorPicker = newCalloutPickerState(d.tone, d.label)
 			e.colorOpen, e.colorID, e.colorAt = true, d.id, e.calloutIconBox(d)
 			return true
 		case d.kind == "code" && d.id != "" && e.handleCodeCardPointer(d, x, y, clicks):

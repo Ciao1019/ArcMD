@@ -278,7 +278,7 @@ func TestCalloutPreviewCommitsOnlyFinalChoiceOnOutsidePress(t *testing.T) {
 }
 
 func TestCalloutEmojiHeaderStaysClearOnRemount(t *testing.T) {
-	state := newEmojiPickerState("green", "")
+	state := newEmojiPickerState("")
 	shown := ui.NewSignal(true)
 	picked := ""
 	tt := ui.NewTester(func() {

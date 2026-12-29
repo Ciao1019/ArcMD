@@ -570,7 +570,7 @@ func (e *Editor) OpenBlockMenu(id, sub string) {
 func (e *Editor) OpenColorPicker(id string) {
 	for _, d := range e.decorations {
 		if d.kind == "callout" && d.id == id {
-			e.colorPicker = newEmojiPickerState(d.tone, d.label)
+			e.colorPicker = newCalloutPickerState(d.tone, d.label)
 			e.colorOpen, e.colorID, e.colorAt = true, id, calloutIconRect(d)
 		}
 	}

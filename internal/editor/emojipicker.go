@@ -21,15 +21,24 @@ const (
 // The editor remounts overlays when focus or the paper theme changes.
 // Keep the search and viewport for the lifetime of one picker session.
 type emojiPickerState struct {
-	tone, glyph *ui.Signal[string]
-	query       *ui.Signal[string]
-	selected    *ui.Signal[int]
-	scroll      *ui.ScrollState
-	jump        *ui.Signal[int]
+	glyph    *ui.Signal[string]
+	query    *ui.Signal[string]
+	selected *ui.Signal[int]
+	scroll   *ui.ScrollState
+	jump     *ui.Signal[int]
 }
 
-func newEmojiPickerState(tone, glyph string) emojiPickerState {
-	return emojiPickerState{tone: ui.NewSignal(tone), glyph: ui.NewSignal(glyph), query: ui.NewSignal(""), selected: ui.NewSignal(-1), scroll: ui.NewScrollState(), jump: ui.NewSignal(-1)}
+type calloutPickerState struct {
+	emojiPickerState
+	tone *ui.Signal[string]
+}
+
+func newCalloutPickerState(tone, glyph string) calloutPickerState {
+	return calloutPickerState{newEmojiPickerState(glyph), ui.NewSignal(tone)}
+}
+
+func newEmojiPickerState(glyph string) emojiPickerState {
+	return emojiPickerState{glyph: ui.NewSignal(glyph), query: ui.NewSignal(""), selected: ui.NewSignal(-1), scroll: ui.NewScrollState(), jump: ui.NewSignal(-1)}
 }
 
 type emojiRow struct {
@@ -108,25 +117,14 @@ func (e *Editor) calloutPicker(anchor ui.Rect, windowW, windowH float32) {
 	if b == nil {
 		return
 	}
-	w := min(float32(352), windowW-20)
-	x, y, h := placeMenu(anchor, w, 387, 6, windowW, windowH)
-	h = min(h, 387)
-	if h < 240 {
-		h = min(240, windowH-16)
-		y = max(8, min(y, windowH-h-8))
-	}
 	state := e.colorPicker
 	opts := e.mount.options
-	var recent []string
-	if opts.RecentEmoji != nil {
-		recent = opts.RecentEmoji()
-	}
 	// An outside press can open another picker before this one closes.
 	// Finish the captured session without stealing the new target's focus.
 	finish := func(commit, focus bool) {
 		if e.colorPicker.glyph == state.glyph {
 			e.colorOpen = false
-			e.colorPicker = emojiPickerState{}
+			e.colorPicker = calloutPickerState{}
 		}
 		tone, glyph := state.tone.Peek(), state.glyph.Peek()
 		if block := e.blockByID(id); commit && !e.ReadOnly && block != nil && block.Kind == "callout" && (block.Color != tone || block.Emoji != glyph) {
@@ -137,24 +135,70 @@ func (e *Editor) calloutPicker(anchor ui.Rect, windowW, windowH float32) {
 			})
 			// The preview already showed the final color.
 			delete(e.motion.callouts, id)
-			if remember && opts.SaveRecentEmoji != nil {
-				latest := recent
-				if opts.RecentEmoji != nil {
-					latest = opts.RecentEmoji()
-				}
-				items := []string{glyph}
-				for _, v := range latest {
-					if v != glyph && !slices.Contains(items, v) && len(items) < 10 {
-						items = append(items, v)
-					}
-				}
-				opts.SaveRecentEmoji(items)
+			if remember {
+				rememberEmoji(opts, glyph)
 			}
 		}
 		if focus {
 			e.Focus()
 		}
 		e.invalidate()
+	}
+	bounds := emojiPanelBounds(anchor, windowW, windowH, 387)
+	e.emojiPanel(state.emojiPickerState, "callout-colors", bounds, finish, func(pal glassMenuPalette, pick func(string)) {
+		ui.Row().Style(s.Height(22), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Text(i18n.T("高亮块颜色")).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(pal.muted))
+			ui.Show(func() bool { return state.glyph.Get() != "" }, func() {
+				ui.ButtonBase().Label(i18n.T("恢复默认图标")).Tooltip(i18n.T("恢复当前颜色的默认图标")).KeepFocus().
+					Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Height(22), s.Padding(0, 4), s.Radius(GlassMenuRowRadius), s.Hover(s.Background(pal.highlight)), s.Cursor(s.CursorPointer)).
+					OnClick(func() { pick("") }).Children(func() {
+					ui.Icon(iconRotateCcw).Style(s.FontSize(12), s.TextColor(pal.muted))
+					ui.Text(i18n.T("默认图标")).Style(s.FontSize(12), s.TextColor(pal.muted))
+				})
+			})
+		})
+		e.calloutSwatches(state.tone.Get, func(tone string) {
+			state.tone.Set(tone)
+			state.selected.Set(-1)
+			e.repaintSurfaces()
+		})
+	})
+}
+
+func rememberEmoji(opts Options, glyph string) {
+	if glyph == "" || opts.SaveRecentEmoji == nil {
+		return
+	}
+	items := []string{glyph}
+	// Another editor can change the shared history during a preview.
+	if opts.RecentEmoji != nil {
+		for _, v := range opts.RecentEmoji() {
+			if !slices.Contains(items, v) {
+				items = append(items, v)
+			}
+			if len(items) == 10 {
+				break
+			}
+		}
+	}
+	opts.SaveRecentEmoji(items)
+}
+
+func emojiPanelBounds(anchor ui.Rect, windowW, windowH, height float32) ui.Rect {
+	w := min(float32(352), windowW-20)
+	x, y, h := placeMenu(anchor, w, height, 6, windowW, windowH)
+	h = min(h, height)
+	if h < 240 {
+		h = min(240, windowH-16)
+		y = max(8, min(y, windowH-h-8))
+	}
+	return ui.Rect{X: x, Y: y, W: w, H: h}
+}
+
+func (e *Editor) emojiPanel(state emojiPickerState, key string, bounds ui.Rect, finish func(commit, focus bool), header func(glassMenuPalette, func(string))) {
+	var recent []string
+	if read := e.mount.options.RecentEmoji; read != nil {
+		recent = read()
 	}
 	pick := func(glyph string) {
 		state.glyph.Set(glyph)
@@ -164,29 +208,14 @@ func (e *Editor) calloutPicker(anchor ui.Rect, windowW, windowH float32) {
 	themedOverlay(func() {
 		t := ui.Current().Theme()
 		pal := glassMenuColors(t, e.page)
-		panel := ui.Column().Key("callout-colors").Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(w), s.Height(h))
+		panel := ui.Column().Key(key).Style(s.Position(s.Absolute), s.Left(bounds.X), s.Top(bounds.Y), s.Width(bounds.W), s.Height(bounds.H))
 		// In a dense picker every target should wait for its own hover.
 		theme := *t
 		theme.TooltipWarm = -1
 		StyleGlassMenuPanel(panel, t, e.page).Style(s.Overflow(s.Clip)).Children(func() {
 			ui.Themed(&theme).Style(s.Grow(1), s.MinHeight(0), s.Padding(4), s.Gap(6), s.Background(s.Transparent)).Children(func() {
-				ui.Row().Style(s.Height(22), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					ui.Text(i18n.T("高亮块颜色")).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(pal.muted))
-					ui.Show(func() bool { return state.glyph.Get() != "" }, func() {
-						ui.ButtonBase().Label(i18n.T("恢复默认图标")).Tooltip(i18n.T("恢复当前颜色的默认图标")).KeepFocus().
-							Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Height(22), s.Padding(0, 4), s.Radius(GlassMenuRowRadius), s.Hover(s.Background(pal.highlight)), s.Cursor(s.CursorPointer)).
-							OnClick(func() { pick("") }).Children(func() {
-							ui.Icon(iconRotateCcw).Style(s.FontSize(12), s.TextColor(pal.muted))
-							ui.Text(i18n.T("默认图标")).Style(s.FontSize(12), s.TextColor(pal.muted))
-						})
-					})
-				})
-				e.calloutSwatches(state.tone.Get, func(tone string) {
-					state.tone.Set(tone)
-					state.selected.Set(-1)
-					e.repaintSurfaces()
-				})
-				state.view(pal, recent, min(10, max(1, int((w-24)/32))), pick, func(ok bool) { finish(ok, true) })
+				header(pal, pick)
+				state.view(pal, recent, min(10, max(1, int((bounds.W-24)/32))), pick, func(ok bool) { finish(ok, true) })
 			})
 		})
 		// Give gaps a pointer target so they cannot hover or activate the
@@ -419,7 +448,7 @@ func (state emojiPickerState) view(pal glassMenuPalette, recent []string, cols i
 				top, _ := list.Visible()
 				return strings.TrimSpace(query.Get()) == "" && top >= starts[i] && (i+1 == len(starts) || top < starts[i+1])
 			}
-			ui.ButtonBase().Key(tab.label).KeepFocus().Label(label).Tooltip(label).TooltipPlacement(ui.Placement{Side: ui.SideBottom, Offset: 6}).Style(s.Width(30), s.Height(GlassMenuRowHeight), s.Radius(GlassMenuRowRadius), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.parentHover)), s.When(active, s.Background(pal.highlight))).OnClick(func() {
+			ui.ButtonBase().Key(tab.label).KeepFocus().Label(label).Tooltip(label).TooltipPlacement(ui.Placement{Side: ui.SideBottom, Offset: 6}).Style(s.Width(30), s.MinWidth(0), s.Shrink(1), s.Height(GlassMenuRowHeight), s.Radius(GlassMenuRowRadius), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.parentHover)), s.When(active, s.Background(pal.highlight))).OnClick(func() {
 				query.Set("")
 				selected.Set(-1)
 				state.jump.Set(i)
