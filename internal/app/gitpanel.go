@@ -1654,7 +1654,7 @@ func (a *App) gitAbortMerge() {
 		return
 	}
 	kept, keep := a.gitKeepsGlobal()
-	work := a.gitWorkMerge() != nil
+	work, dropSpaces := a.gitWorkMerge() != nil, a.gitDropsSpaces()
 	gone := func() string {
 		switch {
 		case len(kept) == 0 && work:
@@ -1673,12 +1673,15 @@ func (a *App) gitAbortMerge() {
 			a.notify("放弃合并失败。%v", gitWhy(err))
 			return
 		}
+		dropSpaces(kept)
 		a.gitToast(i18n.T("已放弃合并"), gone(), "", nil)
 	}, func(err error) {
-		switch {
-		case err != nil:
+		if err != nil {
 			a.notify("放弃合并失败。%v", gitWhy(err))
-		case len(kept) > 0:
+			return
+		}
+		dropSpaces(kept)
+		if len(kept) > 0 {
 			a.notify("%s", gone())
 		}
 	})

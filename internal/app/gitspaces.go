@@ -554,6 +554,40 @@ func (a *App) applyGitSpacesManifest(root string) bool {
 	return true
 }
 
+// gitDropsSpaces returns what removes the spaces that only came with a merge,
+// once that is given up and their folders are gone. One that holds something of
+// the user stays, and so does one that is known without the merge. kept are the
+// files that went to 最近删除: they come back only to a space there is.
+func (a *App) gitDropsSpaces() (drop func(kept map[string]bool)) {
+	root := a.gitRoot()
+	var there []*space.Space
+	if a.gitShares(root) {
+		for _, sp := range a.gitSpacesIn(root) {
+			if _, err := os.Stat(sp.Root); err == nil {
+				there = append(there, sp)
+			}
+		}
+	}
+	return func(kept map[string]bool) {
+		listed, _, _ := spacegit.ReadSpacesManifest(root)
+		for _, sp := range there {
+			_, folder := a.gitPlaceOf(sp)
+			_, known := listed.Spaces[folder]
+			if _, err := os.Stat(sp.Root); !os.IsNotExist(err) || known || a.state.Get(sp.ID) != sp || a.regularSpaceCount() < 2 || a.gitBranchOf(sp) != "" {
+				continue
+			}
+			used := slices.ContainsFunc(a.residentDocuments(), func(d *document) bool { return d.space == sp && d.hasUnsavedChanges() })
+			for rel := range kept {
+				used = used || strings.HasPrefix(rel, folder+"/")
+			}
+			if !used {
+				_, _ = a.forgetCloudSyncSpace(sp.ID)
+				a.detachSpace(sp)
+			}
+		}
+	}
+}
+
 func uniquePath(dir, name string) string {
 	cand := filepath.Join(dir, name)
 	if _, err := os.Lstat(cand); errors.Is(err, os.ErrNotExist) {

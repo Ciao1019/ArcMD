@@ -11,6 +11,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/history"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/spacegit"
 	"github.com/egoist/mygo/ui"
 	"github.com/go-git/go-git/v5"
@@ -40,12 +41,20 @@ func (d *gitDemo) unborn() {
 // rewritten has someone push a commit in which edit changed one file.
 func (d *gitDemo) rewritten(rel, title string, edit func(text string) string) {
 	d.t.Helper()
+	d.sent(title, func(dir string) {
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(d.repoRel(rel))))
+		d.must(err)
+		writeGitTestDoc(d.t, dir, d.repoRel(rel), edit(string(b)))
+	})
+}
+
+// sent has someone push a commit with what change did to the files in dir.
+func (d *gitDemo) sent(title string, change func(dir string)) {
+	d.t.Helper()
 	dir := d.t.TempDir()
 	_, err := git.PlainClone(dir, false, &git.CloneOptions{URL: d.bare})
 	d.must(err)
-	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(d.repoRel(rel))))
-	d.must(err)
-	writeGitTestDoc(d.t, dir, d.repoRel(rel), edit(string(b)))
+	change(dir)
 	gitCommitAt(d.t, dir, title, "", "周远", time.Date(2026, 10, 15, 11, 20, 0, 0, time.Local))
 	_, err = spacegit.Push(context.Background(), dir, spacegit.RemoteConfig{Name: "origin"})
 	d.must(err)
@@ -291,6 +300,79 @@ func TestGitPullWithChangesIsGivenUp(t *testing.T) {
 		if !d.a.gitReady() || d.a.gitPanel.timeline.Behind != 3 {
 			t.Fatalf("expected the commits of the remote to wait, got %d", d.a.gitPanel.timeline.Behind)
 		}
+	}
+}
+
+// A space that came with a pull goes when that is given up, unless it holds
+// something of the user.
+func TestGitPullIsGivenUpWithItsSpace(t *testing.T) {
+	const recipes = "菜谱"
+	for name, test := range map[string]struct {
+		during func(d *gitDemo, sp *space.Space)
+		stays  bool
+	}{
+		"gone":    {},
+		"visited": {during: func(d *gitDemo, sp *space.Space) { d.visit(sp) }},
+		"a document in it": {during: func(d *gitDemo, sp *space.Space) {
+			d.must(os.WriteFile(filepath.Join(sp.Root, "面.md"), []byte("# 面\n"), 0o644))
+		}, stays: true},
+		"a change to what came": {during: func(d *gitDemo, sp *space.Space) {
+			d.must(os.WriteFile(filepath.Join(sp.Root, "汤.md"), []byte("# 汤\n\n少放盐。\n"), 0o644))
+		}, stays: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gitFor(t, gitShared)
+			d := newGitDemo(t)
+			d.changes(3)
+			d.push()
+			d.theirs()
+			d.sent("新空间", func(dir string) {
+				writeGitTestDoc(t, dir, recipes+"/汤.md", "# 汤\n")
+				m, _, err := spacegit.ReadSpacesManifest(dir)
+				d.must(err)
+				if m.Spaces == nil {
+					m = spacegit.SpacesManifest{Version: spacegit.SpacesManifestVersion, Spaces: map[string]spacegit.SpaceManifestEntry{}}
+				}
+				m.Spaces[recipes] = spacegit.SpaceManifestEntry{Name: recipes, Icon: "🍅"}
+				_, err = spacegit.WriteSpacesManifest(dir, m)
+				d.must(err)
+			})
+			d.show()
+			was, spaces, before := d.a.state.ActiveSpace(), len(d.a.state.Spaces), d.uncommitted()
+			d.pull()
+			sp := d.a.findSpaceByRoot(filepath.Join(d.root, recipes))
+			if sp == nil || len(d.a.state.Spaces) != spaces+1 {
+				t.Fatalf("expected the new space, got %d", len(d.a.state.Spaces))
+			}
+			if test.during != nil {
+				test.during(d, sp)
+				settleGit(d.tt)
+			}
+			d.press("放弃合并")
+			settleGit(d.tt)
+			d.has("已放弃合并")
+			if stays := d.a.state.Get(sp.ID) != nil; stays != test.stays {
+				t.Fatalf("the space stays: %v", stays)
+			}
+			if test.stays {
+				return
+			}
+			if len(d.a.state.Spaces) != spaces || d.a.state.ActiveSpace() != was {
+				t.Fatalf("%d spaces are left, and %q shows", len(d.a.state.Spaces), d.a.state.ActiveSpace().Name)
+			}
+			d.lacks("切换到 "+recipes, "找不到它的文件夹")
+			d.a.refreshGitPanel()
+			d.settle()
+			if got := d.uncommitted(); !slices.Equal(got, before) {
+				t.Fatalf("not committed are %q, not %q", got, before)
+			}
+
+			// The next pull brings it again.
+			d.pull()
+			if d.a.findSpaceByRoot(filepath.Join(d.root, recipes)) == nil {
+				t.Fatal("expected the space again")
+			}
+		})
 	}
 }
 
