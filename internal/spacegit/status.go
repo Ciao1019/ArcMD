@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -51,6 +52,9 @@ type FileChange struct {
 	Added   int
 	Removed int
 	Binary  bool
+	// Joined says that a pull has put changes of the remote into the document
+	// since the last commit of it.
+	Joined bool
 }
 
 // ConflictSnippet is a compact single-hunk preview of conflicting lines
@@ -93,6 +97,30 @@ type PendingMerge struct {
 	// Tables are the databases both sides changed. Their tables are written
 	// anew from the records when the merge is committed.
 	Tables []string `json:"tables,omitempty"`
+
+	// Work is set for a pull that found changes which were not committed: a
+	// commit of the documents as they were, to which only a reference of ArcMD
+	// leads. Such a merge ends with FinishPull and has up to two steps. The
+	// first merges the commits of both sides, as without such changes. Documents
+	// that it is about hold committed versions meanwhile, and those of them that
+	// had changes are in Aside.
+	Work  string   `json:"work,omitempty"`
+	Aside []string `json:"aside,omitempty"`
+	// Uncommitted tells the second step, which merges the changes themselves with
+	// RemoteHash: the end of the remote's branch, or a merge of the commits when
+	// Merged is set. The branch goes there once all is decided.
+	Uncommitted bool `json:"uncommitted,omitempty"`
+	Merged      bool `json:"merged,omitempty"`
+	// Joined are documents with changes that were put together with those of the
+	// remote without asking.
+	Joined []string `json:"joined,omitempty"`
+	// Partly is set while the documents are being written, and stays when ArcMD
+	// ended before it was done.
+	Partly bool `json:"partly,omitempty"`
+	// Undone says that another program took back what the merge wrote, or that it
+	// was written partly. Such a merge can only be given up, which brings back the
+	// changes in Work.
+	Undone bool `json:"-"`
 }
 
 // BranchInfo describes a local branch.
@@ -114,6 +142,8 @@ type RepoSnapshot struct {
 	TotalAdded   int
 	TotalRemoved int
 	Changes      []FileChange
+	// Aside are the changes of the documents in PendingMerge.Aside.
+	Aside        []FileChange
 	PendingMerge *PendingMerge
 	Branches     []BranchInfo
 }
@@ -149,14 +179,16 @@ func loadPendingMergeUnlocked(root string) (*PendingMerge, error) {
 	if err != nil {
 		return nil, err
 	}
-	if head, err := repo.Head(); err == nil && reachable(repo, root+"\x00head", []plumbing.Hash{head.Hash()})[plumbing.NewHash(pm.RemoteHash)] {
-		return nil, savePendingMerge(root, nil)
+	if head, err := repo.Head(); err == nil && (pm.Work == "" || pm.Uncommitted && len(pm.Conflicts) == 0) &&
+		reachable(repo, root+"\x00head", []plumbing.Hash{head.Hash()})[plumbing.NewHash(pm.RemoteHash)] {
+		return nil, pm.end(root, repo)
 	}
-	if undone, err := pm.undone(root, repo); err != nil {
+	if pm.Undone, err = pm.undone(root, repo); err != nil {
 		return nil, err
-	} else if undone {
+	} else if pm.Undone && pm.Work == "" {
 		return nil, savePendingMerge(root, nil)
 	}
+	pm.Undone = pm.Undone || pm.Partly
 	// The user may have given a file that waits a name that differs in case. On
 	// many disks it is still the same file.
 	for i := range pm.Conflicts {
@@ -273,6 +305,13 @@ func Status(root string) (RepoSnapshot, error) {
 		}
 	}
 
+	pm := snap.PendingMerge
+	if pm != nil && pm.Uncommitted {
+		// The version to come is what the changes are changes of.
+		if c, err := repo.CommitObject(plumbing.NewHash(pm.RemoteHash)); err == nil {
+			headTree, _ = c.Tree()
+		}
+	}
 	st, err := workingStatus(root, repo, wt)
 	if errors.Is(err, ErrFilters) {
 		return RepoSnapshot{}, err
@@ -288,6 +327,9 @@ func Status(root string) (RepoSnapshot, error) {
 		rel := filepath.ToSlash(rawPath)
 		if isIgnoredPath(rel) {
 			continue
+		}
+		if pm != nil && pm.Uncommitted && fs.Worktree != git.Untracked {
+			fs.Staging = git.Unmodified // that is how the index differs from the last commit
 		}
 		if !conflictSet[rel] && asCommitted(root, headTree, rel, fs, modes) {
 			continue
@@ -312,6 +354,16 @@ func Status(root string) (RepoSnapshot, error) {
 		return changes[i].Path < changes[j].Path
 	})
 
+	if pm != nil && pm.Work != "" && !pm.Uncommitted {
+		if work, err := repo.CommitObject(plumbing.NewHash(pm.Work)); err == nil {
+			for _, ch := range computeCommitStats(work).files {
+				if slices.Contains(pm.Aside, ch.Path) {
+					snap.Aside = append(snap.Aside, ch)
+				}
+			}
+		}
+	}
+	markJoined(root, headTree, pm, changes)
 	for _, ch := range changes {
 		snap.TotalAdded += ch.Added
 		snap.TotalRemoved += ch.Removed

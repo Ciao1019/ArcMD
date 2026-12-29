@@ -57,8 +57,8 @@ func CommitAllTitled(root string, titled func(files func() int) string, body, au
 	if err != nil {
 		return CommitNode{}, err
 	}
-	if pm != nil && len(pm.Conflicts) > 0 {
-		return CommitNode{}, ErrUnresolvedConflicts
+	if pm != nil && (len(pm.Conflicts) > 0 || pm.Work != "") {
+		return CommitNode{}, ErrUnresolvedConflicts // see FinishPull
 	}
 	head, err := repo.Head()
 	if err != nil && !errors.Is(err, plumbing.ErrReferenceNotFound) {
@@ -79,7 +79,11 @@ func CommitAllTitled(root string, titled func(files func() int) string, body, au
 	var renumbered []database.Renumbered
 	undo := func() {}
 	if pm != nil {
-		if renumbered, undo, err = numberDecided(root, repo, wt, pm, locked); err != nil {
+		files, err := listedFiles(repo)
+		if err != nil {
+			return CommitNode{}, err
+		}
+		if renumbered, undo, err = numberDecided(root, repo, wt, pm, files, locked); err != nil {
 			return CommitNode{}, err
 		}
 	}
@@ -190,6 +194,30 @@ func stagedFiles(repo *git.Repository, head *plumbing.Reference) int {
 // active branch (or detached HEAD) reference to point at it. Unless it is a
 // merge it has to change something.
 func writeCommit(repo *git.Repository, message string, sig *object.Signature, parents []plumbing.Hash) (plumbing.Hash, error) {
+	commitHash, err := commitIndex(repo, message, sig, parents)
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	headRef, err := repo.Reference(plumbing.HEAD, false)
+	if err != nil {
+		return plumbing.ZeroHash, err
+	}
+	targetName := plumbing.HEAD
+	if headRef.Type() == plumbing.SymbolicReference {
+		targetName = headRef.Target()
+	}
+	var was *plumbing.Reference
+	if len(parents) > 0 {
+		was = plumbing.NewHashReference(targetName, parents[0])
+	}
+	if err := replaceRef(repo, was, plumbing.NewHashReference(targetName, commitHash)); err != nil {
+		return plumbing.ZeroHash, err
+	}
+	return commitHash, nil
+}
+
+// commitIndex builds the commit alone. Nothing leads to it yet.
+func commitIndex(repo *git.Repository, message string, sig *object.Signature, parents []plumbing.Hash) (plumbing.Hash, error) {
 	idx, err := repo.Storer.Index()
 	if err != nil {
 		return plumbing.ZeroHash, err
@@ -210,6 +238,10 @@ func writeCommit(repo *git.Repository, message string, sig *object.Signature, pa
 			return plumbing.ZeroHash, ErrNothingToCommit
 		}
 	}
+	return commitTree(repo, treeHash, message, sig, parents)
+}
+
+func commitTree(repo *git.Repository, treeHash plumbing.Hash, message string, sig *object.Signature, parents []plumbing.Hash) (plumbing.Hash, error) {
 	// These end a name in a commit.
 	plain := strings.NewReplacer("<", "", ">", "", "\n", "")
 	by := object.Signature{Name: plain.Replace(sig.Name), Email: plain.Replace(sig.Email), When: sig.When}
@@ -224,26 +256,7 @@ func writeCommit(repo *git.Repository, message string, sig *object.Signature, pa
 	if err := commit.Encode(obj); err != nil {
 		return plumbing.ZeroHash, err
 	}
-	commitHash, err := repo.Storer.SetEncodedObject(obj)
-	if err != nil {
-		return plumbing.ZeroHash, err
-	}
-	headRef, err := repo.Reference(plumbing.HEAD, false)
-	if err != nil {
-		return plumbing.ZeroHash, err
-	}
-	targetName := plumbing.HEAD
-	if headRef.Type() == plumbing.SymbolicReference {
-		targetName = headRef.Target()
-	}
-	var was *plumbing.Reference
-	if len(parents) > 0 {
-		was = plumbing.NewHashReference(targetName, parents[0])
-	}
-	if err := replaceRef(repo, was, plumbing.NewHashReference(targetName, commitHash)); err != nil {
-		return plumbing.ZeroHash, err
-	}
-	return commitHash, nil
+	return repo.Storer.SetEncodedObject(obj)
 }
 
 // MarkConflictResolved removes rel from .git/arcmd-merge.json and returns the
@@ -302,9 +315,11 @@ func ResolveBinaryConflict(root, rel string, chooseRemote bool, keep func(rel st
 		if err != nil {
 			return nil, err
 		}
-		local, err := commitFiles(repo, plumbing.NewHash(pm.LocalHash))
-		if err != nil {
-			return nil, err
+		var local map[string]object.TreeEntry
+		if !pm.Uncommitted { // else no commit has the local side
+			if local, err = commitFiles(repo, plumbing.NewHash(pm.LocalHash)); err != nil {
+				return nil, err
+			}
 		}
 		remote, err := commitFiles(repo, plumbing.NewHash(pm.RemoteHash))
 		if err != nil {
@@ -339,11 +354,11 @@ func (pm *PendingMerge) wrote(ch fileChange) {
 	}
 }
 
-// AbortMerge takes the documents back to the last commit, which is what they
-// were before the pull, and forgets the merge. What was written into them since
-// goes to keep first. New documents stay. It does all of it or nothing: with a
-// part of the documents back, the merge could still be committed, and would
-// then undo what the remote has in them.
+// AbortMerge takes the documents back to what they were before the pull, the
+// last commit and the changes that were not committed, and forgets the merge.
+// What was written into them since goes to keep first. New documents stay. It
+// does all of it or nothing: with a part of the documents back, the merge could
+// still be committed, and would then undo what the remote has in them.
 func AbortMerge(root string, keep func(rel string) error) error {
 	if root == "" {
 		return errors.New("empty repository root")
@@ -361,6 +376,9 @@ func AbortMerge(root string, keep func(rel string) error) error {
 	repo, wt, err := openTree(root)
 	if err != nil {
 		return err
+	}
+	if pm.Work != "" {
+		return takeBack(root, repo, wt, pm, keep)
 	}
 	head, err := repo.Head()
 	if err != nil {
