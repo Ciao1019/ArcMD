@@ -1559,7 +1559,7 @@ func (e *Editor) moveVertical(position, dir int, page bool) (int, bool) {
 	}
 	cur := e.ensureRow(idx)
 	opaque := func(row *row) bool {
-		return (row.picture != nil && !e.captionVisible(row.leaf.Block)) || row.mermaidHidden || isWhiteboardBlock(row.leaf.Block) || row.boardEmbed
+		return (row.picture != nil && !e.captionVisible(row.leaf.Block)) || row.inlineSVG || row.mermaidHidden || isWhiteboardBlock(row.leaf.Block) || row.boardEmbed
 	}
 	if !opaque(cur) && cur.layout != nil {
 		lines := cur.layout.Lines()

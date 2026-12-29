@@ -562,8 +562,16 @@ func (e *Editor) inlineClick(x, y float32) bool {
 	}
 	for _, i := range candidates {
 		r := e.ensureRow(i)
+		if r.leaf.Block == nil {
+			continue
+		}
 		if r.leaf.Block.Kind == "footnote" && x >= r.rect.X && x < r.x && y >= r.y && y < r.y+max(float32(26), 26*e.zoomFactor()) {
 			return e.ReturnFootnote()
+		}
+		// Visual blocks such as inline SVG keep no text layout; they have no
+		// footnote or link objects to hit-test.
+		if r.layout == nil {
+			continue
 		}
 		for _, o := range r.layout.objects {
 			if o.note == "" {

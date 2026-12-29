@@ -27,6 +27,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/imagecodec"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/svgnative"
 	"github.com/Ciao1019/ArcMD/internal/tex"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
@@ -429,6 +430,13 @@ func (job *docxExport) buildDOCXOptions() docx.Options {
 				return res.media, res.err
 			}
 			return nil, errors.New("image not pre-loaded")
+		},
+		LoadInlineSVG: func(markup string) (*docx.RenderedMedia, error) {
+			prepared, err := svgnative.Prepare(markup)
+			if err != nil {
+				return nil, err
+			}
+			return decodeDOCXMediaBytes([]byte(prepared.XML), nil)
 		},
 		LoadCoverPNG: func(cover string, _ float64) (*docx.RenderedMedia, error) {
 			if strings.TrimSpace(cover) == "" {
@@ -864,7 +872,7 @@ func decodeRawDOCXCoverImage(full string) image.Image {
 		return img
 	}
 	if looksLikeSVG(data) {
-		if svg, err := ui.ParseSVG(data); err == nil {
+		if svg, err := parseSVGForDisplay(data); err == nil {
 			res := editor.SVGImageResource(svg, true)
 			if res.HasValidSVG() {
 				w := max(1, min(2048, res.Width*2))
@@ -1065,7 +1073,7 @@ func decodeDOCXMediaBytes(data []byte, th *ui.Theme) (*docx.RenderedMedia, error
 
 	// 4. SVG: rasterize at up to 2x Retina to PNG while preserving 1x DIP dimensions.
 	if looksLikeSVG(data) {
-		if svg, err := ui.ParseSVG(data); err == nil {
+		if svg, err := parseSVGForDisplay(data); err == nil {
 			res := editor.SVGImageResource(svg, true)
 			if res.HasValidSVG() && res.Width > 0 && res.Height > 0 {
 				wDIP := float32(res.Width)

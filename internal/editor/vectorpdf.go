@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
 	"github.com/Ciao1019/ArcMD/internal/tex"
@@ -466,6 +467,10 @@ func (e *Editor) exportVectorRows(
 			e.exportVectorNoteSection(vp, t, pg, r, top, bottom, tops, paperH, paperMargin, originX, sx, sy, sc, px, py, pw, ph)
 			continue
 		}
+		if r.inlineSVG {
+			e.exportVectorInlineSVG(vp, t, pg, r, sx, sy, sc, px, py, pw, ph)
+			continue
+		}
 		if r.picture != nil {
 			e.exportVectorImage(vp, o, t, pg, r, sx, sy, sc, px, py, pw, ph)
 			if !e.captionVisible(r.leaf.Block) {
@@ -642,6 +647,29 @@ func (e *Editor) exportVectorImage(
 	if f.resource.Problem != 0 {
 		vp.DrawText(f.resource.Problem.text(), px(fb.X+14), py(fb.Y+f.reasonY+12), 0, 12*sy, pdf.TextStyle{Family: pdf.FontSans}, pdfRGBA(pg.Caption))
 	}
+}
+
+// exportVectorInlineSVG rasterizes a rendered inline SVG block into the
+// vector PDF at its laid-out rectangle. The PDF writer embeds the pixels as
+// an image stream, which keeps the exported pages faithful to the native
+// renderer without needing a second SVG layout engine.
+func (e *Editor) exportVectorInlineSVG(
+	vp *pdf.VectorPage, t *ui.Theme, pg Page, r row,
+	sx, sy, sc float64,
+	px, py, pw, ph func(float32) float64,
+) {
+	fb := r.inlineSVGRect
+	svg, err := e.inlineSVGDisplayForWidth(r.leaf.Block, fb.W)
+	if err == nil && svg != nil {
+		iw, ih := svg.Size()
+		res := ImageResource{SVG: svg, SVGDark: svg.WithDark(true), Width: int(math.Ceil(float64(iw))), Height: int(math.Ceil(float64(ih)))}
+		if raw := rasterizeSVGForPDF(res, fb.W, fb.H, t); raw != nil {
+			vp.DrawImage(raw, px(fb.X), py(fb.Y), pw(fb.W), ph(fb.H), 0)
+			return
+		}
+	}
+	vp.StrokeRect(px(fb.X), py(fb.Y), pw(fb.W), ph(fb.H), 8*sc, 1*sc, pdfRGBA(pg.Caption), true)
+	vp.DrawText(i18n.T("无法显示 SVG"), px(fb.X+14), py(fb.Y+22), 0, 12*sy, pdf.TextStyle{Family: pdf.FontSans}, pdfRGBA(t.Danger))
 }
 
 func (e *Editor) exportVectorMarker(

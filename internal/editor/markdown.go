@@ -180,6 +180,16 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 						break
 					}
 				}
+				if node.Kind == parser.Paragraph {
+					if svgBlock, ok := tryImportInlineSVGBlock(strings.TrimRight(raw, "\r\n"), indent, nextID); ok {
+						out = append(out, svgBlock)
+						recordSpan(svgBlock, node.Start, endOff)
+						if !forSearch && parent == 0 {
+							topSpans = append(topSpans, rawSpan{svgBlock, node.Start, endOff})
+						}
+						continue
+					}
+				}
 				if node.Kind == parser.Paragraph && context == "" {
 					if img, ok := tryImportInlineImageBlock(in, explicitLeft); ok && indent == 0 {
 						out = append(out, img)

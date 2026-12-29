@@ -11,6 +11,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/svgnative"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
 )
 
@@ -1897,6 +1898,18 @@ func (e *exporter) renderRawBlock(bw *blockWriter, b *document.Block, availWidth
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return
+	}
+	if svgnative.LooksLikeBlockSVG(trimmed) && e.opts.LoadInlineSVG != nil {
+		if rm, err := e.opts.LoadInlineSVG(trimmed); err == nil && rm != nil && len(rm.Data) > 0 {
+			alt := svgnative.Title(trimmed)
+			if alt == "" {
+				alt = i18n.T("SVG 图")
+			}
+			maxWidthDIP := float32(max(720, availWidthDxa-indDxa)) / dxaPerDIP
+			if e.emitBlockPicture(bw, rm, 0, 0, "left", indDxa, maxWidthDIP, rels, alt) {
+				return
+			}
+		}
 	}
 	var p bytes.Buffer
 	p.WriteString(`<w:p>`)

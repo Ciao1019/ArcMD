@@ -10,6 +10,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
+	"github.com/Ciao1019/ArcMD/internal/svgnative"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -347,6 +348,12 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 				out.WriteString("<details" + open + "><summary" + blockBgAttrString(b.Background, theme) + ">" + body + "</summary>" + blocks(inner) + "</details>")
 				continue
 			case "raw":
+				if svgnative.LooksLikeBlockSVG(b.Text()) {
+					if xml, err := svgnative.PrepareHTML(b.Text()); err == nil {
+						out.WriteString(`<figure class="arcmd-inline-svg">` + xml + `</figure>`)
+						continue
+					}
+				}
 				if spec, snapMD, ok := ParseDatabaseEmbed(b.Text()); ok {
 					out.WriteString(exportDatabaseHTML(spec, snapMD))
 					continue
