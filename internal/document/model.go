@@ -34,10 +34,10 @@ import (
 // text backgrounds from highlights, version 17 table header row toggle,
 // explicit table pixel widths, and row heights, version 18 table header
 // column toggle and table visual styles, version 19 custom inline colors,
-// version 20 callouts with structured children, and version 21 web link
-// presentation.
+// version 20 callouts with structured children, version 21 web link
+// presentation, and version 22 block indentation boundaries outside toggles.
 // Older documents are migrated in memory and written back only when edited.
-const CurrentVersion = 21
+const CurrentVersion = 22
 
 // TableStyle values for Block.TableStyle on table blocks.
 const (
@@ -261,19 +261,23 @@ type Block struct {
 	Comments    []InlineComment `json:"comments,omitempty"` // Preserved inline HTML comments (version 9).
 	Level       int             `json:"level,omitempty"`
 	Indent      int             `json:"indent,omitempty"`
-	Start       int             `json:"start,omitempty"`
-	Checked     bool            `json:"checked,omitempty"`
-	RawSpacer   bool            `json:"-"` // Transient import provenance for standalone HTML spacers (e.g. <br>). Beside Checked it takes no memory of its own.
-	Language    string          `json:"language,omitempty"`
-	URL         string          `json:"url,omitempty"`
-	Align       string          `json:"align,omitempty"`
-	VAlign      string          `json:"valign,omitempty"`
-	Widths      []float32       `json:"widths,omitempty"`
-	TableWidth  float32         `json:"tableWidth,omitempty"` // Explicit table total width in DIP (version 17); 0 fits container.
-	NoHeader    bool            `json:"noHeader,omitempty"`   // Table first row is regular data, not a header (version 17).
-	HeaderCol   bool            `json:"headerCol,omitempty"`  // Table first column is styled as a header column (version 18).
-	TableStyle  string          `json:"tableStyle,omitempty"` // Table visual style: "" (grid), "horizontal", "three-line", "striped" (version 18).
-	RowHeight   float32         `json:"rowHeight,omitempty"`  // Custom minimum height of a table row in DIP (version 17); 0 is auto.
+	// ToggleBreak marks a block after a closed toggle whose deeper indentation
+	// is layout, not toggle content. 0 is none; N > 0 keeps the block outside a
+	// preceding toggle with Indent >= N-1 (version 22).
+	ToggleBreak int       `json:"toggleBreak,omitempty"`
+	Start       int       `json:"start,omitempty"`
+	Checked     bool      `json:"checked,omitempty"`
+	RawSpacer   bool      `json:"-"` // Transient import provenance for standalone HTML spacers (e.g. <br>). Beside Checked it takes no memory of its own.
+	Language    string    `json:"language,omitempty"`
+	URL         string    `json:"url,omitempty"`
+	Align       string    `json:"align,omitempty"`
+	VAlign      string    `json:"valign,omitempty"`
+	Widths      []float32 `json:"widths,omitempty"`
+	TableWidth  float32   `json:"tableWidth,omitempty"` // Explicit table total width in DIP (version 17); 0 fits container.
+	NoHeader    bool      `json:"noHeader,omitempty"`   // Table first row is regular data, not a header (version 17).
+	HeaderCol   bool      `json:"headerCol,omitempty"`  // Table first column is styled as a header column (version 18).
+	TableStyle  string    `json:"tableStyle,omitempty"` // Table visual style: "" (grid), "horizontal", "three-line", "striped" (version 18).
+	RowHeight   float32   `json:"rowHeight,omitempty"`  // Custom minimum height of a table row in DIP (version 17); 0 is auto.
 	// Color is a callout's color, one of CalloutColors (version 2).
 	Color string `json:"color,omitempty"`
 	// Folded is the saved fold state. On a toggle it is the authored default.
@@ -698,8 +702,20 @@ func (d *Document) migrate() error {
 	if d.Version < 20 && hasStructuredCallout(d.Blocks) {
 		return errors.New("document: structured callouts require version 20")
 	}
+	if d.Version < 22 && hasToggleBreak(d.Blocks) {
+		return errors.New("document: toggle indentation boundaries require version 22")
+	}
 	d.Version = CurrentVersion
 	return nil
+}
+
+func hasToggleBreak(blocks []*Block) bool {
+	for _, b := range blocks {
+		if b != nil && (b.ToggleBreak > 0 || hasToggleBreak(b.Children)) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasStructuredCallout(blocks []*Block) bool {
@@ -792,7 +808,9 @@ func (d *Document) encode(file bool) (string, error) {
 		// Saves can run concurrently with editing. Only change the copy's header.
 		wire := *d
 		wire.Version = max(15, inlineStyleVersion(d.Blocks))
-		if wire.Version < 20 && hasStructuredCallout(d.Blocks) {
+		if hasToggleBreak(d.Blocks) {
+			wire.Version = 22
+		} else if wire.Version < 20 && hasStructuredCallout(d.Blocks) {
 			wire.Version = 20
 		} else if wire.Version < 18 && hasV18TableFields(d.Blocks) {
 			wire.Version = 18
@@ -955,6 +973,7 @@ func (dh *docHasher) block(b *Block, includeLeafRuns bool, leafOverrides map[str
 	}
 	dh.uint64(uint64(b.Level))
 	dh.uint64(uint64(b.Indent))
+	dh.uint64(uint64(b.ToggleBreak))
 	dh.uint64(uint64(b.Start))
 	dh.bool(b.Checked)
 	dh.str(b.Language)
@@ -1085,7 +1104,7 @@ func SameBlock(a, b *Block) bool {
 	}
 	if a.ImageWidth != b.ImageWidth || a.ImageHeight != b.ImageHeight || a.NoteLabel != b.NoteLabel ||
 		a.ID != b.ID || a.Kind != b.Kind ||
-		a.Level != b.Level || a.Indent != b.Indent || a.Start != b.Start ||
+		a.Level != b.Level || a.Indent != b.Indent || a.ToggleBreak != b.ToggleBreak || a.Start != b.Start ||
 		a.Checked != b.Checked || a.Language != b.Language ||
 		a.URL != b.URL || a.Align != b.Align || a.VAlign != b.VAlign ||
 		a.TableWidth != b.TableWidth || a.NoHeader != b.NoHeader || a.HeaderCol != b.HeaderCol || a.TableStyle != b.TableStyle || a.RowHeight != b.RowHeight ||
@@ -1160,7 +1179,7 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 			return errors.New("document: missing or duplicate block ID")
 		}
 		ids[b.ID] = struct{}{}
-		if b.Level < 0 || b.Level > 6 || b.Indent < 0 || b.Indent > 12 {
+		if b.Level < 0 || b.Level > 6 || b.Indent < 0 || b.Indent > 12 || b.ToggleBreak < 0 || b.ToggleBreak > 13 {
 			return errors.New("document: invalid block attributes")
 		}
 		if b.Start < 0 || b.Start > 999999 || (b.Start != 0 && b.Kind != "numbered") {

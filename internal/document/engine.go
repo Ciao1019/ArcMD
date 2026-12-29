@@ -1065,7 +1065,7 @@ func (e *Engine) OpenToggle(id string) {
 		return
 	}
 	b := (*parent)[index]
-	if index+1 < len(*parent) && (*parent)[index+1].Indent > b.Indent {
+	if index+1 < len(*parent) && (*parent)[index+1].Indent > b.Indent && !(*parent)[index+1].OutsideToggle(b.Indent) {
 		if e.IsFolded(b) {
 			e.setFolded(b, false)
 		}

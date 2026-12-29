@@ -32,6 +32,12 @@ func canHoldFold(b *Block) bool {
 	return b != nil && (b.Kind == "heading" || isListKind(b.Kind) || b.Kind == "toggle" || isFoldableCode(b))
 }
 
+// OutsideToggle reports whether the block stops the body of a toggle at the
+// given indentation level, even though its own Indent is deeper.
+func (b *Block) OutsideToggle(toggleIndent int) bool {
+	return b != nil && b.ToggleBreak > 0 && toggleIndent >= b.ToggleBreak-1
+}
+
 // foldReach is how many blocks after blocks[i] it hides when folded.
 func foldReach(blocks []*Block, i int) int {
 	b := blocks[i]
@@ -50,7 +56,7 @@ func foldReach(blocks []*Block, i int) int {
 				return n
 			}
 		case b.Kind == "toggle":
-			if next.Indent <= b.Indent {
+			if next.Indent <= b.Indent || next.OutsideToggle(b.Indent) {
 				return n
 			}
 		default:

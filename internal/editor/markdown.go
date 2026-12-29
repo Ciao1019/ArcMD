@@ -768,7 +768,7 @@ func insertBlankParagraphsBetween(blocks []*document.Block, spanStart, spanEnd m
 			e = spanEnd[blocks[j]]
 		}
 		if blocks[i].Kind == "toggle" {
-			for j+1 < len(blocks) && blocks[j+1].Indent > blocks[i].Indent {
+			for j+1 < len(blocks) && blocks[j+1].Indent > blocks[i].Indent && !blocks[j+1].OutsideToggle(blocks[i].Indent) {
 				j++
 				if endJ := spanEnd[blocks[j]]; endJ > e {
 					e = endJ
@@ -852,7 +852,7 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 		}
 		// A toggle's span extends through its indented body blocks.
 		if blocks[i].Kind == "toggle" {
-			for j+1 < len(blocks) && blocks[j+1].Indent > blocks[i].Indent {
+			for j+1 < len(blocks) && blocks[j+1].Indent > blocks[i].Indent && !blocks[j+1].OutsideToggle(blocks[i].Indent) {
 				j++
 				if endJ := spanEnd[blocks[j]]; endJ > e {
 					e = endJ
@@ -3714,7 +3714,7 @@ func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets
 			}
 			// Do not reuse a toggle chunk if new indented blocks were added right after it.
 			if blocks[i].Kind == "toggle" && i+spanLen < len(blocks) &&
-				blocks[i+spanLen].Indent > blocks[i].Indent {
+				blocks[i+spanLen].Indent > blocks[i].Indent && !blocks[i+spanLen].OutsideToggle(blocks[i].Indent) {
 				continue
 			}
 			if sameBlockSliceSemantics(blocks[i:i+spanLen], orig.doc.Blocks[ch.from:ch.to]) {
@@ -4106,7 +4106,7 @@ func renderSingleMarkdownItem(blocks []*document.Block, i int, numberedSeq, list
 	switch b.Kind {
 	case "toggle":
 		var body []*document.Block
-		for i+consumed < len(blocks) && blocks[i+consumed].Indent > b.Indent {
+		for i+consumed < len(blocks) && blocks[i+consumed].Indent > b.Indent && !blocks[i+consumed].OutsideToggle(b.Indent) {
 			inner := *blocks[i+consumed]
 			inner.Indent -= b.Indent + 1
 			body = append(body, &inner)
@@ -5799,6 +5799,7 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 	}
 	var out []*document.Block
 	var open []openToggle
+	breakIndent := -1
 	maybeInsertToggleBlanks := func(top *openToggle, nextStart int, depth int) {
 		if spanStart == nil || top.inWrapper > 0 || top.lastChildEnd < 0 || nextStart < top.lastChildEnd || nextStart > len(text) {
 			return
@@ -5854,6 +5855,7 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 					}
 					out = append(out, t)
 					open = append(open, openToggle{block: t, openB: b, lastChildEnd: openEnd})
+					breakIndent = -1
 					continue
 				}
 			}
@@ -5865,6 +5867,7 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 				}
 				top := open[len(open)-1]
 				open = open[:len(open)-1]
+				breakIndent = top.block.Indent
 				if spanEnd != nil {
 					spanEnd[top.block] = spanEnd[b]
 					if len(open) > 0 {
@@ -5896,6 +5899,12 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 				}
 			}
 			b.Indent = min(12, b.Indent+len(open))
+		}
+		if breakIndent >= 0 {
+			if b.Indent > breakIndent {
+				b.ToggleBreak = breakIndent + 1
+			}
+			breakIndent = -1
 		}
 		out = append(out, b)
 	}
@@ -5942,7 +5951,7 @@ func normBlockAlignForCompare(kind, align string) string {
 }
 
 func sameBlockSemantics(a, b *document.Block) bool {
-	if a.Kind != b.Kind || a.Level != b.Level || a.Indent != b.Indent || a.Start != b.Start ||
+	if a.Kind != b.Kind || a.Level != b.Level || a.Indent != b.Indent || a.ToggleBreak != b.ToggleBreak || a.Start != b.Start ||
 		a.Checked != b.Checked || a.Language != b.Language || a.URL != b.URL ||
 		normBlockAlignForCompare(a.Kind, a.Align) != normBlockAlignForCompare(b.Kind, b.Align) ||
 		normCellVAlign(a.VAlign) != normCellVAlign(b.VAlign) ||
@@ -6044,6 +6053,7 @@ func blockSemanticHash(b *document.Block) uint64 {
 	h = fnvMixString(h, b.Kind)
 	h = fnvMixUint64(h, uint64(b.Level))
 	h = fnvMixUint64(h, uint64(b.Indent))
+	h = fnvMixUint64(h, uint64(b.ToggleBreak))
 	h = fnvMixUint64(h, uint64(b.Start))
 	if b.Checked {
 		h = fnvMixByte(h, 1)
