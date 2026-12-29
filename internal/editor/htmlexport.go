@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
-	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	mygostyle "github.com/egoist/mygo/style"
@@ -666,37 +665,7 @@ func mermaidSVG(src string, theme HTMLTheme) (string, bool) {
 	if err != nil || diagram.W <= 0 || diagram.H <= 0 {
 		return "", false
 	}
-	alt := i18n.T("流程图")
-	switch diagram.Kind {
-	case "sequence":
-		alt = i18n.T("时序图")
-	case "state":
-		alt = i18n.T("状态图")
-	case "timeline":
-		alt = i18n.T("时间线图")
-	case "er":
-		alt = i18n.T("实体关系图")
-	case "sankey":
-		alt = i18n.T("桑基图")
-	case "pie":
-		alt = i18n.T("饼图")
-	case "quadrant":
-		alt = i18n.T("四象限图")
-	case "xychart":
-		alt = i18n.T("柱状折线图")
-	case "gitgraph":
-		alt = i18n.T("Git 分支图")
-	case "mindmap":
-		alt = i18n.T("思维导图")
-	case "gantt":
-		alt = i18n.T("甘特图")
-	case "class":
-		alt = i18n.T("类图")
-	case "journey":
-		alt = i18n.T("用户旅程图")
-	case "c4":
-		alt = i18n.T("C4 架构图")
-	}
+	alt := mermaidTitle(diagram.Kind)
 	light := mermaid.ExportSVGWith(diagram, exportMermaidPalette(theme.Light), alt, renderMermaidSVGLabel)
 	dark := mermaid.ExportSVGWith(diagram, exportMermaidPalette(theme.Dark), alt, renderMermaidSVGLabel)
 	return `<span class="arcmd-diagram-light">` + light + `</span><span class="arcmd-diagram-dark">` + dark + `</span>`, true

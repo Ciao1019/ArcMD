@@ -428,6 +428,9 @@ type Editor struct {
 	mermaids                    map[string]mermaidShape
 	mermaidLayouts              map[string]*mermaidLabel
 	mermaidViewer               mermaidViewer
+	mermaidMenu                 string
+	mermaidScale                int
+	mermaidBackground           string
 	codeLex                     map[string]*codeLexCache
 	spaceWidths                 map[textlayout.Font]float32
 	codeNoWrap                  bool
@@ -1010,6 +1013,7 @@ type Options struct {
 	// OnImageViewerClose, when set, is called when the editor's image viewer closes.
 	OnImageViewerClose func()
 	// Image context menu actions provided by the host.
+	ExportMermaid      func(MermaidExport)
 	CopyImage          func(url string)
 	SaveImageAs        func(url string)
 	OpenImageExternal  func(url string)
@@ -2321,6 +2325,14 @@ func View(e *Editor, o Options) ui.Element {
 	} {
 		ui.DynamicOn(func() bool { layoutUpdate.Get(); return modal.open() }, func(bool) { modal.view() })
 	}
+	ui.DynamicOn(func() string {
+		layoutUpdate.Get()
+		return e.mermaidMenu
+	}, func(id string) {
+		if id != "" {
+			e.mermaidExportMenu(surface, id)
+		}
+	})
 	type langPickerState struct {
 		open bool
 		id   string
@@ -4724,11 +4736,13 @@ func (e *Editor) hoverControl(x, y float32, clicks int, mods ui.Modifiers) bool 
 		case d.kind == "mermaid" && d.id != "" && !d.mermaidHidden && in(mermaidLanguageButton(d)):
 			e.toggleLangPicker(d.id, mermaidLanguageButton(d))
 			return true
+		case d.kind == "mermaid" && e.pressMermaidExport(d, in):
+			return true
 		case d.kind == "mermaid" && d.id != "" && d.mermaidHidden && in(mermaidZoomButton(d, e.ReadOnly)) && e.hovered(d.rect, 0):
 			return e.openMermaidPreview(d.id)
 		case d.kind == "mermaid" && d.id != "" && d.mermaidHidden && in(mermaidEditButton(d)) && e.hovered(d.rect, 0):
 			return e.focusBlockStart(d.id)
-		case d.kind == "mermaid" && d.id != "" && in(mermaidCopyButton(d)) && e.hovered(d.rect, 0):
+		case d.kind == "mermaid" && d.id != "" && d.rect.W >= 180 && in(mermaidCopyButton(d)) && e.hovered(d.rect, 0):
 			e.copyBlock(d.id)
 			return true
 		case (d.kind == "whiteboard" || d.kind == "whiteboard-embed") && d.id != "" && e.whiteboardControl(d, x, y):
@@ -5130,10 +5144,13 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 					continue
 				}
 				if d.kind == "mermaid" {
+					if e.pressMermaidExport(d, in) {
+						return true
+					}
 					if d.mermaidHidden && in(mermaidZoomButton(d, true)) && e.hovered(d.rect, 0) {
 						return e.openMermaidPreview(d.id)
 					}
-					if in(mermaidCopyButton(d)) && e.hovered(d.rect, 0) {
+					if d.rect.W >= 180 && in(mermaidCopyButton(d)) && e.hovered(d.rect, 0) {
 						e.copyBlock(d.id)
 						return true
 					}

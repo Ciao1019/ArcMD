@@ -329,44 +329,32 @@ func mermaidLanguageButton(d decoration) ui.Rect {
 
 func mermaidCopyButton(d decoration) ui.Rect {
 	if d.mermaidHidden {
-		return ui.Rect{X: d.rect.X + d.rect.W - 70, Y: d.rect.Y + 6, W: 64, H: 22}
+		return ui.Rect{X: d.rect.X + d.rect.W - 100, Y: d.rect.Y + 6, W: 64, H: 22}
 	}
 	return ui.Rect{X: d.rect.X + d.rect.W - 82, Y: d.rect.Y + d.mermaidWellOff + 6, W: 64, H: 22}
 }
 
 func mermaidEditButton(d decoration) ui.Rect {
-	if !d.mermaidHidden {
+	if !d.mermaidHidden || d.rect.W < 180 {
 		return ui.Rect{}
 	}
-	return ui.Rect{X: d.rect.X + d.rect.W - 138, Y: d.rect.Y + 6, W: 62, H: 22}
+	return ui.Rect{X: d.rect.X + d.rect.W - 168, Y: d.rect.Y + 6, W: 62, H: 22}
 }
 
 func mermaidZoomButton(d decoration, readOnly bool) ui.Rect {
-	if !d.mermaidHidden {
+	if !d.mermaidHidden || d.rect.W < 180 || (!readOnly && d.rect.W < 250) {
 		return ui.Rect{}
 	}
-	x := d.rect.X + d.rect.W - 206
+	x := d.rect.X + d.rect.W - 236
 	if readOnly {
-		x = d.rect.X + d.rect.W - 138
+		x = d.rect.X + d.rect.W - 168
 	}
 	return ui.Rect{X: x, Y: d.rect.Y + 6, W: 62, H: 22}
 }
 
-func (e *Editor) openMermaidPreview(id string) bool {
-	b := e.blockByID(id)
-	if b == nil || !isMermaidBlock(b) {
-		return false
-	}
-	rawSrc := b.Text()
-	if strings.TrimSpace(rawSrc) == "" {
-		return false
-	}
-	shape := e.diagram(id, rawSrc)
-	if shape.err != nil {
-		return false
-	}
+func mermaidTitle(kind string) string {
 	title := i18n.T("流程图")
-	switch shape.diag.Kind {
+	switch kind {
 	case "sequence":
 		title = i18n.T("时序图")
 	case "state":
@@ -396,6 +384,23 @@ func (e *Editor) openMermaidPreview(id string) bool {
 	case "c4":
 		title = i18n.T("C4 架构图")
 	}
+	return title
+}
+
+func (e *Editor) openMermaidPreview(id string) bool {
+	b := e.blockByID(id)
+	if b == nil || !isMermaidBlock(b) {
+		return false
+	}
+	rawSrc := b.Text()
+	if strings.TrimSpace(rawSrc) == "" {
+		return false
+	}
+	shape := e.diagram(id, rawSrc)
+	if shape.err != nil {
+		return false
+	}
+	title := mermaidTitle(shape.diag.Kind)
 	e.mermaidViewer = mermaidViewer{
 		open:       true,
 		needsAlign: true,
@@ -474,12 +479,20 @@ func (e *Editor) paintMermaidHover(p *ui.Painter, bounds ui.Rect, d decoration, 
 	if copied {
 		p.RepaintAfter(1500*time.Millisecond - p.Now().Sub(e.copiedAt))
 	}
-	hoveredCard := e.hovered(d.rect, 0)
+	hoveredCard := e.hovered(d.rect, 0) || e.mermaidMenu == d.id
 	if !copied && !hoveredCard {
 		return
 	}
 
-	if d.mermaidHidden && hoveredCard && d.rect.W >= 220 {
+	if hoveredCard && e.canExportMermaid(d) {
+		at := mermaidExportButton(d)
+		r := offset(at)
+		if e.hovered(at, 0) || e.mermaidMenu == d.id {
+			p.Fill(r, e.page.Hover, 4)
+		}
+		p.Icon(iconDownload, ui.Rect{X: r.X + 5, Y: r.Y + 4, W: 14, H: 14}, e.page.Caption)
+	}
+	if d.mermaidHidden && hoveredCard {
 		zrDoc := mermaidZoomButton(d, e.ReadOnly)
 		if zrDoc.W > 0 {
 			zr := offset(zrDoc)
