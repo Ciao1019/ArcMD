@@ -46,7 +46,8 @@ type document struct {
 	// named is the name this session gave the file from its title; the file
 	// keeps following the title while it has that name or 未命名's.
 	named            string
-	namedFor         string // the title it was named for
+	namedFor         string    // the title it was named for
+	nameAgain        time.Time // when to name it, after another program held the file
 	diskText         string
 	prefs            *prefs.Prefs
 	lineEnding       editor.LineEnding

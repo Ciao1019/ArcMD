@@ -132,14 +132,9 @@ func pullUnder(root string, repo *git.Repository, wt *git.Worktree, base map[str
 	// What the merge is about holds what the commits come to, with a database all
 	// of its records, which its table is written from. Everything else stays as
 	// it is.
-	inTables := func(rel string) bool {
-		return slices.ContainsFunc(j.tables, func(db string) bool {
-			return rel == db || strings.HasPrefix(rel, vault.RecordsDir(db)+"/")
-		})
-	}
 	want := maps.Clone(work)
 	for _, rel := range allPaths(before, j.files, work) {
-		if sameFileAs(before[rel], j.files[rel]) && j.conflicts[rel] == nil && !inTables(rel) {
+		if sameFileAs(before[rel], j.files[rel]) && j.conflicts[rel] == nil && !inTables(rel, j.tables) {
 			continue
 		}
 		for other := range work {
@@ -181,6 +176,13 @@ func pullUnder(root string, repo *git.Repository, wt *git.Worktree, base map[str
 	}
 	res.Renumbered = append(j.renumbered, res.Renumbered...)
 	return res, nil
+}
+
+// inTables reports whether rel is one of the databases, or a record of one.
+func inTables(rel string, databases []string) bool {
+	return slices.ContainsFunc(databases, func(db string) bool {
+		return rel == db || strings.HasPrefix(rel, vault.RecordsDir(db)+"/")
+	})
 }
 
 // begin writes the merge down and then changes the documents, with listed for
@@ -276,7 +278,19 @@ func joinWork(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 	for _, rel := range pm.Aside {
 		put(rel, work)
 	}
+	// What the user wrote in a document after the merge of the commits had is in
+	// no commit (commitUnder), and goes along.
 	their := maps.Clone(files)
+	since := map[string]bool{}
+	for _, rel := range pm.WrittenPaths {
+		if sameFileAs(now[rel], files[rel]) {
+			continue
+		}
+		since[rel] = true
+		if delete(their, rel); !now[rel].Hash.IsZero() {
+			their[rel] = now[rel]
+		}
+	}
 	j, err := joinVersions(root, repo, base, mine, their, plumbing.NewHash(pm.LocalHash), target, locked)
 	if err != nil {
 		return PullResult{}, err
@@ -290,7 +304,7 @@ func joinWork(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 	next := *pm
 	next.Aside, next.Conflicts, next.Tables, next.Joined = nil, j.toDecide, j.tables, nil
 	next.WrittenPaths = append(slices.Clone(pm.WrittenPaths), pm.Resolved...)
-	next.Written, next.Resolved = maps.Clone(pm.Written), nil
+	next.Written, next.Resolved, next.Decided = maps.Clone(pm.Written), nil, nil
 	for _, rel := range allPaths(j.files) {
 		is, l, r := j.files[rel].Hash, mine[rel].Hash, their[rel].Hash
 		if l.IsZero() || r.IsZero() || is == l || is == r || base[rel].Hash == l || base[rel].Hash == r || j.conflicts[rel] != nil {
@@ -304,8 +318,11 @@ func joinWork(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 		res.Joined = append(res.Joined, Joined{rel, was})
 	}
 	for _, ch := range changes {
-		if j.conflicts[ch.rel] == nil {
-			next.wrote(ch)
+		if j.conflicts[ch.rel] != nil {
+			continue
+		}
+		if next.wrote(ch); since[ch.rel] {
+			delete(next.Written, ch.rel) // giving up keeps a copy of it
 		}
 	}
 	if next.Work == "" {
@@ -318,7 +335,7 @@ func joinWork(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 		return PullResult{}, err
 	}
 	if len(j.toDecide) > 0 {
-		res.CommitHash, res.FastForwarded, res.AutoMerged = "", false, false
+		res.CommitHash, res.FastForwarded, res.AutoMerged, res.Uncommitted = "", false, false, true
 		return res, nil
 	}
 	refreshTables(root, repo, j.tables, changes)
@@ -428,7 +445,8 @@ func finishPull(root string, repo *git.Repository, wt *git.Worktree, pm *Pending
 
 // commitUnder commits the merge of the commits of both sides, the first step of
 // a pull with changes, and goes on with the second. Only the documents that the
-// merge is about are part of the commit.
+// merge is about are part of the commit, and what the user wrote in them since is
+// not, as in the others. A database and its records stay together.
 func commitUnder(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMerge, head *plumbing.Reference, title string, locked []string) (PullResult, error) {
 	// Another program may have committed meanwhile, on top of what the merge
 	// began with.
@@ -436,18 +454,24 @@ func commitUnder(root string, repo *git.Repository, wt *git.Worktree, pm *Pendin
 		return PullResult{}, ErrMergeHeadMoved
 	}
 	refreshTables(root, repo, pm.Tables, nil)
-	_, changes, err := notListed(root, repo, wt)
+	listed, changes, err := notListed(root, repo, wt)
 	if err != nil {
 		return PullResult{}, err
 	}
+	var databases []string
+	for rel := range listed {
+		if vault.IsDatabase(rel) {
+			databases = append(databases, rel)
+		}
+	}
 	changes = slices.DeleteFunc(changes, func(ch fileChange) bool {
-		return !slices.Contains(pm.WrittenPaths, ch.rel) && !slices.Contains(pm.Resolved, ch.rel) && !slices.Contains(pm.Tables, ch.rel)
+		return !slices.Contains(pm.Resolved, ch.rel) && !slices.Contains(pm.Tables, ch.rel) &&
+			!(slices.Contains(pm.WrittenPaths, ch.rel) && inTables(ch.rel, databases))
 	})
 	if err := indexChanges(repo, changes); err != nil {
 		return PullResult{}, err
 	}
-	listed, err := listedFiles(repo)
-	if err != nil {
+	if listed, err = listedFiles(repo); err != nil {
 		return PullResult{}, err
 	}
 	renumbered, undo, err := numberDecided(root, repo, wt, pm, listed, locked)

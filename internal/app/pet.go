@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -153,6 +154,16 @@ var petPokePhrases = []string{
 
 func (a *App) petEnabled() bool {
 	return a.prefs == nil || !a.prefs.PetHidden
+}
+
+// petShows reports whether the pet is on the page. It leaves while a conflict
+// is there, whose buttons it would sit on.
+func (a *App) petShows() bool {
+	if !a.petEnabled() || a.tour.open {
+		return false
+	}
+	return len(a.merges) == 0 || a.doc == nil && a.openMerge(nil) == nil ||
+		a.doc != nil && !slices.ContainsFunc(a.visibleDocuments(), func(d *document) bool { return a.openMerge(d) != nil })
 }
 
 func (a *App) petNow() time.Time {
@@ -604,7 +615,7 @@ func (p *beaverPet) bubbleLayout(msg string) *textlayout.TextLayout {
 // Paint-only frames advance sprite playback between layout updates.
 func (a *App) petView() {
 	c := ui.Current()
-	if !a.petEnabled() || a.tour.open {
+	if !a.petShows() {
 		return
 	}
 

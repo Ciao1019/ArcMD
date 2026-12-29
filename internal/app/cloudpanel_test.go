@@ -251,12 +251,16 @@ func TestCloudPanelWithoutRoom(t *testing.T) {
 		if !ok || button.Bounds.X+button.Bounds.W > card.X+card.W-10 {
 			t.Fatalf("%v wide: the button is at %v in the card at %v", width, button.Bounds, card)
 		}
-		// What is cut shows whole under the pointer.
+		// Its text takes a second line rather than be cut, which a tooltip would
+		// show.
 		says, _ := d.tt.Find("两边都改过 · 2 处冲突")
+		if two := says.H > 20; two != (width < 800) || says.Y+says.H > card.Y+card.H {
+			t.Fatalf("%v wide: the text is at %v in the card at %v", width, says, card)
+		}
 		d.tt.MoveTo(says.Center())
 		d.tt.Advance(time.Second)
-		if whole := strings.Count(strings.Join(d.tt.Texts(), "\n"), "两边都改过 · 2 处冲突") == 2; whole != (width < 800) {
-			t.Fatalf("%v wide: a tooltip shows: %v", width, whole)
+		if strings.Count(strings.Join(d.tt.Texts(), "\n"), "两边都改过 · 2 处冲突") != 1 {
+			t.Fatalf("%v wide: the text is cut", width)
 		}
 		d.tt.MoveTo(d.paper().Center())
 	}

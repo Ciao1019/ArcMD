@@ -648,6 +648,9 @@ func (a *App) appendCommands(out []action) []action {
 			cmd(i18n.T("Git：提交改动…"), "", a.gitWriteMessage)
 			cmd(i18n.T("Git：拉取"), "", func() { a.gitCommand(a.gitPull) })
 			cmd(i18n.T("Git：推送"), "", func() { a.gitCommand(a.gitPush) })
+			if a.gitPanel.snap.PendingMerge != nil {
+				cmd(i18n.T("Git：放弃合并"), "", func() { a.gitCommand(a.gitAbortMerge) })
+			}
 		} else if a.gitPanel.loadErr == "" {
 			cmd(i18n.T("Git：开启 Git"), "", func() { a.gitCommand(a.gitInitRepo) })
 		}

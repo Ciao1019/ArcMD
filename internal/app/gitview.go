@@ -876,7 +876,7 @@ func (v *gitView) meta(r func() *gitRow, hides *ui.Memo[bool], dimmed func() flo
 		// does beside the name of a branch in a narrow panel.
 		starts := func() bool {
 			x := r()
-			return x.kind == gitStartRow || x.kind == gitMergeRow && v.below() && v.sideView.slim() || x.tag != "" && v.rowWidth() < 400
+			return x.kind == gitStartRow || x.kind == gitMergeRow && v.rowWidth() < 440 || x.tag != "" && v.rowWidth() < 400
 		}
 		ui.Show(starts, func() {}, func() {
 			ui.Row().Style(s.MinWidth(34), s.PaddingEnd(8), s.Gap(5), s.Align(s.Center)).Children(func() {
@@ -889,7 +889,10 @@ func (v *gitView) meta(r func() *gitRow, hides *ui.Memo[bool], dimmed func() flo
 		ui.Text(func() string {
 			v.minute.Get()
 			x := r()
-			if x.tag != "" && v.rowWidth() < 360 {
+			switch narrow := v.rowWidth() < 360; {
+			case narrow && x.kind == gitMergeRow: // that it is not finished says more
+				return ""
+			case narrow && x.tag != "":
 				return gitDay(x.when, v.a.gitNow())
 			}
 			return gitWhen(x.when, v.a.gitNow())
@@ -1583,7 +1586,13 @@ func (a *App) gitConflictCards() map[string]sideConflict {
 
 func (v *gitView) conflicts(comes func(int) s.Attr) {
 	a, p := v.a, v.p
-	list := ui.ScrollView().Key("git-conflicts").Label(i18n.T("需要你决定")).Style(s.MinHeight(0), s.Grow(1), v.f.settles())
+	list := ui.ScrollView().Key("git-conflicts").Label(func() string {
+		a.watchModel()
+		if len(a.gitConflicts()) == 0 {
+			return i18n.T("没提交的改动")
+		}
+		return i18n.T("需要你决定")
+	}).Style(s.MinHeight(0), s.Grow(1), v.f.settles())
 	at := a.keepsPlace("git-conflicts", list)
 	fadesEdge(list, 0, func() float32 { return at.MaxY() - at.Y() })
 	list.Children(func() {
@@ -1984,7 +1993,7 @@ func (a *App) gitBadge() gitBadge {
 		return gitBadge{gitBadgeConflicts, a.gitPanelConflictCount()}
 	case p.busy == gitPushing || p.busy == gitPulling:
 		return gitBadge{kind: gitBadgeBusy}
-	case p.failed != nil:
+	case p.failed != nil, p.snap.PendingMerge != nil && p.snap.PendingMerge.Undone:
 		return gitBadge{kind: gitBadgeFailed}
 	case p.snap.IsRepo && len(p.snap.Changes) > 0:
 		return gitBadge{gitBadgeChanges, len(p.snap.Changes)}
@@ -2000,11 +2009,13 @@ func (a *App) gitToolbarTooltip() string {
 	case gitBadgeBusy:
 		tip += " · " + i18n.T("正在推送或拉取")
 	case gitBadgeFailed:
-		switch a.gitPanel.failed.kind {
-		case gitPulling:
+		switch f := a.gitPanel.failed; {
+		case f != nil && f.kind == gitPulling:
 			tip += " · " + i18n.T("拉取失败")
-		case gitPushing:
+		case f != nil && f.kind == gitPushing:
 			tip += " · " + i18n.T("推送失败")
+		case f == nil: // see PendingMerge.Undone
+			tip += " · " + i18n.T("合并还没有完成")
 		default:
 			tip += " · " + i18n.T("合并还没有提交")
 		}

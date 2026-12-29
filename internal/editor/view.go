@@ -1145,6 +1145,9 @@ type Options struct {
 	HideFrontmatter    bool
 	HideHeader         bool
 	CompactMargins     bool
+	// TabPasses has Tab pass over the page, which still takes the focus from a
+	// press.
+	TabPasses bool
 	// Phone enables touch-first scrolling, IME gating, and compact selection controls.
 	Phone         bool
 	ShowWordBadge bool
@@ -1576,6 +1579,9 @@ func View(e *Editor, o Options) ui.Element {
 			content.Children(func() {
 				surface = ui.Box().Key("writing-surface").Style(s.NoShrink(true)).TextInputClient(editorTextInput{e}).Role(ui.RoleTextField).Label(i18n.T("文档")).FocusRing(false)
 				mount.surface = surface
+				if o.TabPasses {
+					surface.TabStop(false)
+				}
 				if o.Phone {
 					surface.OnLongPress(func() { e.handleTouchLongPress() })
 				}

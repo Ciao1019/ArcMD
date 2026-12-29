@@ -94,6 +94,8 @@ type PullResult struct {
 	AutoMerged      bool
 	CommitHash      string
 	Conflicts       []MergeConflict
+	// Uncommitted says that Conflicts are about changes that are not committed.
+	Uncommitted bool
 	// Renumbered are records that got another number, as the other side gave
 	// theirs to one that was made earlier.
 	Renumbered []database.Renumbered

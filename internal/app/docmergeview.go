@@ -585,6 +585,7 @@ func (m *docMerge) lay(p *mergePlace, name string, v *mergeVersion, at passageAt
 	o := m.look(passageRoom(at.width), at.dark)
 	o.FullWidth, o.HideHeader, o.HideFrontmatter, o.DisableFind = true, true, true, true
 	o.Outline, o.SetOutline, o.OnZoom = false, nil, nil
+	o.TabPasses = true // its frame shows no focus, and there are no keys for it
 	if at.card {
 		o.Changes = v.marks
 	}

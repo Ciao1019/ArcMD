@@ -275,8 +275,11 @@ func markConflictResolvedUnlocked(root, rel string) ([]MergeConflict, error) {
 	if err != nil {
 		return nil, err
 	}
-	if pm == nil {
+	switch {
+	case pm == nil:
 		return nil, nil
+	case pm.Undone: // what the file holds is not what the user was asked about
+		return nil, ErrMergeHeadMoved
 	}
 	return pm.decide(root, vault.Spelling(root, filepath.ToSlash(rel)))
 }
@@ -286,6 +289,17 @@ func (pm *PendingMerge) decide(root, rel string) ([]MergeConflict, error) {
 	left := slices.DeleteFunc(slices.Clone(pm.Conflicts), func(cf MergeConflict) bool { return filepath.ToSlash(cf.Path) == rel })
 	if len(left) < len(pm.Conflicts) {
 		pm.Resolved = append(pm.Resolved, rel)
+		repo, err := openRepo(root)
+		if err != nil {
+			return nil, err
+		}
+		before, err := commitFiles(repo, plumbing.NewHash(pm.LocalHash))
+		if err != nil {
+			return nil, err
+		}
+		if !isCommitted(root, rel, before[rel].Hash) {
+			pm.Decided = append(pm.Decided, rel)
+		}
 	}
 	pm.Conflicts = left
 	return slices.Clone(left), savePendingMerge(root, pm)
@@ -306,8 +320,11 @@ func ResolveBinaryConflict(root, rel string, chooseRemote bool, keep func(rel st
 	if err != nil {
 		return nil, err
 	}
-	if pm == nil {
+	switch {
+	case pm == nil:
 		return nil, nil
+	case pm.Undone:
+		return nil, ErrMergeHeadMoved
 	}
 	rel = vault.Spelling(root, filepath.ToSlash(rel))
 	if chooseRemote {

@@ -91,9 +91,7 @@ var gitShots = []gitShot{
 	}},
 	{"pullundone", newGitDemo, func(d *gitDemo) {
 		d.twoSteps()
-		d.a.gitPanel.snap.PendingMerge.Undone = true
-		d.a.modelChanged()
-		d.settle()
+		d.inTerminal()
 	}},
 	{"askback", newGitDemo, func(d *gitDemo) {
 		d.changes(3)

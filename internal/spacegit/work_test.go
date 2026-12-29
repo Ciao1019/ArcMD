@@ -414,6 +414,60 @@ func TestPullInTwoSteps(t *testing.T) {
 	}
 }
 
+// What the user writes in the documents of the merge while it waits is a change
+// like the others: it is not committed, and giving up leaves a copy of it.
+func TestPullWithEditsWhileItWaits(t *testing.T) {
+	t.Parallel()
+	for _, givenUp := range []bool{false, true} {
+		a, b := sharedPair(t)
+		writeTestFile(t, a, "new.md", "from a\n")
+		writeTestFile(t, a, "gone.md", "from a too\n")
+		writeTestFile(t, a, "plan.md", "one\nremote\nthree\nfour\nfive\n")
+		writeTestFile(t, a, "notes/list.md", "ONE\ntwo\nthree\nfour\nfive\n")
+		commitFile(t, a, "doc.md", "one\nremote\nthree\nfour\nfive\n", "Remote")
+		push(t, a)
+		commitFile(t, b, "doc.md", "one\nlocal\nthree\nfour\nfive\n", "Local")
+		writeTestFile(t, b, "plan.md", "one\nmine\nthree\nfour\nfive\n")
+		writeTestFile(t, b, "notes/list.md", "one\ntwo\nthree\nfour\nmy five\n")
+		before := readAll(t, b)
+		pull(t, b)
+
+		writeTestFile(t, b, "new.md", "from a, and more\n")
+		writeTestFile(t, b, "notes/list.md", "ONE\ntwo\nsince\nfour\nfive\n")
+		must(t, os.Remove(filepath.Join(b, "gone.md")))
+		decide(t, b, "doc.md", "one\nboth\nthree\nfour\nfive\n")
+		if res := finish(t, b); len(res.Conflicts) != 1 || res.Conflicts[0].Path != "plan.md" {
+			t.Fatalf("the second step: %+v", res)
+		}
+		want := maps.Clone(before)
+		delete(want, "gone.md")
+		want["new.md"], want["doc.md"], want["notes/list.md"] = "from a, and more\n", "one\nboth\nthree\nfour\nfive\n", "ONE\ntwo\nsince\nfour\nmy five\n"
+		same(t, "in the second step", readAll(t, b), want)
+
+		if givenUp {
+			kept := map[string]string{}
+			must(t, AbortMerge(b, func(rel string) error {
+				data, err := os.ReadFile(filepath.Join(b, rel))
+				kept[rel] = string(data)
+				return err
+			}))
+			same(t, "given up", readAll(t, b), before)
+			same(t, "kept", kept, map[string]string{"doc.md": want["doc.md"], "new.md": want["new.md"], "notes/list.md": want["notes/list.md"]})
+			nothingWaits(t, b)
+			continue
+		}
+		decide(t, b, "plan.md", "one\nboth\nthree\nfour\nfive\n")
+		finish(t, b)
+		want["plan.md"] = "one\nboth\nthree\nfour\nfive\n"
+		same(t, "in the end", readAll(t, b), want)
+		equalLists(t, "changes", changesOf(t, b), "gone.md: D", "new.md: M", "notes/list.md: M", "plan.md: M")
+		committed := filesAt(t, a, headOf(t, a))
+		committed["doc.md"] = "one\nboth\nthree\nfour\nfive\n"
+		same(t, "committed", filesAt(t, b, headOf(t, b)), committed)
+		nothingWaits(t, b)
+	}
+}
+
 // Files that cannot be put together are taken as a whole. The version of this
 // computer is in no commit, so it gets a copy before it goes.
 func TestPullAsksAboutWholeFiles(t *testing.T) {
@@ -598,9 +652,15 @@ func TestPullThatAnotherProgramMeddlesWith(t *testing.T) {
 			if pm == nil || pm.Undone != (c.name == "reset") {
 				t.Fatalf("what waits: %+v", pm)
 			}
-			decide(t, b, "doc.md", "one\nboth\nthree\nfour\nfive\n")
-			if res, err := FinishPull(b, ""); !errors.Is(err, ErrMergeHeadMoved) {
-				t.Fatalf("finish: %+v, %v", res, err)
+			if c.name == "reset" { // then nothing can be decided any more
+				if left, err := MarkConflictResolved(b, "doc.md"); !errors.Is(err, ErrMergeHeadMoved) {
+					t.Fatalf("deciding: %+v, %v", left, err)
+				}
+			} else {
+				decide(t, b, "doc.md", "one\nboth\nthree\nfour\nfive\n")
+				if res, err := FinishPull(b, ""); !errors.Is(err, ErrMergeHeadMoved) {
+					t.Fatalf("finish: %+v, %v", res, err)
+				}
 			}
 			writeTestFile(t, b, "doc.md", "one\nmine\nthree\nfour\nfive\n")
 			at := headOf(t, b)
@@ -611,6 +671,131 @@ func TestPullThatAnotherProgramMeddlesWith(t *testing.T) {
 			}
 			nothingWaits(t, b)
 		})
+	}
+}
+
+// resetHard does what git reset --hard does: the files that the index or the
+// last commit has are as committed, and others stay.
+func resetHard(t *testing.T, root string) {
+	t.Helper()
+	repo, err := openRepo(root)
+	must(t, err)
+	wt, err := repo.Worktree()
+	must(t, err)
+	listed, err := listedFiles(repo)
+	must(t, err)
+	files := maps.Clone(filesAt(t, root, headOf(t, root)))
+	for rel := range listed {
+		files[rel] = ""
+	}
+	must(t, wt.Reset(&git.ResetOptions{Mode: git.HardReset, Files: slices.Sorted(maps.Keys(files))}))
+}
+
+// A pull may have changed nothing yet, as all that it brings has to be decided.
+// When another program resets the documents then, what is left of them is no
+// longer what the user has written, and nothing may be decided about that.
+func TestPullWhoseConflictsAreReset(t *testing.T) {
+	t.Parallel()
+	for decided := range 4 {
+		t.Run(fmt.Sprint(decided), func(t *testing.T) {
+			t.Parallel()
+			a, b := sharedPair(t)
+			must(t, os.Remove(filepath.Join(a, "gone.md")))
+			writeTestFile(t, a, "logo.png", "\x00theirs")
+			commitFile(t, a, "doc.md", "one\nremote\nthree\nfour\nfive\n", "Remote")
+			push(t, a)
+			writeTestFile(t, b, "doc.md", "one\nmine\nthree\nfour\nfive\n")
+			writeTestFile(t, b, "gone.md", "one\nmine\nthree\nfour\nfive\n")
+			writeTestFile(t, b, "logo.png", "\x00mine")
+			writeTestFile(t, b, "draft.md", "a draft\n")
+			before := readAll(t, b)
+			res := pull(t, b)
+			if len(res.Conflicts) != 3 || !res.Uncommitted {
+				t.Fatalf("pull: %+v", res)
+			}
+			keep := func(string) error { return nil }
+			for i, cf := range res.Conflicts[:decided] {
+				if cf.Path == "doc.md" {
+					decide(t, b, cf.Path, "one\nboth\nthree\nfour\nfive\n")
+				} else if _, err := ResolveBinaryConflict(b, cf.Path, i > 0, keep); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if pm := pendingOf(t, b); pm.Undone {
+				t.Fatalf("nobody has reset it: %+v", pm)
+			}
+			resetHard(t, b)
+			undone := func(when string) {
+				t.Helper()
+				if pm := pendingOf(t, b); pm == nil || !pm.Undone {
+					t.Fatalf("%s: %+v", when, pm)
+				}
+			}
+			undone("after the reset")
+			// The user may write before ArcMD has told them.
+			writeTestFile(t, b, "doc.md", "written since\n")
+			undone("after an edit")
+			if _, err := MarkConflictResolved(b, "doc.md"); !errors.Is(err, ErrMergeHeadMoved) {
+				t.Errorf("deciding: %v", err)
+			}
+			if _, err := ResolveBinaryConflict(b, "gone.md", false, keep); !errors.Is(err, ErrMergeHeadMoved) {
+				t.Errorf("taking a side: %v", err)
+			}
+			if _, err := FinishPull(b, ""); err == nil {
+				t.Error("the pull went on")
+			}
+			var kept []string
+			must(t, AbortMerge(b, func(rel string) error {
+				kept = append(kept, rel+": "+readTestFile(t, b, rel))
+				return nil
+			}))
+			equalLists(t, "kept", kept, "doc.md: written since\n")
+			same(t, "given up", readAll(t, b), before)
+			nothingWaits(t, b)
+		})
+	}
+}
+
+// The same for a merge of commits. What was decided is gone, and to commit now
+// would take back what the remote has changed.
+func TestMergeWhoseDecisionsAreReset(t *testing.T) {
+	t.Parallel()
+	for _, changed := range []bool{false, true} {
+		a, b := sharedPair(t)
+		writeTestFile(t, a, "plan.md", "one\nremote\nthree\nfour\nfive\n")
+		commitFile(t, a, "doc.md", "one\nremote\nthree\nfour\nfive\n", "Remote")
+		push(t, a)
+		writeTestFile(t, b, "plan.md", "one\nlocal\nthree\nfour\nfive\n")
+		commitFile(t, b, "doc.md", "one\nlocal\nthree\nfour\nfive\n", "Local")
+		if changed {
+			writeTestFile(t, b, "gone.md", "changed\n")
+		}
+		before := readAll(t, b)
+		if res := pull(t, b); len(res.Conflicts) != 2 || res.Uncommitted {
+			t.Fatalf("changed %v: pull: %+v", changed, res)
+		}
+		// To take what this side has, or to write that once more, is no reset.
+		decide(t, b, "plan.md", before["plan.md"])
+		if pm := pendingOf(t, b); pm == nil || pm.Undone {
+			t.Fatalf("changed %v: with the version of this side: %+v", changed, pm)
+		}
+		decide(t, b, "doc.md", "one\nboth\nthree\nfour\nfive\n")
+		if pm := pendingOf(t, b); pm == nil || pm.Undone {
+			t.Fatalf("changed %v: with both decided: %+v", changed, pm)
+		}
+		resetHard(t, b)
+		pm := pendingOf(t, b)
+		if !changed {
+			nothingWaits(t, b)
+			same(t, "after the reset", readAll(t, b), before)
+			continue
+		}
+		if pm == nil || !pm.Undone {
+			t.Fatalf("changed %v: after the reset: %+v", changed, pm)
+		}
+		must(t, AbortMerge(b, noKeep(t)))
+		same(t, "given up", readAll(t, b), before)
+		nothingWaits(t, b)
 	}
 }
 
@@ -634,7 +819,11 @@ func TestPullThatWasWrittenPartly(t *testing.T) {
 	if pm := pendingOf(t, b); pm == nil || !pm.Undone {
 		t.Fatalf("what waits: %+v", pm)
 	}
-	decide(t, b, "doc.md", "both\n")
+	if _, err := MarkConflictResolved(b, "doc.md"); !errors.Is(err, ErrMergeHeadMoved) {
+		t.Fatalf("deciding: %v", err)
+	}
+	pm.Conflicts = nil
+	must(t, savePendingMerge(b, pm))
 	if _, err := FinishPull(b, ""); !errors.Is(err, ErrMergeHeadMoved) {
 		t.Fatalf("finish: %v", err)
 	}

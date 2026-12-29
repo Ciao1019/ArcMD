@@ -1992,6 +1992,10 @@ func (a *App) followTitle() {
 	if _, waits := a.conflictOf(d); waits {
 		return // the conflict is about the file with this name
 	}
+	now := a.gitClockNow()
+	if now.Before(d.nameAgain) {
+		return
+	}
 	sp := d.space
 	untitled := isUntitled(name)
 	var sources map[string]bool
@@ -1999,6 +2003,11 @@ func (a *App) followTitle() {
 		sources = a.renameSources(sp, d.rel)
 	}
 	to, err := a.renameToTitle(sp, d.rel, title)
+	if gitHeldFile(err) != "" { // Windows renames no file that is being read
+		d.nameAgain = now.Add(time.Second)
+		a.wakeModelAfter(time.Second)
+		return
+	}
 	if err != nil {
 		// A name the file system refuses: keep the file's, and do not
 		// try this title again.

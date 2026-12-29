@@ -287,7 +287,15 @@ func TestGitPullWithChangesIsGivenUp(t *testing.T) {
 		for m := d.merge(); len(m.left()) > 0; {
 			d.tap("两段都保留")
 		}
-		d.press("放弃合并")
+		if commits { // from the palette
+			d.a.openPalette()
+			d.tt.Frame()
+			d.tt.Type("放弃合并")
+			d.settle()
+			d.tt.Key(0, ui.KeyEnter)
+		} else {
+			d.press("放弃合并")
+		}
 		settleGit(d.tt)
 		d.has("已放弃合并", "文档回到了拉取之前的样子，没提交的改动也在")
 		if d.a.gitPanel.snap.PendingMerge != nil || d.a.gitPanel.snap.HeadHash != before || len(d.a.gitCommitRows()) != versions {
@@ -405,7 +413,7 @@ func TestGitPullInTwoSteps(t *testing.T) {
 		d.pull()
 		d.has("需要你决定", "没提交的改动", "合并远端的 3 个提交", "还没完成", "已自动合并")
 		d.lacks("其他改动")
-		d.wantFoot("正在合并远端的提交", "提交以后，再合进没提交的改动", "放弃合并")
+		d.wantFoot("正在合并远端的提交", "随后合进没提交的改动", "放弃合并")
 		if n := len(d.a.gitWorkChanges()); n != 3 {
 			t.Fatalf("%d changes are not committed: %+v", n, d.a.gitWorkChanges())
 		}
@@ -417,7 +425,7 @@ func TestGitPullInTwoSteps(t *testing.T) {
 		pm := d.a.gitPanel.snap.PendingMerge
 		d.a.gitReview(d.repoRel(gitDemoMinutes), pm.Work)
 		settleMerge(d.tt)
-		d.has("没提交的改动，合并完成后放回文档里")
+		d.has("没提交的改动，合并后放回来")
 		d.wantPage("每天下午五点在群里同步一次数据。")
 
 		d.a.gitResolve(gitDemoMinutes)
@@ -469,7 +477,7 @@ func TestGitPullSaysWhatIsPutAside(t *testing.T) {
 	}
 	d.has("这里是上次提交的内容，没提交的改动在合并完成后放回来")
 	d.press("查看改动")
-	d.has("没提交的改动，合并完成后放回文档里")
+	d.has("没提交的改动，合并后放回来")
 	d.wantPage("每天下午五点在群里同步一次数据。")
 
 	d.a.gitResolve(gitDemoPicture)
@@ -478,7 +486,7 @@ func TestGitPullSaysWhatIsPutAside(t *testing.T) {
 	settleGit(d.tt)
 	settleMerge(d.tt)
 	d.has("两边的提交已经合并", "没提交的改动里还有 1 个文件需要你决定")
-	d.lacks("没提交的改动，合并完成后放回文档里", "这里是上次提交的内容，没提交的改动在合并完成后放回来")
+	d.lacks("没提交的改动，合并后放回来", "这里是上次提交的内容，没提交的改动在合并完成后放回来")
 }
 
 // Before the first commit there is nothing to merge with, so that one is still
@@ -492,14 +500,9 @@ func TestGitPullBeforeTheFirstCommit(t *testing.T) {
 	}
 }
 
-// A merge that cannot go on can only be given up, and says so at once.
-func TestGitPullThatCannotGoOn(t *testing.T) {
-	d := newGitDemo(t)
-	d.changes(3)
-	d.push()
-	d.theirs()
-	d.show()
-	d.pull()
+// inTerminal does what git reset --hard does in a terminal.
+func (d *gitDemo) inTerminal() {
+	d.t.Helper()
 	repo, err := git.PlainOpen(d.root)
 	d.must(err)
 	wt, err := repo.Worktree()
@@ -510,12 +513,62 @@ func TestGitPullThatCannotGoOn(t *testing.T) {
 	for _, e := range idx.Entries {
 		tracked = append(tracked, e.Name)
 	}
-	d.must(wt.Reset(&git.ResetOptions{Mode: git.HardReset, Files: tracked})) // in a terminal
+	d.must(wt.Reset(&git.ResetOptions{Mode: git.HardReset, Files: tracked}))
 	d.a.refreshGitPanel()
 	d.settle()
+}
+
+// A merge that cannot go on can only be given up, and says so at once.
+func TestGitPullThatCannotGoOn(t *testing.T) {
+	d := newGitDemo(t)
+	d.changes(3)
+	d.push()
+	d.theirs()
+	d.show()
+	d.pull()
+	d.inTerminal()
 	d.wantFoot("合并还没有完成", "没提交的改动都留着，放弃合并就放回来", "放弃合并")
 	d.press("放弃合并")
 	settleGit(d.tt)
 	d.has("已放弃合并")
 	d.wantUncommitted(gitDemoMinutes, gitDemoIdeas, gitDemoCheck)
+}
+
+// That is also so when everything the remote has changed waits for the user, who
+// may be at it. The documents no longer hold what they wrote, and the version of
+// the remote would take its place without a question.
+func TestGitPullWhoseConflictsAreReset(t *testing.T) {
+	bothPlaces(t, func(t *testing.T, d *gitDemo) {
+		d.changes(3)
+		d.push()
+		d.rewritten(gitDemoMinutes, "改了标题", func(string) string { return "# 十月第三周周会纪要\n\n都换掉了。\n" })
+		d.show()
+		d.pull()
+		if !d.recorded(gitDemoMinutes, gitDemoMinutesV2) {
+			t.Error("no version of the minutes has what is not committed")
+		}
+		d.a.gitResolve(gitDemoMinutes)
+		settleMerge(d.tt)
+		d.merge()
+		d.inTerminal()
+		d.wantFoot("合并还没有完成", "没提交的改动都留着，放弃合并就放回来", "放弃合并")
+		d.lacks("需要你决定", "解决", "解决冲突", "完成合并", "等你决定")
+		d.has("没提交的改动", "Ideas", "发布清单", "查看改动") // all that the user had, not what the reset did
+		if got := len(d.a.gitWorkChanges()); got != 3 {
+			t.Errorf("%d changes are listed", got)
+		}
+		if b := d.a.gitBadge(); b.kind != gitBadgeFailed || !strings.Contains(d.a.gitToolbarTooltip(), "合并还没有完成") {
+			t.Errorf("the button shows %+v, %q", b, d.a.gitToolbarTooltip())
+		}
+		if m := d.a.openMerge(d.a.doc); m != nil {
+			t.Error("the conflict still shows")
+		}
+		d.press("放弃合并")
+		settleGit(d.tt)
+		d.has("已放弃合并")
+		d.wantUncommitted(gitDemoMinutes, gitDemoIdeas, gitDemoCheck)
+		if got := d.read(gitDemoMinutes); got != gitDemoMinutesV2 {
+			t.Errorf("the minutes are %q", got)
+		}
+	})
 }

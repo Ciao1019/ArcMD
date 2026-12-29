@@ -23,11 +23,18 @@ import (
 // not committed. They stay uncommitted. Both steps may have something to decide.
 
 // gitRetains returns what records the texts that a pull has put together with
-// those of the remote, as they were before, in the versions of their documents.
-func (a *App) gitRetains() func(joined []spacegit.Joined) {
+// those of the remote, or asks about, as they were before, in the versions of
+// their documents. No commit has them.
+func (a *App) gitRetains() func(r spacegit.PullResult) {
 	find := a.gitPlaces()
-	return func(joined []spacegit.Joined) {
-		for _, j := range joined {
+	return func(r spacegit.PullResult) {
+		before := slices.Clone(r.Joined)
+		for _, cf := range r.Conflicts {
+			if r.Uncommitted && cf.LocalExists && !cf.Binary {
+				before = append(before, spacegit.Joined{Path: cf.Path, Was: []byte(cf.LocalText)})
+			}
+		}
+		for _, j := range before {
 			if at, rel, ok := find(j.Path); ok && vault.IsDocument(rel) {
 				_ = history.Retain(at.versions, rel, string(j.Was), time.Now().Add(-time.Second))
 			}
@@ -95,7 +102,7 @@ func (a *App) gitFinishPull() {
 	}
 	gitRun(a, gitCommitting, func(_ context.Context, root string) result {
 		res, err := spacegit.FinishPull(root, title, locked...)
-		retain(res.Joined)
+		retain(res)
 		return result{res, err}
 	}, func(r result, d gitData) {
 		if r.err == nil && !pm.Uncommitted && row != "" {
@@ -133,10 +140,11 @@ func (a *App) gitWorkMerge() *spacegit.PendingMerge {
 }
 
 // gitAside reports whether the changes of the file rel are kept aside: while
-// the commits are merged it holds what is committed.
+// the commits are merged, and when another program took the file back, it holds
+// what is committed.
 func (a *App) gitAside(rel string) bool {
 	pm := a.gitWorkMerge()
-	return pm != nil && !pm.Uncommitted && slices.Contains(pm.Aside, rel)
+	return pm != nil && (!pm.Uncommitted || pm.Undone) && slices.Contains(pm.Aside, rel)
 }
 
 // gitWorkChanges are the changes that are not committed while a merge waits,
@@ -148,6 +156,9 @@ func (a *App) gitWorkChanges() []spacegit.FileChange {
 		return nil
 	}
 	all := slices.Clone(p.snap.Aside)
+	if pm.Undone {
+		return all
+	}
 	for _, ch := range p.snap.Changes {
 		switch {
 		case slices.Contains(pm.Resolved, ch.Path), slices.ContainsFunc(pm.Conflicts, func(c spacegit.MergeConflict) bool { return c.Path == ch.Path }):
@@ -163,7 +174,7 @@ func (a *App) gitWorkChanges() []spacegit.FileChange {
 // asking.
 func (a *App) gitMergedFiles() []string {
 	pm := a.gitPanel.snap.PendingMerge
-	if pm == nil || pm.Uncommitted {
+	if pm == nil || pm.Uncommitted || pm.Undone {
 		return nil
 	}
 	return slices.DeleteFunc(slices.Clone(pm.WrittenPaths), func(rel string) bool {
@@ -177,7 +188,7 @@ func (v *gitView) workFiles(few int, comes s.Attr) {
 	files := func() []spacegit.FileChange { a.watchModel(); return a.gitWorkChanges() }
 	all := func() bool { a.watchModel(); return p.allFiles }
 	ui.Show(func() bool { return len(files()) > 0 }, func() {
-		ui.DynamicOn(func() bool { a.watchModel(); pm := a.gitWorkMerge(); return pm != nil && pm.Uncommitted }, func(last bool) {
+		ui.DynamicOn(func() bool { a.watchModel(); pm := a.gitWorkMerge(); return pm != nil && pm.Uncommitted && !pm.Undone }, func(last bool) {
 			title := i18n.T("没提交的改动")
 			if last {
 				title = i18n.T("其他改动")
@@ -282,15 +293,15 @@ func (a *App) gitMergeFoot() gitFoot {
 		f.button, f.do = i18n.T("放弃合并"), gitDoAbort
 		return f
 	}
-	failed := gitFoot{icon: iconAlert, tone: gitFootFailed, title: pick("合并还没有完成", "合并还没有提交")}
+	failed := gitFoot{whole: true, icon: iconAlert, tone: gitFootFailed, title: pick("合并还没有完成", "合并还没有提交")}
 	switch {
 	case pm.Undone:
 		failed.sub, failed.reason = i18n.T("没提交的改动都留着，放弃合并就放回来"), i18n.T("拉取没有做完，或者另一个 Git 程序改回了文件，没法接着合并。")
 		return giveUp(failed)
 	case len(pm.Conflicts) > 0:
-		f := gitFoot{icon: iconGitMerge, title: i18n.T("正在合并远端的提交"), sub: pick("合并完成后不会自动提交", "都决定好以后自动提交")}
+		f := gitFoot{whole: true, icon: iconGitMerge, title: i18n.T("正在合并远端的提交"), sub: pick("合并完成后不会自动提交", "都决定好以后自动提交")}
 		if pm.Work != "" && !last {
-			f.sub = i18n.T("提交以后，再合进没提交的改动")
+			f.sub = i18n.T("随后合进没提交的改动")
 		}
 		return giveUp(f)
 	case p.failed != nil && p.failed.kind == gitCommitting:
@@ -304,7 +315,7 @@ func (a *App) gitMergeFoot() gitFoot {
 	case p.busy == gitCommitting:
 		return gitFoot{icon: iconLoader, tone: gitFootBusy, title: pick("正在完成合并…", "正在提交合并…"), sub: i18n.T("都决定好了")}
 	}
-	f := gitFoot{icon: iconGitMerge, title: i18n.T("冲突都解决了"), sub: i18n.T("提交以后合并就完成了"), button: gitCommitWord(), do: gitDoFinish}
+	f := gitFoot{whole: true, icon: iconGitMerge, title: i18n.T("冲突都解决了"), sub: i18n.T("提交以后合并就完成了"), button: gitCommitWord(), do: gitDoFinish}
 	if last {
 		f.sub, f.button = i18n.T("合并完成后不会自动提交"), i18n.T("完成合并")
 	}
@@ -317,8 +328,12 @@ func (a *App) asideStrip(d *document) docStrip {
 	if rel, ok := a.gitRepoRel(d.space, d.rel); !ok || !a.gitAside(rel) {
 		return docStrip{}
 	}
+	text := "这里是上次提交的内容，没提交的改动在合并完成后放回来"
+	if a.gitWorkMerge().Undone {
+		text = "没提交的改动都留着，放弃合并就放回来"
+	}
 	return docStrip{
-		icon: iconGitMerge, text: i18n.T("这里是上次提交的内容，没提交的改动在合并完成后放回来"),
+		icon: iconGitMerge, text: i18n.T(text),
 		buttons: [3]stripButton{{do: stripDoAside, label: i18n.T("查看改动")}},
 	}
 }

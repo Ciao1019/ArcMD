@@ -622,7 +622,7 @@ func (r *docReview) strip() docStrip {
 	doc := vault.IsDocument(r.rel)
 	switch {
 	case r.aside:
-		st.icon, st.text = iconGitMerge, i18n.T("没提交的改动，合并完成后放回文档里")
+		st.icon, st.text = iconGitMerge, i18n.T("没提交的改动，合并后放回来")
 	case r.hash != "":
 		st.icon, st.text = iconHistory, r.by
 		if r.canRewind() {

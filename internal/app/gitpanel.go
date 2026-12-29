@@ -282,6 +282,9 @@ type gitData struct {
 func readGit(root string, limit int) gitData {
 	var d gitData
 	d.snap, d.err = spacegit.Status(root)
+	if pm := d.snap.PendingMerge; pm != nil && pm.Undone {
+		pm.Conflicts, pm.Resolved = nil, nil // the files are not what they were about any more
+	}
 	if d.err != nil || !d.snap.IsRepo || limit == 0 {
 		return d
 	}
@@ -1549,7 +1552,7 @@ func (a *App) gitPull() {
 	away := func(r result) { a.gitFailedAway(root, gitPulling, r.err, cfg) }
 	gitRun(a, gitPulling, func(ctx context.Context, root string) result {
 		res, err := spacegit.Pull(ctx, root, cfg, locked...)
-		retain(res.Joined)
+		retain(res)
 		r := result{PullResult: res, err: err}
 		if err == nil && res.CommitHash != "" {
 			r.count, _ = spacegit.CommitsAfter(root, head, res.CommitHash)
@@ -1676,7 +1679,11 @@ func (a *App) gitAbortMerge() {
 			return
 		}
 		dropSpaces(kept)
-		a.gitToast(i18n.T("已放弃合并"), gone(), "", nil)
+		sub := gone()
+		if len(kept) > 0 { // the whole of it would reach over the panel
+			sub = gitPlural("合并时改过的 %d 篇在「最近删除」里", len(kept))
+		}
+		a.gitToast(i18n.T("已放弃合并"), sub, "", nil)
 	}, func(err error) {
 		if err != nil {
 			a.notify("放弃合并失败。%v", gitWhy(err))

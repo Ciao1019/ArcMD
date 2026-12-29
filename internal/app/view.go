@@ -239,7 +239,7 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.modalView(func() bool {
 		return a.folded() && !a.library.open && !a.focus && !a.topTabsActive() && a.sidebarAutoPeekEnabled()
 	}, a.peekSidebar)
-	ui.DynamicOn(func() bool { a.watchModel(); return a.petEnabled() && !a.tour.open }, func(on bool) {
+	ui.DynamicOn(func() bool { a.watchModel(); return a.petShows() }, func(on bool) {
 		if on {
 			a.petView()
 		}
@@ -1292,7 +1292,7 @@ func (a *App) addressOf(sp *space.Space, rel string) {
 		parts = append(parts, strings.Split(dir, "/")...)
 	}
 	// The name of the file is cut once there is no room for the folders.
-	ui.Text(strings.Join(parts, " / ")+" /").Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1000), style.MinWidth(0))
+	ui.Text(strings.Join(parts, " / ")+" /").Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1e5), style.MinWidth(0))
 	tip := rel
 	if sp != nil && sp.IsExternal() {
 		tip = sp.ExternalFiles[rel]

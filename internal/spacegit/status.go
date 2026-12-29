@@ -92,8 +92,10 @@ type PendingMerge struct {
 	// tells later edits apart (AbortMerge).
 	Written   map[string]string `json:"written,omitempty"`
 	Conflicts []MergeConflict   `json:"conflicts"`
-	// Resolved are the files that were among Conflicts.
+	// Resolved are the files that were among Conflicts. Decided are those of
+	// them that did not become what the last commit has.
 	Resolved []string `json:"resolved,omitempty"`
+	Decided  []string `json:"decided,omitempty"`
 	// Tables are the databases both sides changed. Their tables are written
 	// anew from the records when the merge is committed.
 	Tables []string `json:"tables,omitempty"`
@@ -200,15 +202,19 @@ func loadPendingMergeUnlocked(root string) (*PendingMerge, error) {
 	return &pm, nil
 }
 
-// undone reports whether another program took back all that the merge wrote, as
-// git reset and git stash do, which know nothing of it. A commit would still be
-// one of both sides, and undo what the other one changed.
+// undone reports whether another program took the documents back to the last
+// commit, as git reset and git stash do, which know nothing of the merge. A
+// commit would still be one of both sides, and undo what the other one changed,
+// and in the second step the changes of the user are gone from the documents.
 func (pm *PendingMerge) undone(root string, repo *git.Repository) (bool, error) {
-	local, err := repo.CommitObject(plumbing.NewHash(pm.LocalHash))
-	if err != nil {
-		return false, err
+	treeOf := func(hash string) (*object.Tree, error) {
+		c, err := repo.CommitObject(plumbing.NewHash(hash))
+		if err != nil {
+			return nil, err
+		}
+		return c.Tree()
 	}
-	before, err := local.Tree()
+	before, err := treeOf(pm.LocalHash)
 	if err != nil {
 		return false, err
 	}
@@ -220,21 +226,41 @@ func (pm *PendingMerge) undone(root string, repo *git.Repository) (bool, error) 
 	for _, e := range idx.Entries {
 		listed[e.Name] = e.Hash
 	}
-	undone := false
-	for _, rel := range pm.WrittenPaths {
+	back := func(rel string) bool {
+		f, err := readDisk(filepath.Join(root, filepath.FromSlash(rel)))
+		return err == nil && f.holds(entryOf(before, rel).Hash)
+	}
+
+	// The index lists what the merge brings, which only a reset changes. The user
+	// may have written into some of the documents since.
+	about, brings := pm.WrittenPaths, func(rel string) plumbing.Hash { return plumbing.NewHash(pm.Written[rel]) }
+	if pm.Uncommitted {
+		theirs, err := treeOf(pm.RemoteHash)
+		if err != nil {
+			return false, err
+		}
+		brings = func(rel string) plumbing.Hash { return entryOf(theirs, rel).Hash }
+		about = slices.Concat(about, pm.Resolved)
+		for _, cf := range pm.Conflicts {
+			about = append(about, cmp.Or(cf.LocalPath, filepath.ToSlash(cf.Path)))
+		}
+	}
+	reset, undone := false, false
+	for _, rel := range about {
 		was := entryOf(before, rel).Hash
-		if was == plumbing.NewHash(pm.Written[rel]) {
-			continue // the user took their own version
+		if was == brings(rel) {
+			continue
 		}
 		if listed[rel] != was {
 			return false, nil
 		}
-		if f, err := readDisk(filepath.Join(root, rel)); err != nil || !f.holds(was) {
-			return false, nil
-		}
-		undone = true
+		reset, undone = true, undone || back(rel)
 	}
-	return undone, nil
+	if reset || pm.Uncommitted {
+		return undone, nil
+	}
+	// Everything had to be decided, and the index does not tell about that.
+	return len(pm.Decided) > 0 && !slices.ContainsFunc(pm.Decided, func(rel string) bool { return !back(rel) }), nil
 }
 
 func savePendingMerge(root string, pm *PendingMerge) error {
@@ -354,9 +380,15 @@ func Status(root string) (RepoSnapshot, error) {
 		return changes[i].Path < changes[j].Path
 	})
 
-	if pm != nil && pm.Work != "" && !pm.Uncommitted {
+	if pm != nil && pm.Work != "" && (!pm.Uncommitted || pm.Undone) {
 		if work, err := repo.CommitObject(plumbing.NewHash(pm.Work)); err == nil {
+			if pm.Undone {
+				pm.Aside = nil // none of them has its changes for sure
+			}
 			for _, ch := range computeCommitStats(work).files {
+				if pm.Undone {
+					pm.Aside = append(pm.Aside, ch.Path)
+				}
 				if slices.Contains(pm.Aside, ch.Path) {
 					snap.Aside = append(snap.Aside, ch)
 				}
