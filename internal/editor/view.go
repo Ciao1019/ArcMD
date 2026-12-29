@@ -156,6 +156,7 @@ type Editor struct {
 	imageKeep                                      map[string]bool // reusable scratch for TrimImages
 	loadImage                                      func(string) ImageResource
 	imageCaptionID                                 string
+	imageSource                                    *imageSourceDraft
 	imageViewer                                    ImageViewer
 	width, height, viewport, padding, rightPadding float32
 	cacheRevision                                  uint64
@@ -2187,6 +2188,7 @@ func View(e *Editor, o Options) ui.Element {
 					return metadataState{h.fmRect, h.fmBarH, e.zoomFactor(), h.fmEditing, h.fmCollapsed, e.ReadOnly, e.hideFrontmatter, e.Doc.Frontmatter, !h.fmCopiedAt.IsZero() && c.Now().Sub(h.fmCopiedAt) < 1500*time.Millisecond}
 				}, func(metadataState) { e.frontmatterControls() })
 				e.imageControls(surface, &o)
+				e.imageSourceControls()
 				e.mountSlotControls(layoutUpdate)
 				e.mountEmbeddedControls(o, mount, layoutUpdate)
 				e.mountEmbedGrips(gripItems)
@@ -2534,6 +2536,10 @@ func (e *Editor) HasFullscreenModal() bool {
 }
 
 func (e *Editor) layout(o Options) {
+	if d := e.imageSource; d != nil && (e.ReadOnly || d.revision != e.Revision()) {
+		e.imageSource = nil
+		e.ready = false
+	}
 	e.suspended = false
 	if o.Theme != nil {
 		e.page = pageOf(o.Page, o.Theme)
@@ -3237,6 +3243,10 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		leaf := leafOf(b.ID)
 		if leaf.Block == nil {
 			return 0
+		}
+		if d := e.imageSource; !e.printing && d != nil && b.ID == d.id {
+			b = d.preview
+			leaf.Block = b
 		}
 		key := e.blockShapeKey(b, font, header)
 		cached, ok := e.cache[b.ID]

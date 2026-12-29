@@ -312,7 +312,7 @@ func (v *sideView) title(key, closeTip string, close func(), parts func(room fun
 			s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.PaddingStart(6), s.PaddingEnd(func() float32 { return max(1, caption()) }),
 			s.Gap(func() float32 {
 				if room() < 300 {
-					return 3
+					return 2
 				}
 				return 7
 			}), s.FontSize(14), v.f.rises(0),
@@ -327,9 +327,9 @@ func (v *sideView) title(key, closeTip string, close func(), parts func(room fun
 				if below {
 					icon, label = iconPanelRight, i18n.T("移到右边")
 				}
-				iconButton("side-place", icon, label, a.withKey(label, "panel-place"), false).Style(s.NoShrink(true), s.Margin(0, 1)).OnClick(a.switchSidePlace)
+				iconButton("side-place", icon, label, a.withKey(label, "panel-place"), false).Style(s.NoShrink(true)).OnClick(a.switchSidePlace)
 			})
-			iconButton("side-close", iconX, i18n.T("收起面板"), closeTip, false).Style(s.NoShrink(true), s.Margin(0, 1)).OnClick(close)
+			iconButton("side-close", iconX, i18n.T("收起面板"), closeTip, false).Style(s.NoShrink(true)).OnClick(close)
 		})
 	})
 }

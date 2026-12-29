@@ -89,7 +89,7 @@ func (v *gitView) titleRow() {
 		ui.Show(v.headingInTitle, func() { v.heading(true) }, func() { ui.Spacer() })
 		ui.Show(v.repo, func() {
 			a.iconMenuButton("git-more", iconEllipsis, i18n.T("版本控制的更多操作"), i18n.T("更多"), false, v.moreMenu,
-				ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End, Offset: 6}}).Style(s.NoShrink(true), s.Margin(0, 1))
+				ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End, Offset: 6}}).Style(s.NoShrink(true))
 		})
 	})
 }
@@ -116,7 +116,7 @@ func (v *gitView) titleFits(room float32) gitTitleFits {
 		}
 		branch = 32 + min(180, textWidth(name, 12.5, 400))
 	}
-	gap := float32(3) // as title has it
+	gap := float32(2) // as title has it
 	if below {
 		room = v.f.width()
 	}
@@ -151,7 +151,7 @@ func (v *gitView) titleFits(room float32) gitTitleFits {
 			w += 20 + gitTabsWidth(true) + count
 		}
 		buttons := 2 + b2f(repo)
-		return w + buttons*(32+gap)
+		return w + buttons*(30+gap)
 	}
 	if !repo {
 		for _, f := range []gitTitleFits{{}, {noIcon: true}} {
@@ -163,7 +163,7 @@ func (v *gitView) titleFits(room float32) gitTitleFits {
 	}
 	var f gitTitleFits
 	for _, leave := range []func(){
-		func() { f.shortCount = heading }, func() { f.noCount = heading }, func() { f.noName = true }, func() { f.noIcon = true },
+		func() { f.shortCount = heading }, func() { f.noName = true }, func() { f.noIcon = true }, func() { f.noCount = heading },
 		func() { f.shortOwner = a.gitShares(a.gitRoot()) },
 	} {
 		if need(f) <= room {
@@ -887,7 +887,14 @@ func (v *gitView) meta(r func() *gitRow, hides *ui.Memo[bool], dimmed func() flo
 				})
 			})
 		})
-		ui.Text(func() string { v.minute.Get(); return gitWhen(r().when, v.a.gitNow()) }).
+		ui.Text(func() string {
+			v.minute.Get()
+			x := r()
+			if x.tag != "" && v.rowWidth() < 360 {
+				return gitDay(x.when, v.a.gitNow())
+			}
+			return gitWhen(x.when, v.a.gitNow())
+		}).
 			Style(s.MinWidth(func() float32 {
 				if starts() {
 					return 1

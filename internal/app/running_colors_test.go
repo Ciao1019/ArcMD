@@ -172,6 +172,20 @@ type colorScene struct {
 }
 
 var colorScenes = []colorScene{
+	{name: "image source", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		if err := vault.Write(a.state.ActiveSpace().Root, "Photo.md", "# Photo\n\n![[missing.png]]\n"); err != nil {
+			t.Fatal(err)
+		}
+		a.open("Photo.md")
+		settle(tt)
+		if err := tt.Click("编辑图片源码"); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
+		if !tt.Focused("图片源码") {
+			t.Fatal("image source not focused")
+		}
+	}, last: func(tt *ui.Tester) { tt.Type("new.png"); tt.Frame() }},
 	{name: "document", open: func(t *testing.T, a *App, tt *ui.Tester) { a.open("Plans/one.md") }},
 	{name: "database", open: func(t *testing.T, a *App, tt *ui.Tester) { a.open("Tasks.db.md") }},
 	{name: "split", open: func(t *testing.T, a *App, tt *ui.Tester) {

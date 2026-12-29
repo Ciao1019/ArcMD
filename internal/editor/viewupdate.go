@@ -106,6 +106,10 @@ func (e *Editor) bindView() *editorMount {
 			}
 		}
 		if e.mount == nil {
+			if e.imageSource != nil {
+				e.imageSource = nil
+				e.ready = false
+			}
 			e.clearCaretMenuSuppress()
 			e.web.hover = linkHover{}
 			e.cancelWebRequest()
