@@ -1292,6 +1292,12 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 						o.ReplaceImage(id, src)
 					})
 				}
+				if !e.ReadOnly {
+					hasTop = true
+					GlassMenuItem(m, iconCodeXML, i18n.T("编辑图片源码")).OnClick(func() {
+						e.editImageSource(id)
+					})
+				}
 				if src != "" {
 					hasTop = true
 					GlassMenuItem(m, iconCopy, imageCopyLinkLabel(src)).OnClick(func() {
@@ -1334,18 +1340,20 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 
 		if !f.resource.HasVisual() {
 			look := ImageHUDLookOf(&e.cacheTheme, e.page)
-			y := f.bounds.Y + f.bounds.H - 38
+			y := f.bounds.Y + f.bounds.H - 34
 			if len(f.actions) > 0 {
-				y = f.actions[0].bounds.Y - 36
+				y = f.actions[0].bounds.Y - 32
 			}
 			w := f.bounds.W - 28
 			if !e.ReadOnly {
-				w -= 34
-				btn := ImageHUDButton(key+":source", iconCodeXML, "", look, ImageHUDButtonOpts{Label: i18n.T("编辑图片源码"), Tooltip: i18n.T("编辑图片源码"), KeepFocus: true})
-				btn.Style(style.Position(style.Absolute), style.Left(f.bounds.X+f.bounds.W-42), style.Top(y))
+				w -= 30
+				btn := ImageHUDButton(key+":source", iconCodeXML, "", look, ImageHUDButtonOpts{Compact: true, Label: i18n.T("编辑图片源码"), Tooltip: i18n.T("编辑图片源码"), KeepFocus: true})
+				btn.Style(style.Position(style.Absolute), style.Width(24), style.Left(f.bounds.X+f.bounds.W-38), style.Top(y))
 				btn.OnClick(func() { e.editImageSource(id) })
 			}
-			imagePathButton(key, src, f.bounds.X+14, y, w, look)
+			if src != "" {
+				imagePathButton(key, src, f.bounds.X+14, y, w, look)
+			}
 			return
 		}
 		r := f.bounds
