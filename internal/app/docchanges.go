@@ -623,6 +623,9 @@ func (r *docReview) strip() docStrip {
 	switch {
 	case r.aside:
 		st.icon, st.text = iconGitMerge, i18n.T("没提交的改动，合并后放回来")
+		if pm := r.a.gitWorkMerge(); pm != nil && pm.Undone {
+			st.text = i18n.T("没提交的改动都留着，放弃合并就放回来")
+		}
 	case r.hash != "":
 		st.icon, st.text = iconHistory, r.by
 		if r.canRewind() {

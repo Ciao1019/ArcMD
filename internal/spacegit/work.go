@@ -281,14 +281,15 @@ func joinWork(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 	// What the user wrote in a document after the merge of the commits had is in
 	// no commit (commitUnder), and goes along.
 	their := maps.Clone(files)
-	since := map[string]bool{}
+	since := map[string]string{}
 	for _, rel := range pm.WrittenPaths {
 		if sameFileAs(now[rel], files[rel]) {
 			continue
 		}
-		since[rel] = true
-		if delete(their, rel); !now[rel].Hash.IsZero() {
-			their[rel] = now[rel]
+		if delete(their, rel); now[rel].Hash.IsZero() {
+			since[rel] = ""
+		} else {
+			their[rel], since[rel] = now[rel], now[rel].Hash.String()
 		}
 	}
 	j, err := joinVersions(root, repo, base, mine, their, plumbing.NewHash(pm.LocalHash), target, locked)
@@ -304,7 +305,7 @@ func joinWork(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 	next := *pm
 	next.Aside, next.Conflicts, next.Tables, next.Joined = nil, j.toDecide, j.tables, nil
 	next.WrittenPaths = append(slices.Clone(pm.WrittenPaths), pm.Resolved...)
-	next.Written, next.Resolved, next.Decided = maps.Clone(pm.Written), nil, nil
+	next.Written, next.Resolved, next.Decided, next.Since = maps.Clone(pm.Written), nil, nil, since
 	for _, rel := range allPaths(j.files) {
 		is, l, r := j.files[rel].Hash, mine[rel].Hash, their[rel].Hash
 		if l.IsZero() || r.IsZero() || is == l || is == r || base[rel].Hash == l || base[rel].Hash == r || j.conflicts[rel] != nil {
@@ -321,7 +322,8 @@ func joinWork(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 		if j.conflicts[ch.rel] != nil {
 			continue
 		}
-		if next.wrote(ch); since[ch.rel] {
+		next.wrote(ch)
+		if _, ok := since[ch.rel]; ok {
 			delete(next.Written, ch.rel) // giving up keeps a copy of it
 		}
 	}
@@ -602,6 +604,56 @@ func takeBack(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 		undo()
 	}
 	return err
+}
+
+// WrittenSince returns what the user wrote while the commits of both sides were
+// merged and what no file holds any more: the changes that were merged next have
+// a conflict there, or another program took the document back. AbortMerge finds
+// no copy to keep of it.
+func WrittenSince(root string) ([]Joined, error) {
+	if root == "" {
+		return nil, errors.New("empty repository root")
+	}
+	defer lockRepo(root)()
+	pm, err := loadPendingMergeUnlocked(root)
+	if err != nil || pm == nil || len(pm.Since) == 0 {
+		return nil, err
+	}
+	repo, err := openRepo(root)
+	if err != nil {
+		return nil, err
+	}
+	before, err := commitFiles(repo, plumbing.NewHash(pm.Work))
+	if err != nil {
+		return nil, err
+	}
+	committed, err := commitFiles(repo, plumbing.NewHash(pm.LocalHash))
+	if err != nil {
+		return nil, err
+	}
+	var out []Joined
+	for _, rel := range slices.Sorted(maps.Keys(pm.Since)) {
+		hash := plumbing.NewHash(pm.Since[rel])
+		if hash.IsZero() || hash == before[rel].Hash || hash == committed[rel].Hash {
+			continue
+		}
+		f, err := readDisk(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, err
+		}
+		if f.info != nil && !f.holds(before[rel].Hash) && !f.holds(committed[rel].Hash) {
+			continue // it is in there, or the user has decided about it
+		}
+		was, err := readBlob(repo, hash)
+		if errors.Is(err, plumbing.ErrObjectNotFound) {
+			continue // Git throws away what no commit has after some weeks
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Joined{rel, was})
+	}
+	return out, nil
 }
 
 // isCommitted reports whether the file rel is as the last commit has it, in which

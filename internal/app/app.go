@@ -457,7 +457,8 @@ type App struct {
 	dbPeek             dbPeekState
 	pageDBCache        map[string]*pageDBEntry
 	embedDBs           map[string]*embedDBEntry
-	recordNames        map[place]string          // the titles that files of records get as names, see nameRecords
+	names              map[place]string          // the titles that files get as names once they can, see nameLater
+	namesAgain         time.Time                 // not before this, as a file is in use
 	restored           map[*space.Space][]string // the paths that linkRestored gets at the end of restoreTogether
 	dbViewListCache    map[string]*sidebarDBMeta
 	webClipModal       webClipModalState
@@ -1968,7 +1969,7 @@ func (a *App) followTitle() {
 	if d == nil || d.isWhiteboard() || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() || d.space.IsExternal() || d.loadErr != nil || d.conflict || d.missing || !vault.IsDocument(d.rel) || d.hasUnsavedChanges() {
 		return
 	}
-	if d.sourceModeComposing() || a.gitWrites(d.space) {
+	if d.sourceModeComposing() {
 		return
 	}
 	if _, composing := d.ed.MarkedRange(); composing {
@@ -1992,12 +1993,18 @@ func (a *App) followTitle() {
 	if _, waits := a.conflictOf(d); waits {
 		return // the conflict is about the file with this name
 	}
-	now := a.gitClockNow()
-	if now.Before(d.nameAgain) {
+	sp, now, untitled := d.space, a.gitClockNow(), isUntitled(name)
+	if a.gitWrites(sp) {
+		if untitled {
+			a.nameLater(place{sp.ID, d.rel}, title) // it may be left before that is over
+		}
 		return
 	}
-	sp := d.space
-	untitled := isUntitled(name)
+	if now.Before(d.nameAgain) {
+		a.nameLater(place{sp.ID, d.rel}, title) // the title may be another by now
+		a.wakeModelAfter(d.nameAgain.Sub(now))  // something else woke the window
+		return
+	}
 	var sources map[string]bool
 	if !untitled {
 		sources = a.renameSources(sp, d.rel)
@@ -2005,6 +2012,7 @@ func (a *App) followTitle() {
 	to, err := a.renameToTitle(sp, d.rel, title)
 	if gitHeldFile(err) != "" { // Windows renames no file that is being read
 		d.nameAgain = now.Add(time.Second)
+		a.nameLater(place{sp.ID, d.rel}, title)
 		a.wakeModelAfter(time.Second)
 		return
 	}
@@ -2017,6 +2025,7 @@ func (a *App) followTitle() {
 	focus := d.ed.Focused()
 	from := d.rel
 	d.named, d.namedFor = vault.Title(to), title
+	delete(a.names, place{sp.ID, from}) // the next file with that name is another
 	if to != from {
 		a.movedKeepingTree(sp, from, to, !untitled)
 		if !untitled {

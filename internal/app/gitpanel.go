@@ -358,6 +358,9 @@ func (a *App) gitShowCards(d gitData) {
 		}
 	}
 	p.snap, p.edited = d.snap, d.edited
+	if n := a.mergeNote; n != nil && n.source == mergeGit && p.snap.PendingMerge == nil {
+		a.mergeNote = nil // the next pull has nothing to do with it
+	}
 	if p.snap.PendingMerge == nil && p.failed != nil && p.failed.kind == gitCommitting {
 		p.failed = nil // another program has ended the merge
 	}
@@ -1659,6 +1662,7 @@ func (a *App) gitAbortMerge() {
 		return
 	}
 	kept, keep := a.gitKeepsGlobal()
+	keepText := a.gitKeepsText(kept)
 	work, dropSpaces := a.gitWorkMerge() != nil, a.gitDropsSpaces()
 	gone := func() string {
 		switch {
@@ -1670,6 +1674,15 @@ func (a *App) gitAbortMerge() {
 		return gitPlural("文档回到了拉取之前的样子，合并时改过的 %d 篇在「最近删除」里", len(kept))
 	}
 	gitRun(a, gitWorking, func(_ context.Context, root string) error {
+		since, err := spacegit.WrittenSince(root)
+		for _, j := range since {
+			if err == nil {
+				err = keepText(j)
+			}
+		}
+		if err != nil {
+			return err
+		}
 		return spacegit.AbortMerge(root, keep)
 	}, func(err error, d gitData) {
 		a.refreshTree()

@@ -468,6 +468,54 @@ func TestPullWithEditsWhileItWaits(t *testing.T) {
 	}
 }
 
+// What the user wrote while the commits were merged can be in no file afterwards:
+// in the second step its document has a conflict and shows the text from before
+// the pull, or another program takes everything back.
+func TestWrittenSinceIsKept(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"asked", "decided", "reset"} {
+		a, b := sharedPair(t)
+		writeTestFile(t, a, "new.md", "from a\n")
+		writeTestFile(t, a, "plan.md", "one\nremote\nthree\nfour\nfive\n")
+		commitFile(t, a, "doc.md", "one\nremote\nthree\nfour\nfive\n", "Remote")
+		push(t, a)
+		commitFile(t, b, "doc.md", "one\nlocal\nthree\nfour\nfive\n", "Local")
+		writeTestFile(t, b, "plan.md", "one\nmine\nthree\nfour\nfive\n")
+		before := readAll(t, b)
+		since := func() map[string]string {
+			out := map[string]string{}
+			list, err := WrittenSince(b)
+			must(t, err)
+			for _, j := range list {
+				out[j.Path] = string(j.Was)
+			}
+			return out
+		}
+		pull(t, b)
+		plan, added := "one\nremote\nthree\nfour\nfive\nsince\n", "from a, and more\n"
+		writeTestFile(t, b, "plan.md", plan)
+		writeTestFile(t, b, "new.md", added)
+		same(t, "in the first step", since(), nil)
+		decide(t, b, "doc.md", "one\nboth\nthree\nfour\nfive\n")
+		if res := finish(t, b); len(res.Conflicts) != 1 || res.Conflicts[0].Path != "plan.md" {
+			t.Fatalf("the second step: %+v", res)
+		}
+		want := map[string]string{"plan.md": plan} // new.md holds what was written
+		switch how {
+		case "decided":
+			decide(t, b, "plan.md", "one\nboth\nthree\nfour\nfive\nsince\n")
+			want = nil
+		case "reset":
+			resetHard(t, b)
+			want["new.md"] = added
+		}
+		same(t, how, since(), want)
+		must(t, AbortMerge(b, func(string) error { return nil }))
+		same(t, how+", given up", readAll(t, b), before)
+		same(t, how+", over", since(), nil)
+	}
+}
+
 // Files that cannot be put together are taken as a whole. The version of this
 // computer is in no commit, so it gets a copy before it goes.
 func TestPullAsksAboutWholeFiles(t *testing.T) {

@@ -638,7 +638,7 @@ func bothReplaced(rel string) string {
 func (a *App) placesLeft(of conflict, n int, says conflictSays) sideConflict {
 	c := sideConflict{left: n}
 	begun := false
-	if m := a.mergeAt(of); m != nil && m.mergeText != nil {
+	if m := a.mergeAt(of); m != nil && m.mergeText != nil && !m.another {
 		n, c.left, c.reads = len(m.places), len(m.left()), m.reads
 		begun = c.left < n
 		if m.open && !m.ended {

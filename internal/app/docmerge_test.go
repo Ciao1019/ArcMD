@@ -481,6 +481,15 @@ func TestMergeTabStopsAtItsButtons(t *testing.T) {
 			t.Fatalf("Tab does not lead right to %q", name)
 		}
 	}
+	for _, mods := range []ui.Modifiers{0, ui.Shift} {
+		for range 60 { // all around
+			d.tt.Key(mods, ui.KeyTab)
+			d.tt.Frame()
+			if d.merge().ed.Focused() {
+				t.Fatal("Tab stops at the text, which does not show it")
+			}
+		}
+	}
 }
 
 func TestMergeKeepsWhatWasDecided(t *testing.T) {
@@ -547,7 +556,7 @@ func TestMergeKeepsWhatWasDecided(t *testing.T) {
 	d.write(gitDemoMinutes, strings.Replace(edited, "周一前", "今天", 1))
 	d.a.checkDisk()
 	settleGit(d.tt)
-	d.tap("解决冲突")
+	d.tap("去完成")
 	decided("text of a decision changed", chooseRemote, chooseNone)
 }
 

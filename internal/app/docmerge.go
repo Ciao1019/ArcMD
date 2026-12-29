@@ -159,6 +159,19 @@ func (a *App) gitConflictAt(rel string) (conflict, bool) {
 	return conflict{}, false
 }
 
+// gitWaitsAt reports whether a pull asks about the file at p.
+func (a *App) gitWaitsAt(p place) bool {
+	sp := a.state.Get(p.space)
+	if sp == nil {
+		return false
+	}
+	rel, ok := a.gitRepoRel(sp, p.rel)
+	if ok {
+		_, ok = a.gitConflictAt(rel)
+	}
+	return ok
+}
+
 // takenWhole reports whether the sides of a file cannot be put together: its
 // text would not be the drawing or the picture of either of them.
 func takenWhole(cf spacegit.MergeConflict) bool {
@@ -207,6 +220,7 @@ type docMerge struct {
 	begun   bool // both sides show, and not only the text as it was
 	saving  bool // what was decided is saved, and Git takes it now
 	ended   bool // it is saved, and what tells of the merge goes away
+	another bool // one side is to be taken whole by now, whatever was decided
 
 	*mergeText // nil while one side is taken whole
 	from       [3]string
@@ -596,7 +610,7 @@ func (a *App) settle(c conflict, d *document, came bool) {
 	if c.source == mergeGit {
 		m.repo = a.gitRoot()
 	}
-	m.cloud, m.failed, m.onto, m.came = c.cloud, "", placeOfDoc(d), came
+	m.cloud, m.failed, m.another, m.onto, m.came = c.cloud, "", false, placeOfDoc(d), came
 	m.changed = m.by()
 	if !c.whole && own && d.source {
 		a.withDocument(d, a.toggleSource)
@@ -1204,9 +1218,18 @@ type mergeBy struct {
 	note string
 }
 
-func (b mergeBy) String(now time.Time) string {
-	parts := slices.DeleteFunc([]string{b.who, gitWhen(b.when, now), b.note}, func(s string) bool { return s == "" })
-	return strings.Join(parts, " · ")
+func (b mergeBy) String(now time.Time) string { return strings.Join(b.parts(now), " · ") }
+
+func (b mergeBy) parts(now time.Time) []string {
+	return slices.DeleteFunc([]string{b.who, gitWhen(b.when, now), b.note}, func(s string) bool { return s == "" })
+}
+
+// short is the first of what b tells.
+func (b mergeBy) short(now time.Time) string {
+	if parts := b.parts(now); len(parts) > 0 {
+		return parts[0]
+	}
+	return ""
 }
 
 // by tells of both sides who changed them last.
@@ -1379,6 +1402,10 @@ func (a *App) offerStrip(d *document) docStrip {
 	if c.source == mergeCloud {
 		text = i18n.T("这篇文档在本机和云端都改过")
 	}
+	if a.placesLeft(c, -1, bothChanged).ready { // the user put off only the end
+		settle.label = i18n.T("去完成")
+		return docStrip{tone: stripOK, icon: iconCheck, text: i18n.T(bothChanged[1]), buttons: [3]stripButton{settle}}
+	}
 	return docStrip{tone: stripWarn, icon: iconAlert, text: text, buttons: [3]stripButton{settle}}
 }
 
@@ -1431,6 +1458,7 @@ type mergeNote struct {
 	source mergeSource
 	name   string
 	file   bool     // it is no document
+	own    bool     // it is the document of the page
 	was    docStrip // what the strip said, while the panel tells it first
 	ready  bool
 	keys   bool // the button that goes on is to have the keyboard, as no page to write in shows
@@ -1455,6 +1483,8 @@ func (a *App) nextStrip(onto place) docStrip {
 		return docStrip{}
 	case !n.ready:
 		return n.was
+	case n.source == mergeGit && n.own && a.gitWaitsAt(onto):
+		return docStrip{} // it has a conflict of its own again
 	}
 	st := docStrip{tone: stripOK, icon: iconCheck}
 	next := stripButton{do: stripDoNextFile, primary: true}
@@ -1581,7 +1611,7 @@ func (m *docMerge) outdated() bool {
 		return true // the strip of the document tells what happened
 	}
 	if !m.read() {
-		m.open = false // one side is to be taken whole by now, as the strip offers
+		m.open, m.another = false, true // one side is to be taken whole by now, as the strip offers
 		a.modelChanged()
 		return true
 	}
@@ -1669,7 +1699,7 @@ func (m *docMerge) settled(left int) {
 		for i := range was.buttons {
 			was.buttons[i].off = true
 		}
-		n := &mergeNote{onto: m.onto, source: m.source, name: gitFileName(m.rel), file: !vault.IsDocument(m.rel), was: was}
+		n := &mergeNote{onto: m.onto, source: m.source, name: gitFileName(m.rel), file: !vault.IsDocument(m.rel), own: m.own(), was: was}
 		if m.deletes() && m.own() && m.host() == nil {
 			n.onto = placeOfDoc(a.pageInFront())
 		}
@@ -1859,7 +1889,7 @@ func (a *App) refreshMerges() {
 			}
 		}
 		if !m.read() {
-			m.open = false // one of them has to be taken whole by now
+			m.open, m.another = false, true // one of them has to be taken whole by now
 		}
 	}
 }

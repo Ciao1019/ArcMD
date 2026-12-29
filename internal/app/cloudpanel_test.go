@@ -1178,6 +1178,7 @@ func TestCloudDatabaseStopsFitting(t *testing.T) {
 		if d.a.openMerge(d.a.doc) != nil || d.read(docDemoTasks) != sides[1] || !d.exists(copied) {
 			t.Fatalf("told %v: the page goes on with what is no question any more", told)
 		}
+		d.lacks("两边都改过 · 都决定好了")
 		d.tap("解决冲突")
 		settleMerge(d.tt)
 		if d.merge().whole == nil {

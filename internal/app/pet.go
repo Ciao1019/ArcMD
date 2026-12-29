@@ -157,13 +157,15 @@ func (a *App) petEnabled() bool {
 }
 
 // petShows reports whether the pet is on the page. It leaves while a conflict
-// is there, whose buttons it would sit on.
+// or changes show there, whose texts and buttons it would sit on.
 func (a *App) petShows() bool {
 	if !a.petEnabled() || a.tour.open {
 		return false
 	}
-	return len(a.merges) == 0 || a.doc == nil && a.openMerge(nil) == nil ||
-		a.doc != nil && !slices.ContainsFunc(a.visibleDocuments(), func(d *document) bool { return a.openMerge(d) != nil })
+	if a.doc == nil {
+		return a.coverFor(nil) == nil
+	}
+	return !slices.ContainsFunc(a.visibleDocuments(), func(d *document) bool { return a.coverFor(d) != nil })
 }
 
 func (a *App) petNow() time.Time {

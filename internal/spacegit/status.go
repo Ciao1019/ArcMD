@@ -116,6 +116,9 @@ type PendingMerge struct {
 	// Joined are documents with changes that were put together with those of the
 	// remote without asking.
 	Joined []string `json:"joined,omitempty"`
+	// Since holds what the user wrote in documents of the merge of the commits
+	// before the second step began: the hash of each (WrittenSince).
+	Since map[string]string `json:"since,omitempty"`
 	// Partly is set while the documents are being written, and stays when ArcMD
 	// ended before it was done.
 	Partly bool `json:"partly,omitempty"`

@@ -61,6 +61,7 @@ func (m *docMerge) textView(width float32) {
 
 func (m *docMerge) options(width float32, dark bool) editor.Options {
 	o := m.look(width, dark)
+	o.TabPasses = true // it shows no focus, and Tab goes from button to button
 	o.Changes, o.Slots = m.changes(), m.slots(dark)
 	return o
 }
@@ -307,6 +308,24 @@ func plainLines(blocks []*model.Block) []string {
 	return lines
 }
 
+// sideBy tells beside the name of a side who changed it last, and when if that
+// shows whole there: of a time its first letter says nothing.
+func (m *docMerge) sideBy(k int) {
+	now := func() time.Time { m.a.watchModel(); return m.a.gitNow() }
+	all := func() string { return m.changed[k].String(now()) }
+	box := ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Tooltip(all)
+	width := box.Size()
+	box.Children(func() {
+		ui.Text(func() string {
+			text := all()
+			if w := width.Get().Width; w > 0 && textWidth(text, 12.5, 400) > w {
+				return m.changed[k].short(now())
+			}
+			return text
+		}).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+	})
+}
+
 // sideCard shows the text of a side in a card with the button that takes it.
 func (m *docMerge) sideCard(p *mergePlace, k int, state func() placeState, told, width func() float32) {
 	a, side, w := m.a, &p.sides[k], m.words()[k]
@@ -330,7 +349,7 @@ func (m *docMerge) sideCard(p *mergePlace, k int, state func() placeState, told,
 			ui.Row().Style(s.Height(48), s.PaddingTop(4), s.Gap(8), s.Align(s.Center), s.FontSize(12.5), s.TextColor(s.Palette.TextMuted)).Children(func() {
 				ui.Icon(w.icon).Style(s.FontSize(15), s.NoShrink(true))
 				ui.Text(i18n.T(w.name)).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(s.Palette.Text), s.NoWrap(true))
-				ui.Text(func() string { a.watchModel(); return m.changed[k].String(a.gitNow()) }).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.MarginRight(s.AutoMargin))
+				m.sideBy(k)
 				label, name := i18n.T("采用"), i18n.T(w.take)
 				if side.gone() {
 					label = m.cutName(k)
@@ -936,7 +955,7 @@ func (m *docMerge) half(whole *mergeWhole, k int, room float32) {
 		ui.Row().Style(s.Height(28), s.MarginBottom(8), s.Gap(8), s.Align(s.Center), s.FontSize(12.5), s.TextColor(s.Palette.TextMuted)).Children(func() {
 			ui.Icon(w.icon).Style(s.FontSize(15), s.NoShrink(true))
 			ui.Text(i18n.T(w.name)).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(s.Palette.Text), s.NoWrap(true))
-			ui.Text(func() string { a.watchModel(); return m.changed[k].String(a.gitNow()) }).Style(s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+			m.sideBy(k)
 		})
 		note, take, name := byteSize(int64(len(side.data))), i18n.T("采用"), i18n.T(w.take)
 		if !side.exists {

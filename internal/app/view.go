@@ -446,7 +446,7 @@ func (a *App) maintainWindow(c *ui.Context) {
 		a.saveState()
 	}
 	a.maintainDocuments(c)
-	a.giveRecordNames()
+	a.giveNames()
 	a.pluginSyncTick()
 	a.pluginUpdateTick()
 	a.styleConfigTick()

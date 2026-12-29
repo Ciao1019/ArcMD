@@ -572,3 +572,121 @@ func TestGitPullWhoseConflictsAreReset(t *testing.T) {
 		}
 	})
 }
+
+// Giving up after the commits are merged also keeps what was written before that
+// in a document that has a conflict now, and shows the text from before the pull.
+func TestGitPullKeepsWhatWasWrittenMeanwhile(t *testing.T) {
+	d := newGitDemo(t)
+	d.twoSteps()
+	d.add(gitDemoMinutes, "\n合并的时候写的一行。\n")
+	d.a.checkDisk()
+	settleGit(d.tt)
+	d.a.gitResolve(gitDemoPicture)
+	settleMerge(d.tt)
+	d.tap("采用远端")
+	settleGit(d.tt)
+	settleMerge(d.tt)
+	if pm := d.a.gitPanel.snap.PendingMerge; pm == nil || !pm.Uncommitted || strings.Contains(d.read(gitDemoMinutes), "合并的时候写的一行。") {
+		t.Fatalf("setup: %+v, the minutes are %q", pm, d.read(gitDemoMinutes))
+	}
+	d.press("放弃合并")
+	for range 6 {
+		d.tt.Frame()
+	}
+	d.has("已放弃合并", "合并时改过的 1 篇在「最近删除」里")
+	if got := d.read(gitDemoMinutes); got != gitDemoMinutesV2 {
+		t.Errorf("the minutes are %q", got)
+	}
+	items := d.deleted()
+	if len(items) != 1 || items[0].Path != gitDemoMinutes {
+		t.Fatalf("copies: %+v", items)
+	}
+	if data, err := os.ReadFile(filepath.Join(d.a.bin.Dir, items[0].ID, "item")); err != nil || !strings.HasSuffix(string(data), "合并的时候写的一行。\n") {
+		t.Errorf("the copy is %q, %v", data, err)
+	}
+}
+
+// The strip that goes on to the next file is about one merge. Given up, or with
+// a conflict of its own by the next pull, the document does not say it is merged.
+func TestGitPullForgetsTheMergeBefore(t *testing.T) {
+	d := newMergeDemo(t, gitDemoMinutes, gitDemoRoadmap)
+	d.tap("解决冲突")
+	d.merge().chooseRest(1)
+	settleMerge(d.tt)
+	d.tap("完成合并")
+	settleGit(d.tt)
+	settleMerge(d.tt)
+	d.has("「周会纪要」已合并，还有 1 个文件需要你决定")
+	d.press("放弃合并")
+	settleGit(d.tt)
+	d.lacks("「周会纪要」已合并，还有 1 个文件需要你决定")
+	d.pull()
+	settleMerge(d.tt)
+	d.has("这篇文档在本机和远端都改过", "解决冲突")
+	d.lacks("「周会纪要」已合并，还有 1 个文件需要你决定", "「周会纪要」已合并，还有 2 个文件需要你决定")
+}
+
+// Once all is decided, the document says the same as the panel, and not that
+// there is a conflict.
+func TestStripOfAMergeThatOnlyHasToEnd(t *testing.T) {
+	d := newMergeDemo(t, gitDemoMinutes)
+	d.tap("解决冲突")
+	d.merge().chooseRest(1)
+	settleMerge(d.tt)
+	d.tap("以后再说")
+	settleMerge(d.tt)
+	if st := d.a.docStripFor(d.a.doc); st.tone != stripOK || st.buttons[0].label != "去完成" {
+		t.Fatalf("the strip is %+v", st)
+	}
+	d.tap("去完成")
+	d.has("2 处都决定好了", "完成合并")
+}
+
+// The pet leaves a page that shows changes, too.
+func TestPetLeavesPagesOfChanges(t *testing.T) {
+	d := newGitDemo(t)
+	d.a.prefs.PetHidden = false
+	d.changes(3)
+	d.show()
+	if !d.a.petShows() {
+		t.Fatal("setup: no pet")
+	}
+	d.a.gitReview(d.repoRel(gitDemoMinutes), "")
+	settleMerge(d.tt)
+	d.review()
+	if d.a.petShows() {
+		t.Error("the pet sits on the changes")
+	}
+	d.press("返回编辑")
+	if !d.a.petShows() {
+		t.Error("the pet does not come back")
+	}
+}
+
+// Messages show over the page and not over the panel, whose last line has
+// buttons.
+func TestToastsLeaveTheSidePanelFree(t *testing.T) {
+	for _, language := range []string{"zh-Hans", "en"} {
+		bothPlaces(t, func(t *testing.T, d *gitDemo) {
+			i18n.SetLanguage(language)
+			t.Cleanup(func() { i18n.SetLanguage("zh-Hans") })
+			d.tt.Resize(1240, 800)
+			d.a.prefs.GitPanelWidth = 500
+			d.show()
+			for _, sub := range []string{"文档回到了拉取之前的样子，没提交的改动也在", "这里是上次提交的内容，没提交的改动在合并完成后放回来"} {
+				d.a.gitToast(i18n.T("已放弃合并"), i18n.T(sub), i18n.T("解决"), func() {})
+				for range 6 {
+					d.tt.Frame()
+				}
+				panel := d.sideParts()[sideFoot]
+				at, ok := d.tt.AccessNamed(i18n.T("解决"))
+				if !ok {
+					t.Fatalf("no message in %q", d.tt.Texts())
+				}
+				if end := at.Bounds.X + at.Bounds.W; !d.a.sideBelow() && end > panel.X || d.a.sideBelow() && at.Bounds.Y+at.Bounds.H > panel.Y || at.Bounds.Y < 800/3 || !d.a.sideBelow() && at.Bounds.X < d.a.sidebarRoom() {
+					t.Errorf("%s: the message %+v is over the panel %+v", language, at.Bounds, panel)
+				}
+			}
+		})
+	}
+}

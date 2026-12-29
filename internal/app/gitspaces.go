@@ -760,3 +760,19 @@ func (a *App) gitKeepsGlobal() (kept map[string]bool, keep func(repoRel string) 
 		return nil
 	}
 }
+
+// gitKeepsText is gitKeepsGlobal for a text that is in no file.
+func (a *App) gitKeepsText(kept map[string]bool) func(j spacegit.Joined) error {
+	bin, now, find := a.bin, time.Now(), a.gitPlaces()
+	return func(j spacegit.Joined) error {
+		in, docRel, ok := find(j.Path)
+		if !ok || j.Path == spacegit.SpacesManifestFile {
+			return nil
+		}
+		if _, err := bin.AddText(in.id, in.name, docRel, string(j.Was), now); err != nil {
+			return &gitKeepError{j.Path, err}
+		}
+		kept[j.Path] = true
+		return nil
+	}
+}
