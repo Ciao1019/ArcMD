@@ -2248,19 +2248,7 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 		}
 	}
 
-	bin := a.bin
-	trashItem := a.trashItem
-	trashFn := func(spaceID, spaceName, root, rel string) error {
-		kept, addErr := bin.Add(spaceID, spaceName, root, rel, time.Now())
-		full := filepath.Join(root, filepath.FromSlash(rel))
-		if err := trashItem(full); err != nil {
-			if addErr == nil {
-				_ = bin.Forget(kept)
-			}
-			return err
-		}
-		return nil
-	}
+	trashFn := a.trashPluginFile
 	spaceSvc := plugin.NewFolderSpaces(snapshots, dirty, trashFn)
 
 	st.busy = true
