@@ -1830,6 +1830,7 @@ func (v *gitView) footDo(do int) {
 const (
 	gitBlankNot     = iota // there is one
 	gitBlankStart          // it can have one
+	gitBlankReading        // it has one that is being read
 	gitBlankUnread         // it has one that cannot be read
 	gitBlankOutside        // its files are in several folders
 )
@@ -1845,6 +1846,8 @@ func (v *gitView) blankCard() {
 				return gitBlankOutside
 			case p.loadErr != "":
 				return gitBlankUnread
+			case a.gitLoading():
+				return gitBlankReading
 			}
 			return gitBlankStart
 		}, func(kind int) {
@@ -1858,6 +1861,17 @@ func (v *gitView) blankCard() {
 			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), v.f.settles(),
 				s.PaddingTop(v.either(64, 0)), s.PaddingRight(v.either(40, 20)), s.PaddingBottom(v.either(26, 0)), s.PaddingLeft(v.either(40, 20)),
 				s.Gap(v.either(6, 4)), s.FontSize(12.5), s.FixedLineHeight(19), s.TextColor(pal.dim)).Children(func() {
+				if kind == gitBlankReading {
+					// It mostly takes no longer than a blink.
+					late := ui.NewSignal(false)
+					stop := v.c.After(400*time.Millisecond, func() { late.Set(true) })
+					ui.OnCleanup(func() { stop() })
+					ui.Show(late.Get, func() {
+						gitSpinner(18, pal.dim).Style(v.fx.comes(0, 140, 0, 0))
+						ui.Text(i18n.T("正在读取…")).Style(v.fx.comes(0, 140, 4, 4))
+					})
+					return
+				}
 				says := func(icon *ui.SVG, title, text string) {
 					ui.Icon(icon).Style(s.FontSize(26))
 					ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(pal.ink), s.MarginTop(8), s.TextAlign(s.Center))

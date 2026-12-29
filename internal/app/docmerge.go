@@ -288,7 +288,7 @@ func placeOfDoc(d *document) place {
 // known reports whether the app knows what is left to decide about the file.
 // What a pull left is known once the repository was read.
 func (m *docMerge) known() bool {
-	return m.source != mergeGit || m.repo == m.a.gitRoot() && m.a.gitPanel.snap.IsRepo
+	return m.source != mergeGit || m.repo == m.a.gitRoot() && m.a.gitPanel.snap.IsRepo && !m.a.gitPanel.cached
 }
 
 // dropMerges forgets the merges that have nothing left to decide.

@@ -648,7 +648,7 @@ func (a *App) appendCommands(out []action) []action {
 			cmd(i18n.T("Git：提交改动…"), "", a.gitWriteMessage)
 			cmd(i18n.T("Git：拉取"), "", func() { a.gitCommand(a.gitPull) })
 			cmd(i18n.T("Git：推送"), "", func() { a.gitCommand(a.gitPush) })
-		} else if a.gitPanel.loadErr == "" {
+		} else if a.gitPanel.loadErr == "" && !a.gitLoading() {
 			cmd(i18n.T("Git：开启 Git"), "", func() { a.gitCommand(a.gitInitRepo) })
 		}
 	}

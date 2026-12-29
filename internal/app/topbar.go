@@ -205,7 +205,7 @@ func (a *App) topTabStrip(caption float32, cardWidth func() float32, bar ui.Titl
 		if a.cloudInToolbar() {
 			a.topCloudToolbarButton()
 		}
-		if a.gitPanel.snap.IsRepo || a.gitPanel.open {
+		if a.gitPanel.snap.IsRepo || a.gitLoading() || a.gitPanel.open {
 			a.topGitToolbarButton()
 		}
 		ask := a.navIconButton("ask", iconAsk, i18n.T("问答"), a.withKey(i18n.T("向当前空间提问"), "ask"), sp == nil)
