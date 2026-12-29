@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -2982,12 +2983,9 @@ func (a *App) spaceBarContents(floating bool) {
 		// How far the row scrolls.
 		end := func() float32 { return max(0, float32(count())*(slot()+gap())-gap()-width()) }
 		fade := fadeSides(list, spaceRowFade, func() (w, maxX float32) { return width(), end() }, a.spaceScroll.X)
-		// reveal scrolls the row as little as shows the icon at i clear of
-		// the faded ends.
+		// reveal scrolls the row as little as shows the icon at i whole.
 		reveal := func(i int) {
-			x := float32(i) * (slot() + gap())
-			at := min(max(a.spaceScroll.X(), x+slot()+spaceRowFade-width()), x-spaceRowFade)
-			at = min(max(at, 0), end())
+			at := spaceStop(i, count(), slot(), width(), a.spaceScroll.X())
 			a.spaceScroll.ScrollTo(at, 0)
 			fade(at)
 		}
@@ -3186,18 +3184,51 @@ func (a *App) spaceBarContents(floating bool) {
 const spaceBarEnds = 2 * (10 + 30 + 2)
 
 // spaceRowFade is how wide the ends of the row of spaces fade where more of
-// it is hidden.
-const spaceRowFade = 16
+// it is hidden: less than spacePeek of an icon, so that the whole ones stay
+// clear and the one that is cut can still be told.
+const spaceRowFade = 8
+
+// spacePeek is how much of the next icon shows at the end of a row that
+// scrolls, which tells that there are more.
+const spacePeek = 0.6
 
 // spaceSlots is how the icons of n spaces share a row w wide: how wide each
 // is, and the least room between two. They move closer together before the
-// row has to scroll, so that a few too many are not cut at its end.
+// row has to scroll. One that scrolls has room for spacePeek of an icon more
+// than the whole ones.
 func spaceSlots(n int, w float32) (slot, gap float32) {
 	const full, least, room = 30, 24, 2
-	if w <= 0 || float32(n)*(full+room)-room <= w {
+	switch c := float32(n); {
+	case c*(full+room)-room <= w:
 		return full, room
+	case c*least <= w:
+		return min(full, w/c), 0
 	}
-	return min(full, max(least, w/float32(n))), 0
+	return w / (max(1, float32(math.Floor(float64(w/least-spacePeek)))) + spacePeek), 0
+}
+
+// spaceStop is where a row w wide of n icons rests to show the one at i whole,
+// as near as can be to at. It rests at its start, at its end, or where the
+// icons cut at both ends show as much as each other.
+func spaceStop(i, n int, slot, w, at float32) float32 {
+	end := float32(n)*slot - w
+	if end <= 0 {
+		return 0
+	}
+	whole := int(w / slot)
+	cut := (w/slot - float32(whole-1)) / 2
+	best := float32(math.Inf(1))
+	// first is the first icon after the one cut at the start.
+	for first := 0; first <= n-whole+1; first++ {
+		x, last := min(max(0, (float32(first)-cut)*slot), end), first+whole-2
+		if x == 0 {
+			last++
+		}
+		if (i >= first || x == end && i >= n-whole) && i <= last && abs32(x-at) < abs32(best-at) {
+			best = x
+		}
+	}
+	return best
 }
 
 // fadeSides fades the start and the end of a list that scrolls sideways where

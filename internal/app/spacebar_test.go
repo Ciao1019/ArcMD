@@ -40,11 +40,27 @@ func TestSpaceBarKeepsIconsWhole(t *testing.T) {
 						t.Fatalf("space %d is not chosen", i+1)
 					}
 					at, end := a.spaceScroll.X(), a.spaceScroll.Track().MaxX()
+					cut := func(x float32) bool {
+						for _, s := range a.state.Spaces {
+							if r, _ := tt.Find("切换到 " + s.Name); r.X < x-0.5 && r.X+r.W > x+0.5 {
+								return true
+							}
+						}
+						return false
+					}
+					if at >= 1 && !cut(left) || end-at >= 1 && !cut(right) {
+						t.Errorf("with space %d chosen, no icon tells that there are more", i+1)
+					}
 					if fits := float32(n)*24 <= right-left; fits != (end < 1) {
 						t.Fatalf("the row scrolls by %v in %v", end, right-left)
 					}
 					for j, s := range a.state.Spaces {
 						r, ok := tt.Find("切换到 " + s.Name)
+						// An icon cut at an end shows enough of itself to
+						// tell that there are more.
+						if seen := min(r.X+r.W, right) - max(r.X, left); seen > 0.5 && seen < r.W/2-0.5 {
+							t.Errorf("with space %d chosen, only %v of the icon of %d shows", i+1, seen, j+1)
+						}
 						if j != i && end >= 1 {
 							continue
 						}
