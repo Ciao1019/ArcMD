@@ -41,6 +41,10 @@ func TestSortTableCommas(t *testing.T) {
 	for _, tc := range []struct{ name, cells, want string }{
 		{"decimal comma", "12|1,5|3,25|-0,5|0,125", "-0,5|0,125|1,5|3,25|12"},
 		{"long decimal comma", "3,14159|3,2|1,23456", "1,23456|3,14159|3,2"},
+		{"three decimal places", "1234,567|2,500|999,250", "2,500|999,250|1234,567"},
+		{"mixed precision", "1,5|1,234|2", "1,234|1,5|2"},
+		{"ambiguous groups", "2,500|12|1,000", "12|1,000|2,500"},
+		{"decimal exponent", "2000|1,5e3|999", "999|1,5e3|2000"},
 		{"thousands", "1,000|12|1,234,567|1,000.5|999.5", "12|999.5|1,000|1,000.5|1,234,567"},
 		{"decimal point", "12|1.5|3.25", "1.5|3.25|12"},
 	} {
