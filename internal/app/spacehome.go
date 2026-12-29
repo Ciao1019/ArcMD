@@ -369,14 +369,14 @@ func (a *App) homeMorphActions(hasDocs bool) []homeMorphActionSpec {
 		{
 			id:          homeActNote,
 			label:       i18n.T("随手速记"),
-			desc:        i18n.T("记入今日笔记或灵感摘录"),
+			desc:        i18n.T("记录想法、摘录或待办"),
 			icon:        iconPencil,
 			shortcut:    "N",
 			key:         ui.KeyN,
 			multiline:   true,
 			lines:       3,
 			placeholder: i18n.T("随手写下一句想法、摘录或待办…"),
-			choiceTitle: i18n.T("归入"),
+			choiceTitle: i18n.T("保存到"),
 			choices:     []string{i18n.T("今日笔记"), i18n.T("灵感摘录"), i18n.T("待办事项")},
 			submitLabel: i18n.T("记下"),
 			emptyHint:   i18n.T("先写下一句内容再保存"),
@@ -384,32 +384,32 @@ func (a *App) homeMorphActions(hasDocs bool) []homeMorphActionSpec {
 		{
 			id:          homeActDoc,
 			label:       i18n.T("新建文档"),
-			desc:        i18n.T("空白或模板 Markdown 文稿"),
+			desc:        i18n.T("创建空白文档或使用模板"),
 			icon:        iconFile,
 			shortcut:    "D",
 			key:         ui.KeyD,
 			multiline:   false,
 			lines:       1,
-			placeholder: i18n.T("给新文稿起个标题…"),
+			placeholder: i18n.T("给新文档起个标题..."),
 			choiceTitle: i18n.T("模板"),
-			choices:     []string{i18n.T("空白文稿"), i18n.T("读书笔记"), i18n.T("周复盘")},
-			submitLabel: i18n.T("创建文稿"),
-			emptyHint:   i18n.T("先给新文稿起个标题"),
+			choices:     []string{i18n.T("空白文档"), i18n.T("读书笔记"), i18n.T("周复盘")},
+			submitLabel: i18n.T("创建文档"),
+			emptyHint:   i18n.T("请输入文档标题"),
 		},
 		{
 			id:          homeActBoard,
 			label:       i18n.T("新建白板"),
-			desc:        i18n.T("Excalidraw 手绘白板草图"),
+			desc:        i18n.T("创建 Excalidraw 白板"),
 			icon:        iconWhiteboard,
 			shortcut:    "B",
 			key:         ui.KeyB,
 			multiline:   false,
 			lines:       1,
-			placeholder: i18n.T("白板名称，例如：结构草图…"),
+			placeholder: i18n.T("输入白板名称…"),
 			choiceTitle: i18n.T("画布"),
 			choices:     []string{i18n.T("点阵纸"), i18n.T("空白纸"), i18n.T("流程图")},
 			submitLabel: i18n.T("创建白板"),
-			emptyHint:   i18n.T("先输入白板名称"),
+			emptyHint:   i18n.T("请输入白板名称"),
 		},
 	}
 	if hasDocs {
@@ -877,10 +877,10 @@ func formatHomeGreeting(hour int) string {
 
 func formatHomeHeaderDate(t time.Time) string {
 	if i18n.English() {
-		return t.Format("Jan 2 · Monday")
+		return t.Format("Monday, Jan 2")
 	}
 	weekdays := [...]string{"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"}
-	return fmt.Sprintf("%d 月 %d 日 · %s", int(t.Month()), t.Day(), weekdays[t.Weekday()])
+	return fmt.Sprintf("%d 月 %d 日 %s", int(t.Month()), t.Day(), weekdays[t.Weekday()])
 }
 
 func (a *App) renderDeskHeader(sp *space.Space, data spaceHomeData, pal spaceDeskPalette, compact bool, now time.Time) {
@@ -921,14 +921,10 @@ func (a *App) renderDeskHeader(sp *space.Space, data spaceHomeData, pal spaceDes
 					}
 					var pulse string
 					if weekDocs > 0 {
-						pulse = fmt.Sprintf(i18n.T("本周 %d 篇更新 · %s"), weekDocs, formatTotalWords(weekWords))
+						pulse = fmt.Sprintf(i18n.T("近 7 天更新 %d 篇，共 %s"), weekDocs, formatTotalWords(weekWords))
 					} else {
-						pulse = fmt.Sprintf(i18n.T("共 %d 篇文稿 · %s"), data.totalDocs, formatTotalWords(data.totalWords))
+						pulse = fmt.Sprintf(i18n.T("共 %s，%s"), homeDocCount(data.totalDocs), formatTotalWords(data.totalWords))
 					}
-					if data.longestStreak > 0 {
-						pulse += " · " + fmt.Sprintf(i18n.T("连续 %d 天"), data.longestStreak)
-					}
-
 					toggle := ui.Row().Key("home-footprint-toggle").Style(style.Height(22), style.Padding(0, 7), style.Radius(6), style.Gap(4), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).
 						Label(i18n.T("写作足迹")).Tooltip(i18n.T("写作足迹"))
 					over := hoverState(toggle)
@@ -981,7 +977,7 @@ func (a *App) renderDeskHeader(sp *space.Space, data spaceHomeData, pal spaceDes
 			searchPill.Style(style.Hover(style.Background(pal.sheetBg), style.BorderWidth(1), style.BorderColor(pal.sheetBorderHover)))
 			searchPill.Children(func() {
 				ui.Icon(iconSearch).Style(style.FontSize(13.5), style.TextColor(pal.faint), style.NoShrink(true))
-				ui.Text(i18n.T("搜索文档…")).Style(style.FontSize(12.5), style.TextColor(pal.muted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+				ui.Text(i18n.T("搜索文档…")).Style(style.Y(homeOpticalY(-1)), style.FontSize(12.5), style.TextColor(pal.muted), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
 				ui.Box().Style(style.Width(28), style.Height(28)).Style(style.Radius(14), style.Background(pal.accent), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
 					ui.Icon(homeArrowUpIcon).Style(style.FontSize(13), style.TextColor(pal.successInk))
 				})
@@ -1010,6 +1006,13 @@ func (a *App) renderDeskHeader(sp *space.Space, data spaceHomeData, pal spaceDes
 			}
 		})
 	}
+}
+
+// Center visible glyphs against adjacent icons and dots. Keep the correction
+// to one device pixel even when display scale or UI zoom changes.
+func homeOpticalY(pixels float32) func() float32 {
+	c := ui.Current()
+	return func() float32 { return pixels / max(1, c.Scale().Get()*c.Zoom()) }
 }
 
 func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs, scrolled bool, pal spaceDeskPalette) {
@@ -1043,6 +1046,10 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 	switch h.morphView {
 	case homeMorphMenu:
 		targetW = homeMorphMenuW
+		// Leave room for the English descriptions beside the shortcut badges.
+		if i18n.English() {
+			targetW = 344
+		}
 		targetH = 48 + float32(len(actions))*54 + 8
 		radius = 22
 	case homeMorphComposer:
@@ -1108,7 +1115,7 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 				}
 				btn.Children(func() {
 					ui.Icon(iconPlus).Style(style.FontSize(14), style.TextColor(pal.accent))
-					ui.Text(label).Style(style.FontSize(12.5), style.FontWeight(550), style.TextColor(pal.ink), style.NoWrap(true))
+					ui.Text(label).Style(style.Y(homeOpticalY(-1)), style.FontSize(12.5), style.FontWeight(550), style.TextColor(pal.ink), style.NoWrap(true))
 					ui.Spacer()
 					ui.Box().Style(style.Width(17), style.Height(17)).Style(style.Radius(4), style.BorderWidth(1), style.BorderColor(pal.lineStrong), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 						ui.Text("N").Style(style.FontSize(10.5), style.FontWeight(500), style.TextColor(pal.muted), style.NoWrap(true))
@@ -1199,9 +1206,9 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 					}
 				})
 
-				ui.Column().Key("morph-menu-face").Style(style.Width(homeMorphMenuW), style.Padding(10, 8, 8, 8)).Children(func() {
+				ui.Column().Key("morph-menu-face").Style(style.Width(targetW), style.Padding(10, 8, 8, 8)).Children(func() {
 					ui.Row().Key("morph-menu-head").Style(style.Height(30), style.Padding(0, 4, 0, 8), style.Align(style.Center), style.Justify(style.SpaceBetween)).Children(func() {
-						ui.Text(i18n.T("新建与速记")).Style(style.FontSize(13), style.FontWeight(650), style.TextColor(pal.muted), style.NoWrap(true))
+						ui.Text(i18n.T("新建与速记")).Style(style.Y(homeOpticalY(-1)), style.FontSize(13), style.FontWeight(650), style.TextColor(pal.muted), style.NoWrap(true))
 						closeBtn := ui.Box().Key("morph-menu-close").Style(style.Width(28), style.Height(28)).Style(style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("关闭"))
 						closeBtn.Style(style.Hover(style.Background(pal.subtleBg)))
 						closeBtn.Children(func() {
@@ -1247,7 +1254,7 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 								ui.Box().Style(style.Width(34), style.Height(34)).Style(style.Radius(10), style.Background(pal.accentSoft), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
 									ui.Icon(item.icon).Style(style.FontSize(16), style.TextColor(pal.accent))
 								})
-								ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+								ui.Column().Style(style.Y(homeOpticalY(-1)), style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
 									ui.Text(item.label).Style(style.FontSize(13.5), style.FontWeight(600), style.TextColor(pal.ink), style.SingleLine(true))
 									ui.Text(item.desc).Style(style.FontSize(12), style.TextColor(pal.faint), style.SingleLine(true))
 								})
@@ -1264,7 +1271,7 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 									return pal.muted
 								}
 								ui.Box().Style(style.Padding(2, 7), style.Radius(6), style.Background(kbdBg), style.NoShrink(true)).Children(func() {
-									ui.Text(item.shortcut).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(kbdInk), style.NoWrap(true))
+									ui.Text(item.shortcut).Style(style.Y(homeOpticalY(-1)), style.FontSize(12), style.FontWeight(600), style.TextColor(kbdInk), style.NoWrap(true))
 								})
 							})
 							row.OnClick(func() {
@@ -1313,7 +1320,7 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 								backBtn.OnClick(func() {
 									a.setMorphView(homeMorphMenu, h.morphAction)
 								})
-								ui.Text(activeSpec.label).Style(style.FontSize(14), style.FontWeight(650), style.TextColor(pal.ink), style.NoWrap(true))
+								ui.Text(activeSpec.label).Style(style.Y(homeOpticalY(-1)), style.FontSize(14), style.FontWeight(650), style.TextColor(pal.ink), style.NoWrap(true))
 							})
 							closeBtn := ui.Box().Key("morph-comp-close").Style(style.Width(28), style.Height(28)).Style(style.Radius(8), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("关闭"))
 							closeBtn.Style(style.Hover(style.Background(pal.subtleBg)))
@@ -1454,9 +1461,9 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 						// 4. Footer: Status/Error Hint + High-Contrast Submit Pill
 						ui.Row().Key("comp-foot").Style(style.Margin(12, 0, 0, 0), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(10)).Children(func() {
 							ui.DynamicOn(func() bool { a.watchModel(); return draft.invalid }, func(invalid bool) {
-								hint := i18n.T("按回车立即创建")
+								hint := i18n.T("回车创建")
 								if activeSpec.multiline {
-									hint = i18n.T("回车直接提交 · Shift+回车换行")
+									hint = i18n.T("回车提交，Shift + 回车换行")
 								}
 								hintCol := pal.faint
 								hintWeight := 400
@@ -1465,13 +1472,13 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 									hintCol = pal.accent
 									hintWeight = 600
 								}
-								ui.Text(hint).Style(style.FontSize(12), style.FontWeight(style.Weight(hintWeight)), style.TextColor(hintCol), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+								ui.Text(hint).Style(style.Y(homeOpticalY(-1)), style.FontSize(12), style.FontWeight(style.Weight(hintWeight)), style.TextColor(hintCol), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 
 							})
 							sub := ui.Row().Key("morph-submit").Style(style.Height(34), style.Padding(0, 15), style.Radius(17), style.Gap(6), style.Align(style.Center), style.NoShrink(true), style.Background(pal.morphSubmitBg), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(activeSpec.submitLabel)
 							sub.Style(style.Hover(style.Opacity(0.92)))
 							sub.Children(func() {
-								ui.Text(activeSpec.submitLabel).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(pal.morphSubmitInk), style.NoWrap(true))
+								ui.Text(activeSpec.submitLabel).Style(style.Y(homeOpticalY(-1)), style.FontSize(13), style.FontWeight(600), style.TextColor(pal.morphSubmitInk), style.NoWrap(true))
 								ui.Icon(iconCornerDownLeft).Style(style.FontSize(13.5), style.TextColor(pal.morphSubmitInk))
 							})
 							sub.OnClick(func() {
@@ -1619,6 +1626,7 @@ func (a *App) renderHomeRecentDocs(sp *space.Space, data spaceHomeData, pal spac
 				if len(data.tags) > 0 {
 					paper := documentTheme(pal.dark).Background
 					deskBadges := spaceTagBadges(a.paperLook, paper, pal.ink, pal.dark)
+					tagY := homeOpticalY(-1)
 					maxTags := min(5, len(data.tags))
 					for i := 0; i < maxTags; i++ {
 						tc := data.tags[i]
@@ -1629,8 +1637,9 @@ func (a *App) renderHomeRecentDocs(sp *space.Space, data spaceHomeData, pal spac
 						chip.Style(style.Background(bg))
 						chip.Children(func() {
 							ui.Box().Style(style.Width(6), style.Height(6)).Style(style.Radius(3), style.NoShrink(true), style.Background(bs.Dot))
-							ui.Text(tc.Name).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(bs.Text), style.SingleLine(true))
-							ui.Textf("%d", tc.Count).Style(style.FontSize(11.5), style.TextColor(bs.Text.Alpha(0.86)), style.NoWrap(true))
+
+							ui.Text(tc.Name).Style(style.Y(tagY), style.FontSize(12), style.FontWeight(500), style.TextColor(bs.Text), style.SingleLine(true))
+							ui.Textf("%d", tc.Count).Style(style.Y(tagY), style.FontSize(11.5), style.TextColor(bs.Text.Alpha(0.86)), style.NoWrap(true))
 						})
 						chip.OnClick(func() {
 							a.openPalette()
@@ -1639,7 +1648,7 @@ func (a *App) renderHomeRecentDocs(sp *space.Space, data spaceHomeData, pal spac
 					}
 				}
 				if n := len(data.unlinked); n > 0 {
-					label := fmt.Sprintf(i18n.T("%d 个双链待创建文档 →"), n)
+					label := fmt.Sprintf(i18n.T("双链中有 %d 篇待创建的文档 →"), n)
 					unlinkedBtn = ui.Box().Key("unlinked-trigger").Style(style.Padding(3, 8), style.Radius(6), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(label)
 					unlinkedOver := hoverState(unlinkedBtn)
 					unlinkedBtn.Style(style.Dynamic(func() style.Attr {
@@ -1671,12 +1680,30 @@ func (a *App) renderHomeRecentDocs(sp *space.Space, data spaceHomeData, pal spac
 	a.renderUnlinkedPopover(sp, data, h, unlinkedBtn, pal)
 }
 
-func (a *App) renderHomeRecentCard(sp *space.Space, item spaceHomeCard, pal spaceDeskPalette, compact bool, now time.Time) {
-	detail := item.kindDetail
+func (item spaceHomeCard) homeDetails() (detail, meta string) {
+	detail = item.kindDetail
 	if detail == "" {
-		detail = fmt.Sprintf("%s %s", formatCommaInt(item.words), i18n.T("字"))
+		detail = homeWordCount(item.words)
 	}
-	tip := item.rel + " · " + item.modified.Local().Format("2006-01-02 15:04") + " · " + detail
+	meta = fmt.Sprintf(i18n.T("修改于 %s，%s"), item.modified.Local().Format("2006-01-02 15:04"), detail)
+	return detail, meta
+}
+
+// Keep the native tooltip description for assistive technology and add
+// space between the path and metadata without spacing wrapped path lines.
+func (item spaceHomeCard) attachTooltip(anchor ui.Element, meta string) {
+	ui.TooltipBase(anchor, item.rel+"\n"+meta, func(box ui.Element) {
+		box.Style(style.MaxWidth(320), style.Padding(4, 8), style.Radius(5), style.Gap(4),
+			style.Background(style.Palette.Inverse), style.TextColor(style.Palette.InverseText),
+			style.FontSize(ui.Current().Theme().FontSize-1),
+			style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: black.Alpha(0.2)}))
+		ui.Text(item.rel)
+		ui.Text(meta)
+	})
+}
+
+func (a *App) renderHomeRecentCard(sp *space.Space, item spaceHomeCard, pal spaceDeskPalette, compact bool, now time.Time) {
+	detail, meta := item.homeDetails()
 	cardH := float32(142)
 	if compact {
 		cardH = 134
@@ -1684,7 +1711,8 @@ func (a *App) renderHomeRecentCard(sp *space.Space, item spaceHomeCard, pal spac
 	dt := documentTheme(pal.dark)
 	pg := pageStyle(pal.dark)
 
-	card := ui.Column().Key("recent:"+item.rel).Style(style.Width(style.Percent(100)), style.Height(cardH), style.Radius(16), style.Padding(11, 13, 10, 13), style.Gap(8), style.Background(style.Transparent), style.BorderWidth(1), style.BorderColor(pal.sheetBorder), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: pal.sheetShadow}), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(item.title).Tooltip(tip)
+	card := ui.Column().Key("recent:"+item.rel).Style(style.Width(style.Percent(100)), style.Height(cardH), style.Radius(16), style.Padding(11, 13, 10, 13), style.Gap(8), style.Background(style.Transparent), style.BorderWidth(1), style.BorderColor(pal.sheetBorder), style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 14, Spread: 0, Color: pal.sheetShadow}), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(item.title)
+	item.attachTooltip(card, meta)
 	card.Style(style.Hover(style.BorderColor(pal.sheetBorderHover), style.Shadow(style.BoxShadow{Y: 8, Blur: 20, Spread: -2, Color: pal.sheetShadowHover}), style.Y(-2.5)), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}, Pose: true, Shadow: true}))
 	card.Draw(func(p *ui.Painter, r ui.Rect) {
 		paintSpaceDeskSheet(p, r, 16, pal, p.Hovered())
@@ -1697,16 +1725,22 @@ func (a *App) renderHomeRecentCard(sp *space.Space, item spaceHomeCard, pal spac
 
 		ui.Column().Style(style.Gap(2), style.NoShrink(true)).Children(func() {
 			ui.Row().Style(style.Align(style.Center), style.Gap(5)).Children(func() {
-				fileIcon(item.rel, a.iconTitle(sp.ID, item.rel), 13.5)
+				fileIcon(item.rel, a.iconTitle(sp.ID, item.rel), 13.5).Style(style.Y(1))
 				ui.Text(item.title).Style(style.FontSize(13.5), style.FontWeight(600), style.TextColor(pal.ink), style.SingleLine(true), style.MinWidth(0))
 			})
 			sub := homeTimeAgo(item.modified, now)
 			if item.folder != "" {
-				sub += " · " + item.folder
-			} else if item.kindDetail != "" {
-				sub += " · " + item.kindDetail
-			} else if item.words > 0 {
-				sub += " · " + detail
+				ui.Row().Style(style.Align(style.Center), style.Gap(8), style.MinWidth(0)).Children(func() {
+					ui.Text(sub).Style(style.FontSize(11), style.TextColor(pal.faint), style.NoShrink(true), style.SingleLine(true))
+					ui.Row().Style(style.Gap(4), style.Align(style.Center), style.MinWidth(0), style.Shrink(1)).Children(func() {
+						ui.Icon(iconFolder).Style(style.Y(1), style.FontSize(12), style.TextColor(pal.faint), style.NoShrink(true))
+						ui.Text(item.folder).Style(style.FontSize(11), style.TextColor(pal.faint), style.SingleLine(true), style.MinWidth(0))
+					})
+				})
+				return
+			}
+			if item.kindDetail != "" || item.words > 0 {
+				sub = fmt.Sprintf(i18n.T("%s，%s"), sub, detail)
 			}
 			ui.Text(sub).Style(style.FontSize(11), style.TextColor(pal.faint), style.SingleLine(true))
 		})
@@ -1734,10 +1768,13 @@ func (a *App) renderHomeHeatmapCard(sp *space.Space, data spaceHomeData, pal spa
 		ui.Row().Key("heat-head").Style(style.Width(style.Percent(100)), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(10), style.Wrap(true)).Children(func() {
 			ui.Row().Style(style.Align(style.Baseline), style.Gap(8), style.Wrap(true)).Children(func() {
 				ui.Text(i18n.T("足迹")).Style(style.FontSize(16), style.FontWeight(650), style.TextColor(pal.ink))
-				ui.Text(i18n.T("点任意一天查看当天更新，再点一次取消。")).Style(style.FontSize(11.5), style.TextColor(pal.faint))
+				ui.Text(i18n.T("点击日期查看当天更新，再次点击取消选择。")).Style(style.FontSize(11.5), style.TextColor(pal.faint))
 			})
 			ui.Row().Style(style.Align(style.Center), style.Gap(8), style.NoShrink(true)).Children(func() {
-				meta := fmt.Sprintf(i18n.T("近一年 %d 次更新 · 最长连续 %d 天"), data.halfDocs, data.longestStreak)
+				meta := fmt.Sprintf(i18n.T("近一年更新 %d 篇，最长连续 %d 天"), data.halfDocs, data.longestStreak)
+				if data.longestStreak == 1 {
+					meta = fmt.Sprintf(i18n.T("近一年更新 %d 篇，最长连续 1 天"), data.halfDocs)
+				}
 				ui.Text(meta).Style(style.FontSize(11.5), style.TextColor(pal.faint), style.SingleLine(true))
 				closeBtn := ui.Box().Key("footprint-close").Style(style.Width(24), style.Height(24)).Style(style.Radius(12), style.Align(style.Center), style.Justify(style.Center), style.Background(pal.subtleBg), style.BorderWidth(1), style.BorderColor(pal.subtleBorder), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("收起足迹"))
 				closeBtn.Style(style.Hover(style.Background(pal.sheetBg), style.BorderWidth(1), style.BorderColor(pal.sheetBorderHover)))
@@ -1856,7 +1893,7 @@ func (a *App) renderHomeFolders(sp *space.Space, data spaceHomeData, pal spaceDe
 
 func homeFolderStatus(f spaceHomeFolder, now time.Time) (string, bool) {
 	if f.docCount == 0 || f.lastModified.IsZero() {
-		return i18n.T("还没有文档"), false
+		return i18n.T("暂无文档"), false
 	}
 	if sameCalendarDay(f.lastModified, now) {
 		return i18n.T("今天更新"), true
@@ -1865,7 +1902,7 @@ func homeFolderStatus(f spaceHomeFolder, now time.Time) (string, bool) {
 	modDay := time.Date(f.lastModified.Local().Year(), f.lastModified.Local().Month(), f.lastModified.Local().Day(), 0, 0, 0, 0, now.Location())
 	days := int(todayStart.Sub(modDay) / (24 * time.Hour))
 	if days <= 6 {
-		return i18n.T("本周更新"), true
+		return i18n.T("近 7 天更新"), true
 	}
 	return fmt.Sprintf(i18n.T("%d 天前"), days), true
 }
@@ -1927,11 +1964,11 @@ func (a *App) renderFolderCard(f spaceHomeFolder, rowIdx int, pal spaceDeskPalet
 				ui.Text(f.name).Style(style.FontSize(15), style.FontWeight(650), style.TextColor(pal.ink), style.SingleLine(true), style.MinWidth(0))
 				ui.Row().Style(style.Align(style.Center), style.Gap(5), style.NoShrink(true)).Children(func() {
 					ui.Box().Style(style.Width(6), style.Height(6)).Style(style.Radius(3), style.Background(dotColor))
-					ui.Text(statusText).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(dotColor), style.NoWrap(true))
+					ui.Text(statusText).Style(style.Y(homeOpticalY(-1)), style.FontSize(11), style.FontWeight(500), style.TextColor(dotColor), style.NoWrap(true))
 				})
 			})
 
-			meta := fmt.Sprintf(i18n.T("%d 篇文稿 · %s"), f.docCount, formatTotalWords(f.totalWords))
+			meta := fmt.Sprintf(i18n.T("%s，%s"), homeDocCount(f.docCount), formatTotalWords(f.totalWords))
 			ui.Text(meta).Style(style.FontSize(12), style.TextColor(pal.muted), style.SingleLine(true))
 
 			// 14-day activity sparkbars
@@ -1967,9 +2004,9 @@ func (a *App) renderFolderCard(f spaceHomeFolder, rowIdx int, pal spaceDeskPalet
 					growth++
 				}
 			}
-			chipText := i18n.T("这段时间没动")
+			chipText := i18n.T("暂无更新")
 			if growth > 0 {
-				chipText = fmt.Sprintf(i18n.T("+%d 篇更新"), growth)
+				chipText = fmt.Sprintf(i18n.T("更新 %d 篇"), growth)
 			}
 			ui.Row().Children(func() {
 				ui.Box().Style(style.Padding(2, 8), style.Radius(6), style.Background(pal.subtleBg)).Children(func() {
@@ -2116,7 +2153,7 @@ func (a *App) renderExpandedFolderDrawer(sp *space.Space, f spaceHomeFolder, arr
 			// Header bar: breadcrumb/title + count on left, actions + close on right
 			ui.Row().Key("drawer-head").Style(style.Width(style.Percent(100)), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(12), style.Wrap(true)).Children(func() {
 				ui.Row().Style(style.Align(style.Center), style.Gap(8), style.MinWidth(0)).Children(func() {
-					ui.Icon(iconFolderOpen).Style(style.FontSize(17), style.TextColor(fc.bar), style.NoShrink(true))
+					ui.Icon(iconFolderOpen).Style(style.Y(homeOpticalY(1)), style.FontSize(17), style.TextColor(fc.bar), style.NoShrink(true))
 					if activeDir != f.rel {
 						back := ui.Box().Key("drawer-back").Style(style.Padding(2, 6), style.Radius(6), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("返回上一级"))
 						back.Style(style.Hover(style.Background(pal.subtleBg)))
@@ -2137,7 +2174,7 @@ func (a *App) renderExpandedFolderDrawer(sp *space.Space, f spaceHomeFolder, arr
 					} else {
 						ui.Text(f.name).Style(style.FontSize(15.5), style.FontWeight(650), style.TextColor(pal.ink), style.SingleLine(true))
 					}
-					ui.Textf(i18n.T("%d 篇文稿"), len(dirDocs)).Style(style.FontSize(12), style.TextColor(pal.faint), style.NoWrap(true))
+					ui.Text(homeDocCount(len(dirDocs))).Style(style.FontSize(12), style.TextColor(pal.faint), style.NoWrap(true))
 				})
 
 				ui.Row().Key("drawer-actions").Style(style.Align(style.Center), style.Gap(8), style.NoShrink(true)).Children(func() {
@@ -2145,18 +2182,18 @@ func (a *App) renderExpandedFolderDrawer(sp *space.Space, f spaceHomeFolder, arr
 					newDirBtn.Style(style.Hover(style.Background(pal.sheetBg), style.BorderWidth(1), style.BorderColor(pal.sheetBorderHover)))
 					newDirBtn.Children(func() {
 						ui.Icon(iconFolderPlus).Style(style.FontSize(13.5), style.TextColor(pal.ink))
-						ui.Text(i18n.T("新建文件夹")).Style(style.FontSize(12), style.FontWeight(550), style.TextColor(pal.ink), style.NoWrap(true))
+						ui.Text(i18n.T("新建文件夹")).Style(style.Y(homeOpticalY(-1)), style.FontSize(12), style.FontWeight(550), style.TextColor(pal.ink), style.NoWrap(true))
 					})
 					newDirBtn.OnClick(func() {
 						a.newFolder(createDir)
 					})
 
-					newDocBtn := ui.Row().Key("drawer-new-doc").Style(style.Height(30), style.Padding(0, 12), style.Radius(15), style.Gap(5), style.Align(style.Center), style.Background(pal.accentSoft), style.BorderWidth(1), style.BorderColor(pal.accent.Alpha(0.35)), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("新建文稿"))
+					newDocBtn := ui.Row().Key("drawer-new-doc").Style(style.Height(30), style.Padding(0, 12), style.Radius(15), style.Gap(5), style.Align(style.Center), style.Background(pal.accentSoft), style.BorderWidth(1), style.BorderColor(pal.accent.Alpha(0.35)), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("新建文档"))
 					newDocInk := hoverValue(hoverState(newDocBtn), pal.accent, pal.successInk)
 					newDocBtn.Style(style.Hover(style.Background(pal.accent)))
 					newDocBtn.Children(func() {
 						ui.Icon(iconFilePlus).Style(style.FontSize(13.5), style.TextColor(newDocInk))
-						ui.Text(i18n.T("新建文稿")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(newDocInk), style.NoWrap(true))
+						ui.Text(i18n.T("新建文档")).Style(style.Y(homeOpticalY(-1)), style.FontSize(12), style.FontWeight(600), style.TextColor(newDocInk), style.NoWrap(true))
 					})
 					newDocBtn.OnClick(func() {
 						a.newDoc(createDir)
@@ -2225,13 +2262,13 @@ func (a *App) renderExpandedFolderDrawer(sp *space.Space, f spaceHomeFolder, arr
 
 			if len(childDirs) == 0 && len(shownDocs) == 0 {
 				ui.Column().Key("drawer-empty").Style(style.Width(style.Percent(100)), style.Padding(24, 16), style.Gap(10), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-					ui.Text(i18n.T("这个文件夹里还没有文稿")).Style(style.FontSize(13.5), style.TextColor(pal.muted))
-					btn := ui.Row().Key("drawer-empty-new").Style(style.Height(32), style.Padding(0, 14), style.Radius(16), style.Gap(6), style.Align(style.Center), style.Background(pal.accentSoft), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("新建第一篇文稿"))
+					ui.Text(i18n.T("这个文件夹里还没有文档")).Style(style.FontSize(13.5), style.TextColor(pal.muted))
+					btn := ui.Row().Key("drawer-empty-new").Style(style.Height(32), style.Padding(0, 14), style.Radius(16), style.Gap(6), style.Align(style.Center), style.Background(pal.accentSoft), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("新建第一篇文档"))
 					ink := hoverValue(hoverState(btn), pal.accent, pal.successInk)
 					btn.Style(style.Hover(style.Background(pal.accent)))
 					btn.Children(func() {
 						ui.Icon(iconFilePlus).Style(style.FontSize(13.5), style.TextColor(ink))
-						ui.Text(i18n.T("新建第一篇文稿")).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(ink), style.NoWrap(true))
+						ui.Text(i18n.T("新建第一篇文档")).Style(style.Y(homeOpticalY(-1)), style.FontSize(12.5), style.FontWeight(600), style.TextColor(ink), style.NoWrap(true))
 					})
 					btn.OnClick(func() {
 						a.newDoc(createDir)
@@ -2319,12 +2356,9 @@ func (a *App) renderFolderFileTile(sp *space.Space, item spaceHomeCard, pal spac
 			badgeLabel = "MD"
 		}
 	}
-	detail := item.kindDetail
-	if detail == "" {
-		detail = fmt.Sprintf("%s %s", formatCommaInt(item.words), i18n.T("字"))
-	}
-	tip := item.rel + " · " + item.modified.Local().Format("2006-01-02 15:04") + " · " + detail
-	wrap := ui.Column().Key("dfile:"+item.rel).Style(style.Gap(7), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(item.title).Tooltip(tip)
+	detail, meta := item.homeDetails()
+	wrap := ui.Column().Key("dfile:"+item.rel).Style(style.Gap(7), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(item.title)
+	item.attachTooltip(wrap, meta)
 	over := hoverState(wrap)
 	hoverT := ui.AnimateTo(func() float32 { return b2f(over.Get()) }, ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut})
 	dt := documentTheme(pal.dark)
@@ -2356,12 +2390,12 @@ func (a *App) renderFolderFileTile(sp *space.Space, item spaceHomeCard, pal spac
 
 		ui.Column().Style(style.Gap(1)).Children(func() {
 			ui.Row().Style(style.Align(style.Center), style.Gap(5)).Children(func() {
-				fileIcon(item.rel, a.iconTitle(sp.ID, item.rel), 13.5)
+				fileIcon(item.rel, a.iconTitle(sp.ID, item.rel), 13.5).Style(style.Y(1))
 				ui.Text(item.title).Style(style.FontSize(13), style.FontWeight(550), style.TextColor(pal.ink), style.SingleLine(true), style.MinWidth(0))
 			})
 			sub := homeTimeAgo(item.modified, now)
 			if item.words > 0 {
-				sub += " · " + detail
+				sub = fmt.Sprintf(i18n.T("%s，%s"), sub, detail)
 			}
 			ui.Text(sub).Style(style.FontSize(11), style.TextColor(pal.faint), style.SingleLine(true))
 		})
@@ -2707,9 +2741,9 @@ func (a *App) renderHalfYearCalendar(sp *space.Space, data spaceHomeData, pal sp
 					dStr := shortDateLabel(selected.date, now)
 					var readout string
 					if selected.docs > 0 {
-						readout = fmt.Sprintf(i18n.T("%s · 修改 %s 篇"), dStr, formatCommaInt(selected.docs))
+						readout = fmt.Sprintf(i18n.T("%s 修改了 %s"), dStr, homeDocCount(selected.docs))
 					} else {
-						readout = fmt.Sprintf(i18n.T("%s · 无更新"), dStr)
+						readout = fmt.Sprintf(i18n.T("%s，无更新"), dStr)
 					}
 					ui.Text(readout).Style(style.FontSize(11.5), style.FontWeight(550), style.TextColor(pal.ink), style.SingleLine(true))
 				})
@@ -2730,9 +2764,9 @@ func (a *App) renderHalfYearCalendar(sp *space.Space, data spaceHomeData, pal sp
 						})
 					}
 
-					clearBtn := ui.Row().Key("clear-day-chip").Style(style.Height(22), style.Padding(0, 7), style.Radius(11), style.Gap(4), style.Align(style.Center), style.Background(pal.accentSoft), style.BorderWidth(1), style.BorderColor(pal.accent.Alpha(0.45)), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("取消选中日期"))
+					clearBtn := ui.Row().Key("clear-day-chip").Style(style.Height(22), style.Padding(0, 7), style.Radius(11), style.Gap(4), style.Align(style.Center), style.Background(pal.accentSoft), style.BorderWidth(1), style.BorderColor(pal.accent.Alpha(0.45)), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("取消选择"))
 					clearBtn.Children(func() {
-						ui.Text(i18n.T("取消选中日期")).Style(style.FontSize(11), style.FontWeight(550), style.TextColor(pal.accent), style.NoWrap(true))
+						ui.Text(i18n.T("取消选择")).Style(style.FontSize(11), style.FontWeight(550), style.TextColor(pal.accent), style.NoWrap(true))
 						ui.Icon(iconX).Style(style.FontSize(10), style.TextColor(pal.accent))
 					})
 					clearBtn.OnClick(func() {
@@ -2765,14 +2799,18 @@ func (a *App) renderUnlinkedPopover(sp *space.Space, data spaceHomeData, h *spac
 				Style(style.BorderWidth(1), style.BorderColor(pal.morphCardBorder)).
 				Style(style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: 0, Color: pal.morphCardShadow})).
 				Style(style.Margin(0, 0, 8, 0)).
-				Role(ui.RoleDialog).Label(i18n.T("尚未创建文档的双链")).
+				Role(ui.RoleDialog).Label(i18n.T("以下双链尚无对应文档")).
 				Draw(func(p *ui.Painter, r ui.Rect) {
 					paintSpaceDeskPopoverGlass(p, r, 12, pal)
 				})
 			panel.Children(func() {
 				ui.Row().Style(style.Align(style.Center), style.Justify(style.SpaceBetween), style.Margin(0, 0, 8, 0)).Children(func() {
-					ui.Text(i18n.T("尚未创建文档的双链")).Style(style.FontSize(12.5), style.FontWeight(650), style.TextColor(pal.ink))
-					ui.Textf(i18n.T("%d 个"), len(data.unlinked)).Style(style.FontSize(12), style.TextColor(pal.faint))
+					ui.Text(i18n.T("以下双链尚无对应文档")).Style(style.FontSize(12.5), style.FontWeight(650), style.TextColor(pal.ink))
+					count := fmt.Sprintf(i18n.T("%d 个"), len(data.unlinked))
+					if len(data.unlinked) == 1 {
+						count = i18n.T("1 个")
+					}
+					ui.Text(count).Style(style.FontSize(12), style.TextColor(pal.faint))
 				})
 				maxItems := min(6, len(data.unlinked))
 				ui.Column().Style(style.Gap(2)).Children(func() {
@@ -3315,6 +3353,9 @@ func buildSpaceHomeCard(sp *space.Space, ix *search.Index, st vault.DocStat, wor
 	folder := st.Dir()
 	if folder == "" {
 		folder = i18n.T("根目录")
+	} else if slices.ContainsFunc(strings.Split(folder, "/"), vault.IsAssetsDirName) {
+		// Attachment directories are not document folders. Keep the full path in the tooltip.
+		folder = ""
 	}
 	card := spaceHomeCard{
 		rel:      st.Path,
@@ -3348,7 +3389,10 @@ func buildSpaceHomeCard(sp *space.Space, ix *search.Index, st vault.DocStat, wor
 			if doc, pErr := pdfdoc.Open(full); pErr == nil {
 				pages := doc.PageCount()
 				if pages > 0 {
-					card.kindDetail = fmt.Sprintf(i18n.T("%s · 共 %d 页"), "PDF", pages)
+					card.kindDetail = fmt.Sprintf(i18n.T("PDF（%d 页）"), pages)
+					if pages == 1 {
+						card.kindDetail = i18n.T("PDF（1 页）")
+					}
 				}
 				card.excerpt = cleanHomeExcerpt(doc.PlainText(3), card.title)
 				doc.Close()
@@ -3583,17 +3627,28 @@ func formatCommaInt(n int) string {
 	return b.String()
 }
 
+func homeDocCount(n int) string {
+	if n == 1 {
+		return i18n.T("1 篇文档")
+	}
+	return fmt.Sprintf(i18n.T("%s 篇文档"), formatCommaInt(n))
+}
+
+func homeWordCount(n int) string {
+	if n == 1 {
+		return i18n.T("1 字")
+	}
+	return fmt.Sprintf("%s %s", formatCommaInt(n), i18n.T("字"))
+}
+
 func formatTotalWords(n int) string {
+	if n < 10000 {
+		return homeWordCount(n)
+	}
 	if i18n.English() {
-		if n >= 10000 {
-			return fmt.Sprintf("%.1fk words", float64(n)/1000)
-		}
-		return fmt.Sprintf("%s words", formatCommaInt(n))
+		return fmt.Sprintf("%.1fk words", float64(n)/1000)
 	}
-	if n >= 10000 {
-		return fmt.Sprintf(i18n.T("%.1f 万字"), float64(n)/10000)
-	}
-	return fmt.Sprintf("%s 字", formatCommaInt(n))
+	return fmt.Sprintf(i18n.T("%.1f 万字"), float64(n)/10000)
 }
 
 func formatHomeDate(t time.Time) string {
