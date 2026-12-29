@@ -378,8 +378,10 @@ func (a *App) gitShowRows(d gitData, cue gitCue) {
 	p.brought = nil
 	if p.pending != nil {
 		p.brought = map[string]int{}
+		pm := d.snap.PendingMerge
 		for i, n := range p.timeline.Nodes {
-			if n.Incoming {
+			// A commit that merges both sides was made here.
+			if n.Incoming && !(pm != nil && pm.Merged && n.Hash == pm.RemoteHash) {
 				for _, ch := range n.Files {
 					p.brought[ch.Path] = i
 				}

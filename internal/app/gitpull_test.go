@@ -335,6 +335,7 @@ func TestGitPullInTwoSteps(t *testing.T) {
 		d.wantFoot("正在合并远端的提交", "合并完成后不会自动提交", "放弃合并")
 		d.a.gitResolve(gitDemoMinutes)
 		settleMerge(d.tt)
+		d.has("没有提交", "周远 · 今天 13:47") // not who committed the merge
 		for m := d.merge(); len(m.left()) > 0; {
 			d.tap("采用本机")
 		}
