@@ -21,6 +21,8 @@
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-windows-zh-CN.svg" height="56" alt="下载 ArcMD Windows 版"></a>
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-linux-zh-CN.svg" height="56" alt="下载 ArcMD Linux 版"></a>
 
+<sub>Linux 桌面版（含 AppImage）需要系统提供 GTK 4.14 或更高版本。</sub>
+
 <sub>当前版本 1.0.2 · <a href="https://github.com/Ciao1019/ArcMD/releases">全部安装包</a> · <a href="docs/building.md">从源码构建</a> · <a href="docs/plugins.md">插件规范</a> · <a href="docs/architecture.md">架构文档</a></sub>
 
 </div>

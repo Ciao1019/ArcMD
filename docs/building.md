@@ -25,6 +25,20 @@ alt text in both `README.md` (Chinese) and `README.en.md` (English). The README'
 to the workflow configuration; it does not claim a passing CI run. Download cards
 link to the releases page until versioned packages are published.
 
+## Linux desktop requirements
+
+All Linux desktop packages, including the AppImage and portable archive, use
+the host's GTK 4.14 or later. Ubuntu 22.04 ships GTK 4.6, while Ubuntu 24.04
+ships GTK 4.14. The standalone CLI does not require GTK.
+
+On Debian and Ubuntu, check the installed version with `dpkg-query -W libgtk-4-1`.
+Use `apt install` with the local path to the downloaded `.deb` (including
+`./`) so APT checks dependencies before unpacking ArcMD.
+
+When launched from the desktop, ArcMD can show startup errors with Zenity
+or KDialog. If neither is installed, run `arcmd` in a terminal to see the
+error and the crash log path.
+
 ## Arch Linux (x86-64)
 
 With Go and `base-devel` installed, run these commands as a regular user:
@@ -75,9 +89,8 @@ To package offline after building the tarball, set `APPIMAGE_TOOLS_DIR` to a
 directory containing `appimagetool-<cpu>.AppImage` and `runtime-<cpu>` from
 those releases, where `<cpu>` is `x86_64` or `aarch64`.
 
-The desktop app uses the host's GTK 4.14 or newer. PDF rendering uses
-`libpoppler-glib` or `pdftoppm`. Run the AppImage directly with FUSE, or
-pass `--appimage-extract-and-run` on systems without FUSE.
+PDF rendering uses `libpoppler-glib` or `pdftoppm`. Run the AppImage directly
+with FUSE, or pass `--appimage-extract-and-run` on systems without FUSE.
 
 ## GitHub Actions
 
