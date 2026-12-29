@@ -198,10 +198,10 @@ func dropStrayColors(blocks []*Block) {
 		if b.Kind == "table" {
 			normalizeSpans(b)
 		}
-		if len(b.Comments) > 0 && (len(b.Children) > 0 || b.Kind == "code" || b.Kind == "raw" || b.Kind == "math" || b.Kind == "rule" || b.Kind == "image") {
+		if len(b.Comments) > 0 && ((len(b.Children) > 0 && b.Kind != "toggle") || b.Kind == "code" || b.Kind == "raw" || b.Kind == "math" || b.Kind == "rule" || b.Kind == "image") {
 			b.Comments = nil
 		}
-		if len(b.Children) > 0 || !AllowsInlineComments(b.Kind) {
+		if (len(b.Children) > 0 && b.Kind != "toggle") || !AllowsInlineComments(b.Kind) {
 			hasInlineImg := false
 			for _, r := range b.Runs {
 				if !r.Image.IsZero() {
@@ -585,9 +585,34 @@ func (e *Engine) replace(a, z int, text string) {
 			// rather than taking the text after it.
 			first.Block.Kind, first.Block.URL, first.Block.Language, first.Block.ImageWidth, first.Block.ImageHeight = "paragraph", "", "", 0, 0
 		}
+		var trailing []*Block
+		if first.Block != last.Block {
+			if first.Block.Kind == "toggle" {
+				// Any children of first lay strictly between first.End and last.Start.
+				first.Block.Children = nil
+			}
+			if last.Block.Kind == "toggle" && len(last.Block.Children) > 0 {
+				// Children of last lie strictly after z and were not selected.
+				if first.Block.Kind == "toggle" {
+					first.Block.Children = last.Block.Children
+				} else {
+					trailing = last.Block.Children
+					if last.Block.Indent > 0 {
+						for _, c := range trailing {
+							c.Indent = min(12, c.Indent+last.Block.Indent)
+						}
+					}
+				}
+			}
+		}
 		first.Block.Runs = runs
 		first.Block.Comments = mergedComments
-		*first.Parent = append((*first.Parent)[:first.Index+1], (*first.Parent)[last.Index+1:]...)
+		tail := (*first.Parent)[last.Index+1:]
+		if len(trailing) > 0 {
+			*first.Parent = append(append(append([]*Block(nil), (*first.Parent)[:first.Index+1]...), trailing...), tail...)
+		} else {
+			*first.Parent = append((*first.Parent)[:first.Index+1], tail...)
+		}
 	}
 	if len(first.Block.MarkdownEscapes)+len(last.Block.MarkdownEscapes) > 0 {
 		first.Block.MarkdownEscapes = spliceEscapes(first.Block.MarkdownEscapes, last.Block.MarkdownEscapes, ByteOffset(left, a-first.Start), ByteOffset(right, z-last.Start), len(normText))

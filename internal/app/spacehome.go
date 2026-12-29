@@ -1815,10 +1815,22 @@ func (a *App) renderHomeFolders(sp *space.Space, data spaceHomeData, pal spaceDe
 		const gap = float32(16)
 		// Only row grouping depends on the column breakpoint (1, 2, or 4).
 		ui.DynamicOn(func() int { return homeGridCols(contentW()) }, func(cols int) {
+			h.rowShown = [4]string{}
+			h.rowWasVisible = [4]bool{}
+			h.rowMeasuredH = [4]float32{}
 			h.rowAnimating = [4]bool{}
 			h.drawerAnimating = false
 			h.revealOverflow = 0
 			h.revealHeadroom = 0
+			if h.openFolder != "" {
+				if idx := slices.IndexFunc(data.folders, func(f spaceHomeFolder) bool { return f.rel == h.openFolder }); idx >= 0 {
+					h.lastOpenRowPlus1 = idx/cols + 1
+				} else {
+					h.lastOpenRowPlus1 = 0
+				}
+			} else {
+				h.lastOpenRowPlus1 = 0
+			}
 			for start := 0; start < len(data.folders); start += cols {
 				rowIdx := start / cols
 				end := min(len(data.folders), start+cols)

@@ -173,6 +173,7 @@ type colorScene struct {
 }
 
 var colorScenes = []colorScene{
+	{name: "code fence completion", open: openCodeFenceCompletion},
 	{name: "mermaid export", menu: true, open: func(t *testing.T, a *App, tt *ui.Tester) {
 		tt.ClickAt(hoverMermaidExport(t, a, tt))
 		settle(tt)

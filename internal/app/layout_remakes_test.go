@@ -173,6 +173,25 @@ func TestToolbarAndSpaceHomeAvoidPerFrameDynamicOnRemakes(t *testing.T) {
 		if !ok || narrowCal.Bounds.W <= 0 || narrowCal.Bounds.W >= wideCal.Bounds.W {
 			t.Fatalf("expected calendar width to shrink reactively, wide=%v narrow=%v ok=%v", wideCal.Bounds.W, narrowCal.Bounds.W, ok)
 		}
+
+		// Resizing across the 4 -> 2 folder column breakpoint while a folder drawer
+		// is open keeps lastOpenRowPlus1 synchronized with the folder's new row.
+		tt.Resize(1360, 860)
+		settle(tt)
+		if btn, ok := tt.AccessNamed("Projects"); !ok {
+			t.Fatal("expected Projects folder card on Space Desk")
+		} else {
+			tt.ClickAt(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
+		}
+		settle(tt)
+		if a.home.openFolder != "Projects" || a.home.lastOpenRowPlus1 != 1 {
+			t.Fatalf("expected Projects open in row 1 at 4-col width, open=%q row=%d", a.home.openFolder, a.home.lastOpenRowPlus1)
+		}
+		tt.Resize(760, 860)
+		settle(tt)
+		if a.home.lastOpenRowPlus1 != 2 {
+			t.Fatalf("expected lastOpenRowPlus1 updated to row 2 at 2-col width, got %d", a.home.lastOpenRowPlus1)
+		}
 	})
 
 	t.Run("reactive toolbar controls adapt across widths without outer rebuilds", func(t *testing.T) {
@@ -218,6 +237,21 @@ func TestToolbarAndSpaceHomeAvoidPerFrameDynamicOnRemakes(t *testing.T) {
 		}
 		if _, ok := tt.Find("表格"); !ok {
 			t.Fatal("expected custom toolbar button visible again at wide width")
+		}
+
+		// Toggling document read-only lock updates custom toolbar button disabled state immediately.
+		if btn, ok := tt.AccessNamed("表格"); !ok || btn.Disabled {
+			t.Fatalf("expected custom toolbar button enabled before lock, ok=%v disabled=%v", ok, btn.Disabled)
+		}
+		a.setDocumentReadOnly(a.doc, true)
+		tt.Frame()
+		if btn, ok := tt.AccessNamed("表格"); !ok || !btn.Disabled {
+			t.Fatalf("expected custom toolbar button disabled after locking doc, ok=%v disabled=%v", ok, btn.Disabled)
+		}
+		a.setDocumentReadOnly(a.doc, false)
+		tt.Frame()
+		if btn, ok := tt.AccessNamed("表格"); !ok || btn.Disabled {
+			t.Fatalf("expected custom toolbar button re-enabled after unlocking doc, ok=%v disabled=%v", ok, btn.Disabled)
 		}
 
 		// What's New corner toggles its read-only badge and compact GitHub

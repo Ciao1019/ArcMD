@@ -481,3 +481,184 @@ func assertNoEdgeCrossesUnrelatedCards(t *testing.T, d Diagram) {
 		}
 	}
 }
+
+func TestClassDiagramBraceTypesAllmanAndIssue606SelfLoops(t *testing.T) {
+	// 1. Go inline brace types (`interface{}`, `struct{}`) and Allman next-line `{`.
+	srcGo := `classDiagram
+    namespace runtime
+    {
+        class Cache
+        {
+            +items map[string]interface{}
+            +done chan struct{}
+            +Empty() interface{}
+        }
+        class InlineBox { +payload struct{}; +Reset() }
+    }
+    Cache --> InlineBox
+`
+	dGo, err := ParseAndLayout(srcGo, nil)
+	if err != nil {
+		t.Fatalf("brace types / Allman braces failed: %v", err)
+	}
+	var sawIface, sawStruct, sawEmpty, sawReset bool
+	for _, lb := range dGo.Labels {
+		if strings.Contains(lb.Text, "map[string]interface{}") {
+			sawIface = true
+		}
+		if strings.Contains(lb.Text, "chan struct{}") {
+			sawStruct = true
+		}
+		if strings.Contains(lb.Text, "Empty() interface{}") {
+			sawEmpty = true
+		}
+		if strings.Contains(lb.Text, "Reset()") {
+			sawReset = true
+		}
+	}
+	if !sawIface || !sawStruct || !sawEmpty || !sawReset {
+		t.Fatalf("missing Go brace members: iface=%v struct=%v empty=%v reset=%v", sawIface, sawStruct, sawEmpty, sawReset)
+	}
+
+	// 2. Issue #606 Case 1: 3+ self-loops on a node beside a sibling card must not overlap the sibling card.
+	for _, dirLine := range []string{"", "direction LR"} {
+		src1 := "classDiagram\n    " + dirLine + `
+    App --> Cache : 读缓存
+    App --> Worker : 派发
+    Cache --> Cache : 重试
+    Cache --> Cache : 心跳
+    Cache --> Cache : 清理过期缓存
+`
+		d1, err := ParseAndLayout(src1, nil)
+		if err != nil {
+			t.Fatalf("case 1 (%s) failed: %v", dirLine, err)
+		}
+		for _, op := range d1.Ops {
+			if op.Path == 0 || len(op.Verbs) < 2 || op.Fill.Kind != InkNone {
+				continue
+			}
+			p := d1.Paths[op.Path-1]
+			var cur [2]float32
+			for _, v := range op.Verbs {
+				switch v.Op {
+				case 'M':
+					cur = v.P[0]
+				case 'C':
+					p0, p1, p2, p3 := cur, v.P[0], v.P[1], v.P[2]
+					for s := 1; s < 32; s++ {
+						pt := evalCubicPt(p0, p1, p2, p3, float32(s)/32)
+						for si, sh := range d1.Shapes {
+							if sh.Role != RoleNode || si+1 == p.From || si+1 == p.To {
+								continue
+							}
+							if pt[0] >= sh.X-2 && pt[0] <= sh.X+sh.W+2 && pt[1] >= sh.Y-2 && pt[1] <= sh.Y+sh.H+2 {
+								t.Fatalf("case 1 (%s): path %d overlaps sibling card %d at (%.1f,%.1f), card=(%.1f,%.1f %.1fx%.1f)",
+									dirLine, op.Path, si+1, pt[0], pt[1], sh.X, sh.Y, sh.W, sh.H)
+							}
+						}
+					}
+					cur = p3
+				}
+			}
+		}
+		for _, lb := range d1.Labels {
+			if lb.Path == 0 {
+				continue
+			}
+			for si, sh := range d1.Shapes {
+				if sh.Role != RoleNode {
+					continue
+				}
+				if lb.X < sh.X+sh.W && lb.X+lb.W > sh.X && lb.Y < sh.Y+sh.H && lb.Y+lb.H > sh.Y {
+					t.Fatalf("case 1 (%s): edge label %q overlaps node card %d", dirLine, lb.Text, si+1)
+				}
+			}
+		}
+	}
+
+	// 3. Issue #606 Case 2: Horizontal 3+ self-loops with long inner label must not clip outer Bezier arcs.
+	src2 := `classDiagram
+    direction LR
+    class Node {
+        +int id
+    }
+    Node --> Node : 下一个节点引用
+    Node --> Node : 父节点引用
+    Node --> Node : 失败后重试
+    Node --> Node : 回收站恢复
+`
+	d2, err := ParseAndLayout(src2, nil)
+	if err != nil {
+		t.Fatalf("case 2 failed: %v", err)
+	}
+	for _, op := range d2.Ops {
+		if op.Path == 0 || len(op.Verbs) < 2 || op.Fill.Kind != InkNone {
+			continue
+		}
+		var cur [2]float32
+		for _, v := range op.Verbs {
+			switch v.Op {
+			case 'M':
+				cur = v.P[0]
+			case 'C':
+				p0, p1, p2, p3 := cur, v.P[0], v.P[1], v.P[2]
+				for s := 1; s < 64; s++ {
+					pt := evalCubicPt(p0, p1, p2, p3, float32(s)/64)
+					for _, lb := range d2.Labels {
+						if lb.Path == 0 || lb.Path == op.Path {
+							continue
+						}
+						// Include pill backdrop padding around inner label.
+						if pt[0] > lb.X-3 && pt[0] < lb.X+lb.W+3 && pt[1] > lb.Y-2 && pt[1] < lb.Y+lb.H+2 {
+							t.Fatalf("case 2: outer self-loop path %d clipped by inner label pill %q at (%.1f,%.1f), pill=(%.1f,%.1f %.1fx%.1f)",
+								op.Path, lb.Text, pt[0], pt[1], lb.X, lb.Y, lb.W, lb.H)
+						}
+					}
+				}
+				cur = p3
+			}
+		}
+	}
+
+	// 4. Issue #606 Case 3: Self-loop cardinality labels ("1", "0..*") must render without overlapping card or label.
+	for _, dirLine := range []string{"", "direction LR"} {
+		src3 := "classDiagram\n    " + dirLine + `
+    class Node {
+        +int id
+    }
+    Node "1" --> "0..*" Node : children
+`
+		d3, err := ParseAndLayout(src3, nil)
+		if err != nil {
+			t.Fatalf("case 3 (%s) failed: %v", dirLine, err)
+		}
+		found := map[string]LabelOp{}
+		for _, lb := range d3.Labels {
+			if lb.Path > 0 {
+				found[lb.Text] = lb
+				if lb.X < -0.5 || lb.Y < -0.5 || lb.X+lb.W > d3.W+0.5 || lb.Y+lb.H > d3.H+0.5 {
+					t.Errorf("case 3 (%s): label %q overflows diagram %.1fx%.1f", dirLine, lb.Text, d3.W, d3.H)
+				}
+				for _, sh := range d3.Shapes {
+					if sh.Role == RoleNode && lb.X < sh.X+sh.W && lb.X+lb.W > sh.X && lb.Y < sh.Y+sh.H && lb.Y+lb.H > sh.Y {
+						t.Errorf("case 3 (%s): self-loop label %q overlaps node card", dirLine, lb.Text)
+					}
+				}
+			}
+		}
+		for _, want := range []string{"1", "0..*", "children"} {
+			if _, ok := found[want]; !ok {
+				t.Fatalf("case 3 (%s): missing self-loop label %q, got %v", dirLine, want, found)
+			}
+		}
+		keys := []string{"1", "0..*", "children"}
+		for i := 0; i < len(keys); i++ {
+			for j := i + 1; j < len(keys); j++ {
+				a, b := found[keys[i]], found[keys[j]]
+				if a.X < b.X+b.W && a.X+a.W > b.X && a.Y < b.Y+b.H && a.Y+a.H > b.Y {
+					t.Errorf("case 3 (%s): self-loop labels %q and %q overlap", dirLine, a.Text, b.Text)
+				}
+			}
+		}
+	}
+}

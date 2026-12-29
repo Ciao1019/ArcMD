@@ -560,6 +560,8 @@ type row struct {
 	// number is the position of a numbered item in its list, from 1.
 	number    int
 	quoteItem *document.Block
+	// Callouts share quoteItem for bookmarks but keep the body text color.
+	inBlockquote bool
 	// Math geometry is relative to rect, so moving preceding paragraphs
 	// also moves the formula and its preview without reshaping them.
 	math      *tex.Box
@@ -3220,6 +3222,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 	inToggle := false
 	z := e.zoomFactor()
 	var quoteItem *document.Block
+	inBlockquote := false
 	var winTop, winBottom float32
 	var caretID, anchorID, revealID, caretOwner, anchorOwner, revealOwner string
 	if virtualize {
@@ -3238,7 +3241,8 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		}
 		if b.IsQuoteContainer() {
 			outerCounters, _ := document.AdvanceListCounters(b, counters)
-			outerItem := quoteItem
+			outerItem, outerQuote := quoteItem, inBlockquote
+			inBlockquote = b.Kind == "blockquote"
 			counters = nil
 			m := e.blockMetrics(b, w, header)
 			kind := "quote"
@@ -3260,7 +3264,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 			}
 			height += m.bottom - m.gap
 			e.decorations[di].rect.H = max(0, height-m.gap)
-			counters, quoteItem = outerCounters, outerItem
+			counters, quoteItem, inBlockquote = outerCounters, outerItem, outerQuote
 			return height
 		}
 		if b.Kind == "columns" {
@@ -3345,7 +3349,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 				if ok {
 					delete(e.cache, b.ID)
 				}
-				row := row{leafRevision: e.Revision(), leaf: leaf, rect: ui.Rect{X: x, Y: y, W: w, H: total}, x: x + left, y: y + top, number: number, size: font.Size, tableHeader: header, quoteItem: quoteItem}
+				row := row{leafRevision: e.Revision(), leaf: leaf, rect: ui.Rect{X: x, Y: y, W: w, H: total}, x: x + left, y: y + top, number: number, size: font.Size, tableHeader: header, quoteItem: quoteItem, inBlockquote: inBlockquote}
 				if b.Kind == "math" {
 					row.mathHidden = true
 				} else if isMermaidBlock(b) {
@@ -3419,7 +3423,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		_, h = laid.Size()
 		h = max(h, font.Size*font.LineHeight)
 		rowX := x + left + e.opticalRowShift(b, header, font.Size, shapeWidth, laid)
-		row := row{leafRevision: e.Revision(), leaf: leaf, layout: laid, rect: ui.Rect{X: x, Y: y, W: w}, x: rowX, y: y + top, number: number, size: font.Size, tableHeader: header, quoteItem: quoteItem}
+		row := row{leafRevision: e.Revision(), leaf: leaf, layout: laid, rect: ui.Rect{X: x, Y: y, W: w}, x: rowX, y: y + top, number: number, size: font.Size, tableHeader: header, quoteItem: quoteItem, inBlockquote: inBlockquote}
 		if laid != nil && laid.hasImages {
 			e.hasLayoutImages = true
 		}
@@ -4120,7 +4124,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				}
 				e.paintRowComments(p, bounds, r, dx, dy, scrollX, scrollY)
 				textColor := t.Text
-				if r.quoteItem != nil || r.leaf.Block.Kind == "image" && e.imageCaptionID != r.leaf.Block.ID {
+				if r.inBlockquote || r.leaf.Block.Kind == "image" && e.imageCaptionID != r.leaf.Block.ID {
 					textColor = e.page.Caption
 				} else if r.leaf.Block.Kind == "raw" && isHTMLCommentBlock(r.leaf.Block.Text()) {
 					textColor = e.page.Caption

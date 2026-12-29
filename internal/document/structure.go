@@ -253,6 +253,7 @@ func (e *Engine) replaceAcross(a, z int, text string, style Style) {
 		}
 	}
 	span := map[string][2]int{}
+	leafSpan := map[string][2]int{}
 	for _, leaf := range leaves {
 		s, ok := span[leaf.Owner]
 		if !ok {
@@ -260,6 +261,33 @@ func (e *Engine) replaceAcross(a, z int, text string, style Style) {
 		}
 		s[1] = leaf.End
 		span[leaf.Owner] = s
+		leafSpan[leaf.Block.ID] = [2]int{leaf.Start, leaf.End}
+	}
+	blockSpan := map[string][2]int{}
+	var measureTree func(*Block) ([2]int, bool)
+	measureTree = func(b *Block) ([2]int, bool) {
+		var s [2]int
+		ok := false
+		if ls, found := leafSpan[b.ID]; found {
+			s, ok = ls, true
+		}
+		for _, child := range b.Children {
+			if cs, cok := measureTree(child); cok {
+				if !ok {
+					s, ok = cs, true
+				} else {
+					s[0] = min(s[0], cs[0])
+					s[1] = max(s[1], cs[1])
+				}
+			}
+		}
+		if ok {
+			blockSpan[b.ID] = s
+		}
+		return s, ok
+	}
+	for _, b := range e.Doc.Blocks {
+		measureTree(b)
 	}
 	covered := map[string]bool{}
 	for _, b := range e.Doc.Blocks {
@@ -315,6 +343,54 @@ func (e *Engine) replaceAcross(a, z int, text string, style Style) {
 		target.Runs = nil
 		at = min(at, len(e.Doc.Blocks))
 		e.Doc.Blocks = append(append(append([]*Block(nil), e.Doc.Blocks[:at]...), target), e.Doc.Blocks[at:]...)
+	}
+	var hasTarget func(*Block) bool
+	hasTarget = func(b *Block) bool {
+		if b == target {
+			return true
+		}
+		for _, c := range b.Children {
+			if hasTarget(c) {
+				return true
+			}
+		}
+		return false
+	}
+	var pruneChildren func(*Block)
+	pruneChildren = func(parent *Block) {
+		switch parent.Kind {
+		case "table", "row", "cell":
+			return
+		case "columns":
+			for _, col := range parent.Children {
+				pruneChildren(col)
+			}
+			return
+		}
+		if len(parent.Children) == 0 {
+			return
+		}
+		out := parent.Children[:0]
+		for _, child := range parent.Children {
+			if !hasTarget(child) {
+				if cs, ok := blockSpan[child.ID]; ok && a <= cs[0] && cs[1] <= z && (a < cs[0] || cs[1] < z) {
+					continue
+				}
+			}
+			pruneChildren(child)
+			out = append(out, child)
+		}
+		if len(out) == 0 {
+			if parent.Kind == "column" || parent.Kind == "blockquote" {
+				out = []*Block{NewBlock("paragraph", "")}
+			} else {
+				out = nil
+			}
+		}
+		parent.Children = out
+	}
+	for _, b := range e.Doc.Blocks {
+		pruneChildren(b)
 	}
 	runs := target.Runs
 	target.Runs = Compact(append(append(SliceRuns(runs, 0, offset), Run{Text: text, Style: style}), SliceRuns(runs, offset, Len(blockText(runs)))...))

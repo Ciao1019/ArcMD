@@ -394,3 +394,62 @@ func TestC4MultiSelfRelNoOverlapAndDistinctPorts(t *testing.T) {
 		t.Errorf("bank edges share customerA port: Uses=(%.1f,%.1f) vs Sends=(%.1f,%.1f)", p1[0], p1[1], p3[0], p3[1])
 	}
 }
+
+func TestC4ForwardRelsAllmanBracesAndThreePlusSelfLoops(t *testing.T) {
+	// Forward-referenced Rels declared before elements, Allman next-line `{`, and 3+ self-loops beside sibling cards (#606).
+	src := `C4Container
+    Rel(app, cache, "读缓存")
+    Rel(app, worker, "派发")
+    Rel(cache, cache, "重试")
+    Rel(cache, cache, "心跳")
+    Rel(cache, cache, "清理过期缓存")
+    System_Boundary(b0, "后端服务")
+    {
+        Container(cache, "缓存服务", "Redis")
+        Container(worker, "异步工作器", "Go")
+    }
+    Container(app, "主应用", "Go")
+`
+	d, err := ParseAndLayout(src, nil)
+	if err != nil {
+		t.Fatalf("C4 forward rels / 3+ self-loops failed: %v", err)
+	}
+	assertNoEdgeCrossesAnyCard(t, d)
+	for _, op := range d.Ops {
+		if op.Path == 0 || len(op.Verbs) < 2 || op.Fill.Kind != InkNone {
+			continue
+		}
+		p := d.Paths[op.Path-1]
+		var cur [2]float32
+		for _, v := range op.Verbs {
+			switch v.Op {
+			case 'M':
+				cur = v.P[0]
+			case 'C':
+				p0, p1, p2, p3 := cur, v.P[0], v.P[1], v.P[2]
+				for s := 1; s < 32; s++ {
+					pt := evalCubicPt(p0, p1, p2, p3, float32(s)/32)
+					for si, sh := range d.Shapes {
+						if sh.Role != RoleNode || si+1 == p.From || si+1 == p.To {
+							continue
+						}
+						if pt[0] >= sh.X-2 && pt[0] <= sh.X+sh.W+2 && pt[1] >= sh.Y-2 && pt[1] <= sh.Y+sh.H+2 {
+							t.Fatalf("C4 self-loop path %d overlaps sibling card %d at (%.1f,%.1f)", op.Path, si+1, pt[0], pt[1])
+						}
+					}
+				}
+				cur = p3
+			}
+		}
+	}
+	for _, lb := range d.Labels {
+		if lb.Path == 0 {
+			continue
+		}
+		for si, sh := range d.Shapes {
+			if sh.Role == RoleNode && lb.X < sh.X+sh.W && lb.X+lb.W > sh.X && lb.Y < sh.Y+sh.H && lb.Y+lb.H > sh.Y {
+				t.Fatalf("C4 edge label %q overlaps node card %d", lb.Text, si+1)
+			}
+		}
+	}
+}

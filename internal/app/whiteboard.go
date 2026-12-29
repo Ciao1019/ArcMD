@@ -311,9 +311,13 @@ func (a *App) documentCornerLive(d *document, cardWidth func() float32) {
 	type controls struct {
 		revision uint64
 		source   bool
+		locked   bool
 		cover    pageCover
 	}
-	ui.DynamicOn(func() controls { a.watchModel(); return controls{a.optionsRevision, d.source, a.coverFor(d)} }, func(controls) { a.documentCornerContents(d, cardWidth) })
+	ui.DynamicOn(func() controls {
+		a.watchModel()
+		return controls{a.optionsRevision, d.source, d.locked(), a.coverFor(d)}
+	}, func(controls) { a.documentCornerContents(d, cardWidth) })
 }
 func (a *App) documentCornerContents(d *document, cardWidth func() float32) {
 	if a.coverFor(d) != nil {

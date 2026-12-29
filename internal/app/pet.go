@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	petDisplaySize = float32(72)
-	petMargin      = float32(16)
-	petHitPadX     = float32(20)
+	petDisplaySize   = float32(72)
+	petMargin        = float32(16)
+	petHitPadX       = float32(20)
+	petDefaultBottom = float32(48)
 
 	petSleepDelay      = 35 * time.Second
 	petWriteActiveDur  = 24 * time.Second
@@ -444,6 +445,8 @@ func (a *App) petBasePos(winW, winH float32) (x, y float32) {
 		y = minY + a.prefs.PetPosY*(maxY-minY)
 		return min(max(x, minX), maxX), min(max(y, minY), maxY)
 	}
+	// Keep the default seat and stroll above the word count without limiting drag positions.
+	maxY = max(minY, winH-petDisplaySize-petDefaultBottom)
 	if a.focus { // no panel shows
 		return maxX, maxY
 	}

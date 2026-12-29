@@ -296,6 +296,11 @@ func plainLines(blocks []*model.Block) []string {
 				}
 				lines = append(lines, strings.Join(cells, " · "))
 			}
+		case b.Kind == "toggle" && len(b.Children) > 0:
+			if strings.TrimSpace(b.VisibleText()) != "" {
+				lines = append(lines, strings.Split(b.VisibleText(), "\n")...)
+			}
+			lines = append(lines, plainLines(b.Children)...)
 		case len(b.Children) > 0:
 			lines = append(lines, plainLines(b.Children)...)
 		case strings.TrimSpace(b.VisibleText()) != "":

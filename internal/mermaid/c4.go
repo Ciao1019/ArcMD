@@ -109,12 +109,24 @@ func layoutC4(cleanLines []string, lineNos []int, fmTitle string, measure Measur
 	}
 
 	title := strings.TrimSpace(fmTitle)
+	type c4PendingRel struct {
+		fromAlias string
+		toAlias   string
+		label     string
+		techn     string
+		biDir     bool
+		lineNo    int
+	}
 	var elems []*c4Element
 	elemByAlias := make(map[string]int)
 	var boundaries []*c4Boundary
+	boundByAlias := make(map[string]int)
+	var pendingRels []c4PendingRel
 	var rels []c4Rel
 	var boundStack []int
 	var boundLineStack []int
+	lastClosedBoundIdx := -1
+	lastClosedBoundLine := 0
 	maxPerRow := 3
 	inAccDescr := false
 
@@ -139,6 +151,13 @@ func layoutC4(cleanLines []string, lineNos []int, fmTitle string, measure Measur
 			}
 			continue
 		}
+		if t == "{" && lastClosedBoundIdx >= 0 {
+			boundStack = append(boundStack, lastClosedBoundIdx)
+			boundLineStack = append(boundLineStack, lastClosedBoundLine)
+			lastClosedBoundIdx = -1
+			continue
+		}
+		lastClosedBoundIdx = -1
 		if t == "}" {
 			if len(boundStack) == 0 {
 				return Diagram{}, fmt.Errorf("line %d: unexpected closing brace", lineNo)
@@ -207,17 +226,23 @@ func layoutC4(cleanLines []string, lineNos []int, fmTitle string, measure Measur
 				tone:      c4BoundaryTone(fnLow, bIdx),
 			}
 			boundaries = append(boundaries, b)
+			if alias != "" {
+				boundByAlias[alias] = bIdx
+			}
 			if parent >= 0 {
 				boundaries[parent].children = append(boundaries[parent].children, bIdx)
 			}
 			if opensBlock {
 				boundStack = append(boundStack, bIdx)
 				boundLineStack = append(boundLineStack, lineNo)
+			} else {
+				lastClosedBoundIdx = bIdx
+				lastClosedBoundLine = lineNo
 			}
 			continue
 		}
 
-		// Relationships (Rel, BiRel, Rel_U/D/L/R, Rel_Back, RelIndex).
+		// Relationships (Rel, BiRel, Rel_U/D/L/R, Rel_Back, RelIndex) — resolved after all elements are registered.
 		if isRel, biDir, indexed, reverse := c4RelKind(fnLow); isRel {
 			offset := 0
 			idxPrefix := ""
@@ -235,21 +260,13 @@ func layoutC4(cleanLines []string, lineNos []int, fmTitle string, measure Measur
 			if reverse {
 				fromAlias, toAlias = toAlias, fromAlias
 			}
-			fi, okF := elemByAlias[fromAlias]
-			if !okF {
-				return Diagram{}, fmt.Errorf("line %d: unknown C4 element %q", lineNo, fromAlias)
-			}
-			ti, okT := elemByAlias[toAlias]
-			if !okT {
-				return Diagram{}, fmt.Errorf("line %d: unknown C4 element %q", lineNo, toAlias)
-			}
-			rels = append(rels, c4Rel{
-				fromIdx: fi,
-				toIdx:   ti,
-				label:   replaceLabelBreaks(label),
-				techn:   techn,
-				biDir:   biDir,
-				lineNo:  lineNo,
+			pendingRels = append(pendingRels, c4PendingRel{
+				fromAlias: fromAlias,
+				toAlias:   toAlias,
+				label:     replaceLabelBreaks(label),
+				techn:     techn,
+				biDir:     biDir,
+				lineNo:    lineNo,
 			})
 			continue
 		}
@@ -307,6 +324,34 @@ func layoutC4(cleanLines []string, lineNos []int, fmTitle string, measure Measur
 		return Diagram{}, errors.New("C4 diagram has no elements")
 	}
 
+	resolveC4Alias := func(alias string) (int, bool) {
+		if idx, ok := elemByAlias[alias]; ok {
+			return idx, true
+		}
+		if bIdx, ok := boundByAlias[alias]; ok && len(boundaries[bIdx].elemIDs) > 0 {
+			return boundaries[bIdx].elemIDs[0], true
+		}
+		return 0, false
+	}
+	for _, pr := range pendingRels {
+		fi, okF := resolveC4Alias(pr.fromAlias)
+		if !okF {
+			return Diagram{}, fmt.Errorf("line %d: unknown C4 element %q", pr.lineNo, pr.fromAlias)
+		}
+		ti, okT := resolveC4Alias(pr.toAlias)
+		if !okT {
+			return Diagram{}, fmt.Errorf("line %d: unknown C4 element %q", pr.lineNo, pr.toAlias)
+		}
+		rels = append(rels, c4Rel{
+			fromIdx: fi,
+			toIdx:   ti,
+			label:   pr.label,
+			techn:   pr.techn,
+			biDir:   pr.biDir,
+			lineNo:  pr.lineNo,
+		})
+	}
+
 	// Measure every element card.
 	for _, el := range elems {
 		measureC4Element(el, measure)
@@ -332,6 +377,39 @@ func layoutC4(cleanLines []string, lineNos []int, fmTitle string, measure Measur
 		}
 	}
 
+	// Precompute exact horizontal self-loop extents per element so multi-ring
+	// self-loops never overlap neighboring sibling cards or boundary walls.
+	elemSelfLeft := make([]float32, len(elems))
+	elemSelfRight := make([]float32, len(elems))
+	{
+		simCnt := make([]int, len(elems))
+		for ei, r := range rels {
+			if r.fromIdx != r.toIdx {
+				continue
+			}
+			idx := r.fromIdx
+			cnt := simCnt[idx]
+			simCnt[idx] = cnt + 1
+			if cnt%2 == 0 {
+				apex := max(float32(25.5), elemSelfRight[idx]+16)
+				next := apex + 10
+				if txt := relLabelText[ei]; txt != "" {
+					lw, _ := measure(txt, c4EdgeSize, false)
+					next = apex + 8 + lw + 10
+				}
+				elemSelfRight[idx] = next
+			} else {
+				apex := max(float32(25.5), elemSelfLeft[idx]+16)
+				next := apex + 10
+				if txt := relLabelText[ei]; txt != "" {
+					lw, _ := measure(txt, c4EdgeSize, false)
+					next = apex + 8 + lw + 10
+				}
+				elemSelfLeft[idx] = next
+			}
+		}
+	}
+
 	// Build top-level layout blocks: each top-level boundary (parent == -1) is one
 	// atomic block whose internal elements are laid out recursively first; every
 	// ungrouped element is its own atomic block.
@@ -347,11 +425,12 @@ func layoutC4(cleanLines []string, lineNos []int, fmTitle string, measure Measur
 		b := boundaries[bIdx]
 		// Direct items inside this boundary: child boundaries + direct elements.
 		type subItem struct {
-			isBound bool
-			idx     int
-			elems   []int
-			w, h    float32
-			x, y    float32
+			isBound           bool
+			idx               int
+			elems             []int
+			w, h              float32
+			leftExt, rightExt float32
+			x, y              float32
 		}
 		var items []subItem
 		elemToSub := make(map[int]int)
@@ -369,7 +448,15 @@ func layoutC4(cleanLines []string, lineNos []int, fmTitle string, measure Measur
 		for _, el := range elems {
 			if el.boundary == bIdx {
 				si := len(items)
-				items = append(items, subItem{isBound: false, idx: el.order, elems: []int{el.order}, w: el.w, h: el.h})
+				items = append(items, subItem{
+					isBound:  false,
+					idx:      el.order,
+					elems:    []int{el.order},
+					w:        el.w,
+					h:        el.h,
+					leftExt:  elemSelfLeft[el.order],
+					rightExt: elemSelfRight[el.order],
+				})
 				elemToSub[el.order] = si
 			}
 		}
@@ -405,17 +492,27 @@ func layoutC4(cleanLines []string, lineNos []int, fmTitle string, measure Measur
 			}
 		}
 
+		itemGap := func(prevID, curID int) float32 {
+			return max(colGap, items[prevID].rightExt+items[curID].leftExt+24)
+		}
+
 		var maxRowW float32
 		rowW := make([]float32, len(rows))
 		rowH := make([]float32, len(rows))
 		for r, ids := range rows {
 			var rw, rh float32
+			if len(ids) > 0 {
+				rw += items[ids[0]].leftExt
+			}
 			for k, id := range ids {
 				if k > 0 {
-					rw += colGap
+					rw += itemGap(ids[k-1], id)
 				}
 				rw += items[id].w
 				rh = max(rh, items[id].h)
+			}
+			if len(ids) > 0 {
+				rw += items[ids[len(ids)-1]].rightExt
 			}
 			rowW[r], rowH[r] = rw, rh
 			maxRowW = max(maxRowW, rw)
@@ -428,9 +525,12 @@ func layoutC4(cleanLines []string, lineNos []int, fmTitle string, measure Measur
 		curY := c4BoundPadTop
 		for r, ids := range rows {
 			curX := c4BoundPadX + (innerW-rowW[r])/2
+			if len(ids) > 0 {
+				curX += items[ids[0]].leftExt
+			}
 			for k, id := range ids {
 				if k > 0 {
-					curX += colGap
+					curX += itemGap(ids[k-1], id)
 				}
 				ix := curX
 				iy := curY + (rowH[r]-items[id].h)/2
@@ -624,32 +724,54 @@ func layoutC4(cleanLines []string, lineNos []int, fmTitle string, measure Measur
 	effH := make([]float32, len(blocks))
 	leftPad := make([]float32, len(blocks))
 	for bi, blk := range blocks {
+		var selfL, selfR float32
+		if !blk.isBound {
+			selfL = elemSelfLeft[blk.elemIdx]
+			selfR = elemSelfRight[blk.elemIdx]
+		}
 		effW[bi] = blk.w
 		effH[bi] = blk.h
 		if sinks := leftColOf[bi]; len(sinks) > 0 {
-			var maxSW, sumSH float32
+			var maxSW, sumSH, maxSR float32
 			for k, si := range sinks {
-				maxSW = max(maxSW, blocks[si].w)
+				sL, sR := float32(0), float32(0)
+				if !blocks[si].isBound {
+					sL = elemSelfLeft[blocks[si].elemIdx]
+					sR = elemSelfRight[blocks[si].elemIdx]
+				}
+				maxSW = max(maxSW, blocks[si].w+sL)
+				maxSR = max(maxSR, sR)
 				if k > 0 {
 					sumSH += 44
 				}
 				sumSH += blocks[si].h
 			}
-			leftPad[bi] = maxSW + leftGap
+			leftPad[bi] = maxSW + max(leftGap, maxSR+selfL+24)
 			effW[bi] += leftPad[bi]
 			effH[bi] = max(effH[bi], sumSH)
+		} else if selfL > 0 {
+			leftPad[bi] = selfL
+			effW[bi] += selfL
 		}
 		if sinks := rightColOf[bi]; len(sinks) > 0 {
-			var maxSW, sumSH float32
+			var maxSW, sumSH, maxSL float32
 			for k, si := range sinks {
-				maxSW = max(maxSW, blocks[si].w)
+				sL, sR := float32(0), float32(0)
+				if !blocks[si].isBound {
+					sL = elemSelfLeft[blocks[si].elemIdx]
+					sR = elemSelfRight[blocks[si].elemIdx]
+				}
+				maxSW = max(maxSW, blocks[si].w+sR)
+				maxSL = max(maxSL, sL)
 				if k > 0 {
 					sumSH += 44
 				}
 				sumSH += blocks[si].h
 			}
-			effW[bi] += rightGap + maxSW
+			effW[bi] += max(rightGap, selfR+maxSL+24) + maxSW
 			effH[bi] = max(effH[bi], sumSH)
+		} else if selfR > 0 {
+			effW[bi] += selfR
 		}
 	}
 
@@ -727,14 +849,31 @@ func layoutC4(cleanLines []string, lineNos []int, fmTitle string, measure Measur
 			shiftC4TopBlock(blk, bx, by, elems, boundaries)
 
 			if sinks := leftColOf[bi]; len(sinks) > 0 {
-				var maxSW float32
+				var maxSW, maxSR float32
 				for _, si := range sinks {
 					maxSW = max(maxSW, blocks[si].w)
+					if !blocks[si].isBound {
+						maxSR = max(maxSR, elemSelfRight[blocks[si].elemIdx])
+					}
 				}
-				placeSideSinks(bi, blk, sinks, bx-leftGap-maxSW, by)
+				selfL := float32(0)
+				if !blk.isBound {
+					selfL = elemSelfLeft[blk.elemIdx]
+				}
+				placeSideSinks(bi, blk, sinks, bx-max(leftGap, maxSR+selfL+24)-maxSW, by)
 			}
 			if sinks := rightColOf[bi]; len(sinks) > 0 {
-				placeSideSinks(bi, blk, sinks, bx+blk.w+rightGap, by)
+				var maxSL float32
+				for _, si := range sinks {
+					if !blocks[si].isBound {
+						maxSL = max(maxSL, elemSelfLeft[blocks[si].elemIdx])
+					}
+				}
+				selfR := float32(0)
+				if !blk.isBound {
+					selfR = elemSelfRight[blk.elemIdx]
+				}
+				placeSideSinks(bi, blk, sinks, bx+blk.w+max(rightGap, selfR+maxSL+24), by)
 			}
 			curX += effW[bi]
 		}
@@ -775,10 +914,10 @@ func layoutC4(cleanLines []string, lineNos []int, fmTitle string, measure Measur
 	// Compute tight diagram bounds and normalize into positive coordinates.
 	minX, minY := float32(1e9), float32(1e9)
 	maxX, maxY := float32(-1e9), float32(-1e9)
-	for _, el := range elems {
-		minX = min(minX, el.x)
+	for i, el := range elems {
+		minX = min(minX, el.x-elemSelfLeft[i]-8)
 		minY = min(minY, el.y)
-		maxX = max(maxX, el.x+el.w)
+		maxX = max(maxX, el.x+el.w+elemSelfRight[i]+8)
 		maxY = max(maxY, el.y+el.h)
 	}
 	for _, b := range boundaries {

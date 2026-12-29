@@ -3,6 +3,7 @@ package mermaid
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"unicode"
@@ -181,8 +182,11 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 
 	inClass := -1
 	inClassLine := 0
+	lastClassIdx := -1
+	lastClassLine := 0
 	curNS := ""
 	curNSLine := 0
+	pendingNSBrace := false
 	inAccDescr := false
 	noteSeq := 0
 
@@ -208,10 +212,9 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 				inClass = -1
 				continue
 			}
-			closeHere := false
-			if strings.HasSuffix(t, "}") && !clsHasUnclosedQuote(t[:len(t)-1]) {
-				closeHere = true
-				t = strings.TrimSpace(t[:len(t)-1])
+			bodyPart, closeHere := clsStripClosingBrace(t)
+			if closeHere {
+				t = bodyPart
 			}
 			if t != "" {
 				for _, part := range splitSemicolons(t) {
@@ -223,6 +226,22 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 			}
 			continue
 		}
+
+		// Standalone opening brace on the next line after `class Foo` or `namespace Foo`.
+		if t == "{" {
+			if lastClassIdx >= 0 {
+				inClass = lastClassIdx
+				inClassLine = lastClassLine
+				lastClassIdx = -1
+				continue
+			}
+			if pendingNSBrace {
+				pendingNSBrace = false
+				continue
+			}
+		}
+		lastClassIdx = -1
+		pendingNSBrace = false
 
 		// Closing a namespace { ... } block.
 		if t == "}" && curNS != "" {
@@ -255,6 +274,7 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 			continue
 		case strings.HasPrefix(low, "namespace") && (len(t) == 9 || t[9] == ' ' || t[9] == '\t'):
 			rest := strings.TrimSpace(t[9:])
+			hasBrace := strings.HasSuffix(rest, "{")
 			rest = strings.TrimSuffix(rest, "{")
 			nsName := unquoteMermaidText(strings.TrimSpace(rest))
 			if nsName == "" {
@@ -263,6 +283,7 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 			ensureNS(nsName)
 			curNS = nsName
 			curNSLine = lineNo
+			pendingNSBrace = !hasBrace
 			continue
 		case strings.HasPrefix(low, "note "):
 			noteSeq++
@@ -306,7 +327,7 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 
 		// Class declaration: class Name["Label"] { ... } or class Name
 		if strings.HasPrefix(low, "class ") {
-			id, disp, inlineBody, opensBlock, err := parseClassDecl(t[6:])
+			id, disp, inlineBody, hasBrace, opensBlock, err := parseClassDecl(t[6:])
 			if err != nil {
 				return Diagram{}, fmt.Errorf("line %d: %w", lineNo, err)
 			}
@@ -317,6 +338,9 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 			if opensBlock {
 				inClass = idx
 				inClassLine = lineNo
+			} else if !hasBrace {
+				lastClassIdx = idx
+				lastClassLine = lineNo
 			}
 			continue
 		}
@@ -411,6 +435,102 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 		}
 	}
 
+	// Precompute exact per-node self-loop extents (left, right, top, bottom beyond card edges)
+	// so adjacent sibling cards and cross-rank neighbors never collide with multi-ring self-loops.
+	selfLeft := make([]float32, len(nodes))
+	selfRight := make([]float32, len(nodes))
+	selfTop := make([]float32, len(nodes))
+	selfBot := make([]float32, len(nodes))
+	{
+		simCnt := make([]int, len(nodes))
+		simTopHalfW := make([]float32, len(nodes))
+		simBotHalfW := make([]float32, len(nodes))
+		for _, rel := range rels {
+			if rel.fromIdx != rel.toIdx {
+				continue
+			}
+			idx := rel.fromIdx
+			a := nodes[idx]
+			cnt := simCnt[idx]
+			simCnt[idx] = cnt + 1
+			ring := cnt / 2
+			var cardW, cardH float32
+			if rel.cardFrom != "" {
+				cw, ch := measure(rel.cardFrom, clsCardSize, false)
+				cardW, cardH = max(cardW, cw+12), max(cardH, ch+8)
+			}
+			if rel.cardTo != "" {
+				cw, ch := measure(rel.cardTo, clsCardSize, false)
+				cardW, cardH = max(cardW, cw+12), max(cardH, ch+8)
+			}
+			if horizontal {
+				xFrac := max(float32(0.18), float32(0.32)-float32(ring)*0.07)
+				a0 := a.w * (0.5 - xFrac)
+				if cnt%2 == 0 {
+					prevExt := selfTop[idx]
+					apex := max(float32(21), prevExt+14)
+					reach := apex / 0.75
+					cSpan := a0
+					if ring > 0 && simTopHalfW[idx] > 0 {
+						cSpan = max(cSpan, cubicClearControlSpan(a0, reach, simTopHalfW[idx]+10, prevExt))
+					}
+					halfX := max(cubicMaxHalfSpan(a0, cSpan), a0+cardW)
+					if rel.label != "" {
+						lw, lh := measure(rel.label, clsEdgeSize, false)
+						halfX = max(halfX, lw/2+8)
+						selfTop[idx] = apex + 4 + lh + 8
+						simTopHalfW[idx] = max(simTopHalfW[idx], lw/2+6)
+					} else {
+						selfTop[idx] = max(apex+8, cardH+12)
+					}
+					if over := halfX - a.w/2; over > 0 {
+						selfLeft[idx] = max(selfLeft[idx], over)
+						selfRight[idx] = max(selfRight[idx], over)
+					}
+				} else {
+					prevExt := selfBot[idx]
+					apex := max(float32(21), prevExt+14)
+					reach := apex / 0.75
+					cSpan := a0
+					if ring > 0 && simBotHalfW[idx] > 0 {
+						cSpan = max(cSpan, cubicClearControlSpan(a0, reach, simBotHalfW[idx]+10, prevExt))
+					}
+					halfX := max(cubicMaxHalfSpan(a0, cSpan), a0+cardW)
+					if rel.label != "" {
+						lw, lh := measure(rel.label, clsEdgeSize, false)
+						halfX = max(halfX, lw/2+8)
+						selfBot[idx] = apex + 4 + lh + 8
+						simBotHalfW[idx] = max(simBotHalfW[idx], lw/2+6)
+					} else {
+						selfBot[idx] = max(apex+8, cardH+12)
+					}
+					if over := halfX - a.w/2; over > 0 {
+						selfLeft[idx] = max(selfLeft[idx], over)
+						selfRight[idx] = max(selfRight[idx], over)
+					}
+				}
+			} else {
+				if cnt%2 == 0 {
+					apex := max(float32(21), selfRight[idx]+14)
+					next := max(apex+8, cardW+18)
+					if rel.label != "" {
+						lw, _ := measure(rel.label, clsEdgeSize, false)
+						next = max(next, apex+6+lw+8)
+					}
+					selfRight[idx] = next
+				} else {
+					apex := max(float32(21), selfLeft[idx]+14)
+					next := max(apex+8, cardW+18)
+					if rel.label != "" {
+						lw, _ := measure(rel.label, clsEdgeSize, false)
+						next = max(next, apex+6+lw+8)
+					}
+					selfLeft[idx] = next
+				}
+			}
+		}
+	}
+
 	// Compute required gap between adjacent ranks & adjacent columns.
 	rankGap := make([]float32, maxRank)
 	for r := 0; r < maxRank; r++ {
@@ -427,6 +547,16 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 					g = max(g, edgeMetrics[ei].h+48)
 				}
 			}
+		}
+		if horizontal {
+			var maxRightPrev, maxLeftNext float32
+			for _, nd := range ranks[r] {
+				maxRightPrev = max(maxRightPrev, selfRight[nd.order])
+			}
+			for _, nd := range ranks[r+1] {
+				maxLeftNext = max(maxLeftNext, selfLeft[nd.order])
+			}
+			g = max(g, maxRightPrev+maxLeftNext+28)
 		}
 		rankGap[r] = g
 	}
@@ -470,12 +600,15 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 		g := clsMinGapX
 		if horizontal {
 			g = 46
+			g = max(g, selfBot[a.order]+selfTop[b.order]+24)
+		} else {
+			g = max(g, selfRight[a.order]+selfLeft[b.order]+24)
 		}
 		if a.namespace != b.namespace {
 			if horizontal {
-				g = max(g, clsNSPadTop+clsNSPadBot+20)
+				g = max(g, selfBot[a.order]+selfTop[b.order]+clsNSPadTop+clsNSPadBot+20)
 			} else {
-				g = max(g, clsNSPadX*2+26)
+				g = max(g, selfRight[a.order]+selfLeft[b.order]+clsNSPadX*2+26)
 			}
 		}
 		for ei, rel := range rels {
@@ -589,26 +722,12 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 		maxX = max(maxX, ns.x+ns.w)
 		maxY = max(maxY, ns.y+ns.h)
 	}
-	// Reserve room for self-loops (top edge in horizontal mode, right edge in vertical mode).
-	for _, rel := range rels {
-		if rel.fromIdx == rel.toIdx {
-			nd := nodes[rel.fromIdx]
-			if horizontal {
-				loopTop := nd.y - 42
-				if rel.label != "" {
-					_, lh := measure(rel.label, clsEdgeSize, false)
-					loopTop -= lh + 6
-				}
-				minY = min(minY, loopTop)
-			} else {
-				loopRight := nd.x + nd.w + 46
-				if rel.label != "" {
-					lw, _ := measure(rel.label, clsEdgeSize, false)
-					loopRight += lw + 12
-				}
-				maxX = max(maxX, loopRight)
-			}
-		}
+	// Reserve room for all self-loops on every side of their nodes.
+	for i, nd := range nodes {
+		minX = min(minX, nd.x-selfLeft[i]-8)
+		maxX = max(maxX, nd.x+nd.w+selfRight[i]+8)
+		minY = min(minY, nd.y-selfTop[i]-8)
+		maxY = max(maxY, nd.y+nd.h+selfBot[i]+8)
 	}
 
 	var titleW, titleH float32
@@ -733,6 +852,15 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 	edgeSegs := make([][][2][2]float32, len(rels))
 	var usedPorts [][2]float32
 
+	type selfCardInfo struct {
+		ei             int
+		pathID         int
+		p0, p3         [2]float32
+		uStart, uEnd   [2]float32
+		outFrom, outTo float32 // preferred perpendicular sign (+1 or -1) pointing outside the loop
+	}
+	var selfCardEdges []selfCardInfo
+
 	loopCounts := make(map[int]int)
 	loopTopExt := make(map[int]float32)
 	loopBotExt := make(map[int]float32)
@@ -759,14 +887,16 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 			x0 := a.x + a.w*xFrac
 			x1 := a.x + a.w*(1-xFrac)
 			midX := (x0 + x1) / 2
+			a0 := (x1 - x0) / 2
 			var verbs []PathVerb
 			if topSide {
-				apex := max(float32(21), loopTopExt[rel.fromIdx]+14)
+				prevExt := loopTopExt[rel.fromIdx]
+				apex := max(float32(21), prevExt+14)
 				reach := apex / 0.75
 				y0 := a.y
 				cx0, cx1 := x0, x1
 				if ring > 0 && loopTopHalfW[rel.fromIdx] > 0 {
-					pad := loopTopHalfW[rel.fromIdx] + 14
+					pad := cubicClearControlSpan(a0, reach, loopTopHalfW[rel.fromIdx]+10, prevExt)
 					cx0 = min(cx0, midX-pad)
 					cx1 = max(cx1, midX+pad)
 				}
@@ -784,7 +914,8 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 				usedPorts = append(usedPorts, [2]float32{x0, y0}, [2]float32{x1, y0})
 				appendClassMarker(&d, rel.leftEnd, x0, y0, 0, 1, pathID)
 				appendClassMarker(&d, rel.rightEnd, x1, y0, 0, 1, pathID)
-				hardBaseObs = append(hardBaseObs, detourRect{min(x0, cx0) - 6, y0 - apex - 6, max(x1, cx1) + 6, y0})
+				halfX := cubicMaxHalfSpan(a0, max(a0, (cx1-cx0)/2))
+				hardBaseObs = append(hardBaseObs, detourRect{midX - halfX - 6, y0 - apex - 6, midX + halfX + 6, y0})
 				nextExt := apex + 8
 				if rel.label != "" {
 					lw, lh := measure(rel.label, clsEdgeSize, false)
@@ -807,13 +938,23 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 					loopTopHalfW[rel.fromIdx] = max(loopTopHalfW[rel.fromIdx], lw/2+6)
 				}
 				loopTopExt[rel.fromIdx] = nextExt
+				if rel.cardFrom != "" || rel.cardTo != "" {
+					// uInto = (0, 1) -> perp p = (-1, 0) (left). Left of x0 is +1, right of x1 is -1.
+					selfCardEdges = append(selfCardEdges, selfCardInfo{
+						ei: ei, pathID: pathID,
+						p0: [2]float32{x0, y0}, p3: [2]float32{x1, y0},
+						uStart: [2]float32{0, 1}, uEnd: [2]float32{0, 1},
+						outFrom: 1, outTo: -1,
+					})
+				}
 			} else {
-				apex := max(float32(21), loopBotExt[rel.fromIdx]+14)
+				prevExt := loopBotExt[rel.fromIdx]
+				apex := max(float32(21), prevExt+14)
 				reach := apex / 0.75
 				y0 := a.y + a.h
 				cx0, cx1 := x0, x1
 				if ring > 0 && loopBotHalfW[rel.fromIdx] > 0 {
-					pad := loopBotHalfW[rel.fromIdx] + 14
+					pad := cubicClearControlSpan(a0, reach, loopBotHalfW[rel.fromIdx]+10, prevExt)
 					cx0 = min(cx0, midX-pad)
 					cx1 = max(cx1, midX+pad)
 				}
@@ -831,7 +972,8 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 				usedPorts = append(usedPorts, [2]float32{x0, y0}, [2]float32{x1, y0})
 				appendClassMarker(&d, rel.leftEnd, x0, y0, 0, -1, pathID)
 				appendClassMarker(&d, rel.rightEnd, x1, y0, 0, -1, pathID)
-				hardBaseObs = append(hardBaseObs, detourRect{min(x0, cx0) - 6, y0, max(x1, cx1) + 6, y0 + apex + 6})
+				halfX := cubicMaxHalfSpan(a0, max(a0, (cx1-cx0)/2))
+				hardBaseObs = append(hardBaseObs, detourRect{midX - halfX - 6, y0, midX + halfX + 6, y0 + apex + 6})
 				nextExt := apex + 8
 				if rel.label != "" {
 					lw, lh := measure(rel.label, clsEdgeSize, false)
@@ -854,6 +996,15 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 					loopBotHalfW[rel.fromIdx] = max(loopBotHalfW[rel.fromIdx], lw/2+6)
 				}
 				loopBotExt[rel.fromIdx] = nextExt
+				if rel.cardFrom != "" || rel.cardTo != "" {
+					// uInto = (0, -1) -> perp p = (1, 0) (right). Left of x0 is -1, right of x1 is +1.
+					selfCardEdges = append(selfCardEdges, selfCardInfo{
+						ei: ei, pathID: pathID,
+						p0: [2]float32{x0, y0}, p3: [2]float32{x1, y0},
+						uStart: [2]float32{0, -1}, uEnd: [2]float32{0, -1},
+						outFrom: -1, outTo: 1,
+					})
+				}
 			}
 			edgeSegs[ei] = sampleEdgeSegments(verbs)
 			continue
@@ -867,14 +1018,16 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 		y0 := a.y + a.h*yFrac
 		y1 := a.y + a.h*(1-yFrac)
 		midY := (y0 + y1) / 2
+		a0 := (y1 - y0) / 2
 		var verbs []PathVerb
 		if rightSide {
-			apex := max(float32(21), loopRightExt[rel.fromIdx]+14)
+			prevExt := loopRightExt[rel.fromIdx]
+			apex := max(float32(21), prevExt+14)
 			reach := apex / 0.75
 			x0 := a.x + a.w
 			cy0, cy1 := y0, y1
 			if ring > 0 && loopRightHalfH[rel.fromIdx] > 0 {
-				pad := loopRightHalfH[rel.fromIdx] + 16
+				pad := cubicClearControlSpan(a0, reach, loopRightHalfH[rel.fromIdx]+8, prevExt)
 				cy0 = min(cy0, midY-pad)
 				cy1 = max(cy1, midY+pad)
 			}
@@ -892,7 +1045,8 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 			usedPorts = append(usedPorts, [2]float32{x0, y0}, [2]float32{x0, y1})
 			appendClassMarker(&d, rel.leftEnd, x0, y0, -1, 0, pathID)
 			appendClassMarker(&d, rel.rightEnd, x0, y1, -1, 0, pathID)
-			hardBaseObs = append(hardBaseObs, detourRect{x0, min(y0, cy0) - 6, x0 + apex + 6, max(y1, cy1) + 6})
+			halfY := cubicMaxHalfSpan(a0, max(a0, (cy1-cy0)/2))
+			hardBaseObs = append(hardBaseObs, detourRect{x0, midY - halfY - 6, x0 + apex + 6, midY + halfY + 6})
 			nextExt := apex + 8
 			if rel.label != "" {
 				lw, lh := measure(rel.label, clsEdgeSize, false)
@@ -915,13 +1069,23 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 				loopRightHalfH[rel.fromIdx] = max(loopRightHalfH[rel.fromIdx], lh/2+4)
 			}
 			loopRightExt[rel.fromIdx] = nextExt
+			if rel.cardFrom != "" || rel.cardTo != "" {
+				// uInto = (-1, 0) -> perp p = (0, -1) (up). Above y0 is +1, below y1 is -1.
+				selfCardEdges = append(selfCardEdges, selfCardInfo{
+					ei: ei, pathID: pathID,
+					p0: [2]float32{x0, y0}, p3: [2]float32{x0, y1},
+					uStart: [2]float32{-1, 0}, uEnd: [2]float32{-1, 0},
+					outFrom: 1, outTo: -1,
+				})
+			}
 		} else {
-			apex := max(float32(21), loopLeftExt[rel.fromIdx]+14)
+			prevExt := loopLeftExt[rel.fromIdx]
+			apex := max(float32(21), prevExt+14)
 			reach := apex / 0.75
 			x0 := a.x
 			cy0, cy1 := y0, y1
 			if ring > 0 && loopLeftHalfH[rel.fromIdx] > 0 {
-				pad := loopLeftHalfH[rel.fromIdx] + 16
+				pad := cubicClearControlSpan(a0, reach, loopLeftHalfH[rel.fromIdx]+8, prevExt)
 				cy0 = min(cy0, midY-pad)
 				cy1 = max(cy1, midY+pad)
 			}
@@ -939,7 +1103,8 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 			usedPorts = append(usedPorts, [2]float32{x0, y0}, [2]float32{x0, y1})
 			appendClassMarker(&d, rel.leftEnd, x0, y0, 1, 0, pathID)
 			appendClassMarker(&d, rel.rightEnd, x0, y1, 1, 0, pathID)
-			hardBaseObs = append(hardBaseObs, detourRect{x0 - apex - 6, min(y0, cy0) - 6, x0, max(y1, cy1) + 6})
+			halfY := cubicMaxHalfSpan(a0, max(a0, (cy1-cy0)/2))
+			hardBaseObs = append(hardBaseObs, detourRect{x0 - apex - 6, midY - halfY - 6, x0, midY + halfY + 6})
 			nextExt := apex + 8
 			if rel.label != "" {
 				lw, lh := measure(rel.label, clsEdgeSize, false)
@@ -962,6 +1127,15 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 				loopLeftHalfH[rel.fromIdx] = max(loopLeftHalfH[rel.fromIdx], lh/2+4)
 			}
 			loopLeftExt[rel.fromIdx] = nextExt
+			if rel.cardFrom != "" || rel.cardTo != "" {
+				// uInto = (1, 0) -> perp p = (0, 1) (down). Above y0 is -1, below y1 is +1.
+				selfCardEdges = append(selfCardEdges, selfCardInfo{
+					ei: ei, pathID: pathID,
+					p0: [2]float32{x0, y0}, p3: [2]float32{x0, y1},
+					uStart: [2]float32{1, 0}, uEnd: [2]float32{1, 0},
+					outFrom: -1, outTo: 1,
+				})
+			}
 		}
 		edgeSegs[ei] = sampleEdgeSegments(verbs)
 	}
@@ -1204,6 +1378,44 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 		}
 		return out
 	}
+	for _, sc := range selfCardEdges {
+		rel := rels[sc.ei]
+		allOther := otherEdgeSegs(-1) // avoid all edge curves including the self-loop's own arc
+		if rel.cardFrom != "" {
+			cw, ch := measure(rel.cardFrom, clsCardSize, false)
+			cx, cy := placeClassCardLabelClearDir(sc.p0, sc.uStart, sc.outFrom, cw, ch, blockedBoxes, allOther)
+			d.Labels = append(d.Labels, LabelOp{
+				Text:  rel.cardFrom,
+				X:     cx,
+				Y:     cy,
+				W:     cw + 2,
+				H:     ch,
+				Size:  clsCardSize,
+				Align: 0,
+				Pill:  true,
+				Ink:   Ink{Kind: InkMuted},
+				Path:  sc.pathID,
+			})
+			blockedBoxes = append(blockedBoxes, [4]float32{cx - 4, cy - 2, cx + cw + 6, cy + ch + 2})
+		}
+		if rel.cardTo != "" {
+			cw, ch := measure(rel.cardTo, clsCardSize, false)
+			cx, cy := placeClassCardLabelClearDir(sc.p3, sc.uEnd, sc.outTo, cw, ch, blockedBoxes, allOther)
+			d.Labels = append(d.Labels, LabelOp{
+				Text:  rel.cardTo,
+				X:     cx,
+				Y:     cy,
+				W:     cw + 2,
+				H:     ch,
+				Size:  clsCardSize,
+				Align: 0,
+				Pill:  true,
+				Ink:   Ink{Kind: InkMuted},
+				Path:  sc.pathID,
+			})
+			blockedBoxes = append(blockedBoxes, [4]float32{cx - 4, cy - 2, cx + cw + 6, cy + ch + 2})
+		}
+	}
 	for _, info := range routedEdges {
 		rel := rels[info.ei]
 		if rel.cardFrom == "" && rel.cardTo == "" {
@@ -1241,6 +1453,44 @@ func layoutClassDiagram(cleanLines []string, lineNos []int, fmTitle string, meas
 				Pill:  true,
 				Ink:   Ink{Kind: InkMuted},
 				Path:  info.pathID,
+			})
+			blockedBoxes = append(blockedBoxes, [4]float32{cx - 4, cy - 2, cx + cw + 6, cy + ch + 2})
+		}
+	}
+	for _, sc := range selfCardEdges {
+		rel := rels[sc.ei]
+		allOther := otherEdgeSegs(-1) // avoid all edge curves including the self-loop's own arc
+		if rel.cardFrom != "" {
+			cw, ch := measure(rel.cardFrom, clsCardSize, false)
+			cx, cy := placeClassCardLabelClearDir(sc.p0, sc.uStart, sc.outFrom, cw, ch, blockedBoxes, allOther)
+			d.Labels = append(d.Labels, LabelOp{
+				Text:  rel.cardFrom,
+				X:     cx,
+				Y:     cy,
+				W:     cw + 2,
+				H:     ch,
+				Size:  clsCardSize,
+				Align: 0,
+				Pill:  true,
+				Ink:   Ink{Kind: InkMuted},
+				Path:  sc.pathID,
+			})
+			blockedBoxes = append(blockedBoxes, [4]float32{cx - 4, cy - 2, cx + cw + 6, cy + ch + 2})
+		}
+		if rel.cardTo != "" {
+			cw, ch := measure(rel.cardTo, clsCardSize, false)
+			cx, cy := placeClassCardLabelClearDir(sc.p3, sc.uEnd, sc.outTo, cw, ch, blockedBoxes, allOther)
+			d.Labels = append(d.Labels, LabelOp{
+				Text:  rel.cardTo,
+				X:     cx,
+				Y:     cy,
+				W:     cw + 2,
+				H:     ch,
+				Size:  clsCardSize,
+				Align: 0,
+				Pill:  true,
+				Ink:   Ink{Kind: InkMuted},
+				Path:  sc.pathID,
 			})
 			blockedBoxes = append(blockedBoxes, [4]float32{cx - 4, cy - 2, cx + cw + 6, cy + ch + 2})
 		}
@@ -1770,9 +2020,16 @@ func appendClassMarker(d *Diagram, kind clsEndKind, tipX, tipY, ux, uy float32, 
 }
 
 func placeClassCardLabelClear(anchor, uInto [2]float32, w, h float32, blocked [][4]float32, otherSegs [][2][2]float32) (float32, float32) {
+	return placeClassCardLabelClearDir(anchor, uInto, 1, w, h, blocked, otherSegs)
+}
+
+func placeClassCardLabelClearDir(anchor, uInto [2]float32, prefSign, w, h float32, blocked [][4]float32, otherSegs [][2][2]float32) (float32, float32) {
 	// Step away from the card border along -uInto, offset perpendicularly to clear our
 	// own shaft, and search nearby positions that avoid cards, other labels, and other edges.
-	px, py := -uInto[1], uInto[0]
+	if prefSign == 0 {
+		prefSign = 1
+	}
+	px, py := -uInto[1]*prefSign, uInto[0]*prefSign
 	hitsBlocked := func(x, y float32) bool {
 		x0, y0, x1, y1 := x-3, y-2, x+w+3, y+h+2
 		for _, r := range blocked {
@@ -1964,16 +2221,17 @@ func formatClassGenerics(s string) string {
 	return b.String()
 }
 
-func parseClassDecl(rest string) (id, display, inlineBody string, opensBlock bool, err error) {
+func parseClassDecl(rest string) (id, display, inlineBody string, hasBrace, opensBlock bool, err error) {
 	s := strings.TrimSpace(rest)
 	if s == "" {
-		return "", "", "", false, errors.New("class declaration requires a name")
+		return "", "", "", false, false, errors.New("class declaration requires a name")
 	}
 	if brace := strings.IndexByte(s, '{'); brace >= 0 {
+		hasBrace = true
 		head := strings.TrimSpace(s[:brace])
 		after := strings.TrimSpace(s[brace+1:])
-		if strings.HasSuffix(after, "}") {
-			inlineBody = strings.TrimSpace(after[:len(after)-1])
+		if body, closed := clsStripClosingBrace(after); closed {
+			inlineBody = body
 		} else {
 			inlineBody = after
 			opensBlock = true
@@ -1992,9 +2250,80 @@ func parseClassDecl(rest string) (id, display, inlineBody string, opensBlock boo
 		id = normalizeClassID(s)
 	}
 	if id == "" {
-		return "", "", "", false, errors.New("class declaration has empty name")
+		return "", "", "", false, false, errors.New("class declaration has empty name")
 	}
-	return id, display, inlineBody, opensBlock, nil
+	return id, display, inlineBody, hasBrace, opensBlock, nil
+}
+
+// clsStripClosingBrace strips an unmatched trailing '}' outside double quotes so
+// inline Go type literals such as `interface{}` or `struct{}` do not prematurely
+// terminate an enclosing `class { ... }` block.
+func clsStripClosingBrace(s string) (string, bool) {
+	inQ := false
+	depth := 0
+	lastUnmatched := -1
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '"' && (i == 0 || s[i-1] != '\\') {
+			inQ = !inQ
+			continue
+		}
+		if inQ {
+			continue
+		}
+		switch c {
+		case '{':
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
+			} else {
+				lastUnmatched = i
+			}
+		}
+	}
+	if lastUnmatched >= 0 && strings.TrimSpace(s[lastUnmatched+1:]) == "" {
+		return strings.TrimSpace(s[:lastUnmatched]), true
+	}
+	return s, false
+}
+
+// cubicClearControlSpan computes the symmetric cubic Bezier control-point half-span c
+// needed so a self-loop starting/ending at ±a0 with normal control height reach stays
+// at least clearSpan away from the centerline throughout the inner loop depth clearDepth.
+func cubicClearControlSpan(a0, reach, clearSpan, clearDepth float32) float32 {
+	if clearSpan <= 0 || reach <= 1 {
+		return a0
+	}
+	need := clearSpan + 14
+	eval := func(depth float32) float32 {
+		u := clamp32(depth/(3*reach), 0.04, 0.235)
+		s := 1 - 4*u
+		root := float32(math.Sqrt(float64(s)))
+		return (clearSpan/root - s*a0) / (3 * u)
+	}
+	hi := min(clearDepth, reach*0.70)
+	lo := max(float32(14), hi-24)
+	return max(need, max(eval(hi), eval(lo)))
+}
+
+// cubicMaxHalfSpan returns the maximum lateral half-extent of a symmetric cubic
+// Bezier loop with endpoint half-span a0 and control-point half-span c.
+func cubicMaxHalfSpan(a0, c float32) float32 {
+	if c <= a0 {
+		return a0
+	}
+	// Peak lateral excursion occurs inside t in (0.12, 0.30); sample finely for exactness.
+	best := a0
+	for k := 1; k <= 12; k++ {
+		t := float32(k) * 0.035
+		u := 1 - t
+		x := u*u*u*(-a0) + 3*u*u*t*(-c) + 3*u*t*t*c + t*t*t*a0
+		if ax := abs32(x); ax > best {
+			best = ax
+		}
+	}
+	return best
 }
 
 func parseClassMember(raw string) (clsMember, bool) {

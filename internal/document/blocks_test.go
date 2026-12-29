@@ -446,3 +446,82 @@ func TestWordGoal(t *testing.T) {
 		t.Fatal("undo")
 	}
 }
+
+func TestToggleSummaryPreservesInlineCommentsAndImagesAcrossEdits(t *testing.T) {
+	child := NewBlock("paragraph", "body")
+	e := makeToggleDoc(false, child)
+	tg := e.Doc.Blocks[0]
+	tg.Runs = []Run{
+		{Text: "标题"},
+		InlineImageRun(InlineImage{URL: "badge.png", Alt: "徽章"}, Style{}),
+	}
+	tg.Comments = []InlineComment{{Offset: 2, Text: "<!-- summary-note -->"}}
+	if err := e.Doc.Validate(); err != nil {
+		t.Fatalf("initial toggle with inline image & comment invalid: %v", err)
+	}
+	// Trigger a structural Engine.Edit elsewhere in the document.
+	e.FocusBlock(e.Doc.Blocks[1].ID)
+	e.Insert(NewBlock("paragraph", "tail"))
+	if err := e.Doc.Validate(); err != nil {
+		t.Fatalf("after structural edit: %v", err)
+	}
+	if len(tg.Comments) != 1 || tg.Comments[0].Text != "<!-- summary-note -->" {
+		t.Fatalf("dropStrayColors stripped toggle summary comments: %+v", tg.Comments)
+	}
+	if len(tg.Runs) != 2 || !tg.Runs[1].IsImage() || tg.Runs[1].Image.URL != "badge.png" {
+		t.Fatalf("dropStrayColors stripped toggle summary inline image: %+v", tg.Runs)
+	}
+}
+
+func TestToggleCrossBoundarySelectionReplace(t *testing.T) {
+	// 1. Selection from toggle summary across all its children into a following top-level paragraph
+	// must discard the covered toggle children instead of leaving them hidden inside the toggle.
+	c1 := NewBlock("paragraph", "子块一")
+	c2 := NewBlock("paragraph", "子块二")
+	e := makeToggleDoc(false, c1, c2) // Blocks[0] = Toggle("折叠标题", [c1, c2]), Blocks[1] = P("尾部段落")
+	leaves := e.Doc.Leaves()
+	// Select from after "折叠" in toggle summary to after "尾部" in trailing paragraph.
+	e.Replace(leaves[0].Start+2, leaves[3].Start+2, "-")
+	if err := e.Doc.Validate(); err != nil {
+		t.Fatalf("case 1 validate: %v", err)
+	}
+	if len(e.Doc.Blocks) != 1 || e.Doc.Blocks[0].Kind != "toggle" || e.Doc.Blocks[0].Text() != "折叠-ter" || len(e.Doc.Blocks[0].Children) != 0 {
+		t.Fatalf("case 1 unexpected blocks: len=%d b0=%+v children=%d", len(e.Doc.Blocks), e.Doc.Blocks[0], len(e.Doc.Blocks[0].Children))
+	}
+
+	// 2. Selection from preceding paragraph into a toggle summary (without touching toggle's children)
+	// must unwrap and preserve the unselected children after the merged paragraph.
+	d2 := New()
+	pBefore := NewBlock("paragraph", "前言内容")
+	tg2 := NewBlock("toggle", "折叠标题")
+	tg2.Indent = 1
+	keepChild := NewBlock("paragraph", "未选中的子块")
+	tg2.Children = []*Block{keepChild}
+	d2.Blocks = []*Block{pBefore, tg2}
+	e2 := NewEngine(d2)
+	l2 := e2.Doc.Leaves()
+	e2.Replace(l2[0].Start+2, l2[1].Start+2, "+")
+	if err := e2.Doc.Validate(); err != nil {
+		t.Fatalf("case 2 validate: %v", err)
+	}
+	if len(e2.Doc.Blocks) != 2 || e2.Doc.Blocks[0].Text() != "前言+标题" || e2.Doc.Blocks[1].Text() != "未选中的子块" || e2.Doc.Blocks[1].Indent != 1 {
+		t.Fatalf("case 2 lost or mis-indented unselected toggle child: %+v", e2.Doc.Blocks)
+	}
+
+	// 3. Selection from toggle summary into its second child across a text child, an image, and a rule
+	// must remove the fully covered intermediate children cleanly.
+	imgChild := NewBlock("image", "")
+	imgChild.URL = "pic.png"
+	ruleChild := NewBlock("rule", "")
+	e3 := makeToggleDoc(false, NewBlock("paragraph", "第一行"), imgChild, ruleChild, NewBlock("paragraph", "最后一行"))
+	l3 := e3.Doc.Leaves()
+	// l3: [0]=toggle, [1]="第一行", [2]=img, [3]=rule, [4]="最后一行", [5]="尾部段落"
+	e3.Replace(l3[0].Start+2, l3[4].Start+2, "!")
+	if err := e3.Doc.Validate(); err != nil {
+		t.Fatalf("case 3 validate: %v", err)
+	}
+	tg3 := e3.Doc.Blocks[0]
+	if tg3.Text() != "折叠!" || len(tg3.Children) != 1 || tg3.Children[0].Text() != "一行" {
+		t.Fatalf("case 3 unexpected toggle state: title=%q children=%+v", tg3.Text(), tg3.Children)
+	}
+}
