@@ -109,7 +109,7 @@ type Prefs struct {
 	// PageZoom scales the entire document page proportionally (0.50–2.00);
 	// 0 means 100% (DefaultPageZoom).
 	PageZoom float32 `json:"pageZoom,omitempty"`
-	// DisableWheelZoom leaves modified scrolling to the page without disabling pinch zoom.
+	// DisableWheelZoom turns off both modified wheel and pinch zoom for document pages.
 	DisableWheelZoom bool `json:"disableWheelZoom,omitempty"`
 	// NoAutosave disables background automatic saving so edits stay in memory
 	// until explicitly saved or confirmed when closing.

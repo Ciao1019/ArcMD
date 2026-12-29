@@ -299,7 +299,7 @@ func TestPageZoomPrintingIsolationAndImageResize(t *testing.T) {
 	}
 }
 
-func TestPageZoomDisabledWheelScrollsAndKeepsPinch(t *testing.T) {
+func TestPageZoomDisabledGesturesStillScroll(t *testing.T) {
 	for _, count := range []int{80, virtualizeLeafThreshold + 100} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			e, tt := newTester(strings.Repeat("Scroll me.\n\n", count))
@@ -318,19 +318,25 @@ func TestPageZoomDisabledWheelScrollsAndKeepsPinch(t *testing.T) {
 					}
 				}
 			}
+			tt.HoldModifiers(0)
 			tt.Pinch(at, 1.35)
-			if zoom != 1.35 {
-				t.Fatalf("pinch zoom = %v", zoom)
+			if zoom != 0 {
+				t.Fatalf("disabled pinch zoom = %v", zoom)
 			}
 			// The partial notch from before disabling must not carry over.
 			changeOptions(e, func(o *Options) { o.DisableWheelZoom = false })
 			tt.Wheel(at, 0, 10, true, ui.Cmd)
-			if zoom != 1.35 {
+			if zoom != 0 {
 				t.Fatal("re-enabling wheel zoom reused a stale delta")
 			}
 			tt.Wheel(at, 0, 20, true, ui.Cmd)
 			if zoom != 0.9 {
 				t.Fatalf("re-enabled wheel zoom = %v, want 0.9", zoom)
+			}
+			tt.HoldModifiers(0)
+			tt.Pinch(at, 1.35)
+			if zoom != 1.35 {
+				t.Fatalf("re-enabled pinch zoom = %v", zoom)
 			}
 		})
 	}

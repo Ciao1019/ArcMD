@@ -24,10 +24,7 @@ func TestPageZoomWheelSetting(t *testing.T) {
 	a.open("Scroll.md")
 	settle(tt)
 	at := ui.Point{X: 800, Y: 360}
-	label := "按住 Ctrl 滚动缩放"
-	if ui.Cmd == ui.Super {
-		label = "按住 ⌘ 滚动缩放"
-	}
+	label := i18n.Keys("⌘ 滚动与双指缩放")
 	click := func(label string) {
 		t.Helper()
 		if err := tt.Click(label); err != nil {
@@ -66,6 +63,13 @@ func TestPageZoomWheelSetting(t *testing.T) {
 	if a.pageZoom() != 1.1 {
 		t.Fatal("disabling wheel zoom also disabled the keyboard shortcut")
 	}
+	tt.Key(ui.Cmd, ui.KeyMinus)
+	settle(tt)
+	if a.pageZoom() != 1 {
+		t.Fatal("zoom out should still work with gestures disabled")
+	}
+	tt.Key(ui.Cmd, ui.KeyEqual)
+	settle(tt)
 	click("页面缩放")
 	click("125%")
 	if a.pageZoom() != 1.25 {
@@ -83,6 +87,26 @@ func TestPageZoomWheelSetting(t *testing.T) {
 	settle(tt)
 	if a.pageZoom() != 1.3 {
 		t.Fatalf("wheel zoom after re-enabling = %v", a.pageZoom())
+	}
+}
+
+func TestPageZoomDisabledMagnification(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.setPageZoom(1.02)
+	a.prefs.DisableWheelZoom = true
+	a.savePrefs()
+	settle(tt)
+	at := ui.Point{X: 800, Y: 360}
+	for _, mod := range []ui.Modifiers{ui.Cmd, ui.Ctrl, 0} {
+		tt.HoldModifiers(mod)
+		for _, scale := range []float32{1.03 / 1.02, 1.09 / 1.03, 1.17 / 1.09, 0.94 / 1.17} {
+			tt.Pinch(at, scale)
+			tt.Frame()
+			if a.pageZoom() != 1.02 || a.prefs.Zoom() != 1.02 {
+				t.Fatalf("magnification with modifiers %v changed document zoom to %v and default to %v", mod, a.pageZoom(), a.prefs.Zoom())
+			}
+		}
+		tt.HoldModifiers(0)
 	}
 }
 

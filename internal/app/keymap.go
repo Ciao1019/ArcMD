@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"runtime"
 	"strings"
 
@@ -568,11 +567,7 @@ func (a *App) settingsShortcuts(pal settingsLook) {
 }
 
 func (a *App) shortcutRows(pal settingsLook) {
-	mod := "Ctrl"
-	if ui.Cmd == ui.Super {
-		mod = "⌘"
-	}
-	wheelLabel := fmt.Sprintf(i18n.T("按住 %s 滚动缩放"), mod)
+	wheelLabel := i18n.T("⌘ 滚动与双指缩放")
 	renderWheelZoom := func() {
 		enabled := !a.prefs.DisableWheelZoom
 		settingsToggleRow(pal, "wheel-zoom", wheelLabel, "", &enabled, func() {
