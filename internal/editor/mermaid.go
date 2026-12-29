@@ -39,6 +39,9 @@ const (
 	defaultMermaidGitGraph  = "gitGraph\n    commit id: \"init\" tag: \"v1.0\"\n    branch develop\n    checkout develop\n    commit id: \"feat-api\"\n    commit id: \"feat-ui\" type: HIGHLIGHT\n    checkout main\n    merge develop tag: \"v1.1\""
 	defaultMermaidMindmap   = "mindmap\n  root((核心主题))\n    目标规划\n      短期里程碑\n      长期愿景\n    方案设计\n      架构拆分\n      交互细节\n    研发落地\n      核心实现\n      测试验收\n    复盘总结\n      指标追踪\n      后续迭代"
 	defaultMermaidGantt     = "gantt\n    title 项目迭代排期\n    dateFormat YYYY-MM-DD\n    excludes weekends\n    section 方案设计\n    需求评审与原型 :done, des1, 2026-04-01, 2d\n    技术方案确认   :done, des2, after des1, 1d\n    section 核心开发\n    主体功能实现   :active, dev1, after des2, 3d\n    关键路径联调   :crit, dev2, after dev1, 2d\n    section 测试发布\n    回归测试       :qa1, after dev2, 2d\n    正式发布       :milestone, m1, after qa1, 0d"
+	defaultMermaidClass     = "classDiagram\n    class Renderer {\n        <<interface>>\n        +Layout(src) Diagram\n    }\n    class Document {\n        +string ID\n        +[]Block Blocks\n        +Save() error\n    }\n    class Block {\n        +string Kind\n        +string Text\n    }\n    Document *-- \"1..*\" Block : contains\n    Document ..> Renderer : renders"
+	defaultMermaidJourney   = "journey\n    title 用户体验旅程\n    section 启动\n      打开应用: 5: 用户\n      新建空间: 4: 用户, 系统\n    section 写作\n      插入图表: 5: 用户\n      导出分享: 4: 用户, 协作者"
+	defaultMermaidC4        = "C4Container\n    title 系统容器架构\n    Person(user, \"用户\", \"使用桌面端管理知识库\")\n    System_Boundary(app, \"应用核心\") {\n        Container(ui, \"编辑器\", \"Go / MyGo\", \"富文本排版与图表渲染\")\n        ContainerDb(store, \"本地存储\", \"Markdown\", \"文档与索引数据\")\n    }\n    System_Ext(git, \"Git 仓库\", \"跨设备同步\")\n    Rel(user, ui, \"编辑文档\", \"桌面窗口\")\n    Rel(ui, store, \"读写文件\", \"本地磁盘\")\n    Rel(ui, git, \"同步变更\", \"HTTPS\")"
 )
 
 type mermaidShape struct {
@@ -140,6 +143,15 @@ func (e *Editor) InsertMermaidMindmap() { e.insertMermaidBlock(defaultMermaidMin
 // InsertMermaidGantt inserts a starter Mermaid Gantt chart at the caret.
 func (e *Editor) InsertMermaidGantt() { e.insertMermaidBlock(defaultMermaidGantt) }
 
+// InsertMermaidClass inserts a starter Mermaid class diagram at the caret.
+func (e *Editor) InsertMermaidClass() { e.insertMermaidBlock(defaultMermaidClass) }
+
+// InsertMermaidJourney inserts a starter Mermaid user journey diagram at the caret.
+func (e *Editor) InsertMermaidJourney() { e.insertMermaidBlock(defaultMermaidJourney) }
+
+// InsertMermaidC4 inserts a starter Mermaid C4 architecture diagram at the caret.
+func (e *Editor) InsertMermaidC4() { e.insertMermaidBlock(defaultMermaidC4) }
+
 func (e *Editor) insertMermaidBlock(src string) {
 	if e.ReadOnly {
 		return
@@ -212,11 +224,12 @@ func (e *Editor) hasActiveMatchIn(leaf document.Leaf) bool {
 // Mermaid code block. At rest (hidden=true) only the centered diagram is shown.
 func (e *Editor) mermaidRow(r *row, textH, gap float32) (total float32, wellOff float32) {
 	b := r.leaf.Block
-	src := strings.TrimSpace(b.Text())
+	rawSrc := b.Text()
+	hasSrc := strings.TrimSpace(rawSrc) != ""
 	r.mermaidScale = 1
-	r.mermaidHidden = e.mermaidEditing != b.ID && src != "" && !e.hasActiveMatchIn(r.leaf)
+	r.mermaidHidden = e.mermaidEditing != b.ID && hasSrc && !e.hasActiveMatchIn(r.leaf)
 	if e.printing {
-		r.mermaidHidden = src != ""
+		r.mermaidHidden = hasSrc
 	}
 	r.mermaidTop = mermaidMargin
 	r.mermaidErr = ""
@@ -224,8 +237,8 @@ func (e *Editor) mermaidRow(r *row, textH, gap float32) (total float32, wellOff 
 	r.mermaid = nil
 
 	previewH := float32(36)
-	if src != "" {
-		shape := e.diagram(b.ID, src)
+	if hasSrc {
+		shape := e.diagram(b.ID, rawSrc)
 		if shape.err != nil {
 			if errors.Is(shape.err, mermaid.ErrUnsupportedDiagram) {
 				detail := strings.TrimPrefix(shape.err.Error(), mermaid.ErrUnsupportedDiagram.Error()+" ")
@@ -344,11 +357,11 @@ func (e *Editor) openMermaidPreview(id string) bool {
 	if b == nil || !isMermaidBlock(b) {
 		return false
 	}
-	src := strings.TrimSpace(b.Text())
-	if src == "" {
+	rawSrc := b.Text()
+	if strings.TrimSpace(rawSrc) == "" {
 		return false
 	}
-	shape := e.diagram(id, src)
+	shape := e.diagram(id, rawSrc)
 	if shape.err != nil {
 		return false
 	}
@@ -376,6 +389,12 @@ func (e *Editor) openMermaidPreview(id string) bool {
 		title = i18n.T("思维导图")
 	case "gantt":
 		title = i18n.T("甘特图")
+	case "class":
+		title = i18n.T("类图")
+	case "journey":
+		title = i18n.T("用户旅程图")
+	case "c4":
+		title = i18n.T("C4 架构图")
 	}
 	e.mermaidViewer = mermaidViewer{
 		open:       true,

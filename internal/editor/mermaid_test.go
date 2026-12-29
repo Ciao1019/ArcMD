@@ -553,6 +553,9 @@ func TestMermaidDataChartsInsertRenderPDFAndPNG(t *testing.T) {
 		{"gitgraph", "Git 分支图", (*Editor).InsertMermaidGitGraph},
 		{"mindmap", "思维导图", (*Editor).InsertMermaidMindmap},
 		{"gantt", "甘特图", (*Editor).InsertMermaidGantt},
+		{"class", "类图", (*Editor).InsertMermaidClass},
+		{"journey", "用户旅程图", (*Editor).InsertMermaidJourney},
+		{"c4", "C4 架构图", (*Editor).InsertMermaidC4},
 	}
 
 	for _, tc := range cases {
@@ -701,6 +704,14 @@ func TestMermaidSlashMenuSearchKeywords(t *testing.T) {
 		{"甘特图", "mermaid-gantt"},
 		{"排期图", "mermaid-gantt"},
 		{"gantt", "mermaid-gantt"},
+		{"类图", "mermaid-class"},
+		{"classdiagram", "mermaid-class"},
+		{"用户旅程图", "mermaid-journey"},
+		{"旅程图", "mermaid-journey"},
+		{"journey", "mermaid-journey"},
+		{"架构图", "mermaid-c4"},
+		{"c4", "mermaid-c4"},
+		{"c4container", "mermaid-c4"},
 	} {
 		e.slashQuery = tc.query
 		entries := e.slashEntries()
@@ -714,5 +725,17 @@ func TestMermaidSlashMenuSearchKeywords(t *testing.T) {
 		if !found {
 			t.Errorf("slash query %q did not match %q", tc.query, tc.want)
 		}
+	}
+}
+
+func TestMermaidLeadingBlankLinePreservesErrorLineNumber(t *testing.T) {
+	// Leading blank lines inside a Mermaid block must not shift reported error line numbers.
+	src := "```mermaid\n\nclassDiagram\n    class A\n    bad stmt here\n```"
+	e, _ := newTester(src)
+	if len(e.rows) == 0 {
+		t.Fatal("missing mermaid row")
+	}
+	if !strings.Contains(e.rows[0].mermaidErr, "line 4:") {
+		t.Fatalf("expected error on line 4 (accounting for leading blank line), got %q", e.rows[0].mermaidErr)
 	}
 }

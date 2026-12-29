@@ -1604,7 +1604,7 @@ func lexMarkdownLine(line string, pg Page) []ui.Span {
 	return spans
 }
 
-var mermaidKeywords = wordSet("flowchart graph sequenceDiagram stateDiagram timeline erDiagram title section accTitle accDescr state subgraph end direction participant actor autonumber activate deactivate loop alt else opt par and rect Note note left right of over as choice fork join hide empty description PK FK UK TD TB LR RL BT")
+var mermaidKeywords = wordSet("flowchart graph sequenceDiagram stateDiagram timeline erDiagram classDiagram journey C4Context C4Container C4Component C4Dynamic C4Deployment title section accTitle accDescr state subgraph end direction participant actor autonumber activate deactivate loop alt else opt par and rect Note note left right of over as choice fork join hide empty description PK FK UK TD TB LR RL BT class namespace for Person Person_Ext System System_Ext SystemDb SystemDb_Ext SystemQueue SystemQueue_Ext Container Container_Ext ContainerDb ContainerDb_Ext ContainerQueue ContainerQueue_Ext Component Component_Ext ComponentDb ComponentDb_Ext ComponentQueue ComponentQueue_Ext Enterprise_Boundary System_Boundary Container_Boundary Boundary Deployment_Node Node Rel BiRel RelIndex Rel_U Rel_Up Rel_D Rel_Down Rel_L Rel_Left Rel_R Rel_Right Rel_Back UpdateLayoutConfig UpdateElementStyle UpdateRelStyle")
 
 func lexMermaidLine(line string, pg Page) []ui.Span {
 	var spans []ui.Span
@@ -1643,6 +1643,11 @@ func lexMermaidLine(line string, pg Page) []ui.Span {
 		}
 		if strings.HasPrefix(line[i:], "stateDiagram-v2") && (i+15 == n || !isIdentCont(line[i+15])) {
 			emit("stateDiagram-v2", pg.Tokens.Keyword)
+			i += 15
+			continue
+		}
+		if strings.HasPrefix(line[i:], "classDiagram-v2") && (i+15 == n || !isIdentCont(line[i+15])) {
+			emit("classDiagram-v2", pg.Tokens.Keyword)
 			i += 15
 			continue
 		}

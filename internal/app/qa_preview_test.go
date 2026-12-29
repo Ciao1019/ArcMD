@@ -385,6 +385,9 @@ func TestQAMermaidRenderPixelsHeightCapAndSourceModeInsert(t *testing.T) {
 		{"gitgraph", "gitGraph\n  commit id: \"init\" tag: \"v1.0\"\n  branch dev\n  commit id: \"feat\"\n  checkout main\n  merge dev", "gitgraph"},
 		{"mindmap", "mindmap\n  root((ArcMD))\n    Branch A\n      Leaf 1\n    Branch B\n    Branch C", "mindmap"},
 		{"gantt", "gantt\n  title Plan\n  dateFormat YYYY-MM-DD\n  section Build\n  Core :done, a, 2026-04-01, 2d\n  QA :active, b, after a, 2d", "gantt"},
+		{"class", "classDiagram\n  class A {\n    +int id\n    +Run() error\n  }\n  class B\n  A <|-- B", "class"},
+		{"journey", "journey\n  title Onboarding\n  section Start\n    Open: 5: User\n    Edit: 4: User", "journey"},
+		{"c4", "C4Context\n  Person(u, \"User\")\n  System(s, \"App\")\n  Rel(u, s, \"Uses\", \"UI\")", "c4"},
 	}
 	for _, tc := range diagrams {
 		diag, err := qaParseMermaid(tc.src)

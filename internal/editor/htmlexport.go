@@ -697,6 +697,12 @@ func mermaidSVG(src string, theme HTMLTheme) (string, bool) {
 		alt = i18n.T("思维导图")
 	case "gantt":
 		alt = i18n.T("甘特图")
+	case "class":
+		alt = i18n.T("类图")
+	case "journey":
+		alt = i18n.T("用户旅程图")
+	case "c4":
+		alt = i18n.T("C4 架构图")
 	}
 	light := mermaid.ExportSVGWith(diagram, exportMermaidPalette(theme.Light), alt, renderMermaidSVGLabel)
 	dark := mermaid.ExportSVGWith(diagram, exportMermaidPalette(theme.Dark), alt, renderMermaidSVGLabel)
