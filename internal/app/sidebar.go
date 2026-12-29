@@ -308,7 +308,7 @@ func (a *App) sidebar(floating bool) {
 		}, func(v sections) {
 			if f := &a.spaceForm; v.draft {
 				ui.Column().Key("space-form-pad").Style(style.Grow(1), style.MinHeight(0), style.Margin(6, 0, 6, 0), style.Padding(0, 10, 0, 10)).Children(func() { a.spaceDraft(f) })
-				padded("foot", a.spaceBar)
+				padded("foot", func() { a.spaceBar(floating) })
 				return
 			}
 			favShown := v.favorites
@@ -355,7 +355,7 @@ func (a *App) sidebar(floating bool) {
 				}
 				a.pagerView(favShown)
 				a.updateBanner()
-				padded("foot", a.spaceBar)
+				padded("foot", func() { a.spaceBar(floating) })
 			})
 		})
 	})
@@ -2910,11 +2910,11 @@ func (a *App) spaceEditMenu(m *editor.PopupMenu, sp *space.Space) {
 // the spaces spread evenly across the middle (closer together when there are
 // many, and scrolling when they still do not fit), the chosen one bright and
 // the others faint, and + at the right.
-func (a *App) spaceBar() {
-	a.spaceBarContents()
+func (a *App) spaceBar(floating bool) {
+	a.spaceBarContents(floating)
 }
 
-func (a *App) spaceBarContents() {
+func (a *App) spaceBarContents(floating bool) {
 	c := ui.Current()
 	barTheme := func() *ui.Theme {
 		a.watchModel()
@@ -2958,7 +2958,17 @@ func (a *App) spaceBarContents() {
 		})
 		list := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.MinWidth(0), style.Height(36)).Key("space-list").
 			FocusGroup(ui.Horizontal).TrackScroll(a.spaceScroll.Track()).Scrollbars(false)
-		size := list.Size()
+		// The row's width as the sidebar has it now: list.Size tells it only
+		// after the frame that changed it, which showed the icons in the
+		// places of the width before.
+		width := func() float32 {
+			a.watchModel()
+			w := a.sidebarPaneWidth() - spaceBarEnds
+			if floating {
+				w -= 2 // the border around it
+			}
+			return max(0, w)
+		}
 		// How many icons the row has, with the draft of a new space.
 		count := func() int {
 			a.watchModel()
@@ -2967,15 +2977,19 @@ func (a *App) spaceBarContents() {
 			}
 			return len(a.state.Spaces)
 		}
-		slot := func() float32 { w, _ := spaceSlots(count(), size.Get().Width); return w }
-		gap := func() float32 { _, g := spaceSlots(count(), size.Get().Width); return g }
+		slot := func() float32 { w, _ := spaceSlots(count(), width()); return w }
+		gap := func() float32 { _, g := spaceSlots(count(), width()); return g }
+		// How far the row scrolls.
+		end := func() float32 { return max(0, float32(count())*(slot()+gap())-gap()-width()) }
+		fade := fadeSides(list, spaceRowFade, func() (w, maxX float32) { return width(), end() }, a.spaceScroll.X)
 		// reveal scrolls the row as little as shows the icon at i clear of
 		// the faded ends.
 		reveal := func(i int) {
-			step, w := slot()+gap(), size.Peek().Width
-			x, end := float32(i)*step, max(0, float32(count())*step-gap()-w)
-			at := min(max(a.spaceScroll.X(), x+slot()+spaceRowFade-w), x-spaceRowFade)
-			a.spaceScroll.ScrollTo(min(max(at, 0), end), 0)
+			x := float32(i) * (slot() + gap())
+			at := min(max(a.spaceScroll.X(), x+slot()+spaceRowFade-width()), x-spaceRowFade)
+			at = min(max(at, 0), end())
+			a.spaceScroll.ScrollTo(at, 0)
+			fade(at)
 		}
 		type chosen struct {
 			i, n int
@@ -2987,16 +3001,15 @@ func (a *App) spaceBarContents() {
 			if isDraft() {
 				i = n - 1
 			}
-			return chosen{i, n, size.Get().Width}
+			return chosen{i, n, width()}
 		}, func(v, _ chosen) {
-			if v.i >= 0 && v.w > 0 {
+			if v.i >= 0 {
 				reveal(v.i)
 			}
 		})
-		fadeSides(list, spaceRowFade, a.spaceScroll.Track())
 		list.Children(func() {
 			// As wide as the bar at least, so a few spaces spread across it.
-			ui.Row().Key("space-row").Style(style.MinWidth(func() float32 { return size.Get().Width }), style.Height(36), style.Gap(gap), style.Justify(style.SpaceEvenly), style.Align(style.Center)).Children(func() {
+			ui.Row().Key("space-row").Style(style.MinWidth(width), style.Height(36), style.Gap(gap), style.Justify(style.SpaceEvenly), style.Align(style.Center)).Children(func() {
 				ui.For(func() []*space.Space {
 					a.watchModel()
 					return slices.Clone(a.state.Spaces)
@@ -3168,6 +3181,10 @@ func (a *App) spaceBarContents() {
 	})
 }
 
+// spaceBarEnds is what the bar's two buttons take of the sidebar's width: its
+// margin, a button and the gap to the icons, at each end.
+const spaceBarEnds = 2 * (10 + 30 + 2)
+
 // spaceRowFade is how wide the ends of the row of spaces fade where more of
 // it is hidden.
 const spaceRowFade = 16
@@ -3184,12 +3201,15 @@ func spaceSlots(n int, w float32) (slot, gap float32) {
 }
 
 // fadeSides fades the start and the end of a list that scrolls sideways where
-// more of it is hidden, over no more than what is hidden there.
-func fadeSides(list ui.Element, width float32, at *ui.ScrollState) {
-	size, set := list.Size(), [3]float32{}
-	ui.Effect(func() {
-		w := size.Get().Width
-		next := [3]float32{w, min(width, at.X()), min(width, at.MaxX()-at.X())}
+// more of it is hidden, over no more than what is hidden there. room tells how
+// wide the list is and how far it scrolls, and at where it is. The fade follows
+// both. at hears of a ScrollTo only once its frame is shown: what fadeSides
+// returns fades for the place scrolled to in that very frame.
+func fadeSides(list ui.Element, width float32, room func() (w, maxX float32), at func() float32) func(x float32) {
+	set := [3]float32{}
+	fade := func(x float32) {
+		w, maxX := room()
+		next := [3]float32{w, max(0, min(width, x)), max(0, min(width, maxX-x))}
 		if w <= 2*width || next[1] < 1 && next[2] < 1 {
 			next = [3]float32{}
 		}
@@ -3205,7 +3225,9 @@ func fadeSides(list ui.Element, width float32, at *ui.ScrollState) {
 		list.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
 			{Color: black.Alpha(0)}, {Color: black, At: set[1] / w}, {Color: black, At: 1 - set[2]/w}, {Color: black.Alpha(0), At: 1},
 		}}})
-	})
+	}
+	ui.Effect(func() { fade(at()) })
+	return fade
 }
 
 // spaceBarGlyph is a space's icon on the bar: in the accent and a little

@@ -2,9 +2,12 @@ package app
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -90,12 +93,118 @@ func TestSpaceBarShowsTheDraftAndKeepsItsPlace(t *testing.T) {
 	}
 }
 
+// The icons are in their places in the very frame that changes the row, as
+// the window opens, a draft comes and goes, and the sidebar is dragged: never
+// one frame where they were.
+func TestSpaceBarNeverLagsAFrame(t *testing.T) {
+	open := func(t *testing.T, n int) (*App, *ui.Tester) {
+		a, tt := newTestApp(t)
+		for i := 2; i <= n; i++ {
+			a.state.Add(fmt.Sprintf("Space %d", i), t.TempDir())
+		}
+		if err := a.state.SetActive(a.state.Spaces[n-1].ID); err != nil {
+			t.Fatal(err)
+		}
+		tt.Close()
+		a.spaceScroll = uistate.ScrollPosition{}
+		return a, ui.NewTester(a.View, 1000, 500)
+	}
+	bar := func(tt *ui.Tester) (px []uint8) {
+		img := tt.Image()
+		add, _ := tt.Find("新建空间")
+		for y := int(add.Y); y < int(add.Y+add.H); y++ {
+			px = append(px, img.Pix[img.PixOffset(0, y):img.PixOffset(int(add.X), y)]...)
+		}
+		return px
+	}
+	// still fails when the row looks other than it does a frame later.
+	still := func(t *testing.T, a *App, tt *ui.Tester, what string, drag bool) {
+		t.Helper()
+		places := func() (at []ui.Rect) {
+			for _, s := range a.state.Spaces {
+				r, _ := tt.Find("切换到 " + s.Name)
+				at = append(at, r)
+			}
+			r, _ := tt.Find("新空间")
+			return append(at, r)
+		}
+		first, looks := places(), bar(tt)
+		tt.Frame()
+		if faded := bar(tt); drag && !slices.Equal(looks, faded) {
+			t.Errorf("%s: the ends of the row fade a frame late", what)
+		}
+		tt.Frame()
+		if then := places(); !slices.Equal(first, then) {
+			t.Errorf("%s: the icons went from\n%v to\n%v", what, first, then)
+		}
+	}
+	for _, n := range []int{3, 6, 9, 12} {
+		t.Run(fmt.Sprintf("%d spaces", n), func(t *testing.T) {
+			a, tt := open(t, n)
+			still(t, a, tt, "opening the window", false)
+			tt.Advance(time.Second)
+			a.newSpaceForm()
+			tt.Frame()
+			still(t, a, tt, "opening a draft", false)
+			tt.Advance(time.Second)
+			a.cancelSpaceForm()
+			tt.Frame()
+			still(t, a, tt, "leaving the draft", false)
+			tt.Advance(time.Second)
+
+			y := float32(250)
+			x := a.sidebarPaneWidth()
+			tt.Press(ui.Point{X: x, Y: y}, 0)
+			for _, to := range []float32{400, 379, 350, 300, 260, 230, 200, 185, 300} {
+				tt.MoveTo(ui.Point{X: to, Y: y})
+				if a.sidebarPaneWidth() != to {
+					t.Fatalf("the sidebar is %v wide, not %v", a.sidebarPaneWidth(), to)
+				}
+				still(t, a, tt, fmt.Sprintf("dragging the sidebar to %v", to), true)
+			}
+			tt.Release(ui.Point{X: 300, Y: y})
+		})
+	}
+}
+
+// The floating sidebar has a border, which leaves the row less room.
+func TestSpaceBarFitsTheFloatingSidebar(t *testing.T) {
+	a, tt := newTestApp(t)
+	for i := 2; i <= 6; i++ {
+		a.state.Add(fmt.Sprintf("Space %d", i), t.TempDir())
+	}
+	a.setTopTabsOnFold(false)
+	a.toggleSidebar()
+	tt.Advance(time.Second)
+	tt.MoveTo(ui.Point{X: 2, Y: 300})
+	tt.Advance(time.Second)
+	library, ok := tt.Find("资料库")
+	add, _ := tt.Find("新建空间")
+	if !a.peek || !ok {
+		t.Fatalf("the sidebar does not float: %v, %v", a.peek, ok)
+	}
+	if end := a.spaceScroll.Track().MaxX(); end > 0.01 {
+		t.Errorf("the row scrolls by %v", end)
+	}
+	at := library.X + library.W + 2
+	for _, s := range a.state.Spaces {
+		r, _ := tt.Find("切换到 " + s.Name)
+		if math.Abs(float64(r.X-at)) > 0.01 {
+			t.Errorf("the icon of %s is at %v, not %v", s.Name, r.X, at)
+		}
+		at = r.X + r.W
+	}
+	if math.Abs(float64(add.X-2-at)) > 0.01 {
+		t.Errorf("the icons end at %v, not %v", at, add.X-2)
+	}
+}
+
 func TestFadeSides(t *testing.T) {
 	at := ui.NewScrollState()
 	tt := ui.NewTester(func() {
 		ui.Box().Style(style.Width(200), style.Height(40), style.Background(style.RGB(255, 255, 255))).Children(func() {
 			list := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(200), style.Height(40)).TrackScroll(at).Scrollbars(false)
-			fadeSides(list, 16, at)
+			fadeSides(list, 16, func() (w, maxX float32) { return 200, at.MaxX() }, at.X)
 			list.Children(func() {
 				ui.Box().Style(style.Width(300), style.Height(40), style.NoShrink(true), style.Background(style.RGB(0, 0, 0)))
 			})
