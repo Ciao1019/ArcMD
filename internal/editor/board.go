@@ -108,6 +108,7 @@ type Board struct {
 	lastRect           ui.Rect
 
 	RequestFocus bool
+	focused      bool
 
 	// Selection & manipulation state.
 	Selected            map[string]bool
@@ -1702,3 +1703,6 @@ func absf(v float32) float32 {
 }
 
 func (v *Board) Focus() { v.RequestFocus = true; v.changed() }
+
+// Focused reports whether the canvas itself has keyboard focus.
+func (v *Board) Focused() bool { return v.focused }

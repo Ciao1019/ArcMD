@@ -349,6 +349,10 @@ func (a *App) sourceHeaderBar(d *document, pg editor.Page, cardWidth float32) {
 			lockLabel = i18n.T("解除只读")
 		}
 		lockBtn := sourceBarIconBtn("source-lock-btn", lockIcon, lockLabel, lockLabel, d.ed.ReadOnly, pg)
+		lockBtn.Tooltip(func() string {
+			a.shortcutGeneration()
+			return a.withKey(lockLabel, "read-only")
+		})
 		lockBtn.OnClick(func() {
 			a.activateDocument(d)
 			a.setDocumentReadOnly(d, !d.ed.ReadOnly)

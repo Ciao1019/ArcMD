@@ -122,7 +122,7 @@ func (e *Editor) insertItemAfter(prepare func(), item insertion) {
 // in its toolbar beside the address. The page has no format bar: text is
 // formatted from the bar over a selection, blocks from "/", the "+" and the
 // handle beside each block, and everything from the command bar.
-func (e *Editor) Corner(setReadOnly func(bool)) {
+func (e *Editor) Corner(setReadOnly func(bool), lockKey string) {
 	ui.Row().Key("page-corner").Style(mygostyle.Gap(2), mygostyle.Align(mygostyle.Center)).Children(func() {
 		// The lock and the format menu keep their places in both modes, so
 		// the toolbar never shifts under the pointer: read-only dims the
@@ -132,18 +132,26 @@ func (e *Editor) Corner(setReadOnly func(bool)) {
 		} else {
 			toolButton("more", iconFormat, i18n.T("只读时不能修改格式"), false).Disabled(true).Style(mygostyle.Opacity(.4))
 		}
-		icon, tip := e.lockLook()
-		toolButton("reading-lock", icon, tip, e.ReadOnly).OnClick(func() {
+		readingLockButton("reading-lock", e.ReadOnly, lockKey).OnClick(func() {
 			setReadOnly(!e.ReadOnly)
 		})
 	})
 }
 
-func (e *Editor) lockLook() (icon *ui.SVG, tip string) {
-	if e.ReadOnly {
+func lockLook(locked bool) (icon *ui.SVG, tip string) {
+	if locked {
 		return iconLocked, i18n.T("只读，点击恢复编辑")
 	}
 	return iconUnlocked, i18n.T("编辑中，点击设为只读")
+}
+
+func readingLockButton(key string, locked bool, shortcut string) ui.Element {
+	icon, label := lockLook(locked)
+	btn := toolButton(key, icon, label, locked)
+	if shortcut != "" {
+		btn.Tooltip(label + " (" + shortcut + ")")
+	}
+	return btn
 }
 
 // CornerAtRest keeps the places of Corner's controls while the page shows
@@ -151,7 +159,7 @@ func (e *Editor) lockLook() (icon *ui.SVG, tip string) {
 func (e *Editor) CornerAtRest() {
 	ui.Row().Key("page-corner").Style(mygostyle.Gap(2), mygostyle.Align(mygostyle.Center), mygostyle.Opacity(.38)).Children(func() {
 		toolButton("more", iconFormat, i18n.T("更多格式"), false).Disabled(true)
-		icon, tip := e.lockLook()
+		icon, tip := lockLook(e.ReadOnly)
 		toolButton("reading-lock", icon, tip, false).Disabled(true)
 	})
 }

@@ -77,6 +77,7 @@ func BoardView(b *Board, o BoardOptions) ui.Element {
 		services := c
 		canvas := ui.Box().Key("board-canvas").Style(s.Width(s.Fill), s.Height(s.Fill)).Focusable().FocusRing(false).
 			Role(ui.RoleGroup).Label(i18n.T("手绘白板"))
+		canvas.OnFocus(func(on bool) { b.focused = on })
 		canvas.TextClient(commandTextClient{run: func(name string, do bool) bool {
 			switch name {
 			case "selectAll":
@@ -226,7 +227,7 @@ func BoardView(b *Board, o BoardOptions) ui.Element {
 }
 
 // Corner renders the whiteboard controls in the document toolbar's right corner.
-func (b *Board) Corner(o BoardOptions, setReadOnly func(bool)) {
+func (b *Board) Corner(o BoardOptions, setReadOnly func(bool), lockKey string) {
 	c := ui.Current()
 	if b == nil {
 		return
@@ -255,11 +256,7 @@ func (b *Board) Corner(o BoardOptions, setReadOnly func(bool)) {
 			})
 		}
 
-		icon, tip := iconUnlocked, i18n.T("编辑中，点击设为只读")
-		if o.ReadOnly {
-			icon, tip = iconLocked, i18n.T("只读，点击恢复编辑")
-		}
-		toolButton("board-lock", icon, tip, o.ReadOnly).OnClick(func() {
+		readingLockButton("board-lock", o.ReadOnly, lockKey).OnClick(func() {
 			if setReadOnly != nil {
 				setReadOnly(!o.ReadOnly)
 			}

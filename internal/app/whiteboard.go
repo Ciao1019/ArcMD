@@ -346,7 +346,7 @@ func (a *App) documentCornerContents(d *document, cardWidth func() float32) {
 	setReadOnly := func(on bool) { a.setDocumentReadOnly(d, on) }
 	if d.isWhiteboard() {
 		modelView(a, func() bool { return d.boardReadOnly }, func() {
-			d.board.Corner(a.boardOptionsFor(d), setReadOnly)
+			d.board.Corner(a.boardOptionsFor(d), setReadOnly, a.shortKey("read-only"))
 		})
 		return
 	}
@@ -364,7 +364,7 @@ func (a *App) documentCornerContents(d *document, cardWidth func() float32) {
 			a.pageWidthButton(d)
 		}
 		a.customToolbarCornerLive(d, cardWidth)
-		modelView(a, func() bool { return d.ed.ReadOnly }, func() { d.ed.Corner(setReadOnly) })
+		modelView(a, func() bool { return d.ed.ReadOnly }, func() { d.ed.Corner(setReadOnly, a.shortKey("read-only")) })
 	})
 }
 

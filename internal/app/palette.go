@@ -918,7 +918,7 @@ func (a *App) appendCommands(out []action) []action {
 			if doc.mdz.writable {
 				lock = i18n.T("锁定文档（只读）")
 			}
-			cmd(lock, "", func() { a.setDocumentReadOnly(doc, doc.mdz.writable) })
+			cmd(lock, a.keyLabel("read-only"), func() { a.setDocumentReadOnly(doc, doc.mdz.writable) })
 		}
 		if !a.doc.isWhiteboard() && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() {
 			if a.doc.loadErr == nil {
@@ -1364,7 +1364,7 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	if ed.ReadOnly {
 		lock = i18n.T("解锁文档")
 	}
-	cmd(lock, "", func() { a.setDocumentReadOnly(d, !ed.ReadOnly) })
+	cmd(lock, a.keyLabel("read-only"), func() { a.setDocumentReadOnly(d, !ed.ReadOnly) })
 	cmd(i18n.T("阅读设置…"), "", func() { a.openSettings(tabAppearance) })
 	cmd(i18n.T("跳转脚注 / 返回正文"), "", func() { ed.FollowFootnote() })
 	cmd(i18n.T("复制为纯文本"), a.keyLabel("copy-plain"), after(ed.CopyPlainText))

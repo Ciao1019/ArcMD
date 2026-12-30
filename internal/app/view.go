@@ -583,6 +583,11 @@ func (a *App) shortcuts() {
 		a.commandShortcut("next-space", func() { a.stepSpace(1) })
 		a.commandShortcut("reload", func() { a.reload() })
 		a.commandShortcut("save", func() { a.saveNow() })
+		a.commandShortcut("read-only", func() {
+			if !a.updates.whatsNewOpen && !a.modalOrOverlayBlocksEsc() && !a.dbPeek.open && !a.sideHasFocus() {
+				a.toggleDocumentReadOnly(a.doc)
+			}
+		})
 		a.commandShortcut("settings", func() { a.openSettings(tabGeneral) })
 		a.commandShortcut("overview", func() { a.toggleOverview() })
 		a.commandShortcut("space-home", func() { a.openSpaceHome() })
