@@ -354,10 +354,6 @@ func inlineLiteralRuns(b *document.Block, from, to int) bool {
 	return true
 }
 
-func plainFragmentText(doc *document.Document) string {
-	return exportFragmentPlainText(doc)
-}
-
 func exportCellRangePlainText(table *document.Block, cr document.CellRange) string {
 	covered := document.CoveredCells(table)
 	var rows []string

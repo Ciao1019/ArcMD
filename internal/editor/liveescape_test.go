@@ -700,4 +700,62 @@ func TestIssue638CopyAndPasteEscapes(t *testing.T) {
 				tc.raw, ed.Text(), ed.Doc.Blocks[0].MarkdownEscapes, tc.visible, tc.escapes)
 		}
 	}
+
+	// Whole-block selection copy preserves escape backslashes in plain clipboard text.
+	be, btt := newTester("")
+	focus(be, btt)
+	typeKeys(btt, `\#tag`)
+	be.SelectBlocks(be.Doc.Blocks[0].ID, be.Doc.Blocks[0].ID)
+	btt.Frame()
+	btt.Key(ui.Cmd, ui.KeyC)
+	if got := btt.Clipboard(); got != `\#tag` {
+		t.Fatalf("block-select clipboard = %q, want %q", got, `\#tag`)
+	}
+	btt.Key(ui.Cmd|ui.Shift, ui.KeyC)
+	if got := btt.Clipboard(); got != "#tag" {
+		t.Fatalf("block-select copyPlain = %q, want %q", got, "#tag")
+	}
+
+	// Floating image paragraphs, overflow table cells, and footnotes keep MarkdownEscapes.
+	for _, tc := range []struct {
+		name, md string
+		wantEsc  []int
+	}{
+		{"floating-image", `<img src="a.png" align="left"> \#tag`, []int{0}},
+		{"cells-beyond", "| A |\n| --- |\n| a | \\#extra |", []int{0}},
+		{"footnote-multiline", "[^1]: \\#note\n\n    \\#second", []int{0, 8}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := ImportMarkdown(tc.md)
+			plain, spans := doc.PlainTextAndCodeSpans()
+			if tags := wiki.TagNamesExcluding(plain, spans); len(tags) != 0 {
+				t.Fatalf("%s leaked tags %v (plain=%q spans=%v)", tc.name, tags, plain, spans)
+			}
+			var gotEsc []int
+			switch tc.name {
+			case "floating-image":
+				if len(doc.Blocks) < 2 {
+					t.Fatalf("expected image + paragraph, got %+v", doc.Blocks)
+				}
+				gotEsc = doc.Blocks[1].MarkdownEscapes
+			case "cells-beyond":
+				row := doc.Blocks[0].Children[1]
+				if len(row.Children) < 2 {
+					t.Fatalf("expected overflow cell, got %+v", row.Children)
+				}
+				gotEsc = row.Children[1].MarkdownEscapes
+			case "footnote-multiline":
+				gotEsc = doc.Blocks[0].MarkdownEscapes
+			}
+			if !slices.Equal(gotEsc, tc.wantEsc) {
+				t.Fatalf("%s MarkdownEscapes = %v, want %v", tc.name, gotEsc, tc.wantEsc)
+			}
+			exported := ExportMarkdown(doc)
+			reloaded := ImportMarkdown(exported)
+			rp, rspans := reloaded.PlainTextAndCodeSpans()
+			if tags := wiki.TagNamesExcluding(rp, rspans); len(tags) != 0 {
+				t.Fatalf("%s round-trip %q leaked tags %v", tc.name, exported, tags)
+			}
+		})
+	}
 }

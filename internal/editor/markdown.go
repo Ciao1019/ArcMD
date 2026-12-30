@@ -433,23 +433,35 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 				continue
 			case parser.FootnoteDefinition:
 				b.Kind, b.NoteLabel = "footnote", node.Label()
-				u16Len := 0
+				u16Len, byteLen := 0, 0
 				for i, child := range blocks(index, "", 0) {
 					if i > 0 {
 						b.Runs = append(b.Runs, document.Run{Text: "\u2028"})
 						u16Len++
+						byteLen += len("\u2028")
 					}
 					if len(child.Comments) > 0 {
 						b.Comments = document.MergeComments(b.Comments, u16Len, child.Comments)
 					}
-					if child.Kind == "table" || child.Kind == "image" {
+					isLiteral := child.Kind == "table" || child.Kind == "image"
+					if isLiteral {
 						// A footnote holds text only. It shows how these are written,
 						// or an edit of the footnote would drop them.
 						child.Runs = []document.Run{{Text: strings.TrimRight(renderMarkdownBlockList([]*document.Block{child}), "\n")}}
+					} else if len(child.MarkdownEscapes) > 0 {
+						childText := child.Text()
+						mapped := make([]int, 0, len(child.MarkdownEscapes))
+						for _, pos := range child.MarkdownEscapes {
+							if pos >= 0 && pos < len(childText) {
+								mapped = append(mapped, pos+2*strings.Count(childText[:pos], "\n"))
+							}
+						}
+						b.MarkdownEscapes = document.MergeEscapes(b.MarkdownEscapes, mapped, byteLen)
 					}
 					for _, run := range child.Runs {
 						run.Text = strings.ReplaceAll(run.Text, "\n", "\u2028") // or an edit puts what follows outside
 						b.Runs = append(b.Runs, run)
+						byteLen += len(run.Text)
 					}
 					u16Len += runsU16Len(child.Runs)
 				}
@@ -508,7 +520,11 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 						col++
 					}
 					for _, extra := range cellsBeyond(parsed, row, len(node.Align), linkDefinitionLines) {
-						td := &document.Block{ID: nextID(), Kind: "cell", Runs: extra.runs, Comments: extra.comments}
+						escapes := extra.escapes
+						if forSearch {
+							escapes = nil
+						}
+						td := &document.Block{ID: nextID(), Kind: "cell", Runs: extra.runs, Comments: extra.comments, MarkdownEscapes: escapes}
 						recordSpan(td, extra.start, extra.end)
 						tr.Children = append(tr.Children, td)
 					}
@@ -1158,8 +1174,8 @@ func splitFloatingImageParagraph(in []parser.Inline, inSrc string, indent int, n
 	if nextIdx == 0 || (align != "left" && align != "right") || nextIdx >= len(in) {
 		return nil
 	}
-	runs, comments, _ := importRunsAndCommentsWithBreak(in[nextIdx:], inSrc, document.Style{}, "\u2028")
-	runs, comments = trimLeadingSpaceAndBreaks(runs, comments)
+	runs, comments, escapes := importRunsAndCommentsWithBreak(in[nextIdx:], inSrc, document.Style{}, "\u2028")
+	runs, comments, escapes = trimLeadingSpaceAndBreaks(runs, comments, escapes)
 	if len(runs) == 0 && len(comments) == 0 {
 		return nil
 	}
@@ -1173,24 +1189,38 @@ func splitFloatingImageParagraph(in []parser.Inline, inSrc string, indent int, n
 		runs = []document.Run{{Text: ""}}
 	}
 	para := &document.Block{
-		ID:       nextID(),
-		Kind:     "paragraph",
-		Indent:   indent,
-		Runs:     runs,
-		Comments: comments,
+		ID:              nextID(),
+		Kind:            "paragraph",
+		Indent:          indent,
+		Runs:            runs,
+		Comments:        comments,
+		MarkdownEscapes: escapes,
 	}
 	return []*document.Block{imgBlock, para}
 }
 
-func trimLeadingSpaceAndBreaks(runs []document.Run, comments []document.InlineComment) ([]document.Run, []document.InlineComment) {
+func trimLeadingSpaceAndBreaks(runs []document.Run, comments []document.InlineComment, escapes []int) ([]document.Run, []document.InlineComment, []int) {
 	for len(runs) > 0 {
 		if runs[0].IsImage() {
 			break
 		}
 		trimmed := strings.TrimLeft(runs[0].Text, " \t\r\n\u2028")
 		if diff := document.Len(runs[0].Text) - document.Len(trimmed); diff > 0 {
+			byteDiff := len(runs[0].Text) - len(trimmed)
 			runs[0].Text = trimmed
 			comments = document.ShiftComments(comments, 0, diff, 0, runsU16Len(runs))
+			if len(escapes) > 0 {
+				kept := escapes[:0]
+				for _, pos := range escapes {
+					if pos >= byteDiff {
+						kept = append(kept, pos-byteDiff)
+					}
+				}
+				escapes = kept
+				if len(escapes) == 0 {
+					escapes = nil
+				}
+			}
 		}
 		if runs[0].Text == "" {
 			runs = runs[1:]
@@ -1198,7 +1228,7 @@ func trimLeadingSpaceAndBreaks(runs []document.Run, comments []document.InlineCo
 		}
 		break
 	}
-	return document.Compact(runs), comments
+	return document.Compact(runs), comments, escapes
 }
 
 func inlineImageToBlock(img document.InlineImage, imgAlign, containerAlign string) *document.Block {
@@ -2526,6 +2556,7 @@ func rewriteImageDestinations(raw string) (string, bool) {
 type extraCell struct {
 	runs       []document.Run
 	comments   []document.InlineComment
+	escapes    []int
 	start, end int
 }
 
@@ -2565,8 +2596,8 @@ func cellsBeyond(parsed *parser.Document, row, columns int, definitions func() s
 					continue
 				}
 				cell := wide.Block(c)
-				runs, comments, _ := importBlockInlines(wide, c, document.Style{}, "\n")
-				cells = append(cells, extraCell{runs, comments, start + cell.Start - len(head), start + cell.End - len(head)})
+				runs, comments, escapes := importBlockInlines(wide, c, document.Style{}, "\n")
+				cells = append(cells, extraCell{runs, comments, escapes, start + cell.Start - len(head), start + cell.End - len(head)})
 				if cell.End > cell.Start {
 					last = len(cells)
 				}
