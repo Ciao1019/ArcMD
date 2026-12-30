@@ -4363,9 +4363,16 @@ func EscapeCaption(text string) string {
 }
 
 // captionMarkdown escapes a ] too, which would end the caption, as it ends the
-// text of a link.
+// text of a link. A caption has no formulas: the $ around one would be gone when
+// it is read again.
 func captionMarkdown(runs []document.Run) string {
-	return renderMarkdownRuns(document.Compact(runs), 0, 0, false, true)
+	runs = document.Compact(runs)
+	for i := range runs {
+		if slices.ContainsFunc(inlineTokens(runs[i].Text), func(token inlineToken) bool { return token.note == "" }) {
+			runs[i].Style.NoMath = true
+		}
+	}
+	return renderMarkdownRuns(runs, 0, 0, false, true)
 }
 
 func exportImageMarkdown(b *document.Block, align string) string {

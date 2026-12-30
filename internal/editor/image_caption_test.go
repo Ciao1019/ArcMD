@@ -8,7 +8,7 @@ import (
 
 // A picture stays one whatever its caption says, also where that has brackets.
 func TestBracketsInCaptionRoundTrip(t *testing.T) {
-	for _, caption := range []string{"Fig. [1] Overview", "[1] Overview", "Overview [draft]", "a] b", "a [b"} {
+	for _, caption := range []string{"Fig. [1] Overview", "[1] Overview", "Overview [draft]", "a] b", "a [b", "$x$", "costs $5 and $6"} {
 		doc := ImportMarkdown("Text.\n\n![](a.png)\n")
 		e := document.NewEngine(doc)
 		leaf := e.Doc.Leaves()[1]
