@@ -90,31 +90,26 @@ jobs:
   package:
     name: Package ${{ matrix.target }}
     needs: check
-    runs-on: ${{ matrix.runner }}
+    runs-on: >-
+      ${{ startsWith(matrix.target, 'darwin-') && 'macos-15'
+      || startsWith(matrix.target, 'windows-') && 'windows-2022'
+      || matrix.target == 'linux-arm64' && 'ubuntu-24.04-arm'
+      || 'ubuntu-24.04' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: darwin-amd64
-            platform: darwin/amd64
-            runner: macos-15
-          - target: darwin-arm64
-            platform: darwin/arm64
-            runner: macos-15
-          - target: windows-amd64
-            platform: windows/amd64
-            runner: windows-2022
-          # MyGo has no windows/386 GUI backend. Do not ship its stub binary.
-          - target: linux-amd64
-            platform: linux/amd64
-            runner: ubuntu-24.04
-          - target: linux-arm64
-            platform: linux/arm64
-            runner: ubuntu-24.04-arm
-          - target: android-arm64
-            platform: android/arm64
-            runner: ubuntu-24.04
+        # MyGo has no windows/386 GUI backend. Do not ship its stub binary.
+        target:
+          - darwin-amd64
+          - darwin-arm64
+          - windows-amd64
+          - linux-amd64
+          - linux-arm64
+          - android-arm64
+        # Pull requests leave the few macOS runners to the tests. The macOS
+        # packages are built on main, for tags and when started by hand.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"target":"darwin-amd64"},{"target":"darwin-arm64"}]' || '[]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -259,7 +254,7 @@ jobs:
           fi
       - name: Build and collect packages
         env:
-          TARGET_PLATFORM: ${{ matrix.platform }}
+          TARGET: ${{ matrix.target }}
           # Signs the update archives and manifests that installed apps
           # download (mygo.json "updates"). Without it the packages build
           # unsigned and installed apps are not offered this release.
@@ -269,6 +264,7 @@ jobs:
             echo 'Release builds require MYGO_UPDATER_PRIVATE_KEY.' >&2
             exit 1
           fi
+          TARGET_PLATFORM=${TARGET/-//}
           extra_args=()
           if [[ "$TARGET_PLATFORM" == darwin/* && "${MACOS_SIGNED:-false}" != true ]]; then
             extra_args=(-sign - -skip-notarize)
