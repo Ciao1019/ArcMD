@@ -30,16 +30,28 @@ import (
 	s "github.com/egoist/mygo/style"
 )
 
+// Clipper summaries only support the direct API provider. An ACP selection
+// must not expose or silently route articles to the previous API settings.
+func (a *App) clipAIReady() error {
+	if a.isACPBackend() {
+		return errors.New(i18n.T("剪藏 AI 仅支持 API 直连。当前使用本地 Agent，未发送文章内容。"))
+	}
+	return a.qaReady()
+}
+
+func (a *App) clipAIStatus() (bool, string) {
+	if a.prefs == nil || a.isACPBackend() {
+		return false, ""
+	}
+	return a.clipAIReady() == nil, strings.TrimSpace(a.prefs.AI.Model)
+}
+
 func (a *App) ctlClipPing() (any, error) {
 	activeID, activeName := "", ""
 	if sp := a.state.ActiveSpace(); sp != nil {
 		activeID, activeName = sp.ID, sp.Name
 	}
-	aiReady := a.qaReady() == nil
-	aiModel := ""
-	if a.prefs != nil {
-		aiModel = strings.TrimSpace(a.prefs.AI.Model)
-	}
+	aiReady, aiModel := a.clipAIStatus()
 	return map[string]any{
 		"version":         Version,
 		"protocol":        clipper.ProtocolVersion,
@@ -212,11 +224,7 @@ func (a *App) ctlClipContext() (any, error) {
 			Databases:       dbs,
 		})
 	}
-	aiReady := a.qaReady() == nil
-	aiModel := ""
-	if a.prefs != nil {
-		aiModel = strings.TrimSpace(a.prefs.AI.Model)
-	}
+	aiReady, aiModel := a.clipAIStatus()
 	return map[string]any{
 		"version":       Version,
 		"protocol":      clipper.ProtocolVersion,
@@ -809,7 +817,7 @@ func (a *App) handleClipAIAsync(ctx context.Context, raw []byte) (any, error) {
 		model    string
 	}
 	setupAny, err := a.invokeOnMain(ctx, func() (any, error) {
-		if err := a.qaReady(); err != nil {
+		if err := a.clipAIReady(); err != nil {
 			return nil, err
 		}
 		settings := a.qaSettings()

@@ -318,92 +318,103 @@ func toolbarInlineCount(items []string, cardWidth float32) int {
 func toolbarAction(id string) bool { return id != prefs.ToolbarSeparator }
 
 func (a *App) customToolbarCorner(d *document, cardWidth float32) {
-	c := ui.Current()
-	if cardWidth > 0 && cardWidth < minToolbarCardWidth {
-		return
-	}
+	a.customToolbarCornerLive(d, func() float32 { return cardWidth })
+}
+
+func (a *App) customToolbarCornerLive(d *document, cardWidth func() float32) {
 	items := a.activeToolbarItems()
 	if len(items) == 0 {
 		return
 	}
-	maxInline := toolbarInlineCount(items, cardWidth)
-	t := c.Theme()
-	row := ui.Row().Key("custom-toolbar-strip").Style(s.Gap(toolbarGap), s.Align(s.Center))
-	a.contextMenu(row, a.customToolbarContextMenu)
-	row.Children(func() {
-		for i, id := range items[:maxInline] {
-			def, ok := toolbarItemByID[id]
-			if !ok {
-				continue
-			}
-			if id == prefs.ToolbarSeparator {
-				toolbarControl(t, def, fmt.Sprintf("quick-divider-%d", i), "", false)
-				continue
-			}
-			richEd := a.toolbarRichEditor(d)
-			disabled := a.coverFor(d) != nil || id != "source" && (richEd == nil || richEd.ReadOnly)
-			tip := a.toolbarItemTooltip(def)
-			if id == "source" && d.source {
-				tip = a.withKey(i18n.T("返回富文本编辑"), "source")
-			} else if disabled && d.ed != nil && d.ed.ReadOnly {
-				tip = i18n.T("只读时不能修改格式")
-			}
-			btn := toolbarControl(t, def, "quick-"+id, tip, disabled)
-			a.contextMenu(btn, a.customToolbarContextMenu)
-			if !disabled && a.toolbarItemActive(d, id) {
-				if !a.inWindow(d) && a.split == nil {
-					btn.Style(s.Background(glass(t)))
-				} else {
-					btn.Style(s.Background(s.Palette.Accent.Alpha(0.14)))
-				}
-			}
-			btn.OnClick(func() {
-				a.runToolbarItem(d, id)
-			})
+	ui.DynamicOn(func() int {
+		w := cardWidth()
+		if w > 0 && w < minToolbarCardWidth {
+			return -1
 		}
-		rest := items[maxInline:]
-		hasMore := slices.ContainsFunc(rest, toolbarAction)
-		if hasMore {
-			more := a.iconMenuButton("quick-overflow", iconChevronsRight, i18n.T("更多快捷工具"), i18n.T("更多快捷工具"), false, func(m *editor.PopupMenu) {
-				// At a menu boundary there is no previous group to divide.
-				hasAction, divide := false, false
-				for _, id := range rest {
-					if id == prefs.ToolbarSeparator {
-						divide = hasAction
-						continue
-					}
-					if divide {
-						m.Separator()
-						divide = false
-					}
-					hasAction = true
-					def, ok := toolbarItemByID[id]
-					if !ok {
-						continue
-					}
-					richEd := a.toolbarRichEditor(d)
-					disabled := a.coverFor(d) != nil || id != "source" && (richEd == nil || richEd.ReadOnly)
-					label := i18n.T(def.label)
-					if id == "source" && d.source {
-						label = i18n.T("返回富文本编辑")
-					}
-					item := menuCheckItem(m, def.icon, label, !disabled && a.toolbarItemActive(d, id)).Disabled(disabled)
-					if def.shortcut != "" {
-						item = a.menuKey(item, def.shortcut)
-					}
-					item.OnClick(func() {
-						a.runToolbarItem(d, id)
-					})
+		return toolbarInlineCount(items, w)
+	}, func(maxInline int) {
+		if maxInline < 0 {
+			return
+		}
+		c := ui.Current()
+		t := c.Theme()
+		row := ui.Row().Key("custom-toolbar-strip").Style(s.Gap(toolbarGap), s.Align(s.Center))
+		a.contextMenu(row, a.customToolbarContextMenu)
+		row.Children(func() {
+			for i, id := range items[:maxInline] {
+				def, ok := toolbarItemByID[id]
+				if !ok {
+					continue
 				}
-				m.Separator()
-				menuItem(m, iconSettings, i18n.T("自定义工具栏…")).OnClick(func() {
-					a.openCustomToolbar()
+				if id == prefs.ToolbarSeparator {
+					toolbarControl(t, def, fmt.Sprintf("quick-divider-%d", i), "", false)
+					continue
+				}
+				richEd := a.toolbarRichEditor(d)
+				disabled := a.coverFor(d) != nil || id != "source" && (richEd == nil || richEd.ReadOnly)
+				tip := a.toolbarItemTooltip(def)
+				if id == "source" && d.source {
+					tip = a.withKey(i18n.T("返回富文本编辑"), "source")
+				} else if disabled && d.ed != nil && d.ed.ReadOnly {
+					tip = i18n.T("只读时不能修改格式")
+				}
+				btn := toolbarControl(t, def, "quick-"+id, tip, disabled)
+				a.contextMenu(btn, a.customToolbarContextMenu)
+				if !disabled && a.toolbarItemActive(d, id) {
+					if !a.inWindow(d) && a.split == nil {
+						btn.Style(s.Background(glass(t)))
+					} else {
+						btn.Style(s.Background(s.Palette.Accent.Alpha(0.14)))
+					}
+				}
+				btn.OnClick(func() {
+					a.runToolbarItem(d, id)
 				})
-			})
-			a.contextMenu(more, a.customToolbarContextMenu)
-		}
-		if !d.source && (hasMore || maxInline > 0 && items[maxInline-1] != prefs.ToolbarSeparator) {
-			ui.Box().Style(s.Width(1), s.Height(14)).Style(s.Margin(0, 3), s.Background(separator(t)))
-		}
+			}
+			rest := items[maxInline:]
+			hasMore := slices.ContainsFunc(rest, toolbarAction)
+			if hasMore {
+				more := a.iconMenuButton("quick-overflow", iconChevronsRight, i18n.T("更多快捷工具"), i18n.T("更多快捷工具"), false, func(m *editor.PopupMenu) {
+					// At a menu boundary there is no previous group to divide.
+					hasAction, divide := false, false
+					for _, id := range rest {
+						if id == prefs.ToolbarSeparator {
+							divide = hasAction
+							continue
+						}
+						if divide {
+							m.Separator()
+							divide = false
+						}
+						hasAction = true
+						def, ok := toolbarItemByID[id]
+						if !ok {
+							continue
+						}
+						richEd := a.toolbarRichEditor(d)
+						disabled := a.coverFor(d) != nil || id != "source" && (richEd == nil || richEd.ReadOnly)
+						label := i18n.T(def.label)
+						if id == "source" && d.source {
+							label = i18n.T("返回富文本编辑")
+						}
+						item := menuCheckItem(m, def.icon, label, !disabled && a.toolbarItemActive(d, id)).Disabled(disabled)
+						if def.shortcut != "" {
+							item = a.menuKey(item, def.shortcut)
+						}
+						item.OnClick(func() {
+							a.runToolbarItem(d, id)
+						})
+					}
+					m.Separator()
+					menuItem(m, iconSettings, i18n.T("自定义工具栏…")).OnClick(func() {
+						a.openCustomToolbar()
+					})
+				})
+				a.contextMenu(more, a.customToolbarContextMenu)
+			}
+			if !d.source && (hasMore || maxInline > 0 && items[maxInline-1] != prefs.ToolbarSeparator) {
+				ui.Box().Style(s.Width(1), s.Height(14)).Style(s.Margin(0, 3), s.Background(separator(t)))
+			}
+		})
 	})
 }

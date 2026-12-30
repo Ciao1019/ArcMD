@@ -86,6 +86,12 @@ var insertions = []insertion{
 	{name: "饼图", kind: "mermaid-pie", search: "mermaid pie chart diagram bingtu bt", icon: iconPieChart, tint: "teal", category: "diagrams"},
 	{name: "四象限图", kind: "mermaid-quadrant", search: "mermaid quadrant quadrantchart matrix diagram sixiangxiantu sxxt", icon: iconQuadrant, tint: "teal", category: "diagrams"},
 	{name: "柱状折线图", kind: "mermaid-xychart", search: "mermaid xy xychart bar line chart diagram 柱状图 折线图 zhuzhuangtu zhexiantu zhuzhuangzhexiantu zzt zxt", icon: iconXYChart, tint: "teal", category: "diagrams"},
+	{name: "Git 分支图", kind: "mermaid-gitgraph", search: "mermaid git gitgraph branch commit merge diagram fenzhitu fzt git分支", icon: iconGitGraph, tint: "teal", category: "diagrams"},
+	{name: "思维导图", kind: "mermaid-mindmap", search: "mermaid mindmap tree brain diagram siweidaotu swdt naotu 脑图", icon: iconMapBothSides, tint: "teal", category: "diagrams"},
+	{name: "甘特图", kind: "mermaid-gantt", search: "mermaid gantt schedule roadmap chart diagram gantetu gtt 排期图", icon: iconGantt, tint: "teal", category: "diagrams"},
+	{name: "类图", kind: "mermaid-class", search: "mermaid class classdiagram uml diagram 类图 leitu lt", icon: iconClassDiagram, tint: "teal", category: "diagrams"},
+	{name: "用户旅程图", kind: "mermaid-journey", search: "mermaid journey user experience diagram 旅程图 用户旅程 yonghulvchengtu yhlct lvchengtu", icon: iconJourney, tint: "teal", category: "diagrams"},
+	{name: "C4 架构图", kind: "mermaid-c4", search: "mermaid c4 c4context c4container c4component architecture diagram 架构图 jiagoutu jgt", icon: iconC4, tint: "teal", category: "diagrams"},
 	{name: "手绘白板", kind: "whiteboard", search: "whiteboard excalidraw sketch canvas draw baiban bb shouhui sh", icon: iconWhiteboard, tint: "indigo", md: "```excalidraw", category: "diagrams"},
 	{name: "关联数据库视图", kind: "db-link", search: "database linked view db guanlianshitu glst shujuku sjk", icon: iconDatabase, tint: "blue", md: "<!-- arcmd-db:view -->", category: "database"},
 	{name: "内嵌数据库", kind: "db-new", search: "database embed inline db neiqianshujuku nqsjk", icon: iconDatabase, tint: "teal", category: "database"},
@@ -137,6 +143,12 @@ var (
 			{kind: "mermaid-pie"},
 			{kind: "mermaid-quadrant"},
 			{kind: "mermaid-xychart"},
+			{kind: "mermaid-gitgraph"},
+			{kind: "mermaid-mindmap"},
+			{kind: "mermaid-gantt"},
+			{kind: "mermaid-class"},
+			{kind: "mermaid-journey"},
+			{kind: "mermaid-c4"},
 			{kind: "whiteboard"},
 		},
 		"database": {
@@ -1075,10 +1087,10 @@ func (e *Editor) blockMenu(surface ui.Element) {
 	}
 	b := e.blockByID(e.menuID)
 	var handle *blockHandle
-	for i := range e.handles {
-		if e.handles[i].id == e.menuID {
-			handle = &e.handles[i]
-		}
+	if hi, ok := e.handleIDs[e.menuID]; ok {
+		handle = e.indexedHandle(hi)
+	} else if ci, ok := e.childHandleIDs[e.menuID]; ok {
+		handle = e.indexedChildHandle(ci)
 	}
 	if b == nil || handle == nil {
 		e.menuOpen = false
@@ -1094,9 +1106,13 @@ func (e *Editor) blockMenu(surface ui.Element) {
 	act := func(run func()) func() { return func() { run(); done() } }
 
 	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
+	visualOwner := handle.id
+	if handle.ownerID != "" {
+		visualOwner = handle.ownerID
+	}
 	anchor := ui.Rect{
 		X: bounds.X + handle.rect.X,
-		Y: bounds.Y + handle.rect.Y + e.ownerVisualDY(handle.id),
+		Y: bounds.Y + handle.rect.Y + e.ownerVisualDY(visualOwner),
 		W: handle.rect.W,
 		H: handle.rect.H,
 	}
@@ -1357,9 +1373,13 @@ func (e *Editor) blockMenu(surface ui.Element) {
 // copyBlockContent puts block id on the clipboard with ArcMD's structured
 // fragment without changing the user's selection.
 func (e *Editor) copyBlockContent(id string) {
+	b := e.blockByID(id)
+	if b == nil {
+		return
+	}
 	start, end := -1, -1
 	for _, leaf := range e.Doc.Leaves() {
-		if leaf.Block.ID == id || leaf.Owner == id {
+		if leaf.Block.ID == id || leaf.Owner == id || blockContainsID(b, leaf.Block.ID) {
 			if start < 0 {
 				start = leaf.Start
 			}

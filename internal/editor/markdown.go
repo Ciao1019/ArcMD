@@ -767,14 +767,6 @@ func insertBlankParagraphsBetween(blocks []*document.Block, spanStart, spanEnd m
 			j++
 			e = spanEnd[blocks[j]]
 		}
-		if blocks[i].Kind == "toggle" {
-			for j+1 < len(blocks) && blocks[j+1].Indent > blocks[i].Indent {
-				j++
-				if endJ := spanEnd[blocks[j]]; endJ > e {
-					e = endJ
-				}
-			}
-		}
 		if e >= s && e <= len(text) {
 			raw := strings.TrimRight(text[s:e], "\r\n")
 			if raw != "" {
@@ -825,7 +817,7 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 
 	blocks = importDatabaseViews(blocks, spanStart, spanEnd, blockSpans)
 	blocks = importColumns(blocks, spanStart, spanEnd, explicitLeft, text, blockSpans)
-	blocks = importDetails(blocks, spanStart, spanEnd, text, blockSpans)
+	blocks = importDetails(blocks, spanStart, spanEnd, explicitLeft, text, blockSpans)
 	wrapped := make(map[*document.Block]bool)
 	blocks = importAlignedWrappers(blocks, spanStart, spanEnd, explicitLeft, wrapped)
 	normalizeWrappedNumberedStarts(blocks, wrapped)
@@ -849,15 +841,6 @@ func buildStructuredBlocks(blocks []*document.Block, spans []rawSpan, text strin
 		for e < 0 && j+1 < len(blocks) {
 			j++
 			e = spanEnd[blocks[j]]
-		}
-		// A toggle's span extends through its indented body blocks.
-		if blocks[i].Kind == "toggle" {
-			for j+1 < len(blocks) && blocks[j+1].Indent > blocks[i].Indent {
-				j++
-				if endJ := spanEnd[blocks[j]]; endJ > e {
-					e = endJ
-				}
-			}
 		}
 		if e >= s && e <= len(text) {
 			raw := strings.TrimRight(text[s:e], "\r\n")
@@ -3712,11 +3695,6 @@ func exportWithSourceChunks(doc *document.Document, orig parsedMarkdown, buckets
 					}
 				}
 			}
-			// Do not reuse a toggle chunk if new indented blocks were added right after it.
-			if blocks[i].Kind == "toggle" && i+spanLen < len(blocks) &&
-				blocks[i+spanLen].Indent > blocks[i].Indent {
-				continue
-			}
 			if sameBlockSliceSemantics(blocks[i:i+spanLen], orig.doc.Blocks[ch.from:ch.to]) {
 				// Extending a list changes the source chunk. Its original markers
 				// may use a different delimiter or content column than fresh ones.
@@ -4105,13 +4083,7 @@ func renderSingleMarkdownItem(blocks []*document.Block, i int, numberedSeq, list
 	}
 	switch b.Kind {
 	case "toggle":
-		var body []*document.Block
-		for i+consumed < len(blocks) && blocks[i+consumed].Indent > b.Indent {
-			inner := *blocks[i+consumed]
-			inner.Indent -= b.Indent + 1
-			body = append(body, &inner)
-			consumed++
-		}
+		body := b.Children
 		var openAttrs []string
 		if !b.Folded {
 			openAttrs = append(openAttrs, "open")
@@ -4140,6 +4112,9 @@ func renderSingleMarkdownItem(blocks []*document.Block, i int, numberedSeq, list
 			}
 		}
 		text += "</details>"
+		if b.Indent > 0 && padCols == 0 {
+			text = formatBlockWrapperOpen("", b.Indent, "") + "\n\n" + text + "\n\n</div>"
+		}
 	case "footnote":
 		text = "[^" + b.NoteLabel + "]: " + strings.ReplaceAll(inline, "\n", "\n    ")
 		if b.Background != "" {
@@ -5612,7 +5587,7 @@ func parseColumnsGroup(blocks []*document.Block, start int, firstColOpened bool,
 	nestedDivs := 0
 
 	finishCol := func() {
-		inner := importDetails(cur, spanStart, spanEnd, text, blockSpans)
+		inner := importDetails(cur, spanStart, spanEnd, explicitLeft, text, blockSpans)
 		colWrapped := make(map[*document.Block]bool)
 		inner = importAlignedWrappers(inner, spanStart, spanEnd, explicitLeft, colWrapped)
 		normalizeWrappedNumberedStarts(inner, colWrapped)
@@ -5789,8 +5764,8 @@ func importDatabaseViews(blocks []*document.Block, spanStart, spanEnd map[*docum
 
 // importDetails turns HTML disclosures, kept as raw blocks, into toggles:
 // what is between <details><summary>…</summary> and </details> becomes
-// the toggle's content, indented under it. Unbalanced ones stay raw.
-func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int, text string, blockSpans map[*document.Block][2]int) []*document.Block {
+// the toggle's Children with indentation relative to the toggle.
+func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Block]int, explicitLeft map[*document.Block]bool, text string, blockSpans map[*document.Block][2]int) []*document.Block {
 	type openToggle struct {
 		block        *document.Block
 		openB        *document.Block
@@ -5799,7 +5774,15 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 	}
 	var out []*document.Block
 	var open []openToggle
-	maybeInsertToggleBlanks := func(top *openToggle, nextStart int, depth int) {
+	appendTarget := func(b *document.Block) {
+		if len(open) > 0 {
+			top := &open[len(open)-1]
+			top.block.Children = append(top.block.Children, b)
+		} else {
+			out = append(out, b)
+		}
+	}
+	maybeInsertToggleBlanks := func(top *openToggle, nextStart int) {
 		if spanStart == nil || top.inWrapper > 0 || top.lastChildEnd < 0 || nextStart < top.lastChildEnd || nextStart > len(text) {
 			return
 		}
@@ -5812,10 +5795,24 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 			}
 			for bi := range count {
 				p := document.NewBlock("paragraph", "")
-				p.Indent = min(12, depth)
-				out = append(out, p)
+				top.block.Children = append(top.block.Children, p)
 				if bi < len(blankOffs) {
 					blockSpans[p] = [2]int{blankOffs[bi], blankOffs[bi]}
+				}
+			}
+		}
+	}
+	finishToggle := func(top openToggle, closeEnd int) {
+		if len(top.block.Children) > 0 {
+			innerWrapped := make(map[*document.Block]bool)
+			top.block.Children = importAlignedWrappers(top.block.Children, spanStart, spanEnd, explicitLeft, innerWrapped)
+			normalizeWrappedNumberedStarts(top.block.Children, innerWrapped)
+		}
+		if spanEnd != nil && closeEnd >= 0 {
+			spanEnd[top.block] = closeEnd
+			if blockSpans != nil && spanStart != nil {
+				if s, ok := spanStart[top.block]; ok && s >= 0 && closeEnd >= s {
+					blockSpans[top.block] = [2]int{s, closeEnd}
 				}
 			}
 		}
@@ -5826,12 +5823,11 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 				if node, ok := isHTMLOpenTag(m[1], atom.Details); ok {
 					if len(open) > 0 && spanStart != nil {
 						if s, ok := spanStart[b]; ok && s >= 0 {
-							maybeInsertToggleBlanks(&open[len(open)-1], s, len(open))
+							maybeInsertToggleBlanks(&open[len(open)-1], s)
 						}
 					}
 					t := document.NewBlock("toggle", "")
 					t.Runs, t.Comments = parseInlineHTMLFragment(strings.TrimSpace(m[2]))
-					t.Indent = len(open)
 					isOpen := false
 					for _, a := range node.Attr {
 						if strings.EqualFold(a.Key, "open") {
@@ -5852,7 +5848,7 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 							blockSpans[t] = sp
 						}
 					}
-					out = append(out, t)
+					appendTarget(t)
 					open = append(open, openToggle{block: t, openB: b, lastChildEnd: openEnd})
 					continue
 				}
@@ -5860,16 +5856,18 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 			if detailsClose.MatchString(b.Text()) && len(open) > 0 {
 				if spanStart != nil {
 					if s, ok := spanStart[b]; ok && s >= 0 {
-						maybeInsertToggleBlanks(&open[len(open)-1], s, len(open))
+						maybeInsertToggleBlanks(&open[len(open)-1], s)
 					}
 				}
 				top := open[len(open)-1]
 				open = open[:len(open)-1]
+				closeEnd := -1
 				if spanEnd != nil {
-					spanEnd[top.block] = spanEnd[b]
-					if len(open) > 0 {
-						open[len(open)-1].lastChildEnd = trimmedSpanEnd(text, spanStart[b], spanEnd[b])
-					}
+					closeEnd = spanEnd[b]
+				}
+				finishToggle(top, closeEnd)
+				if spanEnd != nil && len(open) > 0 {
+					open[len(open)-1].lastChildEnd = trimmedSpanEnd(text, spanStart[b], spanEnd[b])
 				}
 				continue
 			}
@@ -5879,7 +5877,7 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 			if spanStart != nil {
 				s, hasStart := spanStart[b]
 				if hasStart && s >= 0 {
-					maybeInsertToggleBlanks(top, s, len(open))
+					maybeInsertToggleBlanks(top, s)
 				}
 				if b.Kind == "raw" {
 					txt := b.Text()
@@ -5895,9 +5893,21 @@ func importDetails(blocks []*document.Block, spanStart, spanEnd map[*document.Bl
 					top.lastChildEnd = -1
 				}
 			}
-			b.Indent = min(12, b.Indent+len(open))
+			top.block.Children = append(top.block.Children, b)
+			continue
 		}
 		out = append(out, b)
+	}
+	for len(open) > 0 {
+		top := open[len(open)-1]
+		open = open[:len(open)-1]
+		closeEnd := top.lastChildEnd
+		if closeEnd < 0 && spanEnd != nil && len(top.block.Children) > 0 {
+			if e, ok := spanEnd[top.block.Children[len(top.block.Children)-1]]; ok && e >= 0 {
+				closeEnd = e
+			}
+		}
+		finishToggle(top, closeEnd)
 	}
 	return out
 }

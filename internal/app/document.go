@@ -46,7 +46,8 @@ type document struct {
 	// named is the name this session gave the file from its title; the file
 	// keeps following the title while it has that name or 未命名's.
 	named            string
-	namedFor         string // the title it was named for
+	namedFor         string    // the title it was named for
+	nameAgain        time.Time // when to name it, after another program held the file
 	diskText         string
 	prefs            *prefs.Prefs
 	lineEnding       editor.LineEnding
@@ -322,6 +323,7 @@ func (a *App) setDocumentReadOnly(d *document, on bool) {
 	}
 	d.space.SetReadOnly(d.rel, on)
 	a.saveState()
+	a.modelChanged()
 }
 
 // locked reports whether the user has locked d.
@@ -903,7 +905,7 @@ func (d *document) rebuildTextDirty(doc *model.Document) {
 			if covered[block] {
 				continue
 			}
-			if len(block.Children) > 0 {
+			if len(block.Children) > 0 && block.Kind != "toggle" {
 				inner := covered
 				if block.Kind == "table" {
 					inner = model.CoveredCells(block)
@@ -913,6 +915,9 @@ func (d *document) rebuildTextDirty(doc *model.Document) {
 			}
 			if saved, ok := d.baselineRuns[block.ID]; !ok || saved != model.LeafDigest(block) {
 				d.textDirty[block.ID] = true
+			}
+			if block.Kind == "toggle" && len(block.Children) > 0 {
+				walk(block.Children, covered)
 			}
 		}
 	}
@@ -931,7 +936,7 @@ func computeBaselineRuns(doc *model.Document, overrides map[string][]model.Run, 
 			if covered[block] {
 				continue
 			}
-			if len(block.Children) > 0 {
+			if len(block.Children) > 0 && block.Kind != "toggle" {
 				inner := covered
 				if block.Kind == "table" {
 					inner = model.CoveredCells(block)
@@ -942,10 +947,15 @@ func computeBaselineRuns(doc *model.Document, overrides map[string][]model.Run, 
 			if len(overrides) > 0 {
 				if orig, ok := overrides[block.ID]; ok {
 					dst[block.ID] = model.RunsDigest(orig)
-					continue
+				} else {
+					dst[block.ID] = model.LeafDigest(block)
 				}
+			} else {
+				dst[block.ID] = model.LeafDigest(block)
 			}
-			dst[block.ID] = model.LeafDigest(block)
+			if block.Kind == "toggle" && len(block.Children) > 0 {
+				walk(block.Children, covered)
+			}
 		}
 	}
 	walk(doc.Blocks, nil)

@@ -1,7 +1,8 @@
 // Package mermaid parses and lays out a core subset of Mermaid diagrams
 // (flowchart/graph, sequenceDiagram, stateDiagram/stateDiagram-v2, timeline,
-// erDiagram, sankey, pie, quadrantChart, and xychart) into pure vector
-// primitives without any UI toolkit dependency.
+// erDiagram, sankey, pie, quadrantChart, xychart, gitGraph, mindmap, gantt,
+// classDiagram, journey, and C4Context/C4Container/C4Component/C4Dynamic/C4Deployment)
+// into pure vector primitives without any UI toolkit dependency.
 package mermaid
 
 import (
@@ -128,7 +129,7 @@ type LabelOp struct {
 
 // Diagram holds the measured size and drawing primitives of a parsed diagram.
 type Diagram struct {
-	Kind   string // "flowchart", "sequence", "state", "timeline", "er", "sankey", "pie", "quadrant", or "xychart"
+	Kind   string // "flowchart", "sequence", "state", "timeline", "er", "sankey", "pie", "quadrant", "xychart", "gitgraph", "mindmap", "gantt", "class", "journey", or "c4"
 	W      float32
 	H      float32
 	Shapes []ShapeOp
@@ -168,6 +169,18 @@ func ParseAndLayout(src string, measure MeasureFunc) (Diagram, error) {
 		return layoutQuadrant(cleanLines, lineNos, fmTitle, measure)
 	case "xychart", "xychart-beta":
 		return layoutXYChart(cleanLines, lineNos, fmTitle, measure)
+	case "gitgraph", "gitgraph:":
+		return layoutGitGraph(cleanLines, lineNos, fmTitle, extractGitMainBranch(src), measure)
+	case "mindmap":
+		return layoutMindmap(body, baseLine, fmTitle, measure)
+	case "gantt":
+		return layoutGantt(cleanLines, lineNos, fmTitle, measure)
+	case "classdiagram", "classdiagram-v2":
+		return layoutClassDiagram(cleanLines, lineNos, fmTitle, measure)
+	case "journey":
+		return layoutJourney(cleanLines, lineNos, fmTitle, measure)
+	case "c4context", "c4container", "c4component", "c4dynamic", "c4deployment":
+		return layoutC4(cleanLines, lineNos, fmTitle, measure)
 	}
 	lines := splitStatementLines(cleanLines)
 	switch kw {

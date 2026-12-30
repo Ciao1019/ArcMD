@@ -1151,7 +1151,7 @@ func (e *Editor) boardControls(o Options, r row, bounds func() ui.Rect, m *edito
 	ui.Effect(func() {
 		if hitHover.Get() || pillsHover.Get() {
 			e.boardHoverID = id
-			e.hoverID = r.leaf.Owner
+			e.hoverID = e.hoverIDForLeaf(r.leaf)
 		} else if e.boardHoverID == id {
 			e.boardHoverID = ""
 		}

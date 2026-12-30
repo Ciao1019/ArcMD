@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/emoji"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -47,9 +48,9 @@ func init() {
 		"activities": {"trophy", "活动"}, "travel": {"truck", "旅行"}, "objects": {"gift", "物品"},
 		"symbols": {"heart", "符号"}, "flags": {"flag", "旗帜"},
 	}
-	for _, d := range emojiData {
-		emojiCategories = append(emojiCategories, emojiCategory{id: d.id, icon: icons[d.id][0], label: icons[d.id][1], first: len(emojiAll)})
-		for line := range strings.SplitSeq(d.lines, "\n") {
+	for _, d := range emoji.Groups {
+		emojiCategories = append(emojiCategories, emojiCategory{id: d.ID, icon: icons[d.ID][0], label: icons[d.ID][1], first: len(emojiAll)})
+		for line := range strings.SplitSeq(d.Lines, "\n") {
 			if e, name, ok := strings.Cut(line, " "); ok {
 				emojiAll = append(emojiAll, emojiEntry{e, name})
 			}

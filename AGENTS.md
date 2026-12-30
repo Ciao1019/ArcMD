@@ -38,7 +38,7 @@ internal/tex/         公式排版：TeX 子集 → 盒子与绘制操作，由�
 internal/mermaid/     原生 Mermaid 排版：flowchart/graph、sequenceDiagram、stateDiagram、timeline 与 erDiagram → 矢量图形与路径原语（不依赖 UI）
 internal/history/     版本历史：空间内 .arcmd/history 的快照、命名里程碑、合并、上限与字素级行内差异（不依赖 UI）
 internal/merge/       Git 统一差异分块（含折叠上下文与行内字素高亮）与三路合并：`Places` 把每处冲突扩大到完整的段落、表格或代码块，YAML Frontmatter 逐个属性合并，两边各加的同名脚注分开编号；先按标题配对小节再逐行比较，复制出来的小节不会拿走原来那一节的改动（不依赖 UI）
-internal/spacegit/    空间文件夹里的 Git 仓库，或者主目录里所有空间共用的一个：状态、提交、分支与时间线、拉取推送和登录、远端里是哪一种仓库（`kind.go`）、共用仓库的空间清单 `.arcmd-spaces.json` 及其三路合并、等待决定的合并（`.git/arcmd-merge.json`）、动态记录（`.git/arcmd-activity.json`）；同一个仓库的操作依次执行（不依赖 UI）
+internal/spacegit/    空间文件夹里的 Git 仓库，或者主目录里所有空间共用的一个：状态、提交、分支与时间线、拉取推送和登录、远端里是哪一种仓库（`kind.go`）、共用仓库的空间清单 `.arcmd-spaces.json` 及其三路合并、等待决定的合并（`.git/arcmd-merge.json`）、拉取时把没提交的改动合进来（`work.go`）、动态记录（`.git/arcmd-activity.json`）；同一个仓库的操作依次执行（不依赖 UI）
 internal/trashbin/    「最近删除」：删除前的副本、恢复（不覆盖、重名编号）、30 天过期（不依赖 UI）
 internal/prefs/       prefs.json：自动保存、打字机滚动、专注淡化、代码块换行、文档小地图、侧边栏宽度、自定义快捷键（不依赖 UI）
 internal/pdf/         纯 Go 矢量 PDF 写出（Type 3 字形子集 + `/Outlines` 书签 + `/Link` 注释 + JPEG 图像嵌入）（不依赖 UI）
@@ -49,10 +49,12 @@ internal/update/      软件更新：横幅/Toast 该说什么、检查间隔、
 internal/templates/   空间模板（.arcmd/templates）与今日笔记：列出、套用、占位符 {{date}} {{time}} {{weekday}} {{title}}（不依赖 UI）
 internal/spacefs/     问答 Agent 读文档的只读视图：每篇文档投影成带行号的 Markdown（行 → 顶层块与纯文本行），search / glob / grep / read / outline / links 与空间概览，未保存内容作为 live 页面叠加（不依赖 UI）
 internal/agent/       问答 Agent：与服务无关的消息模型、工具调用循环（并行工具、步数与上下文预算、重试、取消）、Chat Completions、OpenAI Responses 与 Anthropic Messages 流式适配器、服务预设、系统提示与 [路径#L12-L18] 引用解析（不依赖 UI）
-internal/agentmcp/    本机 Agent 协同：stdio MCP JSON-RPC 2.0 服务、各编码 Agent 的 SKILL.md 检测安装与 ArcMD 富格式规范（不依赖 UI）
+internal/acp/         本地 ACP Agent 客户端：纯 Go stdio JSON-RPC 2.0 协议栈、8 大内置 Coding Agent 预设与跨平台 PATH/npx 启动回退、动态模型与思考深度探测、三通道系统提示注入、本机 127.0.0.1 鉴权回环 MCP 工具桥与常驻会话恢复（不依赖 UI）
+internal/agentmcp/    本机 Agent 协同：stdio MCP JSON-RPC 2.0 服务、本机 ACP 回环代理桥、各编码 Agent 的 SKILL.md 检测安装与 ArcMD 富格式规范（不依赖 UI）
 internal/clipper/     浏览器剪藏宿主：Chrome Native Messaging 4-byte 帧协议、跨平台用户态浏览器注册、URL 归一化与图片魔数校验（不依赖 UI）
 internal/sysproxy/    系统网络代理探测与 HTTP Transport 适配（不依赖 UI）
 internal/i18n/        界面语言：i18n.T 把简体中文界面文字查成当前语言（en.go 是英文对照表，zh_hant.go 是繁体中文（台湾用语）对照表），Pick 按系统语言选择，zh-Hant 与 zh-TW / zh-HK / zh-MO 选繁体（不依赖 UI）
+internal/emoji/       共享 Emoji 目录与离线中英文搜索词表（Unicode CLDR 47），供高亮块与空间图标选择器复用（不依赖 UI）
 internal/whiteboard/  Excalidraw 风格手绘白板：场景模型、两栖 .excalidraw.svg 编解码、Rough 矢量曲线、几何绑定与撤销栈（不依赖 UI）
 internal/database/    两栖多维数据库内核：.db.md Schema/快照编解码、Frontmatter 双向同步、18 种属性、Formula 2.0、双向 Relation / Rollup、筛选/排序/分组/图表与 CSV / Notion 导入导出（不依赖 UI）
 internal/dbview/      纯 Go 原生数据库 9 视图 UI（表格/看板/日历/甘特/列表/画廊/图表/动态流/表单）与 120 Hz 弹簧微动效/悬浮拖拽引擎（依赖 ui）
@@ -60,7 +62,7 @@ internal/mindmap/     原生文档思维导图排版与交互视图：单/双侧
 docs/                 architecture.md（架构）、plugins.md（插件与市场规范）
 ```
 
-**依赖方向**：`cmd → {internal/cli, internal/app, internal/agent, internal/sysproxy}`，`internal/cli → {app, agent, agentmcp, cliinstall, clipper, i18n, prefs, space, spacefs, fsutil}`，`internal/app → {space, vault, plugin, document, editor, fuzzy, pinyin, search, fsutil, wiki, tex, mermaid, history, merge, trashbin, prefs, pdf, pdfdoc, bookdoc, mdz, update, templates, i18n, agent, agentmcp, cliinstall, clipper, spacefs, spacegit, whiteboard, database, dbview}`，`editor → {document, wiki, tex, mermaid, pdf, pdfdoc, bookdoc, i18n, whiteboard, mindmap, database, dbview}`，`dbview → {database, i18n, ui}`，`database → {vault, wiki, pinyin, i18n}`，`mindmap → ui`，`whiteboard → wiki`，`fuzzy → pinyin`，`search → {fsutil, vault, wiki}`，`merge → history`，`spacegit → {database, document, fsutil, merge, sysproxy, vault}`，`history → {fsutil, vault}`，`trashbin → {document, fsutil, vault}`，`plugin → {fsutil, vault}`，`agentmcp → fsutil`，`clipper → fsutil`，`templates → document`，`update → i18n`，`agent → spacefs`，`spacefs → {vault, wiki}`；`i18n`、`mdz` 与 `sysproxy` 不依赖任何项目包，谁都可以用。领域包（document/space/vault/plugin/fuzzy/pinyin/search/fsutil/wiki/tex/mermaid/history/merge/trashbin/prefs/pdf/pdfdoc/bookdoc/mdz/update/templates/i18n/agent/agentmcp/clipper/sysproxy/spacefs/spacegit/whiteboard/database）**不得** import `mygo` 或 `mygo/ui`，这样它们可以独立测试，也能被 CLI、MCP 或插件 Host 复用。`editor`、`dbview` 与 `mindmap` 依赖 `ui` 的绘图与输入原语，可通过 `ui.Tester` 无窗口测试。
+**依赖方向**：`cmd → {internal/cli, internal/app, internal/agent, internal/sysproxy}`，`internal/cli → {app, acp, agent, agentmcp, cliinstall, clipper, i18n, prefs, space, spacefs, fsutil}`，`internal/app → {space, vault, plugin, document, editor, emoji, fuzzy, pinyin, search, fsutil, wiki, tex, mermaid, history, merge, trashbin, prefs, pdf, pdfdoc, bookdoc, mdz, update, templates, i18n, acp, agent, agentmcp, cliinstall, clipper, spacefs, spacegit, whiteboard, database, dbview}`，`editor → {document, emoji, wiki, tex, mermaid, pdf, pdfdoc, bookdoc, i18n, whiteboard, mindmap, database, dbview}`，`dbview → {database, i18n, ui}`，`database → {vault, wiki, pinyin, i18n}`，`mindmap → ui`，`whiteboard → wiki`，`fuzzy → pinyin`，`search → {fsutil, vault, wiki}`，`merge → history`，`spacegit → {database, document, fsutil, merge, sysproxy, vault}`，`history → {fsutil, vault}`，`trashbin → {document, fsutil, vault}`，`plugin → {fsutil, vault}`，`agentmcp → fsutil`，`clipper → fsutil`，`templates → document`，`update → i18n`，`acp → agent`，`agent → spacefs`，`spacefs → {vault, wiki}`；`emoji`、`i18n`、`mdz` 与 `sysproxy` 不依赖任何项目包，谁都可以用。领域包（document/space/vault/plugin/emoji/fuzzy/pinyin/search/fsutil/wiki/tex/mermaid/history/merge/trashbin/prefs/pdf/pdfdoc/bookdoc/mdz/update/templates/i18n/acp/agent/agentmcp/clipper/sysproxy/spacefs/spacegit/whiteboard/database）**不得** import `mygo` 或 `mygo/ui`，这样它们可以独立测试，也能被 CLI、MCP 或插件 Host 复用。`editor`、`dbview` 与 `mindmap` 依赖 `ui` 的绘图与输入原语，可通过 `ui.Tester` 无窗口测试。
 
 ## 常用命令
 
@@ -210,7 +212,7 @@ ARCMD_AI_KEY=sk-xxx go run ./cmd/arcmd ask -space 工作 "为什么延期？"   
   - 切换位置时 `sideLayout` 只移动卡片，不重新创建控件，所以输入的文字、光标、滚动位置和正在进行的操作都保留。
   - 在右边时，打开面板会收起助手和批注栏，反过来也一样；在下边时可以同时显示。专注模式、资料库和新建空间时面板暂时隐藏。
   - 面板的颜色取自 `theme.go` 的 `gitColors(dark)`；动画的时间和曲线在 `gitanim.go`，「减弱动态效果」时直接显示最后的样子。
-- **版本控制**（`internal/spacegit`、`gitpanel.go` 状态与操作、`gitrows.go` 时间线的行、`gitrail.go` 连线、`gitview.go` 界面、`gitremote.go` 远端设置，`gitspaces.go` 空间属于哪个仓库，`gitway.go` / `gitwayview.go` 两种仓库方式和切换，⇧⌘G、工具栏分支图标、命令栏「Git：…」）：给空间里的文档留版本，外部空间除外。
+- **版本控制**（`internal/spacegit`、`gitpanel.go` 状态与操作、`gitrows.go` 时间线的行、`gitrail.go` 连线、`gitview.go` 界面、`gitremote.go` 远端设置，`gitpull.go` 有没提交的改动时的拉取，`gitspaces.go` 空间属于哪个仓库，`gitway.go` / `gitwayview.go` 两种仓库方式和切换，⇧⌘G、工具栏分支图标、命令栏「Git：…」）：给空间里的文档留版本，外部空间除外。
   - 仓库有两种方式，由用户选择，记在 prefs.json 的 `gitRepository`：
     - 「每个空间一个仓库」（`each`，默认）：每个空间的文件夹各是一个仓库，历史和远端互不相干。
     - 「所有空间共用一个仓库」（`shared`）：仓库在主目录（设置里新空间的默认位置），主目录里的空间一起提交、一起推送。`.arcmd-spaces.json` 记下空间的名称、图标、主题和置顶，换电脑时一起过去。不在主目录里的空间仍用自己的仓库，面板里可以「移进主目录…」。
@@ -222,12 +224,16 @@ ARCMD_AI_KEY=sk-xxx go run ./cmd/arcmd ask -space 工作 "为什么延期？"   
   - 代码里不要自己拼仓库的路径：`gitPlaceOf` 给出空间所在的仓库和它在里面的文件夹，`gitRoot` 是面板正在显示的仓库，`gitRepoRel` / `gitResolveRepoPath` 换算路径。Git 的界面测试默认用每个空间一个仓库，`ARCMD_TEST_GIT=shared go test -run Git ./internal/app` 用共用仓库再跑一遍，两种都要通过；只适用于一种的测试用 `gitFor` 指定。
   - 开启 Git 时建立 `main` 分支，写入忽略 `.arcmd/` 等内容的 `.gitignore`；文件夹里已有文件时提交一次「初始提交」。
   - 「改动」列出没有提交的文件（先显示 4 个），提交说明可以不填，可选「提交并推送」。「检查点」是带分支连线的提交记录，「动态」按天列出提交、推送、拉取、切换分支等操作。
-  - 会丢内容的操作都先问一句。放弃改动前先把现在的内容存进「最近删除」，提示里带「撤销」；从来没提交过的文件移到系统废纸篓。提问以后文件又被改过时，不放弃它的改动，并用提示说明。回到旧版本时新建一个 `checkpoint-N` 分支，后面的提交都还在。有没提交的改动时，拉取、切换分支和回到旧版本会先提议提交。「放弃合并」不问，因为合并期间改过的文件会先存进「最近删除」。
+  - 会丢内容的操作都先问一句。放弃改动前先把现在的内容存进「最近删除」，提示里带「撤销」；从来没提交过的文件移到系统废纸篓。提问以后文件又被改过时，不放弃它的改动，并用提示说明。回到旧版本时新建一个 `checkpoint-N` 分支，后面的提交都还在。有没提交的改动时，切换分支和回到旧版本会先提议提交，拉取不用先提交。「放弃合并」不问，因为合并期间改过的文件会先存进「最近删除」。
+  - 拉取时可以有没提交的改动，拉取以后它们仍然没有提交。没有新提交时只提示，什么都不动。同一个文件两边都改过时自动合并，列表里写「已自动合并」，本机原来的内容留在版本历史里；合并不了的在正文里解决，全部决定以后不自动提交。
+    - 本机还有没推送的提交时分两步：先合并两边的提交，和以前一样自动提交；再把没提交的改动合进来。没有冲突的一步不停下来。第一步等用户决定时，合并要改的文档显示上次提交的内容，文档顶部的提示条说明原因，「查看改动」打开没提交的部分。这时在合并写过的文档里再写的内容不进自动提交，仍然算没提交的改动；数据库和它的记录除外，它们总是一起提交。
+    - 拉取以前，文档当时的样子先存成一个不在任何分支上的提交（`PendingMerge.Work`）。「放弃合并」回到拉取以前，没提交的改动也在；合并期间改过的文件先存进「最近删除」；合并提交时写的、后来哪个文件里都没有的内容也存进去（`WrittenSince`）。共用仓库里只随这次拉取出现的空间也一起去掉，里面有用户写的内容时留着。
+    - 只有三种情况还会先提议提交：仓库还没有第一次提交而文件夹里已经有文件，子模块有改动，以及拉取时文件一直在被别的程序改写。
   - 打开面板时在后台查远端有没有新提交，5 分钟内不重复，查不到不提示。推送和拉取整整一分钟没有收到或送出任何数据才算失败，最下面一行给出原因和「重试」。切换空间不会停下它们，回到那个空间时照常显示，也能取消；在别的空间里时，失败用提示说明。关闭应用时，正在写文件的操作（例如切换分支）会等到做完，只有网络操作最多等 10 秒。窗口重新获得焦点时再读一次仓库，因为别的 Git 程序可能提交过。
   - 远端地址和提交人写在仓库的 `.git/config`。没有填提交人时，用用户自己的 Git 设置（`~/.gitconfig` 和系统的设置，`internal/spacegit/author.go`）里的名字和邮箱，那里也没有才用「ArcMD」。用户名、访问令牌、SSH 私钥位置和私钥密码只存在配置目录的 `credentials/git-<空间>-<种类>`，共用仓库的另有一份（明文，权限同 API Key），不写进空间文件夹。保存时只留下所选登录方式要用的那几项，移除空间时全部删掉（`forgetGitRemote`）。
   - 仓库里有文件要经过 Git LFS 这样的附加程序时（`.gitattributes` 的 `filter`，`internal/spacegit/filters.go`），go-git 会把整个大文件存进仓库，或者把文件换成占位文字。所以 ArcMD 不使用这样的仓库，面板写明原因，不提交、不拉取，也不放弃改动。
   - `.gitignore` 由 `internal/spacegit/ignore.go` 自己判断，不用 go-git 的 matcher，它和 Git 的结果不同。回到还没有忽略规则的旧版本时，被忽略的文件留在原处，不算改动。读不了的文件夹跳过。空间用过自己的仓库以后，文件夹里会留下 ArcMD 写的默认 `.gitignore`；它没有被改过，也没有提交过时，共用仓库不把它当作改动。
-  - 合并等着用户决定时，如果别的 Git 程序已经把拉下来的内容撤掉（`git reset`、`git stash`），这次合并就作废（`PendingMerge.undone`），可以重新拉取。
+  - 合并等着用户决定时，如果别的 Git 程序已经把拉下来的内容撤掉（`git reset`、`git stash`），这次合并就作废（`PendingMerge.undone`），可以重新拉取。拉取时有没提交的改动的，面板写明原因并只留「放弃合并」，按下以后没提交的改动放回来。上次拉取写到一半 ArcMD 就关闭时也这样处理（`PendingMerge.Partly`）。
   - 不要对仓库调用 go-git 的 `Worktree.Reset(HardReset)` 而不给 `Files`：它会删掉所有没有提交过和被忽略的文件。
 - **变更**（`cloudpanel.go` 状态与读取、`cloudview.go` 界面、`gitmerge.go` 读取云端同步插件留下的记录，工具栏云朵图标、命令栏「查看变更和冲突」、插件页「变更」）：列出上次云端同步以后本机改过的文件。没有同步过的空间，和版本历史里的旧版本对照。
   - 三组内容依次是「需要你决定」（所有空间的冲突）、「本机改动」（先显示 50 个）和「其他空间」。最下面一行说明同步的状态，并给出「立即同步」「重试」或「设置…」。
@@ -253,12 +259,12 @@ ARCMD_AI_KEY=sk-xxx go run ./cmd/arcmd ask -space 工作 "为什么延期？"   
   - 云端冲突合并以后，下一次同步用刚才合并进来的那个云端版本作对照（`markBaselineResolvedAgainstRemote`）。所以还没上传时云端又改了同一篇，也只问两边都改过的地方。同步记录里没有写明是哪个云端时不这样做：文档不在那个云端时，插件会把它当成云端已删除。
   - 数据库按条目合并（`internal/database/merge.go`）：一条记录、一列（连同它的值）、一个视图或一个值各是一处。顺序、列宽、打开的视图和修改时间从不问。一边完全没有记录时，只问一次要不要另一边的全部记录。两边各加的记录拿到同一个编号时不问：先建的保留编号，其余的换成后面空着的编号，在哪台设备上合并结果都一样。两边各加了同名的列时两列都保留，其中一列的 `key` 换成「名称_2」。一边删掉的列里另一边写了新的值，就问要不要这一列：保留的一边写列名、类型和新填或改过的值（一条一行，最多 5 条），不显示 JSON，也没有「自己改」（`mergecolumn.go`）。两边给同一个视图、列或选项改了不同的名字时，同样用文字写出名称，例如「视图名称：冲刺看板」。两边各删掉一列而且两列相邻时，每列各问一次。两边拼不成一个有效的数据库时，整份选一边。
   - 记录是单独的文件时（`internal/database/numbers.go`），重复的编号也不问，换号后提示一次。Git 拉取时，先提交的记录保留编号，另一条换号，和合并一起提交。云端同步时，云端已有的记录保留编号，本机新建、还没上传过的那条换号，下次同步时上传。锁定的记录和有冲突的记录不换号。Git 的冲突解决以后，提交合并时再检查一次，编号仍然重复的记录按同样的规则换号。同一边本来就重复的编号保持原样。
-  - 提示条显示「还有 N 处需要你决定」，带「全部采用」「以后再说」（Esc）和「完成合并」。「以后再说」回到文档，已经做的决定保留。
+  - 提示条显示「还有 N 处需要你决定」，带「全部采用」「以后再说」（Esc）和「完成合并」。「以后再说」回到文档，已经做的决定保留；都决定好了才离开的，文档的提示条变成绿色，按钮是「去完成」。
   - 「全部采用」逐处进行，不论有多少处，总共不超过 3 秒。正在「自己改」的那一处不动，只剩这一处时按钮变灰。
   - 处理到一半文件又被改动时，已经做的决定和自己写的内容都保留。自己写的内容放不回原处时，留在「自己改」里或者存进版本历史。关闭 ArcMD 时，没有解决完的冲突里已经做的决定和自己写的内容写进配置目录的 `merges.json`（`docmergekeep.go`），下次打开这处冲突时接着做；自己写的内容也存进版本历史。
   - 点了「完成合并」才写文件；保存失败时决定都还在，可以「重试」。文档锁定时先「解锁并解决」，整份选一边也一样。
   - 图片、PDF、白板等不能拼合的文件，以及一边删除、另一边改过的文件，整份选一边，选好就生效。被换掉的本机内容和没有采用的冲突副本进「最近删除」；云端的那份只有同步记下的文字、没有副本文件时，不采用它就把它存进版本历史。云端的数据库这个版本的 ArcMD 读不了时，不让它替换本机的文件。
-  - Git 的最后一个冲突解决后自动提交合并。没有提交成时，面板最下面一行写「冲突都解决了」并带「提交」按钮，提交以前不能拉取、切换分支或回到旧版本。云端同步的最后一个冲突解决后自动再同步一次，来自冲突副本的等下一次同步。
+  - Git 的最后一个冲突解决后自动提交合并；合并的是没提交的改动时只完成合并，不提交。没有提交成时，面板最下面一行写「冲突都解决了」并带「提交」按钮，提交以前不能拉取、切换分支或回到旧版本。云端同步的最后一个冲突解决后自动再同步一次，来自冲突副本的等下一次同步。
   - 页面打开时，正文先和文档原来的样子对齐，每处冲突再展开；全部决定以后反过来收起。正文只朝一个方向移动，不先跳到最后的位置再退回来。
   - 每篇文档各有自己的处理状态，分屏、专注模式和单独的窗口都显示自己的提示条。
 - **最近删除**（`internal/trashbin`、`trash.go`，资料库「最近删除」、命令栏）：移到废纸篓前先把文件或文件夹复制到配置文件夹的 `trash/<id>/`（超过 200MB 不复制并提示去系统废纸篓找），保留 30 天；资料库的「最近删除」页里「恢复」放回原位置（重名时编号，绝不覆盖，空间已移除则提示），「移除」只删 ArcMD 的副本。移到废纸篓失败时不留副本。

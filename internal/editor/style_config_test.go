@@ -310,8 +310,8 @@ func TestQuickActionsAndCustomizeToolbarMenu(t *testing.T) {
 	assertSingleUndo("InsertToggleBlock", "# 标题", func(e *Editor) {
 		e.InsertToggleBlock()
 	}, func(e *Editor) {
-		if len(e.Doc.Blocks) < 3 || e.Doc.Blocks[1].Kind != "toggle" || e.Doc.Blocks[2].Indent != 1 {
-			t.Fatalf("expected open toggle with indented child below H1, got %+v", e.Doc.Blocks)
+		if len(e.Doc.Blocks) != 2 || e.Doc.Blocks[1].Kind != "toggle" || len(e.Doc.Blocks[1].Children) != 1 || e.Doc.Blocks[1].Children[0].Indent != 0 {
+			t.Fatalf("expected open toggle with child below H1, got %+v", e.Doc.Blocks)
 		}
 	})
 

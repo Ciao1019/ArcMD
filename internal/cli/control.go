@@ -256,6 +256,14 @@ func injectLeadingSpaceAfterSub(subArgs []string, leadSpace string) []string {
 func runMCP(cfg app.Config, stdin io.Reader, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if addr := strings.TrimSpace(os.Getenv(agentmcp.EnvLoopbackAddr)); addr != "" {
+		err := agentmcp.ServeLoopbackProxy(ctx, stdin, stdout, addr, os.Getenv(agentmcp.EnvLoopbackToken))
+		if err != nil && !errors.Is(err, context.Canceled) {
+			fmt.Fprintln(stderr, "arcmd mcp:", err)
+			return 1
+		}
+		return 0
+	}
 	err := agentmcp.Serve(ctx, stdin, stdout, app.Version, func(callCtx context.Context, action string, params json.RawMessage) (any, bool, error) {
 		return app.ExecuteControl(callCtx, cfg, app.ControlRequest{
 			Action: action,

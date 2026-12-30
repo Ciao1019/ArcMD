@@ -631,8 +631,10 @@ func (b *qaActionBridge) approve(ctx context.Context, req agent.ApprovalRequest)
 		ch:          make(chan bool, 1),
 	}
 	b.deliver(func() {
-		b.turn.pendingApproval = pa
-		b.turn.actionVer++
+		if ctx.Err() == nil {
+			b.turn.pendingApproval = pa
+			b.turn.actionVer++
+		}
 	})
 	if !b.async {
 		select {
@@ -1550,8 +1552,10 @@ func (a *App) detachQASession(s *qaSession) {
 		if t.pendingApproval != nil && !t.pendingApproval.resolved {
 			a.resolveQAApproval(t, false)
 		}
+		a.cancelQAQuestion(t)
 		t.stream.sync(t.answer, a.now)
 	}
+	a.closeACPConversation(s.spaceID, s.id)
 	a.setQASessionAllowsWrites(s, false)
 	s.cancelWheel()
 	clearQATOCState(s)
@@ -1673,6 +1677,7 @@ func (a *App) deleteQASession(spaceID, sessionID string) {
 		a.qa.deletedSessions = map[string]bool{}
 	}
 	a.qa.deletedSessions[sessionID] = true
+	a.closeACPConversation(spaceID, sessionID)
 
 	if a.qa.historyDeleteSpace == spaceID && a.qa.historyDeleteID == sessionID {
 		a.qa.historyDeleteSpace = ""
