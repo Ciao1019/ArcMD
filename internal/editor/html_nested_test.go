@@ -45,9 +45,38 @@ func TestPasteKeepsTextInsideCells(t *testing.T) {
 		{`<table><tr><td>Summary<table><tr><td>Invoice</td><td>42</td></tr><tr><td></td><td>43</td></tr></table></td><td>Total</td></tr></table>`, "| Summary<br>Invoice 42<br>43 | Total |\n| --- | --- |"},
 		{`<table><tr><td><blockquote><p>one</p><ul><li>two</li></ul></blockquote></td><td>b</td></tr></table>`, "| one<br>two | b |\n| --- | --- |"},
 		{`<table><tr><td>Only</td></tr></table>`, "Only"},
+		// The outer cell's font goes for its text, its background does not.
+		{`<table><tr><td style="font-weight:bold; background-color:#FFF67A">Before<table><tr><td>a</td><td>b</td></tr></table></td></tr></table>`, "**Before**\n\n| a | b |\n| --- | --- |"},
 	} {
 		if got := pastedHTML(t, "text", tc[0]); got != tc[1] {
 			t.Errorf("%s\n got %q\nwant %q", tc[0], got, tc[1])
+		}
+	}
+}
+
+// A link to the cell of a layout table finds it in the reader for web pages.
+func TestLayoutCellKeepsItsAnchor(t *testing.T) {
+	res := ImportHTMLDocument(`<p>Top</p><table><tr><td id="main"><p>Start</p><table><tr><td>a</td><td>b</td></tr></table></td></tr></table>`, HTMLImportOptions{EmbedImages: true})
+	if len(res.Doc.Blocks) != 3 || res.Anchors["main"] != res.Doc.Blocks[1].ID {
+		t.Fatalf("anchors %v in %q", res.Anchors, ExportMarkdown(res.Doc))
+	}
+}
+
+// Inline HTML in Markdown reads the weight the same way.
+func TestInlineHTMLReadsFontWeightOfTags(t *testing.T) {
+	for source, bold := range map[string]bool{
+		`a <b style="font-weight:normal">word</b> z`:        false,
+		`a <strong style="font-weight:400">word</strong> z`: false,
+		`a <b style="font-weight:600">word</b> z`:           true,
+		`a <b>word</b> z`: true,
+	} {
+		doc := ImportMarkdown(source)
+		got := false
+		for _, run := range doc.Blocks[0].Runs {
+			got = got || run.Style.Bold
+		}
+		if doc.Blocks[0].Text() != "a word z" || got != bold {
+			t.Errorf("%s: text %q, bold %v", source, doc.Blocks[0].Text(), got)
 		}
 	}
 }

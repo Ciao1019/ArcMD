@@ -807,7 +807,8 @@ func isHTMLContainerElement(a atom.Atom) bool {
 	switch a {
 	case atom.Details, atom.Section, atom.Article, atom.Header, atom.Footer,
 		atom.Main, atom.Aside, atom.Nav, atom.Figure, atom.Ul, atom.Ol,
-		atom.Menu, atom.Dl, atom.Table, atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr:
+		atom.Menu, atom.Dl, atom.Table, atom.Thead, atom.Tbody, atom.Tfoot, atom.Tr,
+		atom.Td, atom.Th:
 		return true
 	}
 	return false
@@ -1209,7 +1210,7 @@ func (h *htmlImporter) walk(n *html.Node, style document.Style) {
 			h.emitTableCaption(n, style)
 		}
 		if cell := layoutCell(n); cell != nil {
-			h.children(cell, style)
+			h.walk(cell, style)
 			h.flush()
 			return
 		}
