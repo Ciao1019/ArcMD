@@ -1297,7 +1297,13 @@ func (a *App) addressOf(sp *space.Space, rel string) {
 			spName = sp.Name
 		}
 	}
-	fileIcon(rel, a.iconTitle(spID, rel), 16)
+	// Page edits can change the icon without changing the toolbar state.
+	ui.DynamicOn(func() string {
+		a.watchModel()
+		return a.iconTitle(spID, rel)
+	}, func(title string) {
+		fileIcon(rel, title, 16)
+	})
 	parts := []string{spName}
 	if dir := path.Dir(rel); dir != "." {
 		parts = append(parts, strings.Split(dir, "/")...)
