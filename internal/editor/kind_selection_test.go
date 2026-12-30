@@ -47,3 +47,15 @@ func TestKindOfSelectionKeepsPicturesBetween(t *testing.T) {
 		}
 	}
 }
+
+// A table counts as another block, although its cells stay cells.
+func TestKindOfPictureAndTableKeepsPicture(t *testing.T) {
+	e, tt := newTester("![Caption](assets/a.png)\n\n| a | b |\n| --- | --- |\n| c | d |")
+	focus(e, tt)
+	before := ExportMarkdown(e.Doc)
+	e.SetSelection(0, e.Len())
+	tt.Key(ui.Cmd|ui.Alt, ui.Key1)
+	if got := ExportMarkdown(e.Doc); got != before {
+		t.Errorf("the document is\n%s", got)
+	}
+}

@@ -1476,12 +1476,14 @@ func (e *Engine) SetKind(kind string, level int) {
 		}
 		var selected []Leaf
 		for _, leaf := range e.Doc.Leaves() {
-			if leaf.End >= a && leaf.Start <= z && leaf.Block.Kind != "cell" {
+			if leaf.End >= a && leaf.Start <= z {
 				selected = append(selected, leaf)
 			}
 		}
 		for _, leaf := range selected {
 			switch leaf.Block.Kind {
+			case "cell":
+				continue
 			case "image", "rule", "math", "raw":
 				if len(selected) > 1 {
 					continue
