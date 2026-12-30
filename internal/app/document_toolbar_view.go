@@ -140,7 +140,7 @@ func (a *App) toolbarOverflow(d *document, layout toolbarLayout, state documentT
 				a.toolbarMenuItem(m, d, id)
 			}
 			m.Separator()
-			menuItem(m, iconSettings, i18n.T("自定义工具栏…")).OnClick(a.openCustomToolbar)
+			menuItem(m, iconSliders, i18n.T("自定义工具栏…")).OnClick(a.openCustomToolbar)
 		})
 		a.contextMenu(more, a.customToolbarContextMenu)
 		if !layout.dot {
@@ -176,7 +176,7 @@ func (a *App) toolbarMenuItem(m *editor.PopupMenu, d *document, id string) {
 	case prefs.ToolbarSeparator:
 		m.Separator()
 	case prefs.ToolbarFormat:
-		submenuItem(m, editor.FormatIcon(), i18n.T("更多格式"), d.ed.FormatMenu()).Disabled(d.locked())
+		submenuItem(m, editor.FormatIcon(), i18n.T("格式"), d.ed.FormatMenu()).Disabled(d.locked())
 	case prefs.ToolbarReadOnly:
 		label := i18n.T("编辑中，点击设为只读")
 		if d.locked() {

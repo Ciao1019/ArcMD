@@ -282,9 +282,9 @@ func TestHighlightToolbarPaletteMoreMenuAndI18n(t *testing.T) {
 		t.Fatalf("palette 高亮 did not toggle highlight off: %q", a.doc.ed.CurrentStyle().Highlight)
 	}
 
-	// 3. Top "更多格式" -> "文字" -> "高亮" toggles highlight on.
-	if err := tt.Click("更多格式"); err != nil {
-		t.Fatalf("click 更多格式: %v", err)
+	// 3. Top "格式" -> "文字" -> "高亮" toggles highlight on.
+	if err := tt.Click("格式"); err != nil {
+		t.Fatalf("click 格式: %v", err)
 	}
 	tt.Frame()
 	if err := tt.Click("文字"); err != nil {
@@ -292,11 +292,11 @@ func TestHighlightToolbarPaletteMoreMenuAndI18n(t *testing.T) {
 	}
 	tt.Frame()
 	if err := tt.Click("高亮"); err != nil {
-		t.Fatalf("click 高亮 in 更多格式->文字: %v", err)
+		t.Fatalf("click 高亮 in 格式->文字: %v", err)
 	}
 	tt.Frame()
 	if a.doc.ed.CurrentStyle().Highlight != "light-yellow" {
-		t.Fatalf("更多格式->文字->高亮 did not enable highlight: %q", a.doc.ed.CurrentStyle().Highlight)
+		t.Fatalf("格式->文字->高亮 did not enable highlight: %q", a.doc.ed.CurrentStyle().Highlight)
 	}
 
 	// 4. i18n coverage for en and zh-Hant.

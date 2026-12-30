@@ -252,14 +252,14 @@ func TestSettingsSnapshot(t *testing.T) {
 func TestToolbarCorner(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Frame()
-	r, ok := tt.Find("更多格式")
+	r, ok := tt.Find("格式")
 	if !ok || r.Y > 46 {
 		t.Fatalf("format menu at %v, found %v", r, ok)
 	}
 	if _, ok := tt.Find("Markdown 源码模式 (⇧⌘M)"); ok {
 		t.Fatal("the source toggle is still in the toolbar")
 	}
-	if err := tt.Click("更多格式"); err != nil {
+	if err := tt.Click("格式"); err != nil {
 		t.Fatal(err)
 	}
 	if menu := uitest.Menu(tt); !slices.Contains(menu, "文字") || !slices.Contains(menu, "段落") || !slices.Contains(menu, "插入") || slices.Contains(menu, "撤销") {
@@ -271,7 +271,7 @@ func TestToolbarCorner(t *testing.T) {
 	if !a.doc.source {
 		t.Fatal("⇧⌘M did not open the export preview")
 	}
-	if _, ok := tt.Find("更多格式"); ok {
+	if _, ok := tt.Find("格式"); ok {
 		t.Fatal("format menu shown over the export preview")
 	}
 }

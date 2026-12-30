@@ -830,7 +830,6 @@ var en = map[string]string{
 	"暂无文档":               "No documents",
 	"暮色":                 "Dusk",
 	"更多":                 "More",
-	"更多格式":               "More Formats",
 	"更换图标":               "Change Icon",
 	"更换封面":               "Change Cover",
 	"更换页面图标":             "Change Page Icon",

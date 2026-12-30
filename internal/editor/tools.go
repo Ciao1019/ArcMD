@@ -147,6 +147,9 @@ func (e *Editor) ReadOnlyButton(setReadOnly func(bool)) {
 // FormatIcon is shared with the toolbar preview and overflow menu.
 func FormatIcon() *ui.SVG { return iconFormat }
 
+// CustomizeToolbarIcon identifies the same action in both menus.
+func CustomizeToolbarIcon() *ui.SVG { return iconSliders }
+
 func (e *Editor) lockLook() (icon *ui.SVG, tip string) {
 	if e.ReadOnly {
 		return iconLocked, i18n.T("只读，点击恢复编辑")
@@ -158,7 +161,7 @@ func (e *Editor) lockLook() (icon *ui.SVG, tip string) {
 // something else than the text of the editor.
 func (e *Editor) CornerAtRest() {
 	ui.Row().Key("page-corner").Style(mygostyle.Gap(2), mygostyle.Align(mygostyle.Center), mygostyle.Opacity(.38)).Children(func() {
-		toolButton("more", iconFormat, i18n.T("更多格式"), false).Disabled(true)
+		toolButton("more", iconFormat, i18n.T("格式"), false).Disabled(true)
 		icon, tip := e.lockLook()
 		toolButton("reading-lock", icon, tip, false).Disabled(true)
 	})
@@ -171,7 +174,7 @@ func (e *Editor) CornerAtRest() {
 func (e *Editor) moreMenu() {
 	c := ui.Current()
 	parts := ui.MenuBase(ui.NewSignal(false))
-	styleToolButton(parts.Trigger, "more", iconFormat, i18n.T("更多格式"), false)
+	styleToolButton(parts.Trigger, "more", iconFormat, i18n.T("格式"), false)
 	opts := GlassPopoverMenuButtonOptions(ui.Untrack(func() *ui.Theme { return c.Theme() }), e.page, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Side: ui.SideBottom, Align: mygostyle.End, Offset: 4}})
 	GlassPopup(parts, opts, func() mygostyle.Color { return e.page.MenuAccent }, e.FormatMenu())
 }
@@ -468,7 +471,7 @@ func (e *Editor) FormatMenu() func(*PopupMenu) {
 		}
 		if e.onCustomizeToolbar != nil {
 			m.Separator()
-			GlassMenuItem(m, iconFormat, i18n.T("自定义工具栏…")).OnClick(func() {
+			GlassMenuItem(m, iconSliders, i18n.T("自定义工具栏…")).OnClick(func() {
 				e.onCustomizeToolbar()
 			})
 		}

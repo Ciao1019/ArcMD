@@ -89,7 +89,7 @@ func TestDocumentToolbarTemporaryActions(t *testing.T) {
 }
 
 func TestDocumentToolbarOverflowMenus(t *testing.T) {
-	for _, target := range []string{"更多格式", "版本控制", "变更", "只读，点击恢复编辑", "页面缩放"} {
+	for _, target := range []string{"格式", "版本控制", "变更", "只读，点击恢复编辑", "页面缩放"} {
 		t.Run(target, func(t *testing.T) {
 			a, _ := newTestApp(t)
 			d := a.doc
@@ -115,7 +115,7 @@ func TestDocumentToolbarOverflowMenus(t *testing.T) {
 					}
 					settle(tt)
 					switch target {
-					case "更多格式":
+					case "格式":
 						if _, ok := tt.Find("段落"); !ok {
 							t.Fatal("format submenu missing")
 						}
@@ -254,7 +254,7 @@ func TestDocumentToolbarClearedConflictLifecycle(t *testing.T) {
 		t.Helper()
 		a.modelChanged()
 		settle(tt)
-		for label, want := range map[string]bool{"版本控制": git, "变更": cloud, "更多格式": false, "问答": false, "更多": true} {
+		for label, want := range map[string]bool{"版本控制": git, "变更": cloud, "格式": false, "问答": false, "更多": true} {
 			if _, ok := tt.Find(label); ok != want {
 				t.Fatalf("%s found %t, want %t", label, ok, want)
 			}
