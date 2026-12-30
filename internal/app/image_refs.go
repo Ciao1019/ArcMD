@@ -189,7 +189,8 @@ func formatRefSideLabel(pos, total int) string {
 }
 
 func (a *App) imageRefDetails(sp *space.Space, refs attachmentRefs, targetEval string, cur imageRefCurrentTarget) (int, []editor.ImageRefSource) {
-	count, occs := refs.counts[targetEval], refs.locations[targetEval]
+	key := attachmentKey(targetEval)
+	count, occs := refs.counts[key], refs.locations[key]
 	if len(occs) == 0 {
 		return count, nil
 	}
@@ -367,7 +368,7 @@ func (a *App) imageRefDetails(sp *space.Space, refs attachmentRefs, targetEval s
 
 // collectSpaceAttachmentRefs counts local space-relative asset references across
 // every resident document (plus optional undo/redo stacks), every markdown/arcmd
-// /database file on disk, and space templates. Keys are canonicalPath(full).
+// /database file on disk, and space templates. Keys are attachmentKey(full).
 func (a *App) collectSpaceAttachmentRefs(sp *space.Space, includeUndo bool) map[string]int {
 	return a.collectSpaceAttachmentRefsExcept(sp, includeUndo, "")
 }
@@ -406,7 +407,7 @@ func scanAttachmentRefs(sp *space.Space, live []liveImageRefs, excludeRel string
 		if !dirWithin(root, key) {
 			return ""
 		}
-		return key
+		return attachmentKey(key)
 	}
 	var recording *parsedImageRefs
 	addRefLoc := func(docRel, raw string, loc imageRefOccurrence) {
@@ -755,5 +756,5 @@ func (a *App) canSafelyMutateSpaceImage(d *document, src string) (string, string
 		return "", "", false
 	}
 	refs := a.freshImageRefs(d.space)
-	return full, rel, refs.err == nil && refs.counts[canonicalPath(full)] <= 1
+	return full, rel, refs.err == nil && refs.counts[attachmentKey(full)] <= 1
 }

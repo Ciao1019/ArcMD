@@ -144,7 +144,7 @@ func TestImageRefsDetectNewDocumentBeforeWatcher(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := a.docImageRefInfo(a.doc, "one.png")
-	count := a.collectSpaceAttachmentRefs(sp, false)[canonicalPath(filepath.Join(sp.Root, "one.png"))]
+	count := a.collectSpaceAttachmentRefs(sp, false)[attachmentKey(filepath.Join(sp.Root, "one.png"))]
 	if first.RefCount != 1 || count != 2 || next.RefCount != count {
 		t.Errorf("opened=%d rechecked=%d scanned=%d canOverwriteAll=%v", first.RefCount, next.RefCount, count, next.CanOverwriteAll)
 	}
