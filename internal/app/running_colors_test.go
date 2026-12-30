@@ -275,6 +275,9 @@ var colorScenes = []colorScene{
 	{name: "icon picker", open: func(t *testing.T, a *App, tt *ui.Tester) {
 		a.editSpaceProperty(a.state.ActiveSpace(), "icon")
 	}},
+	{name: "PDF hover preview", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		hoverFallbackPDF(t, a, tt, buildRichSamplePDF(t))
+	}},
 	{name: "folder preview", open: func(t *testing.T, a *App, tt *ui.Tester) { a.open("Plans/one.md"); settle(tt); hoverFolder(t, tt) },
 		last: func(tt *ui.Tester) { tt.Type("x"); tt.Frame() }}, // the caret starts to blink anew
 	{name: "text field's menu", menu: true, open: func(t *testing.T, a *App, tt *ui.Tester) {

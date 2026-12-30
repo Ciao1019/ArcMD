@@ -1001,6 +1001,17 @@ func (a *App) docPreview() {
 			if d.pdf == nil || d.pdf.Doc == nil || d.pdf.PageCount() == 0 {
 				return
 			}
+			bmp := d.pdf.PreviewBitmap(0)
+			if bmp == nil {
+				// PreviewBitmap already cached the first page's text on fallback.
+				excerpt := capRunes(d.pdf.Doc.PageText(0), 512)
+				if excerpt == "" {
+					excerpt = i18n.T("本页无法预览，也没有可提取的文字。")
+				}
+				pt.Fill(r, dt.Background, 6)
+				paintExcerptPreview(pt, r, dt, nil, "PDF", docName(d.title()), excerpt)
+				return
+			}
 			info := d.pdf.Doc.PageInfo(0)
 			aspect := float32(info.Aspect())
 			pad := float32(6)
@@ -1012,11 +1023,9 @@ func (a *App) docPreview() {
 			}
 			dst := ui.Rect{X: r.X + (r.W-pw)/2, Y: r.Y + (r.H-ph)/2, W: pw, H: ph}
 			pt.Fill(dst, s.RGB(255, 255, 255), 3)
-			if bmp := d.pdf.PreviewBitmap(0); bmp != nil {
-				pt.Clip(dst, 3, func() {
-					pt.Image(bmp, dst, ui.Contain)
-				})
-			}
+			pt.Clip(dst, 3, func() {
+				pt.Image(bmp, dst, ui.Contain)
+			})
 			pt.Border(dst, s.RGBA(0, 0, 0, 0.10), 1, 3)
 		})
 	} else if d.isMDZ() {

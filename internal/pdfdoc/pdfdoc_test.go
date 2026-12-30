@@ -445,6 +445,47 @@ func TestPreviewPageNativeAndText(t *testing.T) {
 	}
 }
 
+func TestRenderPageFallbackRotation(t *testing.T) {
+	data := buildSamplePDF(t)
+	for _, tc := range []struct {
+		name    string
+		backend platformDoc
+	}{
+		{"missing", nil},
+		{"failed", &stubFailingRenderPlatformDoc{stubPartialPlatformDoc{pages: 2}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := OpenBytesPureGo(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			d.plat = tc.backend
+			for _, angle := range []int{90, 180, 270} {
+				img, err := d.RenderPage(0, 400, angle)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w, h := img.Bounds().Dx(), img.Bounds().Dy()
+				if w != 400 || h != int(math.Round(400/d.PageInfoRotated(0, angle).Aspect())) {
+					t.Fatalf("%d°: unexpected dimensions %v", angle, img.Bounds())
+				}
+				// The source has red at the top and blue at the bottom.
+				red, blue := img.RGBAAt(w-12, h/2), img.RGBAAt(12, h/2)
+				switch angle {
+				case 180:
+					red, blue = img.RGBAAt(w/2, h-12), img.RGBAAt(w/2, 12)
+				case 270:
+					red, blue = blue, red
+				}
+				if red.R < 170 || red.B > 90 || blue.B < 170 || blue.R > 90 {
+					t.Fatalf("%d°: expected red and blue bands, got %v and %v", angle, red, blue)
+				}
+			}
+		})
+	}
+}
+
 func TestConcurrentPureGoFallbackExtractAndRender(t *testing.T) {
 	data := buildSamplePDF(t)
 	pdfPath := filepath.Join(t.TempDir(), "purego-concurrent.pdf")
