@@ -204,7 +204,7 @@ func (p *phoneUI) editBar(d *document) {
 			}))
 		phoneRipple(el, true, p.reduceMotion)
 		el.Children(func() {
-			ui.Icon(item.icon).Style(s.FontSize(19), s.TextColor(s.Palette.Text))
+			ui.Icon(p.toolbarIcon(d, item)).Style(s.FontSize(19), s.TextColor(s.Palette.Text))
 			ui.Text(i18n.T(item.label)).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MaxWidth(s.Percent(100)))
 		})
 	}

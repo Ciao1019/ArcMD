@@ -1,7 +1,12 @@
 package app
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/egoist/mygo/ui"
@@ -73,6 +78,75 @@ func TestToolbarSwitchesTheSpacesAppearance(t *testing.T) {
 	press(want)
 	if space.ThemeOf(sp).IsTimeGradient() {
 		t.Fatal("the theme still follows the time of day")
+	}
+}
+
+// After a press the user goes on typing where the caret was.
+func TestToolbarAppearanceKeepsTyping(t *testing.T) {
+	a, tt := newTestApp(t)
+	writePage(t, a, "Guide.md", "# Guide\n\nHome\n")
+	a.open("Guide.md")
+	a.setToolbarItems([]string{"appearance"})
+	settle(tt)
+	press := func() {
+		t.Helper()
+		if err := tt.Click("亮暗色切换"); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
+	}
+
+	a.doc.ed.Focus()
+	settle(tt)
+	press()
+	tt.Type("rich")
+	settle(tt)
+	if text := a.doc.text(); !strings.Contains(text, "rich") {
+		t.Fatalf("typing did not reach the page: %q", text)
+	}
+
+	a.toggleSource()
+	settle(tt)
+	press()
+	tt.Type("source")
+	settle(tt)
+	if !strings.Contains(a.doc.preview, "source") {
+		t.Fatalf("typing did not reach the source: %q", a.doc.preview)
+	}
+}
+
+// The phone has the button among its other tools, below the first ones.
+func TestPhoneSwitchesTheSpacesAppearance(t *testing.T) {
+	const height = 820
+	a, tt := phoneTest(t, 390, height)
+	phoneTap(t, tt, "新建文档")
+	tt.Type("芦苇")
+	for _, dark := range []bool{true, false} {
+		phoneTap(t, tt, "更多快捷工具")
+		for range 6 {
+			at := ui.Point{X: 195, Y: height - 90}
+			tt.FingerDown(at)
+			for range 5 {
+				at.Y -= 24
+				tt.FingerMove(at)
+				tt.Advance(16 * time.Millisecond)
+			}
+			tt.FingerUp(at)
+			tt.Advance(time.Second)
+		}
+		tt.Frame()
+		if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+			savePNG(t, filepath.Join(dir, fmt.Sprintf("android-appearance-%v.png", !dark)), tt)
+		}
+		phoneTap(t, tt, "切换空间的浅色与深色")
+		if a.paperDark != dark {
+			t.Fatalf("the page is dark: %v, want %v", a.paperDark, dark)
+		}
+	}
+	tt.Type("水边")
+	tt.Frame()
+	if text := a.doc.text(); !strings.Contains(text, "芦苇水边") {
+		t.Fatalf("typing did not reach the page: %q", text)
 	}
 }
 

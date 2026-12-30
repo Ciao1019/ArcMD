@@ -234,7 +234,9 @@ func (a *App) runToolbarItem(d *document, id string) {
 		return
 	}
 	if id == "appearance" {
+		// Find the space before run makes d the current document.
 		a.toggleAppearance(d)
+		run(func() { a.focusActiveDocument(false) })
 		return
 	}
 	ed := a.toolbarRichEditor(d)
