@@ -801,7 +801,7 @@ func insertClipChunk(existing, chunk, position string) string {
 		nextBody = strings.TrimSpace(chunk) + "\n"
 	}
 	if hasFM && fm != nil && !fm.IsEmpty() {
-		return fm.Format() + "\n" + ensureTrailingNewlineStr(nextBody)
+		return "---\n" + fm.Format() + "\n---\n\n" + ensureTrailingNewlineStr(nextBody)
 	}
 	return ensureTrailingNewlineStr(nextBody)
 }
