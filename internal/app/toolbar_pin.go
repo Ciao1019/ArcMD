@@ -3,8 +3,10 @@ package app
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -21,6 +23,7 @@ func (a *App) toggleToolbarPin(id string) {
 		a.setToolbarItems(slices.Delete(items, i, i+1))
 	} else {
 		a.setToolbarItems(append(items, id))
+		a.highlightToolbarAddition(id)
 	}
 }
 
@@ -81,4 +84,33 @@ func (a *App) toolbarPin(owner ui.Element, id string, pal moreMenuLook, enabled 
 			ui.Icon(icon).Style(s.FontSize(13), s.TextColor(ink))
 		})
 	})
+}
+
+// Highlight only explicit additions. Moving tools and transient states
+// don't announce a new toolbar preference.
+func (a *App) highlightToolbarAddition(id string) {
+	c := a.mainCtx
+	if id == prefs.ToolbarSeparator || c == nil || c.Preferences().ReduceMotion || !a.toolbarPinned(id) {
+		return
+	}
+	state := &a.toolbarModal
+	if state.stopHighlight != nil {
+		state.stopHighlight()
+	}
+	state.highlight = id
+	state.stopHighlight = c.After(700*time.Millisecond, func() {
+		state.highlight = ""
+		state.stopHighlight = nil
+		a.modelChanged()
+	})
+	a.modelChanged()
+}
+
+func (a *App) toolbarFeedback(el ui.Element, ids ...string) {
+	c := ui.Current()
+	el.Style(s.When(func() bool {
+		a.watchModel()
+		id := a.toolbarModal.highlight
+		return id != "" && !c.Preferences().ReduceMotion && slices.Contains(ids, id) && a.toolbarPinned(id)
+	}, s.Background(s.Palette.Accent.Alpha(.22)), s.Radius(7)))
 }

@@ -113,6 +113,7 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 					d := toolbarDrag{id: id, from: i}
 					btn.Children(func() { p.dragHandle(d) })
 					p.arrangeTool(btn, d, key)
+					a.toolbarFeedback(btn, id)
 					btn.OnKey(func(e ui.KeyEvent) bool {
 						if e.Mods != 0 {
 							return false

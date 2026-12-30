@@ -103,6 +103,9 @@ func (p *toolbarPicker) dropTool(d toolbarDrag, gap int) bool {
 	}
 	p.entries = next
 	p.app.setToolbarItems(ids)
+	if d.from == -1 {
+		p.app.highlightToolbarAddition(d.id)
+	}
 	return true
 }
 

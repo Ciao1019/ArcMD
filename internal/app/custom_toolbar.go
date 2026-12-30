@@ -19,8 +19,10 @@ const (
 
 // customToolbarModal holds the UI state for the customizable document toolbar modal.
 type customToolbarModal struct {
-	open     bool
-	category int
+	open          bool
+	category      int
+	highlight     string
+	stopHighlight func()
 }
 
 var toolbarCommonPreset = append([]string{

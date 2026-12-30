@@ -60,39 +60,56 @@ func (a *App) documentToolbar(d *document, available func() float32, review bool
 			a.contextMenu(row, a.customToolbarContextMenu)
 			row.Children(func() {
 				for i, id := range layout.inline {
-					switch id {
-					case prefs.ToolbarSeparator:
-						toolbarControl(t, toolbarItemByID[id], fmt.Sprintf("quick-divider-%d", i), "", false)
-					case prefs.ToolbarFormat:
-						d.ed.FormatButton()
-					case prefs.ToolbarReadOnly:
-						if k.locked && !layout.compactLock && !slices.Contains(items, id) {
-							a.temporaryReadOnlyButton(d)
-						} else {
-							d.ed.ReadOnlyButton(func(on bool) { a.setDocumentReadOnly(d, on) })
+					draw := func() {
+						switch id {
+						case prefs.ToolbarSeparator:
+							toolbarControl(t, toolbarItemByID[id], fmt.Sprintf("quick-divider-%d", i), "", false)
+						case prefs.ToolbarFormat:
+							d.ed.FormatButton()
+						case prefs.ToolbarReadOnly:
+							if k.locked && !layout.compactLock && !slices.Contains(items, id) {
+								a.temporaryReadOnlyButton(d)
+							} else {
+								d.ed.ReadOnlyButton(func(on bool) { a.setDocumentReadOnly(d, on) })
+							}
+						case prefs.ToolbarPageDisplay:
+							label := i18n.T("页面显示")
+							a.iconMenuButton("page-display", iconSquareText, label, label, false, a.pageDisplayMenu(d))
+						case prefs.ToolbarPageWidth:
+							a.pageWidthButton(d)
+						case prefs.ToolbarPageZoom:
+							if k.zoomed {
+								a.pageZoomButton(d).Style(s.Width(toolbarZoomWidth))
+							} else {
+								a.iconMenuButton("page-zoom", iconZoomIn, i18n.T("页面缩放"), i18n.T("页面缩放"), !a.canZoomPage(d), func(m *editor.PopupMenu) { a.pageZoomMenuFor(d, m) })
+							}
+						case prefs.ToolbarGit:
+							a.gitPanelToolbarButton(t)
+						case toolbarCloud:
+							a.cloudToolbarButton(t)
+						case prefs.ToolbarComments:
+							a.commentsToolbarButton(t, d)
+						case prefs.ToolbarQA:
+							a.askToolbarButton(t)
+						default:
+							a.writingToolButton(t, d, toolbarPreviewDef(id))
 						}
-					case prefs.ToolbarPageDisplay:
-						label := i18n.T("页面显示")
-						a.iconMenuButton("page-display", iconSquareText, label, label, false, a.pageDisplayMenu(d))
-					case prefs.ToolbarPageWidth:
-						a.pageWidthButton(d)
-					case prefs.ToolbarPageZoom:
-						if k.zoomed {
-							a.pageZoomButton(d).Style(s.Width(toolbarZoomWidth))
-						} else {
-							a.iconMenuButton("page-zoom", iconZoomIn, i18n.T("页面缩放"), i18n.T("页面缩放"), !a.canZoomPage(d), func(m *editor.PopupMenu) { a.pageZoomMenuFor(d, m) })
-						}
-					case prefs.ToolbarGit:
-						a.gitPanelToolbarButton(t)
-					case toolbarCloud:
-						a.cloudToolbarButton(t)
-					case prefs.ToolbarComments:
-						a.commentsToolbarButton(t, d)
-					case prefs.ToolbarQA:
-						a.askToolbarButton(t)
-					default:
-						a.writingToolButton(t, d, toolbarPreviewDef(id))
 					}
+					if id == prefs.ToolbarSeparator || !slices.Contains(items, id) || review {
+						draw()
+						continue
+					}
+					cell := ui.Row().Key("toolbar-item-"+id).Style(s.NoShrink(true), s.Align(s.Center))
+					a.toolbarFeedback(cell, id)
+					a.contextMenu(cell, func(m *editor.PopupMenu) {
+						menuItem(m, iconPinOff, i18n.T("从工具栏移除")).OnClick(func() {
+							if a.toolbarPinned(id) {
+								a.toggleToolbarPin(id)
+							}
+						})
+						a.customToolbarContextMenu(m)
+					})
+					cell.Children(draw)
 				}
 				if len(layout.overflow) > 0 {
 					a.toolbarOverflow(d, layout, k.documentToolbarState)
@@ -135,7 +152,7 @@ func (a *App) writingToolButton(t *ui.Theme, d *document, def toolbarItemDef) {
 		tip = i18n.T("只读时不能修改格式")
 	}
 	btn := toolbarControl(t, def, "quick-"+id, tip, disabled)
-	a.contextMenu(btn, a.customToolbarContextMenu)
+
 	active := glass(t)
 	if a.inWindow(d) || a.split != nil {
 		active = s.Palette.Accent.Alpha(.14)
@@ -147,6 +164,7 @@ func (a *App) writingToolButton(t *ui.Theme, d *document, def toolbarItemDef) {
 func (a *App) toolbarOverflow(d *document, layout toolbarLayout, state documentToolbarState) {
 	label := i18n.T("更多快捷工具")
 	box := ui.Box().Key("toolbar-overflow").Style(s.Width(30), s.Height(30), s.NoShrink(true))
+	a.toolbarFeedback(box, layout.overflow...)
 	box.Children(func() {
 		more := a.iconMenuButton("quick-overflow", iconChevronsRight, label, label, false, func(m *editor.PopupMenu) {
 			for _, id := range layout.overflow {
