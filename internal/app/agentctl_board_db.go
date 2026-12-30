@@ -1852,17 +1852,20 @@ func readable(prop database.Property, raw any, val database.Value) bool {
 		}
 		return !val.IsEmpty() || strings.TrimSpace(raw) == ""
 	case []any:
-		return !val.IsEmpty() || !slices.ContainsFunc(raw, func(item any) bool { return strings.TrimSpace(fmt.Sprint(item)) != "" })
+		if !slices.ContainsFunc(raw, func(item any) bool { return strings.TrimSpace(fmt.Sprint(item)) != "" }) {
+			return true
+		}
+		return prop.Type != database.PropCheckbox && !val.IsEmpty()
 	case map[string]any:
 		if prop.Type != database.PropDate {
-			break
+			return prop.Type != database.PropCheckbox && !val.IsEmpty()
 		}
-		for _, part := range []any{raw["start"], raw["end"]} {
-			if day := strings.TrimSpace(fmt.Sprint(part)); part != nil && day != "" && database.ParseImportedCellValue(prop, day).IsEmpty() {
-				return false
-			}
+		day := func(part any) bool {
+			s, ok := part.(string)
+			return ok && !database.ParseImportedCellValue(prop, s).IsEmpty()
 		}
-		return true
+		end := raw["end"]
+		return day(raw["start"]) && (end == nil || end == "" || day(end))
 	}
 	return !val.IsEmpty() || raw == nil
 }

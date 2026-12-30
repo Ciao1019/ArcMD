@@ -38,8 +38,9 @@ func TestRecordUpdateRefusesUnreadableValues(t *testing.T) {
 	}
 	for _, fields := range []map[string]any{
 		{"Due": "next Friday"}, {"Due": "2027-02-30"}, {"Due": map[string]any{"start": "soon"}},
+		{"Due": map[string]any{}}, {"Due": map[string]any{"end": "2027-01-03"}}, {"Due": map[string]any{"start": "2027-01-02", "end": "later"}},
 		{"Points": "about 8"}, {"Points": 8, "Due": "later"},
-		{"Done": "not yet"}, {"Done": "未完成"},
+		{"Done": "not yet"}, {"Done": "未完成"}, {"Done": []any{"not yet"}}, {"Done": map[string]any{"x": 1}},
 	} {
 		err := update(fields)
 		if after, _ := os.ReadFile(file); err == nil || string(after) != string(before) {
@@ -52,6 +53,7 @@ func TestRecordUpdateRefusesUnreadableValues(t *testing.T) {
 	}{
 		{map[string]any{"Due": "2027-01-02", "Points": "8", "Done": "yes", "Tags": []any{"a", "b"}}, map[string]any{"Points": 8.0, "Done": true}},
 		{map[string]any{"Done": "否", "Points": 0}, map[string]any{"Points": 0.0, "Done": false}},
+		{map[string]any{"Due": map[string]any{"start": "2027-01-02", "end": "2027-01-05"}, "Done": []any{}}, map[string]any{"Done": nil}},
 		{map[string]any{"Due": nil, "Points": "", "Tags": []any{}}, map[string]any{"Due": nil, "Points": nil}},
 	} {
 		if err := update(tc.fields); err != nil {
