@@ -15,8 +15,6 @@ var en = map[string]string{
 	"预览视图":        "Preview view",
 	"复制 PDF":      "Copy PDF",
 	"已复制 PDF":     "PDF copied",
-	"编辑显示名称":      "Edit display name",
-	"显示名称":        "Display name",
 	"切换 PDF 视图":   "Switch PDF view",
 	"卡片视图":        "Card view",
 	"请先统一链接文字的格式": "Use one text style for the entire link first",

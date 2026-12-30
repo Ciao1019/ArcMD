@@ -21,9 +21,9 @@ func localPDFLink(raw string) bool {
 }
 
 // A PDF preview occupies a whole block. Do not consume surrounding prose,
-// other links or inline images when switching back to a preview.
+// other links, comments or inline images when switching back to a preview.
 func pdfLinkBlock(b *document.Block) bool {
-	if b == nil || b.Kind != "paragraph" || len(b.Runs) == 0 || !localPDFLink(b.Runs[0].Style.Link) {
+	if b == nil || b.Kind != "paragraph" || len(b.Comments) != 0 || len(b.Runs) == 0 || !localPDFLink(b.Runs[0].Style.Link) {
 		return false
 	}
 	for _, r := range b.Runs {
@@ -32,6 +32,12 @@ func pdfLinkBlock(b *document.Block) bool {
 		}
 	}
 	return true
+}
+
+func (e *Editor) inPDFAttachment(r ui.TextInputRange) bool {
+	leaf := e.Engine.LeafAt(r.Start)
+	b := leaf.Block
+	return r.End <= leaf.End && (pdfLinkBlock(b) || isPDFEmbed(b) && localPDFLink(b.URL))
 }
 
 // Keep the same block ID and link destination across all three views.
@@ -70,9 +76,8 @@ func (e *Editor) switchPDFView(id, raw string, v linkView) {
 	}
 	e.clearBlocks()
 	e.Engine.Edit(func() {
-		if b.Text() == "" {
-			clean, _ := ParsePDFURLPage(raw)
-			b.Runs = []document.Run{{Text: imageName(clean)}}
+		if name := pdfFileName(raw); b.Text() != name {
+			b.Runs = []document.Run{{Text: name}}
 		}
 		link := raw
 		if v == viewPreview {
@@ -117,7 +122,7 @@ func (e *Editor) pdfViewButton(id, raw string, shown *ui.Signal[bool], bg, borde
 	GlassPopupPage(parts, opts, func() Page { return e.page }, nil, nil, func(m *PopupMenu) { e.pdfViewMenu(m, id, raw) })
 }
 
-func (card *webCardLayout) paintPDF(p *ui.Painter, box ui.Rect, t *ui.Theme, label, raw string, z float32) {
+func (card *webCardLayout) paintPDF(p *ui.Painter, box ui.Rect, t *ui.Theme, raw string, z float32) {
 	x, width := box.X+16*z, box.W-32*z
 	mid := box.Y + box.H/2
 	if width >= 96*z {
@@ -133,16 +138,13 @@ func (card *webCardLayout) paintPDF(p *ui.Painter, box ui.Rect, t *ui.Theme, lab
 	if width <= 0 {
 		return
 	}
-	title := card.title.shape(label, 14*z, s.Semibold, width)
+	title := card.title.shape(pdfFileName(raw), 14*z, s.Semibold, width)
 	_, h := title.Size()
 	title.Draw(p, x, mid-10*z-h/2, t.Text)
-	clean, page := ParsePDFURLPage(raw)
+	_, page := ParsePDFURLPage(raw)
 	detail := "PDF"
 	if page > 0 {
 		detail += "  ·  " + fmt.Sprintf(i18n.T("第 %d 页"), page)
-	}
-	if name := imageName(clean); name != label {
-		detail += "  ·  " + name
 	}
 	sub := card.url.shape(detail, 12*z, s.Regular, width)
 	_, h = sub.Size()
@@ -151,47 +153,8 @@ func (card *webCardLayout) paintPDF(p *ui.Painter, box ui.Rect, t *ui.Theme, lab
 
 func pdfFileName(raw string) string {
 	clean, _ := ParsePDFURLPage(raw)
+	clean, _, _ = strings.Cut(clean, "?")
 	return imageName(clean)
-}
-
-func (e *Editor) editingPDFName() bool {
-	l := e.Engine.LeafAt(e.linkRange.Start)
-	return e.linkRange.Start == l.Start && e.linkRange.End == l.End &&
-		pdfLinkBlock(l.Block) && l.Block.Runs[0].Style.Link == e.linkURL
-}
-
-// The display name belongs to this occurrence, never to the file on disk.
-func (e *Editor) pdfNameEditor(dismiss func()) {
-	original := e.slice(e.linkRange.Start, e.linkRange.End)
-	ui.Text(i18n.T("编辑显示名称")).Style(s.FontSize(13), s.FontWeight(s.Semibold))
-	file := pdfFileName(e.linkURL)
-	ui.Text(file).Style(s.MaxLines(1), s.FontSize(12), s.TextColor(e.page.Caption))
-	apply := func() {
-		label := strings.TrimSpace(e.linkText)
-		if label == "" {
-			label = file
-		}
-		if label == original {
-			dismiss()
-			return
-		}
-		e.linkText = label
-		e.applyLink(false)
-		e.SetSelection(e.Caret, e.Caret)
-		e.invalidate()
-	}
-	name := e.textInput(&e.linkText).Placeholder(file)
-	name.Label(i18n.T("显示名称"))
-	name.OnSubmit(apply)
-	if !e.linkOpened {
-		name.Focus()
-		e.linkOpened = true
-	}
-	ui.Row().Style(s.Gap(6), s.Justify(s.End)).Children(func() {
-		look := ImageHUDLookOf(ui.Current().Theme(), e.page)
-		ImageHUDButton("pdf-name-cancel", nil, i18n.T("取消"), look, ImageHUDButtonOpts{}).OnClick(dismiss)
-		ImageHUDButton("pdf-name-save", nil, i18n.T("保存"), look, ImageHUDButtonOpts{Primary: true}).OnClick(apply)
-	})
 }
 
 // OfferPDFViews opens the same three choices immediately after inserting a
@@ -215,9 +178,6 @@ func (e *Editor) copyPDF(b *document.Block, raw string) {
 	doc := document.New()
 	pdf := b.Clone()
 	preparePDFEmbed(pdf, raw)
-	if pdf.Text() == "" {
-		pdf.Runs = []document.Run{{Text: pdfFileName(raw)}}
-	}
 	doc.Blocks = []*document.Block{pdf}
 	e.writeFragment(doc, pdf.Text(), e.services.WriteClipboard)
 }
@@ -237,10 +197,7 @@ func clipboardPDF(doc *document.Document) (*document.Block, string) {
 
 func preparePDFEmbed(b *document.Block, raw string) {
 	b.ID, b.Kind, b.URL = document.NewID(), "image", raw
-	for i := range b.Runs {
-		b.Runs[i].Style.Link = ""
-		b.Runs[i].Style.Web = document.WebLink{}
-	}
+	b.Runs = []document.Run{{Text: pdfFileName(raw)}}
 }
 
 func (e *Editor) pastePDF(b *document.Block, raw string) {

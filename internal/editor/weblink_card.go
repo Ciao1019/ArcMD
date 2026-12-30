@@ -43,7 +43,7 @@ func (e *Editor) paintWebCard(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme,
 	p.Clip(box, 10, func() {
 		x, width := box.X+pad, box.W-2*pad
 		if card.pdf {
-			card.paintPDF(p, box, t, r.leaf.Block.Text(), st.Link, z)
+			card.paintPDF(p, box, t, st.Link, z)
 			return
 		}
 		if card.compact {

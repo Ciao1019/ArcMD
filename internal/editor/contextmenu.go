@@ -1013,9 +1013,9 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 					e.Wrap("==")
 					e.Focus()
 				})
-				quickBtn("link", i18n.T("添加链接"), i18n.T("添加链接"), iconLink, style.Link != "", true, func() {
-					e.EditLink()
-				})
+				if !e.inPDFAttachment(e.Selection().Range) {
+					quickBtn("link", i18n.T("添加链接"), i18n.T("添加链接"), iconLink, style.Link != "", true, e.EditLink)
+				}
 				quickBtn("clear", i18n.T("清除样式"), formatTip(i18n.T("清除样式"), "clear-format"), iconRemoveFormatting, false, false, func() {
 					e.ClearFormatting()
 				})

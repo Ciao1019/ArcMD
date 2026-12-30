@@ -13,6 +13,8 @@ import (
 func TestPDFDisplayViews(t *testing.T) {
 	const raw = "assets/report%2026.pdf#page=2"
 	const src = "# 资料\n\n![季度报告 📒](" + raw + ")\n\n下一段\n"
+	const preview = "# 资料\n\n![report 26.pdf](" + raw + ")\n\n下一段\n"
+	const text = "# 资料\n\n[report 26.pdf](" + raw + ")\n\n下一段\n"
 	_, doc := buildTestPDF(t)
 	e := New(src)
 	id := e.Doc.Blocks[1].ID
@@ -69,7 +71,7 @@ func TestPDFDisplayViews(t *testing.T) {
 	}
 	card := ExportMarkdown(e.Doc)
 	restored := ImportMarkdown(card)
-	if !isWebCard(restored.Blocks[1]) || restored.Blocks[1].Runs[0].Style.Link != raw || e.rows[1].webCard == nil || e.Doc.Blocks[1].ID != id {
+	if !isWebCard(restored.Blocks[1]) || restored.Blocks[1].Text() != "report 26.pdf" || restored.Blocks[1].Runs[0].Style.Link != raw || e.rows[1].webCard == nil || e.Doc.Blocks[1].ID != id {
 		t.Fatal(card)
 	}
 	before := loads
@@ -84,7 +86,7 @@ func TestPDFDisplayViews(t *testing.T) {
 	hover()
 	click("切换 PDF 视图")
 	click("文本视图")
-	if got := ExportMarkdown(e.Doc); got != strings.Replace(src, "![", "[", 1) {
+	if got := ExportMarkdown(e.Doc); got != text {
 		t.Fatal(got)
 	}
 	if loads != before {
@@ -93,20 +95,25 @@ func TestPDFDisplayViews(t *testing.T) {
 	hover()
 	click("切换 PDF 视图")
 	click("预览视图")
-	if got := ExportMarkdown(e.Doc); got != src || !tt.HasText("第 2 / 3 页") {
+	if got := ExportMarkdown(e.Doc); got != preview || !tt.HasText("第 2 / 3 页") {
 		t.Fatalf("%s %v", got, tt.Texts())
 	}
 	e.Undo()
-	if got := ExportMarkdown(e.Doc); got != strings.Replace(src, "![", "[", 1) {
+	if got := ExportMarkdown(e.Doc); got != text {
 		t.Fatal(got)
 	}
 	e.Undo()
 	if got := ExportMarkdown(e.Doc); got != card {
 		t.Fatal(got)
 	}
-	e.Redo()
-	e.Redo()
+	e.Undo()
 	if got := ExportMarkdown(e.Doc); got != src {
+		t.Fatal(got)
+	}
+	e.Redo()
+	e.Redo()
+	e.Redo()
+	if got := ExportMarkdown(e.Doc); got != preview {
 		t.Fatal(got)
 	}
 }
@@ -117,6 +124,12 @@ func TestPDFDisplayBoundaries(t *testing.T) {
 		if pdfLinkBlock(e.Doc.Blocks[0]) {
 			t.Error(md)
 		}
+	}
+	inline := New("before [report](a.pdf) after")
+	inline.SetSelection(8, 8)
+	inline.EditLink()
+	if !inline.linkOpen || inline.linkURL != "a.pdf" {
+		t.Fatal("inline PDF links should stay editable")
 	}
 	e := New("![](a.pdf#page=3)")
 	b := e.Doc.Blocks[0]
@@ -145,6 +158,9 @@ func TestPDFDisplayContextMenuAndSameFile(t *testing.T) {
 	tt.MoveTo(pt)
 	tt.RightClickAt(pt)
 	tt.Frame()
+	if _, ok := tt.Find("添加链接"); ok {
+		t.Fatal("unexpected link action for a PDF attachment")
+	}
 	if err := tt.Click("显示为"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
@@ -215,7 +231,7 @@ func TestPDFDisplayNarrowKeyboard(t *testing.T) {
 	}
 }
 
-func TestPDFAttachmentToolbarCopyAndName(t *testing.T) {
+func TestPDFAttachmentToolbarAndCopy(t *testing.T) {
 	const file = "2026-年度个人工作总结｜工作概况.pdf"
 	const raw = "assets/" + file + "#page=2"
 	e, tt := newTester("# 工作总结\n\n" + `<a href="` + raw + `" data-arcmd-link-view="card">工作概况</a>` + "\n\n下一段\n")
@@ -246,36 +262,26 @@ func TestPDFAttachmentToolbarCopyAndName(t *testing.T) {
 		}
 		tt.Frame()
 	}
-	hover()
-	before := e.Revision()
-	anchor, caret := e.Anchor, e.Caret
-	click("编辑显示名称")
-	tt.Type("撤销")
-	click("取消")
-	if e.Revision() != before || e.Anchor != anchor || e.Caret != caret {
-		t.Fatal("cancel changed document or selection")
+	b := e.Doc.Blocks[1]
+	leaf, _ := e.Engine.LeafByID(b.ID)
+	e.SetSelection(leaf.Start, leaf.End)
+	e.EditLink()
+	if e.linkOpen {
+		t.Fatal("PDF card opened the link editor")
 	}
+	e.SetSelection(e.Len(), e.Len())
 	hover()
 	webSnapshot(t, tt, "pdf-attachment-bar")
-	click("编辑显示名称")
-	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
-	webSnapshot(t, tt, "pdf-attachment-name")
-	if !tt.Focused("显示名称") || tt.HasText("链接地址") || tt.HasText("移除链接") {
-		t.Fatal(tt.Texts())
+	for _, label := range []string{"编辑链接", "编辑显示名称", "复制链接地址"} {
+		if _, ok := tt.Find(label); ok {
+			t.Fatalf("unexpected PDF toolbar action %q", label)
+		}
 	}
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type("我的总结 📄")
-	click("保存")
-	tt.Advance(300 * time.Millisecond)
-	tt.Frame()
-	b := e.Doc.Blocks[1]
-	if b.Text() != "我的总结 📄" || !isWebCard(b) || b.Runs[0].Style.Link != raw {
-		t.Fatal(ExportMarkdown(e.Doc))
-	}
-	hover()
 	click("复制 PDF")
-	if tt.Clipboard() != "我的总结 📄" {
+	if b.Text() != "工作概况" || !isWebCard(b) || b.Runs[0].Style.Link != raw {
+		t.Fatal("copy changed the original card", ExportMarkdown(e.Doc))
+	}
+	if tt.Clipboard() != file {
 		t.Fatal(tt.Clipboard())
 	}
 	e.SetSelection(e.Len(), e.Len())
@@ -289,8 +295,14 @@ func TestPDFAttachmentToolbarCopyAndName(t *testing.T) {
 		t.Fatal(tt.Texts(), ExportMarkdown(e.Doc))
 	}
 	click("文本视图")
-	if len(e.Doc.Blocks) != 4 || !pdfLinkBlock(e.Doc.Blocks[3]) || e.Doc.Blocks[3].Runs[0].Style.Link != raw || e.Doc.Blocks[3].Text() != b.Text() || !isWebCard(e.Doc.Blocks[1]) {
+	if len(e.Doc.Blocks) != 4 || !pdfLinkBlock(e.Doc.Blocks[3]) || e.Doc.Blocks[3].Runs[0].Style.Link != raw || e.Doc.Blocks[3].Text() != file || !isWebCard(e.Doc.Blocks[1]) {
 		t.Fatal(ExportMarkdown(e.Doc))
+	}
+	leaf, _ = e.Engine.LeafByID(e.Doc.Blocks[3].ID)
+	e.SetSelection(leaf.Start+1, leaf.Start+1)
+	e.EditLink()
+	if e.linkOpen {
+		t.Fatal("PDF text opened the link editor")
 	}
 	tt.Key(ui.Cmd, ui.KeyZ)
 	tt.Frame()

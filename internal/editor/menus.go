@@ -1429,9 +1429,13 @@ func (e *Editor) selectionBar(surface ui.Element) {
 	last, _, _ := e.BoundsForRange(ui.TextInputRange{Start: sel.End, End: sel.End})
 	bounds := surface.Bounds()
 	width, height := float32(486), float32(42)
+	showLink := !e.inPDFAttachment(sel)
 	if !canFormat {
 		width = 40
 	} else {
+		if !showLink {
+			width -= 32
+		}
 		if e.createCard != nil {
 			width += 30
 		}
@@ -1562,9 +1566,9 @@ func (e *Editor) selectionBar(surface ui.Element) {
 			mark("float:~~", iconStrike, i18n.T("删除线 (⇧⌘X)\nMarkdown：~~文本~~"), "~~", style.Strike)
 			mark("float:*", iconItalic, i18n.T("倾斜 (⌘I)\nMarkdown：*文本*"), "*", style.Italic)
 			mark("float:_", iconUnderline, i18n.T("下划线 (⌘U)"), "_", style.Underline)
-			markButton(e.page, "float:link", iconLink, i18n.T("添加链接"), style.Link != "").OnClick(func() {
-				e.EditLink()
-			})
+			if showLink {
+				markButton(e.page, "float:link", iconLink, i18n.T("添加链接"), style.Link != "").OnClick(e.EditLink)
+			}
 			mark("float:`", iconCode, i18n.T("行内代码 (⌘E)\nMarkdown：`代码`"), "`", style.Code)
 			hlTip := i18n.T("高亮")
 			if combo := e.binding("highlight"); combo.Valid() {

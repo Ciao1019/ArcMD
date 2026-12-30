@@ -7,6 +7,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -276,10 +277,19 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 				controls := float32(196)
 				if st.readonly {
 					controls = 40
+				} else if w.pdf {
+					controls -= 28 // No edit button or gap.
 				}
 				// Shorten the address before pushing the actions into the document gutter.
 				left := max(st.left, min(st.textLeft, anchor.X))
-				addressWidth := min(float32(206), max(0, st.right-left-controls-4))
+				name, copyLabel := w.url, i18n.T("复制链接地址")
+				addressWidth := float32(206)
+				if w.pdf {
+					name, copyLabel = pdfFileName(w.url), i18n.T("复制 PDF")
+					textWidth, _ := textlayout.ShapeText(name, s.Of(s.Font("system-ui"), s.FontSize(13)), 0).Size()
+					addressWidth = min(320, textWidth+36) // File icon, gap and padding.
+				}
+				addressWidth = min(addressWidth, max(0, st.right-left-controls-4))
 				width := controls + addressWidth + 4
 				// Align to the link start, centering only within wider links and cards.
 				x, y := clamp(anchor.X+max(0, (anchor.W-width)/2), width), anchor.Y-44
@@ -290,10 +300,6 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 				bar, _ := e.glassPopover(ui.Row().Key("web-link-bar").Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(width), s.Height(38), s.Padding(6), s.Align(s.Center), s.Gap(4)))
 				bar.OnHover(func(in bool) { e.web.hover.over = in; e.updateAfter(0) })
 				bar.Children(func() {
-					name, copyLabel, editLabel := w.url, i18n.T("复制链接地址"), i18n.T("编辑链接")
-					if w.pdf {
-						name, copyLabel, editLabel = pdfFileName(w.url), i18n.T("复制 PDF"), i18n.T("编辑显示名称")
-					}
 					if addressWidth > 0 {
 						address := ui.ButtonBase().Key("web-address").Label(name).KeepFocus().Style(s.Width(addressWidth), s.Height(26), s.Padding(0, 6), s.Align(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
 						address.Children(func() {
@@ -324,15 +330,18 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 					if st.readonly {
 						return
 					}
-					markButton(e.page, "web-edit", iconPencil, editLabel, false).Label(editLabel).OnClick(func() {
-						if _, span, ok := w.resolve(e); ok {
-							e.dismissWebHover()
-							e.cancelWebRequest()
-							e.clearBlocks()
-							e.openLinkSpan(span)
-							e.invalidate()
-						}
-					})
+					if !w.pdf {
+						editLabel := i18n.T("编辑链接")
+						markButton(e.page, "web-edit", iconPencil, editLabel, false).Label(editLabel).OnClick(func() {
+							if _, span, ok := w.resolve(e); ok {
+								e.dismissWebHover()
+								e.cancelWebRequest()
+								e.clearBlocks()
+								e.openLinkSpan(span)
+								e.invalidate()
+							}
+						})
+					}
 					ui.Box().Style(s.Width(1), s.Height(17), s.Background(pal.sep))
 					modeLabel := i18n.T("切换链接视图")
 					if w.pdf {
