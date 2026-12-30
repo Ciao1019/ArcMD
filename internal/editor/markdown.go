@@ -4357,10 +4357,15 @@ func formatSectionAlignLabel(label, align string) string {
 	return clean + "|" + extra
 }
 
-// EscapeCaption writes plain text as the caption of a picture that is a block,
-// between ![ and ]. A \] would end a formula that the \[ before it begins.
+// EscapeCaption writes plain text as the caption of a picture, between ![ and ].
 func EscapeCaption(text string) string {
-	return strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `&#93;`).Replace(text)
+	return captionMarkdown([]document.Run{{Text: text}})
+}
+
+// captionMarkdown escapes a ] too, which would end the caption, as it ends the
+// text of a link.
+func captionMarkdown(runs []document.Run) string {
+	return renderMarkdownRuns(document.Compact(runs), 0, 0, false, true)
 }
 
 func exportImageMarkdown(b *document.Block, align string) string {
@@ -4375,9 +4380,7 @@ func exportImageMarkdown(b *document.Block, align string) string {
 		return exportRuns(b.Runs)
 	}
 	if b.ImageWidth == 0 && b.ImageHeight == 0 && align == "" && b.Indent == 0 {
-		// A ] would end the caption, as it ends the text of a link.
-		caption := renderMarkdownRuns(document.Compact(b.Runs), 0, 0, false, true)
-		return "![" + caption + "](" + formatMarkdownDest(b.URL) + ")"
+		return "![" + captionMarkdown(b.Runs) + "](" + formatMarkdownDest(b.URL) + ")"
 	}
 	var img strings.Builder
 	img.WriteString(`<img src="` + html.EscapeString(b.URL) + `" alt="` + html.EscapeString(b.Text()) + `"`)

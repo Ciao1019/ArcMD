@@ -406,10 +406,10 @@ func TestCardsEndToEndWorkflow(t *testing.T) {
 	}
 }
 
-// A card made from a picture keeps it whatever its caption says.
+// A card made from a picture keeps it and its caption, whatever that says.
 func TestCardKeepsPictureWithBracketsInCaption(t *testing.T) {
 	a, _ := newTestApp(t)
-	for _, caption := range []string{"a [b", "a] b", "[1] Overview"} {
+	for _, caption := range []string{"a [b", "a] b", "[1] Overview", "*draft*", "_note_", "`x`", "a <b> c"} {
 		a.openCreateCardFromSelection(nil, caption, "https://example.com/a.png", "")
 		b := editor.ImportMarkdown(a.cardModal.body).Blocks[0]
 		if b.Kind != "image" || b.URL != "https://example.com/a.png" || b.Text() != caption {
