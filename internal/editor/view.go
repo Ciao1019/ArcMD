@@ -1604,7 +1604,7 @@ func View(e *Editor, o Options) ui.Element {
 						e.invalidate()
 					}
 				})
-				accessTextValue(surface.Access, e.accessText)
+				surface.AccessText(func(text *ui.AccessText) { text.Value = e.accessText() })
 				sink := ui.Box().Key("blur-sink").Style(s.Position(s.Absolute), s.Width(0), s.Height(0), s.Opacity(0)).PassThrough(true).AccessHidden(true).FocusRing(false)
 				surface.OnFocus(func(focused bool) {
 					e.focused = focused

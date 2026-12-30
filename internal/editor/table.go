@@ -796,7 +796,8 @@ func (e *Editor) paintTables(p *ui.Painter, bounds ui.Rect) {
 
 // The pinned copy shares the original table's selection and handle painting.
 func (e *Editor) paintTableOverlay(p *ui.Painter, bounds ui.Rect, only string) {
-	pg := e.page
+	// The iterator captures pg on every scroll frame, even without a table.
+	pg := &e.page
 	for i := range e.visibleDecorations(24) {
 		d := *e.indexedDecoration(i)
 		if only != "" && d.id != only {
