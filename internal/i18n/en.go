@@ -1773,6 +1773,8 @@ var en = map[string]string{
 	"在文档中固定第 %d 页":   "Pin Page %d in Document",
 	"拖动调整阅读框高度":      "Drag to resize viewer height",
 	"无法打开 PDF 文档":    "Unable to Open PDF",
+	"无法显示原版，已切换为纯文本预览。":                  "Original layout unavailable. Showing plain text.",
+	"本页无法预览，也没有可提取的文字。":                  "No preview or text available for this page.",
 	"文件可能已损坏或格式不受支持。":                    "The file may be damaged or in an unsupported format.",
 	"此 PDF 受密码保护":                        "Password-Protected PDF",
 	"此 PDF 受密码保护，暂不支持直接预览":               "Password-protected PDF cannot be previewed directly",

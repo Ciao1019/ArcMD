@@ -63,6 +63,120 @@ func buildTestPDF(t testing.TB) (string, *pdfdoc.Document) {
 	return path, doc
 }
 
+func TestPDFTextPreview(t *testing.T) {
+	var buf bytes.Buffer
+	w := pdf.NewWriter(&buf, "Preview")
+	for _, body := range []string{"这是一段真实的 PDF 文字", ""} {
+		page := w.NewVectorPage(pdf.A4Width, pdf.A4Height)
+		if body != "" {
+			page.DrawText(body, 40, 60, 220, 16, pdf.TextStyle{Family: pdf.FontSans}, [4]uint8{0, 0, 0, 255})
+		}
+		if err := w.FinishVectorPage(page); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err := pdfdoc.OpenBytesPureGo(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	e := FromDocument(ImportMarkdown("# 示例\n\n![文件](assets/spec.pdf#page=1)\n"))
+	b := e.Doc.Blocks[1]
+	var opened string
+	tt := ui.NewTester(func() {
+		View(e, Options{
+			Theme: ui.Current().Theme(), Width: 760,
+			LoadPDF:           func(string) (*pdfdoc.Document, uint64, error) { return d, 1, nil },
+			OpenImageExternal: func(src string) { opened = src },
+		})
+	}, 820, 680)
+	tt.SetLocale("zh-Hans")
+	check := func(label string) {
+		t.Helper()
+		tt.Frame()
+		tt.Frame()
+		if !tt.HasText(label) {
+			t.Fatalf("缺少 %q，当前界面 %v", label, tt.Texts())
+		}
+		opened = ""
+		if err := tt.Click("用默认应用打开"); err != nil || opened != "assets/spec.pdf" {
+			t.Fatalf("外部打开 %q，错误 %v", opened, err)
+		}
+	}
+	check("这是一段真实的 PDF 文字")
+	body, ok := tt.Find("这是一段真实的 PDF 文字")
+	if !ok {
+		t.Fatal("缺少可点击的预览文字")
+	}
+	tt.ClickAt(body.Center())
+	tt.PressButton(body.Center(), 0, 2)
+	tt.ReleaseButton(body.Center(), 0)
+	if e.pdfModalID != b.ID {
+		t.Fatal("双击预览文字没有打开全屏阅读")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	e.stepRestPDFPage(b, d, 1)
+	check("本页无法预览，也没有可提取的文字。")
+	e.BrowsePDFBlock(b.ID)
+	check("本页无法预览，也没有可提取的文字。")
+	e.pdfs[b.ID].GoToPage(0, true)
+	check("无法显示原版，已切换为纯文本预览。")
+	e.OpenPDFModal(b.ID)
+	check("无法显示原版，已切换为纯文本预览。")
+	if b.URL != "assets/spec.pdf#page=1" {
+		t.Fatal("预览改变了固定页码")
+	}
+}
+
+func TestPDFAsyncTextPreviewScroll(t *testing.T) {
+	var buf bytes.Buffer
+	w := pdf.NewWriter(&buf, "Long page")
+	page := w.NewVectorPage(800, 450)
+	for i := range 40 {
+		page.DrawText("阅读器内的长段落需要在窄窗口中自动换行，确保每行末尾可见。", 10, float64(10+i*10), 300, 9, pdf.TextStyle{Family: pdf.FontSans}, [4]uint8{0, 0, 0, 255})
+	}
+	if err := w.FinishVectorPage(page); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err := pdfdoc.OpenBytesPureGo(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := NewPDFViewer(d, nil)
+	defer v.Close()
+	done := make(chan struct{})
+	v.pageBitmap(0, 400, time.Time{}, func() { close(done) })
+	<-done
+	tt := ui.NewTester(func() {
+		PDFView(v, PDFOptions{Theme: ui.Current().Theme()})
+	}, 440, 420)
+	for range 4 {
+		tt.Frame()
+	}
+	if !tt.HasText("无法显示原版，已切换为纯文本预览。") || tt.HasText("用默认应用打开") {
+		t.Fatalf("未接入外部应用的阅读器提示有误 %v", tt.Texts())
+	}
+	if v.slots[0].layout == nil {
+		t.Fatal("后台文字未显示")
+	}
+	_, height := v.slots[0].layout.Size()
+	if height <= 420 || v.slots[0].rect.H < height || v.Scroll.MaxY()+420 < height {
+		t.Fatalf("文字高度 %v，页面高度 %v，最大滚动距离 %v", height, v.slots[0].rect.H, v.Scroll.MaxY())
+	}
+	tt.Scroll(ui.Point{X: 220, Y: 200}, 0, 280)
+	tt.Frame()
+	if v.Scroll.Y() <= 0 {
+		t.Fatal("长页无法滚动")
+	}
+}
+
 func TestPDFURLHelpersAndMarkdownRoundTrip(t *testing.T) {
 	if !IsPDFURL("assets/report%202026.pdf#page=4") || !IsPDFURL(`docs\slides.PDF?v=1`) {
 		t.Fatal("IsPDFURL rejected valid PDF URLs")

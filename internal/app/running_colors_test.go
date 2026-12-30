@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -400,13 +401,22 @@ func TestDocumentWindowTakesItsSpacesColors(t *testing.T) {
 	type kind struct{ name, rel string }
 	kinds := []kind{
 		{"text", "Doc.md"}, {"source", "Doc.md"}, {"record", "Tasks/a.md"}, {"whiteboard", "Board" + vault.ExtWhiteboard}, {"PDF", "Paper.pdf"},
-		{"EPUB", "Book.epub"}, {"HTML", "Page.html"}, {"MDZ", "Bundle.mdz"}, {"database", "Tasks.db.md"}, {"database record", "Tasks.db.md"},
+		{"PDF text", "Paper.pdf"}, {"EPUB", "Book.epub"}, {"HTML", "Page.html"}, {"MDZ", "Bundle.mdz"}, {"database", "Tasks.db.md"}, {"database record", "Tasks.db.md"},
 	}
 	open := func(t *testing.T, a *App, k kind, dark bool) *ui.Tester {
 		sp := a.state.Spaces[1]
 		d := a.documentForWindow(sp, k.rel)
 		if d == nil {
 			t.Fatal("no document", k.rel)
+		}
+		if k.name == "PDF text" {
+			doc, err := pdfdoc.OpenBytesPureGo([]byte(files[k.rel]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.pdf.Close()
+			d.pdf = editor.NewPDFViewer(doc, nil)
+			t.Cleanup(d.pdf.Close)
 		}
 		w := &docWindow{doc: d}
 		a.windows = []*docWindow{w}

@@ -231,6 +231,10 @@ func (v *PDFViewer) finishPDFCrop(opts PDFOptions) {
 		return
 	}
 	sl := v.slots[bestIdx]
+	// Reflowed text no longer matches PDF crop coordinates.
+	if v.textPages[sl.page] != nil {
+		return
+	}
 	nx0 := max(0, min(1, (bestInter.X-sl.rect.X)/max(1, sl.rect.W)))
 	ny0 := max(0, min(1, (bestInter.Y-sl.rect.Y)/max(1, sl.rect.H)))
 	nx1 := max(0, min(1, (bestInter.X+bestInter.W-sl.rect.X)/max(1, sl.rect.W)))

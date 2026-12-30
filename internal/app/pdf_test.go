@@ -13,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
+	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
@@ -287,6 +288,36 @@ func TestDropPDFIntoMarkdownRelocateRenameAndSplit(t *testing.T) {
 	rightDoc := a.split.panes[1].doc
 	if rightDoc == nil || !rightDoc.isPDF() || rightDoc.rel != "系统蓝皮书.pdf" || rightDoc.pdf.CurrentPage != 2 {
 		t.Fatalf("expected right split pane on 系统蓝皮书.pdf page 3 (idx 2), got doc=%+v", rightDoc)
+	}
+}
+
+func TestPDFTextPreviewOpenOriginal(t *testing.T) {
+	a, tt := newTestApp(t)
+	data := buildRichSamplePDF(t)
+	full := filepath.Join(root(a), "原稿.pdf")
+	if err := os.WriteFile(full, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var opened string
+	a.openPath = func(path string) { opened = path }
+	a.openImageExternal(a.doc, "原稿.pdf#page=2")
+	if opened != full {
+		t.Fatalf("嵌入链接打开了 %q", opened)
+	}
+	opened = ""
+	a.refreshTree()
+	a.open("原稿.pdf")
+	doc, err := pdfdoc.OpenBytesPureGo(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.doc.pdf.Close()
+	a.doc.pdf = editor.NewPDFViewer(doc, nil)
+	defer a.doc.pdf.Close()
+	a.modelChanged()
+	settle(tt)
+	if err := tt.Click("用默认应用打开"); err != nil || opened != full {
+		t.Fatalf("打开原文件 %q，错误 %v，界面 %v", opened, err, tt.Texts())
 	}
 }
 

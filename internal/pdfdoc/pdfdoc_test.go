@@ -409,6 +409,42 @@ func (s *stubFailingRenderPlatformDoc) RenderPage(int, int, int, int) (*image.RG
 	return nil, ErrInvalid
 }
 
+func TestPreviewPageNativeAndText(t *testing.T) {
+	data := buildSamplePDF(t)
+	for _, tc := range []struct {
+		name      string
+		backend   platformDoc
+		wantImage bool
+	}{
+		{"native", &stubPartialPlatformDoc{pages: 2}, true},
+		{"failed", &stubFailingRenderPlatformDoc{stubPartialPlatformDoc{pages: 2}}, false},
+		{"missing", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := OpenBytesPureGo(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			d.plat = tc.backend
+			p, err := d.PreviewPage(0, 400, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantImage {
+				if p.Image == nil || p.Image.Bounds().Dx() != 10 || p.Text != "" || len(d.pageTexts) != 0 {
+					t.Fatal("已渲染的原图不应重排或提取文字")
+				}
+			} else if p.Image != nil || !strings.Contains(p.Text, "架构总览") {
+				t.Fatalf("降级预览应返回文字，得到 %q", p.Text)
+			}
+			if _, err := d.PreviewPage(-1, 400, 0); !errors.Is(err, ErrInvalid) {
+				t.Fatal("越界页不应降级")
+			}
+		})
+	}
+}
+
 func TestConcurrentPureGoFallbackExtractAndRender(t *testing.T) {
 	data := buildSamplePDF(t)
 	pdfPath := filepath.Join(t.TempDir(), "purego-concurrent.pdf")
