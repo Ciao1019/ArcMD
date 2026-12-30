@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/vault"
+	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -178,6 +180,87 @@ func TestUndoReplaceLeavesLaterEdits(t *testing.T) {
 				t.Error(tt.Texts())
 			}
 		})
+	}
+}
+
+// Folding a section, or typing something and undoing it, is no later edit.
+func TestUndoReplaceAfterFoldingOrUndoneTyping(t *testing.T) {
+	for name, since := range map[string]func(a *App, tt *ui.Tester){
+		"folded": func(a *App, _ *ui.Tester) { a.doc.ed.Engine.ToggleFold(a.doc.ed.Doc.Blocks[0].ID) },
+		"typed and undone": func(_ *App, tt *ui.Tester) {
+			tt.Type("后来")
+			tt.Frame()
+			tt.Key(ui.Cmd, ui.KeyZ)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			tt.Frame()
+			writeDocs(t, a, map[string]string{"A.md": "## 标题\n\n旧名字\n"})
+			a.refreshTree()
+			a.open("A.md")
+			tt.Frame()
+			replaceInAll(t, a, tt, "旧名字", "新名字")
+			a.doc.ed.SetSelection(a.doc.ed.Len(), a.doc.ed.Len())
+			a.doc.ed.Focus()
+			tt.Frame()
+			revision := a.doc.ed.Revision()
+			since(a, tt)
+			tt.Frame()
+			if a.doc.ed.Revision() == revision || !strings.Contains(a.doc.ed.Text(), "新名字") || strings.Contains(a.doc.ed.Text(), "后来") {
+				t.Fatalf("the document is %q", a.doc.ed.Text())
+			}
+			if err := tt.Click("撤销"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if got := a.doc.ed.Text(); !strings.Contains(got, "旧名字") {
+				t.Errorf("not undone: %q, %q", got, tt.Texts())
+			}
+		})
+	}
+}
+
+// The window and the replacement agree about the spaces around a whiteboard's
+// texts, and moving the canvas is no later edit.
+func TestReplaceOnWhiteboard(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+	scene := whiteboard.NewScene()
+	for i, text := range []string{"a cat ", "cat food"} {
+		el := whiteboard.NewElement(whiteboard.KindText, 0, float32(100*i), 200, 40)
+		el.Text = text
+		scene.Elements = append(scene.Elements, el)
+	}
+	data, err := whiteboard.ExportEmbeddedSVG(scene, whiteboard.DefaultLightPalette())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeDocs(t, a, map[string]string{"Board.excalidraw.svg": data})
+	a.refreshTree()
+	a.open("Board.excalidraw.svg")
+	tt.Frame()
+	texts := func() (out []string) {
+		for _, el := range a.doc.board.Scene.Elements {
+			out = append(out, el.Text)
+		}
+		return out
+	}
+	before := texts()
+	if found := replaceInAll(t, a, tt, "cat ", "dog "); found != "1 篇文档，共 1 处" {
+		t.Errorf("the window says %q", found)
+	}
+	if got := texts(); !slices.Equal(got, []string{"a cat ", "dog food"}) || !tt.HasText("已在 1 篇文档中替换 1 处") {
+		t.Errorf("the texts are %q, %q", got, tt.Texts())
+	}
+	a.doc.board.RestoreViewport(40, 40, 1)
+	tt.Frame()
+	if err := tt.Click("撤销"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := texts(); !slices.Equal(got, before) {
+		t.Errorf("after undoing, the texts are %q", got)
 	}
 }
 

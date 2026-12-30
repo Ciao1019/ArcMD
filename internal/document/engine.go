@@ -84,6 +84,16 @@ func (e *Engine) Revision() uint64         { return e.revision }
 func (e *Engine) CanUndo() bool            { return len(e.undo) > 0 }
 func (e *Engine) CanRedo() bool            { return len(e.redo) > 0 }
 func (e *Engine) Positions() (int, int)    { return e.Anchor, e.Caret }
+
+// UndoID identifies the step that Undo takes back, 0 without one. It is the same
+// again after later steps were undone, or after this one was undone and redone.
+func (e *Engine) UndoID() uint64 {
+	if len(e.undo) == 0 {
+		return 0
+	}
+	return e.undo[len(e.undo)-1].txID
+}
+
 func (e *Engine) Capture() Snapshot {
 	return Snapshot{e.Doc.Clone(), e.Anchor, e.Caret, e.Typing, e.Explicit}
 }

@@ -122,20 +122,21 @@ type replacedFile struct {
 	before, after string
 }
 
-// replacedDoc is an open document that was changed, as it was right after.
+// replacedDoc is an open document that was changed, with its last step then.
 type replacedDoc struct {
-	d        *document
-	revision uint64
+	d    *document
+	step uint64
 }
 
-func replacedNow(d *document) replacedDoc { return replacedDoc{d, d.shownRevision()} }
+func replacedNow(d *document) replacedDoc { return replacedDoc{d, d.lastStep()} }
 
-// shownRevision changes with every edit of what the document shows.
-func (d *document) shownRevision() uint64 {
+// lastStep changes with every edit of the document, but not when a section is
+// folded or a whiteboard is moved, which undo does not take back.
+func (d *document) lastStep() uint64 {
 	if d.isWhiteboard() {
-		return d.board.Revision()
+		return d.board.Version()
 	}
-	return d.ed.Revision()
+	return d.ed.Engine.UndoID()
 }
 
 // replaceEverywhere replaces in every native document of the hits, and
@@ -168,7 +169,12 @@ func (a *App) replaceEverywhere() {
 		}
 		replace := func(d *document) bool {
 			if d.isWhiteboard() {
-				return d.board.MapText(change)
+				return d.board.MapText(func(s string) string {
+					// The index has the text of an element without the spaces around it.
+					text := strings.TrimSpace(s)
+					before, after, _ := strings.Cut(s, text)
+					return before + change(text) + after
+				})
 			}
 			// A match may have formatting in the middle, as in the find box.
 			before := d.ed.Revision()
@@ -262,7 +268,7 @@ func (a *App) undoReplace(files []replacedFile, edited []replacedDoc) {
 	for _, e := range edited {
 		d := e.d
 		// The last step of its history is another one after an edit.
-		if d.shownRevision() != e.revision || d.space.IsReadOnly(d.rel) || !d.isWhiteboard() && d.sourceHasPendingEdits() {
+		if d.lastStep() != e.step || d.space.IsReadOnly(d.rel) || !d.isWhiteboard() && d.sourceHasPendingEdits() {
 			kept++
 			continue
 		}
