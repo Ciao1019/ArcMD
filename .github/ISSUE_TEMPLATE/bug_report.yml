@@ -72,7 +72,7 @@ body:
     attributes:
       label: "ArcMD 与系统版本 / ArcMD & OS Version"
       description: "请填写 ArcMD 版本、系统版本与芯片架构（如适用）。/ Include ArcMD version, OS version, and architecture if applicable."
-      placeholder: "ArcMD 1.0.2 / macOS 15.3 (Apple Silicon)"
+      placeholder: "ArcMD 1.0.3 / macOS 15.3 (Apple Silicon)"
     validations:
       required: true
 

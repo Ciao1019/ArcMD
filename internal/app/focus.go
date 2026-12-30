@@ -716,6 +716,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		OnImageViewerClose:    a.flushPendingCardImages,
 		CopyImage:             func(url string) { a.copyImageToClipboard(d, url) },
 		SaveImageAs:           func(url string) { a.saveImageAs(d, url) },
+		ExportMermaid:         func(req editor.MermaidExport) { a.exportMermaid(d, req) },
 		OpenImageExternal:     func(url string) { a.openImageExternal(d, url) },
 		ResolveImagePath:      func(url string) string { return a.resolveImageAbsPath(d, url) },
 		ReloadImage:           func(url string) { a.reloadImage(d, url) },

@@ -1037,6 +1037,25 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			glassMenuSeparator(pal)
 		}
 
+		if !hasSelection && e.mount != nil && e.mount.options.ExportMermaid != nil {
+			for i := range e.decorationSpace.between(e.pointer.Y, e.pointer.Y) {
+				d := e.indexedDecoration(i)
+				if d.kind != "mermaid" || !d.mermaidHidden || !d.rect.Contains(e.pointer) {
+					continue
+				}
+				id := d.id
+				sub := m.Submenu()
+				menuRow(sub.Trigger, iconDownload, s.Color{}, i18n.T("导出图表"), "", false, true)
+				opts := GlassPopoverMenuButtonOptions(t, e.page, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Side: ui.SideRight, Offset: contextSubMenuOffset, EdgeMargin: 15}})
+				GlassPopupPage(sub, opts, func() Page { return e.page }, nil, nil, func(menu *PopupMenu) {
+					ui.OnCleanup(mainPill.OpenSubmenu(sub.Trigger))
+					e.buildMermaidExport(menu, id)
+				})
+				glassMenuSeparator(pal)
+				break
+			}
+		}
+
 		// Clipboard actions.
 		if !e.ReadOnly {
 			cut, _ := menuRow(m.Item(), iconScissors, s.Color{}, i18n.T("剪切"), (Combo{Mods: ui.Cmd, Key: ui.KeyX}).Label(), !hasSelection, false)

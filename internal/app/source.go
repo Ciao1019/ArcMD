@@ -613,7 +613,7 @@ func (a *App) syncCodeToPreview(d *document, created bool) {
 				if hasTargetY {
 					d.sourcePreviewEd.LocateAnchorAt(anchor, frac, targetViewportY, clicked)
 				} else {
-					d.sourcePreviewEd.LocateBlock(anchor.BlockID, frac, clicked)
+					d.sourcePreviewEd.LocateAnchorAt(anchor, frac, -1, clicked)
 				}
 			}
 		}

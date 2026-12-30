@@ -1164,7 +1164,7 @@ func (e *Editor) exportVectorRowText(
 	}
 
 	baseColor := t.Text
-	if r.quoteItem != nil || r.leaf.Block.Kind == "image" {
+	if r.inBlockquote || r.leaf.Block.Kind == "image" {
 		baseColor = pg.Caption
 	}
 

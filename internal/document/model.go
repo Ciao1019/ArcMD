@@ -34,10 +34,10 @@ import (
 // text backgrounds from highlights, version 17 table header row toggle,
 // explicit table pixel widths, and row heights, version 18 table header
 // column toggle and table visual styles, version 19 custom inline colors,
-// version 20 callouts with structured children, and version 21 web link
-// presentation.
+// version 20 callouts with structured children, version 21 web link
+// presentation, and version 22 toggles with structured children.
 // Older documents are migrated in memory and written back only when edited.
-const CurrentVersion = 21
+const CurrentVersion = 22
 
 // TableStyle values for Block.TableStyle on table blocks.
 const (
@@ -698,8 +698,73 @@ func (d *Document) migrate() error {
 	if d.Version < 20 && hasStructuredCallout(d.Blocks) {
 		return errors.New("document: structured callouts require version 20")
 	}
+	if d.Version < 22 && hasStructuredToggle(d.Blocks) {
+		return errors.New("document: structured toggles require version 22")
+	}
+	if d.Version < 22 {
+		migrateFlatToggles(&d.Blocks)
+	}
 	d.Version = CurrentVersion
 	return nil
+}
+
+func hasStructuredToggle(blocks []*Block) bool {
+	for _, b := range blocks {
+		if b != nil && len(b.Children) != 0 && (b.Kind == "toggle" || hasStructuredToggle(b.Children)) {
+			return true
+		}
+	}
+	return false
+}
+
+// migrateFlatToggles moves the indented body blocks that older documents stored
+// after a toggle sibling into the toggle's Children slice, rebasing their
+// indentation relative to the toggle.
+func migrateFlatToggles(blocks *[]*Block) {
+	if blocks == nil || len(*blocks) == 0 {
+		return
+	}
+	in := *blocks
+	out := make([]*Block, 0, len(in))
+	for i := 0; i < len(in); {
+		b := in[i]
+		if b == nil {
+			out = append(out, nil)
+			i++
+			continue
+		}
+		if b.Kind == "toggle" && b.Indent >= 0 && b.Indent <= 12 {
+			var inner []*Block
+			j := i + 1
+			for j < len(in) && in[j] != nil && in[j].Indent > b.Indent && in[j].Indent <= 12 {
+				child := in[j]
+				child.Indent -= b.Indent + 1
+				inner = append(inner, child)
+				j++
+			}
+			if len(inner) > 0 {
+				migrateFlatToggles(&inner)
+				b.Children = inner
+			}
+			out = append(out, b)
+			i = j
+			continue
+		}
+		if len(b.Children) > 0 {
+			if b.Kind == "columns" {
+				for _, col := range b.Children {
+					if col != nil {
+						migrateFlatToggles(&col.Children)
+					}
+				}
+			} else if b.IsQuoteContainer() {
+				migrateFlatToggles(&b.Children)
+			}
+		}
+		out = append(out, b)
+		i++
+	}
+	*blocks = out
 }
 
 func hasStructuredCallout(blocks []*Block) bool {
@@ -792,7 +857,9 @@ func (d *Document) encode(file bool) (string, error) {
 		// Saves can run concurrently with editing. Only change the copy's header.
 		wire := *d
 		wire.Version = max(15, inlineStyleVersion(d.Blocks))
-		if wire.Version < 20 && hasStructuredCallout(d.Blocks) {
+		if wire.Version < 22 && hasBlockKind(d.Blocks, "toggle") {
+			wire.Version = 22
+		} else if wire.Version < 20 && hasStructuredCallout(d.Blocks) {
 			wire.Version = 20
 		} else if wire.Version < 18 && hasV18TableFields(d.Blocks) {
 			wire.Version = 18
@@ -936,7 +1003,7 @@ func (dh *docHasher) block(b *Block, includeLeafRuns bool, leafOverrides map[str
 	dh.str(b.NoteLabel)
 	dh.str(b.ID)
 	dh.str(b.Kind)
-	if len(b.Children) > 0 {
+	if len(b.Children) > 0 && b.Kind != "toggle" {
 		dh.runs(b.Runs)
 		if len(b.Comments) > 0 {
 			dh.comments(b.Comments)
@@ -1225,7 +1292,7 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 			return errors.New("document: invalid footnote label")
 		}
 		runs := b.Runs
-		if len(leafOverrides) > 0 && len(b.Children) == 0 {
+		if len(leafOverrides) > 0 && (len(b.Children) == 0 || b.Kind == "toggle") {
 			if orig, ok := leafOverrides[b.ID]; ok {
 				runs = orig
 			}
@@ -1249,7 +1316,7 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 				return errors.New("document: invalid annotation")
 			}
 			if !r.Image.IsZero() {
-				if len(b.Children) > 0 || !AllowsInlineComments(b.Kind) {
+				if (len(b.Children) > 0 && b.Kind != "toggle") || !AllowsInlineComments(b.Kind) {
 					return errors.New("document: inline image not allowed in block")
 				}
 				if r.Image.URL == "" || r.Text != InlineImagePlaceholder ||
@@ -1260,7 +1327,7 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 			}
 		}
 		if len(b.Comments) > 0 {
-			if len(b.Children) > 0 || !AllowsInlineComments(b.Kind) {
+			if (len(b.Children) > 0 && b.Kind != "toggle") || !AllowsInlineComments(b.Kind) {
 				return errors.New("document: invalid inline comments")
 			}
 			textLen := Len(blockText(runs))
@@ -1335,7 +1402,7 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 		default:
 			return fmt.Errorf("document: unsupported block %q", b.Kind)
 		}
-		if b.Kind != "table" && b.Kind != "row" && b.Kind != "columns" && b.Kind != "column" && !b.IsQuoteContainer() && len(b.Children) != 0 {
+		if b.Kind != "table" && b.Kind != "row" && b.Kind != "columns" && b.Kind != "column" && b.Kind != "toggle" && !b.IsQuoteContainer() && len(b.Children) != 0 {
 			return errors.New("document: text block contains children")
 		}
 		for _, child := range b.Children {
@@ -1565,6 +1632,17 @@ func (d *Document) Leaves() []Leaf {
 				// A merged-over cell is out of the text.
 				continue
 			}
+			if block.Kind == "toggle" {
+				text := block.Text()
+				end, byteEnd := position+Len(text), bytePosition+len(text)
+				out = append(out, Leaf{Block: block, Parent: blocks, Index: i, Owner: top, Start: position, End: end, ByteStart: bytePosition, ByteEnd: byteEnd})
+				position = end + 1
+				bytePosition = byteEnd + 1
+				if len(block.Children) > 0 {
+					walk(&block.Children, top, covered)
+				}
+				continue
+			}
 			if len(block.Children) > 0 {
 				inner := covered
 				if block.Kind == "table" {
@@ -1594,6 +1672,19 @@ func (d *Document) PlainText() string {
 	walk = func(blocks []*Block, covered map[*Block]bool) {
 		for _, block := range blocks {
 			if covered[block] {
+				continue
+			}
+			if block.Kind == "toggle" {
+				if !first {
+					out.WriteByte('\n')
+				}
+				first = false
+				for _, run := range block.Runs {
+					out.WriteString(run.Text)
+				}
+				if len(block.Children) > 0 {
+					walk(block.Children, covered)
+				}
 				continue
 			}
 			if len(block.Children) > 0 {
@@ -1650,7 +1741,7 @@ func (d *Document) PlainTextWithLinks(visit func(start, end int, href string)) (
 			if covered[block] {
 				continue
 			}
-			if len(block.Children) > 0 {
+			if len(block.Children) > 0 && block.Kind != "toggle" {
 				inner := covered
 				if block.Kind == "table" {
 					inner = CoveredCells(block)
@@ -1691,6 +1782,9 @@ func (d *Document) PlainTextWithLinks(visit func(start, end int, href string)) (
 			if href != "" {
 				visit(linkStart, out.Len(), href)
 			}
+			if block.Kind == "toggle" && len(block.Children) > 0 {
+				walk(block.Children, covered)
+			}
 		}
 	}
 	walk(d.Blocks, nil)
@@ -1708,7 +1802,7 @@ func (d *Document) VisiblePlainText() string {
 			if covered[block] {
 				continue
 			}
-			if len(block.Children) > 0 {
+			if len(block.Children) > 0 && block.Kind != "toggle" {
 				inner := covered
 				if block.Kind == "table" {
 					inner = CoveredCells(block)
@@ -1726,6 +1820,9 @@ func (d *Document) VisiblePlainText() string {
 				} else {
 					out.WriteString(run.Text)
 				}
+			}
+			if block.Kind == "toggle" && len(block.Children) > 0 {
+				walk(block.Children, covered)
 			}
 		}
 	}

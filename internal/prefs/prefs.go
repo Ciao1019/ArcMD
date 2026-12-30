@@ -4,6 +4,8 @@
 package prefs
 
 import (
+	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -303,13 +305,37 @@ const (
 	AISendCmdEnter AISendShortcut = "cmd-enter"
 )
 
-// AI selects a model service, its streaming protocol, and assistant preferences.
+// AI backends selecting between direct HTTP model APIs and local ACP coding agents.
+const (
+	AIBackendAPI = "api"
+	AIBackendACP = "acp"
+)
+
+// AI selects a model service (or local ACP coding agent), its streaming protocol,
+// and assistant preferences.
 type AI struct {
+	// Backend is "" / "api" for direct HTTP model services (default), or "acp"
+	// for a local Agent Client Protocol subprocess.
+	Backend string `json:"backend,omitempty"`
 	// Provider is a preset's ID (agent.Presets), "custom" for another.
 	Provider string `json:"provider,omitempty"`
 	Protocol string `json:"protocol,omitempty"`
 	BaseURL  string `json:"baseURL,omitempty"`
 	Model    string `json:"model,omitempty"`
+
+	// ACP configuration fields (used when Backend == "acp"). API keys for ACP
+	// presets stay in prefs.Secrets rather than prefs.json.
+	ACPPreset  string   `json:"acpPreset,omitempty"`
+	ACPCommand string   `json:"acpCommand,omitempty"`
+	ACPArgs    []string `json:"acpArgs,omitempty"`
+	// Environment overrides may contain tokens. Only the random credential
+	// reference may appear in prefs.json or serialized preferences.
+	ACPEnv        map[string]string `json:"-"`
+	ACPEnvRef     string            `json:"acpEnvRef,omitempty"`
+	ACPAuthMethod string            `json:"acpAuthMethod,omitempty"`
+	ACPModel      string            `json:"acpModel,omitempty"`
+	ACPEffort     string            `json:"acpEffort,omitempty"`
+
 	// WritePolicy controls whether non-destructive assistant write actions ask
 	// before mutating space files: "" or "ask" prompts every write (default),
 	// while "auto" runs normal writes automatically (destructive ops still ask).
@@ -317,6 +343,33 @@ type AI struct {
 	// SendShortcut controls how Enter vs Cmd/Ctrl+Enter sends assistant prompts:
 	// "" or "enter" (default), "multiline", or "cmd-enter".
 	SendShortcut AISendShortcut `json:"sendShortcut,omitempty"`
+}
+
+// IsZero reports whether every persisted AI preference is at its zero default,
+// supporting encoding/json's omitzero tag even with slice and map fields.
+func (a AI) IsZero() bool {
+	return a.Backend == "" &&
+		a.Provider == "" &&
+		a.Protocol == "" &&
+		a.BaseURL == "" &&
+		a.Model == "" &&
+		a.ACPPreset == "" &&
+		a.ACPCommand == "" &&
+		len(a.ACPArgs) == 0 &&
+		len(a.ACPEnv) == 0 && a.ACPEnvRef == "" &&
+		a.ACPAuthMethod == "" &&
+		a.ACPModel == "" &&
+		a.ACPEffort == "" &&
+		a.WritePolicy == "" &&
+		a.SendShortcut == ""
+}
+
+// EffectiveBackend returns AIBackendACP when Backend is "acp", otherwise AIBackendAPI.
+func (a AI) EffectiveBackend() string {
+	if a.Backend == AIBackendACP {
+		return AIBackendACP
+	}
+	return AIBackendAPI
 }
 
 // EffectiveWritePolicy returns AIWriteAuto when WritePolicy is "auto",
@@ -359,22 +412,89 @@ func (s Store) Load() (*Prefs, error) {
 	if p.Version > CurrentVersion || p.Version < 1 {
 		return nil, fmt.Errorf("prefs: unsupported version %d", p.Version)
 	}
+	if ref := p.AI.ACPEnvRef; ref != "" {
+		raw, err := s.secrets().Get("acp-env-" + ref)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("prefs: ACP environment: %w", err)
+		}
+		if err == nil {
+			if err := json.Unmarshal(raw, &p.AI.ACPEnv); err != nil {
+				return nil, fmt.Errorf("prefs: invalid ACP environment: %w", err)
+			}
+		}
+	} else if bytes.Contains(data, []byte(`"acpEnv"`)) {
+		// Read the pre-credential format. The next successful Save migrates it.
+		var legacy struct {
+			AI struct {
+				Env map[string]string `json:"acpEnv"`
+			} `json:"ai"`
+		}
+		if err := json.Unmarshal(data, &legacy); err != nil {
+			return nil, fmt.Errorf("prefs: %w", err)
+		}
+		p.AI.ACPEnv = legacy.AI.Env
+	}
 	p.normalize()
 	return &p, nil
+}
+
+func (s Store) secrets() Secrets {
+	return Secrets{Dir: filepath.Join(filepath.Dir(s.Path), "credentials")}
+}
+
+// Stage changed environment values under a new reference. A failed prefs
+// write must leave the old configuration and its credentials usable together.
+func (s Store) stageACPEnv(ai AI) (string, error) {
+	if len(ai.ACPEnv) == 0 {
+		return "", nil
+	}
+	raw, err := json.Marshal(ai.ACPEnv)
+	if err != nil {
+		return "", err
+	}
+	secrets := s.secrets()
+	if ref := ai.ACPEnvRef; ref != "" {
+		prev, err := secrets.Get("acp-env-" + ref)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if bytes.Equal(prev, raw) {
+			return ref, nil
+		}
+	}
+	ref := rand.Text()
+	return ref, secrets.Set("acp-env-"+ref, raw)
 }
 
 // Save writes the preferences.
 func (s Store) Save(p *Prefs) error {
 	p.normalize()
 	p.Version = CurrentVersion
-	data, err := json.MarshalIndent(p, "", "  ")
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
 		return err
 	}
-	return fsutil.WriteFileAtomic(s.Path, append(data, '\n'), 0o644)
+	old := p.AI.ACPEnvRef
+	next, err := s.stageACPEnv(p.AI)
+	if err != nil {
+		return fmt.Errorf("prefs: ACP environment: %w", err)
+	}
+	saved := *p
+	saved.AI.ACPEnvRef = next
+	data, err := json.MarshalIndent(&saved, "", "  ")
+	if err == nil {
+		err = fsutil.WriteFileAtomic(s.Path, append(data, '\n'), 0o644)
+	}
+	if err != nil {
+		if next != "" && next != old {
+			_ = s.secrets().Delete("acp-env-" + next)
+		}
+		return err
+	}
+	p.AI.ACPEnvRef = next
+	if old != "" && old != next {
+		return s.secrets().Delete("acp-env-" + old)
+	}
+	return nil
 }
 
 func (p *Prefs) ReadingSize() float32 {
@@ -835,8 +955,39 @@ func (p *Prefs) OutlineOnRight() bool {
 }
 
 func (p *Prefs) normalize() {
+	if p.AI.Backend != AIBackendACP {
+		p.AI.Backend = ""
+	}
 	if p.AI.Protocol != "responses" && p.AI.Protocol != "chat-completions" && p.AI.Protocol != "anthropic" {
 		p.AI.Protocol = ""
+	}
+	p.AI.ACPPreset = strings.TrimSpace(p.AI.ACPPreset)
+	p.AI.ACPCommand = strings.TrimSpace(p.AI.ACPCommand)
+	p.AI.ACPAuthMethod = strings.TrimSpace(p.AI.ACPAuthMethod)
+	p.AI.ACPModel = strings.TrimSpace(p.AI.ACPModel)
+	switch strings.ToLower(strings.TrimSpace(p.AI.ACPEffort)) {
+	case "off", "low", "medium", "high", "xhigh", "max", "ultra":
+		p.AI.ACPEffort = strings.ToLower(strings.TrimSpace(p.AI.ACPEffort))
+	default:
+		p.AI.ACPEffort = ""
+	}
+	if len(p.AI.ACPArgs) == 0 {
+		p.AI.ACPArgs = nil
+	}
+	if len(p.AI.ACPEnv) > 0 {
+		cleaned := make(map[string]string, len(p.AI.ACPEnv))
+		for k, v := range p.AI.ACPEnv {
+			if tk := strings.TrimSpace(k); tk != "" {
+				cleaned[tk] = v
+			}
+		}
+		if len(cleaned) == 0 {
+			p.AI.ACPEnv = nil
+		} else {
+			p.AI.ACPEnv = cleaned
+		}
+	} else {
+		p.AI.ACPEnv = nil
 	}
 	if p.AI.WritePolicy != AIWriteAsk && p.AI.WritePolicy != AIWriteAuto {
 		p.AI.WritePolicy = ""

@@ -287,6 +287,7 @@ func (a *App) detachSpace(sp *space.Space) {
 	if a.state.Remove(sp.ID) != nil {
 		return
 	}
+	a.detachQASpace(sp.ID)
 	a.invalidateConflictsCache()
 	a.forgetCopiedSpace(sp.ID)
 	a.forgetSpaceReadingPositions(sp.ID)

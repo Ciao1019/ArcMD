@@ -651,7 +651,7 @@ func (a *App) appendCommands(out []action) []action {
 			if a.gitPanel.snap.PendingMerge != nil {
 				cmd(i18n.T("Git：放弃合并"), "", func() { a.gitCommand(a.gitAbortMerge) })
 			}
-		} else if a.gitPanel.loadErr == "" {
+		} else if a.gitPanel.loadErr == "" && !a.gitLoading() {
 			cmd(i18n.T("Git：开启 Git"), "", func() { a.gitCommand(a.gitInitRepo) })
 		}
 	}
@@ -1401,6 +1401,12 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("插入饼图"), "", after(ed.InsertMermaidPie))
 	cmd(i18n.T("插入四象限图"), "", after(ed.InsertMermaidQuadrant))
 	cmd(i18n.T("插入柱状折线图"), "", after(ed.InsertMermaidXYChart))
+	cmd(i18n.T("插入 Git 分支图"), "", after(ed.InsertMermaidGitGraph))
+	cmd(i18n.T("插入思维导图"), "", after(ed.InsertMermaidMindmap))
+	cmd(i18n.T("插入甘特图"), "", after(ed.InsertMermaidGantt))
+	cmd(i18n.T("插入类图"), "", after(ed.InsertMermaidClass))
+	cmd(i18n.T("插入用户旅程图"), "", after(ed.InsertMermaidJourney))
+	cmd(i18n.T("插入 C4 架构图"), "", after(ed.InsertMermaidC4))
 	cmd(i18n.T("插入手绘白板"), "", after(ed.InsertWhiteboard))
 	cmd(i18n.T("插入脚注"), "", after(ed.InsertFootnote))
 	cmd(i18n.T("上标"), "", after(func() { ed.SetScript("sup") }))

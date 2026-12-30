@@ -944,6 +944,10 @@ func (b *mapBody) paint(p *ui.Painter, r ui.Rect, z float32, showBadge bool, t *
 // the map. A block the map leaves out is visited with shown false. sync and
 // the branch moves share it, so a move can check that it keeps every level.
 func walkMapBlocks(blocks []*document.Block, start int, headingsOnly bool, hints map[string]document.ListPlacement, newNode string, visit func(b *document.Block, depth, listNum int, shown bool)) {
+	walkMapBlocksAt(blocks, start, 0, headingsOnly, hints, newNode, visit)
+}
+
+func walkMapBlocksAt(blocks []*document.Block, start, baseDepth int, headingsOnly bool, hints map[string]document.ListPlacement, newNode string, visit func(b *document.Block, depth, listNum int, shown bool)) {
 	var headings, lists, counters []int
 	for i := start; i < len(blocks); i++ {
 		b := blocks[i]
@@ -959,7 +963,10 @@ func walkMapBlocks(blocks []*document.Block, start int, headingsOnly bool, hints
 			if b.Kind == "paragraph" && b.Indent == 0 {
 				lists = nil
 			}
-			visit(b, 0, listNum, false)
+			visit(b, baseDepth, listNum, false)
+			if b.Kind == "toggle" && len(b.Children) > 0 {
+				walkMapBlocksAt(b.Children, 0, baseDepth+1, headingsOnly, hints, newNode, visit)
+			}
 			continue
 		}
 		if b.Kind == "heading" {
@@ -967,13 +974,12 @@ func walkMapBlocks(blocks []*document.Block, start int, headingsOnly bool, hints
 				headings = headings[:len(headings)-1]
 			}
 		}
-		depth := len(headings)
+		depth := baseDepth + len(headings)
 		placement, known := hints[b.ID]
 		if b.MapList != nil {
 			placement, known = *b.MapList, true
 		}
-		// A toggle owns the deeper blocks after it, as a list item does.
-		level, listItem, body := b.Indent, isList(b.Kind) || b.Kind == "toggle", false
+		level, listItem, body := b.Indent, isList(b.Kind), false
 		if known {
 			level, listItem, body = placement.Depth, placement.Item, !placement.Item
 		}
@@ -995,6 +1001,9 @@ func walkMapBlocks(blocks []*document.Block, start int, headingsOnly bool, hints
 		if b.Kind == "heading" {
 			headings = append(headings, b.Level)
 		}
+		if b.Kind == "toggle" && len(b.Children) > 0 {
+			walkMapBlocksAt(b.Children, 0, depth+1, headingsOnly, hints, newNode, visit)
+		}
 	}
 }
 
@@ -1011,8 +1020,12 @@ func (m *MindMap) sync(e *Editor, o Options) {
 	if m.doc == doc && reuse && m.importSource == doc.ImportSource && m.docTitle == o.DocTitle && m.syncNewNode == m.newNode && m.itemIndex != nil {
 		if change, ok := e.TextChangeSince(m.revision); ok {
 			if leaf, exists := e.Engine.LeafByID(change.ID); exists {
-				if idx, known := m.itemIndex[leaf.Owner]; known {
-					if blk := e.blockByID(leaf.Owner); blk != nil {
+				targetID := leaf.Owner
+				if _, direct := m.itemIndex[change.ID]; direct {
+					targetID = change.ID
+				}
+				if idx, known := m.itemIndex[targetID]; known {
+					if blk := e.blockByID(targetID); blk != nil {
 						if m.tryIncrementalUpdate(blk, idx, reuse, o) {
 							m.revision = e.Revision()
 							m.layoutRevision++

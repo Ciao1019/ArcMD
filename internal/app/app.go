@@ -47,7 +47,7 @@ import (
 )
 
 // Version is ArcMD's version, which plugins' engines are checked against.
-const Version = "1.0.2"
+const Version = "1.0.3"
 
 // Config says where ArcMD keeps its files.
 type Config struct {
@@ -519,6 +519,34 @@ func (a *App) trashItemResult(p string) (string, error) {
 	return trashPath, whyNotTrashed(p, err)
 }
 
+// trashPluginFile backs up a synced file to the recent-deleted bin and moves it
+// out of the space through the system trash.
+func (a *App) trashPluginFile(spaceID, spaceName, root, rel string) error {
+	bin := a.bin
+	trashItem := a.trashItem
+	kept, addErr := bin.Add(spaceID, spaceName, root, rel, time.Now())
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if a.cfg.Phone {
+		// Android has no desktop system trash for the plugin callback. The copy
+		// in the recent-deleted bin is the trash; remove the original after it.
+		if addErr != nil {
+			return addErr
+		}
+		if err := os.Remove(full); err != nil {
+			_ = bin.Forget(kept)
+			return err
+		}
+		return nil
+	}
+	if err := trashItem(full); err != nil {
+		if addErr == nil {
+			_ = bin.Forget(kept)
+		}
+		return err
+	}
+	return nil
+}
+
 // whyNotTrashed returns why a file could not go to the trash. Windows does not
 // say that another program has the file open. Renaming a file to its own name
 // changes nothing, and is refused for that reason too.
@@ -937,6 +965,7 @@ func (a *App) Run() error {
 	err := mygo.App.Run()
 	a.clearStartupGuard()
 	a.stopAgentIPC()
+	a.closeACPSessions()
 	a.destroyTray()
 	return err
 }
@@ -1061,6 +1090,7 @@ func (a *App) closeMain(w mainWindow, goos string) bool {
 	a.cancelDOCX()
 	a.clearDBThumbCache("")
 	a.stopAgentIPC()
+	a.resetACP()
 	a.closePlugins()
 	a.pluginRunState(cloudSyncPluginID).busy = false // that cuts off a sync
 	a.tellSettled()
