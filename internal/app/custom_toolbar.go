@@ -47,7 +47,7 @@ var toolbarItemDefs = []toolbarItemDef{
 	{id: prefs.ToolbarSeparator, label: "工具栏分隔符", tip: "可重复添加，用竖线给工具分组", group: "布局"},
 	// 插入
 	{id: "table", label: "表格", tip: "插入表格", icon: iconTable, group: "插入"},
-	{id: "code-block", label: "代码块", tip: "插入代码块", icon: iconCodeBlock, group: "插入"},
+	{id: "code-block", label: "代码块", tip: "插入代码块", shortcut: "code-block", icon: iconCodeBlock, group: "插入"},
 	{id: "link", label: "链接", tip: "插入链接…", icon: iconLink, group: "插入"},
 	{id: "image", label: "图片", tip: "插入图片…", icon: iconImage, group: "插入"},
 	{id: "math", label: "公式块", tip: "插入公式", icon: iconSigma, group: "插入"},

@@ -108,6 +108,7 @@ var bindings = []binding{
 	{id: "heading-4", label: "标题 4", defaults: []editor.Combo{combo(ui.Cmd|ui.Alt, ui.Key4)}, editor: true},
 	{id: "heading-5", label: "标题 5", defaults: []editor.Combo{combo(ui.Cmd|ui.Alt, ui.Key5)}, editor: true},
 	{id: "heading-6", label: "标题 6", defaults: []editor.Combo{combo(ui.Cmd|ui.Alt, ui.Key6)}, editor: true},
+	{id: "code-block", label: "代码块", editor: true},
 	{id: "find", label: "查找", editor: true},
 	{id: "replace", label: "查找和替换", editor: true},
 	{id: "newline", label: "在下方新建段落", editor: true},
@@ -181,7 +182,7 @@ func (a *App) combos(id string) []editor.Combo {
 	b, _ := bindingOf(id)
 	// An older preferences file may already assign a newly introduced
 	// shortcut to a different command. Leave that explicit choice in charge.
-	if (id == "inline-color" || id == "reveal" || id == "change-prev" || id == "change-next" || id == "all-commands") && a.prefs != nil && len(b.defaults) > 0 {
+	if (id == "inline-color" || id == "code-block" || id == "reveal" || id == "change-prev" || id == "change-next" || id == "all-commands") && a.prefs != nil && len(b.defaults) > 0 {
 		for _, raw := range a.prefs.Keys {
 			if c, ok := editor.ParseCombo(raw); ok && c == b.defaults[0] {
 				return nil
@@ -284,7 +285,7 @@ func (a *App) ensureKeyCache() {
 			if !b.editor {
 				continue
 			}
-			if _, ok := a.prefs.Keys[b.id]; ok || b.id == "inline-color" {
+			if _, ok := a.prefs.Keys[b.id]; ok || b.id == "inline-color" || b.id == "code-block" {
 				ks := a.combos(b.id)
 				if len(ks) == 0 {
 					eb[b.id] = editor.Combo{} // matches no key

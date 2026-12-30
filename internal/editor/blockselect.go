@@ -244,6 +244,9 @@ func (e *Editor) blockKeys(ev canvasinput.Event, write func(string)) bool {
 			e.drawIn = annotationReveal{}
 		})
 	}
+	if e.boundCommand(mods, key) == "code-block" {
+		return edit(e.InsertCodeBlock)
+	}
 	if level, ok := headingCommandLevel(e.boundCommand(mods, key)); ok {
 		kind := "heading"
 		if level == 0 {

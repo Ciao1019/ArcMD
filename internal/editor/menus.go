@@ -6,6 +6,7 @@ package editor
 // a block handle menu, and a 40 tall selection bar of 24 buttons.
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -49,6 +50,9 @@ type insertion struct {
 	md string
 	// hint is the short right-aligned Markdown symbol shown in slash rows.
 	hint string
+	// command is the rebindable command that inserts the item, if any. The
+	// slash menu shows its key.
+	command string
 	// category names the default slash menu submenu ("blocks", "media",
 	// "diagrams", "database"), "" for top-level or search-only items.
 	category string
@@ -64,7 +68,7 @@ var insertions = []insertion{
 	{name: "有序列表", kind: "numbered", search: "ordered numbered list youxuliebiao yxlb", icon: iconOrdered, tint: "indigo", md: "1. 空格", hint: "1."},
 	{name: "无序列表", kind: "bullet", search: "bullet unordered list wuxuliebiao wxlb", icon: iconList, tint: "indigo", md: "- 空格", hint: "-"},
 	{name: "任务", kind: "task", search: "todo task renwu rw", icon: iconTodo, tint: "indigo", md: "[] 空格", hint: "[]"},
-	{name: "代码块", kind: "code", search: "code daimakuai dmk", icon: iconCodeBlock, tint: "green", md: "``` 空格", hint: "```"},
+	{name: "代码块", kind: "code", search: "code daimakuai dmk", icon: iconCodeBlock, tint: "green", md: "``` 空格", hint: "```", command: "code-block"},
 	{name: "引用", kind: "quote", search: "quote yinyong yy cite", icon: iconQuote, tint: "blue", md: "> 空格", hint: ">"},
 	{name: "高亮块", kind: "callout", search: "callout gaoliangkuai glk highlight", icon: iconBulb, tint: "orange"},
 	{name: "分隔线", kind: "rule", search: "divider rule fengexian fgx line", icon: iconRule, tint: "orange", md: "---", hint: "---"},
@@ -177,6 +181,25 @@ func (it insertion) tooltip() string {
 		return it.label()
 	}
 	return it.label() + "\n" + i18n.T("Markdown：") + i18n.T(it.md)
+}
+
+// insertionKey is the key that inserts the item as menus show it, "" when it
+// has none or on a phone, whose menu has the same rows but no keyboard.
+func (e *Editor) insertionKey(it insertion) string {
+	if c := e.binding(it.command); c.Valid() && !e.phone {
+		return c.Label()
+	}
+	return ""
+}
+
+// slashTooltip is the item's tooltip with its key after the name, for the
+// quick strip, whose icons have no room for a hint.
+func (e *Editor) slashTooltip(it insertion) string {
+	key := e.insertionKey(it)
+	if key == "" {
+		return it.tooltip()
+	}
+	return fmt.Sprintf("%s (%s)%s", it.label(), key, strings.TrimPrefix(it.tooltip(), it.label()))
 }
 
 // rowTooltip returns a tooltip for text menu rows only when there is a
@@ -567,7 +590,7 @@ func findSlashSubmenu(entries []slashEntry, id string) (*slashSubmenu, int) {
 // 2×6 quick strip. The highlight pill is painted behind the strip by
 // paintGlassMenuPill.
 func (e *Editor) slashQuickButton(key string, it insertion, selected bool, pal glassMenuPalette) ui.Element {
-	btn := ui.ButtonBase().Key(key).Style(mygostyle.Width(34), mygostyle.Height(28)).Style(mygostyle.Radius(contextRowRadius), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(it.label()).Tooltip(it.tooltip()).KeepFocus()
+	btn := ui.ButtonBase().Key(key).Style(mygostyle.Width(34), mygostyle.Height(28)).Style(mygostyle.Radius(contextRowRadius), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(it.label()).Tooltip(e.slashTooltip(it)).KeepFocus()
 	ic := pal.icon
 	if selected {
 		ic = pal.onHighlight
@@ -766,7 +789,7 @@ func (e *Editor) slashMenu(surface ui.Element) {
 							} else {
 								seenDirect = true
 								it := en.item
-								row = e.slashMenuRow("slash-row:"+it.label(), it.icon, e.tint(it.tint), it.label(), it.hint, it.rowTooltip(), selected, false, false, pal)
+								row = e.slashMenuRow("slash-row:"+it.label(), it.icon, e.tint(it.tint), it.label(), cmp.Or(e.insertionKey(it), it.hint), it.rowTooltip(), selected, false, false, pal)
 								row.OnClick(func() {
 									run(it)
 								})
