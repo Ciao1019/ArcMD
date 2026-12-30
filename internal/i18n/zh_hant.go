@@ -4,7 +4,10 @@ package i18n
 // written in Taiwan, by their Simplified Chinese. A message missing
 // here shows in Simplified Chinese.
 var zhHant = map[string]string{
-	"分隔符": "分隔符",
+	"添加到工具栏": "加入工具列",
+	"从工具栏移除": "從工具列移除",
+	"%s：%s":  "%s：%s",
+	"分隔符":    "分隔符",
 	"点击工具添加或移除，在预览中拖动排序。": "按一下工具以新增或移除，在預覽中拖曳排序。",
 	"更多外观设置…": "更多外觀設定…",
 

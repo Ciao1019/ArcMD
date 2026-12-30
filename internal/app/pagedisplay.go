@@ -10,9 +10,10 @@ import (
 
 // Use the opening document for zoom, even when another pane has focus.
 // Page width remains a shared preference. Release notes use the default zoom.
-func (a *App) pageDisplayControls(m *ui.MenuParts, pill *editor.GlassMenuPanel, pal moreMenuLook, d *document, canWidth, canZoom bool) {
+func (a *App) pageDisplayControls(m *ui.MenuParts, pill *editor.GlassMenuPanel, pal moreMenuLook, d *document, canWidth, canZoom, pins bool) {
 	// Treat segments as individual menu items so Left always exits the submenu.
-	ui.Column().Key("more-page-width").Style(s.Gap(4), s.Padding(0.5, 0, 1, 0)).Children(func() {
+	widthGroup := ui.Column().Key("more-page-width").Style(s.Gap(4), s.Padding(0.5, 0, 1, 0))
+	widthGroup.Children(func() {
 		ui.Row().Style(s.Padding(0, 4), s.Gap(6), s.Align(s.Center)).Children(func() {
 			lblCol := pal.sectionInk
 			if !canWidth {
@@ -22,6 +23,9 @@ func (a *App) pageDisplayControls(m *ui.MenuParts, pill *editor.GlassMenuPanel, 
 			ui.Text(i18n.T("页面宽度")).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(lblCol), s.Grow(1))
 			if key := a.firstKey("full-width"); key != "" && canWidth {
 				ui.Text(key).Style(s.FontSize(10.5), s.TextColor(lblCol), s.NoWrap(true))
+			}
+			if pins {
+				a.toolbarPin(widthGroup, prefs.ToolbarPageWidth, pal, func() bool { return canWidth })
 			}
 		})
 		row := ui.Row()
@@ -106,6 +110,9 @@ func (a *App) pageDisplayControls(m *ui.MenuParts, pill *editor.GlassMenuPanel, 
 		ui.Icon(iconZoomIn).Style(s.FontSize(14), s.TextColor(icCol), s.NoShrink(true))
 		ui.Text(i18n.T("页面缩放")).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(lblCol), s.Grow(1), s.SingleLine(true))
 
+		if pins {
+			a.toolbarPin(row, prefs.ToolbarPageZoom, pal, func() bool { return canZoom })
+		}
 		capsule := ui.Row().Key("more-zoom-capsule").Style(s.Height(28), s.Padding(2), s.Gap(1), s.Radius(7.5), s.Background(pal.trackBg), s.BorderWidth(1), s.BorderColor(pal.trackBorder), s.Align(s.Center), s.NoShrink(true))
 		if !canZoom {
 			capsule.Style(ui.LiveOpacity(0.45))
@@ -227,7 +234,7 @@ func (a *App) pageDisplayMenu(d *document) func(*editor.PopupMenu) {
 		m.Controls(func(parts *ui.MenuParts, panel ui.Element, pill *editor.GlassMenuPanel) {
 			t := ui.Current().Theme()
 			panel.Style(s.Width(moreMenuWidth))
-			a.pageDisplayControls(parts, pill, moreMenuColors(t, a.pageStyle(t.Dark)), d, a.canAdjustPageWidth(d), a.canZoomPage(d))
+			a.pageDisplayControls(parts, pill, moreMenuColors(t, a.pageStyle(t.Dark)), d, a.canAdjustPageWidth(d), a.canZoomPage(d), false)
 		})
 		if !a.inWindow(d) {
 			m.Separator()
