@@ -556,6 +556,9 @@ func TestMermaidDataChartsInsertRenderPDFAndPNG(t *testing.T) {
 		{"class", "类图", (*Editor).InsertMermaidClass},
 		{"journey", "用户旅程图", (*Editor).InsertMermaidJourney},
 		{"c4", "C4 架构图", (*Editor).InsertMermaidC4},
+		{"radar", "雷达图", (*Editor).InsertMermaidRadar},
+		{"kanban", "看板图", (*Editor).InsertMermaidKanban},
+		{"packet", "协议报文图", (*Editor).InsertMermaidPacket},
 	}
 
 	for _, tc := range cases {
@@ -712,6 +715,14 @@ func TestMermaidSlashMenuSearchKeywords(t *testing.T) {
 		{"架构图", "mermaid-c4"},
 		{"c4", "mermaid-c4"},
 		{"c4container", "mermaid-c4"},
+		{"雷达图", "mermaid-radar"},
+		{"蛛网图", "mermaid-radar"},
+		{"radar", "mermaid-radar"},
+		{"看板图", "mermaid-kanban"},
+		{"kanban", "mermaid-kanban"},
+		{"报文图", "mermaid-packet"},
+		{"协议图", "mermaid-packet"},
+		{"packet", "mermaid-packet"},
 	} {
 		e.slashQuery = tc.query
 		entries := e.slashEntries()
