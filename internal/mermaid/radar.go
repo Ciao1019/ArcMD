@@ -511,7 +511,7 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 			H:      pillH,
 			Radius: 3,
 			Fill:   Ink{Kind: InkPaper},
-			Alpha:  0.76,
+			Alpha:  0.52,
 		})
 		d.Labels = append(d.Labels, LabelOp{
 			Text:  txt,
