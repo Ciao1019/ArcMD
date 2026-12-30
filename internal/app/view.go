@@ -1128,7 +1128,13 @@ func (a *App) toolbar(compact bool, panelWidth, cardWidth func() float32, bar ui
 	if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
 		navWidth += 32
 	}
-	hideNavigation := func() bool { return unified && netWidth() < navWidth+32+18+86+62 }
+	// Keep history available as long as the title and one overflow
+	// button fit. A narrow library preview can still accommodate all three.
+	titleAndMore := float32(86 + 18 + 32)
+	if unified && a.doc.space.IsTemporaryExternal(a.doc.rel) {
+		titleAndMore += 100 // Keep and Close live beside the address.
+	}
+	hideNavigation := func() bool { return unified && netWidth() < navWidth+titleAndMore+toolbarButtonWidth }
 	toolbar.Children(func() {
 		if compact {
 			ui.Spacer()
@@ -1182,15 +1188,11 @@ func (a *App) toolbar(compact bool, panelWidth, cardWidth func() float32, bar ui
 		})
 		ui.Box().Style(style.Width(6))
 		if unified {
-			temporary := a.doc.space.IsTemporaryExternal(a.doc.rel)
 			a.documentCornerLive(a.doc, func() float32 {
 				// Two address spacers, More, gaps and a short but draggable title.
-				room := netWidth() - 32 - 18 - 86
+				room := netWidth() - titleAndMore
 				if !hideNavigation() {
 					room -= navWidth
-				}
-				if temporary {
-					room -= 100
 				}
 				return max(toolbarButtonWidth, room)
 			})
