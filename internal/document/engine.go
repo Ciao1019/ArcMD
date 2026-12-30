@@ -1266,6 +1266,10 @@ func (e *Engine) Fragment() *Document {
 		b.Children = nil
 		b.Runs = SliceRuns(b.Runs, max(0, a-leaf.Start), min(z, leaf.End)-leaf.Start)
 		b.Comments = SliceComments(leaf.Block.Comments, max(0, a-leaf.Start), min(z, leaf.End)-leaf.Start)
+		if len(b.MarkdownEscapes) > 0 {
+			skipped := ByteOffset(leaf.Block.Text(), max(0, a-leaf.Start))
+			b.MarkdownEscapes = spliceEscapes(nil, leaf.Block.MarkdownEscapes, skipped, skipped, -skipped)
+		}
 		b.RawSpacer = false
 		if b.Kind == "cell" || a > leaf.Start || z < leaf.End {
 			b.Kind = "paragraph"

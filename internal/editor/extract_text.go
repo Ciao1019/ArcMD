@@ -642,6 +642,14 @@ func cleanInlineMarkdown(b *strings.Builder, s string, lineSpans *[][2]int, link
 		if ch == '\\' && i+1 < n && isASCIIPunct(s[i+1]) {
 			b.WriteByte(s[i+1])
 			i += 2
+			if s[i-1] == '#' {
+				// It starts no tag, and neither do those right after it.
+				start := b.Len() - 1
+				for ; i < n && s[i] == '#'; i++ {
+					b.WriteByte('#')
+				}
+				*lineSpans = appendCodeSpan(*lineSpans, start, b.Len())
+			}
 			continue
 		}
 		// Keep [[wikilinks]] and ![[embeds]] intact so backlinks/embeds work identically.

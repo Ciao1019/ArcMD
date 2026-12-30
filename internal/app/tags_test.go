@@ -363,3 +363,45 @@ func TestCodeBlockHashNotTreatedAsTag(t *testing.T) {
 		t.Fatalf("readonly doc with #include only in code block was not ignored: %v", tt.Texts())
 	}
 }
+
+// An escaped #name is no tag in the list of tags, at the end of its document or
+// on the space's home page, and renaming the tag of that name leaves it alone.
+func TestEscapedHashNotTreatedAsTag(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+	escaped, closed := "# Open\n\nIssue \\#work and #real\n", "# Closed\n\n**Issue** \\#work\n\n```\n#code\n```\n"
+	for name, md := range map[string]string{"Open.md": escaped, "Closed.md": closed, "Other.md": "# Other\n\n#work\n"} {
+		if err := vault.Write(root(a), name, md); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.refreshTree()
+	a.refreshSearch()
+	a.open("Open.md")
+	tt.Frame()
+	if want := []string{"real"}; !slices.Equal(a.doc.footer.tags, want) {
+		t.Errorf("the page ends with the tags %v, want %v", a.doc.footer.tags, want)
+	}
+	if hits := a.liveIndex().Tagged("work", nil); len(hits) != 1 || hits[0].Path != "Other.md" {
+		t.Errorf("#work is found in %+v", hits)
+	}
+	var home []string
+	for _, tag := range a.ensureSpaceHomeData(a.state.ActiveSpace(), today()).tags {
+		home = append(home, tag.Name)
+	}
+	slices.Sort(home)
+	if want := []string{"real", "work"}; !slices.Equal(home, want) {
+		t.Errorf("the home page has the tags %v, want %v", home, want)
+	}
+
+	a.renameTag("work", "job")
+	tt.Frame()
+	if !tt.HasText("已重命名 #job，共 1 篇文档") {
+		t.Error(tt.Texts())
+	}
+	for name, want := range map[string]string{"Open.md": escaped, "Closed.md": closed, "Other.md": "# Other\n\n#job\n"} {
+		if got, err := vault.Read(root(a), name); err != nil || got != want {
+			t.Errorf("%s is %q now, want %q (%v)", name, got, want, err)
+		}
+	}
+}

@@ -8,6 +8,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
@@ -67,14 +68,14 @@ func (a *App) renameTag(from, to string) {
 			}
 			return d.board.RewriteTags(from, to)
 		}
+		text, spans := d.plainTextAndCodeSpans()
+		if !slices.ContainsFunc(wiki.TagNamesExcluding(text, spans), func(tn string) bool {
+			return strings.EqualFold(tn, from) || (len(tn) > len(from) && strings.EqualFold(tn[:len(from)], from) && tn[len(from)] == '/')
+		}) {
+			return false
+		}
 		if d.ed.ReadOnly {
-			text, spans := d.plainTextAndCodeSpans()
-			for _, tn := range wiki.TagNamesExcluding(text, spans) {
-				if strings.EqualFold(tn, from) || (len(tn) > len(from) && strings.EqualFold(tn[:len(from)], from) && tn[len(from)] == '/') {
-					skipped++
-					break
-				}
-			}
+			skipped++
 			return false
 		}
 		if d.sourceHasPendingEdits() {

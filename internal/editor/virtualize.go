@@ -943,7 +943,9 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 	}
 	spans := make([]ui.Span, 0, len(b.Runs))
 	var attrBuf [16]mygostyle.Attr
+	at, next := 0, 0
 	for _, run := range b.Runs {
+		at, next = next, next+len(run.Text)
 		if run.IsImage() {
 			spans = append(spans, ui.Span{Text: run.Text})
 			continue
@@ -1030,7 +1032,7 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 			span.Style = mygostyle.Of(attrs...)
 		}
 		if style.Link == "" && !style.Code && !style.Kbd && b.Kind != "code" && b.Kind != "raw" && b.Kind != "math" && strings.ContainsAny(run.Text, "[#") {
-			spans = append(spans, e.wikiSpans(span, run, b.Kind, font.Size, theme)...)
+			spans = append(spans, e.wikiSpans(span, run, b, at, font.Size, theme)...)
 			continue
 		}
 		if style.Bold && !style.Kbd && !style.Code && b.Kind != "math" && b.Kind != "raw" {

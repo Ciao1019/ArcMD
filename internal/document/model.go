@@ -1709,9 +1709,9 @@ func (d *Document) PlainText() string {
 }
 
 // PlainTextAndCodeSpans returns the same text as PlainText together with sorted
-// [start, end) byte intervals for verbatim blocks (code, raw, math) and inline
-// code/kbd runs so callers can exclude code from tag/link matching while still
-// keeping full-text search over the entire document.
+// [start, end) byte intervals for verbatim blocks (code, raw, math), inline
+// code/kbd runs and escaped hashes so callers can exclude them from tag/link
+// matching while still keeping full-text search over the entire document.
 func (d *Document) PlainTextAndCodeSpans() (string, [][2]int) {
 	return d.PlainTextWithLinks(nil)
 }
@@ -1762,6 +1762,7 @@ func (d *Document) PlainTextWithLinks(visit func(start, end int, href string)) (
 				continue
 			}
 			linkStart, href := out.Len(), ""
+			escapes := block.MarkdownEscapes
 			for _, run := range block.Runs {
 				dest := run.Style.Link
 				if run.Style.Code || run.Style.Kbd {
@@ -1775,8 +1776,14 @@ func (d *Document) PlainTextWithLinks(visit func(start, end int, href string)) (
 				}
 				runStart := out.Len()
 				out.WriteString(run.Text)
-				if run.Style.Code || run.Style.Kbd {
+				code := run.Style.Code || run.Style.Kbd
+				if code {
 					addSpan(runStart, out.Len())
+				}
+				for ; len(escapes) > 0 && blockStart+escapes[0] < out.Len(); escapes = escapes[1:] {
+					if at := blockStart + escapes[0] - runStart; at >= 0 && !code {
+						addSpan(runStart+at, runStart+at+leadingHashes(run.Text[at:]))
+					}
 				}
 			}
 			if href != "" {
@@ -1790,6 +1797,10 @@ func (d *Document) PlainTextWithLinks(visit func(start, end int, href string)) (
 	walk(d.Blocks, nil)
 	return out.String(), spans
 }
+
+// leadingHashes is how many # text begins with. An escaped one takes the rest
+// along, as no tag starts after a #.
+func leadingHashes(text string) int { return len(text) - len(strings.TrimLeft(text, "#")) }
 
 // VisiblePlainText returns the human-readable text of the document, expanding
 // inline images to their alt text instead of InlineImagePlaceholder ("\ufffc").
@@ -2020,21 +2031,39 @@ func commonPrefixSuffixU16(before, after string) (prefU16, suffU16 int) {
 
 // MapBlockRunText applies change to each run of b for which filter returns true
 // (or all runs when filter is nil) and shifts b.Comments so every inline
-// comment stays anchored and within valid UTF-16 bounds.
+// comment stays anchored and within valid UTF-16 bounds. b.MarkdownEscapes stay
+// with their punctuation.
 func MapBlockRunText(b *Block, filter func(Run) bool, change func(string) string) {
 	if b == nil {
 		return
 	}
 	runStart := 0
 	changed := false
+	was, is, escapes := 0, 0, b.MarkdownEscapes
+	b.MarkdownEscapes = nil
+	follow := func(before, after string) {
+		for ; len(escapes) > 0 && escapes[0] < was+len(before); escapes = escapes[1:] {
+			from := escapes[0] - was
+			to := from
+			if after != before {
+				to = len(change(before[:from]))
+			}
+			if to < len(after) && after[to] == before[from] {
+				b.MarkdownEscapes = append(b.MarkdownEscapes, is+to)
+			}
+		}
+		was, is = was+len(before), is+len(after)
+	}
 	for i := range b.Runs {
 		oldText := b.Runs[i].Text
 		oldLen := Len(oldText)
 		if !b.Runs[i].Image.IsZero() || (filter != nil && !filter(b.Runs[i])) {
+			follow(oldText, oldText)
 			runStart += oldLen
 			continue
 		}
 		newText := change(oldText)
+		follow(oldText, newText)
 		if newText == oldText {
 			runStart += oldLen
 			continue

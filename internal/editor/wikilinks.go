@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -53,9 +54,10 @@ type wikiState struct {
 }
 
 // wikiSpans splits a run's span where it holds [[links]] and #tags, which
-// show as links and as tags; code shows them as written.
-func (e *Editor) wikiSpans(span ui.Span, run document.Run, kind string, baseSize float32, t *ui.Theme) []ui.Span {
-	text := run.Text
+// show as links and as tags; code shows them as written, and so does an
+// escaped #. The run begins at the byte offset at of b.
+func (e *Editor) wikiSpans(span ui.Span, run document.Run, b *document.Block, at int, baseSize float32, t *ui.Theme) []ui.Span {
+	text, kind := run.Text, b.Kind
 	if run.Style.Code || run.Style.Kbd || kind == "code" || kind == "raw" || kind == "math" || !strings.ContainsAny(text, "[#") {
 		return []ui.Span{span}
 	}
@@ -68,7 +70,7 @@ func (e *Editor) wikiSpans(span ui.Span, run document.Run, kind string, baseSize
 	for _, l := range wiki.Links(text) {
 		marks = append(marks, mark{start: l.Start, end: l.End})
 	}
-	for _, tg := range wiki.Tags(text) {
+	for _, tg := range tagsIn(b, text, at) {
 		inside := false
 		for _, m := range marks {
 			if tg.Start >= m.start && tg.Start < m.end {
@@ -146,6 +148,15 @@ func (e *Editor) runAt(at int) (string, int, bool) {
 	return "", 0, false
 }
 
+// tagsIn are the tags in text, which begins at the byte offset at of b.
+func tagsIn(b *document.Block, text string, at int) []wiki.Tag {
+	tags := wiki.Tags(text)
+	if len(b.MarkdownEscapes) == 0 {
+		return tags
+	}
+	return slices.DeleteFunc(tags, func(t wiki.Tag) bool { return hasEscape(b, at+t.Start, at+t.Start+1) })
+}
+
 // wikiAt is the target of the [[link]] at the offset at, if any.
 func (e *Editor) wikiAt(at int) string {
 	text, start, ok := e.runAt(at)
@@ -167,7 +178,8 @@ func (e *Editor) tagAt(at int) string {
 	if !ok {
 		return ""
 	}
-	for _, tg := range wiki.Tags(text) {
+	leaf := e.Engine.LeafAt(at)
+	for _, tg := range tagsIn(leaf.Block, text, document.ByteOffset(leaf.Block.Text(), start-leaf.Start)) {
 		a, z := start+document.Len(text[:tg.Start]), start+document.Len(text[:tg.End])
 		if at >= a && at <= z {
 			return tg.Name
@@ -205,7 +217,8 @@ func (e *Editor) tagAtPoint(x, y float32) string {
 	if !ok {
 		return ""
 	}
-	for _, tg := range wiki.Tags(text) {
+	leaf := e.Engine.LeafAt(at)
+	for _, tg := range tagsIn(leaf.Block, text, document.ByteOffset(leaf.Block.Text(), start-leaf.Start)) {
 		a, z := start+document.Len(text[:tg.Start]), start+document.Len(text[:tg.End])
 		if at >= a && at <= z && e.pointInTextRangePad(x, y, a, z, inlineTagPadX) {
 			return tg.Name

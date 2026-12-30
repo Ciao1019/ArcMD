@@ -232,9 +232,11 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 						continue
 					}
 				}
-				b.Runs, b.Comments = importResolvedInlines(in, raw, inSrc, document.Style{}, "\u2028")
+				b.Runs, b.Comments, b.MarkdownEscapes = importResolvedInlines(in, raw, inSrc, document.Style{}, "\u2028")
 				if !forSearch && strings.Contains(raw, `\`) {
-					b.MarkdownEscapes = importEscapeOffsets(raw, b.Text())
+					if escapes := importEscapeOffsets(raw, b.Text()); escapes != nil {
+						b.MarkdownEscapes = escapes
+					}
 				}
 				// ATX content omits trailing whitespace and optional closing hashes.
 				// Keep the full source span, and restore only editable whitespace.
@@ -446,6 +448,10 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 						// A footnote holds text only. It shows how these are written,
 						// or an edit of the footnote would drop them.
 						child.Runs = []document.Run{{Text: strings.TrimRight(renderMarkdownBlockList([]*document.Block{child}), "\n")}}
+						child.MarkdownEscapes = nil
+					}
+					if len(child.MarkdownEscapes) > 0 {
+						b.MarkdownEscapes = appendEscapes(b.MarkdownEscapes, child.MarkdownEscapes, len(b.Text()))
 					}
 					for _, run := range child.Runs {
 						run.Text = strings.ReplaceAll(run.Text, "\n", "\u2028") // or an edit puts what follows outside
@@ -481,12 +487,13 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 					}
 					col := 0
 					for cell := range parsed.Children(row) {
-						runs, comments := importBlockInlines(parsed, cell, document.Style{}, "\n")
+						runs, comments, hashes := importBlockInlines(parsed, cell, document.Style{}, "\n")
 						td := &document.Block{
-							ID:       nextID(),
-							Kind:     "cell",
-							Runs:     runs,
-							Comments: comments,
+							ID:              nextID(),
+							Kind:            "cell",
+							Runs:            runs,
+							Comments:        comments,
+							MarkdownEscapes: hashes,
 						}
 						if col < len(node.Align) {
 							switch node.Align[col] {
@@ -504,7 +511,7 @@ func parseMarkdownSourceMode(source string, forSearch, captureSpans bool) parsed
 						col++
 					}
 					for _, extra := range cellsBeyond(parsed, row, len(node.Align), linkDefinitionLines) {
-						td := &document.Block{ID: nextID(), Kind: "cell", Runs: extra.runs, Comments: extra.comments}
+						td := &document.Block{ID: nextID(), Kind: "cell", Runs: extra.runs, Comments: extra.comments, MarkdownEscapes: extra.hashes}
 						recordSpan(td, extra.start, extra.end)
 						tr.Children = append(tr.Children, td)
 					}
@@ -1154,7 +1161,7 @@ func splitFloatingImageParagraph(in []parser.Inline, inSrc string, indent int, n
 	if nextIdx == 0 || (align != "left" && align != "right") || nextIdx >= len(in) {
 		return nil
 	}
-	runs, comments := importRunsAndCommentsWithBreak(in[nextIdx:], inSrc, document.Style{}, "\u2028")
+	runs, comments, _ := importRunsAndCommentsWithBreak(in[nextIdx:], inSrc, document.Style{}, "\u2028")
 	runs, comments = trimLeadingSpaceAndBreaks(runs, comments)
 	if len(runs) == 0 && len(comments) == 0 {
 		return nil
@@ -1357,13 +1364,14 @@ func splitObsidianImageParagraph(text string, start, end int, in []parser.Inline
 						continue
 					}
 				}
-				runs, comments := importResolvedInlines(cIn, raw, cSrc, document.Style{}, "\u2028")
+				runs, comments, hashes := importResolvedInlines(cIn, raw, cSrc, document.Style{}, "\u2028")
 				b := &document.Block{
-					ID:       nextID(),
-					Kind:     "paragraph",
-					Indent:   indent,
-					Runs:     runs,
-					Comments: comments,
+					ID:              nextID(),
+					Kind:            "paragraph",
+					Indent:          indent,
+					Runs:            runs,
+					Comments:        comments,
+					MarkdownEscapes: hashes,
 				}
 				if cNode.Kind == parser.Heading {
 					b.Kind, b.Level = "heading", cNode.Level
@@ -1548,7 +1556,7 @@ func tryImportLeadingImgHTMLBlock(trimmed string, baseIndent int, explicitLeft m
 	if count != 1 || paraIdx < 0 {
 		return nil, false
 	}
-	runs, comments := importBlockInlines(sub, paraIdx, document.Style{}, "\u2028")
+	runs, comments, hashes := importBlockInlines(sub, paraIdx, document.Style{}, "\u2028")
 	if len(runs) == 0 {
 		return nil, false
 	}
@@ -1556,6 +1564,7 @@ func tryImportLeadingImgHTMLBlock(trimmed string, baseIndent int, explicitLeft m
 	b.Indent = baseIndent
 	b.Runs = runs
 	b.Comments = comments
+	b.MarkdownEscapes = hashes
 	return []*document.Block{b}, true
 }
 
@@ -1604,7 +1613,7 @@ func tryImportLeadingCommentParagraph(trimmed string, baseIndent int) (*document
 	if count != 1 || paraIdx < 0 {
 		return nil, false
 	}
-	runs, comments := importBlockInlines(sub, paraIdx, document.Style{}, "\u2028")
+	runs, comments, hashes := importBlockInlines(sub, paraIdx, document.Style{}, "\u2028")
 	if len(comments) == 0 {
 		return nil, false
 	}
@@ -1612,6 +1621,7 @@ func tryImportLeadingCommentParagraph(trimmed string, baseIndent int) (*document
 	b.Indent = baseIndent
 	b.Runs = runs
 	b.Comments = comments
+	b.MarkdownEscapes = hashes
 	if len(b.Runs) == 0 {
 		b.Runs = []document.Run{{Text: ""}}
 	}
@@ -2097,6 +2107,10 @@ type runAccumulator struct {
 	first  string // The run's text while it is a single piece, which needs no copy.
 	buf    strings.Builder
 	u16Len int
+
+	size    int    // In bytes.
+	hashes  []bool // Which of the next # are escaped.
+	escaped []int  // The byte offsets of those.
 }
 
 func (a *runAccumulator) add(text string, style document.Style) {
@@ -2104,6 +2118,17 @@ func (a *runAccumulator) add(text string, style document.Style) {
 		return
 	}
 	a.u16Len += document.Len(text)
+	if len(a.hashes) > 0 {
+		for i := range len(text) {
+			if text[i] == '#' && len(a.hashes) > 0 {
+				if a.hashes[0] {
+					a.escaped = append(a.escaped, a.size+i)
+				}
+				a.hashes = a.hashes[1:]
+			}
+		}
+	}
+	a.size += len(text)
 	if a.has && a.style == style {
 		if a.buf.Len() == 0 {
 			a.buf.WriteString(a.first)
@@ -2136,6 +2161,7 @@ func (a *runAccumulator) addImage(img document.InlineImage, style document.Style
 	a.flush()
 	a.runs = append(a.runs, document.InlineImageRun(img, style))
 	a.u16Len += document.Len(document.InlineImagePlaceholder)
+	a.size += len(document.InlineImagePlaceholder)
 }
 
 func (a *runAccumulator) lastIsImage() bool {
@@ -2156,7 +2182,8 @@ func importRuns(in []parser.Inline, base document.Style) []document.Run {
 }
 
 func importRunsAndComments(in []parser.Inline, base document.Style) ([]document.Run, []document.InlineComment) {
-	return importRunsAndCommentsWithBreak(in, "", base, "\u2028")
+	runs, comments, _ := importRunsAndCommentsWithBreak(in, "", base, "\u2028")
+	return runs, comments
 }
 
 func needsDollarMathRescue(in []parser.Inline) bool {
@@ -2514,6 +2541,7 @@ func rewriteImageDestinations(raw string) (string, bool) {
 type extraCell struct {
 	runs       []document.Run
 	comments   []document.InlineComment
+	hashes     []int // Escaped, as importRunsAndCommentsWithBreak has them.
 	start, end int
 }
 
@@ -2553,8 +2581,8 @@ func cellsBeyond(parsed *parser.Document, row, columns int, definitions func() s
 					continue
 				}
 				cell := wide.Block(c)
-				runs, comments := importBlockInlines(wide, c, document.Style{}, "\n")
-				cells = append(cells, extraCell{runs, comments, start + cell.Start - len(head), start + cell.End - len(head)})
+				runs, comments, hashes := importBlockInlines(wide, c, document.Style{}, "\n")
+				cells = append(cells, extraCell{runs, comments, hashes, start + cell.Start - len(head), start + cell.End - len(head)})
 				if cell.End > cell.Start {
 					last = len(cells)
 				}
@@ -2566,14 +2594,14 @@ func cellsBeyond(parsed *parser.Document, row, columns int, definitions func() s
 }
 
 // importBlockInlines imports a block's inline AST after local image and math rescue.
-func importBlockInlines(parsed *parser.Document, index int, base document.Style, hardBreak string) ([]document.Run, []document.InlineComment) {
+func importBlockInlines(parsed *parser.Document, index int, base document.Style, hardBreak string) ([]document.Run, []document.InlineComment, []int) {
 	in, raw, inSrc := rescuedBlockInlines(parsed, index)
 	return importResolvedInlines(in, raw, inSrc, base, hardBreak)
 }
 
 // importResolvedInlines reconciles the already rescued AST and source with
 // ArcMD's single-dollar math rules, including digit-starting formulas.
-func importResolvedInlines(in []parser.Inline, raw, inSrc string, base document.Style, hardBreak string) ([]document.Run, []document.InlineComment) {
+func importResolvedInlines(in []parser.Inline, raw, inSrc string, base document.Style, hardBreak string) ([]document.Run, []document.InlineComment, []int) {
 	if !needsDollarMathRescue(in) || !strings.ContainsRune(raw, '$') {
 		return importRunsAndCommentsWithBreak(in, inSrc, base, hardBreak)
 	}
@@ -3016,9 +3044,11 @@ func nextInlineIsImage(in []parser.Inline, start, stop int) bool {
 	return false
 }
 
-func importRunsAndCommentsWithBreak(in []parser.Inline, inSrc string, base document.Style, hardBreak string) ([]document.Run, []document.InlineComment) {
+// importRunsAndCommentsWithBreak also returns the byte offsets of escaped # in
+// the text of the runs. They start no tag, which the text does not tell.
+func importRunsAndCommentsWithBreak(in []parser.Inline, inSrc string, base document.Style, hardBreak string) ([]document.Run, []document.InlineComment, []int) {
 	if len(in) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var acc runAccumulator
 	// Count leaves only. Formatting containers share their children's runs.
@@ -3095,6 +3125,7 @@ func importRunsAndCommentsWithBreak(in []parser.Inline, inSrc string, base docum
 			} else if node.Kind == parser.Text && !next.Code && !next.Kbd {
 				s := node.Text
 				esc := textNodeEscapedEquals(node, inSrc)
+				acc.hashes = textNodeEscapedHashes(node, inSrc)
 				if hlOpen {
 					if len(stack) == hlDepth {
 						if closeIdx := findCrossHighlightCloser(s, esc, i > start); closeIdx >= 0 {
@@ -3171,7 +3202,7 @@ func importRunsAndCommentsWithBreak(in []parser.Inline, inSrc string, base docum
 		}
 	}
 	walk(0, len(in), base)
-	return acc.finish(), comments
+	return acc.finish(), comments, acc.escaped
 }
 
 // splitHighlightSyntax parses Obsidian/Textus ==highlight== spans in plain text
@@ -3203,14 +3234,32 @@ func textNodeEscapedEquals(node parser.Inline, inSrc string) []bool {
 	if inSrc == "" || node.Start < 0 || node.End > len(inSrc) || node.Start > node.End {
 		return nil
 	}
-	return escapedEqualsMask(inSrc[node.Start:node.End], node.Text)
+	if !strings.Contains(node.Text, "==") {
+		return nil
+	}
+	return escapedMask(inSrc[node.Start:node.End], node.Text, '=')
 }
 
-// escapedEqualsMask maps each byte offset in a parsed Text node that came from
-// a Markdown backslash escape (\=) or HTML entity (&#61;/&equals;) so literal
-// escaped "==" survives MyGo's adjacent-text merge without being highlighted.
-func escapedEqualsMask(nodeSrc, text string) []bool {
-	if nodeSrc == "" || nodeSrc == text || !strings.Contains(text, "==") {
+// textNodeEscapedHashes reports for each # in node whether it is escaped.
+func textNodeEscapedHashes(node parser.Inline, inSrc string) (escaped []bool) {
+	if inSrc == "" || node.Start < 0 || node.End > len(inSrc) || node.Start > node.End || !strings.Contains(node.Text, "#") {
+		return nil
+	}
+	mask := escapedMask(inSrc[node.Start:node.End], node.Text, '#')
+	for i := range mask {
+		if node.Text[i] == '#' {
+			escaped = append(escaped, mask[i])
+		}
+	}
+	return escaped
+}
+
+// escapedMask maps each byte offset of the character char in a parsed Text node
+// that came from a Markdown backslash escape (\=) or HTML entity (&#61;/&equals;)
+// so literal escaped "==" survives MyGo's adjacent-text merge without being
+// highlighted.
+func escapedMask(nodeSrc, text string, char byte) []bool {
+	if nodeSrc == "" || nodeSrc == text {
 		return nil
 	}
 	var mask []bool
@@ -3218,7 +3267,7 @@ func escapedEqualsMask(nodeSrc, text string) []bool {
 	for i < len(nodeSrc) && k < len(text) {
 		switch c := nodeSrc[i]; {
 		case c == '\\' && i+1 < len(nodeSrc) && isMarkdownASCIIPunct(nodeSrc[i+1]) && text[k] == nodeSrc[i+1]:
-			if nodeSrc[i+1] == '=' {
+			if nodeSrc[i+1] == char {
 				if mask == nil {
 					mask = make([]bool, len(text))
 				}
@@ -3229,7 +3278,7 @@ func escapedEqualsMask(nodeSrc, text string) []bool {
 		case c == '&':
 			if n, lit := parser.Entity(nodeSrc[i:]); n > 0 && strings.HasPrefix(text[k:], lit) {
 				for off := 0; off < len(lit); off++ {
-					if lit[off] == '=' {
+					if lit[off] == char {
 						if mask == nil {
 							mask = make([]bool, len(text))
 						}
@@ -4074,7 +4123,7 @@ func renderSingleMarkdownItem(blocks []*document.Block, i int, numberedSeq, list
 	padCols, num, delim := advanceListState(b, numberedSeq, listCols, numberedDelim)
 	pad := strings.Repeat(" ", padCols)
 
-	inline := exportRunsWithComments(b.Runs, b.Comments, b.Kind != "heading")
+	inline := exportRunsWithComments(markEscapedTags(b), b.Comments, b.Kind != "heading")
 	switch b.Kind {
 	case "paragraph", "bullet", "numbered", "task", "quote", "footnote":
 		inline = escapeLeadingBlockSyntax(inline, false, leadingLiteralTildes(b.Runs))
@@ -4445,7 +4494,7 @@ func exportPipeTable(b *document.Block) string {
 	for i, row := range b.Children {
 		var cells []string
 		for _, cell := range row.Children {
-			cells = append(cells, strings.ReplaceAll(strings.ReplaceAll(exportRunsWithComments(cell.Runs, cell.Comments, false), "|", "\\|"), "\n", "<br>"))
+			cells = append(cells, strings.ReplaceAll(strings.ReplaceAll(exportRunsWithComments(markEscapedTags(cell), cell.Comments, false), "|", "\\|"), "\n", "<br>"))
 		}
 		rows = append(rows, "| "+strings.Join(cells, " | ")+" |")
 		if i == 0 {
@@ -4576,6 +4625,41 @@ func exportRichHTMLTable(b *document.Block) string {
 	return out.String()
 }
 
+// escapedHash stands for a # that is written with its backslash. Unicode keeps
+// this character for use within a program.
+const escapedHash = "\uFDD0"
+
+// markEscapedTags returns the runs of b with escapedHash for each # that would
+// start a tag without its backslash.
+func markEscapedTags(b *document.Block) []document.Run {
+	if len(b.MarkdownEscapes) == 0 {
+		return b.Runs
+	}
+	text := b.Text()
+	if !strings.Contains(text, "#") {
+		return b.Runs
+	}
+	runs, links := slices.Clone(b.Runs), wiki.Links(text)
+	for _, tag := range wiki.Tags(text) {
+		if !hasEscape(b, tag.Start, tag.Start+1) || slices.ContainsFunc(links, func(l wiki.Link) bool { return tag.Start >= l.Start && tag.Start < l.End }) {
+			continue
+		}
+		at := tag.Start
+		for i, run := range b.Runs {
+			if at < len(run.Text) {
+				if !run.Style.Code && !run.IsImage() {
+					// What earlier tags became is longer than a #.
+					from := at + len(runs[i].Text) - len(run.Text)
+					runs[i].Text = runs[i].Text[:from] + escapedHash + runs[i].Text[from+1:]
+				}
+				break
+			}
+			at -= len(run.Text)
+		}
+	}
+	return runs
+}
+
 func exportRuns(runs []document.Run) string {
 	runs = document.Compact(runs)
 	return renderMarkdownRunSlice(runs, 0, 0)
@@ -4668,6 +4752,9 @@ func exportHTMLRunsWithComments(runs []document.Run, comments []document.InlineC
 func firstRuneOfRuns(runs []document.Run) rune {
 	for _, r := range runs {
 		for _, ch := range r.Text {
+			if string(ch) == escapedHash {
+				return '\\'
+			}
 			return ch
 		}
 	}
@@ -4764,7 +4851,7 @@ func renderMarkdownRuns(runs []document.Run, before, after rune, inKbd, inLink b
 			if !safeLinkURL(val) {
 				chunk = inner
 			} else if r.Style.Web != (document.WebLink{}) {
-				chunk = webLinkHTML(val, r.Style.Web.Display(), exportHTMLRuns(sub, false))
+				chunk = webLinkHTML(val, r.Style.Web.Display(), strings.ReplaceAll(exportHTMLRuns(sub, false), escapedHash, "#"))
 			} else if hasSizedImg {
 				chunk = `<a href="` + html.EscapeString(val) + `">` + inner + "</a>"
 			} else {
@@ -4929,7 +5016,7 @@ func formatMarkdownLeafRun(run document.Run, skipWiki, inLink, forceEscapeHL, es
 	if run.Style.NoMath {
 		text = strings.ReplaceAll(text, "$", `\$`)
 	}
-	return text
+	return strings.ReplaceAll(text, escapedHash, `\#`)
 }
 
 func escapePlainSegment(s string, skipWiki, inLink, forceEscapeHL bool) string {
@@ -5159,6 +5246,17 @@ func alertBlocks(children []*document.Block, alert *document.Block) []*document.
 	return children
 }
 
+// appendEscapes appends offsets moved by delta to escapes, without those that
+// are before the start of the text then.
+func appendEscapes(escapes, offsets []int, delta int) []int {
+	for _, at := range offsets {
+		if at+delta >= 0 {
+			escapes = append(escapes, at+delta)
+		}
+	}
+	return escapes
+}
+
 // alertMetadata reads a GitHub alert's marker ("[!...]") plus an optional empty
 // <span data-emoji="..." data-align="..."></span> from the start of a quote.
 func alertMetadata(children []*document.Block) (color, emoji, align string, ok bool) {
@@ -5214,6 +5312,7 @@ func alertMetadata(children []*document.Block) (color, emoji, align string, ok b
 	endLen := document.Len(text)
 	first.Runs = document.SliceRuns(first.Runs, start, endLen)
 	first.Comments = document.SliceComments(first.Comments, start, endLen)
+	first.MarkdownEscapes = appendEscapes(nil, first.MarkdownEscapes, len(trimmed)-len(text))
 	return color, emoji, align, true
 }
 
