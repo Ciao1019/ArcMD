@@ -3794,11 +3794,11 @@ func (e *Editor) decorationOffset(d decoration) (dx, dy float32) {
 	}
 	if d.kind == "cell" && d.ownerID != "" {
 		dy += e.tableRowVisualDY(d.ownerID, d.rowIdx)
-		if e.tableDrag.active && e.tableDrag.id == d.ownerID && e.tableDrag.from == d.rowIdx {
+		if e.tableDrag.active && e.tableDrag.id == d.ownerID && e.tableDrag.moves(d.rowIdx) {
 			dy += e.tableDrag.y - e.tableDrag.startY
 		}
 		dx += e.tableColVisualDX(d.ownerID, d.colIdx)
-		if e.tableColDrag.active && e.tableColDrag.id == d.ownerID && e.tableColDrag.from == d.colIdx {
+		if e.tableColDrag.active && e.tableColDrag.id == d.ownerID && e.tableColDrag.moves(d.colIdx) {
 			dx += e.tableColDrag.x - e.tableColDrag.startX
 		}
 	}
@@ -5694,8 +5694,8 @@ func (e *Editor) isTableLiftedRow(r row) bool {
 	if !ok {
 		return false
 	}
-	return (e.tableDrag.active && e.tableDrag.id == ownerID && e.tableDrag.from == rowIdx) ||
-		(e.tableColDrag.active && e.tableColDrag.id == ownerID && e.tableColDrag.from == colIdx)
+	return (e.tableDrag.active && e.tableDrag.id == ownerID && e.tableDrag.moves(rowIdx)) ||
+		(e.tableColDrag.active && e.tableColDrag.id == ownerID && e.tableColDrag.moves(colIdx))
 }
 
 // seedOpenRevealOrder numbers visible annotations in page order before the

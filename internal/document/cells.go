@@ -372,25 +372,21 @@ func (e *Engine) SplitCell(cellID string) {
 	})
 }
 
-// MoveTableRow reorders row from to index to within table id as one history
-// step, normalizing any multi-row cell spans afterwards.
+// MoveTableRow moves row from to index to within table id as one history step.
+// Rows that merged cells tie together move as one, and past each other as one.
 func (e *Engine) MoveTableRow(id string, from, to int) {
 	e.Edit(func() {
 		table := e.table(id)
 		if table == nil {
 			return
 		}
-		n := len(table.Children)
-		if from < 0 || from >= n {
+		bands := tableBands(table, false)
+		order := moveBand(bands, from, max(0, min(to, len(table.Children)-1)))
+		if order == nil {
 			return
 		}
-		to = max(0, min(to, n-1))
-		if from == to {
-			return
-		}
-		row := table.Children[from]
-		rest := append(append([]*Block(nil), table.Children[:from]...), table.Children[from+1:]...)
-		table.Children = append(append(append([]*Block(nil), rest[:to]...), row), rest[to:]...)
+		row := table.Children[bands[bandIndexOf(bands, from)].start]
+		table.Children = reordered(table.Children, order)
 		normalizeSpans(table)
 		if len(row.Children) > 0 {
 			e.FocusBlock(row.Children[0].ID)
@@ -398,8 +394,9 @@ func (e *Engine) MoveTableRow(id string, from, to int) {
 	})
 }
 
-// MoveTableColumn reorders column from to index to within table id as one
-// history step, moving column widths in lockstep and normalizing merged spans.
+// MoveTableColumn moves column from to index to within table id as one history
+// step, with its width. Columns that merged cells tie together move as one, and
+// past each other as one.
 func (e *Engine) MoveTableColumn(id string, from, to int) {
 	e.Edit(func() {
 		table := e.table(id)
@@ -407,30 +404,22 @@ func (e *Engine) MoveTableColumn(id string, from, to int) {
 			return
 		}
 		cols := len(table.Children[0].Children)
-		if from < 0 || from >= cols {
+		bands := tableBands(table, true)
+		order := moveBand(bands, from, max(0, min(to, cols-1)))
+		if order == nil {
 			return
 		}
-		to = max(0, min(to, cols-1))
-		if from == to {
-			return
-		}
+		cell := table.Children[0].Children[bands[bandIndexOf(bands, from)].start]
 		for _, row := range table.Children {
-			if len(row.Children) != cols {
-				continue
+			if len(row.Children) == cols {
+				row.Children = reordered(row.Children, order)
 			}
-			cell := row.Children[from]
-			rest := append(append([]*Block(nil), row.Children[:from]...), row.Children[from+1:]...)
-			row.Children = append(append(append([]*Block(nil), rest[:to]...), cell), rest[to:]...)
 		}
 		if len(table.Widths) == cols {
-			w := table.Widths[from]
-			rest := append(append([]float32(nil), table.Widths[:from]...), table.Widths[from+1:]...)
-			table.Widths = append(append(append([]float32(nil), rest[:to]...), w), rest[to:]...)
+			table.Widths = reordered(table.Widths, order)
 		}
 		normalizeSpans(table)
-		if len(table.Children[0].Children) > to {
-			e.FocusBlock(table.Children[0].Children[to].ID)
-		}
+		e.FocusBlock(cell.ID)
 	})
 }
 
