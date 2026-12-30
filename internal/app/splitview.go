@@ -178,7 +178,7 @@ func (a *App) splitPaneView(s *splitGroup, pane *splitPane, index int, width fun
 			w := rawW - caption
 			k := barState{
 				wide: w >= 260, icon: w >= 325, format: w >= 480, at: pane.at, history: len(pane.history),
-				options: a.optionsRevision, width: int(rawW), dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5), paperDark: a.paperDark,
+				options: a.toolbarRevision(d), width: int(rawW), dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5), paperDark: a.paperDark,
 			}
 			if d != nil {
 				k.rel = d.rel

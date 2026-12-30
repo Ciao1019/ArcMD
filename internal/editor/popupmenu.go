@@ -9,7 +9,16 @@ import (
 
 // PopupMenu holds an ArcMD menu's commands independently of their trigger.
 // MenuBase owns pointer tracking, focus, dismissal and keyboard navigation.
-type PopupMenu struct{ items []*PopupItem }
+type PopupMenu struct {
+	items    []*PopupItem
+	controls func(*ui.MenuParts, ui.Element, *GlassMenuPanel)
+}
+
+// Controls mounts interactive rows before the commands of a glass popup.
+// The menu owns keyboard navigation and dismissal for these rows too.
+func (m *PopupMenu) Controls(build func(*ui.MenuParts, ui.Element, *GlassMenuPanel)) {
+	m.controls = build
+}
 
 // PopupItem configures a command or the trigger of a submenu.
 type PopupItem struct {
@@ -138,6 +147,9 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 	panel.Style(s.MinWidth(196), s.Overflow(s.Scroll))
 	pill := NewGlassMenuPanel(panel, GlassMenuRadius)
 	StyleGlassMenuPanel(panel, t, pg, func(p *ui.Painter, r ui.Rect) { pill.Paint(p, r, pal.highlight) })
+	if m.controls != nil {
+		m.controls(parts, panel, pill)
+	}
 	direction := ui.Untrack(func() ui.Direction { return ui.Current().Direction() })
 	for _, it := range m.items {
 		if it.separator {

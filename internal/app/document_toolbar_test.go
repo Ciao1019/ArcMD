@@ -43,6 +43,9 @@ func TestDocumentToolbarCatalog(t *testing.T) {
 			if _, ok := toolbarItemByID[id]; ok != prefs.IsValidToolbarItem(id) {
 				t.Errorf("legacy catalog mismatch for %q", id)
 			}
+			if def := toolbarPreviewDef(id); def.icon == nil || def.label != action.label || def.tip == "" {
+				t.Errorf("incomplete toolbar action %q", id)
+			}
 			seen[id] = true
 			checkLabel(action.label)
 			row = append(row, id)
@@ -61,15 +64,15 @@ func TestDocumentToolbarCatalog(t *testing.T) {
 	}
 }
 
-func TestDocumentToolbarLegacyPickerIsolation(t *testing.T) {
+func TestDocumentToolbarUnknownPickerIsolation(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Frame()
-	layout := []string{"table", "format", "page-display", "link"}
+	layout := []string{"table", "format", "page-display", "unknown", "link"}
 	a.prefs.ToolbarVersion = 1
 	a.prefs.ToolbarItems = layout
 	a.openCustomToolbar()
 	tt.Frame()
-	if got := strings.Join(a.activeToolbarItems(), " "); got != "table format link" {
+	if got := strings.Join(a.activeToolbarItems(), " "); got != "table format page-display link" {
 		t.Fatalf("legacy preview = %q", got)
 	}
 	picker := toolbarPicker{app: a}
@@ -77,7 +80,7 @@ func TestDocumentToolbarLegacyPickerIsolation(t *testing.T) {
 		t.Fatal("legacy drag changed a partial preview")
 	}
 	a.setToolbarItems(nil)
-	if strings.Join(a.prefs.ToolbarItems, " ") != "table format page-display link" {
+	if strings.Join(a.prefs.ToolbarItems, " ") != "table format page-display unknown link" {
 		t.Fatal("legacy picker discarded hidden actions")
 	}
 }

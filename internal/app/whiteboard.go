@@ -315,7 +315,7 @@ func (a *App) documentCornerLive(d *document, cardWidth func() float32) {
 	}
 	ui.DynamicOn(func() controls {
 		a.watchModel()
-		return controls{a.optionsRevision, d.source, d.locked(), a.coverFor(d)}
+		return controls{a.toolbarRevision(d), d.source, d.locked(), a.coverFor(d)}
 	}, func(controls) { a.documentCornerContents(d, cardWidth) })
 }
 func (a *App) documentCornerContents(d *document, cardWidth func() float32) {

@@ -196,3 +196,42 @@ func (a *App) pageDisplayControls(m *ui.MenuParts, pill *editor.GlassMenuPanel, 
 		})
 	})
 }
+
+// Changing a preference normally rebuilds the strip. Keep the anchor in
+// place until the last stepper click, then reconcile the new arrangement.
+type displayMenuState struct {
+	revision uint64
+	zoomed   bool
+	percent  int
+}
+
+func (a *App) toolbarRevision(d *document) uint64 {
+	if d != nil && d.displayMenu != nil {
+		return d.displayMenu.revision
+	}
+	return a.optionsRevision
+}
+
+func (a *App) pageDisplayMenu(d *document) func(*editor.PopupMenu) {
+	return func(m *editor.PopupMenu) {
+		// Submenus are declared with their parent. Release the anchor only
+		// when the outer menu closes, including after Left or Escape.
+		state := &displayMenuState{a.optionsRevision, a.showPageZoomButton(d), pageZoomPercent(a.pageZoomFor(d))}
+		d.displayMenu = state
+		ui.OnCleanup(func() {
+			if d.displayMenu == state {
+				d.displayMenu = nil
+				a.modelChanged()
+			}
+		})
+		m.Controls(func(parts *ui.MenuParts, panel ui.Element, pill *editor.GlassMenuPanel) {
+			t := ui.Current().Theme()
+			panel.Style(s.Width(moreMenuWidth))
+			a.pageDisplayControls(parts, pill, moreMenuColors(t, a.pageStyle(t.Dark)), d, a.canAdjustPageWidth(d), a.canZoomPage(d))
+		})
+		if !a.inWindow(d) {
+			m.Separator()
+			menuItem(m, iconSettings, i18n.T("更多外观设置…")).OnClick(func() { a.openSettings(tabAppearance) })
+		}
+	}
+}

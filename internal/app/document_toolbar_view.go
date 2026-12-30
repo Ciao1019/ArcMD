@@ -36,7 +36,11 @@ func (a *App) documentToolbar(d *document, available func() float32, review bool
 			state.cloudConflict = len(a.cloudConflicts()) > 0
 			state.cloud = state.cloudConflict || a.cloudInToolbar()
 		}
-		return controls{state, a.toolbarRichEditor(d), pageZoomPercent(a.pageZoomFor(d))}
+		zoom := pageZoomPercent(a.pageZoomFor(d))
+		if menu := d.displayMenu; menu != nil {
+			state.zoomed, zoom = menu.zoomed, menu.percent
+		}
+		return controls{state, a.toolbarRichEditor(d), zoom}
 	}, func(k controls) {
 		// Resize only rebuilds the strip when a button moves across the boundary.
 		type placement struct {
@@ -67,6 +71,9 @@ func (a *App) documentToolbar(d *document, available func() float32, review bool
 						} else {
 							d.ed.ReadOnlyButton(func(on bool) { a.setDocumentReadOnly(d, on) })
 						}
+					case prefs.ToolbarPageDisplay:
+						label := i18n.T("页面显示")
+						a.iconMenuButton("page-display", iconSquareText, label, label, false, a.pageDisplayMenu(d))
 					case prefs.ToolbarPageWidth:
 						a.pageWidthButton(d)
 					case prefs.ToolbarPageZoom:
@@ -84,7 +91,7 @@ func (a *App) documentToolbar(d *document, available func() float32, review bool
 					case prefs.ToolbarQA:
 						a.askToolbarButton(t)
 					default:
-						a.writingToolButton(t, d, toolbarItemByID[id])
+						a.writingToolButton(t, d, toolbarPreviewDef(id))
 					}
 				}
 				if len(layout.overflow) > 0 {
@@ -106,6 +113,14 @@ func (a *App) temporaryReadOnlyButton(d *document) {
 }
 
 func (a *App) writingToolDisabled(d *document, id string) bool {
+	switch id {
+	case prefs.ToolbarAddSplit:
+		return a.inWindow(d) || a.split != nil && len(a.split.panes) >= splitLimit
+	case prefs.ToolbarFocus, prefs.ToolbarHistory:
+		return a.inWindow(d)
+	case prefs.ToolbarOutline, prefs.ToolbarMindMap:
+		return d.source
+	}
 	ed := a.toolbarRichEditor(d)
 	return a.coverFor(d) != nil || id != "source" && (ed == nil || ed.ReadOnly)
 }
@@ -121,13 +136,11 @@ func (a *App) writingToolButton(t *ui.Theme, d *document, def toolbarItemDef) {
 	}
 	btn := toolbarControl(t, def, "quick-"+id, tip, disabled)
 	a.contextMenu(btn, a.customToolbarContextMenu)
-	if !disabled && a.toolbarItemActive(d, id) {
-		if !a.inWindow(d) && a.split == nil {
-			btn.Style(s.Background(glass(t)))
-		} else {
-			btn.Style(s.Background(s.Palette.Accent.Alpha(.14)))
-		}
+	active := glass(t)
+	if a.inWindow(d) || a.split != nil {
+		active = s.Palette.Accent.Alpha(.14)
 	}
+	btn.Style(s.When(func() bool { a.watchModel(); return a.toolbarItemActive(d, id) }, s.Background(active)))
 	btn.OnClick(func() { a.runToolbarItem(d, id) })
 }
 
@@ -183,6 +196,8 @@ func (a *App) toolbarMenuItem(m *editor.PopupMenu, d *document, id string) {
 			label = i18n.T("只读，点击恢复编辑")
 		}
 		menuCheckItem(m, iconLock, label, d.locked()).OnClick(func() { a.setDocumentReadOnly(d, !d.locked()) })
+	case prefs.ToolbarPageDisplay:
+		submenuItem(m, iconSquareText, i18n.T("页面显示"), a.pageDisplayMenu(d))
 	case prefs.ToolbarPageWidth:
 		submenuItem(m, iconUnfoldHorizontal, i18n.T("页面宽度"), a.pageWidthMenu)
 	case prefs.ToolbarPageZoom:
@@ -206,13 +221,13 @@ func (a *App) toolbarMenuItem(m *editor.PopupMenu, d *document, id string) {
 		}
 		a.menuKey(menuCheckItem(m, iconMessageSquareText, label, d.commentsOpen), "comments").OnClick(a.toggleCommentsPanel)
 	default:
-		def := toolbarItemByID[id]
+		def := toolbarPreviewDef(id)
 		disabled := a.writingToolDisabled(d, id)
 		label := i18n.T(def.label)
 		if id == "source" && d.source {
 			label = i18n.T("返回富文本编辑")
 		}
-		item := menuCheckItem(m, def.icon, label, !disabled && a.toolbarItemActive(d, id)).Disabled(disabled)
+		item := menuCheckItem(m, def.icon, label, a.toolbarItemActive(d, id)).Disabled(disabled)
 		if def.shortcut != "" {
 			item = a.menuKey(item, def.shortcut)
 		}

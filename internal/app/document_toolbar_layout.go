@@ -36,7 +36,11 @@ func (s documentToolbarState) priority(id string) int {
 
 func (s documentToolbarState) supports(id string) bool {
 	switch id {
-	case prefs.ToolbarFormat, prefs.ToolbarReadOnly, prefs.ToolbarPageWidth, prefs.ToolbarPageZoom:
+	case prefs.ToolbarHistory, prefs.ToolbarFocus, prefs.ToolbarAddSplit:
+		return !s.window
+	case prefs.ToolbarHeadingNumbering, prefs.ToolbarListNumbering:
+		return !s.source
+	case prefs.ToolbarPageDisplay, prefs.ToolbarOutline, prefs.ToolbarMindMap, prefs.ToolbarFormat, prefs.ToolbarReadOnly, prefs.ToolbarPageWidth, prefs.ToolbarPageZoom:
 		return !s.source
 	case prefs.ToolbarGit, prefs.ToolbarQA, prefs.ToolbarComments:
 		return !s.window && !s.split && (id != prefs.ToolbarComments || !s.noComments)

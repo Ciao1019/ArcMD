@@ -99,9 +99,11 @@ func (a *App) activeToolbarItems() []string {
 	return items
 }
 
-// The preview can rearrange all connected controls without adding new
-// catalog tiles to the original writing tool picker.
+// Desktop controls extend the writing tools shared with the phone editor.
 var toolbarPreviewIcons = map[string]*ui.SVG{
+	prefs.ToolbarHistory: iconHistory, prefs.ToolbarPageDisplay: iconSquareText,
+	prefs.ToolbarFocus: iconMaximize2, prefs.ToolbarOutline: iconAlignJustify, prefs.ToolbarMindMap: iconMindMap,
+	prefs.ToolbarAddSplit: iconColumns2, prefs.ToolbarHeadingNumbering: iconHash, prefs.ToolbarListNumbering: iconListTree,
 	prefs.ToolbarFormat: editor.FormatIcon(), prefs.ToolbarReadOnly: iconLock,
 	prefs.ToolbarGit: iconGitBranch, prefs.ToolbarComments: iconMessageSquareText,
 	prefs.ToolbarQA: iconAsk, prefs.ToolbarPageWidth: iconUnfoldHorizontal, prefs.ToolbarPageZoom: iconZoomIn,
@@ -114,7 +116,20 @@ func toolbarPreviewDef(id string) toolbarItemDef {
 	for _, section := range documentToolbarSections {
 		for _, action := range section.actions {
 			if action.id == id {
-				return toolbarItemDef{id: id, label: action.label, icon: toolbarPreviewIcons[id]}
+				def := toolbarItemDef{id: id, label: action.label, tip: action.label, icon: toolbarPreviewIcons[id]}
+				switch id {
+				case prefs.ToolbarHistory:
+					def.shortcut = "history"
+				case prefs.ToolbarFocus:
+					def.shortcut = "focus"
+				case prefs.ToolbarOutline:
+					def.shortcut = "outline"
+				case prefs.ToolbarMindMap:
+					def.shortcut = "mindmap"
+				case prefs.ToolbarAddSplit:
+					def.shortcut = "split-add"
+				}
+				return def
 			}
 		}
 	}
@@ -151,7 +166,18 @@ func (a *App) toolbarItemActive(d *document, id string) bool {
 	if d == nil {
 		return false
 	}
-	if id == "source" {
+	switch id {
+	case prefs.ToolbarOutline:
+		return d.ed != nil && d.ed.OutlineOpen()
+	case prefs.ToolbarMindMap:
+		return d.mindMap != nil
+	case prefs.ToolbarFocus:
+		return a.focus
+	case prefs.ToolbarHeadingNumbering:
+		return d.ed != nil && d.ed.Doc.HeadingNumbering
+	case prefs.ToolbarListNumbering:
+		return d.ed != nil && d.ed.Doc.ListNumbering
+	case "source":
 		return d.source
 	}
 	ed := a.toolbarRichEditor(d)
@@ -216,8 +242,32 @@ func (a *App) runToolbarItem(d *document, id string) {
 			a.withDocument(d, fn)
 		}
 	}
-	if id == "source" {
+	switch id {
+	case "source":
 		run(a.toggleSource)
+		return
+	case prefs.ToolbarOutline:
+		if !d.source && d.ed != nil {
+			run(d.ed.ToggleOutline)
+		}
+		return
+	case prefs.ToolbarMindMap:
+		if !d.source {
+			run(func() { a.toggleDocumentMap(d) })
+		}
+		return
+	case prefs.ToolbarFocus, prefs.ToolbarHistory, prefs.ToolbarAddSplit:
+		if a.inWindow(d) || !a.activateDocument(d) {
+			return
+		}
+		switch id {
+		case prefs.ToolbarFocus:
+			a.toggleFocus()
+		case prefs.ToolbarHistory:
+			a.openVersions()
+		case prefs.ToolbarAddSplit:
+			a.addSplitPane()
+		}
 		return
 	}
 	ed := a.toolbarRichEditor(d)
@@ -226,6 +276,12 @@ func (a *App) runToolbarItem(d *document, id string) {
 	}
 	run(func() {
 		switch id {
+		case prefs.ToolbarHeadingNumbering:
+			ed.SetHeadingNumbering(!ed.Doc.HeadingNumbering)
+			ed.Focus()
+		case prefs.ToolbarListNumbering:
+			ed.SetListNumbering(!ed.Doc.ListNumbering)
+			ed.Focus()
 		case "table":
 			ed.InsertTableBlock(3, 3)
 		case "code-block":
