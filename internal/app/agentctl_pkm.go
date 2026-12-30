@@ -2195,6 +2195,9 @@ func (a *App) ctlHistoryRestore(raw []byte) (any, error) {
 		return nil, err
 	}
 
+	if err := a.lockedForControl(sp, rel); err != nil {
+		return nil, err
+	}
 	if err := a.documentForControl(sp, rel).refusesControl(); err != nil {
 		return nil, err
 	}
@@ -2375,6 +2378,9 @@ func (a *App) writeExportOutput(sp *space.Space, rel, title, ext, explicitOut st
 	if explicitOut != "" {
 		abs, err := filepath.Abs(explicitOut)
 		if err != nil {
+			return "", err
+		}
+		if err := a.lockedFileForControl(abs); err != nil {
 			return "", err
 		}
 		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {

@@ -3053,7 +3053,7 @@ func buildSpaceHomeData(sp *space.Space, ix *search.Index, now time.Time, captur
 			}
 		}
 		if strings.Contains(txt, "#") {
-			for _, tn := range wiki.TagNames(txt) {
+			for _, tn := range wiki.TagNamesExcluding(txt, spans) {
 				low := strings.ToLower(tn)
 				tc := tagMap[low]
 				if tc == nil {

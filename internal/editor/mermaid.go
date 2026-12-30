@@ -42,6 +42,9 @@ const (
 	defaultMermaidClass     = "classDiagram\n    class Renderer {\n        <<interface>>\n        +Layout(src) Diagram\n    }\n    class Document {\n        +string ID\n        +[]Block Blocks\n        +Save() error\n    }\n    class Block {\n        +string Kind\n        +string Text\n    }\n    Document *-- \"1..*\" Block : contains\n    Document ..> Renderer : renders"
 	defaultMermaidJourney   = "journey\n    title 用户体验旅程\n    section 启动\n      打开应用: 5: 用户\n      新建空间: 4: 用户, 系统\n    section 写作\n      插入图表: 5: 用户\n      导出分享: 4: 用户, 协作者"
 	defaultMermaidC4        = "C4Container\n    title 系统容器架构\n    Person(user, \"用户\", \"使用桌面端管理知识库\")\n    System_Boundary(app, \"应用核心\") {\n        Container(ui, \"编辑器\", \"Go / MyGo\", \"富文本排版与图表渲染\")\n        ContainerDb(store, \"本地存储\", \"Markdown\", \"文档与索引数据\")\n    }\n    System_Ext(git, \"Git 仓库\", \"跨设备同步\")\n    Rel(user, ui, \"编辑文档\", \"桌面窗口\")\n    Rel(ui, store, \"读写文件\", \"本地磁盘\")\n    Rel(ui, git, \"同步变更\", \"HTTPS\")"
+	defaultMermaidRadar     = "radar-beta\n    title 方案能力评估\n    axis perf[\"渲染性能\"], mem[\"内存控制\"], offline[\"离线体验\"], privacy[\"数据隐私\"], ext[\"插件扩展\"]\n    curve native[\"原生方案\"]{95, 92, 98, 96, 80}\n    curve web[\"Web 方案\"]{72, 65, 50, 58, 88}\n    max 100\n    min 0\n    ticks 5\n    graticule polygon"
+	defaultMermaidKanban    = "---\ntitle: 迭代任务看板\n---\nkanban\n  todo[待规划]\n    k1[整理需求与设计规范]@{ ticket: \"TASK-101\", assigned: \"林川\", priority: \"High\" }\n  doing[进行中]\n    k2[完成核心模块实现]@{ ticket: \"TASK-102\", assigned: \"周研\", priority: \"Very High\" }\n  done[已完成]\n    k3[建立基础测试与构建流程]@{ ticket: \"TASK-100\", assigned: \"陈默\", priority: \"Low\" }"
+	defaultMermaidPacket    = "---\ntitle: \"TCP 首部报文结构\"\n---\npacket-beta\n0-15: \"Source Port\"\n16-31: \"Destination Port\"\n32-63: \"Sequence Number\"\n64-95: \"Acknowledgment Number\"\n96-99: \"Offset\"\n100-103: \"Res\"\n104: \"C\"\n105: \"E\"\n106: \"U\"\n107: \"A\"\n108: \"P\"\n109: \"R\"\n110: \"S\"\n111: \"F\"\n112-127: \"Window Size\""
 )
 
 type mermaidShape struct {
@@ -151,6 +154,15 @@ func (e *Editor) InsertMermaidJourney() { e.insertMermaidBlock(defaultMermaidJou
 
 // InsertMermaidC4 inserts a starter Mermaid C4 architecture diagram at the caret.
 func (e *Editor) InsertMermaidC4() { e.insertMermaidBlock(defaultMermaidC4) }
+
+// InsertMermaidRadar inserts a starter Mermaid radar chart at the caret.
+func (e *Editor) InsertMermaidRadar() { e.insertMermaidBlock(defaultMermaidRadar) }
+
+// InsertMermaidKanban inserts a starter Mermaid kanban board at the caret.
+func (e *Editor) InsertMermaidKanban() { e.insertMermaidBlock(defaultMermaidKanban) }
+
+// InsertMermaidPacket inserts a starter Mermaid packet diagram at the caret.
+func (e *Editor) InsertMermaidPacket() { e.insertMermaidBlock(defaultMermaidPacket) }
 
 func (e *Editor) insertMermaidBlock(src string) {
 	if e.ReadOnly {
@@ -383,6 +395,12 @@ func mermaidTitle(kind string) string {
 		title = i18n.T("用户旅程图")
 	case "c4":
 		title = i18n.T("C4 架构图")
+	case "radar":
+		title = i18n.T("雷达图")
+	case "kanban":
+		title = i18n.T("看板图")
+	case "packet":
+		title = i18n.T("协议报文图")
 	}
 	return title
 }
