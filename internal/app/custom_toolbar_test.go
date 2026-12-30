@@ -59,8 +59,8 @@ func TestCustomToolbarModalPresetReorderRemoveAndPersistence(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Frame()
 
-	if len(a.activeToolbarItems()) != 0 {
-		t.Fatalf("default toolbar items = %v; want empty", a.activeToolbarItems())
+	if !slices.Equal(a.activeToolbarItems(), prefs.DefaultDocumentToolbar()) {
+		t.Fatalf("default toolbar items = %v; want five document actions", a.activeToolbarItems())
 	}
 
 	// Open from Settings -> Appearance -> 自定义工具栏…
@@ -86,7 +86,7 @@ func TestCustomToolbarModalPresetReorderRemoveAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(saved.ToolbarItems, toolbarCommonPreset) {
+	if saved.ToolbarVersion != 1 || !slices.Equal(saved.ToolbarItems, toolbarCommonPreset) {
 		t.Fatalf("persisted toolbarItems = %v; want %v", saved.ToolbarItems, toolbarCommonPreset)
 	}
 
@@ -149,7 +149,7 @@ func TestCustomToolbarModalPresetReorderRemoveAndPersistence(t *testing.T) {
 	a.toolbarModal.open = false
 }
 
-func TestCustomToolbarActionsReadOnlySourceAndNarrowHide(t *testing.T) {
+func TestCustomToolbarActionsReadOnlySourceAndNarrowOverflow(t *testing.T) {
 	a, tt := newTestApp(t)
 	if err := vault.Write(root(a), "Test.md", "# Title\n\nHello world\n"); err != nil {
 		t.Fatal(err)
@@ -159,13 +159,19 @@ func TestCustomToolbarActionsReadOnlySourceAndNarrowHide(t *testing.T) {
 	a.setToolbarItems([]string{"table", "code-block", "math", "callout", "bold", "source"})
 	focusDocument(a, tt)
 
-	// Narrow window (<520 cardWidth) hides custom toolbar items cleanly.
+	// Keep the classic toolbar when the sidebar folds.
+	a.setTopTabsOnFold(false)
 	tt.Resize(480, 640)
-	tt.Frame()
-	if _, ok := tt.Find("表格"); ok {
-		t.Fatal("expected custom toolbar items hidden when cardWidth < 520")
+	settle(tt)
+	if _, ok := tt.Find("表格"); !ok {
+		if err := tt.Click("更多快捷工具"); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(uitest.Menu(tt), "表格") {
+			t.Fatal("missing table in overflow")
+		}
+		uitest.CloseMenu(tt)
 	}
-
 	// Restore wide window: custom toolbar buttons appear.
 	tt.Resize(1240, 800)
 	tt.Frame()
@@ -248,7 +254,7 @@ func TestHighlightToolbarPaletteMoreMenuAndI18n(t *testing.T) {
 	tt.Frame()
 
 	// 1. Custom toolbar "highlight" toggles highlight on selection.
-	a.setToolbarItems([]string{"highlight"})
+	a.setToolbarItems([]string{"highlight", prefs.ToolbarFormat})
 	tt.Frame()
 	if a.doc == nil || a.doc.ed == nil {
 		t.Fatal("expected active rich editor")
@@ -437,6 +443,7 @@ func dragToolbarTool(t *testing.T, tt *ui.Tester, from, to string, fraction floa
 
 func TestCustomToolbarDragsFromCatalogAndMovesIndividualDividers(t *testing.T) {
 	a, tt := newTestApp(t)
+	a.setToolbarItems(nil)
 	a.openCustomToolbar()
 	tt.Frame()
 	revision := a.doc.ed.Revision()
@@ -496,6 +503,7 @@ func TestCustomToolbarDragsFromCatalogAndMovesIndividualDividers(t *testing.T) {
 
 func TestCustomToolbarKeyboardAndNarrowDialog(t *testing.T) {
 	a, tt := newTestApp(t)
+	a.setToolbarItems(nil)
 	tt.Resize(420, 660)
 	a.openCustomToolbar()
 	tt.Frame()
@@ -531,10 +539,10 @@ func TestCustomToolbarKeyboardAndNarrowDialog(t *testing.T) {
 
 func TestCustomToolbarInlineWidthIncludesNarrowDividers(t *testing.T) {
 	items := []string{"source", "separator", "table", "link", "separator", "math", "image"}
-	if n := toolbarInlineCount(items, minToolbarCardWidth); n != len(items) {
+	if n := len(layoutDocumentToolbar(items, documentToolbarState{}, 210).inline); n != len(items) {
 		t.Fatalf("only %d of %d fitting items are inline", n, len(items))
 	}
-	if n := toolbarInlineCount(append(items, "code-block"), minToolbarCardWidth); n != 6 {
+	if n := len(layoutDocumentToolbar(append(items, "code-block"), documentToolbarState{}, 210).inline); n != 6 {
 		t.Fatalf("overflow should reserve one button, got %d inline", n)
 	}
 }
@@ -583,7 +591,7 @@ func TestCustomToolbarDragIntoScrolledPreviewAndCancel(t *testing.T) {
 func TestCustomToolbarOverflowGroupsOnlyActions(t *testing.T) {
 	a, _ := newTestApp(t)
 	a.setToolbarItems([]string{"source", "table", "code-block", "columns", "whiteboard", "separator", "image", "separator", "link", "separator", "separator", "bold", "separator"})
-	tt := ui.NewTester(func() { a.customToolbarCorner(a.doc, minToolbarCardWidth) }, 640, 480)
+	tt := ui.NewTester(func() { a.documentToolbar(a.doc, func() float32 { return 210 }, false) }, 640, 480)
 	tt.Frame()
 	if err := tt.Click("更多快捷工具"); err != nil {
 		t.Fatal(err)

@@ -132,8 +132,8 @@ func TestDocumentToolbarUpgradeRetry(t *testing.T) {
 	}
 	s := Store{Path: filepath.Join(dir, "prefs.json")}
 	p := &Prefs{Version: CurrentVersion, ToolbarItems: []string{"table"}}
-	if got, err := s.upgradeToolbar(p); err == nil || got != nil || p.ToolbarVersion != 0 || !slices.Equal(p.ToolbarItems, []string{"table"}) {
-		t.Fatal("failed save published an upgrade")
+	if got, err := s.upgradeToolbar(p); err == nil || got == nil || got.ToolbarVersion != 1 || p.ToolbarVersion != 0 || !slices.Equal(p.ToolbarItems, []string{"table"}) {
+		t.Fatal("failed save lost the retryable layout or modified the original")
 	}
 	if err := os.Remove(dir); err != nil {
 		t.Fatal(err)
@@ -161,5 +161,23 @@ func TestDocumentToolbarCurrentLayoutDoesNotRewrite(t *testing.T) {
 	data, err := os.ReadFile(s.Path)
 	if err != nil || string(data) != raw {
 		t.Fatal("current layout was rewritten")
+	}
+}
+
+func TestSetDocumentToolbarVersionAndOrder(t *testing.T) {
+	p := &Prefs{ToolbarItems: DefaultDocumentToolbar()}
+	if !p.SetDocumentToolbar(DefaultDocumentToolbar()) || p.ToolbarVersion != 1 {
+		t.Fatal("same list still needs its version")
+	}
+	if p.SetDocumentToolbar(DefaultDocumentToolbar()) {
+		t.Fatal("saved unchanged toolbar again")
+	}
+	items := strings.Fields("page-width separator separator qa format qa invalid")
+	if !p.SetDocumentToolbar(items) || !slices.Equal(p.ToolbarItems, items[:5]) {
+		t.Fatalf("order = %v", p.ToolbarItems)
+	}
+	items[0] = "table"
+	if p.ToolbarItems[0] != "page-width" {
+		t.Fatal("preferences retained the caller's slice")
 	}
 }

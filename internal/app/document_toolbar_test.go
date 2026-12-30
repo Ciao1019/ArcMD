@@ -69,7 +69,7 @@ func TestDocumentToolbarLegacyPickerIsolation(t *testing.T) {
 	a.prefs.ToolbarItems = layout
 	a.openCustomToolbar()
 	tt.Frame()
-	if got := strings.Join(a.activeToolbarItems(), " "); got != "table link" {
+	if got := strings.Join(a.activeToolbarItems(), " "); got != "table format link" {
 		t.Fatalf("legacy preview = %q", got)
 	}
 	picker := toolbarPicker{app: a}

@@ -1,0 +1,281 @@
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/spacegit"
+	"github.com/Ciao1019/ArcMD/internal/uitest"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestDocumentToolbarDesktopMigrationAndClear(t *testing.T) {
+	a, _ := newTestApp(t)
+	raw := `{"version":1,"tourSeen":true,"toolbarItems":["link","separator","separator","source","link","bogus"]}`
+	if err := os.WriteFile(a.prefStore.Path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	want := append([]string{"link", "separator", "separator", "source", "separator"}, prefs.DefaultDocumentToolbar()...)
+	for range 2 {
+		next, err := New(a.cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next.prefs.ToolbarVersion != 1 || !slices.Equal(next.activeToolbarItems(), want) {
+			t.Fatalf("startup: %v", next.activeToolbarItems())
+		}
+		next.setToolbarItems(nil)
+		want = nil
+	}
+}
+
+func TestDocumentToolbarTemporaryActions(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Resize(1240, 800)
+	settle(tt)
+	a.openCustomToolbar()
+	settle(tt)
+	dragToolbarTool(t, tt, "只读模式（工具栏预览）", "表格", .5)
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	saved := slices.Clone(a.activeToolbarItems())
+	if slices.Contains(saved, prefs.ToolbarReadOnly) {
+		t.Fatal("lock not removed")
+	}
+	git, ok := tt.Find("版本控制")
+	if !ok {
+		t.Fatal("missing Git")
+	}
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Type("锁定文档")
+	tt.Key(0, ui.KeyEnter)
+	settle(tt)
+	if !a.doc.locked() || !tt.HasText("只读") {
+		t.Fatal("missing temporary unlock")
+	}
+	if err := tt.Click("只读，点击恢复编辑"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if a.doc.locked() {
+		t.Fatal("temporary unlock did not restore editing")
+	}
+	tt.Key(ui.Cmd, ui.KeyEqual)
+	settle(tt)
+	if !tt.HasText("110%") {
+		t.Fatal("missing zoom indicator")
+	}
+	if r, ok := tt.Find("版本控制"); !ok || r.X != git.X {
+		t.Fatalf("zoom moved Git from %v to %v", git, r)
+	}
+	if err := tt.Click("页面缩放"); err != nil {
+		t.Fatal(err)
+	}
+	if err := uitest.ChooseMenuItem(tt, "重置为 100%"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if _, ok := tt.Find("页面缩放"); ok {
+		t.Fatal("zoom stayed after reset")
+	}
+	p, err := a.prefStore.Load()
+	if err != nil || !slices.Equal(p.ToolbarItems, saved) {
+		t.Fatalf("temporary controls were persisted: %v", err)
+	}
+}
+
+func TestDocumentToolbarOverflowMenus(t *testing.T) {
+	for _, target := range []string{"更多格式", "版本控制", "变更", "只读，点击恢复编辑", "页面缩放"} {
+		t.Run(target, func(t *testing.T) {
+			a, _ := newTestApp(t)
+			d := a.doc
+			a.setToolbarItems(prefs.DefaultDocumentToolbar())
+			d.conflict = true
+			a.gitPanel.snap.PendingMerge = &spacegit.PendingMerge{}
+			d.ed.SetReadOnly(target == "只读，点击恢复编辑")
+			a.setPageZoomFor(d, 1.25)
+			tt := ui.NewTester(func() { a.documentToolbar(d, func() float32 { return 30 }, false) }, 800, 700)
+			tt.Frame()
+			if err := tt.Click("更多快捷工具"); err != nil {
+				t.Fatal(err)
+			}
+			settle(tt)
+			menu := uitest.Menu(tt)
+			if !strings.Contains(strings.Join(menu, " "), "合并还没有完成") || !strings.Contains(strings.Join(menu, " "), "有冲突") {
+				t.Fatalf("missing conflict states: %v", menu)
+			}
+			for _, label := range menu {
+				if strings.HasPrefix(label, target) {
+					if err := tt.Click(label); err != nil {
+						t.Fatal(err)
+					}
+					settle(tt)
+					switch target {
+					case "更多格式":
+						if _, ok := tt.Find("段落"); !ok {
+							t.Fatal("format submenu missing")
+						}
+					case "版本控制":
+						if !a.gitPanel.open {
+							t.Fatal("Git panel did not open")
+						}
+					case "变更":
+						if !a.cloud.open {
+							t.Fatal("cloud panel did not open")
+						}
+					case "只读，点击恢复编辑":
+						if d.locked() {
+							t.Fatal("still locked")
+						}
+					case "页面缩放":
+						if err := tt.Click("重置为 100%"); err != nil {
+							t.Fatal(err)
+						}
+						if a.pageZoomFor(d) != 1 {
+							t.Fatal("zoom not reset")
+						}
+					}
+					return
+				}
+			}
+			t.Fatalf("%s missing from %v", target, menu)
+		})
+	}
+}
+
+func TestDocumentToolbarWindowWidthAndReturn(t *testing.T) {
+	a, tt := newTestApp(t)
+	var view func()
+	a.newWindow = func(title string, v func(), cl func() bool) windowHandle { view = v; return &fakeWindow{} }
+	tt.Frame()
+	a.openInWindow(a.state.ActiveSpace(), "Journal/Ideas.md")
+	wt := ui.NewTester(view, 480, 360)
+	wt.SetTitleBar(ui.TitleBar{Height: 44, Left: 78})
+	for _, items := range [][]string{nil, prefs.DefaultDocumentToolbar(), {"table", "link", "image", "source", "page-width", "git", "qa", "comments"}} {
+		a.setToolbarItems(items)
+		settle(wt)
+		for _, label := range []string{"页面宽度", "在主窗口中打开"} {
+			count := 0
+			for _, item := range wt.AccessAll() {
+				if item.Name == label && item.Bounds.Y < 44 {
+					count++
+					if item.Bounds.X < 78 || item.Bounds.X+item.Bounds.W > 480 {
+						t.Fatalf("clipped %s: %v", label, item.Bounds)
+					}
+				}
+			}
+			if count != 1 {
+				t.Fatalf("%d copies of %s for %v", count, label, items)
+			}
+		}
+		for _, label := range []string{"版本控制", "问答", "批注"} {
+			if _, ok := wt.Find(label); ok {
+				t.Fatalf("main window control %s appeared", label)
+			}
+		}
+	}
+}
+
+func TestDocumentToolbarSnapshot(t *testing.T) {
+	dir := snapshotDir(t, "set ARCMD_SNAPSHOT for the document toolbar")
+	a, tt := titleBarTestApp(t, "folded-classic", 1240, ui.TitleBar{Height: 46, Left: 78})
+	snap := func(name string) { settle(tt); savePNG(t, filepath.Join(dir, "document-toolbar-"+name+".png"), tt) }
+	snap("default")
+	a.setToolbarItems([]string{"format", "comments", "qa"})
+	a.setPageZoomFor(a.doc, 1.25)
+	a.setDocumentReadOnly(a.doc, true)
+	snap("temporary")
+	a.setDocumentReadOnly(a.doc, false)
+	a.resetPageZoomFor(a.doc)
+	a.setToolbarItems(toolbarCommonPreset)
+	tt.Resize(640, 420)
+	snap("narrow")
+	a.toggleQA()
+	snap("qa")
+	if err := tt.Click("更多快捷工具"); err != nil {
+		t.Fatal(err)
+	}
+	snap("overflow")
+	uitest.CloseMenu(tt)
+	a.doc.conflict = true
+	a.gitPanel.snap.PendingMerge = &spacegit.PendingMerge{Conflicts: []spacegit.MergeConflict{{}}}
+	a.modelChanged()
+	snap("conflicts")
+	if err := tt.Click("更多快捷工具"); err != nil {
+		t.Fatal(err)
+	}
+	snap("conflict-menu")
+}
+
+func TestDocumentToolbarOverflowScroll(t *testing.T) {
+	a, tt := titleBarTestApp(t, "folded-classic", 640, ui.TitleBar{Height: 46, Left: 78})
+	tt.Resize(640, 420)
+	a.setToolbarItems(toolbarCommonPreset)
+	a.toggleQA()
+	a.doc.conflict = true
+	a.gitPanel.snap.PendingMerge = &spacegit.PendingMerge{Conflicts: []spacegit.MergeConflict{{}}}
+	a.modelChanged()
+	settle(tt)
+	if err := tt.Click("更多快捷工具"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	first, ok := tt.Find("表格")
+	if !ok {
+		t.Fatal("missing table in overflow")
+	}
+	tt.Scroll(first.Center(), 0, 800)
+	settle(tt)
+	last, ok := tt.Find("自定义工具栏…")
+	if !ok || last.Y+last.H > 420 {
+		t.Fatalf("unreachable last menu item %v", last)
+	}
+	if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+		savePNG(t, filepath.Join(dir, "document-toolbar-scrolled.png"), tt)
+	}
+	if err := tt.Click("问答"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if a.qa.open {
+		t.Fatal("unable to close QA via overflow")
+	}
+}
+
+func TestDocumentToolbarClearedConflictLifecycle(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.setToolbarItems(nil)
+	settle(tt)
+	check := func(git, cloud bool) {
+		t.Helper()
+		a.modelChanged()
+		settle(tt)
+		for label, want := range map[string]bool{"版本控制": git, "变更": cloud, "更多格式": false, "问答": false, "更多": true} {
+			if _, ok := tt.Find(label); ok != want {
+				t.Fatalf("%s found %t, want %t", label, ok, want)
+			}
+		}
+		if len(a.activeToolbarItems()) != 0 {
+			t.Fatal("state changed cleared layout")
+		}
+	}
+	check(false, false)
+	a.gitPanel.busy = gitPulling
+	check(false, false)
+	a.gitPanel.snap.PendingMerge = &spacegit.PendingMerge{Conflicts: []spacegit.MergeConflict{{}}}
+	a.doc.conflict = true
+	check(true, true)
+	a.gitPanel.snap.PendingMerge.Conflicts = nil
+	check(true, true)
+	if !strings.Contains(a.gitToolbarTooltip(), "合并还没有完成") {
+		t.Fatal("pending merge hidden by busy state")
+	}
+	a.gitPanel.snap.PendingMerge = nil
+	check(false, true)
+	a.doc.conflict = false
+	check(false, false)
+}

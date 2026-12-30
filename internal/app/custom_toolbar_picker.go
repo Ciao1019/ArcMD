@@ -100,7 +100,7 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 				}
 				dividers := 0
 				for i, id := range items {
-					def := toolbarItemByID[id]
+					def := toolbarPreviewDef(id)
 					key, label := p.entries[i].key, i18n.T(def.label)
 					if id == prefs.ToolbarSeparator {
 						dividers++

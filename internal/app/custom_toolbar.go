@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -13,7 +12,6 @@ import (
 )
 
 const (
-	minToolbarCardWidth   = 520
 	toolbarButtonWidth    = 30
 	toolbarSeparatorWidth = 14
 	toolbarGap            = 2
@@ -24,9 +22,9 @@ type customToolbarModal struct {
 	open bool
 }
 
-var toolbarCommonPreset = []string{
-	"table", "code-block", "link", "image", "math", "callout",
-}
+var toolbarCommonPreset = append([]string{
+	"table", "code-block", "link", "image", "math", "callout", prefs.ToolbarSeparator,
+}, prefs.DefaultDocumentToolbar()...)
 
 type toolbarItemDef struct {
 	id       string
@@ -94,25 +92,49 @@ func (a *App) activeToolbarItems() []string {
 	if a.prefs == nil {
 		return nil
 	}
-	if a.prefs.ToolbarVersion != 0 {
-		// The original picker can only index its own actions.
-		return prefs.NormalizeToolbarItems(a.prefs.ToolbarItems)
+	items := a.prefs.ToolbarItems
+	if !a.canEditToolbarItems() {
+		items = slices.DeleteFunc(slices.Clone(items), func(id string) bool { return !prefs.IsValidToolbarItem(id) && toolbarPreviewIcons[id] == nil })
 	}
-	return a.prefs.ToolbarItems
+	return items
 }
 
-// Never overwrite a unified layout with the old picker's partial view.
+// The preview can rearrange all connected controls without adding new
+// catalog tiles to the original writing tool picker.
+var toolbarPreviewIcons = map[string]*ui.SVG{
+	prefs.ToolbarFormat: editor.FormatIcon(), prefs.ToolbarReadOnly: iconLock,
+	prefs.ToolbarGit: iconGitBranch, prefs.ToolbarComments: iconMessageSquareText,
+	prefs.ToolbarQA: iconAsk, prefs.ToolbarPageWidth: iconUnfoldHorizontal, prefs.ToolbarPageZoom: iconZoomIn,
+}
+
+func toolbarPreviewDef(id string) toolbarItemDef {
+	if def, ok := toolbarItemByID[id]; ok {
+		return def
+	}
+	for _, section := range documentToolbarSections {
+		for _, action := range section.actions {
+			if action.id == id {
+				return toolbarItemDef{id: id, label: action.label, icon: toolbarPreviewIcons[id]}
+			}
+		}
+	}
+	return toolbarItemDef{}
+}
+
 func (a *App) canEditToolbarItems() bool {
-	return a.prefs != nil && (a.prefs.ToolbarVersion == 0 || len(a.activeToolbarItems()) == len(a.prefs.ToolbarItems))
+	if a.prefs == nil {
+		return false
+	}
+	for _, id := range a.prefs.ToolbarItems {
+		if !prefs.IsValidToolbarItem(id) && toolbarPreviewIcons[id] == nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *App) setToolbarItems(items []string) {
-	if !a.canEditToolbarItems() {
-		return
-	}
-	cleaned := prefs.NormalizeToolbarItems(items)
-	if !slices.Equal(a.prefs.ToolbarItems, cleaned) {
-		a.prefs.ToolbarItems = cleaned
+	if a.canEditToolbarItems() && a.prefs.SetDocumentToolbar(items) {
 		a.savePrefs()
 	}
 }
@@ -191,8 +213,6 @@ func (a *App) runToolbarItem(d *document, id string) {
 		case a.dbPeek.open && a.dbPeek.doc == d:
 			a.withDocument(d, fn)
 		case a.inWindow(d):
-			a.withDocument(d, fn)
-		default:
 			a.withDocument(d, fn)
 		}
 	}
@@ -295,135 +315,4 @@ func toolbarItemWidth(id string) float32 {
 		return toolbarSeparatorWidth
 	}
 	return toolbarButtonWidth
-}
-
-// toolbarInlineCount reserves room for the overflow button only when the
-// whole strip does not fit. A divider takes less room than an action.
-func toolbarInlineCount(items []string, cardWidth float32) int {
-	if cardWidth <= 0 {
-		return len(items)
-	}
-	available := cardWidth - 310
-	var used float32
-	withOverflow := 0
-	for i, id := range items {
-		if i != 0 {
-			used += toolbarGap
-		}
-		used += toolbarItemWidth(id)
-		if used > available {
-			if !slices.ContainsFunc(items[i:], toolbarAction) {
-				return i // Only trailing dividers would overflow.
-			}
-			return withOverflow
-		}
-		if used+toolbarGap+toolbarButtonWidth <= available {
-			withOverflow = i + 1
-		}
-	}
-	return len(items)
-}
-
-func toolbarAction(id string) bool { return id != prefs.ToolbarSeparator }
-
-func (a *App) customToolbarCorner(d *document, cardWidth float32) {
-	a.customToolbarCornerLive(d, func() float32 { return cardWidth })
-}
-
-func (a *App) customToolbarCornerLive(d *document, cardWidth func() float32) {
-	items := a.activeToolbarItems()
-	if len(items) == 0 {
-		return
-	}
-	ui.DynamicOn(func() int {
-		w := cardWidth()
-		if w > 0 && w < minToolbarCardWidth {
-			return -1
-		}
-		return toolbarInlineCount(items, w)
-	}, func(maxInline int) {
-		if maxInline < 0 {
-			return
-		}
-		c := ui.Current()
-		t := c.Theme()
-		row := ui.Row().Key("custom-toolbar-strip").Style(s.Gap(toolbarGap), s.Align(s.Center))
-		a.contextMenu(row, a.customToolbarContextMenu)
-		row.Children(func() {
-			for i, id := range items[:maxInline] {
-				def, ok := toolbarItemByID[id]
-				if !ok {
-					continue
-				}
-				if id == prefs.ToolbarSeparator {
-					toolbarControl(t, def, fmt.Sprintf("quick-divider-%d", i), "", false)
-					continue
-				}
-				richEd := a.toolbarRichEditor(d)
-				disabled := a.coverFor(d) != nil || id != "source" && (richEd == nil || richEd.ReadOnly)
-				tip := a.toolbarItemTooltip(def)
-				if id == "source" && d.source {
-					tip = a.withKey(i18n.T("返回富文本编辑"), "source")
-				} else if disabled && d.ed != nil && d.ed.ReadOnly {
-					tip = i18n.T("只读时不能修改格式")
-				}
-				btn := toolbarControl(t, def, "quick-"+id, tip, disabled)
-				a.contextMenu(btn, a.customToolbarContextMenu)
-				if !disabled && a.toolbarItemActive(d, id) {
-					if !a.inWindow(d) && a.split == nil {
-						btn.Style(s.Background(glass(t)))
-					} else {
-						btn.Style(s.Background(s.Palette.Accent.Alpha(0.14)))
-					}
-				}
-				btn.OnClick(func() {
-					a.runToolbarItem(d, id)
-				})
-			}
-			rest := items[maxInline:]
-			hasMore := slices.ContainsFunc(rest, toolbarAction)
-			if hasMore {
-				more := a.iconMenuButton("quick-overflow", iconChevronsRight, i18n.T("更多快捷工具"), i18n.T("更多快捷工具"), false, func(m *editor.PopupMenu) {
-					// At a menu boundary there is no previous group to divide.
-					hasAction, divide := false, false
-					for _, id := range rest {
-						if id == prefs.ToolbarSeparator {
-							divide = hasAction
-							continue
-						}
-						if divide {
-							m.Separator()
-							divide = false
-						}
-						hasAction = true
-						def, ok := toolbarItemByID[id]
-						if !ok {
-							continue
-						}
-						richEd := a.toolbarRichEditor(d)
-						disabled := a.coverFor(d) != nil || id != "source" && (richEd == nil || richEd.ReadOnly)
-						label := i18n.T(def.label)
-						if id == "source" && d.source {
-							label = i18n.T("返回富文本编辑")
-						}
-						item := menuCheckItem(m, def.icon, label, !disabled && a.toolbarItemActive(d, id)).Disabled(disabled)
-						if def.shortcut != "" {
-							item = a.menuKey(item, def.shortcut)
-						}
-						item.OnClick(func() {
-							a.runToolbarItem(d, id)
-						})
-					}
-					m.Separator()
-					menuItem(m, iconSettings, i18n.T("自定义工具栏…")).OnClick(func() {
-						a.openCustomToolbar()
-					})
-				})
-				a.contextMenu(more, a.customToolbarContextMenu)
-			}
-			if !d.source && (hasMore || maxInline > 0 && items[maxInline-1] != prefs.ToolbarSeparator) {
-				ui.Box().Style(s.Width(1), s.Height(14)).Style(s.Margin(0, 3), s.Background(separator(t)))
-			}
-		})
-	})
 }

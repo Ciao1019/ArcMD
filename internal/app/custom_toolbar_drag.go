@@ -63,7 +63,7 @@ func (p *toolbarPicker) dropTool(d toolbarDrag, gap int) bool {
 		return false
 	}
 	items := p.app.activeToolbarItems()
-	if !prefs.IsValidToolbarItem(d.id) || gap < -1 || gap > len(items) {
+	if !prefs.IsDocumentToolbarItem(d.id) || gap < -1 || gap > len(items) {
 		return false
 	}
 	p.syncEntries(items)
@@ -218,6 +218,6 @@ func (p *toolbarPicker) drawLiftedTool(paint *ui.Painter, r ui.Rect, t *ui.Theme
 	if h.tool.id == prefs.ToolbarSeparator {
 		paint.Fill(ui.Rect{X: box.Center().X, Y: box.Center().Y - 7, W: 1, H: 14}, t.Text.Alpha(.32), 0)
 	} else {
-		paint.Icon(toolbarItemByID[h.tool.id].icon, ui.Rect{X: box.Center().X - 8, Y: box.Center().Y - 8, W: 16, H: 16}, t.Text.Alpha(.72))
+		paint.Icon(toolbarPreviewDef(h.tool.id).icon, ui.Rect{X: box.Center().X - 8, Y: box.Center().Y - 8, W: 16, H: 16}, t.Text.Alpha(.72))
 	}
 }

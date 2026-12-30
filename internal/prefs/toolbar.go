@@ -52,22 +52,30 @@ func DefaultDocumentToolbar() []string {
 	return []string{ToolbarFormat, ToolbarReadOnly, ToolbarGit, ToolbarComments, ToolbarQA}
 }
 
-// LoadWithDocumentToolbar opts into the unified layout. Ordinary Load must
-// remain read-only while the application still draws the fixed buttons.
+// LoadWithDocumentToolbar upgrades desktop preferences. A non-nil result
+// with an error is a usable layout whose save failed. A later Save can
+// retry it. A nil result means the original preferences could not be read.
 func (s Store) LoadWithDocumentToolbar() (*Prefs, error) {
 	return s.load(true)
 }
 
-// Only publish the new version after saving both fields. A failed write
-// leaves the next load free to retry, even if the list itself did not change.
+// Save the version even if migration leaves the list unchanged.
 func (s Store) upgradeToolbar(p *Prefs) (*Prefs, error) {
 	next := *p
 	next.ToolbarItems = migrateToolbarItems(p.ToolbarItems)
 	next.ToolbarVersion = documentToolbarVersion
-	if err := s.Save(&next); err != nil {
-		return nil, err
+	return &next, s.Save(&next)
+}
+
+// SetDocumentToolbar applies an explicit choice, including an empty list.
+func (p *Prefs) SetDocumentToolbar(items []string) bool {
+	next := normalizeToolbarItems(items, IsDocumentToolbarItem)
+	if p.ToolbarVersion == documentToolbarVersion && slices.Equal(p.ToolbarItems, next) {
+		return false
 	}
-	return &next, nil
+	p.ToolbarVersion = documentToolbarVersion
+	p.ToolbarItems = next
+	return true
 }
 
 func migrateToolbarItems(items []string) []string {

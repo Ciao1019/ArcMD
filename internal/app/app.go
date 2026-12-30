@@ -579,10 +579,20 @@ func New(cfg Config) (*App, error) {
 		// The spaces fade in on coming back from the library, not at start.
 		library: library{frames: 1},
 	}
-	if p, err := a.prefStore.Load(); err == nil {
+	load := a.prefStore.LoadWithDocumentToolbar
+	if cfg.Phone {
+		load = a.prefStore.Load
+	}
+	if p, err := load(); p != nil {
 		a.prefs = p
+		if err != nil {
+			a.notify("保存偏好设置失败。%v", err)
+		}
 	} else {
 		a.prefs, a.prefsBroken = &prefs.Prefs{Version: prefs.CurrentVersion}, true
+		if !cfg.Phone {
+			a.prefs.SetDocumentToolbar(prefs.DefaultDocumentToolbar())
+		}
 		a.notify("读取偏好设置失败，本次使用默认设置且不会覆盖原文件。%v", err)
 	}
 	a.sidebarHidden = a.prefs.SidebarClosed
