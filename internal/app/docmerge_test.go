@@ -480,6 +480,17 @@ func TestMergeTabStopsAtItsButtons(t *testing.T) {
 		if !d.tt.Focused(name) {
 			t.Fatalf("Tab does not lead right to %q", name)
 		}
+		if strings.HasPrefix(name, "采用") {
+			continue
+		}
+		b, _ := d.tt.Find(name)
+		img := d.tt.Image()
+		for _, out := range []float32{-1, 2} { // the row must not cut the ring
+			top, bottom := img.At(int(b.X+b.W/2), int(b.Y-out)), img.At(int(b.X+b.W/2), int(b.Y+b.H+out-.5))
+			if top != bottom {
+				t.Errorf("the ring around %q shows %v at its top and %v at its bottom", name, top, bottom)
+			}
+		}
 	}
 	for _, mods := range []ui.Modifiers{0, ui.Shift} {
 		for range 60 { // all around

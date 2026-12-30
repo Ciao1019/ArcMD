@@ -422,9 +422,10 @@ func evenNames(least float32) func(name ui.Element) {
 	}
 }
 
-// quietButton is a small button without a frame.
+// quietButton is a small button without a frame. Its focus ring stays inside, as
+// what folds cuts off all that reaches out of it.
 func quietButton(key, label string) ui.Element {
-	b := ui.ButtonBase().Key(key).Label(label).Style(s.Padding(4, 10), s.Radius(7), s.Cursor(s.CursorPointer), s.NoShrink(true),
+	b := ui.ButtonBase().FocusRingOffset(-2).Key(key).Label(label).Style(s.Padding(4, 10), s.Radius(7), s.Cursor(s.CursorPointer), s.NoShrink(true),
 		s.FontSize(12.5), s.FixedLineHeight(20), s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text)), ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 120 * time.Millisecond}}))
 	b.Children(func() { ui.Text(label).Style(s.NoWrap(true)) })
@@ -444,7 +445,7 @@ func (m *docMerge) otherWays(p *mergePlace) {
 	if p.page || p.inWords && !p.writes() {
 		return
 	}
-	ui.Row().Style(s.Gap(2), s.Margin(-2, 0, 2)).Children(func() {
+	ui.Row().Style(s.Gap(2)).Children(func() {
 		if !p.sides[0].gone() && !p.sides[1].gone() && !vault.IsDatabase(m.rel) {
 			quietButton("merge-both", i18n.T("两段都保留")).OnClick(func() { m.choose(p, chooseBoth) })
 		}
