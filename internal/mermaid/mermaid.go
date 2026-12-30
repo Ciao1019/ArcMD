@@ -398,7 +398,7 @@ func stripLineComment(s string) string {
 			}
 			continue
 		}
-		if c == '"' || c == '\'' {
+		if c == '"' { // an apostrophe is a letter, as in "Don't"
 			inQuote = c
 			continue
 		}
@@ -426,7 +426,7 @@ func splitSemicolons(s string) []string {
 			}
 			continue
 		}
-		if c == '"' || c == '\'' {
+		if c == '"' { // an apostrophe is a letter, as in "Don't"
 			inQuote = c
 			continue
 		}

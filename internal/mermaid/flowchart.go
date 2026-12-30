@@ -418,7 +418,7 @@ func splitFlowChain(line string) ([]string, []flowLinkOp) {
 			i++
 			continue
 		}
-		if c == '"' || c == '\'' {
+		if c == '"' { // an apostrophe is a letter, as in "Don't"
 			inQuote = c
 			i++
 			continue
@@ -586,7 +586,7 @@ func findClosingPipe(s string) int {
 			i++
 			continue
 		}
-		if c == '"' || c == '\'' {
+		if c == '"' { // an apostrophe is a letter, as in "Don't"
 			inQuote = c
 			i++
 			continue
@@ -622,7 +622,7 @@ func splitAmpersand(seg string) []string {
 			}
 			continue
 		}
-		if c == '"' || c == '\'' {
+		if c == '"' { // an apostrophe is a letter, as in "Don't"
 			inQuote = c
 			continue
 		}
