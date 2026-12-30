@@ -289,7 +289,7 @@ func (a *App) resolveBookRef(d *document, rawURL string) (*space.Space, string, 
 	if d == nil || d.space == nil || cleanURL == "" {
 		return nil, "", "", ch1Based, anchor, false
 	}
-	full, err := resolveSpaceImage(d.space, d.rel, cleanURL)
+	full, err := d.linkedFile(cleanURL)
 	if err == nil {
 		if info, stErr := os.Stat(full); stErr == nil && !info.IsDir() {
 			if !d.space.IsExternal() {
@@ -300,8 +300,7 @@ func (a *App) resolveBookRef(d *document, rawURL string) (*space.Space, string, 
 			return nil, "", full, ch1Based, anchor, true
 		}
 	}
-	if !d.space.IsExternal() {
-		clean := unescapeImagePath(cleanURL)
+	if clean, ok := bareFileName(cleanURL); ok && !d.space.IsExternal() {
 		var foundRel string
 		a.eachDoc(func(s *space.Space, n *vault.Node) bool {
 			if s == d.space && vault.IsBook(n.Path) && (strings.EqualFold(path.Base(n.Path), path.Base(clean)) || wiki.Same(n.Title(), vault.Title(clean))) {

@@ -3359,6 +3359,31 @@ func splitDocumentLink(url string) (rawFile, file, fragment string, ok bool) {
 	return rawFile, file, fragment, vault.IsDocument(file)
 }
 
+// linkedFile returns the file a link to a PDF, a web page or an e-book names.
+// A query is not a part of the file's name, and an address that starts with
+// "/" is written from the root of the space, as in links to other documents.
+func (d *document) linkedFile(url string) (string, error) {
+	url, _, _ = strings.Cut(url, "?")
+	fromRoot, ok := strings.CutPrefix(url, "/")
+	if !ok || d.space.IsExternal() {
+		return resolveSpaceImage(d.space, d.rel, url)
+	}
+	norm, valid := normalizeRelativeRef(unescapeImagePath(fromRoot))
+	if !valid {
+		return "", os.ErrNotExist
+	}
+	return resolveFile(d.space, path.Clean(norm))
+}
+
+// bareFileName returns the file a link names when it names no folder. Only
+// such a link may lead to a file elsewhere in the space: one that names a
+// folder means the file there, and many folders have an index.html.
+func bareFileName(url string) (string, bool) {
+	url, _, _ = strings.Cut(url, "?")
+	name := unescapeImagePath(url)
+	return name, !strings.ContainsAny(name, `/\`)
+}
+
 // resolveLink returns the space path a link of the document points to and
 // the fragment after its "#", when it is a relative link to a document of
 // the space.
