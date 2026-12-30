@@ -1,6 +1,7 @@
 package spacegit
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,12 +66,31 @@ func (pm *PendingMerge) end(root string, repo *git.Repository) error {
 	if err := savePendingMerge(root, nil); err != nil || pm.Work == "" {
 		return err
 	}
-	forgetWork(root, repo, pm.Work, pm.RemoteHash)
+	forgetWork(root, repo, pm.Work, pm.RemoteHash, pm.Plan, pm.Chosen, pm.Incoming)
 	return nil
+}
+
+// keepWork pins a private commit until the pending merge no longer needs it.
+// Only the caller that created the reference may undo it on failure.
+func keepWork(repo *git.Repository, hash string) (bool, error) {
+	if hash == "" {
+		return false, nil
+	}
+	name := plumbing.ReferenceName(workRefs + hash)
+	if _, err := repo.Storer.Reference(name); err == nil {
+		return false, nil
+	} else if !errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return false, err
+	}
+	err := repo.Storer.SetReference(plumbing.NewHashReference(name, plumbing.NewHash(hash)))
+	return err == nil, err
 }
 
 func forgetWork(root string, repo *git.Repository, commits ...string) {
 	for _, hash := range commits {
+		if hash == "" {
+			continue
+		}
 		name := plumbing.ReferenceName(workRefs + hash)
 		if _, err := repo.Storer.Reference(name); err == nil {
 			_ = forgetRef(root, repo, name)
@@ -83,7 +103,7 @@ func forgetWork(root string, repo *git.Repository, commits ...string) {
 // is a part of the history of theirs. Otherwise the commits of both sides are
 // merged first, base being what they have in common, and get a commit with the
 // title.
-func pullUnder(root string, repo *git.Repository, wt *git.Worktree, base map[string]object.TreeEntry, local, theirs *object.Commit, from, title string, locked []string) (PullResult, error) {
+func pullUnder(root string, repo *git.Repository, wt *git.Worktree, base map[string]object.TreeEntry, local, theirs *object.Commit, branch, from, title string, locked []string) (PullResult, error) {
 	before, err := commitFiles(repo, local.Hash)
 	if err != nil {
 		return PullResult{}, err
@@ -100,7 +120,7 @@ func pullUnder(root string, repo *git.Repository, wt *git.Worktree, base map[str
 		}
 	}
 	pm := &PendingMerge{
-		LocalHash: local.Hash.String(), RemoteHash: theirs.Hash.String(), RemoteBranch: from, RemoteAuthor: theirs.Author.Name,
+		LocalBranch: branch, LocalHash: local.Hash.String(), RemoteHash: theirs.Hash.String(), RemoteBranch: from, RemoteAuthor: theirs.Author.Name,
 	}
 	if base == nil {
 		pm.Uncommitted = true
@@ -153,7 +173,16 @@ func pullUnder(root string, repo *git.Repository, wt *git.Worktree, base map[str
 	if pm.Work, err = saveWork(root, repo, work, local.Hash); err != nil {
 		return PullResult{}, err
 	}
+	if pm.Plan, err = commitFrom(root, repo, j.files, "Merge before conflict decisions", local.Hash, theirs.Hash); err != nil {
+		return PullResult{}, err
+	}
 	pm.Conflicts, pm.Tables = j.toDecide, j.tables
+	for rel, committed := range before {
+		if !sameFileAs(committed, work[rel]) && sameFileAs(work[rel], want[rel]) && j.conflicts[rel] == nil && !isIgnoredPath(rel) {
+			pm.Drafts = append(pm.Drafts, rel)
+		}
+	}
+	slices.Sort(pm.Drafts)
 	for _, ch := range changes {
 		if !sameFileAs(work[ch.rel], before[ch.rel]) {
 			pm.Aside = append(pm.Aside, ch.rel)
@@ -162,7 +191,8 @@ func pullUnder(root string, repo *git.Repository, wt *git.Worktree, base map[str
 			pm.wrote(ch)
 		}
 	}
-	undo, err := pm.begin(root, repo, wt, j.files, changes)
+	idx := pullIndex{base: before, target: j.files, work: work}
+	undo, err := pm.begin(root, repo, wt, idx, changes)
 	if err != nil {
 		return PullResult{}, err
 	}
@@ -185,11 +215,80 @@ func inTables(rel string, databases []string) bool {
 	})
 }
 
-// begin writes the merge down and then changes the documents, with listed for
+// StagedFileError identifies a separate staged version in the way of a pull.
+// Committing the working files would overwrite that version too.
+type StagedFileError struct{ Path string }
+
+func (e *StagedFileError) Error() string {
+	return fmt.Sprintf("%q has a separate staged version", e.Path)
+}
+
+// pullIndex moves the index from the previous step to the new target. A mixed
+// reset leaves entries from the original HEAD, which are not new staged edits.
+// At the start, a staged change that is also on disk goes with the other drafts.
+// Keep any distinct staged content out of both the working copy and the commit.
+type pullIndex struct {
+	base, target map[string]object.TreeEntry
+	previous     map[string]object.TreeEntry // the last step's index, if it wrote one
+	work         map[string]object.TreeEntry // the drafts on disk, only when starting a pull
+}
+
+func (p pullIndex) files(idx *index.Index) (map[string]object.TreeEntry, error) {
+	actual := make(map[string]object.TreeEntry, len(idx.Entries))
+	for _, e := range idx.Entries {
+		if e.Stage != 0 {
+			return nil, ErrUnfinished
+		}
+		actual[e.Name] = object.TreeEntry{Mode: e.Mode, Hash: e.Hash}
+	}
+	out := maps.Clone(p.target)
+	for _, rel := range allPaths(actual, p.base, p.previous) {
+		now := actual[rel]
+		switch {
+		case sameFileAs(now, p.base[rel]):
+			continue
+		case p.previous != nil && sameFileAs(now, p.previous[rel]):
+			continue
+		case p.work != nil && sameFileAs(now, p.work[rel]):
+			continue
+		case p.work != nil && !sameFileAs(p.base[rel], p.target[rel]):
+			return nil, &StagedFileError{rel}
+		}
+		if delete(out, rel); !now.Hash.IsZero() {
+			out[rel] = now
+		}
+	}
+	return out, nil
+}
+
+// checkHead also verifies the branch name. A new branch can point to precisely
+// the commit at which the pull began.
+func (pm *PendingMerge) checkHead(repo *git.Repository) error {
+	if err := pm.checkBranch(repo); err != nil {
+		return err
+	}
+	head, err := repo.Head()
+	if err != nil {
+		return err
+	}
+	if head.Hash() != plumbing.NewHash(pm.LocalHash) {
+		return ErrMergeHeadMoved
+	}
+	return nil
+}
+
+// begin writes the merge down and then changes the documents, with idx for
 // the index. Should ArcMD end in between, the merge can still be given up. undo
 // takes all of it back, except where somebody wrote since.
-func (pm *PendingMerge) begin(root string, repo *git.Repository, wt *git.Worktree, listed map[string]object.TreeEntry, changes []fileChange) (undo func(), err error) {
+func (pm *PendingMerge) begin(root string, repo *git.Repository, wt *git.Worktree, idx pullIndex, changes []fileChange) (undo func(), err error) {
+	if err := pm.checkHead(repo); err != nil {
+		return nil, err
+	}
 	was, err := repo.Storer.Index()
+	if err != nil {
+		return nil, err
+	}
+	listed, err := idx.files(was)
 	if err != nil {
 		return nil, err
 	}
@@ -209,15 +308,14 @@ func (pm *PendingMerge) begin(root string, repo *git.Repository, wt *git.Worktre
 		}
 		forgetWork(root, repo, refs...)
 	}
-	for _, hash := range []string{pm.Work, pm.RemoteHash} {
-		name := plumbing.ReferenceName(workRefs + hash)
-		if _, had := repo.Storer.Reference(name); had == nil {
-			continue
-		}
-		if err = repo.Storer.SetReference(plumbing.NewHashReference(name, plumbing.NewHash(hash))); err != nil {
+	for _, hash := range []string{pm.Work, pm.RemoteHash, pm.Plan, pm.Incoming} {
+		var made bool
+		if made, err = keepWork(repo, hash); err != nil {
 			break
 		}
-		refs = append(refs, hash)
+		if made {
+			refs = append(refs, hash)
+		}
 	}
 	pm.Partly = true
 	if err == nil {
@@ -227,7 +325,9 @@ func (pm *PendingMerge) begin(root string, repo *git.Repository, wt *git.Worktre
 		var made func()
 		if made, err = applyChanges(root, repo, wt, changes); err == nil {
 			back = made
-			err = indexFiles(repo, listed, changes)
+			if err = pm.checkHead(repo); err == nil {
+				err = indexFiles(repo, listed, changes)
+			}
 		}
 	}
 	if err == nil {
@@ -282,7 +382,8 @@ func joinWork(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 	// no commit (commitUnder), and goes along.
 	their := maps.Clone(files)
 	since := map[string]string{}
-	for _, rel := range pm.WrittenPaths {
+	touched := slices.Concat(pm.WrittenPaths, pm.Resolved)
+	for _, rel := range touched {
 		if sameFileAs(now[rel], files[rel]) {
 			continue
 		}
@@ -292,7 +393,15 @@ func joinWork(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 			their[rel], since[rel] = now[rel], now[rel].Hash.String()
 		}
 	}
-	j, err := joinVersions(root, repo, base, mine, their, plumbing.NewHash(pm.LocalHash), target, locked)
+	// sameNames can change the spelling of a path in each of its inputs. The
+	// index and the incoming side still use their original names.
+	var incoming string
+	if len(since) > 0 {
+		if incoming, err = commitFrom(root, repo, their, "Incoming files with edits during the pull", target); err != nil {
+			return PullResult{}, err
+		}
+	}
+	j, err := joinVersions(root, repo, maps.Clone(base), mine, their, plumbing.NewHash(pm.LocalHash), target, locked)
 	if err != nil {
 		return PullResult{}, err
 	}
@@ -304,11 +413,12 @@ func joinWork(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 	res := PullResult{CommitHash: pm.RemoteHash, FastForwarded: !pm.Merged, AutoMerged: pm.Merged, Conflicts: slices.Clone(j.toDecide), Renumbered: j.renumbered}
 	next := *pm
 	next.Aside, next.Conflicts, next.Tables, next.Joined = nil, j.toDecide, j.tables, nil
-	next.WrittenPaths = append(slices.Clone(pm.WrittenPaths), pm.Resolved...)
+	next.Plan, next.Chosen, next.Drafts, next.Incoming = "", "", nil, incoming
+	next.WrittenPaths = touched
 	next.Written, next.Resolved, next.Decided, next.Since = maps.Clone(pm.Written), nil, nil, since
 	for _, rel := range allPaths(j.files) {
 		is, l, r := j.files[rel].Hash, mine[rel].Hash, their[rel].Hash
-		if l.IsZero() || r.IsZero() || is == l || is == r || base[rel].Hash == l || base[rel].Hash == r || j.conflicts[rel] != nil {
+		if l.IsZero() || r.IsZero() || is == l || is == r || j.base[rel].Hash == l || j.base[rel].Hash == r || j.conflicts[rel] != nil {
 			continue
 		}
 		was, err := readBlob(repo, l)
@@ -332,7 +442,13 @@ func joinWork(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 			return PullResult{}, err
 		}
 	}
-	undo, err := next.begin(root, repo, wt, files, changes)
+	idx := pullIndex{base: base, target: files}
+	if pm.Plan == "" {
+		idx.work = work
+	} else if idx.previous, err = commitFiles(repo, plumbing.NewHash(pm.Plan)); err != nil {
+		return PullResult{}, err
+	}
+	undo, err := next.begin(root, repo, wt, idx, changes)
 	if err != nil {
 		return PullResult{}, err
 	}
@@ -352,23 +468,33 @@ func joinWork(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 // ends the merge. The documents are as they shall be by then, and changes are
 // what was just written to them.
 func (pm *PendingMerge) arrive(root string, repo *git.Repository, head *plumbing.Reference, files map[string]object.TreeEntry, changes []fileChange) error {
+	if err := pm.checkHead(repo); err != nil {
+		return err
+	}
 	target := plumbing.NewHash(pm.RemoteHash)
-	moves := !reachable(repo, root+"\x00head", []plumbing.Hash{head.Hash()})[target]
-	if moves && !reachable(repo, root+"\x00to", []plumbing.Hash{target})[head.Hash()] {
+	if head.Hash().String() != pm.LocalHash || !reachable(repo, root+"\x00to", []plumbing.Hash{target})[head.Hash()] {
 		return ErrMergeHeadMoved
+	}
+	base, err := commitFiles(repo, head.Hash())
+	if err != nil {
+		return err
 	}
 	was, err := repo.Storer.Index()
 	if err != nil {
 		return err
 	}
-	if err := indexFiles(repo, files, changes); err != nil {
+	listed, err := (pullIndex{base: base, previous: files, target: files}).files(was)
+	if err != nil {
 		return err
 	}
-	if moves {
-		if err := replaceRef(repo, head, plumbing.NewHashReference(head.Name(), target)); err != nil {
-			_ = repo.Storer.SetIndex(was)
-			return err
+	if err = indexFiles(repo, listed, changes); err == nil {
+		if err = pm.checkHead(repo); err == nil {
+			err = replaceRef(repo, head, plumbing.NewHashReference(head.Name(), target))
 		}
+	}
+	if err != nil {
+		_ = repo.Storer.SetIndex(was)
+		return err
 	}
 	joined := readJoined(root)
 	for _, rel := range pm.Joined {
@@ -418,6 +544,9 @@ func finishPull(root string, repo *git.Repository, wt *git.Worktree, pm *Pending
 	if pm.Undone {
 		return PullResult{}, ErrMergeHeadMoved
 	}
+	if err := pm.checkHead(repo); err != nil {
+		return PullResult{}, err
+	}
 	head, err := repo.Head()
 	if err != nil {
 		return PullResult{}, err
@@ -450,43 +579,39 @@ func finishPull(root string, repo *git.Repository, wt *git.Worktree, pm *Pending
 // merge is about are part of the commit, and what the user wrote in them since is
 // not, as in the others. A database and its records stay together.
 func commitUnder(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMerge, head *plumbing.Reference, title string, locked []string) (PullResult, error) {
-	// Another program may have committed meanwhile, on top of what the merge
-	// began with.
-	if countBeyond(repo, plumbing.NewHash(pm.LocalHash), reachable(repo, root+"\x00head", []plumbing.Hash{head.Hash()})) > 0 {
-		return PullResult{}, ErrMergeHeadMoved
-	}
-	refreshTables(root, repo, pm.Tables, nil)
-	listed, changes, err := notListed(root, repo, wt)
+	files, err := commitFiles(repo, plumbing.NewHash(cmp.Or(pm.Chosen, pm.Plan)))
 	if err != nil {
 		return PullResult{}, err
 	}
 	var databases []string
-	for rel := range listed {
+	for rel := range files {
 		if vault.IsDatabase(rel) {
 			databases = append(databases, rel)
 		}
 	}
-	changes = slices.DeleteFunc(changes, func(ch fileChange) bool {
-		return !slices.Contains(pm.Resolved, ch.rel) && !slices.Contains(pm.Tables, ch.rel) &&
-			!(slices.Contains(pm.WrittenPaths, ch.rel) && inTables(ch.rel, databases))
-	})
-	if err := indexChanges(repo, changes); err != nil {
-		return PullResult{}, err
+	if len(databases) > 0 || len(pm.Tables) > 0 {
+		refreshTables(root, repo, pm.Tables, nil)
+		now, err := workFiles(root, repo, wt)
+		if err != nil {
+			return PullResult{}, err
+		}
+		for _, rel := range slices.Concat(pm.WrittenPaths, pm.Resolved, pm.Tables) {
+			if inTables(rel, databases) || slices.Contains(pm.Tables, rel) {
+				if delete(files, rel); !now[rel].Hash.IsZero() {
+					files[rel] = now[rel]
+				}
+			}
+		}
 	}
-	if listed, err = listedFiles(repo); err != nil {
-		return PullResult{}, err
-	}
-	renumbered, undo, err := numberDecided(root, repo, wt, pm, listed, locked)
+	renumbered, undo, err := numberDecided(root, repo, wt, pm, files, locked)
 	if err != nil {
 		return PullResult{}, err
 	}
 	res, err := func() (PullResult, error) {
-		name, email := Author(root)
-		sig := &object.Signature{Name: name, Email: email, When: time.Now()}
 		if title == "" {
 			title = fmt.Sprintf("合并 %s", pm.RemoteBranch)
 		}
-		made, err := commitIndex(repo, title, sig, []plumbing.Hash{head.Hash(), plumbing.NewHash(pm.RemoteHash)})
+		made, err := commitFrom(root, repo, files, title, head.Hash(), plumbing.NewHash(pm.RemoteHash))
 		if err != nil {
 			return PullResult{}, err
 		}
@@ -499,14 +624,14 @@ func commitUnder(root string, repo *git.Repository, wt *git.Worktree, pm *Pendin
 			return PullResult{}, err
 		}
 		next := *pm
-		next.RemoteHash, next.Uncommitted, next.Merged = made.String(), true, true
+		next.RemoteHash, next.Uncommitted, next.Merged = made, true, true
 		return joinWork(root, repo, wt, &next, work, now, locked)
 	}()
 	if err != nil {
 		undo()
 		return PullResult{}, err
 	}
-	forgetWork(root, repo, pm.RemoteHash) // the merge leads to it
+	forgetWork(root, repo, pm.RemoteHash, pm.Plan, pm.Chosen)
 	res.Renumbered = append(renumbered, res.Renumbered...)
 	return res, nil
 }
@@ -529,6 +654,23 @@ func takeBack(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 	if err != nil {
 		return err
 	}
+	head, err := repo.Head()
+	if err != nil {
+		return err
+	}
+	idx := pullIndex{base: committed, previous: theirs}
+	if pm.Plan != "" {
+		if idx.previous, err = commitFiles(repo, plumbing.NewHash(pm.Plan)); err != nil {
+			return err
+		}
+	}
+	if idx.target, err = commitFiles(repo, head.Hash()); err != nil {
+		return err
+	}
+	files, err := idx.files(listed)
+	if err != nil {
+		return err
+	}
 	about := map[string]bool{}
 	for _, rel := range slices.Concat(pm.WrittenPaths, pm.Resolved, pm.Aside) {
 		about[rel] = true
@@ -536,14 +678,11 @@ func takeBack(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 	for _, cf := range pm.Conflicts {
 		about[filepath.ToSlash(cf.Path)] = true
 	}
-	if pm.Undone { // by another program, and maybe more than the merge had written
-		for rel, entry := range before {
-			if entry != committed[rel] && isCommitted(root, rel, committed[rel].Hash) {
-				about[rel] = true
-			}
-		}
-		for rel := range committed {
-			if _, ok := before[rel]; !ok && isCommitted(root, rel, committed[rel].Hash) {
+	// A reset may also have reverted unrelated drafts. Leave newer edits to
+	// those files alone, including deliberate deletions when no reset occurred.
+	if pm.Undone {
+		for _, rel := range allPaths(before, committed) {
+			if !sameFileAs(before[rel], committed[rel]) && isCommitted(root, rel, committed[rel].Hash) {
 				about[rel] = true
 			}
 		}
@@ -589,12 +728,11 @@ func takeBack(root string, repo *git.Repository, wt *git.Worktree, pm *PendingMe
 			return err
 		}
 	}
-	head, err := repo.Head()
+	if err = pm.checkBranch(repo); err == nil {
+		err = stillAt(repo, head.Name(), head)
+	}
 	if err == nil {
-		var files map[string]object.TreeEntry
-		if files, err = commitFiles(repo, head.Hash()); err == nil {
-			err = indexFiles(repo, files, changes)
-		}
+		err = indexFiles(repo, files, changes)
 	}
 	if err == nil {
 		err = pm.end(root, repo)

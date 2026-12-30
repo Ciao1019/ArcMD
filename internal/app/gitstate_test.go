@@ -937,6 +937,8 @@ func TestGitSaysWhyInPlainWords(t *testing.T) {
 		{&spacegit.BranchOpenError{Name: "草稿", Folder: "D:/笔记"}, "分支「草稿」正在另一个文件夹里使用：D:/笔记"},
 		{&spacegit.NameError{Path: "a:b.md"}, "那个版本里有一个文件叫「a:b.md」"},
 		{&spacegit.BranchTakenError{Name: "草稿"}, "已经有分支「草稿」"},
+		{&spacegit.MergeBranchError{Name: "草稿"}, "拉取开始后切换了分支。请用原来的 Git 程序切回「草稿」"},
+		{&spacegit.StagedFileError{Path: "计划.md"}, "「计划.md」的暂存版本与文件内容不同"},
 		{spacegit.ErrUnfinished, "另一个 Git 程序在这个文件夹里还有没做完的操作"},
 		{spacegit.ErrBranchMoved, "另一个 Git 程序刚刚在这个分支上提交过"},
 		{spacegit.ErrMergeHeadMoved, "合并开始以后，另一个 Git 程序换了版本"},

@@ -1625,6 +1625,13 @@ func (m *docMerge) outdated() bool {
 // save writes text to the file, by way of its document where that is open.
 func (m *docMerge) save(text string) error {
 	a := m.a
+	if m.source == mergeGit {
+		// The editor writes before MarkConflictResolved runs. A branch
+		// switch can leave both the old text and the last commit intact.
+		if err := a.gitPanel.snap.PendingMerge.CheckBranch(m.repo); err != nil {
+			return err
+		}
+	}
 	if d := a.residentDocument(m.space.ID, m.rel); d != nil && d.loadErr == nil && (mergesText(m.rel) || d.isDatabase()) {
 		var err error
 		a.withDocument(d, func() { err = d.saveMerged(text) })
@@ -1669,6 +1676,8 @@ func saveProblem(err error) string {
 	var move *os.LinkError
 	var code syscall.Errno
 	switch {
+	case errors.Is(err, spacegit.ErrBranchMoved):
+		return strings.TrimRight(gitWhy(err), "。.")
 	case errors.Is(err, errNoDatabase):
 		return i18n.T("云端的数据库文件已损坏，或来自更新版本的 ArcMD")
 	case errors.Is(err, syscall.ENOSPC), runtime.GOOS == "windows" && errors.As(err, &code) && (code == 39 || code == 112):
@@ -1930,30 +1939,22 @@ func (w *mergeWhole) text(m *docMerge) string {
 }
 
 // readWhole reads both sides: this device's as the file is by now, and the
-// other one's from its commit, or as the sync kept it. done runs unless the
+// other one's as the pull or sync kept it. done runs unless the
 // user has gone elsewhere since.
 func (m *docMerge) readWhole(done func()) {
 	a, cloud, asked := m.a, m.cloud, m.a.reviewAsked
-	root, repo, rel, copy, hash := m.space.Root, m.repo, m.rel, cloud.ConflictCopyPath, ""
+	root, repo, rel, copy := m.space.Root, m.repo, m.rel, cloud.ConflictCopyPath
+	var pm *spacegit.PendingMerge
+	var gitPath string
 	if m.source == mergeGit {
-		pm := a.gitPanel.snap.PendingMerge
+		pm = a.gitPanel.snap.PendingMerge
 		if pm == nil {
 			return
 		}
-		hash = pm.RemoteHash
+		gitPath = m.gitPath()
 	}
 	if !a.flushDocs([]*document{a.residentDocument(m.space.ID, rel), a.residentDocument(m.space.ID, copy)}) {
 		return
-	}
-	theirs := rel
-	if m.source == mergeGit {
-		gitPath := m.gitPath()
-		theirs = gitPath
-		for _, cf := range a.gitPanel.snap.PendingMerge.Conflicts {
-			if cf.Path == gitPath && cf.RemotePath != "" {
-				theirs = cf.RemotePath
-			}
-		}
 	}
 	in := a.state.Active
 	a.inBackground(func() func() {
@@ -1961,11 +1962,8 @@ func (m *docMerge) readWhole(done func()) {
 		err := w.sides[0].read(root, rel)
 		switch {
 		case err != nil:
-		case hash != "":
-			var v *spacegit.Versions
-			if v, err = spacegit.OpenVersions(repo, hash); err == nil {
-				w.sides[1].data, w.sides[1].exists, err = v.New(theirs)
-			}
+		case pm != nil:
+			w.sides[1].data, w.sides[1].exists, err = pm.IncomingFile(repo, gitPath)
 		case copy != "":
 			err = w.sides[1].read(root, copy)
 		default:
@@ -2025,7 +2023,18 @@ func (m *docMerge) take(side int) {
 		}
 		kept, keep := a.gitKeepsGlobal()
 		gitPath := m.gitPath()
+		var keepEdit func(spacegit.Joined) error
+		if side == 0 && whole.sides[1].exists && a.gitPanel.snap.PendingMerge.IncomingEdited(gitPath) {
+			// Choosing the old draft drops the only remaining copy of the
+			// edit made while the commits were being merged.
+			keepEdit = a.gitKeepsText(kept)
+		}
 		m.tellGit(func(root string) ([]spacegit.MergeConflict, error) {
+			if keepEdit != nil {
+				if err := keepEdit(spacegit.Joined{Path: gitPath, Was: whole.sides[1].data}); err != nil {
+					return nil, err
+				}
+			}
 			return spacegit.ResolveBinaryConflict(root, gitPath, side == 1, keep)
 		}, func() {
 			if len(kept) > 0 {

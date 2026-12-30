@@ -440,11 +440,12 @@ func Push(ctx context.Context, root string, cfg RemoteConfig) (PushResult, error
 // Changes that are not committed stay so, and are merged with what comes in (see
 // pullUnder). Records that are locked keep their numbers.
 func Pull(ctx context.Context, root string, cfg RemoteConfig, locked ...string) (PullResult, error) {
+	var branch string
 	if err := func() error {
 		defer lockRepo(root)()
 		repo, wt, err := openToPull(root)
 		if err == nil {
-			_, err = currentBranch(repo)
+			branch, err = currentBranch(repo)
 		}
 		if err == nil {
 			_, err = workingStatus(root, repo, wt) // also finds filters that openToPull does not
@@ -468,6 +469,9 @@ func Pull(ctx context.Context, root string, cfg RemoteConfig, locked ...string) 
 		}
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return PullResult{}, ctx.Err()
+		}
+		if err := onBranch(repo, branch); err != nil {
+			return PullResult{}, err
 		}
 		res, err := takeIn(root, repo, wt, cfg, locked...)
 		// A document may be saved at any time, and then counts as it is now.
@@ -519,12 +523,12 @@ func takeIn(root string, repo *git.Repository, wt *git.Worktree, cfg RemoteConfi
 		return PullResult{AlreadyUpToDate: true}, nil
 	}
 	dirty, listed, err := isWorktreeDirty(root, repo, wt)
-	if err == nil && !dirty && len(listed) > 0 {
-		err = indexChanges(repo, listed)
-	}
 	if err != nil {
 		return PullResult{}, err
 	}
+	// A staged version can differ even if the working file matches HEAD.
+	// Let pullUnder keep that version separate from the incoming files.
+	dirty = dirty || len(listed) > 0
 	local, err := repo.CommitObject(head.Hash())
 	if err != nil {
 		return PullResult{}, err
@@ -536,7 +540,7 @@ func takeIn(root string, repo *git.Repository, wt *git.Worktree, cfg RemoteConfi
 	history := reachable(repo, root+"\x00upstream", []plumbing.Hash{ref.Hash()})
 	if history[head.Hash()] {
 		if dirty {
-			return pullUnder(root, repo, wt, nil, local, theirs, remote+"/"+from, "", locked)
+			return pullUnder(root, repo, wt, nil, local, theirs, branch, remote+"/"+from, "", locked)
 		}
 		if _, err := moveTo(root, repo, wt, head.Name(), head.Hash(), ref.Hash()); err != nil {
 			return PullResult{}, err
@@ -562,7 +566,7 @@ func takeIn(root string, repo *git.Repository, wt *git.Worktree, cfg RemoteConfi
 		title = fmt.Sprintf(cfg.MergeTitle, from)
 	}
 	if dirty {
-		return pullUnder(root, repo, wt, base, local, theirs, from, title, locked)
+		return pullUnder(root, repo, wt, base, local, theirs, branch, from, title, locked)
 	}
 	return mergeCommits(root, repo, wt, base, local, theirs, from, title, locked...)
 }
@@ -624,6 +628,10 @@ func remoteBranches(repo *git.Repository, remote string) []string {
 // since base into the space, where local is the current version. Unless
 // something has to be decided it commits the result.
 func mergeCommits(root string, repo *git.Repository, wt *git.Worktree, base map[string]object.TreeEntry, local, theirs *object.Commit, from, title string, locked ...string) (PullResult, error) {
+	branch, err := currentBranch(repo)
+	if err != nil {
+		return PullResult{}, err
+	}
 	mine, err := commitFiles(repo, local.Hash)
 	if err != nil {
 		return PullResult{}, err
@@ -664,12 +672,16 @@ func mergeCommits(root string, repo *git.Repository, wt *git.Worktree, base map[
 		return PullResult{}, err
 	}
 	all := append(changes, runs...)
+	if err := onBranch(repo, branch); err != nil {
+		return PullResult{}, err
+	}
 	undo, err := applyChanges(root, repo, wt, all)
 	if err != nil {
 		return PullResult{}, err
 	}
 	if len(conflicts) > 0 {
 		pm := &PendingMerge{
+			LocalBranch:  branch,
 			LocalHash:    local.Hash.String(),
 			RemoteHash:   theirs.Hash.String(),
 			RemoteBranch: from,

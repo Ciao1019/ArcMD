@@ -83,6 +83,7 @@ type MergeConflict struct {
 
 // PendingMerge persists an in-progress merge initiated by Pull.
 type PendingMerge struct {
+	LocalBranch  string   `json:"localBranch,omitempty"`
 	LocalHash    string   `json:"localHash"`
 	RemoteHash   string   `json:"remoteHash"`
 	RemoteBranch string   `json:"remoteBranch"`
@@ -108,6 +109,14 @@ type PendingMerge struct {
 	// had changes are in Aside.
 	Work  string   `json:"work,omitempty"`
 	Aside []string `json:"aside,omitempty"`
+	// Plan is the merge of the two commits before any decisions. Chosen is
+	// that same tree with each decision as it was made. Neither changes when
+	// another Git program stages a file or the user edits it again.
+	Plan   string `json:"plan,omitempty"`
+	Chosen string `json:"chosen,omitempty"`
+	// Drafts are the original changes left on disk during the first step.
+	// They may be the only indication that another program reset the files.
+	Drafts []string `json:"drafts,omitempty"`
 	// Uncommitted tells the second step, which merges the changes themselves with
 	// RemoteHash: the end of the remote's branch, or a merge of the commits when
 	// Merged is set. The branch goes there once all is decided.
@@ -119,6 +128,9 @@ type PendingMerge struct {
 	// Since holds what the user wrote in documents of the merge of the commits
 	// before the second step began: the hash of each (WrittenSince).
 	Since map[string]string `json:"since,omitempty"`
+	// Incoming is the second step's incoming version when it includes edits
+	// made during the first. RemoteHash remains the target of the branch.
+	Incoming string `json:"incoming,omitempty"`
 	// Partly is set while the documents are being written, and stays when ArcMD
 	// ended before it was done.
 	Partly bool `json:"partly,omitempty"`
@@ -184,6 +196,9 @@ func loadPendingMergeUnlocked(root string) (*PendingMerge, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := pm.checkBranch(repo); err != nil {
+		return nil, err
+	}
 	if head, err := repo.Head(); err == nil && (pm.Work == "" || pm.Uncommitted && len(pm.Conflicts) == 0) &&
 		reachable(repo, root+"\x00head", []plumbing.Hash{head.Hash()})[plumbing.NewHash(pm.RemoteHash)] {
 		return nil, pm.end(root, repo)
@@ -193,7 +208,9 @@ func loadPendingMergeUnlocked(root string) (*PendingMerge, error) {
 	} else if pm.Undone && pm.Work == "" {
 		return nil, savePendingMerge(root, nil)
 	}
-	pm.Undone = pm.Undone || pm.Partly
+	// Older first steps have no record of what went into the index or which
+	// version the user selected. Only the pre-pull backup is reliable.
+	pm.Undone = pm.Undone || pm.Partly || pm.Work != "" && !pm.Uncommitted && pm.Plan == ""
 	// The user may have given a file that waits a name that differs in case. On
 	// many disks it is still the same file.
 	for i := range pm.Conflicts {
@@ -259,11 +276,28 @@ func (pm *PendingMerge) undone(root string, repo *git.Repository) (bool, error) 
 		}
 		reset, undone = true, undone || back(rel)
 	}
-	if reset || pm.Uncommitted {
+	if undone || pm.Uncommitted {
 		return undone, nil
 	}
 	// Everything had to be decided, and the index does not tell about that.
-	return len(pm.Decided) > 0 && !slices.ContainsFunc(pm.Decided, func(rel string) bool { return !back(rel) }), nil
+	// A reset before the first decision may only show in an unrelated draft.
+	if !reset && len(pm.Decided) > 0 && !slices.ContainsFunc(pm.Decided, func(rel string) bool { return !back(rel) }) {
+		return true, nil
+	}
+	if len(pm.Drafts) > 0 {
+		modes := tellsModes(repo)
+		for _, rel := range pm.Drafts {
+			was := entryOf(before, rel)
+			if listed[rel] != was.Hash {
+				continue
+			}
+			f, err := readDisk(filepath.Join(root, filepath.FromSlash(rel)))
+			if err == nil && f.info != nil && f.is(was, modes) && vault.Spelling(root, rel) == rel {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func savePendingMerge(root string, pm *PendingMerge) error {

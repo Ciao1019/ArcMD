@@ -371,7 +371,10 @@ func (a *App) gitShowCards(d gitData) {
 	p.loadErr = ""
 	if d.err != nil {
 		p.loadErr = gitWhy(d.err)
-		if !d.whole && (p.snap.IsRepo || !d.snap.IsRepo) && !errors.Is(d.err, spacegit.ErrFilters) {
+		var switched *spacegit.MergeBranchError
+		if errors.As(d.err, &switched) {
+			p.pending = nil // stale controls would act on the wrong branch
+		} else if !d.whole && (p.snap.IsRepo || !d.snap.IsRepo) && !errors.Is(d.err, spacegit.ErrFilters) {
 			a.modelChanged()
 			return
 		}
@@ -1228,6 +1231,7 @@ func gitWhy(err error) string {
 func gitKnown(err error) string {
 	way, name := new(spacegit.InTheWayError), new(spacegit.NameError)
 	taken, open := new(spacegit.BranchTakenError), new(spacegit.BranchOpenError)
+	branch, staged := new(spacegit.MergeBranchError), new(spacegit.StagedFileError)
 	keep := new(gitKeepError)
 	switch {
 	case errors.As(err, &keep) && trashbin.TooLarge(err):
@@ -1247,6 +1251,10 @@ func gitKnown(err error) string {
 		return fmt.Sprintf(i18n.T("那个版本里有一个文件叫「%s」，这台电脑不能用这样的名字。请先在别的电脑上给它改名。"), name.Path)
 	case errors.As(err, &taken):
 		return fmt.Sprintf(i18n.T("已经有分支「%s」，不能再用这个名字。"), taken.Name)
+	case errors.As(err, &branch):
+		return fmt.Sprintf(i18n.T("拉取开始后切换了分支。请用原来的 Git 程序切回「%s」，再继续。"), branch.Name)
+	case errors.As(err, &staged):
+		return fmt.Sprintf(i18n.T("「%s」的暂存版本与文件内容不同。请先用其他 Git 程序处理暂存的改动，再拉取。"), staged.Path)
 	case errors.Is(err, spacegit.ErrUnfinished):
 		return i18n.T("另一个 Git 程序在这个文件夹里还有没做完的操作，例如合并。请先在那个程序里完成或取消。")
 	case errors.Is(err, spacegit.ErrBranchMoved):

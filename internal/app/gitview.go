@@ -1666,6 +1666,9 @@ func (a *App) gitChangedBy(rel string, remote bool) mergeBy {
 	if pm == nil {
 		return mergeBy{}
 	}
+	if remote && pm.IncomingEdited(rel) {
+		return mergeBy{note: i18n.T("合并时在本机改过")}
+	}
 	if i, ok := p.brought[rel]; remote && ok && i < len(p.timeline.Nodes) {
 		n := &p.timeline.Nodes[i]
 		return mergeBy{who: n.Author, when: n.When}

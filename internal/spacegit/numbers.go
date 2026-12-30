@@ -206,6 +206,14 @@ func numberDecided(root string, repo *git.Repository, wt *git.Worktree, pm *Pend
 		return nil, nil, err
 	}
 	refreshTables(root, repo, tables, changes)
+	if pm.Work != "" {
+		// The automatic commit is built from files, independently of the
+		// user's index. Include the new table snapshots as well as the records.
+		for _, ch := range changes {
+			files[ch.rel] = ch.to
+		}
+		return records, back, nil
+	}
 	undo = func() {
 		_ = repo.Storer.SetIndex(listed)
 		back()

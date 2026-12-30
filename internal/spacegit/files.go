@@ -597,7 +597,7 @@ func indexFiles(repo *git.Repository, files map[string]object.TreeEntry, changes
 	}
 	idx.Entries = slices.DeleteFunc(idx.Entries, func(e *index.Entry) bool {
 		is, ok := files[e.Name]
-		if !ok || e.Stage != index.Merged || e.Hash != is.Hash || e.Mode != is.Mode {
+		if !ok || e.Stage != 0 || e.Hash != is.Hash || e.Mode != is.Mode {
 			return true
 		}
 		delete(files, e.Name)
