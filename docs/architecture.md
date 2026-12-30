@@ -495,6 +495,12 @@ files keep their locks in memory until promoted. The engine rejects text and
 structural transactions, composition, undo and redo while locked. Selection,
 copy, search and navigation remain available.
 
+The built-in assistant, MCP clients, the CLI and the web clipper cannot change a
+locked document or whiteboard either. `lockedForControl` refuses before anything
+is written, and compares files rather than paths, so another spelling, a link or
+an export over the document is refused too. Renaming, moving and deleting it stay
+possible, as in the window.
+
 A locked document that is a record of a database keeps its values there as well.
 The host gives each `database.Store` a `RecordGuard`, which the store asks before
 it changes a cell, applies the other side of a two-way relation, or undoes and

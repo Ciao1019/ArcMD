@@ -109,6 +109,15 @@ func (a *App) ctlWhiteboardWrite(raw []byte) (any, error) {
 	if _, err := vault.Resolve(sp.Root, boardRel); err != nil {
 		return nil, err
 	}
+	if err := a.lockedForControl(sp, boardRel); err != nil {
+		return nil, err
+	}
+	if embedDocRel != "" {
+		// Asked before the board is written, which would stay behind.
+		if err := a.lockedForControl(sp, embedDocRel); err != nil {
+			return nil, err
+		}
+	}
 
 	var scene *whiteboard.Scene
 	if p.Append {

@@ -617,6 +617,10 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 			}
 		}
 		if existed {
+			// Asked before the images of the clip move to the note.
+			if err := a.lockedForControl(sp, rel); err != nil {
+				return nil, err
+			}
 			cur, _, rErr := a.readMarkdownForControl(sp, rel)
 			if rErr != nil {
 				return nil, rErr
@@ -656,6 +660,9 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 		}
 		if !vault.IsMarkdown(rel) {
 			return nil, fmt.Errorf("cannot append to non-Markdown file %q", rel)
+		}
+		if err := a.lockedForControl(sp, rel); err != nil {
+			return nil, err
 		}
 		cur, _, rErr := a.readMarkdownForControl(sp, rel)
 		if rErr != nil {
