@@ -493,7 +493,7 @@ func ImportCSVAsNewDatabase(spaceRoot, targetDir, title string, r io.Reader) (st
 
 	store := NewStore(spaceRoot, dbRel, db)
 	for _, row := range rows {
-		recTitle, propsMap, anyVal := extractCSVRowValues(db.Properties, row)
+		recTitle, propsMap, anyVal := extractCSVRowValues(db.Properties, colMap, row)
 		if !anyVal {
 			continue
 		}
@@ -606,7 +606,7 @@ func ImportNotionDir(spaceRoot, targetDir, srcDir string) (NotionImportResult, e
 		assetDestDir := path.Join(recDir, "assets")
 
 		for _, row := range rows {
-			recTitle, propsMap, anyVal := extractCSVRowValues(db.Properties, row)
+			recTitle, propsMap, anyVal := extractCSVRowValues(db.Properties, colMap, row)
 			if !anyVal {
 				continue
 			}
@@ -944,12 +944,15 @@ func alignCSVColumnsToStore(s *Store, headers []string, rows [][]string) ([]Prop
 	return slices.Clone(s.Database().Properties), added, colMap, nil
 }
 
-func extractCSVRowValues(props []Property, row []string) (title string, out map[string]Value, nonEmpty bool) {
+// extractCSVRowValues reads the cells of row. colMap has the property of each
+// column, -1 for a column that has none because its header is blank.
+func extractCSVRowValues(props []Property, colMap []int, row []string) (title string, out map[string]Value, nonEmpty bool) {
 	out = make(map[string]Value, len(props))
-	for i, p := range props {
-		if i >= len(row) {
+	for i, at := range colMap {
+		if at < 0 || i >= len(row) {
 			continue
 		}
+		p := props[at]
 		raw := strings.TrimSpace(row[i])
 		if raw != "" {
 			nonEmpty = true

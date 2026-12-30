@@ -550,3 +550,53 @@ func TestCSVImportReadsDecimalCommas(t *testing.T) {
 		}
 	})
 }
+
+// A column without a header is left out, and the columns after it keep their
+// own cells.
+func TestCSVImportKeepsColumnsAfterABlankHeader(t *testing.T) {
+	for name, input := range map[string]string{
+		"filled": "Name,,Age,City\nAnn,x,30,Paris\nBob,y,41,Rome\n",
+		"empty":  "Name,,Age,City\nAnn,,30,Paris\nBob,,41,Rome\n",
+		"last":   "Name,Age,City,\nAnn,30,Paris,x\nBob,41,Rome,y\n",
+	} {
+		check := func(t *testing.T, root, rel string) {
+			t.Helper()
+			store, err := database.Open(root, rel, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]string{}
+			for _, rec := range store.Records() {
+				for _, p := range store.Database().Properties {
+					if p.Type != database.PropTitle {
+						got[rec.Title+" "+p.Name] = database.FormatValue(p, rec.ValueFor(p))
+					}
+				}
+			}
+			for cell, want := range map[string]string{"Ann Age": "30", "Ann City": "Paris", "Bob Age": "41", "Bob City": "Rome"} {
+				if got[cell] != want {
+					t.Errorf("%s = %q, want %q", cell, got[cell], want)
+				}
+			}
+		}
+		t.Run(name+"/new database", func(t *testing.T) {
+			root := t.TempDir()
+			rel, _, err := database.ImportCSVAsNewDatabase(root, "", "People", strings.NewReader(input))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, root, rel)
+		})
+		t.Run(name+"/Notion export", func(t *testing.T) {
+			root, src := t.TempDir(), t.TempDir()
+			if err := os.WriteFile(filepath.Join(src, "People.csv"), []byte(input), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			res, err := database.ImportNotionDir(root, "", src)
+			if err != nil || len(res.Databases) != 1 {
+				t.Fatalf("ImportNotionDir: %+v, %v", res, err)
+			}
+			check(t, root, res.Databases[0])
+		})
+	}
+}
