@@ -83,14 +83,77 @@ kanban
 	}
 }
 
+func TestKanbanMultilineCommaFreeApostropheShapesAndTones(t *testing.T) {
+	src := `kanban
+  col1[未完成]
+    t1[多行元信息不带逗号]@{
+      ticket: ARC-703
+      assigned: '林川'
+      priority: 'Very High'
+    }
+    t2[含撇号负责人]@{ assigned: O'Brien, priority: High }
+  col2[Incomplete]
+    t3((圆形任务))
+    t4{{六边形任务}}
+    t5([胶囊任务])
+    t6["` + "`支持 **粗体** 与 `code``" + `"]
+    Fix bug (urgent)
+  col3[阶段三]
+    t7[普通任务]
+  col4[Inactive]
+    t8[归档]
+`
+	d, err := ParseAndLayout(src, nil)
+	if err != nil {
+		t.Fatalf("ParseAndLayout kanban variants failed: %v", err)
+	}
+	wantLabels := []string{"ARC-703", "林川", "Very High", "O'Brien", "High", "圆形任务", "六边形任务", "胶囊任务", "支持 粗体 与 code", "Fix bug (urgent)"}
+	for _, want := range wantLabels {
+		found := false
+		for _, lb := range d.Labels {
+			if strings.Contains(lb.Text, want) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing expected label %q", want)
+		}
+	}
+	// Verify column semantic tones: negated words -> gray, fallback col3 -> not green/red.
+	if got := kanbanColumnTone("未完成", 0); got != toneGray {
+		t.Errorf("kanbanColumnTone(未完成) = %d, want toneGray (%d)", got, toneGray)
+	}
+	if got := kanbanColumnTone("Incomplete", 1); got != toneGray {
+		t.Errorf("kanbanColumnTone(Incomplete) = %d, want toneGray (%d)", got, toneGray)
+	}
+	if got := kanbanColumnTone("Inactive", 2); got != toneGray {
+		t.Errorf("kanbanColumnTone(Inactive) = %d, want toneGray (%d)", got, toneGray)
+	}
+	if got := kanbanColumnTone("阶段三", 2); got == toneGreen || got == toneRed {
+		t.Errorf("fallback column 3 tone = %d, should avoid semantic green/red", got)
+	}
+	if got := kanbanColumnTone("已完成", 0); got != toneGreen {
+		t.Errorf("kanbanColumnTone(已完成) = %d, want toneGreen (%d)", got, toneGreen)
+	}
+	if got := kanbanColumnTone("Active", 0); got != toneBlue {
+		t.Errorf("kanbanColumnTone(Active) = %d, want toneBlue (%d)", got, toneBlue)
+	}
+}
+
 func TestKanbanErrors(t *testing.T) {
 	cases := []struct {
 		name string
 		src  string
 		want string
 	}{
-		{"empty", "kanban\n", "no columns"},
-		{"unclosed_meta", "kanban\n  todo[Todo]\n    t1[Task]@{ ticket: 'A-1'\n", "line 3: unclosed kanban metadata"},
+		{"empty", "kanban\n", "line 1: kanban diagram has no columns"},
+		{"unclosed_meta_eof", "kanban\n  todo[Todo]\n    t1[Task]@{ ticket: 'A-1'\n", "line 3: unclosed kanban metadata"},
+		{"unclosed_meta_middle_with_meta", "kanban\n  a[待办]\n    t1[任务一]@{ ticket: \"A-1\"\n    t2[任务二]@{ ticket: \"A-2\" }\n    t3[任务三]\n", "line 3: unclosed kanban metadata"},
+		{"unclosed_meta_middle_plain", "kanban\n  a[待办]\n    t1[任务一]@{ ticket: \"A-1\"\n    t2[任务二]\n    t3[任务三]@{ ticket: \"A-3\" }\n", "line 3: unclosed kanban metadata"},
+		{"unclosed_meta_middle_colon", "kanban\n  a[待办]\n    t1[任务一]@{ ticket: \"A-1\"\n    t2[修复: 登录]\n    t3[任务三]@{ ticket: \"A-3\" }\n", "line 3: unclosed kanban metadata"},
+		{"unclosed_bracket", "kanban\n  a[待办\n", "line 2: unclosed bracket"},
+		{"unclosed_round", "kanban\n  a[待办]\n    t1((Round)\n", "line 3: unclosed bracket"},
 		{"bad_meta", "kanban\n  todo[Todo]\n    t1[Task]@{ badentry }\n", "line 3: invalid kanban metadata"},
 	}
 	for _, tc := range cases {

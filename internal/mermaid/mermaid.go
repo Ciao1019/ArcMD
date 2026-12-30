@@ -181,12 +181,16 @@ func ParseAndLayout(src string, measure MeasureFunc) (Diagram, error) {
 		return layoutJourney(cleanLines, lineNos, fmTitle, measure)
 	case "c4context", "c4container", "c4component", "c4dynamic", "c4deployment":
 		return layoutC4(cleanLines, lineNos, fmTitle, measure)
-	case "radar", "radar-beta":
+	case "radar", "radar-beta", "radar:", "radar-beta:":
 		return layoutRadar(cleanLines, lineNos, fmTitle, measure)
 	case "kanban":
 		return layoutKanban(body, baseLine, fmTitle, measure)
 	case "packet", "packet-beta":
-		return layoutPacket(cleanLines, lineNos, fmTitle, extractPacketConfig(src), measure)
+		cfg, err := extractPacketConfig(src)
+		if err != nil {
+			return Diagram{}, err
+		}
+		return layoutPacket(cleanLines, lineNos, fmTitle, cfg, measure)
 	}
 	lines := splitStatementLines(cleanLines)
 	switch kw {

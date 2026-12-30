@@ -1,7 +1,6 @@
 package mermaid
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -29,40 +28,150 @@ const (
 	pktBitIdxSize float32 = 9
 	pktMinRowH    float32 = 38
 	pktRowGap     float32 = 22
+	pktMaxRows    int     = 256
 )
 
-func extractPacketConfig(src string) pktConfig {
+// pktFieldTones cycles multi-bit fields across distinct tones while reserving
+// toneRed exclusively for 1-bit flag cells.
+var pktFieldTones = []uint8{
+	toneBlue,
+	tonePurple,
+	toneGreen,
+	toneOrange,
+	toneTeal,
+	tonePink,
+	toneYellow,
+	toneGray,
+}
+
+func parsePacketBitsPerRow(val string, lineNo int) (int, error) {
+	clean := strings.TrimSpace(unquoteMermaidText(strings.TrimSpace(val)))
+	n, err := strconv.Atoi(clean)
+	if err != nil || n < 4 || n > 64 {
+		return 0, fmt.Errorf("line %d: invalid bitsPerRow %q (expected 4..64)", lineNo, clean)
+	}
+	return n, nil
+}
+
+func parsePacketShowBits(val string, lineNo int) (bool, error) {
+	clean := strings.ToLower(strings.TrimSpace(unquoteMermaidText(strings.TrimSpace(val))))
+	switch clean {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("line %d: invalid showBits %q (expected true or false)", lineNo, clean)
+	}
+}
+
+func extractDirectiveConfigVal(block, key string) (string, int, bool) {
+	lowBlock := strings.ToLower(block)
+	lowKey := strings.ToLower(key)
+	off := 0
+	for {
+		idx := strings.Index(lowBlock[off:], lowKey)
+		if idx < 0 {
+			return "", 0, false
+		}
+		pos := off + idx
+		endPos := pos + len(lowKey)
+		// Require word boundary around key name (optionally wrapped in quotes).
+		prevOK := pos == 0 || !isASCIIAlphaNum(lowBlock[pos-1])
+		nextOK := endPos == len(lowBlock) || !isASCIIAlphaNum(lowBlock[endPos])
+		if prevOK && nextOK {
+			after := block[endPos:]
+			afterTrim := strings.TrimLeft(after, "\"' \t\r\n")
+			if strings.HasPrefix(afterTrim, ":") {
+				valPart := strings.TrimLeft(afterTrim[1:], " \t\r\n")
+				stop := strings.IndexAny(valPart, ",}\r\n")
+				if stop >= 0 {
+					valPart = valPart[:stop]
+				}
+				return strings.TrimSpace(valPart), pos, true
+			}
+		}
+		off = endPos
+	}
+}
+
+func extractPacketConfig(src string) (pktConfig, error) {
 	cfg := pktConfig{bitsPerRow: 32, showBits: true}
 	norm := strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\r", "\n")
-	if trimmed := strings.TrimLeft(norm, " \t\n"); strings.HasPrefix(trimmed, "---\n") {
+
+	// 1. YAML frontmatter config (--- ... ---).
+	trimmed := strings.TrimLeft(norm, " \t\n")
+	leadOff := len(norm) - len(trimmed)
+	if strings.HasPrefix(trimmed, "---\n") {
 		rest := trimmed[4:]
 		if end := strings.Index(rest, "\n---"); end >= 0 {
+			fmStartLine := 1 + strings.Count(norm[:leadOff], "\n") + 1
 			fm := rest[:end]
-			for _, ln := range strings.Split(fm, "\n") {
+			for i, ln := range strings.Split(fm, "\n") {
+				lineNo := fmStartLine + i
 				t := strings.TrimSpace(ln)
 				low := strings.ToLower(t)
 				if strings.HasPrefix(low, "bitsperrow:") {
 					val := strings.TrimSpace(t[len("bitsperrow:"):])
-					if n, err := strconv.Atoi(val); err == nil && n >= 4 && n <= 64 {
-						cfg.bitsPerRow = n
+					n, err := parsePacketBitsPerRow(val, lineNo)
+					if err != nil {
+						return cfg, err
 					}
+					cfg.bitsPerRow = n
 				} else if strings.HasPrefix(low, "showbits:") {
-					val := strings.ToLower(strings.TrimSpace(t[len("showbits:"):]))
-					if val == "false" {
-						cfg.showBits = false
-					} else if val == "true" {
-						cfg.showBits = true
+					val := strings.TrimSpace(t[len("showbits:"):])
+					b, err := parsePacketShowBits(val, lineNo)
+					if err != nil {
+						return cfg, err
 					}
+					cfg.showBits = b
 				}
 			}
 		}
 	}
-	return cfg
+
+	// 2. Mermaid %%{init: {"packet": {...}}}%% directives.
+	searchOff := 0
+	for {
+		start := strings.Index(norm[searchOff:], "%%{")
+		if start < 0 {
+			break
+		}
+		absStart := searchOff + start
+		end := strings.Index(norm[absStart+3:], "}%%")
+		if end < 0 {
+			break
+		}
+		block := norm[absStart+3 : absStart+3+end]
+		if val, relPos, ok := extractDirectiveConfigVal(block, "bitsPerRow"); ok {
+			lineNo := 1 + strings.Count(norm[:absStart+3+relPos], "\n")
+			n, err := parsePacketBitsPerRow(val, lineNo)
+			if err != nil {
+				return cfg, err
+			}
+			cfg.bitsPerRow = n
+		}
+		if val, relPos, ok := extractDirectiveConfigVal(block, "showBits"); ok {
+			lineNo := 1 + strings.Count(norm[:absStart+3+relPos], "\n")
+			b, err := parsePacketShowBits(val, lineNo)
+			if err != nil {
+				return cfg, err
+			}
+			cfg.showBits = b
+		}
+		searchOff = absStart + 3 + end + 3
+	}
+
+	return cfg, nil
 }
 
 func layoutPacket(cleanLines []string, lineNos []int, fmTitle string, cfg pktConfig, measure MeasureFunc) (Diagram, error) {
+	headerLine := 1
+	if len(lineNos) > 0 {
+		headerLine = lineNos[0]
+	}
 	if len(cleanLines) < 2 {
-		return Diagram{}, errors.New("packet diagram has no fields")
+		return Diagram{}, fmt.Errorf("line %d: packet diagram has no fields", headerLine)
 	}
 
 	title := strings.TrimSpace(fmTitle)
@@ -83,6 +192,7 @@ func layoutPacket(cleanLines []string, lineNos []int, fmTitle string, cfg pktCon
 		bitsPerRow = 32
 	}
 	showBits := cfg.showBits
+	maxAllowedBit := pktMaxRows*bitsPerRow - 1
 
 	var fields []*pktField
 	nextBit := 0
@@ -136,6 +246,9 @@ func layoutPacket(cleanLines []string, lineNos []int, fmTitle string, cfg pktCon
 			if err != nil || count <= 0 {
 				return Diagram{}, fmt.Errorf("line %d: invalid relative bit count %q", lineNo, spec)
 			}
+			if nextBit > maxAllowedBit || count > maxAllowedBit-nextBit+1 {
+				return Diagram{}, fmt.Errorf("line %d: bit range exceeds maximum %d bits (%d rows)", lineNo, pktMaxRows*bitsPerRow, pktMaxRows)
+			}
 			sBit = nextBit
 			eBit = nextBit + count - 1
 		} else if dash := strings.IndexByte(spec, '-'); dash >= 0 {
@@ -144,11 +257,17 @@ func layoutPacket(cleanLines []string, lineNos []int, fmTitle string, cfg pktCon
 			if err1 != nil || err2 != nil || s < 0 || e < s {
 				return Diagram{}, fmt.Errorf("line %d: invalid bit range %q", lineNo, spec)
 			}
+			if e > maxAllowedBit {
+				return Diagram{}, fmt.Errorf("line %d: bit index %d exceeds maximum %d (%d rows)", lineNo, e, maxAllowedBit, pktMaxRows)
+			}
 			sBit, eBit = s, e
 		} else {
 			b, err := strconv.Atoi(spec)
 			if err != nil || b < 0 {
 				return Diagram{}, fmt.Errorf("line %d: invalid bit index %q", lineNo, spec)
+			}
+			if b > maxAllowedBit {
+				return Diagram{}, fmt.Errorf("line %d: bit index %d exceeds maximum %d (%d rows)", lineNo, b, maxAllowedBit, pktMaxRows)
 			}
 			sBit, eBit = b, b
 		}
@@ -173,17 +292,19 @@ func layoutPacket(cleanLines []string, lineNos []int, fmTitle string, cfg pktCon
 	}
 
 	if len(fields) == 0 {
-		return Diagram{}, errors.New("packet diagram has no fields")
+		return Diagram{}, fmt.Errorf("line %d: packet diagram has no fields", headerLine)
 	}
 
-	// Assign balanced tones (1-bit flags share crisp red accent for instant scannability).
+	// Assign balanced tones (1-bit flags exclusively use crisp red accent for instant scannability).
 	maxBit := 0
-	for i, f := range fields {
+	multiIdx := 0
+	for _, f := range fields {
 		maxBit = max(maxBit, f.end)
 		if f.start == f.end {
 			f.tone = toneRed
 		} else {
-			f.tone = chartToneAt(i)
+			f.tone = pktFieldTones[multiIdx%len(pktFieldTones)]
+			multiIdx++
 		}
 	}
 
@@ -228,11 +349,8 @@ func layoutPacket(cleanLines []string, lineNos []int, fmTitle string, cfg pktCon
 			cellW := float32(span)*bitW - 2
 			isFirst := r == sr
 			rawLabel := f.label
-			if !isFirst && rawLabel != "" {
-				cand := rawLabel + " (cont.)"
-				if cw, _ := measure(cand, 11.5, true); cw <= cellW-10 {
-					rawLabel = cand
-				}
+			if !isFirst && rawLabel != "" && span >= 2 {
+				rawLabel = rawLabel + " (cont.)"
 			}
 			fs := float32(12)
 			if span == 1 {

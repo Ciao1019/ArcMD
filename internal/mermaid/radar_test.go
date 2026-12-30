@@ -75,6 +75,34 @@ func TestRadarPolygonCircleNamedValuesAndSVG(t *testing.T) {
 			}
 		}
 	}
+	// Verify tick labels do not use opaque pills that cut through data curves.
+	for _, lb := range d.Labels {
+		if lb.Pill {
+			t.Errorf("radar label %q should not use opaque Pill backdrop", lb.Text)
+		}
+	}
+
+	// Multi-line curves, colon header, and unquoted apostrophes in axis labels.
+	srcMulti := `radar-beta:
+    axis a[User's App], b[Bob's Plan], c[Core]
+    curve s1["Plan A"]{
+      80,
+      90,
+      70
+    }
+    curve s2["Plan B"]{
+      a: 60
+      b: 75
+      c: 85
+    }
+`
+	dm, err := ParseAndLayout(srcMulti, nil)
+	if err != nil {
+		t.Fatalf("multiline radar failed: %v", err)
+	}
+	if dm.Kind != "radar" {
+		t.Fatalf("Kind = %q, want radar", dm.Kind)
+	}
 }
 
 func TestRadarErrorsPreserveOriginalLineNumbers(t *testing.T) {
@@ -83,11 +111,15 @@ func TestRadarErrorsPreserveOriginalLineNumbers(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"no_axes", "radar-beta\n  curve a{1,2,3}\n", "no axes"},
-		{"too_few_axes", "radar-beta\n  axis a, b\n  curve c{1, 2}\n", "at least 3 axes"},
-		{"no_curves", "radar-beta\n  axis a, b, c\n", "no curves"},
+		{"empty", "radar-beta\n", "line 1: radar diagram has no axes or curves"},
+		{"no_axes", "radar-beta\n  curve a{1,2,3}\n", "line 1: radar diagram has no axes"},
+		{"too_few_axes", "radar-beta\n  axis a, b\n  curve c{1, 2}\n", "line 2: radar diagram requires at least 3 axes"},
+		{"no_curves", "radar-beta\n  axis a, b, c\n", "line 1: radar diagram has no curves"},
 		{"count_mismatch", "\nradar-beta\n  axis a, b, c\n  curve c1{1, 2}\n", "line 4:"},
 		{"unknown_axis", "radar-beta\n  axis a, b, c\n  curve c1{a: 1, z: 2}\n", "line 3:"},
+		{"missing_named_axis", "radar-beta\n  axis a, b, c, d\n  curve c1{a: 1, b: 2}\n", "line 3: curve \"c1\" missing value for axis \"c\""},
+		{"unclosed_multiline_curve", "radar-beta\n  axis a, b, c\n  curve c1{\n    1, 2, 3\n  max 100\n", "line 3: unclosed curve block"},
+		{"min_ge_max", "radar-beta\n  axis a, b, c\n  curve c1{10, 20, 30}\n  min 50\n  max 20\n", "line 5: radar min"},
 		{"bad_graticule", "radar-beta\n  axis a, b, c\n  curve c1{1, 2, 3}\n  graticule star\n", "line 4:"},
 		{"bad_number", "radar-beta\n  axis a, b, c\n  curve c1{1, abc, 3}\n", "line 3:"},
 	}

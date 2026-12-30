@@ -81,6 +81,43 @@ packet
 			t.Errorf("unexpected bit index %q when showBits is false", lb.Text)
 		}
 	}
+
+	// Verify 1-bit flags exclusively use toneRed while multi-bit fields never steal toneRed.
+	for _, op := range d.Ops {
+		if op.W > 0 && op.H > 0 && op.Fill.Kind == InkToneFill {
+			isOneBit := op.W < 26 // 32-bit mode: bitW=24 -> 1-bit cellW=22, 2-bit cellW=46
+			if isOneBit && op.Fill.Tone != toneRed {
+				t.Errorf("1-bit flag cell has tone %d, want toneRed (%d)", op.Fill.Tone, toneRed)
+			}
+			if !isOneBit && op.Fill.Tone == toneRed {
+				t.Errorf("multi-bit field cell (W=%.1f) reused toneRed (%d)", op.W, toneRed)
+			}
+		}
+	}
+}
+
+func TestPacketNarrowContinuationAndInitDirective(t *testing.T) {
+	src := `%%{init: {"packet": {"bitsPerRow": 16, "showBits": false}}}%%
+packet-beta
+0-15: "Header"
+16-35: "Payload"
+`
+	d, err := ParseAndLayout(src, nil)
+	if err != nil {
+		t.Fatalf("packet with init directive failed: %v", err)
+	}
+	foundCont := false
+	for _, lb := range d.Labels {
+		if strings.Contains(lb.Text, "(cont.)") {
+			foundCont = true
+		}
+		if lb.Text == "35" {
+			t.Errorf("expected showBits:false from init directive to hide bit index 35")
+		}
+	}
+	if !foundCont {
+		t.Fatalf("expected narrow 4-bit continuation tail to include (cont.)")
+	}
 }
 
 func TestPacketErrorsPreserveLineNumbers(t *testing.T) {
@@ -89,11 +126,17 @@ func TestPacketErrorsPreserveLineNumbers(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"empty", "packet-beta\n", "no fields"},
+		{"empty", "packet-beta\n", "line 1: packet diagram has no fields"},
+		{"empty_with_blank", "\npacket-beta\n", "line 2: packet diagram has no fields"},
 		{"missing_colon", "\npacket-beta\n0-7 Version\n", "line 3:"},
 		{"reversed_range", "packet-beta\n15-8: \"Bad\"\n", "line 2: invalid bit range"},
 		{"zero_relative", "packet-beta\n+0: \"Zero\"\n", "line 2: invalid relative bit count"},
 		{"overlap", "packet-beta\n0-15: \"A\"\n8-23: \"B\"\n", "line 3: bit range 8-23 overlaps"},
+		{"huge_single_bit", "packet-beta\n0-15: \"Port\"\n999999999999999999: \"x\"\n", "line 3: bit index"},
+		{"huge_range", "packet-beta\n0-63: \"Hdr\"\n64-524287: \"Payload\"\n", "line 3: bit index 524287 exceeds maximum"},
+		{"huge_relative_overflow", "packet-beta\n0-15: \"Hdr\"\n+9223372036854775807: \"Overflow\"\n", "line 3: bit range exceeds maximum"},
+		{"invalid_bits_per_row_fm", "---\nconfig:\n  packet:\n    bitsPerRow: 128\n---\npacket-beta\n0-7: \"A\"\n", "line 4: invalid bitsPerRow"},
+		{"invalid_bits_per_row_init", "%%{init: {\"packet\": {\"bitsPerRow\": 128}}}%%\npacket-beta\n0-7: \"A\"\n", "line 1: invalid bitsPerRow"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

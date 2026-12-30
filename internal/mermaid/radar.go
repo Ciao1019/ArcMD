@@ -41,8 +41,12 @@ const (
 )
 
 func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure MeasureFunc) (Diagram, error) {
+	headerLine := 1
+	if len(lineNos) > 0 {
+		headerLine = lineNos[0]
+	}
 	if len(cleanLines) < 2 {
-		return Diagram{}, errors.New("radar diagram has no axes or curves")
+		return Diagram{}, fmt.Errorf("line %d: radar diagram has no axes or curves", headerLine)
 	}
 
 	title := strings.TrimSpace(fmTitle)
@@ -55,6 +59,8 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 	showLegend := true
 	hasMin, hasMax := false, false
 	minVal, maxVal := 0.0, 0.0
+	lastAxisLine := headerLine
+	minLine, maxLine := headerLine, headerLine
 
 	ensureAxis := func(id, label string) {
 		if idx, ok := axisByID[id]; ok {
@@ -71,12 +77,12 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 	}
 
 	inAccDescr := false
-	for i, raw := range cleanLines[1:] {
-		lineNo := i + 2
-		if i+1 < len(lineNos) {
-			lineNo = lineNos[i+1]
+	for idx := 1; idx < len(cleanLines); idx++ {
+		lineNo := idx + 1
+		if idx < len(lineNos) {
+			lineNo = lineNos[idx]
 		}
-		t := strings.TrimSpace(raw)
+		t := strings.TrimSpace(cleanLines[idx])
 		if t == "" {
 			continue
 		}
@@ -107,12 +113,39 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 			if err != nil {
 				return Diagram{}, fmt.Errorf("line %d: %w", lineNo, err)
 			}
+			lastAxisLine = lineNo
 			for _, ax := range parsed {
 				ensureAxis(ax[0], ax[1])
 			}
 			continue
 		case strings.HasPrefix(low, "curve") && (len(t) == 5 || t[5] == ' ' || t[5] == '\t'):
 			rest := strings.TrimSpace(t[5:])
+			// Join multi-line curve blocks: `curve x{\n 1, 2, 3\n}` or named lines.
+			if depth := radarBraceDelta(rest); depth > 0 {
+				for j := idx + 1; j < len(cleanLines); j++ {
+					part := strings.TrimSpace(cleanLines[j])
+					if part == "" {
+						continue
+					}
+					if isRadarTopKeyword(part) {
+						return Diagram{}, fmt.Errorf("line %d: unclosed curve block", lineNo)
+					}
+					if rest != "" && !strings.HasSuffix(rest, "{") && !strings.HasSuffix(rest, ",") &&
+						!strings.HasPrefix(part, "}") && !strings.HasPrefix(part, ",") {
+						rest += ", " + part
+					} else {
+						rest += " " + part
+					}
+					depth += radarBraceDelta(part)
+					if depth <= 0 {
+						idx = j
+						break
+					}
+				}
+				if depth > 0 {
+					return Diagram{}, fmt.Errorf("line %d: unclosed curve block", lineNo)
+				}
+			}
 			parsed, err := parseRadarCurves(rest, lineNo)
 			if err != nil {
 				return Diagram{}, fmt.Errorf("line %d: %w", lineNo, err)
@@ -153,6 +186,7 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 			}
 			maxVal = v
 			hasMax = true
+			maxLine = lineNo
 			continue
 		case strings.HasPrefix(low, "min") && (len(t) == 3 || t[3] == ' ' || t[3] == '\t' || t[3] == ':'):
 			val := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(t[3:]), ":"))
@@ -162,20 +196,24 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 			}
 			minVal = v
 			hasMin = true
+			minLine = lineNo
 			continue
 		default:
 			return Diagram{}, fmt.Errorf("line %d: unexpected radar statement %q", lineNo, t)
 		}
 	}
 
+	if hasMin && hasMax && minVal >= maxVal {
+		return Diagram{}, fmt.Errorf("line %d: radar min (%g) must be less than max (%g)", max(minLine, maxLine), minVal, maxVal)
+	}
 	if len(axes) < 3 {
 		if len(axes) == 0 {
-			return Diagram{}, errors.New("radar diagram has no axes")
+			return Diagram{}, fmt.Errorf("line %d: radar diagram has no axes", headerLine)
 		}
-		return Diagram{}, fmt.Errorf("radar diagram requires at least 3 axes, got %d", len(axes))
+		return Diagram{}, fmt.Errorf("line %d: radar diagram requires at least 3 axes, got %d", lastAxisLine, len(axes))
 	}
 	if len(curves) == 0 {
-		return Diagram{}, errors.New("radar diagram has no curves")
+		return Diagram{}, fmt.Errorf("line %d: radar diagram has no curves", headerLine)
 	}
 
 	// Resolve curve values against defined axes and compute data min/max.
@@ -191,11 +229,11 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 				}
 			}
 			for ai, ax := range axes {
-				if v, ok := c.named[ax.id]; ok {
-					c.vals[ai] = v
-				} else if hasMin {
-					c.vals[ai] = minVal
+				v, ok := c.named[ax.id]
+				if !ok {
+					return Diagram{}, fmt.Errorf("line %d: curve %q missing value for axis %q", c.lineNo, c.id, ax.id)
 				}
+				c.vals[ai] = v
 			}
 		} else if len(c.vals) != len(axes) {
 			return Diagram{}, fmt.Errorf("line %d: curve %q has %d values, expected %d", c.lineNo, c.id, len(c.vals), len(axes))
@@ -223,7 +261,7 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 	if dataMin < scaleMin {
 		scaleMin = dataMin
 	}
-	if scaleMax <= scaleMin {
+	if scaleMax <= scaleMin || math.IsInf(scaleMax-scaleMin, 0) {
 		scaleMax = scaleMin + 1
 	}
 
@@ -447,7 +485,7 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 		}
 	}
 
-	// 4. Numeric tick labels along top spoke with subtle paper pill backdrop.
+	// 4. Numeric tick labels along top spoke (no opaque pill so curves and vertex dots stay unbroken).
 	for k := 1; k <= ticks; k++ {
 		val := scaleMin + span*float64(k)/float64(ticks)
 		txt := formatRadarNum(val)
@@ -455,13 +493,12 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 		y := cy - R*float32(k)/float32(ticks) - th/2
 		d.Labels = append(d.Labels, LabelOp{
 			Text:  txt,
-			X:     cx + 6,
+			X:     cx + 7,
 			Y:     y,
-			W:     tw + 4,
+			W:     tw + 2,
 			H:     th,
 			Size:  radarTickSize,
 			Align: -1,
-			Pill:  true,
 			Ink:   Ink{Kind: InkMuted},
 		})
 	}
@@ -525,7 +562,58 @@ func formatRadarNum(v float64) string {
 	return strings.TrimRight(s, ".")
 }
 
+func isQuoteBoundary(b byte) bool {
+	switch b {
+	case ' ', '\t', '\n', '\r', ',', ':', '[', '{', '(', '=', ';':
+		return true
+	}
+	return false
+}
+
+func radarBraceDelta(s string) int {
+	depth := 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if (c == '"' || c == '\'') && (i == 0 || isQuoteBoundary(s[i-1])) {
+			quote = c
+			continue
+		}
+		switch c {
+		case '{':
+			depth++
+		case '}':
+			depth--
+		}
+	}
+	return depth
+}
+
+func isRadarTopKeyword(t string) bool {
+	low := strings.ToLower(t)
+	for _, kw := range []string{"axis", "curve", "graticule", "showlegend", "ticks", "max", "min", "title", "acctitle", "accdescr"} {
+		if strings.HasPrefix(low, kw) && (len(t) == len(kw) || t[len(kw)] == ' ' || t[len(kw)] == '\t' || t[len(kw)] == ':' || t[len(kw)] == '{') {
+			return true
+		}
+	}
+	return false
+}
+
 func splitTopLevelComma(s string) []string {
+	return splitTopLevelDelim(s, false)
+}
+
+func splitTopLevelDelim(s string, splitNewline bool) []string {
 	var parts []string
 	start := 0
 	var quote byte
@@ -544,7 +632,9 @@ func splitTopLevelComma(s string) []string {
 		}
 		switch c {
 		case '"', '\'':
-			quote = c
+			if i == 0 || isQuoteBoundary(s[i-1]) {
+				quote = c
+			}
 		case '[':
 			depthBrack++
 		case ']':
@@ -559,6 +649,11 @@ func splitTopLevelComma(s string) []string {
 			}
 		case ',':
 			if depthBrack == 0 && depthBrace == 0 {
+				parts = append(parts, strings.TrimSpace(s[start:i]))
+				start = i + 1
+			}
+		case '\n', ';':
+			if splitNewline && depthBrack == 0 && depthBrace == 0 {
 				parts = append(parts, strings.TrimSpace(s[start:i]))
 				start = i + 1
 			}

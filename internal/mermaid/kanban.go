@@ -94,7 +94,7 @@ func layoutKanban(rawBody string, baseLine int, fmTitle string, measure MeasureF
 		}
 		indent := countLeadingIndent(noComment)
 		// Join multi-line @{ ... } metadata blocks onto the owning line.
-		if idx := strings.Index(trimmed, "@{"); idx >= 0 && !strings.Contains(trimmed[idx:], "}") {
+		if idx := strings.Index(trimmed, "@{"); idx >= 0 && findUnquotedCloseBrace(trimmed, idx+2) < 0 {
 			joined := trimmed
 			closed := false
 			for j := i + 1; j < len(rawLines); j++ {
@@ -102,8 +102,19 @@ func layoutKanban(rawBody string, baseLine int, fmTitle string, measure MeasureF
 				if part == "" {
 					continue
 				}
-				joined += " " + part
-				if strings.Contains(part, "}") {
+				if strings.Contains(part, "@{") {
+					return Diagram{}, fmt.Errorf("line %d: unclosed kanban metadata block", lineNo)
+				}
+				closeIdx := findUnquotedCloseBrace(part, 0)
+				beforeClose := part
+				if closeIdx >= 0 {
+					beforeClose = strings.TrimSpace(part[:closeIdx])
+				}
+				if beforeClose != "" && beforeClose != "," && !isKanbanMetaEntries(beforeClose) {
+					return Diagram{}, fmt.Errorf("line %d: unclosed kanban metadata block", lineNo)
+				}
+				joined += "\n" + part
+				if closeIdx >= 0 {
 					i = j
 					closed = true
 					break
@@ -167,7 +178,7 @@ func layoutKanban(rawBody string, baseLine int, fmTitle string, measure MeasureF
 	}
 
 	if len(cols) == 0 {
-		return Diagram{}, errors.New("kanban diagram has no columns")
+		return Diagram{}, fmt.Errorf("line %d: kanban diagram has no columns", baseLine)
 	}
 
 	// Choose clean column width and wrap into multiple board rows when >= 6 columns.
@@ -472,21 +483,63 @@ func layoutKanban(rawBody string, baseLine int, fmTitle string, measure MeasureF
 	return d, nil
 }
 
+// kbFallbackTones cycles untitled/custom columns across distinct non-semantic tones,
+// avoiding toneGreen (Done) and toneRed (Blocked) on arbitrary fallback columns.
+var kbFallbackTones = []uint8{
+	toneBlue,
+	tonePurple,
+	toneTeal,
+	toneOrange,
+	tonePink,
+	toneGray,
+}
+
+func isASCIIAlphaNum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+func hasASCIIWord(low, word string) bool {
+	off := 0
+	for {
+		idx := strings.Index(low[off:], word)
+		if idx < 0 {
+			return false
+		}
+		pos := off + idx
+		end := pos + len(word)
+		leftOK := pos == 0 || !isASCIIAlphaNum(low[pos-1])
+		rightOK := end == len(low) || !isASCIIAlphaNum(low[end])
+		if leftOK && rightOK {
+			return true
+		}
+		off = pos + 1
+	}
+}
+
 func kanbanColumnTone(title string, idx int) uint8 {
 	low := strings.ToLower(strings.TrimSpace(title))
 	switch {
-	case strings.Contains(low, "done") || strings.Contains(low, "complete") || strings.Contains(low, "finish") || strings.Contains(low, "完成") || strings.Contains(low, "已发布"):
-		return toneGreen
-	case strings.Contains(low, "progress") || strings.Contains(low, "doing") || strings.Contains(low, "active") || strings.Contains(low, "进行中") || strings.Contains(low, "开发中"):
-		return toneBlue
-	case strings.Contains(low, "review") || strings.Contains(low, "test") || strings.Contains(low, "qa") || strings.Contains(low, "审查") || strings.Contains(low, "测试"):
-		return tonePurple
-	case strings.Contains(low, "block") || strings.Contains(low, "urgent") || strings.Contains(low, "阻塞"):
-		return toneRed
-	case strings.Contains(low, "todo") || strings.Contains(low, "backlog") || strings.Contains(low, "待办") || strings.Contains(low, "待规划"):
+	case strings.Contains(low, "未完成") || strings.Contains(low, "待完成") || strings.Contains(low, "未开始") ||
+		strings.Contains(low, "待办") || strings.Contains(low, "待规划") ||
+		strings.Contains(low, "not done") || strings.Contains(low, "to do") ||
+		hasASCIIWord(low, "incomplete") || hasASCIIWord(low, "unfinished") ||
+		hasASCIIWord(low, "inactive") || hasASCIIWord(low, "pending") ||
+		hasASCIIWord(low, "todo") || hasASCIIWord(low, "backlog"):
 		return toneGray
+	case hasASCIIWord(low, "block") || hasASCIIWord(low, "blocked") || hasASCIIWord(low, "urgent") || strings.Contains(low, "阻塞"):
+		return toneRed
+	case hasASCIIWord(low, "done") || hasASCIIWord(low, "complete") || hasASCIIWord(low, "completed") ||
+		hasASCIIWord(low, "finish") || hasASCIIWord(low, "finished") ||
+		strings.Contains(low, "完成") || strings.Contains(low, "已发布"):
+		return toneGreen
+	case hasASCIIWord(low, "progress") || hasASCIIWord(low, "doing") || hasASCIIWord(low, "active") ||
+		strings.Contains(low, "进行中") || strings.Contains(low, "开发中"):
+		return toneBlue
+	case hasASCIIWord(low, "review") || hasASCIIWord(low, "test") || hasASCIIWord(low, "testing") ||
+		hasASCIIWord(low, "qa") || strings.Contains(low, "审查") || strings.Contains(low, "测试"):
+		return tonePurple
 	default:
-		return chartToneAt(idx)
+		return kbFallbackTones[idx%len(kbFallbackTones)]
 	}
 }
 
@@ -506,17 +559,128 @@ func kanbanPriorityTone(prio string) uint8 {
 	}
 }
 
+func findUnquotedCloseBrace(s string, start int) int {
+	var quote byte
+	for i := start; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if (c == '"' || c == '\'') && (i == start || isQuoteBoundary(s[i-1])) {
+			quote = c
+			continue
+		}
+		if c == '}' {
+			return i
+		}
+	}
+	return -1
+}
+
+func isKanbanMetaEntries(s string) bool {
+	parts := splitTopLevelDelim(s, true)
+	sawAny := false
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		sawAny = true
+		colon := strings.IndexByte(p, ':')
+		if colon <= 0 {
+			return false
+		}
+		key := strings.TrimSpace(p[:colon])
+		if strings.ContainsAny(key, "[](){}") {
+			return false
+		}
+	}
+	return sawAny
+}
+
+func unwrapKanbanMarkdownText(raw string) string {
+	s := strings.TrimSpace(raw)
+	isMD := false
+	if len(s) >= 4 && strings.HasPrefix(s, "\"`") && strings.HasSuffix(s, "`\"") {
+		s = s[2 : len(s)-2]
+		isMD = true
+	} else if len(s) >= 4 && strings.HasPrefix(s, "'`") && strings.HasSuffix(s, "`'") {
+		s = s[2 : len(s)-2]
+		isMD = true
+	} else {
+		s = unquoteMermaidText(s)
+	}
+	if isMD {
+		s = strings.ReplaceAll(s, "\\n", "\n")
+		s = strings.ReplaceAll(s, "**", "")
+		s = strings.ReplaceAll(s, "__", "")
+		s = strings.ReplaceAll(s, "`", "")
+	}
+	s = strings.ReplaceAll(s, "<br/>", "\n")
+	s = strings.ReplaceAll(s, "<br>", "\n")
+	s = strings.ReplaceAll(s, "<br />", "\n")
+	return strings.TrimSpace(s)
+}
+
+var kbShapeDelims = [][2]string{
+	{"((", "))"},
+	{"([", "])"},
+	{"[[", "]]"},
+	{"[(", ")]"},
+	{"{{", "}}"},
+	{"[/", "/]"},
+	{"[\\", "\\]"},
+	{"[", "]"},
+	{"(", ")"},
+	{"{", "}"},
+}
+
+func parseKanbanShape(s string) (id, label string, err error) {
+	if s == "" {
+		return "", "", nil
+	}
+	// Only treat [, (, { as a Mermaid shape delimiter when preceded by an unquoted identifier without spaces.
+	if !strings.HasPrefix(s, "\"") && !strings.HasPrefix(s, "'") {
+		if pos := strings.IndexAny(s, "[({"); pos >= 0 && !strings.ContainsAny(s[:pos], " \t") {
+			rest := s[pos:]
+			for _, d := range kbShapeDelims {
+				if strings.HasPrefix(rest, d[0]) {
+					if !strings.HasSuffix(rest, d[1]) || len(rest) < len(d[0])+len(d[1]) {
+						return "", "", fmt.Errorf("unclosed bracket in %q", s)
+					}
+					id = strings.TrimSpace(s[:pos])
+					inner := rest[len(d[0]) : len(rest)-len(d[1])]
+					label = unwrapKanbanMarkdownText(inner)
+					if id == "" {
+						id = label
+					}
+					return id, label, nil
+				}
+			}
+		}
+	}
+	label = unwrapKanbanMarkdownText(s)
+	return label, label, nil
+}
+
 func parseKanbanItem(raw string) (id, label string, meta map[string]string, err error) {
 	s := strings.TrimSpace(raw)
 	meta = make(map[string]string)
 	if idx := strings.Index(s, "@{"); idx >= 0 {
-		rb := strings.LastIndexByte(s, '}')
-		if rb < idx {
+		rb := findUnquotedCloseBrace(s, idx+2)
+		if rb < 0 {
 			return "", "", nil, errors.New("unclosed kanban metadata block")
 		}
 		metaBody := strings.TrimSpace(s[idx+2 : rb])
 		s = strings.TrimSpace(s[:idx])
-		for _, pair := range splitTopLevelComma(metaBody) {
+		for _, pair := range splitTopLevelDelim(metaBody, true) {
 			if pair == "" {
 				continue
 			}
@@ -534,22 +698,9 @@ func parseKanbanItem(raw string) (id, label string, meta map[string]string, err 
 	if s == "" {
 		return "", "", meta, nil
 	}
-	// Strip optional brackets: `id[Label]`, `[Label]`, `id(Label)`.
-	if lb := strings.IndexByte(s, '['); lb >= 0 && strings.HasSuffix(s, "]") {
-		id = strings.TrimSpace(s[:lb])
-		label = unquoteMermaidText(strings.TrimSpace(s[lb+1 : len(s)-1]))
-	} else if lp := strings.IndexByte(s, '('); lp >= 0 && strings.HasSuffix(s, ")") {
-		id = strings.TrimSpace(s[:lp])
-		label = unquoteMermaidText(strings.TrimSpace(s[lp+1 : len(s)-1]))
-	} else {
-		label = unquoteMermaidText(s)
-		id = label
+	id, label, err = parseKanbanShape(s)
+	if err != nil {
+		return "", "", nil, err
 	}
-	label = strings.ReplaceAll(label, "<br/>", "\n")
-	label = strings.ReplaceAll(label, "<br>", "\n")
-	label = strings.ReplaceAll(label, "<br />", "\n")
-	if id == "" {
-		id = label
-	}
-	return id, strings.TrimSpace(label), meta, nil
+	return id, label, meta, nil
 }
