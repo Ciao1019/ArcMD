@@ -713,7 +713,9 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 		if err := liveDoc.refusesControl(); err != nil {
 			return nil, err
 		}
-		vals, vErr := coerceRecordFields(st, p.Fields)
+		// The page fills these in, and a date like "3 days ago" is no reason to
+		// lose the clip.
+		vals, vErr := readRecordFields(st, p.Fields, false)
 		if vErr != nil {
 			return nil, vErr
 		}

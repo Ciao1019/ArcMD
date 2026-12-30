@@ -1164,11 +1164,7 @@ func (a *App) ctlDatabaseRecords(raw []byte) (any, error) {
 				if rErr != nil {
 					return nil, rErr
 				}
-				fm, _, hasFM, _ := database.SplitFrontmatter(curText)
-				nextBody := ensureTrailingNewlineStr(*p.Body)
-				if hasFM && !fm.IsEmpty() {
-					nextBody = "---\n" + fm.Format() + "\n---\n\n" + strings.TrimLeft(nextBody, "\n")
-				}
+				nextBody := database.ReplaceBody(curText, updated.Path, ensureTrailingNewlineStr(*p.Body), p.Title)
 				if err := a.commitMarkdownForControl(sp, updated.Path, nextBody); err != nil {
 					return nil, err
 				}
@@ -1812,7 +1808,14 @@ func mergeDBViewConfig(db *database.Database, existing database.ViewConfig, patc
 	return vcfg, nil
 }
 
+// coerceRecordFields reads the values for the named columns. One that a column
+// cannot hold is an error: written as an empty cell, it would delete what is there.
 func coerceRecordFields(st *database.Store, fields map[string]any) (map[string]database.Value, error) {
+	return readRecordFields(st, fields, true)
+}
+
+// readRecordFields leaves such a cell empty instead when strict is false.
+func readRecordFields(st *database.Store, fields map[string]any, strict bool) (map[string]database.Value, error) {
 	if len(fields) == 0 {
 		return nil, nil
 	}
@@ -1831,9 +1834,37 @@ func coerceRecordFields(st *database.Store, fields map[string]any) (map[string]d
 		if err != nil {
 			return nil, fmt.Errorf("property %q: %w", prop.Name, err)
 		}
+		if strict && !readable(prop, rawVal, val) {
+			return nil, fmt.Errorf("property %q: cannot read %v as a %s", prop.Name, rawVal, prop.Type)
+		}
 		out[prop.ID] = val
 	}
 	return out, nil
+}
+
+// readable reports whether val holds what raw says. Blank values clear a cell.
+func readable(prop database.Property, raw any, val database.Value) bool {
+	switch raw := raw.(type) {
+	case string:
+		if prop.Type == database.PropCheckbox && strings.TrimSpace(raw) != "" {
+			_, ok := database.ParseCheckbox(raw)
+			return ok
+		}
+		return !val.IsEmpty() || strings.TrimSpace(raw) == ""
+	case []any:
+		return !val.IsEmpty() || !slices.ContainsFunc(raw, func(item any) bool { return strings.TrimSpace(fmt.Sprint(item)) != "" })
+	case map[string]any:
+		if prop.Type != database.PropDate {
+			break
+		}
+		for _, part := range []any{raw["start"], raw["end"]} {
+			if day := strings.TrimSpace(fmt.Sprint(part)); part != nil && day != "" && database.ParseImportedCellValue(prop, day).IsEmpty() {
+				return false
+			}
+		}
+		return true
+	}
+	return !val.IsEmpty() || raw == nil
 }
 
 func rawJSONToDBValue(st *database.Store, prop database.Property, rawVal any) (database.Value, error) {
