@@ -1056,6 +1056,18 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			}
 		}
 
+		if !e.ReadOnly && len(blockIDs) <= 1 {
+			if target, _ := e.webAt(e.pointer.X, e.pointer.Y); target.pdf {
+				submenu(iconLinkCard, i18n.T("显示为"), func(m *ui.MenuParts) {
+					for _, v := range pdfViews {
+						item, _ := menuRowOpts(m.Item(), v.icon(), v.label(), bodyMenuRowOpts{checked: v == target.view()})
+						item.OnClick(func() { e.switchWebLink(target, v, nil) })
+					}
+				})
+				glassMenuSeparator(pal)
+			}
+		}
+
 		// Clipboard actions.
 		if !e.ReadOnly {
 			cut, _ := menuRow(m.Item(), iconScissors, s.Color{}, i18n.T("剪切"), (Combo{Mods: ui.Cmd, Key: ui.KeyX}).Label(), !hasSelection, false)

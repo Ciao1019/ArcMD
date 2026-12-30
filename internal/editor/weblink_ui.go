@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"slices"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/canvasinput"
@@ -181,7 +182,7 @@ func (e *Editor) webPanel(surface ui.Element) linkPanel {
 	return linkPanel{
 		target: h.target, anchor: at, windowW: size.Width, windowH: size.Height,
 		left: max(8, b.X+6), textLeft: b.X + e.padding, right: min(size.Width-8, b.X+b.W-6),
-		bar: h.bar, menu: h.menu, index: h.index, readonly: e.ReadOnly, cardAllowed: canCard(l),
+		bar: h.bar, menu: h.menu, index: h.index, readonly: e.ReadOnly, cardAllowed: h.target.pdf || canCard(l),
 	}
 }
 
@@ -212,13 +213,16 @@ func (e *Editor) webLinkKey(ev canvasinput.Event) bool {
 				e.dismissWebHover()
 				return true
 			}
-			delta := linkView(1)
+			delta := 1
 			if ev.Key == ui.KeyUp {
 				delta = -1
 			}
-			for range 3 {
-				h.index = (h.index + 3 + delta) % 3
-				if h.target.preservesMarks(h.index) && (h.index != viewCard || canCard(l)) {
+			views := h.target.views()
+			index := slices.Index(views[:], h.index)
+			for range views {
+				index = (index + len(views) + delta) % len(views)
+				h.index = views[index]
+				if h.target.preservesMarks(h.index) && (h.index != viewCard || h.target.pdf || canCard(l)) {
 					break
 				}
 			}
@@ -242,8 +246,6 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 		return
 	}
 	c := ui.Current()
-	labels := [...]string{i18n.T("链接视图"), i18n.T("标题视图"), i18n.T("卡片视图")}
-	icons := [...]*ui.SVG{iconLink, iconType, iconLinkCard}
 	w := st.target
 	current := w.view()
 	clamp := func(x, width float32) float32 { return max(st.left, min(st.right-width, x)) }
@@ -300,10 +302,14 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 						}
 					})
 					ui.Box().Style(s.Width(1), s.Height(17), s.Background(pal.sep))
-					btn := ui.ButtonBase().Key("web-mode").Label(i18n.T("切换链接视图")).KeepFocus().Style(s.Grow(1), s.Height(26), s.Radius(7), s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
+					modeLabel := i18n.T("切换链接视图")
+					if w.pdf {
+						modeLabel = i18n.T("切换 PDF 视图")
+					}
+					btn := ui.ButtonBase().Key("web-mode").Label(modeLabel).KeepFocus().Style(s.Grow(1), s.Height(26), s.Radius(7), s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
 					btn.Children(func() {
-						ui.Icon(icons[current]).Style(s.FontSize(15), s.TextColor(pal.icon))
-						ui.Text(labels[current]).Style(s.FontSize(13), s.TextColor(pal.text), s.NoWrap(true))
+						ui.Icon(current.icon()).Style(s.FontSize(15), s.TextColor(pal.icon))
+						ui.Text(current.label()).Style(s.FontSize(13), s.TextColor(pal.text), s.NoWrap(true))
 						ui.Icon(iconChevron).Style(s.FontSize(13), s.TextColor(pal.muted))
 					})
 					btn.OnClick(func() {
@@ -330,8 +336,8 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 			})
 			panel.Children(func() {
 				ui.Text(i18n.T("显示为")).Style(s.FontSize(12), s.TextColor(pal.muted), s.Margin(2, 9, 4, 9))
-				for i, label := range labels {
-					v := linkView(i)
+				for i, v := range w.views() {
+					label := v.label()
 					disabled := !w.preservesMarks(v) || v == viewCard && !st.cardAllowed
 					ink := pal.text
 					if disabled {
@@ -351,7 +357,7 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 						frame.hasHi = true
 					}
 					item.Children(func() {
-						ui.Icon(icons[i]).Style(s.FontSize(15), s.TextColor(ink))
+						ui.Icon(v.icon()).Style(s.FontSize(15), s.TextColor(ink))
 						ui.Text(label).Style(s.Grow(1), s.FontSize(13), s.TextColor(ink))
 						if v == current {
 							ui.Icon(iconCheck).Style(s.FontSize(14), s.TextColor(ink))

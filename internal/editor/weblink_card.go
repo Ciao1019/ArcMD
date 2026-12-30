@@ -12,7 +12,7 @@ import (
 
 type webCardLayout struct {
 	icon                        *ui.Bitmap
-	loading, compact            bool
+	loading, compact, pdf       bool
 	url, title, second, summary cardLine
 	titleWidth                  float32
 }
@@ -42,6 +42,10 @@ func (e *Editor) paintWebCard(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme,
 	pad := 16 * z
 	p.Clip(box, 10, func() {
 		x, width := box.X+pad, box.W-2*pad
+		if card.pdf {
+			card.paintPDF(p, box, t, r.leaf.Block.Text(), st.Link, z)
+			return
+		}
 		if card.compact {
 			if card.icon != nil && width >= 72*z {
 				side := 24 * z

@@ -384,7 +384,7 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 					// Only plain web links use direct navigation in the editor.
 					// Image links and local attachments keep their own actions.
 					web := webTargetAt(e.Engine.LeafAt(span.start), span)
-					direct := web.id != "" || e.ReadOnly && (e.directLinks || e.isLinkedInlineImagePoint(ev.X, ev.Y))
+					direct := web.id != "" && !web.pdf || e.ReadOnly && (e.directLinks || e.isLinkedInlineImagePoint(ev.X, ev.Y))
 					if direct {
 						e.touch.tapWantsIME = false
 						if open != nil && safeLinkURL(span.url) {

@@ -2790,6 +2790,8 @@ func (e *Editor) layout(o Options) {
 	clear(e.childHandles)
 	clear(e.resizers)
 	clear(e.embedBoards)
+	// Only probe files still represented by a preview after this layout.
+	clear(e.embedPDFs)
 	e.rows = e.rows[:0]
 	e.decorations = e.decorations[:0]
 	e.handles = e.handles[:0]
@@ -3436,7 +3438,10 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		total := e.applyCodeCompact(&row, top, bottom, gap, h)
 		if webCard {
 			row.webCard = &webCardLayout{loading: loading}
-			if !loading {
+			if !loading && pdfLinkBlock(b) {
+				row.webCard.compact = true
+				row.webCard.pdf = true
+			} else if !loading {
 				st := b.Runs[0].Style
 				row.webCard.compact = st.Web.Display().Summary == "" && e.web.cache[st.Link].Bitmap == nil && b.Text() == linkHost(st.Link)
 				if o.CachedLinkIcon != nil {

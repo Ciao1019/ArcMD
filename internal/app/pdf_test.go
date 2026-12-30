@@ -326,6 +326,30 @@ func TestPDFViewerSnapshot(t *testing.T) {
 		return a, tt
 	}
 
+	for _, dark := range []bool{false, true} {
+		name := "pdf-views-light"
+		if dark {
+			name = "pdf-views-dark"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, tt := setupPDFSpace(t, dark)
+			if dark {
+				tt.Resize(864, 850)
+			}
+			writePage(t, a, "项目资料.md", `# 项目资料
+
+[系统架构蓝皮书.pdf](assets/系统架构蓝皮书.pdf)
+
+<a href="assets/系统架构蓝皮书.pdf#page=2" data-arcmd-link-view="card">性能基准与测试结果</a>
+
+![系统架构蓝皮书](assets/系统架构蓝皮书.pdf#page=3)
+`)
+			a.open("项目资料.md")
+			settle(tt)
+			savePNG(t, filepath.Join(dir, name+".png"), tt)
+		})
+	}
+
 	t.Run("standalone-light", func(t *testing.T) {
 		a, tt := setupPDFSpace(t, false)
 		a.open("系统架构蓝皮书.pdf")
@@ -456,4 +480,21 @@ func TestPDFCornerVerticalAlignment(t *testing.T) {
 	if math.Abs(float64(badgeMid-findMid)) > 2 {
 		t.Fatalf("PDF page badge vertical midpoint %.2f differs from find button %.2f (badge=%+v, find=%+v)", badgeMid, findMid, badgeRect, findBtn.Bounds)
 	}
+}
+
+func TestPDFViewsFollowRename(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := os.WriteFile(filepath.Join(root(a), "手册.pdf"), buildRichSamplePDF(t), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writePage(t, a, "索引.md", `# 索引
+
+[简介](手册.pdf#page=1)
+
+<a href="手册.pdf#page=2" data-arcmd-link-view="card">说明</a>
+
+![结论](手册.pdf#page=3)
+`)
+	renameTo(a, tt, "手册.pdf", "指南")
+	inFile(t, a, "索引.md", "[简介](指南.pdf#page=1)", `<a href="指南.pdf#page=2" data-arcmd-link-view="card">说明</a>`, "![结论](指南.pdf#page=3)")
 }

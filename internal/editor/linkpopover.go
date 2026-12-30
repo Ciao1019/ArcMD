@@ -221,7 +221,7 @@ func (e *Editor) applyLink(remove bool) {
 	e.Engine.Edit(func() {
 		// Keep the presentation when editing a card. A new address invalidates
 		// the old site's description and its cached thumbnail association.
-		if leaf := e.Engine.LeafAt(r.Start); !remove && isWebCard(leaf.Block) && webURL(address) && r.Start == leaf.Start && r.End == leaf.End {
+		if leaf := e.Engine.LeafAt(r.Start); !remove && isWebCard(leaf.Block) && (webURL(address) || localPDFLink(address)) && r.Start == leaf.Start && r.End == leaf.End {
 			st := leaf.Block.Runs[0].Style
 			if st.Link != address {
 				st.Link = address

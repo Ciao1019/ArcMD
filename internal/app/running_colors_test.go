@@ -209,6 +209,10 @@ var colorScenes = []colorScene{
 			t.Fatal("image source not focused")
 		}
 	}, last: func(tt *ui.Tester) { tt.Type("new.png"); tt.Frame() }},
+	{name: "PDF card", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		writePage(t, a, "Attachments.md", "# Attachments\n\n"+`<a href="assets/guide.pdf#page=2" data-arcmd-link-view="card">Guide</a>`+"\n")
+		a.open("Attachments.md")
+	}},
 	{name: "document", open: func(t *testing.T, a *App, tt *ui.Tester) { a.open("Plans/one.md") }},
 	{name: "database", open: func(t *testing.T, a *App, tt *ui.Tester) { a.open("Tasks.db.md") }},
 	{name: "split", open: func(t *testing.T, a *App, tt *ui.Tester) {

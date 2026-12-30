@@ -557,6 +557,11 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 
 	// Error recovery buttons on failed PDF card.
 	if r.pdfError != nil {
+		if !e.ReadOnly && localPDFLink(b.URL) {
+			ui.Row().Style(s.Position(s.Absolute), s.Left(box.X+8), s.Top(box.Y+8)).Children(func() {
+				e.pdfViewButton(id, b.URL, ui.NewSignal(false), e.page.Popover, e.page.TableLine, true)
+			})
+		}
 		clean, _ := ParsePDFURLPage(b.URL)
 		btnRow := ui.Row().Key("pdf-err-btns:"+id).Style(s.Position(s.Absolute), s.Left(box.X), s.Top(box.Y+box.H-38), s.Width(box.W), s.Height(30), s.Gap(8), s.Justify(s.Center), s.Align(s.Center))
 		btnRow.Children(func() {
@@ -639,6 +644,10 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 		return false
 	})
 	glassContextMenu(hit, c.Theme(), e.page, func(m *PopupMenu) {
+		if !e.ReadOnly && localPDFLink(b.URL) {
+			GlassSubmenuItem(m, iconLinkCard, i18n.T("显示为"), func(sub *PopupMenu) { e.pdfViewMenu(sub, id, b.URL) })
+			m.Separator()
+		}
 		curPage := e.pdfCurrentPageForBlock(b, r.pdfDoc)
 		clean, _ := ParsePDFURLPage(b.URL)
 		GlassMenuItem(m, iconMaximize, i18n.T("全屏阅读")).OnClick(func() {
@@ -731,9 +740,14 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 	if e.pdfModalID == "" {
 		pillsRow := ui.Row().Key("pdf-pills:"+id).Style(s.Position(s.Absolute), s.Right(e.width-box.X-box.W+8), s.Top(box.Y+8), s.Height(28), s.Gap(6), s.Align(s.Center))
 		pillsHover := hoverSignal(pillsRow)
-		showPills := func() bool { return hitHover.Get() || stepperHover.Get() || pillsHover.Get() || hit.Focused() }
+		viewOpen := ui.NewSignal(false)
+		showPills := func() bool {
+			return viewOpen.Get() || hitHover.Get() || stepperHover.Get() || pillsHover.Get() || hit.Focused()
+		}
 		pillsRow.Hidden(func() bool { return !showPills() })
 		pillsRow.Children(func() {
+			canSwitch := !e.ReadOnly && localPDFLink(b.URL)
+			compact := box.W < 540 && canSwitch
 			addPill := func(key string, icon *ui.SVG, label string, onClick func()) {
 				btn := ui.ButtonBase().Key(key).Style(s.Height(26), s.Padding(0, 9, 0, 9), s.Gap(5), s.Radius(7), s.Align(s.Center), s.Background(bg), s.BorderWidth(1), s.BorderColor(bd), s.Cursor(s.CursorPointer))
 				hover := hoverSignal(btn)
@@ -744,8 +758,14 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 					return e.page.Caption
 				}
 				btn.Style(s.Hover(s.Background(t.Background), s.BorderColor(t.Accent.Alpha(0.45))))
+				if compact {
+					btn.Label(label).Tooltip(label)
+				}
 				btn.Children(func() {
 					ui.Icon(icon).Style(s.FontSize(12.5), s.TextColor(fg))
+					if compact {
+						return
+					}
 					ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(fg), s.NoWrap(true))
 				})
 				btn.OnClick(func() {
@@ -763,6 +783,9 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 				addPill("split", iconExternalSplit, i18n.T("在分屏中阅读"), func() {
 					e.openPDF(e.pdfURLAtCurrentPage(id, b.URL), true)
 				})
+			}
+			if canSwitch {
+				e.pdfViewButton(id, b.URL, viewOpen, bg, bd, compact)
 			}
 		})
 	}

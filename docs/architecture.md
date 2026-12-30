@@ -262,6 +262,19 @@ The search index stores local Markdown link destinations alongside the byte
 ranges of their visible labels. Backlinks resolve them relative to the
 source file, including unsaved edits. Images and external URLs are excluded.
 
+### PDF attachments
+
+Each occurrence of a local PDF can use one of three presentations. A text
+link uses `[Report](assets/report.pdf#page=2)`. A compact card uses the same
+destination in `<a href="assets/report.pdf#page=2" data-arcmd-link-view="card">Report</a>`.
+Only a preview (`![Report](assets/report.pdf#page=2)`) loads the embedded reader.
+
+`internal/editor/pdf_display.go` switches the block in one undoable edit.
+The picker is available on previews and PDF links that occupy an entire
+paragraph, so converting a link cannot replace surrounding prose. Links and
+cards keep their destination in `Style.Link` and bypass web metadata loading.
+Preview dimensions belong to the image block and are omitted in link form.
+
 ### Note section transclusion
 
 Standalone `![[note#heading]]` paragraphs reuse the atomic image-block model,
