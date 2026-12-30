@@ -935,6 +935,7 @@ func parseASCIIInt(s string) (int, bool) {
 type sortCellKey struct {
 	empty bool
 	num   float64
+	isNum bool // num is set, in a column that can also hold text
 	nano  int64
 	nano2 int64
 	opt   int
@@ -1064,6 +1065,11 @@ func extractSortKey(prop Property, v Value, loc *time.Location) sortCellKey {
 			return sortCellKey{opt: num, pfx: pfx, raw: v.Text}
 		}
 		return sortCellKey{opt: -1, raw: v.Text}
+	case PropFormula, PropRollup:
+		if v.Kind == ValNumber {
+			return sortCellKey{num: v.Number, isNum: true}
+		}
+		return sortCellKey{raw: FormatValue(prop, v)}
 	default:
 		return sortCellKey{raw: FormatValue(prop, v)}
 	}
@@ -1116,6 +1122,19 @@ func compareSortKeys(propType PropertyType, a, b sortCellKey, desc bool) int {
 			c = cmp.Compare(a.opt, b.opt)
 		}
 		if c == 0 {
+			c = compareCaseFold(a.raw, b.raw)
+		}
+	case PropFormula, PropRollup:
+		// One formula can give a number in one row and text in another.
+		// Numbers come first, so that the order is the same for any rows.
+		switch {
+		case a.isNum && b.isNum:
+			c = cmp.Compare(a.num, b.num)
+		case a.isNum:
+			c = -1
+		case b.isNum:
+			c = 1
+		default:
 			c = compareCaseFold(a.raw, b.raw)
 		}
 	default:

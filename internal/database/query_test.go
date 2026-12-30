@@ -394,3 +394,44 @@ func TestBoardHideEmptyCols(t *testing.T) {
 		}
 	}
 }
+
+func TestQuerySortsComputedNumbersByValue(t *testing.T) {
+	db := NewDefault("订单", SourceConfig{Type: SourceInline})
+	db.Properties = []Property{
+		{ID: "p_title", Key: "title", Name: "名称", Type: PropTitle},
+		{ID: "p_qty", Key: "qty", Name: "数量", Type: PropNumber},
+		{ID: "p_self", Key: "self", Name: "关联", Type: PropRelation, Relation: &RelationConfig{}},
+		{ID: "p_formula", Key: "total", Name: "总价", Type: PropFormula, Formula: &FormulaConfig{Expression: `prop("数量") * 2`}},
+		{ID: "p_rollup", Key: "sum", Name: "合计", Type: PropRollup, Rollup: &RollupConfig{RelationPropID: "p_self", TargetPropID: "p_qty", Calculate: AggSum}},
+		{ID: "p_mixed", Key: "mixed", Name: "库存", Type: PropFormula, Formula: &FormulaConfig{Expression: `if(prop("数量") < 0, "缺货", prop("数量"))`}},
+	}
+	db.Views = []ViewConfig{{ID: "v_main", Name: "主视图", Type: ViewTable}}
+	db.ActiveView = "v_main"
+	db.InlineRows = nil
+	for _, r := range []struct {
+		id  string
+		qty float64
+	}{{"r10", 10}, {"r2", 2}, {"r-3", -3}, {"r9", 9}, {"r100", 100}} {
+		db.InlineRows = append(db.InlineRows, &Record{ID: r.id, Title: r.id, Props: map[string]Value{
+			"p_qty": NumberValue(r.qty), "p_self": ListValue(r.id),
+		}})
+	}
+	st := NewStore("", "orders.db.md", db)
+
+	byValue := []string{"r-3", "r2", "r9", "r10", "r100"}
+	for column, asc := range map[string][]string{
+		"p_qty":     byValue,
+		"p_formula": byValue,
+		"p_rollup":  byValue,
+		"p_mixed":   {"r2", "r9", "r10", "r100", "r-3"}, // text after the numbers
+	} {
+		desc := slices.Clone(asc)
+		slices.Reverse(desc)
+		for down, want := range map[bool][]string{false: asc, true: desc} {
+			res := st.Query("v_main", QueryOptions{AdHocSorts: []SortRule{{PropertyID: column, Desc: down}}})
+			if got := rowIDs(res.Rows); !slices.Equal(got, want) {
+				t.Errorf("sorted by %s, desc %v: %v, want %v", column, down, got, want)
+			}
+		}
+	}
+}
