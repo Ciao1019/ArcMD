@@ -508,6 +508,7 @@ func (a *App) focusView() {
 					}
 				})
 			})
+			a.turnVeil(a.state.ActiveSpace)
 		})
 	})
 }

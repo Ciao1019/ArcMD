@@ -388,6 +388,7 @@ func (a *App) updateWindowTheme(c *ui.Context, base *ui.Theme) *ui.Theme {
 		a.paperShade.accent = a.look.accent
 	}
 	if a.spaceForm.open || !a.pager.moving() {
+		a.turnLook(sp)
 		a.shade = a.paperShade
 	} else {
 		// Paging, the window's tint is the two spaces either side mixed.
@@ -888,6 +889,12 @@ func (a *App) mainWithDock(dock func() float32) {
 				card.Children(func() {
 					a.documentStrip(func() *document { return a.doc })
 					ui.DynamicOn(func() documentPresentation { return a.pagePresentation(a.doc) }, func(state documentPresentation) { a.documentContent(state.doc, ui.Untrack(cardWidth)) })
+					a.turnVeil(func() *space.Space {
+						if a.isSpaceDeskActive() {
+							return nil // it is glass, with the chrome's colors
+						}
+						return a.state.ActiveSpace()
+					})
 				})
 			})
 			a.sidePanel(side)
@@ -1364,9 +1371,11 @@ func styleIconButtonInk(b ui.Element, ink style.Color, hover style.Attr, key str
 		b.Style(style.Cursor(style.CursorPointer))
 		b.Style(hover)
 	}
-	b.Children(func() {
-		ui.Icon(icon).Style(style.FontSize(16), style.TextColor(color))
-	})
+	if icon != nil { // else the caller draws it
+		b.Children(func() {
+			ui.Icon(icon).Style(style.FontSize(16), style.TextColor(color))
+		})
+	}
 	return b
 }
 

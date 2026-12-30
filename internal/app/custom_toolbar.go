@@ -185,10 +185,8 @@ func (a *App) toolbarIcon(d *document, def toolbarItemDef) *ui.SVG {
 	return def.icon
 }
 
-// toggleAppearance gives the space whose colors the document is shown in the
-// other of the light and dark appearances. A theme that follows the system or
-// the time of day leaves it for the opposite of what it shows.
-func (a *App) toggleAppearance(d *document) {
+// spaceColoring is the space whose colors the document is shown in.
+func (a *App) spaceColoring(d *document) *space.Space {
 	sp := a.state.ActiveSpace()
 	for _, w := range a.windows {
 		// A window has the colors of its document's space, also for a record
@@ -197,11 +195,23 @@ func (a *App) toggleAppearance(d *document) {
 			sp = w.doc.space
 		}
 	}
+	return sp
+}
+
+// toggleAppearance gives the space whose colors the document is shown in the
+// other of the light and dark appearances. A theme that follows the system or
+// the time of day leaves it for the opposite of what it shows.
+func (a *App) toggleAppearance(d *document) {
+	sp := a.spaceColoring(d)
 	if sp == nil {
 		return
 	}
 	dark := a.paperDarkForDoc(d)
+	if t := a.turnOf(sp.ID); t != nil {
+		dark = !t.from.dark // what it is turning into
+	}
 	a.finishSpaceEdit() // an open theme card would put its own appearance back
+	a.startAppearanceTurn(sp, dark)
 	th := space.ThemeOf(sp)
 	th.TimeGradient = false
 	th.Appearance = space.AppearanceDark
@@ -400,14 +410,23 @@ func (a *App) customToolbarCornerLive(d *document, cardWidth func() float32) {
 				}
 				richEd := a.toolbarRichEditor(d)
 				disabled := a.coverFor(d) != nil || toolbarEdits(id) && (richEd == nil || richEd.ReadOnly)
-				def.icon = a.toolbarIcon(d, def)
 				tip := a.toolbarItemTooltip(def)
 				if id == "source" && d.source {
 					tip = a.withKey(i18n.T("返回富文本编辑"), "source")
 				} else if disabled && d.ed != nil && d.ed.ReadOnly {
 					tip = i18n.T("只读时不能修改格式")
 				}
+				if id == "appearance" {
+					def.icon = nil
+				}
 				btn := toolbarControl(t, def, "quick-"+id, tip, disabled)
+				if id == "appearance" {
+					ink := t.Text.Alpha(0.72)
+					if disabled {
+						ink = t.Text.Alpha(0.25)
+					}
+					btn.Children(func() { a.appearanceIcon(d, ink) })
+				}
 				a.contextMenu(btn, a.customToolbarContextMenu)
 				if !disabled && a.toolbarItemActive(d, id) {
 					if !a.inWindow(d) && a.split == nil {

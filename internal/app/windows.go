@@ -255,6 +255,9 @@ func (a *App) windowView(w *docWindow) {
 			if th.IsTimeGradient() {
 				dark = space.SunPaperDark(today())
 			}
+			if t := a.turnOf(d.space.ID); t.before() {
+				dark = t.from.dark
+			}
 		}
 		return a.documentTheme(dark)
 	}
@@ -422,6 +425,7 @@ func (a *App) windowDocument(w *docWindow, d *document, paperTheme *ui.Signal[*u
 				a.documentMapWorkspace(d, state.w)
 			})
 		})
+		a.turnVeil(func() *space.Space { return d.space })
 		a.modalView(func() bool { return a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek }, a.databasePeekModal)
 		a.unsavedModal(func() bool { return a.asksIn(d) })
 	})

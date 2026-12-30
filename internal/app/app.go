@@ -333,6 +333,8 @@ type App struct {
 	// shade is the set of colors the window came to rest in last; while
 	// paging between spaces, paperShade is already the one it moves to.
 	shade, paperShade shade
+	// turn is a space changing between light and dark (appearance_turn.go).
+	turn *appearanceTurn
 	// pickFiles, when set, asks for pictures in place of the system's
 	// dialog: tests answer it.
 	pickFiles func(done func(paths []string))

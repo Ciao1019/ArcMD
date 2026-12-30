@@ -81,6 +81,99 @@ func TestToolbarSwitchesTheSpacesAppearance(t *testing.T) {
 	}
 }
 
+// The colors go from light to dark on the way, and back from where they are
+// when the button is pressed again.
+func TestAppearanceTurnsGradually(t *testing.T) {
+	a, tt := newTestApp(t)
+	writePage(t, a, "Guide.md", "# Guide\n\nHome\n")
+	a.open("Guide.md")
+	a.setToolbarItems([]string{"appearance"})
+	sp := a.state.ActiveSpace()
+	sp.SetTheme(space.Theme{Colors: []string{"#3A7BD5", "#D53A7B"}, Intensity: .6, Appearance: space.AppearanceLight})
+	a.modelChanged()
+	settle(tt)
+
+	// How light the sidebar and the empty foot of the page are.
+	see := func() (side, page int) {
+		tt.Frame()
+		img := tt.Image()
+		b := img.Bounds()
+		at := func(x, y float32) int {
+			r, g, bl, _ := img.At(b.Min.X+int(float32(b.Dx())*x), b.Min.Y+int(float32(b.Dy())*y)).RGBA()
+			return int(r>>8+g>>8+bl>>8) / 3
+		}
+		return at(.02, .5), at(.6, .9)
+	}
+	press := func() {
+		t.Helper()
+		if err := tt.Click("亮暗色切换"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	falling := func(steps int, side, page int) (int, int) {
+		t.Helper()
+		for i := range steps {
+			tt.Advance(20 * time.Millisecond)
+			s, p := see()
+			if s > side || p > page {
+				t.Fatalf("frame %d grew lighter: sidebar %d to %d, page %d to %d", i, side, s, page, p)
+			}
+			if side-s > 60 || page-p > 90 {
+				t.Fatalf("frame %d jumped: sidebar %d to %d, page %d to %d", i, side, s, page, p)
+			}
+			side, page = s, p
+		}
+		return side, page
+	}
+
+	near := func(x, y, by int) bool { return max(x-y, y-x) <= by }
+	lightSide, lightPage := see()
+	press()
+	side, page := see()
+	if !near(side, lightSide, 8) || !near(page, lightPage, 8) {
+		t.Fatalf("the first frame has other colors: %d, %d, want %d, %d", side, page, lightSide, lightPage)
+	}
+	darkSide, darkPage := falling(15, side, page)
+	if a.turn != nil || !a.paperDark || darkSide > lightSide-60 || darkPage > 60 {
+		t.Fatalf("it did not end dark: %d, %d", darkSide, darkPage)
+	}
+	press()
+	settle(tt)
+
+	press()
+	for a.turn != nil && a.turn.at < .25 {
+		tt.Advance(10 * time.Millisecond)
+	}
+	side, page = see()
+	if a.turn == nil || a.paperDark || side == lightSide {
+		t.Fatalf("it is not on its way: %d, %d", side, page)
+	}
+	// It goes on from there: a click and the frame after it take a few steps of
+	// 16 ms, which are all that it may have moved.
+	const step = float32(16*time.Millisecond) / float32(appearanceTurnTime)
+	left := 1 - a.turn.at
+	press()
+	s, p := see()
+	if a.turn == nil || a.turn.at < left-3*step || a.turn.at > left+3*step {
+		t.Fatalf("pressing again did not go back from %v: %+v", left, a.turn)
+	}
+	if !near(s, side, 40) || !near(p, page, 40) {
+		t.Fatalf("pressing again jumped: sidebar %d to %d, page %d to %d", side, s, page, p)
+	}
+	settle(tt)
+	if s, p := see(); s != lightSide || p != lightPage || space.ThemeOf(sp).Appearance != space.AppearanceLight {
+		t.Fatalf("it did not go back: %d, %d, want %d, %d", s, p, lightSide, lightPage)
+	}
+
+	// With less motion it changes at once.
+	tt.SetReduceMotion(true)
+	settle(tt)
+	press()
+	if s, p := see(); a.turn != nil || !near(s, darkSide, 2) || !near(p, darkPage, 2) {
+		t.Fatalf("less motion still moves: %d, %d, want %d, %d", s, p, darkSide, darkPage)
+	}
+}
+
 // After a press the user goes on typing where the caret was.
 func TestToolbarAppearanceKeepsTyping(t *testing.T) {
 	a, tt := newTestApp(t)
@@ -153,7 +246,7 @@ func TestPhoneSwitchesTheSpacesAppearance(t *testing.T) {
 // A document in a window of its own has its space's colors, whatever space
 // the main window shows.
 func TestToolbarSwitchesTheAppearanceOfAWindowsSpace(t *testing.T) {
-	a, _ := newTestApp(t)
+	a, tt := newTestApp(t)
 	a.newWindow = func(string, func(), func() bool) windowHandle { return &fakeWindow{} }
 	writePage(t, a, "Guide.md", "# Guide\n")
 	first := a.state.ActiveSpace()
@@ -173,5 +266,16 @@ func TestToolbarSwitchesTheAppearanceOfAWindowsSpace(t *testing.T) {
 	}
 	if got := space.ThemeOf(first).Appearance; got != was {
 		t.Fatalf("the main window's space turned %q", got)
+	}
+	// The main window can come to that space while it turns, also back.
+	a.runToolbarItem(a.windows[0].doc, "appearance")
+	tt.Advance(20 * time.Millisecond)
+	a.state.Active = second.ID
+	a.modelChanged()
+	tt.Frame()
+	a.runToolbarItem(a.windows[0].doc, "appearance")
+	settle(tt)
+	if want := space.ThemeOf(second).Appearance == space.AppearanceDark; a.turn != nil || a.paperDark != want {
+		t.Fatalf("the main window's page is dark: %v, want %v", a.paperDark, want)
 	}
 }

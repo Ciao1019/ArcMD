@@ -47,8 +47,9 @@ func (a *App) bindWindowModel(c *ui.Context, main bool) {
 	}
 	loop := ui.OnFrame(func(f ui.Frame) bool {
 		measureLanding := main && a.syncSidebarDrag(f.Now)
+		turning := a.stepAppearanceTurn(f.Now)
 		a.modelRevision.Set(a.modelRevision.Peek() + 1)
-		return measureLanding || main && a.pager.spring != nil
+		return measureLanding || turning || main && a.pager.spring != nil
 	})
 	a.modelFrames[loop] = true
 	a.observeWindowInput(c.Root())

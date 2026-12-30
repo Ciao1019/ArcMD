@@ -207,6 +207,7 @@ func (a *App) splitPaneView(s *splitGroup, pane *splitPane, index int, width fun
 			ui.DynamicOn(func() pageCover { a.watchModel(); return a.coverFor(d) }, func(pageCover) {
 				a.documentContent(d, ui.Untrack(width)-2)
 			})
+			a.turnVeil(a.state.ActiveSpace)
 		}
 	})
 	card.DrawOver(func(p *ui.Painter, r ui.Rect) {

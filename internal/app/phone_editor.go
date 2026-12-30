@@ -97,6 +97,7 @@ func (p *phoneUI) page(d *document) {
 					}
 				})
 			})
+			paper.Children(func() { p.turnVeil(p.state.ActiveSpace) })
 			// Left-edge strip handles swipe-back without interfering with inner canvas, table gestures, or bottom editBar.
 			var startX, startY, lastX, vx float32
 			var lastAt time.Time
