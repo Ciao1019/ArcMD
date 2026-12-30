@@ -751,6 +751,24 @@ func attr(n *html.Node, name string) string {
 	return ""
 }
 
+// fontWeight reads from its style whether an element is bold, and whether the
+// style tells. Google Docs copies everything inside a <b> of normal weight.
+func fontWeight(n *html.Node) (bold, ok bool) {
+	for _, rule := range strings.Split(strings.ToLower(attr(n, "style")), ";") {
+		name, value, _ := strings.Cut(rule, ":")
+		if strings.TrimSpace(name) != "font-weight" {
+			continue
+		}
+		switch cleanCSSValue(value) {
+		case "bold", "bolder", "600", "700", "800", "900":
+			bold, ok = true, true
+		case "normal", "lighter", "100", "200", "300", "400", "500":
+			bold, ok = false, true
+		}
+	}
+	return bold, ok
+}
+
 // styled reads the inline styles word processors write instead of tags.
 func styled(n *html.Node, style document.Style) document.Style {
 	css := strings.ToLower(strings.ReplaceAll(attr(n, "style"), " ", ""))
@@ -758,8 +776,8 @@ func styled(n *html.Node, style document.Style) document.Style {
 		return style
 	}
 	hasDataMark := attr(n, "data-mark") != ""
-	if strings.Contains(css, "font-weight:bold") || strings.Contains(css, "font-weight:700") || strings.Contains(css, "font-weight:600") {
-		style.Bold = true
+	if bold, ok := fontWeight(n); ok {
+		style.Bold = bold
 	}
 	if strings.Contains(css, "font-style:italic") {
 		style.Italic = true
@@ -873,7 +891,9 @@ func (h *htmlImporter) walk(n *html.Node, style document.Style) {
 		}
 		return
 	case atom.B, atom.Strong:
-		style.Bold = true
+		if bold, ok := fontWeight(n); !ok || bold {
+			style.Bold = true
+		}
 	case atom.I, atom.Em, atom.Cite, atom.Var, atom.Dfn:
 		style.Italic = true
 	case atom.Sup:
@@ -1187,6 +1207,11 @@ func (h *htmlImporter) walk(n *html.Node, style document.Style) {
 		h.flush()
 		if h.embedImages {
 			h.emitTableCaption(n, style)
+		}
+		if cell := layoutCell(n); cell != nil {
+			h.children(cell, style)
+			h.flush()
+			return
 		}
 		if t := h.tableOf(n, false); t != nil {
 			h.appendBlock(t)
@@ -1646,11 +1671,11 @@ func (h *htmlImporter) tableOf(n *html.Node, exactWhitespace bool) *document.Blo
 				inner.children(td, cellStyle)
 				inner.flush()
 				var runs []document.Run
-				for i, b := range inner.blocks {
+				for i, line := range cellLines(inner.blocks) {
 					if i > 0 {
 						runs = append(runs, document.Run{Text: "\n"})
 					}
-					runs = append(runs, b.Runs...)
+					runs = append(runs, line...)
 				}
 				if runs = document.Compact(runs); len(runs) > 0 {
 					cell.Runs = runs
@@ -1752,6 +1777,62 @@ func (h *htmlImporter) tableOf(n *html.Node, exactWhitespace bool) *document.Blo
 		normalizeSimpleTableAlignment(table)
 	}
 	return table
+}
+
+// cellLines are the lines of the blocks in a cell, which holds text only: a
+// block has one, and a table in the cell one for each row.
+func cellLines(blocks []*document.Block) (lines [][]document.Run) {
+	for _, b := range blocks {
+		switch {
+		case b.Kind == "table":
+			for _, row := range b.Children {
+				var line []document.Run
+				for _, cell := range row.Children {
+					if cell.Text() == "" {
+						continue
+					}
+					if len(line) > 0 {
+						line = append(line, document.Run{Text: " "})
+					}
+					line = append(line, cell.Runs...)
+				}
+				lines = append(lines, line)
+			}
+		case len(b.Children) > 0:
+			lines = append(lines, cellLines(b.Children)...)
+		default:
+			lines = append(lines, b.Runs)
+		}
+	}
+	return lines
+}
+
+// layoutCell is the cell of a table that has no other and holds a table, as
+// mails and older pages place their text on the page.
+func layoutCell(table *html.Node) *html.Node {
+	var cell *html.Node
+	cells, nested := 0, false
+	var walk func(n *html.Node, inCell bool)
+	walk = func(n *html.Node, inCell bool) {
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			switch c.DataAtom {
+			case atom.Table:
+				nested = nested || inCell
+				continue
+			case atom.Td, atom.Th:
+				cell = c
+				cells++
+				walk(c, true)
+				continue
+			}
+			walk(c, inCell)
+		}
+	}
+	walk(table, false)
+	if cells != 1 || !nested {
+		return nil
+	}
+	return cell
 }
 
 // normalizeSimpleTableAlignment propagates a uniform body-column alignment
