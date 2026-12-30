@@ -118,6 +118,37 @@ packet-beta
 	if !foundCont {
 		t.Fatalf("expected narrow 4-bit continuation tail to include (cont.)")
 	}
+
+	// Frontmatter inline YAML comments, blank value, YAML `no`, and 1500-byte Ethernet MTU frame.
+	srcYAML := `---
+config:
+  packet:
+    bitsPerRow: 16 # 半宽
+    showBits: no # 隐藏
+---
+packet-beta
+0-15: "Magic"
+16-31: "Length"
+`
+	dy, err := ParseAndLayout(srcYAML, nil)
+	if err != nil {
+		t.Fatalf("packet with YAML inline comment failed: %v", err)
+	}
+	for _, lb := range dy.Labels {
+		if lb.Text == "31" {
+			t.Errorf("expected showBits: no to hide bit index 31")
+		}
+	}
+
+	srcBlankCfg := "---\nconfig:\n  packet:\n    bitsPerRow:\n    showBits:\n---\npacket-beta\n0-15: \"Port\"\n"
+	if _, err := ParseAndLayout(srcBlankCfg, nil); err != nil {
+		t.Fatalf("packet with blank frontmatter config values should use defaults, got: %v", err)
+	}
+
+	srcMTU := "packet-beta\n0-159: \"Headers\"\n160-12159: \"Ethernet 1500B Payload\"\n"
+	if _, err := ParseAndLayout(srcMTU, nil); err != nil {
+		t.Fatalf("1500-byte Ethernet MTU packet should succeed within 512-row limit, got: %v", err)
+	}
 }
 
 func TestPacketErrorsPreserveLineNumbers(t *testing.T) {

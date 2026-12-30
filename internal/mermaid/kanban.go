@@ -63,6 +63,7 @@ func layoutKanban(rawBody string, baseLine int, fmTitle string, measure MeasureF
 		lineNo int
 	}
 	var lines []indLine
+	headerLine := baseLine
 	headerSeen := false
 	inAccDescr := false
 	for i := 0; i < len(rawLines); i++ {
@@ -74,6 +75,7 @@ func layoutKanban(rawBody string, baseLine int, fmTitle string, measure MeasureF
 		}
 		if !headerSeen {
 			headerSeen = true
+			headerLine = lineNo
 			continue // skip "kanban" header line
 		}
 		if inAccDescr {
@@ -178,7 +180,7 @@ func layoutKanban(rawBody string, baseLine int, fmTitle string, measure MeasureF
 	}
 
 	if len(cols) == 0 {
-		return Diagram{}, fmt.Errorf("line %d: kanban diagram has no columns", baseLine)
+		return Diagram{}, fmt.Errorf("line %d: kanban diagram has no columns", headerLine)
 	}
 
 	// Choose clean column width and wrap into multiple board rows when >= 6 columns.
@@ -635,8 +637,6 @@ var kbShapeDelims = [][2]string{
 	{"[[", "]]"},
 	{"[(", ")]"},
 	{"{{", "}}"},
-	{"[/", "/]"},
-	{"[\\", "\\]"},
 	{"[", "]"},
 	{"(", ")"},
 	{"{", "}"},
@@ -646,15 +646,16 @@ func parseKanbanShape(s string) (id, label string, err error) {
 	if s == "" {
 		return "", "", nil
 	}
-	// Only treat [, (, { as a Mermaid shape delimiter when preceded by an unquoted identifier without spaces.
 	if !strings.HasPrefix(s, "\"") && !strings.HasPrefix(s, "'") {
-		if pos := strings.IndexAny(s, "[({"); pos >= 0 && !strings.ContainsAny(s[:pos], " \t") {
+		// Support Mermaid bang `id))text((` and cloud `id)text(` shapes before scanning `[({`.
+		if pos := strings.IndexByte(s, ')'); pos >= 0 && !strings.ContainsAny(s[:pos], " \t[({") {
 			rest := s[pos:]
-			for _, d := range kbShapeDelims {
-				if strings.HasPrefix(rest, d[0]) {
-					if !strings.HasSuffix(rest, d[1]) || len(rest) < len(d[0])+len(d[1]) {
-						return "", "", fmt.Errorf("unclosed bracket in %q", s)
-					}
+			strictBang := strings.HasPrefix(rest, "))")
+			for _, d := range [][2]string{{"))", "(("}, {")", "("}} {
+				if strictBang && len(d[0]) == 1 {
+					break
+				}
+				if strings.HasPrefix(rest, d[0]) && strings.HasSuffix(rest, d[1]) && len(rest) >= len(d[0])+len(d[1]) {
 					id = strings.TrimSpace(s[:pos])
 					inner := rest[len(d[0]) : len(rest)-len(d[1])]
 					label = unwrapKanbanMarkdownText(inner)
@@ -664,6 +665,29 @@ func parseKanbanShape(s string) (id, label string, err error) {
 					return id, label, nil
 				}
 			}
+		}
+		// Only treat [, (, { as a Mermaid shape delimiter when preceded by an unquoted identifier without spaces.
+		if pos := strings.IndexAny(s, "[({"); pos >= 0 && !strings.ContainsAny(s[:pos], " \t") {
+			rest := s[pos:]
+			strictDouble := strings.HasPrefix(rest, "((") || strings.HasPrefix(rest, "{{")
+			for _, d := range kbShapeDelims {
+				if !strings.HasPrefix(rest, d[0]) {
+					continue
+				}
+				if strictDouble && len(d[0]) == 1 {
+					break
+				}
+				if strings.HasSuffix(rest, d[1]) && len(rest) >= len(d[0])+len(d[1]) {
+					id = strings.TrimSpace(s[:pos])
+					inner := rest[len(d[0]) : len(rest)-len(d[1])]
+					label = unwrapKanbanMarkdownText(inner)
+					if id == "" {
+						id = label
+					}
+					return id, label, nil
+				}
+			}
+			return "", "", fmt.Errorf("unclosed bracket in %q", s)
 		}
 	}
 	label = unwrapKanbanMarkdownText(s)

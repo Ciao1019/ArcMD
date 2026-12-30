@@ -117,6 +117,8 @@ func TestRadarErrorsPreserveOriginalLineNumbers(t *testing.T) {
 		{"no_curves", "radar-beta\n  axis a, b, c\n", "line 1: radar diagram has no curves"},
 		{"count_mismatch", "\nradar-beta\n  axis a, b, c\n  curve c1{1, 2}\n", "line 4:"},
 		{"unknown_axis", "radar-beta\n  axis a, b, c\n  curve c1{a: 1, z: 2}\n", "line 3:"},
+		{"multiline_unknown_axis", "radar-beta\n  axis a, b, c\n  curve c1{\n    a: 1\n    z: 2\n    c: 3\n  }\n", "line 5: curve \"c1\" references unknown axis \"z\""},
+		{"multiline_bad_number", "radar-beta\n  axis a, b, c\n  curve c1{\n    10,\n    x,\n    30\n  }\n", "line 5: invalid curve value \"x\""},
 		{"missing_named_axis", "radar-beta\n  axis a, b, c, d\n  curve c1{a: 1, b: 2}\n", "line 3: curve \"c1\" missing value for axis \"c\""},
 		{"unclosed_multiline_curve", "radar-beta\n  axis a, b, c\n  curve c1{\n    1, 2, 3\n  max 100\n", "line 3: unclosed curve block"},
 		{"min_ge_max", "radar-beta\n  axis a, b, c\n  curve c1{10, 20, 30}\n  min 50\n  max 20\n", "line 5: radar min"},

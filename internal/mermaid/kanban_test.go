@@ -92,10 +92,16 @@ func TestKanbanMultilineCommaFreeApostropheShapesAndTones(t *testing.T) {
       priority: 'Very High'
     }
     t2[含撇号负责人]@{ assigned: O'Brien, priority: High }
+    t2b[/api/login 返回 500]@{ ticket: X;1, assigned: 张三; 李四, priority: High }
+    t2c[/a/]
+    t2d[(P0) 修复登录]
+    t2e[[前端] 修复登录]
   col2[Incomplete]
     t3((圆形任务))
     t4{{六边形任务}}
     t5([胶囊任务])
+    t5b)云朵卡片(
+    t5c))爆炸卡片((
     t6["` + "`支持 **粗体** 与 `code``" + `"]
     Fix bug (urgent)
   col3[阶段三]
@@ -107,7 +113,11 @@ func TestKanbanMultilineCommaFreeApostropheShapesAndTones(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseAndLayout kanban variants failed: %v", err)
 	}
-	wantLabels := []string{"ARC-703", "林川", "Very High", "O'Brien", "High", "圆形任务", "六边形任务", "胶囊任务", "支持 粗体 与 code", "Fix bug (urgent)"}
+	wantLabels := []string{
+		"ARC-703", "林川", "Very High", "O'Brien", "High",
+		"/api/login 返回 500", "X;1", "张三; 李四", "/a/", "(P0) 修复登录", "[前端] 修复登录",
+		"圆形任务", "六边形任务", "胶囊任务", "云朵卡片", "爆炸卡片", "支持 粗体 与 code", "Fix bug (urgent)",
+	}
 	for _, want := range wantLabels {
 		found := false
 		for _, lb := range d.Labels {
@@ -148,6 +158,7 @@ func TestKanbanErrors(t *testing.T) {
 		want string
 	}{
 		{"empty", "kanban\n", "line 1: kanban diagram has no columns"},
+		{"empty_with_leading_blanks_and_comment", "\n\n%% comment\nkanban\n", "line 4: kanban diagram has no columns"},
 		{"unclosed_meta_eof", "kanban\n  todo[Todo]\n    t1[Task]@{ ticket: 'A-1'\n", "line 3: unclosed kanban metadata"},
 		{"unclosed_meta_middle_with_meta", "kanban\n  a[待办]\n    t1[任务一]@{ ticket: \"A-1\"\n    t2[任务二]@{ ticket: \"A-2\" }\n    t3[任务三]\n", "line 3: unclosed kanban metadata"},
 		{"unclosed_meta_middle_plain", "kanban\n  a[待办]\n    t1[任务一]@{ ticket: \"A-1\"\n    t2[任务二]\n    t3[任务三]@{ ticket: \"A-3\" }\n", "line 3: unclosed kanban metadata"},

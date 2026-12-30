@@ -28,7 +28,7 @@ const (
 	pktBitIdxSize float32 = 9
 	pktMinRowH    float32 = 38
 	pktRowGap     float32 = 22
-	pktMaxRows    int     = 256
+	pktMaxRows    int     = 512
 )
 
 // pktFieldTones cycles multi-bit fields across distinct tones while reserving
@@ -53,12 +53,37 @@ func parsePacketBitsPerRow(val string, lineNo int) (int, error) {
 	return n, nil
 }
 
+func stripYAMLInlineComment(s string) string {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if (c == '"' || c == '\'') && (i == 0 || isQuoteBoundary(s[i-1])) {
+			quote = c
+			continue
+		}
+		if c == '#' && (i == 0 || s[i-1] == ' ' || s[i-1] == '\t') {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
 func parsePacketShowBits(val string, lineNo int) (bool, error) {
 	clean := strings.ToLower(strings.TrimSpace(unquoteMermaidText(strings.TrimSpace(val))))
 	switch clean {
-	case "true":
+	case "true", "yes":
 		return true, nil
-	case "false":
+	case "false", "no":
 		return false, nil
 	default:
 		return false, fmt.Errorf("line %d: invalid showBits %q (expected true or false)", lineNo, clean)
@@ -112,14 +137,20 @@ func extractPacketConfig(src string) (pktConfig, error) {
 				t := strings.TrimSpace(ln)
 				low := strings.ToLower(t)
 				if strings.HasPrefix(low, "bitsperrow:") {
-					val := strings.TrimSpace(t[len("bitsperrow:"):])
+					val := stripYAMLInlineComment(t[len("bitsperrow:"):])
+					if val == "" {
+						continue
+					}
 					n, err := parsePacketBitsPerRow(val, lineNo)
 					if err != nil {
 						return cfg, err
 					}
 					cfg.bitsPerRow = n
 				} else if strings.HasPrefix(low, "showbits:") {
-					val := strings.TrimSpace(t[len("showbits:"):])
+					val := stripYAMLInlineComment(t[len("showbits:"):])
+					if val == "" {
+						continue
+					}
 					b, err := parsePacketShowBits(val, lineNo)
 					if err != nil {
 						return cfg, err

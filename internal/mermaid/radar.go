@@ -16,17 +16,18 @@ type radarAxis struct {
 }
 
 type radarCurve struct {
-	id      string
-	label   string
-	tone    uint8
-	vals    []float64
-	named   map[string]float64
-	isNamed bool
-	lineNo  int
-	legW    float32
-	legH    float32
-	legX    float32
-	legY    float32
+	id        string
+	label     string
+	tone      uint8
+	vals      []float64
+	named     map[string]float64
+	namedLine map[string]int
+	isNamed   bool
+	lineNo    int
+	legW      float32
+	legH      float32
+	legX      float32
+	legY      float32
 }
 
 const (
@@ -120,8 +121,9 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 			continue
 		case strings.HasPrefix(low, "curve") && (len(t) == 5 || t[5] == ' ' || t[5] == '\t'):
 			rest := strings.TrimSpace(t[5:])
-			// Join multi-line curve blocks: `curve x{\n 1, 2, 3\n}` or named lines.
+			// Join multi-line curve blocks while preserving exact newline offsets for error reporting.
 			if depth := radarBraceDelta(rest); depth > 0 {
+				prevLine := lineNo
 				for j := idx + 1; j < len(cleanLines); j++ {
 					part := strings.TrimSpace(cleanLines[j])
 					if part == "" {
@@ -130,12 +132,13 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 					if isRadarTopKeyword(part) {
 						return Diagram{}, fmt.Errorf("line %d: unclosed curve block", lineNo)
 					}
-					if rest != "" && !strings.HasSuffix(rest, "{") && !strings.HasSuffix(rest, ",") &&
-						!strings.HasPrefix(part, "}") && !strings.HasPrefix(part, ",") {
-						rest += ", " + part
-					} else {
-						rest += " " + part
+					partLine := j + 1
+					if j < len(lineNos) {
+						partLine = lineNos[j]
 					}
+					gap := max(1, partLine-prevLine)
+					rest += strings.Repeat("\n", gap) + part
+					prevLine = partLine
 					depth += radarBraceDelta(part)
 					if depth <= 0 {
 						idx = j
@@ -148,7 +151,7 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 			}
 			parsed, err := parseRadarCurves(rest, lineNo)
 			if err != nil {
-				return Diagram{}, fmt.Errorf("line %d: %w", lineNo, err)
+				return Diagram{}, err
 			}
 			curves = append(curves, parsed...)
 			continue
@@ -225,7 +228,11 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 			c.vals = make([]float64, len(axes))
 			for k := range c.named {
 				if _, ok := axisByID[k]; !ok {
-					return Diagram{}, fmt.Errorf("line %d: curve %q references unknown axis %q", c.lineNo, c.id, k)
+					errLine := c.lineNo
+					if ln, has := c.namedLine[k]; has {
+						errLine = ln
+					}
+					return Diagram{}, fmt.Errorf("line %d: curve %q references unknown axis %q", errLine, c.id, k)
 				}
 			}
 			for ai, ax := range axes {
@@ -485,20 +492,35 @@ func layoutRadar(cleanLines []string, lineNos []int, fmTitle string, measure Mea
 		}
 	}
 
-	// 4. Numeric tick labels along top spoke (no opaque pill so curves and vertex dots stay unbroken).
+	// 4. Numeric tick labels along top spoke with a compact translucent paper halo so
+	// crossed data curves stay softly continuous while tick digits remain crisp and clear.
 	for k := 1; k <= ticks; k++ {
 		val := scaleMin + span*float64(k)/float64(ticks)
 		txt := formatRadarNum(val)
 		tw, th := measure(txt, radarTickSize, false)
-		y := cy - R*float32(k)/float32(ticks) - th/2
+		padX := float32(2.5)
+		padY := float32(0.5)
+		pillX := cx + 5.5
+		pillY := cy - R*float32(k)/float32(ticks) - th/2 - padY
+		pillW := tw + 2*padX
+		pillH := th + 2*padY
+		d.Ops = append(d.Ops, DrawOp{
+			X:      pillX,
+			Y:      pillY,
+			W:      pillW,
+			H:      pillH,
+			Radius: 3,
+			Fill:   Ink{Kind: InkPaper},
+			Alpha:  0.76,
+		})
 		d.Labels = append(d.Labels, LabelOp{
 			Text:  txt,
-			X:     cx + 7,
-			Y:     y,
-			W:     tw + 2,
+			X:     pillX,
+			Y:     pillY + padY,
+			W:     pillW,
 			H:     th,
 			Size:  radarTickSize,
-			Align: -1,
+			Align: 0,
 			Ink:   Ink{Kind: InkMuted},
 		})
 	}
@@ -613,11 +635,31 @@ func splitTopLevelComma(s string) []string {
 	return splitTopLevelDelim(s, false)
 }
 
+type delimPart struct {
+	text  string
+	start int
+}
+
 func splitTopLevelDelim(s string, splitNewline bool) []string {
-	var parts []string
+	raw := splitTopLevelDelimParts(s, splitNewline)
+	out := make([]string, len(raw))
+	for i, p := range raw {
+		out[i] = p.text
+	}
+	return out
+}
+
+func splitTopLevelDelimParts(s string, splitNewline bool) []delimPart {
+	var parts []delimPart
 	start := 0
 	var quote byte
 	depthBrack, depthBrace := 0, 0
+	addPart := func(from, to int) {
+		seg := s[from:to]
+		lead := len(seg) - len(strings.TrimLeft(seg, " \t\r\n"))
+		trimmed := strings.TrimSpace(seg)
+		parts = append(parts, delimPart{text: trimmed, start: from + lead})
+	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if quote != 0 {
@@ -649,17 +691,17 @@ func splitTopLevelDelim(s string, splitNewline bool) []string {
 			}
 		case ',':
 			if depthBrack == 0 && depthBrace == 0 {
-				parts = append(parts, strings.TrimSpace(s[start:i]))
+				addPart(start, i)
 				start = i + 1
 			}
-		case '\n', ';':
+		case '\n':
 			if splitNewline && depthBrack == 0 && depthBrace == 0 {
-				parts = append(parts, strings.TrimSpace(s[start:i]))
+				addPart(start, i)
 				start = i + 1
 			}
 		}
 	}
-	parts = append(parts, strings.TrimSpace(s[start:]))
+	addPart(start, len(s))
 	return parts
 }
 
@@ -710,69 +752,76 @@ func parseRadarAxes(rest string) ([][2]string, error) {
 
 func parseRadarCurves(rest string, lineNo int) ([]*radarCurve, error) {
 	if strings.TrimSpace(rest) == "" {
-		return nil, errors.New("curve statement requires a curve definition")
+		return nil, fmt.Errorf("line %d: curve statement requires a curve definition", lineNo)
 	}
-	items := splitTopLevelComma(rest)
+	items := splitTopLevelDelimParts(rest, false)
 	var out []*radarCurve
-	for _, it := range items {
+	for _, item := range items {
+		it := item.text
 		if it == "" {
 			continue
 		}
+		itemLine := lineNo + strings.Count(rest[:item.start], "\n")
 		lb := strings.IndexByte(it, '{')
 		rb := strings.LastIndexByte(it, '}')
 		if lb < 0 || rb < lb {
-			return nil, fmt.Errorf("curve %q missing {values}", it)
+			return nil, fmt.Errorf("line %d: curve %q missing {values}", itemLine, it)
 		}
 		if strings.TrimSpace(it[rb+1:]) != "" {
-			return nil, fmt.Errorf("unexpected trailing text in curve %q", it)
+			return nil, fmt.Errorf("line %d: unexpected trailing text in curve %q", itemLine, it)
 		}
 		id, label, err := parseRadarIDLabel(strings.TrimSpace(it[:lb]))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("line %d: %w", itemLine, err)
 		}
 		if label == "" {
 			label = id
 		}
-		body := strings.TrimSpace(it[lb+1 : rb])
-		if body == "" {
-			return nil, fmt.Errorf("curve %q has no values", id)
+		bodyOffset := item.start + lb + 1
+		body := it[lb+1 : rb]
+		if strings.TrimSpace(body) == "" {
+			return nil, fmt.Errorf("line %d: curve %q has no values", itemLine, id)
 		}
-		entries := splitTopLevelComma(body)
-		c := &radarCurve{id: id, label: label, lineNo: lineNo}
+		entries := splitTopLevelDelimParts(body, true)
+		c := &radarCurve{id: id, label: label, lineNo: itemLine}
 		sawNamed, sawPos := false, false
-		for _, e := range entries {
+		for _, ep := range entries {
+			e := ep.text
 			if e == "" {
 				continue
 			}
+			entryLine := lineNo + strings.Count(rest[:bodyOffset+ep.start], "\n")
 			if colon := strings.IndexByte(e, ':'); colon >= 0 {
 				sawNamed = true
 				k := unquoteMermaidText(strings.TrimSpace(e[:colon]))
 				vs := strings.TrimSpace(e[colon+1:])
 				v, err := strconv.ParseFloat(vs, 64)
 				if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-					return nil, fmt.Errorf("invalid curve value %q", vs)
+					return nil, fmt.Errorf("line %d: invalid curve value %q", entryLine, vs)
 				}
 				if c.named == nil {
 					c.named = make(map[string]float64)
+					c.namedLine = make(map[string]int)
 				}
 				c.named[k] = v
+				c.namedLine[k] = entryLine
 			} else {
 				sawPos = true
 				v, err := strconv.ParseFloat(strings.TrimSpace(e), 64)
 				if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-					return nil, fmt.Errorf("invalid curve value %q", e)
+					return nil, fmt.Errorf("line %d: invalid curve value %q", entryLine, e)
 				}
 				c.vals = append(c.vals, v)
 			}
 		}
 		if sawNamed && sawPos {
-			return nil, fmt.Errorf("curve %q mixes positional and named values", id)
+			return nil, fmt.Errorf("line %d: curve %q mixes positional and named values", itemLine, id)
 		}
 		c.isNamed = sawNamed
 		out = append(out, c)
 	}
 	if len(out) == 0 {
-		return nil, errors.New("curve statement requires a curve definition")
+		return nil, fmt.Errorf("line %d: curve statement requires a curve definition", lineNo)
 	}
 	return out, nil
 }
