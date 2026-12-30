@@ -7,7 +7,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
-	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -274,23 +273,23 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 	themedOverlay(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).PassThrough(true).OnPressOutside(func() { e.dismissWebHover() }).Children(func() {
 			if st.bar {
-				controls := float32(196)
-				if st.readonly {
-					controls = 40
-				} else if w.pdf {
-					controls -= 28 // No edit button or gap.
-				}
-				// Shorten the address before pushing the actions into the document gutter.
-				left := max(st.left, min(st.textLeft, anchor.X))
-				name, copyLabel := w.url, i18n.T("复制链接地址")
-				addressWidth := float32(206)
+				const pdfCopyWidth = 72
+				var width, addressWidth float32
 				if w.pdf {
-					name, copyLabel = pdfFileName(w.url), i18n.T("复制 PDF")
-					textWidth, _ := textlayout.ShapeText(name, s.Of(s.Font("system-ui"), s.FontSize(13)), 0).Size()
-					addressWidth = min(320, textWidth+36) // File icon, gap and padding.
+					width = pdfCopyWidth + 12 // Copy button and panel padding.
+					if !st.readonly {
+						width += 9 + 112 // Divider with gaps and view picker.
+					}
+				} else {
+					controls := float32(196)
+					if st.readonly {
+						controls = 40
+					}
+					// Shorten the address before pushing the actions into the document gutter.
+					left := max(st.left, min(st.textLeft, anchor.X))
+					addressWidth = min(206, max(0, st.right-left-controls-4))
+					width = controls + addressWidth + 4
 				}
-				addressWidth = min(addressWidth, max(0, st.right-left-controls-4))
-				width := controls + addressWidth + 4
 				// Align to the link start, centering only within wider links and cards.
 				x, y := clamp(anchor.X+max(0, (anchor.W-width)/2), width), anchor.Y-44
 				if y < 8 {
@@ -301,13 +300,9 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 				bar.OnHover(func(in bool) { e.web.hover.over = in; e.updateAfter(0) })
 				bar.Children(func() {
 					if addressWidth > 0 {
-						address := ui.ButtonBase().Key("web-address").Label(name).KeepFocus().Style(s.Width(addressWidth), s.Height(26), s.Padding(0, 6), s.Align(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
+						address := ui.ButtonBase().Key("web-address").Label(w.url).KeepFocus().Style(s.Width(addressWidth), s.Height(26), s.Padding(0, 6), s.Align(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
 						address.Children(func() {
-							if w.pdf {
-								ui.Icon(iconFileDoc).Style(s.FontSize(14), s.TextColor(pal.icon), s.Margin(0, 5, 0, 0))
-								address.Tooltip(name)
-							}
-							ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1), s.FontSize(13), s.TextColor(pal.text))
+							ui.Text(w.url).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1), s.FontSize(13), s.TextColor(pal.text))
 						})
 						address.OnClick(func() {
 							if _, _, ok := w.resolve(e); ok && e.openLink != nil {
@@ -316,7 +311,22 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 							}
 						})
 					}
-					markButton(e.page, "web-copy", iconCopy, copyLabel, false).Label(copyLabel).OnClick(func() {
+					action := func(key, label string) ui.Element {
+						return ui.ButtonBase().Key(key).Label(label).KeepFocus().Style(s.Height(26), s.Radius(7), s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
+					}
+					var copyButton ui.Element
+					if w.pdf {
+						copyLabel := i18n.T("复制")
+						copyButton = action("web-copy", copyLabel).Style(s.Width(pdfCopyWidth))
+						copyButton.Children(func() {
+							ui.Icon(iconCopy).Style(s.FontSize(15), s.TextColor(pal.icon))
+							ui.Text(copyLabel).Style(s.FontSize(13), s.TextColor(pal.text), s.NoWrap(true))
+						})
+					} else {
+						copyLabel := i18n.T("复制链接地址")
+						copyButton = markButton(e.page, "web-copy", iconCopy, copyLabel, false).Label(copyLabel)
+					}
+					copyButton.OnClick(func() {
 						if l, _, ok := w.resolve(e); ok {
 							if w.pdf {
 								e.copyPDF(l.Block, w.url)
@@ -347,7 +357,7 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 					if w.pdf {
 						modeLabel = i18n.T("切换 PDF 视图")
 					}
-					btn := ui.ButtonBase().Key("web-mode").Label(modeLabel).KeepFocus().Style(s.Grow(1), s.Height(26), s.Radius(7), s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
+					btn := action("web-mode", modeLabel).Style(s.Grow(1))
 					btn.Children(func() {
 						ui.Icon(current.icon()).Style(s.FontSize(15), s.TextColor(pal.icon))
 						ui.Text(current.label()).Style(s.FontSize(13), s.TextColor(pal.text), s.NoWrap(true))

@@ -275,10 +275,10 @@ paragraph, so converting a link cannot replace surrounding prose. Links and
 cards keep their destination in `Style.Link` and bypass web metadata loading.
 Preview dimensions belong to the image block and are omitted in link form.
 
-PDF cards and the toolbar show the filename from the destination. Switching
-views uses that filename as the label. Copy offers an ArcMD fragment and
-the filename as plain text. A single PDF drop or fragment
-paste opens the view picker. The host remembers the source of the most
+PDF cards and view conversions use the destination filename as the label.
+The toolbar offers copy and view selection. Copy provides an ArcMD fragment
+and the filename as plain text. A single PDF drop or fragment paste opens
+the view picker. The host remembers the source of the most
 recent PDF copy in memory, so pasting in another folder can rebase the
 reference and pasting across Spaces can use the destination's asset store.
 

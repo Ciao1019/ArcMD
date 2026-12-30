@@ -522,7 +522,7 @@ func TestPDFAttachmentDropAndPasteAcrossFolders(t *testing.T) {
 	tt.MoveTo(ui.Point{X: surface.X + r.X + 40, Y: surface.Y + r.Y + 35})
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()
-	if err := tt.Click("复制 PDF"); err != nil {
+	if err := tt.Click("复制"); err != nil {
 		t.Fatal(err, tt.Texts())
 	}
 	writePage(t, a, "Journal/Review.md", "# Review\n\nNotes\n")

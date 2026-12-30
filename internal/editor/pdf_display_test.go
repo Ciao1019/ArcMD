@@ -92,6 +92,18 @@ func TestPDFDisplayViews(t *testing.T) {
 	if loads != before {
 		t.Fatalf("PDF reloaded in link views %d -> %d", before, loads)
 	}
+	pt = hover()
+	webSnapshot(t, tt, "pdf-text-toolbar")
+	if _, ok := tt.Find("复制"); !ok || tt.HasExactText("report 26.pdf") {
+		t.Fatal(tt.Texts())
+	}
+	opened = ""
+	tt.ClickAt(pt)
+	tt.Frame()
+	if opened != raw {
+		t.Fatal("text did not open", opened)
+	}
+	tt.MoveTo(ui.Point{X: 5, Y: 5})
 	hover()
 	click("切换 PDF 视图")
 	click("预览视图")
@@ -251,7 +263,7 @@ func TestPDFAttachmentToolbarAndCopy(t *testing.T) {
 		tt.MoveTo(ui.Point{X: box.X + r.X + 30, Y: box.Y + r.Y + 24})
 		tt.Advance(450 * time.Millisecond)
 		tt.Frame()
-		if !tt.HasText(file) || tt.HasText(raw) || tt.HasText("编辑链接") || tt.HasText("复制链接地址") {
+		if tt.HasText(file) || tt.HasText(raw) || tt.HasText("编辑链接") || tt.HasText("复制链接地址") {
 			t.Fatal(tt.Texts())
 		}
 	}
@@ -277,7 +289,19 @@ func TestPDFAttachmentToolbarAndCopy(t *testing.T) {
 			t.Fatalf("unexpected PDF toolbar action %q", label)
 		}
 	}
-	click("复制 PDF")
+	copyBtn, ok := tt.Find("复制")
+	mode, hasMode := tt.Find("切换 PDF 视图")
+	if !ok || !hasMode || copyBtn.W < 48 || copyBtn.X+copyBtn.W > mode.X {
+		t.Fatalf("expected a labeled copy button beside the view picker: %+v, %+v", copyBtn, mode)
+	}
+	tt.MoveTo(ui.Point{X: copyBtn.X + copyBtn.W/2, Y: copyBtn.Y + copyBtn.H/2})
+	tt.Advance(time.Second)
+	tt.Frame()
+	if tt.HasExactText("复制 PDF") {
+		t.Fatal("unexpected PDF copy tooltip")
+	}
+	webSnapshot(t, tt, "pdf-copy-hover")
+	click("复制")
 	if b.Text() != "工作概况" || !isWebCard(b) || b.Runs[0].Style.Link != raw {
 		t.Fatal("copy changed the original card", ExportMarkdown(e.Doc))
 	}
