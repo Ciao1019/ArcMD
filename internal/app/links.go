@@ -130,11 +130,25 @@ func (a *App) openWiki(name string) {
 		a.openAnywhere(sp.ID, rel)
 		return
 	}
+	if sp, rel, ok := a.findNamed(madeName(name)); ok {
+		a.openAnywhere(sp.ID, rel)
+		return
+	}
 	if strings.ContainsAny(name, `/\`) {
 		a.notify("找不到文档「%s」。", name)
 		return
 	}
 	a.newDocNamed(a.currentDir(), name)
+}
+
+// madeName is the name of the file that a link to name makes when there is no
+// document for it: [[What is Go?]] makes "What is Go-". It is empty for a path,
+// which makes none.
+func madeName(name string) string {
+	if strings.ContainsAny(name, `/\`) {
+		return ""
+	}
+	return vault.SanitizeName(name)
 }
 
 // newDocNamed makes a document titled name in the folder dir of the active

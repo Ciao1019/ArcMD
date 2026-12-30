@@ -115,7 +115,11 @@ func (a *App) openWikiFromBoard(d *document, name string, split bool) {
 	if d == nil {
 		return
 	}
-	if sp, rel, ok := a.findWiki(d.space.ID, d.rel, name); ok {
+	sp, rel, ok := a.findWiki(d.space.ID, d.rel, name)
+	if !ok {
+		sp, rel, ok = a.findWiki(d.space.ID, d.rel, madeName(name))
+	}
+	if ok {
 		if split {
 			a.openSplit(sp, rel, false, false)
 		} else {
