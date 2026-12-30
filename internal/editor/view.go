@@ -1749,18 +1749,11 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					var web webTarget
 					var anchor ui.Rect
+					var hoveredLink, hoveredWiki bool
 					if inside && !e.dragging && !e.dragActive && !e.printing {
 						web, anchor = e.webAt(px, py)
-					}
-					hoveredLink := web.id != ""
-					if inside && !hoveredLink {
-						if e.ReadOnly && e.directLinks {
-							if span, ok := e.linkAtPoint(px, py, false); ok && safeLinkURL(span.url) {
-								hoveredLink = true
-							}
-						} else if obj, _, ok := e.inlineImageAtPoint(px, py); ok && safeLinkURL(obj.imageLink) {
-							hoveredLink = true
-						}
+						hoveredWiki = (o.PreviewWiki != nil || e.openWiki != nil) && e.wikiAtPoint(px, py) != ""
+						hoveredLink = web.id != "" || hoveredWiki || e.hoveredInlineLink(px, py)
 					}
 					_, hoveredEndParagraph := e.hoveredEndParagraph()
 					_, hoveredFold := e.foldControlAt(px, py)
@@ -1826,7 +1819,7 @@ func View(e *Editor, o Options) ui.Element {
 						prevBadge != hoveredCommentBadge ||
 						prevCommentHover != hoveredCommentID ||
 						(e.bookmarks.toggle != nil && prevBookmark != e.hoveredBookmarkID()) ||
-						(o.PreviewWiki != nil && (e.wikiHover.open || e.wikiHover.name != "" || (inside && e.wikiAtPoint(px, py) != "")))
+						(o.PreviewWiki != nil && (e.wikiHover.open || e.wikiHover.name != "" || hoveredWiki))
 				}
 				services := c
 

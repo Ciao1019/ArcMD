@@ -391,11 +391,26 @@ func TestFootnoteClickReturnAndScripts(t *testing.T) {
 	r := e.rows[0]
 	o := r.layout.objects[0]
 	b, _ := tt.Find("文档")
-	tt.ClickAt(ui.Point{X: b.X + r.x + o.rect.X + 2, Y: b.Y + r.y + o.rect.Y + 2})
+	ref := ui.Point{X: b.X + r.x + o.rect.X + 2, Y: b.Y + r.y + o.rect.Y + 2}
+	tt.MoveTo(ref)
+	tt.Frame()
+	if tt.Cursor() != style.CursorPointer || e.noteHasReturn {
+		t.Errorf("hovering the reference: cursor=%v return=%v", tt.Cursor(), e.noteHasReturn)
+	}
+	tt.ClickAt(ref)
+	tt.Frame()
 	if e.LeafAt(e.Caret).Block.Kind != "footnote" {
 		t.Fatal("click did not jump")
 	}
-	if !e.ReturnFootnote() || e.Caret != 4 {
+	note := e.rowAt(e.Caret)
+	back := ui.Point{X: b.X + note.rect.X + 4, Y: b.Y + note.y + 8}
+	tt.MoveTo(back)
+	tt.Frame()
+	if tt.Cursor() != style.CursorPointer || !e.noteHasReturn {
+		t.Errorf("hovering the return arrow: cursor=%v return=%v", tt.Cursor(), e.noteHasReturn)
+	}
+	tt.ClickAt(back)
+	if e.noteHasReturn || e.Caret != 4 {
 		t.Fatal("return lost originating reference", e.Caret)
 	}
 	md := ExportMarkdown(e.Doc)
@@ -525,6 +540,76 @@ func TestLinkPopoverEditsWholeStyledLink(t *testing.T) {
 	}
 }
 
+func TestInlineLinkCursor(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		want   style.CursorShape
+	}{
+		{"[archive.zip](assets/archive.zip)", style.CursorPointer},
+		{"[附件](assets/report.pdf)", style.CursorPointer},
+		{"[笔记](guide/setup.md)", style.CursorPointer},
+		{"[章节](#section)", style.CursorPointer},
+		{"[邮件](mailto:user@example.org)", style.CursorPointer},
+		{"[电话](tel:123456)", style.CursorPointer},
+		{"[网站](https://example.org)", style.CursorPointer},
+		{"[[03 空间与文件]]", style.CursorPointer},
+		{"#示例标签", style.CursorPointer},
+		{"archive.zip", style.CursorText},
+		{"`[[Example]]`", style.CursorText},
+		{"\\#escaped", style.CursorText},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			e, tt := newTester(tc.source)
+			open := func(target string) { t.Fatalf("hover opened %q", target) }
+			changeOptions(e, func(o *Options) { o.OpenLink, o.OpenWiki, o.OpenTag = open, open, open })
+			focus(e, tt)
+			before := e.Selection()
+			b, _ := tt.Find("文档")
+			r := e.rows[0]
+			box := r.layout.SelectionRects(ui.TextInputRange{End: r.leaf.End - r.leaf.Start})[0]
+			p := ui.Point{X: b.X + r.x + box.X + box.W/2, Y: b.Y + r.y + box.Y + box.H/2}
+			tt.MoveTo(p)
+			tt.Frame()
+			if got := tt.Cursor(); got != tc.want {
+				t.Errorf("cursor=%v, want %v", got, tc.want)
+			}
+			p.X += box.W/2 + 25
+			tt.MoveTo(p)
+			tt.Frame()
+			if tt.Cursor() != style.CursorText || e.linkOpen || e.Selection() != before {
+				t.Fatalf("after hover: cursor=%v popover=%v selection=%v", tt.Cursor(), e.linkOpen, e.Selection())
+			}
+		})
+	}
+}
+
+func TestAttachmentCursorDuringSelection(t *testing.T) {
+	e, tt := newTester("下载 [archive.zip](assets/archive.zip) 文件")
+	focus(e, tt)
+	b, _ := tt.Find("文档")
+	point := func(at int) ui.Point {
+		r, _, _ := e.BoundsForRange(ui.TextInputRange{Start: at, End: at})
+		return ui.Point{X: b.X + r.X, Y: b.Y + r.Y + r.H/2}
+	}
+	link := point(7)
+	tt.MoveTo(link)
+	tt.Frame()
+	if tt.Cursor() != style.CursorPointer || e.web.hover.target.id != "" {
+		t.Fatal("attachment should show a pointer without a web toolbar")
+	}
+	tt.Press(point(1), 0)
+	tt.MoveTo(link)
+	tt.Frame()
+	if tt.Cursor() != style.CursorText || e.Anchor == e.Caret {
+		t.Fatal("dragging into the attachment should select text with a text cursor")
+	}
+	tt.Release(link)
+	tt.Frame()
+	if e.linkOpen || e.Anchor == e.Caret {
+		t.Fatal("dragging into the attachment opened the link or lost the selection")
+	}
+}
+
 func TestWikiHoverDelayAndDismissal(t *testing.T) {
 	e := New("Read [[Target]] here.")
 	calls := 0
@@ -539,6 +624,9 @@ func TestWikiHoverDelayAndDismissal(t *testing.T) {
 	tt.Frame()
 	if calls != 0 {
 		t.Fatal("loaded before hover delay")
+	}
+	if tt.Cursor() != style.CursorPointer {
+		t.Error("missing pointer before the preview opens")
 	}
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
