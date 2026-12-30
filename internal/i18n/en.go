@@ -2,6 +2,20 @@ package i18n
 
 // en translates the interface's messages into English, by their Chinese.
 var en = map[string]string{
+	"文档工具":   "Document Tools",
+	"版本管理":   "Versions",
+	"外观与页面":  "Appearance and Page",
+	"显示方式":   "View Modes",
+	"常用内容":   "Common Content",
+	"内容布局":   "Content Layout",
+	"公式与绘图":  "Math and Drawing",
+	"排版":     "Formatting",
+	"文字格式":   "Text Formatting",
+	"段落与编号":  "Paragraphs and Numbering",
+	"格式":     "Format",
+	"页面显示":   "Page Display",
+	"多级列表编号": "Hierarchical List Numbering",
+
 	"随机表情": "Random emoji",
 	"最近使用": "Recent",
 	"未获取到网页标题，可编辑链接文字": "No page title found. You can edit the link text.",
