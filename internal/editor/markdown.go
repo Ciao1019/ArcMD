@@ -1161,11 +1161,13 @@ func splitFloatingImageParagraph(in []parser.Inline, inSrc string, indent int, n
 	if nextIdx == 0 || (align != "left" && align != "right") || nextIdx >= len(in) {
 		return nil
 	}
-	runs, comments, _ := importRunsAndCommentsWithBreak(in[nextIdx:], inSrc, document.Style{}, "\u2028")
+	runs, comments, hashes := importRunsAndCommentsWithBreak(in[nextIdx:], inSrc, document.Style{}, "\u2028")
+	size := runsSize(runs)
 	runs, comments = trimLeadingSpaceAndBreaks(runs, comments)
 	if len(runs) == 0 && len(comments) == 0 {
 		return nil
 	}
+	hashes = appendEscapes(nil, hashes, runsSize(runs)-size)
 	imgBlock := inlineImageToBlock(img, align, "")
 	imgBlock.ID = nextID()
 	imgBlock.Indent = indent
@@ -1176,11 +1178,12 @@ func splitFloatingImageParagraph(in []parser.Inline, inSrc string, indent int, n
 		runs = []document.Run{{Text: ""}}
 	}
 	para := &document.Block{
-		ID:       nextID(),
-		Kind:     "paragraph",
-		Indent:   indent,
-		Runs:     runs,
-		Comments: comments,
+		ID:              nextID(),
+		Kind:            "paragraph",
+		Indent:          indent,
+		Runs:            runs,
+		Comments:        comments,
+		MarkdownEscapes: hashes,
 	}
 	return []*document.Block{imgBlock, para}
 }
@@ -5244,6 +5247,14 @@ func alertBlocks(children []*document.Block, alert *document.Block) []*document.
 		}
 	}
 	return children
+}
+
+// runsSize is the length of the text of runs in bytes.
+func runsSize(runs []document.Run) (n int) {
+	for _, run := range runs {
+		n += len(run.Text)
+	}
+	return n
 }
 
 // appendEscapes appends offsets moved by delta to escapes, without those that

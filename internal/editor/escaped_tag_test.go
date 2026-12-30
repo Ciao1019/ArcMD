@@ -85,6 +85,7 @@ func TestEscapedHashKeepsBackslashWhenEdited(t *testing.T) {
 		"> [!TIP]\n> <span data-emoji=\"🚀\"></span>begin **bold** \\#abc end",
 		"Text[^1].\n\n[^1]: begin \\#abc end",
 		"| begin | x |\n| --- | --- |\n| a \\#abc | **b** \\#def |",
+		`<img src="a.png" align="left">  begin \#abc end`,
 	} {
 		e, _ := newTester(source)
 		if got := shownTags(e); len(got) != 0 {
@@ -105,6 +106,16 @@ func TestEscapedHashKeepsBackslashWhenEdited(t *testing.T) {
 		if tags := shownTags(opened); len(tags) != 0 || opened.Text() != e.Text() {
 			t.Errorf("%q is read as %q with the tags %q", got, opened.Text(), tags)
 		}
+	}
+}
+
+// The page and the index agree on a # written as an entity.
+func TestHashAsEntityIsNoTag(t *testing.T) {
+	const source = "one &#35;abc two &#x23;def #tag"
+	e, _ := newTester(source)
+	text, _, spans := ExtractMarkdownTextAndCodeSpans(source)
+	if page, index := shownTags(e), wiki.TagNamesExcluding(text, spans); !slices.Equal(page, []string{"tag"}) || !slices.Equal(index, page) {
+		t.Errorf("the page has the tags %q, the index %q", page, index)
 	}
 }
 

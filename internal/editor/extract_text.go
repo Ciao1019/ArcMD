@@ -621,6 +621,19 @@ func VisitMarkdownLineLinks(line string, visit func(start, end int, href string)
 	}
 }
 
+// skipEscapedHashes adds the escaped # that b ends with, and those that follow it
+// at s[i:], to the spans without tags. It returns the index after them.
+func skipEscapedHashes(b *strings.Builder, s string, i int, lineSpans *[][2]int) int {
+	start := b.Len() - 1
+	for ; i < len(s) && s[i] == '#'; i++ {
+		b.WriteByte('#')
+	}
+	if lineSpans != nil {
+		*lineSpans = appendCodeSpan(*lineSpans, start, b.Len())
+	}
+	return i
+}
+
 func cleanInlineMarkdown(b *strings.Builder, s string, lineSpans *[][2]int, links *[]inlineLink) {
 	emitSpace := func() {
 		if b.Len() == 0 {
@@ -643,12 +656,7 @@ func cleanInlineMarkdown(b *strings.Builder, s string, lineSpans *[][2]int, link
 			b.WriteByte(s[i+1])
 			i += 2
 			if s[i-1] == '#' {
-				// It starts no tag, and neither do those right after it.
-				start := b.Len() - 1
-				for ; i < n && s[i] == '#'; i++ {
-					b.WriteByte('#')
-				}
-				*lineSpans = appendCodeSpan(*lineSpans, start, b.Len())
+				i = skipEscapedHashes(b, s, i, lineSpans)
 			}
 			continue
 		}
@@ -788,6 +796,9 @@ func cleanInlineMarkdown(b *strings.Builder, s string, lineSpans *[][2]int, link
 					b.WriteString(decoded)
 				}
 				i += semi + 1
+				if decoded == "#" {
+					i = skipEscapedHashes(b, s, i, lineSpans)
+				}
 				continue
 			}
 		}
