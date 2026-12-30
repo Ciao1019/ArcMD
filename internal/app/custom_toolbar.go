@@ -94,11 +94,20 @@ func (a *App) activeToolbarItems() []string {
 	if a.prefs == nil {
 		return nil
 	}
+	if a.prefs.ToolbarVersion != 0 {
+		// The original picker can only index its own actions.
+		return prefs.NormalizeToolbarItems(a.prefs.ToolbarItems)
+	}
 	return a.prefs.ToolbarItems
 }
 
+// Never overwrite a unified layout with the old picker's partial view.
+func (a *App) canEditToolbarItems() bool {
+	return a.prefs != nil && (a.prefs.ToolbarVersion == 0 || len(a.activeToolbarItems()) == len(a.prefs.ToolbarItems))
+}
+
 func (a *App) setToolbarItems(items []string) {
-	if a.prefs == nil {
+	if !a.canEditToolbarItems() {
 		return
 	}
 	cleaned := prefs.NormalizeToolbarItems(items)

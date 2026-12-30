@@ -59,6 +59,9 @@ func (p *toolbarPicker) syncEntries(items []string) {
 }
 
 func (p *toolbarPicker) dropTool(d toolbarDrag, gap int) bool {
+	if !p.app.canEditToolbarItems() {
+		return false
+	}
 	items := p.app.activeToolbarItems()
 	if !prefs.IsValidToolbarItem(d.id) || gap < -1 || gap > len(items) {
 		return false

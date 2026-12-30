@@ -60,3 +60,24 @@ func TestDocumentToolbarCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestDocumentToolbarLegacyPickerIsolation(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+	layout := []string{"table", "format", "page-display", "link"}
+	a.prefs.ToolbarVersion = 1
+	a.prefs.ToolbarItems = layout
+	a.openCustomToolbar()
+	tt.Frame()
+	if got := strings.Join(a.activeToolbarItems(), " "); got != "table link" {
+		t.Fatalf("legacy preview = %q", got)
+	}
+	picker := toolbarPicker{app: a}
+	if picker.dropTool(toolbarDrag{id: "table", from: 0}, 2) || len(picker.entries) != 0 {
+		t.Fatal("legacy drag changed a partial preview")
+	}
+	a.setToolbarItems(nil)
+	if strings.Join(a.prefs.ToolbarItems, " ") != "table format page-display link" {
+		t.Fatal("legacy picker discarded hidden actions")
+	}
+}
