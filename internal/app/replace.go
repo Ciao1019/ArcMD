@@ -11,6 +11,7 @@ package app
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -63,48 +64,55 @@ func (a *App) replaceHits() []search.Hit {
 		return nil
 	}
 	active := a.state.ActiveSpace()
-	var out []search.Hit
-	for _, h := range a.liveIndex().Search(r.find, nil, replaceLimit) {
-		if r.everywhere || active != nil && h.Space == active.ID {
-			out = append(out, h)
+	return a.liveIndex().SearchExact(r.find, func(id string) bool {
+		return r.everywhere || active != nil && id == active.ID
+	}, replaceLimit)
+}
+
+// foldMatches are the byte ranges of every match of find in s, ignoring case as
+// the find box does.
+func foldMatches(s, find string) [][2]int {
+	q := []rune(strings.Map(unicode.ToLower, find))
+	if len(q) == 0 {
+		return nil
+	}
+	var out [][2]int
+	for at := 0; at < len(s); {
+		end, matched := at, 0
+		for _, want := range q {
+			r, size := utf8.DecodeRuneInString(s[end:])
+			if size == 0 || unicode.ToLower(r) != want {
+				break
+			}
+			end += size
+			matched++
 		}
+		if matched == len(q) {
+			out = append(out, [2]int{at, end})
+			at = end
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(s[at:])
+		at += size
 	}
 	return out
 }
 
-// replaceFold replaces every match of find in s, ignoring case as the
-// find box does, and says how many there were.
+// replaceFold replaces every match of find in s, and says how many there were.
 func replaceFold(s, find, with string) (string, int) {
-	q := []rune(strings.Map(unicode.ToLower, find))
-	if len(q) == 0 {
+	matches := foldMatches(s, find)
+	if len(matches) == 0 {
 		return s, 0
 	}
-	runes := []rune(s)
 	var out strings.Builder
-	n := 0
-	for i := 0; i < len(runes); {
-		if i+len(q) <= len(runes) {
-			ok := true
-			for j, r := range q {
-				if unicode.ToLower(runes[i+j]) != r {
-					ok = false
-					break
-				}
-			}
-			if ok {
-				out.WriteString(with)
-				i += len(q)
-				n++
-				continue
-			}
-		}
-		out.WriteRune(runes[i])
-		i++
+	at := 0
+	for _, m := range matches {
+		out.WriteString(s[at:m[0]])
+		out.WriteString(with)
+		at = m[1]
 	}
-	if n == 0 {
-		return s, 0
-	}
-	return out.String(), n
+	out.WriteString(s[at:])
+	return out.String(), len(matches)
 }
 
 // replacedFile is a document changed on disk, with its text before and
@@ -114,13 +122,28 @@ type replacedFile struct {
 	before, after string
 }
 
+// replacedDoc is an open document that was changed, as it was right after.
+type replacedDoc struct {
+	d        *document
+	revision uint64
+}
+
+func replacedNow(d *document) replacedDoc { return replacedDoc{d, d.shownRevision()} }
+
+// shownRevision changes with every edit of what the document shows.
+func (d *document) shownRevision() uint64 {
+	if d.isWhiteboard() {
+		return d.board.Revision()
+	}
+	return d.ed.Revision()
+}
+
 // replaceEverywhere replaces in every native document of the hits, and
 // offers to undo it.
 func (a *App) replaceEverywhere() {
 	r := a.replace
-	find := strings.TrimSpace(r.find)
 	hits := a.replaceHits()
-	if find == "" || len(hits) == 0 {
+	if len(hits) == 0 {
 		return
 	}
 	resident := map[place]*document{}
@@ -131,7 +154,7 @@ func (a *App) replaceEverywhere() {
 	}
 	count, docs, skipped, failed := 0, 0, 0, 0
 	var files []replacedFile
-	var edited []*document
+	var edited []replacedDoc
 	for _, h := range hits {
 		sp := a.state.Get(h.Space)
 		if sp == nil {
@@ -139,9 +162,18 @@ func (a *App) replaceEverywhere() {
 		}
 		n := 0
 		change := func(s string) string {
-			out, k := replaceFold(s, find, r.with)
+			out, k := replaceFold(s, r.find, r.with)
 			n += k
 			return out
+		}
+		replace := func(d *document) bool {
+			if d.isWhiteboard() {
+				return d.board.MapText(change)
+			}
+			// A match may have formatting in the middle, as in the find box.
+			before := d.ed.Revision()
+			n = d.ed.Engine.ReplaceMatches(func(s string) [][2]int { return foldMatches(s, r.find) }, r.with)
+			return d.ed.Revision() != before
 		}
 		if sp.IsReadOnly(h.Path) || vault.IsPDF(h.Path) || vault.IsBook(h.Path) || vault.IsMDZ(h.Path) {
 			skipped++
@@ -157,9 +189,9 @@ func (a *App) replaceEverywhere() {
 					skipped++
 					continue
 				}
-				if d.board.MapText(change) {
+				if replace(d) {
 					count, docs = count+n, docs+1
-					edited = append(edited, d)
+					edited = append(edited, replacedNow(d))
 				}
 				continue
 			}
@@ -170,12 +202,12 @@ func (a *App) replaceEverywhere() {
 			if d.sourceHasPendingEdits() {
 				d.syncSourceToModel()
 			}
-			if d.ed.Engine.MapText(change) {
+			if replace(d) {
 				if d.source {
 					d.refreshSourceFromModel()
 				}
 				count, docs = count+n, docs+1
-				edited = append(edited, d)
+				edited = append(edited, replacedNow(d))
 			}
 			continue
 		}
@@ -189,15 +221,10 @@ func (a *App) replaceEverywhere() {
 			continue
 		}
 		if d.isDatabase() {
+			skipped++
 			continue
 		}
-		var ok bool
-		if d.isWhiteboard() {
-			ok = d.board.MapText(change)
-		} else {
-			ok = d.ed.Engine.MapText(change)
-		}
-		if !ok {
+		if !replace(d) {
 			continue
 		}
 		if err := d.save(); err != nil {
@@ -222,16 +249,23 @@ func (a *App) replaceEverywhere() {
 		return
 	}
 	a.replace.open = false
-	a.offerUndo(fmt.Sprintf(i18n.T("已在 %d 篇文档中替换 %d 处%s"), docs, count, note), fmt.Sprintf(i18n.T("「%s」→「%s」"), find, r.with), func() {
+	a.offerUndo(fmt.Sprintf(i18n.T("已在 %d 篇文档中替换 %d 处%s"), docs, count, note), fmt.Sprintf(i18n.T("「%s」→「%s」"), r.find, r.with), func() {
 		a.undoReplace(files, edited)
 	})
 }
 
-// undoReplace puts back the documents a replace changed: the open ones
-// through their editors' undo, the others when they still hold what the
-// replace wrote.
-func (a *App) undoReplace(files []replacedFile, edited []*document) {
-	for _, d := range edited {
+// undoReplace puts back the documents a replace changed when they still hold
+// what it wrote: the open ones through their editors' undo.
+func (a *App) undoReplace(files []replacedFile, edited []replacedDoc) {
+	kept := 0
+	resident := a.residentDocuments()
+	for _, e := range edited {
+		d := e.d
+		// The last step of its history is another one after an edit.
+		if d.shownRevision() != e.revision || d.space.IsReadOnly(d.rel) || !d.isWhiteboard() && d.sourceHasPendingEdits() {
+			kept++
+			continue
+		}
 		if d.isWhiteboard() {
 			d.board.Undo()
 		} else {
@@ -240,8 +274,12 @@ func (a *App) undoReplace(files []replacedFile, edited []*document) {
 				d.refreshSourceFromModel()
 			}
 		}
+		// Nothing else saves a document that was closed since. One that was
+		// opened anew does not write over the other.
+		if !slices.Contains(resident, d) && d.save() != nil {
+			kept++
+		}
 	}
-	kept := 0
 	for _, f := range files {
 		sp := a.state.Get(f.space)
 		if sp == nil || sp.IsReadOnly(f.rel) {
@@ -321,7 +359,7 @@ func (a *App) replaceView() {
 						case !search.Worth(r.find):
 							ui.Text(i18n.T("输入至少两个字符（或一个汉字）开始查找。")).Style(style.FontSize(13), style.TextColor(t.TextMuted), style.Padding(16, 4))
 						case len(hits) == 0:
-							ui.Text(fmt.Sprintf(i18n.T("没有找到「%s」。"), strings.TrimSpace(r.find))).Style(style.FontSize(13), style.TextColor(t.TextMuted), style.Padding(16, 4))
+							ui.Text(fmt.Sprintf(i18n.T("没有找到「%s」。"), r.find)).Style(style.FontSize(13), style.TextColor(t.TextMuted), style.Padding(16, 4))
 						}
 						for _, hit := range hits {
 							a.replaceRow(hit)
