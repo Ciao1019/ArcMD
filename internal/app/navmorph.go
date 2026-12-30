@@ -613,8 +613,8 @@ func (a *App) drawNavItem(c *ui.Context, p *ui.Painter, r ui.Rect, item navMorph
 			if leadingEmoji(n.Title()) == "" {
 				emojiAlpha = 1 - smooth(seg(u, .04, .84))
 			}
-			l := c.ShapeText(item.tabEmoji, s.FontSize(size*.86), 0)
-			p.Text(l, x+(size-l.Width)/2, mid-l.Height/2, scaleAlpha(ink, emojiAlpha))
+			l := c.ShapeText(item.tabEmoji, emojiIconStyle(size*.86), 0)
+			p.Text(l, x+(size-l.Width)/2, mid-l.Height/2+emojiOffset(c, item.tabEmoji, size*.86), scaleAlpha(ink, emojiAlpha))
 		}
 		if emojiAlpha < 1 {
 			side := size * .94

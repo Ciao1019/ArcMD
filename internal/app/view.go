@@ -1297,24 +1297,45 @@ func (a *App) addressOf(sp *space.Space, rel string) {
 			spName = sp.Name
 		}
 	}
+	parts := []string{spName}
+	if dir := path.Dir(rel); dir != "." {
+		parts = append(parts, strings.Split(dir, "/")...)
+	}
+	prefix := strings.Join(parts, " / ") + " /"
+	name := path.Base(rel)
+	icon := leadingEmoji(name)
+	label := strings.TrimPrefix(name, icon)
+	c := ui.Current()
+	fontSize := c.Theme().FontSize
+	pathInk := labelInk(c, prefix, fontSize, 400)
+	nameInk := labelInk(c, label, fontSize, 500)
+	target := navigationInk{max(pathInk.height, nameInk.height), max(pathInk.bottom, nameInk.bottom)}
 	// Page edits can change the icon without changing the toolbar state.
 	ui.DynamicOn(func() string {
 		a.watchModel()
 		return a.iconTitle(spID, rel)
 	}, func(title string) {
-		fileIcon(rel, title, 16)
+		navigationIcon(rel, title, 16, target)
 	})
-	parts := []string{spName}
-	if dir := path.Dir(rel); dir != "." {
-		parts = append(parts, strings.Split(dir, "/")...)
-	}
 	// The name of the file is cut once there is no room for the folders.
-	ui.Text(strings.Join(parts, " / ")+" /").Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1e5), style.MinWidth(0))
+	ui.Text(prefix).Style(style.Translate(0, target.bottom-pathInk.bottom), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1e5), style.MinWidth(0))
 	tip := rel
 	if sp != nil && sp.IsExternal() {
 		tip = sp.ExternalFiles[rel]
 	}
-	ui.Text(path.Base(rel)).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Tooltip(tip)
+	// Keep the filename's emoji out of the text line metrics. Its fallback
+	// font would otherwise move the surrounding letters off the shared line.
+	drawName := func() ui.Element {
+		return ui.Text(label).Style(style.Translate(0, target.bottom-nameInk.bottom), style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+	}
+	if label == name {
+		drawName().Tooltip(tip)
+		return
+	}
+	ui.Row().Label(name).Tooltip(tip).Style(style.Align(style.Center), style.Shrink(1), style.MinWidth(0), style.Height(26), style.Overflow(style.Clip)).Children(func() {
+		navigationIcon(rel, icon, 16, target)
+		drawName()
+	})
 }
 
 func (a *App) temporaryExternalControls(t *ui.Theme, sp *space.Space, rel string) {

@@ -98,7 +98,7 @@ func spaceGlyph(emoji, symbol, name string, size float32, color s.Color) ui.Elem
 		return ui.Icon(svg).Style(s.FontSize(size*0.92), s.TextColor(color))
 	}
 	if emoji != "" {
-		return ui.Text(emoji).Style(s.FontSize(size), s.TextColor(color))
+		return emojiIcon(emoji, size).Style(s.TextColor(color))
 	}
 	return ui.Text(monogram(vault.Title(name))).Style(s.FontSize(size*0.85), s.FontWeight(650), s.TextColor(color))
 }

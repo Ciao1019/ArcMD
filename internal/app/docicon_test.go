@@ -1,13 +1,70 @@
 package app
 
 import (
+	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestEmojiIconsIgnoreUIFont(t *testing.T) {
+	render := func(font string) []byte {
+		theme := *ui.LightTheme()
+		theme.Font = font
+		tt := ui.NewTester(func() {
+			ui.Themed(&theme).Children(func() {
+				ui.Row().Style(style.Height(32), style.Align(style.Center)).Children(func() {
+					fileIcon("Notes.md", "📓 Notes", 16)
+					spaceGlyph("🧭", "", "Personal", 17, theme.Text)
+				})
+			})
+		}, 64, 32)
+		tt.Frame()
+		return tt.Image().Pix
+	}
+	want := render("system-ui")
+	for _, font := range []string{"serif", "monospace", "LXGW WenKai"} {
+		if !bytes.Equal(render(font), want) {
+			t.Errorf("document or space emoji moved with UI font %q", font)
+		}
+	}
+}
+
+// Apple Color Emoji places the mountain low in its line. Check the visible
+// ink, since the text box itself is centered even without any correction.
+func TestDocumentEmojiOpticalCenter(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Apple Color Emoji metrics")
+	}
+	for _, icon := range []string{"🏔️", "📓", "🎯"} {
+		tt := ui.NewTester(func() {
+			ui.Row().Style(style.Width(32), style.Height(32), style.Align(style.Center), style.Justify(style.Center), style.Background(ui.LightTheme().Background)).Children(func() {
+				fileIcon("Notes.md", icon+" Notes", 16)
+			})
+		}, 32, 32)
+		tt.SetScale(2)
+		tt.Frame()
+		im := tt.Image()
+		var ink, moment float64
+		for y := range im.Rect.Dy() {
+			for x := range im.Rect.Dx() {
+				c := im.RGBAAt(x, y)
+				weight := float64(255 - min(c.R, c.G, c.B))
+				ink += weight
+				moment += (float64(y) + 0.5) * weight
+			}
+		}
+		if ink == 0 || math.Abs(moment/ink-32) > 4 {
+			t.Errorf("%s ink center %.2f px, want within 4 px of 32", icon, moment/ink)
+		}
+	}
+}
 
 func TestLeadingEmoji(t *testing.T) {
 	for title, want := range map[string]string{
