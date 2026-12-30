@@ -762,6 +762,8 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		ImportWhiteboardLib:   a.importWhiteboardLibrary,
 		LoadPDF:               func(url string) (*pdfdoc.Document, uint64, error) { return a.loadPDFFor(d, url) },
 		OpenPDF:               func(url string, split bool) { a.openPDFFrom(d, url, split) },
+		RememberPDFCopy:       func(id, raw string) { a.copiedPDF = copiedPDF{id, raw, d.space.ID, d.rel} },
+		ResolvePDFPaste:       func(id, raw string) string { return a.resolvePDFPaste(d, id, raw) },
 		AttachPDF:             func() { run(a.pickPDFs) },
 		AsyncPDF:              a.win != nil,
 		LoadBook:              func(url string) (*bookdoc.Document, uint64, error) { return a.loadBookFor(d, url) },

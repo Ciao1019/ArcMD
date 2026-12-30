@@ -113,15 +113,18 @@ func isWebCard(b *document.Block) bool {
 }
 
 type webTarget struct {
-	id         string
-	from, to   int // UTF-16 offsets relative to this leaf.
-	url, text  string
-	display    document.LinkDisplay
-	digest     [16]byte
-	mixed, pdf bool
+	id                  string
+	from, to            int // UTF-16 offsets relative to this leaf.
+	url, text           string
+	display             document.LinkDisplay
+	digest              [16]byte
+	mixed, pdf, preview bool
 }
 
 func (w webTarget) view() linkView {
+	if w.preview {
+		return viewPreview
+	}
 	if w.display.Card {
 		return viewCard
 	}
@@ -170,6 +173,9 @@ func (w webTarget) resolve(e *Editor) (document.Leaf, linkSpan, bool) {
 		return l, linkSpan{}, false
 	}
 	s := linkSpan{url: w.url, start: l.Start + w.from, end: l.Start + w.to}
+	if w.preview {
+		return l, s, isPDFEmbed(l.Block) && l.Block.URL == w.url
+	}
 	return l, s, w == webTargetAt(l, s)
 }
 

@@ -280,7 +280,7 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 			return true
 		}
 		if ev.Mods == 0 && ev.Clicks < 2 {
-			if span, ok := e.linkAtPoint(ev.X, ev.Y, !e.directLinks); ok && (!e.ReadOnly || e.directLinks || webURL(span.url) || e.isLinkedInlineImagePoint(ev.X, ev.Y)) {
+			if span, ok := e.linkAtPoint(ev.X, ev.Y, !e.directLinks); ok && (!e.ReadOnly || e.directLinks || webURL(span.url) || pdfLinkBlock(e.Engine.LeafAt(span.start).Block) || e.isLinkedInlineImagePoint(ev.X, ev.Y)) {
 				e.pendingLink = span
 				e.pendingLinkDown = ui.Point{X: ev.X, Y: ev.Y}
 			}
@@ -381,10 +381,9 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 			e.pendingLink = linkSpan{}
 			if e.Anchor == e.Caret {
 				if hit, ok := e.linkAtPoint(ev.X, ev.Y, !e.directLinks); ok && hit == span {
-					// Only plain web links use direct navigation in the editor.
-					// Image links and local attachments keep their own actions.
+					// Web links and standalone PDFs expose editing via the hover bar.
 					web := webTargetAt(e.Engine.LeafAt(span.start), span)
-					direct := web.id != "" && !web.pdf || e.ReadOnly && (e.directLinks || e.isLinkedInlineImagePoint(ev.X, ev.Y))
+					direct := web.id != "" || e.ReadOnly && (e.directLinks || e.isLinkedInlineImagePoint(ev.X, ev.Y))
 					if direct {
 						e.touch.tapWantsIME = false
 						if open != nil && safeLinkURL(span.url) {

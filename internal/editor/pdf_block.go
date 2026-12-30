@@ -644,8 +644,14 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 		return false
 	})
 	glassContextMenu(hit, c.Theme(), e.page, func(m *PopupMenu) {
-		if !e.ReadOnly && localPDFLink(b.URL) {
-			GlassSubmenuItem(m, iconLinkCard, i18n.T("显示为"), func(sub *PopupMenu) { e.pdfViewMenu(sub, id, b.URL) })
+		if localPDFLink(b.URL) {
+			if !e.ReadOnly {
+				GlassSubmenuItem(m, iconLinkCard, i18n.T("显示为"), func(sub *PopupMenu) { e.pdfViewMenu(sub, id, b.URL) })
+			}
+			GlassMenuItem(m, iconCopy, i18n.T("复制 PDF")).OnClick(func() {
+				e.copyPDF(b, b.URL)
+				c.Toast(i18n.T("已复制 PDF"))
+			})
 			m.Separator()
 		}
 		curPage := e.pdfCurrentPageForBlock(b, r.pdfDoc)

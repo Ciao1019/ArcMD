@@ -498,3 +498,80 @@ func TestPDFViewsFollowRename(t *testing.T) {
 	renameTo(a, tt, "手册.pdf", "指南")
 	inFile(t, a, "索引.md", "[简介](指南.pdf#page=1)", `<a href="指南.pdf#page=2" data-arcmd-link-view="card">说明</a>`, "![结论](指南.pdf#page=3)")
 }
+
+func TestPDFAttachmentDropAndPasteAcrossFolders(t *testing.T) {
+	a, tt := dropApp(t)
+	extPDF := filepath.Join(t.TempDir(), "Quarterly.pdf")
+	if err := os.WriteFile(extPDF, buildRichSamplePDF(t), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dropAt(t, a, tt, "beta", extPDF)
+	settle(tt)
+	if err := tt.Click("卡片视图"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	settle(tt)
+	ed := a.doc.ed
+	card := ed.Doc.Blocks[2]
+	if !card.Runs[0].Style.Web.Display().Card {
+		t.Fatal(a.doc.text())
+	}
+	surface, _ := tt.Find("文档")
+	l, _ := ed.Engine.LeafByID(card.ID)
+	r, _, _ := ed.BoundsForRange(ui.TextInputRange{Start: l.Start, End: l.End})
+	tt.MoveTo(ui.Point{X: surface.X + r.X + 40, Y: surface.Y + r.Y + 35})
+	tt.Advance(450 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("复制 PDF"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	writePage(t, a, "Journal/Review.md", "# Review\n\nNotes\n")
+	a.open("Journal/Review.md")
+	settle(tt)
+	ed = a.doc.ed
+	ed.SetSelection(ed.Len(), ed.Len())
+	ed.Focus()
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyV)
+	settle(tt)
+	if err := tt.Click("文本视图"); err != nil {
+		t.Fatal(err, tt.Texts(), a.doc.text())
+	}
+	settle(tt)
+	if !strings.Contains(a.doc.text(), "[Quarterly.pdf](../assets/Quarterly.pdf)") {
+		t.Fatal(a.doc.text())
+	}
+}
+
+func TestPDFAttachmentPasteAcrossSpaces(t *testing.T) {
+	a, _ := newTestApp(t)
+	from := a.state.ActiveSpace()
+	dst := a.state.Add("Review", t.TempDir())
+	d := a.openDoc(dst, "Notes.md", "# Notes\n", false)
+	const raw = "assets/report.pdf#page=2"
+	a.copiedPDF = copiedPDF{"copied", raw, from.ID, "Original.md"}
+	if got := a.resolvePDFPaste(d, "different", raw); got != raw {
+		t.Fatal(got)
+	}
+	if got := a.resolvePDFPaste(d, "copied", raw); got != "" {
+		t.Fatal("missing source", got)
+	}
+	for _, sp := range []*space.Space{from, dst} {
+		if err := vault.Write(sp.Root, "assets/report.pdf", sp.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	url := a.resolvePDFPaste(d, "copied", raw)
+	if url == raw || !strings.HasSuffix(url, ".pdf#page=2") {
+		t.Fatal(url)
+	}
+	if got, err := vault.Read(dst.Root, strings.TrimSuffix(url, "#page=2")); err != nil || got != from.ID {
+		t.Fatal(got, err)
+	}
+	if got, err := vault.Read(dst.Root, "assets/report.pdf"); err != nil || got != dst.ID {
+		t.Fatal("overwrote destination", got, err)
+	}
+	if next := a.resolvePDFPaste(d, "copied", raw); next != url {
+		t.Fatal("duplicate attachment", next)
+	}
+}

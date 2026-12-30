@@ -148,3 +148,117 @@ func (card *webCardLayout) paintPDF(p *ui.Painter, box ui.Rect, t *ui.Theme, lab
 	_, h = sub.Size()
 	sub.Draw(p, x, mid+10*z-h/2, t.TextMuted)
 }
+
+func pdfFileName(raw string) string {
+	clean, _ := ParsePDFURLPage(raw)
+	return imageName(clean)
+}
+
+func (e *Editor) editingPDFName() bool {
+	l := e.Engine.LeafAt(e.linkRange.Start)
+	return e.linkRange.Start == l.Start && e.linkRange.End == l.End &&
+		pdfLinkBlock(l.Block) && l.Block.Runs[0].Style.Link == e.linkURL
+}
+
+// The display name belongs to this occurrence, never to the file on disk.
+func (e *Editor) pdfNameEditor(dismiss func()) {
+	original := e.slice(e.linkRange.Start, e.linkRange.End)
+	ui.Text(i18n.T("编辑显示名称")).Style(s.FontSize(13), s.FontWeight(s.Semibold))
+	file := pdfFileName(e.linkURL)
+	ui.Text(file).Style(s.MaxLines(1), s.FontSize(12), s.TextColor(e.page.Caption))
+	apply := func() {
+		label := strings.TrimSpace(e.linkText)
+		if label == "" {
+			label = file
+		}
+		if label == original {
+			dismiss()
+			return
+		}
+		e.linkText = label
+		e.applyLink(false)
+		e.SetSelection(e.Caret, e.Caret)
+		e.invalidate()
+	}
+	name := e.textInput(&e.linkText).Placeholder(file)
+	name.Label(i18n.T("显示名称"))
+	name.OnSubmit(apply)
+	if !e.linkOpened {
+		name.Focus()
+		e.linkOpened = true
+	}
+	ui.Row().Style(s.Gap(6), s.Justify(s.End)).Children(func() {
+		look := ImageHUDLookOf(ui.Current().Theme(), e.page)
+		ImageHUDButton("pdf-name-cancel", nil, i18n.T("取消"), look, ImageHUDButtonOpts{}).OnClick(dismiss)
+		ImageHUDButton("pdf-name-save", nil, i18n.T("保存"), look, ImageHUDButtonOpts{Primary: true}).OnClick(apply)
+	})
+}
+
+// OfferPDFViews opens the same three choices immediately after inserting a
+// single PDF. Dismissing the picker keeps the normal preview.
+func (e *Editor) OfferPDFViews(id string) {
+	b := e.blockByID(id)
+	if e.ReadOnly || !isPDFEmbed(b) || !localPDFLink(b.URL) {
+		return
+	}
+	e.sync()
+	e.web.hover = linkHover{
+		target: webTarget{id: id, url: b.URL, pdf: true, preview: true},
+		menu:   true, index: viewPreview, rev: e.Revision(), scroll: e.Scroll.Y(),
+	}
+	e.invalidate()
+}
+
+// Put a document fragment on the clipboard, just like copying a whole
+// preview block. Plain-text clients get the name, not a private asset path.
+func (e *Editor) copyPDF(b *document.Block, raw string) {
+	doc := document.New()
+	pdf := b.Clone()
+	preparePDFEmbed(pdf, raw)
+	if pdf.Text() == "" {
+		pdf.Runs = []document.Run{{Text: pdfFileName(raw)}}
+	}
+	doc.Blocks = []*document.Block{pdf}
+	e.writeFragment(doc, pdf.Text(), e.services.WriteClipboard)
+}
+
+func clipboardPDF(doc *document.Document) (*document.Block, string) {
+	if len(doc.Blocks) == 1 {
+		b := doc.Blocks[0]
+		if isPDFEmbed(b) && localPDFLink(b.URL) {
+			return b, b.URL
+		}
+		if pdfLinkBlock(b) && isWebCard(b) {
+			return b, b.Runs[0].Style.Link
+		}
+	}
+	return nil, ""
+}
+
+func preparePDFEmbed(b *document.Block, raw string) {
+	b.ID, b.Kind, b.URL = document.NewID(), "image", raw
+	for i := range b.Runs {
+		b.Runs[i].Style.Link = ""
+		b.Runs[i].Style.Web = document.WebLink{}
+	}
+}
+
+func (e *Editor) pastePDF(b *document.Block, raw string) {
+	if e.mount != nil && e.mount.options.ResolvePDFPaste != nil {
+		raw = e.mount.options.ResolvePDFPaste(b.ID, raw)
+		if !localPDFLink(raw) {
+			return
+		}
+	}
+	preparePDFEmbed(b, raw)
+	e.clearBlocks()
+	if e.Anchor == e.Caret {
+		e.Engine.Insert(b)
+	} else {
+		doc := document.New()
+		doc.Blocks = []*document.Block{b}
+		e.Engine.Paste(doc)
+	}
+	e.sync()
+	e.OfferPDFViews(e.Engine.LeafAt(e.Caret).Block.ID)
+}

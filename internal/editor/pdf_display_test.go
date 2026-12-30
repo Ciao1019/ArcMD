@@ -214,3 +214,125 @@ func TestPDFDisplayNarrowKeyboard(t *testing.T) {
 		t.Fatal(ExportMarkdown(e.Doc), tt.Texts())
 	}
 }
+
+func TestPDFAttachmentToolbarCopyAndName(t *testing.T) {
+	const file = "2026-年度个人工作总结｜工作概况.pdf"
+	const raw = "assets/" + file + "#page=2"
+	e, tt := newTester("# 工作总结\n\n" + `<a href="` + raw + `" data-arcmd-link-view="card">工作概况</a>` + "\n\n下一段\n")
+	defer tt.Close()
+	_, pdf := buildTestPDF(t)
+	changeOptions(e, func(o *Options) {
+		o.LoadPDF = func(string) (*pdfdoc.Document, uint64, error) { return pdf, 1, nil }
+	})
+	tt.SetLocale("zh-Hans")
+	focus(e, tt)
+	hover := func() {
+		t.Helper()
+		box, _ := tt.Find("文档")
+		r := e.rows[1].rect
+		tt.MoveTo(ui.Point{X: 5, Y: 5})
+		tt.Advance(300 * time.Millisecond)
+		tt.MoveTo(ui.Point{X: box.X + r.X + 30, Y: box.Y + r.Y + 24})
+		tt.Advance(450 * time.Millisecond)
+		tt.Frame()
+		if !tt.HasText(file) || tt.HasText(raw) || tt.HasText("编辑链接") || tt.HasText("复制链接地址") {
+			t.Fatal(tt.Texts())
+		}
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	hover()
+	before := e.Revision()
+	anchor, caret := e.Anchor, e.Caret
+	click("编辑显示名称")
+	tt.Type("撤销")
+	click("取消")
+	if e.Revision() != before || e.Anchor != anchor || e.Caret != caret {
+		t.Fatal("cancel changed document or selection")
+	}
+	hover()
+	webSnapshot(t, tt, "pdf-attachment-bar")
+	click("编辑显示名称")
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	webSnapshot(t, tt, "pdf-attachment-name")
+	if !tt.Focused("显示名称") || tt.HasText("链接地址") || tt.HasText("移除链接") {
+		t.Fatal(tt.Texts())
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("我的总结 📄")
+	click("保存")
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	b := e.Doc.Blocks[1]
+	if b.Text() != "我的总结 📄" || !isWebCard(b) || b.Runs[0].Style.Link != raw {
+		t.Fatal(ExportMarkdown(e.Doc))
+	}
+	hover()
+	click("复制 PDF")
+	if tt.Clipboard() != "我的总结 📄" {
+		t.Fatal(tt.Clipboard())
+	}
+	e.SetSelection(e.Len(), e.Len())
+	focus(e, tt)
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	webSnapshot(t, tt, "pdf-attachment-paste")
+	if !tt.HasText("显示为") || !tt.HasText("卡片视图") || !tt.HasText("预览视图") || !tt.HasText("文本视图") {
+		t.Fatal(tt.Texts(), ExportMarkdown(e.Doc))
+	}
+	click("文本视图")
+	if len(e.Doc.Blocks) != 4 || !pdfLinkBlock(e.Doc.Blocks[3]) || e.Doc.Blocks[3].Runs[0].Style.Link != raw || e.Doc.Blocks[3].Text() != b.Text() || !isWebCard(e.Doc.Blocks[1]) {
+		t.Fatal(ExportMarkdown(e.Doc))
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Frame()
+	if !isPDFEmbed(e.Doc.Blocks[3]) {
+		t.Fatal(ExportMarkdown(e.Doc))
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	tt.Frame()
+	if len(e.Doc.Blocks) != 3 {
+		t.Fatal(ExportMarkdown(e.Doc))
+	}
+	tt.SetClipboard(raw)
+	e.SetSelection(e.Len(), e.Len())
+	tt.Key(ui.Cmd, ui.KeyV)
+	tt.Frame()
+	if !strings.HasSuffix(e.Text(), raw) || tt.HasText("显示为") {
+		t.Fatal(ExportMarkdown(e.Doc))
+	}
+}
+
+func TestPDFAttachmentPickerSurvivesCaretScroll(t *testing.T) {
+	_, pdf := buildTestPDF(t)
+	e, tt := newTester("# Notes\n\n" + strings.Repeat("hello\n\n", 44) + "end")
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	changeOptions(e, func(o *Options) { o.LoadPDF = func(string) (*pdfdoc.Document, uint64, error) { return pdf, 1, nil } })
+	focus(e, tt)
+	const raw = "assets/report.pdf#page=2"
+	e.copyPDF(ImportMarkdown("![Report](" + raw + ")").Blocks[0], raw)
+	e.SetSelection(e.Len(), e.Len())
+	tt.Key(ui.Cmd, ui.KeyV)
+	for range 45 {
+		tt.Advance(time.Second / 60)
+		tt.Frame()
+	}
+	webSnapshot(t, tt, "pdf-paste-scroll")
+	if !tt.HasText("显示为") || e.Scroll.Y() == 0 {
+		t.Fatal(e.Scroll.Y(), tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tt.HasText("显示为") || !isPDFEmbed(e.Doc.Blocks[len(e.Doc.Blocks)-1]) {
+		t.Fatal("dismiss should keep the preview")
+	}
+}

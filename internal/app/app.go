@@ -238,6 +238,7 @@ type App struct {
 	pickAnchor string
 	// copied holds the sidebar items copied for pasting, and recentCopies
 	// keeps live paths for paste/duplicate undo toasts (copy.go).
+	copiedPDF    copiedPDF
 	copied       []place
 	recentCopies []*place
 

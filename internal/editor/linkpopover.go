@@ -130,7 +130,7 @@ func (e *Editor) linkAtPoint(x, y float32, strictInterior bool) (linkSpan, bool)
 		if !e.pointInTextRange(x, y, s.start, s.end) {
 			continue
 		}
-		if strictInterior && s.end-s.start >= 2 && (at <= s.start || at >= s.end) && !webURL(s.url) {
+		if strictInterior && s.end-s.start >= 2 && (at <= s.start || at >= s.end) && !webURL(s.url) && !pdfLinkBlock(leaf.Block) {
 			continue
 		}
 		return s, true
@@ -199,7 +199,7 @@ func (e *Editor) beginLinkEdit(r ui.TextInputRange, address string) {
 	e.linkRevision = e.Revision()
 	// A web dialog edits a draft. Leave the original selection intact for
 	// cancellation and for the undo snapshot taken when the user submits.
-	if !e.webLinkDialogOpen() {
+	if !e.webLinkDialogOpen() && !e.editingPDFName() {
 		e.SetSelection(r.Start, r.End)
 	}
 }
@@ -356,23 +356,36 @@ func (e *Editor) linkPopover(surface ui.Element) {
 	b := surface.Bounds()
 
 	w, h := c.Size().Peek().Width, c.Size().Peek().Height
-	reveal := e.canRevealLink != nil && e.revealLink != nil && e.canRevealLink(strings.TrimSpace(e.linkURL))
+	pdf := e.editingPDFName()
+	reveal := !pdf && e.canRevealLink != nil && e.revealLink != nil && e.canRevealLink(strings.TrimSpace(e.linkURL))
 	pw := min(float32(340), w-24)
 	if reveal {
 		pw = min(float32(430), w-24)
 	}
 	x := max(float32(12), min(w-pw-12, b.X+r.X))
 	y := b.Y + r.Y + r.H + 8
-	if y+205 > h-12 {
-		y = max(float32(12), b.Y+r.Y-213)
+	panelHeight := float32(205)
+	if pdf {
+		panelHeight = 142
+	}
+	if y+panelHeight > h-12 {
+		y = max(float32(12), b.Y+r.Y-panelHeight-8)
 	}
 	themedOverlay(func() {
-		back := ui.ButtonBase().Key("link-outside").Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Style(style.Width(w), style.Height(h)).KeepFocus().Label(i18n.T("关闭链接编辑"))
+		closeLabel := i18n.T("关闭链接编辑")
+		if pdf {
+			closeLabel = i18n.T("关闭")
+		}
+		back := ui.ButtonBase().Key("link-outside").Style(style.Position(style.Absolute), style.Left(0), style.Top(0)).Style(style.Width(w), style.Height(h)).KeepFocus().Label(closeLabel)
 		back.OnClick(func() {
 			e.linkOpen = false
 			e.Focus()
 		})
 		ui.Column().Key("edit-link").Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Width(pw), style.Padding(12), style.Gap(8), style.Radius(10), style.Background(e.page.Popover), style.BorderWidth(1), style.BorderColor(e.page.MathBorder), style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 20, Spread: 0, Color: e.page.MathShadow})).Style(popoverTransition).Children(func() {
+			if pdf {
+				e.pdfNameEditor(dismiss)
+				return
+			}
 			ui.Text(i18n.T("编辑链接")).Style(style.FontSize(13), style.FontWeight(600))
 			apply := func() {
 				if safeHTMLURL(e.linkURL) {

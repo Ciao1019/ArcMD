@@ -266,6 +266,9 @@ func trimNewline(s string) string { return strings.TrimSuffix(s, "\n") }
 // omitted so external apps (including rich editors) paste plain text while
 // ArcMD itself still restores formatting via fragmentFormat.
 func (e *Editor) writeClipboard(fragment *document.Document, data, text string) {
+	if b, raw := clipboardPDF(fragment); b != nil && e.mount != nil && e.mount.options.RememberPDFCopy != nil {
+		e.mount.options.RememberPDFCopy(b.ID, raw)
+	}
 	if e.copyPlainText {
 		e.services.Clipboard().SetData(transfer.New(transfer.NewItem(
 			transfer.Bytes(fragmentFormat, []byte(data)),
@@ -340,6 +343,15 @@ func (e *Editor) pasteSelection(read func() string) {
 					plain = e.autoFormatCodePaste(plain)
 				}
 				e.Buffer.ReplaceText(nil, plain)
+				return
+			}
+			if b, raw := clipboardPDF(doc); b != nil {
+				style := e.Engine.CurrentStyle()
+				if kind == "cell" || style.Code || style.Kbd {
+					e.Buffer.ReplaceText(nil, b.Text())
+				} else {
+					e.pastePDF(b, raw)
+				}
 				return
 			}
 			e.UnmarkText()

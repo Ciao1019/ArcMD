@@ -109,7 +109,18 @@ func (e *Editor) watchWebLink() {
 	if h.target.id == "" {
 		return
 	}
-	if e.Revision() != h.rev || e.dragging || e.dragActive || e.linkOpen || e.printing || e.Composing() || e.Scroll.Y() != h.scroll || e.ctxMenuOpen || e.wikiHover.open || e.colorOpen || e.menuOpen || e.slashOpen || e.markPop.open || e.selMenuOpen() || e.windowInactive || e.ReadOnly && h.menu {
+	// Keep the picker attached while the editor reveals a newly inserted
+	// PDF. A manual scroll should still dismiss it.
+	scrolled := e.Scroll.Y() != h.scroll
+	if h.target.preview {
+		if e.scrollGlide.active && !e.scrollGlide.wheel && !e.scrollGlide.fling {
+			h.scroll = e.scrollGlide.to
+			scrolled = false
+		} else {
+			scrolled = abs32(e.Scroll.Y()-h.scroll) > 1
+		}
+	}
+	if e.Revision() != h.rev || e.dragging || e.dragActive || e.linkOpen || e.printing || e.Composing() || scrolled || e.ctxMenuOpen || e.wikiHover.open || e.colorOpen || e.menuOpen || e.slashOpen || e.markPop.open || e.selMenuOpen() || e.windowInactive || e.ReadOnly && h.menu {
 		*h = linkHover{}
 		return
 	}
@@ -169,7 +180,15 @@ func (e *Editor) webPanel(surface ui.Element) linkPanel {
 		return linkPanel{}
 	}
 	at := h.anchor
-	if !h.bar {
+	if h.target.preview {
+		r := e.rowAt(l.Start)
+		if r == nil || !r.pdfEmbed || r.leaf.Block.ID != h.target.id {
+			return linkPanel{}
+		}
+		at = r.pdfRect
+		at.X += max(0, at.W-188)
+		at.W, at.H = 0, 36
+	} else if !h.bar {
 		at, _, ok = e.BoundsForRange(ui.TextInputRange{Start: span.end, End: span.end})
 		if !ok {
 			return linkPanel{}
@@ -229,7 +248,7 @@ func (e *Editor) webLinkKey(ev canvasinput.Event) bool {
 			e.invalidate()
 			return true
 		case ui.KeyEnter:
-			if !h.bar && h.index == h.target.view() {
+			if !h.bar && !h.target.pdf && h.index == h.target.view() {
 				e.dismissWebHover()
 				return false
 			}
@@ -271,10 +290,18 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 				bar, _ := e.glassPopover(ui.Row().Key("web-link-bar").Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Width(width), s.Height(38), s.Padding(6), s.Align(s.Center), s.Gap(4)))
 				bar.OnHover(func(in bool) { e.web.hover.over = in; e.updateAfter(0) })
 				bar.Children(func() {
+					name, copyLabel, editLabel := w.url, i18n.T("复制链接地址"), i18n.T("编辑链接")
+					if w.pdf {
+						name, copyLabel, editLabel = pdfFileName(w.url), i18n.T("复制 PDF"), i18n.T("编辑显示名称")
+					}
 					if addressWidth > 0 {
-						address := ui.ButtonBase().Key("web-address").Label(w.url).KeepFocus().Style(s.Width(addressWidth), s.Height(26), s.Padding(0, 6), s.Align(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
+						address := ui.ButtonBase().Key("web-address").Label(name).KeepFocus().Style(s.Width(addressWidth), s.Height(26), s.Padding(0, 6), s.Align(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
 						address.Children(func() {
-							ui.Text(w.url).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1), s.FontSize(13), s.TextColor(pal.text))
+							if w.pdf {
+								ui.Icon(iconFileDoc).Style(s.FontSize(14), s.TextColor(pal.icon), s.Margin(0, 5, 0, 0))
+								address.Tooltip(name)
+							}
+							ui.Text(name).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1), s.FontSize(13), s.TextColor(pal.text))
 						})
 						address.OnClick(func() {
 							if _, _, ok := w.resolve(e); ok && e.openLink != nil {
@@ -283,8 +310,13 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 							}
 						})
 					}
-					markButton(e.page, "web-copy", iconCopy, i18n.T("复制链接地址"), false).Label(i18n.T("复制链接地址")).OnClick(func() {
-						if _, _, ok := w.resolve(e); ok {
+					markButton(e.page, "web-copy", iconCopy, copyLabel, false).Label(copyLabel).OnClick(func() {
+						if l, _, ok := w.resolve(e); ok {
+							if w.pdf {
+								e.copyPDF(l.Block, w.url)
+								c.Toast(i18n.T("已复制 PDF"))
+								return
+							}
 							c.WriteClipboard(w.url)
 							c.Toast(i18n.T("已复制链接地址"))
 						}
@@ -292,7 +324,7 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 					if st.readonly {
 						return
 					}
-					markButton(e.page, "web-edit", iconPencil, i18n.T("编辑链接"), false).Label(i18n.T("编辑链接")).OnClick(func() {
+					markButton(e.page, "web-edit", iconPencil, editLabel, false).Label(editLabel).OnClick(func() {
 						if _, span, ok := w.resolve(e); ok {
 							e.dismissWebHover()
 							e.cancelWebRequest()
