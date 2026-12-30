@@ -138,26 +138,39 @@ func writeAtomic(path string, data []byte, perm os.FileMode, exclusive, syncFile
 		return err
 	}
 	if exclusive {
-		err := linkFile(tmp, path)
-		if err == nil || errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		return writeExclusiveFallback(path, data, perm)
+		return PublishFile(tmp, path)
 	}
 	return os.Rename(tmp, path)
 }
 
-func writeExclusiveFallback(path string, data []byte, perm os.FileMode) error {
+// PublishFile lets path name the finished file tmp too, which the caller then
+// removes. It fails with fs.ErrExist when path is there already, and copies tmp
+// where the disk has no hard links (exFAT, FAT32, SMB, WebDAV).
+func PublishFile(tmp, path string) error {
+	err := linkFile(tmp, path)
+	if err == nil || errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	from, err := os.Open(tmp)
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	info, err := from.Stat()
+	if err != nil {
+		return err
+	}
+	return copyExclusive(path, from, info.Mode().Perm())
+}
+
+func copyExclusive(path string, from io.Reader, perm os.FileMode) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err
 	}
-	if n, err := f.Write(data); err != nil || n != len(data) {
+	if _, err := io.Copy(f, from); err != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
-		if err == nil {
-			err = io.ErrShortWrite
-		}
 		return err
 	}
 	if err := f.Sync(); err != nil {

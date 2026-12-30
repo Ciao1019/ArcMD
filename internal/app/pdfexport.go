@@ -17,6 +17,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/fontlib"
+	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
@@ -304,7 +305,7 @@ func (a *App) finishPDF(job *pdfExport) {
 		if err != nil {
 			break
 		}
-		err = os.Link(job.file.Name(), full)
+		err = fsutil.PublishFile(job.file.Name(), full)
 		if !errors.Is(err, fs.ErrExist) {
 			break
 		}
