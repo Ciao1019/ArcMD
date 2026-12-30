@@ -6,9 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
@@ -27,6 +29,36 @@ func writePage(t *testing.T, a *App, rel, markdown string) {
 		t.Fatal(err)
 	}
 	a.refreshTree()
+}
+
+func TestIssue666RenamedWikilinkAliasKeepsEscapedHash(t *testing.T) {
+	for _, target := range []string{"Holiday", "Tour", "旅行"} {
+		for _, opened := range []bool{false, true} {
+			name := target + "-closed"
+			if opened {
+				name = target + "-open"
+			}
+			t.Run(name, func(t *testing.T) {
+				a, tt := newTestApp(t)
+				sp := a.state.ActiveSpace()
+				writePage(t, a, "Trip.md", "# Details\n")
+				writePage(t, a, "Host.md", "[[Trip|Shown \\#Alias]]\n")
+				if opened {
+					a.open("Host.md")
+					settle(tt)
+				}
+				renameTo(a, tt, "Trip.md", target)
+				inFile(t, a, "Host.md", "[["+target+"|Shown \\#Alias]]")
+				ix := search.Refresh(nil, []search.Root{{Space: sp.ID, Path: sp.Root}}, extractText)
+				home := buildSpaceHomeData(sp, ix, time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC), "")
+				for _, tag := range home.tags {
+					if strings.EqualFold(tag.Name, "Alias") {
+						t.Fatalf("space home contains spurious tag %q", tag.Name)
+					}
+				}
+			})
+		}
+	}
 }
 
 func headingBlock(t *testing.T, d *document, text string) *model.Block {

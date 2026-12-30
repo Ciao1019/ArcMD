@@ -27,6 +27,22 @@ func TestPlainTextMatchesLeaves(t *testing.T) {
 	}
 }
 
+func TestMapBlockRunTextMovesMarkdownEscapes(t *testing.T) {
+	b := &Block{
+		Runs:            []Run{{Text: "pre "}, {Text: "Trip|Shown #Alias"}, {Text: " #code", Style: Style{Code: true}}},
+		MarkdownEscapes: []int{15, 22},
+	}
+	MapBlockRunText(b, func(r Run) bool { return !r.Style.Code }, func(s string) string {
+		return strings.Replace(s, "Trip", "Holiday", 1)
+	})
+	if got := b.Text(); got != "pre Holiday|Shown #Alias #code" {
+		t.Fatalf("text = %q", got)
+	}
+	if got, want := b.MarkdownEscapes, []int{18, 25}; !slices.Equal(got, want) {
+		t.Fatalf("MarkdownEscapes = %v, want %v", got, want)
+	}
+}
+
 func TestHasKind(t *testing.T) {
 	cols := Columns()
 	d := &Document{Blocks: []*Block{NewBlock("paragraph", "x"), cols}}

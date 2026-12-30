@@ -2057,31 +2057,72 @@ func commonPrefixSuffixU16(before, after string) (prefU16, suffU16 int) {
 
 // MapBlockRunText applies change to each run of b for which filter returns true
 // (or all runs when filter is nil) and shifts b.Comments so every inline
-// comment stays anchored and within valid UTF-16 bounds.
+// comment stays anchored and within valid UTF-16 bounds. MarkdownEscapes move
+// with their punctuation as run text changes.
 func MapBlockRunText(b *Block, filter func(Run) bool, change func(string) string) {
 	if b == nil {
 		return
 	}
 	runStart := 0
+	oldByteStart, newByteStart := 0, 0
+	oldEscapes := slices.Clone(b.MarkdownEscapes)
+	var nextEscapes []int
 	changed := false
 	for i := range b.Runs {
 		oldText := b.Runs[i].Text
 		oldLen := Len(oldText)
+		oldByteLen := len(oldText)
 		if !b.Runs[i].Image.IsZero() || (filter != nil && !filter(b.Runs[i])) {
 			runStart += oldLen
+			for _, pos := range oldEscapes {
+				if pos >= oldByteStart && pos < oldByteStart+oldByteLen {
+					nextEscapes = append(nextEscapes, newByteStart+pos-oldByteStart)
+				}
+			}
+			oldByteStart += oldByteLen
+			newByteStart += oldByteLen
 			continue
 		}
 		newText := change(oldText)
 		if newText == oldText {
 			runStart += oldLen
+			for _, pos := range oldEscapes {
+				if pos >= oldByteStart && pos < oldByteStart+oldByteLen {
+					nextEscapes = append(nextEscapes, newByteStart+pos-oldByteStart)
+				}
+			}
+			oldByteStart += oldByteLen
+			newByteStart += oldByteLen
 			continue
 		}
 		changed = true
 		newLen := Len(newText)
+		newByteLen := len(newText)
+		pre, suf := commonPrefixSuffixU16(oldText, newText)
+		oldChangeStart := ByteOffset(oldText, pre)
+		oldChangeEnd := ByteOffset(oldText, Len(oldText)-suf)
+		newChangeStart := ByteOffset(newText, pre)
+		newChangeEnd := ByteOffset(newText, Len(newText)-suf)
 		b.Runs[i].Text = newText
+		for _, pos := range oldEscapes {
+			if pos < oldByteStart || pos >= oldByteStart+oldByteLen {
+				continue
+			}
+			local := pos - oldByteStart
+			mapped := local
+			switch {
+			case local >= oldChangeEnd:
+				mapped = newChangeEnd + local - oldChangeEnd
+			case local >= oldChangeStart:
+				mapped = newChangeStart + min(local-oldChangeStart, newChangeEnd-newChangeStart)
+			}
+			if mapped < 0 || mapped >= newByteLen || newText[mapped] != oldText[local] {
+				continue
+			}
+			nextEscapes = append(nextEscapes, newByteStart+mapped)
+		}
 		if len(b.Comments) > 0 {
 			delta := newLen - oldLen
-			pre, suf := commonPrefixSuffixU16(oldText, newText)
 			a, z := pre, oldLen-suf
 			for ci := range b.Comments {
 				off := b.Comments[ci].Offset
@@ -2098,6 +2139,12 @@ func MapBlockRunText(b *Block, filter func(Run) bool, change func(string) string
 			}
 		}
 		runStart += newLen
+		oldByteStart += oldByteLen
+		newByteStart += newByteLen
+	}
+	if changed {
+		slices.Sort(nextEscapes)
+		b.MarkdownEscapes = slices.Compact(nextEscapes)
 	}
 	if changed && len(b.Comments) > 0 {
 		totalLen := Len(b.Text())
