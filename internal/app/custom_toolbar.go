@@ -8,6 +8,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/space"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -73,6 +74,7 @@ var toolbarItemDefs = []toolbarItemDef{
 	{id: "inline-code", label: "行内代码", tip: "行内代码", shortcut: "code", icon: iconCode, group: "文字与视图"},
 	{id: "annotate", label: "手绘标注", tip: "手绘标注", icon: iconPencil, group: "文字与视图"},
 	{id: "source", label: "源码模式", tip: "Markdown 源码模式", shortcut: "source", icon: iconFileCode, group: "文字与视图"},
+	{id: "appearance", label: "亮暗色切换", tip: "切换空间的浅色与深色", icon: iconSun, group: "文字与视图"},
 }
 
 var toolbarItemByID = func() map[string]toolbarItemDef {
@@ -171,6 +173,46 @@ func (a *App) toolbarItemActive(d *document, id string) bool {
 	return false
 }
 
+// toolbarEdits reports whether an item changes the document's text, so that
+// it needs the rich editor and rests while the document is read-only.
+func toolbarEdits(id string) bool { return id != "source" && id != "appearance" }
+
+// toolbarIcon is the item's icon, for the appearance the one now shown.
+func (a *App) toolbarIcon(d *document, def toolbarItemDef) *ui.SVG {
+	if def.id == "appearance" && a.paperDarkForDoc(d) {
+		return iconMoon
+	}
+	return def.icon
+}
+
+// toggleAppearance gives the space whose colors the document is shown in the
+// other of the light and dark appearances. A theme that follows the system or
+// the time of day leaves it for the opposite of what it shows.
+func (a *App) toggleAppearance(d *document) {
+	sp := a.state.ActiveSpace()
+	for _, w := range a.windows {
+		// A window has the colors of its document's space, also for a record
+		// previewed in it.
+		if w.doc != nil && (w.doc == d || d == a.dbPeek.doc && w.doc == a.dbPeek.dbDoc && d != a.doc) {
+			sp = w.doc.space
+		}
+	}
+	if sp == nil {
+		return
+	}
+	dark := a.paperDarkForDoc(d)
+	a.finishSpaceEdit() // an open theme card would put its own appearance back
+	th := space.ThemeOf(sp)
+	th.TimeGradient = false
+	th.Appearance = space.AppearanceDark
+	if dark {
+		th.Appearance = space.AppearanceLight
+	}
+	sp.SetTheme(th)
+	a.saveState()
+	a.modelChanged()
+}
+
 func (a *App) runToolbarItem(d *document, id string) {
 	if id == prefs.ToolbarSeparator || d == nil || d.loadErr != nil || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() || d.isWhiteboard() {
 		return
@@ -189,6 +231,10 @@ func (a *App) runToolbarItem(d *document, id string) {
 	}
 	if id == "source" {
 		run(a.toggleSource)
+		return
+	}
+	if id == "appearance" {
+		a.toggleAppearance(d)
 		return
 	}
 	ed := a.toolbarRichEditor(d)
@@ -351,7 +397,8 @@ func (a *App) customToolbarCornerLive(d *document, cardWidth func() float32) {
 					continue
 				}
 				richEd := a.toolbarRichEditor(d)
-				disabled := a.coverFor(d) != nil || id != "source" && (richEd == nil || richEd.ReadOnly)
+				disabled := a.coverFor(d) != nil || toolbarEdits(id) && (richEd == nil || richEd.ReadOnly)
+				def.icon = a.toolbarIcon(d, def)
 				tip := a.toolbarItemTooltip(def)
 				if id == "source" && d.source {
 					tip = a.withKey(i18n.T("返回富文本编辑"), "source")
@@ -392,12 +439,12 @@ func (a *App) customToolbarCornerLive(d *document, cardWidth func() float32) {
 							continue
 						}
 						richEd := a.toolbarRichEditor(d)
-						disabled := a.coverFor(d) != nil || id != "source" && (richEd == nil || richEd.ReadOnly)
+						disabled := a.coverFor(d) != nil || toolbarEdits(id) && (richEd == nil || richEd.ReadOnly)
 						label := i18n.T(def.label)
 						if id == "source" && d.source {
 							label = i18n.T("返回富文本编辑")
 						}
-						item := menuCheckItem(m, def.icon, label, !disabled && a.toolbarItemActive(d, id)).Disabled(disabled)
+						item := menuCheckItem(m, a.toolbarIcon(d, def), label, !disabled && a.toolbarItemActive(d, id)).Disabled(disabled)
 						if def.shortcut != "" {
 							item = a.menuKey(item, def.shortcut)
 						}

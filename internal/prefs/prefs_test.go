@@ -488,8 +488,8 @@ func TestSidePanelPrefs(t *testing.T) {
 }
 
 func TestNoDefaultTitleAndToolbarItemsNormalize(t *testing.T) {
-	if len(ValidToolbarItems) != 26 {
-		t.Fatalf("ValidToolbarItems len = %d; want 26", len(ValidToolbarItems))
+	if len(ValidToolbarItems) != 27 {
+		t.Fatalf("ValidToolbarItems len = %d; want 27", len(ValidToolbarItems))
 	}
 	if !IsValidToolbarItem("inline-color") {
 		t.Fatal("工具栏缺少文字颜色")

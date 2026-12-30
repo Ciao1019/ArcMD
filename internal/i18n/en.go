@@ -2635,6 +2635,8 @@ var en = map[string]string{
 	"文字与视图":                           "Text & View",
 	"公式块":                             "Math Block",
 	"源码模式":                            "Source Mode",
+	"亮暗色切换":                           "Light / Dark",
+	"切换空间的浅色与深色":                      "Switch the space between light and dark",
 	"新建文档默认使用一级标题":                    "Start new documents with Heading 1",
 	"关闭后新建文档从空正文开始，可直接输入 ## 使用二级或其他级别标题。": "When off, new documents start with an empty paragraph so you can type ## for Heading 2 or any level.",
 	"文档快捷工具栏": "Document Quick Toolbar",

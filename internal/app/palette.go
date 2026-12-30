@@ -342,6 +342,7 @@ func (a *App) appendCommands(out []action) []action {
 	}
 	if active != nil {
 		cmd(i18n.T("编辑主题颜色…"), "", func() { a.editSpace(active) })
+		cmd(i18n.T("亮暗色切换"), "", func() { a.toggleAppearance(a.doc) })
 		cmd(i18n.T("更改空间图标…"), "", func() { a.editSpaceProperty(active, "icon") })
 		if !active.IsExternal() {
 			cmd(i18n.T("重命名空间…"), "", func() { a.editSpaceProperty(active, "name") })

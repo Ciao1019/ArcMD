@@ -222,6 +222,10 @@ var colorScenes = []colorScene{
 		settle(tt)
 		tt.Key(0, ui.KeyEscape) // the list of documents that comes with it
 	}},
+	{name: "toolbar", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		a.open("Plans/one.md")
+		a.setToolbarItems([]string{"bold", "appearance", "source"})
+	}},
 	{name: "focus mode", open: func(t *testing.T, a *App, tt *ui.Tester) { a.open("Plans/one.md"); settle(tt); a.toggleFocus() }},
 	{name: "assistant", open: func(t *testing.T, a *App, tt *ui.Tester) { a.open("Plans/one.md"); settle(tt); ask(a, tt) }},
 	{name: "comments", open: func(t *testing.T, a *App, tt *ui.Tester) { a.open("Plans/one.md"); settle(tt); discuss(a) }},
@@ -307,7 +311,7 @@ func TestRunningWindowTakesNewColors(t *testing.T) {
 		{"to another color", followsDesktop, greenFollows, false, false},
 	}
 	// These show nearly all there is; the others turn dark only.
-	every := []string{"callout picker", "document", "database", "split", "assistant", "comments", "home", "cards"}
+	every := []string{"callout picker", "document", "toolbar", "database", "split", "assistant", "comments", "home", "cards"}
 	for _, sc := range colorScenes {
 		for _, ch := range changes {
 			if sc.menu || ch.name != "to dark" && !slices.Contains(every, sc.name) {
