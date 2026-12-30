@@ -268,7 +268,7 @@ func TestAgentControlHeadlessSpacesRichDocsWhiteboardAndDatabase(t *testing.T) {
 		"mermaid":      "flowchart LR\n  A[Agent] --> B{IPC}\n  B --> C([ArcMD UI])",
 		"embedInDoc":   "Specs/架构总览.md",
 		"embedHeading": "## 附录",
-		"caption":      "Agent 架构手绘图",
+		"caption":      "Agent 架构 [草稿",
 	})
 	if wbRes["embeddedIn"] != "Specs/架构总览.md" {
 		t.Fatalf("expected whiteboard embeddedIn Specs/架构总览.md, got %+v", wbRes)
@@ -299,7 +299,7 @@ func TestAgentControlHeadlessSpacesRichDocsWhiteboardAndDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(updatedSpecMD, "![Agent 架构手绘图](../附件/arch-flow.excalidraw.svg)") {
+	if !strings.Contains(updatedSpecMD, `![Agent 架构 \[草稿](../附件/arch-flow.excalidraw.svg)`) {
 		t.Fatalf("expected relative whiteboard embed in Specs/架构总览.md, got:\n%s", updatedSpecMD)
 	}
 

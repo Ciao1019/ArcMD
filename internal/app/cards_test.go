@@ -406,6 +406,18 @@ func TestCardsEndToEndWorkflow(t *testing.T) {
 	}
 }
 
+// A card made from a picture keeps it whatever its caption says.
+func TestCardKeepsPictureWithBracketsInCaption(t *testing.T) {
+	a, _ := newTestApp(t)
+	for _, caption := range []string{"a [b", "a] b", "[1] Overview"} {
+		a.openCreateCardFromSelection(nil, caption, "https://example.com/a.png", "")
+		b := editor.ImportMarkdown(a.cardModal.body).Blocks[0]
+		if b.Kind != "image" || b.URL != "https://example.com/a.png" || b.Text() != caption {
+			t.Errorf("caption %q is written as %q", caption, a.cardModal.body)
+		}
+	}
+}
+
 func TestCardSelectionStagesImagesWithMath(t *testing.T) {
 	a, tt := newTestApp(t)
 	src := a.state.ActiveSpace()
