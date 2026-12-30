@@ -39,7 +39,7 @@ func TestDocumentToolbarTemporaryActions(t *testing.T) {
 	settle(tt)
 	a.openCustomToolbar()
 	settle(tt)
-	dragToolbarTool(t, tt, "只读模式（工具栏预览）", "表格", .5)
+	dragToolbarTool(t, tt, "只读模式（工具栏预览）", "版本历史", .5)
 	tt.Key(0, ui.KeyEscape)
 	settle(tt)
 	saved := slices.Clone(a.activeToolbarItems())

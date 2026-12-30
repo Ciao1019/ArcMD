@@ -2,6 +2,8 @@ package i18n
 
 // en translates the interface's messages into English, by their Chinese.
 var en = map[string]string{
+	"分隔符": "Separator",
+	"点击工具添加或移除，在预览中拖动排序。": "Click to add or remove tools. Drag in the preview to reorder.",
 	"更多外观设置…": "More Appearance Settings…",
 
 	"文档工具":   "Document Tools",

@@ -25,7 +25,7 @@ func TestCustomToolbarCatalogCoversAllValidItemsAndTranslations(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing toolbarItemDef for %q", id)
 		}
-		if def.icon == nil && id != prefs.ToolbarSeparator || def.label == "" || def.group == "" {
+		if def.icon == nil && id != prefs.ToolbarSeparator || def.label == "" {
 			t.Fatalf("incomplete toolbarItemDef for %q: %+v", id, def)
 		}
 	}
@@ -100,6 +100,7 @@ func TestCustomToolbarModalPresetReorderRemoveAndPersistence(t *testing.T) {
 		t.Fatalf("after drag to the left: %v", a.activeToolbarItems())
 	}
 
+	clickToolbarPicker(t, tt, "插入")
 	dragToolbarTool(t, tt, "高亮块（工具栏预览）", "高亮块", .5)
 	if slices.Contains(a.activeToolbarItems(), "callout") {
 		t.Fatalf("callout still active after dropping on the catalog: %v", a.activeToolbarItems())
@@ -457,20 +458,23 @@ func TestCustomToolbarDragsFromCatalogAndMovesIndividualDividers(t *testing.T) {
 			t.Fatalf("persisted toolbar = %v, want %v (err %v)", saved, want, err)
 		}
 	}
+	clickToolbarPicker(t, tt, "插入")
 	if err := tt.Click("表格"); err != nil {
 		t.Fatal(err)
 	}
+	check("table")
+	clickToolbarPicker(t, tt, "表格")
 	check()
 	dragToolbarTool(t, tt, "表格", "将工具或分隔符拖到这里", .5)
 	check("table")
-	dragToolbarTool(t, tt, "工具栏分隔符", "表格（工具栏预览）", .85)
+	dragToolbarTool(t, tt, "分隔符", "表格（工具栏预览）", .85)
 	dragToolbarTool(t, tt, "代码块", "工具栏分隔符 1（工具栏预览）", .85)
-	dragToolbarTool(t, tt, "工具栏分隔符", "代码块（工具栏预览）", .85)
+	dragToolbarTool(t, tt, "分隔符", "代码块（工具栏预览）", .85)
 	dragToolbarTool(t, tt, "链接", "工具栏分隔符 2（工具栏预览）", .85)
 	check("table", "separator", "code-block", "separator", "link")
 	dragToolbarTool(t, tt, "工具栏分隔符 2（工具栏预览）", "表格（工具栏预览）", .15)
 	check("separator", "table", "separator", "code-block", "link")
-	dragToolbarTool(t, tt, "工具栏分隔符 1（工具栏预览）", "工具栏分隔符", .5)
+	dragToolbarTool(t, tt, "工具栏分隔符 1（工具栏预览）", "表格", .5)
 	check("table", "separator", "code-block", "link")
 
 	if err := tt.Click("表格（工具栏预览）"); err != nil {
@@ -507,7 +511,7 @@ func TestCustomToolbarKeyboardAndNarrowDialog(t *testing.T) {
 	tt.Resize(420, 660)
 	a.openCustomToolbar()
 	tt.Frame()
-	if err := tt.Focus("工具栏分隔符"); err != nil {
+	if err := tt.Focus("分隔符"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyEnter)
@@ -515,6 +519,7 @@ func TestCustomToolbarKeyboardAndNarrowDialog(t *testing.T) {
 	if !tt.Focused("工具栏分隔符 1（工具栏预览）") {
 		t.Fatal("keyboard add did not focus the new preview item")
 	}
+	clickToolbarPicker(t, tt, "插入")
 	if err := tt.Focus("表格"); err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +537,7 @@ func TestCustomToolbarKeyboardAndNarrowDialog(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyDelete)
 	tt.Frame()
-	if !tt.Focused("工具栏分隔符") || len(a.activeToolbarItems()) != 0 {
+	if !tt.Focused("分隔符") || len(a.activeToolbarItems()) != 0 {
 		t.Fatal("removing the last item did not return focus to the catalog")
 	}
 }
@@ -563,7 +568,7 @@ func TestCustomToolbarDragIntoScrolledPreviewAndCancel(t *testing.T) {
 	if !ok || !strip.Bounds.Contains(target.Center()) {
 		t.Fatalf("right end did not scroll into view: target %v, strip %v", target, strip.Bounds)
 	}
-	from, ok := tt.Find("工具栏分隔符")
+	from, ok := tt.Find("分隔符")
 	if !ok {
 		t.Fatal("missing divider tile")
 	}
@@ -581,7 +586,7 @@ func TestCustomToolbarDragIntoScrolledPreviewAndCancel(t *testing.T) {
 	if !a.toolbarModal.open || !slices.Equal(before, a.activeToolbarItems()) {
 		t.Fatal("Escape did not cancel just the drag")
 	}
-	dragToolbarTool(t, tt, "工具栏分隔符", "源码模式（工具栏预览）", .25)
+	dragToolbarTool(t, tt, "分隔符", "源码模式（工具栏预览）", .25)
 	want := slices.Insert(before, slices.Index(before, "source"), prefs.ToolbarSeparator)
 	if got := a.activeToolbarItems(); !slices.Equal(got, want) {
 		t.Fatalf("scrolled drop: got %v, want %v", got, want)
@@ -628,6 +633,7 @@ func TestCustomToolbarOpenDialogResizesWithItsWindow(t *testing.T) {
 	tt.Resize(420, 660)
 	a.openCustomToolbar()
 	settle(tt)
+	clickToolbarPicker(t, tt, "插入")
 	for _, width := range []float32{420, 1040, 420} {
 		tt.Resize(width, 740)
 		settle(tt)

@@ -150,14 +150,12 @@ func (p *toolbarPicker) setHover(next toolbarHover) {
 // MyGo copies the drag source under the pointer. A transparent hit area
 // lets the picker show one toolbar-sized glyph instead of a second copy
 // of the whole catalog tile over the live preview.
-func (p *toolbarPicker) dragHandle(el ui.Element, d toolbarDrag) {
-	el.Children(func() {
-		ui.Box().Key("toolbar-drag-handle").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.ZIndex(1), s.Cursor(s.CursorGrab)).
-			Drag(d).OnDragging(func(in bool) {
-			if !in && p.hover.Peek().tool == d {
-				p.setHover(toolbarHover{})
-			}
-		})
+func (p *toolbarPicker) dragHandle(d toolbarDrag) {
+	ui.Box().Key("toolbar-drag-handle").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.ZIndex(1), s.Cursor(s.CursorGrab)).
+		Drag(d).OnDragging(func(in bool) {
+		if !in && p.hover.Peek().tool == d {
+			p.setHover(toolbarHover{})
+		}
 	})
 }
 

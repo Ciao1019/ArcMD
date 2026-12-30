@@ -35,8 +35,8 @@ type toolbarPicker struct {
 
 func (a *App) customToolbarView() {
 	size := ui.Current().Size()
-	width := func() float32 { return min(576, max(0, size.Get().Width-80)) }
-	height := func() float32 { return min(592, max(0, size.Get().Height-96)) }
+	width := func() float32 { return min(536, max(0, size.Get().Width-80)) }
+	height := func() float32 { return min(488, max(0, size.Get().Height-80)) }
 	a.spaceModal("custom-toolbar", &a.toolbarModal.open, func(t *ui.Theme) {
 		p := &toolbarPicker{app: a, focusNext: -1, hover: ui.NewSignal(toolbarHover{}), scroll: ui.NewScrollState()}
 		p.landing = ui.NewMemo(func() toolbarLanding {
@@ -46,7 +46,7 @@ func (a *App) customToolbarView() {
 			}
 			return toolbarLanding{tool: h.tool, gap: p.gapAt(h.at)}
 		})
-		p.body = ui.Column().Key("custom-toolbar-body").Style(s.Width(width), s.Height(height), s.Gap(12))
+		p.body = ui.Column().Key("custom-toolbar-body").Style(s.Width(width), s.Height(height), s.Gap(9))
 		p.track(p.body, toolbarDialogZone, func(toolbarDrag, ui.Point) {})
 		p.body.DrawOver(func(paint *ui.Painter, r ui.Rect) { p.drawLiftedTool(paint, r, t) })
 		p.body.Children(func() {
@@ -62,11 +62,14 @@ func (a *App) customToolbarView() {
 						})
 					})
 				})
-				ui.Text(i18n.T("从下方拖入工具，在预览中拖动排序，拖回下方移除。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
+				ui.Text(i18n.T("点击工具添加或移除，在预览中拖动排序。")).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 			})
 			p.preview(t)
 			p.catalog(t, width)
-			ui.Row().Style(s.Justify(s.End)).Children(func() {
+			ui.Box().Style(s.Height(1), s.Background(t.Text.Alpha(.10)), s.NoShrink(true))
+			ui.Row().Style(s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				a.button("toolbar-default", i18n.T("恢复默认"), sbtnSecondary, false).OnClick(func() { a.setToolbarItems(prefs.DefaultDocumentToolbar()) })
+				ui.Spacer()
 				a.button("toolbar-done", i18n.T("完成"), sbtnPrimary, false).OnClick(func() { a.toolbarModal.open = false })
 			})
 		})
@@ -82,10 +85,7 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 	panel.Children(func() {
 		ui.Row().Style(s.Align(s.Center)).Children(func() {
 			ui.Text(i18n.T("工具栏预览")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(t.TextMuted), s.Grow(1))
-			ui.Text(func() string {
-				a.watchModel()
-				return fmt.Sprintf(i18n.T("已启用 %d 项"), len(a.activeToolbarItems()))
-			}).Style(s.FontSize(11.5), s.TextColor(t.TextMuted))
+			p.separator(t)
 		})
 		p.strip = ui.ScrollView().TrackScroll(p.scroll).Key("toolbar-preview").Role(ui.RoleToolbar).Label(i18n.T("工具栏预览")).
 			Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Align(s.Center), s.Height(40), s.MinWidth(0), s.Padding(0, toolbarPreviewInset), s.Gap(toolbarGap))
@@ -111,7 +111,7 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 						Role(ui.RoleButton).Focusable().Label(fmt.Sprintf(i18n.T("%s（工具栏预览）"), label)).Description(tip).Tooltip(label+"\n"+tip).
 						Style(s.Radius(8), s.Cursor(s.CursorGrab), s.Hover(s.Background(hoverFill(t))))
 					d := toolbarDrag{id: id, from: i}
-					p.dragHandle(btn, d)
+					btn.Children(func() { p.dragHandle(d) })
 					p.arrangeTool(btn, d, key)
 					btn.OnKey(func(e ui.KeyEvent) bool {
 						if e.Mods != 0 {
@@ -151,7 +151,7 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 					if id == "" {
 						return
 					}
-					def := toolbarItemByID[id]
+					def := toolbarPreviewDef(id)
 					cell := ui.Box().Key("incoming-tool").IgnoreInput(true).Role(ui.RoleImage).
 						Label(fmt.Sprintf(i18n.T("%s（工具栏预览）"), i18n.T(def.label))).
 						Style(s.Width(toolbarItemWidth(id)), s.Height(toolbarButtonWidth), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center))
@@ -182,6 +182,29 @@ func (p *toolbarPicker) keyboardDrop(d toolbarDrag, gap, focus int) {
 }
 
 func (p *toolbarPicker) catalog(t *ui.Theme, width func() float32) {
+	a := p.app
+	category := ui.NewSignal(a.toolbarModal.category)
+	parts := ui.SegmentedBase(category)
+	track := parts.Group.Key("toolbar-categories").Label(i18n.T("可用工具")).Style(s.Height(34), s.Padding(3), s.Gap(2), s.Radius(9), s.Background(t.Text.Alpha(.055)), s.BorderWidth(1), s.BorderColor(t.Text.Alpha(.09)), s.Align(s.Stretch), s.NoShrink(true))
+	track.OnChange(func() { a.toolbarModal.category = category.Peek() })
+	track.Children(func() {
+		for i, name := range toolbarCategories {
+			label := i18n.T(name)
+			seg := parts.Segment().Label(label).Style(s.Basis(0), s.Grow(1), s.MinWidth(0), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverFill(t))), s.Checked(s.Background(t.Surface), s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: t.Text.Alpha(.12)})))
+			seg.Children(func() {
+				ui.Text(label).Style(s.FontSize(13), s.SingleLine(true), s.FontWeight(func() s.Weight {
+					if category.Get() == i {
+						return 600
+					}
+					return 500
+				}))
+			})
+		}
+	})
+	ui.DynamicOn(category.Get, func(index int) { p.category(t, width, toolbarCategories[index]) })
+}
+
+func (p *toolbarPicker) category(t *ui.Theme, width func() float32, category string) {
 	var catalog ui.Element
 	ui.Column().Key("toolbar-catalog-wrap").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 		catalog = ui.ScrollView().Key("toolbar-catalog").Label(i18n.T("可用工具")).
@@ -200,33 +223,34 @@ func (p *toolbarPicker) catalog(t *ui.Theme, width func() float32) {
 		}
 	})
 	catalog.Children(func() {
-		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Text(i18n.T("布局")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(t.TextMuted))
-			ui.Row().Style(s.Width(140)).Children(func() { p.tile(t, toolbarItemByID[prefs.ToolbarSeparator]) })
-			ui.Text(i18n.T("可重复添加")).Style(s.FontSize(11.5), s.TextColor(t.TextMuted))
-		})
 		ui.DynamicOn(func() int {
 			if width() < 460 {
 				return 2
 			}
+			if i18n.English() {
+				return 3
+			}
 			return 4
 		}, func(cols int) {
-			for _, group := range toolbarGroups {
-				var defs []toolbarItemDef
-				for _, def := range toolbarItemDefs {
-					if def.group == group {
-						defs = append(defs, def)
-					}
+			for _, section := range documentToolbarSections {
+				if section.category != category {
+					continue
 				}
-				ui.Column().Key("group:" + group).Style(s.Gap(6)).Children(func() {
-					ui.Text(i18n.T(group)).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(t.TextMuted))
-					for start := 0; start < len(defs); start += cols {
-						row := defs[start:min(start+cols, len(defs))]
-						ui.Row().Key(row[0].id).Style(s.Gap(8)).Children(func() {
-							for _, def := range row {
-								p.tile(t, def)
+				ui.Column().Key("group:"+section.heading).Style(s.Gap(5), s.NoShrink(true)).Children(func() {
+					ui.Text(i18n.T(section.heading)).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(t.TextMuted))
+					for start := 0; start < len(section.actions); start += cols {
+						row := section.actions[start:min(start+cols, len(section.actions))]
+						ui.Row().Key(row[0].id).Style(s.Gap(8), s.Align(s.Stretch)).Children(func() {
+							// Use a spare grid cell for the longer translated numbering label.
+							occupied := len(row)
+							for _, action := range row {
+								tile := p.tile(t, toolbarPreviewDef(action.id))
+								if occupied < cols && action.id == prefs.ToolbarListNumbering && (i18n.Traditional() || i18n.English()) {
+									tile.Style(s.Basis(8), s.Grow(2))
+									occupied++
+								}
 							}
-							for n := len(row); n < cols; n++ {
+							for n := occupied; n < cols; n++ {
 								ui.Box().Style(s.Basis(0), s.Grow(1))
 							}
 						})
@@ -237,51 +261,61 @@ func (p *toolbarPicker) catalog(t *ui.Theme, width func() float32) {
 	})
 }
 
-func (p *toolbarPicker) tile(t *ui.Theme, def toolbarItemDef) {
+func (p *toolbarPicker) separator(t *ui.Theme) {
+	label := i18n.T("分隔符")
+	tile := ui.Row().Key("toolbar-add-divider").Role(ui.RoleButton).Focusable().Label(label).Tooltip(i18n.T("可重复添加，用竖线给工具分组")).Style(s.Height(22), s.Padding(0, 5), s.Gap(4), s.Radius(5), s.Align(s.Center), s.Hover(s.Background(hoverFill(t))))
+	tile.Children(func() { ui.Icon(iconPlus).Style(s.FontSize(13)); ui.Text(label).Style(s.FontSize(12)) })
+	p.separatorTile = tile
+	p.catalogAction(tile, prefs.ToolbarSeparator)
+}
+
+func (p *toolbarPicker) catalogAction(tile ui.Element, id string) {
 	a := p.app
-	isSeparator := def.id == prefs.ToolbarSeparator
-	enabled := func() bool { return isSeparator || !slices.Contains(a.activeToolbarItems(), def.id) }
-	modelView(a, enabled, func() {
-		label, added := i18n.T(def.label), !enabled()
-		hint := i18n.T("拖入预览，或按 Enter 添加")
-		tile := ui.Row().Key("catalog:"+def.id).Role(ui.RoleButton).Focusable().Label(label).Description(hint).
-			Style(s.Basis(0), s.Grow(1), s.MinWidth(0), s.Height(34), s.Padding(0, 9), s.Gap(7), s.Radius(8), s.Align(s.Center), s.BorderWidth(1))
-		ink := t.Text.Alpha(0.72)
-		if added {
-			ink = t.Accent
-			tile.Disabled(true).IgnoreInput(true).Description(i18n.T("已启用")).Style(s.Background(t.Accent.Alpha(0.10)), s.BorderColor(t.Accent.Alpha(0.32)))
-		} else {
-			d := toolbarDrag{id: def.id, from: -1}
-			tile.Tooltip(i18n.T(def.tip)+"\n"+hint).Style(s.Cursor(s.CursorGrab), s.Background(t.Text.Alpha(0.035)),
-				s.BorderColor(t.Text.Alpha(0.08)), s.Hover(s.Background(hoverFill(t)))).Style(s.Opacity(func() float32 {
-				if p.hover.Get().tool == d {
-					return .50
-				}
-				return 1
-			}))
-			p.dragHandle(tile, d)
-			tile.OnKey(func(e ui.KeyEvent) bool {
-				if e.Mods != 0 || e.Key != ui.KeyEnter && e.Key != ui.KeySpace {
-					return false
-				}
-				end := len(a.activeToolbarItems())
-				p.keyboardDrop(d, end, end)
-				return true
-			})
+	d := toolbarDrag{id: id, from: -1}
+	added := func() bool { return id != prefs.ToolbarSeparator && slices.Contains(a.activeToolbarItems(), id) }
+	tile.Children(func() { ui.Show(func() bool { a.watchModel(); return !added() }, func() { p.dragHandle(d) }) })
+	toggle := func(keys bool) {
+		items := a.activeToolbarItems()
+		if added() {
+			p.dropTool(toolbarDrag{id: id, from: slices.Index(items, id)}, -1)
+			return
 		}
-		tile.Children(func() {
-			if isSeparator {
-				ui.Box().Style(s.Width(15), s.Align(s.Center)).Children(func() { toolbarDividerLine(t) })
-			} else {
-				ui.Icon(def.icon).Style(s.FontSize(15), s.TextColor(ink))
-			}
-			ui.Text(label).Style(s.FontSize(12.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-			if added {
-				ui.Icon(iconCheck).Style(s.FontSize(13), s.TextColor(t.Accent))
-			}
-		})
-		if isSeparator {
-			p.separatorTile = tile
+		if keys {
+			p.keyboardDrop(d, len(items), len(items))
+		} else if p.dropTool(d, len(items)) {
+			p.scroll.ScrollTo(float32(len(items)+1)*(toolbarButtonWidth+toolbarGap), 0)
 		}
+	}
+	tile.OnClick(func() { toggle(false) }).OnKey(func(e ui.KeyEvent) bool {
+		if e.Mods != 0 || e.Key != ui.KeyEnter && e.Key != ui.KeySpace {
+			return false
+		}
+		toggle(true)
+		return true
 	})
+}
+
+func (p *toolbarPicker) tile(t *ui.Theme, def toolbarItemDef) ui.Element {
+	a := p.app
+	added := func() bool { a.watchModel(); return slices.Contains(a.activeToolbarItems(), def.id) }
+	label := i18n.T(def.label)
+	hint := i18n.T("点击工具添加或移除，在预览中拖动排序。")
+	ink := t.Accent.Mix(t.Text, .48)
+	tile := ui.Row().Key("catalog:"+def.id).Role(ui.RoleCheckBox).Checked(added).Focusable().Label(label).Description(hint).
+		Style(s.Basis(0), s.Grow(1), s.MinWidth(0), s.MinHeight(34), s.Padding(5, 7), s.Gap(5), s.Radius(8), s.Align(s.Center)).
+		Style(s.BorderWidth(1), s.Background(t.Text.Alpha(.035)), s.BorderColor(t.Text.Alpha(.08)), s.Cursor(s.CursorPointer)).
+		Style(s.Hover(s.Background(hoverFill(t))), s.When(added, s.Background(t.Accent.Alpha(.10)), s.BorderColor(t.Accent.Alpha(.32))))
+	tile.Style(s.Opacity(func() float32 {
+		if p.hover.Get().tool == (toolbarDrag{id: def.id, from: -1}) {
+			return .5
+		}
+		return 1
+	}))
+	tile.Children(func() {
+		ui.Icon(def.icon).Style(s.FontSize(15), s.NoShrink(true), s.TextColor(t.Text.Alpha(.72)), s.When(added, s.TextColor(ink)))
+		ui.Text(label).Style(s.FontSize(12.5), s.Grow(1), s.MinWidth(0), s.When(added, s.TextColor(ink)))
+		ui.Show(added, func() { ui.Icon(iconCheck).Style(s.FontSize(12), s.NoShrink(true), s.TextColor(ink)) })
+	})
+	p.catalogAction(tile, def.id)
+	return tile
 }

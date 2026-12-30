@@ -19,7 +19,8 @@ const (
 
 // customToolbarModal holds the UI state for the customizable document toolbar modal.
 type customToolbarModal struct {
-	open bool
+	open     bool
+	category int
 }
 
 var toolbarCommonPreset = append([]string{
@@ -32,45 +33,40 @@ type toolbarItemDef struct {
 	tip      string
 	shortcut string
 	icon     *ui.SVG
-	group    string
 }
 
-var toolbarGroups = []string{
-	"插入",
-	"列表与结构",
-	"文字与视图",
-}
+var toolbarCategories = []string{"文档", "视图", "插入", "排版"}
 
 var toolbarItemDefs = []toolbarItemDef{
-	{id: prefs.ToolbarSeparator, label: "工具栏分隔符", tip: "可重复添加，用竖线给工具分组", group: "布局"},
+	{id: prefs.ToolbarSeparator, label: "工具栏分隔符", tip: "可重复添加，用竖线给工具分组"},
 	// 插入
-	{id: "table", label: "表格", tip: "插入表格", icon: iconTable, group: "插入"},
-	{id: "code-block", label: "代码块", tip: "插入代码块", icon: iconCodeBlock, group: "插入"},
-	{id: "link", label: "链接", tip: "插入链接…", icon: iconLink, group: "插入"},
-	{id: "image", label: "图片", tip: "插入图片…", icon: iconImage, group: "插入"},
-	{id: "math", label: "公式块", tip: "插入公式", icon: iconSigma, group: "插入"},
-	{id: "inline-math", label: "行内公式", tip: "插入行内公式", icon: iconSquareSigma, group: "插入"},
-	{id: "callout", label: "高亮块", tip: "插入高亮块", icon: iconLightbulb, group: "插入"},
-	{id: "rule", label: "分隔线", tip: "插入分隔线", icon: iconMinus, group: "插入"},
-	{id: "columns", label: "分栏", tip: "插入双栏", icon: iconColumns2, group: "插入"},
-	{id: "mermaid", label: "流程图", tip: "插入流程图", icon: iconWorkflow, group: "插入"},
-	{id: "whiteboard", label: "手绘白板", tip: "插入手绘白板", icon: iconWhiteboard, group: "插入"},
+	{id: "table", label: "表格", tip: "插入表格", icon: iconTable},
+	{id: "code-block", label: "代码块", tip: "插入代码块", icon: iconCodeBlock},
+	{id: "link", label: "链接", tip: "插入链接…", icon: iconLink},
+	{id: "image", label: "图片", tip: "插入图片…", icon: iconImage},
+	{id: "math", label: "公式块", tip: "插入公式", icon: iconSigma},
+	{id: "inline-math", label: "行内公式", tip: "插入行内公式", icon: iconSquareSigma},
+	{id: "callout", label: "高亮块", tip: "插入高亮块", icon: iconLightbulb},
+	{id: "rule", label: "分隔线", tip: "插入分隔线", icon: iconMinus},
+	{id: "columns", label: "分栏", tip: "插入双栏", icon: iconColumns2},
+	{id: "mermaid", label: "流程图", tip: "插入流程图", icon: iconWorkflow},
+	{id: "whiteboard", label: "手绘白板", tip: "插入手绘白板", icon: iconWhiteboard},
 	// 列表与结构
-	{id: "task", label: "任务列表", tip: "任务列表", icon: iconListTodo, group: "列表与结构"},
-	{id: "bullet", label: "无序列表", tip: "无序列表", icon: iconListBullet, group: "列表与结构"},
-	{id: "numbered", label: "有序列表", tip: "有序列表", icon: iconListOrdered, group: "列表与结构"},
-	{id: "quote", label: "引用", tip: "引用", icon: iconTextQuote, group: "列表与结构"},
-	{id: "toggle", label: "折叠块", tip: "插入折叠块", icon: iconSquareChevron, group: "列表与结构"},
+	{id: "task", label: "任务列表", tip: "任务列表", icon: iconListTodo},
+	{id: "bullet", label: "无序列表", tip: "无序列表", icon: iconListBullet},
+	{id: "numbered", label: "有序列表", tip: "有序列表", icon: iconListOrdered},
+	{id: "quote", label: "引用", tip: "引用", icon: iconTextQuote},
+	{id: "toggle", label: "折叠块", tip: "插入折叠块", icon: iconSquareChevron},
 	// 文字与视图
-	{id: "bold", label: "粗体", tip: "加粗", shortcut: "bold", icon: iconBold, group: "文字与视图"},
-	{id: "italic", label: "斜体", tip: "斜体", shortcut: "italic", icon: iconItalic, group: "文字与视图"},
-	{id: "underline", label: "下划线", tip: "下划线", shortcut: "underline", icon: iconUnderline, group: "文字与视图"},
-	{id: "strike", label: "删除线", tip: "删除线", shortcut: "strike", icon: iconStrikethrough, group: "文字与视图"},
-	{id: "highlight", label: "高亮", tip: "文字高亮", shortcut: "highlight", icon: iconHighlighter, group: "文字与视图"},
-	{id: "inline-color", label: "文字颜色", tip: "文字颜色", shortcut: "inline-color", icon: iconPalette, group: "文字与视图"},
-	{id: "inline-code", label: "行内代码", tip: "行内代码", shortcut: "code", icon: iconCode, group: "文字与视图"},
-	{id: "annotate", label: "手绘标注", tip: "手绘标注", icon: iconPencil, group: "文字与视图"},
-	{id: "source", label: "源码模式", tip: "Markdown 源码模式", shortcut: "source", icon: iconFileCode, group: "文字与视图"},
+	{id: "bold", label: "粗体", tip: "加粗", shortcut: "bold", icon: iconBold},
+	{id: "italic", label: "斜体", tip: "斜体", shortcut: "italic", icon: iconItalic},
+	{id: "underline", label: "下划线", tip: "下划线", shortcut: "underline", icon: iconUnderline},
+	{id: "strike", label: "删除线", tip: "删除线", shortcut: "strike", icon: iconStrikethrough},
+	{id: "highlight", label: "高亮", tip: "文字高亮", shortcut: "highlight", icon: iconHighlighter},
+	{id: "inline-color", label: "文字颜色", tip: "文字颜色", shortcut: "inline-color", icon: iconPalette},
+	{id: "inline-code", label: "行内代码", tip: "行内代码", shortcut: "code", icon: iconCode},
+	{id: "annotate", label: "手绘标注", tip: "手绘标注", icon: iconPencil},
+	{id: "source", label: "源码模式", tip: "Markdown 源码模式", shortcut: "source", icon: iconFileCode},
 }
 
 var toolbarItemByID = func() map[string]toolbarItemDef {
