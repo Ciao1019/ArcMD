@@ -791,11 +791,11 @@ func runDoc(args []string, cfg app.Config, stdin io.Reader, stdout, stderr io.Wr
 		fs.SetOutput(stderr)
 		spaceArg := fs.String("space", "", "Space name or ID")
 		docPath := fs.String("path", "", "Document relative path")
-		defaultMode := "replace"
+		defaultMode := "" // chosen by what is given
 		if sub == "append" || sub == "prepend" || sub == "patch" {
 			defaultMode = sub
 		}
-		mode := fs.String("mode", defaultMode, "replace, patch, append, prepend, or frontmatter")
+		mode := fs.String("mode", defaultMode, "replace, patch, append, prepend, or frontmatter (default: by the options given)")
 		content := fs.String("content", "", "Markdown content")
 		fromStdin := fs.Bool("stdin", false, "Read Markdown content from stdin")
 		oldText := fs.String("old", "", "Exact substring to replace (patch mode)")
@@ -827,13 +827,17 @@ func runDoc(args []string, cfg app.Config, stdin io.Reader, stdout, stderr io.Wr
 			"space":      *spaceArg,
 			"path":       *docPath,
 			"mode":       *mode,
-			"content":    body,
 			"oldText":    *oldText,
 			"newText":    *newText,
 			"replaceAll": *replaceAll,
 			"heading":    *heading,
 			"open":       *open,
 		}
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "content" || f.Name == "stdin" {
+				params["content"] = body
+			}
+		})
 		if *icon != "\x00" {
 			params["icon"] = *icon
 		}

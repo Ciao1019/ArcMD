@@ -1213,7 +1213,7 @@ func (a *App) ctlDocEdit(raw []byte) (any, error) {
 		Space       string         `json:"space"`
 		Path        string         `json:"path"`
 		Mode        string         `json:"mode"`
-		Content     string         `json:"content"`
+		Content     *string        `json:"content"`
 		OldText     string         `json:"oldText"`
 		NewText     string         `json:"newText"`
 		ReplaceAll  bool           `json:"replaceAll"`
@@ -1253,12 +1253,29 @@ func (a *App) ctlDocEdit(raw []byte) (any, error) {
 
 	mode := strings.ToLower(strings.TrimSpace(p.Mode))
 	if mode == "" {
-		mode = "replace"
+		switch {
+		case p.Content != nil:
+			mode = "replace"
+		case p.OldText != "":
+			mode = "patch"
+		case p.Icon != nil || p.Cover != nil || p.CoverY != nil || p.Goal != nil || len(p.Frontmatter) > 0:
+			mode = "frontmatter"
+		default:
+			return nil, errors.New("nothing to change: give content, oldText and newText, or metadata")
+		}
+	}
+	content := ""
+	if p.Content != nil {
+		content = *p.Content
 	}
 	var next string
 	switch mode {
 	case "replace":
-		next = ensureTrailingNewlineStr(p.Content)
+		if p.Content == nil {
+			// Taking it for an empty text would delete the whole document.
+			return nil, errors.New("content is required when mode='replace' (use patch for oldText and newText, or frontmatter for metadata only)")
+		}
+		next = ensureTrailingNewlineStr(content)
 	case "patch":
 		if p.OldText == "" {
 			return nil, errors.New("oldText is required when mode='patch'")
@@ -1277,12 +1294,12 @@ func (a *App) ctlDocEdit(raw []byte) (any, error) {
 		}
 		next = ensureTrailingNewlineStr(next)
 	case "append":
-		next, err = insertMarkdownChunk(cur, p.Content, p.Heading, false)
+		next, err = insertMarkdownChunk(cur, content, p.Heading, false)
 		if err != nil {
 			return nil, err
 		}
 	case "prepend":
-		next, err = insertMarkdownChunk(cur, p.Content, p.Heading, true)
+		next, err = insertMarkdownChunk(cur, content, p.Heading, true)
 		if err != nil {
 			return nil, err
 		}
