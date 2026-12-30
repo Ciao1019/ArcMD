@@ -4369,7 +4369,9 @@ func exportImageMarkdown(b *document.Block, align string) string {
 		return exportRuns(b.Runs)
 	}
 	if b.ImageWidth == 0 && b.ImageHeight == 0 && align == "" && b.Indent == 0 {
-		return "![" + exportRuns(b.Runs) + "](" + formatMarkdownDest(b.URL) + ")"
+		// A ] would end the caption, as it ends the text of a link.
+		caption := renderMarkdownRuns(document.Compact(b.Runs), 0, 0, false, true)
+		return "![" + caption + "](" + formatMarkdownDest(b.URL) + ")"
 	}
 	var img strings.Builder
 	img.WriteString(`<img src="` + html.EscapeString(b.URL) + `" alt="` + html.EscapeString(b.Text()) + `"`)
