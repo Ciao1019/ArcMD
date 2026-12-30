@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"maps"
 	"os"
@@ -21,7 +22,9 @@ import (
 // there is no window at all. The try leaves nothing behind, and the same call
 // works once the document is unlocked.
 func TestAgentLeavesALockedDocumentAlone(t *testing.T) {
-	const note, board, daily = "Note.md", "Board.excalidraw.svg", ""
+	// The window locks no database, but a locked note can be renamed to one.
+	const note, board, base, daily = "Note.md", "Board.excalidraw.svg", "Tasks.db.md", ""
+	png := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"))
 	element := []any{map[string]any{"type": "rectangle", "x": 500, "y": 100, "text": "fromagent"}}
 	for _, c := range []struct {
 		name, rel, action string
@@ -48,11 +51,19 @@ func TestAgentLeavesALockedDocumentAlone(t *testing.T) {
 		{"embed a database", note, "database.schema", map[string]any{"op": "embed_view", "path": "Tasks.db.md", "embedInDoc": note}},
 		{"clip", note, "clip.save", map[string]any{"mode": "append", "path": note, "content": "![](assets/shot.png)"}},
 		{"clip to the daily note", daily, "clip.save", map[string]any{"mode": "daily", "content": "![](assets/shot.png)"}},
+		{"upload an image", note, "clip.upload_asset", map[string]any{"docPath": note, "filename": "a.png", "mimeType": "image/png", "dataBase64": png}},
 		{"export over it", note, "export.doc", map[string]any{"path": "Welcome.md", "format": "md"}},
+		{"replace a database", base, "database.schema", map[string]any{"op": "create", "path": base, "overwrite": true, "title": "fromagent"}},
+		{"add a column", base, "database.schema", map[string]any{"op": "add_property", "path": base, "property": map[string]any{"name": "fromagent", "type": "text"}}},
+		{"add a record", base, "database.records", map[string]any{"op": "add", "path": base, "title": "fromagent"}},
+		{"change a record", base, "database.records", map[string]any{"op": "update", "path": base, "record": "A", "title": "fromagent"}},
+		{"delete a record", base, "database.records", map[string]any{"op": "delete", "path": base, "record": "A"}},
+		{"clip to a database", base, "clip.save", map[string]any{"mode": "database", "path": base, "title": "fromagent"}},
 	} {
 		for _, how := range []string{"open", "closed", "no window"} {
 			t.Run(c.name+", "+how, func(t *testing.T) {
 				a, tt := newTestApp(t)
+				a.trashFile = os.RemoveAll
 				sp := a.state.ActiveSpace()
 				rel := c.rel
 				if rel == daily {
@@ -70,13 +81,18 @@ func TestAgentLeavesALockedDocumentAlone(t *testing.T) {
 					return encoded
 				}
 				text, older := "---\nstatus: todo\n---\n\n# Note\n\n- [ ] Task\n", "# Older\n"
-				if rel == board {
+				tasks := encodedDatabase(t, "", database.NewDefault("Tasks", database.SourceConfig{Type: database.SourceFolder}))
+				switch rel {
+				case board:
 					text, older = scene("mine"), scene("older")
+				case base:
+					text = tasks
 				}
 				sp.PerDocAssets = true // a clip takes its images along
 				writeSpaceFiles(t, sp, map[string]string{
+					base:              tasks,
 					rel:               text,
-					"Tasks.db.md":     encodedDatabase(t, "", database.NewDefault("Tasks", database.SourceConfig{Type: database.SourceFolder})),
+					"Tasks/A.md":      "# A\n",
 					"assets/shot.png": "image",
 				})
 				if err := history.Retain(a.historyRoot(sp), rel, older, time.Now().Add(-time.Hour)); err != nil {
@@ -105,6 +121,7 @@ func TestAgentLeavesALockedDocumentAlone(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
+					h.trashFile = os.RemoveAll
 					sp = h.state.ActiveSpace()
 					ask = func() error {
 						raw, err := json.Marshal(params)
@@ -232,16 +249,24 @@ func TestAssistantLeavesALockedDocumentAlone(t *testing.T) {
 }
 
 // A lock is on what a document says: an agent can give it another name, as the
-// user can.
+// user can. It stays locked under the name of a database.
 func TestAgentRenamesALockedDocument(t *testing.T) {
 	a, _ := newTestApp(t)
 	sp := a.state.ActiveSpace()
 	a.setDocumentReadOnly(a.doc, true)
 	want, _ := vault.Read(sp.Root, "Welcome.md")
-	if _, err := askWindow(t, a, "doc.organize", map[string]any{"op": "rename", "path": "Welcome.md", "newName": "Hello"}); err != nil {
-		t.Fatal(err)
+	rel := "Welcome.md"
+	for _, name := range []string{"Hello", "Hello.db"} {
+		if _, err := askWindow(t, a, "doc.organize", map[string]any{"op": "rename", "path": rel, "newName": name}); err != nil {
+			t.Fatal(err)
+		}
+		rel = name + ".md"
+		if now, err := vault.Read(sp.Root, rel); err != nil || now != want || !sp.IsReadOnly(rel) {
+			t.Errorf("%s: locked %v, %v, the file has %q", rel, sp.IsReadOnly(rel), err, now)
+		}
 	}
-	if now, err := vault.Read(sp.Root, "Hello.md"); err != nil || now != want || !sp.IsReadOnly("Hello.md") {
-		t.Errorf("locked %v, %v, the file has %q", sp.IsReadOnly("Hello.md"), err, now)
+	_, err := askWindow(t, a, "database.schema", map[string]any{"op": "create", "path": rel, "overwrite": true})
+	if now, _ := vault.Read(sp.Root, rel); err == nil || now != want {
+		t.Errorf("the agent is told %v, the file has %q", err, now)
 	}
 }

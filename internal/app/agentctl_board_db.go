@@ -747,6 +747,9 @@ func (a *App) ctlDatabaseSchema(raw []byte) (any, error) {
 
 		st := database.NewStore(sp.Root, dbRel, db)
 		a.attachRelationHost(sp, st)
+		if err := a.lockedForControl(sp, dbRel); err != nil {
+			return nil, err
+		}
 		liveDoc := a.documentForControl(sp, dbRel)
 		if err := liveDoc.refusesControl(); err != nil {
 			return nil, err
@@ -825,6 +828,9 @@ func (a *App) ctlDatabaseSchema(raw []byte) (any, error) {
 		return nil, err
 	}
 	if op != "inspect" && op != "embed_view" {
+		if err := a.lockedForControl(sp, dbRel); err != nil {
+			return nil, err
+		}
 		if err := liveDoc.refusesControl(); err != nil {
 			return nil, err
 		}
@@ -1043,6 +1049,9 @@ func (a *App) ctlDatabaseRecords(raw []byte) (any, error) {
 		op = "query"
 	}
 	if op != "query" {
+		if err := a.lockedForControl(sp, dbRel); err != nil {
+			return nil, err
+		}
 		if err := liveDoc.refusesControl(); err != nil {
 			return nil, err
 		}
