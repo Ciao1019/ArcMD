@@ -1604,9 +1604,9 @@ func lexMarkdownLine(line string, pg Page) []ui.Span {
 	return spans
 }
 
-var mermaidKeywords = wordSet("flowchart graph sequenceDiagram stateDiagram timeline erDiagram classDiagram journey C4Context C4Container C4Component C4Dynamic C4Deployment radar kanban packet gitGraph mindmap gantt sankey pie quadrantChart xychart title section accTitle accDescr state subgraph end direction participant actor autonumber activate deactivate loop alt else opt par and rect Note note left right of over as choice fork join hide empty description PK FK UK TD TB LR RL BT class namespace for Person Person_Ext System System_Ext SystemDb SystemDb_Ext SystemQueue SystemQueue_Ext Container Container_Ext ContainerDb ContainerDb_Ext ContainerQueue ContainerQueue_Ext Component Component_Ext ComponentDb ComponentDb_Ext ComponentQueue ComponentQueue_Ext Enterprise_Boundary System_Boundary Container_Boundary Boundary Deployment_Node Node Rel BiRel RelIndex Rel_U Rel_Up Rel_D Rel_Down Rel_L Rel_Left Rel_R Rel_Right Rel_Back UpdateLayoutConfig UpdateElementStyle UpdateRelStyle")
+var mermaidKeywords = wordSet("flowchart graph sequenceDiagram stateDiagram timeline erDiagram classDiagram journey C4Context C4Container C4Component C4Dynamic C4Deployment title section accTitle accDescr state subgraph end direction participant actor autonumber activate deactivate loop alt else opt par and rect Note note left right of over as choice fork join hide empty description PK FK UK TD TB LR RL BT class namespace for Person Person_Ext System System_Ext SystemDb SystemDb_Ext SystemQueue SystemQueue_Ext Container Container_Ext ContainerDb ContainerDb_Ext ContainerQueue ContainerQueue_Ext Component Component_Ext ComponentDb ComponentDb_Ext ComponentQueue ComponentQueue_Ext Enterprise_Boundary System_Boundary Container_Boundary Boundary Deployment_Node Node Rel BiRel RelIndex Rel_U Rel_Up Rel_D Rel_Down Rel_L Rel_Left Rel_R Rel_Right Rel_Back UpdateLayoutConfig UpdateElementStyle UpdateRelStyle")
 
-var mermaidLineKeywords = wordSet("axis curve graticule showLegend ticks max min")
+var mermaidLineKeywords = wordSet("radar kanban packet gitGraph mindmap gantt sankey pie quadrantChart xychart axis curve graticule showLegend ticks max min")
 
 var mermaidHyphenKeywords = []string{
 	"stateDiagram-v2",
@@ -1670,15 +1670,13 @@ func lexMermaidLine(line string, pg Page) []ui.Span {
 			continue
 		}
 		matchedHyphen := false
-		if i == 0 || (!isIdentCont(line[i-1]) && line[i-1] != '-') {
+		if atLineStart && (i == 0 || (!isIdentCont(line[i-1]) && line[i-1] != '-')) {
 			for _, kw := range mermaidHyphenKeywords {
 				k := len(kw)
 				if strings.HasPrefix(line[i:], kw) && (i+k == n || (!isIdentCont(line[i+k]) && line[i+k] != '-')) {
 					emit(kw, pg.Tokens.Keyword)
-					if atLineStart {
-						lineHead = strings.ToLower(kw)
-						atLineStart = false
-					}
+					lineHead = strings.ToLower(kw)
+					atLineStart = false
 					i += k
 					matchedHyphen = true
 					break

@@ -149,6 +149,26 @@ packet-beta
 	if _, err := ParseAndLayout(srcMTU, nil); err != nil {
 		t.Fatalf("1500-byte Ethernet MTU packet should succeed within 512-row limit, got: %v", err)
 	}
+
+	// Non-ASCII case-folding characters (İ, Ⱥ) and invalid UTF-8 inside %%{...}%% must never panic or mis-offset config.
+	srcUnicodeInit := "%%{init: {\"theme\": \"İstanbul\", \"packet\": {\"bitsPerRow\": 16, \"showBits\": false}}}%%\npacket-beta\n0-15: \"Hdr\"\n16-31: \"Body\"\n"
+	du, err := ParseAndLayout(srcUnicodeInit, nil)
+	if err != nil {
+		t.Fatalf("packet with Unicode init directive failed: %v", err)
+	}
+	for _, lb := range du.Labels {
+		if lb.Text == "31" {
+			t.Errorf("expected showBits: false from Unicode init directive to take effect")
+		}
+	}
+	for _, raw := range []string{
+		"%%{ȺshowBits}%%\npacket-beta\n0-7: \"A\"\n",
+		"%%{\xc3showBits }%%\npacket-beta\n0-7: \"A\"\n",
+	} {
+		if _, err := ParseAndLayout(raw, nil); err != nil {
+			t.Fatalf("directive %q failed unexpectedly: %v", raw, err)
+		}
+	}
 }
 
 func TestPacketErrorsPreserveLineNumbers(t *testing.T) {

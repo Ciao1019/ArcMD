@@ -90,9 +90,23 @@ func parsePacketShowBits(val string, lineNo int) (bool, error) {
 	}
 }
 
+// asciiLower lowercases only ASCII A-Z so the returned string always has the
+// exact same byte length and byte offsets as s, even with Unicode or invalid UTF-8.
+func asciiLower(s string) string {
+	b := make([]byte, len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b[i] = c
+	}
+	return string(b)
+}
+
 func extractDirectiveConfigVal(block, key string) (string, int, bool) {
-	lowBlock := strings.ToLower(block)
-	lowKey := strings.ToLower(key)
+	lowBlock := asciiLower(block)
+	lowKey := asciiLower(key)
 	off := 0
 	for {
 		idx := strings.Index(lowBlock[off:], lowKey)

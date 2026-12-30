@@ -806,6 +806,8 @@ func TestMermaidHighlightHyphenatedAndContextKeywords(t *testing.T) {
 	for _, line := range []string{
 		"  title Find max and min values",
 		"    t1[check max min true false circle polygon]",
+		"    t2[Fix radar kanban packet pie gantt radar-beta chart]",
+		"    A[pie chart] --> B[packet loss]",
 	} {
 		for _, sp := range lexMermaidLine(line, pg) {
 			c := style.Resolve(sp.Style).TextColor()
