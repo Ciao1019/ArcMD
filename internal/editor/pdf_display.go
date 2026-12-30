@@ -78,6 +78,7 @@ func (e *Editor) switchPDFView(id, raw string, v linkView) {
 	e.Engine.Edit(func() {
 		if name := pdfFileName(raw); b.Text() != name {
 			b.Runs = []document.Run{{Text: name}}
+			b.MarkdownEscapes = nil
 		}
 		link := raw
 		if v == viewPreview {
@@ -198,6 +199,7 @@ func clipboardPDF(doc *document.Document) (*document.Block, string) {
 func preparePDFEmbed(b *document.Block, raw string) {
 	b.ID, b.Kind, b.URL = document.NewID(), "image", raw
 	b.Runs = []document.Run{{Text: pdfFileName(raw)}}
+	b.MarkdownEscapes = nil
 }
 
 func (e *Editor) pastePDF(b *document.Block, raw string) {

@@ -1754,6 +1754,7 @@ func (d *Document) PlainTextWithLinks(visit func(start, end int, href string)) (
 			}
 			first = false
 			blockStart := out.Len()
+			blockSpanStart := len(spans)
 			if isVerbatim(block) {
 				for _, run := range block.Runs {
 					out.WriteString(run.Text)
@@ -1781,6 +1782,42 @@ func (d *Document) PlainTextWithLinks(visit func(start, end int, href string)) (
 			}
 			if href != "" {
 				visit(linkStart, out.Len(), href)
+			}
+			if len(block.MarkdownEscapes) > 0 {
+				blockText := block.Text()
+				added := false
+				for _, pos := range block.MarkdownEscapes {
+					if pos < 0 || pos >= len(blockText) || blockText[pos] != '#' {
+						continue
+					}
+					end := pos + 1
+					for end < len(blockText) && blockText[end] == '#' {
+						end++
+					}
+					spans = append(spans, [2]int{blockStart + pos, blockStart + end})
+					added = true
+				}
+				if added && len(spans)-blockSpanStart > 1 {
+					sub := spans[blockSpanStart:]
+					slices.SortFunc(sub, func(a, b [2]int) int {
+						if a[0] != b[0] {
+							return a[0] - b[0]
+						}
+						return a[1] - b[1]
+					})
+					merged := sub[:1]
+					for _, sp := range sub[1:] {
+						last := &merged[len(merged)-1]
+						if sp[0] <= last[1] {
+							if sp[1] > last[1] {
+								last[1] = sp[1]
+							}
+						} else {
+							merged = append(merged, sp)
+						}
+					}
+					spans = spans[:blockSpanStart+len(merged)]
+				}
 			}
 			if block.Kind == "toggle" && len(block.Children) > 0 {
 				walk(block.Children, covered)

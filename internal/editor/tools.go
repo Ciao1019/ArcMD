@@ -68,6 +68,12 @@ func (e *Editor) insertItemAfter(prepare func(), item insertion) {
 			e.InsertMermaidJourney()
 		case "mermaid-c4":
 			e.InsertMermaidC4()
+		case "mermaid-radar":
+			e.InsertMermaidRadar()
+		case "mermaid-kanban":
+			e.InsertMermaidKanban()
+		case "mermaid-packet":
+			e.InsertMermaidPacket()
 		case "whiteboard":
 			e.InsertWhiteboard()
 		case "toggle":
@@ -285,6 +291,15 @@ func (e *Editor) moreMenu() {
 			})
 			GlassMenuItem(sub, iconC4, i18n.T("C4 架构图")).OnClick(func() {
 				e.InsertMermaidC4()
+			})
+			GlassMenuItem(sub, iconRadar, i18n.T("雷达图")).OnClick(func() {
+				e.InsertMermaidRadar()
+			})
+			GlassMenuItem(sub, iconKanban, i18n.T("看板图")).OnClick(func() {
+				e.InsertMermaidKanban()
+			})
+			GlassMenuItem(sub, iconPacket, i18n.T("协议报文图")).OnClick(func() {
+				e.InsertMermaidPacket()
 			})
 			GlassMenuItem(sub, iconBookmark, i18n.T("脚注")).OnClick(func() {
 				e.InsertFootnote()
