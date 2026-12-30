@@ -17,6 +17,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
+	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -535,7 +536,7 @@ func canonicalPath(p string) string {
 // the encoding of accents may not matter on the disk, and where they do, a file
 // that is taken for another one in use is only kept.
 func attachmentKey(full string) string {
-	return strings.ToLower(norm.NFC.String(canonicalPath(full)))
+	return norm.NFC.String(cases.Fold().String(norm.NFC.String(canonicalPath(full))))
 }
 
 func (a *App) hasLocalImageReferences(sp *space.Space, full string) bool {

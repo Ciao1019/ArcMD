@@ -16,6 +16,8 @@ func TestAttachmentInUseUnderAnotherSpelling(t *testing.T) {
 		{"the same", "photo.png", "photo.png"},
 		{"case", "photo.png", "Photo.PNG"},
 		{"accent", norm.NFD.String("Café.png"), "Café.png"},
+		{"final sigma", "Λόγος.png", "ΛΌΓΟΣ.png"},
+		{"sharp s", "Straße.png", "STRASSE.png"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := newTestApp(t)
