@@ -528,7 +528,7 @@ type rawElement struct {
 	StartBinding    *Binding          `json:"startBinding,omitempty"`
 	EndBinding      *Binding          `json:"endBinding,omitempty"`
 	StartArrowhead  string            `json:"startArrowhead,omitempty"`
-	EndArrowhead    string            `json:"endArrowhead,omitempty"`
+	EndArrowhead    json.RawMessage   `json:"endArrowhead,omitempty"`
 	Smooth          bool              `json:"smooth,omitempty"`
 	Elbowed         bool              `json:"elbowed,omitempty"`
 	GroupIDs        []string          `json:"groupIds,omitempty"`
@@ -582,7 +582,6 @@ func toRawElement(el *Element) rawElement {
 		StartBinding:    el.StartBinding,
 		EndBinding:      el.EndBinding,
 		StartArrowhead:  string(el.StartArrowhead),
-		EndArrowhead:    string(el.EndArrowhead),
 		Smooth:          el.Smooth,
 		Elbowed:         el.Elbowed,
 		GroupIDs:        slices.Clone(el.GroupIDs),
@@ -594,6 +593,12 @@ func toRawElement(el *Element) rawElement {
 		FrameID:         el.FrameID,
 		Name:            el.Name,
 		Locked:          el.Locked,
+	}
+	if el.EndArrowhead != ArrowNone {
+		re.EndArrowhead, _ = json.Marshal(el.EndArrowhead)
+	} else if el.Kind == KindArrow {
+		// Left out, it would be the usual head when the board is read again.
+		re.EndArrowhead = json.RawMessage("null")
 	}
 	if el.Roundness {
 		re.Roundness = json.RawMessage(`{"type":3}`)
@@ -684,8 +689,10 @@ func fromRawElement(re rawElement) *Element {
 	} else if kind == KindArrow || kind == KindLine {
 		pts = [][2]float32{{0, 0}, {re.Width, re.Height}}
 	}
-	endHead := Arrowhead(re.EndArrowhead)
-	if kind == KindArrow && endHead == "" && re.StartArrowhead == "" {
+	endHead := ArrowNone
+	if len(re.EndArrowhead) > 0 {
+		_ = json.Unmarshal(re.EndArrowhead, &endHead) // null is none
+	} else if kind == KindArrow && re.StartArrowhead == "" {
 		endHead = ArrowOpen
 	}
 	var custom map[string]string
