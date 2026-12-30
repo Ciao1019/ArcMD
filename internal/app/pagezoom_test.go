@@ -334,11 +334,15 @@ func TestPageZoomMoreMenuPaletteFocusWindowAndIsolation(t *testing.T) {
 	tt.Resize(1500, 860)
 	settle(tt)
 
-	// More menu inline zoom stepper keeps the popover open for repeated taps and resets cleanly.
+	// Page display zoom stepper keeps the popover open for repeated taps and resets cleanly.
 	if err := tt.Click("更多"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	if err := tt.Click("页面显示"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
 	if err := tt.Click("放大页面"); err != nil {
 		t.Fatal(err)
 	}
@@ -363,6 +367,8 @@ func TestPageZoomMoreMenuPaletteFocusWindowAndIsolation(t *testing.T) {
 	if a.pageZoom() != 1.0 {
 		t.Fatalf("inline zoom reset = %v; want 1.0", a.pageZoom())
 	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	a.setPageZoom(1.25)

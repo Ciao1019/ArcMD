@@ -2,6 +2,8 @@ package i18n
 
 // en translates the interface's messages into English, by their Chinese.
 var en = map[string]string{
+	"更多外观设置…": "More Appearance Settings…",
+
 	"文档工具":   "Document Tools",
 	"版本管理":   "Versions",
 	"外观与页面":  "Appearance and Page",

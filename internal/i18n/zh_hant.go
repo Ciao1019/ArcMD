@@ -4,6 +4,8 @@ package i18n
 // written in Taiwan, by their Simplified Chinese. A message missing
 // here shows in Simplified Chinese.
 var zhHant = map[string]string{
+	"更多外观设置…": "更多外觀設定…",
+
 	"文档工具":   "文件工具",
 	"版本管理":   "版本管理",
 	"外观与页面":  "外觀與頁面",

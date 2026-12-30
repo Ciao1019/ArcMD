@@ -844,7 +844,7 @@ func (a *App) mainWithDock(dock func() float32) {
 					compact := a.library.open && a.captionWidth() > 0 && panelWidth() < 0.5 && cardWidth() < 400
 					return toolbarState{
 						rel: rel, home: home, presentation: a.pagePresentation(a.doc), doc: a.doc, library: a.library.open,
-						folded: a.folded(), news: a.updates.whatsNewOpen, zoom: a.pageZoom(), qa: a.qa.open,
+						folded: a.folded(), news: a.updates.whatsNewOpen, qa: a.qa.open,
 						commentsOpen: commentsOpen, commentsCount: commentsCount,
 						compact: compact, bar: c.TitleBar().Get(),
 						dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5), shade: a.shade,
@@ -974,7 +974,6 @@ type toolbarState struct {
 	presentation          documentPresentation
 	doc                   *document
 	library, folded, news bool
-	zoom                  float32
 	qa                    bool
 	git, cloud            bool
 	commentsOpen          bool

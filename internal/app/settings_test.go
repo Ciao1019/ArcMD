@@ -126,7 +126,7 @@ func TestMoreMenuExport(t *testing.T) {
 			}
 			if keyboard {
 				tt.Key(0, ui.KeyHome)
-				for range 5 {
+				for range 6 {
 					tt.Key(0, ui.KeyDown)
 				}
 				tt.Key(0, ui.KeyEnter)
@@ -412,6 +412,10 @@ func TestMoreMenuQuickControlsAndRowAlignment(t *testing.T) {
 	}
 
 	// Inline page width radio segments switch live without closing the popover.
+	if err := tt.Click("页面显示"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
 	if err := tt.Click("较宽"); err != nil {
 		t.Fatal(err)
 	}

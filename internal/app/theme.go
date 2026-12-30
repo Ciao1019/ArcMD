@@ -1824,7 +1824,7 @@ func moreMenuColors(t *ui.Theme, pg editor.Page) moreMenuLook {
 		return moreMenuLook{
 			GlassMenuLook:   g,
 			dark:            true,
-			sectionInk:      g.Text.Alpha(0.48),
+			sectionInk:      g.Text.Alpha(0.76),
 			tileBg:          white.Alpha(0.065),
 			tileHover:       white.Alpha(0.125),
 			tileBorder:      white.Alpha(0.085),
@@ -1847,7 +1847,7 @@ func moreMenuColors(t *ui.Theme, pg editor.Page) moreMenuLook {
 	return moreMenuLook{
 		GlassMenuLook:   g,
 		dark:            false,
-		sectionInk:      g.Text.Alpha(0.48),
+		sectionInk:      g.Text.Alpha(0.76),
 		tileBg:          black.Alpha(0.038),
 		tileHover:       black.Alpha(0.075),
 		tileBorder:      black.Alpha(0.065),
