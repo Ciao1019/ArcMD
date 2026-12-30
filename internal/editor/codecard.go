@@ -306,6 +306,9 @@ func (e *Editor) codeCardCursor(x, y float32) (s.CursorShape, bool) {
 	}
 	for i := range e.decorationSpace.between(y-28, y+28) {
 		d := *e.indexedDecoration(i)
+		if d.kind == "mermaid" && e.mermaidButtonAt(d, in) != mermaidNoButton {
+			return s.CursorPointer, true
+		}
 		if d.kind != "code" || d.id == "" {
 			continue
 		}

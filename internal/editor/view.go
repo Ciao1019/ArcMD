@@ -4737,17 +4737,7 @@ func (e *Editor) hoverControl(x, y float32, clicks int, mods ui.Modifiers) bool 
 			return true
 		case d.kind == "code" && d.id != "" && e.handleCodeCardPointer(d, x, y, clicks):
 			return true
-		case d.kind == "mermaid" && d.id != "" && !d.mermaidHidden && in(mermaidLanguageButton(d)):
-			e.toggleLangPicker(d.id, mermaidLanguageButton(d))
-			return true
-		case d.kind == "mermaid" && e.pressMermaidExport(d, in):
-			return true
-		case d.kind == "mermaid" && d.id != "" && d.mermaidHidden && in(mermaidZoomButton(d, e.ReadOnly)) && e.hovered(d.rect, 0):
-			return e.openMermaidPreview(d.id)
-		case d.kind == "mermaid" && d.id != "" && d.mermaidHidden && in(mermaidEditButton(d)) && e.hovered(d.rect, 0):
-			return e.focusBlockStart(d.id)
-		case d.kind == "mermaid" && d.id != "" && d.rect.W >= 180 && in(mermaidCopyButton(d)) && e.hovered(d.rect, 0):
-			e.copyBlock(d.id)
+		case d.kind == "mermaid" && e.pressMermaidButton(d, in):
 			return true
 		case (d.kind == "whiteboard" || d.kind == "whiteboard-embed") && d.id != "" && e.whiteboardControl(d, x, y):
 			return true
@@ -5148,14 +5138,7 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 					continue
 				}
 				if d.kind == "mermaid" {
-					if e.pressMermaidExport(d, in) {
-						return true
-					}
-					if d.mermaidHidden && in(mermaidZoomButton(d, true)) && e.hovered(d.rect, 0) {
-						return e.openMermaidPreview(d.id)
-					}
-					if d.rect.W >= 180 && in(mermaidCopyButton(d)) && e.hovered(d.rect, 0) {
-						e.copyBlock(d.id)
+					if e.pressMermaidButton(d, in) {
 						return true
 					}
 					if d.mermaidHidden && ev.Clicks >= 2 && in(d.rect) {

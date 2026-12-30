@@ -364,6 +364,63 @@ func mermaidZoomButton(d decoration, readOnly bool) ui.Rect {
 	return ui.Rect{X: x, Y: d.rect.Y + 6, W: 62, H: 22}
 }
 
+type mermaidButton uint8
+
+const (
+	mermaidNoButton mermaidButton = iota
+	mermaidLanguage
+	mermaidExport
+	mermaidZoom
+	mermaidEdit
+	mermaidCopy
+)
+
+// The same hit test drives the cursor and presses. Zoom moves into the edit
+// slot in read-only mode, and narrow cards omit controls that do not fit.
+func (e *Editor) mermaidButtonAt(d decoration, in func(ui.Rect) bool) mermaidButton {
+	if d.id == "" || e.printing {
+		return mermaidNoButton
+	}
+	if !e.ReadOnly && !d.mermaidHidden && in(mermaidLanguageButton(d)) {
+		return mermaidLanguage
+	}
+	if !e.hovered(d.rect, 0) {
+		return mermaidNoButton
+	}
+	if e.canExportMermaid(d) && in(mermaidExportButton(d)) {
+		return mermaidExport
+	}
+	if r := mermaidZoomButton(d, e.ReadOnly); r.W > 0 && in(r) {
+		return mermaidZoom
+	}
+	if r := mermaidEditButton(d); !e.ReadOnly && r.W > 0 && in(r) {
+		return mermaidEdit
+	}
+	if d.rect.W >= 180 && in(mermaidCopyButton(d)) {
+		return mermaidCopy
+	}
+	return mermaidNoButton
+}
+
+func (e *Editor) pressMermaidButton(d decoration, in func(ui.Rect) bool) bool {
+	switch e.mermaidButtonAt(d, in) {
+	case mermaidLanguage:
+		e.toggleLangPicker(d.id, mermaidLanguageButton(d))
+	case mermaidExport:
+		e.mermaidMenu = d.id
+		e.invalidate()
+	case mermaidZoom:
+		return e.openMermaidPreview(d.id)
+	case mermaidEdit:
+		return e.focusBlockStart(d.id)
+	case mermaidCopy:
+		e.copyBlock(d.id)
+	default:
+		return false
+	}
+	return true
+}
+
 func mermaidTitle(kind string) string {
 	title := i18n.T("流程图")
 	switch kind {

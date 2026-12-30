@@ -18,6 +18,67 @@ import (
 const flowMermaidMD = "```mermaid\nflowchart LR\n    A[Begin] --> B[End]\n```"
 const seqMermaidMD = "```mermaid\nsequenceDiagram\n    Alice->>Bob: Ping\n    Bob-->>Alice: Pong\n```"
 
+func TestMermaidToolbarCursor(t *testing.T) {
+	e, tt := newTester("Before\n\n" + flowMermaidMD + "\n\nAfter")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	bounds, _ := tt.Find("文档")
+	id := e.rows[1].leaf.Block.ID
+	card := func() decoration { return *e.indexedDecoration(e.decorationIDs[id]) }
+	check := func(name string, r ui.Rect, want style.CursorShape) ui.Point {
+		t.Helper()
+		if r.W <= 0 || r.H <= 0 {
+			t.Fatalf("missing %s", name)
+		}
+		p := ui.Point{X: bounds.X + r.X + r.W/2, Y: bounds.Y + r.Y + r.H/2}
+		tt.MoveTo(p)
+		tt.Frame()
+		if got := tt.Cursor(); got != want {
+			t.Errorf("%s: cursor = %v, want %v", name, got, want)
+		}
+		return p
+	}
+	d := card()
+	before, rev := e.Selection(), e.Revision()
+	check("unavailable export", mermaidExportButton(d), style.CursorText)
+	changeOptions(e, func(o *Options) { o.ExportMermaid = func(MermaidExport) {} })
+	tt.Frame()
+	check("zoom", mermaidZoomButton(d, false), style.CursorPointer)
+	check("export", mermaidExportButton(d), style.CursorPointer)
+	copyBox := mermaidCopyButton(d)
+	check("gap before copy", ui.Rect{X: copyBox.X - 4, Y: copyBox.Y, W: 2, H: copyBox.H}, style.CursorText)
+	check("copy icon", ui.Rect{X: copyBox.X + 4, Y: copyBox.Y, W: 14, H: copyBox.H}, style.CursorPointer)
+	copyAt := check("copy label", copyBox, style.CursorPointer)
+	tt.ClickAt(copyAt)
+	tt.Frame()
+	if e.copiedID != id || e.Selection() != before || e.sourcePreview.selected || e.Revision() != rev {
+		t.Fatal("copy should leave the selection, preview and document intact")
+	}
+
+	tt.ClickAt(check("edit", mermaidEditButton(d), style.CursorPointer))
+	tt.Frame()
+	d = card()
+	if d.mermaidHidden {
+		t.Fatal("edit did not reveal the source")
+	}
+	check("language", mermaidLanguageButton(d), style.CursorPointer)
+	check("source copy", mermaidCopyButton(d), style.CursorPointer)
+	r := e.rows[1]
+	check("source text", ui.Rect{X: r.x, Y: r.y, W: 20, H: 16}, style.CursorText)
+
+	e.SetSelection(0, 0)
+	e.SetReadOnly(true)
+	tt.Frame()
+	d = card()
+	check("unused zoom position", mermaidZoomButton(d, false), style.CursorText)
+	check("read-only copy", mermaidCopyButton(d), style.CursorPointer)
+	check("read-only export", mermaidExportButton(d), style.CursorPointer)
+	tt.ClickAt(check("read-only zoom", mermaidZoomButton(d, true), style.CursorPointer))
+	if !e.mermaidViewer.open || e.Revision() != rev {
+		t.Fatal("read-only zoom should open the viewer without editing the document")
+	}
+}
+
 func TestMermaidReadingAndEditing(t *testing.T) {
 	e, tt := newTester("Before\n\n" + flowMermaidMD + "\n\nAfter")
 	r := e.rows[1]
