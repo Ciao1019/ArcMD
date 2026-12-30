@@ -492,6 +492,7 @@ func (e *Editor) pasteSelection(read func() string) {
 			return
 		}
 		if rich(doc) {
+			e.keepSingleLineNumberedInHeading(text, doc)
 			e.UnmarkText()
 			e.Engine.Paste(doc)
 			e.sync()
@@ -503,6 +504,59 @@ func (e *Editor) pasteSelection(read func() string) {
 	}
 	e.editImageCaption()
 	e.Buffer.ReplaceText(nil, text)
+}
+
+// keepSingleLineNumberedInHeading keeps a single-line plain-text paste such as
+// "11. Title" inside a heading instead of replacing the heading with an
+// ordered list item, while preserving inline formatting parsed after the prefix.
+func (e *Editor) keepSingleLineNumberedInHeading(text string, doc *document.Document) {
+	if doc == nil || len(doc.Blocks) != 1 {
+		return
+	}
+	b := doc.Blocks[0]
+	if b.Kind != "numbered" || len(b.Children) > 0 {
+		return
+	}
+	a, z := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
+	startLeaf := e.Engine.LeafAt(a)
+	endLeaf := e.Engine.LeafAt(z)
+	if startLeaf.Block.Kind != "heading" || startLeaf.Block.ID != endLeaf.Block.ID {
+		return
+	}
+	line := strings.TrimRight(text, "\r\n")
+	if strings.ContainsAny(line, "\r\n") {
+		return
+	}
+	prefix, ok := numberedListMarkerPrefix(line)
+	if !ok {
+		return
+	}
+	b.Kind = "paragraph"
+	b.Start = 0
+	b.Indent = 0
+	b.Runs = document.Compact(append([]document.Run{{Text: prefix}}, b.Runs...))
+}
+
+func numberedListMarkerPrefix(line string) (string, bool) {
+	i := 0
+	for i < len(line) && line[i] == ' ' && i < 3 {
+		i++
+	}
+	start := i
+	for i < len(line) && isASCIIDigit(line[i]) && i-start < 9 {
+		i++
+	}
+	if i == start || i >= len(line) || (line[i] != '.' && line[i] != ')') {
+		return "", false
+	}
+	i++
+	if i < len(line) && line[i] != ' ' && line[i] != '\t' {
+		return "", false
+	}
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	return line[:i], true
 }
 
 // Match one escaped non-ASCII UTF-8 character at a time. Keep ASCII escapes
