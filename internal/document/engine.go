@@ -1464,6 +1464,9 @@ func (e *Engine) setBlockKind(b *Block, kind string, level int) {
 	b.Kind, b.Level = kind, level
 }
 
+// SetKind turns the text blocks that the selection touches into kind (at level,
+// for a heading). What has no text of its own stays what it is between others, as
+// in SetBlocksKind; alone, it becomes such a block.
 func (e *Engine) SetKind(kind string, level int) {
 	e.Edit(func() {
 		a, z := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
@@ -1471,9 +1474,18 @@ func (e *Engine) SetKind(kind string, level int) {
 			e.groupParagraphs(e.paragraphRange(a, z), kind)
 			return
 		}
+		var selected []Leaf
 		for _, leaf := range e.Doc.Leaves() {
-			if leaf.End < a || leaf.Start > z || leaf.Block.Kind == "cell" {
-				continue
+			if leaf.End >= a && leaf.Start <= z && leaf.Block.Kind != "cell" {
+				selected = append(selected, leaf)
+			}
+		}
+		for _, leaf := range selected {
+			switch leaf.Block.Kind {
+			case "image", "rule", "math", "raw":
+				if len(selected) > 1 {
+					continue
+				}
 			}
 			e.setBlockKind(leaf.Block, kind, level)
 			leaf.Block.URL = ""
