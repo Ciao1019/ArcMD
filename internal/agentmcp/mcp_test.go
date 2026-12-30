@@ -282,6 +282,11 @@ func TestAggregatedMCPToolsListingAndSchema(t *testing.T) {
 		}
 	}
 
+	// doc_edit works out the mode from the other arguments.
+	if req, _ := byName["doc_edit"].InputSchema["required"].([]string); len(req) != 1 || req[0] != "path" {
+		t.Fatalf("doc_edit required = %v, want [path]", req)
+	}
+
 	// Verify SkillMarkdown mentions all 5 aggregated MCP tools.
 	skill := SkillMarkdown("arcmd")
 	for _, name := range wantTools {
