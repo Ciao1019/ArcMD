@@ -1243,7 +1243,7 @@ func (e *Editor) exportVectorRowText(
 			}
 			rects := r.layout.SelectionRects(ui.TextInputRange{Start: a, End: z})
 			if k := len(rects) - 1; k >= 0 && z == kr.end && kr.trimLast {
-				rects[k].W -= e.trailingPadAtBlock(r.leaf.Block, kr.end, font.Size)
+				rects[k].W -= e.trailingPad(r, kr.end, font.Size)
 			}
 			for _, rc := range rects {
 				if rc.W < 1 || rc.H <= 0 {
@@ -1671,7 +1671,7 @@ func (e *Editor) exportVectorAnnotations(
 		color := e.annotationColor(run.variant, run.color)
 		rects := r.layout.SelectionRects(ui.TextInputRange{Start: run.start, End: run.end})
 		if k := len(rects) - 1; k >= 0 {
-			rects[k].W -= e.trailingPadAtBlock(r.leaf.Block, run.end, size)
+			rects[k].W -= e.trailingPad(r, run.end, size)
 		}
 		for i, rect := range rects {
 			if rect.W < 1 {
