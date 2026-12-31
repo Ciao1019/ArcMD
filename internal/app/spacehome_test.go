@@ -199,9 +199,20 @@ func TestSpaceHomeActionMorphLifecycle(t *testing.T) {
 	}
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
+	if !tt.HasText("空白文档") || !tt.HasText("回车创建") {
+		t.Fatalf("missing document choices or hint: %v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if !tt.HasText("请输入文档标题") || tt.HasText("回车创建") {
+		t.Fatalf("missing empty title validation: %v", tt.Texts())
+	}
 	tt.Type("架构思考手稿")
 	tt.Frame()
-	if err := tt.Click("创建文稿"); err != nil {
+	if !tt.HasText("回车创建") || tt.HasText("请输入文档标题") {
+		t.Fatalf("expected validation to clear: %v", tt.Texts())
+	}
+	if err := tt.Click("创建文档"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -491,7 +502,7 @@ func TestSpaceHomeRhythmUnlinkedAndEnglish(t *testing.T) {
 	if a.home.selectedDay.IsZero() {
 		t.Fatal("clicking heatmap cell did not select day")
 	}
-	if err := tt.Click("取消选中日期"); err != nil {
+	if err := tt.Click("取消选择"); err != nil {
 		t.Fatalf("clear selected day: %v", err)
 	}
 	tt.Frame()
@@ -507,11 +518,11 @@ func TestSpaceHomeRhythmUnlinkedAndEnglish(t *testing.T) {
 	}
 
 	// Open uncreated wikilinks popover and create [[ConceptCard]].
-	if err := tt.Click("1 个双链待创建文档 →"); err != nil {
+	if err := tt.Click("双链中有 1 篇待创建的文档 →"); err != nil {
 		t.Fatalf("click unlinked trigger: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("尚未创建文档的双链") || !tt.HasText("[[ConceptCard]]") {
+	if !tt.HasText("以下双链尚无对应文档") || !tt.HasText("[[ConceptCard]]") {
 		t.Fatalf("expected uncreated wikilinks popover, got %v", tt.Texts())
 	}
 	if err := tt.Click("新建 ConceptCard"); err != nil {
@@ -612,8 +623,8 @@ func TestSpaceHomeFolderExpandAndOpenDoc(t *testing.T) {
 	if a.home.openFolder != "思考" {
 		clickFolderCard("思考")
 	}
-	if err := tt.Click("新建文稿"); err != nil {
-		t.Fatalf("click 新建文稿 in drawer: %v", err)
+	if err := tt.Click("新建文档"); err != nil {
+		t.Fatalf("click 新建文档 in drawer: %v", err)
 	}
 	tt.Frame()
 	if a.doc == nil || !strings.HasPrefix(a.doc.rel, "思考/") {
@@ -1764,5 +1775,23 @@ func TestSpaceHomeShortcutsDoNotSwallowTyping(t *testing.T) {
 	if a.home.morphView != homeMorphComposer || a.home.morphAction != homeActDoc {
 		t.Fatalf("Enter in homeMorphMenu did not open highlighted action: view=%v action=%v",
 			a.home.morphView, a.home.morphAction)
+	}
+}
+
+func TestSpaceHomeMetadataLocales(t *testing.T) {
+	defer i18n.SetLanguage(i18n.Language())
+	item := spaceHomeCard{rel: "Notes/Plan.md", words: 1, modified: time.Date(2026, 12, 29, 11, 0, 0, 0, time.Local)}
+	for _, tc := range []struct{ lang, one, many, tip string }{
+		{"zh-Hans", "1 篇文档", "2 篇文档", "修改于 2026-12-29 11:00，1 字"},
+		{"zh-Hant", "1 篇文件", "2 篇文件", "修改於 2026-12-29 11:00，1 字"},
+		{"en", "1 document", "2 documents", "Modified 2026-12-29 11:00, 1 word"},
+	} {
+		i18n.SetLanguage(tc.lang)
+		if homeDocCount(1) != tc.one || homeDocCount(2) != tc.many {
+			t.Errorf("%s: got %q and %q", tc.lang, homeDocCount(1), homeDocCount(2))
+		}
+		if _, tip := item.homeDetails(); tip != tc.tip {
+			t.Errorf("%s: unexpected tooltip %q", tc.lang, tip)
+		}
 	}
 }
