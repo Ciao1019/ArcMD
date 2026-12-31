@@ -2063,93 +2063,100 @@ func MapBlockRunText(b *Block, filter func(Run) bool, change func(string) string
 	if b == nil {
 		return
 	}
-	runStart := 0
-	oldByteStart, newByteStart := 0, 0
-	oldEscapes := slices.Clone(b.MarkdownEscapes)
+	// Visit each escape and comment once, in the original block's order.
+	// An imported native document need not list its comments in that order.
+	escapes := b.MarkdownEscapes
+	if !slices.IsSorted(escapes) {
+		escapes = slices.Clone(escapes)
+		slices.Sort(escapes)
+	}
 	var nextEscapes []int
-	changed := false
-	for i := range b.Runs {
-		oldText := b.Runs[i].Text
-		oldLen := Len(oldText)
-		oldByteLen := len(oldText)
-		if !b.Runs[i].Image.IsZero() || (filter != nil && !filter(b.Runs[i])) {
-			runStart += oldLen
-			for _, pos := range oldEscapes {
-				if pos >= oldByteStart && pos < oldByteStart+oldByteLen {
-					nextEscapes = append(nextEscapes, newByteStart+pos-oldByteStart)
+	comments := make([]*InlineComment, len(b.Comments))
+	for i := range b.Comments {
+		comments[i] = &b.Comments[i]
+	}
+	slices.SortFunc(comments, func(a, b *InlineComment) int { return a.Offset - b.Offset })
+	oldByte, newByte, oldUnit, newUnit := 0, 0, 0, 0
+	remap := func(old, next string) {
+		oldLen := Len(old)
+		newLen, pre, suf := oldLen, oldLen, 0
+		if old != next {
+			newLen = Len(next)
+			pre, suf = commonPrefixSuffixU16(old, next)
+		}
+		if len(escapes) > 0 {
+			a, z := len(old), len(old)
+			if old != next {
+				a, z = ByteOffset(old, pre), ByteOffset(old, oldLen-suf)
+			}
+			delta := len(next) - len(old)
+			for len(escapes) > 0 && escapes[0] < oldByte+len(old) {
+				pos := escapes[0] - oldByte
+				escapes = escapes[1:]
+				if pos < 0 {
+					continue
 				}
-			}
-			oldByteStart += oldByteLen
-			newByteStart += oldByteLen
-			continue
-		}
-		newText := change(oldText)
-		if newText == oldText {
-			runStart += oldLen
-			for _, pos := range oldEscapes {
-				if pos >= oldByteStart && pos < oldByteStart+oldByteLen {
-					nextEscapes = append(nextEscapes, newByteStart+pos-oldByteStart)
+				if pos >= z {
+					pos += delta
+				} else if pos >= a {
+					mapped := min(pos, z+delta)
+					if mapped >= len(next) || next[mapped] != old[pos] {
+						continue // the escaped character was replaced
+					}
+					pos = mapped
 				}
+				nextEscapes = append(nextEscapes, newByte+pos)
 			}
-			oldByteStart += oldByteLen
-			newByteStart += oldByteLen
-			continue
+			oldByte, newByte = oldByte+len(old), newByte+len(next)
 		}
-		changed = true
-		newLen := Len(newText)
-		newByteLen := len(newText)
-		pre, suf := commonPrefixSuffixU16(oldText, newText)
-		oldChangeStart := ByteOffset(oldText, pre)
-		oldChangeEnd := ByteOffset(oldText, Len(oldText)-suf)
-		newChangeStart := ByteOffset(newText, pre)
-		newChangeEnd := ByteOffset(newText, Len(newText)-suf)
-		b.Runs[i].Text = newText
-		for _, pos := range oldEscapes {
-			if pos < oldByteStart || pos >= oldByteStart+oldByteLen {
-				continue
-			}
-			local := pos - oldByteStart
-			mapped := local
-			switch {
-			case local >= oldChangeEnd:
-				mapped = newChangeEnd + local - oldChangeEnd
-			case local >= oldChangeStart:
-				mapped = newChangeStart + min(local-oldChangeStart, newChangeEnd-newChangeStart)
-			}
-			if mapped < 0 || mapped >= newByteLen || newText[mapped] != oldText[local] {
-				continue
-			}
-			nextEscapes = append(nextEscapes, newByteStart+mapped)
-		}
-		if len(b.Comments) > 0 {
-			delta := newLen - oldLen
-			a, z := pre, oldLen-suf
-			for ci := range b.Comments {
-				off := b.Comments[ci].Offset
+		if len(comments) > 0 {
+			for len(comments) > 0 && comments[0].Offset <= oldUnit+oldLen {
+				c := comments[0]
+				comments = comments[1:]
+				pos := c.Offset - oldUnit
 				switch {
-				case off <= runStart+a:
-				case off >= runStart+z:
-					b.Comments[ci].Offset = off + delta
+				case pos <= pre:
+				case pos >= oldLen-suf:
+					pos += newLen - oldLen
 				default:
-					localOff := off - runStart
-					prefixText := oldText[:ByteOffset(oldText, localOff)]
-					mapped := Len(change(prefixText))
-					b.Comments[ci].Offset = runStart + max(0, min(newLen, mapped))
+					pos = min(newLen, Len(change(old[:ByteOffset(old, pos)])))
+				}
+				c.Offset = max(0, newUnit+pos)
+			}
+			oldUnit, newUnit = oldUnit+oldLen, newUnit+newLen
+		}
+	}
+	changed := false
+	for i, r := range b.Runs {
+		old, next := r.Text, r.Text
+		if r.Image.IsZero() && (filter == nil || filter(r)) {
+			next = change(old)
+		}
+		if old != next {
+			changed = true
+			b.Runs[i].Text = next
+		}
+		if len(escapes)+len(comments) == 0 {
+			continue
+		}
+		// Renaming targets preserves each closing ]]. Compare one link at
+		// a time so the aliases and the prose between links stay outside
+		// the replaced ranges, even when their byte and UTF-16 deltas differ.
+		if old != next && strings.Contains(old, "[[") {
+			if n := strings.Count(old, "]]"); n > 1 && n == strings.Count(next, "]]") {
+				for range n - 1 {
+					a, z := strings.Index(old, "]]")+2, strings.Index(next, "]]")+2
+					remap(old[:a], next[:z])
+					old, next = old[a:], next[z:]
 				}
 			}
 		}
-		runStart += newLen
-		oldByteStart += oldByteLen
-		newByteStart += newByteLen
+		remap(old, next)
 	}
 	if changed {
-		slices.Sort(nextEscapes)
 		b.MarkdownEscapes = slices.Compact(nextEscapes)
-	}
-	if changed && len(b.Comments) > 0 {
-		totalLen := Len(b.Text())
-		for ci := range b.Comments {
-			b.Comments[ci].Offset = max(0, min(totalLen, b.Comments[ci].Offset))
+		for _, c := range comments {
+			c.Offset = newUnit
 		}
 	}
 }

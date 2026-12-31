@@ -61,6 +61,30 @@ func TestIssue666RenamedWikilinkAliasKeepsEscapedHash(t *testing.T) {
 	}
 }
 
+func TestIssue666RenamingMultipleWikilinksKeepsEscapedHashes(t *testing.T) {
+	const body = "[[Trip|one \\#Alias]] 途中 \\#Between #Real [[Trip|two \\#末尾]]\n"
+	for _, target := range []string{"Holiday", "Tour", "旅行", "X"} {
+		for _, opened := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s-open=%t", target, opened), func(t *testing.T) {
+				a, tt := newTestApp(t)
+				sp := a.state.ActiveSpace()
+				writePage(t, a, "Trip.md", "# Details\n")
+				writePage(t, a, "Host.md", body)
+				if opened {
+					a.open("Host.md")
+					settle(tt)
+				}
+				renameTo(a, tt, "Trip.md", target)
+				inFile(t, a, "Host.md", strings.ReplaceAll(body, "Trip", target))
+				ix := search.Refresh(nil, []search.Root{{Space: sp.ID, Path: sp.Root}}, extractText)
+				if tags, ok := ix.TagsOf(sp.ID, "Host.md"); !ok || len(tags) != 1 || tags[0] != "Real" {
+					t.Fatalf("tags after rename = %v, want only Real", tags)
+				}
+			})
+		}
+	}
+}
+
 func headingBlock(t *testing.T, d *document, text string) *model.Block {
 	t.Helper()
 	for _, b := range d.ed.Doc.Blocks {
