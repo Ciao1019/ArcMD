@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/mdz"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -138,6 +139,33 @@ func TestTypingGoesOnWhereItWasAfterReadingAgain(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The user takes back what they typed while a save writes it to the file, and presses
+// ⌘R. What the file says by now is from ArcMD itself, and does not come back.
+func TestReadingAgainKeepsWhatWasTakenBackDuringASave(t *testing.T) {
+	const rel, before = "甲.md", "# 甲\n\n正文\n"
+	a, tt := newTestApp(t)
+	writePage(t, a, rel, before)
+	a.open(rel)
+	settle(tt)
+	caretBehind(t, a, "正文")
+	settle(tt)
+	tt.Type("多写")
+	d, turn, saved := a.doc, fsutil.Exclusive(), make(chan struct{})
+	d.startAsyncAutosave(func(func()) { close(saved) })
+	tt.Key(ui.Cmd, ui.KeyZ)
+	turn()
+	<-saved
+	if got := mustRead(t, root(a), rel); !d.saving || d.ed.Text() != "甲\n正文" || !strings.Contains(got, "多写") {
+		t.Fatalf("setup: saving %v, the page shows %q, and the file is\n%s", d.saving, d.ed.Text(), got)
+	}
+	tt.Key(ui.Cmd, ui.KeyR)
+	settle(tt)
+	saveSettle(tt)
+	if got := mustRead(t, root(a), rel); got != before || a.doc.text() != before {
+		t.Errorf("the page shows %q, and the file is\n%s", a.doc.text(), got)
 	}
 }
 

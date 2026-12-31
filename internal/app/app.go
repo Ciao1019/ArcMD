@@ -1988,6 +1988,7 @@ func (a *App) reload() {
 // rereadChanged reads d again when its file has another text by now and nothing in
 // d waits to be saved. The user stays in it, so there is nothing to finish before.
 func (a *App) rereadChanged(d *document) bool {
+	d.waitAsyncSave() // What it writes is no change of another program.
 	if d.hasUnsavedChanges() {
 		return false
 	}
