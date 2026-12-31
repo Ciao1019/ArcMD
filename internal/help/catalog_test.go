@@ -356,6 +356,12 @@ func TestNaturalQuestions(t *testing.T) {
 		{"Where can I find the version history?", "history", 3},
 		{"How can I turn on autosave?", "saving", 7},
 		{"What does error 429 mean?", "model-errors", 7},
+		{"How do I create a new space?", "spaces", 7},
+		{"How do comments work?", "comments", 0},
+		{"How do I use focus mode?", "appearance", 11},
+		{"怎么在当前文档里插入表格？", "tables", 3},
+		{"怎么在当前空间新建文档？", "start", 3},
+		{"How do I insert a table in this document?", "tables", 3},
 	}
 	for _, tt := range tests {
 		_, only := Question(tt.query, "")

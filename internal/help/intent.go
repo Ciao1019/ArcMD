@@ -98,14 +98,7 @@ func asksAboutNotes(q string) bool {
 	if containsAny(q, "今天的待办", "今天的待辦",
 		"今天的任务", "我还有哪些", "我還有哪些", "我有哪些", "哪些文档", "哪些笔记", "哪篇文档",
 		"哪篇笔记", "哪些文件", "哪些筆記", "哪篇文件", "哪篇筆記", "提到", "说了什么", "写了什么",
-		"寫了什麼", "我的笔记里", "我的文档里", "这篇文档里", "笔记里说", "笔记中说", "我的空间里",
-		"这个空间", "這個空間", "当前空间", "當前空間", "本空间", "本空間",
-		"当前文档", "當前文件", "當前檔案", "当前笔记", "當前筆記",
-		"这个文档", "這個文件", "這個檔案", "这个笔记", "這個筆記",
-		"这份文档", "這份文件", "这份笔记", "這份筆記",
-		"这个文件夹", "這個資料夾", "当前文件夹", "當前資料夾",
-		"空间里", "空間裡", "文档里", "文件裡", "檔案裡", "笔记里", "筆記裡",
-		"文件夹里", "資料夾裡", "文章里", "文章裡", "这篇笔记里", "這篇筆記裡", "這篇文件裡",
+		"寫了什麼", "我的笔记里", "我的文档里", "笔记里说", "笔记中说", "我的空间里",
 		"在空间里搜", "根据文档", "根据笔记", "根据选区", "搜索笔记中", "我的筆記裡", "我的文件裡",
 		"根據文件", "根據筆記", "我的空間裡", "总结", "請比較", "请比较", "總結", "潤飾", "润色", "翻译这",
 		"翻譯這", "帮我写", "帮我把", "给我写", "幫我寫", "幫我把", "給我寫", "帮我创建", "帮我新建",
@@ -118,11 +111,28 @@ func asksAboutNotes(q string) bool {
 		return true
 	}
 	return anyTerm(q, "my tasks", "my to do list", "my todos", "my open tasks", "my current tasks", "my checklist", "tasks today",
-		"tasks are due", "in my notes", "in my space", "in this space", "this space", "current space", "this folder", "current folder",
-		"this document", "current document", "this note", "current note", "this file", "current file", "in the space", "in the folder",
+		"tasks are due", "in my notes", "in my space", "in this space",
 		"according to", "based on my", "my notes say", "my document say",
-		"my notes about", "in this document", "from the selected", "which notes", "which documents", "summarize", "rewrite", "summarise",
+		"my notes about", "from the selected", "which notes", "which documents", "summarize", "rewrite", "summarise",
 		"list my", "show my", "mentions", "translate this")
+}
+
+// deicticWorkspace matches references to the user's active space, document,
+// or folder. Content and status questions containing these stay in space mode,
+// while explicit how-to questions (e.g. "怎么在当前文档里插入表格？") can still
+// consult the manual.
+func deicticWorkspace(q string) bool {
+	return containsAny(q,
+		"这个空间", "這個空間", "当前空间", "當前空間", "本空间", "本空間",
+		"当前文档", "當前文件", "當前檔案", "当前笔记", "當前筆記",
+		"这个文档", "這個文件", "這個檔案", "这个笔记", "這個筆記",
+		"这份文档", "這份文件", "这份笔记", "這份筆記",
+		"这个文件夹", "這個資料夾", "当前文件夹", "當前資料夾",
+		"空间里", "空間裡", "文档里", "文件裡", "檔案裡", "笔记里", "筆記裡",
+		"文件夹里", "資料夾裡", "文章里", "文章裡", "这篇笔记里", "這篇筆記裡", "这篇文档里", "這篇文件裡") ||
+		anyTerm(q, "this space", "current space", "this folder", "current folder",
+			"this document", "current document", "this note", "current note", "this file", "current file",
+			"in the space", "in the folder", "in this document")
 }
 
 func isSymptom(q string) bool {
@@ -171,10 +181,10 @@ func genericAlias(alias string) bool {
 	return false
 }
 
-func hasFeature(q string) bool {
+func hasFeature(q string, allowGeneric bool) bool {
 	for _, e := range catalog().search {
 		for _, alias := range e.aliases {
-			if genericAlias(alias) {
+			if !allowGeneric && genericAlias(alias) {
 				continue
 			}
 			if hasTerm(q, alias) {
@@ -202,14 +212,18 @@ func Question(text, previous string) (query string, only bool) {
 	endsMa := strings.HasSuffix(strings.TrimRight(q, "?？"), "吗") || strings.HasSuffix(strings.TrimRight(q, "?？"), "嗎")
 	capabilityMa := endsMa && containsAny(q, "支持", "支援", "需要", "可以", "还能", "還能", "能够", "能夠", "允许", "允許",
 		"助手会", "助手會", "助理會", "这个软件", "这软件", "這個軟體", "这款软件", "這款軟體")
-	how := containsAny(q, "怎么", "怎样", "如何", "需要什么", "需要什麼", "有什么办法", "有什麼辦法",
-		"是否需要", "哪里", "哪儿", "在哪", "哪裡",
-		"怎麼", "怎樣", "能不能", "支持吗", "支援嗎", "能否", "可以吗", "可以嗎", "有什么区别",
-		"有何不同", "教我", "应该检查", "應該檢查", "是什么", "是什麼", "会不会", "會不會", "开关在哪",
-		"用法", "教程", "教學") ||
+	strongHow := containsAny(q, "怎么", "怎样", "如何", "怎麼", "怎樣", "能不能", "支持吗", "支援嗎", "能否",
+		"可以吗", "可以嗎", "有什么区别", "有何不同", "教我", "开关在哪", "用法", "教程", "教學") ||
 		capabilityMa ||
-		anyTerm(q, "how", "where", "can i", "does arcmd", "does it", "what is", "what's the", "what version", "what are", "what does", "is there", "do i need",
-			"can arcmd", "tutorial", "guide")
+		anyTerm(q, "how do i", "how to", "how can i", "how do", "how does", "can i", "does arcmd", "does it",
+			"do i need", "can arcmd", "tutorial", "guide")
+	weakHow := containsAny(q, "需要什么", "需要什麼", "有什么办法", "有什麼辦法", "是否需要",
+		"哪里", "哪儿", "在哪", "哪裡", "应该检查", "應該檢查", "是什么", "是什麼", "会不会", "會不會") ||
+		anyTerm(q, "where", "what is", "what's the", "what version", "what are", "what does", "is there")
+	how := strongHow || weakHow
+	if !strongHow && deicticWorkspace(q) {
+		return text, false
+	}
 	if !how && (containsAny(q, "帮我", "幫我", "整理一下", "创建一个", "新建一个", "写一",
 		"寫一") || anyTerm(q, "create a", "export this", "export my", "make a", "show me", "open my")) {
 		return text, false
@@ -254,5 +268,5 @@ func Question(text, previous string) (query string, only bool) {
 		"what can the assistant do", "who are you", "don't have a model", "don't have an api key") {
 		return text, true
 	}
-	return text, troubleTopic(q) != "" || (how || symptom) && hasFeature(q)
+	return text, troubleTopic(q) != "" || strongHow && hasFeature(q, true) || (weakHow || symptom) && hasFeature(q, false)
 }

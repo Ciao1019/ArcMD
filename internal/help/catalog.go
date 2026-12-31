@@ -42,7 +42,7 @@ var topics = []topic{
 	{"start", Guide, "入门 上手 新手 教程 怎么开始 使用说明 使用手册 如何開始 入門指南 getting-started 开始使用 刚安装完 剛安裝好 第一次 新建笔记 新建文档 创建笔记 创建文档 记录笔记 写笔记 新增文件 新增筆記 建立筆記 建立文件 create-note create-document start-note write-note get-started 入門 教學 初次使用 tour beginner"},
 	{"install", Guide, "安装包 下载安装 安装软件 安装arcmd 下载arcmd 处理器要求 系统要求 安裝套件 系統需求 處理器 desktop-installer download-arcmd install-arcmd gtk macos-13 arm64 appimage"},
 	{"settings", Guide, "偏好设置 打开设置 设置在哪 设置在哪里 设置入口 配置文件夹 设置目录 设定在哪 偏好設定 開啟設定 設定在哪 設定檔 preferences open-settings where-are-settings settings config-folder configuration-folder"},
-	{"spaces", Guide, "空间 新建空间 空间改名 重命名空间 移除空间 删除空间 重新命名空間 移除空間 刪除空間 rename-space delete-space remove-space add-space new-space 作为空间 作為空間 打开文件夹 開啟資料夾 工作区 空間 文件夹 存在哪里 文件位置 保存在哪 保存路径 存到哪 放在哪个目录 本地文件 外部文件 本機檔案 外部檔案 local-file external-file 資料夾 存放位置 工作區 space spaces workspace folder location stored notes-saved notes-stored"},
+	{"spaces", Guide, "空间 新建空间 空间改名 重命名空间 移除空间 删除空间 重新命名空間 移除空間 刪除空間 rename-space delete-space remove-space create-space add-space new-space 作为空间 作為空間 打开文件夹 開啟資料夾 工作区 空間 文件夹 存在哪里 文件位置 保存在哪 保存路径 存到哪 放在哪个目录 本地文件 外部文件 本機檔案 外部檔案 local-file external-file 資料夾 存放位置 工作區 space spaces workspace folder location stored notes-saved notes-stored"},
 	{"sidebar", Guide, "侧边栏 侧栏 收藏 置顶 側邊欄 側欄 置頂 sidebar favorites favourites pins pin"},
 	{"files", Guide, "新建文件夹 创建文件夹 重命名 改名 创建副本 复制笔记 复制文档 移动笔记 移动文档 移到空间 移到文件夹 删除文档 删除笔记 删除文件 删除文件夹 新增資料夾 建立資料夾 重新命名 建立副本 複製筆記 移動筆記 移到空間 移到資料夾 刪除筆記 刪除文件 刪除資料夾 rename duplicate new-folder create-folder copy-note copy-document copy-file move-note move-document move-file move-folder delete-note delete-file delete-folder delete-document"},
 	{"tabs", Guide, "顶部标签栏 标签栏 顶部标签页 收起时自动弹出 侧边栏自动弹出 自动弹出侧边栏 頂部標籤列 頂部分頁列 側邊欄自動彈出 top-tabs top-tab-bar sidebar-peek"},
