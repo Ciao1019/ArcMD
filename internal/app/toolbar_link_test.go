@@ -166,3 +166,42 @@ func TestToolbarLinkPageZoom(t *testing.T) {
 		t.Fatalf("zoom changed the document: revision %d, selection %d:%d", ed.Revision(), ed.Anchor, ed.Caret)
 	}
 }
+
+func TestToolbarPinnedZoomDraftRemoval(t *testing.T) {
+	a, tt := newTestApp(t)
+	initial := append(prefs.DefaultDocumentToolbar(), prefs.ToolbarPageZoom)
+	a.setToolbarItems(initial)
+	a.setPageZoom(1.25)
+	settle(tt)
+	for _, exit := range []string{"Esc", "取消", "完成"} {
+		a.openCustomToolbar()
+		settle(tt)
+		clickToolbarPicker(t, tt, "视图")
+		clickToolbarPicker(t, tt, "页面缩放")
+		checkToolbarPickerOrder(t, a, prefs.DefaultDocumentToolbar()...)
+		if exit == "Esc" {
+			tt.Key(0, ui.KeyEscape)
+			settle(tt)
+		} else {
+			clickToolbarPicker(t, tt, exit)
+		}
+		count := 0
+		for _, item := range tt.AccessAll() {
+			if item.Role == ui.RoleMenuButton && item.Name == "页面缩放" {
+				count++
+			}
+		}
+		if a.toolbarModal.open || count != 1 {
+			t.Fatalf("after %s: open=%v zoom controls=%d", exit, a.toolbarModal.open, count)
+		}
+		pinned := exit != "完成"
+		want := initial
+		if !pinned {
+			want = prefs.DefaultDocumentToolbar()
+		}
+		checkToolbarPickerOrder(t, a, want...)
+		if a.pageZoom() != 1.25 || (toolbarToolBox(t, tt, "页面缩放").X > toolbarToolBox(t, tt, "格式").X) != pinned {
+			t.Fatal("zoom or position changed after", exit)
+		}
+	}
+}

@@ -304,3 +304,65 @@ func TestToolbarWindowRemovalDuringPreview(t *testing.T) {
 	settle(tt)
 	checkToolbarPickerOrder(t, a, "link")
 }
+
+func TestToolbarWindowPickerChanges(t *testing.T) {
+	a, tt := newTestApp(t)
+	var view func()
+	a.newWindow = func(title string, v func(), cl func() bool) windowHandle { view = v; return &fakeWindow{} }
+	tt.Frame()
+	a.openInWindow(a.state.ActiveSpace(), "Journal/Ideas.md")
+	wt := ui.NewTester(view, 480, 360)
+	defer wt.Close()
+	wt.SetTitleBar(ui.TitleBar{Height: 44, Left: 78})
+	check := func(want []string) {
+		checkToolbarPickerOrder(t, a, want...)
+		t.Helper()
+		settle(wt)
+		count := 0
+		for _, item := range wt.AccessAll() {
+			if item.Bounds.Y >= 44 {
+				continue
+			}
+			switch item.Name {
+			case "页面宽度":
+				count++
+			case "更多":
+				t.Fatal("unexpected More")
+			}
+		}
+		format, hasFormat := wt.Find("格式")
+		if hasFormat != slices.Contains(want, prefs.ToolbarFormat) {
+			t.Fatalf("detached window missed draft %v", want)
+		}
+		if hasFormat {
+			width := toolbarToolBox(t, wt, "页面宽度")
+			if (width.X > format.X) != (slices.Index(want, prefs.ToolbarPageWidth) > 0) {
+				t.Fatalf("detached window did not follow order %v", want)
+			}
+		}
+		if count != 1 {
+			t.Fatalf("width buttons %d for %v", count, a.activeToolbarItems())
+		}
+	}
+	defaults := prefs.DefaultDocumentToolbar()
+	check(defaults)
+	a.openCustomToolbar()
+	settle(tt)
+	clickToolbarPicker(t, tt, "视图")
+	clickToolbarPicker(t, tt, "页面显示")
+	display := append(defaults, prefs.ToolbarPageDisplay)
+	check(display)
+	clickToolbarPicker(t, tt, "页面宽度")
+	check(append(display, prefs.ToolbarPageWidth))
+	dragToolbarTool(t, tt, "页面宽度（工具栏预览）", "格式（工具栏预览）", .15)
+	check(append([]string{prefs.ToolbarPageWidth}, display...))
+	clickToolbarPicker(t, tt, "页面宽度")
+	check(display)
+	clickToolbarPicker(t, tt, "清空")
+	check(nil)
+	clickToolbarPicker(t, tt, "完成")
+	if a.toolbarModal.open {
+		t.Fatal("picker stayed open")
+	}
+	check(nil)
+}

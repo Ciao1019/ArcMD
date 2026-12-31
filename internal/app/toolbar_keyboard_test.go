@@ -8,11 +8,20 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Start with the command shortcut, without clicking or assigning focus to
-// any control. In particular, the category selector must be a real Tab stop.
+// Start in the editor with a selection. From the command shortcut onward,
+// use only the keyboard, including Tab to reach the category selector.
 func TestToolbarKeyboardFromCommandPalette(t *testing.T) {
 	a, tt := newTestApp(t)
-	settle(tt)
+	focusDocument(a, tt)
+	ed := a.doc.ed
+	ed.SetSelection(1, 3)
+	selection, revision := ed.SelectedText(), ed.Revision()
+	checkReturn := func() {
+		t.Helper()
+		if !ed.Focused() || ed.Anchor != 1 || ed.Caret != 3 || ed.SelectedText() != selection || ed.Revision() != revision {
+			t.Fatalf("lost editor focus, selection or revision: focused=%v selection=%q revision=%d", ed.Focused(), ed.SelectedText(), ed.Revision())
+		}
+	}
 	open := func() {
 		t.Helper()
 		tt.Key(ui.Cmd|ui.Shift, ui.KeyP)
@@ -69,6 +78,7 @@ func TestToolbarKeyboardFromCommandPalette(t *testing.T) {
 		t.Fatal("Enter on Done did not close the picker")
 	}
 	checkToolbarPickerOrder(t, a, want...)
+	checkReturn()
 
 	open()
 	tabTo(preview)
@@ -91,4 +101,5 @@ func TestToolbarKeyboardFromCommandPalette(t *testing.T) {
 		t.Fatal("Escape did not dismiss the picker")
 	}
 	checkToolbarPickerOrder(t, a, want...)
+	checkReturn()
 }
