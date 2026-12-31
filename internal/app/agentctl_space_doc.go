@@ -432,7 +432,7 @@ func (a *App) ctlSpaceRemove(raw []byte) (any, error) {
 	removedName := sp.Name
 	wasActive := a.state.ActiveSpace() != nil && a.state.ActiveSpace().ID == removedID
 	if a.isLiveWindow() {
-		if !a.flush() {
+		if !a.flushIn(sp) {
 			return nil, errors.New(i18n.T("请先保存文档并解决文件冲突"))
 		}
 		if wasActive {
@@ -456,6 +456,7 @@ func (a *App) ctlSpaceRemove(raw []byte) (any, error) {
 	if err := a.saveStateStrict(); err != nil {
 		return nil, err
 	}
+	a.forgetGitRemote(removedID)
 	if a.isLiveWindow() {
 		a.refreshTree()
 		if act := a.state.ActiveSpace(); act != nil {
@@ -790,9 +791,75 @@ func sliceTextLines(text string, startLine, endLine int, number bool) (total int
 	return total, b.String()
 }
 
+// documentForControl is the document open at rel, or nil. An agent works on
+// what the file has now: a change by another program that the watch has not
+// told of yet is taken in first. Where the user has unsaved edits as well, it
+// waits for their choice (checkDisk), and nothing is written until then
+// (refusesControl).
+func (a *App) documentForControl(sp *space.Space, rel string) *document {
+	d := a.residentDocument(sp.ID, rel)
+	if d == nil || d.loadErr != nil {
+		return d
+	}
+	d.waitAsyncSave()
+	if text, err := readDocSource(sp, d.rel); err == nil && text == d.diskText && !d.conflict && !d.missing {
+		return d
+	}
+	a.withDocument(d, a.checkDisk)
+	return a.residentDocument(sp.ID, rel)
+}
+
+// refusesControl is the error for an agent that wants to write to d while the
+// user has to choose between their edits and the file.
+func (d *document) refusesControl() error {
+	if d == nil || !d.conflict && !d.missing {
+		return nil
+	}
+	return fmt.Errorf("%s: %s", d.rel, i18n.T("请先保存文档并解决文件冲突"))
+}
+
+// lockedForControl is the error for an agent that wants to change what the
+// document at rel says while the user has it locked.
+func (a *App) lockedForControl(sp *space.Space, rel string) error {
+	full, err := resolveFile(sp, rel)
+	if err != nil {
+		return err
+	}
+	return a.lockedFileForControl(full)
+}
+
+// lockedFileForControl does so for the file at full. It compares files, not
+// names: an agent can write the path of a document in other letters, or reach
+// it through a link or another space.
+func (a *App) lockedFileForControl(full string) error {
+	info, _ := os.Stat(full)
+	for _, sp := range a.state.Spaces {
+		for rel := range sp.ReadOnlyDocs {
+			locked, err := resolveFile(sp, rel)
+			if err != nil {
+				continue
+			}
+			if at, err := os.Stat(locked); err == nil && (locked == full || os.SameFile(at, info)) {
+				return fmt.Errorf(i18n.T("「%s」已锁定，解锁后才能修改。"), vault.Title(rel))
+			}
+		}
+	}
+	return nil
+}
+
+// saveForControl saves what an agent changed in d, unless the file changed
+// at that very moment.
+func (d *document) saveForControl() error {
+	err := d.save()
+	if refused := d.refusesControl(); refused != nil {
+		return refused
+	}
+	return err
+}
+
 func (a *App) readMarkdownForControl(sp *space.Space, rel string) (text string, dirty bool, err error) {
-	if res := a.residentDocument(sp.ID, rel); res != nil && res.loadErr == nil && !res.isWhiteboard() && !res.isDatabase() && !res.isPDF() && !res.isBook() && !res.isMDZ() {
-		return editor.ExportMarkdown(res.ed.Committed()), res.dirty(), nil
+	if res := a.documentForControl(sp, rel); res != nil && res.loadErr == nil && !res.isWhiteboard() && !res.isDatabase() && !res.isPDF() && !res.isBook() && !res.isMDZ() {
+		return editor.ExportMarkdown(res.committedForRead()), res.dirty(), nil
 	}
 	raw, err := readDocSource(sp, rel)
 	if err != nil {
@@ -1397,19 +1464,27 @@ func parseATXHeading(trimmed string) (level int, title string, ok bool) {
 
 // commitMarkdownForControl saves nextText for (sp, rel). When the document is
 // open in the GUI editor, it applies the edit as one undoable Engine step and
-// flushes cleanly without triggering external-change conflict banners.
+// flushes cleanly without triggering external-change conflict banners. What
+// another program wrote is not overwritten (documentForControl), and neither is
+// a document that the user locked.
 func (a *App) commitMarkdownForControl(sp *space.Space, rel, nextText string) error {
-	if res := a.residentDocument(sp.ID, rel); res != nil && res.loadErr == nil && !res.isWhiteboard() && !res.isDatabase() && !res.isPDF() && !res.isBook() && !res.isMDZ() {
-		res.waitAsyncSave()
-		res.ed.UnmarkText()
-		wasRO := res.ed.ReadOnly
-		res.ed.ReadOnly = false
-		res.ed.Engine.ReplaceDocument(editor.ImportMarkdown(nextText))
-		res.ed.ReadOnly = wasRO
+	if err := a.lockedForControl(sp, rel); err != nil {
+		return err
+	}
+	if res := a.documentForControl(sp, rel); res != nil && res.loadErr == nil && !res.isWhiteboard() && !res.isDatabase() && !res.isPDF() && !res.isBook() && !res.isMDZ() {
+		if err := res.refusesControl(); err != nil {
+			return err
+		}
+		res.ed.LeavePreedit()
+		_ = res.retain()
+		res.syncSourceToModel()
+		next := editor.ImportMarkdown(nextText)
+		keepIDs(next.Blocks, res.ed.Engine.Doc.Blocks)
+		res.ed.Engine.ReplaceDocument(next)
 		if res.source {
 			res.refreshSourceFromModel()
 		}
-		if err := res.write(true); err != nil {
+		if err := res.saveForControl(); err != nil {
 			return err
 		}
 		a.syncSavedSearch(res)
@@ -1424,7 +1499,7 @@ func (a *App) commitMarkdownForControl(sp *space.Space, rel, nextText string) er
 		nextText = editor.NormalizeLineEndings(nextText, targetLE)
 	}
 	if !sp.IsExternal() && prevDisk != "" {
-		_ = history.Record(a.historyRoot(sp), rel, prevDisk, time.Now().Add(-time.Second), true)
+		_ = history.Retain(a.historyRoot(sp), rel, prevDisk, time.Now().Add(-time.Second))
 	}
 	root, name, err := fileLocation(sp, rel)
 	if err != nil {
@@ -1567,9 +1642,11 @@ func (a *App) ctlDocOrganize(raw []byte) (any, error) {
 		if ext := vault.FileExt(rel); ext != "" && strings.EqualFold(vault.FileExt(newName), ext) {
 			newName = strings.TrimSuffix(newName, vault.FileExt(newName))
 		}
-		if a.isLiveWindow() && !a.flush() {
+		open := a.residentDocument(sp.ID, rel)
+		if a.isLiveWindow() && !a.flushIn(sp, rel) {
 			return nil, errors.New(i18n.T("请先保存文档并解决文件冲突"))
 		}
+		rel = open.relOr(rel)
 		sources := a.renameSources(sp, rel)
 		a.releasePDFHandles(sp, rel)
 		to, renErr := a.renameWithResources(sp, rel, newName)
@@ -1580,7 +1657,7 @@ func (a *App) ctlDocOrganize(raw []byte) (any, error) {
 		if to != rel {
 			a.moved(sp, rel, to)
 			if vault.IsDocument(rel) {
-				a.relinkDoc(sp, rel, to, sources)
+				a.relinkDoc(sp, rel, to, sources, false)
 			}
 		} else {
 			a.reopenResidentPDFs(sp, rel)
@@ -1595,9 +1672,11 @@ func (a *App) ctlDocOrganize(raw []byte) (any, error) {
 		if !a.exists(sp, rel) {
 			return nil, fmt.Errorf("%q not found in space %q", rel, sp.Name)
 		}
-		if a.isLiveWindow() && !a.flush() {
+		open := a.residentDocument(sp.ID, rel)
+		if a.isLiveWindow() && !a.flushIn(sp, rel) {
 			return nil, errors.New(i18n.T("请先保存文档并解决文件冲突"))
 		}
+		rel = open.relOr(rel)
 		dst := sp
 		if strings.TrimSpace(p.ToSpace) != "" {
 			dst, err = a.resolveTargetSpace(p.ToSpace)
@@ -1618,30 +1697,18 @@ func (a *App) ctlDocOrganize(raw []byte) (any, error) {
 				return nil, mkErr
 			}
 		}
-		to, copied, mvErr := a.moveWithResources(sp, rel, dst, toDir)
+		went, mvErr := a.relocateInto(sp, rel, dst, toDir)
 		if mvErr != nil {
 			return nil, mvErr
 		}
-		if copied {
-			origFull, cleanupErr := resolveFile(sp, rel)
-			if cleanupErr == nil {
-				cleanupErr = a.trashDocOrItem(sp, rel, origFull)
-			}
-			if cleanupErr != nil {
-				return nil, fmt.Errorf("copied to %q but could not trash the original: %w", to, cleanupErr)
-			}
-		}
+		to := went.disk[0].To
 		if sp.ID == dst.ID {
 			if toDir != "" {
 				sp.SetExpanded(toDir, true)
 			}
 			a.movedAfterRelocate(sp, rel, to)
 		} else {
-			_ = history.Forget(a.historyRoot(sp), rel)
-			a.state.MovedAcross(sp.ID, rel, dst.ID, to)
-			a.followCopied(sp.ID, rel, dst.ID, to)
-			a.followOpen(sp.ID, rel, dst.ID, to)
-			a.followSplitPaths(sp.ID, rel, dst.ID, to)
+			_, cleanupErr := a.movedAcross(sp, rel, dst, went)
 			if toDir != "" {
 				dst.SetExpanded(toDir, true)
 			}
@@ -1650,6 +1717,10 @@ func (a *App) ctlDocOrganize(raw []byte) (any, error) {
 			a.invalidateConflictsCache()
 			_ = a.saveStateStrict()
 			a.refreshTree()
+			a.followDatabases(sp, dst, dst.Root, went.disk)
+			if cleanupErr != nil {
+				return nil, fmt.Errorf("copied to %q but could not trash the original: %w", to, cleanupErr)
+			}
 		}
 		return map[string]any{
 			"fromSpace": sp.Name,
@@ -1815,6 +1886,11 @@ func (a *App) ctlDocDelete(raw []byte) (any, error) {
 			if _, ok := sp.ExternalFiles[rel]; !ok {
 				return nil, fmt.Errorf("document %q not found in External space", rel)
 			}
+			open := a.residentDocument(sp.ID, rel)
+			if a.isLiveWindow() && !a.flushIn(sp, rel) {
+				return nil, errors.New(i18n.T("请先保存文档并解决文件冲突"))
+			}
+			rel = open.relOr(rel)
 			a.releasePDFHandles(sp, rel)
 			a.forgetExternal(sp, rel)
 			return map[string]any{"space": sp.Name, "path": rel, "removedExternalRef": true}, nil
@@ -1827,15 +1903,17 @@ func (a *App) ctlDocDelete(raw []byte) (any, error) {
 }
 
 func (a *App) safeTrashInSpace(sp *space.Space, rel string) (map[string]any, error) {
+	open := a.residentDocument(sp.ID, rel)
+	if a.isLiveWindow() && !a.flushIn(sp, rel) {
+		return nil, errors.New(i18n.T("请先保存文档并解决文件冲突"))
+	}
+	rel = open.relOr(rel)
 	full, err := resolveFile(sp, rel)
 	if err != nil {
 		return nil, err
 	}
 	if _, stErr := os.Lstat(full); stErr != nil {
 		return nil, stErr
-	}
-	if a.isLiveWindow() && !a.flush() {
-		return nil, errors.New(i18n.T("请先保存文档并解决文件冲突"))
 	}
 	kept, backedUp, commentArchID, kErr := a.keepDeletedChecked(sp.ID, sp.Name, sp.Root, rel)
 	if kErr != nil {

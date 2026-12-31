@@ -529,15 +529,16 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 		})
 		card.Children(func() {
 			PDFView(v, PDFOptions{
-				Theme:       t,
-				Page:        e.page,
-				Compact:     true,
-				Async:       e.asyncPDF,
-				PinnedPage:  pinned,
-				PinPage:     pinFn,
-				ExpandModal: func() { e.openPDFModal(id) },
-				OpenSplit:   splitFn,
-				RevealFile:  revealFn,
+				Theme:            t,
+				Page:             e.page,
+				Compact:          true,
+				Async:            e.asyncPDF,
+				DisableWheelZoom: func() bool { return e.disableWheelZoom },
+				PinnedPage:       pinned,
+				PinPage:          pinFn,
+				ExpandModal:      func() { e.openPDFModal(id) },
+				OpenSplit:        splitFn,
+				RevealFile:       revealFn,
 				Done: func() {
 					if e.pdfRestPages == nil {
 						e.pdfRestPages = map[string]int{}
@@ -594,7 +595,7 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 	hitHover := hoverSignal(hit)
 	ui.Effect(func() {
 		if hitHover.Get() {
-			e.hoverID = r.leaf.Owner
+			e.hoverID = e.hoverIDForLeaf(r.leaf)
 		}
 	})
 	hit.OnClick(func() {
@@ -883,13 +884,14 @@ func (e *Editor) pdfModalView(o Options) {
 
 				ui.Column().Key("pdf-modal-body").Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
 					PDFView(v, PDFOptions{
-						Theme:      t,
-						Page:       e.page,
-						Title:      imageName(clean),
-						Async:      e.asyncPDF,
-						PinnedPage: pinned,
-						PinPage:    pinFn,
-						RevealFile: revealFn,
+						Theme:            t,
+						Page:             e.page,
+						Title:            imageName(clean),
+						Async:            e.asyncPDF,
+						DisableWheelZoom: func() bool { return e.disableWheelZoom },
+						PinnedPage:       pinned,
+						PinPage:          pinFn,
+						RevealFile:       revealFn,
 					})
 				})
 			})

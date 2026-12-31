@@ -82,6 +82,19 @@ var insertions = []insertion{
 	{name: "状态图", kind: "mermaid-state", search: "mermaid state statediagram diagram zhuangtaitu ztt", icon: iconState, tint: "teal", category: "diagrams"},
 	{name: "时间线图", kind: "mermaid-timeline", search: "mermaid timeline diagram shijianxian sjx shijianxiantu sjxt", icon: iconTimeline, tint: "teal", category: "diagrams"},
 	{name: "实体关系图", kind: "mermaid-er", search: "mermaid er erdiagram entity relation diagram shitiguanxitu stgxt er图", icon: iconER, tint: "teal", category: "diagrams"},
+	{name: "桑基图", kind: "mermaid-sankey", search: "mermaid sankey flow diagram sangjitu sjt", icon: iconSankey, tint: "teal", category: "diagrams"},
+	{name: "饼图", kind: "mermaid-pie", search: "mermaid pie chart diagram bingtu bt", icon: iconPieChart, tint: "teal", category: "diagrams"},
+	{name: "四象限图", kind: "mermaid-quadrant", search: "mermaid quadrant quadrantchart matrix diagram sixiangxiantu sxxt", icon: iconQuadrant, tint: "teal", category: "diagrams"},
+	{name: "柱状折线图", kind: "mermaid-xychart", search: "mermaid xy xychart bar line chart diagram 柱状图 折线图 zhuzhuangtu zhexiantu zhuzhuangzhexiantu zzt zxt", icon: iconXYChart, tint: "teal", category: "diagrams"},
+	{name: "Git 分支图", kind: "mermaid-gitgraph", search: "mermaid git gitgraph branch commit merge diagram fenzhitu fzt git分支", icon: iconGitGraph, tint: "teal", category: "diagrams"},
+	{name: "思维导图", kind: "mermaid-mindmap", search: "mermaid mindmap tree brain diagram siweidaotu swdt naotu 脑图", icon: iconMapBothSides, tint: "teal", category: "diagrams"},
+	{name: "甘特图", kind: "mermaid-gantt", search: "mermaid gantt schedule roadmap chart diagram gantetu gtt 排期图", icon: iconGantt, tint: "teal", category: "diagrams"},
+	{name: "类图", kind: "mermaid-class", search: "mermaid class classdiagram uml diagram 类图 leitu lt", icon: iconClassDiagram, tint: "teal", category: "diagrams"},
+	{name: "用户旅程图", kind: "mermaid-journey", search: "mermaid journey user experience diagram 旅程图 用户旅程 yonghulvchengtu yhlct lvchengtu", icon: iconJourney, tint: "teal", category: "diagrams"},
+	{name: "C4 架构图", kind: "mermaid-c4", search: "mermaid c4 c4context c4container c4component architecture diagram 架构图 jiagoutu jgt", icon: iconC4, tint: "teal", category: "diagrams"},
+	{name: "雷达图", kind: "mermaid-radar", search: "mermaid radar radar-beta spider web chart diagram 雷达图 蛛网图 leidatu zhuwangtu ldt", icon: iconRadar, tint: "teal", category: "diagrams"},
+	{name: "看板图", kind: "mermaid-kanban", search: "mermaid kanban board task columns diagram 看板图 看板 kanbantu kb kbt", icon: iconKanban, tint: "teal", category: "diagrams"},
+	{name: "协议报文图", kind: "mermaid-packet", search: "mermaid packet packet-beta protocol bit header diagram 协议报文图 报文图 协议图 xieyibaowentu baowentu bwt", icon: iconPacket, tint: "teal", category: "diagrams"},
 	{name: "手绘白板", kind: "whiteboard", search: "whiteboard excalidraw sketch canvas draw baiban bb shouhui sh", icon: iconWhiteboard, tint: "indigo", md: "```excalidraw", category: "diagrams"},
 	{name: "关联数据库视图", kind: "db-link", search: "database linked view db guanlianshitu glst shujuku sjk", icon: iconDatabase, tint: "blue", md: "<!-- arcmd-db:view -->", category: "database"},
 	{name: "内嵌数据库", kind: "db-new", search: "database embed inline db neiqianshujuku nqsjk", icon: iconDatabase, tint: "teal", category: "database"},
@@ -129,6 +142,19 @@ var (
 			{kind: "mermaid-state"},
 			{kind: "mermaid-timeline"},
 			{kind: "mermaid-er"},
+			{kind: "mermaid-sankey"},
+			{kind: "mermaid-pie"},
+			{kind: "mermaid-quadrant"},
+			{kind: "mermaid-xychart"},
+			{kind: "mermaid-gitgraph"},
+			{kind: "mermaid-mindmap"},
+			{kind: "mermaid-gantt"},
+			{kind: "mermaid-class"},
+			{kind: "mermaid-journey"},
+			{kind: "mermaid-c4"},
+			{kind: "mermaid-radar"},
+			{kind: "mermaid-kanban"},
+			{kind: "mermaid-packet"},
 			{kind: "whiteboard"},
 		},
 		"database": {
@@ -305,8 +331,10 @@ func (e *Editor) tint(name string) mygostyle.Color {
 
 var popoverTransition = mygostyle.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 110 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Opacity: true, Pose: true}), mygostyle.Enter(mygostyle.Opacity(0.9)))
 
-func slidingPill(match any, fill mygostyle.Color, radius float32) {
-	ui.Box().Key("active-pill").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Radius(radius), mygostyle.Background(fill), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 95 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Match: match})).PassThrough(true)
+// slidingPill is the fill behind the active row: matched across rows, it
+// flies to whichever row is active over anim.
+func slidingPill(match any, fill mygostyle.Color, radius float32, anim ui.Animation) {
+	ui.Box().Key("active-pill").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Radius(radius), mygostyle.Background(fill), ui.Animate(&ui.Transition{Animation: anim, Position: true, Size: true, Colors: true, Shadow: true, Match: match})).PassThrough(true)
 
 }
 
@@ -977,7 +1005,7 @@ func turnItems(b *document.Block) []insertion {
 	}
 	for _, it := range insertions {
 		switch {
-		case it.kind == "rule" || it.kind == "table" || it.kind == "columns" || it.kind == "image" || it.kind == "pdf" || it.kind == "mermaid-flow" || it.kind == "mermaid-seq" || it.kind == "mermaid-state" || it.kind == "mermaid-timeline" || it.kind == "mermaid-er" || it.kind == "whiteboard" || it.kind == "db-link" || it.kind == "db-new":
+		case it.kind == "rule" || it.kind == "table" || it.kind == "columns" || it.kind == "image" || it.kind == "pdf" || strings.HasPrefix(it.kind, "mermaid-") || it.kind == "whiteboard" || it.kind == "db-link" || it.kind == "db-new":
 		case b.Kind == "code" && it.kind == "callout":
 		case b.Kind == "callout" && (it.kind == "code" || it.kind == "quote"):
 		default:
@@ -1065,10 +1093,10 @@ func (e *Editor) blockMenu(surface ui.Element) {
 	}
 	b := e.blockByID(e.menuID)
 	var handle *blockHandle
-	for i := range e.handles {
-		if e.handles[i].id == e.menuID {
-			handle = &e.handles[i]
-		}
+	if hi, ok := e.handleIDs[e.menuID]; ok {
+		handle = e.indexedHandle(hi)
+	} else if ci, ok := e.childHandleIDs[e.menuID]; ok {
+		handle = e.indexedChildHandle(ci)
 	}
 	if b == nil || handle == nil {
 		e.menuOpen = false
@@ -1084,9 +1112,13 @@ func (e *Editor) blockMenu(surface ui.Element) {
 	act := func(run func()) func() { return func() { run(); done() } }
 
 	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
+	visualOwner := handle.id
+	if handle.ownerID != "" {
+		visualOwner = handle.ownerID
+	}
 	anchor := ui.Rect{
 		X: bounds.X + handle.rect.X,
-		Y: bounds.Y + handle.rect.Y + e.ownerVisualDY(handle.id),
+		Y: bounds.Y + handle.rect.Y + e.ownerVisualDY(visualOwner),
 		W: handle.rect.W,
 		H: handle.rect.H,
 	}
@@ -1347,9 +1379,13 @@ func (e *Editor) blockMenu(surface ui.Element) {
 // copyBlockContent puts block id on the clipboard with ArcMD's structured
 // fragment without changing the user's selection.
 func (e *Editor) copyBlockContent(id string) {
+	b := e.blockByID(id)
+	if b == nil {
+		return
+	}
 	start, end := -1, -1
 	for _, leaf := range e.Doc.Leaves() {
-		if leaf.Block.ID == id || leaf.Owner == id {
+		if leaf.Block.ID == id || leaf.Owner == id || blockContainsID(b, leaf.Block.ID) {
 			if start < 0 {
 				start = leaf.Start
 			}
@@ -1380,7 +1416,8 @@ func (e *Editor) selectionBar(surface ui.Element) {
 	canFormat := e.canInlineFormat()
 	canComment := e.onCommentSelection != nil && e.CanCommentSelection()
 	// TeX source has no rich-text marks, and the bar can cover its popover.
-	if (!e.focused && !menuWasOpen) || sel.Start == sel.End || sel == e.cellTabSelection || e.dragging || e.inlineEditing != "" || e.slashOpen || e.mark != nil || e.menuOpen || e.linkOpen || e.ctxMenuOpen || (!canFormat && !canComment) {
+	// Phone uses compact phoneSelectionBar instead of the 486px desktop bar.
+	if e.phone || (!e.focused && !menuWasOpen) || sel.Start == sel.End || sel == e.cellTabSelection || e.dragging || e.inlineEditing != "" || e.slashOpen || e.mark != nil || e.menuOpen || e.linkOpen || e.ctxMenuOpen || (!canFormat && !canComment) {
 		e.selTurnOpen, e.selAlignOpen = false, false
 		e.annotatePanel = false
 		return

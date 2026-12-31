@@ -111,7 +111,6 @@ func (a *App) settingsView() {
 	if !a.settingsOpen {
 		return
 	}
-	t := c.Theme()
 
 	w, h := c.Size().Peek().Width, c.Size().Peek().Height
 	modalW := min(float32(800), max(float32(540), w-36))
@@ -123,8 +122,15 @@ func (a *App) settingsView() {
 	}
 	const modalRadius float32 = 16
 
-	pal := settingsColors(t, a.look)
-	contentTheme := settingsContentTheme(t, pal)
+	// The window stays while its colors change, and with it what is typed in
+	// it; the page in it is made anew, where it was scrolled to.
+	shell := func() settingsLook { a.watchModel(); return settingsColors(a.chromeTheme, a.look) }
+	type page struct {
+		tab   string
+		shade shade
+	}
+	var shown string
+	var scroll *ui.ScrollState
 
 	type navItem struct {
 		id, label, icon string
@@ -157,10 +163,15 @@ func (a *App) settingsView() {
 	}
 
 	a.dialog("settings", &a.settingsOpen, func() { a.settingsOpen = false }, func(backdrop, panel ui.Element) {
-		styleModalBackdrop(backdrop, t, a.look)
+		backdrop.Style(style.Background(func() style.Color { a.watchModel(); return modalScrim(a.look.Dark) }))
 
-		panel.Style(style.Width(modalW), style.Height(modalH), style.Radius(modalRadius), style.Background(pal.shellBg), style.Shadow(style.BoxShadow{Y: 24, Blur: 64, Spread: -12, Color: pal.shadow}), style.Overflow(style.Clip)).
+		panel.Style(style.Width(modalW), style.Height(modalH), style.Radius(modalRadius), style.Overflow(style.Clip)).
+			Style(style.Dynamic(func() style.Attr {
+				pal := shell()
+				return style.Of(style.Background(pal.shellBg), style.Shadow(style.BoxShadow{Y: 24, Blur: 64, Spread: -12, Color: pal.shadow}))
+			})).
 			Draw(func(pt *ui.Painter, r ui.Rect) {
+				pal := ui.Untrack(shell)
 				if len(a.look.stops) >= 2 {
 					a.look.paint(pt, r, modalRadius, false)
 				} else {
@@ -171,7 +182,12 @@ func (a *App) settingsView() {
 			Style(modalTransition)
 
 		panel.Children(func() {
-			ui.DynamicOn(func() string { a.watchModel(); return a.settingsTab }, func(string) {
+			ui.DynamicOn(func() page { a.watchModel(); return page{a.settingsTab, a.shade} }, func(page) {
+				pal := ui.Untrack(shell)
+				contentTheme := settingsContentTheme(a.chromeTheme, pal)
+				if scroll == nil || shown != a.settingsTab {
+					shown, scroll = a.settingsTab, ui.NewScrollState()
+				}
 				ui.Row().Key("settings-body").Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(0), style.Align(style.Stretch)).Children(func() {
 					// Left neutral navigation rail. Top header matches right sticky header
 					// height (8px inset + 54px bar = 62px) so RoleTabList aligns cleanly
@@ -277,11 +293,18 @@ func (a *App) settingsView() {
 											a.newSpaceForm()
 										})
 									case tabShortcuts:
+										tip := i18n.T("将标题 1–6 设为 ⌘1–⌘6（切换空间仍可用 ⌃1–⌃9）")
+										if ui.Cmd == ui.Ctrl {
+											tip = i18n.T("将标题 1–6 设为 Ctrl+1–Ctrl+6（这几个键不再切换空间）")
+										}
 										settingsBtn(pal, "keys-typora-headings", i18n.T("Typora 标题键"), sbtnSecondary, a.prefs == nil).
-											Tooltip(i18n.T("将标题 1–6 设为 ⌘1–⌘6（切换空间仍可用 ⌃1–⌃9）")).OnClick(func() {
+											Tooltip(tip).OnClick(func() {
 											a.applyTyporaHeadings()
 										})
-										ui.DynamicOn(func() bool { a.watchModel(); return a.prefs == nil || len(a.prefs.Keys) == 0 }, func(dis bool) {
+										ui.DynamicOn(func() bool {
+											a.watchModel()
+											return a.prefs == nil || (len(a.prefs.Keys) == 0 && !a.prefs.DisableWheelZoom)
+										}, func(dis bool) {
 											settingsBtn(pal, "keys-reset-all", i18n.T("全部恢复默认"), sbtnSecondary, dis).OnClick(func() {
 												a.resetKeys("")
 												a.recording = ""
@@ -328,7 +351,7 @@ func (a *App) settingsView() {
 										scrollPadTop, scrollPadBot = 4, 20
 									}
 									sv := ui.ScrollView().Key("settings-page-"+a.settingsTab).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(scrollPadTop, max(padH, uiscroll.Gutter+4), scrollPadBot, padH), style.Gap(0))
-									uiscroll.Attach(sv, uiscroll.Options{Vertical: true})
+									uiscroll.Attach(sv, uiscroll.Options{Vertical: true, Track: scroll})
 									sv.Children(func() {
 										switch a.settingsTab {
 										case tabAppearance:
@@ -406,12 +429,18 @@ func settingsGroup(key string, rows func()) {
 // settingsBtn renders a sculpted tactile button (elevated warm-white/satin secondary,
 // luminous satin-blue primary, soft rose danger, or quiet ghost).
 func settingsBtn(pal settingsLook, key, label string, variant int, disabled bool) ui.Element {
+	return dressButton(ui.ButtonBase(), pal, key, label, variant, disabled, nil)
+}
+
+// dressButton gives b, a button without a look, that of variant, with the icon
+// after its label.
+func dressButton(b ui.Element, pal settingsLook, key, label string, variant int, disabled bool, icon *ui.SVG) ui.Element {
 	const r float32 = 8.5
 	padX := float32(12.5)
 	if variant == sbtnPrimary {
 		padX = 14
 	}
-	b := ui.ButtonBase().Key(key).Style(style.Height(30), style.Padding(0, padX, 0, padX), style.Radius(r), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Focusable().Role(ui.RoleButton).Label(label).Disabled(disabled)
+	b.Key(key).Style(style.Height(30), style.Padding(0, padX, 0, padX), style.Radius(r), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Focusable().Role(ui.RoleButton).Label(label).Disabled(disabled)
 	if !disabled {
 
 		b.Style(style.Cursor(style.CursorPointer))
@@ -457,14 +486,14 @@ func settingsBtn(pal settingsLook, key, label string, variant int, disabled bool
 		raised(style.BoxShadow{Y: 1, Blur: 2.5, Color: pal.btnShadow})
 		paintSecondaryButton(b, pal, r, disabled)
 	}
-	if disabled {
-
-		b.Style(ui.LiveOpacity(0.45))
-	}
+	b.Style(style.Disabled(style.Opacity(0.45))) // else it is dimmed once more
 	if label != "" {
 		b.Children(func() {
 
 			ui.Text(label).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(fg), style.NoWrap(true))
+			if icon != nil {
+				ui.Icon(icon).Style(style.FontSize(12), style.TextColor(fg), style.MarginLeft(5), style.MarginRight(-2))
+			}
 		})
 	}
 	return b
@@ -680,12 +709,14 @@ func (a *App) setDefaultSpacesDir(dir string) {
 		return
 	}
 	dir = strings.TrimSpace(dir)
+	was := a.gitMain()
 	if dir == "" {
-		if a.prefs.SpacesDir == "" {
+		if a.prefs.SpacesDir == "" || !a.gitLetsMainGo() {
 			return
 		}
 		a.prefs.SpacesDir = ""
 		a.savePrefs()
+		a.gitMainMoved(was)
 		return
 	}
 	clean, err := filepath.Abs(dir)
@@ -698,14 +729,19 @@ func (a *App) setDefaultSpacesDir(dir string) {
 		return
 	}
 	if defClean, err := filepath.Abs(a.cfg.DocumentsDir); err == nil && clean == defClean {
-		if a.prefs.SpacesDir != "" {
+		if a.prefs.SpacesDir != "" && a.gitLetsMainGo() {
 			a.prefs.SpacesDir = ""
 			a.savePrefs()
+			a.gitMainMoved(was)
 		}
+		return
+	}
+	if !a.gitLetsMainGo() {
 		return
 	}
 	a.prefs.SpacesDir = clean
 	a.savePrefs()
+	a.gitMainMoved(was)
 }
 
 func (a *App) chooseDefaultSpacesDir() {
@@ -1307,11 +1343,13 @@ func (a *App) settingsSpacesKey() string {
 		fmt.Fprintf(&b, "%s|%s|%s|%s|%s|%v|%v|%v;", sp.ID, sp.Name, sp.Root, sp.Icon, sp.Symbol, isActive, sp.ExternalHistory, offline)
 	}
 	fmt.Fprintf(&b, "|%v|%d|%v|%v", a.look.systemDark, a.regularSpaceCount(), a.prefs.ExternalRemember, a.prefs.ExternalSiblingFolder)
+	fmt.Fprintf(&b, "|%d|%v", a.gitPanel.way, a.gitPanel.change.open)
 	return b.String()
 }
 
 func (a *App) settingsSpaces(pal settingsLook) {
-	settingsLead(pal, i18n.T("从 ArcMD 移除空间只删除记录，不会删除文件夹。"))
+	a.settingsGitWay(pal)
+	settingsSection(pal, i18n.T("空间列表"), i18n.T("从 ArcMD 移除空间只删除记录，不会删除文件夹。"))
 	active := a.state.ActiveSpace()
 	for i, s := range a.state.Spaces {
 		sp := s

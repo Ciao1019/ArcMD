@@ -6,13 +6,222 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/uitest"
+	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestPageZoomWheelSetting(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := vault.Write(root(a), "Scroll.md", makeLongMarkdown("Scroll", 80)); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("Scroll.md")
+	settle(tt)
+	at := ui.Point{X: 800, Y: 360}
+	label := "按住 Ctrl 滚动缩放"
+	if ui.Cmd == ui.Super {
+		label = "按住 ⌘ 滚动缩放"
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
+	}
+	checkSaved := func(disabled bool) {
+		t.Helper()
+		saved, err := a.prefStore.Load()
+		if err != nil || saved.DisableWheelZoom != disabled {
+			t.Fatalf("expected saved DisableWheelZoom=%v, got %+v, err=%v", disabled, saved, err)
+		}
+	}
+
+	a.openSettings(tabShortcuts)
+	settle(tt)
+	comments, hasComments := tt.Find("更改快捷键：批注栏")
+	wheel, hasWheel := tt.Find(label)
+	if !hasComments || !hasWheel || wheel.Y <= comments.Y {
+		t.Fatalf("expected %q below the comments shortcut, got %v and %v", label, wheel, comments)
+	}
+	click("搜索快捷键")
+	tt.Type("滚轮")
+	settle(tt)
+	click(label)
+	checkSaved(true)
+	click("关闭")
+	tt.Wheel(at, 0, 120, true, ui.Cmd)
+	settle(tt)
+	if a.doc.ed.Scroll.Y() <= 0 || a.doc.hasDocZoom || a.prefs.PageZoom != 0 {
+		t.Fatalf("scroll=%v, hasDocZoom=%v, default zoom=%v", a.doc.ed.Scroll.Y(), a.doc.hasDocZoom, a.prefs.PageZoom)
+	}
+	tt.Key(ui.Cmd, ui.KeyEqual)
+	settle(tt)
+	if a.pageZoom() != 1.1 {
+		t.Fatal("disabling wheel zoom also disabled the keyboard shortcut")
+	}
+	click("页面缩放")
+	click("125%")
+	if a.pageZoom() != 1.25 {
+		t.Fatal("the zoom menu should remain active")
+	}
+	a.openSettings(tabShortcuts)
+	settle(tt)
+	click("全部恢复默认")
+	checkSaved(false)
+	click("关闭")
+	if a.pageZoom() != 1.25 {
+		t.Fatal("changing the wheel setting changed the selected zoom")
+	}
+	tt.Wheel(at, 0, -120, false, ui.Cmd)
+	settle(tt)
+	if a.pageZoom() != 1.3 {
+		t.Fatalf("wheel zoom after re-enabling = %v", a.pageZoom())
+	}
+}
+
+func TestPageZoomDisableBlocksModifiedPinchAndLiveViews(t *testing.T) {
+	t.Run("modified pinch in markdown doc", func(t *testing.T) {
+		a, tt := newTestApp(t)
+		if err := vault.Write(root(a), "Pinch.md", makeLongMarkdown("Pinch", 40)); err != nil {
+			t.Fatal(err)
+		}
+		a.refreshTree()
+		a.open("Pinch.md")
+		settle(tt)
+		a.prefs.DisableWheelZoom = true
+		a.savePrefs()
+		settle(tt)
+
+		at := ui.Point{X: 800, Y: 360}
+		tt.HoldModifiers(ui.Cmd)
+		tt.Pinch(at, 1.25)
+		tt.HoldModifiers(0)
+		settle(tt)
+		if a.pageZoom() != 1.0 {
+			t.Fatalf("Cmd+Pinch zoomed to %v while wheel zoom disabled", a.pageZoom())
+		}
+
+		tt.Pinch(at, 1.25)
+		settle(tt)
+		if a.pageZoom() != 1.25 {
+			t.Fatalf("unmodified Pinch zoomed to %v, want 1.25", a.pageZoom())
+		}
+	})
+
+	t.Run("source split preview updates live", func(t *testing.T) {
+		a, tt := newTestApp(t)
+		if err := vault.Write(root(a), "Split.md", makeLongMarkdown("Split", 60)); err != nil {
+			t.Fatal(err)
+		}
+		a.refreshTree()
+		a.open("Split.md")
+		settle(tt)
+		a.toggleSource()
+		a.toggleSourceSplit(a.doc)
+		settle(tt)
+
+		a.prefs.DisableWheelZoom = true
+		a.savePrefs()
+		settle(tt)
+
+		prevRect, ok := tt.Find("文档")
+		if !ok {
+			t.Fatal("missing source split preview editor")
+		}
+		at := ui.Point{X: prevRect.X + prevRect.W/2, Y: prevRect.Y + min(float32(200), prevRect.H/2)}
+		before := a.pageZoom()
+		tt.Wheel(at, 0, -120, false, ui.Cmd)
+		settle(tt)
+		if a.pageZoom() != before {
+			t.Fatalf("source split preview zoomed %v -> %v while wheel zoom disabled", before, a.pageZoom())
+		}
+
+		a.prefs.DisableWheelZoom = false
+		a.savePrefs()
+		settle(tt)
+		tt.Wheel(at, 0, -120, false, ui.Cmd)
+		settle(tt)
+		if a.pageZoom() <= before {
+			t.Fatalf("source split preview did not zoom after re-enabling: %v -> %v", before, a.pageZoom())
+		}
+	})
+
+	t.Run("database record peek updates live", func(t *testing.T) {
+		a, tt := newTestApp(t)
+		_, dbRel := seedAppDatabase(t, a, "Tasks")
+		if err := vault.Write(root(a), "Tasks/spec.md",
+			"---\nstatus: 未开始\n---\n\n"+makeLongMarkdown("Spec", 40),
+		); err != nil {
+			t.Fatal(err)
+		}
+		a.refreshTree()
+		a.open(dbRel)
+		settle(tt)
+		store := a.doc.dbView.Store
+		rec := store.RecordByPath("Tasks/spec.md")
+		if rec == nil {
+			t.Fatal("missing Tasks/spec.md record")
+		}
+		a.openRecordPeek(a.doc, store, a.state.ActiveSpace(), rec, dbview.OpenSidePeek)
+		settle(tt)
+
+		a.prefs.DisableWheelZoom = true
+		a.savePrefs()
+		settle(tt)
+
+		at := ui.Point{X: 1120, Y: 480}
+		before := a.pageZoomFor(a.dbPeek.doc)
+		tt.Wheel(at, 0, -120, false, ui.Cmd)
+		settle(tt)
+		if got := a.pageZoomFor(a.dbPeek.doc); got != before {
+			t.Fatalf("db peek editor zoomed %v -> %v while wheel zoom disabled", before, got)
+		}
+
+		a.prefs.DisableWheelZoom = false
+		a.savePrefs()
+		settle(tt)
+		tt.Wheel(at, 0, -120, false, ui.Cmd)
+		settle(tt)
+		if got := a.pageZoomFor(a.dbPeek.doc); got <= before {
+			t.Fatalf("db peek editor did not zoom after re-enabling: %v -> %v", before, got)
+		}
+	})
+}
+
+func TestPageZoomWheelSettingInReaders(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := os.WriteFile(filepath.Join(root(a), "sample.epub"), buildSampleEPUB(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	a.open("sample.epub")
+	settle(tt)
+	for _, reader := range []string{"EPUB", "release notes"} {
+		if reader == "release notes" {
+			a.openWhatsNew(Version)
+			settle(tt)
+		}
+		for _, disabled := range []bool{true, false} {
+			a.prefs.DisableWheelZoom = disabled
+			a.savePrefs()
+			settle(tt)
+			before := a.pageZoom()
+			tt.Wheel(ui.Point{X: 800, Y: 310}, 0, -120, true, ui.Cmd)
+			settle(tt)
+			if (a.pageZoom() == before) != disabled {
+				t.Fatalf("%s: disabled=%v, zoom %v -> %v", reader, disabled, before, a.pageZoom())
+			}
+		}
+	}
+}
 
 func TestPageZoomShortcutsPillMenuAndPersistence(t *testing.T) {
 	a, tt := newTestApp(t)

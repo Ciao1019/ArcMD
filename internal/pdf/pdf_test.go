@@ -611,6 +611,94 @@ func TestCJKFontPickPrefersRegular(t *testing.T) {
 	}
 }
 
+func TestHelveticaNeueProAndDisplayCutsDoNotHijackRegularSans(t *testing.T) {
+	// Extreme display, black, heavy, condensed, extended, outline, and icon/script
+	// variants must be skipped outright.
+	for _, skip := range []string{
+		"HelveticaNeueLTPro-Blk.otf",
+		"HelveticaNeueLTPro-BlkCn.otf",
+		"HelveticaNeueLTPro-BlkCn_1.otf",
+		"HelveticaNeueLTPro-BlkExO_0.otf",
+		"HelveticaNeueLTPro-BlkIt_1.otf",
+		"HelveticaNeueLTPro-XBlkCn.otf",
+		"HelveticaNeueLTStd-BlkEx.otf",
+		"HelveticaNeueLTPro-Hv.otf",
+		"HelveticaNeueLTPro-HvCn.otf",
+		"HelveticaNeueLTPro-HvIt.otf",
+		"HelveticaNeueLTPro-Cn_1.otf",
+		"HelveticaNeueLTPro-CnO_0.otf",
+		"HelveticaNeueLTPro-Ex_1.otf",
+		"HelveticaNeueLTPro-BdCn.otf",
+		"HelveticaNeueLTPro-BdEx.otf",
+		"HelveticaNeueLTPro-BdOu_1.otf",
+		"Arial-Black.ttf",
+		"SegoeIcons.ttf",
+		"segoepr.ttf",
+		"segoesc.ttf",
+	} {
+		if c, ok := classifyFontFile(skip); ok {
+			t.Errorf("%s should be skipped, got %+v", skip, c)
+		}
+	}
+
+	// Standard Roman/Bold/Italic/BoldItalic faces must keep their true styles and
+	// outrank Light/Thin/Medium cuts regardless of alphabetical order.
+	roman, ok := classifyFontFile("HelveticaNeueLTPro-Roman.otf")
+	if !ok || roman.bold || roman.italic {
+		t.Fatalf("Roman classification = (%+v, %v), want regular", roman, ok)
+	}
+	for _, weaker := range []string{
+		"HelveticaNeueLTPro-Lt.otf",
+		"HelveticaNeueLTPro-Md.otf",
+		"HelveticaNeueLTPro-Th.otf",
+		"HelveticaNeueLTPro-UltLt.otf",
+		"segoeuil.ttf",
+		"segoeuisl.ttf",
+	} {
+		c, ok := classifyFontFile(weaker)
+		if !ok || c.bold || c.italic || c.score >= roman.score {
+			t.Errorf("%s = (%+v, %v), want non-bold score < Roman (%d)", weaker, c, ok, roman.score)
+		}
+	}
+
+	for _, tc := range []struct {
+		name         string
+		bold, italic bool
+	}{
+		{"HelveticaNeueLTPro-Bd.otf", true, false},
+		{"HelveticaNeueLTPro-It.otf", false, true},
+		{"HelveticaNeueLTPro-BdIt_1.otf", true, true},
+	} {
+		c, ok := classifyFontFile(tc.name)
+		if !ok || c.bold != tc.bold || c.italic != tc.italic {
+			t.Errorf("%s = (bold=%v, italic=%v, ok=%v), want (bold=%v, italic=%v, true)",
+				tc.name, c.bold, c.italic, ok, tc.bold, tc.italic)
+		}
+	}
+
+	// Verify real host system font discovery does not select Black/Heavy/display
+	// cuts for standard Sans Latin styles.
+	fm := newFontManager()
+	defer fm.close()
+	for _, st := range []TextStyle{
+		{Family: FontSans},
+		{Family: FontSans, Bold: true},
+		{Family: FontSans, Italic: true},
+		{Family: FontSans, Bold: true, Italic: true},
+	} {
+		cands := fm.candidatesForRune(st, 'A')
+		if len(cands) == 0 {
+			continue
+		}
+		got := strings.ToLower(cands[0].path)
+		for _, bad := range []string{"-blk", "black", "-hv", "heavy", "-cn", "condensed", "-ex", "extended", "-ou", "outline", "icons"} {
+			if strings.Contains(got, bad) {
+				t.Errorf("host Sans %+v selected extreme/non-prose font %s", st, cands[0].path)
+			}
+		}
+	}
+}
+
 func TestScanFontDirsFollowsLinkedFolders(t *testing.T) {
 	root := t.TempDir()
 	store := filepath.Join(root, "store")
@@ -654,5 +742,35 @@ func TestSystemFontDirsIncludesFontconfigFolders(t *testing.T) {
 	t.Setenv("FONTCONFIG_FILE", conf)
 	if dirs := systemFontDirs(); !slices.Contains(dirs, root) {
 		t.Fatalf("%s is missing from %v", root, dirs)
+	}
+}
+
+func TestScanFontDirsKeepsRecognizedAlias(t *testing.T) {
+	store, profile := t.TempDir(), t.TempDir()
+	target := filepath.Join(store, "font-001.ttf")
+	if err := os.WriteFile(target, goregular.TTF, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	name := "NotoSansCJK-Regular.ttf"
+	if err := os.Symlink(target, filepath.Join(profile, name)); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	for _, dirs := range [][]string{{profile, store}, {store, profile}} {
+		got := scanFontDirs(dirs)
+		if len(got) != 1 || filepath.Base(got[0].path) != name || !got[0].cjk {
+			t.Errorf("scanFontDirs(%v) = %+v, want %s once", dirs, got, name)
+		}
+	}
+}
+
+func TestScanFontDirsReadsFontNames(t *testing.T) {
+	dir := t.TempDir()
+	// The filename suggests regular, but the font's name table says bold.
+	if err := os.WriteFile(filepath.Join(dir, "Helvetica.ttf"), gobold.TTF, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := scanFontDirs([]string{dir})
+	if len(got) != 1 || !got[0].bold {
+		t.Fatalf("got %+v, want one bold font", got)
 	}
 }

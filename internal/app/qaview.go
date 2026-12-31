@@ -241,7 +241,6 @@ var qaSelectionQuickActions = []qaQuickAction{
 // It slides open as the sidebar does.
 func (a *App) qaPanel(targetW, shown func() float32) {
 	c := ui.Current()
-	t := c.Theme()
 	sp := a.state.ActiveSpace()
 	col := ui.Column().Key("qa-dock").Style(style.NoShrink(true), style.Overflow(style.Clip))
 	col.Style(style.Width(shown)).Hidden(func() bool { return shown() < .5 }).Children(func() {
@@ -276,7 +275,7 @@ func (a *App) qaPanel(targetW, shown func() float32) {
 				ui.DynamicOn(func() bool { a.watchModel(); return a.qa.historyOpen }, func(histOpen bool) {
 					histBtn := iconButton("qa-history", iconHistory, i18n.T("历史对话"), i18n.T("历史对话"), false)
 					if histOpen {
-						histBtn.Style(style.Background(hoverFill(ui.Current().Theme()))).AccessSelected(true)
+						histBtn.Style(style.Background(hoverTone)).AccessSelected(true)
 					}
 					histBtn.OnClick(func() {
 						a.toggleQAHistory(sp.ID)
@@ -289,9 +288,18 @@ func (a *App) qaPanel(targetW, shown func() float32) {
 					a.qa.open = false
 				})
 			})
-			ui.Column().Key("qa-card").Style(style.Grow(1), style.MinHeight(0), style.Radius(10), style.Background(glass(t)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.35)), style.Overflow(style.Clip)).Children(func() {
+			ui.Column().Key("qa-card").Style(style.Grow(1), style.MinHeight(0), style.Radius(10), style.Background(glassTone), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.35)), style.Overflow(style.Clip)).Children(func() {
 				a.qaBody(sp.ID, sp.Name, s)
-				a.modalView(func() bool { return a.qa.historyOpen }, func() { a.qaHistoryDrawer(sp.ID, s) })
+				a.modalView(func() bool { return a.qa.historyOpen }, func() {
+					held := true // when it opens, it takes the keyboard
+					modelView(a, a.currentShade, func() {
+						// With other colors it is made anew, and has the
+						// keyboard then only when it had it before.
+						if drawer := a.qaHistoryDrawer(sp.ID, s, held); drawer.Valid() {
+							ui.Effect(func() { held = drawer.FocusWithin() })
+						}
+					})
+				})
 			})
 		})
 	})
@@ -299,7 +307,6 @@ func (a *App) qaPanel(targetW, shown func() float32) {
 
 func (a *App) qaBody(spaceID, name string, s *qaSession) {
 	c := ui.Current()
-	t := c.Theme()
 	a.modalView(func() bool { return s.preview.open || !s.preview.openAt.IsZero() }, s.citationShortcut)
 	rowsNow := func() []qaRow {
 		a.watchModel()
@@ -354,6 +361,8 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 					}, func(timeline) { a.qaSteps(spaceID, r.turn) })
 				case qaApprovalRow:
 					ui.DynamicOn(func() uint64 { a.watchModel(); return r.turn.actionVer }, func(uint64) { a.qaApproval(r.turn) })
+				case qaQuestionPromptRow:
+					ui.DynamicOn(func() uint64 { a.watchModel(); return r.turn.actionVer }, func(uint64) { a.qaQuestionPrompt(r.turn) })
 				case qaAnswerRow:
 					type content struct {
 						raw      string
@@ -510,6 +519,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			}
 		})
 		a.modalView(func() bool { _, lastVis := list.Visible(); return len(s.turns) > 0 && lastVis >= 0 && !list.AtEnd() }, func() {
+			t := c.Theme()
 			col := previewColors(t, a.look)
 			ui.Row().Key("qa-jump-pos").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(10), style.Justify(style.Center)).PassThrough(true).
 				Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Y(6), style.Opacity(0)), style.Exit(style.Y(6), style.Opacity(0)))).Children(func() {
@@ -538,12 +548,17 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 	}
 	wrap.Children(func() {
 		// MyGo's FollowEnd is a mount-time feature without a disable method.
-		// Only crossing the manual boundary remounts the list, with the same
+		// Only crossing the manual boundary and another shade, whose colors
+		// the answers take as they are built, remount the list, with the same
 		// tracked row anchor. The composer stays mounted.
-		ui.DynamicOn(func() bool {
+		type listState struct {
+			manual bool
+			shade  shade
+		}
+		ui.DynamicOn(func() listState {
 			a.watchModel()
-			return a.prefs.AssistantFollowMode() == prefs.AssistantScrollManual
-		}, listBody)
+			return listState{a.prefs.AssistantFollowMode() == prefs.AssistantScrollManual, a.shade}
+		}, func(st listState) { listBody(st.manual) })
 	})
 	ui.Watch(a.watchModel, func(_, _ uint64) { s.finishCitationFrame(a.wakeModelAfter) })
 	ui.DynamicOn(func() struct {
@@ -569,7 +584,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 		modelView(a, a.prefs.AssistantReadingSize, func() { a.qaCitationPreview(s) })
 	})
 
-	ui.Box().Style(style.Height(1), style.Background(separator(t)))
+	ui.Box().Style(style.Height(1), style.Background(separatorTone))
 	ui.Column().Key("qa-composer").Children(func() {
 		type selection struct {
 			text string
@@ -588,7 +603,7 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 				}
 				return fmt.Sprintf(i18n.T("让助手处理「%s」…"), name)
 			})
-			in.Style(style.Grow(1), style.MinWidth(0), style.MinHeight(36), style.Radius(10), style.Padding(8, 12, 8, 12), style.Background(field(t))).Label(i18n.T("问题"))
+			in.Style(style.Grow(1), style.MinWidth(0), style.MinHeight(36), style.Radius(10), style.Padding(8, 12, 8, 12), style.Background(fieldTone)).Label(i18n.T("问题"))
 			a.trackQAInputFocus(in.Element)
 			// The composer stays mounted while Library is open. Consume each
 			// focus request here, including ones superseded by another surface.
@@ -619,8 +634,6 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			ui.Box().Key("qa-send-wrap").Style(style.Padding(0, 0, 2, 0), style.NoShrink(true)).Children(func() {
 				ui.DynamicOn(func() sendState {
 					a.watchModel()
-					// Disable before pointer down: taking focus can discard the
-					// marked text before the button's click handler runs.
 					return sendState{s.running(), in.Composing() || strings.TrimSpace(a.qa.input) == "", a.qaSendButtonLabel(a.qa.input)}
 				}, func(state sendState) {
 					if state.busy {
@@ -678,10 +691,7 @@ func (a *App) qaSendButtonLabel(draft string) string {
 
 // qaModeBar renders the compact segmented Assistant / Q&A-only pill in the composer footer.
 func (a *App) qaModeBar() {
-	c := ui.Current()
-	t := c.Theme()
 	mode := a.qaMode()
-	acc := accentFill(a.look)
 	ui.Row().Key("qa-mode-bar").Style(style.Padding(0, 10, 9, 10), style.Gap(8), style.Align(style.Center)).Children(func() {
 		ui.Row().Key("qa-mode-seg").Style(style.Padding(2), style.Radius(8), style.Gap(2), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(0.055)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.22)), style.NoShrink(true)).Children(func() {
 			seg := func(key string, m agent.Mode, icon *ui.SVG, label string) {
@@ -691,11 +701,11 @@ func (a *App) qaModeBar() {
 				fg := style.Palette.TextMuted
 				weight := 500
 				if active {
-					btn.Style(style.Background(acc))
+					btn.Style(style.Background(a.accentNow))
 					fg = white
 					weight = 600
 				} else {
-					btn.Style(style.Hover(style.Background(hoverFill(t))))
+					btn.Style(style.Hover(style.Background(hoverTone)))
 				}
 				hot := fg
 				if !active {
@@ -729,8 +739,6 @@ func (a *App) qaModeBar() {
 
 // qaSelectionBar renders the active editor selection chip and quick rewrite pills above the input.
 func (a *App) qaSelectionBar(sel string, running bool) {
-	c := ui.Current()
-	t := c.Theme()
 	preview, chars := qaSelectionPreview(sel)
 	chipText := fmt.Sprintf(i18n.T("已选中 · “%s” · %d 字"), preview, chars)
 
@@ -740,7 +748,7 @@ func (a *App) qaSelectionBar(sel string, running bool) {
 			ui.Text(chipText).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(style.Palette.Text.Alpha(0.88)), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Tooltip(sel)
 			dismiss := ui.Box().Key("qa-sel-dismiss").Style(style.Width(20), style.Height(20)).Style(style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.NoShrink(true)).Focusable().Role(ui.RoleButton).
 				Label(i18n.T("清除选中上下文")).Tooltip(i18n.T("清除选中上下文"))
-			dismiss.Style(style.Hover(style.Background(hoverFill(t))))
+			dismiss.Style(style.Hover(style.Background(hoverTone)))
 			dismiss.Children(func() {
 				ui.Icon(iconX).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted))
 			})
@@ -755,7 +763,7 @@ func (a *App) qaSelectionBar(sel string, running bool) {
 				pill := ui.Row().Key("qa-sel-"+act.kind).Style(style.Height(24), style.Padding(0, 9), style.Radius(7), style.Gap(4), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(0.045)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.24)), style.NoShrink(true)).Focusable().Role(ui.RoleButton).Label(lbl).Disabled(running)
 				if !running {
 					pill.Style(style.Cursor(style.CursorPointer))
-					pill.Style(style.Hover(style.Background(hoverFill(t)), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.38))))
+					pill.Style(style.Hover(style.Background(hoverTone), style.BorderWidth(1), style.BorderColor(style.Palette.Accent.Alpha(0.38))))
 				}
 				pill.Children(func() {
 					ui.Icon(act.icon).Style(style.FontSize(11), style.TextColor(style.Palette.Accent))
@@ -783,14 +791,18 @@ func qaSelectionPreview(sel string) (preview string, chars int) {
 // qaRoundButton is the round send or stop button beside the field.
 func (a *App) qaRoundButton(key string, icon *ui.SVG, label string, disabled bool) ui.Element {
 	b := ui.Box().Key(key).Style(style.Width(32), style.Height(32)).Style(style.Radius(16), style.Align(style.Center), style.Justify(style.Center)).Focusable().Role(ui.RoleButton).Label(label).Tooltip(label).Disabled(disabled)
-	fill, ink := accentFill(a.look), white
+	ink := white
 	if disabled {
-		fill, ink = style.Palette.Text.Alpha(0.08), style.Palette.Text.Alpha(0.3)
+		// A press on a disabled button can still blur the composer,
+		// which would commit the IME's unfinished candidate as plain text.
+		b.KeepFocus()
+		ink = style.Palette.Text.Alpha(0.3)
+		b.Style(style.Background(style.Palette.Text.Alpha(0.08)))
 	} else {
-		b.Style(style.Cursor(style.CursorPointer))
-		b.Style(style.Hover(style.Background(fill.Mix(white, 0.12))))
+		b.Style(style.Cursor(style.CursorPointer), style.Background(a.accentNow))
+		b.Style(style.Dynamic(func() style.Attr { return style.Hover(style.Background(a.accentNow().Mix(white, 0.12))) }))
 	}
-	b.Style(style.Background(fill)).Children(func() { ui.Icon(icon).Style(style.FontSize(16), style.TextColor(ink)) })
+	b.Children(func() { ui.Icon(icon).Style(style.FontSize(16), style.TextColor(ink)) })
 	return b
 }
 

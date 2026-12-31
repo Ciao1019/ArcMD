@@ -30,18 +30,26 @@ func (e *Editor) relayoutText(o Options) bool {
 	}
 	if e.Doc.HeadingNumbering && b.Kind == "heading" && old.leaf.Owner == b.ID &&
 		!(e.Doc.HasPageTitle() && e.Doc.Blocks[0].ID == b.ID) {
-		// Starting or clearing a heading changes all following section numbers.
+		// Starting or clearing a heading changes following section numbers, and
+		// adding or removing a manual prefix toggles this heading's own number.
+		text := b.VisibleText()
+		wasCounted := e.layoutInputs.headingCounted[b.ID]
+		nowCounted := text != ""
 		wasNumbered := e.layoutInputs.headingNumbers[b.ID] != ""
-		if wasNumbered != (b.VisibleText() != "") {
+		nowNumbered := nowCounted && !hasManualHeadingNumber(text)
+		if wasCounted != nowCounted || wasNumbered != nowNumbered {
 			return false
 		}
 	}
 	if old.leaf.Owner != b.ID {
 		return e.relayoutTable(o, change, i)
 	}
+	if len(b.Children) > 0 {
+		return false
+	}
 	rows, decorations := e.rows, e.decorations
 	e.rows, e.decorations = nil, nil
-	layout := e.blockLayouter(o, func(string) document.Leaf { return leaf }, nil, true)
+	layout := e.blockLayouter(o, func(string) document.Leaf { return leaf }, nil, nil, true)
 	layout(b, e.padding, old.rect.Y, e.bodyWidth())
 	updated, decorated := e.rows[0], e.decorations
 	e.rows, e.decorations = rows, decorations
@@ -71,6 +79,11 @@ func (e *Editor) relayoutText(o Options) bool {
 				return false
 			}
 			e.outline = slices.Delete(e.outline, at, at+1)
+			for k := range e.laidSlots {
+				if e.laidSlots[k].outStart > at {
+					e.laidSlots[k].outStart--
+				}
+			}
 			e.outlineState.version++
 		case at >= 0:
 			e.outline[at].text = text
@@ -81,6 +94,11 @@ func (e *Editor) relayoutText(o Options) bool {
 			}
 			at = sort.Search(len(e.outline), func(j int) bool { return e.outline[j].y >= old.rect.Y })
 			e.outline = slices.Insert(e.outline, at, outlineItem{b.ID, text, b.Level, old.rect.Y, 0})
+			for k := range e.laidSlots {
+				if e.laidSlots[k].y > old.rect.Y {
+					e.laidSlots[k].outStart++
+				}
+			}
 			e.outlineState.version++
 		}
 	}
@@ -133,7 +151,7 @@ func (e *Editor) relayoutTable(o Options, change document.TextChange, rowIndex i
 	}
 	rows, decorations, resizers := e.rows, e.decorations, e.resizers
 	e.rows, e.decorations, e.resizers = nil, nil, nil
-	layout := e.blockLayouter(o, func(id string) document.Leaf { return leaves[id] }, nil, true)
+	layout := e.blockLayouter(o, func(id string) document.Leaf { return leaves[id] }, nil, nil, true)
 	start := oldTable.rect.Y - 22
 	tx, tw := oldTable.rect.X, oldTable.rect.W
 	for _, top := range e.Doc.Blocks {
@@ -202,9 +220,11 @@ func (e *Editor) shiftFollowing(after int, bottom, dy float32, decStart, decEnd 
 				e.decYOff.addRange(ends.decEnd, dy)
 				e.decorationSpace.shiftSuffix(ends.decEnd, dy)
 				e.handleYOff.addRange(hi+1, dy)
+				e.childHandleYOff.addRange(ends.childHandleEnd, dy)
 				e.foldYOff.addRange(ends.foldEnd, dy)
 				e.resizerYOff.addRange(ends.resEnd, dy)
 				e.outlineYOff.addRange(ends.outEnd, dy)
+				e.slotYOff.addRange(sort.Search(len(e.laidSlots), func(k int) bool { return e.laidSlots[k].beforeHandle > hi }), dy)
 				e.height += dy
 				e.contentEnd += dy
 			}
@@ -212,15 +232,7 @@ func (e *Editor) shiftFollowing(after int, bottom, dy float32, decStart, decEnd 
 		}
 	}
 	for j := after; j < len(e.rows); j++ {
-		r := e.indexedRow(j)
-		r.rect.Y += dy
-		r.y += dy
-		if f := r.picture; f != nil {
-			f.bounds.Y += dy
-			for i := range f.actions {
-				f.actions[i].bounds.Y += dy
-			}
-		}
+		e.indexedRow(j).moveY(dy)
 	}
 	e.rowSpace.refitSuffix(after)
 	firstDecoration := len(e.decorations)
@@ -248,6 +260,14 @@ func (e *Editor) shiftFollowing(after int, bottom, dy float32, decStart, decEnd 
 			h.rect.Y += dy
 		}
 	}
+	for j := range e.childHandles {
+		ch := e.indexedChildHandle(j)
+		if ch.ownerID != owner && ch.top >= bottom {
+			ch.top += dy
+			ch.bottom += dy
+			ch.rect.Y += dy
+		}
+	}
 	for j := range e.resizers {
 		rs := e.indexedResizer(j)
 		if rs.id != owner && rs.y >= bottom {
@@ -266,6 +286,21 @@ func (e *Editor) shiftFollowing(after int, bottom, dy float32, decStart, decEnd 
 		item := e.indexedOutline(j)
 		if item.y >= bottom {
 			item.y += dy
+		}
+	}
+	if len(e.laidSlots) > 0 {
+		if hi, ok := e.handleIDs[owner]; ok {
+			for k := range e.laidSlots {
+				if e.laidSlots[k].afterHandle >= hi {
+					e.laidSlots[k].y += dy
+				}
+			}
+		} else {
+			for k := range e.laidSlots {
+				if e.laidSlots[k].y >= bottom {
+					e.laidSlots[k].y += dy
+				}
+			}
 		}
 	}
 	e.height += dy

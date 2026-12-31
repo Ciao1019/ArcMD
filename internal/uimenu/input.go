@@ -36,8 +36,14 @@ func TextInput(value *string) *ui.TextInputElement {
 }
 
 func BoundTextInput(draft *ui.Signal[string]) *ui.TextInputElement {
+	return BoundTextInputWithMenu(draft, nil)
+}
+
+// BoundTextInputWithMenu attaches the standard editing menu to a text input
+// and runs onMenuOpen whenever that menu opens.
+func BoundTextInputWithMenu(draft *ui.Signal[string], onMenuOpen func()) *ui.TextInputElement {
 	in := ui.TextInput(draft)
-	editMenu(in.Element, nil)
+	editMenu(in.Element, onMenuOpen)
 	return in
 }
 
@@ -70,19 +76,47 @@ func RenameInput(value *string, submit, blur, cancel func()) *ui.TextInputElemen
 	return inlineInput(value, submit, blur, cancel, nil)
 }
 
+// inlineEdit is an inline edit that is not finished.
+type inlineEdit struct{ leave func() }
+
+// editing has the inline edit of each window that has the keyboard, or had it
+// last.
+var editing = map[*ui.Context]*inlineEdit{}
+
+// FinishEdit finishes the inline edit in the window of c as a press outside its
+// field does. A field that goes away together with its page, as a shortcut
+// opens another one, does not hear that it lost the focus.
+func FinishEdit(c *ui.Context) {
+	if edit := editing[c]; edit != nil {
+		edit.leave()
+	}
+}
+
 func inlineInput(value *string, submit, blur, cancel func(), step func(int)) *ui.TextInputElement {
 	in := draftInput(value)
+	c, edit := ui.Current(), &inlineEdit{}
+	over := func() {
+		if editing[c] == edit {
+			delete(editing, c)
+		}
+	}
+	ui.OnCleanup(over)
 	menuFocus, finished := false, false
 	editMenu(in.Element, func() { menuFocus = true })
 	finish := func(action func()) {
 		if !finished {
 			finished = true
+			over()
 			action()
 		}
 	}
+	edit.leave = func() { finish(blur) }
 	in.OnFocus(func(focused bool) {
 		if focused {
 			menuFocus = false
+			if !finished {
+				editing[c] = edit
+			}
 		} else if !menuFocus {
 			finish(blur)
 		}

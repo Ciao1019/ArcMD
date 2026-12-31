@@ -110,11 +110,14 @@ spans and cell backgrounds) and multi-column layouts (`<div class="arcmd-columns
 round-trip losslessly through `internal/editor/markdown.go` while degrading
 cleanly in other Markdown readers. Unmodified top-level blocks retain their
 original author Markdown bytes via `ImportSource` chunk matching. Legacy
-`.arcmd` JSON files (format `"arcmd"`, version `21` with v1–v20 migration and
+`.arcmd` JSON files (format `"arcmd"`, version `22` with v1–v21 migration and
 stable block IDs) remain supported in place for backwards compatibility.
 Saving a file with structured callouts requires at least v20. Link cards and
 custom labels retained while displaying a URL require v21, even inside a
-callout. Ordinary links do not raise the file version.
+callout. Ordinary links do not raise the file version. Toggle disclosures store
+their summary text on the `toggle` block and their body blocks in `Children`,
+requiring v22 when saved (v8–v21 flat indented toggles migrate automatically on
+decode).
 `internal/document` contains
 the model, validation, cloning, structural editing and one shared undo history.
 It uses the standard library and can be tested without the UI toolkit.
@@ -491,3 +494,18 @@ restarts, and are cleared when the document is removed. Temporary external
 files keep their locks in memory until promoted. The engine rejects text and
 structural transactions, composition, undo and redo while locked. Selection,
 copy, search and navigation remain available.
+
+The built-in assistant, MCP clients, the CLI and the web clipper cannot change a
+locked document or whiteboard either. `lockedForControl` refuses before anything
+is written, and compares files rather than paths, so another spelling, a link or
+an export over the document is refused too. Renaming, moving and deleting it stay
+possible, as in the window.
+
+A locked document that is a record of a database keeps its values there as well.
+The host gives each `database.Store` a `RecordGuard`, which the store asks before
+it changes a cell, applies the other side of a two-way relation, or undoes and
+redoes a step. The store leaves such records as they are, changes the others, and
+tells the guard after it released its mutex, so that the user sees the reason. A
+step of the history that is only about locked records waits until they are
+unlocked. Changing or deleting a property changes how a locked record is shown,
+not its document. Its place in a view, its name and its folder can still change.

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
-	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	mygostyle "github.com/egoist/mygo/style"
@@ -333,18 +332,11 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 				out.WriteString("<pre><code" + classAttr + ">" + code + "</code></pre>")
 				continue
 			case "toggle":
-				var inner []*document.Block
-				for i+1 < len(bs) && bs[i+1].Indent > b.Indent {
-					c := *bs[i+1]
-					c.Indent -= b.Indent + 1
-					inner = append(inner, &c)
-					i++
-				}
 				open := ""
 				if !b.Folded {
 					open = " open"
 				}
-				out.WriteString("<details" + open + "><summary" + blockBgAttrString(b.Background, theme) + ">" + body + "</summary>" + blocks(inner) + "</details>")
+				out.WriteString("<details" + open + "><summary" + blockBgAttrString(b.Background, theme) + ">" + body + "</summary>" + blocks(b.Children) + "</details>")
 				continue
 			case "raw":
 				if spec, snapMD, ok := ParseDatabaseEmbed(b.Text()); ok {
@@ -673,17 +665,7 @@ func mermaidSVG(src string, theme HTMLTheme) (string, bool) {
 	if err != nil || diagram.W <= 0 || diagram.H <= 0 {
 		return "", false
 	}
-	alt := i18n.T("流程图")
-	switch diagram.Kind {
-	case "sequence":
-		alt = i18n.T("时序图")
-	case "state":
-		alt = i18n.T("状态图")
-	case "timeline":
-		alt = i18n.T("时间线图")
-	case "er":
-		alt = i18n.T("实体关系图")
-	}
+	alt := mermaidTitle(diagram.Kind)
 	light := mermaid.ExportSVGWith(diagram, exportMermaidPalette(theme.Light), alt, renderMermaidSVGLabel)
 	dark := mermaid.ExportSVGWith(diagram, exportMermaidPalette(theme.Dark), alt, renderMermaidSVGLabel)
 	return `<span class="arcmd-diagram-light">` + light + `</span><span class="arcmd-diagram-dark">` + dark + `</span>`, true
@@ -707,7 +689,12 @@ func exportMermaidPalette(style HTMLStyle) mermaid.Palette {
 	yellow := pg.Callouts["yellow"]
 	tones := make([]mermaid.TonePalette, len(pg.Diagram.Tones))
 	for i, tone := range pg.Diagram.Tones {
-		tones[i] = mermaid.TonePalette{Fill: cssColor(tone.Fill), Line: cssColor(tone.Line), Text: cssColor(tone.Ink)}
+		tones[i] = mermaid.TonePalette{
+			Fill:  cssColor(tone.Fill),
+			Line:  cssColor(tone.Line),
+			Text:  cssColor(tone.Ink),
+			Solid: cssColor(tone.Solid),
+		}
 	}
 	return mermaid.Palette{
 		Text:             cssColor(t.Text),

@@ -32,6 +32,10 @@ func BuildMarkdownSourceMap(md string) *MarkdownSourceMap {
 	}
 }
 
+// Document is the document md was parsed into to build the map. Changing its
+// blocks spoils the map.
+func (m *MarkdownSourceMap) Document() *document.Document { return m.doc }
+
 // MarkdownSourceOffset returns the rune offset in md matching anchor in doc.
 func MarkdownSourceOffset(doc *document.Document, md string, anchor SourceAnchor) int {
 	if doc == nil || md == "" || anchor.BlockID == "" {
@@ -259,7 +263,7 @@ func (m *MarkdownSourceMap) refineAnchorAtByte(docBlk, srcBlk *document.Block, s
 		anchor.LeafID = docBlk.ID
 		anchor.UTF16Off = 0
 		anchor.FromCaret = true
-	case "math":
+	case "math", "image", "rule":
 		anchor.LeafID = docBlk.ID
 		anchor.UTF16Off = 0
 		anchor.FromCaret = true
@@ -702,6 +706,23 @@ func (m *MarkdownSourceMap) refineCaretOffset(docBlk, srcBlk *document.Block, sp
 			}
 		}
 		return sp[0]
+	case "toggle":
+		if leafID != "" && leafID != docBlk.ID {
+			for i, child := range docBlk.Children {
+				if i < len(srcBlk.Children) && blockContainsID(child, leafID) {
+					if childSpan, ok := m.spanOf(srcBlk.Children[i]); ok {
+						return m.refineCaretOffset(child, srcBlk.Children[i], childSpan, leafID, utf16Off)
+					}
+					break
+				}
+			}
+		}
+		plain := docBlk.Text()
+		if utf16Off <= 0 {
+			return sp[0]
+		}
+		plainOff := utf16ToByteOffset(plain, utf16Off)
+		return mapInlineCaretToSource(m.source, sp[0], sp[1], docBlk.Kind, plain, plainOff)
 	case "blockquote":
 		for i, child := range docBlk.Children {
 			if i < len(srcBlk.Children) && blockContainsID(child, leafID) {
@@ -957,6 +978,10 @@ func mapRawCaretToSource(src string, start, end int, plain string, utf16Off int)
 	lines := splitSourceLines(src, start, end)
 	lineIdx, colRunes := lineAndColRunes(plain, utf16Off)
 	lr := lines[min(lineIdx, len(lines)-1)]
+	// In a quote or a list, its markers and indentation come first.
+	if text := strings.Split(plain, "\n"); lineIdx < len(text) && strings.HasSuffix(src[lr.start:lr.end], text[lineIdx]) {
+		lr.start = lr.end - len(text[lineIdx])
+	}
 	return advanceRunesClamped(src, lr.start, lr.end, colRunes)
 }
 

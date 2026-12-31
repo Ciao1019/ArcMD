@@ -13,11 +13,28 @@ import (
 
 var dismissCanceledIME = DismissNativeIME
 
+// StubIMEDismissal has tests of other packages see when the input method is
+// told to end its composition. The returned function undoes it.
+func StubIMEDismissal(told func()) (restore func()) {
+	old := dismissCanceledIME
+	dismissCanceledIME = told
+	return func() { dismissCanceledIME = old }
+}
+
 // Only editor-initiated cancellation needs to notify the input method.
 // Clear our marked range first: AppKit can call back synchronously.
 func (e *Editor) cancelPreedit() {
 	e.cancelComposition()
 	if e.focused {
+		dismissCanceledIME()
+	}
+}
+
+// LeavePreedit keeps what an input method composes as it is, and has the input
+// method end there too, or it puts the text in again at the next caret.
+func (e *Editor) LeavePreedit() {
+	if e.Composing() {
+		e.UnmarkText()
 		dismissCanceledIME()
 	}
 }
@@ -28,6 +45,10 @@ func (e *Editor) handleZoomInput(ev canvasinput.Event) bool {
 	}
 
 	if ev.Kind == canvasinput.Zoom {
+		if e.disableWheelZoom && ev.Mods&(ui.Cmd|ui.Ctrl) != 0 {
+			return false
+		}
+		e.touch.resetGesture()
 		if ev.Scale > 0 && !math.IsNaN(float64(ev.Scale)) && !math.IsInf(float64(ev.Scale), 0) {
 			next := clampPageZoom(e.zoomFactor() * ev.Scale)
 			if next != e.zoomFactor() {
@@ -36,7 +57,7 @@ func (e *Editor) handleZoomInput(ev canvasinput.Event) bool {
 		}
 		return true
 	}
-	if ev.Kind == canvasinput.Scroll && ev.Mods&(ui.Cmd|ui.Ctrl) != 0 {
+	if ev.Kind == canvasinput.Scroll && !e.disableWheelZoom && ev.Mods&(ui.Cmd|ui.Ctrl) != 0 {
 		delta := -ev.DY
 		if delta == 0 {
 			delta = ev.DX
@@ -79,10 +100,7 @@ func (e *Editor) handleZoomInput(ev canvasinput.Event) bool {
 func (e *Editor) handleContextMenuPress(x, y float32) {
 	e.tableHint = tableSelection{}
 	e.pointer = ui.Point{X: x, Y: y}
-	if _, composing := e.MarkedRange(); composing {
-		DismissNativeIME()
-		e.UnmarkText()
-	}
+	e.LeavePreedit()
 	if e.inInlineMathPopover(x, y) {
 		return
 	}
@@ -124,6 +142,23 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 		return true
 	}
 	e.sync()
+	// A finger may still scroll. Only a confirmed tap replays the press
+	// that ends composition before moving the caret.
+	if e.handleTouchInput(ev, read, write, open) {
+		return true
+	}
+	if ev.Kind == canvasinput.PointerDown {
+		e.LeavePreedit()
+	}
+	if ev.Kind == canvasinput.PointerDown && (ev.Button == 0 || ev.Button == 1) && !e.isTouchInput(ev) {
+		if ev.Button == 0 {
+			e.touch.imeAllowed = !e.ReadOnly
+		}
+		if e.clearCaretMenu() {
+			e.invalidate()
+		}
+		e.clearCaretMenuSuppress()
+	}
 	if ev.Button == 0 {
 		switch ev.Kind {
 		case canvasinput.PointerDown:
@@ -140,6 +175,9 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 		e.markPop = markPopover{}
 		at := e.inlineMathSourceIndex(ev.X)
 		e.startTextSelection(ev, at)
+		if e.touch.replaying && ev.Clicks == 1 && !e.ReadOnly {
+			e.touch.tapWantsIME = true
+		}
 		e.selectionDrag.inlineMath = true
 		start, end := e.inlinePopStart, e.inlinePopStart+e.inlinePopLen
 		switch {
@@ -263,6 +301,9 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 			ev.Mods &^= ui.Shift
 		}
 		e.startTextSelection(ev, at)
+		if e.touch.replaying && ev.Clicks == 1 && !e.ReadOnly {
+			e.touch.tapWantsIME = true
+		}
 		if ev.Mods == 0 && ev.Clicks < 2 {
 			e.clickEscape(at, ev.X, ev.Y)
 		}
@@ -318,6 +359,12 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 			return false
 		}
 		e.dragging = false
+		if ev.Canceled {
+			e.selectionDrag.startCellID, e.selectionDrag.crossedCell = "", false
+			e.pendingLink = linkSpan{}
+			e.pendingToggleID = ""
+			return true
+		}
 		if !e.ReadOnly && e.selectionDrag.crossedCell && e.selectionDrag.startCellID != "" {
 			if leaf := e.Engine.LeafAt(e.Caret); leaf.Block != nil && leaf.Block.ID == e.selectionDrag.startCellID {
 				if table, _, _, ok := e.Engine.CellAt(leaf.Block.ID); ok {
@@ -339,10 +386,12 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 					web := webTargetAt(e.Engine.LeafAt(span.start), span)
 					direct := web.id != "" || e.ReadOnly && (e.directLinks || e.isLinkedInlineImagePoint(ev.X, ev.Y))
 					if direct {
+						e.touch.tapWantsIME = false
 						if open != nil && safeLinkURL(span.url) {
 							open(strings.TrimSpace(span.url))
 						}
 					} else if !e.ReadOnly {
+						e.touch.tapWantsIME = false
 						e.openLinkSpan(span)
 					}
 				}
@@ -357,6 +406,7 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 		}
 		if e.Anchor == e.Caret && e.onCommentClick != nil {
 			if id, anchor := e.commentAtPoint(ev.X, ev.Y); id != "" {
+				e.touch.tapWantsIME = false
 				e.onCommentClick(id, anchor)
 			}
 		}
@@ -546,6 +596,7 @@ func (e *Editor) command(command string, read func() string, write func(string))
 		}
 	}
 	if command == "selectAll" {
+		e.UnmarkText()
 		if len(e.blocks.ids) > 0 {
 			e.SelectAllBlocks()
 			return true
@@ -565,6 +616,9 @@ func (e *Editor) command(command string, read func() string, write func(string))
 		e.copySelection(write)
 		e.ReplaceText(nil, "")
 	case "paste":
+		if !e.ReadOnly {
+			e.UnmarkText()
+		}
 		if _, _, cell, ok := e.selectedTableCell(); ok && cell != nil {
 			if leaf, ok := e.Engine.LeafByID(cell.ID); ok {
 				e.SetSelection(leaf.Start, leaf.End)
@@ -578,6 +632,7 @@ func (e *Editor) command(command string, read func() string, write func(string))
 		if e.ReadOnly {
 			return true
 		}
+		e.UnmarkText()
 		if _, _, cell, ok := e.selectedTableCell(); ok && cell != nil {
 			if leaf, ok := e.Engine.LeafByID(cell.ID); ok {
 				e.SetSelection(leaf.Start, leaf.End)
@@ -637,6 +692,14 @@ func validNavMods(mods ui.Modifiers) bool {
 func (e *Editor) key(ev canvasinput.Event, read func() string, write func(string)) bool {
 	mods, key := ev.Mods, ev.Key
 	e.readOnlySpace = false
+	e.touch.suppressImageClick = false
+	e.clearCaretMenuSuppress()
+	e.clearCaretMenu()
+	e.touch.clickOffset = 0
+	if e.phone && !e.ReadOnly && !e.touch.imeAllowed && mods&(ui.Cmd|ui.Ctrl|ui.Alt) == 0 && key != ui.KeyUnknown && key != ui.KeyEscape && key != ui.KeyBack {
+		e.touch.imeAllowed = true
+		e.invalidate()
+	}
 	for _, r := range e.reserved {
 		if r.Mods == mods && r.Key == key {
 			return false
@@ -854,7 +917,7 @@ handleTableCellPassedThrough:
 		if mods == ui.Shift {
 			dy = -dy
 		}
-		e.scrollGlide = scrollGlideState{}
+		e.stopScrollGlide()
 		e.outlineState.jump = outlineJump{}
 		e.Scroll.SetY(min(e.outlineState.scrollMax, max(0, e.Scroll.Y()+dy)))
 		e.notifyScrollbars(0, dy)
@@ -862,7 +925,14 @@ handleTableCellPassedThrough:
 		return true
 	}
 	if _, composing := e.MarkedRange(); composing {
-		if key == ui.KeyEscape || (mods == ui.Cmd && key == ui.KeyZ && !e.ReadOnly) {
+		if key == ui.KeyEscape {
+			e.cancelPreedit()
+			return true
+		}
+		if mods == ui.Cmd && key == ui.KeyZ && !e.ReadOnly {
+			if e.markUntouched {
+				return e.command("undo", read, write)
+			}
 			e.cancelPreedit()
 			return true
 		}
@@ -1130,6 +1200,11 @@ handleTableCellPassedThrough:
 		return true
 	case ui.KeyTab:
 		if mods & ^ui.Shift != 0 {
+			return false
+		}
+		// A page that only shows something has nothing to indent: the key goes
+		// on to its buttons and what is around it.
+		if e.ReadOnly && (len(e.laidSlots) > 0 || e.hideReadOnlyNotice) {
 			return false
 		}
 		if !shift && e.Anchor == e.Caret && !e.ReadOnly {

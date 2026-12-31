@@ -15,7 +15,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
-	"github.com/Ciao1019/ArcMD/internal/spacegit"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/uistate"
@@ -615,10 +614,10 @@ func (a *App) appendCommands(out []action) []action {
 	if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
 		cmd(i18n.T("重试恢复评论"), "", a.retryPendingCommentRestores)
 	}
-	if a.doc != nil && a.doc.supportsComments() {
+	if a.doc != nil && a.doc.supportsComments() && a.coverFor(a.doc) == nil {
 		cmd(i18n.T("显示/隐藏批注栏"), a.keyLabel("comments"), a.toggleCommentsPanel)
 		if a.canStartComment(a.doc) && a.doc.ed.CanCommentSelection() {
-			cmd(i18n.T("为选中文本添加批注"), "Cmd+Alt+C", func() {
+			cmd(i18n.T("为选中文本添加批注"), combo(ui.Cmd|ui.Alt, ui.KeyC).Label(), func() {
 				a.doc.ed.TriggerCommentSelection()
 			})
 		}
@@ -638,32 +637,38 @@ func (a *App) appendCommands(out []action) []action {
 		cmd(i18n.T("上一个空间"), a.keyLabel("prev-space"), func() { a.stepSpace(-1) })
 	}
 	cmd(i18n.T("插件…"), "", a.openPlugins)
-	cmd(i18n.T("同步变更与冲突…"), "", a.openGitChanges)
-	cmd(i18n.T("Git 版本控制"), a.keyLabel("git"), a.toggleGitPanel)
-	if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
-		isRepo := a.gitPanel.snap.IsRepo && a.gitPanel.spaceID == sp.ID
-		if a.gitPanel.spaceID != sp.ID && sp.Root != "" {
-			isRepo = spacegit.IsRepo(sp.Root)
+	cmdKey(i18n.T("查看变更和冲突"), "", "sync cloud changes conflicts 云端 同步 变更 冲突", a.openCloudPanel)
+	if a.gitRoot() != "" {
+		open := i18n.T("Git：打开版本控制")
+		if a.sideShows() == sideGit {
+			open = i18n.T("Git：收起版本控制")
 		}
-		if isRepo {
-			cmd(i18n.T("Git：提交变更"), "", func() {
-				a.openGitPanel()
-			})
-			cmd(i18n.T("Git：拉取 (Pull)"), "", func() {
-				a.openGitPanel()
-				a.gitPull()
-			})
-			cmd(i18n.T("Git：推送 (Push)"), "", func() {
-				a.openGitPanel()
-				a.gitPush()
-			})
-		} else {
-			cmd(i18n.T("Git：初始化仓库"), "", func() {
-				a.openGitPanel()
-				a.gitInitRepo()
-			})
+		cmdKey(open, a.keyLabel("git"), "git branch history 分支 历史", a.toggleGitPanel)
+		if a.gitPanel.snap.IsRepo {
+			cmd(i18n.T("Git：提交改动…"), "", a.gitWriteMessage)
+			cmd(i18n.T("Git：拉取"), "", func() { a.gitCommand(a.gitPull) })
+			cmd(i18n.T("Git：推送"), "", func() { a.gitCommand(a.gitPush) })
+			if a.gitPanel.snap.PendingMerge != nil {
+				cmd(i18n.T("Git：放弃合并"), "", func() { a.gitCommand(a.gitAbortMerge) })
+			}
+		} else if a.gitPanel.loadErr == "" && !a.gitLoading() {
+			cmd(i18n.T("Git：开启 Git"), "", func() { a.gitCommand(a.gitInitRepo) })
 		}
 	}
+	if to := gitShared; a.gitPanel.way == gitShared {
+		to = gitEach
+		cmdKey(i18n.T("Git：改为每个空间一个仓库…"), "", "git repository space 仓库 切换", func() { a.askGitWay(to, nil) })
+		if sp := a.state.ActiveSpace(); a.gitOutside(sp) {
+			cmdKey(fmt.Sprintf(i18n.T("Git：把「%s」移进主目录…"), sp.Name), "", "git move space 移动 空间", func() { a.gitCommand(func() { a.gitAskMoveIn(ui.Element{}) }) })
+		}
+	} else {
+		cmdKey(i18n.T("Git：改为所有空间共用一个仓库…"), "", "git repository space 仓库 切换", func() { a.askGitWay(to, nil) })
+	}
+	place := i18n.T("面板：移到下边")
+	if a.sideBelow() {
+		place = i18n.T("面板：移到右边")
+	}
+	cmdKey(place, a.keyLabel("panel-place"), "git sync position 同步 变更 位置", a.switchSidePlace)
 	cmd(i18n.T("设置…"), a.keyLabel("settings"), func() { a.openSettings(tabGeneral) })
 	cmd(i18n.T("键盘快捷键"), "", func() { a.openSettings(tabShortcuts) })
 	cmd(i18n.T("关于 ArcMD"), "", func() { a.openSettings(tabAbout) })
@@ -680,10 +685,14 @@ func (a *App) appendCommands(out []action) []action {
 	cmd(auto, "", a.toggleAutoUpdate)
 	cmd(i18n.T("刷新文档列表"), "", a.refreshTree)
 	if a.canGo(-1) {
-		cmd(i18n.T("后退"), "⌘[", func() { a.goHistory(-1) })
+		cmd(i18n.T("后退"), i18n.Keys("⌘["), func() { a.goHistory(-1) })
 	}
 	if a.canGo(1) {
-		cmd(i18n.T("前进"), "⌘]", func() { a.goHistory(1) })
+		cmd(i18n.T("前进"), i18n.Keys("⌘]"), func() { a.goHistory(1) })
+	}
+	cover := a.coverFor(a.doc)
+	if cover != nil {
+		cover.commands(cmd)
 	}
 	if a.doc != nil {
 		rel := a.doc.rel
@@ -719,23 +728,30 @@ func (a *App) appendCommands(out []action) []action {
 			cmd(i18n.T("关闭并保持置顶"), "", func() { a.closeOpen(sp, rel) })
 		}
 		switch {
+		case cover != nil:
 		case a.doc.conflict:
 			if a.doc.supportsThreeWayMerge() {
-				cmd(i18n.T("三栏合并当前冲突…"), "", func() { a.openMergeForDiskConflict(a.doc) })
+				cmd(i18n.T("逐处选择文件和这里的修改"), "", func() { a.settleOn(a.doc) })
 			}
 			cmd(i18n.T("保留我的修改"), "", a.keepMine)
-			danger(i18n.T("使用磁盘上的版本（放弃我的修改）"), "⌘R", a.useDisk)
+			danger(i18n.T("使用磁盘上的版本（放弃我的修改）"), i18n.Keys("⌘R"), a.useDisk)
 		case a.doc.missing:
 			cmd(i18n.T("重新保存到原位置"), "", a.keepMine)
 			danger(i18n.T("放弃修改并关闭"), "", a.useDisk)
 		default:
-			if cf, ok := a.findConflictForDoc(a.doc); ok {
-				cmd(i18n.T("三栏合并当前冲突…"), "", func() { a.openMergeForConflict(cf) })
+			if c, ok := a.conflictOf(a.doc); ok {
+				label := i18n.T("解决这篇文档的冲突")
+				if a.conflictLocked(c) {
+					label = i18n.T("解锁并解决这篇文档的冲突")
+				}
+				cmd(label, "", func() { a.unlockAndSettle(a.doc) })
 			}
 		}
-		if a.doc.isPDF() {
+		if cover != nil {
+			// The page shows something else than the document.
+		} else if a.doc.isPDF() {
 			cmd(i18n.T("在 PDF 中查找…"), a.keyLabel("find"), func() { a.doc.pdf.OpenFind() })
-			cmd(i18n.T("PDF：适应宽度"), "⌘0", func() {
+			cmd(i18n.T("PDF：适应宽度"), i18n.Keys("⌘0"), func() {
 				a.doc.pdf.FitMode = editor.PDFFitWidth
 				a.doc.pdf.Zoom = 1.0
 			})
@@ -801,8 +817,8 @@ func (a *App) appendCommands(out []action) []action {
 			cmd(i18n.T("导出 SVG 文件"), "", func() { a.exportWhiteboardSVG(wbDoc) })
 			cmd(i18n.T("适应画布"), "", func() { a.doc.board.FitToContent(ui.Rect{}) })
 			if !a.doc.boardReadOnly {
-				cmd(i18n.T("撤销"), "⌘Z", func() { a.doc.board.Undo() })
-				cmd(i18n.T("重做"), "⇧⌘Z", func() { a.doc.board.Redo() })
+				cmd(i18n.T("撤销"), i18n.Keys("⌘Z"), func() { a.doc.board.Undo() })
+				cmd(i18n.T("重做"), i18n.Keys("⇧⌘Z"), func() { a.doc.board.Redo() })
 			}
 		} else if a.doc.isDatabase() {
 			dbDoc := a.doc
@@ -811,17 +827,17 @@ func (a *App) appendCommands(out []action) []action {
 				cmd(i18n.T("向当前数据库导入 CSV…"), "", func() { a.pickAndImportCSV(dbDoc) })
 				cmd(i18n.T("新建记录"), "", func() {
 					if rec, err := dbDoc.dbView.Store.CreateRecord(i18n.T("无标题"), nil, ""); err == nil && rec != nil {
-						dbDoc.dbDirtySnapshot = true
-						a.refreshTree()
-						a.refreshSearch()
+						a.databaseOptionsFor(dbDoc).OnAfterCreate(rec)
 					}
 				})
-				cmd(i18n.T("撤销"), "⌘Z", func() {
+				cmd(i18n.T("撤销"), i18n.Keys("⌘Z"), func() {
 					if paths, ok := dbDoc.dbView.Store.Undo(); ok {
 						a.syncDatabaseEditsToDocs(sp, dbDoc, dbDoc.dbView.Store, paths)
+					} else if msg := dbDoc.dbView.Store.UndoBlockedMessage(); msg != "" {
+						a.notify("%s", msg)
 					}
 				})
-				cmd(i18n.T("重做"), "⇧⌘Z", func() {
+				cmd(i18n.T("重做"), i18n.Keys("⇧⌘Z"), func() {
 					if paths, ok := dbDoc.dbView.Store.Redo(); ok {
 						a.syncDatabaseEditsToDocs(sp, dbDoc, dbDoc.dbView.Store, paths)
 					}
@@ -892,7 +908,9 @@ func (a *App) appendCommands(out []action) []action {
 				cmd(i18n.T("重置页面缩放"), a.keyLabel("zoom-reset"), a.resetPageZoom)
 			}
 		}
-		if a.doc.loadErr == nil && !a.doc.source && !a.doc.isWhiteboard() && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() {
+		if cover != nil {
+			// Its editor is not there to be written in.
+		} else if a.doc.loadErr == nil && !a.doc.source && !a.doc.isWhiteboard() && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() {
 			a.editorActions(cmd)
 		} else if a.doc.loadErr == nil && a.doc.isMDZ() && a.doc.mdz != nil && a.doc.mdz.hasActivePage() {
 			doc := a.doc
@@ -933,7 +951,7 @@ func (a *App) appendCommands(out []action) []action {
 					continue
 				}
 			case "selection":
-				if !pluginRichDoc(a.doc) || a.doc.ed.Composing() {
+				if !a.pluginRichDoc(a.doc) || a.doc.ed.Composing() {
 					continue
 				}
 				s, e := a.doc.ed.Positions()
@@ -1249,7 +1267,7 @@ func (a *App) paletteView() {
 					empty := i18n.T("没有匹配的结果")
 					switch {
 					case p.bookmarks && len(a.state.Bookmarks) == 0:
-						empty = i18n.T("还没有书签 · 按 ") + a.firstKey("bookmark") + i18n.T(" 标记当前段落")
+						empty = i18n.T("还没有书签 · 按 ") + a.bookmarkKey() + i18n.T(" 标记当前段落")
 					case p.bookmarks:
 						empty = i18n.T("没有匹配的书签")
 					}
@@ -1298,7 +1316,7 @@ func (a *App) paletteView() {
 									return
 								}
 								if act.hint != "" {
-									ui.Text(act.hint).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+									ui.Text(act.hint).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0), style.MaxWidth(style.Percent(60)))
 								}
 								return
 							}
@@ -1308,7 +1326,7 @@ func (a *App) paletteView() {
 								ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 									ui.Text(act.title).Style(style.Grow(1), style.SingleLine(true), style.MinWidth(0))
 									if act.hint != "" {
-										ui.Text(act.hint).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+										ui.Text(act.hint).Style(style.FontSize(12), style.TextColor(t.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0), style.MaxWidth(style.Percent(60)))
 									}
 								})
 								s, m := act.snippet, act.match
@@ -1379,6 +1397,19 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("插入状态图"), "", after(ed.InsertMermaidState))
 	cmd(i18n.T("插入时间线图"), "", after(ed.InsertMermaidTimeline))
 	cmd(i18n.T("插入实体关系图"), "", after(ed.InsertMermaidER))
+	cmd(i18n.T("插入桑基图"), "", after(ed.InsertMermaidSankey))
+	cmd(i18n.T("插入饼图"), "", after(ed.InsertMermaidPie))
+	cmd(i18n.T("插入四象限图"), "", after(ed.InsertMermaidQuadrant))
+	cmd(i18n.T("插入柱状折线图"), "", after(ed.InsertMermaidXYChart))
+	cmd(i18n.T("插入 Git 分支图"), "", after(ed.InsertMermaidGitGraph))
+	cmd(i18n.T("插入思维导图"), "", after(ed.InsertMermaidMindmap))
+	cmd(i18n.T("插入甘特图"), "", after(ed.InsertMermaidGantt))
+	cmd(i18n.T("插入类图"), "", after(ed.InsertMermaidClass))
+	cmd(i18n.T("插入用户旅程图"), "", after(ed.InsertMermaidJourney))
+	cmd(i18n.T("插入 C4 架构图"), "", after(ed.InsertMermaidC4))
+	cmd(i18n.T("插入雷达图"), "", after(ed.InsertMermaidRadar))
+	cmd(i18n.T("插入看板图"), "", after(ed.InsertMermaidKanban))
+	cmd(i18n.T("插入协议报文图"), "", after(ed.InsertMermaidPacket))
 	cmd(i18n.T("插入手绘白板"), "", after(ed.InsertWhiteboard))
 	cmd(i18n.T("插入脚注"), "", after(ed.InsertFootnote))
 	cmd(i18n.T("上标"), "", after(func() { ed.SetScript("sup") }))
@@ -1415,8 +1446,8 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("全部展开"), "", after(ed.UnfoldAll))
 	cmd(i18n.T("合并选中的单元格"), "", after(ed.MergeSelectedCells))
 	cmd(i18n.T("拆分单元格"), "", after(ed.SplitCaretCell))
-	cmd(i18n.T("撤销"), "⌘Z", after(ed.Undo))
-	cmd(i18n.T("重做"), "⇧⌘Z", after(ed.Redo))
+	cmd(i18n.T("撤销"), i18n.Keys("⌘Z"), after(ed.Undo))
+	cmd(i18n.T("重做"), i18n.Keys("⇧⌘Z"), after(ed.Redo))
 	cmd(i18n.T("加粗"), a.keyLabel("bold"), after(func() { ed.Wrap("**") }))
 	cmd(i18n.T("斜体"), a.keyLabel("italic"), after(func() { ed.Wrap("*") }))
 	cmd(i18n.T("删除线"), a.keyLabel("strike"), after(func() { ed.Wrap("~~") }))
@@ -1445,13 +1476,13 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("下划线"), a.keyLabel("underline"), after(func() { ed.Wrap("_") }))
 	cmd(i18n.T("高亮"), a.keyLabel("highlight"), after(func() { ed.Wrap("==") }))
 	cmd(i18n.T("文字颜色"), a.keyLabel("inline-color"), func() {
-		if a.doc == d && d.toolbarRichEditor() == ed {
+		if a.doc == d && a.toolbarRichEditor(d) == ed {
 			ed.OpenInlineColors()
 		}
 	})
 	for i := range 4 {
 		cmd(fmt.Sprintf(i18n.T("常用配色 %d"), i+1), a.keyLabel(fmt.Sprintf("inline-color-%d", i+1)), func() {
-			if a.doc == d && d.toolbarRichEditor() == ed {
+			if a.doc == d && a.toolbarRichEditor(d) == ed {
 				ed.ApplyColorPreset(i)
 			}
 		})

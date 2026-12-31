@@ -1,6 +1,7 @@
 package document
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -100,5 +101,70 @@ func TestPlainTextAndCodeSpans(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("span[%d] = %q, want %q", i, got[i], want[i])
 		}
+	}
+}
+
+func TestEscapeHelpersAndPlainTextSpans(t *testing.T) {
+	if got := SliceEscapes([]int{0, 3, 5, 9}, 3, 9); !slices.Equal(got, []int{0, 2}) {
+		t.Fatalf("SliceEscapes = %v, want [0 2]", got)
+	}
+	if got := MergeEscapes([]int{1, 5}, []int{0, 3, 5}, 2); !slices.Equal(got, []int{1, 2, 5, 7}) {
+		t.Fatalf("MergeEscapes = %v, want [1 2 5 7]", got)
+	}
+
+	// Fragment slices MarkdownEscapes for partial selections, and Paste keeps
+	// them on both single-block and multi-block splits.
+	src := New()
+	src.Blocks[0].Runs = []Run{{Text: "abc #def"}}
+	src.Blocks[0].MarkdownEscapes = []int{4}
+	eng := NewEngine(src)
+	eng.SetSelection(4, 8)
+	frag := eng.Fragment()
+	if got := frag.Blocks[0].MarkdownEscapes; !slices.Equal(got, []int{0}) {
+		t.Fatalf("partial Fragment escapes = %v, want [0]", got)
+	}
+
+	dst := New()
+	dst.Blocks[0].Runs = []Run{{Text: "x#y"}}
+	dst.Blocks[0].MarkdownEscapes = []int{1}
+	dEng := NewEngine(dst)
+	dEng.SetSelection(1, 1)
+	dEng.Paste(frag)
+	if dEng.Doc.Blocks[0].Text() != "x#def#y" || !slices.Equal(dEng.Doc.Blocks[0].MarkdownEscapes, []int{1, 5}) {
+		t.Fatalf("single-block Paste got text=%q escapes=%v, want x#def#y [1 5]", dEng.Doc.Blocks[0].Text(), dEng.Doc.Blocks[0].MarkdownEscapes)
+	}
+
+	multi := New()
+	multi.Blocks = []*Block{NewBlock("paragraph", "A"), NewBlock("paragraph", "B")}
+	d2 := New()
+	d2.Blocks[0].Runs = []Run{{Text: "#p #s"}}
+	d2.Blocks[0].MarkdownEscapes = []int{0, 3}
+	d2Eng := NewEngine(d2)
+	d2Eng.SetSelection(2, 2)
+	d2Eng.Paste(multi)
+	if len(d2Eng.Doc.Blocks) != 4 || !slices.Equal(d2Eng.Doc.Blocks[0].MarkdownEscapes, []int{0}) || !slices.Equal(d2Eng.Doc.Blocks[3].MarkdownEscapes, []int{1}) {
+		t.Fatalf("multi-block Paste escapes: first=%v last=%v", d2Eng.Doc.Blocks[0].MarkdownEscapes, d2Eng.Doc.Blocks[len(d2Eng.Doc.Blocks)-1].MarkdownEscapes)
+	}
+
+	// PlainTextAndCodeSpans excludes escaped hashes, including contiguous ## runs,
+	// merged with inline code spans in sorted order.
+	p := &Block{
+		ID:   NewID(),
+		Kind: "paragraph",
+		Runs: []Run{
+			{Text: "##tag "},
+			{Text: "`c`", Style: Style{Code: true}},
+			{Text: " #esc #ok"},
+		},
+		MarkdownEscapes: []int{0, 10},
+	}
+	doc := &Document{Blocks: []*Block{p}}
+	plain, spans := doc.PlainTextAndCodeSpans()
+	var excluded []string
+	for _, sp := range spans {
+		excluded = append(excluded, plain[sp[0]:sp[1]])
+	}
+	if want := []string{"##", "`c`", "#"}; !slices.Equal(excluded, want) {
+		t.Fatalf("excluded spans = %q, want %q (plain=%q spans=%v)", excluded, want, plain, spans)
 	}
 }

@@ -13,7 +13,7 @@ CGO_ENABLED=0 go run "github.com/egoist/mygo/cmd/mygo@${mygo_version}" build
 ```
 
 On Apple Silicon Macs, this writes `ArcMD.app` and
-`arcmd-0.9.5-arm64.dmg` into `dist/darwin-arm64/`. `mygo.json` configures
+`arcmd-1.0.3-arm64.dmg` into `dist/darwin-arm64/`. `mygo.json` configures
 Developer ID signing and Apple notarization (`arcmd-notary`); for local
 unsigned testing without the Developer ID certificate, pass
 `-sign - -skip-notarize`. Add `-platform darwin/universal` for a package
@@ -24,6 +24,20 @@ When bumping the version, also update the version badge URL and its
 alt text in both `README.md` (Chinese) and `README.en.md` (English). The README's build badge links
 to the workflow configuration; it does not claim a passing CI run. Download cards
 link to the releases page until versioned packages are published.
+
+## Linux desktop requirements
+
+All Linux desktop packages, including the AppImage and portable archive, use
+the host's GTK 4.14 or later. Ubuntu 22.04 ships GTK 4.6, while Ubuntu 24.04
+ships GTK 4.14. The standalone CLI does not require GTK.
+
+On Debian and Ubuntu, check the installed version with `dpkg-query -W libgtk-4-1`.
+Use `apt install` with the local path to the downloaded `.deb` (including
+`./`) so APT checks dependencies before unpacking ArcMD.
+
+When launched from the desktop, ArcMD can show startup errors with Zenity
+or KDialog. If neither is installed, run `arcmd` in a terminal to see the
+error and the crash log path.
 
 ## Arch Linux (x86-64)
 
@@ -62,9 +76,12 @@ go run ./tools/ci build linux/amd64
 
 The script takes the portable archive from `dist/release/`, reuses MyGo's
 desktop entry, icon, MIME types and resources, and writes
-`arcmd-<version>-linux-<arch>.AppImage` alongside it. It checks the version,
-architecture and CLI link using `--appimage-extract-and-run` before adding
-the AppImage to the target's SHA-256 manifest.
+`arcmd-<version>-linux-<arch>.AppImage` and its `.AppImage.zsync` update file
+alongside it. The desktop entry records the AppImage identity and version at
+build time, and the image embeds a `gh-releases-zsync` update string matching
+the zsync asset. It checks the version, architecture and CLI link using
+`--appimage-extract-and-run` before adding both AppImage files to the target's
+SHA-256 manifest.
 
 The script verifies pinned releases of [appimagetool](https://github.com/AppImage/appimagetool/releases/tag/1.9.1)
 and the [Type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108).
@@ -72,9 +89,8 @@ To package offline after building the tarball, set `APPIMAGE_TOOLS_DIR` to a
 directory containing `appimagetool-<cpu>.AppImage` and `runtime-<cpu>` from
 those releases, where `<cpu>` is `x86_64` or `aarch64`.
 
-The desktop app uses the host's GTK 4.14 or newer. PDF rendering uses
-`libpoppler-glib` or `pdftoppm`. Run the AppImage directly with FUSE, or
-pass `--appimage-extract-and-run` on systems without FUSE.
+PDF rendering uses `libpoppler-glib` or `pdftoppm`. Run the AppImage directly
+with FUSE, or pass `--appimage-extract-and-run` on systems without FUSE.
 
 ## GitHub Actions
 
@@ -94,6 +110,10 @@ Linux, macOS, and Windows; once it passes, CI builds these packages with
 | Linux | ARM64 (`arm64`) | `.AppImage`, `.deb`, and `.tar.gz` |
 | Android | ARM64 (`arm64`) | `.apk` |
 
+Pull requests skip the two macOS packages, because macOS runners are scarce and
+the test job needs one. To build them for a branch before merging, use **Run
+workflow** on that branch.
+
 **Windows 32-bit is currently blocked by the MyGo version pinned in `go.mod`.** Its Windows backend
 only implements `amd64` and `arm64`. A `windows/386` build selects an
 unsupported backend and fails at startup, even though Go can compile it.
@@ -103,8 +123,8 @@ it; CI does not publish an unusable 32-bit installer.
 Download `packages-<platform>-<architecture>` from the run's **Artifacts**
 section (retained for 14 days). Each includes SHA-256 checksums. Tagged release
 builds and CI runs with Apple signing secrets produce Developer ID signed and
-Apple notarized macOS packages (fork PRs without secrets fall back to ad-hoc
-signing without notarization); Windows packages are unsigned. Operating-system
+Apple notarized macOS packages (runs without those secrets fall back to
+ad-hoc signing without notarization); Windows packages are unsigned. Operating-system
 code signing and notarization require separate certificates; they are
 independent of the update signing key below.
 
@@ -141,8 +161,8 @@ on GitHub and in the application's updater. Commit the prepared source,
 then push the matching tag:
 
 ```sh
-git tag v0.9.5
-git push origin v0.9.5
+git tag v1.0.3
+git push origin v1.0.3
 ```
 
 The workflow rejects mismatched tag/package/app versions. After every
@@ -179,7 +199,7 @@ the stable release for review or manual recovery.
 To regenerate the tap files locally from a release `SHA256SUMS.txt`:
 
 ```sh
-go run ./tools/ci homebrew 0.9.5 /path/to/SHA256SUMS.txt /path/to/homebrew-tap
+go run ./tools/ci homebrew 1.0.3 /path/to/SHA256SUMS.txt /path/to/homebrew-tap
 ```
 
 To reproduce a CI build locally (Go required):

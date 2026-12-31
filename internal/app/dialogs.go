@@ -287,13 +287,16 @@ func (a *App) detachSpace(sp *space.Space) {
 	if a.state.Remove(sp.ID) != nil {
 		return
 	}
+	a.detachQASpace(sp.ID)
 	a.invalidateConflictsCache()
 	a.forgetCopiedSpace(sp.ID)
 	a.forgetSpaceReadingPositions(sp.ID)
 	delete(a.sessions, sp.ID)
 	delete(a.pageTrees, sp.ID)
+	delete(a.cloud.spaces, sp.ID)
 	a.retireClosedDocuments(docs...)
 	a.saveState()
+	a.forgetGitRemote(sp.ID)
 	if a.settingsOpen && a.settingsTab == tabSpaces {
 		a.refreshSettingsSpacesCache()
 	}

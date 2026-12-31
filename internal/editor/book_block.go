@@ -693,7 +693,7 @@ func (e *Editor) bookControls(o Options, r row, bounds func() ui.Rect) {
 	hitHover := hoverSignal(hit)
 	ui.Effect(func() {
 		if hitHover.Get() {
-			e.hoverID = r.leaf.Owner
+			e.hoverID = e.hoverIDForLeaf(r.leaf)
 		}
 	})
 	hit.OnClick(func() {

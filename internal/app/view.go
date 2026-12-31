@@ -99,7 +99,7 @@ func (a *App) View() {
 	ui.Watch(func() appearance { return appearance{a.watchModel(), c.Theme(), c.Preferences().ReduceMotion} }, func(v, _ appearance) {
 		prevDocDark := a.docTheme != nil && a.docTheme.Dark
 		a.now, a.reduceMotion = c.Now(), v.reduced
-		prevLook := a.look
+		prevLook, prevShade := a.look, a.shade
 		next := a.updateWindowTheme(c, v.base)
 		if !looksEqual(prevLook, a.look) || a.pager.moving() {
 			lookRev.Set(lookRev.Peek() + 1)
@@ -107,10 +107,20 @@ func (a *App) View() {
 		if !reflect.DeepEqual(chrome.Peek(), next) {
 			chrome.Set(next)
 			a.modelChanged()
-		} else if prevDocDark != (a.docTheme != nil && a.docTheme.Dark) {
+		} else if prevShade != a.shade || prevDocDark != (a.docTheme != nil && a.docTheme.Dark) {
 			a.modelChanged()
 		}
 		a.maintainWindow(c)
+	})
+	// Not only the user leaves a space: it may be removed, or another program
+	// may ask for a document of another one.
+	ui.Watch(func() string { a.watchModel(); return a.state.Active }, func(string, string) {
+		if a.gitPanel.commits == nil || a.gitPanel.repoRoot != a.gitRoot() {
+			a.syncGitSpace()
+		}
+		if a.cloud.space != a.state.Active {
+			a.onCloudSpace()
+		}
 	})
 	ui.DynamicOn(func() string {
 		c.Locale()
@@ -229,7 +239,7 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.modalView(func() bool {
 		return a.folded() && !a.library.open && !a.focus && !a.topTabsActive() && a.sidebarAutoPeekEnabled()
 	}, a.peekSidebar)
-	ui.DynamicOn(func() bool { a.watchModel(); return a.petEnabled() && !a.tour.open }, func(on bool) {
+	ui.DynamicOn(func() bool { a.watchModel(); return a.petShows() }, func(on bool) {
 		if on {
 			a.petView()
 		}
@@ -244,7 +254,6 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 		editReplyID     string
 		anchor          ui.Rect
 		gen             uint64
-		paperDark       bool
 	}
 	ui.DynamicOn(func() commentPopKey {
 		a.watchModel()
@@ -263,7 +272,6 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 			editReplyID:  d.commentsEditingReplyID,
 			anchor:       d.commentsPopoverAnchor,
 			gen:          a.commentsOverlayGen(d),
-			paperDark:    a.paperDark,
 		}
 	}, func(k commentPopKey) {
 		if k.open && a.doc == k.doc {
@@ -296,10 +304,9 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.imageExportView()
 	a.docxExportView()
 	a.pluginDialogs()
-	a.modalView(func() bool { return a.gitChanges.open }, a.gitChangesView)
 	a.modalView(func() bool { return a.gitPanel.remote.open }, a.gitRemoteModalView)
-	a.modalView(func() bool { return a.mergeUI.open }, a.mergeView)
-	a.modalView(func() bool { return a.unsaved.open }, a.unsavedPromptView)
+	a.modalView(func() bool { return a.gitPanel.change.open }, a.gitSwitchView)
+	a.unsavedModal(func() bool { return true })
 	a.modalView(func() bool { return a.qa.historyDeleteID != "" }, a.qaHistoryDeleteModal)
 	a.modalView(func() bool { return a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek }, a.databasePeekModal)
 	a.modalView(func() bool { return a.tour.open }, a.tourView)
@@ -376,7 +383,13 @@ func (a *App) updateWindowTheme(c *ui.Context, base *ui.Theme) *ui.Theme {
 			a.wakeModelAfter(time.Minute - time.Duration(sunNow.Second())*time.Second)
 		}
 	}
-	if !a.spaceForm.open && a.pager.moving() {
+	a.paperShade = shade{dark: a.look.Dark, paperDark: a.paperDark}
+	if !th.IsTimeGradient() {
+		a.paperShade.accent = a.look.accent
+	}
+	if a.spaceForm.open || !a.pager.moving() {
+		a.shade = a.paperShade
+	} else {
 		// Paging, the window's tint is the two spaces either side mixed.
 		pos := a.pagerShown(c.Now())
 		last := float64(len(a.state.Spaces) - 1)
@@ -433,6 +446,7 @@ func (a *App) maintainWindow(c *ui.Context) {
 		a.saveState()
 	}
 	a.maintainDocuments(c)
+	a.giveNames()
 	a.pluginSyncTick()
 	a.pluginUpdateTick()
 	a.styleConfigTick()
@@ -453,6 +467,9 @@ func (a *App) maintainDocuments(c *ui.Context) {
 				d.autosaveWith(post, a.wakeModelAfter)
 			} else {
 				d.pollAsyncSave()
+			}
+			if d.conflict || !a.autosaveEnabled() {
+				a.cloudFollows(d, c.Now())
 			}
 			a.syncSavedSearch(d)
 			a.followTitle()
@@ -477,6 +494,7 @@ func (a *App) maintainDocuments(c *ui.Context) {
 			if d.space != nil {
 				a.onDocumentSaved(d.space.ID)
 				a.onGitSpaceChanged(d.space.ID)
+				a.onCloudFilesChanged(d.space.ID)
 				if !d.isDatabase() {
 					a.refreshOpenDatabases(d.space.ID)
 				}
@@ -516,8 +534,12 @@ func (a *App) shortcuts() {
 				}
 			} else if len(a.picks) > 0 {
 				a.clearPicks("")
+			} else {
+				a.escapeCover(a.doc)
 			}
 		})
+		a.commandShortcut("change-prev", func() { a.stepPlace(a.doc, -1) })
+		a.commandShortcut("change-next", func() { a.stepPlace(a.doc, 1) })
 		a.commandShortcut("palette", a.openPalette)
 		a.commandShortcut("all-commands", func() {
 			a.openPaletteWithQuery(commandPrefix)
@@ -584,6 +606,7 @@ func (a *App) shortcuts() {
 		a.commandShortcut("history", func() { a.openVersions() })
 		a.commandShortcut("ask", func() { a.toggleQA() })
 		a.commandShortcut("git", func() { a.toggleGitPanel() })
+		a.commandShortcut("panel-place", a.switchSidePlace)
 		a.commandShortcut("export-pdf", func() { a.exportPDF() })
 		a.commandShortcut("reveal", a.revealCurrent)
 		ui.Shortcut(0, ui.KeyBack, func() {
@@ -732,11 +755,13 @@ func (a *App) mainWithDock(dock func() float32) {
 		return a.qaTargetWidth(c.Size().Get().Width, dock())
 	}
 	panel := func() float32 { return target() * progress.Get() }
-	ui.Watch(panel, func(w, _ float32) {
-		a.qa.shown = w
-		a.rightPanelShown = w
+	ui.Watch(panel, func(w, _ float32) { a.qa.shown = w })
+	ui.Watch(func() bool { a.watchModel(); return a.qa.dragging || !progress.Settled() }, func(resizing, _ bool) {
+		if a.qa.resizing != resizing {
+			a.qa.resizing = resizing
+			a.modelChanged()
+		}
 	})
-	ui.Watch(func() bool { a.watchModel(); return a.qa.dragging || !progress.Settled() }, func(resizing, _ bool) { a.qa.resizing = resizing })
 	left := func() float32 {
 		a.watchModel()
 		if a.navMorph.active() {
@@ -753,14 +778,28 @@ func (a *App) mainWithDock(dock func() float32) {
 		}
 		return 8
 	}
+	side := a.newSideFrame(right, left, func() float32 { return c.Size().Get().Width - dock() - panel() })
+	// beside is the room the side panel takes right of the document.
+	beside := func() float32 { r, _ := side.margins(); return max(0, r-right()) }
+	ui.Watch(func() ui.Size {
+		_, bottom := side.margins()
+		return ui.Size{Width: panel() + beside(), Height: bottom - sideMargin}
+	}, func(taken, _ ui.Size) {
+		a.rightPanelShown, a.lowerPanelShown = taken.Width, taken.Height
+		if a.pet.follow != nil {
+			a.pet.follow()
+		}
+	})
 	main.Children(func() {
-		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(0, 0, 8, 0), style.PaddingStart(left), style.PaddingEnd(right)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.PaddingStart(left), style.PaddingEnd(func() float32 { return right() + beside() }),
+			style.PaddingBottom(func() float32 { _, bottom := side.margins(); return bottom })).Children(func() {
 			ui.DynamicOn(func() bool { a.watchModel(); return a.splitViewActive() }, func(split bool) {
 				if split {
 					a.splitView()
 					return
 				}
-				cardWidth := func() float32 { return c.Size().Get().Width - dock() - left() - right() - 2 - panel() }
+				cardWidth := func() float32 { return c.Size().Get().Width - dock() - left() - right() - 2 - panel() - beside() }
+				panelWidth := func() float32 { return panel() + beside() }
 				// Unmount the strip in the same frame that hands back the
 				// final row. Waiting for the next model revision flashes it.
 				showTabs := ui.NewMemo(func() bool {
@@ -773,42 +812,49 @@ func (a *App) mainWithDock(dock func() float32) {
 					if a.doc != nil {
 						rel = a.doc.rel
 					}
-					pw := panel()
 					// A tab strip owns its scroll position and measured tabs.
 					// Neither the dock slide nor a pager tint changes its content.
+					home := ""
+					sp := a.state.ActiveSpace()
+					if a.doc != nil {
+						sp = a.doc.space
+					}
+					if sp != nil {
+						home = sp.Name + "\x00" + sp.Icon + "\x00" + sp.Symbol
+					}
 					if showTabs.Get() {
-						st := toolbarState{topTabs: true, doc: a.doc, rel: rel, news: a.updates.whatsNewOpen, qa: a.qa.open,
-							gitOpen: a.gitPanel.open, gitDirty: len(a.gitPanel.snap.Changes), gitConflicts: a.gitPanelConflictCount(),
-							panel: int(pw + .5), caption: a.captionWidth(), bar: c.TitleBar().Get(),
-							dark:       a.paperLook.Dark,
-							topTreeRev: a.sidebarRevision}
+						st := toolbarState{topTabs: true, home: home, doc: a.doc, rel: rel, news: a.updates.whatsNewOpen, qa: a.qa.open,
+							presentation: documentPresentation{newsVersion: a.updates.whatsNewVersion, newsFrom: a.updates.whatsNewFrom},
+							git:          a.gitPanel.snap.IsRepo || a.gitLoading() || a.gitPanel.open,
+							cloud:        a.cloudInToolbar(),
+							bar:          c.TitleBar().Get(),
+							dark:         a.paperLook.Dark,
+							topTreeRev:   a.sidebarRevision}
 						if sp := a.state.ActiveSpace(); sp != nil {
 							st.activeSpace = sp.ID
 						}
 						return st
 					}
-					cw := cardWidth()
 					commentsOpen := false
 					commentsCount := 0
 					if a.doc != nil && a.doc.supportsComments() {
 						commentsOpen = a.doc.commentsOpen
 						commentsCount, _ = a.commentCounts(a.doc)
 					}
+					compact := a.library.open && a.captionWidth() > 0 && panelWidth() < 0.5 && cardWidth() < 400
 					return toolbarState{
-						rel: rel, presentation: a.pagePresentation(a.doc), doc: a.doc, library: a.library.open,
+						rel: rel, home: home, presentation: a.pagePresentation(a.doc), doc: a.doc, library: a.library.open,
 						folded: a.folded(), news: a.updates.whatsNewOpen, zoom: a.pageZoom(), qa: a.qa.open,
-						gitOpen: a.gitPanel.open, gitDirty: len(a.gitPanel.snap.Changes), gitConflicts: a.gitPanelConflictCount(),
 						commentsOpen: commentsOpen, commentsCount: commentsCount,
-						width: int(cw), panel: int(pw + 0.5), caption: a.captionWidth(), bar: c.TitleBar().Get(),
-						dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5),
+						compact: compact, bar: c.TitleBar().Get(),
+						dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5), shade: a.shade,
 					}
 				}, func(state toolbarState) {
-					caption := max(0, state.caption-float32(state.panel))
 					if state.topTabs {
-						a.topTabBar(caption, cardWidth, state.bar)
+						a.topTabBar(panelWidth, cardWidth, state.bar)
 						return
 					}
-					a.toolbar(state.library && state.panel == 0 && caption > 0 && state.width < 400, caption, float32(state.width), state.bar)
+					a.toolbar(state.compact, panelWidth, cardWidth, state.bar)
 				})
 				card := ui.Themed(func() *ui.Theme { a.watchModel(); return a.documentTheme(a.paperDark) }).Key("card").Style(style.Grow(1), style.MinHeight(0), style.Radius(10), style.Overflow(style.Clip))
 				// Space Desk sits over the static window gradient, so skipping
@@ -840,11 +886,11 @@ func (a *App) mainWithDock(dock func() float32) {
 				a.splitDropTarget(card)
 				a.tourMark("bookmarks", card)
 				card.Children(func() {
+					a.documentStrip(func() *document { return a.doc })
 					ui.DynamicOn(func() documentPresentation { return a.pagePresentation(a.doc) }, func(state documentPresentation) { a.documentContent(state.doc, ui.Untrack(cardWidth)) })
-					a.gitDeskSummonButton()
 				})
 			})
-			a.gitBottomDock()
+			a.sidePanel(side)
 		})
 		type rightDockState struct {
 			kind   uint8
@@ -885,11 +931,12 @@ func (a *App) mainWithDock(dock func() float32) {
 type documentPresentation struct {
 	archivePage                          string
 	archiveRail                          bool
-	newsVersion                          string
+	newsVersion, newsFrom                string
 	draftName, draftIcon, draftSymbol    string
 	draftRoot                            string
 	draftCardOpen                        bool
 	doc                                  *document
+	cover                                pageCover
 	space                                *space.Space
 	key                                  string
 	mapView                              *editor.MindMap
@@ -899,7 +946,7 @@ type documentPresentation struct {
 
 func (a *App) pagePresentation(d *document) documentPresentation {
 	a.watchModel()
-	m := documentPresentation{newsVersion: a.updates.whatsNewVersion, doc: d, space: a.state.ActiveSpace(), news: a.updates.whatsNewOpen, draft: a.spaceForm.open && a.spaceForm.id == "", dark: a.paperDark}
+	m := documentPresentation{newsVersion: a.updates.whatsNewVersion, newsFrom: a.updates.whatsNewFrom, doc: d, space: a.state.ActiveSpace(), news: a.updates.whatsNewOpen, draft: a.spaceForm.open && a.spaceForm.id == "", dark: a.paperDark}
 	if m.draft {
 		m.draftName = a.spaceForm.name
 		m.draftIcon = a.spaceForm.icon
@@ -907,6 +954,7 @@ func (a *App) pagePresentation(d *document) documentPresentation {
 		m.draftRoot = a.spaceForm.root
 		m.draftCardOpen = a.spaceForm.cardOpen
 	}
+	m.cover = a.coverFor(d)
 	if d != nil {
 		m.key = d.viewKey()
 		if d.mdz != nil {
@@ -928,19 +976,18 @@ type toolbarState struct {
 	library, folded, news bool
 	zoom                  float32
 	qa                    bool
-	gitOpen               bool
-	gitDirty              int
-	gitConflicts          int
+	git, cloud            bool
 	commentsOpen          bool
 	commentsCount         int
-	width, panel          int
-	caption               float32
+	compact               bool
 	bar                   ui.TitleBar
 	dark                  bool
 	darkness              int
+	shade                 shade
 	topTabs               bool
 	topTreeRev            uint64
 	activeSpace           string
+	home                  string // of the document, as the address names it
 }
 
 func (a *App) documentContent(d *document, cardWidth float32) {
@@ -953,12 +1000,16 @@ func (a *App) documentContent(d *document, cardWidth float32) {
 		a.whatsNewDocumentView(cardWidth)
 		return
 	}
+	if cover := a.coverFor(d); cover != nil {
+		cover.view(cardWidth)
+		return
+	}
 	if d == nil {
 		if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() && a.treeErr == nil {
 			a.spaceHomeView(sp, cardWidth)
 			return
 		}
-		a.emptyState()
+		modelView(a, func() shade { return a.paperShade }, a.emptyState)
 		return
 	}
 	if d.loadErr != nil {
@@ -1018,7 +1069,6 @@ func (a *App) documentContent(d *document, cardWidth float32) {
 		})
 	}
 	page.Children(func() {
-		a.documentConflictBars(d)
 		if d.isWhiteboard() {
 			editor.BoardView(d.board, a.boardOptionsFor(d)).Key(d.viewKey())
 		} else if d.isPDF() {
@@ -1038,25 +1088,32 @@ func (a *App) documentContent(d *document, cardWidth float32) {
 // toolbar is the row above the card: the history's arrows, the address
 // of the document, as Arc's, the editor's word count and format menu,
 // and the more menu. It drags the window.
-func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar) {
+func (a *App) toolbar(compact bool, panelWidth, cardWidth func() float32, bar ui.TitleBar) {
 	c := ui.Current()
 	t := spaceTheme(a.baseTheme(c), a.look)
 	// The sidebar reserves the left controls; Windows and Linux can keep
 	// their window buttons on the right, over this toolbar instead.
-	right := bar.Right
-	if a.rightPanelShown > 0.5 {
-		right = 0 // the right dock panel's header holds the window buttons' room
+	rightPad := func() float32 {
+		a.watchModel()
+		pw := panelWidth()
+		r := bar.Right
+		if pw > 0.5 {
+			r = 0 // the right dock panel's header holds the window buttons' room
+		}
+		return r + max(0, a.captionWidth()-pw)
 	}
-	right += caption
-	toolbar := ui.Row().Key("toolbar").Style(style.Height(max(bar.Height, 46)), style.Padding(0, right, 0, 0), style.Gap(2), style.Align(style.Center)).DragWindow()
+	overflow := func() style.OverflowMode {
+		// A narrow document's controls must not paint or receive clicks over
+		// the right dock panel while it takes room beside the document.
+		if panelWidth() > 0.5 {
+			return style.Clip
+		}
+		return style.Visible
+	}
+	toolbar := ui.Row().Key("toolbar").Style(style.Height(max(bar.Height, 46)), style.PaddingEnd(rightPad), style.Gap(2), style.Align(style.Center), style.Overflow(overflow)).DragWindow()
 	customMenu := !a.updates.whatsNewOpen && a.doc != nil && a.doc.loadErr == nil && !a.doc.isPDF() && !a.doc.isBook() && !a.doc.isMDZ() && !a.doc.isDatabase() && !a.doc.isWhiteboard()
 	if customMenu {
 		a.contextMenu(toolbar, a.customToolbarContextMenu)
-	}
-	if a.rightPanelShown > 0.5 {
-		// A narrow document's controls must not paint or receive clicks over
-		// the right dock panel while it takes room beside the document.
-		toolbar.Style(style.Overflow(style.Clip))
 	}
 	toolbar.Children(func() {
 		if compact {
@@ -1078,7 +1135,7 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 		})
 		if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
 			homeBtn := iconButtonWithTheme(t, "space-home", iconHome, i18n.T("空间书桌"), a.withKey(i18n.T("空间书桌"), "space-home"), false)
-			if !a.updates.whatsNewOpen && a.doc == nil && a.split == nil && !(a.spaceForm.open && a.spaceForm.id == "") {
+			if !a.updates.whatsNewOpen && a.doc == nil && a.split == nil && !(a.spaceForm.open && a.spaceForm.id == "") && a.coverFor(nil) == nil {
 				homeBtn.Style(style.Background(glass(t)))
 			}
 			homeBtn.OnClick(func() {
@@ -1090,16 +1147,20 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 		// remaining toolbar strip stays an unobstructed native DragWindow area.
 		// When the toolbar has enough net width, cap long paths at 80% of the
 		// slot so even very long filenames leave an easy-to-grab drag strip.
-		usable := cardWidth - right
-		if a.folded() && !a.navMorph.active() {
-			usable -= bar.Left + 4
+		reserveDrag := func() bool {
+			a.watchModel()
+			usable := cardWidth() - rightPad()
+			if a.folded() && !a.navMorph.active() {
+				usable -= bar.Left + 4
+			}
+			return usable >= 520
 		}
 		slot := ui.Row().Key("address-slot").Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Align(style.Center), style.Height(style.Fill))
 		if customMenu {
 			a.contextMenu(slot, a.customToolbarContextMenu)
 		}
 		slot.Children(func() {
-			a.address(usable >= 520)
+			a.address(reserveDrag)
 			if !a.updates.whatsNewOpen && a.doc != nil && a.doc.space.IsTemporaryExternal(a.doc.rel) {
 				ui.Box().Style(style.Width(6), style.NoShrink(true))
 				a.temporaryExternalControls(t, a.doc.space, a.doc.rel)
@@ -1107,10 +1168,10 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 		})
 		ui.Box().Style(style.Width(6))
 		if a.updates.whatsNewOpen {
-			a.whatsNewCorner()
+			a.whatsNewCorner(cardWidth)
 		} else {
-			a.documentCornerWidth(a.doc, cardWidth)
-			modelView(a, a.cloudStatus, a.gitToolbarButton)
+			a.documentCornerLive(a.doc, cardWidth)
+			a.cloudToolbarButton(t)
 			a.gitPanelToolbarButton(t)
 			if a.doc != nil && a.doc.supportsComments() {
 				openCount, _ := a.commentCounts(a.doc)
@@ -1131,7 +1192,7 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 						ui.Box().Key("comments-toolbar-count").Style(
 							style.Position(style.Absolute), style.Top(2), style.Right(1),
 							style.MinWidth(14), style.Height(13), style.Padding(0, 3), style.Radius(7),
-							style.Background(accentFill(a.look)), style.Align(style.Center), style.Justify(style.Center),
+							style.Background(a.accentNow), style.Align(style.Center), style.Justify(style.Center),
 						).PassThrough(true).Children(func() {
 							ui.Text(label).Style(style.FontSize(8.5), style.FontWeight(700), style.TextColor(style.RGB(255, 255, 255)), style.SingleLine(true))
 						})
@@ -1153,13 +1214,15 @@ func (a *App) toolbar(compact bool, caption, cardWidth float32, bar ui.TitleBar)
 // address shows where the document is as a compact clickable title pill: the
 // space, its folders and its name; a click opens the command bar, while the
 // empty strip to its right remains part of the toolbar's DragWindow region.
-func (a *App) address(reserveDrag bool) {
+func (a *App) address(reserveDrag func() bool) {
 	c := ui.Current()
 	t := spaceTheme(a.baseTheme(c), a.look)
-	f := ui.Row().Key("address").Style(style.Shrink(1), style.MinWidth(0), style.Height(30), style.Radius(8), style.Padding(0, 8, 0, 8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(i18n.T("文档路径"))
-	if reserveDrag {
-		f.Style(style.MaxWidth(style.Percent(80)))
-	}
+	f := ui.Row().Key("address").Style(style.Shrink(1), style.MinWidth(0), style.Height(30), style.Radius(8), style.Padding(0, 8, 0, 8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer), style.MaxWidth(func() style.Length {
+		if reserveDrag() {
+			return style.Percent(80)
+		}
+		return style.Auto
+	})).Focusable().Role(ui.RoleButton).Label(i18n.T("文档路径"))
 	f.Style(style.Hover(style.Background(hoverFill(t))))
 	f.Children(func() {
 		if a.spaceForm.open && a.spaceForm.id == "" {
@@ -1172,9 +1235,17 @@ func (a *App) address(reserveDrag bool) {
 			if ver == "" {
 				ver = Version
 			}
+			label := "v" + ver + " " + i18n.T("更新日志") + ".md"
+			if a.updates.whatsNewFrom != "" {
+				label = "v" + a.updates.whatsNewFrom + "→v" + ver + " " + i18n.T("更新日志") + ".md"
+			}
 			ui.Icon(iconFile).Style(style.FontSize(15), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 			ui.Text("ArcMD /").Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-			ui.Text("v"+ver+" "+i18n.T("更新日志")+".md").Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+			ui.Text(label).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+			return
+		}
+		if c := a.coverFor(a.doc); c != nil && !c.own() {
+			a.addressOf(c.file())
 			return
 		}
 		if a.doc == nil {
@@ -1188,19 +1259,8 @@ func (a *App) address(reserveDrag bool) {
 			}
 			return
 		}
-		fileIcon(a.doc.rel, a.iconTitle(a.doc.space.ID, a.doc.rel), 16)
-		sp := a.doc.space
-		parts := []string{sp.Name}
-		if dir := path.Dir(a.doc.rel); dir != "." {
-			parts = append(parts, strings.Split(dir, "/")...)
-		}
-		ui.Text(strings.Join(parts, " / ")+" /").Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-		tip := a.doc.rel
-		if sp.IsExternal() {
-			tip = sp.ExternalFiles[a.doc.rel]
-		}
-		ui.Text(path.Base(a.doc.rel)).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Tooltip(tip)
 		d := a.doc
+		a.addressOf(d.space, d.rel)
 		ui.DynamicOn(func() string {
 			a.watchModel()
 			if d.saveErr != nil {
@@ -1225,6 +1285,30 @@ func (a *App) address(reserveDrag bool) {
 	f.OnClick(func() {
 		a.openPalette()
 	})
+}
+
+// addressOf shows where the file rel of sp is.
+func (a *App) addressOf(sp *space.Space, rel string) {
+	var spID string
+	spName := "ArcMD"
+	if sp != nil {
+		spID = sp.ID
+		if sp.Name != "" {
+			spName = sp.Name
+		}
+	}
+	fileIcon(rel, a.iconTitle(spID, rel), 16)
+	parts := []string{spName}
+	if dir := path.Dir(rel); dir != "." {
+		parts = append(parts, strings.Split(dir, "/")...)
+	}
+	// The name of the file is cut once there is no room for the folders.
+	ui.Text(strings.Join(parts, " / ")+" /").Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1e5), style.MinWidth(0))
+	tip := rel
+	if sp != nil && sp.IsExternal() {
+		tip = sp.ExternalFiles[rel]
+	}
+	ui.Text(path.Base(rel)).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Tooltip(tip)
 }
 
 func (a *App) temporaryExternalControls(t *ui.Theme, sp *space.Space, rel string) {
@@ -1259,8 +1343,7 @@ func (a *App) temporaryExternalControls(t *ui.Theme, sp *space.Space, rel string
 // iconButton is a quiet square button showing an icon, as in Arc's
 // toolbar.
 func iconButton(key string, icon *ui.SVG, label, tip string, disabled bool) ui.Element {
-	c := ui.Current()
-	return iconButtonWithTheme(ui.Untrack(func() *ui.Theme { return c.Theme() }), key, icon, label, tip, disabled)
+	return styleIconButtonInk(ui.Box().Role(ui.RoleButton), style.Palette.Text, style.Hover(style.Background(hoverTone)), key, icon, label, tip, disabled)
 }
 
 func iconButtonWithTheme(t *ui.Theme, key string, icon *ui.SVG, label, tip string, disabled bool) ui.Element {
@@ -1327,7 +1410,8 @@ func (a *App) followLink(url string) {
 				}
 			} else if rel, _, ok := a.doc.resolveLink(url); ok {
 				if full, err := resolveFile(a.doc.space, rel); err == nil && regularLinkTarget(full) {
-					a.openIn(a.doc.space, rel, atHeading(fragment))
+					// By the name the sidebar has it under, or the file gets a second editor.
+					a.openIn(a.doc.space, vault.Spelling(a.doc.space.Root, rel), atHeading(fragment))
 					return
 				}
 			}
@@ -1408,14 +1492,14 @@ func (a *App) emptyState() {
 				a.button("empty-open", i18n.T("打开文件…"), sbtnPrimary, false).OnClick(func() {
 					a.chooseExternalFiles()
 				})
-				a.button("empty-palette", i18n.T("命令栏"), sbtnSecondary, false).Tooltip("⌘K").OnClick(func() {
+				a.button("empty-palette", i18n.T("命令栏"), sbtnSecondary, false).Tooltip(i18n.Keys("⌘K")).OnClick(func() {
 					a.openPalette()
 				})
 			default:
-				a.button("empty-new", i18n.T("新建文档"), sbtnPrimary, false).Tooltip("⌘N").OnClick(func() {
+				a.button("empty-new", i18n.T("新建文档"), sbtnPrimary, false).Tooltip(i18n.Keys("⌘N")).OnClick(func() {
 					a.newDoc("")
 				})
-				a.button("empty-palette", i18n.T("命令栏"), sbtnSecondary, false).Tooltip("⌘K").OnClick(func() {
+				a.button("empty-palette", i18n.T("命令栏"), sbtnSecondary, false).Tooltip(i18n.Keys("⌘K")).OnClick(func() {
 					a.openPalette()
 				})
 			}

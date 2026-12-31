@@ -672,6 +672,37 @@ func TestCodeCopyAndTableBars(t *testing.T) {
 	}
 }
 
+// A page that cannot be written in, such as the one that shows changes,
+// offers no bars and pins of a table: they would do nothing.
+func TestReadOnlyTableHasNoBars(t *testing.T) {
+	e, tt := newTester("| A | B |\n|---|---|\n| 1 | 2 |")
+	bounds, _ := tt.Find("文档")
+	var table decoration
+	for _, d := range e.decorations {
+		if d.kind == "table" {
+			table = d
+		}
+	}
+	for name, r := range map[string]ui.Rect{"column bar": columnBar(table, 0), "row bar": rowBar(table, 1), "pin": pin(table, true, 1)} {
+		at := ui.Point{X: bounds.X + r.X + r.W/2, Y: bounds.Y + r.Y + r.H/2}
+		shown := func(readOnly bool) bool {
+			e.SetReadOnly(readOnly)
+			tt.MoveTo(ui.Point{X: 1, Y: 1})
+			tt.Frame()
+			before := tt.Image().At(int(at.X), int(at.Y))
+			tt.MoveTo(at)
+			tt.Frame()
+			return tt.Image().At(int(at.X), int(at.Y)) != before
+		}
+		if !shown(false) {
+			t.Errorf("the %s does not show where the table can be changed", name)
+		}
+		if shown(true) {
+			t.Errorf("the %s shows where the table cannot be changed", name)
+		}
+	}
+}
+
 func TestCalloutAlertsRoundTrip(t *testing.T) {
 	for md, color := range map[string]string{"> [!NOTE]\n> a": "", "> [!TIP]\n> a": "green", "> [!IMPORTANT]\n> a": "purple", "> [!WARNING]\n> a": "yellow", "> [!CAUTION]\n> a": "red"} {
 		d := ImportMarkdown(md)
@@ -702,6 +733,10 @@ func TestCalloutIconPicksColor(t *testing.T) {
 	if err := tt.Click("高亮块颜色：" + CalloutName("yellow")); err != nil {
 		t.Fatal(err)
 	}
+	if !e.colorOpen || e.Doc.Blocks[0].Color != "" || e.colorPicker.tone.Peek() != "yellow" {
+		t.Fatal("color should only be previewed")
+	}
+	tt.Key(0, ui.KeyEnter)
 	if e.Doc.Blocks[0].Color != "yellow" || e.colorOpen {
 		t.Fatal("pick", e.Doc.Blocks[0].Color, e.colorOpen)
 	}
@@ -1147,12 +1182,19 @@ func TestCalloutEmoji(t *testing.T) {
 	if err := tt.Click("图标：🎉"); err != nil {
 		t.Fatal(err)
 	}
+	if !e.colorOpen || e.Doc.Blocks[0].Emoji != "" {
+		t.Fatal("emoji should only be previewed")
+	}
+	tt.Key(0, ui.KeyEnter)
 	if e.Doc.Blocks[0].Emoji != "🎉" {
 		t.Fatal("emoji", e.Doc.Blocks[0].Emoji)
 	}
 	e.OpenColorPicker(e.Doc.Blocks[0].ID)
 	tt.Frame()
-	tt.Click("使用颜色图标")
+	if err := tt.Click("恢复默认图标"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnter)
 	if e.Doc.Blocks[0].Emoji != "" || e.Doc.Blocks[0].Color != "green" {
 		t.Fatal("back to color icon")
 	}

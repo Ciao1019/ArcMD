@@ -18,6 +18,9 @@ import (
 type WikiItem struct {
 	Name, Hint string
 	Target     string // Explicit destination when the display name is ambiguous.
+	// URL is set when no [[link]] can hold the name, as "#" starts a heading
+	// in one: completing writes an ordinary link with this address.
+	URL string
 }
 
 func (it WikiItem) LinkTarget() string {
@@ -51,8 +54,9 @@ type wikiState struct {
 
 // wikiSpans splits a run's span where it holds [[links]] and #tags, which
 // show as links and as tags; code shows them as written.
-func (e *Editor) wikiSpans(span ui.Span, run document.Run, kind string, baseSize float32, t *ui.Theme) []ui.Span {
+func (e *Editor) wikiSpans(span ui.Span, run document.Run, b *document.Block, runByteOff int, baseSize float32, t *ui.Theme) []ui.Span {
 	text := run.Text
+	kind := b.Kind
 	if run.Style.Code || run.Style.Kbd || kind == "code" || kind == "raw" || kind == "math" || !strings.ContainsAny(text, "[#") {
 		return []ui.Span{span}
 	}
@@ -66,6 +70,9 @@ func (e *Editor) wikiSpans(span ui.Span, run document.Run, kind string, baseSize
 		marks = append(marks, mark{start: l.Start, end: l.End})
 	}
 	for _, tg := range wiki.Tags(text) {
+		if hasEscape(b, runByteOff+tg.Start, runByteOff+tg.Start+1) {
+			continue
+		}
 		inside := false
 		for _, m := range marks {
 			if tg.Start >= m.start && tg.Start < m.end {
@@ -122,25 +129,34 @@ func (e *Editor) wikiSpans(span ui.Span, run document.Run, kind string, baseSize
 	return out
 }
 
-// runAt is the text of the run at the offset at, and the run's start in
-// the document.
-func (e *Editor) runAt(at int) (string, int, bool) {
+// runAtWithBlock returns the text of the run at offset at, its UTF-16 start
+// in the document, its enclosing block, and its byte offset inside that block.
+func (e *Editor) runAtWithBlock(at int) (string, int, *document.Block, int, bool) {
 	leaf := e.Engine.LeafAt(at)
 	if k := leaf.Block.Kind; k == "code" || k == "raw" || k == "math" {
-		return "", 0, false
+		return "", 0, nil, 0, false
 	}
 	offset := leaf.Start
+	byteOff := 0
 	for _, run := range leaf.Block.Runs {
 		n := document.Len(run.Text)
 		if at <= offset+n && at >= offset {
 			if run.Style.Code || run.Style.Kbd {
-				return "", 0, false
+				return "", 0, nil, 0, false
 			}
-			return run.Text, offset, true
+			return run.Text, offset, leaf.Block, byteOff, true
 		}
 		offset += n
+		byteOff += len(run.Text)
 	}
-	return "", 0, false
+	return "", 0, nil, 0, false
+}
+
+// runAt is the text of the run at the offset at, and the run's start in
+// the document.
+func (e *Editor) runAt(at int) (string, int, bool) {
+	text, start, _, _, ok := e.runAtWithBlock(at)
+	return text, start, ok
 }
 
 // wikiAt is the target of the [[link]] at the offset at, if any.
@@ -160,11 +176,14 @@ func (e *Editor) wikiAt(at int) string {
 
 // tagAt is the #tag at the offset at, if any.
 func (e *Editor) tagAt(at int) string {
-	text, start, ok := e.runAt(at)
+	text, start, b, runByteOff, ok := e.runAtWithBlock(at)
 	if !ok {
 		return ""
 	}
 	for _, tg := range wiki.Tags(text) {
+		if hasEscape(b, runByteOff+tg.Start, runByteOff+tg.Start+1) {
+			continue
+		}
 		a, z := start+document.Len(text[:tg.Start]), start+document.Len(text[:tg.End])
 		if at >= a && at <= z {
 			return tg.Name
@@ -198,11 +217,14 @@ func (e *Editor) tagAtPoint(x, y float32) string {
 	if !ok {
 		return ""
 	}
-	text, start, ok := e.runAt(at)
+	text, start, b, runByteOff, ok := e.runAtWithBlock(at)
 	if !ok {
 		return ""
 	}
 	for _, tg := range wiki.Tags(text) {
+		if hasEscape(b, runByteOff+tg.Start, runByteOff+tg.Start+1) {
+			continue
+		}
 		a, z := start+document.Len(text[:tg.Start]), start+document.Len(text[:tg.End])
 		if at >= a && at <= z && e.pointInTextRangePad(x, y, a, z, inlineTagPadX) {
 			return tg.Name
@@ -283,6 +305,15 @@ func (e *Editor) completeWiki(it WikiItem) {
 	leaf := e.Engine.LeafAt(e.Caret)
 	text := leaf.Block.Text()
 	after := text[document.ByteOffset(text, e.Caret-leaf.Start):]
+	if it.URL != "" && !w.embed {
+		end := e.Caret
+		if strings.HasPrefix(after, "]]") {
+			end += 2
+		}
+		e.insertDocumentLink(w.start, end, it)
+		w.open, w.items, w.typed = false, nil, ""
+		return
+	}
 	end, insert := e.Caret, it.LinkTarget()+"]]"
 	keepInside := false
 	if w.embed && strings.HasPrefix(after, "]]") {
@@ -307,6 +338,20 @@ func (e *Editor) completeWiki(it WikiItem) {
 	if w.heading {
 		w.dismissedRaw = w.target + "#" + it.LinkTarget()
 	}
+}
+
+// insertDocumentLink puts an ordinary link to the document it in place of the
+// text from start to end, as one undo step.
+func (e *Editor) insertDocumentLink(start, end int, it WikiItem) {
+	e.Engine.Edit(func() {
+		e.Engine.Replace(start, end, it.Name)
+		to := start + document.Len(it.Name)
+		e.SetSelection(start, to)
+		e.Engine.SetLink(it.URL)
+		e.SetSelection(to, to)
+	})
+	e.Engine.Typing, e.Engine.Explicit = document.Style{}, true // what follows is not of the link
+	e.sync()
 }
 
 // wikiKeys moves through the completion list: the arrows step, Enter and

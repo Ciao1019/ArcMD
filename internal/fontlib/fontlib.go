@@ -123,10 +123,15 @@ func Inspect(data []byte) (Asset, error) {
 		if family == "" || len(family) > 512 || strings.ContainsFunc(family, unicode.IsControl) {
 			return Asset{}, errors.New("font has no usable family name")
 		}
-		subfamily, _ := parsed.Name(&buffer, sfnt.NameIDSubfamily)
-		subfamily = strings.TrimSpace(subfamily)
-		if len(subfamily) > 128 || strings.ContainsFunc(subfamily, unicode.IsControl) {
-			subfamily = ""
+		// Legacy subfamilies can say Regular for several weights in one family.
+		var subfamily string
+		for _, id := range []sfnt.NameID{sfnt.NameIDTypographicSubfamily, sfnt.NameIDSubfamily} {
+			name, err := parsed.Name(&buffer, id)
+			name = strings.TrimSpace(name)
+			if err == nil && name != "" && len(name) <= 128 && !strings.ContainsFunc(name, unicode.IsControl) {
+				subfamily = name
+				break
+			}
 		}
 		face := Face{Family: family, Style: subfamily, Index: i,
 			Bold:   description.Aspect.Weight >= font.WeightSemibold,

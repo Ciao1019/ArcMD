@@ -824,6 +824,10 @@ func (e *Editor) layoutImage(r *row, o Options) float32 {
 	if f.inImageRow {
 		topPad, bottomPad = 8, 8
 	}
+	editing := !e.printing && e.imageSource != nil && e.imageSource.id == b.ID
+	if editing {
+		topPad += e.imageSource.height()
+	}
 	x, y, w := r.rect.X, r.rect.Y+topPad, r.rect.W
 	iw, ih := f.resource.IntrinsicSize()
 	if iw > 0 && ih > 0 && (f.resource.HasVisual() || f.resource.Loading || f.resource.Deferred) {
@@ -942,7 +946,9 @@ func (e *Editor) layoutImage(r *row, o Options) float32 {
 	f.reason = textlayout.ShapeText(f.resource.Problem.text(), reasonFont.Style(), inner)
 	_, reasonH := f.reason.Size()
 	cursor = f.reasonY + reasonH
-	if !e.printing {
+	if !e.printing && !e.staticPreview && !editing {
+		// Keep the reference accessible even when the image could not load.
+		cursor += 36
 		var actions []imageAction
 		if o.ReplaceImage != nil {
 			actions = append(actions, imageAction{key: "choose", label: i18n.T("重新选择图片…")})
@@ -1160,27 +1166,25 @@ func (e *Editor) paintFileDropPreview(p *ui.Painter, bounds ui.Rect, t *ui.Theme
 
 func (e *Editor) imageControls(surface ui.Element, options *Options) {
 	pictureHoverID := ui.NewSignal("")
-	type pictureRow struct {
-		id                string
-		index, start, end int
-		figure            *imageFigure
-		bounds            ui.Rect
-		readonly          bool
+	type pictureItem struct {
+		id        string
+		hasVisual bool
+		readonly  bool
 	}
 	scrollBucket := ui.NewMemo(func() int {
 		step := max(float32(250), e.viewport*0.5)
 		return int(e.Scroll.Y() / step)
 	})
-	lastRows := make(map[string]pictureRow)
-	rows := func() []pictureRow {
+	lastItems := make(map[string]pictureItem)
+	rows := func() []pictureItem {
 		e.mount.revision.Get()
-		if e.printing || (e.dragActive && !e.imgDrag.holding) || !e.hasLayoutImages {
-			clear(lastRows)
+		if e.printing || e.staticPreview || (e.dragActive && !e.imgDrag.holding) || !e.hasLayoutImages {
+			clear(lastItems)
 			return nil
 		}
 		_ = scrollBucket.Get()
-		return ui.Untrack(func() []pictureRow {
-			var visible []pictureRow
+		return ui.Untrack(func() []pictureItem {
+			var visible []pictureItem
 			overscan := max(float32(250), e.viewport*0.5)
 			scrollY := e.Scroll.Y()
 			draggingID := ""
@@ -1195,63 +1199,123 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 					continue
 				}
 				id := row.leaf.Block.ID
+				if e.imageSource != nil && e.imageSource.id == id {
+					continue
+				}
 				keepForDrag := draggingID != "" && id == draggingID
 				if !keepForDrag && (row.rect.Y+row.rect.H < scrollY-overscan || row.rect.Y > scrollY+e.viewport+overscan) {
 					continue
 				}
 				if keepForDrag {
-					if frozen, ok := lastRows[id]; ok {
+					if frozen, ok := lastItems[id]; ok {
 						visible = append(visible, frozen)
 						addedDrag = true
 						continue
 					}
 					addedDrag = true
 				}
-				visible = append(visible, pictureRow{id, i, row.leaf.Start, row.leaf.End, f, f.bounds, e.ReadOnly})
+				visible = append(visible, pictureItem{id: id, hasVisual: f.resource.HasVisual(), readonly: e.ReadOnly})
 			}
 			if draggingID != "" && !addedDrag {
-				if frozen, ok := lastRows[draggingID]; ok {
+				if frozen, ok := lastItems[draggingID]; ok {
 					visible = append(visible, frozen)
 				} else if idx, ok := e.rowIDs[draggingID]; ok {
 					row := e.indexedRow(idx)
 					if f := row.picture; f != nil && !f.resource.Loading && !f.resource.Deferred {
-						visible = append(visible, pictureRow{draggingID, idx, row.leaf.Start, row.leaf.End, f, f.bounds, e.ReadOnly})
+						visible = append(visible, pictureItem{id: draggingID, hasVisual: f.resource.HasVisual(), readonly: e.ReadOnly})
 					}
 				}
 			}
-			clear(lastRows)
+			clear(lastItems)
 			for _, pr := range visible {
-				lastRows[pr.id] = pr
+				lastItems[pr.id] = pr
 			}
 			return visible
 		})
 	}
-	ui.For(rows, func(r pictureRow) string { return r.id }, func(item pictureRow) {
+	ui.For(rows, func(r pictureItem) string { return r.id }, func(item pictureItem) {
 		c := ui.Current()
-		o := *options
-		row := *e.indexedRow(item.index)
-		f := row.picture
-		id, src := row.leaf.Block.ID, row.leaf.Block.URL
+		id := item.id
 		key := "image:" + id
+		current := func() (*row, *imageFigure) {
+			if idx, ok := e.rowIDs[id]; ok {
+				row := e.indexedRow(idx)
+				if row != nil && row.picture != nil {
+					return row, row.picture
+				}
+			}
+			return nil, nil
+		}
+		bounds := func() ui.Rect {
+			e.mount.revision.Get()
+			if _, f := current(); f != nil {
+				return f.bounds
+			}
+			return ui.Rect{}
+		}
 
-		if !f.resource.HasVisual() {
-			r := f.bounds
-			status := ui.Box().Key(key+":status").Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y)).Style(style.Width(r.W), style.Height(r.H)).
-				Role(ui.RoleImage).Label(i18n.T("无法显示图片：") + f.name + "。" + row.leaf.Block.Text() + "。" + f.resource.Problem.text()).Tooltip(src)
+		if !item.hasVisual {
+			status := ui.Box().Key(key+":status").Style(
+				style.Position(style.Absolute),
+				style.Left(func() float32 { return bounds().X }),
+				style.Top(func() float32 { return bounds().Y }),
+				style.Width(func() float32 { return bounds().W }),
+				style.Height(func() float32 { return bounds().H }),
+			).Role(ui.RoleImage).
+				Label(func() string {
+					e.mount.revision.Get()
+					row, f := current()
+					if row == nil || f == nil {
+						return ""
+					}
+					return i18n.T("无法显示图片：") + f.name + "。" + row.leaf.Block.Text() + "。" + f.resource.Problem.text()
+				}).
+				Tooltip(func() string {
+					e.mount.revision.Get()
+					if row, _ := current(); row != nil {
+						return row.leaf.Block.URL
+					}
+					return ""
+				})
 			status.OnHover(func(in bool) {
 				if in {
-					e.hoverID = row.leaf.Owner
+					if row, _ := current(); row != nil {
+						e.hoverID = e.hoverIDForLeaf(row.leaf)
+					}
 				}
 			})
+			status.OnPointer(func(ev ui.PointerEvent) {
+				if e.isTouchPointer(ev.Pointer) {
+					e.handleImageTouchPointer(id, ev)
+					return
+				}
+				if ev.Kind == ui.PointerPress {
+					e.touch.suppressImageClick = false
+				}
+			})
+			status.OnShortcut(0, ui.KeyEnter, func() { e.touch.suppressImageClick = false })
+			status.OnShortcut(0, ui.KeySpace, func() { e.touch.suppressImageClick = false })
 			status.OnClick(func() {
+				if e.touch.suppressImageClick {
+					e.touch.suppressImageClick = false
+					return
+				}
 				e.clearBlocks()
 				if e.imageCaptionID != "" {
 					e.imageCaptionID, e.ready = "", false
 				}
 				e.FocusBlock(id)
-				e.Focus()
+				if !e.phone {
+					e.Focus()
+				}
 			})
-			glassContextMenu(status, c.Theme(), e.page, func(m *PopupMenu) {
+			GlassContextMenuPage(status, style.Attr{}, func() Page { return e.page }, func() style.Color { return glassMenuColors(ui.Current().Theme(), e.page).accent }, nil, func(m *PopupMenu) {
+				row, f := current()
+				if row == nil || f == nil {
+					return
+				}
+				o := *options
+				src := row.leaf.Block.URL
 				isRemote := !f.resource.Local && isRemoteHTTPImageURL(src)
 				hasTop := false
 				if isRemote && o.ReloadImage != nil {
@@ -1264,6 +1328,12 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 					hasTop = true
 					GlassMenuItem(m, iconImage, i18n.T("重新选择图片…")).OnClick(func() {
 						o.ReplaceImage(id, src)
+					})
+				}
+				if !e.ReadOnly {
+					hasTop = true
+					GlassMenuItem(m, iconCodeXML, i18n.T("编辑图片源码")).OnClick(func() {
+						e.editImageSource(id)
 					})
 				}
 				if src != "" {
@@ -1294,24 +1364,93 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 					})
 				}
 			})
-		}
-		for _, action := range f.actions {
-			b := e.imageButton(key+":"+action.key, action.label, action.bounds)
-			b.OnClick(func() {
-				if action.key == "choose" {
-					o.ReplaceImage(id, src)
-				} else {
-					o.RevealImage(src)
+			type statusChromeKey struct {
+				bounds       ui.Rect
+				src          string
+				problem      ImageProblem
+				local        bool
+				actions      int
+				dark         bool
+				menu, accent style.Color
+				tableLine    style.Color
+				hover        style.Color
+			}
+			ui.DynamicOn(func() statusChromeKey {
+				e.mount.revision.Get()
+				row, f := current()
+				if row == nil || f == nil {
+					return statusChromeKey{dark: e.cacheTheme.Dark, menu: e.page.MenuAccent, accent: e.cacheTheme.Accent, tableLine: e.page.TableLine, hover: e.page.Hover}
+				}
+				return statusChromeKey{
+					bounds:    f.bounds,
+					src:       row.leaf.Block.URL,
+					problem:   f.resource.Problem,
+					local:     f.resource.Local,
+					actions:   len(f.actions),
+					dark:      e.cacheTheme.Dark,
+					menu:      e.page.MenuAccent,
+					accent:    e.cacheTheme.Accent,
+					tableLine: e.page.TableLine,
+					hover:     e.page.Hover,
+				}
+			}, func(statusChromeKey) {
+				row, f := current()
+				if row == nil || f == nil {
+					return
+				}
+				o := *options
+				src := row.leaf.Block.URL
+				for _, action := range f.actions {
+					actKey := action.key
+					b := e.imageButton(key+":"+actKey, action.label, action.bounds)
+					b.OnClick(func() {
+						if actKey == "choose" {
+							o.ReplaceImage(id, src)
+						} else {
+							o.RevealImage(src)
+						}
+					})
+				}
+				look := ImageHUDLookOf(&e.cacheTheme, e.page)
+				y := f.bounds.Y + f.bounds.H - 34
+				if len(f.actions) > 0 {
+					y = f.actions[0].bounds.Y - 32
+				}
+				w := f.bounds.W - 28
+				if !e.ReadOnly {
+					w -= 30
+					btn := ImageHUDButton(key+":source", iconCodeXML, "", look, ImageHUDButtonOpts{Compact: true, Label: i18n.T("编辑图片源码"), Tooltip: i18n.T("编辑图片源码"), KeepFocus: true})
+					btn.Style(style.Position(style.Absolute), style.Width(24), style.Left(f.bounds.X+f.bounds.W-38), style.Top(y))
+					btn.OnClick(func() { e.editImageSource(id) })
+				}
+				if src != "" {
+					imagePathButton(key, src, f.bounds.X+14, y, w, look)
 				}
 			})
-		}
-
-		if !f.resource.HasVisual() {
 			return
 		}
-		r := f.bounds
-		picture := ui.Box().Key(key).Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Cursor(style.CursorPointer)).Style(style.Width(r.W), style.Height(r.H)).
-			Focusable().Role(ui.RoleButton).Label(i18n.T("查看图片：") + f.name).Tooltip(row.leaf.Block.Text())
+		picture := ui.Box().Key(key).Style(
+			style.Position(style.Absolute),
+			style.Left(func() float32 { return bounds().X }),
+			style.Top(func() float32 { return bounds().Y }),
+			style.Width(func() float32 { return bounds().W }),
+			style.Height(func() float32 { return bounds().H }),
+			style.Cursor(style.CursorPointer),
+		).Focusable().Role(ui.RoleButton).
+			Label(func() string {
+				e.mount.revision.Get()
+				if _, f := current(); f != nil {
+					return i18n.T("查看图片：") + f.name
+				}
+				return ""
+			}).
+			Tooltip(func() string {
+				e.mount.revision.Get()
+				if row, _ := current(); row != nil {
+					return row.leaf.Block.Text()
+				}
+				return ""
+			})
 		ui.OnCleanup(func() {
 			if (e.imgDrag.holding || e.imgDrag.active) && e.imgDrag.id == id {
 				e.cancelImageDrag()
@@ -1321,12 +1460,18 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 		ui.Effect(func() {
 			if pictureHover.Get() {
 				pictureHoverID.Set(id)
-				e.hoverID = row.leaf.Owner
+				if row, _ := current(); row != nil {
+					e.hoverID = e.hoverIDForLeaf(row.leaf)
+				}
 			} else if pictureHoverID.Peek() == id {
 				pictureHoverID.Set("")
 			}
 		})
 		picture.OnClick(func() {
+			if e.touch.suppressImageClick {
+				e.touch.suppressImageClick = false
+				return
+			}
 			if e.imgDrag.wasActive {
 				e.imgDrag.wasActive = false
 				return
@@ -1337,14 +1482,28 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 			}
 		})
 
-		open := func() { e.openImageLightbox(id, f.name, f.resource, picture.Bounds(), src, o); e.invalidate() }
+		open := func() {
+			row, f := current()
+			if row == nil || f == nil {
+				return
+			}
+			e.touch.suppressImageClick = false
+			e.openImageLightbox(id, f.name, f.resource, picture.Bounds(), row.leaf.Block.URL, *options)
+			e.invalidate()
+		}
 		picture.OnShortcut(0, ui.KeyEnter, open).OnShortcut(0, ui.KeySpace, open)
 		handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
+			if ev.Kind == canvasinput.KeyDown {
+				e.touch.suppressImageClick = false
+			}
+			if e.isTouchInput(ev) && (ev.Kind == canvasinput.PointerDown || ev.Kind == canvasinput.PointerMove || ev.Kind == canvasinput.PointerUp) {
+				return false
+			}
 			if ev.Kind == canvasinput.PointerDown && ev.Button == 0 && ev.Clicks == 2 {
 				open()
 				return true
 			}
-			if e.handleImageBoxInput(id, r, ev) {
+			if _, f := current(); f != nil && e.handleImageBoxInput(id, f.bounds, ev) {
 				e.invalidate()
 				return true
 			}
@@ -1380,9 +1539,13 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 				}
 				e.deleteAtomicBlock(id, ev.Key == ui.KeyBackspace)
 			case ui.KeyLeft, ui.KeyUp:
-				e.SetSelection(max(0, row.leaf.Start-1), max(0, row.leaf.Start-1))
+				if row, _ := current(); row != nil {
+					e.SetSelection(max(0, row.leaf.Start-1), max(0, row.leaf.Start-1))
+				}
 			case ui.KeyRight, ui.KeyDown:
-				e.SetSelection(min(e.Len(), row.leaf.End+1), min(e.Len(), row.leaf.End+1))
+				if row, _ := current(); row != nil {
+					e.SetSelection(min(e.Len(), row.leaf.End+1), min(e.Len(), row.leaf.End+1))
+				}
 			default:
 				return false
 			}
@@ -1393,6 +1556,16 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 		handleCanvasInput.Gestures(picture)
 		handleCanvasInput.PointerEvents(picture)
 		picture.OnPointer(func(ev ui.PointerEvent) {
+			if e.isTouchPointer(ev.Pointer) {
+				if e.handleImageTouchPointer(id, ev) {
+					open()
+					e.touch.suppressImageClick = true
+				}
+				return
+			}
+			if ev.Kind == ui.PointerPress {
+				e.touch.suppressImageClick = false
+			}
 			if e.ReadOnly {
 				return
 			}
@@ -1404,14 +1577,11 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 					return
 				}
 				e.imgDrag.wasActive = false
-				curRow, curFig := row, f
-				if idx, ok := e.rowIDs[id]; ok {
-					curRow = *e.indexedRow(idx)
-					if curRow.picture != nil {
-						curFig = curRow.picture
-					}
+				curRow, curFig := current()
+				if curRow == nil || curFig == nil {
+					return
 				}
-				barBox, _, _, _, compact := e.imageVScrollFor(curRow)
+				barBox, _, _, _, compact := e.imageVScrollFor(*curRow)
 				if compact && pt.X >= barBox.X && pt.X <= barBox.X+barBox.W && pt.Y >= barBox.Y && pt.Y <= barBox.Y+barBox.H {
 					return
 				}
@@ -1450,13 +1620,22 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 				picture.Style(style.Focused(style.BorderWidth(2), style.BorderColor(style.Palette.Accent), style.Radius(8)))
 			}
 		})
-		glassContextMenu(picture, c.Theme(), e.page, func(m *PopupMenu) {
+		GlassContextMenuPage(picture, style.Attr{}, func() Page { return e.page }, func() style.Color { return glassMenuColors(ui.Current().Theme(), e.page).accent }, nil, func(m *PopupMenu) {
+			row, f := current()
+			if row == nil || f == nil {
+				return
+			}
+			o := *options
 			blk := row.leaf.Block
+			src := blk.URL
 			isRemote := !f.resource.Local && isRemoteHTTPImageURL(src)
 			// 1. View & layout.
 			GlassMenuItem(m, iconMaximize, i18n.T("放大查看")).OnClick(func() {
 				open()
 			})
+			if !e.ReadOnly {
+				GlassMenuItem(m, iconCodeXML, i18n.T("编辑图片源码")).OnClick(func() { e.editImageSource(id) })
+			}
 			if f.expandable {
 				toggleLabel := i18n.T("展开完整图片")
 				if !f.compact {
@@ -1735,29 +1914,67 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 		type imageHUDKey struct {
 			dark         bool
 			menu, accent style.Color
+			inImageRow   bool
+			isPic        bool
+			align        string
+			showAlign    bool
+			showZoom     bool
+			expandable   bool
+			compact      bool
+			showExpand   bool
 		}
 		ui.DynamicOn(func() imageHUDKey {
 			e.mount.revision.Get()
-			th := c.Theme()
-			var acc style.Color
-			if th != nil {
-				acc = th.Accent
+			row, f := current()
+			if row == nil || f == nil {
+				return imageHUDKey{dark: e.cacheTheme.Dark, menu: e.page.MenuAccent, accent: e.cacheTheme.Accent}
 			}
-			return imageHUDKey{dark: th != nil && th.Dark, menu: e.page.MenuAccent, accent: acc}
-		}, func(imageHUDKey) {
-			hudLook := ImageHUDLookOf(c.Theme(), e.page)
-			if !e.ReadOnly && !f.inImageRow && isPictureBlock(row.leaf.Block) && r.W >= 180 && r.H >= 72 {
-				pill := ImageHUDGroup(key+":align-pill", hudLook).
-					Style(style.Position(style.Absolute), style.Left(r.X+8), style.Top(r.Y+8))
-				pillHover := hoverSignal(pill)
-				pill.Hidden(func() bool {
-					e.mount.revision.Get()
-					if e.imgDrag.active {
+			r := f.bounds
+			blk := row.leaf.Block
+			return imageHUDKey{
+				dark:       e.cacheTheme.Dark,
+				menu:       e.page.MenuAccent,
+				accent:     e.cacheTheme.Accent,
+				inImageRow: f.inImageRow,
+				isPic:      isPictureBlock(blk),
+				align:      blk.Align,
+				showAlign:  !e.ReadOnly && !f.inImageRow && isPictureBlock(blk) && r.W >= 180 && r.H >= 72,
+				showZoom:   r.W >= 72 && r.H >= 52,
+				expandable: f.expandable,
+				compact:    f.compact,
+				showExpand: f.expandable && r.W >= 100 && r.H >= 72,
+			}
+		}, func(hk imageHUDKey) {
+			hudLook := ImageHUDLookOf(&e.cacheTheme, e.page)
+			var hovering []func() bool
+			showOnHover := func(control ui.Element) {
+				over := hoverSignal(control)
+				hovering = append(hovering, func() bool { return over.Get() || control.FocusWithin() })
+				control.Hidden(func() bool {
+					r := bounds()
+					if e.imgDrag.active || e.imageResize.id == id {
 						return true
 					}
-					return !pictureHover.Get() && !pillHover.Get() && !picture.Focused() && !e.hovered(r, 0) && !pill.FocusWithin()
+					if pictureHover.Get() || picture.Focused() || e.hovered(r, 0) {
+						return false
+					}
+					for _, active := range hovering {
+						if active() {
+							return false
+						}
+					}
+					return true
 				})
-				curAlign := row.leaf.Block.Align
+			}
+			if hk.showAlign {
+				pill := ImageHUDGroup(key+":align-pill", hudLook).
+					Style(
+						style.Position(style.Absolute),
+						style.Left(func() float32 { return bounds().X + 8 }),
+						style.Top(func() float32 { return bounds().Y + 8 }),
+					)
+				showOnHover(pill)
+				curAlign := hk.align
 				pill.Children(func() {
 					for _, opt := range []struct {
 						key, val, tip string
@@ -1779,33 +1996,47 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 					}
 				})
 			}
-			if r.W >= 72 && r.H >= 52 {
+			if hk.showZoom {
 				zoomPill := ImageHUDGroup(key+":zoom-pill", hudLook).
-					Style(style.Position(style.Absolute), style.Left(r.X+r.W-36), style.Top(r.Y+8))
-				zoomHover := hoverSignal(zoomPill)
-				zoomPill.Hidden(func() bool {
-					e.mount.revision.Get()
-					if e.imgDrag.active {
-						return true
-					}
-					return !pictureHover.Get() && !zoomHover.Get() && !picture.Focused() && !e.hovered(r, 0) && !zoomPill.FocusWithin()
-				})
+					Style(
+						style.Position(style.Absolute),
+						style.Left(func() float32 {
+							r := bounds()
+							right := r.X + r.W - 38
+							if !e.ReadOnly {
+								right -= 26
+							}
+							return right
+						}),
+						style.Top(func() float32 { return bounds().Y + 8 }),
+					)
+				showOnHover(zoomPill)
 				zoomPill.Children(func() {
+					if !e.ReadOnly {
+						ImageHUDSegment(key+":source", iconCodeXML, i18n.T("编辑图片源码"), hudLook, false).OnClick(func() { e.editImageSource(id) })
+					}
 					btn := ImageHUDSegment(key+":zoom", iconMaximize, i18n.T("放大查看"), hudLook, false)
 					btn.OnClick(func() {
 						open()
 					})
 				})
 			}
-			if f.expandable && r.W >= 100 && r.H >= 72 {
+			if hk.showExpand {
 				toggleLabel := i18n.T("展开完整图片")
-				if !f.compact {
+				if !hk.compact {
 					toggleLabel = i18n.T("收起图片")
 				}
 				tw, _ := textlayout.ShapeText(toggleLabel, style.Of(style.Font("system-ui"), style.FontSize(12.5), style.FontWeight(500)), 0).Size()
-				bw := min(r.W-16, max(float32(96), tw+28))
+				expandW := func(r ui.Rect) float32 {
+					return min(r.W-16, max(float32(96), tw+28))
+				}
 				btn := ImageHUDButton(key+":"+"expand", nil, toggleLabel, hudLook, ImageHUDButtonOpts{KeepFocus: true})
-				btn.Style(style.Position(style.Absolute), style.Left(r.X+(r.W-bw)/2), style.Top(r.Y+r.H-36), style.Width(bw)).Hidden(func() bool {
+				btn.Style(
+					style.Position(style.Absolute),
+					style.Left(func() float32 { r := bounds(); return r.X + (r.W-expandW(r))/2 }),
+					style.Top(func() float32 { r := bounds(); return r.Y + r.H - 36 }),
+					style.Width(func() float32 { return expandW(bounds()) }),
+				).Hidden(func() bool {
 					e.mount.revision.Get()
 					return e.imgDrag.active
 				})
@@ -1820,7 +2051,7 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 	ui.For(func() []string {
 		var ids []string
 		for _, row := range rows() {
-			if !row.readonly && row.figure.resource.HasVisual() {
+			if !row.readonly && row.hasVisual {
 				ids = append(ids, row.id)
 			}
 		}
@@ -1884,6 +2115,9 @@ func imageCopyLinkLabel(src string) string {
 	if isRemoteHTTPImageURL(src) {
 		return i18n.T("复制图片链接")
 	}
+	if isAbsoluteImageURL(src) {
+		return i18n.T("复制路径")
+	}
 	return i18n.T("复制相对路径")
 }
 
@@ -1896,4 +2130,26 @@ func isAbsoluteImageURL(raw string) bool {
 		return true
 	}
 	return len(s) >= 3 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) && s[1] == ':' && (s[2] == '/' || s[2] == '\\')
+}
+
+func imagePathButton(key, src string, x, y, w float32, look ImageHUDLook) ui.Element {
+	c := ui.Current()
+	maxW := max(0, min(w, 360))
+	st := style.Of(style.Font("system-ui"), style.FontSize(11), style.FontWeight(style.Medium))
+	label := src
+	chars := []rune(src)
+	for n := min(len(chars), 64); n > 0; n = n * 3 / 4 {
+		if n < len(chars) {
+			label = string(chars[:n/2]) + "…" + string(chars[len(chars)-(n+1)/2:])
+		}
+		tw, _ := textlayout.ShapeText(label, st, 0).Size()
+		if tw+36 <= maxW {
+			break
+		}
+		label = ""
+	}
+	b := ImageHUDButton(key+":path", iconCopy, label, look, ImageHUDButtonOpts{Compact: true, KeepFocus: true, Label: imageCopyLinkLabel(src), Tooltip: src})
+	b.Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.MaxWidth(maxW))
+	b.OnClick(func() { c.WriteClipboard(src) })
+	return b
 }

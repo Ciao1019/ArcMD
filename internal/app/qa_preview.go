@@ -124,6 +124,32 @@ func qaMermaidKindLabel(kind string) string {
 		return i18n.T("时间线图")
 	case "er":
 		return i18n.T("实体关系图")
+	case "sankey":
+		return i18n.T("桑基图")
+	case "pie":
+		return i18n.T("饼图")
+	case "quadrant":
+		return i18n.T("四象限图")
+	case "xychart":
+		return i18n.T("柱状折线图")
+	case "gitgraph":
+		return i18n.T("Git 分支图")
+	case "mindmap":
+		return i18n.T("思维导图")
+	case "gantt":
+		return i18n.T("甘特图")
+	case "class":
+		return i18n.T("类图")
+	case "journey":
+		return i18n.T("用户旅程图")
+	case "c4":
+		return i18n.T("C4 架构图")
+	case "radar":
+		return i18n.T("雷达图")
+	case "kanban":
+		return i18n.T("看板图")
+	case "packet":
+		return i18n.T("协议报文图")
 	default:
 		return i18n.T("流程图")
 	}
@@ -425,7 +451,7 @@ func (a *App) saveMermaidAsWhiteboard(mermaidSrc string) (string, bool) {
 		a.notify("请在普通空间中另存为白板。")
 		return "", false
 	}
-	if !a.flush() {
+	if a.autosaveEnabled() && !a.flush() {
 		return "", false
 	}
 
