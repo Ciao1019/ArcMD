@@ -43,6 +43,33 @@ func TestMapBlockRunTextMovesMarkdownEscapes(t *testing.T) {
 	}
 }
 
+func TestMapBlockRunTextKeepsOffsetsBetweenRenames(t *testing.T) {
+	const prefix, suffix = "前 #pref ", " #code"
+	const before = "[[Trip|📍 #A]] 旅途 #Middle [[Long Name#Top|#B]] [[Trip|#C]] #Real"
+	const after = "[[旅行🌴|📍 #A]] 旅途 #Middle [[X#Top|#B]] [[旅行🌴|#C]] #Real"
+	escapes := func(text string) (positions []int) {
+		for _, mark := range []string{"#pref", "#A", "#Middle", "#B", "#C", "#code"} {
+			positions = append(positions, strings.Index(text, mark))
+		}
+		return positions
+	}
+	comments := func(text string) (out []InlineComment) {
+		// The model keeps comments in their original order, even when unsorted.
+		for _, mark := range []string{"#Real", "#B", "#A", "旅途", "#code"} {
+			out = append(out, InlineComment{Offset: Len(text[:strings.Index(text, mark)]), Text: "<!--keep-->"})
+		}
+		return out
+	}
+	b := &Block{Runs: []Run{{Text: prefix}, {Text: before}, {Text: suffix, Style: Style{Code: true}}}}
+	b.MarkdownEscapes, b.Comments = escapes(b.Text()), comments(b.Text())
+	replace := strings.NewReplacer("Trip", "旅行🌴", "Long Name", "X")
+	MapBlockRunText(b, func(r Run) bool { return !r.Style.Code }, replace.Replace)
+	want := prefix + after + suffix
+	if b.Text() != want || !slices.Equal(b.MarkdownEscapes, escapes(want)) || !slices.Equal(b.Comments, comments(want)) {
+		t.Fatalf("mapped %q with escapes %v and comments %+v", b.Text(), b.MarkdownEscapes, b.Comments)
+	}
+}
+
 func TestHasKind(t *testing.T) {
 	cols := Columns()
 	d := &Document{Blocks: []*Block{NewBlock("paragraph", "x"), cols}}
