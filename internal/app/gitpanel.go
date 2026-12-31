@@ -17,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Ciao1019/ArcMD/internal/comments"
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
@@ -2252,15 +2251,9 @@ func (a *App) gitTrashFile(sp *space.Space, rel, full string) (trashbin.Item, bo
 		return kept, false
 	}
 	a.releasePDFHandles(sp, rel)
-	item, assets, err := a.trashDocOrItemResult(sp, rel, full)
+	item, assets, err := a.trashDocOrItemResult(sp, rel, full, kept, comment)
 	if err != nil {
 		a.reopenResidentPDFs(sp, rel)
-		if ok {
-			_ = a.bin.Forget(kept)
-		}
-		if comment != "" {
-			comments.DiscardTrashBackup(sp.Root, comment)
-		}
 		a.notify("将 %s 移到废纸篓失败。%v", path.Base(rel), saveProblem(err))
 		return kept, false
 	}

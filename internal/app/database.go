@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Ciao1019/ArcMD/internal/comments"
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	model "github.com/Ciao1019/ArcMD/internal/document"
@@ -914,15 +913,9 @@ func (a *App) trashDatabaseBackingPath(sp *space.Space, rel string) (trashbin.It
 		return trashbin.Item{}, false, false
 	}
 	a.releasePDFHandles(sp, rel)
-	itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, rel, p)
+	itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, rel, p, kept, commentArchID)
 	if err != nil {
 		a.reopenResidentPDFs(sp, rel)
-		if ok {
-			a.bin.Forget(kept)
-		}
-		if !sp.IsExternal() && commentArchID != "" {
-			comments.DiscardTrashBackup(sp.Root, commentArchID)
-		}
 		a.notify("将 %s 移到废纸篓失败。%v", path.Base(rel), saveProblem(err))
 		return trashbin.Item{}, false, false
 	}
