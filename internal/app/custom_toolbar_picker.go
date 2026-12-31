@@ -123,7 +123,7 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 			})
 		})
 		p.strip = ui.ScrollView().TrackScroll(p.scroll).Key("toolbar-preview").Role(ui.RoleToolbar).Label(i18n.T("当前工具栏")).
-			Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Align(s.Center), s.Height(40), s.MinWidth(0), s.Padding(0, toolbarPreviewInset), s.Gap(toolbarGap))
+			Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Align(s.Center), s.Height(40), s.MinWidth(0), s.Gap(toolbarGap))
 		p.strip.Children(func() {
 			p.previewContent(t, func() {
 				modelView(a, func() uint64 { return a.optionsRevision }, func() {
@@ -131,7 +131,7 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 					p.syncEntries(items)
 					p.tools = make([]ui.Element, 0, len(items))
 					if len(items) == 0 {
-						ui.Text(i18n.T("暂未添加工具")).Style(s.FontSize(12), s.TextColor(t.TextMuted), s.X(-toolbarPreviewInset)).
+						ui.Text(i18n.T("暂未添加工具")).Style(s.FontSize(12), s.TextColor(t.TextMuted)).
 							Hidden(func() bool { return p.landing.Get().tool.id != "" || p.fx.pending.Get() != "" })
 					}
 					dividers := 0
@@ -144,7 +144,7 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 						}
 						tip := i18n.T("拖动排序，或按左右方向键移动、Delete 移除")
 						btn := toolbarControl(t, def, "preview:"+key, label, false).
-							Role(ui.RoleButton).Focusable().Label(fmt.Sprintf(i18n.T("%s（工具栏预览）"), label)).Description(tip).Tooltip(label+"\n"+tip).
+							Role(ui.RoleButton).Focusable().FocusRingOffset(-2).Label(fmt.Sprintf(i18n.T("%s（工具栏预览）"), label)).Description(tip).Tooltip(label+"\n"+tip).
 							Style(s.Radius(8), s.Cursor(s.CursorGrab), s.Hover(s.Background(hoverFill(t))))
 						d := toolbarDrag{id: id, from: i}
 						btn.Children(func() { p.dragHandle(d) })
@@ -357,7 +357,7 @@ func (p *toolbarPicker) tile(t *ui.Theme, def toolbarItemDef) ui.Element {
 	if t.Dark {
 		ink = t.Accent.Mix(t.Text, .60)
 	}
-	tile := ui.Row().Key("catalog:"+def.id).Role(ui.RoleCheckBox).Checked(added).Focusable().Label(label).Description(hint).
+	tile := ui.Row().Key("catalog:"+def.id).Role(ui.RoleCheckBox).Checked(added).Focusable().FocusRingOffset(-2).Label(label).Description(hint).
 		Style(s.MinWidth(0), s.Padding(4, 6), s.Gap(4), s.Radius(8), s.Align(s.Center)).
 		Style(s.BorderWidth(1), s.Background(t.Text.Alpha(.035)), s.BorderColor(t.Text.Alpha(.08)), s.Cursor(s.CursorPointer)).
 		Style(s.Hover(s.Background(hoverFill(t))), s.When(added, s.Background(t.Accent.Alpha(.10)), s.BorderColor(t.Accent.Alpha(.32))))

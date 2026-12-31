@@ -184,6 +184,8 @@ func TestCustomToolbarCPlusScrolledPreview(t *testing.T) {
 	if !ok {
 		t.Fatal("missing current toolbar")
 	}
+	const firstLabel = "表格（工具栏预览）"
+	first := toolbarToolBox(t, tt, firstLabel)
 	tt.Scroll(strip.Bounds.Center(), 1200, 0)
 	settle(tt)
 	const last = "源码模式（工具栏预览）"
@@ -199,6 +201,11 @@ func TestCustomToolbarCPlusScrolledPreview(t *testing.T) {
 	if got := toolbarToolBox(t, tt, last); got != before {
 		t.Fatalf("default preview shifted the original strip: %v -> %v", before, got)
 	}
+	tt.Scroll(strip.Bounds.Center(), -1200, 0)
+	settle(tt)
+	if got := toolbarToolBox(t, tt, firstLabel); got != first || got.X != strip.Bounds.X {
+		t.Fatalf("scroll origin: %v -> %v, strip %v", first, got, strip.Bounds)
+	}
 }
 
 func TestCustomToolbarCPlusSnapshot(t *testing.T) {
@@ -206,8 +213,25 @@ func TestCustomToolbarCPlusSnapshot(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.openCustomToolbar()
 	settle(tt)
-	clickToolbarPicker(t, tt, "插入")
 	shot := func(name string) { savePNG(t, filepath.Join(dir, "cplus-"+name+".png"), tt) }
+	shot("initial")
+	tt.MoveTo(toolbarToolBox(t, tt, "格式（工具栏预览）").Center())
+	settle(tt)
+	shot("first-hover")
+	tt.MoveTo(ui.Point{X: 15, Y: 100})
+	for _, target := range []struct{ label, shot string }{{"格式（工具栏预览）", "preview-focus"}, {"格式", "tile-focus"}} {
+		for range 16 {
+			if tt.Focused(target.label) {
+				break
+			}
+			tt.Key(0, ui.KeyTab)
+		}
+		if !tt.Focused(target.label) {
+			t.Fatalf("cannot tab to %s", target.label)
+		}
+		shot(target.shot)
+	}
+	clickToolbarPicker(t, tt, "插入")
 	tt.MoveTo(toolbarToolBox(t, tt, "表格").Center())
 	tt.Advance(260 * time.Millisecond)
 	shot("single")
@@ -218,6 +242,9 @@ func TestCustomToolbarCPlusSnapshot(t *testing.T) {
 	tt.MoveTo(ui.Point{X: 15, Y: 100})
 	settle(tt)
 	shot("empty")
+	if toolbarToolBox(t, tt, "暂未添加工具").X != toolbarToolBox(t, tt, "当前工具栏").X {
+		t.Fatal("empty state is not aligned with its heading")
+	}
 	tt.ClickAt(ui.Point{X: 15, Y: 100})
 	tt.Advance(120 * time.Millisecond)
 	shot("outside")
@@ -233,6 +260,23 @@ func TestCustomToolbarCPlusAlignment(t *testing.T) {
 		settle(tt)
 		strip, _ := tt.AccessByRole(ui.RoleToolbar, "当前工具栏")
 		r := strip.Bounds
+		checkFirst := func(name string) {
+			t.Helper()
+			b := box(name + "（工具栏预览）")
+			// Catalog icons sit inside a 1 DIP border and 6 DIP padding.
+			if b.X != r.X || b.Center().X != box(name).X+1+6+16/2 {
+				t.Fatalf("preview %v and tile %v have different icon axes", b, box(name))
+			}
+		}
+		checkFirst("格式")
+		tt.MoveTo(box("格式（工具栏预览）").Center())
+		settle(tt)
+		checkFirst("格式")
+		clickToolbarPicker(t, tt, "视图")
+		dragToolbarTool(t, tt, "页面显示", "格式（工具栏预览）", .15)
+		checkFirst("页面显示")
+		clickToolbarPicker(t, tt, "页面显示")
+		clickToolbarPicker(t, tt, "文档")
 		for _, label := range []string{"自定义工具栏", "当前工具栏", "文档工具", "格式", "版本管理", "版本控制", "恢复默认"} {
 			if b := box(label); b.X != r.X {
 				t.Errorf("%s left edge %v, want %v", label, b, r)

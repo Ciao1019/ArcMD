@@ -9,8 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const toolbarPreviewInset = 4
-
 type toolbarZone uint8
 
 const (
@@ -121,7 +119,7 @@ func (p *toolbarPicker) dropTool(d toolbarDrag, gap int) bool {
 
 func (p *toolbarPicker) contentX(at ui.Point) float32 {
 	x, _, _ := p.strip.WindowToLocal(at.X, at.Y)
-	return x + p.scroll.X() - toolbarPreviewInset
+	return x + p.scroll.X()
 }
 
 func (p *toolbarPicker) gapAt(at ui.Point) int {
