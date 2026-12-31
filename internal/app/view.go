@@ -78,8 +78,7 @@ func (a *App) View() {
 	ui.Watch(func() bool { return c.WindowActive().Get() && !c.WindowHidden().Get() }, func(awake, wasAwake bool) {
 		if !awake {
 			a.stopStyleConfigPoll()
-			a.stopTelemetryTimer()
-			a.telemetry.lastActiveTick = time.Time{}
+			a.pauseTelemetryActiveTime(c.Now())
 			return
 		}
 		if !wasAwake {
@@ -679,7 +678,7 @@ func (a *App) peekSidebar() {
 		over := edge.Get() || panelHover.Get()
 
 		switch {
-		case a.palette.open || a.settingsOpen || !a.sidebarAutoPeekEnabled():
+		case a.palette.open || a.settingsOpen || a.telemetry.previewOpen || !a.sidebarAutoPeekEnabled():
 			a.peek = false
 			a.peekLeave = time.Time{}
 		case over || a.peekMenus > 0 || a.renaming != "":

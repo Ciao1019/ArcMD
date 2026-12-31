@@ -467,6 +467,97 @@ func TestTelemetryTickTriggersFirstFlushAfter15s(t *testing.T) {
 	}
 }
 
+func TestTelemetryActiveTimeSubSecondAndIdleReadingAndBlur(t *testing.T) {
+	clearTelemetryEnv(t)
+
+	readActiveTime := func(t *testing.T, a *App) string {
+		t.Helper()
+		raw, ok := a.telemetry.rec.NextUsageJSON()
+		if !ok {
+			t.Fatal("expected usage payload")
+		}
+		var p telemetry.UsagePayload
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatalf("unmarshal usage payload: %v", err)
+		}
+		return p.ActiveTime
+	}
+
+	t.Run("sub-second high-frequency model updates accumulate accurately", func(t *testing.T) {
+		a, tt := newTestApp(t)
+		settle(tt)
+
+		// 1800 ticks * 200ms = 360s (6m). Every single tick is < 1s, which must not
+		// truncate to 0s and discard the fractional remainder.
+		for i := 0; i < 1800; i++ {
+			tt.Advance(200 * time.Millisecond)
+			a.modelChanged()
+			tt.Frame()
+		}
+		if got := readActiveTime(t, a); got != "5-30m" {
+			t.Fatalf("expected active_time=5-30m after 6m of 200ms ticks, got %q", got)
+		}
+	})
+
+	t.Run("quiet 5m foreground reading tick is not truncated below 5m", func(t *testing.T) {
+		a, tt := newTestApp(t)
+		settle(tt)
+
+		// Advance across the 15s first flush, 20s crash check, and one full 5m periodic
+		// heartbeat (total 5m20s = 320s >= 5m) with zero manual modelChanged() calls.
+		tt.Advance(15 * time.Second)
+		tt.Frame()
+		tt.Advance(5 * time.Second)
+		tt.Frame()
+		tt.Advance(telemetryTickInterval)
+		tt.Frame()
+
+		if got := readActiveTime(t, a); got != "5-30m" {
+			t.Fatalf("expected active_time=5-30m after 5m20s quiet foreground reading, got %q", got)
+		}
+	})
+
+	t.Run("window blur banks pre-blur time and excludes inactive or sleep hours", func(t *testing.T) {
+		a, tt := newTestApp(t)
+		settle(tt)
+
+		// 4m active before blur, 3h inactive while unfocused, then 1m10s active after refocus -> 5m10s ("5-30m").
+		tt.Advance(4 * time.Minute)
+		tt.SetWindowActive(false)
+		tt.SetFocused(false)
+		tt.Frame()
+
+		tt.Advance(3 * time.Hour)
+		tt.SetWindowActive(true)
+		tt.SetFocused(true)
+		tt.Frame()
+
+		tt.Advance(70 * time.Second)
+		a.flushAwakeTelemetryActiveTime()
+		if got := readActiveTime(t, a); got != "5-30m" {
+			t.Fatalf("expected active_time=5-30m (4m + 1m10s, excluding 3h inactive), got %q", got)
+		}
+
+		// A single 4-hour OS suspend/resume jump between two ticks while focused
+		// must be bounded by telemetryActiveCap rather than counted as 4h (120m+).
+		a.telemetry.lastActiveTick = a.mainCtx.Now().Add(-4 * time.Hour)
+		a.modelChanged()
+		tt.Frame()
+		if got := readActiveTime(t, a); got != "5-30m" {
+			t.Fatalf("expected 4h OS sleep jump while focused to stay capped in 5-30m, got %q", got)
+		}
+	})
+
+	t.Run("standalone preview modal blocks window caption snap controls", func(t *testing.T) {
+		a, _ := newTestApp(t)
+		a.settingsOpen = false
+		a.openTelemetryPreview()
+		if !a.captionBlocked() {
+			t.Fatal("expected captionBlocked() == true when telemetry preview modal is open")
+		}
+	})
+}
+
 func TestTelemetrySettingsSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render telemetry settings and preview snapshots")
 	clearTelemetryEnv(t)

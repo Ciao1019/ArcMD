@@ -26,7 +26,7 @@ const (
 	telemetryFirstFlushDelay = telemetry.FirstUploadWait // 15s after launch
 	telemetryCrashFlushDelay = 20 * time.Second          // 20s after launch
 	telemetryTickInterval    = 5 * time.Minute
-	telemetryActiveCap       = 2 * time.Minute
+	telemetryActiveCap       = telemetryTickInterval + 30*time.Second
 )
 
 const (
@@ -51,6 +51,7 @@ type telemetryState struct {
 	async           bool
 	seenDocFeatures map[string]uint8
 	cancelTimer     func()
+	timerDue        time.Time
 	testOpts        func(*telemetry.Options)
 }
 
@@ -118,6 +119,7 @@ func (a *App) setTelemetryEnabled(on bool) {
 		age = a.telemetry.rec.InstallAgeBucket()
 	}
 	a.prefs.TelemetryDisabled = !on
+	a.telemetry.lastActiveTick = time.Time{}
 	if !a.prefsBroken {
 		a.savePrefs()
 	}
@@ -423,24 +425,73 @@ func (a *App) stopTelemetryTimer() {
 		a.telemetry.cancelTimer()
 		a.telemetry.cancelTimer = nil
 	}
+	a.telemetry.timerDue = time.Time{}
 }
 
-func (a *App) scheduleTelemetryTimer(c *ui.Context, wait time.Duration) {
+func (a *App) scheduleTelemetryTimer(c *ui.Context, now, due time.Time) {
 	if c == nil {
 		c = a.mainCtx
 	}
-	if c == nil || !windowAwake(c) || wait <= 0 {
+	wait := due.Sub(now)
+	if c == nil || !windowAwake(c) || due.IsZero() || wait <= 0 {
 		a.stopTelemetryTimer()
 		return
 	}
+	if a.telemetry.cancelTimer != nil && a.telemetry.timerDue.Equal(due) {
+		return
+	}
 	a.stopTelemetryTimer()
+	a.telemetry.timerDue = due
 	a.telemetry.cancelTimer = c.After(wait, func() {
 		a.telemetry.cancelTimer = nil
+		a.telemetry.timerDue = time.Time{}
 		if !windowAwake(c) {
 			return
 		}
 		a.telemetryTick(c)
 	})
+}
+
+func (a *App) bankTelemetryActiveTime(now time.Time) {
+	if a == nil || a.telemetry.rec == nil || !a.telemetryEnabled() || now.IsZero() {
+		return
+	}
+	if a.telemetry.lastActiveTick.IsZero() {
+		a.telemetry.lastActiveTick = now
+		a.telemetry.rec.AddActiveSeconds(0)
+		return
+	}
+	dt := now.Sub(a.telemetry.lastActiveTick)
+	switch {
+	case dt < 0:
+		a.telemetry.lastActiveTick = now
+	case dt > telemetryActiveCap:
+		a.telemetry.rec.AddActiveSeconds(int(telemetryActiveCap / time.Second))
+		a.telemetry.lastActiveTick = now
+	default:
+		if sec := int(dt / time.Second); sec > 0 {
+			a.telemetry.rec.AddActiveSeconds(sec)
+			a.telemetry.lastActiveTick = a.telemetry.lastActiveTick.Add(time.Duration(sec) * time.Second)
+		}
+	}
+}
+
+func (a *App) pauseTelemetryActiveTime(now time.Time) {
+	if a == nil {
+		return
+	}
+	if !a.telemetry.lastActiveTick.IsZero() {
+		a.bankTelemetryActiveTime(now)
+		a.telemetry.lastActiveTick = time.Time{}
+	}
+	a.stopTelemetryTimer()
+}
+
+func (a *App) flushAwakeTelemetryActiveTime() {
+	if a == nil || a.mainCtx == nil || !windowAwake(a.mainCtx) {
+		return
+	}
+	a.bankTelemetryActiveTime(a.mainCtx.Now())
 }
 
 func (a *App) telemetryTick(c *ui.Context) {
@@ -450,33 +501,23 @@ func (a *App) telemetryTick(c *ui.Context) {
 	a.telemetryTrackDBView()
 
 	if !windowAwake(c) {
-		a.telemetry.lastActiveTick = time.Time{}
-		a.stopTelemetryTimer()
+		a.pauseTelemetryActiveTime(c.Now())
 		return
 	}
 
 	now := c.Now()
-	var soonest time.Duration
-	wantWait := func(d time.Duration) {
-		if d <= 0 {
+	var due time.Time
+	wantDue := func(at time.Time) {
+		if !at.After(now) {
 			return
 		}
-		if soonest == 0 || d < soonest {
-			soonest = d
+		if due.IsZero() || at.Before(due) {
+			due = at
 		}
 	}
 
 	if a.telemetryEnabled() {
-		if !a.telemetry.lastActiveTick.IsZero() {
-			dt := now.Sub(a.telemetry.lastActiveTick)
-			if dt > 0 {
-				if dt > telemetryActiveCap {
-					dt = telemetryActiveCap
-				}
-				a.telemetry.rec.AddActiveSeconds(int(dt.Seconds()))
-			}
-		}
-		a.telemetry.lastActiveTick = now
+		a.bankTelemetryActiveTime(now)
 
 		if a.telemetry.nextFlush.IsZero() {
 			a.telemetry.nextFlush = now.Add(telemetryFirstFlushDelay)
@@ -487,7 +528,7 @@ func (a *App) telemetryTick(c *ui.Context) {
 			a.telemetry.nextFlush = now.Add(telemetryTickInterval)
 			a.flushTelemetry(forceFirst)
 		}
-		wantWait(a.telemetry.nextFlush.Sub(now))
+		wantDue(a.telemetry.nextFlush)
 	}
 
 	if a.crashReportsEnabled() && !a.telemetry.crashFlushed {
@@ -498,12 +539,12 @@ func (a *App) telemetryTick(c *ui.Context) {
 			a.telemetry.crashFlushed = true
 			a.flushCrashReports()
 		} else {
-			wantWait(a.telemetry.crashFlushAt.Sub(now))
+			wantDue(a.telemetry.crashFlushAt)
 		}
 	}
 
-	if soonest > 0 {
-		a.scheduleTelemetryTimer(c, soonest)
+	if !due.IsZero() {
+		a.scheduleTelemetryTimer(c, now, due)
 	} else {
 		a.stopTelemetryTimer()
 	}
@@ -608,6 +649,7 @@ func (a *App) saveTelemetryOnQuit() {
 		a.telemetry.crashSession = nil
 	}
 	if a.telemetry.rec != nil && a.telemetryEnabled() {
+		a.flushAwakeTelemetryActiveTime()
 		a.refreshTelemetrySnapshot()
 		_ = a.telemetry.rec.Save()
 	}
@@ -618,6 +660,7 @@ func (a *App) openTelemetryPreview() {
 		return
 	}
 	defer a.modelChanged()
+	a.flushAwakeTelemetryActiveTime()
 	a.refreshTelemetrySnapshot()
 	if a.telemetry.rec != nil {
 		a.telemetry.previewJSON = a.telemetry.rec.PreviewJSON()
@@ -749,6 +792,7 @@ func (a *App) ensureTelemetryRecorder() *telemetry.Recorder {
 
 func (a *App) ctlTelemetryStatus() (any, error) {
 	a.ensureTelemetryRecorder()
+	a.flushAwakeTelemetryActiveTime()
 	a.refreshTelemetrySnapshot()
 	var preview string
 	var retired bool
