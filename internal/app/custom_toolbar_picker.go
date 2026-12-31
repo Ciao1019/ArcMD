@@ -12,6 +12,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// Leave room for the default keyboard ring outside the scroll content.
+const toolbarRingSpace = 4
+const toolbarWindowInset = 80
+
 const toolbarPickerHint = "点击工具添加或移除，拖动调整位置。回到文档后，可右键点击工具栏上的按钮将其移除。"
 
 // A catalog item has no source index. A preview item records its position so
@@ -39,18 +43,15 @@ type toolbarPicker struct {
 
 func (a *App) customToolbarView() {
 	size := ui.Current().Size()
-	width := func() float32 { return min(536, max(0, size.Get().Width-80)) }
-	height := func() float32 { return min(488, max(0, size.Get().Height-80)) }
+	width := func() float32 { return min(536, max(0, size.Get().Width-toolbarWindowInset)) }
+	height := func() float32 { return min(488, max(0, size.Get().Height-toolbarWindowInset)) }
 	cancel := func() { a.closeToolbarPicker(false) }
-	var p *toolbarPicker
 	a.spaceModalWithDismiss("custom-toolbar", &a.toolbarModal.open, func() {
-		if a.toolbarChanged() {
-			p.flashToolbarActions()
-			return
+		if !a.toolbarChanged() {
+			cancel()
 		}
-		cancel()
 	}, func(t *ui.Theme) {
-		p = &toolbarPicker{app: a, focusNext: -1, hover: ui.NewSignal(toolbarHover{}), scroll: ui.NewScrollState()}
+		p := &toolbarPicker{app: a, focusNext: -1, hover: ui.NewSignal(toolbarHover{}), scroll: ui.NewScrollState()}
 		p.initFX()
 		p.landing = ui.NewMemo(func() toolbarLanding {
 			h := p.hover.Get()
@@ -88,10 +89,8 @@ func (a *App) customToolbarView() {
 					a.setToolbarItems(prefs.DefaultDocumentToolbar())
 				})
 				ui.Spacer()
-				cancelBtn := a.button("toolbar-cancel", i18n.T("取消"), sbtnSecondary, false).Style(s.Padding(0, 12)).OnClick(cancel)
-				doneBtn := a.button("toolbar-done", i18n.T("完成"), sbtnPrimary, false).OnClick(func() { a.closeToolbarPicker(true) })
-				p.toolbarActionFeedback(cancelBtn, t)
-				p.toolbarActionFeedback(doneBtn, t)
+				a.button("toolbar-cancel", i18n.T("取消"), sbtnSecondary, false).Style(s.Padding(0, 12)).OnClick(cancel)
+				a.button("toolbar-done", i18n.T("完成"), sbtnPrimary, false).OnClick(func() { a.closeToolbarPicker(true) })
 			})
 		})
 	})
@@ -123,7 +122,7 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 			})
 		})
 		p.strip = ui.ScrollView().TrackScroll(p.scroll).Key("toolbar-preview").Role(ui.RoleToolbar).Label(i18n.T("当前工具栏")).
-			Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Align(s.Center), s.Height(40), s.MinWidth(0), s.Gap(toolbarGap))
+			Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Align(s.Center), s.Height(40), s.MinWidth(0), s.Margin(0, -toolbarRingSpace), s.Padding(0, toolbarRingSpace), s.Gap(toolbarGap))
 		p.strip.Children(func() {
 			p.previewContent(t, func() {
 				modelView(a, func() uint64 { return a.optionsRevision }, func() {
@@ -144,7 +143,7 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 						}
 						tip := i18n.T("拖动排序，或按左右方向键移动、Delete 移除")
 						btn := toolbarControl(t, def, "preview:"+key, label, false).
-							Role(ui.RoleButton).Focusable().FocusRingOffset(-2).Label(fmt.Sprintf(i18n.T("%s（工具栏预览）"), label)).Description(tip).Tooltip(label+"\n"+tip).
+							Role(ui.RoleButton).Focusable().Label(fmt.Sprintf(i18n.T("%s（工具栏预览）"), label)).Description(tip).Tooltip(label+"\n"+tip).
 							Style(s.Radius(8), s.Cursor(s.CursorGrab), s.Hover(s.Background(hoverFill(t))))
 						d := toolbarDrag{id: id, from: i}
 						btn.Children(func() { p.dragHandle(d) })
@@ -247,9 +246,9 @@ func (p *toolbarPicker) category(t *ui.Theme, width func() float32, category str
 	var catalog ui.Element
 	// Keep the focus ring and scrollbar in the dialog margins so the
 	// outermost tiles line up with the segmented control and footer.
-	ui.Column().Key("toolbar-catalog-wrap").Style(s.Grow(1), s.MinHeight(0), s.Margin(0, -uiscroll.Gutter-2, 0, -2)).Children(func() {
+	ui.Column().Key("toolbar-catalog-wrap").Style(s.Grow(1), s.MinHeight(0), s.Margin(-2, -uiscroll.Gutter-toolbarRingSpace, -2, -toolbarRingSpace)).Children(func() {
 		catalog = ui.ScrollView().Key("toolbar-catalog").Label(i18n.T("可用工具")).
-			Style(s.Grow(1), s.MinHeight(0), s.Gap(12), s.Padding(2, uiscroll.Gutter+2, 2, 2))
+			Style(s.Grow(1), s.MinHeight(0), s.Gap(12), s.Padding(toolbarRingSpace, uiscroll.Gutter+toolbarRingSpace, toolbarRingSpace, toolbarRingSpace))
 		uiscroll.Attach(catalog, uiscroll.Options{Vertical: true})
 	})
 	p.track(catalog, toolbarCatalogZone, func(d toolbarDrag, _ ui.Point) {
@@ -268,9 +267,9 @@ func (p *toolbarPicker) category(t *ui.Theme, width func() float32, category str
 			if width() < 460 {
 				return 2
 			}
-			// Four columns need 124 DIP each for the six-character numbering
-			// label plus the three gaps between tiles.
-			if i18n.English() || category == "排版" && (i18n.Traditional() || width() < 4*124+3*8) {
+			// Below a 614 DIP window the six-character numbering label
+			// wraps in the four-column grid with a 7 DIP icon gap.
+			if i18n.English() || category == "排版" && (i18n.Traditional() || width() < 614-toolbarWindowInset) {
 				return 3
 			}
 			return 4
@@ -357,7 +356,7 @@ func (p *toolbarPicker) tile(t *ui.Theme, def toolbarItemDef) ui.Element {
 	if t.Dark {
 		ink = t.Accent.Mix(t.Text, .60)
 	}
-	tile := ui.Row().Key("catalog:"+def.id).Role(ui.RoleCheckBox).Checked(added).Focusable().FocusRingOffset(-2).Label(label).Description(hint).
+	tile := ui.Row().Key("catalog:"+def.id).Role(ui.RoleCheckBox).Checked(added).Focusable().Label(label).Description(hint).
 		Style(s.MinWidth(0), s.Padding(4, 6), s.Gap(4), s.Radius(8), s.Align(s.Center)).
 		Style(s.BorderWidth(1), s.Background(t.Text.Alpha(.035)), s.BorderColor(t.Text.Alpha(.08)), s.Cursor(s.CursorPointer)).
 		Style(s.Hover(s.Background(hoverFill(t))), s.When(added, s.Background(t.Accent.Alpha(.10)), s.BorderColor(t.Accent.Alpha(.32))))
@@ -385,7 +384,8 @@ func (p *toolbarPicker) tile(t *ui.Theme, def toolbarItemDef) ui.Element {
 			ui.Icon(def.icon).Style(s.FontSize(size), s.NoShrink(true), s.TextColor(t.Text.Alpha(.72)), s.When(added, s.TextColor(ink)), fade, s.When(handle, s.Opacity(0)))
 			ui.Icon(toolbarGripIcon).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.FontSize(16), s.TextColor(t.TextMuted), fade, s.Opacity(0), s.When(handle, s.Opacity(1)))
 		})
-		ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(500), s.Grow(1), s.MinWidth(0), s.When(added, s.TextColor(ink)))
+		// Add to the 4 DIP row gap only on the icon side of the label.
+		ui.Text(label).Style(s.MarginStart(3), s.FontSize(12.5), s.FontWeight(500), s.Grow(1), s.MinWidth(0), s.When(added, s.TextColor(ink)))
 		ui.DynamicOn(added, func(on bool) {
 			if on {
 				ui.Icon(iconCheck).Style(s.FontSize(12), s.NoShrink(true), s.TextColor(ink))

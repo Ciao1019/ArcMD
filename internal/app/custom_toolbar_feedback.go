@@ -19,22 +19,15 @@ type toolbarPickerFX struct {
 	stopHover              func()
 	scrollX                float32
 	restoreFocus           int
-	flash                  *ui.Signal[bool]
-	stopFlash              func()
 }
 
 func (p *toolbarPicker) initFX() {
 	p.fx = toolbarPickerFX{
 		ctx:     ui.Current(),
 		pending: ui.NewSignal(""), related: ui.NewSignal(""), grip: ui.NewSignal(""),
-		defaults: ui.NewSignal(false), flash: ui.NewSignal(false),
+		defaults: ui.NewSignal(false),
 	}
-	ui.OnCleanup(func() {
-		p.cancelHoverPreview()
-		if p.fx.stopFlash != nil {
-			p.fx.stopFlash()
-		}
-	})
+	ui.OnCleanup(p.cancelHoverPreview)
 }
 
 func (p *toolbarPicker) cancelHoverPreview() {
@@ -169,19 +162,4 @@ func (p *toolbarPicker) previewFeedback(btn ui.Element, key string, t *ui.Theme)
 			return p.app.toolbarModal.highlight == key && !p.fx.ctx.Preferences().ReduceMotion
 		}, s.Background(t.Accent.Alpha(.26))),
 		s.When(btn.Focused, s.Background(t.Accent.Alpha(.18))))
-}
-
-func (p *toolbarPicker) flashToolbarActions() {
-	if p.fx.flash.Peek() {
-		return
-	}
-	p.fx.flash.Set(true)
-	p.fx.stopFlash = p.fx.ctx.After(500*time.Millisecond, func() { p.fx.flash.Set(false); p.fx.stopFlash = nil })
-}
-
-func (p *toolbarPicker) toolbarActionFeedback(btn ui.Element, t *ui.Theme) {
-	btn.Children(func() {
-		ui.Box().IgnoreInput(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Radius(8),
-			s.When(p.fx.flash.Get, s.Background(t.Text.Alpha(.13))))
-	})
 }

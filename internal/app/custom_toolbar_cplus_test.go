@@ -161,8 +161,8 @@ func TestCustomToolbarCPlusOutsidePress(t *testing.T) {
 	tt.ClickAt(outside)
 	tt.Advance(120 * time.Millisecond)
 	during := fills()
-	if before[0] == during[0] || before[1] == during[1] {
-		t.Fatalf("both buttons should respond to an outside press: %v -> %v", before, during)
+	if before != during {
+		t.Fatalf("outside press changed button fills: %v -> %v", before, during)
 	}
 	tt.ClickAt(outside)
 	tt.Advance(700 * time.Millisecond)
@@ -203,7 +203,7 @@ func TestCustomToolbarCPlusScrolledPreview(t *testing.T) {
 	}
 	tt.Scroll(strip.Bounds.Center(), -1200, 0)
 	settle(tt)
-	if got := toolbarToolBox(t, tt, firstLabel); got != first || got.X != strip.Bounds.X {
+	if got := toolbarToolBox(t, tt, firstLabel); got != first || got.X != toolbarToolBox(t, tt, "当前工具栏").X {
 		t.Fatalf("scroll origin: %v -> %v, strip %v", first, got, strip.Bounds)
 	}
 }
@@ -260,6 +260,8 @@ func TestCustomToolbarCPlusAlignment(t *testing.T) {
 		settle(tt)
 		strip, _ := tt.AccessByRole(ui.RoleToolbar, "当前工具栏")
 		r := strip.Bounds
+		r.X += toolbarRingSpace
+		r.W -= 2 * toolbarRingSpace
 		checkFirst := func(name string) {
 			t.Helper()
 			b := box(name + "（工具栏预览）")

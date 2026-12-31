@@ -119,7 +119,7 @@ func (p *toolbarPicker) dropTool(d toolbarDrag, gap int) bool {
 
 func (p *toolbarPicker) contentX(at ui.Point) float32 {
 	x, _, _ := p.strip.WindowToLocal(at.X, at.Y)
-	return x + p.scroll.X()
+	return x + p.scroll.X() - toolbarRingSpace
 }
 
 func (p *toolbarPicker) gapAt(at ui.Point) int {
