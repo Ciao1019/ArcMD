@@ -2363,3 +2363,35 @@ func validUTF16Cursor(text string, target int) bool {
 	}
 	return pos == target
 }
+
+func TestReadOnlyStopsNativeComposition(t *testing.T) {
+	e, tt := newTester("A")
+	focus(e, tt)
+	e.SetSelection(1, 1)
+	tt.Frame()
+	tt.Compose("n", 1)
+	if !e.Composing() {
+		t.Fatal("expected a pending composition before locking")
+	}
+
+	e.SetReadOnly(true)
+	tt.Frame()
+	if active, noIME := tt.TextInputActive(); !active || !noIME {
+		t.Fatalf("locked editor should receive keys without starting a composition: active=%v noIME=%v", active, noIME)
+	}
+	tt.Compose("x", 1)
+	if e.Composing() || e.Doc.PlainText() != "A" {
+		t.Fatal("locked editor retained provisional text")
+	}
+
+	e.SetReadOnly(false)
+	tt.Frame()
+	tt.Compose("i", 1)
+	if !e.Composing() || e.Doc.PlainText() != "Ai" {
+		t.Fatal("unlocking should start a fresh composition", e.Doc.PlainText())
+	}
+	tt.Type("i")
+	if e.Text() != "Ai" || e.Composing() {
+		t.Fatal("unexpected text after commit", e.Text())
+	}
+}
