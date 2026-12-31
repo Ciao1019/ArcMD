@@ -1,0 +1,340 @@
+package app
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
+	"github.com/egoist/mygo/ui"
+)
+
+func clearTelemetryEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("ARCMD_TELEMETRY", "")
+	t.Setenv("DO_NOT_TRACK", "")
+	t.Setenv("CI", "")
+	t.Setenv("ARCMD_HOME", "")
+	t.Setenv("ARCMD_TELEMETRY_URL", "")
+}
+
+type recordedReq struct {
+	Path string
+	Body []byte
+}
+
+func newTelemetryMockServer(t *testing.T) (*httptest.Server, *sync.Mutex, *[]recordedReq) {
+	t.Helper()
+	var mu sync.Mutex
+	var reqs []recordedReq
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		reqs = append(reqs, recordedReq{Path: r.URL.Path, Body: body})
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &mu, &reqs
+}
+
+func TestTelemetryDefaultsAndNoTourPrompt(t *testing.T) {
+	clearTelemetryEnv(t)
+	a, tt := newTestApp(t)
+
+	if !a.telemetryEnabled() {
+		t.Fatal("expected usage telemetry enabled by default")
+	}
+	if !a.crashReportsEnabled() {
+		t.Fatal("expected crash reporting enabled by default")
+	}
+	if !a.autoCheckUpdatesEnabled() {
+		t.Fatal("expected auto check updates enabled by default")
+	}
+
+	// First-run tour must not show any telemetry checkbox or consent prompt.
+	a.startTour()
+	settle(tt)
+	for _, forbidden := range []string{"发送匿名使用统计", "发送崩溃报告", "遥测"} {
+		if tt.HasText(forbidden) {
+			t.Fatalf("tour unexpectedly contains telemetry prompt text %q", forbidden)
+		}
+	}
+}
+
+func TestTelemetrySettingsTogglesAndPreviewMatchesUpload(t *testing.T) {
+	clearTelemetryEnv(t)
+	srv, mu, reqs := newTelemetryMockServer(t)
+
+	a, tt := newTestApp(t)
+	a.telemetry.testOpts = func(opts *telemetry.Options) {
+		opts.BaseURL = srv.URL
+		opts.Client = srv.Client()
+		opts.AllowInTests = true
+		opts.IsDevBuild = false
+	}
+	a.initTelemetry(false)
+
+	// Trigger a few features to verify instrumentation lands in both preview and upload.
+	a.toggleFocus()
+	a.toggleFocus()
+	a.toggleSource()
+	a.toggleSource()
+	a.openPalette()
+	a.palette.open = false
+	a.modelChanged()
+
+	// Open Settings → General and scroll to Privacy & Telemetry.
+	a.openSettings(tabGeneral)
+	settle(tt)
+	tt.Scroll(ui.Point{X: 600, Y: 420}, 0, 2400)
+	settle(tt)
+
+	for _, label := range []string{"自动检查更新", "隐私与统计", "发送匿名使用统计", "发送崩溃报告", "查看待上报数据…"} {
+		if !tt.HasText(label) {
+			t.Fatalf("missing expected settings text %q in %v", label, tt.Texts())
+		}
+	}
+
+	// Click "查看待上报数据…" to open the preview modal.
+	if err := tt.Click("查看待上报数据…"); err != nil {
+		t.Fatalf("click inspect preview: %v", err)
+	}
+	settle(tt)
+	if !a.telemetry.previewOpen {
+		t.Fatal("expected telemetry preview modal to open")
+	}
+	previewRaw := a.telemetry.previewJSON
+	if !strings.Contains(previewRaw, `"workspace.focus_mode"`) {
+		t.Fatalf("expected preview JSON to contain workspace.focus_mode, got:\n%s", previewRaw)
+	}
+	if !strings.Contains(previewRaw, `"doc.source_mode": "1"`) {
+		t.Fatalf("expected toggling source mode on+off to count once (\"1\"), got:\n%s", previewRaw)
+	}
+
+	// Flush usage and verify the uploaded JSON matches preview byte-for-byte after normalizing indentation.
+	a.flushTelemetry(true)
+	mu.Lock()
+	var usageBody []byte
+	for _, r := range *reqs {
+		if r.Path == "/api/v1/usage" {
+			usageBody = r.Body
+			break
+		}
+	}
+	mu.Unlock()
+	if len(usageBody) == 0 {
+		t.Fatal("expected /api/v1/usage upload request")
+	}
+	var previewObj, wireObj map[string]any
+	if err := json.Unmarshal([]byte(previewRaw), &previewObj); err != nil {
+		t.Fatalf("unmarshal preview: %v", err)
+	}
+	if err := json.Unmarshal(usageBody, &wireObj); err != nil {
+		t.Fatalf("unmarshal wire body: %v", err)
+	}
+	previewCompact, _ := json.Marshal(previewObj)
+	wireCompact, _ := json.Marshal(wireObj)
+	if string(previewCompact) != string(wireCompact) {
+		t.Fatalf("preview JSON differs from uploaded wire JSON:\npreview: %s\nwire:    %s", previewCompact, wireCompact)
+	}
+
+	// Escape closes preview modal without closing Settings underneath.
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	if a.telemetry.previewOpen {
+		t.Fatal("expected Escape to close telemetry preview modal")
+	}
+	if !a.settingsOpen {
+		t.Fatal("expected Settings to stay open when preview closes")
+	}
+}
+
+func TestTelemetryDisableWipesIDAndOptoutMatrix(t *testing.T) {
+	clearTelemetryEnv(t)
+
+	// Case 1: disable usage first, then disable auto_check → only 1 optout ("usage"), NOT auto_check.
+	t.Run("usage off then auto_check off", func(t *testing.T) {
+		srv, mu, reqs := newTelemetryMockServer(t)
+		a, _ := newTestApp(t)
+		a.telemetry.testOpts = func(opts *telemetry.Options) {
+			opts.BaseURL = srv.URL
+			opts.Client = srv.Client()
+			opts.AllowInTests = true
+			opts.IsDevBuild = false
+		}
+		a.initTelemetry(false)
+
+		beforePreview := a.telemetry.rec.PreviewJSON()
+		var beforeDoc struct {
+			InstallID   string `json:"install_id"`
+			InstallKind string `json:"install_kind"`
+		}
+		if err := json.Unmarshal([]byte(beforePreview), &beforeDoc); err != nil {
+			t.Fatalf("unmarshal before: %v", err)
+		}
+		if beforeDoc.InstallID == "" || beforeDoc.InstallKind != telemetry.InstallKindFresh {
+			t.Fatalf("unexpected initial install fields: %+v", beforeDoc)
+		}
+
+		// Disable usage telemetry.
+		a.setTelemetryEnabled(false)
+		if _, err := os.Stat(filepath.Join(a.cfg.ConfigDir, "telemetry.json")); !os.IsNotExist(err) {
+			t.Fatalf("expected telemetry.json deleted immediately on disable, stat err=%v", err)
+		}
+
+		// Disable auto_check while usage is already off → must NOT send auto_check optout.
+		a.toggleAutoCheckUpdate()
+
+		mu.Lock()
+		var optouts []string
+		for _, r := range *reqs {
+			if r.Path == "/api/v1/optout" {
+				var p struct {
+					Toggle string `json:"toggle"`
+				}
+				_ = json.Unmarshal(r.Body, &p)
+				optouts = append(optouts, p.Toggle)
+			}
+		}
+		mu.Unlock()
+		if len(optouts) != 1 || optouts[0] != telemetry.OptoutToggleUsage {
+			t.Fatalf("expected exactly [usage] optout, got %v", optouts)
+		}
+
+		// Re-enabling usage must rotate install_id and mark install_kind="existing".
+		a.setTelemetryEnabled(true)
+		afterPreview := a.telemetry.rec.PreviewJSON()
+		var afterDoc struct {
+			InstallID   string `json:"install_id"`
+			InstallKind string `json:"install_kind"`
+		}
+		if err := json.Unmarshal([]byte(afterPreview), &afterDoc); err != nil {
+			t.Fatalf("unmarshal after: %v", err)
+		}
+		if afterDoc.InstallID == "" || afterDoc.InstallID == beforeDoc.InstallID {
+			t.Fatalf("expected rotated install_id on re-enable; before=%q after=%q", beforeDoc.InstallID, afterDoc.InstallID)
+		}
+		if afterDoc.InstallKind != telemetry.InstallKindExisting {
+			t.Fatalf("expected install_kind=existing after re-enable, got %q", afterDoc.InstallKind)
+		}
+	})
+
+	// Case 2: disable auto_check first (while usage is on), then disable usage → sends both once.
+	t.Run("auto_check off then usage off", func(t *testing.T) {
+		srv, mu, reqs := newTelemetryMockServer(t)
+		a, _ := newTestApp(t)
+		a.telemetry.testOpts = func(opts *telemetry.Options) {
+			opts.BaseURL = srv.URL
+			opts.Client = srv.Client()
+			opts.AllowInTests = true
+			opts.IsDevBuild = false
+		}
+		a.initTelemetry(false)
+
+		a.toggleAutoCheckUpdate()
+		a.setTelemetryEnabled(false)
+		// Toggling back on and off again must NOT duplicate optout.
+		a.setTelemetryEnabled(true)
+		a.setTelemetryEnabled(false)
+
+		mu.Lock()
+		var optouts []string
+		for _, r := range *reqs {
+			if r.Path == "/api/v1/optout" {
+				var p struct {
+					Toggle string `json:"toggle"`
+				}
+				_ = json.Unmarshal(r.Body, &p)
+				optouts = append(optouts, p.Toggle)
+			}
+		}
+		mu.Unlock()
+		if len(optouts) != 2 || optouts[0] != telemetry.OptoutToggleAutoCheck || optouts[1] != telemetry.OptoutToggleUsage {
+			t.Fatalf("expected [auto_check usage] optouts, got %v", optouts)
+		}
+	})
+}
+
+func TestTelemetryDisableCrashWipesSessionAndPending(t *testing.T) {
+	clearTelemetryEnv(t)
+	a, _ := newTestApp(t)
+	a.recordCrashOp(telemetry.OpOpenSettings)
+
+	sessionPath := filepath.Join(a.cfg.ConfigDir, "crash-session.jsonl")
+	if _, err := os.Stat(sessionPath); err != nil {
+		t.Fatalf("expected crash-session.jsonl to exist before disable: %v", err)
+	}
+
+	a.setCrashReportsEnabled(false)
+	if _, err := os.Stat(sessionPath); !os.IsNotExist(err) {
+		t.Fatalf("expected crash-session.jsonl deleted on disable, err=%v", err)
+	}
+	if !a.prefs.CrashReportDisabled {
+		t.Fatal("expected CrashReportDisabled persisted in prefs")
+	}
+}
+
+func TestTelemetryTickTriggersFirstFlushAfter15s(t *testing.T) {
+	clearTelemetryEnv(t)
+	srv, mu, reqs := newTelemetryMockServer(t)
+	a, tt := newTestApp(t)
+	a.telemetry.testOpts = func(opts *telemetry.Options) {
+		opts.BaseURL = srv.URL
+		opts.Client = srv.Client()
+		opts.AllowInTests = true
+		opts.IsDevBuild = false
+	}
+	a.initTelemetry(false)
+	a.telemetry.firstFlushed = false
+	a.telemetry.nextFlush = time.Time{}
+	a.modelChanged()
+	settle(tt)
+
+	tt.Advance(16 * time.Second)
+	settle(tt)
+
+	mu.Lock()
+	found := false
+	for _, r := range *reqs {
+		if r.Path == "/api/v1/usage" {
+			found = true
+			break
+		}
+	}
+	mu.Unlock()
+	if !found {
+		t.Fatal("expected /api/v1/usage flush after 15s tick")
+	}
+}
+
+func TestTelemetrySettingsSnapshot(t *testing.T) {
+	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render telemetry settings and preview snapshots")
+	clearTelemetryEnv(t)
+	for _, tc := range []struct {
+		name string
+		dark bool
+	}{
+		{"light", false},
+		{"dark", true},
+	} {
+		a, tt := colorsMain(t, followsDesktop, tc.dark)
+		a.openSettings(tabGeneral)
+		settle(tt)
+		tt.Scroll(ui.Point{X: 760, Y: 500}, 0, 2400)
+		settle(tt)
+		writePNG(t, filepath.Join(dir, "telemetry-settings-"+tc.name+".png"), tt.Image())
+
+		a.openTelemetryPreview()
+		settle(tt)
+		writePNG(t, filepath.Join(dir, "telemetry-preview-"+tc.name+".png"), tt.Image())
+		tt.Close()
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -279,6 +280,7 @@ func (a *App) toggleFocus() {
 		}
 		a.clearLibraryState()
 		a.focus = true
+		a.telemetryInc(telemetry.FeatWorkspaceFocusMode)
 	} else {
 		a.focus = false
 	}

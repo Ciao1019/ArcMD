@@ -37,6 +37,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/templates"
 	"github.com/Ciao1019/ArcMD/internal/trashbin"
 	"github.com/Ciao1019/ArcMD/internal/uistate"
@@ -420,6 +421,8 @@ type App struct {
 	trashFileResult func(path string) (string, error)
 	// updates are the software updates (update.go).
 	updates updateState
+	// telemetry aggregates anonymous usage, active pings, and crash reports (telemetry.go).
+	telemetry telemetryState
 	// tour introduces the sidebar on the first run (tour.go).
 	tour tour
 
@@ -669,6 +672,8 @@ func New(cfg Config) (*App, error) {
 	}
 	a.applyLanguage()
 	a.loadImportedFonts()
+	_, spacesStatErr := os.Stat(filepath.Join(cfg.ConfigDir, "spaces.json"))
+	hadSpacesFile := spacesStatErr == nil
 	st, err := a.store.Load()
 	if err != nil {
 		return nil, err
@@ -703,6 +708,7 @@ func New(cfg Config) (*App, error) {
 	a.initPlugins()
 	a.reloadPlugins()
 	a.syncTree()
+	a.initTelemetry(hadSpacesFile)
 	if !cfg.Phone {
 		a.syncGitSpace()
 	}
@@ -864,6 +870,7 @@ func (a *App) Run() error {
 	}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
+		a.saveTelemetryOnQuit()
 	})
 	mygo.App.OnQuitCanceled(func() {
 		a.quitting = false
@@ -981,6 +988,7 @@ func (a *App) Run() error {
 		}))
 		a.watchFiles = a.watchFolder
 		a.updates.svc, a.updates.async = mygoUpdates{}, true
+		a.telemetry.async = true
 		a.win = newAppWindow(mygo.WindowOptions{
 			Title:                "ArcMD",
 			Width:                1240,
@@ -1170,6 +1178,7 @@ func (a *App) closeMain(w mainWindow, goos string) bool {
 	a.closePlugins()
 	a.pluginRunState(cloudSyncPluginID).busy = false // that cuts off a sync
 	a.tellSettled()
+	a.saveTelemetryOnQuit()
 	a.destroyTray()
 	return true
 }
@@ -1351,6 +1360,7 @@ func (a *App) saveCurrent() bool {
 		}
 		return false
 	}
+	a.telemetryInspectSavedDoc(a.doc)
 	if a.doc.isMDZ() {
 		if full, err := resolveFile(a.doc.space, a.doc.rel); err == nil {
 			a.markSelfWrite(full)
@@ -1595,6 +1605,7 @@ func (a *App) open(rel string) { a.openIn(a.state.ActiveSpace(), rel) }
 func (a *App) openFavorite(f space.Favorite) {
 	if sp := a.state.Get(f.Space); sp != nil && a.canEnter(sp) {
 		a.clearPicks("")
+		a.telemetryInc(telemetry.FeatWorkspaceFavoriteOpen)
 		a.openIn(sp, f.Path)
 	}
 }
@@ -1829,6 +1840,9 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 		// The backlinks below the document read the index.
 		a.refreshSearch()
 	}
+	if a.doc != nil && a.doc != prev {
+		a.telemetryRecordDocOpen(a.doc)
+	}
 	if !active {
 		then(a.doc)
 		return true // a favorite of another space leaves that space as it was
@@ -1990,6 +2004,10 @@ func (a *App) toggleSource() {
 	}
 	a.leaveCover(a.doc)
 	a.doc.toggleMode()
+	a.recordCrashOp(telemetry.OpToggleSourceMode)
+	if a.doc.source {
+		a.telemetryInc(telemetry.FeatSourceMode)
+	}
 	a.modelChanged()
 }
 
@@ -2039,6 +2057,7 @@ func (a *App) newDocAt(dir string, index int) {
 		a.notify("新建文档失败。%v", err)
 		return
 	}
+	a.telemetryInc(telemetry.FeatMarkdownCreate)
 	if dir != "" {
 		sp.SetExpanded(dir, true)
 	}
@@ -2546,6 +2565,7 @@ func (a *App) switchSpaceOnly(id string) bool {
 	a.pager.swipe = 0
 	a.pagerSettle(a.spaceIndex(id), from)
 	delete(a.pageTrees, id) // the active space reads its own
+	a.recordCrashOp(telemetry.OpSwitchSpace)
 	return true
 }
 

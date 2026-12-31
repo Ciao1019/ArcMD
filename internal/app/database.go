@@ -18,6 +18,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/trashbin"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -2786,6 +2787,7 @@ func (a *App) importCSVFromPath(sp *space.Space, dir, csvPath string, intoDoc *d
 		a.refreshOpenDatabases(sp.ID)
 		a.refreshTree()
 		a.refreshSearch()
+		a.telemetryInc(telemetry.FeatDBImport)
 		a.notify(fmt.Sprintf(i18n.T("已导入 %d 条记录"), res.CreatedRecords))
 		return intoDoc.rel, res, nil
 	}
@@ -2796,6 +2798,7 @@ func (a *App) importCSVFromPath(sp *space.Space, dir, csvPath string, intoDoc *d
 		a.notify("导入 CSV 失败。%v", err)
 		return "", res, err
 	}
+	a.telemetryInc(telemetry.FeatDBImport)
 	a.invalidatePageDBCache(sp.ID)
 	a.refreshTree()
 	a.refreshSearch()
@@ -2827,6 +2830,7 @@ func (a *App) importNotionFromPath(sp *space.Space, dir, srcPath string) (databa
 		a.notify("导入 Notion 失败。%v", err)
 		return res, err
 	}
+	a.telemetryInc(telemetry.FeatDBImport)
 	a.invalidatePageDBCache(sp.ID)
 	a.refreshTree()
 	a.refreshSearch()

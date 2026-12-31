@@ -226,6 +226,13 @@ type Prefs struct {
 	// a check finds one. When false (default), ArcMD notifies the user first
 	// and downloads only after they confirm in the update dialog.
 	AutoDownloadUpdate bool `json:"autoDownloadUpdate,omitempty"`
+	// NoAutoCheckUpdate stops automatic background update checks and the
+	// associated ID-less active ping. Manual checks still work.
+	NoAutoCheckUpdate bool `json:"noAutoCheckUpdate,omitempty"`
+	// TelemetryDisabled disables anonymous usage statistics (default enabled).
+	TelemetryDisabled bool `json:"telemetryDisabled,omitempty"`
+	// CrashReportDisabled disables sanitized Go crash reporting (default enabled).
+	CrashReportDisabled bool `json:"crashReportDisabled,omitempty"`
 	// AutoUpdatePlugins checks the official plugin catalog in the background
 	// and automatically installs newer versions of installed plugins that do
 	// not request additional permissions.
