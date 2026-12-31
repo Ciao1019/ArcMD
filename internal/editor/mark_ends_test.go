@@ -149,8 +149,9 @@ func TestKeycapEmojiInEveryStyle(t *testing.T) {
 			return len(l.GlyphRuns(ui.TextInputRange{End: document.Len(keycap)}))
 		}
 		inMap, _, _ := mapCodeLayout(keycap, language, page, 400)
+		inAnswer := textlayout.ShapeRichText(CodeSpansFor(language, keycap, page), mygostyle.Of(mygostyle.Font("monospace"), mygostyle.FontSize(12.5)), 0)
 		regular := glyphs(e.rows[0].layout.TextLayout)
-		for name, l := range map[string]*textlayout.TextLayout{"a code block": e.rows[1].layout.TextLayout, "the front matter": e.header.fmLayout, "code in the mind map": inMap} {
+		for name, l := range map[string]*textlayout.TextLayout{"a code block": e.rows[1].layout.TextLayout, "the front matter": e.header.fmLayout, "code in the mind map": inMap, "code in an answer of the assistant": inAnswer} {
 			if shown := glyphs(l); shown != regular {
 				t.Errorf("%s is %d glyphs in %s (%q), and %d in regular text", keycap, shown, name, language, regular)
 			}
