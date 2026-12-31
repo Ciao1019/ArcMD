@@ -564,6 +564,9 @@ func (a *App) reread(d *document, text string) bool {
 		keepIDs(next.Blocks, d.ed.Committed().Blocks)
 		d.lineEnding = editor.DetectLineEnding(text)
 	}
+	if title := docTitle(next); title != docTitle(d.committedForRead()) {
+		d.namedFor = title // The other program gave it that, and the file its name.
+	}
 	d.diskText = text
 	loadDocument(d.ed, next, d.initLazyBaseline)
 	if d.source {
@@ -581,7 +584,6 @@ func (a *App) reread(d *document, text string) bool {
 	d.saveErr, d.failedVersion = nil, 0
 	d.conflict, d.missing, d.diskNow, d.unkept, d.unkeptOf = false, false, "", "", ""
 	d.historyStarted = false
-	d.named, d.namedFor, d.nameAgain = "", "", time.Time{}
 	d.marks = docMarks{}
 	a.search.writeSeq++
 	d.savedSeq = a.search.writeSeq

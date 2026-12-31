@@ -3,7 +3,9 @@ package app
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"math/rand/v2"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,6 +96,96 @@ func TestTypingGoesOnWhereItWasAfterAReload(t *testing.T) {
 	}
 }
 
+// Where nobody tells that a file changed, ⌘R has the document read it. The user goes
+// on writing there too, also in the middle of a word, and undo stops at what the file
+// said.
+func TestTypingGoesOnWhereItWasAfterReadingAgain(t *testing.T) {
+	const rel = "读书会.md"
+	want := strings.Replace(readingClubLater, "这个月读", "这个月读世界", 1)
+	for _, view := range readingClubViews {
+		for _, composing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, composing %v", view.name, composing), func(t *testing.T) {
+				a, tt := newTestApp(t)
+				view.open(t, a, tt, rel)
+				tt.Type("读")
+				settle(tt)
+				saveSettle(tt)
+				told := 0
+				t.Cleanup(editor.StubIMEDismissal(func() { told++ }))
+				if composing {
+					tt.Compose("shi'jie", 3)
+				}
+				input := tt.TextInputState().Client
+				writeElsewhere(t, a, rel, readingClubLater)
+				tt.Key(ui.Cmd, ui.KeyR)
+				settle(tt)
+				if tt.TextInputState().Client != input || told != 0 {
+					t.Errorf("the input method was interrupted, and told to stop %d times", told)
+				}
+				tt.Type("世界")
+				settle(tt)
+				saveSettle(tt)
+				if got := mustRead(t, root(a), rel); got != want {
+					t.Errorf("the file is\n%s\nwant\n%s", got, want)
+				}
+				for range 3 {
+					tt.Key(ui.Cmd, ui.KeyZ)
+					settle(tt)
+				}
+				saveSettle(tt)
+				if got := mustRead(t, root(a), rel); got != readingClubLater {
+					t.Errorf("undone, the file is\n%s", got)
+				}
+			})
+		}
+	}
+}
+
+// ⌘R has the page read its pictures again, too, also beside the source.
+func TestReadingAgainShowsTheNewPicture(t *testing.T) {
+	const rel = "相册.md"
+	red, green := color.RGBA{200, 30, 30, 255}, color.RGBA{30, 160, 60, 255}
+	for _, split := range []bool{false, true} {
+		t.Run(fmt.Sprintf("split %v", split), func(t *testing.T) {
+			a, tt := newTestApp(t)
+			draw := func(c color.RGBA) {
+				if err := os.WriteFile(filepath.Join(root(a), "图.png"), encodeSolidPNG(t, 200, 80, c), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			shows := func(c color.RGBA) (n int) {
+				img := tt.Image()
+				for y := range img.Rect.Dy() {
+					for x := range img.Rect.Dx() {
+						if img.RGBAAt(x, y) == c {
+							n++
+						}
+					}
+				}
+				return n
+			}
+			draw(red)
+			writePage(t, a, rel, "# 相册\n\n![](图.png)\n\n一张图。\n")
+			a.open(rel)
+			if split {
+				a.toggleSource()
+				a.toggleSourceSplit(a.doc)
+			}
+			settle(tt)
+			if n := shows(red); n < 10000 {
+				t.Fatalf("%d pixels of the picture", n)
+			}
+			draw(green)
+			writeElsewhere(t, a, rel, "# 相册\n\n![](图.png)\n\n换了一张图。\n")
+			tt.Key(ui.Cmd, ui.KeyR)
+			settle(tt)
+			if old, now := shows(red), shows(green); old > 0 || now < 10000 {
+				t.Errorf("%d pixels of the old picture, and %d of the new", old, now)
+			}
+		})
+	}
+}
+
 // besideSource opens the reading club's page beside its source, with the caret
 // on the page behind the text of a paragraph.
 func besideSource(t *testing.T, a *App, tt *ui.Tester, rel, text string) {
@@ -141,14 +233,15 @@ func TestTypingGoesOnWhereItWasAfterAnAgentWrote(t *testing.T) {
 	}
 }
 
-// A document that stays open behind another one takes what is written there. Shown
-// again, it has the caret in the words it stood in.
+// A document that stays open behind another one takes what is written there, also
+// when nobody noticed that its file changed. Shown again, it has the caret in the
+// words it stood in.
 func TestTypingGoesOnWhereItWasOnceTheDocumentIsBack(t *testing.T) {
 	const rel = "读书会.md"
 	want := strings.Replace(readingClubLater, "这个月读", "这个月读XYZ", 1)
 	for _, view := range readingClubViews {
-		for _, agent := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s, agent %v", view.name, agent), func(t *testing.T) {
+		for _, writes := range []string{"an agent", "a program", "a program, unnoticed"} {
+			t.Run(fmt.Sprintf("%s, %s", view.name, writes), func(t *testing.T) {
 				a, tt := newTestApp(t)
 				a.state.Favorites = nil
 				sp, other := a.state.ActiveSpace(), a.doc.rel
@@ -160,13 +253,16 @@ func TestTypingGoesOnWhereItWasOnceTheDocumentIsBack(t *testing.T) {
 				d := a.doc
 				a.open(other)
 				settle(tt)
-				if agent {
+				switch writes {
+				case "an agent":
 					if err := a.commitMarkdownForControl(sp, rel, readingClubLater); err != nil {
 						t.Fatal(err)
 					}
 					settle(tt)
-				} else {
+				case "a program":
 					writtenElsewhere(t, a, tt, rel, readingClubLater)
+				default:
+					writeElsewhere(t, a, rel, readingClubLater)
 				}
 				a.open(rel)
 				settle(tt)
@@ -249,6 +345,67 @@ func TestUndoStopsAtWhatAnotherProgramWrote(t *testing.T) {
 				saveSettle(tt)
 				if got, want := mustRead(t, root(a), rel), strings.Replace(readingClubLater, "这个月读", "这个月读字", 1); got != want {
 					t.Errorf("the word is not back:\n%s", got)
+				}
+			})
+		}
+	}
+}
+
+// What an agent, or another program, wrote is in the source by the next frame. What
+// the user does before that is done to it all the same, and undo takes back that and
+// nothing else.
+func TestEditingBeforeTheNextFrameKeepsWhatOthersWrote(t *testing.T) {
+	const rel = "读书会.md"
+	for _, tc := range []struct {
+		name     string
+		view     int // of readingClubViews
+		do       func(tt *ui.Tester)
+		old, now string
+	}{
+		{"typed", 1, func(tt *ui.Tester) { tt.Type("XYZ") }, "这个月读", "这个月读XYZ"},
+		{"typed beside the page", 2, func(tt *ui.Tester) { tt.Type("XYZ") }, "这个月读", "这个月读XYZ"},
+		{"typed on the page beside it", 3, func(tt *ui.Tester) { tt.Type("XYZ") }, "这个月读", "这个月读XYZ"},
+		{"composed", 1, func(tt *ui.Tester) { tt.Compose("shi'jie", 7); tt.Type("世界") }, "这个月读", "这个月读世界"},
+		{"deleted", 1, func(tt *ui.Tester) { tt.Key(0, ui.KeyBackspace) }, "这个月读", "这个月"},
+		{"indented", 1, func(tt *ui.Tester) { tt.Key(0, ui.KeyTab) }, "这个月读", "这个月读  "},
+		{"line up", 1, func(tt *ui.Tester) { tt.Key(ui.Alt, ui.KeyUp) }, "\n这个月读", "这个月读\n"},
+		{"line down", 1, func(tt *ui.Tester) { tt.Key(ui.Alt, ui.KeyDown) }, "这个月读\n", "\n这个月读"},
+	} {
+		for _, agent := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, agent %v", tc.name, agent), func(t *testing.T) {
+				a, tt := newTestApp(t)
+				readingClubViews[tc.view].open(t, a, tt, rel)
+				tt.Type("读")
+				settle(tt)
+				saveSettle(tt)
+				if agent {
+					if err := a.commitMarkdownForControl(a.state.ActiveSpace(), rel, readingClubLater); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					writeElsewhere(t, a, rel, readingClubLater)
+					a.filesChanged(a.state.ActiveSpace().ID, []mygo.FileEvent{written(rel)})
+				}
+				tc.do(tt)
+				settle(tt)
+				saveSettle(tt)
+				if got, want := mustRead(t, root(a), rel), strings.Replace(readingClubLater, tc.old, tc.now, 1); got != want {
+					t.Fatalf("the file is\n%s\nwant\n%s", got, want)
+				}
+				d := a.doc
+				caretInSource(t, a, d, "这个月") // where the undo is asked for
+				d.sourceFocusPending, d.sourceActiveSide = true, sourceSideCode
+				settle(tt)
+				for i := range 3 { // more often than the user did something
+					tt.Key(ui.Cmd, ui.KeyZ)
+					settle(tt)
+					saveSettle(tt)
+					if got := mustRead(t, root(a), rel); got != readingClubLater {
+						t.Fatalf("undone %d times, the file is\n%s", i+1, got)
+					}
+					if agent {
+						break // what an agent wrote can be undone as well
+					}
 				}
 			})
 		}
@@ -355,11 +512,10 @@ func placesShown(d *document) (source, page shownPlace) {
 	return source, page
 }
 
-// What is read in the source, and on the page beside it, stays where it is while
-// another program adds to the document above, wherever the caret is, and in every
-// frame.
-func TestSourceStaysInPlace(t *testing.T) {
-	const rel = "长.md"
+// longSource opens the source of a long document, beside its page when split, with
+// the caret in the middle and scrolled there, or away from it.
+func longSource(t *testing.T, a *App, tt *ui.Tester, rel string, split, away bool) *document {
+	t.Helper()
 	var b strings.Builder
 	b.WriteString("# 长文档\n\n- 第一条\n\n")
 	for i := range 100 { // of one row and of many, and only those shown are measured
@@ -368,25 +524,34 @@ func TestSourceStaysInPlace(t *testing.T) {
 	text := b.String()
 	before, _, _ := strings.Cut(text, "第 50 段")
 	caret := utf8.RuneCountInString(before)
+	d := openSource(t, a, tt, rel, text)
+	if split {
+		a.toggleSourceSplit(d)
+	}
+	settle(tt)
+	d.previewCaret, d.previewCaretPending, d.previewScrollCenterPending = caret, true, true
+	d.sourceCaret, d.sourceSelStart, d.sourceSelEnd = caret, caret, caret
+	a.modelChanged()
+	settle(tt)
+	if away {
+		d.sourceScrollLeader = sourceScrollCode
+		d.previewScroll.SetY(1200)
+		settle(tt)
+	}
+	return d
+}
+
+// What is read in the source, and on the page beside it, stays where it is while
+// another program adds to the document above, wherever the caret is, and in every
+// frame.
+func TestSourceStaysInPlace(t *testing.T) {
+	const rel = "长.md"
 	for _, agent := range []bool{true, false} {
 		for _, split := range []bool{false, true} {
 			for _, away := range []bool{false, true} {
 				t.Run(fmt.Sprintf("agent %v, split %v, caret away %v", agent, split, away), func(t *testing.T) {
 					a, tt := newTestApp(t)
-					d := openSource(t, a, tt, rel, text)
-					if split {
-						a.toggleSourceSplit(d)
-					}
-					settle(tt)
-					d.previewCaret, d.previewCaretPending, d.previewScrollCenterPending = caret, true, true
-					d.sourceCaret, d.sourceSelStart, d.sourceSelEnd = caret, caret, caret
-					a.modelChanged()
-					settle(tt)
-					if away {
-						d.sourceScrollLeader = sourceScrollCode
-						d.previewScroll.SetY(1200)
-						settle(tt)
-					}
+					longSource(t, a, tt, rel, split, away)
 					source, page := placesShown(a.doc)
 					for range 2 {
 						now := strings.Replace(a.doc.preview, "- 第一条\n", "- 第一条\n- 又一条\n", 1)
@@ -408,6 +573,52 @@ func TestSourceStaysInPlace(t *testing.T) {
 						if s, p := placesShown(a.doc); !s.same(source) || !p.same(page) {
 							t.Errorf("shows %+v and %+v, not %+v and %+v", s, p, source, page)
 						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// Another document is read meanwhile. Back in the source, and on the page beside it,
+// is what was read there, wherever the caret is, and whoever wrote in it by then. The
+// source has it in the first frame.
+func TestSourceIsWhereItWasLeft(t *testing.T) {
+	const rel = "长.md"
+	for _, writes := range []string{"nobody", "an agent", "a program"} {
+		for _, split := range []bool{false, true} {
+			for _, away := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s wrote, split %v, caret away %v", writes, split, away), func(t *testing.T) {
+					a, tt := newTestApp(t)
+					a.state.Favorites = nil
+					sp, other := a.state.ActiveSpace(), a.doc.rel
+					d := longSource(t, a, tt, rel, split, away)
+					a.togglePin(sp, rel) // which keeps it open
+					settle(tt)
+					source, page := placesShown(d)
+					a.open(other)
+					settle(tt)
+					now := strings.Replace(d.preview, "- 第一条\n", "- 第一条\n- 又一条\n", 1)
+					switch writes {
+					case "an agent":
+						if err := a.commitMarkdownForControl(sp, rel, now); err != nil {
+							t.Fatal(err)
+						}
+						settle(tt)
+					case "a program":
+						writtenElsewhere(t, a, tt, rel, now)
+					}
+					a.open(rel)
+					tt.Frame()
+					code, _ := tt.Find("Markdown 源码视口")
+					shown := image.Rect(int(code.X), int(code.Y), int(code.X+code.W), int(code.Y+code.H))
+					first := tt.Image().SubImage(shown).(*image.RGBA)
+					settle(tt)
+					if s, p := placesShown(d); a.doc != d || !s.same(source) || !p.same(page) {
+						t.Errorf("shows %+v and %+v, not %+v and %+v", s, p, source, page)
+					}
+					if r := movedIn(first, tt.Image()); !r.Empty() {
+						t.Errorf("the first frame shows %v elsewhere", r)
 					}
 				})
 			}

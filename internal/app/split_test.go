@@ -469,7 +469,8 @@ func TestSplitClosePinnedAndBackgroundReload(t *testing.T) {
 	if a.split != nil || a.isOpen(sp, "Left.arcmd") {
 		t.Fatal("close pinned left cached editor open")
 	}
-	// Reopening a file held by another space's group shares its reloaded editor.
+	// Reopening a file held by another space's group shares its editor, which
+	// shows what the file says by then.
 	a.openSplit(sp, "Left.arcmd", false, false)
 	original := a.doc
 	other := a.state.Add("Other", t.TempDir())
@@ -481,8 +482,11 @@ func TestSplitClosePinnedAndBackgroundReload(t *testing.T) {
 		t.Fatal("open")
 	}
 	group := a.session(sp.ID).split
-	if a.doc == original || group.panes[1].doc != a.doc {
+	if a.doc != original || group.panes[1].doc != a.doc {
 		t.Fatal("reload created two document instances")
+	}
+	if got := a.doc.text(); !strings.Contains(got, "Changed externally") {
+		t.Fatalf("it still shows %q", got)
 	}
 }
 

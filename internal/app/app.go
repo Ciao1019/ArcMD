@@ -1742,7 +1742,7 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 		}
 	}
 	if resident := a.residentDocument(sp.ID, rel); resident != nil {
-		if !resident.hasUnsavedChanges() && resident.diskText != text {
+		if !resident.hasUnsavedChanges() && resident.diskText != text && !a.reread(resident, text) {
 			replacement := a.openDoc(sp, rel, text, resident.source)
 			if resident.isPDF() && replacement.isPDF() {
 				zoom, fit := resident.pdf.ViewState()
@@ -1944,6 +1944,9 @@ func (a *App) reload() {
 		a.useDisk()
 		return
 	}
+	if a.rereadChanged(a.doc) {
+		return
+	}
 	if !a.doc.missing && !a.confirmLeaveDocs([]*document{a.doc}, a.reload) {
 		return
 	}
@@ -1980,6 +1983,28 @@ func (a *App) reload() {
 	a.replaceReferences(a.doc, next)
 	a.refreshTree()
 	a.refreshSearch()
+}
+
+// rereadChanged reads d again when its file has another text by now and nothing in
+// d waits to be saved. The user stays in it, so there is nothing to finish before.
+// What the page shows of other files is read again too, as in a new editor.
+func (a *App) rereadChanged(d *document) bool {
+	if d.hasUnsavedChanges() {
+		return false
+	}
+	text, err := readDocSource(d.space, d.rel)
+	if err != nil || text == d.diskText || !a.reread(d, text) {
+		return false
+	}
+	a.invalidateResolvedImages()
+	for _, ed := range []*editor.Editor{d.ed, d.sourcePreviewEd} {
+		if ed != nil {
+			ed.EvictBitmaps()
+			ed.RefreshResources()
+		}
+	}
+	a.refreshTree()
+	return true
 }
 
 // toggleSource switches the open document between live preview and source.

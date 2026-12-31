@@ -329,15 +329,21 @@ func (a *App) bindSourceScrollbar(d *document, v *sourceTextViewport) {
 }
 
 func (a *App) bindSourceTextViewport(d *document, field *ui.TextAreaElement, gutter ui.Element, size ui.Reader[ui.Size], metrics *ui.Signal[sourceScrollMetrics]) *ui.FrameLoop {
-	windowSize := ui.Current().Size()
+	windowSize, last := ui.Current().Size(), d.sourceViewportH
+	height := func() float32 {
+		if h := size.Get().Height; h > 0 {
+			return h
+		}
+		if last > 0 {
+			return last
+		}
+		return windowSize.Get().Height
+	}
 	field.Style(
 		s.NoShrink(true), s.MinWidth(0),
-		s.Height(func() float32 {
-			if h := size.Get().Height; h > 0 {
-				return h
-			}
-			return windowSize.Get().Height
-		}),
+		// With Height alone it would not know its width until it paints, and
+		// could not measure its lines before.
+		s.MinHeight(height), s.MaxHeight(height),
 		s.Padding(sourcePadTop, sourcePadRight, sourcePadBottom, sourcePadLeft),
 		s.PaddingBottom(func() float32 { a.watchModel(); return a.sourcePadBottomFor(d) }),
 		// TextArea draws its own thumb inside the text padding, leaving

@@ -653,6 +653,14 @@ func (a *App) sourcePreviewOptions(d *document, width float32) editor.Options {
 // Keep the text area mounted while either pane changes size or position. Its
 // native undo stack, selection and IME session belong to that element.
 func (a *App) sourceWorkspace(d *document, pg editor.Page, width func() float32) {
+	if y := d.previewScroll.Y(); y > 0.5 && d.sourceTop == nil {
+		// It was shown before. What comes now measures the lines anew, and
+		// is to show the same ones, on both sides.
+		d.sourceTop = d.sourcePositionAt(y)
+		if page := d.sourcePreviewEd; page != nil && d.sourceTop != nil {
+			d.keepPreviewPosition(d.capturePreviewPosition(), pageTexts(page))
+		}
+	}
 	stacked := func() bool { return width() < 560 }
 	swapped := func() bool { a.watchModel(); return a.sourceSplitSwapped() }
 	ws := ui.Row().Key("source-split-workspace").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Align(s.Stretch), s.Overflow(s.Clip),
@@ -1162,8 +1170,8 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page, metrics *ui.Signal[s
 					pendingRestore = false
 					return
 				}
-				if d.sourceLines.Count() <= 0 || d.sourceViewportH <= 0 {
-					return
+				if d.sourceLines.Count() <= 0 || size.Peek().Height <= 0 {
+					return // It cannot measure a line before it is laid out.
 				}
 				pendingRestore = false
 				if top != nil {
@@ -1188,13 +1196,28 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page, metrics *ui.Signal[s
 					c.After(0, func() { a.alignSourceToPreview(d) })
 				}
 			}
+			// Before the field paints for the first time, it is laid out and can
+			// measure the lines it is to show, so not even that frame shows others.
+			body.Draw(func(*ui.Painter, ui.Rect) {
+				if !pendingRestore || top == nil {
+					return
+				}
+				d.sourceViewportH = ta.LayoutBounds().H
+				d.sourceLines.Rows(d.cachedSourceCaretLine() - 1) // which the field measures as well
+				d.previewScroll.y = d.sourceLineScrollY(top.line, top.offset)
+				ta.ScrollTo(0, d.previewScroll.y)
+			})
 			ui.Watch(lines.Get, func(l, _ ui.TextLines) {
 				if l.Count() == 0 {
 					return
 				}
 				d.sourceLines = l
 				d.previewScroll.y = l.ScrollY
-				shown.Set(l.At(l.ScrollY - padTop))
+				if pendingRestore && top != nil {
+					shown.Set(top.line) // where the frame that comes scrolls
+				} else {
+					shown.Set(l.At(l.ScrollY - padTop))
+				}
 				colorCaret()
 				metrics.Set(sourceScrollMetrics{l.ScrollY, a.sourceMaxScrollY(d)})
 				gutter.Repaint()
@@ -1269,7 +1292,44 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page, metrics *ui.Signal[s
 					placeCaret()
 				}
 			})
+			// takeRefreshed has the text area show what changed the document
+			// elsewhere. It goes before whatever the user does on top of that, here
+			// or on the page beside it, for undo to take back that alone.
+			takeRefreshed := func() bool {
+				refreshed, again := d.sourceRefreshed, d.sourceReread
+				d.sourceRefreshed, d.sourceReread = false, false
+				was := draft.Peek()
+				if !refreshed || was == d.preview {
+					return false
+				}
+				// A step to undo here too, as it is one of the model's.
+				start, end := ta.TextSelection()
+				if d.sourceCaret == start {
+					start, end = end, start
+				}
+				at, top := d.followSource(was, d.preview, start, end)
+				reread.undo = false
+				ta.ReplaceText(0, utf8.RuneCountInString(was), d.preview)
+				d.preview = draft.Peek()
+				if again {
+					reread.from, reread.to = was, d.preview
+				}
+				ta.SetTextSelection(at[0], at[1])
+				// The caret went with its words, and neither side is to
+				// go to it: the user may read elsewhere.
+				d.sourceSelStart, d.sourceSelEnd, d.sourceCaret = min(at[0], at[1]), max(at[0], at[1]), at[1]
+				d.sourcePreviewLine, _ = lineColAtRune(d.preview, d.sourceCaret)
+				if top != nil {
+					d.sourceLines.Rows(d.sourcePreviewLine - 1) // which the field measures as well
+					d.previewScroll.scrollTo(d.sourceLineScrollY(top.line, top.offset))
+				}
+				return true
+			}
 			ta.ObserveInput(func(ev ui.InputEvent) {
+				switch ev.Kind {
+				case ui.InputKeyDown, ui.InputText, ui.InputCompose, ui.InputCommand:
+					takeRefreshed()
+				}
 				if reread.undo = ev.Kind == ui.InputCommand && ev.Text == "undo" || ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyZ && ev.Mods == ui.Cmd; reread.undo {
 					reread.sel[0], reread.sel[1] = ta.TextSelection()
 				}
@@ -1378,6 +1438,10 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page, metrics *ui.Signal[s
 			})
 
 			ui.Watch(a.watchModel, func(uint64, uint64) {
+				draftSynced := takeRefreshed()
+				if draftSynced {
+					c.After(0, a.modelChanged)
+				}
 				if d.sourceSplit {
 					a.syncPreviewToCode(d)
 				}
@@ -1393,7 +1457,6 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page, metrics *ui.Signal[s
 					}
 				}
 
-				draftSynced := false
 				if d.sourceRichReplacePending {
 					rep := d.sourceRichReplaceText
 					d.sourceRichReplacePending = false
@@ -1401,37 +1464,12 @@ func (a *App) sourceEditorBody(d *document, pg editor.Page, metrics *ui.Signal[s
 					ta.ReplaceText(0, utf8.RuneCountInString(draft.Peek()), rep)
 					d.preview = draft.Peek()
 					d.sourcePreviewText = d.preview
-				} else if was := draft.Peek(); was != d.preview {
-					if d.sourceRefreshed {
-						// A step to undo here too, as it is one of the model's.
-						start, end := ta.TextSelection()
-						if d.sourceCaret == start {
-							start, end = end, start
-						}
-						at, top := d.followSource(was, d.preview, start, end)
-						reread.undo = false
-						ta.ReplaceText(0, utf8.RuneCountInString(was), d.preview)
-						d.preview = draft.Peek()
-						if d.sourceReread {
-							reread.from, reread.to = was, d.preview
-						}
-						ta.SetTextSelection(at[0], at[1])
-						// The caret went with its words, and neither side is to
-						// go to it: the user may read elsewhere.
-						d.sourceSelStart, d.sourceSelEnd, d.sourceCaret = min(at[0], at[1]), max(at[0], at[1]), at[1]
-						d.sourcePreviewLine, _ = lineColAtRune(d.preview, d.sourceCaret)
-						if top != nil {
-							d.sourceLines.Rows(d.sourcePreviewLine - 1) // which the field measures as well
-							d.previewScroll.scrollTo(d.sourceLineScrollY(top.line, top.offset))
-						}
-					} else {
-						draft.Set(d.preview)
-					}
+					draftSynced = false // the caret goes with the page's
+				} else if draft.Peek() != d.preview {
+					draft.Set(d.preview)
 					draftSynced = true
 					c.After(0, a.modelChanged)
 				}
-
-				d.sourceRefreshed, d.sourceReread = false, false
 
 				f := &d.sourceFind
 				if f.open {
