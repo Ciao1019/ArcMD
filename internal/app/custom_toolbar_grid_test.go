@@ -16,8 +16,8 @@ func TestToolbarParagraphGrid(t *testing.T) {
 		width          float32
 	}{
 		{"standard", "zh-Hans", 940},
-		{"four-columns", "zh-Hans", 614},
-		{"three-columns", "zh-Hans", 613},
+		{"four-columns", "zh-Hans", 616},
+		{"three-columns", "zh-Hans", 615},
 		{"two-columns", "zh-Hans", 539},
 		{"compact", "zh-Hans", 540},
 		{"traditional", "zh-Hant", 940},
@@ -51,7 +51,7 @@ func TestToolbarParagraphGrid(t *testing.T) {
 			}
 			if tc.language == "zh-Hans" {
 				cols := 2
-				if tc.width >= 614 {
+				if tc.width >= 616 {
 					cols = 4
 				} else if tc.width >= 540 {
 					cols = 3

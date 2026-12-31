@@ -271,9 +271,10 @@ func (p *toolbarPicker) category(t *ui.Theme, width func() float32, category str
 			if width() < 460 || i18n.English() && category == "排版" && width() < 520 {
 				return 2
 			}
-			// Below a 614 DIP window the six-character numbering label
-			// wraps in the four-column grid with a 7 DIP icon gap.
-			if i18n.English() || category == "排版" && (i18n.Traditional() || width() < 614-toolbarWindowInset) {
+			// Below a 616 DIP window (full 536 DIP modal width), keep formatting
+			// in three columns so the six-character numbering label never wraps
+			// under wider CJK fonts on Windows and Linux.
+			if i18n.English() || category == "排版" && (i18n.Traditional() || width() < 616-toolbarWindowInset) {
 				return 3
 			}
 			return 4
@@ -284,11 +285,11 @@ func (p *toolbarPicker) category(t *ui.Theme, width func() float32, category str
 				}
 				ui.Column().Key("group:"+section.heading).Style(s.Gap(6), s.NoShrink(true)).Children(func() {
 					ui.Text(i18n.T(section.heading)).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(t.TextMuted))
-					// Allow two lines for the longer English numbering label without
-					// changing the size of its tile relative to the other list tools.
+					// Allow two lines for the longer English numbering label across
+					// platform fonts without resizing neighboring list tiles.
 					height := float32(34)
 					if i18n.English() && section.heading == "段落与编号" {
-						height = 42
+						height = 46
 					}
 					for start := 0; start < len(section.actions); start += cols {
 						row := section.actions[start:min(start+cols, len(section.actions))]
@@ -361,7 +362,7 @@ func (p *toolbarPicker) tile(t *ui.Theme, def toolbarItemDef) ui.Element {
 		ink = t.Accent.Mix(t.Text, .60)
 	}
 	tile := ui.Row().Key("catalog:"+def.id).Role(ui.RoleCheckBox).Checked(added).Focusable().Label(label).Description(hint).
-		Style(s.MinWidth(0), s.Padding(4, 6), s.Gap(4), s.Radius(p.app.uiRadius(8)), s.Align(s.Center)).
+		Style(s.MinWidth(0), s.Padding(4, 5), s.Gap(4), s.Radius(p.app.uiRadius(8)), s.Align(s.Center)).
 		Style(s.BorderWidth(1), s.Background(t.Text.Alpha(.035)), s.BorderColor(t.Text.Alpha(.08)), s.Cursor(s.CursorPointer)).
 		Style(s.Hover(s.Background(hoverFill(t))), s.When(added, s.Background(t.Accent.Alpha(.10)), s.BorderColor(t.Accent.Alpha(.32))))
 	handle := p.tileHover(tile, def.id, added)
