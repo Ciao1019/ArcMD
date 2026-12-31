@@ -100,15 +100,6 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 	a := p.app
 	panel := ui.Column().Key("toolbar-active-strip").Style(s.Gap(6), s.NoShrink(true))
 	p.bindDropArea(panel, t)
-	p.track(panel, toolbarPreviewZone, func(d toolbarDrag, at ui.Point) {
-		gap := p.gapAt(at)
-		if d.from < 0 {
-			p.dropTool(d, gap)
-			return
-		}
-		p.movePreviewTool(d, gap)
-	})
-
 	panel.Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(i18n.T("当前工具栏")).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(t.TextMuted), s.Grow(1))
@@ -123,6 +114,16 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 		})
 		p.strip = ui.ScrollView().TrackScroll(p.scroll).Key("toolbar-preview").Role(ui.RoleToolbar).Label(i18n.T("当前工具栏")).
 			Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Align(s.Center), s.Height(40), s.MinWidth(0), s.Margin(0, -toolbarRingSpace), s.Padding(0, toolbarRingSpace), s.Gap(toolbarGap))
+
+		// The header contains a drag source (Separator), but only the highlighted row accepts drops.
+		p.track(p.strip, toolbarPreviewZone, func(d toolbarDrag, at ui.Point) {
+			gap := p.gapAt(at)
+			if d.from < 0 {
+				p.dropTool(d, gap)
+				return
+			}
+			p.movePreviewTool(d, gap)
+		})
 		p.strip.Children(func() {
 			p.previewContent(t, func() {
 				modelView(a, func() uint64 { return a.optionsRevision }, func() {
