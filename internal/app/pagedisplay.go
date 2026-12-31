@@ -202,7 +202,6 @@ func (a *App) pageDisplayControls(m *ui.MenuParts, pill *editor.GlassMenuPanel, 
 type displayMenuState struct {
 	revision uint64
 	zoomed   bool
-	percent  int
 }
 
 func (a *App) toolbarRevision(d *document) uint64 {
@@ -216,7 +215,8 @@ func (a *App) pageDisplayMenu(d *document) func(*editor.PopupMenu) {
 	return func(m *editor.PopupMenu) {
 		// Submenus are declared with their parent. Release the anchor only
 		// when the outer menu closes, including after Left or Escape.
-		state := &displayMenuState{a.optionsRevision, a.showPageZoomButton(d), pageZoomPercent(a.pageZoomFor(d))}
+		// Freeze only the layout. An existing percentage pill stays live.
+		state := &displayMenuState{revision: a.optionsRevision, zoomed: a.showPageZoomButton(d)}
 		d.displayMenu = state
 		ui.OnCleanup(func() {
 			if d.displayMenu == state {

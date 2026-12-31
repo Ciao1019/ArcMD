@@ -22,7 +22,6 @@ func (a *App) documentToolbar(d *document, available func() float32, review bool
 	type controls struct {
 		documentToolbarState
 		rich *editor.Editor
-		zoom int
 	}
 	// The owner of this mounted strip does not change when a window closes.
 	window, split := a.inWindow(d), a.splitViewActive()
@@ -36,11 +35,10 @@ func (a *App) documentToolbar(d *document, available func() float32, review bool
 			state.cloudConflict = len(a.cloudConflicts()) > 0
 			state.cloud = state.cloudConflict || a.cloudInToolbar()
 		}
-		zoom := pageZoomPercent(a.pageZoomFor(d))
 		if menu := d.displayMenu; menu != nil {
-			state.zoomed, zoom = menu.zoomed, menu.percent
+			state.zoomed = menu.zoomed
 		}
-		return controls{state, a.toolbarRichEditor(d), zoom}
+		return controls{state, a.toolbarRichEditor(d)}
 	}, func(k controls) {
 		// Resize only rebuilds the strip when a button moves across the boundary.
 		type placement struct {

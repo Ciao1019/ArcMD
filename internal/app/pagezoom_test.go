@@ -675,3 +675,68 @@ func TestToolbarOverflowPageZoomFollowsDisplayMenu(t *testing.T) {
 		})
 	}
 }
+
+func TestToolbarDisplayLiveZoom(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		pinned bool
+	}{{"pinned", true}, {"temporary", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			items := []string{prefs.ToolbarPageDisplay}
+			if tc.pinned {
+				items = append(items, prefs.ToolbarPageZoom)
+			}
+			a.setToolbarItems(items)
+			a.setPageZoom(1.1)
+			settle(tt)
+			click := func(name string) { t.Helper(); clickToolbarPicker(t, tt, name) }
+			anchor := toolbarToolBox(t, tt, "页面显示")
+			// The open menu has a row with the same label as the button.
+			pill, ok := tt.AccessByRole(ui.RoleMenuButton, "页面缩放")
+			if !ok {
+				t.Fatal("missing toolbar zoom button")
+			}
+			click("页面显示")
+			check := func(want string) {
+				t.Helper()
+				n := 0
+				for _, text := range tt.Texts() {
+					if text == want {
+						n++
+					}
+				}
+				if n != 2 || !tt.HasText("重置为 100%") {
+					t.Fatalf("want %s in both toolbar and open menu, got %d copies", want, n)
+				}
+				current, ok := tt.AccessByRole(ui.RoleMenuButton, "页面缩放")
+				if !ok || current.Bounds != pill.Bounds || toolbarToolBox(t, tt, "页面显示") != anchor {
+					t.Fatalf("toolbar moved while Page Display was open: zoom %v -> %v, anchor %v -> %v", pill.Bounds, current.Bounds, anchor, toolbarToolBox(t, tt, "页面显示"))
+				}
+			}
+			click("放大页面")
+			check("120%")
+			if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+				savePNG(t, filepath.Join(dir, "live-zoom-"+tc.name+".png"), tt)
+			}
+			click("重置为 100%")
+			check("100%")
+			uitest.CloseMenu(tt)
+			settle(tt)
+			if _, ok := tt.Find("页面缩放"); ok != tc.pinned || tt.HasText("100%") {
+				t.Fatal("wrong zoom control after closing at 100%")
+			}
+			atDefault := toolbarToolBox(t, tt, "页面显示")
+			click("页面显示")
+			click("放大页面")
+			if toolbarToolBox(t, tt, "页面显示") != atDefault || !tt.HasText("重置为 100%") {
+				t.Fatal("zoom moved or closed Page Display")
+			}
+			uitest.CloseMenu(tt)
+			settle(tt)
+			if !tt.HasText("110%") {
+				t.Fatal("missing percentage after closing")
+			}
+		})
+	}
+}
