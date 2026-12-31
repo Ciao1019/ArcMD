@@ -4287,4 +4287,13 @@ var zhHant = map[string]string{
 	"通过 `pi-acp` 适配器接入 Pi Agent":                               "透過 `pi-acp` 配接器接入 Pi Agent",
 	"确保本机已配置好 Pi CLI 环境":                                       "確保本機已設定好 Pi CLI 環境",
 	"连接任意实现 Agent Client Protocol (stdio JSON-RPC 2.0) 的可执行命令": "連線任意實作 Agent Client Protocol (stdio JSON-RPC 2.0) 的執行指令",
+
+	// Dia-style folder cards, colors, and custom icons
+	"更改图标…":   "更改圖示…",
+	"选择文件夹图标": "選擇資料夾圖示",
+	"文件夹颜色":   "資料夾顏色",
+	"默认颜色":    "預設顏色",
+	"紫色":      "紫色",
+	"琥珀色":     "琥珀色",
+	"粉色":      "粉色",
 }

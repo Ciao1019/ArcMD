@@ -4198,4 +4198,11 @@ var en = map[string]string{
 	"关闭智能断行优化":   "Turn Off Smart Line Wrapping",
 	"开启正文首行缩进":   "Turn On First-Line Paragraph Indent",
 	"关闭正文首行缩进":   "Turn Off First-Line Paragraph Indent",
+
+	// Dia-style folder cards, colors, and custom icons
+	"更改图标…":   "Change Icon…",
+	"选择文件夹图标": "Choose Folder Icon",
+	"文件夹颜色":   "Folder Color",
+	"默认颜色":    "Default Color",
+	"琥珀色":     "Amber",
 }

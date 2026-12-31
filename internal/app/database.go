@@ -2341,13 +2341,13 @@ func (a *App) databaseNodeMenu(m *editor.PopupMenu, sp *space.Space, n *vault.No
 
 // databaseViewTree renders a Feishu/WPS-style collapsible child tree of views
 // directly beneath a database node in the sidebar.
-func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live bool) {
+func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live bool) ui.Element {
 	if sp == nil || n == nil || n.Dir || !vault.IsDatabase(n.Path) || !sp.IsExpanded(n.Path) {
-		return
+		return ui.Element{}
 	}
 	views := a.sidebarViewsFor(sp, n.Path, n.Modified)
 	if len(views) == 0 {
-		return
+		return ui.Element{}
 	}
 	indent := float32(depth * 16)
 	isDocActive := a.doc != nil && a.doc.space == sp && a.doc.rel == n.Path && a.doc.isDatabase()
@@ -2460,6 +2460,7 @@ func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live b
 			})
 		}
 	})
+	return col
 }
 
 // isFoldedDBDir reports whether folder path dir is hidden at its own level

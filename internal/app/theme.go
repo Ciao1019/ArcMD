@@ -3308,3 +3308,74 @@ func gitDialogColors(t *ui.Theme, l spaceLook) gitPalette {
 	}
 	return pal
 }
+
+// folderColorPreset describes one Dia-style folder color option.
+type folderColorPreset struct {
+	name  string // stored in space.FolderStyle.Color
+	label string // Simplified Chinese i18n key
+	hex   string // base saturated tone; empty for the default neutral card
+}
+
+var folderColorPresets = []folderColorPreset{
+	{name: "", label: "默认颜色"},
+	{name: "green", label: "绿色", hex: "#008F4F"},
+	{name: "blue", label: "蓝色", hex: "#0284C7"},
+	{name: "purple", label: "紫色", hex: "#695AC9"},
+	{name: "amber", label: "琥珀色", hex: "#D47400"},
+	{name: "pink", label: "粉色", hex: "#CF3E66"},
+	{name: "red", label: "红色", hex: "#DC2B46"},
+	{name: "orange", label: "橙色", hex: "#DB3E14"},
+}
+
+func folderColorPresetOf(name string) (folderColorPreset, bool) {
+	for _, p := range folderColorPresets {
+		if p.name == name {
+			return p, true
+		}
+	}
+	return folderColorPresets[0], false
+}
+
+// folderAccentHex returns the hex accent used to tint a folder's default 3D
+// glyph: the folder's preset color when set, otherwise the space's accent.
+func folderAccentHex(lk spaceLook, colorName string) string {
+	if p, ok := folderColorPresetOf(colorName); ok && p.hex != "" {
+		return p.hex
+	}
+	return lk.Accent
+}
+
+// folderCardColors returns the expanded-card fill, subtle border, and custom
+// Lucide icon ink for colorName on lk, smoothly blended by lk.darkness so
+// switching spaces or system appearance animates without snapping.
+func folderCardColors(lk spaceLook, colorName string) (fill, border, iconInk style.Color) {
+	d := lk.darkness
+	p, ok := folderColorPresetOf(colorName)
+	if !ok || p.hex == "" {
+		return style.Transparent, style.Transparent, lk.accent
+	}
+	base := style.Hex(p.hex)
+	lightFill := base.Mix(white, 0.62).Alpha(0.54)
+	darkFill := base.Mix(style.RGB(20, 20, 24), 0.35).Alpha(0.46)
+	fill = mixColor(lightFill, darkFill, d)
+	border = mixColor(base.Alpha(0.24), base.Mix(white, 0.22).Alpha(0.28), d)
+	iconInk = mixColor(base.Mix(black, 0.14), base.Mix(white, 0.42), d)
+	return fill, border, iconInk
+}
+
+// folderSwatchColor returns the fill and rim colors of a color dot in the
+// folder context menu's top palette bar.
+func folderSwatchColor(colorName string, dark bool) (fill, border style.Color) {
+	p, ok := folderColorPresetOf(colorName)
+	if !ok || p.hex == "" {
+		if dark {
+			return style.RGBA(34, 28, 22, 0.72), white.Alpha(0.28)
+		}
+		return style.RGBA(255, 255, 255, 0.55), black.Alpha(0.24)
+	}
+	base := style.Hex(p.hex)
+	if dark {
+		return base.Mix(white, 0.08), white.Alpha(0.18)
+	}
+	return base, black.Alpha(0.14)
+}

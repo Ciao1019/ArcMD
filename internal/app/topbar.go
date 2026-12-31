@@ -363,17 +363,10 @@ func (a *App) topSpaceSwitcher(sp *space.Space) {
 }
 
 func (a *App) topTabPosition() s.Attr {
-	// Folder expansion normally animates new positions. During a morph
-	// the playhead already moves the slots. A new space should also
-	// start at its own positions, even when paths match the old space.
-	tr := ui.Animate(&ui.Transition{Animation: topFolderExpandAnim, Position: true})
-	return s.Dynamic(func() s.Attr {
-		a.watchModel()
-		if a.navMorph.active() || a.pager.moving() {
-			return ui.Animate(nil)
-		}
-		return tr
-	})
+	// Folder expansion width is already animated directly by topFolderTab's
+	// progress signal, so siblings follow 1:1 with layout instead of running
+	// a competing Position transition that lags and snaps after settle.
+	return s.Of()
 }
 
 func (a *App) bindTopTab(tab ui.Element, sp *space.Space, rel string, dim bool, width func() float32) {

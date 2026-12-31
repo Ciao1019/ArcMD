@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -46,6 +47,73 @@ type sidebarVirtual struct {
 	skipCount  int
 	spacerSeq  int
 	sectionKey string
+
+	rowEls  map[string]ui.Element
+	spans   *[]folderCardSpan
+	rowMeta map[string]rowCardMeta
+	stack   []int
+	endAt   map[string]int
+}
+
+func (v *sidebarVirtual) pushCard(path string, depth int) int {
+	if v == nil || v.spans == nil {
+		return -1
+	}
+	idx := len(*v.spans)
+	*v.spans = append(*v.spans, folderCardSpan{path: path, depth: depth})
+	v.stack = append(v.stack, idx)
+	return idx
+}
+
+func (v *sidebarVirtual) popCard(idx int) {
+	if v == nil || v.spans == nil || idx < 0 {
+		return
+	}
+	if len(v.stack) > 0 {
+		v.stack = v.stack[:len(v.stack)-1]
+	}
+	sp := &(*v.spans)[idx]
+	if len(sp.keys) > 0 && v.endAt != nil {
+		last := sp.keys[len(sp.keys)-1]
+		nested := v.endAt[last]
+		sp.nestedClose = nested
+		v.endAt[last] = nested + 1
+	}
+}
+
+func (v *sidebarVirtual) markSkippedInCards(atTop bool) {
+	if v == nil || v.spans == nil {
+		return
+	}
+	for _, idx := range v.stack {
+		sp := &(*v.spans)[idx]
+		if atTop || len(sp.keys) == 0 {
+			sp.clipTop = true
+		} else {
+			sp.clipBot = true
+		}
+	}
+}
+
+func (v *sidebarVirtual) recordVisibleKey(key string, isCardTop bool, closeCount int) {
+	if v == nil || v.spans == nil {
+		return
+	}
+	if len(v.stack) == 0 && !isCardTop && closeCount == 0 {
+		return
+	}
+	for _, idx := range v.stack {
+		(*v.spans)[idx].keys = append((*v.spans)[idx].keys, key)
+	}
+	if v.rowMeta != nil {
+		meta := rowCardMeta{
+			inCardDepth: len(v.stack),
+		}
+		if closeCount > 0 {
+			meta.marginBottom = float32(closeCount) * 4
+		}
+		v.rowMeta[key] = meta
+	}
 }
 
 func (v *sidebarVirtual) beginSection(key string) {
@@ -57,6 +125,8 @@ func (v *sidebarVirtual) beginSection(key string) {
 	v.skipH = 0
 	v.skipCount = 0
 	v.spacerSeq = 0
+	v.stack = v.stack[:0]
+	v.endAt = map[string]int{}
 }
 
 func (v *sidebarVirtual) flush() {
@@ -87,6 +157,7 @@ func (v *sidebarVirtual) step(h float32, mustKeep bool) bool {
 	}
 	v.skipH += h
 	v.skipCount++
+	v.markSkippedInCards(y0+h < v.winTop)
 	return false
 }
 
@@ -540,13 +611,21 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 						highlight = a.dropSection(a.listDrop)
 					}
 					var virt *sidebarVirtual
+					var pinnedSpans, todaySpans []folderCardSpan
+					virtRowEls := map[string]ui.Element{}
+					virtRowMeta := map[string]rowCardMeta{}
 					if rowCount > sidebarVirtualThreshold {
 						top := float32(w.band) * sidebarVirtualOverscan
 						height := w.height
 						if height <= 0 {
 							height = 800
 						}
-						virt = &sidebarVirtual{winTop: top - sidebarVirtualOverscan, winBottom: top + height + 2*sidebarVirtualOverscan}
+						virt = &sidebarVirtual{
+							winTop:    top - sidebarVirtualOverscan,
+							winBottom: top + height + 2*sidebarVirtualOverscan,
+							rowEls:    virtRowEls,
+							rowMeta:   virtRowMeta,
+						}
 					}
 
 					if err != nil {
@@ -579,8 +658,20 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 						if live {
 							a.tourMark("pinned", pinned)
 						}
+						pinned.Draw(func(p *ui.Painter, r ui.Rect) {
+							paintFolderCards(p, r, pinned, sp, pinnedSpans, virtRowEls, a.columnLook(sp), nil, a.reduceMotion, func(path string) float32 {
+								return a.navMorph.cardOpacity(sp.ID, path)
+							})
+						})
+						ui.Effect(func() {
+							a.watchNavMorph()
+							pinned.Repaint()
+						})
 						pinned.Children(func() {
 							virt.beginSection("pinned")
+							if virt != nil {
+								virt.spans = &pinnedSpans
+							}
 							slotHere := live && a.slot.active && a.slot.parent == pinRoot
 							for i, n := range pins {
 								// Folded, the section keeps only the pin holding the
@@ -593,11 +684,16 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 									a.dragSlot(0, pinRoot, a.slot.index, a.slot.self)
 									a.slot.emitted = true
 								}
+								cardIdx := -1
+								if n.Dir && sp.IsExpanded(n.Path) && sp.FolderStyleOf(n.Path).Color != "" {
+									cardIdx = virt.pushCard(n.Path, 0)
+								}
 								if a.isDraggedSidebarSource(sp, n.Path, live) {
 									virt.noteZeroHeightEmit()
-									a.nodeRow(sp, n, 0, pinRoot, i, live, virt != nil)
+									a.nodeRowWith(sp, n, 0, pinRoot, i, live, virt != nil, virtRowEls, nil, virtRowMeta)
 								} else if virt.step(rh, a.mustKeepSidebarRow(sp, n, live)) {
-									a.nodeRow(sp, n, 0, pinRoot, i, live, virt != nil)
+									virt.recordVisibleKey("node:"+n.Path, false, 0)
+									a.nodeRowWith(sp, n, 0, pinRoot, i, live, virt != nil, virtRowEls, nil, virtRowMeta)
 								}
 								if n.Dir {
 									a.folderContent(sp, n, 1, live, virt)
@@ -606,6 +702,9 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 									if mdir := a.managedFolderFor(sp, n); mdir != nil && !sp.IsPinned(mdir.Path) {
 										a.databaseManagedFolderContent(sp, mdir, 1, live, virt)
 									}
+								}
+								if cardIdx >= 0 {
+									virt.popCard(cardIdx)
 								}
 							}
 							if slotHere && !a.slot.emitted {
@@ -643,8 +742,20 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 					if highlight == sectionToday {
 						rest.Style(style.Background(hoverFill(t)))
 					}
+					rest.Draw(func(p *ui.Painter, r ui.Rect) {
+						paintFolderCards(p, r, rest, sp, todaySpans, virtRowEls, a.columnLook(sp), nil, a.reduceMotion, func(path string) float32 {
+							return a.navMorph.cardOpacity(sp.ID, path)
+						})
+					})
+					ui.Effect(func() {
+						a.watchNavMorph()
+						rest.Repaint()
+					})
 					rest.Children(func() {
 						virt.beginSection("today")
+						if virt != nil {
+							virt.spans = &todaySpans
+						}
 						a.splitSidebarRow(sp, live)
 						if virt != nil {
 							if s := sess.split; s != nil && len(s.panes) >= 2 {
@@ -815,20 +926,63 @@ type sidebarRowItem struct {
 }
 
 type sidebarSnapshot struct {
-	err         error
-	pinned      []sidebarRowItem
-	today       []sidebarRowItem
-	restingPins int
-	highlight   int
-	showToday   bool
-	nodesByPath map[string]*vault.Node
+	err           error
+	pinned        []sidebarRowItem
+	today         []sidebarRowItem
+	pinnedCards   []folderCardSpan
+	todayCards    []folderCardSpan
+	rowMeta       map[string]rowCardMeta
+	folderStyleFP string
+	restingPins   int
+	highlight     int
+	showToday     bool
+	nodesByPath   map[string]*vault.Node
+}
+
+func folderCardSpansEqual(a, b []folderCardSpan) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].path != b[i].path || a[i].depth != b[i].depth || a[i].nestedClose != b[i].nestedClose || !slices.Equal(a[i].keys, b[i].keys) {
+			return false
+		}
+	}
+	return true
+}
+
+func folderStyleFingerprint(sp *space.Space) string {
+	if sp == nil || len(sp.FolderStyles) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(sp.FolderStyles))
+	for k := range sp.FolderStyles {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		fs := sp.FolderStyles[k]
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(fs.Color)
+		b.WriteByte(':')
+		b.WriteString(fs.Icon)
+		b.WriteByte(':')
+		b.WriteString(fs.Symbol)
+		b.WriteByte('\x00')
+	}
+	return b.String()
 }
 
 func (s sidebarSnapshot) equal(o sidebarSnapshot) bool {
-	if (s.err == nil) != (o.err == nil) || s.restingPins != o.restingPins || s.highlight != o.highlight || s.showToday != o.showToday {
+	if (s.err == nil) != (o.err == nil) || s.restingPins != o.restingPins || s.highlight != o.highlight || s.showToday != o.showToday || s.folderStyleFP != o.folderStyleFP {
 		return false
 	}
-	return slices.Equal(s.pinned, o.pinned) && slices.Equal(s.today, o.today)
+	return slices.Equal(s.pinned, o.pinned) && slices.Equal(s.today, o.today) &&
+		folderCardSpansEqual(s.pinnedCards, o.pinnedCards) &&
+		folderCardSpansEqual(s.todayCards, o.todayCards) &&
+		maps.Equal(s.rowMeta, o.rowMeta)
 }
 
 func sidebarRowItemKey(it sidebarRowItem) string { return it.key }
@@ -879,11 +1033,89 @@ func (a *App) buildSidebarSnapshot(sp *space.Space, live bool, rowEls map[string
 	}
 
 	snap := sidebarSnapshot{
-		err:         err,
-		restingPins: restingPins,
-		highlight:   highlight,
-		showToday:   a.showsAny(sp, nodes) || live && a.slot.active && a.slot.parent != pinRoot,
-		nodesByPath: map[string]*vault.Node{},
+		err:           err,
+		restingPins:   restingPins,
+		highlight:     highlight,
+		showToday:     a.showsAny(sp, nodes) || live && a.slot.active && a.slot.parent != pinRoot,
+		folderStyleFP: folderStyleFingerprint(sp),
+		rowMeta:       map[string]rowCardMeta{},
+		nodesByPath:   map[string]*vault.Node{},
+	}
+	type sectionCardState struct {
+		spans     *[]folderCardSpan
+		endClose  map[int]int
+		cardDepth map[int]int
+	}
+	newCardState := func(spans *[]folderCardSpan) *sectionCardState {
+		return &sectionCardState{
+			spans:     spans,
+			endClose:  map[int]int{},
+			cardDepth: map[int]int{},
+		}
+	}
+	pinCardState := newCardState(&snap.pinnedCards)
+	todayCardState := newCardState(&snap.todayCards)
+	finishCardState := func(items []sidebarRowItem, cs *sectionCardState) {
+		for i, it := range items {
+			d := cs.cardDepth[i]
+			cc := cs.endClose[i]
+			if d == 0 && cc == 0 {
+				continue
+			}
+			meta := rowCardMeta{
+				inCardDepth: d,
+				cardDepth:   d,
+			}
+			if cc > 0 {
+				meta.marginBottom = float32(cc) * 4
+			}
+			snap.rowMeta[it.key] = meta
+		}
+	}
+	wrapFolderCard := func(dst *[]sidebarRowItem, cs *sectionCardState, n *vault.Node, depth int, cardDepth int, fn func()) {
+		startIdx := len(*dst)
+		cardIdx := -1
+		if n.Dir && sp.IsExpanded(n.Path) && sp.FolderStyleOf(n.Path).Color != "" {
+			cardIdx = len(*cs.spans)
+			*cs.spans = append(*cs.spans, folderCardSpan{path: n.Path, depth: depth})
+		}
+		fn()
+		if cardIdx < 0 {
+			return
+		}
+		endIdx := len(*dst) - 1
+		if endIdx < startIdx {
+			return
+		}
+		var keys []string
+		firstVis := -1
+		lastVis := -1
+		for i := startIdx; i <= endIdx; i++ {
+			if (*dst)[i].carried {
+				continue
+			}
+			keys = append(keys, (*dst)[i].key)
+			if firstVis < 0 {
+				firstVis = i
+			}
+			lastVis = i
+		}
+		if len(keys) == 0 {
+			return
+		}
+		nested := cs.endClose[lastVis]
+		cs.endClose[lastVis] = nested + 1
+		(*cs.spans)[cardIdx] = folderCardSpan{
+			path:        n.Path,
+			depth:       depth,
+			keys:        keys,
+			nestedClose: nested,
+		}
+		for i := firstVis; i <= lastVis; i++ {
+			if cur := cs.cardDepth[i]; cardDepth+1 > cur {
+				cs.cardDepth[i] = cardDepth + 1
+			}
+		}
 	}
 	var frames []rowFrame
 	attachEl := func(key string, f rowFrame, isDrop bool) rowFrame {
@@ -968,12 +1200,12 @@ func (a *App) buildSidebarSnapshot(sp *space.Space, live bool, rowEls map[string
 		return it
 	}
 
-	var collectNodes func(dst *[]sidebarRowItem, list []*vault.Node, depth int, parent string)
-	var collectFolderBody func(dst *[]sidebarRowItem, n *vault.Node, depth int)
-	var collectFolderContent func(dst *[]sidebarRowItem, n *vault.Node, depth int)
-	var collectDBContent func(dst *[]sidebarRowItem, n *vault.Node, depth int)
+	var collectNodes func(dst *[]sidebarRowItem, cs *sectionCardState, list []*vault.Node, depth int, cardDepth int, parent string)
+	var collectFolderBody func(dst *[]sidebarRowItem, cs *sectionCardState, n *vault.Node, depth int, cardDepth int)
+	var collectFolderContent func(dst *[]sidebarRowItem, cs *sectionCardState, n *vault.Node, depth int, cardDepth int)
+	var collectDBContent func(dst *[]sidebarRowItem, cs *sectionCardState, n *vault.Node, depth int, cardDepth int)
 
-	collectDBContent = func(dst *[]sidebarRowItem, n *vault.Node, depth int) {
+	collectDBContent = func(dst *[]sidebarRowItem, cs *sectionCardState, n *vault.Node, depth int, cardDepth int) {
 		if sp.IsExpanded(n.Path) {
 			views := a.sidebarViewsFor(sp, n.Path, n.Modified)
 			if len(views) > 0 {
@@ -1007,7 +1239,7 @@ func (a *App) buildSidebarSnapshot(sp *space.Space, live bool, rowEls map[string
 		}
 		if mdir := a.managedFolderFor(sp, n); mdir != nil && !sp.IsPinned(mdir.Path) {
 			if !sp.IsExpanded(mdir.Path) {
-				collectFolderContent(dst, mdir, depth)
+				collectFolderContent(dst, cs, mdir, depth, cardDepth)
 				return
 			}
 			snap.nodesByPath[mdir.Path] = mdir
@@ -1019,11 +1251,11 @@ func (a *App) buildSidebarSnapshot(sp *space.Space, live bool, rowEls map[string
 				count:   docCount(mdir),
 				density: density,
 			})
-			collectFolderBody(dst, mdir, depth+1)
+			collectFolderBody(dst, cs, mdir, depth+1, cardDepth)
 		}
 	}
 
-	collectFolderBody = func(dst *[]sidebarRowItem, n *vault.Node, depth int) {
+	collectFolderBody = func(dst *[]sidebarRowItem, cs *sectionCardState, n *vault.Node, depth int, cardDepth int) {
 		if !a.showsAny(sp, n.Children) {
 			if live && a.slot.active && a.slot.parent == n.Path && !a.slot.emitted {
 				emitSlot(dst, depth, n.Path, a.slot.index, a.slot.self)
@@ -1039,12 +1271,12 @@ func (a *App) buildSidebarSnapshot(sp *space.Space, live bool, rowEls map[string
 			})
 			return
 		}
-		collectNodes(dst, n.Children, depth, n.Path)
+		collectNodes(dst, cs, n.Children, depth, cardDepth, n.Path)
 	}
 
-	collectFolderContent = func(dst *[]sidebarRowItem, n *vault.Node, depth int) {
+	collectFolderContent = func(dst *[]sidebarRowItem, cs *sectionCardState, n *vault.Node, depth int, cardDepth int) {
 		if sp.IsExpanded(n.Path) {
-			collectFolderBody(dst, n, depth)
+			collectFolderBody(dst, cs, n, depth, cardDepth)
 			return
 		}
 		if !a.holdsOpen(sp, n.Path) || a.doc.rel == n.Path {
@@ -1070,7 +1302,7 @@ func (a *App) buildSidebarSnapshot(sp *space.Space, live bool, rowEls map[string
 		*dst = append(*dst, makeNodeItem(doc, depth, parent, index))
 	}
 
-	collectNodes = func(dst *[]sidebarRowItem, list []*vault.Node, depth int, parent string) {
+	collectNodes = func(dst *[]sidebarRowItem, cs *sectionCardState, list []*vault.Node, depth int, cardDepth int, parent string) {
 		slotHere := live && a.slot.active && a.slot.parent == parent
 		for i, n := range list {
 			if slotHere && !a.slot.emitted && a.slot.index <= i {
@@ -1080,11 +1312,22 @@ func (a *App) buildSidebarSnapshot(sp *space.Space, live bool, rowEls map[string
 			if a.hidden(sp, n) {
 				continue
 			}
-			*dst = append(*dst, makeNodeItem(n, depth, parent, i))
-			if n.Dir {
-				collectFolderContent(dst, n, depth+1)
-			} else if vault.IsDatabase(n.Path) {
-				collectDBContent(dst, n, depth+1)
+			node := n
+			idx := i
+			if node.Dir {
+				wrapFolderCard(dst, cs, node, depth, cardDepth, func() {
+					*dst = append(*dst, makeNodeItem(node, depth, parent, idx))
+					nextCardDepth := cardDepth
+					if sp.IsExpanded(node.Path) && sp.FolderStyleOf(node.Path).Color != "" {
+						nextCardDepth++
+					}
+					collectFolderContent(dst, cs, node, depth+1, nextCardDepth)
+				})
+			} else {
+				*dst = append(*dst, makeNodeItem(node, depth, parent, idx))
+				if vault.IsDatabase(node.Path) {
+					collectDBContent(dst, cs, node, depth+1, cardDepth)
+				}
 			}
 		}
 		if slotHere && !a.slot.emitted {
@@ -1103,11 +1346,22 @@ func (a *App) buildSidebarSnapshot(sp *space.Space, live bool, rowEls map[string
 			emitSlot(&snap.pinned, 0, pinRoot, a.slot.index, a.slot.self)
 			a.slot.emitted = true
 		}
-		snap.pinned = append(snap.pinned, makeNodeItem(n, 0, pinRoot, i))
-		if n.Dir {
-			collectFolderContent(&snap.pinned, n, 1)
-		} else if vault.IsDatabase(n.Path) {
-			collectDBContent(&snap.pinned, n, 1)
+		node := n
+		idx := i
+		if node.Dir {
+			wrapFolderCard(&snap.pinned, pinCardState, node, 0, 0, func() {
+				snap.pinned = append(snap.pinned, makeNodeItem(node, 0, pinRoot, idx))
+				nextCardDepth := 0
+				if sp.IsExpanded(node.Path) && sp.FolderStyleOf(node.Path).Color != "" {
+					nextCardDepth = 1
+				}
+				collectFolderContent(&snap.pinned, pinCardState, node, 1, nextCardDepth)
+			})
+		} else {
+			snap.pinned = append(snap.pinned, makeNodeItem(node, 0, pinRoot, idx))
+			if vault.IsDatabase(node.Path) {
+				collectDBContent(&snap.pinned, pinCardState, node, 1, 0)
+			}
 		}
 	}
 	if slotPin && !a.slot.emitted {
@@ -1146,7 +1400,9 @@ func (a *App) buildSidebarSnapshot(sp *space.Space, live bool, rowEls map[string
 			splitKey: kb.String(),
 		})
 	}
-	collectNodes(&snap.today, nodes, 0, "")
+	collectNodes(&snap.today, todayCardState, nodes, 0, 0, "")
+	finishCardState(snap.pinned, pinCardState)
+	finishCardState(snap.today, todayCardState)
 
 	if live {
 		a.rows = frames
@@ -1155,6 +1411,7 @@ func (a *App) buildSidebarSnapshot(sp *space.Space, live bool, rowEls map[string
 }
 
 func (a *App) renderSidebarItem(sp *space.Space, live bool, snap *ui.Memo[sidebarSnapshot], rowEls map[string]ui.Element, it sidebarRowItem) {
+	metaOf := func() rowCardMeta { return snap.Get().rowMeta[it.key] }
 	switch it.kind {
 	case sbRowNode:
 		n := snap.Peek().nodesByPath[it.path]
@@ -1165,11 +1422,14 @@ func (a *App) renderSidebarItem(sp *space.Space, live bool, snap *ui.Memo[sideba
 		if n == nil {
 			return
 		}
-		a.nodeRowWith(sp, n, it.depth, it.parent, it.index, live, false, rowEls)
+		a.nodeRowWith(sp, n, it.depth, it.parent, it.index, live, false, rowEls, snap, nil)
 	case sbRowEmpty:
-		txt := ui.Text(i18n.T("空文件夹")).Key("empty:"+it.path).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.PaddingStart(float32(10+it.depth*rowIndent+27)), style.Height(28))
+		txt := ui.Text(i18n.T("空文件夹")).Key("empty:"+it.path).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.PaddingStart(float32(10+it.depth*rowIndent+27)), style.Height(28),
+			style.MarginTop(func() float32 { return metaOf().marginTop }),
+			style.MarginBottom(func() float32 { return metaOf().marginBottom }))
 		tr := &ui.Transition{Animation: listAnim, Position: true, Opacity: true, Pose: true, ExitDuration: 140 * time.Millisecond, ExitEase: ui.EaseOut}
 		txt.Style(style.Of(ui.Animate(tr), style.Enter(style.Y(-6), style.Opacity(0)), style.Exit(style.Y(-6), style.Opacity(0))))
+		a.registerSidebarRowEl(rowEls, it.key, txt, false)
 	case sbRowDragSlot:
 		a.dragSlotWith(it.depth, it.parent, it.index, it.slotSelf, rowEls)
 	case sbRowPinPlaceholder:
@@ -1179,11 +1439,20 @@ func (a *App) renderSidebarItem(sp *space.Space, live bool, snap *ui.Memo[sideba
 	case sbRowDBViews:
 		n := snap.Peek().nodesByPath[it.path]
 		if n != nil {
-			a.databaseViewTree(sp, n, it.depth, live)
+			col := a.databaseViewTree(sp, n, it.depth, live)
+			if col.Valid() {
+				col.Style(
+					style.MarginTop(func() float32 { return metaOf().marginTop }),
+					style.MarginBottom(func() float32 { return metaOf().marginBottom }),
+				)
+				a.registerSidebarRowEl(rowEls, it.key, col, false)
+			}
 		}
 	case sbRowDBFilesHdr:
 		indent := float32(it.depth * rowIndent)
-		hdr := ui.Row().Key("db-files-hdr:"+sp.ID+"/"+it.path).Style(style.Height(28), style.Margin(2, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().FocusRingOffset(-1.5).
+		hdr := ui.Row().Key("db-files-hdr:"+sp.ID+"/"+it.path).Style(style.Height(28), style.Margin(2, 0, 0, indent), style.Padding(0, 8, 0, 10), style.Radius(8), style.Gap(6), style.Align(style.Center), style.Cursor(style.CursorPointer),
+			style.MarginTop(func() float32 { return 2 + metaOf().marginTop }),
+			style.MarginBottom(func() float32 { return metaOf().marginBottom })).Focusable().FocusRingOffset(-1.5).
 			Role(ui.RoleButton).Label(i18n.T("收起数据文件")).Tooltip(i18n.T("收起数据文件"))
 		hdrTr := &ui.Transition{Animation: listAnim, Position: true, Opacity: true, Pose: true, ExitDuration: 140 * time.Millisecond, ExitEase: ui.EaseOut}
 		hdr.Style(style.Of(ui.Animate(hdrTr), style.Enter(style.Y(-6), style.Opacity(0)), style.Exit(style.Y(-6), style.Opacity(0))))
@@ -1203,6 +1472,7 @@ func (a *App) renderSidebarItem(sp *space.Space, live bool, snap *ui.Memo[sideba
 				a.saveState()
 			}
 		})
+		a.registerSidebarRowEl(rowEls, it.key, hdr, false)
 	}
 }
 
@@ -1210,6 +1480,8 @@ func (a *App) spaceColumnPersistent(sp *space.Space, live bool, pinHeight *ui.An
 	c := ui.Current()
 	sess := a.session(sp.ID)
 	rowEls := map[string]ui.Element{}
+	pinnedAnims := newFolderCardAnimator()
+	todayAnims := newFolderCardAnimator()
 
 	if sp.IsExternal() {
 		type extMissingKey struct {
@@ -1333,6 +1605,17 @@ func (a *App) spaceColumnPersistent(sp *space.Space, live bool, pinHeight *ui.An
 				if live {
 					a.tourMark("pinned", pinned)
 				}
+				pinned.Draw(func(p *ui.Painter, r ui.Rect) {
+					paintFolderCards(p, r, pinned, sp, snap.Peek().pinnedCards, rowEls, a.columnLook(sp), pinnedAnims, a.reduceMotion, func(path string) float32 {
+						return a.navMorph.cardOpacity(sp.ID, path)
+					})
+				})
+				ui.Effect(func() {
+					snap.Get()
+					a.columnLook(sp)
+					a.watchNavMorph()
+					pinned.Repaint()
+				})
 				pinned.Children(func() {
 					ui.For(func() []sidebarRowItem { return snap.Get().pinned }, sidebarRowItemKey, func(it sidebarRowItem) {
 						a.renderSidebarItem(sp, live, snap, rowEls, it)
@@ -1359,6 +1642,17 @@ func (a *App) spaceColumnPersistent(sp *space.Space, live bool, pinHeight *ui.An
 				}
 				return style.Transparent
 			}))
+			rest.Draw(func(p *ui.Painter, r ui.Rect) {
+				paintFolderCards(p, r, rest, sp, snap.Peek().todayCards, rowEls, a.columnLook(sp), todayAnims, a.reduceMotion, func(path string) float32 {
+					return a.navMorph.cardOpacity(sp.ID, path)
+				})
+			})
+			ui.Effect(func() {
+				snap.Get()
+				a.columnLook(sp)
+				a.watchNavMorph()
+				rest.Repaint()
+			})
 			rest.Children(func() {
 				ui.For(func() []sidebarRowItem { return snap.Get().today }, sidebarRowItemKey, func(it sidebarRowItem) {
 					a.renderSidebarItem(sp, live, snap, rowEls, it)
@@ -1879,12 +2173,36 @@ func (a *App) nodes(sp *space.Space, nodes []*vault.Node, depth int, parent stri
 		}
 		if a.isDraggedSidebarSource(sp, n.Path, live) {
 			virt.noteZeroHeightEmit()
-			a.nodeRow(sp, n, depth, parent, i, live, virt != nil)
+			a.nodeRowWith(sp, n, depth, parent, i, live, virt != nil, virt.rowElsMap(), nil, virt.rowMetaMap())
 		} else if virt.step(rh, a.mustKeepSidebarRow(sp, n, live)) {
-			a.nodeRow(sp, n, depth, parent, i, live, virt != nil)
+			cardIdx := -1
+			if n.Dir && sp.IsExpanded(n.Path) && sp.FolderStyleOf(n.Path).Color != "" {
+				cardIdx = virt.pushCard(n.Path, depth)
+			}
+			virt.recordVisibleKey("node:"+n.Path, false, 0)
+			a.nodeRowWith(sp, n, depth, parent, i, live, virt != nil, virt.rowElsMap(), nil, virt.rowMetaMap())
+			if n.Dir {
+				a.folderContent(sp, n, depth+1, live, virt)
+			} else if vault.IsDatabase(n.Path) {
+				a.databaseViewTree(sp, n, depth+1, live)
+				if mdir := a.managedFolderFor(sp, n); mdir != nil && !sp.IsPinned(mdir.Path) {
+					a.databaseManagedFolderContent(sp, mdir, depth+1, live, virt)
+				}
+			}
+			if cardIdx >= 0 {
+				virt.popCard(cardIdx)
+			}
+			continue
 		}
 		if n.Dir {
+			cardIdx := -1
+			if sp.IsExpanded(n.Path) && sp.FolderStyleOf(n.Path).Color != "" {
+				cardIdx = virt.pushCard(n.Path, depth)
+			}
 			a.folderContent(sp, n, depth+1, live, virt)
+			if cardIdx >= 0 {
+				virt.popCard(cardIdx)
+			}
 		} else if vault.IsDatabase(n.Path) {
 			a.databaseViewTree(sp, n, depth+1, live)
 			if mdir := a.managedFolderFor(sp, n); mdir != nil && !sp.IsPinned(mdir.Path) {
@@ -1955,6 +2273,11 @@ func (a *App) databaseManagedFolderContent(sp *space.Space, mdir *vault.Node, de
 			a.saveState()
 		}
 	})
+	if virt != nil {
+		hdrKey := "db-files-hdr:" + mdir.Path
+		virt.recordVisibleKey(hdrKey, false, 0)
+		a.registerSidebarRowEl(virt.rowEls, hdrKey, hdr, false)
+	}
 	a.folderBody(sp, mdir, depth+1, live, virt)
 }
 
@@ -1988,9 +2311,10 @@ func (a *App) folderContent(sp *space.Space, n *vault.Node, depth int, live bool
 	}
 	if a.isDraggedSidebarSource(sp, doc.Path, live) {
 		virt.noteZeroHeightEmit()
-		a.nodeRow(sp, doc, depth, parent, index, live, virt != nil)
+		a.nodeRowWith(sp, doc, depth, parent, index, live, virt != nil, virt.rowElsMap(), nil, virt.rowMetaMap())
 	} else if virt.step(a.sidebarRowHeight(), a.mustKeepSidebarRow(sp, doc, live)) {
-		a.nodeRow(sp, doc, depth, parent, index, live, virt != nil)
+		virt.recordVisibleKey("node:"+doc.Path, false, 0)
+		a.nodeRowWith(sp, doc, depth, parent, index, live, virt != nil, virt.rowElsMap(), nil, virt.rowMetaMap())
 	}
 }
 
@@ -2013,6 +2337,10 @@ func (a *App) folderBody(sp *space.Space, n *vault.Node, depth int, live bool, v
 		}
 		if virt.step(28, false) {
 			txt := ui.Text(i18n.T("空文件夹")).Key("empty:"+n.Path).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.PaddingStart(float32(10+depth*rowIndent+27)), style.Height(28))
+			if virt != nil {
+				virt.recordVisibleKey("empty:"+n.Path, false, 0)
+				a.registerSidebarRowEl(virt.rowEls, "empty:"+n.Path, txt, false)
+			}
 			if virt == nil {
 				emptyTr := &ui.Transition{Animation: listAnim, Position: true, Opacity: true, Pose: true}
 				if a.sidebarRowMatchEnabled(live, false) {
@@ -2046,11 +2374,44 @@ func docCount(n *vault.Node) int {
 // menu offers renaming, and dragging lifts it onto a floating card while a
 // dashed slot holds where it will land in the list, into a folder, across
 // the divider to pin or unpin, or onto the favorites.
-func (a *App) nodeRow(sp *space.Space, n *vault.Node, depth int, parent string, index int, live bool, virtualized bool) {
-	a.nodeRowWith(sp, n, depth, parent, index, live, virtualized, nil)
+func (v *sidebarVirtual) rowElsMap() map[string]ui.Element {
+	if v == nil {
+		return nil
+	}
+	return v.rowEls
 }
 
-func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent string, index int, live bool, virtualized bool, rowEls map[string]ui.Element) {
+func (v *sidebarVirtual) rowMetaMap() map[string]rowCardMeta {
+	if v == nil {
+		return nil
+	}
+	return v.rowMeta
+}
+
+func (a *App) nodeRow(sp *space.Space, n *vault.Node, depth int, parent string, index int, live bool, virtualized bool) {
+	a.nodeRowWith(sp, n, depth, parent, index, live, virtualized, nil, nil, nil)
+}
+
+func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent string, index int, live bool, virtualized bool, rowEls map[string]ui.Element, snap *ui.Memo[sidebarSnapshot], virtMeta map[string]rowCardMeta) {
+	rowKey := "node:" + n.Path
+	cardMetaOf := func() rowCardMeta {
+		if snap != nil {
+			return snap.Get().rowMeta[rowKey]
+		}
+		if virtMeta != nil {
+			return virtMeta[rowKey]
+		}
+		return rowCardMeta{}
+	}
+	peekCardMeta := func() rowCardMeta {
+		if snap != nil {
+			return snap.Peek().rowMeta[rowKey]
+		}
+		if virtMeta != nil {
+			return virtMeta[rowKey]
+		}
+		return rowCardMeta{}
+	}
 	c := ui.Current()
 	t := spaceTheme(a.baseTheme(c), a.columnLook(sp))
 	rh, rad, insetY := a.sidebarRowHeight(), a.sidebarRowRadius(), a.sidebarRowInsetY()
@@ -2076,7 +2437,13 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 	dim := pinned && !opened || missing
 	inset := float32(depth * rowIndent)
 
-	row := ui.Row().Key("node:" + n.Path)
+	row := ui.Row().Key(rowKey)
+	if snap != nil || virtMeta != nil {
+		row.Style(
+			style.MarginTop(func() float32 { return cardMetaOf().marginTop }),
+			style.MarginBottom(func() float32 { return cardMetaOf().marginBottom }),
+		)
+	}
 	// The row dragged to another space keeps dragging from its page,
 	// which no longer acts.
 	carried := a.carried != nil && *a.carried == dragged{sp.ID, n.Path}
@@ -2203,9 +2570,12 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 	}
 
 	if live {
-		if rowEls != nil {
+		if snap != nil && rowEls != nil {
 			a.registerSidebarRowEl(rowEls, "node:"+n.Path, row, false)
 		} else {
+			if rowEls != nil {
+				a.registerSidebarRowEl(rowEls, "node:"+n.Path, row, false)
+			}
 			// Use the row's resting box for drops. Sampling a position transition
 			// can leave the hit target halfway between rows until the next resize.
 			rb := row.LayoutBounds()
@@ -2302,6 +2672,7 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 			isHighlighted()
 			isInto()
 			hovered()
+			cardMetaOf()
 			row.Repaint()
 		})
 	}
@@ -2329,7 +2700,16 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 			p.StrokeDashed(sfr, scaleAlpha(sborder, slotFade), rad, 1)
 			return
 		}
-		fr := ui.Rect{X: r.X + inset, Y: r.Y + insetY, W: r.W - inset, H: max(0, r.H-2*insetY)}
+		cm := peekCardMeta()
+		leftInset := inset
+		rightInset := float32(0)
+		if cm.inCardDepth > 0 {
+			if depth == 0 {
+				leftInset = 3
+			}
+			rightInset = float32(min(cm.inCardDepth-1, 3)*6 + 3)
+		}
+		fr := ui.Rect{X: r.X + leftInset, Y: r.Y + insetY, W: max(0, r.W-leftInset-rightInset), H: max(0, r.H-2*insetY)}
 		hl := !settling && a.rowHighlighted(sp, n.Path, !n.Dir && a.pageShows(sp.ID, n.Path))
 		var fill style.Color
 		lifted := false
@@ -2360,7 +2740,7 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 	if !settling {
 		buildContent := func() {
 			if n.Dir {
-				folderGlyph(func() spaceLook { return a.columnLook(sp) }, open, a.holdsOpen(sp, n.Path), func() bool { a.watchModel(); return sp.IsExpanded(n.Path) })
+				a.folderRowIcon(sp, n.Path, open, a.holdsOpen(sp, n.Path), func() bool { a.watchModel(); return sp.IsExpanded(n.Path) })
 			} else if icon := fileIcon(n.Path, n.Title(), iconSize); rowEls != nil {
 				icon.Style(ui.LiveOpacity(func() float32 {
 					if isDim() {
@@ -2514,6 +2894,14 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 	if !live {
 		return
 	}
+	if n.Dir {
+		ui.Show(func() bool {
+			a.watchModel()
+			return a.folderIconPicker.open && a.folderIconPicker.spaceID == sp.ID && a.folderIconPicker.rel == n.Path
+		}, func() {
+			a.folderIconPickerPopover(sp, n.Path, row)
+		})
+	}
 	a.contextMenu(row, func(m *editor.PopupMenu) {
 		a.holdSidebarMenu()
 		if raw := a.rawGroupFor(sp.ID, n.Path); len(raw) > 1 {
@@ -2609,8 +2997,15 @@ func (a *App) nodeMenu(m *editor.PopupMenu, sp *space.Space, n *vault.Node) {
 		pin, pinIcon = i18n.T("取消置顶"), iconPinOff
 	}
 	if n.Dir {
+		m.Custom(func(closeMenu func()) {
+			a.folderColorPaletteBar(sp, n.Path, closeMenu)
+		})
+		m.Separator()
 		menuItem(m, iconPencil, i18n.T("重命名…")).OnClick(func() {
 			a.renameIn(sp, n.Path)
+		})
+		menuItem(m, iconSmile, i18n.T("更改图标…")).OnClick(func() {
+			a.openFolderIconPicker(sp, n.Path)
 		})
 		menuItem(m, iconCopy, i18n.T("复制")).Shortcut(ui.Cmd, ui.KeyC).OnClick(func() {
 			a.copyEntries(sp, []string{n.Path})
