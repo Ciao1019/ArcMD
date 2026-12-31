@@ -86,8 +86,8 @@ func TestCustomToolbarModalPresetReorderRemoveAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.ToolbarVersion != 1 || !slices.Equal(saved.ToolbarItems, toolbarCommonPreset) {
-		t.Fatalf("persisted toolbarItems = %v; want %v", saved.ToolbarItems, toolbarCommonPreset)
+	if saved.ToolbarVersion != 1 || !slices.Equal(saved.ToolbarItems, prefs.DefaultDocumentToolbar()) {
+		t.Fatalf("persisted toolbarItems = %v; want %v", saved.ToolbarItems, prefs.DefaultDocumentToolbar())
 	}
 
 	// Move across the midpoint of a neighbor in either direction.
@@ -115,6 +115,8 @@ func TestCustomToolbarModalPresetReorderRemoveAndPersistence(t *testing.T) {
 		t.Fatal("modal still open after 完成")
 	}
 
+	committed := slices.Clone(a.activeToolbarItems())
+	checkToolbarPickerOrder(t, a, committed...)
 	// Reopen via Command Palette (⌘K) and clear all, then close with Esc.
 	a.openPalette()
 	a.palette.query = "自定义工具栏"
@@ -138,6 +140,7 @@ func TestCustomToolbarModalPresetReorderRemoveAndPersistence(t *testing.T) {
 		t.Fatal("modal still open after Escape")
 	}
 
+	checkToolbarPickerOrder(t, a, committed...)
 	// Also verify editor Options.OnCustomizeToolbar wires to openCustomToolbar.
 	opts := a.editorOptionsFor(800, false, a.doc)
 	if opts.OnCustomizeToolbar == nil {
@@ -454,8 +457,8 @@ func TestCustomToolbarDragsFromCatalogAndMovesIndividualDividers(t *testing.T) {
 			t.Fatalf("toolbar = %v, want %v", got, want)
 		}
 		saved, err := a.prefStore.Load()
-		if err != nil || !slices.Equal(saved.ToolbarItems, want) {
-			t.Fatalf("persisted toolbar = %v, want %v (err %v)", saved, want, err)
+		if err != nil || len(saved.ToolbarItems) != 0 {
+			t.Fatalf("drag changed saved toolbar: %v (err %v)", saved, err)
 		}
 	}
 	clickToolbarPicker(t, tt, "插入")
@@ -490,6 +493,7 @@ func TestCustomToolbarDragsFromCatalogAndMovesIndividualDividers(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	checkToolbarPickerOrder(t, a, "table", "separator", "code-block", "link")
 	divider, ok := tt.AccessByRole(ui.RoleSeparator, "工具栏分隔符")
 	if !ok {
 		t.Fatal("missing passive separator in the document toolbar")

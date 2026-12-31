@@ -1,9 +1,12 @@
 package app
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,6 +22,9 @@ func checkToolbarPickerOrder(t *testing.T, a *App, want ...string) {
 	t.Helper()
 	if got := a.activeToolbarItems(); !slices.Equal(got, want) {
 		t.Fatalf("live order = %v, want %v", got, want)
+	}
+	if a.toolbarModal.open {
+		want = a.prefs.ToolbarItems
 	}
 	saved, err := a.prefStore.Load()
 	if err != nil {
@@ -78,7 +84,7 @@ func TestCustomToolbarPickerCrossCategoryDragAndReopen(t *testing.T) {
 	if !tt.HasText("文字格式") || tt.HasText("文档工具") {
 		t.Fatal("reopening the picker lost the last category")
 	}
-	checkToolbarPickerOrder(t, a, "history", "page-display")
+	checkToolbarPickerOrder(t, a, prefs.DefaultDocumentToolbar()...)
 	click("完成")
 	if a.toolbarModal.open {
 		t.Fatal("Done did not close the picker")
@@ -127,6 +133,7 @@ func TestCustomToolbarPickerPresetsAcrossRestart(t *testing.T) {
 	settle(tt)
 	checkRestart := func(want ...string) {
 		t.Helper()
+		clickToolbarPicker(t, tt, "完成")
 		checkToolbarPickerOrder(t, a, want...)
 		next, err := New(a.cfg)
 		if err != nil {
@@ -139,10 +146,83 @@ func TestCustomToolbarPickerPresetsAcrossRestart(t *testing.T) {
 	}
 	clickToolbarPicker(t, tt, "常用写作工具")
 	checkRestart("table", "code-block", "link", "image", "math", "callout", "separator", "format", "read-only", "git", "comments", "qa")
+	a.openCustomToolbar()
+	settle(tt)
 	clickToolbarPicker(t, tt, "恢复默认")
 	checkRestart("format", "read-only", "git", "comments", "qa")
+	a.openCustomToolbar()
+	settle(tt)
 	clickToolbarPicker(t, tt, "清空")
+	checkRestart()
+}
+
+func TestCustomToolbarDraftDismissal(t *testing.T) {
+	a, tt := newTestApp(t)
+	initial := []string{"format", "separator", "separator", "page-width"}
+	a.setToolbarItems(initial)
+	open := func() { a.openCustomToolbar(); settle(tt) }
+	outside := func() { tt.ClickAt(ui.Point{X: 15, Y: 100}); settle(tt) }
+	click := func(name string) { clickToolbarPicker(t, tt, name) }
+	open()
+	click("清空")
+	a.setPageWidth("wide")
+	for range 2 {
+		outside()
+		if !a.toolbarModal.open || len(a.activeToolbarItems()) != 0 {
+			t.Fatal("outside press discarded a draft")
+		}
+	}
+	saved, err := a.prefStore.Load()
+	if err != nil || saved.Page != "wide" || !slices.Equal(saved.ToolbarItems, initial) || !slices.Equal(a.prefs.ToolbarItems, initial) {
+		t.Fatalf("draft leaked to preferences: %v", err)
+	}
+	click("取消")
+	if a.toolbarModal.open {
+		t.Fatal("Cancel did not close")
+	}
+	checkToolbarPickerOrder(t, a, initial...)
+	open()
+	click("常用写作工具")
 	tt.Key(0, ui.KeyEscape)
 	settle(tt)
-	checkRestart()
+	if a.toolbarModal.open {
+		t.Fatal("Escape did not cancel")
+	}
+	checkToolbarPickerOrder(t, a, initial...)
+	open()
+	click("版本历史")
+	click("版本历史")
+	outside()
+	if a.toolbarModal.open {
+		t.Fatal("unchanged toolbar blocked dismissal")
+	}
+	checkToolbarPickerOrder(t, a, initial...)
+	open()
+	outside()
+	if a.toolbarModal.open {
+		t.Fatal("clean toolbar blocked dismissal")
+	}
+}
+
+func TestCustomToolbarDraftSaveFailure(t *testing.T) {
+	a, tt := newTestApp(t)
+	initial := slices.Clone(a.activeToolbarItems())
+	a.openCustomToolbar()
+	settle(tt)
+	clickToolbarPicker(t, tt, "清空")
+	path := a.prefStore.Path
+	a.prefStore.Path = filepath.Join(t.TempDir(), "blocked")
+	if err := os.Mkdir(a.prefStore.Path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	clickToolbarPicker(t, tt, "完成")
+	a.prefStore.Path = path
+	if !a.toolbarModal.open || len(a.activeToolbarItems()) != 0 || !slices.Equal(a.prefs.ToolbarItems, initial) {
+		t.Fatal("failed save lost draft or committed it")
+	}
+	clickToolbarPicker(t, tt, "完成")
+	if a.toolbarModal.open {
+		t.Fatal("retry did not close")
+	}
+	checkToolbarPickerOrder(t, a)
 }

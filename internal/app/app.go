@@ -1224,13 +1224,19 @@ func (a *App) notifyDeferred(format string, args ...any) {
 func (a *App) savePrefs() {
 	a.optionsRevision++
 	a.modelChanged()
+	a.writePrefs(a.prefs)
+}
+
+func (a *App) writePrefs(next *prefs.Prefs) bool {
 	if a.prefsBroken {
 		a.notify("偏好设置文件无法读取，修改不会保存。")
-		return
+		return false
 	}
-	if err := a.prefStore.Save(a.prefs); err != nil {
+	if err := a.prefStore.Save(next); err != nil {
 		a.notify("保存偏好设置失败。%v", err)
+		return false
 	}
+	return true
 }
 
 func (a *App) sidebarChanged() { a.sidebarRevision++; a.modelChanged() }

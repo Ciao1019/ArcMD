@@ -20,6 +20,7 @@ const (
 // customToolbarModal holds the UI state for the customizable document toolbar modal.
 type customToolbarModal struct {
 	open          bool
+	draft         []string
 	category      int
 	highlight     string
 	stopHighlight func()
@@ -82,13 +83,19 @@ var toolbarItemByID = func() map[string]toolbarItemDef {
 func (a *App) openCustomToolbar() {
 	a.palette.open = false
 	a.settingsOpen = false
-	a.toolbarModal.open = true
+	if !a.toolbarModal.open {
+		a.toolbarModal.draft = slices.Clone(a.activeToolbarItems())
+		a.toolbarModal.open = true
+	}
 	a.modelChanged()
 }
 
 func (a *App) activeToolbarItems() []string {
 	if a.prefs == nil {
 		return nil
+	}
+	if a.toolbarModal.open {
+		return a.toolbarModal.draft
 	}
 	items := a.prefs.ToolbarItems
 	if !a.canEditToolbarItems() {
@@ -147,9 +154,49 @@ func (a *App) canEditToolbarItems() bool {
 }
 
 func (a *App) setToolbarItems(items []string) {
-	if a.canEditToolbarItems() && a.prefs.SetDocumentToolbar(items) {
+	if !a.canEditToolbarItems() {
+		return
+	}
+	if a.toolbarModal.open {
+		// Keep the preview out of unrelated preference saves.
+		if !slices.Equal(a.toolbarModal.draft, items) {
+			a.toolbarModal.draft = slices.Clone(items)
+			a.optionsRevision++
+			a.modelChanged()
+		}
+		return
+	}
+	if a.prefs.SetDocumentToolbar(items) {
 		a.savePrefs()
 	}
+}
+
+func (a *App) toolbarChanged() bool {
+	return a.toolbarModal.open && a.canEditToolbarItems() && !slices.Equal(a.toolbarModal.draft, a.prefs.ToolbarItems)
+}
+
+func (a *App) commitToolbarItems(items []string) bool {
+	next := *a.prefs
+	if next.SetDocumentToolbar(items) {
+		if !a.writePrefs(&next) {
+			return false
+		}
+		*a.prefs = next
+	}
+	return true
+}
+
+func (a *App) closeToolbarPicker(save bool) {
+	state := &a.toolbarModal
+	if a.toolbarChanged() {
+		if save && !a.commitToolbarItems(state.draft) {
+			return
+		}
+		a.optionsRevision++
+	}
+	state.open = false
+	state.draft = nil
+	a.modelChanged()
 }
 
 func (a *App) toolbarItemTooltip(def toolbarItemDef) string {

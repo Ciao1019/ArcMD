@@ -37,7 +37,12 @@ func (a *App) customToolbarView() {
 	size := ui.Current().Size()
 	width := func() float32 { return min(536, max(0, size.Get().Width-80)) }
 	height := func() float32 { return min(488, max(0, size.Get().Height-80)) }
-	a.spaceModal("custom-toolbar", &a.toolbarModal.open, func(t *ui.Theme) {
+	cancel := func() { a.closeToolbarPicker(false) }
+	a.spaceModalWithDismiss("custom-toolbar", &a.toolbarModal.open, func() {
+		if !a.toolbarChanged() {
+			cancel()
+		}
+	}, func(t *ui.Theme) {
 		p := &toolbarPicker{app: a, focusNext: -1, hover: ui.NewSignal(toolbarHover{}), scroll: ui.NewScrollState()}
 		p.landing = ui.NewMemo(func() toolbarLanding {
 			h := p.hover.Get()
@@ -47,6 +52,7 @@ func (a *App) customToolbarView() {
 			return toolbarLanding{tool: h.tool, gap: p.gapAt(h.at)}
 		})
 		p.body = ui.Column().Key("custom-toolbar-body").Style(s.Width(width), s.Height(height), s.Gap(9))
+		p.body.OverlayShortcut(0, ui.KeyEscape, cancel)
 		p.track(p.body, toolbarDialogZone, func(toolbarDrag, ui.Point) {})
 		p.body.DrawOver(func(paint *ui.Painter, r ui.Rect) { p.drawLiftedTool(paint, r, t) })
 		p.body.Children(func() {
@@ -70,7 +76,9 @@ func (a *App) customToolbarView() {
 			ui.Row().Style(s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				a.button("toolbar-default", i18n.T("恢复默认"), sbtnSecondary, false).OnClick(func() { a.setToolbarItems(prefs.DefaultDocumentToolbar()) })
 				ui.Spacer()
-				a.button("toolbar-done", i18n.T("完成"), sbtnPrimary, false).OnClick(func() { a.toolbarModal.open = false })
+				a.button("toolbar-cancel", i18n.T("取消"), sbtnSecondary, false).OnClick(cancel)
+				ui.Box().Style(s.Width(8))
+				a.button("toolbar-done", i18n.T("完成"), sbtnPrimary, false).OnClick(func() { a.closeToolbarPicker(true) })
 			})
 		})
 	})

@@ -40,8 +40,7 @@ func TestDocumentToolbarTemporaryActions(t *testing.T) {
 	a.openCustomToolbar()
 	settle(tt)
 	dragToolbarTool(t, tt, "只读模式（工具栏预览）", "版本历史", .5)
-	tt.Key(0, ui.KeyEscape)
-	settle(tt)
+	clickToolbarPicker(t, tt, "完成")
 	saved := slices.Clone(a.activeToolbarItems())
 	if slices.Contains(saved, prefs.ToolbarReadOnly) {
 		t.Fatal("lock not removed")
@@ -278,4 +277,30 @@ func TestDocumentToolbarClearedConflictLifecycle(t *testing.T) {
 	check(false, true)
 	a.doc.conflict = false
 	check(false, false)
+}
+
+func TestToolbarWindowRemovalDuringPreview(t *testing.T) {
+	a, tt := newTestApp(t)
+	var view func()
+	a.newWindow = func(title string, v func(), cl func() bool) windowHandle { view = v; return &fakeWindow{} }
+	tt.Frame()
+	a.setToolbarItems([]string{"format", "link"})
+	a.openInWindow(a.state.ActiveSpace(), "Journal/Ideas.md")
+	wt := ui.NewTester(view, 900, 600)
+	wt.SetTitleBar(ui.TitleBar{Height: 44, Left: 78})
+	settle(wt)
+	a.openCustomToolbar()
+	settle(tt)
+	clickToolbarPicker(t, tt, "版本历史")
+	settle(wt)
+	if err := wt.RightClick("格式"); err != nil {
+		t.Fatal(err)
+	}
+	settle(wt)
+	clickToolbarPicker(t, wt, "从工具栏移除")
+	settle(tt)
+	checkToolbarPickerOrder(t, a, "link", "history")
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	checkToolbarPickerOrder(t, a, "link")
 }

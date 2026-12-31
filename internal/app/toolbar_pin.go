@@ -20,6 +20,15 @@ func (a *App) toolbarPinned(id string) bool {
 func (a *App) toggleToolbarPin(id string) {
 	items := slices.Clone(a.activeToolbarItems())
 	if i := slices.Index(items, id); i >= 0 {
+		// A detached window can remove a button while the main window
+		// previews an arrangement. Commit only that removal so Cancel
+		// discards the preview without undoing the other window's edit.
+		if a.toolbarModal.open && a.canEditToolbarItems() {
+			saved := slices.Clone(a.prefs.ToolbarItems)
+			if j := slices.Index(saved, id); j >= 0 && !a.commitToolbarItems(slices.Delete(saved, j, j+1)) {
+				return
+			}
+		}
 		a.setToolbarItems(slices.Delete(items, i, i+1))
 	} else {
 		a.setToolbarItems(append(items, id))
