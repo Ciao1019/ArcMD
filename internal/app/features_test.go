@@ -427,6 +427,11 @@ func TestPageIconAndCover(t *testing.T) {
 	if err := tt.Click("图标：🚀"); err != nil {
 		t.Fatal(err)
 	}
+	if a.doc.ed.Doc.Icon != "" || !tt.HasText("页面图标") {
+		t.Fatal("preview committed before confirmation")
+	}
+	tt.Key(0, ui.KeyEnter)
+	settle(tt)
 	if a.doc.ed.Doc.Icon != "🚀" || a.iconTitle(a.state.ActiveSpace().ID, "Welcome.md") != "🚀 Welcome" {
 		t.Fatalf("icon %q", a.doc.ed.Doc.Icon)
 	}
@@ -500,4 +505,144 @@ func TestMathBlock(t *testing.T) {
 	if a.doc.ed.Doc.Blocks[0].Text() != "Welcome to ArcMD" {
 		t.Error("title moved")
 	}
+}
+
+func TestPageIconCommandCancelAndSwitch(t *testing.T) {
+	a, tt := newTestApp(t)
+	settle(tt)
+	ed := a.doc.ed
+	before, err := vault.Read(root(a), "Welcome.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Type("添加页面图标")
+	settle(tt)
+	tt.Key(0, ui.KeyEnter)
+	settle(tt)
+	if !tt.Focused("搜索表情") {
+		t.Fatal("command did not focus search")
+	}
+	tt.Type("火箭")
+	settle(tt)
+	if err := tt.Click("图标：🚀"); err != nil {
+		t.Fatal(err)
+	}
+	saveSettle(tt)
+	if got, err := vault.Read(root(a), "Welcome.md"); err != nil || got != before || ed.CanUndo() || len(a.prefs.RecentEmoji) != 0 {
+		t.Fatal("preview changed file, history or recents")
+	}
+	a.open("Journal/Ideas.md")
+	settle(tt)
+	if tt.HasText("页面图标") || a.doc.ed.Doc.Icon != "" || ed.Doc.Icon != "" {
+		t.Fatal("preview crossed documents")
+	}
+	a.open("Welcome.md")
+	settle(tt)
+	if tt.HasText("页面图标") || a.doc.ed.Doc.Icon != "" {
+		t.Fatal("stale picker on return")
+	}
+}
+
+func TestPageIconPaletteInPlaceSnapshot(t *testing.T) {
+	a, tt := newTestApp(t)
+	const name = "Hike.md"
+	if err := vault.Write(root(a), name, "# 周末登山\n\n"+strings.Repeat("沿着湖边的小路向北走，抵达山脚后稍作休息。\n\n", 80)); err != nil {
+		t.Fatal(err)
+	}
+	a.open(name)
+	settle(tt)
+	ed := a.doc.ed
+	ed.SetSelection(420, 425)
+	ed.Focus()
+	settle(tt)
+	sel := ed.Selection().Range
+	selected, _, ok := ed.BoundsForRange(sel)
+	if !ok {
+		t.Fatal("missing selection bounds")
+	}
+	ed.Scroll.SetY(selected.Y - 200)
+	settle(tt)
+	y := ed.Scroll.Y()
+	screenY := func() float32 {
+		r, _, ok := ed.BoundsForRange(sel)
+		if !ok {
+			t.Fatal("missing selection bounds")
+		}
+		return r.Y - ed.Scroll.Y()
+	}
+	before := screenY()
+	checkPosition := func() {
+		t.Helper()
+		if after := screenY(); after < before-0.1 || after > before+0.1 {
+			t.Fatalf("selected text moved on screen: %v -> %v", before, after)
+		}
+	}
+	if y <= 0 {
+		t.Fatal("expected scrolled document")
+	}
+	open := func(command string) {
+		t.Helper()
+		tt.Key(ui.Cmd, ui.KeyK)
+		tt.Type(command)
+		settle(tt)
+		tt.Key(0, ui.KeyEnter)
+		if !a.palette.open || !tt.Focused("搜索表情") || tt.HasExactText("加粗") {
+			t.Fatal("picker lost modal focus")
+		}
+		settle(tt)
+		if ed.Scroll.Y() != y || ed.Selection().Range != sel {
+			t.Fatalf("document moved: %v -> %v", y, ed.Scroll.Y())
+		}
+	}
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
+	}
+	open("添加页面图标")
+	click("图标：🎯")
+	if dir := os.Getenv("ARCMD_EMOJI_SNAPSHOT"); dir != "" {
+		writePNG(t, filepath.Join(dir, "palette-preview.png"), tt.Image())
+	}
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	if a.palette.open || ed.Doc.Icon != "" || ed.CanUndo() || ed.Scroll.Y() != y || ed.Selection().Range != sel || !tt.Focused("文档") {
+		t.Fatalf("cancel: icon %q scroll %v focus %t", ed.Doc.Icon, ed.Scroll.Y(), tt.Focused("文档"))
+	}
+	open("添加页面图标")
+	tt.Type("火箭")
+	settle(tt)
+	tt.Key(0, ui.KeyEnter)
+	settle(tt)
+	if ed.Doc.Icon != "🚀" || a.palette.open || !tt.Focused("文档") {
+		t.Fatal("keyboard confirmation", ed.Doc.Icon)
+	}
+	checkPosition()
+	y = ed.Scroll.Y()
+	open("更换页面图标")
+	click("随机表情")
+	tt.Type("目标")
+	settle(tt)
+	click("图标：🎯")
+	tt.ClickAt(ui.Point{X: 300, Y: 200})
+	settle(tt)
+	if ed.Doc.Icon != "🎯" || a.palette.open || ed.Selection().Range != sel {
+		t.Fatal("outside press", ed.Doc.Icon)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	settle(tt)
+	if ed.Doc.Icon != "🚀" {
+		t.Fatal("undo", ed.Doc.Icon)
+	}
+	checkPosition()
+	y = ed.Scroll.Y()
+	open("更换页面图标")
+	click("移除图标")
+	if ed.Doc.Icon != "" || a.palette.open {
+		t.Fatal("remove")
+	}
+	checkPosition()
 }

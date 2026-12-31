@@ -106,6 +106,7 @@ func (e *Editor) bindView() *editorMount {
 			}
 		}
 		if e.mount == nil {
+			e.dismissPageIcon()
 			if e.imageSource != nil {
 				e.imageSource = nil
 				e.ready = false

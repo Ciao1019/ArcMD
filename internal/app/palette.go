@@ -34,6 +34,7 @@ const commandPrefix = ">"
 // palette is the command bar's state.
 type palette struct {
 	open           bool
+	pageIcon       *editor.PageIconPicker
 	searchDeferred bool
 	query          string
 	lastQuery      string
@@ -1227,7 +1228,7 @@ func (a *App) paletteView() {
 		bounds = p.pane.bounds
 		width = min(width, max(float32(280), bounds.W-64))
 	}
-	a.spaceModal("palette", &p.open, func(t *ui.Theme) {
+	results := func(t *ui.Theme) {
 		ui.Shortcut(0, ui.KeyDown, func() {
 			p.index = min(p.index+1, max(0, len(a.results())-1))
 			p.reveal = true
@@ -1348,11 +1349,47 @@ func (a *App) paletteView() {
 				p.reveal = false
 			})
 		})
+	}
+	a.spaceModal("palette", &p.open, func(t *ui.Theme) {
+		// Keep the dialog and its focus boundary mounted while swapping the content.
+		ui.DynamicOn(func() *editor.PageIconPicker {
+			a.watchModel()
+			return p.pageIcon
+		}, func(picker *editor.PageIconPicker) {
+			if picker == nil {
+				results(t)
+				return
+			}
+			ui.Watch(func() bool {
+				a.watchModel()
+				return a.doc != nil && picker.Active(a.doc.ed)
+			}, func(valid, _ bool) {
+				if !valid {
+					a.finishPaletteIcon(false)
+				}
+			})
+			picker.View(a.finishPaletteIcon)
+		})
 	}, func(panel ui.Element) {
+		panel.OnPressOutside(func() { a.finishPaletteIcon(true) })
 		if bounds.W > 0 {
 			panel.Style(style.Position(style.Absolute)).Style(style.Left(min(max(20, bounds.X+(bounds.W-width-40)/2), winW-width-60))).Style(style.Top(max(24, min(bounds.Y+46, winH-260))))
 		}
 	})
+}
+
+func (a *App) finishPaletteIcon(commit bool) {
+	p := &a.palette
+	picker := p.pageIcon
+	if picker == nil {
+		return
+	}
+	p.pageIcon = nil
+	p.open = false
+	if commit && a.doc != nil {
+		picker.Commit(a.doc.ed)
+	}
+	a.modelChanged()
 }
 
 // editorActions exposes Markdown operations without permanent formatting UI.
@@ -1417,10 +1454,16 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("上标"), "", after(func() { ed.SetScript("sup") }))
 	cmd(i18n.T("下标"), "", after(func() { ed.SetScript("sub") }))
 	cmd(i18n.T("键盘按键"), "", after(func() { ed.Wrap("<kbd>") }))
+	editIcon := func() {
+		if d == a.doc && !ed.ReadOnly {
+			a.palette.pageIcon = ed.NewPageIconPicker()
+			a.palette.open = true
+		}
+	}
 	if ed.Doc.Icon == "" {
-		cmd(i18n.T("添加页面图标"), "", ed.EditPageIcon)
+		cmd(i18n.T("添加页面图标"), "", editIcon)
 	} else {
-		cmd(i18n.T("更换页面图标"), "", ed.EditPageIcon)
+		cmd(i18n.T("更换页面图标"), "", editIcon)
 		cmd(i18n.T("移除页面图标"), "", after(func() { ed.Engine.SetPageIcon("") }))
 	}
 	if ed.Doc.Cover == "" {

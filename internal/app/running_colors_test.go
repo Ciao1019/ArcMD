@@ -196,6 +196,13 @@ var colorScenes = []colorScene{
 			t.Fatal("missing Mermaid export menu")
 		}
 	}},
+	{name: "page icon picker", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		a.doc.ed.EditPageIcon()
+		settle(tt)
+		if _, ok := tt.Find("搜索表情"); !ok {
+			t.Fatal("missing page icon picker")
+		}
+	}},
 	{name: "callout picker", open: func(t *testing.T, a *App, tt *ui.Tester) {
 		const path = "Picker.md"
 		if err := vault.Write(a.state.ActiveSpace().Root, path, "# Picker\n\n> [!TIP]\n> Pick an icon.\n"); err != nil {

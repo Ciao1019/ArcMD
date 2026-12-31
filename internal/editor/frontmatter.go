@@ -267,7 +267,7 @@ func (e *Editor) startFrontmatterEdit() {
 		return
 	}
 	h := &e.header
-	h.iconOpen, h.coverOpen, h.moving = false, false, false
+	e.closeHeader()
 	h.fmCollapsed = false
 	h.fmDraft = strings.TrimRight(e.Doc.Frontmatter, "\r\n")
 	h.fmEditing = true
