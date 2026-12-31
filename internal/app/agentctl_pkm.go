@@ -2458,7 +2458,7 @@ func (a *App) buildMarkdownPDFBytes(d *document) ([]byte, int, error) {
 	opts := editor.Options{
 		Width:             paperWidth,
 		Theme:             documentTheme(false),
-		Page:              pageStyle(false),
+		Page:              a.exportPageStyle(false),
 		FontSize:          a.prefs.ReadingSize(),
 		LineHeight:        a.prefs.ReadingLine(),
 		FontFamily:        a.prefs.BodyBaseFamily(),

@@ -3885,8 +3885,9 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				e.paintCodeCardDecoration(p, bounds, d, ddx, ddy)
 			case "raw":
 				pg := e.page
-				p.Fill(r, pg.CodeFill, 8)
-				p.Border(r, pg.CodeBorder, 1, 8)
+				rawRad := pg.CornerRadius(8)
+				p.Fill(r, pg.CodeFill, rawRad)
+				p.Border(r, pg.CodeBorder, 1, rawRad)
 				if d.label != "" {
 					tl := e.cachedTextLayout(d.label, textlayout.Font{Family: "system-ui", Size: 11})
 					lw, _ := tl.Size()
@@ -3907,9 +3908,10 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 									border = border.Alpha(float32(border.A) / 255 * op)
 								}
 							}
+							mathRad := e.page.CornerRadius(8)
 							frame := ui.Rect{X: r.X, Y: r.Y + mathMargin/2, W: r.W, H: max(0, mr.rect.H-mathMargin)}
-							p.Fill(frame, fill, 8)
-							p.Border(frame, border, 1, 8)
+							p.Fill(frame, fill, mathRad)
+							p.Border(frame, border, 1, mathRad)
 						}
 					}
 				}
@@ -3927,14 +3929,15 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 						look = Callout{Fill: cm.fill, Border: cm.border, Icon: cm.icon}
 					}
 				}
-				p.Fill(r, look.Fill, 8)
+				coRad := e.page.CornerRadius(8)
+				p.Fill(r, look.Fill, coRad)
 				e.paintCalloutChangeFill(p, r, d.id, d.ownerID, changeProgress)
-				p.Border(r, look.Border, 1, 8)
+				p.Border(r, look.Border, 1, coRad)
 				icon := e.calloutIconBox(d)
 				icon.X += bounds.X + ddx
 				icon.Y += bounds.Y + ddy
 				if d.id == e.colorID && e.colorOpen || e.hovered(e.calloutIconBox(d), 0) {
-					p.Fill(icon, e.page.Hover, 4)
+					p.Fill(icon, e.page.Hover, e.page.CornerRadius(4))
 				}
 				cz := e.zoomFactor()
 				if d.label != "" {
@@ -3947,17 +3950,17 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			case "block-bg":
 				if fill, ok := e.page.CellFills[d.bg]; ok && fill.A > 0 {
 					bgRect, rad := blockBackgroundPaintRect(r, e.zoomFactor(), d.inColumn)
-					p.Fill(bgRect, fill, rad)
+					p.Fill(bgRect, fill, e.page.CornerRadius(rad))
 				}
 			case "quote":
 				if d.bg != "" {
 					if fill, ok := e.page.CellFills[d.bg]; ok && fill.A > 0 {
 						bgRect, rad := blockBackgroundPaintRect(r, e.zoomFactor(), d.inColumn)
-						p.Fill(bgRect, fill, rad)
+						p.Fill(bgRect, fill, e.page.CornerRadius(rad))
 					}
 				}
 				e.paintQuoteChangeFill(p, r, d.id, d.ownerID, d.inColumn, changeProgress)
-				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, e.page.QuoteBar, 1)
+				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, e.page.QuoteBar, e.page.CornerRadius(1))
 			case "rule":
 				p.Line(r.X, r.Y+12.5, r.X+r.W, r.Y+12.5, 1, e.page.Rule)
 			case "cell":
@@ -3968,7 +3971,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				} else {
 					tb.Y += bounds.Y + e.blockVisualDY(e.decDragID(d), d.ownerID)
 				}
-				rad := tableCornerRadius(d.tableStyle)
+				rad := tableCornerRadius(d.tableStyle, e.page)
 				pal := tableStylePalette(e.page, t)
 				if tableCellShowsHeaderFill(d) {
 					p.Clip(tb, rad, func() { p.Fill(r, e.page.TableHeader, 0) })
@@ -4093,7 +4096,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 						// A frame, as around a selected picture: a fill would drown
 						// the diagram's own tints. It leaves room for the buttons.
 						mh := r.mermaid.H * r.mermaidScale
-						p.Border(ui.Rect{X: bounds.X + r.rect.X + dx - 3, Y: bounds.Y + r.rect.Y + dy, W: r.rect.W + 6, H: mh + 2*mermaidMargin}, t.Accent, 2, 10)
+						p.Border(ui.Rect{X: bounds.X + r.rect.X + dx - 3, Y: bounds.Y + r.rect.Y + dy, W: r.rect.W + 6, H: mh + 2*mermaidMargin}, t.Accent, 2, e.page.CornerRadius(10))
 					} else if r.mermaidHidden && r.mermaid != nil {
 						mw, mh := r.mermaid.W*r.mermaidScale, r.mermaid.H*r.mermaidScale
 						p.Fill(ui.Rect{X: bounds.X + r.rect.X + dx + (r.rect.W-mw)/2 - 3, Y: bounds.Y + r.rect.Y + dy + r.mermaidTop - 2, W: mw + 6, H: mh + 4}, t.Selection, 4)
@@ -4995,8 +4998,9 @@ func (e *Editor) paintMarker(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 				}
 			}
 			drawChecked := func() {
-				p.Fill(box, markerInk.Alpha(0.10), 4*z)
-				p.Border(box, markerInk, max(1, 1.2*z), 4*z)
+				taskRad := e.page.CornerRadius(4 * z)
+				p.Fill(box, markerInk.Alpha(0.10), taskRad)
+				p.Border(box, markerInk, max(1, 1.2*z), taskRad)
 				iconRect := ui.Rect{X: box.X + 2*z, Y: box.Y + 2*z, W: iconSize, H: iconSize}
 				if revealW < iconSize-0.1 {
 					p.Clip(ui.Rect{X: iconRect.X, Y: iconRect.Y, W: max(0.5, revealW), H: iconRect.H}, 0, func() {
@@ -5012,10 +5016,11 @@ func (e *Editor) paintMarker(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 				drawChecked()
 			}
 		} else {
+			taskRad := e.page.CornerRadius(4 * z)
 			if !e.rowHasWholeBlockFill(r) {
-				p.Fill(box, t.Background, 4*z)
+				p.Fill(box, t.Background, taskRad)
 			}
-			p.Border(box, taskBorderInk, max(1, z), 4*z)
+			p.Border(box, taskBorderInk, max(1, z), taskRad)
 		}
 	}
 }
@@ -5761,7 +5766,7 @@ func (e *Editor) paintKeycaps(p *ui.Painter, bounds ui.Rect, r row) {
 			faceW := rect.W + 7
 			faceH := min(rect.H-1, max(15, size*0.84*1.55))
 			faceY := bounds.Y + r.y + rect.Y + (rect.H-faceH)/2 - 0.5
-			const rad = float32(4.5)
+			rad := e.page.CornerRadius(4.5)
 			p.Fill(ui.Rect{X: faceX, Y: faceY + 1.5, W: faceW, H: faceH}, e.page.CodeBorder, rad)
 			p.Fill(ui.Rect{X: faceX, Y: faceY, W: faceW, H: faceH}, e.page.Popover, rad)
 			p.Border(ui.Rect{X: faceX, Y: faceY, W: faceW, H: faceH}, e.page.CodeBorder, 1, rad)

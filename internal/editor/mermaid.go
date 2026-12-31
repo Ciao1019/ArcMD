@@ -452,20 +452,22 @@ func (e *Editor) paintMermaidDecoration(p *ui.Painter, bounds ui.Rect, d decorat
 	y := bounds.Y + d.rect.Y + ddy
 	cardH := max(60, d.rect.H-2*mermaidMargin)
 	card := ui.Rect{X: x, Y: y + mermaidMargin, W: d.rect.W, H: cardH}
-	p.Shadow(card, 12, 0, 4, 16, 0, e.page.MathShadow)
-	p.Fill(card, e.page.Popover, 12)
+	mRad := e.page.CornerRadius(12)
+	p.Shadow(card, mRad, 0, 4, 16, 0, e.page.MathShadow)
+	p.Fill(card, e.page.Popover, mRad)
 	border := e.page.MathBorder
 	if idx, ok := e.rowIDs[d.id]; ok && e.indexedRow(idx).mermaidError != nil {
 		border = t.Danger.Alpha(0.5)
 	}
-	p.Border(card, border, 1, 12)
+	p.Border(card, border, 1, mRad)
 
 	wellY := y + d.mermaidWellOff
 	wellH := (card.Y + card.H - 10) - wellY
 	if d.rect.W > 24 && wellH > 12 {
 		well := ui.Rect{X: x + 10, Y: wellY, W: d.rect.W - 20, H: wellH}
-		p.Fill(well, e.page.CodeFill, 8)
-		p.Border(well, e.page.CodeBorder, 1, 8)
+		wRad := e.page.CornerRadius(8)
+		p.Fill(well, e.page.CodeFill, wRad)
+		p.Border(well, e.page.CodeBorder, 1, wRad)
 
 		lb := mermaidLanguageButton(d)
 		lb.X += bounds.X + ddx

@@ -1010,9 +1010,10 @@ func (e *Editor) paintImage(p *ui.Painter, bounds ui.Rect, row row, t *ui.Theme)
 				src = svg
 				isSVG = true
 			}
-			p.Shadow(r, 8, 0, 2, 10, 0, e.page.ImageShadow)
+			imgRad := e.page.CornerRadius(8)
+			p.Shadow(r, imgRad, 0, 2, 10, 0, e.page.ImageShadow)
 			barBox, viewH, contentH, scrollY, compact := e.imageVScrollFor(row)
-			p.Clip(r, 8, func() {
+			p.Clip(r, imgRad, func() {
 				imgRect := r
 				if compact {
 					imgRect = ui.Rect{X: r.X, Y: r.Y - scrollY, W: r.W, H: contentH}
@@ -1054,14 +1055,15 @@ func (e *Editor) paintImage(p *ui.Painter, bounds ui.Rect, row row, t *ui.Theme)
 				txt.Draw(p, pill.X+10, pill.Y+(pill.H-th)/2, e.page.OnScrim)
 			}
 		} else if f.resource.Loading || f.resource.Deferred {
-			p.Fill(r, e.page.CodeFill, 8)
-			p.Border(r, e.page.CodeBorder, 1, 8)
+			imgRad := e.page.CornerRadius(8)
+			p.Fill(r, e.page.CodeFill, imgRad)
+			p.Border(r, e.page.CodeBorder, 1, imgRad)
 			ic := min(float32(20), min(r.W, r.H)/2)
 			if ic >= 12 {
 				p.Icon(iconImage, ui.Rect{X: r.X + (r.W-ic)/2, Y: r.Y + (r.H-ic)/2, W: ic, H: ic}, e.page.Placeholder)
 			}
 		} else {
-			p.StrokeDashed(r, e.page.Caption, 8, 1)
+			p.StrokeDashed(r, e.page.Caption, e.page.CornerRadius(8), 1)
 			p.Icon(iconImage, ui.Rect{X: r.X + 14, Y: r.Y + 12, W: 16, H: 16}, e.page.Caption)
 			f.title.Draw(p, r.X+36, r.Y+10, t.Text)
 			if f.alt != nil {
@@ -1071,7 +1073,7 @@ func (e *Editor) paintImage(p *ui.Painter, bounds ui.Rect, row row, t *ui.Theme)
 		}
 		selection := e.Selection().Range
 		if !e.printing && e.focused && (selection.Start == selection.End && e.Engine.LeafAt(e.Caret).Block.ID == row.leaf.Block.ID || selection.End > row.leaf.Start && selection.Start <= row.leaf.End) {
-			p.Border(ui.Rect{X: r.X - 3, Y: r.Y - 3, W: r.W + 6, H: r.H + 6}, t.Accent, 2, 10)
+			p.Border(ui.Rect{X: r.X - 3, Y: r.Y - 3, W: r.W + 6, H: r.H + 6}, t.Accent, 2, e.page.CornerRadius(10))
 		}
 	}
 
@@ -1155,7 +1157,7 @@ func (e *Editor) paintFileDropPreview(p *ui.Painter, bounds ui.Rect, t *ui.Theme
 	p.Transform(ui.Rotation(deg).Around(cx, cy), func() {
 		p.Shadow(card, 8, 0, 6, 18, 0, e.page.MathShadow)
 		p.Fill(card, e.page.Popover, 8)
-		p.Border(card, e.page.MathBorder, 1, 8)
+		p.Border(card, e.page.MathBorder, 1, e.page.CornerRadius(8))
 		photo := ui.Rect{X: card.X + 7, Y: card.Y + 7, W: card.W - 14, H: card.H - 24}
 		p.Fill(photo, t.Accent.Alpha(0.11), 4)
 		p.Icon(iconImage, ui.Rect{X: photo.X + (photo.W-20)/2, Y: photo.Y + (photo.H-20)/2, W: 20, H: 20}, t.Accent)

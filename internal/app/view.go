@@ -385,6 +385,7 @@ func (a *App) updateWindowTheme(c *ui.Context, base *ui.Theme) *ui.Theme {
 		}
 	}
 	a.paperShade = shade{dark: a.look.Dark, paperDark: a.paperDark}
+	a.paperShade.hasRadius, a.paperShade.radius = radiusShade(a.activeStyleConfig())
 	if !th.IsTimeGradient() {
 		a.paperShade.accent = a.look.accent
 	}
@@ -402,6 +403,9 @@ func (a *App) updateWindowTheme(c *ui.Context, base *ui.Theme) *ui.Theme {
 		a.look = mixLooks(x, y, float32(pos-float64(lo)))
 	}
 	t := spaceTheme(base, a.look)
+	if cfg := a.activeStyleConfig(); cfg != nil && cfg.Radius != nil {
+		t.Radius = resolveStyleRadius(t.Radius, cfg)
+	}
 	a.chromeTheme = t
 
 	c.SetMenuPresentation(ui.PopoverMenus)
@@ -424,7 +428,11 @@ func (a *App) columnTheme(c *ui.Context, sp *space.Space) *ui.Theme {
 	if sp == a.state.ActiveSpace() && !a.pager.moving() && !a.spaceForm.open && a.chromeTheme != nil {
 		return a.chromeTheme
 	}
-	return spaceTheme(a.baseTheme(c), a.columnLook(sp))
+	t := spaceTheme(a.baseTheme(c), a.columnLook(sp))
+	if cfg := a.activeStyleConfig(); cfg != nil && cfg.Radius != nil {
+		t.Radius = resolveStyleRadius(t.Radius, cfg)
+	}
+	return t
 }
 
 func (a *App) maintainWindow(c *ui.Context) {
@@ -695,7 +703,7 @@ func (a *App) peekSidebar() {
 			return 8
 		})).OnHover(edge.Set)
 
-		panel := ui.Column().Key("peek").Style(style.Position(style.Absolute), style.Left(6), style.Top(6), style.Width(pane), style.Bottom(6), style.Radius(12), style.Background(func() style.Color { a.watchModel(); return a.look.opaqueTop() }), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 32, Spread: 0, Color: black.Alpha(0.28)}), style.Overflow(style.Clip)).Draw(func(p *ui.Painter, r ui.Rect) { a.look.paint(p, r, 12, false) })
+		panel := ui.Column().Key("peek").Style(style.Position(style.Absolute), style.Left(6), style.Top(6), style.Width(pane), style.Bottom(6), style.Radius(a.uiRadius(12)), style.Background(func() style.Color { a.watchModel(); return a.look.opaqueTop() }), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.5)), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 32, Spread: 0, Color: black.Alpha(0.28)}), style.Overflow(style.Clip)).Draw(func(p *ui.Painter, r ui.Rect) { a.look.paint(p, r, a.uiRadius(12), false) })
 
 		panel.Style(style.X(func() float32 { return -(pane() + 24) * (1 - progress.Get()) })).Hidden(func() bool { return progress.Get() < 0.01 })
 		panel.OnHover(panelHover.Set)
@@ -858,15 +866,17 @@ func (a *App) mainWithDock(dock func() float32) {
 					}
 					a.toolbar(state.compact, panelWidth, cardWidth, state.bar)
 				})
-				card := ui.Themed(func() *ui.Theme { a.watchModel(); return a.documentTheme(a.paperDark) }).Key("card").Style(style.Grow(1), style.MinHeight(0), style.Radius(10), style.Overflow(style.Clip))
+				card := ui.Themed(func() *ui.Theme { a.watchModel(); return a.documentTheme(a.paperDark) }).Key("card").Style(style.Grow(1), style.MinHeight(0), style.Overflow(style.Clip))
 				// Space Desk sits over the static window gradient, so skipping
 				// full-card realtime backdrop blur prevents AddBackdrops from
 				// expanding overlay/menu hover damage into a full-screen redraw.
 				card.Style(style.Dynamic(func() style.Attr {
 					a.watchModel()
+					cardRad := a.uiRadius(10)
 					if a.isSpaceDeskActive() {
 						deskPal := spaceDeskColors(a.look.Dark, a.look)
 						return style.Of(
+							style.Radius(cardRad),
 							style.Background(style.Transparent),
 							style.BorderWidth(1),
 							ui.BorderGradient(spaceDeskCardRim(deskPal)),
@@ -875,6 +885,7 @@ func (a *App) mainWithDock(dock func() float32) {
 					}
 					docTheme := a.documentTheme(a.paperDark)
 					return style.Of(
+						style.Radius(cardRad),
 						style.BorderWidth(1),
 						style.BorderColor(style.Palette.Border.Alpha(0.35)),
 						style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: cardShadow(docTheme)}),
@@ -882,7 +893,7 @@ func (a *App) mainWithDock(dock func() float32) {
 				})).Draw(func(p *ui.Painter, r ui.Rect) {
 					if a.isSpaceDeskActive() {
 						deskPal := spaceDeskColors(a.look.Dark, a.look)
-						paintSpaceDeskGlass(p, r, 10, deskPal)
+						paintSpaceDeskGlass(p, r, a.uiRadius(10), deskPal)
 					}
 				})
 				a.splitDropTarget(card)
@@ -1219,7 +1230,7 @@ func (a *App) toolbar(compact bool, panelWidth, cardWidth func() float32, bar ui
 func (a *App) address(reserveDrag func() bool) {
 	c := ui.Current()
 	t := spaceTheme(a.baseTheme(c), a.look)
-	f := ui.Row().Key("address").Style(style.Shrink(1), style.MinWidth(0), style.Height(30), style.Radius(8), style.Padding(0, 8, 0, 8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer), style.MaxWidth(func() style.Length {
+	f := ui.Row().Key("address").Style(style.Shrink(1), style.MinWidth(0), style.Height(30), style.Radius(a.uiRadius(8)), style.Padding(0, 8, 0, 8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer), style.MaxWidth(func() style.Length {
 		if reserveDrag() {
 			return style.Percent(80)
 		}
@@ -1316,11 +1327,11 @@ func (a *App) addressOf(sp *space.Space, rel string) {
 func (a *App) temporaryExternalControls(t *ui.Theme, sp *space.Space, rel string) {
 	ui.Row().Key("temp-external-controls").Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 		keep := ui.ButtonBase().Key("temp-external-keep").
-			Style(style.Height(22), style.Padding(0, 8), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
+			Style(style.Height(22), style.Padding(0, 8), style.Radius(a.uiRadius(6)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
 			Style(style.Background(hoverFill(t)), style.Hover(style.Background(glass(t)))).
 			Label(i18n.T("保留到外部空间")).Tooltip(i18n.T("临时打开，关闭或退出后不会保留；点击可保留到外部空间"))
 		keep.Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Border(r, separator(t), 1, 6)
+			p.Border(r, separator(t), 1, a.uiRadius(6))
 		})
 		keep.Children(func() {
 			ui.Text(i18n.T("临时")).Style(style.FontSize(11), style.FontWeight(500), style.TextColor(t.Text.Alpha(0.76)), style.NoWrap(true))
@@ -1330,7 +1341,7 @@ func (a *App) temporaryExternalControls(t *ui.Theme, sp *space.Space, rel string
 		})
 
 		closeBtn := ui.ButtonBase().Key("temp-external-close").
-			Style(style.Width(22), style.Height(22), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
+			Style(style.Width(22), style.Height(22), style.Radius(a.uiRadius(6)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true), style.Cursor(style.CursorPointer)).
 			Style(style.Hover(style.Background(hoverFill(t)))).
 			Label(i18n.T("关闭临时文档")).Tooltip(i18n.T("关闭临时文档"))
 		closeBtn.Children(func() {
@@ -1357,7 +1368,15 @@ func styleIconButton(b ui.Element, t *ui.Theme, key string, icon *ui.SVG, label,
 }
 
 func styleIconButtonInk(b ui.Element, ink style.Color, hover style.Attr, key string, icon *ui.SVG, label, tip string, disabled bool) ui.Element {
-	b.Key(key).Style(style.Width(30), style.Height(30)).Style(style.Radius(8), style.Align(style.Center), style.Justify(style.Center)).Focusable().
+	r := float32(8)
+	if t := ui.Current().Theme(); t != nil {
+		if t.Radius == 0 {
+			r = 0
+		} else if t.Radius < 8 {
+			r = min(r, t.Radius)
+		}
+	}
+	b.Key(key).Style(style.Width(30), style.Height(30)).Style(style.Radius(r), style.Align(style.Center), style.Justify(style.Center)).Focusable().
 		Label(label).Tooltip(tip).Disabled(disabled)
 	color := ink.Alpha(0.72)
 	if disabled {

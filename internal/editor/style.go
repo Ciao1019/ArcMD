@@ -96,6 +96,9 @@ type Page struct {
 	LatinScale           float32
 	InlineCodeScale      float32
 	ParagraphIndent      *bool
+	Radius               *float32
+	TextAlign            string
+	TableStyle           string
 	TableAlign           string
 	TableHeaderAlign     string
 	TableHeaderWeight    int
@@ -474,6 +477,9 @@ func samePage(a, b Page) bool {
 		a.LatinScale == b.LatinScale &&
 		a.InlineCodeScale == b.InlineCodeScale &&
 		equalBoolPtr(a.ParagraphIndent, b.ParagraphIndent) &&
+		equalFloat32Ptr(a.Radius, b.Radius) &&
+		a.TextAlign == b.TextAlign &&
+		a.TableStyle == b.TableStyle &&
 		a.TableAlign == b.TableAlign &&
 		a.TableHeaderAlign == b.TableHeaderAlign &&
 		a.TableHeaderWeight == b.TableHeaderWeight &&
@@ -544,6 +550,10 @@ func clonePage(p Page) Page {
 		v := *p.ParagraphIndent
 		p.ParagraphIndent = &v
 	}
+	if p.Radius != nil {
+		v := *p.Radius
+		p.Radius = &v
+	}
 	return p
 }
 
@@ -552,6 +562,63 @@ func equalBoolPtr(a, b *bool) bool {
 		return a == b
 	}
 	return *a == *b
+}
+
+func equalFloat32Ptr(a, b *float32) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// CornerRadius caps a built-in block or menu corner radius def by Page.Radius.
+func (p Page) CornerRadius(def float32) float32 {
+	if p.Radius == nil || def <= 0 {
+		return def
+	}
+	if *p.Radius <= 0 {
+		return 0
+	}
+	return min(def, *p.Radius)
+}
+
+// EffectiveTableStyle resolves a table block's rendered style under Page.TableStyle.
+func (p Page) EffectiveTableStyle(blockStyle string) string {
+	return document.ResolveTableStyle(blockStyle, p.TableStyle)
+}
+
+func isProseAlignBlock(kind string) bool {
+	switch kind {
+	case "paragraph", "bullet", "numbered", "task", "quote", "callout", "footnote":
+		return true
+	default:
+		return false
+	}
+}
+
+// EffectiveBlockAlign resolves a block's alignment using explicit block
+// settings first, then table defaults for cells, and Page.TextAlign for prose
+// blocks only (leaving headings, tables, code, and math left-aligned).
+func (p Page) EffectiveBlockAlign(b *document.Block, header bool) string {
+	if b == nil {
+		return ""
+	}
+	if b.Align != "" {
+		return b.Align
+	}
+	if b.Kind == "cell" {
+		if header && p.TableHeaderAlign != "" {
+			return p.TableHeaderAlign
+		}
+		if p.TableAlign != "" {
+			return p.TableAlign
+		}
+		return ""
+	}
+	if isProseAlignBlock(b.Kind) && !b.IsQuoteContainer() && p.TextAlign != "" {
+		return p.TextAlign
+	}
+	return ""
 }
 
 func (p *Page) BodyFontWeight() int {
@@ -606,16 +673,25 @@ func (e *Editor) tableHeaderWeight() int {
 }
 
 func (e *Editor) effectiveBlockAlign(b *document.Block, header bool) string {
-	if b.Align != "" {
-		return b.Align
-	}
-	if b.Kind == "cell" {
-		if header && e.page.TableHeaderAlign != "" {
-			return e.page.TableHeaderAlign
-		}
-		if e.page.TableAlign != "" {
-			return e.page.TableAlign
+	return e.page.EffectiveBlockAlign(b, header)
+}
+
+func (e *Editor) effectiveLeafAlign(b *document.Block) string {
+	if b != nil && b.Kind == "cell" {
+		if tbl, row, _, ok := e.Engine.CellAt(b.ID); ok && tbl != nil {
+			return e.effectiveBlockAlign(b, document.TableHasHeader(tbl) && row == 0)
 		}
 	}
-	return ""
+	return e.effectiveBlockAlign(b, false)
+}
+
+func (e *Editor) effectiveTableStyle(blockStyle string) string {
+	return e.page.EffectiveTableStyle(blockStyle)
+}
+
+func (e *Editor) setTableStyleFromMenu(tableID, choice string) {
+	if choice == document.TableStyleDefault && document.ResolveTableStyle("", e.page.TableStyle) != document.TableStyleDefault {
+		choice = document.TableStyleGrid
+	}
+	e.Engine.SetTableStyle(tableID, choice)
 }

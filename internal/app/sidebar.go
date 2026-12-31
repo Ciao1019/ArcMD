@@ -192,14 +192,14 @@ func (a *App) sidebarRowFontSize() float32 {
 }
 
 func (a *App) sidebarRowRadius() float32 {
+	var r float32 = 8
 	switch a.sidebarDensity() {
 	case "compact":
-		return 7
+		r = 7
 	case "comfortable":
-		return 10
-	default:
-		return 8
+		r = 10
 	}
+	return a.uiRadius(r)
 }
 
 func (a *App) sidebarRowInsetY() float32 {
@@ -1720,7 +1720,7 @@ func (a *App) collapseAllFolders() {
 // Files dropped on the header move to the root.
 func (a *App) spaceHeader(sp *space.Space, live bool) {
 	c := ui.Current()
-	h := ui.Row().Key("space-header").Style(style.Height(36), style.PaddingEnd(5), style.Radius(12), style.Align(style.Center)).
+	h := ui.Row().Key("space-header").Style(style.Height(36), style.PaddingEnd(5), style.Radius(a.uiRadius(12)), style.Align(style.Center)).
 		Label(i18n.T("空间标题"))
 	if live {
 		a.tourMark("theme", h)
