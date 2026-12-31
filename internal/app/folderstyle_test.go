@@ -106,9 +106,12 @@ func TestFolderIconPickerFlow(t *testing.T) {
 	mustRightClick(t, tt, "Sylva")
 	settle(tt)
 	mustClick(t, tt, "更改图标…")
-	settle(tt)
+	tt.Frame()
+	if !a.folderIconPicker.open {
+		t.Fatal("expected folder icon picker open before Escape")
+	}
 	tt.Key(0, ui.KeyEscape)
-	settle(tt)
+	tt.Frame()
 	if a.folderIconPicker.open {
 		t.Fatal("expected folder icon picker closed on Escape")
 	}
@@ -601,10 +604,10 @@ func TestFolderCardsSnapshot(t *testing.T) {
 			mustRightClick(t, tt, "Sylva")
 			settle(tt)
 			mustClick(t, tt, "更改图标…")
-			settle(tt)
+			tt.Frame()
 			writePNG(t, filepath.Join(dir, "folder-icon-picker-"+tc.name+".png"), tt.Image())
 			tt.Key(0, ui.KeyEscape)
-			settle(tt)
+			tt.Frame()
 
 			// Capture the folded top bar with colored folders (closed and expanded).
 			a.setSidebarHidden(true)
