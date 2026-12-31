@@ -567,6 +567,9 @@ func (a *App) appendCommands(out []action) []action {
 		ask = i18n.T("关闭助手")
 	}
 	cmdKey(ask, a.keyLabel("ask"), "问答 提问 向当前空间提问 关闭问答 ai ask assistant", a.toggleQA)
+	cmdKey(i18n.T("ArcMD 帮助"), a.keyLabel("help"), "帮助中心 使用指南 系统使用 常见问题 教程 故障排查 說明中心 使用指南 常見問題 help guide faq manual troubleshooting", func() { a.openHelp("") })
+	cmdKey(i18n.T("检查本机状态"), "", "本机诊断 配置 状态 诊断 診斷 diagnostics status", a.openHelpChecks)
+	cmdKey(i18n.T("问助手怎么用"), "", "助手 使用帮助 help assistant ask arcmd", func() { a.askForHelp("") })
 	cmdKey(i18n.T("助手：新对话"), "", "问答 问答：新对话 新对话 ai ask assistant", func() { a.qa.open = true; a.clearQA() })
 	modeHint := i18n.T("当前：助手")
 	nextMode := agent.ModeAsk

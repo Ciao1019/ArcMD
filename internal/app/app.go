@@ -977,6 +977,7 @@ func (a *App) Run() error {
 			a.formatMenu(),
 			a.viewMenu(),
 			{Role: mygo.RoleWindow, Submenu: windowItems},
+			a.helpMenu(),
 		}))
 		a.watchFiles = a.watchFolder
 		a.updates.svc, a.updates.async = mygoUpdates{}, true

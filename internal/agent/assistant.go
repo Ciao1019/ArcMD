@@ -107,6 +107,7 @@ Working guidelines:
 
 Today is %s.`, c.Space, c.Now.Format("2006-01-02 (Monday)"))
 
+	b.WriteString(helpGuidance)
 	if c.Open != "" {
 		if t := strings.TrimSpace(c.ActiveTitle); t != "" {
 			fmt.Fprintf(&b, "\nThe document open on screen is %s (title: %q); \"this document\" means it.", c.Open, t)

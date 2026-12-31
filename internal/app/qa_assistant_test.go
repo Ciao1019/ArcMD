@@ -302,7 +302,7 @@ func TestAssistantModeToolSets(t *testing.T) {
 		t.Fatalf("ModeAssistant should expose write tools, got %d tools", len(model.reqs[0].Tools))
 	}
 
-	// Switch to ModeAsk: strictly read-only 7 SpaceTools.
+	// Switch to ModeAsk: only the seven space readers and two help readers.
 	a.setQAMode(agent.ModeAsk)
 	if got := a.qaMode(); got != agent.ModeAsk {
 		t.Fatalf("qaMode = %q, want %q", got, agent.ModeAsk)
@@ -313,12 +313,12 @@ func TestAssistantModeToolSets(t *testing.T) {
 	if len(model.reqs) != 2 {
 		t.Fatalf("reqs = %d", len(model.reqs))
 	}
-	if len(model.reqs[1].Tools) != 7 {
-		t.Fatalf("ModeAsk should expose exactly 7 read-only tools, got %d", len(model.reqs[1].Tools))
+	if len(model.reqs[1].Tools) != 9 {
+		t.Fatalf("ModeAsk should expose exactly 9 read-only tools, got %d", len(model.reqs[1].Tools))
 	}
 	for _, spec := range model.reqs[1].Tools {
 		switch spec.Name {
-		case agent.ToolSearch, agent.ToolGlob, agent.ToolGrep, agent.ToolRead, agent.ToolReadImage, agent.ToolOutline, agent.ToolLinks:
+		case agent.ToolSearch, agent.ToolGlob, agent.ToolGrep, agent.ToolRead, agent.ToolReadImage, agent.ToolOutline, agent.ToolLinks, agent.ToolSearchHelp, agent.ToolReadHelp:
 		default:
 			t.Fatalf("unexpected non-read-only tool in ModeAsk: %q", spec.Name)
 		}

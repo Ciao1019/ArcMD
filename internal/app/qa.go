@@ -21,6 +21,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/help"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mdz"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
@@ -52,6 +53,7 @@ type secretStore interface {
 }
 
 type qaState struct {
+	help  helpState
 	open  bool
 	input string
 	// sessions are the conversations by space ID.
@@ -203,6 +205,10 @@ func (s *qaSession) running() bool {
 // qaTurn is a question and what was done to answer it.
 type qaTurn struct {
 	question string
+	// Help turns live in the chat transcript but never enter a space model's
+	// replay history. Only a previous help turn can supply follow-up context.
+	helpQuery string
+	localHelp bool
 	// start is the length of the history before the question, to which a
 	// retry rolls it back.
 	start      int
@@ -706,6 +712,13 @@ func (a *App) askQA() {
 	a.ask(sp.ID, text)
 }
 
+func (s *qaSession) previousHelp() string {
+	if len(s.turns) == 0 {
+		return ""
+	}
+	return s.turns[len(s.turns)-1].helpQuery
+}
+
 // ask runs a question in the space with the ID.
 func (a *App) ask(spaceID, question string) {
 	defer a.modelChanged()
@@ -720,14 +733,31 @@ func (a *App) ask(spaceID, question string) {
 			s.list.FollowEnd()
 		}
 	}
-	turn := &qaTurn{question: question, start: len(s.history), running: true}
-	s.turns = append(s.turns, turn)
-	if err := a.qaReady(); err != nil {
-		turn.running, turn.err = false, err
+	query, only := help.Question(question, s.previousHelp())
+	if query == "" {
+		if only {
+			a.openHelp("")
+		} else {
+			a.qa.input = "/space "
+			a.qa.focusInput = true
+		}
 		return
 	}
-	fs := a.qaSpace(spaceID)
-	if fs == nil {
+	turn := &qaTurn{question: question, start: len(s.history), running: true}
+	if only {
+		turn.helpQuery = query
+	}
+	s.turns = append(s.turns, turn)
+	ready := a.qaReady()
+	if ready != nil && !only {
+		turn.running, turn.err = false, ready
+		return
+	}
+	var fs *spacefs.FS
+	if !only {
+		fs = a.qaSpace(spaceID)
+	}
+	if !only && fs == nil {
 		turn.running, turn.err = false, errors.New(i18n.T("空间已不存在"))
 		return
 	}
@@ -748,28 +778,39 @@ func (a *App) ask(spaceID, question string) {
 	if strings.TrimSpace(s.title) == "" {
 		s.title = agent.CleanSummaryText(question, 40)
 	}
+	if ready != nil {
+		a.finishQA(s, turn, nil, nil)
+		return
+	}
 	turn.usesACP = a.isACPBackend() && a.qa.provider == nil
 	var provider agent.Provider
 	if !turn.usesACP {
 		settings := a.qaSettings()
 		settings.Session = s.id
+		if only {
+			settings.Session = agent.NewSessionID()
+		}
 		provider = settings.Provider()
 		if a.qa.provider != nil {
 			provider = a.qa.provider(settings)
 		}
 	}
-	open := ""
-	activeTitle := ""
-	if a.doc != nil && a.doc.space.ID == spaceID && a.doc.loadErr == nil {
-		open = a.doc.rel
-		activeTitle = vault.Title(a.doc.rel)
-	}
-	name := a.state.Get(spaceID).Name
 	mode := a.qaMode()
-	selection := a.qaSelection()
-	now := a.now
-	s.history = append(s.history, agent.Message{Role: agent.User, Text: question})
-	history := append([]agent.Message(nil), s.history...)
+	var ac agent.AssistantContext
+	var history []agent.Message
+	if only {
+		mode = agent.ModeAsk
+		history = []agent.Message{{Role: agent.User, Text: query}}
+	} else {
+		ac = agent.AssistantContext{Space: a.state.Get(spaceID).Name, Mode: mode, Selection: a.qaSelection(), Now: a.now}
+		if a.doc != nil && a.doc.space.ID == spaceID && a.doc.loadErr == nil {
+			ac.Open = a.doc.rel
+			ac.ActiveTitle = vault.Title(a.doc.rel)
+		}
+		s.history = append(s.history, agent.Message{Role: agent.User, Text: query})
+		history = append([]agent.Message(nil), s.history...)
+	}
+	version := Version
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	deliver := func(f func()) { f() }
@@ -790,22 +831,23 @@ func (a *App) ask(spaceID, question string) {
 		runACP = a.prepareACPQuestion(ctx, bridge, history, mode)
 	}
 	run := func() {
-		overview, _ := fs.Overview(6000)
 		var tools []agent.Tool
-		if mode == agent.ModeAsk {
-			tools = agent.SpaceTools(fs)
+		var sysPrompt string
+		if only {
+			// ACP's RunHelp supplies the same prompt and capabilities.
+			if runACP == nil {
+				tools = agent.HelpTools()
+				sysPrompt = agent.HelpPrompt(query, version)
+			}
 		} else {
-			tools = agent.AssistantTools(fs, bridge, bridge.approve, bridge.observe)
+			ac.Overview, _ = fs.Overview(6000)
+			if mode == agent.ModeAsk {
+				tools = agent.SpaceTools(fs)
+			} else {
+				tools = agent.AssistantTools(fs, bridge, bridge.approve, bridge.observe)
+			}
+			sysPrompt = agent.AssistantPrompt(ac)
 		}
-		sysPrompt := agent.AssistantPrompt(agent.AssistantContext{
-			Space:       name,
-			Overview:    overview,
-			Open:        open,
-			ActiveTitle: activeTitle,
-			Selection:   selection,
-			Mode:        mode,
-			Now:         now,
-		})
 		if runACP != nil {
 			added, err := runACP(sysPrompt, tools)
 			deliver(func() { a.finishQA(s, turn, added, err) })
@@ -886,16 +928,41 @@ func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error
 		a.resolveQAApproval(t, false)
 	}
 	a.cancelQAQuestion(t)
-	s.history = append(s.history, added...)
-	if n := len(s.history); n == 0 || s.history[n-1].Role != agent.Assistant || len(s.history[n-1].Calls) > 0 {
-		note := "[The answer was stopped by the user.]"
-		if err != nil && !errors.Is(err, context.Canceled) {
-			note = "[The answer failed: " + err.Error() + "]"
+	if t.helpQuery != "" {
+		if !t.stopped && !errors.Is(err, context.Canceled) && (err != nil || strings.TrimSpace(t.answer) == "") {
+			// A missing model, transport failure or empty completion must not
+			// hide the manual, even if a partial reply was already streamed.
+			var previous agent.Citation
+			if n := len(s.turns); n >= 2 && s.turns[n-1] == t {
+				p := s.turns[n-2]
+				if p.helpQuery != "" && strings.HasPrefix(t.helpQuery, p.helpQuery+" ") {
+					for _, c := range agent.Citations(p.answer) {
+						if help.Lookup(c.Path).Range(c.From, c.To) {
+							previous = c
+							break
+						}
+					}
+				}
+			}
+			t.answer = agent.LocalHelpAfter(t.helpQuery, t.question, previous)
+			t.localHelp = true
+			t.revealing = false
+			t.epoch++
+			t.stream = qaStream{}
+			t.stream.sync(t.answer, a.now)
 		}
-		if t.answer != "" {
-			note = t.answer + "\n\n" + note
+	} else {
+		s.history = append(s.history, added...)
+		if n := len(s.history); n == 0 || s.history[n-1].Role != agent.Assistant || len(s.history[n-1].Calls) > 0 {
+			note := "[The answer was stopped by the user.]"
+			if err != nil && !errors.Is(err, context.Canceled) {
+				note = "[The answer failed: " + err.Error() + "]"
+			}
+			if t.answer != "" {
+				note = t.answer + "\n\n" + note
+			}
+			s.history = append(s.history, agent.Message{Role: agent.Assistant, Text: note})
 		}
-		s.history = append(s.history, agent.Message{Role: agent.Assistant, Text: note})
 	}
 	switch {
 	case errors.Is(err, context.Canceled):
@@ -971,6 +1038,10 @@ func (a *App) clearQA() {
 
 // openCitation opens the cited document of the space at the cited block.
 func (a *App) openCitation(spaceID string, c agent.Citation) {
+	if strings.HasPrefix(c.Path, help.Prefix) {
+		a.openHelpCitation(c)
+		return
+	}
 	fs := a.qa.spaces[spaceID]
 	if fs == nil {
 		fs = a.qaSpace(spaceID)
@@ -1154,6 +1225,17 @@ func stepMeta(call agent.ToolCall) qaStepMeta {
 	}
 	_ = json.Unmarshal([]byte(call.Args), &args)
 	switch call.Name {
+	case agent.ToolSearchHelp:
+		return qaStepMeta{verb: i18n.T("搜索帮助"), active: i18n.T("正在搜索帮助"), subject: "“" + args.Query + "”"}
+	case agent.ToolReadHelp:
+		meta := qaStepMeta{verb: i18n.T("阅读帮助"), active: i18n.T("正在阅读帮助")}
+		if article := help.Lookup(args.Path); article != nil {
+			meta.subject, meta.docPath = article.Title, article.Path
+			meta.from = max(args.Start, 1)
+			meta.to = max(meta.from, args.End)
+			meta.scope = humanLines(meta.from, meta.to)
+		}
+		return meta
 	case agent.ToolSearch:
 		return qaStepMeta{
 			verb:    i18n.T("检索"),
@@ -1302,7 +1384,7 @@ func stepResult(st *qaStep) string {
 		}
 	}
 	switch st.call.Name {
-	case agent.ToolRead:
+	case agent.ToolRead, agent.ToolReadHelp:
 		lines := strings.Count(st.result, "→")
 		if lines > 0 {
 			return fmt.Sprintf(i18n.T("已读 %d 行"), lines)
@@ -1332,7 +1414,7 @@ func (st *qaStep) ensureHits() []qaStepHit {
 	const maxPreview = 5
 
 	switch st.call.Name {
-	case agent.ToolSearch:
+	case agent.ToolSearch, agent.ToolSearchHelp:
 		for i := 0; i < len(lines) && len(st.hits) < maxPreview; i++ {
 			m := searchHeadRe.FindStringSubmatch(lines[i])
 			if m == nil {
@@ -1347,7 +1429,7 @@ func (st *qaStep) ensureHits() []qaStepHit {
 			for j := i + 1; j < len(lines) && j <= i+5; j++ {
 				if _, after, ok := strings.Cut(lines[j], "→"); ok {
 					t := cleanPreviewSnippet(after)
-					if t != "" {
+					if t != "" && (st.call.Name != agent.ToolSearchHelp || !strings.HasPrefix(strings.TrimSpace(after), "## ")) {
 						snippet = t
 						break
 					}

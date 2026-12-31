@@ -1201,10 +1201,12 @@ func hydrateQASession(s *qaSession, stored *agent.StoredSession, now time.Time) 
 	s.turns = make([]*qaTurn, 0, len(stored.Turns))
 	for _, st := range stored.Turns {
 		turn := &qaTurn{
-			question: st.Question,
-			start:    st.Start,
-			answer:   st.Answer,
-			stopped:  st.Stopped,
+			question:  st.Question,
+			helpQuery: st.HelpQuery,
+			localHelp: st.LocalHelp,
+			start:     st.Start,
+			answer:    st.Answer,
+			stopped:   st.Stopped,
 		}
 		if st.Error != "" {
 			turn.err = errors.New(st.Error)
@@ -1290,10 +1292,12 @@ func (a *App) snapshotQASession(spaceID string, s *qaSession) *agent.StoredSessi
 	}
 	for _, t := range s.turns {
 		st := agent.StoredTurn{
-			Question: t.question,
-			Start:    t.start,
-			Answer:   t.answer,
-			Stopped:  t.stopped,
+			Question:  t.question,
+			HelpQuery: t.helpQuery,
+			LocalHelp: t.localHelp,
+			Start:     t.start,
+			Answer:    t.answer,
+			Stopped:   t.stopped,
 		}
 		if t.err != nil {
 			st.Error = t.err.Error()

@@ -1,8 +1,10 @@
 package app
 
 import (
+	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/help"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
@@ -18,6 +20,7 @@ const (
 	qaQuestionPromptRow
 	qaAnswerRow
 	qaActionsRow
+	qaHelpRow
 	qaSourcesRow
 	qaStatusRow
 )
@@ -96,6 +99,7 @@ type qaBlock struct {
 }
 
 type qaTurnView struct {
+	helpOnly                   bool
 	epoch                      uint64
 	source                     string
 	enrichedFor                string
@@ -212,9 +216,17 @@ func (s *qaSession) visibleRowsWith(fs func() *spacefs.FS) []qaRow {
 			turn.view = qaTurnView{epoch: turn.epoch}
 		}
 		active := turn.running || turn.revealing
+		turn.view.helpOnly = turn.helpQuery != ""
 		turn.view.parse(turn.displayAnswer(), active)
 		if len(turn.view.refs) > 0 {
-			turn.view.enrich(getFS())
+			var spaceView *spacefs.FS
+			for _, r := range turn.view.refs {
+				if !strings.HasPrefix(r.cite.Path, help.Prefix) && !turn.view.helpOnly {
+					spaceView = getFS()
+					break
+				}
+			}
+			turn.view.enrich(spaceView)
 		}
 		s.rows = append(s.rows, qaRow{turn: turn, kind: qaQuestionRow})
 		for i, n := range turn.narratives {
@@ -248,6 +260,9 @@ func (s *qaSession) visibleRowsWith(fs func() *spacefs.FS) []qaRow {
 		}
 		if len(turn.actions) > 0 {
 			s.rows = append(s.rows, qaRow{turn: turn, kind: qaActionsRow})
+		}
+		if !active && !turn.stopped && (turn.helpQuery != "" || turn.citedHelp() != nil) {
+			s.rows = append(s.rows, qaRow{turn: turn, kind: qaHelpRow})
 		}
 		if !active && len(turn.view.refs) > 0 {
 			s.rows = append(s.rows, qaRow{turn: turn, kind: qaSourcesRow})

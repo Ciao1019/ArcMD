@@ -2679,8 +2679,8 @@ func buildCLIRegistry() []CommandSpec {
 		{
 			Name:     "ask",
 			Category: "ArcMD Exclusives",
-			Summary:  "Ask the built-in read-only Space QA agent a question",
-			Usage:    `ask [-space <name>] [-model <m>] [-v] "<question>"`,
+			Summary:  "Ask about your notes or ArcMD usage, including offline help",
+			Usage:    `ask [-local-help] [-space <name>] [-model <m>] [-v] "<question>"`,
 			Params: []ParamSpec{
 				{Name: "space", ValueHint: "<name>", Complete: "space", Description: "Target Space name, ID, or folder"},
 				{Name: "model", ValueHint: "<model>", Description: "Override AI model name"},
@@ -2688,8 +2688,8 @@ func buildCLIRegistry() []CommandSpec {
 				{Name: "protocol", ValueHint: "auto|chat-completions|responses|anthropic", Values: []string{"auto", "chat-completions", "responses", "anthropic"}, Description: "API protocol"},
 				{Name: "max-steps", ValueHint: "<n>", Description: "Max agent tool-calling steps"},
 			},
-			Flags:    []FlagSpec{{Name: "v", Description: "Print full tool results"}},
-			Examples: []string{`ARCMD_AI_KEY=sk-xxx arcmd ask -space Work "Why was the release delayed?"`},
+			Flags:    []FlagSpec{{Name: "v", Description: "Print full tool results"}, {Name: "local-help", Description: "Search the bundled manual offline without a model or space"}},
+			Examples: []string{`arcmd ask -local-help "How do I recover a deleted note?"`, `arcmd ask "/help How do I use templates?"`, `ARCMD_AI_KEY=sk-xxx arcmd ask -space Work "Why was the release delayed?"`},
 		},
 		{
 			Name:     "doc",

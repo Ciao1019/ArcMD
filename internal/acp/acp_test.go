@@ -115,6 +115,16 @@ func runFakeACPAgentProcess() {
 
 		case MethodSessionPrompt:
 			turnCount++
+			if scenario == "manual" {
+				cwd, _ := os.Getwd()
+				entries, _ := os.ReadDir(cwd)
+				lines := callLoopbackMCPTool(mcpAddr, mcpToken, agent.ToolReadHelp, map[string]any{"path": "help://en/recovery", "start_line": 3, "end_line": 5})
+				found := callLoopbackMCPTool(mcpAddr, mcpToken, agent.ToolSearchHelp, map[string]any{"query": "deleted note"})
+				blocked := callLoopbackMCPRead(mcpAddr, mcpToken, "Plans/one.md")
+				text := fmt.Sprintf("turn=%d files=%d history=%t found=%t blocked=%t read=%t", turnCount, len(entries), strings.Contains(string(params), "private-history"), strings.Contains(found, "/recovery"), strings.Contains(blocked, "not available"), strings.Contains(lines, "Recently Deleted"))
+				_ = conn.SendNotification(MethodSessionUpdate, map[string]any{"sessionId": "ses_fake_1", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}}})
+				return map[string]any{"stopReason": "end_turn"}, nil
+			}
 			if scenario == "block-until-cancel" {
 				_ = conn.SendNotification(MethodSessionUpdate, map[string]any{
 					"sessionId": "ses_fake_1",
@@ -277,6 +287,9 @@ func buildFakeSessionResponse(sessionID, model, effort string) map[string]any {
 }
 
 func callLoopbackMCPRead(addr, token, docPath string) string {
+	return callLoopbackMCPTool(addr, token, "read", map[string]any{"path": docPath})
+}
+func callLoopbackMCPTool(addr, token, name string, args map[string]any) string {
 	c, err := net.Dial("tcp", addr)
 	if err != nil {
 		return "dial-err:" + err.Error()
@@ -291,8 +304,8 @@ func callLoopbackMCPRead(addr, token, docPath string) string {
 		"id":      1,
 		"method":  "tools/call",
 		"params": map[string]any{
-			"name":      "read",
-			"arguments": map[string]any{"path": docPath},
+			"name":      name,
+			"arguments": args,
 		},
 	})
 	_, _ = c.Write(append(callReq, '\n'))

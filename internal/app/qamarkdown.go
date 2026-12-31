@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
+	"github.com/Ciao1019/ArcMD/internal/help"
+	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -69,11 +71,53 @@ func (v *qaTurnView) parse(answer string, streaming bool) {
 	}
 	tableSeq := 0
 	blocks := qaBuildBlocks(v.doc, answer, 0, 0, 0, "", old, &tableSeq, streaming, 0)
+	qaCheckHelpLinks(blocks, v.helpOnly)
 	nextPart := 1
 	qaAssignCitationParts(blocks, &nextPart)
 	v.numbers, v.refs, v.byNum, v.enrichedFor = map[string]int{}, nil, nil, ""
 	qaCollectRenderedCitations(blocks, v.numbers, &v.refs)
 	v.blocks = blocks
+}
+
+// A model cannot turn a help answer into a workspace read by emitting a
+// note citation, embedded image or local link. Apply this before enrichment,
+// including to table cells, nested lists, streamed deltas and restored turns.
+func qaCheckHelpRuns(runs []qaRun, only bool) {
+	for i := range runs {
+		r := &runs[i]
+		if only {
+			if r.imageURL != "" {
+				r.text = r.imageAlt
+			}
+			r.wikiTarget, r.imageURL, r.url = "", "", ""
+		}
+		if len(r.cites) == 0 {
+			continue
+		}
+		r.cites = slices.DeleteFunc(r.cites, func(c agent.Citation) bool {
+			if strings.HasPrefix(c.Path, help.Prefix) {
+				return !help.Lookup(c.Path).Range(c.From, c.To)
+			}
+			return only
+		})
+		if len(r.cites) == 0 {
+			r.text = i18n.T("来源不可用")
+		}
+	}
+}
+
+func qaCheckHelpLinks(blocks []qaBlock, only bool) {
+	for i := range blocks {
+		b := &blocks[i]
+		if b.reused {
+			continue
+		}
+		qaCheckHelpRuns(b.runs, only)
+		for _, cell := range b.cells {
+			qaCheckHelpRuns(cell.runs, only)
+		}
+		qaCheckHelpLinks(b.children, only)
+	}
 }
 
 func qaCollectRenderedCitations(blocks []qaBlock, numbers map[string]int, refs *[]citeRef) {
@@ -1296,7 +1340,11 @@ func (v *qaTurnView) enrich(fs *spacefs.FS) {
 		r.folder = docFolderBreadcrumb(r.cite.Path)
 		r.section = ""
 		r.excerpt = ""
-		if fs != nil {
+		if a := help.Lookup(r.cite.Path); a != nil {
+			r.title, r.folder = a.Title, i18n.T("ArcMD 帮助")
+			r.section = a.SectionAt(r.cite.From).Heading
+			r.excerpt = capRunes(a.Excerpt(r.cite.From, r.cite.To), 200)
+		} else if fs != nil && !strings.HasPrefix(r.cite.Path, help.Prefix) {
 			if p, err := fs.Page(r.cite.Path); err == nil {
 				if p.Title != "" {
 					r.title = p.Title

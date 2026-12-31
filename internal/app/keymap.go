@@ -79,6 +79,7 @@ var bindings = []binding{
 	{id: "bookmarks", label: "书签列表", defaults: []editor.Combo{combo(ui.Cmd|ui.Shift, ui.KeyD)}},
 	{id: "prev-bookmark", label: "上一个书签", defaults: []editor.Combo{combo(ctrlCmd(), ui.KeyUp)}},
 	{id: "next-bookmark", label: "下一个书签", defaults: []editor.Combo{combo(ctrlCmd(), ui.KeyDown)}},
+	{id: "help", label: "ArcMD 帮助", defaults: []editor.Combo{combo(0, ui.KeyF1)}},
 	{id: "ask", label: "问答", defaults: []editor.Combo{combo(ui.Cmd, ui.KeyJ)}},
 	{id: "git", label: "版本控制", defaults: []editor.Combo{combo(ui.Cmd|ui.Shift, ui.KeyG)}},
 	{id: "panel-place", label: "面板：切换位置"},

@@ -58,6 +58,12 @@ The standalone CLI runs on macOS 13 or later and on Linux. Skip this step if you
 brew install ciao1019/tap/arcmd-cli
 ```
 
+## Ask about ArcMD
+
+Press **⌘J** (**Ctrl+J** on Windows and Linux) and ask “How can I recover a deleted note?” Check the scope above the composer before sending. Follow a citation to open the relevant section. Press **F1** to browse the offline manual and check local settings.
+
+Prefix a question with `/help` to use only the manual or `/space` to ask about notes. In the terminal, try `arcmd ask -local-help "How do I export to PDF?"`. See the [assistant and privacy guide](internal/help/articles/en/assistant.md).
+
 ## Viewing and annotating images
 
 Open an image in a document or a knowledge card cover to zoom, pan, or browse the gallery. Use the annotation tools to add freehand strokes, arrows, rectangles, ellipses, or text. **Save Copy** keeps the original file and all its references intact.

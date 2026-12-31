@@ -128,12 +128,12 @@ func TestAssistantPromptModesAndSelection(t *testing.T) {
 }
 
 func TestAssistantToolsCatalogAndNilExec(t *testing.T) {
-	if got := len(AssistantTools(nil, nil, nil, nil)); got != 7 {
-		t.Fatalf("nil exec should return 7 SpaceTools, got %d", got)
+	if got := len(AssistantTools(nil, nil, nil, nil)); got != 9 {
+		t.Fatalf("nil exec should return 9 read-only tools, got %d", got)
 	}
 	tools := AssistantTools(nil, &fakeExecutor{}, nil, nil)
-	if len(tools) != 17 {
-		t.Fatalf("expected 17 tools (7 SpaceTools + 10 action tools), got %d", len(tools))
+	if len(tools) != 19 {
+		t.Fatalf("expected 19 tools (7 space, 2 help, 10 action tools), got %d", len(tools))
 	}
 	seen := map[string]bool{}
 	for _, tl := range tools {
@@ -153,7 +153,7 @@ func TestAssistantToolsCatalogAndNilExec(t *testing.T) {
 		}
 	}
 	for _, name := range []string{
-		ToolSearch, ToolGlob, ToolGrep, ToolRead, ToolReadImage, ToolOutline, ToolLinks,
+		ToolSearch, ToolGlob, ToolGrep, ToolRead, ToolReadImage, ToolOutline, ToolLinks, ToolSearchHelp, ToolReadHelp,
 		ToolCreateDoc, ToolEditDoc, ToolOrganizeDoc, ToolDailyNote,
 		ToolManageTasks, ToolSpaceGraph, ToolDocProperties,
 		ToolWriteWhiteboard, ToolManageDatabase, ToolHistoryExport,

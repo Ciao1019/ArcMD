@@ -72,23 +72,23 @@ func Traditional() bool { return Language() == "zh-Hant" }
 // T says the message zh, written in Simplified Chinese, in the language
 // shown, with the keys in it as Keys spells them.
 func T(zh string) string {
-	return Keys(translated(zh))
+	return ForLanguage(Language(), zh)
 }
 
-func translated(zh string) string {
+// ForLanguage translates a message in a specific supported locale without
+// changing the interface language, for example in an offline answer.
+func ForLanguage(language, zh string) string {
 	var table map[string]string
-	switch Language() {
+	switch language {
 	case "en":
 		table = en
 	case "zh-Hant":
 		table = zhHant
-	default:
-		return zh
 	}
 	if s, ok := table[zh]; ok {
-		return s
+		return Keys(s)
 	}
-	return zh
+	return Keys(zh)
 }
 
 // Keys spells the keys in text as this system does. Texts are written with the

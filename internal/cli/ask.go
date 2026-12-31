@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/agentmcp"
 	"github.com/Ciao1019/ArcMD/internal/app"
+	"github.com/Ciao1019/ArcMD/internal/help"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
@@ -22,9 +23,10 @@ import (
 
 const askUsage = `usage: arcmd ask [flags] "question"
 
-Asks a question about a space's documents in the terminal, printing each
-search and read the agent makes, the answer, and whether its citations
-point at real lines: for trying out and evaluating the agent.
+Ask about your space or how to use ArcMD. Prefix a question with /help to
+use only the manual or /space to use the space. The terminal shows tool
+calls and checks citations. Use -local-help to read the manual offline
+without opening a space, loading credentials or contacting an agent.
 
 The model or ACP agent is the one set in Settings › AI, or given by flags;
 API keys come from ARCMD_AI_KEY (or local credentials configured in Settings).
@@ -46,6 +48,7 @@ func ask(args []string, cfg app.Config, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("ask", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, askUsage); fs.PrintDefaults() }
+	localHelp := fs.Bool("local-help", false, "look up a question in the bundled manual offline")
 	spaceArg := fs.String("space", "", "space name, ID or folder (default: the active space)")
 	backendFlag := fs.String("backend", os.Getenv("ARCMD_AI_BACKEND"), "AI backend: api or acp (default: settings)")
 	acpTarget := fs.String("acp", os.Getenv("ARCMD_AI_ACP"), "ACP preset ID (e.g. claude-code-acp, codex-acp, gemini-acp) or command path")
@@ -59,13 +62,19 @@ func ask(args []string, cfg app.Config, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	question := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	question, only := help.Question(strings.Join(fs.Args(), " "), "")
 	if question == "" {
 		fs.Usage()
 		return 2
 	}
+	if *localHelp {
+		return printLocalHelp(question, stdout, stderr)
+	}
 	p, err := prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")}.Load()
 	if err != nil {
+		if only {
+			return printLocalHelp(question, stdout, stderr)
+		}
 		fmt.Fprintln(stderr, "arcmd:", err)
 		return 1
 	}
@@ -85,7 +94,7 @@ func ask(args []string, cfg app.Config, stdout, stderr io.Writer) int {
 	}
 
 	if backend == prefs.AIBackendACP {
-		return askViaACP(cfg, p.AI, *spaceArg, *acpTarget, *acpArgsFlag, *model, *effortFlag, *verbose, question, stdout, stderr)
+		return askViaACP(cfg, p.AI, *spaceArg, *acpTarget, *acpArgsFlag, *model, *effortFlag, *verbose, only, question, stdout, stderr)
 	}
 
 	settings := agent.Settings{BaseURL: *base, Model: *model, APIKey: os.Getenv("ARCMD_AI_KEY"), Protocol: p.AI.Protocol}
@@ -109,31 +118,28 @@ func ask(args []string, cfg app.Config, stdout, stderr io.Writer) int {
 		settings.Model = p.AI.Model
 	}
 	if err := settings.Check(); err != nil {
+		if only {
+			return printLocalHelp(question, stdout, stderr)
+		}
 		fmt.Fprintln(stderr, "arcmd: cannot ask:", err, "(set them in Settings › AI, or with -base-url, -model and ARCMD_AI_KEY)")
 		return 1
 	}
-	sp, err := findSpace(cfg, *spaceArg)
+	src, err := prepareAsk(cfg, *spaceArg, question, only)
 	if err != nil {
 		fmt.Fprintln(stderr, "arcmd:", err)
-		return 1
-	}
-	view := buildSpaceFS(sp)
-	overview, err := view.Overview(6000)
-	if err != nil {
-		fmt.Fprintln(stderr, "arcmd: cannot read the space:", err)
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ag := &agent.Agent{
 		Provider: settings.Provider(),
-		System:   agent.Prompt(agent.Context{Space: sp.Name, Overview: overview, Now: time.Now()}),
-		Tools:    agent.SpaceTools(view),
+		System:   src.system,
+		Tools:    src.tools,
 		MaxSteps: *steps,
 		Retries:  2,
 	}
-	fmt.Fprintf(stderr, "space %q (%s), model %s\n\n", sp.Name, sp.Root, settings.Model)
-	return runAndVerifyAsk(ctx, view, question, *verbose, stdout, stderr, func(emit func(agent.Event)) ([]agent.Message, error) {
+	fmt.Fprintf(stderr, "%s, model %s\n\n", src.label, settings.Model)
+	return runAndVerifyAsk(ctx, src.view, question, *verbose, stdout, stderr, func(emit func(agent.Event)) ([]agent.Message, error) {
 		return ag.Run(ctx, []agent.Message{{Role: agent.User, Text: question}}, emit)
 	})
 }
@@ -182,26 +188,23 @@ func askViaACP(
 	cfg app.Config,
 	aiPrefs prefs.AI,
 	spaceArg, acpFlag, acpArgsFlag, modelFlag, effortFlag string,
-	verbose bool,
+	verbose, only bool,
 	question string,
 	stdout, stderr io.Writer,
 ) int {
 	aiPrefs = acpTargetSettings(aiPrefs, acpFlag, acpArgsFlag)
 	presetID, command, cmdArgs := aiPrefs.ACPPreset, aiPrefs.ACPCommand, aiPrefs.ACPArgs
 	if presetID == acp.PresetCustom && strings.TrimSpace(command) == "" {
+		if only {
+			return printLocalHelp(question, stdout, stderr)
+		}
 		fmt.Fprintln(stderr, "arcmd: cannot ask via ACP: no ACP command is set (configure Settings › AI or pass -acp)")
 		return 1
 	}
 
-	sp, err := findSpace(cfg, spaceArg)
+	src, err := prepareAsk(cfg, spaceArg, question, only)
 	if err != nil {
 		fmt.Fprintln(stderr, "arcmd:", err)
-		return 1
-	}
-	view := buildSpaceFS(sp)
-	overview, err := view.Overview(6000)
-	if err != nil {
-		fmt.Fprintln(stderr, "arcmd: cannot read the space:", err)
 		return 1
 	}
 
@@ -228,34 +231,68 @@ func askViaACP(
 	if modelName != "" {
 		label += " (" + modelName + ")"
 	}
-	fmt.Fprintf(stderr, "space %q (%s), ACP %s\n\n", sp.Name, sp.Root, label)
+	fmt.Fprintf(stderr, "%s, ACP %s\n\n", src.label, label)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	mgr := acp.NewManager()
 	defer mgr.CloseAll()
 
-	sysPrompt := agent.Prompt(agent.Context{Space: sp.Name, Overview: overview, Now: time.Now()})
-	return runAndVerifyAsk(ctx, view, question, verbose, stdout, stderr, func(emit func(agent.Event)) ([]agent.Message, error) {
-		return mgr.Run(ctx, acp.RunConfig{
-			SpaceID:        sp.ID,
-			ConversationID: "cli-ask",
-			Cwd:            sp.Root,
-			PresetID:       presetID,
-			Command:        command,
-			Args:           cmdArgs,
-			AuthMethod:     aiPrefs.ACPAuthMethod,
-			APIKey:         apiKey,
-			Env:            aiPrefs.ACPEnv,
-			Model:          modelName,
-			Effort:         effort,
-			Mode:           agent.ModeAsk,
-			System:         sysPrompt,
-			History:        []agent.Message{{Role: agent.User, Text: question}},
-			Tools:          agent.SpaceTools(view),
-			MCPCommand:     agentmcp.ResolveSessionBinary(),
-		}, emit)
+	return runAndVerifyAsk(ctx, src.view, question, verbose, stdout, stderr, func(emit func(agent.Event)) ([]agent.Message, error) {
+		run := acp.RunConfig{
+			PresetID:   presetID,
+			Command:    command,
+			Args:       cmdArgs,
+			AuthMethod: aiPrefs.ACPAuthMethod,
+			APIKey:     apiKey,
+			Env:        aiPrefs.ACPEnv,
+			Model:      modelName,
+			Effort:     effort,
+			MCPCommand: agentmcp.ResolveSessionBinary(),
+		}
+		if only {
+			return mgr.RunHelp(ctx, run, question, app.Version, emit)
+		}
+		run.SpaceID, run.ConversationID, run.Cwd = src.space.ID, "cli-ask", src.space.Root
+		run.Mode, run.System, run.Tools = agent.ModeAsk, src.system, src.tools
+		run.History = []agent.Message{{Role: agent.User, Text: question}}
+		return mgr.Run(ctx, run, emit)
 	})
+}
+
+func printLocalHelp(question string, stdout, stderr io.Writer) int {
+	fmt.Fprintln(stderr, "ArcMD Help (offline)")
+	fmt.Fprintln(stdout, agent.LocalHelp(question))
+	return 0
+}
+
+type askSource struct {
+	label, system string
+	tools         []agent.Tool
+	space         *space.Space
+	view          *spacefs.FS
+}
+
+// Product questions are resolved before looking up a space or reading an
+// overview. In particular, a missing or invalid -space cannot affect them.
+func prepareAsk(cfg app.Config, spaceArg, question string, only bool) (askSource, error) {
+	if only {
+		return askSource{label: "ArcMD Help", system: agent.HelpPrompt(question, app.Version), tools: agent.HelpTools()}, nil
+	}
+	sp, err := findSpace(cfg, spaceArg)
+	if err != nil {
+		return askSource{}, err
+	}
+	view := buildSpaceFS(sp)
+	overview, err := view.Overview(6000)
+	if err != nil {
+		return askSource{}, fmt.Errorf("cannot read the space: %w", err)
+	}
+	return askSource{
+		label:  fmt.Sprintf("space %q (%s)", sp.Name, sp.Root),
+		system: agent.Prompt(agent.Context{Space: sp.Name, Overview: overview, Now: time.Now()}),
+		tools:  agent.SpaceTools(view), space: sp, view: view,
+	}, nil
 }
 
 func buildSpaceFS(sp *space.Space) *spacefs.FS {
@@ -271,9 +308,9 @@ func buildSpaceFS(sp *space.Space) *spacefs.FS {
 }
 
 func runAndVerifyAsk(
-	_ context.Context,
+	ctx context.Context,
 	view *spacefs.FS,
-	_ string,
+	question string,
 	verbose bool,
 	stdout, stderr io.Writer,
 	runFn func(emit func(agent.Event)) ([]agent.Message, error),
@@ -306,6 +343,12 @@ func runAndVerifyAsk(
 		}
 	})
 	fmt.Fprintln(stdout)
+	if view == nil && ctx.Err() == nil && (err != nil || strings.TrimSpace(answer.String()) == "") {
+		if err != nil {
+			fmt.Fprintln(stderr, "arcmd:", err)
+		}
+		return printLocalHelp(question, stdout, stderr)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "arcmd:", err)
 		return 1
@@ -328,6 +371,13 @@ func runAndVerifyAsk(
 	fmt.Fprintln(stderr)
 	bad := 0
 	for _, c := range agent.Citations(final) {
+		if strings.HasPrefix(c.Path, help.Prefix) || view == nil {
+			if a := help.Lookup(c.Path); !a.Range(c.From, c.To) {
+				fmt.Fprintf(stderr, "✗ [%s#L%d-L%d] invalid help citation\n", c.Path, c.From, c.To)
+				bad++
+			}
+			continue
+		}
 		page, err := view.Page(c.Path)
 		switch {
 		case err != nil:

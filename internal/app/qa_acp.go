@@ -452,9 +452,9 @@ func acpSystemPrompt(baseSystem string, mode agent.Mode) string {
 	b.WriteString(strings.TrimSpace(baseSystem))
 	b.WriteString("\n\nACP integration guidelines:\n")
 	if mode == agent.ModeAsk {
-		b.WriteString("- An MCP server named \"arcmd\" is connected with read-only space tools (search, glob, grep, read, read_image, outline, links). Always use these arcmd MCP tools to search and read space notes so unsaved editor changes and [path#L12-L18] line citations match the open window. Never modify files or run shell commands.")
+		b.WriteString("- An MCP server named \"arcmd\" is connected with read-only space tools (search_help, read_help, search, glob, grep, read, read_image, outline, links). Always use these arcmd MCP tools to search and read space notes so unsaved editor changes and [path#L12-L18] line citations match the open window. Never modify files or run shell commands.")
 	} else {
-		b.WriteString("- An MCP server named \"arcmd\" is connected with space exploration and rich authoring tools (search, glob, grep, read, read_image, outline, links, create_doc, edit_doc, organize_doc, daily_note, manage_tasks, space_graph, doc_properties, write_whiteboard, manage_database, history_and_export, arcmd_format_guide). Always use these arcmd MCP tools for reading and modifying space notes, whiteboards (.excalidraw.svg), and databases (.db.md) instead of raw shell or filesystem edits, so open editor buffers, approval cards, and ⌘Z undo history stay synchronized.")
+		b.WriteString("- An MCP server named \"arcmd\" is connected with space exploration and rich authoring tools (search_help, read_help, search, glob, grep, read, read_image, outline, links, create_doc, edit_doc, organize_doc, daily_note, manage_tasks, space_graph, doc_properties, write_whiteboard, manage_database, history_and_export, arcmd_format_guide). Always use these arcmd MCP tools for reading and modifying space notes, whiteboards (.excalidraw.svg), and databases (.db.md) instead of raw shell or filesystem edits, so open editor buffers, approval cards, and ⌘Z undo history stay synchronized.")
 	}
 	return b.String()
 }
@@ -472,7 +472,6 @@ func (a *App) prepareACPQuestion(ctx context.Context, b *qaActionBridge, history
 		Host:           a.acpHost(),
 		SpaceID:        b.spaceID,
 		ConversationID: b.session.id,
-		Cwd:            b.fs.Root,
 		PresetID:       preset.ID,
 		Command:        ai.ACPCommand,
 		Args:           slices.Clone(ai.ACPArgs),
@@ -488,19 +487,25 @@ func (a *App) prepareACPQuestion(ctx context.Context, b *qaActionBridge, history
 		OnPermission:   b.approveExternal,
 		OnQuestion:     b.askACPQuestion,
 	}
+	if b.fs != nil {
+		cfg.Cwd = b.fs.Root
+	}
+	helpQuery, version := b.turn.helpQuery, Version
+	emit := func(e agent.Event) { b.deliver(func() { b.turn.apply(e) }) }
 	return func(system string, tools []agent.Tool) ([]agent.Message, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		cfg.MCPCommand = agentmcp.ResolveSessionBinary()
+		if helpQuery != "" {
+			return mgr.RunHelp(ctx, cfg, helpQuery, version, emit)
 		}
 		cfg.System = acpSystemPrompt(system, mode)
 		cfg.Tools = tools
 		if mode == agent.ModeAssistant {
 			cfg.Tools = append(cfg.Tools, acpFormatGuideTool())
 		}
-		cfg.MCPCommand = agentmcp.ResolveSessionBinary()
-		return mgr.Run(ctx, cfg, func(e agent.Event) {
-			b.deliver(func() { b.turn.apply(e) })
-		})
+		return mgr.Run(ctx, cfg, emit)
 	}
 }
 

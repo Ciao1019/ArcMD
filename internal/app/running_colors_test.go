@@ -173,6 +173,8 @@ type colorScene struct {
 }
 
 var colorScenes = []colorScene{
+	{name: "help center", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openHelp("误删") }},
+	{name: "help diagnostics", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openHelp(""); a.qa.help.checks = true }},
 	{name: "code fence completion", open: openCodeFenceCompletion},
 	{name: "mermaid export", menu: true, open: func(t *testing.T, a *App, tt *ui.Tester) {
 		tt.ClickAt(hoverMermaidExport(t, a, tt))

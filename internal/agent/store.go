@@ -66,6 +66,8 @@ type StoredActionCard struct {
 
 // StoredTurn is one persisted user turn (question, narratives, tool steps, action cards, and answer).
 type StoredTurn struct {
+	HelpQuery  string             `json:"helpQuery,omitempty"`
+	LocalHelp  bool               `json:"localHelp,omitempty"`
 	Question   string             `json:"question"`
 	Start      int                `json:"start"`
 	Narratives []StoredNarrative  `json:"narratives,omitempty"`
@@ -889,6 +891,7 @@ func sanitizeStoredSession(src *StoredSession) StoredSession {
 				t.Start = len(out.History)
 			}
 			t.Question = capBytes(t.Question, maxStoredTextBytes)
+			t.HelpQuery = capBytes(t.HelpQuery, maxStoredTextBytes)
 			t.Answer = capBytes(t.Answer, maxStoredTextBytes)
 			t.Error = capBytes(t.Error, maxStoredStepResultBytes)
 			if len(t.Narratives) > 0 {

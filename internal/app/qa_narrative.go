@@ -24,6 +24,7 @@ func (a *App) qaNarrativeRow(turn *qaTurn, index int) {
 		}
 	}
 	runs := qaParseInlineRuns(text)
+	qaCheckHelpRuns(runs, turn.helpQuery != "")
 	fade := &qaFade{}
 	idx := 0
 

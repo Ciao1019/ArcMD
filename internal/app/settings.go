@@ -1533,6 +1533,11 @@ func (a *App) settingsAbout(pal settingsLook, narrow bool) {
 
 			ui.Text("·").Style(style.FontSize(12), style.TextColor(pal.aboutSign.Alpha(0.45)))
 
+			a.button("about-help", i18n.T("ArcMD 帮助"), sbtnGhost, false).OnClick(func() {
+				a.settingsOpen = false
+				a.openHelp("")
+			})
+			ui.Text("·").Style(style.FontSize(12), style.TextColor(pal.aboutSign.Alpha(0.45)))
 			tourBtn := ui.ButtonBase().Key("replay-tour").Style(style.Padding(2, 4), style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).
 				Label(i18n.T("重新观看")).Tooltip(i18n.T("重新观看新手教程"))
 			tourBtn.Style(style.TextColor(pal.aboutSign), style.Hover(style.TextColor(pal.aboutHeading), style.Underline(true)))

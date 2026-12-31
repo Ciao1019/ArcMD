@@ -13,6 +13,7 @@ cmd/arcmd ──▶ internal/app ──▶ internal/space       spaces and space
     │              │      ├──▶ internal/dbview      native 9-view database UI and spring motion engine
     │              │      ├──▶ internal/mindmap     native document mind-map layout & navigation
     │              │      ├──▶ internal/pdf / pdfdoc / bookdoc   vector PDF writer & PDF/EPUB/HTML readers
+    │              │      ├──▶ internal/help        offline product manual, search and question routing
     │              │      ├──▶ internal/agent / spacefs          read-only Space Q&A loop & Markdown projection
     │              │      ├──▶ internal/plugin      marketplace catalog, install, wazero WASM sandbox
     │              │      └──▶ internal/fuzzy / search           command bar ranking & incremental index
@@ -28,6 +29,37 @@ both the GUI, the CLI (`arcmd ask`, `arcmd space/doc/board/db`), the stdio MCP
 server (`arcmd mcp`), and the plugin host. When a desktop window is open, CLI
 and MCP commands synchronize live over a loopback Bearer-token IPC endpoint
 (`agentctl_ipc.go`), falling back to headless disk operations when closed.
+
+## Built-in help
+
+The desktop and CLI use `internal/help.Question` before building a space
+overview. A help-only turn gets a fresh model context, `search_help` and
+`read_help`. A local ACP adapter runs in a fresh conversation with an empty
+working directory and no ArcMD permissions callback. The external process
+retains its own OS privileges. Normal space turns can consult the manual
+alongside notes. Stored help turns are displayed in the transcript and
+excluded from space history replay.
+
+`internal/help` embeds a small Markdown library with `go:embed`. Titles,
+headings, section text and multilingual aliases are indexed in memory.
+`help://<locale>/<id>` and `help://release/<version>` are exact lookup keys.
+Line numbers start at one and include blank lines. The reader resolves
+citations against this catalog and maps known IDs to fixed navigation
+actions. A tool argument never supplies a filesystem path or an action.
+
+To add a topic, place the same file name under each locale in
+[the manual](../internal/help/articles/), register its ID, category and
+aliases in `catalog.go`, then add representative queries to the tests.
+Use one level-one title, level-two headings and plain paragraphs in matching
+order in every translation. Write shortcuts with Mac symbols for automatic
+platform conversion. Keep the IDs stable so older chat transcripts can
+reopen their sources. Add optional section cues in `search.go` and navigation
+targets in `internal/app/help_actions.go`. Historical releases are read
+directly from the bundled changelog.
+
+Run `go test ./internal/help ./internal/agent ./internal/acp ./internal/cli`
+and `go test ./internal/app -run TestHelp`. Set `ARCMD_SNAPSHOT` to a temporary
+directory when reviewing the native layouts.
 
 ## The UI layer
 

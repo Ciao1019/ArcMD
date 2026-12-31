@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
+	"github.com/Ciao1019/ArcMD/internal/help"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
@@ -208,6 +209,13 @@ type qaExampleItem struct {
 	text string
 }
 
+// The first questions also work before a model has been configured.
+var qaHelpExamples = []qaExampleItem{
+	{icon: iconHistory, text: "误删的笔记怎么恢复？"},
+	{icon: iconImage, text: "图片不显示怎么办？"},
+	{icon: iconSliders, text: "怎么设置 API Key？"},
+}
+
 // qaAssistantExamples are action-oriented starters shown in Assistant mode.
 var qaAssistantExamples = []qaExampleItem{
 	{icon: iconFilePlus, text: "根据最近修改的笔记起草一篇周报文档"},
@@ -272,6 +280,7 @@ func (a *App) qaPanel(targetW, shown func() float32) {
 				ui.Text(i18n.T("助手")).Style(style.FontWeight(600), style.NoWrap(true)).IgnoreInput(true)
 				ui.Text(sp.Name).Style(style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).IgnoreInput(true)
 				ui.Spacer()
+				iconButton("qa-help", iconBookOpen, i18n.T("ArcMD 帮助"), a.withKey(i18n.T("ArcMD 帮助"), "help"), false).OnClick(func() { a.openHelp("") })
 				ui.DynamicOn(func() bool { a.watchModel(); return a.qa.historyOpen }, func(histOpen bool) {
 					histBtn := iconButton("qa-history", iconHistory, i18n.T("历史对话"), i18n.T("历史对话"), false)
 					if histOpen {
@@ -344,7 +353,17 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			ui.Column().Key("content").Style(style.Padding(0, 0, gap, 0)).Children(func() {
 				switch r.kind {
 				case qaEmptyRow:
-					modelView(a, a.qaMode, func() { a.qaEmpty(name) })
+					type emptyState struct {
+						mode   agent.Mode
+						reason string
+					}
+					modelView(a, func() emptyState {
+						state := emptyState{mode: a.qaMode()}
+						if err := a.qaReady(); err != nil {
+							state.reason = err.Error()
+						}
+						return state
+					}, func() { a.qaEmpty(name) })
 				case qaQuestionRow:
 					modelView(a, a.prefs.AssistantReadingSize, func() { a.qaQuestion(r.turn) })
 				case qaNarrativeRow:
@@ -385,6 +404,8 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 					})
 				case qaActionsRow:
 					ui.DynamicOn(func() uint64 { a.watchModel(); return r.turn.actionVer }, func(uint64) { a.qaActions(r.turn) })
+				case qaHelpRow:
+					modelView(a, a.currentShade, func() { a.qaHelpActions(r.turn) })
 				case qaSourcesRow:
 					modelView(a, a.prefs.AssistantReadingSize, func() { a.qaSources(spaceID, r.turn) })
 				case qaStatusRow:
@@ -587,11 +608,37 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 	ui.Box().Style(style.Height(1), style.Background(separatorTone))
 	ui.Column().Key("qa-composer").Children(func() {
 		type selection struct {
-			text string
-			busy bool
+			text           string
+			busy, helpOnly bool
 		}
-		ui.DynamicOn(func() selection { a.watchModel(); return selection{a.qaSelection(), s.running()} }, func(v selection) {
-			if v.text != "" {
+		var draft, previous string
+		var only bool
+		helpScope := func() bool {
+			a.watchModel()
+			if draft != a.qa.input || previous != s.previousHelp() {
+				draft, previous = a.qa.input, s.previousHelp()
+				_, only = help.Question(draft, previous)
+			}
+			return only
+		}
+		ui.DynamicOn(func() selection {
+			if helpScope() {
+				return selection{helpOnly: true}
+			}
+			return selection{text: a.qaSelection(), busy: s.running()}
+		}, func(v selection) {
+			if v.helpOnly {
+				ui.Row().Key("qa-help-scope").Style(style.Padding(8, 10, 0, 10), style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Icon(iconBookOpen).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+					ui.Text(i18n.T("本次只查帮助，不附带笔记")).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.MinWidth(0))
+					a.button("qa-ask-space", i18n.T("改问空间"), sbtnGhost, false).OnClick(func() {
+						query, _ := help.Question(a.qa.input, "")
+						a.qa.input = "/space " + query
+						a.qa.focusInput = true
+						a.modelChanged()
+					})
+				})
+			} else if v.text != "" {
 				a.qaSelectionBar(v.text, v.busy)
 			}
 		})
@@ -647,14 +694,15 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			})
 		})
 		type modeInfo struct {
-			mode    agent.Mode
-			policy  string
-			trusted bool
+			mode               agent.Mode
+			policy             string
+			trusted            bool
+			helpOnly, hasDraft bool
 		}
 		ui.DynamicOn(func() modeInfo {
 			a.watchModel()
-			return modeInfo{a.qaMode(), a.qaWritePolicy(), a.qaSessionAllowsWrites(spaceID)}
-		}, func(modeInfo) { a.qaModeBar() })
+			return modeInfo{a.qaMode(), a.qaWritePolicy(), a.qaSessionAllowsWrites(spaceID), helpScope(), strings.TrimSpace(a.qa.input) != ""}
+		}, func(v modeInfo) { a.qaModeBar(v.helpOnly, v.hasDraft) })
 	})
 }
 
@@ -690,7 +738,7 @@ func (a *App) qaSendButtonLabel(draft string) string {
 }
 
 // qaModeBar renders the compact segmented Assistant / Q&A-only pill in the composer footer.
-func (a *App) qaModeBar() {
+func (a *App) qaModeBar(helpOnly, hasDraft bool) {
 	mode := a.qaMode()
 	ui.Row().Key("qa-mode-bar").Style(style.Padding(0, 10, 9, 10), style.Gap(8), style.Align(style.Center)).Children(func() {
 		ui.Row().Key("qa-mode-seg").Style(style.Padding(2), style.Radius(8), style.Gap(2), style.Align(style.Center), style.Background(style.Palette.Text.Alpha(0.055)), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.22)), style.NoShrink(true)).Children(func() {
@@ -726,6 +774,8 @@ func (a *App) qaModeBar() {
 		ui.Spacer()
 		hint := i18n.T("修改前会先确认")
 		switch {
+		case helpOnly:
+			hint = i18n.T("只读")
 		case mode == agent.ModeAsk:
 			hint = i18n.T("只读检索回答")
 		case a.qaWritePolicy() == prefs.AIWriteAuto:
@@ -734,6 +784,14 @@ func (a *App) qaModeBar() {
 			hint = i18n.T("本次会话已允许写入")
 		}
 		ui.Text(hint).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted.Alpha(0.85)), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+		if hasDraft && !helpOnly {
+			iconButton("qa-only-help", iconBookOpen, i18n.T("只查帮助"), i18n.T("只查帮助")+" · /help", false).OnClick(func() {
+				query, _ := help.Question(a.qa.input, "")
+				a.qa.input = "/help " + query
+				a.qa.focusInput = true
+				a.modelChanged()
+			})
+		}
 	})
 }
 
@@ -818,16 +876,18 @@ func (a *App) qaEmpty(name string) {
 		desc = i18n.T("ArcMD 会像翻资料一样搜索、阅读这个空间里的文档来回答，并标出每句话的出处。")
 		examples = qaAskExamples
 	}
+	ready := a.qaReady()
+	if ready != nil {
+		leadIcon, examples = iconBookOpen, qaHelpExamples
+		desc = i18n.T("可以直接问 ArcMD 的用法和常见问题。离线帮助无需配置模型。")
+	}
 	ui.Column().Key("qa-empty").Style(style.Gap(10), style.Padding(24, 6, 6, 6), style.Align(style.Center)).Children(func() {
 		ui.Icon(leadIcon).Style(style.FontSize(28), style.TextColor(style.Palette.Accent))
 		ui.Textf(i18n.T("向「%s」提问"), name).Style(style.FontSize(15), style.FontWeight(600), style.TextAlign(style.Center))
 		ui.Text(desc).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center), style.MaxWidth(290))
-		if err := a.qaReady(); err != nil {
-			ui.Text(err.Error()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center))
-			a.button("qa-setup", i18n.T("设置模型…"), sbtnPrimary, false).OnClick(func() {
-				a.openSettings(tabAI)
-			})
-			return
+		a.button("qa-browse-help", i18n.T("浏览离线帮助"), sbtnSecondary, false).OnClick(func() { a.openHelp("") })
+		if ready == nil {
+			ui.Text(i18n.T("也可以直接问 ArcMD 怎么用，例如「误删的笔记怎么恢复？」")).Style(style.FontSize(12), style.LineHeight(1.5), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center), style.MaxWidth(285))
 		}
 		ui.Column().Style(style.Gap(6), style.Padding(8, 0, 0, 0), style.Align(style.Stretch), style.Width(style.Percent(100)), style.MaxWidth(360)).Children(func() {
 			for i, item := range examples {
@@ -839,11 +899,26 @@ func (a *App) qaEmpty(name string) {
 					ui.Text(ex).Style(style.FontSize(13), style.Shrink(1), style.MinWidth(0))
 				})
 				row.OnClick(func() {
+					if ready != nil {
+						// Help starters leave a partially written question intact.
+						if sp := a.state.ActiveSpace(); sp != nil && !a.qaSession(sp.ID).running() {
+							a.ask(sp.ID, ex)
+						}
+						return
+					}
 					a.qa.input = ex
 					a.askQA()
 				})
 			}
 		})
+		if ready != nil {
+			ui.Text(i18n.T("要询问自己的笔记，请先设置模型。")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center), style.Padding(6, 0, 0, 0))
+			ui.Text(ready.Error()).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center))
+			a.button("qa-setup", i18n.T("设置模型…"), sbtnSecondary, false).OnClick(func() {
+				a.openSettings(tabAI)
+			})
+			return
+		}
 		ui.Text(i18n.T("提问时，读到的文档片段会发送给你设置的模型服务。")).Style(style.FontSize(11), style.TextColor(style.Palette.TextMuted.Alpha(0.8)), style.TextAlign(style.Center), style.MaxWidth(290), style.Padding(6, 0, 0, 0))
 	})
 }
@@ -1130,9 +1205,16 @@ func (a *App) qaStatus(spaceID string, turn *qaTurn) {
 				ui.Icon(iconAlert).Style(style.FontSize(14), style.TextColor(style.Palette.Danger), style.Padding(2, 0, 0, 0))
 				ui.Text(qaErrorText(turn.err)).Style(style.FontSize(13), style.LineHeight(1.45), style.TextColor(style.Palette.Danger), style.Shrink(1), style.MinWidth(0)).Selectable()
 			})
-			ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Wrap(true)).Children(func() {
 				a.button("retry", i18n.T("重试"), sbtnSecondary, false).OnClick(func() {
 					a.retryQA(spaceID, turn)
+				})
+				a.button("qa-troubleshoot", i18n.T("排查助手问题"), sbtnSecondary, false).OnClick(func() {
+					topic := "model-errors"
+					if turn.usesACP || a.isACPBackend() {
+						topic = "acp"
+					}
+					a.openHelpCitation(agent.Citation{Path: help.Prefix + i18n.Language() + "/" + topic, From: 1, To: 1})
 				})
 				if a.qaReady() != nil {
 					a.button("setup", i18n.T("设置模型…"), sbtnSecondary, false).OnClick(func() {
@@ -1235,7 +1317,7 @@ func (a *App) qaSteps(spaceID string, turn *qaTurn) {
 	actions := 0
 	for _, st := range turn.steps {
 		switch {
-		case st.call.Name == agent.ToolRead || st.call.Name == agent.ToolReadImage:
+		case st.call.Name == agent.ToolRead || st.call.Name == agent.ToolReadImage || st.call.Name == agent.ToolReadHelp:
 			reads++
 		case isAssistantMutatingTool(st.call.Name):
 			actions++
@@ -1317,19 +1399,22 @@ func (a *App) qaSteps(spaceID string, turn *qaTurn) {
 						result       string
 						done, failed bool
 					}
-					ui.DynamicOn(func() step { a.watchModel(); return step{st.result, st.done, st.failed} }, func(step) { a.qaStepItem(spaceID, st, i, len(turn.steps)) })
+					ui.DynamicOn(func() step { a.watchModel(); return step{st.result, st.done, st.failed} }, func(step) { a.qaStepItem(spaceID, st, i, len(turn.steps), turn.helpQuery != "") })
 				}
 			})
 		})
 	})
 }
 
-func (a *App) qaStepItem(spaceID string, st *qaStep, index, total int) {
+func (a *App) qaStepItem(spaceID string, st *qaStep, index, total int, helpOnly bool) {
 	c := ui.Current()
 	t := c.Theme()
 	meta := assistantStepMeta(st.call)
 	hits := st.ensureHits()
-	canJump := meta.docPath != "" && !st.failed
+	if helpOnly && st.call.Name != agent.ToolSearchHelp {
+		hits = nil
+	}
+	canJump := meta.docPath != "" && st.done && !st.failed && (!helpOnly || st.call.Name == agent.ToolReadHelp)
 	canExpand := meta.docPath == "" && len(hits) > 0
 	interactive := canJump || canExpand
 
@@ -1381,7 +1466,7 @@ func (a *App) qaStepItem(spaceID string, st *qaStep, index, total int) {
 					if st.failed {
 						resInk = style.Palette.Danger
 						resBg = style.Palette.Danger.Alpha(0.10)
-					} else if !strings.HasPrefix(st.result, "No ") && (st.call.Name == agent.ToolSearch || st.call.Name == agent.ToolGrep) {
+					} else if !strings.HasPrefix(st.result, "No ") && (st.call.Name == agent.ToolSearch || st.call.Name == agent.ToolSearchHelp || st.call.Name == agent.ToolGrep) {
 						resInk = style.Palette.Accent
 						resBg = style.Palette.Accent.Alpha(0.10)
 					}
@@ -1430,7 +1515,11 @@ func (a *App) qaStepItem(spaceID string, st *qaStep, index, total int) {
 								iconTitle = vault.Title(h.path)
 							}
 							ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
-								fileIcon(h.path, iconTitle, 13)
+								if help.Lookup(h.path) != nil {
+									ui.Icon(iconBookOpen).Style(style.FontSize(13), style.TextColor(style.Palette.TextMuted))
+								} else {
+									fileIcon(h.path, iconTitle, 13)
+								}
 								ui.Text(docName(h.head)).Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(style.Palette.Text.Alpha(0.84)), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 								ui.Spacer()
 								if h.loc != "" {
@@ -1442,7 +1531,7 @@ func (a *App) qaStepItem(spaceID string, st *qaStep, index, total int) {
 							}
 						})
 						hRow.OnClick(func() {
-							if h.path != "" {
+							if h.path != "" && (!helpOnly || help.Lookup(h.path) != nil) {
 								a.openCitation(spaceID, agent.Citation{Path: h.path, From: max(h.line, 1), To: max(h.line, 1)})
 							}
 						})
@@ -1491,6 +1580,8 @@ func qaStepToolIcon(call agent.ToolCall) *ui.SVG {
 	}
 	_ = json.Unmarshal([]byte(call.Args), &args)
 	switch call.Name {
+	case agent.ToolReadHelp, agent.ToolSearchHelp:
+		return iconBookOpen
 	case agent.ToolGlob:
 		return iconFolder
 	case agent.ToolReadImage:
@@ -1546,7 +1637,7 @@ func qaStepToolIcon(call agent.ToolCall) *ui.SVG {
 }
 
 // assistantStepMeta localizes the 10 assistant action tools cleanly and
-// falls back to stepMeta for the 6 read-only space exploration tools.
+// falls back to stepMeta for space and manual readers.
 func assistantStepMeta(call agent.ToolCall) qaStepMeta {
 	var args struct {
 		Op      string `json:"op"`

@@ -315,7 +315,7 @@ func (m *Manager) Run(ctx context.Context, cfg RunConfig, emit func(agent.Event)
 		var readOnly []agent.Tool
 		for _, tool := range cfg.Tools {
 			switch tool.Spec.Name {
-			case agent.ToolSearch, agent.ToolGlob, agent.ToolGrep, agent.ToolRead, agent.ToolReadImage, agent.ToolOutline, agent.ToolLinks:
+			case agent.ToolSearch, agent.ToolGlob, agent.ToolGrep, agent.ToolRead, agent.ToolReadImage, agent.ToolOutline, agent.ToolLinks, agent.ToolSearchHelp, agent.ToolReadHelp:
 				readOnly = append(readOnly, tool)
 			}
 		}
@@ -719,6 +719,8 @@ func (m *Manager) startSessionOnce(
 // (`mcp__arcmd__read`, `arcmd__read`, `arcmd: read`, `arcmd.read`) map cleanly
 // to native localized step cards and hit previews in qaview.go.
 var knownArcMDTools = map[string]bool{
+	agent.ToolSearchHelp:      true,
+	agent.ToolReadHelp:        true,
 	agent.ToolSearch:          true,
 	agent.ToolGlob:            true,
 	agent.ToolGrep:            true,
