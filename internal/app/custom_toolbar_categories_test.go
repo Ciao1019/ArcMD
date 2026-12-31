@@ -41,7 +41,7 @@ func TestToolbarPickerEntireCatalog(t *testing.T) {
 		t.Fatalf("got %d actions", len(order))
 	}
 	last := toolbarToolBox(t, tt, "多级列表编号（工具栏预览）")
-	strip, ok := tt.AccessByRole(ui.RoleToolbar, "工具栏预览")
+	strip, ok := tt.AccessByRole(ui.RoleToolbar, "当前工具栏")
 	if !ok || last.X+last.W > strip.Bounds.X+strip.Bounds.W+1 || last.X < strip.Bounds.X {
 		t.Fatalf("new item %v outside %v", last, strip)
 	}

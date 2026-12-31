@@ -105,7 +105,7 @@ func (a *App) toolbarPin(owner ui.Element, id string, pal moreMenuLook, enabled 
 // don't announce a new toolbar preference.
 func (a *App) highlightToolbarAddition(id string) {
 	c := a.mainCtx
-	if id == prefs.ToolbarSeparator || c == nil || c.Preferences().ReduceMotion || !a.toolbarPinned(id) {
+	if id == prefs.ToolbarSeparator || c == nil || c.Preferences().ReduceMotion || (!a.toolbarModal.open && !a.toolbarPinned(id)) {
 		return
 	}
 	state := &a.toolbarModal
@@ -113,7 +113,11 @@ func (a *App) highlightToolbarAddition(id string) {
 		state.stopHighlight()
 	}
 	state.highlight = id
-	state.stopHighlight = c.After(700*time.Millisecond, func() {
+	duration := 700 * time.Millisecond
+	if state.open {
+		duration = 300 * time.Millisecond
+	}
+	state.stopHighlight = c.After(duration, func() {
 		state.highlight = ""
 		state.stopHighlight = nil
 		a.modelChanged()

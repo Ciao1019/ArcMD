@@ -57,7 +57,7 @@ func TestToolbarAdditionFeedback(t *testing.T) {
 			tt.SetPreferences(ui.Preferences{ReduceMotion: name == "reduced", TextScale: 1})
 			if name == "overflow" {
 				tt.Resize(670, 780)
-				a.setToolbarItems(toolbarCommonPreset)
+				a.setToolbarItems(legacyWritingLayout)
 			}
 			settle(tt)
 			before := slices.Clone(a.activeToolbarItems())

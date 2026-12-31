@@ -34,8 +34,8 @@ func TestCustomToolbarCatalogCoversAllValidItemsAndTranslations(t *testing.T) {
 	for _, s := range []string{
 		"自定义工具栏",
 		"自定义工具栏…",
-		"常用写作工具",
-		"工具栏预览",
+		"恢复默认",
+		"当前工具栏",
 		"工具栏分隔符",
 		"更多快捷工具",
 		"新建文档默认使用一级标题",
@@ -55,7 +55,12 @@ func TestCustomToolbarCatalogCoversAllValidItemsAndTranslations(t *testing.T) {
 	}
 }
 
-func TestCustomToolbarModalPresetReorderRemoveAndPersistence(t *testing.T) {
+// Preserve existing user layouts even after removing the preset button.
+var legacyWritingLayout = append([]string{
+	"table", "code-block", "link", "image", "math", "callout", prefs.ToolbarSeparator,
+}, prefs.DefaultDocumentToolbar()...)
+
+func TestCustomToolbarModalReorderRemoveAndPersistence(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Frame()
 
@@ -74,13 +79,16 @@ func TestCustomToolbarModalPresetReorderRemoveAndPersistence(t *testing.T) {
 		t.Fatalf("expected settings closed and toolbar modal open: settings=%v modal=%v", a.settingsOpen, a.toolbarModal.open)
 	}
 
-	// Apply 常用写作工具 preset.
-	if err := tt.Click("常用写作工具"); err != nil {
-		t.Fatalf("click 常用写作工具: %v", err)
+	if tt.HasText("常用写作工具") || tt.HasText("写作预设") {
+		t.Fatal("unexpected preset button")
 	}
-	tt.Frame()
-	if !slices.Equal(a.activeToolbarItems(), toolbarCommonPreset) {
-		t.Fatalf("after preset: got %v; want %v", a.activeToolbarItems(), toolbarCommonPreset)
+	clickToolbarPicker(t, tt, "插入")
+	for _, name := range []string{"表格", "代码块", "链接", "图片", "公式块", "高亮块"} {
+		clickToolbarPicker(t, tt, name)
+	}
+	want := append(prefs.DefaultDocumentToolbar(), "table", "code-block", "link", "image", "math", "callout")
+	if !slices.Equal(a.activeToolbarItems(), want) {
+		t.Fatalf("individual tools = %v", a.activeToolbarItems())
 	}
 	saved, err := a.prefStore.Load()
 	if err != nil {
@@ -92,15 +100,14 @@ func TestCustomToolbarModalPresetReorderRemoveAndPersistence(t *testing.T) {
 
 	// Move across the midpoint of a neighbor in either direction.
 	dragToolbarTool(t, tt, "表格（工具栏预览）", "代码块（工具栏预览）", .85)
-	if got := a.activeToolbarItems(); got[0] != "code-block" || got[1] != "table" {
+	if got := a.activeToolbarItems(); got[5] != "code-block" || got[6] != "table" {
 		t.Fatalf("after drag to the right: %v", got)
 	}
 	dragToolbarTool(t, tt, "表格（工具栏预览）", "代码块（工具栏预览）", .15)
-	if !slices.Equal(a.activeToolbarItems(), toolbarCommonPreset) {
+	if !slices.Equal(a.activeToolbarItems(), want) {
 		t.Fatalf("after drag to the left: %v", a.activeToolbarItems())
 	}
 
-	clickToolbarPicker(t, tt, "插入")
 	dragToolbarTool(t, tt, "高亮块（工具栏预览）", "高亮块", .5)
 	if slices.Contains(a.activeToolbarItems(), "callout") {
 		t.Fatalf("callout still active after dropping on the catalog: %v", a.activeToolbarItems())
@@ -468,7 +475,7 @@ func TestCustomToolbarDragsFromCatalogAndMovesIndividualDividers(t *testing.T) {
 	check("table")
 	clickToolbarPicker(t, tt, "表格")
 	check()
-	dragToolbarTool(t, tt, "表格", "将工具或分隔符拖到这里", .5)
+	dragToolbarTool(t, tt, "表格", "暂未添加工具", .5)
 	check("table")
 	dragToolbarTool(t, tt, "分隔符", "表格（工具栏预览）", .85)
 	dragToolbarTool(t, tt, "代码块", "工具栏分隔符 1（工具栏预览）", .85)
@@ -562,7 +569,7 @@ func TestCustomToolbarDragIntoScrolledPreviewAndCancel(t *testing.T) {
 	a.setToolbarItems(prefs.ValidToolbarItems)
 	a.openCustomToolbar()
 	settle(tt)
-	strip, ok := tt.AccessByRole(ui.RoleToolbar, "工具栏预览")
+	strip, ok := tt.AccessByRole(ui.RoleToolbar, "当前工具栏")
 	if !ok {
 		t.Fatal("missing preview")
 	}
@@ -641,7 +648,7 @@ func TestCustomToolbarOpenDialogResizesWithItsWindow(t *testing.T) {
 	for _, width := range []float32{420, 1040, 420} {
 		tt.Resize(width, 740)
 		settle(tt)
-		strip, ok := tt.AccessByRole(ui.RoleToolbar, "工具栏预览")
+		strip, ok := tt.AccessByRole(ui.RoleToolbar, "当前工具栏")
 		if !ok || strip.Bounds.X < 0 || strip.Bounds.X+strip.Bounds.W > width || (width == 1040 && strip.Bounds.W < 500) {
 			t.Fatalf("preview did not fit window %.0f: %v", width, strip.Bounds)
 		}

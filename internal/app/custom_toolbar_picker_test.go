@@ -49,7 +49,7 @@ func TestCustomToolbarPickerCrossCategoryDragAndReopen(t *testing.T) {
 	click := func(name string) { t.Helper(); clickToolbarPicker(t, tt, name) }
 	click("清空")
 	checkToolbarPickerOrder(t, a)
-	dragToolbarTool(t, tt, "版本历史", "将工具或分隔符拖到这里", .5)
+	dragToolbarTool(t, tt, "版本历史", "暂未添加工具", .5)
 	checkToolbarPickerOrder(t, a, "history")
 	preview := toolbarToolBox(t, tt, "版本历史（工具栏预览）")
 	done := toolbarToolBox(t, tt, "完成")
@@ -126,9 +126,10 @@ func TestCustomToolbarPickerAdjacentSeparatorsByKeyboard(t *testing.T) {
 	}
 }
 
-func TestCustomToolbarPickerPresetsAcrossRestart(t *testing.T) {
+func TestCustomToolbarPickerExistingLayoutAcrossRestart(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.setPageWidth("wide")
+	a.setToolbarItems(legacyWritingLayout)
 	a.openCustomToolbar()
 	settle(tt)
 	checkRestart := func(want ...string) {
@@ -144,7 +145,7 @@ func TestCustomToolbarPickerPresetsAcrossRestart(t *testing.T) {
 			t.Fatalf("on restart: toolbar %v, page %q, want %v and wide", got, next.prefs.Page, want)
 		}
 	}
-	clickToolbarPicker(t, tt, "常用写作工具")
+	checkToolbarPickerOrder(t, a, legacyWritingLayout...)
 	checkRestart("table", "code-block", "link", "image", "math", "callout", "separator", "format", "read-only", "git", "comments", "qa")
 	a.openCustomToolbar()
 	settle(tt)
@@ -182,7 +183,7 @@ func TestCustomToolbarDraftDismissal(t *testing.T) {
 	}
 	checkToolbarPickerOrder(t, a, initial...)
 	open()
-	click("常用写作工具")
+	click("恢复默认")
 	tt.Key(0, ui.KeyEscape)
 	settle(tt)
 	if a.toolbarModal.open {

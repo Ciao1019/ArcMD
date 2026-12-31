@@ -157,3 +157,6 @@ var settingsIcons = map[string]*ui.SVG{
 	"ask":      iconAsk,
 	"info":     lucide(`<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>`),
 }
+
+// Lucide's grip-vertical matches the editor's block handle.
+var toolbarGripIcon = lucide(`<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>`)

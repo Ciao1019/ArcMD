@@ -26,10 +26,6 @@ type customToolbarModal struct {
 	stopHighlight func()
 }
 
-var toolbarCommonPreset = append([]string{
-	"table", "code-block", "link", "image", "math", "callout", prefs.ToolbarSeparator,
-}, prefs.DefaultDocumentToolbar()...)
-
 type toolbarItemDef struct {
 	id       string
 	label    string

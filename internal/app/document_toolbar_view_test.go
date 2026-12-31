@@ -190,7 +190,7 @@ func TestDocumentToolbarSnapshot(t *testing.T) {
 	snap("temporary")
 	a.setDocumentReadOnly(a.doc, false)
 	a.resetPageZoomFor(a.doc)
-	a.setToolbarItems(toolbarCommonPreset)
+	a.setToolbarItems(legacyWritingLayout)
 	tt.Resize(640, 420)
 	snap("narrow")
 	a.toggleQA()
@@ -213,7 +213,7 @@ func TestDocumentToolbarSnapshot(t *testing.T) {
 func TestDocumentToolbarOverflowScroll(t *testing.T) {
 	a, tt := titleBarTestApp(t, "folded-classic", 640, ui.TitleBar{Height: 46, Left: 78})
 	tt.Resize(640, 420)
-	a.setToolbarItems(toolbarCommonPreset)
+	a.setToolbarItems(legacyWritingLayout)
 	a.toggleQA()
 	a.doc.conflict = true
 	a.gitPanel.snap.PendingMerge = &spacegit.PendingMerge{Conflicts: []spacegit.MergeConflict{{}}}

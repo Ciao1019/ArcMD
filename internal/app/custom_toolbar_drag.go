@@ -114,7 +114,7 @@ func (p *toolbarPicker) dropTool(d toolbarDrag, gap int) bool {
 	p.entries = next
 	p.app.setToolbarItems(ids)
 	if d.from == -1 {
-		p.app.highlightToolbarAddition(d.id)
+		p.highlightAddition(entry.key)
 	}
 	return true
 }
@@ -137,17 +137,32 @@ func (p *toolbarPicker) gapAt(at ui.Point) int {
 	return len(items)
 }
 
+// The drag belongs to its source, even between drop targets or outside
+// the dialog. Only the source's OnDragging(false) ends this feedback.
+func (p *toolbarPicker) draggingTool() bool {
+	return p.hover.Get().tool.id != ""
+}
+
+func (p *toolbarPicker) bindDropArea(panel ui.Element, t *ui.Theme) {
+	ui.Watch(p.draggingTool, func(_, _ bool) { panel.Repaint() })
+	panel.Draw(func(paint *ui.Painter, r ui.Rect) {
+		if p.hover.Peek().tool.id != "" {
+			paint.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 40, W: r.W, H: 40}, t.Accent.Alpha(.10), 8)
+		}
+	})
+}
+
 // track keeps native drop hit testing, edge scrolling and Escape cancellation.
 // Both release and hover use the unanimated order in preferences.
 func (p *toolbarPicker) track(el ui.Element, zone toolbarZone, drop func(toolbarDrag, ui.Point)) {
 	el.OnDrop(drop).OnDragMove(func(d toolbarDrag, at ui.Point) {
 		p.setHover(toolbarHover{tool: d, zone: zone, at: at})
-	}).OnDragOver(func(_ toolbarDrag, in bool) {
+	}).OnDragOver(func(d toolbarDrag, in bool) {
 		if zone == toolbarCatalogZone {
 			el.Repaint()
 		}
 		if !in && p.hover.Peek().zone == zone {
-			p.setHover(toolbarHover{})
+			p.setHover(toolbarHover{tool: d})
 		}
 	})
 }
@@ -166,7 +181,10 @@ func (p *toolbarPicker) setHover(next toolbarHover) {
 func (p *toolbarPicker) dragHandle(d toolbarDrag) {
 	ui.Box().Key("toolbar-drag-handle").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.ZIndex(1), s.Cursor(s.CursorGrab)).
 		Drag(d).OnDragging(func(in bool) {
-		if !in && p.hover.Peek().tool == d {
+		if in {
+			p.setHover(toolbarHover{tool: d})
+			p.cancelHoverPreview()
+		} else {
 			p.setHover(toolbarHover{})
 		}
 	})
@@ -185,10 +203,12 @@ func (p *toolbarPicker) arrangeTool(el ui.Element, d toolbarDrag, key string) {
 			return 2 * l.gap
 		}
 		return 2*d.from + 1
-	}), ui.Animate(&ui.Transition{Match: match, Animation: listAnim, Position: true, Pose: true}),
+	}), ui.Animate(&ui.Transition{Match: match, Animation: listAnim, Position: true, Pose: true, Colors: true}),
 		s.X(func() float32 {
 			l := p.landing.Get()
-			if l.tool != d {
+			// A divider marks the gap itself. Following the pointer here
+			// would draw the line across a neighboring glyph.
+			if l.tool != d || d.id == prefs.ToolbarSeparator {
 				return 0
 			}
 			// The glyph follows the pointer along the rail while its full
@@ -206,8 +226,13 @@ func (p *toolbarPicker) arrangeTool(el ui.Element, d toolbarDrag, key string) {
 				last += stride
 			}
 			return min(last, max(0, p.contentX(p.hover.Get().at)-toolbarItemWidth(d.id)/2)) - left
-		}), s.When(lifted, s.ZIndex(2), s.Radius(8), s.Background(glass(ui.Current().Theme())),
+		}), s.When(lifted, s.ZIndex(2),
 			ui.Animate(&ui.Transition{Match: match, Animation: ui.Animation{Duration: -1}, Position: true, Pose: true})))
+	if d.id == prefs.ToolbarSeparator {
+		el.Style(s.When(lifted, s.Background(s.Transparent)))
+	} else {
+		el.Style(s.When(lifted, s.Radius(8), s.Background(glass(ui.Current().Theme()))))
+	}
 	// Returning a tool to the catalog previews its removal as well.
 	el.Hidden(func() bool { h := p.hover.Get(); return h.zone == toolbarCatalogZone && h.tool == d && d.from >= 0 })
 }
@@ -216,7 +241,7 @@ func (p *toolbarPicker) arrangeTool(el ui.Element, d toolbarDrag, key string) {
 // actual tool at the proposed position is the only drag feedback needed.
 func (p *toolbarPicker) drawLiftedTool(paint *ui.Painter, r ui.Rect, t *ui.Theme) {
 	h := p.hover.Peek()
-	if h.tool.id == "" || h.zone == toolbarPreviewZone {
+	if h.zone == 0 || h.zone == toolbarPreviewZone {
 		return
 	}
 	x, y, ok := p.body.WindowToLocal(h.at.X, h.at.Y)
@@ -224,11 +249,11 @@ func (p *toolbarPicker) drawLiftedTool(paint *ui.Painter, r ui.Rect, t *ui.Theme
 		return
 	}
 	box := ui.Rect{X: r.X + x - toolbarButtonWidth/2, Y: r.Y + y - toolbarButtonWidth/2, W: toolbarButtonWidth, H: toolbarButtonWidth}
-	paint.Shadow(box, 8, 0, 2, 5, 0, t.Text.Alpha(.12))
-	paint.Fill(box, glass(t), 8)
 	if h.tool.id == prefs.ToolbarSeparator {
 		paint.Fill(ui.Rect{X: box.Center().X, Y: box.Center().Y - 7, W: 1, H: 14}, t.Text.Alpha(.32), 0)
 	} else {
+		paint.Shadow(box, 8, 0, 2, 5, 0, t.Text.Alpha(.12))
+		paint.Fill(box, glass(t), 8)
 		paint.Icon(toolbarPreviewDef(h.tool.id).icon, ui.Rect{X: box.Center().X - 8, Y: box.Center().Y - 8, W: 16, H: 16}, t.Text.Alpha(.72))
 	}
 }

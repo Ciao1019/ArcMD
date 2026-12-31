@@ -18,7 +18,7 @@ func TestToolbarDisplayControls(t *testing.T) {
 		d := a.doc
 		if overflow {
 			tt.Resize(670, 780)
-			a.setToolbarItems(append(slices.Clone(toolbarCommonPreset), "bold", "italic", "page-display"))
+			a.setToolbarItems(append(slices.Clone(legacyWritingLayout), "bold", "italic", "page-display"))
 		}
 		settle(tt)
 		click := func(label string) {
