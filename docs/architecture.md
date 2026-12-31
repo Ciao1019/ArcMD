@@ -15,6 +15,7 @@ cmd/arcmd ──▶ internal/app ──▶ internal/space       spaces and space
     │              │      ├──▶ internal/pdf / pdfdoc / bookdoc   vector PDF writer & PDF/EPUB/HTML readers
     │              │      ├──▶ internal/agent / spacefs          read-only Space Q&A loop & Markdown projection
     │              │      ├──▶ internal/plugin      marketplace catalog, install, wazero WASM sandbox
+    │              │      ├──▶ internal/telemetry   privacy-first usage stats, pings, optout & Go crash reports
     │              │      └──▶ internal/fuzzy / search           command bar ranking & incremental index
     ├──▶ internal/agentmcp     stdio MCP server, SKILL.md installer & rich format guide
     ├──▶ internal/clipper      browser Web Clipper Native Messaging framing, host manifests & image validation
@@ -63,6 +64,7 @@ cannot show the compositor's decorations.
 | `database.go`, `newmodal.go` | Database workspace host, side/center peek drawers, sidebar view tree, unified new-item modal |
 | `agentctl*.go` | Local CLI/MCP loopback IPC server and live/headless Space, Markdown, whiteboard & database controllers |
 | `clipper.go` | Web Clipper control endpoints (`clip.ping/context/check_url/upload_asset/save/ai`) and Settings › AI host installer UI |
+| `telemetry.go` | Desktop anonymous telemetry lifecycle, Settings › Privacy toggles, JSON preview modal & `telemetry.*` IPC handlers |
 | `theme.go` | Design tokens: the space-tinted theme and chrome colors |
 
 ### Window

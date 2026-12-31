@@ -22,6 +22,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/pinyin"
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/update"
@@ -2154,6 +2155,10 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 				a.withDocument(d, func() { _ = d.save() })
 			}
 		}
+	}
+	if isCloudSync && trigger != "auto" && trigger != "post-merge" {
+		a.recordCrashOp(telemetry.OpStartSync)
+		a.telemetryInc(telemetry.FeatCloudSync)
 	}
 
 	req := plugin.Request{

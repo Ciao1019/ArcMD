@@ -65,6 +65,7 @@ func (a *App) View() {
 	lookRev := ui.NewSignal(uint64(0))
 	ui.OnCleanup(func() {
 		a.stopStyleConfigPoll()
+		a.stopTelemetryTimer()
 		if a.mainCtx == c {
 			a.heapTrim.stop()
 			a.mainCtx = nil
@@ -77,6 +78,7 @@ func (a *App) View() {
 	ui.Watch(func() bool { return c.WindowActive().Get() && !c.WindowHidden().Get() }, func(awake, wasAwake bool) {
 		if !awake {
 			a.stopStyleConfigPoll()
+			a.pauseTelemetryActiveTime(c.Now())
 			return
 		}
 		if !wasAwake {
@@ -86,6 +88,7 @@ func (a *App) View() {
 				_, changed = a.checkStyleConfigDetailed(false)
 			}
 			a.scheduleStyleConfigPoll(c, styleConfigPollInterval)
+			a.telemetryTick(c)
 			if changed || space.ThemeOf(a.state.ActiveSpace()).IsTimeGradient() || (a.updatesEnabled() && update.Due(a.updates.next, c.Now())) {
 				a.modelChanged()
 			}
@@ -291,6 +294,7 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.modalView(func() bool { return a.webClipModal.open }, a.webClipModalView)
 	a.updateToast()
 	a.modalView(func() bool { return a.settingsOpen }, a.settingsView)
+	a.modalView(func() bool { return a.telemetry.previewOpen }, a.telemetryPreviewView)
 	a.modalView(func() bool { return a.toolbarModal.open }, a.customToolbarView)
 	a.modalView(func() bool { return a.replace.open }, a.replaceView)
 	a.modalView(func() bool { return a.tagRename.open }, a.tagRenameView)
@@ -461,6 +465,7 @@ func (a *App) maintainWindow(c *ui.Context) {
 	a.showNotices(c)
 	a.updateTick()
 	a.updateToastTick()
+	a.telemetryTick(c)
 }
 
 func (a *App) maintainDocuments(c *ui.Context) {
@@ -493,6 +498,7 @@ func (a *App) maintainDocuments(c *ui.Context) {
 		}
 		if d.justSaved {
 			d.justSaved = false
+			a.telemetryInspectSavedDoc(d)
 			if d.isMDZ() {
 				if full, err := resolveFile(d.space, d.rel); err == nil {
 					a.markSelfWrite(full)
@@ -672,7 +678,7 @@ func (a *App) peekSidebar() {
 		over := edge.Get() || panelHover.Get()
 
 		switch {
-		case a.palette.open || a.settingsOpen || !a.sidebarAutoPeekEnabled():
+		case a.palette.open || a.settingsOpen || a.telemetry.previewOpen || !a.sidebarAutoPeekEnabled():
 			a.peek = false
 			a.peekLeave = time.Time{}
 		case over || a.peekMenus > 0 || a.renaming != "":

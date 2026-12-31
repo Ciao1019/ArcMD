@@ -4227,4 +4227,20 @@ var en = map[string]string{
 	"文件夹颜色":   "Folder Color",
 	"默认颜色":    "Default Color",
 	"琥珀色":     "Amber",
+
+	// Privacy, anonymous telemetry & update checks
+	"自动检查更新": "Check for Updates Automatically",
+	"在后台检查新版本，并每天发送一次不含设备 ID 的匿名活跃信号（仅含系统、版本与活跃周期）；关闭时若已开启使用统计，将发送一次不含 ID 的关闭计数。": "Checks for new releases in the background and sends at most one daily ID-less active ping (OS, version, and active period only). If disabled while usage stats are enabled, one ID-less opt-out count is sent.",
+	"隐私与统计":    "Privacy & Telemetry",
+	"发送匿名使用统计": "Send Anonymous Usage Statistics",
+	"仅按 UTC 日期汇总版本、系统、更新方式与分档功能使用次数，绝不包含文档内容、标题、路径、空间名或个人信息。关闭后立即删除本地缓存与安装 ID，并发送一次不带 ID 的关闭计数；每日活跃 ping 由上方「自动检查更新」控制。": "Aggregates app version, OS, update mode, and bucketed feature counts by UTC day—never document content, titles, paths, space names, or personal data. Turning off immediately deletes local caches and the install ID and sends one ID-less opt-out count; daily active pings are controlled by “Check for Updates Automatically” above.",
+	"已通过环境变量（ARCMD_TELEMETRY=off、DO_NOT_TRACK=1 或 CI）强制关闭。": "Force-disabled via environment variable (ARCMD_TELEMETRY=off, DO_NOT_TRACK=1, or CI).",
+	"发送崩溃报告": "Send Crash Reports",
+	"使用与使用统计隔离的独立随机 ID，仅在发生崩溃后下次启动时静默发送脱敏堆栈、固定错误码与最近低频操作名，不含文档或路径。关闭后立即删除未发记录与崩溃 ID。": "Uses a separate random ID isolated from usage stats and silently sends sanitized stack traces, fixed error codes, and recent high-level action names on the next launch after a crash—never document data or paths. Turning off immediately deletes unsent reports and the crash ID.",
+	"待上报的匿名统计数据": "Pending Anonymous Telemetry Data",
+	"查看下一次发送的完整明文 JSON，与实际发送内容逐字节一致。": "Inspect the exact plaintext JSON queued for the next upload, byte-for-byte identical to what is sent.",
+	"查看待上报数据…": "Inspect Pending Data…",
+	"以下为 ArcMD 下一次发送的完整明文 JSON，不含任何文档内容、文件名或个人身份信息。": "Exact plaintext JSON ArcMD will send next. Contains no document contents, filenames, or personal information.",
+	"复制 JSON":     "Copy JSON",
+	"已复制统计 JSON。": "Copied telemetry JSON.",
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 )
@@ -233,6 +234,8 @@ func (a *App) exportHTML() {
 			a.notify("导出失败。%v", err)
 			return
 		}
+		a.recordCrashOp(telemetry.OpStartExport)
+		a.telemetryInc(telemetry.FeatExportHTML)
 		a.notify("已导出 %s", rel)
 		a.refreshTree()
 		if a.win != nil {

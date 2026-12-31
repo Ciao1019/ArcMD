@@ -16,6 +16,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/uiscroll"
@@ -77,6 +78,7 @@ const (
 // openSettings shows the settings on a tab.
 func (a *App) openSettings(tab string) {
 	defer a.modelChanged()
+	a.recordCrashOp(telemetry.OpOpenSettings)
 	a.settingsOpen = true
 	a.settingsTab = tab
 	a.shortcutQuery = ""
@@ -855,6 +857,7 @@ func (a *App) settingsGeneral(pal settingsLook) {
 
 	a.settingsWindow(pal)
 	a.settingsUpdates(pal)
+	a.settingsTelemetry(pal)
 }
 
 func (a *App) settingsWindow(pal settingsLook) {
@@ -1449,6 +1452,13 @@ func (a *App) settingsSpaces(pal settingsLook) {
 // new versions by itself, and the check of "检查更新…".
 func (a *App) settingsUpdates(pal settingsLook) {
 	settingsSection(pal, i18n.T("更新"), "")
+	modelView(a, func() uint64 { return a.optionsRevision }, func() {
+		autoCheck := a.autoCheckUpdatesEnabled()
+		settingsToggleRow(pal, "auto-check-update", i18n.T("自动检查更新"), i18n.T("在后台检查新版本，并每天发送一次不含设备 ID 的匿名活跃信号（仅含系统、版本与活跃周期）；关闭时若已开启使用统计，将发送一次不含 ID 的关闭计数。"), &autoCheck, func() {
+			a.toggleAutoCheckUpdate()
+		})
+	})
+	settingsDivider(pal)
 	auto := a.prefs.AutoDownloadUpdate
 	settingsToggleRow(pal, "auto-update", i18n.T("自动在后台下载更新"), i18n.T("默认发现新版本时先提示你，点击后再下载；开启后将在后台静默下载，重启生效。"), &auto, func() {
 		a.toggleAutoUpdate()

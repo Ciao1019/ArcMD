@@ -11,6 +11,7 @@ import (
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -389,6 +390,7 @@ func (a *App) submitCommentDraft(d *document) {
 	now := time.Now().UTC()
 	dirty := d.dirty()
 	th := d.comments.CreateDraft(anchor, "me", body, true, now)
+	a.telemetryInc(telemetry.FeatDocComment)
 	d.commentsActiveID = th.ID
 	d.commentsComposing = false
 	d.commentsDraftFocus = false
@@ -432,6 +434,7 @@ func (a *App) replyComment(d *document, threadID string) {
 			CreatedAt: now,
 			UpdatedAt: now,
 		}
+		a.telemetryInc(telemetry.FeatDocComment)
 		if d.comments.Threads[i].Pending {
 			d.comments.Threads[i].Replies = append(d.comments.Threads[i].Replies, reply)
 			d.comments.Threads[i].UpdatedAt = now

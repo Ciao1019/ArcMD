@@ -245,6 +245,16 @@ var colorScenes = []colorScene{
 	{name: "trash", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openLibrary(libTrash) }},
 	{name: "update log", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openWhatsNew(Version) }},
 	{name: "settings", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openSettings("appearance") }},
+	{name: "settings telemetry", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		a.openSettings(tabGeneral)
+		settle(tt)
+		tt.Scroll(ui.Point{X: 760, Y: 500}, 0, 2400)
+	}},
+	{name: "telemetry preview", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		a.openTelemetryPreview()
+		a.telemetry.previewJSON = "{\n  \"schema_version\": 1,\n  \"app_version\": \"" + Version + "\"\n}"
+		a.modelChanged()
+	}},
 	{name: "settings acp", open: func(t *testing.T, a *App, tt *ui.Tester) {
 		a.prefs.AI.Backend = prefs.AIBackendACP
 		a.prefs.AI.ACPPreset = acp.PresetCodex

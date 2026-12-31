@@ -18,6 +18,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo/style"
@@ -125,6 +126,7 @@ func (a *App) renameSources(sp *space.Space, rel string) map[string]bool {
 // Only a bare link can create a document. A missing path must never be
 // sanitized into an unrelated filename beside the current document.
 func (a *App) openWiki(name string) {
+	a.telemetryInc(telemetry.FeatEditorWikiLink)
 	if sp, rel, ok := a.findNamed(name); ok {
 		a.openAnywhere(sp.ID, rel)
 		return
@@ -152,6 +154,7 @@ func (a *App) newDocNamed(dir, name string) {
 		text := a.exportNewMarkdown(doc)
 		var rel string
 		if rel, err = vault.CreateFile(sp.Root, dir, name, ".md", text); err == nil {
+			a.telemetryInc(telemetry.FeatMarkdownCreate)
 			a.refreshTree()
 			a.open(rel)
 			if a.doc != nil && a.doc.rel == rel {

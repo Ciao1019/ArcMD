@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/uistate"
@@ -79,6 +80,7 @@ func (a *App) openPalette() {
 }
 
 func (a *App) openPaletteWithQuery(query string) {
+	a.recordCrashOp(telemetry.OpOpenPalette)
 	a.clearPendingDocumentFocus()
 	// Direct command access needs neither document names nor full-text hits.
 	a.palette = palette{open: true, query: query, searchDeferred: strings.HasPrefix(query, commandPrefix)}
