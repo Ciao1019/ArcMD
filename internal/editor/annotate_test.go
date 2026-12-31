@@ -2,6 +2,7 @@ package editor
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -256,6 +257,15 @@ func TestGapsOfALongParagraphAreQuick(t *testing.T) {
 	}
 }
 
+// markWidth is how wide a mark on one line is. With Pango, a character that has
+// a gap is a piece of its own.
+func markWidth(e *Editor, r row, run annotationRun) (w float32) {
+	for _, rect := range e.annotationLineRects(r, run, annotationLook{}, r.size) {
+		w += rect.W
+	}
+	return w
+}
+
 // The gap after a mark is not part of it: the mark is as wide as its text,
 // whatever follows.
 func TestMarksEndAtTheirText(t *testing.T) {
@@ -264,15 +274,18 @@ func TestMarksEndAtTheirText(t *testing.T) {
 		doc.Blocks[0].Runs = []document.Run{{Text: "甲"}, {Text: text, Style: document.Style{Annotation: mark}}, {Text: next}}
 		e := FromDocument(doc)
 		e.layout(Options{Width: 800, Theme: ui.LightTheme(), NoVisualAutoSpace: mark == ""})
-		r := e.rows[0]
-		rects := e.annotationLineRects(r, annotationRun{start: 1, end: 1 + document.Len(text)}, annotationLook{}, r.size)
-		return rects[len(rects)-1].W
+		return markWidth(e, e.rows[0], annotationRun{start: 1, end: 1 + document.Len(text)})
 	}
+	pads := map[string]float32{"circle": 4, "box": 6.4}
 	for _, mark := range []string{"wavy", "highlight", "circle", "box"} {
 		for _, text := range [][2]string{{"中文", "乙"}, {"中文", "React"}, {"中文", "\nReact"}, {"中文", ""}, {"中文\n", "React"}} {
-			got, plain := width(mark, text[0], text[1]), width("", text[0], text[1])
-			if diff := got - plain; diff < -.1 || diff > .1 {
-				t.Errorf("%s on %q is %v wide, its text %v", mark, text, got, plain)
+			got, want := width(mark, text[0], text[1]), width("", text[0], text[1])
+			if runtime.GOOS == "linux" && (text[1] == "" || text[1] == "\nReact") {
+				// Pango leaves out half of the gap at the end of a line.
+				want -= pads[mark] / 2
+			}
+			if diff := got - want; diff < -.1 || diff > .1 {
+				t.Errorf("%s on %q is %v wide, want %v", mark, text, got, want)
 			}
 		}
 	}
@@ -289,7 +302,7 @@ func TestMarksEndAtTheirTextAfterAnEdit(t *testing.T) {
 	width := func() float32 {
 		tt.Frame()
 		r := e.rows[0]
-		return e.annotationLineRects(r, annotationRuns(r.leaf.Block.Runs)[0], annotationLook{}, r.size)[0].W
+		return markWidth(e, r, annotationRuns(r.leaf.Block.Runs)[0])
 	}
 	apart := width()
 	e.SetSelection(3, 4)
