@@ -418,6 +418,52 @@ func TestRebindShortcuts(t *testing.T) {
 	}
 }
 
+func TestAddressFollowsPageIcon(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+	choose := func(label string) {
+		t.Helper()
+		if a.doc.ed.Doc.Icon == "" {
+			a.doc.ed.EditPageIcon()
+		} else if err := tt.Click("更换图标"); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		tt.Frame()
+		tt.Frame()
+		addr, ok := tt.Find("文档路径")
+		if !ok || a.doc.ed.Doc.Icon != want {
+			t.Fatalf("address visible=%t, page icon=%q, want %q", ok, a.doc.ed.Doc.Icon, want)
+		}
+		// The page header can also show the emoji. Check the address itself.
+		for _, icon := range []string{"🎯", "🚀"} {
+			r, found := tt.Find(icon)
+			if shown := found && addr.Contains(r.Center()); shown != (icon == want) {
+				t.Errorf("address shows %q=%t, want page icon %q", icon, shown, want)
+			}
+		}
+	}
+	choose("图标：🎯")
+	check("🎯")
+	choose("图标：🚀")
+	check("🚀")
+	saveSettle(tt)
+	check("🚀")
+	focusDocument(a, tt)
+	tt.Key(ui.Cmd, ui.KeyZ)
+	check("🎯")
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+	check("🚀")
+	choose("移除图标")
+	check("")
+}
+
 // The page's icon shows as the document's icon, its cover above it.
 func TestPageIconAndCover(t *testing.T) {
 	a, tt := newTestApp(t)

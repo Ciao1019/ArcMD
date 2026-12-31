@@ -2054,7 +2054,7 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 	c := ui.Current()
 	t := spaceTheme(a.baseTheme(c), a.columnLook(sp))
 	rh, rad, insetY := a.sidebarRowHeight(), a.sidebarRowRadius(), a.sidebarRowInsetY()
-	fontSize, iconSize := a.sidebarRowFontSize(), a.sidebarRowIconSize()
+	fontSize := a.sidebarRowFontSize()
 	isChosen := func() bool {
 		a.watchModel()
 		return !n.Dir && a.pageShows(sp.ID, n.Path)
@@ -2361,7 +2361,7 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 		buildContent := func() {
 			if n.Dir {
 				folderGlyph(func() spaceLook { return a.columnLook(sp) }, open, a.holdsOpen(sp, n.Path), func() bool { a.watchModel(); return sp.IsExpanded(n.Path) })
-			} else if icon := fileIcon(n.Path, n.Title(), iconSize); rowEls != nil {
+			} else if icon := a.sidebarFileIcon(n.Path, n.Title()); rowEls != nil {
 				icon.Style(ui.LiveOpacity(func() float32 {
 					if isDim() {
 						return closedIconAlpha

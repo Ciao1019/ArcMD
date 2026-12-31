@@ -36,6 +36,59 @@ func fileIconGlyph(rel string) *ui.SVG {
 	}
 }
 
+// A custom UI font can shift the baseline of fallback emoji. Keep icon
+// metrics independent of the text beside them, including during tab slides.
+func emojiIconStyle(size float32) style.Attr {
+	return style.Of(style.Font("system-ui"), style.FontSize(size))
+}
+
+// Emoji can carry most of their ink below the center of the line. Measure
+// their silhouettes once at a common size so a tab keeps its optical center
+// as it shrinks into a sidebar row. Only the UI thread builds these icons.
+var emojiOffsets = make(map[string]float32)
+
+func emojiOffset(c *ui.Context, emoji string, size float32) float32 {
+	if len(emoji) > 128 {
+		return 0
+	}
+	if dy, ok := emojiOffsets[emoji]; ok {
+		return dy * size
+	}
+	dy := measureEmojiOffset(c, emoji)
+	if len(emojiOffsets) >= 512 {
+		clear(emojiOffsets)
+	}
+	emojiOffsets[strings.Clone(emoji)] = dy
+	return dy * size
+}
+
+// Use alpha rather than brightness so changing the theme cannot move an
+// icon. Fall back to line centering for missing or separately shaped parts.
+func measureEmojiOffset(c *ui.Context, emoji string) float32 {
+	const em, scale = 16, 2
+	l := c.ShapeText(emoji, emojiIconStyle(em), 0)
+	if len(l.Lines) != 1 || len(l.Lines[0].Glyphs) != 1 {
+		return 0
+	}
+	g := l.Lines[0].Glyphs[0]
+	_, top, w, _, alpha := c.TextSystem().GlyphBitmap(g.Font, g.ID, scale, 0, 0)
+	var mass, moment int64
+	for i, a := range alpha {
+		mass += int64(a)
+		moment += int64(i/w) * int64(a)
+	}
+	if mass == 0 {
+		return 0
+	}
+	center := g.Y + (float32(top)+float32(moment)/float32(mass)+0.5)/scale
+	// Limit the correction to a quarter em for unusually sparse glyphs.
+	return min(0.25, max(-0.25, (l.Height/2-center)/em))
+}
+
+func emojiIcon(emoji string, size float32) ui.Element {
+	return ui.Text(emoji).Style(emojiIconStyle(size), style.NoWrap(true), style.Translate(0, emojiOffset(ui.Current(), emoji, size)))
+}
+
 // fileIcon draws the icon of rel/title: a leading emoji if present, otherwise
 // the file type's monochrome Lucide glyph in a size×size box, in the ink of
 // the theme around it.
@@ -48,7 +101,7 @@ func fileIcon(rel, title string, size float32) ui.Element {
 func fileIconWithInk[C style.ColorValue](rel, title string, size float32, ink C) ui.Element {
 	if e := leadingEmoji(title); e != "" {
 		return ui.Box().Style(style.Width(size), style.Height(size)).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			ui.Text(e).Style(style.FontSize(size*0.86), style.NoWrap(true))
+			emojiIcon(e, size*0.86)
 		})
 	}
 	return ui.Box().Style(style.Width(size), style.Height(size)).Style(style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
