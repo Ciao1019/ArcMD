@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/cards"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/update"
@@ -218,15 +219,34 @@ func TestTelemetryMaxSpaceDocsAndPaletteSearchExecAndUpdateMode(t *testing.T) {
 	clearTelemetryEnv(t)
 	a, _ := newTestApp(t)
 
-	// Add a second (inactive) space containing 25 Markdown files while staying on the first space.
+	// Add a second (inactive) space containing 19 visible Markdown files plus hidden
+	// docs under assets/, *.assets/, custom AssetsDirName, AttachmentsDir, and cards/.
 	otherSpace := a.state.Add("Archive", t.TempDir())
-	for i := 0; i < 25; i++ {
-		p := filepath.Join(otherSpace.Root, "extra-"+string(rune('a'+i/10))+string(rune('0'+i%10))+".md")
-		if err := os.WriteFile(p, []byte("# Note\n"), 0o644); err != nil {
-			t.Fatalf("write note: %v", err)
+	otherSpace.AttachmentsDir = "attachments"
+	otherSpace.AssetsDirName = "media"
+	writeDoc := func(rel, content string) {
+		full := filepath.Join(otherSpace.Root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
 		}
 	}
-	a.telemetry.spaceDocCounts = nil
+	for i := 0; i < 19; i++ {
+		writeDoc("extra-"+string(rune('a'+i/10))+string(rune('0'+i%10))+".md", "# Note\n")
+	}
+	// Hidden documents indexed by search.Index (via vault.ListStat) but hidden from the sidebar tree.
+	writeDoc("assets/inline.excalidraw.svg", "<svg></svg>")
+	writeDoc("assets/embedded.pdf", "%PDF-1.4\n")
+	writeDoc("extra-a0.assets/diagram.excalidraw.svg", "<svg></svg>")
+	writeDoc("sub/media/attachment.md", "# Media note\n")
+	writeDoc("attachments/spec.md", "# Attachment note\n")
+	writeDoc(cards.DirName+"/card1.md", "# Card\n")
+
+	// With search.index nil, refreshTelemetrySnapshot must NOT synchronously scan disk.
+	a.search.index = nil
+	a.pageTrees = nil
 	a.refreshTelemetrySnapshot()
 	raw, ok := a.telemetry.rec.NextUsageJSON()
 	if !ok {
@@ -236,18 +256,25 @@ func TestTelemetryMaxSpaceDocsAndPaletteSearchExecAndUpdateMode(t *testing.T) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if p.Docs != "20-99" {
-		t.Fatalf("expected MaxSpaceDocs across all spaces to bucket as 20-99, got %q", p.Docs)
+	if p.Docs != "<20" {
+		t.Fatalf("expected <20 before search index populates inactive space, got %q", p.Docs)
 	}
 
-	// After search index refresh, MaxSpaceDocs must still report 20-99 from the index.
+	// After refreshSearch completes, hidden assets/attachments/cards must be excluded so 19 visible docs stay "<20".
 	a.refreshSearch()
-	a.telemetry.spaceDocCounts = nil
-	a.refreshTelemetrySnapshot()
+	raw, _ = a.telemetry.rec.NextUsageJSON()
+	_ = json.Unmarshal(raw, &p)
+	if p.Docs != "<20" {
+		t.Fatalf("expected hidden assets/cards/attachments excluded (19 visible docs -> <20), got %q", p.Docs)
+	}
+
+	// Adding 1 more visible doc (total 20) flips the bucket to "20-99" automatically via refreshSearch.
+	writeDoc("extra-20.md", "# Twentieth\n")
+	a.refreshSearch()
 	raw, _ = a.telemetry.rec.NextUsageJSON()
 	_ = json.Unmarshal(raw, &p)
 	if p.Docs != "20-99" {
-		t.Fatalf("expected MaxSpaceDocs from search index to bucket as 20-99, got %q", p.Docs)
+		t.Fatalf("expected 20 visible docs across spaces to bucket as 20-99, got %q", p.Docs)
 	}
 
 	// Executing a non-content palette action while query != "" must NOT increment workspace.search_exec.

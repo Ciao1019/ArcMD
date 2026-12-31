@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/cards"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
@@ -34,11 +36,6 @@ const (
 	docFeatAnnotation
 )
 
-type spaceDocCountCache struct {
-	count int
-	at    time.Time
-}
-
 type telemetryState struct {
 	rec             *telemetry.Recorder
 	crashSession    *telemetry.CrashSession
@@ -53,7 +50,6 @@ type telemetryState struct {
 	flushing        bool
 	async           bool
 	seenDocFeatures map[string]uint8
-	spaceDocCounts  map[string]spaceDocCountCache
 	cancelTimer     func()
 	testOpts        func(*telemetry.Options)
 }
@@ -304,77 +300,96 @@ func (a *App) telemetryInspectSavedDoc(d *document) {
 	}
 }
 
-func countTreeFiles(nodes []*vault.Node) int {
+// isTreeVisibleDocPath reports whether rel belongs to the space's visible
+// sidebar document tree (matching readTree: excluding assets/, *.assets/,
+// custom beside-document assets folders, the space attachment folder, and
+// the cards directory).
+func isTreeVisibleDocPath(sp *space.Space, rel string) bool {
+	if sp == nil || rel == "" {
+		return false
+	}
+	clean := path.Clean(strings.TrimPrefix(filepath.ToSlash(rel), "/"))
+	if folder := attachmentFolder(sp); folder != "" && folder != "." {
+		if clean == folder || strings.HasPrefix(clean, folder+"/") {
+			return false
+		}
+	}
+	if clean == cards.DirName || strings.HasPrefix(clean, cards.DirName+"/") {
+		return false
+	}
+	dir := path.Dir(clean)
+	if dir != "." && dir != "" {
+		for _, seg := range strings.Split(dir, "/") {
+			if vault.IsAssetsDirNameWith(seg, sp.AssetsDirName) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func countVisibleTreeFiles(sp *space.Space, nodes []*vault.Node) int {
 	n := 0
 	for _, node := range nodes {
 		if node == nil {
 			continue
 		}
 		if node.Dir {
-			n += countTreeFiles(node.Children)
-		} else {
+			n += countVisibleTreeFiles(sp, node.Children)
+		} else if isTreeVisibleDocPath(sp, node.Path) {
 			n++
 		}
 	}
 	return n
 }
 
-func (a *App) telemetrySpaceDocCount(sp *space.Space, indexed map[string]int, hasIndex bool, now time.Time) int {
+func (a *App) telemetrySpaceDocCount(sp *space.Space, indexed map[string]int, hasIndex bool) int {
 	if sp == nil || sp.IsExternal() {
 		return 0
 	}
 	if sp.ID == a.treeFor {
 		return len(a.docs)
 	}
-	if pt, ok := a.pageTrees[sp.ID]; ok && pt.err == nil {
-		return countTreeFiles(pt.nodes)
-	}
 	if hasIndex {
 		return indexed[sp.ID]
 	}
-	if a.telemetry.spaceDocCounts != nil {
-		if cached, ok := a.telemetry.spaceDocCounts[sp.ID]; ok && now.Sub(cached.at) < telemetryTickInterval {
-			return cached.count
-		}
+	if pt, ok := a.pageTrees[sp.ID]; ok && pt.err == nil {
+		return countVisibleTreeFiles(sp, pt.nodes)
 	}
-	nodes, err := readTree(sp)
-	count := 0
-	if err == nil {
-		count = countTreeFiles(nodes)
-	}
-	if a.telemetry.spaceDocCounts == nil {
-		a.telemetry.spaceDocCounts = make(map[string]spaceDocCountCache)
-	}
-	a.telemetry.spaceDocCounts[sp.ID] = spaceDocCountCache{count: count, at: now}
-	return count
+	return 0
 }
 
 func (a *App) refreshTelemetrySnapshot() {
 	if a == nil || a.telemetry.rec == nil {
 		return
 	}
+	spacesByID := make(map[string]*space.Space)
+	if a.state != nil {
+		for _, sp := range a.state.Spaces {
+			if sp != nil && !sp.IsExternal() {
+				spacesByID[sp.ID] = sp
+			}
+		}
+	}
 	var indexed map[string]int
-	hasIndex := a.search.index != nil && a.search.index.Len() > 0
+	hasIndex := a.search.index != nil
 	if hasIndex {
-		indexed = make(map[string]int)
-		a.search.index.Paths(func(spaceID, _ string) bool {
-			indexed[spaceID]++
+		indexed = make(map[string]int, len(spacesByID))
+		a.search.index.Paths(func(spaceID, rel string) bool {
+			if sp := spacesByID[spaceID]; sp != nil && isTreeVisibleDocPath(sp, rel) {
+				indexed[spaceID]++
+			}
 			return true
 		})
 	}
-	now := a.now
-	if now.IsZero() {
-		now = time.Now()
-	}
-	spacesCount := 0
+	spacesCount := len(spacesByID)
 	maxDocs := 0
 	if a.state != nil {
 		for _, sp := range a.state.Spaces {
 			if sp == nil || sp.IsExternal() {
 				continue
 			}
-			spacesCount++
-			if n := a.telemetrySpaceDocCount(sp, indexed, hasIndex, now); n > maxDocs {
+			if n := a.telemetrySpaceDocCount(sp, indexed, hasIndex); n > maxDocs {
 				maxDocs = n
 			}
 		}
