@@ -5756,7 +5756,7 @@ func (e *Editor) paintKeycaps(p *ui.Painter, bounds ui.Rect, r row) {
 	for _, kr := range runs {
 		rects := r.layout.SelectionRects(ui.TextInputRange{Start: kr.start, End: kr.end})
 		if k := len(rects) - 1; k >= 0 && kr.trimLast {
-			rects[k].W -= e.trailingPadAtBlock(r.leaf.Block, kr.end, size)
+			rects[k].W -= e.trailingPad(r, kr.end, size)
 		}
 		for _, rect := range rects {
 			if rect.W < 1 || rect.H <= 0 {
