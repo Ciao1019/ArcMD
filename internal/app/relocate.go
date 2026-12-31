@@ -45,6 +45,7 @@ type movingDocument struct {
 type relocated struct {
 	named, disk vault.Moves
 	copied      bool
+	notes       map[string][]noteHost // documents that refer to each source path
 }
 
 // moveWithResources moves the file or folder at rel of src into the folder dir
@@ -110,6 +111,9 @@ func (a *App) relocate(src *space.Space, rel string, dst *space.Space, move func
 				if sectionTargets[doc] == nil {
 					sectionTargets[doc] = map[string]place{}
 				}
+				if src != dst && sp == src && !src.IsExternal() {
+					target = originalNotePath(src, target, rel)
+				}
 				sectionTargets[doc][raw] = place{sp.ID, target}
 			}
 		}
@@ -138,12 +142,18 @@ func (a *App) relocate(src *space.Space, rel string, dst *space.Space, move func
 			a.reopenResidentPDFs(listed, name)
 		}
 	}
+	if src != dst && !src.IsExternal() {
+		went.notes = make(map[string][]noteHost)
+		for _, m := range along {
+			went.notes[m.From] = a.noteHosts(noteSectionMove{src: src, dst: dst, from: m.From}, false)
+		}
+	}
 	to, copied, err := move(sourceRoot, sourcePath)
 	if err != nil {
 		reopen()
 		return went, err
 	}
-	went = relocated{disk: vault.MovesOf(sourcePath, to)[:len(along)], copied: copied}
+	went.disk, went.copied = vault.MovesOf(sourcePath, to)[:len(along)], copied
 	for _, d := range docs {
 		d.to, _ = went.disk.Path(d.disk)
 	}
@@ -389,11 +399,13 @@ func (a *App) relocate(src *space.Space, rel string, dst *space.Space, move func
 		finishMovedExclusiveDocSubdirAssets(oldExclusiveSubdirFull, migratedFromExclusive)
 	}
 	a.invalidateResolvedImages()
-	if !copied && src.ID == dst.ID {
-		a.relinkAttached(src, attached, went.named)
-	}
-	for _, m := range went.named {
-		a.relinkNoteSectionFiles(noteSectionMove{src, dst, m.From, m.To}, true)
+	if src == dst {
+		if !copied {
+			a.relinkAttached(src, attached, went.named)
+		}
+		for _, m := range went.named {
+			a.relinkNoteSectionFiles(noteSectionMove{src, dst, m.From, m.To}, true)
+		}
 	}
 	return went, nil
 }
