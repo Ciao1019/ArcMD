@@ -2,6 +2,8 @@ package editor
 
 import (
 	"math"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -1053,12 +1055,41 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 				Weight: pg.LatinWeight,
 			})
 		}
-		spans = padBlockSpans(spans, b, font.Size, !e.noVisualAutoSpace && !e.mapTablePreview)
+		spans = padBlockSpans(keycapSpans(spans), b, font.Size, !e.noVisualAutoSpace && !e.mapTablePreview)
 	}
 	if len(spans) == 0 {
 		spans = []ui.Span{{Text: ""}}
 	}
 	return spans
+}
+
+var keycapEmoji = regexp.MustCompile("[0-9#*]\ufe0f?\u20e3")
+
+// keycapSpans gives keycap emoji such as 1️⃣ the font that has them. Windows
+// finds it on its own only for regular text in the system font. In others, as
+// key caps and bold text have, it draws the digit and puts a box over it.
+func keycapSpans(spans []ui.Span) []ui.Span {
+	if runtime.GOOS != "windows" || !slices.ContainsFunc(spans, func(s ui.Span) bool { return strings.Contains(s.Text, "\u20e3") }) {
+		return spans
+	}
+	var out []ui.Span
+	for _, s := range spans {
+		text, done := s.Text, 0
+		for _, at := range keycapEmoji.FindAllStringIndex(text, -1) {
+			if s.Text = text[done:at[0]]; s.Text != "" {
+				out = append(out, s)
+			}
+			keycap := s
+			keycap.Text = text[at[0]:at[1]]
+			keycap.Style = mygostyle.Of(s.Style, mygostyle.Font("Segoe UI Symbol"))
+			out = append(out, keycap)
+			done = at[1]
+		}
+		if s.Text = text[done:]; s.Text != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (e *Editor) shapeBlock(b *document.Block, key shapeStyle, shapeWidth float32, theme *ui.Theme) cachedShape {

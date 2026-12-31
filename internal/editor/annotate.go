@@ -11,6 +11,7 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -361,26 +362,28 @@ func applySpanGaps(spans []ui.Span, gaps []textGap) []ui.Span {
 	// last character: splitting strictly inside it would duplicate its
 	// horizontal capsule padding.
 	for _, s := range slices.Backward(spans) {
+		text := s.Text
 		look := mygostyle.Resolve(s.Style)
 		pad := look.Padding()
 		pill := pad.IsSet() && (pad.Left > 0 || pad.Right > 0)
-		for end := len(s.Text); end > 0; {
-			r, n := utf8.DecodeLastRuneInString(s.Text[:end])
+		for end := len(text); end > 0; {
+			_, n := utf8.DecodeLastRuneInString(text[:end])
 			from := end - n
 			if k := len(gaps) - 1; k >= 0 && gaps[k].at == at {
-				if !pill || end == len(s.Text) {
+				if !pill || end == len(text) {
+					from = lastCharacter(text[:end])
 					char, rest := s, s
-					char.Text, rest.Text = s.Text[from:end], s.Text[end:]
+					char.Text, rest.Text = text[from:end], s.Text[end:]
 					char.Style = mygostyle.Of(s.Style, mygostyle.LetterSpacing(look.LetterSpacing()+gaps[k].pad))
 					if rest.Text != "" {
 						out = append(out, rest)
 					}
 					out = append(out, char)
-					s.Text = s.Text[:from]
+					s.Text = text[:from]
 				}
 				gaps = gaps[:k]
 			}
-			at -= document.Len(string(r))
+			at -= document.Len(text[from:end])
 			end = from
 		}
 		if s.Text != "" {
@@ -389,6 +392,43 @@ func applySpanGaps(spans []ui.Span, gaps []textGap) []ui.Span {
 	}
 	slices.Reverse(out)
 	return out
+}
+
+// lastCharacter is where the last character of text starts. An emoji can take
+// several code points, which only show it while they are in one span. Where no
+// font has the emoji and it is drawn as several, such as the two letters of a
+// flag on Windows, this is where the last of them starts: each gets the gap.
+func lastCharacter(text string) int {
+	r, n := utf8.DecodeLastRuneInString(text)
+	last := len(text) - n
+	from := last
+	for from > 0 && !isSimpleGraphemeRune(r) { // A simple one starts a character.
+		r, n = utf8.DecodeLastRuneInString(text[:from])
+		from -= n
+	}
+	if from == last {
+		return last
+	}
+	font := mygostyle.FontSize(16)
+	l := textlayout.ShapeText(text[from:], font, 0)
+	end := document.Len(text[from:])
+	start := l.PreviousBoundary(end)
+	from += document.ByteOffset(text[from:], start)
+	character := text[from:]
+	last = 0
+	for _, g := range l.GlyphRuns(ui.TextInputRange{Start: start, End: end}) {
+		if g.W > 0 {
+			last = max(last, document.ByteOffset(character, g.Start-start))
+		}
+	}
+	if last > 0 {
+		whole, _ := textlayout.ShapeText(character, font, 0).Size()
+		cut, _ := textlayout.ShapeRichText([]ui.Span{{Text: character[:last]}, {Text: character[last:], Style: mygostyle.LetterSpacing(1)}}, font, 0).Size()
+		if cut > whole+2 {
+			return from // The parts are joined, and look different alone.
+		}
+	}
+	return from + last
 }
 
 // annotationRun is a stretch of a row under one mark.

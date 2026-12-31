@@ -1295,6 +1295,12 @@ func (e *Editor) exportVectorRowText(
 					}
 					decX0, decX1 := rc.X, rc.X+rc.W
 					glyphRuns := r.layout.GlyphRuns(ui.TextInputRange{Start: chunk.start, End: chunk.end})
+					if chunk.emoji && len(glyphRuns) > 0 {
+						// rects are around whole characters, and this can be one
+						// of the two letters of a flag.
+						last := glyphRuns[len(glyphRuns)-1]
+						rc.X, rc.W = glyphRuns[0].X, last.X+last.W-glyphRuns[0].X
+					}
 					hasRTL := false
 					for _, gr := range glyphRuns {
 						if gr.RTL {
