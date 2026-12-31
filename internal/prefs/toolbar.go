@@ -1,8 +1,12 @@
 package prefs
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
+
+	"github.com/Ciao1019/ArcMD/internal/fsutil"
 )
 
 // These actions join the original writing tools in the unified toolbar.
@@ -60,11 +64,33 @@ func (s Store) LoadWithDocumentToolbar() (*Prefs, error) {
 }
 
 // Save the version even if migration leaves the list unchanged.
-func (s Store) upgradeToolbar(p *Prefs) (*Prefs, error) {
+func (s Store) upgradeToolbar(p *Prefs, data []byte) (*Prefs, error) {
 	next := *p
 	next.ToolbarItems = migrateToolbarItems(p.ToolbarItems)
 	next.ToolbarVersion = documentToolbarVersion
-	return &next, s.Save(&next)
+	if data == nil {
+		return &next, s.Save(&next)
+	}
+	// An automatic upgrade must not rewrite unrelated settings or stage
+	// credentials. A referenced credential may be temporarily unavailable.
+	next.normalize()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, err
+	}
+	// Match the case-insensitive decoding of Prefs on the next load.
+	for k := range fields {
+		if strings.EqualFold(k, "toolbarItems") || strings.EqualFold(k, "toolbarVersion") {
+			delete(fields, k)
+		}
+	}
+	fields["toolbarItems"], _ = json.Marshal(next.ToolbarItems)
+	fields["toolbarVersion"], _ = json.Marshal(next.ToolbarVersion)
+	out, err := json.MarshalIndent(fields, "", "  ")
+	if err != nil {
+		return &next, err
+	}
+	return &next, fsutil.WriteFileAtomic(s.Path, append(out, '\n'), 0o600)
 }
 
 // SetDocumentToolbar applies an explicit choice, including an empty list.

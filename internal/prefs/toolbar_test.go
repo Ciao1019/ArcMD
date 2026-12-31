@@ -132,13 +132,13 @@ func TestDocumentToolbarUpgradeRetry(t *testing.T) {
 	}
 	s := Store{Path: filepath.Join(dir, "prefs.json")}
 	p := &Prefs{Version: CurrentVersion, ToolbarItems: []string{"table"}}
-	if got, err := s.upgradeToolbar(p); err == nil || got == nil || got.ToolbarVersion != 1 || p.ToolbarVersion != 0 || !slices.Equal(p.ToolbarItems, []string{"table"}) {
+	if got, err := s.upgradeToolbar(p, []byte(`{"version":1,"toolbarItems":["table"]}`)); err == nil || got == nil || got.ToolbarVersion != 1 || p.ToolbarVersion != 0 || !slices.Equal(p.ToolbarItems, []string{"table"}) {
 		t.Fatal("failed save lost the retryable layout or modified the original")
 	}
 	if err := os.Remove(dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.upgradeToolbar(p); err != nil {
+	if _, err := s.upgradeToolbar(p, []byte(`{"version":1,"toolbarItems":["table"]}`)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Load()
@@ -179,5 +179,38 @@ func TestSetDocumentToolbarVersionAndOrder(t *testing.T) {
 	items[0] = "table"
 	if p.ToolbarItems[0] != "page-width" {
 		t.Fatal("preferences retained the caller's slice")
+	}
+}
+
+func TestDocumentToolbarUpgradePreservesOtherSettings(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	const old = `{"version":1,"ai":{"acpEnvRef":"offline-demo","extra":true},"unknown":9007199254740993,"ToolbarItems":["table"],"ToolbarVersion":0}`
+	if err := os.WriteFile(s.Path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.LoadWithDocumentToolbar()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["unknown"]) != "9007199254740993" || !strings.Contains(string(fields["ai"]), `"extra": true`) || fields["ToolbarItems"] != nil || fields["ToolbarVersion"] != nil {
+		t.Fatalf("unexpected migration: %s", raw)
+	}
+	if err := s.secrets().Set("acp-env-offline-demo", []byte(`{"TEST":"restored"}`)); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.LoadWithDocumentToolbar()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.AI.ACPEnv["TEST"] != "restored" || again.ToolbarVersion != 1 || !slices.Equal(again.ToolbarItems, p.ToolbarItems) {
+		t.Fatal("credential or migrated toolbar did not survive reload")
 	}
 }

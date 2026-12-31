@@ -409,7 +409,7 @@ func (s Store) load(upgradeToolbar bool) (*Prefs, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		p := &Prefs{Version: CurrentVersion}
 		if upgradeToolbar {
-			return s.upgradeToolbar(p)
+			return s.upgradeToolbar(p, nil)
 		}
 		return p, nil
 	}
@@ -450,7 +450,7 @@ func (s Store) load(upgradeToolbar bool) (*Prefs, error) {
 	}
 	// Upgrade before the legacy filter drops any already present actions.
 	if upgradeToolbar && p.ToolbarVersion == 0 {
-		return s.upgradeToolbar(&p)
+		return s.upgradeToolbar(&p, data)
 	}
 	p.normalize()
 	return &p, nil
