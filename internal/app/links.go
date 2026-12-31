@@ -965,14 +965,20 @@ func (a *App) rebaseNoteSection(raw string, src *space.Space, hostRel string, ds
 	return noteSectionURL(raw, sp, rel, dst)
 }
 
-// A local embed follows the source filesystem. Ask it for its spelling
-// before the move, as the destination may be on a different volume.
-func originalNotePath(sp *space.Space, rel, from string) string {
-	rel = path.Clean(rel)
-	if !within(rel, from) && within(wiki.Key(rel), wiki.Key(from)) {
-		return vault.Spelling(sp.Root, rel)
+// sourceSpelling asks the original volume for the spelling of a section
+// target, including components below the moving folder. Reuse the answer
+// within this move only: many hosts may name the same file.
+func sourceSpelling(root string) func(string) string {
+	names := make(map[string]string)
+	return func(rel string) string {
+		rel = path.Clean(rel)
+		if name, ok := names[rel]; ok {
+			return name
+		}
+		name := vault.Spelling(root, rel)
+		names[rel] = name
+		return name
 	}
-	return rel
 }
 
 // noteSectionBeforeMove mirrors resolveNoteTarget. A local section tries .md
@@ -1003,9 +1009,6 @@ func (a *App) noteSectionBeforeMove(source *document, target, heading string, mo
 			}
 		}
 		_, ok := existingFile(sp.Root, rel)
-		if ok && sp == move.src && move.src != move.dst {
-			rel = originalNotePath(sp, rel, move.from)
-		}
 		return rel, ok
 	}
 	if !source.space.IsExternal() {
@@ -1045,17 +1048,16 @@ func (move noteSectionMove) movedPath(old string) string {
 	return move.to + old[len(move.from):]
 }
 
-// destination keeps the exact file, including its extension, even if a
+// exactNotePath keeps the exact file, including its extension, even if a
 // namesake of another format exists in the same folder.
-func (move noteSectionMove) destination(host *space.Space, old string) string {
-	rel := move.movedPath(old)
+func exactNotePath(host, target *space.Space, rel string) string {
 	if !wiki.Holds(rel) {
 		return ""
 	}
-	if host == move.dst {
+	if host == target {
 		return "/" + rel
 	}
-	return "//" + move.dst.ID + "/" + rel
+	return "//" + target.ID + "/" + rel
 }
 
 // noteReferences is what a file names that has this size and was written then.
@@ -1179,6 +1181,7 @@ func (a *App) noteHosts(move noteSectionMove, skipMoving bool) (hosts []noteHost
 		return pages
 	})
 
+	spelling := sourceSpelling(move.src.Root)
 	collect := func(sp *space.Space, rel string, live *document, refs noteReferences) {
 		if sp.IsExternal() || sp.IsReadOnly(rel) {
 			return
@@ -1194,11 +1197,13 @@ func (a *App) noteHosts(move noteSectionMove, skipMoving bool) (hosts []noteHost
 		host := noteHost{space: sp, rel: rel, live: live}
 		if across {
 			for _, name := range refs.names {
-				if !mayMean(name) || !explicitNotePath(name) {
+				// A moving host also needs to keep naming files left behind.
+				// One of them may move later in the same batch.
+				if !explicitNotePath(name) || !moving && !mayMean(name) {
 					continue
 				}
 				page, ok := before().Resolve(sp.ID, rel, name)
-				if !ok || page.Space != move.src.ID || !within(page.Path, move.from) || !isNoteSectionDocument(page.Path) {
+				if !ok || page.Space != move.src.ID || !isNoteSectionDocument(page.Path) || !moving && !within(page.Path, move.from) {
 					continue
 				}
 				if !strings.Contains(name, "/") && wiki.Same(name, page.Title) {
@@ -1215,7 +1220,13 @@ func (a *App) noteHosts(move noteSectionMove, skipMoving bool) (hosts []noteHost
 					continue
 				}
 				s, old, ok := a.noteSectionBeforeMove(source, target, heading, move, before)
-				if !ok || s != move.src || !within(old, move.from) {
+				if !ok || s != move.src {
+					continue
+				}
+				if across && within(wiki.Key(old), wiki.Key(move.from)) {
+					old = spelling(old)
+				}
+				if !within(old, move.from) {
 					continue
 				}
 				if host.sections == nil {
@@ -1264,15 +1275,15 @@ func explicitNotePath(name string) bool {
 	return strings.Contains(name, "/") || vault.IsMarkdown(name)
 }
 
-// sectionURL keeps the extension when the new path needs a space ID.
+// movedSectionURL keeps the extension when the new path needs a space ID.
 // A bare name and a card keep the existing lookup rules.
-func (move noteSectionMove) sectionURL(host *space.Space, raw, old string) string {
+func movedSectionURL(raw string, targetSpace *space.Space, targetRel string, host *space.Space, across bool) string {
 	target, heading, _ := wiki.ParseSectionRef(raw)
-	qualified := strings.HasPrefix(target, "//") || move.src != move.dst && explicitNotePath(target)
+	qualified := strings.HasPrefix(target, "//") || across && explicitNotePath(target)
 	if heading == "" || !qualified {
-		return noteSectionURL(raw, move.dst, move.movedPath(old), host)
+		return noteSectionURL(raw, targetSpace, targetRel, host)
 	}
-	ref := move.destination(host, old)
+	ref := exactNotePath(host, targetSpace, targetRel)
 	if ref == "" {
 		return raw
 	}
@@ -1280,41 +1291,70 @@ func (move noteSectionMove) sectionURL(host *space.Space, raw, old string) strin
 	return ref + "#" + suffix
 }
 
-func (a *App) followNoteHosts(move noteSectionMove, hosts []noteHost) {
-	// Relative links can still resolve when both endpoints moved together.
-	after := sync.OnceValue(func() wiki.Catalog {
+// Only scan the space if a shorter reference needs to be checked.
+func noteCatalog(sp *space.Space) func() wiki.Catalog {
+	return sync.OnceValue(func() wiki.Catalog {
 		pages := wiki.Catalog{}
-		docs, _ := vault.ListStat(move.dst.Root)
+		docs, err := vault.ListStat(sp.Root)
+		if err != nil {
+			return nil
+		}
 		for _, doc := range docs {
-			pages.Add(wiki.Page{Space: move.dst.ID, Path: doc.Path, Title: doc.Title()})
+			pages.Add(wiki.Page{Space: sp.ID, Path: doc.Path, Title: doc.Title()})
 		}
 		return pages
 	})
+}
+
+// A moving host may name the same section both with and without the .md
+// extension. Preserve that distinction if the qualified short form still
+// selects the very same file. A sibling .markdown file can take priority.
+func sectionLeftBehind(raw string, sp *space.Space, rel string, pages func() wiki.Catalog) string {
+	target, heading, _ := wiki.ParseSectionRef(raw)
+	if heading != "" && strings.Contains(target, "/") && !vault.IsMarkdown(target) && strings.EqualFold(path.Ext(rel), ".md") {
+		stem := strings.TrimSuffix(rel, path.Ext(rel))
+		ref := "//" + sp.ID + "/" + stem
+		if _, _, valid := wiki.ParseSectionRef(ref + "#h"); valid {
+			if p, ok := pages().Resolve(sp.ID, "", ref); ok && p.Path == rel {
+				return stem
+			}
+		}
+	}
+	return rel
+}
+
+func (a *App) followNoteHosts(move noteSectionMove, hosts []noteHost) {
+	// Relative links can still resolve when both endpoints moved together.
+	after := noteCatalog(move.dst)
 	for _, host := range hosts {
 		sp, rel := host.space, host.rel
 		moving := move.src != move.dst && sp == move.src && within(rel, move.from)
 		if moving {
 			sp, rel = move.dst, move.movedPath(rel)
 		}
-		var pairs [][2]string
+		targets := make(map[string]string, len(host.links))
 		for _, link := range host.links {
-			if moving {
-				if now, ok := after().Resolve(sp.ID, rel, link[0]); ok && now.Path == move.movedPath(link[1]) {
-					continue
+			target, file := move.src, link[1]
+			if within(file, move.from) {
+				target, file = move.dst, move.movedPath(file)
+				if moving {
+					if now, ok := after().Resolve(sp.ID, rel, link[0]); ok && now.Path == file {
+						continue
+					}
 				}
 			}
-			if next := move.destination(sp, link[1]); next != "" && next != link[0] {
-				pairs = append(pairs, [2]string{link[0], next})
+			if next := exactNotePath(sp, target, file); next != "" && next != link[0] {
+				targets[link[0]] = next
 			}
 		}
 		urls := map[string]string{}
 		for raw, old := range host.sections {
-			next := move.sectionURL(sp, raw, old)
+			next := movedSectionURL(raw, move.dst, move.movedPath(old), sp, move.src != move.dst)
 			if next != raw {
 				urls[raw] = next
 			}
 		}
-		if len(pairs)+len(urls) == 0 || sp.IsReadOnly(rel) {
+		if len(targets)+len(urls) == 0 || sp.IsReadOnly(rel) {
 			continue
 		}
 		d := host.live
@@ -1328,16 +1368,20 @@ func (a *App) followNoteHosts(move noteSectionMove, hosts []noteHost) {
 				continue
 			}
 		}
-		// Open hosts that stayed behind can contain unrelated drafts.
-		// Those moving were flushed before relocation.
-		save := host.live == nil || moving && !d.hasUnsavedChanges()
+		// The host may already have arrived in an earlier step of the batch.
+		// Persist the link update only if it cannot save an unrelated draft.
+		save := host.live == nil || move.src != move.dst && sp == move.dst && !d.hasUnsavedChanges()
 		if d.sourceHasPendingEdits() {
 			d.syncSourceToModel()
 		}
 		if len(urls) > 0 {
 			d.ed.RelocateImages(urls)
 		}
-		if !d.renameLinks(pairs, nil) && len(urls) == 0 {
+		renamed := len(targets) > 0 && d.ed.RenameInProse(func(text string) string {
+			out, _ := wiki.RenameResolved(text, targets)
+			return out
+		})
+		if !renamed && len(urls) == 0 {
 			continue
 		}
 		if d.source {

@@ -104,6 +104,7 @@ func (a *App) relocate(src *space.Space, rel string, dst *space.Space, move func
 			}
 		}
 	}
+	spelling := sourceSpelling(src.Root)
 	sectionTargets := map[*movingDocument]map[string]place{}
 	for _, doc := range docs {
 		for raw := range doc.urls {
@@ -112,7 +113,7 @@ func (a *App) relocate(src *space.Space, rel string, dst *space.Space, move func
 					sectionTargets[doc] = map[string]place{}
 				}
 				if src != dst && sp == src && !src.IsExternal() {
-					target = originalNotePath(src, target, rel)
+					target = spelling(target)
 				}
 				sectionTargets[doc][raw] = place{sp.ID, target}
 			}
@@ -201,6 +202,7 @@ func (a *App) relocate(src *space.Space, rel string, dst *space.Space, move func
 	var migratedFromExclusive []string
 	var attached vault.Moves // attachments that went along with their document
 	moved := newMovedFiles(src, sourceRoot, dst, dst.Root, went.disk)
+	left := noteCatalog(src)
 	for _, d := range docs {
 		target := d.to
 		copies := map[string]string{} // of files that stay in the other space
@@ -212,7 +214,14 @@ func (a *App) relocate(src *space.Space, rel string, dst *space.Space, move func
 					if now, ok := went.named.Path(targetRel); ok && sp == src {
 						sp, targetRel = dst, now
 					}
-					d.urls[old] = noteSectionURL(old, sp, targetRel, dst)
+					if src != dst && !src.IsExternal() && !sp.IsExternal() {
+						if sp == src {
+							targetRel = sectionLeftBehind(old, src, targetRel, left)
+						}
+						d.urls[old] = movedSectionURL(old, sp, targetRel, dst, true)
+					} else {
+						d.urls[old] = noteSectionURL(old, sp, targetRel, dst)
+					}
 				}
 				continue
 			}

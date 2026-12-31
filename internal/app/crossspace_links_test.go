@@ -212,3 +212,107 @@ func TestCrossSpaceLinksKeepOriginalOnFailedRemoval(t *testing.T) {
 		t.Errorf("retargeted references to a copy: %q", got)
 	}
 }
+
+// A batch moves its entries one at a time. The destination already has
+// namesakes of both the moving target and the note that stays behind.
+func TestCrossSpaceLinksFollowSeparateItems(t *testing.T) {
+	for i, order := range []string{"host first", "target first"} {
+		for _, open := range []bool{false, true} {
+			t.Run(order+"/"+map[bool]string{true: "open", false: "closed"}[open], func(t *testing.T) {
+				a, _ := newTestApp(t)
+				src := a.state.ActiveSpace()
+				dst := a.state.Add("Other", t.TempDir())
+				const body = "[[/Trip#Details|Root]] and [[../Trip.md#Details|Relative]] and [[Stay.md#Details|Local]]\n\n" +
+					"![[../Trip#Details|Shown]]\n\n![[./Stay#Details|Kept]]\n"
+				noteSectionFile(t, src, "Group/Host.md", body)
+				noteSectionFile(t, src, "Group/Stay.md", "# Details\n\nSource")
+				noteSectionFile(t, src, "Trip.md", "# Details\n\nMoving")
+				for _, rel := range []string{"Trip.md", "Inbox/Trip.md", "Inbox/Stay.md"} {
+					noteSectionFile(t, dst, rel, "# Details\n\nUnrelated")
+				}
+				a.refreshTree()
+				if open {
+					a.open("Group/Host.md")
+					a.prefs.NoAutosave = true
+				}
+				group := make([]string, 2)
+				group[i], group[1-i] = "Group/Host.md", "Trip.md"
+				moved := a.moveGroupAcross(src.ID, group, dst.ID, "Inbox")
+				if len(moved) != 2 || moved[1-i] != "Inbox/Trip 2.md" {
+					t.Fatalf("expected a numbered destination, got %q", moved)
+				}
+				host := moved[i]
+				text := mustRead(t, dst.Root, host)
+				if open && (a.doc.diskText != text || a.doc.hasUnsavedChanges()) {
+					t.Errorf("resident host differs from disk: %q, disk: %q", a.doc.diskText, text)
+				}
+				links := wiki.Links(text)
+				d := openDocument(dst, host, text, false)
+				embeds := d.ed.ImageURLs()
+				if len(links) != 3 || len(embeds) != 2 || !strings.Contains(text, "#Details|Shown]]") || !strings.Contains(text, "#Details|Kept]]") {
+					t.Fatalf("lost references in %q", text)
+				}
+				trip, stay := place{dst.ID, moved[1-i]}, place{src.ID, "Group/Stay.md"}
+				for j, want := range []place{trip, trip, stay} {
+					if sp, rel, ok := a.findWiki(dst.ID, host, links[j].Target); !ok || sp.ID != want.space || rel != want.rel {
+						t.Errorf("link %q in %q did not resolve to %v", links[j].Target, text, want)
+					}
+				}
+				for j, want := range []place{trip, stay} {
+					sp, rel, heading, err := a.resolveNoteSection(d, embeds[j])
+					if err != nil || sp.ID != want.space || rel != want.rel || heading != "Details" {
+						t.Errorf("section %q in %q did not resolve to %v: %v", embeds[j], text, want, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestCrossSpaceLinksKeepDestinationDraft(t *testing.T) {
+	a, _ := newTestApp(t)
+	src := a.state.ActiveSpace()
+	dst := a.state.Add("Other", t.TempDir())
+	const refs = "[[/Trip#Details|Shown]]\n\n![[/Trip#Details|Shown]]\n"
+	noteSectionFile(t, src, "Host.md", refs)
+	noteSectionFile(t, src, "Trip.md", "# Details\n\nMoving")
+	noteSectionFile(t, dst, "Trip.md", "# Details\n\nUnrelated")
+	a.refreshTree()
+	a.open("Host.md")
+	a.prefs.NoAutosave = true
+	if got := a.moveAcross(src.ID, "Host.md", dst.ID, ""); got != "Host.md" {
+		t.Fatal(got)
+	}
+	checkSectionFile(t, a, dst, "Host.md", src.ID, "Trip.md", 1)
+	before := mustRead(t, dst.Root, "Host.md")
+	d := a.doc
+	d.source = true
+	d.ensureSourceInit()
+	d.preview += "\nDraft\n"
+	if got := a.moveAcross(src.ID, "Trip.md", dst.ID, ""); got != "Trip 2.md" {
+		t.Fatal(got)
+	}
+	if text := mustRead(t, dst.Root, "Host.md"); text != before {
+		t.Errorf("moving the target saved a draft: %q", text)
+	}
+	if strings.Count(d.preview, "[[/Trip 2.md#Details|Shown]]") != 2 || !strings.Contains(d.preview, "Draft") || !d.hasUnsavedChanges() {
+		t.Errorf("draft lost its links or pending edits: %q", d.preview)
+	}
+}
+
+// A local section prefers .md. Qualifying the stem for another space can
+// reverse the result when the original space also has a .markdown file.
+func TestCrossSpaceLinksKeepSectionLeftBehind(t *testing.T) {
+	a, _ := newTestApp(t)
+	src := a.state.ActiveSpace()
+	dst := a.state.Add("Other", t.TempDir())
+	noteSectionFile(t, src, "Group/Trip.md", "# Details\n\nOriginal")
+	noteSectionFile(t, src, "Group/Trip.markdown", "# Details\n\nUnrelated")
+	noteSectionFile(t, src, "Host.md", "![[/Group/Trip#Details|Shown]]\n")
+	a.refreshTree()
+	checkSectionFile(t, a, src, "Host.md", src.ID, "Group/Trip.md", 1)
+	if got := a.moveAcross(src.ID, "Host.md", dst.ID, ""); got != "Host.md" {
+		t.Fatal(got)
+	}
+	checkSectionFile(t, a, dst, "Host.md", src.ID, "Group/Trip.md", 1)
+}
