@@ -48,6 +48,7 @@ internal/mdz/         MDZip (.mdz) v1.2.0 规范编解码：纯 Go 安全 ZIP �
 internal/update/      软件更新：横幅/Toast 该说什么、检查间隔、发布说明转纯文本（不依赖 UI；下载与替换由 mygo.Updater 完成）
 internal/templates/   空间模板（.arcmd/templates）与今日笔记：列出、套用、占位符 {{date}} {{time}} {{weekday}} {{title}}（不依赖 UI）
 internal/spacefs/     问答 Agent 读文档的只读视图：每篇文档投影成带行号的 Markdown（行 → 顶层块与纯文本行），search / glob / grep / read / outline / links 与空间概览，未保存内容作为 live 页面叠加（不依赖 UI）
+internal/help/        内置离线帮助手册：三语使用指南与常见问题、关键词/拼音/症状搜索、意图分流、后续追问与版本说明索引（不依赖 UI）
 internal/agent/       问答 Agent：与服务无关的消息模型、工具调用循环（并行工具、步数与上下文预算、重试、取消）、Chat Completions、OpenAI Responses 与 Anthropic Messages 流式适配器、服务预设、系统提示与 [路径#L12-L18] 引用解析（不依赖 UI）
 internal/acp/         本地 ACP Agent 客户端：纯 Go stdio JSON-RPC 2.0 协议栈、8 大内置 Coding Agent 预设与跨平台 PATH/npx 启动回退、动态模型与思考深度探测、三通道系统提示注入、本机 127.0.0.1 鉴权回环 MCP 工具桥与常驻会话恢复（不依赖 UI）
 internal/agentmcp/    本机 Agent 协同：stdio MCP JSON-RPC 2.0 服务、本机 ACP 回环代理桥、各编码 Agent 的 SKILL.md 检测安装与 ArcMD 富格式规范（不依赖 UI）
@@ -59,10 +60,10 @@ internal/whiteboard/  Excalidraw 风格手绘白板：场景模型、两栖 .exc
 internal/database/    两栖多维数据库内核：.db.md Schema/快照编解码、Frontmatter 双向同步、18 种属性、Formula 2.0、双向 Relation / Rollup、筛选/排序/分组/图表与 CSV / Notion 导入导出（不依赖 UI）
 internal/dbview/      纯 Go 原生数据库 9 视图 UI（表格/看板/日历/甘特/列表/画廊/图表/动态流/表单）与 120 Hz 弹簧微动效/悬浮拖拽引擎（依赖 ui）
 internal/mindmap/     原生文档思维导图排版与交互视图：单/双侧树布局、分支折线、视口裁剪与键盘导航（依赖 ui）
-docs/                 architecture.md（架构）、plugins.md（插件与市场规范）
+docs/                 architecture.md（架构）、help.md（内置帮助与隔离说明）、plugins.md（插件与市场规范）
 ```
 
-**依赖方向**：`cmd → {internal/cli, internal/app, internal/agent, internal/sysproxy}`，`internal/cli → {app, acp, agent, agentmcp, cliinstall, clipper, i18n, prefs, space, spacefs, fsutil}`，`internal/app → {space, vault, plugin, document, editor, emoji, fuzzy, pinyin, search, fsutil, wiki, tex, mermaid, history, merge, trashbin, prefs, pdf, pdfdoc, bookdoc, mdz, update, templates, i18n, acp, agent, agentmcp, cliinstall, clipper, spacefs, spacegit, whiteboard, database, dbview}`，`editor → {document, emoji, wiki, tex, mermaid, pdf, pdfdoc, bookdoc, i18n, whiteboard, mindmap, database, dbview}`，`dbview → {database, i18n, ui}`，`database → {vault, wiki, pinyin, i18n}`，`mindmap → ui`，`whiteboard → wiki`，`fuzzy → pinyin`，`search → {fsutil, vault, wiki}`，`merge → history`，`spacegit → {database, document, fsutil, merge, sysproxy, vault}`，`history → {fsutil, vault}`，`trashbin → {document, fsutil, vault}`，`plugin → {fsutil, vault}`，`agentmcp → fsutil`，`clipper → fsutil`，`templates → document`，`update → i18n`，`acp → agent`，`agent → spacefs`，`spacefs → {vault, wiki}`；`emoji`、`i18n`、`mdz` 与 `sysproxy` 不依赖任何项目包，谁都可以用。领域包（document/space/vault/plugin/emoji/fuzzy/pinyin/search/fsutil/wiki/tex/mermaid/history/merge/trashbin/prefs/pdf/pdfdoc/bookdoc/mdz/update/templates/i18n/acp/agent/agentmcp/clipper/sysproxy/spacefs/spacegit/whiteboard/database）**不得** import `mygo` 或 `mygo/ui`，这样它们可以独立测试，也能被 CLI、MCP 或插件 Host 复用。`editor`、`dbview` 与 `mindmap` 依赖 `ui` 的绘图与输入原语，可通过 `ui.Tester` 无窗口测试。
+**依赖方向**：`cmd → {internal/cli, internal/app, internal/agent, internal/sysproxy}`，`internal/cli → {app, acp, agent, agentmcp, cliinstall, clipper, help, i18n, prefs, space, spacefs, fsutil}`，`internal/app → {space, vault, plugin, document, editor, emoji, fuzzy, pinyin, search, fsutil, wiki, tex, mermaid, history, merge, trashbin, prefs, pdf, pdfdoc, bookdoc, mdz, update, templates, help, i18n, acp, agent, agentmcp, cliinstall, clipper, spacefs, spacegit, whiteboard, database, dbview}`，`editor → {document, emoji, wiki, tex, mermaid, pdf, pdfdoc, bookdoc, i18n, whiteboard, mindmap, database, dbview}`，`dbview → {database, i18n, ui}`，`database → {vault, wiki, pinyin, i18n}`，`mindmap → ui`，`whiteboard → wiki`，`fuzzy → pinyin`，`search → {fsutil, vault, wiki}`，`merge → history`，`spacegit → {database, document, fsutil, merge, sysproxy, vault}`，`history → {fsutil, vault}`，`trashbin → {document, fsutil, vault}`，`plugin → {fsutil, vault}`，`agentmcp → fsutil`，`clipper → fsutil`，`templates → document`，`update → i18n`，`help → {i18n, pinyin, update}`，`acp → agent`，`agent → {help, spacefs}`，`spacefs → {vault, wiki}`；`emoji`、`i18n`、`mdz` 与 `sysproxy` 不依赖任何项目包，谁都可以用。领域包（document/space/vault/plugin/emoji/fuzzy/pinyin/search/fsutil/wiki/tex/mermaid/history/merge/trashbin/prefs/pdf/pdfdoc/bookdoc/mdz/update/templates/help/i18n/acp/agent/agentmcp/clipper/sysproxy/spacefs/spacegit/whiteboard/database）**不得** import `mygo` 或 `mygo/ui`，这样它们可以独立测试，也能被 CLI、MCP 或插件 Host 复用。`editor`、`dbview` 与 `mindmap` 依赖 `ui` 的绘图与输入原语，可通过 `ui.Tester` 无窗口测试。
 
 ## 常用命令
 
@@ -317,6 +318,7 @@ ARCMD_AI_KEY=sk-xxx go run ./cmd/arcmd ask -space 工作 "为什么延期？"   
   | ⌥⌘T | 今日笔记 |
   | ⇧⌘R | 在所有文档中查找和替换 |
   | Esc / ⇧↑ / ⇧↓ | 选择当前内容块 / 扩展选择（选中后 ⇧⌘↑ / ⇧⌘↓ 一起移动） |
+  | F1 | ArcMD 帮助（内置离线使用手册与本机状态检查） |
   | ⌘J | 问答（向当前空间提问） |
   | ⇧⌘G | 打开 / 收起版本控制（查找框打开时为上一个匹配） |
   | F7 / ⇧F7 | 下一处 / 上一处改动或冲突 |

@@ -19,13 +19,18 @@ func TestAskOfflineHelp(t *testing.T) {
 	for _, key := range []string{"ARCMD_AI_BACKEND", "ARCMD_AI_MODEL", "ARCMD_AI_BASE_URL", "ARCMD_AI_ACP", "ARCMD_AI_KEY", "ARCMD_AI_PROTOCOL"} {
 		t.Setenv(key, "")
 	}
-	for _, args := range [][]string{{"怎么恢复误删的笔记？"}, {"/help 回收站"}, {"-local-help", "误删"}, {"-space", "unknown", "/help 误删"}} {
+	for _, args := range [][]string{{"怎么恢复误删的笔记？"}, {"/help 回收站"}, {"-local-help", "误删"}, {"-local-help", "-space", "unknown", "误删"}, {"-space", "unknown", "/help 误删"}} {
 		var out, errOut bytes.Buffer
 		if code := ask(args, cfg, &out, &errOut); code != 0 || !strings.Contains(out.String(), "help://zh-Hans/recovery#L3-L5") || !strings.Contains(errOut.String(), "offline") {
 			t.Errorf("ask %v = %d, %s %s", args, code, &out, &errOut)
 		}
 	}
 	var out, errOut bytes.Buffer
+	if code := ask([]string{"-space", "Work", "怎么恢复误删的笔记？"}, cfg, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "cannot ask") {
+		t.Errorf("explicit -space bypassed into offline help: %d, %s %s", code, &out, &errOut)
+	}
+	out.Reset()
+	errOut.Reset()
 	if code := ask([]string{"/space 误删的笔记"}, cfg, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "cannot ask") {
 		t.Errorf("forced space: %d, %s", code, &errOut)
 	}

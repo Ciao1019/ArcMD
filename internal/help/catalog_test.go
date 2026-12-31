@@ -386,6 +386,11 @@ func TestNotesStayInSpace(t *testing.T) {
 		"Show me recent changes in my notes", "What are my tasks today?", "How many of my tasks are done?",
 		"How many tasks are due this week?", "我的任务里有没有未完成的？", "我的待办里有什么",
 		"我有哪些待办？", "What about my project notes on Windows?",
+		"这个空间里有图片吗？", "这个文档里有表格吗？", "当前文档里有公式吗？",
+		"这个空间里的文档为什么打不开？", "Why is this space so big?",
+		"这个文件夹里有什么？", "表格里的数据对吗？", "What does this word mean?",
+		"What is the latest update on the project?", "What are the comments on this proposal?",
+		"Why are there so many tasks?", "What is in this folder?",
 	} {
 		if _, only := Question(q, ""); only {
 			t.Errorf("misrouted %q", q)

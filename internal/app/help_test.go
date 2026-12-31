@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
+	"github.com/Ciao1019/ArcMD/internal/help"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
 	"github.com/egoist/mygo/ui"
@@ -226,6 +227,31 @@ func TestHelpUntrustedReferencesCannotReadSpace(t *testing.T) {
 				t.Fatalf("unsafe link %+v", r)
 			}
 		}
+	}
+}
+
+func TestReadHelpStepMeta(t *testing.T) {
+	article := help.Lookup("help://zh-Hans/recovery")
+	if article == nil {
+		t.Fatal("missing recovery help article")
+	}
+	for _, tc := range []struct {
+		name  string
+		args  string
+		from  int
+		to    int
+		scope string
+	}{
+		{"path only", `{"path":"help://zh-Hans/recovery"}`, 1, article.LineCount(), ""},
+		{"start only", `{"path":"help://zh-Hans/recovery","start_line":7}`, 7, article.LineCount(), "第 7 行起"},
+		{"explicit range", `{"path":"help://zh-Hans/recovery","start_line":3,"end_line":5}`, 3, 5, "第 3–5 行"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			meta := stepMeta(agent.ToolCall{Name: agent.ToolReadHelp, Args: tc.args})
+			if meta.docPath != article.Path || meta.subject != article.Title || meta.from != tc.from || meta.to != tc.to || meta.scope != tc.scope {
+				t.Fatalf("got %+v, want from=%d to=%d scope=%q", meta, tc.from, tc.to, tc.scope)
+			}
+		})
 	}
 }
 

@@ -319,7 +319,7 @@ func (a *App) helpDiagnostics(t *ui.Theme) {
 		})
 		ui.Text(i18n.T("仅检查本机设置，不读取笔记正文、不连接服务，结果不会发送给模型。")).Style(s.FontSize(13), s.LineHeight(1.55), s.TextColor(t.TextMuted))
 		for _, check := range checks {
-			ui.Row().Key(check.title).Style(s.Gap(9), s.Padding(12), s.Align(s.Center), s.Radius(10), s.Background(t.Text.Alpha(.045))).Children(func() {
+			ui.Row().Key(check.title).Style(s.Gap(9), s.Padding(12), s.Align(s.Center), s.Radius(a.uiRadius(10)), s.Background(t.Text.Alpha(.045))).Children(func() {
 				icon, ink := iconEye, t.TextMuted
 				if check.attention {
 					icon, ink = iconAlert, t.Danger

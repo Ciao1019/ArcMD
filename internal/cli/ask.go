@@ -62,13 +62,18 @@ func ask(args []string, cfg app.Config, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	question, only := help.Question(strings.Join(fs.Args(), " "), "")
+	rawQuestion := strings.Join(fs.Args(), " ")
+	_, _, explicitScope := help.Override(rawQuestion)
+	question, only := help.Question(rawQuestion, "")
 	if question == "" {
 		fs.Usage()
 		return 2
 	}
 	if *localHelp {
 		return printLocalHelp(question, stdout, stderr)
+	}
+	if strings.TrimSpace(*spaceArg) != "" && !explicitScope {
+		only = false
 	}
 	p, err := prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")}.Load()
 	if err != nil {

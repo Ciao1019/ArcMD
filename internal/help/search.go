@@ -63,7 +63,7 @@ func normalize(s string) string {
 // routing and retrieval then recognize "create my first note" without
 // needing a separate alias for every combination.
 var (
-	englishNote = regexp.MustCompile(`\b(create|start|write|save|open|move|copy|delete|rename) (?:(?:a|an|my|this|the|your) )?(?:(?:new|first|blank) )?(note|document|file|folder|space)\b`)
+	englishNote = regexp.MustCompile(`\b(create|start|write|save|open|move|copy|delete|rename|add) (?:(?:a|an|my|this|the|your) )?(?:(?:new|first|blank) )?(note|document|file|folder|space)\b`)
 	chineseNote = regexp.MustCompile(`(新建|新增|创建|建立|保存|儲存|打开|開啟|移动|移動|复制|複製|删除|刪除|重命名|重新命名)(?:一[篇份個个]|我的|第一篇)?(?:新的?|空白的?)?(笔记|筆記|文档|文件夹|文件|檔案|資料夾|空间|空間)`)
 )
 

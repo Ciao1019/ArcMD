@@ -1232,8 +1232,15 @@ func stepMeta(call agent.ToolCall) qaStepMeta {
 		if article := help.Lookup(args.Path); article != nil {
 			meta.subject, meta.docPath = article.Title, article.Path
 			meta.from = max(args.Start, 1)
-			meta.to = max(meta.from, args.End)
-			meta.scope = humanLines(meta.from, meta.to)
+			meta.to = max(meta.from, article.LineCount())
+			if args.Start > 0 || args.End > 0 {
+				if args.End > 0 {
+					meta.to = max(meta.from, args.End)
+					meta.scope = humanLines(meta.from, meta.to)
+				} else {
+					meta.scope = fmt.Sprintf(i18n.T("第 %d 行起"), meta.from)
+				}
+			}
 		}
 		return meta
 	case agent.ToolSearch:

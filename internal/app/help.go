@@ -229,7 +229,7 @@ func (a *App) helpIndex(t *ui.Theme, narrow bool) {
 			a.modelChanged()
 		}
 		var input *ui.TextInputElement
-		ui.Row().Style(s.Align(s.Center), s.Gap(7), s.Background(field(t)), s.Radius(9), s.Padding(0, 9), s.Height(36), s.NoShrink(true)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(7), s.Background(field(t)), s.Radius(a.uiRadius(9)), s.Padding(0, 9), s.Height(36), s.NoShrink(true)).Children(func() {
 			ui.Icon(iconSearch).Style(s.FontSize(15), s.TextColor(t.TextMuted), s.NoShrink(true))
 			input = a.textInput(&h.query).Placeholder(i18n.T("搜索功能或描述问题…"))
 			input.Label(i18n.T("搜索帮助")).Style(s.Grow(1), s.MinWidth(0), s.Padding(0), s.Background(s.Transparent), s.BorderWidth(0), s.FontSize(13))
@@ -275,7 +275,7 @@ func (a *App) helpIndex(t *ui.Theme, narrow bool) {
 							ui.Text(helpCategory(group)).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(t.TextMuted), s.Padding(9, 9, 4, 9))
 						}
 						row := ui.Row().Key(doc.Path).Role(ui.RoleButton).Label(doc.Title).Tooltip(doc.Title).Focusable().
-							Style(s.Gap(6), s.Align(s.Center), s.Radius(8), s.MinHeight(34), s.Padding(7, 9), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverFill(t))))
+							Style(s.Gap(6), s.Align(s.Center), s.Radius(a.uiRadius(8)), s.MinHeight(34), s.Padding(7, 9), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverFill(t))))
 						active := func() bool { a.watchModel(); return i == h.index }
 						row.AccessSelected(active).Style(s.Dynamic(func() s.Attr {
 							if active() {
@@ -313,7 +313,7 @@ func (a *App) helpIndex(t *ui.Theme, narrow bool) {
 func (a *App) helpCategories(t *ui.Theme) {
 	h := &a.qa.help
 	ui.Row().Key("help-categories").Role(ui.RoleTabList).Label(i18n.T("帮助分类")).FocusGroup(ui.Horizontal).
-		Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2), s.Padding(2), s.Background(field(t)), s.Radius(9)).Children(func() {
+		Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2), s.Padding(2), s.Background(field(t)), s.Radius(a.uiRadius(9))).Children(func() {
 		for _, tab := range []struct {
 			category help.Category
 			label    string
@@ -323,7 +323,7 @@ func (a *App) helpCategories(t *ui.Theme) {
 			label := i18n.T(tab.label)
 			selected := func() bool { a.watchModel(); return h.category == tab.category }
 			ui.ButtonBase().Key("category:"+string(tab.category)).Role(ui.RoleTab).Label(label).AccessSelected(selected).
-				Style(s.Grow(1), s.MinWidth(0), s.Height(26), s.Radius(7), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.TextColor(t.TextMuted),
+				Style(s.Grow(1), s.MinWidth(0), s.Height(26), s.Radius(a.uiRadius(7)), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.TextColor(t.TextMuted),
 					s.Hover(s.Background(hoverFill(t)), s.TextColor(t.Text)), s.When(selected, s.TextColor(t.Text), s.Background(glass(t)))).
 				OnClick(func() {
 					if h.category != tab.category {
@@ -359,7 +359,7 @@ func (a *App) helpArticle(t *ui.Theme, m help.Match) {
 				ui.Text(doc.Title).Style(s.FontSize(21), s.FontWeight(650), s.LineHeight(1.32), s.Padding(0, 0, 4, 0)).Selectable()
 				for _, sec := range doc.Sections {
 					target := m.Section.From >= sec.From && m.Section.From <= sec.To
-					block := ui.Column().Key(sec.From).Style(s.Gap(5), s.Padding(8, 10), s.Radius(9))
+					block := ui.Column().Key(sec.From).Style(s.Gap(5), s.Padding(8, 10), s.Radius(a.uiRadius(9)))
 					if target {
 						block.Style(s.Background(t.Accent.Alpha(.085)))
 						block.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
