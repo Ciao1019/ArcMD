@@ -429,7 +429,7 @@ func (e *Editor) wikiMenu(surface ui.Element) {
 					for i, it := range w.items {
 						selected := i == w.index
 						isNew := it.Hint == i18n.T("新建文档")
-						row := ui.ButtonBase().Key("wiki-row:"+it.LinkTarget()+it.Hint).Style(mygostyle.Height(rowH), mygostyle.Padding(0, 10), mygostyle.Gap(9), mygostyle.Radius(contextRowRadius), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Align(mygostyle.Center)).KeepFocus().Label(label(it))
+						row := ui.ButtonBase().Key("wiki-row:"+it.LinkTarget()+it.Hint).Style(mygostyle.Height(rowH), mygostyle.Padding(0, 10), mygostyle.Gap(9), mygostyle.Radius(e.page.CornerRadius(contextRowRadius)), mygostyle.Cursor(mygostyle.CursorPointer), mygostyle.Align(mygostyle.Center)).KeepFocus().Label(label(it))
 						fg, ic, mut := pal.text, pal.muted, pal.muted
 						if isNew {
 							ic = pal.accent

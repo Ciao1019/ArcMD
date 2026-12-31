@@ -42,6 +42,7 @@ const CurrentVersion = 22
 // TableStyle values for Block.TableStyle on table blocks.
 const (
 	TableStyleDefault    = ""
+	TableStyleGrid       = "grid"
 	TableStyleHorizontal = "horizontal"
 	TableStyleThreeLine  = "three-line"
 	TableStyleStriped    = "striped"
@@ -58,7 +59,7 @@ var TableStyles = []string{
 // ValidTableStyle reports whether s is a valid Block.TableStyle value.
 func ValidTableStyle(s string) bool {
 	switch s {
-	case TableStyleDefault, TableStyleHorizontal, TableStyleThreeLine, TableStyleStriped:
+	case TableStyleDefault, TableStyleGrid, TableStyleHorizontal, TableStyleThreeLine, TableStyleStriped:
 		return true
 	}
 	return false
@@ -68,13 +69,41 @@ func ValidTableStyle(s string) bool {
 // Block.TableStyle value, returning TableStyleDefault ("") for default/unknown.
 func NormalizeTableStyle(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "default", "grid":
+	case "", "default":
 		return TableStyleDefault
+	case "grid":
+		return TableStyleGrid
 	case "horizontal", "horiz", "minimal", "rules":
 		return TableStyleHorizontal
 	case "three-line", "threeline", "three_line", "booktabs", "academic":
 		return TableStyleThreeLine
 	case "striped", "zebra":
+		return TableStyleStriped
+	default:
+		return TableStyleDefault
+	}
+}
+
+// ResolveTableStyle returns the effective rendered table style for a table with
+// blockStyle under a document/style.json defaultStyle. An explicit "grid"
+// overrides a non-grid default back to TableStyleDefault (grid).
+func ResolveTableStyle(blockStyle, defaultStyle string) string {
+	switch NormalizeTableStyle(blockStyle) {
+	case TableStyleGrid:
+		return TableStyleDefault
+	case TableStyleHorizontal:
+		return TableStyleHorizontal
+	case TableStyleThreeLine:
+		return TableStyleThreeLine
+	case TableStyleStriped:
+		return TableStyleStriped
+	}
+	switch NormalizeTableStyle(defaultStyle) {
+	case TableStyleHorizontal:
+		return TableStyleHorizontal
+	case TableStyleThreeLine:
+		return TableStyleThreeLine
+	case TableStyleStriped:
 		return TableStyleStriped
 	default:
 		return TableStyleDefault
@@ -272,7 +301,7 @@ type Block struct {
 	TableWidth  float32         `json:"tableWidth,omitempty"` // Explicit table total width in DIP (version 17); 0 fits container.
 	NoHeader    bool            `json:"noHeader,omitempty"`   // Table first row is regular data, not a header (version 17).
 	HeaderCol   bool            `json:"headerCol,omitempty"`  // Table first column is styled as a header column (version 18).
-	TableStyle  string          `json:"tableStyle,omitempty"` // Table visual style: "" (grid), "horizontal", "three-line", "striped" (version 18).
+	TableStyle  string          `json:"tableStyle,omitempty"` // Table visual style: "" (inherit default), "grid", "horizontal", "three-line", "striped" (version 18).
 	RowHeight   float32         `json:"rowHeight,omitempty"`  // Custom minimum height of a table row in DIP (version 17); 0 is auto.
 	// Color is a callout's color, one of CalloutColors (version 2).
 	Color string `json:"color,omitempty"`

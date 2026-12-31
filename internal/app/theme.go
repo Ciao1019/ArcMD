@@ -528,6 +528,22 @@ var (
 type shade struct {
 	dark, paperDark bool
 	accent          style.Color
+	hasRadius       bool
+	radius          float32
+}
+
+func radiusShade(cfg *prefs.StyleConfig) (bool, float32) {
+	if cfg == nil || cfg.Radius == nil {
+		return false, 0
+	}
+	return true, *cfg.Radius
+}
+
+func resolveStyleRadius(def float32, cfg *prefs.StyleConfig) float32 {
+	if cfg == nil {
+		return def
+	}
+	return prefs.ResolveRadius(def, cfg.Radius)
 }
 
 func (a *App) currentShade() shade { return a.shade }
@@ -934,13 +950,15 @@ func documentThemeWith(dark bool, cfg *prefs.StyleConfig) *ui.Theme {
 	if col, ok := styleColor(pal.TableLine); ok {
 		t.Border = col
 	}
+	if cfg.Radius != nil {
+		t.Radius = resolveStyleRadius(t.Radius, cfg)
+	}
 	return t
 }
 
-func pageStyleWith(dark bool, cfg *prefs.StyleConfig) editor.Page {
-	p := pageStyle(dark)
+func applyPageLayoutOverrides(p *editor.Page, cfg *prefs.StyleConfig) {
 	if cfg == nil {
-		return p
+		return
 	}
 	if cfg.BodyWeight > 0 {
 		p.BodyWeight = cfg.BodyWeight
@@ -970,6 +988,16 @@ func pageStyleWith(dark bool, cfg *prefs.StyleConfig) editor.Page {
 		v := *cfg.ParagraphIndent
 		p.ParagraphIndent = &v
 	}
+	if cfg.Radius != nil {
+		v := *cfg.Radius
+		p.Radius = &v
+	}
+	if cfg.TextAlign != "" {
+		p.TextAlign = cfg.TextAlign
+	}
+	if cfg.TableStyle != "" {
+		p.TableStyle = cfg.TableStyle
+	}
 	if cfg.TableAlign != "" {
 		p.TableAlign = cfg.TableAlign
 	}
@@ -979,6 +1007,14 @@ func pageStyleWith(dark bool, cfg *prefs.StyleConfig) editor.Page {
 	if cfg.TableHeaderWeight > 0 {
 		p.TableHeaderWeight = cfg.TableHeaderWeight
 	}
+}
+
+func pageStyleWith(dark bool, cfg *prefs.StyleConfig) editor.Page {
+	p := pageStyle(dark)
+	if cfg == nil {
+		return p
+	}
+	applyPageLayoutOverrides(&p, cfg)
 	pal := cfg.Light
 	if dark {
 		pal = cfg.Dark
@@ -1947,6 +1983,27 @@ type settingsLook struct {
 	aboutHeading, aboutSubtext   style.Color
 	aboutRule, aboutRose         style.Color
 	aboutQuote, aboutSign        style.Color
+
+	hasRadius bool
+	maxRadius float32
+}
+
+func (l settingsLook) rad(def float32) float32 {
+	if !l.hasRadius || def <= 0 {
+		return def
+	}
+	if l.maxRadius <= 0 {
+		return 0
+	}
+	return min(def, l.maxRadius)
+}
+
+func (a *App) settingsColors(t *ui.Theme, l spaceLook) settingsLook {
+	pal := settingsColors(t, l)
+	if a != nil {
+		pal.hasRadius, pal.maxRadius = radiusShade(a.activeStyleConfig())
+	}
+	return pal
 }
 
 // modalScrim dims the window behind every dialog (styleModalBackdrop).

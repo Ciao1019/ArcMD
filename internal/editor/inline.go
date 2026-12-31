@@ -873,11 +873,11 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 			} else if svg := o.imageRes.SVGFor(t.Dark); svg != nil {
 				p.Image(svg, snapSVGRect(dst), ui.Contain)
 			} else if o.imageRes.Loading {
-				rad := min(float32(4), min(dst.W, dst.H)/4)
+				rad := e.page.CornerRadius(min(float32(4), min(dst.W, dst.H)/4))
 				p.Fill(dst, e.page.CodeFill, rad)
 				p.Border(dst, e.page.CodeBorder, 1, rad)
 			} else {
-				rad := min(float32(5), dst.H/2)
+				rad := e.page.CornerRadius(min(float32(5), dst.H/2))
 				p.Fill(dst, e.page.InlineFill, rad)
 				p.Border(dst, e.page.CodeBorder, 1, rad)
 				ink := e.page.Caption
@@ -907,8 +907,9 @@ func (e *Editor) paintInline(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 				if o.hasErr {
 					border = t.Danger.Alpha(0.55)
 				}
-				p.Fill(frame, fill, 5)
-				p.Border(frame, border, 1, 5)
+				mRad := e.page.CornerRadius(5)
+				p.Fill(frame, fill, mRad)
+				p.Border(frame, border, 1, mRad)
 				if o.placeholder && len(o.box.Ops) == 0 {
 					fx := e.cachedTextLayout("fx", textlayout.Font{Family: mathFont, Size: 12, Italic: true})
 					fw, fh := fx.Size()
@@ -1035,13 +1036,14 @@ func (e *Editor) paintInlineMathPopover(p *ui.Painter, bounds ui.Rect, t *ui.The
 		source := ui.Rect{X: pop.X + inset, Y: pop.Y, W: pop.W - 2*inset, H: popH}
 		e.inlineScroll.layout(r.leaf.Block.ID, o.start, o.source, localCaret, cr.X, textWidth, source.W, e.dragging && e.selectionDrag.inlineMath)
 
-		p.Shadow(pop, 8, 0, 4, 14, 0, e.page.MathShadow)
-		p.Fill(pop, e.page.Popover, 8)
+		popRad := e.page.CornerRadius(8)
+		p.Shadow(pop, popRad, 0, 4, 14, 0, e.page.MathShadow)
+		p.Fill(pop, e.page.Popover, popRad)
 		border := e.page.MathBorder
 		if o.hasErr && strings.TrimSpace(o.source) != "" {
 			border = t.Danger.Alpha(0.55)
 		}
-		p.Border(pop, border, 1, 8)
+		p.Border(pop, border, 1, popRad)
 
 		textX := source.X - e.inlineScroll.offset
 		textY := pop.Y + (pop.H-sh)/2
