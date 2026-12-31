@@ -306,9 +306,10 @@ type App struct {
 	// rests on it (preview.go).
 	preview preview
 	// overview shows every space at once, as Zen's.
-	library        library
-	spaceForm      spaceForm
-	externalFolder *externalFolderView
+	library          library
+	spaceForm        spaceForm
+	folderIconPicker folderIconPickerState
+	externalFolder   *externalFolderView
 	// settingsOpen shows the settings window on settingsTab.
 	settingsOpen         bool
 	settingsTab          string

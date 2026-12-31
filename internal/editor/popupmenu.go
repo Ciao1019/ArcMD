@@ -20,6 +20,7 @@ type PopupItem struct {
 	key                                  ui.Key
 	click                                func()
 	content                              func(ui.MenuItemContent)
+	custom                               func(closeMenu func())
 	sub                                  *PopupMenu
 }
 
@@ -27,6 +28,9 @@ func (m *PopupMenu) Item(label string) *PopupItem {
 	it := &PopupItem{label: label}
 	m.items = append(m.items, it)
 	return it
+}
+func (m *PopupMenu) Custom(fn func(closeMenu func())) {
+	m.items = append(m.items, &PopupItem{custom: fn})
 }
 func (m *PopupMenu) Separator() { m.Item("").separator = true }
 func (m *PopupMenu) Submenu(label string, build func(*PopupMenu)) *PopupItem {
@@ -61,6 +65,9 @@ func NativeMenu(build func(*PopupMenu), onAction ...func()) func(*ui.Menu) {
 }
 func (m *PopupMenu) native(dst *ui.Menu, onAction func()) {
 	for _, it := range m.items {
+		if it.custom != nil {
+			continue
+		}
 		if it.separator {
 			dst.Separator()
 			continue
@@ -142,6 +149,15 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 	StyleGlassMenuPanel(panel, t, pg, func(p *ui.Painter, r ui.Rect) { pill.Paint(p, r, pal.highlight) })
 	direction := ui.Untrack(func() ui.Direction { return ui.Current().Direction() })
 	for _, it := range m.items {
+		if it.custom != nil {
+			it.custom(func() {
+				parts.Close()
+				if onAction != nil {
+					onAction()
+				}
+			})
+			continue
+		}
 		if it.separator {
 			parts.Separator().Style(s.Height(1), s.Margin(3, 6), s.Background(pal.sep), s.NoShrink(true))
 			continue
