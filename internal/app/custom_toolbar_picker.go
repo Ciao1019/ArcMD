@@ -60,6 +60,14 @@ func (a *App) customToolbarView() {
 			return toolbarLanding{tool: h.tool, gap: p.gapAt(h.at)}
 		})
 		p.body = ui.Column().Key("custom-toolbar-body").Style(s.Width(width), s.Height(height), s.Gap(12))
+		// A keyboard tooltip can sit above the modal and mask its overlay shortcut.
+		p.body.OnKey(func(e ui.KeyEvent) bool {
+			if e.Mods != 0 || e.Key != ui.KeyEscape {
+				return false
+			}
+			cancel()
+			return true
+		})
 		p.body.OverlayShortcut(0, ui.KeyEscape, cancel)
 		p.track(p.body, toolbarDialogZone, func(toolbarDrag, ui.Point) {})
 		p.body.DrawOver(func(paint *ui.Painter, r ui.Rect) { p.drawLiftedTool(paint, r, t) })

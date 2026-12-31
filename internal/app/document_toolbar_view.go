@@ -103,9 +103,7 @@ func (a *App) documentToolbar(d *document, available func() float32, review bool
 					a.toolbarFeedback(cell, id)
 					a.contextMenu(cell, func(m *editor.PopupMenu) {
 						menuItem(m, iconPinOff, i18n.T("从工具栏移除")).OnClick(func() {
-							if a.toolbarPinned(id) {
-								a.toggleToolbarPin(id)
-							}
+							a.removeToolbarItem(id)
 						})
 						a.customToolbarContextMenu(m)
 					})

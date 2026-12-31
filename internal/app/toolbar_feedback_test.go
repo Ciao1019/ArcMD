@@ -61,21 +61,16 @@ func TestToolbarAdditionFeedback(t *testing.T) {
 			}
 			settle(tt)
 			before := slices.Clone(a.activeToolbarItems())
-			if name == "preview" {
-				a.openCustomToolbar()
-				settle(tt)
-				if err := tt.Click("版本历史"); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				clickToolbarPicker(t, tt, "更多")
-				r := toolbarToolBox(t, tt, "添加到工具栏：版本历史")
-				tt.MoveTo(r.Center())
+			a.openCustomToolbar()
+			settle(tt)
+			if err := tt.Click("版本历史"); err != nil {
+				t.Fatal(err)
+			}
+			if name != "preview" {
 				tt.Frame()
-				if err := tt.Click("添加到工具栏：版本历史"); err != nil {
+				if err := tt.Click("完成"); err != nil {
 					t.Fatal(err)
 				}
-				tt.Key(0, ui.KeyEscape)
 			}
 			tt.Frame()
 			tt.Advance(120 * time.Millisecond)

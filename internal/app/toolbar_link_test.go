@@ -30,24 +30,15 @@ func TestToolbarLinkPageWidth(t *testing.T) {
 	rev, selection, standard := ed.Revision(), ed.SelectedText(), ed.BodyWidth()
 	click := func(name string) { t.Helper(); clickToolbarPicker(t, tt, name) }
 	esc := func() { tt.Key(0, ui.KeyEscape); settle(tt) }
-	const add, remove = "添加到工具栏：页面宽度", "从工具栏移除：页面宽度"
-	click("更多")
-	click("页面显示")
-	tt.MoveTo(toolbarToolBox(t, tt, "页面宽度").Center())
-	tt.Frame()
-	click(add)
-	if !a.moreMenuOpen || !tt.Checked("标准") || a.prefs.Page != "" || ed.BodyWidth() != standard {
-		t.Fatal("pinning width closed the submenu or changed the page")
-	}
-	toolbarToolBox(t, tt, remove)
 	defaults := prefs.DefaultDocumentToolbar()
-	checkToolbarPickerOrder(t, a, append(defaults, prefs.ToolbarPageWidth)...)
-	esc()
+	click("更多")
 	click("自定义工具栏…")
 	click("视图")
-	if !tt.Checked("页面宽度") {
-		t.Fatal("menu pin was not reflected in the picker")
+	click("页面宽度")
+	if !tt.Checked("页面宽度") || tt.Checked("页面显示") || tt.Checked("页面缩放") || a.prefs.Page != "" || ed.BodyWidth() != standard {
+		t.Fatal("adding width changed the page or another control")
 	}
+	checkToolbarPickerOrder(t, a, append(defaults, prefs.ToolbarPageWidth)...)
 	dragToolbarTool(t, tt, "页面宽度（工具栏预览）", "格式（工具栏预览）", .15)
 	click("完成")
 	reordered := append([]string{prefs.ToolbarPageWidth}, defaults...)
@@ -69,7 +60,6 @@ func TestToolbarLinkPageWidth(t *testing.T) {
 	esc()
 	click("更多")
 	click("页面显示")
-	toolbarToolBox(t, tt, remove)
 	if !tt.Checked("较宽") || tt.Checked("标准") {
 		t.Fatal("Page Display missed the width command")
 	}
@@ -86,9 +76,9 @@ func TestToolbarLinkPageWidth(t *testing.T) {
 	}
 	click("更多")
 	click("页面显示")
-	tt.MoveTo(toolbarToolBox(t, tt, "页面宽度").Center())
-	tt.Frame()
-	toolbarToolBox(t, tt, add)
+	if !tt.Checked("较宽") {
+		t.Fatal("removal reset width")
+	}
 	esc()
 	esc()
 	runToolbarLinkCommand(t, tt, "页面宽度：标准")
@@ -133,33 +123,41 @@ func TestToolbarLinkPageZoom(t *testing.T) {
 			}
 		}
 	}
-	pin := func(action string) {
+	addZoom := func(exit string) {
 		t.Helper()
 		click("更多")
-		click("页面显示")
-		label := action + "：页面缩放"
-		tt.MoveTo(toolbarToolBox(t, tt, label).Center())
-		tt.Frame()
-		click(label)
-		if !a.moreMenuOpen || !tt.HasText("更多外观设置…") {
-			t.Fatal("pin action dismissed Page Display")
+		click("自定义工具栏…")
+		click("视图")
+		click("页面缩放")
+		if !tt.Checked("页面缩放") || tt.Checked("页面显示") || tt.Checked("页面宽度") {
+			t.Fatal("incorrect zoom selection")
 		}
-		tt.Key(0, ui.KeyEscape)
-		tt.Key(0, ui.KeyEscape)
-		settle(tt)
+		if exit == "Esc" {
+			tt.Key(0, ui.KeyEscape)
+			settle(tt)
+		} else {
+			click(exit)
+		}
 	}
-
 	a.setPageZoom(1.25)
 	settle(tt)
 	check(false, 1.25)
-	pin("添加到工具栏")
+	addZoom("取消")
+	check(false, 1.25)
+	addZoom("Esc")
+	check(false, 1.25)
+	addZoom("完成")
 	check(true, 1.25)
 	runToolbarLinkCommand(t, tt, "重置页面缩放")
 	check(true, 1)
 	click("页面缩放")
 	click("125%")
 	check(true, 1.25)
-	pin("从工具栏移除")
+	if err := tt.RightClick("页面缩放"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	click("从工具栏移除")
 	check(false, 1.25)
 	click("页面缩放")
 	click("重置为 100%")
