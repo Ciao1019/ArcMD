@@ -2,7 +2,7 @@
 
 <img src="docs/images/readme/intro-en.svg" width="840" alt="ArcMD — A local Markdown editor inspired by Arc">
 
-[简体中文](README.md) · English · [Website](https://arcmd.wl.do/en/) · [CLI Docs](https://arcmd.wl.do/en/cli/) · [Roadmap](https://github.com/Ciao1019/ArcMD/issues/80)
+[简体中文](README.md) · English · [Website](https://arcmd.wl.do/en/) · [CLI Docs](https://arcmd.wl.do/en/cli/) · [Roadmap](https://github.com/Ciao1019/ArcMD/issues/684)
 
 <a href="mygo.json"><img src="https://img.shields.io/badge/version-1.0.3-F21158" alt="Version 1.0.3"></a>
 <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android-F25F11" alt="macOS, Windows, Linux and Android">

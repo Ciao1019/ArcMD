@@ -2,7 +2,7 @@
 
 <img src="docs/images/readme/intro-zh-CN.svg" width="840" alt="ArcMD — Arc 风格的本地 Markdown 编辑器">
 
-简体中文 · [English](README.en.md) · [官网](https://arcmd.wl.do/) · [CLI 文档](https://arcmd.wl.do/cli/) · [路线图](https://github.com/Ciao1019/ArcMD/issues/80)
+简体中文 · [English](README.en.md) · [官网](https://arcmd.wl.do/) · [CLI 文档](https://arcmd.wl.do/cli/) · [路线图](https://github.com/Ciao1019/ArcMD/issues/684)
 
 <a href="mygo.json"><img src="https://img.shields.io/badge/version-1.0.3-F21158" alt="版本 1.0.3"></a>
 <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android-F25F11" alt="支持 macOS、Windows、Linux 与 Android">
