@@ -164,13 +164,20 @@ func (a *App) toolbarOverflow(d *document, layout toolbarLayout, state documentT
 	box := ui.Box().Key("toolbar-overflow").Style(s.Width(30), s.Height(30), s.NoShrink(true))
 	a.toolbarFeedback(box, layout.overflow...)
 	box.Children(func() {
+		// With the assistant on the right, leave room for the next panel.
+		// Detached windows keep the trigger at the far right instead.
+		var placement ui.Placement
+		if !state.window {
+			placement.Align = s.End
+		}
 		more := a.iconMenuButton("quick-overflow", iconChevronsRight, label, label, false, func(m *editor.PopupMenu) {
+			m.KeepSubmenusInWindow()
 			for _, id := range layout.overflow {
 				a.toolbarMenuItem(m, d, id)
 			}
 			m.Separator()
 			menuItem(m, iconSliders, i18n.T("自定义工具栏…")).OnClick(a.openCustomToolbar)
-		})
+		}, ui.PopoverMenuButtonOptions{Placement: placement})
 		a.contextMenu(more, a.customToolbarContextMenu)
 		if !layout.dot {
 			return
@@ -215,7 +222,7 @@ func (a *App) toolbarMenuItem(m *editor.PopupMenu, d *document, id string) {
 	case prefs.ToolbarPageDisplay:
 		submenuItem(m, iconProportions, i18n.T("页面显示"), a.pageDisplayMenu(d))
 	case prefs.ToolbarPageWidth:
-		submenuItem(m, iconUnfoldHorizontal, i18n.T("页面宽度"), a.pageWidthMenu)
+		editor.GlassLiveSubmenuItem(m, iconUnfoldHorizontal, func() string { return i18n.T("页面宽度") }, a.pageWidthMenu)
 	case prefs.ToolbarPageZoom:
 		editor.GlassLiveSubmenuItem(m, iconZoomIn, func() string {
 			a.watchModel()

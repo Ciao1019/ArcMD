@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/spacegit"
+	"github.com/Ciao1019/ArcMD/internal/templates"
 	"github.com/Ciao1019/ArcMD/internal/uitest"
 	"github.com/egoist/mygo/ui"
 )
@@ -365,4 +367,94 @@ func TestToolbarWindowPickerChanges(t *testing.T) {
 		t.Fatal("picker stayed open")
 	}
 	check(nil)
+}
+
+func useOverflowLanguage(t *testing.T, a *App, lang string) {
+	old, english, traditional := i18n.Language(), templates.English, templates.Traditional
+	t.Cleanup(func() {
+		i18n.SetLanguage(old)
+		templates.English, templates.Traditional = english, traditional
+	})
+	a.prefs.Language = lang
+	a.applyLanguage()
+}
+
+func TestToolbarOverflowPageDisplay(t *testing.T) {
+	for _, lang := range []string{"zh-Hans", "en"} {
+		t.Run(lang, func(t *testing.T) {
+			a, tt := titleBarTestApp(t, "folded-classic", 640, ui.TitleBar{Height: 46, Left: 78})
+			useOverflowLanguage(t, a, lang)
+			tt.SetLocale(lang)
+			tt.Resize(640, 420)
+			a.setToolbarItems([]string{"page-display", "page-width", "page-zoom", "format", "comments", "qa"})
+			a.toggleQA()
+			settle(tt)
+			click := func(label string) { t.Helper(); clickToolbarPicker(t, tt, i18n.T(label)) }
+			click("更多快捷工具")
+			click("页面显示")
+			if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+				savePNG(t, filepath.Join(dir, "overflow-display-"+lang+".png"), tt)
+			}
+			click("放大页面")
+			click("窄")
+			if pageZoomPercent(a.pageZoom()) != 110 || a.prefs.Page != "narrow" {
+				t.Fatal("display controls did not apply")
+			}
+			tt.Key(0, ui.KeyLeft)
+			settle(tt)
+			tt.Key(0, ui.KeyDown)
+			settle(tt)
+			if !tt.Focused(i18n.T("页面宽度")) {
+				t.Fatal("missing keyboard focus on page width")
+			}
+			tt.Key(0, ui.KeyRight)
+			settle(tt)
+			if !tt.Checked(i18n.T("窄")) || tt.Checked(i18n.T("标准")) {
+				t.Fatal("page width check did not follow the display menu")
+			}
+			if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+				savePNG(t, filepath.Join(dir, "overflow-width-"+lang+".png"), tt)
+			}
+		})
+	}
+}
+
+func TestToolbarOverflowNarrowDocumentWindow(t *testing.T) {
+	a, tt := newTestApp(t)
+	useOverflowLanguage(t, a, "en")
+	a.setToolbarItems([]string{"image", "link", "italic", "highlight", "underline", "bold", "table", "code-block", "read-only", "outline", "page-display", "page-width", "page-zoom"})
+	var view func()
+	a.newWindow = func(title string, v func(), cl func() bool) windowHandle { view = v; return &fakeWindow{} }
+	settle(tt)
+	a.openInWindow(a.state.ActiveSpace(), "Journal/Ideas.md")
+	wt := ui.NewTester(view, 480, 420)
+	defer wt.Close()
+	wt.SetTitleBar(ui.TitleBar{Height: 44, Left: 78})
+	wt.SetLocale("en")
+	settle(wt)
+	clickToolbarPicker(t, wt, i18n.T("更多快捷工具"))
+	clickToolbarPicker(t, wt, i18n.T("页面显示"))
+	for _, w := range []float32{480, 496, 480} {
+		wt.Resize(w, 420)
+		settle(wt)
+		// Resizing rebuilds the detached title bar and its menu trigger.
+		if _, ok := wt.Find(i18n.T("放大页面")); !ok {
+			clickToolbarPicker(t, wt, i18n.T("更多快捷工具"))
+			clickToolbarPicker(t, wt, i18n.T("页面显示"))
+		}
+		for _, label := range []string{"窄", "放大页面"} {
+			r := toolbarToolBox(t, wt, i18n.T(label))
+			if r.X < 0 || r.X+r.W > w {
+				t.Fatalf("%s clipped at %v: %v", label, w, r)
+			}
+		}
+	}
+	if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+		savePNG(t, filepath.Join(dir, "overflow-window-en.png"), wt)
+	}
+	clickToolbarPicker(t, wt, i18n.T("窄"))
+	clickToolbarPicker(t, wt, i18n.T("放大页面"))
+	if a.prefs.Page != "narrow" || pageZoomPercent(a.pageZoomFor(a.windows[0].doc)) != 110 {
+		t.Fatal("misplaced submenu click targets")
+	}
 }

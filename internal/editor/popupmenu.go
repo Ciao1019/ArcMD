@@ -10,8 +10,28 @@ import (
 // PopupMenu holds an ArcMD menu's commands independently of their trigger.
 // MenuBase owns pointer tracking, focus, dismissal and keyboard navigation.
 type PopupMenu struct {
-	items    []*PopupItem
-	controls func(*ui.MenuParts, ui.Element, *GlassMenuPanel)
+	fitSubmenus bool
+	items       []*PopupItem
+	controls    func(*ui.MenuParts, ui.Element, *GlassMenuPanel)
+}
+
+// KeepSubmenusInWindow lets a submenu overlap its parent when neither
+// side can fit the entire panel, as in a narrow document window.
+func (m *PopupMenu) KeepSubmenusInWindow() { m.fitSubmenus = true }
+
+func fitSubmenu(panel ui.Element) {
+	window, size := ui.Current().Size(), panel.Size()
+	panel.Style(s.Dynamic(func() s.Attr {
+		width := size.Get().Width
+		if width == 0 {
+			return s.Attr{}
+		}
+		// Clamp the untransformed box so repeated updates never add offsets.
+		const edge = 4
+		x := panel.LayoutBounds().X
+		rightmost := window.Get().Width - edge - width
+		return s.Translate(max(edge, min(x, rightmost))-x, 0)
+	}))
 }
 
 // Controls mounts interactive rows before the commands of a glass popup.
@@ -173,7 +193,12 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 			}
 			sub.Popup(func(subPanel ui.Element) {
 				ui.OnCleanup(pill.OpenSubmenu(row))
-				it.sub().drawPanel(sub, subPanel, opts, page, accent, onAction, true)
+				child := it.sub()
+				if m.fitSubmenus {
+					child.KeepSubmenusInWindow()
+					fitSubmenu(subPanel)
+				}
+				child.drawPanel(sub, subPanel, opts, page, accent, onAction, true)
 			}, ui.Placement{Side: ui.SideRight, Offset: contextSubMenuOffset, EdgeMargin: 15})
 		} else {
 			if it.checkable {
