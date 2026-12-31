@@ -265,7 +265,9 @@ func (p *toolbarPicker) category(t *ui.Theme, width func() float32, category str
 	})
 	catalog.Children(func() {
 		ui.DynamicOn(func() int {
-			if width() < 460 {
+			// Leave at least 168 DIP per English formatting tile in a
+			// three-column row so "List Numbering" fits on the second line.
+			if width() < 460 || i18n.English() && category == "排版" && width() < 520 {
 				return 2
 			}
 			// Below a 614 DIP window the six-character numbering label

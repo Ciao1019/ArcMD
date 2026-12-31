@@ -23,6 +23,8 @@ func TestToolbarParagraphGrid(t *testing.T) {
 		{"traditional", "zh-Hant", 940},
 		{"english", "en", 940},
 		{"compact-en", "en", 540},
+		{"below-three-en", "en", 599},
+		{"three-en", "en", 600},
 		{"narrow", "en", 420},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -40,6 +42,13 @@ func TestToolbarParagraphGrid(t *testing.T) {
 			settle(tt)
 			labels := []string{"无序列表", "有序列表", "折叠块", "标题编号", "多级列表编号"}
 			ref := toolbarToolBox(t, tt, i18n.T(labels[0]))
+			if tc.language == "en" {
+				first := toolbarToolBox(t, tt, i18n.T("任务列表"))
+				third := toolbarToolBox(t, tt, i18n.T("有序列表"))
+				if (first.Y == third.Y) != (tc.width >= 600) {
+					t.Fatalf("unexpected English column count at width %v", tc.width)
+				}
+			}
 			if tc.language == "zh-Hans" {
 				cols := 2
 				if tc.width >= 614 {
