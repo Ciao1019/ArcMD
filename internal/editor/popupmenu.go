@@ -29,7 +29,8 @@ type PopupItem struct {
 	key                                  ui.Key
 	click                                func()
 	content                              func(ui.MenuItemContent)
-	sub                                  *PopupMenu
+	sub                                  func() *PopupMenu
+	liveLabel                            func() string
 }
 
 func (m *PopupMenu) Item(label string) *PopupItem {
@@ -40,8 +41,9 @@ func (m *PopupMenu) Item(label string) *PopupItem {
 func (m *PopupMenu) Separator() { m.Item("").separator = true }
 func (m *PopupMenu) Submenu(label string, build func(*PopupMenu)) *PopupItem {
 	it := m.Item(label)
-	it.sub = &PopupMenu{}
-	build(it.sub)
+	sub := &PopupMenu{}
+	build(sub)
+	it.sub = func() *PopupMenu { return sub }
 	return it
 }
 func (it *PopupItem) OnClick(fn func()) *PopupItem { it.click = fn; return it }
@@ -76,7 +78,7 @@ func (m *PopupMenu) native(dst *ui.Menu, onAction func()) {
 		}
 		var row *ui.MenuItem
 		if it.sub != nil {
-			row = dst.Submenu(it.label, func(sub *ui.Menu) { it.sub.native(sub, onAction) })
+			row = dst.Submenu(it.label, func(sub *ui.Menu) { it.sub().native(sub, onAction) })
 		} else {
 			row = dst.Item(it.label)
 		}
@@ -171,7 +173,7 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 			}
 			sub.Popup(func(subPanel ui.Element) {
 				ui.OnCleanup(pill.OpenSubmenu(row))
-				it.sub.drawPanel(sub, subPanel, opts, page, accent, onAction, true)
+				it.sub().drawPanel(sub, subPanel, opts, page, accent, onAction, true)
 			}, ui.Placement{Side: ui.SideRight, Offset: contextSubMenuOffset, EdgeMargin: 15})
 		} else {
 			if it.checkable {
@@ -191,7 +193,12 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 				})
 			}
 		}
-		row.Label(it.label).Disabled(it.disabled).FocusRing(false).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.MinHeight(GlassMenuRowHeight), s.NoShrink(true), s.Padding(0, 10), s.Radius(GlassMenuRowRadius), opts.Item)
+		if it.liveLabel != nil {
+			row.Label(it.liveLabel)
+		} else {
+			row.Label(it.label)
+		}
+		row.Disabled(it.disabled).FocusRing(false).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.MinHeight(GlassMenuRowHeight), s.NoShrink(true), s.Padding(0, 10), s.Radius(GlassMenuRowRadius), opts.Item)
 		if it.subtitle != "" || it.trailing != "" {
 			row.Description(strings.Trim(it.subtitle+"\n"+it.trailing, "\n"))
 		}

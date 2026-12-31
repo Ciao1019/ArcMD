@@ -217,8 +217,10 @@ func (a *App) toolbarMenuItem(m *editor.PopupMenu, d *document, id string) {
 	case prefs.ToolbarPageWidth:
 		submenuItem(m, iconUnfoldHorizontal, i18n.T("页面宽度"), a.pageWidthMenu)
 	case prefs.ToolbarPageZoom:
-		label := fmt.Sprintf(i18n.T("页面缩放：%d%%"), pageZoomPercent(a.pageZoomFor(d)))
-		submenuItem(m, iconZoomIn, label, func(sub *editor.PopupMenu) { a.pageZoomMenuFor(d, sub) }).Disabled(!a.canZoomPage(d))
+		editor.GlassLiveSubmenuItem(m, iconZoomIn, func() string {
+			a.watchModel()
+			return fmt.Sprintf(i18n.T("页面缩放：%d%%"), pageZoomPercent(a.pageZoomFor(d)))
+		}, func(sub *editor.PopupMenu) { a.pageZoomMenuFor(d, sub) }).Disabled(!a.canZoomPage(d))
 	case prefs.ToolbarGit:
 		sp := a.state.ActiveSpace()
 		menuCheckItem(m, iconGitBranch, a.toolbarPanelLabel(id), a.gitPanel.open).Disabled(sp == nil || sp.IsExternal()).OnClick(a.toggleGitPanel)

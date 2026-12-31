@@ -642,3 +642,36 @@ func TestPageZoomSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestToolbarOverflowPageZoomFollowsDisplayMenu(t *testing.T) {
+	for _, tc := range []struct {
+		start         float32
+		action, label string
+		resetDisabled bool
+		screenshot    string
+	}{
+		{1.25, "重置为 100%", "页面缩放：100%", true, "toolbar-overflow-zoom-reset.png"},
+		{1, "缩小页面", "页面缩放：90%", false, "toolbar-overflow-zoom-out.png"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			a, tt := titleBarTestApp(t, "folded-classic", 640, ui.TitleBar{Height: 46, Left: 78})
+			tt.Resize(640, 420)
+			a.setToolbarItems([]string{"page-display", "page-zoom", "format", "comments", "qa"})
+			a.setPageZoom(tc.start)
+			a.toggleQA()
+			settle(tt)
+			for _, name := range []string{"更多快捷工具", "页面显示", tc.action} {
+				clickToolbarPicker(t, tt, name)
+			}
+			tt.Key(0, ui.KeyLeft)
+			settle(tt)
+			clickToolbarPicker(t, tt, tc.label)
+			if reset, ok := tt.AccessNamed("重置为 100%"); !ok || reset.Disabled != tc.resetDisabled {
+				t.Fatalf("want reset disabled=%v at %s: %v", tc.resetDisabled, tc.label, uitest.Menu(tt))
+			}
+			if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+				savePNG(t, filepath.Join(dir, tc.screenshot), tt)
+			}
+		})
+	}
+}
