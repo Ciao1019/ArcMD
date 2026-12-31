@@ -120,7 +120,7 @@ func (a *App) documentToolbar(d *document, available func() float32, review bool
 func (a *App) temporaryReadOnlyButton(d *document) {
 	tip := i18n.T("只读，点击恢复编辑")
 	ui.ButtonBase().Key("reading-lock").KeepFocus().Label(tip).Tooltip(tip).Style(
-		s.Width(toolbarLockWidth), s.Height(30), s.Radius(7), s.Direction(s.Horizontal), s.Gap(4), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Palette.Accent.Alpha(.12)), s.Hover(s.Background(hoverTone)),
+		s.Width(toolbarLockWidth), s.Height(30), s.Radius(a.uiRadius(7)), s.Direction(s.Horizontal), s.Gap(4), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Palette.Accent.Alpha(.12)), s.Hover(s.Background(hoverTone)),
 	).OnClick(func() { a.setDocumentReadOnly(d, false) }).Children(func() {
 		ui.Icon(iconLock).Style(s.FontSize(16), s.TextColor(s.Palette.Accent))
 		ui.Text(i18n.T("只读")).Style(s.FontSize(11), s.SingleLine(true), s.TextColor(s.Palette.Accent))

@@ -26,7 +26,7 @@ func (a *App) pageDisplayControls(m *ui.MenuParts, pill *editor.GlassMenuPanel, 
 		})
 		row := ui.Row()
 		row.Children(func() {
-			row.Label(i18n.T("页面宽度")).Style(s.Height(28)).Style(s.Padding(2.5)).Style(s.Gap(2)).Style(s.Radius(8.5)).
+			row.Label(i18n.T("页面宽度")).Style(s.Height(28)).Style(s.Padding(2.5)).Style(s.Gap(2)).Style(s.Radius(a.uiRadius(8.5))).
 				Style(s.Background(pal.trackBg)).Style(s.BorderWidth(1), s.BorderColor(pal.trackBorder)).Style(s.Align(s.Stretch))
 			if !canWidth {
 				row.Style(ui.LiveOpacity(0.45))
@@ -38,7 +38,7 @@ func (a *App) pageDisplayControls(m *ui.MenuParts, pill *editor.GlassMenuPanel, 
 				val := opt.value
 				lbl := i18n.T(opt.label)
 				seg := m.RadioItem(pageWidth, val).KeepOpen().Disabled(!canWidth).
-					Style(s.Basis(0), s.Grow(1)).Style(s.MinWidth(0)).Style(s.Radius(6.5)).Style(s.Align(s.Center), s.Justify(s.Center)).Label(lbl)
+					Style(s.Basis(0), s.Grow(1)).Style(s.MinWidth(0)).Style(s.Radius(a.uiRadius(6.5))).Style(s.Align(s.Center), s.Justify(s.Center)).Label(lbl)
 				if canWidth {
 					seg.Style(s.Cursor(s.CursorPointer))
 				}
@@ -106,13 +106,13 @@ func (a *App) pageDisplayControls(m *ui.MenuParts, pill *editor.GlassMenuPanel, 
 		ui.Icon(iconZoomIn).Style(s.FontSize(14), s.TextColor(icCol), s.NoShrink(true))
 		ui.Text(i18n.T("页面缩放")).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(lblCol), s.Grow(1), s.SingleLine(true))
 
-		capsule := ui.Row().Key("more-zoom-capsule").Style(s.Height(28), s.Padding(2), s.Gap(1), s.Radius(7.5), s.Background(pal.trackBg), s.BorderWidth(1), s.BorderColor(pal.trackBorder), s.Align(s.Center), s.NoShrink(true))
+		capsule := ui.Row().Key("more-zoom-capsule").Style(s.Height(28), s.Padding(2), s.Gap(1), s.Radius(a.uiRadius(7.5)), s.Background(pal.trackBg), s.BorderWidth(1), s.BorderColor(pal.trackBorder), s.Align(s.Center), s.NoShrink(true))
 		if !canZoom {
 			capsule.Style(ui.LiveOpacity(0.45))
 		}
 		capsule.Children(func() {
 			stepBtn := func(icon *ui.SVG, label, tip string, disabledFn func() bool, run func()) {
-				btn := m.Item().KeepOpen().Disabled(disabledFn).Style(s.Width(25), s.Height(22)).Style(s.Radius(5.5)).Style(s.Align(s.Center), s.Justify(s.Center)).
+				btn := m.Item().KeepOpen().Disabled(disabledFn).Style(s.Width(25), s.Height(22)).Style(s.Radius(a.uiRadius(5.5))).Style(s.Align(s.Center), s.Justify(s.Center)).
 					Label(label).Tooltip(tip)
 				btn.Style(s.Dynamic(func() s.Attr {
 					dis := disabledFn()
@@ -148,7 +148,7 @@ func (a *App) pageDisplayControls(m *ui.MenuParts, pill *editor.GlassMenuPanel, 
 				func() { a.stepPageZoomFor(d, -1) })
 
 			resetDisabledFn := func() bool { a.watchModel(); return !canZoom || a.pageZoomFor(d) == prefs.DefaultPageZoom }
-			reset := m.Item().KeepOpen().Disabled(resetDisabledFn).Style(s.MinWidth(50)).Style(s.Height(22)).Style(s.PaddingX(6)).Style(s.Radius(5.5)).Style(s.Align(s.Center), s.Justify(s.Center)).
+			reset := m.Item().KeepOpen().Disabled(resetDisabledFn).Style(s.MinWidth(50)).Style(s.Height(22)).Style(s.PaddingX(6)).Style(s.Radius(a.uiRadius(5.5))).Style(s.Align(s.Center), s.Justify(s.Center)).
 				Label(i18n.T("重置为 100%")).Tooltip(a.withKey(i18n.T("重置为 100%"), "zoom-reset"))
 			reset.Style(s.Dynamic(func() s.Attr {
 				a.watchModel()

@@ -61,7 +61,7 @@ func (a *App) moreMenu() {
 	m.Trigger.Key("more").KeepFocus()
 
 	trig := m.Trigger
-	trig.Style(s.Width(30), s.Height(30)).Style(s.Radius(8)).Style(s.Align(s.Center), s.Justify(s.Center)).Style(s.Cursor(s.CursorPointer)).
+	trig.Style(s.Width(30), s.Height(30)).Style(s.Radius(a.uiRadius(8))).Style(s.Align(s.Center), s.Justify(s.Center)).Style(s.Cursor(s.CursorPointer)).
 		Label(i18n.T("更多")).Tooltip(i18n.T("更多"))
 	trig.Style(s.Dynamic(func() s.Attr {
 		if open.Get() {
@@ -112,9 +112,11 @@ func (a *App) moreMenu() {
 		}
 
 		var curPill *editor.GlassMenuPanel
+		panelRad := pg.CornerRadius(morePanelRadius)
+		rowRad := pg.CornerRadius(moreRowRadius)
 
 		actionRow := func(item ui.Element, icon *ui.SVG, label, shortcut string, disabled, submenu bool, detail ...func() string) ui.Element {
-			item.Style(s.Height(moreRowHeight)).Style(s.Padding(0, 10)).Style(s.Radius(moreRowRadius)).
+			item.Style(s.Height(moreRowHeight)).Style(s.Padding(0, 10)).Style(s.Radius(rowRad)).
 				Style(s.Align(s.Center)).Style(s.Gap(9)).Label(label).Disabled(disabled).Style(s.NoShrink(true))
 			if !disabled {
 				item.Style(s.Cursor(s.CursorPointer))
@@ -123,7 +125,7 @@ func (a *App) moreMenu() {
 			if disabled {
 				fg, ic, mut = pal.Disabled, pal.Disabled, pal.Disabled
 			} else {
-				curPill.Bind(item, pal.Highlight, moreRowRadius)
+				curPill.Bind(item, pal.Highlight, rowRad)
 			}
 			pill := curPill
 			active := func() bool { return pill.RowActive(item, disabled) }
@@ -149,7 +151,7 @@ func (a *App) moreMenu() {
 			return item
 		}
 
-		mainPill := editor.NewGlassMenuPanel(panel, morePanelRadius)
+		mainPill := editor.NewGlassMenuPanel(panel, panelRad)
 		curPill = mainPill
 
 		styleMorePanel(panel, moreMenuWidth, t, pg, func(pt *ui.Painter, r ui.Rect) {
@@ -162,7 +164,7 @@ func (a *App) moreMenu() {
 			quickTile := func(icon *ui.SVG, shortLabelFn func() string, label, tip string, activeFn, disabledFn func() bool, run func()) {
 				checkedSig := ui.NewSignal(ui.Untrack(activeFn))
 				ui.Watch(activeFn, func(v, _ bool) { checkedSig.Set(v) })
-				tile := m.CheckItem(checkedSig).Style(s.Basis(0), s.Grow(1)).Style(s.MinWidth(0)).Style(s.Height(46)).Style(s.Radius(9.5)).
+				tile := m.CheckItem(checkedSig).Style(s.Basis(0), s.Grow(1)).Style(s.MinWidth(0)).Style(s.Height(46)).Style(s.Radius(pg.CornerRadius(9.5))).
 					Label(label).Tooltip(tip).Disabled(disabledFn)
 				tile.Style(ui.LiveOpacity(func() float32 {
 					if disabledFn() {
@@ -290,7 +292,7 @@ func (a *App) moreMenu() {
 
 		withSubmenuPanel := func(parentTrigger ui.Element, subPanel ui.Element, width float32, build func()) {
 			savedPill := curPill
-			subPill := editor.NewGlassMenuPanel(subPanel, morePanelRadius)
+			subPill := editor.NewGlassMenuPanel(subPanel, panelRad)
 			curPill = subPill
 			ui.OnCleanup(savedPill.OpenSubmenu(parentTrigger))
 			defer func() {

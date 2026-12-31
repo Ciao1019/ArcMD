@@ -142,10 +142,11 @@ func (p *toolbarPicker) draggingTool() bool {
 }
 
 func (p *toolbarPicker) bindDropArea(panel ui.Element, t *ui.Theme) {
+	rad := p.app.uiRadius(8)
 	ui.Watch(p.draggingTool, func(_, _ bool) { panel.Repaint() })
 	panel.Draw(func(paint *ui.Painter, r ui.Rect) {
 		if p.hover.Peek().tool.id != "" {
-			paint.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 40, W: r.W, H: 40}, t.Accent.Alpha(.10), 8)
+			paint.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 40, W: r.W, H: 40}, t.Accent.Alpha(.10), rad)
 		}
 	})
 }
@@ -229,7 +230,7 @@ func (p *toolbarPicker) arrangeTool(el ui.Element, d toolbarDrag, key string) {
 	if d.id == prefs.ToolbarSeparator {
 		el.Style(s.When(lifted, s.Background(s.Transparent)))
 	} else {
-		el.Style(s.When(lifted, s.Radius(8), s.Background(glass(ui.Current().Theme()))))
+		el.Style(s.When(lifted, s.Radius(p.app.uiRadius(8)), s.Background(glass(ui.Current().Theme()))))
 	}
 	// Returning a tool to the catalog previews its removal as well.
 	el.Hidden(func() bool { h := p.hover.Get(); return h.zone == toolbarCatalogZone && h.tool == d && d.from >= 0 })
@@ -250,8 +251,9 @@ func (p *toolbarPicker) drawLiftedTool(paint *ui.Painter, r ui.Rect, t *ui.Theme
 	if h.tool.id == prefs.ToolbarSeparator {
 		paint.Fill(ui.Rect{X: box.Center().X, Y: box.Center().Y - 7, W: 1, H: 14}, t.Text.Alpha(.32), 0)
 	} else {
-		paint.Shadow(box, 8, 0, 2, 5, 0, t.Text.Alpha(.12))
-		paint.Fill(box, glass(t), 8)
+		rad := p.app.uiRadius(8)
+		paint.Shadow(box, rad, 0, 2, 5, 0, t.Text.Alpha(.12))
+		paint.Fill(box, glass(t), rad)
 		paint.Icon(toolbarPreviewDef(h.tool.id).icon, ui.Rect{X: box.Center().X - 8, Y: box.Center().Y - 8, W: 16, H: 16}, t.Text.Alpha(.72))
 	}
 }

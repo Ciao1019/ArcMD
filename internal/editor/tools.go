@@ -229,8 +229,9 @@ func (e *Editor) FormatMenu() func(*PopupMenu) {
 					name, value string
 				}{iconAlignJustify, i18n.T("两端对齐"), "justify"})
 			}
+			effAlign := e.effectiveLeafAlign(leaf.Block)
 			for _, a := range alignOpts {
-				on := leaf.Block.Align == a.value || a.value == "left" && leaf.Block.Align == ""
+				on := effAlign == a.value || a.value == "left" && effAlign == ""
 				GlassCheckMenuItem(sub, a.icon, a.name, on).OnClick(func() {
 					e.Engine.Align(a.value)
 					e.Focus()
@@ -383,12 +384,12 @@ func (e *Editor) FormatMenu() func(*PopupMenu) {
 						e.sync()
 						e.Focus()
 					})
-					curStyle := document.NormalizeTableStyle(table.TableStyle)
+					curStyle := e.effectiveTableStyle(table.TableStyle)
 					GlassSubmenuItem(sub, tableStyleIcon(curStyle), i18n.T("表格样式"), func(stMenu *PopupMenu) {
 						for _, item := range tableStyleItems() {
 							stVal := item.value
 							GlassCheckMenuItem(stMenu, item.icon, item.label, curStyle == stVal).OnClick(func() {
-								e.Engine.SetTableStyle(table.ID, stVal)
+								e.setTableStyleFromMenu(table.ID, stVal)
 								e.sync()
 								e.Focus()
 							})
@@ -415,7 +416,8 @@ func (e *Editor) FormatMenu() func(*PopupMenu) {
 							{iconAlignCenter, i18n.T("居中对齐"), "center"},
 							{iconAlignRight, i18n.T("右对齐"), "right"},
 						} {
-							checked := leaf.Block.Align == item.val || (item.val == "left" && leaf.Block.Align == "")
+							eff := e.effectiveLeafAlign(leaf.Block)
+							checked := eff == item.val || (item.val == "left" && eff == "")
 							GlassCheckMenuItem(ha, item.icon, item.label, checked).OnClick(func() {
 								e.Engine.SetCellAlign(table.ID, cellRange, item.val)
 								e.sync()
@@ -718,7 +720,15 @@ func toolButton(key string, icon *ui.SVG, tip string, on bool) ui.Element {
 }
 
 func styleToolButton(button ui.Element, key string, icon *ui.SVG, tip string, on bool) ui.Element {
-	b := button.Key(key).Style(mygostyle.Width(30), mygostyle.Height(30)).Style(mygostyle.Radius(7), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip).KeepFocus()
+	rad := float32(7)
+	if t := ui.Current().Theme(); t != nil {
+		if t.Radius == 0 {
+			rad = 0
+		} else if t.Radius < 6 {
+			rad = min(rad, t.Radius)
+		}
+	}
+	b := button.Key(key).Style(mygostyle.Width(30), mygostyle.Height(30)).Style(mygostyle.Radius(rad), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip).KeepFocus()
 	hover := hoverSignal(b)
 	color := func() mygostyle.Color {
 		if on {
@@ -925,7 +935,7 @@ func (e *Editor) wordCornerBadge(rightOffset float32) {
 	reached := goal > 0 && words >= goal
 	parts := ui.MenuBase(ui.NewSignal(false))
 	b := parts.Trigger
-	b.Key("word-count").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(14+rightOffset), mygostyle.Bottom(10), mygostyle.Height(24), mygostyle.Padding(0, 8, 0, 8), mygostyle.Radius(6), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(count).
+	b.Key("word-count").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(14+rightOffset), mygostyle.Bottom(10), mygostyle.Height(24), mygostyle.Padding(0, 8, 0, 8), mygostyle.Radius(e.page.CornerRadius(6)), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(count).
 		Tooltip(i18n.T("字数（中文按字、英文按词）· 点击设置字数目标")).KeepFocus()
 	b.Style(mygostyle.Hover(mygostyle.Background(mygostyle.Palette.Text.Alpha(.06))))
 	b.Children(func() {

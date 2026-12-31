@@ -192,7 +192,7 @@ func (a *App) advancePDF(c *ui.Context, job *pdfExport) {
 		job.opts = editor.Options{
 			Width:             paperWidth,
 			Theme:             documentTheme(false),
-			Page:              pageStyle(false),
+			Page:              a.exportPageStyle(false),
 			FontSize:          job.fontSize,
 			LineHeight:        job.lineHeight,
 			FontFamily:        job.bodyFamily,

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Ciao1019/ArcMD/internal/comments"
 	"github.com/Ciao1019/ArcMD/internal/database"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -1920,15 +1919,9 @@ func (a *App) safeTrashInSpace(sp *space.Space, rel string) (map[string]any, err
 		return nil, kErr
 	}
 	a.releasePDFHandles(sp, rel)
-	itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, rel, full)
+	itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, rel, full, kept, commentArchID)
 	if err != nil {
 		a.reopenResidentPDFs(sp, rel)
-		if backedUp {
-			_ = a.bin.Forget(kept)
-		}
-		if !sp.IsExternal() && commentArchID != "" {
-			comments.DiscardTrashBackup(sp.Root, commentArchID)
-		}
 		return nil, err
 	}
 	a.recordOSTrashPaths(&kept, backedUp, itemTrashPath, assetsTrashPath)

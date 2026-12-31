@@ -2501,15 +2501,15 @@ func (e *Engine) SetTableHeaderCol(id string, headerCol bool) {
 	})
 }
 
-// SetTableStyle sets table id's visual style ("" default grid, "horizontal",
-// "three-line", or "striped"). Invalid non-empty style names are ignored.
+// SetTableStyle sets table id's visual style ("" inherit default, "grid",
+// "horizontal", "three-line", or "striped"). Invalid non-empty style names are ignored.
 func (e *Engine) SetTableStyle(id string, style string) {
 	if e.ReadOnly {
 		return
 	}
 	trimmed := strings.ToLower(strings.TrimSpace(style))
 	norm := NormalizeTableStyle(trimmed)
-	if trimmed != "" && trimmed != "default" && trimmed != "grid" && norm == TableStyleDefault {
+	if trimmed != "" && trimmed != "default" && norm == TableStyleDefault {
 		return
 	}
 	e.Edit(func() {

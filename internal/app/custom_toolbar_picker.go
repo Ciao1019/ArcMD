@@ -144,7 +144,7 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 						tip := i18n.T("拖动排序，或按左右方向键移动、Delete 移除")
 						btn := toolbarControl(t, def, "preview:"+key, label, false).
 							Role(ui.RoleButton).Focusable().Label(fmt.Sprintf(i18n.T("%s（工具栏预览）"), label)).Description(tip).Tooltip(label+"\n"+tip).
-							Style(s.Radius(8), s.Cursor(s.CursorGrab), s.Hover(s.Background(hoverFill(t))))
+							Style(s.Radius(p.app.uiRadius(8)), s.Cursor(s.CursorGrab), s.Hover(s.Background(hoverFill(t))))
 						d := toolbarDrag{id: id, from: i}
 						btn.Children(func() { p.dragHandle(d) })
 						p.previewFeedback(btn, key, t)
@@ -223,12 +223,12 @@ func (p *toolbarPicker) catalog(t *ui.Theme, width func() float32) {
 	a := p.app
 	category := ui.NewSignal(a.toolbarModal.category)
 	parts := ui.SegmentedBase(category)
-	track := parts.Group.Key("toolbar-categories").Label(i18n.T("可用工具")).Style(s.Height(34), s.Padding(3), s.Gap(2), s.Radius(9), s.Background(t.Text.Alpha(.055)), s.BorderWidth(1), s.BorderColor(t.Text.Alpha(.09)), s.Align(s.Stretch), s.NoShrink(true))
+	track := parts.Group.Key("toolbar-categories").Label(i18n.T("可用工具")).Style(s.Height(34), s.Padding(3), s.Gap(2), s.Radius(p.app.uiRadius(9)), s.Background(t.Text.Alpha(.055)), s.BorderWidth(1), s.BorderColor(t.Text.Alpha(.09)), s.Align(s.Stretch), s.NoShrink(true))
 	track.OnChange(func() { a.toolbarModal.category = category.Peek() })
 	track.Children(func() {
 		for i, name := range toolbarCategories {
 			label := i18n.T(name)
-			seg := parts.Segment().Label(label).Style(s.Basis(0), s.Grow(1), s.MinWidth(0), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverFill(t))), s.Checked(s.Background(t.Surface), s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: t.Text.Alpha(.12)})))
+			seg := parts.Segment().Label(label).Style(s.Basis(0), s.Grow(1), s.MinWidth(0), s.Radius(p.app.uiRadius(6)), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverFill(t))), s.Checked(s.Background(t.Surface), s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: t.Text.Alpha(.12)})))
 			seg.Children(func() {
 				ui.Text(label).Style(s.FontSize(12), s.SingleLine(true), s.FontWeight(func() s.Weight {
 					if category.Get() == i {
@@ -256,10 +256,11 @@ func (p *toolbarPicker) category(t *ui.Theme, width func() float32, category str
 			p.dropTool(d, -1)
 		}
 	})
+	rad := p.app.uiRadius(8)
 	catalog.DrawOver(func(paint *ui.Painter, r ui.Rect) {
 		h := p.hover.Peek()
 		if h.zone == toolbarCatalogZone && h.tool.from >= 0 {
-			paint.Border(r, t.Accent, 1.5, 8)
+			paint.Border(r, t.Accent, 1.5, rad)
 		}
 	})
 	catalog.Children(func() {
@@ -310,7 +311,7 @@ func (p *toolbarPicker) category(t *ui.Theme, width func() float32, category str
 
 func (p *toolbarPicker) separator(t *ui.Theme) {
 	label := i18n.T("分隔符")
-	tile := ui.Row().Key("toolbar-add-divider").Role(ui.RoleButton).Focusable().Label(label).Tooltip(i18n.T("可重复添加，用竖线给工具分组")).Style(s.Height(24), s.Padding(0, 6), s.Gap(4), s.Radius(5), s.Align(s.Center), s.Hover(s.Background(hoverFill(t))))
+	tile := ui.Row().Key("toolbar-add-divider").Role(ui.RoleButton).Focusable().Label(label).Tooltip(i18n.T("可重复添加，用竖线给工具分组")).Style(s.Height(24), s.Padding(0, 6), s.Gap(4), s.Radius(p.app.uiRadius(5)), s.Align(s.Center), s.Hover(s.Background(hoverFill(t))))
 	tile.Children(func() {
 		ui.Icon(iconPlus).Style(s.FontSize(13))
 		ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(500))
@@ -357,7 +358,7 @@ func (p *toolbarPicker) tile(t *ui.Theme, def toolbarItemDef) ui.Element {
 		ink = t.Accent.Mix(t.Text, .60)
 	}
 	tile := ui.Row().Key("catalog:"+def.id).Role(ui.RoleCheckBox).Checked(added).Focusable().Label(label).Description(hint).
-		Style(s.MinWidth(0), s.Padding(4, 6), s.Gap(4), s.Radius(8), s.Align(s.Center)).
+		Style(s.MinWidth(0), s.Padding(4, 6), s.Gap(4), s.Radius(p.app.uiRadius(8)), s.Align(s.Center)).
 		Style(s.BorderWidth(1), s.Background(t.Text.Alpha(.035)), s.BorderColor(t.Text.Alpha(.08)), s.Cursor(s.CursorPointer)).
 		Style(s.Hover(s.Background(hoverFill(t))), s.When(added, s.Background(t.Accent.Alpha(.10)), s.BorderColor(t.Accent.Alpha(.32))))
 	handle := p.tileHover(tile, def.id, added)

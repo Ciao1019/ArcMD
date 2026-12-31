@@ -167,7 +167,9 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 	}
 	pal := glassMenuColors(t, pg)
 	panel.Style(s.MinWidth(196), s.Overflow(s.Scroll))
-	pill := NewGlassMenuPanel(panel, GlassMenuRadius)
+	panelRad := pg.CornerRadius(GlassMenuRadius)
+	rowRad := pg.CornerRadius(GlassMenuRowRadius)
+	pill := NewGlassMenuPanel(panel, panelRad)
 	StyleGlassMenuPanel(panel, t, pg, func(p *ui.Painter, r ui.Rect) { pill.Paint(p, r, pal.highlight) })
 	if m.controls != nil {
 		m.controls(parts, panel, pill)
@@ -223,7 +225,7 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 		} else {
 			row.Label(it.label)
 		}
-		row.Disabled(it.disabled).FocusRing(false).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.MinHeight(GlassMenuRowHeight), s.NoShrink(true), s.Padding(0, 10), s.Radius(GlassMenuRowRadius), opts.Item)
+		row.Disabled(it.disabled).FocusRing(false).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.MinHeight(GlassMenuRowHeight), s.NoShrink(true), s.Padding(0, 10), s.Radius(rowRad), opts.Item)
 		if it.subtitle != "" || it.trailing != "" {
 			row.Description(strings.Trim(it.subtitle+"\n"+it.trailing, "\n"))
 		}
@@ -243,7 +245,7 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 			ink = pal.disabled
 			mut = pal.disabled
 		} else {
-			pill.Bind(row, active, GlassMenuRowRadius)
+			pill.Bind(row, active, rowRad)
 		}
 		highlighted := ui.NewMemo(func() bool { return pill.RowActive(row, it.disabled) })
 		row.Style(s.TextColor(ink), s.When(highlighted.Get, s.TextColor(hiInk)))

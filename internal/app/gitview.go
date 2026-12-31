@@ -1487,8 +1487,8 @@ func (v *gitView) commitButton() {
 	t := ui.Untrack(v.c.Theme)
 	look := a.paperLook // as button's
 	look.Dark = t.Dark
-	pal := settingsColors(t, look)
-	const r = float32(8.5)
+	pal := a.settingsColors(t, look)
+	r := pal.rad(8.5)
 	row := ui.Row().Key("git-commit-split").Style(s.Height(30), s.Radius(r), s.NoShrink(true), s.Shadow(s.BoxShadow{Y: 2, Blur: 5, Color: pal.primaryShadow}))
 	row.Draw(func(p *ui.Painter, b ui.Rect) {
 		p.FillGradient(b, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: pal.primaryTop}, {Color: pal.primaryBot, At: 1}}}, r)

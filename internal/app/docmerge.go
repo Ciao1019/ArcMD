@@ -1816,10 +1816,8 @@ func (m *docMerge) tellCloud() (kept bool) {
 			if _, err := os.Stat(full); err == nil {
 				item, err := a.bin.Add(sp.ID, sp.Name, sp.Root, copy, time.Now())
 				kept = err == nil
-				if failed := a.trashItem(full); failed != nil {
-					if kept {
-						_, kept = a.bin.Forget(item), false
-					}
+				if _, failed := a.trashItemWithCopy(full, item); failed != nil {
+					kept = false
 					a.notify("将 %s 移到废纸篓失败。%v", path.Base(copy), saveProblem(failed))
 				} else {
 					_ = os.Remove(cloudBaseTextFile(a.cloudSyncStateDir(), sp.ID, beforeCopy(copy)))

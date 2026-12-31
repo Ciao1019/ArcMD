@@ -51,5 +51,5 @@ func (a *App) toolbarFeedback(el ui.Element, ids ...string) {
 		a.watchModel()
 		id := a.toolbarModal.highlight
 		return id != "" && !c.Preferences().ReduceMotion && slices.Contains(ids, id) && slices.Contains(a.activeToolbarItems(), id)
-	}, s.Background(s.Palette.Accent.Alpha(.22)), s.Radius(7)))
+	}, s.Background(s.Palette.Accent.Alpha(.22)), s.Radius(a.uiRadius(7))))
 }

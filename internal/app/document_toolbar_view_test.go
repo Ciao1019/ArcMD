@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
@@ -456,5 +457,58 @@ func TestToolbarOverflowNarrowDocumentWindow(t *testing.T) {
 	clickToolbarPicker(t, wt, i18n.T("放大页面"))
 	if a.prefs.Page != "narrow" || pageZoomPercent(a.pageZoomFor(a.windows[0].doc)) != 110 {
 		t.Fatal("misplaced submenu click targets")
+	}
+}
+
+func TestToolbarStyleRadius(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+		square       bool
+	}{
+		{"default", "{}", false},
+		{"square", `{"radius":0}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			path := a.styleConfigPath()
+			if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ts := time.Now().Add(2 * time.Second)
+			if err := os.Chtimes(path, ts, ts); err != nil {
+				t.Fatal(err)
+			}
+			a.reloadStyleConfigAction()
+			a.setToolbarItems([]string{"page-display"})
+			settle(tt)
+			snap := func(name string) {
+				if dir := os.Getenv("ARCMD_SNAPSHOT"); dir != "" {
+					savePNG(t, filepath.Join(dir, "toolbar-"+tc.name+"-"+name+".png"), tt)
+				}
+			}
+			a.openCustomToolbar()
+			settle(tt)
+			snap("picker")
+			clickToolbarPicker(t, tt, "取消")
+			clickToolbarPicker(t, tt, "页面显示")
+			for _, control := range []struct{ label, shot string }{{"更多外观设置…", "menu"}, {"放大页面", "zoom"}} {
+				label := control.label
+				r := toolbarToolBox(t, tt, label)
+				// Compare the hover fill at the corner and along the straight edge,
+				// independent of the active theme's colors.
+				x, y := int(r.X+0.5), int(r.Y+0.5)
+				before := tt.Image().RGBAAt(x+10, y)
+				if err := tt.Hover(label); err != nil {
+					t.Fatal(err)
+				}
+				settle(tt)
+				after := tt.Image()
+				corner, edge := after.RGBAAt(x, y), after.RGBAAt(x+10, y)
+				if edge == before || (corner == edge) != tc.square {
+					t.Errorf("%s hover: before=%v edge=%v corner=%v, want square=%t", label, before, edge, corner, tc.square)
+				}
+				snap(control.shot)
+			}
+		})
 	}
 }
