@@ -800,8 +800,8 @@ func (v *sideView) primary(b ui.Element, label string) ui.Element {
 	t := ui.Untrack(v.c.Theme)
 	look := v.a.paperLook // as button's
 	look.Dark = t.Dark
-	pal := settingsColors(t, look)
-	const r = float32(8.5)
+	pal := v.a.settingsColors(t, look)
+	r := pal.rad(8.5)
 	b.Style(s.Height(30), s.Padding(0, 14), s.Radius(r), s.Align(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer),
 		s.Shadow(s.BoxShadow{Y: 2, Blur: 6, Spread: -1, Color: pal.primaryShadow}))
 	b.Draw(func(p *ui.Painter, rect ui.Rect) {

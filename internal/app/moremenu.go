@@ -59,7 +59,7 @@ func (a *App) moreMenu() {
 	m.Trigger.Key("more")
 
 	trig := m.Trigger
-	trig.Style(s.Width(30), s.Height(30)).Style(s.Radius(8)).Style(s.Align(s.Center), s.Justify(s.Center)).Style(s.Cursor(s.CursorPointer)).
+	trig.Style(s.Width(30), s.Height(30)).Style(s.Radius(a.uiRadius(8))).Style(s.Align(s.Center), s.Justify(s.Center)).Style(s.Cursor(s.CursorPointer)).
 		Label(i18n.T("更多")).Tooltip(i18n.T("更多"))
 	trig.Style(s.Dynamic(func() s.Attr {
 		if open.Get() {
@@ -110,9 +110,11 @@ func (a *App) moreMenu() {
 		}
 
 		var curPill *editor.GlassMenuPanel
+		panelRad := pg.CornerRadius(morePanelRadius)
+		rowRad := pg.CornerRadius(moreRowRadius)
 
 		actionRow := func(item ui.Element, icon *ui.SVG, label, shortcut string, disabled, submenu bool) ui.Element {
-			item.Style(s.Height(moreRowHeight)).Style(s.Padding(0, 10)).Style(s.Radius(moreRowRadius)).
+			item.Style(s.Height(moreRowHeight)).Style(s.Padding(0, 10)).Style(s.Radius(rowRad)).
 				Style(s.Align(s.Center)).Style(s.Gap(9)).Label(label).Disabled(disabled).Style(s.NoShrink(true))
 			if !disabled {
 				item.Style(s.Cursor(s.CursorPointer))
@@ -121,7 +123,7 @@ func (a *App) moreMenu() {
 			if disabled {
 				fg, ic, mut = pal.Disabled, pal.Disabled, pal.Disabled
 			} else {
-				curPill.Bind(item, pal.Highlight, moreRowRadius)
+				curPill.Bind(item, pal.Highlight, rowRad)
 			}
 			pill := curPill
 			active := func() bool { return pill.RowActive(item, disabled) }
@@ -140,7 +142,7 @@ func (a *App) moreMenu() {
 			return item
 		}
 
-		mainPill := editor.NewGlassMenuPanel(panel, morePanelRadius)
+		mainPill := editor.NewGlassMenuPanel(panel, panelRad)
 		curPill = mainPill
 
 		styleMorePanel(panel, moreMenuWidth, t, pg, func(pt *ui.Painter, r ui.Rect) {
@@ -153,7 +155,7 @@ func (a *App) moreMenu() {
 			quickTile := func(icon *ui.SVG, shortLabelFn func() string, label, tip string, activeFn, disabledFn func() bool, run func()) {
 				checkedSig := ui.NewSignal(ui.Untrack(activeFn))
 				ui.Watch(activeFn, func(v, _ bool) { checkedSig.Set(v) })
-				tile := m.CheckItem(checkedSig).Style(s.Basis(0), s.Grow(1)).Style(s.MinWidth(0)).Style(s.Height(46)).Style(s.Radius(9.5)).
+				tile := m.CheckItem(checkedSig).Style(s.Basis(0), s.Grow(1)).Style(s.MinWidth(0)).Style(s.Height(46)).Style(s.Radius(pg.CornerRadius(9.5))).
 					Label(label).Tooltip(tip).Disabled(disabledFn)
 				tile.Style(ui.LiveOpacity(func() float32 {
 					if disabledFn() {
@@ -293,7 +295,7 @@ func (a *App) moreMenu() {
 				}
 			})
 			m.Group(func(row ui.Element) {
-				row.Label(i18n.T("页面宽度")).Style(s.Height(28)).Style(s.Padding(2.5)).Style(s.Gap(2)).Style(s.Radius(8.5)).
+				row.Label(i18n.T("页面宽度")).Style(s.Height(28)).Style(s.Padding(2.5)).Style(s.Gap(2)).Style(s.Radius(pg.CornerRadius(8.5))).
 					Style(s.Background(pal.trackBg)).Style(s.BorderWidth(1), s.BorderColor(pal.trackBorder)).Style(s.Align(s.Stretch))
 				if !canWidth {
 					row.Style(ui.LiveOpacity(0.45))
@@ -305,7 +307,7 @@ func (a *App) moreMenu() {
 					val := opt.value
 					lbl := i18n.T(opt.label)
 					seg := m.RadioItem(pageWidth, val).KeepOpen().Disabled(!canWidth).
-						Style(s.Basis(0), s.Grow(1)).Style(s.MinWidth(0)).Style(s.Radius(6.5)).Style(s.Align(s.Center), s.Justify(s.Center)).Label(lbl)
+						Style(s.Basis(0), s.Grow(1)).Style(s.MinWidth(0)).Style(s.Radius(pg.CornerRadius(6.5))).Style(s.Align(s.Center), s.Justify(s.Center)).Label(lbl)
 					if canWidth {
 						seg.Style(s.Cursor(s.CursorPointer))
 					}
@@ -372,13 +374,13 @@ func (a *App) moreMenu() {
 			ui.Icon(iconZoomIn).Style(s.FontSize(14), s.TextColor(icCol), s.NoShrink(true))
 			ui.Text(i18n.T("页面缩放")).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(lblCol), s.Grow(1), s.SingleLine(true))
 
-			capsule := ui.Row().Key("more-zoom-capsule").Style(s.Height(28), s.Padding(2), s.Gap(1), s.Radius(7.5), s.Background(pal.trackBg), s.BorderWidth(1), s.BorderColor(pal.trackBorder), s.Align(s.Center), s.NoShrink(true))
+			capsule := ui.Row().Key("more-zoom-capsule").Style(s.Height(28), s.Padding(2), s.Gap(1), s.Radius(pg.CornerRadius(7.5)), s.Background(pal.trackBg), s.BorderWidth(1), s.BorderColor(pal.trackBorder), s.Align(s.Center), s.NoShrink(true))
 			if !canZoom {
 				capsule.Style(ui.LiveOpacity(0.45))
 			}
 			capsule.Children(func() {
 				stepBtn := func(icon *ui.SVG, label, tip string, disabledFn func() bool, run func()) {
-					btn := m.Item().KeepOpen().Disabled(disabledFn).Style(s.Width(25), s.Height(22)).Style(s.Radius(5.5)).Style(s.Align(s.Center), s.Justify(s.Center)).
+					btn := m.Item().KeepOpen().Disabled(disabledFn).Style(s.Width(25), s.Height(22)).Style(s.Radius(pg.CornerRadius(5.5))).Style(s.Align(s.Center), s.Justify(s.Center)).
 						Label(label).Tooltip(tip)
 					btn.Style(s.Dynamic(func() s.Attr {
 						dis := disabledFn()
@@ -414,7 +416,7 @@ func (a *App) moreMenu() {
 					func() { a.stepPageZoom(-1) })
 
 				resetDisabledFn := func() bool { a.watchModel(); return !canZoom || a.pageZoom() == prefs.DefaultPageZoom }
-				reset := m.Item().KeepOpen().Disabled(resetDisabledFn).Style(s.MinWidth(50)).Style(s.Height(22)).Style(s.PaddingX(6)).Style(s.Radius(5.5)).Style(s.Align(s.Center), s.Justify(s.Center)).
+				reset := m.Item().KeepOpen().Disabled(resetDisabledFn).Style(s.MinWidth(50)).Style(s.Height(22)).Style(s.PaddingX(6)).Style(s.Radius(pg.CornerRadius(5.5))).Style(s.Align(s.Center), s.Justify(s.Center)).
 					Label(i18n.T("重置为 100%")).Tooltip(a.withKey(i18n.T("重置为 100%"), "zoom-reset"))
 				reset.Style(s.Dynamic(func() s.Attr {
 					a.watchModel()
@@ -480,7 +482,7 @@ func (a *App) moreMenu() {
 
 		withSubmenuPanel := func(parentTrigger ui.Element, subPanel ui.Element, width float32, build func()) {
 			savedPill := curPill
-			subPill := editor.NewGlassMenuPanel(subPanel, morePanelRadius)
+			subPill := editor.NewGlassMenuPanel(subPanel, panelRad)
 			curPill = subPill
 			ui.OnCleanup(savedPill.OpenSubmenu(parentTrigger))
 			defer func() {

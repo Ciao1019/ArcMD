@@ -312,7 +312,7 @@ func (a *App) stripButton(doc func() *document, b stripButton) {
 		}, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End, Offset: 6}})
 		t, look := ui.Untrack(ui.Current().Theme), a.paperLook // as button's
 		look.Dark = t.Dark
-		dressButton(btn, settingsColors(t, look), "strip-"+b.do, b.label, variant, b.off, iconChevronDown)
+		dressButton(btn, a.settingsColors(t, look), "strip-"+b.do, b.label, variant, b.off, iconChevronDown)
 		return
 	}
 	btn := a.button("strip-"+b.do, b.label, variant, b.off)
