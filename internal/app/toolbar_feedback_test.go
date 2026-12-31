@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,4 +93,28 @@ func TestToolbarAdditionFeedback(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestToolbarContextRemovalRetry(t *testing.T) {
+	a, tt := newTestApp(t)
+	settle(tt)
+	remove := func() {
+		t.Helper()
+		if err := tt.RightClick("格式"); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
+		clickToolbarPicker(t, tt, "从工具栏移除")
+	}
+	path := a.prefStore.Path
+	a.prefStore.Path = t.TempDir()
+	remove()
+	a.prefStore.Path = path
+	if !strings.Contains(strings.Join(append(tt.Texts(), a.notices...), "\n"), "保存偏好设置失败") {
+		t.Fatal("missing preference save error")
+	}
+	defaults := prefs.DefaultDocumentToolbar()
+	checkToolbarPickerOrder(t, a, defaults...)
+	remove()
+	checkToolbarPickerOrder(t, a, defaults[1:]...)
 }

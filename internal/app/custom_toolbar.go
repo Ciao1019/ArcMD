@@ -162,8 +162,10 @@ func (a *App) setToolbarItems(items []string) {
 		}
 		return
 	}
-	if a.prefs.SetDocumentToolbar(items) {
-		a.savePrefs()
+	// A failed context-menu removal must leave the button available to retry.
+	if !slices.Equal(a.prefs.ToolbarItems, items) && a.commitToolbarItems(items) {
+		a.optionsRevision++
+		a.modelChanged()
 	}
 }
 
