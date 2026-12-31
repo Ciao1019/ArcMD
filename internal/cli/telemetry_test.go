@@ -112,3 +112,72 @@ func TestCLITelemetryEnvDisabledSuppressesNoticeAndFile(t *testing.T) {
 		t.Fatalf("expected no telemetry.json created when ARCMD_TELEMETRY=off, stat err=%v", err)
 	}
 }
+
+func TestCLITelemetryOfflineFreshConfigDoesNotCreateSpaces(t *testing.T) {
+	clearCLITelemetryEnv(t)
+	dir := t.TempDir()
+	cfg := app.Config{
+		ConfigDir:    filepath.Join(dir, "config"),
+		DocumentsDir: filepath.Join(dir, "spaces"),
+	}
+
+	// Offline `arcmd telemetry status` on a brand-new ConfigDir must be strictly read-only:
+	// no spaces.json, no telemetry.json, and no DocumentsDir/Welcome.md created.
+	var stOut, stErr bytes.Buffer
+	code, handled := dispatchCLI([]string{"telemetry", "status", "--json"}, cfg, strings.NewReader(""), &stOut, &stErr)
+	if !handled || code != 0 {
+		t.Fatalf("telemetry status failed: code=%d stderr=%s", code, stErr.String())
+	}
+	var stResp struct {
+		Live   bool `json:"live"`
+		Status struct {
+			UsageEnabled     bool   `json:"usage_enabled"`
+			CrashEnabled     bool   `json:"crash_enabled"`
+			AutoCheckEnabled bool   `json:"auto_check_enabled"`
+			PreviewJSON      string `json:"preview_json"`
+		} `json:"status"`
+	}
+	if err := json.Unmarshal(stOut.Bytes(), &stResp); err != nil {
+		t.Fatalf("unmarshal status JSON: %v\n%s", err, stOut.String())
+	}
+	if stResp.Live {
+		t.Fatal("expected offline status (live=false)")
+	}
+	if !stResp.Status.UsageEnabled || !stResp.Status.CrashEnabled || !stResp.Status.AutoCheckEnabled {
+		t.Fatalf("unexpected default status: %+v", stResp.Status)
+	}
+	if stResp.Status.PreviewJSON != "{}" {
+		t.Fatalf("expected empty preview on fresh dir, got %q", stResp.Status.PreviewJSON)
+	}
+	for _, path := range []string{
+		filepath.Join(cfg.ConfigDir, "spaces.json"),
+		filepath.Join(cfg.ConfigDir, "telemetry.json"),
+		cfg.DocumentsDir,
+	} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("read-only telemetry status must not create %s (stat err=%v)", path, err)
+		}
+	}
+
+	// Offline `arcmd telemetry off --all` must update prefs without creating spaces.json or DocumentsDir.
+	var offOut, offErr bytes.Buffer
+	code, handled = dispatchCLI([]string{"telemetry", "off", "--all", "--json"}, cfg, strings.NewReader(""), &offOut, &offErr)
+	if !handled || code != 0 {
+		t.Fatalf("telemetry off failed: code=%d stderr=%s", code, offErr.String())
+	}
+	for _, path := range []string{
+		filepath.Join(cfg.ConfigDir, "spaces.json"),
+		cfg.DocumentsDir,
+	} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("offline telemetry off must not create %s (stat err=%v)", path, err)
+		}
+	}
+	p, err := (prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")}).Load()
+	if err != nil {
+		t.Fatalf("load prefs: %v", err)
+	}
+	if !p.TelemetryDisabled || !p.CrashReportDisabled || !p.NoAutoCheckUpdate {
+		t.Fatalf("expected all three toggles disabled in prefs: %+v", p)
+	}
+}

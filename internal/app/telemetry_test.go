@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/telemetry"
+	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -154,6 +156,129 @@ func TestTelemetrySettingsTogglesAndPreviewMatchesUpload(t *testing.T) {
 	}
 	if !a.settingsOpen {
 		t.Fatal("expected Settings to stay open when preview closes")
+	}
+
+	// Click the three settings toggles via ui.Tester and verify state, prefs, and cleanup.
+	if err := tt.Click("发送匿名使用统计"); err != nil {
+		t.Fatalf("click usage toggle off: %v", err)
+	}
+	settle(tt)
+	if a.telemetryEnabled() || !a.prefs.TelemetryDisabled {
+		t.Fatal("expected clicking usage toggle to disable usage telemetry")
+	}
+	if _, err := os.Stat(filepath.Join(a.cfg.ConfigDir, "telemetry.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected telemetry.json deleted after clicking toggle off, err=%v", err)
+	}
+	if err := tt.Click("发送匿名使用统计"); err != nil {
+		t.Fatalf("click usage toggle on: %v", err)
+	}
+	settle(tt)
+	if !a.telemetryEnabled() || a.prefs.TelemetryDisabled {
+		t.Fatal("expected clicking usage toggle again to re-enable usage telemetry")
+	}
+
+	if err := tt.Click("发送崩溃报告"); err != nil {
+		t.Fatalf("click crash toggle off: %v", err)
+	}
+	settle(tt)
+	if a.crashReportsEnabled() || !a.prefs.CrashReportDisabled {
+		t.Fatal("expected clicking crash toggle to disable crash reporting")
+	}
+	if _, err := os.Stat(filepath.Join(a.cfg.ConfigDir, "crash-session.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("expected crash-session.jsonl deleted after clicking crash toggle off, err=%v", err)
+	}
+	if err := tt.Click("发送崩溃报告"); err != nil {
+		t.Fatalf("click crash toggle on: %v", err)
+	}
+	settle(tt)
+	if !a.crashReportsEnabled() || a.prefs.CrashReportDisabled {
+		t.Fatal("expected clicking crash toggle again to re-enable crash reporting")
+	}
+
+	// Scroll slightly up to bring the Updates section ("自动检查更新") into the clickable viewport.
+	tt.Scroll(ui.Point{X: 600, Y: 420}, 0, -450)
+	settle(tt)
+	if err := tt.Click("自动检查更新"); err != nil {
+		t.Fatalf("click auto-check toggle off: %v", err)
+	}
+	settle(tt)
+	if a.autoCheckUpdatesEnabled() || !a.prefs.NoAutoCheckUpdate {
+		t.Fatal("expected clicking auto-check toggle to disable auto-check updates")
+	}
+	if err := tt.Click("自动检查更新"); err != nil {
+		t.Fatalf("click auto-check toggle on: %v", err)
+	}
+	settle(tt)
+	if !a.autoCheckUpdatesEnabled() || a.prefs.NoAutoCheckUpdate {
+		t.Fatal("expected clicking auto-check toggle again to re-enable auto-check updates")
+	}
+}
+
+func TestTelemetryMaxSpaceDocsAndPaletteSearchExecAndUpdateMode(t *testing.T) {
+	clearTelemetryEnv(t)
+	a, _ := newTestApp(t)
+
+	// Add a second (inactive) space containing 25 Markdown files while staying on the first space.
+	otherSpace := a.state.Add("Archive", t.TempDir())
+	for i := 0; i < 25; i++ {
+		p := filepath.Join(otherSpace.Root, "extra-"+string(rune('a'+i/10))+string(rune('0'+i%10))+".md")
+		if err := os.WriteFile(p, []byte("# Note\n"), 0o644); err != nil {
+			t.Fatalf("write note: %v", err)
+		}
+	}
+	a.telemetry.spaceDocCounts = nil
+	a.refreshTelemetrySnapshot()
+	raw, ok := a.telemetry.rec.NextUsageJSON()
+	if !ok {
+		t.Fatal("expected usage JSON")
+	}
+	var p telemetry.UsagePayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if p.Docs != "20-99" {
+		t.Fatalf("expected MaxSpaceDocs across all spaces to bucket as 20-99, got %q", p.Docs)
+	}
+
+	// After search index refresh, MaxSpaceDocs must still report 20-99 from the index.
+	a.refreshSearch()
+	a.telemetry.spaceDocCounts = nil
+	a.refreshTelemetrySnapshot()
+	raw, _ = a.telemetry.rec.NextUsageJSON()
+	_ = json.Unmarshal(raw, &p)
+	if p.Docs != "20-99" {
+		t.Fatalf("expected MaxSpaceDocs from search index to bucket as 20-99, got %q", p.Docs)
+	}
+
+	// Executing a non-content palette action while query != "" must NOT increment workspace.search_exec.
+	a.palette.query = "focus"
+	a.runPaletteAction(action{kind: i18n.T("命令"), title: "noop", run: func() {}})
+	raw, _ = a.telemetry.rec.NextUsageJSON()
+	_ = json.Unmarshal(raw, &p)
+	if p.Features[telemetry.FeatWorkspacePaletteExec] != "1" {
+		t.Fatalf("expected palette_exec=1, got %q", p.Features[telemetry.FeatWorkspacePaletteExec])
+	}
+	if p.Features[telemetry.FeatWorkspaceSearchExec] != "" {
+		t.Fatalf("non-content palette command should not increment search_exec, got %q", p.Features[telemetry.FeatWorkspaceSearchExec])
+	}
+
+	// Executing a content hit action increments both palette_exec and search_exec.
+	a.runPaletteAction(action{kind: i18n.T("内容"), title: "hit", run: func() {}})
+	raw, _ = a.telemetry.rec.NextUsageJSON()
+	_ = json.Unmarshal(raw, &p)
+	if p.Features[telemetry.FeatWorkspaceSearchExec] != "1" {
+		t.Fatalf("expected search_exec=1 after content hit, got %q", p.Features[telemetry.FeatWorkspaceSearchExec])
+	}
+
+	// Once updates.svc is attached and asked reset (as in Run), update_mode upgrades from "other" to "self".
+	a.updates.svc = &fakeUpdates{reason: update.DisableNone}
+	a.updates.asked = false
+	a.refreshTelemetrySnapshot()
+	_ = a.telemetry.rec.Save()
+	raw, _ = a.telemetry.rec.NextUsageJSON()
+	_ = json.Unmarshal(raw, &p)
+	if p.UpdateMode != telemetry.UpdateModeSelf {
+		t.Fatalf("expected update_mode=%q after updates.svc attached, got %q", telemetry.UpdateModeSelf, p.UpdateMode)
 	}
 }
 

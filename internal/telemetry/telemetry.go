@@ -401,7 +401,9 @@ func (r *Recorder) applyDeltaToStateLocked(st *usageState) {
 	buf.OS = r.osName
 	buf.Arch = r.arch
 	buf.Locale = r.locale
-	buf.UpdateMode = r.updateMode
+	if buf.UpdateMode == "" || r.updateMode != UpdateModeOther {
+		buf.UpdateMode = r.updateMode
+	}
 
 	buf.LaunchGUI += r.delta.launchGUI
 	buf.LaunchCLI += r.delta.launchCLI
@@ -573,6 +575,43 @@ func (r *Recorder) PreviewJSON() string {
 		return string(raw)
 	}
 	return pretty.String()
+}
+
+// PeekPreviewJSON returns pretty-printed JSON of today's existing on-disk usage payload
+// without saving or creating any files on disk (used by read-only offline CLI status).
+func (r *Recorder) PeekPreviewJSON() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.enabled || r.configDir == "" || EnvDisabled() {
+		return "{}"
+	}
+	marks := r.readMarksUnlocked()
+	if r.isStoppedLocked(&marks) {
+		return "{}"
+	}
+	st, err := r.readUsageUnlocked()
+	if err != nil || st == nil {
+		return "{}"
+	}
+	today := r.todayStr()
+	for i := range st.Days {
+		if st.Days[i].Day == today {
+			p, ok := buildUsagePayload(st, &st.Days[i])
+			if !ok {
+				return "{}"
+			}
+			raw, err := marshalCompactJSON(p)
+			if err != nil {
+				return "{}"
+			}
+			var pretty bytes.Buffer
+			if err := json.Indent(&pretty, raw, "", "  "); err != nil {
+				return string(raw)
+			}
+			return pretty.String()
+		}
+	}
+	return "{}"
 }
 
 // FlushUsage uploads pending prior-day usage reports and, when due, today's

@@ -38,6 +38,7 @@ func openCLITelemetry(cfg app.Config) (*telemetry.Recorder, bool) {
 		Locale:        loc,
 		UpdateMode:    telemetry.UpdateModeOther,
 		Enabled:       true,
+		IsDevBuild:    telemetry.IsDevCLI(),
 		ExistingState: spacesErr == nil,
 	})
 	return rec, true
@@ -115,6 +116,79 @@ func runTelemetryCLI(args []string, cfg app.Config, stdout, stderr io.Writer) in
 	}
 }
 
+func offlineTelemetryStatus(cfg app.Config) map[string]any {
+	store := prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")}
+	p, err := store.Load()
+	if err != nil {
+		p = &prefs.Prefs{Version: prefs.CurrentVersion}
+	}
+	envDis := telemetry.EnvDisabled()
+	usageOn := !p.TelemetryDisabled && !envDis
+	crashOn := !p.CrashReportDisabled && !envDis
+	autoCheckOn := !p.NoAutoCheckUpdate
+	loc := p.Language
+	if loc == "" {
+		loc = i18n.Language()
+	}
+	rec := telemetry.Open(telemetry.Options{
+		ConfigDir:  cfg.ConfigDir,
+		AppVersion: app.Version,
+		Locale:     loc,
+		UpdateMode: telemetry.UpdateModeOther,
+		Enabled:    usageOn,
+		IsDevBuild: telemetry.IsDevCLI(),
+	})
+	return map[string]any{
+		"usage_enabled":      usageOn,
+		"crash_enabled":      crashOn,
+		"auto_check_enabled": autoCheckOn,
+		"env_disabled":       envDis,
+		"retired":            rec.IsRetired(),
+		"preview_json":       rec.PeekPreviewJSON(),
+	}
+}
+
+func offlineTelemetryOff(cfg app.Config, includeAutoCheck bool) (map[string]any, error) {
+	store := prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")}
+	p, err := store.Load()
+	if err != nil {
+		return nil, err
+	}
+	usageWasOn := !p.TelemetryDisabled
+	loc := p.Language
+	if loc == "" {
+		loc = i18n.Language()
+	}
+	rec := telemetry.Open(telemetry.Options{
+		ConfigDir:  cfg.ConfigDir,
+		AppVersion: app.Version,
+		Locale:     loc,
+		UpdateMode: telemetry.UpdateModeOther,
+		Enabled:    usageWasOn,
+		IsDevBuild: telemetry.IsDevCLI(),
+	})
+	var age string
+	if usageWasOn {
+		age = rec.InstallAgeBucket()
+	}
+	p.TelemetryDisabled = true
+	p.CrashReportDisabled = true
+	if includeAutoCheck {
+		p.NoAutoCheckUpdate = true
+	}
+	if err := store.Save(p); err != nil {
+		return nil, err
+	}
+	rec.SetEnabled(false)
+	_ = telemetry.DisableCrash(cfg.ConfigDir)
+	if usageWasOn {
+		ctx, cancel := context.WithTimeout(context.Background(), telemetry.CLIFlushTimeout)
+		defer cancel()
+		rec.SendOptout(ctx, telemetry.OptoutToggleUsage, age, false)
+	}
+	return offlineTelemetryStatus(cfg), nil
+}
+
 func runTelemetryStatus(args []string, cfg app.Config, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("telemetry status", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -122,12 +196,15 @@ func runTelemetryStatus(args []string, cfg app.Config, stdout, stderr io.Writer)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	res, live, err := app.ExecuteControl(context.Background(), cfg, app.ControlRequest{
+	res, live, err := app.TryLiveControl(context.Background(), cfg, app.ControlRequest{
 		Action: "telemetry.status",
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, "arcmd telemetry status:", err)
 		return 1
+	}
+	if !live {
+		res = offlineTelemetryStatus(cfg)
 	}
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
@@ -167,13 +244,20 @@ func runTelemetryOff(args []string, cfg app.Config, stdout, stderr io.Writer) in
 		return 2
 	}
 	params, _ := json.Marshal(map[string]any{"include_auto_check": *includeAll})
-	res, live, err := app.ExecuteControl(context.Background(), cfg, app.ControlRequest{
+	res, live, err := app.TryLiveControl(context.Background(), cfg, app.ControlRequest{
 		Action: "telemetry.off",
 		Params: params,
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, "arcmd telemetry off:", err)
 		return 1
+	}
+	if !live {
+		res, err = offlineTelemetryOff(cfg, *includeAll)
+		if err != nil {
+			fmt.Fprintln(stderr, "arcmd telemetry off:", err)
+			return 1
+		}
 	}
 	if *asJSON {
 		enc := json.NewEncoder(stdout)

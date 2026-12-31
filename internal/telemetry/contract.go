@@ -9,7 +9,9 @@ package telemetry
 import (
 	"flag"
 	"os"
+	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 )
 
@@ -294,6 +296,29 @@ func EnvDisabled() bool {
 // RunningInTest reports whether the current binary is executing under `go test`.
 func RunningInTest() bool {
 	return flag.Lookup("test.v") != nil
+}
+
+// IsDevCLI reports whether a non-GUI CLI binary is running as a development build
+// (e.g. `go run` or a local untrimmed `go build`), matching mygo.IsDev() semantics
+// without importing mygo. Official release builds always pass -trimpath; setting
+// MYGO_ENV=production explicitly opts into production behavior.
+func IsDevCLI() bool {
+	if os.Getenv("MYGO_ENV") == "production" {
+		return false
+	}
+	if exe, err := os.Executable(); err == nil && strings.Contains(filepath.ToSlash(exe), "/go-build") {
+		return true
+	}
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return true
+	}
+	for _, s := range bi.Settings {
+		if s.Key == "-trimpath" && s.Value == "true" {
+			return false
+		}
+	}
+	return true
 }
 
 // ResolveBaseURL returns the target base URL and whether transmission is suppressed

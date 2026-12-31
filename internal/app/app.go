@@ -988,7 +988,12 @@ func (a *App) Run() error {
 		}))
 		a.watchFiles = a.watchFolder
 		a.updates.svc, a.updates.async = mygoUpdates{}, true
+		a.updates.asked = false
 		a.telemetry.async = true
+		a.refreshTelemetrySnapshot()
+		if a.telemetry.rec != nil && a.telemetryEnabled() {
+			_ = a.telemetry.rec.Save()
+		}
 		a.win = newAppWindow(mygo.WindowOptions{
 			Title:                "ArcMD",
 			Width:                1240,

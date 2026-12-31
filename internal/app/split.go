@@ -573,7 +573,7 @@ func (a *App) runPaletteAction(act action) {
 	}
 	a.palette.confirm = ""
 	a.telemetryInc(telemetry.FeatWorkspacePaletteExec)
-	if act.kind == i18n.T("内容") || strings.TrimSpace(a.palette.query) != "" {
+	if act.kind == i18n.T("内容") {
 		a.telemetryInc(telemetry.FeatWorkspaceSearchExec)
 	}
 	if act.kind == i18n.T("命令") && !act.danger && a.palette.pane == nil && !a.palette.bookmarks {

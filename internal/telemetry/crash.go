@@ -34,7 +34,7 @@ var (
 	crashFuncRE    = regexp.MustCompile(`^[\p{L}\p{N}_./*()\[\]%·,-]+$`)
 	crashFileRE    = regexp.MustCompile(`^[A-Za-z0-9_.@+~!%-][A-Za-z0-9_./@+~!%-]*$`)
 	osVerDigitsRE  = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`)
-	fileLineTailRE = regexp.MustCompile(`^(.*):([0-9]+)(?:\s+\+0x[0-9a-fA-F]+)?$`)
+	fileLineTailRE = regexp.MustCompile(`^(.*):([0-9]+)(?:\s+\+0x[0-9a-fA-F]+)?(?:\s+(?:fp|sp|pc)=0x[0-9a-fA-F]+)*$`)
 )
 
 type crashState struct {
@@ -75,6 +75,9 @@ func StartCrashSession(configDir, appVersion, osVersion string, enabled bool) *C
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return nil
+	}
+	if strings.TrimSpace(osVersion) == "" {
+		osVersion = DetectOSVersion()
 	}
 	hdr := crashSessionHeader{
 		Version:   ver,
@@ -409,7 +412,7 @@ func ParseGoCrashLog(raw string) (kind, message string, frames []CrashFrame, ok 
 		}
 		kind = CrashKindSignal
 		message = "other"
-	case strings.TrimSpace(first) == "":
+	case strings.TrimSpace(first) == "" || strings.HasPrefix(first, "fatal error:"):
 		// Go's debug.SetCrashOutput writes an empty first line for fatal runtime errors.
 		kind = CrashKindFatal
 		message = "other"
@@ -417,7 +420,7 @@ func ParseGoCrashLog(raw string) (kind, message string, frames []CrashFrame, ok 
 		return "", "", nil, false
 	}
 
-	frames = extractFirstGoroutineFrames(lines)
+	frames = extractCrashFrames(lines)
 	if len(frames) == 0 {
 		return "", "", nil, false
 	}
@@ -472,11 +475,24 @@ func classifyFatal(lines []string, frames []CrashFrame) string {
 	return "other"
 }
 
-func extractFirstGoroutineFrames(lines []string) []CrashFrame {
-	// Find first "goroutine N [...]:" header.
+func extractCrashFrames(lines []string) []CrashFrame {
+	// Prefer the first goroutine stack when present (preserves user call frames
+	// for grouping); fall back to "runtime stack:" for g0/system-stack fatals
+	// that terminate without printing a goroutine section.
+	if frames := extractFramesAfterHeader(lines, func(line string) bool {
+		return strings.HasPrefix(line, "goroutine ") && strings.HasSuffix(strings.TrimSpace(line), ":")
+	}); len(frames) > 0 {
+		return frames
+	}
+	return extractFramesAfterHeader(lines, func(line string) bool {
+		return strings.TrimSpace(line) == "runtime stack:"
+	})
+}
+
+func extractFramesAfterHeader(lines []string, isHeader func(string) bool) []CrashFrame {
 	idx := -1
 	for i, line := range lines {
-		if strings.HasPrefix(line, "goroutine ") && strings.HasSuffix(strings.TrimSpace(line), ":") {
+		if isHeader(line) {
 			idx = i + 1
 			break
 		}
@@ -491,15 +507,15 @@ func extractFirstGoroutineFrames(lines []string) []CrashFrame {
 		if strings.TrimSpace(line) == "" {
 			break
 		}
-		if strings.HasPrefix(line, "created by ") {
+		if strings.HasPrefix(line, "created by ") || strings.HasPrefix(line, "goroutine ") {
 			break
 		}
 		if strings.HasPrefix(line, "\t") || strings.HasPrefix(line, " ") {
 			continue
 		}
 		fnName := stripFuncArgs(strings.TrimSpace(line))
-		if i+1 >= len(lines) {
-			break
+		if i+1 >= len(lines) || !strings.HasPrefix(lines[i+1], "\t") {
+			continue
 		}
 		locLine := strings.TrimSpace(lines[i+1])
 		i++

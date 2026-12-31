@@ -34,6 +34,11 @@ const (
 	docFeatAnnotation
 )
 
+type spaceDocCountCache struct {
+	count int
+	at    time.Time
+}
+
 type telemetryState struct {
 	rec             *telemetry.Recorder
 	crashSession    *telemetry.CrashSession
@@ -48,6 +53,7 @@ type telemetryState struct {
 	flushing        bool
 	async           bool
 	seenDocFeatures map[string]uint8
+	spaceDocCounts  map[string]spaceDocCountCache
 	cancelTimer     func()
 	testOpts        func(*telemetry.Options)
 }
@@ -298,9 +304,67 @@ func (a *App) telemetryInspectSavedDoc(d *document) {
 	}
 }
 
+func countTreeFiles(nodes []*vault.Node) int {
+	n := 0
+	for _, node := range nodes {
+		if node == nil {
+			continue
+		}
+		if node.Dir {
+			n += countTreeFiles(node.Children)
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+func (a *App) telemetrySpaceDocCount(sp *space.Space, indexed map[string]int, hasIndex bool, now time.Time) int {
+	if sp == nil || sp.IsExternal() {
+		return 0
+	}
+	if sp.ID == a.treeFor {
+		return len(a.docs)
+	}
+	if pt, ok := a.pageTrees[sp.ID]; ok && pt.err == nil {
+		return countTreeFiles(pt.nodes)
+	}
+	if hasIndex {
+		return indexed[sp.ID]
+	}
+	if a.telemetry.spaceDocCounts != nil {
+		if cached, ok := a.telemetry.spaceDocCounts[sp.ID]; ok && now.Sub(cached.at) < telemetryTickInterval {
+			return cached.count
+		}
+	}
+	nodes, err := readTree(sp)
+	count := 0
+	if err == nil {
+		count = countTreeFiles(nodes)
+	}
+	if a.telemetry.spaceDocCounts == nil {
+		a.telemetry.spaceDocCounts = make(map[string]spaceDocCountCache)
+	}
+	a.telemetry.spaceDocCounts[sp.ID] = spaceDocCountCache{count: count, at: now}
+	return count
+}
+
 func (a *App) refreshTelemetrySnapshot() {
 	if a == nil || a.telemetry.rec == nil {
 		return
+	}
+	var indexed map[string]int
+	hasIndex := a.search.index != nil && a.search.index.Len() > 0
+	if hasIndex {
+		indexed = make(map[string]int)
+		a.search.index.Paths(func(spaceID, _ string) bool {
+			indexed[spaceID]++
+			return true
+		})
+	}
+	now := a.now
+	if now.IsZero() {
+		now = time.Now()
 	}
 	spacesCount := 0
 	maxDocs := 0
@@ -310,10 +374,8 @@ func (a *App) refreshTelemetrySnapshot() {
 				continue
 			}
 			spacesCount++
-			if sp.ID == a.treeFor {
-				if len(a.docs) > maxDocs {
-					maxDocs = len(a.docs)
-				}
+			if n := a.telemetrySpaceDocCount(sp, indexed, hasIndex, now); n > maxDocs {
+				maxDocs = n
 			}
 		}
 	}
