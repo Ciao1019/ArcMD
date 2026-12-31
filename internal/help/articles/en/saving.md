@@ -6,7 +6,7 @@ Check the toolbar lock. If you locked the note, click the lock to unlock it. The
 
 ## Autosave is off or a save failed
 
-Check autosave under Settings → General → Writing, or use Save Now in the command bar. If saving fails, copy unsaved text somewhere safe first. Check free disk space, folder write access and any external drive connection before closing the window.
+Press ⌘S or choose Save Now in the command bar. Check autosave under Settings → General → Writing. If saving fails, copy unsaved text somewhere safe first. Check free disk space, folder write access and any external drive connection before closing the window.
 
 ## Another app changed the file
 

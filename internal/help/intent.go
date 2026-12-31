@@ -14,17 +14,17 @@ func AnswerLanguage(question, fallback string) string {
 		return lang
 	}
 	if strings.IndexFunc(q, func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 {
-		if strings.ContainsAny(q, "麼這裡嗎為讓誤刪檔筆記體鍵匯還儲雲開關啟顯圖標無寫連線報錯應該轉換詢問頁與復顏學機終貼純碼縮歷裝選擇設務辦專閱讀尋敗衝處檢視誌傳載軟範間狀編輯號") {
+		if strings.ContainsAny(q, "麼這裡嗎為讓誤刪檔筆記體鍵匯還儲雲開關啟顯圖標無變聯絡種帳註夾資寫連線報錯應該轉換詢問頁與復顏學機終貼純碼縮歷裝選擇設務辦專閱讀尋敗衝處檢視誌傳載軟範間狀編輯號") {
 			return "zh-Hant"
 		}
-		if fallback == "zh-Hant" && !strings.ContainsAny(q, "么这吗误删档笔记体键导储云开关启显图标无写连线报错应该转换询问页与复颜学机终贴纯码缩历装选择设务办专阅读寻败冲处检视志传载软件间状编辑号") {
+		if fallback == "zh-Hant" && !strings.ContainsAny(q, "么这吗误删档笔记体键导储云开关启显图标无变联络种账注夹资写连线报错应该转换询问页与复颜学机终贴纯码缩历装选择设务办专阅读寻败冲处检视志传载软件间状编辑号") {
 			return fallback
 		}
 		return "zh-Hans"
 	}
 	if anyTerm(q, "how", "why", "where", "what", "can", "does", "recover", "restore", "please", "deleted", "enable", "install",
 		"change", "show", "troubleshoot", "failed", "missing", "broken", "settings", "shortcuts", "working", "crashed",
-		"stuck") || len(strings.Fields(q)) >= 3 {
+		"stuck", "get started", "disappeared", "cannot", "lost") || len(strings.Fields(q)) >= 3 {
 		return "en"
 	}
 	return fallback
@@ -49,21 +49,26 @@ func override(text string) (string, bool, bool) {
 func isGettingStarted(q string) bool {
 	q = strings.Trim(q, " ？?!！。.，,")
 	q = strings.TrimSpace(q)
+	for _, suffix := range []string{"教教我", "教我一下"} {
+		q = strings.TrimRight(strings.TrimSuffix(q, suffix), " ，,")
+	}
 	for _, prefix := range []string{"请问", "請問", "请教一下", "please "} {
 		q = strings.TrimLeft(strings.TrimPrefix(q, prefix), " ，,")
 	}
 	if q == "arcmd" || q == "what is arcmd" || q == "what is this app" || q == "arcmd 是什么" || q == "arcmd是什么" || q == "arcmd 是什麼" || q == "arcmd是什麼" {
 		return true
 	}
-	for _, name := range []string{"arcmd", "这个软件", "这软件", "这个应用", "这个app", "这款软件", "這個軟體",
-		"這款軟體", "這個應用程式", "this software", "this application", "this app"} {
+	for _, name := range []string{"arcmd", "这个软件", "这软件", "这个系统", "这套系统", "本软件", "这个应用", "这个app", "这款软件", "這個軟體",
+		"這款軟體", "這個系統", "這個應用程式", "this software", "this system", "this application", "this app"} {
 		q = strings.TrimSpace(strings.ReplaceAll(q, name, ""))
 	}
 	switch q {
-	case "怎么用", "如何使用", "能做什么", "能做什麼", "可以做什么", "可以做什麼", "怎么上手",
+	case "怎么用", "如何使用", "我不会用", "我不會用", "不会用", "不會用", "可以干什么", "刚安装完",
+		"能做什么", "能做什麼", "可以做什么", "可以做什麼", "怎么上手",
 		"是干什么的", "怎么使用", "怎样使用", "怎麼用", "如何開始使用", "要怎麼開始使用",
 		"如何开始使用", "怎么开始使用", "怎麼開始使用", "怎麼使用", "怎樣使用", "how do i use", "how to use",
-		"how can i use", "getting started", "help", "帮助", "說明", "新手教程", "有什么功能", "有哪些功能",
+		"how can i use", "get started", "getting started", "how do i get started", "how can i get started", "how to get started",
+		"help", "帮助", "說明", "新手教程", "有什么功能", "有哪些功能",
 		"有哪些功能可以用", "有什麼功能", "what can i do with":
 		return true
 	}
@@ -82,7 +87,10 @@ func anyTerm(s string, parts ...string) bool {
 // Questions that explicitly ask for evidence in notes, or request a change,
 // stay in the ordinary conversation even if they mention a product feature.
 func asksAboutNotes(q string) bool {
-	if containsAny(q, "我的待办", "我的待辦", "我的任务", "我的任務", "今天的待办", "今天的待辦",
+	if containsAny(q, "我的待办", "我的待辦", "我的任务", "我的任務") && !containsAny(q, "怎么", "如何", "怎麼") {
+		return true
+	}
+	if containsAny(q, "今天的待办", "今天的待辦",
 		"今天的任务", "我还有哪些", "我還有哪些", "我有哪些", "哪些文档", "哪些笔记", "哪篇文档",
 		"哪篇笔记", "哪些文件", "哪些筆記", "哪篇文件", "哪篇筆記", "提到", "说了什么", "写了什么",
 		"寫了什麼", "我的笔记里", "我的文档里", "这篇文档里", "笔记里说", "笔记中说", "我的空间里",
@@ -91,23 +99,28 @@ func asksAboutNotes(q string) bool {
 		"翻譯這", "帮我写", "帮我把", "给我写", "幫我寫", "幫我把", "給我寫", "帮我创建", "帮我新建",
 		"帮我删除", "帮我导出", "帮我恢复", "帮我打开", "帮我修改", "帮我生成", "帮我整理", "帮我查找",
 		"帮我搜索", "幫我新增", "幫我匯出", "请把", "请将", "请在", "請把", "請將", "請在", "替我", "列出",
-		"找出") {
+		"查一下文档", "从笔记里", "看看我的", "查一下笔记", "找出") {
+		return true
+	}
+	if anyTerm(q, "find my") && !anyTerm(q, "cannot find my", "can't find my", "couldn't find my") {
 		return true
 	}
 	return anyTerm(q, "my tasks", "my to do list", "my todos", "my open tasks", "my current tasks", "my checklist", "tasks today",
 		"tasks are due", "in my notes", "in my space", "in this space", "according to", "based on my", "my notes say", "my document say",
 		"my notes about", "in this document", "from the selected", "which notes", "which documents", "summarize", "rewrite", "summarise",
-		"find my", "list my", "show my", "mentions", "translate this")
+		"list my", "show my", "mentions", "translate this")
 }
 
 func isSymptom(q string) bool {
 	return containsAny(q, "无法", "不了", "没有反应", "没效果", "不生效", "没法", "一直转圈", "不能",
-		"打不开", "没有设置", "不显示", "不见", "出错", "丢了", "丢失", "没了", "误删", "删了", "删掉",
+		"打不开", "找不到", "不出来", "看不到", "白屏", "黑屏", "没回", "消失了",
+		"没有设置", "不显示", "不见", "出错", "丢了", "丢失", "没了", "误删", "删了", "删掉",
 		"加载失败", "报错", "不起作用", "失败", "连不上", "坏了", "卡住", "空白", "闪退", "崩溃", "卡死",
 		"无响应", "閃退", "當機", "没反应", "没回复", "没响应", "失效", "超时", "被覆盖", "不工作",
 		"不同步", "同步不上", "無法", "打不開", "沒有設定", "不顯示", "不見", "出錯", "遺失", "誤刪",
 		"刪了", "刪掉", "失敗", "連不上", "沒有回應", "逾時") ||
-		anyTerm(q, "missing", "not working", "not showing", "doesn't work", "isn't working", "can't", "cannot", "failed", "failure",
+		anyTerm(q, "missing", "no response", "disappeared", "lost a", "not working", "not responding", "aren't syncing", "not syncing",
+			"not showing", "doesn't work", "isn't working", "can't", "cannot", "failed", "failure",
 			"error", "won't", "deleted by accident", "accidentally deleted", "lost my", "crash", "crashes", "crashing", "frozen",
 			"timed out", "timeout", "unable to")
 }
@@ -154,16 +167,17 @@ func Question(text, previous string) (query string, only bool) {
 	if body, manual, ok := override(text); ok {
 		return body, manual
 	}
-	q := normalize(limited(text))
+	q := queryTerms(limited(text))
 	if q == "" || asksAboutNotes(q) {
 		return text, false
 	}
-	how := containsAny(q, "怎么", "怎样", "如何", "哪里", "哪儿", "在哪", "哪裡", "為何", "為什麼", "为什么",
+	how := containsAny(q, "怎么", "怎样", "如何", "为啥", "需要什么", "需要什麼", "有什么办法", "有什麼辦法",
+		"是否需要", "哪里", "哪儿", "在哪", "哪裡", "為何", "為什麼", "为什么",
 		"为何", "怎麼", "怎樣", "能不能", "支持吗", "支援嗎", "能否", "可以吗", "可以嗎", "有什么区别",
 		"有何不同", "教我", "应该检查", "應該檢查", "是什么", "是什麼", "会不会", "會不會", "开关在哪",
 		"用法", "教程", "教學") ||
 		strings.HasSuffix(strings.TrimRight(q, "?？"), "吗") || strings.HasSuffix(strings.TrimRight(q, "?？"), "嗎") ||
-		anyTerm(q, "how", "where", "why", "can i", "does arcmd", "does it", "what is", "what's the", "what are", "what does", "is there",
+		anyTerm(q, "how", "where", "why", "can i", "does arcmd", "does it", "what is", "what's the", "what version", "what are", "what does", "is there", "do i need",
 			"can arcmd", "tutorial", "guide")
 	if !how && (containsAny(q, "帮我", "幫我", "整理一下", "创建一个", "新建一个", "写一",
 		"寫一") || anyTerm(q, "create a", "export this", "export my", "make a", "show me", "open my")) {
@@ -203,11 +217,11 @@ func Question(text, previous string) (query string, only bool) {
 	}
 	if containsAny(q, "误删", "誤刪", "最近删除", "最近刪除", "新手教程", "新手教學", "使用指南",
 		"帮助中心", "离线帮助", "離線說明", "你能干嘛", "你能做什么", "你可以做什么", "你能做什麼",
-		"你可以做什麼", "說明中心", "反馈问题", "故障排查", "设置在哪里", "設定在哪裡", "本机诊断",
+		"你可以做什麼", "說明中心", "反馈问题", "故障排查", "设置在哪里", "設定在哪裡", "本机诊断", "没有api", "没有 api", "沒有api", "沒有 api",
 		"回報問題", "圖片不顯示", "图片裂了", "破圖", "忘记保存", "无法保存", "無法儲存", "快捷键",
 		"快速鍵") || anyTerm(q, "keyboard shortcut", "restore deleted", "recover deleted", "what can you do",
-		"what can the assistant do") {
+		"what can the assistant do", "who are you", "don't have a model", "don't have an api key") {
 		return text, true
 	}
-	return text, (how || symptom) && hasFeature(q)
+	return text, (how || symptom) && (hasFeature(q) || troubleTopic(q) != "")
 }

@@ -6,8 +6,8 @@ A regular space is a local folder. New notes are Markdown files by default. Chec
 
 ## Create a space or use an existing folder
 
-Click + at the bottom of the sidebar, name the space and confirm its folder. If your Markdown files are already organized, choose Open Folder as Space in the command bar to use that folder in place. Switch spaces using the icons along the bottom.
+Click + at the bottom of the sidebar, name the space and confirm its folder. If your Markdown files are already organized, choose Open Folder as Space in the command bar to use that folder in place. Switch spaces using the icons along the bottom. Use Rename Space… in the command bar to change the name.
 
 ## Remove spaces or open external files
 
-Removing a space unregisters it without deleting the folder. You can open that folder as a space again. Edits to individual external files are saved to the original file. Open the folder as a regular space to manage it permanently.
+Removing a space in Settings → Spaces unregisters it and keeps the original folder. You can open that folder as a space again. To open a single local file, choose Open File… in the command bar. Edits are saved to the original file. Open the folder as a regular space to manage it permanently.

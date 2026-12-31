@@ -173,6 +173,46 @@ func TestHelpDiagnosticsStayLocal(t *testing.T) {
 		t.Errorf("check touched a model or workspace: %q", checks)
 	}
 }
+func TestHelpInstructionsStayReadOnly(t *testing.T) {
+	for _, tc := range []struct{ question, path, action string }{
+		{"如何删除一篇笔记？", "/files#L11-L13", "打开最近删除"},
+		{"Git 登录失败了", "/accounts#L11-L13", "检查本机状态"},
+	} {
+		t.Run(tc.question, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			a.qa.secrets = memSecrets{}
+			d := a.doc
+			a.toggleQA()
+			settle(tt)
+			tt.Type(tc.question)
+			settle(tt)
+			if !tt.HasText("本次只查帮助，不附带笔记") {
+				t.Fatal("missing help scope before sending")
+			}
+			tt.Key(0, ui.KeyEnter)
+			settle(tt)
+			s := a.qaSession(a.state.ActiveSpace().ID)
+			if len(s.turns) != 1 || !s.turns[0].localHelp || !strings.Contains(s.turns[0].answer, tc.path) || !tt.HasText(tc.action) {
+				t.Fatalf("missing offline passage or action: %q", tt.Texts())
+			}
+			if a.doc != d || len(s.history) != 0 || len(a.qa.spaces) != 0 || len(s.turns[0].steps) != 0 || a.qa.help.open || a.library.open {
+				t.Fatal("asking for instructions touched the workspace or opened a destination")
+			}
+			if err := tt.Click(tc.action); err != nil {
+				t.Fatal(err)
+			}
+			settle(tt)
+			if tc.action == "打开最近删除" {
+				if !a.library.open || a.library.page != libTrash || a.doc != d {
+					t.Fatal("expected only the recently deleted list")
+				}
+			} else if !a.qa.help.open || !a.qa.help.checks || !tt.HasText("复制排查信息") {
+				t.Fatal("diagnostics action did not open local checks")
+			}
+		})
+	}
+}
+
 func TestHelpOfflineFollowUps(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.qa.secrets = memSecrets{}
@@ -213,7 +253,7 @@ func TestHelpCommandsAreAvailable(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLanguage(prev) })
 	for _, lang := range i18n.Languages {
 		i18n.SetLanguage(lang)
-		for _, id := range []string{"replace", "comments", "knowledge", "reading", "import", "daily", "projects", "database", "whiteboard", "export", "source", "metadata", "diagrams", "editing", "code", "tasks", "tables", "links"} {
+		for _, id := range []string{"replace", "comments", "knowledge", "reading", "files", "import", "daily", "projects", "database", "whiteboard", "export", "source", "metadata", "diagrams", "editing", "code", "tasks", "tables", "links"} {
 			query := a.helpCommandQuery(id)
 			if query == "" {
 				t.Errorf("no command attached for %s %s", lang, id)

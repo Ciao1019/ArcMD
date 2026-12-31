@@ -57,6 +57,12 @@ func TestOfflineAnswerUsesOneValidPassage(t *testing.T) {
 		line        int
 	}{
 		{"误删的笔记怎么恢复？", "zh-Hans/recovery", 3},
+		{"怎么删除一篇笔记？", "zh-Hans/files", 11},
+		{"如何建立資料夾？", "zh-Hant/files", 3},
+		{"如何變更字型？", "zh-Hant/appearance", 7},
+		{"Git 登录失败了", "zh-Hans/accounts", 11},
+		{"Why can't I sign in?", "en/accounts", 7},
+		{"How do I create my first note?", "en/start", 3},
 		{"怎么修改快捷键？", "zh-Hans/navigation", 7},
 		{"怎麼恢復誤刪的筆記？", "zh-Hant/recovery", 3},
 		{"How do I recover a deleted note?", "en/recovery", 3},

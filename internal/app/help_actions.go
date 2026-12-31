@@ -41,6 +41,8 @@ func (a *App) helpButtons(article *help.Article) {
 		}
 	}
 	switch article.ID {
+	case "files":
+		add("trash", "打开最近删除", a.openTrash)
 	case "recovery":
 		add("trash", "打开最近删除", a.openTrash)
 		versions()
@@ -51,7 +53,7 @@ func (a *App) helpButtons(article *help.Article) {
 	case "saving":
 		settings(tabGeneral, "通用设置")
 		versions()
-	case "model", "model-errors", "assistant", "acp", "capabilities":
+	case "model", "model-errors", "assistant", "acp", "capabilities", "accounts":
 		settings(tabAI, "AI 问答设置")
 	case "plugins":
 		add("plugins", "打开插件", a.openPlugins)
@@ -114,6 +116,8 @@ func (a *App) helpCommandQuery(id string) string {
 	}
 	if !sp.IsExternal() {
 		switch id {
+		case "files":
+			return i18n.T("新建文件夹")
 		case "import":
 			return i18n.T("导入")
 		case "daily":
@@ -187,7 +191,7 @@ func (a *App) qaHelpActions(turn *qaTurn) {
 				a.helpButtons(article)
 			}
 			// The standalone reader already offers checks in its header.
-			if article == nil || article.ID == "model-errors" || article.ID == "acp" || article.ID == "install" || article.ID == "support" {
+			if article == nil || offersHelpChecks(article.ID) {
 				a.button("qa-checks", i18n.T("检查本机状态"), sbtnSecondary, false).OnClick(a.openHelpChecks)
 			}
 			label := i18n.T("查看帮助原文")
@@ -209,6 +213,14 @@ func (a *App) qaHelpActions(turn *qaTurn) {
 			})
 		})
 	})
+}
+
+func offersHelpChecks(id string) bool {
+	switch id {
+	case "model-errors", "acp", "accounts", "install", "support":
+		return true
+	}
+	return false
 }
 
 type helpCheck struct {
