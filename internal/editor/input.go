@@ -977,6 +977,13 @@ handleTableCellPassedThrough:
 	case "clear-format":
 		e.ClearFormatting()
 		return true
+	case "code-block":
+		if e.ReadOnly {
+			e.refused = true
+			return true
+		}
+		e.InsertCodeBlock()
+		return true
 	case "copy-plain":
 		return e.command("copyPlain", read, write)
 	case "newline":

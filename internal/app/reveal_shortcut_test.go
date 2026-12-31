@@ -321,7 +321,7 @@ func TestRevealShortcutSidebarFolderAndFavoriteFocus(t *testing.T) {
 	settle(tt)
 
 	// Rebinding "reveal" takes effect immediately on focused sidebar rows too.
-	custom := editor.Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyK}
+	custom := editor.Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyJ}
 	if !a.rebind("reveal", &custom) {
 		t.Fatal("rebind reveal refused")
 	}
@@ -336,7 +336,7 @@ func TestRevealShortcutSidebarFolderAndFavoriteFocus(t *testing.T) {
 	if len(revealedFiles) != 0 {
 		t.Fatalf("old key still revealed sidebar folder after rebind: %v", revealedFiles)
 	}
-	tt.Key(ui.Cmd|ui.Shift, ui.KeyK)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyJ)
 	settle(tt)
 	if !slices.Equal(revealedFiles, []string{wantJournal}) {
 		t.Fatalf("rebound key did not reveal sidebar folder: %v; want [%q]", revealedFiles, wantJournal)
@@ -419,15 +419,15 @@ func TestRevealShortcutDetachedWindowAndSettingsRebind(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	tt.Key(ui.Cmd|ui.Shift, ui.KeyK)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyJ)
 	tt.Frame()
-	wantLabel := (editor.Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyK}).Label()
+	wantLabel := (editor.Combo{Mods: ui.Cmd | ui.Shift, Key: ui.KeyJ}).Label()
 	if got := a.keyLabel("reveal"); got != wantLabel {
 		t.Fatalf("recorded reveal shortcut = %q; want %q", got, wantLabel)
 	}
 	b, err := New(a.cfg)
-	if err != nil || b.prefs.Keys["reveal"] != "Cmd+Shift+K" {
-		t.Fatalf("persisted reveal shortcut = %q, err=%v; want Cmd+Shift+K", b.prefs.Keys["reveal"], err)
+	if err != nil || b.prefs.Keys["reveal"] != "Cmd+Shift+J" {
+		t.Fatalf("persisted reveal shortcut = %q, err=%v; want Cmd+Shift+J", b.prefs.Keys["reveal"], err)
 	}
 
 	// Unbinding disables the shortcut cleanly.
@@ -438,7 +438,7 @@ func TestRevealShortcutDetachedWindowAndSettingsRebind(t *testing.T) {
 	}
 	settle(tt)
 	revealedFiles = nil
-	tt.Key(ui.Cmd|ui.Shift, ui.KeyK)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyJ)
 	tt.Key(ui.Cmd|ui.Alt, ui.KeyR)
 	settle(tt)
 	if len(revealedFiles) != 0 {

@@ -1491,8 +1491,8 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("插入表格"), "", after(func() { ed.Engine.Insert(model.Table(3, 3)) }))
 	cmd(i18n.T("插入双栏"), "", after(func() { ed.Engine.Insert(model.Columns()) }))
 	cmd(i18n.T("插入折叠块"), "", after(func() { ed.InsertToggle() }))
-	for _, item := range []struct{ name, kind string }{{i18n.T("插入代码块"), "code"}, {i18n.T("插入高亮块"), "callout"}, {i18n.T("插入分隔线"), "rule"}} {
-		cmd(item.name, "", after(func() {
+	for _, item := range []struct{ name, kind, key string }{{i18n.T("插入代码块"), "code", a.keyLabel("code-block")}, {i18n.T("插入高亮块"), "callout", ""}, {i18n.T("插入分隔线"), "rule", ""}} {
+		cmd(item.name, item.key, after(func() {
 			if item.kind != "rule" && (ed.Anchor != ed.Caret || len(ed.BlockSelection()) > 0) {
 				ed.SetBlockKind(item.kind, 0)
 				return

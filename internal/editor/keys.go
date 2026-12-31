@@ -43,6 +43,8 @@ var defaultBindings = map[string]Combo{
 	"heading-4":      {ui.Cmd | ui.Alt, ui.Key4},
 	"heading-5":      {ui.Cmd | ui.Alt, ui.Key5},
 	"heading-6":      {ui.Cmd | ui.Alt, ui.Key6},
+	// Typora's key on Windows and Linux. Its ⌥⌘C on macOS adds a comment here.
+	"code-block": {ui.Cmd | ui.Shift, ui.KeyK},
 }
 
 // DefaultBindings are the editor's commands that can be rebound, and their

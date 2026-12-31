@@ -37,7 +37,12 @@ func (e *Editor) InsertCodeBlock() {
 		e.SetBlockKind("code", 0)
 		return
 	}
-	e.slashOpen = false
+	if e.slashOpen {
+		// The "/" menu shows this command's key. Pressing it there picks the
+		// menu's item, so the typed "/" does not stay behind as text.
+		e.insertItem(insertion{kind: "code"})
+		return
+	}
 	leaf := e.Engine.LeafAt(e.Caret)
 	if leaf.Block.Kind == "paragraph" && leaf.Block.Text() == "" {
 		e.Engine.Edit(func() {
