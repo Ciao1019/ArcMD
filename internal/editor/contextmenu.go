@@ -405,11 +405,9 @@ func GlassSubmenuItem[M interface{ Submenu(string, func(M)) I }, I contentItem[I
 	return m.Submenu(label, build).Content(glassMenuItemContent(icon, s.Color{}, label, true, false, false))
 }
 
-// GlassLiveSubmenuItem follows changes made in sibling panels while the
-// parent remains open. Read the choices afresh each time this panel opens.
-func GlassLiveSubmenuItem(m *PopupMenu, icon *ui.SVG, label func() string, build func(*PopupMenu)) *PopupItem {
-	it := m.Item(label())
-	it.liveLabel = label
+// GlassLazySubmenuItem reads choices afresh each time the submenu opens.
+func GlassLazySubmenuItem(m *PopupMenu, icon *ui.SVG, label string, build func(*PopupMenu)) *PopupItem {
+	it := m.Item(label)
 	it.sub = func() *PopupMenu {
 		sub := &PopupMenu{}
 		build(sub)

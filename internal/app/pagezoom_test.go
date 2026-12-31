@@ -650,8 +650,8 @@ func TestToolbarOverflowPageZoomFollowsDisplayMenu(t *testing.T) {
 		resetDisabled bool
 		screenshot    string
 	}{
-		{1.25, "重置为 100%", "页面缩放：100%", true, "toolbar-overflow-zoom-reset.png"},
-		{1, "缩小页面", "页面缩放：90%", false, "toolbar-overflow-zoom-out.png"},
+		{1.25, "重置为 100%", "100%", true, "toolbar-overflow-zoom-reset.png"},
+		{1, "缩小页面", "90%", false, "toolbar-overflow-zoom-out.png"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
 			a, tt := titleBarTestApp(t, "folded-classic", 640, ui.TitleBar{Height: 46, Left: 78})
@@ -665,7 +665,10 @@ func TestToolbarOverflowPageZoomFollowsDisplayMenu(t *testing.T) {
 			}
 			tt.Key(0, ui.KeyLeft)
 			settle(tt)
-			clickToolbarPicker(t, tt, tc.label)
+			if zoom, ok := tt.AccessNamed("页面缩放"); !ok || zoom.Description != tc.label || !tt.HasText(tc.label) {
+				t.Fatalf("wrong zoom status: %v, want %s", zoom.Description, tc.label)
+			}
+			clickToolbarPicker(t, tt, "页面缩放")
 			if reset, ok := tt.AccessNamed("重置为 100%"); !ok || reset.Disabled != tc.resetDisabled {
 				t.Fatalf("want reset disabled=%v at %s: %v", tc.resetDisabled, tc.label, uitest.Menu(tt))
 			}

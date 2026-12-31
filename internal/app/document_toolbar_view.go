@@ -170,6 +170,9 @@ func (a *App) toolbarOverflow(d *document, layout toolbarLayout, state documentT
 		}
 		more := a.iconMenuButton("quick-overflow", iconChevronsRight, label, label, false, func(m *editor.PopupMenu) {
 			m.KeepSubmenusInWindow()
+			m.Controls(func(_ *ui.MenuParts, panel ui.Element, _ *editor.GlassMenuPanel) {
+				panel.Style(s.MinWidth(min(278, ui.Current().Size().Get().Width-8)))
+			})
 			for _, id := range layout.overflow {
 				a.toolbarMenuItem(m, d, id)
 			}
@@ -185,7 +188,17 @@ func (a *App) toolbarOverflow(d *document, layout toolbarLayout, state documentT
 			lines := []string{label}
 			for _, id := range layout.overflow {
 				if state.conflict(id) {
-					lines = append(lines, a.toolbarPanelLabel(id))
+					name := i18n.T("版本控制")
+					if id == toolbarCloud {
+						name = i18n.T("变更")
+					}
+					status, _ := a.toolbarPanelStatus(id)
+					// A failed or busy operation can coexist with a pending merge.
+					// The dot still needs to explain why it remains visible.
+					if id == prefs.ToolbarGit && a.gitPanelConflictCount() == 0 && (a.gitPanel.failed != nil || a.gitBadge().kind == gitBadgeBusy) {
+						status += "\n" + i18n.T("合并待完成")
+					}
+					lines = append(lines, fmt.Sprintf(i18n.T("%s：%s"), name, status))
 				}
 			}
 			return strings.Join(lines, "\n")
@@ -195,14 +208,45 @@ func (a *App) toolbarOverflow(d *document, layout toolbarLayout, state documentT
 	})
 }
 
-func (a *App) toolbarPanelLabel(id string) string {
+// Conflicts in the Changes panel can come from disk or cloud sync.
+// Keep them visible even if another sync is in progress.
+func (a *App) toolbarPanelStatus(id string) (string, bool) {
 	if id == toolbarCloud {
 		if n := len(a.cloudConflicts()); n > 0 {
-			return i18n.T("变更") + " · " + gitPlural("%d 个文件有冲突", n)
+			return gitPlural("%d 项冲突", n), true
 		}
-		return a.cloudToolbarTooltip()
+		switch a.cloudBadge().kind {
+		case gitBadgeBusy:
+			return i18n.T("正在同步"), false
+		case gitBadgeFailed:
+			return i18n.T("同步失败"), true
+		}
+		return "", false
 	}
-	return a.gitToolbarTooltip()
+	switch b := a.gitBadge(); b.kind {
+	case gitBadgeConflicts:
+		return gitPlural("%d 项冲突", b.count), true
+	case gitBadgeBusy:
+		if a.gitPanel.busy == gitPushing {
+			return i18n.T("正在推送…"), false
+		}
+		return i18n.T("正在拉取…"), false
+	case gitBadgeFailed:
+		if f := a.gitPanel.failed; f != nil {
+			switch f.kind {
+			case gitPulling:
+				return i18n.T("拉取失败"), true
+			case gitPushing:
+				return i18n.T("推送失败"), true
+			default:
+				return i18n.T("合并还没有提交"), true
+			}
+		}
+		return i18n.T("合并待完成"), true
+	case gitBadgeChanges:
+		return gitPlural("%d 项改动", b.count), false
+	}
+	return "", false
 }
 
 func (a *App) toolbarMenuItem(m *editor.PopupMenu, d *document, id string) {
@@ -212,37 +256,45 @@ func (a *App) toolbarMenuItem(m *editor.PopupMenu, d *document, id string) {
 	case prefs.ToolbarFormat:
 		submenuItem(m, editor.FormatIcon(), i18n.T("格式"), d.ed.FormatMenu()).Disabled(d.locked())
 	case prefs.ToolbarReadOnly:
-		label := i18n.T("编辑中，点击设为只读")
+		label := i18n.T("设为只读")
 		if d.locked() {
-			label = i18n.T("只读，点击恢复编辑")
+			label = i18n.T("恢复编辑")
 		}
-		menuCheckItem(m, iconLock, label, d.locked()).OnClick(func() { a.setDocumentReadOnly(d, !d.locked()) })
+		menuItem(m, iconLock, label).OnClick(func() { a.setDocumentReadOnly(d, !d.locked()) })
 	case prefs.ToolbarPageDisplay:
 		submenuItem(m, iconProportions, i18n.T("页面显示"), a.pageDisplayMenu(d))
 	case prefs.ToolbarPageWidth:
-		editor.GlassLiveSubmenuItem(m, iconUnfoldHorizontal, func() string { return i18n.T("页面宽度") }, a.pageWidthMenu)
+		editor.GlassLazySubmenuItem(m, iconUnfoldHorizontal, i18n.T("页面宽度"), a.pageWidthMenu)
 	case prefs.ToolbarPageZoom:
-		editor.GlassLiveSubmenuItem(m, iconZoomIn, func() string {
+		editor.GlassLazySubmenuItem(m, iconZoomIn, i18n.T("页面缩放"), func(sub *editor.PopupMenu) { a.pageZoomMenuFor(d, sub) }).Disabled(!a.canZoomPage(d)).Status(func() (string, bool) {
 			a.watchModel()
-			return fmt.Sprintf(i18n.T("页面缩放：%d%%"), pageZoomPercent(a.pageZoomFor(d)))
-		}, func(sub *editor.PopupMenu) { a.pageZoomMenuFor(d, sub) }).Disabled(!a.canZoomPage(d))
-	case prefs.ToolbarGit:
-		sp := a.state.ActiveSpace()
-		menuCheckItem(m, iconGitBranch, a.toolbarPanelLabel(id), a.gitPanel.open).Disabled(sp == nil || sp.IsExternal()).OnClick(a.toggleGitPanel)
-	case toolbarCloud:
-		menuCheckItem(m, iconCloud, a.toolbarPanelLabel(id), a.cloud.open).OnClick(a.toggleCloudPanel)
-	case prefs.ToolbarQA:
-		a.menuKey(menuCheckItem(m, iconAsk, i18n.T("问答"), a.qa.open), "ask").OnClick(a.toggleQA)
-	case prefs.ToolbarComments:
-		label := i18n.T("批注")
-		if n, _ := a.commentCounts(d); n > 0 {
-			if n > 99 {
-				label += " · 99+"
-			} else {
-				label += fmt.Sprintf(" · %d", n)
-			}
+			return fmt.Sprintf("%d%%", pageZoomPercent(a.pageZoomFor(d))), false
+		})
+	case prefs.ToolbarGit, toolbarCloud:
+		var item *editor.PopupItem
+		if id == toolbarCloud {
+			item = menuItem(m, iconCloud, i18n.T("变更")).PanelOpen(a.cloud.open).OnClick(a.toggleCloudPanel)
+		} else {
+			sp := a.state.ActiveSpace()
+			item = menuItem(m, iconGitBranch, i18n.T("版本控制")).PanelOpen(a.gitPanel.open)
+			a.menuKey(item, "git").Disabled(sp == nil || sp.IsExternal()).OnClick(a.toggleGitPanel)
 		}
-		a.menuKey(menuCheckItem(m, iconMessageSquareText, label, d.commentsOpen), "comments").OnClick(a.toggleCommentsPanel)
+		item.Status(func() (string, bool) { a.watchModel(); return a.toolbarPanelStatus(id) })
+	case prefs.ToolbarQA:
+		a.menuKey(menuItem(m, iconAsk, i18n.T("问答")).PanelOpen(a.qa.open), "ask").OnClick(a.toggleQA)
+	case prefs.ToolbarComments:
+		item := menuItem(m, iconMessageSquareText, i18n.T("批注")).PanelOpen(d.commentsOpen)
+		a.menuKey(item, "comments").Status(func() (string, bool) {
+			a.watchModel()
+			n, _ := a.commentCounts(d)
+			if n > 99 {
+				return "99+", false
+			}
+			if n > 0 {
+				return fmt.Sprint(n), false
+			}
+			return "", false
+		}).OnClick(a.toggleCommentsPanel)
 	default:
 		def := toolbarPreviewDef(id)
 		disabled := a.writingToolDisabled(d, id)
@@ -250,7 +302,14 @@ func (a *App) toolbarMenuItem(m *editor.PopupMenu, d *document, id string) {
 		if id == "source" && d.source {
 			label = i18n.T("返回富文本编辑")
 		}
-		item := menuCheckItem(m, def.icon, label, a.toolbarItemActive(d, id)).Disabled(disabled)
+		active := a.toolbarItemActive(d, id)
+		var item *editor.PopupItem
+		if id == prefs.ToolbarOutline {
+			item = menuItem(m, def.icon, label).PanelOpen(active)
+		} else {
+			item = menuCheckItem(m, def.icon, label, active)
+		}
+		item.Disabled(disabled)
 		if def.shortcut != "" {
 			item = a.menuKey(item, def.shortcut)
 		}

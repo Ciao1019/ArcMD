@@ -44,13 +44,13 @@ func (m *PopupMenu) Controls(build func(*ui.MenuParts, ui.Element, *GlassMenuPan
 type PopupItem struct {
 	label, subtitle, trailing            string
 	checked, disabled, danger, separator bool
-	checkable                            bool
+	checkable, hideCheck                 bool
 	mods                                 ui.Modifiers
 	key                                  ui.Key
 	click                                func()
 	content                              func(ui.MenuItemContent)
 	sub                                  func() *PopupMenu
-	liveLabel                            func() string
+	status                               func() (string, bool)
 }
 
 func (m *PopupMenu) Item(label string) *PopupItem {
@@ -72,6 +72,21 @@ func (it *PopupItem) Checked(v bool) *PopupItem    { it.checkable, it.checked = 
 func (it *PopupItem) Danger() *PopupItem           { it.danger = true; return it }
 func (it *PopupItem) Subtitle(v string) *PopupItem { it.subtitle = v; return it }
 func (it *PopupItem) Trailing(v string) *PopupItem { it.trailing = v; return it }
+
+// PanelOpen exposes the panel state to assistive technology without
+// placing a checkmark next to counts or sync status in a glass menu.
+func (it *PopupItem) PanelOpen(open bool) *PopupItem {
+	it.hideCheck = true
+	return it.Checked(open)
+}
+
+// Status shows live detail in place of the shortcut hint in a glass menu.
+// The second result marks an exceptional state, not a destructive command.
+func (it *PopupItem) Status(detail func() (string, bool)) *PopupItem {
+	it.status = detail
+	return it
+}
+
 func (it *PopupItem) Shortcut(mods ui.Modifiers, key ui.Key) *PopupItem {
 	it.mods, it.key = mods, key
 	return it
@@ -220,11 +235,7 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 				})
 			}
 		}
-		if it.liveLabel != nil {
-			row.Label(it.liveLabel)
-		} else {
-			row.Label(it.label)
-		}
+		row.Label(it.label)
 		row.Disabled(it.disabled).FocusRing(false).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.MinHeight(GlassMenuRowHeight), s.NoShrink(true), s.Padding(0, 10), s.Radius(rowRad), opts.Item)
 		if it.subtitle != "" || it.trailing != "" {
 			row.Description(strings.Trim(it.subtitle+"\n"+it.trailing, "\n"))
@@ -264,11 +275,18 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 				if it.trailing != "" {
 					ui.Text(it.trailing).Style(s.FontSize(11), s.TextColor(mut), s.When(highlighted.Get, s.TextColor(hiMut)))
 				}
-				if it.checked {
+				if it.checked && !it.hideCheck {
 					ui.Icon(iconCheck).Style(s.FontSize(13.5), s.NoShrink(true))
 				}
-				if it.key != 0 {
-					ui.Text(ui.ShortcutText(it.mods, it.key)).Style(s.FontSize(11), s.TextColor(mut), s.When(highlighted.Get, s.TextColor(hiMut)))
+				shortcut := func() {
+					if it.key != 0 {
+						ui.Text(ui.ShortcutText(it.mods, it.key)).Style(s.FontSize(11), s.TextColor(mut), s.When(highlighted.Get, s.TextColor(hiMut)))
+					}
+				}
+				if it.status == nil {
+					shortcut()
+				} else {
+					it.drawStatus(row, mut, pal.dangerInk, shortcut)
 				}
 				if it.sub != nil {
 					ui.Icon(iconChevronRight).Style(s.FontSize(13), s.TextColor(mut), s.When(highlighted.Get, s.TextColor(hiMut)))
@@ -276,4 +294,26 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 			})
 		})
 	}
+}
+
+// Keep the command label and accessibility shortcut stable when the
+// visible hint gives way to a count, progress message or failure.
+func (it *PopupItem) drawStatus(row ui.Element, muted, danger s.Color, shortcut func()) {
+	type detail struct {
+		text  string
+		alert bool
+	}
+	status := ui.NewMemo(func() detail {
+		text, alert := it.status()
+		return detail{text, alert}
+	})
+	row.Description(func() string { return status.Get().text })
+	ui.DynamicOn(status.Get, func(v detail) {
+		if v.text == "" {
+			shortcut()
+			return
+		}
+		ui.Text(v.text).Style(s.FontSize(12), s.SingleLine(true), s.NoShrink(true), s.TextColor(muted),
+			s.When(v.alert && !it.disabled, s.FontWeight(550), s.TextColor(danger)))
+	})
 }

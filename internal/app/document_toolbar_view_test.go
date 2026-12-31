@@ -91,14 +91,14 @@ func TestDocumentToolbarTemporaryActions(t *testing.T) {
 }
 
 func TestDocumentToolbarOverflowMenus(t *testing.T) {
-	for _, target := range []string{"格式", "版本控制", "变更", "只读，点击恢复编辑", "页面缩放"} {
+	for _, target := range []string{"格式", "版本控制", "变更", "恢复编辑", "页面缩放"} {
 		t.Run(target, func(t *testing.T) {
 			a, _ := newTestApp(t)
 			d := a.doc
 			a.setToolbarItems(prefs.DefaultDocumentToolbar())
 			d.conflict = true
 			a.gitPanel.snap.PendingMerge = &spacegit.PendingMerge{}
-			d.ed.SetReadOnly(target == "只读，点击恢复编辑")
+			d.ed.SetReadOnly(target == "恢复编辑")
 			a.setPageZoomFor(d, 1.25)
 			tt := ui.NewTester(func() { a.documentToolbar(d, func() float32 { return 30 }, false) }, 800, 700)
 			tt.Frame()
@@ -107,7 +107,7 @@ func TestDocumentToolbarOverflowMenus(t *testing.T) {
 			}
 			settle(tt)
 			menu := uitest.Menu(tt)
-			if !strings.Contains(strings.Join(menu, " "), "合并还没有完成") || !strings.Contains(strings.Join(menu, " "), "有冲突") {
+			if !tt.HasText("合并待完成") || !tt.HasText("1 项冲突") {
 				t.Fatalf("missing conflict states: %v", menu)
 			}
 			for _, label := range menu {
@@ -129,7 +129,7 @@ func TestDocumentToolbarOverflowMenus(t *testing.T) {
 						if !a.cloud.open {
 							t.Fatal("cloud panel did not open")
 						}
-					case "只读，点击恢复编辑":
+					case "恢复编辑":
 						if d.locked() {
 							t.Fatal("still locked")
 						}

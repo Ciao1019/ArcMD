@@ -4,6 +4,11 @@ package i18n
 // written in Taiwan, by their Simplified Chinese. A message missing
 // here shows in Simplified Chinese.
 var zhHant = map[string]string{
+	"设为只读":   "設為唯讀",
+	"恢复编辑":   "恢復編輯",
+	"%d 项冲突": "%d 項衝突",
+	"%d 项改动": "%d 項變更",
+	"合并待完成":  "合併待完成",
 	"从工具栏移除": "從工具列移除",
 	"%s：%s":  "%s：%s",
 	"分隔符":    "分隔符",

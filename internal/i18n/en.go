@@ -2,6 +2,11 @@ package i18n
 
 // en translates the interface's messages into English, by their Chinese.
 var en = map[string]string{
+	"设为只读":   "Make Read-Only",
+	"恢复编辑":   "Resume Editing",
+	"%d 项冲突": "%d conflicts",
+	"%d 项改动": "%d changes",
+	"合并待完成":  "Merge pending",
 	"从工具栏移除": "Remove from Toolbar",
 	"分隔符":    "Separator",
 	"点击工具添加或移除，拖动调整位置。回到文档后，可右键点击工具栏上的按钮将其移除。": "Click to add or remove. Drag to reorder. Right-click a document toolbar button to remove it.",

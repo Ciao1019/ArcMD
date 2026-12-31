@@ -63,8 +63,8 @@ func TestToolbarOverflowConflictDescription(t *testing.T) {
 	a.gitPanel.busy = gitIdle
 	syncRecords(a.doc.rel, "Journal/Ideas.md")
 	a.gitPanel.snap.PendingMerge = &spacegit.PendingMerge{Conflicts: make([]spacegit.MergeConflict, 3)}
-	const cloud = "变更 · 2 个文件有冲突"
-	check("版本控制 · 3 个文件有冲突", cloud)
+	const cloud = "变更：2 项冲突"
+	check("版本控制：3 项冲突", cloud)
 	for range 40 {
 		if tt.Focused("更多快捷工具") {
 			break
@@ -76,14 +76,14 @@ func TestToolbarOverflowConflictDescription(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	settle(tt)
-	if !slices.Contains(uitest.Menu(tt), cloud) {
+	if !slices.Contains(uitest.Menu(tt), "变更") || !tt.HasText("2 项冲突") {
 		t.Fatalf("cloud conflicts missing: %v", uitest.Menu(tt))
 	}
-	for _, prefix := range []string{"变更 · 2", "版本控制 · 3"} {
+	for _, prefix := range []string{"变更：2 项冲突", "版本控制：3 项冲突"} {
 		found := false
 		for range len(uitest.Menu(tt)) + 1 {
 			for _, item := range tt.AccessAll() {
-				if item.Focused && strings.HasPrefix(item.Name, prefix) {
+				if item.Focused && item.Name+"："+item.Description == prefix {
 					found = true
 					break
 				}
@@ -98,9 +98,12 @@ func TestToolbarOverflowConflictDescription(t *testing.T) {
 		}
 	}
 	tt.Key(0, ui.KeyEscape)
-	check("版本控制 · 3 个文件有冲突", cloud)
+	check("版本控制：3 项冲突", cloud)
 	a.gitPanel.snap.PendingMerge.Conflicts = nil
-	check("合并还没有完成", cloud)
+	check("合并待完成", cloud)
+	a.gitPanel.failed = &gitFailure{kind: gitPulling}
+	check("拉取失败\n合并待完成", cloud)
+	a.gitPanel.failed = nil
 	a.gitPanel.snap.PendingMerge = nil
 	check("", cloud)
 	syncRecords()
@@ -128,7 +131,7 @@ func TestToolbarCommentBadgeLimit(t *testing.T) {
 			width.Set(30)
 			settle(tt)
 			clickToolbarPicker(t, tt, "更多快捷工具")
-			if !slices.Contains(uitest.Menu(tt), "批注 · "+want) {
+			if !slices.Contains(uitest.Menu(tt), "批注") || !tt.HasText(want) {
 				t.Fatalf("bad overflow badge %v", uitest.Menu(tt))
 			}
 		})
