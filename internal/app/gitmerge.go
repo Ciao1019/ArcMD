@@ -442,7 +442,7 @@ func (d *document) saveMerged(text string) error {
 	if view != nil {
 		d.dbView, d.dbDirtySnapshot = view, true
 	} else {
-		d.ed.Engine.ReplaceDocument(doc)
+		replaceDocument(d.ed, doc)
 		d.refreshSourceFromModel()
 	}
 	_ = d.write(false)

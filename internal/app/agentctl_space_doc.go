@@ -1474,12 +1474,11 @@ func (a *App) commitMarkdownForControl(sp *space.Space, rel, nextText string) er
 		if err := res.refusesControl(); err != nil {
 			return err
 		}
-		res.ed.LeavePreedit()
 		_ = res.retain()
 		res.syncSourceToModel()
 		next := editor.ImportMarkdown(nextText)
-		keepIDs(next.Blocks, res.ed.Engine.Doc.Blocks)
-		res.ed.Engine.ReplaceDocument(next)
+		keepIDs(next.Blocks, res.ed.Committed().Blocks)
+		replaceDocument(res.ed, next)
 		if res.source {
 			res.refreshSourceFromModel()
 		}

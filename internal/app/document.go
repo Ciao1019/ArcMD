@@ -79,6 +79,7 @@ type document struct {
 	mdzHash          [32]byte
 	mdzHashKnown     bool
 	version          uint64
+	loadedVersion    uint64 // when it was last read from the file
 	edited           time.Time
 	typed            bool // since the panels were told of it
 	editInputAt      time.Time
@@ -108,8 +109,10 @@ type document struct {
 	previewScroll              sourceScrollPosition
 	previewCaret               int
 	previewCaretPending        bool
+	previewCaretY              float32 // where in the view its row is to show, if not 0
 	previewScrollCenterPending bool
 	sourceReturn               *sourceReturnPosition
+	sourceTop                  *sourceReturnPosition // where the source is to show first, after a reload
 	splitReturn                *sourcePreviewPosition
 	sourceInit                 bool
 	sourceSynced               string
@@ -142,6 +145,7 @@ type document struct {
 	sourceSavedKnown           bool
 	sourceBaselineStale        bool
 	sourceRefreshed            bool // preview has what changed the rich model
+	sourceReread               bool // and that is what the file says by now
 	sourceVersion              uint64
 	sourceComposing            bool
 	sourceFocusPending         bool
@@ -738,33 +742,51 @@ func (d *document) refreshSourceFromModel() {
 	if !d.source || d.ed == nil {
 		return
 	}
-	d.preview = editor.ExportMarkdownWithLineEnding(d.ed.Committed(), editor.LineEndingLF)
-	d.sourceInit = true
-	d.sourceSynced = d.preview
-	d.sourceObserved = d.preview
-	d.sourceInRichStreak = false
-	d.sourceRichReplacePending = false
-	d.sourceRichReplaceText = ""
-	d.sourceScrollLeader = sourceScrollNone
-	d.sourceSyncCacheValid = false
-	d.sourceSyncAnchors = nil
-	d.sourceVersion++
-	d.sourcePlainKnown = false
-	d.sourceRefreshed = true
-	if d.sourceBaselineStale {
-		d.settleBaseline(d.sourceSavedKnown && d.preview == d.sourceSavedText)
+	d.refreshSource(replaceDocument, func() {
+		d.preview = editor.ExportMarkdownWithLineEnding(d.ed.Committed(), editor.LineEndingLF)
+		d.sourceInit = true
+		d.sourceSynced = d.preview
+		d.sourceObserved = d.preview
+		d.sourceInRichStreak = false
+		d.sourceRichReplacePending = false
+		d.sourceRichReplaceText = ""
+		d.sourceScrollLeader = sourceScrollNone
+		d.sourceSyncCacheValid = false
+		d.sourceSyncAnchors = nil
+		d.sourcePlainKnown = false
+		if d.sourceBaselineStale {
+			d.settleBaseline(d.sourceSavedKnown && d.preview == d.sourceSavedText)
+		}
+		if !d.modelDirty() {
+			d.sourceSavedText = d.preview
+			d.sourceSavedKnown = true
+		}
+	})
+}
+
+// refreshSource has the source show the text that read puts in its place, and
+// the page beside it that too, by means of show.
+func (d *document) refreshSource(show func(*editor.Editor, *model.Document), read func()) {
+	var pos *sourcePreviewPosition
+	var page []string
+	if d.sourcePreviewEd != nil {
+		pos, page = d.capturePreviewPosition(), pageTexts(d.sourcePreviewEd)
 	}
-	if !d.modelDirty() {
-		d.sourceSavedText = d.preview
-		d.sourceSavedKnown = true
+	was := d.preview
+	read()
+	d.sourceFlash = sourceFlashState{} // the lines it lights have other numbers now
+	d.sourceVersion++
+	d.sourceRefreshed = true
+	if d.previewScroll.view == nil { // it does not show now, and the caret follows at once
+		at, top := d.followSource(was, d.preview, d.sourceSelStart, d.sourceSelEnd, d.sourceCaret)
+		d.sourceSelStart, d.sourceSelEnd, d.sourceCaret, d.previewCaret = at[0], at[1], at[2], at[2]
+		d.sourceTop = top
 	}
 	// The pane beside the source is built once for its editor, which therefore
 	// stays and takes the new text.
 	if d.sourcePreviewEd != nil {
-		if d.sourcePreviewEd.Composing() {
-			d.sourcePreviewEd.UnmarkText()
-		}
-		d.flushPendingCodeToPreview()
+		d.showInPreview(show)
+		d.keepPreviewPosition(pos, page)
 	}
 }
 
@@ -1167,21 +1189,7 @@ func (d *document) toggleMode() {
 	d.releaseSourcePreview()
 	doc := d.ed.Committed()
 	if caretMoved || changed {
-		if id := markdownBlockAtRuneOffset(doc, d.preview, caret); id != "" {
-			d.ed.ScrollToBlock(id)
-			if changed {
-				if leaf, ok := d.ed.Engine.LeafByID(id); ok {
-					d.ed.SetSelection(leaf.Start, leaf.Start)
-				} else {
-					for i := 0; i < d.ed.Engine.LeafCount(); i++ {
-						if leaf := d.ed.Engine.LeafAtIndex(i); leaf.Owner == id {
-							d.ed.SetSelection(leaf.Start, leaf.Start)
-							break
-						}
-					}
-				}
-			}
-		}
+		d.ed.ScrollToBlock(d.ed.SetCaretAtSource(d.preview, caret))
 	} else if pos != nil && !pos.sameViewport(d.sourceReturn) {
 		// Keep the rich view untouched when the source returned to its
 		// starting position, even if the user scrolled in between.
@@ -1212,15 +1220,6 @@ func abs32Doc(v float32) float32 {
 
 func markdownBlockRuneOffset(doc *model.Document, md, blockID string) int {
 	return editor.MarkdownSourceOffset(doc, md, editor.SourceAnchor{BlockID: blockID})
-}
-
-func markdownBlockAtRuneOffset(doc *model.Document, md string, targetRune int) string {
-	id, _ := markdownBlockAtRuneOffsetWithFirst(doc, md, targetRune)
-	return id
-}
-
-func markdownBlockAtRuneOffsetWithFirst(doc *model.Document, md string, targetRune int) (blockID string, atOrBeforeFirst bool) {
-	return editor.MarkdownBlockAtRuneOffset(doc, md, targetRune)
 }
 
 func (d *document) pollAsyncSave() {

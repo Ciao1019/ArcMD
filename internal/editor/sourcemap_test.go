@@ -1,11 +1,14 @@
 package editor
 
 import (
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/egoist/mygo/ui"
 )
 
 func lineColAtRuneOffset(s string, runeOff int) (line, col int) {
@@ -666,5 +669,103 @@ func TestAnchorAtRuneOffsetAndTableRowSpans(t *testing.T) {
 	}
 	if tblSpan.Rows[1].LeafID != tblBlk.Children[2].Children[0].ID {
 		t.Fatalf("table row 2 leaf = %q, want %q", tblSpan.Rows[1].LeafID, tblBlk.Children[2].Children[0].ID)
+	}
+}
+
+// A caret taken to the Markdown and back is where it was, in every kind of block.
+func TestCaretGoesToTheSourceAndBack(t *testing.T) {
+	const md = "---\ntitle: Notes\n---\n\n# A **bold** title 🌿\n\n" +
+		"Plain, *slanted*, `code` and a [link](https://example.org/a_b) to follow.\n\n" +
+		"- 第一项\n- [x] done\n  1. nested **one**\n\n" +
+		"> quoted\n> twice\n\n> - in a quote\n> - and more\n\n> [!TIP]\n> 提示 with *words*\n\n" +
+		"| 事情 | 时间 |\n| --- | :-: |\n| 开 **会** | ten |\n| 午饭 | noon |\n\n" +
+		"```go\nfunc main() {\n\tprintln(\"🌿\")\n}\n```\n\n    indented\n      code\n\n" +
+		"$$\na = b\nc = d\n$$\n\n" +
+		"<details><summary>More</summary>\n\nhidden *text*\n\n</details>\n\n" +
+		"<div class=\"arcmd-columns\">\n<div>\n\nleft\n\n</div>\n<div>\n\nright\n\n</div>\n</div>\n\nThe end.\n"
+	e := New(md)
+	m := BuildMarkdownSourceMap(md)
+	kinds := map[string]bool{}
+	for _, leaf := range e.Doc.Leaves() {
+		kinds[leaf.Block.Kind] = true
+		text := leaf.Block.Text()
+		for i := range text + " " {
+			caret := leaf.Start + document.Len(text[:i])
+			e.SetSelection(caret, caret)
+			at := m.SourceOffset(e.Doc, e.CaretSourceAnchor())
+			e.SetSelection(0, 0)
+			if owner := e.SetCaretAtSource(md, at); owner != leaf.Owner || e.Caret != caret || e.Anchor != caret {
+				t.Errorf("%s: %q becomes %q by way of %q", leaf.Block.Kind, text[:i]+"|"+text[i:],
+					caretShown(e), string([]rune(md)[:at][max(0, at-12):])+"|"+string([]rune(md)[at:min(at+12, utf8.RuneCountInString(md))]))
+			}
+		}
+	}
+	for _, kind := range []string{"heading", "paragraph", "bullet", "task", "numbered", "callout", "cell", "code", "math", "toggle"} {
+		if !kinds[kind] {
+			t.Errorf("no %s", kind)
+		}
+	}
+	// In what is not shown on the page, it is beside the nearest that is.
+	for at, want := range map[string]string{
+		"title: Notes": "|A bold title 🌿",
+		"```go":        "|func main() {\n\tprintln(\"🌿\")\n}",
+		"```\n\n   ":   "func main() {\n\tprintln(\"🌿\")\n}|",
+		"[!TIP]":       "|提示 with words",
+		"\n- 第一项":      "Plain, slanted, code and a link to follow.|",
+	} {
+		e.SetCaretAtSource(md, utf8.RuneCountInString(md[:strings.Index(md, at)]))
+		if got := caretShown(e); got != want {
+			t.Errorf("at %q the caret is %q, not %q", at, got, want)
+		}
+	}
+}
+
+// caretShown is the text of the block with the caret, where | is the caret.
+func caretShown(e *Editor) string {
+	leaf := e.Engine.LeafAt(e.Caret)
+	text := leaf.Block.Text()
+	i := document.ByteOffset(text, e.Caret-leaf.Start)
+	return text[:i] + "|" + text[i:]
+}
+
+// What is read stays where it is, in the frame that shows another text already, on
+// short pages and on long ones, which measure only the blocks that show.
+func TestKeepBlockAt(t *testing.T) {
+	for _, n := range []int{30, virtualizeLeafThreshold + 100} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			var b strings.Builder
+			b.WriteString("# Title\n\n")
+			for i := range n {
+				b.WriteString("Number " + strconv.Itoa(i) + strings.Repeat(" of a few words", 1+i%19) + "\n\n")
+			}
+			e := New(b.String())
+			tt := ui.NewTester(func() { View(e, Options{Width: 800, Theme: ui.Current().Theme()}) }, 800, 600)
+			tt.Frame()
+			e.SetScrollYImmediate(e.Scroll.MaxY() / 2)
+			tt.Advance(time.Second)
+			shown := func() (block int, by float32) { // at the top of the view
+				for i, b := range e.Doc.Blocks {
+					if top, bottom, ok := e.BlockBand(b.ID); ok && bottom > e.Scroll.Y() {
+						return i, e.Scroll.Y() - top
+					}
+				}
+				return -1, 0
+			}
+			block, by := shown()
+			if block < 2 {
+				t.Fatalf("shows block %d", block)
+			}
+			text := e.Doc.Blocks[block].Text()
+			more := strings.Repeat("Another one.\n\n", 5)
+			e.Engine.ReplaceDocument(ImportMarkdown(strings.Replace(b.String(), "Number 0", more+"Number 0", 1)))
+			e.KeepBlockAt(e.Doc.Blocks[block+5].ID, by)
+			for range 4 {
+				tt.Frame()
+				i, at := shown()
+				if got := e.Doc.Blocks[i].Text(); got != text || abs32(at-by) > 1 {
+					t.Errorf("%v of %q are above the view, not %v of %q", at, got, by, text)
+				}
+			}
+		})
 	}
 }

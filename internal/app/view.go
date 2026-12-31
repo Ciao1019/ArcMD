@@ -253,7 +253,11 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 		editThreadID    string
 		editReplyID     string
 		anchor          ui.Rect
-		gen             uint64
+		// What it shows of these stays up to date by itself. Made anew each time
+		// the text changes, it would take the keyboard from who writes in it.
+		draft   *editor.CommentSelection
+		threads string
+		total   int
 	}
 	ui.DynamicOn(func() commentPopKey {
 		a.watchModel()
@@ -261,6 +265,7 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 		if d == nil || !d.supportsComments() || !d.commentsPopoverOpen || d.commentsOpen {
 			return commentPopKey{}
 		}
+		opened, resolved := a.commentCounts(d)
 		return commentPopKey{
 			open:         true,
 			composing:    d.commentsComposing,
@@ -271,7 +276,9 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 			editThreadID: d.commentsEditingThreadID,
 			editReplyID:  d.commentsEditingReplyID,
 			anchor:       d.commentsPopoverAnchor,
-			gen:          a.commentsOverlayGen(d),
+			draft:        d.commentsDraftSel,
+			threads:      strings.Join(a.popoverThreadIDs(d), " "),
+			total:        opened + resolved,
 		}
 	}, func(k commentPopKey) {
 		if k.open && a.doc == k.doc {

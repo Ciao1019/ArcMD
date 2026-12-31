@@ -464,6 +464,7 @@ type Editor struct {
 	slotLayoutRev               uint64
 	rowsLaid                    uint64 // grows as deferred rows are laid out, which may move the slots below
 	pendingScroll               Place
+	keepAt                      resizeAnchor // of KeepBlockAt, until the page is laid out
 	codeMaxHeight               float32
 	imageMaxHeight              float32
 	codeExpanded                map[string]bool
@@ -2200,10 +2201,10 @@ func View(e *Editor, o Options) ui.Element {
 						s.Width(func() float32 { layoutUpdate.Get(); return e.bodyWidth() })).Children(func() {
 						o.Footer()
 					})
-					size := footer.Size()
-					ui.Watch(func() float32 { return size.Get().Height }, func(h, _ float32) {
-						if h != e.footerH {
-							e.footerH = h
+					ui.Watch(footer.Size().Get, func(size, _ ui.Size) {
+						// Until it is laid out, it has no width: the height kept counts.
+						if size.Width > 0 && size.Height != e.footerH {
+							e.footerH = size.Height
 							e.updateAfter(0)
 						}
 					})
@@ -3806,11 +3807,14 @@ func (e *Editor) decorationOffset(d decoration) (dx, dy float32) {
 	return dx, dy
 }
 
-// KeepSlotHeights takes the heights of the Header and Footer slots from the
-// editor that showed the document before. Without them the page is too short
-// until its slots are measured, and one scrolled to its end moves up.
-func (e *Editor) KeepSlotHeights(before *Editor) {
-	e.headerSlotH, e.footerH = before.headerSlotH, before.footerH
+// SlotHeights are how high the Header and Footer slots are, as last measured.
+func (e *Editor) SlotHeights() (header, footer float32) { return e.headerSlotH, e.footerH }
+
+// KeepSlotHeights takes the heights of the Header and Footer slots from when the
+// document was shown before. Without them the page is too short until its slots
+// are measured, and one scrolled to its end moves up.
+func (e *Editor) KeepSlotHeights(header, footer float32) {
+	e.headerSlotH, e.footerH = header, footer
 }
 
 func (e *Editor) scrollContentHeight(hasFooter bool) float32 {

@@ -205,7 +205,12 @@ func TestSplitSessionAndConflict(t *testing.T) {
 	}
 	a.useDisk()
 	tt.Frame()
-	if s.panes[0].doc == left || !strings.Contains(s.panes[0].doc.ed.Text(), "disk version") {
+	if s.panes[0].doc != left || left.conflict || !strings.Contains(left.ed.Text(), "disk version") {
+		t.Fatal("the pane does not show the file")
+	}
+	a.reload()
+	tt.Frame()
+	if s.panes[0].doc == left || s.panes[0].doc != a.doc || !strings.Contains(a.doc.ed.Text(), "disk version") {
 		t.Fatal("replacement did not reach pane")
 	}
 }

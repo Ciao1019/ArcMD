@@ -14,6 +14,8 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/cards"
 	"github.com/Ciao1019/ArcMD/internal/comments"
+	model "github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/history"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
@@ -507,6 +509,9 @@ func (a *App) checkDisk() {
 // scrolled to.
 func (a *App) replaceDoc(text string) {
 	old := a.doc
+	if a.reread(old, text) {
+		return
+	}
 	d := a.openDoc(old.space, old.rel, text, old.source)
 	if old.isWhiteboard() && d.isWhiteboard() {
 		d.board.PreserveViewport(old.board)
@@ -538,6 +543,51 @@ func (a *App) replaceDoc(text string) {
 	a.carryComments(old, d)
 	a.replaceReferences(old, d)
 	a.refreshSearch()
+}
+
+// reread shows text, which the file of d has by now, in the editors that show d.
+// The user goes on writing in them, also in the middle of a word that an input
+// method composes: that would end with another editor. It reports whether it did,
+// for only a page of text can be read again.
+func (a *App) reread(d *document, text string) bool {
+	if d.loadErr != nil || d.isWhiteboard() || d.isDatabase() || d.isPDF() || d.isBook() || d.isMDZ() {
+		return false
+	}
+	var next *model.Document
+	if d.isArcmd() {
+		var err error
+		if next, err = model.Decode(text); err != nil {
+			return false
+		}
+	} else {
+		next = editor.ImportMarkdown(text)
+		keepIDs(next.Blocks, d.ed.Committed().Blocks)
+		d.lineEnding = editor.DetectLineEnding(text)
+	}
+	d.diskText = text
+	loadDocument(d.ed, next, d.initLazyBaseline)
+	if d.source {
+		moved := d.sourceCaretMoved
+		d.refreshSource(func(ed *editor.Editor, doc *model.Document) { loadDocument(ed, doc, nil) }, func() {
+			d.initSourceBuffer(text, false)
+		})
+		d.sourceCaretMoved, d.sourceReread = moved, true
+	}
+
+	// The rest is as after opening the file. What the user did before was done to
+	// another text.
+	d.version = d.ed.Version() + d.sourceVersion
+	d.loadedVersion, d.typed, d.typedRev = d.version, false, d.ed.Revision()
+	d.saveErr, d.failedVersion = nil, 0
+	d.conflict, d.missing, d.diskNow, d.unkept, d.unkeptOf = false, false, "", "", ""
+	d.historyStarted = false
+	d.named, d.namedFor, d.nameAgain = "", "", time.Time{}
+	d.marks = docMarks{}
+	a.search.writeSeq++
+	d.savedSeq = a.search.writeSeq
+	a.rereadComments(d)
+	a.refreshSearch()
+	return true
 }
 
 // closeMissing closes the open document whose file is gone.

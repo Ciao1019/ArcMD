@@ -68,6 +68,30 @@ func (d *document) capturePreviewPosition() *sourcePreviewPosition {
 	return nil
 }
 
+// keepPreviewPosition leaves the page beside the source at pos, which it had with
+// the blocks was, before another program changed the text.
+func (d *document) keepPreviewPosition(pos *sourcePreviewPosition, was []string) {
+	if pos == nil {
+		return
+	}
+	i := followLines(was, pageTexts(d.sourcePreviewEd), []int{pos.block})[0]
+	if i < 0 {
+		i = ^i
+	}
+	d.splitReturn = &sourcePreviewPosition{block: i, offset: pos.offset, version: d.sourceVersion}
+	if blocks := d.sourcePreviewEd.Doc.Blocks; i < len(blocks) {
+		d.sourcePreviewEd.KeepBlockAt(blocks[i].ID, pos.offset)
+	}
+}
+
+func pageTexts(ed *editor.Editor) []string {
+	out := make([]string, len(ed.Doc.Blocks))
+	for i, b := range ed.Doc.Blocks {
+		out[i] = b.Text()
+	}
+	return out
+}
+
 func (d *document) restorePreviewPosition() bool {
 	pos, ed := d.splitReturn, d.sourcePreviewEd
 	if pos == nil || ed == nil || pos.version != d.sourceVersion || pos.block >= len(ed.Doc.Blocks) {
@@ -97,6 +121,19 @@ func (d *document) sourceLineScrollY(line int, offset float32) float32 {
 		left -= measure(i)
 	}
 	return max(0, l.Top(line)+offset)
+}
+
+// sourceRowScrollY returns the scroll that shows the row of a caret, at a line
+// and a column as lineColAtRune counts them, y below the top of the view.
+func (a *App) sourceRowScrollY(d *document, line, column int, y float32) float32 {
+	l := d.sourceLines
+	i := max(0, min(line-1, l.Count()-1))
+	row, _ := sourceCaretRow(l, line, column)
+	at := d.sourceLineScrollY(i, row-l.Top(i)+sourcePadTop-y)
+	if limit := a.sourceMaxScrollY(d); at > limit {
+		return d.sourceLineScrollY(l.Count(), limit-l.Height())
+	}
+	return at
 }
 
 // Anchor a seek before wrapping changes the estimated height. At the end,
@@ -141,6 +178,9 @@ func (p *sourceScrollPosition) scrollTo(y float32) {
 	if v := p.view; v != nil {
 		v.field.ScrollTo(0, p.y)
 		v.gutter.Repaint()
+		if v.goesTo != nil {
+			v.goesTo(p.y)
+		}
 	}
 }
 
@@ -156,6 +196,8 @@ type sourceTextViewport struct {
 	track   ui.Element
 	wheel   *ui.FrameLoop
 	metrics *ui.Signal[sourceScrollMetrics]
+	// goesTo is told where the next frame scrolls, before it draws.
+	goesTo func(y float32)
 }
 
 // TextArea applies discrete mouse notches in a single frame. Glide them

@@ -257,7 +257,7 @@ func (a *App) restoreVersion() {
 	if !a.doc.isArcmd() {     // whose versions have the IDs
 		keepIDs(v.doc.Blocks, a.doc.ed.Engine.Doc.Blocks)
 	}
-	a.doc.ed.Engine.ReplaceDocument(v.doc)
+	replaceDocument(a.doc.ed, v.doc)
 	if a.doc.source {
 		a.doc.refreshSourceFromModel()
 		a.doc.sourceFocusPending = true
