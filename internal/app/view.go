@@ -852,7 +852,7 @@ func (a *App) mainWithDock(dock func() float32) {
 					compact := a.library.open && a.captionWidth() > 0 && panelWidth() < 0.5 && cardWidth() < 400
 					return toolbarState{
 						rel: rel, home: home, presentation: a.pagePresentation(a.doc), doc: a.doc, library: a.library.open,
-						folded: a.folded(), news: a.updates.whatsNewOpen, zoom: a.pageZoom(), qa: a.qa.open,
+						folded: a.folded(), news: a.updates.whatsNewOpen, qa: a.qa.open,
 						commentsOpen: commentsOpen, commentsCount: commentsCount,
 						compact: compact, bar: c.TitleBar().Get(),
 						dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5), shade: a.shade,
@@ -985,7 +985,6 @@ type toolbarState struct {
 	presentation          documentPresentation
 	doc                   *document
 	library, folded, news bool
-	zoom                  float32
 	qa                    bool
 	git, cloud            bool
 	commentsOpen          bool
@@ -1126,6 +1125,26 @@ func (a *App) toolbar(compact bool, panelWidth, cardWidth func() float32, bar ui
 	if customMenu {
 		a.contextMenu(toolbar, a.customToolbarContextMenu)
 	}
+	unified := customMenu && a.coverFor(a.doc) == nil && a.doc.ed != nil
+	folded := a.folded() && !a.navMorph.active()
+	netWidth := func() float32 {
+		w := cardWidth() - rightPad()
+		if folded {
+			w -= bar.Left + 4 + 32
+		}
+		return w
+	}
+	navWidth := float32(64)
+	if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
+		navWidth += 32
+	}
+	// Keep history available as long as the title and one overflow
+	// button fit. A narrow library preview can still accommodate all three.
+	titleAndMore := float32(86 + 18 + 32)
+	if unified && a.doc.space.IsTemporaryExternal(a.doc.rel) {
+		titleAndMore += 100 // Keep and Close live beside the address.
+	}
+	hideNavigation := func() bool { return unified && netWidth() < navWidth+titleAndMore+toolbarButtonWidth }
 	toolbar.Children(func() {
 		if compact {
 			ui.Spacer()
@@ -1138,10 +1157,10 @@ func (a *App) toolbar(compact bool, panelWidth, cardWidth func() float32, bar ui
 				a.toggleSidebar()
 			})
 		}
-		iconButtonWithTheme(t, "back", iconBack, i18n.T("后退"), a.withKey(i18n.T("后退"), "back"), !a.canGo(-1)).OnClick(func() {
+		iconButtonWithTheme(t, "back", iconBack, i18n.T("后退"), a.withKey(i18n.T("后退"), "back"), !a.canGo(-1)).Hidden(hideNavigation).OnClick(func() {
 			a.goHistory(-1)
 		})
-		iconButtonWithTheme(t, "forward", iconForward, i18n.T("前进"), a.withKey(i18n.T("前进"), "forward"), !a.canGo(1)).OnClick(func() {
+		iconButtonWithTheme(t, "forward", iconForward, i18n.T("前进"), a.withKey(i18n.T("前进"), "forward"), !a.canGo(1)).Hidden(hideNavigation).OnClick(func() {
 			a.goHistory(1)
 		})
 		if sp := a.state.ActiveSpace(); sp != nil && !sp.IsExternal() {
@@ -1149,7 +1168,7 @@ func (a *App) toolbar(compact bool, panelWidth, cardWidth func() float32, bar ui
 			if !a.updates.whatsNewOpen && a.doc == nil && a.split == nil && !(a.spaceForm.open && a.spaceForm.id == "") && a.coverFor(nil) == nil {
 				homeBtn.Style(style.Background(glass(t)))
 			}
-			homeBtn.OnClick(func() {
+			homeBtn.Hidden(hideNavigation).OnClick(func() {
 				a.openSpaceHome()
 			})
 		}
@@ -1178,47 +1197,68 @@ func (a *App) toolbar(compact bool, panelWidth, cardWidth func() float32, bar ui
 			}
 		})
 		ui.Box().Style(style.Width(6))
-		if a.updates.whatsNewOpen {
-			a.whatsNewCorner(cardWidth)
+		if unified {
+			a.documentCornerLive(a.doc, func() float32 {
+				// Two address spacers, More, gaps and a short but draggable title.
+				room := netWidth() - titleAndMore
+				if !hideNavigation() {
+					room -= navWidth
+				}
+				return max(toolbarButtonWidth, room)
+			})
 		} else {
-			a.documentCornerLive(a.doc, cardWidth)
-			a.cloudToolbarButton(t)
-			a.gitPanelToolbarButton(t)
-			if a.doc != nil && a.doc.supportsComments() {
-				openCount, _ := a.commentCounts(a.doc)
-				cmtWrap := ui.Box().Key("comments-toolbar-btn-wrap").Style(style.Width(30), style.Height(30), style.Align(style.Center), style.Justify(style.Center))
-				cmtWrap.Children(func() {
-					cmtBtn := iconButtonWithTheme(t, "comments", iconMessageSquareText, i18n.T("批注"), a.withKey(i18n.T("显示/隐藏批注栏"), "comments"), false)
-					if a.doc.commentsOpen {
-						cmtBtn.Style(style.Background(glass(t)))
-					}
-					cmtBtn.OnClick(func() {
-						a.toggleCommentsPanel()
-					})
-					if openCount > 0 {
-						label := fmt.Sprintf("%d", openCount)
-						if openCount > 99 {
-							label = "99+"
-						}
-						ui.Box().Key("comments-toolbar-count").Style(
-							style.Position(style.Absolute), style.Top(2), style.Right(1),
-							style.MinWidth(14), style.Height(13), style.Padding(0, 3), style.Radius(7),
-							style.Background(a.accentNow), style.Align(style.Center), style.Justify(style.Center),
-						).PassThrough(true).Children(func() {
-							ui.Text(label).Style(style.FontSize(8.5), style.FontWeight(700), style.TextColor(style.RGB(255, 255, 255)), style.SingleLine(true))
-						})
-					}
-				})
+			if a.updates.whatsNewOpen {
+				a.whatsNewCorner(cardWidth)
+			} else {
+				a.documentCornerLive(a.doc, cardWidth)
+				a.cloudToolbarButton(t)
+				a.gitPanelToolbarButton(t)
+				if a.doc.supportsComments() {
+					a.commentsToolbarButton(t, a.doc)
+				}
 			}
+			a.askToolbarButton(t)
 		}
-		ask := iconButtonWithTheme(t, "ask", iconAsk, i18n.T("问答"), a.withKey(i18n.T("向当前空间提问"), "ask"), a.state.ActiveSpace() == nil)
-		if a.qa.open {
-			ask.Style(style.Background(glass(t)))
-		}
-		ask.OnClick(func() {
-			a.toggleQA()
-		})
 		a.moreMenu()
+	})
+}
+
+func (a *App) commentsToolbarButton(t *ui.Theme, d *document) {
+	openCount, _ := a.commentCounts(d)
+	cmtWrap := ui.Box().Key("comments-toolbar-btn-wrap").Style(style.Width(30), style.Height(30), style.Align(style.Center), style.Justify(style.Center))
+	cmtWrap.Children(func() {
+		cmtBtn := iconButtonWithTheme(t, "comments", iconMessageSquareText, i18n.T("批注"), a.withKey(i18n.T("显示/隐藏批注栏"), "comments"), false)
+		if d.commentsOpen {
+			cmtBtn.Style(style.Background(glass(t)))
+		}
+		cmtBtn.OnClick(func() {
+			if a.doc == d {
+				a.toggleCommentsPanel()
+			}
+		})
+		if openCount > 0 {
+			label := fmt.Sprintf("%d", openCount)
+			if openCount > 99 {
+				label = "99+"
+			}
+			ui.Box().Key("comments-toolbar-count").Style(
+				style.Position(style.Absolute), style.Top(2), style.Right(1),
+				style.MinWidth(14), style.Height(13), style.Padding(0, 3), style.Radius(7),
+				style.Background(a.accentNow), style.Align(style.Center), style.Justify(style.Center),
+			).PassThrough(true).Children(func() {
+				ui.Text(label).Style(style.FontSize(8.5), style.FontWeight(700), style.TextColor(style.RGB(255, 255, 255)), style.SingleLine(true))
+			})
+		}
+	})
+}
+
+func (a *App) askToolbarButton(t *ui.Theme) {
+	ask := iconButtonWithTheme(t, "ask", iconAsk, i18n.T("问答"), a.withKey(i18n.T("向当前空间提问"), "ask"), a.state.ActiveSpace() == nil)
+	if a.qa.open {
+		ask.Style(style.Background(glass(t)))
+	}
+	ask.OnClick(func() {
+		a.toggleQA()
 	})
 }
 

@@ -179,7 +179,7 @@ func (a *App) splitPaneView(s *splitGroup, pane *splitPane, index int, width fun
 			w := rawW - caption
 			k := barState{
 				wide: w >= 260, icon: w >= 325, format: w >= 480, at: pane.at, history: len(pane.history),
-				options: a.optionsRevision, width: int(rawW), dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5), paperDark: a.paperDark,
+				options: a.toolbarRevision(d), width: int(rawW), dark: a.look.Dark, darkness: int(a.look.darkness*100 + 0.5), paperDark: a.paperDark,
 			}
 			if d != nil {
 				k.rel = d.rel
@@ -279,7 +279,8 @@ func (a *App) paneToolbar(s *splitGroup, pane *splitPane, index int, width, capt
 		ui.Show(func() bool {
 			return d != nil && full() && width >= 480 && d.loadErr == nil && (!d.source || len(a.activeToolbarItems()) > 0)
 		}, func() {
-			a.documentCornerWidth(d, width)
+			// The pane keeps its navigation, address, options and close controls.
+			a.documentCornerWidth(d, width-216)
 		})
 		ui.Show(full, func() {
 			a.iconMenuButton("options", iconSplit, fmt.Sprintf(i18n.T("分屏 %d 选项"), index+1), i18n.T("分屏选项"), false, func(m *editor.PopupMenu) { a.splitMenu(m, index) }).Style(style.Width(26), style.Height(26))

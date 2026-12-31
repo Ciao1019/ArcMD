@@ -389,9 +389,9 @@ func TestQuickActionsAndCustomizeToolbarMenu(t *testing.T) {
 		t.Fatalf("second ToggleQuickAnnotation did not clear annotation: %+v", ed.Doc.Blocks[0].Runs[0].Style)
 	}
 
-	// More menu ("更多格式") exposes "自定义工具栏…" and invokes OnCustomizeToolbar.
-	if err := tt.Click("更多格式"); err != nil {
-		t.Fatalf("click 更多格式: %v", err)
+	// More menu ("格式") exposes "自定义工具栏…" and invokes OnCustomizeToolbar.
+	if err := tt.Click("格式"); err != nil {
+		t.Fatalf("click 格式: %v", err)
 	}
 	if err := uitest.ChooseMenuItem(tt, "自定义工具栏…"); err != nil {
 		t.Fatalf("choose 自定义工具栏… from menu %v: %v", uitest.Menu(tt), err)

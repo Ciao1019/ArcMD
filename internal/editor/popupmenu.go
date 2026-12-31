@@ -9,19 +9,49 @@ import (
 
 // PopupMenu holds an ArcMD menu's commands independently of their trigger.
 // MenuBase owns pointer tracking, focus, dismissal and keyboard navigation.
-type PopupMenu struct{ items []*PopupItem }
+type PopupMenu struct {
+	fitSubmenus bool
+	items       []*PopupItem
+	controls    func(*ui.MenuParts, ui.Element, *GlassMenuPanel)
+}
+
+// KeepSubmenusInWindow lets a submenu overlap its parent when neither
+// side can fit the entire panel, as in a narrow document window.
+func (m *PopupMenu) KeepSubmenusInWindow() { m.fitSubmenus = true }
+
+func fitSubmenu(panel ui.Element) {
+	window, size := ui.Current().Size(), panel.Size()
+	panel.Style(s.Dynamic(func() s.Attr {
+		width := size.Get().Width
+		if width == 0 {
+			return s.Attr{}
+		}
+		// Clamp the untransformed box so repeated updates never add offsets.
+		const edge = 4
+		x := panel.LayoutBounds().X
+		rightmost := window.Get().Width - edge - width
+		return s.Translate(max(edge, min(x, rightmost))-x, 0)
+	}))
+}
+
+// Controls mounts interactive rows before the commands of a glass popup.
+// The menu owns keyboard navigation and dismissal for these rows too.
+func (m *PopupMenu) Controls(build func(*ui.MenuParts, ui.Element, *GlassMenuPanel)) {
+	m.controls = build
+}
 
 // PopupItem configures a command or the trigger of a submenu.
 type PopupItem struct {
 	label, subtitle, trailing            string
 	checked, disabled, danger, separator bool
-	checkable                            bool
+	checkable, hideCheck                 bool
 	mods                                 ui.Modifiers
 	key                                  ui.Key
 	click                                func()
 	content                              func(ui.MenuItemContent)
 	custom                               func(closeMenu func())
-	sub                                  *PopupMenu
+	sub                                  func() *PopupMenu
+	status                               func() (string, bool)
 }
 
 func (m *PopupMenu) Item(label string) *PopupItem {
@@ -35,8 +65,9 @@ func (m *PopupMenu) Custom(fn func(closeMenu func())) {
 func (m *PopupMenu) Separator() { m.Item("").separator = true }
 func (m *PopupMenu) Submenu(label string, build func(*PopupMenu)) *PopupItem {
 	it := m.Item(label)
-	it.sub = &PopupMenu{}
-	build(it.sub)
+	sub := &PopupMenu{}
+	build(sub)
+	it.sub = func() *PopupMenu { return sub }
 	return it
 }
 func (it *PopupItem) OnClick(fn func()) *PopupItem { it.click = fn; return it }
@@ -45,6 +76,21 @@ func (it *PopupItem) Checked(v bool) *PopupItem    { it.checkable, it.checked = 
 func (it *PopupItem) Danger() *PopupItem           { it.danger = true; return it }
 func (it *PopupItem) Subtitle(v string) *PopupItem { it.subtitle = v; return it }
 func (it *PopupItem) Trailing(v string) *PopupItem { it.trailing = v; return it }
+
+// PanelOpen exposes the panel state to assistive technology without
+// placing a checkmark next to counts or sync status in a glass menu.
+func (it *PopupItem) PanelOpen(open bool) *PopupItem {
+	it.hideCheck = true
+	return it.Checked(open)
+}
+
+// Status shows live detail in place of the shortcut hint in a glass menu.
+// The second result marks an exceptional state, not a destructive command.
+func (it *PopupItem) Status(detail func() (string, bool)) *PopupItem {
+	it.status = detail
+	return it
+}
+
 func (it *PopupItem) Shortcut(mods ui.Modifiers, key ui.Key) *PopupItem {
 	it.mods, it.key = mods, key
 	return it
@@ -74,7 +120,7 @@ func (m *PopupMenu) native(dst *ui.Menu, onAction func()) {
 		}
 		var row *ui.MenuItem
 		if it.sub != nil {
-			row = dst.Submenu(it.label, func(sub *ui.Menu) { it.sub.native(sub, onAction) })
+			row = dst.Submenu(it.label, func(sub *ui.Menu) { it.sub().native(sub, onAction) })
 		} else {
 			row = dst.Item(it.label)
 		}
@@ -147,6 +193,9 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 	rowRad := pg.CornerRadius(GlassMenuRowRadius)
 	pill := NewGlassMenuPanel(panel, panelRad)
 	StyleGlassMenuPanel(panel, t, pg, func(p *ui.Painter, r ui.Rect) { pill.Paint(p, r, pal.highlight) })
+	if m.controls != nil {
+		m.controls(parts, panel, pill)
+	}
 	direction := ui.Untrack(func() ui.Direction { return ui.Current().Direction() })
 	for _, it := range m.items {
 		if it.custom != nil {
@@ -177,7 +226,12 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 			}
 			sub.Popup(func(subPanel ui.Element) {
 				ui.OnCleanup(pill.OpenSubmenu(row))
-				it.sub.drawPanel(sub, subPanel, opts, page, accent, onAction, true)
+				child := it.sub()
+				if m.fitSubmenus {
+					child.KeepSubmenusInWindow()
+					fitSubmenu(subPanel)
+				}
+				child.drawPanel(sub, subPanel, opts, page, accent, onAction, true)
 			}, ui.Placement{Side: ui.SideRight, Offset: contextSubMenuOffset, EdgeMargin: 15})
 		} else {
 			if it.checkable {
@@ -197,7 +251,8 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 				})
 			}
 		}
-		row.Label(it.label).Disabled(it.disabled).FocusRing(false).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.MinHeight(GlassMenuRowHeight), s.NoShrink(true), s.Padding(0, 10), s.Radius(rowRad), opts.Item)
+		row.Label(it.label)
+		row.Disabled(it.disabled).FocusRing(false).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.MinHeight(GlassMenuRowHeight), s.NoShrink(true), s.Padding(0, 10), s.Radius(rowRad), opts.Item)
 		if it.subtitle != "" || it.trailing != "" {
 			row.Description(strings.Trim(it.subtitle+"\n"+it.trailing, "\n"))
 		}
@@ -236,11 +291,18 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 				if it.trailing != "" {
 					ui.Text(it.trailing).Style(s.FontSize(11), s.TextColor(mut), s.When(highlighted.Get, s.TextColor(hiMut)))
 				}
-				if it.checked {
+				if it.checked && !it.hideCheck {
 					ui.Icon(iconCheck).Style(s.FontSize(13.5), s.NoShrink(true))
 				}
-				if it.key != 0 {
-					ui.Text(ui.ShortcutText(it.mods, it.key)).Style(s.FontSize(11), s.TextColor(mut), s.When(highlighted.Get, s.TextColor(hiMut)))
+				shortcut := func() {
+					if it.key != 0 {
+						ui.Text(ui.ShortcutText(it.mods, it.key)).Style(s.FontSize(11), s.TextColor(mut), s.When(highlighted.Get, s.TextColor(hiMut)))
+					}
+				}
+				if it.status == nil {
+					shortcut()
+				} else {
+					it.drawStatus(row, mut, pal.dangerInk, shortcut)
 				}
 				if it.sub != nil {
 					ui.Icon(iconChevronRight).Style(s.FontSize(13), s.TextColor(mut), s.When(highlighted.Get, s.TextColor(hiMut)))
@@ -248,4 +310,26 @@ func (m *PopupMenu) drawPanel(parts *ui.MenuParts, panel ui.Element, opts ui.Pop
 			})
 		})
 	}
+}
+
+// Keep the command label and accessibility shortcut stable when the
+// visible hint gives way to a count, progress message or failure.
+func (it *PopupItem) drawStatus(row ui.Element, muted, danger s.Color, shortcut func()) {
+	type detail struct {
+		text  string
+		alert bool
+	}
+	status := ui.NewMemo(func() detail {
+		text, alert := it.status()
+		return detail{text, alert}
+	})
+	row.Description(func() string { return status.Get().text })
+	ui.DynamicOn(status.Get, func(v detail) {
+		if v.text == "" {
+			shortcut()
+			return
+		}
+		ui.Text(v.text).Style(s.FontSize(12), s.SingleLine(true), s.NoShrink(true), s.TextColor(muted),
+			s.When(v.alert && !it.disabled, s.FontWeight(550), s.TextColor(danger)))
+	})
 }

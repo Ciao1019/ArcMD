@@ -124,20 +124,31 @@ func (e *Editor) insertItemAfter(prepare func(), item insertion) {
 // handle beside each block, and everything from the command bar.
 func (e *Editor) Corner(setReadOnly func(bool)) {
 	ui.Row().Key("page-corner").Style(mygostyle.Gap(2), mygostyle.Align(mygostyle.Center)).Children(func() {
-		// The lock and the format menu keep their places in both modes, so
-		// the toolbar never shifts under the pointer: read-only dims the
-		// format menu rather than taking it away.
-		if !e.ReadOnly {
-			e.moreMenu()
-		} else {
-			toolButton("more", iconFormat, i18n.T("只读时不能修改格式"), false).Disabled(true).Style(mygostyle.Opacity(.4))
-		}
-		icon, tip := e.lockLook()
-		toolButton("reading-lock", icon, tip, e.ReadOnly).OnClick(func() {
-			setReadOnly(!e.ReadOnly)
-		})
+		e.FormatButton()
+		e.ReadOnlyButton(setReadOnly)
 	})
 }
+
+// FormatButton anchors the native format popup to its current position.
+func (e *Editor) FormatButton() {
+	if !e.ReadOnly {
+		e.moreMenu()
+	} else {
+		toolButton("more", iconFormat, i18n.T("只读时不能修改格式"), false).Disabled(true).Style(mygostyle.Opacity(.4))
+	}
+}
+
+// ReadOnlyButton keeps the same lock semantics in every document window.
+func (e *Editor) ReadOnlyButton(setReadOnly func(bool)) {
+	icon, tip := e.lockLook()
+	toolButton("reading-lock", icon, tip, e.ReadOnly).OnClick(func() { setReadOnly(!e.ReadOnly) })
+}
+
+// FormatIcon is shared with the toolbar preview and overflow menu.
+func FormatIcon() *ui.SVG { return iconFormat }
+
+// CustomizeToolbarIcon identifies the same action in both menus.
+func CustomizeToolbarIcon() *ui.SVG { return iconSliders }
 
 func (e *Editor) lockLook() (icon *ui.SVG, tip string) {
 	if e.ReadOnly {
@@ -150,7 +161,7 @@ func (e *Editor) lockLook() (icon *ui.SVG, tip string) {
 // something else than the text of the editor.
 func (e *Editor) CornerAtRest() {
 	ui.Row().Key("page-corner").Style(mygostyle.Gap(2), mygostyle.Align(mygostyle.Center), mygostyle.Opacity(.38)).Children(func() {
-		toolButton("more", iconFormat, i18n.T("更多格式"), false).Disabled(true)
+		toolButton("more", iconFormat, i18n.T("格式"), false).Disabled(true)
 		icon, tip := e.lockLook()
 		toolButton("reading-lock", icon, tip, false).Disabled(true)
 	})
@@ -163,9 +174,14 @@ func (e *Editor) CornerAtRest() {
 func (e *Editor) moreMenu() {
 	c := ui.Current()
 	parts := ui.MenuBase(ui.NewSignal(false))
-	styleToolButton(parts.Trigger, "more", iconFormat, i18n.T("更多格式"), false)
+	styleToolButton(parts.Trigger, "more", iconFormat, i18n.T("格式"), false)
 	opts := GlassPopoverMenuButtonOptions(ui.Untrack(func() *ui.Theme { return c.Theme() }), e.page, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Side: ui.SideBottom, Align: mygostyle.End, Offset: 4}})
-	GlassPopup(parts, opts, func() mygostyle.Color { return e.page.MenuAccent }, func(m *PopupMenu) {
+	GlassPopup(parts, opts, func() mygostyle.Color { return e.page.MenuAccent }, e.FormatMenu())
+}
+
+// FormatMenu builds the same context-sensitive actions for a submenu.
+func (e *Editor) FormatMenu() func(*PopupMenu) {
+	return func(m *PopupMenu) {
 		leaf := e.Engine.LeafAt(e.Caret)
 		style := e.Engine.CurrentStyle()
 		GlassSubmenuItem(m, iconType, i18n.T("文字"), func(sub *PopupMenu) {
@@ -457,11 +473,11 @@ func (e *Editor) moreMenu() {
 		}
 		if e.onCustomizeToolbar != nil {
 			m.Separator()
-			GlassMenuItem(m, iconFormat, i18n.T("自定义工具栏…")).OnClick(func() {
+			GlassMenuItem(m, iconSliders, i18n.T("自定义工具栏…")).OnClick(func() {
 				e.onCustomizeToolbar()
 			})
 		}
-	})
+	}
 }
 
 func (e *Editor) highlightDotColor(name string) mygostyle.Color {

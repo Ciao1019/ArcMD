@@ -339,7 +339,7 @@ func glassTextArea(value *string) *ui.TextAreaElement {
 	return uimenu.TextArea(value)
 }
 
-func glassMenuItemContent(icon *ui.SVG, tint s.Color, label string, reserveIcon, danger, checked bool) func(ui.MenuItemContent) {
+func glassMenuItemContent[V ui.StringValue](icon *ui.SVG, tint s.Color, label V, reserveIcon, danger, checked bool) func(ui.MenuItemContent) {
 	return func(mc ui.MenuItemContent) {
 		row := ui.Row().Style(s.Align(s.Center), s.Gap(9), s.MinWidth(0))
 		row.Children(func() {
@@ -403,6 +403,17 @@ func GlassMenuItemTinted[I contentItem[I]](m itemMenu[I], icon *ui.SVG, tint s.C
 // GlassSubmenuItem adds a submenu trigger item with a crisp vector Lucide icon.
 func GlassSubmenuItem[M interface{ Submenu(string, func(M)) I }, I contentItem[I]](m M, icon *ui.SVG, label string, build func(M)) I {
 	return m.Submenu(label, build).Content(glassMenuItemContent(icon, s.Color{}, label, true, false, false))
+}
+
+// GlassLazySubmenuItem reads choices afresh each time the submenu opens.
+func GlassLazySubmenuItem(m *PopupMenu, icon *ui.SVG, label string, build func(*PopupMenu)) *PopupItem {
+	it := m.Item(label)
+	it.sub = func() *PopupMenu {
+		sub := &PopupMenu{}
+		build(sub)
+		return sub
+	}
+	return it.Content(glassMenuItemContent(icon, s.Color{}, label, true, false, false))
 }
 
 // GlassColorMenuItem adds a menu item with a circular color dot (or a hollow
