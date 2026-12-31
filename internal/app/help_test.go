@@ -62,14 +62,39 @@ func TestHelpNarrowKeyboardAndChecks(t *testing.T) {
 	tt.Frame()
 	a.openHelp("")
 	settle(tt)
-	tt.Key(0, ui.KeyDown)
-	settle(tt)
-	if a.qa.help.index != 1 {
-		t.Fatal("arrow did not select the next help result")
+	// Check navigation against the actual directory order. Inserting a
+	// guide between Getting Started and Spaces must not change the target.
+	h := &a.qa.help
+	if len(h.items) < 2 || h.index != 0 || h.items[0].Article.ID != "start" {
+		t.Fatal("expected the first guide to be selected")
 	}
-	tt.Key(0, ui.KeyEnter)
-	settle(tt)
-	if !a.qa.help.detail || !tt.HasText("笔记保存在哪里") {
+	for i := 1; i < len(h.items); i++ {
+		want := h.items[i].Article
+		tt.Key(0, ui.KeyDown)
+		settle(tt)
+		if h.index != i || h.detail {
+			t.Fatalf("arrow selected %d instead of %d", h.index, i)
+		}
+		tt.Key(0, ui.KeyEnter)
+		settle(tt)
+		if !h.detail || !tt.HasText(want.Title) || !tt.HasText(want.Sections[0].Heading) || !tt.HasText(want.Sections[0].Text) {
+			t.Fatalf("selected guide %q did not open: %q", want.ID, tt.Texts())
+		}
+		if strings.Count(strings.Join(tt.Texts(), "\n"), "检查本机状态") != 1 {
+			t.Fatalf("expected exactly one local checks button on %s", want.ID)
+		}
+		if want.ID == "spaces" {
+			break
+		}
+		if err := tt.Click("返回帮助"); err != nil {
+			t.Fatal(err)
+		}
+		settle(tt)
+		if !tt.Focused("搜索帮助") || h.index != i {
+			t.Fatal("lost keyboard focus or selection after returning to the directory")
+		}
+	}
+	if h.items[h.index].Article.ID != "spaces" || !a.qa.help.detail || !tt.HasText("笔记保存在哪里") {
 		t.Fatalf("article: %q", tt.Texts())
 	}
 	if err := tt.Click("返回帮助"); err != nil {

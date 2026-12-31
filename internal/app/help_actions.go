@@ -53,9 +53,6 @@ func (a *App) helpButtons(article *help.Article) {
 		versions()
 	case "model", "model-errors", "assistant", "acp", "capabilities":
 		settings(tabAI, "AI 问答设置")
-		if article.ID == "model-errors" || article.ID == "acp" {
-			add("checks", "检查本机状态", a.openHelpChecks)
-		}
 	case "plugins":
 		add("plugins", "打开插件", a.openPlugins)
 	case "sync-errors", "cloud":
@@ -87,8 +84,6 @@ func (a *App) helpButtons(article *help.Article) {
 	case "navigation", "keyboard":
 		settings(tabShortcuts, "键盘快捷键")
 		add("palette", "命令栏", a.openPalette)
-	case "install":
-		add("checks", "检查本机状态", a.openHelpChecks)
 	case "updates", "release":
 		ver := Version
 		if article.ID == "release" {
@@ -96,7 +91,6 @@ func (a *App) helpButtons(article *help.Article) {
 		}
 		add("changelog", "查看更新日志", func() { a.openWhatsNew(ver) })
 	case "support":
-		add("checks", "检查本机状态", a.openHelpChecks)
 		settings(tabGeneral, "通用设置")
 	case "cli":
 		settings(tabAI, "AI 问答设置")
@@ -191,7 +185,9 @@ func (a *App) qaHelpActions(turn *qaTurn) {
 		ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
 			if article != nil {
 				a.helpButtons(article)
-			} else {
+			}
+			// The standalone reader already offers checks in its header.
+			if article == nil || article.ID == "model-errors" || article.ID == "acp" || article.ID == "install" || article.ID == "support" {
 				a.button("qa-checks", i18n.T("检查本机状态"), sbtnSecondary, false).OnClick(a.openHelpChecks)
 			}
 			label := i18n.T("查看帮助原文")
