@@ -932,10 +932,13 @@ func (a *App) whatsNewCorner(cardWidth func() float32) {
 	compact := ui.NewMemo(func() bool { w := cardWidth(); return w > 0 && w < 480 })
 	showRO := ui.NewMemo(func() bool { w := cardWidth(); return w == 0 || w >= 520 })
 	ui.Row().Key("whats-new-corner").Style(style.Gap(4), style.Align(style.Center)).Children(func() {
-		if a.pageZoom() != prefs.DefaultPageZoom {
-			a.pageZoomButton(nil)
-		}
-		a.pageWidthButton(nil)
+		// Keep the More submenu mounted while the user steps through zoom levels.
+		ui.DynamicOn(func() uint64 { a.watchModel(); return a.optionsRevision }, func(uint64) {
+			if a.pageZoom() != prefs.DefaultPageZoom {
+				a.pageZoomButton(nil)
+			}
+			a.pageWidthButton(nil)
+		})
 		find := iconButton("whats-new-find", iconSearch, i18n.T("在文档中查找"), i18n.T("在文档中查找")+i18n.Keys("  ⌘F"), false)
 		if _, open := u.whatsNewEd.FindQuery(); open {
 			find.Style(style.Background(glass(t)))

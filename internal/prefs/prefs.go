@@ -125,6 +125,9 @@ type Prefs struct {
 	// NoDefaultTitle starts newly created blank documents with an empty
 	// paragraph instead of a default H1 page title.
 	NoDefaultTitle bool `json:"noDefaultTitle,omitempty"`
+	// ToolbarVersion distinguishes an intentionally empty unified toolbar
+	// from an older toolbar whose fixed actions were never stored.
+	ToolbarVersion int `json:"toolbarVersion,omitempty"`
 	// ToolbarItems lists quick actions and group separators in display order.
 	ToolbarItems       []string     `json:"toolbarItems,omitempty"`
 	InlineColorPresets ColorPresets `json:"inlineColorPresets,omitempty"` // User presets by slot.
@@ -398,9 +401,17 @@ type Store struct{ Path string }
 // Load reads the preferences; none yet are the defaults. A newer version
 // is refused rather than overwritten.
 func (s Store) Load() (*Prefs, error) {
+	return s.load(false)
+}
+
+func (s Store) load(upgradeToolbar bool) (*Prefs, error) {
 	data, err := os.ReadFile(s.Path)
 	if errors.Is(err, os.ErrNotExist) {
-		return &Prefs{Version: CurrentVersion}, nil
+		p := &Prefs{Version: CurrentVersion}
+		if upgradeToolbar {
+			return s.upgradeToolbar(p, nil)
+		}
+		return p, nil
 	}
 	if err != nil {
 		return nil, err
@@ -411,6 +422,9 @@ func (s Store) Load() (*Prefs, error) {
 	}
 	if p.Version > CurrentVersion || p.Version < 1 {
 		return nil, fmt.Errorf("prefs: unsupported version %d", p.Version)
+	}
+	if err := p.checkToolbarVersion(); err != nil {
+		return nil, err
 	}
 	if ref := p.AI.ACPEnvRef; ref != "" {
 		raw, err := s.secrets().Get("acp-env-" + ref)
@@ -433,6 +447,10 @@ func (s Store) Load() (*Prefs, error) {
 			return nil, fmt.Errorf("prefs: %w", err)
 		}
 		p.AI.ACPEnv = legacy.AI.Env
+	}
+	// Upgrade before the legacy filter drops any already present actions.
+	if upgradeToolbar && p.ToolbarVersion == 0 {
+		return s.upgradeToolbar(&p, data)
 	}
 	p.normalize()
 	return &p, nil
@@ -468,6 +486,9 @@ func (s Store) stageACPEnv(ai AI) (string, error) {
 
 // Save writes the preferences.
 func (s Store) Save(p *Prefs) error {
+	if err := p.checkToolbarVersion(); err != nil {
+		return err
+	}
 	p.normalize()
 	p.Version = CurrentVersion
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
@@ -1102,7 +1123,11 @@ func (p *Prefs) normalize() {
 	}
 	p.CodeMaxHeight = sanitizeMaxHeight(p.CodeMaxHeight)
 	p.ImageMaxHeight = sanitizeMaxHeight(p.ImageMaxHeight)
-	p.ToolbarItems = NormalizeToolbarItems(p.ToolbarItems)
+	if p.ToolbarVersion == 0 {
+		p.ToolbarItems = NormalizeToolbarItems(p.ToolbarItems)
+	} else {
+		p.ToolbarItems = normalizeToolbarItems(p.ToolbarItems, IsDocumentToolbarItem)
+	}
 	if d := strings.TrimSpace(p.SpacesDir); d != "" {
 		d = filepath.Clean(d)
 		if filepath.IsAbs(d) {
@@ -1135,13 +1160,17 @@ func clampUnitFloat32(v float32) float32 {
 // NormalizeToolbarItems copies the supported items in order. Actions occur at
 // most once, while a separator can mark any number of group boundaries.
 func NormalizeToolbarItems(items []string) []string {
+	return normalizeToolbarItems(items, IsValidToolbarItem)
+}
+
+func normalizeToolbarItems(items []string, valid func(string) bool) []string {
 	if len(items) == 0 {
 		return nil
 	}
 	seen := make(map[string]struct{}, len(items))
 	out := make([]string, 0, len(items))
 	for _, id := range items {
-		if !IsValidToolbarItem(id) {
+		if !valid(id) {
 			continue
 		}
 		if _, dup := seen[id]; dup && id != ToolbarSeparator {

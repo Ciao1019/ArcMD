@@ -41,8 +41,9 @@ const autosaveDelay = 700 * time.Millisecond
 
 // document owns a rich model, its persisted baseline and export preview.
 type document struct {
-	space *space.Space
-	rel   string
+	displayMenu *displayMenuState
+	space       *space.Space
+	rel         string
 	// named is the name this session gave the file from its title; the file
 	// keeps following the title while it has that name or 未命名's.
 	named            string
