@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
@@ -63,6 +64,10 @@ func TestReadOnlyShortcut(t *testing.T) {
 		t.Fatal("could not rebind the shortcut")
 	}
 	tt.Frame()
+	const unlock = "只读，点击恢复编辑"
+	if btn, ok := tt.AccessByRole(ui.RoleButton, unlock); !ok || btn.Description != a.withKey(unlock, "read-only") {
+		t.Fatalf("lock tooltip after rebinding: %q", btn.Description)
+	}
 	tt.Key(0, ui.KeyF8)
 	if !d.locked() {
 		t.Fatal("old shortcut still unlocks the document")
@@ -81,6 +86,23 @@ func TestReadOnlyShortcut(t *testing.T) {
 	p, err := a.prefStore.Load()
 	if err != nil || p.Keys["read-only"] != k.String() {
 		t.Fatalf("shortcut not saved: %v, %v", p, err)
+	}
+}
+
+func TestReadOnlyShortcutToolbarOverflow(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.setToolbarItems([]string{prefs.ToolbarReadOnly, prefs.ToolbarFormat})
+	k := combo(0, ui.KeyF8)
+	a.rebind("read-only", &k)
+	tt := ui.NewTester(func() { a.documentToolbar(a.doc, func() float32 { return 30 }, false) }, 480, 420)
+	defer tt.Close()
+	settle(tt)
+	for _, label := range []string{"设为只读", "恢复编辑"} {
+		clickToolbarPicker(t, tt, "更多快捷工具")
+		if row, ok := tt.AccessNamed(label); !ok || row.KeyShortcuts == "" || !tt.HasText(k.Label()) {
+			t.Fatalf("missing shortcut for %s", label)
+		}
+		clickToolbarPicker(t, tt, label)
 	}
 }
 

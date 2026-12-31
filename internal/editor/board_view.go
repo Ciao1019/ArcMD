@@ -227,7 +227,7 @@ func BoardView(b *Board, o BoardOptions) ui.Element {
 }
 
 // Corner renders the whiteboard controls in the document toolbar's right corner.
-func (b *Board) Corner(o BoardOptions, setReadOnly func(bool), lockKey string) {
+func (b *Board) Corner(o BoardOptions, setReadOnly func(bool), lockTip func(string) string) {
 	c := ui.Current()
 	if b == nil {
 		return
@@ -256,7 +256,7 @@ func (b *Board) Corner(o BoardOptions, setReadOnly func(bool), lockKey string) {
 			})
 		}
 
-		readingLockButton("board-lock", o.ReadOnly, lockKey).OnClick(func() {
+		readingLockButton("board-lock", o.ReadOnly, lockTip).OnClick(func() {
 			if setReadOnly != nil {
 				setReadOnly(!o.ReadOnly)
 			}

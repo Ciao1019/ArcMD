@@ -25,7 +25,6 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -316,7 +315,7 @@ func (a *App) documentCornerLive(d *document, cardWidth func() float32) {
 	}
 	ui.DynamicOn(func() controls {
 		a.watchModel()
-		return controls{a.optionsRevision, d.source, d.locked(), a.coverFor(d)}
+		return controls{a.toolbarRevision(d), d.source, d.locked(), a.coverFor(d)}
 	}, func(controls) { a.documentCornerContents(d, cardWidth) })
 }
 func (a *App) documentCornerContents(d *document, cardWidth func() float32) {
@@ -346,26 +345,11 @@ func (a *App) documentCornerContents(d *document, cardWidth func() float32) {
 	setReadOnly := func(on bool) { a.setDocumentReadOnly(d, on) }
 	if d.isWhiteboard() {
 		modelView(a, func() bool { return d.boardReadOnly }, func() {
-			d.board.Corner(a.boardOptionsFor(d), setReadOnly, a.shortKey("read-only"))
+			d.board.Corner(a.boardOptionsFor(d), setReadOnly, a.readOnlyTip)
 		})
 		return
 	}
-	row := ui.Row().Key("doc-corner").Style(style.Gap(2), style.Align(style.Center))
-	a.contextMenu(row, a.customToolbarContextMenu)
-	row.Children(func() {
-		if d.source {
-			a.customToolbarCornerLive(d, cardWidth)
-			return
-		}
-		if a.showPageZoomButton(d) {
-			a.pageZoomButton(d)
-		}
-		if a.inWindow(d) {
-			a.pageWidthButton(d)
-		}
-		a.customToolbarCornerLive(d, cardWidth)
-		modelView(a, func() bool { return d.ed.ReadOnly }, func() { d.ed.Corner(setReadOnly, a.shortKey("read-only")) })
-	})
+	a.documentToolbar(d, cardWidth, false)
 }
 
 // errNoBoardYet is the error for a board without a file, which drawing on it

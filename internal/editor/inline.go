@@ -64,6 +64,7 @@ type textLayout struct {
 	*textlayout.TextLayout
 	objects   []inlineObject
 	slashes   []escapeStop
+	pads      map[int]float32 // The gaps by offset, in em, once trailingPad needs them.
 	hasImages bool
 }
 

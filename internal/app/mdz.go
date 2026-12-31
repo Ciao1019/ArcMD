@@ -817,7 +817,7 @@ func (a *App) mdzCorner(d *document) {
 					ed.OpenFind(false)
 				})
 				setReadOnly := func(on bool) { a.setDocumentReadOnly(d, on) }
-				modelView(a, func() bool { return !m.writable }, func() { ed.Corner(setReadOnly, a.shortKey("read-only")) })
+				modelView(a, func() bool { return !m.writable }, func() { ed.Corner(setReadOnly, a.readOnlyTip) })
 			}
 		}
 		ui.Row().Key("mdz-badge").Style(style.Height(22), style.Padding(0, 7, 0, 7), style.Radius(6), style.Background(style.Palette.Text.Alpha(0.08)), style.Align(style.Center)).Children(func() {

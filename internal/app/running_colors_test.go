@@ -173,6 +173,21 @@ type colorScene struct {
 }
 
 var colorScenes = []colorScene{
+	{name: "toolbar overflow", menu: true, open: func(t *testing.T, a *App, tt *ui.Tester) {
+		a.setTopTabsOnFold(false)
+		a.sidebarHidden = true
+		tt.Resize(640, 420)
+		a.setToolbarItems([]string{"page-display", "page-width", "page-zoom", "format", "comments", "qa"})
+		a.toggleQA()
+		settle(tt)
+		clickToolbarPicker(t, tt, "更多快捷工具")
+		toolbarToolBox(t, tt, "自定义工具栏…")
+	}},
+	{name: "toolbar page display", menu: true, open: func(t *testing.T, a *App, tt *ui.Tester) {
+		clickToolbarPicker(t, tt, "更多")
+		clickToolbarPicker(t, tt, "页面显示")
+		toolbarToolBox(t, tt, "放大页面")
+	}},
 	{name: "code fence completion", open: openCodeFenceCompletion},
 	{name: "mermaid export", menu: true, open: func(t *testing.T, a *App, tt *ui.Tester) {
 		tt.ClickAt(hoverMermaidExport(t, a, tt))
@@ -690,4 +705,23 @@ func TestSettingsStayInNewColors(t *testing.T) {
 	if a.settingsOpen {
 		t.Fatal("Esc does not close the settings")
 	}
+}
+
+// A picker opened after a theme change should match a fresh window.
+// This is separate from changing the theme while editing a draft.
+func TestToolbarPickerAfterThemeChange(t *testing.T) {
+	a, tt := colorsMain(t, followsDesktop, false)
+	tt.SetDark(true)
+	settle(tt)
+	b, started := colorsMain(t, followsDesktop, true)
+	open := func(a *App, tt *ui.Tester) {
+		a.openCustomToolbar()
+		settle(tt)
+		clickToolbarPicker(t, tt, "视图")
+		toolbarToolBox(t, tt, "页面显示")
+		settle(tt)
+	}
+	open(a, tt)
+	open(b, started)
+	samePicture(t, "toolbar picker", tt.Image(), started.Image())
 }

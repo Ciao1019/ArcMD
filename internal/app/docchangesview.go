@@ -53,7 +53,7 @@ func (a *App) coveredCorner(d *document, cardWidth func() float32) {
 		if d.ed == nil || d.loadErr != nil || d.isWhiteboard() || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() {
 			return
 		}
-		a.customToolbarCornerLive(d, cardWidth)
+		a.documentToolbar(d, func() float32 { return max(toolbarButtonWidth, cardWidth()-310) }, true)
 		d.ed.CornerAtRest()
 	})
 }

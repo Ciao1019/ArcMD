@@ -236,7 +236,7 @@ func TestTableHeaderColAndStylesAllUIEntries(t *testing.T) {
 	e2 := New(ExportMarkdown(e.Doc))
 	tt2 := ui.NewTester(func() {
 		ui.Column().Style(s.Grow(1)).Children(func() {
-			e2.Corner(nil, "")
+			e2.Corner(nil, nil)
 			View(e2, Options{Theme: ui.LightTheme()})
 		})
 	}, 900, 700)
@@ -250,7 +250,7 @@ func TestTableHeaderColAndStylesAllUIEntries(t *testing.T) {
 	e2.invalidate()
 	tt2.Frame()
 
-	if err := tt2.Click("更多格式"); err != nil {
+	if err := tt2.Click("格式"); err != nil {
 		t.Fatalf("corner format menu button missing: %v", err)
 	}
 	tt2.Frame()
@@ -266,7 +266,7 @@ func TestTableHeaderColAndStylesAllUIEntries(t *testing.T) {
 		t.Fatal("expected HeaderCol=true after clicking 标题列 in format menu")
 	}
 
-	if err := tt2.Click("更多格式"); err != nil {
+	if err := tt2.Click("格式"); err != nil {
 		t.Fatalf("re-open format menu: %v", err)
 	}
 	tt2.Frame()
