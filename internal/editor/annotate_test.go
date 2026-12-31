@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/egoist/mygo/style"
 	mystyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -227,7 +228,7 @@ func TestGapsSpaceTheCharacterBeforeThem(t *testing.T) {
 	pill := mystyle.Of(mystyle.PaddingLeft(4), mystyle.PaddingRight(4))
 	spans := []ui.Span{{Text: "用Go写\n"}, {Text: "框😀a", Style: tight}, {Text: "中 "}, {Text: "#中文React", Style: pill}, {Text: "版本"}}
 	var got []string
-	for _, s := range padBlockSpans(spans, b, 16, true) {
+	for _, s := range padBlockSpans(spans, b, textlayout.Font{Size: 16}, true) {
 		got = append(got, fmt.Sprintf("%s %v", s.Text, mystyle.Resolve(s.Style).LetterSpacing()))
 	}
 	// Chinese next to Latin takes 0.125em, and the box 0.4em.
@@ -242,7 +243,7 @@ func TestGapsSpaceTheCharacterBeforeThem(t *testing.T) {
 func TestGapsOfALongParagraphAreQuick(t *testing.T) {
 	b := document.NewBlock("paragraph", strings.Repeat("第3步：已修改module3.go，测试通过3项\n", 2000))
 	start := time.Now()
-	spans := padBlockSpans([]ui.Span{{Text: b.Text()}}, b, 16, true)
+	spans := padBlockSpans([]ui.Span{{Text: b.Text()}}, b, textlayout.Font{Size: 16}, true)
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("it took %v", took)
 	}

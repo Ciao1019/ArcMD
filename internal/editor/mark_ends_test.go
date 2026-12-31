@@ -5,9 +5,12 @@ import (
 	"compress/zlib"
 	"io"
 	"regexp"
+	"runtime"
 	"testing"
 
 	"github.com/Ciao1019/ArcMD/internal/document"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -91,6 +94,31 @@ func TestMarksEndAtTheirObject(t *testing.T) {
 	}
 }
 
+// Some fonts draw a few emoji themselves: MS Gothic has ❤, and Segoe UI Symbol
+// shows a family as its members. A mark leaves them as they are in that font.
+func TestMarksLeaveEmojiAsTheFontHasThem(t *testing.T) {
+	for _, font := range []string{"MS Gothic", "Segoe UI Symbol"} {
+		for _, emoji := range []string{"❤\ufe0f", "👩\u200d❤\ufe0f\u200d👨", "👨\u200d👩\u200d👧", "🇨🇳"} {
+			doc := New("").Doc
+			doc.Blocks[0].Runs = []document.Run{{Text: emoji + " "}, {Text: emoji, Style: document.Style{Annotation: "box"}}}
+			e := FromDocument(doc)
+			e.layout(Options{Width: 800, Theme: ui.LightTheme(), FontFamily: font})
+			r, n := e.rows[0], document.Len(emoji)
+			plain := r.layout.GlyphRuns(ui.TextInputRange{Start: 0, End: n})
+			marked := r.layout.GlyphRuns(ui.TextInputRange{Start: n + 1, End: 2*n + 1})
+			if len(marked) != len(plain) {
+				t.Errorf("%s: %s is %d glyphs, but %d in a box", font, emoji, len(plain), len(marked))
+				continue
+			}
+			for i := range len(plain) - 1 {
+				if plain[i].W > 0 && marked[i].W > plain[i].W+.1 && runtime.GOOS == "windows" {
+					t.Errorf("%s: glyph %d of %s is %v wide, but %v in a box", font, i, emoji, plain[i].W, marked[i].W)
+				}
+			}
+		}
+	}
+}
+
 // 1️⃣ is one emoji in every style. Windows makes it a digit in a box where the
 // font is not the regular one of the system.
 func TestKeycapEmojiInEveryStyle(t *testing.T) {
@@ -105,6 +133,27 @@ func TestKeycapEmojiInEveryStyle(t *testing.T) {
 		}
 		if regular, styled := glyphs(0), glyphs(document.Len(keycap)+1); styled != regular {
 			t.Errorf("%s is %d glyphs in %s text, and %d in regular text", keycap, styled, name, regular)
+		}
+	}
+	// In Go, the digit has the color of a number.
+	page := Page{CodeText: mygostyle.RGB(1, 1, 1), Tokens: CodeTokens{Number: mygostyle.RGB(2, 2, 2)}}
+	for _, language := range []string{"", "go"} {
+		code := document.NewBlock("code", keycap)
+		code.Language = language
+		doc := New("").Doc
+		doc.Frontmatter = keycap
+		doc.Blocks = []*document.Block{document.NewBlock("paragraph", keycap), code}
+		e := FromDocument(doc)
+		e.layout(Options{Width: 800, Theme: ui.LightTheme(), Page: page})
+		glyphs := func(l *textlayout.TextLayout) int {
+			return len(l.GlyphRuns(ui.TextInputRange{End: document.Len(keycap)}))
+		}
+		inMap, _, _ := mapCodeLayout(keycap, language, page, 400)
+		regular := glyphs(e.rows[0].layout.TextLayout)
+		for name, l := range map[string]*textlayout.TextLayout{"a code block": e.rows[1].layout.TextLayout, "the front matter": e.header.fmLayout, "code in the mind map": inMap} {
+			if shown := glyphs(l); shown != regular {
+				t.Errorf("%s is %d glyphs in %s (%q), and %d in regular text", keycap, shown, name, language, regular)
+			}
 		}
 	}
 }

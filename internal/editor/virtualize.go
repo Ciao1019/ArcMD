@@ -937,7 +937,7 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 		if e.codeLex == nil {
 			e.codeLex = map[string]*codeLexCache{}
 		}
-		spans := codeSpansFor(b.ID, b.Language, b.Text(), pg, e.codeLex)
+		spans := keycapSpans(codeSpansFor(b.ID, b.Language, b.Text(), pg, e.codeLex))
 		if len(spans) == 0 {
 			return []ui.Span{{Text: ""}}
 		}
@@ -1055,7 +1055,7 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 				Weight: pg.LatinWeight,
 			})
 		}
-		spans = padBlockSpans(keycapSpans(spans), b, font.Size, !e.noVisualAutoSpace && !e.mapTablePreview)
+		spans = padBlockSpans(keycapSpans(spans), b, font, !e.noVisualAutoSpace && !e.mapTablePreview)
 	}
 	if len(spans) == 0 {
 		spans = []ui.Span{{Text: ""}}
@@ -1068,13 +1068,21 @@ var keycapEmoji = regexp.MustCompile("[0-9#*]\ufe0f?\u20e3")
 // keycapSpans gives keycap emoji such as 1️⃣ the font that has them. Windows
 // finds it on its own only for regular text in the system font. In others, as
 // key caps and bold text have, it draws the digit and puts a box over it.
+// Highlighted code can have the digit in a color, and so in a span, of its own.
 func keycapSpans(spans []ui.Span) []ui.Span {
 	if runtime.GOOS != "windows" || !slices.ContainsFunc(spans, func(s ui.Span) bool { return strings.Contains(s.Text, "\u20e3") }) {
 		return spans
 	}
 	var out []ui.Span
-	for _, s := range spans {
-		text, done := s.Text, 0
+	digit := ""
+	for i, s := range spans {
+		text, done := digit+s.Text, 0
+		digit = ""
+		if n := len(text) - 1; n >= 0 && i+1 < len(spans) {
+			if at := keycapEmoji.FindStringIndex(text[n:] + spans[i+1].Text); at != nil && at[0] == 0 {
+				text, digit = text[:n], text[n:]
+			}
+		}
 		for _, at := range keycapEmoji.FindAllStringIndex(text, -1) {
 			if s.Text = text[done:at[0]]; s.Text != "" {
 				out = append(out, s)
