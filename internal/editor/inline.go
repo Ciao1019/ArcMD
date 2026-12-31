@@ -44,6 +44,7 @@ type inlineObject struct {
 	imgDescent        float32
 	hasImage          bool
 	rect              ui.Rect
+	gap               float32 // After the object, outside rect.
 	scale             float32
 	script            bool
 	editing           bool
@@ -535,6 +536,7 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font textlayout
 	sort.Slice(l.objects, func(i, j int) bool { return l.objects[i].start < l.objects[j].start })
 	var visible []ui.Span
 	pos, delta := 0, 0
+	seen, seenTo := 0, 0 // spans[:seen] end at seenTo.
 	markers := e.escapeMarkers(b, text)
 	appendText := func(end int) {
 		for len(markers) > 0 && markers[0] < end {
@@ -584,6 +586,14 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font textlayout
 				span.ObjectDescent = max(0, h-base-shift)
 			}
 		}
+		for ; seenTo < o.end; seen++ {
+			seenTo += document.Len(spans[seen].Text)
+		}
+		if !o.script { // Its label has the gap already.
+			// The object takes the place of the character with the gap.
+			o.gap = style.Resolve(spans[seen-1].Style).LetterSpacing()
+			span.ObjectWidth += o.gap
+		}
 
 		visible = append(visible, span)
 		pos = o.end
@@ -600,6 +610,7 @@ func (e *Editor) shapeInline(b *document.Block, spans []ui.Span, font textlayout
 		for i := range l.objects {
 			if o.Index == l.objects[i].index {
 				l.objects[i].rect = o.Rect
+				l.objects[i].rect.W -= l.objects[i].gap
 				break
 			}
 		}

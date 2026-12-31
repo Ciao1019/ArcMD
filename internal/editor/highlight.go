@@ -74,7 +74,7 @@ func tokOr(c, fallback style.Color) style.Color {
 // CodeSpansFor returns syntax-highlighted spans for text in language using pg's
 // CodeTokens palette. Concatenated span text always equals text byte-for-byte.
 func CodeSpansFor(language, text string, pg Page) []ui.Span {
-	return codeSpansFor("", language, text, pg, nil)
+	return keycapSpans(codeSpansFor("", language, text, pg, nil))
 }
 
 // CodeLanguageLabel returns the canonical display label for a fence language
