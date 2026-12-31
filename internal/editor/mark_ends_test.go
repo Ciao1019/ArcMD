@@ -157,6 +157,15 @@ func TestKeycapEmojiInEveryStyle(t *testing.T) {
 			}
 		}
 	}
+	for _, text := range []string{keycap, keycap + " $x$"} {
+		glyphs := func(bold bool) int {
+			label := New("").mermaidLabelLayout(text, 13, bold, 0, 0)
+			return len(label.layout.GlyphRuns(ui.TextInputRange{End: document.Len(keycap)}))
+		}
+		if regular, bold := glyphs(false), glyphs(true); bold != regular {
+			t.Errorf("%s is %d glyphs in the bold label %q of a diagram, and %d in regular text", keycap, bold, text, regular)
+		}
+	}
 }
 
 // A PDF has a picture of every emoji. Windows shows a flag as two letters, and
