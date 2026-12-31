@@ -3,6 +3,7 @@ package editor
 import (
 	"strings"
 
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -74,7 +75,7 @@ func tokOr(c, fallback style.Color) style.Color {
 // CodeSpansFor returns syntax-highlighted spans for text in language using pg's
 // CodeTokens palette. Concatenated span text always equals text byte-for-byte.
 func CodeSpansFor(language, text string, pg Page) []ui.Span {
-	return keycapSpans(codeSpansFor("", language, text, pg, nil))
+	return textlayout.KeycapSpans(codeSpansFor("", language, text, pg, nil))
 }
 
 // CodeLanguageLabel returns the canonical display label for a fence language
