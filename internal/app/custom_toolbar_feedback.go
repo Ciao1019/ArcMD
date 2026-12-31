@@ -36,11 +36,11 @@ func (p *toolbarPicker) cancelHoverPreview() {
 		fx.stopHover()
 		fx.stopHover = nil
 	}
-	if fx.pending.Peek() != "" || fx.defaults.Peek() {
-		if fx.defaults.Peek() && !p.body.FocusWithin() {
+	fx.pending.Set("")
+	if fx.defaults.Peek() {
+		if !p.body.FocusWithin() {
 			p.focusNext = fx.restoreFocus
 		}
-		fx.pending.Set("")
 		fx.defaults.Set(false)
 		p.scroll.ScrollTo(fx.scrollX, 0)
 	}
@@ -90,9 +90,7 @@ func (p *toolbarPicker) tileHover(el ui.Element, id string, added func() bool) f
 			if added() {
 				return
 			}
-			fx.scrollX = p.scroll.X()
 			fx.pending.Set(id)
-			p.scroll.ScrollTo(float32(len(p.tools)+1)*(toolbarButtonWidth+toolbarGap), 0)
 		})
 		return func() { stopGrip(); stopPreview() }
 	})
@@ -128,10 +126,27 @@ func (p *toolbarPicker) previewContent(t *ui.Theme, draft func()) {
 	})
 }
 
+// The focus ring lives in the scroll view padding. Only the inner row
+// is available to a candidate, even when scrolled all the way to the end.
 func (p *toolbarPicker) pendingTool(t *ui.Theme) {
-	ui.DynamicOn(p.fx.pending.Get, func(id string) {
+	size := p.strip.Size()
+	items := p.app.activeToolbarItems()
+	ui.DynamicOn(func() string {
+		id := p.fx.pending.Get()
+		if id == "" {
+			return ""
+		}
+		needed := toolbarItemWidth(id)
+		for _, item := range items {
+			needed += toolbarItemWidth(item) + toolbarGap
+		}
+		if needed > size.Get().Width-2*toolbarRingSpace {
+			return ""
+		}
+		return id
+	}, func(id string) {
 		if id != "" {
-			toolbarGhost(t, id).Style(s.Order(2*len(p.tools) + 1))
+			toolbarGhost(t, id).Style(s.Order(2*len(items) + 1))
 		}
 	})
 }

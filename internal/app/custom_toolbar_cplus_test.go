@@ -339,3 +339,116 @@ func TestCustomToolbarCPlusClickFeedbackExpires(t *testing.T) {
 		t.Fatal("item was not added")
 	}
 }
+
+func TestCustomToolbarHoverFitsWholeRow(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		items        []string
+		label, ghost string
+		width        float32
+	}{
+		{"button", prefs.ValidToolbarItems[:15], "格式", "格式", 510},
+		{"divider", prefs.ValidToolbarItems[:16], "分隔符", "工具栏分隔符", 526},
+		{"mixed", append(slices.Clone(prefs.ValidToolbarItems[:13]), "separator", "separator"), "格式", "格式", 478},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			a.setToolbarItems(tc.items)
+			tt.Resize(tc.width+toolbarWindowInset, 760)
+			a.openCustomToolbar()
+			settle(tt)
+			tt.MoveTo(toolbarToolBox(t, tt, tc.label).Center())
+			tt.Advance(250 * time.Millisecond)
+			for _, delta := range []float32{0, -1, 0} {
+				tt.Resize(tc.width+toolbarWindowInset+delta, 760)
+				settle(tt)
+				if _, ok := tt.AccessByRole(ui.RoleImage, tc.ghost+"（工具栏预览）"); ok != (delta == 0) {
+					t.Fatalf("candidate at width %v: visible=%v", tc.width+delta, ok)
+				}
+				checkToolbarPickerOrder(t, a, tc.items...)
+			}
+		})
+	}
+}
+
+func TestCustomToolbarLongHoverKeepsScroll(t *testing.T) {
+	a, tt := newTestApp(t)
+	items := prefs.ValidToolbarItems
+	a.setToolbarItems(items)
+	a.openCustomToolbar()
+	settle(tt)
+	strip, ok := tt.AccessByRole(ui.RoleToolbar, "当前工具栏")
+	if !ok {
+		t.Fatal("missing toolbar")
+	}
+	const first = "表格（工具栏预览）"
+	for _, dx := range []float32{0, 1200, -128} {
+		tt.Scroll(strip.Bounds.Center(), dx, 0)
+		settle(tt)
+		before := toolbarToolBox(t, tt, first)
+		for _, label := range []string{"格式", "批注", "分隔符", "取消", "格式"} {
+			tt.MoveTo(toolbarToolBox(t, tt, label).Center())
+			tt.Advance(300 * time.Millisecond)
+			checkToolbarGhosts(t, tt)
+			if _, ok := tt.AccessByRole(ui.RoleImage, "工具栏分隔符（工具栏预览）"); ok || toolbarToolBox(t, tt, first) != before {
+				t.Fatalf("preview moved while hovering %s at %v", label, before)
+			}
+			checkToolbarPickerOrder(t, a, items...)
+		}
+	}
+	target := "分栏（工具栏预览）"
+	if !strip.Bounds.Contains(toolbarToolBox(t, tt, target).Center()) {
+		t.Fatal("expected a visible drop target in the middle")
+	}
+	dragToolbarTool(t, tt, "格式", target, .15)
+	checkToolbarPickerOrder(t, a, slices.Insert(slices.Clone(items), slices.Index(items, "columns"), prefs.ToolbarFormat)...)
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
+	checkToolbarPickerOrder(t, a, items...)
+}
+
+func TestCustomToolbarLongHoverThenAdd(t *testing.T) {
+	a, tt := newTestApp(t)
+	items := prefs.ValidToolbarItems[:16]
+	a.setToolbarItems(items)
+	a.openCustomToolbar()
+	settle(tt)
+	strip, ok := tt.AccessByRole(ui.RoleToolbar, "当前工具栏")
+	if !ok {
+		t.Fatal("missing preview")
+	}
+	hoverToolbarUntil(t, tt, "格式", 220*time.Millisecond)
+	tt.MoveTo(toolbarToolBox(t, tt, "分隔符").Center())
+	tt.Advance(300 * time.Millisecond)
+	if _, ok := tt.AccessByRole(ui.RoleImage, "工具栏分隔符（工具栏预览）"); !ok {
+		t.Fatal("a divider fits after 16 buttons")
+	}
+	clickToolbarPicker(t, tt, "格式")
+	checkToolbarPickerOrder(t, a, append(slices.Clone(items), "format")...)
+	if !strip.Bounds.Contains(toolbarToolBox(t, tt, "格式（工具栏预览）").Center()) {
+		t.Fatal("click did not reveal added item")
+	}
+	tt.Scroll(strip.Bounds.Center(), -1000, 0)
+	settle(tt)
+	first := toolbarToolBox(t, tt, "表格（工具栏预览）")
+	tt.MoveTo(toolbarToolBox(t, tt, "格式").Center())
+	tt.Advance(300 * time.Millisecond)
+	clickToolbarPicker(t, tt, "视图")
+	tt.MoveTo(toolbarToolBox(t, tt, "页面显示").Center())
+	tt.Advance(300 * time.Millisecond)
+	checkToolbarGhosts(t, tt)
+	if toolbarToolBox(t, tt, "表格（工具栏预览）") != first {
+		t.Fatal("category or hover shifted preview")
+	}
+	if err := tt.Focus("页面显示"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeySpace)
+	settle(tt)
+	const added = "页面显示（工具栏预览）"
+	if !tt.Focused(added) || !strip.Bounds.Contains(toolbarToolBox(t, tt, added).Center()) {
+		t.Fatal("keyboard add did not reveal and focus item")
+	}
+	clickToolbarPicker(t, tt, "取消")
+	checkToolbarPickerOrder(t, a, items...)
+}
