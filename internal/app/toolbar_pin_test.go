@@ -162,3 +162,26 @@ func TestToolbarPinTouchAndDisabled(t *testing.T) {
 		checkToolbarPickerOrder(t, a, prefs.DefaultDocumentToolbar()...)
 	}
 }
+
+func TestToolbarPinBesideTitle(t *testing.T) {
+	a, tt := newTestApp(t)
+	settle(tt)
+	clickToolbarPicker(t, tt, "更多")
+	reference := toolbarToolBox(t, tt, "导入数据")
+	for _, name := range []string{"页面显示", "添加分屏"} {
+		row := toolbarToolBox(t, tt, name)
+		pin := toolbarToolBox(t, tt, "添加到工具栏："+name)
+		if row.X+row.W != reference.X+reference.W || pin.X <= row.X+40 || pin.X+pin.W >= row.Center().X {
+			t.Fatalf("%s: pin %v should follow the label, row %v should align with %v", name, pin, row, reference)
+		}
+	}
+	pt := toolbarToolBox(t, tt, "添加到工具栏：页面显示").Center()
+	tt.Touch(1, ui.TouchBegan, pt)
+	tt.FingerDown(pt)
+	tt.Touch(1, ui.TouchEnded, pt)
+	tt.FingerUp(pt)
+	settle(tt)
+	if a.toolbarPinned(prefs.ToolbarPageDisplay) || !tt.HasText("更多外观设置…") {
+		t.Fatal("touch on an unpinned row must reach the submenu")
+	}
+}

@@ -75,7 +75,13 @@ func (a *App) toolbarPin(owner ui.Element, id string, pal moreMenuLook, enabled 
 			}
 			return 1
 		})).Style(position...)
-	pin.IgnoreInput(func() bool { return !visible() }).OnClick(toggle).Children(func() {
+	// Hit-test the pin on pointer entry, before the owner has received
+	// hover. Otherwise the menu underneath opens on the first frame.
+	pin.IgnoreInput(func() bool { return touch.Get() && !pinned() }).OnClick(func() {
+		if visible() {
+			toggle()
+		}
+	}).Children(func() {
 		ui.DynamicOn(pinned, func(on bool) {
 			icon, ink := iconPin, pal.Icon
 			if on {

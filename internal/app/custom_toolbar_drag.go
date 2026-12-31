@@ -58,6 +58,16 @@ func (p *toolbarPicker) syncEntries(items []string) {
 	}
 }
 
+// A pointer drop must move keyboard focus just like an arrow key. Otherwise
+// deleting immediately after the drop removes the tool now in the old slot.
+func (p *toolbarPicker) movePreviewTool(d toolbarDrag, gap int) {
+	focus := gap
+	if d.from < gap {
+		focus--
+	}
+	p.keyboardDrop(d, gap, focus)
+}
+
 func (p *toolbarPicker) dropTool(d toolbarDrag, gap int) bool {
 	if !p.app.canEditToolbarItems() {
 		return false

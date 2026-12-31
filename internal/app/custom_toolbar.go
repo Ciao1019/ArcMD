@@ -99,7 +99,7 @@ func (a *App) activeToolbarItems() []string {
 
 // Desktop controls extend the writing tools shared with the phone editor.
 var toolbarPreviewIcons = map[string]*ui.SVG{
-	prefs.ToolbarHistory: iconHistory, prefs.ToolbarPageDisplay: iconSquareText,
+	prefs.ToolbarHistory: iconHistory, prefs.ToolbarPageDisplay: iconProportions,
 	prefs.ToolbarFocus: iconMaximize2, prefs.ToolbarOutline: iconAlignJustify, prefs.ToolbarMindMap: iconMindMap,
 	prefs.ToolbarAddSplit: iconColumns2, prefs.ToolbarHeadingNumbering: iconHash, prefs.ToolbarListNumbering: iconListTree,
 	prefs.ToolbarFormat: editor.FormatIcon(), prefs.ToolbarReadOnly: iconLock,

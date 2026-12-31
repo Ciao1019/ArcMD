@@ -113,7 +113,8 @@ func (a *App) moreMenu() {
 
 		var curPill *editor.GlassMenuPanel
 
-		actionRow := func(item ui.Element, icon *ui.SVG, label, shortcut string, disabled, submenu bool, detail ...func() string) ui.Element {
+		buildRow := func(item ui.Element, icon *ui.SVG, label, shortcut string, disabled, submenu bool, detail func() string, pinSpace float32) ui.Element {
+			var title ui.Element
 			item.Style(s.Height(moreRowHeight)).Style(s.Padding(0, 10)).Style(s.Radius(moreRowRadius)).
 				Style(s.Align(s.Center)).Style(s.Gap(9)).Label(label).Disabled(disabled).Style(s.NoShrink(true))
 			if !disabled {
@@ -131,9 +132,10 @@ func (a *App) moreMenu() {
 				if icon != nil {
 					ui.Icon(icon).Style(s.FontSize(14.5), s.TextColor(ic), s.When(active, s.TextColor(pal.OnHighlight)), s.NoShrink(true))
 				}
-				ui.Text(label).Style(s.FontSize(13), s.TextColor(fg), s.When(active, s.TextColor(pal.OnHighlight)), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-				if len(detail) > 0 {
-					ui.DynamicOn(detail[0], func(value string) {
+				title = ui.Text(label).Style(s.FontSize(13), s.TextColor(fg), s.When(active, s.TextColor(pal.OnHighlight)), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+				title.Style(s.MarginEnd(pinSpace))
+				if detail != nil {
+					ui.DynamicOn(detail, func(value string) {
 						if value != "" {
 							ui.Text(value).Style(s.FontSize(12), s.TextColor(mut), s.When(active, s.TextColor(pal.OnHighlightMuted)), s.NoWrap(true), s.NoShrink(true))
 						}
@@ -146,6 +148,10 @@ func (a *App) moreMenu() {
 					ui.Icon(iconChevronRight).Style(s.FontSize(13), s.TextColor(mut), s.When(active, s.TextColor(pal.OnHighlightMuted)), s.NoShrink(true))
 				}
 			})
+			return title
+		}
+		actionRow := func(item ui.Element, icon *ui.SVG, label, shortcut string, disabled, submenu bool) ui.Element {
+			buildRow(item, icon, label, shortcut, disabled, submenu, nil, 0)
 			return item
 		}
 
@@ -306,25 +312,28 @@ func (a *App) moreMenu() {
 			build()
 		}
 
-		// Reserve trailing space even when the pin is hidden.
-		pinRow := func(id string, disabled bool, build func() ui.Element) {
+		// The pin is a sibling so its press cannot activate a command or
+		// open a submenu. Reserve its space before the trailing column.
+		pinRow := func(id string, icon *ui.SVG, label, shortcut string, disabled bool, makeItem func() ui.Element, detail func() string) {
 			row := ui.Row().Style(s.NoShrink(true), s.Align(s.Center))
 			row.Children(func() {
-				item := build()
-				item.Style(s.Grow(1), s.MinWidth(0), s.Padding(0, 6, 0, 10))
-				a.toolbarPin(row, id, pal, func() bool { return !disabled }, s.MarginEnd(4))
+				item := makeItem().Style(s.Grow(1), s.MinWidth(0))
+				title := buildRow(item, icon, label, shortcut, disabled, detail != nil, detail, 26)
+				width, _ := title.MeasureWithin(1e30, moreRowHeight)
+				const textStart = 10 + 14.5 + 9
+				a.toolbarPin(row, id, pal, func() bool { return !disabled }, s.Position(s.Absolute), s.Left(textStart+width+4), s.Top((moreRowHeight-22)/2))
 			})
 		}
 		var display *ui.MenuParts
-		pinRow(prefs.ToolbarPageDisplay, !canWidth && !canZoom, func() ui.Element {
+		pinRow(prefs.ToolbarPageDisplay, iconProportions, i18n.T("页面显示"), "", !canWidth && !canZoom, func() ui.Element {
 			display = m.Submenu()
-			return actionRow(display.Trigger, iconSquareText, i18n.T("页面显示"), "", !canWidth && !canZoom, true, func() string {
-				a.watchModel()
-				if z := a.pageZoomFor(d); canZoom && z != prefs.DefaultPageZoom {
-					return fmt.Sprintf("%d%%", pageZoomPercent(z))
-				}
-				return ""
-			})
+			return display.Trigger
+		}, func() string {
+			a.watchModel()
+			if z := a.pageZoomFor(d); canZoom && z != prefs.DefaultPageZoom {
+				return fmt.Sprintf("%d%%", pageZoomPercent(z))
+			}
+			return ""
 		})
 		display.Popup(func(subPanel ui.Element) {
 			withSubmenuPanel(display.Trigger, subPanel, moreMenuWidth, func() {
@@ -335,9 +344,7 @@ func (a *App) moreMenu() {
 		}, ui.Placement{Side: ui.SideRight, Offset: moreSubMenuOffset, EdgeMargin: 12})
 
 		splitDisabled := noDoc || a.split != nil && len(a.split.panes) >= splitLimit
-		pinRow(prefs.ToolbarAddSplit, splitDisabled, func() ui.Element {
-			return actionRow(m.Item(), iconColumns2, i18n.T("添加分屏"), a.firstKey("split-add"), splitDisabled, false).OnClick(a.addSplitPane)
-		})
+		pinRow(prefs.ToolbarAddSplit, iconColumns2, i18n.T("添加分屏"), a.firstKey("split-add"), splitDisabled, func() ui.Element { return m.Item().OnClick(a.addSplitPane) }, nil)
 		divider()
 		if !noDoc && !wb && !isPDF && !isBook && !isMDZ && !isDB && d.mindMap == nil && !d.ed.ReadOnly {
 			actionRow(m.Item(), iconSearch, i18n.T("查找和替换"), a.keyLabel("replace"), false, false).OnClick(func() {
@@ -345,14 +352,10 @@ func (a *App) moreMenu() {
 			})
 		}
 		if !noDoc && d.supportsComments() {
-			pinRow(prefs.ToolbarComments, false, func() ui.Element {
-				return actionRow(m.Item(), iconMessageSquareText, i18n.T("批注…"), a.firstKey("comments"), false, false).OnClick(a.toggleCommentsPanel)
-			})
+			pinRow(prefs.ToolbarComments, iconMessageSquareText, i18n.T("批注…"), a.firstKey("comments"), false, func() ui.Element { return m.Item().OnClick(a.toggleCommentsPanel) }, nil)
 		}
 		historyDisabled := noDoc || isPDF || isBook || isMDZ
-		pinRow(prefs.ToolbarHistory, historyDisabled, func() ui.Element {
-			return actionRow(m.Item(), iconHistory, i18n.T("版本历史…"), a.firstKey("history"), historyDisabled, false).OnClick(a.openVersions)
-		})
+		pinRow(prefs.ToolbarHistory, iconHistory, i18n.T("版本历史…"), a.firstKey("history"), historyDisabled, func() ui.Element { return m.Item().OnClick(a.openVersions) }, nil)
 		divider()
 		exportMenu := m.Submenu()
 		actionRow(exportMenu.Trigger, iconUpload, i18n.T("导出"), "", noDoc || isPDF || isBook || isMDZ, true)

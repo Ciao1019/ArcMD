@@ -74,7 +74,7 @@ func (a *App) documentToolbar(d *document, available func() float32, review bool
 							}
 						case prefs.ToolbarPageDisplay:
 							label := i18n.T("页面显示")
-							a.iconMenuButton("page-display", iconSquareText, label, label, false, a.pageDisplayMenu(d))
+							a.iconMenuButton("page-display", iconProportions, label, label, false, a.pageDisplayMenu(d))
 						case prefs.ToolbarPageWidth:
 							a.pageWidthButton(d)
 						case prefs.ToolbarPageZoom:
@@ -215,7 +215,7 @@ func (a *App) toolbarMenuItem(m *editor.PopupMenu, d *document, id string) {
 		}
 		menuCheckItem(m, iconLock, label, d.locked()).OnClick(func() { a.setDocumentReadOnly(d, !d.locked()) })
 	case prefs.ToolbarPageDisplay:
-		submenuItem(m, iconSquareText, i18n.T("页面显示"), a.pageDisplayMenu(d))
+		submenuItem(m, iconProportions, i18n.T("页面显示"), a.pageDisplayMenu(d))
 	case prefs.ToolbarPageWidth:
 		submenuItem(m, iconUnfoldHorizontal, i18n.T("页面宽度"), a.pageWidthMenu)
 	case prefs.ToolbarPageZoom:

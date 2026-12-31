@@ -80,7 +80,14 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 	a := p.app
 	panel := ui.Column().Key("toolbar-active-strip").Style(s.Radius(10), s.Background(t.Text.Alpha(0.04)),
 		s.BorderWidth(1), s.BorderColor(t.Text.Alpha(0.09)), s.Padding(8, 10), s.Gap(4))
-	p.track(panel, toolbarPreviewZone, func(d toolbarDrag, at ui.Point) { p.dropTool(d, p.gapAt(at)) })
+	p.track(panel, toolbarPreviewZone, func(d toolbarDrag, at ui.Point) {
+		gap := p.gapAt(at)
+		if d.from < 0 {
+			p.dropTool(d, gap)
+			return
+		}
+		p.movePreviewTool(d, gap)
+	})
 
 	panel.Children(func() {
 		ui.Row().Style(s.Align(s.Center)).Children(func() {
@@ -121,11 +128,11 @@ func (p *toolbarPicker) preview(t *ui.Theme) {
 						switch e.Key {
 						case ui.KeyLeft:
 							if i > 0 {
-								p.keyboardDrop(d, i-1, i-1)
+								p.movePreviewTool(d, i-1)
 							}
 						case ui.KeyRight:
 							if i+1 < len(items) {
-								p.keyboardDrop(d, i+2, i+1)
+								p.movePreviewTool(d, i+2)
 							}
 						case ui.KeyDelete, ui.KeyBackspace:
 							p.keyboardDrop(d, -1, min(i, len(items)-2))
@@ -228,7 +235,9 @@ func (p *toolbarPicker) category(t *ui.Theme, width func() float32, category str
 			if width() < 460 {
 				return 2
 			}
-			if i18n.English() {
+			// Four columns need 124 DIP each for the six-character numbering
+			// label, plus three gaps, the catalog padding and scrollbar.
+			if i18n.English() || category == "排版" && (i18n.Traditional() || width() < 4*124+3*8+4+uiscroll.Gutter) {
 				return 3
 			}
 			return 4
@@ -239,20 +248,25 @@ func (p *toolbarPicker) category(t *ui.Theme, width func() float32, category str
 				}
 				ui.Column().Key("group:"+section.heading).Style(s.Gap(5), s.NoShrink(true)).Children(func() {
 					ui.Text(i18n.T(section.heading)).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(t.TextMuted))
+					// Allow two lines for the longer English numbering label without
+					// changing the size of its tile relative to the other list tools.
+					height := float32(34)
+					if i18n.English() && section.heading == "段落与编号" {
+						height = 42
+					}
 					for start := 0; start < len(section.actions); start += cols {
 						row := section.actions[start:min(start+cols, len(section.actions))]
 						ui.Row().Key(row[0].id).Style(s.Gap(8), s.Align(s.Stretch)).Children(func() {
-							// Use a spare grid cell for the longer translated numbering label.
-							occupied := len(row)
-							for _, action := range row {
-								tile := p.tile(t, toolbarPreviewDef(action.id))
-								if occupied < cols && action.id == prefs.ToolbarListNumbering && (i18n.Traditional() || i18n.English()) {
-									tile.Style(s.Basis(8), s.Grow(2))
-									occupied++
+							// A zero flex basis is clamped to each tile's padding and
+							// border. Give empty slots the same starting width instead.
+							for col := range cols {
+								var cell ui.Element
+								if col < len(row) {
+									cell = p.tile(t, toolbarPreviewDef(row[col].id))
+								} else {
+									cell = ui.Box()
 								}
-							}
-							for n := occupied; n < cols; n++ {
-								ui.Box().Style(s.Basis(0), s.Grow(1))
+								cell.Style(s.Basis(34), s.Grow(1), s.MinHeight(height))
 							}
 						})
 					}
@@ -303,7 +317,7 @@ func (p *toolbarPicker) tile(t *ui.Theme, def toolbarItemDef) ui.Element {
 	hint := i18n.T("点击工具添加或移除，在预览中拖动排序。")
 	ink := t.Accent.Mix(t.Text, .48)
 	tile := ui.Row().Key("catalog:"+def.id).Role(ui.RoleCheckBox).Checked(added).Focusable().Label(label).Description(hint).
-		Style(s.Basis(0), s.Grow(1), s.MinWidth(0), s.MinHeight(34), s.Padding(5, 7), s.Gap(5), s.Radius(8), s.Align(s.Center)).
+		Style(s.MinWidth(0), s.Padding(5, 6), s.Gap(4), s.Radius(8), s.Align(s.Center)).
 		Style(s.BorderWidth(1), s.Background(t.Text.Alpha(.035)), s.BorderColor(t.Text.Alpha(.08)), s.Cursor(s.CursorPointer)).
 		Style(s.Hover(s.Background(hoverFill(t))), s.When(added, s.Background(t.Accent.Alpha(.10)), s.BorderColor(t.Accent.Alpha(.32))))
 	tile.Style(s.Opacity(func() float32 {
@@ -313,9 +327,22 @@ func (p *toolbarPicker) tile(t *ui.Theme, def toolbarItemDef) ui.Element {
 		return 1
 	}))
 	tile.Children(func() {
-		ui.Icon(def.icon).Style(s.FontSize(15), s.NoShrink(true), s.TextColor(t.Text.Alpha(.72)), s.When(added, s.TextColor(ink)))
+		// The square and hash fill more of their view boxes than the list
+		// glyphs. Keep their centers and the text column fixed.
+		size := float32(15)
+		switch def.id {
+		case "toggle":
+			size = 13
+		case prefs.ToolbarHeadingNumbering:
+			size = 14
+		case prefs.ToolbarListNumbering:
+			size = 16
+		}
+		ui.Box().Style(s.Width(15), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Icon(def.icon).Style(s.FontSize(size), s.NoShrink(true), s.TextColor(t.Text.Alpha(.72)), s.When(added, s.TextColor(ink)))
+		})
 		ui.Text(label).Style(s.FontSize(12.5), s.Grow(1), s.MinWidth(0), s.When(added, s.TextColor(ink)))
-		ui.Show(added, func() { ui.Icon(iconCheck).Style(s.FontSize(12), s.NoShrink(true), s.TextColor(ink)) })
+		ui.Icon(iconCheck).Style(s.FontSize(12), s.NoShrink(true), s.TextColor(ink), s.Opacity(0), s.When(added, s.Opacity(1)))
 	})
 	p.catalogAction(tile, def.id)
 	return tile
