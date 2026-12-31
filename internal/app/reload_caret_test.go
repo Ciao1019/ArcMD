@@ -141,48 +141,87 @@ func TestTypingGoesOnWhereItWasAfterReadingAgain(t *testing.T) {
 	}
 }
 
-// ⌘R has the page read its pictures again, too, also beside the source.
+// An agent may write the pictures of a page together with its text. The page shows
+// both, however it comes to read the text again, and also beside the source.
 func TestReadingAgainShowsTheNewPicture(t *testing.T) {
-	const rel = "相册.md"
-	red, green := color.RGBA{200, 30, 30, 255}, color.RGBA{30, 160, 60, 255}
-	for _, split := range []bool{false, true} {
-		t.Run(fmt.Sprintf("split %v", split), func(t *testing.T) {
-			a, tt := newTestApp(t)
-			draw := func(c color.RGBA) {
-				if err := os.WriteFile(filepath.Join(root(a), "图.png"), encodeSolidPNG(t, 200, 80, c), 0o644); err != nil {
-					t.Fatal(err)
+	const rel, page = "相册.md", "# 相册\n\n![](图.png)\n\n![](新图.png)\n\n"
+	red, green, blue := color.RGBA{200, 30, 30, 255}, color.RGBA{30, 160, 60, 255}, color.RGBA{40, 80, 200, 255}
+	for _, view := range []string{"alone", "beside its source", "beside its map"} {
+		for _, how := range []string{"told", "asked", "opened again at once", "opened again"} {
+			t.Run(how+", "+view, func(t *testing.T) {
+				a, tt := newTestApp(t)
+				a.state.Favorites = nil
+				sp, other := a.state.ActiveSpace(), a.doc.rel
+				drain := setupAsyncHarness(a) // a window decodes its pictures in the background
+				shown := func() {
+					for range 2 {
+						settle(tt)
+						drain()
+					}
+					settle(tt)
 				}
-			}
-			shows := func(c color.RGBA) (n int) {
-				img := tt.Image()
-				for y := range img.Rect.Dy() {
-					for x := range img.Rect.Dx() {
-						if img.RGBAAt(x, y) == c {
-							n++
-						}
+				draw := func(name string, c color.RGBA) {
+					if err := os.WriteFile(filepath.Join(root(a), name), encodeSolidPNG(t, 200, 80, c), 0o644); err != nil {
+						t.Fatal(err)
 					}
 				}
-				return n
-			}
-			draw(red)
-			writePage(t, a, rel, "# 相册\n\n![](图.png)\n\n一张图。\n")
-			a.open(rel)
-			if split {
-				a.toggleSource()
-				a.toggleSourceSplit(a.doc)
-			}
-			settle(tt)
-			if n := shows(red); n < 10000 {
-				t.Fatalf("%d pixels of the picture", n)
-			}
-			draw(green)
-			writeElsewhere(t, a, rel, "# 相册\n\n![](图.png)\n\n换了一张图。\n")
-			tt.Key(ui.Cmd, ui.KeyR)
-			settle(tt)
-			if old, now := shows(red), shows(green); old > 0 || now < 10000 {
-				t.Errorf("%d pixels of the old picture, and %d of the new", old, now)
-			}
-		})
+				count := func(c color.RGBA) (n int) {
+					img := tt.Image()
+					for y := range img.Rect.Dy() {
+						for x := range img.Rect.Dx() {
+							if img.RGBAAt(x, y) == c {
+								n++
+							}
+						}
+					}
+					return n
+				}
+				draw("图.png", red)
+				writePage(t, a, rel, page+"一张图，另一张还没画。\n")
+				a.open(rel)
+				a.togglePin(sp, rel) // it stays open while another document shows
+				shown()
+				least := 10000
+				switch view {
+				case "beside its source":
+					a.toggleSource()
+					a.toggleSourceSplit(a.doc)
+				case "beside its map":
+					least = count(red) + 1000 // the one on the page, and the one in the map
+					a.toggleDocumentMap(a.doc)
+				}
+				shown()
+				if n := count(red); n < least {
+					t.Fatalf("%d pixels of the picture, want %d", n, least)
+				}
+
+				d := a.doc
+				if strings.HasPrefix(how, "opened again") {
+					a.open(other)
+				}
+				if how == "opened again" {
+					shown()
+				}
+				draw("图.png", green)
+				draw("新图.png", blue)
+				writeElsewhere(t, a, rel, page+"两张图都画好了。\n")
+				switch how {
+				case "told":
+					a.filesChanged(sp.ID, []mygo.FileEvent{written("图.png"), written("新图.png"), written(rel)})
+				case "asked":
+					tt.Key(ui.Cmd, ui.KeyR)
+				default:
+					a.open(rel)
+				}
+				shown()
+				if a.doc != d || !strings.Contains(d.text(), "两张图都画好了。") {
+					t.Fatalf("the page shows %q", a.doc.text())
+				}
+				if old, now, added := count(red), count(green), count(blue); old > 0 || now < least || added < least {
+					t.Errorf("%d pixels of the old picture, %d of the new, and %d of the one that was missing, want 0 and %d", old, now, added, least)
+				}
+			})
+		}
 	}
 }
 

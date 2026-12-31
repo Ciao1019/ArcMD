@@ -576,6 +576,15 @@ func (a *App) reread(d *document, text string) bool {
 		})
 		d.sourceCaretMoved, d.sourceReread = moved, true
 	}
+	// Its pictures may have changed with it, as when an agent writes both.
+	a.invalidateResolvedImages()
+	d.ed.RefreshImages()
+	if d.sourcePreviewEd != nil {
+		d.sourcePreviewEd.RefreshImages()
+	}
+	if d.mindMap != nil {
+		d.mindMap.InvalidateImage("")
+	}
 
 	// The rest is as after opening the file. What the user did before was done to
 	// another text.

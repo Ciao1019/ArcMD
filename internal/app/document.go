@@ -2463,7 +2463,7 @@ func (d *document) rawImage(url string) image.Image {
 }
 
 // invalidateImage clears cached image state across every editor owned by d
-// (rich editor, split source preview, and cached MDZip page editors).
+// (rich editor, split source preview, and cached MDZip page editors) and its mind map.
 func (d *document) invalidateImage(url string) {
 	if d == nil {
 		return
@@ -2476,6 +2476,9 @@ func (d *document) invalidateImage(url string) {
 	}
 	if d.sourcePreviewEd != nil {
 		d.sourcePreviewEd.InvalidateImage(url)
+	}
+	if d.mindMap != nil {
+		d.mindMap.InvalidateImage(url)
 	}
 	if d.mdz != nil {
 		for _, ed := range d.mdz.editors {

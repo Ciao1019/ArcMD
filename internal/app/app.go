@@ -1987,7 +1987,6 @@ func (a *App) reload() {
 
 // rereadChanged reads d again when its file has another text by now and nothing in
 // d waits to be saved. The user stays in it, so there is nothing to finish before.
-// What the page shows of other files is read again too, as in a new editor.
 func (a *App) rereadChanged(d *document) bool {
 	if d.hasUnsavedChanges() {
 		return false
@@ -1995,13 +1994,6 @@ func (a *App) rereadChanged(d *document) bool {
 	text, err := readDocSource(d.space, d.rel)
 	if err != nil || text == d.diskText || !a.reread(d, text) {
 		return false
-	}
-	a.invalidateResolvedImages()
-	for _, ed := range []*editor.Editor{d.ed, d.sourcePreviewEd} {
-		if ed != nil {
-			ed.EvictBitmaps()
-			ed.RefreshResources()
-		}
 	}
 	a.refreshTree()
 	return true

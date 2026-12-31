@@ -261,15 +261,7 @@ func (e *Editor) EvictBitmaps() {
 	if e == nil {
 		return
 	}
-	if len(e.images) > 0 {
-		clear(e.images)
-	}
-	for id, cached := range e.cache {
-		if runsReferenceImage(cached.runs, "") {
-			delete(e.cache, id)
-		}
-	}
-	e.deferRowImages(nil)
+	e.RefreshImages()
 	for _, v := range e.pdfs {
 		if v != nil {
 			v.ClearBitmaps()
@@ -283,6 +275,23 @@ func (e *Editor) EvictBitmaps() {
 	for _, section := range e.noteSections {
 		if section.editor != nil {
 			section.editor.EvictBitmaps()
+		}
+	}
+}
+
+// RefreshImages has the page ask for its pictures again: their files may have
+// changed. It need not for embedded PDFs and books, whose files it checks itself.
+func (e *Editor) RefreshImages() {
+	clear(e.images)
+	for id, cached := range e.cache {
+		if runsReferenceImage(cached.runs, "") {
+			delete(e.cache, id)
+		}
+	}
+	e.deferRowImages(nil)
+	for _, section := range e.noteSections {
+		if section.editor != nil {
+			section.editor.RefreshImages()
 		}
 	}
 	e.ready = false
