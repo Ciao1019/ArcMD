@@ -632,7 +632,7 @@ func (e *Editor) countEngineWordStats() (han, words int) {
 	for i := 0; i < n; i++ {
 		leaf := e.Engine.LeafAtIndex(i)
 		b := leaf.Block
-		if b.Kind == "raw" && isHTMLCommentBlock(b.Text()) {
+		if b.Kind == "raw" && (isHTMLCommentBlock(b.Text()) || isInlineSVGBlock(b)) {
 			continue
 		}
 		stamp := makeRunsStamp(b.Runs)

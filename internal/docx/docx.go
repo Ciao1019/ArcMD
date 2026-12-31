@@ -75,9 +75,12 @@ type Options struct {
 	RenderWhiteboardPNG func(raw string, isURL bool) (*RenderedMedia, error)
 	RenderPDFPreviewPNG func(url string) (*RenderedMedia, string, error)
 	LoadImage           func(url string) (*RenderedMedia, error)
-	LoadCoverPNG        func(cover string, coverY float64) (*RenderedMedia, error)
-	LoadNoteSection     func(ref string) (*document.Document, string, error)
-	LexCode             func(code, lang string) [][]CodeToken
+	// LoadInlineSVG rasterizes a block-level inline <svg> embedded in a raw
+	// Markdown block. Without it raw SVG is shown as source text as before.
+	LoadInlineSVG   func(markup string) (*RenderedMedia, error)
+	LoadCoverPNG    func(cover string, coverY float64) (*RenderedMedia, error)
+	LoadNoteSection func(ref string) (*document.Document, string, error)
+	LexCode         func(code, lang string) [][]CodeToken
 }
 
 // ErrCancelled is returned when Options.Cancelled reports true during export.

@@ -315,7 +315,7 @@ func (a *App) encodeImageAsPNG(data []byte, fileName string) ([]byte, error) {
 		return data, nil
 	}
 	if isSVGPathOrName(fileName) || looksLikeSVG(data) {
-		svg, err := ui.ParseSVG(data)
+		svg, err := parseSVGForDisplay(data)
 		if err != nil {
 			return nil, err
 		}

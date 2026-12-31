@@ -2848,7 +2848,7 @@ func decodeImageBytes(data []byte, local bool) editor.ImageResource {
 		return editor.ImageResource{Bitmap: bmp, Width: w, Height: h, Local: local}
 	}
 	if looksLikeSVG(data) {
-		if svg, err := ui.ParseSVG(data); err == nil {
+		if svg, err := parseSVGForDisplay(data); err == nil {
 			adaptive := bytes.Contains(data, []byte("prefers-color-scheme")) || bytes.Contains(data, []byte("currentColor"))
 			return editor.RasterizeSVGResource(svg, local, adaptive)
 		}
@@ -2917,7 +2917,7 @@ func decodeLocalImageThumb(full string) editor.ImageResource {
 	bmp, err := editor.DecodeThumbnail(data, 640)
 	if err != nil {
 		if looksLikeSVG(data) {
-			if svg, svgErr := ui.ParseSVG(data); svgErr == nil {
+			if svg, svgErr := parseSVGForDisplay(data); svgErr == nil {
 				return editor.SVGImageResource(svg, true)
 			}
 		}

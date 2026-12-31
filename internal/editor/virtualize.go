@@ -1328,6 +1328,9 @@ func (e *Editor) activeBlockIDs() (caretID, anchorID, revealID string) {
 // deferred offscreen blocks on demand without breaking reading anchors.
 func (e *Editor) ensureRow(i int) *row {
 	r := e.indexedRow(i)
+	if r.inlineSVG {
+		return r
+	}
 	if r.layout != nil {
 		if b := r.leaf.Block; b != nil {
 			if cached, ok := e.cache[b.ID]; ok {
@@ -1498,7 +1501,8 @@ func (e *Editor) warmWheelParagraphs() {
 func (e *Editor) collectUnshapedRows(top, bottom float32, includeActive bool) []int {
 	var targets []int
 	for i := range e.rowSpace.between(top, bottom) {
-		if e.indexedRow(i).layout == nil {
+		r := e.indexedRow(i)
+		if r.layout == nil && !r.inlineSVG {
 			targets = append(targets, i)
 		}
 	}
@@ -1508,7 +1512,7 @@ func (e *Editor) collectUnshapedRows(top, bottom float32, includeActive bool) []
 			if id == "" {
 				continue
 			}
-			if idx, ok := e.rowIDs[id]; ok && e.indexedRow(idx).layout == nil {
+			if idx, ok := e.rowIDs[id]; ok && e.indexedRow(idx).layout == nil && !e.indexedRow(idx).inlineSVG {
 				targets = append(targets, idx)
 			}
 		}
@@ -1658,7 +1662,7 @@ func (e *Editor) materializeRows(targets []int, theme *ui.Theme) int {
 			continue
 		}
 		r := e.indexedRow(idx)
-		if r.layout != nil || r.leaf.Block == nil {
+		if r.inlineSVG || r.layout != nil || r.leaf.Block == nil {
 			continue
 		}
 		b := r.leaf.Block

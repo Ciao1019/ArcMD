@@ -154,6 +154,7 @@ type Editor struct {
 	cacheClock                                     uint64
 	heightHints                                    map[string]heightHint
 	images                                         map[string]ImageResource
+	inlineSVGs                                     map[string]*inlineSVGEntry
 	imageKeep                                      map[string]bool // reusable scratch for TrimImages
 	loadImage                                      func(string) ImageResource
 	imageCaptionID                                 string
@@ -557,6 +558,8 @@ type row struct {
 	rect           ui.Rect
 	x, y           float32
 	picture        *imageFigure
+	inlineSVG      bool
+	inlineSVGRect  ui.Rect
 	// number is the position of a numbered item in its list, from 1.
 	number    int
 	quoteItem *document.Block
@@ -3114,6 +3117,11 @@ func (e *Editor) layout(o Options) {
 			delete(e.cache, id)
 		}
 	}
+	for id := range e.inlineSVGs {
+		if _, ok := e.rowIDs[id]; !ok {
+			delete(e.inlineSVGs, id)
+		}
+	}
 	e.pruneNoteSections()
 	if len(e.heightHints) > len(e.rows)+cacheTrimHysteresis {
 		for id := range e.heightHints {
@@ -3291,6 +3299,13 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 				maxTableW = max(bodyW, o.Width-160)
 			}
 			return e.layoutTable(b, x, y, w, maxTableW, bodyW, virtualize && !tableActive && !inColumns && quoteItem == nil, winTop, winBottom, leafOf, &cellTop, &header, blockLayout)
+		}
+		if isInlineSVGBlock(b) {
+			if leaf := leafOf(b.ID); leaf.Block != nil {
+				if entry := e.inlineSVGEntryFor(b); entry != nil && entry.prepareErr == nil {
+					return e.layoutInlineSVGBlock(b, leaf, x, y, w, entry)
+				}
+			}
 		}
 		m := e.blockMetrics(b, w, header)
 		font := m.font
@@ -3643,6 +3658,9 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 func (r *row) moveY(dy float32) {
 	r.rect.Y += dy
 	r.y += dy
+	if r.inlineSVG {
+		r.inlineSVGRect.Y += dy
+	}
 	if f := r.picture; f != nil {
 		f.bounds.Y += dy
 		for k := range f.actions {
@@ -3719,6 +3737,11 @@ func (e *Editor) BoundsForRange(r ui.TextInputRange) (ui.Rect, ui.TextInputRange
 		rect.H = min(26, rect.H)
 		return rect, ui.TextInputRange{Start: row.leaf.Start, End: row.leaf.Start}, true
 	}
+	if row.inlineSVG {
+		rect := row.inlineSVGRect
+		rect.H = min(26, rect.H)
+		return rect, ui.TextInputRange{Start: row.leaf.Start, End: row.leaf.Start}, true
+	}
 	if row.mermaidHidden && row.mermaid != nil {
 		mw := row.mermaid.W * row.mermaidScale
 		rect := ui.Rect{X: row.rect.X + (row.rect.W-mw)/2, Y: row.rect.Y + row.mermaidTop, W: 2, H: 20}
@@ -3765,7 +3788,7 @@ func (e *Editor) IndexForPoint(point ui.Point) (int, bool) {
 	}
 	point.Y = e.headerPoint(point.X, point.Y)
 	best := e.ensureRow(e.rowSpace.nearest(point))
-	if (best.picture != nil && !e.captionVisible(best.leaf.Block)) || best.mermaidHidden || isWhiteboardBlock(best.leaf.Block) || best.boardEmbed || best.dbEmbed || best.codeFolded {
+	if (best.picture != nil && !e.captionVisible(best.leaf.Block)) || best.inlineSVG || best.mermaidHidden || isWhiteboardBlock(best.leaf.Block) || best.boardEmbed || best.dbEmbed || best.codeFolded {
 		return best.leaf.Start, true
 	}
 	px := point.X - best.x
@@ -4055,13 +4078,17 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			if plan.active && e.isDraggedRow(r, plan) != draggedOnly {
 				continue
 			}
-			if r.layout == nil {
+			if r.layout == nil && !r.inlineSVG {
 				if !e.printing {
 					p.AnimationFrame()
 				}
 				continue
 			}
 			dx, dy := e.visualOffset(r)
+			if r.inlineSVG {
+				e.paintInlineSVG(p, bounds, r, t, dx, dy)
+				continue
+			}
 			if r.webCard != nil {
 				e.paintWebCard(p, bounds, r, t, dx, dy)
 				continue
@@ -5421,6 +5448,9 @@ func (e *Editor) fileDropAt(y float32) (int, float32) {
 }
 
 func blockLabel(b *document.Block) string {
+	if isInlineSVGBlock(b) {
+		return i18n.T("SVG 图")
+	}
 	switch b.Kind {
 	case "heading":
 		return fmt.Sprintf(i18n.T("标题 %d"), b.Level)
