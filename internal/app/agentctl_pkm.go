@@ -2426,8 +2426,9 @@ func (a *App) buildMarkdownPDFBytes(d *document) ([]byte, int, error) {
 	if d == nil || d.ed == nil {
 		return nil, 0, errors.New("markdown document unavailable for PDF export")
 	}
-	d.ed.LeavePreedit()
-	d.ed.FlushNoteSection()
+	if !d.ed.Composing() { // The agent asks for this, while the user may be writing.
+		d.ed.FlushNoteSection()
+	}
 	doc := a.documentForExport(d)
 	if doc == nil {
 		return nil, 0, errors.New("document content unavailable for PDF export")
@@ -2557,7 +2558,6 @@ func (a *App) buildMDZArchiveForControl(d *document) ([]byte, int, error) {
 	if d == nil || d.ed == nil {
 		return nil, 0, errors.New("markdown document unavailable for MDZ export")
 	}
-	d.ed.LeavePreedit()
 	root, nameOnDisk, err := fileLocation(d.space, d.rel)
 	if err != nil {
 		return nil, 0, err

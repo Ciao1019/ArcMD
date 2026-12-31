@@ -144,6 +144,7 @@ func (a *App) docStripDo(d *document, do string, from ui.Element) {
 		a.unlockAndSettle(d)
 	case stripDoDisk:
 		a.onPage(d, a.useDisk)
+		d = a.residentDocument(d.space.ID, d.rel) // which may be another one now
 	case stripDoMine:
 		a.onPage(d, a.keepMine)
 	case stripDoAside:
