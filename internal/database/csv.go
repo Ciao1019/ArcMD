@@ -418,28 +418,7 @@ func ImportCSVIntoStore(s *Store, r io.Reader) (CSVImportResult, error) {
 
 	defer s.holdRelationSyncs()() // one write for all rows
 	for _, row := range rows {
-		title := ""
-		cellProps := make(map[string]Value, len(props))
-		nonEmpty := false
-		for idx, val := range row {
-			if strings.TrimSpace(val) != "" {
-				nonEmpty = true
-			}
-			if idx >= len(colMap) || colMap[idx] < 0 {
-				continue
-			}
-			p := props[colMap[idx]]
-			if p.Type == PropTitle {
-				if title == "" {
-					title = cleanNotionRelationText(strings.TrimSpace(val))
-				}
-				continue
-			}
-			v := ParseImportedCellValue(p, val)
-			if !v.IsEmpty() {
-				cellProps[p.ID] = v
-			}
-		}
+		title, cellProps, nonEmpty := extractCSVRowValues(props, colMap, row)
 		if !nonEmpty {
 			continue
 		}
@@ -493,7 +472,7 @@ func ImportCSVAsNewDatabase(spaceRoot, targetDir, title string, r io.Reader) (st
 
 	store := NewStore(spaceRoot, dbRel, db)
 	for _, row := range rows {
-		recTitle, propsMap, anyVal := extractCSVRowValues(db.Properties, row)
+		recTitle, propsMap, anyVal := extractCSVRowValues(db.Properties, colMap, row)
 		if !anyVal {
 			continue
 		}
@@ -606,7 +585,7 @@ func ImportNotionDir(spaceRoot, targetDir, srcDir string) (NotionImportResult, e
 		assetDestDir := path.Join(recDir, "assets")
 
 		for _, row := range rows {
-			recTitle, propsMap, anyVal := extractCSVRowValues(db.Properties, row)
+			recTitle, propsMap, anyVal := extractCSVRowValues(db.Properties, colMap, row)
 			if !anyVal {
 				continue
 			}
@@ -902,14 +881,17 @@ func alignCSVColumnsToStore(s *Store, headers []string, rows [][]string) ([]Prop
 	}
 	colMap := make([]int, len(headers))
 	added := 0
+	titleNamed := slices.ContainsFunc(headers, func(h string) bool {
+		p, _ := db.propertyNamed(h)
+		return h != "" && p != nil && p.Type == PropTitle
+	})
 
 	for i, h := range headers {
 		trimmed := strings.TrimSpace(h)
-		if trimmed == "" {
-			colMap[i] = -1
-			continue
-		}
-		if i == 0 {
+		// The first column is the title, as in a new database. One without a
+		// header is not when another column has the name of the title: it holds
+		// the row numbers that some programs write.
+		if i == 0 && (trimmed != "" || !titleNamed) {
 			idx := -1
 			for j, p := range s.Database().Properties {
 				if p.Type == PropTitle {
@@ -921,6 +903,10 @@ func alignCSVColumnsToStore(s *Store, headers []string, rows [][]string) ([]Prop
 				colMap[i] = idx
 				continue
 			}
+		}
+		if trimmed == "" {
+			colMap[i] = -1
+			continue
 		}
 		if _, idx := s.Database().propertyNamed(trimmed); idx >= 0 {
 			colMap[i] = idx
@@ -944,18 +930,23 @@ func alignCSVColumnsToStore(s *Store, headers []string, rows [][]string) ([]Prop
 	return slices.Clone(s.Database().Properties), added, colMap, nil
 }
 
-func extractCSVRowValues(props []Property, row []string) (title string, out map[string]Value, nonEmpty bool) {
+// extractCSVRowValues reads the cells of row. colMap has the property of each
+// column, -1 for a column that has none because its header is blank.
+func extractCSVRowValues(props []Property, colMap []int, row []string) (title string, out map[string]Value, nonEmpty bool) {
 	out = make(map[string]Value, len(props))
-	for i, p := range props {
-		if i >= len(row) {
+	for i, at := range colMap {
+		if at < 0 || i >= len(row) {
 			continue
 		}
+		p := props[at]
 		raw := strings.TrimSpace(row[i])
 		if raw != "" {
 			nonEmpty = true
 		}
 		if p.Type == PropTitle {
-			title = cleanNotionRelationText(raw)
+			if title == "" {
+				title = cleanNotionRelationText(raw)
+			}
 			continue
 		}
 		v := ParseImportedCellValue(p, raw)

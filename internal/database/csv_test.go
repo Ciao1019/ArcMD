@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -547,6 +548,132 @@ func TestCSVImportReadsDecimalCommas(t *testing.T) {
 					t.Errorf("%s: %q imported as %q", name, tc.cells[i], v.Text)
 				}
 			}
+		}
+	})
+}
+
+// A column without a header is left out, and the columns after it keep their
+// own cells.
+func TestCSVImportKeepsColumnsAfterABlankHeader(t *testing.T) {
+	for name, input := range map[string]string{
+		"filled": "Name,,Age,City\nAnn,x,30,Paris\nBob,y,41,Rome\n",
+		"empty":  "Name,,Age,City\nAnn,,30,Paris\nBob,,41,Rome\n",
+		"last":   "Name,Age,City,\nAnn,30,Paris,x\nBob,41,Rome,y\n",
+	} {
+		check := func(t *testing.T, root, rel string) {
+			t.Helper()
+			store, err := database.Open(root, rel, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]string{}
+			for _, rec := range store.Records() {
+				for _, p := range store.Database().Properties {
+					if p.Type != database.PropTitle {
+						got[rec.Title+" "+p.Name] = database.FormatValue(p, rec.ValueFor(p))
+					}
+				}
+			}
+			for cell, want := range map[string]string{"Ann Age": "30", "Ann City": "Paris", "Bob Age": "41", "Bob City": "Rome"} {
+				if got[cell] != want {
+					t.Errorf("%s = %q, want %q", cell, got[cell], want)
+				}
+			}
+		}
+		t.Run(name+"/new database", func(t *testing.T) {
+			root := t.TempDir()
+			rel, _, err := database.ImportCSVAsNewDatabase(root, "", "People", strings.NewReader(input))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, root, rel)
+		})
+		t.Run(name+"/Notion export", func(t *testing.T) {
+			root, src := t.TempDir(), t.TempDir()
+			if err := os.WriteFile(filepath.Join(src, "People.csv"), []byte(input), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			res, err := database.ImportNotionDir(root, "", src)
+			if err != nil || len(res.Databases) != 1 {
+				t.Fatalf("ImportNotionDir: %+v, %v", res, err)
+			}
+			check(t, root, res.Databases[0])
+		})
+	}
+}
+
+// openPeople returns a database with a title column "Name" and no records.
+func openPeople(t *testing.T) *database.Store {
+	t.Helper()
+	root := t.TempDir()
+	rel, _, err := database.ImportCSVAsNewDatabase(root, "", "People", strings.NewReader("Name\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := database.Open(root, rel, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+// A first column without a header still has the titles when rows go into an
+// existing database, unless another column is the title by name.
+func TestCSVImportIntoDatabaseFindsTheTitleWithABlankFirstHeader(t *testing.T) {
+	for name, input := range map[string]string{
+		"first column is the title":   ",Age,,City\nAnn,30,x,Paris\nBob,41,y,Rome\n",
+		"another column is the title": ",Name,Age,City\n0,Ann,30,Paris\n1,Bob,41,Rome\n",
+		"another column has the key":  ",Age,Title,City\n0,30,Ann,Paris\n1,41,Bob,Rome\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := openPeople(t)
+			if _, err := database.ImportCSVIntoStore(store, strings.NewReader(input)); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, rec := range store.Records() {
+				line := rec.Title
+				for _, p := range store.Database().Properties {
+					if p.Type != database.PropTitle {
+						line += " " + p.Name + "=" + database.FormatValue(p, rec.ValueFor(p))
+					}
+				}
+				got = append(got, line)
+			}
+			slices.Sort(got)
+			want := []string{"Ann Age=30 City=Paris", "Bob Age=41 City=Rome"}
+			if !slices.Equal(got, want) {
+				t.Fatalf("records = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A row with text only in a column without a header has nothing to import, so
+// no import makes an empty record of it.
+func TestCSVImportSkipsRowsWithOnlyAnUnnamedColumn(t *testing.T) {
+	const input = "Name,,Age\nAnn,x,30\n,note,\n"
+	t.Run("new database", func(t *testing.T) {
+		_, res, err := database.ImportCSVAsNewDatabase(t.TempDir(), "", "People", strings.NewReader(input))
+		if err != nil || res.CreatedRecords != 1 {
+			t.Fatalf("created %d records, want 1 (%v)", res.CreatedRecords, err)
+		}
+	})
+	t.Run("existing database", func(t *testing.T) {
+		store := openPeople(t)
+		res, err := database.ImportCSVIntoStore(store, strings.NewReader(input))
+		if err != nil || res.CreatedRecords != 1 || len(store.Records()) != 1 {
+			t.Fatalf("created %d records, want 1 (%v)", res.CreatedRecords, err)
+		}
+	})
+	t.Run("Notion export", func(t *testing.T) {
+		src := t.TempDir()
+		if err := os.WriteFile(filepath.Join(src, "People.csv"), []byte(input), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := database.ImportNotionDir(t.TempDir(), "", src)
+		if err != nil || res.Records != 1 {
+			t.Fatalf("created %d records, want 1 (%v)", res.Records, err)
 		}
 	})
 }
