@@ -184,7 +184,7 @@ func InferPropertyType(header string, values []string, isFirst bool) Property {
 	numbers := withDecimalPoints(nonEmpty)
 
 	for i, s := range nonEmpty {
-		if _, ok := parseImportBool(s); !ok {
+		if _, ok := ParseCheckbox(s); !ok {
 			allBool = false
 		}
 		if _, fmtKind, usedComma, ok := parseImportNumber(numbers[i]); !ok {
@@ -375,7 +375,7 @@ func ParseImportedCellValue(prop Property, raw string) Value {
 		return TextValue(strings.TrimSpace(cleanNotionRelationText(s)))
 
 	case PropCheckbox:
-		if b, ok := parseImportBool(s); ok {
+		if b, ok := ParseCheckbox(s); ok {
 			return BoolValue(b)
 		}
 		return CoerceValue(prop, TextValue(s))
@@ -966,7 +966,9 @@ func extractCSVRowValues(props []Property, row []string) (title string, out map[
 	return title, out, nonEmpty
 }
 
-func parseImportBool(s string) (bool, bool) {
+// ParseCheckbox reads the words and signs for a checked and an unchecked box; ok
+// is false for any other text.
+func ParseCheckbox(s string) (checked, ok bool) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "true", "yes", "1", "x", "[x]", "on", "是", "☑", "checked", "✅":
 		return true, true
