@@ -1750,18 +1750,11 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					var web webTarget
 					var anchor ui.Rect
+					var hoveredLink, hoveredWiki bool
 					if inside && !e.dragging && !e.dragActive && !e.printing {
 						web, anchor = e.webAt(px, py)
-					}
-					hoveredLink := web.id != ""
-					if inside && !hoveredLink {
-						if e.ReadOnly && e.directLinks {
-							if span, ok := e.linkAtPoint(px, py, false); ok && safeLinkURL(span.url) {
-								hoveredLink = true
-							}
-						} else if obj, _, ok := e.inlineImageAtPoint(px, py); ok && safeLinkURL(obj.imageLink) {
-							hoveredLink = true
-						}
+						hoveredWiki = (o.PreviewWiki != nil || e.openWiki != nil) && e.wikiAtPoint(px, py) != ""
+						hoveredLink = web.id != "" || hoveredWiki || e.hoveredInlineLink(px, py)
 					}
 					_, hoveredEndParagraph := e.hoveredEndParagraph()
 					_, hoveredFold := e.foldControlAt(px, py)
@@ -1827,7 +1820,7 @@ func View(e *Editor, o Options) ui.Element {
 						prevBadge != hoveredCommentBadge ||
 						prevCommentHover != hoveredCommentID ||
 						(e.bookmarks.toggle != nil && prevBookmark != e.hoveredBookmarkID()) ||
-						(o.PreviewWiki != nil && (e.wikiHover.open || e.wikiHover.name != "" || (inside && e.wikiAtPoint(px, py) != "")))
+						(o.PreviewWiki != nil && (e.wikiHover.open || e.wikiHover.name != "" || hoveredWiki))
 				}
 				services := c
 
@@ -4755,17 +4748,7 @@ func (e *Editor) hoverControl(x, y float32, clicks int, mods ui.Modifiers) bool 
 			return true
 		case d.kind == "code" && d.id != "" && e.handleCodeCardPointer(d, x, y, clicks):
 			return true
-		case d.kind == "mermaid" && d.id != "" && !d.mermaidHidden && in(mermaidLanguageButton(d)):
-			e.toggleLangPicker(d.id, mermaidLanguageButton(d))
-			return true
-		case d.kind == "mermaid" && e.pressMermaidExport(d, in):
-			return true
-		case d.kind == "mermaid" && d.id != "" && d.mermaidHidden && in(mermaidZoomButton(d, e.ReadOnly)) && e.hovered(d.rect, 0):
-			return e.openMermaidPreview(d.id)
-		case d.kind == "mermaid" && d.id != "" && d.mermaidHidden && in(mermaidEditButton(d)) && e.hovered(d.rect, 0):
-			return e.focusBlockStart(d.id)
-		case d.kind == "mermaid" && d.id != "" && d.rect.W >= 180 && in(mermaidCopyButton(d)) && e.hovered(d.rect, 0):
-			e.copyBlock(d.id)
+		case d.kind == "mermaid" && e.pressMermaidButton(d, in):
 			return true
 		case (d.kind == "whiteboard" || d.kind == "whiteboard-embed") && d.id != "" && e.whiteboardControl(d, x, y):
 			return true
@@ -5168,14 +5151,7 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 					continue
 				}
 				if d.kind == "mermaid" {
-					if e.pressMermaidExport(d, in) {
-						return true
-					}
-					if d.mermaidHidden && in(mermaidZoomButton(d, true)) && e.hovered(d.rect, 0) {
-						return e.openMermaidPreview(d.id)
-					}
-					if d.rect.W >= 180 && in(mermaidCopyButton(d)) && e.hovered(d.rect, 0) {
-						e.copyBlock(d.id)
+					if e.pressMermaidButton(d, in) {
 						return true
 					}
 					if d.mermaidHidden && ev.Clicks >= 2 && in(d.rect) {
