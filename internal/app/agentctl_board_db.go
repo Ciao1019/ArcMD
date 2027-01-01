@@ -1887,6 +1887,10 @@ func rawJSONToDBValue(st *database.Store, prop database.Property, rawVal any) (d
 				prop = latest
 			}
 		}
+		if prop.Type == database.PropNumber {
+			// There is no column of a CSV file to go by, so it reads as one typed into a cell.
+			return database.CoerceValue(prop, database.TextValue(tv)), nil
+		}
 		return database.ParseImportedCellValue(prop, tv), nil
 	case []any:
 		strs := make([]string, 0, len(tv))
