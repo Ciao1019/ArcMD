@@ -580,7 +580,13 @@ func matchFlowEdge(s string) (flowLinkOp, int, bool) {
 			continue
 		}
 		afterOpen := s[len(inline.open):]
+		line := inline.open[1]
 		for end := range len(afterOpen) {
+			// A link starts with the first of its dashes, dots or equals signs.
+			// Trying each of them takes very long on a line with thousands.
+			if afterOpen[end] != line || end > 0 && afterOpen[end-1] == line {
+				continue
+			}
 			for _, cl := range inline.closes { // the arrow is first
 				if n := matchFlowToken(afterOpen[end:], cl.tok, inline.style); n > 0 {
 					return flowLinkOp{

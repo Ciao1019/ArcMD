@@ -2,7 +2,9 @@ package mermaid
 
 import (
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func flowNodeLabels(d Diagram) []string {
@@ -130,5 +132,16 @@ func TestFlowchartLinksToNodesNamedO(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Looking for the end of a label from every dot of a long run took several
+// seconds on this line, and the window did not respond meanwhile.
+func TestFlowchartLongRunsOfDots(t *testing.T) {
+	line := "A " + strings.Repeat("-.a", 1500) + strings.Repeat(".", 4500)
+	start := time.Now()
+	splitFlowChain(line)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("took %v", took)
 	}
 }
