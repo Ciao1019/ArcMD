@@ -752,7 +752,8 @@ func attr(n *html.Node, name string) string {
 }
 
 // fontWeight reads from its style whether an element is bold, and whether the
-// style tells. Google Docs copies everything inside a <b> of normal weight.
+// style tells. Google Docs copies everything inside a <b> of normal weight. A
+// weight of 500 does not tell, as some pages set their strong text in it.
 func fontWeight(n *html.Node) (bold, ok bool) {
 	for _, rule := range strings.Split(strings.ToLower(attr(n, "style")), ";") {
 		name, value, _ := strings.Cut(rule, ":")
@@ -762,7 +763,7 @@ func fontWeight(n *html.Node) (bold, ok bool) {
 		switch cleanCSSValue(value) {
 		case "bold", "bolder", "600", "700", "800", "900":
 			bold, ok = true, true
-		case "normal", "lighter", "100", "200", "300", "400", "500":
+		case "normal", "lighter", "100", "200", "300", "400":
 			bold, ok = false, true
 		}
 	}
@@ -1781,7 +1782,7 @@ func (h *htmlImporter) tableOf(n *html.Node, exactWhitespace bool) *document.Blo
 }
 
 // cellLines are the lines of the blocks in a cell, which holds text only: a
-// block has one, and a table in the cell one for each row.
+// block has one, and a table in the cell one for each row that is not empty.
 func cellLines(blocks []*document.Block) (lines [][]document.Run) {
 	for _, b := range blocks {
 		switch {
@@ -1797,7 +1798,9 @@ func cellLines(blocks []*document.Block) (lines [][]document.Run) {
 					}
 					line = append(line, cell.Runs...)
 				}
-				lines = append(lines, line)
+				if len(line) > 0 {
+					lines = append(lines, line)
+				}
 			}
 		case len(b.Children) > 0:
 			lines = append(lines, cellLines(b.Children)...)

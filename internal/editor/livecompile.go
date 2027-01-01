@@ -714,7 +714,8 @@ func (e *Editor) compileLiveHTMLPair(l document.Leaf, raw string, openStartByte,
 		return false
 	}
 	added := applyElementTagStyle(openNode, applyNodeRichStyle(openNode, styled(openNode, document.Style{}), true))
-	if openTok.DataAtom != atom.Q && openTok.DataAtom != atom.Small && openTok.DataAtom != atom.Abbr && added == (document.Style{}) {
+	_, weighted := fontWeight(openNode)
+	if openTok.DataAtom != atom.Q && openTok.DataAtom != atom.Small && openTok.DataAtom != atom.Abbr && !weighted && added == (document.Style{}) {
 		return false
 	}
 
@@ -751,8 +752,12 @@ func (e *Editor) compileLiveHTMLPair(l document.Leaf, raw string, openStartByte,
 	prefix := document.SliceRuns(runs, 0, blockOpenStartU16)
 	middle := document.SliceRuns(runs, blockOpenEndU16, blockCloseStartU16)
 	suffix := document.SliceRuns(runs, blockCloseEndU16, totalU16)
+	// A normal weight ends the bold around the tag, not the bold inside it.
+	boldAround := document.SliceRuns(runs, blockOpenStartU16, blockOpenEndU16)[0].Style.Bold
 	for i := range middle {
+		boldInside := middle[i].Style.Bold && !boldAround
 		middle[i].Style = applyElementTagStyle(openNode, applyNodeRichStyle(openNode, styled(openNode, middle[i].Style), true))
+		middle[i].Style.Bold = middle[i].Style.Bold || boldInside
 	}
 	if openTok.DataAtom == atom.Q {
 		quoteStyle := baseTyping
