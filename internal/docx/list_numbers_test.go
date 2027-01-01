@@ -8,20 +8,26 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/document"
 )
 
-// wordListNumbers returns, for each paragraph of an exported document whose
-// text is a key of want, the number Word shows before it.
+// wordListNumbers returns the number shown before each ordered paragraph of an
+// exported document, by the text of the paragraph. Word processors keep one
+// count for each level of an abstractNum, shared by every num that uses it, and
+// apply a startOverride where its num first appears.
 func wordListNumbers(t *testing.T, files map[string][]byte) map[string]int {
 	t.Helper()
 	numbering, err := parseXMLTree(files["word/numbering.xml"])
 	if err != nil {
 		t.Fatal(err)
 	}
-	starts := map[string]int{} // numId/ilvl -> startOverride
+	starts := map[string]int{}      // numId/ilvl -> startOverride
+	abstract := map[string]string{} // numId -> abstractNumId
 	numbering.walk(func(n *xmlNode) {
 		if n.Name.Local != "num" {
 			return
 		}
 		id, _ := n.attr("", "numId")
+		for _, a := range n.findChildren("", "abstractNumId") {
+			abstract[id], _ = a.attr("", "val")
+		}
 		for _, o := range n.findChildren("", "lvlOverride") {
 			lvl, _ := o.attr("", "ilvl")
 			for _, s := range o.findChildren("", "startOverride") {
@@ -36,7 +42,8 @@ func wordListNumbers(t *testing.T, files map[string][]byte) map[string]int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]int{}
+	seen := map[string]bool{}
+	count := map[string]int{} // abstractNumId/ilvl -> last number shown
 	out := map[string]int{}
 	body.walk(func(p *xmlNode) {
 		if p.Name.Local != "p" {
@@ -58,8 +65,13 @@ func wordListNumbers(t *testing.T, files map[string][]byte) map[string]int {
 		if !ordered {
 			return
 		}
-		out[text.String()] = start + seen[num+"/"+lvl]
-		seen[num+"/"+lvl]++
+		key := abstract[num] + "/" + lvl
+		count[key]++
+		if !seen[num+"/"+lvl] {
+			seen[num+"/"+lvl] = true
+			count[key] = start
+		}
+		out[text.String()] = count[key]
 	})
 	return out
 }
@@ -72,6 +84,15 @@ func TestOrderedListKeepsCountingAcrossItemContent(t *testing.T) {
 		b.Indent = 1
 		return b
 	}
+	withList := func(kind string) *document.Block {
+		b := inItem(kind, "")
+		b.Runs = nil
+		b.Children = []*document.Block{
+			document.NewBlock("numbered", "Inner first"),
+			document.NewBlock("numbered", "Inner second"),
+		}
+		return b
+	}
 	for _, tc := range []struct {
 		name string
 		mid  *document.Block
@@ -79,6 +100,8 @@ func TestOrderedListKeepsCountingAcrossItemContent(t *testing.T) {
 		{"paragraph", inItem("paragraph", "More about the first step")},
 		{"math", inItem("math", "a^2+b^2=c^2")},
 		{"nested bullet", inItem("bullet", "A detail")},
+		{"quote with its own list", withList("blockquote")},
+		{"callout with its own list", withList("callout")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc := document.New()
