@@ -52,7 +52,7 @@ func (a *App) renameTag(from, to string) {
 	}
 	merging := !strings.EqualFold(from, to) && a.tagCount(to) > 0
 	resident := map[place]*document{}
-	var edited []*document
+	var edited []replacedDoc
 	skipped := 0
 	rename := func(d *document) bool {
 		if d.loadErr != nil || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() {
@@ -89,7 +89,7 @@ func (a *App) renameTag(from, to string) {
 	for _, d := range a.residentDocuments() {
 		resident[place{d.space.ID, d.rel}] = d
 		if rename(d) {
-			edited = append(edited, d)
+			edited = append(edited, replacedNow(d))
 		}
 	}
 	var files []replacedFile
