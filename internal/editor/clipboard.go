@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"encoding/json"
 	"net/url"
 	"os"
 	"regexp"
@@ -16,6 +17,62 @@ import (
 )
 
 const fragmentFormat transfer.Format = "application/vnd.arcmd.document+json"
+const fragmentEscapesFormat transfer.Format = "application/vnd.arcmd.escapes+json"
+
+func encodeFragmentEscapes(doc *document.Document) []byte {
+	if doc == nil {
+		return nil
+	}
+	var m map[int][]int
+	for i, leaf := range doc.Leaves() {
+		if leaf.Block == nil || len(leaf.Block.MarkdownEscapes) == 0 {
+			continue
+		}
+		if m == nil {
+			m = make(map[int][]int)
+		}
+		m[i] = leaf.Block.MarkdownEscapes
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+func applyFragmentEscapes(doc *document.Document, data []byte) {
+	if doc == nil || len(data) == 0 {
+		return
+	}
+	var m map[int][]int
+	if err := json.Unmarshal(data, &m); err != nil || len(m) == 0 {
+		return
+	}
+	leaves := doc.Leaves()
+	for i, esc := range m {
+		if i < 0 || i >= len(leaves) || len(esc) == 0 {
+			continue
+		}
+		b := leaves[i].Block
+		if b == nil || literalBlock(b.Kind) {
+			continue
+		}
+		textLen := len(b.Text())
+		var valid []int
+		for _, pos := range esc {
+			if pos >= 0 && pos < textLen {
+				valid = append(valid, pos)
+			}
+		}
+		if len(valid) > 0 {
+			slices.Sort(valid)
+			b.MarkdownEscapes = slices.Compact(valid)
+		}
+	}
+}
 
 func (e *Editor) copySelection(write func(string)) {
 	r := e.Selection().Range
@@ -49,9 +106,54 @@ func runsPlainText(runs []document.Run) string {
 	return strings.ReplaceAll(document.RunsVisibleText(runs), "\u2028", "\n")
 }
 
+func runsPlainTextWithEscapes(runs []document.Run, escapes []int) string {
+	if len(escapes) == 0 {
+		return runsPlainText(runs)
+	}
+	var out strings.Builder
+	byteOff := 0
+	for _, r := range runs {
+		if r.IsImage() {
+			out.WriteString(strings.ReplaceAll(r.Image.Alt, "\u2028", "\n"))
+			byteOff += len(r.Text)
+			continue
+		}
+		s := r.Text
+		sub := document.SliceEscapes(escapes, byteOff, byteOff+len(s))
+		if len(sub) == 0 {
+			out.WriteString(strings.ReplaceAll(s, "\u2028", "\n"))
+		} else {
+			pos := 0
+			for _, at := range sub {
+				if at < pos || at >= len(s) {
+					continue
+				}
+				out.WriteString(strings.ReplaceAll(s[pos:at], "\u2028", "\n"))
+				out.WriteByte('\\')
+				pos = at
+			}
+			out.WriteString(strings.ReplaceAll(s[pos:], "\u2028", "\n"))
+		}
+		byteOff += len(s)
+	}
+	return out.String()
+}
+
 func (e *Editor) slicePlainText(r ui.TextInputRange, a document.Leaf) string {
 	sub := document.SliceRuns(a.Block.Runs, max(0, r.Start-a.Start), max(0, min(a.End, r.End)-a.Start))
 	return runsPlainText(sub)
+}
+
+func (e *Editor) slicePlainTextWithEscapes(r ui.TextInputRange, a document.Leaf) string {
+	if len(a.Block.MarkdownEscapes) == 0 {
+		return e.slicePlainText(r, a)
+	}
+	fromU16 := max(0, r.Start-a.Start)
+	toU16 := max(0, min(a.End, r.End)-a.Start)
+	sub := document.SliceRuns(a.Block.Runs, fromU16, toU16)
+	raw := a.Block.Text()
+	subEsc := document.SliceEscapes(a.Block.MarkdownEscapes, document.ByteOffset(raw, fromU16), document.ByteOffset(raw, toU16))
+	return runsPlainTextWithEscapes(sub, subEsc)
 }
 
 func (e *Editor) clipboardPlainText(r ui.TextInputRange, fragment *document.Document, slice string) string {
@@ -76,9 +178,9 @@ func (e *Editor) clipboardPlainText(r ui.TextInputRange, fragment *document.Docu
 	}
 	if !rich(fragment) {
 		if a.Block == z.Block {
-			return e.slicePlainText(r, a)
+			return e.slicePlainTextWithEscapes(r, a)
 		}
-		return plainFragmentText(fragment)
+		return plainFragmentTextWithEscapes(fragment)
 	}
 	return trimNewline(ExportMarkdown(fragment))
 }
@@ -106,11 +208,19 @@ type plainTextItem struct {
 }
 
 func exportFragmentPlainText(doc *document.Document) string {
+	return formatFragmentPlainText(doc, false)
+}
+
+func plainFragmentTextWithEscapes(doc *document.Document) string {
+	return formatFragmentPlainText(doc, true)
+}
+
+func formatFragmentPlainText(doc *document.Document, keepEscapes bool) string {
 	if doc == nil {
 		return ""
 	}
 	var items []plainTextItem
-	collectPlainTextBlocks(doc.Blocks, &items)
+	collectPlainTextBlocks(doc.Blocks, &items, keepEscapes)
 	var out strings.Builder
 	seenContent := false
 	for i, it := range items {
@@ -143,7 +253,7 @@ func exportFragmentPlainBlocksForPaste(doc *document.Document) string {
 		return ""
 	}
 	var items []plainTextItem
-	collectPlainTextBlocks(doc.Blocks, &items)
+	collectPlainTextBlocks(doc.Blocks, &items, false)
 	var out strings.Builder
 	for i, it := range items {
 		if i > 0 {
@@ -154,13 +264,13 @@ func exportFragmentPlainBlocksForPaste(doc *document.Document) string {
 	return out.String()
 }
 
-func collectPlainTextBlocks(blocks []*document.Block, out *[]plainTextItem) {
+func collectPlainTextBlocks(blocks []*document.Block, out *[]plainTextItem, keepEscapes bool) {
 	for _, b := range blocks {
 		if b == nil || b.Kind == "rule" || isAtomicVisualBlock(b) {
 			continue
 		}
 		if b.IsQuoteContainer() {
-			collectPlainTextBlocks(b.Children, out)
+			collectPlainTextBlocks(b.Children, out, keepEscapes)
 			continue
 		}
 		switch b.Kind {
@@ -186,23 +296,31 @@ func collectPlainTextBlocks(blocks []*document.Block, out *[]plainTextItem) {
 			}
 		case "columns":
 			for _, col := range b.Children {
-				collectPlainTextBlocks(col.Children, out)
+				collectPlainTextBlocks(col.Children, out, keepEscapes)
 			}
 		case "image":
 			if alt := strings.ReplaceAll(b.Text(), "\u2028", "\n"); alt != "" {
 				*out = append(*out, plainTextItem{text: alt})
 			}
 		case "toggle":
+			text := runsPlainText(b.Runs)
+			if keepEscapes {
+				text = runsPlainTextWithEscapes(b.Runs, b.MarkdownEscapes)
+			}
 			*out = append(*out, plainTextItem{
-				text: runsPlainText(b.Runs),
+				text: text,
 			})
 			if len(b.Children) > 0 {
-				collectPlainTextBlocks(b.Children, out)
+				collectPlainTextBlocks(b.Children, out, keepEscapes)
 			}
 		default:
 			isList := b.Kind == "bullet" || b.Kind == "numbered" || b.Kind == "task"
+			text := runsPlainText(b.Runs)
+			if keepEscapes && !literalBlock(b.Kind) {
+				text = runsPlainTextWithEscapes(b.Runs, b.MarkdownEscapes)
+			}
 			*out = append(*out, plainTextItem{
-				text:        runsPlainText(b.Runs),
+				text:        text,
 				isList:      isList,
 				isEmptyPara: isPlainEmptyParagraph(b),
 			})
@@ -236,10 +354,6 @@ func inlineLiteralRuns(b *document.Block, from, to int) bool {
 	return true
 }
 
-func plainFragmentText(doc *document.Document) string {
-	return exportFragmentPlainText(doc)
-}
-
 func exportCellRangePlainText(table *document.Block, cr document.CellRange) string {
 	covered := document.CoveredCells(table)
 	var rows []string
@@ -266,19 +380,20 @@ func trimNewline(s string) string { return strings.TrimSuffix(s, "\n") }
 // omitted so external apps (including rich editors) paste plain text while
 // ArcMD itself still restores formatting via fragmentFormat.
 func (e *Editor) writeClipboard(fragment *document.Document, data, text string) {
-	if e.copyPlainText {
-		e.services.Clipboard().SetData(transfer.New(transfer.NewItem(
-			transfer.Bytes(fragmentFormat, []byte(data)),
-			transfer.Bytes(transfer.Text, []byte(text)),
-		)))
-		return
-	}
-	e.services.Clipboard().SetData(transfer.New(transfer.NewItem(
+	reps := []transfer.Representation{
 		transfer.Bytes(fragmentFormat, []byte(data)),
 		transfer.Bytes(transfer.Text, []byte(text)),
-		transfer.Bytes(transfer.Markdown, []byte(ExportMarkdown(fragment))),
-		transfer.Bytes(transfer.HTML, []byte(ExportHTML(fragment))),
-	)))
+	}
+	if escData := encodeFragmentEscapes(fragment); len(escData) > 0 {
+		reps = append(reps, transfer.Bytes(fragmentEscapesFormat, escData))
+	}
+	if !e.copyPlainText {
+		reps = append(reps,
+			transfer.Bytes(transfer.Markdown, []byte(ExportMarkdown(fragment))),
+			transfer.Bytes(transfer.HTML, []byte(ExportHTML(fragment))),
+		)
+	}
+	e.services.Clipboard().SetData(transfer.New(transfer.NewItem(reps...)))
 }
 
 func (e *Editor) pastePlainSelection(read func() string) {
@@ -341,6 +456,9 @@ func (e *Editor) pasteSelection(read func() string) {
 				}
 				e.Buffer.ReplaceText(nil, plain)
 				return
+			}
+			if escData, ok := readFormat(fragmentEscapesFormat); ok && len(escData) < 4<<20 {
+				applyFragmentEscapes(doc, escData)
 			}
 			e.UnmarkText()
 			e.Engine.Paste(doc)
@@ -491,8 +609,10 @@ func (e *Editor) pasteSelection(read func() string) {
 		if e.pasteEscape(text, doc, style) {
 			return
 		}
-		if rich(doc) {
-			e.keepSingleLineNumberedInHeading(text, doc)
+		if rich(doc) || (hasMD && hasMarkdownEscapes(doc)) {
+			if rich(doc) {
+				e.keepSingleLineNumberedInHeading(text, doc)
+			}
 			e.UnmarkText()
 			e.Engine.Paste(doc)
 			e.sync()
@@ -749,6 +869,33 @@ func pastedMath(source string) *document.Document {
 		return nil
 	}
 	return ImportMarkdown(source)
+}
+
+func hasMarkdownEscapes(doc *document.Document) bool {
+	if doc == nil {
+		return false
+	}
+	var walk func([]*document.Block) bool
+	walk = func(blocks []*document.Block) bool {
+		for _, b := range blocks {
+			if b == nil {
+				continue
+			}
+			if len(b.MarkdownEscapes) > 0 {
+				return true
+			}
+			for _, r := range b.Runs {
+				if r.Style.NoMath {
+					return true
+				}
+			}
+			if walk(b.Children) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(doc.Blocks)
 }
 
 // rich reports whether a document holds more than plain paragraphs of

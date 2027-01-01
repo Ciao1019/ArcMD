@@ -41,8 +41,9 @@ const autosaveDelay = 700 * time.Millisecond
 
 // document owns a rich model, its persisted baseline and export preview.
 type document struct {
-	space *space.Space
-	rel   string
+	displayMenu *displayMenuState
+	space       *space.Space
+	rel         string
 	// named is the name this session gave the file from its title; the file
 	// keeps following the title while it has that name or 未命名's.
 	named            string
@@ -79,6 +80,7 @@ type document struct {
 	mdzHash          [32]byte
 	mdzHashKnown     bool
 	version          uint64
+	loadedVersion    uint64 // when it was last read from the file
 	edited           time.Time
 	typed            bool // since the panels were told of it
 	editInputAt      time.Time
@@ -108,8 +110,10 @@ type document struct {
 	previewScroll              sourceScrollPosition
 	previewCaret               int
 	previewCaretPending        bool
+	previewCaretY              float32 // where in the view its row is to show, if not 0
 	previewScrollCenterPending bool
 	sourceReturn               *sourceReturnPosition
+	sourceTop                  *sourceReturnPosition // where the source is to show first, after a reload
 	splitReturn                *sourcePreviewPosition
 	sourceInit                 bool
 	sourceSynced               string
@@ -142,6 +146,7 @@ type document struct {
 	sourceSavedKnown           bool
 	sourceBaselineStale        bool
 	sourceRefreshed            bool // preview has what changed the rich model
+	sourceReread               bool // and that is what the file says by now
 	sourceVersion              uint64
 	sourceComposing            bool
 	sourceFocusPending         bool
@@ -738,33 +743,51 @@ func (d *document) refreshSourceFromModel() {
 	if !d.source || d.ed == nil {
 		return
 	}
-	d.preview = editor.ExportMarkdownWithLineEnding(d.ed.Committed(), editor.LineEndingLF)
-	d.sourceInit = true
-	d.sourceSynced = d.preview
-	d.sourceObserved = d.preview
-	d.sourceInRichStreak = false
-	d.sourceRichReplacePending = false
-	d.sourceRichReplaceText = ""
-	d.sourceScrollLeader = sourceScrollNone
-	d.sourceSyncCacheValid = false
-	d.sourceSyncAnchors = nil
-	d.sourceVersion++
-	d.sourcePlainKnown = false
-	d.sourceRefreshed = true
-	if d.sourceBaselineStale {
-		d.settleBaseline(d.sourceSavedKnown && d.preview == d.sourceSavedText)
+	d.refreshSource(replaceDocument, func() {
+		d.preview = editor.ExportMarkdownWithLineEnding(d.ed.Committed(), editor.LineEndingLF)
+		d.sourceInit = true
+		d.sourceSynced = d.preview
+		d.sourceObserved = d.preview
+		d.sourceInRichStreak = false
+		d.sourceRichReplacePending = false
+		d.sourceRichReplaceText = ""
+		d.sourceScrollLeader = sourceScrollNone
+		d.sourceSyncCacheValid = false
+		d.sourceSyncAnchors = nil
+		d.sourcePlainKnown = false
+		if d.sourceBaselineStale {
+			d.settleBaseline(d.sourceSavedKnown && d.preview == d.sourceSavedText)
+		}
+		if !d.modelDirty() {
+			d.sourceSavedText = d.preview
+			d.sourceSavedKnown = true
+		}
+	})
+}
+
+// refreshSource has the source show the text that read puts in its place, and
+// the page beside it that too, by means of show.
+func (d *document) refreshSource(show func(*editor.Editor, *model.Document), read func()) {
+	var pos *sourcePreviewPosition
+	var page []string
+	if d.sourcePreviewEd != nil {
+		pos, page = d.capturePreviewPosition(), pageTexts(d.sourcePreviewEd)
 	}
-	if !d.modelDirty() {
-		d.sourceSavedText = d.preview
-		d.sourceSavedKnown = true
+	was := d.preview
+	read()
+	d.sourceFlash = sourceFlashState{} // the lines it lights have other numbers now
+	d.sourceVersion++
+	d.sourceRefreshed = true
+	if d.previewScroll.view == nil { // it does not show now, and the caret follows at once
+		at, top := d.followSource(was, d.preview, d.sourceSelStart, d.sourceSelEnd, d.sourceCaret)
+		d.sourceSelStart, d.sourceSelEnd, d.sourceCaret, d.previewCaret = at[0], at[1], at[2], at[2]
+		d.sourceTop = top
 	}
 	// The pane beside the source is built once for its editor, which therefore
 	// stays and takes the new text.
 	if d.sourcePreviewEd != nil {
-		if d.sourcePreviewEd.Composing() {
-			d.sourcePreviewEd.UnmarkText()
-		}
-		d.flushPendingCodeToPreview()
+		d.showInPreview(show)
+		d.keepPreviewPosition(pos, page)
 	}
 }
 
@@ -1167,21 +1190,7 @@ func (d *document) toggleMode() {
 	d.releaseSourcePreview()
 	doc := d.ed.Committed()
 	if caretMoved || changed {
-		if id := markdownBlockAtRuneOffset(doc, d.preview, caret); id != "" {
-			d.ed.ScrollToBlock(id)
-			if changed {
-				if leaf, ok := d.ed.Engine.LeafByID(id); ok {
-					d.ed.SetSelection(leaf.Start, leaf.Start)
-				} else {
-					for i := 0; i < d.ed.Engine.LeafCount(); i++ {
-						if leaf := d.ed.Engine.LeafAtIndex(i); leaf.Owner == id {
-							d.ed.SetSelection(leaf.Start, leaf.Start)
-							break
-						}
-					}
-				}
-			}
-		}
+		d.ed.ScrollToBlock(d.ed.SetCaretAtSource(d.preview, caret))
 	} else if pos != nil && !pos.sameViewport(d.sourceReturn) {
 		// Keep the rich view untouched when the source returned to its
 		// starting position, even if the user scrolled in between.
@@ -1212,15 +1221,6 @@ func abs32Doc(v float32) float32 {
 
 func markdownBlockRuneOffset(doc *model.Document, md, blockID string) int {
 	return editor.MarkdownSourceOffset(doc, md, editor.SourceAnchor{BlockID: blockID})
-}
-
-func markdownBlockAtRuneOffset(doc *model.Document, md string, targetRune int) string {
-	id, _ := markdownBlockAtRuneOffsetWithFirst(doc, md, targetRune)
-	return id
-}
-
-func markdownBlockAtRuneOffsetWithFirst(doc *model.Document, md string, targetRune int) (blockID string, atOrBeforeFirst bool) {
-	return editor.MarkdownBlockAtRuneOffset(doc, md, targetRune)
 }
 
 func (d *document) pollAsyncSave() {
@@ -2464,7 +2464,7 @@ func (d *document) rawImage(url string) image.Image {
 }
 
 // invalidateImage clears cached image state across every editor owned by d
-// (rich editor, split source preview, and cached MDZip page editors).
+// (rich editor, split source preview, and cached MDZip page editors) and its mind map.
 func (d *document) invalidateImage(url string) {
 	if d == nil {
 		return
@@ -2477,6 +2477,9 @@ func (d *document) invalidateImage(url string) {
 	}
 	if d.sourcePreviewEd != nil {
 		d.sourcePreviewEd.InvalidateImage(url)
+	}
+	if d.mindMap != nil {
+		d.mindMap.InvalidateImage(url)
 	}
 	if d.mdz != nil {
 		for _, ed := range d.mdz.editors {
@@ -3357,6 +3360,66 @@ func splitDocumentLink(url string) (rawFile, file, fragment string, ok bool) {
 	rawFile, fragment, _ = strings.Cut(url, "#")
 	file = unescapeImagePath(rawFile)
 	return rawFile, file, fragment, vault.IsDocument(file)
+}
+
+// linkedFile returns the file a link to a PDF, a web page or an e-book names.
+// A query is not a part of the file's name, and an address that starts with
+// "/" is written from the root of the space, as in links to other documents.
+func (d *document) linkedFile(url string) (string, error) {
+	url, _, _ = strings.Cut(url, "?")
+	name, bare := bareFileName(url)
+	if bare || d.space.IsExternal() {
+		return resolveSpaceImage(d.space, d.rel, url)
+	}
+	if fromRoot, ok := strings.CutPrefix(url, "/"); ok {
+		norm, valid := normalizeRelativeRef(unescapeImagePath(fromRoot))
+		if !valid {
+			return "", os.ErrNotExist
+		}
+		return resolveFile(d.space, path.Clean(norm))
+	}
+	// The space's attachment folder is searched by the name of the file alone,
+	// which would find a namesake.
+	sp := *d.space
+	sp.AttachmentsDir = ""
+	full, err := resolveSpaceImage(&sp, d.rel, url)
+	if folder := attachmentFolder(d.space); folder != "" && (err != nil || !regularLinkTarget(full)) {
+		// What was written as assets/report.pdf may lie in that folder now.
+		name = path.Clean(strings.ReplaceAll(name, `\`, "/"))
+		if hasParentSegment(name) {
+			name = path.Join(parentDir(d.rel), name)
+		}
+		if rest, ok := stripLeadingAssetsSegmentWith(name, attachmentAssetsName(d.space)); ok {
+			if file, ok := existingFile(d.space.Root, path.Join(folder, rest)); ok {
+				return file, nil
+			}
+		}
+	}
+	return full, err
+}
+
+// shownURL returns the address url of a card as one that leads to the very file
+// the card shows. Cards find their files in more ways than links do.
+func (d *document) shownURL(url string) string {
+	file, rest := splitAddress(url)
+	full, err := resolveSpaceImage(d.space, d.rel, file)
+	if err != nil || d.space.IsExternal() || !regularLinkTarget(full) {
+		return url
+	}
+	rel, err := filepath.Rel(d.space.Root, full)
+	if err != nil || !filepath.IsLocal(rel) {
+		return url
+	}
+	return "/" + escapeImagePath(filepath.ToSlash(rel)) + rest
+}
+
+// bareFileName returns the file a link names when it names no folder. Only
+// such a link may lead to a file elsewhere in the space: one that names a
+// folder means the file there, and many folders have an index.html.
+func bareFileName(url string) (string, bool) {
+	url, _, _ = strings.Cut(url, "?")
+	name := unescapeImagePath(url)
+	return name, !strings.ContainsAny(name, `/\`)
 }
 
 // resolveLink returns the space path a link of the document points to and

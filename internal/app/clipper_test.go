@@ -12,11 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/clipper"
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/templates"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
 )
@@ -561,5 +563,39 @@ func TestClipperSettingsSnapshot(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// What is clipped to the top goes below the properties and the title.
+func TestClipToTopKeepsProperties(t *testing.T) {
+	const properties = "---\nicon: 📚\ntags: [reading]\ncustom: \"a: b\"\n---\n\n"
+	for before, want := range map[string]string{
+		properties + "# Reading\n\nOld note.\n": properties + "# Reading\n\nClipped.\n\nOld note.\n",
+		properties + "Old note.\n":              properties + "Clipped.\n\nOld note.\n",
+		properties:                              properties + "Clipped.\n",
+		"# Reading\n\nOld note.\n":              "# Reading\n\nClipped.\n\nOld note.\n",
+	} {
+		for mode, params := range map[string]map[string]any{
+			"append": {"path": "Reading.md", "appendPosition": "top"},
+			"daily":  {"dailyPosition": "top"},
+		} {
+			cfg := testControlConfig(t)
+			sp, _ := mustControl(t, cfg, "space.create", map[string]any{"name": "Work", "switch": true})
+			file := filepath.Join(sp["root"].(string), "Reading.md")
+			if mode == "daily" {
+				file = filepath.Join(sp["root"].(string), filepath.FromSlash(templates.PathFor(time.Now())))
+			}
+			if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, []byte(before), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			params["mode"], params["content"] = mode, "Clipped."
+			mustControl(t, cfg, "clip.save", params)
+			if got, _ := os.ReadFile(file); string(got) != want {
+				t.Errorf("%s:\n got %q\nwant %q", mode, got, want)
+			}
+		}
 	}
 }

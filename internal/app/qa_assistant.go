@@ -21,6 +21,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo"
 )
@@ -714,6 +715,7 @@ func (b *qaActionBridge) observe(notice agent.ActionNotice, rawResult any) {
 		HasEmbedBefore:     snap.hasEmbedBefore,
 	}
 	b.deliver(func() {
+		b.app.telemetryInc(telemetry.FeatAIWrite)
 		b.turn.actions = append(b.turn.actions, card)
 		b.turn.actionVer++
 	})

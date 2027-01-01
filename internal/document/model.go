@@ -42,6 +42,7 @@ const CurrentVersion = 22
 // TableStyle values for Block.TableStyle on table blocks.
 const (
 	TableStyleDefault    = ""
+	TableStyleGrid       = "grid"
 	TableStyleHorizontal = "horizontal"
 	TableStyleThreeLine  = "three-line"
 	TableStyleStriped    = "striped"
@@ -58,7 +59,7 @@ var TableStyles = []string{
 // ValidTableStyle reports whether s is a valid Block.TableStyle value.
 func ValidTableStyle(s string) bool {
 	switch s {
-	case TableStyleDefault, TableStyleHorizontal, TableStyleThreeLine, TableStyleStriped:
+	case TableStyleDefault, TableStyleGrid, TableStyleHorizontal, TableStyleThreeLine, TableStyleStriped:
 		return true
 	}
 	return false
@@ -68,13 +69,41 @@ func ValidTableStyle(s string) bool {
 // Block.TableStyle value, returning TableStyleDefault ("") for default/unknown.
 func NormalizeTableStyle(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "default", "grid":
+	case "", "default":
 		return TableStyleDefault
+	case "grid":
+		return TableStyleGrid
 	case "horizontal", "horiz", "minimal", "rules":
 		return TableStyleHorizontal
 	case "three-line", "threeline", "three_line", "booktabs", "academic":
 		return TableStyleThreeLine
 	case "striped", "zebra":
+		return TableStyleStriped
+	default:
+		return TableStyleDefault
+	}
+}
+
+// ResolveTableStyle returns the effective rendered table style for a table with
+// blockStyle under a document/style.json defaultStyle. An explicit "grid"
+// overrides a non-grid default back to TableStyleDefault (grid).
+func ResolveTableStyle(blockStyle, defaultStyle string) string {
+	switch NormalizeTableStyle(blockStyle) {
+	case TableStyleGrid:
+		return TableStyleDefault
+	case TableStyleHorizontal:
+		return TableStyleHorizontal
+	case TableStyleThreeLine:
+		return TableStyleThreeLine
+	case TableStyleStriped:
+		return TableStyleStriped
+	}
+	switch NormalizeTableStyle(defaultStyle) {
+	case TableStyleHorizontal:
+		return TableStyleHorizontal
+	case TableStyleThreeLine:
+		return TableStyleThreeLine
+	case TableStyleStriped:
 		return TableStyleStriped
 	default:
 		return TableStyleDefault
@@ -272,7 +301,7 @@ type Block struct {
 	TableWidth  float32         `json:"tableWidth,omitempty"` // Explicit table total width in DIP (version 17); 0 fits container.
 	NoHeader    bool            `json:"noHeader,omitempty"`   // Table first row is regular data, not a header (version 17).
 	HeaderCol   bool            `json:"headerCol,omitempty"`  // Table first column is styled as a header column (version 18).
-	TableStyle  string          `json:"tableStyle,omitempty"` // Table visual style: "" (grid), "horizontal", "three-line", "striped" (version 18).
+	TableStyle  string          `json:"tableStyle,omitempty"` // Table visual style: "" (inherit default), "grid", "horizontal", "three-line", "striped" (version 18).
 	RowHeight   float32         `json:"rowHeight,omitempty"`  // Custom minimum height of a table row in DIP (version 17); 0 is auto.
 	// Color is a callout's color, one of CalloutColors (version 2).
 	Color string `json:"color,omitempty"`
@@ -1754,6 +1783,7 @@ func (d *Document) PlainTextWithLinks(visit func(start, end int, href string)) (
 			}
 			first = false
 			blockStart := out.Len()
+			blockSpanStart := len(spans)
 			if isVerbatim(block) {
 				for _, run := range block.Runs {
 					out.WriteString(run.Text)
@@ -1781,6 +1811,42 @@ func (d *Document) PlainTextWithLinks(visit func(start, end int, href string)) (
 			}
 			if href != "" {
 				visit(linkStart, out.Len(), href)
+			}
+			if len(block.MarkdownEscapes) > 0 {
+				blockText := block.Text()
+				added := false
+				for _, pos := range block.MarkdownEscapes {
+					if pos < 0 || pos >= len(blockText) || blockText[pos] != '#' {
+						continue
+					}
+					end := pos + 1
+					for end < len(blockText) && blockText[end] == '#' {
+						end++
+					}
+					spans = append(spans, [2]int{blockStart + pos, blockStart + end})
+					added = true
+				}
+				if added && len(spans)-blockSpanStart > 1 {
+					sub := spans[blockSpanStart:]
+					slices.SortFunc(sub, func(a, b [2]int) int {
+						if a[0] != b[0] {
+							return a[0] - b[0]
+						}
+						return a[1] - b[1]
+					})
+					merged := sub[:1]
+					for _, sp := range sub[1:] {
+						last := &merged[len(merged)-1]
+						if sp[0] <= last[1] {
+							if sp[1] > last[1] {
+								last[1] = sp[1]
+							}
+						} else {
+							merged = append(merged, sp)
+						}
+					}
+					spans = spans[:blockSpanStart+len(merged)]
+				}
 			}
 			if block.Kind == "toggle" && len(block.Children) > 0 {
 				walk(block.Children, covered)
@@ -2020,52 +2086,106 @@ func commonPrefixSuffixU16(before, after string) (prefU16, suffU16 int) {
 
 // MapBlockRunText applies change to each run of b for which filter returns true
 // (or all runs when filter is nil) and shifts b.Comments so every inline
-// comment stays anchored and within valid UTF-16 bounds.
+// comment stays anchored and within valid UTF-16 bounds. MarkdownEscapes move
+// with their punctuation as run text changes.
 func MapBlockRunText(b *Block, filter func(Run) bool, change func(string) string) {
 	if b == nil {
 		return
 	}
-	runStart := 0
-	changed := false
-	for i := range b.Runs {
-		oldText := b.Runs[i].Text
-		oldLen := Len(oldText)
-		if !b.Runs[i].Image.IsZero() || (filter != nil && !filter(b.Runs[i])) {
-			runStart += oldLen
-			continue
+	// Visit each escape and comment once, in the original block's order.
+	// An imported native document need not list its comments in that order.
+	escapes := b.MarkdownEscapes
+	if !slices.IsSorted(escapes) {
+		escapes = slices.Clone(escapes)
+		slices.Sort(escapes)
+	}
+	var nextEscapes []int
+	comments := make([]*InlineComment, len(b.Comments))
+	for i := range b.Comments {
+		comments[i] = &b.Comments[i]
+	}
+	slices.SortFunc(comments, func(a, b *InlineComment) int { return a.Offset - b.Offset })
+	oldByte, newByte, oldUnit, newUnit := 0, 0, 0, 0
+	remap := func(old, next string) {
+		oldLen := Len(old)
+		newLen, pre, suf := oldLen, oldLen, 0
+		if old != next {
+			newLen = Len(next)
+			pre, suf = commonPrefixSuffixU16(old, next)
 		}
-		newText := change(oldText)
-		if newText == oldText {
-			runStart += oldLen
-			continue
+		if len(escapes) > 0 {
+			a, z := len(old), len(old)
+			if old != next {
+				a, z = ByteOffset(old, pre), ByteOffset(old, oldLen-suf)
+			}
+			delta := len(next) - len(old)
+			for len(escapes) > 0 && escapes[0] < oldByte+len(old) {
+				pos := escapes[0] - oldByte
+				escapes = escapes[1:]
+				if pos < 0 {
+					continue
+				}
+				if pos >= z {
+					pos += delta
+				} else if pos >= a {
+					mapped := min(pos, z+delta)
+					if mapped >= len(next) || next[mapped] != old[pos] {
+						continue // the escaped character was replaced
+					}
+					pos = mapped
+				}
+				nextEscapes = append(nextEscapes, newByte+pos)
+			}
+			oldByte, newByte = oldByte+len(old), newByte+len(next)
 		}
-		changed = true
-		newLen := Len(newText)
-		b.Runs[i].Text = newText
-		if len(b.Comments) > 0 {
-			delta := newLen - oldLen
-			pre, suf := commonPrefixSuffixU16(oldText, newText)
-			a, z := pre, oldLen-suf
-			for ci := range b.Comments {
-				off := b.Comments[ci].Offset
+		if len(comments) > 0 {
+			for len(comments) > 0 && comments[0].Offset <= oldUnit+oldLen {
+				c := comments[0]
+				comments = comments[1:]
+				pos := c.Offset - oldUnit
 				switch {
-				case off <= runStart+a:
-				case off >= runStart+z:
-					b.Comments[ci].Offset = off + delta
+				case pos <= pre:
+				case pos >= oldLen-suf:
+					pos += newLen - oldLen
 				default:
-					localOff := off - runStart
-					prefixText := oldText[:ByteOffset(oldText, localOff)]
-					mapped := Len(change(prefixText))
-					b.Comments[ci].Offset = runStart + max(0, min(newLen, mapped))
+					pos = min(newLen, Len(change(old[:ByteOffset(old, pos)])))
+				}
+				c.Offset = max(0, newUnit+pos)
+			}
+			oldUnit, newUnit = oldUnit+oldLen, newUnit+newLen
+		}
+	}
+	changed := false
+	for i, r := range b.Runs {
+		old, next := r.Text, r.Text
+		if r.Image.IsZero() && (filter == nil || filter(r)) {
+			next = change(old)
+		}
+		if old != next {
+			changed = true
+			b.Runs[i].Text = next
+		}
+		if len(escapes)+len(comments) == 0 {
+			continue
+		}
+		// Renaming targets preserves each closing ]]. Compare one link at
+		// a time so the aliases and the prose between links stay outside
+		// the replaced ranges, even when their byte and UTF-16 deltas differ.
+		if old != next && strings.Contains(old, "[[") {
+			if n := strings.Count(old, "]]"); n > 1 && n == strings.Count(next, "]]") {
+				for range n - 1 {
+					a, z := strings.Index(old, "]]")+2, strings.Index(next, "]]")+2
+					remap(old[:a], next[:z])
+					old, next = old[a:], next[z:]
 				}
 			}
 		}
-		runStart += newLen
+		remap(old, next)
 	}
-	if changed && len(b.Comments) > 0 {
-		totalLen := Len(b.Text())
-		for ci := range b.Comments {
-			b.Comments[ci].Offset = max(0, min(totalLen, b.Comments[ci].Offset))
+	if changed {
+		b.MarkdownEscapes = slices.Compact(nextEscapes)
+		for _, c := range comments {
+			c.Offset = newUnit
 		}
 	}
 }

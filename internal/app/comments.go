@@ -11,6 +11,7 @@ import (
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -137,6 +138,32 @@ func (a *App) carryComments(d, next *document) {
 	sel.BlockID, sel.Start, sel.End, sel.Quote = anchor.BlockID, anchor.Start, anchor.End, anchor.Quote
 	next.commentsDraftTracker = comments.NewSession(next.rel, &comments.DocumentComments{Threads: []comments.Thread{{ID: "draft", Anchor: anchor}}})
 	next.commentsComposing, next.commentsDraftFocus, next.commentsDraftSel = true, true, &sel
+}
+
+// rereadComments has the comments of d, and what is being written, go on with
+// what another program wrote in the file.
+func (a *App) rereadComments(d *document) {
+	if d.comments == nil || !d.supportsComments() {
+		return
+	}
+	revived := comments.ReviveMissing(d.space.Root, d.rel, d.diskText)
+	a.reloadDocCommentsFromDisk(d)
+	d.commentsErr = errors.Join(d.commentsErr, revived)
+	if err := d.flushPendingCommentsIfClean(); err != nil {
+		a.notify("保存评论失败：%v", err)
+	}
+	if id := d.commentsPopoverBlockID; id != "" && len(a.blockThreads(d, id)) == 0 {
+		d.commentsPopoverOpen, d.commentsPopoverBlockID = false, ""
+	}
+	if d.commentsDraftSel == nil || d.commentsDraftSel.BlockID != "" && !d.source {
+		return
+	}
+	// The text is there for the next selection.
+	d.commentsComposing, d.commentsDraftFocus, d.commentsPopoverOpen = false, false, false
+	d.commentsDraftSel, d.commentsDraftTracker = nil, nil
+	if strings.TrimSpace(d.commentsDraftText) != "" {
+		a.notify("原选区已失效，请重新划词评论。")
+	}
 }
 
 func (d *document) closeComments() {
@@ -389,6 +416,7 @@ func (a *App) submitCommentDraft(d *document) {
 	now := time.Now().UTC()
 	dirty := d.dirty()
 	th := d.comments.CreateDraft(anchor, "me", body, true, now)
+	a.telemetryInc(telemetry.FeatDocComment)
 	d.commentsActiveID = th.ID
 	d.commentsComposing = false
 	d.commentsDraftFocus = false
@@ -432,6 +460,7 @@ func (a *App) replyComment(d *document, threadID string) {
 			CreatedAt: now,
 			UpdatedAt: now,
 		}
+		a.telemetryInc(telemetry.FeatDocComment)
 		if d.comments.Threads[i].Pending {
 			d.comments.Threads[i].Replies = append(d.comments.Threads[i].Replies, reply)
 			d.comments.Threads[i].UpdatedAt = now
@@ -893,13 +922,6 @@ func (a *App) toggleResolvedCardExpand(d *document, threadID string) {
 	d.commentsExpandedResolved[threadID] = !d.commentsExpandedResolved[threadID]
 	d.commentsActiveID = threadID
 	a.modelChanged()
-}
-
-func (a *App) commentsOverlayGen(d *document) uint64 {
-	if d == nil || d.comments == nil {
-		return 0
-	}
-	return d.comments.OverlayGen
 }
 
 func (a *App) commentCounts(d *document) (openCount, resolvedCount int) {
@@ -1462,6 +1484,21 @@ func (a *App) commentThreadView(d *document, threadID string, inPopover bool, pa
 	})
 }
 
+// popoverThreadIDs are the threads the popover shows.
+func (a *App) popoverThreadIDs(d *document) []string {
+	if id := d.commentsPopoverThreadID; id != "" {
+		if _, ok := a.findThread(d, id); ok {
+			return []string{id}
+		}
+		return nil
+	}
+	var ids []string
+	for _, th := range a.blockThreads(d, d.commentsPopoverBlockID) {
+		ids = append(ids, th.ID)
+	}
+	return ids
+}
+
 // commentFloatingPopover renders Plate BlockDiscussion-style floating popover
 // anchored near the active comment highlight, block badge, or new selection.
 func (a *App) commentFloatingPopover(d *document) {
@@ -1523,16 +1560,7 @@ func (a *App) commentFloatingPopover(d *document) {
 					a.commentDraftCard(d, pal, true)
 					return
 				}
-				var threadIDs []string
-				if d.commentsPopoverThreadID != "" {
-					if _, ok := a.findThread(d, d.commentsPopoverThreadID); ok {
-						threadIDs = []string{d.commentsPopoverThreadID}
-					}
-				} else if d.commentsPopoverBlockID != "" {
-					for _, th := range a.blockThreads(d, d.commentsPopoverBlockID) {
-						threadIDs = append(threadIDs, th.ID)
-					}
-				}
+				threadIDs := a.popoverThreadIDs(d)
 				if len(threadIDs) == 0 {
 					ui.Box().Style(s.Padding(16), s.Align(s.Center)).Children(func() {
 						ui.Text(i18n.T("暂无批注")).Style(s.FontSize(12.5), s.TextColor(pal.muted))

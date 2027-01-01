@@ -208,29 +208,6 @@ func (e *Editor) justEscapedBackslash(at int) bool {
 	return sb.escape && sb.literal == `\\` && sb.rev == e.Revision() && sb.caret == at
 }
 
-// A doubled slash at the start of a word can also introduce a UNC path.
-// Restore its second slash when a server name or device prefix follows.
-func (e *Editor) continueUNC(l document.Leaf, target ui.TextInputRange, text string) bool {
-	if !e.justEscapedBackslash(target.Start) || e.mark != nil || target.Start <= l.Start {
-		return false
-	}
-	first, _ := utf8.DecodeRuneInString(text)
-	if !unicode.IsLetter(first) && !unicode.IsDigit(first) && first != '?' && first != '.' {
-		return false
-	}
-	prefix := e.slice(l.Start, target.Start-1)
-	prev, _ := utf8.DecodeLastRuneInString(prefix)
-	if prefix != "" && !unicode.IsSpace(prev) && prev != '"' && prev != '\'' {
-		return false
-	}
-	e.smartBack = smartRollback{}
-	e.shiftPairs(target, 1+document.Len(text))
-	e.Buffer.ReplaceText(nil, `\`+text)
-	removeEscape(l.Block, len(prefix))
-	e.pairRevision = e.Revision()
-	return true
-}
-
 // Consume only directly typed Markdown controls.
 func (e *Editor) tryEscape(l document.Leaf, target ui.TextInputRange, text string) bool {
 	s := &e.escapes
@@ -242,9 +219,6 @@ func (e *Editor) tryEscape(l document.Leaf, target ui.TextInputRange, text strin
 	}
 	if text == " " && e.canRetryEscape() {
 		e.retryEscape(l, false)
-		return true
-	}
-	if e.continueUNC(l, target, text) {
 		return true
 	}
 	// Only a short prefix can trigger block autoformatting on space.
@@ -615,31 +589,4 @@ func (e *Editor) pasteEscape(text string, doc *document.Document, st document.St
 	addEscape(l.Block, document.ByteOffset(l.Block.Text(), e.Caret-l.Start-size)+pos)
 	e.sync()
 	return true
-}
-
-// Recover only escapes whose source and parsed literal text agree. In
-// particular, a slash retained by the parser is never a second marker.
-func importEscapeOffsets(raw, text string) []int {
-	if raw == text {
-		return nil
-	}
-	if strings.Contains(raw, "\n") {
-		raw = strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\n", "\u2028")
-	}
-	var out []int
-	i := 0
-	for j := 0; j < len(text); j++ {
-		if i+1 < len(raw) && raw[i] == '\\' && raw[i+1] == text[j] && strings.IndexByte(liveEscapeControls, text[j]) >= 0 {
-			out = append(out, j)
-			i++
-		}
-		if i == len(raw) || raw[i] != text[j] {
-			return nil
-		}
-		i++
-	}
-	if i != len(raw) {
-		return nil
-	}
-	return out
 }

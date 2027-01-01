@@ -220,3 +220,27 @@ func TestWebClipImageDownloadAndDefuddleEmbed(t *testing.T) {
 		t.Fatalf("unexpected document markdown:\n%s", doc)
 	}
 }
+
+// A cleaned link leads where the link on the page does.
+func TestCleanClipMarkdownKeepsEncodedCharacters(t *testing.T) {
+	for link, want := range map[string]string{
+		"https://example.com/login?next=https%3A%2F%2Fapp.example.com%2F%3Fa%3D1%26b%3D2&lang=en": "",
+		"https://example.com/search?q=AT%26T&page=2":                                              "",
+		"https://example.com/tags/C%23/new":                                                       "",
+		"https://example.com/search?q=100%25":                                                     "",
+		"https://example.com/s?wd=%D6%D0%CE%C4":                                                   "", // GBK
+		"https://example.com/a%C2%A0b":                                                            "", // a space that does not break
+		"https://example.com/a%0Ab%20c":                                                           "",
+		"https://example.com/wiki/Go_%28language%29":                                              "",
+		"https://example.com/%E6%96%87%E6%A1%A3?q=%E4%B8%AD%26%E6%96%87":                          "https://example.com/文档?q=中%26文",
+		"https://example.com/caf%c3%a9":                                                           "https://example.com/café",
+		"https://example.com/a?utm_source=x&q=AT%26T":                                             "https://example.com/a?q=AT%26T",
+	} {
+		if want == "" {
+			want = link
+		}
+		if got := CleanClipMarkdown("[link](" + link + ")"); got != "[link]("+want+")\n" {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}

@@ -241,6 +241,9 @@ func (e *Editor) hasBookmarks() bool {
 func (e *Editor) outlineReserve(o Options) float32 {
 	s := &e.outlineState
 	s.open, s.set, s.setWidth = o.Outline, o.SetOutline, o.SetOutlineWidth
+	if s.right != o.OutlineRight {
+		s.resizing = false
+	}
 	s.right = o.OutlineRight
 	s.metrics = outlineMetricsFor(o.OutlineDensity)
 	w := clampOutlineWidth(o.OutlineWidth)
@@ -498,8 +501,9 @@ func (e *Editor) outlineView(reserve, paneWidth float32, entries func()) {
 
 func (e *Editor) outlineResizeHandle(paneWidth, reserve func() float32) {
 	s := &e.outlineState
+	ui.OnCleanup(func() { s.resizing = false })
 
-	div := ui.Box().Key("outline-resize").Style(style.Position(style.Absolute), style.Top(0), style.Width(7), style.Height(e.viewport), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorResizeEW)).Focusable().Role(ui.RoleSplitter).
+	div := ui.Box().Key("outline-resize").Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Width(7), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorResizeEW)).Focusable().Role(ui.RoleSplitter).
 		Label(i18n.T("调整目录宽度")).Tooltip(i18n.T("拖动调整宽度；双击恢复默认"))
 
 	offset := func() float32 { return max(0, reserve()-7) }

@@ -414,6 +414,9 @@ func (a *App) ctlClipUploadAsset(raw []byte) (any, error) {
 	}
 	docPath := strings.Trim(strings.ReplaceAll(strings.TrimSpace(p.DocPath), `\`, "/"), "/")
 	if docPath != "" {
+		if err := a.lockedForControl(sp, docPath); err != nil {
+			return nil, err
+		}
 		if d := path.Dir(docPath); d != "." {
 			docDir = d
 		} else {
@@ -617,6 +620,10 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 			}
 		}
 		if existed {
+			// Asked before the images of the clip move to the note.
+			if err := a.lockedForControl(sp, rel); err != nil {
+				return nil, err
+			}
 			cur, _, rErr := a.readMarkdownForControl(sp, rel)
 			if rErr != nil {
 				return nil, rErr
@@ -657,6 +664,9 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 		if !vault.IsMarkdown(rel) {
 			return nil, fmt.Errorf("cannot append to non-Markdown file %q", rel)
 		}
+		if err := a.lockedForControl(sp, rel); err != nil {
+			return nil, err
+		}
 		cur, _, rErr := a.readMarkdownForControl(sp, rel)
 		if rErr != nil {
 			return nil, rErr
@@ -693,6 +703,9 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := a.lockedForControl(sp, dbRel); err != nil {
+			return nil, err
+		}
 		st, liveDoc, err := a.openDBStoreForControl(sp, dbRel)
 		if err != nil {
 			return nil, err
@@ -700,7 +713,9 @@ func (a *App) ctlClipSave(raw []byte) (any, error) {
 		if err := liveDoc.refusesControl(); err != nil {
 			return nil, err
 		}
-		vals, vErr := coerceRecordFields(st, p.Fields)
+		// The page fills these in, and a date like "3 days ago" is no reason to
+		// lose the clip.
+		vals, vErr := readRecordFields(st, p.Fields, false)
 		if vErr != nil {
 			return nil, vErr
 		}
@@ -788,7 +803,7 @@ func insertClipChunk(existing, chunk, position string) string {
 		nextBody = strings.TrimSpace(chunk) + "\n"
 	}
 	if hasFM && fm != nil && !fm.IsEmpty() {
-		return fm.Format() + "\n" + ensureTrailingNewlineStr(nextBody)
+		return "---\n" + fm.Format() + "\n---\n\n" + ensureTrailingNewlineStr(nextBody)
 	}
 	return ensureTrailingNewlineStr(nextBody)
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
@@ -126,6 +127,8 @@ type cardModalState struct {
 	scopeScroll   uistate.ScrollPosition
 	bodyScroll    uistate.ScrollPosition
 	previewScroll uistate.ScrollPosition
+	pageScroll    uistate.ScrollPosition // all of it, in a narrow window
+	coverScroll   uistate.ScrollPosition
 	insertInto    *document
 }
 
@@ -636,6 +639,9 @@ func (a *App) saveCardModal() bool {
 	a.syncSavedCard(sp, saved, oldRel)
 
 	isNew := m.isNew
+	if isNew {
+		a.telemetryInc(telemetry.FeatCardsCreate)
+	}
 	insertInto := m.insertInto
 	*m = cardModalState{}
 	a.cardUI.selectedID = saved.ID

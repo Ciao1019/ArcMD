@@ -17,11 +17,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Ciao1019/ArcMD/internal/comments"
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/spacegit"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/trashbin"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
@@ -1526,6 +1526,7 @@ func (a *App) gitCommit(title, body string, done, left func(node spacegit.Commit
 		a.gitEnd(d, gitCue{})
 		switch {
 		case r.err == nil:
+			a.telemetryInc(telemetry.FeatGitCommit)
 			done(r.node)
 		case errors.Is(r.err, spacegit.ErrNothingToCommit):
 			a.gitToast(i18n.T("没有要提交的改动"), "", "", nil)
@@ -1537,6 +1538,7 @@ func (a *App) gitCommit(title, body string, done, left func(node spacegit.Commit
 	}, func(r result) {
 		switch {
 		case r.err == nil:
+			a.telemetryInc(telemetry.FeatGitCommit)
 			left(r.node)
 		case !errors.Is(r.err, spacegit.ErrNothingToCommit):
 			a.notify("「%s」提交失败。%v", a.gitNameOf(root), why(r.err))
@@ -1681,6 +1683,8 @@ func (a *App) gitStartPush(committed bool) {
 		a.openGitRemoteModal()
 		return
 	}
+	a.recordCrashOp(telemetry.OpStartSync)
+	a.telemetryInc(telemetry.FeatGitSync)
 	cfg, start, act := a.loadGitRemoteConfig(), a.gitClockNow(), a.gitPushAct()
 	p.op = &gitOp{act}
 	a.gitRows(gitCue{})
@@ -1732,6 +1736,8 @@ func (a *App) gitPull() {
 	if !a.flushGitSpaces() {
 		return
 	}
+	a.recordCrashOp(telemetry.OpStartSync)
+	a.telemetryInc(telemetry.FeatGitSync)
 	cfg, start, retain := a.loadGitRemoteConfig(), a.gitClockNow(), a.gitRetains()
 	head, locked := p.snap.HeadHash, slices.Collect(maps.Keys(a.gitLockedRepoPaths()))
 	type result struct {
@@ -2252,15 +2258,9 @@ func (a *App) gitTrashFile(sp *space.Space, rel, full string) (trashbin.Item, bo
 		return kept, false
 	}
 	a.releasePDFHandles(sp, rel)
-	item, assets, err := a.trashDocOrItemResult(sp, rel, full)
+	item, assets, err := a.trashDocOrItemResult(sp, rel, full, kept, comment)
 	if err != nil {
 		a.reopenResidentPDFs(sp, rel)
-		if ok {
-			_ = a.bin.Forget(kept)
-		}
-		if comment != "" {
-			comments.DiscardTrashBackup(sp.Root, comment)
-		}
 		a.notify("将 %s 移到废纸篓失败。%v", path.Base(rel), saveProblem(err))
 		return kept, false
 	}

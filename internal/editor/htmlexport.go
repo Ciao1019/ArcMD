@@ -276,10 +276,22 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 						}
 						firstAtDepth = false
 						hasChildren := i+1 < len(bs) && bs[i+1].ListNesting() > depth
+						itemAlign := item.Align
+						if theme != nil {
+							itemAlign = theme.Light.Page.EffectiveBlockAlign(item, false)
+						}
+						alignStyle := ""
+						if itemAlign == "center" || itemAlign == "right" || itemAlign == "justify" {
+							alignStyle = "text-align:" + itemAlign
+						}
 						if hasChildren && item.Background != "" {
-							out.WriteString("<li><div" + blockBgAttrString(item.Background, theme) + ">")
+							liStyle := ""
+							if alignStyle != "" {
+								liStyle = ` style="` + alignStyle + `"`
+							}
+							out.WriteString("<li" + liStyle + "><div" + blockBgAttrString(item.Background, theme) + ">")
 						} else {
-							out.WriteString("<li" + blockBgAttrString(item.Background, theme) + ">")
+							out.WriteString("<li" + blockBgStyleAttrString(item.Background, alignStyle, theme) + ">")
 						}
 						if item.Kind == "task" {
 							if item.Checked {
@@ -403,7 +415,10 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 			case "table":
 				hasHeader := document.TableHasHeader(b)
 				hasHeaderCol := document.TableHasHeaderCol(b)
-				tableStyle := document.NormalizeTableStyle(b.TableStyle)
+				tableStyle := document.ResolveTableStyle(b.TableStyle, "")
+				if theme != nil {
+					tableStyle = theme.Light.Page.EffectiveTableStyle(b.TableStyle)
+				}
 				var tblAttrs []string
 				if b.TableWidth > 0 {
 					tblAttrs = append(tblAttrs, fmt.Sprintf(`style="width:%.0fpx"`, b.TableWidth))
@@ -508,8 +523,12 @@ func exportHTML(doc *document.Document, theme *HTMLTheme) string {
 				body = "[" + html.EscapeString(b.NoteLabel) + "] " + body
 			}
 			var styles []string
-			if (b.Align == "center" || b.Align == "right" || b.Align == "justify") && tag != "pre" {
-				styles = append(styles, "text-align:"+b.Align)
+			blockAlign := b.Align
+			if theme != nil {
+				blockAlign = theme.Light.Page.EffectiveBlockAlign(b, false)
+			}
+			if (blockAlign == "center" || blockAlign == "right" || blockAlign == "justify") && tag != "pre" {
+				styles = append(styles, "text-align:"+blockAlign)
 			}
 			if b.Kind == "heading" && theme != nil && theme.Light.Page.HeadingWeight > 0 {
 				styles = append(styles, fmt.Sprintf("font-weight:%d", theme.Light.Page.HeadingWeight))
@@ -602,16 +621,38 @@ func htmlTokenClass(c mygostyle.Color) string {
 }
 
 func blockBgAttrString(bg string, theme *HTMLTheme) string {
-	if bg == "" || cellFillHex[bg] == "" {
+	return blockBgStyleAttrString(bg, "", theme)
+}
+
+func blockBgStyleAttrString(bg, extraStyle string, theme *HTMLTheme) string {
+	var parts []string
+	var styles []string
+	hasBg := bg != "" && cellFillHex[bg] != ""
+	if theme == nil {
+		if hasBg {
+			styles = append(styles, "background-color:"+cellFillHex[bg])
+		}
+		if extraStyle != "" {
+			styles = append(styles, extraStyle)
+		}
+		if len(styles) > 0 {
+			parts = append(parts, `style="`+strings.Join(styles, ";")+`"`)
+		}
+		if hasBg {
+			parts = append(parts, `data-bg="`+bg+`"`)
+		}
+	} else {
+		if hasBg {
+			parts = append(parts, `class="arcmd-bg arcmd-bg-`+bg+`"`)
+			parts = append(parts, `data-bg="`+bg+`"`)
+		}
+		if extraStyle != "" {
+			parts = append(parts, `style="`+extraStyle+`"`)
+		}
+	}
+	if len(parts) == 0 {
 		return ""
 	}
-	var parts []string
-	if theme != nil {
-		parts = append(parts, `class="arcmd-bg arcmd-bg-`+bg+`"`)
-	} else if hex := cellFillHex[bg]; hex != "" {
-		parts = append(parts, `style="background-color:`+hex+`"`)
-	}
-	parts = append(parts, `data-bg="`+bg+`"`)
 	return " " + strings.Join(parts, " ")
 }
 

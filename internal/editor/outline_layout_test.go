@@ -338,3 +338,121 @@ func TestOutlineDragResizeAndDoubleClickReset(t *testing.T) {
 		})
 	}
 }
+
+func TestOutlineResizeHandleFollowsSideSwitchAndHeight(t *testing.T) {
+	e := outlineDoc()
+	width := float32(outlineWidth)
+	right := false
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		w := c.Size().Get().Width
+		View(e, Options{
+			Width:        w,
+			Theme:        c.Theme(),
+			Outline:      true,
+			SetOutline:   func(bool) {},
+			OutlineWidth: width,
+			SetOutlineWidth: func(w float32) {
+				width = w
+			},
+			OutlineRight: right,
+		})
+	}, 1100, 650)
+	tt.Frame()
+
+	splitter := func() ui.Rect {
+		t.Helper()
+		r, ok := tt.Find("调整目录宽度")
+		if !ok {
+			t.Fatal("missing outline resize splitter")
+		}
+		return r
+	}
+	assertNear := func(name string, got, want float32) {
+		t.Helper()
+		if math.Abs(float64(got-want)) > 1 {
+			t.Fatalf("%s = %v, want %v", name, got, want)
+		}
+	}
+
+	// Initially on the left: splitter sits at the inner edge of the left outline.
+	div := splitter()
+	assertNear("initial left splitter X", div.X, outlineWidth-7)
+	assertNear("initial splitter H", div.H, 650)
+
+	// Dynamically switch the same Editor to the right side.
+	right = true
+	changeOptions(e, func(o *Options) { o.OutlineRight = true })
+	tt.Frame()
+
+	div = splitter()
+	assertNear("switched right splitter X", div.X, 1100-outlineWidth)
+	assertNear("switched right splitter H", div.H, 650)
+
+	// Dragging the right splitter narrows the outline, and double-click resets it.
+	cx, cy := div.X+div.W/2, div.Y+div.H/2
+	tt.MoveTo(ui.Point{X: cx, Y: cy})
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
+	tt.MoveTo(ui.Point{X: cx + 48, Y: cy})
+	tt.Frame()
+	if !e.outlineState.resizing {
+		t.Fatal("expected resizing state active during right-handle drag")
+	}
+	tt.Release(ui.Point{X: cx + 48, Y: cy})
+	tt.Frame()
+	if width != 200 {
+		t.Fatalf("right drag after switch width = %v, want 200", width)
+	}
+
+	div = splitter()
+	assertNear("resized right splitter X", div.X, 1100-200)
+	cx, cy = div.X+div.W/2, div.Y+div.H/2
+	tt.ClickCount(ui.Point{X: cx, Y: cy}, 2)
+	tt.Frame()
+	if width != outlineWidth {
+		t.Fatalf("double-click after right switch width = %v, want %v", width, outlineWidth)
+	}
+
+	// Switching sides mid-drag clears resizing state and moves the handle back to the left.
+	div = splitter()
+	cx, cy = div.X+div.W/2, div.Y+div.H/2
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
+	tt.MoveTo(ui.Point{X: cx + 30, Y: cy})
+	tt.Frame()
+	if !e.outlineState.resizing {
+		t.Fatal("expected resizing state active before mid-drag side switch")
+	}
+	right = false
+	changeOptions(e, func(o *Options) { o.OutlineRight = false })
+	tt.Frame()
+	if e.outlineState.resizing {
+		t.Fatal("expected resizing state cleared when switching outline side")
+	}
+
+	div = splitter()
+	assertNear("switched back left splitter X", div.X, outlineWidth-7)
+	cx, cy = div.X+div.W/2, div.Y+div.H/2
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
+	tt.MoveTo(ui.Point{X: cx - 40, Y: cy})
+	tt.Release(ui.Point{X: cx - 40, Y: cy})
+	tt.Frame()
+	if width != 208 {
+		t.Fatalf("left drag after switch back width = %v, want 208", width)
+	}
+	div = splitter()
+	cx, cy = div.X+div.W/2, div.Y+div.H/2
+	tt.ClickCount(ui.Point{X: cx, Y: cy}, 2)
+	tt.Frame()
+	if width != outlineWidth {
+		t.Fatalf("double-click after switch back width = %v, want %v", width, outlineWidth)
+	}
+
+	// Vertical viewport resize updates splitter height without remounting.
+	tt.Resize(1100, 480)
+	tt.Frame()
+	assertNear("shrunk splitter H", splitter().H, 480)
+
+	tt.Resize(1100, 760)
+	tt.Frame()
+	assertNear("grown splitter H", splitter().H, 760)
+}

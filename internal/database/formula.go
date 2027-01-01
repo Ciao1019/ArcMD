@@ -841,15 +841,17 @@ func (v fVal) toValue() Value {
 		return TextValue(v.asString())
 	case fKindList:
 		items := make([]string, 0, len(v.list))
+		from := make([]Value, 0, len(v.list))
 		for _, item := range v.list {
 			if s := item.asString(); s != "" {
 				items = append(items, s)
+				from = append(from, item.toValue())
 			}
 		}
 		if len(items) == 0 {
 			return EmptyValue()
 		}
-		return ListValue(items...)
+		return shownList(items, from)
 	default:
 		return EmptyValue()
 	}

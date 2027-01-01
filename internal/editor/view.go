@@ -464,6 +464,7 @@ type Editor struct {
 	slotLayoutRev               uint64
 	rowsLaid                    uint64 // grows as deferred rows are laid out, which may move the slots below
 	pendingScroll               Place
+	keepAt                      resizeAnchor // of KeepBlockAt, until the page is laid out
 	codeMaxHeight               float32
 	imageMaxHeight              float32
 	codeExpanded                map[string]bool
@@ -918,6 +919,7 @@ type shapeStyle struct {
 type cachedShape struct {
 	key      shapeStyle
 	runs     []document.Run
+	escapes  []int
 	width    float32
 	layout   *textLayout
 	lastUsed uint64
@@ -1748,18 +1750,11 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					var web webTarget
 					var anchor ui.Rect
+					var hoveredLink, hoveredWiki bool
 					if inside && !e.dragging && !e.dragActive && !e.printing {
 						web, anchor = e.webAt(px, py)
-					}
-					hoveredLink := web.id != ""
-					if inside && !hoveredLink {
-						if e.ReadOnly && e.directLinks {
-							if span, ok := e.linkAtPoint(px, py, false); ok && safeLinkURL(span.url) {
-								hoveredLink = true
-							}
-						} else if obj, _, ok := e.inlineImageAtPoint(px, py); ok && safeLinkURL(obj.imageLink) {
-							hoveredLink = true
-						}
+						hoveredWiki = (o.PreviewWiki != nil || e.openWiki != nil) && e.wikiAtPoint(px, py) != ""
+						hoveredLink = web.id != "" || hoveredWiki || e.hoveredInlineLink(px, py)
 					}
 					_, hoveredEndParagraph := e.hoveredEndParagraph()
 					_, hoveredFold := e.foldControlAt(px, py)
@@ -1825,7 +1820,7 @@ func View(e *Editor, o Options) ui.Element {
 						prevBadge != hoveredCommentBadge ||
 						prevCommentHover != hoveredCommentID ||
 						(e.bookmarks.toggle != nil && prevBookmark != e.hoveredBookmarkID()) ||
-						(o.PreviewWiki != nil && (e.wikiHover.open || e.wikiHover.name != "" || (inside && e.wikiAtPoint(px, py) != "")))
+						(o.PreviewWiki != nil && (e.wikiHover.open || e.wikiHover.name != "" || hoveredWiki))
 				}
 				services := c
 
@@ -2199,10 +2194,10 @@ func View(e *Editor, o Options) ui.Element {
 						s.Width(func() float32 { layoutUpdate.Get(); return e.bodyWidth() })).Children(func() {
 						o.Footer()
 					})
-					size := footer.Size()
-					ui.Watch(func() float32 { return size.Get().Height }, func(h, _ float32) {
-						if h != e.footerH {
-							e.footerH = h
+					ui.Watch(footer.Size().Get, func(size, _ ui.Size) {
+						// Until it is laid out, it has no width: the height kept counts.
+						if size.Width > 0 && size.Height != e.footerH {
+							e.footerH = size.Height
 							e.updateAfter(0)
 						}
 					})
@@ -2310,13 +2305,17 @@ func View(e *Editor, o Options) ui.Element {
 				return geometry.Get()[4] == 0
 			},
 		})
-		ui.DynamicOn(func() bool {
+		type outlineResizeKey struct {
+			shown, right bool
+		}
+		ui.DynamicOn(func() outlineResizeKey {
 			layoutUpdate.Get()
 			geometry.Get()
 			s := &e.outlineState
-			return s.mode == outlineBeside && s.open && s.setWidth != nil
-		}, func(shown bool) {
-			if shown {
+			shown := s.mode == outlineBeside && s.open && s.setWidth != nil
+			return outlineResizeKey{shown: shown, right: shown && s.right}
+		}, func(key outlineResizeKey) {
+			if key.shown {
 				e.outlineResizeHandle(func() float32 { return geometry.Get()[0] }, func() float32 { return geometry.Get()[1] })
 			}
 		})
@@ -3312,7 +3311,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		}
 		key := e.blockShapeKey(b, font, header)
 		cached, ok := e.cache[b.ID]
-		sameShape := ok && cached.key == key && slices.Equal(cached.runs, b.Runs)
+		sameShape := ok && cached.key == key && slices.Equal(cached.runs, b.Runs) && slices.Equal(cached.escapes, b.MarkdownEscapes)
 		active := virtualize && (b.ID == caretID || b.ID == anchorID || b.ID == revealID || b.ID == e.dragID || b.ID == e.mathEditing || b.ID == e.mermaidEditing || strings.HasPrefix(e.inlineEditing, b.ID+":"))
 		q := e.web.pending
 		loading := q != nil && q.view == viewCard && q.target.id == b.ID && q.target.from == 0 && q.target.to == leaf.End-leaf.Start
@@ -3794,22 +3793,25 @@ func (e *Editor) decorationOffset(d decoration) (dx, dy float32) {
 	}
 	if d.kind == "cell" && d.ownerID != "" {
 		dy += e.tableRowVisualDY(d.ownerID, d.rowIdx)
-		if e.tableDrag.active && e.tableDrag.id == d.ownerID && e.tableDrag.from == d.rowIdx {
+		if e.tableDrag.active && e.tableDrag.id == d.ownerID && e.tableDrag.moves(d.rowIdx) {
 			dy += e.tableDrag.y - e.tableDrag.startY
 		}
 		dx += e.tableColVisualDX(d.ownerID, d.colIdx)
-		if e.tableColDrag.active && e.tableColDrag.id == d.ownerID && e.tableColDrag.from == d.colIdx {
+		if e.tableColDrag.active && e.tableColDrag.id == d.ownerID && e.tableColDrag.moves(d.colIdx) {
 			dx += e.tableColDrag.x - e.tableColDrag.startX
 		}
 	}
 	return dx, dy
 }
 
-// KeepSlotHeights takes the heights of the Header and Footer slots from the
-// editor that showed the document before. Without them the page is too short
-// until its slots are measured, and one scrolled to its end moves up.
-func (e *Editor) KeepSlotHeights(before *Editor) {
-	e.headerSlotH, e.footerH = before.headerSlotH, before.footerH
+// SlotHeights are how high the Header and Footer slots are, as last measured.
+func (e *Editor) SlotHeights() (header, footer float32) { return e.headerSlotH, e.footerH }
+
+// KeepSlotHeights takes the heights of the Header and Footer slots from when the
+// document was shown before. Without them the page is too short until its slots
+// are measured, and one scrolled to its end moves up.
+func (e *Editor) KeepSlotHeights(header, footer float32) {
+	e.headerSlotH, e.footerH = header, footer
 }
 
 func (e *Editor) scrollContentHeight(hasFooter bool) float32 {
@@ -3834,7 +3836,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	if !e.printing {
 		rowSlack := float32(40)
 		if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
-			rowSlack = 200
+			rowSlack = max(200, e.tableDragReach())
 		}
 		beforeY := e.Scroll.Y()
 		e.ensureVisibleShaped(rowSlack, t)
@@ -3851,7 +3853,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	}
 	decSlack := max(float32(8), 4*e.zoomFactor())
 	if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
-		decSlack = 160
+		decSlack = max(160, e.tableDragReach())
 	}
 	cellSelTable, cellSelRange, hasCellSel := e.cellRange()
 	changeProgress := e.beginChangePaint(p)
@@ -3884,8 +3886,9 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				e.paintCodeCardDecoration(p, bounds, d, ddx, ddy)
 			case "raw":
 				pg := e.page
-				p.Fill(r, pg.CodeFill, 8)
-				p.Border(r, pg.CodeBorder, 1, 8)
+				rawRad := pg.CornerRadius(8)
+				p.Fill(r, pg.CodeFill, rawRad)
+				p.Border(r, pg.CodeBorder, 1, rawRad)
 				if d.label != "" {
 					tl := e.cachedTextLayout(d.label, textlayout.Font{Family: "system-ui", Size: 11})
 					lw, _ := tl.Size()
@@ -3906,9 +3909,10 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 									border = border.Alpha(float32(border.A) / 255 * op)
 								}
 							}
+							mathRad := e.page.CornerRadius(8)
 							frame := ui.Rect{X: r.X, Y: r.Y + mathMargin/2, W: r.W, H: max(0, mr.rect.H-mathMargin)}
-							p.Fill(frame, fill, 8)
-							p.Border(frame, border, 1, 8)
+							p.Fill(frame, fill, mathRad)
+							p.Border(frame, border, 1, mathRad)
 						}
 					}
 				}
@@ -3926,14 +3930,15 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 						look = Callout{Fill: cm.fill, Border: cm.border, Icon: cm.icon}
 					}
 				}
-				p.Fill(r, look.Fill, 8)
+				coRad := e.page.CornerRadius(8)
+				p.Fill(r, look.Fill, coRad)
 				e.paintCalloutChangeFill(p, r, d.id, d.ownerID, changeProgress)
-				p.Border(r, look.Border, 1, 8)
+				p.Border(r, look.Border, 1, coRad)
 				icon := e.calloutIconBox(d)
 				icon.X += bounds.X + ddx
 				icon.Y += bounds.Y + ddy
 				if d.id == e.colorID && e.colorOpen || e.hovered(e.calloutIconBox(d), 0) {
-					p.Fill(icon, e.page.Hover, 4)
+					p.Fill(icon, e.page.Hover, e.page.CornerRadius(4))
 				}
 				cz := e.zoomFactor()
 				if d.label != "" {
@@ -3946,17 +3951,17 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			case "block-bg":
 				if fill, ok := e.page.CellFills[d.bg]; ok && fill.A > 0 {
 					bgRect, rad := blockBackgroundPaintRect(r, e.zoomFactor(), d.inColumn)
-					p.Fill(bgRect, fill, rad)
+					p.Fill(bgRect, fill, e.page.CornerRadius(rad))
 				}
 			case "quote":
 				if d.bg != "" {
 					if fill, ok := e.page.CellFills[d.bg]; ok && fill.A > 0 {
 						bgRect, rad := blockBackgroundPaintRect(r, e.zoomFactor(), d.inColumn)
-						p.Fill(bgRect, fill, rad)
+						p.Fill(bgRect, fill, e.page.CornerRadius(rad))
 					}
 				}
 				e.paintQuoteChangeFill(p, r, d.id, d.ownerID, d.inColumn, changeProgress)
-				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, e.page.QuoteBar, 1)
+				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: 2, H: r.H}, e.page.QuoteBar, e.page.CornerRadius(1))
 			case "rule":
 				p.Line(r.X, r.Y+12.5, r.X+r.W, r.Y+12.5, 1, e.page.Rule)
 			case "cell":
@@ -3967,7 +3972,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 				} else {
 					tb.Y += bounds.Y + e.blockVisualDY(e.decDragID(d), d.ownerID)
 				}
-				rad := tableCornerRadius(d.tableStyle)
+				rad := tableCornerRadius(d.tableStyle, e.page)
 				pal := tableStylePalette(e.page, t)
 				if tableCellShowsHeaderFill(d) {
 					p.Clip(tb, rad, func() { p.Fill(r, e.page.TableHeader, 0) })
@@ -4009,7 +4014,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	paintDecorationPass(bounds, false, nil)
 	rowSlack := float32(40)
 	if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
-		rowSlack = 200
+		rowSlack = max(200, e.tableDragReach())
 	}
 	e.paintWholeBlockChangeFills(p, bounds, rowSlack, plan, false, changeProgress)
 	e.paintChangeLeftBars(p, bounds, rowSlack, plan, false, t, changeProgress)
@@ -4092,7 +4097,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 						// A frame, as around a selected picture: a fill would drown
 						// the diagram's own tints. It leaves room for the buttons.
 						mh := r.mermaid.H * r.mermaidScale
-						p.Border(ui.Rect{X: bounds.X + r.rect.X + dx - 3, Y: bounds.Y + r.rect.Y + dy, W: r.rect.W + 6, H: mh + 2*mermaidMargin}, t.Accent, 2, 10)
+						p.Border(ui.Rect{X: bounds.X + r.rect.X + dx - 3, Y: bounds.Y + r.rect.Y + dy, W: r.rect.W + 6, H: mh + 2*mermaidMargin}, t.Accent, 2, e.page.CornerRadius(10))
 					} else if r.mermaidHidden && r.mermaid != nil {
 						mw, mh := r.mermaid.W*r.mermaidScale, r.mermaid.H*r.mermaidScale
 						p.Fill(ui.Rect{X: bounds.X + r.rect.X + dx + (r.rect.W-mw)/2 - 3, Y: bounds.Y + r.rect.Y + dy + r.mermaidTop - 2, W: mw + 6, H: mh + 4}, t.Selection, 4)
@@ -4743,17 +4748,7 @@ func (e *Editor) hoverControl(x, y float32, clicks int, mods ui.Modifiers) bool 
 			return true
 		case d.kind == "code" && d.id != "" && e.handleCodeCardPointer(d, x, y, clicks):
 			return true
-		case d.kind == "mermaid" && d.id != "" && !d.mermaidHidden && in(mermaidLanguageButton(d)):
-			e.toggleLangPicker(d.id, mermaidLanguageButton(d))
-			return true
-		case d.kind == "mermaid" && e.pressMermaidExport(d, in):
-			return true
-		case d.kind == "mermaid" && d.id != "" && d.mermaidHidden && in(mermaidZoomButton(d, e.ReadOnly)) && e.hovered(d.rect, 0):
-			return e.openMermaidPreview(d.id)
-		case d.kind == "mermaid" && d.id != "" && d.mermaidHidden && in(mermaidEditButton(d)) && e.hovered(d.rect, 0):
-			return e.focusBlockStart(d.id)
-		case d.kind == "mermaid" && d.id != "" && d.rect.W >= 180 && in(mermaidCopyButton(d)) && e.hovered(d.rect, 0):
-			e.copyBlock(d.id)
+		case d.kind == "mermaid" && e.pressMermaidButton(d, in):
 			return true
 		case (d.kind == "whiteboard" || d.kind == "whiteboard-embed") && d.id != "" && e.whiteboardControl(d, x, y):
 			return true
@@ -4994,8 +4989,9 @@ func (e *Editor) paintMarker(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 				}
 			}
 			drawChecked := func() {
-				p.Fill(box, markerInk.Alpha(0.10), 4*z)
-				p.Border(box, markerInk, max(1, 1.2*z), 4*z)
+				taskRad := e.page.CornerRadius(4 * z)
+				p.Fill(box, markerInk.Alpha(0.10), taskRad)
+				p.Border(box, markerInk, max(1, 1.2*z), taskRad)
 				iconRect := ui.Rect{X: box.X + 2*z, Y: box.Y + 2*z, W: iconSize, H: iconSize}
 				if revealW < iconSize-0.1 {
 					p.Clip(ui.Rect{X: iconRect.X, Y: iconRect.Y, W: max(0.5, revealW), H: iconRect.H}, 0, func() {
@@ -5011,10 +5007,11 @@ func (e *Editor) paintMarker(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 				drawChecked()
 			}
 		} else {
+			taskRad := e.page.CornerRadius(4 * z)
 			if !e.rowHasWholeBlockFill(r) {
-				p.Fill(box, t.Background, 4*z)
+				p.Fill(box, t.Background, taskRad)
 			}
-			p.Border(box, taskBorderInk, max(1, z), 4*z)
+			p.Border(box, taskBorderInk, max(1, z), taskRad)
 		}
 	}
 }
@@ -5154,14 +5151,7 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 					continue
 				}
 				if d.kind == "mermaid" {
-					if e.pressMermaidExport(d, in) {
-						return true
-					}
-					if d.mermaidHidden && in(mermaidZoomButton(d, true)) && e.hovered(d.rect, 0) {
-						return e.openMermaidPreview(d.id)
-					}
-					if d.rect.W >= 180 && in(mermaidCopyButton(d)) && e.hovered(d.rect, 0) {
-						e.copyBlock(d.id)
+					if e.pressMermaidButton(d, in) {
 						return true
 					}
 					if d.mermaidHidden && ev.Clicks >= 2 && in(d.rect) {
@@ -5694,8 +5684,8 @@ func (e *Editor) isTableLiftedRow(r row) bool {
 	if !ok {
 		return false
 	}
-	return (e.tableDrag.active && e.tableDrag.id == ownerID && e.tableDrag.from == rowIdx) ||
-		(e.tableColDrag.active && e.tableColDrag.id == ownerID && e.tableColDrag.from == colIdx)
+	return (e.tableDrag.active && e.tableDrag.id == ownerID && e.tableDrag.moves(rowIdx)) ||
+		(e.tableColDrag.active && e.tableColDrag.id == ownerID && e.tableColDrag.moves(colIdx))
 }
 
 // seedOpenRevealOrder numbers visible annotations in page order before the
@@ -5750,7 +5740,7 @@ func (e *Editor) paintKeycaps(p *ui.Painter, bounds ui.Rect, r row) {
 	for _, kr := range runs {
 		rects := r.layout.SelectionRects(ui.TextInputRange{Start: kr.start, End: kr.end})
 		if k := len(rects) - 1; k >= 0 && kr.trimLast {
-			rects[k].W -= e.trailingPadAtBlock(r.leaf.Block, kr.end, size)
+			rects[k].W -= e.trailingPad(r, kr.end, size)
 		}
 		for _, rect := range rects {
 			if rect.W < 1 || rect.H <= 0 {
@@ -5760,7 +5750,7 @@ func (e *Editor) paintKeycaps(p *ui.Painter, bounds ui.Rect, r row) {
 			faceW := rect.W + 7
 			faceH := min(rect.H-1, max(15, size*0.84*1.55))
 			faceY := bounds.Y + r.y + rect.Y + (rect.H-faceH)/2 - 0.5
-			const rad = float32(4.5)
+			rad := e.page.CornerRadius(4.5)
 			p.Fill(ui.Rect{X: faceX, Y: faceY + 1.5, W: faceW, H: faceH}, e.page.CodeBorder, rad)
 			p.Fill(ui.Rect{X: faceX, Y: faceY, W: faceW, H: faceH}, e.page.Popover, rad)
 			p.Border(ui.Rect{X: faceX, Y: faceY, W: faceW, H: faceH}, e.page.CodeBorder, 1, rad)

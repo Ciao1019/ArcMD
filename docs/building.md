@@ -110,6 +110,10 @@ Linux, macOS, and Windows; once it passes, CI builds these packages with
 | Linux | ARM64 (`arm64`) | `.AppImage`, `.deb`, and `.tar.gz` |
 | Android | ARM64 (`arm64`) | `.apk` |
 
+Pull requests skip the two macOS packages, because macOS runners are scarce and
+the test job needs one. To build them for a branch before merging, use **Run
+workflow** on that branch.
+
 **Windows 32-bit is currently blocked by the MyGo version pinned in `go.mod`.** Its Windows backend
 only implements `amd64` and `arm64`. A `windows/386` build selects an
 unsupported backend and fails at startup, even though Go can compile it.
@@ -119,8 +123,8 @@ it; CI does not publish an unusable 32-bit installer.
 Download `packages-<platform>-<architecture>` from the run's **Artifacts**
 section (retained for 14 days). Each includes SHA-256 checksums. Tagged release
 builds and CI runs with Apple signing secrets produce Developer ID signed and
-Apple notarized macOS packages (fork PRs without secrets fall back to ad-hoc
-signing without notarization); Windows packages are unsigned. Operating-system
+Apple notarized macOS packages (runs without those secrets fall back to
+ad-hoc signing without notarization); Windows packages are unsigned. Operating-system
 code signing and notarization require separate certificates; they are
 independent of the update signing key below.
 

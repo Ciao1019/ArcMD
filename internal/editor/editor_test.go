@@ -2363,3 +2363,117 @@ func validUTF16Cursor(text string, target int) bool {
 	}
 	return pos == target
 }
+
+func TestReadOnlyStopsNativeComposition(t *testing.T) {
+	e, tt := newTester("A")
+	focus(e, tt)
+	e.SetSelection(1, 1)
+	tt.Frame()
+	tt.Compose("n", 1)
+	if !e.Composing() {
+		t.Fatal("expected a pending composition before locking")
+	}
+
+	e.SetReadOnly(true)
+	tt.Frame()
+	if active, noIME := tt.TextInputActive(); !active || !noIME {
+		t.Fatalf("locked editor should receive keys without starting a composition: active=%v noIME=%v", active, noIME)
+	}
+	tt.Compose("x", 1)
+	if e.Composing() || e.Doc.PlainText() != "A" {
+		t.Fatal("locked editor retained provisional text")
+	}
+
+	e.SetReadOnly(false)
+	tt.Frame()
+	tt.Compose("i", 1)
+	if !e.Composing() || e.Doc.PlainText() != "Ai" {
+		t.Fatal("unlocking should start a fresh composition", e.Doc.PlainText())
+	}
+	tt.Type("i")
+	if e.Text() != "Ai" || e.Composing() {
+		t.Fatal("unexpected text after commit", e.Text())
+	}
+}
+
+// systemIME stands in for an input method of the system. It keeps what it
+// composes itself, so an editor that refuses the letters does not make it forget
+// them.
+type systemIME struct {
+	tt      *ui.Tester
+	preedit string
+}
+
+// press types a letter.
+func (m *systemIME) press(letter string) {
+	if _, off := m.tt.TextInputActive(); off {
+		m.tt.Type(letter)
+	} else {
+		m.preedit += letter
+		m.tt.Compose(m.preedit, len(m.preedit))
+	}
+}
+
+// commit puts in what it composes, as Enter does.
+func (m *systemIME) commit() {
+	text := m.preedit
+	m.preedit = ""
+	m.tt.Type(text)
+}
+
+// frame shows what changed. Turned off, the input method hands over what it
+// still composes as typed text, as on Windows.
+func (m *systemIME) frame() {
+	m.tt.Frame()
+	if _, off := m.tt.TextInputActive(); off && m.preedit != "" {
+		m.commit()
+	}
+}
+
+func TestReadOnlyKeysStayOutOfTheNextWord(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		composing bool
+	}{
+		{name: "typed while locked"},
+		{name: "locked while composing", composing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, tt := newTester("A\n\nB")
+			focus(e, tt)
+			e.SetSelection(1, 1)
+			tt.Frame()
+			ime, told := &systemIME{tt: tt}, false
+			old := dismissCanceledIME
+			t.Cleanup(func() { dismissCanceledIME = old })
+			dismissCanceledIME = func() { ime.preedit, told = "", true }
+
+			if tc.composing {
+				ime.press("n")
+			}
+			e.SetReadOnly(true)
+			ime.frame()
+			if told != tc.composing {
+				t.Errorf("input method told to stop: %v, want %v", told, tc.composing)
+			}
+			if !e.refusedAt.IsZero() {
+				t.Error("locking alone shows the read-only notice")
+			}
+			if !tc.composing {
+				ime.press("n")
+				if e.refusedAt.IsZero() {
+					t.Error("typing into the locked page shows no notice")
+				}
+			}
+
+			e.SetReadOnly(false)
+			e.SetSelection(3, 3)
+			ime.frame()
+			ime.press("i")
+			ime.commit()
+			if got := e.Text(); got != "A\nBi" {
+				t.Errorf("text %q, want only the letter typed after unlocking", got)
+			}
+		})
+	}
+}

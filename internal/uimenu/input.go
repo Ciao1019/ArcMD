@@ -25,11 +25,6 @@ func editMenu(el ui.Element, opening func()) {
 	})
 }
 
-func draftInput(value *string) *ui.TextInputElement {
-	draft := ui.NewSignal(*value)
-	return ui.TextInput(draft).OnChange(func() { *value = draft.Peek() })
-}
-
 func TextInput(value *string) *ui.TextInputElement {
 	draft := ui.NewSignal(*value)
 	return BoundTextInput(draft).OnChange(func() { *value = draft.Peek() })
@@ -77,7 +72,12 @@ func RenameInput(value *string, submit, blur, cancel func()) *ui.TextInputElemen
 }
 
 // inlineEdit is an inline edit that is not finished.
-type inlineEdit struct{ leave func() }
+type inlineEdit struct {
+	leave func()
+	value *string
+	draft *ui.Signal[string]
+	in    *ui.TextInputElement
+}
 
 // editing has the inline edit of each window that has the keyboard, or had it
 // last.
@@ -93,8 +93,13 @@ func FinishEdit(c *ui.Context) {
 }
 
 func inlineInput(value *string, submit, blur, cancel func(), step func(int)) *ui.TextInputElement {
-	in := draftInput(value)
-	c, edit := ui.Current(), &inlineEdit{}
+	draft := ui.NewSignal(*value)
+	in := ui.TextInput(draft).OnChange(func() { *value = draft.Peek() })
+	c, edit := ui.Current(), &inlineEdit{value: value, draft: draft, in: in}
+	// A view made anew in other colors goes on with the edit where the caret is.
+	if was := editing[c]; was != nil && was.value == value && was.draft.Peek() == *value && ui.Untrack(was.in.Focused) {
+		in.SetTextSelection(was.in.TextSelection())
+	}
 	over := func() {
 		if editing[c] == edit {
 			delete(editing, c)

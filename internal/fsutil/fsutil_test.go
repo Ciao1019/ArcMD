@@ -207,3 +207,57 @@ func TestLeave(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A finished file gets its name on every disk, and never takes the place of
+// another file.
+func TestPublishFile(t *testing.T) {
+	defer func() { linkFile = os.Link }()
+	noLinks := func(from, to string) error {
+		return &os.LinkError{Op: "link", Old: from, New: to, Err: errors.New("operation not supported")}
+	}
+	for name, link := range map[string]func(from, to string) error{"links": os.Link, "no links": noLinks} {
+		t.Run(name, func(t *testing.T) {
+			linkFile = link
+			dir := t.TempDir()
+			tmp, path := filepath.Join(dir, "tmp"), filepath.Join(dir, "Note.pdf")
+			f, err := os.Create(tmp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteString("pages"); err != nil {
+				t.Fatal(err)
+			}
+			finished, err := f.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := PublishFile(tmp, path); err != nil {
+				t.Fatal(err)
+			}
+			if info, err := os.Stat(path); err != nil || !os.SameFile(finished, info) {
+				t.Errorf("the finished file was copied, which takes long for a large one (%v)", err)
+			}
+			if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(tmp, []byte("second"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := PublishFile(tmp, path); !errors.Is(err, fs.ErrExist) {
+				t.Errorf("publishing over a file: %v", err)
+			}
+			if now, err := os.ReadFile(path); err != nil || string(now) != "pages" {
+				t.Errorf("the file has %q (%v), want what was published first", now, err)
+			}
+			if err := PublishFile(filepath.Join(dir, "missing"), filepath.Join(dir, "Other.pdf")); err == nil {
+				t.Error("published a file that is not there")
+			}
+			if _, err := os.Stat(filepath.Join(dir, "Other.pdf")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("left something behind: %v", err)
+			}
+		})
+	}
+}

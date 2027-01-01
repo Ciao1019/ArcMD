@@ -323,14 +323,8 @@ func (a *App) trashCopied(targets []*place) {
 			a.notify("将 %s 移到废纸篓失败。%v", path.Base(t.rel), saveProblem(kErr))
 			continue
 		}
-		itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, t.rel, p)
+		itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, t.rel, p, kept, commentArchID)
 		if err != nil {
-			if ok {
-				a.bin.Forget(kept)
-			}
-			if !sp.IsExternal() && commentArchID != "" {
-				comments.DiscardTrashBackup(sp.Root, commentArchID)
-			}
 			a.notify("将 %s 移到废纸篓失败。%v", path.Base(t.rel), saveProblem(err))
 			continue
 		}
@@ -471,7 +465,7 @@ func (a *App) copyWithResources(src *space.Space, rel string, dst *space.Space, 
 					}
 					continue
 				}
-				oldBase, oldFrag, hasFrag := strings.Cut(old, "#")
+				oldBase, rest := splitAddress(old)
 				if vault.IsWhiteboard(oldBase) || vault.IsPDF(oldBase) || vault.IsBook(oldBase) {
 					clean := strings.TrimPrefix(path.Clean(unescapeImagePath(oldBase)), "/")
 					if !underAssetsOrAttachmentFolder(clean, attachmentFolder(src), srcAssetsName) {
@@ -520,9 +514,7 @@ func (a *App) copyWithResources(src *space.Space, rel string, dst *space.Space, 
 						copies[asset] = fileRel
 					}
 				}
-				if hasFrag {
-					newURL += "#" + oldFrag
-				}
+				newURL += rest
 				d.urls[old] = newURL
 				if model.ValidCover(newURL) {
 					coverURLs[old] = newURL

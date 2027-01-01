@@ -388,6 +388,9 @@ func TestQAMermaidRenderPixelsHeightCapAndSourceModeInsert(t *testing.T) {
 		{"class", "classDiagram\n  class A {\n    +int id\n    +Run() error\n  }\n  class B\n  A <|-- B", "class"},
 		{"journey", "journey\n  title Onboarding\n  section Start\n    Open: 5: User\n    Edit: 4: User", "journey"},
 		{"c4", "C4Context\n  Person(u, \"User\")\n  System(s, \"App\")\n  Rel(u, s, \"Uses\", \"UI\")", "c4"},
+		{"radar", "radar-beta\n  axis a[\"Speed\"], b[\"Quality\"], c[\"Cost\"]\n  curve x[\"Plan A\"]{80, 90, 70}", "radar"},
+		{"kanban", "kanban\n  todo[Todo]\n    t1[Task 1]@{ ticket: \"T-1\", priority: \"High\" }\n  done[Done]\n    t2[Task 2]", "kanban"},
+		{"packet", "packet-beta\n0-15: \"Src Port\"\n16-31: \"Dst Port\"", "packet"},
 	}
 	for _, tc := range diagrams {
 		diag, err := qaParseMermaid(tc.src)
