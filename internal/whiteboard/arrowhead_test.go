@@ -58,3 +58,17 @@ func TestArrowheadsOfOtherBoards(t *testing.T) {
 		t.Errorf("a line is saved as %s (%v)", saved, err)
 	}
 }
+
+// A head that is not text is an error, like any other field of the wrong type,
+// so that saving the board does not replace it.
+func TestArrowheadOfTheWrongTypeIsAnError(t *testing.T) {
+	for _, head := range []string{`5`, `true`, `{}`, `["arrow"]`} {
+		element := `{"id":"a","type":"arrow","width":100,"endArrowhead":` + head + `}`
+		if _, err := Decode(`{"type":"excalidraw","version":2,"elements":[` + element + `]}`); err == nil {
+			t.Errorf("a board with the head %s is read", head)
+		}
+		if _, ok := DecodeClipboard(`{"type":"excalidraw/clipboard","elements":[` + element + `]}`); ok {
+			t.Errorf("copied elements with the head %s are read", head)
+		}
+	}
+}

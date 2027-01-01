@@ -528,7 +528,7 @@ type rawElement struct {
 	StartBinding    *Binding          `json:"startBinding,omitempty"`
 	EndBinding      *Binding          `json:"endBinding,omitempty"`
 	StartArrowhead  string            `json:"startArrowhead,omitempty"`
-	EndArrowhead    json.RawMessage   `json:"endArrowhead,omitempty"`
+	EndArrowhead    savedHead         `json:"endArrowhead,omitzero"`
 	Smooth          bool              `json:"smooth,omitempty"`
 	Elbowed         bool              `json:"elbowed,omitempty"`
 	GroupIDs        []string          `json:"groupIds,omitempty"`
@@ -542,6 +542,26 @@ type rawElement struct {
 	FrameID         string            `json:"frameId,omitempty"`
 	Name            string            `json:"name,omitempty"`
 	Locked          bool              `json:"locked,omitempty"`
+}
+
+// savedHead is the end of an arrow in a file, where null is no head. Left out,
+// it would be the usual head when the board is read again, so told keeps the
+// two apart.
+type savedHead struct {
+	head Arrowhead
+	told bool
+}
+
+func (h savedHead) MarshalJSON() ([]byte, error) {
+	if h.head == ArrowNone {
+		return []byte("null"), nil
+	}
+	return json.Marshal(h.head)
+}
+
+func (h *savedHead) UnmarshalJSON(data []byte) error {
+	h.told = true
+	return json.Unmarshal(data, &h.head)
 }
 
 func toRawElement(el *Element) rawElement {
@@ -582,6 +602,7 @@ func toRawElement(el *Element) rawElement {
 		StartBinding:    el.StartBinding,
 		EndBinding:      el.EndBinding,
 		StartArrowhead:  string(el.StartArrowhead),
+		EndArrowhead:    savedHead{el.EndArrowhead, el.Kind == KindArrow},
 		Smooth:          el.Smooth,
 		Elbowed:         el.Elbowed,
 		GroupIDs:        slices.Clone(el.GroupIDs),
@@ -593,12 +614,6 @@ func toRawElement(el *Element) rawElement {
 		FrameID:         el.FrameID,
 		Name:            el.Name,
 		Locked:          el.Locked,
-	}
-	if el.EndArrowhead != ArrowNone {
-		re.EndArrowhead, _ = json.Marshal(el.EndArrowhead)
-	} else if el.Kind == KindArrow {
-		// Left out, it would be the usual head when the board is read again.
-		re.EndArrowhead = json.RawMessage("null")
 	}
 	if el.Roundness {
 		re.Roundness = json.RawMessage(`{"type":3}`)
@@ -689,10 +704,8 @@ func fromRawElement(re rawElement) *Element {
 	} else if kind == KindArrow || kind == KindLine {
 		pts = [][2]float32{{0, 0}, {re.Width, re.Height}}
 	}
-	endHead := ArrowNone
-	if len(re.EndArrowhead) > 0 {
-		_ = json.Unmarshal(re.EndArrowhead, &endHead) // null is none
-	} else if kind == KindArrow && re.StartArrowhead == "" {
+	endHead := re.EndArrowhead.head
+	if kind == KindArrow && !re.EndArrowhead.told && re.StartArrowhead == "" {
 		endHead = ArrowOpen
 	}
 	var custom map[string]string
