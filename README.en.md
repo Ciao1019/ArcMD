@@ -23,7 +23,7 @@
 
 <sub>The Linux desktop app, including the AppImage, requires GTK 4.14 or later on the host.</sub>
 
-<sub>Version 1.0.3 · <a href="https://github.com/Ciao1019/ArcMD/releases">All Releases</a> · <a href="docs/building.md">Build from Source</a> · <a href="docs/plugins.md">Plugins</a> · <a href="docs/architecture.md">Architecture</a> · <a href="docs/telemetry.md">Privacy &amp; Telemetry</a></sub>
+<sub>Version 1.0.3 · <a href="https://github.com/Ciao1019/ArcMD/releases">All Releases</a> · <a href="docs/building.md">Build from Source</a> · <a href="docs/plugins.md">Plugins</a> · <a href="docs/architecture.md">Architecture</a> · <a href="docs/telemetry.en.md">Privacy &amp; Telemetry</a></sub>
 
 </div>
 
@@ -102,9 +102,9 @@ Across **100 consecutive operations** in a mixed document of **1 million charact
 
 ## Privacy & Telemetry
 
-ArcMD keeps all documents strictly local and never uploads document content, titles, paths, space names, search queries, AI prompts, or client IP addresses. Lightweight network checks are enabled by default and can be inspected or disabled at any time (see [docs/telemetry.md](docs/telemetry.md)):
+ArcMD keeps all documents strictly local and never uploads document content, titles, paths, space names, search queries, AI prompts, or client IP addresses. Lightweight network checks are enabled by default and can be inspected or disabled at any time (see [docs/telemetry.en.md](docs/telemetry.en.md)):
 
-- **Anonymous usage stats & crash reports**: Toggle off or inspect the exact byte-for-byte JSON payload in **Settings › General › Privacy & Telemetry**, or via CLI (`arcmd telemetry status` / `arcmd telemetry off`).
+- **Anonymous usage stats & crash reports**: Toggle off or inspect the exact byte-for-byte JSON payload in **Settings › Privacy**, or via CLI (`arcmd telemetry status` / `arcmd telemetry off`).
 - **Automatic update checks & ID-less active ping**: Toggle off **Check for Updates Automatically** under **Settings › General › Updates** (or run `arcmd telemetry off --all`).
 - **Environment opt-out**: Setting `ARCMD_TELEMETRY=off` or `DO_NOT_TRACK=1` disables all telemetry, pings, and crash reports globally.
 

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -94,20 +95,17 @@ func TestTelemetrySettingsTogglesAndPreviewMatchesUpload(t *testing.T) {
 	a.palette.open = false
 	a.modelChanged()
 
-	// Open Settings → General and scroll to Privacy & Telemetry.
-	a.openSettings(tabGeneral)
-	settle(tt)
-	tt.Scroll(ui.Point{X: 600, Y: 420}, 0, 2400)
+	a.openSettings(tabPrivacy)
 	settle(tt)
 
-	for _, label := range []string{"自动检查更新", "隐私与统计", "发送匿名使用统计", "发送崩溃报告", "查看待上报数据…"} {
+	for _, label := range []string{"隐私", "发送匿名使用统计", "发送崩溃报告", "待上报的匿名统计数据", "查看…"} {
 		if !tt.HasText(label) {
 			t.Fatalf("missing expected settings text %q in %v", label, tt.Texts())
 		}
 	}
 
-	// Click "查看待上报数据…" to open the preview modal.
-	if err := tt.Click("查看待上报数据…"); err != nil {
+	// Click "查看…" to open the preview modal.
+	if err := tt.Click("查看…"); err != nil {
 		t.Fatalf("click inspect preview: %v", err)
 	}
 	settle(tt)
@@ -196,9 +194,14 @@ func TestTelemetrySettingsTogglesAndPreviewMatchesUpload(t *testing.T) {
 		t.Fatal("expected clicking crash toggle again to re-enable crash reporting")
 	}
 
-	// Scroll slightly up to bring the Updates section ("自动检查更新") into the clickable viewport.
-	tt.Scroll(ui.Point{X: 600, Y: 420}, 0, -450)
+	// The ping without an ID goes with the update checks, in General › Updates.
+	a.openSettings(tabGeneral)
 	settle(tt)
+	tt.Scroll(ui.Point{X: 600, Y: 420}, 0, 2400)
+	settle(tt)
+	if tt.HasText("发送匿名使用统计") {
+		t.Fatal("expected the statistics toggles to be in the Privacy tab only")
+	}
 	if err := tt.Click("自动检查更新"); err != nil {
 		t.Fatalf("click auto-check toggle off: %v", err)
 	}
@@ -599,6 +602,76 @@ func TestTelemetryActiveTimeSubSecondAndIdleReadingAndBlur(t *testing.T) {
 	})
 }
 
+// The full text is on GitHub, in the language of the interface.
+func TestPrivacySettingsOpenTheFullText(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLanguage("zh-Hans") })
+	for _, tc := range []struct{ lang, file string }{
+		{"zh-Hans", "telemetry.md"},
+		{"zh-Hant", "telemetry.md"},
+		{"en", "telemetry.en.md"},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			i18n.SetLanguage(tc.lang)
+			a.openPalette()
+			a.palette.query = i18n.T("隐私与统计")
+			tt.Frame()
+			tt.Key(0, ui.KeyEnter)
+			settle(tt)
+			if !a.settingsOpen || a.settingsTab != tabPrivacy {
+				t.Fatalf("the command left settings open %v, tab %q", a.settingsOpen, a.settingsTab)
+			}
+			if err := tt.Click(i18n.T("在 GitHub 查看说明")); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"https://github.com/Ciao1019/ArcMD/blob/main/docs/" + tc.file}
+			if got := tt.OpenedURLs(); !slices.Equal(got, want) {
+				t.Fatalf("opened %q, want %q", got, want)
+			}
+			if _, err := os.Stat(filepath.Join("..", "..", "docs", tc.file)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// With nothing to send, the preview says why in place of an empty JSON object.
+func TestTelemetryPreviewSaysWhyNothingIsSent(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		off        func(t *testing.T, a *App)
+	}{
+		{"turned off", "使用统计已关闭，不会发送。", func(t *testing.T, a *App) { a.setTelemetryEnabled(false) }},
+		{"environment", "已通过环境变量（ARCMD_TELEMETRY=off、DO_NOT_TRACK=1 或 CI）强制关闭。", func(t *testing.T, a *App) { t.Setenv("DO_NOT_TRACK", "1") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearTelemetryEnv(t)
+			a, tt := newTestApp(t)
+			a.openTelemetryPreview()
+			settle(tt)
+			if !tt.HasText("复制 JSON") || tt.HasText(tc.want) {
+				t.Fatalf("with statistics on: %q", tt.Texts())
+			}
+			a.telemetry.previewOpen = false
+			a.modelChanged()
+			settle(tt)
+
+			tc.off(t, a)
+			a.openTelemetryPreview()
+			settle(tt)
+			if !tt.HasText(tc.want) || tt.HasText("{}") || tt.HasText("复制 JSON") {
+				t.Fatalf("with statistics off: %q", tt.Texts())
+			}
+			if err := tt.Click("关闭"); err != nil {
+				t.Fatal(err)
+			}
+			if a.telemetry.previewOpen {
+				t.Fatal("the preview stayed open")
+			}
+		})
+	}
+}
+
 func TestTelemetrySettingsSnapshot(t *testing.T) {
 	dir := snapshotDir(t, "set ARCMD_SNAPSHOT to render telemetry settings and preview snapshots")
 	clearTelemetryEnv(t)
@@ -610,15 +683,20 @@ func TestTelemetrySettingsSnapshot(t *testing.T) {
 		{"dark", true},
 	} {
 		a, tt := colorsMain(t, followsDesktop, tc.dark)
-		a.openSettings(tabGeneral)
-		settle(tt)
-		tt.Scroll(ui.Point{X: 760, Y: 500}, 0, 2400)
+		a.openSettings(tabPrivacy)
 		settle(tt)
 		writePNG(t, filepath.Join(dir, "telemetry-settings-"+tc.name+".png"), tt.Image())
 
 		a.openTelemetryPreview()
 		settle(tt)
 		writePNG(t, filepath.Join(dir, "telemetry-preview-"+tc.name+".png"), tt.Image())
+
+		a.telemetry.previewOpen = false
+		a.setTelemetryEnabled(false)
+		settle(tt)
+		a.openTelemetryPreview()
+		settle(tt)
+		writePNG(t, filepath.Join(dir, "telemetry-preview-off-"+tc.name+".png"), tt.Image())
 		tt.Close()
 	}
 }

@@ -670,12 +670,22 @@ func (a *App) openTelemetryPreview() {
 	a.telemetry.previewOpen = true
 }
 
-func (a *App) settingsTelemetry(pal settingsLook) {
-	settingsSection(pal, i18n.T("隐私与统计"), "")
+// privacyURL is the page on GitHub that lists everything ArcMD sends, in the
+// language of the interface where there is one.
+func privacyURL() string {
+	file := "telemetry.md"
+	if i18n.Language() == "en" {
+		file = "telemetry.en.md"
+	}
+	return "https://github.com/Ciao1019/ArcMD/blob/main/docs/" + file
+}
+
+func (a *App) settingsPrivacy(pal settingsLook) {
+	settingsCallout(pal, "privacy-never", settingsIcons["shield"], i18n.T("从不发送文档内容、标题、文件名、路径、搜索词和 AI 问答内容。"))
 
 	modelView(a, func() uint64 { return a.optionsRevision }, func() {
 		usageOn := a.telemetryEnabled()
-		usageNote := i18n.T("仅按 UTC 日期汇总版本、系统、更新方式与分档功能使用次数，绝不包含文档内容、标题、路径、空间名或个人信息。关闭后立即删除本地缓存与安装 ID，并发送一次不带 ID 的关闭计数；每日活跃 ping 由上方「自动检查更新」控制。")
+		usageNote := i18n.T("每天最多一条汇总，带随机 ID，次数只报范围。")
 		if telemetry.EnvDisabled() {
 			usageNote = i18n.T("已通过环境变量（ARCMD_TELEMETRY=off、DO_NOT_TRACK=1 或 CI）强制关闭。")
 		}
@@ -690,7 +700,7 @@ func (a *App) settingsTelemetry(pal settingsLook) {
 
 		settingsDivider(pal)
 		crashOn := a.crashReportsEnabled()
-		crashNote := i18n.T("使用与使用统计隔离的独立随机 ID，仅在发生崩溃后下次启动时静默发送脱敏堆栈、固定错误码与最近低频操作名，不含文档或路径。关闭后立即删除未发记录与崩溃 ID。")
+		crashNote := i18n.T("崩溃后下次启动时发送出错位置，带另一个随机 ID。")
 		if telemetry.EnvDisabled() {
 			crashNote = i18n.T("已通过环境变量（ARCMD_TELEMETRY=off、DO_NOT_TRACK=1 或 CI）强制关闭。")
 		}
@@ -708,12 +718,31 @@ func (a *App) settingsTelemetry(pal settingsLook) {
 	ui.Row().Key("telemetry-inspect-row").Style(style.Padding(14, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2.5)).Children(func() {
 			ui.Text(i18n.T("待上报的匿名统计数据")).Style(style.FontSize(13.5), style.FontWeight(500), style.TextColor(pal.text))
-			ui.Text(i18n.T("查看下一次发送的完整明文 JSON，与实际发送内容逐字节一致。")).Style(style.FontSize(12), style.LineHeight(1.45), style.TextColor(pal.muted))
+			ui.Text(i18n.T("下一次会发送的完整内容。")).Style(style.FontSize(12), style.LineHeight(1.45), style.TextColor(pal.muted))
 		})
-		settingsBtn(pal, "telemetry-preview-btn", i18n.T("查看待上报数据…"), sbtnSecondary, false).OnClick(func() {
+		settingsBtn(pal, "telemetry-preview-btn", i18n.T("查看…"), sbtnSecondary, false).OnClick(func() {
 			a.openTelemetryPreview()
 		})
 	})
+
+	settingsDivider(pal)
+	ui.Text(i18n.T("自动检查更新时，每天会附带一次不带 ID 的活跃信号，可在「通用 › 更新」关闭。")).
+		Style(style.FontSize(12), style.LineHeight(1.45), style.TextColor(pal.muted), style.Padding(14, 0))
+}
+
+// telemetryPreviewNote is the line under the preview's title, and whether
+// there is anything to send to show under it.
+func (a *App) telemetryPreviewNote() (note string, sends bool) {
+	switch {
+	case a.telemetry.previewJSON != "{}":
+		return i18n.T("以下为 ArcMD 下一次发送的完整明文 JSON，不含任何文档内容、文件名或个人身份信息。"), true
+	case telemetry.EnvDisabled():
+		return i18n.T("已通过环境变量（ARCMD_TELEMETRY=off、DO_NOT_TRACK=1 或 CI）强制关闭。"), false
+	case !a.telemetryEnabled():
+		return i18n.T("使用统计已关闭，不会发送。"), false
+	default:
+		return i18n.T("现在没有要发送的使用统计。"), false
+	}
 }
 
 func (a *App) telemetryPreviewView() {
@@ -721,37 +750,42 @@ func (a *App) telemetryPreviewView() {
 	a.spaceModal("telemetry-preview", &a.telemetry.previewOpen, func(mt *ui.Theme) {
 		ui.Column().Style(style.Width(540), style.Gap(12)).Children(func() {
 			ui.Text(i18n.T("待上报的匿名统计数据")).Style(style.FontSize(16), style.FontWeight(650), style.TextColor(mt.Text))
-			ui.Text(i18n.T("以下为 ArcMD 下一次发送的完整明文 JSON，不含任何文档内容、文件名或个人身份信息。")).
+			note, sends := a.telemetryPreviewNote()
+			ui.Text(note).
 				Style(style.FontSize(12), style.LineHeight(1.5), style.TextColor(mt.TextMuted))
 
-			ui.Box().Key("telemetry-json-well").Style(
-				style.Height(300),
-				style.Radius(10),
-				style.Background(mt.Surface.Alpha(0.75)),
-				style.BorderWidth(1),
-				style.BorderColor(mt.Border.Alpha(0.7)),
-				style.Overflow(style.Clip),
-			).Children(func() {
-				ui.ScrollView().Key("telemetry-json-scroll").TrackScroll(scrolled).Style(
-					style.Width(style.Fill),
-					style.Height(style.Fill),
-					style.Padding(12, 14),
+			if sends {
+				ui.Box().Key("telemetry-json-well").Style(
+					style.Height(300),
+					style.Radius(10),
+					style.Background(mt.Surface.Alpha(0.75)),
+					style.BorderWidth(1),
+					style.BorderColor(mt.Border.Alpha(0.7)),
+					style.Overflow(style.Clip),
 				).Children(func() {
-					ui.Text(a.telemetry.previewJSON).Style(
-						style.Font("monospace"),
-						style.FontSize(11.5),
-						style.LineHeight(1.55),
-						style.TextColor(mt.Text),
-					)
+					ui.ScrollView().Key("telemetry-json-scroll").TrackScroll(scrolled).Style(
+						style.Width(style.Fill),
+						style.Height(style.Fill),
+						style.Padding(12, 14),
+					).Children(func() {
+						ui.Text(a.telemetry.previewJSON).Style(
+							style.Font("monospace"),
+							style.FontSize(11.5),
+							style.LineHeight(1.55),
+							style.TextColor(mt.Text),
+						)
+					})
 				})
-			})
+			}
 
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				ui.Spacer()
-				a.button("telemetry-copy", i18n.T("复制 JSON"), sbtnSecondary, false).OnClick(func() {
-					mygo.Clipboard.WriteText(a.telemetry.previewJSON)
-					a.notify("已复制统计 JSON。")
-				})
+				if sends {
+					a.button("telemetry-copy", i18n.T("复制 JSON"), sbtnSecondary, false).OnClick(func() {
+						mygo.Clipboard.WriteText(a.telemetry.previewJSON)
+						a.notify("已复制统计 JSON。")
+					})
+				}
 				a.button("telemetry-close", i18n.T("关闭"), sbtnPrimary, false).OnClick(func() {
 					a.telemetry.previewOpen = false
 					a.modelChanged()

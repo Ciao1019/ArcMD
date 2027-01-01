@@ -268,9 +268,7 @@ var colorScenes = []colorScene{
 	{name: "update log", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openWhatsNew(Version) }},
 	{name: "settings", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openSettings("appearance") }},
 	{name: "settings telemetry", open: func(t *testing.T, a *App, tt *ui.Tester) {
-		a.openSettings(tabGeneral)
-		settle(tt)
-		tt.Scroll(ui.Point{X: 760, Y: 500}, 0, 2400)
+		a.openSettings(tabPrivacy)
 	}},
 	{name: "telemetry preview", open: func(t *testing.T, a *App, tt *ui.Tester) {
 		a.openTelemetryPreview()
