@@ -256,10 +256,13 @@ func TestSilentRemoteOverSSH(t *testing.T) {
 	must(t, SetRemote(root, "origin", "ssh://git@"+ln.Addr().String()+"/notes.git"))
 
 	ctx, cancel := context.WithCancel(t.Context())
-	go func() { defer cancel(); defer (<-came).Close() }()
+	// The connection stays open until Fetch returns. Closed any earlier, it could
+	// end Fetch before the cancellation does.
+	go func() { conn := <-came; cancel(); came <- conn }()
 	if err := Fetch(ctx, root, cfg); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled: %v", err)
 	}
+	(<-came).Close()
 	linkSilence = 200 * time.Millisecond
 	if _, err := Push(t.Context(), root, cfg); ProblemOf(err) != ProblemTimeout {
 		t.Fatalf("silent: %v", err)

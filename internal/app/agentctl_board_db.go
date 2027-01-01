@@ -109,6 +109,15 @@ func (a *App) ctlWhiteboardWrite(raw []byte) (any, error) {
 	if _, err := vault.Resolve(sp.Root, boardRel); err != nil {
 		return nil, err
 	}
+	if err := a.lockedForControl(sp, boardRel); err != nil {
+		return nil, err
+	}
+	if embedDocRel != "" {
+		// Asked before the board is written, which would stay behind.
+		if err := a.lockedForControl(sp, embedDocRel); err != nil {
+			return nil, err
+		}
+	}
 
 	var scene *whiteboard.Scene
 	if p.Append {
@@ -738,6 +747,9 @@ func (a *App) ctlDatabaseSchema(raw []byte) (any, error) {
 
 		st := database.NewStore(sp.Root, dbRel, db)
 		a.attachRelationHost(sp, st)
+		if err := a.lockedForControl(sp, dbRel); err != nil {
+			return nil, err
+		}
 		liveDoc := a.documentForControl(sp, dbRel)
 		if err := liveDoc.refusesControl(); err != nil {
 			return nil, err
@@ -773,12 +785,18 @@ func (a *App) ctlDatabaseSchema(raw []byte) (any, error) {
 			}
 		}
 
-		for _, recIn := range p.Records {
+		// Read all values before the first record is written, so that a refused one
+		// leaves no files behind.
+		recVals := make([]map[string]database.Value, len(p.Records))
+		for i, recIn := range p.Records {
 			vals, vErr := coerceRecordFields(st, recIn.Fields)
 			if vErr != nil {
 				return nil, vErr
 			}
-			if _, cErr := a.createDBRecordForControl(sp, liveDoc, st, recIn.Title, vals, recIn.Body); cErr != nil {
+			recVals[i] = vals
+		}
+		for i, recIn := range p.Records {
+			if _, cErr := a.createDBRecordForControl(sp, liveDoc, st, recIn.Title, recVals[i], recIn.Body); cErr != nil {
 				return nil, cErr
 			}
 		}
@@ -816,6 +834,9 @@ func (a *App) ctlDatabaseSchema(raw []byte) (any, error) {
 		return nil, err
 	}
 	if op != "inspect" && op != "embed_view" {
+		if err := a.lockedForControl(sp, dbRel); err != nil {
+			return nil, err
+		}
 		if err := liveDoc.refusesControl(); err != nil {
 			return nil, err
 		}
@@ -1034,6 +1055,9 @@ func (a *App) ctlDatabaseRecords(raw []byte) (any, error) {
 		op = "query"
 	}
 	if op != "query" {
+		if err := a.lockedForControl(sp, dbRel); err != nil {
+			return nil, err
+		}
 		if err := liveDoc.refusesControl(); err != nil {
 			return nil, err
 		}
@@ -1146,11 +1170,7 @@ func (a *App) ctlDatabaseRecords(raw []byte) (any, error) {
 				if rErr != nil {
 					return nil, rErr
 				}
-				fm, _, hasFM, _ := database.SplitFrontmatter(curText)
-				nextBody := ensureTrailingNewlineStr(*p.Body)
-				if hasFM && !fm.IsEmpty() {
-					nextBody = "---\n" + fm.Format() + "\n---\n\n" + strings.TrimLeft(nextBody, "\n")
-				}
+				nextBody := database.ReplaceBody(curText, updated.Path, ensureTrailingNewlineStr(*p.Body), p.Title)
 				if err := a.commitMarkdownForControl(sp, updated.Path, nextBody); err != nil {
 					return nil, err
 				}
@@ -1794,7 +1814,14 @@ func mergeDBViewConfig(db *database.Database, existing database.ViewConfig, patc
 	return vcfg, nil
 }
 
+// coerceRecordFields reads the values for the named columns. One that a column
+// cannot hold is an error: written as an empty cell, it would delete what is there.
 func coerceRecordFields(st *database.Store, fields map[string]any) (map[string]database.Value, error) {
+	return readRecordFields(st, fields, true)
+}
+
+// readRecordFields leaves such a cell empty instead when strict is false.
+func readRecordFields(st *database.Store, fields map[string]any, strict bool) (map[string]database.Value, error) {
 	if len(fields) == 0 {
 		return nil, nil
 	}
@@ -1813,9 +1840,40 @@ func coerceRecordFields(st *database.Store, fields map[string]any) (map[string]d
 		if err != nil {
 			return nil, fmt.Errorf("property %q: %w", prop.Name, err)
 		}
+		if strict && !readable(prop, rawVal, val) {
+			return nil, fmt.Errorf("property %q: cannot read %v as a %s", prop.Name, rawVal, prop.Type)
+		}
 		out[prop.ID] = val
 	}
 	return out, nil
+}
+
+// readable reports whether val holds what raw says. Blank values clear a cell.
+func readable(prop database.Property, raw any, val database.Value) bool {
+	switch raw := raw.(type) {
+	case string:
+		if prop.Type == database.PropCheckbox && strings.TrimSpace(raw) != "" {
+			_, ok := database.ParseCheckbox(raw)
+			return ok
+		}
+		return !val.IsEmpty() || strings.TrimSpace(raw) == ""
+	case []any:
+		if !slices.ContainsFunc(raw, func(item any) bool { return strings.TrimSpace(fmt.Sprint(item)) != "" }) {
+			return true
+		}
+		return prop.Type != database.PropCheckbox && !val.IsEmpty()
+	case map[string]any:
+		if prop.Type != database.PropDate {
+			return prop.Type != database.PropCheckbox && !val.IsEmpty()
+		}
+		day := func(part any) bool {
+			s, ok := part.(string)
+			return ok && !database.ParseImportedCellValue(prop, s).IsEmpty()
+		}
+		end := raw["end"]
+		return day(raw["start"]) && (end == nil || end == "" || day(end))
+	}
+	return !val.IsEmpty() || raw == nil
 }
 
 func rawJSONToDBValue(st *database.Store, prop database.Property, rawVal any) (database.Value, error) {
@@ -1909,6 +1967,16 @@ func rawJSONToDBValue(st *database.Store, prop database.Property, rawVal any) (d
 			end := ""
 			if ev, ok := tv["end"]; ok && ev != nil {
 				end = strings.TrimSpace(fmt.Sprint(ev))
+			}
+			// Write the days the way a date is written, so that they read back.
+			if from := database.ParseImportedCellValue(prop, start); !from.IsEmpty() {
+				start = from.Date.Start
+				if end == "" {
+					end = from.Date.End
+				}
+			}
+			if to := database.ParseImportedCellValue(prop, end); !to.IsEmpty() {
+				end = to.Date.Start
 			}
 			incTime, _ := tv["includeTime"].(bool)
 			return database.CoerceValue(prop, database.DateRangeValue(start, end, incTime)), nil

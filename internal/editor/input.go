@@ -39,6 +39,45 @@ func (e *Editor) LeavePreedit() {
 	}
 }
 
+// SuspendEditing readies the page for another document in the place of its own.
+// What an input method composes is taken out, and what it would replace selected,
+// until resume puts it back in the place of what is selected then. The input
+// method does not notice, and goes on with its word. The rows and columns that are
+// selected or dragged are let go: their numbers may be those of others then. The
+// caret is with its words at once, without gliding there from where they were.
+func (e *Editor) SuspendEditing() (resume func()) {
+	e.tableSel, e.tableDrag, e.tableColDrag, e.resizing = tableSelection{}, tableRowDrag{}, tableColDrag{}, nil
+	e.motion.caret = caretGlide{}
+	mark, ok := e.MarkedRange()
+	if !ok {
+		return func() {}
+	}
+	text, _ := e.TextForRange(mark)
+	sel := e.Selection().Range
+	sel.Start, sel.End = sel.Start-mark.Start, sel.End-mark.Start
+	after, marksOnly := e.Len()-mark.End, e.markUntouched
+	e.cancelComposition()
+	if at := (ui.TextInputRange{Start: mark.Start, End: e.Len() - after}); at != e.Selection().Range {
+		e.SetSelection(at.Start, at.End)
+	}
+	return func() {
+		defer e.invalidate()
+		if !marksOnly {
+			e.Buffer.SetMarkedText(nil, text, sel)
+			return
+		}
+		// It only marked a word that was there, and has nothing to go on with
+		// if that is another one now.
+		at := e.Selection().Range
+		if now, _ := e.TextForRange(at); now == text {
+			e.SetSelection(at.Start+sel.Start, at.Start+sel.End)
+			e.Buffer.SetMarkedText(&at, text, sel)
+		} else {
+			e.SetSelection(at.End, at.End)
+		}
+	}
+}
+
 func (e *Editor) handleZoomInput(ev canvasinput.Event) bool {
 	if e.onZoom == nil || e.printing || e.HasZoomModal() {
 		return false

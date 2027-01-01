@@ -42,6 +42,9 @@ const (
 	defaultMermaidClass     = "classDiagram\n    class Renderer {\n        <<interface>>\n        +Layout(src) Diagram\n    }\n    class Document {\n        +string ID\n        +[]Block Blocks\n        +Save() error\n    }\n    class Block {\n        +string Kind\n        +string Text\n    }\n    Document *-- \"1..*\" Block : contains\n    Document ..> Renderer : renders"
 	defaultMermaidJourney   = "journey\n    title 用户体验旅程\n    section 启动\n      打开应用: 5: 用户\n      新建空间: 4: 用户, 系统\n    section 写作\n      插入图表: 5: 用户\n      导出分享: 4: 用户, 协作者"
 	defaultMermaidC4        = "C4Container\n    title 系统容器架构\n    Person(user, \"用户\", \"使用桌面端管理知识库\")\n    System_Boundary(app, \"应用核心\") {\n        Container(ui, \"编辑器\", \"Go / MyGo\", \"富文本排版与图表渲染\")\n        ContainerDb(store, \"本地存储\", \"Markdown\", \"文档与索引数据\")\n    }\n    System_Ext(git, \"Git 仓库\", \"跨设备同步\")\n    Rel(user, ui, \"编辑文档\", \"桌面窗口\")\n    Rel(ui, store, \"读写文件\", \"本地磁盘\")\n    Rel(ui, git, \"同步变更\", \"HTTPS\")"
+	defaultMermaidRadar     = "radar-beta\n    title 方案能力评估\n    axis perf[\"渲染性能\"], mem[\"内存控制\"], offline[\"离线体验\"], privacy[\"数据隐私\"], ext[\"插件扩展\"]\n    curve native[\"原生方案\"]{95, 92, 98, 96, 80}\n    curve web[\"Web 方案\"]{72, 65, 50, 58, 88}\n    max 100\n    min 0\n    ticks 5\n    graticule polygon"
+	defaultMermaidKanban    = "---\ntitle: 迭代任务看板\n---\nkanban\n  todo[待规划]\n    k1[整理需求与设计规范]@{ ticket: \"TASK-101\", assigned: \"林川\", priority: \"High\" }\n  doing[进行中]\n    k2[完成核心模块实现]@{ ticket: \"TASK-102\", assigned: \"周研\", priority: \"Very High\" }\n  done[已完成]\n    k3[建立基础测试与构建流程]@{ ticket: \"TASK-100\", assigned: \"陈默\", priority: \"Low\" }"
+	defaultMermaidPacket    = "---\ntitle: \"TCP 首部报文结构\"\n---\npacket-beta\n0-15: \"Source Port\"\n16-31: \"Destination Port\"\n32-63: \"Sequence Number\"\n64-95: \"Acknowledgment Number\"\n96-99: \"Offset\"\n100-103: \"Res\"\n104: \"C\"\n105: \"E\"\n106: \"U\"\n107: \"A\"\n108: \"P\"\n109: \"R\"\n110: \"S\"\n111: \"F\"\n112-127: \"Window Size\""
 )
 
 type mermaidShape struct {
@@ -151,6 +154,15 @@ func (e *Editor) InsertMermaidJourney() { e.insertMermaidBlock(defaultMermaidJou
 
 // InsertMermaidC4 inserts a starter Mermaid C4 architecture diagram at the caret.
 func (e *Editor) InsertMermaidC4() { e.insertMermaidBlock(defaultMermaidC4) }
+
+// InsertMermaidRadar inserts a starter Mermaid radar chart at the caret.
+func (e *Editor) InsertMermaidRadar() { e.insertMermaidBlock(defaultMermaidRadar) }
+
+// InsertMermaidKanban inserts a starter Mermaid kanban board at the caret.
+func (e *Editor) InsertMermaidKanban() { e.insertMermaidBlock(defaultMermaidKanban) }
+
+// InsertMermaidPacket inserts a starter Mermaid packet diagram at the caret.
+func (e *Editor) InsertMermaidPacket() { e.insertMermaidBlock(defaultMermaidPacket) }
 
 func (e *Editor) insertMermaidBlock(src string) {
 	if e.ReadOnly {
@@ -383,6 +395,12 @@ func mermaidTitle(kind string) string {
 		title = i18n.T("用户旅程图")
 	case "c4":
 		title = i18n.T("C4 架构图")
+	case "radar":
+		title = i18n.T("雷达图")
+	case "kanban":
+		title = i18n.T("看板图")
+	case "packet":
+		title = i18n.T("协议报文图")
 	}
 	return title
 }
@@ -434,20 +452,22 @@ func (e *Editor) paintMermaidDecoration(p *ui.Painter, bounds ui.Rect, d decorat
 	y := bounds.Y + d.rect.Y + ddy
 	cardH := max(60, d.rect.H-2*mermaidMargin)
 	card := ui.Rect{X: x, Y: y + mermaidMargin, W: d.rect.W, H: cardH}
-	p.Shadow(card, 12, 0, 4, 16, 0, e.page.MathShadow)
-	p.Fill(card, e.page.Popover, 12)
+	mRad := e.page.CornerRadius(12)
+	p.Shadow(card, mRad, 0, 4, 16, 0, e.page.MathShadow)
+	p.Fill(card, e.page.Popover, mRad)
 	border := e.page.MathBorder
 	if idx, ok := e.rowIDs[d.id]; ok && e.indexedRow(idx).mermaidError != nil {
 		border = t.Danger.Alpha(0.5)
 	}
-	p.Border(card, border, 1, 12)
+	p.Border(card, border, 1, mRad)
 
 	wellY := y + d.mermaidWellOff
 	wellH := (card.Y + card.H - 10) - wellY
 	if d.rect.W > 24 && wellH > 12 {
 		well := ui.Rect{X: x + 10, Y: wellY, W: d.rect.W - 20, H: wellH}
-		p.Fill(well, e.page.CodeFill, 8)
-		p.Border(well, e.page.CodeBorder, 1, 8)
+		wRad := e.page.CornerRadius(8)
+		p.Fill(well, e.page.CodeFill, wRad)
+		p.Border(well, e.page.CodeBorder, 1, wRad)
 
 		lb := mermaidLanguageButton(d)
 		lb.X += bounds.X + ddx
@@ -1031,11 +1051,15 @@ func (e *Editor) mermaidPreview() {
 		return
 	}
 
-	w, h := c.Size().Get().Width, c.Size().Get().Height
-	w, h = max(220, w-48), max(180, h-48)
-	vw, vh := max(48, w-24), max(48, h-66)
+	size := c.Size()
+	w := func() float32 { return max(220, size.Get().Width-48) }
+	h := func() float32 { return max(180, size.Get().Height-48) }
+	// The canvas is what the header and the padding leave of the panel. What
+	// uses its size reads it each time, as the window may resize meanwhile.
+	canvasSize := func() (float32, float32) { return max(48, w()-24), max(48, h()-66) }
 	if v.needsAlign {
 		v.needsAlign = false
+		vw, vh := canvasSize()
 		s := v.scaleFor(vw, vh)
 		if v.diag.H*s+32 > vh {
 			// Start at the top of tall diagrams so participants read first.
@@ -1067,6 +1091,7 @@ func (e *Editor) mermaidPreview() {
 					fitLabel = i18n.T("原始大小")
 				}
 				ui.Button(fitLabel).Key("mermaid-fit").OnClick(func() {
+					vw, vh := canvasSize()
 					if v.fitAll && v.zoom == 0 {
 						v.fitAll = false
 						v.zoom = 1
@@ -1084,14 +1109,16 @@ func (e *Editor) mermaidPreview() {
 				})
 			})
 			ui.Button("−").Label(i18n.T("缩小图表")).OnClick(func() {
+				vw, vh := canvasSize()
 				v.zoomAt(v.scaleFor(vw, vh)/1.2, vw/2, vh/2, vw, vh)
 				notify()
 			})
 			ui.Text(func() string {
 				updates.Get()
-				return fmt.Sprintf("%.0f%%", v.scaleFor(vw, vh)*100)
+				return fmt.Sprintf("%.0f%%", v.scaleFor(canvasSize())*100)
 			}).Style(style.FontSize(12), style.Width(44), style.TextAlign(style.Center))
 			ui.Button("+").Label(i18n.T("放大图表")).OnClick(func() {
+				vw, vh := canvasSize()
 				v.zoomAt(v.scaleFor(vw, vh)*1.2, vw/2, vh/2, vw, vh)
 				notify()
 			})
@@ -1099,15 +1126,18 @@ func (e *Editor) mermaidPreview() {
 				open.Set(false)
 			})
 		})
-		e.mermaidPreviewCanvas(vw, vh, updates.Get, notify)
+		e.mermaidPreviewCanvas(canvasSize, updates.Get, notify)
 	})
 
 }
 
-func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify func()) {
+func (e *Editor) mermaidPreviewCanvas(size func() (w, h float32), watch func() uint64, notify func()) {
 	c := ui.Current()
 	v := &e.mermaidViewer
-	canvas := ui.Box().Key("mermaid-preview-canvas").Style(style.Width(w), style.Height(h)).Style(style.Overflow(style.Clip), style.Cursor(style.CursorGrab)).Focusable().
+	canvas := ui.Box().Key("mermaid-preview-canvas").Style(style.Dynamic(func() style.Attr {
+		w, h := size()
+		return style.Of(style.Width(w), style.Height(h))
+	})).Style(style.Overflow(style.Clip), style.Cursor(style.CursorGrab)).Focusable().
 		Role(ui.RoleImage).Label(i18n.T("图表预览画布：滚轮缩放，拖动平移"))
 	canvas.Style(style.Pressed(style.Cursor(style.CursorGrabbing)))
 	ui.Effect(func() {
@@ -1117,6 +1147,7 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify 
 		canvas.Repaint()
 	})
 	dragBy(canvas, func(dx, dy float32) {
+		w, h := size()
 		v.pan.X += dx
 		v.pan.Y += dy
 		v.clampPan(w, h)
@@ -1125,7 +1156,7 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify 
 	}, nil)
 
 	handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
-
+		w, h := size()
 		switch ev.Kind {
 		case canvasinput.Zoom:
 			v.zoomAt(v.scaleFor(w, h)*ev.Scale, ev.X, ev.Y, w, h)
@@ -1186,6 +1217,7 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify 
 		})
 	}
 	canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+		w, h := size()
 		v.clampPan(w, h)
 		targetScale := v.scaleFor(w, h)
 		targetPan := v.pan

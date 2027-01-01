@@ -23,8 +23,13 @@ func (v *ImageViewer) View(page Page, cache map[string]ImageResource) {
 		return
 	}
 
-	ww, wh := c.Size().Get().Width, c.Size().Get().Height
-	ww, wh = max(320, ww), max(240, wh)
+	win := c.Size()
+	// The viewer fills the window. What uses its size reads it each time, as
+	// the window may resize while the viewer is open.
+	size := func() (float32, float32) {
+		sz := win.Get()
+		return max(320, sz.Width), max(240, sz.Height)
+	}
 	open := ui.NewSignal(true)
 	updates := ui.NewSignal(uint64(0))
 	changed := func() { updates.Set(updates.Peek() + 1) }
@@ -85,15 +90,19 @@ func (v *ImageViewer) View(page Page, cache map[string]ImageResource) {
 			})
 
 		panel.
-			Style(s.Width(ww), s.Height(wh), s.Padding(0), s.Radius(0), s.Background(s.Transparent), s.Position(s.Relative)).
+			Style(s.Dynamic(func() s.Attr {
+				w, h := size()
+				return s.Of(s.Width(w), s.Height(h))
+			})).
+			Style(s.Padding(0), s.Radius(0), s.Background(s.Transparent), s.Position(s.Relative)).
 			Label(i18n.T("图片预览"))
 
 		// Stage switches seamlessly between View/Annotate stage and interactive Crop stage.
 		ui.DynamicOn(func() bool { updates.Get(); return v.mode == viewerModeCrop }, func(cropping bool) {
 			if cropping {
-				v.renderCropStage(ww, wh, updates)
+				v.renderCropStage(size, updates)
 			} else {
-				v.renderStage(ww, wh, updates, open, cache)
+				v.renderStage(size, updates, open, cache)
 			}
 		})
 
@@ -104,7 +113,10 @@ func (v *ImageViewer) View(page Page, cache map[string]ImageResource) {
 			Children(func() {
 				look := ImageHUDLookOf(c.Theme(), page)
 				pill := ui.Row().Key("image-viewer-name-pill").
-					Style(s.Height(28), s.Padding(0, 12), s.Gap(8), s.MaxWidth(min(float32(520), ww-48)), s.Align(s.Center), s.Justify(s.Center))
+					Style(s.Height(28), s.Padding(0, 12), s.Gap(8), s.MaxWidth(func() float32 {
+						w, _ := size()
+						return min(float32(520), w-48)
+					}), s.Align(s.Center), s.Justify(s.Center))
 				styleImageHUDGlass(pill, look, 14, false)
 				pill.Children(func() {
 					ui.Text(func() string {
@@ -140,7 +152,7 @@ func (v *ImageViewer) View(page Page, cache map[string]ImageResource) {
 			if !k.editing {
 				return
 			}
-			v.renderInlineTextInput(ww, wh, updates)
+			v.renderInlineTextInput(size, updates)
 		})
 
 		// Floating bottom Liquid Glass capsule toolbar: automatically switches
@@ -152,11 +164,11 @@ func (v *ImageViewer) View(page Page, cache map[string]ImageResource) {
 				ui.DynamicOn(func() viewerMode { updates.Get(); return v.mode }, func(m viewerMode) {
 					switch m {
 					case viewerModeAnnotate:
-						v.renderAnnotateBars(page, ww, wh, updates)
+						v.renderAnnotateBars(page, size, updates)
 					case viewerModeCrop:
 						v.renderCropBars(page, updates, open, cache)
 					default:
-						v.renderViewBars(page, ww, wh, updates, open, cache)
+						v.renderViewBars(page, size, updates, open, cache)
 					}
 				})
 			})
@@ -166,12 +178,12 @@ func (v *ImageViewer) View(page Page, cache map[string]ImageResource) {
 			if !show || v.pendingConfirm == nil {
 				return
 			}
-			v.renderOverwriteConfirm(page, ww, wh, updates)
+			v.renderOverwriteConfirm(page, size, updates)
 		})
 	})
 }
 
-func (v *ImageViewer) renderOverwriteConfirm(page Page, w, h float32, updates *ui.Signal[uint64]) {
+func (v *ImageViewer) renderOverwriteConfirm(page Page, size func() (w, h float32), updates *ui.Signal[uint64]) {
 	c := ui.Current()
 	changed := func() { updates.Set(updates.Peek() + 1) }
 	t := c.Theme()
@@ -184,7 +196,7 @@ func (v *ImageViewer) renderOverwriteConfirm(page Page, w, h float32, updates *u
 
 	scrim := ui.Box().Key("image-overwrite-confirm-scrim").
 		Style(
-			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(w), s.Height(h),
+			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill),
 			s.Background(s.RGBA(0, 0, 0, 0.28)),
 			s.Align(s.Center), s.Justify(s.Center),
 		)
@@ -196,7 +208,10 @@ func (v *ImageViewer) renderOverwriteConfirm(page Page, w, h float32, updates *u
 	})
 	scrim.Children(func() {
 		card := ui.Column().Key("image-overwrite-confirm-card").
-			Style(s.Width(min(float32(456), w-40)), s.Padding(18, 20), s.Gap(12)).
+			Style(s.Width(func() float32 {
+				w, _ := size()
+				return min(float32(456), w-40)
+			}), s.Padding(18, 20), s.Gap(12)).
 			Role(ui.RoleDialog).Label(i18n.T("多处引用确认"))
 		styleImageHUDGlass(card, look, 16, false)
 		card.OnPointer(func(ui.PointerEvent) {}) // stop backdrop click propagation
@@ -307,25 +322,32 @@ func (v *ImageViewer) renderOverwriteConfirm(page Page, w, h float32, updates *u
 	})
 }
 
-func (v *ImageViewer) renderCropStage(w, h float32, updates *ui.Signal[uint64]) {
+func (v *ImageViewer) renderCropStage(size func() (w, h float32), updates *ui.Signal[uint64]) {
 	changed := func() { updates.Set(updates.Peek() + 1) }
 	k := &v.crop
 	if k.bitmap == nil {
 		return
 	}
 	iw, ih := k.bitmap.Size()
-	areaW, areaH := max(80, w-80), max(80, h-220)
-	scale := min(float32(1), areaW/float32(max(1, iw)), areaH/float32(max(1, ih)))
-	pw, ph := float32(iw)*scale, float32(ih)*scale
-	ox, oy := (w-pw)/2, (h-ph)/2-14
+	fit := func() float32 {
+		w, h := size()
+		areaW, areaH := max(80, w-80), max(80, h-220)
+		return min(float32(1), areaW/float32(max(1, iw)), areaH/float32(max(1, ih)))
+	}
 
 	root := ui.Box().Key("crop-stage-host").
-		Style(s.Width(w), s.Height(h), s.Position(s.Relative), s.Overflow(s.Clip))
+		Style(s.Width(s.Fill), s.Height(s.Fill), s.Position(s.Relative), s.Overflow(s.Clip))
 
 	root.Children(func() {
 		stage := ui.Box().Key("crop-stage").
-			Style(s.Position(s.Absolute), s.Left(ox), s.Top(oy), s.Width(pw), s.Height(ph))
+			Style(s.Position(s.Absolute), s.Dynamic(func() s.Attr {
+				w, h := size()
+				scale := fit()
+				pw, ph := float32(iw)*scale, float32(ih)*scale
+				return s.Of(s.Left((w-pw)/2), s.Top((h-ph)/2-14), s.Width(pw), s.Height(ph))
+			}))
 		stage.Draw(func(p *ui.Painter, r ui.Rect) {
+			scale := fit()
 			p.Shadow(r, 6, 0, 12, 34, 0, s.RGBA(0, 0, 0, 0.28))
 			p.Image(k.bitmap, r, ui.Contain)
 			f := ui.Rect{
@@ -354,6 +376,7 @@ func (v *ImageViewer) renderCropStage(w, h float32, updates *ui.Signal[uint64]) 
 				Label(i18n.T("移动裁剪框")).Focusable()
 			ui.Effect(func() {
 				updates.Get()
+				scale := fit()
 				inside.Style(
 					s.Left(k.x0*scale),
 					s.Top(k.y0*scale),
@@ -362,6 +385,7 @@ func (v *ImageViewer) renderCropStage(w, h float32, updates *ui.Signal[uint64]) 
 				)
 			})
 			dragBy(inside, func(dx, dy float32) {
+				scale := fit()
 				k.move(dx/scale, dy/scale)
 				changed()
 			}, nil)
@@ -399,6 +423,7 @@ func (v *ImageViewer) renderCropStage(w, h float32, updates *ui.Signal[uint64]) 
 					Label(i18n.T("调整裁剪框"))
 				ui.Effect(func() {
 					updates.Get()
+					scale := fit()
 					x, y := k.x0, k.y0
 					if idx == 1 || idx == 2 {
 						x = k.x1
@@ -409,6 +434,7 @@ func (v *ImageViewer) renderCropStage(w, h float32, updates *ui.Signal[uint64]) 
 					handle.Style(s.Left(x*scale-7), s.Top(y*scale-7))
 				})
 				dragBy(handle, func(dx, dy float32) {
+					scale := fit()
 					k.resize(idx, dx/scale, dy/scale)
 					changed()
 				}, nil)
@@ -568,13 +594,13 @@ func (v *ImageViewer) renderCropBars(page Page, updates *ui.Signal[uint64], open
 	})
 }
 
-func (v *ImageViewer) renderStage(w, h float32, updates *ui.Signal[uint64], open *ui.Signal[bool], cache map[string]ImageResource) {
+func (v *ImageViewer) renderStage(size func() (w, h float32), updates *ui.Signal[uint64], open *ui.Signal[bool], cache map[string]ImageResource) {
 	c := ui.Current()
 	dark := c.Theme().Dark
 	changed := func() { updates.Set(updates.Peek() + 1) }
 
 	canvas := ui.Box().Key("preview-canvas").
-		Style(s.Width(w), s.Height(h), s.Overflow(s.Clip)).
+		Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip)).
 		Focusable().Role(ui.RoleImage).Label(i18n.T("图片预览画布：滚轮缩放，拖动平移"))
 
 	winActive := c.WindowActive()
@@ -609,6 +635,7 @@ func (v *ImageViewer) renderStage(w, h float32, updates *ui.Signal[uint64], open
 		return ui.Point{X: winPt.X - b.X, Y: winPt.Y - b.Y}
 	}
 	screenToImage := func(pt ui.Point) ui.Point {
+		w, h := size()
 		sc := v.scaleFor(w, h)
 		pan := v.pan
 		if v.shownScale > 0 {
@@ -627,6 +654,7 @@ func (v *ImageViewer) renderStage(w, h float32, updates *ui.Signal[uint64], open
 			return
 		}
 		local := stageLocal(ev.Window)
+		w, h := size()
 		if v.mode == viewerModeAnnotate {
 			switch ev.Kind {
 			case ui.PointerPress:
@@ -732,6 +760,7 @@ func (v *ImageViewer) renderStage(w, h float32, updates *ui.Signal[uint64], open
 
 	handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
 		defer changed()
+		w, h := size()
 		if ev.Kind == canvasinput.Zoom {
 			v.zoomAt(v.scaleFor(w, h)*ev.Scale, ev.X, ev.Y, w, h)
 			v.shownScale = v.scaleFor(w, h)
@@ -806,6 +835,7 @@ func (v *ImageViewer) renderStage(w, h float32, updates *ui.Signal[uint64], open
 
 	canvas.Draw(func(p *ui.Painter, r ui.Rect) {
 		awake := winActive.Peek() && !winHidden.Peek()
+		w, h := size()
 		v.clampPan(w, h)
 		targetScale := v.scaleFor(w, h)
 		targetPan := v.pan
@@ -901,17 +931,20 @@ func (v *ImageViewer) renderStage(w, h float32, updates *ui.Signal[uint64], open
 	})
 }
 
-func (v *ImageViewer) renderInlineTextInput(w, h float32, updates *ui.Signal[uint64]) {
+func (v *ImageViewer) renderInlineTextInput(size func() (w, h float32), updates *ui.Signal[uint64]) {
 	c := ui.Current()
 	changed := func() { updates.Set(updates.Peek() + 1) }
-	sc := v.scaleFor(w, h)
-	imgRect := v.imageRectOnStage(ui.Rect{W: w, H: h}, sc, v.pan)
-	fs := max(14, min(36, v.ann.textFontSize*sc))
-	minW := max(float32(220), fs*9)
-	x := imgRect.X + v.ann.textPos.X*sc - 6
-	y := imgRect.Y + v.ann.textPos.Y*sc - 6
-	x = max(12, min(w-minW-16, x))
-	y = max(12, min(h-120, y))
+	type placement struct{ x, y, fontSize, minWidth, maxWidth float32 }
+	place := func() placement {
+		w, h := size()
+		sc := v.scaleFor(w, h)
+		imgRect := v.imageRectOnStage(ui.Rect{W: w, H: h}, sc, v.pan)
+		fs := max(14, min(36, v.ann.textFontSize*sc))
+		minW := max(float32(220), fs*9)
+		x := max(12, min(w-minW-16, imgRect.X+v.ann.textPos.X*sc-6))
+		y := max(12, min(h-120, imgRect.Y+v.ann.textPos.Y*sc-6))
+		return placement{x, y, fs, minW, max(minW, w-x-20)}
+	}
 
 	col := v.ann.textColor
 	if col.A == 0 {
@@ -924,10 +957,13 @@ func (v *ImageViewer) renderInlineTextInput(w, h float32, updates *ui.Signal[uin
 	it.Accent = col
 	it.Background = s.Transparent
 
-	ui.Themed(&it).Key("annotate-text-theme").Style(s.Position(s.Absolute), s.Left(x), s.Top(y), s.Background(s.Transparent)).Children(func() {
+	ui.Themed(&it).Key("annotate-text-theme").Style(s.Position(s.Absolute), s.Background(s.Transparent), s.Dynamic(func() s.Attr {
+		at := place()
+		return s.Of(s.Left(at.x), s.Top(at.y))
+	})).Children(func() {
 		box := ui.Row().Key("annotate-text-box").
 			Style(
-				s.MinWidth(minW), s.MaxWidth(max(minW, w-x-20)),
+				s.MinWidth(func() float32 { return place().minWidth }), s.MaxWidth(func() float32 { return place().maxWidth }),
 				s.Padding(3, 6), s.Radius(6),
 				s.Background(s.Transparent),
 				s.BorderWidth(1), s.BorderColor(col.Alpha(0.72)),
@@ -943,8 +979,11 @@ func (v *ImageViewer) renderInlineTextInput(w, h float32, updates *ui.Signal[uin
 				FocusRing(false).
 				AutoFocus()
 			inp.Style(
-				s.Grow(1), s.MinWidth(minW-14), s.Height(max(28, fs+10)),
-				s.Padding(0, 2), s.FontSize(fs), s.FontWeight(600),
+				s.Grow(1), s.Dynamic(func() s.Attr {
+					at := place()
+					return s.Of(s.MinWidth(at.minWidth-14), s.Height(max(28, at.fontSize+10)), s.FontSize(at.fontSize))
+				}),
+				s.Padding(0, 2), s.FontWeight(600),
 				s.TextColor(col),
 				s.Background(s.Transparent), s.BorderWidth(0),
 			)
@@ -997,7 +1036,7 @@ func viewerDivider(pal glassMenuPalette, height float32) {
 	ui.Box().Style(s.Width(1), s.Height(height), s.Margin(0, 4), s.Background(pal.sep), s.NoShrink(true))
 }
 
-func (v *ImageViewer) renderViewBars(page Page, w, h float32, updates *ui.Signal[uint64], open *ui.Signal[bool], cache map[string]ImageResource) {
+func (v *ImageViewer) renderViewBars(page Page, size func() (w, h float32), updates *ui.Signal[uint64], open *ui.Signal[bool], cache map[string]ImageResource) {
 	c := ui.Current()
 	changed := func() { updates.Set(updates.Peek() + 1) }
 	t := c.Theme()
@@ -1082,7 +1121,10 @@ func (v *ImageViewer) renderViewBars(page Page, w, h float32, updates *ui.Signal
 						inp := ui.TextInputBase(draftSig).Placeholder(i18n.T("输入图片说明…"))
 						inp.Key("viewer-caption-input").Label(i18n.T("图片说明输入框")).FocusRing(false).AutoFocus()
 						inp.Style(
-							s.Width(min(float32(260), max(float32(140), w-240))), s.Height(28),
+							s.Width(func() float32 {
+								w, _ := size()
+								return min(float32(260), max(float32(140), w-240))
+							}), s.Height(28),
 							s.Padding(0, 6), s.Radius(6), s.FontSize(13),
 							s.TextColor(look.Ink), s.Background(s.Transparent),
 							s.BorderWidth(1), s.BorderColor(pal.sep),
@@ -1148,6 +1190,7 @@ func (v *ImageViewer) renderViewBars(page Page, w, h float32, updates *ui.Signal
 			// Zoom & Reset group.
 			ui.DynamicOn(func() int {
 				updates.Get()
+				w, h := size()
 				sc := v.scaleFor(w, h)
 				minSc := min(viewerMinScale, v.fitScaleFor(w, h))
 				state := 0
@@ -1163,15 +1206,17 @@ func (v *ImageViewer) renderViewBars(page Page, w, h float32, updates *ui.Signal
 				atMax := bounds&2 != 0
 				viewerIconBtn("viewer-zoom-out", iconZoomOut, i18n.T("缩小图片"), i18n.T("缩小")+" (-)", look, pal, false, atMin, func() {
 					defer changed()
+					w, h := size()
 					minSc := min(viewerMinScale, v.fitScaleFor(w, h))
 					v.zoomAt(viewerZoomStepOut(v.scaleFor(w, h), minSc), w/2, h/2, w, h)
 				})
 				ui.Text(func() string {
 					updates.Get()
-					return fmt.Sprintf("%.0f%%", v.scaleFor(w, h)*100)
+					return fmt.Sprintf("%.0f%%", v.scaleFor(size())*100)
 				}).Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(look.Ink), s.MinWidth(46), s.TextAlign(s.Center), s.NoWrap(true))
 				viewerIconBtn("viewer-zoom-in", iconZoomIn, i18n.T("放大图片"), i18n.T("放大")+" (+)", look, pal, false, atMax, func() {
 					defer changed()
+					w, h := size()
 					v.zoomAt(viewerZoomStepIn(v.scaleFor(w, h)), w/2, h/2, w, h)
 				})
 			})
@@ -1264,7 +1309,7 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-func (v *ImageViewer) renderAnnotateBars(page Page, w, h float32, updates *ui.Signal[uint64]) {
+func (v *ImageViewer) renderAnnotateBars(page Page, size func() (w, h float32), updates *ui.Signal[uint64]) {
 	c := ui.Current()
 	changed := func() { updates.Set(updates.Peek() + 1) }
 	t := c.Theme()
@@ -1346,7 +1391,7 @@ func (v *ImageViewer) renderAnnotateBars(page Page, w, h float32, updates *ui.Si
 					btn.OnClick(func() {
 						v.ann.sizeIdx = i
 						if v.ann.textEditing {
-							v.ann.textFontSize = v.ann.textSizePx(v.fitScaleFor(w, h))
+							v.ann.textFontSize = v.ann.textSizePx(v.fitScaleFor(size()))
 						}
 						changed()
 					})

@@ -22,6 +22,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/pinyin"
 	"github.com/Ciao1019/ArcMD/internal/plugin"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	"github.com/Ciao1019/ArcMD/internal/update"
@@ -1654,6 +1655,7 @@ func (a *App) pluginSettingsView() {
 			ss.open = false
 		}
 	}
+	scrolled := ui.NewScrollState()
 	a.spaceModalWithDismiss("plugin-settings-"+m.ID, &ss.open, dismiss, func(t *ui.Theme) {
 		ui.Column().Key("plugin-settings-body").Style(
 			style.Width(func() float32 { return min(540, max(0, size.Get().Width-t.Space(20))) }),
@@ -1674,7 +1676,7 @@ func (a *App) pluginSettingsView() {
 			var settingsScroll ui.Element
 			ui.Column().Key("plugin-settings-scroll-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 				settingsScroll = ui.ScrollView().Key("plugin-settings-scroll").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter+2, 2, 2), style.Gap(12))
-				uiscroll.Attach(settingsScroll, uiscroll.Options{Vertical: true})
+				uiscroll.Attach(settingsScroll, uiscroll.Options{Vertical: true, Track: scrolled})
 			})
 			settingsScroll.Children(func() {
 				ui.DynamicOn(func() string {
@@ -1997,6 +1999,7 @@ func (a *App) pluginMarkdownView() {
 	}
 
 	w, h := c.Size().Peek().Width, c.Size().Peek().Height
+	scrolled := ui.NewScrollState()
 	a.spaceModal("plugin-sheet", &sh.open, func(t *ui.Theme) {
 		ui.Column().Key("plugin-sheet-body").Style(style.Width(min(600, w-t.Space(20))), style.Height(min(500, h-t.Space(20)))).Style(style.Gap(12)).Children(func() {
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
@@ -2005,7 +2008,7 @@ func (a *App) pluginMarkdownView() {
 					sh.open = false
 				})
 			})
-			uiscroll.Wrap("plugin-sheet-scroll", uiscroll.Options{Vertical: true},
+			uiscroll.Wrap("plugin-sheet-scroll", uiscroll.Options{Vertical: true, Track: scrolled},
 				[]style.Attr{style.Grow(1), style.MinHeight(0)},
 				[]style.Attr{style.Padding(2, uiscroll.Gutter+2, 2, 2)},
 				func() {
@@ -2154,6 +2157,10 @@ func (a *App) runPluginCommand(p *plugin.Installed, cmdID string, args map[strin
 				a.withDocument(d, func() { _ = d.save() })
 			}
 		}
+	}
+	if isCloudSync && trigger != "auto" && trigger != "post-merge" {
+		a.recordCrashOp(telemetry.OpStartSync)
+		a.telemetryInc(telemetry.FeatCloudSync)
 	}
 
 	req := plugin.Request{

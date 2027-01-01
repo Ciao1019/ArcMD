@@ -3,6 +3,7 @@ package app
 import (
 	"image"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -195,8 +196,19 @@ func TestOutlineAppearanceSettingsAndPalette(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	rightX, compactH := rowOf()
-	if compactH != 24 || rightX <= docX() {
-		t.Fatalf("expected compact right outline: rowX=%v docX=%v rowH=%v", rightX, docX(), compactH)
+	docRight, ok := tt.Find("文档")
+	if !ok {
+		t.Fatal("document surface not found after moving outline right")
+	}
+	if compactH != 24 || rightX <= docRight.X {
+		t.Fatalf("expected compact right outline: rowX=%v docX=%v rowH=%v", rightX, docRight.X, compactH)
+	}
+	divRight, ok := tt.Find("调整目录宽度")
+	if !ok {
+		t.Fatal("outline resize handle not found after moving outline right")
+	}
+	if math.Abs(float64(divRight.X-(docRight.X+docRight.W))) > 1 {
+		t.Fatalf("expected resize handle at right outline inner edge (%v), got %+v", docRight.X+docRight.W, divRight)
 	}
 
 	// Command palette toggles side and resets custom width.
@@ -224,6 +236,115 @@ func TestOutlineAppearanceSettingsAndPalette(t *testing.T) {
 	if a.prefs.OutlineDensity != "" || a.prefs.OutlinePosition != "" || a.prefs.OutlineWidth != 0 {
 		t.Fatalf("reset appearance did not clear outline prefs: %+v", a.prefs)
 	}
+}
+
+func TestOutlineResizeHandleCachedDocAndBottomPanel(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Resize(1360, 860)
+	mdA := "# 文档甲\n\n## 第一节\n\n正文甲。\n\n## 第二节\n\n内容甲。\n"
+	mdB := "# 文档乙\n\n## 第一节\n\n正文乙。\n"
+	if err := vault.Write(root(a), "DocA.md", mdA); err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Write(root(a), "DocB.md", mdB); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+
+	sp := a.state.ActiveSpace()
+	a.open("DocA.md")
+	settle(tt)
+	a.togglePin(sp, "DocA.md")
+	settle(tt)
+	edA := a.doc.ed
+
+	assertNear := func(name string, got, want float32) {
+		t.Helper()
+		if math.Abs(float64(got-want)) > 1 {
+			t.Fatalf("%s = %v, want %v", name, got, want)
+		}
+	}
+	findDocAndHandle := func() (ui.Rect, ui.Rect) {
+		t.Helper()
+		docR, ok := tt.Find("文档")
+		if !ok {
+			t.Fatal("document surface not found")
+		}
+		divR, ok := tt.Find("调整目录宽度")
+		if !ok {
+			t.Fatal("outline resize handle not found")
+		}
+		return docR, divR
+	}
+
+	// DocA opens with a left-side outline handle flush against the document's left edge.
+	docR, divR := findDocAndHandle()
+	assertNear("left handle right edge", divR.X+divR.W, docR.X)
+
+	// Switch to DocB while DocA stays cached in openDocs, then move outline to right.
+	a.open("DocB.md")
+	settle(tt)
+	if a.openDocs[place{sp.ID, "DocA.md"}] == nil {
+		t.Fatal("expected pinned DocA.md to remain cached in openDocs")
+	}
+
+	a.openPalette()
+	tt.Frame()
+	tt.Type("目录：移到右侧")
+	tt.Frame()
+	if err := tt.Click("目录：移到右侧"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	if !a.prefs.OutlineOnRight() {
+		t.Fatalf("expected palette command to move outline right, got %q", a.prefs.OutlinePosition)
+	}
+
+	// Returning to cached DocA must place the resize handle on the right outline's inner edge.
+	a.open("DocA.md")
+	settle(tt)
+	if a.doc.ed != edA {
+		t.Fatal("expected returning to pinned DocA.md to reuse cached editor")
+	}
+	docR, divR = findDocAndHandle()
+	assertNear("cached doc right handle X", divR.X, docR.X+docR.W)
+
+	// Drag resize and double-click reset work on the returned cached document.
+	cx, cy := divR.X+divR.W/2, divR.Y+divR.H/2
+	tt.MoveTo(ui.Point{X: cx, Y: cy})
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
+	tt.MoveTo(ui.Point{X: cx + 48, Y: cy})
+	tt.Release(ui.Point{X: cx + 48, Y: cy})
+	tt.Frame()
+	if a.prefs.OutlineWidth != 200 {
+		t.Fatalf("cached doc right drag outlineWidth = %v, want 200", a.prefs.OutlineWidth)
+	}
+	_, divR = findDocAndHandle()
+	cx, cy = divR.X+divR.W/2, divR.Y+divR.H/2
+	tt.ClickCount(ui.Point{X: cx, Y: cy}, 2)
+	tt.Frame()
+	if a.prefs.OutlineWidth != 0 || a.prefs.EffectiveOutlineWidth() != prefs.DefaultOutlineWidth {
+		t.Fatalf("cached doc double-click did not reset outlineWidth: %v", a.prefs.OutlineWidth)
+	}
+
+	// Opening and closing the bottom Git panel shrinks and restores the handle height with the editor viewport.
+	docBefore, divBefore := findDocAndHandle()
+	assertNear("handle height matches short-doc viewport before Git panel", divBefore.H, docBefore.H)
+
+	a.prefs.PanelPlace = prefs.PanelBottom
+	a.openGitPanel()
+	settleGit(tt)
+	_, divWithGit := findDocAndHandle()
+	if a.lowerPanelShown < 80 {
+		t.Fatalf("expected bottom Git panel to take height, got lowerPanelShown=%v", a.lowerPanelShown)
+	}
+	assertNear("handle height shrinks by bottom Git panel height", divBefore.H-divWithGit.H, a.lowerPanelShown)
+
+	a.toggleGitPanel()
+	settleGit(tt)
+	docAfter, divAfter := findDocAndHandle()
+	assertNear("handle height restores after closing bottom Git panel", divAfter.H, divBefore.H)
+	assertNear("handle height matches viewport after closing bottom Git panel", divAfter.H, docAfter.H)
 }
 
 func TestOutlineLayoutSnapshots(t *testing.T) {

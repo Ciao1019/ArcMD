@@ -30,9 +30,14 @@ func (e *Editor) relayoutText(o Options) bool {
 	}
 	if e.Doc.HeadingNumbering && b.Kind == "heading" && old.leaf.Owner == b.ID &&
 		!(e.Doc.HasPageTitle() && e.Doc.Blocks[0].ID == b.ID) {
-		// Starting or clearing a heading changes all following section numbers.
+		// Starting or clearing a heading changes following section numbers, and
+		// adding or removing a manual prefix toggles this heading's own number.
+		text := b.VisibleText()
+		wasCounted := e.layoutInputs.headingCounted[b.ID]
+		nowCounted := text != ""
 		wasNumbered := e.layoutInputs.headingNumbers[b.ID] != ""
-		if wasNumbered != (b.VisibleText() != "") {
+		nowNumbered := nowCounted && !hasManualHeadingNumber(text)
+		if wasCounted != nowCounted || wasNumbered != nowNumbered {
 			return false
 		}
 	}

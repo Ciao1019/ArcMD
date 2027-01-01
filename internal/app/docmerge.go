@@ -28,6 +28,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/merge"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/spacegit"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/trashbin"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
@@ -586,6 +587,7 @@ func (a *App) openConflict(c conflict) {
 // settle has the user settle c in the place of the page of d. came tells that
 // another page showed there.
 func (a *App) settle(c conflict, d *document, came bool) {
+	a.telemetryInc(telemetry.FeatHistoryMerge)
 	a.mergeNote = nil
 	a.reviewAsked++ // what is still being read does not come over it
 	if c.source == mergeGit && !a.gitKnowsMerge() {
@@ -1816,10 +1818,8 @@ func (m *docMerge) tellCloud() (kept bool) {
 			if _, err := os.Stat(full); err == nil {
 				item, err := a.bin.Add(sp.ID, sp.Name, sp.Root, copy, time.Now())
 				kept = err == nil
-				if failed := a.trashItem(full); failed != nil {
-					if kept {
-						_, kept = a.bin.Forget(item), false
-					}
+				if _, failed := a.trashItemWithCopy(full, item); failed != nil {
+					kept = false
 					a.notify("将 %s 移到废纸篓失败。%v", path.Base(copy), saveProblem(failed))
 				} else {
 					_ = os.Remove(cloudBaseTextFile(a.cloudSyncStateDir(), sp.ID, beforeCopy(copy)))

@@ -1,10 +1,11 @@
 package clipper
 
 import (
-	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // redirectWrappers maps known site redirect hosts to the query parameter
@@ -141,23 +142,25 @@ func cleanClipLinkURL(u *url.URL) string {
 	return readableClipURL(u.String())
 }
 
+// encodedBytes is a run of percent-encoded bytes outside ASCII.
+var encodedBytes = regexp.MustCompile(`(?:%[89A-Fa-f][0-9A-Fa-f])+`)
+
+// markdownDelimiters are the characters that would end an address in Markdown.
+var markdownDelimiters = strings.NewReplacer(" ", "%20", "(", "%28", ")", "%29", "<", "%3C", ">", "%3E")
+
+// readableClipURL shows the letters of other scripts in an address. An encoded
+// ASCII character stays encoded, because it means something else than the plain
+// one: %26 is part of a value where & begins the next one.
 func readableClipURL(href string) string {
-	decoded, err := url.PathUnescape(href)
-	if err != nil {
-		return href
-	}
-	// Restore percent-encoded unicode while keeping Markdown-ambiguous characters escaped.
-	var b strings.Builder
-	b.Grow(len(decoded))
-	for i := 0; i < len(decoded); i++ {
-		ch := decoded[i]
-		if ch <= 0x20 || ch == '(' || ch == ')' || ch == '<' || ch == '>' {
-			fmt.Fprintf(&b, "%%%02X", ch)
-			continue
+	href = encodedBytes.ReplaceAllStringFunc(href, func(s string) string {
+		text, err := url.PathUnescape(s)
+		unreadable := func(r rune) bool { return !unicode.IsGraphic(r) || unicode.IsSpace(r) }
+		if err != nil || !utf8.ValidString(text) || strings.ContainsFunc(text, unreadable) {
+			return s // of another encoding, or nothing to read
 		}
-		b.WriteByte(ch)
-	}
-	return b.String()
+		return text
+	})
+	return markdownDelimiters.Replace(href)
 }
 
 func parseHTTPURL(raw string) *url.URL {

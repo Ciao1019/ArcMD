@@ -1016,6 +1016,29 @@ func findFirstH1Line(body string) (lineIdx int, title string) {
 	return -1, ""
 }
 
+// ReplaceBody puts body in place of what is below the properties of a record's
+// source. The title is what title says, or else the first heading of body, or else
+// what it was: only the first heading holds a title that is no file name.
+func ReplaceBody(source, relPath, body, title string) string {
+	_, old, _, le := SplitFrontmatter(source)
+	prefix := source[:len(source)-len(old)]
+	if prefix != "" && !strings.HasSuffix(prefix, "\n") {
+		prefix += le
+	}
+	body = strings.TrimLeft(body, "\r\n")
+	title = strings.TrimSpace(title)
+	if extractFirstH1(body) != "" {
+		return syncMarkdownH1(prefix+body, relPath, title)
+	}
+	if title == "" {
+		title = extractFirstH1(old)
+	}
+	if title == "" {
+		return prefix + body
+	}
+	return prefix + strings.TrimRight("# "+title+le+le+body, "\r\n") + le
+}
+
 func syncMarkdownH1(source, relPath, title string) string {
 	title = strings.TrimSpace(title)
 	if title == "" {
