@@ -630,19 +630,8 @@ func TestCSVImportIntoDatabaseFindsTheTitleWithABlankFirstHeader(t *testing.T) {
 			if _, err := database.ImportCSVIntoStore(store, strings.NewReader(input)); err != nil {
 				t.Fatal(err)
 			}
-			var got []string
-			for _, rec := range store.Records() {
-				line := rec.Title
-				for _, p := range store.Database().Properties {
-					if p.Type != database.PropTitle {
-						line += " " + p.Name + "=" + database.FormatValue(p, rec.ValueFor(p))
-					}
-				}
-				got = append(got, line)
-			}
-			slices.Sort(got)
 			want := []string{"Ann Age=30 City=Paris", "Bob Age=41 City=Rome"}
-			if !slices.Equal(got, want) {
+			if got := peopleLines(store); !slices.Equal(got, want) {
 				t.Fatalf("records = %q, want %q", got, want)
 			}
 		})
@@ -676,4 +665,61 @@ func TestCSVImportSkipsRowsWithOnlyAnUnnamedColumn(t *testing.T) {
 			t.Fatalf("created %d records, want 1 (%v)", res.Records, err)
 		}
 	})
+}
+
+// Every column with a header keeps its cells when rows go into an existing
+// database: the title is the column with its name, and no two columns share a
+// property.
+func TestCSVImportIntoDatabaseKeepsEveryNamedColumn(t *testing.T) {
+	for _, c := range []struct{ name, input, want string }{
+		{"title after an ID", "ID,Name,Age\n7,Ann,30\n", "Ann ID=7 Age=30"},
+		{"title in the last column", "Age,City,name\n30,Paris,Ann\n", "Ann Age=30 City=Paris"},
+		{"no column has the title's name", "Person,Title,Age\nAnn,Editor,30\n", "Ann Title=Editor Age=30"},
+		{"title twice", "Name,Name\nAnn,Smith\n", "Ann Name=Smith"},
+		{"repeated column", "Name,Tag,Tag\nAnn,red,blue\n", "Ann Tag=red Tag=blue"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			store := openPeople(t)
+			// The second import finds the columns that the first one added.
+			for range 2 {
+				if _, err := database.ImportCSVIntoStore(store, strings.NewReader(c.input)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := peopleLines(store); !slices.Equal(got, []string{c.want, c.want}) {
+				t.Fatalf("records = %q, want twice %q", got, c.want)
+			}
+		})
+	}
+}
+
+// A renamed column keeps its key, which can be the name of another column. The
+// column with the name comes first.
+func TestCSVImportIntoDatabasePrefersNamesToKeys(t *testing.T) {
+	store := openPeople(t)
+	if err := store.AddProperty(database.Property{ID: "prop_label", Key: "tag", Name: "Label", Type: database.PropText}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ImportCSVIntoStore(store, strings.NewReader("Name,Tag,Label\nAnn,red,big\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := peopleLines(store), []string{"Ann Label=big Tag=red"}; !slices.Equal(got, want) {
+		t.Fatalf("records = %q, want %q", got, want)
+	}
+}
+
+// peopleLines writes each record of store as its title and its other values.
+func peopleLines(store *database.Store) []string {
+	var lines []string
+	for _, rec := range store.Records() {
+		line := rec.Title
+		for _, p := range store.Database().Properties {
+			if p.Type != database.PropTitle {
+				line += " " + p.Name + "=" + database.FormatValue(p, rec.ValueFor(p))
+			}
+		}
+		lines = append(lines, line)
+	}
+	slices.Sort(lines)
+	return lines
 }
