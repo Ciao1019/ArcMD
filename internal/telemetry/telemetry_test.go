@@ -929,6 +929,45 @@ func TestRunningRecorderNoticesOptOutElsewhere(t *testing.T) {
 	}
 }
 
+// The desktop uploads in the background, so its own switch can be turned off
+// between two reports. The remaining ones must not be sent.
+func TestTurningOffStopsUploadUnderWay(t *testing.T) {
+	clearTestEnv(t)
+	now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	var rec *Recorder
+	var posts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts++
+		rec.SetEnabled(false)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	rec = Open(Options{
+		ConfigDir:    t.TempDir(),
+		AppVersion:   "1.0.4",
+		Enabled:      true,
+		BaseURL:      srv.URL,
+		AllowInTests: true,
+		NowFn:        func() time.Time { return now },
+	})
+	for range 3 {
+		rec.RecordLaunch("gui")
+		if err := rec.Save(); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(24 * time.Hour)
+	}
+	if err := rec.FlushUsage(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if posts != 1 {
+		t.Fatalf("sent %d reports, want only the one under way when statistics were turned off", posts)
+	}
+	if _, err := os.Stat(rec.usagePath); !os.IsNotExist(err) {
+		t.Fatalf("telemetry.json came back, stat err=%v", err)
+	}
+}
+
 // Reports saved earlier stay on disk but are not sent when the switch is off
 // or cannot be read.
 func TestFlushSendsNothingSavedWhenNotAllowed(t *testing.T) {

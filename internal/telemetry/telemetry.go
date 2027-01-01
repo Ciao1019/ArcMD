@@ -349,10 +349,10 @@ func (r *Recorder) InstallAgeBucket() string {
 	return InstallAgeOld
 }
 
-// stillAllowed reports whether the user's switch is still on, as far as the
-// recorder was given a way to read it again.
-func (r *Recorder) stillAllowed() bool {
-	return r.allowed == nil || r.allowed()
+// stillAllowedLocked reports whether the user's switch is still on, both in
+// this process and, where the recorder can read it again, as saved by others.
+func (r *Recorder) stillAllowedLocked() bool {
+	return r.enabled && (r.allowed == nil || r.allowed())
 }
 
 // Save merges pending in-memory deltas with on-disk telemetry.json under a
@@ -373,7 +373,7 @@ func (r *Recorder) Save() error {
 	// under this lock afterwards, so a file written here while the switch
 	// still reads "on" is deleted too.
 	marks := r.readMarksUnlocked()
-	if r.isStoppedLocked(&marks) || !r.stillAllowed() {
+	if r.isStoppedLocked(&marks) || !r.stillAllowedLocked() {
 		r.delta = pendingDelta{}
 		return nil
 	}
@@ -707,7 +707,11 @@ func (r *Recorder) FlushUsage(ctx context.Context, forceToday bool) error {
 
 	endpoint := baseURL + "/api/v1/usage"
 	for _, item := range toSend {
-		if !r.stillAllowed() {
+		// The switch may have been turned off during the previous upload.
+		r.mu.Lock()
+		allowed := r.stillAllowedLocked()
+		r.mu.Unlock()
+		if !allowed {
 			return nil
 		}
 		outcome, sendErr := r.postJSON(ctx, endpoint, item.body)
