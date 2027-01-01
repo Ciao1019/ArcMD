@@ -16,6 +16,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	s "github.com/egoist/mygo/style"
@@ -51,6 +52,8 @@ type versionsState struct {
 	renamingFile   string
 	renameLabel    string
 	renameFocused  bool
+	listScroll     uistate.ScrollPosition
+	diffScroll     uistate.ScrollPosition
 }
 
 // recordVersion takes a version of the document as just written; before
@@ -153,6 +156,7 @@ func (a *App) selectVersion(i int) {
 		return
 	}
 	v.shown, v.doc, v.boardScene, v.dbText, v.diff, v.err = ver.File, nil, nil, "", nil, nil
+	v.diffScroll = uistate.ScrollPosition{}
 	text, err := history.Read(a.historyRoot(v.for_.space), v.for_.rel, ver)
 	if err != nil {
 		v.err = err
@@ -481,7 +485,7 @@ func (a *App) versionContents(t *ui.Theme) {
 					filterBtn("filter-all", "全部", !v.milestonesOnly, func() { a.toggleMilestonesFilter(false) })
 					filterBtn("filter-milestones", "里程碑", v.milestonesOnly, func() { a.toggleMilestonesFilter(true) })
 				})
-				ui.ScrollView().Key("version-list").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+				ui.ScrollView().Key("version-list").TrackScroll(v.listScroll.Track()).Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 					now := time.Now()
 					shownCount := 0
 					for i, ver := range v.versions {
@@ -492,8 +496,9 @@ func (a *App) versionContents(t *ui.Theme) {
 						if v.renamingFile == ver.File {
 							ui.Row().Key("version-rename-row:" + ver.File).Style(s.Padding(4, 6)).Children(func() {
 								in := uimenu.InlineInput(&v.renameLabel, func() { a.renameMilestone(ver.File) }, func() { v.renamingFile = "" }, nil)
-								in.Placeholder(i18n.T("里程碑名称（如：定稿 v1）")).AutoFocus().Key("milestone-name").
+								in.Placeholder(i18n.T("里程碑名称（如：定稿 v1）")).Key("milestone-name").
 									Label(i18n.T("命名里程碑…")).Style(s.Background(field(t)), s.Grow(1), s.MinWidth(0), s.Padding(4, 8))
+								a.opensOn(in.Element)
 							})
 							continue
 						}
@@ -569,7 +574,7 @@ func (a *App) versionContents(t *ui.Theme) {
 					ui.Textf(i18n.T("与当前内容相比：恢复后增加 %d 行、删除 %d 行"), v.added, v.gone).Style(s.FontSize(12), s.TextColor(t.TextMuted))
 				}
 				pg := pageStyle(a.paperDark)
-				ui.ScrollView().Key("version-diff:"+v.shown).Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+				ui.ScrollView().Key("version-diff:"+v.shown).TrackScroll(v.diffScroll.Track()).Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 					ui.Column().Style(s.Gap(1)).Children(func() {
 						for i, l := range v.diff {
 							if l.Op == history.Same && !nearChange(v.diff, i) {

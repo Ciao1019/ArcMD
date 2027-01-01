@@ -578,7 +578,7 @@ func (d *document) replaceKnown(text string) error {
 // generic pure-white / pure-black surface, keeping buttons, inputs, and
 // scrollbars tinted to the active Space's palette, over the dimmed window
 // (styleModalBackdrop). Clicking outside it or pressing Escape sets
-// *open to false.
+// *open to false. fn runs as dialogView has it.
 func (a *App) spaceModal(key string, open *bool, fn func(mt *ui.Theme), customize ...func(ui.Element)) {
 	a.spaceModalWithDismiss(key, open, func() { *open = false }, fn, customize...)
 }
@@ -588,22 +588,18 @@ func (a *App) spaceModalWithDismiss(key string, open *bool, dismiss func(), fn f
 	if !*open {
 		return
 	}
-	look := a.look
-	base := c.Theme()
-	mt := spaceModalTheme(base, look)
-	shadow := a.settingsColors(base, look).shadow
-
 	size := c.Size()
-	radius := a.uiRadius(16)
 	a.dialog(key, open, dismiss, func(backdrop, panel ui.Element) {
-		styleModalBackdrop(backdrop, base, look)
-		panel.Style(s.Padding(20)).Style(s.Gap(12)).Style(s.Radius(radius)).
+		var (
+			look   spaceLook
+			mt     *ui.Theme
+			radius float32
+		)
+		panel.Style(s.Padding(20)).Style(s.Gap(12)).
 			Style(s.MaxWidth(func() float32 { return size.Get().Width - 40 }), s.MaxHeight(func() float32 { return size.Get().Height - 40 })).
 			Style(s.Background(s.Transparent)).
 			Material(uiglass.Blur{Radius: 22}).
 			Style(s.BorderWidth(1)).
-			Style(ui.BorderGradient(pluginCardRimGradient(mt))).
-			Style(s.Shadow(s.BoxShadow{X: 0, Y: 24, Blur: 64, Spread: -12, Color: shadow})).
 			Draw(func(pt *ui.Painter, r ui.Rect) {
 				paintSpaceModal(pt, r, radius, mt, look)
 			}).
@@ -611,8 +607,17 @@ func (a *App) spaceModalWithDismiss(key string, open *bool, dismiss func(), fn f
 		for _, stylePanel := range customize {
 			stylePanel(panel)
 		}
-		ui.Themed(mt).Style(s.Background(s.Transparent)).Children(func() {
-			fn(mt)
+		dialogView(a, a.currentShade, func() {
+			base := c.Theme()
+			look, radius = a.look, a.uiRadius(16)
+			mt = spaceModalTheme(base, look)
+			styleModalBackdrop(backdrop, base, look)
+			panel.Style(s.Radius(radius), ui.BorderGradient(pluginCardRimGradient(mt)),
+				s.Shadow(s.BoxShadow{X: 0, Y: 24, Blur: 64, Spread: -12, Color: a.settingsColors(base, look).shadow})).
+				Repaint()
+			ui.Themed(mt).Style(s.Background(s.Transparent)).Children(func() {
+				fn(mt)
+			})
 		})
 	})
 }

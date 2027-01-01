@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"image/draw"
 	"os"
 	"path/filepath"
@@ -13,8 +14,10 @@ import (
 
 	"github.com/Ciao1019/ArcMD/internal/acp"
 	"github.com/Ciao1019/ArcMD/internal/agent"
+	"github.com/Ciao1019/ArcMD/internal/cards"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/editor"
+	"github.com/Ciao1019/ArcMD/internal/history"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -162,6 +165,25 @@ func hoverFolder(t *testing.T, tt *ui.Tester) {
 	settle(tt)
 }
 
+// openEarlierVersion shows the history of a document that was changed once.
+func openEarlierVersion(t *testing.T, a *App, tt *ui.Tester) {
+	t.Helper()
+	a.open("Plans/one.md")
+	settle(tt)
+	if err := history.Record(a.historyRoot(a.doc.space), a.doc.rel, "# One\n\nBefore.\n", time.Now().Add(-time.Hour), true); err != nil {
+		t.Fatal(err)
+	}
+	a.openVersions()
+}
+
+// openCenterRecord shows a record of the database Tasks over the page.
+func openCenterRecord(a *App, tt *ui.Tester) {
+	a.open("Tasks.db.md")
+	settle(tt)
+	store := a.doc.dbView.Store
+	a.openRecordPeek(a.doc, store, a.doc.space, store.Records()[0], dbview.OpenCenterPeek)
+}
+
 // A colorScene is something the main window shows. One that is a menu of the
 // moment keeps the colors it was opened in, and one that shows the look of a
 // space yet to be made follows the desktop.
@@ -301,6 +323,55 @@ var colorScenes = []colorScene{
 	}},
 	{name: "folder preview", open: func(t *testing.T, a *App, tt *ui.Tester) { a.open("Plans/one.md"); settle(tt); hoverFolder(t, tt) },
 		last: func(tt *ui.Tester) { tt.Type("x"); tt.Frame() }}, // the caret starts to blink anew
+	// Dialogs turn while they are open, the caret of a field with them.
+	{name: "command palette", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openPalette() },
+		last: func(tt *ui.Tester) { tt.Type("x"); tt.Frame() }},
+	{name: "versions", open: openEarlierVersion},
+	{name: "replace", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		a.openReplaceAll()
+		settle(tt)
+		tt.Type("Secon")
+	}, last: func(tt *ui.Tester) { tt.Type("d"); tt.Frame() }},
+	{name: "card to delete", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		sp := a.state.ActiveSpace()
+		writeSamplePNG(t, filepath.Join(sp.Root, cards.DirName, "assets", "only.png"), color.RGBA{10, 120, 80, 255})
+		card, _, err := cards.Save(sp.Root, cards.Card{Title: "Card", SpaceID: sp.ID, Body: "![](assets/only.png)"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.refreshCards()
+		a.requestDeleteCard(card)
+		settle(tt)
+		asset := a.cardDeleteModal.assets[0]
+		if err := tt.Click(asset.rel); err != nil { // its box stays checked
+			t.Fatal(err)
+		}
+		if !a.cardDeleteModal.assets[0].selected {
+			t.Fatal("the picture is not to be deleted with its card")
+		}
+	}},
+	{name: "custom toolbar", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openCustomToolbar() }},
+	{name: "new", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openNewModal("") },
+		last: func(tt *ui.Tester) { tt.Type("x"); tt.Frame() }},
+	{name: "record", open: func(t *testing.T, a *App, tt *ui.Tester) { openCenterRecord(a, tt) }},
+	{name: "source of an answer", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		a.open("Plans/one.md")
+		settle(tt)
+		ask(a, tt)
+		tt.MoveTo(center(t, tt, "来源：One"))
+		settle(tt)
+		if !a.qaSession(a.state.ActiveSpace().ID).preview.open {
+			t.Fatal("no preview of the source")
+		}
+		a.modelChanged() // places it by its height, known once it was shown
+	}},
+	{name: "split divider", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		a.open("Plans/one.md")
+		a.openSplit(a.state.ActiveSpace(), "Plans/two.md", false, false)
+		settle(tt)
+		tt.MoveTo(center(t, tt, "调整分屏 1 大小"))
+	}},
+	{name: "tour", open: func(t *testing.T, a *App, tt *ui.Tester) { tt.SetReduceMotion(true); a.startTour() }}, // its picture moves
 	{name: "text field's menu", menu: true, open: func(t *testing.T, a *App, tt *ui.Tester) {
 		a.openPalette()
 		settle(tt)
@@ -488,6 +559,7 @@ func TestPhoneTakesNewColors(t *testing.T) {
 	}{
 		{"home", nil},
 		{"document", []string{"从这里开始"}},
+		{"database in a page", []string{"Shown"}},
 		{"recent", []string{"继续写作"}},
 		{"spaces", []string{"资料库"}},
 		{"cards", []string{"资料库", "卡片"}},
@@ -498,6 +570,11 @@ func TestPhoneTakesNewColors(t *testing.T) {
 		first.Close()
 		theme := followsDesktop
 		a.state.ActiveSpace().Theme = &theme
+		_, rel := seedAppDatabase(t, a, "Tasks")
+		if err := vault.Write(root(a), "Shown.md", "# Shown\n\n"+editor.FormatDatabaseEmbed(editor.DatabaseEmbedSpec{Target: rel, Height: 320}, "")+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		a.refreshTree()
 		tt := ui.NewTesterWith(a.phoneView, 393, 826, ui.TesterOptions{Dark: dark})
 		tt.SetLocale("zh-Hans")
 		settle(tt)
@@ -581,6 +658,21 @@ func TestTypingGoesOnInNewColors(t *testing.T) {
 			a.toggleSource()
 		}, func(a *App) string { return a.doc.sourceEffectiveText() }},
 		{"folder preview", func(t *testing.T, a *App, tt *ui.Tester) { hoverFolder(t, tt) }, func(a *App) string { return a.preview.query }},
+		{"command palette", func(t *testing.T, a *App, tt *ui.Tester) { a.openPalette() }, func(a *App) string { return a.palette.query }},
+		{"name of a version", func(t *testing.T, a *App, tt *ui.Tester) {
+			openEarlierVersion(t, a, tt)
+			settle(tt)
+			if err := tt.Click("命名里程碑…"); err != nil {
+				t.Fatal(err)
+			}
+		}, func(a *App) string { return a.versions.renameLabel }},
+		{"new", func(t *testing.T, a *App, tt *ui.Tester) { a.openNewModal("") }, func(a *App) string { return a.newModal.query }},
+		{"replace", func(t *testing.T, a *App, tt *ui.Tester) { a.openReplaceAll() }, func(a *App) string { return a.replace.find }},
+		{"replacement", func(t *testing.T, a *App, tt *ui.Tester) { a.openReplaceAll(); focus("替换为")(t, a, tt) }, func(a *App) string { return a.replace.with }},
+		{"record", func(t *testing.T, a *App, tt *ui.Tester) {
+			openCenterRecord(a, tt)
+			focus("文档")(t, a, tt)
+		}, func(a *App) string { return editor.ExportMarkdown(a.dbPeek.doc.ed.Doc) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := colorsMain(t, followsDesktop, false)
@@ -714,6 +806,115 @@ func TestSettingsStayInNewColors(t *testing.T) {
 	settle(tt)
 	if a.settingsOpen {
 		t.Fatal("Esc does not close the settings")
+	}
+}
+
+// A dialog takes the keyboard as it opens, not again as it turns dark.
+func TestDialogKeepsTheKeyboardInNewColors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		open func(a *App)
+		at   string
+	}{
+		{"replace", func(a *App) { a.openReplaceAll() }, "取消"},
+		{"tour", func(a *App) { a.startTour() }, "跳过教程"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := colorsMain(t, followsDesktop, false)
+			tc.open(a)
+			settle(tt)
+			if tt.Focused(tc.at) {
+				t.Fatalf("opens on %q", tc.at)
+			}
+			if err := tt.Focus(tc.at); err != nil {
+				t.Fatal(err)
+			}
+			tt.SetDark(true)
+			settle(tt)
+			settle(tt)
+			if !tt.Focused(tc.at) {
+				t.Errorf("%q lost the keyboard", tc.at)
+			}
+		})
+	}
+}
+
+// The lists of dialogs stay where the wheel left them when the desktop
+// turns dark.
+func TestDialogListsStayInNewColors(t *testing.T) {
+	var lines string
+	for i := range 40 {
+		lines += fmt.Sprintf("line %02d\n\n", i)
+	}
+	for _, tc := range []struct {
+		name string
+		open func(t *testing.T, a *App, tt *ui.Tester)
+		row  string
+	}{
+		{"command palette", func(t *testing.T, a *App, tt *ui.Tester) { a.openPalette() }, "打开文件…"},
+		{"replace", func(t *testing.T, a *App, tt *ui.Tester) { a.openReplaceAll(); settle(tt); tt.Type("word") }, "打开 note01"},
+		{"versions", func(t *testing.T, a *App, tt *ui.Tester) { a.open("Notes/note05.md"); settle(tt); a.openVersions() }, "Milestone"},
+		{"new", func(t *testing.T, a *App, tt *ui.Tester) { a.openNewModal("") }, "新建白板"},
+		{"custom toolbar", func(t *testing.T, a *App, tt *ui.Tester) {
+			a.openCustomToolbar()
+			settle(tt)
+			if err := tt.Click("插入"); err != nil {
+				t.Fatal(err)
+			}
+		}, "代码块"},
+		{"statistics", func(t *testing.T, a *App, tt *ui.Tester) {
+			a.openTelemetryPreview()
+			a.telemetry.previewJSON = lines
+			a.modelChanged()
+		}, lines},
+		{"update", func(t *testing.T, a *App, tt *ui.Tester) {
+			a.updates.release, a.updates.window, a.updates.phase = &fakeRelease{version: "9.0.0", notes: lines}, true, phaseFound
+			a.modelChanged()
+		}, "line 02"},
+		{"card", func(t *testing.T, a *App, tt *ui.Tester) { tt.Resize(700, 420); a.openNewCardModal() }, "卡片标题（留空自动取正文首句）"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := colorsMain(t, followsDesktop, false)
+			sp := a.state.ActiveSpace()
+			for i := range 30 {
+				if err := vault.Write(sp.Root, fmt.Sprintf("Notes/note%02d.md", i), "# Note\n\nA word.\n"); err != nil {
+					t.Fatal(err)
+				}
+				at := time.Now().Add(-time.Duration(i+1) * time.Hour)
+				if err := history.Record(a.historyRoot(sp), "Notes/note05.md", fmt.Sprintf("# Note\n\nversion %02d\n", i), at, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.refreshTree()
+			a.refreshSearch()
+			versions, err := history.List(a.historyRoot(sp), "Notes/note05.md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := history.SetLabel(a.historyRoot(sp), "Notes/note05.md", versions[3].File, "Milestone"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Resize(1360, 420) // none of the lists fits
+			settle(tt)
+			tc.open(t, a, tt)
+			settle(tt)
+			top, ok := tt.Find(tc.row)
+			if !ok {
+				t.Fatalf("no %q in %q", tc.row, tt.Texts())
+			}
+			tt.Scroll(ui.Point{X: top.X + 10, Y: top.Y + 10}, 0, 60)
+			settle(tt)
+			before, _ := tt.Find(tc.row)
+			if before.Y >= top.Y {
+				t.Fatalf("the wheel took the list from %v to %v", top, before)
+			}
+			tt.SetDark(true)
+			settle(tt)
+			settle(tt)
+			if after, _ := tt.Find(tc.row); after != before {
+				t.Errorf("the list moved from %v to %v", before, after)
+			}
+		})
 	}
 }
 

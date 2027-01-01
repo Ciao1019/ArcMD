@@ -93,9 +93,11 @@ ARCMD_AI_KEY=sk-xxx go run ./cmd/arcmd ask -space 工作 "为什么延期？"   
   - 能用 `style.Palette.*` 或 `theme.go` 里名字以 `Tone` 结尾的颜色（`glassTone`、`hoverTone`、`separatorTone`、`fieldTone` 等）就用它们，它们在每次绘制时才取浅色或深色。这些颜色由 `style.LightDark` 生成，整个程序的数量有限，只能写成包级变量，不要在函数里新建。
   - 跟随空间强调色的填充用 `style.Background(a.accentNow)`；其他要现算的颜色放进 `style.Dynamic`，先调用 `a.watchModel()`，再读 `a.look` 或 `a.chromeTheme`。
   - 一块界面里要现算的颜色很多时，用 `modelView(a, a.currentShade, …)` 在颜色变化后重建这一块；内容卡片里的界面改用 `a.paperShade`，切换空间时它从一开始就是目标空间的颜色。重建后，用 `a.textInput` / `a.textArea` 创建的文字框会接着原来的光标位置输入，其他状态要自己保留：滚动位置用 `TrackScroll` 记住，列表展开与否存进 `App` 的状态。
+  - 用 `a.spaceModal` 的弹窗在颜色变化后会重建内容。打开时要获得键盘的控件用 `a.opensOn`，不要直接用 `AutoFocus`，否则变色时键盘会被抢走；滚动位置等状态放在内容函数外面。
   - `c.Theme()` 只在视图函数里有效。在绑定、事件回调、菜单内容和 `Draw` 里，它返回整个窗口的主题，而不是外层 `ui.Themed` 的主题：绘制时用 `p.Theme()`，其他地方先在视图函数里取好。
   - 文档可能显示在单独的窗口里，明暗与主窗口不同，所以按文档取明暗用 `a.paperDarkForDoc(d)`，不要用 `a.paperDark`。
   - `running_colors_test.go` 比较「运行中换颜色」和「启动时就是这种颜色」的画面，新增的界面要加进它的场景。
+- **窗口大小也会变**：在视图函数里读一次 `c.Size()`，之后不会更新。把读取写进传给 `style.Width` 等属性的函数里，事件回调和 `Draw` 里用到时再读。
 - **稳定身份**：列表、循环中创建的控件用稳定的数据键（`ui.For` 的 key 或元素的 `.Key(id)`），否则焦点/动画/滚动会串。
 - **线程**：View 和回调都在主线程。阻塞操作（`mygo.Dialog.*`、网络、大量 IO）放到 goroutine，结果用 `win.Update(func(){...})` 回到主线程。小文件的读写（打开/保存单个文档）可以在主线程。
 - **时间**：需要"过一会儿再做"时用 `c.After(d, fn)` 在窗口线程执行回调（见 autosave），不要起 ticker；测试用 `Tester.Advance` 推进时钟，**测试绝不 sleep**。

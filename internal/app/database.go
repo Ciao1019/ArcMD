@@ -1586,20 +1586,22 @@ func (a *App) databasePeekModal() {
 	}
 	a.syncPeekBodyEdits()
 
-	dt := a.documentTheme(a.paperDarkForDoc(d))
 	modalSpring := ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.04}}
 	a.dialog("db-center-peek", &a.dbPeek.open, a.leaveRecordPeek, func(backdrop, panel ui.Element) {
-		styleModalBackdrop(backdrop, c.Theme(), a.look)
 		backdrop.Style(style.Padding(28, 32))
 		panel.Style(style.Width(760)).Style(style.MaxWidth(style.Percent(90)), style.Height(style.Percent(86))).Style(style.MinHeight(360)).
-			Style(style.Background(dt.Background)).Style(style.Radius(14)).
-			Style(style.BorderWidth(1), style.BorderColor(dt.Border)).
+			Style(style.Radius(14)).
+			Style(style.BorderWidth(1)).
 			Style(style.Shadow(style.BoxShadow{X: 0, Y: 20, Blur: 56, Spread: -6, Color: black.Alpha(0.28)})).Style(style.Overflow(style.Clip))
 		if !a.reduceMotion {
 			backdrop.Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0))))
 			panel.Style(style.Of(ui.Animate(&ui.Transition{Animation: modalSpring, ExitDuration: 130 * time.Millisecond, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Y(12), style.Scale(0.96), style.Opacity(0.85)), style.Exit(style.Y(10), style.Scale(0.97), style.Opacity(0))))
 		}
-		panel.Children(func() {
+		type colors struct{ window, paper bool }
+		dialogView(a, func() colors { return colors{a.look.Dark, a.paperDarkForDoc(d)} }, func() {
+			dt := a.documentTheme(a.paperDarkForDoc(d))
+			styleModalBackdrop(backdrop, c.Theme(), a.look)
+			panel.Style(style.Background(dt.Background), style.BorderColor(dt.Border))
 			ui.Themed(dt).Key("db-center-peek-theme").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Background(style.Transparent)).Children(func() {
 				type centerPeekKey struct {
 					dbDoc    *document
@@ -1766,7 +1768,8 @@ func (a *App) databasePeekContent(dbDoc *document, width float32) {
 				in.Style(style.Width(style.Percent(100)), style.MinHeight(32), style.Padding(4, 8), style.Radius(6),
 					style.FontSize(18), style.FontWeight(700),
 					style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Accent), style.TextColor(style.Palette.Text)).
-					AutoFocus().Label(tp.Name)
+					Label(tp.Name)
+				a.opensOn(in.Element)
 				return
 			}
 			displayTitle := strings.TrimSpace(cur.Title)

@@ -373,22 +373,26 @@ func (a *App) newModalView() {
 	width := min(float32(520), max(float32(340), min(winW-48, winW*0.48)))
 	topPad := min(winH*0.29, max(float32(48), (winH-324)*0.46))
 	topPad = min(topPad, max(float32(36), winH-348))
-	pal := quickModalColors(a.paperDark)
-	dt := a.withUIFont(documentTheme(a.paperDark), "system-ui")
+	var pal quickModalPalette
+	scrolled := ui.NewScrollState()
 	const radius float32 = 22
 
 	a.dialog("new-modal", &m.open, func() { m.open = false }, func(backdrop, panel ui.Element) {
-		styleModalBackdrop(backdrop, c.Theme(), a.look)
 		backdrop.Style(s.Align(s.Center)).Style(s.Justify(s.Start)).
 			Style(s.Padding(topPad, 24, 24, 24))
 		panel.Style(s.Width(width)).Style(s.Background(s.Transparent)).Style(s.Radius(radius)).
 			Material(uiglass.Blur{Radius: 28}).
-			Style(s.BorderWidth(1)).Style(ui.BorderGradient(quickModalRimGradient(pal))).
-			Style(s.Shadow(s.BoxShadow{X: 0, Y: 22, Blur: 48, Spread: -10, Color: pal.shadow})).
+			Style(s.BorderWidth(1)).
 			Draw(func(pt *ui.Painter, r ui.Rect) {
 				paintQuickModalGlass(pt, r, radius, pal)
 			}).Style(s.Overflow(s.Clip))
-		panel.Children(func() {
+		dialogView(a, a.currentShade, func() {
+			pal = quickModalColors(a.paperDark)
+			dt := a.withUIFont(documentTheme(a.paperDark), "system-ui")
+			styleModalBackdrop(backdrop, c.Theme(), a.look)
+			panel.Style(ui.BorderGradient(quickModalRimGradient(pal)),
+				s.Shadow(s.BoxShadow{X: 0, Y: 22, Blur: 48, Spread: -10, Color: pal.shadow})).
+				Repaint()
 			ui.Themed(dt).Key("new-modal-theme").Style(s.Width(width), s.Background(s.Transparent)).Children(func() {
 				results := func() []newModalItem { return a.newModalItems(m.dir, m.query) }
 				ui.Shortcut(0, ui.KeyDown, func() {
@@ -416,7 +420,8 @@ func (a *App) newModalView() {
 					ui.Row().Key("new-modal-head").Style(s.Height(50), s.Padding(0, 12, 0, 18), s.Gap(12), s.Align(s.Center)).Children(func() {
 						ui.Icon(iconSearch).Style(s.FontSize(16), s.TextColor(pal.muted))
 						in := a.textInput(&m.query).Placeholder(i18n.T("输入名称，或选择要新建的类型…"))
-						in.AutoFocus().Label(i18n.T("新建")).Style(s.FontSize(15), s.FontWeight(500), s.TextColor(pal.text), s.Background(s.Transparent), s.BorderWidth(0), s.Padding(5, 0), s.Grow(1), s.MinWidth(0))
+						a.opensOn(in.Element)
+						in.Label(i18n.T("新建")).Style(s.FontSize(15), s.FontWeight(500), s.TextColor(pal.text), s.Background(s.Transparent), s.BorderWidth(0), s.Padding(5, 0), s.Grow(1), s.MinWidth(0))
 						in.OnSubmit(func() {
 							if items := results(); len(items) > 0 {
 								execItem(items[min(m.index, len(items)-1)])
@@ -447,13 +452,14 @@ func (a *App) newModalView() {
 						items := results()
 						if m.query != m.lastQuery {
 							m.lastQuery, m.index, m.reveal = m.query, 0, true
+							scrolled = ui.NewScrollState()
 						}
 						m.index = max(0, min(m.index, len(items)-1))
 						// 2. Results list (padding 8px 10px, gap 3px, 42px rows, radius 11px, soft translucent active pill).
 						var newModalScroll ui.Element
 						ui.Column().Key("new-modal-list-wrap").Style(s.MaxHeight(min(float32(340), max(120, winH-topPad-140))), s.MinHeight(0)).Children(func() {
 							newModalScroll = ui.ScrollView().Key("new-modal-list").Style(s.Grow(1), s.MinHeight(0), s.Padding(8, max(float32(10), uiscroll.Gutter+2), 8, 10))
-							uiscroll.Attach(newModalScroll, uiscroll.Options{Vertical: true})
+							uiscroll.Attach(newModalScroll, uiscroll.Options{Vertical: true, Track: scrolled})
 						})
 						newModalScroll.Children(func() {
 							ui.Column().Style(s.Gap(3)).Children(func() {

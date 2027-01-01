@@ -579,6 +579,7 @@ func (a *App) updateWindowView() {
 		return
 	}
 	open := u.window
+	scrolled := ui.NewScrollState()
 	a.spaceModalWithDismiss("updater", &open, func() { a.closeUpdateWindow() }, func(t *ui.Theme) {
 		ui.DynamicOn(func() updatePhase { a.watchModel(); return u.phase }, func(updatePhase) {
 			ui.Column().Key("updater-body").Style(style.Width(270), style.Align(style.Center), style.Padding(20, 0, 26, 0)).Children(func() {
@@ -628,7 +629,7 @@ func (a *App) updateWindowView() {
 				case phaseFound:
 					lines := update.Lines(u.release.Notes())
 					if len(lines) > 0 {
-						releaseNotes(lines)
+						releaseNotes(lines, scrolled)
 					} else {
 						status(i18n.T("有新版本可用"))
 					}
@@ -704,8 +705,8 @@ func laterButton(label string, action func()) {
 }
 
 // releaseNotes are the new version's notes, 230 × 150 on a faint fill.
-func releaseNotes(lines []string) {
-	ui.ScrollView().Key("release-notes").Style(style.Margin(18, 0, 0, 0), style.Radius(8), style.Background(style.Palette.Text.Alpha(0.05)), style.Padding(10), style.Gap(2)).Style(style.Width(230), style.Height(150)).
+func releaseNotes(lines []string, scrolled *ui.ScrollState) {
+	ui.ScrollView().Key("release-notes").TrackScroll(scrolled).Style(style.Margin(18, 0, 0, 0), style.Radius(8), style.Background(style.Palette.Text.Alpha(0.05)), style.Padding(10), style.Gap(2)).Style(style.Width(230), style.Height(150)).
 		Children(func() {
 			for i, l := range lines {
 				if l == "" {

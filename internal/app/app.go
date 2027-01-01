@@ -317,6 +317,7 @@ type App struct {
 	settingsSpaceOffline map[string]bool
 	shortcutQuery        string
 	typing               typedText // has the keyboard, or had it last
+	remade               bool      // the dialog being built was open before
 	moreMenuOpen         bool
 	codeMaxHBuf          string
 	imageMaxHBuf         string

@@ -717,45 +717,44 @@ func (a *App) settingsTelemetry(pal settingsLook) {
 }
 
 func (a *App) telemetryPreviewView() {
-	modelView(a, a.currentShade, func() {
-		a.spaceModal("telemetry-preview", &a.telemetry.previewOpen, func(mt *ui.Theme) {
-			ui.Column().Style(style.Width(540), style.Gap(12)).Children(func() {
-				ui.Text(i18n.T("待上报的匿名统计数据")).Style(style.FontSize(16), style.FontWeight(650), style.TextColor(mt.Text))
-				ui.Text(i18n.T("以下为 ArcMD 下一次发送的完整明文 JSON，不含任何文档内容、文件名或个人身份信息。")).
-					Style(style.FontSize(12), style.LineHeight(1.5), style.TextColor(mt.TextMuted))
+	scrolled := ui.NewScrollState()
+	a.spaceModal("telemetry-preview", &a.telemetry.previewOpen, func(mt *ui.Theme) {
+		ui.Column().Style(style.Width(540), style.Gap(12)).Children(func() {
+			ui.Text(i18n.T("待上报的匿名统计数据")).Style(style.FontSize(16), style.FontWeight(650), style.TextColor(mt.Text))
+			ui.Text(i18n.T("以下为 ArcMD 下一次发送的完整明文 JSON，不含任何文档内容、文件名或个人身份信息。")).
+				Style(style.FontSize(12), style.LineHeight(1.5), style.TextColor(mt.TextMuted))
 
-				ui.Box().Key("telemetry-json-well").Style(
-					style.Height(300),
-					style.Radius(10),
-					style.Background(mt.Surface.Alpha(0.75)),
-					style.BorderWidth(1),
-					style.BorderColor(mt.Border.Alpha(0.7)),
-					style.Overflow(style.Clip),
+			ui.Box().Key("telemetry-json-well").Style(
+				style.Height(300),
+				style.Radius(10),
+				style.Background(mt.Surface.Alpha(0.75)),
+				style.BorderWidth(1),
+				style.BorderColor(mt.Border.Alpha(0.7)),
+				style.Overflow(style.Clip),
+			).Children(func() {
+				ui.ScrollView().Key("telemetry-json-scroll").TrackScroll(scrolled).Style(
+					style.Width(style.Fill),
+					style.Height(style.Fill),
+					style.Padding(12, 14),
 				).Children(func() {
-					ui.ScrollView().Key("telemetry-json-scroll").Style(
-						style.Width(style.Fill),
-						style.Height(style.Fill),
-						style.Padding(12, 14),
-					).Children(func() {
-						ui.Text(a.telemetry.previewJSON).Style(
-							style.Font("monospace"),
-							style.FontSize(11.5),
-							style.LineHeight(1.55),
-							style.TextColor(mt.Text),
-						)
-					})
+					ui.Text(a.telemetry.previewJSON).Style(
+						style.Font("monospace"),
+						style.FontSize(11.5),
+						style.LineHeight(1.55),
+						style.TextColor(mt.Text),
+					)
 				})
+			})
 
-				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-					ui.Spacer()
-					a.button("telemetry-copy", i18n.T("复制 JSON"), sbtnSecondary, false).OnClick(func() {
-						mygo.Clipboard.WriteText(a.telemetry.previewJSON)
-						a.notify("已复制统计 JSON。")
-					})
-					a.button("telemetry-close", i18n.T("关闭"), sbtnPrimary, false).OnClick(func() {
-						a.telemetry.previewOpen = false
-						a.modelChanged()
-					})
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Spacer()
+				a.button("telemetry-copy", i18n.T("复制 JSON"), sbtnSecondary, false).OnClick(func() {
+					mygo.Clipboard.WriteText(a.telemetry.previewJSON)
+					a.notify("已复制统计 JSON。")
+				})
+				a.button("telemetry-close", i18n.T("关闭"), sbtnPrimary, false).OnClick(func() {
+					a.telemetry.previewOpen = false
+					a.modelChanged()
 				})
 			})
 		})

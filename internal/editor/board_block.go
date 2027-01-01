@@ -1183,9 +1183,9 @@ func (e *Editor) boardModalView(o Options) {
 	}
 	t := o.Theme
 
-	winW, winH := c.Size().Get().Width, c.Size().Get().Height
-	w := min(float32(1240), max(320, winW-48))
-	h := min(float32(840), max(280, winH-48))
+	size := c.Size()
+	w := func() float32 { return min(float32(1240), max(320, size.Get().Width-48)) }
+	h := func() float32 { return min(float32(840), max(280, size.Get().Height-48)) }
 
 	themedOverlay(func() {
 		backdrop := ui.Box().Key("board-modal-bg").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(e.page.Scrim), style.Align(style.Center), style.Justify(style.Center)).Modal()

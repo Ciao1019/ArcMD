@@ -1051,11 +1051,15 @@ func (e *Editor) mermaidPreview() {
 		return
 	}
 
-	w, h := c.Size().Get().Width, c.Size().Get().Height
-	w, h = max(220, w-48), max(180, h-48)
-	vw, vh := max(48, w-24), max(48, h-66)
+	size := c.Size()
+	w := func() float32 { return max(220, size.Get().Width-48) }
+	h := func() float32 { return max(180, size.Get().Height-48) }
+	// The canvas is what the header and the padding leave of the panel. What
+	// uses its size reads it each time, as the window may resize meanwhile.
+	canvasSize := func() (float32, float32) { return max(48, w()-24), max(48, h()-66) }
 	if v.needsAlign {
 		v.needsAlign = false
+		vw, vh := canvasSize()
 		s := v.scaleFor(vw, vh)
 		if v.diag.H*s+32 > vh {
 			// Start at the top of tall diagrams so participants read first.
@@ -1087,6 +1091,7 @@ func (e *Editor) mermaidPreview() {
 					fitLabel = i18n.T("原始大小")
 				}
 				ui.Button(fitLabel).Key("mermaid-fit").OnClick(func() {
+					vw, vh := canvasSize()
 					if v.fitAll && v.zoom == 0 {
 						v.fitAll = false
 						v.zoom = 1
@@ -1104,14 +1109,16 @@ func (e *Editor) mermaidPreview() {
 				})
 			})
 			ui.Button("−").Label(i18n.T("缩小图表")).OnClick(func() {
+				vw, vh := canvasSize()
 				v.zoomAt(v.scaleFor(vw, vh)/1.2, vw/2, vh/2, vw, vh)
 				notify()
 			})
 			ui.Text(func() string {
 				updates.Get()
-				return fmt.Sprintf("%.0f%%", v.scaleFor(vw, vh)*100)
+				return fmt.Sprintf("%.0f%%", v.scaleFor(canvasSize())*100)
 			}).Style(style.FontSize(12), style.Width(44), style.TextAlign(style.Center))
 			ui.Button("+").Label(i18n.T("放大图表")).OnClick(func() {
+				vw, vh := canvasSize()
 				v.zoomAt(v.scaleFor(vw, vh)*1.2, vw/2, vh/2, vw, vh)
 				notify()
 			})
@@ -1119,15 +1126,18 @@ func (e *Editor) mermaidPreview() {
 				open.Set(false)
 			})
 		})
-		e.mermaidPreviewCanvas(vw, vh, updates.Get, notify)
+		e.mermaidPreviewCanvas(canvasSize, updates.Get, notify)
 	})
 
 }
 
-func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify func()) {
+func (e *Editor) mermaidPreviewCanvas(size func() (w, h float32), watch func() uint64, notify func()) {
 	c := ui.Current()
 	v := &e.mermaidViewer
-	canvas := ui.Box().Key("mermaid-preview-canvas").Style(style.Width(w), style.Height(h)).Style(style.Overflow(style.Clip), style.Cursor(style.CursorGrab)).Focusable().
+	canvas := ui.Box().Key("mermaid-preview-canvas").Style(style.Dynamic(func() style.Attr {
+		w, h := size()
+		return style.Of(style.Width(w), style.Height(h))
+	})).Style(style.Overflow(style.Clip), style.Cursor(style.CursorGrab)).Focusable().
 		Role(ui.RoleImage).Label(i18n.T("图表预览画布：滚轮缩放，拖动平移"))
 	canvas.Style(style.Pressed(style.Cursor(style.CursorGrabbing)))
 	ui.Effect(func() {
@@ -1137,6 +1147,7 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify 
 		canvas.Repaint()
 	})
 	dragBy(canvas, func(dx, dy float32) {
+		w, h := size()
 		v.pan.X += dx
 		v.pan.Y += dy
 		v.clampPan(w, h)
@@ -1145,7 +1156,7 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify 
 	}, nil)
 
 	handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
-
+		w, h := size()
 		switch ev.Kind {
 		case canvasinput.Zoom:
 			v.zoomAt(v.scaleFor(w, h)*ev.Scale, ev.X, ev.Y, w, h)
@@ -1206,6 +1217,7 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify 
 		})
 	}
 	canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+		w, h := size()
 		v.clampPan(w, h)
 		targetScale := v.scaleFor(w, h)
 		targetPan := v.pan

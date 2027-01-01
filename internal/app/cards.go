@@ -127,6 +127,8 @@ type cardModalState struct {
 	scopeScroll   uistate.ScrollPosition
 	bodyScroll    uistate.ScrollPosition
 	previewScroll uistate.ScrollPosition
+	pageScroll    uistate.ScrollPosition // all of it, in a narrow window
+	coverScroll   uistate.ScrollPosition
 	insertInto    *document
 }
 
