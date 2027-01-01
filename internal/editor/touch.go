@@ -15,7 +15,8 @@ import (
 
 // editorTextInput adapts Editor to ui.TextInputClient and ui.TextInputOptions so
 // phone browsing, explicit range selection, and read-only views can suppress the
-// Android soft keyboard and native ActionMode without affecting desktop behavior.
+// Android soft keyboard and native ActionMode. On desktop it only turns input
+// methods off while the page is locked.
 type editorTextInput struct{ *Editor }
 
 var (
