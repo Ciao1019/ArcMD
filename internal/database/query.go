@@ -935,7 +935,8 @@ func parseASCIIInt(s string) (int, bool) {
 type sortCellKey struct {
 	empty bool
 	num   float64
-	isNum bool // num is set, in a column that can also hold text
+	isNum bool      // num is set, in a column that can also hold text
+	more  []float64 // the numbers after num in a list
 	nano  int64
 	nano2 int64
 	opt   int
@@ -1069,6 +1070,9 @@ func extractSortKey(prop Property, v Value, loc *time.Location) sortCellKey {
 		if v.Kind == ValNumber {
 			return sortCellKey{num: v.Number, isNum: true}
 		}
+		if len(v.nums) > 0 {
+			return sortCellKey{num: v.nums[0], isNum: true, more: v.nums[1:]}
+		}
 		return sortCellKey{raw: FormatValue(prop, v)}
 	default:
 		return sortCellKey{raw: FormatValue(prop, v)}
@@ -1129,7 +1133,9 @@ func compareSortKeys(propType PropertyType, a, b sortCellKey, desc bool) int {
 		// Numbers come first, so that the order is the same for any rows.
 		switch {
 		case a.isNum && b.isNum:
-			c = cmp.Compare(a.num, b.num)
+			if c = cmp.Compare(a.num, b.num); c == 0 {
+				c = slices.Compare(a.more, b.more)
+			}
 		case a.isNum:
 			c = -1
 		case b.isNum:
@@ -1192,6 +1198,7 @@ func buildRecordGroups(
 		val   Value
 		empty bool
 		order int
+		sort  sortCellKey
 		rows  []*Record
 	}
 
@@ -1344,7 +1351,7 @@ func buildRecordGroups(
 				b.rows = append(b.rows, r)
 			} else if n, ok := numericSortVal(v); ok {
 				key, label := numberGroupBucket(prop, n, cfg.NumberStep)
-				b := ensureBucket(key, label, "default", NumberValue(n), false, int(n))
+				b := ensureBucket(key, label, "default", NumberValue(n), false, 0)
 				b.rows = append(b.rows, r)
 			} else {
 				b := ensureBucket("", i18n.T("空"), "default", EmptyValue(), true, math.MaxInt)
@@ -1379,6 +1386,14 @@ func buildRecordGroups(
 		if cfg.HideEmpty && len(b.rows) == 0 {
 			continue
 		}
+		// Numbers and dates are in order of their value, as the rows are. Text
+		// and options go by their labels.
+		switch prop.Type {
+		case PropNumber, PropUniqueID, PropFormula, PropRollup:
+			b.sort = extractSortKey(prop, b.val, loc)
+		case PropDate, PropCreatedTime, PropEditedTime:
+			b.sort = sortCellKey{nano: int64(b.order)}
+		}
 		list = append(list, b)
 	}
 
@@ -1392,6 +1407,9 @@ func buildRecordGroups(
 		}
 		switch sortMode {
 		case "asc", "desc":
+			if c := compareSortKeys(prop.Type, a.sort, b.sort, sortMode == "desc"); c != 0 {
+				return c
+			}
 			c := cmp.Compare(strings.ToLower(a.label), strings.ToLower(b.label))
 			if c == 0 {
 				c = cmp.Compare(a.label, b.label)
@@ -1415,6 +1433,9 @@ func buildRecordGroups(
 			}
 			if a.order != b.order {
 				return cmp.Compare(a.order, b.order)
+			}
+			if c := compareSortKeys(prop.Type, a.sort, b.sort, false); c != 0 {
+				return c
 			}
 			return cmp.Compare(strings.ToLower(a.label), strings.ToLower(b.label))
 		}

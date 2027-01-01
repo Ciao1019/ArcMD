@@ -2,6 +2,7 @@ package database
 
 import (
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -425,13 +426,177 @@ func TestQuerySortsComputedNumbersByValue(t *testing.T) {
 		"p_rollup":  byValue,
 		"p_mixed":   {"r2", "r9", "r10", "r100", "r-3"}, // text after the numbers
 	} {
-		desc := slices.Clone(asc)
+		checkSorted(t, st, column, asc, nil)
+	}
+}
+
+// checkSorted sorts by column in both directions: the rows of asc are turned
+// round, and those of last come after them either way.
+func checkSorted(t *testing.T, st *Store, column string, asc, last []string) {
+	t.Helper()
+	desc := slices.Clone(asc)
+	slices.Reverse(desc)
+	for down, want := range map[bool][]string{false: asc, true: desc} {
+		want = slices.Concat(want, last)
+		res := st.Query("v_main", QueryOptions{AdHocSorts: []SortRule{{PropertyID: column, Desc: down}}})
+		if got := rowIDs(res.Rows); !slices.Equal(got, want) {
+			t.Errorf("sorted by %s, desc %v: %v, want %v", column, down, got, want)
+		}
+	}
+}
+
+func TestQuerySortsShownNumbersByValue(t *testing.T) {
+	db := NewDefault("订单", SourceConfig{Type: SourceInline})
+	rollup := func(target string, calculate AggregationType) *RollupConfig {
+		return &RollupConfig{RelationPropID: "p_rows", TargetPropID: target, Calculate: calculate}
+	}
+	db.Properties = []Property{
+		{ID: "p_title", Key: "title", Name: "名称", Type: PropTitle},
+		{ID: "p_qty", Key: "qty", Name: "数量", Type: PropNumber, Number: &NumberConfig{Format: "currency", Currency: "HK$"}},
+		{ID: "p_when", Key: "when", Name: "日期", Type: PropDate},
+		{ID: "p_rows", Key: "rows", Name: "关联", Type: PropRelation, Relation: &RelationConfig{}},
+		{ID: "p_list", Key: "list", Name: "各数量", Type: PropFormula, Formula: &FormulaConfig{Expression: `prop("关联").map(current.prop("数量"))`}},
+		{ID: "p_shown", Key: "shown", Name: "原值", Type: PropRollup, Rollup: rollup("p_qty", AggShowOriginal)},
+		{ID: "p_unique", Key: "unique", Name: "唯一值", Type: PropRollup, Rollup: rollup("p_qty", AggShowUnique)},
+		{ID: "p_days", Key: "days", Name: "天数", Type: PropRollup, Rollup: rollup("p_when", AggDateRange)},
+		{ID: "p_names", Key: "names", Name: "各名称", Type: PropRollup, Rollup: rollup("p_title", AggShowOriginal)},
+	}
+	db.Views = []ViewConfig{{ID: "v_main", Name: "主视图", Type: ViewTable}}
+	db.ActiveView = "v_main"
+	db.InlineRows = nil
+	for _, n := range []int{10, 2, 100, 9} {
+		id := strconv.Itoa(n)
+		start := time.Date(2026, 1, 1+10*n, 0, 0, 0, 0, time.UTC)
+		db.InlineRows = append(db.InlineRows, &Record{ID: id, Title: id, Props: map[string]Value{
+			"p_qty":  NumberValue(float64(n)),
+			"p_when": DateRangeValue(start.Format("2006-01-02"), start.AddDate(0, 0, n).Format("2006-01-02"), false),
+			"p_rows": ListValue(id),
+		}})
+	}
+	for id, rows := range map[string]Value{"2+100": ListValue("2", "100"), "2+9": ListValue("2", "9")} {
+		db.InlineRows = append(db.InlineRows, &Record{ID: id, Title: id, Props: map[string]Value{"p_rows": rows}})
+	}
+	st := NewStore("", "orders.db.md", db)
+
+	byItem := []string{"2", "2+9", "2+100", "9", "10", "100"}
+	for column, asc := range map[string][]string{
+		"p_list":   byItem,
+		"p_shown":  byItem,
+		"p_unique": byItem,
+		"p_days":   {"2", "9", "10", "2+9", "100", "2+100"}, // 79 days from 2 to 9, 1080 from 2 to 100
+		"p_names":  {"10", "100", "2", "2+100", "2+9", "9"}, // titles are text, also when they are digits
+	} {
+		checkSorted(t, st, column, asc, nil)
+	}
+}
+
+func TestQuerySortsErrorsLast(t *testing.T) {
+	db := NewDefault("订单", SourceConfig{Type: SourceInline})
+	db.Properties = []Property{
+		{ID: "p_title", Key: "title", Name: "名称", Type: PropTitle},
+		{ID: "p_total", Key: "total", Name: "总额", Type: PropNumber},
+		{ID: "p_qty", Key: "qty", Name: "数量", Type: PropNumber},
+		{ID: "p_rows", Key: "rows", Name: "关联", Type: PropRelation, Relation: &RelationConfig{}},
+		{ID: "p_price", Key: "price", Name: "单价", Type: PropFormula, Formula: &FormulaConfig{Expression: `prop("总额") / prop("数量")`}},
+		{ID: "p_shown", Key: "shown", Name: "各单价", Type: PropRollup, Rollup: &RollupConfig{RelationPropID: "p_rows", TargetPropID: "p_price", Calculate: AggShowOriginal}},
+	}
+	db.Views = []ViewConfig{{ID: "v_main", Name: "主视图", Type: ViewTable}}
+	db.ActiveView = "v_main"
+	db.InlineRows = nil
+	for _, r := range []struct {
+		id         string
+		total, qty float64
+		rows       []string
+	}{
+		{"none", 5, 0, []string{"none"}},
+		{"100", 200, 2, []string{"100"}},
+		{"9", 9, 1, []string{"9"}},
+		{"25", 50, 2, []string{"none", "25"}}, // the error in it does not count
+	} {
+		db.InlineRows = append(db.InlineRows, &Record{ID: r.id, Title: r.id, Props: map[string]Value{
+			"p_total": NumberValue(r.total), "p_qty": NumberValue(r.qty), "p_rows": ListValue(r.rows...),
+		}})
+	}
+	st := NewStore("", "orders.db.md", db)
+	for _, column := range []string{"p_price", "p_shown"} {
+		checkSorted(t, st, column, []string{"9", "25", "100"}, []string{"none"})
+	}
+}
+
+func TestGroupsAreInOrderOfValue(t *testing.T) {
+	now := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC) // a Wednesday
+	db := NewDefault("订单", SourceConfig{Type: SourceInline})
+	db.Properties = []Property{
+		{ID: "p_title", Key: "title", Name: "名称", Type: PropTitle},
+		{ID: "p_qty", Key: "qty", Name: "数量", Type: PropNumber},
+		{ID: "p_due", Key: "due", Name: "日期", Type: PropDate},
+		{ID: "p_no", Key: "no", Name: "编号", Type: PropUniqueID},
+		{ID: "p_rows", Key: "rows", Name: "关联", Type: PropRelation, Relation: &RelationConfig{}},
+		{ID: "p_formula", Key: "total", Name: "总价", Type: PropFormula, Formula: &FormulaConfig{Expression: `if(empty(prop("数量")), "", if(prop("数量") < 0, 1 / 0, prop("数量")))`}},
+		{ID: "p_shown", Key: "shown", Name: "原值", Type: PropRollup, Rollup: &RollupConfig{RelationPropID: "p_rows", TargetPropID: "p_qty", Calculate: AggShowOriginal}},
+		{ID: "p_size", Key: "size", Name: "大小", Type: PropSelect, Options: []SelectOption{{ID: "s", Name: "S"}, {ID: "m", Name: "M"}, {ID: "l", Name: "L"}}},
+	}
+	db.Views = []ViewConfig{{ID: "v_main", Name: "主视图", Type: ViewTable}}
+	db.ActiveView = "v_main"
+	db.InlineRows = nil
+	for _, r := range []struct {
+		id, no, due, size string
+		qty               Value
+	}{
+		{"a", "T-2", "2026-11-07", "L", NumberValue(10)},
+		{"b", "T-10", "2027-02-01", "S", NumberValue(-1.25)},
+		{"c", "T-2", "2026-11-04", "M", NumberValue(100)},
+		{"d", "T-9", "2026-10-30", "S", NumberValue(2)},
+		{"e", "T-9", "2026-11-20", "L", NumberValue(-1.5)},
+		{"f", "T-9", "2026-11-04", "M", NumberValue(20)},
+		{"g", "T-9", "2026-11-04", "M", EmptyValue()},
+	} {
+		db.InlineRows = append(db.InlineRows, &Record{ID: r.id, Title: r.id, Props: map[string]Value{
+			"p_no": TextValue(r.no), "p_qty": r.qty, "p_due": DateRangeValue(r.due, "", false), "p_size": TextValue(r.size), "p_rows": ListValue(r.id),
+		}})
+	}
+	st := NewStore("", "orders.db.md", db)
+
+	for _, tc := range []struct {
+		group     GroupConfig
+		asc, last []string
+	}{
+		{GroupConfig{PropertyID: "p_qty"}, []string{"-1.5", "-1.25", "2", "10", "20", "100"}, []string{"空"}},
+		{GroupConfig{PropertyID: "p_qty", NumberStep: 10}, []string{"-10-0", "0-10", "10-20", "20-30", "100-110"}, []string{"空"}},
+		{GroupConfig{PropertyID: "p_formula"}, []string{"2", "10", "20", "100"}, []string{"#DIV/0!", "空"}},
+		{GroupConfig{PropertyID: "p_shown"}, []string{"-1.5", "-1.25", "2", "10", "20", "100"}, []string{"空"}},
+		{GroupConfig{PropertyID: "p_no"}, []string{"T-2", "T-9", "T-10"}, nil},
+		{GroupConfig{PropertyID: "p_due", DateBy: "relative"}, []string{"今天之前", "今天", "本周", "本月", "未来"}, nil},
+	} {
+		desc := slices.Clone(tc.asc)
 		slices.Reverse(desc)
-		for down, want := range map[bool][]string{false: asc, true: desc} {
-			res := st.Query("v_main", QueryOptions{AdHocSorts: []SortRule{{PropertyID: column, Desc: down}}})
-			if got := rowIDs(res.Rows); !slices.Equal(got, want) {
-				t.Errorf("sorted by %s, desc %v: %v, want %v", column, down, got, want)
+		for mode, want := range map[string][]string{"": tc.asc, "asc": tc.asc, "desc": desc} {
+			tc.group.Sort = mode
+			if got := groupLabels(t, st, tc.group, now); !slices.Equal(got, slices.Concat(want, tc.last)) {
+				t.Errorf("grouped by %s, step %v, sort %q: %v, want %v", tc.group.PropertyID, tc.group.NumberStep, mode, got, slices.Concat(want, tc.last))
 			}
 		}
 	}
+
+	// Options have an order of their own, so sorting them goes by their names.
+	for mode, want := range map[string][]string{"": {"S", "M", "L"}, "asc": {"L", "M", "S"}, "desc": {"S", "M", "L"}} {
+		if got := groupLabels(t, st, GroupConfig{PropertyID: "p_size", Sort: mode}, now); !slices.Equal(got, want) {
+			t.Errorf("grouped by p_size, sort %q: %v, want %v", mode, got, want)
+		}
+	}
+}
+
+func groupLabels(t *testing.T, st *Store, group GroupConfig, now time.Time) []string {
+	t.Helper()
+	view, _ := st.Database().ViewByID("v_main")
+	with := view.Clone()
+	with.Group = &group
+	if err := st.UpdateView(with); err != nil {
+		t.Fatal(err)
+	}
+	var labels []string
+	for _, g := range st.Query("v_main", QueryOptions{Now: now}).Groups {
+		labels = append(labels, g.Label)
+	}
+	return labels
 }
