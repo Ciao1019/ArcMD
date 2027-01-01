@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"fmt"
 	"image"
 	"reflect"
 	"strings"
@@ -426,6 +427,20 @@ func TestFootnoteClickReturnAndScripts(t *testing.T) {
 	}
 }
 
+func TestFootnoteReturnArrowWithoutFollowing(t *testing.T) {
+	e, tt := newTester("Text[^a] again[^b].\n\n[^a]: First.\n\n[^b]: Second.")
+	focus(e, tt)
+	e.SetSelection(0, 0)
+	tt.Frame()
+	b, _ := tt.Find("文档")
+	note := e.rows[2]
+	tt.ClickAt(ui.Point{X: b.X + note.rect.X + 4, Y: b.Y + note.y + 8})
+	tt.Frame()
+	if want := strings.Index(e.Text(), "[^b]"); e.Caret != want || e.Anchor != want {
+		t.Fatalf("the first click left the caret at %d, want the reference at %d", e.Caret, want)
+	}
+}
+
 func TestReadOnlyBlocksAllInputsAndReadingReflow(t *testing.T) {
 	e, tt := newTester("Read **this** $x^2$.")
 	focus(e, tt)
@@ -578,6 +593,46 @@ func TestInlineLinkCursor(t *testing.T) {
 			tt.Frame()
 			if tt.Cursor() != style.CursorText || e.linkOpen || e.Selection() != before {
 				t.Fatalf("after hover: cursor=%v popover=%v selection=%v", tt.Cursor(), e.linkOpen, e.Selection())
+			}
+		})
+	}
+}
+
+func TestReadOnlyLinkCursorMatchesClick(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		direct bool
+		want   style.CursorShape
+	}{
+		{"[archive.zip](assets/archive.zip)", false, style.CursorText},
+		{"[笔记](guide/setup.md)", false, style.CursorText},
+		{"[章节](#section)", false, style.CursorText},
+		{"[邮件](mailto:user@example.org)", false, style.CursorText},
+		{"[网站](https://example.org)", false, style.CursorPointer},
+		{"[archive.zip](assets/archive.zip)", true, style.CursorPointer},
+	} {
+		t.Run(fmt.Sprintf("%s direct=%v", tc.source, tc.direct), func(t *testing.T) {
+			e, tt := newTester(tc.source)
+			opened := ""
+			changeOptions(e, func(o *Options) {
+				o.DirectLinks = tc.direct
+				o.OpenLink = func(url string) { opened = url }
+			})
+			e.SetReadOnly(true)
+			tt.Frame()
+			b, _ := tt.Find("文档")
+			r := e.rows[0]
+			box := r.layout.SelectionRects(ui.TextInputRange{End: r.leaf.End - r.leaf.Start})[0]
+			p := ui.Point{X: b.X + r.x + box.X + box.W/2, Y: b.Y + r.y + box.Y + box.H/2}
+			tt.MoveTo(p)
+			tt.Frame()
+			if got := tt.Cursor(); got != tc.want {
+				t.Errorf("cursor=%v, want %v", got, tc.want)
+			}
+			tt.ClickAt(p)
+			tt.Frame()
+			if (opened != "") != (tc.want == style.CursorPointer) {
+				t.Errorf("plain click opened %q with cursor %v", opened, tc.want)
 			}
 		})
 	}

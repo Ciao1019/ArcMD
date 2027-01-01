@@ -138,10 +138,17 @@ func (e *Editor) linkAtPoint(x, y float32, strictInterior bool) (linkSpan, bool)
 	return linkSpan{}, false
 }
 
+// linkTakesClick reports whether a plain click on the link at a point does
+// anything. A locked page follows only web links and linked images; its
+// other links need a Cmd-click.
+func (e *Editor) linkTakesClick(span linkSpan, x, y float32) bool {
+	return !e.ReadOnly || e.directLinks || webURL(span.url) || e.isLinkedInlineImagePoint(x, y)
+}
+
 // Attachments and linked images use the same hit area as a Cmd-click,
 // without opting into the web toolbar or changing plain-click behavior.
 func (e *Editor) hoveredInlineLink(x, y float32) bool {
-	if span, ok := e.linkAtPoint(x, y, false); ok && safeLinkURL(span.url) {
+	if span, ok := e.linkAtPoint(x, y, false); ok && safeLinkURL(span.url) && e.linkTakesClick(span, x, y) {
 		return true
 	}
 	if e.openTag != nil && e.tagAtPoint(x, y) != "" {
@@ -571,6 +578,11 @@ func (e *Editor) inlineClick(x, y float32) bool {
 		return false
 	}
 	if back {
+		if !e.noteHasReturn {
+			// Without a followed reference, ReturnFootnote goes to the first
+			// reference to the note at the caret.
+			e.SetSelection(at, at)
+		}
 		return e.ReturnFootnote()
 	}
 	e.SetSelection(at, at)

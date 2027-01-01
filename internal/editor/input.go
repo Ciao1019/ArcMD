@@ -280,7 +280,7 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 			return true
 		}
 		if ev.Mods == 0 && ev.Clicks < 2 {
-			if span, ok := e.linkAtPoint(ev.X, ev.Y, !e.directLinks); ok && (!e.ReadOnly || e.directLinks || webURL(span.url) || e.isLinkedInlineImagePoint(ev.X, ev.Y)) {
+			if span, ok := e.linkAtPoint(ev.X, ev.Y, !e.directLinks); ok && e.linkTakesClick(span, ev.X, ev.Y) {
 				e.pendingLink = span
 				e.pendingLinkDown = ui.Point{X: ev.X, Y: ev.Y}
 			}
