@@ -98,3 +98,37 @@ func TestFlowchartLinksBetweenNamesWithO(t *testing.T) {
 		t.Fatalf("nodes %q", got)
 	}
 }
+
+// A node named just o or x is a name too, not the end of a link to nowhere.
+func TestFlowchartLinksToNodesNamedO(t *testing.T) {
+	for _, tc := range []struct {
+		line  string
+		nodes []string
+		links int
+	}{
+		{"z---x", []string{"x", "z"}, 1},
+		{"z ----o", []string{"o", "z"}, 1},
+		{"z---x --> y", []string{"x", "y", "z"}, 2},
+		{"z---x -. No .-> y", []string{"x", "y", "z"}, 2},
+		{"z---o & y", []string{"o", "y", "z"}, 2},
+		{"z---x [Text]", []string{"Text", "z"}, 1},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			d, err := ParseAndLayout("flowchart LR\n"+tc.line, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := flowNodeLabels(d); !slices.Equal(got, tc.nodes) {
+				t.Fatalf("nodes %q, want %q", got, tc.nodes)
+			}
+			if len(d.Paths) != tc.links {
+				t.Errorf("%d links, want %d", len(d.Paths), tc.links)
+			}
+			for _, p := range d.Paths {
+				if p.EndMarker == MarkerCircle || p.EndMarker == MarkerCross {
+					t.Errorf("the name was also drawn as marker %v", p.EndMarker)
+				}
+			}
+		})
+	}
+}

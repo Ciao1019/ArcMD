@@ -502,10 +502,15 @@ func matchFlowToken(s, tok string, style EdgeKind) int {
 			n++
 		}
 	}
-	// In "A---order" and "foo---order" the o belongs to a name.
-	if last := tok[len(tok)-1]; n > len(tok) && (last == 'o' || last == 'x') &&
-		(tok[0] == last || n < len(s) && s[n] != ' ' && s[n] != '\t' && s[n] != '|') {
-		return 0
+	// In "foo---order", "A---x" and "A---x --> B" the o or x belongs to a name.
+	// As the end of a link it would have a node after it.
+	if last := tok[len(tok)-1]; n > len(tok) && (last == 'o' || last == 'x') {
+		after := strings.TrimLeft(s[n:], " \t")
+		joined := len(after) == len(s)-n && !strings.HasPrefix(after, "|")
+		if tok[0] == last || joined || after == "" || strings.IndexByte("<&[({", after[0]) >= 0 ||
+			strings.HasPrefix(after, "--") || strings.HasPrefix(after, "-.") || strings.HasPrefix(after, "==") {
+			return 0
+		}
 	}
 	return n
 }
