@@ -220,13 +220,27 @@ func TestPublishFile(t *testing.T) {
 			linkFile = link
 			dir := t.TempDir()
 			tmp, path := filepath.Join(dir, "tmp"), filepath.Join(dir, "Note.pdf")
-			if err := os.WriteFile(tmp, []byte("pages"), 0o600); err != nil {
+			f, err := os.Create(tmp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteString("pages"); err != nil {
+				t.Fatal(err)
+			}
+			finished, err := f.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
 				t.Fatal(err)
 			}
 			if err := PublishFile(tmp, path); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Remove(tmp); err != nil {
+			if info, err := os.Stat(path); err != nil || !os.SameFile(finished, info) {
+				t.Errorf("the finished file was copied, which takes long for a large one (%v)", err)
+			}
+			if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(tmp, []byte("second"), 0o600); err != nil {

@@ -4,7 +4,6 @@ package fsutil
 
 import (
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -143,46 +142,28 @@ func writeAtomic(path string, data []byte, perm os.FileMode, exclusive, syncFile
 	return os.Rename(tmp, path)
 }
 
-// PublishFile lets path name the finished file tmp too, which the caller then
-// removes. It fails with fs.ErrExist when path is there already, and copies tmp
-// where the disk has no hard links (exFAT, FAT32, SMB, WebDAV).
+// PublishFile gives the finished file tmp the name path, in the same folder. It
+// fails with fs.ErrExist when path is there already. The caller then removes
+// tmp, which may still be there.
 func PublishFile(tmp, path string) error {
 	err := linkFile(tmp, path)
 	if err == nil || errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	from, err := os.Open(tmp)
+	// The disk has no hard links (exFAT, FAT32, SMB, WebDAV). Renaming takes the
+	// place of whatever has the name, so an empty file has to get it first.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	defer from.Close()
-	info, err := from.Stat()
+	err = f.Close()
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
 	if err != nil {
-		return err
-	}
-	return copyExclusive(path, from, info.Mode().Perm())
-}
-
-func copyExclusive(path string, from io.Reader, perm os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(f, from); err != nil {
-		_ = f.Close()
 		_ = os.Remove(path)
-		return err
 	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
-		return err
-	}
-	return nil
+	return err
 }
 
 func writeInPlace(path string, data []byte, perm os.FileMode, target os.FileInfo) error {
