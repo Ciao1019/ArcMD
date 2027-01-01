@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Ciao1019/ArcMD/internal/comments"
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	model "github.com/Ciao1019/ArcMD/internal/document"
@@ -19,6 +18,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/trashbin"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -914,15 +914,9 @@ func (a *App) trashDatabaseBackingPath(sp *space.Space, rel string) (trashbin.It
 		return trashbin.Item{}, false, false
 	}
 	a.releasePDFHandles(sp, rel)
-	itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, rel, p)
+	itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, rel, p, kept, commentArchID)
 	if err != nil {
 		a.reopenResidentPDFs(sp, rel)
-		if ok {
-			a.bin.Forget(kept)
-		}
-		if !sp.IsExternal() && commentArchID != "" {
-			comments.DiscardTrashBackup(sp.Root, commentArchID)
-		}
 		a.notify("将 %s 移到废纸篓失败。%v", path.Base(rel), saveProblem(err))
 		return trashbin.Item{}, false, false
 	}
@@ -1592,20 +1586,22 @@ func (a *App) databasePeekModal() {
 	}
 	a.syncPeekBodyEdits()
 
-	dt := a.documentTheme(a.paperDarkForDoc(d))
 	modalSpring := ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.04}}
 	a.dialog("db-center-peek", &a.dbPeek.open, a.leaveRecordPeek, func(backdrop, panel ui.Element) {
-		styleModalBackdrop(backdrop, c.Theme(), a.look)
 		backdrop.Style(style.Padding(28, 32))
 		panel.Style(style.Width(760)).Style(style.MaxWidth(style.Percent(90)), style.Height(style.Percent(86))).Style(style.MinHeight(360)).
-			Style(style.Background(dt.Background)).Style(style.Radius(14)).
-			Style(style.BorderWidth(1), style.BorderColor(dt.Border)).
+			Style(style.Radius(14)).
+			Style(style.BorderWidth(1)).
 			Style(style.Shadow(style.BoxShadow{X: 0, Y: 20, Blur: 56, Spread: -6, Color: black.Alpha(0.28)})).Style(style.Overflow(style.Clip))
 		if !a.reduceMotion {
 			backdrop.Style(style.Of(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0))))
 			panel.Style(style.Of(ui.Animate(&ui.Transition{Animation: modalSpring, ExitDuration: 130 * time.Millisecond, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Y(12), style.Scale(0.96), style.Opacity(0.85)), style.Exit(style.Y(10), style.Scale(0.97), style.Opacity(0))))
 		}
-		panel.Children(func() {
+		type colors struct{ window, paper bool }
+		dialogView(a, func() colors { return colors{a.look.Dark, a.paperDarkForDoc(d)} }, func() {
+			dt := a.documentTheme(a.paperDarkForDoc(d))
+			styleModalBackdrop(backdrop, c.Theme(), a.look)
+			panel.Style(style.Background(dt.Background), style.BorderColor(dt.Border))
 			ui.Themed(dt).Key("db-center-peek-theme").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Background(style.Transparent)).Children(func() {
 				type centerPeekKey struct {
 					dbDoc    *document
@@ -1772,7 +1768,8 @@ func (a *App) databasePeekContent(dbDoc *document, width float32) {
 				in.Style(style.Width(style.Percent(100)), style.MinHeight(32), style.Padding(4, 8), style.Radius(6),
 					style.FontSize(18), style.FontWeight(700),
 					style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Accent), style.TextColor(style.Palette.Text)).
-					AutoFocus().Label(tp.Name)
+					Label(tp.Name)
+				a.opensOn(in.Element)
 				return
 			}
 			displayTitle := strings.TrimSpace(cur.Title)
@@ -2348,13 +2345,13 @@ func (a *App) databaseNodeMenu(m *editor.PopupMenu, sp *space.Space, n *vault.No
 
 // databaseViewTree renders a Feishu/WPS-style collapsible child tree of views
 // directly beneath a database node in the sidebar.
-func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live bool) {
+func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live bool) ui.Element {
 	if sp == nil || n == nil || n.Dir || !vault.IsDatabase(n.Path) || !sp.IsExpanded(n.Path) {
-		return
+		return ui.Element{}
 	}
 	views := a.sidebarViewsFor(sp, n.Path, n.Modified)
 	if len(views) == 0 {
-		return
+		return ui.Element{}
 	}
 	indent := float32(depth * 16)
 	isDocActive := a.doc != nil && a.doc.space == sp && a.doc.rel == n.Path && a.doc.isDatabase()
@@ -2467,6 +2464,7 @@ func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live b
 			})
 		}
 	})
+	return col
 }
 
 // isFoldedDBDir reports whether folder path dir is hidden at its own level
@@ -2792,6 +2790,7 @@ func (a *App) importCSVFromPath(sp *space.Space, dir, csvPath string, intoDoc *d
 		a.refreshOpenDatabases(sp.ID)
 		a.refreshTree()
 		a.refreshSearch()
+		a.telemetryInc(telemetry.FeatDBImport)
 		a.notify(fmt.Sprintf(i18n.T("已导入 %d 条记录"), res.CreatedRecords))
 		return intoDoc.rel, res, nil
 	}
@@ -2802,6 +2801,7 @@ func (a *App) importCSVFromPath(sp *space.Space, dir, csvPath string, intoDoc *d
 		a.notify("导入 CSV 失败。%v", err)
 		return "", res, err
 	}
+	a.telemetryInc(telemetry.FeatDBImport)
 	a.invalidatePageDBCache(sp.ID)
 	a.refreshTree()
 	a.refreshSearch()
@@ -2833,6 +2833,7 @@ func (a *App) importNotionFromPath(sp *space.Space, dir, srcPath string) (databa
 		a.notify("导入 Notion 失败。%v", err)
 		return res, err
 	}
+	a.telemetryInc(telemetry.FeatDBImport)
 	a.invalidatePageDBCache(sp.ID)
 	a.refreshTree()
 	a.refreshSearch()

@@ -300,7 +300,7 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 				bar.OnHover(func(in bool) { e.web.hover.over = in; e.updateAfter(0) })
 				bar.Children(func() {
 					if addressWidth > 0 {
-						address := ui.ButtonBase().Key("web-address").Label(w.url).KeepFocus().Style(s.Width(addressWidth), s.Height(26), s.Padding(0, 6), s.Align(s.Center), s.Radius(6), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
+						address := ui.ButtonBase().Key("web-address").Label(w.url).KeepFocus().Style(s.Width(addressWidth), s.Height(26), s.Padding(0, 6), s.Align(s.Center), s.Radius(e.page.CornerRadius(6)), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
 						address.Children(func() {
 							ui.Text(w.url).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1), s.FontSize(13), s.TextColor(pal.text))
 						})
@@ -312,7 +312,7 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 						})
 					}
 					action := func(key, label string) ui.Element {
-						return ui.ButtonBase().Key(key).Label(label).KeepFocus().Style(s.Height(26), s.Radius(7), s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
+						return ui.ButtonBase().Key(key).Label(label).KeepFocus().Style(s.Height(26), s.Radius(e.page.CornerRadius(7)), s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
 					}
 					var copyButton ui.Element
 					if w.pdf {
@@ -383,7 +383,7 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 			panel := ui.Column().Key("web-link-menu").Style(s.Position(s.Absolute), s.Left(clamp(x, width)), s.Top(y), s.Width(width), s.MaxHeight(maxH), s.Padding(6), s.Gap(2))
 			var frame glassMenuPanelFrame
 			e.glassPopover(panel, func(p *ui.Painter, r ui.Rect) {
-				paintGlassMenuPill(p, r, GlassMenuRadius, &e.webPill, frame.resolveTarget(r, false, pal.highlight, pal.dangerFill, pal.parentHover))
+				paintGlassMenuPill(p, r, e.page.CornerRadius(GlassMenuRadius), &e.webPill, frame.resolveTarget(r, false, pal.highlight, pal.dangerFill, pal.parentHover))
 			})
 			panel.Children(func() {
 				ui.Text(i18n.T("显示为")).Style(s.FontSize(12), s.TextColor(pal.muted), s.Margin(2, 9, 4, 9))
@@ -396,7 +396,7 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 					} else if v == st.index {
 						ink = pal.onHighlight
 					}
-					item := ui.ButtonBase().Key("web-view-"+label).Label(label).KeepFocus().Disabled(disabled).Style(s.Height(GlassMenuRowHeight), s.Align(s.Center), s.Gap(9), s.Padding(0, 10), s.Radius(GlassMenuRowRadius), s.Cursor(s.CursorPointer))
+					item := ui.ButtonBase().Key("web-view-"+label).Label(label).KeepFocus().Disabled(disabled).Style(s.Height(GlassMenuRowHeight), s.Align(s.Center), s.Gap(9), s.Padding(0, 10), s.Radius(e.page.CornerRadius(GlassMenuRowRadius)), s.Cursor(s.CursorPointer))
 					if !w.preservesMarks(v) {
 						item.Tooltip(i18n.T("请先统一链接文字的格式"))
 					} else if disabled {

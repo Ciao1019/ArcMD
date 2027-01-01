@@ -138,6 +138,26 @@ func (e *Editor) linkAtPoint(x, y float32, strictInterior bool) (linkSpan, bool)
 	return linkSpan{}, false
 }
 
+// linkTakesClick reports whether a plain click on the link at a point does
+// anything. A locked page follows web links, standalone PDFs and linked
+// images. Other links need a Cmd-click.
+func (e *Editor) linkTakesClick(span linkSpan, x, y float32) bool {
+	return !e.ReadOnly || e.directLinks || webURL(span.url) || pdfLinkBlock(e.Engine.LeafAt(span.start).Block) || e.isLinkedInlineImagePoint(x, y)
+}
+
+// Attachments and linked images use the same hit area as a Cmd-click,
+// without opting into the web toolbar or changing plain-click behavior.
+func (e *Editor) hoveredInlineLink(x, y float32) bool {
+	if span, ok := e.linkAtPoint(x, y, false); ok && safeLinkURL(span.url) && e.linkTakesClick(span, x, y) {
+		return true
+	}
+	if e.openTag != nil && e.tagAtPoint(x, y) != "" {
+		return true
+	}
+	_, _, ok := e.footnoteAtPoint(x, y)
+	return ok
+}
+
 func (e *Editor) singleInlineImageInRange(r ui.TextInputRange) (document.InlineImage, int, bool) {
 	if r.End-r.Start != 1 {
 		return document.InlineImage{}, 0, false
@@ -556,6 +576,27 @@ func (e *Editor) wikiPreview(state wikiPreviewPanel) {
 }
 
 func (e *Editor) inlineClick(x, y float32) bool {
+	at, back, ok := e.footnoteAtPoint(x, y)
+	if !ok {
+		return false
+	}
+	if back {
+		if !e.noteHasReturn {
+			// Without a followed reference, ReturnFootnote goes to the first
+			// reference to the note at the caret.
+			e.SetSelection(at, at)
+		}
+		return e.ReturnFootnote()
+	}
+	e.SetSelection(at, at)
+	return e.FollowFootnote()
+}
+
+// Hover and click share the same targets, but only a click moves the caret.
+func (e *Editor) footnoteAtPoint(x, y float32) (at int, back, ok bool) {
+	if len(e.notes) == 0 {
+		return 0, false, false
+	}
 	// A footnote's return target stays 26 DIP high even with small fonts;
 	// include its overhang before applying the original exact hit tests.
 	y = e.headerPoint(x, y)
@@ -566,7 +607,7 @@ func (e *Editor) inlineClick(x, y float32) bool {
 	for _, i := range candidates {
 		r := e.ensureRow(i)
 		if r.leaf.Block.Kind == "footnote" && x >= r.rect.X && x < r.x && y >= r.y && y < r.y+max(float32(26), 26*e.zoomFactor()) {
-			return e.ReturnFootnote()
+			return r.leaf.Start, true, true
 		}
 		for _, o := range r.layout.objects {
 			if o.note == "" {
@@ -576,10 +617,9 @@ func (e *Editor) inlineClick(x, y float32) bool {
 			p.X += r.x
 			p.Y += r.y
 			if x >= p.X && x <= p.X+p.W && y >= p.Y && y <= p.Y+p.H {
-				e.SetSelection(r.leaf.Start+o.start, r.leaf.Start+o.start)
-				return e.FollowFootnote()
+				return r.leaf.Start + o.start, false, true
 			}
 		}
 	}
-	return false
+	return 0, false, false
 }

@@ -283,3 +283,135 @@ func TestLinkProse(t *testing.T) {
 		t.Errorf("undone it is %q", got)
 	}
 }
+
+// Another program wrote the file of a document: the engine that has it goes on
+// with that text, in which there is nothing to undo.
+func TestLoad(t *testing.T) {
+	e := NewEngine(sectionDoc())
+	e.Replace(0, 0, "Old ")
+	e.Replace(0, 0, "Very ")
+	e.Undo() // there is something to redo, too
+	e.ReadOnly = true
+	stale := func() { t.Error("the text before is still watched") }
+	e.OnBeforeChange, e.OnBeforeLeafChange = stale, func(string, []Run) { stale() }
+	var events []TxEvent
+	e.SubscribeTx(func(ev TxEvent) { events = append(events, ev) })
+	before, version, revision := e.Doc, e.Version(), e.Revision()
+
+	next := New()
+	next.Blocks = nil
+	fold := NewBlock("toggle", "Notes")
+	fold.Folded = true
+	next.Blocks = append(next.Blocks, NewBlock("paragraph", "New text"), fold)
+	e.Load(next)
+	if e.Doc != next || e.Anchor != 0 || e.Caret != 0 || e.CanUndo() || e.CanRedo() {
+		t.Fatalf("%q with the caret at %d:%d, undo %v, redo %v", headings(e.Doc), e.Anchor, e.Caret, e.CanUndo(), e.CanRedo())
+	}
+	if e.Version() == version || e.Revision() == revision {
+		t.Error("nothing tells that the text is another one")
+	}
+	if len(events) != 1 {
+		t.Fatalf("%d events", len(events))
+	}
+	ev := events[0]
+	if ev.Kind != TxReplaceDocument || ev.BeforeDoc != before || !SameDocument(ev.AfterDoc, next) || ev.AfterDoc == next ||
+		ev.BeforeVersion != version || ev.AfterVersion != e.Version() || ev.BeforeRevision != revision || ev.AfterRevision != e.Revision() {
+		t.Errorf("the event is %+v", ev)
+	}
+
+	// What is written next is a step of its own, and all there is.
+	e.ReadOnly = false
+	e.ToggleFold(fold.ID)
+	e.Replace(8, 8, "!")
+	if got := headings(e.Doc); !slices.Equal(got, []string{"New text!", "Notes"}) || e.IsFolded(e.Doc.Blocks[1]) {
+		t.Fatalf("after an edit it is %q", got)
+	}
+	e.Undo()
+	if got := headings(e.Doc); !slices.Equal(got, []string{"New text", "Notes"}) || e.CanUndo() {
+		t.Fatalf("after undo it is %q, with more to undo: %v", got, e.CanUndo())
+	}
+	again := next.Clone()
+	e.Load(again)
+	if !e.IsFolded(e.Doc.Blocks[1]) {
+		t.Error("what was unfolded in the other text is unfolded in this one")
+	}
+
+	// There is always a paragraph to write in.
+	e.Load(&Document{})
+	if len(e.Doc.Blocks) != 1 || e.Doc.Blocks[0].Kind != "paragraph" {
+		t.Fatalf("an empty text has %d blocks", len(e.Doc.Blocks))
+	}
+	e.Replace(0, 0, "a")
+	if got := e.Doc.PlainText(); got != "a" {
+		t.Fatalf("typing into an empty text gives %q", got)
+	}
+}
+
+// A match may begin and end anywhere in the runs of a block. What is around it
+// keeps its marks, its comments and its escapes.
+func TestReplaceMatches(t *testing.T) {
+	find := func(word string) func(string) [][2]int {
+		return func(s string) (out [][2]int) {
+			for at := 0; ; {
+				i := strings.Index(s[at:], word)
+				if i < 0 {
+					return out
+				}
+				out = append(out, [2]int{at + i, at + i + len(word)})
+				at += i + len(word)
+			}
+		}
+	}
+	bold := Style{Bold: true}
+	for _, tc := range []struct {
+		name       string
+		runs       []Run
+		find, with string
+		want       []Run
+		count      int
+	}{
+		{"in a run", []Run{{Text: "旧的 a 旧的"}}, "旧的", "新", []Run{{Text: "新 a 新"}}, 2},
+		{"over two runs", []Run{{Text: "是旧的"}, {Text: "名字", Style: bold}, {Text: "。"}}, "旧的名字", "新名", []Run{{Text: "是新名。"}}, 1},
+		{"over three runs", []Run{{Text: "a", Style: bold}, {Text: "b"}, {Text: "cd", Style: bold}}, "abc", "x", []Run{{Text: "xd", Style: bold}}, 1},
+		{"one after the other", []Run{{Text: "aba"}, {Text: "bab", Style: bold}}, "ab", "x", []Run{{Text: "xx"}, {Text: "x", Style: bold}}, 3},
+		{"to nothing", []Run{{Text: "ab"}, {Text: "ab", Style: bold}}, "ab", "", nil, 2},
+		{"nothing found", []Run{{Text: "ab"}}, "c", "x", []Run{{Text: "ab"}}, 0},
+	} {
+		e := NewEngine(New())
+		e.Doc.Blocks[0].Runs = slices.Clone(tc.runs)
+		before := e.Doc.Clone()
+		revision := e.Revision()
+		if got := e.ReplaceMatches(find(tc.find), tc.with); got != tc.count || e.Revision() != revision != (tc.count > 0) {
+			t.Errorf("%s: replaced %d, want %d", tc.name, got, tc.count)
+		}
+		if got := e.Doc.Blocks[0].Runs; !slices.Equal(got, tc.want) && (len(tc.want) > 0 || e.Doc.Blocks[0].Text() != "") {
+			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
+		}
+		if tc.count > 0 {
+			e.Undo()
+			if !slices.Equal(e.Doc.Blocks[0].Runs, before.Blocks[0].Runs) {
+				t.Errorf("%s: undone to %+v", tc.name, e.Doc.Blocks[0].Runs)
+			}
+		}
+	}
+
+	e := NewEngine(New())
+	b := e.Doc.Blocks[0]
+	b.Runs = []Run{{Text: "*狗 cat"}, {Text: "cat*", Style: bold}}
+	b.MarkdownEscapes = []int{0, 11}
+	b.Comments = []InlineComment{{Text: "a", Offset: 2}, {Text: "b", Offset: 5}, {Text: "c", Offset: 9}}
+	e.ReplaceMatches(find("cat"), "horse")
+	b = e.Doc.Blocks[0]
+	if b.Text() != "*狗 horsehorse*" || !slices.Equal(b.MarkdownEscapes, []int{0, 15}) {
+		t.Errorf("%q has escapes at %v", b.Text(), b.MarkdownEscapes)
+	}
+	for i, want := range []int{2, 8, 13} {
+		if got := b.Comments[i].Offset; got != want {
+			t.Errorf("comment %q is at %d, want %d", b.Comments[i].Text, got, want)
+		}
+	}
+	e.ReadOnly = true
+	if n := e.ReplaceMatches(find("horse"), "x"); n != 0 || b.Text() != "*狗 horsehorse*" {
+		t.Errorf("replaced %d in a locked document", n)
+	}
+}

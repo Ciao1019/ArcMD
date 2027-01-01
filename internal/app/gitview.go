@@ -1487,8 +1487,8 @@ func (v *gitView) commitButton() {
 	t := ui.Untrack(v.c.Theme)
 	look := a.paperLook // as button's
 	look.Dark = t.Dark
-	pal := settingsColors(t, look)
-	const r = float32(8.5)
+	pal := a.settingsColors(t, look)
+	r := pal.rad(8.5)
 	row := ui.Row().Key("git-commit-split").Style(s.Height(30), s.Radius(r), s.NoShrink(true), s.Shadow(s.BoxShadow{Y: 2, Blur: 5, Color: pal.primaryShadow}))
 	row.Draw(func(p *ui.Painter, b ui.Rect) {
 		p.FillGradient(b, ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{{Color: pal.primaryTop}, {Color: pal.primaryBot, At: 1}}}, r)
@@ -2010,7 +2010,7 @@ func (a *App) gitBadge() gitBadge {
 		return gitBadge{gitBadgeConflicts, a.gitPanelConflictCount()}
 	case p.busy == gitPushing || p.busy == gitPulling:
 		return gitBadge{kind: gitBadgeBusy}
-	case p.failed != nil, p.snap.PendingMerge != nil && p.snap.PendingMerge.Undone:
+	case p.failed != nil, p.snap.PendingMerge != nil:
 		return gitBadge{kind: gitBadgeFailed}
 	case p.snap.IsRepo && len(p.snap.Changes) > 0:
 		return gitBadge{gitBadgeChanges, len(p.snap.Changes)}
@@ -2031,13 +2031,16 @@ func (a *App) gitToolbarTooltip() string {
 			tip += " · " + i18n.T("拉取失败")
 		case f != nil && f.kind == gitPushing:
 			tip += " · " + i18n.T("推送失败")
-		case f == nil: // see PendingMerge.Undone
+		case f == nil:
 			tip += " · " + i18n.T("合并还没有完成")
 		default:
 			tip += " · " + i18n.T("合并还没有提交")
 		}
 	case gitBadgeChanges:
 		tip += " · " + gitPlural("%d 个文件有改动", b.count)
+	}
+	if a.gitPanel.snap.PendingMerge != nil && a.gitPanelConflictCount() == 0 && (a.gitPanel.failed != nil || a.gitBadge().kind == gitBadgeBusy) {
+		tip += " · " + i18n.T("合并还没有完成")
 	}
 	return a.withKey(tip, "git")
 }

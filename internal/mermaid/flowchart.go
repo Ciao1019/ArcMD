@@ -418,7 +418,7 @@ func splitFlowChain(line string) ([]string, []flowLinkOp) {
 			i++
 			continue
 		}
-		if c == '"' || c == '\'' {
+		if c == '"' { // an apostrophe is a letter, as in "Don't"
 			inQuote = c
 			i++
 			continue
@@ -473,18 +473,54 @@ var flowEdgePrefixes = []struct {
 	{"==>", EdgeThick, MarkerNone, MarkerArrow},
 	{"===", EdgeThick, MarkerNone, MarkerNone},
 	{"-->", EdgeSolid, MarkerNone, MarkerArrow},
-	{"---", EdgeSolid, MarkerNone, MarkerNone},
 	{"--o", EdgeSolid, MarkerNone, MarkerCircle},
 	{"--x", EdgeSolid, MarkerNone, MarkerCross},
+	{"---", EdgeSolid, MarkerNone, MarkerNone},
+}
+
+// matchFlowToken returns the length of the link token at the start of s, or 0.
+// Mermaid makes a link longer with more of the character its line is drawn
+// with: "---->" is a long "-->" and "-..->" a long "-.->".
+func matchFlowToken(s, tok string, style EdgeKind) int {
+	line := byte('-')
+	switch style {
+	case EdgeDashed:
+		line = '.'
+	case EdgeThick:
+		line = '='
+	}
+	n := 0
+	for i := 0; i < len(tok); i++ {
+		if n >= len(s) || s[n] != tok[i] {
+			return 0
+		}
+		n++
+		if tok[i] != line || i+1 < len(tok) && tok[i+1] == line {
+			continue
+		}
+		for n < len(s) && s[n] == line {
+			n++
+		}
+	}
+	// In "foo---order", "A---x" and "A---x --> B" the o or x belongs to a name.
+	// As the end of a link it would have a node after it.
+	if last := tok[len(tok)-1]; n > len(tok) && (last == 'o' || last == 'x') {
+		after := strings.TrimLeft(s[n:], " \t")
+		joined := len(after) == len(s)-n && !strings.HasPrefix(after, "|")
+		if tok[0] == last || joined || after == "" || strings.IndexByte("<&[({", after[0]) >= 0 ||
+			strings.HasPrefix(after, "--") || strings.HasPrefix(after, "-.") || strings.HasPrefix(after, "==") {
+			return 0
+		}
+	}
+	return n
 }
 
 func matchFlowEdge(s string) (flowLinkOp, int, bool) {
 	// 1. Check standard arrow operators first (optionally followed by |label|)
 	// so tokens like "--x", "---", "-->", "-.-" aren't misread as inline labels.
 	for _, p := range flowEdgePrefixes {
-		if strings.HasPrefix(s, p.tok) {
+		if consumed := matchFlowToken(s, p.tok, p.style); consumed > 0 {
 			op := flowLinkOp{style: p.style, startM: p.startM, endM: p.endM}
-			consumed := len(p.tok)
 			rest := strings.TrimLeft(s[consumed:], " \t")
 			if strings.HasPrefix(rest, "|") {
 				if end := findClosingPipe(rest[1:]); end >= 0 {
@@ -544,27 +580,22 @@ func matchFlowEdge(s string) (flowLinkOp, int, bool) {
 			continue
 		}
 		afterOpen := s[len(inline.open):]
-		bestEnd := -1
-		bestLen := 0
-		bestEndM := MarkerNone
-		for _, cl := range inline.closes {
-			idx := strings.Index(afterOpen, cl.tok)
-			if idx < 0 {
+		line := inline.open[1]
+		for end := range len(afterOpen) {
+			// A link starts with the first of its dashes, dots or equals signs.
+			// Trying each of them takes very long on a line with thousands.
+			if afterOpen[end] != line || end > 0 && afterOpen[end-1] == line {
 				continue
 			}
-			if bestEnd < 0 || idx < bestEnd || (idx == bestEnd && len(cl.tok) > bestLen) {
-				bestEnd = idx
-				bestLen = len(cl.tok)
-				bestEndM = cl.endM
+			for _, cl := range inline.closes { // the arrow is first
+				if n := matchFlowToken(afterOpen[end:], cl.tok, inline.style); n > 0 {
+					return flowLinkOp{
+						style: inline.style,
+						endM:  cl.endM,
+						label: normalizeLabel(afterOpen[:end]),
+					}, len(inline.open) + end + n, true
+				}
 			}
-		}
-		if bestEnd >= 0 {
-			label := normalizeLabel(afterOpen[:bestEnd])
-			return flowLinkOp{
-				style: inline.style,
-				endM:  bestEndM,
-				label: label,
-			}, len(inline.open) + bestEnd + bestLen, true
 		}
 	}
 
@@ -586,7 +617,7 @@ func findClosingPipe(s string) int {
 			i++
 			continue
 		}
-		if c == '"' || c == '\'' {
+		if c == '"' { // an apostrophe is a letter, as in "Don't"
 			inQuote = c
 			i++
 			continue
@@ -622,7 +653,7 @@ func splitAmpersand(seg string) []string {
 			}
 			continue
 		}
-		if c == '"' || c == '\'' {
+		if c == '"' { // an apostrophe is a letter, as in "Don't"
 			inQuote = c
 			continue
 		}

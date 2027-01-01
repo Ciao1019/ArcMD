@@ -124,20 +124,31 @@ func (e *Editor) insertItemAfter(prepare func(), item insertion) {
 // handle beside each block, and everything from the command bar.
 func (e *Editor) Corner(setReadOnly func(bool)) {
 	ui.Row().Key("page-corner").Style(mygostyle.Gap(2), mygostyle.Align(mygostyle.Center)).Children(func() {
-		// The lock and the format menu keep their places in both modes, so
-		// the toolbar never shifts under the pointer: read-only dims the
-		// format menu rather than taking it away.
-		if !e.ReadOnly {
-			e.moreMenu()
-		} else {
-			toolButton("more", iconFormat, i18n.T("只读时不能修改格式"), false).Disabled(true).Style(mygostyle.Opacity(.4))
-		}
-		icon, tip := e.lockLook()
-		toolButton("reading-lock", icon, tip, e.ReadOnly).OnClick(func() {
-			setReadOnly(!e.ReadOnly)
-		})
+		e.FormatButton()
+		e.ReadOnlyButton(setReadOnly)
 	})
 }
+
+// FormatButton anchors the native format popup to its current position.
+func (e *Editor) FormatButton() {
+	if !e.ReadOnly {
+		e.moreMenu()
+	} else {
+		toolButton("more", iconFormat, i18n.T("只读时不能修改格式"), false).Disabled(true).Style(mygostyle.Opacity(.4))
+	}
+}
+
+// ReadOnlyButton keeps the same lock semantics in every document window.
+func (e *Editor) ReadOnlyButton(setReadOnly func(bool)) {
+	icon, tip := e.lockLook()
+	toolButton("reading-lock", icon, tip, e.ReadOnly).OnClick(func() { setReadOnly(!e.ReadOnly) })
+}
+
+// FormatIcon is shared with the toolbar preview and overflow menu.
+func FormatIcon() *ui.SVG { return iconFormat }
+
+// CustomizeToolbarIcon identifies the same action in both menus.
+func CustomizeToolbarIcon() *ui.SVG { return iconSliders }
 
 func (e *Editor) lockLook() (icon *ui.SVG, tip string) {
 	if e.ReadOnly {
@@ -150,7 +161,7 @@ func (e *Editor) lockLook() (icon *ui.SVG, tip string) {
 // something else than the text of the editor.
 func (e *Editor) CornerAtRest() {
 	ui.Row().Key("page-corner").Style(mygostyle.Gap(2), mygostyle.Align(mygostyle.Center), mygostyle.Opacity(.38)).Children(func() {
-		toolButton("more", iconFormat, i18n.T("更多格式"), false).Disabled(true)
+		toolButton("more", iconFormat, i18n.T("格式"), false).Disabled(true)
 		icon, tip := e.lockLook()
 		toolButton("reading-lock", icon, tip, false).Disabled(true)
 	})
@@ -163,9 +174,14 @@ func (e *Editor) CornerAtRest() {
 func (e *Editor) moreMenu() {
 	c := ui.Current()
 	parts := ui.MenuBase(ui.NewSignal(false))
-	styleToolButton(parts.Trigger, "more", iconFormat, i18n.T("更多格式"), false)
+	styleToolButton(parts.Trigger, "more", iconFormat, i18n.T("格式"), false)
 	opts := GlassPopoverMenuButtonOptions(ui.Untrack(func() *ui.Theme { return c.Theme() }), e.page, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Side: ui.SideBottom, Align: mygostyle.End, Offset: 4}})
-	GlassPopup(parts, opts, func() mygostyle.Color { return e.page.MenuAccent }, func(m *PopupMenu) {
+	GlassPopup(parts, opts, func() mygostyle.Color { return e.page.MenuAccent }, e.FormatMenu())
+}
+
+// FormatMenu builds the same context-sensitive actions for a submenu.
+func (e *Editor) FormatMenu() func(*PopupMenu) {
+	return func(m *PopupMenu) {
 		leaf := e.Engine.LeafAt(e.Caret)
 		style := e.Engine.CurrentStyle()
 		GlassSubmenuItem(m, iconType, i18n.T("文字"), func(sub *PopupMenu) {
@@ -213,8 +229,9 @@ func (e *Editor) moreMenu() {
 					name, value string
 				}{iconAlignJustify, i18n.T("两端对齐"), "justify"})
 			}
+			effAlign := e.effectiveLeafAlign(leaf.Block)
 			for _, a := range alignOpts {
-				on := leaf.Block.Align == a.value || a.value == "left" && leaf.Block.Align == ""
+				on := effAlign == a.value || a.value == "left" && effAlign == ""
 				GlassCheckMenuItem(sub, a.icon, a.name, on).OnClick(func() {
 					e.Engine.Align(a.value)
 					e.Focus()
@@ -367,12 +384,12 @@ func (e *Editor) moreMenu() {
 						e.sync()
 						e.Focus()
 					})
-					curStyle := document.NormalizeTableStyle(table.TableStyle)
+					curStyle := e.effectiveTableStyle(table.TableStyle)
 					GlassSubmenuItem(sub, tableStyleIcon(curStyle), i18n.T("表格样式"), func(stMenu *PopupMenu) {
 						for _, item := range tableStyleItems() {
 							stVal := item.value
 							GlassCheckMenuItem(stMenu, item.icon, item.label, curStyle == stVal).OnClick(func() {
-								e.Engine.SetTableStyle(table.ID, stVal)
+								e.setTableStyleFromMenu(table.ID, stVal)
 								e.sync()
 								e.Focus()
 							})
@@ -399,7 +416,8 @@ func (e *Editor) moreMenu() {
 							{iconAlignCenter, i18n.T("居中对齐"), "center"},
 							{iconAlignRight, i18n.T("右对齐"), "right"},
 						} {
-							checked := leaf.Block.Align == item.val || (item.val == "left" && leaf.Block.Align == "")
+							eff := e.effectiveLeafAlign(leaf.Block)
+							checked := eff == item.val || (item.val == "left" && eff == "")
 							GlassCheckMenuItem(ha, item.icon, item.label, checked).OnClick(func() {
 								e.Engine.SetCellAlign(table.ID, cellRange, item.val)
 								e.sync()
@@ -455,11 +473,11 @@ func (e *Editor) moreMenu() {
 		}
 		if e.onCustomizeToolbar != nil {
 			m.Separator()
-			GlassMenuItem(m, iconFormat, i18n.T("自定义工具栏…")).OnClick(func() {
+			GlassMenuItem(m, iconSliders, i18n.T("自定义工具栏…")).OnClick(func() {
 				e.onCustomizeToolbar()
 			})
 		}
-	})
+	}
 }
 
 func (e *Editor) highlightDotColor(name string) mygostyle.Color {
@@ -702,7 +720,15 @@ func toolButton(key string, icon *ui.SVG, tip string, on bool) ui.Element {
 }
 
 func styleToolButton(button ui.Element, key string, icon *ui.SVG, tip string, on bool) ui.Element {
-	b := button.Key(key).Style(mygostyle.Width(30), mygostyle.Height(30)).Style(mygostyle.Radius(7), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip).KeepFocus()
+	rad := float32(7)
+	if t := ui.Current().Theme(); t != nil {
+		if t.Radius == 0 {
+			rad = 0
+		} else if t.Radius < 6 {
+			rad = min(rad, t.Radius)
+		}
+	}
+	b := button.Key(key).Style(mygostyle.Width(30), mygostyle.Height(30)).Style(mygostyle.Radius(rad), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip).KeepFocus()
 	hover := hoverSignal(b)
 	color := func() mygostyle.Color {
 		if on {
@@ -909,7 +935,7 @@ func (e *Editor) wordCornerBadge(rightOffset float32) {
 	reached := goal > 0 && words >= goal
 	parts := ui.MenuBase(ui.NewSignal(false))
 	b := parts.Trigger
-	b.Key("word-count").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(14+rightOffset), mygostyle.Bottom(10), mygostyle.Height(24), mygostyle.Padding(0, 8, 0, 8), mygostyle.Radius(6), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(count).
+	b.Key("word-count").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(14+rightOffset), mygostyle.Bottom(10), mygostyle.Height(24), mygostyle.Padding(0, 8, 0, 8), mygostyle.Radius(e.page.CornerRadius(6)), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(count).
 		Tooltip(i18n.T("字数（中文按字、英文按词）· 点击设置字数目标")).KeepFocus()
 	b.Style(mygostyle.Hover(mygostyle.Background(mygostyle.Palette.Text.Alpha(.06))))
 	b.Children(func() {

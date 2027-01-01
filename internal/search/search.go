@@ -562,28 +562,43 @@ func WorthMulti(query string) bool {
 // does, in every document. Hits come in the index's order, documents with
 // more matches first, at most limit of them.
 func (ix *Index) Search(query string, live *Live, limit int) []Hit {
-	trimmed := strings.TrimSpace(query)
-	q := []rune(strings.Map(unicode.ToLower, trimmed))
+	return ix.search(strings.TrimSpace(query), nil, live, limit)
+}
+
+// SearchExact finds the query as Search does, but with the spaces around it, in
+// the documents of the spaces that in holds for (nil for all).
+func (ix *Index) SearchExact(query string, in func(space string) bool, limit int) []Hit {
+	return ix.search(query, in, nil, limit)
+}
+
+func (ix *Index) search(query string, in func(space string) bool, live *Live, limit int) []Hit {
+	q := []rune(strings.Map(unicode.ToLower, query))
 	if !Worth(query) || limit <= 0 {
 		return nil
 	}
 	var hits []Hit
 	ix.eachScan(live,
 		func(space, path, text string) {
+			if in != nil && !in(space) {
+				return
+			}
 			count, first := find(text, q)
 			if count == 0 {
 				return
 			}
 			snippet, match := snip(text, first, len(q))
-			hits = append(hits, Hit{Space: space, Path: path, Count: count, Snippet: snippet, Match: match, Term: trimmed})
+			hits = append(hits, Hit{Space: space, Path: path, Count: count, Snippet: snippet, Match: match, Term: query})
 		},
 		func(space, path string, text []byte) {
+			if in != nil && !in(space) {
+				return
+			}
 			count, first := findBytes(text, q)
 			if count == 0 {
 				return
 			}
 			snippet, match := snip(string(text), first, len(q))
-			hits = append(hits, Hit{Space: space, Path: path, Count: count, Snippet: snippet, Match: match, Term: trimmed})
+			hits = append(hits, Hit{Space: space, Path: path, Count: count, Snippet: snippet, Match: match, Term: query})
 		},
 	)
 	slices.SortStableFunc(hits, func(a, b Hit) int { return b.Count - a.Count })

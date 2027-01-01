@@ -26,7 +26,7 @@ func (a *App) button(key, label string, variant int, disabled bool) ui.Element {
 	t := c.Theme()
 	l := a.paperLook // the space's own already while the window pages to it
 	l.Dark = t.Dark
-	return settingsBtn(settingsColors(t, l), key, label, variant, disabled)
+	return settingsBtn(a.settingsColors(t, l), key, label, variant, disabled)
 }
 
 // modelChanged wakes bindings that project the app's document and window state.
@@ -175,6 +175,26 @@ func (a *App) wakeModelAfter(d time.Duration) {
 	}
 	a.nextMaintenance = due
 	a.cancelMaintenance = c.After(d, func() { a.cancelMaintenance = nil; a.modelChanged() })
+}
+
+// dialogView builds what a dialog shows, and builds it again when its colors
+// change, as the window turns light or dark under it: what is to last longer,
+// as how far a list is scrolled, is kept outside build.
+func dialogView[T comparable](a *App, colors func() T, build func()) {
+	opened := false
+	modelView(a, colors, func() {
+		a.remade, opened = opened, true
+		defer func() { a.remade = false }()
+		build()
+	})
+}
+
+// opensOn has a dialog open with the keyboard in el. One that is only made
+// anew keeps it where it was.
+func (a *App) opensOn(el ui.Element) {
+	if !a.remade {
+		el.AutoFocus()
+	}
 }
 
 func (a *App) dialog(key string, modelOpen *bool, dismiss func(), build func(ui.Element, ui.Element)) {

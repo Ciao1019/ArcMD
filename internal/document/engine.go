@@ -84,6 +84,16 @@ func (e *Engine) Revision() uint64         { return e.revision }
 func (e *Engine) CanUndo() bool            { return len(e.undo) > 0 }
 func (e *Engine) CanRedo() bool            { return len(e.redo) > 0 }
 func (e *Engine) Positions() (int, int)    { return e.Anchor, e.Caret }
+
+// UndoID identifies the step that Undo takes back, 0 without one. It is the same
+// again after later steps were undone, or after this one was undone and redone.
+func (e *Engine) UndoID() uint64 {
+	if len(e.undo) == 0 {
+		return 0
+	}
+	return e.undo[len(e.undo)-1].txID
+}
+
 func (e *Engine) Capture() Snapshot {
 	return Snapshot{e.Doc.Clone(), e.Anchor, e.Caret, e.Typing, e.Explicit}
 }
@@ -1489,6 +1499,9 @@ func (e *Engine) setBlockKind(b *Block, kind string, level int) {
 	b.Kind, b.Level = kind, level
 }
 
+// SetKind turns the text blocks that the selection touches into kind (at level,
+// for a heading). What has no text of its own stays what it is between others, as
+// in SetBlocksKind; alone, it becomes such a block.
 func (e *Engine) SetKind(kind string, level int) {
 	e.Edit(func() {
 		a, z := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
@@ -1496,9 +1509,20 @@ func (e *Engine) SetKind(kind string, level int) {
 			e.groupParagraphs(e.paragraphRange(a, z), kind)
 			return
 		}
+		var selected []Leaf
 		for _, leaf := range e.Doc.Leaves() {
-			if leaf.End < a || leaf.Start > z || leaf.Block.Kind == "cell" {
+			if leaf.End >= a && leaf.Start <= z {
+				selected = append(selected, leaf)
+			}
+		}
+		for _, leaf := range selected {
+			switch leaf.Block.Kind {
+			case "cell":
 				continue
+			case "image", "rule", "math", "raw":
+				if len(selected) > 1 {
+					continue
+				}
 			}
 			e.setBlockKind(leaf.Block, kind, level)
 			leaf.Block.URL = ""
@@ -2501,15 +2525,15 @@ func (e *Engine) SetTableHeaderCol(id string, headerCol bool) {
 	})
 }
 
-// SetTableStyle sets table id's visual style ("" default grid, "horizontal",
-// "three-line", or "striped"). Invalid non-empty style names are ignored.
+// SetTableStyle sets table id's visual style ("" inherit default, "grid",
+// "horizontal", "three-line", or "striped"). Invalid non-empty style names are ignored.
 func (e *Engine) SetTableStyle(id string, style string) {
 	if e.ReadOnly {
 		return
 	}
 	trimmed := strings.ToLower(strings.TrimSpace(style))
 	norm := NormalizeTableStyle(trimmed)
-	if trimmed != "" && trimmed != "default" && trimmed != "grid" && norm == TableStyleDefault {
+	if trimmed != "" && trimmed != "default" && norm == TableStyleDefault {
 		return
 	}
 	e.Edit(func() {

@@ -11,6 +11,7 @@ package app
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -63,48 +64,55 @@ func (a *App) replaceHits() []search.Hit {
 		return nil
 	}
 	active := a.state.ActiveSpace()
-	var out []search.Hit
-	for _, h := range a.liveIndex().Search(r.find, nil, replaceLimit) {
-		if r.everywhere || active != nil && h.Space == active.ID {
-			out = append(out, h)
+	return a.liveIndex().SearchExact(r.find, func(id string) bool {
+		return r.everywhere || active != nil && id == active.ID
+	}, replaceLimit)
+}
+
+// foldMatches are the byte ranges of every match of find in s, ignoring case as
+// the find box does.
+func foldMatches(s, find string) [][2]int {
+	q := []rune(strings.Map(unicode.ToLower, find))
+	if len(q) == 0 {
+		return nil
+	}
+	var out [][2]int
+	for at := 0; at < len(s); {
+		end, matched := at, 0
+		for _, want := range q {
+			r, size := utf8.DecodeRuneInString(s[end:])
+			if size == 0 || unicode.ToLower(r) != want {
+				break
+			}
+			end += size
+			matched++
 		}
+		if matched == len(q) {
+			out = append(out, [2]int{at, end})
+			at = end
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(s[at:])
+		at += size
 	}
 	return out
 }
 
-// replaceFold replaces every match of find in s, ignoring case as the
-// find box does, and says how many there were.
+// replaceFold replaces every match of find in s, and says how many there were.
 func replaceFold(s, find, with string) (string, int) {
-	q := []rune(strings.Map(unicode.ToLower, find))
-	if len(q) == 0 {
+	matches := foldMatches(s, find)
+	if len(matches) == 0 {
 		return s, 0
 	}
-	runes := []rune(s)
 	var out strings.Builder
-	n := 0
-	for i := 0; i < len(runes); {
-		if i+len(q) <= len(runes) {
-			ok := true
-			for j, r := range q {
-				if unicode.ToLower(runes[i+j]) != r {
-					ok = false
-					break
-				}
-			}
-			if ok {
-				out.WriteString(with)
-				i += len(q)
-				n++
-				continue
-			}
-		}
-		out.WriteRune(runes[i])
-		i++
+	at := 0
+	for _, m := range matches {
+		out.WriteString(s[at:m[0]])
+		out.WriteString(with)
+		at = m[1]
 	}
-	if n == 0 {
-		return s, 0
-	}
-	return out.String(), n
+	out.WriteString(s[at:])
+	return out.String(), len(matches)
 }
 
 // replacedFile is a document changed on disk, with its text before and
@@ -114,13 +122,31 @@ type replacedFile struct {
 	before, after string
 }
 
+// replacedDoc is an open document that was changed, with its last step then and
+// what its file held, which is without the change.
+type replacedDoc struct {
+	d    *document
+	step uint64
+	disk string
+}
+
+func replacedNow(d *document) replacedDoc { return replacedDoc{d, d.lastStep(), d.diskText} }
+
+// lastStep changes with every edit of the document, but not when a section is
+// folded or a whiteboard is moved, which undo does not take back.
+func (d *document) lastStep() uint64 {
+	if d.isWhiteboard() {
+		return d.board.Version()
+	}
+	return d.ed.Engine.UndoID()
+}
+
 // replaceEverywhere replaces in every native document of the hits, and
 // offers to undo it.
 func (a *App) replaceEverywhere() {
 	r := a.replace
-	find := strings.TrimSpace(r.find)
 	hits := a.replaceHits()
-	if find == "" || len(hits) == 0 {
+	if len(hits) == 0 {
 		return
 	}
 	resident := map[place]*document{}
@@ -131,7 +157,7 @@ func (a *App) replaceEverywhere() {
 	}
 	count, docs, skipped, failed := 0, 0, 0, 0
 	var files []replacedFile
-	var edited []*document
+	var edited []replacedDoc
 	for _, h := range hits {
 		sp := a.state.Get(h.Space)
 		if sp == nil {
@@ -139,9 +165,23 @@ func (a *App) replaceEverywhere() {
 		}
 		n := 0
 		change := func(s string) string {
-			out, k := replaceFold(s, find, r.with)
+			out, k := replaceFold(s, r.find, r.with)
 			n += k
 			return out
+		}
+		replace := func(d *document) bool {
+			if d.isWhiteboard() {
+				return d.board.MapText(func(s string) string {
+					// The index has the text of an element without the spaces around it.
+					text := strings.TrimSpace(s)
+					before, after, _ := strings.Cut(s, text)
+					return before + change(text) + after
+				})
+			}
+			// A match may have formatting in the middle, as in the find box.
+			before := d.ed.Revision()
+			n = d.ed.Engine.ReplaceMatches(func(s string) [][2]int { return foldMatches(s, r.find) }, r.with)
+			return d.ed.Revision() != before
 		}
 		if sp.IsReadOnly(h.Path) || vault.IsPDF(h.Path) || vault.IsBook(h.Path) || vault.IsMDZ(h.Path) {
 			skipped++
@@ -157,9 +197,9 @@ func (a *App) replaceEverywhere() {
 					skipped++
 					continue
 				}
-				if d.board.MapText(change) {
+				if replace(d) {
 					count, docs = count+n, docs+1
-					edited = append(edited, d)
+					edited = append(edited, replacedNow(d))
 				}
 				continue
 			}
@@ -170,12 +210,12 @@ func (a *App) replaceEverywhere() {
 			if d.sourceHasPendingEdits() {
 				d.syncSourceToModel()
 			}
-			if d.ed.Engine.MapText(change) {
+			if replace(d) {
 				if d.source {
 					d.refreshSourceFromModel()
 				}
 				count, docs = count+n, docs+1
-				edited = append(edited, d)
+				edited = append(edited, replacedNow(d))
 			}
 			continue
 		}
@@ -189,15 +229,10 @@ func (a *App) replaceEverywhere() {
 			continue
 		}
 		if d.isDatabase() {
+			skipped++
 			continue
 		}
-		var ok bool
-		if d.isWhiteboard() {
-			ok = d.board.MapText(change)
-		} else {
-			ok = d.ed.Engine.MapText(change)
-		}
-		if !ok {
+		if !replace(d) {
 			continue
 		}
 		if err := d.save(); err != nil {
@@ -222,16 +257,42 @@ func (a *App) replaceEverywhere() {
 		return
 	}
 	a.replace.open = false
-	a.offerUndo(fmt.Sprintf(i18n.T("已在 %d 篇文档中替换 %d 处%s"), docs, count, note), fmt.Sprintf(i18n.T("「%s」→「%s」"), find, r.with), func() {
+	a.offerUndo(fmt.Sprintf(i18n.T("已在 %d 篇文档中替换 %d 处%s"), docs, count, note), fmt.Sprintf(i18n.T("「%s」→「%s」"), r.find, r.with), func() {
 		a.undoReplace(files, edited)
 	})
 }
 
-// undoReplace puts back the documents a replace changed: the open ones
-// through their editors' undo, the others when they still hold what the
-// replace wrote.
-func (a *App) undoReplace(files []replacedFile, edited []*document) {
-	for _, d := range edited {
+// undoReplace puts back the documents a replace changed when they still hold
+// what it wrote: the open ones through their editors' undo.
+func (a *App) undoReplace(files []replacedFile, edited []replacedDoc) {
+	kept := 0
+	resident := a.residentDocuments()
+	// A file that was opened since and has edits it does not hold yet would be in
+	// conflict with them if it changed now.
+	unsaved := func(space, rel string) bool {
+		d := a.residentDocument(space, rel)
+		return d != nil && d.dirty()
+	}
+	for _, e := range edited {
+		d := e.d
+		closed := !slices.Contains(resident, d)
+		if closed {
+			d.waitAsyncSave()
+			// Closed without saving: what was thrown away is not written now.
+			// The replace went with it, unless it was saved before.
+			if d.dirty() {
+				if d.diskText != e.disk {
+					kept++
+				}
+				continue
+			}
+		}
+		// The last step of its history is another one after an edit.
+		if d.lastStep() != e.step || d.space.IsReadOnly(d.rel) || !d.isWhiteboard() && d.sourceHasPendingEdits() ||
+			closed && unsaved(d.space.ID, d.rel) {
+			kept++
+			continue
+		}
 		if d.isWhiteboard() {
 			d.board.Undo()
 		} else {
@@ -240,11 +301,14 @@ func (a *App) undoReplace(files []replacedFile, edited []*document) {
 				d.refreshSourceFromModel()
 			}
 		}
+		// Nothing else saves a document that was closed since.
+		if closed && d.save() != nil {
+			kept++
+		}
 	}
-	kept := 0
 	for _, f := range files {
 		sp := a.state.Get(f.space)
-		if sp == nil || sp.IsReadOnly(f.rel) {
+		if sp == nil || sp.IsReadOnly(f.rel) || unsaved(f.space, f.rel) {
 			kept++
 			continue
 		}
@@ -272,12 +336,22 @@ func (a *App) replaceView() {
 	}
 
 	w, h := c.Size().Peek().Width, c.Size().Peek().Height
+	type query struct {
+		text string
+		all  bool
+	}
+	// Another search starts at the top of its list, other colors do not.
+	var (
+		listed   query
+		scrolled = ui.NewScrollState()
+	)
 	a.spaceModal("replace-all", &r.open, func(t *ui.Theme) {
 		ui.Column().Key("replace-body").Style(style.Width(min(620, w-t.Space(20))), style.Height(min(520, h-t.Space(20)))).Style(style.Gap(12)).Children(func() {
 			ui.Text(i18n.T("在所有文档中查找和替换")).Style(style.FontSize(16), style.FontWeight(600))
 			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 				ui.Text(i18n.T("查找")).Style(style.Width(36), style.TextColor(t.TextMuted))
-				a.textInput(&r.find).Placeholder(i18n.T("要查找的文字（不区分大小写）")).Style(style.Grow(1)).AutoFocus().Label(i18n.T("查找"))
+				find := a.textInput(&r.find).Placeholder(i18n.T("要查找的文字（不区分大小写）")).Style(style.Grow(1))
+				a.opensOn(find.Label(i18n.T("查找")))
 			})
 			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 				ui.Text(i18n.T("替换")).Style(style.Width(36), style.TextColor(t.TextMuted))
@@ -292,19 +366,13 @@ func (a *App) replaceView() {
 				choice := ui.NewSignal(scope)
 				ui.Segmented(choice, i18n.T("当前空间"), i18n.T("所有空间")).Key("replace-scope").Label(i18n.T("范围")).OnChange(func() { r.everywhere = choice.Peek() == 1; a.modelChanged() })
 			})
-			ui.DynamicOn(func() struct {
-				query string
-				all   bool
-			} {
+			ui.DynamicOn(func() query {
 				a.watchModel()
-				return struct {
-					query string
-					all   bool
-				}{r.find, r.everywhere}
-			}, func(struct {
-				query string
-				all   bool
-			}) {
+				return query{r.find, r.everywhere}
+			}, func(q query) {
+				if q != listed {
+					listed, scrolled = q, ui.NewScrollState()
+				}
 				hits := a.replaceHits()
 				total := 0
 				for _, hit := range hits {
@@ -313,7 +381,7 @@ func (a *App) replaceView() {
 				var hitsScroll ui.Element
 				ui.Column().Key("replace-hits-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 					hitsScroll = ui.ScrollView().Key("replace-hits").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 2, 2))
-					uiscroll.Attach(hitsScroll, uiscroll.Options{Vertical: true})
+					uiscroll.Attach(hitsScroll, uiscroll.Options{Vertical: true, Track: scrolled})
 				})
 				hitsScroll.Children(func() {
 					ui.Column().Style(style.Gap(2)).Children(func() {
@@ -321,7 +389,7 @@ func (a *App) replaceView() {
 						case !search.Worth(r.find):
 							ui.Text(i18n.T("输入至少两个字符（或一个汉字）开始查找。")).Style(style.FontSize(13), style.TextColor(t.TextMuted), style.Padding(16, 4))
 						case len(hits) == 0:
-							ui.Text(fmt.Sprintf(i18n.T("没有找到「%s」。"), strings.TrimSpace(r.find))).Style(style.FontSize(13), style.TextColor(t.TextMuted), style.Padding(16, 4))
+							ui.Text(fmt.Sprintf(i18n.T("没有找到「%s」。"), r.find)).Style(style.FontSize(13), style.TextColor(t.TextMuted), style.Padding(16, 4))
 						}
 						for _, hit := range hits {
 							a.replaceRow(hit)

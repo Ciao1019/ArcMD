@@ -74,7 +74,9 @@ func (e *exporter) renderBlocks(bw *blockWriter, bs []*document.Block, availWidt
 
 		isList := b.Kind == "bullet" || b.Kind == "numbered" || b.Kind == "task"
 		if !isList {
-			activeOrderedNumID = [9]int{}
+			// A paragraph or formula inside an item leaves the lists around it
+			// counting, as in document.AdvanceListCounters.
+			clear(activeOrderedNumID[min(9, max(0, b.ListNesting())):])
 		}
 
 		switch b.Kind {
@@ -260,6 +262,16 @@ func (e *exporter) renderHeading(b *document.Block, availWidthDxa, baseIndentDxa
 	return p.String()
 }
 
+func (e *exporter) proseAlign(b *document.Block) string {
+	if b == nil {
+		return ""
+	}
+	if b.Align != "" {
+		return b.Align
+	}
+	return e.opts.DefaultTextAlign
+}
+
 func (e *exporter) renderParagraph(b *document.Block, availWidthDxa, baseIndentDxa int, rels *relsTable, inFootnote bool) string {
 	indLeft := baseIndentDxa + b.Indent*360
 	pp := paraProps{
@@ -267,7 +279,7 @@ func (e *exporter) renderParagraph(b *document.Block, availWidthDxa, baseIndentD
 		shdFill:    e.blockFillHex(b.Background),
 		hasIndLeft: indLeft > 0,
 		indLeftDxa: indLeft,
-		align:      b.Align,
+		align:      e.proseAlign(b),
 	}
 	var p bytes.Buffer
 	p.WriteString(`<w:p>`)
@@ -298,7 +310,7 @@ func (e *exporter) renderListItem(b *document.Block, lvl, numID, availWidthDxa, 
 		indLeftDxa:    leftDxa,
 		hasIndHanging: true,
 		indHangingDxa: 360,
-		align:         b.Align,
+		align:         e.proseAlign(b),
 	}
 
 	var p bytes.Buffer
@@ -349,7 +361,7 @@ func (e *exporter) renderQuote(b *document.Block, availWidthDxa, baseIndentDxa i
 		indLeftDxa:  leftDxa,
 		hasIndRight: true,
 		indRightDxa: 120,
-		align:       b.Align,
+		align:       e.proseAlign(b),
 	}
 	var p bytes.Buffer
 	p.WriteString(`<w:p>`)
@@ -457,7 +469,7 @@ func (e *exporter) renderCallout(group []*document.Block, availWidthDxa, baseInd
 			hasAfter:  true,
 			afterDxa:  after,
 			lineDxa:   288,
-			align:     cb.Align,
+			align:     e.proseAlign(cb),
 		})
 		e.renderInlineRuns(&p, cb.Runs, inlineContext{
 			rels:        rels,
@@ -1060,7 +1072,7 @@ func (e *exporter) renderTableBlock(b *document.Block, availWidthDxa, baseIndent
 	}
 	hasHeader := document.TableHasHeader(b)
 	hasHeaderCol := document.TableHasHeaderCol(b)
-	tableStyle := document.NormalizeTableStyle(b.TableStyle)
+	tableStyle := document.ResolveTableStyle(b.TableStyle, e.opts.DefaultTableStyle)
 
 	var buf bytes.Buffer
 	buf.WriteString(`<w:tbl><w:tblPr>`)
@@ -2036,7 +2048,7 @@ func (e *exporter) renderUnreferencedFootnotes(bw *blockWriter) error {
 			hasAfter:  true,
 			afterDxa:  60,
 			lineDxa:   240,
-			align:     fn.Align,
+			align:     e.proseAlign(fn),
 		})
 		writeStyledTextRun(&p, "["+fn.NoteLabel+"] ", runProps{
 			bold:     true,

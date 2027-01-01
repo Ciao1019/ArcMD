@@ -342,7 +342,7 @@ func (a *App) topSpaceSwitcher(sp *space.Space) {
 		s.Height(topTabHeight),
 		s.Padding(0, 8, 0, 8),
 		s.Gap(6),
-		s.Radius(topTabRadius),
+		s.Radius(a.uiRadius(topTabRadius)),
 		s.Align(s.Center),
 		s.NoShrink(true),
 		s.Cursor(s.CursorPointer),
@@ -363,17 +363,10 @@ func (a *App) topSpaceSwitcher(sp *space.Space) {
 }
 
 func (a *App) topTabPosition() s.Attr {
-	// Folder expansion normally animates new positions. During a morph
-	// the playhead already moves the slots. A new space should also
-	// start at its own positions, even when paths match the old space.
-	tr := ui.Animate(&ui.Transition{Animation: topFolderExpandAnim, Position: true})
-	return s.Dynamic(func() s.Attr {
-		a.watchModel()
-		if a.navMorph.active() || a.pager.moving() {
-			return ui.Animate(nil)
-		}
-		return tr
-	})
+	// Folder expansion width is already animated directly by topFolderTab's
+	// progress signal, so siblings follow 1:1 with layout instead of running
+	// a competing Position transition that lags and snaps after settle.
+	return s.Of()
 }
 
 func (a *App) bindTopTab(tab ui.Element, sp *space.Space, rel string, dim bool, width func() float32) {
@@ -414,7 +407,7 @@ func (a *App) topDocTab(sp *space.Space, n *vault.Node, limit func() float32) {
 		s.Height(topTabHeight),
 		s.Padding(0, 10),
 		s.Gap(6),
-		s.Radius(topTabRadius),
+		s.Radius(a.uiRadius(topTabRadius)),
 		s.Align(s.Center),
 		s.Width(limit),
 		s.MinWidth(0),
@@ -473,7 +466,7 @@ func (a *App) topNewButton(sp *space.Space) {
 	btn := ui.Box().Key("topbar-new").Style(
 		s.Width(topTabHeight),
 		s.Height(topTabHeight),
-		s.Radius(topTabRadius),
+		s.Radius(a.uiRadius(topTabRadius)),
 		s.Align(s.Center),
 		s.Justify(s.Center),
 		s.NoShrink(true),

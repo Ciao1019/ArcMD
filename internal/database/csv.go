@@ -184,7 +184,7 @@ func InferPropertyType(header string, values []string, isFirst bool) Property {
 	numbers := withDecimalPoints(nonEmpty)
 
 	for i, s := range nonEmpty {
-		if _, ok := parseImportBool(s); !ok {
+		if _, ok := ParseCheckbox(s); !ok {
 			allBool = false
 		}
 		if _, fmtKind, usedComma, ok := parseImportNumber(numbers[i]); !ok {
@@ -375,7 +375,7 @@ func ParseImportedCellValue(prop Property, raw string) Value {
 		return TextValue(strings.TrimSpace(cleanNotionRelationText(s)))
 
 	case PropCheckbox:
-		if b, ok := parseImportBool(s); ok {
+		if b, ok := ParseCheckbox(s); ok {
 			return BoolValue(b)
 		}
 		return CoerceValue(prop, TextValue(s))
@@ -418,28 +418,7 @@ func ImportCSVIntoStore(s *Store, r io.Reader) (CSVImportResult, error) {
 
 	defer s.holdRelationSyncs()() // one write for all rows
 	for _, row := range rows {
-		title := ""
-		cellProps := make(map[string]Value, len(props))
-		nonEmpty := false
-		for idx, val := range row {
-			if strings.TrimSpace(val) != "" {
-				nonEmpty = true
-			}
-			if idx >= len(colMap) || colMap[idx] < 0 {
-				continue
-			}
-			p := props[colMap[idx]]
-			if p.Type == PropTitle {
-				if title == "" {
-					title = cleanNotionRelationText(strings.TrimSpace(val))
-				}
-				continue
-			}
-			v := ParseImportedCellValue(p, val)
-			if !v.IsEmpty() {
-				cellProps[p.ID] = v
-			}
-		}
+		title, cellProps, nonEmpty := extractCSVRowValues(props, colMap, row)
 		if !nonEmpty {
 			continue
 		}
@@ -493,7 +472,7 @@ func ImportCSVAsNewDatabase(spaceRoot, targetDir, title string, r io.Reader) (st
 
 	store := NewStore(spaceRoot, dbRel, db)
 	for _, row := range rows {
-		recTitle, propsMap, anyVal := extractCSVRowValues(db.Properties, row)
+		recTitle, propsMap, anyVal := extractCSVRowValues(db.Properties, colMap, row)
 		if !anyVal {
 			continue
 		}
@@ -606,7 +585,7 @@ func ImportNotionDir(spaceRoot, targetDir, srcDir string) (NotionImportResult, e
 		assetDestDir := path.Join(recDir, "assets")
 
 		for _, row := range rows {
-			recTitle, propsMap, anyVal := extractCSVRowValues(db.Properties, row)
+			recTitle, propsMap, anyVal := extractCSVRowValues(db.Properties, colMap, row)
 			if !anyVal {
 				continue
 			}
@@ -895,35 +874,44 @@ func buildInferredDatabaseFromCSV(title string, headers []string, rows [][]strin
 	}, colMap
 }
 
+// alignCSVColumnsToStore finds the property of each column by its header, and
+// adds the ones that s does not have. Each property takes one column: a second
+// column with the same name gets a property of its own, as in a new database.
 func alignCSVColumnsToStore(s *Store, headers []string, rows [][]string) ([]Property, int, []int, error) {
 	db := s.Database()
 	if db == nil {
 		return nil, 0, nil, errors.New("database: nil schema")
 	}
-	colMap := make([]int, len(headers))
-	added := 0
-
-	for i, h := range headers {
-		trimmed := strings.TrimSpace(h)
-		if trimmed == "" {
-			colMap[i] = -1
-			continue
+	colMap := slices.Repeat([]int{-1}, len(headers))
+	used := make([]bool, len(db.Properties))
+	for at, p := range db.Properties {
+		if p.Type == PropTitle {
+			colMap[csvTitleColumn(db, p, headers)], used[at] = at, true
+			break
 		}
-		if i == 0 {
-			idx := -1
-			for j, p := range s.Database().Properties {
-				if p.Type == PropTitle {
-					idx = j
+	}
+	// All names come before the keys: a key stays when its column is renamed, so
+	// another column may have that name by now.
+	for _, of := range []func(Property) string{
+		func(p Property) string { return p.Name },
+		func(p Property) string { return p.Key },
+	} {
+		for i, h := range headers {
+			if h == "" || colMap[i] >= 0 {
+				continue
+			}
+			for at, p := range db.Properties {
+				if !used[at] && strings.EqualFold(of(p), h) {
+					colMap[i], used[at] = at, true
 					break
 				}
 			}
-			if idx >= 0 {
-				colMap[i] = idx
-				continue
-			}
 		}
-		if _, idx := s.Database().propertyNamed(trimmed); idx >= 0 {
-			colMap[i] = idx
+	}
+
+	added := 0
+	for i, h := range headers {
+		if h == "" || colMap[i] >= 0 {
 			continue
 		}
 		vals := make([]string, 0, len(rows))
@@ -932,10 +920,9 @@ func alignCSVColumnsToStore(s *Store, headers []string, rows [][]string) ([]Prop
 				vals = append(vals, row[i])
 			}
 		}
-		inferred := InferPropertyType(trimmed, vals, false)
-		inferred.Key = UniquePropertyKey(s.Database(), trimmed)
+		inferred := InferPropertyType(h, vals, false)
+		inferred.Key = UniquePropertyKey(s.Database(), h)
 		if err := s.AddProperty(inferred); err != nil {
-			colMap[i] = -1
 			continue
 		}
 		added++
@@ -944,12 +931,35 @@ func alignCSVColumnsToStore(s *Store, headers []string, rows [][]string) ([]Prop
 	return slices.Clone(s.Database().Properties), added, colMap, nil
 }
 
-func extractCSVRowValues(props []Property, row []string) (title string, out map[string]Value, nonEmpty bool) {
+// csvTitleColumn returns the column with the titles of the records: the one with
+// the name of the title property, or else the first, as in a new database. A
+// first column without a header is not the title when another column has its
+// key: it holds the row numbers that some programs write.
+func csvTitleColumn(db *Database, title Property, headers []string) int {
+	for i, h := range headers {
+		if h != "" && strings.EqualFold(h, title.Name) {
+			return i
+		}
+	}
+	if headers[0] == "" {
+		for i, h := range headers {
+			if p, _ := db.propertyNamed(h); h != "" && p != nil && p.ID == title.ID {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+// extractCSVRowValues reads the cells of row. colMap has the property of each
+// column, -1 for a column that has none because its header is blank.
+func extractCSVRowValues(props []Property, colMap []int, row []string) (title string, out map[string]Value, nonEmpty bool) {
 	out = make(map[string]Value, len(props))
-	for i, p := range props {
-		if i >= len(row) {
+	for i, at := range colMap {
+		if at < 0 || i >= len(row) {
 			continue
 		}
+		p := props[at]
 		raw := strings.TrimSpace(row[i])
 		if raw != "" {
 			nonEmpty = true
@@ -966,7 +976,9 @@ func extractCSVRowValues(props []Property, row []string) (title string, out map[
 	return title, out, nonEmpty
 }
 
-func parseImportBool(s string) (bool, bool) {
+// ParseCheckbox reads the words and signs for a checked and an unchecked box; ok
+// is false for any other text.
+func ParseCheckbox(s string) (checked, ok bool) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "true", "yes", "1", "x", "[x]", "on", "是", "☑", "checked", "✅":
 		return true, true
@@ -1007,6 +1019,8 @@ func convertDecimalCommas(rows [][]string, props []Property, colMap []int) {
 // is a decimal one everywhere in the column. Numbers like "1,234,567" and
 // "1,000.50" can only be read one way and stay as they are. "1.234" counts as
 // thousands only beside a number such as "1.234,56".
+//
+// parseNumericText passes a number that stands alone, as a column of one.
 func withDecimalPoints(cells []string) []string {
 	numbers := make([]string, len(cells)) // the cells without currency and percent signs
 	decimalCommas, thousandsPoints := false, false

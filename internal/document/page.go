@@ -77,6 +77,26 @@ func (e *Engine) ReplaceDocument(doc *Document) {
 	}
 }
 
+// Load shows doc, which the engine takes over, in the place of the document, as
+// its file says something else by now. The history was that of the other text and
+// goes with it, and the caret goes to the start. A locked document is loaded too.
+func (e *Engine) Load(doc *Document) {
+	if len(doc.Blocks) == 0 {
+		doc.Blocks = []*Block{NewBlock("paragraph", "")}
+	}
+	ev := TxEvent{Kind: TxReplaceDocument, BeforeRevision: e.revision, BeforeVersion: e.version, BeforeDoc: e.Doc}
+	e.Doc, e.Anchor, e.Caret, e.Typing, e.Explicit = doc, 0, 0, Style{}, false
+	e.undo, e.redo, e.toggleFolds = nil, nil, nil
+	e.OnBeforeChange, e.OnBeforeLeafChange = nil, nil // they are about the other text
+	e.version++
+	e.changed()
+	ev.AfterRevision, ev.AfterVersion = e.revision, e.version
+	if e.hasTxListeners() {
+		ev.AfterDoc = doc.Clone()
+	}
+	e.emitTx(ev)
+}
+
 // MapText runs change over the text of every run of the document, as one
 // step of the history, and reports whether anything changed: links that
 // follow a renamed document.
@@ -95,6 +115,74 @@ func (e *Engine) MapText(change func(string) string) bool {
 		e.SetSelection(a, z)
 	})
 	return e.version != before
+}
+
+// ReplaceMatches puts with in place of what find returns for the text of a
+// block, as byte ranges in order, and reports how many there were. It is one
+// step of the history. The new text looks as the first character it replaces.
+func (e *Engine) ReplaceMatches(find func(text string) [][2]int, with string) (count int) {
+	if e.ReadOnly {
+		return 0
+	}
+	e.Edit(func() {
+		for _, leaf := range e.Doc.Leaves() {
+			if matches := find(leaf.Block.Text()); len(matches) > 0 {
+				leaf.Block.replaceMatches(matches, with)
+				count += len(matches)
+			}
+		}
+		a, z := e.Anchor, e.Caret
+		e.SetSelection(a, z)
+	})
+	return count
+}
+
+func (b *Block) replaceMatches(matches [][2]int, with string) {
+	text := b.Text()
+	var runs []Run
+	start, next := 0, 0 // of the run, and the match to replace next
+	for _, run := range b.Runs {
+		at, end := start, start+len(run.Text)
+		for ; next < len(matches) && matches[next][0] < end; next++ {
+			m := matches[next]
+			if m[0] >= start {
+				style := run.Style
+				style.NoMath = false
+				runs = append(runs, run.part(at-start, m[0]-start), Run{Text: with, Style: style})
+			}
+			at = min(m[1], end)
+			if m[1] > end {
+				break // it goes on in the next run
+			}
+		}
+		runs = append(runs, run.part(at-start, end-start))
+		start = end
+	}
+	b.Runs = Compact(runs)
+	for i := len(matches) - 1; i >= 0; i-- {
+		m := matches[i]
+		if len(b.MarkdownEscapes) > 0 {
+			b.MarkdownEscapes = spliceEscapes(b.MarkdownEscapes, b.MarkdownEscapes, m[0], m[1], len(with))
+		}
+		if len(b.Comments) == 0 {
+			continue
+		}
+		from, to := Len(text[:m[0]]), Len(text[:m[1]])
+		for c := range b.Comments {
+			// A comment in the middle of the old text stays with the new.
+			if offset := &b.Comments[c].Offset; *offset >= to {
+				*offset += from + Len(with) - to
+			} else if *offset > from {
+				*offset = from + Len(with)
+			}
+		}
+	}
+}
+
+// part is the run with the bytes of its text from a to z.
+func (r Run) part(a, z int) Run {
+	r.Text = r.Text[a:z]
+	return r
 }
 
 // Section is the top-level blocks a heading heads: the heading at index i

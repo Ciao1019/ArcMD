@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Ciao1019/ArcMD/internal/comments"
 	"github.com/Ciao1019/ArcMD/internal/database"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -1213,7 +1212,7 @@ func (a *App) ctlDocEdit(raw []byte) (any, error) {
 		Space       string         `json:"space"`
 		Path        string         `json:"path"`
 		Mode        string         `json:"mode"`
-		Content     string         `json:"content"`
+		Content     *string        `json:"content"`
 		OldText     string         `json:"oldText"`
 		NewText     string         `json:"newText"`
 		ReplaceAll  bool           `json:"replaceAll"`
@@ -1252,13 +1251,35 @@ func (a *App) ctlDocEdit(raw []byte) (any, error) {
 	}
 
 	mode := strings.ToLower(strings.TrimSpace(p.Mode))
+	content := ""
+	if p.Content != nil {
+		content = *p.Content
+	}
+	patches := p.OldText != "" || p.NewText != ""
 	if mode == "" {
-		mode = "replace"
+		// Some clients send the arguments they do not use as empty strings, so
+		// an empty content counts only when nothing else is given.
+		switch {
+		case content != "":
+			mode = "replace"
+		case patches:
+			mode = "patch"
+		case p.Icon != nil || p.Cover != nil || p.CoverY != nil || p.Goal != nil || len(p.Frontmatter) > 0:
+			mode = "frontmatter"
+		case p.Content != nil:
+			mode = "replace"
+		default:
+			return nil, errors.New("nothing to change: give content, oldText and newText, or metadata")
+		}
 	}
 	var next string
 	switch mode {
 	case "replace":
-		next = ensureTrailingNewlineStr(p.Content)
+		if p.Content == nil || content == "" && patches {
+			// Taking it for an empty text would delete the whole document.
+			return nil, errors.New("content is required when mode='replace' (use patch for oldText and newText, or frontmatter for metadata only)")
+		}
+		next = ensureTrailingNewlineStr(content)
 	case "patch":
 		if p.OldText == "" {
 			return nil, errors.New("oldText is required when mode='patch'")
@@ -1277,12 +1298,12 @@ func (a *App) ctlDocEdit(raw []byte) (any, error) {
 		}
 		next = ensureTrailingNewlineStr(next)
 	case "append":
-		next, err = insertMarkdownChunk(cur, p.Content, p.Heading, false)
+		next, err = insertMarkdownChunk(cur, content, p.Heading, false)
 		if err != nil {
 			return nil, err
 		}
 	case "prepend":
-		next, err = insertMarkdownChunk(cur, p.Content, p.Heading, true)
+		next, err = insertMarkdownChunk(cur, content, p.Heading, true)
 		if err != nil {
 			return nil, err
 		}
@@ -1475,12 +1496,11 @@ func (a *App) commitMarkdownForControl(sp *space.Space, rel, nextText string) er
 		if err := res.refusesControl(); err != nil {
 			return err
 		}
-		res.ed.LeavePreedit()
 		_ = res.retain()
 		res.syncSourceToModel()
 		next := editor.ImportMarkdown(nextText)
-		keepIDs(next.Blocks, res.ed.Engine.Doc.Blocks)
-		res.ed.Engine.ReplaceDocument(next)
+		keepIDs(next.Blocks, res.ed.Committed().Blocks)
+		replaceDocument(res.ed, next)
 		if res.source {
 			res.refreshSourceFromModel()
 		}
@@ -1920,15 +1940,9 @@ func (a *App) safeTrashInSpace(sp *space.Space, rel string) (map[string]any, err
 		return nil, kErr
 	}
 	a.releasePDFHandles(sp, rel)
-	itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, rel, full)
+	itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, rel, full, kept, commentArchID)
 	if err != nil {
 		a.reopenResidentPDFs(sp, rel)
-		if backedUp {
-			_ = a.bin.Forget(kept)
-		}
-		if !sp.IsExternal() && commentArchID != "" {
-			comments.DiscardTrashBackup(sp.Root, commentArchID)
-		}
 		return nil, err
 	}
 	a.recordOSTrashPaths(&kept, backedUp, itemTrashPath, assetsTrashPath)

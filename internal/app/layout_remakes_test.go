@@ -234,8 +234,10 @@ func TestToolbarAndSpaceHomeAvoidPerFrameDynamicOnRemakes(t *testing.T) {
 			tt.Resize(w, 860)
 			tt.Frame()
 		}
-		if _, ok := tt.Find("表格"); ok {
-			t.Fatal("expected custom toolbar hidden below minToolbarCardWidth")
+		if _, ok := tt.Find("表格"); !ok {
+			if _, ok := tt.Find("更多快捷工具"); !ok {
+				t.Fatal("neither inline nor overflow tools at 480 DIP")
+			}
 		}
 		tt.Resize(1280, 860)
 		tt.Frame()

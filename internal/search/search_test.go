@@ -131,6 +131,24 @@ func TestSearchLiveAndLimits(t *testing.T) {
 	}
 }
 
+func TestSearchExact(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	write(t, a, "Notes.arcmd", "The cat sat in category one.")
+	write(t, b, "Many.arcmd", "cat cat cat ")
+	p := &plain{}
+	ix := Refresh(nil, []Root{{Space: "a", Path: a}, {Space: "b", Path: b}}, p.extract)
+	only := func(space string) bool { return space == "a" }
+	if hits := ix.SearchExact("cat ", only, 1); len(hits) != 1 || hits[0].Path != "Notes.arcmd" || hits[0].Count != 1 {
+		t.Errorf("in one space: %+v", hits)
+	}
+	if hits := ix.SearchExact("cat ", nil, 10); len(hits) != 2 || hits[0].Count+hits[1].Count != 4 {
+		t.Errorf("in all spaces: %+v", hits)
+	}
+	if hits := ix.SearchExact("one. ", nil, 10); len(hits) != 0 {
+		t.Errorf("with a space that is not there: %+v", hits)
+	}
+}
+
 func TestSnippet(t *testing.T) {
 	long := strings.Repeat("前文", 30) + "\n第二行 关键词 在这里" + strings.Repeat("后", 80)
 	q := []rune("关键词")

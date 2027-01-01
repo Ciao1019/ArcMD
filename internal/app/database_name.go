@@ -22,7 +22,7 @@ func isUntitledRecord(name string) bool {
 // isNewRecord reports whether d is a record that was edited here and whose file
 // has no name of its own yet. Looking at a record names no file.
 func (a *App) isNewRecord(d *document) bool {
-	if !isUntitledRecord(vault.Title(d.rel)) || d.ed.Version()+d.sourceVersion == 0 {
+	if !isUntitledRecord(vault.Title(d.rel)) || d.ed.Version()+d.sourceVersion == d.loadedVersion {
 		return false
 	}
 	store, _, _ := a.owningDatabaseFor(d)

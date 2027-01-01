@@ -366,14 +366,15 @@ func buildFooterXML(pal Palette) []byte {
 
 type orderedNumInstance struct {
 	numID         int
-	abstractNumID int
 	ilvl          int
 	startOverride int
 }
 
-// numberingTable owns abstractNumId 0 (bullet), 1 (ordered), 2 (task) and
-// dynamically allocates <w:num> instances with <w:lvlOverride><w:startOverride>
-// whenever an ordered list starts or specifies Start > 0.
+// numberingTable owns abstractNumId 0 (bullet), 2 (task) and dynamically
+// allocates <w:num> instances with <w:lvlOverride><w:startOverride> whenever an
+// ordered list starts or specifies Start > 0. Each of these has an abstractNum
+// of its own, with the same ID: lists that share one also share its counters, so
+// a list in a quote would change the numbers of the list around it.
 type numberingTable struct {
 	bulletNumID int
 	taskNumID   int
@@ -397,7 +398,6 @@ func (nt *numberingTable) newOrderedNum(ilvl, start int) int {
 	nt.nextNumID++
 	nt.orderedNums = append(nt.orderedNums, orderedNumInstance{
 		numID:         id,
-		abstractNumID: 1,
 		ilvl:          min(8, max(0, ilvl)),
 		startOverride: start,
 	})
@@ -426,21 +426,23 @@ func (nt *numberingTable) bytes(pal Palette) []byte {
 	}
 	buf.WriteString(`</w:abstractNum>`)
 
-	// abstractNum 1: Multi-level ordered lists (ilvl 0..8)
-	buf.WriteString(`<w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/>`)
+	// abstractNum 3 and up: Multi-level ordered lists (ilvl 0..8)
 	orderedFmts := [3]string{"decimal", "lowerLetter", "lowerRoman"}
-	for lvl := 0; lvl <= 8; lvl++ {
-		left := 360 * (lvl + 1)
-		fmt.Fprintf(&buf, `<w:lvl w:ilvl="%d">`, lvl)
-		buf.WriteString(`<w:start w:val="1"/>`)
-		fmt.Fprintf(&buf, `<w:numFmt w:val="%s"/>`, orderedFmts[lvl%3])
-		fmt.Fprintf(&buf, `<w:lvlText w:val="%%%d."/>`, lvl+1)
-		buf.WriteString(`<w:lvlJc w:val="left"/>`)
-		fmt.Fprintf(&buf, `<w:pPr><w:ind w:left="%d" w:hanging="360"/></w:pPr>`, left)
-		fmt.Fprintf(&buf, `<w:rPr><w:color w:val="%s"/></w:rPr>`, accentHex)
-		buf.WriteString(`</w:lvl>`)
+	for _, ord := range nt.orderedNums {
+		fmt.Fprintf(&buf, `<w:abstractNum w:abstractNumId="%d"><w:multiLevelType w:val="hybridMultilevel"/>`, ord.numID)
+		for lvl := 0; lvl <= 8; lvl++ {
+			left := 360 * (lvl + 1)
+			fmt.Fprintf(&buf, `<w:lvl w:ilvl="%d">`, lvl)
+			buf.WriteString(`<w:start w:val="1"/>`)
+			fmt.Fprintf(&buf, `<w:numFmt w:val="%s"/>`, orderedFmts[lvl%3])
+			fmt.Fprintf(&buf, `<w:lvlText w:val="%%%d."/>`, lvl+1)
+			buf.WriteString(`<w:lvlJc w:val="left"/>`)
+			fmt.Fprintf(&buf, `<w:pPr><w:ind w:left="%d" w:hanging="360"/></w:pPr>`, left)
+			fmt.Fprintf(&buf, `<w:rPr><w:color w:val="%s"/></w:rPr>`, accentHex)
+			buf.WriteString(`</w:lvl>`)
+		}
+		buf.WriteString(`</w:abstractNum>`)
 	}
-	buf.WriteString(`</w:abstractNum>`)
 
 	// abstractNum 2: Task lists (ilvl 0..8, hanging indent with explicit ☑/☐ run in text)
 	buf.WriteString(`<w:abstractNum w:abstractNumId="2"><w:multiLevelType w:val="hybridMultilevel"/>`)
@@ -463,7 +465,7 @@ func (nt *numberingTable) bytes(pal Palette) []byte {
 
 	// Dynamic ordered list instances with lvlOverride + startOverride
 	for _, ord := range nt.orderedNums {
-		fmt.Fprintf(&buf, `<w:num w:numId="%d"><w:abstractNumId w:val="%d"/>`, ord.numID, ord.abstractNumID)
+		fmt.Fprintf(&buf, `<w:num w:numId="%d"><w:abstractNumId w:val="%d"/>`, ord.numID, ord.numID)
 		fmt.Fprintf(&buf, `<w:lvlOverride w:ilvl="%d"><w:startOverride w:val="%d"/></w:lvlOverride>`, ord.ilvl, ord.startOverride)
 		buf.WriteString(`</w:num>`)
 	}

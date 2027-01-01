@@ -2,7 +2,7 @@
 
 <img src="docs/images/readme/intro-en.svg" width="840" alt="ArcMD — A local Markdown editor inspired by Arc">
 
-[简体中文](README.md) · English · [Website](https://arcmd.wl.do/en/) · [CLI Docs](https://arcmd.wl.do/en/cli/) · [Roadmap](https://github.com/Ciao1019/ArcMD/issues/80)
+[简体中文](README.md) · English · [Website](https://arcmd.wl.do/en/) · [CLI Docs](https://arcmd.wl.do/en/cli/) · [Roadmap](https://github.com/Ciao1019/ArcMD/issues/684)
 
 <a href="mygo.json"><img src="https://img.shields.io/badge/version-1.0.3-F21158" alt="Version 1.0.3"></a>
 <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android-F25F11" alt="macOS, Windows, Linux and Android">
@@ -23,7 +23,7 @@
 
 <sub>The Linux desktop app, including the AppImage, requires GTK 4.14 or later on the host.</sub>
 
-<sub>Version 1.0.3 · <a href="https://github.com/Ciao1019/ArcMD/releases">All Releases</a> · <a href="docs/building.md">Build from Source</a> · <a href="docs/plugins.md">Plugins</a> · <a href="docs/architecture.md">Architecture</a></sub>
+<sub>Version 1.0.3 · <a href="https://github.com/Ciao1019/ArcMD/releases">All Releases</a> · <a href="docs/building.md">Build from Source</a> · <a href="docs/plugins.md">Plugins</a> · <a href="docs/architecture.md">Architecture</a> · <a href="docs/telemetry.en.md">Privacy &amp; Telemetry</a></sub>
 
 </div>
 
@@ -99,6 +99,14 @@ Across **100 consecutive operations** in a mixed document of **1 million charact
 - **Reproduce**: [Performance report](docs/performance.md) · [Benchmark harness](tools/perf/README.md).
 
 </details>
+
+## Privacy & Telemetry
+
+ArcMD keeps all documents strictly local and never uploads document content, titles, paths, space names, search queries, AI prompts, or client IP addresses. Lightweight network checks are enabled by default and can be inspected or disabled at any time (see [docs/telemetry.en.md](docs/telemetry.en.md)):
+
+- **Anonymous usage stats & crash reports**: Toggle off or inspect the exact byte-for-byte JSON payload in **Settings › Privacy**, or via CLI (`arcmd telemetry status` / `arcmd telemetry off`).
+- **Automatic update checks & ID-less active ping**: Toggle off **Check for Updates Automatically** under **Settings › General › Updates** (or run `arcmd telemetry off --all`).
+- **Environment opt-out**: Setting `ARCMD_TELEMETRY=off` or `DO_NOT_TRACK=1` disables all telemetry, pings, and crash reports globally.
 
 ## Contributors
 

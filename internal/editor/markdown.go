@@ -1174,7 +1174,11 @@ func splitFloatingImageParagraph(in []parser.Inline, inSrc string, indent int, n
 	if nextIdx == 0 || (align != "left" && align != "right") || nextIdx >= len(in) {
 		return nil
 	}
-	runs, comments, escapes := importRunsAndCommentsWithBreak(in[nextIdx:], inSrc, document.Style{}, "\u2028")
+	text := slices.Clone(in[nextIdx:])
+	for i := range text {
+		text[i].Next -= nextIdx // it counts from the start of the slice
+	}
+	runs, comments, escapes := importRunsAndCommentsWithBreak(text, inSrc, document.Style{}, "\u2028")
 	runs, comments, escapes = trimLeadingSpaceAndBreaks(runs, comments, escapes)
 	if len(runs) == 0 && len(comments) == 0 {
 		return nil
@@ -5090,7 +5094,7 @@ func escapePlainSegment(s string, skipWiki, inLink, forceEscapeHL bool, escapes 
 	for _, l := range links {
 		b.WriteString(escape(s[pos:l.Start], document.SliceEscapes(escapes, pos, l.Start)))
 		b.WriteString("[[")
-		b.WriteString(escapeWikiInner(s[l.Start+2:l.End-2], forceEscapeHL))
+		b.WriteString(escapeWikiInner(s[l.Start+2:l.End-2], forceEscapeHL, document.SliceEscapes(escapes, l.Start+2, l.End-2)))
 		b.WriteString("]]")
 		pos = l.End
 		// Prevent "[[Target]](note)" from turning "[Target](note)" into an inline link.
@@ -5207,9 +5211,14 @@ func hasHighlightSyntax(s string) bool {
 	return false
 }
 
-func escapeWikiInner(inner string, forceEscapeHL bool) string {
+func escapeWikiInner(inner string, forceEscapeHL bool, escapes []int) string {
 	var b strings.Builder
+	ei := 0
 	for i := 0; i < len(inner); {
+		for ei < len(escapes) && escapes[ei] < i {
+			ei++
+		}
+		escaped := ei < len(escapes) && escapes[ei] == i
 		r, n := utf8.DecodeRuneInString(inner[i:])
 		switch r {
 		case '\\':
@@ -5220,6 +5229,12 @@ func escapeWikiInner(inner string, forceEscapeHL bool) string {
 			b.WriteString("\\`")
 		case '<':
 			b.WriteString("&lt;")
+		case '#':
+			if escaped {
+				b.WriteString("\\#")
+			} else {
+				b.WriteByte('#')
+			}
 		case '_':
 			prevAlnum := false
 			if i > 0 {
