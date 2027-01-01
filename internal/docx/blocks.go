@@ -74,7 +74,9 @@ func (e *exporter) renderBlocks(bw *blockWriter, bs []*document.Block, availWidt
 
 		isList := b.Kind == "bullet" || b.Kind == "numbered" || b.Kind == "task"
 		if !isList {
-			activeOrderedNumID = [9]int{}
+			// A paragraph or formula inside an item leaves the lists around it
+			// counting, as in document.AdvanceListCounters.
+			clear(activeOrderedNumID[min(9, max(0, b.ListNesting())):])
 		}
 
 		switch b.Kind {
