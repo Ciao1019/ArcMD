@@ -21,11 +21,11 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/pdf"
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -115,6 +115,7 @@ func (a *App) openWikiFromBoard(d *document, name string, split bool) {
 	if d == nil {
 		return
 	}
+	a.telemetryInc(telemetry.FeatEditorWikiLink)
 	if sp, rel, ok := a.findWiki(d.space.ID, d.rel, name); ok {
 		if split {
 			a.openSplit(sp, rel, false, false)
@@ -316,7 +317,7 @@ func (a *App) documentCornerLive(d *document, cardWidth func() float32) {
 	}
 	ui.DynamicOn(func() controls {
 		a.watchModel()
-		return controls{a.optionsRevision, d.source, d.locked(), a.coverFor(d)}
+		return controls{a.toolbarRevision(d), d.source, d.locked(), a.coverFor(d)}
 	}, func(controls) { a.documentCornerContents(d, cardWidth) })
 }
 func (a *App) documentCornerContents(d *document, cardWidth func() float32) {
@@ -350,22 +351,7 @@ func (a *App) documentCornerContents(d *document, cardWidth func() float32) {
 		})
 		return
 	}
-	row := ui.Row().Key("doc-corner").Style(style.Gap(2), style.Align(style.Center))
-	a.contextMenu(row, a.customToolbarContextMenu)
-	row.Children(func() {
-		if d.source {
-			a.customToolbarCornerLive(d, cardWidth)
-			return
-		}
-		if a.showPageZoomButton(d) {
-			a.pageZoomButton(d)
-		}
-		if a.inWindow(d) {
-			a.pageWidthButton(d)
-		}
-		a.customToolbarCornerLive(d, cardWidth)
-		modelView(a, func() bool { return d.ed.ReadOnly }, func() { d.ed.Corner(setReadOnly) })
-	})
+	a.documentToolbar(d, cardWidth, false)
 }
 
 // errNoBoardYet is the error for a board without a file, which drawing on it

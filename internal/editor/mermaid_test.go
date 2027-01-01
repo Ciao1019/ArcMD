@@ -11,11 +11,73 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/mermaid"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 const flowMermaidMD = "```mermaid\nflowchart LR\n    A[Begin] --> B[End]\n```"
 const seqMermaidMD = "```mermaid\nsequenceDiagram\n    Alice->>Bob: Ping\n    Bob-->>Alice: Pong\n```"
+
+func TestMermaidToolbarCursor(t *testing.T) {
+	e, tt := newTester("Before\n\n" + flowMermaidMD + "\n\nAfter")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	bounds, _ := tt.Find("文档")
+	id := e.rows[1].leaf.Block.ID
+	card := func() decoration { return *e.indexedDecoration(e.decorationIDs[id]) }
+	check := func(name string, r ui.Rect, want style.CursorShape) ui.Point {
+		t.Helper()
+		if r.W <= 0 || r.H <= 0 {
+			t.Fatalf("missing %s", name)
+		}
+		p := ui.Point{X: bounds.X + r.X + r.W/2, Y: bounds.Y + r.Y + r.H/2}
+		tt.MoveTo(p)
+		tt.Frame()
+		if got := tt.Cursor(); got != want {
+			t.Errorf("%s: cursor = %v, want %v", name, got, want)
+		}
+		return p
+	}
+	d := card()
+	before, rev := e.Selection(), e.Revision()
+	check("unavailable export", mermaidExportButton(d), style.CursorText)
+	changeOptions(e, func(o *Options) { o.ExportMermaid = func(MermaidExport) {} })
+	tt.Frame()
+	check("zoom", mermaidZoomButton(d, false), style.CursorPointer)
+	check("export", mermaidExportButton(d), style.CursorPointer)
+	copyBox := mermaidCopyButton(d)
+	check("gap before copy", ui.Rect{X: copyBox.X - 4, Y: copyBox.Y, W: 2, H: copyBox.H}, style.CursorText)
+	check("copy icon", ui.Rect{X: copyBox.X + 4, Y: copyBox.Y, W: 14, H: copyBox.H}, style.CursorPointer)
+	copyAt := check("copy label", copyBox, style.CursorPointer)
+	tt.ClickAt(copyAt)
+	tt.Frame()
+	if e.copiedID != id || e.Selection() != before || e.sourcePreview.selected || e.Revision() != rev {
+		t.Fatal("copy should leave the selection, preview and document intact")
+	}
+
+	tt.ClickAt(check("edit", mermaidEditButton(d), style.CursorPointer))
+	tt.Frame()
+	d = card()
+	if d.mermaidHidden {
+		t.Fatal("edit did not reveal the source")
+	}
+	check("language", mermaidLanguageButton(d), style.CursorPointer)
+	check("source copy", mermaidCopyButton(d), style.CursorPointer)
+	r := e.rows[1]
+	check("source text", ui.Rect{X: r.x, Y: r.y, W: 20, H: 16}, style.CursorText)
+
+	e.SetSelection(0, 0)
+	e.SetReadOnly(true)
+	tt.Frame()
+	d = card()
+	check("unused zoom position", mermaidZoomButton(d, false), style.CursorText)
+	check("read-only copy", mermaidCopyButton(d), style.CursorPointer)
+	check("read-only export", mermaidExportButton(d), style.CursorPointer)
+	tt.ClickAt(check("read-only zoom", mermaidZoomButton(d, true), style.CursorPointer))
+	if !e.mermaidViewer.open || e.Revision() != rev {
+		t.Fatal("read-only zoom should open the viewer without editing the document")
+	}
+}
 
 func TestMermaidReadingAndEditing(t *testing.T) {
 	e, tt := newTester("Before\n\n" + flowMermaidMD + "\n\nAfter")
@@ -556,6 +618,9 @@ func TestMermaidDataChartsInsertRenderPDFAndPNG(t *testing.T) {
 		{"class", "类图", (*Editor).InsertMermaidClass},
 		{"journey", "用户旅程图", (*Editor).InsertMermaidJourney},
 		{"c4", "C4 架构图", (*Editor).InsertMermaidC4},
+		{"radar", "雷达图", (*Editor).InsertMermaidRadar},
+		{"kanban", "看板图", (*Editor).InsertMermaidKanban},
+		{"packet", "协议报文图", (*Editor).InsertMermaidPacket},
 	}
 
 	for _, tc := range cases {
@@ -712,6 +777,14 @@ func TestMermaidSlashMenuSearchKeywords(t *testing.T) {
 		{"架构图", "mermaid-c4"},
 		{"c4", "mermaid-c4"},
 		{"c4container", "mermaid-c4"},
+		{"雷达图", "mermaid-radar"},
+		{"蛛网图", "mermaid-radar"},
+		{"radar", "mermaid-radar"},
+		{"看板图", "mermaid-kanban"},
+		{"kanban", "mermaid-kanban"},
+		{"报文图", "mermaid-packet"},
+		{"协议图", "mermaid-packet"},
+		{"packet", "mermaid-packet"},
 	} {
 		e.slashQuery = tc.query
 		entries := e.slashEntries()
@@ -737,5 +810,71 @@ func TestMermaidLeadingBlankLinePreservesErrorLineNumber(t *testing.T) {
 	}
 	if !strings.Contains(e.rows[0].mermaidErr, "line 4:") {
 		t.Fatalf("expected error on line 4 (accounting for leading blank line), got %q", e.rows[0].mermaidErr)
+	}
+}
+
+func TestMermaidHighlightHyphenatedAndContextKeywords(t *testing.T) {
+	pg := Page{
+		CodeText: style.RGB(20, 20, 20),
+		Tokens: CodeTokens{
+			Keyword:  style.RGB(210, 30, 30),
+			String:   style.RGB(20, 140, 40),
+			Comment:  style.RGB(130, 130, 130),
+			Function: style.RGB(30, 80, 210),
+		},
+	}
+	kwColor := pg.Tokens.Keyword
+	textColor := pg.CodeText
+
+	spanColorOf := func(line, wantText string) (style.Color, bool) {
+		for _, sp := range lexMermaidLine(line, pg) {
+			if sp.Text == wantText {
+				return style.Resolve(sp.Style).TextColor(), true
+			}
+		}
+		return style.Color{}, false
+	}
+
+	// Whole hyphenated keywords must highlight as one token, not split half-red.
+	for _, line := range []string{"xychart-beta", "sankey-beta", "radar-beta", "packet-beta", "  x-axis [A, B]", "  y-axis \"Count\" 0 --> 100"} {
+		tok := strings.Fields(line)[0]
+		if got, ok := spanColorOf(line, tok); !ok || got != kwColor {
+			t.Errorf("line %q: token %q highlighted=%v color=%v, want full Keyword color", line, tok, ok, got)
+		}
+	}
+
+	// Line-leading chart keywords and their option values highlight properly.
+	for _, tc := range []struct {
+		line string
+		tok  string
+	}{
+		{"  axis a, b, c", "axis"},
+		{"  curve x{1, 2, 3}", "curve"},
+		{"  graticule polygon", "graticule"},
+		{"  graticule polygon", "polygon"},
+		{"  showLegend true", "showLegend"},
+		{"  showLegend true", "true"},
+		{"  max 100", "max"},
+		{"  min 0", "min"},
+		{"  ticks 5", "ticks"},
+	} {
+		if got, ok := spanColorOf(tc.line, tc.tok); !ok || got != kwColor {
+			t.Errorf("line %q: expected %q to be Keyword (found=%v color=%v)", tc.line, tc.tok, ok, got)
+		}
+	}
+
+	// Words inside titles or card text must not highlight as keywords.
+	for _, line := range []string{
+		"  title Find max and min values",
+		"    t1[check max min true false circle polygon]",
+		"    t2[Fix radar kanban packet pie gantt radar-beta chart]",
+		"    A[pie chart] --> B[packet loss]",
+	} {
+		for _, sp := range lexMermaidLine(line, pg) {
+			c := style.Resolve(sp.Style).TextColor()
+			if c == kwColor && strings.TrimSpace(sp.Text) != "title" {
+				t.Errorf("line %q: unexpected Keyword highlight on %q (want %v)", line, sp.Text, textColor)
+			}
+		}
 	}
 }

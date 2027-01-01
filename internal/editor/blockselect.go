@@ -418,7 +418,7 @@ func (e *Editor) writeFragment(fragment *document.Document, text string, write f
 		if e.copyPlainText {
 			text = exportFragmentPlainText(fragment)
 		} else if !rich(fragment) {
-			text = plainFragmentText(fragment)
+			text = plainFragmentTextWithEscapes(fragment)
 		} else {
 			text = trimNewline(ExportMarkdown(fragment))
 		}

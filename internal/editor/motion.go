@@ -1545,11 +1545,11 @@ func (e *Editor) visualOffset(r row) (dx, dy float32) {
 		if tbl, rowIdx, colIdx, ok := e.Engine.CellAt(blockID); ok &&
 			(m.tableSliding || e.tableDrag.active && e.tableDrag.id == tbl.ID || e.tableColDrag.active && e.tableColDrag.id == tbl.ID) {
 			dy += e.tableRowVisualDY(tbl.ID, rowIdx)
-			if e.tableDrag.active && e.tableDrag.id == tbl.ID && e.tableDrag.from == rowIdx {
+			if e.tableDrag.active && e.tableDrag.id == tbl.ID && e.tableDrag.moves(rowIdx) {
 				dy += e.tableDrag.y - e.tableDrag.startY
 			}
 			dx += e.tableColVisualDX(tbl.ID, colIdx)
-			if e.tableColDrag.active && e.tableColDrag.id == tbl.ID && e.tableColDrag.from == colIdx {
+			if e.tableColDrag.active && e.tableColDrag.id == tbl.ID && e.tableColDrag.moves(colIdx) {
 				dx += e.tableColDrag.x - e.tableColDrag.startX
 			}
 		}

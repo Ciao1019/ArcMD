@@ -316,12 +316,22 @@ func (a *App) replaceView() {
 	}
 
 	w, h := c.Size().Peek().Width, c.Size().Peek().Height
+	type query struct {
+		text string
+		all  bool
+	}
+	// Another search starts at the top of its list, other colors do not.
+	var (
+		listed   query
+		scrolled = ui.NewScrollState()
+	)
 	a.spaceModal("replace-all", &r.open, func(t *ui.Theme) {
 		ui.Column().Key("replace-body").Style(style.Width(min(620, w-t.Space(20))), style.Height(min(520, h-t.Space(20)))).Style(style.Gap(12)).Children(func() {
 			ui.Text(i18n.T("在所有文档中查找和替换")).Style(style.FontSize(16), style.FontWeight(600))
 			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 				ui.Text(i18n.T("查找")).Style(style.Width(36), style.TextColor(t.TextMuted))
-				a.textInput(&r.find).Placeholder(i18n.T("要查找的文字（不区分大小写）")).Style(style.Grow(1)).AutoFocus().Label(i18n.T("查找"))
+				find := a.textInput(&r.find).Placeholder(i18n.T("要查找的文字（不区分大小写）")).Style(style.Grow(1))
+				a.opensOn(find.Label(i18n.T("查找")))
 			})
 			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 				ui.Text(i18n.T("替换")).Style(style.Width(36), style.TextColor(t.TextMuted))
@@ -336,19 +346,13 @@ func (a *App) replaceView() {
 				choice := ui.NewSignal(scope)
 				ui.Segmented(choice, i18n.T("当前空间"), i18n.T("所有空间")).Key("replace-scope").Label(i18n.T("范围")).OnChange(func() { r.everywhere = choice.Peek() == 1; a.modelChanged() })
 			})
-			ui.DynamicOn(func() struct {
-				query string
-				all   bool
-			} {
+			ui.DynamicOn(func() query {
 				a.watchModel()
-				return struct {
-					query string
-					all   bool
-				}{r.find, r.everywhere}
-			}, func(struct {
-				query string
-				all   bool
-			}) {
+				return query{r.find, r.everywhere}
+			}, func(q query) {
+				if q != listed {
+					listed, scrolled = q, ui.NewScrollState()
+				}
 				hits := a.replaceHits()
 				total := 0
 				for _, hit := range hits {
@@ -357,7 +361,7 @@ func (a *App) replaceView() {
 				var hitsScroll ui.Element
 				ui.Column().Key("replace-hits-wrap").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 					hitsScroll = ui.ScrollView().Key("replace-hits").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, uiscroll.Gutter, 2, 2))
-					uiscroll.Attach(hitsScroll, uiscroll.Options{Vertical: true})
+					uiscroll.Attach(hitsScroll, uiscroll.Options{Vertical: true, Track: scrolled})
 				})
 				hitsScroll.Children(func() {
 					ui.Column().Style(style.Gap(2)).Children(func() {

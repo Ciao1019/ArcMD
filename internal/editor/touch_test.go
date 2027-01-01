@@ -178,8 +178,18 @@ func TestTouchDragScrollsWithoutSelectionOrIME(t *testing.T) {
 			if tc.phone {
 				assertNoIME(t, tt, "after touch drag")
 				assertNoNativeEditMenu(t, tt, "after touch drag")
+			} else if tc.readOnly {
+				// Physical keys still reach the locked editor, without starting a composition.
+				if active, noIME := tt.TextInputActive(); !active || !noIME {
+					t.Fatalf("after locked desktop drag: active=%v noIME=%v", active, noIME)
+				}
+				before := e.Text()
+				tt.Type("x")
+				tt.Frame()
+				if e.Text() != before || e.refusedAt.IsZero() {
+					t.Fatal("typing after a locked desktop drag should only show the read-only notice")
+				}
 			} else {
-				// On desktop (!Phone), editorTextInput.ReadOnly() must never lock out physical keyboard typing.
 				assertIMEActive(t, tt, "after desktop touch drag")
 			}
 		})

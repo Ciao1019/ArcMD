@@ -2640,11 +2640,12 @@ func (a *App) renderHalfYearCalendar(sp *space.Space, data spaceHomeData, pal sp
 			style.Height(func() float32 { return metrics.Get().totalH }),
 		).Style(style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleImage).Label(i18n.T("文档更新日历"))
 	})
+	hover := ui.NewSignal(-1)
 	ui.Effect(func() {
 		metrics.Get()
+		hover.Get()
 		calBox.Repaint()
 	})
-	hover := ui.NewSignal(-1)
 	calBox.OnHover(func(in bool) {
 		if !in {
 			hover.Set(-1)
@@ -2759,7 +2760,7 @@ func (a *App) renderHalfYearCalendar(sp *space.Space, data spaceHomeData, pal sp
 				} else if cellData.isToday {
 					p.Border(cr, pal.accent, 1.6, m.cellRadius)
 				}
-				if idx == hover.Get() {
+				if idx == hover.Peek() {
 					p.Border(cr, pal.ink, 1.6, m.cellRadius)
 				}
 			}
@@ -3053,7 +3054,7 @@ func buildSpaceHomeData(sp *space.Space, ix *search.Index, now time.Time, captur
 			}
 		}
 		if strings.Contains(txt, "#") {
-			for _, tn := range wiki.TagNames(txt) {
+			for _, tn := range wiki.TagNamesExcluding(txt, spans) {
 				low := strings.ToLower(tn)
 				tc := tagMap[low]
 				if tc == nil {

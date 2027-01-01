@@ -184,6 +184,7 @@ func evaluateRollupWithContext(ctx *evalContext, rec *Record, prop Property, dep
 	switch agg {
 	case AggShowOriginal:
 		var vals []string
+		var from []Value
 		for _, r := range evalRecs {
 			v := r.ValueFor(targetProp)
 			if v.IsEmpty() {
@@ -191,15 +192,17 @@ func evaluateRollupWithContext(ctx *evalContext, rec *Record, prop Property, dep
 			}
 			if s := FormatValue(targetProp, v); s != "" {
 				vals = append(vals, s)
+				from = append(from, v)
 			}
 		}
 		if len(vals) == 0 {
 			return EmptyValue()
 		}
-		return ListValue(vals...)
+		return shownList(vals, from)
 
 	case AggShowUnique:
 		var vals []string
+		var from []Value
 		seen := make(map[string]bool)
 		for _, r := range evalRecs {
 			v := r.ValueFor(targetProp)
@@ -212,6 +215,7 @@ func evaluateRollupWithContext(ctx *evalContext, rec *Record, prop Property, dep
 					if item != "" && !seen[low] {
 						seen[low] = true
 						vals = append(vals, item)
+						from = append(from, TextValue(item))
 					}
 				}
 			} else if s := FormatValue(targetProp, v); s != "" {
@@ -219,13 +223,14 @@ func evaluateRollupWithContext(ctx *evalContext, rec *Record, prop Property, dep
 				if !seen[low] {
 					seen[low] = true
 					vals = append(vals, s)
+					from = append(from, v)
 				}
 			}
 		}
 		if len(vals) == 0 {
 			return EmptyValue()
 		}
-		return ListValue(vals...)
+		return shownList(vals, from)
 	}
 
 	res := ComputeAggregation(targetProp, evalRecs, agg)
@@ -242,7 +247,7 @@ func evaluateRollupWithContext(ctx *evalContext, rec *Record, prop Property, dep
 		if res.Display == "" {
 			return EmptyValue()
 		}
-		return TextValue(res.Display)
+		return Value{Kind: ValText, Text: res.Display, nums: []float64{res.Number}}
 	default:
 		if prop.Number != nil && strings.EqualFold(prop.Number.Format, "percent") &&
 			strings.HasPrefix(string(agg), "percent_") {

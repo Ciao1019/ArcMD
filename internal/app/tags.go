@@ -168,7 +168,7 @@ func (a *App) tagRenameView() {
 			ui.Textf(i18n.T("%d 篇文档使用这个标签；其下的标签（#%s/…）一起改名。代码中的不变。"), a.tagCount(r.from), r.from).
 				Style(style.FontSize(12), style.TextColor(t.TextMuted))
 			in := a.textInput(&r.to).Placeholder(i18n.T("新的标签名"))
-			in.AutoFocus().Label(i18n.T("新的标签名"))
+			a.opensOn(in.Label(i18n.T("新的标签名")))
 			submit := func() {
 				name := strings.TrimPrefix(strings.TrimSpace(r.to), "#")
 				if wiki.ValidTag(name) && name != r.from {

@@ -527,6 +527,7 @@ func (e *Editor) SetScrollYImmediate(y float32) {
 	}
 	e.stopScrollGlide()
 	e.outlineState.jump = outlineJump{}
+	e.keepAt = resizeAnchor{}
 	e.bookmarks.reveal = ""
 	e.bookmarks.locate = false
 	e.bookmarks.locateAnchor = SourceAnchor{}
@@ -722,10 +723,40 @@ func (e *Editor) SourceAnchor() SourceAnchor {
 	return SourceAnchor{BlockID: e.handles[len(e.handles)-1].id}
 }
 
+// SetCaretAtSource puts the caret where the rune at of md is, the Markdown of the
+// document, and returns the top-level block it is in then.
+func (e *Editor) SetCaretAtSource(md string, at int) (blockID string) {
+	m := BuildMarkdownSourceMap(md)
+	anchor, _, _ := m.AnchorAtRuneOffset(e.Doc, at)
+	leaf, ok := e.Engine.LeafByID(anchor.LeafID)
+	if !ok { // at the mark of the block, as the fence of code
+		for i := 0; i < e.Engine.LeafCount() && leaf.Owner != anchor.BlockID; i++ {
+			leaf = e.Engine.LeafAtIndex(i)
+		}
+		e.SetSelection(leaf.Start, leaf.Start)
+		return anchor.BlockID
+	}
+	// The anchor only tells the cell of a table, and the line of code.
+	off := sort.Search(leaf.End-leaf.Start, func(i int) bool {
+		anchor.UTF16Off = i + 1
+		return m.SourceOffset(e.Doc, anchor) > at
+	})
+	e.SetSelection(leaf.Start+off, leaf.Start+off)
+	return anchor.BlockID
+}
+
 // ActiveOrTopBlockID returns the top-level block owning the caret when it is
 // currently in view, or else the topmost block visible in the viewport.
 func (e *Editor) ActiveOrTopBlockID() string {
 	return e.SourceAnchor().BlockID
+}
+
+// KeepBlockAt shows top-level block id where it was before the page took another
+// text: offset of it are above the view. The page is laid out for it first, and the
+// frame that shows the text has it in its place.
+func (e *Editor) KeepBlockAt(id string, offset float32) {
+	e.keepAt = resizeAnchor{id, offset}
+	e.invalidate()
 }
 
 // revealPending scrolls to the block RevealBlock asked for, once the page
@@ -733,6 +764,12 @@ func (e *Editor) ActiveOrTopBlockID() string {
 func (e *Editor) revealPending() {
 	c := ui.Current()
 	b := &e.bookmarks
+	if at := e.keepAt; at.id != "" {
+		e.keepAt = resizeAnchor{}
+		if top, _, ok := e.BlockBand(at.id); ok {
+			e.SetScrollYImmediate(top + at.offset)
+		}
+	}
 	if b.reveal == "" {
 		return
 	}

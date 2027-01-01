@@ -1,7 +1,7 @@
 // Package mermaid parses and lays out a core subset of Mermaid diagrams
 // (flowchart/graph, sequenceDiagram, stateDiagram/stateDiagram-v2, timeline,
 // erDiagram, sankey, pie, quadrantChart, xychart, gitGraph, mindmap, gantt,
-// classDiagram, journey, and C4Context/C4Container/C4Component/C4Dynamic/C4Deployment)
+// classDiagram, journey, C4, radar, kanban, and packet)
 // into pure vector primitives without any UI toolkit dependency.
 package mermaid
 
@@ -129,7 +129,7 @@ type LabelOp struct {
 
 // Diagram holds the measured size and drawing primitives of a parsed diagram.
 type Diagram struct {
-	Kind   string // "flowchart", "sequence", "state", "timeline", "er", "sankey", "pie", "quadrant", "xychart", "gitgraph", "mindmap", "gantt", "class", "journey", or "c4"
+	Kind   string // "flowchart", "sequence", "state", "timeline", "er", "sankey", "pie", "quadrant", "xychart", "gitgraph", "mindmap", "gantt", "class", "journey", "c4", "radar", "kanban", or "packet"
 	W      float32
 	H      float32
 	Shapes []ShapeOp
@@ -181,6 +181,16 @@ func ParseAndLayout(src string, measure MeasureFunc) (Diagram, error) {
 		return layoutJourney(cleanLines, lineNos, fmTitle, measure)
 	case "c4context", "c4container", "c4component", "c4dynamic", "c4deployment":
 		return layoutC4(cleanLines, lineNos, fmTitle, measure)
+	case "radar", "radar-beta", "radar:", "radar-beta:":
+		return layoutRadar(cleanLines, lineNos, fmTitle, measure)
+	case "kanban":
+		return layoutKanban(body, baseLine, fmTitle, measure)
+	case "packet", "packet-beta":
+		cfg, err := extractPacketConfig(src)
+		if err != nil {
+			return Diagram{}, err
+		}
+		return layoutPacket(cleanLines, lineNos, fmTitle, cfg, measure)
 	}
 	lines := splitStatementLines(cleanLines)
 	switch kw {
@@ -398,7 +408,9 @@ func stripLineComment(s string) string {
 			}
 			continue
 		}
-		if c == '"' || c == '\'' {
+		// Some diagrams also take text in single quotes, as in 'a %% b'. An
+		// apostrophe inside a word or without a partner is a letter.
+		if c == '"' || (c == '\'' && (i == 0 || isQuoteBoundary(s[i-1])) && strings.Contains(s[i+1:], "'")) {
 			inQuote = c
 			continue
 		}
@@ -426,7 +438,7 @@ func splitSemicolons(s string) []string {
 			}
 			continue
 		}
-		if c == '"' || c == '\'' {
+		if c == '"' { // an apostrophe is a letter, as in "Don't"
 			inQuote = c
 			continue
 		}

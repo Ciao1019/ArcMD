@@ -1274,8 +1274,14 @@ func (e *Engine) Fragment() *Document {
 		}
 		b := leaf.Block.Clone()
 		b.Children = nil
-		b.Runs = SliceRuns(b.Runs, max(0, a-leaf.Start), min(z, leaf.End)-leaf.Start)
-		b.Comments = SliceComments(leaf.Block.Comments, max(0, a-leaf.Start), min(z, leaf.End)-leaf.Start)
+		fromU16 := max(0, a-leaf.Start)
+		toU16 := min(z, leaf.End) - leaf.Start
+		b.Runs = SliceRuns(b.Runs, fromU16, toU16)
+		b.Comments = SliceComments(leaf.Block.Comments, fromU16, toU16)
+		if len(leaf.Block.MarkdownEscapes) > 0 {
+			raw := leaf.Block.Text()
+			b.MarkdownEscapes = SliceEscapes(leaf.Block.MarkdownEscapes, ByteOffset(raw, fromU16), ByteOffset(raw, toU16))
+		}
 		b.RawSpacer = false
 		if b.Kind == "cell" || a > leaf.Start || z < leaf.End {
 			b.Kind = "paragraph"
@@ -1307,8 +1313,9 @@ func (e *Engine) Paste(fragment *Document) {
 				return
 			}
 			replaceWhole := leaf.Block.Kind == "paragraph" && a == leaf.Start && z == leaf.End
-			e.replace(a, z, insert.Text())
-			insertLen := Len(insert.Text())
+			insText := insert.Text()
+			e.replace(a, z, insText)
+			insertLen := Len(insText)
 			insertAt := max(0, e.Caret-insertLen)
 			for _, target := range e.Doc.Leaves() {
 				start, end := max(insertAt, target.Start), min(insertAt+insertLen, target.End)
@@ -1318,6 +1325,13 @@ func (e *Engine) Paste(fragment *Document) {
 				runs := target.Block.Runs
 				middle := SliceRuns(insert.Runs, start-insertAt, end-insertAt)
 				target.Block.Runs = Compact(append(append(SliceRuns(runs, 0, start-target.Start), middle...), SliceRuns(runs, end-target.Start, target.End-target.Start)...))
+				if !isVerbatim(target.Block) && len(insert.MarkdownEscapes) > 0 {
+					subEsc := SliceEscapes(insert.MarkdownEscapes, ByteOffset(insText, start-insertAt), ByteOffset(insText, end-insertAt))
+					if len(subEsc) > 0 {
+						dstOff := ByteOffset(target.Block.Text(), start-target.Start)
+						target.Block.MarkdownEscapes = MergeEscapes(target.Block.MarkdownEscapes, subEsc, dstOff)
+					}
+				}
 				if replaceWhole && insert.Align != "" && target.Block.Kind == "paragraph" {
 					target.Block.Align = insert.Align
 				}
@@ -1356,8 +1370,15 @@ func (e *Engine) Paste(fragment *Document) {
 		e.replace(a, z, "")
 		leaf = e.LeafAt(e.Caret)
 		split := e.Caret - leaf.Start
+		leafText := leaf.Block.Text()
+		splitByte := ByteOffset(leafText, split)
 		prefix := SliceRuns(leaf.Block.Runs, 0, split)
 		suffix := SliceRuns(leaf.Block.Runs, split, leaf.End-leaf.Start)
+		var prefixEsc, suffixEsc []int
+		if len(leaf.Block.MarkdownEscapes) > 0 {
+			prefixEsc = SliceEscapes(leaf.Block.MarkdownEscapes, 0, splitByte)
+			suffixEsc = SliceEscapes(leaf.Block.MarkdownEscapes, splitByte, len(leafText))
+		}
 		var prefixComments, suffixComments []InlineComment
 		if len(prefix) > 0 && len(suffix) > 0 {
 			prefixComments, suffixComments = SplitCommentsAt(leaf.Block.Comments, split)
@@ -1376,6 +1397,7 @@ func (e *Engine) Paste(fragment *Document) {
 		if leaf.Block.Kind == "toggle" {
 			leaf.Block.Runs = prefix
 			leaf.Block.Comments = prefixComments
+			leaf.Block.MarkdownEscapes = prefixEsc
 			e.setToggleFolded(leaf.Block, false)
 			minIndent := 0
 			if len(fragment.Blocks) > 0 {
@@ -1401,6 +1423,7 @@ func (e *Engine) Paste(fragment *Document) {
 				b := NewBlock("paragraph", "")
 				b.Runs = suffix
 				b.Comments = suffixComments
+				b.MarkdownEscapes = suffixEsc
 				pasted = append(pasted, b)
 			}
 			leaf.Block.Children = append(pasted, leaf.Block.Children...)
@@ -1418,6 +1441,7 @@ func (e *Engine) Paste(fragment *Document) {
 			b := leaf.Block.Clone()
 			b.Runs = prefix
 			b.Comments = prefixComments
+			b.MarkdownEscapes = prefixEsc
 			blocks = append(blocks, b)
 		}
 		minIndent := 0
@@ -1446,6 +1470,7 @@ func (e *Engine) Paste(fragment *Document) {
 			b.Indent = targetIndent
 			b.Runs = suffix
 			b.Comments = suffixComments
+			b.MarkdownEscapes = suffixEsc
 			blocks = append(blocks, b)
 		}
 		parent, index := e.find(leaf.Block.ID)
@@ -1474,6 +1499,9 @@ func (e *Engine) setBlockKind(b *Block, kind string, level int) {
 	b.Kind, b.Level = kind, level
 }
 
+// SetKind turns the text blocks that the selection touches into kind (at level,
+// for a heading). What has no text of its own stays what it is between others, as
+// in SetBlocksKind; alone, it becomes such a block.
 func (e *Engine) SetKind(kind string, level int) {
 	e.Edit(func() {
 		a, z := min(e.Anchor, e.Caret), max(e.Anchor, e.Caret)
@@ -1481,9 +1509,20 @@ func (e *Engine) SetKind(kind string, level int) {
 			e.groupParagraphs(e.paragraphRange(a, z), kind)
 			return
 		}
+		var selected []Leaf
 		for _, leaf := range e.Doc.Leaves() {
-			if leaf.End < a || leaf.Start > z || leaf.Block.Kind == "cell" {
+			if leaf.End >= a && leaf.Start <= z {
+				selected = append(selected, leaf)
+			}
+		}
+		for _, leaf := range selected {
+			switch leaf.Block.Kind {
+			case "cell":
 				continue
+			case "image", "rule", "math", "raw":
+				if len(selected) > 1 {
+					continue
+				}
 			}
 			e.setBlockKind(leaf.Block, kind, level)
 			leaf.Block.URL = ""
@@ -2486,15 +2525,15 @@ func (e *Engine) SetTableHeaderCol(id string, headerCol bool) {
 	})
 }
 
-// SetTableStyle sets table id's visual style ("" default grid, "horizontal",
-// "three-line", or "striped"). Invalid non-empty style names are ignored.
+// SetTableStyle sets table id's visual style ("" inherit default, "grid",
+// "horizontal", "three-line", or "striped"). Invalid non-empty style names are ignored.
 func (e *Engine) SetTableStyle(id string, style string) {
 	if e.ReadOnly {
 		return
 	}
 	trimmed := strings.ToLower(strings.TrimSpace(style))
 	norm := NormalizeTableStyle(trimmed)
-	if trimmed != "" && trimmed != "default" && trimmed != "grid" && norm == TableStyleDefault {
+	if trimmed != "" && trimmed != "default" && norm == TableStyleDefault {
 		return
 	}
 	e.Edit(func() {

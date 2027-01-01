@@ -1039,10 +1039,10 @@ func (a *App) qaQuestionPrompt(turn *qaTurn) {
 				qItem := q
 				ui.Column().Key(fmt.Sprintf("q-%d", qIdx)).Style(style.Gap(6)).Children(func() {
 					if qItem.Header != "" {
-						ui.Text(qItem.Header).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(style.Palette.TextMuted))
+						qaPlainText(qItem.Header).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(style.Palette.TextMuted))
 					}
 					if qItem.Question != "" {
-						ui.Text(qItem.Question).Style(style.FontSize(12.5), style.FontWeight(500), style.LineHeight(1.45), style.TextColor(style.Palette.Text))
+						qaPlainText(qItem.Question).Style(style.FontSize(12.5), style.FontWeight(500), style.LineHeight(1.45), style.TextColor(style.Palette.Text))
 					}
 
 					for oi, opt := range qItem.Options {
@@ -1067,7 +1067,7 @@ func (a *App) qaQuestionPrompt(turn *qaTurn) {
 								ui.Box().Style(style.Width(12.5), style.Height(12.5), style.Radius(6.25), style.BorderWidth(1), style.BorderColor(style.Palette.Border.Alpha(0.55)), style.NoShrink(true))
 							}
 							ui.Column().Style(style.Gap(1.5), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
-								ui.Text(optLbl).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.Text))
+								qaPlainText(optLbl).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.Text))
 								if optDesc != "" {
 									ui.Text(optDesc).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.LineHeight(1.35))
 								}

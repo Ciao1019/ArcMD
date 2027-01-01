@@ -581,7 +581,11 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 		x, y float32
 		open bool
 	}) {
-		modelView(a, a.prefs.AssistantReadingSize, func() { a.qaCitationPreview(s) })
+		type look struct {
+			size  float32
+			shade shade
+		}
+		modelView(a, func() look { return look{a.prefs.AssistantReadingSize(), a.shade} }, func() { a.qaCitationPreview(s) })
 	})
 
 	ui.Box().Style(style.Height(1), style.Background(separatorTone))
