@@ -785,12 +785,18 @@ func (a *App) ctlDatabaseSchema(raw []byte) (any, error) {
 			}
 		}
 
-		for _, recIn := range p.Records {
+		// Read all values before the first record is written, so that a refused one
+		// leaves no files behind.
+		recVals := make([]map[string]database.Value, len(p.Records))
+		for i, recIn := range p.Records {
 			vals, vErr := coerceRecordFields(st, recIn.Fields)
 			if vErr != nil {
 				return nil, vErr
 			}
-			if _, cErr := a.createDBRecordForControl(sp, liveDoc, st, recIn.Title, vals, recIn.Body); cErr != nil {
+			recVals[i] = vals
+		}
+		for i, recIn := range p.Records {
+			if _, cErr := a.createDBRecordForControl(sp, liveDoc, st, recIn.Title, recVals[i], recIn.Body); cErr != nil {
 				return nil, cErr
 			}
 		}
@@ -1961,6 +1967,16 @@ func rawJSONToDBValue(st *database.Store, prop database.Property, rawVal any) (d
 			end := ""
 			if ev, ok := tv["end"]; ok && ev != nil {
 				end = strings.TrimSpace(fmt.Sprint(ev))
+			}
+			// Write the days the way a date is written, so that they read back.
+			if from := database.ParseImportedCellValue(prop, start); !from.IsEmpty() {
+				start = from.Date.Start
+				if end == "" {
+					end = from.Date.End
+				}
+			}
+			if to := database.ParseImportedCellValue(prop, end); !to.IsEmpty() {
+				end = to.Date.Start
 			}
 			incTime, _ := tv["includeTime"].(bool)
 			return database.CoerceValue(prop, database.DateRangeValue(start, end, incTime)), nil

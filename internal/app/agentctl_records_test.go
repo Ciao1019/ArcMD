@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -77,6 +78,66 @@ func TestRecordUpdateRefusesUnreadableValues(t *testing.T) {
 	if _, _, err := ExecuteControl(context.Background(), cfg, ControlRequest{Action: "database.records", Params: raw}); err == nil {
 		t.Error("a new record lost its date without a word")
 	}
+}
+
+// The days of a date object are written the way a date is, so that they read back.
+func TestRecordDateObjectReadsBack(t *testing.T) {
+	for _, tc := range []struct {
+		due  map[string]any
+		want any
+	}{
+		{map[string]any{"start": "Jan 2, 2027"}, "2027-01-02"},
+		{map[string]any{"start": "Jan 2, 2027", "end": "Jan 5, 2027"}, map[string]any{"start": "2027-01-02", "end": "2027-01-05"}},
+		{map[string]any{"start": "2027-01-02 → 2027-01-05"}, map[string]any{"start": "2027-01-02", "end": "2027-01-05"}},
+		{map[string]any{"start": "2027-01-02T14:30", "end": ""}, "2027-01-02T14:30"},
+	} {
+		cfg, _ := taskDatabase(t, "Ship", "Text")
+		mustControl(t, cfg, "database.records", map[string]any{"op": "update", "path": "Tasks.db.md", "record": "Ship", "fields": map[string]any{"Due": tc.due}})
+		res, _ := mustControl(t, cfg, "database.records", map[string]any{"op": "query", "path": "Tasks.db.md"})
+		got := res["records"].([]any)[0].(map[string]any)["fields"].(map[string]any)["Due"]
+		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("%v reads back as %v, want %v", tc.due, got, tc.want)
+		}
+	}
+}
+
+// A value that is refused in one of the records of a new database leaves no files
+// of the others, which a second try would add again.
+func TestRefusedDatabaseLeavesNoRecords(t *testing.T) {
+	cfg := testControlConfig(t)
+	sp, _ := mustControl(t, cfg, "space.create", map[string]any{"name": "Work", "switch": true})
+	create := func(due string, overwrite bool, titles ...string) error {
+		raw, _ := json.Marshal(map[string]any{"op": "create", "path": "Plan.db.md", "title": "Plan", "sourceType": "folder", "overwrite": overwrite,
+			"properties": []any{map[string]any{"name": "Due", "type": "date"}},
+			"records": []any{
+				map[string]any{"title": titles[0], "fields": map[string]any{"Due": "2027-01-02"}},
+				map[string]any{"title": titles[1], "fields": map[string]any{"Due": due}},
+			}})
+		_, _, err := ExecuteControl(context.Background(), cfg, ControlRequest{Action: "database.schema", Params: raw})
+		return err
+	}
+	expect := func(when string, want ...string) {
+		t.Helper()
+		files, _ := filepath.Glob(filepath.Join(sp["root"].(string), "Plan", "*.md"))
+		for i, file := range files {
+			files[i] = filepath.Base(file)
+		}
+		if fmt.Sprint(files) != fmt.Sprint(want) {
+			t.Errorf("%s: the records are %q, want %q", when, files, want)
+		}
+	}
+	if err := create("next Friday", false, "One", "Two"); err == nil {
+		t.Error("a new database lost a date without a word")
+	}
+	expect("refused")
+	if err := create("2027-01-08", false, "One", "Two"); err != nil {
+		t.Fatal(err)
+	}
+	expect("tried again", "One.md", "Two.md")
+	if err := create("soon", true, "Three", "Four"); err == nil {
+		t.Error("an overwritten database lost a date without a word")
+	}
+	expect("refused to overwrite", "One.md", "Two.md")
 }
 
 // A new body leaves the title alone, also one that is no file name.
