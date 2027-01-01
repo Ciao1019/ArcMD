@@ -2312,13 +2312,17 @@ func View(e *Editor, o Options) ui.Element {
 				return geometry.Get()[4] == 0
 			},
 		})
-		ui.DynamicOn(func() bool {
+		type outlineResizeKey struct {
+			shown, right bool
+		}
+		ui.DynamicOn(func() outlineResizeKey {
 			layoutUpdate.Get()
 			geometry.Get()
 			s := &e.outlineState
-			return s.mode == outlineBeside && s.open && s.setWidth != nil
-		}, func(shown bool) {
-			if shown {
+			shown := s.mode == outlineBeside && s.open && s.setWidth != nil
+			return outlineResizeKey{shown: shown, right: shown && s.right}
+		}, func(key outlineResizeKey) {
+			if key.shown {
 				e.outlineResizeHandle(func() float32 { return geometry.Get()[0] }, func() float32 { return geometry.Get()[1] })
 			}
 		})
