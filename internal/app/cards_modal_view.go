@@ -126,16 +126,19 @@ func (a *App) cardDeleteModalView() {
 		ink := libraryInk(mt)
 		accInk := accentInk(mt)
 		var totalSize int64
-		eligible := 0
+		eligible, chosen := 0, 0
 		selected := make([]*ui.Signal[bool], len(m.assets))
 		for i, it := range m.assets {
 			if !it.shared {
 				totalSize += it.size
 				eligible++
 			}
-			selected[i] = ui.NewSignal(false)
+			if it.selected {
+				chosen++
+			}
+			selected[i] = ui.NewSignal(it.selected)
 		}
-		allSig := ui.NewSignal(false)
+		allSig := ui.NewSignal(eligible > 0 && chosen == eligible)
 		countSelected := func() int {
 			count := 0
 			for _, sig := range selected {
@@ -322,7 +325,7 @@ func (a *App) cardPickerView() {
 					inp.Key("card-picker-search").
 						Style(style.Grow(1), style.MinWidth(0), style.FontSize(13), style.Background(style.Transparent), style.BorderWidth(0), style.Padding(0, 0))
 					a.glassInput(inp.Element)
-					inp.AutoFocus()
+					a.opensOn(inp.Element)
 					inp.OnTextKey(func(k ui.TextKey) bool {
 						switch {
 						case k.Key == ui.KeyDown && k.Mods == 0:

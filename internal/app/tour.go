@@ -432,15 +432,27 @@ func (a *App) tourView() {
 			paintTourScrim(p, r, ui.Rect{X: x.Peek(), Y: y.Peek(), W: width.Peek(), H: height.Peek()}, holeOpen.Peek(), fade.Peek(), tl, t.since, a.reduceMotion)
 		})
 		scrim.Children(func() {
-			th := a.withUIFont(documentTheme(a.paperDark), "system-ui")
-			card := ui.Themed(th).Key("tour-card").Role(ui.RoleGroup).
-				Style(style.Radius(18), style.Background(th.Background), style.BorderWidth(1), style.BorderColor(th.Border.Alpha(0.7)),
+			card := ui.Themed(func() *ui.Theme { a.watchModel(); return a.withUIFont(documentTheme(a.paperDark), "system-ui") }).Key("tour-card").Role(ui.RoleGroup).
+				Style(style.Radius(18), style.Background(style.Palette.Background), style.BorderWidth(1),
 					style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 48, Color: black.Alpha(0.3)}), style.Overflow(style.Clip),
 					style.Origin(.5, .5), style.Enter(style.Y(14), style.Scale(.96)), ui.Animate(&ui.Transition{Animation: tourGlide, Pose: true, Position: true}))
 			layout.card = card
 			card.Children(func() {
-				ui.DynamicOn(func() int { a.watchModel(); return t.step }, func(idx int) {
-					step := tourSteps[idx]
+				type page struct {
+					step        int
+					dark, paper bool
+				}
+				shown := -1
+				modelView(a, func() page { return page{t.step, a.look.Dark, a.paperDark} }, func() {
+					a.remade, shown = t.step == shown, t.step
+					defer func() { a.remade = false }()
+					if a.remade {
+						tl = tourColors(a.look)
+						scrim.Repaint()
+					}
+					th := a.withUIFont(documentTheme(a.paperDark), "system-ui")
+					card.Style(style.BorderColor(th.Border.Alpha(0.7)))
+					step := tourSteps[t.step]
 					card.Label(i18n.T(step.title))
 					a.tourCard(step, tl, th)
 					scrim.Relayout()
@@ -588,9 +600,10 @@ func (a *App) tourCard(step tourStep, tl tourLook, th *ui.Theme) {
 		case last:
 			next = i18n.T("开始写作")
 		}
-		tourButton("tour-next", next, true).AutoFocus().OnClick(func() {
+		onward := tourButton("tour-next", next, true).OnClick(func() {
 			a.tourGo(1)
 		})
+		a.opensOn(onward)
 	})
 }
 

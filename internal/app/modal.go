@@ -177,6 +177,26 @@ func (a *App) wakeModelAfter(d time.Duration) {
 	a.cancelMaintenance = c.After(d, func() { a.cancelMaintenance = nil; a.modelChanged() })
 }
 
+// dialogView builds what a dialog shows, and builds it again in the new colors
+// when the window turns light or dark under it: what is to last longer, as how
+// far a list is scrolled, is kept outside build.
+func (a *App) dialogView(build func()) {
+	opened := false
+	modelView(a, a.currentShade, func() {
+		a.remade, opened = opened, true
+		defer func() { a.remade = false }()
+		build()
+	})
+}
+
+// opensOn has a dialog open with the keyboard in el. One that is only made
+// anew keeps it where it was.
+func (a *App) opensOn(el ui.Element) {
+	if !a.remade {
+		el.AutoFocus()
+	}
+}
+
 func (a *App) dialog(key string, modelOpen *bool, dismiss func(), build func(ui.Element, ui.Element)) {
 	opened := ui.NewSignal(true)
 	ui.Watch(opened.Get, func(open, wasOpen bool) {

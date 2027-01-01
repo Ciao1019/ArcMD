@@ -46,12 +46,13 @@ func (a *App) customToolbarView() {
 	width := func() float32 { return min(536, max(0, size.Get().Width-toolbarWindowInset)) }
 	height := func() float32 { return min(488, max(0, size.Get().Height-toolbarWindowInset)) }
 	cancel := func() { a.closeToolbarPicker(false) }
+	scrolled := ui.NewScrollState()
 	a.spaceModalWithDismiss("custom-toolbar", &a.toolbarModal.open, func() {
 		if !a.toolbarChanged() {
 			cancel()
 		}
 	}, func(t *ui.Theme) {
-		p := &toolbarPicker{app: a, focusNext: -1, hover: ui.NewSignal(toolbarHover{}), scroll: ui.NewScrollState()}
+		p := &toolbarPicker{app: a, focusNext: -1, hover: ui.NewSignal(toolbarHover{}), scroll: scrolled}
 		p.initFX()
 		p.landing = ui.NewMemo(func() toolbarLanding {
 			h := p.hover.Get()

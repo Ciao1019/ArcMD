@@ -814,9 +814,9 @@ func (e *Editor) pdfModalView(o Options) {
 	}
 	t := o.Theme
 
-	winW, winH := c.Size().Get().Width, c.Size().Get().Height
-	w := min(float32(1260), max(360, winW-44))
-	h := min(float32(860), max(300, winH-44))
+	size := c.Size()
+	w := func() float32 { return min(float32(1260), max(360, size.Get().Width-44)) }
+	h := func() float32 { return min(float32(860), max(300, size.Get().Height-44)) }
 	clean, pinned := ParsePDFURLPage(b.URL)
 
 	themedOverlay(func() {

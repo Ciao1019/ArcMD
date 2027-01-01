@@ -325,6 +325,7 @@ func (e *Editor) mountDatabaseControls(o *Options, layout, frame *ui.Signal[uint
 		rect     ui.Rect
 		readOnly bool
 		revision uint64
+		paper    mygostyle.Color // the phone's page stays mounted as it turns dark
 	}
 	cards := func() []card {
 		layout.Get()
@@ -337,7 +338,7 @@ func (e *Editor) mountDatabaseControls(o *Options, layout, frame *ui.Signal[uint
 			if !r.dbEmbed || r.dbRect.W <= 0 {
 				continue
 			}
-			out = append(out, card{r.leaf.Block.ID, r.leaf.Block.Text(), r.dbRect, e.ReadOnly, e.resourceGeneration})
+			out = append(out, card{r.leaf.Block.ID, r.leaf.Block.Text(), r.dbRect, e.ReadOnly, e.resourceGeneration, o.Theme.Background})
 		}
 		return out
 	}

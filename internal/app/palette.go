@@ -1151,6 +1151,7 @@ func (a *App) paletteInput(t *ui.Theme, width float32) *ui.TextInputElement {
 		// ordinary edits synchronous so Enter sees the current filter.
 		ui.Watch(draft.Get, func(_, _ string) { syncQuery() })
 		input = uimenu.BoundTextInput(draft).OnChange(syncQuery).Placeholder(placeholder)
+		a.goesOnIn(typedText{&p.query, draft, input}, func(start, end int) { input.SetTextSelection(start, end) })
 		const inset, border, caretGap = 12, 1, 4
 		font := style.FontSize(14)
 		commands := ui.NewMemo(func() bool {
@@ -1227,6 +1228,7 @@ func (a *App) paletteView() {
 		bounds = p.pane.bounds
 		width = min(width, max(float32(280), bounds.W-64))
 	}
+	var paletteScroll uistate.ScrollPosition
 	a.spaceModal("palette", &p.open, func(t *ui.Theme) {
 		ui.Shortcut(0, ui.KeyDown, func() {
 			p.index = min(p.index+1, max(0, len(a.results())-1))
@@ -1242,13 +1244,13 @@ func (a *App) paletteView() {
 		}
 		ui.Column().Style(style.Width(width), style.Gap(6)).Children(func() {
 			input := a.paletteInput(t, width)
-			input.AutoFocus().Label(i18n.T("命令栏"))
+			a.opensOn(input.Element)
+			input.Label(i18n.T("命令栏"))
 			input.OnSubmit(func() {
 				if res := a.results(); len(res) > 0 {
 					run(res[min(p.index, len(res)-1)])
 				}
 			})
-			var paletteScroll uistate.ScrollPosition
 			type listState struct {
 				query, confirm   string
 				index            int

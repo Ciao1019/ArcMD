@@ -242,7 +242,7 @@ func (a *App) cardModalLeftStage(mt *ui.Theme) {
 			Key("card-modal-title").
 			Style(style.Height(36), style.NoShrink(true), style.Radius(9), style.Padding(0, 11), style.FontSize(14), style.FontWeight(style.Medium), style.Background(field(mt)), style.BorderWidth(1), style.BorderColor(ink.Alpha(0.1)))
 		a.glassInput(titleInp)
-		titleInp.AutoFocus()
+		a.opensOn(titleInp)
 
 		modelView(a, func() bool { return m.previewMode }, func() {
 			if m.previewMode {

@@ -40,7 +40,7 @@ func (a *App) webLinkDialog(d editor.WebLinkDialog) {
 				})
 			})
 			ui.Row().Style(row).Children(func() {
-				field(i18n.T("链接"), i18n.T("链接地址"), &d.URL).Placeholder("https://").AutoFocus()
+				a.opensOn(field(i18n.T("链接"), i18n.T("链接地址"), &d.URL).Placeholder("https://").Element)
 				a.button("web-link-ok", i18n.T("确定"), sbtnPrimary, false).Disabled(func() bool { return !valid() }).OnClick(submit)
 			})
 			ui.Show(func() bool { return !valid() }, func() {

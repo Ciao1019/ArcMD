@@ -344,8 +344,6 @@ func (a *App) movePane(from, to int) {
 }
 
 func (a *App) splitDivider(s *splitGroup, index int, rect func() ui.Rect, sizes func() []float32) {
-	c := ui.Current()
-	t := c.Theme()
 	handle := ui.Box().Key(fmt.Sprintf("divider-%d", index)).Style(style.Position(style.Absolute)).Focusable().Role(ui.RoleSplitter).
 		Label(fmt.Sprintf(i18n.T("调整分屏 %d 大小"), index+1)).Tooltip(i18n.T("拖动调整大小；双击均分；方向键微调"))
 	if s.vertical {
@@ -441,7 +439,7 @@ func (a *App) splitDivider(s *splitGroup, index int, rect func() ui.Rect, sizes 
 		if s.vertical {
 			w, h = h, w
 		}
-		gripCol := splitGrip(t).Alpha(alpha.Peek())
+		gripCol := splitGrip(p.Theme()).Alpha(alpha.Peek())
 		if snappedNow() {
 			gripCol = style.Palette.Accent
 		}
