@@ -318,11 +318,25 @@ func TestUndoReplaceAfterClosingWithoutSaving(t *testing.T) {
 	}
 }
 
-// After more was typed and thrown away with the document, only a replace that had
-// been saved is still in the file, and only then the toast says so.
+// After more was typed and the document was closed without saving, its file stays
+// as it was saved last. Only when that was after the replace, the toast says so.
 func TestUndoReplaceAfterThrowingAwayLaterEdits(t *testing.T) {
-	for name, saved := range map[string]bool{"replace saved": true, "nothing saved": false} {
-		t.Run(name, func(t *testing.T) {
+	save := func(tt *ui.Tester) { tt.Key(ui.Cmd, ui.KeyS) }
+	for _, tc := range []struct {
+		name          string
+		before, after func(tt *ui.Tester) // of typing
+		want          string
+		told          bool
+	}{
+		{"nothing saved", nil, nil, "旧名字\n", false},
+		{"replace saved", save, nil, "新名字\n", true},
+		{"typing saved and undone", nil, func(tt *ui.Tester) {
+			save(tt)
+			tt.Frame()
+			tt.Key(ui.Cmd, ui.KeyZ)
+		}, "新名字后来\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			a, tt := newTestApp(t)
 			a.prefs.NoAutosave = true
 			tt.Frame()
@@ -331,16 +345,18 @@ func TestUndoReplaceAfterThrowingAwayLaterEdits(t *testing.T) {
 			a.open("A.md")
 			tt.Frame()
 			replaceInAll(t, a, tt, "旧名字", "新名字")
-			want := "旧名字\n"
-			if saved {
-				tt.Key(ui.Cmd, ui.KeyS)
-				want = "新名字\n"
+			if tc.before != nil {
+				tc.before(tt)
 			}
 			a.doc.ed.Focus()
 			a.doc.ed.SetSelection(a.doc.ed.Len(), a.doc.ed.Len())
 			tt.Frame()
 			tt.Type("后来")
 			tt.Frame()
+			if tc.after != nil {
+				tc.after(tt)
+				tt.Frame()
+			}
 			a.open("B.md")
 			tt.Frame()
 			for _, button := range []string{"不保存", "撤销"} {
@@ -349,10 +365,10 @@ func TestUndoReplaceAfterThrowingAwayLaterEdits(t *testing.T) {
 				}
 				tt.Frame()
 			}
-			if got, _ := vault.Read(root(a), "A.md"); got != want {
-				t.Errorf("the document is %q, want %q", got, want)
+			if got, _ := vault.Read(root(a), "A.md"); got != tc.want {
+				t.Errorf("the document is %q, want %q", got, tc.want)
 			}
-			if told := tt.HasText("1 篇文档在替换后又被修改，没有撤销。"); told != saved {
+			if told := tt.HasText("1 篇文档在替换后又被修改，没有撤销。"); told != tc.told {
 				t.Errorf("said to have been changed since: %v", told)
 			}
 		})

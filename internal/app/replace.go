@@ -278,9 +278,12 @@ func (a *App) undoReplace(files []replacedFile, edited []replacedDoc) {
 		closed := !slices.Contains(resident, d)
 		if closed {
 			d.waitAsyncSave()
-			// Closed without saving, which took the replace back too, unless it
-			// was saved before the edits that were thrown away.
-			if d.dirty() && (d.lastStep() == e.step || d.diskText == e.disk) {
+			// Closed without saving: what was thrown away is not written now.
+			// The replace went with it, unless it was saved before.
+			if d.dirty() {
+				if d.diskText != e.disk {
+					kept++
+				}
 				continue
 			}
 		}
