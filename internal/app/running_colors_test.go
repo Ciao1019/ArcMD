@@ -246,6 +246,22 @@ var colorScenes = []colorScene{
 			t.Fatal("image source not focused")
 		}
 	}, last: func(tt *ui.Tester) { tt.Type("new.png"); tt.Frame() }},
+	{name: "PDF preview toolbar", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		if err := vault.Write(root(a), "Guide.pdf", string(buildRichSamplePDF(t))); err != nil {
+			t.Fatal(err)
+		}
+		writePage(t, a, "Attachments.md", "# Attachments\n\n![Guide](Guide.pdf#page=2)\n")
+		a.open("Attachments.md")
+		settle(tt)
+		tt.MoveTo(center(t, tt, "第 2 / 3 页"))
+		tt.Frame()
+		center(t, tt, "切换 PDF 视图")
+	}, last: func(tt *ui.Tester) {
+		// Hover after the theme settles, before the delayed tooltip appears.
+		button, _ := tt.Find("切换 PDF 视图")
+		tt.MoveTo(button.Center())
+		tt.Frame()
+	}},
 	{name: "PDF card", open: func(t *testing.T, a *App, tt *ui.Tester) {
 		writePage(t, a, "Attachments.md", "# Attachments\n\n"+`<a href="assets/guide.pdf#page=2" data-arcmd-link-view="card">Guide</a>`+"\n")
 		a.open("Attachments.md")

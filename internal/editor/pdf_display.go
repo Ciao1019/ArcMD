@@ -108,10 +108,10 @@ func (e *Editor) pdfViewMenu(m *PopupMenu, id, raw string) {
 	}
 }
 
-func (e *Editor) pdfViewButton(id, raw string, shown *ui.Signal[bool], bg, border s.Color, compact bool) {
+func (e *Editor) pdfViewButton(id, raw string, shown *ui.Signal[bool], t *ui.Theme, bg, border s.Color, compact bool) {
 	parts := ui.MenuBase(shown)
 	btn := parts.Trigger.Key("pdf-view:" + id).KeepFocus().Label(i18n.T("切换 PDF 视图")).Tooltip(i18n.T("显示为"))
-	btn.Style(s.Height(26), s.Padding(0, 8), s.Gap(4), s.Align(s.Center), s.Radius(7), s.Background(bg), s.BorderWidth(1), s.BorderColor(border), s.Cursor(s.CursorPointer), s.Hover(s.Background(ui.Current().Theme().Background)))
+	btn.Style(s.Height(26), s.Padding(0, 8), s.Gap(4), s.Align(s.Center), s.Radius(e.page.CornerRadius(7)), s.Background(bg), s.BorderWidth(1), s.BorderColor(border), s.Cursor(s.CursorPointer), s.Hover(s.Background(t.Background), s.BorderColor(t.Accent.Alpha(0.45))))
 	btn.Children(func() {
 		ui.Icon(iconFileDoc).Style(s.FontSize(13), s.TextColor(e.page.Caption))
 		if !compact {
@@ -119,7 +119,7 @@ func (e *Editor) pdfViewButton(id, raw string, shown *ui.Signal[bool], bg, borde
 		}
 		ui.Icon(iconChevron).Style(s.FontSize(12), s.TextColor(e.page.Caption))
 	})
-	opts := GlassPopoverMenuButtonOptions(ui.Current().Theme(), e.page, ui.PopoverMenuButtonOptions{Open: shown})
+	opts := GlassPopoverMenuButtonOptions(t, e.page, ui.PopoverMenuButtonOptions{Open: shown})
 	GlassPopupPage(parts, opts, func() Page { return e.page }, nil, nil, func(m *PopupMenu) { e.pdfViewMenu(m, id, raw) })
 }
 
@@ -198,6 +198,7 @@ func clipboardPDF(doc *document.Document) (*document.Block, string) {
 
 func preparePDFEmbed(b *document.Block, raw string) {
 	b.ID, b.Kind, b.URL = document.NewID(), "image", raw
+	b.Background = ""
 	b.Runs = []document.Run{{Text: pdfFileName(raw)}}
 	b.MarkdownEscapes = nil
 }

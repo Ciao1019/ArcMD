@@ -81,6 +81,12 @@ func (e *Editor) copySelection(write func(string)) {
 	}
 	text := strings.ReplaceAll(e.slice(r.Start, r.End), "\u2028", "\n")
 	fragment := e.Engine.Fragment()
+	// A sliced link can look like a standalone PDF in the fragment. Only
+	// route a whole attachment through the block clipboard path.
+	if l := e.Engine.LeafAt(r.Start); r.Start == l.Start && r.End == l.End && pdfLinkBlock(l.Block) {
+		e.writeFragment(fragment, "", write)
+		return
+	}
 	fragment.ImportSource = ""
 	data, err := fragment.Encode()
 	if err != nil {

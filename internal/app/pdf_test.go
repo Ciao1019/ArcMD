@@ -575,3 +575,73 @@ func TestPDFAttachmentPasteAcrossSpaces(t *testing.T) {
 		t.Fatal("duplicate attachment", next)
 	}
 }
+
+func TestPDFTextSelectionPasteAcrossFolders(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := vault.Write(root(a), "assets/Q.pdf", string(buildRichSamplePDF(t))); err != nil {
+		t.Fatal(err)
+	}
+	writePage(t, a, "Index.md", "# Index\n\n[Q.pdf](assets/Q.pdf#page=2)\n")
+	writePage(t, a, "Journal/Review.md", "# Review\n\nNotes\n")
+	a.open("Index.md")
+	settle(tt)
+	ed := a.doc.ed
+	leaf, _ := ed.Engine.LeafByID(ed.Doc.Blocks[1].ID)
+	ed.Engine.SetBlockBackground(leaf.Block.ID, "green")
+	ed.SetSelection(leaf.Start, leaf.End)
+	ed.Focus()
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyC)
+	a.open("Journal/Review.md")
+	settle(tt)
+	ed = a.doc.ed
+	ed.SetSelection(ed.Len(), ed.Len())
+	ed.Focus()
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyV)
+	settle(tt)
+	if err := tt.Click("文本视图"); err != nil {
+		t.Fatal(err, a.doc.text())
+	}
+	settle(tt)
+	if err := a.doc.save(); err != nil {
+		t.Fatal(err)
+	}
+	inFile(t, a, "Journal/Review.md", "[Q.pdf](../assets/Q.pdf#page=2)")
+}
+
+func TestPDFPreviewSavesAfterBlockBackground(t *testing.T) {
+	a, tt := newTestApp(t)
+	writePage(t, a, "Notes.md", "# Notes\n\n"+`<a href="assets/Q.pdf#page=2" data-arcmd-link-view="card">Q.pdf</a>`+"\n")
+	a.open("Notes.md")
+	settle(tt)
+	ed := a.doc.ed
+	id := ed.Doc.Blocks[1].ID
+	ed.Engine.SetBlockBackground(id, "green")
+	settle(tt)
+	leaf, _ := ed.Engine.LeafByID(id)
+	if leaf.Block.Background != "green" {
+		t.Fatal("missing test background")
+	}
+	surface, _ := tt.Find("文档")
+	r, _, _ := ed.BoundsForRange(ui.TextInputRange{Start: leaf.Start, End: leaf.End})
+	tt.MoveTo(ui.Point{X: surface.X + r.X + 40, Y: surface.Y + r.Y + 35})
+	settle(tt)
+	for _, label := range []string{"切换 PDF 视图", "预览视图"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+		settle(tt)
+	}
+	if err := ed.Doc.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.doc.save(); err != nil {
+		t.Fatal(err)
+	}
+	inFile(t, a, "Notes.md", "![Q.pdf](assets/Q.pdf#page=2)")
+	ed.Undo()
+	if got := ed.Doc.Blocks[1]; got.ID != id || got.Background != "green" || !got.Runs[0].Style.Web.Display().Card {
+		t.Fatal("undo did not restore card background")
+	}
+}

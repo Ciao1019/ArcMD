@@ -562,7 +562,7 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 	if r.pdfError != nil {
 		if !e.ReadOnly && localPDFLink(b.URL) {
 			ui.Row().Style(s.Position(s.Absolute), s.Left(box.X+8), s.Top(box.Y+8)).Children(func() {
-				e.pdfViewButton(id, b.URL, ui.NewSignal(false), e.page.Popover, e.page.TableLine, true)
+				e.pdfViewButton(id, b.URL, ui.NewSignal(false), t, e.page.Popover, e.page.TableLine, true)
 			})
 		}
 		clean, _ := ParsePDFURLPage(b.URL)
@@ -794,7 +794,7 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 				})
 			}
 			if canSwitch {
-				e.pdfViewButton(id, b.URL, viewOpen, bg, bd, compact)
+				e.pdfViewButton(id, b.URL, viewOpen, t, bg, bd, compact)
 			}
 		})
 	}

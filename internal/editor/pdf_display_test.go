@@ -372,3 +372,20 @@ func TestPDFAttachmentPickerSurvivesCaretScroll(t *testing.T) {
 		t.Fatal("dismiss should keep the preview")
 	}
 }
+
+func TestPDFPartialSelectionStaysInline(t *testing.T) {
+	for _, src := range []string{"[Report.pdf](a.pdf)", "See [Report](a.pdf) here"} {
+		e, tt := newTester("# Notes\n\n" + src + "\n\nEnd")
+		focus(e, tt)
+		at := strings.Index(e.Text(), "Report")
+		e.SetSelection(at, at+len("Report"))
+		tt.Key(ui.Cmd, ui.KeyC)
+		e.SetSelection(e.Len(), e.Len())
+		tt.Key(ui.Cmd, ui.KeyV)
+		tt.Frame()
+		if !strings.HasSuffix(e.Text(), "EndReport") || e.web.hover.menu {
+			t.Errorf("partial selection became an attachment: %s", ExportMarkdown(e.Doc))
+		}
+		tt.Close()
+	}
+}
