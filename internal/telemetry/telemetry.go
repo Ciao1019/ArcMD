@@ -81,6 +81,7 @@ type MarksState struct {
 	StoppedVersion       string `json:"stopped_version,omitempty"`
 	CLINoticeShown       bool   `json:"cli_notice_shown,omitempty"`
 	UsageWasDisabledOnce bool   `json:"usage_was_disabled_once,omitempty"`
+	UploadFailedAt       string `json:"upload_failed_at,omitempty"`
 }
 
 // Options configures a Recorder instance.
@@ -96,6 +97,15 @@ type Options struct {
 	AllowInTests  bool
 	IsDevBuild    bool
 	ExistingState bool // true when spaces.json already existed prior to first telemetry init
+
+	// Allowed, when set, reads the user's switch again before anything is
+	// written or sent. Another process may have turned statistics off while
+	// this one, such as `arcmd mcp`, keeps running.
+	Allowed func() bool
+	// PauseAfterFailure sends nothing for MinUploadGap after an upload failed.
+	// A command waits for its upload, so without the pause every command would
+	// wait for the same unreachable server.
+	PauseAfterFailure bool
 }
 
 type pendingDelta struct {
@@ -128,6 +138,8 @@ type Recorder struct {
 	isDevBuild   bool
 	client       *http.Client
 	nowFn        func() time.Time
+	allowed      func() bool
+	pauseOnFail  bool
 
 	snapshot EnvSnapshot
 	hasSnap  bool
@@ -166,6 +178,8 @@ func Open(opts Options) *Recorder {
 		isDevBuild:   opts.IsDevBuild,
 		client:       client,
 		nowFn:        nowFn,
+		allowed:      opts.Allowed,
+		pauseOnFail:  opts.PauseAfterFailure,
 	}
 	return r
 }
@@ -335,6 +349,12 @@ func (r *Recorder) InstallAgeBucket() string {
 	return InstallAgeOld
 }
 
+// stillAllowedLocked reports whether the user's switch is still on, both in
+// this process and, where the recorder can read it again, as saved by others.
+func (r *Recorder) stillAllowedLocked() bool {
+	return r.enabled && (r.allowed == nil || r.allowed())
+}
+
 // Save merges pending in-memory deltas with on-disk telemetry.json under a
 // cross-process lock so desktop, CLI, and MCP never overwrite each other.
 func (r *Recorder) Save() error {
@@ -349,8 +369,11 @@ func (r *Recorder) Save() error {
 	}
 	defer unlock()
 
+	// Turning statistics off saves the switch first and deletes the file
+	// under this lock afterwards, so a file written here while the switch
+	// still reads "on" is deleted too.
 	marks := r.readMarksUnlocked()
-	if r.isStoppedLocked(&marks) {
+	if r.isStoppedLocked(&marks) || !r.stillAllowedLocked() {
 		r.delta = pendingDelta{}
 		return nil
 	}
@@ -646,7 +669,7 @@ func (r *Recorder) FlushUsage(ctx context.Context, forceToday bool) error {
 		return err
 	}
 	marks := r.readMarksUnlocked()
-	if r.isStoppedLocked(&marks) {
+	if r.isStoppedLocked(&marks) || r.pauseOnFail && failedRecently(marks.UploadFailedAt, now) {
 		unlock()
 		return nil
 	}
@@ -684,16 +707,28 @@ func (r *Recorder) FlushUsage(ctx context.Context, forceToday bool) error {
 
 	endpoint := baseURL + "/api/v1/usage"
 	for _, item := range toSend {
+		// The switch may have been turned off during the previous upload.
+		r.mu.Lock()
+		allowed := r.stillAllowedLocked()
+		r.mu.Unlock()
+		if !allowed {
+			return nil
+		}
 		outcome, sendErr := r.postJSON(ctx, endpoint, item.body)
 		switch outcome {
 		case sendAccepted, sendDrop:
 			if err := r.markDayUploaded(item.day, item.sig, now); err != nil {
 				return err
 			}
+			if marks.UploadFailedAt != "" {
+				marks.UploadFailedAt = ""
+				_ = r.setUploadFailedAt("")
+			}
 		case sendRetired:
 			_ = r.handleRetiredVersion(appVer)
 			return nil
 		default:
+			_ = r.setUploadFailedAt(now.Format(time.RFC3339))
 			if sendErr != nil {
 				return sendErr
 			}
@@ -701,6 +736,30 @@ func (r *Recorder) FlushUsage(ctx context.Context, forceToday bool) error {
 		}
 	}
 	return nil
+}
+
+// failedRecently reports whether an upload failed less than MinUploadGap ago.
+// A time in the future, after the clock was set back, does not count.
+func failedRecently(at string, now time.Time) bool {
+	t, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return false
+	}
+	since := now.Sub(t)
+	return since >= 0 && since < MinUploadGap
+}
+
+// setUploadFailedAt remembers when an upload last failed, or forgets it when
+// at is empty.
+func (r *Recorder) setUploadFailedAt(at string) error {
+	unlock, err := acquireFileLock(r.lockPath)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	marks := r.readMarksUnlocked()
+	marks.UploadFailedAt = at
+	return r.writeMarksUnlocked(marks)
 }
 
 func (r *Recorder) markDayUploaded(day, sig string, now time.Time) error {

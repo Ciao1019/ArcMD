@@ -415,6 +415,47 @@ func TestTelemetryDisableWipesIDAndOptoutMatrix(t *testing.T) {
 	})
 }
 
+// A prefs.json that cannot be read may hold the user's refusal, so nothing is
+// reported, not even the ping without an ID.
+func TestTelemetryStaysOffWithBrokenPrefs(t *testing.T) {
+	clearTelemetryEnv(t)
+	srv, mu, reqs := newTelemetryMockServer(t)
+	first, _ := newTestApp(t)
+	first.setTelemetryEnabled(false)
+	first.setCrashReportsEnabled(false)
+	if err := os.WriteFile(first.prefStore.Path, []byte(`{"version": 1, "telemetryDisabled": tr`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a, err := New(first.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.telemetry.testOpts = func(opts *telemetry.Options) {
+		opts.BaseURL = srv.URL
+		opts.Client = srv.Client()
+		opts.AllowInTests = true
+		opts.IsDevBuild = false
+	}
+	a.initTelemetry(true)
+	if !a.prefsBroken || a.telemetryEnabled() || a.crashReportsEnabled() {
+		t.Fatalf("broken %v, statistics %v, crash reports %v", a.prefsBroken, a.telemetryEnabled(), a.crashReportsEnabled())
+	}
+	withUpdates(a, &fakeUpdates{})
+	a.checkUpdates(false)
+	a.flushTelemetry(true)
+	for _, name := range []string{"telemetry.json", "crash-session.jsonl"} {
+		if _, err := os.Stat(filepath.Join(a.cfg.ConfigDir, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s was written with unreadable preferences, stat err=%v", name, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(*reqs) != 0 {
+		t.Fatalf("sent %d reports with unreadable preferences, first to %s", len(*reqs), (*reqs)[0].Path)
+	}
+}
+
 func TestTelemetryDisableCrashWipesSessionAndPending(t *testing.T) {
 	clearTelemetryEnv(t)
 	a, _ := newTestApp(t)

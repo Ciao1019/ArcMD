@@ -20,11 +20,9 @@ func openCLITelemetry(cfg app.Config) (*telemetry.Recorder, bool) {
 	if cfg.ConfigDir == "" || telemetry.EnvDisabled() {
 		return nil, false
 	}
-	p, err := (prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")}).Load()
-	if err != nil {
-		p = &prefs.Prefs{Version: prefs.CurrentVersion}
-	}
-	if p.TelemetryDisabled {
+	store := prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")}
+	p, err := store.Load()
+	if err != nil || p.TelemetryDisabled {
 		return nil, false
 	}
 	_, spacesErr := os.Stat(filepath.Join(cfg.ConfigDir, "spaces.json"))
@@ -40,6 +38,11 @@ func openCLITelemetry(cfg app.Config) (*telemetry.Recorder, bool) {
 		Enabled:       true,
 		IsDevBuild:    telemetry.IsDevCLI(),
 		ExistingState: spacesErr == nil,
+		Allowed: func() bool {
+			p, err := store.Load()
+			return err == nil && !p.TelemetryDisabled
+		},
+		PauseAfterFailure: true,
 	})
 	return rec, true
 }
@@ -120,7 +123,7 @@ func offlineTelemetryStatus(cfg app.Config) map[string]any {
 	store := prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")}
 	p, err := store.Load()
 	if err != nil {
-		p = &prefs.Prefs{Version: prefs.CurrentVersion}
+		p = prefs.Unreadable()
 	}
 	envDis := telemetry.EnvDisabled()
 	usageOn := !p.TelemetryDisabled && !envDis

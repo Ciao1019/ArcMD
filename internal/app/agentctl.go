@@ -34,7 +34,7 @@ func newHeadlessApp(cfg Config) (*App, error) {
 	if p, err := a.prefStore.Load(); err == nil {
 		a.prefs = p
 	} else {
-		a.prefs, a.prefsBroken = &prefs.Prefs{Version: prefs.CurrentVersion}, true
+		a.prefs, a.prefsBroken = prefs.Unreadable(), true
 	}
 	a.systemLanguage = "zh-Hans"
 	a.applyLanguage()

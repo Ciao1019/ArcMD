@@ -1,13 +1,17 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Ciao1019/ArcMD/internal/agentmcp"
 	"github.com/Ciao1019/ArcMD/internal/app"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 )
@@ -179,5 +183,92 @@ func TestCLITelemetryOfflineFreshConfigDoesNotCreateSpaces(t *testing.T) {
 	}
 	if !p.TelemetryDisabled || !p.CrashReportDisabled || !p.NoAutoCheckUpdate {
 		t.Fatalf("expected all three toggles disabled in prefs: %+v", p)
+	}
+}
+
+// `arcmd mcp` runs for hours. Turning statistics off in the meantime must
+// reach it, whatever it is asked to do afterwards.
+func TestCLITelemetryOffReachesRunningMCP(t *testing.T) {
+	clearCLITelemetryEnv(t)
+	t.Setenv(agentmcp.EnvLoopbackAddr, "")
+	dir := t.TempDir()
+	cfg := app.Config{
+		ConfigDir:    filepath.Join(dir, "config"),
+		DocumentsDir: filepath.Join(dir, "spaces"),
+	}
+	usage := filepath.Join(cfg.ConfigDir, "telemetry.json")
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	done := make(chan int, 1)
+	go func() {
+		code := runMCP(cfg, inR, outW, io.Discard)
+		_ = outW.Close()
+		done <- code
+	}()
+	replies := bufio.NewReader(outR)
+	call := func(id int) {
+		t.Helper()
+		fmt.Fprintf(inW, `{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"arcmd_status","arguments":{}}}`+"\n", id)
+		line, err := replies.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(line, `"isError":true`) || !strings.Contains(line, `"result"`) {
+			t.Fatalf("tool call %d failed: %s", id, line)
+		}
+	}
+
+	call(1)
+	if _, err := os.Stat(usage); err != nil {
+		t.Fatalf("expected telemetry.json while statistics are on: %v", err)
+	}
+	if _, err := offlineTelemetryOff(cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	call(2)
+	if _, err := os.Stat(usage); !os.IsNotExist(err) {
+		t.Fatalf("a tool call brought telemetry.json back, stat err=%v", err)
+	}
+	_ = inW.Close()
+	if code := <-done; code != 0 {
+		t.Fatalf("arcmd mcp exited with %d", code)
+	}
+	if _, err := os.Stat(usage); !os.IsNotExist(err) {
+		t.Fatalf("leaving arcmd mcp brought telemetry.json back, stat err=%v", err)
+	}
+}
+
+// A prefs.json that cannot be read may say that statistics are off.
+func TestCLITelemetryStaysOffWithUnreadablePrefs(t *testing.T) {
+	clearCLITelemetryEnv(t)
+	for name, content := range map[string]string{
+		"damaged":       `{"version": 1, "telemetryDisabled": tr`,
+		"newer version": `{"version": 99, "telemetryDisabled": true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			cfg := app.Config{
+				ConfigDir:    filepath.Join(dir, "config"),
+				DocumentsDir: filepath.Join(dir, "spaces"),
+			}
+			if err := os.MkdirAll(cfg.ConfigDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cfg.ConfigDir, "prefs.json"), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out, errBuf bytes.Buffer
+			if code, _ := dispatchCLI([]string{"spaces"}, cfg, strings.NewReader(""), &out, &errBuf); code != 0 {
+				t.Fatalf("spaces failed: code=%d stderr=%s", code, errBuf.String())
+			}
+			if _, err := os.Stat(filepath.Join(cfg.ConfigDir, "telemetry.json")); !os.IsNotExist(err) {
+				t.Fatalf("recorded statistics with unreadable preferences, stat err=%v", err)
+			}
+			st := offlineTelemetryStatus(cfg)
+			if st["usage_enabled"] != false || st["crash_enabled"] != false {
+				t.Fatalf("status = %v, want statistics and crash reports off", st)
+			}
+		})
 	}
 }

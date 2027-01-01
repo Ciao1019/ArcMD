@@ -405,6 +405,13 @@ func (a AI) EffectiveSendShortcut() AISendShortcut {
 // Store reads and writes prefs.json.
 type Store struct{ Path string }
 
+// Unreadable returns the preferences to run with when Load fails: the
+// defaults, with usage statistics and crash reports off. The file may say
+// that the user turned them off.
+func Unreadable() *Prefs {
+	return &Prefs{Version: CurrentVersion, TelemetryDisabled: true, CrashReportDisabled: true}
+}
+
 // Load reads the preferences; none yet are the defaults. A newer version
 // is refused rather than overwritten.
 func (s Store) Load() (*Prefs, error) {
