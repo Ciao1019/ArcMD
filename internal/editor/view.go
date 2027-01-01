@@ -5320,8 +5320,9 @@ func (e *Editor) ToggleFoldAtCaret() {
 
 // FoldAllCodeBlocks folds every code block that is still open, and unfolds them
 // all when every one is already folded, so one command does both. A diagram or
-// a whiteboard is left alone: those manage their own view. The fold is the
-// block's own saved state, so it is still folded when the file is opened again.
+// a whiteboard is left alone: those manage their own view. The fold is stored
+// on the block's own Folded flag (persisted in .arcmd JSON; Markdown export
+// does not encode fold state).
 func (e *Editor) FoldAllCodeBlocks() {
 	var codes []*document.Block
 	var walk func([]*document.Block)
@@ -5344,12 +5345,27 @@ func (e *Editor) FoldAllCodeBlocks() {
 			break
 		}
 	}
+	changed := false
 	for _, b := range codes {
 		if b.Folded != allFolded {
 			continue
 		}
-		e.ToggleCodeFold(b.ID)
+		if b.Folded {
+			e.unfoldPending = true
+		}
+		if e.langOpen && e.langID == b.ID {
+			e.closeLangPicker()
+		}
+		e.Engine.ToggleFold(b.ID)
+		changed = true
 	}
+	if !changed {
+		return
+	}
+	e.sync()
+	e.revealKey = [2]uint64{e.Revision(), uint64(e.Caret)}
+	e.reveal = false
+	e.ready = false
 }
 
 // UnfoldAll opens every folded heading, list item, toggle and code block.

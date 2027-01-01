@@ -7,8 +7,8 @@ import (
 )
 
 // FoldAllCodeBlocks folds every open code block, and unfolds them all once every
-// one is folded. A diagram keeps its own view, and the fold is the block's saved
-// state, so reopening the file shows it folded.
+// one is folded. A diagram keeps its own view, and the fold is stored on the
+// block's Folded flag so .arcmd JSON encoding preserves it.
 func TestFoldAllCodeBlocksFoldsAndRemembers(t *testing.T) {
 	goBlock := document.NewBlock("code", "fmt.Println(1)")
 	goBlock.Language = "go"
