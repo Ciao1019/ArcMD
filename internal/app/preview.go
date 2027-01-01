@@ -958,6 +958,18 @@ func databaseCard(db *database.Database, records *previewRecords, dt *ui.Theme) 
 	})
 }
 
+// pdfHoverPreview prefers the first page's bitmap. On fallback, PreviewBitmap
+// has already cached the page text, so the card only needs a short excerpt.
+func pdfHoverPreview(v *editor.PDFViewer) (*ui.Bitmap, string) {
+	if bmp := v.PreviewBitmap(0); bmp != nil {
+		return bmp, ""
+	}
+	if text := v.Doc.PageText(0); text != "" {
+		return nil, capRunes(text, 512)
+	}
+	return nil, i18n.T("本页无法预览，也没有可提取的文字。")
+}
+
 // docPreview is a document's card: its thumbnail on the paper, its name
 // and when it changed.
 func (a *App) docPreview() {
@@ -1001,13 +1013,8 @@ func (a *App) docPreview() {
 			if d.pdf == nil || d.pdf.Doc == nil || d.pdf.PageCount() == 0 {
 				return
 			}
-			bmp := d.pdf.PreviewBitmap(0)
+			bmp, excerpt := pdfHoverPreview(d.pdf)
 			if bmp == nil {
-				// PreviewBitmap already cached the first page's text on fallback.
-				excerpt := capRunes(d.pdf.Doc.PageText(0), 512)
-				if excerpt == "" {
-					excerpt = i18n.T("本页无法预览，也没有可提取的文字。")
-				}
 				pt.Fill(r, dt.Background, 6)
 				paintExcerptPreview(pt, r, dt, nil, "PDF", docName(d.title()), excerpt)
 				return
@@ -1100,7 +1107,7 @@ func (a *App) docPreview() {
 	})
 }
 
-// paintExcerptPreview draws a thumbnail card for HTML, EPUB and MDZ documents
+// paintExcerptPreview draws a thumbnail card for PDF, HTML, EPUB and MDZ documents
 // strictly clipped inside the paper rect, with a bottom fade when the excerpt
 // exceeds the card height so text never bleeds over the footer row.
 func paintExcerptPreview(pt *ui.Painter, r ui.Rect, dt *ui.Theme, cover *ui.Bitmap, tag, title, excerpt string) {

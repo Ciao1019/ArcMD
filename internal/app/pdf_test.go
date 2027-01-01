@@ -321,7 +321,7 @@ func TestPDFTextPreviewOpenOriginal(t *testing.T) {
 	}
 }
 
-func hoverFallbackPDF(t *testing.T, a *App, tt *ui.Tester, data []byte) {
+func hoverFallbackPDF(t *testing.T, a *App, tt *ui.Tester, data []byte) *editor.PDFViewer {
 	t.Helper()
 	const rel = "Manual.pdf"
 	if err := os.WriteFile(filepath.Join(root(a), rel), data, 0o644); err != nil {
@@ -346,38 +346,29 @@ func hoverFallbackPDF(t *testing.T, a *App, tt *ui.Tester, data []byte) {
 	if s := a.preview.shown; s == nil || s.rel != rel || a.thumbOf(s.space, rel) != d {
 		t.Fatal("PDF hover preview not shown")
 	}
+	return d.pdf
 }
 
 func TestPDFHoverFallback(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		data []byte
+		want string
 	}{
-		{"text", buildRichSamplePDF(t)},
-		{"empty", makeSamplePDFBytes(t)},
+		{"text", buildRichSamplePDF(t), "ARCMD TECHNICAL BLUEPRINT"},
+		{"empty", makeSamplePDFBytes(t), "本页无法预览，也没有可提取的文字。"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := newTestApp(t)
 			tt.Resize(1000, 620)
-			hoverFallbackPDF(t, a, tt, tc.data)
-			img := tt.Image()
+			v := hoverFallbackPDF(t, a, tt, tc.data)
+			// Check the content passed to the painter even on hosts without CJK fonts.
+			bmp, excerpt := pdfHoverPreview(v)
+			if bmp != nil || !strings.Contains(excerpt, tc.want) {
+				t.Fatalf("expected a text preview containing %q, got bitmap=%t, excerpt=%q", tc.want, bmp != nil, excerpt)
+			}
 			if os.Getenv("ARCMD_SNAPSHOT") != "" {
-				writePNG(t, filepath.Join(snapshotDir(t, ""), "pdf-hover-"+tc.name+".png"), img)
-			}
-			// Sample inside the page, below the title and above the footer.
-			r := a.preview.shown.anchor
-			x := int(r.X + r.W + rowInset + previewGap + previewW/2)
-			y := int(max(previewWindowGap, min(r.Y+r.H/2-a.previewHeight()/2, 620-previewWindowGap-a.previewHeight())))
-			ink := 0
-			for py := y + 38; py < y+previewThumbH; py++ {
-				for px := x - 35; px < x+35; px++ {
-					if img.RGBAAt(px, py).R < 210 {
-						ink++
-					}
-				}
-			}
-			if ink == 0 {
-				t.Fatal("blank PDF preview: expected an excerpt or a no-text notice")
+				savePNG(t, filepath.Join(snapshotDir(t, ""), "pdf-hover-"+tc.name+".png"), tt)
 			}
 		})
 	}
