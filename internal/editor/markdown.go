@@ -1174,7 +1174,11 @@ func splitFloatingImageParagraph(in []parser.Inline, inSrc string, indent int, n
 	if nextIdx == 0 || (align != "left" && align != "right") || nextIdx >= len(in) {
 		return nil
 	}
-	runs, comments, escapes := importRunsAndCommentsWithBreak(in[nextIdx:], inSrc, document.Style{}, "\u2028")
+	text := slices.Clone(in[nextIdx:])
+	for i := range text {
+		text[i].Next -= nextIdx // it counts from the start of the slice
+	}
+	runs, comments, escapes := importRunsAndCommentsWithBreak(text, inSrc, document.Style{}, "\u2028")
 	runs, comments, escapes = trimLeadingSpaceAndBreaks(runs, comments, escapes)
 	if len(runs) == 0 && len(comments) == 0 {
 		return nil
