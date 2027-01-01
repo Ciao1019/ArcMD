@@ -44,10 +44,8 @@ func main() {
 	}
 	// Harvest any previous crash from crash.log + crash-session.jsonl BEFORE
 	// installCrashLog reopens/truncates crash.log.
-	crashEnabled := true
-	if p, perr := (prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")}).Load(); perr == nil && p != nil {
-		crashEnabled = !p.CrashReportDisabled
-	}
+	p, perr := (prefs.Store{Path: filepath.Join(cfg.ConfigDir, "prefs.json")}).Load()
+	crashEnabled := perr == nil && !p.CrashReportDisabled
 	_ = telemetry.HarvestPreviousCrash(cfg.ConfigDir, app.Version, crashEnabled, time.Now())
 	_ = installCrashLog(cfg.ConfigDir)
 	cfg.StartupGuard = true

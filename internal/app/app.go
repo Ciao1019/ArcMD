@@ -668,7 +668,7 @@ func New(cfg Config) (*App, error) {
 			a.notify("保存偏好设置失败。%v", err)
 		}
 	} else {
-		a.prefs, a.prefsBroken = &prefs.Prefs{Version: prefs.CurrentVersion}, true
+		a.prefs, a.prefsBroken = prefs.Unreadable(), true
 		if !cfg.Phone {
 			a.prefs.SetDocumentToolbar(prefs.DefaultDocumentToolbar())
 		}

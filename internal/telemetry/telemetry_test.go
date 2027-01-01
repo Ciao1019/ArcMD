@@ -865,3 +865,190 @@ func TestIsDevCLIAndPeekPreviewReadOnly(t *testing.T) {
 		t.Fatalf("PeekPreviewJSON must not create files on disk, found %d entries", len(entries))
 	}
 }
+
+// Statistics turned off by another process must stay off in one that is
+// still running: no new telemetry.json, no new ID and no upload.
+func TestRunningRecorderNoticesOptOutElsewhere(t *testing.T) {
+	clearTestEnv(t)
+	dir := t.TempDir()
+	var posts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts++
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	on := true
+	opts := Options{
+		ConfigDir:    dir,
+		AppVersion:   "1.0.4",
+		Enabled:      true,
+		BaseURL:      srv.URL,
+		AllowInTests: true,
+	}
+	other := Open(opts)
+	opts.Allowed = func() bool { return on }
+	running := Open(opts)
+	running.RecordLaunch("mcp")
+	if err := running.Save(); err != nil {
+		t.Fatal(err)
+	}
+	usage := filepath.Join(dir, usageFileName)
+	if _, err := os.Stat(usage); err != nil {
+		t.Fatalf("expected telemetry.json while statistics are on: %v", err)
+	}
+
+	on = false
+	other.SetEnabled(false)
+	running.Inc(FeatMCPCall)
+	if err := running.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := running.FlushUsage(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(usage); !os.IsNotExist(err) {
+		t.Fatalf("telemetry.json came back after statistics were turned off, stat err=%v", err)
+	}
+	if posts != 0 {
+		t.Fatalf("uploaded %d reports after statistics were turned off", posts)
+	}
+
+	// Turned on again, the same process counts again, without the calls made
+	// while statistics were off.
+	on = true
+	running.RecordLaunch("mcp")
+	if err := running.FlushUsage(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if posts != 1 {
+		t.Fatalf("uploads after turning statistics on again = %d, want 1", posts)
+	}
+	if got := running.PeekPreviewJSON(); strings.Contains(got, FeatMCPCall) {
+		t.Fatalf("counted a call made while statistics were off:\n%s", got)
+	}
+}
+
+// Reports saved earlier stay on disk but are not sent when the switch is off
+// or cannot be read.
+func TestFlushSendsNothingSavedWhenNotAllowed(t *testing.T) {
+	clearTestEnv(t)
+	var posts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts++
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	opts := Options{
+		ConfigDir:    t.TempDir(),
+		AppVersion:   "1.0.4",
+		Enabled:      true,
+		BaseURL:      srv.URL,
+		AllowInTests: true,
+	}
+	before := Open(opts)
+	before.RecordLaunch("cli")
+	if err := before.Save(); err != nil {
+		t.Fatal(err)
+	}
+	opts.Allowed = func() bool { return false }
+	if err := Open(opts).FlushUsage(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if posts != 0 {
+		t.Fatalf("uploaded %d saved reports without permission", posts)
+	}
+	if _, err := os.Stat(filepath.Join(opts.ConfigDir, usageFileName)); err != nil {
+		t.Fatalf("saved reports were removed: %v", err)
+	}
+}
+
+func TestUploadsPauseAfterFailure(t *testing.T) {
+	clearTestEnv(t)
+	now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	var posts int
+	down := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		posts++
+		if down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	opts := Options{
+		ConfigDir:    t.TempDir(),
+		AppVersion:   "1.0.4",
+		Enabled:      true,
+		BaseURL:      srv.URL,
+		AllowInTests: true,
+		NowFn:        func() time.Time { return now },
+	}
+	desktop := Open(opts)
+	opts.PauseAfterFailure = true
+	// Each command is a new process with its own recorder.
+	command := func() error {
+		rec := Open(opts)
+		rec.RecordLaunch("cli")
+		return rec.FlushUsage(context.Background(), false)
+	}
+
+	if err := command(); err == nil || posts != 1 {
+		t.Fatalf("first command: err=%v posts=%d, want a failed upload", err, posts)
+	}
+	for range 3 {
+		now = now.Add(time.Minute)
+		if err := command(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if posts != 1 {
+		t.Fatalf("commands tried the unreachable server %d times, want once", posts)
+	}
+
+	// The desktop uploads in the background, so it keeps trying. Once it gets
+	// through, commands upload again too.
+	if err := desktop.FlushUsage(context.Background(), false); err == nil || posts != 2 {
+		t.Fatalf("desktop: err=%v posts=%d, want another try", err, posts)
+	}
+	down = false
+	if err := desktop.FlushUsage(context.Background(), false); err != nil || posts != 3 {
+		t.Fatalf("desktop: err=%v posts=%d, want an accepted upload", err, posts)
+	}
+	now = now.Add(MinUploadGap)
+	for range 2 {
+		if err := command(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if posts != 4 {
+		t.Fatalf("posts after the server came back = %d, want 4", posts)
+	}
+
+	// Nothing counted during an outage is lost: the next try after the pause
+	// sends it. A new day has something new to send.
+	down = true
+	now = now.Add(24 * time.Hour)
+	for range 3 {
+		_ = command()
+	}
+	if posts != 5 {
+		t.Fatalf("posts in the second outage = %d, want 5", posts)
+	}
+	down = false
+	now = now.Add(MinUploadGap)
+	if err := command(); err != nil || posts != 6 {
+		t.Fatalf("after the pause: err=%v posts=%d, want an accepted upload", err, posts)
+	}
+
+	// A clock set back must not stretch the pause.
+	down = true
+	now = now.Add(24 * time.Hour)
+	_ = command()
+	posts, down = 0, false
+	now = now.Add(-12 * time.Hour)
+	if err := command(); err != nil || posts == 0 {
+		t.Fatalf("after the clock went back: err=%v posts=%d, want an upload", err, posts)
+	}
+}

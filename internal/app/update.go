@@ -276,7 +276,9 @@ func (a *App) checkForUpdates() {
 func (a *App) checkUpdates(manual bool) {
 	u := &a.updates
 	u.checking = true
-	if !manual && a.updatesEnabled() && a.autoCheckUpdatesEnabled() {
+	// Preferences that cannot be read may say not to check, so the check
+	// itself goes on but sends no ping.
+	if !manual && !a.prefsBroken && a.updatesEnabled() && a.autoCheckUpdatesEnabled() {
 		a.sendTelemetryPing()
 	}
 	svc := u.svc
