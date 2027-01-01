@@ -478,7 +478,7 @@ func editDocTool(exec ActionExecutor, approve ApprovalFunc, observe ActionObserv
 				"space": {"type": "string", "description": "Optional space name or ID (defaults to active space)"},
 				"path": {"type": "string", "description": "Document path relative to space root"},
 				"mode": {"type": "string", "enum": ["replace", "patch", "append", "prepend", "frontmatter"], "description": "Edit mode"},
-				"content": {"type": "string", "description": "Markdown content for replace, append, or prepend"},
+				"content": {"type": "string", "description": "Markdown content for replace (required), append, or prepend"},
 				"oldText": {"type": "string", "description": "Exact existing substring to replace when mode='patch'"},
 				"newText": {"type": "string", "description": "Replacement substring when mode='patch'"},
 				"replaceAll": {"type": "boolean", "description": "Replace every occurrence of oldText when mode='patch'"},
