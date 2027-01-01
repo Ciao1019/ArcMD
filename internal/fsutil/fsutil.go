@@ -4,7 +4,6 @@ package fsutil
 
 import (
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -138,38 +137,33 @@ func writeAtomic(path string, data []byte, perm os.FileMode, exclusive, syncFile
 		return err
 	}
 	if exclusive {
-		err := linkFile(tmp, path)
-		if err == nil || errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		return writeExclusiveFallback(path, data, perm)
+		return PublishFile(tmp, path)
 	}
 	return os.Rename(tmp, path)
 }
 
-func writeExclusiveFallback(path string, data []byte, perm os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+// PublishFile gives the finished file tmp the name path, in the same folder. It
+// fails with fs.ErrExist when path is there already. The caller then removes
+// tmp, which may still be there.
+func PublishFile(tmp, path string) error {
+	err := linkFile(tmp, path)
+	if err == nil || errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	// The disk has no hard links (exFAT, FAT32, SMB, WebDAV). Renaming takes the
+	// place of whatever has the name, so an empty file has to get it first.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	if n, err := f.Write(data); err != nil || n != len(data) {
-		_ = f.Close()
-		_ = os.Remove(path)
-		if err == nil {
-			err = io.ErrShortWrite
-		}
-		return err
+	err = f.Close()
+	if err == nil {
+		err = os.Rename(tmp, path)
 	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
+	if err != nil {
 		_ = os.Remove(path)
-		return err
 	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
-		return err
-	}
-	return nil
+	return err
 }
 
 func writeInPlace(path string, data []byte, perm os.FileMode, target os.FileInfo) error {

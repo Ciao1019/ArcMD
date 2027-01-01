@@ -6,10 +6,10 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢提出建议！ArcMD 核心保持简洁克制，扩展能力优先通过插件实现。提交前请先查阅 [路线图 / Roadmap](https://github.com/Ciao1019/ArcMD/issues/80)。
+        感谢提出建议！ArcMD 核心保持简洁克制，扩展能力优先通过插件实现。提交前请先查阅 [路线图 / Roadmap](https://github.com/Ciao1019/ArcMD/issues/684)。
         > **注意**：请写清真实使用场景与理由，缺少背景和理由的一句话需求可能会被直接关闭。
 
-        Thanks for the suggestion! ArcMD keeps its core minimal and prefers plugins for extensions. Please check the [Roadmap](https://github.com/Ciao1019/ArcMD/issues/80) first.
+        Thanks for the suggestion! ArcMD keeps its core minimal and prefers plugins for extensions. Please check the [Roadmap](https://github.com/Ciao1019/ArcMD/issues/684) first.
         > **Note**: Please explain your real use case and rationale. One-line requests without context or reasoning may be closed.
 
   - type: textarea

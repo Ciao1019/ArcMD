@@ -55,15 +55,6 @@ func (e *Editor) canExportMermaid(d decoration) bool {
 	return d.mermaidHidden && d.rect.W >= 36 && e.mount != nil && e.mount.options.ExportMermaid != nil
 }
 
-func (e *Editor) pressMermaidExport(d decoration, in func(ui.Rect) bool) bool {
-	if !e.canExportMermaid(d) || !in(mermaidExportButton(d)) || !e.hovered(d.rect, 0) {
-		return false
-	}
-	e.mermaidMenu = d.id
-	e.invalidate()
-	return true
-}
-
 func (e *Editor) mermaidExportMenu(surface ui.Element, id string) {
 	idx, ok := e.decorationIDs[id]
 	if !ok {

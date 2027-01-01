@@ -12,7 +12,12 @@ import (
 // It cancels provisional composition and leaves copy, find and navigation alive.
 func (e *Editor) SetReadOnly(on bool) {
 	if on {
-		e.cancelComposition()
+		if e.Composing() {
+			// The input method gives its letters up too. On Windows it would
+			// hand them over as it is turned off, and the page would show the
+			// notice for typing.
+			e.cancelPreedit()
+		}
 		e.touch.imeAllowed = false
 		e.touch.hadCaretMenu = false
 		e.clearCaretMenuSuppress()

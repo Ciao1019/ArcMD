@@ -107,6 +107,21 @@ func (m *MindMap) SetActions(a MapActions) {
 	m.actions = a
 }
 
+// InvalidateImage has the map ask for picture src again, or for all of them if it is
+// empty. A node shows what it has until it is measured again.
+func (m *MindMap) InvalidateImage(src string) {
+	for _, cached := range m.cache {
+		b := cached.body
+		if b == nil || b.editor == nil {
+			continue
+		}
+		if _, ok := b.editor.images[src]; ok || src == "" && len(b.editor.images)+len(b.editor.noteSections) > 0 {
+			b.stale = true
+		}
+	}
+	m.refresh()
+}
+
 // FocusRoot returns the currently focused branch ID, or "" when showing the full map.
 func (m *MindMap) FocusRoot() string { return m.focusRoot }
 
@@ -123,6 +138,7 @@ type cachedMapBlock struct {
 }
 
 type mapBody struct {
+	stale         bool // its pictures may be others by now
 	layer         *ui.Canvas
 	codeCaption   *textlayout.TextLayout
 	moreLayout    *textlayout.TextLayout
@@ -582,7 +598,7 @@ func (b *mapBody) needsMeasure(o Options) bool {
 	if b.code != nil {
 		return false
 	}
-	if b.editor == nil {
+	if b.editor == nil || b.stale {
 		return true
 	}
 	if len(b.editor.noteSections) > 0 || isNoteSectionEmbed(b.source) {
@@ -626,6 +642,7 @@ func (b *mapBody) needsMeasure(o Options) bool {
 }
 
 func (b *mapBody) measure(o Options) {
+	b.stale = false
 	b.layer = nil
 	b.moreLayout = nil
 	b.moreHint = ""
@@ -1082,7 +1099,7 @@ func (m *MindMap) sync(e *Editor, o Options) {
 		} else {
 			m.title = m.buildItem(rootBlk, 0, 0, reuse, o.Theme)
 			// The root is always visible.
-			if body := m.bodies[m.title.ID]; body != nil && body.editor == nil && body.code == nil {
+			if body := m.bodies[m.title.ID]; body != nil && body.needsMeasure(o) {
 				body.measure(o)
 				m.title.Width, m.title.Height = body.w, body.h
 			}
@@ -1128,7 +1145,7 @@ func (m *MindMap) tryIncrementalUpdate(blk *document.Block, idx int, reuse bool,
 			return true
 		}
 		m.title = m.buildItem(blk, 0, 0, reuse, o.Theme)
-		if body := m.bodies[m.title.ID]; body != nil && body.editor == nil && body.code == nil {
+		if body := m.bodies[m.title.ID]; body != nil && body.needsMeasure(o) {
 			body.measure(o)
 			m.title.Width, m.title.Height = body.w, body.h
 		}

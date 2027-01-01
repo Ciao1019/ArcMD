@@ -2,7 +2,6 @@ package dbview
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -591,12 +590,13 @@ func submitDatabaseForm(
 				}
 				continue
 			}
-			n, err := strconv.ParseFloat(raw, 64)
-			if err != nil {
+			// The same numbers count as in a cell, such as 1,5.
+			n := database.CoerceValue(database.Property{Type: database.PropNumber}, database.TextValue(raw))
+			if n.IsEmpty() {
 				st.FormErrors[prop.ID] = i18n.T("请输入有效数字")
 				continue
 			}
-			props[prop.ID] = database.NumberValue(n)
+			props[prop.ID] = n
 
 		case database.PropDate:
 			startStr := strings.TrimSpace(formDraftVal(st.FormTextDrafts, prop.ID))

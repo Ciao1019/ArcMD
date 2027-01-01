@@ -536,7 +536,7 @@ func (e *Editor) layoutTable(b *document.Block, x, y, w, maxTableW, bodyW float3
 	}
 	hasHeader := document.TableHasHeader(b)
 	hasHeaderCol := document.TableHasHeaderCol(b)
-	tableStyle := document.NormalizeTableStyle(b.TableStyle)
+	tableStyle := e.effectiveTableStyle(b.TableStyle)
 	start := y
 	y += 22
 	top := y
@@ -935,7 +935,7 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 		if e.codeLex == nil {
 			e.codeLex = map[string]*codeLexCache{}
 		}
-		spans := codeSpansFor(b.ID, b.Language, b.Text(), pg, e.codeLex)
+		spans := textlayout.KeycapSpans(codeSpansFor(b.ID, b.Language, b.Text(), pg, e.codeLex))
 		if len(spans) == 0 {
 			return []ui.Span{{Text: ""}}
 		}
@@ -992,7 +992,7 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 			attrs = append(attrs, mygostyle.FontWeight(mygostyle.Weight(weight)), mygostyle.TextColor(pg.InlineText))
 		}
 		if style.Code {
-			attrs = append(attrs, mygostyle.Font(e.codeFamily()), mygostyle.FontSize(font.Size*e.inlineCodeScale()), mygostyle.Background(pg.InlineFill), mygostyle.Radius(4), mygostyle.TextColor(pg.InlineText))
+			attrs = append(attrs, mygostyle.Font(e.codeFamily()), mygostyle.FontSize(font.Size*e.inlineCodeScale()), mygostyle.Background(pg.InlineFill), mygostyle.Radius(pg.CornerRadius(4)), mygostyle.TextColor(pg.InlineText))
 		}
 		if style.Link != "" {
 			attrs = append(attrs, mygostyle.TextColor(theme.Accent), mygostyle.Underline(style.Underline), mygostyle.DecorationColor(theme.Accent.Alpha(.35)))
@@ -1007,9 +1007,9 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 				name = style.Background
 			}
 			if style.Highlight == "light-yellow" && pg.HighlightDefault != (mygostyle.Color{}) {
-				attrs = append(attrs, mygostyle.Background(pg.HighlightDefault), mygostyle.Radius(2))
+				attrs = append(attrs, mygostyle.Background(pg.HighlightDefault), mygostyle.Radius(pg.CornerRadius(2)))
 			} else if c, ok := inlinePaint(name, pg.Highlights); ok {
-				attrs = append(attrs, mygostyle.Background(c), mygostyle.Radius(2))
+				attrs = append(attrs, mygostyle.Background(c), mygostyle.Radius(pg.CornerRadius(2)))
 			}
 		}
 		switch {
@@ -1053,7 +1053,7 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 				Weight: pg.LatinWeight,
 			})
 		}
-		spans = padBlockSpans(spans, b, font.Size, !e.noVisualAutoSpace && !e.mapTablePreview)
+		spans = padBlockSpans(textlayout.KeycapSpans(spans), b, font, !e.noVisualAutoSpace && !e.mapTablePreview)
 	}
 	if len(spans) == 0 {
 		spans = []ui.Span{{Text: ""}}

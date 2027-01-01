@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"image/color"
 	"maps"
 	"os"
 	"path/filepath"
@@ -1764,5 +1765,39 @@ func TestSpaceHomeShortcutsDoNotSwallowTyping(t *testing.T) {
 	if a.home.morphView != homeMorphComposer || a.home.morphAction != homeActDoc {
 		t.Fatalf("Enter in homeMorphMenu did not open highlighted action: view=%v action=%v",
 			a.home.morphView, a.home.morphAction)
+	}
+}
+
+// The day under the pointer has a border, and loses it as the pointer goes on.
+func TestSpaceHomeCalendarMarksTheDayUnderThePointer(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Resize(1360, 860)
+	a.openSpaceHome()
+	tt.Frame()
+	if err := tt.Click("写作足迹"); err != nil {
+		t.Fatal(err)
+	}
+	settle(tt)
+	calendar, ok := tt.Find("文档更新日历")
+	if !ok {
+		t.Fatal("no calendar")
+	}
+	m := homeCalMetrics(calendar.W)
+	day := func(col, row int) ui.Rect {
+		return ui.Rect{X: calendar.X + 24 + float32(col)*m.stride, Y: calendar.Y + 17 + float32(row)*m.stride, W: m.cell, H: m.cell}
+	}
+	edge := func(r ui.Rect) color.RGBA { return tt.Image().RGBAAt(int(r.X+r.W/2), int(r.Y)+1) }
+	one, other := day(10, 2), day(20, 4)
+	plain := edge(one)
+	tt.MoveTo(ui.Point{X: one.X + one.W/2, Y: one.Y + one.H/2})
+	settle(tt)
+	marked := edge(one)
+	if marked == plain {
+		t.Fatalf("no border on the day under the pointer: %v", marked)
+	}
+	tt.MoveTo(ui.Point{X: other.X + other.W/2, Y: other.Y + other.H/2})
+	settle(tt)
+	if was, is := edge(one), edge(other); was != plain || is == plain {
+		t.Errorf("the pointer went on to another day: the first is %v, was %v without it; the other is %v", was, plain, is)
 	}
 }

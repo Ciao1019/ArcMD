@@ -306,6 +306,9 @@ func (e *Editor) codeCardCursor(x, y float32) (s.CursorShape, bool) {
 	}
 	for i := range e.decorationSpace.between(y-28, y+28) {
 		d := *e.indexedDecoration(i)
+		if d.kind == "mermaid" && e.mermaidButtonAt(d, in) != mermaidNoButton {
+			return s.CursorPointer, true
+		}
 		if d.kind != "code" || d.id == "" {
 			continue
 		}
@@ -441,7 +444,7 @@ func (e *Editor) paintCodeCardDecoration(p *ui.Painter, bounds ui.Rect, d decora
 	pg := e.page
 	cc := pg.CodeCard
 	z := codeDecZoom(d)
-	rad := codeCardRadius(z)
+	rad := pg.CornerRadius(codeCardRadius(z))
 	headerH := codeHeaderHeight(z)
 	cardH, openT, hoverT := e.codeVisualMetrics(d)
 
@@ -546,7 +549,7 @@ func (e *Editor) paintCodeHeaderLeft(p *ui.Painter, bounds ui.Rect, d decoration
 		fb := ui.Rect{X: fbDoc.X + bounds.X + ddx, Y: fbDoc.Y + bounds.Y + ddy, W: fbDoc.W, H: fbDoc.H}
 		foldInk := cc.HeaderMuted
 		if e.hovered(fbDoc, 0) {
-			p.Fill(fb, cc.PillHover, 6*z)
+			p.Fill(fb, cc.PillHover, e.page.CornerRadius(6*z))
 			foldInk = cc.HeaderInk
 		}
 		iconS := 14 * z
@@ -568,9 +571,9 @@ func (e *Editor) paintCodeHeaderLeft(p *ui.Painter, bounds ui.Rect, d decoration
 	langHot := !e.printing && !e.ReadOnly && ((e.langOpen && e.langID == d.id) || e.hovered(lbDoc, 0))
 	if !e.printing && !e.ReadOnly {
 		if langHot {
-			p.Fill(lb, cc.PillHover, 6*z)
+			p.Fill(lb, cc.PillHover, e.page.CornerRadius(6*z))
 		} else if cc.PillFill.A > 0 {
-			p.Fill(lb, cc.PillFill, 6*z)
+			p.Fill(lb, cc.PillFill, e.page.CornerRadius(6*z))
 		}
 	}
 	label := CodeLanguageLabel(d.label)
@@ -605,7 +608,7 @@ func (e *Editor) paintCodeCardOverlay(p *ui.Painter, bounds ui.Rect, d decoratio
 	}
 	cc := e.page.CodeCard
 	z := codeDecZoom(d)
-	rad := codeCardRadius(z)
+	rad := e.page.CornerRadius(codeCardRadius(z))
 	headerH := codeHeaderHeight(z)
 	ddx, ddy := e.decorationOffset(d)
 	cardH, openT, hoverT := e.codeVisualMetrics(d)
@@ -674,7 +677,7 @@ func (e *Editor) paintCodeCardOverlay(p *ui.Painter, bounds ui.Rect, d decoratio
 					ink = cc.HeaderInk
 				}
 			}
-			p.Fill(er, scaleColorAlpha(fill, visAlpha), 6*z)
+			p.Fill(er, scaleColorAlpha(fill, visAlpha), e.page.CornerRadius(6*z))
 			e.paintCodeHeaderActionContent(p, er, icon, label, scaleColorAlpha(ink, visAlpha), z)
 		}
 	}
@@ -701,7 +704,7 @@ func (e *Editor) paintCodeCardOverlay(p *ui.Painter, bounds ui.Rect, d decoratio
 					ink = cc.HeaderInk
 				}
 			}
-			p.Fill(wr, scaleColorAlpha(fill, wrapAlpha), 6*z)
+			p.Fill(wr, scaleColorAlpha(fill, wrapAlpha), e.page.CornerRadius(6*z))
 			e.paintCodeHeaderActionContent(p, wr, iconWrapText, label, scaleColorAlpha(ink, wrapAlpha), z)
 		}
 	}
@@ -734,7 +737,7 @@ func (e *Editor) paintCodeCardOverlay(p *ui.Painter, bounds ui.Rect, d decoratio
 	}
 	drawCopy := func() {
 		if fill.A > 0 {
-			p.Fill(cr, fill, 6*z)
+			p.Fill(cr, fill, e.page.CornerRadius(6*z))
 		}
 		e.paintCodeHeaderActionContent(p, cr, icon, label, ink, z)
 	}

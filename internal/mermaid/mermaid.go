@@ -408,7 +408,9 @@ func stripLineComment(s string) string {
 			}
 			continue
 		}
-		if c == '"' || c == '\'' {
+		// Some diagrams also take text in single quotes, as in 'a %% b'. An
+		// apostrophe inside a word or without a partner is a letter.
+		if c == '"' || (c == '\'' && (i == 0 || isQuoteBoundary(s[i-1])) && strings.Contains(s[i+1:], "'")) {
 			inQuote = c
 			continue
 		}
@@ -436,7 +438,7 @@ func splitSemicolons(s string) []string {
 			}
 			continue
 		}
-		if c == '"' || c == '\'' {
+		if c == '"' { // an apostrophe is a letter, as in "Don't"
 			inQuote = c
 			continue
 		}

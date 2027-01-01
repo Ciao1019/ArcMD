@@ -293,7 +293,7 @@ func (a *App) resolvePDFRef(d *document, rawURL string) (*space.Space, string, s
 	if d == nil || d.space == nil || cleanURL == "" {
 		return nil, "", "", page1Based, false
 	}
-	full, err := resolveSpaceImage(d.space, d.rel, cleanURL)
+	full, err := d.linkedFile(cleanURL)
 	if err == nil {
 		if info, stErr := os.Stat(full); stErr == nil && !info.IsDir() {
 			if !d.space.IsExternal() {
@@ -304,8 +304,7 @@ func (a *App) resolvePDFRef(d *document, rawURL string) (*space.Space, string, s
 			return nil, "", full, page1Based, true
 		}
 	}
-	if !d.space.IsExternal() {
-		clean := unescapeImagePath(cleanURL)
+	if clean, ok := bareFileName(cleanURL); ok && !d.space.IsExternal() {
 		var foundRel string
 		a.eachDoc(func(s *space.Space, n *vault.Node) bool {
 			if s == d.space && vault.IsPDF(n.Path) && (strings.EqualFold(path.Base(n.Path), path.Base(clean)) || wiki.Same(n.Title(), vault.Title(clean))) {

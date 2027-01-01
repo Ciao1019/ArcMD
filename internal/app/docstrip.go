@@ -144,6 +144,7 @@ func (a *App) docStripDo(d *document, do string, from ui.Element) {
 		a.unlockAndSettle(d)
 	case stripDoDisk:
 		a.onPage(d, a.useDisk)
+		d = a.residentDocument(d.space.ID, d.rel) // which may be another one now
 	case stripDoMine:
 		a.onPage(d, a.keepMine)
 	case stripDoAside:
@@ -312,7 +313,7 @@ func (a *App) stripButton(doc func() *document, b stripButton) {
 		}, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End, Offset: 6}})
 		t, look := ui.Untrack(ui.Current().Theme), a.paperLook // as button's
 		look.Dark = t.Dark
-		dressButton(btn, settingsColors(t, look), "strip-"+b.do, b.label, variant, b.off, iconChevronDown)
+		dressButton(btn, a.settingsColors(t, look), "strip-"+b.do, b.label, variant, b.off, iconChevronDown)
 		return
 	}
 	btn := a.button("strip-"+b.do, b.label, variant, b.off)

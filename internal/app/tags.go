@@ -52,7 +52,7 @@ func (a *App) renameTag(from, to string) {
 	}
 	merging := !strings.EqualFold(from, to) && a.tagCount(to) > 0
 	resident := map[place]*document{}
-	var edited []*document
+	var edited []replacedDoc
 	skipped := 0
 	rename := func(d *document) bool {
 		if d.loadErr != nil || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() {
@@ -89,7 +89,7 @@ func (a *App) renameTag(from, to string) {
 	for _, d := range a.residentDocuments() {
 		resident[place{d.space.ID, d.rel}] = d
 		if rename(d) {
-			edited = append(edited, d)
+			edited = append(edited, replacedNow(d))
 		}
 	}
 	var files []replacedFile
@@ -168,7 +168,7 @@ func (a *App) tagRenameView() {
 			ui.Textf(i18n.T("%d 篇文档使用这个标签；其下的标签（#%s/…）一起改名。代码中的不变。"), a.tagCount(r.from), r.from).
 				Style(style.FontSize(12), style.TextColor(t.TextMuted))
 			in := a.textInput(&r.to).Placeholder(i18n.T("新的标签名"))
-			in.AutoFocus().Label(i18n.T("新的标签名"))
+			a.opensOn(in.Label(i18n.T("新的标签名")))
 			submit := func() {
 				name := strings.TrimPrefix(strings.TrimSpace(r.to), "#")
 				if wiki.ValidTag(name) && name != r.from {

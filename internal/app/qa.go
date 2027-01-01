@@ -26,6 +26,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo/ui"
@@ -749,6 +750,12 @@ func (a *App) ask(spaceID, question string) {
 		s.title = agent.CleanSummaryText(question, 40)
 	}
 	turn.usesACP = a.isACPBackend() && a.qa.provider == nil
+	a.recordCrashOp(telemetry.OpAskAI)
+	if turn.usesACP {
+		a.telemetryInc(telemetry.FeatAIAgent)
+	} else {
+		a.telemetryInc(telemetry.FeatAIAsk)
+	}
 	var provider agent.Provider
 	if !turn.usesACP {
 		settings := a.qaSettings()

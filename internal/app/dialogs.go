@@ -123,6 +123,7 @@ func (a *App) finishSpaceEdit() {
 	if f.open && f.id != "" && (f.edit == "theme" || f.edit == "name") && !a.tour.themeHeld {
 		a.submitSpace()
 	}
+	a.closeFolderIconPicker()
 	a.cancelSpaceForm()
 }
 

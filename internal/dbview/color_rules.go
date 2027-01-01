@@ -72,7 +72,14 @@ func parseColorRuleDraft(propType database.PropertyType, draft string) database.
 	if raw == "" {
 		return database.EmptyValue()
 	}
-	if propType == database.PropNumber || propType == database.PropFormula || propType == database.PropRollup {
+	switch propType {
+	case database.PropNumber:
+		// The same numbers count as in a cell, such as 1,5.
+		if n := database.CoerceValue(database.Property{Type: propType}, database.TextValue(raw)); !n.IsEmpty() {
+			return n
+		}
+	case database.PropFormula, database.PropRollup:
+		// These can show text such as "12%", which has to stay text to match.
 		if n, err := strconv.ParseFloat(raw, 64); err == nil {
 			return database.NumberValue(n)
 		}

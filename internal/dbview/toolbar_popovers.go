@@ -3,7 +3,6 @@ package dbview
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -109,10 +108,9 @@ func parseFilterRuleDraft(propType database.PropertyType, draft string) (databas
 		if trimmed == "" {
 			return database.EmptyValue(), true
 		}
-		if n, err := strconv.ParseFloat(trimmed, 64); err == nil {
-			return database.NumberValue(n), true
-		}
-		return database.EmptyValue(), false
+		// The same numbers count as in a cell, such as 1,5.
+		n := database.CoerceValue(database.Property{Type: propType}, database.TextValue(trimmed))
+		return n, !n.IsEmpty()
 	case database.PropDate, database.PropCreatedTime, database.PropEditedTime:
 		if trimmed == "" {
 			return database.EmptyValue(), true
