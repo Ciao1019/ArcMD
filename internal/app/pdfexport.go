@@ -17,6 +17,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/fontlib"
+	"github.com/Ciao1019/ArcMD/internal/fsutil"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
@@ -228,7 +229,13 @@ func (a *App) advancePDF(c *ui.Context, job *pdfExport) {
 		return
 	}
 	if job.page >= len(job.tops) {
-		a.finishPDF(job)
+		// A slow disk takes a while to have all of the file.
+		job.busy = true
+		if a.win == nil {
+			a.finishPDF(job, job.finishFile())
+		} else {
+			go func() { err := job.finishFile(); a.win.Update(func() { a.finishPDF(job, err) }) }()
+		}
 		return
 	}
 	vp := job.buildVectorPage()
@@ -269,13 +276,29 @@ func (job *pdfExport) buildVectorPage() *pdf.VectorPage {
 	return vp
 }
 
-func (a *App) finishPDF(job *pdfExport) {
+// finishFile writes what is left of the file, off the window's thread.
+func (job *pdfExport) finishFile() error {
 	err := job.writer.Close()
 	if err == nil {
 		err = job.file.Sync()
 	}
+	if !job.printing {
+		// Temporary files are private. Some disks have no permissions to set.
+		_ = job.file.Chmod(0o644)
+	}
 	if closeErr := job.file.Close(); err == nil {
 		err = closeErr
+	}
+	return err
+}
+
+// finishPDF gives the finished file its name, or opens it for printing.
+func (a *App) finishPDF(job *pdfExport, err error) {
+	defer a.modelChanged()
+	job.busy = false
+	if job.cancelled {
+		a.discardPDF(job)
+		return
 	}
 	if err != nil {
 		a.discardPDF(job)
@@ -309,7 +332,7 @@ func (a *App) finishPDF(job *pdfExport) {
 		if err != nil {
 			break
 		}
-		err = os.Link(job.file.Name(), full)
+		err = fsutil.PublishFile(job.file.Name(), full)
 		if !errors.Is(err, fs.ErrExist) {
 			break
 		}

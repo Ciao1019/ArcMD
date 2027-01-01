@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +115,59 @@ func TestPDFCancelCleansPartialOutput(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root(a), "Long.pdf")); !os.IsNotExist(err) {
 		t.Fatal("cancel published a PDF")
+	}
+}
+
+// The last pages may take their time to reach the disk, and the export can
+// still be cancelled meanwhile.
+func TestPDFCancelWhileFileIsFinished(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := writeNative(root(a), "Slow.arcmd", "# Slow\n\nText.\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.open("Slow.arcmd")
+	a.exportPDF()
+	job := a.pdfExport
+	for i := 0; i < 500 && (job.tops == nil || job.page < len(job.tops)); i++ {
+		tt.Advance(2 * time.Millisecond)
+		tt.Frame()
+	}
+	if a.pdfExport != job {
+		t.Fatal("the export is over already")
+	}
+	job.busy = true
+	err := job.finishFile()
+	a.cancelPDF()
+	a.finishPDF(job, err)
+	if err != nil || a.pdfExport != nil {
+		t.Fatalf("job remains after cancellation (%v)", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(root(a), "*.pdf")); len(left) > 0 {
+		t.Fatalf("cancel left %q", left)
+	}
+	if left, _ := filepath.Glob(filepath.Join(root(a), ".arcmd-export-*")); len(left) > 0 {
+		t.Fatalf("cancel left %q", left)
+	}
+}
+
+// Like the other exports, a PDF is for everyone who may look into the folder.
+func TestPDFExportPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no permission bits")
+	}
+	a, tt := newTestApp(t)
+	if err := writeNative(root(a), "Shared.arcmd", "# Shared\n\nText.\n"); err != nil {
+		t.Fatal(err)
+	}
+	a.open("Shared.arcmd")
+	a.exportPDF()
+	finishTestPDF(t, a, tt)
+	info, err := os.Stat(filepath.Join(root(a), "Shared.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o644 {
+		t.Errorf("the PDF has mode %v", info.Mode())
 	}
 }
 
