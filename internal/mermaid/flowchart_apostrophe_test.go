@@ -20,6 +20,7 @@ func TestFlowchartApostropheInLabels(t *testing.T) {
 		{`A[It's one] & B[Two] --> C[Three]`, []string{"It's one", "Three", "Two"}, ""},
 		{`A[Don't stop] --> B[Next];`, []string{"Don't stop", "Next"}, ""},
 		{`A[Don't stop] --> B[Next] %% a comment`, []string{"Don't stop", "Next"}, ""},
+		{`A[The '90s] --> B[Next] %% a comment`, []string{"Next", "The '90s"}, ""},
 		{`A["Don't stop"] --> B[Next]`, []string{"Don't stop", "Next"}, ""},
 	} {
 		t.Run(tc.line, func(t *testing.T) {
@@ -42,6 +43,27 @@ func TestFlowchartApostropheInLabels(t *testing.T) {
 			}
 			if len(d.Paths) == 0 {
 				t.Error("the link is missing")
+			}
+		})
+	}
+}
+
+// Git graphs, pies, radars and packets also take text in single quotes, where
+// two percent signs do not start a comment.
+func TestSingleQuotedTextKeepsPercentSigns(t *testing.T) {
+	for _, src := range []string{
+		"gitGraph\ncommit id: 'a %% b' %% a comment",
+		"pie\n'a %% b' : 3 %% a comment\n'c' : 4",
+		"radar-beta\naxis x['a %% b'], y['c'], z['d'] %% a comment\ncurve e['f']{1,2,3}",
+		"packet-beta\n0-15: 'a %% b' %% a comment",
+	} {
+		t.Run(src, func(t *testing.T) {
+			d, err := ParseAndLayout(src, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(d.Labels, func(lb LabelOp) bool { return lb.Text == "a %% b" }) {
+				t.Errorf("no label %q in %+v", "a %% b", d.Labels)
 			}
 		})
 	}
