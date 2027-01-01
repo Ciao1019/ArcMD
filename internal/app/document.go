@@ -3364,15 +3364,50 @@ func splitDocumentLink(url string) (rawFile, file, fragment string, ok bool) {
 // "/" is written from the root of the space, as in links to other documents.
 func (d *document) linkedFile(url string) (string, error) {
 	url, _, _ = strings.Cut(url, "?")
-	fromRoot, ok := strings.CutPrefix(url, "/")
-	if !ok || d.space.IsExternal() {
+	name, bare := bareFileName(url)
+	if bare || d.space.IsExternal() {
 		return resolveSpaceImage(d.space, d.rel, url)
 	}
-	norm, valid := normalizeRelativeRef(unescapeImagePath(fromRoot))
-	if !valid {
-		return "", os.ErrNotExist
+	if fromRoot, ok := strings.CutPrefix(url, "/"); ok {
+		norm, valid := normalizeRelativeRef(unescapeImagePath(fromRoot))
+		if !valid {
+			return "", os.ErrNotExist
+		}
+		return resolveFile(d.space, path.Clean(norm))
 	}
-	return resolveFile(d.space, path.Clean(norm))
+	// The space's attachment folder is searched by the name of the file alone,
+	// which would find a namesake.
+	sp := *d.space
+	sp.AttachmentsDir = ""
+	full, err := resolveSpaceImage(&sp, d.rel, url)
+	if folder := attachmentFolder(d.space); folder != "" && (err != nil || !regularLinkTarget(full)) {
+		// What was written as assets/report.pdf may lie in that folder now.
+		name = path.Clean(strings.ReplaceAll(name, `\`, "/"))
+		if hasParentSegment(name) {
+			name = path.Join(parentDir(d.rel), name)
+		}
+		if rest, ok := stripLeadingAssetsSegmentWith(name, attachmentAssetsName(d.space)); ok {
+			if file, ok := existingFile(d.space.Root, path.Join(folder, rest)); ok {
+				return file, nil
+			}
+		}
+	}
+	return full, err
+}
+
+// shownURL returns the address url of a card as one that leads to the very file
+// the card shows. Cards find their files in more ways than links do.
+func (d *document) shownURL(url string) string {
+	file, rest := splitAddress(url)
+	full, err := resolveSpaceImage(d.space, d.rel, file)
+	if err != nil || d.space.IsExternal() || !regularLinkTarget(full) {
+		return url
+	}
+	rel, err := filepath.Rel(d.space.Root, full)
+	if err != nil || !filepath.IsLocal(rel) {
+		return url
+	}
+	return "/" + escapeImagePath(filepath.ToSlash(rel)) + rest
 }
 
 // bareFileName returns the file a link names when it names no folder. Only

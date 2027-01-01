@@ -206,7 +206,7 @@ func (a *App) relocate(src *space.Space, rel string, dst *space.Space, move func
 				}
 				continue
 			}
-			oldBase, oldFrag, hasFrag := strings.Cut(old, "#")
+			oldBase, rest := splitAddress(old)
 			was, way, found := moved.find(d.disk, old, true)
 			_, along := moved.went(was)
 			follows := along && way != fromDocument // it has no need of a copy
@@ -277,10 +277,7 @@ func (a *App) relocate(src *space.Space, rel string, dst *space.Space, move func
 				}
 				newURL = copiedURL
 			}
-			if hasFrag {
-				newURL += "#" + oldFrag
-			}
-			d.urls[old] = newURL
+			d.urls[old] = newURL + rest
 		}
 		d.followLinks(target, src.ID == dst.ID, func(file string) (string, bool) {
 			if now, ok := went.disk.Path(file); ok {
@@ -999,7 +996,7 @@ func (a *App) renameWithResources(sp *space.Space, rel, name string) (to string,
 			if _, _, section := wiki.ParseSectionRef(raw); section {
 				return raw
 			}
-			base, frag, hasFrag := strings.Cut(raw, "#")
+			base, after := splitAddress(raw)
 			clean := path.Clean(strings.ReplaceAll(unescapeImagePath(base), `\`, "/"))
 			if !firstPathSegEqualFold(clean, oldAssetsDir) {
 				return raw
@@ -1008,11 +1005,7 @@ func (a *App) renameWithResources(sp *space.Space, rel, name string) (to string,
 			if rest = inNewFolder(entryMap, rest); rest == "" {
 				return raw
 			}
-			next := escapeImagePath(path.Join(newAssetsDir, rest))
-			if hasFrag {
-				next += "#" + frag
-			}
-			return next
+			return escapeImagePath(path.Join(newAssetsDir, rest)) + after
 		}
 	case hasExclusiveSubdir:
 		oldRel, oldFull = oldSubdirRel, oldSubdirFull
@@ -1024,7 +1017,7 @@ func (a *App) renameWithResources(sp *space.Space, rel, name string) (to string,
 			if _, _, section := wiki.ParseSectionRef(raw); section {
 				return raw
 			}
-			base, frag, hasFrag := strings.Cut(raw, "#")
+			base, after := splitAddress(raw)
 			clean := path.Clean(strings.ReplaceAll(unescapeImagePath(base), `\`, "/"))
 			if !strings.HasPrefix(strings.ToLower(clean), strings.ToLower(oldPrefix+"/")) {
 				return raw
@@ -1036,11 +1029,7 @@ func (a *App) renameWithResources(sp *space.Space, rel, name string) (to string,
 			if rest = inNewFolder(entryMap, rest); rest == "" {
 				return raw
 			}
-			next := escapeImagePath(path.Join(newPrefix, rest))
-			if hasFrag {
-				next += "#" + frag
-			}
-			return next
+			return escapeImagePath(path.Join(newPrefix, rest)) + after
 		}
 	case hasSpaceFolderSub:
 		newSub := spaceDocSubdirName(sp.Root, folder, to)
@@ -1059,7 +1048,7 @@ func (a *App) renameWithResources(sp *space.Space, rel, name string) (to string,
 			if _, _, section := wiki.ParseSectionRef(raw); section {
 				return raw
 			}
-			base, frag, hasFrag := strings.Cut(raw, "#")
+			base, after := splitAddress(raw)
 			clean := path.Clean(strings.ReplaceAll(unescapeImagePath(base), `\`, "/"))
 			candRel := path.Clean(path.Join(oldDocDir, clean))
 			if !strings.HasPrefix(strings.ToLower(candRel), strings.ToLower(oldSpaceRel+"/")) {
@@ -1072,11 +1061,7 @@ func (a *App) renameWithResources(sp *space.Space, rel, name string) (to string,
 			if rest = inNewFolder(entryMap, rest); rest == "" {
 				return raw
 			}
-			next := docRelativeURL(newDocDir, path.Join(newRel, rest))
-			if hasFrag {
-				next += "#" + frag
-			}
-			return next
+			return docRelativeURL(newDocDir, path.Join(newRel, rest)) + after
 		}
 	}
 

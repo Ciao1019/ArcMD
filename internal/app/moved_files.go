@@ -129,7 +129,7 @@ func (m *movedFiles) find(rel, raw string, before bool) (file string, way int, o
 
 // addressedFile is the path in the address raw of a picture.
 func addressedFile(raw string) string {
-	file, _, _ := strings.Cut(raw, "#")
+	file, _ := splitAddress(raw)
 	return strings.ReplaceAll(unescapeImagePath(file), `\`, "/")
 }
 
@@ -236,7 +236,7 @@ func (m *movedFiles) image(source, rel, raw string) (next string, ok bool) {
 	if leads(raw) {
 		return raw, true
 	}
-	file, fragment, hasFragment := strings.Cut(raw, "#")
+	file, rest := splitAddress(raw)
 	switch name := addressedFile(raw); {
 	case way == fromRoot && name[0] != '/':
 		next = escapeImagePath(target)
@@ -244,16 +244,13 @@ func (m *movedFiles) image(source, rel, raw string) (next string, ok bool) {
 		next = escapeImagePath(path.Base(target))
 	}
 	if next == "" || !leads(next) {
-		next, _, _ = strings.Cut(linkTo(rel, raw, target), "#")
+		next, _ = splitAddress(linkTo(rel, raw, target))
 	}
 	// Others that read ![[my plan.pdf]] do not know of escapes in it.
 	if plain := unescapeImagePath(next); strings.Contains(file, " ") && !strings.ContainsAny(plain, "%#?|[]()<>\"'\\`") {
 		next = plain
 	}
-	if hasFragment {
-		next += "#" + fragment
-	}
-	return next, true
+	return next + rest, true
 }
 
 // images returns which of the addresses raws become others, as image does. Many
