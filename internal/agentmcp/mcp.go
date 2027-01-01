@@ -230,7 +230,7 @@ func Tools() []Tool {
 			InputSchema: objSchema(map[string]any{
 				"space":       strProp("Space name or ID (defaults to the active Space)."),
 				"path":        strProp("Document path relative to the Space root."),
-				"mode":        enumProp("Edit mode: 'replace' (full content), 'patch' (oldText -> newText), 'append' (add at end or end of heading section), 'prepend' (add at start or top of heading section), or 'frontmatter' (update metadata only). Without it, content replaces the text, oldText patches it, and metadata alone changes only the metadata.", "replace", "patch", "append", "prepend", "frontmatter"),
+				"mode":        enumProp("Edit mode: 'replace' (full content), 'patch' (oldText -> newText), 'append' (add at end or end of heading section), 'prepend' (add at start or top of heading section), or 'frontmatter' (update metadata only). Without it, content replaces the text, oldText patches it, and metadata alone changes only the metadata; an empty content counts only when nothing else is given.", "replace", "patch", "append", "prepend", "frontmatter"),
 				"content":     strProp("New Markdown content for replace, append, or prepend modes. replace requires it."),
 				"oldText":     strProp("Exact existing substring to replace when mode='patch'."),
 				"newText":     strProp("Replacement substring when mode='patch'."),

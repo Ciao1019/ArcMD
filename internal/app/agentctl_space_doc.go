@@ -1252,26 +1252,31 @@ func (a *App) ctlDocEdit(raw []byte) (any, error) {
 	}
 
 	mode := strings.ToLower(strings.TrimSpace(p.Mode))
-	if mode == "" {
-		switch {
-		case p.Content != nil:
-			mode = "replace"
-		case p.OldText != "":
-			mode = "patch"
-		case p.Icon != nil || p.Cover != nil || p.CoverY != nil || p.Goal != nil || len(p.Frontmatter) > 0:
-			mode = "frontmatter"
-		default:
-			return nil, errors.New("nothing to change: give content, oldText and newText, or metadata")
-		}
-	}
 	content := ""
 	if p.Content != nil {
 		content = *p.Content
 	}
+	patches := p.OldText != "" || p.NewText != ""
+	if mode == "" {
+		// Some clients send the arguments they do not use as empty strings, so
+		// an empty content counts only when nothing else is given.
+		switch {
+		case content != "":
+			mode = "replace"
+		case patches:
+			mode = "patch"
+		case p.Icon != nil || p.Cover != nil || p.CoverY != nil || p.Goal != nil || len(p.Frontmatter) > 0:
+			mode = "frontmatter"
+		case p.Content != nil:
+			mode = "replace"
+		default:
+			return nil, errors.New("nothing to change: give content, oldText and newText, or metadata")
+		}
+	}
 	var next string
 	switch mode {
 	case "replace":
-		if p.Content == nil {
+		if p.Content == nil || content == "" && patches {
 			// Taking it for an empty text would delete the whole document.
 			return nil, errors.New("content is required when mode='replace' (use patch for oldText and newText, or frontmatter for metadata only)")
 		}

@@ -34,6 +34,8 @@ func TestDocEditWithoutContent(t *testing.T) {
 		{"", []string{"-content", "New"}, "New\n"},
 		{"New", []string{"-stdin"}, "New\n"},
 		{"", []string{"-content", ""}, "\n"}, // emptied on purpose
+		{"", []string{"-mode", "replace", "-content", "", "-icon", "🚀"}, "---\nicon: 🚀\n---\n\n"},
+		{"", []string{"-stdin", "-icon", "🚀"}, "---\nicon: 🚀\n---\n\n" + before},
 	} {
 		if err := os.WriteFile(file, []byte(before), 0o644); err != nil {
 			t.Fatal(err)
@@ -60,6 +62,11 @@ func TestMCPDocEditWithoutContent(t *testing.T) {
 		`{"path":"Plan.md","mode":"replace","oldText":"Important","newText":"Vital"}`: before,
 		`{"path":"Plan.md","mode":"replace"}`:                                         before,
 		`{"path":"Plan.md"}`:                                                          before,
+		// Some clients fill the arguments they do not use with empty strings.
+		`{"path":"Plan.md","mode":"","content":"","oldText":"Important","newText":"Vital"}`:        "# Plan\n\nVital text.\n",
+		`{"path":"Plan.md","content":"","oldText":"","newText":"","icon":"🚀"}`:                     "---\nicon: 🚀\n---\n\n" + before,
+		`{"path":"Plan.md","content":"","oldText":"","newText":"Vital"}`:                           before,
+		`{"path":"Plan.md","mode":"replace","content":"","oldText":"Important","newText":"Vital"}`: before,
 	} {
 		if err := os.WriteFile(file, []byte(before), 0o644); err != nil {
 			t.Fatal(err)
