@@ -465,7 +465,7 @@ func (a *App) copyWithResources(src *space.Space, rel string, dst *space.Space, 
 					}
 					continue
 				}
-				oldBase, oldFrag, hasFrag := strings.Cut(old, "#")
+				oldBase, rest := splitAddress(old)
 				if vault.IsWhiteboard(oldBase) || vault.IsPDF(oldBase) || vault.IsBook(oldBase) {
 					clean := strings.TrimPrefix(path.Clean(unescapeImagePath(oldBase)), "/")
 					if !underAssetsOrAttachmentFolder(clean, attachmentFolder(src), srcAssetsName) {
@@ -514,9 +514,7 @@ func (a *App) copyWithResources(src *space.Space, rel string, dst *space.Space, 
 						copies[asset] = fileRel
 					}
 				}
-				if hasFrag {
-					newURL += "#" + oldFrag
-				}
+				newURL += rest
 				d.urls[old] = newURL
 				if model.ValidCover(newURL) {
 					coverURLs[old] = newURL

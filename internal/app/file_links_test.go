@@ -400,6 +400,84 @@ func mustRead(t *testing.T, root, rel string) string {
 	return text
 }
 
+// What follows the "?" in the address of a web page, a PDF or an e-book is not a
+// part of the file's name, and stays when the file goes elsewhere.
+func TestLinksWithAQueryFollow(t *testing.T) {
+	a, tt := newTestApp(t)
+	sp := a.state.ActiveSpace()
+	writePage(t, a, "原型/首页.html", "<p>Home</p>")
+	writePage(t, a, "手册.pdf", "pdf")
+	writePage(t, a, "归档/旧.md", "# 旧\n")
+	writePage(t, a, "索引.md", "# 索引\n\n[首页](原型/首页.html?theme=dark#top) [根](/原型/首页.html?a=1&b=2) [手册](手册.pdf?v=2#page=3)\n")
+	writePage(t, a, "开着.md", "# 开着\n\n[首页](原型/首页.html?theme=dark)\n")
+	a.open("开着.md")
+	settle(tt)
+
+	renameTo(a, tt, "原型/首页.html", "主页")
+	a.moveInto("原型", "归档")
+	settle(tt)
+	renameTo(a, tt, "手册.pdf", "说明")
+	if !a.flush() {
+		t.Fatal("not saved")
+	}
+	inFile(t, a, "索引.md", "[首页](归档/原型/主页.html?theme=dark#top)", "[根](/归档/原型/主页.html?a=1&b=2)", "[手册](说明.pdf?v=2#page=3)")
+	inFile(t, a, "开着.md", "[首页](归档/原型/主页.html?theme=dark)")
+
+	// So do those of a document that goes elsewhere itself, or is copied.
+	to, err := a.copyWithResources(sp, "索引.md", sp, "归档")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inFile(t, a, to, "[首页](原型/主页.html?theme=dark#top)", "[手册](../说明.pdf?v=2#page=3)")
+	a.moveInto("开着.md", "归档")
+	settle(tt)
+	if !a.flush() {
+		t.Fatal("not saved")
+	}
+	inFile(t, a, "归档/开着.md", "[首页](原型/主页.html?theme=dark)")
+}
+
+func TestLinksWithAQueryToAttachmentsFollow(t *testing.T) {
+	a, tt := newTestApp(t)
+	sp := a.state.ActiveSpace()
+	writePage(t, a, "计划.assets/手册.pdf", "pdf")
+	writePage(t, a, "计划.md", "# 计划\n\n[手册](计划.assets/手册.pdf?v=2#page=3)\n")
+	renameTo(a, tt, "计划.md", "目标")
+	inFile(t, a, "目标.md", "[手册](目标.assets/手册.pdf?v=2#page=3)")
+
+	// The attachment goes along into another space.
+	writePage(t, a, "assets/图册.pdf", "pictures")
+	writePage(t, a, "周报.md", "# 周报\n\n[图册](assets/图册.pdf?v=2)\n")
+	dst := a.state.Get(addSpace(t, a, "别处", map[string]string{"别的.md": "# 别的\n"}))
+	if a.moveAcross(sp.ID, "周报.md", dst.ID, "") == "" {
+		t.Fatal("not moved")
+	}
+	settle(tt)
+	if text := mustRead(t, dst.Root, "周报.md"); !strings.Contains(text, "[图册](assets/图册.pdf?v=2)") {
+		t.Errorf("the link is now in\n%s", text)
+	}
+	if got := mustRead(t, dst.Root, "assets/图册.pdf"); got != "pictures" {
+		t.Errorf("the attachment is %q", got)
+	}
+}
+
+func TestSplitAddress(t *testing.T) {
+	for raw, want := range map[string][2]string{
+		"a/b.html":                 {"a/b.html", ""},
+		"a/b.html?x=1#c?d":         {"a/b.html", "?x=1#c?d"},
+		"b.pdf#page=2":             {"b.pdf", "#page=2"},
+		"b.epub?#":                 {"b.epub", "?#"},
+		"what?.pdf":                {"what?.pdf", ""},
+		"why?.md#c":                {"why?.md", "#c"},
+		"a%3Fb.html?x":             {"a%3Fb.html", "?x"},
+		"board.excalidraw.svg?x#y": {"board.excalidraw.svg?x", "#y"},
+	} {
+		if file, rest := splitAddress(raw); file != want[0] || rest != want[1] {
+			t.Errorf("splitAddress(%q) = %q, %q, want %q", raw, file, rest, want)
+		}
+	}
+}
+
 // The book that a page shows and links to is found from its new folder.
 func TestMovedDocumentFindsFilesNextToIt(t *testing.T) {
 	a, tt := newTestApp(t)

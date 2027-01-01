@@ -763,12 +763,12 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		SaveWhiteboardLib:     a.saveWhiteboardLibrary,
 		ImportWhiteboardLib:   a.importWhiteboardLibrary,
 		LoadPDF:               func(url string) (*pdfdoc.Document, uint64, error) { return a.loadPDFFor(d, url) },
-		OpenPDF:               func(url string, split bool) { a.openPDFFrom(d, url, split) },
+		OpenPDF:               func(url string, split bool) { a.openPDFFrom(d, d.shownURL(url), split) },
 		AttachPDF:             func() { run(a.pickPDFs) },
 		AsyncPDF:              a.win != nil,
 		LoadBook:              func(url string) (*bookdoc.Document, uint64, error) { return a.loadBookFor(d, url) },
-		OpenBook:              func(url string, split bool) { a.openBookFrom(d, url, split) },
-		OpenBookInBrowser:     func(url string) { a.openBookInBrowserFor(d, url) },
+		OpenBook:              func(url string, split bool) { a.openBookFrom(d, d.shownURL(url), split) },
+		OpenBookInBrowser:     func(url string) { a.openBookInBrowserFor(d, d.shownURL(url)) },
 		LoadBookExternalImg: func(bookURL, imgSrc string) editor.ImageResource {
 			return a.loadBookExternalImageFor(d, bookURL, imgSrc)
 		},
