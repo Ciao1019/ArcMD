@@ -177,12 +177,12 @@ func (a *App) wakeModelAfter(d time.Duration) {
 	a.cancelMaintenance = c.After(d, func() { a.cancelMaintenance = nil; a.modelChanged() })
 }
 
-// dialogView builds what a dialog shows, and builds it again in the new colors
-// when the window turns light or dark under it: what is to last longer, as how
-// far a list is scrolled, is kept outside build.
-func (a *App) dialogView(build func()) {
+// dialogView builds what a dialog shows, and builds it again when its colors
+// change, as the window turns light or dark under it: what is to last longer,
+// as how far a list is scrolled, is kept outside build.
+func dialogView[T comparable](a *App, colors func() T, build func()) {
 	opened := false
-	modelView(a, a.currentShade, func() {
+	modelView(a, colors, func() {
 		a.remade, opened = opened, true
 		defer func() { a.remade = false }()
 		build()

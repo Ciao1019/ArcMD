@@ -607,7 +607,7 @@ func (a *App) spaceModalWithDismiss(key string, open *bool, dismiss func(), fn f
 		for _, stylePanel := range customize {
 			stylePanel(panel)
 		}
-		a.dialogView(func() {
+		dialogView(a, a.currentShade, func() {
 			base := c.Theme()
 			look, radius = a.look, a.uiRadius(16)
 			mt = spaceModalTheme(base, look)

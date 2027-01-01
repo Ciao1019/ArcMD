@@ -157,7 +157,7 @@ func (a *App) cardModalView() {
 				// Narrow fallback inside fixed height.
 				uiscroll.Wrap(
 					"card-modal-scroll",
-					uiscroll.Options{Vertical: true},
+					uiscroll.Options{Vertical: true, Track: m.pageScroll.Track()},
 					[]style.Attr{style.Grow(1), style.MinHeight(0)},
 					[]style.Attr{style.Padding(2, 2, 2, 2)},
 					func() {
@@ -364,7 +364,7 @@ func (a *App) cardModalContentEditor(mt *ui.Theme) {
 				ui.Text(i18n.T("封面")).Style(style.FontSize(11.5), style.FontWeight(style.Medium), style.TextColor(ink.Alpha(0.65)), style.NoShrink(true))
 				uiscroll.Wrap(
 					"card-modal-inline-cover-thumbs",
-					uiscroll.Options{Horizontal: true},
+					uiscroll.Options{Horizontal: true, Track: m.coverScroll.Track()},
 					[]style.Attr{style.Height(40), style.Grow(1), style.MinWidth(0)},
 					nil,
 					func() {
@@ -708,7 +708,7 @@ func (a *App) cardModalPreviewStage(mt *ui.Theme) {
 							})
 							uiscroll.Wrap(
 								"card-modal-cover-thumbs",
-								uiscroll.Options{Horizontal: true},
+								uiscroll.Options{Horizontal: true, Track: m.coverScroll.Track()},
 								[]style.Attr{style.Height(46)},
 								nil,
 								func() {

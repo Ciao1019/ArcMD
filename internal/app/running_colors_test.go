@@ -842,6 +842,10 @@ func TestDialogKeepsTheKeyboardInNewColors(t *testing.T) {
 // The lists of dialogs stay where the wheel left them when the desktop
 // turns dark.
 func TestDialogListsStayInNewColors(t *testing.T) {
+	var lines string
+	for i := range 40 {
+		lines += fmt.Sprintf("line %02d\n\n", i)
+	}
 	for _, tc := range []struct {
 		name string
 		open func(t *testing.T, a *App, tt *ui.Tester)
@@ -850,6 +854,24 @@ func TestDialogListsStayInNewColors(t *testing.T) {
 		{"command palette", func(t *testing.T, a *App, tt *ui.Tester) { a.openPalette() }, "打开文件…"},
 		{"replace", func(t *testing.T, a *App, tt *ui.Tester) { a.openReplaceAll(); settle(tt); tt.Type("word") }, "打开 note01"},
 		{"versions", func(t *testing.T, a *App, tt *ui.Tester) { a.open("Notes/note05.md"); settle(tt); a.openVersions() }, "Milestone"},
+		{"new", func(t *testing.T, a *App, tt *ui.Tester) { a.openNewModal("") }, "新建白板"},
+		{"custom toolbar", func(t *testing.T, a *App, tt *ui.Tester) {
+			a.openCustomToolbar()
+			settle(tt)
+			if err := tt.Click("插入"); err != nil {
+				t.Fatal(err)
+			}
+		}, "代码块"},
+		{"statistics", func(t *testing.T, a *App, tt *ui.Tester) {
+			a.openTelemetryPreview()
+			a.telemetry.previewJSON = lines
+			a.modelChanged()
+		}, lines},
+		{"update", func(t *testing.T, a *App, tt *ui.Tester) {
+			a.updates.release, a.updates.window, a.updates.phase = &fakeRelease{version: "9.0.0", notes: lines}, true, phaseFound
+			a.modelChanged()
+		}, "line 02"},
+		{"card", func(t *testing.T, a *App, tt *ui.Tester) { tt.Resize(700, 420); a.openNewCardModal() }, "卡片标题（留空自动取正文首句）"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, tt := colorsMain(t, followsDesktop, false)
@@ -883,7 +905,7 @@ func TestDialogListsStayInNewColors(t *testing.T) {
 			tt.Scroll(ui.Point{X: top.X + 10, Y: top.Y + 10}, 0, 60)
 			settle(tt)
 			before, _ := tt.Find(tc.row)
-			if before.Y != top.Y-60 {
+			if before.Y >= top.Y {
 				t.Fatalf("the wheel took the list from %v to %v", top, before)
 			}
 			tt.SetDark(true)

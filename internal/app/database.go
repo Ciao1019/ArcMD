@@ -1598,7 +1598,7 @@ func (a *App) databasePeekModal() {
 			panel.Style(style.Of(ui.Animate(&ui.Transition{Animation: modalSpring, ExitDuration: 130 * time.Millisecond, Position: true, Size: true, Colors: true, Shadow: true, Opacity: true, Pose: true}), style.Enter(style.Y(12), style.Scale(0.96), style.Opacity(0.85)), style.Exit(style.Y(10), style.Scale(0.97), style.Opacity(0))))
 		}
 		type colors struct{ window, paper bool }
-		modelView(a, func() colors { return colors{a.look.Dark, a.paperDarkForDoc(d)} }, func() {
+		dialogView(a, func() colors { return colors{a.look.Dark, a.paperDarkForDoc(d)} }, func() {
 			dt := a.documentTheme(a.paperDarkForDoc(d))
 			styleModalBackdrop(backdrop, c.Theme(), a.look)
 			panel.Style(style.Background(dt.Background), style.BorderColor(dt.Border))
@@ -1768,7 +1768,8 @@ func (a *App) databasePeekContent(dbDoc *document, width float32) {
 				in.Style(style.Width(style.Percent(100)), style.MinHeight(32), style.Padding(4, 8), style.Radius(6),
 					style.FontSize(18), style.FontWeight(700),
 					style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Accent), style.TextColor(style.Palette.Text)).
-					AutoFocus().Label(tp.Name)
+					Label(tp.Name)
+				a.opensOn(in.Element)
 				return
 			}
 			displayTitle := strings.TrimSpace(cur.Title)

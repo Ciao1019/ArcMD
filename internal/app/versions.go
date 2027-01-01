@@ -496,8 +496,9 @@ func (a *App) versionContents(t *ui.Theme) {
 						if v.renamingFile == ver.File {
 							ui.Row().Key("version-rename-row:" + ver.File).Style(s.Padding(4, 6)).Children(func() {
 								in := uimenu.InlineInput(&v.renameLabel, func() { a.renameMilestone(ver.File) }, func() { v.renamingFile = "" }, nil)
-								in.Placeholder(i18n.T("里程碑名称（如：定稿 v1）")).AutoFocus().Key("milestone-name").
+								in.Placeholder(i18n.T("里程碑名称（如：定稿 v1）")).Key("milestone-name").
 									Label(i18n.T("命名里程碑…")).Style(s.Background(field(t)), s.Grow(1), s.MinWidth(0), s.Padding(4, 8))
+								a.opensOn(in.Element)
 							})
 							continue
 						}

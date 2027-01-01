@@ -374,6 +374,7 @@ func (a *App) newModalView() {
 	topPad := min(winH*0.29, max(float32(48), (winH-324)*0.46))
 	topPad = min(topPad, max(float32(36), winH-348))
 	var pal quickModalPalette
+	scrolled := ui.NewScrollState()
 	const radius float32 = 22
 
 	a.dialog("new-modal", &m.open, func() { m.open = false }, func(backdrop, panel ui.Element) {
@@ -385,7 +386,7 @@ func (a *App) newModalView() {
 			Draw(func(pt *ui.Painter, r ui.Rect) {
 				paintQuickModalGlass(pt, r, radius, pal)
 			}).Style(s.Overflow(s.Clip))
-		a.dialogView(func() {
+		dialogView(a, a.currentShade, func() {
 			pal = quickModalColors(a.paperDark)
 			dt := a.withUIFont(documentTheme(a.paperDark), "system-ui")
 			styleModalBackdrop(backdrop, c.Theme(), a.look)
@@ -451,13 +452,14 @@ func (a *App) newModalView() {
 						items := results()
 						if m.query != m.lastQuery {
 							m.lastQuery, m.index, m.reveal = m.query, 0, true
+							scrolled = ui.NewScrollState()
 						}
 						m.index = max(0, min(m.index, len(items)-1))
 						// 2. Results list (padding 8px 10px, gap 3px, 42px rows, radius 11px, soft translucent active pill).
 						var newModalScroll ui.Element
 						ui.Column().Key("new-modal-list-wrap").Style(s.MaxHeight(min(float32(340), max(120, winH-topPad-140))), s.MinHeight(0)).Children(func() {
 							newModalScroll = ui.ScrollView().Key("new-modal-list").Style(s.Grow(1), s.MinHeight(0), s.Padding(8, max(float32(10), uiscroll.Gutter+2), 8, 10))
-							uiscroll.Attach(newModalScroll, uiscroll.Options{Vertical: true})
+							uiscroll.Attach(newModalScroll, uiscroll.Options{Vertical: true, Track: scrolled})
 						})
 						newModalScroll.Children(func() {
 							ui.Column().Style(s.Gap(3)).Children(func() {

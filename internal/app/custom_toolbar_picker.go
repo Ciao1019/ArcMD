@@ -39,6 +39,13 @@ type toolbarPicker struct {
 	scroll        *ui.ScrollState
 	hover         *ui.Signal[toolbarHover]
 	landing       *ui.Memo[toolbarLanding]
+	list          *toolbarList
+}
+
+// toolbarList is how far the tools of a category are scrolled.
+type toolbarList struct {
+	category int
+	scroll   *ui.ScrollState
 }
 
 func (a *App) customToolbarView() {
@@ -46,13 +53,13 @@ func (a *App) customToolbarView() {
 	width := func() float32 { return min(536, max(0, size.Get().Width-toolbarWindowInset)) }
 	height := func() float32 { return min(488, max(0, size.Get().Height-toolbarWindowInset)) }
 	cancel := func() { a.closeToolbarPicker(false) }
-	scrolled := ui.NewScrollState()
+	scrolled, list := ui.NewScrollState(), &toolbarList{}
 	a.spaceModalWithDismiss("custom-toolbar", &a.toolbarModal.open, func() {
 		if !a.toolbarChanged() {
 			cancel()
 		}
 	}, func(t *ui.Theme) {
-		p := &toolbarPicker{app: a, focusNext: -1, hover: ui.NewSignal(toolbarHover{}), scroll: scrolled}
+		p := &toolbarPicker{app: a, focusNext: -1, hover: ui.NewSignal(toolbarHover{}), scroll: scrolled, list: list}
 		p.initFX()
 		p.landing = ui.NewMemo(func() toolbarLanding {
 			h := p.hover.Get()
@@ -241,7 +248,12 @@ func (p *toolbarPicker) catalog(t *ui.Theme, width func() float32) {
 			})
 		}
 	})
-	ui.DynamicOn(category.Get, func(index int) { p.category(t, width, toolbarCategories[index]) })
+	ui.DynamicOn(category.Get, func(index int) {
+		if p.list.scroll == nil || p.list.category != index {
+			*p.list = toolbarList{index, ui.NewScrollState()}
+		}
+		p.category(t, width, toolbarCategories[index])
+	})
 }
 
 func (p *toolbarPicker) category(t *ui.Theme, width func() float32, category string) {
@@ -251,7 +263,7 @@ func (p *toolbarPicker) category(t *ui.Theme, width func() float32, category str
 	ui.Column().Key("toolbar-catalog-wrap").Style(s.Grow(1), s.MinHeight(0), s.Margin(-2, -uiscroll.Gutter-toolbarRingSpace, -2, -toolbarRingSpace)).Children(func() {
 		catalog = ui.ScrollView().Key("toolbar-catalog").Label(i18n.T("可用工具")).
 			Style(s.Grow(1), s.MinHeight(0), s.Gap(12), s.Padding(toolbarRingSpace, uiscroll.Gutter+toolbarRingSpace, toolbarRingSpace, toolbarRingSpace))
-		uiscroll.Attach(catalog, uiscroll.Options{Vertical: true})
+		uiscroll.Attach(catalog, uiscroll.Options{Vertical: true, Track: p.list.scroll})
 	})
 	p.track(catalog, toolbarCatalogZone, func(d toolbarDrag, _ ui.Point) {
 		if d.from >= 0 {
