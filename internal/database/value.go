@@ -459,9 +459,11 @@ func parseNumericText(raw string) (float64, bool) {
 		pct = true
 		s = strings.TrimSpace(strings.TrimSuffix(s, "%"))
 	}
-	s = strings.TrimLeft(s, "$¥€£")
-	s = strings.ReplaceAll(s, ",", "")
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(strings.TrimLeft(s, "$¥€£"))
+	if strings.Contains(s, ",") {
+		s = withDecimalPoints([]string{s})[0]
+		s = strings.ReplaceAll(s, ",", "")
+	}
 	n, err := strconv.ParseFloat(s, 64)
 	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 		return 0, false

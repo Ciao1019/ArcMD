@@ -1019,6 +1019,8 @@ func convertDecimalCommas(rows [][]string, props []Property, colMap []int) {
 // is a decimal one everywhere in the column. Numbers like "1,234,567" and
 // "1,000.50" can only be read one way and stay as they are. "1.234" counts as
 // thousands only beside a number such as "1.234,56".
+//
+// parseNumericText passes a number that stands alone, as a column of one.
 func withDecimalPoints(cells []string) []string {
 	numbers := make([]string, len(cells)) // the cells without currency and percent signs
 	decimalCommas, thousandsPoints := false, false
