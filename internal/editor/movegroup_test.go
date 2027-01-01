@@ -74,3 +74,71 @@ func TestDragTableLineBesideMergedCells(t *testing.T) {
 		})
 	}
 }
+
+// Rows that make room for tall ones come from far outside the viewport, and
+// show their text all the way.
+func TestDragTallTableRowsPaintsTheRowsThatMakeRoom(t *testing.T) {
+	group := "<tr><td rowspan=\"14\">Tall</td><td>line</td></tr>\n" + strings.Repeat("<tr><td>line</td></tr>\n", 13)
+	single := "<tr><td>Tall</td><td>" + strings.Repeat("line<br>", 24) + "line</td></tr>\n"
+	others := strings.Repeat("<tr><td>other</td><td>row</td></tr>\n", 24)
+	for _, tc := range []struct {
+		name, rows string
+		from       int
+		scroll, by float32
+	}{
+		{"merged rows down", group + others, 1, 0, 420},
+		{"a tall row down", single + others, 1, 0, 420},
+		{"merged rows up", others + group, 25, 1000, -420},
+		{"a tall row up", others + single, 25, 1000, -420},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, tt := newTester("<table>\n<tr><th>Team</th><th>Task</th></tr>\n" + tc.rows + "</table>")
+			focus(e, tt)
+			e.Scroll.ScrollTo(0, tc.scroll)
+			tt.Frame()
+			bounds, _ := tt.Find("文档")
+			d, _ := e.tableDecoration(e.Doc.Blocks[0].ID)
+			bar := rowBar(d, tc.from)
+			p := ui.Point{X: bounds.X + bar.X + bar.W/2, Y: bounds.Y + bar.Y + 20}
+			tt.MoveTo(p)
+			tt.Frame()
+			tt.Press(p, 0)
+			tt.MoveTo(ui.Point{X: p.X, Y: p.Y + tc.by/2})
+			tt.MoveTo(ui.Point{X: p.X, Y: p.Y + tc.by})
+			tt.Frame()
+			if !e.tableDrag.active || e.tableDrag.from == e.tableDrag.to {
+				t.Fatalf("the rows do not move: %+v", e.tableDrag)
+			}
+			img := tt.Image()
+			card := d.rows[e.tableDrag.from] + tc.by
+			cardEnd := card + e.tableDrag.size(d.rows)
+			checked := 0
+			for i := range e.rows {
+				r := *e.indexedRow(i)
+				_, dy := e.visualOffset(r)
+				top, bottom := r.rect.Y+dy, r.rect.Y+dy+r.rect.H
+				// Leave out the rows under the lifted ones and the pinned header.
+				if dy == 0 || e.isTableLiftedRow(r) || bottom > card && top < cardEnd ||
+					top < e.Scroll.Y()+80 || bottom > e.Scroll.Y()+e.viewport {
+					continue
+				}
+				checked++
+				inked := false
+				for y := int(bounds.Y + top); y < int(bounds.Y+bottom) && !inked; y++ {
+					for x := int(bounds.X + r.rect.X); x < int(bounds.X+r.rect.X+r.rect.W); x++ {
+						if px := img.RGBAAt(x, y); px.R < 128 && px.G < 128 && px.B < 128 {
+							inked = true
+							break
+						}
+					}
+				}
+				if !inked {
+					t.Errorf("%q is blank at %v", r.leaf.Block.Text(), top-e.Scroll.Y())
+				}
+			}
+			if checked < 8 {
+				t.Errorf("only %d cells made room in view", checked)
+			}
+		})
+	}
+}

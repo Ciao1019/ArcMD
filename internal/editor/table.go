@@ -327,6 +327,19 @@ func (e *Editor) tableDragShift(tableID string, rowIdx int) float32 {
 	return e.tableDrag.shift(d.rows, rowIdx)
 }
 
+// tableDragReach is how far the dragged rows make others move. Rows that far
+// outside the viewport can come into view, so they are painted too.
+func (e *Editor) tableDragReach() float32 {
+	if !e.tableDrag.active {
+		return 0
+	}
+	d, _ := e.tableDecoration(e.tableDrag.id)
+	if !e.tableDrag.fits(d.rows) {
+		return 0
+	}
+	return e.tableDrag.size(d.rows)
+}
+
 // tableColDragShift returns the target horizontal displacement for colIdx while
 // dragging another column in the same table.
 func (e *Editor) tableColDragShift(tableID string, colIdx int) float32 {

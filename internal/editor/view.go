@@ -3834,7 +3834,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	if !e.printing {
 		rowSlack := float32(40)
 		if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
-			rowSlack = 200
+			rowSlack = max(200, e.tableDragReach())
 		}
 		beforeY := e.Scroll.Y()
 		e.ensureVisibleShaped(rowSlack, t)
@@ -3851,7 +3851,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	}
 	decSlack := max(float32(8), 4*e.zoomFactor())
 	if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
-		decSlack = 160
+		decSlack = max(160, e.tableDragReach())
 	}
 	cellSelTable, cellSelRange, hasCellSel := e.cellRange()
 	changeProgress := e.beginChangePaint(p)
@@ -4009,7 +4009,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	paintDecorationPass(bounds, false, nil)
 	rowSlack := float32(40)
 	if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
-		rowSlack = 200
+		rowSlack = max(200, e.tableDragReach())
 	}
 	e.paintWholeBlockChangeFills(p, bounds, rowSlack, plan, false, changeProgress)
 	e.paintChangeLeftBars(p, bounds, rowSlack, plan, false, t, changeProgress)
