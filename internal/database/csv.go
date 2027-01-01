@@ -874,42 +874,44 @@ func buildInferredDatabaseFromCSV(title string, headers []string, rows [][]strin
 	}, colMap
 }
 
+// alignCSVColumnsToStore finds the property of each column by its header, and
+// adds the ones that s does not have. Each property takes one column: a second
+// column with the same name gets a property of its own, as in a new database.
 func alignCSVColumnsToStore(s *Store, headers []string, rows [][]string) ([]Property, int, []int, error) {
 	db := s.Database()
 	if db == nil {
 		return nil, 0, nil, errors.New("database: nil schema")
 	}
-	colMap := make([]int, len(headers))
-	added := 0
-	titleNamed := slices.ContainsFunc(headers, func(h string) bool {
-		p, _ := db.propertyNamed(h)
-		return h != "" && p != nil && p.Type == PropTitle
-	})
-
-	for i, h := range headers {
-		trimmed := strings.TrimSpace(h)
-		// The first column is the title, as in a new database. One without a
-		// header is not when another column has the name of the title: it holds
-		// the row numbers that some programs write.
-		if i == 0 && (trimmed != "" || !titleNamed) {
-			idx := -1
-			for j, p := range s.Database().Properties {
-				if p.Type == PropTitle {
-					idx = j
+	colMap := slices.Repeat([]int{-1}, len(headers))
+	used := make([]bool, len(db.Properties))
+	for at, p := range db.Properties {
+		if p.Type == PropTitle {
+			colMap[csvTitleColumn(db, p, headers)], used[at] = at, true
+			break
+		}
+	}
+	// All names come before the keys: a key stays when its column is renamed, so
+	// another column may have that name by now.
+	for _, of := range []func(Property) string{
+		func(p Property) string { return p.Name },
+		func(p Property) string { return p.Key },
+	} {
+		for i, h := range headers {
+			if h == "" || colMap[i] >= 0 {
+				continue
+			}
+			for at, p := range db.Properties {
+				if !used[at] && strings.EqualFold(of(p), h) {
+					colMap[i], used[at] = at, true
 					break
 				}
 			}
-			if idx >= 0 {
-				colMap[i] = idx
-				continue
-			}
 		}
-		if trimmed == "" {
-			colMap[i] = -1
-			continue
-		}
-		if _, idx := s.Database().propertyNamed(trimmed); idx >= 0 {
-			colMap[i] = idx
+	}
+
+	added := 0
+	for i, h := range headers {
+		if h == "" || colMap[i] >= 0 {
 			continue
 		}
 		vals := make([]string, 0, len(rows))
@@ -918,16 +920,35 @@ func alignCSVColumnsToStore(s *Store, headers []string, rows [][]string) ([]Prop
 				vals = append(vals, row[i])
 			}
 		}
-		inferred := InferPropertyType(trimmed, vals, false)
-		inferred.Key = UniquePropertyKey(s.Database(), trimmed)
+		inferred := InferPropertyType(h, vals, false)
+		inferred.Key = UniquePropertyKey(s.Database(), h)
 		if err := s.AddProperty(inferred); err != nil {
-			colMap[i] = -1
 			continue
 		}
 		added++
 		colMap[i] = len(s.Database().Properties) - 1
 	}
 	return slices.Clone(s.Database().Properties), added, colMap, nil
+}
+
+// csvTitleColumn returns the column with the titles of the records: the one with
+// the name of the title property, or else the first, as in a new database. A
+// first column without a header is not the title when another column has its
+// key: it holds the row numbers that some programs write.
+func csvTitleColumn(db *Database, title Property, headers []string) int {
+	for i, h := range headers {
+		if h != "" && strings.EqualFold(h, title.Name) {
+			return i
+		}
+	}
+	if headers[0] == "" {
+		for i, h := range headers {
+			if p, _ := db.propertyNamed(h); h != "" && p != nil && p.ID == title.ID {
+				return i
+			}
+		}
+	}
+	return 0
 }
 
 // extractCSVRowValues reads the cells of row. colMap has the property of each
@@ -944,9 +965,7 @@ func extractCSVRowValues(props []Property, colMap []int, row []string) (title st
 			nonEmpty = true
 		}
 		if p.Type == PropTitle {
-			if title == "" {
-				title = cleanNotionRelationText(raw)
-			}
+			title = cleanNotionRelationText(raw)
 			continue
 		}
 		v := ParseImportedCellValue(p, raw)
