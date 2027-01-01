@@ -284,6 +284,78 @@ func TestUndoReplaceAfterSwitchingDocuments(t *testing.T) {
 	}
 }
 
+// What was thrown away with a document that was closed without saving does not
+// come back when its replace is undone.
+func TestUndoReplaceAfterClosingWithoutSaving(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.prefs.NoAutosave = true
+	tt.Frame()
+	writeDocs(t, a, map[string]string{"A.md": "旧名字\n", "B.md": "另一篇\n"})
+	a.refreshTree()
+	a.open("A.md")
+	tt.Frame()
+	a.doc.ed.Focus()
+	a.doc.ed.SetSelection(0, 0)
+	tt.Frame()
+	tt.Type("草稿")
+	tt.Frame()
+	replaceInAll(t, a, tt, "旧名字", "新名字")
+	a.open("B.md")
+	tt.Frame()
+	if err := tt.Click("不保存"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("撤销"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got, _ := vault.Read(root(a), "A.md"); got != "旧名字\n" {
+		t.Errorf("the document is %q after undoing", got)
+	}
+	if tt.HasText("1 篇文档在替换后又被修改，没有撤销。") {
+		t.Error("said to have been changed since")
+	}
+}
+
+// A document that was opened since keeps what is being typed in it, without a
+// conflict with its file.
+func TestUndoReplaceLeavesDocumentsOpenedSince(t *testing.T) {
+	for name, openBefore := range map[string]bool{"closed and opened again": true, "opened": false} {
+		t.Run(name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			tt.Frame()
+			writeDocs(t, a, map[string]string{"A.md": "旧名字\n", "B.md": "另一篇\n"})
+			a.refreshTree()
+			if openBefore {
+				a.open("A.md")
+				tt.Frame()
+			}
+			replaceInAll(t, a, tt, "旧名字", "新名字")
+			a.open("B.md")
+			tt.Frame()
+			a.open("A.md")
+			tt.Frame()
+			a.doc.ed.Focus()
+			a.doc.ed.SetSelection(a.doc.ed.Len(), a.doc.ed.Len())
+			tt.Frame()
+			tt.Type("后来")
+			tt.Frame()
+			if err := tt.Click("撤销"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if !tt.HasText("1 篇文档在替换后又被修改，没有撤销。") {
+				t.Error(tt.Texts())
+			}
+			saveSettle(tt)
+			if got, _ := vault.Read(root(a), "A.md"); got != "新名字后来\n" || a.doc.conflict {
+				t.Errorf("the document is %q, in conflict: %v", got, a.doc.conflict)
+			}
+		})
+	}
+}
+
 // Documents of other spaces do not take the places of the active space's.
 func TestReplaceFindsActiveSpaceBeforeLimit(t *testing.T) {
 	a, tt := newTestApp(t)

@@ -265,12 +265,29 @@ func (a *App) replaceEverywhere() {
 func (a *App) undoReplace(files []replacedFile, edited []replacedDoc) {
 	kept := 0
 	resident := a.residentDocuments()
+	// A file that was opened since and has edits it does not hold yet would be in
+	// conflict with them if it changed now.
+	unsaved := func(space, rel string) bool {
+		d := a.residentDocument(space, rel)
+		return d != nil && d.dirty()
+	}
 	for _, e := range edited {
 		d := e.d
 		// The last step of its history is another one after an edit.
 		if d.lastStep() != e.step || d.space.IsReadOnly(d.rel) || !d.isWhiteboard() && d.sourceHasPendingEdits() {
 			kept++
 			continue
+		}
+		closed := !slices.Contains(resident, d)
+		if closed {
+			d.waitAsyncSave()
+			if d.dirty() {
+				continue // closed without saving, which took the replace back too
+			}
+			if unsaved(d.space.ID, d.rel) {
+				kept++
+				continue
+			}
 		}
 		if d.isWhiteboard() {
 			d.board.Undo()
@@ -280,15 +297,14 @@ func (a *App) undoReplace(files []replacedFile, edited []replacedDoc) {
 				d.refreshSourceFromModel()
 			}
 		}
-		// Nothing else saves a document that was closed since. One that was
-		// opened anew does not write over the other.
-		if !slices.Contains(resident, d) && d.save() != nil {
+		// Nothing else saves a document that was closed since.
+		if closed && d.save() != nil {
 			kept++
 		}
 	}
 	for _, f := range files {
 		sp := a.state.Get(f.space)
-		if sp == nil || sp.IsReadOnly(f.rel) {
+		if sp == nil || sp.IsReadOnly(f.rel) || unsaved(f.space, f.rel) {
 			kept++
 			continue
 		}
