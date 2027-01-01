@@ -3800,11 +3800,11 @@ func (e *Editor) decorationOffset(d decoration) (dx, dy float32) {
 	}
 	if d.kind == "cell" && d.ownerID != "" {
 		dy += e.tableRowVisualDY(d.ownerID, d.rowIdx)
-		if e.tableDrag.active && e.tableDrag.id == d.ownerID && e.tableDrag.from == d.rowIdx {
+		if e.tableDrag.active && e.tableDrag.id == d.ownerID && e.tableDrag.moves(d.rowIdx) {
 			dy += e.tableDrag.y - e.tableDrag.startY
 		}
 		dx += e.tableColVisualDX(d.ownerID, d.colIdx)
-		if e.tableColDrag.active && e.tableColDrag.id == d.ownerID && e.tableColDrag.from == d.colIdx {
+		if e.tableColDrag.active && e.tableColDrag.id == d.ownerID && e.tableColDrag.moves(d.colIdx) {
 			dx += e.tableColDrag.x - e.tableColDrag.startX
 		}
 	}
@@ -3843,7 +3843,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	if !e.printing {
 		rowSlack := float32(40)
 		if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
-			rowSlack = 200
+			rowSlack = max(200, e.tableDragReach())
 		}
 		beforeY := e.Scroll.Y()
 		e.ensureVisibleShaped(rowSlack, t)
@@ -3860,7 +3860,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	}
 	decSlack := max(float32(8), 4*e.zoomFactor())
 	if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
-		decSlack = 160
+		decSlack = max(160, e.tableDragReach())
 	}
 	cellSelTable, cellSelRange, hasCellSel := e.cellRange()
 	changeProgress := e.beginChangePaint(p)
@@ -4021,7 +4021,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	paintDecorationPass(bounds, false, nil)
 	rowSlack := float32(40)
 	if e.motion.moving || plan.active || e.tableDrag.active || e.tableColDrag.active {
-		rowSlack = 200
+		rowSlack = max(200, e.tableDragReach())
 	}
 	e.paintWholeBlockChangeFills(p, bounds, rowSlack, plan, false, changeProgress)
 	e.paintChangeLeftBars(p, bounds, rowSlack, plan, false, t, changeProgress)
@@ -5708,8 +5708,8 @@ func (e *Editor) isTableLiftedRow(r row) bool {
 	if !ok {
 		return false
 	}
-	return (e.tableDrag.active && e.tableDrag.id == ownerID && e.tableDrag.from == rowIdx) ||
-		(e.tableColDrag.active && e.tableColDrag.id == ownerID && e.tableColDrag.from == colIdx)
+	return (e.tableDrag.active && e.tableDrag.id == ownerID && e.tableDrag.moves(rowIdx)) ||
+		(e.tableColDrag.active && e.tableColDrag.id == ownerID && e.tableColDrag.moves(colIdx))
 }
 
 // seedOpenRevealOrder numbers visible annotations in page order before the
