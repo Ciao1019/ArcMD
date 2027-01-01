@@ -673,6 +673,7 @@ func (a *App) appendCommands(out []action) []action {
 	cmdKey(place, a.keyLabel("panel-place"), "git sync position 同步 变更 位置", a.switchSidePlace)
 	cmd(i18n.T("设置…"), a.keyLabel("settings"), func() { a.openSettings(tabGeneral) })
 	cmd(i18n.T("键盘快捷键"), "", func() { a.openSettings(tabShortcuts) })
+	cmd(i18n.T("隐私与统计"), "", func() { a.openSettings(tabPrivacy) })
 	cmd(i18n.T("关于 ArcMD"), "", func() { a.openSettings(tabAbout) })
 	cmd(i18n.T("新手教程"), "", a.startTour)
 	cmd(i18n.T("检查更新…"), "", a.checkForUpdates)

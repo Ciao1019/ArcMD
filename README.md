@@ -104,7 +104,7 @@ brew install ciao1019/tap/arcmd-cli
 
 ArcMD 默认本地保存全部文档，绝不上报文档内容、标题、路径、空间名、搜索词、AI 提问内容或客户端 IP。默认开启以下可独立关闭的轻量联网行为（详情见 [隐私与统计说明](docs/telemetry.md)）：
 
-- **匿名使用统计与崩溃报告**：可在 **设置 › 通用 › 隐私与统计** 中随时关闭或点击「查看待上报数据…」检查与实际发送逐字节一致的明文 JSON；也可通过命令行执行 `arcmd telemetry status` / `arcmd telemetry off` 管理。
+- **匿名使用统计与崩溃报告**：可在 **设置 › 隐私** 中随时关闭或点击「查看…」检查与实际发送逐字节一致的明文 JSON；也可通过命令行执行 `arcmd telemetry status` / `arcmd telemetry off` 管理。
 - **自动检查更新与无 ID 活跃 ping**：可在 **设置 › 通用 › 更新** 中关闭「自动检查更新」（或命令行执行 `arcmd telemetry off --all`）。
 - **环境变量强制关闭**：设置 `ARCMD_TELEMETRY=off` 或 `DO_NOT_TRACK=1` 将彻底停用全部统计、ping 与崩溃上报。
 

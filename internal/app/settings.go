@@ -59,6 +59,7 @@ const (
 	tabSpaces     = "spaces"
 	tabShortcuts  = "shortcuts"
 	tabAI         = "ai"
+	tabPrivacy    = "privacy"
 	tabAbout      = "about"
 )
 
@@ -97,6 +98,8 @@ func settingsTabTitle(tab string) string {
 		return i18n.T("快捷键")
 	case tabAI:
 		return i18n.T("AI 问答")
+	case tabPrivacy:
+		return i18n.T("隐私")
 	case tabAbout:
 		return i18n.T("关于")
 	default:
@@ -157,6 +160,7 @@ func (a *App) settingsView() {
 		{
 			heading: i18n.T("应用"),
 			items: []navItem{
+				{tabPrivacy, i18n.T("隐私"), "shield"},
 				{tabAbout, i18n.T("关于"), "info"},
 			},
 		},
@@ -325,6 +329,10 @@ func (a *App) settingsView() {
 												settingsStatusPill(pal, "ai-status", statusErr, message)
 											}
 										})
+									case tabPrivacy:
+										dressButton(ui.ButtonBase(), pal, "privacy-details", i18n.T("在 GitHub 查看说明"), sbtnSecondary, false, iconExternalLink).OnClick(func() {
+											c.OpenURL(privacyURL())
+										})
 									}
 
 									closeBtn := ui.ButtonBase().Key("settings-close").Style(style.Width(28), style.Height(28)).Style(style.Radius(a.uiRadius(7)), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).Label(i18n.T("关闭")).Tooltip(i18n.T("关闭") + " (Esc)")
@@ -368,6 +376,8 @@ func (a *App) settingsView() {
 											a.settingsShortcuts(pal)
 										case tabAI:
 											a.settingsAI(pal)
+										case tabPrivacy:
+											a.settingsPrivacy(pal)
 										case tabAbout:
 											a.settingsAbout(pal, narrow)
 										default:
@@ -857,7 +867,6 @@ func (a *App) settingsGeneral(pal settingsLook) {
 
 	a.settingsWindow(pal)
 	a.settingsUpdates(pal)
-	a.settingsTelemetry(pal)
 }
 
 func (a *App) settingsWindow(pal settingsLook) {
