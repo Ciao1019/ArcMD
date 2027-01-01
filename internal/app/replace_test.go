@@ -318,6 +318,47 @@ func TestUndoReplaceAfterClosingWithoutSaving(t *testing.T) {
 	}
 }
 
+// After more was typed and thrown away with the document, only a replace that had
+// been saved is still in the file, and only then the toast says so.
+func TestUndoReplaceAfterThrowingAwayLaterEdits(t *testing.T) {
+	for name, saved := range map[string]bool{"replace saved": true, "nothing saved": false} {
+		t.Run(name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			a.prefs.NoAutosave = true
+			tt.Frame()
+			writeDocs(t, a, map[string]string{"A.md": "旧名字\n", "B.md": "另一篇\n"})
+			a.refreshTree()
+			a.open("A.md")
+			tt.Frame()
+			replaceInAll(t, a, tt, "旧名字", "新名字")
+			want := "旧名字\n"
+			if saved {
+				tt.Key(ui.Cmd, ui.KeyS)
+				want = "新名字\n"
+			}
+			a.doc.ed.Focus()
+			a.doc.ed.SetSelection(a.doc.ed.Len(), a.doc.ed.Len())
+			tt.Frame()
+			tt.Type("后来")
+			tt.Frame()
+			a.open("B.md")
+			tt.Frame()
+			for _, button := range []string{"不保存", "撤销"} {
+				if err := tt.Click(button); err != nil {
+					t.Fatal(err)
+				}
+				tt.Frame()
+			}
+			if got, _ := vault.Read(root(a), "A.md"); got != want {
+				t.Errorf("the document is %q, want %q", got, want)
+			}
+			if told := tt.HasText("1 篇文档在替换后又被修改，没有撤销。"); told != saved {
+				t.Errorf("said to have been changed since: %v", told)
+			}
+		})
+	}
+}
+
 // A document that was opened since keeps what is being typed in it, without a
 // conflict with its file.
 func TestUndoReplaceLeavesDocumentsOpenedSince(t *testing.T) {

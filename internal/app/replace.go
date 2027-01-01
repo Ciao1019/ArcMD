@@ -122,13 +122,15 @@ type replacedFile struct {
 	before, after string
 }
 
-// replacedDoc is an open document that was changed, with its last step then.
+// replacedDoc is an open document that was changed, with its last step then and
+// what its file held, which is without the change.
 type replacedDoc struct {
 	d    *document
 	step uint64
+	disk string
 }
 
-func replacedNow(d *document) replacedDoc { return replacedDoc{d, d.lastStep()} }
+func replacedNow(d *document) replacedDoc { return replacedDoc{d, d.lastStep(), d.diskText} }
 
 // lastStep changes with every edit of the document, but not when a section is
 // folded or a whiteboard is moved, which undo does not take back.
@@ -273,21 +275,20 @@ func (a *App) undoReplace(files []replacedFile, edited []replacedDoc) {
 	}
 	for _, e := range edited {
 		d := e.d
-		// The last step of its history is another one after an edit.
-		if d.lastStep() != e.step || d.space.IsReadOnly(d.rel) || !d.isWhiteboard() && d.sourceHasPendingEdits() {
-			kept++
-			continue
-		}
 		closed := !slices.Contains(resident, d)
 		if closed {
 			d.waitAsyncSave()
-			if d.dirty() {
-				continue // closed without saving, which took the replace back too
-			}
-			if unsaved(d.space.ID, d.rel) {
-				kept++
+			// Closed without saving, which took the replace back too, unless it
+			// was saved before the edits that were thrown away.
+			if d.dirty() && (d.lastStep() == e.step || d.diskText == e.disk) {
 				continue
 			}
+		}
+		// The last step of its history is another one after an edit.
+		if d.lastStep() != e.step || d.space.IsReadOnly(d.rel) || !d.isWhiteboard() && d.sourceHasPendingEdits() ||
+			closed && unsaved(d.space.ID, d.rel) {
+			kept++
+			continue
 		}
 		if d.isWhiteboard() {
 			d.board.Undo()
