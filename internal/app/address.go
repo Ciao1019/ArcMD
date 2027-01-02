@@ -23,8 +23,6 @@ func (a *App) addressOf(anchor, slot ui.Element, reserveDrag func() bool, sp *sp
 		title = path.Base(rel)
 	}
 	icon := a.iconTitle(sp.ID, rel)
-	// Allow room for the icon, trigger and a short space name before
-	// conceding any of the document title to ellipsis.
 	fullWidth := max(float32(210), textWidth(title, 14, 500)+124)
 	size := slot.Size()
 	compact := func() bool {
@@ -37,6 +35,7 @@ func (a *App) addressOf(anchor, slot ui.Element, reserveDrag func() bool, sp *sp
 		}
 		return w < fullWidth
 	}
+
 	open := ui.NewSignal(false)
 	pinned := false
 	var cancel func()
@@ -88,7 +87,7 @@ func (a *App) addressOf(anchor, slot ui.Element, reserveDrag func() bool, sp *sp
 		closePath()
 		a.addressJump(c, sp, rel, target)
 	}
-	// A compact address keeps a direct path trigger, including on touch.
+
 	button := func(key, label string) ui.Element {
 		return ui.Row().Key(key).Focusable().KeepFocus().Role(ui.RoleButton).Label(label).
 			Style(s.Height(26), s.Radius(a.uiRadius(6)), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(hoverTone)))
@@ -145,8 +144,7 @@ func (a *App) addressPath(panel ui.Element, t *ui.Theme, sp *space.Space, rel, t
 		}
 	}
 	parts = append(parts, addressPart{title, rel})
-	// Long paths use the same vertical list as narrow windows. Each folder
-	// stays individually reachable even if the list has to scroll.
+
 	required := float32(14 + 20*(len(parts)-1) + 24)
 	for _, part := range parts {
 		required += textWidth(part.label, 14, 500) + 20

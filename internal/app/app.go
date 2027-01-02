@@ -209,7 +209,7 @@ type App struct {
 	topExpandedFolder           map[string]string
 	topTabs, sideRows           navAnchors
 	revealSidebarRow            place
-	addressHighlight            *place // transient marker, independent of selection
+	addressHighlight            *place
 	topFavScroll                uistate.ScrollPosition
 	topFavorites, sideFavorites navAnchors
 	// windowWidth is the last known window width, so layout can clamp the
