@@ -248,12 +248,28 @@ func TestGitDialogsAreReadable(t *testing.T) {
 func TestAddressFollowsTheNameOfTheSpace(t *testing.T) {
 	d := newGitWays(t, gitEach)
 	d.show()
-	d.has("Personal / Journal /")
+	check := func(space string) {
+		t.Helper()
+		if addr, ok := d.tt.AccessNamed("文档路径"); !ok || addr.Description != space+" / "+gitDemoMinutes {
+			t.Fatalf("address did not follow %q: %+v", space, addr)
+		}
+		clickAddressPart(t, d.tt, "展开文档路径")
+		d.settle()
+		for _, name := range []string{space, "Journal", "周会纪要"} {
+			r, ok := d.tt.Find(name)
+			panel, _ := d.tt.Find("完整文档路径")
+			if !ok || !panel.Contains(r.Center()) {
+				t.Fatalf("missing %q in expanded path: %v", name, d.tt.Texts())
+			}
+		}
+		d.tt.Key(0, ui.KeyEscape)
+		d.settle()
+	}
+	check("Personal")
 	d.home.Name = "随笔"
 	d.a.modelChanged()
 	d.settle()
-	d.has("随笔 / Journal /")
-	d.lacks("Personal / Journal /")
+	check("随笔")
 }
 
 // A space outside the main folder may have no repository yet.

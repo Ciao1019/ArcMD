@@ -2781,6 +2781,9 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 		if fill.A > 0 {
 			p.Fill(fr, fill, rad)
 		}
+		if target := a.addressHighlight; live && target != nil && *target == (place{sp.ID, n.Path}) {
+			p.Fill(fr, style.Palette.Accent.Alpha(0.15), rad)
+		}
 		if pulse > 0 {
 			p.Fill(fr, style.Palette.Accent.Alpha(0.18*pulse), rad)
 		}

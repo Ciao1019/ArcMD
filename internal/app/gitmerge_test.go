@@ -106,9 +106,12 @@ func TestCloudPanelListsChangesAndShowsThem(t *testing.T) {
 	}
 
 	// The menu of a row copies where its file is.
-	if err := tt.RightClick("Architecture"); err != nil {
-		t.Fatal(err)
+	// The address now has the same text. Target the panel's file button.
+	file, ok := tt.AccessByRole(ui.RoleButton, "Architecture")
+	if !ok {
+		t.Fatal("missing Architecture change row")
 	}
+	tt.RightClickAt(file.Bounds.Center())
 	settleGit(tt)
 	if err := tt.Click("复制路径"); err != nil {
 		t.Fatal(err)
