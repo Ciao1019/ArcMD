@@ -423,3 +423,45 @@ func TestVirtualizedSidebarScrollsOnNewDocAndRenameAcrossRebuild(t *testing.T) {
 		t.Fatalf("expected newDocPulse cleared after pulse duration, still %v", a.newDocPulse)
 	}
 }
+
+// Focus alone scrolls the field of a new row only partly into view, which
+// leaves its lower part under the "+ 新建" footer.
+func TestDuplicateAndGroupFolderScrollSidebarIntoView(t *testing.T) {
+	for _, tc := range []struct {
+		name, renaming string
+		run            func(a *App)
+	}{
+		{"duplicate", "39-项目文档 2.md", func(a *App) { a.duplicateEntry(a.state.ActiveSpace(), "39-项目文档.md") }},
+		{"folder with a group", "新建文件夹", func(a *App) { a.newFolderWithGroup([]string{"38-项目文档.md", "39-项目文档.md"}) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			tt.Resize(1100, 620)
+			a.state.Favorites = nil
+			for i := 10; i < 40; i++ {
+				title := fmt.Sprintf("%d-项目文档", i)
+				writeElsewhere(t, a, title+".md", "# "+title)
+			}
+			a.refreshTree()
+			settle(tt)
+			sess := a.session(a.state.ActiveSpace().ID)
+			if sess.tree.MaxY() <= 100 || sess.tree.Y() != 0 {
+				t.Fatalf("expected an overflowing list at its top, got Y=%v maxY=%v", sess.tree.Y(), sess.tree.MaxY())
+			}
+
+			tc.run(a)
+			settle(tt)
+			if a.renaming != tc.renaming {
+				t.Fatalf("renaming %q, want %q", a.renaming, tc.renaming)
+			}
+			i := slices.IndexFunc(a.rows, func(r rowFrame) bool { return r.rel == tc.renaming })
+			if i < 0 {
+				t.Fatalf("no row for %q", tc.renaming)
+			}
+			vp, r := a.sideRows.viewport.LayoutBounds(), a.rows[i].el.LayoutBounds()
+			if r.Y < vp.Y-0.5 || r.Y+r.H > vp.Y+vp.H+0.5 {
+				t.Fatalf("row %q bounds %+v outside sidebar viewport %+v (scrollY=%v maxY=%v)", tc.renaming, r, vp, sess.tree.Y(), sess.tree.MaxY())
+			}
+		})
+	}
+}

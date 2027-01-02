@@ -231,6 +231,7 @@ func (a *App) duplicateEntry(sp *space.Space, rel string) {
 
 	sidebarVisible := sp == a.state.ActiveSpace() && !a.focus && (!a.folded() || a.peek)
 	if sidebarVisible {
+		a.scrollSidebarTo(sp, to)
 		a.renameIn(sp, to)
 		a.pendingDupUndo = &place{space: sp.ID, rel: to}
 		if vault.IsDocument(to) {

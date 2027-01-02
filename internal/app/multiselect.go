@@ -725,6 +725,7 @@ func (a *App) newFolderWithGroup(group []string) {
 	sp.SetExpanded(folder, true)
 	a.saveState()
 	a.refreshTree()
+	a.scrollSidebarTo(sp, folder)
 	a.startRename(folder)
 }
 
