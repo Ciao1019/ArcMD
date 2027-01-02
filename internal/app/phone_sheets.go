@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -60,7 +61,7 @@ func (p *phoneUI) sheets() {
 				if panel == "" {
 					return
 				}
-				title := map[string]string{"search": "搜索文档", "spaces": "空间", "space": "新建空间", "folder": "新建文件夹", "icon": "选择空间图标", "rename-space": "重命名空间", "rename": "重命名", "card": "知识卡片", "create": "新建", "trash": "确认移除文档", "menu": "空间菜单", "actions": "文档操作"}[panel]
+				title := map[string]string{"search": "搜索文档", "spaces": "空间", "space": "新建空间", "folder": "新建文件夹", "icon": "选择空间图标", "rename-space": "重命名空间", "rename": "重命名", "card": "知识卡片", "create": "新建", "trash": "确认移除文档", "remove-space": "确认移除空间", "menu": "空间菜单", "actions": "文档操作"}[panel]
 				ui.Row().Style(s.Align(s.Center), s.NoShrink(true)).Children(func() {
 					if panel == "actions" {
 						phoneTitle(vault.Title(p.target.rel), 20)
@@ -96,6 +97,8 @@ func (p *phoneUI) sheets() {
 						phoneTitle(vault.Title(p.target.rel), 17)
 						ui.Text(i18n.T("文档将在最近删除中保留 30 天。")).Style(s.TextColor(s.Palette.TextMuted))
 						p.button("confirm-trash", i18n.T("移到最近删除"), sbtnDanger, false).Style(s.Height(48)).OnClick(p.trashDocument)
+					case "remove-space":
+						p.removeSpaceQuestion(p.state.ActiveSpace())
 					case "menu":
 						p.option("theme", "编辑主题", iconPalette, p.editTheme)
 						p.option("icon", "更改空间图标", iconSmile, p.editIcon)
@@ -105,6 +108,9 @@ func (p *phoneUI) sheets() {
 						p.extraDocuments()
 						p.option("import", "导入 Markdown", iconUpload, p.pickMarkdown)
 						p.option("library", "资料库", iconLayers, func() { p.dismissSheets(); p.openLibrary(p.library.page) })
+						if !p.state.ActiveSpace().IsExternal() && p.regularSpaceCount() > 1 {
+							p.dangerOption("remove-space", "从 ArcMD 移除空间", iconTrash, func() { p.present("remove-space") })
+						}
 					case "actions":
 						p.documentActions(p.target)
 					}
@@ -113,13 +119,39 @@ func (p *phoneUI) sheets() {
 		})
 	}
 	ui.Themed(func() *ui.Theme { p.watchModel(); return p.documentTheme(p.paperDark) }).Style(s.Position(s.Absolute), s.Width(0), s.Height(0)).Children(func() {
-		mobile.Sheet(p.shownCompact, mobile.SheetOptions{Detents: []float32{.56, .90}, Label: "ArcMD"}, func() {
+		// A list too long for the window scrolls instead of raising its sheet,
+		// so at the lower detent the last entries of the menu are out of reach.
+		// So is the button that removes a space, on a phone turned on its side.
+		window := ui.Current().Root().Size()
+		detents := func() []float32 {
+			panel := p.panelCompact.Get()
+			if panel == "menu" || panel == "remove-space" && window.Get().Height < 560 {
+				return []float32{.90}
+			}
+			return []float32{.56, .90}
+		}
+		mobile.Sheet(p.shownCompact, mobile.SheetOptions{DetentsFunc: detents, Label: "ArcMD"}, func() {
 			renderSheetContent(p.panelCompact)
 		})
 		mobile.Sheet(p.shownTall, mobile.SheetOptions{Detents: []float32{.82, .95}, Label: "ArcMD"}, func() {
 			renderSheetContent(p.panelTall)
 		})
 	})
+}
+
+// removeSpaceQuestion asks before sp leaves ArcMD. The phone cannot open a
+// folder, and a space can have another name than its folder, so the question
+// says which name brings the documents back.
+func (p *phoneUI) removeSpaceQuestion(sp *space.Space) {
+	line := func(text string) { ui.Text(text).Style(s.TextColor(s.Palette.TextMuted)) }
+	folder := filepath.Base(sp.Root)
+	phoneTitle(sp.Name, 17)
+	line(i18n.T("从 ArcMD 移除空间只删除记录，不会删除文件夹。"))
+	line(fmt.Sprintf(i18n.T("文件夹名：%s"), folder))
+	if p.defaultRoot(folder) == filepath.Clean(sp.Root) {
+		line(fmt.Sprintf(i18n.T("以后要找回这些文档，请新建名为「%s」的空间。"), folder))
+	}
+	p.button("confirm-remove-space", i18n.T("移除"), sbtnDanger, false).Style(s.Height(48)).OnClick(func() { p.dismissSheets(); p.removeSpace(sp.ID) })
 }
 
 func (p *phoneUI) option(key, label string, icon *ui.SVG, run func()) {

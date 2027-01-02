@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -1059,6 +1060,151 @@ func TestPhoneCompactToTallSheetSwitchAndCleanup(t *testing.T) {
 	tt.Frame()
 	if a.spaceForm.open {
 		t.Fatal("expected spaceForm to be canceled when tall icon sheet closes")
+	}
+}
+
+// phoneAskRemoveSpace opens the question about the active space from its menu,
+// with swipes to the entry, which is the last one.
+func phoneAskRemoveSpace(t *testing.T, tt *ui.Tester, width, height float32) {
+	t.Helper()
+	inside := func(key string) bool {
+		tt.Frame()
+		r, ok := tt.Find(key)
+		return ok && r.Y >= 0 && r.Y+r.H <= height
+	}
+	tt.Advance(time.Second) // the pages of the spaces stop moving
+	phoneTap(t, tt, "空间菜单")
+	for range 6 {
+		if inside("从 ArcMD 移除空间") {
+			break
+		}
+		at := ui.Point{X: width / 2, Y: height - 40}
+		tt.FingerDown(at)
+		for range 8 {
+			at.Y -= height / 20
+			tt.FingerMove(at)
+			tt.Advance(16 * time.Millisecond)
+		}
+		tt.FingerUp(at)
+		tt.Advance(time.Second)
+	}
+	if !inside("从 ArcMD 移除空间") {
+		r, _ := tt.Find("从 ArcMD 移除空间")
+		t.Fatalf("the entry is out of reach at %+v in a window %v high", r, height)
+	}
+	phoneTap(t, tt, "从 ArcMD 移除空间")
+	if !inside("移除") {
+		r, _ := tt.Find("移除")
+		t.Fatalf("the button is out of reach at %+v in a window %v high", r, height)
+	}
+}
+
+func TestPhoneRemoveSpace(t *testing.T) {
+	const width, height = 360, 640
+	a, tt := phoneTest(t, width, height)
+	phoneAddSpaces(t, a, "旅行", "工作")
+	personal, travel, work := a.state.Spaces[0], a.state.Spaces[1], a.state.Spaces[2]
+	if err := vault.Write(travel.Root, "行李.md", "护照"); err != nil {
+		t.Fatal(err)
+	}
+	phoneTap(t, tt, "切换到 旅行")
+	if a.state.ActiveSpace() != travel {
+		t.Fatal("did not switch to the space to remove")
+	}
+
+	phoneAskRemoveSpace(t, tt, width, height)
+	if !tt.HasExactText("旅行") || !tt.HasText("不会删除文件夹") {
+		t.Fatalf("the question does not say what goes and what stays: %v", tt.Texts())
+	}
+	phoneTap(t, tt, "关闭")
+	if a.state.Get(travel.ID) == nil {
+		t.Fatal("closing the question removed the space")
+	}
+
+	phoneAskRemoveSpace(t, tt, width, height)
+	phoneTap(t, tt, "移除")
+	if a.state.Get(travel.ID) != nil || len(a.state.Spaces) != 2 {
+		t.Fatal("the space was not removed")
+	}
+	if raw, err := vault.Read(travel.Root, "行李.md"); err != nil || raw != "护照" {
+		t.Fatalf("the folder did not stay: %q, %v", raw, err)
+	}
+	if saved, err := a.store.Load(); err != nil || saved.Get(travel.ID) != nil {
+		t.Fatalf("the removed space was saved: %v", err)
+	}
+	// The space before it takes its place, with the menu closed.
+	if a.state.ActiveSpace() != personal || tt.HasText("编辑主题") || tt.HasText("切换到 旅行") {
+		t.Fatalf("home does not show the space that is left: %v", tt.Texts())
+	}
+
+	phoneAskRemoveSpace(t, tt, width, height)
+	phoneTap(t, tt, "移除")
+	if len(a.state.Spaces) != 1 || a.state.ActiveSpace() != work {
+		t.Fatal("removing the first space did not leave the other one")
+	}
+	tt.Advance(time.Second)
+	phoneTap(t, tt, "空间菜单")
+	if !tt.HasText("编辑主题") || tt.HasText("从 ArcMD 移除空间") {
+		t.Fatalf("the menu offers to remove the last space: %v", tt.Texts())
+	}
+}
+
+// The first space is called 个人空间 and its folder Personal. The question
+// names the folder, and a new space of that name has the documents again.
+func TestPhoneRemovedSpaceComesBackByItsFolderName(t *testing.T) {
+	const width, height = 390, 820
+	a, tt := phoneTest(t, width, height)
+	phoneAddSpaces(t, a, "旅行")
+	root, folder := a.state.Spaces[0].Root, filepath.Base(a.state.Spaces[0].Root)
+	if folder == a.state.Spaces[0].Name {
+		t.Fatalf("the space and its folder are both called %q", folder)
+	}
+	phoneAskRemoveSpace(t, tt, width, height)
+	if !tt.HasText("文件夹名："+folder) || !tt.HasText("新建名为「"+folder+"」的空间") {
+		t.Fatalf("the question does not name the folder: %v", tt.Texts())
+	}
+	phoneTap(t, tt, "移除")
+	tt.Advance(time.Second)
+	phoneTap(t, tt, "空间菜单")
+	phoneTap(t, tt, "新建空间")
+	tt.Type(folder)
+	phoneTap(t, tt, "创建")
+	if a.state.ActiveSpace().Root != root || !tt.HasText("灵感收集") {
+		t.Fatalf("the documents did not come back: %q, %v", a.state.ActiveSpace().Root, tt.Texts())
+	}
+}
+
+// The menu and the question scroll to their ends on short and turned phones.
+func TestPhoneRemoveSpaceInShortWindows(t *testing.T) {
+	for _, size := range [][2]float32{{320, 480}, {360, 560}, {640, 320}, {800, 360}, {915, 412}} {
+		t.Run(fmt.Sprintf("%vx%v", size[0], size[1]), func(t *testing.T) {
+			a, tt := phoneTest(t, size[0], size[1])
+			phoneAddSpaces(t, a, "旅行")
+			first := a.state.Spaces[0].ID
+			phoneAskRemoveSpace(t, tt, size[0], size[1])
+			phoneTap(t, tt, "移除")
+			if a.state.Get(first) != nil {
+				t.Fatal("the space was not removed")
+			}
+		})
+	}
+}
+
+// A phone turned on its side while it asks still shows the button.
+func TestPhoneRemoveSpaceQuestionFollowsRotation(t *testing.T) {
+	a, tt := phoneTest(t, 390, 820)
+	phoneAddSpaces(t, a, "旅行")
+	first := a.state.Spaces[0].ID
+	phoneAskRemoveSpace(t, tt, 390, 820)
+	tt.Resize(820, 390)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if r, ok := tt.Find("移除"); !ok || r.Y < 0 || r.Y+r.H > 390 {
+		t.Fatalf("the button is out of reach at %+v", r)
+	}
+	phoneTap(t, tt, "移除")
+	if a.state.Get(first) != nil {
+		t.Fatal("the space was not removed")
 	}
 }
 
