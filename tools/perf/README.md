@@ -8,12 +8,13 @@ go run ./tools/perf compare --base origin/main
 
 This runs `BenchmarkWork` (`internal/app/work_bench_test.go`) in the base version
 and in this checkout, uncommitted changes included, and prints a table. It fails
-when a scenario is slower: when one of its counts grew by more than 10%. The
-counts are allocations and what `ui.Stats` counts, such as the elements made and
-the texts shaped. They hardly change from run to run. Times do, so they never
-decide; code that only computes for longer is therefore not noticed. How often
-bindings run is left out, because running more of them instead of making elements
-anew is how a view gets faster.
+when a scenario is slower: when one of its counts grew by more than 10%, and by
+at least 1000 allocations, 1 MB, 5 frames or 50 of anything else. The counts are
+the number and the size of allocations and what `ui.Stats` counts, such as the
+elements made and the texts shaped. They hardly change from run to run. Times do,
+so they never decide; code that only computes for longer is therefore not noticed.
+How often bindings run is left out, because running more of them instead of making
+elements anew is how a view gets faster.
 
 The base version is built in a temporary worktree with the scenarios of this
 checkout, or with its own if those do not build there.

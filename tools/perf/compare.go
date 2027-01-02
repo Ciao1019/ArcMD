@@ -38,6 +38,7 @@ var workCounts = []struct {
 	least       float64
 }{
 	{"allocs/op", "Allocations", 1000},
+	{"B/op", "Bytes allocated", 1e6},
 	{"frames/op", "Frames", 5},
 	{"made/op", "Elements made", 50},
 	{"arranged/op", "Elements laid out", 50},
@@ -82,7 +83,7 @@ func compareCommand(args []string) error {
 	}
 	report := fmt.Sprintf(`%s
 
-What each scenario of %s/%s does: %s (%s) → this version, median of %d runs. ❌ marks a count that grew by more than 10%%, and · one that stayed within 1%%. Times differ from run to run and are only for reference.%s
+What each scenario of %s/%s does: %s (%s) → this version, median of %d runs. ❌ marks a count that grew by more than 10%% and enough to notice, and · one that stayed within 1%%. Times differ from run to run and are only for reference.%s
 
 %s`, title, workDirectory, workFile, *base, commit, *runs, note, table)
 	fmt.Print(report)

@@ -395,7 +395,7 @@ go run ./tools/perf compare --base origin/main       # 比较几个日常操作�
 - **不自行合并 PR**：创建 PR 后等待人工审阅与 CI 通过，除非用户明确要求，否则不要自行合并 PR。
 - **PR 与提交信息**：PR 采用 squash 合并，标题用一句简洁清晰的英文说明改了什么，正文说明修改原因与验证方法（涉及界面变动时附截图或快照说明，关联 issue 使用 `Closes #123`）；提交信息使用清晰英文说明改了什么及原因，不附带无关的自动生成尾注。
 - **提交前自检与红线**：开 PR 前须在本地跑通 `./tools/gofmt --check .`、`go vet ./...`、`go test ./...` 与 Linux / Windows 交叉编译；不得通过修改 CI 配置或放宽测试断言来让检查通过。
-- **性能检查只报告，不影响合入和发版**（`.github/workflows/performance.yml`）：在 macOS 和 Windows 上比较几个日常操作的工作量，PR 和目标分支比，`main` 每次推送后和最新的发布版本比。任何一项计数多出 10% 以上就算变慢，耗时只供参考。PR 变慢时检查显示失败，报告里有对照表；`main` 变慢时自动开 issue。任务因为没有 macOS 机器而取消时，不算变慢。场景在 `internal/app/work_bench_test.go`，只有场景里做过的操作才会被比较，所以修好一处现有场景看不出来的变慢时，要补一个场景。
+- **性能检查只报告，不影响合入和发版**（`.github/workflows/performance.yml`）：在 macOS 和 Windows 上比较几个日常操作的工作量，PR 和目标分支比，`main` 每次推送后和最新的发布版本比。任何一项计数多出 10% 以上就算变慢（增加得太少的不算），耗时只供参考。PR 变慢时检查显示失败，报告里有对照表；`main` 变慢时自动开 issue。任务因为没有 macOS 机器而取消时，不算变慢。场景在 `internal/app/work_bench_test.go`，只有场景里做过的操作才会被比较，所以修好一处现有场景看不出来的变慢时，要补一个场景。
 
 ## 更新日志（CHANGELOG.md）编写规范
 

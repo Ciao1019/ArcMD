@@ -56,6 +56,7 @@ func TestCompareWork(t *testing.T) {
 		{"a tenth", "allocs/op", 20000, 22000, false, "20000 → 22000 (+10%)"},
 		{"few more", "allocs/op", 159, 1100, false, "159 → 1100 (+592%)"},
 		{"less than one percent", "allocs/op", 20000, 20150, false, ""},
+		{"larger allocations", "B/op", 5e6, 7e6, true, "**5000000 → 7000000 (+40%)**"},
 		{"less work", "shaped/op", 1485, 59, false, "1485 → 59 (-96%)"},
 		{"an idle window that draws", "frames/op", 0, 300, true, "**0 → 300**"},
 		{"time", "ns/op", 1e6, 9e6, false, "1.0 ms → 9.0 ms (+800%)"},
