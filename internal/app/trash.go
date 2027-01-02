@@ -50,7 +50,7 @@ func (a *App) hasOtherDocRefsUnderDir(sp *space.Space, excludeDocRel, dirFull st
 	if sp == nil || sp.IsExternal() || dirFull == "" {
 		return false
 	}
-	dirCanon := canonicalPath(dirFull)
+	dirCanon := attachmentKey(dirFull)
 	prefix := dirCanon + string(filepath.Separator)
 	refs := scanAttachmentRefs(sp, a.liveImageRefs(sp, false, excludeDocRel), excludeDocRel, false, nil, namesFilesIn(sp, dirFull))
 	for refCanon, n := range refs.counts {

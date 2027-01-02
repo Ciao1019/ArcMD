@@ -17,6 +17,8 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 type pendingImage struct {
@@ -525,7 +527,14 @@ func canonicalPath(p string) string {
 	return p
 }
 
-func (a *App) hasLocalImageReferences(sp *space.Space, targetEval string) bool {
+// attachmentKey identifies the file at full however an address spells it. Case or
+// the encoding of accents may not matter on the disk, and where they do, a file
+// that is taken for another one in use is only kept.
+func attachmentKey(full string) string {
+	return norm.NFC.String(cases.Fold().String(norm.NFC.String(canonicalPath(full))))
+}
+
+func (a *App) hasLocalImageReferences(sp *space.Space, full string) bool {
 	refs := a.freshImageRefs(sp)
-	return refs.err != nil || refs.counts[targetEval] > 0
+	return refs.err != nil || refs.counts[attachmentKey(full)] > 0
 }

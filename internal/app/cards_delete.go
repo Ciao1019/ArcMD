@@ -83,7 +83,7 @@ func (a *App) cardLocalAssets(c cards.Card) []cardDeleteAsset {
 			continue
 		}
 		full := filepath.Join(asset.root, asset.name)
-		canon := canonicalPath(full)
+		canon := attachmentKey(full)
 		if seen[canon] {
 			continue
 		}
@@ -170,7 +170,7 @@ func (a *App) deleteCardWithAssets(c cards.Card, deleteAssets []cardDeleteAsset)
 		refs := a.collectSpaceAttachmentRefsExcept(sp, true, c.RelPath)
 		for _, asset := range deleteAssets {
 			full, err := vault.Resolve(sp.Root, asset.rel)
-			if err != nil || asset.shared || refs[canonicalPath(full)] > 0 {
+			if err != nil || asset.shared || refs[attachmentKey(full)] > 0 {
 				continue
 			}
 			info, err := os.Lstat(full)

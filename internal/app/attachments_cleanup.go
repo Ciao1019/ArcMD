@@ -100,7 +100,7 @@ func (a *App) scanUnusedAttachments(sp *space.Space) []unusedAttachment {
 		if relEval, err := filepath.Rel(rootEval, targetEval); err != nil || !filepath.IsLocal(relEval) {
 			return nil
 		}
-		if used[targetEval] > 0 {
+		if used[attachmentKey(targetEval)] > 0 {
 			return nil
 		}
 		unused = append(unused, unusedAttachment{
