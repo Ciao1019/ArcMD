@@ -125,7 +125,7 @@ func (p *phoneUI) sheets() {
 		window := ui.Current().Root().Size()
 		detents := func() []float32 {
 			panel := p.panelCompact.Get()
-			if panel == "menu" || panel == "remove-space" && window.Get().Height < 480 {
+			if panel == "menu" || panel == "remove-space" && window.Get().Height < 560 {
 				return []float32{.90}
 			}
 			return []float32{.56, .90}
