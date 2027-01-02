@@ -15,9 +15,11 @@ import (
 )
 
 func TestNativeWindowResizeDefersAndSettlesWithoutInput(t *testing.T) {
+	// A paragraph on one line at every width would keep its layout, so these
+	// have to wrap even in a narrow font.
 	var source strings.Builder
 	for i := range 160 {
-		fmt.Fprintf(&source, "Paragraph %d：拖动窗口边缘时仍然需要保持流畅，可见段落立即换行，屏幕外内容在拖动结束后排版。\n\n", i)
+		fmt.Fprintf(&source, "Paragraph %d：拖动窗口边缘时仍然需要保持流畅，可见段落立即换行，屏幕外内容在拖动结束后排版。这一段要足够长，无论系统用哪一种字体，在最宽和最窄的窗口里都至少占两行。\n\n", i)
 	}
 	e, tt := newTester(source.String())
 	original := e.Text()
