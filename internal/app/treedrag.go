@@ -126,7 +126,7 @@ func compareNodeTitles(x, y *vault.Node) int {
 	return strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
 }
 
-func arrangeNodes(sp *space.Space, dir string, nodes []*vault.Node) {
+func arrangeDirNodes(sp *space.Space, dir string, nodes []*vault.Node) {
 	if len(nodes) == 0 {
 		return
 	}
@@ -142,16 +142,26 @@ func arrangeNodes(sp *space.Space, dir string, nodes []*vault.Node) {
 			return y.Modified.Compare(x.Modified)
 		})
 	default:
-		names := make([]string, len(nodes))
-		byName := make(map[string]*vault.Node, len(nodes))
-		for i, n := range nodes {
-			names[i] = n.Name
-			byName[n.Name] = n
-		}
-		for i, name := range sp.Arrange(dir, names) {
-			nodes[i] = byName[name]
+		slices.SortStableFunc(nodes, compareNodeTitles)
+		if len(sp.Order[dir]) > 0 {
+			names := make([]string, len(nodes))
+			byName := make(map[string]*vault.Node, len(nodes))
+			for i, n := range nodes {
+				names[i] = n.Name
+				byName[n.Name] = n
+			}
+			for i, name := range sp.Arrange(dir, names) {
+				nodes[i] = byName[name]
+			}
 		}
 	}
+}
+
+func arrangeNodes(sp *space.Space, dir string, nodes []*vault.Node) {
+	if len(nodes) == 0 {
+		return
+	}
+	arrangeDirNodes(sp, dir, nodes)
 	for _, n := range nodes {
 		if n.Dir {
 			arrangeNodes(sp, n.Path, n.Children)

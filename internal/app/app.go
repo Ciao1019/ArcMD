@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -209,6 +208,7 @@ type App struct {
 	topTabScroll                uistate.ScrollPosition
 	topExpandedFolder           map[string]string
 	topTabs, sideRows           navAnchors
+	revealSidebarRow            place
 	topFavScroll                uistate.ScrollPosition
 	topFavorites, sideFavorites navAnchors
 	// windowWidth is the last known window width, so layout can clamp the
@@ -222,9 +222,10 @@ type App struct {
 	peekMenus int // mounted root menus in the floating sidebar
 	// renaming is the path of the file or folder whose name is being
 	// edited in the sidebar, and newName the name typed.
-	renaming      string
-	newName       string
-	renameFocused bool
+	renaming       string
+	newName        string
+	renameSelected bool
+	renameSel      [2]int
 	// renameSpace is the ID of the space holding the item being renamed.
 	renameSpace string
 	// openAfterRename opens a freshly duplicated document once its inline
@@ -2110,6 +2111,7 @@ func (a *App) newDocAt(dir string, index int) {
 	a.refreshTree()
 	a.openIn(sp, rel, func(d *document) {
 		a.clearLibraryState()
+		a.scrollSidebarTo(sp, rel)
 		if d.loadErr != nil {
 			return
 		}
@@ -2259,7 +2261,18 @@ func (a *App) newFolder(dir string) {
 	a.clearPicks("")
 	a.refreshTree()
 	a.revealSidebar()
+	a.scrollSidebarTo(sp, rel)
 	a.startRename(rel)
+}
+
+// scrollSidebarTo requests that the active space's sidebar tree scroll rel
+// into view once laid out, when the sidebar is visible.
+func (a *App) scrollSidebarTo(sp *space.Space, rel string) {
+	if sp == nil || rel == "" || sp != a.state.ActiveSpace() || a.focus || a.library.open || (a.folded() && !a.peek) || a.state.IsFavorite(sp.ID, rel) {
+		return
+	}
+	a.revealSidebarRow = place{space: sp.ID, rel: rel}
+	a.modelChanged()
 }
 
 // startRename edits the name of the file or folder at rel of the active
@@ -2273,9 +2286,10 @@ func (a *App) startRename(rel string) {
 // renameIn edits the name of the file or folder at rel of the space sp: in
 // its row, or under its tile for a favorite, which may be another space's.
 func (a *App) renameIn(sp *space.Space, rel string) {
+	a.clearPendingDocumentFocus()
 	a.flushPendingDupUndo("", "")
 	a.dismissPreview()
-	a.renaming, a.renameSpace, a.renameFocused, a.openAfterRename = rel, sp.ID, false, ""
+	a.renaming, a.renameSpace, a.renameSelected, a.openAfterRename = rel, sp.ID, false, ""
 	if sp.IsExternal() {
 		rel = filepath.Base(sp.ExternalFiles[rel])
 	}
@@ -2396,7 +2410,11 @@ func (a *App) movedAfterRelocate(sp *space.Space, from, to string) {
 // movedKeepingTree is moved for a title-following rename: the sidebar node
 // is updated in place instead of re-reading the whole space folder.
 func (a *App) movedKeepingTree(sp *space.Space, from, to string, relinkSections bool) {
+	followActive := from != to && a.doc != nil && a.doc.space == sp && a.doc.rel == from
 	a.movedImpl(sp, from, to, false, relinkSections)
+	if followActive {
+		a.scrollSidebarTo(sp, to)
+	}
 }
 
 func (a *App) movedImpl(sp *space.Space, from, to string, refreshTree, relinkSections bool) {
@@ -2503,14 +2521,8 @@ func (a *App) renameTreeInPlace(sp *space.Space, from, to string) {
 	}
 	node.Name = path.Base(to)
 	node.Path = to
-	if sp.SortOf(parentDir(to)) == "name" {
-		// Only this title changed. Its siblings are still in natural order.
-		i, _ := slices.BinarySearchFunc(*parent, node, compareNodeTitles)
-		*parent = slices.Insert(*parent, i, node)
-	} else {
-		*parent = append(*parent, node)
-		sortTreeNodes(*parent)
-	}
+	*parent = append(*parent, node)
+	arrangeDirNodes(sp, parentDir(to), *parent)
 
 	a.docs = a.docs[:0]
 	var walk func([]*vault.Node)
@@ -2546,22 +2558,6 @@ func removeTreeNode(nodes *[]*vault.Node, rel string) (*vault.Node, *[]*vault.No
 	return nil, nil
 }
 
-// sortTreeNodes orders folders first, then files, matching vault.Tree.
-func sortTreeNodes(nodes []*vault.Node) {
-	byName := func(a, b *vault.Node) int {
-		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
-	}
-	slices.SortStableFunc(nodes, func(a, b *vault.Node) int {
-		if a.Dir != b.Dir {
-			if a.Dir {
-				return -1
-			}
-			return 1
-		}
-		return byName(a, b)
-	})
-}
-
 // switchSpaceOnly makes the space with the ID active, without opening a
 // document.
 func (a *App) switchSpaceOnly(id string) bool {
@@ -2581,6 +2577,7 @@ func (a *App) switchSpaceOnly(id string) bool {
 	}
 	a.reviewAsked++
 	a.finishSpaceEdit()
+	a.revealSidebarRow = place{}
 	a.clearPreview()
 	a.closeWhatsNew()
 	a.home.closeOverlays()
@@ -2720,6 +2717,7 @@ func (a *App) newFolderWith(rel string) {
 	a.placeEntry(rel, folder, 0)
 	sp.SetExpanded(folder, true)
 	a.saveState()
+	a.scrollSidebarTo(sp, folder)
 	a.startRename(folder)
 }
 
