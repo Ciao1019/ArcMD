@@ -234,6 +234,9 @@ func (a *App) mustKeepSidebarRow(sp *space.Space, n *vault.Node, live bool) bool
 	if live && a.renameSpace == sp.ID && a.renaming == n.Path {
 		return true
 	}
+	if live && a.revealSidebarRow == (place{sp.ID, n.Path}) {
+		return true
+	}
 	return false
 }
 
@@ -514,6 +517,9 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 			ui.Column().Key("tree-scroll-box").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 				tree = ui.ScrollView().Key("tree").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, rowEndInset, 2, rowInset))
 				uiscroll.Attach(tree, uiscroll.Options{Vertical: true, Track: sess.tree.Track(), Insets: style.Edges{Right: sidebarScrollInset}})
+				if y := sess.tree.Y(); y != sess.tree.Track().Y() {
+					sess.tree.Track().ScrollTo(sess.tree.X(), y)
+				}
 			})
 			restingPins := len(pins)
 			highlight := 0
@@ -580,6 +586,7 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 				height   float32
 				dragged  string
 				drop     listDrop
+				reveal   place
 				dragging bool
 				floating bool
 			}
@@ -588,6 +595,7 @@ func (a *App) spaceColumn(sp *space.Space, isLive func() bool, header, favShown 
 					var w window
 					if live {
 						a.watchModel()
+						w.reveal = a.revealSidebarRow
 						w.dragging = a.listDragging
 						// Restore the landed row when the floating card finishes
 						// its glide, even if the pointer hasn't moved.
@@ -1521,6 +1529,9 @@ func (a *App) spaceColumnPersistent(sp *space.Space, live bool, pinHeight *ui.An
 		ui.Column().Key("tree-scroll-box").Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 			tree = ui.ScrollView().Key("tree").Style(style.Grow(1), style.MinHeight(0), style.Padding(2, rowEndInset, 2, rowInset))
 			uiscroll.Attach(tree, uiscroll.Options{Vertical: true, Track: sess.tree.Track(), Insets: style.Edges{Right: sidebarScrollInset}})
+			if y := sess.tree.Y(); y != sess.tree.Track().Y() {
+				sess.tree.Track().ScrollTo(sess.tree.X(), y)
+			}
 		})
 		if live {
 			a.sideRows.viewport = tree
@@ -1827,15 +1838,17 @@ func (a *App) newDocRow(sp *space.Space, live, inline bool) {
 	if ext {
 		label, tip = i18n.T("打开文件…"), i18n.T("只添加选中的文件，保留原位置")
 	}
-	pulsing := false
-	if live && !a.newDocPulse.IsZero() {
-		const pulseDur = 260 * time.Millisecond
-		if rem := pulseDur - c.Now().Sub(a.newDocPulse); rem > 0 {
-			pulsing = true
-			a.wakeModelAfter(rem)
-		} else {
-			a.newDocPulse = time.Time{}
+	const pulseDur = 260 * time.Millisecond
+	isPulsing := func() bool {
+		if !live || a.newDocPulse.IsZero() {
+			return false
 		}
+		if rem := pulseDur - c.Now().Sub(a.newDocPulse); rem > 0 {
+			a.wakeModelAfter(rem)
+			return true
+		}
+		a.newDocPulse = time.Time{}
+		return false
 	}
 	rh, rad, insetY := a.sidebarRowHeight(), a.sidebarRowRadius(), a.sidebarRowInsetY()
 	row := ui.Row().Key("new-doc-row").Style(style.Height(rh), style.Padding(0, 10, 0, 10), style.Gap(6), style.Radius(rad), style.Align(style.Center), style.Justify(style.Center), style.Background(style.Transparent))
@@ -1844,11 +1857,14 @@ func (a *App) newDocRow(sp *space.Space, live, inline bool) {
 	}
 	if a.sidebarRowMatchEnabled(live, false) && inline {
 		row.Style(ui.Animate(&ui.Transition{Match: sidebarRowMatch{sp.ID, "new-doc", ""}, Animation: listAnim, Position: true}))
-	} else if live && (pulsing || a.listDragging) {
+	} else if live && (isPulsing() || a.listDragging) {
 		row.Style(ui.Animate(&ui.Transition{Animation: listAnim, Position: true}))
 	}
 	over := hoverState(row)
-	lit := ui.AnimateTo(func() float32 { a.watchModel(); return b2f(live && (over.Get() || pulsing || !ext && a.newModal.open)) }, ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut})
+	lit := ui.AnimateTo(func() float32 {
+		a.watchModel()
+		return b2f(live && (over.Get() || isPulsing() || !ext && a.newModal.open))
+	}, ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut})
 	ui.Effect(func() { lit.Get(); row.Repaint() })
 	row.Draw(func(p *ui.Painter, r ui.Rect) {
 		fill, border := dashedSlotColors(t, lit.Peek())
@@ -1868,6 +1884,7 @@ func (a *App) newDocRow(sp *space.Space, live, inline bool) {
 			if ext {
 				a.chooseExternalFiles()
 			} else {
+				over.Set(false)
 				a.openNewModal("")
 			}
 		}
@@ -2570,6 +2587,45 @@ func (a *App) nodeRowWith(sp *space.Space, n *vault.Node, depth int, parent stri
 	}
 
 	if live {
+		rel := n.Path
+		rowSize := row.Size()
+		ui.Effect(func() {
+			a.watchModel()
+			if a.revealSidebarRow != (place{sp.ID, rel}) {
+				return
+			}
+			vp := a.sideRows.viewport
+			if !vp.Valid() || rowSize.Get().Height == 0 || vp.Size().Get().Height == 0 {
+				return
+			}
+			sess := a.session(sp.ID)
+			if sess.tree.MaxY() > 2 && !sess.stickyNewDoc {
+				return
+			}
+			if sess.tree.Y() != sess.tree.Track().Y() {
+				return
+			}
+			r := row.LayoutBounds()
+			if vault.IsDatabase(rel) && sp.IsExpanded(rel) {
+				r.H += a.sidebarRowHeight() + rowGap
+			}
+			box := vp.LayoutBounds()
+			const margin = 4
+			var dy float32
+			switch {
+			case r.Y < box.Y+margin:
+				dy = (r.Y - margin) - box.Y
+			case r.Y+r.H > box.Y+box.H-margin:
+				dy = (r.Y + r.H + margin) - (box.Y + box.H)
+			}
+			curY, maxY := sess.tree.Track().Y(), sess.tree.Track().MaxY()
+			targetY := min(max(0, curY+dy), maxY)
+			if dy == 0 || (targetY >= curY-0.5 && targetY <= curY+0.5) {
+				a.revealSidebarRow = place{}
+				return
+			}
+			sess.tree.SetY(targetY)
+		})
 		if snap != nil && rowEls != nil {
 			a.registerSidebarRowEl(rowEls, "node:"+n.Path, row, false)
 		} else {
@@ -2987,6 +3043,15 @@ func (a *App) renameField() {
 		a.flushPendingDupUndo("", "")
 	})
 	in.AutoFocus().Key("rename-field").Label(i18n.T("名称")).Style(style.Grow(1), style.MinWidth(0), style.Height(h), style.Padding(2, 6), style.TextColor(style.Palette.Text))
+	if !a.renameSelected {
+		a.renameSelected = true
+		a.renameSel = [2]int{0, utf8.RuneCountInString(a.newName)}
+	}
+	in.SetTextSelection(a.renameSel[0], a.renameSel[1])
+	ui.OnCleanup(func() {
+		s, e := in.TextSelection()
+		a.renameSel = [2]int{s, e}
+	})
 }
 
 // nodeMenu is the context menu of a folder's or document's row, as Cra's

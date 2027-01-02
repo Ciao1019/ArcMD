@@ -113,6 +113,7 @@ func (a *App) newDatabaseNamed(dir, title string) {
 	a.refreshTree()
 	a.refreshSearch()
 	a.open(rel)
+	a.scrollSidebarTo(sp, rel)
 	if d := a.doc; d != nil && d.rel == rel && d.isDatabase() {
 		d.dbView.Focus()
 	}
@@ -155,6 +156,7 @@ func (a *App) newWhiteboardNamed(dir, title string) {
 	a.clearPicks("")
 	a.refreshTree()
 	a.open(rel)
+	a.scrollSidebarTo(sp, rel)
 	if d := a.doc; d != nil && d.rel == rel && d.board != nil {
 		d.board.Focus()
 	}
@@ -184,6 +186,7 @@ func (a *App) newFolderNamed(dir, title string) {
 	a.saveState()
 	a.clearPicks("")
 	a.refreshTree()
+	a.scrollSidebarTo(sp, rel)
 }
 
 func (a *App) newModalItems(dir, rawQuery string) []newModalItem {

@@ -83,6 +83,7 @@ func (a *App) newFromTemplate(dir string, t templates.Template) {
 	}
 	a.refreshTree()
 	a.open(rel)
+	a.scrollSidebarTo(sp, rel)
 	if d := a.doc; d != nil && d.rel == rel && d.loadErr == nil {
 		d.ensureBodyParagraph()
 		leaves := d.ed.Doc.Leaves()
@@ -152,6 +153,7 @@ func (a *App) openDaily() {
 		sp.SetExpanded(templates.Folder(), true)
 		a.clearLibraryState()
 		a.refreshTree()
+		a.scrollSidebarTo(sp, rel)
 		if d.loadErr == nil {
 			d.ensureBodyParagraph()
 			end := d.ed.Len()

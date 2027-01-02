@@ -155,8 +155,14 @@ func (a *App) newDocNamed(dir, name string) {
 		var rel string
 		if rel, err = vault.CreateFile(sp.Root, dir, name, ".md", text); err == nil {
 			a.telemetryInc(telemetry.FeatMarkdownCreate)
+			if dir != "" {
+				sp.SetExpanded(dir, true)
+				a.saveState()
+			}
+			a.clearLibraryState()
 			a.refreshTree()
 			a.open(rel)
+			a.scrollSidebarTo(sp, rel)
 			if a.doc != nil && a.doc.rel == rel {
 				a.doc.ensureBodyParagraph()
 				end := a.doc.ed.Len()
