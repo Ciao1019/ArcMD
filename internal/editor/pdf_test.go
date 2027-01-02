@@ -2,8 +2,10 @@ package editor
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,6 +176,119 @@ func TestPDFAsyncTextPreviewScroll(t *testing.T) {
 	tt.Frame()
 	if v.Scroll.Y() <= 0 {
 		t.Fatal("长页无法滚动")
+	}
+}
+
+// In a narrow window the text of a page is taller than the page was, which is
+// known only once the page is laid out. The pages above must not push away what
+// the reader is at.
+func TestPDFTextPreviewKeepsPlace(t *testing.T) {
+	var buf bytes.Buffer
+	w := pdf.NewWriter(&buf, "Long pages")
+	for i := range 10 {
+		page := w.NewVectorPage(pdf.A4Width, pdf.A4Height)
+		for l := range 46 {
+			page.DrawText(fmt.Sprintf("Page %d, line %d is about as long as the lines of a page of text usually are.", i+1, l+1), 40, float64(60+l*16), 0, 10.5, pdf.TextStyle{Family: pdf.FontSans}, [4]uint8{0, 0, 0, 255})
+		}
+		if err := w.FinishVectorPage(page); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	open := func(t *testing.T, width, height float32) (*PDFViewer, *ui.Tester, func()) {
+		d, err := pdfdoc.OpenBytesPureGo(buf.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(d.Close)
+		v := NewPDFViewer(d, nil)
+		tt := ui.NewTester(func() { PDFView(v, PDFOptions{Theme: ui.Current().Theme()}) }, width, height)
+		settle := func() {
+			for range 20 {
+				tt.Advance(50 * time.Millisecond)
+				tt.Frame()
+			}
+		}
+		settle()
+		return v, tt, settle
+	}
+
+	for _, size := range [][2]float32{{390, 760}, {560, 760}, {1100, 800}} {
+		for _, tc := range []struct {
+			name string
+			run  func(v *PDFViewer, tt *ui.Tester, settle func())
+			page int
+			frac float32
+		}{
+			{"jump", func(v *PDFViewer, _ *ui.Tester, _ func()) { v.GoToPage(5, true) }, 5, 0},
+			{"smooth jump", func(v *PDFViewer, _ *ui.Tester, _ func()) { v.GoToPage(5, false) }, 5, 0},
+			{"smooth jump back", func(v *PDFViewer, _ *ui.Tester, settle func()) {
+				v.GoToPage(9, true)
+				settle()
+				v.GoToPage(3, false)
+			}, 3, 0},
+			{"last page", func(v *PDFViewer, _ *ui.Tester, _ func()) { v.GoToPage(9, false) }, 9, 0},
+			{"find", func(v *PDFViewer, _ *ui.Tester, _ func()) { v.FindText("Page 6, line 3 ") }, 5, 0},
+			{"restored position", func(v *PDFViewer, _ *ui.Tester, _ func()) { v.RestorePosition(5, .4) }, 5, .4},
+			{"zoom", func(v *PDFViewer, _ *ui.Tester, settle func()) {
+				v.RestorePosition(5, .4)
+				settle()
+				v.SetZoom(1.3)
+			}, 5, .4},
+			{"wider window", func(v *PDFViewer, tt *ui.Tester, settle func()) {
+				v.GoToPage(5, true)
+				settle()
+				for i := range 30 { // as an edge of the window is dragged
+					tt.Resize(size[0]+float32(4*i), size[1])
+					tt.Frame()
+				}
+			}, 5, 0},
+		} {
+			t.Run(fmt.Sprintf("%s/%v", tc.name, size[0]), func(t *testing.T) {
+				v, tt, settle := open(t, size[0], size[1])
+				tc.run(v, tt, settle)
+				settle()
+				r := v.slots[tc.page].rect
+				want := min(r.Y-v.slotPad+tc.frac*r.H, v.Scroll.MaxY())
+				if got := v.Scroll.Y(); v.CurrentPage != tc.page || math.Abs(float64(got-want)) > 16 {
+					page, frac := v.Position()
+					t.Errorf("the top is at %v%% of page %d, and the toolbar says %d, want %v%% of page %d", int(frac*100), page+1, v.CurrentPage+1, int(tc.frac*100), tc.page+1)
+				}
+			})
+		}
+	}
+
+	// Scrolling up meets pages that were not laid out yet.
+	v, tt, settle := open(t, 390, 760)
+	v.GoToPage(9, true)
+	settle()
+	for v.Scroll.Y() > 200 {
+		before := v.slots[9].rect.Y - v.Scroll.Y()
+		tt.Scroll(ui.Point{X: 200, Y: 400}, 0, -200)
+		for range 3 {
+			tt.Frame()
+		}
+		if moved := v.slots[9].rect.Y - v.Scroll.Y() - before; math.Abs(float64(moved-200)) > 1 {
+			page, _ := v.Position()
+			t.Fatalf("scrolling up by 200 at page %d moved the text by %v", page+1, moved)
+		}
+	}
+
+	// The wheel takes over from a jump on its way.
+	v, tt, settle = open(t, 390, 760)
+	v.GoToPage(9, false)
+	for range 3 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	tt.Scroll(ui.Point{X: 200, Y: 400}, 0, -40)
+	tt.Frame()
+	page, frac := v.Position()
+	settle()
+	if gotPage, got := v.Position(); page == 9 || gotPage != page || math.Abs(float64(got-frac)) > .05 {
+		t.Fatalf("the jump went on from %v of page %d to %v of page %d", frac, page+1, got, gotPage+1)
 	}
 }
 

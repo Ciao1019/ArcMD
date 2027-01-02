@@ -72,6 +72,13 @@ type pdfTextPage struct {
 	width, zoom, height float32
 }
 
+// pdfPlace is a place in the document, and the scroll offset that shows it at
+// the top of the view.
+type pdfPlace struct {
+	page    int
+	frac, y float32
+}
+
 type pdfPageSlot struct {
 	page   int
 	rect   ui.Rect // content-space coordinates inside scroll box
@@ -160,6 +167,8 @@ type PDFViewer struct {
 	slots        []pdfPageSlot
 	totalContent float32
 	textPages    map[int]*pdfTextPage
+	reflowed     bool     // a text page changed its height since the last layout
+	place        pdfPlace // where the view went last, other than by scrolling
 
 	mu       sync.Mutex
 	pages    map[pdfBitmapKey]pdfRenderedBitmap
@@ -310,11 +319,17 @@ func (v *PDFViewer) Position() (page int, frac float32) {
 	if v.pendingJumpPage >= 0 {
 		return v.pendingJumpPage, v.pendingJumpFrac
 	}
-	page = min(max(v.CurrentPage, 0), v.Doc.PageCount()-1)
+	at := v.placeAt(v.Scroll.Y())
+	return at.page, min(max(at.frac, 0), 1)
+}
+
+// placeAt returns the place that offset scrollY shows at the top of the view.
+func (v *PDFViewer) placeAt(scrollY float32) pdfPlace {
+	page := min(max(v.CurrentPage, 0), v.Doc.PageCount()-1)
 	if page >= len(v.slots) {
-		return page, 0
+		return pdfPlace{page: page, y: scrollY}
 	}
-	y := v.Scroll.Y() + v.slotPad
+	y := scrollY + v.slotPad
 	// Prefer the active page when both pages of a spread span the anchor.
 	r := v.slots[page].rect
 	if y < r.Y || y > r.Y+r.H {
@@ -332,7 +347,15 @@ func (v *PDFViewer) Position() (page int, frac float32) {
 			}
 		}
 	}
-	return page, min(max((y-r.Y)/max(1, r.H), 0), 1)
+	return pdfPlace{page, (y - r.Y) / max(1, r.H), scrollY}
+}
+
+// offsetOf returns the offset that shows frac of page at the top of a view
+// availH high, or as near to it as the document ends.
+func (v *PDFViewer) offsetOf(page int, frac, availH float32) float32 {
+	r := v.slots[page].rect
+	// MaxY still describes the old canvas until the next layout.
+	return min(max(0, r.Y-v.slotPad)+frac*r.H, max(0, v.totalContent-availH))
 }
 
 // RestorePosition restores the 0-based page and within-page fraction immediately once layout is ready.
@@ -1089,32 +1112,32 @@ func PDFView(v *PDFViewer, opts PDFOptions) ui.Element {
 						_ = v.Scroll.MaxY()
 					}
 					ui.Untrack(func() int {
-						prevW := v.lastViewW
-						hasResizeAnchor := false
-						resizeFrac := float32(0)
-						if prevW > 0 && math.Abs(float64(availW-prevW)) > 1.5 && v.pendingJumpPage < 0 && v.CurrentPage >= 0 && v.CurrentPage < len(v.slots) {
-							oldSlot := v.slots[v.CurrentPage]
-							if v.CurrentPage > 0 || v.Scroll.Y() > 4 {
-								hasResizeAnchor = true
-								resizeFrac = min(max((v.Scroll.Y()-oldSlot.rect.Y)/max(1, oldSlot.rect.H), -0.08), 0.95)
-							}
+						// The pages change their heights with the width of the view, and a text
+						// page also once its text is laid out. Keep showing the same place.
+						resized := v.lastViewW > 0 && math.Abs(float64(availW-v.lastViewW)) > 1.5
+						keepPlace := (resized || v.reflowed) && v.pendingJumpPage < 0 && len(v.slots) > 0
+						if y := v.Scroll.TargetY(); keepPlace && math.Abs(float64(y-v.place.y)) >= 1 {
+							v.place = v.placeAt(y) // The reader scrolled since.
 						}
+						if resized {
+							v.suppressSyncTil = c.Now().Add(150 * time.Millisecond)
+						}
+						v.reflowed = false
 						v.lastViewW, v.lastViewH = availW, availH
 						v.computeSlots(availW, availH, opts.Compact)
-						if hasResizeAnchor && v.CurrentPage < len(v.slots) {
-							newSlot := v.slots[v.CurrentPage]
-							v.Scroll.SetY(max(0, newSlot.rect.Y+resizeFrac*newSlot.rect.H))
-							v.suppressSyncTil = c.Now().Add(150 * time.Millisecond)
+						if keepPlace {
+							if y := v.offsetOf(v.place.page, v.place.frac, availH); math.Abs(float64(y-v.place.y)) >= 1 {
+								v.place.y = y
+								v.Scroll.SetY(y)
+							}
 						}
 
 						// Apply pending page jump once layout geometry and scroll bounds are ready.
 						if v.pendingJumpPage >= 0 && v.pendingJumpPage < len(v.slots) {
 							if (v.pendingJumpPage == 0 && v.pendingJumpFrac == 0) || v.Scroll.MaxY() > 0 || v.totalContent <= availH+4 {
 								v.CurrentPage = v.pendingJumpPage
-								targetSlot := v.slots[v.pendingJumpPage]
-								targetY := max(0, targetSlot.rect.Y-v.slotPad) + v.pendingJumpFrac*targetSlot.rect.H
-								// MaxY still describes the old canvas until the next layout.
-								targetY = min(targetY, max(0, v.totalContent-availH))
+								targetY := v.offsetOf(v.pendingJumpPage, v.pendingJumpFrac, availH)
+								v.place = pdfPlace{v.pendingJumpPage, v.pendingJumpFrac, targetY}
 								v.suppressSyncTil = c.Now().Add(320 * time.Millisecond)
 								if v.pendingInstant || c.Preferences().ReduceMotion {
 									v.Scroll.SetY(targetY)
@@ -1275,6 +1298,7 @@ func (v *PDFViewer) paintTextPage(p *ui.Painter, dst ui.Rect, sl *pdfPageSlot, t
 		_, h := sl.layout.Size()
 		text.width, text.zoom, text.height = dst.W, zoom, h+2*pad
 		if text.height > dst.H {
+			v.reflowed = true
 			ui.Current().Post(v.changed)
 		}
 	}
