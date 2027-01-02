@@ -465,6 +465,7 @@ type Editor struct {
 	rowsLaid                    uint64 // grows as deferred rows are laid out, which may move the slots below
 	pendingScroll               Place
 	keepAt                      resizeAnchor // of KeepBlockAt, until the page is laid out
+	foldAt                      resizeAnchor // of FoldAllCodeBlocks, until the page is laid out
 	codeMaxHeight               float32
 	imageMaxHeight              float32
 	codeExpanded                map[string]bool
@@ -2057,6 +2058,7 @@ func View(e *Editor, o Options) ui.Element {
 					e.watchInline()
 					e.layoutForView(opts)
 					e.holdMermaidSource()
+					e.holdFoldPlace()
 					if e.dragCardHeight > 0 {
 						// The first move may already be over a newly exposed row.
 						e.updateBlockDrag(e.dragX, e.Scroll.Y()+e.dragViewportY)
@@ -5603,6 +5605,85 @@ func (e *Editor) ToggleFoldAtCaret() {
 		return
 	}
 	e.toggleFold(leaf.Block.ID)
+}
+
+// FoldAllCodeBlocks folds every code block that is still open, and unfolds them
+// all when every one is already folded, so one command does both. Code inside a
+// folded section follows what shows. A diagram or a whiteboard is left alone:
+// those manage their own view. The fold is stored on the block's own Folded flag
+// (persisted in .arcmd JSON; Markdown export does not encode fold state).
+func (e *Editor) FoldAllCodeBlocks() {
+	hidden := e.HiddenBlocks()
+	var codes, shown []*document.Block
+	var walk func([]*document.Block)
+	walk = func(blocks []*document.Block) {
+		for _, b := range blocks {
+			if isNormalCodeBlock(b) {
+				codes = append(codes, b)
+				if hidden[b.ID] == "" {
+					shown = append(shown, b)
+				}
+			}
+			walk(b.Children)
+		}
+	}
+	walk(e.Doc.Blocks)
+	if len(codes) == 0 {
+		return
+	}
+	if len(shown) == 0 {
+		shown = codes
+	}
+	allFolded := !slices.ContainsFunc(shown, func(b *document.Block) bool { return !b.Folded })
+	e.foldAt = e.foldAnchor()
+	for _, b := range codes {
+		if b.Folded != allFolded {
+			continue
+		}
+		if b.Folded {
+			e.unfoldPending = true
+		}
+		if e.langOpen && e.langID == b.ID {
+			e.closeLangPicker()
+		}
+		e.Engine.ToggleFold(b.ID)
+	}
+	e.sync()
+	e.revealKey = [2]uint64{e.Revision(), uint64(e.Caret)}
+	e.reveal = false
+	e.ready = false
+}
+
+// foldAnchor is what stays in place while the cards around it fold and open: the
+// text with the caret when it is in view, or else the first thing in view. A card
+// cut off at the top of the view comes last, and then shows from its top.
+func (e *Editor) foldAnchor() (at resizeAnchor) {
+	y, caret, best := e.Scroll.Y(), e.Engine.LeafAt(e.Caret).Block.ID, 0
+	for i := range e.rowSpace.between(y+0.01, y+e.viewport) {
+		r := e.indexedRow(i)
+		rank, offset := 2, y-r.rect.Y
+		if offset > 0 && isNormalCodeBlock(r.leaf.Block) {
+			rank, offset = 1, 0
+		} else if r.leaf.Block.ID == caret {
+			rank = 3
+		}
+		if rank > best {
+			best, at = rank, resizeAnchor{r.leaf.Block.ID, offset}
+		}
+	}
+	return at
+}
+
+// holdFoldPlace puts what was read before FoldAllCodeBlocks back where it was on
+// the screen, now that the page is laid out with the new heights.
+func (e *Editor) holdFoldPlace() {
+	at, y := e.foldAt, e.Scroll.Y()
+	e.foldAt = resizeAnchor{}
+	e.restoreResizeAnchor(at)
+	if e.Scroll.Y() != y {
+		// Nothing moved on screen, so the blocks below must not slide into place.
+		e.motion.ready = false
+	}
 }
 
 // UnfoldAll opens every folded heading, list item, toggle and code block.

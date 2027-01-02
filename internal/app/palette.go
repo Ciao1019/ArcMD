@@ -1449,6 +1449,7 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("章节下移"), "", after(func() { ed.MoveSectionAtCaret(1) }))
 	cmd(i18n.T("折叠/展开当前块"), "", after(ed.ToggleFoldAtCaret))
 	cmd(i18n.T("全部展开"), "", after(ed.UnfoldAll))
+	cmd(i18n.T("折叠/展开所有代码块"), "", after(ed.FoldAllCodeBlocks))
 	cmd(i18n.T("合并选中的单元格"), "", after(ed.MergeSelectedCells))
 	cmd(i18n.T("拆分单元格"), "", after(ed.SplitCaretCell))
 	cmd(i18n.T("撤销"), i18n.Keys("⌘Z"), after(ed.Undo))
