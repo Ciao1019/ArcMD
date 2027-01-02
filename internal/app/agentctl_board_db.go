@@ -204,7 +204,7 @@ func (a *App) ctlWhiteboardWrite(raw []byte) (any, error) {
 		if caption == "" {
 			caption = i18n.T("手绘白板")
 		}
-		embedMarkdown = fmt.Sprintf("![%s](%s)", caption, relURL)
+		embedMarkdown = fmt.Sprintf("![%s](%s)", editor.EscapeCaption(caption), relURL)
 		curDoc, _, rErr := a.readMarkdownForControl(sp, embedDocRel)
 		if rErr != nil {
 			return nil, rErr

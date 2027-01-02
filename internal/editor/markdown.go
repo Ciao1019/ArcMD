@@ -4468,6 +4468,24 @@ func formatSectionAlignLabel(label, align string) string {
 	return clean + "|" + extra
 }
 
+// EscapeCaption writes plain text as the caption of a picture, between ![ and ].
+func EscapeCaption(text string) string {
+	return captionMarkdown([]document.Run{{Text: text}})
+}
+
+// captionMarkdown escapes a ] too, which would end the caption, as it ends the
+// text of a link. A caption has no formulas: the $ around one would be gone when
+// it is read again.
+func captionMarkdown(runs []document.Run) string {
+	runs = document.Compact(runs)
+	for i := range runs {
+		if slices.ContainsFunc(inlineTokens(runs[i].Text), func(token inlineToken) bool { return token.note == "" }) {
+			runs[i].Style.NoMath = true
+		}
+	}
+	return renderMarkdownRuns(runs, 0, 0, false, true)
+}
+
 func exportImageMarkdown(b *document.Block, align string) string {
 	if _, _, ok := wiki.ParseSectionRef(b.URL); ok {
 		ref := b.URL
@@ -4480,7 +4498,7 @@ func exportImageMarkdown(b *document.Block, align string) string {
 		return exportRuns(b.Runs)
 	}
 	if b.ImageWidth == 0 && b.ImageHeight == 0 && align == "" && b.Indent == 0 {
-		return "![" + exportRuns(b.Runs) + "](" + formatMarkdownDest(b.URL) + ")"
+		return "![" + captionMarkdown(b.Runs) + "](" + formatMarkdownDest(b.URL) + ")"
 	}
 	var img strings.Builder
 	img.WriteString(`<img src="` + html.EscapeString(b.URL) + `" alt="` + html.EscapeString(b.Text()) + `"`)

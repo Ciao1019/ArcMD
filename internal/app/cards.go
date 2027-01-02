@@ -368,7 +368,7 @@ func (a *App) openCreateCardFromSelection(d *document, text, imgURL, blockID str
 			resolvedImg = assets.add(filepath.Base(asset.name), data, "")
 		}
 		body.WriteString("![")
-		body.WriteString(strings.NewReplacer("\\", "\\\\", "]", "\\]").Replace(strings.TrimSpace(text)))
+		body.WriteString(editor.EscapeCaption(strings.TrimSpace(text)))
 		body.WriteString("](")
 		body.WriteString(resolvedImg)
 		body.WriteString(")")
