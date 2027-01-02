@@ -1478,21 +1478,6 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 				pictureHoverID.Set("")
 			}
 		})
-		picture.OnClick(func() {
-			if e.touch.suppressImageClick {
-				e.touch.suppressImageClick = false
-				return
-			}
-			if e.imgDrag.wasActive {
-				e.imgDrag.wasActive = false
-				return
-			}
-			e.FocusBlock(id)
-			if e.imageCaptionID != "" {
-				e.imageCaptionID, e.ready = "", false
-			}
-		})
-
 		open := func() {
 			row, f := current()
 			if row == nil || f == nil {
@@ -1502,6 +1487,24 @@ func (e *Editor) imageControls(surface ui.Element, options *Options) {
 			e.openImageLightbox(id, f.name, f.resource, picture.Bounds(), row.leaf.Block.URL, *options)
 			e.invalidate()
 		}
+		picture.OnClick(func() {
+			if e.touch.suppressImageClick {
+				e.touch.suppressImageClick = false
+				return
+			}
+			if e.imgDrag.wasActive {
+				e.imgDrag.wasActive = false
+				return
+			}
+			if row, _ := current(); row != nil && options.Peek != nil && options.Peek(PeekTarget{URL: row.leaf.Block.URL, Image: true, OpenImage: open}) {
+				return
+			}
+			e.FocusBlock(id)
+			if e.imageCaptionID != "" {
+				e.imageCaptionID, e.ready = "", false
+			}
+		})
+
 		picture.OnShortcut(0, ui.KeyEnter, open).OnShortcut(0, ui.KeySpace, open)
 		handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
 			if ev.Kind == canvasinput.KeyDown {

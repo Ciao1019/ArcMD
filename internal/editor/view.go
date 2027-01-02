@@ -421,6 +421,9 @@ type Editor struct {
 	laidFindKey                 string
 	bindings                    map[string]Combo
 	onCustomizeToolbar          func()
+	peek                        func(PeekTarget) bool
+	peekPress                   *peekPress
+	inPeek                      bool
 	openWiki, openTag           func(string)
 	maths                       map[string]mathShape
 	mathGlyphs                  map[mathGlyphKey]mathGlyph
@@ -1053,6 +1056,9 @@ type Options struct {
 	// Page are the page's colors beyond Theme; empty ones follow Theme.
 	Page     Page
 	OpenLink func(string)
+	// Peek handles unmodified clicks without navigating the host document.
+	Peek   func(PeekTarget) bool
+	InPeek bool // Leave plain Escape to the host dialog after dismissing editor popups.
 	// CanRevealLink reports whether url is a local attachment link the host
 	// can show in the file manager; RevealLink shows it.
 	CanRevealLink func(url string) bool
@@ -1530,6 +1536,7 @@ func View(e *Editor, o Options) ui.Element {
 			e.openReveal = openReveal{checked: true, pending: o.DrawAnnotations && hasAnnotations(e.Doc.Blocks)}
 		}
 		e.loadLink = o.LoadLink
+		e.peek, e.inPeek = o.Peek, o.InPeek
 		e.openWiki, e.openTag, e.openLink = o.OpenWiki, o.OpenTag, o.OpenLink
 		e.canRevealLink, e.revealLink = o.CanRevealLink, o.RevealLink
 		e.directLinks, e.disableFind, e.hideReadOnlyNotice, e.hideFrontmatter, e.hideHeader, e.compactMargins, e.phone = o.DirectLinks, o.DisableFind, o.HideReadOnlyNotice, o.HideFrontmatter, o.HideHeader, o.CompactMargins, o.Phone

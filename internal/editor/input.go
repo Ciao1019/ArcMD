@@ -233,6 +233,9 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 	if e.webCardPointer(ev, open) {
 		return true
 	}
+	if e.finishPeekPress(ev) {
+		return true
+	}
 	if e.blockPointer(ev) {
 		return true
 	}
@@ -306,6 +309,12 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 			}
 			if tag := e.tagAtPoint(ev.X, ev.Y); tag != "" && e.openTag != nil {
 				e.openTag(tag)
+				return true
+			}
+		}
+		if e.peek != nil && ev.Mods == 0 && ev.Clicks < 2 {
+			if target, ok := e.peekAt(ev.X, ev.Y); ok {
+				e.peekPress = &peekPress{down: ev, at: at, target: target}
 				return true
 			}
 		}
@@ -932,6 +941,9 @@ handleTableCellPassedThrough:
 		return true
 	}
 	if _, composing := e.MarkedRange(); !composing && key == ui.KeyEscape && mods == 0 && e.focused && !e.ReadOnly && !e.compactCardMode() {
+		if e.inPeek {
+			return false
+		}
 		// Inside a table cell, the first Escape selects that cell; a second
 		// Escape (handled above) steps out to select the whole table block.
 		if leaf := e.Engine.LeafAt(e.Caret); leaf.Block != nil && leaf.Block.Kind == "cell" {

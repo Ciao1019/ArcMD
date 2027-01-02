@@ -392,6 +392,9 @@ func (a *App) residentDocuments() []*document {
 		}
 	}
 	add(a.doc)
+	if p := a.linkPeek; p != nil {
+		add(p.doc)
+	}
 	if a.dbPeek.open && a.dbPeek.doc != nil {
 		add(a.dbPeek.doc)
 	}
@@ -445,6 +448,9 @@ func (a *App) visibleDocuments() []*document {
 	default:
 		add(a.doc)
 	}
+	if p := a.linkPeek; p != nil {
+		add(p.doc)
+	}
 	if a.dbPeek.open {
 		add(a.dbPeek.doc)
 	}
@@ -489,6 +495,9 @@ func (a *App) withDocument(d *document, fn func()) {
 		if w.doc == d {
 			w.doc = replacement
 		}
+	}
+	if p := a.linkPeek; p != nil && p.doc == d {
+		p.doc = replacement
 	}
 	if a.dbPeek.doc == d {
 		a.dbPeek.doc = replacement
@@ -605,6 +614,17 @@ func (a *App) replaceReferences(old, replacement *document) {
 		a.doc = replacement
 	}
 	if old != nil {
+		if p := a.linkPeek; p != nil && (p.doc == old || p.from == old) {
+			if p.doc == old {
+				p.doc = replacement
+			}
+			if p.from == old {
+				p.from = replacement
+			}
+			if replacement == nil {
+				a.dismissLinkPeek(p)
+			}
+		}
 		if a.underModal == old {
 			a.underModal, a.underModalNew = replacement, true
 		}
@@ -722,7 +742,7 @@ func (a *App) showSaveFailure(d *document) {
 		w.win.Focus()
 		return
 	}
-	if a.activateDocument(d) || a.showPeekOf(d) {
+	if a.linkPeek != nil && a.linkPeek.doc == d || a.activateDocument(d) || a.showPeekOf(d) {
 		d.ed.Focus()
 		return
 	}

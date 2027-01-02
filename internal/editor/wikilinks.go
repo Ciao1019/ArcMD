@@ -193,21 +193,28 @@ func (e *Editor) tagAt(at int) string {
 }
 
 func (e *Editor) wikiAtPoint(x, y float32) string {
+	name, _ := e.wikiDestination(x, y)
+	return name
+}
+
+func (e *Editor) wikiDestination(x, y float32) (string, string) {
 	at, ok := e.IndexForPoint(ui.Point{X: x, Y: y})
 	if !ok {
-		return ""
+		return "", ""
 	}
 	text, start, ok := e.runAt(at)
 	if !ok {
-		return ""
+		return "", ""
 	}
 	for _, l := range wiki.Links(text) {
 		a, z := start+document.Len(text[:l.Start]), start+document.Len(text[:l.End])
 		if at >= a && at <= z && e.pointInTextRange(x, y, a, z) {
-			return l.Target
+			raw, _, _ := strings.Cut(text[l.Start+2:l.End-2], "|")
+			_, heading, _ := strings.Cut(raw, "#")
+			return l.Target, strings.TrimSpace(heading)
 		}
 	}
-	return ""
+	return "", ""
 }
 
 const inlineTagPadX = float32(5.5)

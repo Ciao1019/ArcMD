@@ -463,6 +463,8 @@ type App struct {
 	cachedBookmarkKey    string
 
 	dbPeek             dbPeekState
+	linkPeek           *linkPeek
+	peekBeside         *linkPeek
 	pageDBCache        map[string]*pageDBEntry
 	embedDBs           map[string]*embedDBEntry
 	names              map[place]string          // the titles that files get as names once they can, see nameLater
