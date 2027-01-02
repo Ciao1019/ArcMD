@@ -125,6 +125,10 @@ func (a *App) exclusiveDocAssetsForTrash(sp *space.Space, rel string) (assetsRel
 		return "", "", false
 	}
 	if ar, af, ok := vault.ExclusiveDocAssets(sp.Root, rel); ok {
+		// Text copied into another document shows the pictures of this folder.
+		if a.hasOtherDocRefsUnderDir(sp, rel, af) {
+			return "", "", false
+		}
 		return ar, af, true
 	}
 	if ar, af, ok := vault.ExclusiveDocSubdirAssets(sp.Root, rel, attachmentAssetsName(sp)); ok {
@@ -149,13 +153,18 @@ func (a *App) keepDeletedAsset(spaceID, spaceName, root, rel string) (trashbin.I
 // to the trash. Even when the document body is omitted (e.g. TooLarge), comments
 // are still backed up; failing to back up comments aborts deletion.
 func (a *App) keepDeletedChecked(spaceID, spaceName, root, rel string) (trashbin.Item, bool, string, error) {
-	var assetsRel string
+	keep := a.bin.Add
 	if sp := a.state.Get(spaceID); sp != nil && !sp.IsExternal() && vault.IsDocument(rel) {
-		if ar, _, ok := a.exclusiveDocAssetsForTrash(sp, rel); ok {
-			assetsRel = ar
+		// A folder of attachments that stays in the space is not copied: restoring
+		// the document would find it there and number the document.
+		keep = a.bin.AddFile
+		if assetsRel, _, ok := a.exclusiveDocAssetsForTrash(sp, rel); ok {
+			keep = func(space, spaceName, root, rel string, now time.Time) (trashbin.Item, error) {
+				return a.bin.AddWithAssets(space, spaceName, root, rel, assetsRel, now)
+			}
 		}
 	}
-	it, err := a.bin.AddWithAssets(spaceID, spaceName, root, rel, assetsRel, time.Now())
+	it, err := keep(spaceID, spaceName, root, rel, time.Now())
 	binOK := err == nil
 	commentArchiveID := ""
 	if binOK {
