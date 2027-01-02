@@ -3,9 +3,11 @@ package pdfdoc
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
+	"image/jpeg"
 	"math"
 	"os"
 	"path/filepath"
@@ -442,6 +444,124 @@ func TestPreviewPageNativeAndText(t *testing.T) {
 				t.Fatal("越界页不应降级")
 			}
 		})
+	}
+}
+
+// scanPDF returns a PDF of one 200 by 280 page that content draws, with attrs
+// in its dictionary. Its resources are those of a whole document, as some
+// writers share them among the pages: /Scan is this page, red above blue, and
+// /Next another one, in green.
+func scanPDF(t *testing.T, attrs, content string) []byte {
+	t.Helper()
+	picture := func(top, bottom color.RGBA) string {
+		img := image.NewRGBA(image.Rect(0, 0, 100, 140))
+		draw.Draw(img, img.Bounds(), image.NewUniform(top), image.Point{}, draw.Src)
+		draw.Draw(img, image.Rect(0, 70, 100, 140), image.NewUniform(bottom), image.Point{}, draw.Src)
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, img, nil); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	red, green, blue := color.RGBA{220, 30, 30, 255}, color.RGBA{30, 160, 60, 255}, color.RGBA{30, 60, 220, 255}
+	const jpg = "/Type /XObject /Subtype /Image /Width 100 /Height 140 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode"
+
+	buf := bytes.NewBufferString("%PDF-1.4\n")
+	for i, obj := range [][2]string{
+		{"/Type /Catalog /Pages 2 0 R"},
+		{"/Type /Pages /Kids [3 0 R] /Count 1"},
+		{"/Type /Page /Parent 2 0 R /MediaBox [0 0 200 280] /Contents 4 0 R /Resources << /XObject << /Scan 5 0 R /Next 6 0 R /Layer 7 0 R /Text 8 0 R >> >> " + attrs},
+		{"", content},
+		{jpg, picture(red, blue)},
+		{jpg, picture(green, green)},
+		{jpg + " /SMask 6 0 R", picture(red, blue)},
+		{"/Type /XObject /Subtype /Form /BBox [0 0 200 280]", "BT /F1 12 Tf 20 200 Td (In a form) Tj ET"},
+	} {
+		fmt.Fprintf(buf, "%d 0 obj\n<< %s", i+1, obj[0])
+		if obj[1] != "" {
+			fmt.Fprintf(buf, " /Length %d >>\nstream\n%s\nendstream\nendobj\n", len(obj[1]), obj[1])
+		} else {
+			buf.WriteString(" >>\nendobj\n")
+		}
+	}
+	buf.WriteString("trailer\n<< /Root 1 0 R >>\n%%EOF\n")
+	return buf.Bytes()
+}
+
+func TestPreviewPageShowsScan(t *testing.T) {
+	const (
+		scan   = "q 200 0 0 280 0 0 cm /Scan Do Q\n"
+		text   = "BT /F1 12 Tf 20 200 Td (Some words) Tj ET\n"
+		hidden = "q BT 3 Tr /F1 12 Tf 20 200 Td (Recognized) Tj ET Q\n"
+	)
+	for _, tc := range []struct {
+		name, attrs, content string
+		rotate               int
+		want                 string // where the page's top is, or nothing for a page that is not a scan
+	}{
+		{name: "picture", content: scan, want: "top"},
+		{name: "scaled twice", content: "q 2 0 0 2 0 0 cm q 100 0 0 140 0 0 cm /Scan Do Q Q", want: "top"},
+		{name: "drawn downwards", content: "1 0 0 -1 0 280 cm q 200 0 0 -280 0 280 cm /Scan Do Q", want: "top"},
+		{name: "turned by the page", attrs: "/Rotate 90", content: scan, want: "right"},
+		{name: "turned by the reader", content: scan, rotate: 270, want: "left"},
+		{name: "turned by both", attrs: "/Rotate 90", content: scan, rotate: 90, want: "bottom"},
+		{name: "recognized text over it", content: scan + hidden, want: "top"},
+		{name: "recognized text under it", content: text + scan, want: "top"},
+		{name: "recognized text in a form under it", content: "/Text Do\n" + scan, want: "top"},
+		{name: "blank text over it", content: scan + "BT /F1 12 Tf ( ) Tj ET", want: "top"},
+		{name: "mark of a scanning app", content: scan + "q 40 0 0 10 150 5 cm /Next Do Q BT 4 0 0 4 100 8 Tm /F1 1 Tf (Scanned with an app) Tj ET", want: "top"},
+		{name: "header in a form", content: scan + "/Text Do", want: "top"},
+
+		{name: "text over it", content: scan + text},
+		{name: "text after recognized text", content: scan + hidden + text},
+		{name: "large text over it", content: scan + "q 4 0 0 4 0 0 cm BT 4 0 0 4 10 40 Tm /F1 1 Tf (Title) Tj ET Q"},
+		{name: "small picture", content: "q 60 0 0 84 0 0 cm /Scan Do Q"},
+		{name: "two pictures", content: "q 200 0 0 140 0 140 cm /Scan Do Q q 200 0 0 140 0 0 cm /Next Do Q"},
+		{name: "picture over it", content: scan + "q 100 0 0 140 0 0 cm /Next Do Q"},
+		{name: "turned picture", content: "q 0 280 -200 0 200 0 cm /Scan Do Q"},
+		{name: "turned picture over it", content: scan + "q 0 140 -100 0 100 0 cm /Next Do Q"},
+		{name: "one layer of several", content: "q 200 0 0 280 0 0 cm /Layer Do Q"},
+		{name: "no picture", content: text},
+	} {
+		for backend, plat := range map[string]platformDoc{"missing": nil, "failed": &stubFailingRenderPlatformDoc{stubPartialPlatformDoc{pages: 1}}} {
+			t.Run(tc.name+"/"+backend, func(t *testing.T) {
+				d, err := OpenBytesPureGo(scanPDF(t, tc.attrs, tc.content))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer d.Close()
+				d.plat = plat
+				p, err := d.PreviewPage(0, 200, tc.rotate)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p.Image == nil || tc.want == "" {
+					if p.Image != nil || tc.want != "" {
+						t.Fatalf("picture %v with text %q, want the page's top at %q", p.Image != nil, p.Text, tc.want)
+					}
+					return
+				}
+				w, h := p.Image.Bounds().Dx(), p.Image.Bounds().Dy()
+				if info := d.PageInfoRotated(0, tc.rotate); w != 200 || h != int(math.Round(200/info.Aspect())) {
+					t.Fatalf("picture is %d by %d for a page of %+v", w, h, info)
+				}
+				for side, at := range map[string]image.Point{"top": {w / 2, 9}, "right": {w - 9, h / 2}, "bottom": {w / 2, h - 9}, "left": {9, h / 2}} {
+					if c := p.Image.RGBAAt(at.X, at.Y); (c.R > 150 && c.B < 90) != (side == tc.want) && side == tc.want {
+						t.Errorf("the page's top is not at the %s: %v", side, c)
+					}
+				}
+			})
+		}
+	}
+
+	// A scan can still be searched by the text recognized in it.
+	d, err := OpenBytesPureGo(scanPDF(t, "", scan+hidden))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if len(d.Find("recognized")) != 1 {
+		t.Fatalf("recognized text was not found in %q", d.PageText(0))
 	}
 }
 

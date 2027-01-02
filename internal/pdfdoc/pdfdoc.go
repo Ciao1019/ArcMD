@@ -332,7 +332,8 @@ func (d *Document) pagePixels(i, targetWidthPx, rot int) (int, int) {
 	return w, h
 }
 
-// PreviewPage returns the native image or any text available for reflow.
+// PreviewPage returns the native image, the picture a scanned page consists of,
+// or any text available for reflow.
 func (d *Document) PreviewPage(i, targetWidthPx, extraRotate int) (PagePreview, error) {
 	if d == nil || i < 0 || i >= len(d.pages) {
 		return PagePreview{}, ErrInvalid
@@ -354,7 +355,39 @@ func (d *Document) PreviewPage(i, targetWidthPx, extraRotate int) (PagePreview, 
 	if nativeErr == nil && nativeImg != nil {
 		return PagePreview{Image: nativeImg}, nil
 	}
+	if scan := d.renderScan(i, w, h, extraRotate); scan != nil {
+		return PagePreview{Image: scan}, nil
+	}
 	return PagePreview{Text: d.PageText(i)}, nil
+}
+
+// renderScan draws page i if it is a scan, which looks right without a native
+// renderer, and returns nil otherwise.
+func (d *Document) renderScan(i, w, h, extraRotate int) *image.RGBA {
+	raw, err := d.ensureParsed()
+	if err != nil || raw == nil {
+		return nil
+	}
+	_, scan := raw.readPage(i)
+	_, soft := scan.dictGet("SMask")
+	_, hard := scan.dictGet("Mask")
+	if soft || hard {
+		return nil // One layer of several, which shows only parts of itself.
+	}
+	raw.mu.Lock()
+	data, _ := raw.decodeStream(scan)
+	raw.mu.Unlock()
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	rot := d.PageInfoRotated(i, extraRotate).Rotation
+	if rot == 90 || rot == 270 {
+		w, h = h, w
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	drawNearest(dst, dst.Bounds(), img)
+	return rotateRGBA(dst, rot)
 }
 
 // RenderPage keeps the bitmap fallback for exports.

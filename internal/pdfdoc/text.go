@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 type fontCMap struct {
@@ -13,17 +14,28 @@ type fontCMap struct {
 }
 
 func (r *rawPDF) extractPageText(page int) string {
+	text, _ := r.readPage(page)
+	return text
+}
+
+// readPage returns page's text and, if the page is a scan, its picture: one that
+// fills the page, with no more than a header or a mark drawn over it.
+func (r *rawPDF) readPage(page int) (text string, scan pdfVal) {
 	r.mu.Lock()
 	if page < 0 || page >= len(r.pageDicts) {
 		r.mu.Unlock()
-		return ""
+		return "", scan
 	}
 	dict := r.pageDicts[page]
+	area := r.pageInfos[page].Width * r.pageInfos[page].Height
+	resources, _ := dict.dictGet("Resources")
+	objects, _ := r.resolve(resources, 1).dictGet("XObject")
+	objects = r.resolve(objects, 1)
 	fonts := r.collectFonts(dict, 0)
 	contentsVal, ok := dict.dictGet("Contents")
 	if !ok {
 		r.mu.Unlock()
-		return ""
+		return "", scan
 	}
 	var streams [][]byte
 	contents := r.resolve(contentsVal, 1)
@@ -44,7 +56,7 @@ func (r *rawPDF) extractPageText(page int) string {
 	}
 	r.mu.Unlock()
 	if len(streams) == 0 {
-		return ""
+		return "", scan
 	}
 	var out strings.Builder
 	var curFont *fontCMap
@@ -57,6 +69,31 @@ func (r *rawPDF) extractPageText(page int) string {
 		}
 		lastY = newY
 		hasLastY = true
+	}
+
+	// What of the graphics state tells what is seen: how wide and high a picture
+	// is drawn upright, its area however it is turned, the size of the font, and
+	// whether text is only there to be searched, as the text recognized on a scan is.
+	type state struct {
+		w, h, size, font float64
+		unseen           bool
+	}
+	gs := state{w: 1, h: 1, size: 1}
+	var saved []state
+	textSize := 1.0 // what the text matrix makes of an area of 1
+	over := 0.0     // the area drawn on since scan
+	drawOver := func(size float64) {
+		over += math.Abs(size * gs.size)
+		if over > 0.05*area {
+			scan = pdfVal{} // More than a header or the mark of a scanning app.
+		}
+	}
+	show := func(s string) {
+		out.WriteString(s)
+		if !gs.unseen {
+			// Text says more than a picture of its size, so it counts five times.
+			drawOver(5 * float64(utf8.RuneCountInString(strings.TrimSpace(s))) * gs.font * gs.font * textSize)
+		}
 	}
 
 	for _, stm := range streams {
@@ -93,11 +130,44 @@ func (r *rawPDF) extractPageText(page int) string {
 			}
 			op := string(sc.b[start:sc.pos])
 			switch op {
+			case "q":
+				saved = append(saved, gs)
+			case "Q":
+				if n := len(saved); n > 0 {
+					gs, saved = saved[n-1], saved[:n-1]
+				}
+			case "cm":
+				if len(args) >= 6 {
+					m := args[len(args)-6:]
+					gs.w *= m[0].num
+					gs.h *= m[3].num
+					gs.size *= m[0].num*m[3].num - m[1].num*m[2].num
+				}
+			case "Do":
+				if len(args) >= 1 {
+					r.mu.Lock()
+					obj := r.resolve(objects.dict[args[len(args)-1].str], 1)
+					r.mu.Unlock()
+					if kind, _ := obj.dictGet("Subtype"); kind.str != "Image" {
+						break // The text of a form isn't read, so there is none to show instead.
+					}
+					if gs.w > 0 && gs.w*gs.h > 0.8*area {
+						scan, over = obj, 0 // It hides what was drawn before.
+					} else {
+						drawOver(1)
+					}
+				}
+			case "Tr":
+				if len(args) >= 1 {
+					mode := args[len(args)-1].num
+					gs.unseen = mode == 3 || mode == 7
+				}
 			case "BT":
-				textY, lineY = 0, 0
+				textY, lineY, textSize = 0, 0, 1
 			case "Tf":
 				if len(args) >= 2 && args[len(args)-2].kind == valName {
 					curFont = fonts[args[len(args)-2].str]
+					gs.font = args[len(args)-1].num
 				}
 			case "Td", "TD":
 				if len(args) >= 2 && args[len(args)-1].kind == valNum {
@@ -116,6 +186,8 @@ func (r *rawPDF) extractPageText(page int) string {
 				}
 			case "Tm":
 				if len(args) >= 6 && args[len(args)-1].kind == valNum {
+					m := args[len(args)-6:]
+					textSize = m[0].num*m[3].num - m[1].num*m[2].num
 					ny := args[len(args)-1].num
 					lineY = ny
 					textY = ny
@@ -127,24 +199,24 @@ func (r *rawPDF) extractPageText(page int) string {
 				out.WriteByte('\n')
 			case "Tj":
 				if len(args) >= 1 && args[len(args)-1].kind == valString {
-					out.WriteString(decodeGlyphBytes([]byte(args[len(args)-1].str), curFont))
+					show(decodeGlyphBytes([]byte(args[len(args)-1].str), curFont))
 				}
 			case "'":
 				out.WriteByte('\n')
 				if len(args) >= 1 && args[len(args)-1].kind == valString {
-					out.WriteString(decodeGlyphBytes([]byte(args[len(args)-1].str), curFont))
+					show(decodeGlyphBytes([]byte(args[len(args)-1].str), curFont))
 				}
 			case `"`:
 				out.WriteByte('\n')
 				if len(args) >= 1 && args[len(args)-1].kind == valString {
-					out.WriteString(decodeGlyphBytes([]byte(args[len(args)-1].str), curFont))
+					show(decodeGlyphBytes([]byte(args[len(args)-1].str), curFont))
 				}
 			case "TJ":
 				if len(args) >= 1 && args[len(args)-1].kind == valArray {
 					for _, elem := range args[len(args)-1].arr {
 						switch elem.kind {
 						case valString:
-							out.WriteString(decodeGlyphBytes([]byte(elem.str), curFont))
+							show(decodeGlyphBytes([]byte(elem.str), curFont))
 						case valNum:
 							if elem.num < -180 && out.Len() > 0 {
 								last := out.String()[out.Len()-1]
@@ -169,7 +241,7 @@ func (r *rawPDF) extractPageText(page int) string {
 		}
 		out.WriteByte('\n')
 	}
-	return out.String()
+	return out.String(), scan
 }
 
 func (r *rawPDF) collectFonts(dict pdfVal, depth int) map[string]*fontCMap {
