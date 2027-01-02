@@ -725,6 +725,7 @@ func (a *App) mdzEditorOptions(width float32, focus, showRail bool, d *document)
 	opts.CreateDatabase = nil
 	opts.DatabaseSnapshot = nil
 	opts.OpenTag = nil
+	opts.Peek = nil
 	opts.PreviewWiki = nil
 	opts.WikiSuggest = nil
 	opts.WikiHeadingSuggest = nil

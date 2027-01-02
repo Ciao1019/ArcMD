@@ -629,6 +629,9 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 		}
 	})
 	hit.OnClick(func() {
+		if o.Peek != nil && o.Peek(PeekTarget{URL: b.URL, Embed: true}) {
+			return
+		}
 		e.FocusBlock(id)
 	})
 	hit.OnPointer(func(ev ui.PointerEvent) {

@@ -317,6 +317,7 @@ func (a *App) windowContents(c *ui.Context, lookRev *ui.Signal[uint64]) {
 	a.pluginDialogs()
 	a.modalView(func() bool { return a.gitPanel.remote.open }, a.gitRemoteModalView)
 	a.modalView(func() bool { return a.gitPanel.change.open }, a.gitSwitchView)
+	a.modalView(func() bool { return a.linkPeek != nil }, a.linkPeekModal)
 	a.unsavedModal(func() bool { return true })
 	a.modalView(func() bool { return a.qa.historyDeleteID != "" }, a.qaHistoryDeleteModal)
 	a.modalView(func() bool { return a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek }, a.databasePeekModal)
@@ -454,6 +455,9 @@ func (a *App) maintainWindow(c *ui.Context) {
 		} else {
 			a.wakeModelAfter(fileDropPulseDur - a.now.Sub(started))
 		}
+	}
+	if p := a.peekBeside; p != nil && (p.from != a.doc || p.from.source || a.focus) {
+		a.closePeekBeside()
 	}
 	a.syncOpen()
 	a.applyPendingDatabasePeekMode()
@@ -1108,7 +1112,7 @@ func (a *App) documentContent(d *document, cardWidth float32) {
 		} else if d.isDatabase() {
 			a.databaseWorkspace(d, cardWidth)
 		} else {
-			a.documentMapWorkspace(d, cardWidth)
+			a.linkPeekWorkspace(d, cardWidth)
 		}
 	})
 }

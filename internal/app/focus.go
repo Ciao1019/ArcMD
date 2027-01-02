@@ -608,7 +608,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		switch {
 		case a.activateDocument(d):
 			fn()
-		case a.dbPeek.open && a.dbPeek.doc == d:
+		case a.dbPeek.open && a.dbPeek.doc == d, a.linkPeek != nil && a.linkPeek.doc == d:
 			a.withDocument(d, fn)
 		case a.inWindow(d):
 			// A document in its own window acts as the document.
@@ -729,6 +729,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		LoadLink:              a.linkLoader(d),
 		ShowWebLinkDialog:     a.webLinkDialog,
 		CachedLinkIcon:        a.cachedLinkIcon(d),
+		Peek:                  func(target editor.PeekTarget) bool { return a.peekLink(d, target) },
 		OpenLink:              func(url string) { a.navigateInPane(d, func() { a.followLink(url) }) },
 		CanRevealLink:         func(url string) bool { return a.canRevealAttachment(d, url) },
 		RevealLink:            func(url string) { a.revealImage(d, url) },
@@ -870,6 +871,14 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		opts.OnCommentClick = nil
 		opts.OnCommentBlockClick = nil
 		opts.OnCommentHover = nil
+	}
+	if a.cfg.Phone || a.inWindow(d) || d == a.dbPeek.doc {
+		opts.Peek = nil
+	}
+	if p := a.linkPeek; p != nil && p.doc == d && p.from != d {
+		opts.InPeek = true
+		opts.Peek = nil
+		opts.Footer = nil
 	}
 	return opts
 }

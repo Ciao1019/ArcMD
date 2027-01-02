@@ -375,6 +375,11 @@ var colorScenes = []colorScene{
 	{name: "custom toolbar", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openCustomToolbar() }},
 	{name: "new", open: func(t *testing.T, a *App, tt *ui.Tester) { a.openNewModal("") },
 		last: func(tt *ui.Tester) { tt.Type("x"); tt.Frame() }},
+	{name: "link peek", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		a.open("Plans/one.md")
+		settle(tt)
+		a.peekLink(a.doc, editor.PeekTarget{Wiki: "two"})
+	}},
 	{name: "record", open: func(t *testing.T, a *App, tt *ui.Tester) { openCenterRecord(a, tt) }},
 	{name: "source of an answer", open: func(t *testing.T, a *App, tt *ui.Tester) {
 		a.open("Plans/one.md")
