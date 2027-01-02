@@ -299,6 +299,7 @@ func (a *App) windowDocument(w *docWindow, d *document, paperTheme *ui.Signal[*u
 			a.commandShortcut("change-prev", func() { a.stepPlace(d, -1) })
 			a.commandShortcut("change-next", func() { a.stepPlace(d, 1) })
 			a.commandShortcut("save", func() { a.withDocument(d, func() { a.flushCurrent() }) })
+			a.commandShortcut("read-only", func() { a.toggleDocumentReadOnly(d) })
 			a.commandShortcut("reveal", func() {
 				if !a.modalBlocksLibraryEsc() {
 					a.revealDocument(d)

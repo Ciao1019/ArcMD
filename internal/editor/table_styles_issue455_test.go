@@ -236,7 +236,7 @@ func TestTableHeaderColAndStylesAllUIEntries(t *testing.T) {
 	e2 := New(ExportMarkdown(e.Doc))
 	tt2 := ui.NewTester(func() {
 		ui.Column().Style(s.Grow(1)).Children(func() {
-			e2.Corner(nil)
+			e2.Corner(nil, nil)
 			View(e2, Options{Theme: ui.LightTheme()})
 		})
 	}, 900, 700)

@@ -1900,6 +1900,7 @@ var en = map[string]string{
 	"较宽":                "Wide",
 	"全宽":                "Full Width",
 	"页面宽度：%s":           "Page width: %s",
+	"切换文档只读模式":          "Toggle Document Read-Only Mode",
 	"切换全宽显示":            "Toggle Full Width",
 	"退出全宽显示":            "Exit Full Width",
 	"确定":                "OK",

@@ -307,6 +307,33 @@ func openDocument(sp *space.Space, rel, text string, preferSource bool) *documen
 	return d
 }
 
+func (a *App) toggleDocumentReadOnly(d *document) {
+	c := ui.Current()
+	if c.ShortcutRepeated() || c.FocusInOverlay() || d == nil || d.loadErr != nil || a.coverFor(d) != nil {
+		return
+	}
+	if d.isPDF() || d.isBook() || d.isDatabase() {
+		return
+	}
+	ed := d.activeRichEditor()
+	on := !d.locked()
+	if d.isMDZ() {
+		if !d.mdz.hasActivePage() || d.mdz.pageUnreadable[d.mdz.currentPage] {
+			return
+		}
+		ed = d.mdz.activeEditor()
+		on = d.mdz.writable
+	}
+	if ed != nil && ed.HasZoomModal() {
+		return
+	}
+	focused := d.sourceFocused || ed != nil && ed.Focused() || d.isWhiteboard() && d.board.Focused()
+	if !focused && (c.FocusTakesText() || c.FocusSelectsText()) {
+		return
+	}
+	a.setDocumentReadOnly(d, on)
+}
+
 // setDocumentReadOnly handles explicit lock actions. Temporary editors and
 // intrinsically read-only viewers never write a document preference.
 func (a *App) setDocumentReadOnly(d *document, on bool) {

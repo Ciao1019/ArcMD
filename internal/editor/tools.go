@@ -122,10 +122,10 @@ func (e *Editor) insertItemAfter(prepare func(), item insertion) {
 // in its toolbar beside the address. The page has no format bar: text is
 // formatted from the bar over a selection, blocks from "/", the "+" and the
 // handle beside each block, and everything from the command bar.
-func (e *Editor) Corner(setReadOnly func(bool)) {
+func (e *Editor) Corner(setReadOnly func(bool), lockTip func(string) string) {
 	ui.Row().Key("page-corner").Style(mygostyle.Gap(2), mygostyle.Align(mygostyle.Center)).Children(func() {
 		e.FormatButton()
-		e.ReadOnlyButton(setReadOnly)
+		e.ReadOnlyButton(setReadOnly, lockTip)
 	})
 }
 
@@ -139,9 +139,8 @@ func (e *Editor) FormatButton() {
 }
 
 // ReadOnlyButton keeps the same lock semantics in every document window.
-func (e *Editor) ReadOnlyButton(setReadOnly func(bool)) {
-	icon, tip := e.lockLook()
-	toolButton("reading-lock", icon, tip, e.ReadOnly).OnClick(func() { setReadOnly(!e.ReadOnly) })
+func (e *Editor) ReadOnlyButton(setReadOnly func(bool), lockTip func(string) string) {
+	readingLockButton("reading-lock", e.ReadOnly, lockTip).OnClick(func() { setReadOnly(!e.ReadOnly) })
 }
 
 // FormatIcon is shared with the toolbar preview and overflow menu.
@@ -150,11 +149,20 @@ func FormatIcon() *ui.SVG { return iconFormat }
 // CustomizeToolbarIcon identifies the same action in both menus.
 func CustomizeToolbarIcon() *ui.SVG { return iconSliders }
 
-func (e *Editor) lockLook() (icon *ui.SVG, tip string) {
-	if e.ReadOnly {
+func lockLook(locked bool) (icon *ui.SVG, tip string) {
+	if locked {
 		return iconLocked, i18n.T("只读，点击恢复编辑")
 	}
 	return iconUnlocked, i18n.T("编辑中，点击设为只读")
+}
+
+func readingLockButton(key string, locked bool, lockTip func(string) string) ui.Element {
+	icon, label := lockLook(locked)
+	btn := toolButton(key, icon, label, locked)
+	if lockTip != nil {
+		btn.Tooltip(func() string { return lockTip(label) })
+	}
+	return btn
 }
 
 // CornerAtRest keeps the places of Corner's controls while the page shows
@@ -162,7 +170,7 @@ func (e *Editor) lockLook() (icon *ui.SVG, tip string) {
 func (e *Editor) CornerAtRest() {
 	ui.Row().Key("page-corner").Style(mygostyle.Gap(2), mygostyle.Align(mygostyle.Center), mygostyle.Opacity(.38)).Children(func() {
 		toolButton("more", iconFormat, i18n.T("格式"), false).Disabled(true)
-		icon, tip := e.lockLook()
+		icon, tip := lockLook(e.ReadOnly)
 		toolButton("reading-lock", icon, tip, false).Disabled(true)
 	})
 }

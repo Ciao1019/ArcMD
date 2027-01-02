@@ -347,7 +347,7 @@ func (a *App) documentCornerContents(d *document, cardWidth func() float32) {
 	setReadOnly := func(on bool) { a.setDocumentReadOnly(d, on) }
 	if d.isWhiteboard() {
 		modelView(a, func() bool { return d.boardReadOnly }, func() {
-			d.board.Corner(a.boardOptionsFor(d), setReadOnly)
+			d.board.Corner(a.boardOptionsFor(d), setReadOnly, a.readOnlyTip)
 		})
 		return
 	}

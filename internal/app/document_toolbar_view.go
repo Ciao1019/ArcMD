@@ -68,7 +68,7 @@ func (a *App) documentToolbar(d *document, available func() float32, review bool
 							if k.locked && !layout.compactLock && !slices.Contains(items, id) {
 								a.temporaryReadOnlyButton(d)
 							} else {
-								d.ed.ReadOnlyButton(func(on bool) { a.setDocumentReadOnly(d, on) })
+								d.ed.ReadOnlyButton(func(on bool) { a.setDocumentReadOnly(d, on) }, a.readOnlyTip)
 							}
 						case prefs.ToolbarPageDisplay:
 							label := i18n.T("页面显示")
@@ -115,9 +115,14 @@ func (a *App) documentToolbar(d *document, available func() float32, review bool
 	})
 }
 
+func (a *App) readOnlyTip(label string) string {
+	a.shortcutGeneration()
+	return a.withKey(label, "read-only")
+}
+
 func (a *App) temporaryReadOnlyButton(d *document) {
 	tip := i18n.T("只读，点击恢复编辑")
-	ui.ButtonBase().Key("reading-lock").KeepFocus().Label(tip).Tooltip(tip).Style(
+	ui.ButtonBase().Key("reading-lock").KeepFocus().Label(tip).Tooltip(func() string { return a.readOnlyTip(tip) }).Style(
 		s.Width(toolbarLockWidth), s.Height(30), s.Radius(a.uiRadius(7)), s.Direction(s.Horizontal), s.Gap(4), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Palette.Accent.Alpha(.12)), s.Hover(s.Background(hoverTone)),
 	).OnClick(func() { a.setDocumentReadOnly(d, false) }).Children(func() {
 		ui.Icon(iconLock).Style(s.FontSize(16), s.TextColor(s.Palette.Accent))
@@ -260,7 +265,7 @@ func (a *App) toolbarMenuItem(m *editor.PopupMenu, d *document, id string) {
 		if d.locked() {
 			label = i18n.T("恢复编辑")
 		}
-		menuItem(m, iconLock, label).OnClick(func() { a.setDocumentReadOnly(d, !d.locked()) })
+		a.menuKey(menuItem(m, iconLock, label), "read-only").OnClick(func() { a.setDocumentReadOnly(d, !d.locked()) })
 	case prefs.ToolbarPageDisplay:
 		submenuItem(m, iconProportions, i18n.T("页面显示"), a.pageDisplayMenu(d)).Disabled(!a.canAdjustPageWidth(d) && !a.canZoomPage(d))
 	case prefs.ToolbarPageWidth:
