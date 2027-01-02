@@ -405,6 +405,12 @@ func (e *Editor) paintBlockSelection(p *ui.Painter, bounds ui.Rect, t *ui.Theme)
 // writeFragment puts a fragment on the clipboard as ArcMD's structure,
 // Markdown, HTML and text; text "" is the fragment's Markdown.
 func (e *Editor) writeFragment(fragment *document.Document, text string, write func(string)) {
+	if len(fragment.Blocks) == 1 {
+		// Plain-text clients get the link's title, not a private asset path.
+		if b := fragment.Blocks[0]; pdfLinkBlock(b) && !isWebCard(b) {
+			text = b.Text()
+		}
+	}
 	fragment.ImportSource = ""
 	data, err := fragment.Encode()
 	if err != nil {

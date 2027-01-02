@@ -113,6 +113,25 @@ func buildRichSamplePDF(t testing.TB) []byte {
 	return buf.Bytes()
 }
 
+// buildBlankPDF has nothing on its pages, for pictures that are compared
+// pixel by pixel. The system's renderer draws the same text a few pixels
+// differently from one time to the next.
+func buildBlankPDF(t testing.TB, pages int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := pdf.NewWriter(&buf, "Blank")
+	w.ReservePages(pages)
+	for range pages {
+		if err := w.FinishVectorPage(w.NewVectorPage(720, 405)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
 func TestStandalonePDFOpenSearchAndQA(t *testing.T) {
 	a, tt := newTestApp(t)
 	pdfBytes := buildRichSamplePDF(t)
@@ -326,6 +345,30 @@ func TestPDFViewerSnapshot(t *testing.T) {
 		return a, tt
 	}
 
+	for _, dark := range []bool{false, true} {
+		name := "pdf-views-light"
+		if dark {
+			name = "pdf-views-dark"
+		}
+		t.Run(name, func(t *testing.T) {
+			a, tt := setupPDFSpace(t, dark)
+			if dark {
+				tt.Resize(864, 850)
+			}
+			writePage(t, a, "项目资料.md", `# 项目资料
+
+[系统架构蓝皮书.pdf](assets/系统架构蓝皮书.pdf)
+
+<a href="assets/系统架构蓝皮书.pdf#page=2" data-arcmd-link-view="card">性能基准与测试结果</a>
+
+![系统架构蓝皮书](assets/系统架构蓝皮书.pdf#page=3)
+`)
+			a.open("项目资料.md")
+			settle(tt)
+			savePNG(t, filepath.Join(dir, name+".png"), tt)
+		})
+	}
+
 	t.Run("standalone-light", func(t *testing.T) {
 		a, tt := setupPDFSpace(t, false)
 		a.open("系统架构蓝皮书.pdf")
@@ -455,5 +498,252 @@ func TestPDFCornerVerticalAlignment(t *testing.T) {
 	}
 	if math.Abs(float64(badgeMid-findMid)) > 2 {
 		t.Fatalf("PDF page badge vertical midpoint %.2f differs from find button %.2f (badge=%+v, find=%+v)", badgeMid, findMid, badgeRect, findBtn.Bounds)
+	}
+}
+
+func TestPDFViewsFollowRename(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := os.WriteFile(filepath.Join(root(a), "手册.pdf"), buildRichSamplePDF(t), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writePage(t, a, "索引.md", `# 索引
+
+[简介](手册.pdf#page=1)
+
+<a href="手册.pdf#page=2" data-arcmd-link-view="card">说明</a>
+
+![结论](手册.pdf#page=3)
+`)
+	renameTo(a, tt, "手册.pdf", "指南")
+	inFile(t, a, "索引.md", "[简介](指南.pdf#page=1)", `<a href="指南.pdf#page=2" data-arcmd-link-view="card">说明</a>`, "![结论](指南.pdf#page=3)")
+}
+
+func TestPDFAttachmentDropAndPasteAcrossFolders(t *testing.T) {
+	a, tt := dropApp(t)
+	extPDF := filepath.Join(t.TempDir(), "Quarterly.pdf")
+	if err := os.WriteFile(extPDF, buildRichSamplePDF(t), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dropAt(t, a, tt, "beta", extPDF)
+	settle(tt)
+	if err := tt.Click("卡片视图"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	settle(tt)
+	ed := a.doc.ed
+	card := ed.Doc.Blocks[2]
+	if !card.Runs[0].Style.Web.Display().Card {
+		t.Fatal(a.doc.text())
+	}
+	surface, _ := tt.Find("文档")
+	l, _ := ed.Engine.LeafByID(card.ID)
+	r, _, _ := ed.BoundsForRange(ui.TextInputRange{Start: l.Start, End: l.End})
+	tt.MoveTo(ui.Point{X: surface.X + r.X + 40, Y: surface.Y + r.Y + 35})
+	tt.Advance(450 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("复制"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	writePage(t, a, "Journal/Review.md", "# Review\n\nNotes\n")
+	a.open("Journal/Review.md")
+	settle(tt)
+	ed = a.doc.ed
+	ed.SetSelection(ed.Len(), ed.Len())
+	ed.Focus()
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyV)
+	settle(tt)
+	if err := tt.Click("文本视图"); err != nil {
+		t.Fatal(err, tt.Texts(), a.doc.text())
+	}
+	settle(tt)
+	if !strings.Contains(a.doc.text(), "[Quarterly.pdf](../assets/Quarterly.pdf)") {
+		t.Fatal(a.doc.text())
+	}
+}
+
+// A file manager is still the active window when a file dragged out of it is
+// dropped on the page.
+func TestPDFDropWhileAnotherWindowIsActive(t *testing.T) {
+	a, tt := dropApp(t)
+	file := filepath.Join(t.TempDir(), "Quarterly.pdf")
+	if err := os.WriteFile(file, buildRichSamplePDF(t), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tt.SetWindowActive(false)
+	dropAt(t, a, tt, "beta", file)
+	settle(tt)
+	if !tt.HasText("卡片视图") {
+		t.Fatal("no view picker after the drop", tt.Texts())
+	}
+	tt.SetWindowActive(true)
+	settle(tt)
+	if err := tt.Click("卡片视图"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	settle(tt)
+	if card := a.doc.ed.Doc.Blocks[2]; !card.Runs[0].Style.Web.Display().Card {
+		t.Fatal(a.doc.text())
+	}
+}
+
+func TestPDFAttachmentPasteAcrossSpaces(t *testing.T) {
+	a, _ := newTestApp(t)
+	from := a.state.ActiveSpace()
+	dst := a.state.Add("Review", t.TempDir())
+	d := a.openDoc(dst, "Notes.md", "# Notes\n", false)
+	const raw = "assets/report.pdf#page=2"
+	a.copiedPDF = copiedPDF{"copied", raw, from.ID, "Original.md"}
+	if got := a.resolvePDFPaste(d, "different", raw); got != raw {
+		t.Fatal(got)
+	}
+	if got := a.resolvePDFPaste(d, "copied", raw); got != "" {
+		t.Fatal("missing source", got)
+	}
+	for _, sp := range []*space.Space{from, dst} {
+		if err := vault.Write(sp.Root, "assets/report.pdf", sp.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	url := a.resolvePDFPaste(d, "copied", raw)
+	if url == raw || !strings.HasSuffix(url, ".pdf#page=2") {
+		t.Fatal(url)
+	}
+	if got, err := vault.Read(dst.Root, strings.TrimSuffix(url, "#page=2")); err != nil || got != from.ID {
+		t.Fatal(got, err)
+	}
+	if got, err := vault.Read(dst.Root, "assets/report.pdf"); err != nil || got != dst.ID {
+		t.Fatal("overwrote destination", got, err)
+	}
+	if next := a.resolvePDFPaste(d, "copied", raw); next != url {
+		t.Fatal("duplicate attachment", next)
+	}
+}
+
+func TestPDFTextSelectionPasteAcrossFolders(t *testing.T) {
+	a, tt := newTestApp(t)
+	if err := vault.Write(root(a), "assets/Q.pdf", string(buildRichSamplePDF(t))); err != nil {
+		t.Fatal(err)
+	}
+	writePage(t, a, "Index.md", "# Index\n\n[Q.pdf](assets/Q.pdf#page=2)\n")
+	writePage(t, a, "Journal/Review.md", "# Review\n\nNotes\n")
+	a.open("Index.md")
+	settle(tt)
+	ed := a.doc.ed
+	leaf, _ := ed.Engine.LeafByID(ed.Doc.Blocks[1].ID)
+	ed.Engine.SetBlockBackground(leaf.Block.ID, "green")
+	ed.SetSelection(leaf.Start, leaf.End)
+	ed.Focus()
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyC)
+	a.open("Journal/Review.md")
+	settle(tt)
+	ed = a.doc.ed
+	ed.SetSelection(ed.Len(), ed.Len())
+	ed.Focus()
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyV)
+	settle(tt)
+	if tt.HasText("文本视图") {
+		t.Fatal("a link amid text offered its views", a.doc.text())
+	}
+	// On a line of its own it offers them, and brings its background along.
+	tt.Key(0, ui.KeyEnter)
+	tt.Key(ui.Cmd, ui.KeyV)
+	settle(tt)
+	if err := tt.Click("文本视图"); err != nil {
+		t.Fatal(err, a.doc.text())
+	}
+	settle(tt)
+	if err := a.doc.save(); err != nil {
+		t.Fatal(err)
+	}
+	inFile(t, a, "Journal/Review.md", "Notes[Q.pdf](../assets/Q.pdf#page=2)", `data-bg="green"><a href="../assets/Q.pdf#page=2">Q.pdf</a>`)
+}
+
+// Cutting leaves the clipboard with the only copy, so a PDF that is not on
+// disk, as one still to be synced, must come back with its address as it was.
+func TestPDFCutAndPasteAcrossFolders(t *testing.T) {
+	for _, c := range []struct {
+		name, pdf, want string
+		stored          bool
+	}{
+		{"link", "[年度报告](assets/Q.pdf#page=2)", "Notes[年度报告](../assets/Q.pdf#page=2)", true},
+		{"preview", "![年度报告](assets/Q.pdf#page=2)", "Notes\n\n![年度报告](../assets/Q.pdf#page=2)", true},
+		{"missing link", "[年度报告](assets/Q.pdf#page=2)", "Notes[年度报告](assets/Q.pdf#page=2)", false},
+		{"missing preview", "![年度报告](assets/Q.pdf#page=2)", "Notes\n\n![年度报告](assets/Q.pdf#page=2)", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			if c.stored {
+				if err := vault.Write(root(a), "assets/Q.pdf", string(buildBlankPDF(t, 3))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writePage(t, a, "Index.md", "# Index\n\n"+c.pdf+"\n")
+			writePage(t, a, "Journal/Review.md", "# Review\n\nNotes\n")
+			a.open("Index.md")
+			settle(tt)
+			ed := a.doc.ed
+			ed.Focus()
+			ed.SelectBlocks(ed.Doc.Blocks[1].ID, ed.Doc.Blocks[1].ID)
+			tt.Frame()
+			tt.Key(ui.Cmd, ui.KeyX)
+			settle(tt)
+			if strings.Contains(a.doc.text(), "Q.pdf") {
+				t.Fatal("not cut", a.doc.text())
+			}
+			a.open("Journal/Review.md")
+			settle(tt)
+			ed = a.doc.ed
+			ed.SetSelection(ed.Len(), ed.Len())
+			ed.Focus()
+			tt.Frame()
+			tt.Key(ui.Cmd, ui.KeyV)
+			settle(tt)
+			if told := tt.HasText("找不到 PDF「assets/Q.pdf」。"); told == c.stored {
+				t.Error("told that the PDF is missing:", told)
+			}
+			if err := a.doc.save(); err != nil {
+				t.Fatal(err)
+			}
+			inFile(t, a, "Journal/Review.md", c.want)
+		})
+	}
+}
+
+func TestPDFPreviewSavesAfterBlockBackground(t *testing.T) {
+	a, tt := newTestApp(t)
+	writePage(t, a, "Notes.md", "# Notes\n\n"+`<a href="assets/Q.pdf#page=2" data-arcmd-link-view="card">Q.pdf</a>`+"\n")
+	a.open("Notes.md")
+	settle(tt)
+	ed := a.doc.ed
+	id := ed.Doc.Blocks[1].ID
+	ed.Engine.SetBlockBackground(id, "green")
+	settle(tt)
+	leaf, _ := ed.Engine.LeafByID(id)
+	if leaf.Block.Background != "green" {
+		t.Fatal("missing test background")
+	}
+	surface, _ := tt.Find("文档")
+	r, _, _ := ed.BoundsForRange(ui.TextInputRange{Start: leaf.Start, End: leaf.End})
+	tt.MoveTo(ui.Point{X: surface.X + r.X + 40, Y: surface.Y + r.Y + 35})
+	settle(tt)
+	for _, label := range []string{"切换 PDF 视图", "预览视图"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err, tt.Texts())
+		}
+		settle(tt)
+	}
+	if err := ed.Doc.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.doc.save(); err != nil {
+		t.Fatal(err)
+	}
+	inFile(t, a, "Notes.md", "![Q.pdf](assets/Q.pdf#page=2)")
+	ed.Undo()
+	if got := ed.Doc.Blocks[1]; got.ID != id || got.Background != "green" || !got.Runs[0].Style.Web.Display().Card {
+		t.Fatal("undo did not restore card background")
 	}
 }

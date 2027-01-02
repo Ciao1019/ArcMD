@@ -420,8 +420,7 @@ func (e *Editor) input(ev canvasinput.Event, read func() string, write func(stri
 			e.pendingLink = linkSpan{}
 			if e.Anchor == e.Caret {
 				if hit, ok := e.linkAtPoint(ev.X, ev.Y, !e.directLinks); ok && hit == span {
-					// Only plain web links use direct navigation in the editor.
-					// Image links and local attachments keep their own actions.
+					// Web links and standalone PDFs open directly.
 					web := webTargetAt(e.Engine.LeafAt(span.start), span)
 					direct := web.id != "" || e.ReadOnly && (e.directLinks || e.isLinkedInlineImagePoint(ev.X, ev.Y))
 					if direct {

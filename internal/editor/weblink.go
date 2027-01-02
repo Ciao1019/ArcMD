@@ -31,7 +31,26 @@ const (
 	viewURL linkView = iota
 	viewTitle
 	viewCard
+	viewText
+	viewPreview
 )
+
+var pdfViews = [...]linkView{viewText, viewCard, viewPreview}
+
+func (w webTarget) views() [3]linkView {
+	if w.pdf {
+		return pdfViews
+	}
+	return [...]linkView{viewURL, viewTitle, viewCard}
+}
+
+func (v linkView) label() string {
+	return i18n.T([...]string{"链接视图", "标题视图", "卡片视图", "文本视图", "预览视图"}[v])
+}
+
+func (v linkView) icon() *ui.SVG {
+	return [...]*ui.SVG{iconLink, iconType, iconLinkCard, iconType, iconFileDoc}[v]
+}
 
 func webURL(raw string) bool {
 	if len(raw) > 16384 || strings.ContainsAny(raw, " \t\r\n<>") {
@@ -52,6 +71,9 @@ func linkHost(raw string) string {
 func readLinkDisplay(n *xhtml.Node, href string) document.LinkDisplay {
 	var v document.LinkDisplay
 	kind := attr(n, "data-arcmd-link-view")
+	if kind == "card" && localPDFLink(href) {
+		return document.LinkDisplay{Card: true}
+	}
 	if kind == "" || !webURL(href) {
 		return v
 	}
@@ -87,21 +109,27 @@ func isWebCard(b *document.Block) bool {
 			return false
 		}
 	}
-	return webURL(dest)
+	return webURL(dest) || localPDFLink(dest)
 }
 
 type webTarget struct {
-	id        string
-	from, to  int // UTF-16 offsets relative to this leaf.
-	url, text string
-	display   document.LinkDisplay
-	digest    [16]byte
-	mixed     bool
+	id                  string
+	from, to            int // UTF-16 offsets relative to this leaf.
+	url, text           string
+	display             document.LinkDisplay
+	digest              [16]byte
+	mixed, pdf, preview bool
 }
 
 func (w webTarget) view() linkView {
+	if w.preview {
+		return viewPreview
+	}
 	if w.display.Card {
 		return viewCard
+	}
+	if w.pdf {
+		return viewText
 	}
 	if w.text == w.url || w.text == pastedURLLabel(w.url) {
 		return viewURL
@@ -116,10 +144,11 @@ func (w webTarget) domainOnlyCard() bool {
 }
 
 func webTargetAt(l document.Leaf, s linkSpan) webTarget {
-	if l.Block == nil || !webURL(s.url) || s.start < l.Start || s.end > l.End || s.start >= s.end {
+	pdf := s.start == l.Start && s.end == l.End && pdfLinkBlock(l.Block)
+	if l.Block == nil || (!pdf && !webURL(s.url)) || s.start < l.Start || s.end > l.End || s.start >= s.end {
 		return webTarget{}
 	}
-	w := webTarget{id: l.Block.ID, from: s.start - l.Start, to: s.end - l.Start, url: s.url}
+	w := webTarget{pdf: pdf, id: l.Block.ID, from: s.start - l.Start, to: s.end - l.Start, url: s.url}
 	runs := document.SliceRuns(l.Block.Runs, w.from, w.to)
 	if len(runs) == 0 {
 		return webTarget{}
@@ -144,6 +173,9 @@ func (w webTarget) resolve(e *Editor) (document.Leaf, linkSpan, bool) {
 		return l, linkSpan{}, false
 	}
 	s := linkSpan{url: w.url, start: l.Start + w.from, end: l.Start + w.to}
+	if w.preview {
+		return l, s, isPDFEmbed(l.Block) && l.Block.URL == w.url
+	}
 	return l, s, w == webTargetAt(l, s)
 }
 
@@ -190,6 +222,10 @@ func (e *Editor) switchWebLink(w webTarget, v linkView, load LinkLoader) {
 	e.dismissWebHover()
 	e.cancelWebRequest()
 	l, _, ok := w.resolve(e)
+	if ok && w.pdf {
+		e.switchPDFView(w.id, w.url, v)
+		return
+	}
 	if !ok || e.ReadOnly || e.Composing() || !w.preservesMarks(v) || v == w.view() || v == viewCard && !canCard(l) {
 		return
 	}

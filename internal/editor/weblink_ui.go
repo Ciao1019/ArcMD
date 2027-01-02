@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"slices"
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/canvasinput"
@@ -108,7 +109,21 @@ func (e *Editor) watchWebLink() {
 	if h.target.id == "" {
 		return
 	}
-	if e.Revision() != h.rev || e.dragging || e.dragActive || e.linkOpen || e.printing || e.Composing() || e.Scroll.Y() != h.scroll || e.ctxMenuOpen || e.wikiHover.open || e.colorOpen || e.menuOpen || e.slashOpen || e.markPop.open || e.selMenuOpen() || e.windowInactive || e.ReadOnly && h.menu {
+	// Keep the picker attached while the editor reveals a newly inserted
+	// PDF. A manual scroll should still dismiss it.
+	offered := h.target.pdf && h.menu && !h.bar
+	scrolled := e.Scroll.Y() != h.scroll
+	if offered {
+		if e.scrollGlide.active && !e.scrollGlide.wheel && !e.scrollGlide.fling {
+			h.scroll = e.scrollGlide.to
+			scrolled = false
+		} else {
+			scrolled = abs32(e.Scroll.Y()-h.scroll) > 1
+		}
+	}
+	// A file dragged from a file manager lands while that window is still the
+	// active one, so the picker offered for it does not close with the window.
+	if e.Revision() != h.rev || e.dragging || e.dragActive || e.linkOpen || e.printing || e.Composing() || scrolled || e.ctxMenuOpen || e.wikiHover.open || e.colorOpen || e.menuOpen || e.slashOpen || e.markPop.open || e.selMenuOpen() || e.windowInactive && !offered || e.ReadOnly && h.menu {
 		*h = linkHover{}
 		return
 	}
@@ -168,7 +183,15 @@ func (e *Editor) webPanel(surface ui.Element) linkPanel {
 		return linkPanel{}
 	}
 	at := h.anchor
-	if !h.bar {
+	if h.target.preview {
+		r := e.rowAt(l.Start)
+		if r == nil || !r.pdfEmbed || r.leaf.Block.ID != h.target.id {
+			return linkPanel{}
+		}
+		at = r.pdfRect
+		at.X += max(0, at.W-188)
+		at.W, at.H = 0, 36
+	} else if !h.bar {
 		at, _, ok = e.BoundsForRange(ui.TextInputRange{Start: span.end, End: span.end})
 		if !ok {
 			return linkPanel{}
@@ -181,7 +204,7 @@ func (e *Editor) webPanel(surface ui.Element) linkPanel {
 	return linkPanel{
 		target: h.target, anchor: at, windowW: size.Width, windowH: size.Height,
 		left: max(8, b.X+6), textLeft: b.X + e.padding, right: min(size.Width-8, b.X+b.W-6),
-		bar: h.bar, menu: h.menu, index: h.index, readonly: e.ReadOnly, cardAllowed: canCard(l),
+		bar: h.bar, menu: h.menu, index: h.index, readonly: e.ReadOnly, cardAllowed: h.target.pdf || canCard(l),
 	}
 }
 
@@ -212,13 +235,16 @@ func (e *Editor) webLinkKey(ev canvasinput.Event) bool {
 				e.dismissWebHover()
 				return true
 			}
-			delta := linkView(1)
+			delta := 1
 			if ev.Key == ui.KeyUp {
 				delta = -1
 			}
-			for range 3 {
-				h.index = (h.index + 3 + delta) % 3
-				if h.target.preservesMarks(h.index) && (h.index != viewCard || canCard(l)) {
+			views := h.target.views()
+			index := slices.Index(views[:], h.index)
+			for range views {
+				index = (index + len(views) + delta) % len(views)
+				h.index = views[index]
+				if h.target.preservesMarks(h.index) && (h.index != viewCard || h.target.pdf || canCard(l)) {
 					break
 				}
 			}
@@ -242,8 +268,6 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 		return
 	}
 	c := ui.Current()
-	labels := [...]string{i18n.T("链接视图"), i18n.T("标题视图"), i18n.T("卡片视图")}
-	icons := [...]*ui.SVG{iconLink, iconType, iconLinkCard}
 	w := st.target
 	current := w.view()
 	clamp := func(x, width float32) float32 { return max(st.left, min(st.right-width, x)) }
@@ -252,14 +276,23 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 	themedOverlay(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).PassThrough(true).OnPressOutside(func() { e.dismissWebHover() }).Children(func() {
 			if st.bar {
-				controls := float32(196)
-				if st.readonly {
-					controls = 40
+				const pdfCopyWidth = 72
+				var width, addressWidth float32
+				if w.pdf {
+					width = pdfCopyWidth + 12 // Copy button and panel padding.
+					if !st.readonly {
+						width += 9 + 112 // Divider with gaps and view picker.
+					}
+				} else {
+					controls := float32(196)
+					if st.readonly {
+						controls = 40
+					}
+					// Shorten the address before pushing the actions into the document gutter.
+					left := max(st.left, min(st.textLeft, anchor.X))
+					addressWidth = min(206, max(0, st.right-left-controls-4))
+					width = controls + addressWidth + 4
 				}
-				// Shorten the address before pushing the actions into the document gutter.
-				left := max(st.left, min(st.textLeft, anchor.X))
-				addressWidth := min(float32(206), max(0, st.right-left-controls-4))
-				width := controls + addressWidth + 4
 				// Align to the link start, centering only within wider links and cards.
 				x, y := clamp(anchor.X+max(0, (anchor.W-width)/2), width), anchor.Y-44
 				if y < 8 {
@@ -281,8 +314,28 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 							}
 						})
 					}
-					markButton(e.page, "web-copy", iconCopy, i18n.T("复制链接地址"), false).Label(i18n.T("复制链接地址")).OnClick(func() {
-						if _, _, ok := w.resolve(e); ok {
+					action := func(key, label string) ui.Element {
+						return ui.ButtonBase().Key(key).Label(label).KeepFocus().Style(s.Height(26), s.Radius(e.page.CornerRadius(7)), s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
+					}
+					var copyButton ui.Element
+					if w.pdf {
+						copyLabel := i18n.T("复制")
+						copyButton = action("web-copy", copyLabel).Style(s.Width(pdfCopyWidth))
+						copyButton.Children(func() {
+							ui.Icon(iconCopy).Style(s.FontSize(15), s.TextColor(pal.icon))
+							ui.Text(copyLabel).Style(s.FontSize(13), s.TextColor(pal.text), s.NoWrap(true))
+						})
+					} else {
+						copyLabel := i18n.T("复制链接地址")
+						copyButton = markButton(e.page, "web-copy", iconCopy, copyLabel, false).Label(copyLabel)
+					}
+					copyButton.OnClick(func() {
+						if l, _, ok := w.resolve(e); ok {
+							if w.pdf {
+								e.copyPDF(l.Block, w.url)
+								c.Toast(i18n.T("已复制 PDF"))
+								return
+							}
 							c.WriteClipboard(w.url)
 							c.Toast(i18n.T("已复制链接地址"))
 						}
@@ -290,20 +343,27 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 					if st.readonly {
 						return
 					}
-					markButton(e.page, "web-edit", iconPencil, i18n.T("编辑链接"), false).Label(i18n.T("编辑链接")).OnClick(func() {
-						if _, span, ok := w.resolve(e); ok {
-							e.dismissWebHover()
-							e.cancelWebRequest()
-							e.clearBlocks()
-							e.openLinkSpan(span)
-							e.invalidate()
-						}
-					})
+					if !w.pdf {
+						editLabel := i18n.T("编辑链接")
+						markButton(e.page, "web-edit", iconPencil, editLabel, false).Label(editLabel).OnClick(func() {
+							if _, span, ok := w.resolve(e); ok {
+								e.dismissWebHover()
+								e.cancelWebRequest()
+								e.clearBlocks()
+								e.openLinkSpan(span)
+								e.invalidate()
+							}
+						})
+					}
 					ui.Box().Style(s.Width(1), s.Height(17), s.Background(pal.sep))
-					btn := ui.ButtonBase().Key("web-mode").Label(i18n.T("切换链接视图")).KeepFocus().Style(s.Grow(1), s.Height(26), s.Radius(e.page.CornerRadius(7)), s.Gap(6), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(pal.highlight)))
+					modeLabel := i18n.T("切换链接视图")
+					if w.pdf {
+						modeLabel = i18n.T("切换 PDF 视图")
+					}
+					btn := action("web-mode", modeLabel).Style(s.Grow(1))
 					btn.Children(func() {
-						ui.Icon(icons[current]).Style(s.FontSize(15), s.TextColor(pal.icon))
-						ui.Text(labels[current]).Style(s.FontSize(13), s.TextColor(pal.text), s.NoWrap(true))
+						ui.Icon(current.icon()).Style(s.FontSize(15), s.TextColor(pal.icon))
+						ui.Text(current.label()).Style(s.FontSize(13), s.TextColor(pal.text), s.NoWrap(true))
 						ui.Icon(iconChevron).Style(s.FontSize(13), s.TextColor(pal.muted))
 					})
 					btn.OnClick(func() {
@@ -330,8 +390,8 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 			})
 			panel.Children(func() {
 				ui.Text(i18n.T("显示为")).Style(s.FontSize(12), s.TextColor(pal.muted), s.Margin(2, 9, 4, 9))
-				for i, label := range labels {
-					v := linkView(i)
+				for i, v := range w.views() {
+					label := v.label()
 					disabled := !w.preservesMarks(v) || v == viewCard && !st.cardAllowed
 					ink := pal.text
 					if disabled {
@@ -351,7 +411,7 @@ func (e *Editor) drawWebPanel(st linkPanel) {
 						frame.hasHi = true
 					}
 					item.Children(func() {
-						ui.Icon(icons[i]).Style(s.FontSize(15), s.TextColor(ink))
+						ui.Icon(v.icon()).Style(s.FontSize(15), s.TextColor(ink))
 						ui.Text(label).Style(s.Grow(1), s.FontSize(13), s.TextColor(ink))
 						if v == current {
 							ui.Icon(iconCheck).Style(s.FontSize(14), s.TextColor(ink))

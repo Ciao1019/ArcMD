@@ -1026,9 +1026,9 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 					e.Wrap("==")
 					e.Focus()
 				})
-				quickBtn("link", i18n.T("添加链接"), i18n.T("添加链接"), iconLink, style.Link != "", true, func() {
-					e.EditLink()
-				})
+				if !e.inPDFAttachment(e.Selection().Range) {
+					quickBtn("link", i18n.T("添加链接"), i18n.T("添加链接"), iconLink, style.Link != "", true, e.EditLink)
+				}
 				quickBtn("clear", i18n.T("清除样式"), formatTip(i18n.T("清除样式"), "clear-format"), iconRemoveFormatting, false, false, func() {
 					e.ClearFormatting()
 				})
@@ -1066,6 +1066,18 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 				})
 				glassMenuSeparator(pal)
 				break
+			}
+		}
+
+		if !e.ReadOnly && len(blockIDs) <= 1 {
+			if target, _ := e.webAt(e.pointer.X, e.pointer.Y); target.pdf {
+				submenu(iconLinkCard, i18n.T("显示为"), func(m *ui.MenuParts) {
+					for _, v := range pdfViews {
+						item, _ := menuRowOpts(m.Item(), v.icon(), v.label(), bodyMenuRowOpts{checked: v == target.view()})
+						item.OnClick(func() { e.switchWebLink(target, v, nil) })
+					}
+				})
+				glassMenuSeparator(pal)
 			}
 		}
 

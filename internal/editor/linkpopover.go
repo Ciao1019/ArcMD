@@ -130,7 +130,7 @@ func (e *Editor) linkAtPoint(x, y float32, strictInterior bool) (linkSpan, bool)
 		if !e.pointInTextRange(x, y, s.start, s.end) {
 			continue
 		}
-		if strictInterior && s.end-s.start >= 2 && (at <= s.start || at >= s.end) && !webURL(s.url) {
+		if strictInterior && s.end-s.start >= 2 && (at <= s.start || at >= s.end) && !webURL(s.url) && !pdfLinkBlock(leaf.Block) {
 			continue
 		}
 		return s, true
@@ -139,10 +139,10 @@ func (e *Editor) linkAtPoint(x, y float32, strictInterior bool) (linkSpan, bool)
 }
 
 // linkTakesClick reports whether a plain click on the link at a point does
-// anything. A locked page follows only web links and linked images; its
-// other links need a Cmd-click.
+// anything. A locked page follows web links, standalone PDFs and linked
+// images. Other links need a Cmd-click.
 func (e *Editor) linkTakesClick(span linkSpan, x, y float32) bool {
-	return !e.ReadOnly || e.directLinks || webURL(span.url) || e.isLinkedInlineImagePoint(x, y)
+	return !e.ReadOnly || e.directLinks || webURL(span.url) || pdfLinkBlock(e.Engine.LeafAt(span.start).Block) || e.isLinkedInlineImagePoint(x, y)
 }
 
 // Attachments and linked images use the same hit area as a Cmd-click,
@@ -199,6 +199,9 @@ func (e *Editor) EditLink() {
 }
 
 func (e *Editor) beginLinkEdit(r ui.TextInputRange, address string) {
+	if e.inPDFAttachment(r) {
+		return
+	}
 	e.linkRange = r
 	if img, at, ok := e.singleInlineImageInRange(r); ok {
 		e.linkImage, e.linkImageAt = true, at
@@ -241,7 +244,7 @@ func (e *Editor) applyLink(remove bool) {
 	e.Engine.Edit(func() {
 		// Keep the presentation when editing a card. A new address invalidates
 		// the old site's description and its cached thumbnail association.
-		if leaf := e.Engine.LeafAt(r.Start); !remove && isWebCard(leaf.Block) && webURL(address) && r.Start == leaf.Start && r.End == leaf.End {
+		if leaf := e.Engine.LeafAt(r.Start); !remove && isWebCard(leaf.Block) && (webURL(address) || localPDFLink(address)) && r.Start == leaf.Start && r.End == leaf.End {
 			st := leaf.Block.Runs[0].Style
 			if st.Link != address {
 				st.Link = address

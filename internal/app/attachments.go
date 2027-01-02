@@ -292,6 +292,9 @@ func (a *App) placeImages(blocks []*model.Block, at int) {
 	if vault.IsPDF(last.URL) || vault.IsBook(last.URL) {
 		ed.FocusBlock(last.ID)
 		ed.Focus()
+		if len(blocks) == 1 && vault.IsPDF(last.URL) {
+			ed.OfferPDFViews(last.ID)
+		}
 		return
 	}
 	if len(blocks) > 1 {
@@ -439,4 +442,49 @@ func assetName(name string) string {
 		return "file"
 	}
 	return name
+}
+
+// A document fragment has no base directory. Only use the source remembered
+// for our own last copy, never a source path supplied by a clipboard client.
+type copiedPDF struct {
+	id, raw, spaceID, rel string
+}
+
+func (a *App) resolvePDFPaste(d *document, id, raw string) string {
+	src := a.copiedPDF
+	if src.id != id || src.raw != raw || d.isMDZ() || (src.spaceID == d.space.ID && src.rel == d.rel) {
+		return raw
+	}
+	sp := a.state.Get(src.spaceID)
+	file, frag, hasFrag := strings.Cut(raw, "#")
+	if sp == nil {
+		a.notify("找不到 PDF「%s」。", file)
+		return ""
+	}
+	full, err := resolveSpaceImage(sp, src.rel, file)
+	if err != nil || !regularLinkTarget(full) || !vault.IsPDF(full) {
+		a.notify("找不到 PDF「%s」。", file)
+		return ""
+	}
+	var dest string
+	if sp.ID == d.space.ID && !sp.IsExternal() {
+		if rel, err := filepath.Rel(sp.Root, full); err == nil && filepath.IsLocal(rel) {
+			dest = docRelativeURL(parentDir(d.rel), filepath.ToSlash(rel))
+		}
+	}
+	if dest == "" {
+		var data []byte
+		data, err = os.ReadFile(full)
+		if err == nil {
+			dest, err = a.storeAsset(d, path.Dir(d.rel), filepath.Base(full), data, full)
+		}
+		if err != nil {
+			a.notify("插入 %s 失败。%v", filepath.Base(full), err)
+			return ""
+		}
+	}
+	if hasFrag {
+		dest += "#" + frag
+	}
+	return dest
 }

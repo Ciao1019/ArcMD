@@ -81,6 +81,12 @@ func (e *Editor) copySelection(write func(string)) {
 	}
 	text := strings.ReplaceAll(e.slice(r.Start, r.End), "\u2028", "\n")
 	fragment := e.Engine.Fragment()
+	// A sliced link can look like a standalone PDF in the fragment. Only
+	// route a whole attachment through the block clipboard path.
+	if l := e.Engine.LeafAt(r.Start); r.Start == l.Start && r.End == l.End && pdfLinkBlock(l.Block) {
+		e.writeFragment(fragment, "", write)
+		return
+	}
 	fragment.ImportSource = ""
 	data, err := fragment.Encode()
 	if err != nil {
@@ -380,6 +386,9 @@ func trimNewline(s string) string { return strings.TrimSuffix(s, "\n") }
 // omitted so external apps (including rich editors) paste plain text while
 // ArcMD itself still restores formatting via fragmentFormat.
 func (e *Editor) writeClipboard(fragment *document.Document, data, text string) {
+	if b, raw := clipboardPDF(fragment); b != nil && e.mount != nil && e.mount.options.RememberPDFCopy != nil {
+		e.mount.options.RememberPDFCopy(b.ID, raw)
+	}
 	reps := []transfer.Representation{
 		transfer.Bytes(fragmentFormat, []byte(data)),
 		transfer.Bytes(transfer.Text, []byte(text)),
@@ -459,6 +468,15 @@ func (e *Editor) pasteSelection(read func() string) {
 			}
 			if escData, ok := readFormat(fragmentEscapesFormat); ok && len(escData) < 4<<20 {
 				applyFragmentEscapes(doc, escData)
+			}
+			if b, raw := clipboardPDF(doc); b != nil {
+				style := e.Engine.CurrentStyle()
+				if isPDFEmbed(b) && (kind == "cell" || style.Code || style.Kbd) {
+					e.Buffer.ReplaceText(nil, b.Text())
+				} else {
+					e.pastePDF(doc, raw)
+				}
+				return
 			}
 			e.UnmarkText()
 			e.Engine.Paste(doc)

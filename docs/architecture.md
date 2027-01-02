@@ -264,6 +264,30 @@ The search index stores local Markdown link destinations alongside the byte
 ranges of their visible labels. Backlinks resolve them relative to the
 source file, including unsaved edits. Images and external URLs are excluded.
 
+### PDF attachments
+
+Each occurrence of a local PDF can use one of three presentations. A text
+link uses `[Report](assets/report.pdf#page=2)`. A compact card uses the same
+destination in `<a href="assets/report.pdf#page=2" data-arcmd-link-view="card">Report</a>`.
+Only a preview (`![Report](assets/report.pdf#page=2)`) loads the embedded reader.
+
+`internal/editor/pdf_display.go` switches the block in one undoable edit.
+The picker is available on previews and PDF links that occupy an entire
+paragraph, so converting a link cannot replace surrounding prose. Links and
+cards keep their destination in `Style.Link` and bypass web metadata loading.
+Preview dimensions belong to the image block and are omitted in link form.
+
+PDF cards and view conversions use the destination filename as the label.
+The toolbar offers copy and view selection. Copy provides an ArcMD fragment
+and the filename as plain text. Cutting or copying the block itself keeps its
+title and view. A link or card pasted into text is an inline link there, like a
+web link; a preview goes in after the block at the caret. A single PDF opens the
+view picker when it is dropped, or pasted on a line of its own. The host
+remembers the source of the most recent PDF copy in memory, so pasting in
+another folder can rebase the reference and pasting across Spaces can use the
+destination's asset store. If the file cannot be found or stored, the paste keeps
+the address that was copied.
+
 ### Note section transclusion
 
 Standalone `![[note#heading]]` paragraphs reuse the atomic image-block model,

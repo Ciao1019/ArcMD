@@ -1149,8 +1149,12 @@ type Options struct {
 	OpenNoteSection   func(ref string)
 	RevealNoteSection func(ref string)
 	OpenPDF           func(url string, split bool)
-	AttachPDF         func()
-	AsyncPDF          bool
+	// Keep the source document of a copied attachment in the host. Only
+	// the fragment's ordinary relative URL travels on the pasteboard.
+	RememberPDFCopy func(id, raw string)
+	ResolvePDFPaste func(id, raw string) string
+	AttachPDF       func()
+	AsyncPDF        bool
 	// HTML / EPUB embed integration callbacks.
 	LoadBook            func(url string) (*bookdoc.Document, uint64, error)
 	OpenBook            func(url string, split bool)
@@ -2791,6 +2795,8 @@ func (e *Editor) layout(o Options) {
 	clear(e.childHandles)
 	clear(e.resizers)
 	clear(e.embedBoards)
+	// Only probe files still represented by a preview after this layout.
+	clear(e.embedPDFs)
 	e.rows = e.rows[:0]
 	e.decorations = e.decorations[:0]
 	e.handles = e.handles[:0]
@@ -3437,7 +3443,10 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		total := e.applyCodeCompact(&row, top, bottom, gap, h)
 		if webCard {
 			row.webCard = &webCardLayout{loading: loading}
-			if !loading {
+			if !loading && pdfLinkBlock(b) {
+				row.webCard.compact = true
+				row.webCard.pdf = true
+			} else if !loading {
 				st := b.Runs[0].Style
 				row.webCard.compact = st.Web.Display().Summary == "" && e.web.cache[st.Link].Bitmap == nil && b.Text() == linkHost(st.Link)
 				if o.CachedLinkIcon != nil {
