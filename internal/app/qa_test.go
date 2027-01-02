@@ -397,6 +397,15 @@ func TestQASettingsKeepTheKeyInTheStore(t *testing.T) {
 	// A preset fills the address.
 	tt.Click("常用服务")
 	tt.Frame()
+	if err := uitest.ChooseMenuItem(tt, "Atlas Cloud"); err != nil {
+		t.Fatalf("%v: %q", err, uitest.Menu(tt))
+	}
+	tt.Frame()
+	if a.prefs.AI.Provider != "atlascloud" || a.prefs.AI.BaseURL != "https://api.atlascloud.ai/v1" {
+		t.Fatalf("atlas preset %+v", a.prefs.AI)
+	}
+	tt.Click("常用服务")
+	tt.Frame()
 	if err := uitest.ChooseMenuItem(tt, "DeepSeek"); err != nil {
 		t.Fatalf("%v: %q", err, uitest.Menu(tt))
 	}

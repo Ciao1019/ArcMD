@@ -27,6 +27,7 @@ var Presets = []Preset{
 	{ID: "openai", Name: "OpenAI", BaseURL: "https://api.openai.com/v1"},
 	{ID: "deepseek", Name: "DeepSeek", BaseURL: "https://api.deepseek.com", Example: "deepseek-v4-pro"},
 	{ID: "openrouter", Name: "OpenRouter", BaseURL: "https://openrouter.ai/api/v1"},
+	{ID: "atlascloud", Name: "Atlas Cloud", BaseURL: "https://api.atlascloud.ai/v1", Example: "deepseek-ai/deepseek-v4.1-flash"},
 	{ID: "ollama", Name: "Ollama", BaseURL: "http://localhost:11434/v1", Local: true},
 	{ID: "anthropic", Name: "Anthropic", BaseURL: "https://api.anthropic.com/v1", Example: "claude-opus-5-5"},
 	{ID: Custom, Name: "自定义"},

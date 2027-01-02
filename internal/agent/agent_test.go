@@ -363,6 +363,12 @@ func TestSettingsCheck(t *testing.T) {
 	if PresetOf("nope").ID != Custom || PresetOf("deepseek").BaseURL == "" {
 		t.Fatal("presets")
 	}
+	if p := PresetOf("atlascloud"); p.Name != "Atlas Cloud" || p.BaseURL != "https://api.atlascloud.ai/v1" || p.Local {
+		t.Fatalf("atlascloud preset %+v", p)
+	}
+	if _, ok := (Settings{BaseURL: PresetOf("atlascloud").BaseURL}).Provider().(*ChatCompletions); !ok {
+		t.Fatal("atlascloud uses Chat Completions")
+	}
 }
 
 func TestModels(t *testing.T) {
