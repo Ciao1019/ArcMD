@@ -355,8 +355,9 @@ func (v *PDFViewer) placeAt(scrollY float32) pdfPlace {
 // availH high, or as near to it as the document ends.
 func (v *PDFViewer) offsetOf(page int, frac, availH float32) float32 {
 	r := v.slots[page].rect
-	// MaxY still describes the old canvas until the next layout.
-	return min(max(0, r.Y-v.slotPad)+frac*r.H, max(0, v.totalContent-availH))
+	// MaxY still describes the old canvas until the next layout. The view scrolls
+	// on by its gutter below the pages.
+	return min(max(0, r.Y-v.slotPad)+frac*r.H, max(0, v.totalContent-availH)+uiscroll.Gutter)
 }
 
 // RestorePosition restores the 0-based page and within-page fraction immediately once layout is ready.
@@ -483,6 +484,14 @@ func (v *PDFViewer) RotateCW() {
 		return
 	}
 	v.ExtraRotate = (v.ExtraRotate + 90) % 360
+	// Pages that became text another way round may have a picture this way round.
+	v.mu.Lock()
+	for page := range v.textPages {
+		if v.nearestBitmap(pdfBitmapKey{page: page, rotate: v.ExtraRotate}).bmp != nil {
+			delete(v.textPages, page)
+		}
+	}
+	v.mu.Unlock()
 	v.pendingJumpPage = v.CurrentPage
 	v.pendingInstant = true
 	v.changed()
@@ -595,7 +604,7 @@ func (v *PDFViewer) cachePreview(k pdfBitmapKey, preview pdfdoc.PagePreview, now
 		text.failed[k] = true
 		return nil
 	}
-	if v.textPages[k.page] != nil {
+	if v.textPages[k.page] != nil && k.rotate == v.ExtraRotate {
 		delete(v.textPages, k.page)
 		v.reflowed = true
 	}
@@ -1136,14 +1145,16 @@ func PDFView(v *PDFViewer, opts PDFOptions) ui.Element {
 						_ = v.Scroll.MaxY()
 					}
 					ui.Untrack(func() int {
-						// The pages change their heights with the width of the view, and a text
+						// The pages change their heights with the size of the view, and a text
 						// page also once its text is laid out. Keep showing the same place.
-						resized := v.lastViewW > 0 && math.Abs(float64(availW-v.lastViewW)) > 1.5
-						keepPlace := (resized || v.reflowed) && v.pendingJumpPage < 0 && len(v.slots) > 0
+						widthChanged := v.lastViewW > 0 && availW != v.lastViewW
+						keepPlace := (widthChanged || availH != v.lastViewH || v.reflowed) && v.pendingJumpPage < 0 && len(v.slots) > 0
 						if y := v.Scroll.TargetY(); keepPlace && math.Abs(float64(y-v.place.y)) >= 1 {
 							v.place = v.placeAt(y) // The reader scrolled since.
 						}
-						if resized {
+						// The height also changes while scrolling, with the notice above text
+						// pages. The page number must keep up then.
+						if widthChanged {
 							v.suppressSyncTil = c.Now().Add(150 * time.Millisecond)
 						}
 						v.reflowed = false

@@ -293,6 +293,96 @@ func TestPDFTextPreviewKeepsPlace(t *testing.T) {
 	}
 }
 
+// Pages fitted into the view change their height with it, as when the notice above
+// a text page comes and goes.
+func TestPDFTextPreviewKeepsPlaceInFitPage(t *testing.T) {
+	var buf bytes.Buffer
+	w := pdf.NewWriter(&buf, "Short pages")
+	for i := range 40 {
+		page := w.NewVectorPage(pdf.A4Width, pdf.A4Height)
+		page.DrawText(fmt.Sprintf("Page %d", i+1), 40, 60, 0, 10.5, pdf.TextStyle{Family: pdf.FontSans}, [4]uint8{0, 0, 0, 255})
+		if err := w.FinishVectorPage(page); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err := pdfdoc.OpenBytesPureGo(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	v := NewPDFViewer(d, nil)
+	v.SetFitMode(PDFFitPage)
+	tt := ui.NewTester(func() { PDFView(v, PDFOptions{Theme: ui.Current().Theme()}) }, 900, 800)
+	settle := func() {
+		for range 20 {
+			tt.Advance(50 * time.Millisecond)
+			tt.Frame()
+		}
+	}
+	height := float32(800)
+	drag := func(by float32) { // the lower edge of the window, slowly
+		for range 100 {
+			height += by
+			tt.Resize(900, height)
+			tt.Frame()
+		}
+	}
+	for _, step := range []struct {
+		name string
+		run  func()
+		page int
+		frac float32
+	}{
+		{"jump", func() { v.GoToPage(30, false) }, 30, 0},
+		{"last page", func() { v.GoToPage(39, false) }, 39, 0},
+		{"restored position", func() { v.RestorePosition(20, .4) }, 20, .4},
+		{"taller window", func() { drag(1) }, 20, .4},
+		{"lower window", func() { drag(-1) }, 20, .4},
+	} {
+		step.run()
+		settle()
+		r := v.slots[step.page].rect
+		want := min(r.Y-v.slotPad+step.frac*r.H, v.Scroll.MaxY())
+		if got := v.Scroll.Y(); v.CurrentPage != step.page || math.Abs(float64(got-want)) > 1 {
+			page, frac := v.Position()
+			t.Errorf("%s: the top is at %v%% of page %d, and the toolbar says %d, want %v%% of page %d", step.name, int(frac*100), page+1, v.CurrentPage+1, int(step.frac*100), step.page+1)
+		}
+	}
+
+	v.Scroll.SetY(v.Scroll.MaxY())
+	settle()
+	drag(1)
+	if left := v.Scroll.MaxY() - v.Scroll.Y(); left > 1 {
+		t.Errorf("a taller window left the end of the document by %v", left)
+	}
+
+	// Between pages with a picture, the notice comes and goes as one scrolls.
+	for page := 14; page < 24; page += 2 {
+		v.cachePreview(pdfBitmapKey{page: page, widthPx: 512}, pdfdoc.PagePreview{Image: image.NewRGBA(image.Rect(0, 0, 512, 724))}, time.Time{})
+	}
+	for _, by := range []float32{50, 250} {
+		v.GoToPage(14, true)
+		settle()
+		for range 25 {
+			for range 6 {
+				tt.Scroll(ui.Point{X: 450, Y: 400}, 0, by)
+				tt.Frame()
+			}
+			settle()
+			page := v.CurrentPage
+			if tt.Frame(); v.CurrentPage != page {
+				t.Fatalf("the view goes back and forth between pages %d and %d", page+1, v.CurrentPage+1)
+			}
+			if want := v.pageAtScroll(v.Scroll.Y(), v.lastViewH); page != want {
+				t.Fatalf("scrolling by %v: the toolbar says %d at page %d", by, page+1, want+1)
+			}
+		}
+	}
+}
+
 // A render that fails once, as one size of a page can, must not leave the page
 // as plain text for good.
 func TestPDFTextPreviewRetries(t *testing.T) {
@@ -344,6 +434,23 @@ func TestPDFTextPreviewRetries(t *testing.T) {
 	v.cachePreview(key(768, 0), failed, time.Time{})
 	if v.textPages[0] != nil {
 		t.Fatal("the page became text though it was rendered")
+	}
+
+	// A picture that comes late, for the way round the page was shown before,
+	// leaves the text of the way it is shown now, and is there to turn back to.
+	v = NewPDFViewer(d, nil)
+	v.RotateCW()
+	v.cachePreview(key(768, 90), failed, time.Time{})
+	v.cachePreview(key(768, 0), picture(768, 1086), time.Time{})
+	if v.textPages[0] == nil {
+		t.Error("a picture of the page another way round took its text away")
+	}
+	v.cachePreview(key(768, 90), failed, time.Time{})
+	for range 3 {
+		v.RotateCW()
+	}
+	if v.textPages[0] != nil {
+		t.Error("the page stayed text though it was rendered this way round")
 	}
 }
 

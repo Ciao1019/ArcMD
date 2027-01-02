@@ -409,8 +409,8 @@ and save conflicts block navigation.
 
 Embedded and standalone readers use `pdfdoc.Document.PreviewPage` to render each
 page with the system PDF engine. If the engine is missing or a page fails to
-render, a scan still shows the picture that fills the page. For any other page
-the reader wraps the extracted text in the document theme. A compact
+render, a JPEG scan still shows the picture that fills the page. For any other
+page the reader wraps the extracted text in the document theme. A compact
 embed shows an excerpt. Open the reader to scroll through the rest of the page.
 Pages without extractable text show a file card. Both fallback views offer to
 open local PDFs in the default application and leave the source file unchanged.
