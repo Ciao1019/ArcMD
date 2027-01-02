@@ -70,6 +70,7 @@ type pdfRenderResult struct {
 type pdfTextPage struct {
 	body                string
 	width, zoom, height float32
+	failed              map[pdfBitmapKey]bool // the renders that failed, not to be tried again
 }
 
 // pdfPlace is a place in the document, and the scroll offset that shows it at
@@ -572,17 +573,33 @@ func (v *PDFViewer) releaseUploadedPixels() {
 	}
 }
 
+// cachePreview keeps what was rendered for k. A render that failed shows the
+// picture of another size, and the page as text only without any.
 func (v *PDFViewer) cachePreview(k pdfBitmapKey, preview pdfdoc.PagePreview, now time.Time) *ui.Bitmap {
-	if preview.Image == nil {
-		v.textPages[k.page] = &pdfTextPage{body: preview.Text}
-		if k.page == v.CurrentPage {
-			v.CropMode, v.cropDragging = false, false
+	ent := v.nearestBitmap(k)
+	if preview.Image != nil {
+		ent = pdfRenderedBitmap{bmp: ui.NewBitmap(preview.Image), loadedAt: now}
+	}
+	if ent.bmp == nil {
+		if k.rotate != v.ExtraRotate {
+			return nil // Late: the page is shown another way round by now.
 		}
+		text := v.textPages[k.page]
+		if text == nil {
+			text = &pdfTextPage{body: preview.Text, failed: make(map[pdfBitmapKey]bool)}
+			v.textPages[k.page] = text
+			if k.page == v.CurrentPage {
+				v.CropMode, v.cropDragging = false, false
+			}
+		}
+		text.failed[k] = true
 		return nil
 	}
-	delete(v.textPages, k.page)
-	bmp := ui.NewBitmap(preview.Image)
-	v.pages[k] = pdfRenderedBitmap{bmp: bmp, loadedAt: now}
+	if v.textPages[k.page] != nil {
+		delete(v.textPages, k.page)
+		v.reflowed = true
+	}
+	v.pages[k] = ent
 	if idx := slices.Index(v.pageLRU, k); idx >= 0 {
 		v.pageLRU = slices.Delete(v.pageLRU, idx, idx+1)
 	}
@@ -592,7 +609,26 @@ func (v *PDFViewer) cachePreview(k pdfBitmapKey, preview pdfdoc.PagePreview, now
 		v.pageLRU = v.pageLRU[1:]
 		delete(v.pages, old)
 	}
-	return bmp
+	return ent.bmp
+}
+
+// nearestBitmap returns the picture of k's page and rotation closest to its size.
+func (v *PDFViewer) nearestBitmap(k pdfBitmapKey) pdfRenderedBitmap {
+	var nearest pdfRenderedBitmap
+	bestDiff := int(1e9)
+	for o, ent := range v.pages {
+		if o.page == k.page && o.rotate == k.rotate && ent.bmp != nil {
+			diff := o.widthPx - k.widthPx
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff < bestDiff {
+				bestDiff = diff
+				nearest = ent
+			}
+		}
+	}
+	return nearest
 }
 
 // Cache nil to avoid retrying failed thumbnails on every redraw.
@@ -621,12 +657,13 @@ func (v *PDFViewer) pageBitmap(page, targetPx int, now time.Time, invalidate fun
 	if v == nil || v.Doc == nil || v.closed.Load() {
 		return nil
 	}
-	if v.textPages[page] != nil {
-		return nil
-	}
 	rot := ((v.ExtraRotate % 360) + 360) % 360
 	bucket := quantizePDFWidth(targetPx)
 	key := pdfBitmapKey{page: page, widthPx: bucket, rotate: rot}
+	text := v.textPages[page]
+	if text != nil && text.failed[key] {
+		return nil
+	}
 
 	v.mu.Lock()
 	if ent, ok := v.pages[key]; ok && ent.bmp != nil {
@@ -639,20 +676,7 @@ func (v *PDFViewer) pageBitmap(page, targetPx int, now time.Time, invalidate fun
 	}
 
 	// Pick any existing resolution of this page & rotation so zooming never flashes blank.
-	var fallback *ui.Bitmap
-	bestDiff := int(1e9)
-	for k, ent := range v.pages {
-		if k.page == page && k.rotate == rot && ent.bmp != nil {
-			diff := k.widthPx - bucket
-			if diff < 0 {
-				diff = -diff
-			}
-			if diff < bestDiff {
-				bestDiff = diff
-				fallback = ent.bmp
-			}
-		}
-	}
+	fallback := v.nearestBitmap(key).bmp
 	if fallback == nil {
 		if th, ok := v.thumbs[pdfBitmapKey{page: page, widthPx: pdfThumbW, rotate: rot}]; ok {
 			fallback = th
@@ -668,7 +692,7 @@ func (v *PDFViewer) pageBitmap(page, targetPx int, now time.Time, invalidate fun
 		v.mu.Lock()
 		bmp := v.cachePreview(key, preview, now)
 		v.mu.Unlock()
-		if bmp == nil && v.revision != nil {
+		if v.textPages[page] != text && v.revision != nil {
 			ui.Current().Post(v.changed)
 		}
 		return bmp

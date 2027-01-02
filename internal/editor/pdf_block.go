@@ -346,7 +346,8 @@ func (e *Editor) paintPDFRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 	}
 
 	if v != nil {
-		if v.drainRenderResults(p.Now()) && v.textPages[pageIdx] != nil {
+		text := v.textPages[pageIdx]
+		if v.drainRenderResults(p.Now()) && v.textPages[pageIdx] != text {
 			ui.Current().Post(v.changed)
 		}
 		var invalidate func()

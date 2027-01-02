@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"math"
 	"os"
 	"path/filepath"
@@ -289,6 +290,60 @@ func TestPDFTextPreviewKeepsPlace(t *testing.T) {
 	settle()
 	if gotPage, got := v.Position(); page == 9 || gotPage != page || math.Abs(float64(got-frac)) > .05 {
 		t.Fatalf("the jump went on from %v of page %d to %v of page %d", frac, page+1, got, gotPage+1)
+	}
+}
+
+// A render that fails once, as one size of a page can, must not leave the page
+// as plain text for good.
+func TestPDFTextPreviewRetries(t *testing.T) {
+	_, d := buildTestPDF(t)
+	defer d.Close()
+	picture := func(w, h int) pdfdoc.PagePreview {
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{200, 30, 30, 255}), image.Point{}, draw.Src)
+		return pdfdoc.PagePreview{Image: img}
+	}
+	failed := pdfdoc.PagePreview{Text: "Text of the page"}
+	key := func(widthPx, rotate int) pdfBitmapKey { return pdfBitmapKey{page: 0, widthPx: widthPx, rotate: rotate} }
+
+	// A size that fails shows the picture of another size, and is not tried
+	// again on every frame.
+	v := NewPDFViewer(d, nil)
+	small := v.cachePreview(key(512, 0), picture(512, 724), time.Time{})
+	v.cachePreview(key(1920, 0), picture(1920, 2715), time.Time{})
+	if got := v.cachePreview(key(768, 0), failed, time.Time{}); got != small || v.textPages[0] != nil {
+		t.Fatalf("the failed size shows %v, and text %v, want the picture of the nearest size", got, v.textPages[0] != nil)
+	}
+	if v.pageBitmap(0, 768, time.Time{}, func() { t.Error("the failed size was rendered again") }) != small || len(v.inflight) != 0 {
+		t.Fatal("the failed size does not keep the picture of the nearest size")
+	}
+
+	// With no picture of it the page is text, until a size can be rendered.
+	v = NewPDFViewer(d, nil)
+	v.cachePreview(key(768, 0), failed, time.Time{})
+	text := v.textPages[0]
+	v.cachePreview(key(1024, 0), failed, time.Time{})
+	if text == nil || v.textPages[0] != text {
+		t.Fatal("a second size that failed replaced the text")
+	}
+	for _, width := range []int{768, 1024} {
+		if v.pageBitmap(0, width, time.Time{}, func() {}) != nil || len(v.inflight) != 0 {
+			t.Fatalf("width %d was rendered again", width)
+		}
+	}
+	v.cachePreview(key(1280, 0), picture(1280, 1810), time.Time{})
+	if v.textPages[0] != nil {
+		t.Fatal("the page stayed text though it was rendered")
+	}
+
+	// What fails late, for a way round the page is no longer shown, is nothing
+	// to show.
+	v = NewPDFViewer(d, nil)
+	v.RotateCW()
+	v.cachePreview(key(768, 90), picture(768, 543), time.Time{})
+	v.cachePreview(key(768, 0), failed, time.Time{})
+	if v.textPages[0] != nil {
+		t.Fatal("the page became text though it was rendered")
 	}
 }
 
