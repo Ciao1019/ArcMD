@@ -1,5 +1,37 @@
 # Editor performance harness
 
+## Compare two versions of ArcMD
+
+```sh
+go run ./tools/perf compare --base origin/main
+```
+
+This runs `BenchmarkWork` (`internal/app/work_bench_test.go`) in the base version
+and in this checkout, uncommitted changes included, and prints a table. It fails
+when a scenario is slower: when one of its counts grew by more than 10%. The
+counts are allocations and what `ui.Stats` counts, such as the elements made and
+the texts shaped. They hardly change from run to run. Times do, so they never
+decide; code that only computes for longer is therefore not noticed. How often
+bindings run is left out, because running more of them instead of making elements
+anew is how a view gets faster.
+
+The base version is built in a temporary worktree with the scenarios of this
+checkout, or with its own if those do not build there.
+
+CI runs the same command for pull requests and `main`
+(`.github/workflows/performance.yml`). To find the commit that made `main` slower
+than a release:
+
+```sh
+git bisect start HEAD v1.0.4
+git bisect run go run ./tools/perf compare --base v1.0.4
+```
+
+Only what a scenario does is compared. When you fix a slowdown that none of them
+shows, add one that does.
+
+## Compare the editor with Quiet.md
+
 This opt-in harness compares ArcMD's CPU scene construction with the operations
 in Quiet.md's README benchmark. It does not change the shipping editor, go.mod,
 or the installed MyGo module. All documents are synthetic and all application

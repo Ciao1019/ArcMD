@@ -114,6 +114,15 @@ Pull requests skip the two macOS packages, because macOS runners are scarce and
 the test job needs one. To build them for a branch before merging, use **Run
 workflow** on that branch.
 
+[Performance (report only)](../.github/workflows/performance.yml) compares how
+much work ArcMD does in a few everyday scenarios on macOS and Windows: a pull
+request with the branch it goes into, and each push to `main` with the last
+release. A slower pull request shows a failed check; a slower `main` opens an
+issue. No merge or release waits for it, and a comparison that got no macOS
+runner shows as cancelled. The
+[performance tools](../tools/perf/README.md#compare-two-versions-of-arcmd) run the
+same comparison locally.
+
 **Windows 32-bit is currently blocked by the MyGo version pinned in `go.mod`.** Its Windows backend
 only implements `amd64` and `arm64`. A `windows/386` build selects an
 unsupported backend and fails at startup, even though Go can compile it.

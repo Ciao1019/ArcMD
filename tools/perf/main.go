@@ -1,4 +1,5 @@
-// Command perf converts fixtures, prepares timing overlays, runs benchmarks and summarizes them.
+// Command perf compares how much work two versions of ArcMD do. It also converts
+// fixtures, prepares timing overlays, runs benchmarks and summarizes them.
 package main
 
 import (
@@ -8,11 +9,13 @@ import (
 
 func run(args []string) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		fmt.Println("Usage: go run ./tools/perf <convert|overlay|run|summarize> [arguments]")
-		fmt.Println("  convert <source.xml> <output-directory>\n  overlay <output-directory>\n  run --quiet-repo <path> --library <path> --out <new-directory>\n  summarize --out <report.json> <run-directory>...")
+		fmt.Println("Usage: go run ./tools/perf <compare|convert|overlay|run|summarize> [arguments]")
+		fmt.Println("  compare --base <branch, tag or commit>\n  convert <source.xml> <output-directory>\n  overlay <output-directory>\n  run --quiet-repo <path> --library <path> --out <new-directory>\n  summarize --out <report.json> <run-directory>...")
 		return nil
 	}
 	switch args[0] {
+	case "compare":
+		return compareCommand(args[1:])
 	case "convert":
 		if len(args) != 3 {
 			return fmt.Errorf("convert requires source XML and destination directory")

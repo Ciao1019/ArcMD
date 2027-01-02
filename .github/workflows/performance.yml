@@ -1,0 +1,129 @@
+name: Performance (report only)
+
+# Compares how much work ArcMD does in a few everyday scenarios: a pull request
+# with the branch it goes into, and main with the last release. This is a
+# workflow of its own so that neither merging nor releasing waits for it.
+on:
+  push:
+    branches: [main]
+    paths: ['**.go', go.mod, go.sum, .github/workflows/performance.yml]
+  pull_request:
+    paths: ['**.go', go.mod, go.sum, .github/workflows/performance.yml]
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: '0'
+  GOFLAGS: -mod=readonly
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  compare:
+    name: Compare ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos
+            runner: macos-15
+          - target: windows
+            runner: windows-2022
+    # The tests need the few macOS runners more. One comparison runs there and
+    # the newest one waits; those it replaces are shown as cancelled.
+    concurrency:
+      group: performance-${{ matrix.target }}-${{ matrix.target == 'windows' && github.ref || 'all' }}
+      cancel-in-progress: ${{ matrix.target == 'windows' && github.event_name == 'pull_request' }}
+    outputs:
+      base: ${{ steps.base.outputs.name }}
+      macos: ${{ matrix.target == 'macos' && steps.compare.outputs.slower || '' }}
+      windows: ${{ matrix.target == 'windows' && steps.compare.outputs.slower || '' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          # A pull request needs the commit it is merged into. The last release
+          # can be anywhere: its tag need not be on main.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+      - name: Choose the version to compare with
+        id: base
+        run: |
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            name=$GITHUB_BASE_REF
+            git branch "$name" HEAD^1
+          else
+            name=$(git for-each-ref --count=1 --sort=-version:refname --exclude='refs/tags/*-*' --format='%(refname:short)' 'refs/tags/v*')
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          # With a key of its own, this cache never takes the place of the one
+          # that the tests fill.
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/performance.yml
+      # A slower pull request fails. A slower main opens an issue instead: its
+      # failure would only reach whoever merged last.
+      - name: Compare
+        id: compare
+        env:
+          BASE: ${{ steps.base.outputs.name }}
+        run: go run ./tools/perf compare --base "$BASE" --report-only=${{ github.event_name == 'push' }}
+
+  # Only this job may write, and it runs no code of the repository.
+  issue:
+    name: Open an issue about main
+    needs: compare
+    # One platform is enough: macOS may not have had a runner.
+    if: always() && github.event_name == 'push' && (needs.compare.outputs.macos || needs.compare.outputs.windows)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue or update the open one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE: ${{ needs.compare.outputs.base }}
+          MACOS: ${{ needs.compare.outputs.macos }}
+          WINDOWS: ${{ needs.compare.outputs.windows }}
+        run: |
+          title="[Performance]: main is slower than $RELEASE / main 比 $RELEASE 慢"
+          cat > body.md <<EOF
+          After each push to main, CI compares how much work ArcMD does in a few everyday scenarios with the last release. Those marked ❌ now do over 10% more. This finds the commit that did it:
+
+          \`\`\`sh
+          git bisect start HEAD $RELEASE && git bisect run go run ./tools/perf compare --base $RELEASE
+          \`\`\`
+
+          While main stays slower, each push updates this issue. Close it once the slowdown is fixed or accepted: the same scenarios do not open another one before the next release.
+
+          每次推送到 main 之后，CI 会把几个日常操作的工作量和上一个发布版本比较，标 ❌ 的场景现在多做了 10% 以上。上面的命令可以找出是哪个提交引起的。只要 main 还慢，每次推送都会更新这个 issue。修好了，或者认为多出来的工作值得，就关闭它：下一个版本发布以前，同样的场景不会再开新的 issue。
+
+          $GITHUB_SHA · [CI run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
+
+          $WINDOWS
+
+          $MACOS
+          EOF
+          issues=$(gh api "repos/$GH_REPO/issues?creator=github-actions%5Bbot%5D&state=all&per_page=100" |
+            jq --arg title "$title" 'map(select(.title == $title))')
+          open=$(jq 'map(select(.state == "open"))[0].number // empty' <<< "$issues")
+          # What no closed issue about this release has.
+          new=$(jq --raw-output --rawfile body body.md '
+            def slower: [scan("\\| ❌ ([^|]+) \\|")[]];
+            ($body | slower) - map(.body | slower[]) | unique | join(", ")' <<< "$issues")
+          if [[ -n $open ]]; then
+            gh issue edit "$open" --body-file body.md
+          elif [[ -n $new ]]; then
+            gh issue create --title "$title" --body-file body.md
+          else
+            echo "These scenarios are in an issue that is closed."
+          fi
