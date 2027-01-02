@@ -111,8 +111,9 @@ func (e *Editor) watchWebLink() {
 	}
 	// Keep the picker attached while the editor reveals a newly inserted
 	// PDF. A manual scroll should still dismiss it.
+	offered := h.target.pdf && h.menu && !h.bar
 	scrolled := e.Scroll.Y() != h.scroll
-	if h.target.preview {
+	if offered {
 		if e.scrollGlide.active && !e.scrollGlide.wheel && !e.scrollGlide.fling {
 			h.scroll = e.scrollGlide.to
 			scrolled = false
@@ -120,7 +121,9 @@ func (e *Editor) watchWebLink() {
 			scrolled = abs32(e.Scroll.Y()-h.scroll) > 1
 		}
 	}
-	if e.Revision() != h.rev || e.dragging || e.dragActive || e.linkOpen || e.printing || e.Composing() || scrolled || e.ctxMenuOpen || e.wikiHover.open || e.colorOpen || e.menuOpen || e.slashOpen || e.markPop.open || e.selMenuOpen() || e.windowInactive || e.ReadOnly && h.menu {
+	// A file dragged from a file manager lands while that window is still the
+	// active one, so the picker offered for it does not close with the window.
+	if e.Revision() != h.rev || e.dragging || e.dragActive || e.linkOpen || e.printing || e.Composing() || scrolled || e.ctxMenuOpen || e.wikiHover.open || e.colorOpen || e.menuOpen || e.slashOpen || e.markPop.open || e.selMenuOpen() || e.windowInactive && !offered || e.ReadOnly && h.menu {
 		*h = linkHover{}
 		return
 	}
@@ -248,7 +251,7 @@ func (e *Editor) webLinkKey(ev canvasinput.Event) bool {
 			e.invalidate()
 			return true
 		case ui.KeyEnter:
-			if !h.bar && !h.target.pdf && h.index == h.target.view() {
+			if !h.bar && !h.target.preview && h.index == h.target.view() {
 				e.dismissWebHover()
 				return false
 			}

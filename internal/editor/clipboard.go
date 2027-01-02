@@ -466,17 +466,17 @@ func (e *Editor) pasteSelection(read func() string) {
 				e.Buffer.ReplaceText(nil, plain)
 				return
 			}
-			if b, raw := clipboardPDF(doc); b != nil {
-				style := e.Engine.CurrentStyle()
-				if kind == "cell" || style.Code || style.Kbd {
-					e.Buffer.ReplaceText(nil, b.Text())
-				} else {
-					e.pastePDF(b, raw)
-				}
-				return
-			}
 			if escData, ok := readFormat(fragmentEscapesFormat); ok && len(escData) < 4<<20 {
 				applyFragmentEscapes(doc, escData)
+			}
+			if b, raw := clipboardPDF(doc); b != nil {
+				style := e.Engine.CurrentStyle()
+				if isPDFEmbed(b) && (kind == "cell" || style.Code || style.Kbd) {
+					e.Buffer.ReplaceText(nil, b.Text())
+				} else {
+					e.pastePDF(doc, raw)
+				}
+				return
 			}
 			e.UnmarkText()
 			e.Engine.Paste(doc)

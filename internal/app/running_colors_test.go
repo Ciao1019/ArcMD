@@ -247,7 +247,7 @@ var colorScenes = []colorScene{
 		}
 	}, last: func(tt *ui.Tester) { tt.Type("new.png"); tt.Frame() }},
 	{name: "PDF preview toolbar", open: func(t *testing.T, a *App, tt *ui.Tester) {
-		if err := vault.Write(root(a), "Guide.pdf", string(buildRichSamplePDF(t))); err != nil {
+		if err := vault.Write(root(a), "Guide.pdf", string(buildBlankPDF(t, 3))); err != nil {
 			t.Fatal(err)
 		}
 		writePage(t, a, "Attachments.md", "# Attachments\n\n![Guide](Guide.pdf#page=2)\n")

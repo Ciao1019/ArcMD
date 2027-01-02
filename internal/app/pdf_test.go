@@ -113,6 +113,25 @@ func buildRichSamplePDF(t testing.TB) []byte {
 	return buf.Bytes()
 }
 
+// buildBlankPDF has nothing on its pages, for pictures that are compared
+// pixel by pixel. The system's renderer draws the same text a few pixels
+// differently from one time to the next.
+func buildBlankPDF(t testing.TB, pages int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := pdf.NewWriter(&buf, "Blank")
+	w.ReservePages(pages)
+	for range pages {
+		if err := w.FinishVectorPage(w.NewVectorPage(720, 405)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
 func TestStandalonePDFOpenSearchAndQA(t *testing.T) {
 	a, tt := newTestApp(t)
 	pdfBytes := buildRichSamplePDF(t)
@@ -543,6 +562,31 @@ func TestPDFAttachmentDropAndPasteAcrossFolders(t *testing.T) {
 	}
 }
 
+// A file manager is still the active window when a file dragged out of it is
+// dropped on the page.
+func TestPDFDropWhileAnotherWindowIsActive(t *testing.T) {
+	a, tt := dropApp(t)
+	file := filepath.Join(t.TempDir(), "Quarterly.pdf")
+	if err := os.WriteFile(file, buildRichSamplePDF(t), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tt.SetWindowActive(false)
+	dropAt(t, a, tt, "beta", file)
+	settle(tt)
+	if !tt.HasText("卡片视图") {
+		t.Fatal("no view picker after the drop", tt.Texts())
+	}
+	tt.SetWindowActive(true)
+	settle(tt)
+	if err := tt.Click("卡片视图"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	settle(tt)
+	if card := a.doc.ed.Doc.Blocks[2]; !card.Runs[0].Style.Web.Display().Card {
+		t.Fatal(a.doc.text())
+	}
+}
+
 func TestPDFAttachmentPasteAcrossSpaces(t *testing.T) {
 	a, _ := newTestApp(t)
 	from := a.state.ActiveSpace()
@@ -600,6 +644,13 @@ func TestPDFTextSelectionPasteAcrossFolders(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyV)
 	settle(tt)
+	if tt.HasText("文本视图") {
+		t.Fatal("a link amid text offered its views", a.doc.text())
+	}
+	// On a line of its own it offers them, and brings its background along.
+	tt.Key(0, ui.KeyEnter)
+	tt.Key(ui.Cmd, ui.KeyV)
+	settle(tt)
 	if err := tt.Click("文本视图"); err != nil {
 		t.Fatal(err, a.doc.text())
 	}
@@ -607,7 +658,58 @@ func TestPDFTextSelectionPasteAcrossFolders(t *testing.T) {
 	if err := a.doc.save(); err != nil {
 		t.Fatal(err)
 	}
-	inFile(t, a, "Journal/Review.md", "[Q.pdf](../assets/Q.pdf#page=2)")
+	inFile(t, a, "Journal/Review.md", "Notes[Q.pdf](../assets/Q.pdf#page=2)", `data-bg="green"><a href="../assets/Q.pdf#page=2">Q.pdf</a>`)
+}
+
+// Cutting leaves the clipboard with the only copy, so a PDF that is not on
+// disk, as one still to be synced, must come back with its address as it was.
+func TestPDFCutAndPasteAcrossFolders(t *testing.T) {
+	for _, c := range []struct {
+		name, pdf, want string
+		stored          bool
+	}{
+		{"link", "[年度报告](assets/Q.pdf#page=2)", "Notes[年度报告](../assets/Q.pdf#page=2)", true},
+		{"preview", "![年度报告](assets/Q.pdf#page=2)", "Notes\n\n![年度报告](../assets/Q.pdf#page=2)", true},
+		{"missing link", "[年度报告](assets/Q.pdf#page=2)", "Notes[年度报告](assets/Q.pdf#page=2)", false},
+		{"missing preview", "![年度报告](assets/Q.pdf#page=2)", "Notes\n\n![年度报告](assets/Q.pdf#page=2)", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			if c.stored {
+				if err := vault.Write(root(a), "assets/Q.pdf", string(buildBlankPDF(t, 3))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writePage(t, a, "Index.md", "# Index\n\n"+c.pdf+"\n")
+			writePage(t, a, "Journal/Review.md", "# Review\n\nNotes\n")
+			a.open("Index.md")
+			settle(tt)
+			ed := a.doc.ed
+			ed.Focus()
+			ed.SelectBlocks(ed.Doc.Blocks[1].ID, ed.Doc.Blocks[1].ID)
+			tt.Frame()
+			tt.Key(ui.Cmd, ui.KeyX)
+			settle(tt)
+			if strings.Contains(a.doc.text(), "Q.pdf") {
+				t.Fatal("not cut", a.doc.text())
+			}
+			a.open("Journal/Review.md")
+			settle(tt)
+			ed = a.doc.ed
+			ed.SetSelection(ed.Len(), ed.Len())
+			ed.Focus()
+			tt.Frame()
+			tt.Key(ui.Cmd, ui.KeyV)
+			settle(tt)
+			if told := tt.HasText("找不到 PDF「assets/Q.pdf」。"); told == c.stored {
+				t.Error("told that the PDF is missing:", told)
+			}
+			if err := a.doc.save(); err != nil {
+				t.Fatal(err)
+			}
+			inFile(t, a, "Journal/Review.md", c.want)
+		})
+	}
 }
 
 func TestPDFPreviewSavesAfterBlockBackground(t *testing.T) {

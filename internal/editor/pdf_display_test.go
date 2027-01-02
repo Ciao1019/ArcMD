@@ -389,3 +389,132 @@ func TestPDFPartialSelectionStaysInline(t *testing.T) {
 		tt.Close()
 	}
 }
+
+// A copied PDF keeps the title and view it has in the document. In text it
+// is a link like any other; only one on its own offers its views.
+func TestPDFCutAndPasteKeepsTitleAndView(t *testing.T) {
+	const (
+		raw     = "assets/q.pdf#page=2"
+		link    = "[季度报告](" + raw + ")"
+		card    = `<a href="` + raw + `" data-arcmd-link-view="card">季度报告</a>`
+		preview = "![季度报告](" + raw + ")"
+	)
+	for _, c := range []struct {
+		name, src, dst, after, want string
+		enter, picker               bool
+	}{
+		{name: "link in a sentence", src: link, dst: "See here", after: "See ", want: "See " + link + "here"},
+		{name: "link in a list item", src: link, dst: "- item", after: "item", want: "- item" + link},
+		{name: "link in a cell", src: link, dst: "| A |\n| --- |\n| cell |", after: "cell", want: "| cell" + link + " |"},
+		{name: "link on its own", src: link, dst: "End", after: "End", enter: true, want: "End\n\n" + link, picker: true},
+		{name: "card on its own", src: card, dst: "End", after: "End", enter: true, want: "End\n\n" + card, picker: true},
+		{name: "preview on its own", src: preview, dst: "End", after: "End", enter: true, want: "End\n\n" + preview, picker: true},
+		{name: "preview in a sentence", src: preview, dst: "See here", after: "See ", want: "See here\n\n" + preview, picker: true},
+	} {
+		for _, blocks := range []bool{false, true} {
+			if c.src == preview && !blocks {
+				continue // Its text is only the caption.
+			}
+			e, tt := newTester("# Notes\n\n" + c.src + "\n\n" + c.dst + "\n")
+			tt.SetLocale("zh-Hans")
+			focus(e, tt)
+			b := e.Doc.Blocks[1]
+			if blocks {
+				e.SelectBlocks(b.ID, b.ID)
+			} else {
+				l, _ := e.Engine.LeafByID(b.ID)
+				e.SetSelection(l.Start, l.End)
+			}
+			tt.Key(ui.Cmd, ui.KeyX)
+			tt.Frame()
+			if c.src == link && tt.Clipboard() != "季度报告" {
+				t.Errorf("%s, blocks %v: other apps get %q", c.name, blocks, tt.Clipboard())
+			}
+			at := strings.Index(e.Text(), c.after) + len(c.after)
+			e.SetSelection(at, at)
+			if c.enter {
+				tt.Key(0, ui.KeyEnter)
+			}
+			tt.Key(ui.Cmd, ui.KeyV)
+			tt.Advance(400 * time.Millisecond)
+			tt.Frame()
+			got := ExportMarkdown(e.Doc)
+			if !strings.HasSuffix(got, c.want+"\n") || strings.Count(got, "q.pdf") != 1 {
+				t.Errorf("%s, blocks %v:\n%s", c.name, blocks, got)
+			}
+			if e.web.hover.menu != c.picker || tt.HasText("卡片视图") != c.picker {
+				t.Errorf("%s, blocks %v: picker %v, texts %v", c.name, blocks, e.web.hover.menu, tt.Texts())
+			}
+			if err := e.Doc.Validate(); err != nil {
+				t.Errorf("%s, blocks %v: %v", c.name, blocks, err)
+			}
+			webSnapshot(t, tt, "pdf-cut-"+strings.ReplaceAll(c.name, " ", "-"))
+			tt.Close()
+		}
+	}
+}
+
+// The picker of a pasted link does not hold up typing, as with a web link.
+func TestPDFPastedLinkPicker(t *testing.T) {
+	const raw = "assets/q.pdf#page=2"
+	e, tt := newTester("# Notes\n\n[季度报告](" + raw + ")\n\n" + strings.Repeat("hello\n\n", 44) + "End\n")
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	focus(e, tt)
+	b := e.Doc.Blocks[1]
+	e.SelectBlocks(b.ID, b.ID)
+	tt.Key(ui.Cmd, ui.KeyX)
+	paste := func() {
+		t.Helper()
+		e.SetSelection(e.Len(), e.Len())
+		tt.Key(0, ui.KeyEnter)
+		tt.Key(ui.Cmd, ui.KeyV)
+		// Revealing the caret scrolls the page under the picker.
+		for range 45 {
+			tt.Advance(time.Second / 60)
+			tt.Frame()
+		}
+		if e.Scroll.Y() == 0 || !tt.HasText("卡片视图") {
+			t.Fatal(e.Scroll.Y(), tt.Texts())
+		}
+	}
+	paste()
+	blocks := len(e.Doc.Blocks)
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if len(e.Doc.Blocks) != blocks+1 || tt.HasText("卡片视图") {
+		t.Fatal("Enter should close the picker and start a new line", ExportMarkdown(e.Doc))
+	}
+	paste()
+	if err := tt.Click("预览视图"); err != nil {
+		t.Fatal(err, tt.Texts())
+	}
+	tt.Frame()
+	if last := e.Doc.Blocks[len(e.Doc.Blocks)-1]; !isPDFEmbed(last) || last.URL != raw {
+		t.Fatal(ExportMarkdown(e.Doc))
+	}
+}
+
+func TestPDFInlineBrowsingFollowsFile(t *testing.T) {
+	_, before := buildTestPDF(t)
+	_, after := buildTestPDF(t)
+	doc, rev := before, uint64(1)
+	e, tt := newTester("# Notes\n\n![Report](a.pdf)\n")
+	defer tt.Close()
+	changeOptions(e, func(o *Options) {
+		o.LoadPDF = func(string) (*pdfdoc.Document, uint64, error) { return doc, rev, nil }
+	})
+	tt.Frame()
+	id := e.Doc.Blocks[1].ID
+	e.BrowsePDFBlock(id)
+	tt.Frame()
+	if v := e.pdfs[id]; v == nil || v.Doc != before {
+		t.Fatal("the PDF did not open in place")
+	}
+	doc, rev = after, 2
+	e.invalidate()
+	tt.Frame()
+	if v := e.pdfs[id]; v == nil || v.Doc != after {
+		t.Fatal("the page still shows the PDF as it was before the file changed")
+	}
+}

@@ -207,6 +207,20 @@ func (e *Editor) layoutPDFEmbed(r *row, o Options, gap float32) float32 {
 	}
 	x := r.rect.X + (r.rect.W-availW)/2
 
+	// Record the file while it is open in place too, or the next layout pass
+	// could not see it change on disk.
+	cleanURL, _ := ParsePDFURLPage(b.URL)
+	var doc *pdfdoc.Document
+	var rev uint64
+	var err error
+	if e.loadPDF != nil {
+		doc, rev, err = e.loadPDF(cleanURL)
+		if e.embedPDFs == nil {
+			e.embedPDFs = map[string]embedPDFCache{}
+		}
+		e.embedPDFs[cleanURL] = embedPDFCache{rev: rev, doc: doc, err: err}
+	}
+
 	if browsing {
 		h := pdfDefaultInlineH
 		if custom, ok := e.pdfHeights[b.ID]; ok {
@@ -218,7 +232,6 @@ func (e *Editor) layoutPDFEmbed(r *row, o Options, gap float32) float32 {
 		return r.rect.H
 	}
 
-	cleanURL, _ := ParsePDFURLPage(b.URL)
 	if e.loadPDF == nil {
 		r.pdfErr = i18n.T("无法打开 PDF 文档")
 		r.pdfError = textlayout.ShapeText(r.pdfErr, s.Of(s.Font("system-ui"), s.FontSize(13)), max(40, availW-32))
@@ -226,12 +239,6 @@ func (e *Editor) layoutPDFEmbed(r *row, o Options, gap float32) float32 {
 		r.rect.H = 2*pdfMargin + 84 + gap
 		return r.rect.H
 	}
-
-	doc, rev, err := e.loadPDF(cleanURL)
-	if e.embedPDFs == nil {
-		e.embedPDFs = map[string]embedPDFCache{}
-	}
-	e.embedPDFs[cleanURL] = embedPDFCache{rev: rev, doc: doc, err: err}
 
 	if err != nil || doc == nil || doc.PageCount() == 0 {
 		msg := i18n.T("无法打开 PDF 文档")

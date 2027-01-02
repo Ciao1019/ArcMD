@@ -279,10 +279,14 @@ Preview dimensions belong to the image block and are omitted in link form.
 
 PDF cards and view conversions use the destination filename as the label.
 The toolbar offers copy and view selection. Copy provides an ArcMD fragment
-and the filename as plain text. A single PDF drop or fragment paste opens
-the view picker. The host remembers the source of the most
-recent PDF copy in memory, so pasting in another folder can rebase the
-reference and pasting across Spaces can use the destination's asset store.
+and the filename as plain text. Cutting or copying the block itself keeps its
+title and view. A link or card pasted into text is an inline link there, like a
+web link; a preview goes in after the block at the caret. A single PDF opens the
+view picker when it is dropped, or pasted on a line of its own. The host
+remembers the source of the most recent PDF copy in memory, so pasting in
+another folder can rebase the reference and pasting across Spaces can use the
+destination's asset store. If the file cannot be found or stored, the paste keeps
+the address that was copied.
 
 ### Note section transclusion
 

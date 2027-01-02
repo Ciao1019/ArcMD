@@ -159,17 +159,24 @@ func pdfFileName(raw string) string {
 }
 
 // OfferPDFViews opens the same three choices immediately after inserting a
-// single PDF. Dismissing the picker keeps the normal preview.
+// single PDF. Dismissing the picker keeps the view it came in. A link amid
+// other text has no other view to offer.
 func (e *Editor) OfferPDFViews(id string) {
-	b := e.blockByID(id)
-	if e.ReadOnly || !isPDFEmbed(b) || !localPDFLink(b.URL) {
+	l, ok := e.Engine.LeafByID(id)
+	if e.ReadOnly || !ok {
+		return
+	}
+	var w webTarget
+	switch b := l.Block; {
+	case isPDFEmbed(b) && localPDFLink(b.URL):
+		w = webTarget{id: id, url: b.URL, pdf: true, preview: true}
+	case pdfLinkBlock(b):
+		w = webTargetAt(l, linkSpan{b.Runs[0].Style.Link, l.Start, l.End})
+	default:
 		return
 	}
 	e.sync()
-	e.web.hover = linkHover{
-		target: webTarget{id: id, url: b.URL, pdf: true, preview: true},
-		menu:   true, index: viewPreview, rev: e.Revision(), scroll: e.Scroll.Y(),
-	}
+	e.web.hover = linkHover{target: w, menu: true, index: w.view(), rev: e.Revision(), scroll: e.Scroll.Y()}
 	e.invalidate()
 }
 
@@ -189,7 +196,7 @@ func clipboardPDF(doc *document.Document) (*document.Block, string) {
 		if isPDFEmbed(b) && localPDFLink(b.URL) {
 			return b, b.URL
 		}
-		if pdfLinkBlock(b) && isWebCard(b) {
+		if pdfLinkBlock(b) {
 			return b, b.Runs[0].Style.Link
 		}
 	}
@@ -203,20 +210,28 @@ func preparePDFEmbed(b *document.Block, raw string) {
 	b.MarkdownEscapes = nil
 }
 
-func (e *Editor) pastePDF(b *document.Block, raw string) {
+// pastePDF pastes the one PDF of doc with the address it has from this
+// document, keeping its title and view. A preview goes in after the block at
+// the caret, a link or card into the text there like any other link.
+func (e *Editor) pastePDF(doc *document.Document, raw string) {
+	b := doc.Blocks[0]
 	if e.mount != nil && e.mount.options.ResolvePDFPaste != nil {
-		raw = e.mount.options.ResolvePDFPaste(b.ID, raw)
-		if !localPDFLink(raw) {
-			return
+		// Keep the copied address when the file cannot be found or stored.
+		// After a cut, the clipboard holds the only copy of the link.
+		if to := e.mount.options.ResolvePDFPaste(b.ID, raw); localPDFLink(to) {
+			raw = to
 		}
 	}
-	preparePDFEmbed(b, raw)
 	e.clearBlocks()
-	if e.Anchor == e.Caret {
+	if isPDFEmbed(b) {
+		b.URL = raw
+	} else {
+		doc.MapLinks(func(string) string { return raw })
+	}
+	if isPDFEmbed(b) && e.Anchor == e.Caret {
+		b.ID = document.NewID()
 		e.Engine.Insert(b)
 	} else {
-		doc := document.New()
-		doc.Blocks = []*document.Block{b}
 		e.Engine.Paste(doc)
 	}
 	e.sync()
