@@ -306,7 +306,7 @@ func TestExternalSiblingFolderSupportedDocsTempBrowseAndSwitch(t *testing.T) {
 		t.Fatalf("click back to temp folder: %v", err)
 	}
 	settle(tt)
-	if !tt.HasText("同目录文档") || !tt.HasText("Guide") {
+	if !tt.HasText("同目录文档") || !tt.HasExactText("Guide.md") {
 		t.Fatalf("did not restore expanded folder tree: %q", tt.Texts())
 	}
 
@@ -314,7 +314,8 @@ func TestExternalSiblingFolderSupportedDocsTempBrowseAndSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle(tt)
-	if _, visible := tt.Find("Guide"); visible || !tt.HasText("docs") || a.doc == nil || a.doc.rel != "Guide.md" {
+	// The toolbar keeps showing "Guide"; the tree row is labeled with its filename.
+	if _, visible := tt.Find("Guide.md"); visible || !tt.HasText("docs") || a.doc == nil || a.doc.rel != "Guide.md" {
 		t.Fatalf("collapsing the temporary folder should keep the document open: %q", tt.Texts())
 	}
 

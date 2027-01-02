@@ -99,7 +99,10 @@ func TestFirstRun(t *testing.T) {
 	if a.doc == nil || a.doc.rel != "Welcome.md" || a.doc.source {
 		t.Fatalf("welcome not open in the live editor: %+v", a.doc)
 	}
-	for _, s := range []string{"Personal", "Journal", "Ideas", "Welcome.md"} {
+	if addr, ok := tt.AccessNamed("文档路径"); !ok || addr.Value != "Welcome" || tt.HasExactText("Welcome.md") {
+		t.Fatalf("expected extension-free address, got %+v", addr)
+	}
+	for _, s := range []string{"Personal", "Journal", "Ideas", "Welcome"} {
 		if !tt.HasText(s) {
 			t.Errorf("no %q in %q", s, tt.Texts())
 		}

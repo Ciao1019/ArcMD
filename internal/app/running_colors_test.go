@@ -196,6 +196,11 @@ type colorScene struct {
 }
 
 var colorScenes = []colorScene{
+	{name: "address path", menu: true, open: func(t *testing.T, a *App, tt *ui.Tester) {
+		a.open("Plans/one.md")
+		settle(tt)
+		clickAddressPart(t, tt, "展开文档路径")
+	}},
 	{name: "toolbar overflow", menu: true, open: func(t *testing.T, a *App, tt *ui.Tester) {
 		a.setTopTabsOnFold(false)
 		a.sidebarHidden = true

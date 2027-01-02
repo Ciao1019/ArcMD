@@ -393,10 +393,11 @@ func TestSidePanelLeavesTheNameInTheAddress(t *testing.T) {
 	d.tight()
 	d.a.open(gitDemoMinutes)
 	d.settle()
-	folders, _ := d.tt.Find("Personal / Journal /")
-	name, ok := d.tt.Find("周会纪要.md")
-	if !ok || folders.W > 1 || name.W < 50 {
-		t.Fatalf("the folders take %v, the name has %v", folders.W, name.W)
+	address, ok := d.tt.AccessNamed("文档路径")
+	name, hasTitle := d.tt.Find("命令栏 · 周会纪要")
+	trigger, _ := d.tt.Find("展开文档路径")
+	if !ok || !hasTitle || address.Value != "周会纪要" || name.W < 50 || !address.Bounds.Contains(name.Center()) || trigger.X-address.Bounds.X > 10 {
+		t.Fatalf("expected only the path trigger and title, got address=%+v, trigger=%v title=%v", address, trigger, name)
 	}
 }
 

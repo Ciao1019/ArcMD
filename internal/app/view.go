@@ -1208,7 +1208,7 @@ func (a *App) toolbar(compact bool, panelWidth, cardWidth func() float32, bar ui
 			a.contextMenu(slot, a.customToolbarContextMenu)
 		}
 		slot.Children(func() {
-			a.address(reserveDrag)
+			a.address(slot, reserveDrag)
 			if !a.updates.whatsNewOpen && a.doc != nil && a.doc.space.IsTemporaryExternal(a.doc.rel) {
 				ui.Box().Style(style.Width(6), style.NoShrink(true))
 				a.temporaryExternalControls(t, a.doc.space, a.doc.rel)
@@ -1218,7 +1218,8 @@ func (a *App) toolbar(compact bool, panelWidth, cardWidth func() float32, bar ui
 		if unified {
 			a.documentCornerLive(a.doc, func() float32 {
 				// Two address spacers, More, gaps and a short but draggable title.
-				room := netWidth() - titleAndMore
+				// Collapse secondary tools before truncating the compact path trigger and title.
+				room := netWidth() - titleAndMore - 32
 				if !hideNavigation() {
 					room -= navWidth
 				}
@@ -1280,10 +1281,9 @@ func (a *App) askToolbarButton(t *ui.Theme) {
 	})
 }
 
-// address shows where the document is as a compact clickable title pill: the
-// space, its folders and its name; a click opens the command bar, while the
-// empty strip to its right remains part of the toolbar's DragWindow region.
-func (a *App) address(reserveDrag func() bool) {
+// The pill only occupies its content width. The rest of the slot is a
+// native window drag target, even when the path popover is open.
+func (a *App) address(slot ui.Element, reserveDrag func() bool) {
 	c := ui.Current()
 	t := spaceTheme(a.baseTheme(c), a.look)
 	f := ui.Row().Key("address").Style(style.Shrink(1), style.MinWidth(0), style.Height(30), style.Radius(a.uiRadius(8)), style.Padding(0, 8, 0, 8), style.Gap(7), style.Align(style.Center), style.Cursor(style.CursorPointer), style.MaxWidth(func() style.Length {
@@ -1293,6 +1293,7 @@ func (a *App) address(reserveDrag func() bool) {
 		return style.Auto
 	})).Focusable().Role(ui.RoleButton).Label(i18n.T("文档路径"))
 	f.Style(style.Hover(style.Background(hoverFill(t))))
+	f.OnClick(a.openPalette)
 	f.Children(func() {
 		if a.spaceForm.open && a.spaceForm.id == "" {
 			ui.Icon(iconSearch).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
@@ -1314,7 +1315,7 @@ func (a *App) address(reserveDrag func() bool) {
 			return
 		}
 		if c := a.coverFor(a.doc); c != nil && !c.own() {
-			a.addressOf(c.file())
+			a.reviewAddress(c.file())
 			return
 		}
 		if a.doc == nil {
@@ -1329,7 +1330,7 @@ func (a *App) address(reserveDrag func() bool) {
 			return
 		}
 		d := a.doc
-		a.addressOf(d.space, d.rel)
+		a.addressOf(f, slot, reserveDrag, d.space, d.rel)
 		ui.DynamicOn(func() string {
 			a.watchModel()
 			if d.saveErr != nil {
@@ -1351,13 +1352,11 @@ func (a *App) address(reserveDrag func() bool) {
 		})
 
 	})
-	f.OnClick(func() {
-		a.openPalette()
-	})
 }
 
-// addressOf shows where the file rel of sp is.
-func (a *App) addressOf(sp *space.Space, rel string) {
+// A review covering another page may name a deleted file or a repository
+// manifest. Keep its exact name and avoid offering a nonexistent tree row.
+func (a *App) reviewAddress(sp *space.Space, rel string) {
 	var spID string
 	spName := "ArcMD"
 	if sp != nil {

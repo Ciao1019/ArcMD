@@ -247,7 +247,7 @@ func TestWatchFollowsRename(t *testing.T) {
 	if a.doc == nil || a.doc.rel != "Hello.md" || !a.state.IsFavorite(sp.ID, "Hello.md") {
 		t.Fatalf("rename not followed: %+v", a.doc)
 	}
-	if !tt.HasText("Hello.md") {
+	if addr, ok := tt.AccessNamed("文档路径"); !ok || addr.Value != "Hello" || tt.HasExactText("Hello.md") {
 		t.Errorf("address not updated: %q", tt.Texts())
 	}
 }
