@@ -121,3 +121,32 @@ func BenchmarkPrettyMixedParagraph(b *testing.B) {
 		})
 	}
 }
+
+// A layout kept at another width must be what shaping at that width gives.
+func TestKeptLinesMatchShapingAnew(t *testing.T) {
+	font := style.FontSize(16)
+	obj := ui.Span{Text: "\ufffc", ObjectWidth: 24, ObjectHeight: 14}
+	for name, spans := range map[string][]ui.Span{
+		"mixed":  {{Text: "第一段中文和 English words 混排，"}, obj, {Text: "用来检查末行是否只剩一个字。"}},
+		"latin":  {{Text: "The last word of a paragraph should move with its neighbor."}},
+		"breaks": {{Text: "Short line\nA longer second line that wraps at most widths\n\nLast words"}},
+		"spaced": {{Text: "段落"}, {Text: "里", Style: style.LetterSpacing(2)}, {Text: "English 与中文，一共两行左右。"}},
+	} {
+		for _, shape := range []ui.TextShape{{}, {Pretty: true}, {Balance: true}, {Pretty: true, Justify: true}, {Pretty: true, Indent: 32}} {
+			kept := 0
+			var last *TextLayout
+			for width := float32(600); width > 60; width -= 7 {
+				shape.Width = width
+				l := ShapeRichTextWith(spans, font, shape)
+				if last == nil || !last.KeepsLines(width) {
+					last = l
+				} else if kept++; !slices.Equal(last.Lines(), l.Lines()) {
+					t.Fatalf("%s %+v: kept %v, want %v", name, shape, last.Lines(), l.Lines())
+				}
+			}
+			if kept == 0 {
+				t.Errorf("%s %+v: kept no lines", name, shape)
+			}
+		}
+	}
+}

@@ -149,6 +149,9 @@ type outlineState struct {
 	visibleCache   []int  // outlineVisible memo; stamped by the two fields below
 	visibleGen     uint64 // fold generation visibleCache was built for
 	visibleVersion uint64 // content version visibleCache was built for
+	// texts is what each row on screen says, by heading ID, so that typing
+	// in a heading changes its row alone. A row with a formula has nil.
+	texts map[string]*ui.Signal[string]
 
 	headingsDoc   *document.Document
 	headingsRev   uint64
@@ -779,6 +782,20 @@ func (e *Editor) outlineVisibleCached() []int {
 	return visible
 }
 
+// retitle has the row of heading id say text, and reports false when the rows
+// have to be made anew for it: one showing a formula is drawn another way.
+func (s *outlineState) retitle(id, text string) bool {
+	shown, ok := s.texts[id]
+	if !ok {
+		return true // No row shows it; one made later reads the outline.
+	}
+	if shown == nil || strings.ContainsRune(text, '$') {
+		return false
+	}
+	shown.Set(text)
+	return true
+}
+
 // outlineRows builds the visible heading rows followed by the bookmarks.
 func (e *Editor) outlineRows() {
 	c := ui.Current()
@@ -853,6 +870,7 @@ func (e *Editor) outlineRows() {
 					}
 				}
 			}
+			s.texts = make(map[string]*ui.Signal[string], to-from)
 			// Only a fold opening's rows drop in. Rows mounting on scroll, or
 			// remounting on a heading edit, appear at once; matched rows glide.
 			// Keep the offscreen drag source at its original keyed position, with
@@ -868,8 +886,14 @@ func (e *Editor) outlineRows() {
 				for pos := a; pos < z; pos++ {
 					index := visible[pos]
 					item := *e.indexedOutline(index)
-					label := e.outlineHeadingLabel(item)
-					row := ui.ButtonBase().Key("outline:"+item.id).Style(style.Height(m.row), style.Radius(m.radius), style.Padding(0, 8, 0, 8+float32(min(item.level-top, 4))*m.indent), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: outlineFoldAnim, Match: outlineRowMatch{owner, item.id, m.row}, Position: true, Pose: true, Opacity: true})).FocusRingOffset(-1.5).Label(i18n.T("跳到 ") + label).Tooltip(label).KeepFocus()
+					text := ui.NewSignal(item.text)
+					label := func() string { return e.outlineHeadingLabel(outlineItem{id: item.id, text: text.Get()}) }
+					if strings.ContainsRune(item.text, '$') {
+						s.texts[item.id] = nil
+					} else {
+						s.texts[item.id] = text
+					}
+					row := ui.ButtonBase().Key("outline:"+item.id).Style(style.Height(m.row), style.Radius(m.radius), style.Padding(0, 8, 0, 8+float32(min(item.level-top, 4))*m.indent), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: outlineFoldAnim, Match: outlineRowMatch{owner, item.id, m.row}, Position: true, Pose: true, Opacity: true})).FocusRingOffset(-1.5).Label(func() string { return i18n.T("跳到 ") + label() }).Tooltip(label).KeepFocus()
 					if foldEntering[item.id] {
 						// Drop in only: the chevron and title show at once
 						// instead of fading in behind the glide.
@@ -917,12 +941,11 @@ func (e *Editor) outlineRows() {
 							ui.Box().Key("outline-toggle-space:"+item.id).Style(style.Width(outlineToggle), style.Height(m.row), style.NoShrink(true))
 							return
 						}
-						foldLabel := i18n.T("折叠子标题：") + label
-						angle := float32(90)
+						action, angle := i18n.T("折叠子标题："), float32(90)
 						if folded {
-							foldLabel = i18n.T("展开子标题：") + label
-							angle = 0
+							action, angle = i18n.T("展开子标题："), 0
 						}
+						foldLabel := func() string { return action + label() }
 						btn := ui.ButtonBase().Key("outline-toggle:"+item.id).Style(style.Width(outlineToggle), style.Height(m.row), style.NoShrink(true)).Style(style.Radius(5), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer)).FocusRingOffset(-1.5).Label(foldLabel).Tooltip(foldLabel).KeepFocus()
 						hover := hoverSignal(btn)
 						btn.Style(style.Hover(style.Background(style.Palette.Text.Alpha(.06))))

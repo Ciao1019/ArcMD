@@ -926,6 +926,17 @@ type cachedShape struct {
 	lastUsed uint64
 }
 
+// keepsLines reports whether the block looks the same shaped at width, so a
+// resize does not shape again what wraps at neither width. Pictures and
+// formulas take their size from the width, and other alignments move lines.
+func (c cachedShape) keepsLines(width float32) bool {
+	switch c.key.align {
+	case "", "left", "justify":
+		return len(c.layout.objects) == 0 && c.layout.KeepsLines(width)
+	}
+	return false
+}
+
 type ImageTransform uint8
 
 const (
@@ -3329,27 +3340,27 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		var laid *textLayout
 		var h float32
 		if sameShape {
+			if cached.width != shapeWidth {
+				_, oldHeight := cached.layout.Size()
+				from, to := cellTop+y, cellTop+y+top+oldHeight+bottom
+				offscreen := deferShape && (to < winTop || from > winBottom)
+				// A resize shows each width for a frame only, and what it does
+				// not show keeps its layout until the last one.
+				hold := o.Resizing && !e.resizeBatch
+				switch {
+				case hold && offscreen, (hold || !deferShape) && e.deferResizeShape(o, from, to-from):
+					e.resizePending = true
+					laid = cached.layout
+				case cached.keepsLines(shapeWidth):
+					cached.width = shapeWidth
+				case offscreen:
+					delete(e.cache, b.ID)
+				}
+			}
 			if cached.width == shapeWidth {
 				cached.lastUsed = e.nextCacheClock()
 				e.cache[b.ID] = cached
 				laid = cached.layout
-			} else if deferShape {
-				_, oldHeight := cached.layout.Size()
-				offscreen := y+top+oldHeight+bottom < winTop || y > winBottom
-				if offscreen {
-					if o.Resizing && !e.resizeBatch {
-						e.resizePending = true
-						laid = cached.layout
-					} else {
-						delete(e.cache, b.ID)
-					}
-				}
-			} else {
-				_, oldHeight := cached.layout.Size()
-				if e.deferResizeShape(o, cellTop+y, oldHeight+top+bottom) {
-					e.resizePending = true
-					laid = cached.layout
-				}
 			}
 		}
 		if laid == nil && deferShape {
@@ -3495,7 +3506,8 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		if isWhiteboardBlock(b) {
 			total = e.whiteboardRow(&row, o, gap)
 		}
-		if virtualize && leaf.Owner == b.ID && canDeferKind(b.Kind) {
+		// A layout held through a resize has the height of another width.
+		if virtualize && leaf.Owner == b.ID && canDeferKind(b.Kind) && cached.width == shapeWidth {
 			hintH := h
 			if b.Kind == "math" || isMermaidBlock(b) || isWhiteboardBlock(b) {
 				hintH = total
