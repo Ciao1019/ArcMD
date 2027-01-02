@@ -48,6 +48,17 @@ func (s *ScrollPosition) position() (float32, float32) {
 
 func (s *ScrollPosition) X() float32 { x, _ := s.position(); return x }
 func (s *ScrollPosition) Y() float32 { _, y := s.position(); return y }
+
+// TargetY returns where the content is on its way to, and Y once it is there.
+func (s *ScrollPosition) TargetY() float32 {
+	if s.state != nil {
+		if _, y, ok := s.state.Target(); ok {
+			return y
+		}
+	}
+	return s.Y()
+}
+
 func (s *ScrollPosition) MaxY() float32 {
 	if s.state != nil {
 		return s.state.MaxY()

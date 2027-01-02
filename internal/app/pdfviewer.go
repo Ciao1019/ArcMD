@@ -229,6 +229,14 @@ func (a *App) pdfOptionsFor(d *document) editor.PDFOptions {
 		Async:            a.win != nil,
 		DisableWheelZoom: func() bool { return a.prefs != nil && a.prefs.DisableWheelZoom },
 		RevealFile:       revealFn,
+		OpenExternal: func() {
+			full, err := resolveFile(d.space, d.rel)
+			if err != nil {
+				a.notify("无法打开 PDF。%v", err)
+				return
+			}
+			a.openWithDefaultApp(full)
+		},
 		CreateCardFromCrop: func(pngBytes []byte, extractedText string, pageIndex int) {
 			a.openCreateCardFromPDFCrop(d, pngBytes, extractedText, pageIndex)
 		},

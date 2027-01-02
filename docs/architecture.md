@@ -429,6 +429,16 @@ still refuses ordinary removal, while the explicit clear-and-hide action drops
 every reference and hides it. Opening alone never modifies or copies the file,
 and save conflicts block navigation.
 
+### PDF preview
+
+Embedded and standalone readers use `pdfdoc.Document.PreviewPage` to render each
+page with the system PDF engine. If the engine is missing or a page fails to
+render, a JPEG scan still shows the picture that fills the page. For any other
+page the reader wraps the extracted text in the document theme. A compact
+embed shows an excerpt. Open the reader to scroll through the rest of the page.
+Pages without extractable text show a file card. Both fallback views offer to
+open local PDFs in the default application and leave the source file unchanged.
+
 ### PDF export and printing
 
 An isolated editor snapshots the document and paginates it on A4 paper. The UI

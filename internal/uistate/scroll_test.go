@@ -2,6 +2,7 @@ package uistate
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -58,5 +59,41 @@ func TestScrollPositionClampAndPendingReset(t *testing.T) {
 	tt.Scroll(ui.Point{X: 100, Y: 150}, 0, 40)
 	if pos.Y() != 80 {
 		t.Fatalf("expected consecutive wheel scrolls to accumulate to 80 after no-op SetY, got %v", pos.Y())
+	}
+}
+
+func TestScrollPositionTarget(t *testing.T) {
+	var pos ScrollPosition
+	tt := ui.NewTester(func() {
+		sv := ui.ScrollView().Style(style.Width(200), style.Height(300)).TrackScroll(pos.Track())
+		sv.Children(func() {
+			ui.Box().Style(style.Width(200), style.Height(1200))
+		})
+	}, 200, 300)
+	tt.Frame()
+
+	pos.ScrollTo(0, 400, ui.Animation{Duration: 200 * time.Millisecond})
+	for range 3 {
+		tt.Advance(30 * time.Millisecond)
+		tt.Frame()
+	}
+	if y := pos.Y(); y <= 0 || y >= 400 || pos.TargetY() != 400 {
+		t.Fatalf("on the way to 400: at %v, going to %v", y, pos.TargetY())
+	}
+
+	// The wheel takes over: nothing is left to go to.
+	tt.Scroll(ui.Point{X: 100, Y: 150}, 0, -10)
+	tt.Frame()
+	if y := pos.Y(); y >= 400 || pos.TargetY() != y {
+		t.Fatalf("after the wheel: at %v, going to %v", y, pos.TargetY())
+	}
+
+	pos.SetY(700)
+	if pos.TargetY() != 700 {
+		t.Fatalf("going to %v before the next frame, want 700", pos.TargetY())
+	}
+	tt.Frame()
+	if pos.Y() != 700 || pos.TargetY() != 700 {
+		t.Fatalf("at %v, going to %v, want 700", pos.Y(), pos.TargetY())
 	}
 }

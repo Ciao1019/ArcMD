@@ -40,6 +40,11 @@ var (
 	ErrEncrypted = errors.New("pdfdoc: password-protected PDF is not supported")
 )
 
+type PagePreview struct {
+	Image *image.RGBA
+	Text  string
+}
+
 // PageInfo describes a single 0-indexed PDF page's display geometry in points
 // (1 point = 1/72 inch) after applying its CropBox and /Rotate attribute.
 type PageInfo struct {
@@ -315,13 +320,7 @@ func (d *Document) Outlines() []OutlineItem {
 	return d.outlines
 }
 
-// RenderPage rasterizes 0-based page i to an RGBA image of targetWidthPx (height
-// derived from page aspect ratio), clamped to safe bounds.
-func (d *Document) RenderPage(i int, targetWidthPx int, extraRotate int) (*image.RGBA, error) {
-	if d == nil || i < 0 || i >= len(d.pages) {
-		return nil, ErrInvalid
-	}
-	rot := ((extraRotate % 360) + 360) % 360
+func (d *Document) pagePixels(i, targetWidthPx, rot int) (int, int) {
 	info := d.PageInfoRotated(i, rot)
 	w := min(max(targetWidthPx, 64), 3600)
 	h := max(int(math.Round(float64(w)/info.Aspect())), 64)
@@ -330,10 +329,21 @@ func (d *Document) RenderPage(i int, targetWidthPx int, extraRotate int) (*image
 		w = max(int(math.Round(float64(h)*info.Aspect())), 64)
 	}
 
+	return w, h
+}
+
+// PreviewPage returns the native image, the picture a scanned page consists of,
+// or any text available for reflow.
+func (d *Document) PreviewPage(i, targetWidthPx, extraRotate int) (PagePreview, error) {
+	if d == nil || i < 0 || i >= len(d.pages) {
+		return PagePreview{}, ErrInvalid
+	}
+	rot := ((extraRotate % 360) + 360) % 360
+	w, h := d.pagePixels(i, targetWidthPx, rot)
 	d.closedMu.RLock()
 	if d.closed {
 		d.closedMu.RUnlock()
-		return nil, errors.New("pdfdoc: document closed")
+		return PagePreview{}, errors.New("pdfdoc: document closed")
 	}
 	var nativeImg *image.RGBA
 	var nativeErr error
@@ -343,9 +353,56 @@ func (d *Document) RenderPage(i int, targetWidthPx int, extraRotate int) (*image
 	d.closedMu.RUnlock()
 
 	if nativeErr == nil && nativeImg != nil {
-		return nativeImg, nil
+		return PagePreview{Image: nativeImg}, nil
 	}
-	return d.renderFallbackPage(i, w, h, rot)
+	if scan := d.renderScan(i, w, h, extraRotate); scan != nil {
+		return PagePreview{Image: scan}, nil
+	}
+	return PagePreview{Text: d.PageText(i)}, nil
+}
+
+// renderScan draws page i if it is a scan, which looks right without a native
+// renderer, and returns nil otherwise.
+func (d *Document) renderScan(i, w, h, extraRotate int) *image.RGBA {
+	raw, err := d.ensureParsed()
+	if err != nil || raw == nil {
+		return nil
+	}
+	_, scan := raw.readPage(i)
+	_, soft := scan.dictGet("SMask")
+	_, hard := scan.dictGet("Mask")
+	if soft || hard {
+		return nil // One layer of several, which shows only parts of itself.
+	}
+	raw.mu.Lock()
+	data, _ := raw.decodeStream(scan)
+	raw.mu.Unlock()
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	rot := d.PageInfoRotated(i, extraRotate).Rotation
+	if rot == 90 || rot == 270 {
+		w, h = h, w
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	drawNearest(dst, dst.Bounds(), img)
+	return rotateRGBA(dst, rot)
+}
+
+// RenderPage keeps the bitmap fallback for exports.
+func (d *Document) RenderPage(i, targetWidthPx, extraRotate int) (*image.RGBA, error) {
+	preview, err := d.PreviewPage(i, targetWidthPx, extraRotate)
+	if err != nil || preview.Image != nil {
+		return preview.Image, err
+	}
+	rot := ((extraRotate % 360) + 360) % 360
+	w, h := d.pagePixels(i, targetWidthPx, rot)
+	if rot == 90 || rot == 270 {
+		w, h = h, w
+	}
+	img, err := d.renderFallbackPage(i, w, h, preview.Text)
+	return rotateRGBA(img, rot), err
 }
 
 // TextInRect extracts glyphs inside a crop in displayed page coordinates.
@@ -537,7 +594,7 @@ func cleanExtractedText(s string) string {
 
 // renderFallbackPage draws a clean white page sheet and composites any embedded
 // raster images or simple vector rectangles when no native PDF library is present.
-func (d *Document) renderFallbackPage(page, w, h, extraRotate int) (*image.RGBA, error) {
+func (d *Document) renderFallbackPage(page, w, h int, txt string) (*image.RGBA, error) {
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(dst, dst.Bounds(), &image.Uniform{C: color.RGBA{255, 255, 255, 255}}, image.Point{}, draw.Src)
 
@@ -553,7 +610,6 @@ func (d *Document) renderFallbackPage(page, w, h, extraRotate int) (*image.RGBA,
 		drawNearest(dst, scaleRect, img)
 		return dst, nil
 	}
-	txt := d.PageText(page)
 	if txt != "" {
 		lines := strings.Split(txt, "\n")
 		marginX := max(w/10, 12)
@@ -585,7 +641,6 @@ func (d *Document) renderFallbackPage(page, w, h, extraRotate int) (*image.RGBA,
 			y += lineStep
 		}
 	}
-	_ = extraRotate
 	return dst, nil
 }
 

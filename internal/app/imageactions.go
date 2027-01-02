@@ -448,6 +448,16 @@ func (a *App) openImageExternal(d *document, src string) {
 		}
 		return
 	}
+	if editor.IsPDFURL(src) {
+		clean, _ := editor.ParsePDFURLPage(src)
+		full, err := d.localImage(clean)
+		if err != nil || !strings.EqualFold(filepath.Ext(full), ".pdf") {
+			a.notify("找不到 PDF「%s」。", clean)
+			return
+		}
+		a.openWithDefaultApp(full)
+		return
+	}
 	full, err := d.displayImage(src)
 	if err != nil {
 		a.notify("无法打开图片。%v", err)

@@ -18,6 +18,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/dbview"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/history"
+	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
@@ -339,6 +340,9 @@ var colorScenes = []colorScene{
 	{name: "icon picker", open: func(t *testing.T, a *App, tt *ui.Tester) {
 		a.editSpaceProperty(a.state.ActiveSpace(), "icon")
 	}},
+	{name: "PDF hover preview", open: func(t *testing.T, a *App, tt *ui.Tester) {
+		hoverFallbackPDF(t, a, tt, buildRichSamplePDF(t))
+	}},
 	{name: "folder preview", open: func(t *testing.T, a *App, tt *ui.Tester) { a.open("Plans/one.md"); settle(tt); hoverFolder(t, tt) },
 		last: func(tt *ui.Tester) { tt.Type("x"); tt.Frame() }}, // the caret starts to blink anew
 	// Dialogs turn while they are open, the caret of a field with them.
@@ -514,13 +518,22 @@ func TestDocumentWindowTakesItsSpacesColors(t *testing.T) {
 	type kind struct{ name, rel string }
 	kinds := []kind{
 		{"text", "Doc.md"}, {"source", "Doc.md"}, {"record", "Tasks/a.md"}, {"whiteboard", "Board" + vault.ExtWhiteboard}, {"PDF", "Paper.pdf"},
-		{"EPUB", "Book.epub"}, {"HTML", "Page.html"}, {"MDZ", "Bundle.mdz"}, {"database", "Tasks.db.md"}, {"database record", "Tasks.db.md"},
+		{"PDF text", "Paper.pdf"}, {"EPUB", "Book.epub"}, {"HTML", "Page.html"}, {"MDZ", "Bundle.mdz"}, {"database", "Tasks.db.md"}, {"database record", "Tasks.db.md"},
 	}
 	open := func(t *testing.T, a *App, k kind, dark bool) *ui.Tester {
 		sp := a.state.Spaces[1]
 		d := a.documentForWindow(sp, k.rel)
 		if d == nil {
 			t.Fatal("no document", k.rel)
+		}
+		if k.name == "PDF text" {
+			doc, err := pdfdoc.OpenBytesPureGo([]byte(files[k.rel]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.pdf.Close()
+			d.pdf = editor.NewPDFViewer(doc, nil)
+			t.Cleanup(d.pdf.Close)
 		}
 		w := &docWindow{doc: d}
 		a.windows = []*docWindow{w}

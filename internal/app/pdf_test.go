@@ -13,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/agent"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/pdf"
+	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/space"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/egoist/mygo/ui"
@@ -306,6 +307,89 @@ func TestDropPDFIntoMarkdownRelocateRenameAndSplit(t *testing.T) {
 	rightDoc := a.split.panes[1].doc
 	if rightDoc == nil || !rightDoc.isPDF() || rightDoc.rel != "系统蓝皮书.pdf" || rightDoc.pdf.CurrentPage != 2 {
 		t.Fatalf("expected right split pane on 系统蓝皮书.pdf page 3 (idx 2), got doc=%+v", rightDoc)
+	}
+}
+
+func TestPDFTextPreviewOpenOriginal(t *testing.T) {
+	a, tt := newTestApp(t)
+	data := buildRichSamplePDF(t)
+	full := filepath.Join(root(a), "原稿.pdf")
+	if err := os.WriteFile(full, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var opened string
+	a.openPath = func(path string) { opened = path }
+	a.openImageExternal(a.doc, "原稿.pdf#page=2")
+	if opened != full {
+		t.Fatalf("嵌入链接打开了 %q", opened)
+	}
+	opened = ""
+	a.refreshTree()
+	a.open("原稿.pdf")
+	doc, err := pdfdoc.OpenBytesPureGo(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.doc.pdf.Close()
+	a.doc.pdf = editor.NewPDFViewer(doc, nil)
+	defer a.doc.pdf.Close()
+	a.modelChanged()
+	settle(tt)
+	if err := tt.Click("用默认应用打开"); err != nil || opened != full {
+		t.Fatalf("打开原文件 %q，错误 %v，界面 %v", opened, err, tt.Texts())
+	}
+}
+
+func hoverFallbackPDF(t *testing.T, a *App, tt *ui.Tester, data []byte) *editor.PDFViewer {
+	t.Helper()
+	const rel = "Manual.pdf"
+	if err := os.WriteFile(filepath.Join(root(a), rel), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshTree()
+	settle(tt)
+	d := a.thumbOf(a.state.ActiveSpace(), rel)
+	doc, err := pdfdoc.OpenBytesPureGo(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.pdf.Close()
+	d.pdf = editor.NewPDFViewer(doc, nil)
+	t.Cleanup(d.pdf.Close)
+	r := rowRect(a, rel)
+	tt.MoveTo(ui.Point{X: r.X + 40, Y: r.Y + r.H/2})
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	settle(tt)
+	if s := a.preview.shown; s == nil || s.rel != rel || a.thumbOf(s.space, rel) != d {
+		t.Fatal("PDF hover preview not shown")
+	}
+	return d.pdf
+}
+
+func TestPDFHoverFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want string
+	}{
+		{"text", buildRichSamplePDF(t), "ARCMD TECHNICAL BLUEPRINT"},
+		{"empty", makeSamplePDFBytes(t), "本页无法预览，也没有可提取的文字。"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, tt := newTestApp(t)
+			tt.Resize(1000, 620)
+			v := hoverFallbackPDF(t, a, tt, tc.data)
+			// Check the content passed to the painter even on hosts without CJK fonts.
+			bmp, excerpt := pdfHoverPreview(v)
+			if bmp != nil || !strings.Contains(excerpt, tc.want) {
+				t.Fatalf("expected a text preview containing %q, got bitmap=%t, excerpt=%q", tc.want, bmp != nil, excerpt)
+			}
+			if os.Getenv("ARCMD_SNAPSHOT") != "" {
+				savePNG(t, filepath.Join(snapshotDir(t, ""), "pdf-hover-"+tc.name+".png"), tt)
+			}
+		})
 	}
 }
 

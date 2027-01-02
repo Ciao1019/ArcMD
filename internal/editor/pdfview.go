@@ -2,7 +2,6 @@ package editor
 
 import (
 	"fmt"
-	"image"
 	"math"
 	"slices"
 	"sort"
@@ -15,6 +14,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/canvasinput"
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
+	"github.com/Ciao1019/ArcMD/internal/textlayout"
 	"github.com/Ciao1019/ArcMD/internal/uiscroll"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -62,14 +62,28 @@ type pdfRenderedBitmap struct {
 }
 
 type pdfRenderResult struct {
-	key pdfBitmapKey
-	img *image.RGBA
-	err error
+	key     pdfBitmapKey
+	preview pdfdoc.PagePreview
+	err     error
+}
+
+type pdfTextPage struct {
+	body                string
+	width, zoom, height float32
+	failed              map[pdfBitmapKey]bool // the renders that failed, not to be tried again
+}
+
+// pdfPlace is a place in the document, and the scroll offset that shows it at
+// the top of the view.
+type pdfPlace struct {
+	page    int
+	frac, y float32
 }
 
 type pdfPageSlot struct {
-	page int
-	rect ui.Rect // content-space coordinates inside scroll box
+	page   int
+	rect   ui.Rect // content-space coordinates inside scroll box
+	layout *textlayout.TextLayout
 }
 
 type flatPDFOutline struct {
@@ -92,6 +106,7 @@ type PDFOptions struct {
 	OpenSplit        func(page1Based int)
 	Done             func()
 	RevealFile       func()
+	OpenExternal     func()
 	// Knowledge Card integration callbacks.
 	CreateCardFromCrop func(pngBytes []byte, extractedText string, pageIndex int)
 	RelatedCards       func() []RelatedCardItem
@@ -152,6 +167,9 @@ type PDFViewer struct {
 	lastViewH    float32
 	slots        []pdfPageSlot
 	totalContent float32
+	textPages    map[int]*pdfTextPage
+	reflowed     bool     // a text page changed its height since the last layout
+	place        pdfPlace // where the view went last, other than by scrolling
 
 	mu       sync.Mutex
 	pages    map[pdfBitmapKey]pdfRenderedBitmap
@@ -179,6 +197,7 @@ func NewPDFViewer(doc *pdfdoc.Document, loadErr error) *PDFViewer {
 		FitMode:         PDFFitWidth,
 		Zoom:            1.0,
 		pendingJumpPage: -1,
+		textPages:       make(map[int]*pdfTextPage),
 		pages:           make(map[pdfBitmapKey]pdfRenderedBitmap, maxPDFPageBitmaps),
 		inflight:        make(map[pdfBitmapKey]bool),
 		thumbs:          make(map[pdfBitmapKey]*ui.Bitmap, maxPDFThumbBitmaps),
@@ -236,6 +255,10 @@ func (v *PDFViewer) ClearBitmaps() {
 	}
 	v.mu.Lock()
 	clear(v.pages)
+	clear(v.textPages)
+	for i := range v.slots {
+		v.slots[i].layout = nil
+	}
 	v.pageLRU = nil
 	clear(v.thumbs)
 	v.thumbLRU = nil
@@ -297,11 +320,17 @@ func (v *PDFViewer) Position() (page int, frac float32) {
 	if v.pendingJumpPage >= 0 {
 		return v.pendingJumpPage, v.pendingJumpFrac
 	}
-	page = min(max(v.CurrentPage, 0), v.Doc.PageCount()-1)
+	at := v.placeAt(v.Scroll.Y())
+	return at.page, min(max(at.frac, 0), 1)
+}
+
+// placeAt returns the place that offset scrollY shows at the top of the view.
+func (v *PDFViewer) placeAt(scrollY float32) pdfPlace {
+	page := min(max(v.CurrentPage, 0), v.Doc.PageCount()-1)
 	if page >= len(v.slots) {
-		return page, 0
+		return pdfPlace{page: page, y: scrollY}
 	}
-	y := v.Scroll.Y() + v.slotPad
+	y := scrollY + v.slotPad
 	// Prefer the active page when both pages of a spread span the anchor.
 	r := v.slots[page].rect
 	if y < r.Y || y > r.Y+r.H {
@@ -319,7 +348,16 @@ func (v *PDFViewer) Position() (page int, frac float32) {
 			}
 		}
 	}
-	return page, min(max((y-r.Y)/max(1, r.H), 0), 1)
+	return pdfPlace{page, (y - r.Y) / max(1, r.H), scrollY}
+}
+
+// offsetOf returns the offset that shows frac of page at the top of a view
+// availH high, or as near to it as the document ends.
+func (v *PDFViewer) offsetOf(page int, frac, availH float32) float32 {
+	r := v.slots[page].rect
+	// MaxY still describes the old canvas until the next layout. The view scrolls
+	// on by its gutter below the pages.
+	return min(max(0, r.Y-v.slotPad)+frac*r.H, max(0, v.totalContent-availH)+uiscroll.Gutter)
 }
 
 // RestorePosition restores the 0-based page and within-page fraction immediately once layout is ready.
@@ -446,6 +484,14 @@ func (v *PDFViewer) RotateCW() {
 		return
 	}
 	v.ExtraRotate = (v.ExtraRotate + 90) % 360
+	// Pages that became text another way round may have a picture this way round.
+	v.mu.Lock()
+	for page := range v.textPages {
+		if v.nearestBitmap(pdfBitmapKey{page: page, rotate: v.ExtraRotate}).bmp != nil {
+			delete(v.textPages, page)
+		}
+	}
+	v.mu.Unlock()
 	v.pendingJumpPage = v.CurrentPage
 	v.pendingInstant = true
 	v.changed()
@@ -469,9 +515,8 @@ func (v *PDFViewer) drainRenderResults(now time.Time) bool {
 		case res := <-v.results:
 			v.mu.Lock()
 			delete(v.inflight, res.key)
-			if res.err == nil && res.img != nil && !v.closed.Load() {
-				bmp := ui.NewBitmap(res.img)
-				v.putPageLocked(res.key, pdfRenderedBitmap{bmp: bmp, loadedAt: now})
+			if res.err == nil && !v.closed.Load() {
+				v.cachePreview(res.key, res.preview, now)
 				changed = true
 			}
 			v.mu.Unlock()
@@ -485,8 +530,8 @@ drainThumbs:
 		case res := <-v.thumbRes:
 			v.mu.Lock()
 			delete(v.thumbRun, res.key)
-			if res.err == nil && res.img != nil && !v.closed.Load() {
-				v.putThumbLocked(res.key, ui.NewBitmap(res.img))
+			if res.err == nil && !v.closed.Load() {
+				v.putThumbLocked(res.key, res.preview)
 				changed = true
 			}
 			v.mu.Unlock()
@@ -537,7 +582,32 @@ func (v *PDFViewer) releaseUploadedPixels() {
 	}
 }
 
-func (v *PDFViewer) putPageLocked(k pdfBitmapKey, ent pdfRenderedBitmap) {
+// cachePreview keeps what was rendered for k. A render that failed shows the
+// picture of another size, and the page as text only without any.
+func (v *PDFViewer) cachePreview(k pdfBitmapKey, preview pdfdoc.PagePreview, now time.Time) *ui.Bitmap {
+	ent := v.nearestBitmap(k)
+	if preview.Image != nil {
+		ent = pdfRenderedBitmap{bmp: ui.NewBitmap(preview.Image), loadedAt: now}
+	}
+	if ent.bmp == nil {
+		if k.rotate != v.ExtraRotate {
+			return nil // Late: the page is shown another way round by now.
+		}
+		text := v.textPages[k.page]
+		if text == nil {
+			text = &pdfTextPage{body: preview.Text, failed: make(map[pdfBitmapKey]bool)}
+			v.textPages[k.page] = text
+			if k.page == v.CurrentPage {
+				v.CropMode, v.cropDragging = false, false
+			}
+		}
+		text.failed[k] = true
+		return nil
+	}
+	if v.textPages[k.page] != nil && k.rotate == v.ExtraRotate {
+		delete(v.textPages, k.page)
+		v.reflowed = true
+	}
 	v.pages[k] = ent
 	if idx := slices.Index(v.pageLRU, k); idx >= 0 {
 		v.pageLRU = slices.Delete(v.pageLRU, idx, idx+1)
@@ -548,9 +618,34 @@ func (v *PDFViewer) putPageLocked(k pdfBitmapKey, ent pdfRenderedBitmap) {
 		v.pageLRU = v.pageLRU[1:]
 		delete(v.pages, old)
 	}
+	return ent.bmp
 }
 
-func (v *PDFViewer) putThumbLocked(k pdfBitmapKey, bmp *ui.Bitmap) {
+// nearestBitmap returns the picture of k's page and rotation closest to its size.
+func (v *PDFViewer) nearestBitmap(k pdfBitmapKey) pdfRenderedBitmap {
+	var nearest pdfRenderedBitmap
+	bestDiff := int(1e9)
+	for o, ent := range v.pages {
+		if o.page == k.page && o.rotate == k.rotate && ent.bmp != nil {
+			diff := o.widthPx - k.widthPx
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff < bestDiff {
+				bestDiff = diff
+				nearest = ent
+			}
+		}
+	}
+	return nearest
+}
+
+// Cache nil to avoid retrying failed thumbnails on every redraw.
+func (v *PDFViewer) putThumbLocked(k pdfBitmapKey, preview pdfdoc.PagePreview) *ui.Bitmap {
+	var bmp *ui.Bitmap
+	if preview.Image != nil {
+		bmp = ui.NewBitmap(preview.Image)
+	}
 	v.thumbs[k] = bmp
 	if idx := slices.Index(v.thumbLRU, k); idx >= 0 {
 		v.thumbLRU = slices.Delete(v.thumbLRU, idx, idx+1)
@@ -561,6 +656,7 @@ func (v *PDFViewer) putThumbLocked(k pdfBitmapKey, bmp *ui.Bitmap) {
 		v.thumbLRU = v.thumbLRU[1:]
 		delete(v.thumbs, old)
 	}
+	return bmp
 }
 
 // pageBitmap returns the best available bitmap for (page, targetPx, rotate) and
@@ -573,6 +669,10 @@ func (v *PDFViewer) pageBitmap(page, targetPx int, now time.Time, invalidate fun
 	rot := ((v.ExtraRotate % 360) + 360) % 360
 	bucket := quantizePDFWidth(targetPx)
 	key := pdfBitmapKey{page: page, widthPx: bucket, rotate: rot}
+	text := v.textPages[page]
+	if text != nil && text.failed[key] {
+		return nil
+	}
 
 	v.mu.Lock()
 	if ent, ok := v.pages[key]; ok && ent.bmp != nil {
@@ -585,20 +685,7 @@ func (v *PDFViewer) pageBitmap(page, targetPx int, now time.Time, invalidate fun
 	}
 
 	// Pick any existing resolution of this page & rotation so zooming never flashes blank.
-	var fallback *ui.Bitmap
-	bestDiff := int(1e9)
-	for k, ent := range v.pages {
-		if k.page == page && k.rotate == rot && ent.bmp != nil {
-			diff := k.widthPx - bucket
-			if diff < 0 {
-				diff = -diff
-			}
-			if diff < bestDiff {
-				bestDiff = diff
-				fallback = ent.bmp
-			}
-		}
-	}
+	fallback := v.nearestBitmap(key).bmp
 	if fallback == nil {
 		if th, ok := v.thumbs[pdfBitmapKey{page: page, widthPx: pdfThumbW, rotate: rot}]; ok {
 			fallback = th
@@ -607,14 +694,16 @@ func (v *PDFViewer) pageBitmap(page, targetPx int, now time.Time, invalidate fun
 
 	if invalidate == nil {
 		v.mu.Unlock()
-		img, err := v.Doc.RenderPage(page, bucket, rot)
-		if err != nil || img == nil {
+		preview, err := v.Doc.PreviewPage(page, bucket, rot)
+		if err != nil {
 			return fallback
 		}
-		bmp := ui.NewBitmap(img)
 		v.mu.Lock()
-		v.putPageLocked(key, pdfRenderedBitmap{bmp: bmp, loadedAt: now})
+		bmp := v.cachePreview(key, preview, now)
 		v.mu.Unlock()
+		if v.textPages[page] != text && v.revision != nil {
+			ui.Current().Post(v.changed)
+		}
 		return bmp
 	}
 
@@ -627,12 +716,12 @@ func (v *PDFViewer) pageBitmap(page, targetPx int, now time.Time, invalidate fun
 			if v.closed.Load() {
 				return
 			}
-			img, err := doc.RenderPage(page, bucket, rot)
+			preview, err := doc.PreviewPage(page, bucket, rot)
 			if v.closed.Load() {
 				return
 			}
 			select {
-			case v.results <- pdfRenderResult{key: key, img: img, err: err}:
+			case v.results <- pdfRenderResult{key: key, preview: preview, err: err}:
 			default:
 			}
 			invalidate()
@@ -650,19 +739,18 @@ func (v *PDFViewer) thumbBitmap(page int, invalidate func()) *ui.Bitmap {
 	key := pdfBitmapKey{page: page, widthPx: pdfThumbW, rotate: rot}
 
 	v.mu.Lock()
-	if bmp, ok := v.thumbs[key]; ok && bmp != nil {
+	if bmp, ok := v.thumbs[key]; ok {
 		v.mu.Unlock()
 		return bmp
 	}
 	if invalidate == nil {
 		v.mu.Unlock()
-		img, err := v.Doc.RenderPage(page, pdfThumbW, rot)
-		if err != nil || img == nil {
+		preview, err := v.Doc.PreviewPage(page, pdfThumbW, rot)
+		if err != nil {
 			return nil
 		}
-		bmp := ui.NewBitmap(img)
 		v.mu.Lock()
-		v.putThumbLocked(key, bmp)
+		bmp := v.putThumbLocked(key, preview)
 		v.mu.Unlock()
 		return bmp
 	}
@@ -675,12 +763,12 @@ func (v *PDFViewer) thumbBitmap(page int, invalidate func()) *ui.Bitmap {
 			if v.closed.Load() {
 				return
 			}
-			img, err := doc.RenderPage(page, pdfThumbW, rot)
+			preview, err := doc.PreviewPage(page, pdfThumbW, rot)
 			if v.closed.Load() {
 				return
 			}
 			select {
-			case v.thumbRes <- pdfRenderResult{key: key, img: img, err: err}:
+			case v.thumbRes <- pdfRenderResult{key: key, preview: preview, err: err}:
 			default:
 			}
 			invalidate()
@@ -790,7 +878,11 @@ func (v *PDFViewer) computeSlots(availW, availH float32, compact bool) {
 			w = min(colW, float32(860))
 			h = w / aspect
 		}
-		return max(48, w), max(48, h)
+		w = max(48, w)
+		if text := v.textPages[idx]; text != nil && text.width == w && text.zoom == v.effectiveZoom() {
+			h = max(h, text.height)
+		}
+		return w, max(48, h)
 	}
 
 	if twoPage {
@@ -981,7 +1073,16 @@ func PDFView(v *PDFViewer, opts PDFOptions) ui.Element {
 		stage := ui.Column().Key("pdf-stage").Style(s.Grow(1), s.Height(s.Percent(100)), s.MinWidth(0), s.MinHeight(0))
 		stageSize := stage.Size()
 		stage.Children(func() {
+			ui.DynamicOn(func() *pdfTextPage {
+				v.observe()
+				return v.textPages[v.CurrentPage]
+			}, func(text *pdfTextPage) {
+				if text != nil {
+					text.notice(t, pg, opts.OpenExternal)
+				}
+			})
 			scroll := ui.ScrollView().Style(s.Overflow(s.ScrollBoth), s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.PaddingEnd(uiscroll.Gutter), s.PaddingBottom(uiscroll.Gutter)).Key("pdf-scroll").Focusable().FocusRing(false).Role(ui.RoleRegion).Label(i18n.T("PDF 阅读器"))
+			scrollSize := scroll.Size()
 			// Listen for wheel events on stage rather than scroll so
 			// handleCanvasInput.Gestures(scroll) does not overwrite uiscroll's
 			// OnScroll callback while Cmd+wheel zoom still consumes events first.
@@ -1033,6 +1134,9 @@ func PDFView(v *PDFViewer, opts PDFOptions) ui.Element {
 				ui.Effect(func() {
 					v.observe()
 					size := stageSize.Get()
+					if v.textPages[v.CurrentPage] != nil {
+						size = scrollSize.Get()
+					}
 					availW, availH := size.Width, size.Height
 					if availW <= 0 || availH <= 0 {
 						return
@@ -1041,32 +1145,34 @@ func PDFView(v *PDFViewer, opts PDFOptions) ui.Element {
 						_ = v.Scroll.MaxY()
 					}
 					ui.Untrack(func() int {
-						prevW := v.lastViewW
-						hasResizeAnchor := false
-						resizeFrac := float32(0)
-						if prevW > 0 && math.Abs(float64(availW-prevW)) > 1.5 && v.pendingJumpPage < 0 && v.CurrentPage >= 0 && v.CurrentPage < len(v.slots) {
-							oldSlot := v.slots[v.CurrentPage]
-							if v.CurrentPage > 0 || v.Scroll.Y() > 4 {
-								hasResizeAnchor = true
-								resizeFrac = min(max((v.Scroll.Y()-oldSlot.rect.Y)/max(1, oldSlot.rect.H), -0.08), 0.95)
-							}
+						// The pages change their heights with the size of the view, and a text
+						// page also once its text is laid out. Keep showing the same place.
+						widthChanged := v.lastViewW > 0 && availW != v.lastViewW
+						keepPlace := (widthChanged || availH != v.lastViewH || v.reflowed) && v.pendingJumpPage < 0 && len(v.slots) > 0
+						if y := v.Scroll.TargetY(); keepPlace && math.Abs(float64(y-v.place.y)) >= 1 {
+							v.place = v.placeAt(y) // The reader scrolled since.
 						}
+						// The height also changes while scrolling, with the notice above text
+						// pages. The page number must keep up then.
+						if widthChanged {
+							v.suppressSyncTil = c.Now().Add(150 * time.Millisecond)
+						}
+						v.reflowed = false
 						v.lastViewW, v.lastViewH = availW, availH
 						v.computeSlots(availW, availH, opts.Compact)
-						if hasResizeAnchor && v.CurrentPage < len(v.slots) {
-							newSlot := v.slots[v.CurrentPage]
-							v.Scroll.SetY(max(0, newSlot.rect.Y+resizeFrac*newSlot.rect.H))
-							v.suppressSyncTil = c.Now().Add(150 * time.Millisecond)
+						if keepPlace {
+							if y := v.offsetOf(v.place.page, v.place.frac, availH); math.Abs(float64(y-v.place.y)) >= 1 {
+								v.place.y = y
+								v.Scroll.SetY(y)
+							}
 						}
 
 						// Apply pending page jump once layout geometry and scroll bounds are ready.
 						if v.pendingJumpPage >= 0 && v.pendingJumpPage < len(v.slots) {
 							if (v.pendingJumpPage == 0 && v.pendingJumpFrac == 0) || v.Scroll.MaxY() > 0 || v.totalContent <= availH+4 {
 								v.CurrentPage = v.pendingJumpPage
-								targetSlot := v.slots[v.pendingJumpPage]
-								targetY := max(0, targetSlot.rect.Y-v.slotPad) + v.pendingJumpFrac*targetSlot.rect.H
-								// MaxY still describes the old canvas until the next layout.
-								targetY = min(targetY, max(0, v.totalContent-availH))
+								targetY := v.offsetOf(v.pendingJumpPage, v.pendingJumpFrac, availH)
+								v.place = pdfPlace{v.pendingJumpPage, v.pendingJumpFrac, targetY}
 								v.suppressSyncTil = c.Now().Add(320 * time.Millisecond)
 								if v.pendingInstant || c.Preferences().ReduceMotion {
 									v.Scroll.SetY(targetY)
@@ -1119,7 +1225,7 @@ func PDFView(v *PDFViewer, opts PDFOptions) ui.Element {
 				canvas.Draw(func(p *ui.Painter, bounds ui.Rect) {
 					_ = p.Visible()
 					paintY := max(0, scroll.LayoutBounds().Y-canvas.LayoutBounds().Y)
-					v.paintPages(p, bounds, paintY, v.lastViewH, t, pg, invalidate)
+					v.paintPages(p, bounds, paintY, v.lastViewH, t, pg, opts.Title, invalidate)
 					v.paintCropOverlay(p, bounds, t)
 				})
 			})
@@ -1134,18 +1240,20 @@ func PDFView(v *PDFViewer, opts PDFOptions) ui.Element {
 
 			ui.DynamicOn(func() bool { v.observe(); return v.FindOpen }, func(open bool) {
 				if open {
-					v.findBarView(t, pg, invalidate)
+					v.findBarView(t, pg, invalidate).Style(s.Top(func() float32 {
+						return 12 + max(0, stageSize.Get().Height-scrollSize.Get().Height)
+					}))
 				}
 			})
 			type islandKey struct {
-				width, zoom                  float32
-				page, rotate                 int
-				fit                          PDFFitMode
-				side, two, input, find, crop bool
+				width, zoom                        float32
+				page, rotate                       int
+				fit                                PDFFitMode
+				side, two, input, find, crop, text bool
 			}
 			ui.DynamicOn(func() islandKey {
 				v.observe()
-				return islandKey{stageSize.Get().Width, v.Zoom, v.CurrentPage, v.ExtraRotate, v.FitMode, v.SidebarOpen, v.TwoPage, v.PageInputOpen, v.FindOpen, v.CropMode}
+				return islandKey{stageSize.Get().Width, v.Zoom, v.CurrentPage, v.ExtraRotate, v.FitMode, v.SidebarOpen, v.TwoPage, v.PageInputOpen, v.FindOpen, v.CropMode, v.textPages[v.CurrentPage] != nil}
 			}, func(k islandKey) { v.floatingIslandView(t, pg, wb, k.width, opts) })
 		})
 	})
@@ -1186,7 +1294,62 @@ func (v *PDFViewer) pageAtScroll(y, availH float32) int {
 	return best
 }
 
-func (v *PDFViewer) paintPages(p *ui.Painter, bounds ui.Rect, scrollY, viewH float32, t *ui.Theme, pg Page, invalidate func()) {
+func (text *pdfTextPage) notice(t *ui.Theme, pg Page, open func()) {
+	label := i18n.T("无法显示原版，已切换为纯文本预览。")
+	if text.body == "" {
+		label = i18n.T("本页无法预览，也没有可提取的文字。")
+	}
+	row := ui.Row().Key("pdf-preview-notice").Style(s.NoShrink(true), s.Padding(6, 12), s.Align(s.Center), s.Gap(8), s.Background(t.Background), s.BorderWidth(0, 0, 1, 0), s.BorderColor(pg.TableLine))
+	size := row.Size()
+	row.Children(func() {
+		ui.Icon(iconFileDoc).Style(s.FontSize(14), s.TextColor(t.TextMuted))
+		ui.Text(label).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(2), s.FontSize(12), s.TextColor(t.TextMuted))
+		if open != nil {
+			action := i18n.T("用默认应用打开")
+			btn := ui.ButtonBase().Key("pdf-open-external").Style(s.NoShrink(true), s.Height(26), s.Padding(0, 8), s.Gap(4), s.Radius(7), s.Align(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(pg.Hover)))
+			btn.Label(action).Tooltip(action)
+			btn.Children(func() {
+				ui.Show(func() bool { return size.Get().Width >= 360 }, func() {
+					ui.Text(action).Style(s.FontSize(12), s.TextColor(t.Text))
+				})
+				ui.Icon(iconExternalLink).Style(s.FontSize(13), s.TextColor(t.Text))
+			})
+			btn.OnClick(open)
+		}
+	})
+}
+
+func (v *PDFViewer) paintTextPage(p *ui.Painter, dst ui.Rect, sl *pdfPageSlot, text *pdfTextPage, title string, t *ui.Theme) {
+	p.Fill(dst, t.Background, 5)
+	p.Border(dst, t.Text.Alpha(0.1), 1, 5)
+	pad := min(40, dst.W*0.06)
+	zoom := v.effectiveZoom()
+	if sl.layout == nil {
+		body := text.body
+		if body == "" {
+			body = title
+		}
+		sl.layout = textlayout.ShapeText(body, s.Of(s.Font("system-ui"), s.FontSize(max(10, 15*zoom)), s.LineHeight(1.55)), dst.W-2*pad)
+		_, h := sl.layout.Size()
+		text.width, text.zoom, text.height = dst.W, zoom, h+2*pad
+		if text.height > dst.H {
+			v.reflowed = true
+			ui.Current().Post(v.changed)
+		}
+	}
+	p.Clip(dst, 5, func() {
+		if text.body == "" {
+			w, h := sl.layout.Size()
+			y := dst.Y + min(dst.H/2, 140)
+			p.Icon(iconFileDoc, ui.Rect{X: dst.X + dst.W/2 - 14, Y: y - 36, W: 28, H: 28}, t.TextMuted)
+			sl.layout.Draw(p, dst.X+(dst.W-w)/2, y-h/2+8, t.TextMuted)
+			return
+		}
+		sl.layout.Draw(p, dst.X+pad, dst.Y+pad, t.Text)
+	})
+}
+
+func (v *PDFViewer) paintPages(p *ui.Painter, bounds ui.Rect, scrollY, viewH float32, t *ui.Theme, pg Page, title string, invalidate func()) {
 	dpi := max(p.Scale(), 1.0)
 	overscan := max(viewH*0.85, 360)
 	visTop := scrollY - overscan
@@ -1206,8 +1369,10 @@ func (v *PDFViewer) paintPages(p *ui.Painter, bounds ui.Rect, scrollY, viewH flo
 		activeStroke = s.RGBA(234, 88, 12, 0.85)
 	}
 
-	for _, sl := range v.slots {
+	for i := range v.slots {
+		sl := &v.slots[i]
 		if sl.rect.Y+sl.rect.H < visTop || sl.rect.Y > visBot {
+			sl.layout = nil
 			continue
 		}
 		dst := ui.Rect{
@@ -1217,10 +1382,16 @@ func (v *PDFViewer) paintPages(p *ui.Painter, bounds ui.Rect, scrollY, viewH flo
 			H: sl.rect.H,
 		}
 		p.Shadow(dst, 5, 0, 4, 16, 0, shadowCol)
-		p.Fill(dst, paperFill, 5)
-
 		targetPx := int(math.Ceil(float64(sl.rect.W * dpi)))
 		bmp := v.pageBitmap(sl.page, targetPx, p.Now(), invalidate)
+		if text := v.textPages[sl.page]; text != nil {
+			v.paintTextPage(p, dst, sl, text, title, t)
+			if v.FindOpen && v.MatchIndex >= 0 && v.MatchIndex < len(v.Matches) && v.Matches[v.MatchIndex].Page == sl.page {
+				p.Border(dst, activeStroke, 2, 5)
+			}
+			continue
+		}
+		p.Fill(dst, paperFill, 5)
 		if bmp != nil {
 			p.Clip(dst, 5, func() {
 				p.Image(bmp, dst, ui.Contain)
@@ -1275,7 +1446,6 @@ func (v *PDFViewer) paintPages(p *ui.Painter, bounds ui.Rect, scrollY, viewH flo
 			}
 		}
 	}
-	_ = t
 }
 
 func (v *PDFViewer) handleViewportInput(ev canvasinput.Event, viewH float32, opts PDFOptions, scrollbars uiscroll.Handle) bool {
@@ -1369,7 +1539,7 @@ func (v *PDFViewer) buildContextMenu(m *PopupMenu, opts PDFOptions) {
 			v.ToggleOutline()
 		})
 	}
-	if !opts.Compact && opts.CreateCardFromCrop != nil {
+	if !opts.Compact && opts.CreateCardFromCrop != nil && v.textPages[v.CurrentPage] == nil {
 		cropLabel := i18n.T("框选创建卡片")
 		if v.CropMode {
 			cropLabel = i18n.T("退出框选模式")
@@ -1572,6 +1742,9 @@ func (v *PDFViewer) sidebarView(t *ui.Theme, pg Page, opts PDFOptions, invalidat
 								p.Clip(r, 4, func() {
 									p.Image(bmp, r, ui.Contain)
 								})
+							} else if _, ready := v.thumbs[pdfBitmapKey{page: pageIdx, widthPx: pdfThumbW, rotate: v.ExtraRotate}]; ready {
+								p.Fill(r, t.Background, 4)
+								p.Icon(iconFileDoc, ui.Rect{X: r.X + (r.W-20)/2, Y: r.Y + (r.H-20)/2, W: 20, H: 20}, t.TextMuted)
 							}
 						})
 						numFg := t.TextMuted
@@ -1592,7 +1765,7 @@ func (v *PDFViewer) sidebarView(t *ui.Theme, pg Page, opts PDFOptions, invalidat
 	})
 }
 
-func (v *PDFViewer) findBarView(t *ui.Theme, pg Page, invalidate func()) {
+func (v *PDFViewer) findBarView(t *ui.Theme, pg Page, invalidate func()) ui.Element {
 	bar := ui.Row().Key("pdf-find-bar").Style(s.Position(s.Absolute), s.Right(16), s.Top(12), s.Width(348), s.Height(38), s.Padding(0, 10, 0, 10), s.Gap(6), s.Radius(10), s.Align(s.Center), s.Background(pg.Popover), s.BorderWidth(1), s.BorderColor(pg.TableLine), s.Shadow(s.BoxShadow{X: 0, Y: 6, Blur: 20, Spread: 0, Color: pg.MathShadow}))
 
 	bar.Children(func() {
@@ -1655,6 +1828,7 @@ func (v *PDFViewer) findBarView(t *ui.Theme, pg Page, invalidate func()) {
 			v.RequestFocus = true
 		})
 	})
+	return bar
 }
 
 func (v *PDFViewer) floatingIslandView(t *ui.Theme, pg Page, wb WhiteboardStyle, availW float32, opts PDFOptions) {
@@ -1789,7 +1963,7 @@ func (v *PDFViewer) floatingIslandView(t *ui.Theme, pg Page, wb WhiteboardStyle,
 				})
 			}
 
-			if !opts.Compact && opts.CreateCardFromCrop != nil {
+			if !opts.Compact && opts.CreateCardFromCrop != nil && v.textPages[v.CurrentPage] == nil {
 				cropTip := i18n.T("框选摘录为知识卡片")
 				if v.CropMode {
 					cropTip = i18n.T("拖拽框选区域（Esc 退出）")

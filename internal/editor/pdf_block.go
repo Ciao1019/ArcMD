@@ -352,11 +352,11 @@ func (e *Editor) paintPDFRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 		H: ph,
 	}
 
-	p.Shadow(sheet, 4, 0, 3, 12, 0, s.RGBA(0, 0, 0, 0.10))
-	p.Fill(sheet, s.RGB(255, 255, 255), sheetRad)
-
 	if v != nil {
-		v.drainRenderResults(p.Now())
+		text := v.textPages[pageIdx]
+		if v.drainRenderResults(p.Now()) && v.textPages[pageIdx] != text {
+			ui.Current().Post(v.changed)
+		}
 		var invalidate func()
 
 		if !e.printing && e.asyncPDF && !p.Preferences().ReduceMotion && e.services != nil {
@@ -364,13 +364,21 @@ func (e *Editor) paintPDFRow(p *ui.Painter, bounds ui.Rect, r row, t *ui.Theme) 
 			invalidate = func() { host.Post(e.invalidate) }
 		}
 		targetPx := int(math.Ceil(float64(pw * max(p.Scale(), 1.0))))
-		if bmp := v.pageBitmap(pageIdx, targetPx, p.Now(), invalidate); bmp != nil {
-			p.Clip(sheet, sheetRad, func() {
-				p.Image(bmp, sheet, ui.Contain)
-			})
+		bmp := v.pageBitmap(pageIdx, targetPx, p.Now(), invalidate)
+		if text := v.textPages[pageIdx]; text == nil {
+			p.Shadow(sheet, sheetRad, 0, 3, 12, 0, s.RGBA(0, 0, 0, 0.10))
+			p.Fill(sheet, s.RGB(255, 255, 255), sheetRad)
+			if bmp != nil {
+				p.Clip(sheet, sheetRad, func() {
+					p.Image(bmp, sheet, ui.Contain)
+				})
+			}
+			p.Border(sheet, s.RGBA(0, 0, 0, 0.08), 1, sheetRad)
+		} else if e.printing {
+			body := textlayout.ShapeText(text.body, s.Of(s.Font("system-ui"), s.FontSize(13)), maxW)
+			p.Clip(box, cardRad, func() { body.Draw(p, box.X+pad, box.Y+pad, t.Text) })
 		}
 	}
-	p.Border(sheet, s.RGBA(0, 0, 0, 0.08), 1, sheetRad)
 
 	if !e.printing {
 		wb := e.page.Whiteboard
@@ -503,6 +511,11 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 	box := ui.Untrack(bounds)
 	b := r.leaf.Block
 	id := b.ID
+	cleanURL, _ := ParsePDFURLPage(b.URL)
+	var openExternal func()
+	if o.OpenImageExternal != nil {
+		openExternal = func() { o.OpenImageExternal(cleanURL) }
+	}
 
 	if id == e.pdfBrowsing && e.pdfModalID != id {
 		v := e.pdfViewerForBlock(b)
@@ -541,6 +554,8 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 			PDFView(v, PDFOptions{
 				Theme:            t,
 				Page:             e.page,
+				Title:            imageName(cleanURL),
+				OpenExternal:     openExternal,
 				Compact:          true,
 				Async:            e.asyncPDF,
 				DisableWheelZoom: func() bool { return e.disableWheelZoom },
@@ -701,6 +716,29 @@ func (e *Editor) pdfControls(o Options, r row, bounds func() ui.Rect) {
 		}
 	})
 
+	v := e.pdfViewerForBlock(b)
+	ui.DynamicOn(func() *pdfTextPage {
+		v.observe()
+		e.mount.revision.Get()
+		return v.textPages[e.pdfCurrentPageForBlock(b, r.pdfDoc)]
+	}, func(text *pdfTextPage) {
+		if text == nil {
+			return
+		}
+		card := ui.Column().Key("pdf-text:"+id).Style(s.Position(s.Absolute), s.Left(box.X+12), s.Top(box.Y+40), s.Width(max(1, box.W-24)), s.Height(max(1, box.H-82)), s.Radius(e.page.CornerRadius(8)), s.Overflow(s.Clip), s.Background(t.Background)).PassThrough(true)
+		card.Children(func() {
+			text.notice(t, e.page, openExternal)
+			if text.body == "" {
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).IgnoreInput(true).Children(func() {
+					ui.Icon(iconFileDoc).Style(s.FontSize(26), s.TextColor(t.TextMuted))
+					ui.Text(imageName(cleanURL)).Style(s.FontSize(13), s.MaxLines(1), s.TextColor(t.Text))
+				})
+			} else {
+				ui.Text(text.body).Style(s.Padding(12, 18), s.FontSize(14), s.LineHeight(1.5), s.TextColor(t.Text), s.MaxLines(max(1, int((box.H-146)/21)))).PassThrough(true)
+			}
+		})
+	})
+
 	// Bottom-right quick page stepper on rest card (‹ 1 / N ›) so flipping slides
 	// in Markdown takes a single click without entering interactive scroll mode.
 	cnt := r.pdfDoc.PageCount()
@@ -854,6 +892,10 @@ func (e *Editor) pdfModalView(o Options) {
 	w := func() float32 { return min(float32(1260), max(360, size.Get().Width-44)) }
 	h := func() float32 { return min(float32(860), max(300, size.Get().Height-44)) }
 	clean, pinned := ParsePDFURLPage(b.URL)
+	var openExternal func()
+	if o.OpenImageExternal != nil {
+		openExternal = func() { o.OpenImageExternal(clean) }
+	}
 
 	themedOverlay(func() {
 		backdrop := ui.Box().Key("pdf-modal-bg").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(e.page.Scrim), s.Align(s.Center), s.Justify(s.Center)).Modal()
@@ -926,6 +968,7 @@ func (e *Editor) pdfModalView(o Options) {
 						Theme:            t,
 						Page:             e.page,
 						Title:            imageName(clean),
+						OpenExternal:     openExternal,
 						Async:            e.asyncPDF,
 						DisableWheelZoom: func() bool { return e.disableWheelZoom },
 						PinnedPage:       pinned,
