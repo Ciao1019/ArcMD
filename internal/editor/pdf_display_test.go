@@ -454,10 +454,20 @@ func TestPDFCutAndPasteKeepsTitleAndView(t *testing.T) {
 	}
 }
 
-// The picker of a pasted link does not hold up typing, as with a web link.
-func TestPDFPastedLinkPicker(t *testing.T) {
+// The picker of a pasted PDF does not hold up typing, as with a web link.
+func TestPDFPastePicker(t *testing.T) {
 	const raw = "assets/q.pdf#page=2"
-	e, tt := newTester("# Notes\n\n[季度报告](" + raw + ")\n\n" + strings.Repeat("hello\n\n", 44) + "End\n")
+	for view, src := range map[string]string{
+		"text":    "[季度报告](" + raw + ")",
+		"card":    `<a href="` + raw + `" data-arcmd-link-view="card">季度报告</a>`,
+		"preview": "![季度报告](" + raw + ")",
+	} {
+		t.Run(view, func(t *testing.T) { testPDFPastePicker(t, src, raw) })
+	}
+}
+
+func testPDFPastePicker(t *testing.T, src, raw string) {
+	e, tt := newTester("# Notes\n\n" + src + "\n\n" + strings.Repeat("hello\n\n", 44) + "End\n")
 	defer tt.Close()
 	tt.SetLocale("zh-Hans")
 	focus(e, tt)
@@ -484,6 +494,11 @@ func TestPDFPastedLinkPicker(t *testing.T) {
 	tt.Frame()
 	if len(e.Doc.Blocks) != blocks+1 || tt.HasText("卡片视图") {
 		t.Fatal("Enter should close the picker and start a new line", ExportMarkdown(e.Doc))
+	}
+	tt.Type("Next")
+	tt.Frame()
+	if got := ExportMarkdown(e.Doc); !strings.HasSuffix(got, src+"\n\nNext\n") {
+		t.Fatal(got)
 	}
 	paste()
 	if err := tt.Click("预览视图"); err != nil {

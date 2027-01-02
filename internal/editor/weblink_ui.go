@@ -251,7 +251,7 @@ func (e *Editor) webLinkKey(ev canvasinput.Event) bool {
 			e.invalidate()
 			return true
 		case ui.KeyEnter:
-			if !h.bar && !h.target.preview && h.index == h.target.view() {
+			if !h.bar && h.index == h.target.view() {
 				e.dismissWebHover()
 				return false
 			}
