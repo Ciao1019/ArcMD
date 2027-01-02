@@ -87,7 +87,9 @@ func (e *Editor) relayoutText(o Options) bool {
 			e.outlineState.version++
 		case at >= 0:
 			e.outline[at].text = text
-			e.outlineState.version++
+			if !e.outlineState.retitle(b.ID, text) {
+				e.outlineState.version++
+			}
 		case text != "":
 			if e.hasLazyY {
 				return false

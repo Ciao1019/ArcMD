@@ -3,6 +3,7 @@ package editor
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 	"testing"
@@ -14,9 +15,11 @@ import (
 )
 
 func TestNativeWindowResizeDefersAndSettlesWithoutInput(t *testing.T) {
+	// A paragraph on one line at every width would keep its layout, so these
+	// have to wrap even in a narrow font.
 	var source strings.Builder
 	for i := range 160 {
-		fmt.Fprintf(&source, "Paragraph %d：拖动窗口边缘时仍然需要保持流畅，可见段落立即换行，屏幕外内容在拖动结束后排版。\n\n", i)
+		fmt.Fprintf(&source, "Paragraph %d：拖动窗口边缘时仍然需要保持流畅，可见段落立即换行，屏幕外内容在拖动结束后排版。这一段要足够长，无论系统用哪一种字体，在最宽和最窄的窗口里都至少占两行。\n\n", i)
 	}
 	e, tt := newTester(source.String())
 	original := e.Text()
@@ -466,5 +469,80 @@ func TestWindowResizeBatchReschedulesWhenClockMatchesBatchAt(t *testing.T) {
 	if e.resizePending || e.windowResize.pending || e.motion.resizing {
 		t.Fatalf("batched resize never completed after same-timestamp tick: resizePending=%v winPending=%v motionResizing=%v",
 			e.resizePending, e.windowResize.pending, e.motion.resizing)
+	}
+}
+
+// Opening the sidebar resizes the page in every frame. Text that wraps at
+// neither width keeps its layout, and so does text well out of view until the
+// last frame.
+func TestResizeShapesOnlyWhatWrapsAnew(t *testing.T) {
+	var source strings.Builder
+	for i := range 450 {
+		fmt.Fprintf(&source, "## 第 %d 节：标题比一行长，所以页面宽度改变时它会重新换行，正文里的短句则不会\n\n短句 %d and English\n\n", i, i)
+	}
+	e := New(source.String())
+	width := ui.NewSignal(float32(620))
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: width.Peek(), Theme: c.Theme()}).Style(style.Width(width.Get))
+	}, 640, 500)
+	tt.Frame()
+	if !e.shouldVirtualize() {
+		t.Fatal("the document is too short for this test")
+	}
+	var near, far []string
+	for i := range e.visibleRows(0) {
+		near = append(near, e.rows[i].leaf.Block.ID)
+	}
+	for i := range e.rows {
+		r := e.indexedRow(i)
+		if r.layout != nil && r.rect.Y > 1.6*e.viewport {
+			far = append(far, r.leaf.Block.ID)
+		}
+	}
+	if len(near) < 4 || len(far) < 4 {
+		t.Fatalf("%d rows in view and %d shaped far below", len(near), len(far))
+	}
+	changeOptions(e, func(o *Options) { o.Resizing = true })
+	before := maps.Clone(e.cache)
+	shaped := 0
+	for w := float32(600); w > 400; w -= 20 {
+		width.Set(w)
+		tt.Frame()
+		for _, id := range near {
+			was, now := before[id], e.cache[id]
+			if now.width != e.bodyWidth() {
+				t.Fatal("text in view wraps at a stale width")
+			}
+			if now.layout == was.layout {
+				continue
+			}
+			if shaped++; len(was.layout.Lines()) == 1 && len(now.layout.Lines()) == 1 {
+				t.Fatal("a line that fits was shaped again")
+			}
+		}
+		for _, id := range far {
+			if e.cache[id].layout != before[id].layout {
+				t.Fatal("text well out of view was shaped again")
+			}
+		}
+	}
+	if shaped == 0 {
+		t.Fatal("no heading in view wrapped anew")
+	}
+	changeOptions(e, func(o *Options) { o.Resizing = false })
+	tt.Frame()
+	height, pixels := e.height, bytes.Clone(tt.Image().Pix)
+	e.ready = false
+	clear(e.cache)
+	clear(e.heightHints)
+	e.invalidate()
+	tt.Frame()
+	if !bytes.Equal(pixels, tt.Image().Pix) {
+		t.Fatal("the last frame differs from a complete layout")
+	}
+	// Text that left the window keeps no height of an earlier width.
+	if math.Abs(float64(height-e.height)) > .01 {
+		t.Fatalf("the document is %v high after the resize, and %v when laid out anew", height, e.height)
 	}
 }

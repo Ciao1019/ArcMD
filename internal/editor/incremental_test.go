@@ -2,6 +2,7 @@ package editor
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"reflect"
 	"slices"
@@ -162,6 +163,60 @@ func TestOutlineRefreshesWhenRestoringIncrementallyEditedHeading(t *testing.T) {
 	tt.Frame()
 	if _, ok := tt.Find("跳到 Section"); !ok || e.outlineState.version == version {
 		t.Fatal("restoring the document left the edited heading in the outline")
+	}
+}
+
+// Typing in a heading changes its own row in the outline, which once made the
+// rows of all headings anew for every key.
+func TestTypingInAHeadingKeepsTheOtherOutlineRows(t *testing.T) {
+	var source strings.Builder
+	source.WriteString("# Title\n\n")
+	for i := range 60 {
+		fmt.Fprintf(&source, "## Section %d\n\n### Part %d\n\nBody\n\n", i, i)
+	}
+	e := New(source.String())
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		View(e, Options{Width: c.Size().Get().Width, Theme: c.Theme(), Outline: true, SetOutline: func(bool) {}})
+	}, 1300, 650)
+	tt.Frame()
+	focus(e, tt)
+	at := func(text string) {
+		t.Helper()
+		for _, l := range e.Doc.Leaves() {
+			if l.Block.Text() == text {
+				e.SetSelection(l.End, l.End)
+				tt.Frame()
+				return
+			}
+		}
+		t.Fatalf("no heading %q", text)
+	}
+	at("Section 2")
+	tt.Type("a")
+	made := tt.Stats().Made
+	tt.Type("b")
+	tt.Type("c")
+	if n := tt.Stats().Made - made; n > 4 {
+		t.Errorf("two keys made %d elements", n)
+	}
+	for _, label := range []string{"跳到 Section 2abc", "折叠子标题：Section 2abc", "跳到 Section 3"} {
+		if _, ok := tt.Find(label); !ok {
+			t.Errorf("the outline has no %q", label)
+		}
+	}
+	tt.Type("$x$")
+	if _, ok := tt.Find("跳到 Section 2abc$x$"); !ok || len(e.outlineState.mathCache) == 0 {
+		t.Error("a formula typed in a heading does not show in the outline")
+	}
+	// The row of a heading further down is made once the outline shows it.
+	at("Section 50")
+	tt.Type("z")
+	e.outlineState.list.SetY(101 * e.outlineMetrics().row)
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("跳到 Section 50z"); !ok {
+		t.Error("the outline shows the old text of a heading edited out of view")
 	}
 }
 

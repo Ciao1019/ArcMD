@@ -201,6 +201,19 @@ func ShapeRichTextWith(spans []ui.Span, font style.Attr, shape ui.TextShape) *Te
 	return l
 }
 
+// KeepsLines reports whether the text, aligned to the start, looks the same
+// when shaped at width: every line ends where the text breaks it, and fits
+// with a little room to spare, as a line may wrap just before it is full.
+func (l *TextLayout) KeepsLines(width float32) bool {
+	n := native(l)
+	for _, line := range n.Lines {
+		if line.RTL || line.X+line.Width > width-1 || line.End < len(n.Runes) && n.Runes[line.End] != '\n' {
+			return false
+		}
+	}
+	return true
+}
+
 func (l *TextLayout) utf16Index(i int) int {
 	if l.units == nil {
 		return i
